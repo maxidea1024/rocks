@@ -778,6 +778,9 @@ public:
         // Sparks struct의 `Tag` 멤버(Scalar 1 — 이름 번호, 없음이 없다 — 18장 22.5절 a2-D5)다.
         // 엔진 struct의 tags::Tag 멤버는 `?<n>`(Scalar 2)이라 거짓이다.
         bool plainTag = false;
+        // Guid 멤버(Ref 1 — Sparks struct의 `InputAction`·`InputAction?`)의 host 값 종류다(23장
+        // 27.15절 g5b-D2). 엔진 struct 멤버는 None이다(Guid 멤버를 노출하지 않는다).
+        ScriptHostValueKind hostValue = ScriptHostValueKind::None;
     };
 
     // Sparks struct type(런타임 struct — 12절 EI2f8e3d)의 host 배치를 TYPE 배치로 더하고 번호를

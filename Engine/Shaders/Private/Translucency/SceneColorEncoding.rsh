@@ -4,6 +4,7 @@
 // 함수(MaterialPassSceneSupply.rsh)가 해독한다. CPU 기준은 C++ Renderer/SceneSupply.h다.
 #pragma once
 
+#include "/Engine/Shared/ShadingModelDefinitions.h"
 #include "/Engine/Shared/SceneSupplyLayout.h"
 
 // 복사 PS 출력이다: rgb는 pow(rgb × 0.1, 0.25), a는 장면 색 a 그대로다(UE는 블렌드 상태를 계산만 하고

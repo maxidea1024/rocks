@@ -174,6 +174,8 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0430 | `loc-source` | `Loc`의 키가 키 문법 밖, 원문 서식 오류(오류 이름·byte 위치), 원문이 `{Note}`·`{MaxChars}`를 씀, `Note`가 보간 없는 문자열 리터럴이 아님, `MaxChars`가 양의 정수 상수가 아님 | 키·원문을 고친다 |
 | S0431 | `loc-arguments` | `Loc`의 이름 지정 인자가 원문 인자와 다르다(빠짐·남음), 값의 형식이 자리와 맞지 않는다(숫자 자리에 `string`, 문자열 리터럴, `T?`·`bool` 등) | 원문 인자에 맞춘다, 보간 문자열 `"${x}"` |
 | S0432 | `loc-key-conflict` | 한 컴파일 안에서 같은 키가 다른 원문을 가진다 | 다른 키를 쓰거나 원문을 맞춘다 |
+| S0433 | `unknown-literal-name` | `Tag`·`Action`·`CVar` 리터럴의 이름이 그 종류의 리터럴 사전 절에 없다(절이 있는 종류만 — [ScriptRuntime](../ScriptRuntime/24-EI5h.ko.md) 28.2절 h-D3). 가까운 이름(대소문자만 다른 이름, 편집 거리 2 이하)이 있으면 메시지에 제시한다 | 사전의 이름을 쓴다, 엔진에 이름을 더하고 사전을 다시 내보낸다 |
+| S0434 | `literal-type-mismatch` | `CVar` 리터럴의 기대 `CVarRef<T>`가 사전(또는 같은 컴파일의 `@cvar`)의 타입과 다르다 | 변수의 타입에 맞춘다 |
 | S0501 | `integer-division` | 정수(상수 포함)끼리의 `/`, 정수 변수의 `/=` | `Math.Div(a, b)`, `float(a) / float(b)` |
 | S0502 | `float-to-int-conversion` | 실수 → 정수 타입 변환 호출 | `Math.FloorToInt` 등 |
 | S0503 | `constant-overflow` | 타입 없는 정수 상수식이 −2^63..2^64−1을 벗어난다, 정해진 상수 식이 그 타입의 범위를 벗어난다 | 값을 줄인다 |
@@ -280,6 +282,7 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S1112 | `duplicate-package` | 한 컴파일에 같은 이름(ASCII 대소문자만 다른 것 포함)의 패키지가 둘 있다 | 한쪽 이름을 바꾼다 |
 | S1113 | `full-profile-only` | `profile: "core"` 패키지에서 full 문법(§1.3·§3.11)을 썼다 | `profile: "full"` 또는 core 대안 |
 | S1120 | `invalid-binding-schema` | binding schema 파일이 §10.2 형식이 아니다(문법, key, kind가 허용하지 않는 key, 값, 이름 규칙·키워드, ID 표기·중복, 타입 표기 문법, 중복 이름, 파일 사이 타입 이름·ID·모듈 중복) | 생성기를 다시 돌린다(손으로 고치지 않는다) |
+| S1121 | `invalid-literal-dictionary` | 리터럴 사전 파일(`*.sparkdict.json` — [ScriptRuntime](../ScriptRuntime/24-EI5h.ko.md) 28.2절 h-D1)이 형식에 맞지 않는다(JSON 문법, key, `format`, 이름·redirect·CVar 타입 값, 절 안 이름 중복, redirect의 옛 이름이 아직 태그이거나 대상이 태그가 아님), 같은 종류의 절이 앞선 사전 파일에도 있다 | 사전을 다시 내보낸다(손으로 고치지 않는다) |
 | S1150 | `function-too-large` | 함수가 bytecode 한계를 넘는다(bank마다 동시에 쓰는 값 256 slot, 명령 32,767개 — [SparksBytecode](../SparksBytecode.ko.md) 4.2절, LC4b). 위치는 함수 이름 | 함수를 작은 함수로 나눈다 |
 
 - 사전 대조 리터럴(`Tag`·`Action`·`CVar`)이 사전에서 이름이 바뀐 경우 사전의 redirect(`@formerly`와 같은 역할)를 따라 자동 변환하고 빠른 수정으로 소스를 고친다. redirect도 없으면 오류다.

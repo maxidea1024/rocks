@@ -6,15 +6,18 @@
 // 자원은 메시 pass 파라미터(MeshPassParameters)다: sceneDepth(reversed-Z, 1표본 — MSAA view는 resolve된
 // 깊이, 정수 Load = UE point clamp 표본), sceneColorCopy(부호화 RGBA8 복사본 — bilinear clamp 짝
 // 샘플러, 굴절 누적 pass는 1×1 검정이라 SceneColor가 0 — UE distortion pass에 SceneColorCopy가 없는
-// 것과 같은 결과). 식과 UE 근거는 28.7절이고 CPU 기준은 C++ Renderer/SceneSupply.h다.
+// 것과 같은 결과), sceneGBufferA–D(Deferred view의 GBuffer, 그 밖은 1×1 검정 — 정수 Load),
+// sceneAmbientOcclusion(화면 AO, 없으면 흰 1×1 — 정수 Load). 식과 UE 근거는 28.7절·28.7.1절이고 CPU
+// 기준은 C++ Renderer/SceneSupply.h다.
 //
 // UE 함수 경계를 그대로 둔다: ViewportUvToBufferUv(UE ViewportUVToBufferUV — clamp 없음)와
 // ClampToBufferBilinear(UE ClampSceneTextureUV 비-PP 갈래)는 helper이고 문맥 함수는 계약대로 조합한다.
-// GBuffer scene texture·실제 AO·DBuffer 조회는 RS5f2다(그 전에는 GBuffer·DBuffer 0, AO 1 — 공급 표의
-// 미구현 범위).
+// DBuffer 조회는 RS5f2b다(그 전에는 0 — 공급 표의 미구현 범위).
 #pragma once
 
+#include "/Engine/Shared/ShadingModelDefinitions.h"
 #include "/Engine/Shared/SceneSupplyLayout.h"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Translucency/SceneColorEncoding.rsh"
 
 // UE View.ScreenPositionScaleBias다: NDC → buffer UV = ndc × xy + wz.
@@ -61,14 +64,133 @@ float MaterialPassConvertFromDeviceZ(float deviceZ) {
            1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
 }
 
-// UE CalcSceneDepth다: point clamp 표본(texel floor(uv × 크기)를 [0, 크기 − 1]로) = 정수 Load다.
+// point clamp 표본의 texel이다(texel floor(uv × 크기)를 [0, 크기 − 1]로 — UE SF_Point·AM_Clamp).
+int3 MaterialPassScenePointTexel(float2 bufferUv, uint width, uint height) {
+    const int2 size = int2(width, height);
+    return int3(clamp(int2(floor(bufferUv * float2(size))), int2(0, 0), size - int2(1, 1)), 0);
+}
+
+// UE CalcSceneDepth다: point clamp 표본 = 정수 Load다.
 float MaterialPassSceneDepthAtUv(float2 bufferUv) {
     uint width = 0u;
     uint height = 0u;
     sceneDepth.GetDimensions(width, height);
-    const int2 size = int2(width, height);
-    const int2 texel = clamp(int2(floor(bufferUv * float2(size))), int2(0, 0), size - int2(1, 1));
-    return MaterialPassConvertFromDeviceZ(sceneDepth.Load(int3(texel, 0)));
+    return MaterialPassConvertFromDeviceZ(sceneDepth.Load(MaterialPassScenePointTexel(bufferUv, width, height)));
+}
+
+// UE CalcSceneAO다(화면 AO r — point clamp, SceneTexturesCommon.ush:148–155).
+float MaterialPassSceneAmbientOcclusionAtUv(float2 bufferUv) {
+    uint width = 0u;
+    uint height = 0u;
+    sceneAmbientOcclusion.GetDimensions(width, height);
+    return sceneAmbientOcclusion.Load(MaterialPassScenePointTexel(bufferUv, width, height)).r;
+}
+
+// GBuffer 넷의 point 표본이다(UE GetGBufferData — PointClampSampler). D는 1×1일 수 있어 크기를 따로
+// 읽는다.
+struct MaterialPassSceneGBufferSample {
+    float4 a;
+    float4 b;
+    float4 c;
+    float4 d;
+};
+
+MaterialPassSceneGBufferSample MaterialPassSceneGBufferAtUv(float2 bufferUv) {
+    MaterialPassSceneGBufferSample sample;
+    uint width = 0u;
+    uint height = 0u;
+    sceneGBufferA.GetDimensions(width, height);
+    const int3 texel = MaterialPassScenePointTexel(bufferUv, width, height);
+    sample.a = sceneGBufferA.Load(texel);
+    sample.b = sceneGBufferB.Load(texel);
+    sample.c = sceneGBufferC.Load(texel);
+    sceneGBufferD.GetDimensions(width, height);
+    sample.d = sceneGBufferD.Load(MaterialPassScenePointTexel(bufferUv, width, height));
+    return sample;
+}
+
+// 1 << bit가 mask에 있는가다.
+bool MaterialPassSceneInMask(uint mask, uint bit) {
+    return bit < 32u && ((mask >> bit) & 1u) != 0u;
+}
+
+// UE GetShadingModelColor다(Shared/SceneSupplyLayout.h 표, 그 밖은 흰색).
+float3 MaterialPassSceneShadingModelColor(uint shadingModel) {
+    return shadingModel < SceneShadingModelColorCount ? SceneShadingModelColors[shadingModel] : float3(1.0, 1.0, 1.0);
+}
+
+// GBuffer id의 값이다(UE DecodeGBufferData(bGetNormalizedNormal 거짓)와 SceneTextureLookup 비-Substrate
+// 갈래 — MaterialTemplate.ush:3391–3418, 28.7.1절). Rocks DecodeGBuffer는 법선을 정규화하므로 쓰지
+// 않는다. 투명 pass라 SubsurfaceProfile 색 조정이 없다(UE MATERIALBLENDING_TRANSLUCENT).
+float4 MaterialPassSceneGBufferLookup(uint sceneTextureId, MaterialPassSceneGBufferSample sample) {
+    const float3 normal = sample.a.xyz * 2.0 - 1.0;
+    const uint shadingModel = ((uint)round(sample.b.w * GBufferShadingModelScale)) & GBufferShadingModelMask;
+    const float storedSpecular = sample.b.y;
+    const float3 baseColor = sample.c.rgb;
+    // UE IsEyeModel이면 metallic 0이다(Stored 값은 그 전).
+    const float metallic = shadingModel == SHADINGMODEL_EYE ? 0.0 : sample.b.x;
+    const float specular = storedSpecular;
+    const float4 customData =
+        MaterialPassSceneInMask(SHADINGMODEL_CUSTOM_DATA_MASK, shadingModel) ? sample.d : float4(0.0, 0.0, 0.0, 0.0);
+    const float3 specularColor = lerp((SceneGBufferDielectricF0Scale * specular).xxx, baseColor, metallic);
+    const float3 diffuseColor = baseColor - baseColor * metallic;
+
+    if (sceneTextureId == SceneTextureIdDiffuseColor) {
+        return float4(diffuseColor, 0.0);
+    }
+
+    if (sceneTextureId == SceneTextureIdSpecularColor) {
+        return float4(specularColor, 0.0);
+    }
+
+    if (sceneTextureId == SceneTextureIdSubsurfaceColor) {
+        return MaterialPassSceneInMask(SceneSubsurfaceModelMask, shadingModel)
+                   ? float4(customData.rgb * customData.rgb, customData.a)
+                   : customData;
+    }
+
+    if (sceneTextureId == SceneTextureIdBaseColor || sceneTextureId == SceneTextureIdStoredBaseColor) {
+        return float4(baseColor, 0.0);
+    }
+
+    if (sceneTextureId == SceneTextureIdSpecular) {
+        return specular.xxxx;
+    }
+
+    if (sceneTextureId == SceneTextureIdMetallic) {
+        return metallic.xxxx;
+    }
+
+    if (sceneTextureId == SceneTextureIdWorldNormal) {
+        return float4(normal, 0.0);
+    }
+
+    if (sceneTextureId == SceneTextureIdOpacity) {
+        return customData.aaaa;
+    }
+
+    if (sceneTextureId == SceneTextureIdRoughness) {
+        return sample.b.zzzz;
+    }
+
+    if (sceneTextureId == SceneTextureIdMaterialAO) {
+        return sample.c.aaaa;
+    }
+
+    if (sceneTextureId == SceneTextureIdShadingModelColor) {
+        return float4(MaterialPassSceneShadingModelColor(shadingModel), 1.0);
+    }
+
+    if (sceneTextureId == SceneTextureIdShadingModelId) {
+        return float4((float)shadingModel, 0.0, 0.0, 0.0);
+    }
+
+    if (sceneTextureId == SceneTextureIdStoredSpecular) {
+        return float4(storedSpecular.xxx, 0.0);
+    }
+
+    // WorldTangent·Anisotropy(GBuffer F 없음)·IsFirstPerson(선택 출력 mask 없음)·DecalMask·Velocity는 0이다.
+    return float4(0.0, 0.0, 0.0, 0.0);
 }
 
 // UE DecodeSceneColorAndAlpharForMaterialNode다(bilinear clamp — 짝 샘플러).
@@ -85,11 +207,11 @@ float2 MaterialPassSceneTextureDefaultUvOf(MaterialInputs c) {
     return c.svPosition.xy * invBufferSize;
 }
 
-// UE SceneTextureLookup의 RS5f1 값이다. SceneDepth는 깊이를 네 채널에 복제한다(UE float → float4 암묵
-// 변환), CustomDepth는 custom depth가 없어 먼 깊이(UE DepthDummy device Z 0)를 복제한다,
-// SeparateTranslucency는 1이다(UE "todo" 값), AmbientOcclusion은 1이다(UE 화면 AO가 없을 때의 흰
-// 텍스처 — 실제 AO는 RS5f2), CustomStencil·나머지는 0이다(GBuffer는 RS5f2). 깊이는 UE처럼 filtered와
-// 무관한 point 표본이다.
+// UE SceneTextureLookup이다. SceneDepth는 깊이를 네 채널에 복제한다(UE float → float4 암묵 변환),
+// CustomDepth는 custom depth가 없어 먼 깊이(UE DepthDummy device Z 0)를 복제한다, AmbientOcclusion은
+// 화면 AO를 복제한다, SeparateTranslucency는 1이다(UE "todo" 값), GBuffer id는 묶인 GBuffer의 해독
+// 값이다(Forward+ view는 1×1 검정이라 UE 대체 값 — 28.7.1절), CustomStencil·나머지는 0이다. 모든 표본은
+// UE처럼 filtered와 무관한 point다.
 float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bool filtered) {
     if (sceneTextureId == SceneTextureIdSceneDepth) {
         return MaterialPassSceneDepthAtUv(bufferUv).xxxx;
@@ -99,9 +221,16 @@ float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bo
         return MaterialPassConvertFromDeviceZ(SceneCustomDepthDummyDeviceZ).xxxx;
     }
 
-    if (sceneTextureId == SceneTextureIdSeparateTranslucency ||
-        sceneTextureId == SceneTextureIdAmbientOcclusion) {
+    if (sceneTextureId == SceneTextureIdAmbientOcclusion) {
+        return MaterialPassSceneAmbientOcclusionAtUv(bufferUv).xxxx;
+    }
+
+    if (sceneTextureId == SceneTextureIdSeparateTranslucency) {
         return float4(1.0, 1.0, 1.0, 1.0);
+    }
+
+    if (MaterialPassSceneInMask(SceneTextureGBufferMask, sceneTextureId)) {
+        return MaterialPassSceneGBufferLookup(sceneTextureId, MaterialPassSceneGBufferAtUv(bufferUv));
     }
 
     return float4(0.0, 0.0, 0.0, 0.0);

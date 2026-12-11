@@ -3,6 +3,7 @@
 #include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <Core/Math/MathUtility.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Charts/Histogram.h>
 
 namespace rocks::ui::gallery {
@@ -42,7 +43,9 @@ constexpr uint32 FlameColors[ChartsFlameDepth] = {0xFF3A7BD5u, 0xFF5CB85Cu, 0xFF
                                                   0xFFB0B0B0u, 0xFF7F6A4Fu};
 constexpr StringView FlameNames[ChartsFlameDepth] = {
     "Frame", "GameThread", "Tick", "Physics", "Animate", "Render", "Visibility", "Draw"};
-constexpr StringView TrackNames[ChartsFlameTracks] = {"Game", "Render"};
+// 트랙 이름은 보이는 문구다(구간 이름 FlameNames는 잡은 자료라 문자열 그대로).
+constexpr TextLiteral TrackNames[ChartsFlameTracks] = {Loc("Gallery.Charts.TrackGame", "Game"),
+                                                       Loc("Gallery.Charts.TrackRender", "Render")};
 
 struct Random {
     uint32 state = RandomSeed;
@@ -195,13 +198,13 @@ Result<void> FillData(ChartsData& data) noexcept {
 }
 
 Result<SharedPtr<XYChart>> MakeChart(Allocator& allocator, const SharedPtr<TextShaper>& shaper,
-                                     StringView title, ChartAxisKind kind) noexcept {
+                                     const Text& title, ChartAxisKind kind) noexcept {
     auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper);
     if (!chart) {
         return chart;
     }
 
-    auto ready = chart.Value()->Initialize({.xKind = kind, .title = title});
+    auto ready = chart.Value()->Initialize({.xKind = kind, .title = title.Clone()});
     if (!ready) {
         return Result<SharedPtr<XYChart>>::Failure(ready.Error());
     }
@@ -209,7 +212,7 @@ Result<SharedPtr<XYChart>> MakeChart(Allocator& allocator, const SharedPtr<TextS
     return chart;
 }
 
-Result<usize> AddSeries(XYChart& chart, StringView name, ChartSeriesKind kind,
+Result<usize> AddSeries(XYChart& chart, const Text& name, ChartSeriesKind kind,
                         Span<const ChartPoint> points) noexcept {
     auto index = chart.AddSeries(name, kind);
     if (!index) {
@@ -251,13 +254,14 @@ Result<ChartsPage> BuildChartsPage(GalleryContext& context) noexcept {
 
     // 선·영역(10만 점 — 화소 열 줄이기)이다.
     if (build.Ok()) {
-        auto chart = MakeChart(allocator, textShaper, "Line & Area", ChartAxisKind::Time);
+        auto chart = MakeChart(allocator, textShaper, Loc("Gallery.Charts.LineArea", "Line & Area"),
+                               ChartAxisKind::Time);
         if (build.Take(chart, "line chart")) {
-            auto wave =
-                AddSeries(*chart.Value(), "Signal", ChartSeriesKind::Line, samples.wave.View());
+            auto wave = AddSeries(*chart.Value(), Loc("Gallery.Charts.Signal", "Signal"),
+                                  ChartSeriesKind::Line, samples.wave.View());
             if (build.Take(wave, "line series")) {
-                auto trend =
-                    AddSeries(*chart.Value(), "Trend", ChartSeriesKind::Area, samples.trend.View());
+                auto trend = AddSeries(*chart.Value(), Loc("Gallery.Charts.Trend", "Trend"),
+                                       ChartSeriesKind::Area, samples.trend.View());
                 auto sized = trend ? Sized(context, chart.Value(), WideChartSize)
                                    : Result<SharedPtr<Element>>::Failure(trend.Error());
                 if (build.Take(sized, "line chart size")) {
@@ -271,10 +275,11 @@ Result<ChartsPage> BuildChartsPage(GalleryContext& context) noexcept {
 
     // 막대·히스토그램이다.
     if (build.Ok()) {
-        auto chart = MakeChart(allocator, textShaper, "Histogram", ChartAxisKind::Value);
+        auto chart = MakeChart(allocator, textShaper, Loc("Gallery.Charts.Histogram", "Histogram"),
+                               ChartAxisKind::Value);
         if (build.Take(chart, "histogram")) {
-            auto bars =
-                AddSeries(*chart.Value(), "Count", ChartSeriesKind::Bars, samples.histogram.View());
+            auto bars = AddSeries(*chart.Value(), Loc("Gallery.Charts.Count", "Count"),
+                                  ChartSeriesKind::Bars, samples.histogram.View());
             if (build.Take(bars, "histogram series")) {
                 chart.Value()->Series(bars.Value())->barWidth = samples.binWidth;
                 chart.Value()->Refresh();
@@ -287,13 +292,15 @@ Result<ChartsPage> BuildChartsPage(GalleryContext& context) noexcept {
 
     // 산점·계단이다.
     if (build.Ok()) {
-        auto scatter = MakeChart(allocator, textShaper, "Scatter", ChartAxisKind::Value);
-        auto steps = MakeChart(allocator, textShaper, "Steps", ChartAxisKind::Value);
+        auto scatter = MakeChart(allocator, textShaper, Loc("Gallery.Charts.Scatter", "Scatter"),
+                                 ChartAxisKind::Value);
+        auto steps = MakeChart(allocator, textShaper, Loc("Gallery.Charts.Steps", "Steps"),
+                               ChartAxisKind::Value);
         if (build.Take(scatter, "scatter") && build.Take(steps, "steps")) {
-            auto points = AddSeries(*scatter.Value(), "Samples", ChartSeriesKind::Points,
-                                    samples.scatter.View());
-            auto stair =
-                AddSeries(*steps.Value(), "State", ChartSeriesKind::Steps, samples.steps.View());
+            auto points = AddSeries(*scatter.Value(), Loc("Gallery.Charts.Samples", "Samples"),
+                                    ChartSeriesKind::Points, samples.scatter.View());
+            auto stair = AddSeries(*steps.Value(), Loc("Gallery.Charts.State", "State"),
+                                   ChartSeriesKind::Steps, samples.steps.View());
             if (build.Take(points, "scatter series") && build.Take(stair, "steps series")) {
                 const SharedPtr<Element> widgets[] = {scatter.Value(), steps.Value()};
                 rows.AddRow("Scatter & Steps", "XYChart Points (2,000) / Steps", widgets);
@@ -324,7 +331,8 @@ Result<ChartsPage> BuildChartsPage(GalleryContext& context) noexcept {
     if (build.Ok()) {
         auto flame = SharedPtr<FlameChart>::TryMake(allocator, allocator, textShaper, Platform{});
         if (build.Take(flame, "flame chart")) {
-            auto ready = flame.Value()->Initialize({.title = "Frames"});
+            auto ready =
+                flame.Value()->Initialize({.title = Loc("Gallery.Charts.Frames", "Frames")});
             if (ready) {
                 ready = flame.Value()->SetNames(FlameNames);
             }

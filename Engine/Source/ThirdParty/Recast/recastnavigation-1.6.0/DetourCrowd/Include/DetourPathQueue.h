@@ -41,6 +41,8 @@ class dtPathQueue
 		dtStatus status;
 		int keepAlive;
 		const dtQueryFilter* filter; ///< TODO: This is potentially dangerous!
+		float heuristicScale; ///< ROCKS: search heuristic scale
+		float costLimit; ///< ROCKS: search cost limit
 	};
 	
 	static const int MAX_QUEUE = 8;
@@ -60,13 +62,20 @@ public:
 	
 	void update(const int maxIters);
 	
+	/// ROCKS: the search uses the caller heuristic scale and cost limit (dtNavMeshQuery::initSlicedFindPath,
+	/// Docs/Design/Navigation decision ND43; Unreal Engine changed the same function).
 	dtPathQueueRef request(dtPolyRef startRef, dtPolyRef endRef,
 						   const float* startPos, const float* endPos, 
+						   const float heuristicScale, const float costLimit,
 						   const dtQueryFilter* filter);
 	
 	dtStatus getRequestStatus(dtPathQueueRef ref) const;
 	
 	dtStatus getPathResult(dtPathQueueRef ref, dtPolyRef* path, int* pathSize, const int maxPath);
+	
+	/// ROCKS: Drops the request so the queue no longer reads its filter; dtCrowd cancels a request it abandons
+	/// (Docs/Design/Navigation 7.6). An unknown or invalid reference is ignored.
+	void cancel(dtPathQueueRef ref);
 	
 	inline const dtNavMeshQuery* getNavQuery() const { return m_navquery; }
 

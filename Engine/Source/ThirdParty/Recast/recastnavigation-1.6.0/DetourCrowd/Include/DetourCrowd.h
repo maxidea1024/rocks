@@ -66,7 +66,8 @@ enum CrowdAgentState
 {
 	DT_CROWDAGENT_STATE_INVALID,		///< The agent is not in a valid state.
 	DT_CROWDAGENT_STATE_WALKING,		///< The agent is traversing a normal navigation mesh polygon.
-	DT_CROWDAGENT_STATE_OFFMESH 		///< The agent is traversing an off-mesh connection.
+	DT_CROWDAGENT_STATE_OFFMESH,		///< The agent is traversing an off-mesh connection.
+	DT_CROWDAGENT_STATE_WAITING		///< ROCKS: the agent waits for movement outside the crowd (Unreal Engine).
 };
 
 /// Configuration parameters for a crowd agent.
@@ -94,6 +95,7 @@ struct dtCrowdAgentParams
 	unsigned char obstacleAvoidanceType;	
 
 	/// The index of the query filter used by this agent.
+	/// ROCKS: the crowd chooses the slot (addAgent, updateAgentFilter); copying parameters keeps it.
 	unsigned char queryFilterType;
 
 	/// User defined data attached to the agent.
@@ -203,6 +205,7 @@ struct dtCrowdAgentDebugInfo
 class dtCrowd
 {
 	int m_maxAgents;
+	int m_numActiveAgents; // ROCKS: agents cached by cacheActiveAgents
 	dtCrowdAgent* m_agents;
 	dtCrowdAgent** m_activeAgents;
 	dtCrowdAgentAnimation* m_agentAnims;
@@ -219,7 +222,13 @@ class dtCrowd
 	
 	float m_agentPlacementHalfExtents[3];
 
-	dtQueryFilter m_filters[DT_CROWD_MAX_QUERY_FILTER_TYPE];
+	// ROCKS: a filter slot holds the caller filter (not a copy that would slice a derived filter) and its search
+	// heuristic scale (Docs/Design/Navigation decision ND38).
+	const dtQueryFilter* m_filters[DT_CROWD_MAX_QUERY_FILTER_TYPE];
+	float m_filterHeuristicScales[DT_CROWD_MAX_QUERY_FILTER_TYPE];
+
+	// ROCKS: seconds before an agent off the navmesh is placed back (Unreal Engine).
+	float m_agentStateCheckInterval;
 
 	float m_maxAgentRadius;
 
@@ -232,6 +241,12 @@ class dtCrowd
 	void checkPathValidity(dtCrowdAgent** agents, const int nagents, const float dt);
 
 	inline int getAgentIndex(const dtCrowdAgent* agent) const  { return (int)(agent - m_agents); }
+
+	// ROCKS: the filter slot of an agent and its heuristic scale.
+	inline const dtQueryFilter* agentFilter(const dtCrowdAgent* agent) const { return m_filters[agent->params.queryFilterType]; }
+	inline float agentHeuristicScale(const dtCrowdAgent* agent) const { return m_filterHeuristicScales[agent->params.queryFilterType]; }
+	// ROCKS: drops the agent path queue request (the queue keeps the filter pointer of the request).
+	void cancelPathRequest(dtCrowdAgent* agent);
 
 	bool requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos);
 
@@ -276,8 +291,51 @@ public:
 	/// Adds a new agent to the crowd.
 	///  @param[in]		pos		The requested position of the agent. [(x, y, z)]
 	///  @param[in]		params	The configutation of the agent.
-	/// @return The index of the agent in the agent pool. Or -1 if the agent could not be added.
-	int addAgent(const float* pos, const dtCrowdAgentParams* params);
+	///  @param[in]		filter	ROCKS: the agent query filter; it must live while an active agent uses it (removing the
+	///  agent or changing its filter cancels its queued search).
+	///  @param[in]		heuristicScale	ROCKS: the search heuristic scale of the filter. [Limit: > 0]
+	/// @return The index of the agent in the agent pool. Or -1 if the agent could not be added (ROCKS: also when
+	/// the filter is null, the scale is not positive or no filter slot is free).
+	int addAgent(const float* pos, const dtCrowdAgentParams* params, const dtQueryFilter* filter, const float heuristicScale);
+
+	/// ROCKS: Moves the agent to the slot holding the same filter (the same pointer and scale), or to the first slot no
+	/// other active agent uses (Unreal Engine; Docs/Design/Navigation decision ND38).
+	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
+	///  @param[in]		filter	The agent query filter; it must live while an active agent uses it. A search in
+	///  the path queue with a different previous filter or scale is cancelled and queued again with this one.
+	///  @param[in]		heuristicScale	The search heuristic scale of the filter. [Limit: > 0]
+	/// @return False if the arguments are invalid or every slot is in use.
+	bool updateAgentFilter(const int idx, const dtQueryFilter* filter, const float heuristicScale);
+
+	/// ROCKS: Ends an off-mesh move in progress and resumes the agent: walking, or with @p repath placed back on the
+	/// navmesh and replanned at the next update (Unreal Engine).
+	/// @return False if the index is out of range.
+	bool updateAgentState(const int idx, const bool repath);
+
+	/// ROCKS: Makes the agent wait for movement outside the crowd (Unreal Engine).
+	/// @return False if the index is out of range.
+	bool setAgentWaiting(const int idx);
+
+	/// ROCKS: Puts a waiting agent back on the off-mesh connection it was crossing (Unreal Engine).
+	/// @return False if the index is out of range or the agent is not crossing a connection.
+	bool setAgentBackOnLink(const int idx);
+
+	/// ROCKS: Clears the desired, new and actual velocity of the agent (Unreal Engine).
+	/// @return False if the index is out of range.
+	bool resetAgentVelocity(const int idx);
+
+	/// ROCKS: Follows @p path (from the agent's corridor start to its move target) without a search. The agent must
+	/// have a move request (requestMoveTarget) whose polygon is the last path polygon (Unreal Engine).
+	/// @return False if the index is out of range, the path is empty or longer than the corridor, or the request does
+	/// not match.
+	bool setAgentCorridor(const int idx, const dtPolyRef* path, const int npath);
+
+	/// ROCKS: True if the polygon nearest to the walking agent is not in its corridor (Unreal Engine).
+	bool isOutsideCorridor(const int idx) const;
+
+	/// ROCKS: Sets the seconds before an agent off the navmesh is placed back. [Limit: >= 0, not checked (Unreal
+	/// Engine)]
+	void setAgentCheckInterval(const float t);
 
 	/// Updates the specified agent's configuration.
 	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
@@ -315,15 +373,27 @@ public:
 	/// Updates the steering and positions of all agents.
 	///  @param[in]		dt		The time, in seconds, to update the simulation. [Limit: > 0]
 	///  @param[out]	debug	A debug object to load with debug information. [Opt]
+	/// ROCKS: runs cacheActiveAgents and the steps below in the upstream order.
 	void update(const float dt, dtCrowdAgentDebugInfo* debug);
+
+	/// ROCKS: The update split into steps a crowd manager calls in its own order (Unreal Engine;
+	/// Docs/Design/Navigation 7.1). cacheActiveAgents collects the active agents the steps use.
+	/// @return The number of active agents.
+	int cacheActiveAgents();
+	void updateStepPaths(const float dt, dtCrowdAgentDebugInfo* debug);
+	void updateStepProximityData(const float dt, dtCrowdAgentDebugInfo* debug);
+	void updateStepNextMovePoint(const float dt, dtCrowdAgentDebugInfo* debug);
+	void updateStepSteering(const float dt, dtCrowdAgentDebugInfo* debug);
+	void updateStepAvoidance(const float dt, dtCrowdAgentDebugInfo* debug);
+	void updateStepMove(const float dt, dtCrowdAgentDebugInfo* debug);
+	void updateStepCorridor(const float dt, dtCrowdAgentDebugInfo* debug);
+	void updateStepOffMeshAnim(const float dt, dtCrowdAgentDebugInfo* debug);
 	
 	/// Gets the filter used by the crowd.
 	/// @return The filter used by the crowd.
-	inline const dtQueryFilter* getFilter(const int i) const { return (i >= 0 && i < DT_CROWD_MAX_QUERY_FILTER_TYPE) ? &m_filters[i] : 0; }
-	
-	/// Gets the filter used by the crowd.
-	/// @return The filter used by the crowd.
-	inline dtQueryFilter* getEditableFilter(const int i) { return (i >= 0 && i < DT_CROWD_MAX_QUERY_FILTER_TYPE) ? &m_filters[i] : 0; }
+	/// ROCKS: the filter in slot @p i, or null for a slot never used. A slot no active agent uses may keep the
+	/// pointer of a filter that is gone; do not dereference it.
+	inline const dtQueryFilter* getFilter(const int i) const { return (i >= 0 && i < DT_CROWD_MAX_QUERY_FILTER_TYPE) ? m_filters[i] : 0; }
 
 	/// Gets the search halfExtents [(x, y, z)] used by the crowd for query operations. 
 	/// @return The search halfExtents used by the crowd. [(x, y, z)]

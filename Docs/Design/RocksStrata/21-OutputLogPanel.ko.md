@@ -25,7 +25,7 @@ ST5b(09장)의 기준이다. 셸의 Output Log 자리 패널(16.3절 4)을 실�
 1. `EditorShellArgs`(EditorShellApi): `LogSystem* logs`, `SharedPtr<RingLogSink> logSink`(둘 다 없을 수 있다 — 함께 있거나 함께 없다. 일부만이면 `RunShell`이 `InvalidArguments`).
 2. 호스트 `Run`: `ToolLog()`가 있으면 고리를 만들고 `AddSink`, 범위 끝에서 `RemoveSink`. 실패는 Warning이고 두 칸을 비운 채 셸을 부른다. `RemoveSink`가 실패하면(출력 스레드가 sink에서 돌아오지 않음 — Busy) Error를 남기고 고리를 일부러 놓지 않는다(등록된 채 부수면 Fatal — 프로세스 끝까지 둔다).
 3. 셸 `RegisterShellPanels`: 고리가 있으면 Output Log 패널 내용 함수가 `OutputLog`를 만든다(셸 글꼴의 `FontTextShaper`, 클립보드 `platform::ReadClipboardText`·`WriteClipboardText`). 만든 부품은 `ShellOutputLog`가 약한 참조로 기억한다(self-test가 읽는다 — 탭을 닫으면 부품이 사라진다). 고리가 없으면 STD40 안내 패널이다.
-4. 기본 배치: Tool Parts 위, Output Log 아래(높이 30% — UE 기본 배치처럼 로그는 아래 따로). 한 묶음 탭이면 Output Log가 가려 처음에 보이지 않는다. 기본 배치가 바뀌므로 `ShellLayoutVersion`을 2로 올린다(20장 STD32 — 저장된 판 1 배치는 기본 배치로 돌아간다). 기본 배치를 만들려고 `PanelRegistry::Dock`(등록 패널을 다른 패널 옆에 붙임)을 더한다.
+4. 기본 배치(20.9절 STD157로 바뀜 — 지금은 레벨 뷰포트 자리 아래): Tool Parts 위, Output Log 아래(높이 30% — UE 기본 배치처럼 로그는 아래 따로). 한 묶음 탭이면 Output Log가 가려 처음에 보이지 않는다. 기본 배치가 바뀌므로 `ShellLayoutVersion`을 2로 올린다(20장 STD32 — 저장된 판 1 배치는 기본 배치로 돌아간다). 기본 배치를 만들려고 `PanelRegistry::Dock`(등록 패널을 다른 패널 옆에 붙임)을 더한다.
 5. 셸 문자열: `Panel.OutputLog.Unavailable`("Log output is not available in this run."). 앞의 자리 안내 `Panel.OutputLog.Hint`는 지운다.
 
 ### 21.4 시험

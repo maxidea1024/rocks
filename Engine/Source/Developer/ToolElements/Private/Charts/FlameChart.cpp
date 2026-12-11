@@ -3,6 +3,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
@@ -11,6 +12,7 @@
 #include <ToolElements/Charts/ChartTicks.h>
 #include <ToolElements/Charts/FlameChart.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -40,6 +42,26 @@ constexpr float LuminanceR = 0.3f;
 constexpr float LuminanceG = 0.59f;
 constexpr float LuminanceB = 0.11f;
 constexpr float ByteScale = 1.0f / 255.0f;
+// 접근성 요약 문구다(제목은 차트 제목, 수는 plural, 고른 구간 이름은 실행 중 값).
+constexpr TextLiteral FlameSummaryText =
+    Loc("ToolElements.FlameChart.Summary",
+        "{Title}: {Tracks, plural, one {# track} other {# tracks}}, "
+        "{Events, plural, one {# event} other {# events}}",
+        {.note = "Screen reader summary of a flame chart; Title is the chart title."});
+constexpr TextLiteral FlameUntitledSummaryText =
+    Loc("ToolElements.FlameChart.UntitledSummary",
+        "{Tracks, plural, one {# track} other {# tracks}}, "
+        "{Events, plural, one {# event} other {# events}}",
+        {.note = "Screen reader summary of a flame chart without a title."});
+constexpr TextLiteral FlameSelectedSummaryText =
+    Loc("ToolElements.FlameChart.SelectedSummary", "{Summary}; selected {Name}",
+        {.note = "Summary is the chart summary; Name is the selected event name."});
+// hover 툴팁 문구다(이름·길이·시작은 실행 중 값).
+constexpr TextLiteral FlameEventToolTipText =
+    Loc("ToolElements.FlameChart.EventToolTip", "{Name}\nDuration: {Duration}\nStart: {Start}",
+        {.note = "Tooltip of a profiler event; Duration and Start are times such as 1.25 ms."});
+// 이름 없는 구간을 툴팁에 보일 기호다.
+constexpr TextLiteral FlameUnnamedEventText = Invariant("-");
 
 Brush Solid() noexcept {
     Brush brush;
@@ -80,11 +102,10 @@ usize FirstEndingAfter(Span<const double> maxEnd, double t) noexcept {
 
 // 트랙 하나다: 이름 레이블(트리 밖), 깊이별 구간(빌림)과 앞쪽 최대 끝 시각.
 struct FlameChart::Track {
-    explicit Track(Allocator& allocator) noexcept
-        : name(allocator), depths(allocator), maxEnds(allocator) {
+    explicit Track(Allocator& allocator) noexcept : depths(allocator), maxEnds(allocator) {
     }
 
-    String name;
+    Text name;
     SharedPtr<TextLabel> label;
     Array<Span<const FlameEvent>> depths;
     Array<Array<double>> maxEnds;
@@ -95,21 +116,20 @@ FlameChart::FlameChart(Allocator& allocator, SharedPtr<TextShaper> shaper,
                        Platform platform) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
       names_(allocator), tracks_(allocator), boxes_(allocator), texts_(allocator),
-      textPool_(allocator), ticks_(allocator), rulerLabels_(allocator), summary_(allocator),
-      scratch_(allocator) {
+      textPool_(allocator), ticks_(allocator), rulerLabels_(allocator), scratch_(allocator) {
     // 눈금자 글자·구간 글자가 위젯 밖으로 나가지 않게 자른다(UE EWidgetClipping::ClipToBounds).
     SetClipToBounds(true);
 }
 
 FlameChart::~FlameChart() noexcept = default;
 
-Result<SharedPtr<TextLabel>> FlameChart::MakeLabel(StringView text) noexcept {
+Result<SharedPtr<TextLabel>> FlameChart::MakeValueLabel(StringView text) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     if (!label) {
         return label;
     }
 
-    auto shaped = ShapeLabel(*label.Value(), text);
+    auto shaped = ShapeValueLabel(*label.Value(), text);
     if (!shaped) {
         return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
     }
@@ -117,7 +137,7 @@ Result<SharedPtr<TextLabel>> FlameChart::MakeLabel(StringView text) noexcept {
     return label;
 }
 
-Result<void> FlameChart::ShapeLabel(TextLabel& label, StringView text) noexcept {
+Result<void> FlameChart::ShapeValueLabel(TextLabel& label, StringView text) noexcept {
     if (label.GetText() == text && !text.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -125,6 +145,50 @@ Result<void> FlameChart::ShapeLabel(TextLabel& label, StringView text) noexcept 
     Text value = Text::FromValue(text);
 
     return shaper_->Shape(label, value, fontSize_);
+}
+
+Result<SharedPtr<TextLabel>> FlameChart::MakeNameLabel(const Text& text) noexcept {
+    auto label = MakePlainLabel(allocator_, shaper_, text, fontSize_);
+    if (!label) {
+        return label;
+    }
+
+    // 해석·셰이핑 실패는 레이블이 Error로 남기고 원문 패턴이나 앞 글자를 둔다(붙기 전에 만들어
+    // 문맥 훅이 풀 때와 같은 결과). 할당 실패만 오류다.
+    if (const UiHostServices* host = FindUiHostServices(); host && host->TextContext().IsValid()) {
+        if (auto refreshed = label.Value()->RefreshText(host->TextContext());
+            !refreshed && refreshed.Error() == ErrorCode::OutOfMemory) {
+            return Result<SharedPtr<TextLabel>>::Failure(refreshed.Error());
+        }
+    }
+
+    return label;
+}
+
+void FlameChart::ApplyTextContext(const UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    if (!initialized_) {
+        return;
+    }
+
+    // 레이블이 실패를 Error로 남기고 앞 글자나 원문 패턴을 둔다. 첫 실패(무효 문맥이면
+    // InvalidArgument — 문맥 없는 호스트)를 함께 남긴다.
+    const TextContextSnapshot& context = host.TextContext();
+    auto refreshed = title_->RefreshText(context);
+    for (usize i = 0; i < tracks_.Size(); ++i) {
+        if (auto track = tracks_[i]->label->RefreshText(context); refreshed && !track) {
+            refreshed = Move(track);
+        }
+    }
+
+    if (!refreshed) {
+        Log::Error(LogFlameChart,
+                   "The flame chart could not refresh its title and track names: {Error}",
+                   ErrorCodeName(refreshed.Error()));
+    }
+
+    InvalidateArrangement();
+    InvalidatePaint();
 }
 
 void FlameChart::ApplyStyles(const UiHostServices& host) noexcept {
@@ -143,6 +207,10 @@ const TextLabel* FlameChart::Title() const noexcept {
     return title_.Get();
 }
 
+const TextLabel* FlameChart::TrackLabel(usize track) const noexcept {
+    return track < tracks_.Size() ? tracks_[track]->label.Get() : nullptr;
+}
+
 Result<void> FlameChart::Initialize(Args&& args) noexcept {
     if (initialized_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
@@ -154,12 +222,13 @@ Result<void> FlameChart::Initialize(Args&& args) noexcept {
 
     fontSize_ = args.fontSize > 0 ? args.fontSize : SmallFontSize;
     layout_ = args.layout;
-    auto title = MakeLabel(args.title);
+    auto title = MakeNameLabel(BlankIfEmpty(args.title));
     if (!title) {
         return Result<void>::Failure(title.Error());
     }
 
     title_ = title.Value();
+    titleText_ = args.title.Clone();
     // 고름 외곽선·범위 띠는 오버레이 자식이 그린다(고름이 바뀐 프레임에 구간을 다시 기록하지 않게).
     auto highlight = SharedPtr<FlameHighlight>::TryMake(allocator_, allocator_);
     if (!highlight) {
@@ -178,7 +247,6 @@ Result<void> FlameChart::Initialize(Args&& args) noexcept {
     }
 
     initialized_ = true;
-    UpdateSummary();
     return Result<void>::Success();
 }
 
@@ -202,29 +270,32 @@ Result<void> FlameChart::SetNames(Span<const StringView> names) noexcept {
     return Result<void>::Success();
 }
 
-Result<usize> FlameChart::AddTrack(StringView name) noexcept {
+Result<usize> FlameChart::AddTrack(const Text& name) noexcept {
     if (!initialized_) {
         return Result<usize>::Failure(ErrorCode::NotReady);
     }
 
+    if (name.IsEmpty()) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto track = UniquePtr<Track>::TryMake(allocator_, allocator_);
-    auto label = MakeLabel(name);
-    if (!track || !label) {
-        return Result<usize>::Failure(ErrorCode::OutOfMemory);
+    if (!track) {
+        return Result<usize>::Failure(track.Error());
     }
 
-    auto named = track.Value()->name.TryAssign(name);
-    if (named) {
-        track.Value()->label = label.Value();
-        named = tracks_.TryPushBack(Move(track.Value()));
+    auto label = MakeNameLabel(name);
+    if (!label) {
+        return Result<usize>::Failure(label.Error());
     }
 
-    if (!named) {
-        return Result<usize>::Failure(named.Error());
+    track.Value()->name = name.Clone();
+    track.Value()->label = label.Value();
+    if (auto pushed = tracks_.TryPushBack(Move(track.Value())); !pushed) {
+        return Result<usize>::Failure(pushed.Error());
     }
 
     ViewChanged(false);
-    UpdateSummary();
     return Result<usize>::Success(tracks_.Size() - 1);
 }
 
@@ -244,7 +315,7 @@ Result<void> FlameChart::SetTrack(usize track, Span<const Span<const FlameEvent>
                 Log::Warning(LogFlameChart,
                              "Flame track {Track} rejected depth {Depth}: event {Index} is not "
                              "finite, ends before it starts or starts before the previous one",
-                             tracks_[track]->name.View(), depth, i);
+                             tracks_[track]->name.SourcePattern(), depth, i);
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
         }
@@ -298,7 +369,6 @@ Result<void> FlameChart::SetTrack(usize track, Span<const Span<const FlameEvent>
     }
 
     ViewChanged(false);
-    UpdateSummary();
     return Result<void>::Success();
 }
 
@@ -360,7 +430,6 @@ Result<void> FlameChart::SetSelected(Optional<FlameSelection> selection) noexcep
     } else {
         selected_.Reset();
         UpdateHighlight();
-        UpdateSummary();
     }
 
     return Result<void>::Success();
@@ -522,7 +591,7 @@ Result<void> FlameChart::AddEventText(const FlameEvent& event, float x1, float w
     }
 
     TextLabel& label = *textPool_[pool];
-    auto shaped = ShapeLabel(label, scratch_.View());
+    auto shaped = ShapeValueLabel(label, scratch_.View());
     if (!shaped) {
         return shaped;
     }
@@ -545,7 +614,7 @@ Result<void> FlameChart::AddEventText(const FlameEvent& event, float x1, float w
     }
 
     if (fits < scratch_.View().ByteCount()) {
-        shaped = ShapeLabel(label, scratch_.View().SliceBytes(0, fits));
+        shaped = ShapeValueLabel(label, scratch_.View().SliceBytes(0, fits));
         if (!shaped) {
             return shaped;
         }
@@ -674,7 +743,7 @@ Result<void> FlameChart::RebuildRulerLabels() noexcept {
         }
 
         if (used == rulerLabels_.Size()) {
-            auto made = MakeLabel(scratch_.View());
+            auto made = MakeValueLabel(scratch_.View());
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
@@ -683,7 +752,7 @@ Result<void> FlameChart::RebuildRulerLabels() noexcept {
             if (!added) {
                 return added;
             }
-        } else if (auto shaped = ShapeLabel(*rulerLabels_[used], scratch_.View()); !shaped) {
+        } else if (auto shaped = ShapeValueLabel(*rulerLabels_[used], scratch_.View()); !shaped) {
             return shaped;
         }
 
@@ -718,7 +787,6 @@ Result<void> FlameChart::Rebuild() noexcept {
     }
 
     viewDirty_ = false;
-    UpdateSummary();
     return rebuilt;
 }
 
@@ -764,33 +832,6 @@ void FlameChart::PullStep() noexcept {
     }
 
     pull_.Reset();
-}
-
-void FlameChart::UpdateSummary() noexcept {
-    summary_.Clear();
-    StringBuilder<> text(allocator_);
-    auto built = text.TryAppend(title_ ? title_->GetText() : StringView{});
-    if (built) {
-        built = text.TryAppendFormat(": {} tracks, {} events", tracks_.Size(), EventCount());
-    }
-
-    if (built && selected_) {
-        if (const FlameEvent* event = Event(*selected_)) {
-            built = text.TryAppend("; selected ");
-            if (built) {
-                built = text.TryAppend(EventName(*event));
-            }
-        }
-    }
-
-    if (built) {
-        built = summary_.TryAppend(text.View());
-    }
-
-    if (!built) {
-        Log::Warning(LogFlameChart, "The flame chart summary could not be built: {Error}",
-                     ErrorCodeName(built.Error()));
-    }
 }
 
 Vec2 FlameChart::ComputeDesiredSize(float) const noexcept {
@@ -984,7 +1025,6 @@ bool FlameChart::ModifierDown(uint32 user, bool control) const noexcept {
 void FlameChart::Select(const FlameSelection& selection, bool notify) noexcept {
     selected_ = selection;
     UpdateHighlight();
-    UpdateSummary();
     if (notify) {
         onSelected_.ExecuteIfBound(selection);
     }
@@ -1093,39 +1133,26 @@ Result<SharedPtr<Element>> FlameChart::MakeHoverToolTip() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
     }
 
-    // 이름·길이·시작이다.
-    StringBuilder<> text(allocator_);
-    scratch_.Clear();
+    // 이름·길이·시작이다(문구는 Loc, 값은 실행 중 값). 툴팁 창 트리 안이라 묶은 레이블이 그 창
+    // 언어를 따른다.
     const double duration = event->end - event->start;
-    auto built = text.TryAppend(EventName(*event));
-    if (built) {
-        built = text.TryAppend("\nDuration: ");
-    }
-
-    if (built) {
-        built = FormatChartTime(
-            duration, math::Max(duration * DurationPrecision, ChartTimeMinPrecision), scratch_);
-    }
-
-    if (built) {
-        built = text.TryAppend(scratch_.View());
-        scratch_.Clear();
-    }
-
-    if (built) {
-        built = text.TryAppend("\nStart: ");
-    }
-
+    String durationText(allocator_);
+    scratch_.Clear();
+    auto built = FormatChartTime(
+        duration, math::Max(duration * DurationPrecision, ChartTimeMinPrecision), durationText);
     if (built) {
         built = FormatChartTime(event->start, TimeTickPrecision(x_), scratch_);
     }
 
-    if (built) {
-        built = text.TryAppend(scratch_.View());
-    }
-
-    auto label =
-        built ? MakeLabel(text.View()) : Result<SharedPtr<TextLabel>>::Failure(built.Error());
+    const StringView name = EventName(*event);
+    Text shownName = name.IsEmpty() ? Text(FlameUnnamedEventText) : Text::FromValue(name);
+    auto label = built ? MakePlainLabel(allocator_, shaper_,
+                                        FlameEventToolTipText.Format(
+                                            {{"Name", shownName},
+                                             {"Duration", Text::FromValue(durationText.View())},
+                                             {"Start", Text::FromValue(scratch_.View())}}),
+                                        fontSize_)
+                       : Result<SharedPtr<TextLabel>>::Failure(built.Error());
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
@@ -1217,7 +1244,6 @@ PointerReply FlameChart::OnPointerEvent(const PointerEvent& event) noexcept {
         } else if (selected_) {
             selected_.Reset();
             UpdateHighlight();
-            UpdateSummary();
         }
 
         panning_ = true;
@@ -1394,7 +1420,20 @@ AccessibleRole FlameChart::GetAccessibleRole() const noexcept {
 }
 
 Text FlameChart::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(summary_.View());
+    // 질의 때 서식 Text로 만든다 — 읽는 창의 언어로 풀린다.
+    const usize tracks = tracks_.Size();
+    const usize events = EventCount();
+    Text summary = !titleText_.IsEmpty()
+                       ? FlameSummaryText.Format(
+                             {{"Title", titleText_}, {"Tracks", tracks}, {"Events", events}})
+                       : FlameUntitledSummaryText.Format({{"Tracks", tracks}, {"Events", events}});
+    const FlameEvent* event = selected_ ? Event(*selected_) : nullptr;
+    const StringView name = event ? EventName(*event) : StringView{};
+    if (name.IsEmpty()) {
+        return summary;
+    }
+
+    return FlameSelectedSummaryText.Format({{"Summary", summary}, {"Name", Text::FromValue(name)}});
 }
 
 } // namespace rocks::ui

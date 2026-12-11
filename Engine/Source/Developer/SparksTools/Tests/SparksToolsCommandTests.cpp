@@ -104,6 +104,53 @@ TEST(SparksTools_CheckNonAsciiFolder) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// `--schema` 폴더의 리터럴 사전(`*.sparkdict.json` — ScriptRuntime 24장 28.2절 h-D2)도 읽는다.
+TEST(SparksTools_CheckReadsLiteralDictionaries) {
+    SystemAllocator allocator;
+    TempFolder temp(allocator);
+    REQUIRE(temp.Write("Pkg/SparksPackage.json5", Manifest));
+    REQUIRE(temp.Write("Pkg/Main.spark", "fn F(): int {\n    return 1;\n}\n"));
+    REQUIRE(temp.Write("Schema/Game.sparkdict.json", "{\n\"format\": 2\n}\n"));
+    REQUIRE(temp.Write("Schema/notes.txt", "ignored\n"));
+    const String folder = temp.PathOf("Pkg");
+    const String schema = temp.PathOf("Schema");
+    const String shown = Slashed(allocator, schema.View());
+    const StringView arguments[] = {"check", "--schema", schema.View(), folder.View()};
+    {
+        BufferOutput output(allocator);
+        CHECK(RunCommand(allocator, platform::PhysicalFileSystem(), arguments, output) ==
+              ExitFailure);
+        StringBuilder<256> expected(allocator);
+        REQUIRE(
+            expected.TryAppendFormat("{}/Game.sparkdict.json:2:11: error S1121:", shown.View()));
+        CHECK(output.output.View().StartsWith(expected.View()));
+        CHECK(output.output.View().EndsWith("1 errors in 1 modules\n"));
+        CHECK(output.error.IsEmpty());
+    }
+
+    REQUIRE(temp.Write("Schema/Game.sparkdict.json",
+                       "{ \"format\": 1, \"tags\": { \"names\": [\"Damage\"] } }\n"));
+    {
+        BufferOutput output(allocator);
+        CHECK(RunCommand(allocator, platform::PhysicalFileSystem(), arguments, output) ==
+              ExitSuccess);
+        CHECK(output.output.View() == "0 errors in 1 modules\n");
+        CHECK(output.error.IsEmpty());
+    }
+
+    // 같은 종류의 절이 두 파일에 있으면 뒤 파일(이름 순)의 절이 S1121이다.
+    REQUIRE(temp.Write("Schema/More.sparkdict.json",
+                       "{\n\"format\": 1,\n\"tags\": { \"names\": [] }\n}\n"));
+    {
+        BufferOutput output(allocator);
+        CHECK(RunCommand(allocator, platform::PhysicalFileSystem(), arguments, output) ==
+              ExitFailure);
+        StringBuilder<256> expected(allocator);
+        REQUIRE(expected.TryAppendFormat("{}/More.sparkdict.json:3:9: error S1121:", shown.View()));
+        CHECK(output.output.View().StartsWith(expected.View()));
+    }
+}
+
 TEST(SparksTools_UsageErrors) {
     SystemAllocator allocator;
     struct Case {

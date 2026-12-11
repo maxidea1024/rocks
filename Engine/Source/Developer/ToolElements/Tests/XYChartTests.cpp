@@ -27,6 +27,19 @@ namespace {
 
 constexpr Vec2 ChartViewport{400, 240};
 constexpr usize ChartSamples = 101;
+// 언어 전환 시험의 제목·시리즈 이름이다.
+constexpr TextLiteral ChartTestTitle = Loc("Tests.XYChart.Title", "Latency");
+constexpr TextLiteral ChartTestSeries = Loc("Tests.XYChart.Series", "Frame");
+
+// 화면 판독기 글자를 그 요소가 붙은 창의 언어로 푼 것이다(트리 밖이면 원문 문맥).
+String ResolvedChartSummary(const Element& element, Allocator& allocator) noexcept {
+    String shown(allocator);
+    if (!element.GetAccessibleText(shown)) {
+        shown.Clear();
+    }
+
+    return shown;
+}
 
 struct ChartBench {
     SystemAllocator allocator;
@@ -40,7 +53,8 @@ struct ChartBench {
         auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
         auto made = shaper ? SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value())
                            : Result<SharedPtr<XYChart>>::Failure(shaper.Error());
-        if (!host || !made || !made.Value()->Initialize({.title = "Chart", .fontSize = 8}) ||
+        if (!host || !made ||
+            !made.Value()->Initialize({.title = Text::FromValue("Chart"), .fontSize = 8}) ||
             !host.Value()->TryAddChild(made.Value()) || !points.TryResize(samples)) {
             return false;
         }
@@ -52,7 +66,7 @@ struct ChartBench {
             points[i] = {x, x};
         }
 
-        auto series = chart->AddSeries("Linear", kind);
+        auto series = chart->AddSeries(Text::FromValue("Linear"), kind);
         if (!series || !chart->SetSeriesPoints(series.Value(), points.View(), 1)) {
             return false;
         }
@@ -148,8 +162,9 @@ TEST(ToolElements_XYChartReadoutOverlay) {
     auto cache = bench.app.UpdatePaintCache(Geometry::Root(ChartViewport, {}), 1);
     REQUIRE(cache);
     CHECK(cache.Value()->LastUpdate().paintCalls <= 2);
-    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
-        "Linear", StringComparison::CaseSensitive));
+    CHECK(ResolvedChartSummary(*bench.chart, bench.allocator)
+              .View()
+              .Contains("Linear", StringComparison::CaseSensitive));
     bench.app.ClearHover(0);
     CHECK(!bench.chart->ReadoutX());
 }
@@ -183,7 +198,7 @@ TEST(ToolElements_XYChartEmptyAndKinds) {
     auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
     auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value());
-    REQUIRE(chart && chart.Value()->Initialize({.title = "Empty"}));
+    REQUIRE(chart && chart.Value()->Initialize({.title = Text::FromValue("Empty")}));
     Application app(allocator);
     app.SetRoot(chart.Value());
     REQUIRE(app.UpdatePaintCache(Geometry::Root(ChartViewport, {}), 1));
@@ -224,7 +239,7 @@ TEST(ToolElements_XYChartNoDataFollowsTheHostLanguage) {
     auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
     auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value());
-    REQUIRE(chart && chart.Value()->Initialize({.title = "Empty"}));
+    REQUIRE(chart && chart.Value()->Initialize({.title = Text::FromValue("Empty")}));
     Application app(allocator);
     app.SetTextContextProvider(&provider);
     app.SetRoot(chart.Value());
@@ -246,6 +261,65 @@ TEST(ToolElements_XYChartNoDataFollowsTheHostLanguage) {
     app.Shutdown();
 }
 
+// 제목·범례(트리 안 레이블)와 판독 줄·접근성 요약의 이름이 붙은 창의 언어를 따른다. 빈 시리즈
+// 이름은 InvalidArgument다(Docs/Design/Localization 9.2d절 LZ2d4).
+TEST(ToolElements_XYChartNamesFollowTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(chart && chart.Value()->Initialize({.title = ChartTestTitle, .fontSize = 8}));
+    auto series = chart.Value()->AddSeries(ChartTestSeries, ChartSeriesKind::Line);
+    REQUIRE(series);
+    CHECK(chart.Value()->AddSeries(Text::FromValue(""), ChartSeriesKind::Line).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(chart.Value()->AddSeries(Text(), ChartSeriesKind::Line).Error() ==
+          ErrorCode::InvalidArgument);
+    const ChartPoint points[] = {{0, 1}, {1, 2}};
+    REQUIRE(chart.Value()->SetSeriesPoints(series.Value(), points, 1));
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(chart.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ChartViewport, {}), 1));
+    chart.Value()->SetReadoutX(1.0);
+    const ChartOverlay* overlay = nullptr;
+    const TextLabel* title = nullptr;
+    for (usize i = 0; i < chart.Value()->ChildCount(); ++i) {
+        Element* child = chart.Value()->ChildAt(i);
+        overlay = overlay ? overlay : ElementCast<ChartOverlay>(child);
+        const auto* label = ElementCast<TextLabel>(child);
+        title = title ? title : (label && label->GetText() == "Latency" ? label : nullptr);
+    }
+
+    auto* legend = ElementCast<ChartLegendItem>(chart.Value()->LegendItem(0));
+    REQUIRE(overlay && title && legend && legend->ChildCount() > 0);
+    const auto* legendLabel = ElementCast<TextLabel>(legend->ChildAt(0));
+    REQUIRE(legendLabel);
+    CHECK(legendLabel->GetText() == "Frame");
+    CHECK(overlay->Label()->GetText().Contains("Frame: ", StringComparison::CaseSensitive));
+    CHECK(ResolvedChartSummary(*chart.Value(), allocator)
+              .View()
+              .Contains("Latency: Frame", StringComparison::CaseSensitive));
+    const CatalogEntry entries[] = {{CodeKeyTextId(ChartTestTitle.Key()),
+                                     CodeTextSourceRevision(ChartTestTitle.Source()), "Latenz"},
+                                    {CodeKeyTextId(ChartTestSeries.Key()),
+                                     CodeTextSourceRevision(ChartTestSeries.Source()), "Bild"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    app.BeginFrame(FrameTime{});
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ChartViewport, {}), 1));
+    CHECK(title->GetText() == "Latenz");
+    CHECK(legendLabel->GetText() == "Bild");
+    // 판독 줄은 문맥 훅이 새 이름으로 다시 만든다.
+    CHECK(overlay->Label()->GetText().Contains("Bild: ", StringComparison::CaseSensitive));
+    CHECK(ResolvedChartSummary(*chart.Value(), allocator)
+              .View()
+              .Contains("Latenz: Bild", StringComparison::CaseSensitive));
+    app.Shutdown();
+}
+
 // sparkline: 자료에 맞춰 줄이고, 접근성 요약은 마지막·최소·최대다.
 TEST(ToolElements_SparklineSummarizes) {
     SystemAllocator allocator;
@@ -259,7 +333,7 @@ TEST(ToolElements_SparklineSummarizes) {
     app.SetRoot(spark.Value());
     REQUIRE(app.UpdatePaintCache(Geometry::Root(SparklineDefaultSize, {}), 1));
     CHECK(spark.Value()->ReducedPointCount() > 0);
-    CHECK(spark.Value()->DefaultAccessibleText().SourcePattern() ==
+    CHECK(ResolvedChartSummary(*spark.Value(), allocator).View() ==
           "last 9.00, min 1.00, max 9.00");
 }
 
@@ -331,8 +405,9 @@ TEST(ToolElements_XYChartLegendFollowsSeriesAndSummary) {
     bench.chart->Refresh();
     REQUIRE(bench.Paint());
     CHECK(legend->IsDashed() && legend->SwatchColor() == LinearColor(0, 1, 0, 1));
-    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
-        "; x 0", StringComparison::CaseSensitive));
+    CHECK(ResolvedChartSummary(*bench.chart, bench.allocator)
+              .View()
+              .Contains("; x 0", StringComparison::CaseSensitive));
 }
 
 // 아주 큰 값(눈금 글자가 지수 표기)도 줄이기를 한다. SI 접두어는 시리즈 선택이다.
@@ -344,13 +419,15 @@ TEST(ToolElements_XYChartHugeValuesStillReduce) {
     REQUIRE(bench.Paint());
     CHECK(bench.chart->ReducedPointCount(0) == 3);
     bench.chart->SetReadoutX(1.0);
-    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
-        "3.00e+19", StringComparison::CaseSensitive));
+    CHECK(ResolvedChartSummary(*bench.chart, bench.allocator)
+              .View()
+              .Contains("3.00e+19", StringComparison::CaseSensitive));
     // SI 접두어를 켜면 판독 값은 G 단위다(3e19 / 1e9).
     bench.chart->Series(0)->siPrefix = true;
     bench.chart->SetReadoutX(1.0);
-    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
-        " G", StringComparison::CaseSensitive));
+    CHECK(ResolvedChartSummary(*bench.chart, bench.allocator)
+              .View()
+              .Contains(" G", StringComparison::CaseSensitive));
 }
 
 // 줄인 점이 MaxPaintLinePoints를 넘는 넓은 차트는 선 기록을 끝점을 이어 나눈다(차트가 루트라
@@ -360,7 +437,7 @@ TEST(ToolElements_XYChartSplitsLongPolylines) {
     auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
     auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value());
-    REQUIRE(chart && chart.Value()->Initialize({.title = "Wide", .fontSize = 8}));
+    REQUIRE(chart && chart.Value()->Initialize({.title = Text::FromValue("Wide"), .fontSize = 8}));
     // 톱니 자료라 화소 열마다 최대·최소·마지막 세 점이 남는다(약 3 × 30000).
     Array<ChartPoint> points(allocator);
     REQUIRE(points.TryResize(300000));
@@ -368,7 +445,7 @@ TEST(ToolElements_XYChartSplitsLongPolylines) {
         points[i] = {static_cast<double>(i), (i % 2) == 0 ? 0.0 : 1.0 + static_cast<double>(i % 7)};
     }
 
-    auto series = chart.Value()->AddSeries("Saw", ChartSeriesKind::Line);
+    auto series = chart.Value()->AddSeries(Text::FromValue("Saw"), ChartSeriesKind::Line);
     REQUIRE(series && chart.Value()->SetSeriesPoints(series.Value(), points.View(), 1));
     Application app(allocator);
     app.SetRoot(chart.Value());
@@ -395,7 +472,7 @@ TEST(ToolElements_ChartLayoutFollowsTheme) {
     REQUIRE(bench.app.SetAppStyle(CoreStyleName));
     REQUIRE(bench.Make());
     XYChart& chart = *bench.chart;
-    auto second = chart.AddSeries("Second", ChartSeriesKind::Line);
+    auto second = chart.AddSeries(Text::FromValue("Second"), ChartSeriesKind::Line);
     REQUIRE(second);
     REQUIRE(chart.SetSeriesPoints(second.Value(), bench.points.View(), 1));
     REQUIRE(bench.Paint());

@@ -237,6 +237,48 @@ TEST(ToolElements_DockTransferAndRestorePreserveOpenTabs) {
     }
 }
 
+// 가장자리 붙이기(Docs/Design/RocksStrata 20.9절): 지금 트리 전체를 감싸 오른쪽 기둥이 된다 —
+// 뒤에 가운데 탭 아래에 붙인 묶음은 기둥 높이를 나누지 않는다. 빈 영역이면 루트가 되고, Center·
+// 모르는 id는 거부한다.
+TEST(ToolElements_DockAtEdgeWrapsTheWholeTree) {
+    SystemAllocator allocator;
+    DockManager main(allocator);
+    constexpr StringView ids[] = {"Viewport", "Outliner", "Details", "Log"};
+    for (StringView id : ids) {
+        auto header = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto panel = SharedPtr<Frame>::TryMake(allocator, allocator);
+        REQUIRE(header && panel);
+        REQUIRE(main.RegisterTab({id, header.Value(), panel.Value()}));
+    }
+
+    CHECK(main.DockAtEdge("Viewport", DockSide::Center).Error() == ErrorCode::InvalidArgument);
+    CHECK(main.DockAtEdge("Missing", DockSide::Right).Error() == ErrorCode::NotFound);
+    // 빈 영역에서는 그 탭이 루트다.
+    REQUIRE(main.DockAtEdge("Viewport", DockSide::Left));
+    CHECK(main.IsActive("Viewport"));
+    REQUIRE(main.Dock("Log", "Viewport", DockSide::Bottom, 0.3f));
+    REQUIRE(main.DockAtEdge("Outliner", DockSide::Right, 0.2f));
+    REQUIRE(main.Dock("Details", "Outliner", DockSide::Bottom, 0.6f));
+
+    Array<uint8> saved(allocator);
+    REQUIRE(main.SaveLayout(1, saved));
+    JsonDocument document(allocator);
+    REQUIRE(
+        document.Parse({reinterpret_cast<const char*>(saved.Data()), saved.Size()}).Succeeded());
+    // 맨 위는 가로 분할: 왼쪽 = 세로(Viewport | Log), 오른쪽 = 세로(Outliner | Details).
+    const auto root = document.Root().Find("root");
+    REQUIRE(root.Find("type").IsString());
+    CHECK(root.Find("type").GetString() == "horizontal");
+    const auto left = root.Find("first");
+    const auto right = root.Find("second");
+    CHECK(left.Find("type").GetString() == "vertical");
+    CHECK(left.Find("first").Find("activeTab").GetString() == "Viewport");
+    CHECK(left.Find("second").Find("activeTab").GetString() == "Log");
+    CHECK(right.Find("type").GetString() == "vertical");
+    CHECK(right.Find("first").Find("activeTab").GetString() == "Outliner");
+    CHECK(right.Find("second").Find("activeTab").GetString() == "Details");
+}
+
 TEST(ToolElements_DockJsonValidatesBeforeReplacingAndImportsLegacy) {
     SystemAllocator allocator;
     DockManager manager(allocator);

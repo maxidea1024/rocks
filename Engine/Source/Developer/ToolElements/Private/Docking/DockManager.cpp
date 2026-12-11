@@ -538,6 +538,24 @@ Result<void> DockManager::Dock(StringView id, StringView relativeTo, DockSide si
     return Place(i, tabs_[other].stack, side, MaxSize, share);
 }
 
+Result<void> DockManager::DockAtEdge(StringView id, DockSide side, float share) noexcept {
+    if (spawning_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    if (side == DockSide::Center) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize i = FindTab(id);
+    if (i == MaxSize) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 이미 루트 혼자인 탭은 그대로다(Place가 같은 묶음 한 탭을 거른다).
+    return Place(i, root_, side, MaxSize, share);
+}
+
 void DockManager::SetOnExternalDrop(Delegate<void(StringView, Vec2)>&& callback) noexcept {
     externalDrop_ = Move(callback);
 }
