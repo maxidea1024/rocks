@@ -426,6 +426,16 @@ void GlesDevice::SetTexture(ShaderStage stage, uint32 slot, TextureHandle handle
     boundTextures_[stageIndex][slot] = substitute ? white_.slot : handle.slot;
 }
 
+void GlesDevice::ClearTexture(ShaderStage stage, uint32 slot) noexcept {
+    const uint32 stageIndex = ConstantBufferStageIndex(stage);
+    if (stageIndex >= ConstantBufferStageCount || slot >= MaxResourceSlots) {
+        return;
+    }
+
+    // 기록 시작 때와 같은 빈 칸이다(그리기 때 흰 텍스처로 풀고 세지 않는다).
+    boundTextures_[stageIndex][slot] = {};
+}
+
 Result<void> GlesDevice::SetSampler(ShaderStage stage, uint32 slot,
                                     const SamplerDesc* sampler) noexcept {
     const uint32 stageIndex = ConstantBufferStageIndex(stage);
