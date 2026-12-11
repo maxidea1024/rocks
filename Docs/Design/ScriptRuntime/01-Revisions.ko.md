@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 145(2026-12-11): EI5b4c2 구현(19장 23.14절 — `Map<K, Text>` 클래스 필드·struct 멤버, Core 형식 지움 Map Text 값 칸 XF9b).
 - 개정 144(2026-12-11): EI5b4c1 구현(19장 23.13절 — `Array<Text>` 클래스 필드·struct 멤버, `Map<K, Text>`는 EI5b4c2까지 사유와 함께 거부).
 - 개정 143(2026-12-11): EI5b4b 구현(19장 23.12절 — Sparks struct `Text`·`Text?` 멤버는 엔진 Text 상자 멤버, 엔진 struct Text 멤버 그림 `imageTexts_`).
 - 개정 142(2026-12-11): EI5b4a 구현(19장 23.11절 — Sparks 클래스 `Text`·`Text?` 필드, VM host 값 같음 hook `SetHostValueHooks`·Text 값 같음은 `IsIdentical`, EI5b4를 b4a·b4b·b4c로 나눔). SparksVm 2.2절, SL 3.5절 보충.
