@@ -214,10 +214,10 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
   - 대상: 이전·새 경계 tile 목록의 합이다. 둘 다 없는 좌표는 앞뒤 모두 빈 tile이다.
   - 한쪽 목록에만 있는 좌표는 고른다(새로 짓거나 지운다).
   - 둘 다 있는 좌표는 바뀐 상자(이전 목록에만·새 목록에만 있는 상자 — 값 비교)의 거르기 상자(agent 반경만큼 넓힘)가 그 tile heightfield 범위(XY, 가장자리 포함)와 겹칠 때 고른다.
-  - 단, 남은 상자(두 목록 모두에 있음)의 거르기 상자 하나가 tile heightfield 범위 전체(XY 가장자리 포함·높이 범위)를 덮으면 고르지 않는다(거르기가 아무것도 지우지 않는다 — 큰 경계 안 가운데 tile).
+  - 단, 이전 경계의 거르기 상자 하나와 새 경계의 거르기 상자 하나가 모두 tile heightfield 범위 전체(XY 가장자리 포함·높이 범위)를 덮으면 고르지 않는다(거르기가 앞뒤 모두 아무것도 지우지 않는다 — 큰 경계 안 가운데 tile, 경계 하나를 옮기거나 키울 때 안쪽 tile — 재확인 L1).
   - 고르지 않은 좌표는 거르기 상자 집합과 경계 tile 소속이 같아 byte도 같다.
 - `BuildTile`: 경계 tile 범위 밖 좌표는 빈 tile이다(처음 빌드가 짓지 않는 좌표 — 이전에는 거르기 상자로만 비워 반경 안 이웃 좌표에 조각이 남을 수 있었다). `CommitTiles`가 그 자리 tile을 지운다.
-- Tick 순서: 지연 전체 다시 짓기 시각이 되었으면 전체 다시 짓기만 한다. 아니면 경계 바뀜 표지가 켜졌을 때 경계를 다시 모으고(`CollectNavBounds`) 유효한 navmesh마다 `UpdateBounds`를 부른다. 모든 agent에서 먼저 `BoundsChangedTiles`로 검사하고 좌표를 받는다. 모두 들어맞고 agent마다 좌표 수가 `NavMaxBoundsTileRebuilds`(32 — 동기 4 Tick 분) 이하일 때만 모든 agent에 `UpdateBounds`를 부르고(원자 — 리뷰 L1, 이 단계의 실패는 할당뿐이다) 좌표를 그 Tick의 대기 좌표에 더한다. 영역은 `AppendDirtyTiles`로 고른다(새 경계로 자른다). agent 사이 경계는 같고 tile 폭만 다르다.
+- Tick 순서: 지연 전체 다시 짓기 시각이 되었으면 전체 다시 짓기만 한다. 아니면 경계 바뀜 표지가 켜졌을 때 경계를 다시 모은다(`CollectNavBounds`). agent 하나라도 navmesh가 없으면 지연 전체 다시 짓기다(재확인 L2). 모든 agent에서 먼저 `BoundsChangedTiles`로 검사하고 좌표를 받는다. 모두 들어맞고 agent마다 좌표 수가 `NavMaxBoundsTileRebuilds`(32 — 동기 4 Tick 분) 이하일 때만 모든 agent에 `UpdateBounds`를 부르고(원자 — 리뷰 L1, 이 단계의 실패는 할당뿐이다) 좌표를 그 Tick의 대기 좌표에 더한다. 영역은 `AppendDirtyTiles`로 고른다(새 경계로 자른다). agent 사이 경계는 같고 tile 폭만 다르다.
 - 지연 전체 다시 짓기(UE 편집기 끌기 동안 한 번만): 다음 경우 경계 바뀜을 tile로 처리하지 않고 `NavBoundsRebuildDelay`(0.5초)를 센다.
   - 경계가 없다.
   - 유효한 navmesh가 없다(처음 빌드에 경계가 없었다).
@@ -239,7 +239,7 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
   - Game·Tryout World에서만 본다(UE는 GameMode이고 활성 tile 생성이 아닐 때 — 활성 tile은 NV4c).
   - 쌓는 영역 상자의 가장 긴 변(3D — UE `BoundsSize.GetMax()`)이 문턱을 넘으면 매번 Warning이다(원천 `component #slot`·표지·크기·문턱 — UE도 매번). 경계 volume의 이전·새 상자도 본다. 빈도 제한은 두지 않는다(리뷰 L3 — 기본 끔인 선택 진단이고 UE와 같다. 움직이는 큰 관여 형상은 Moved마다 남는다).
 - 시험:
-  - 빌더: `UpdateBounds`·`BoundsChangedTiles`의 들어맞음·각 실패와 실패 뒤 그대로, 경계를 바꾸고 `BoundsChangedTiles` 좌표만 다시 지으면 새 경계로 처음 지은 navmesh와 byte가 같음(합 상자 같음 — 빼기·넣기), 큰 경계 안 같은 높이 경계를 넣으면 좌표 없음, 빠진 경계의 좌표를 냄, 경계 밖 `BuildTile`은 빈 tile.
+  - 빌더: `UpdateBounds`·`BoundsChangedTiles`의 들어맞음·각 실패와 실패 뒤 그대로, 경계를 바꾸고 `BoundsChangedTiles` 좌표만 다시 지으면 새 경계로 처음 지은 navmesh와 byte가 같음(합 상자 같음 — 빼기·넣기), 큰 경계 안 같은 높이 경계를 넣으면 좌표 없음, 큰 경계 가장자리 경계는 그 둘레 열만, 경계 하나를 키우면 둘레 띠만(가운데 tile 없음), 빠진 경계의 좌표를 냄, 경계 밖 `BuildTile`은 빈 tile.
   - subsystem: 경계 셋(합 상자는 바깥 둘)에서 가운데 경계를 지우기·다시 놓기·옮기기마다 전체 빌드 수 그대로이고 tile byte = 전체 빌드. 고정 범위를 넘는 경계 이동은 0.5초 전에는 전체 빌드 수 그대로·뒤에 한 번이고, 세는 중 다시 옮기면 다시 셈. 경계를 모두 지우면 지연 뒤 빈 navmesh. `DynamicModifiersOnly`는 경계 바뀜을 받지 않음. 좌표 수가 상한을 넘는 경계 넣기는 지연 전체 다시 짓기.
   - 수집 Warning: 모르는 area 이름 장애물을 여러 번 다시 모아도 그 대상 Warning 하나, 다른 대상은 따로, 전체 빌드 뒤 다시 하나. 같은 대상의 다른 종류는 따로(빌더 없이 `NavCollectWarnings` 단위).
   - 큰 영역: 문턱을 넘는 이동은 Warning, 문턱 아래·0·Editor World는 없음. 설정 검사(음수 거부).
@@ -272,3 +272,4 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 22(2026-12-11): NV4a3b 상세 — 경계 영역과 `UpdateBounds`(고정 원점·높이·tile 자리 안이면 경계만 바꿈)·`AppendBoundsAreaTiles`·경계 밖 `BuildTile`은 빈 tile, 지연 전체 다시 짓기(`NavBoundsRebuildDelay` 0.5초, unscaled delta, 다시 오면 다시 셈), `NavCollectWarnings`로 수집 Warning 대상별 한 번, 설정 `dirtyAreaWarningSizeThreshold`(0 끔, Game·Tryout만).
 - 개정 23(2026-12-11): NV4a3b 구현 반영 — EndPlay 정리 중 통지 버림·`OnWorldEndPlay`가 실행 중 갱신을 멈춤, 큰 영역 Warning은 통지마다, 시험 목록.
 - 개정 24(2026-12-11): NV4a3b 리뷰 반영 — 경계 영역 대신 `BoundsChangedTiles`(소속·바뀐 거르기 상자 겹침, 남은 상자가 덮는 tile 제외)·좌표 수 상한 `NavMaxBoundsTileRebuilds`(32) 넘으면 지연 전체 다시 짓기, 모든 agent 검사 뒤 원자 적용, 수집 Warning은 (대상, 종류)별·전체 빌드마다 비움, 큰 영역 Warning 빈도 제한 없음 결정, 경계를 모두 지운 지연 동안의 질의.
+- 개정 25(2026-12-11): NV4a3b 재확인 반영 — `BoundsChangedTiles` 덮음 예외를 이전·새 경계 모두 덮음으로 넓힘(경계 하나를 옮기거나 키워도 둘레 띠만), navmesh 없는 agent는 지연 전체 다시 짓기로 문구 정정.
