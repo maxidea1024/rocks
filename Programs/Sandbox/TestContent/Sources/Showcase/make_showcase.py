@@ -83,6 +83,37 @@ TUNNEL_LAMP_LENGTH_CM = 30.0
 TUNNEL_LAMP_HALF_WIDTH_CM = 30.0
 TUNNEL_LAMP_COLOR = (4.0, 3.2, 2.2)
 
+# 먼 곳 무늬 거르기(20.15절)다. 무늬 좌표(한 주기 = 1)의 pixel당 주기 × detail이 START보다 작으면
+# 무늬 그대로, END보다 크면 한 주기 평균이다(주기 4 pixel → 2 pixel, Nyquist 0.5).
+PATTERN_FADE_START = 0.25
+PATTERN_FADE_END = 0.5
+# detail은 한 주기 안의 날카로운 변화 배수다.
+BAND_DETAIL = 2.0
+ABS_SINE_DETAIL = 2.0
+HATCH_DETAIL = 2.0
+CRT_TRIAD_DETAIL = 3.0
+THIN_LINE_DETAIL = 4.0
+NOISE_STREAK_DETAIL = 4.0
+CARBON_WEAVE_DETAIL = 6.0
+# 한 주기 평균(수치 적분 — 무늬 식을 2048 × 2048 표본으로 잰 값)이다.
+ABS_SINE_MEAN = 0.637
+HALF_BAND_MEAN = 0.5
+NOISE_MEAN = 0.5
+DENIM_TWILL_MEAN = 0.666
+HOLOGRAM_SCAN_MEAN = 0.55
+TARTAN_WIDE_MEAN = 0.510
+TARTAN_THIN_MEAN = 0.116
+TARTAN_CROSS_MEAN = 0.090
+LEAF_VEINS_MEAN = 0.033
+GRID_LINE_MEAN = 0.135
+CRT_TRIAD_MEAN = (0.33, 0.33, 0.34)
+BRICK_MORTAR_MEAN = 0.194
+HEX_GROUT_MEAN = 0.225
+TRUCHET_LINE_MEAN = 0.267
+POLKA_DOT_MEAN = 0.238
+SCALES_RIM_MEAN = 0.679
+CIRCUIT_COPPER_MEAN = 0.174
+
 # 구 둘레에 무늬 두 칸(UV 2 × 1)을 놓는 머티리얼의 U 밀기다. 구 UV 이음매를 카메라 반대쪽으로
 # 돌려 두었으므로 카메라 정면이 u 0.5, 곧 두 칸의 경계(2u = 1)에 온다. 반 칸 밀어 한 칸의 가운데가
 # 정면에 오게 한다(그러지 않으면 무늬가 정면에서 반으로 갈라져 보인다 — 사용자 발견 2026-12-11).
@@ -603,6 +634,12 @@ class Graph:
     def max_(self, a, b):
         return self.op("Material.Max", A=a, B=b)
 
+    def ddx(self, x):
+        return self.op("Material.Ddx", Value=x)
+
+    def ddy(self, x):
+        return self.op("Material.Ddy", Value=x)
+
     def dot(self, a, b):
         return self.op("Material.DotProduct", A=a, B=b)
 
@@ -792,6 +829,22 @@ def m_label(g):
             "(R title, G drop shadow, B subtitle); slate plate, shadowed light text.", {})
 
 
+def pattern_fade(g, coords, detail, channels=None):
+    """먼 곳 무늬 거르기 비율(20.15절)이다: 0은 무늬 그대로, 1은 평균.
+
+    coords는 무늬 좌표(한 주기 = 1)이고, channels가 "rg"면 2D 좌표의 두 성분 중 큰 폭을 쓴다.
+    """
+    width = g.add_(g.abs_(g.ddx(coords)), g.abs_(g.ddy(coords)))
+    if channels == "rg":
+        width = g.max_(g.mask(width, "r"), g.mask(width, "g"))
+    return g.smoothstep(PATTERN_FADE_START, PATTERN_FADE_END, g.mul(width, detail))
+
+
+def band_limit(g, pattern, mean, fade):
+    """무늬 값을 fade만큼 한 주기 평균 쪽으로 옮긴다(20.15절)."""
+    return g.lerp(pattern, mean, fade)
+
+
 def m_floor(g):
     # 월드 XY 100 cm 격자(T_ShowcaseFloor — 한 장이 2 × 2칸, 밉맵으로 먼 곳이 부드럽다)다. 선은 A
     # mask로 더 매끈하다(roughness 0.4, 칸은 0.7).
@@ -866,7 +919,9 @@ def m_velvet(g):
 
 
 def m_leaf(g):
-    veins = g.abs_(g.sin(g.mul(g.mask(g.uv(), "g"), 24.0)))
+    phase = g.mul(g.mask(g.uv(), "g"), 24.0)
+    veins = band_limit(g, g.abs_(g.sin(phase)), ABS_SINE_MEAN,
+                       pattern_fade(g, phase, ABS_SINE_DETAIL))
     g.surface("TwoSidedFoliage",
               BaseColor=g.lerp((0.08, 0.3, 0.03), (0.2, 0.45, 0.06), veins),
               Roughness=0.55,
@@ -905,8 +960,9 @@ def m_tinted_glass(g):
 
 def m_hologram(g):
     rim = g.fresnel(2.5, 0.0)
-    scan = g.smoothstep(0.4, 0.5, g.frac(g.sub(g.div(g.mask(g.world_position(), "b"), 6.0),
-                                               g.mul(g.time(), 0.4))))
+    phase = g.sub(g.div(g.mask(g.world_position(), "b"), 6.0), g.mul(g.time(), 0.4))
+    scan = band_limit(g, g.smoothstep(0.4, 0.5, g.frac(phase)), HOLOGRAM_SCAN_MEAN,
+                      pattern_fade(g, phase, BAND_DETAIL))
     glow = g.add_(g.mul(rim, 3.0), g.mul(scan, 0.6))
     g.surface("Unlit", EmissiveColor=g.mul((0.1, 0.8, 1.0), glow))
     return "Additive hologram: Fresnel rim and moving scan lines (world Z, Time).", {
@@ -1006,6 +1062,7 @@ def m_wobble(g):
 def m_stripes(g):
     moving = g.panner(g.uv(8.0, 1.0), (0.25, 0.0))
     band = g.smoothstep(0.45, 0.55, g.frac(g.mask(moving, "r")))
+    band = band_limit(g, band, HALF_BAND_MEAN, pattern_fade(g, g.mask(moving, "r"), BAND_DETAIL))
     g.surface("DefaultLit",
               BaseColor=(0.05, 0.05, 0.06),
               Roughness=0.4,
@@ -1047,6 +1104,7 @@ def m_carbon_fiber(g):
     along_u = g.abs_(g.sin(g.mul(g.mask(f, "g"), 3.0)))
     along_v = g.abs_(g.sin(g.mul(g.mask(f, "r"), 3.0)))
     weave = g.lerp(along_u, along_v, parity)
+    weave = band_limit(g, weave, ABS_SINE_MEAN, pattern_fade(g, uv, CARBON_WEAVE_DETAIL, "rg"))
     g.surface("ClearCoat",
               BaseColor=g.lerp((0.008, 0.008, 0.01), (0.08, 0.085, 0.09), weave),
               Metallic=0.4,
@@ -1165,7 +1223,9 @@ def m_spikes(g):
 def m_twist(g):
     z = g.mask(g.local_position(), "b")
     angle = g.mul(g.mul(z, 0.006), g.sin(g.mul(g.time(), 0.15)))
-    band = g.smoothstep(0.45, 0.55, g.frac(g.mul(g.mask(g.uv(), "r"), 12.0)))
+    phase = g.mul(g.mask(g.uv(), "r"), 12.0)
+    band = band_limit(g, g.smoothstep(0.45, 0.55, g.frac(phase)), HALF_BAND_MEAN,
+                      pattern_fade(g, phase, BAND_DETAIL))
     g.surface("DefaultLit",
               BaseColor=g.lerp((0.9, 0.86, 0.8), (0.8, 0.08, 0.06), band),
               Roughness=0.25)
@@ -1193,6 +1253,7 @@ def m_scanner(g):
     band = g.sphere_mask(g.world_position(), center, 30.0, 0.85)
     uv = g.uv(24.0, 12.0)
     grid = g.smoothstep(0.9, 0.96, g.max_(g.mask(g.frac(uv), "r"), g.mask(g.frac(uv), "g")))
+    grid = band_limit(g, grid, GRID_LINE_MEAN, pattern_fade(g, uv, THIN_LINE_DETAIL, "rg"))
     glow = g.add_(g.mul(band, 1.5), g.mul(g.mul(grid, band), 6.0))
     g.surface("DefaultLit",
               BaseColor=(0.05, 0.05, 0.06),
@@ -1345,6 +1406,7 @@ def m_brushed_steel(g):
     uv = g.uv()
     streak = g.append(g.append(g.mul(g.mask(uv, "r"), 6.0), g.mul(g.mask(uv, "g"), 900.0)), 0.0)
     lines = g.noise(streak, "GradientALU", 1.0, levels=2)
+    lines = band_limit(g, lines, NOISE_MEAN, pattern_fade(g, g.mask(streak, "g"), NOISE_STREAK_DETAIL))
     g.surface("DefaultLit",
               BaseColor=g.lerp((0.5, 0.51, 0.52), (0.66, 0.67, 0.68), lines),
               Metallic=1.0,
@@ -1468,12 +1530,14 @@ def m_ice(g):
     crack = g.abs_(g.sub(g.noise(g.local_position(), "GradientALU", 0.04, levels=2), 0.5))
     cracks = g.one_minus(g.smoothstep(0.0, 0.03, crack))
     edge = g.fresnel(4.0, 0.04)
+    # 자기 굴절(UE 기본 — 20.11절)이 오려 붙인 상처럼 보이지 않게 가운데도 반쯤 덮는다.
     g.surface("DefaultLit",
-              BaseColor=g.lerp((0.7, 0.86, 1.0), (0.95, 0.98, 1.0), cracks),
+              BaseColor=g.lerp((0.55, 0.78, 0.95), (0.92, 0.97, 1.0), cracks),
               Roughness=g.lerp(0.05, 0.3, cracks),
               Specular=0.5,
-              Opacity=g.saturate(g.add_(g.lerp(0.2, 0.65, edge), g.mul(cracks, 0.4))))
-    g.out(Refraction=(1.31, 0.0, 0.0))
+              Opacity=g.saturate(g.add_(g.lerp(0.5, 0.85, edge), g.mul(cracks, 0.4))))
+    # 가운데는 거의 휘지 않고 가장자리만 IOR만큼 휜다(Lerp(1, IOR, Fresnel) — 20.11절).
+    g.out(Refraction=g.append(g.append(g.lerp(1.0, 1.31, edge), 0.0), 0.0))
     props = dict(LIGHT_TRANSLUCENCY)
     props.update(REFRACTION_IOR)
     return "Ice: lit translucent refraction (IOR 1.31) with white noise cracks.", props
@@ -1481,13 +1545,14 @@ def m_ice(g):
 
 def m_honey(g):
     edge = g.fresnel(4.0, 0.04)
+    # 진한 꿀은 거의 덮고(자기 굴절이 덜 보임 — 20.11절) 안쪽 빛은 발광으로 낸다.
     g.surface("DefaultLit",
-              BaseColor=(1.0, 0.55, 0.06),
+              BaseColor=(0.7, 0.3, 0.02),
               Roughness=0.04,
               Specular=0.5,
-              EmissiveColor=(0.25, 0.09, 0.0),
-              Opacity=g.lerp(0.55, 0.85, edge))
-    g.out(Refraction=(1.5, 0.0, 0.0))
+              EmissiveColor=(0.25, 0.07, 0.0),
+              Opacity=g.lerp(0.8, 0.95, edge))
+    g.out(Refraction=g.append(g.append(g.lerp(1.0, 1.5, edge), 0.0), 0.0))
     props = dict(LIGHT_TRANSLUCENCY)
     props.update(REFRACTION_IOR)
     return "Honey: dense amber refraction (IOR 1.5) with a warm inner glow.", props
@@ -1526,8 +1591,9 @@ def m_terracotta(g):
 # 줄 9: 직물·부드러운 표면.
 def m_denim(g):
     uv = g.uv()
-    twill = g.smoothstep(0.35, 0.65, g.abs_(g.sin(g.mul(g.add_(g.mask(uv, "r"), g.mask(uv, "g")),
-                                                         160.0))))
+    phase = g.mul(g.add_(g.mask(uv, "r"), g.mask(uv, "g")), 160.0)
+    twill = g.smoothstep(0.35, 0.65, g.abs_(g.sin(phase)))
+    twill = band_limit(g, twill, DENIM_TWILL_MEAN, pattern_fade(g, phase, ABS_SINE_DETAIL))
     g.surface("Cloth",
               BaseColor=g.lerp((0.04, 0.07, 0.17), (0.17, 0.24, 0.42), twill),
               Roughness=0.8,
@@ -1549,6 +1615,8 @@ def m_knit_wool(g):
     uv = g.uv()
     vee = g.mul(g.abs_(g.sub(g.frac(g.mul(g.mask(uv, "g"), 45.0)), 0.5)), 1.2)
     knit = g.abs_(g.sin(g.add_(g.mul(g.mask(uv, "r"), 90.0), vee)))
+    knit = band_limit(g, knit, ABS_SINE_MEAN,
+                      pattern_fade(g, g.mul(uv, (90.0, 45.0)), ABS_SINE_DETAIL, "rg"))
     g.surface("Cloth",
               BaseColor=g.lerp((0.45, 0.36, 0.24), (0.78, 0.68, 0.52), knit),
               Roughness=0.95,
@@ -1567,6 +1635,10 @@ def m_tartan(g):
     wide = g.max_(band(fu, 0.55, 0.85, 0.04), band(fv, 0.55, 0.85, 0.04))
     thin = g.max_(band(fu, 0.3, 0.36, 0.02), band(fv, 0.3, 0.36, 0.02))
     cross = g.mul(band(fu, 0.55, 0.85, 0.04), band(fv, 0.55, 0.85, 0.04))
+    fade = pattern_fade(g, uv, THIN_LINE_DETAIL, "rg")
+    wide = band_limit(g, wide, TARTAN_WIDE_MEAN, fade)
+    thin = band_limit(g, thin, TARTAN_THIN_MEAN, fade)
+    cross = band_limit(g, cross, TARTAN_CROSS_MEAN, fade)
     color = g.lerp((0.04, 0.06, 0.18), (0.05, 0.25, 0.1), wide)
     color = g.lerp(color, (0.7, 0.05, 0.05), thin)
     g.surface("Cloth",
@@ -1594,6 +1666,8 @@ def m_leaf_veins(g):
     side_phase = g.frac(g.add_(g.mul(across, 3.0), g.mul(g.mask(uv, "g"), 12.0)))
     side = g.one_minus(g.smoothstep(0.0, 0.03, g.abs_(g.sub(side_phase, 0.5))))
     veins = g.max_(main, g.mul(side, 0.7))
+    veins = band_limit(g, veins, LEAF_VEINS_MEAN,
+                       pattern_fade(g, g.mul(uv, (4.0, 12.0)), THIN_LINE_DETAIL, "rg"))
     g.surface("TwoSidedFoliage",
               BaseColor=g.lerp((0.07, 0.26, 0.03), (0.55, 0.65, 0.18), veins),
               Roughness=0.5,
@@ -1646,17 +1720,25 @@ def m_hatching(g):
     lit = npr_lambert(g)
     uv = g.uv()
     u, v = g.mask(uv, "r"), g.mask(uv, "g")
-    first = g.step(g.frac(g.mul(g.add_(u, v), 70.0)), g.mul(g.one_minus(lit), 0.8))
-    second = g.step(g.frac(g.mul(g.sub(u, v), 70.0)), g.mul(g.saturate(g.sub(0.55, lit)), 1.2))
-    ink = g.max_(first, second)
+    first_cover = g.mul(g.one_minus(lit), 0.8)
+    second_cover = g.mul(g.saturate(g.sub(0.55, lit)), 1.2)
+    first = g.step(g.frac(g.mul(g.add_(u, v), 70.0)), first_cover)
+    second = g.step(g.frac(g.mul(g.sub(u, v), 70.0)), second_cover)
+    # 먼 곳은 선이 덮는 비율(= Step 문턱)로 흐린다.
+    fade = pattern_fade(g, g.mul(uv, 70.0), HATCH_DETAIL, "rg")
+    ink = g.max_(band_limit(g, first, first_cover, fade), band_limit(g, second, second_cover, fade))
     g.surface("Unlit", EmissiveColor=g.lerp((0.96, 0.93, 0.86), (0.12, 0.12, 0.18), ink))
     return "Hatching: diagonal ink lines, cross-hatched in the shadow (Step on N.L).", {}
 
 
 def m_halftone(g):
     radius = g.mul(g.one_minus(npr_lambert(g)), 0.62)
-    distance = g.distance(g.frac(g.uv(48.0, 24.0)), (0.5, 0.5))
+    uv = g.uv(48.0, 24.0)
+    distance = g.distance(g.frac(uv), (0.5, 0.5))
     dots = g.one_minus(g.smoothstep(g.sub(radius, 0.04), radius, distance))
+    # 먼 곳은 점이 덮는 비율(π r², 칸을 넘으면 1)로 흐린다.
+    cover = g.saturate(g.mul(g.mul(radius, radius), math.pi))
+    dots = band_limit(g, dots, cover, pattern_fade(g, uv, BAND_DETAIL, "rg"))
     g.surface("Unlit", EmissiveColor=g.lerp((0.98, 0.95, 0.86), (0.88, 0.12, 0.36), dots))
     return "Halftone: printed dots that grow in the shadow (N.L drives the dot size).", {}
 
@@ -1688,9 +1770,11 @@ def m_posterize(g):
 
 
 def m_blueprint(g):
-    f = g.frac(g.uv(32.0, 16.0))
+    uv = g.uv(32.0, 16.0)
+    f = g.frac(uv)
     lines = g.max_(g.smoothstep(0.45, 0.48, g.abs_(g.sub(g.mask(f, "r"), 0.5))),
                    g.smoothstep(0.45, 0.48, g.abs_(g.sub(g.mask(f, "g"), 0.5))))
+    lines = band_limit(g, lines, GRID_LINE_MEAN, pattern_fade(g, uv, THIN_LINE_DETAIL, "rg"))
     glow = g.add_(g.add_((0.04, 0.16, 0.45), g.mul(lines, (0.35, 0.55, 0.9))),
                   g.mul(g.fresnel(2.5, 0.0), (0.6, 0.85, 1.2)))
     g.surface("Unlit", EmissiveColor=glow)
@@ -1771,12 +1855,18 @@ def m_crt_screen(g):
     uv = g.uv()
     u, v = g.mask(uv, "r"), g.mask(uv, "g")
     image = hue_wheel(g, g.add_(g.mul(v, 1.5), g.mul(g.time(), 0.08)))
-    scan = g.add_(0.65, g.mul(g.abs_(g.sin(g.mul(v, 240.0))), 0.35))
-    triad = g.frac(g.mul(u, 220.0))
+    scan_phase = g.mul(v, 240.0)
+    scan_line = band_limit(g, g.abs_(g.sin(scan_phase)), ABS_SINE_MEAN,
+                           pattern_fade(g, scan_phase, ABS_SINE_DETAIL))
+    scan = g.add_(0.65, g.mul(scan_line, 0.35))
+    triad_phase = g.mul(u, 220.0)
+    triad = g.frac(triad_phase)
     red = g.one_minus(g.smoothstep(0.30, 0.36, triad))
     green = g.mul(g.smoothstep(0.30, 0.36, triad), g.one_minus(g.smoothstep(0.63, 0.69, triad)))
     blue = g.smoothstep(0.63, 0.69, triad)
     phosphor = g.append(g.append(red, green), blue)
+    phosphor = band_limit(g, phosphor, CRT_TRIAD_MEAN,
+                          pattern_fade(g, triad_phase, CRT_TRIAD_DETAIL))
     g.surface("Unlit", EmissiveColor=g.mul(g.mul(g.mul(image, phosphor), scan), 3.0))
     return "CRT screen: scan lines and RGB phosphor triads over a scrolling image.", {}
 
@@ -1807,6 +1897,7 @@ def m_bricks(g):
     # 벽돌은 가로 4 : 세로 1이라 가로 줄눈 거리에 4를 곱해 같은 두께로 본다.
     edge = g.min_(g.mul(g.min_(fx, g.one_minus(fx)), 4.0), g.min_(fy, g.one_minus(fy)))
     mortar = g.one_minus(g.smoothstep(0.06, 0.1, edge))
+    mortar = band_limit(g, mortar, BRICK_MORTAR_MEAN, pattern_fade(g, uv, THIN_LINE_DETAIL, "rg"))
     tint = g.mask(cell_random(g, g.append(g.floor(u), row)), "r")
     brick = g.mul((0.55, 0.2, 0.12), g.lerp(0.75, 1.15, tint))
     g.surface("DefaultLit",
@@ -1826,6 +1917,7 @@ def m_hex_tiles(g):
     local = g.lerp(b, a, nearer_a)
     edge_distance = g.max_(g.dot(g.abs_(local), half), g.abs_(g.mask(local, "r")))
     grout = g.smoothstep(0.42, 0.46, edge_distance)
+    grout = band_limit(g, grout, HEX_GROUT_MEAN, pattern_fade(g, p, THIN_LINE_DETAIL, "rg"))
     # 중심 × 2의 X가 두 격자에서 홀·짝으로 갈려 이웃 칸이 같은 Cellnoise 칸에 들지 않는다(+0.25는
     # 정수 경계에서 floor가 흔들리지 않게 비킨다).
     center = g.add_(g.mul(g.sub(p, local), 2.0), 0.25)
@@ -1846,6 +1938,7 @@ def m_truchet(g):
     near = g.min_(g.abs_(g.sub(g.distance(turned, (0.0, 0.0)), 0.5)),
                   g.abs_(g.sub(g.distance(turned, (1.0, 1.0)), 0.5)))
     line = g.one_minus(g.smoothstep(0.07, 0.1, near))
+    line = band_limit(g, line, TRUCHET_LINE_MEAN, pattern_fade(g, uv, THIN_LINE_DETAIL, "rg"))
     g.surface("DefaultLit",
               BaseColor=g.lerp((0.93, 0.9, 0.82), (0.08, 0.3, 0.45), line),
               Roughness=0.4)
@@ -1853,8 +1946,10 @@ def m_truchet(g):
 
 
 def m_polka_dots(g):
-    distance = g.distance(g.frac(g.uv(16.0, 8.0)), (0.5, 0.5))
+    uv = g.uv(16.0, 8.0)
+    distance = g.distance(g.frac(uv), (0.5, 0.5))
     dots = g.one_minus(g.smoothstep(0.26, 0.29, distance))
+    dots = band_limit(g, dots, POLKA_DOT_MEAN, pattern_fade(g, uv, BAND_DETAIL, "rg"))
     g.surface("DefaultLit",
               BaseColor=g.lerp((0.96, 0.82, 0.18), (0.82, 0.12, 0.3), dots),
               Roughness=0.3)
@@ -1865,6 +1960,7 @@ def m_chevron(g):
     uv = g.uv(10.0, 10.0)
     zig = g.frac(g.add_(g.mask(uv, "g"), g.abs_(g.sub(g.frac(g.mask(uv, "r")), 0.5))))
     band = g.smoothstep(0.47, 0.53, zig)
+    band = band_limit(g, band, HALF_BAND_MEAN, pattern_fade(g, uv, THIN_LINE_DETAIL, "rg"))
     g.surface("DefaultLit",
               BaseColor=g.lerp((0.05, 0.35, 0.4), (0.95, 0.9, 0.8), band),
               Roughness=0.45)
@@ -1887,6 +1983,7 @@ def m_scales(g):
     row = g.floor(g.mask(uv, "g"))
     f = g.frac(g.append(g.add_(g.mask(uv, "r"), g.frac(g.mul(row, 0.5))), g.mask(uv, "g")))
     rim = g.smoothstep(0.35, 0.55, g.distance(f, (0.5, 0.0)))
+    rim = band_limit(g, rim, SCALES_RIM_MEAN, pattern_fade(g, uv, BAND_DETAIL, "rg"))
     sheen = hue_wheel(g, g.add_(g.mul(g.fresnel(2.0, 0.0), 0.6), 0.35))
     g.surface("DefaultLit",
               BaseColor=g.mul(g.lerp((0.05, 0.35, 0.3), sheen, 0.5), g.lerp(1.0, 0.35, rim)),
@@ -1905,6 +2002,7 @@ def m_circuit(g):
     pad = g.mul(g.one_minus(g.smoothstep(0.16, 0.2, g.distance(f, (0.5, 0.5)))),
                 g.step(0.7, g.mask(random, "g")))
     copper = g.max_(trace, pad)
+    copper = band_limit(g, copper, CIRCUIT_COPPER_MEAN, pattern_fade(g, uv, THIN_LINE_DETAIL, "rg"))
     diagonal = g.add_(g.mask(uv, "r"), g.mask(uv, "g"))
     pulse = g.smoothstep(0.85, 1.0, g.frac(g.sub(g.mul(diagonal, 0.05), g.mul(g.time(), 0.3))))
     g.surface("DefaultLit",

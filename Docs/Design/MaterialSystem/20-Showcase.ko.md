@@ -137,6 +137,7 @@ Sandbox --engine --window --showcase materials
 | SC12 | 자동 투어(20.12절) — 사용자 요청(2026-12-11, "카메라 워크로 루프를 돌며 살펴보게")으로 SC7보다 앞당김 | 경로 검사 통과, 투어 화면 자체 확인 | 끝 |
 | SC13 | 갤러리 12줄(20.13절) — 사용자 요청(2026-12-11, "훨씬 더 다양한 머티리얼")으로 SC7보다 앞당김 | 91 머티리얼 쿠킹 성공, 96 전시물 화면 자체 확인, 시험 통과 | 끝 |
 | SC14 | 터널 도입(20.14절) — 사용자 요청(2026-12-11, "어두운 터널을 지나 노출이 밝아지며") | 도입 경로 검사·터널 노출 화면 검사 통과, 노출 변화 capture 자체 확인 | 끝(후처리 볼륨 view 연결은 EngineRuntime 28.4.1절) |
+| SC15 | 먼 곳 무늬 거르기(20.15절) — 사용자 보고(2026-12-12, "멀리 가면 Denim·Carbon Fiber에 깜빡임") | 오버뷰 연속 프레임 차이가 줄고 가까운 무늬는 그대로(capture 자체 확인), 시험 통과 | 끝(Carbon Fiber 자리 프레임 차이 1.22 → 0.71) |
 
 - 지평선 바로 위 검은 띠(바닥을 10 km로 넓혀도 그대로)는 하늘·안개 렌더 쪽 현상이라 이 장 범위 밖이다.
 - engine-runtime 병합 뒤 화면 노출이 전보다 밝다(자동 노출 — 쇼케이스에는 노출을 고정할 post process 볼륨 액터가 아직 없다). 그래서 바닥·이름표 판을 어둡게 잡았다.
@@ -182,7 +183,7 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 
 - **반투명 패스의 scene depth·color 공급(렌더 — 해결 2026-12-12).** 머티리얼 문맥의 `MaterialContextSceneDepthAt`·`SceneColorAt`·`SceneTexture*`는 `MATERIAL_SUPPLY_SCENE`이 정의된 패스에서만 실제 값이다. 처음에는 그 공급을 정의하는 반투명 패스가 없어 DepthFade가 늘 opacity 0을 냈다(연기에 넣었더니 사라짐). 렌더 RS5f1(cf57d20b2 — Renderer 28.7절)이 투명 pass(일반·Modulate·분리 반투명)에 SceneDepth·SceneColor·CustomDepth 등을 주어, `M_Smoke`에 DepthFade(25 cm)를 되돌리고 SceneColor 전시물 `M_Frosted`(Frosted Glass)를 더했다. 갤러리 96칸이 차 있어 Crystal 자리를 바꿨다(Glass·Water·Ice·Honey와 같은 IOR 굴절로 겹치고, 화면 공간 굴절의 깊이 되돌림 경계가 가장 크게 드러난 전시물 — 20.14절 주의). Ghost(AlphaComposite)·Hologram 등 블렌드 모드 전시는 하나씩이라 남긴다. 굴절 누적 pass의 SceneColor는 0이다(UE와 같음).
 - **view 시간 공급(고침 — 개정 103).** 월드 렌더 view의 `time`·`realTime`·`deltaTime`을 아무도 채우지 않아 머티리얼 Time·Panner·Rotator가 0에 멈춰 있었다(쇼케이스 Lava·Hologram·Wobble·Scanner·Swirl 등이 정지 — 사용자 발견). `RenderSceneConnection::BuildFrame`이 view 공급 함수를 부르기 전에 월드 시계로 채운다(Renderer 23장 RS0b 송신, UE `UWorld::GetTime()`). `deltaTime`은 시간 배율을 곱한 delta이고 pause에도 흐른다(UE `DeltaTimeSeconds` — LevelTick.cpp, pause는 `TimeSeconds`만 멈춘다). 같은 값이 자동 노출 적응 시간이기도 해서(그전에는 0이라 첫 프레임 목표에 머묾) 월드 화면 노출이 이제 시간에 따라 적응한다(UE와 같음). 그래서 월드 화면 자식 실행(`CheckWorldScreen`)도 `--fixed-frame-delta`로 돌린다(노출 적응이 기계 속도에 달리지 않는다).
-- **굴절이 반투명 자신까지 휨(렌더 — 접수 2026-12-11).** 굴절 구체(Glass·Water·Crystal·Ice·Honey) 안에 구체 자신의 색·하이라이트가 작게 엇나간 상("알")으로 한 번 더 보인다(사용자 발견 — Ice·Honey·Crystal이 "망가진 것처럼"). RS5c 적용 pass가 방금 그린 반투명을 포함한 SceneColor 전체를 왜곡하기 때문이다. UE 5.8은 distortion이 있으면 일반 반투명을 분리 버퍼에 그리고 장면색만 왜곡한 뒤 합성한다(`DeferredShadingRenderer.cpp:4011–4026` — "non self distortion"). 렌더 세션이 그 구조로 고치기로 했고, 고친 뒤 굴절 줄을 다시 capture로 본다. 쇼케이스 머티리얼은 그대로 둔다.
+- **굴절이 반투명 자신까지 휨(렌더 — 접수 2026-12-11).** 굴절 구체(Glass·Water·Crystal·Ice·Honey) 안에 구체 자신의 색·하이라이트가 작게 엇나간 상("알")으로 한 번 더 보인다(사용자 발견 — Ice·Honey·Crystal이 "망가진 것처럼"). RS5c 적용 pass가 방금 그린 반투명을 포함한 SceneColor 전체를 왜곡하기 때문이다. UE 5.8은 `r.Translucency.StandardSeparated`가 1일 때만 일반 반투명을 분리 버퍼에 그리고 장면색만 왜곡한 뒤 합성한다(`DeferredShadingRenderer.cpp:4011–4026`, `SceneRendering.cpp:3325`). 기본값은 0이라(`SceneRendering.cpp:413`) UE 기본도 자기 굴절이 보인다. 렌더가 분리 구조를 넣고(RS5c) 기본을 UE와 같은 0으로 맞췄다(0a9952548 — 분리하면 Glass 뒤 Water 같은 다른 반투명이 굴절에 안 보인다). 그래서 자기 굴절은 UE와 같은 한계로 두고 머티리얼로 덜 보이게 한다: Ice·Honey는 가운데 불투명도가 낮아 표면은 뚫린 듯하고 안쪽에 엇나간 상만 오려 붙인 듯 보였다(사용자 보고 2026-12-12). Ice는 불투명도를 가운데 0.5–가장자리 0.85(전 0.2–0.65)로 올리고 바탕색을 옅은 얼음 파랑(0.55, 0.78, 0.95)으로 했다. Honey는 불투명도를 0.8–0.95(전 0.55–0.85)로 올리고, 바탕색 (0.7, 0.3, 0.02)·발광 (0.25, 0.07, 0.0)으로 진한 호박색으로 했다(0.9, 0.45, 0.04는 조명 아래 옅은 노랑으로 보였다). 불투명도만으로는 모자란다. 굴절 pass가 실루엣 안 전체를 밀어 읽어서 표면 자신은 가운데 작은 상으로만 남는다(Honey capture에서 호박색이 안쪽 알에만 보임). 그래서 두 전시물의 Refraction을 UE 문서의 흔한 꼴인 Lerp(1, IOR, Fresnel)로 바꿨다(Fresnel 지수 4, 기본 반사 0.04 — 바탕색 쪽 `edge`와 같은 값). 가운데는 거의 휘지 않아 표면이 제자리에 보이고, 가장자리만 IOR만큼 휜다. 이름표의 IOR(1.31·1.5)은 가장자리 값이다.
 - **2 × 1 UV 무늬의 정면 이음매(고침).** Swirl·Portal·Custom HLSL(Mandelbrot)은 `frac(uv × (2, 1))`로 구 둘레에 무늬 두 칸을 놓는데, 구 UV 이음매를 카메라 반대쪽으로 돌려 두어 정면(u 0.5)이 두 칸의 경계였다 — 무늬가 정면에서 반으로 갈라져 보였다(사용자 발견, 리뷰 지적). 생성 스크립트가 U를 반 칸(`FRONT_TILE_SHIFT`) 밀어 한 칸의 가운데를 정면에 둔다. 더 잘게 나눈 무늬(24 × 12 등)와 이어지는 타일 텍스처는 칸 경계가 보이지 않아 그대로다.
 - **Custom HLSL 문맥 인자 이름(머티리얼).** Custom 함수의 첫 인자가 `c`라(06-IR AdvancedNodes — UE `Parameters` 자리) 사용자 코드가 지역 변수 `c`를 선언하면 "redefinition of 'c'"로 컴파일이 실패한다. 한 글자 이름은 셰이더 코드에서 흔하므로 UE처럼 `Parameters`(또는 충돌하기 어려운 이름)로 바꾸는 것을 MPQ 항목으로 검토한다. 그때까지 쇼케이스 코드는 `c`를 쓰지 않는다.
 
@@ -238,3 +239,40 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 - **바뀐 결정(사용자 확인 2026-12-11 — "어두운 곳에서 밝은 곳 나왔는데 한참 최대 밝기로 오랫동안 있음").** 처음에는 최소 = 최대(EV −2)로 터널 안 노출을 고정했다(UE `bValidRange` 거짓 — 적응 없이 바로 그 값). 그러면 출구가 화면을 채워 가는 6–12초 내내 노출이 묶여 화면이 하얗게 날아간 채로 남고, 나온 뒤에야 적응을 시작해 20초까지 가라앉았다. 하한만 걸면 어두운 터널과 날아간 출구는 그대로이고, 다가가는 동안 눈이 적응하듯 가라앉는다.
 - **시험(화면).** `--showcase-self-test`에 터널 노출 검사를 더한다: `--showcase materials --showcase-tour --frames N --fixed-frame-delta --capture`로 (가) 터널 안(6초) 벽 자리 평균이 어둡고 출구 너머 하늘이 날아가며, (나) 출구에 닿을 때(12초) 하늘이 6초보다 가라앉아 있다(다가가는 동안 노출이 따라 내려감). 자리는 화면 비율로 왼쪽 벽(0.08, 0.5)·출구 너머 하늘(0.5, 0.33)의 49 × 49 pixel RGB 평균이다. 문턱: 벽 ≤ 64(잰 값 31 — 볼륨이 없으면 약 120으로 열린다), 하늘 ≥ 200(243), 12초 하늘 ≤ 6초 하늘 × 0.9(204 — 0.84; 고정 노출이었다면 날아간 채 약 1.0). 자식 실행은 두 번이고 `[Error]` 줄이 없어야 한다. 쿠킹이 없거나 자식 프로세스를 띄울 수 없으면 NOT RUN이다.
 - **주의(화면 공간 굴절 — UE와 같음, 고치지 않음).** 굴절은 장면색을 화면에서 옮겨 읽는다(UE와 같은 식 — 법선 × (IOR − 1)). 그래서 (가) 실제 유리구처럼 뒤 풍경 전체가 거꾸로 작게 비치지 않고 바로 뒤 화면이 확대된 듯 보인다 — Glass 안에 뒷줄 받침대·이름표는 보이지만 화면에서 그 위에 있는 뒷줄 구는 닿지 않는다(사용자 발견 2026-12-11). (나) 옮긴 자리에 굴절 표면보다 가까운 물체가 있으면 왜곡을 0으로 되돌린다(UE `PostProcessUVDistortion` — `DistortionCommon.ush:89–97`, Refraction Depth Bias 0이면 1 cm 안에서 바뀜). 옮기는 거리가 큰 IOR 2.4 Crystal에서 그 경계가 구 가운데에 오려 붙인 듯한 직사각형으로 드러났다(사용자 발견 — "오려 붙인 것 같아 보임"). 렌더는 그대로 두고 쇼케이스 Crystal IOR을 1.8로 낮췄다가(이름표도 같이), 개정 106에서 Crystal 자리를 SceneColor 간유리 `M_Frosted`로 바꿨다. 분리 반투명(Renderer 28.4.1절, Rocks 기본 켬 — UE 기본 끔)이면 다른 반투명 구가 굴절에 비치지 않는다(UE StandardSeparated=1과 같음). 분리 합성은 휜 장면 × a 위에 유리 자신의 조명 색을 왜곡 없이 더하므로(UE Merge와 같음), 처음 Glass(base color 0.92)는 흰 diffuse 층이 원판 전체를 덮어 뿌옇고 뒷줄 밝은 구의 대비가 눌려 사라진 듯 보였다(렌더 분석 2026-12-12, 렌더러 결함 아님 — Renderer 28.4.1절 주의). 개정 106에서 Glass base color를 0.02로 낮춰 반사로만 보이게 했다.
+
+## 20.15 먼 곳 무늬 거르기(SC15)
+
+사용자 보고(2026-12-12): 멀리서 보면 Denim·Carbon Fiber 같은 구가 깜빡이고, 가까이 가면 괜찮다.
+
+- **원인.** 수식(Sine·Frac·Step·SmoothStep)으로 그린 반복 무늬에는 mip이 없다. 무늬 한 주기가 2 pixel보다 작아지면(Nyquist) pixel 값이 표본 자리에 따라 갈린다. TAA jitter가 프레임마다 표본 자리를 옮기니 같은 pixel이 밝았다 어두웠다 한다. 오버뷰 연속 프레임(투어 1200–1201) 차이 이미지에서 Carbon Fiber 구가 가장 크게 바뀌었다. UE도 수식 무늬는 같다. 콘텐츠가 직접 걸러야 하는 일이라 엔진은 바꾸지 않는다.
+- **방법.** 무늬 좌표(무늬 한 주기 = 1)의 화면 미분으로 pixel당 주기 수를 잰다: w = max(|ddx|+|ddy|)(성분별, 2D면 큰 쪽) × detail. detail은 한 주기 안의 날카로운 변화 배수다(Abs Sine 2, 가는 선 4, Carbon Fiber 칸 안 줄 6). fade = SmoothStep(0.25, 0.5, w)로 무늬 값을 한 주기 평균 쪽으로 Lerp한다. 주기가 4 pixel보다 크면 무늬 그대로, 2 pixel 아래면 평균이다(`PATTERN_FADE_START`·`PATTERN_FADE_END`). 평균은 한 주기 수치 적분 값(생성 스크립트의 이름 있는 상수)이다. 문턱이 조명에 따라 바뀌는 무늬(Hatching·Halftone)는 평균도 식이다(덮는 비율 = 문턱). 도우미는 `make_showcase.py`의 `pattern_fade`(좌표·detail → fade)와 `band_limit`(무늬·평균·fade)이며 `Material.Ddx`·`Ddy`를 쓴다.
+- **대상.**
+
+| 머티리얼 | 거르는 값 | 좌표 | detail | 평균 |
+|---|---|---|---|---|
+| Denim | twill | (u+v) × 160 | 2 | 0.666 |
+| Knit Wool | knit | (u × 90, v × 45) | 2 | 0.637 |
+| Carbon Fiber | weave | UV 24 × 12 | 6 | 0.637 |
+| Tartan | wide·thin·cross | UV 10 × 5 | 4 | 0.510·0.116·0.090 |
+| Leaf | veins | v × 24 | 2 | 0.637 |
+| Leaf Veins | veins | (u × 4, v × 12) | 4 | 0.033 |
+| Twist | band | u × 12 | 2 | 0.5 |
+| Stripes | band | Panner U | 2 | 0.5 |
+| Hologram | scan | 월드 Z ÷ 6 cm | 2 | 0.55 |
+| Scanner | grid | UV 24 × 12 | 4 | 0.135 |
+| Brushed Steel | lines(Noise) | v × 900 | 4 | 0.5 |
+| Hatching | 두 방향 선 | UV × 70(대각 위상이라 폭이 두 배) | 2 | 문턱(0.8 × (1 − N·L), 1.2 × (0.55 − N·L)) |
+| Halftone | dots | UV 48 × 24 | 2 | min(1, π r²) |
+| Blueprint | lines | UV 32 × 16 | 4 | 0.135 |
+| CRT Screen | scan·triad | v × 240, u × 220 | 2·3 | 0.637·(0.33, 0.33, 0.34) |
+| Bricks | mortar | UV 6 × 12 | 4 | 0.194 |
+| Hex Tiles | grout | UV 12 × 6 | 4 | 0.225 |
+| Truchet | line | UV 12 × 6 | 4 | 0.267 |
+| Polka Dots | dots | UV 16 × 8 | 2 | 0.238 |
+| Chevron | band | UV 10 × 10 | 4 | 0.5 |
+| Scales | rim | UV 16 × 16 | 2 | 0.679 |
+| Circuit | copper | UV 24 × 12 | 4 | 0.174 |
+
+- **빼는 것.** 마스크 전시물(Perforated·Chainlink)은 opacity mask를 평균으로 바꾸면 덮는 면적이 달라진다. 그래서 거르지 않는다(Chainlink는 alpha to coverage로 가장자리를 부드럽게 한다). 주기가 수십 cm 이상인 Noise 무늬(Marble·Wood·Sand·Onyx·Damascus)와 화면에 큰 무늬(Plasma·Swirl·Portal·Pulse Rings), Custom 노드(Mandelbrot)도 뺀다.
+- **주의.** UV u 이음매에서는 미분이 튀어 1 pixel 폭 줄이 평균 색이 된다. 극 쪽은 u가 몰려 무늬가 먼저 평균이 된다(그 자리는 원래 앨리어싱이 가장 심하다). 바닥의 비스듬한 깜빡임은 텍스처 이방성 배율 문제라 렌더 과제다(품질별 이방성, 공유 샘플러를 World 그룹 이방성으로 — 렌더 RS5f2 뒤).
+- **확인.** 오버뷰 연속 프레임(1200·1201) 차이 이미지를 고치기 전후로 비교한다. 가까운 투어 capture에서 무늬가 그대로인지 본다. `--showcase-self-test`가 통과해야 한다(색 표본 Leaf Veins·Blueprint·Scales는 평균 쪽으로 가도 색 비율이 유지된다).
