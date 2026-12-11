@@ -44,6 +44,9 @@ struct HeightFogInputs {
     IntVec2 renderSize;
     // View·Fog 상수가 묶인 공유 상수 묶음이다(값으로 잡는다).
     const SharedConstantBindings* bindings = nullptr;
+    // 먼 하늘빛 LUT(28.8절 RS5g — 장면 LUT의 distantSkyLight, 대기가 없으면
+    // CreateSkyAtmosphereBlackLut의 1×1 검정)다. 필수다.
+    GraphTexture distantSkyLightLut;
 };
 
 // 엔진 집합에서 안개 pass 셰이더를 연다(표본별 판은 장치에 표본 빈도 shading이 있을 때만 —
@@ -54,7 +57,8 @@ ROCKS_RENDERER_API Result<void> OpenHeightFog(Allocator& allocator, ShaderSet& s
                                               const SharedConstantSlotTable& slots,
                                               HeightFogShaders& out) noexcept;
 
-// view 하나의 안개 pass를 넣는다(SceneColor Load·섞기, view 사각형 viewport·scissor). 실패: 그
+// view 하나의 안개 pass를 넣는다(SceneColor Load·섞기, view 사각형 viewport·scissor). 실패:
+// bindings·먼 하늘빛 LUT가 없음 InvalidArgument(LUT는 Log Error), 그
 // 표본 수의 셰이더가 열리지 않음(표본 빈도 shading 없음·1·2·4 밖) Unsupported — Log Error, 그래프
 // arena·파이프라인 오류(그래프 오류로도 남는다).
 ROCKS_RENDERER_API Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache,

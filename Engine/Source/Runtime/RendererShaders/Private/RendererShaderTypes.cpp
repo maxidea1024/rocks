@@ -646,8 +646,8 @@ constexpr shader::ShaderTypeDesc MakeSceneColorCopyMsaaPixel() noexcept {
 constexpr shader::ShaderTypeDesc SceneColorCopyPixelDesc = MakeSceneColorCopyPixel();
 constexpr shader::ShaderTypeDesc SceneColorCopyMsaaPixelDesc = MakeSceneColorCopyMsaaPixel();
 
-// sky atmosphere LUT CS 넷과 하늘 pass PS(28.5절 RS5d2 — 정점 입력 축·퍼뮤테이션 없음, 모든
-// 형식)다.
+// sky atmosphere LUT CS 다섯과 하늘 pass PS(28.5절 RS5d2·28.8절 RS5g — 정점 입력 축·퍼뮤테이션
+// 없음, 모든 형식)다.
 constexpr shader::ShaderParameterLayout SkyAtmosphereLutLayouts[] = {
     shader::ShaderParameterLayoutOf<ViewConstants>(),
     shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
@@ -671,6 +671,8 @@ constexpr shader::ShaderTypeDesc SkyViewLutComputeDesc =
 constexpr shader::ShaderTypeDesc SkyAerialPerspectiveVolumeComputeDesc =
     MakeSkyAtmosphereLutCompute(SkyAerialPerspectiveVolumeComputeType,
                                 "SkyAerialPerspectiveVolumeCompute");
+constexpr shader::ShaderTypeDesc SkyDistantLightLutComputeDesc =
+    MakeSkyAtmosphereLutCompute(SkyDistantLightLutComputeType, "SkyDistantLightLutCompute");
 
 // sky light capture CS 넷(30.2절 RS7a1 — 정점 입력 축·퍼뮤테이션 없음, 모든 형식)이다. capture는
 // SkyAtmosphere·Fog 상수(capture 위치 값)와 대기 LUT를, 축소·필터·SH는 cube 원본과 대상을 쓴다.
@@ -862,6 +864,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,
                                                    &SkyAerialPerspectiveVolumeComputeDesc,
+                                                   &SkyDistantLightLutComputeDesc,
                                                    &SkyAtmospherePixelDesc,
                                                    &HeightFogMsaaPixelDesc,
                                                    &SkyAtmosphereMsaaPixelDesc,

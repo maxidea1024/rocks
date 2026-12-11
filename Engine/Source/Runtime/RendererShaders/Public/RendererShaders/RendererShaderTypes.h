@@ -182,13 +182,15 @@ inline constexpr uint32 EyeAdaptationGroupSize = 64;
 inline constexpr uint32 CombineLutGroupSide = 8;
 inline constexpr uint32 CombineLutSize = 32;
 // sky atmosphere(28.5절 RS5d2, 원문 /Engine/Private/Sky/SkyAtmosphereLuts.rsf·SkyAtmospherePass.rsf
-// — 엔진 타입, 퍼뮤테이션 없음): LUT CS 넷(파라미터 View·SkyAtmosphere·SkyAtmosphereLuts — 쓰기
-// slot 0은 lutTarget 또는 volumeTarget)과 하늘 pass PS(View·SkyAtmosphere·SkyAtmospherePass, VS는
-// FullscreenTriangleVertex, 출력은 SceneColor One·SrcAlpha 블렌드)다.
+// — 엔진 타입, 퍼뮤테이션 없음): LUT CS 다섯(파라미터 View·SkyAtmosphere·SkyAtmosphereLuts — 쓰기
+// slot 0은 lutTarget 또는 volumeTarget, 먼 하늘빛은 28.8절 RS5g)과 하늘 pass
+// PS(View·SkyAtmosphere·SkyAtmospherePass, VS는 FullscreenTriangleVertex, 출력은 SceneColor
+// One·SrcAlpha 블렌드)다.
 ROCKS_SHADER_TYPE_NAME(SkyTransmittanceLutComputeType, "SkyTransmittanceLutCompute");
 ROCKS_SHADER_TYPE_NAME(SkyMultiScatteringLutComputeType, "SkyMultiScatteringLutCompute");
 ROCKS_SHADER_TYPE_NAME(SkyViewLutComputeType, "SkyViewLutCompute");
 ROCKS_SHADER_TYPE_NAME(SkyAerialPerspectiveVolumeComputeType, "SkyAerialPerspectiveVolumeCompute");
+ROCKS_SHADER_TYPE_NAME(SkyDistantLightLutComputeType, "SkyDistantLightLutCompute");
 ROCKS_SHADER_TYPE_NAME(SkyAtmospherePixelType, "SkyAtmospherePixel");
 // sky atmosphere LUT CS의 쓰기 대상 이름과 group 크기(2D 8×8, AP 4×4×4)다.
 inline constexpr char SkyLutTargetName[] = "lutTarget";

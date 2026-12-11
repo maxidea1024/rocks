@@ -2434,6 +2434,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
 
                 inputs.transmittanceLut = luts.transmittance;
                 inputs.multiScatteringLut = luts.multiScattering;
+                inputs.distantSkyLightLut = luts.distantSkyLight;
             }
 
             auto captured = AddSkyLightCapturePasses(graph, cache, *shaders_, skyLight_, inputs);
@@ -4930,10 +4931,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // sky atmosphere(28.5절 RS5d2 — 불투명 조명 뒤, 안개 앞, 두 경로): 장면 LUT 둘(장면에 한
         // 번), view LUT 둘, 하늘 pass(renderInMainPass일 때)다. SkyAtmosphere 상수는 투명 pass도
         // 쓰고(대기 없는 view는 0 상수), 투명 pass는 AP 볼륨(대기가 없으면 빈 볼륨 — RS5d3)을
-        // 읽는다.
+        // 읽는다. 안개·투명 pass는 먼 하늘빛 LUT(28.8절 RS5g — 대기가 없으면 1×1 검정)를 읽는다.
         const bool translucentDraws = drawMaterials && !view.translucentBatches.IsEmpty();
         ConstantBlock* skyConstants = nullptr;
         GraphTexture skyAerialPerspective{};
+        GraphTexture skyDistantLight{};
         if (drawMaterials && (view.skyAtmosphere || translucentDraws)) {
             auto skyBlock = SkyAtmosphereConstantBlock(buffers, viewIndex);
             if (!skyBlock) {
@@ -4980,6 +4982,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             output.skyTransmittanceLut = skySceneLuts.transmittance;
             output.skyMultiScatteringLut = skySceneLuts.multiScattering;
+            output.skyDistantLightLut = skySceneLuts.distantSkyLight;
+            skyDistantLight = skySceneLuts.distantSkyLight;
             output.skyViewLut = viewLuts.Value().skyView;
             output.skyAerialPerspectiveVolume = viewLuts.Value().aerialPerspective;
             skyAerialPerspective = viewLuts.Value().aerialPerspective;
@@ -5008,6 +5012,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
 
             skyAerialPerspective = empty.Value();
+        }
+
+        if (drawMaterials && (view.fog || translucentDraws) && skyDistantLight.IsNull()) {
+            auto black = CreateSkyAtmosphereBlackLut(graph, "SkyDistantLightBlackLut");
+            if (!black) {
+                return Result<void>::Failure(black.Error());
+            }
+
+            skyDistantLight = black.Value();
         }
 
         // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는
@@ -5049,6 +5062,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             fogInputs.viewRectMin = view.view.viewRectMin;
             fogInputs.renderSize = view.view.renderSize;
             fogInputs.bindings = fogBindings;
+            fogInputs.distantSkyLightLut = skyDistantLight;
             if (auto added = AddHeightFogPass(graph, cache, *shaders_, heightFog_, fogInputs);
                 !added) {
                 return added;
@@ -5248,6 +5262,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
+            translucentParameters->skyDistantLightLut.texture = skyDistantLight;
             GraphDepthTarget translucentDepth;
             translucentDepth.texture = depthAttachment;
             translucentDepth.depthLoad = GraphLoadAction::Load;
@@ -5262,6 +5277,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .BufferView(lightGridOutput.gridView, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
+                .Texture(skyDistantLight, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)

@@ -70,9 +70,11 @@ struct SkyLightCaptureInputs {
     // View·SkyAtmosphere·Fog 상수(capture 위치 값 — 대기가 없으면 0 상수, 안개가 없으면
     // NoHeightFogConstants)가 묶인 묶음이다.
     const SharedConstantBindings* bindings = nullptr;
-    // 대기 LUT 둘(대기가 없으면 null — 1×1 검은 텍스처를 대신 묶는다)이다.
+    // 대기 LUT 셋(대기가 없으면 null — 1×1 검은 텍스처를 대신 묶는다)이다. 먼 하늘빛 LUT는 capture
+    // 안개의 하늘 ambient(28.8절 RS5g)다.
     GraphTexture transmittanceLut{};
     GraphTexture multiScatteringLut{};
+    GraphTexture distantSkyLightLut{};
     // cube 크기(ResolveSkyLightCubemapResolution 결과)와 capture 노출(30.2절 — real-time 2⁻⁴)이다.
     uint32 size = 0;
     float exposure = 1.0f;

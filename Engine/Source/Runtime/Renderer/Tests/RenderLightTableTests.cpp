@@ -669,6 +669,28 @@ TEST(RenderLightTable_OrthographicAndEqualPriority) {
     CHECK(visible.directional[2] == 4);
     CHECK(visible.directional[3] == 5);
     CHECK(visible.droppedDirectional == 1);
+    // 장면 대표 directional은 view 목록의 첫 광원과 같다(28.8.1절 — 같은 우선순위면 행 순).
+    CHECK(table.FirstDirectionalLight() == &table.Desc(visible.directional[0]));
+}
+
+// 시험: 장면 대표 directional(안개 방향성 광원 대체 — 28.8.1절)은 우선순위가 가장 높은
+// directional이고, local만 있거나 비면 없다.
+TEST(RenderLightTable_FirstDirectionalLight) {
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    CHECK(table.FirstDirectionalLight() == nullptr);
+    const RenderLightAdd points[] = {{Light(0), PointLight(Vec3d(500.0, 0.0, 0.0), 100.0)}};
+    SceneChangeList pointChanges;
+    pointChanges.lightAdds = points;
+    Apply(table, pointChanges);
+    CHECK(table.FirstDirectionalLight() == nullptr);
+    const RenderLightAdd directionals[] = {{Light(1), DirectionalLight(1)},
+                                           {Light(2), DirectionalLight(3)},
+                                           {Light(3), DirectionalLight(3)}};
+    SceneChangeList directionalChanges;
+    directionalChanges.lightAdds = directionals;
+    Apply(table, directionalChanges);
+    CHECK(table.FirstDirectionalLight() == &table.Desc(2));
 }
 
 // 시험 12: 지정 cube sky light는 cube가 있을 때만 있고 실시간 갱신·capture 노출·capture 위치의

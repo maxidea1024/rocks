@@ -734,8 +734,7 @@ Result<void> GlesDevice::ReadDepthPlane(const TextureRecord& record, uint32 mipL
     // 깊이는 R32F, 스텐실은 R32UI 색 대상에 texel마다 옮긴다(둘 다 ES 3.2 core 색 렌더 타깃).
     GLuint target = 0;
     gl_.GenTextures(1, &target);
-    gl_.ActiveTexture(GL_TEXTURE0 + UploadTextureUnit);
-    gl_.BindTexture(GL_TEXTURE_2D, target);
+    BindUnitTexture(UploadTextureUnit, GL_TEXTURE_2D, target);
     gl_.TexStorage2D(GL_TEXTURE_2D, 1, stencil ? GL_R32UI : GL_R32F, static_cast<GLsizei>(width),
                      static_cast<GLsizei>(height));
     const GLuint framebuffer = CreateColorFramebuffer(target);
@@ -753,8 +752,7 @@ Result<void> GlesDevice::ReadDepthPlane(const TextureRecord& record, uint32 mipL
     gl_.UseProgram(stencil ? stencilReadProgram_ : depthReadProgram_);
     gl_.Uniform1i(stencil ? stencilReadLevel_ : depthReadLevel_, static_cast<GLint>(mipLevel));
     gl_.BindVertexArray(readVertexArray_);
-    gl_.ActiveTexture(GL_TEXTURE0 + PixelTextureUnit);
-    gl_.BindTexture(GL_TEXTURE_2D, record.texture);
+    BindUnitTexture(PixelTextureUnit, GL_TEXTURE_2D, record.texture);
     gl_.BindSampler(PixelTextureUnit, readSampler_);
     if (record.depthStencilTexture) {
         gl_.TexParameteri(GL_TEXTURE_2D, GL_DEPTH_STENCIL_TEXTURE_MODE,
