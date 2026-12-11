@@ -945,15 +945,24 @@ Result<void> CaptureVariant(EditorPackageSet& set, World& world, const PrefabSav
     return Result<void>::Success();
 }
 
-// 저장할 주소 별칭을 out에 만든다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 저장):
-// aliases(세션 별칭 — 덧붙이기 순)에서 대상이 이번 본문 nodeInfo에 없는 별칭을 버리고(풀린 노드를
-// 뒤에 지운 경우 — 옛 주소는 고아가 맞다, 본문이 없으면 모두 버린다) (from 경로, from 노드) 순으로
-// 정렬하며 같은 from·같은 대상은 하나로 줄인다. 오류(Error 로그): variant 저장에 별칭, from 경로가
-// 비거나 한도보다 길거나 원소 0, from·to 노드 0, 같은 from 주소 Entity 열쇠에 다른 대상(다음
-// 해석이 거부할 저장물 — 세션 풀기가 미리 거부하는 계약 위반) InvalidArgument, 별칭 수가
-// MaxPrefabNodeAliases보다 많음 CapacityExceeded, 할당 실패.
+// 두 별칭의 대상 주소(to, toPath)가 같은지다.
+bool SameSaveAliasTarget(const PrefabNodeAlias& left, const PrefabNodeAlias& right) noexcept {
+    return left.to == right.to && SamePrefabInstancePath(left.toPath.View(), right.toPath.View());
+}
+
+// 저장할 주소 별칭을 out에 만든다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 저장,
+// 25-Pf7e3c2Session.ko.md 16.33.16절 S12): aliases(세션 별칭 — 덧붙이기 순)에서 본문 대상
+// 별칭(toPath 빔)은 대상이 이번 본문 nodeInfo에 없으면 버리고(풀린 노드를 뒤에 지운 경우 — 옛
+// 주소는 고아가 맞다, 본문이 없으면 모두 버린다), 대상 경로 별칭은 toPath[0]이 이번 중첩 배치
+// placements의 instanceGuid가 아니면 버린다(그 중첩을 지웠다). (from 경로, from 노드) 순으로
+// 정렬하며 같은 from·같은 대상(to, toPath)은 하나로 줄인다. 오류(Error 로그): variant 저장에
+// 별칭, from 경로가 비거나 한도보다 길거나 원소 0, from·to 노드 0, 대상 경로가 한도 이상이거나
+// 원소 0, 같은 from 주소 Entity 열쇠에 다른 대상(다음 해석이 거부할 저장물 — 세션 풀기가 미리
+// 거부하는 계약 위반) InvalidArgument, 별칭 수가 MaxPrefabNodeAliases보다 많음
+// CapacityExceeded, 할당 실패.
 Result<void> BuildSaveAliases(Span<const PrefabNodeAlias> aliases,
-                              Span<const PrefabNodeInfo> nodeInfo, bool variant, bool hasBody,
+                              Span<const PrefabNodeInfo> nodeInfo,
+                              Span<const PrefabPlacement> placements, bool variant, bool hasBody,
                               AssetId asset, Array<PrefabNodeAlias>& out,
                               AssetDiagnostic* failure) noexcept {
     out.Clear();
@@ -999,8 +1008,29 @@ Result<void> BuildSaveAliases(Span<const PrefabNodeAlias> aliases,
             return refuse("an alias has an empty node");
         }
 
-        if (!hasBody || !body.Contains(alias.to)) {
-            continue;
+        if (alias.toPath.Size() >= MaxPrefabNestingDepth) {
+            return refuse("an alias target path is too deep");
+        }
+
+        for (const Guid& step : alias.toPath) {
+            if (step == Guid{}) {
+                return refuse("an alias target path holds an empty instance id");
+            }
+        }
+
+        if (alias.toPath.IsEmpty()) {
+            if (!hasBody || !body.Contains(alias.to)) {
+                continue;
+            }
+        } else {
+            bool placed = false;
+            for (const PrefabPlacement& placement : placements) {
+                placed = placed || placement.instanceGuid == alias.toPath[0];
+            }
+
+            if (!placed) {
+                continue;
+            }
         }
 
         if (auto copied = AppendCopy(alias, out); !copied) {
@@ -1012,7 +1042,7 @@ Result<void> BuildSaveAliases(Span<const PrefabNodeAlias> aliases,
     usize kept = 0;
     for (usize index = 0; index < out.Size(); ++index) {
         if (kept != 0 && !PrefabNodeAliasLess(out[kept - 1], out[index])) {
-            if (!(out[kept - 1].to == out[index].to)) {
+            if (!SameSaveAliasTarget(out[kept - 1], out[index])) {
                 return refuse("one alias source has two targets");
             }
 
@@ -1032,23 +1062,24 @@ Result<void> BuildSaveAliases(Span<const PrefabNodeAlias> aliases,
 
     // 주소 Entity는 합성이라 from이 달라도 열쇠가 같을 수 있다 — 한 열쇠는 한 대상이어야 다음
     // 해석(FinishPrefabArchetype)이 받는다.
-    HashMap<Guid, Guid> targets(allocator);
+    HashMap<Guid, uint32> targets(allocator);
     if (!targets.Reserve(out.Size())) {
         return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                     asset);
     }
 
-    for (const PrefabNodeAlias& alias : out) {
+    for (usize index = 0; index < out.Size(); ++index) {
+        const PrefabNodeAlias& alias = out[index];
         const Guid key = DerivePrefabAddressEntity(alias.from.instancePath.View(), alias.from.node);
-        if (const Guid* target = targets.Find(key)) {
-            if (!(*target == alias.to)) {
+        if (const uint32* target = targets.Find(key)) {
+            if (!SameSaveAliasTarget(out[*target], alias)) {
                 return refuse("two alias sources with one address entity have two targets");
             }
 
             continue;
         }
 
-        (void)targets.Insert(key, alias.to);
+        (void)targets.Insert(key, static_cast<uint32>(index));
     }
 
     if (out.Size() > MaxPrefabNodeAliases) {
@@ -1403,8 +1434,8 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
 
     // 주소 별칭(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 저장 — 세션 풀기가 준다).
     Array<PrefabNodeAlias> aliases(allocator);
-    if (auto built = BuildSaveAliases(input.aliases, encoded.nodeInfo.View(), isVariant, hasBody,
-                                      asset, aliases, failure);
+    if (auto built = BuildSaveAliases(input.aliases, encoded.nodeInfo.View(), placements.View(),
+                                      isVariant, hasBody, asset, aliases, failure);
         !built) {
         return Result<Out>::Failure(built.Error());
     }

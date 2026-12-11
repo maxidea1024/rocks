@@ -254,28 +254,54 @@ struct PrefabSessionUnpackNode {
     bool hadPrevious = false;
 };
 
+// 세션 풀기가 대상을 바꾼 기존 별칭 하나다(Docs/Design/Prefab/25-Pf7e3c2Session.ko.md 16.33.16절
+// S14 — 대상 경로 머리가 푼 인스턴스였던 별칭). 되돌리기는 지금 대상이 (to, toPath)인지 보고
+// (previous, previousPath)를 되쓴다.
+struct PrefabSessionUnpackRetarget {
+    explicit PrefabSessionUnpackRetarget(Allocator& allocator) noexcept
+        : toPath(allocator), previousPath(allocator) {
+    }
+
+    // Aliases() 번호다.
+    uint32 alias = 0;
+    // 바꾼 대상이다.
+    Guid to;
+    Array<Guid> toPath;
+    // 옛 대상이다.
+    Guid previous;
+    Array<Guid> previousPath;
+};
+
 // 세션 중첩 풀기의 undo 상태다(RestorePrefabSessionUnpack이 소비한다 — 16.32.6절 U15). 레벨 풀기
-// 상태(core)에 세션 자리 번호, Actors() 끝에 붙인 Actor, 대응표에 넣은 칸, 별칭을 더하기 전·뒤 수를
-// 더한다.
+// 상태(core)에 세션 자리 번호, Actors() 끝에 붙인 Actor, 대응표에 넣은 칸, 별칭·접두 별칭을 더하기
+// 전·뒤 수를 더한다. 한 층 풀기면(core.split.original이 있음 — Docs/Design/Prefab/
+// 25-Pf7e3c2Session.ko.md 16.33.14절 S8) Nested()의 nestedIndex 자리부터 core.split.parts 수만큼이
+// 남긴 인스턴스 J다.
 struct PrefabSessionUnpackState {
     explicit PrefabSessionUnpackState(Allocator& allocator) noexcept
-        : core(allocator), actors(allocator), nodes(allocator) {
+        : core(allocator), actors(allocator), nodes(allocator), retargeted(allocator) {
     }
 
     PrefabUnpackState core;
-    // Nested()에서 뺀 자리 번호다.
+    // Nested()에서 뺀 자리 번호다(한 층 풀기면 J들이 이 자리부터 층 순서로 들어갔다).
     uint32 nestedIndex = 0;
-    // Actors() 끝에 붙인 Actor다(순서대로).
+    // Actors() 끝에 붙인 Actor다(순서대로 — 한 층 풀기면 본문 Actor만).
     Array<ObjectHandle> actors;
     Array<PrefabSessionUnpackNode> nodes;
     // Aliases() 수다(더하기 전·뒤).
     uint32 aliasesBefore = 0;
     uint32 aliasesAfter = 0;
+    // PathAliases() 수다(더하기 전·뒤).
+    uint32 pathAliasesBefore = 0;
+    uint32 pathAliasesAfter = 0;
+    // 대상을 바꾼 기존 별칭이다(Aliases() 번호 순).
+    Array<PrefabSessionUnpackRetarget> retargeted;
 };
 
 // 세션 중첩 풀기 결과다.
 struct PrefabSessionUnpackResult {
-    explicit PrefabSessionUnpackResult(Allocator& allocator) noexcept : before(allocator) {
+    explicit PrefabSessionUnpackResult(Allocator& allocator) noexcept
+        : before(allocator), remaining(allocator) {
     }
 
     // undo 입력이다(인스턴스가 풀렸을 때 찬다 — 굽기 단계 실패여도 찬다).
@@ -288,6 +314,13 @@ struct PrefabSessionUnpackResult {
     uint32 droppedUnapplied = 0;
     // 세션 Aliases()에 더한 별칭 수다.
     uint32 aliases = 0;
+    // 세션 PathAliases()에 더한 접두 별칭 수다.
+    uint32 pathAliases = 0;
+    // 한 층 풀기가 남긴 중첩 인스턴스 J다(층 순서 — Nested()의 풀린 자리에 같은 순서로 들어갔다.
+    // Completely이거나 직속 중첩이 없으면 빈다).
+    Array<PrefabInstanceId> remaining;
+    // 살아 있는 Actor가 없어 J를 만들지 않은 층 수다(0이 아니면 Warning 로그 한 줄).
+    uint32 droppedLayers = 0;
 };
 
 // 세션 중첩 풀기 되돌리기 결과다.
@@ -311,24 +344,41 @@ struct PrefabSessionUnpackRestoreResult {
 // 새 NodeGuid를 넣고, Aliases() 끝에 별칭을 덧붙인다. 다음 저장(SaveInput)이 풀린 Actor를 본문
 // root로, 별칭을 aliases로 쓴다. out은 들어올 때 비운다. failure는 들어올 때 비운다.
 //
+// options는 레벨 풀기와 같다(Docs/Design/Prefab/25-Pf7e3c2Session.ko.md 16.33.14절). 기본
+// Outermost이고 N 원형에 직속 중첩 층이 있으면 한 층 풀기다: 층 L마다 남는 중첩 인스턴스 J(레벨
+// 부품 — 틀 [N] ++ F_L, 층 사슬을 쌓은 집합)를 만들고, 본문 Actor만 Actors()에 붙이고, Nested()의
+// N 자리를 J들(층 순서 — out.remaining)로 바꾸고, 접두 별칭 [N, L] → J와 N 원형에서 [L]로 풀리는 옛
+// 경로 s마다 [N] ++ s → J를 PathAliases() 끝에 덧붙인다. 노드 별칭은 모든 모드에서 N 원형의 접두
+// 별칭으로 넓힌 옛 경로까지 더한다(정방향 FindNode가 같은 노드로 풀 때만). 직속 층이 있는 N을 다
+// 풀려면 Completely를 적는다. N 원형 경로가 []인데 J로 가는 노드(J Actor 아래 N 집합 추가 노드·
+// 원형 노드와 그 선언 subobject)는 대상 경로 별칭 ([N], G) → ([J], G)로 잇는다(16.33.16절 S13).
+// 대상 경로 머리가 N인 기존 세션 별칭은 새 대상(본문 NodeGuid·J 아래 주소)으로 바꾸고 undo 상태
+// retargeted에 옛 대상을 둔다(S14).
+//
 // 사용 예(편집기 — 프리팹 편집 중 "Unpack Prefab"):
 //   PrefabSessionUnpackResult unpacked(allocator);
-//   if (auto done = UnpackPrefabSessionNested(*placements, session, id, unpacked); !done) {
+//   PrefabUnpackOptions options;
+//   options.set = &packages;
+//   auto done = UnpackPrefabSessionNested(*placements, session, id, unpacked, nullptr, options);
+//   if (!done) {
 //       return done;
 //   }
 //   undo.Record(Move(unpacked.before));   // undo: RestorePrefabSessionUnpack
 //
 // 오류: nested가 session의 Nested() 원소가 아님(variant 세션은 늘) InvalidArgument(Error 로그),
-// 편집 World·Editor 구성 아님 Unsupported(Error 로그), Settle 오류, 낡은 id StaleHandle, 모으기
-// 오류 (UnpackPrefabInstance 2단계와 같다), 새 NodeGuid가 세션 본문 NodeGuid(Actor·대응표·그 선언
-// subobject)·서로와 겹침, 풀린 Actor entityGuid가 파생값과 다름, 별칭 from 주소 Entity 열쇠가
-// 세션에 다른 대상으로 있음 InvalidArgument(Error 로그), 세션 Actor·객체 읽기 오류, 할당 실패,
-// DetachInstance의 오류 — 여기까지는 아무것도 바뀌지 않는다. 굽기 단계 실패는
-// UnpackPrefabInstance와 같다(풀렸고 out.before가 찬다).
+// 편집 World·Editor 구성 아님 Unsupported(Error 로그), Settle 오류, 낡은 id StaleHandle, 원형 없는
+// 추적 항목 InvalidArgument(Error 로그), 모으기 오류 (UnpackPrefabInstance 2단계와 같다), 새
+// NodeGuid가 세션 본문 NodeGuid(Actor·대응표·그 선언 subobject)·서로와 겹침, 풀린 Actor
+// entityGuid가 파생값과 다름, 별칭 from 주소 Entity 열쇠가 세션에 다른 대상으로 있음, 접두 별칭
+// from이 세션에 다른 to로 있음 InvalidArgument(Error 로그), 세션 Actor·객체 읽기 오류, 할당 실패,
+// DetachInstance의 오류 — 여기까지는 아무것도 바뀌지 않는다. Outermost는 더해
+// UnpackPrefabInstance의 한 층 풀기 오류(set null·낡은 원형·J 만들기·SplitInstance)가 있다 — 이것도
+// 바꾸기 전이다. 굽기 단계 실패는 UnpackPrefabInstance와 같다(풀렸고 out.before가 찬다).
 ROCKS_PREFABEDITOR_API Result<void>
 UnpackPrefabSessionNested(PrefabLevelPlacements& placements, PrefabEditSession& session,
                           PrefabInstanceId nested, PrefabSessionUnpackResult& out,
-                          AssetDiagnostic* failure = nullptr) noexcept;
+                          AssetDiagnostic* failure = nullptr,
+                          const PrefabUnpackOptions& options = {}) noexcept;
 
 // state(세션 풀기의 before)로 되돌린다(16.32.6절 되돌리기 — undo): 상태 확인(레벨 되돌리기 확인에
 // 더해 Actors() 끝이 붙인 Actor들이고 Aliases() 수가 더한 뒤 수와 같다) → AttachInstance → 출처 →
@@ -336,6 +386,10 @@ UnpackPrefabSessionNested(PrefabLevelPlacements& placements, PrefabEditSession& 
 // 되돌리기, 별칭을 더하기 전 수로 줄이기). 그 뒤 세션 인스턴스 전파(RebasePrefabEditInstance —
 // capture guids = session.Guids())를 잇는다 — 풀어 둔 동안 중첩 원형이 저장됐으면 맞춘다(키가
 // 같으면 바꾸지 않는다). 성공하면 state는 빈다. out은 들어올 때 비운다. failure는 들어올 때 비운다.
+// 한 층 풀기 상태면(16.33.14절 S9) 더해: PathAliases() 수가 더한 뒤 수이고, J마다 열쇠로 찾은 지금
+// id가 Nested()의 nestedIndex 자리부터 층 순서로 있어야 하며(레벨 한 층 풀기 되돌리기의 J 확인과
+// 같다), 적용은 UnsplitInstance 길이다. 세션은 J 자리를 N 하나로 되돌리고 접두 별칭도 더하기 전
+// 수로 줄인다.
 //
 // 사용 예(undo):
 //   PrefabSessionUnpackRestoreResult restored(allocator);
@@ -344,8 +398,9 @@ UnpackPrefabSessionNested(PrefabLevelPlacements& placements, PrefabEditSession& 
 //   }
 //
 // 오류: 빈 state InvalidArgument, 편집 World·Editor 구성 아님 Unsupported(Error 로그), Settle 오류,
-// 상태 어긋남(Nested() 수·Actors() 끝·Aliases() 수·대응표 칸 값) InvalidArgument(Error 로그),
-// AttachInstance의 오류, 할당 실패 — 실패하면 아무것도
+// 상태 어긋남(Nested() 수·J 자리·Actors() 끝·Aliases()·PathAliases() 수·대응표 칸 값, J 원형·
+// overrides·루트 앵커) InvalidArgument(Error 로그), AttachInstance·UnsplitInstance의 오류, 할당
+// 실패 — 실패하면 아무것도
 // 바뀌지 않는다. 앵커 되쓰기 오류는 RestorePrefabUnpack과 같다(다시 떼면 세션도 그대로, 다시 떼지
 // 못하면 추적된 채 세션을 고치고 state는 빈다). 전파 오류는 out.rebase.error다(Warning 로그 —
 // 되돌리기는 끝났다).
