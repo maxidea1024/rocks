@@ -18,6 +18,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetEvents.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/Breadcrumb.h>
@@ -134,9 +135,9 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
                                    SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), session_(session), events_(events), types_(types),
       shaper_(Move(shaper)), allLabel_(allocator), gameRootLabel_(allocator),
-      engineRootLabel_(allocator), unknownTypeLabel_(allocator), folderTypeName_(allocator),
-      model_(allocator), commitName_(allocator), currentKey_(allocator), history_(allocator),
-      shown_(allocator), query_(allocator), typeFilter_(allocator) {
+      engineRootLabel_(allocator), folderTypeName_(allocator), model_(allocator),
+      commitName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
+      query_(allocator), typeFilter_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -162,6 +163,19 @@ Result<void> AssetBrowserView::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 형식 칸 표시 이름은 이 부품의 문맥으로 푼다(해석 실패는 원문 — 할당 실패와 무효 Text만
+    // 오류다).
+    AssetBrowserView* self = this;
+    model_.SetLabelResolver(
+        AssetBrowserLabelResolver::CreateLambda([self](const Text& text, String& out) noexcept {
+            if (auto resolved = self->ResolveDisplayText(text, out);
+                !resolved && (resolved.Error() == ErrorCode::OutOfMemory ||
+                              resolved.Error() == ErrorCode::InvalidArgument)) {
+                return resolved;
+            }
+
+            return Result<void>::Success();
+        }));
     // 글자를 받는 부품용 문구를 푼다(붙기 전이면 원문 — 붙으면 ApplyTextContext가 다시 푼다).
     bool labelsChanged = false;
     if (auto resolved = ResolveLabels(labelsChanged); !resolved) {
@@ -203,7 +217,6 @@ Result<void> AssetBrowserView::Initialize() noexcept {
     }
 
     // 조작 뒤 본체가 이미 다시 만든 revision의 알림은 건너뛴다(22.5절 ST8a5b 7).
-    AssetBrowserView* self = this;
     auto subscribed = events_.Subscribe(
         ShellAssetEvents::Listener::CreateLambda([self](uint64 revision) noexcept {
             if (revision != self->model_.Revision()) {
@@ -218,7 +231,7 @@ Result<void> AssetBrowserView::Initialize() noexcept {
     initialized_ = true;
     WarnFailure(header_->SetSortMode(AssetBrowserNameColumn, ui::ColumnSortMode::Ascending),
                 "show the name sort");
-    if (auto rebuilt = model_.Rebuild(session_, types_); !rebuilt) {
+    if (auto rebuilt = model_.Rebuild(session_, types_, kinds_); !rebuilt) {
         Log::Error(LogAssetBrowser, "The Asset Browser could not list the assets ({Error})",
                    ErrorCodeName(rebuilt.Error()));
     }
@@ -664,13 +677,12 @@ Text AssetBrowserView::FolderText(uint32 folder) const noexcept {
     return Text::FromValue(found->Name());
 }
 
-Text AssetBrowserView::TypeText(StringView typeName) const noexcept {
-    return typeName == UnknownAssetTypeName ? Text(AssetBrowserUnknownTypeText)
-                                            : Text::FromValue(typeName);
+Text AssetBrowserView::TypeText(const AssetBrowserType& type) const noexcept {
+    return type.displayName.Clone();
 }
 
-StringView AssetBrowserView::TypeLabel(StringView typeName) const noexcept {
-    return typeName == UnknownAssetTypeName ? unknownTypeLabel_.View() : typeName;
+StringView AssetBrowserView::TypeLabel(const AssetBrowserType& type) const noexcept {
+    return type.label.View();
 }
 
 StringView AssetBrowserView::FolderLabel(uint32 folder) const noexcept {
@@ -889,8 +901,7 @@ Result<void> AssetBrowserView::ResolveLabels(bool& changed) noexcept {
     const Pair pairs[] = {{AssetBrowserAllText, allLabel_},
                           {AssetBrowserFolderTypeText, folderTypeName_},
                           {AssetBrowserGameRootText, gameRootLabel_},
-                          {AssetBrowserEngineRootText, engineRootLabel_},
-                          {AssetBrowserUnknownTypeText, unknownTypeLabel_}};
+                          {AssetBrowserEngineRootText, engineRootLabel_}};
     String shown(allocator_);
     for (const Pair& pair : pairs) {
         // 해석 실패는 ResolveDisplayText가 Error로 남기고 원문 패턴을 담는다. 할당 실패와 무효
@@ -911,7 +922,7 @@ Result<void> AssetBrowserView::ResolveLabels(bool& changed) noexcept {
         }
     }
 
-    return Result<void>::Success();
+    return model_.ResolveTypeLabels(changed);
 }
 
 void AssetBrowserView::ApplyTextContext(const ui::UiHostServices& host) noexcept {
@@ -1161,7 +1172,7 @@ void AssetBrowserView::ShowDropFooter(usize count) noexcept {
 }
 
 void AssetBrowserView::Rebuild() noexcept {
-    if (auto rebuilt = model_.Rebuild(session_, types_); !rebuilt) {
+    if (auto rebuilt = model_.Rebuild(session_, types_, kinds_); !rebuilt) {
         // 지금 폴더·이력은 그대로 둔다(다음 revision에 되찾는다) — 빈 보기만 그린다.
         Log::Error(LogAssetBrowser, "The Asset Browser could not list the assets ({Error})",
                    ErrorCodeName(rebuilt.Error()));
@@ -1207,42 +1218,81 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeFiltersMenu() noexcept {
         return Result<SharedPtr<ui::Element>>::Failure(context.Error());
     }
 
-    // 색인에 있는 형식과 켜 둔 형식이다(이름 순 — 22.5절 ST8a4 3). 이름은 형식 칸 문자열이라 메뉴가
-    // 열린 동안 산다(칸은 Rebuild가 지우지 않는다).
-    Array<StringView> names(allocator_);
-    for (usize at = 0; at < model_.TypeCount(); ++at) {
-        const AssetBrowserType& type = model_.Type(static_cast<uint32>(at));
-        if (type.count != 0 || IsTypeFilterEnabled(type.name.View())) {
-            bool seen = false;
-            for (const StringView name : names) {
-                seen = seen || name == type.name.View();
-            }
-
-            if (!seen && !names.TryPushBack(type.name.View())) {
-                return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::OutOfMemory);
-            }
-        }
-    }
-
-    names.Sort([](StringView left, StringView right) noexcept {
-        return CompareIgnoringAsciiCase(left, right) < 0;
-    });
+    // 범주마다 하위 메뉴다(UE Filters 메뉴 — 33장 STD149). 보이는 형식이 없는 범주는 뺀다. 풀지
+    // 못한 형식(Unknown)은 범주 없이 맨 끝 항목이다.
     AssetBrowserView* self = this;
     ui::MenuBuilder menu(context.Value(), filters_.Get());
     menu.BeginSection(FiltersText);
-    for (const StringView name : names) {
-        menu.AddEntry(TypeText(name),
-                      {.execute = Delegate<void()>::CreateLambda([self, name]() noexcept {
-                           self->SetTypeFilter(name, !self->IsTypeFilterEnabled(name));
-                       }),
-                       .isChecked = Delegate<bool()>::CreateLambda(
-                           [self, name]() noexcept { return self->IsTypeFilterEnabled(name); }),
-                       .check = ui::MenuCheckKind::Check});
+    bool unknownListed = false;
+    for (uint32 at = 0; at < AssetCategoryCount; ++at) {
+        const uint32 category = AssetCategoryBit(AssetCategoryAt(at));
+        bool listed = false;
+        for (usize index = 0; index < model_.TypeCount(); ++index) {
+            const AssetBrowserType& type = model_.Type(static_cast<uint32>(index));
+            if (!IsFilterListed(type)) {
+                continue;
+            }
+
+            if (type.name.View() == UnknownAssetTypeName) {
+                unknownListed = true;
+            } else {
+                listed = listed || (type.categories & category) != 0;
+            }
+        }
+
+        if (listed) {
+            menu.AddSubMenu(
+                AssetCategoryText(AssetCategoryAt(at)),
+                ui::MenuFill::CreateLambda([self, category](ui::MenuBuilder& sub) noexcept {
+                    return self->FillCategoryFilters(sub, category);
+                }));
+        }
+    }
+
+    if (unknownListed) {
+        menu.AddEntry(Text(AssetBrowserUnknownTypeText), TypeFilterAction(UnknownAssetTypeName));
     }
 
     auto panel = menu.MakePanel();
     return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
                  : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
+}
+
+bool AssetBrowserView::IsFilterListed(const AssetBrowserType& type) const noexcept {
+    return type.hasKind || type.count != 0 || IsTypeFilterEnabled(type.name.View());
+}
+
+Result<void> AssetBrowserView::FillCategoryFilters(ui::MenuBuilder& menu,
+                                                   uint32 category) noexcept {
+    Array<const AssetBrowserType*> listed(allocator_);
+    for (usize index = 0; index < model_.TypeCount(); ++index) {
+        const AssetBrowserType& type = model_.Type(static_cast<uint32>(index));
+        if (IsFilterListed(type) && type.name.View() != UnknownAssetTypeName &&
+            (type.categories & category) != 0) {
+            if (auto pushed = listed.TryPushBack(&type); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    listed.Sort([](const AssetBrowserType* left, const AssetBrowserType* right) noexcept {
+        return CompareIgnoringAsciiCase(left->label.View(), right->label.View()) < 0;
+    });
+    for (const AssetBrowserType* type : listed) {
+        menu.AddEntry(type->displayName, TypeFilterAction(type->name.View()));
+    }
+
+    return Result<void>::Success();
+}
+
+ui::MenuAction AssetBrowserView::TypeFilterAction(StringView name) noexcept {
+    AssetBrowserView* self = this;
+    return {.execute = Delegate<void()>::CreateLambda([self, name]() noexcept {
+                self->SetTypeFilter(name, !self->IsTypeFilterEnabled(name));
+            }),
+            .isChecked = Delegate<bool()>::CreateLambda(
+                [self, name]() noexcept { return self->IsTypeFilterEnabled(name); }),
+            .check = ui::MenuCheckKind::Check};
 }
 
 Result<SharedPtr<ui::Element>> AssetBrowserView::MakeSettingsMenu() noexcept {
@@ -1306,6 +1356,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckActions() && passed;
     passed = CheckContextMenus() && passed;
     passed = CheckBrowsing() && passed;
+    passed = CheckKinds(context) && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
         passed = CheckNewLevel() && passed;
@@ -1459,7 +1510,7 @@ bool AssetBrowserView::CheckViewFeatures() noexcept {
            "switching between Tiles and List keeps the item count");
     const AssetBrowserType& type = model_.Type(resolved->type);
     expect(ContainsKey(shown_.View(), resolved->viewKey), "the asset's folder shows the asset");
-    expect(type.icon != &UnknownAssetTypeIcon, "a resolved asset type has its own icon");
+    expect(kinds_ == nullptr || type.hasKind, "a resolved engine asset type has a registered kind");
 
     // All 검색: 색인을 대소문자 무시 부분 일치로 직접 센 수와 같다.
     const StringView name = resolved->Name();

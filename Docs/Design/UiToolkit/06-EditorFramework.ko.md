@@ -36,3 +36,18 @@
 - 툴팁(UW4e, 2026-12-04): `DockManager::SetTextShaper`로 셰이퍼를 준 도킹 영역은 닫기 버튼에 UE와 같은 툴팁 "Close Tab"을 단다(공용 도우미 `SetTextToolTip` — UiFramework `Popups/TextToolTip.h`). 떼어 낸 창의 영역은 원래 영역의 셰이퍼를 물려받는다. 셰이퍼가 없으면 툴팁이 없다. UE 툴팁의 단축키 표시는 탭 닫기 명령이 생길 때 단다(지금 닫기 명령·단축키가 없다). 접근 이름은 "Close Tab"이다.
 
 `Application::ReleaseInputForSubtree`는 포커스 변경·capture 정리 콜백에 재진입해 불려도 요청을 버리지 않는다(RF1 — UW4e와 함께, 2026-12-04): 그 순간 subtree 안에 있던 초점·capture 항목을 약한 참조로 골라 두고, 바깥 정리(`SetFocus`·`ResetInput`·포인터 취소·대상 없는 정리)가 끝나는 곳에서 놓는다. 그 사이 다른 대상으로 바뀌었거나 이미 놓인 항목은 놓지 않는다. 대상 없는 정리 요청(`nullptr`)은 표지 하나로 미루고, 대상 있는 재진입 요청도 그 표지를 세운다(재진입 아닌 정리처럼 만료·비활성 대상도 함께 놓는다). 처리 중 콜백이 다시 요청하면 같은 처리에서 이어 놓는다. `SetFocus`는 미룬 놓기가 끝난 뒤의 초점으로 키보드 툴팁을 정한다(새 초점이 풀렸으면 예약하지 않는다). 재진입이면 `OnFocusLost`·`OnPointerCaptureLost`가 `ReleaseInputForSubtree`가 돌아간 뒤(호출자가 행을 떼거나 다른 항목에 다시 묶은 뒤)에 오므로, 놓기 콜백에서 값을 확정하는 요소는 묶인 항목을 포인터가 아닌 키로 다시 찾는다(PropertyGrid 값 칸처럼). 시험 `UiFramework_ReleaseInputForSubtree*`(초점·capture 취소·대상 없는 정리·연쇄), `UiFramework_ToolTipKeyboardNotScheduledWhenDeferredReleaseDropsFocus`.
+
+### 6.2 배치 복원의 모르는 탭(DK1 — 2026-12-12, Rocks Strata ST7c4 요청)
+
+`DockManager::RestoreLayout`·`RestoreLegacyLayout`은 등록하지 않은 탭 ID를 만나도 배치 전체를 거부하지 않는다. 그 탭만 빼고 나머지 배치를 복원한 뒤 Warning 하나를 남긴다(범주 `ToolElements.DockManager`, 빠진 ID를 앞에서부터 8개까지 나열하고 나머지는 개수로). 플러그인을 끄거나 패널 이름을 바꾼 뒤에도 사용자 배치를 잃지 않게 하려는 것이다.
+
+- UE 근거: 생성기가 없는 탭은 `FTabManager::IsValidTabForSpawning`에서 걸러져 만들지 않는다(`TabManager.cpp` 2105행 조건, `SpawnTab(..., bCanUnrecognizedTabBeNullptr = true)`는 그 뒤의 안전장치). 열 탭이 없는 묶음은 `EOutputCanBeNullptr::IfNoOpenTabValid`로 만들지 않고(2070–2120행), 영역(창)은 `HasValidTabs`가 거짓이면 만들지 않되 주 영역은 늘 만든다(1183행 `bIsPrimaryArea || HasValidTabs`).
+- 정리 규칙: 남은 탭이 없는 묶음은 없앤다. 분할의 한쪽이 비면 다른 쪽이 분할 자리를 그대로 차지한다(비율은 버린다). 양쪽이 다 비면 분할도 없앤다.
+- 남은 탭이 하나도 없으면(문서에 탭이 있었는데 모두 모르는 ID) 빈 창으로 바꾸지 않고 NotFound로 실패해 기존 배치를 둔다(UE가 주 영역을 비우지 않는 것과 같은 결과). 같은 Warning이 "기존 배치를 둔다"는 문구로 빠진 ID를 남긴다. 원래부터 빈 문서(`root: null`)는 성공이다. Rocks Strata의 배치 파일은 NotFound를 거부로 다뤄 기본 배치로 시작하고 원본을 남긴다(모듈 이름을 바꿔 패널 ID가 모두 바뀌어도 배치를 잃지 않는다).
+- 활성 탭이 빠졌으면 그 묶음의 마지막 남은 탭을 활성으로 한다(UE는 열 때마다 앞으로 오므로 마지막으로 연 탭이 앞에 남는다).
+- 손상 판정은 그대로다: 형식·구조가 틀렸거나 `activeTab`이 묶음 목록에 없거나 같은 ID(등록 여부와 관계없이, 문서 전체에서)가 두 번 나오면 CorruptData, 형식·배치 버전이 다르면 Unsupported이며 기존 배치를 유지한다. 묶음의 탭 수 상한은 등록 탭 수가 아니다(모르는 탭이 섞일 수 있다). 바이너리 형식은 남은 byte로 상한을 둔다.
+- Warning의 ID는 손상된 파일이 로그 줄을 망치지 않게 하나에 64 byte까지(넘으면 "..."), 잘못된 UTF-8 앞까지만 적고 제어 문자는 `?`로 바꾼다. 어느 파일인지는 호출자(배치 파일)가 안다.
+- **UE와 다른 점**:
+  - UE는 모르는 탭 항목을 배치 데이터에 남겨 두어 그 뒤 저장해도 유지한다. Rocks 배치 트리는 열린 탭만 가지므로 복원 뒤 `SaveLayout`하면 빠진 탭은 저장되지 않는다(플러그인을 잠시 꺼도 그 패널 자리는 다음 저장에서 사라진다). 다시 등록된 패널은 기본 배치나 `OpenTab`으로 돌아온다. 보존이 필요해지면 묶음에 잠든 ID 목록을 두는 후속으로 한다.
+  - UE는 열 탭이 없는 쪽이 생겨도 splitter를 남은 자식으로 유지한다. Rocks는 한쪽만 남은 분할을 없애고 남은 자식을 그 자리로 올린다(분할 노드는 늘 두 자식을 가진다).
+- 시험 `ToolElements_DockRestoreSkipsUnknownTabs`(JSON·바이너리, 정리 규칙 — 한쪽 승격·양쪽 빔·root 승격과 parent 연결, 활성 탭, Warning 1회·이름 자르기·제어 문자), `ToolElements_DockRestoreKeepsLayoutWhenNoTabRemains`(NotFound·기존 배치 유지, 묶음 사이·바이너리 중복 모르는 ID → CorruptData), `LayoutFile_UnknownPanelIsSkipped`·`LayoutFile_AllUnknownPanelsAreRejected`(Strata 배치 파일).

@@ -274,7 +274,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
        - 직접 그린 제목 막대가 창의 최소화·최대화 허용을 몰라 단추가 켜져 있었다. `platform::Window::IsMinimizable`·`IsMaximizable`(WindowDesc 값, Win64·Mac — 허용하지 않으면 `Minimize`·`ToggleMaximize`가 아무것도 하지 않고 Win64 최대화 단추 판정도 끈다)을 더하고, 창 집합 제목 막대가 이를 따라 단추를 끈다(UE `SWindowTitleBar` `IsEnabled(HasMinimizeBox)` — 숨기지 않고 끈다).
        - self-test는 Escape를 창 Application의 키 경로로 보내 목록 초점에서 `ProjectsView`까지 올라가 닫히는지 본다. 캡처를 직접 확인했다(제목 "Open Project", 행 둘, 단추 줄, 최소화·최대화 꺼짐).
        - 실제 엔진 전용 실행: 창이 열리고("The Open Project window is open with 1 recent projects") 목록에서 연 프로젝트로 다시 띄웠다("Restarted Rocks Strata with the project …").
-       - 저장 배치에 `Projects` 탭이 있던 사용자 배치는 독 배치 복원이 NotFound로 통째로 거부해 기본 배치로 돌아갔다(원본은 `.rejected.json`). UE `FTabManager`는 등록되지 않은 탭만 빼고 나머지 배치를 살린다 — 독 배치 쪽 후속이다(UI 작업에 알림).
+       - 저장 배치에 `Projects` 탭이 있던 사용자 배치는 독 배치 복원이 NotFound로 통째로 거부해 기본 배치로 돌아갔다(원본은 `.rejected.json`). UE `FTabManager`는 등록되지 않은 탭만 빼고 나머지 배치를 살린다 — 독 영역이 모르는 탭만 빼고 복원하도록 고쳤다(UiToolkit 6.2절 DK1 — UI 작업, 20장 개정 3). 탭이 모두 모를 때만 거부한다.
 9. **콘텐츠·설정(ST7e).**
    - `ProjectLayout::Initialize(projectRoot, engineRoot)`(22장)는 이미 프로젝트 마운트를 한다. ST7e는 세 가지를 확인하고 시험한다.
      - 게임 모듈 타입이 에셋 색인보다 먼저 등록된다(모듈 단계 — 게임 모듈 기본 `Default`, 셸 `PostEngineInit`).

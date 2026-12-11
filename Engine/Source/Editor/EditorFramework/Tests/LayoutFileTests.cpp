@@ -195,14 +195,44 @@ TEST(LayoutFile_CorruptIsKeptBeforeSave) {
     CHECK(reopened.Value() == LayoutRestoreState::Restored);
 }
 
-// 모르는 패널 ID는 배치 전체를 거부한다(20.6절 한계 — 원본은 남긴다).
-TEST(LayoutFile_UnknownPanelIsRejected) {
+// 모르는 패널 ID는 독 영역이 빼고 나머지 배치를 복원한다(UiToolkit 6.2절 — UE FTabManager와
+// 같다). 거부가 아니므로 원본을 따로 남기지 않는다.
+TEST(LayoutFile_UnknownPanelIsSkipped) {
     SystemAllocator allocator;
     TempLayouts dir("unknown");
     REQUIRE(dir.made);
     {
         ui::DockManager area(allocator);
         REQUIRE(OpenTabs(allocator, area, {"Log", "Plugin"}));
+        LayoutFile file(allocator, dir.Root(), TestLayoutName, TestVersion);
+        REQUIRE(file.Save(area));
+    }
+
+    ui::DockManager area(allocator);
+    REQUIRE(OpenTabs(allocator, area, {"Log", "Parts"}));
+    LayoutFile file(allocator, dir.Root(), TestLayoutName, TestVersion);
+    auto restored = file.Restore(area);
+    REQUIRE(restored);
+    CHECK(restored.Value() == LayoutRestoreState::Restored);
+    // 저장 배치의 Plugin(활성)이 빠져 남은 Log가 활성이고, 저장 배치에 없던 Parts는 닫힌다.
+    CHECK(area.IsActive("Log"));
+    CHECK(!area.IsOpen("Parts"));
+    REQUIRE(file.Save(area));
+    Array<uint8> kept(allocator);
+    bool existed = true;
+    REQUIRE(ReadLayout(allocator, dir, "TestLayout.rejected.json", kept, existed));
+    CHECK(!existed);
+}
+
+// 저장 배치의 패널을 하나도 모르면(모듈 이름이 바뀌어 ID가 모두 바뀜) 독 영역이 NotFound로 기존
+// 배치를 두고, 배치 파일은 거부로 다뤄 기본 배치로 시작하며 원본을 남긴다(UiToolkit 6.2절).
+TEST(LayoutFile_AllUnknownPanelsAreRejected) {
+    SystemAllocator allocator;
+    TempLayouts dir("allunknown");
+    REQUIRE(dir.made);
+    {
+        ui::DockManager area(allocator);
+        REQUIRE(OpenTabs(allocator, area, {"Old.Log", "Old.Parts"}));
         LayoutFile file(allocator, dir.Root(), TestLayoutName, TestVersion);
         REQUIRE(file.Save(area));
     }

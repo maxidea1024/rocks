@@ -172,9 +172,11 @@ RebasePrefabWorldInstances(PrefabLevelPlacements& placements, PrefabPlacementSyn
                            AssetDiagnostic* failure = nullptr) noexcept;
 
 // 레벨 배치 인스턴스를 state(전파의 before — undo 입력)로 다시 spawn한다(16.20절 — 레벨 판
-// RespawnPrefabEditInstance, P7-D6): state가 이 인스턴스의 것인지(같은 asset·instanceGuid, Editor
-// 구성 원형, 층 목록 = 집합 NestedInstance) 파괴 전에 보고 그 원형·기록 그대로 다시 spawn한다(키
-// 비교 없음). out.rebased는 state로 다시 spawn했는지다.
+// RespawnPrefabEditInstance, P7-D6): state가 이 인스턴스의 것인지(같은 instanceGuid, state 원형과
+// 기록이 같은 prefab, Editor 구성 원형, 층 목록 = 집합 NestedInstance) 파괴 전에 보고 그 원형·기록
+// 그대로 다시 spawn한다(키 비교 없음). state의 prefab은 지금 인스턴스 prefab과 달라도 된다(Make
+// variant 되돌리기 — Docs/Design/Prefab/21-Pf7dMakeVariant.ko.md 16.30.1절 D9). out.rebased는
+// state로 다시 spawn했는지다.
 //
 // 사용 예(undo):
 //   auto undone = RespawnPrefabPlacementInstance(*sync, sessions, result.current, result.before,

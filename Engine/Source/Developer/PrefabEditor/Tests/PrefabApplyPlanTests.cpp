@@ -1,3 +1,4 @@
+#include <Core/Memory/SystemAllocator.h>
 #include <PrefabEditor/PrefabApplyLayers.h>
 #include <PrefabEditor/PrefabApplyPlan.h>
 #include <TestSupport/Test.h>
@@ -660,6 +661,117 @@ TEST(PrefabApplySplit_SkipsOrphanSlots) {
     CHECK(body.addresses[0].node == LowNode);
     REQUIRE(body.values.Size() == 1);
     CHECK(body.values[0].address == 1);
+}
+
+namespace {
+
+// 합성 plan에 주소를 더한다(path가 있으면 그 층 경로).
+void HoldAddress(PrefabOverrideSet& set, const Guid& node, const Guid* head = nullptr) noexcept {
+    PrefabNodeAddress address(set.addresses.GetAllocator());
+    address.node = node;
+    if (head != nullptr) {
+        REQUIRE(address.instancePath.TryPushBack(*head));
+    }
+
+    REQUIRE(set.addresses.TryPushBack(Move(address)));
+}
+
+void HoldValue(PrefabOverrideSet& set, uint32 address, const Guid& field) noexcept {
+    PrefabValueOverride value(set.values.GetAllocator());
+    value.address = address;
+    REQUIRE(value.path.TryPushBack(field));
+    REQUIRE(set.values.TryPushBack(Move(value)));
+}
+
+void HoldAdded(PrefabOverrideSet& set, PrefabAddedNodeKind kind, uint32 parent) noexcept {
+    PrefabAddedNode added(set.added.GetAllocator());
+    added.kind = kind;
+    added.parent = parent;
+    REQUIRE(set.added.TryPushBack(Move(added)));
+}
+
+} // namespace
+
+// Make variant 닫힘(21-Pf7dMakeVariant.ko.md 16.30.1절 D2): 합성 plan에서 External 값에 묶인 추가
+// X·X 아래 C·X를 가리키는 값이 남고, External 추가 중첩 G가 남으면 G 층 값·삭제도 남는다. 나머지
+// (원형 값·추가 Y와 그 값)는 옮긴다. 붙잡힌 Applicable 항목마다 Skipped 진단이 하나다. 모두
+// 비올림이면 옮길 목록이 빈다.
+TEST(PrefabApplyPlan_VariantSelectionHoldsBack) {
+    SystemAllocator allocator;
+    const Guid keeperNode{0x48424b4eull, 1};
+    const Guid layerHead{0x48424b4eull, 2};
+    const Guid layerNode{0x48424b4eull, 3};
+    const Guid xNode{0x48424b4eull, 4};
+    const Guid cNode{0x48424b4eull, 5};
+    const Guid yNode{0x48424b4eull, 6};
+    const Guid field{0x48424649ull, 1};
+    const Guid linkField{0x48424649ull, 2};
+    PrefabApplyPlan plan(allocator);
+    PrefabOverrideSet& set = plan.set;
+    // 주소: 1 keeper, 2 [G] layer, 3 X, 4 C(부모 X), 5 G, 6 Y.
+    set.archetypeNodes = 2;
+    HoldAddress(set, keeperNode);
+    HoldAddress(set, layerNode, &layerHead);
+    HoldAddress(set, xNode);
+    HoldAddress(set, cNode);
+    HoldAddress(set, layerHead);
+    HoldAddress(set, yNode);
+    HoldAdded(set, PrefabAddedNodeKind::Object, 0);
+    HoldAdded(set, PrefabAddedNodeKind::Object, 3);
+    HoldAdded(set, PrefabAddedNodeKind::NestedInstance, 0);
+    HoldAdded(set, PrefabAddedNodeKind::Object, 0);
+    // 값: 0 keeper.value, 1 keeper.partner(→ X), 2 X.target(External), 3 [G] layer, 4 Y.
+    HoldValue(set, 1, field);
+    HoldValue(set, 1, linkField);
+    HoldValue(set, 3, field);
+    HoldValue(set, 2, field);
+    HoldValue(set, 6, field);
+    REQUIRE(set.removed.TryPushBack(2u));
+    const PrefabApplyClass A = PrefabApplyClass::Applicable;
+    const PrefabApplyClass E = PrefabApplyClass::External;
+    const PrefabApplyClass values[] = {A, A, E, A, A};
+    const PrefabApplyClass added[] = {A, A, E, A};
+    REQUIRE(plan.values.TryAppend(Span<const PrefabApplyClass>(values)));
+    REQUIRE(plan.added.TryAppend(Span<const PrefabApplyClass>(added)));
+    REQUIRE(plan.removed.TryPushBack(A));
+    REQUIRE(plan.paths.TryResize(set.addresses.Size()));
+    REQUIRE(plan.layers.TryResize(set.addresses.Size()));
+    REQUIRE(plan.links.TryPushBack(PrefabApplyLink{{Kind::Value, 1}, 0}));
+
+    Array<PrefabOverrideEntryRef> moved(allocator);
+    Array<PrefabOverrideIssue> issues(allocator);
+    REQUIRE(ClosePrefabVariantSelection(plan, moved, &issues));
+    REQUIRE(moved.Size() == 3);
+    CHECK(HasRef(moved.View(), Kind::Value, 0));
+    CHECK(HasRef(moved.View(), Kind::Value, 4));
+    CHECK(HasRef(moved.View(), Kind::Added, 3));
+    CHECK(issues.Size() == 5);
+    CHECK(SkippedIssues(issues.View(), Kind::Added, 0) == 1);
+    CHECK(SkippedIssues(issues.View(), Kind::Added, 1) == 1);
+    CHECK(SkippedIssues(issues.View(), Kind::Value, 1) == 1);
+    CHECK(SkippedIssues(issues.View(), Kind::Value, 3) == 1);
+    CHECK(SkippedIssues(issues.View(), Kind::Removed, 0) == 1);
+    CHECK(SkippedIssues(issues.View(), Kind::Value, 2) == 0);
+    CHECK(SkippedIssues(issues.View(), Kind::Added, 2) == 0);
+
+    // 모두 비올림이면 옮길 목록이 비고 진단이 없다.
+    for (PrefabApplyClass& value : plan.values) {
+        value = E;
+    }
+
+    for (PrefabApplyClass& value : plan.added) {
+        value = E;
+    }
+
+    plan.removed[0] = PrefabApplyClass::InstanceScope;
+    issues.Clear();
+    REQUIRE(ClosePrefabVariantSelection(plan, moved, &issues));
+    CHECK(moved.IsEmpty());
+    CHECK(issues.IsEmpty());
+
+    // 표 길이가 집합과 다르면 InvalidArgument다.
+    REQUIRE(plan.values.TryPopBack());
+    CHECK(!ClosePrefabVariantSelection(plan, moved, &issues));
 }
 
 } // namespace rocks::prefab_override_test::apply_plan_file

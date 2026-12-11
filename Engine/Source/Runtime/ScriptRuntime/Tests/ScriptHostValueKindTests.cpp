@@ -5,8 +5,10 @@
 #include <Core/Text/StringBuilder.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PropertyPath.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
+#include <ObjectSerialization/ObjectGraph.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 #include <TestSupport/Test.h>
@@ -14,9 +16,10 @@
 
 // ScriptRuntime EI5c2a 시험이다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절): host 값 배치
 // (c2-D1)와 종류 질의 등록 규칙·host 해석(c2-D2 — IsAlive·IsVisible·IsA·IsPendingDestroy·FromVm),
-// VM 값 같음·있음, `InputAction` 클래스 필드의 VM 전용(엔진 필드 없음·VM 값 유지)과 노출 attribute
-// 거부(c2-D4). 시험 공급자는 `Action(...)`을 이름 표의 번호 host 값으로 만들고 "Gone"은 죽은
-// 번호다.
+// VM 값 같음·있음, `InputAction` 클래스 필드의 엔진 칸(23장 27.13절 g5a — 액션 id Guid, VM·엔진
+// 왕복, 사전에 없는 id 거부, 변환 없는 종류 거부, 그래프 왕복). 시험 공급자는 `Action(...)`을 이름
+// 표의 번호 host 값으로 만들고 "Gone"은 죽은 번호다. id 변환은 번호 n ↔ Guid{0, ActionIdBase +
+// n}다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CaptionTarget;
@@ -55,8 +58,8 @@ fn Make(): InputAction {
 }
 
 class Pad : Thing {
-    var Jump: InputAction = Action("Jump");
-    var Spare: InputAction? = null;
+    @edit var Jump: InputAction = Action("Jump");
+    @save var Spare: InputAction? = null;
     var Count = 0;
 
     fn Check(): bool {
@@ -73,6 +76,10 @@ class Pad : Thing {
     fn Swapped(): bool {
         return Jump == Action("Fire") && Spare == Action("Jump") && Count == 1;
     }
+
+    fn Loaded(): bool {
+        return Jump == Action("Fire") && Spare == Action("Jump") && Count == 0;
+    }
 }
 )";
 
@@ -83,6 +90,17 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Pad.Count", "id": "00000000000000000000000000000613", "aliases": [], "retired": false }
 ] })json";
 
+// g5b 전(컨테이너 원소 InputAction)의 등록 거부를 보는 program이다.
+constexpr StringView ContainerProgram = R"(class Box : Thing {
+    @save var Many: Array<InputAction> = [];
+}
+)";
+
+constexpr StringView ContainerManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Box", "id": "00000000000000000000000000000602", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Box.Many", "id": "00000000000000000000000000000614", "aliases": [], "retired": false }
+] })json";
+
 constexpr TypeId PadType{0, 0x601};
 constexpr Guid JumpFieldId{0, 0x611};
 constexpr Guid SpareFieldId{0, 0x612};
@@ -91,6 +109,12 @@ constexpr Guid CountFieldId{0, 0x613};
 // 시험 공급자의 이름 표다(번호 = 위치 + 1). Gone(3)은 질의가 죽었다고 답한다.
 constexpr StringView ActionNames[] = {"Jump", "Fire", "Gone"};
 constexpr uint64 GoneIndex = 3;
+// 시험 id 변환의 Guid 하위 기준이다(번호 n ↔ Guid{0, ActionIdBase + n}).
+constexpr uint64 ActionIdBase = 0x7000;
+constexpr Guid JumpActionId{0, ActionIdBase + 1};
+constexpr Guid FireActionId{0, ActionIdBase + 2};
+// 시험 사전에 없는 id다.
+constexpr Guid UnknownActionId{0, ActionIdBase + 0x999};
 
 struct TestActions {
     uint32 queries = 0;
@@ -127,7 +151,65 @@ struct TestActions {
         ++static_cast<TestActions*>(context)->queries;
         return index >= 1 && index < GoneIndex;
     }
+
+    // 번호 → id(죽은 번호도 모른다).
+    static bool ToId(void*, uint64 index, Guid& out) noexcept {
+        if (index < 1 || index >= GoneIndex) {
+            return false;
+        }
+
+        out = Guid{0, ActionIdBase + index};
+        return true;
+    }
+
+    // id → 번호.
+    static bool FromId(void*, const Guid& id, uint64& index) noexcept {
+        if (id.high != 0 || id.low <= ActionIdBase || id.low >= ActionIdBase + GoneIndex) {
+            return false;
+        }
+
+        index = id.low - ActionIdBase;
+        return true;
+    }
 };
+
+Result<void> Read(ObjectRegistry& registry, ObjectHandle object, Guid id,
+                  FieldValue& out) noexcept {
+    const PathStep step{id};
+    return PathRead(registry, registry.OwnerAccess(), object,
+                    PropertyPath{Span<const PathStep>(&step, 1)}, out);
+}
+
+Result<void> Write(ObjectRegistry& registry, ObjectHandle object, Guid id,
+                   const FieldValue& value) noexcept {
+    const PathStep step{id};
+    return PathWrite(registry, registry.OwnerAccess(), object,
+                     PropertyPath{Span<const PathStep>(&step, 1)}, value);
+}
+
+// 필드의 엔진 값(Guid)이 expected인지다(아니면 사유를 남긴다).
+bool HoldsId(ObjectRegistry& registry, ObjectHandle object, Guid field, Guid expected) noexcept {
+    SystemAllocator allocator;
+    FieldValue value(allocator);
+    if (auto read = Read(registry, object, field, value); !read) {
+        return FailWith("read", ErrorCodeName(read.Error()));
+    }
+
+    if (value.kind != ValueKind::Guid || value.guid != expected) {
+        return FailWith("id", value.kind == ValueKind::Guid ? "another id" : "not a Guid");
+    }
+
+    return true;
+}
+
+// 필드에 Guid id를 쓴다.
+Result<void> WriteId(ObjectRegistry& registry, ObjectHandle object, Guid field, Guid id) noexcept {
+    SystemAllocator allocator;
+    FieldValue value(allocator);
+    value.kind = ValueKind::Guid;
+    value.guid = id;
+    return Write(registry, object, field, value);
+}
 
 struct DetachAtExit {
     sparks::VmSession& session;
@@ -146,20 +228,52 @@ struct Scene {
         registered = registered && ExpandSchema(types, {}, SchemaText, schema);
     }
 
-    // 시험 공급자를 등록한다.
-    bool Install(TestActions& actions) noexcept {
+    // 시험 공급자를 등록한다. withIds면 id 변환도 둔다(g5-D2).
+    bool Install(TestActions& actions, bool withIds = true) noexcept {
         const ScriptLiteralProvider provider{"InputAction", &actions, &TestActions::Bind,
                                              &TestActions::Make};
+        ScriptHostValueIds ids;
+        if (withIds) {
+            ids.toId = &TestActions::ToId;
+            ids.fromId = &TestActions::FromId;
+        }
+
         return runtime.RegisterLiteralProvider(provider).IsOk() &&
                runtime
                    .RegisterHostValueKind(ScriptHostValueKind::InputAction, &TestActions::Alive,
-                                          &actions)
+                                          &actions, ids)
                    .IsOk();
     }
 
+    // program을 더하고 클래스를 등록한다.
+    bool AddAndRegister(StringBuilderBase& reason) noexcept {
+        if (!Add(Program, reason)) {
+            return FailWith("add", reason.View());
+        }
+
+        if (!runtime.RegisterClasses(*linked, reason)) {
+            return FailWith("register", reason.View());
+        }
+
+        return true;
+    }
+
+    // instance의 method를 불러 참이 돌아왔는지다.
+    bool CallOn(uint32 instance, StringView method) noexcept {
+        auto called =
+            runtime.Session().Call(instance, *linked, FunctionNamed(*module, method), {}, {}, {});
+        if (!called || called.Value().outcome != sparks::VmOutcome::Returned) {
+            return FailWith("call", method);
+        }
+
+        const Span<const uint64> slots = runtime.Session().Execution().ReturnedSlots();
+        return (slots.Size() == 1 && slots[0] == 1) || FailWith("returned", method);
+    }
+
     // program을 컴파일해 더한다. 실패하면 reason에 사유를 남긴다.
-    bool Add(StringView program, StringBuilderBase& reason) noexcept {
-        module = compiled.Build(schema.View(), program, "Main.spark", Manifest);
+    bool Add(StringView program, StringBuilderBase& reason,
+             StringView manifest = Manifest) noexcept {
+        module = compiled.Build(schema.View(), program, "Main.spark", manifest);
         if (module == nullptr) {
             reason.Append(compiled.FirstDiagnostic());
             return false;
@@ -240,6 +354,12 @@ TEST(ScriptHostValue_KindRegistrationAndHostQueries) {
               .Error() == ErrorCode::InvalidArgument);
     CHECK(scene.runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction, nullptr, &actions)
               .Error() == ErrorCode::InvalidArgument);
+    ScriptHostValueIds half;
+    half.toId = &TestActions::ToId;
+    CHECK(scene.runtime
+              .RegisterHostValueKind(ScriptHostValueKind::InputAction, &TestActions::Alive,
+                                     &actions, half)
+              .Error() == ErrorCode::InvalidArgument);
     REQUIRE(scene.Install(actions));
     CHECK(
         scene.runtime
@@ -268,6 +388,31 @@ TEST(ScriptHostValue_KindRegistrationAndHostQueries) {
     CHECK(CapturedScriptLogs.Contains("the kind is out of range or the query is null"));
     CHECK(CapturedScriptLogs.Contains("a query for this kind already exists"));
     CHECK(CapturedScriptLogs.Contains("must be registered before any module is added"));
+    CHECK(CapturedScriptLogs.Contains("the engine id conversion needs both directions"));
+
+    // id 변환: 0과 빈 Guid는 없음, 다른 종류·죽은 번호·사전에 없는 id는 거부다.
+    Guid id{};
+    CHECK(host.HostValueToId(ScriptHostValueKind::InputAction, 0, "Probe", id));
+    CHECK(id == Guid{});
+    CHECK(host.HostValueToId(ScriptHostValueKind::InputAction, jump, "Probe", id));
+    CHECK(id == JumpActionId);
+    CHECK(host.HostValueToId(ScriptHostValueKind::InputAction, gone, "Probe", id).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(id == Guid{});
+    CHECK(host.HostValueToId(ScriptHostValueKind::InputAction, 7, "Probe", id).Error() ==
+          ErrorCode::TypeMismatch);
+    auto empty = host.HostValueOfId(ScriptHostValueKind::InputAction, Guid{}, "Probe");
+    REQUIRE(empty);
+    CHECK(empty.Value() == 0);
+    auto fire = host.HostValueOfId(ScriptHostValueKind::InputAction, FireActionId, "Probe");
+    REQUIRE(fire);
+    CHECK(fire.Value() == MakeScriptHostValue(ScriptHostValueKind::InputAction, 2));
+    CHECK(host.HostValueOfId(ScriptHostValueKind::InputAction, UnknownActionId, "Probe").Error() ==
+          ErrorCode::InvalidArgument);
+    logs.Pump();
+    CHECK(CapturedScriptLogs.Contains("which its bridge does not know"));
+    CHECK(CapturedScriptLogs.Contains("is not a host value of kind"));
+    CHECK(CapturedScriptLogs.Contains("is not known to host value kind"));
 }
 
 // VM 값: 같은 이름은 같은 값, 다른 이름은 다른 값, 있음은 종류 질의(죽은 번호는 null로 읽힌다).
@@ -298,64 +443,85 @@ TEST(ScriptHostValue_VmEqualityAndPresence) {
     CHECK(refs[0] == MakeScriptHostValue(ScriptHostValueKind::InputAction, 2));
 }
 
-// c2-D4: InputAction 필드는 엔진 필드가 아니고 VM 값은 instance에 남는다.
-TEST(ScriptHostValue_InputActionFieldsAreVmOnly) {
+// g5a: InputAction 필드는 Guid 엔진 필드다(`@edit`·`@save` 수용). VM 쓰기 → 엔진 id, 엔진 쓰기
+// → VM 값, 없음은 빈 Guid, 사전에 없는 id는 거부하고 값을 유지한다. 그래프 왕복은 id로 간다.
+TEST(ScriptHostValue_InputActionFieldsAreEngineFields) {
     SystemAllocator allocator;
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
     Scene scene(allocator);
     REQUIRE(scene.registered);
     TestActions actions;
     REQUIRE(scene.Install(actions));
     StringBuilder<256> reason(allocator);
-    if (!scene.Add(Program, reason)) {
-        FailWith("add", reason.View());
-    }
-
-    REQUIRE(scene.linked != nullptr);
-    if (!scene.runtime.RegisterClasses(*scene.linked, reason)) {
-        FailWith("register", reason.View());
-    }
+    REQUIRE(scene.AddAndRegister(reason));
 
     {
         auto lease = scene.types.Acquire(PadType);
         REQUIRE(lease);
-        CHECK(lease.Value().FieldIndex(JumpFieldId) == TypeLease::NoField);
-        CHECK(lease.Value().FieldIndex(SpareFieldId) == TypeLease::NoField);
+        const Guid actionFields[] = {JumpFieldId, SpareFieldId};
+        for (const Guid id : actionFields) {
+            const usize index = lease.Value().FieldIndex(id);
+            REQUIRE(index != TypeLease::NoField);
+            const FieldSchema& field = lease.Value().Schema().fields[index];
+            CHECK(field.value.kind == ValueKind::Guid);
+            CHECK((field.flags & static_cast<uint32>(FieldFlags::Transient)) == 0);
+        }
+
         CHECK(lease.Value().FieldIndex(CountFieldId) != TypeLease::NoField);
+        const usize spare = lease.Value().FieldIndex(SpareFieldId);
+        CHECK((lease.Value().Schema().fields[spare].flags &
+               static_cast<uint32>(FieldFlags::SaveGame)) != 0);
     }
 
     const ObjectAccessContext access = scene.registry.OwnerAccess();
     auto made = scene.registry.NewObject<CaptionTarget>(access, PadType, {}, {});
     REQUIRE(made);
-    const uint32 instance =
-        scene.runtime.Session().Find(scene.runtime.Host().ToVm(made.Value().Handle()).Value());
+    const ObjectHandle pad = made.Value().Handle();
+    const uint32 instance = scene.runtime.Session().Find(scene.runtime.Host().ToVm(pad).Value());
     REQUIRE(instance != sparks::NoBytecodeIndex);
-    const auto call = [&](StringView method) noexcept {
-        auto called = scene.runtime.Session().Call(
-            instance, *scene.linked, FunctionNamed(*scene.module, method), {}, {}, {});
-        StringBuilder<128> what(allocator);
-        if (!called || called.Value().outcome != sparks::VmOutcome::Returned) {
-            (void)what.TryAppendFormat("{} (function {} instance {}): {} fault {}", method,
-                                       FunctionNamed(*scene.module, method), instance,
-                                       called ? "not returned" : ErrorCodeName(called.Error()),
-                                       called ? sparks::VmFaultKindName(called.Value().fault.kind)
-                                              : "-");
-            return FailWith("call", what.View());
-        }
 
-        const Span<const uint64> slots = scene.runtime.Session().Execution().ReturnedSlots();
-        if (slots.Size() != 1 || slots[0] != 1) {
-            (void)what.TryAppendFormat("{}: {} slots, first {}", method, slots.Size(),
-                                       slots.Size() > 0 ? slots[0] : 0);
-            return FailWith("returned", what.View());
-        }
+    // 캡처 초기값: Jump는 Action("Jump")의 id, Spare는 없음(빈 Guid).
+    CHECK(scene.CallOn(instance, "Pad.Check"));
+    CHECK(HoldsId(scene.registry, pad, JumpFieldId, JumpActionId));
+    CHECK(HoldsId(scene.registry, pad, SpareFieldId, Guid{}));
 
-        return true;
-    };
+    // VM 쓰기 → 엔진 id.
+    CHECK(scene.CallOn(instance, "Pad.Swap"));
+    scene.runtime.FlushFieldWrites();
+    CHECK(HoldsId(scene.registry, pad, JumpFieldId, FireActionId));
+    CHECK(HoldsId(scene.registry, pad, SpareFieldId, JumpActionId));
 
-    // 캡처 초기값(Action 리터럴)이 VM에 있고, VM 쓰기 뒤에도 남는다.
-    CHECK(call("Pad.Check"));
-    CHECK(call("Pad.Swap"));
-    CHECK(call("Pad.Swapped"));
+    // 엔진 쓰기 → VM 값(같은 id는 같은 번호라 리터럴과 같다), 빈 Guid는 없음.
+    CHECK(WriteId(scene.registry, pad, JumpFieldId, JumpActionId));
+    CHECK(WriteId(scene.registry, pad, SpareFieldId, Guid{}));
+    CHECK(scene.CallOn(instance, "Pad.Check"));
+
+    // 사전에 없는 id는 원인 로그 뒤 거부이고 값은 그대로다.
+    CHECK(WriteId(scene.registry, pad, JumpFieldId, UnknownActionId).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(HoldsId(scene.registry, pad, JumpFieldId, JumpActionId));
+    CHECK(scene.CallOn(instance, "Pad.Check"));
+    logs.Pump();
+    CHECK(CapturedScriptLogs.Contains("is not known to host value kind"));
+
+    // 그래프 왕복: 저장 칸은 id이고 로드는 사전으로 VM 값을 다시 만든다.
+    CHECK(WriteId(scene.registry, pad, JumpFieldId, FireActionId));
+    CHECK(WriteId(scene.registry, pad, SpareFieldId, JumpActionId));
+    auto bytes = SaveObjectGraph(allocator, scene.registry, access, pad);
+    REQUIRE(bytes);
+    {
+        auto loaded =
+            LoadObjectGraph(allocator, scene.registry, scene.types, access, bytes.Value().View());
+        REQUIRE(loaded);
+        const ObjectHandle copy = loaded.Value().Handle();
+        CHECK(copy != pad);
+        CHECK(HoldsId(scene.registry, copy, JumpFieldId, FireActionId));
+        CHECK(HoldsId(scene.registry, copy, SpareFieldId, JumpActionId));
+        const uint32 copied = scene.runtime.Session().Find(scene.runtime.Host().ToVm(copy).Value());
+        REQUIRE(copied != sparks::NoBytecodeIndex);
+        CHECK(scene.CallOn(copied, "Pad.Loaded"));
+    }
 
     // 정리 순서: 객체·Registry 닫기 → instance 떼기 → 클래스 해제.
     made.Value().Reset();
@@ -364,57 +530,66 @@ TEST(ScriptHostValue_InputActionFieldsAreVmOnly) {
     REQUIRE(scene.runtime.UnregisterClasses());
 }
 
-// c2-D4: 노출 attribute(`@edit`·`@save`·`@net`)가 붙은 InputAction 필드는 사유와 함께 거부한다.
-TEST(ScriptHostValue_ExposedInputActionFieldsAreRefused) {
+// g5-D2: id 변환이 없는 종류는 0이 아닌 값을 엔진 id로 바꾸지 못한다(WrongContext·원인 로그).
+// 없음(0·빈 Guid)은 변환 없이 오간다. InputAction 필드의 캡처 초기값이 있는 클래스는 기본값
+// 대조(엔진 읽기)에서 등록이 거부된다(조용히 빈 Guid로 바꾸지 않는다).
+TEST(ScriptHostValue_InputActionFieldsWithoutIdsAreRefused) {
     SystemAllocator allocator;
-    // `@save`·`@net` InputAction 필드는 컴파일러가 먼저 거부하므로 bytecode의 attribute를 바꿔 host
-    // 검사를 본다(손상·다른 도구의 bytecode).
-    struct Case {
-        StringView field;
-        uint32 attributes;
-    };
-    const Case cases[] = {
-        {"Jump", sparks::BytecodeFieldEdit},
-        {"Jump", sparks::BytecodeFieldSave},
-        {"Spare", sparks::BytecodeFieldNet},
-    };
-    for (const Case& item : cases) {
-        Scene scene(allocator);
-        REQUIRE(scene.registered);
-        TestActions actions;
-        REQUIRE(scene.Install(actions));
-        StringBuilder<256> reason(allocator);
-        scene.module = scene.compiled.Build(scene.schema.View(), Program, "Main.spark", Manifest);
-        REQUIRE(scene.module != nullptr);
-        auto& fields = const_cast<sparks::BytecodeModule*>(scene.module)->classFields;
-        bool marked = false;
-        for (sparks::BytecodeTypeField& field : fields) {
-            if (scene.module->String(field.name) == item.field) {
-                field.attributes |= item.attributes;
-                marked = true;
-            }
-        }
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    Scene scene(allocator);
+    REQUIRE(scene.registered);
+    TestActions actions;
+    REQUIRE(scene.Install(actions, false));
+    ScriptHost& host = scene.runtime.Host();
 
-        REQUIRE(marked);
-        auto added = scene.runtime.AddModule(*scene.module, reason);
-        if (!added) {
-            FailWith("add", reason.View());
-        }
+    Guid id{};
+    CHECK(host.HostValueToId(ScriptHostValueKind::InputAction, 0, "Probe", id));
+    CHECK(id == Guid{});
+    CHECK(host.HostValueToId(ScriptHostValueKind::InputAction,
+                             MakeScriptHostValue(ScriptHostValueKind::InputAction, 1), "Probe", id)
+              .Error() == ErrorCode::WrongContext);
+    auto empty = host.HostValueOfId(ScriptHostValueKind::InputAction, Guid{}, "Probe");
+    REQUIRE(empty);
+    CHECK(empty.Value() == 0);
+    CHECK(host.HostValueOfId(ScriptHostValueKind::InputAction, JumpActionId, "Probe").Error() ==
+          ErrorCode::WrongContext);
 
-        scene.linked = added ? added.Value() : nullptr;
-
-        REQUIRE(scene.linked != nullptr);
-        CHECK(!scene.runtime.RegisterClasses(*scene.linked, reason));
-        const bool found =
-            reason.View().Find("InputAction fields stay in the script; engine exposure arrives "
-                               "in EI5g",
-                               StringComparison::CaseSensitive) != StringView::NotFound;
-        if (!found) {
-            FailWith("reason", reason.View());
-        }
-
-        CHECK(found);
+    StringBuilder<256> reason(allocator);
+    REQUIRE(scene.Add(Program, reason));
+    CHECK(!scene.runtime.RegisterClasses(*scene.linked, reason));
+    const bool found = reason.View().Find("the class defaults check could not run (WrongContext)",
+                                          StringComparison::CaseSensitive) != StringView::NotFound;
+    if (!found) {
+        FailWith("reason", reason.View());
     }
+
+    CHECK(found);
+    logs.Pump();
+    CHECK(CapturedScriptLogs.Contains("has no id conversion (install its bridge)"));
+}
+
+// g5-D4: 컨테이너 원소 InputAction은 g5b까지 사유와 함께 등록 거부다(컴파일러는 저장을 받는다).
+TEST(ScriptHostValue_InputActionElementsWaitForG5b) {
+    SystemAllocator allocator;
+    Scene scene(allocator);
+    REQUIRE(scene.registered);
+    TestActions actions;
+    REQUIRE(scene.Install(actions));
+    StringBuilder<256> reason(allocator);
+    if (!scene.Add(ContainerProgram, reason, ContainerManifest)) {
+        FailWith("add", reason.View());
+    }
+
+    REQUIRE(scene.linked != nullptr);
+    CHECK(!scene.runtime.RegisterClasses(*scene.linked, reason));
+    const bool found =
+        reason.View().Find("EI5g5b", StringComparison::CaseSensitive) != StringView::NotFound;
+    if (!found) {
+        FailWith("reason", reason.View());
+    }
+
+    CHECK(found);
 }
 
 } // namespace script_host_value_kind_tests_file

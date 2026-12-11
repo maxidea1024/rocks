@@ -169,9 +169,11 @@ bool TypeFacts::IsEquatable(uint32 type) const noexcept {
         return target.name == "bool" || target.name == "string";
     }
 
+    // `Class<T>`는 이름 번호를 비교한다(ScriptRuntime 23장 27.11절 g4d-D1 — 같은 클래스는 같은
+    // 번호).
     if (target.kind == SymbolKind::PreludeType) {
         return target.name == "Tag" || target.name == "InputAction" || target.name == "Soft" ||
-               target.name == "Row" || target.name == "Clock";
+               target.name == "Row" || target.name == "Clock" || target.name == "Class";
     }
 
     if (target.kind == SymbolKind::Enum) {

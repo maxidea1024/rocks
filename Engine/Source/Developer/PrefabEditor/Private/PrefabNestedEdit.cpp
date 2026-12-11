@@ -283,15 +283,37 @@ Result<PrefabInstanceId> RespawnPrefabEditInstance(PrefabEditSession& session,
         return Result<PrefabInstanceId>::Failure(begun.Error());
     }
 
-    // state는 이 인스턴스의 기록이어야 한다(같은 열쇠·같은 기준 에셋).
+    // state는 이 인스턴스의 기록이어야 한다(같은 열쇠, state 원형과 기록이 같은 prefab).
     const PrefabInstanceRecord& record = *prepared.record;
-    if (state.archetype.Get() == nullptr || state.archetype->Asset() != record.asset ||
-        state.placement.prefab.asset != record.asset ||
+    if (state.archetype.Get() == nullptr ||
+        state.archetype->Asset() != state.placement.prefab.asset ||
         state.placement.instanceGuid != record.instanceGuid) {
         Log::Error(LogPrefabNestedEdit,
                    "Prefab {Prefab} respawn state does not belong to instance {Instance}",
                    asset.value, record.instanceGuid);
         return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset);
+    }
+
+    // 다른 prefab의 state(Make variant 되돌리기 — Docs/Design/Prefab/21-Pf7dMakeVariant.ko.md
+    // 16.30.1절 D9)는 중첩 원소만 받고, 세션 prefab과 순환하지 않아야 한다.
+    const AssetId stateAsset = state.archetype->Asset();
+    if (stateAsset != record.asset) {
+        bool variant = false;
+        if (!PrefabSessionContains(session, input.instance, variant) || variant ||
+            input.set == nullptr) {
+            Log::Error(LogPrefabNestedEdit,
+                       "Prefab {Prefab} respawn state of instance {Instance} uses another prefab "
+                       "{State}; only a nested instance of the session may change its prefab, "
+                       "and the package set is needed to check for cycles",
+                       asset.value, record.instanceGuid, stateAsset.value);
+            return PrefabEditFail(failure, ErrorCode::InvalidArgument, asset);
+        }
+
+        if (auto acyclic = CheckCycle(input, prepared, asset, record.instanceGuid, stateAsset,
+                                      state.placement.transform, failure);
+            !acyclic) {
+            return Result<PrefabInstanceId>::Failure(acyclic.Error());
+        }
     }
 
     // spawn의 계약(Editor 구성, 층 목록과 집합 NestedInstance 일치)을 파괴 전에 본다(15.29.22절

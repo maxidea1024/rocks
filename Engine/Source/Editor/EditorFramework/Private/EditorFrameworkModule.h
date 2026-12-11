@@ -5,7 +5,7 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
-#include <EditorFramework/Shell/AssetOpenRegistry.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 
 #include <Core/Memory/SystemAllocator.h>
@@ -41,8 +41,8 @@ public:
         return extensions_;
     }
 
-    AssetOpenRegistry& AssetOpeners() noexcept override {
-        return openers_;
+    AssetKindRegistry& AssetKinds() noexcept override {
+        return kinds_;
     }
 
     MenuRegistry& Menus() noexcept override {
@@ -68,7 +68,7 @@ private:
     ShellExtensions extensions_;
     // 에셋 여는 쪽 등록부다(24장 STD62 — 셸 실행이 LevelAsset을 등록하고 끝날 때 놓는다, 기능
     // 모듈은 Startup에서 등록하고 Shutdown에서 놓는다).
-    AssetOpenRegistry openers_;
+    AssetKindRegistry kinds_;
     // 메뉴 등록부다(25장 — 셸 실행이 주 메뉴를 등록하고 끝날 때 놓는다, 기능 모듈은 Startup에서
     // 더하고 Shutdown에서 놓는다).
     MenuRegistry menus_;

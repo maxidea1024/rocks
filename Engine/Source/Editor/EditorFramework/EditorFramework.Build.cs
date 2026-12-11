@@ -16,7 +16,7 @@ public sealed class EditorFramework : EngineModuleRules
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
     // Public: PanelRegistry names dock and label element types and localized text descriptions; StrataStyle names style sets. ObjectRuntime: the
-    // asset opener registry keys openers by type id and opens asset ids (Docs/Design/RocksStrata section 24 STD62). UiFramework: the menu
+    // asset kind registry walks the base type chain to find the kind of an asset type (Docs/Design/RocksStrata section 33 STD147). UiFramework: the menu
     // registry entry descriptions carry menu actions and fills menu builders (section 25).
     protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework"];
 

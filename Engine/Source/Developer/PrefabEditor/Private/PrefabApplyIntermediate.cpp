@@ -10,6 +10,7 @@
 #include <Prefab/PrefabRevision.h>
 #include <PrefabEditor/PrefabOverrideMerge.h>
 #include <World/World.h>
+#include "PrefabApplyFinish.h"
 
 // Apply 사이 층 미리 빼기다(Docs/Design/Prefab/20-Pf7c3Inner.ko.md 16.29.13절 사이 층 빼기).
 namespace rocks::prefab_editor_detail {
@@ -41,60 +42,7 @@ Result<void> MidStale(AssetDiagnostic* failure, AssetId asset, const char* what)
 // set의 asset 저장물을 열기와 같은 부품(CopyPrefabArchetypeInput)으로 out에 복사한다.
 Result<void> MidCopyAsset(EditorPackageSet& set, AssetId asset, PrefabArchetypeInput& out,
                           AssetDiagnostic* failure) noexcept {
-    ObjectHandle package;
-    if (const EditorPackageInfo* info = set.Find(asset)) {
-        package = info->package;
-    } else {
-        auto opened = set.Open(asset, nullptr, failure);
-        if (!opened) {
-            return MidFail(failure, opened.Error(), asset);
-        }
-
-        package = opened.Value();
-    }
-
-    ObjectRegistry& registry = set.Registry();
-    const ObjectAccessContext access = set.Access();
-    auto representative = registry.FindChild(access, package, StringView());
-    if (!representative) {
-        Log::Error(LogPrefabApplyMid,
-                   "Prefab {Prefab} could not be read for apply: its package has no "
-                   "representative object: {Error}",
-                   asset.value, ErrorCodeName(representative.Error()));
-        return MidFail(failure, representative.Error(), asset);
-    }
-
-    auto owner = registry.Resolve<Package>(access, package);
-    if (!owner) {
-        Log::Error(LogPrefabApplyMid,
-                   "Prefab {Prefab} could not be read for apply: its package could not be read: "
-                   "{Error}",
-                   asset.value, ErrorCodeName(owner.Error()));
-        return MidFail(failure, owner.Error(), asset);
-    }
-
-    auto borrowed = registry.Resolve<PrefabAsset>(access, representative.Value());
-    if (!borrowed) {
-        Log::Error(LogPrefabApplyMid,
-                   "Prefab {Prefab} could not be read for apply: its asset could not be read: "
-                   "{Error}",
-                   asset.value, ErrorCodeName(borrowed.Error()));
-        return MidFail(failure, borrowed.Error(), asset);
-    }
-
-    auto ownerPointer = owner.Value().Get();
-    if (!ownerPointer) {
-        return MidFail(failure, ownerPointer.Error(), asset);
-    }
-
-    auto assetPointer = borrowed.Value().Get();
-    if (!assetPointer) {
-        return MidFail(failure, assetPointer.Error(), asset);
-    }
-
-    if (auto copied = CopyPrefabArchetypeInput(*ownerPointer.Value(), *assetPointer.Value(), asset,
-                                               ContentHash{}, out, failure);
-        !copied) {
+    if (auto copied = CopyPrefabPackageInput(set, asset, out, failure); !copied) {
         return MidFail(failure, copied.Error(), asset);
     }
 

@@ -182,8 +182,8 @@ ScriptRuntime::RegisterLiteralProvider(const ScriptLiteralProvider& provider) no
 }
 
 Result<void> ScriptRuntime::RegisterHostValueKind(ScriptHostValueKind kind,
-                                                  ScriptHostValueQuery query,
-                                                  void* context) noexcept {
+                                                  ScriptHostValueQuery query, void* context,
+                                                  ScriptHostValueIds ids) noexcept {
     if (!modules_.IsEmpty()) {
         Log::Error(LogScriptRuntime,
                    "Sparks host value kind {Kind} must be registered before any module is added",
@@ -191,7 +191,7 @@ Result<void> ScriptRuntime::RegisterHostValueKind(ScriptHostValueKind kind,
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    return host_.AddHostValueKind(kind, query, context);
+    return host_.AddHostValueKind(kind, query, context, ids);
 }
 
 Result<void>
