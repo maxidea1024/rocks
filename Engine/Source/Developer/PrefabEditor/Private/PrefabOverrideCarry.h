@@ -34,10 +34,11 @@ public:
     PrefabCarry(Allocator& allocator, TypeRegistry& types, const PrefabArchetype& archetype,
                 const PrefabCollectCarried& carried, const Guid& instanceGuid) noexcept;
 
-    // 옮길 항목을 고르고 지금 원형에 없는 옛 원형 주소(옮길 값·key 주소와 옮길 추가 노드 부모)를
-    // out.addresses 끝에 넣는다. 지금 원형 노드 주소를 모두 넣은 뒤, archetypeNodes를 정하기 전에
-    // 부른다(뒤에 매기는 추가 노드 번호가 그 뒤로 밀린다). 오류: carried 위반 InvalidArgument(Error
-    // 로그), 옛 집합 검증 실패(그대로), 할당 실패 OutOfMemory.
+    // 옮길 항목을 고르고 지금 원형에 없는 옛 원형 주소(옮길 값·key 주소, 옮길 추가 노드 부모, 옮길
+    // 값·추가 노드 payload의 U32 번호가 가리킬 수 있는 주소)를 out.addresses 끝에 넣는다. 지금 원형
+    // 노드 주소를 모두 넣은 뒤, archetypeNodes를 정하기 전에 부른다(뒤에 매기는 추가 노드 번호가 그
+    // 뒤로 밀린다). 오류: carried 위반 InvalidArgument(Error 로그), 옛 집합 검증 실패(그대로), 할당
+    // 실패 OutOfMemory.
     Result<void> Prepare(PrefabOverrideSet& out) noexcept;
 
     // 평소 결과 out(정렬·편집 범위 검사 뒤)에 옮긴 항목을 더한다. 옮긴 추가 노드는 추가 부분 끝,
@@ -66,8 +67,14 @@ private:
     Result<void> AddIssue(Array<PrefabOverrideIssue>& issues, AssetDiagnosticCode code,
                           PrefabOverrideEntryKind kind, uint32 entry, uint32 old,
                           uint32 address) const noexcept;
+    // 스키마로 다시 쓸 수 없는 payload(wire 값 하나)를 wire만으로 본다(16.17절): 번호 표가 바꾸는
+    // 번호일 수 있는 U32 자리도, 걸을 수 없는 자리도 없으면 byte 그대로 옮겨도 된다(null). 아니면
+    // 버리는 까닭이다. 오류: 할당 실패 OutOfMemory(그 밖의 걷기 오류는 까닭이 된다).
+    Result<const char*> CheckBytes(uint32 wire, Span<const uint8> payload) noexcept;
 
     static Result<uint32> Renumber(uint32 wire, void* user) noexcept;
+    // CheckBytes의 걷기 콜백이다(바뀔 수 있는 번호를 센다).
+    static Result<void> NoteNumber(uint32 value, void* user) noexcept;
 
     Allocator& allocator_;
     TypeRegistry& types_;
@@ -101,6 +108,8 @@ private:
     bool identity_ = true;
     // 다시 쓰기 콜백이 null로 바꾼 참조 수다.
     usize cleared_ = 0;
+    // CheckBytes가 찾은, 번호 표가 바꾸는 번호 수다.
+    usize ambiguous_ = 0;
 };
 
 } // namespace prefab_editor_detail

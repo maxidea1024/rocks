@@ -978,4 +978,303 @@ TEST(PrefabRebase_CarriedInputContract) {
     CHECK(AddressIn(out, orphan.xNode) == 0);
 }
 
+namespace {
+
+// 스키마에 없는 필드 ID(사라진 필드)와 등록되지 않은 타입이다.
+constexpr Guid GoneField{0x43415246, 1};
+constexpr Guid GoneNumberField{0x43415246, 2};
+constexpr Guid UnknownType{0x43415254, 1};
+// Record 머리의 schema 위치다(magic 8 byte·형식 버전 u32 뒤 — little-endian high·low).
+constexpr usize HeaderSchemaOffset = 12;
+constexpr uint32 U32Wire = static_cast<uint32>(WireType::U32);
+
+// 값 항목을 수집 순서(주소, 경로 사전순)로 정렬한다.
+void SortValues(PrefabOverrideSet& set) noexcept {
+    set.values.Sort([](const PrefabValueOverride& left, const PrefabValueOverride& right) noexcept {
+        if (left.address != right.address) {
+            return left.address < right.address;
+        }
+
+        const usize common =
+            left.path.Size() < right.path.Size() ? left.path.Size() : right.path.Size();
+        for (usize index = 0; index < common; ++index) {
+            if (!(left.path[index] == right.path[index])) {
+                return GuidLess(left.path[index], right.path[index]);
+            }
+        }
+
+        return left.path.Size() < right.path.Size();
+    });
+}
+
+// set에 node 주소의 한 단계 path 값 항목(wire·payload)을 넣는다.
+void Inject(PrefabOverrideSet& set, Guid node, Guid field, uint32 wire,
+            Span<const uint8> payload) noexcept {
+    PrefabValueOverride value(set.values.GetAllocator());
+    value.address = AddressIn(set, node);
+    value.wireType = wire;
+    REQUIRE(value.address != 0);
+    REQUIRE(value.path.TryPushBack(field));
+    REQUIRE(value.payload.TryAppend(payload));
+    REQUIRE(set.values.TryPushBack(Move(value)));
+}
+
+// Record 머리 schema를 바꾼다.
+void PutHeaderSchema(Array<uint8>& record, Guid schema) noexcept {
+    REQUIRE(record.Size() > HeaderSchemaOffset + sizeof(Guid));
+    for (usize index = 0; index < sizeof(uint64); ++index) {
+        record[HeaderSchemaOffset + index] = static_cast<uint8>(schema.high >> (8 * index));
+        record[HeaderSchemaOffset + sizeof(uint64) + index] =
+            static_cast<uint8>(schema.low >> (8 * index));
+    }
+}
+
+// 추가 Actor Record를 한 버전 앞선 Record로 만든다(머리 버전과 노드 schemaVersion — 검토).
+void Age(PrefabAddedNode& node) noexcept {
+    const uint32 current = GeneratedType<PrefabOverrideActor>::Schema().version;
+    REQUIRE(node.record.Size() > HeaderVersionOffset + sizeof(uint32));
+    for (usize index = 0; index < sizeof(uint32); ++index) {
+        node.record[HeaderVersionOffset + index] = static_cast<uint8>((current + 1) >> (8 * index));
+    }
+
+    node.schemaVersion = current + 1;
+}
+
+} // namespace
+
+// 번호 표가 항등이 아닐 때(사라진 X가 원형 부분 끝으로 옮겨지고 A 번호가 밀림) 스키마로 풀 수 없는
+// 항목도 wire에 바뀔 번호가 없으면 byte 그대로 남는다: X의 사라진 필드 값(I64), A의 형식 불일치
+// 값(Guid), 등록되지 않은 타입의 옮긴 추가 노드 C. 사라진 필드라도 U32 값이 옛 번호(A)를 담으면
+// 참조일 수 있어 검토 진단과 함께 버린다(16.17절).
+TEST(PrefabRebase_UnresolvableCarriedKeptByWire) {
+    CollectScene scene(715);
+    REQUIRE(scene.ready);
+    RenumberScene renumber(scene);
+    PrefabOverrideSet& initial = renumber.initial;
+    const PrefabValueOverride* sample = FindValue(initial, renumber.aNode, ValueSpan());
+    REQUIRE(sample != nullptr);
+    const uint32 intWire = sample->wireType;
+    Array<uint8> intPayload(scene.allocator);
+    REQUIRE(intPayload.TryAppend(sample->payload.View()));
+    const uint32 oldA = AddressIn(initial, renumber.aNode);
+    const uint8 numberPayload[] = {static_cast<uint8>(oldA), 0, 0, 0};
+    Inject(initial, renumber.xNode, GoneField, intWire, intPayload.View());
+    Inject(initial, renumber.xNode, GoneNumberField, U32Wire, Span<const uint8>(numberPayload));
+    SortValues(initial);
+    Mismatch(initial.values[ValueIndex(initial, renumber.aNode, ValueSpan())]);
+    const usize component = AddedIndex(initial, ComponentNode);
+    REQUIRE(component < initial.added.Size());
+    initial.added[component].type = UnknownType;
+    PutHeaderSchema(initial.added[component].record, UnknownType);
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, initial, PrefabOverrideSource::Caller));
+
+    Array<ObjectHandle> opened(scene.allocator);
+    auto instance = Track(scene, renumber.without, opened, &initial, FirstInstance);
+    REQUIRE(instance);
+    const Span<const PrefabOverrideEntryRef> table =
+        RecordOf(scene, instance.Value().instance).unapplied.View();
+    const Guid gone[] = {GoneField};
+    const Guid goneNumber[] = {GoneNumberField};
+    CHECK(Holds(table, Kind::Value, ValueIndex(initial, renumber.xNode, gone)));
+    CHECK(Holds(table, Kind::Value, ValueIndex(initial, renumber.xNode, goneNumber)));
+    CHECK(Holds(table, Kind::Value, ValueIndex(initial, renumber.aNode, ValueSpan())));
+    CHECK(Holds(table, Kind::Added, static_cast<uint32>(component)));
+
+    PrefabOverrideSet saved(scene.allocator);
+    scene.issues.Clear();
+    REQUIRE(Carry(scene, instance.Value().instance, saved));
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, saved, PrefabOverrideSource::Caller));
+    // 번호 표가 항등이 아니다(A가 1번, X는 원형 부분 끝).
+    CHECK(AddressIn(saved, renumber.aNode) != oldA);
+    const PrefabValueOverride* kept = FindValue(saved, renumber.xNode, gone);
+    REQUIRE(kept != nullptr);
+    CHECK(kept->wireType == intWire);
+    CHECK(SameByteArrays(kept->payload, intPayload));
+    const PrefabValueOverride* mismatched = FindValue(saved, renumber.aNode, ValueSpan());
+    REQUIRE(mismatched != nullptr);
+    CHECK(mismatched->wireType == GuidWire);
+    const usize carried = AddedIndex(saved, ComponentNode);
+    REQUIRE(carried < saved.added.Size());
+    CHECK(saved.added[carried].type == UnknownType);
+    CHECK(SameByteArrays(saved.added[carried].record, initial.added[component].record));
+    CHECK(saved.added[carried].parent == AddressIn(saved, renumber.xNode));
+    // U32 값은 참조일 수 있다 — 버리고 검토 진단 하나다.
+    CHECK(FindValue(saved, renumber.xNode, goneNumber) == nullptr);
+    CHECK(HasIssue(scene.issues.View(), AssetDiagnosticCode::PrefabOverrideNeedsReview, Kind::Value,
+                   renumber.xNode));
+    CHECK(scene.issues.Size() == 1);
+}
+
+// 옮긴 추가 노드 C 위 값 하나만 되돌리면 다음 저장에 그 값이 없고 C는 남는다(표에 없는 값을 다시
+// 옮기지 않는다 — 16.17절).
+TEST(PrefabRebase_RevertCarriedValueOnAddedNode) {
+    CollectScene scene(716);
+    REQUIRE(scene.ready);
+    RenumberScene renumber(scene);
+    PrefabOverrideSet& initial = renumber.initial;
+    const PrefabValueOverride* sample = FindValue(initial, renumber.aNode, ValueSpan());
+    REQUIRE(sample != nullptr);
+    const uint32 intWire = sample->wireType;
+    Array<uint8> payload(scene.allocator);
+    REQUIRE(payload.TryAppend(sample->payload.View()));
+    const Guid total = FieldOf<PrefabEventComponent>("total");
+    Inject(initial, ComponentNode, total, intWire, payload.View());
+    SortValues(initial);
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, initial, PrefabOverrideSource::Caller));
+
+    Array<ObjectHandle> opened(scene.allocator);
+    auto instance = Track(scene, renumber.without, opened, &initial, FirstInstance);
+    REQUIRE(instance);
+    const PrefabInstanceId id = instance.Value().instance;
+    const Guid totalPath[] = {total};
+    const PrefabOverrideEntryRef value{Kind::Value, ValueIndex(initial, ComponentNode, totalPath)};
+    REQUIRE(Holds(RecordOf(scene, id).unapplied.View(), Kind::Value, value.entry));
+    REQUIRE(RevertPrefabCarriedEntry(*scene.prefabs, id, value));
+    CHECK(!Holds(RecordOf(scene, id).unapplied.View(), Kind::Value, value.entry));
+
+    PrefabOverrideSet saved(scene.allocator);
+    REQUIRE(Carry(scene, id, saved));
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, saved, PrefabOverrideSource::Caller));
+    CHECK(FindValue(saved, ComponentNode, totalPath) == nullptr);
+    CHECK(AddedIndex(saved, ComponentNode) < saved.added.Size());
+}
+
+// 다시 쓰기를 되풀이한다: 첫 다시 쓰기가 옛 버전 추가 Actor M(B를 가리킴 — B 번호가 밀림)을 버리면
+// 번호를 다시 매겨 뒤 옮긴 추가 노드 C의 번호가 하나 당겨지고, C의 부모·Record가 맞아 X가 돌아오면
+// C가 같은 값으로 다시 생긴다(참조를 담은 컴포넌트 fixture가 없어 C Record 참조의 재작성은 코드
+// 리뷰로 확인 — 16.17절).
+TEST(PrefabRebase_CarriedRewriteRepeats) {
+    CollectScene scene(717);
+    REQUIRE(scene.ready);
+    const ObjectHandle x = AuthorAt(scene, LowNode);
+    const ObjectHandle a = AuthorAt(scene, MiddleNode);
+    const ObjectHandle b = AuthorAt(scene, HighNode);
+    const ObjectHandle all[] = {x, a, b};
+    const ObjectHandle kept[] = {a, b};
+    auto full = scene.Make(all);
+    auto without = scene.Make(kept);
+    REQUIRE(full);
+    REQUIRE(without);
+    const Guid xNode = scene.NodeOf(x);
+    const Guid bNode = scene.NodeOf(b);
+    const uint32 xFull = CollectScene::AddressOf(*full, xNode);
+    REQUIRE(CollectScene::AddressOf(*full, bNode) != CollectScene::AddressOf(*without, bNode));
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(full, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle mover = scene.Outside<PrefabOverrideActor>();
+    REQUIRE(SetPartner(*scene.target, mover, nodes[CollectScene::AddressOf(*full, bNode) - 1]));
+    AddedGuids moverGuids;
+    moverGuids.Add(mover, MovedNode);
+    const ObjectHandle roots[] = {mover};
+    PrefabOverrideSet first(scene.allocator);
+    REQUIRE(
+        CollectWith(scene, *full, spawned.Value(), nodes.View(), first, roots, moverGuids.Guids()));
+
+    // M을 spawn으로 만든 인스턴스에 C를 더해 모은다 — spawn 대응 노드가 새 노드 앞이라 M이 C
+    // 앞이다(M을 버리면 C 번호가 당겨진다).
+    Array<ObjectHandle> authored(scene.allocator);
+    auto edited = Track(scene, full, authored, &first, FirstInstance);
+    REQUIRE(edited);
+    auto component = scene.target->AddComponent<PrefabEventComponent>(authored[xFull - 1]);
+    REQUIRE(component);
+    REQUIRE(scene.target->With<PrefabEventComponent>(
+        component.Value(),
+        [](PrefabEventComponent& value) noexcept { value.total = CarriedTotal; }));
+    AddedGuids guids;
+    guids.Add(component.Value(), ComponentNode);
+    PrefabOverrideSet initial(scene.allocator);
+    REQUIRE(Carry(scene, edited.Value().instance, initial, {}, guids.Guids()));
+    const usize moverIndex = AddedIndex(initial, MovedNode);
+    const usize componentIndex = AddedIndex(initial, ComponentNode);
+    REQUIRE(moverIndex < componentIndex);
+    REQUIRE(componentIndex < initial.added.Size());
+    Age(initial.added[moverIndex]);
+
+    Array<ObjectHandle> opened(scene.allocator);
+    auto instance = Track(scene, without, opened, &initial, SecondInstance);
+    REQUIRE(instance);
+    const Span<const PrefabOverrideEntryRef> table =
+        RecordOf(scene, instance.Value().instance).unapplied.View();
+    CHECK(Holds(table, Kind::Added, static_cast<uint32>(moverIndex)));
+    CHECK(Holds(table, Kind::Added, static_cast<uint32>(componentIndex)));
+
+    PrefabOverrideSet saved(scene.allocator);
+    scene.issues.Clear();
+    REQUIRE(Carry(scene, instance.Value().instance, saved));
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, saved, PrefabOverrideSource::Caller));
+    CHECK(AddedIndex(saved, MovedNode) == saved.added.Size());
+    const usize carried = AddedIndex(saved, ComponentNode);
+    REQUIRE(carried < saved.added.Size());
+    const uint32 componentAddress = AddressIn(saved, ComponentNode);
+    // M이 빠져 옛 번호보다 하나 앞이다.
+    CHECK(componentAddress + 1 == AddressIn(initial, ComponentNode));
+    CHECK(SameByteArrays(saved.added[carried].record, initial.added[componentIndex].record));
+    CHECK(saved.added[carried].parent == AddressIn(saved, xNode));
+    CHECK(HasIssue(scene.issues.View(), AssetDiagnosticCode::PrefabOverrideNeedsReview, Kind::Added,
+                   MovedNode));
+    CHECK(scene.issues.Size() == 1);
+
+    // X가 돌아오면 C가 다시 생기고 진단이 없다.
+    scene.spawnIssues.Clear();
+    Array<ObjectHandle> returned(scene.allocator);
+    Array<PrefabSpawnedNode> added(scene.allocator);
+    REQUIRE(Track(scene, full, returned, &saved, ThirdInstance, &added));
+    CHECK(scene.spawnIssues.IsEmpty());
+    const ObjectHandle restored = AddedHandle(added.View(), ComponentNode);
+    REQUIRE(!restored.IsNull());
+    CHECK(TotalOf(*scene.target, restored) == CarriedTotal);
+}
+
+// 사라진 두 노드 X·Y: 옮긴 X.partner가 가리키는 Y 주소도 원형 부분 끝에 넣어(참조 대상 — 16.17절)
+// null로 바꾸지 않고, X·Y가 함께 돌아오면 참조가 이어진다.
+TEST(PrefabRebase_CarriedReferenceToMissingNode) {
+    CollectScene scene(718);
+    REQUIRE(scene.ready);
+    const ObjectHandle x = AuthorAt(scene, LowNode);
+    const ObjectHandle y = AuthorAt(scene, MiddleNode);
+    const ObjectHandle a = AuthorAt(scene, HighNode);
+    const ObjectHandle all[] = {x, y, a};
+    const ObjectHandle kept[] = {a};
+    auto full = scene.Make(all);
+    auto without = scene.Make(kept);
+    REQUIRE(full);
+    REQUIRE(without);
+    const Guid xNode = scene.NodeOf(x);
+    const Guid yNode = scene.NodeOf(y);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(full, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle xInstance = nodes[CollectScene::AddressOf(*full, xNode) - 1];
+    REQUIRE(SetPartner(*scene.target, xInstance, nodes[CollectScene::AddressOf(*full, yNode) - 1]));
+    REQUIRE(SetValue(*scene.target, xInstance, CarriedValue));
+    PrefabOverrideSet initial(scene.allocator);
+    REQUIRE(scene.Collect(*full, spawned.Value(), nodes.View(), initial));
+
+    Array<ObjectHandle> opened(scene.allocator);
+    auto instance = Track(scene, without, opened, &initial, FirstInstance);
+    REQUIRE(instance);
+    PrefabOverrideSet saved(scene.allocator);
+    scene.issues.Clear();
+    REQUIRE(Carry(scene, instance.Value().instance, saved));
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, saved, PrefabOverrideSource::Caller));
+    CHECK(scene.issues.IsEmpty());
+    const uint32 yAddress = AddressIn(saved, yNode);
+    REQUIRE(yAddress != 0);
+    CHECK(yAddress <= saved.archetypeNodes);
+    const Guid partnerPath[] = {FieldOf<PrefabOverrideActor>("partner")};
+    const PrefabValueOverride* partner = FindValue(saved, xNode, partnerPath);
+    REQUIRE(partner != nullptr);
+    CHECK(ReadU32(partner->payload) == yAddress);
+
+    scene.spawnIssues.Clear();
+    Array<ObjectHandle> returned(scene.allocator);
+    REQUIRE(Track(scene, full, returned, &saved, SecondInstance));
+    CHECK(scene.spawnIssues.IsEmpty());
+    const ObjectHandle xReturned = returned[CollectScene::AddressOf(*full, xNode) - 1];
+    CHECK(PartnerOf(*scene.target, xReturned) ==
+          returned[CollectScene::AddressOf(*full, yNode) - 1]);
+    CHECK(ValueOf(*scene.target, xReturned) == CarriedValue);
+}
+
 } // namespace rocks::prefab_override_test::carry_file

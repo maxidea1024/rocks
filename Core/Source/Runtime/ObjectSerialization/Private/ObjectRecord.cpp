@@ -1024,6 +1024,198 @@ Result<void> RewriteSchemaFields(ReferenceRewrite& state, const WalkSchema& sche
     return Result<void>::Success();
 }
 
+// ScanWireNumbers의 상태다.
+struct NumberScan {
+    Allocator& scratch;
+    WireNumberVisit visit;
+    void* user;
+    WireNumberScan result;
+};
+
+Result<void> ScanRecordNumbers(NumberScan& state, Span<const uint8> record, uint32 depth) noexcept;
+
+// U32 자리 하나다(0은 null·정수 0 — 넘기지 않는다).
+Result<void> ScanNumberSlot(NumberScan& state, Span<const uint8> slot) noexcept {
+    if (slot.Size() != sizeof(uint32)) {
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    const uint32 value = LoadLittleEndian<uint32>(slot.Data());
+    if (value == 0) {
+        return Result<void>::Success();
+    }
+
+    ++state.result.numbers;
+    return state.visit(value, state.user);
+}
+
+Result<void> ScanValueNumbers(NumberScan& state, uint32 wire, Span<const uint8> payload,
+                              uint32 depth) noexcept;
+
+// 원소·Map 값 자리 count개를 걷는다(keyWire가 0이 아니면 항목마다 키를 먼저 건너뛴다). 자를 수
+// 없는 wire면 걸을 수 없는 자리로 세고 그 컨테이너를 멈춘다.
+Result<void> ScanSlots(NumberScan& state, ArchiveReader& reader, Span<const uint8> payload,
+                       uint32 keyWire, uint32 valueWire, uint32 count, uint32 depth) noexcept {
+    for (uint32 index = 0; index < count; ++index) {
+        if (keyWire != 0) {
+            auto key = SliceSlotValue(reader, payload, keyWire);
+            if (!key) {
+                if (key.Error() == ErrorCode::Unsupported) {
+                    ++state.result.opaque;
+                    return Result<void>::Success();
+                }
+
+                return Result<void>::Failure(WalkError(key.Error()));
+            }
+        }
+
+        auto value = SliceSlotValue(reader, payload, valueWire);
+        if (!value) {
+            if (value.Error() == ErrorCode::Unsupported) {
+                ++state.result.opaque;
+                return Result<void>::Success();
+            }
+
+            return Result<void>::Failure(WalkError(value.Error()));
+        }
+
+        // 자리 범위는 Record·InstancedStruct면 내용이라 필드 값 배치와 같다.
+        if (auto scanned = ScanValueNumbers(state, valueWire, value.Value(), depth); !scanned) {
+            return scanned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 필드 값 배치의 값 하나다.
+Result<void> ScanValueNumbers(NumberScan& state, uint32 wire, Span<const uint8> payload,
+                              uint32 depth) noexcept {
+    switch (static_cast<WireType>(wire)) {
+    case WireType::U32:
+        return ScanNumberSlot(state, payload);
+    case WireType::Bool:
+    case WireType::U64:
+    case WireType::I64:
+    case WireType::F32:
+    case WireType::F64:
+    case WireType::Guid:
+    case WireType::String:
+    case WireType::SoftObjectReference:
+    case WireType::Text:
+    case WireType::Set:
+        return Result<void>::Success();
+    case WireType::Record:
+        return ScanRecordNumbers(state, payload, depth);
+    case WireType::InstancedStruct:
+        return payload.IsEmpty() ? Result<void>::Success()
+                                 : ScanRecordNumbers(state, payload, depth);
+    case WireType::RecordList:
+    case WireType::Optional:
+    case WireType::Map:
+    case WireType::ValueArray:
+        break;
+    default:
+        // Bytes(수동 codec 값일 수 있다)와 모르는 tag는 안을 볼 수 없다.
+        ++state.result.opaque;
+        return Result<void>::Success();
+    }
+
+    auto created = ArchiveReader::Create(payload, WalkLimits(payload.Size()));
+    if (!created) {
+        return Result<void>::Failure(created.Error());
+    }
+
+    ArchiveReader& reader = created.Value();
+    switch (static_cast<WireType>(wire)) {
+    case WireType::RecordList: {
+        auto count = reader.ReadU32();
+        if (!count) {
+            return Result<void>::Failure(WalkError(count.Error()));
+        }
+
+        return ScanSlots(state, reader, payload, 0, Wire(WireType::Record), count.Value(), depth);
+    }
+    case WireType::Optional: {
+        auto present = reader.ReadBool();
+        if (!present) {
+            return Result<void>::Failure(WalkError(present.Error()));
+        }
+
+        if (!present.Value()) {
+            return Result<void>::Success();
+        }
+
+        auto inner = reader.ReadU32();
+        if (!inner) {
+            return Result<void>::Failure(WalkError(inner.Error()));
+        }
+
+        // Optional 내부 값은 길이 prefix 없이 남은 byte 전부다(필드 값 배치).
+        return ScanValueNumbers(state, inner.Value(),
+                                Span<const uint8>(payload.Data() + reader.Position(),
+                                                  payload.Size() - reader.Position()),
+                                depth);
+    }
+    case WireType::Map: {
+        auto keyWire = reader.ReadU32();
+        auto valueWire = keyWire ? reader.ReadU32() : Result<uint32>::Failure(keyWire.Error());
+        auto count = valueWire ? reader.ReadU32() : Result<uint32>::Failure(valueWire.Error());
+        if (!count) {
+            return Result<void>::Failure(WalkError(count.Error()));
+        }
+
+        // 키 wire 0은 손상이다(0은 "키 없음" 표지로 쓴다).
+        if (keyWire.Value() == 0) {
+            return Result<void>::Failure(ErrorCode::CorruptData);
+        }
+
+        return ScanSlots(state, reader, payload, keyWire.Value(), valueWire.Value(), count.Value(),
+                         depth);
+    }
+    default: {
+        auto elementWire = reader.ReadU32();
+        auto count = elementWire ? reader.ReadU32() : Result<uint32>::Failure(elementWire.Error());
+        if (!count) {
+            return Result<void>::Failure(WalkError(count.Error()));
+        }
+
+        return ScanSlots(state, reader, payload, 0, elementWire.Value(), count.Value(), depth);
+    }
+    }
+}
+
+Result<void> ScanRecordNumbers(NumberScan& state, Span<const uint8> record, uint32 depth) noexcept {
+    if (depth > MaxStructDepth) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    auto opened = OpenWalk(state.scratch, record);
+    if (!opened) {
+        return Result<void>::Failure(opened.Error());
+    }
+
+    RecordReader& reader = opened.Value();
+    for (;;) {
+        auto field = reader.Next();
+        if (!field) {
+            if (field.Error() == ErrorCode::NotFound) {
+                break;
+            }
+
+            return Result<void>::Failure(field.Error());
+        }
+
+        const FieldView& view = field.Value();
+        if (auto scanned = ScanValueNumbers(state, view.wireType, view.payload, depth + 1);
+            !scanned) {
+            return scanned;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<Array<uint8>> EncodeObjectRecord(Allocator& allocator, ObjectRegistry& registry,
@@ -1380,6 +1572,21 @@ Result<ReferenceRewriteResult> RewriteUnitReferences(Allocator& scratch, TypeReg
         CommitReferences(state, payload);
         return Out::Success(state.result);
     }
+}
+
+Result<WireNumberScan> ScanWireNumbers(Allocator& scratch, uint32 wireType,
+                                       Span<const uint8> payload, WireNumberVisit visit,
+                                       void* user) noexcept {
+    if (visit == nullptr) {
+        return Result<WireNumberScan>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    NumberScan state{scratch, visit, user, {}};
+    if (auto scanned = ScanValueNumbers(state, wireType, payload, 0); !scanned) {
+        return Result<WireNumberScan>::Failure(scanned.Error());
+    }
+
+    return Result<WireNumberScan>::Success(state.result);
 }
 
 Result<void> ReadRecordEventBindings(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
