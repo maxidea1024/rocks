@@ -161,8 +161,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
                     MaxSubsurfaceTransmittanceDistance);
     // 산란은 Deferred view만이다(UE: forward면 후처리 산란 없음 —
     // PostProcessSubsurface.cpp:331–344).
-    view.subsurfaceScale =
-        math::Clamp(desc.subsurfaceScale, MinSubsurfaceScale, MaxSubsurfaceScale);
+    view.subsurfaceScale = math::Max(desc.subsurfaceScale, MinSubsurfaceScale);
     view.subsurfaceScattering = desc.renderPath == RenderPath::Deferred && desc.subsurfaceEnable &&
                                 view.subsurfaceScale > 0.0f;
     view.cameraLocation = desc.cameraLocation;

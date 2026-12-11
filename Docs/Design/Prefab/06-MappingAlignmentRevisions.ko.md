@@ -112,6 +112,7 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 70(2026-12-11): PF6e2 상세(15.29.10절 — 행 쓰기 공용 부품 `RowWriter`, `PrefabPlaceReferences`, weak 행은 편입 전, `OpenPrefabAssetForEditing` 순서·실패 정리, variant 열기·저장, 세션 `SaveInput`, PF6e2a·b).
 - 개정 71(2026-12-11): PF6e1b 리뷰 반영(15.29.11절 — 본문 root가 중첩 노드면 `PrefabUnsaveableNode`, 추가 Actor 선언 subobject를 표에, Map·Set 거부 갈래 문서, `BakeAnchoredRelative` 주석, Entity 다시 매기기 계약, 시험 셋).
 - 개정 72(2026-12-11): PF6e2a 구현(15.29.12절 — `RowWriter::Prepare(rows)`·행마다 referrer, `SpawnChunk` references·`CheckPlaceRows`·`PlaceRowIssues`, weak는 `ObjectAccessScope` 안 편입 전, `FindPrefabNode` 추가 Actor 선언 subobject, `PrefabEditOpenAccess`·`Nested()`, 열기 실패 정리, 시험 다섯).
+- 개정 73(2026-12-11): PF6e2a 리뷰 반영·PF6e2b 구현(15.29.13절 — 열기 첫머리 편집 World·Editor 구성 검사, `FindPrefabNode`가 살아 있지 않은 추가 노드를 건너뜀·`EffectiveToolName`, 놓기 행 실패·열기 중간 실패·비편집 World 시험, variant 열기(`PrefabVariantEditGuid`·`clearUnmatchedEntities`)·저장(`CaptureVariant`)·세션 `Variant()`·`Base()`·`SaveInput`, variant 시험 다섯).
 - 개정 59(2026-12-10): PF6d 상세 교차검증 반영(15.27절 — World 앵커 frame(행렬)로 추적 spawn shear 실패 없앰, `removedActors_`·수집 주소 경로·겹침 검사를 PF6d1로, 복제 걷기 집합 접두·한도, 명시 override 주소 열쇠·진단 경로를 PF6d3로, 시험 보강).
 - 개정 58(2026-12-10): PF6c3 리뷰 반영(15.26절 — 기억한 실패를 돌려줄 때 로그 없음·진단 asset = 뿌리, 게임 공급 펼치기 시험), PF6d 상세(15.27절 — PF6d1 주소·Entity 유도 자리, PF6d2 앵커·구움 World root frame, PF6d3 수집 경로).
 - 개정 57(2026-12-10): PF6c3 조회 길(15.26절 — `GetPrefabArchetypeById`·`HasPrefabComposition`, 편집기 배치 공급·게임 lease 조회 전환, 펼치기 실패 뿌리 키 기억, 안쪽 원형 캐시, 시험 다섯·시험 장면 헤더 분리), 15.25절 재확인 뒤 남긴 범위.

@@ -6,6 +6,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Text/NamePool.h>
 #include <Navigation/NavAreaDefinition.generated.h>
 #include <Navigation/NavGeometryExport.h>
 #include <Navigation/NavMeshBuilder.h>
@@ -42,23 +43,74 @@ const T* FindRegisteredSettings(World& world) noexcept {
     return nullptr;
 }
 
-// 설정 area로 표를 만든다. 이름은 World registry pool로 해석하므로 설정 문맥 pool이 다르면 설정
-// 이름과 질의 이름이 어긋날 수 있다(Warning). 설정 area가 표를 만들지 못하면 기본 area만 쓴다.
+// project area 이름을 World pool에 문자열로 다시 넣는다(설정 문맥 pool이 다를 때 — World 쪽
+// Name(장애물·volume·질의 filter)이 project area를 찾게). renamed는 NavMaxProjectAreas개 자리다.
+Result<Span<const NavAreaDefinition>> ReinternAreaNames(Span<const NavAreaDefinition> project,
+                                                        NamePool& from, NamePool& to,
+                                                        NavAreaDefinition* renamed) noexcept {
+    if (project.Size() > NavMaxProjectAreas) {
+        return Result<Span<const NavAreaDefinition>>::Success(project);
+    }
+
+    for (usize i = 0; i < project.Size(); ++i) {
+        renamed[i] = project[i];
+        if (project[i].name.IsNone()) {
+            continue;
+        }
+
+        auto lease = from.Acquire(project[i].name);
+        if (!lease) {
+            return Result<Span<const NavAreaDefinition>>::Failure(lease.Error());
+        }
+
+        auto interned = to.TryIntern(lease.Value().View());
+        if (!interned) {
+            return Result<Span<const NavAreaDefinition>>::Failure(interned.Error());
+        }
+
+        renamed[i].name = interned.Value();
+    }
+
+    return Result<Span<const NavAreaDefinition>>::Success(
+        Span<const NavAreaDefinition>(renamed, project.Size()));
+}
+
+// 설정 area로 표를 만든다. 이름은 World registry pool로 해석한다 — 설정 문맥 pool이 다르면 project
+// area 이름을 World pool에 다시 넣는다(Warning — 설정 Name과 World Name을 직접 비교하는 다른
+// 소비자는 어긋날 수 있다). World pool이 없으면 이름으로 찾을 수 없다(Warning — 번호로 쓰는 기본
+// area만). 설정 area가 표를 만들지 못하면 기본 area만 쓴다.
 Result<NavAreaTable> CreateAreaTable(World& world, const NavigationSettings* settings) noexcept {
     NamePool* worldNames = world.Objects().Names();
     const config::ConfigContext* context = world.Settings();
+    NamePool* settingsNames = context != nullptr ? context->Names() : nullptr;
+    Span<const NavAreaDefinition> project =
+        settings != nullptr ? settings->areas.View() : Span<const NavAreaDefinition>();
+    NavAreaDefinition renamed[NavMaxProjectAreas];
     if (worldNames == nullptr) {
         Log::Warning(navigation::LogNavigation,
                      "The world object registry has no name pool; navigation areas cannot be "
                      "found by name");
-    } else if (context != nullptr && context->Names() != worldNames) {
+    } else if (settingsNames != nullptr && settingsNames != worldNames) {
         Log::Warning(navigation::LogNavigation,
                      "The settings context uses a different name pool from the world object "
-                     "registry; navigation area names may not match");
+                     "registry; navigation area names are interned again in the world pool");
+        Result<Span<const NavAreaDefinition>> reinterned =
+            ReinternAreaNames(project, *settingsNames, *worldNames, renamed);
+        if (!reinterned) {
+            if (reinterned.Error() == ErrorCode::OutOfMemory) {
+                return Result<NavAreaTable>::Failure(reinterned.Error());
+            }
+
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation settings area names could not be read ({Error}); using the "
+                         "built-in areas only",
+                         ErrorCodeName(reinterned.Error()));
+            return NavAreaTable::Create(worldNames, Span<const NavAreaDefinition>());
+        }
+
+        project = reinterned.Value();
     }
 
-    const Span<const NavAreaDefinition> project =
-        settings != nullptr ? settings->areas.View() : Span<const NavAreaDefinition>();
     Result<NavAreaTable> table = NavAreaTable::Create(worldNames, project);
     if (table || project.IsEmpty() || table.Error() == ErrorCode::OutOfMemory) {
         return table;

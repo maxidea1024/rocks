@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34, PF6e2a 리뷰 반영·PF6e2b 구현 개정 35)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -237,7 +237,7 @@ struct PrefabPlaceReferences {
 
 **`OpenPrefabAssetForEditing`**(`PrefabEditor/PrefabEditSession.h`): `Result<void> OpenPrefabAssetForEditing(const PrefabEditOpenInput& input, PrefabEditSession& out, AssetDiagnostic* failure = nullptr)`.
 
-1. out을 비우고 입력 모양(set·placements null, asset 0, level null — `InvalidArgument`)을 본다. 편집 World·Editor 구성 검사는 놓기·spawn이 한다.
+1. out을 비우고 입력 모양(set·placements null, asset 0, level null — `InvalidArgument`)을 본다. ~~편집 World·Editor 구성 검사는 놓기·spawn이 한다~~ — 개정 35: 편집 World·Editor 구성이 아니면 여기서 `Unsupported`(15.29.13절).
 2. 패키지를 열고(열려 있으면 그대로) 대표 `PrefabAsset`을 빌려(아니면 `TypeMismatch`·Error 로그) `ValidatePrefabComposition(Loaded)` → `CopyPrefabArchetypeInput`(키 0) → NestedInstance 추가 노드 검사(15.29.4 2).
 3. variant(PF6e2b — 그 전에는 `Unsupported`와 Error 로그).
 4. 중첩마다 `SpawnPrefabPlacement(placements, level, nested[i], issues, failure)` — 저장 순서(instanceGuid 순). id를 세션 목록에 넣는다(용량은 spawn 전에 확보).
@@ -282,3 +282,27 @@ struct PrefabPlaceReferences {
   - `PrefabEditing_OpenFailureCleansUp`: 본문 Actor가 남은 World에 다시 열기 → `AlreadyExists`·out 빔·새 중첩 Actor 파괴 대기, Settle 전 다시 열기 `AlreadyExists`, 막던 본문을 치우고 Settle 뒤 성공.
   - `PrefabEditing_OpenRejectsUnsupportedComposition`: 중첩 배치 overrides의 NestedInstance 추가 노드·variant(base) → `Unsupported`, 추적 인스턴스 없음. `PlacePrefabArchetype` 펼친 원형 거부는 PF6e1a 시험(놓기 가드)이 본다.
   - `PrefabEditing_SaveNestedAddedSubobjectRow`에 `FindPrefabNode`의 선언 subobject 조회 단언을 더했다.
+
+#### 15.29.13 PF6e2a 리뷰 반영·PF6e2b 구현(개정 35)
+
+PF6e2a 리뷰(필수 0·권장 3·사소 6) 반영:
+
+- **열기 구성 검사(R1)**: `OpenPrefabAssetForEditing`이 입력 모양 다음, 패키지를 열기 전에 편집 World(`WorldKind::Editor`)·Editor 구성 `PrefabWorld`인지 본다(아니면 `Unsupported`와 Error 로그). 놓기 가드만으로는 중첩만 있는 prefab이 게임·Cooked World에서 열렸고, 본문이 있으면 중첩을 만든 뒤 거부해 파괴 대기만 남겼다.
+- **`FindPrefabNode` 계약(R2)**: 추가 Object 노드 G가 더 살아 있지 않으면(파괴 대기·회수 — 타입을 얻지 못함) 건너뛴다. 그 아래 노드는 모르는 NodeGuid(`NotFound`)이고 다른 추가 노드의 선언 subobject 조회를 막지 않는다. 실효 이름은 공용 `EffectiveToolName`(S2).
+- **시험(R3)**: `PrefabEditing_PlaceRowFailures`(직접 만든 행으로 `PlacePrefabArchetype` — resolve 오류, 강한 배열 원소 범위 밖 Commit 전 `CorruptData`, weak 배열 원소 범위 밖 Commit 뒤·편입 전 `CorruptData`: World에 Actor 없음·failure error·asset, 없는 필드 `PrefabOverrideOrphaned`와 대상 타입 다름 `PrefabOverrideTypeMismatch` 진단의 kind·entry·node·path), `PrefabEditing_OpenNestedSpawnFailureCleansUp`(둘째 중첩 열쇠를 미리 두면 첫째 중첩 Actor만 파괴 대기·out 빔), `PrefabEditing_OpenRejectsNonEditorWorld`(Tryout World에 중첩만 있는 prefab → 추적 인스턴스 없음).
+- 사소: 열기·놓기가 실패해도 그때까지 붙인 진단은 `issues`에 남는다(S1 — 헤더 계약), 대표 객체 없음·패키지 읽기 실패 Error 로그(S3), 열기가 연 패키지는 실패해도 집합에 열린 채(S4 — 헤더 계약), 집합에 선언 subobject 항목(DeclaredSubobject)이 있어도 `FindPrefabNode`는 파생 Guid `PrefabSubobjectNodeGuid(G, id)`로 같은 객체를 찾는다(S5 — 해 없음), placed가 아닌 spawn의 빈 행 부품은 할당이 없다(S6 — 그대로).
+
+PF6e2b(15.29.10절 계획에서 달라지거나 더 정한 점):
+
+- **variant 열쇠**: `PrefabVariantEditGuid(AssetId)`(`PrefabEditor/PrefabEditing.h` — `DeriveGuid(PrefabVariantEditDomain = "Rocks.Prefab.VariantEdit.v1", GuidBytes(AssetId))`).
+- **열기**: 기준 원형을 `placements.Archetypes().resolve(base)`로 얻고(공급 계약 — 원형·lease 에셋 = base, 아니면 `InvalidArgument`) lease가 있으면 `SpawnPrefab`, 없으면 `SpawnPrefabArchetype`이다(`SpawnPrefabPlacement`는 baseRevision Warning이 늘 나서 쓰지 않는다). 빈 overrides는 null로 넘긴다. 새 spawn 인자 `SpawnPrefabParams::clearUnmatchedEntities`를 켜서 인스턴스 노드가 아닌 Entity를 가리키는 SoftEntityId 값(지운 기준 노드를 가리키던 override 값)을 비우고 그 값을 담은 노드마다 `PrefabReferenceToRemovedNode` 본문 진단(Removed)을 남긴다 — 게임 펼치기 끝 검사(15.16절 `clearUnmatched`)와 같은 결과다. 레벨 배치·중첩 열기는 끄고 둔다(레벨 다른 Actor·중첩 → 본문 Entity 값은 정당하다). overrides가 없으면 보지 않는다.
+- **저장**: `CaptureVariant`가 입력 모양(roots·nested 함께, prefabs 없음·다른 World, 부착 부모, instanceGuid ≠ `PrefabVariantEditGuid(asset)` → `InvalidArgument`·`PrefabUnsaveableNode`, 낡은 id `StaleHandle`, Name pool 다름 `InvalidArgument` — Error 로그)을 보고 `inputs.fill` → `CapturePrefabPlacement`(진단은 기준 prefab 이름 Warning 로그·결과 `issues`)로 overrides를, 추적 항목 asset을 base로 얻는다. roots·nested가 비므로 본문·중첩 단계는 아무 일도 하지 않고 모양 규칙(`base`·`baseSet`·`overrides`)·걷기(`PrefabChainRoot::base`·`overrides`)·의존(base Hard)·revision v2·칸 쓰기가 base·overrides를 받는다. 자기 자신을 기준으로 둔 variant는 걷기 순환(`InvalidArgument`·`PrefabCycle`)이다.
+- **세션**: `Variant()`·`Base()`·`SaveInput(PrefabWorld&)`. 시험 `OpenWorld::Resave`가 세션 `SaveInput`을 쓴다.
+- 시험(`PrefabOpenTests.cpp`):
+  - `PrefabEditing_VariantRoundTrip`: 값 하나(part setting) → base·overrides만(본문·nested 빔, base Hard 의존) → 열면 같은 열쇠·같은 Entity·그 값·진단 없음, 그대로 다시 저장하면 같은 칸 → 값 하나 더(logic level) → overrides만 늘고 revision 바뀜 → 같은 World에서 닫고 다시 열면 두 값.
+  - `PrefabEditing_VariantOfComposedBase`: 회전 중첩을 품은 기준의 variant가 중첩 경로 주소(`[N]`) 값을 담고 열면 그 값·중첩 월드 행렬이 같음, 다시 저장하면 같은 칸.
+  - `PrefabEditing_VariantAddedActor`: 세션 fill 추가 Actor(Object 하나 + 선언 subobject 항목, root에 인스턴스 앵커 — 앵커 없는 추가 루트 relative는 수집하지 않아 첫 저장과 열린 뒤 저장의 Record가 달라진다, 11장 PF5d3·ST 몫) → 열면 Entity `Derive(PrefabVariantEditGuid, NodeGuid)`, 다시 저장하면 같은 칸.
+  - `PrefabEditing_VariantRemovedBaseNodeReference`: 기준 holder SoftEntityId → 기준 target 왕복, 기준에서 target을 지우고 다시 열면 값이 비고 `PrefabReferenceToRemovedNode`.
+  - `PrefabEditing_VariantSaveInputShape`: roots 함께·prefabs 없음·평범한 인스턴스·다른 variant의 열쇠·부착 → `PrefabUnsaveableNode`, 자기 자신 기준 `PrefabCycle`, 낡은 id `StaleHandle`.
+  - `PrefabEditing_SaveInputShape`의 variant 항목은 "nested와 함께 준 variant" `PrefabUnsaveableNode`로, `PrefabEditing_OpenRejectsUnsupportedComposition`의 variant 항목은 "variant overrides의 NestedInstance 추가 노드" `Unsupported`로 바꿨다.
+- 남긴 범위: variant 저장은 overrides의 인스턴스 밖 SoftEntityId(레벨 Actor)를 거부하지 않는다(그대로 저장되고 열기·펼치기가 비우고 진단한다 — 본문 저장의 `PrefabExternalReference` 거부와 맞추는 것은 PF8 전 key 항목과 함께 본다).

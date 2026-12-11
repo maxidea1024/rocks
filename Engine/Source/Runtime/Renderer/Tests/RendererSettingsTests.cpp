@@ -133,13 +133,23 @@ TEST(RendererSettings_SubsurfaceEnableAndScaleDefaultsAndRange) {
         CHECK(render::SubsurfaceScaleSetting() == 0.25f);
     }
 
+    {
+        // UE r.SSS.Scale처럼 1보다 큰 배율도 받는다(산란 반경을 키운다).
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.subsurface.scale", "2.5"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::SubsurfaceScaleSetting() == 2.5f);
+    }
+
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
     config::ConfigContext& context = settings.Context();
     REQUIRE(render::RegisterRendererSettings(context));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.subsurface.enable",
                                  "2"));
-    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.subsurface.scale",
-                                 "1.5"));
     CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.subsurface.scale",
                                  "-0.5"));
     REQUIRE(context.Sync());

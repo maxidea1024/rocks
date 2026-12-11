@@ -66,9 +66,6 @@ inline constexpr char DiagBodyShapeUpdateFailed[] = "BodyShapeUpdateFailed";
 // - WeldFailed: 물리 body를 루트 body에 합치지(weld) 못했거나 weld를 푼 뒤 자기 body를 다시 만들지
 //   못했다(Warning — Docs/Design/PhysicsModule 7.1.23절). 합치기 실패면 자기 body로 남는다.
 inline constexpr char DiagWeldFailed[] = "WeldFailed";
-// - WeldToBoneBodyUnsupported: 부착 부모 쪽 weld 루트가 래그돌 뼈 body다. UE는 그 body에 합치지만
-//   Rocks는 아직 뼈 body weld가 없어 자기 body로 남는다(Warning — Docs/Design/PhysicsModule 9.8절).
-inline constexpr char DiagWeldToBoneBodyUnsupported[] = "WeldToBoneBodyUnsupported";
 // - PerPolyWeldUnsupported: per-poly 충돌 SkeletalMeshComponent는 부모 쪽 루트 body에 weld하지 않고
 //   자기 body로 남는다. UE는 weld한다(Warning — Docs/Design/PhysicsModule 9.9.1절 PH9e2b2).
 inline constexpr char DiagPerPolyWeldUnsupported[] = "PerPolyWeldUnsupported";

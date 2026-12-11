@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
@@ -720,6 +721,95 @@ Result<void> CollectUses(Span<const WorldBodySoftUse> body,
     return Result<void>::Success();
 }
 
+// variant 저장의 입력 모양을 보고 variant 편집 인스턴스를 수집해 out에 담고 base에 그 원형 에셋을
+// 쓴다(15.29.10절 PF6e2b — out.overrides가 저장할 집합). 진단은 기준 prefab 이름으로 Warning 로그를
+// 남기고 issueCount에 더한다.
+Result<void> CaptureVariant(EditorPackageSet& set, World& world, const PrefabSaveInput& input,
+                            AssetId asset, PrefabPlacement& out, AssetId& base, uint32& issueCount,
+                            AssetDiagnostic* failure) noexcept {
+    auto unsaveable = [&]() noexcept {
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::PrefabUnsaveableNode,
+                                    ErrorCode::InvalidArgument, asset);
+    };
+    if (!input.roots.IsEmpty() || !input.nested.IsEmpty()) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} variant save got root actors or nested instances; a variant "
+                   "stores only its base and overrides",
+                   asset.value);
+        return unsaveable();
+    }
+
+    if (input.prefabs == nullptr || &input.prefabs->GetWorld() != &world) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} variant save got no prefab world of the saved world",
+                   asset.value);
+        return unsaveable();
+    }
+
+    // 수집한 override 집합의 Name 토큰을 패키지 객체에 그대로 쓴다(같은 pool이어야 뜻이 같다).
+    if (world.Objects().Names() != set.Registry().Names()) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} save needs the editing world and the package set to share one "
+                   "name pool; variant override names would not read back",
+                   asset.value);
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                    asset);
+    }
+
+    const PrefabInstanceRecord* record = input.prefabs->FindInstance(input.variant);
+    if (record == nullptr) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} variant save got a stale instance id; the instance was removed",
+                   asset.value);
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::StaleHandle,
+                                    asset);
+    }
+
+    if (!record->attachParent.IsNull()) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} variant instance {Instance} is attached to a parent; a variant "
+                   "cannot store an attachment",
+                   asset.value, record->instanceGuid);
+        return unsaveable();
+    }
+
+    // variant 편집 인스턴스만 받는다(다른 인스턴스의 수집은 그 인스턴스 Entity frame이라 다시 열면
+    // 맞지 않는다 — 열기가 같은 열쇠로 펼친다).
+    if (!(record->instanceGuid == PrefabVariantEditGuid(asset))) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} variant save got instance {Instance}, which is not the variant "
+                   "editing instance of this prefab",
+                   asset.value, record->instanceGuid);
+        return unsaveable();
+    }
+
+    base = record->asset;
+    PrefabPlacementCaptureInput capture;
+    if (input.inputs.fill != nullptr) {
+        if (auto filled = input.inputs.fill(input.variant, *record, capture, input.inputs.user);
+            !filled) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, filled.Error(), asset);
+        }
+    }
+
+    Array<PrefabOverrideIssue> issues(out.overrides.addresses.GetAllocator());
+    auto captured =
+        CapturePrefabPlacement(*input.prefabs, input.variant, capture, out, &issues, failure);
+    if (!issues.IsEmpty()) {
+        LogPrefabOverrideIssues(base, issues.View());
+        issueCount += static_cast<uint32>(issues.Size());
+    }
+
+    if (!captured) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} variant instance of {Base} could not be recorded: {Error}",
+                   asset.value, base.value, ErrorCodeName(captured.Error()));
+        return PrefabEditForward<void>(failure, captured.Error(), asset);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& set,
                                         AssetDatabaseLock& lock, World& world,
                                         const PrefabSaveInput& input, AssetId asset,
@@ -775,15 +865,18 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::Busy, asset);
     }
 
+    // variant 수집(15.29.10절 PF6e2b): roots·nested가 비므로 아래 본문·중첩 단계는 아무 일도 하지
+    // 않고, 모양·걷기·의존·revision·칸 쓰기가 base·overrides를 받는다.
+    PrefabPlacement variant(allocator);
+    AssetId base{};
+    uint32 issueCount = 0;
     if (input.variant.IsValid()) {
-        Log::Error(LogPrefabEditing,
-                   "Prefab {Prefab} variant save arrives with variant editing (PF6e2)",
-                   asset.value);
-        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::Unsupported,
-                                   asset);
-    }
-
-    if (input.roots.IsEmpty() && input.nested.IsEmpty()) {
+        if (auto captured =
+                CaptureVariant(set, world, input, asset, variant, base, issueCount, failure);
+            !captured) {
+            return Result<Out>::Failure(captured.Error());
+        }
+    } else if (input.roots.IsEmpty() && input.nested.IsEmpty()) {
         Log::Error(LogPrefabEditing,
                    "Prefab {Prefab} save got neither root actors nor nested instances",
                    asset.value);
@@ -819,7 +912,6 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     // 중첩 수집(15.29.3절 2 — 진단은 Warning 로그와 결과 수).
     Array<PrefabPlacement> placements(allocator);
     Array<NestedNumber> numbers(allocator);
-    uint32 issueCount = 0;
     if (auto captured =
             CaptureNested(input, entries.View(), asset, placements, numbers, issueCount, failure);
         !captured) {
@@ -876,7 +968,12 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     }
 
     // 모양 규칙(15.29.3절 6 — 저장할 새 칸).
+    const bool isVariant = !base.IsNull();
+    const PrefabOverrideSet* overrides = isVariant ? &variant.overrides : nullptr;
     PrefabCompositionShape shape;
+    shape.base = base;
+    shape.baseSet = isVariant;
+    shape.overrides = overrides;
     shape.nested = placements.View();
     shape.crossReferences = encoded.crossReferences.View();
     shape.objectCount = encoded.description.objectCount;
@@ -889,16 +986,17 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         !valid) {
         Log::Error(
             LogPrefabEditing,
-            "Prefab {Prefab} nested prefab placements break the composition rules ({Code})",
+            "Prefab {Prefab} composition (base, overrides, nested placements) breaks the "
+            "composition rules ({Code})",
             asset.value,
             AssetDiagnosticName(failure != nullptr ? failure->code : AssetDiagnosticCode::None));
         return PrefabEditForward<Out>(failure, valid.Error(), asset);
     }
 
     // 순환·깊이·노드 수(15.29.3절 7 — 머리 걷기, 패키지 그대로).
-    const PrefabCompositionView composition{AssetId{}, nullptr, placements.View(),
+    const PrefabCompositionView composition{base, overrides, placements.View(),
                                             encoded.crossReferences.View()};
-    if (!placements.IsEmpty()) {
+    if (!placements.IsEmpty() || isVariant) {
         // 편집기 공급 묶음이 캐시 칸을 요구해 두는 빈 캐시다(머리 걷기는 with만 부르고 자기 지역
         // 캐시를 쓴다 — 여기 남는 메모는 없다).
         PrefabArchetypeCache scratch(allocator);
@@ -908,6 +1006,8 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         root.objectCount = encoded.description.objectCount;
         root.bodyTypes = encoded.description.types.View();
         root.bodySubobjects = encoded.description.subobjects.View();
+        root.base = base;
+        root.overrides = overrides;
         root.nested = placements.View();
         if (auto walked =
                 CheckPrefabResolveChain(MakeEditorPrefabResolveSources(source), allocator, types,
@@ -962,7 +1062,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         }
 
         revision = normalized.Value().contentRevision;
-    } else if (placements.IsEmpty()) {
+    } else if (placements.IsEmpty() && !isVariant) {
         revision = ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
     } else {
         // Name pool은 입력 모양이 world와 같음을 보았다.
@@ -992,6 +1092,8 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     fields.editorOnly = dependencies.editorOnly.View();
     fields.soft = dependencies.soft.View();
     fields.contentRevision = revision;
+    fields.base = base;
+    fields.overrides = overrides;
     fields.nested = placements.View();
     fields.crossReferences = encoded.crossReferences.View();
     if (auto written = set.WriteSaveFields(asset, &WritePrefabSaveFields, &fields); !written) {
@@ -1011,6 +1113,12 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
 }
 
 } // namespace
+
+Guid PrefabVariantEditGuid(AssetId asset) noexcept {
+    const GuidByteArray bytes = GuidBytes(asset.value);
+    const Span<const uint8> parts[] = {bytes.View()};
+    return DeriveGuid(PrefabVariantEditDomain, Span<const Span<const uint8>>(parts, 1));
+}
 
 WorldBodyReferenceRules PrefabReferenceRules(AssetId asset) noexcept {
     WorldBodyReferenceRules rules;

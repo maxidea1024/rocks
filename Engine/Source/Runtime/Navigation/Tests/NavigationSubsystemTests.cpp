@@ -53,6 +53,7 @@ constexpr double WideBridge = 150.0;        // cm(반 폭 — 기본 agent가 �
 constexpr double MiddleBridge = 100.0;      // cm(반 폭 — 작은 agent만 지난다)
 constexpr double PathEndX = 800.0;          // cm
 const Vec3d VolumeScale(15.0, 10.0, 3.0);   // 기본 반 크기 100 → 1500 × 1000 × 300
+const Vec3d ObstacleHalf(60.0, 60.0, 50.0); // cm(왼쪽 바닥 위 장애물)
 const Vec3d RoadVolumeScale(2.5, 2.0, 0.5); // 다리와 바닥 끝을 덮는 500 × 400 × 100
 
 // 작은·큰 agent 둘의 설정이다(이름 Small·Large).
@@ -622,6 +623,52 @@ TEST(NavSubsystem_NamePoolMismatchWarns) {
     REQUIRE(fixture.world->Initialize());
     (void)logs.Pump();
     CHECK(counter.mismatches == 1u);
+    // project area 이름은 World pool에 다시 들어가 World 쪽 Name으로 찾는다.
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    const Name worldRoad = other.Intern("Road");
+    REQUIRE(other.ready);
+    CHECK(navigation->Areas().Find(worldRoad) == static_cast<int>(NavFirstProjectArea));
+    auto settingsRoad = fixture.settings.names.TryIntern("Road");
+    REQUIRE(settingsRoad);
+    CHECK(navigation->Areas().Find(settingsRoad.Value()) < 0);
+}
+
+TEST(NavSubsystem_ObstacleAreaReachesNavMesh) {
+    // 장애물 자리 poly의 area는 Obstacle이고, dynamicObstacleArea Road면 Road다(설정 → 수집 →
+    // 빌드).
+    SubsystemFixture fixture{StringView(RoadAreaLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    const ObjectHandle obstacle = fixture.AddBox(Vec3d(-PathEndX, 0.0, 50.0), ObstacleHalf);
+    REQUIRE(!obstacle.IsNull());
+    REQUIRE(world.With<BoxComponent>(
+        obstacle, [](BoxComponent& box) noexcept { box.SetDynamicObstacle(true); }));
+    REQUIRE(world.BeginPlay());
+    auto areaUnder = [&]() noexcept -> int {
+        NavMesh& navMesh = navigation->AgentNavMesh(0);
+        Result<NavLocation> projected = navMesh.ProjectPoint({-PathEndX, 0.0, 0.0});
+        if (!projected) {
+            return -1;
+        }
+
+        Result<uint8> area = navMesh.PolyArea(projected.Value().polyRef);
+        return area ? static_cast<int>(area.Value()) : -1;
+    };
+    CHECK(areaUnder() == static_cast<int>(NavAreaObstacle));
+
+    auto road = fixture.settings.names.TryIntern("Road");
+    REQUIRE(road);
+    REQUIRE(world.With<BoxComponent>(
+        obstacle, [&](BoxComponent& box) noexcept { box.SetDynamicObstacleArea(road.Value()); }));
+    REQUIRE(navigation->Rebuild());
+    CHECK(areaUnder() == static_cast<int>(NavFirstProjectArea));
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file

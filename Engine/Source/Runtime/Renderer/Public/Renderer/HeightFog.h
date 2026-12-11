@@ -43,7 +43,13 @@ struct HeightFogSample {
 // w 칸만 −1). 같은 식을 평가하는 pass(투명·sky capture)가 안개 없는 view에서도 이 상수를 받아
 // 투과율 1·색 0을 낸다. 모든 칸이 0인 상수는 방향성 분기(w ≥ 0)를 열어 셰이더 pow(0, 0)이 NaN이
 // 되므로 쓰지 않는다(32.6.17절).
-ROCKS_RENDERER_API HeightFogConstants NoHeightFogConstants() noexcept;
+// 상수식이라 안개 상수 멤버의 기본값으로 쓴다(직접 만든 view 결과도 NaN이 나지 않게).
+constexpr HeightFogConstants NoHeightFogConstants() noexcept {
+    HeightFogConstants constants{};
+    constants.inscatteringLightDirection.w = HeightFogNoDirectionalInscattering;
+    constants.directionalInscatteringColor.w = HeightFogNoDirectionalExponent;
+    return constants;
+}
 
 // view 하나의 안개 상수를 만든다. fog.present가 거짓이면 NoHeightFogConstants()다.
 // cameraZ는 카메라 world Z(cm), sun은 방향성 inscattering 광원(장면 첫 directional — 없으면
