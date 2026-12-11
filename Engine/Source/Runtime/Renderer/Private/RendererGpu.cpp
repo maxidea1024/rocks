@@ -2610,6 +2610,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
     // 메시 pass(그림자·capture 포함)가 그 텍스처 둘을 읽는다고 선언한다(21.13절 — 선언하지 않은
     // 그래프 텍스처는 SetParameters가 거부한다). 같은 접근의 중복 선언은 그래프가 받는다.
+    // 두 칸은 위에서 함께 채운다(gradient만 보면 된다).
     const auto declareSystemTextures = [&](GraphPassAccesses& accesses) noexcept {
         if (!parameters->systemTextures.perlinNoiseGradient.texture.IsNull()) {
             accesses
