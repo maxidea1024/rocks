@@ -282,9 +282,38 @@ void GlesDevice::StartPass(const PassDesc& pass) noexcept {
     }
 }
 
-void GlesDevice::BindPassTexture(const TextureRecord& record, GLuint unit) noexcept {
+void GlesDevice::BindUnitTexture(GLuint unit, GLenum target, GLuint texture) noexcept {
     gl_.ActiveTexture(GL_TEXTURE0 + unit);
-    gl_.BindTexture(record.target, record.texture);
+    if (unit >= TrackedTextureUnitCount) {
+        constexpr GLenum Targets[] = {GL_TEXTURE_2D,
+                                      GL_TEXTURE_3D,
+                                      GL_TEXTURE_CUBE_MAP,
+                                      GL_TEXTURE_2D_ARRAY,
+                                      GL_TEXTURE_CUBE_MAP_ARRAY,
+                                      GL_TEXTURE_2D_MULTISAMPLE,
+                                      GL_TEXTURE_2D_MULTISAMPLE_ARRAY,
+                                      GL_TEXTURE_BUFFER};
+        for (const GLenum other : Targets) {
+            if (other != target) {
+                gl_.BindTexture(other, 0);
+            }
+        }
+
+        gl_.BindTexture(target, texture);
+        return;
+    }
+
+    GLenum& bound = unitTargets_[unit];
+    if (bound != 0 && bound != target) {
+        gl_.BindTexture(bound, 0);
+    }
+
+    gl_.BindTexture(target, texture);
+    bound = texture != 0 ? target : 0;
+}
+
+void GlesDevice::BindPassTexture(const TextureRecord& record, GLuint unit) noexcept {
+    BindUnitTexture(unit, record.target, record.texture);
     gl_.BindSampler(unit, record.sampler);
     // 깊이·스텐실 텍스처는 읽을 plane이 텍스처 객체 상태(ES 3.1 core)이므로 묶을 때 정한다. 한
     // 그리기에 텍스처 하나만 묶으므로 깊이 view와 스텐실 view가 서로 덮지 않는다.

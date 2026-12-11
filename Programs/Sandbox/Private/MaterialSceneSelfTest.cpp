@@ -1537,10 +1537,10 @@ struct SceneRun {
           distortedDeferredLit(allocator), distortedUnseparatedLit(allocator),
           distortedUnseparatedDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
           skyTransmittance(allocator), skyMultiScattering(allocator), skyViewLut(allocator),
-          skyAerialPerspective(allocator), skyLightLit(allocator), skyLightDeferredLit(allocator),
-          skyLightCube(allocator), skyLightIrradiance(allocator), sceneECaptureArray(allocator),
-          captureViewColor(allocator), captureFaces(allocator), skyFoggedLit(allocator),
-          skyFoggedDeferredLit(allocator), skyTranslucentLit(allocator),
+          skyAerialPerspective(allocator), skyDistantLight(allocator), skyLightLit(allocator),
+          skyLightDeferredLit(allocator), skyLightCube(allocator), skyLightIrradiance(allocator),
+          sceneECaptureArray(allocator), captureViewColor(allocator), captureFaces(allocator),
+          skyFoggedLit(allocator), skyFoggedDeferredLit(allocator), skyTranslucentLit(allocator),
           skyTranslucentDeferredLit(allocator), skyNearCube(allocator),
           ambientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
@@ -1599,13 +1599,15 @@ struct SceneRun {
     Array<uint8> distortedUnseparatedDeferredLit;
     uint32 distortionBatches[2] = {};
     // 일곱째 프레임(장면 E에 sky atmosphere — 28.5절 RS5d2, 안개·투명·굴절 plane은 뺐다)의 두 경로
-    // 장면 색, view 대기 값과 Forward view의 LUT 넷(RGBA16Float)이다.
+    // 장면 색, view 대기 값과 Forward view의 LUT 다섯(RGBA16Float — 먼 하늘빛 1×1은 28.8절
+    // RS5g)이다.
     Array<uint8> skyLit;
     Array<uint8> skyDeferredLit;
     Array<uint8> skyTransmittance;
     Array<uint8> skyMultiScattering;
     Array<uint8> skyViewLut;
     Array<uint8> skyAerialPerspective;
+    Array<uint8> skyDistantLight;
     render::SkyAtmosphereViewData skyViews[2];
     bool skyFrameViews = false;
     // 여덟째 프레임(일곱째 + 안개 — 28.5절 RS5d3)과 아홉째 프레임(여덟째 + 투명 plane 넷)의 두 경로
@@ -2247,7 +2249,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const uint64 distortionUnseparatedFrame = distortionFrame + 1;
     // 일곱째 프레임 장면 E(sky atmosphere — 28.5절)의 두 경로 장면 색과 Forward view LUT 넷이다.
     render::RenderHandle exportedSky[2];
-    render::RenderHandle exportedSkyLuts[4];
+    render::RenderHandle exportedSkyLuts[5];
     const uint64 skyFrame = distortionUnseparatedFrame + 1;
     // 여덟째(대기 + 안개)·아홉째(+ 투명 — 28.5절 RS5d3) 프레임 장면 E의 두 경로 장면 색이다.
     render::RenderHandle exportedSkyFogged[2];
@@ -2766,10 +2768,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     exportedSky[path] = sky ? sky.Value() : render::RenderHandle{};
                 }
 
-                const render::GraphTexture luts[4] = {
+                const render::GraphTexture luts[5] = {
                     outputs[3].skyTransmittanceLut, outputs[3].skyMultiScatteringLut,
-                    outputs[3].skyViewLut, outputs[3].skyAerialPerspectiveVolume};
-                for (uint32 index = 0; index < 4 && out.skyFrameViews; ++index) {
+                    outputs[3].skyViewLut, outputs[3].skyAerialPerspectiveVolume,
+                    outputs[3].skyDistantLightLut};
+                for (uint32 index = 0; index < 5 && out.skyFrameViews; ++index) {
                     auto lut = luts[index].IsNull()
                                    ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
                                    : graph.ExportTexture(luts[index]);
@@ -3194,15 +3197,16 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         RetireHandle(device, handles, *skyOverHandles[index], removals);
     }
 
-    Array<uint8>* lutBytes[4] = {&out.skyTransmittance, &out.skyMultiScattering, &out.skyViewLut,
-                                 &out.skyAerialPerspective};
-    const usize lutTexels[4] = {
+    Array<uint8>* lutBytes[5] = {&out.skyTransmittance, &out.skyMultiScattering, &out.skyViewLut,
+                                 &out.skyAerialPerspective, &out.skyDistantLight};
+    const usize lutTexels[5] = {
         static_cast<usize>(render::SkyTransmittanceLutWidth) * render::SkyTransmittanceLutHeight,
         static_cast<usize>(render::SkyMultiScatteringLutSize) * render::SkyMultiScatteringLutSize,
         static_cast<usize>(render::SkyViewLutWidth) * render::SkyViewLutHeight,
         static_cast<usize>(render::SkyAerialPerspectiveLutSize) *
-            render::SkyAerialPerspectiveLutSize * render::SkyAerialPerspectiveLutDepth};
-    for (uint32 index = 0; index < 4; ++index) {
+            render::SkyAerialPerspectiveLutSize * render::SkyAerialPerspectiveLutDepth,
+        1};
+    for (uint32 index = 0; index < 5; ++index) {
         auto texture = handles.Texture(exportedSkyLuts[index]);
         const bool read = texture &&
                           lutBytes[index]->TryResize(lutTexels[index] * render::SkyLutChannels *
@@ -6452,12 +6456,14 @@ constexpr double FogChangeThreshold = 4.0 / 255.0;
 // 하늘 픽셀 방향을 얻는 근평면 device 깊이(reversed-Z)다.
 constexpr double FogNearDeviceDepth = 1.0;
 
-// 안개 대조 한 번의 입력이다: 두 경로의 안개 전·뒤 장면 색과 view 안개 상수다.
+// 안개 대조 한 번의 입력이다: 두 경로의 안개 전·뒤 장면 색, view 안개 상수와 먼 하늘빛 LUT
+// 값(28.8절 RS5g — GPU readback, 대기가 없으면 0)이다.
 struct FogFrame {
     const Array<uint8>* before[2];
     const Array<uint8>* after[2];
     const render::HeightFogConstants* constants;
     bool views;
+    Vec3d distantSkyLight;
 };
 
 // 안개 프레임 대조(28.2절 RS5a): 두 경로마다 안개 뒤 색 = CPU 안개 색 + 안개 전 색 × CPU
@@ -6497,8 +6503,8 @@ void CheckFogFrame(const char* label, const SceneRun& run, const FogFrame& frame
                     receiver = receiver * (render::HeightFogSkyDistance / receiver.Length());
                 }
 
-                const render::HeightFogSample fog =
-                    render::EvaluateHeightFog(frame.constants[path], receiver);
+                const render::HeightFogSample fog = render::EvaluateHeightFog(
+                    frame.constants[path], receiver, frame.distantSkyLight);
                 const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
                 bool pixelMismatch = false;
                 bool pixelChanged = false;
@@ -6539,7 +6545,8 @@ void CheckFog(const char* label, const SceneRun& run) noexcept {
                   FogFrame{{&run.litColor, &run.deferredLitColor},
                            {&run.foggedLit, &run.foggedDeferredLit},
                            run.fogConstants,
-                           run.fogViews});
+                           run.fogViews,
+                           Vec3d()});
 }
 
 // CPU 하늘 pass 값에서 AP 볼륨 조회 경로를 고르는 device 깊이다(0이 아니면 AP — 위치는 따로 준다).
@@ -6622,10 +6629,12 @@ void TranslucentBackToFront(const render::RenderView& view,
 // CompositeSeparatedTranslucency(S, 이 값)와 같다(단위 시험
 // Distortion_SeparatedAccumulationMatchesDirectBlend). skyLuts가 있으면 안개를 AP 위에
 // 얹는다(28.5절 RS5d3). covered가 있으면 맞은 plane마다 센다.
-render::SeparatedTranslucency SeparatedTranslucentPlanes(
-    const SceneRun& run, uint32 path, const TranslucentRay& ray,
-    const uint32 (&order)[TranslucentPlaneCount], const render::HeightFogConstants& fogConstants,
-    const render::SkyAtmosphereLuts* skyLuts, double ndcX, double ndcY, uint32* covered) noexcept {
+render::SeparatedTranslucency
+SeparatedTranslucentPlanes(const SceneRun& run, uint32 path, const TranslucentRay& ray,
+                           const uint32 (&order)[TranslucentPlaneCount],
+                           const render::HeightFogConstants& fogConstants,
+                           const Vec3d& distantSkyLight, const render::SkyAtmosphereLuts* skyLuts,
+                           double ndcX, double ndcY, uint32* covered) noexcept {
     render::SeparatedTranslucency separated;
     for (uint32 step = 0; step < TranslucentPlaneCount; ++step) {
         const uint32 plane = order[step];
@@ -6639,7 +6648,7 @@ render::SeparatedTranslucency SeparatedTranslucentPlanes(
 
         const TestMaterial material = TranslucentPlanes[plane].material;
         const render::HeightFogSample fog =
-            render::EvaluateHeightFog(fogConstants, ray.hits[plane]);
+            render::EvaluateHeightFog(fogConstants, ray.hits[plane], distantSkyLight);
         double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
         double fogAlpha = fog.transmittance;
         if (skyLuts != nullptr) {
@@ -6708,6 +6717,8 @@ struct TranslucentFrame {
     const uint32* batches;
     const render::HeightFogConstants* fogConstants;
     const render::SkyAtmosphereLuts* skyLuts;
+    // 먼 하늘빛 LUT 값(28.8절 RS5g — 대기가 없으면 0)이다.
+    Vec3d distantSkyLight;
 };
 
 void CheckTranslucentFrame(const char* label, const SceneRun& run, const TranslucentFrame& frame,
@@ -6776,9 +6787,9 @@ void CheckTranslucentFrame(const char* label, const SceneRun& run, const Translu
                 const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
                 const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
                 // 직접 블렌드 = 분리 누적의 합성(S·a·T + C — 28.4.1절 동치)이다.
-                const render::SeparatedTranslucency separated =
-                    SeparatedTranslucentPlanes(run, path, ray, order, frame.fogConstants[path],
-                                               frame.skyLuts, ndcX, ndcY, covered);
+                const render::SeparatedTranslucency separated = SeparatedTranslucentPlanes(
+                    run, path, ray, order, frame.fogConstants[path], frame.distantSkyLight,
+                    frame.skyLuts, ndcX, ndcY, covered);
                 const Vec4d composed = render::CompositeSeparatedTranslucency(
                     Vec4d(Float16{pre[pixel * 4 + 0]}.ToFloat(),
                           Float16{pre[pixel * 4 + 1]}.ToFloat(),
@@ -6828,7 +6839,8 @@ void CheckTranslucent(const char* label, const SceneRun& run, Allocator& allocat
                                            {&run.translucentLit, &run.translucentDeferredLit},
                                            run.translucentBatches,
                                            run.fogConstants,
-                                           nullptr},
+                                           nullptr,
+                                           Vec3d()},
                           allocator);
 }
 
@@ -7091,8 +7103,8 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                 const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
                 const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
                 const render::SeparatedTranslucency separated = SeparatedTranslucentPlanes(
-                    run, path, translucentRay, order, run.fogConstants[path], nullptr, ndcX, ndcY,
-                    nullptr);
+                    run, path, translucentRay, order, run.fogConstants[path], Vec3d(), nullptr,
+                    ndcX, ndcY, nullptr);
                 const Vec4d composed = render::CompositeSeparatedTranslucency(
                     Vec4d(at(foggedColor, texelX, texelY, 0), at(foggedColor, texelX, texelY, 1),
                           at(foggedColor, texelX, texelY, 2), 1.0),
@@ -7216,6 +7228,15 @@ Vec3d SkyUnproject(const Mat4d& clipToTranslatedWorld, double ndcX, double ndcY,
 // 식), 아홉째 프레임은 여덟째 프레임 색 위의 투명 plane(안개를 AP 위에 얹은 CPU 블렌드)이다.
 void CheckSkyOver(const char* label, const SceneRun& run, const render::SkyAtmosphereLuts& luts,
                   Allocator& allocator) noexcept {
+    // 안개의 하늘 ambient는 GPU 먼 하늘빛 LUT readback을 쓴다(값 자체는 CheckSkyAtmosphere가 CPU와
+    // 대조한다 — 28.8절 RS5g).
+    Vec3d distant;
+    if (run.skyDistantLight.Size() == render::SkyLutChannels * sizeof(uint16)) {
+        const uint16* texel = reinterpret_cast<const uint16*>(run.skyDistantLight.Data());
+        distant = Vec3d(Float16{texel[0]}.ToFloat(), Float16{texel[1]}.ToFloat(),
+                        Float16{texel[2]}.ToFloat());
+    }
+
     String fogLabel(allocator);
     (void)fogLabel.TryAppend(StringView(label));
     (void)fogLabel.TryAppend(StringView(" over the sky atmosphere"));
@@ -7223,13 +7244,15 @@ void CheckSkyOver(const char* label, const SceneRun& run, const render::SkyAtmos
                   FogFrame{{&run.skyLit, &run.skyDeferredLit},
                            {&run.skyFoggedLit, &run.skyFoggedDeferredLit},
                            run.skyFogConstants,
-                           run.skyFogViews});
+                           run.skyFogViews,
+                           distant});
     CheckTranslucentFrame(fogLabel.CStr(), run,
                           TranslucentFrame{{&run.skyFoggedLit, &run.skyFoggedDeferredLit},
                                            {&run.skyTranslucentLit, &run.skyTranslucentDeferredLit},
                                            run.skyTranslucentBatches,
                                            run.skyFogConstants,
-                                           &luts},
+                                           &luts,
+                                           distant},
                           allocator);
 }
 
@@ -7263,6 +7286,18 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
         return;
     }
 
+    // 먼 하늘빛 LUT(28.8절 RS5g — 1×1, a 0)의 CPU 값이다.
+    Array<float> distantCpu(allocator);
+    const Vec3d distant = render::ComputeSkyDistantLight(atmosphere, lights[0], luts);
+    const bool distantSized = distantCpu.TryResize(render::SkyLutChannels).IsOk();
+    Check(distantSized, "the CPU distant sky light value is stored");
+    if (distantSized) {
+        distantCpu[0] = static_cast<float>(distant.x);
+        distantCpu[1] = static_cast<float>(distant.y);
+        distantCpu[2] = static_cast<float>(distant.z);
+        distantCpu[3] = 0.0f;
+    }
+
     const struct {
         const char* name;
         const Array<uint8>* gpu;
@@ -7270,7 +7305,8 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
     } lutChecks[] = {{"transmittance", &run.skyTransmittance, &luts.transmittance},
                      {"multi-scattering", &run.skyMultiScattering, &luts.multiScattering},
                      {"sky view", &run.skyViewLut, &luts.skyView},
-                     {"aerial perspective", &run.skyAerialPerspective, &luts.aerialPerspective}};
+                     {"aerial perspective", &run.skyAerialPerspective, &luts.aerialPerspective},
+                     {"distant sky light", &run.skyDistantLight, &distantCpu}};
     for (const auto& lut : lutChecks) {
         const bool sized = lut.gpu->Size() == lut.cpu->Size() * sizeof(uint16);
         Check(sized, "the sky atmosphere LUTs read back");

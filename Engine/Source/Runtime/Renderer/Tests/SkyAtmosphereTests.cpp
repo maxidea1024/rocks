@@ -279,4 +279,66 @@ TEST(SkyAtmosphere_PixelDiskAndAerialPerspective) {
     CHECK(Near(farPixel.transmittance, 0.5, 1.0e-6));
 }
 
+// 시험: 먼 하늘빛 LUT 표본 방향(28.8절 RS5g)은 UE FUniformSphereSamplesBuffer와 같다. 기대값은
+// seed 0xDE4DC0DE의 LCG 분수(첫 쌍 0.7221493721008301·0.3354811668395996, 여덟 번째 쌍
+// 0.8202524185180664·0.857546329498291)를 따로 계산한 것이다. 칸 0은 (i, j) = (0, 0), 칸 1은
+// (1, 0)이다. 방향은 단위 벡터이고 a = z는 i 띠 [1 − 2(i + 1)/8, 1 − 2i/8] 안이다.
+TEST(SkyAtmosphere_DistantLightDirections) {
+    const Vec3d first = render::ComputeSkyDistantLightDirection(0);
+    CHECK(Near(first.x, 0.5533525415738983) && Near(first.y, 0.14927129180629675) &&
+          Near(first.z, 0.8194626569747925));
+    const Vec3d second = render::ComputeSkyDistantLightDirection(1);
+    CHECK(Near(second.x, 0.6553820673880392) && Near(second.y, 0.5229896039216826) &&
+          Near(second.z, 0.5449368953704834));
+    bool unit = true;
+    bool banded = true;
+    for (uint32 index = 0; index < render::SkyDistantLightDirectionCount; ++index) {
+        const Vec3d direction = render::ComputeSkyDistantLightDirection(index);
+        const double i = index % render::SkyDistantLightGroupSide;
+        unit = unit && Near(direction.Length(), 1.0);
+        banded = banded && direction.z <= 1.0 - 2.0 * i / 8.0 + Tolerance &&
+                 direction.z >= 1.0 - 2.0 * (i + 1.0) / 8.0 - Tolerance;
+    }
+
+    CHECK(unit);
+    CHECK(banded);
+    const Vec3d outside =
+        render::ComputeSkyDistantLightDirection(render::SkyDistantLightDirectionCount);
+    CHECK(outside.x == 0.0 && outside.y == 0.0 && outside.z == 1.0);
+}
+
+// 시험: 먼 하늘빛 값(28.8절 RS5g)은 광원이 없으면 0이고, 광원 조도·skyAndAerialPerspective 배율·
+// skyLuminanceFactor에 선형이며 음이 아니다. 해가 지평선 아래로 가면 어두워진다.
+TEST(SkyAtmosphere_DistantSkyLight) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(1.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    const render::SkyAtmosphereLight sun = render::MakeSkyAtmosphereLight(&sunDesc);
+    const Vec3d none = render::ComputeSkyDistantLight(earth, render::SkyAtmosphereLight{}, luts);
+    CHECK(none.x == 0.0 && none.y == 0.0 && none.z == 0.0);
+    const Vec3d lit = render::ComputeSkyDistantLight(earth, sun, luts);
+    CHECK(lit.x > 0.0 && lit.y > 0.0 && lit.z > 0.0);
+    // Rayleigh가 파랑을 더 흩뜨린다.
+    CHECK(lit.z > lit.x);
+    render::SkyAtmosphereLight brighter = sun;
+    brighter.illuminance = sun.illuminance * 3.0;
+    const Vec3d tripled = render::ComputeSkyDistantLight(earth, brighter, luts);
+    CHECK(Near(tripled.z, lit.z * 3.0, lit.z * 1.0e-9));
+    render::RenderSkyAtmosphereDesc scaled = earth;
+    scaled.skyLuminanceFactor = Vec3d(2.0, 2.0, 2.0);
+    scaled.skyAndAerialPerspectiveLuminanceFactor = Vec3d(0.5, 0.5, 0.5);
+    const Vec3d same = render::ComputeSkyDistantLight(scaled, sun, luts);
+    CHECK(Near(same.z, lit.z, lit.z * 1.0e-9));
+    render::RenderLightDesc lowDesc = sunDesc;
+    lowDesc.direction = Vec3d(0.0, 0.99498743710662, -0.1);
+    const Vec3d low =
+        render::ComputeSkyDistantLight(earth, render::MakeSkyAtmosphereLight(&lowDesc), luts);
+    CHECK(low.z >= 0.0 && low.z < lit.z);
+}
+
 } // namespace sky_atmosphere_tests_file

@@ -1,32 +1,11 @@
 #include <RenderBase/NoiseTextures.h>
 
+#include <RenderBase/LcgFractionStream.h>
+
 // noise 시스템 텍스처 표다(Docs/Design/RenderBase 11.5절 4–6항). 두 표는 컴파일 때 만든다.
 namespace rocks::render {
 
 namespace {
-
-// UE 5.8 FRandomStream과 같은 순서를 내는 stream이다(11.5절 4항 — UE 표와 byte 단위로 같게 만드는
-// 데에만 쓴다. 범용 난수는 Core RandomStream).
-class UeOrderStream {
-public:
-    explicit constexpr UeOrderStream(uint32 seed) noexcept : seed_(seed) {
-    }
-
-    // [0, 1) 분수다: 상태 상위 23 bit를 2^-23 간격 값으로 바꾼다(float 정확 — 23 bit 정수와 2의
-    // 거듭제곱 곱).
-    constexpr float NextFraction() noexcept {
-        seed_ = seed_ * Multiplier + Increment;
-        return static_cast<float>(seed_ >> FractionShift) * FractionScale;
-    }
-
-private:
-    static constexpr uint32 Multiplier = 196314165u;
-    static constexpr uint32 Increment = 907633515u;
-    static constexpr uint32 FractionShift = 9;
-    static constexpr float FractionScale = 1.0f / 8388608.0f;
-
-    uint32 seed_;
-};
 
 // 12방향 표의 크기와 번호 배율이다. 배율은 UE 상수 그대로이며 float로 12.0이다(분수 < 1이므로
 // 번호는 늘 0–11).
@@ -34,7 +13,7 @@ constexpr uint32 GradientDirections = 12;
 constexpr float DirectionScale = 11.9999999f;
 
 // 표 번호를 하나 뽑는다.
-constexpr uint32 NextDirection(UeOrderStream& stream) noexcept {
+constexpr uint32 NextDirection(LcgFractionStream& stream) noexcept {
     return static_cast<uint32>(stream.NextFraction() * DirectionScale);
 }
 
@@ -77,7 +56,7 @@ struct Gradient3DData {
 // 11.5절 4항: 행 우선으로 texel마다 방향 하나, A는 0.
 constexpr Gradient2DData MakeGradient2D() noexcept {
     Gradient2DData data{};
-    UeOrderStream stream(Gradient2DSeed);
+    LcgFractionStream stream(Gradient2DSeed);
     constexpr usize Texels = static_cast<usize>(PerlinGradient2DExtent) * PerlinGradient2DExtent;
     for (usize texel = 0; texel < Texels; ++texel) {
         WriteTexel(data.bytes + texel * NoiseTexelBytes, Gradient2DTable[NextDirection(stream)], 0);
@@ -93,7 +72,7 @@ constexpr Gradient3DData MakeGradient3D() noexcept {
     constexpr uint32 Last = Extent - 1;
     constexpr uint32 Square = Extent * Extent;
     uint32 rgb[Extent * Extent * Extent] = {};
-    UeOrderStream stream(Gradient3DSeed);
+    LcgFractionStream stream(Gradient3DSeed);
     for (uint32 z = 0; z < Last; ++z) {
         for (uint32 y = 0; y < Last; ++y) {
             for (uint32 x = 0; x < Last; ++x) {

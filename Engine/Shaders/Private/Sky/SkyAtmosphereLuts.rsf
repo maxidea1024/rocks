@@ -1,9 +1,10 @@
-// sky atmosphere LUT CS 넷이다(엔진 셰이더 타입 SkyTransmittanceLutCompute·SkyMultiScatteringLutCompute·
-// SkyViewLutCompute·SkyAerialPerspectiveVolumeCompute — Docs/Design/Renderer 28.5절 RS5d2, UE SkyAtmosphere.usf
-// RenderTransmittanceLutCS·RenderMultiScatteredLuminanceLutCS·RenderSkyViewLutCS·
-// RenderCameraAerialPerspectiveVolumeCS의 기본 경로). 모두 RGBA16Float에 쓴다: transmittance는 √ 인코딩(a 0),
-// 다중 산란은 (휘도, 0), sky view·AP는 (휘도, 회색 transmittance)다. CPU 참조는 Renderer/SkyAtmosphere.cpp
-// Build*Lut·BuildSkyAerialPerspectiveVolume이다.
+// sky atmosphere LUT CS 다섯이다(엔진 셰이더 타입 SkyTransmittanceLutCompute·SkyMultiScatteringLutCompute·
+// SkyViewLutCompute·SkyAerialPerspectiveVolumeCompute·SkyDistantLightLutCompute — Docs/Design/Renderer 28.5절
+// RS5d2·28.8절 RS5g, UE SkyAtmosphere.usf RenderTransmittanceLutCS·RenderMultiScatteredLuminanceLutCS·
+// RenderSkyViewLutCS·RenderCameraAerialPerspectiveVolumeCS·RenderDistantSkyLightLutCS의 기본 경로). 모두
+// RGBA16Float에 쓴다: transmittance는 √ 인코딩(a 0), 다중 산란은 (휘도, 0), sky view·AP는 (휘도, 회색
+// transmittance), 먼 하늘빛은 1×1 (휘도, 0)이다. CPU 참조는 Renderer/SkyAtmosphere.cpp Build*Lut·
+// BuildSkyAerialPerspectiveVolume·ComputeSkyDistantLight다.
 #include "/Engine/Private/Common/ShaderPrelude.rsh"
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/SkyAtmosphereLutParameters.rsh"
@@ -146,4 +147,69 @@ void SkyAerialPerspectiveVolumeCompute(uint3 id : SV_DispatchThreadID) {
     input.maxTraceKm = tMaxMax;
     const SkyIntegrationResult result = SkyIntegrate(rayStart, direction, input);
     volumeTarget[id] = float4(result.luminance, SkyGreyScale(result.transmittance));
+}
+
+// 먼 하늘빛 LUT 표본 수(한 변 — group 8×8)·관측 높이(km — UE r.SkyAtmosphere.DistantSkyLightLUT.Altitude)·
+// 표본 방향 seed(UE FUniformSphereSamplesBuffer)·ray 표본 수(UE SampleCountIni)다.
+#define SKY_DISTANT_LIGHT_GROUP 8
+static const float SkyDistantLightSampleAltitudeKm = 6.0;
+static const uint SkyDistantLightSeed = 0xDE4DC0DEu;
+static const float SkyDistantLightSampleCount = 10.0;
+// UE FRandomStream LCG(RenderBase LcgFractionStream.h와 같은 상수)다.
+static const uint SkyLcgMultiplier = 196314165u;
+static const uint SkyLcgIncrement = 907633515u;
+static const uint SkyLcgFractionShift = 9u;
+static const float SkyLcgFractionScale = 1.0 / 8388608.0;
+
+groupshared float3 SkyDistantLightSamples[SKY_DISTANT_LIGHT_GROUP * SKY_DISTANT_LIGHT_GROUP];
+
+// UE 표본 칸 index(= j·8 + i)의 방향이다. UE는 i(바깥)·j(안) 차례마다 분수 둘을 뽑으므로 칸의 분수는
+// LCG 차례 2(i·8 + j)와 그다음이다.
+float3 SkyDistantLightDirection(uint index) {
+    const uint i = index % SKY_DISTANT_LIGHT_GROUP;
+    const uint j = index / SKY_DISTANT_LIGHT_GROUP;
+    const uint steps = 2u * (i * SKY_DISTANT_LIGHT_GROUP + j);
+    uint seed = SkyDistantLightSeed;
+    for (uint step = 0u; step < steps; ++step) {
+        seed = seed * SkyLcgMultiplier + SkyLcgIncrement;
+    }
+
+    seed = seed * SkyLcgMultiplier + SkyLcgIncrement;
+    const float fraction0 = float(seed >> SkyLcgFractionShift) * SkyLcgFractionScale;
+    seed = seed * SkyLcgMultiplier + SkyLcgIncrement;
+    const float fraction1 = float(seed >> SkyLcgFractionShift) * SkyLcgFractionScale;
+    const float groupInv = 1.0 / float(SKY_DISTANT_LIGHT_GROUP);
+    const float u0 = (float(i) + fraction0) * groupInv;
+    const float u1 = (float(j) + fraction1) * groupInv;
+    const float a = 1.0 - 2.0 * u0;
+    const float b = sqrt(1.0 - a * a);
+    const float phi = 2.0 * Pi * u1;
+    return float3(b * cos(phi), b * sin(phi), a);
+}
+
+// UE RenderDistantSkyLightLutCS다: (0, 0, 바닥 + 6 km)에서 방향 64개의 단일 산란 휘도(균일 위상,
+// 지면 끔, 표본 10)를 반씩 더해 평균(× 4π/64 × 1/(4π))을 쓴다. 노출 전이다.
+[numthreads(SKY_DISTANT_LIGHT_GROUP, SKY_DISTANT_LIGHT_GROUP, 1)]
+void SkyDistantLightLutCompute(uint3 id : SV_GroupThreadID) {
+    const uint index = id.y * SKY_DISTANT_LIGHT_GROUP + id.x;
+    const float3 position = float3(0.0, 0.0, SkyBottomRadiusKm() + SkyDistantLightSampleAltitudeKm);
+    SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz);
+    input.mieRayPhase = false;
+    input.sampleCount = SkyDistantLightSampleCount;
+    const SkyIntegrationResult result = SkyIntegrate(position, SkyDistantLightDirection(index), input);
+    SkyDistantLightSamples[index] = result.luminance * atmosphereSkyLuminanceFactor.xyz;
+    GroupMemoryBarrierWithGroupSync();
+    [unroll]
+    for (uint stride = 32u; stride > 0u; stride >>= 1u) {
+        if (index < stride) {
+            SkyDistantLightSamples[index] += SkyDistantLightSamples[index + stride];
+        }
+
+        GroupMemoryBarrierWithGroupSync();
+    }
+
+    if (index == 0u) {
+        const float sampleCount = float(SKY_DISTANT_LIGHT_GROUP * SKY_DISTANT_LIGHT_GROUP);
+        lutTarget[uint2(0, 0)] = float4(SkyDistantLightSamples[0] / sampleCount, 0.0);
+    }
 }

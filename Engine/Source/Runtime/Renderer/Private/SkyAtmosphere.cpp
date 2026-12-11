@@ -2,6 +2,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <RenderBase/LcgFractionStream.h>
 
 // sky atmosphere CPU 참조 구현이다(Docs/Design/Renderer 28.5절 RS5d). 식은 UE SkyAtmosphere.usf
 // 기본 경로를 줄 단위로 따른다(행 번호는 각 함수 주석).
@@ -807,6 +808,55 @@ Result<void> BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere,
     }
 
     return Result<void>::Success();
+}
+
+Vec3d ComputeSkyDistantLightDirection(uint32 index) noexcept {
+    if (index >= SkyDistantLightDirectionCount) {
+        return Vec3d(0.0, 0.0, 1.0);
+    }
+
+    // 칸 j·8 + i의 분수는 UE 차례 i·8 + j번째 쌍이다.
+    const uint32 i = index % SkyDistantLightGroupSide;
+    const uint32 j = index / SkyDistantLightGroupSide;
+    LcgFractionStream stream(SkyDistantLightSeed);
+    for (uint32 pair = 0; pair < i * SkyDistantLightGroupSide + j; ++pair) {
+        stream.NextFraction();
+        stream.NextFraction();
+    }
+
+    const double fraction0 = stream.NextFraction();
+    const double fraction1 = stream.NextFraction();
+    const double side = SkyDistantLightGroupSide;
+    const double u0 = (i + fraction0) / side;
+    const double u1 = (j + fraction1) / side;
+    const double a = 1.0 - 2.0 * u0;
+    const double b = math::Sqrt(math::Max(0.0, 1.0 - a * a));
+    const double phi = 2.0 * math::Pi<double> * u1;
+    return Vec3d(b * math::Cos(phi), b * math::Sin(phi), a);
+}
+
+Vec3d ComputeSkyDistantLight(const RenderSkyAtmosphereDesc& atmosphere,
+                             const SkyAtmosphereLight& light,
+                             const SkyAtmosphereLuts& luts) noexcept {
+    SkyIntegration input;
+    input.sampling.sampleCount = SkyDistantLightSampleCount;
+    input.mieRayPhase = false;
+    input.lightDirection = light.direction;
+    input.lightIlluminance =
+        light.present
+            ? Multiply(light.illuminance, atmosphere.skyAndAerialPerspectiveLuminanceFactor)
+            : Vec3d();
+    input.transmittance = luts.transmittance.View();
+    input.multiScattering = luts.multiScattering.View();
+    const Vec3d position(0.0, 0.0, atmosphere.bottomRadiusKm + SkyDistantLightSampleAltitudeKm);
+    Vec3d sum;
+    for (uint32 index = 0; index < SkyDistantLightDirectionCount; ++index) {
+        const SkyIntegrationResult result =
+            Integrate(atmosphere, position, ComputeSkyDistantLightDirection(index), input);
+        sum = sum + Multiply(result.luminance, atmosphere.skyLuminanceFactor);
+    }
+
+    return sum * (1.0 / SkyDistantLightDirectionCount);
 }
 
 Result<void> BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,

@@ -466,6 +466,29 @@ namespace {
 constexpr int32 SkyLightCaptureExposureLog2 = 4;
 constexpr double SkyLightCaptureNearPlane = 5.0;
 
+// 안개가 받는 대기 몫이다(28.8절 RS5g — UE SkyAtmosphereHeightFogContribution·대기 광원 지면 뒤
+// 조도·방향, 대기가 없으면 기본값).
+HeightFogAtmosphereInputs HeightFogAtmosphereOf(const RenderLightTable& lights) noexcept {
+    HeightFogAtmosphereInputs inputs;
+    const RenderSkyAtmosphereDesc& atmosphere = lights.SkyAtmosphere();
+    if (!atmosphere.present) {
+        return inputs;
+    }
+
+    inputs.heightFogContribution = atmosphere.heightFogContribution;
+    for (uint32 index = 0; index < RenderAtmosphereLightCount; ++index) {
+        const RenderLightDesc* light = lights.AtmosphereLight(index);
+        if (light != nullptr) {
+            inputs.lightPresent[index] = true;
+            inputs.lightIlluminanceOnGround[index] =
+                lights.AtmosphereLightIlluminanceOnGround(index);
+            inputs.lightDirection[index] = light->direction;
+        }
+    }
+
+    return inputs;
+}
+
 } // namespace
 
 bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
@@ -593,8 +616,9 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
     if (fog.present) {
         // 방향성 inscattering 광원은 대기 광원 0이다(UE AtmosphereLights[0]).
         skyLight_.fog = true;
-        skyLight_.fogConstants = ComputeHeightFogConstants(fog, sky.capturePosition.z,
-                                                           scene.Lights().AtmosphereLight(0));
+        skyLight_.fogConstants =
+            ComputeHeightFogConstants(fog, sky.capturePosition.z, scene.Lights().AtmosphereLight(0),
+                                      HeightFogAtmosphereOf(scene.Lights()));
     }
 }
 
@@ -759,15 +783,19 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return grid;
     }
 
-    // height fog view 상수(28.2절 RS5a — 방향성 광원은 view 첫 directional)다.
+    // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 대기 광원 0, 없으면 view 첫
+    // directional: UE AtmosphereLights[0] 또는 SimpleDirectionalLight)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     result.fog = fog.present;
     result.fogConstants = NoHeightFogConstants();
     if (fog.present) {
-        const RenderLightDesc* sun = result.lights.directional.IsEmpty()
-                                         ? nullptr
-                                         : &scene.Lights().Desc(result.lights.directional[0]);
-        result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z, sun);
+        const RenderLightDesc* sun = scene.Lights().AtmosphereLight(0);
+        if (sun == nullptr && !result.lights.directional.IsEmpty()) {
+            sun = &scene.Lights().Desc(result.lights.directional[0]);
+        }
+
+        result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z, sun,
+                                                        HeightFogAtmosphereOf(scene.Lights()));
     }
 
     // sky atmosphere view 값·상수(28.5절 RS5d2 — 대기 광원은 장면 광원 표가 고른다)다.

@@ -61,6 +61,9 @@ constexpr float SkyHalfMinNormal = 6.103515625e-05f;
 constexpr float SkyHalfSubnormalStep = 5.9604644775390625e-08f;
 // 태양 방향 texel과 이웃의 비 상한(원반이 있으면 수천 배)이다.
 constexpr float SkyMaxSunSpike = 8.0f;
+// 먼 하늘빛 LUT GPU·CPU 비교 허용(28.8절 RS5g — fp16 LUT·float 적분)이다.
+constexpr double SkyDistantLightRelativeTolerance = 0.02;
+constexpr double SkyDistantLightAbsoluteTolerance = 1.0e-4;
 // 무한 거리 안개 광선 길이(셰이더 SkyCaptureFogDistance)다.
 constexpr double SkyCaptureFogDistance = 5.0e10;
 // half 최댓값(유한 검사)이다.
@@ -158,6 +161,8 @@ struct SkyRunResult {
     SkyCube capture;
     SkyCube convolved;
     Vec4d irradiance[render::SkyIrradianceElementCount];
+    // 먼 하늘빛 LUT readback(28.8절 RS5g — 대기가 없는 run은 0)이다.
+    Vec3d distantSkyLight;
 };
 
 struct SkyRig {
@@ -239,6 +244,26 @@ render::RenderHeightFogDesc SkyTestFog() noexcept {
     return fog;
 }
 
+// 시험 안개의 대기 몫이다(28.8절 RS5g — 대기가 있으면 대기 기여와 태양의 지면 transmittance 뒤
+// 조도, 없으면 기본값).
+render::HeightFogAtmosphereInputs SkyTestFogAtmosphere(bool atmosphere) noexcept {
+    render::HeightFogAtmosphereInputs inputs;
+    if (!atmosphere) {
+        return inputs;
+    }
+
+    const render::RenderSkyAtmosphereDesc sky = SkyTestAtmosphere();
+    const render::RenderLightDesc sun = SkyTestSun();
+    const Vec3d transmittance = render::ComputeSkyTransmittanceAtGround(sky, sun.direction);
+    inputs.heightFogContribution = sky.heightFogContribution;
+    inputs.lightPresent[0] = true;
+    inputs.lightIlluminanceOnGround[0] =
+        Vec3d(sun.color.x * transmittance.x, sun.color.y * transmittance.y,
+              sun.color.z * transmittance.z);
+    inputs.lightDirection[0] = sun.direction;
+    return inputs;
+}
+
 bool ReadCube(SkyRig& rig, render::RenderHandle handle, uint32 size, uint32 readMips,
               SkyCube& out) noexcept {
     auto texture = rig.handles.Texture(handle);
@@ -285,8 +310,8 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
         atmosphere, capturePosition, Vec3d(1.0, 0.0, 0.0), 5.0);
     const render::SkyAtmosphereConstants skyConstants =
         render::ComputeSkyAtmosphereConstants(atmosphere, viewData, lights);
-    const render::HeightFogConstants fogConstants =
-        render::ComputeHeightFogConstants(SkyTestFog(), capturePosition.z, &sun);
+    const render::HeightFogConstants fogConstants = render::ComputeHeightFogConstants(
+        SkyTestFog(), capturePosition.z, &sun, SkyTestFogAtmosphere(desc.atmosphere));
     render::ViewConstants viewConstants{};
     viewConstants.preExposure = desc.viewPreExposure;
     viewConstants.cameraPositionHigh = {desc.viewCamera.x, desc.viewCamera.y, desc.viewCamera.z};
@@ -313,6 +338,8 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
     render::RenderHandle captureHandle;
     render::RenderHandle convolvedHandle;
     render::RenderHandle irradianceHandle;
+    render::RenderHandle distantHandle;
+    render::GraphTexture distantLut;
     if (ok) {
         auto cleared = rig.arena.Reset();
         (void)cleared;
@@ -348,6 +375,8 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
             if (ok) {
                 inputs.transmittanceLut = luts.Value().transmittance;
                 inputs.multiScatteringLut = luts.Value().multiScattering;
+                inputs.distantSkyLightLut = luts.Value().distantSkyLight;
+                distantLut = luts.Value().distantSkyLight;
             }
         }
 
@@ -363,6 +392,13 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
             auto irradiance = graph.ExportTexture(captured.Value().irradiance,
                                                   graphics::ResourceAccess::SrvCompute);
             ok = capture && convolved && irradiance;
+            if (ok && !distantLut.IsNull()) {
+                auto distant =
+                    graph.ExportTexture(distantLut, graphics::ResourceAccess::SrvCompute);
+                ok = distant.IsOk();
+                distantHandle = distant ? distant.Value() : render::RenderHandle{};
+            }
+
             captureHandle = capture ? capture.Value() : render::RenderHandle{};
             convolvedHandle = convolved ? convolved.Value() : render::RenderHandle{};
             irradianceHandle = irradiance ? irradiance.Value() : render::RenderHandle{};
@@ -395,12 +431,27 @@ bool RunSkyCapture(SkyRig& rig, render::ShaderSet& set, const SkyRunDesc& desc,
             out.irradiance[index] = Vec4d(values[index * 4], values[index * 4 + 1],
                                           values[index * 4 + 2], values[index * 4 + 3]);
         }
+
+        out.distantSkyLight = Vec3d();
+        if (ok && !distantHandle.IsNull()) {
+            uint16 halves[4] = {};
+            auto distantTexture = rig.handles.Texture(distantHandle);
+            ok = distantTexture &&
+                 rig.device
+                     .ReadTexture(distantTexture.Value(), 0, 0,
+                                  Span<uint8>(reinterpret_cast<uint8*>(halves), sizeof(halves)))
+                     .IsOk();
+            out.distantSkyLight = Vec3d(platform::PlatformMath::HalfToFloat(halves[0]),
+                                        platform::PlatformMath::HalfToFloat(halves[1]),
+                                        platform::PlatformMath::HalfToFloat(halves[2]));
+        }
     }
 
     SkyCheck(ok, "the sky light capture reads back");
     rig.Retire(captureHandle);
     rig.Retire(convolvedHandle);
     rig.Retire(irradianceHandle);
+    rig.Retire(distantHandle);
     viewBlock.Release(rig.device);
     skyBlock.Release(rig.device);
     fogBlock.Release(rig.device);
@@ -1149,6 +1200,35 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                     SkyLuminance(reference.capture, 0, SkySunX + SkySunNeighbourOffset, SkySunY);
                 SkyCheck(sunTexel <= neighbour * SkyMaxSunSpike,
                          "(a) the capture has no light disk toward the sun");
+                // 먼 하늘빛 LUT(28.8절 RS5g)가 CPU 참조(double LUT·적분)와 같다(fp16 LUT·float
+                // 적분 — 상대 2%와 절대 1e-4).
+                render::SkyAtmosphereLuts cpuLuts(allocator);
+                const render::RenderSkyAtmosphereDesc skyDesc = SkyTestAtmosphere();
+                const render::RenderLightDesc sunDesc = SkyTestSun();
+                const bool built =
+                    render::BuildSkyTransmittanceLut(skyDesc, cpuLuts.transmittance).IsOk() &&
+                    render::BuildSkyMultiScatteringLut(skyDesc, cpuLuts.transmittance.View(),
+                                                       cpuLuts.multiScattering)
+                        .IsOk();
+                const Vec3d distantCpu =
+                    built ? render::ComputeSkyDistantLight(
+                                skyDesc, render::MakeSkyAtmosphereLight(&sunDesc), cpuLuts)
+                          : Vec3d();
+                const Vec3d& distantGpu = reference.distantSkyLight;
+                const double gpuValues[3] = {distantGpu.x, distantGpu.y, distantGpu.z};
+                const double cpuValues[3] = {distantCpu.x, distantCpu.y, distantCpu.z};
+                bool distantNear = built && distantCpu.z > 0.0;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    distantNear =
+                        distantNear && math::Abs(gpuValues[channel] - cpuValues[channel]) <=
+                                           cpuValues[channel] * SkyDistantLightRelativeTolerance +
+                                               SkyDistantLightAbsoluteTolerance;
+                }
+
+                printf("    distant sky light GPU (%.5g, %.5g, %.5g) CPU (%.5g, %.5g, %.5g)\n",
+                       gpuValues[0], gpuValues[1], gpuValues[2], cpuValues[0], cpuValues[1],
+                       cpuValues[2]);
+                SkyCheck(distantNear, "(a) the distant sky light LUT matches the CPU reference");
 
                 // (b) view 상수(preExposure·카메라)를 바꿔도 cube·SH가 bit 같다.
                 SkyRunDesc otherView = base;
@@ -1239,9 +1319,11 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                 SkyRunDesc foggy = base;
                 foggy.fog = true;
                 SkyRunResult fogged(allocator);
+                // 대기 위 안개는 하늘 ambient(먼 하늘빛 readback)와 태양의 대기 몫(28.8절 RS5g)을
+                // 받는다.
                 const render::RenderLightDesc sun = SkyTestSun();
-                const render::HeightFogConstants sunFog =
-                    render::ComputeHeightFogConstants(SkyTestFog(), SkyTestLowAltitude, &sun);
+                const render::HeightFogConstants sunFog = render::ComputeHeightFogConstants(
+                    SkyTestFog(), SkyTestLowAltitude, &sun, SkyTestFogAtmosphere(foggy.atmosphere));
                 if (RunSkyCapture(rig, *set, foggy, fogged)) {
                     CheckSkyStage(
                         fogged.capture, 0,
@@ -1254,8 +1336,10 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                                 (static_cast<float>(y) + 0.5f) / SkyTestSize * 2.0f - 1.0f;
                             const SkyVec3 direction = SkyNormalize(SkyCubemapVector(u, v, face));
                             const render::HeightFogSample fog = render::EvaluateHeightFog(
-                                sunFog, Vec3d(direction.x, direction.y, direction.z) *
-                                            SkyCaptureFogDistance);
+                                sunFog,
+                                Vec3d(direction.x, direction.y, direction.z) *
+                                    SkyCaptureFogDistance,
+                                fogged.distantSkyLight);
                             // dst = 안개 rgb × 노출 + 하늘 × a(대기 위 — a 항까지 본다)다.
                             const double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
                             for (uint32 channel = 0; channel < 3; ++channel) {

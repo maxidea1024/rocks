@@ -97,6 +97,11 @@ public:
     // 끔), 아니면 색 그대로다(UE ResetAtmosphereLightsProperties). GPU 광원 데이터가 쓴다.
     Vec3d LightingColor(uint32 row) const noexcept;
 
+    // 대기 광원 번호(0·1)의 지면 transmittance 뒤 조도다(28.8절 RS5g — UE
+    // GetSunIlluminanceOnGroundPostTransmittance, 그 행의 LightingColor와 같다). 광원이 없으면
+    // 0이다.
+    Vec3d AtmosphereLightIlluminanceOnGround(uint32 index) const noexcept;
+
     uint64 ContractViolations() const noexcept {
         return contractViolations_;
     }

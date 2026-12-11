@@ -295,6 +295,14 @@ const RenderLightDesc* RenderLightTable::AtmosphereLight(uint32 index) const noe
     return &descs_[atmosphereRows_[index]];
 }
 
+Vec3d RenderLightTable::AtmosphereLightIlluminanceOnGround(uint32 index) const noexcept {
+    if (index >= RenderAtmosphereLightCount || atmosphereRows_[index] == NoAtmosphereLightRow) {
+        return Vec3d();
+    }
+
+    return LightingColor(atmosphereRows_[index]);
+}
+
 Vec3d RenderLightTable::LightingColor(uint32 row) const noexcept {
     const Vec3d& color = descs_[row].color;
     if (!atmosphere_.present) {

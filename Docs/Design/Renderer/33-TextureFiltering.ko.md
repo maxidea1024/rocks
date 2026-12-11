@@ -43,6 +43,7 @@
 - **공유 샘플러(Renderer `MaterialSharedSamplerDesc`).**
   - 필터 `AnisotropicPoint`, `maxAnisotropy` 0, 주소 Wrap·Clamp다(bias 0 — 위).
   - 필터는 World 그룹 값이다. 다섯 target profile의 World 그룹이 모두 Aniso·Point라서 상수로 둔다(UE 기본 World 그룹과 같다).
+  - **주의(드라이버 구현 정의):** Vulkan·OpenGL ES의 이방성 표본은 구현 정의라 드라이버가 최근접 mip을 지키지 않을 수 있다(33.8절 — NVIDIA Vulkan은 선형 mip과 같았다). UE도 같은 샘플러를 만든다.
   - **주의(UE와 다름):** Rocks AnisotropicPoint는 최근접 mip이다(사용자 결정 2026-11-18, `DeviceCaps.h:187` — 대응 필터가 없는 D3D11·옛 D3D12는 선형 mip). 등급 0(이방성 1)에서 Rocks D3D12(OPTIONS19)·Vulkan·GL은 bilinear + 최근접 mip이고, UE D3D는 trilinear다.
   - **주의:** 프로젝트가 target profile의 World 그룹 필터를 바꿔도 공유 샘플러는 따르지 않는다. 텍스처 그룹 표가 실행 중에 없기 때문이다. 후속은 19장 열린 항목 RN-TF1이다.
 - **UI.** UiRender 샘플러는 명시 1을 그대로 쓴다(2D, 이방성 없음).

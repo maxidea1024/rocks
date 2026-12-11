@@ -83,6 +83,12 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (inputs.distantSkyLightLut.IsNull()) {
+        Log::Error(LogRenderer, "Renderer height fog needs the distant sky light LUT (or the "
+                                "black LUT without an atmosphere); the pass adds no fog");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const FullscreenPixelShader* pixel = opened.pixel.For(inputs.sampleCount);
     // 렌더러는 표본 수 판정에서 sampleRateShading과 열린 표본별 판을 요구하므로(31.9절 RS8b2) 이
     // Error는 호출 계약 위반에서만 난다(프레임마다 반복되지 않는다).
@@ -116,6 +122,7 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         HeightFogParameters* single = graph.AllocateParameters<HeightFogParameters>();
         if (single != nullptr) {
             single->sceneDepth.texture = inputs.depth;
+            single->skyDistantLightLut.texture = inputs.distantSkyLightLut;
         }
 
         parameters = single;
@@ -123,6 +130,7 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
         HeightFogMsaaParameters* msaa = graph.AllocateParameters<HeightFogMsaaParameters>();
         if (msaa != nullptr) {
             msaa->sceneDepth.texture = inputs.depth;
+            msaa->skyDistantLightLut.texture = inputs.distantSkyLightLut;
         }
 
         parameters = msaa;
@@ -137,7 +145,9 @@ Result<void> AddHeightFogPass(RenderGraph& graph, PipelineCache& cache, ShaderSe
     color.texture = inputs.sceneColor;
     color.load = GraphLoadAction::Load;
     GraphPassAccesses accesses(graph);
-    accesses.ColorTarget(color).Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics);
+    accesses.ColorTarget(color)
+        .Texture(inputs.depth, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.distantSkyLightLut, graphics::ResourceAccess::SrvGraphics);
 
     HeightFogRecord record{*inputs.bindings,
                            pixel->slotMap,

@@ -149,6 +149,7 @@ void FillAtmosphere(const SkyAtmosphereComponent& atmosphere,
     desc.skyAndAerialPerspectiveLuminanceFactor =
         ToVector(settings.skyAndAerialPerspectiveLuminanceFactor);
     desc.aerialPerspectiveViewDistanceScale = settings.aerialPerspectiveViewDistanceScale;
+    desc.heightFogContribution = math::Max(0.0f, settings.heightFogContribution);
     desc.aerialPerspectiveStartDepthKm = math::Max(0.0f, settings.aerialPerspectiveStartDepth);
     desc.traceSampleCountScale = settings.traceSampleCountScale;
     desc.transmittanceMinLightElevationAngle = settings.transmittanceMinLightElevationAngle;
@@ -209,6 +210,8 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
             desc.height[1] = fog.SecondFogHeight();
             desc.inscatteringColor = ToVector(settings.fogInscatteringLuminance);
             desc.directionalInscatteringColor = ToVector(settings.directionalInscatteringLuminance);
+            desc.skyAtmosphereAmbientContributionColorScale =
+                ToVector(settings.skyAtmosphereAmbientContributionColorScale);
             desc.directionalInscatteringExponent = settings.directionalInscatteringExponent;
             desc.directionalInscatteringStartDistance =
                 settings.directionalInscatteringStartDistance;
