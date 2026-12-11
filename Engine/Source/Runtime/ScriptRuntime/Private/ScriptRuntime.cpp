@@ -8,6 +8,7 @@
 #include <ObjectSerialization/ClassDefaults.h>
 #include <Platform/Fatal.h>
 #include "ScriptClasses.h"
+#include "ScriptTraceRecorder.h"
 #include "ScriptEventLinks.h"
 
 // Sparks 실행 묶음(host·모듈·session·등록한 클래스)이다(Docs/Design/ScriptRuntime/README.ko.md
@@ -92,6 +93,10 @@ ScriptRuntime::~ScriptRuntime() noexcept {
         eventLinks_ = nullptr;
     }
 
+    // trace 관찰을 뗀다(session 소멸의 정리가 기록기를 부르지 않는다 — 기록기는 session 뒤에
+    // 소멸한다).
+    session_.SetTraceSink(sparks::VmTraceSink{});
+    traceInstalled_ = false;
     // session(마지막 멤버)이 먼저 소멸하고 모듈은 그 뒤에 놓인다.
 }
 
