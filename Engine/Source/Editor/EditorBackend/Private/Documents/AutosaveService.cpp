@@ -1,6 +1,6 @@
 #include <EditorBackend/Documents/AutosaveService.h>
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <AssetDatabase/ProjectLayout.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Algorithms.h>

@@ -14,7 +14,7 @@ constexpr StringView ScaleMembers[ui::TransformComponentCount] = {"x", "y", "z"}
 // 성분마다 멤버를 다시 읽고(다르면 그 성분만 "Multiple Values", skip 성분은 그대로) 잠금을 설정에
 // 맞춘다.
 Result<void> ShowScale(ui::TransformRowValue& value, const FieldHandle& handle,
-                       const InspectorUserSettings* settings, Allocator& allocator,
+                       const InspectorPreferences* preferences, Allocator& allocator,
                        Optional<uint32> skip) noexcept {
     for (uint32 component = 0; component < ui::TransformComponentCount; ++component) {
         if (skip && *skip == component) {
@@ -28,8 +28,8 @@ Result<void> ShowScale(ui::TransformRowValue& value, const FieldHandle& handle,
         }
     }
 
-    if (settings != nullptr) {
-        return value.SetPreserveScaleRatio(settings->preserveScaleRatio);
+    if (preferences != nullptr) {
+        return value.SetPreserveScaleRatio(preferences->Values().preserveScaleRatio);
     }
 
     return Result<void>::Success();
@@ -41,7 +41,7 @@ Result<void> ShowScale(ui::TransformRowValue& value, const FieldHandle& handle,
 struct ScaleEdit {
     InspectorComponentEdits edits;
     FieldHandle handle;
-    InspectorUserSettings* settings = nullptr;
+    InspectorPreferences* preferences = nullptr;
     // 콜백의 임시 값 allocator다(행 allocator — 행이 콜백보다 오래 산다).
     Allocator* allocator = nullptr;
     // 이 상태를 쥔 값 칸이다(콜백은 칸이 살아 있을 때만 온다).
@@ -52,7 +52,7 @@ struct ScaleEdit {
             return;
         }
 
-        if (auto shown = ShowScale(*value, handle, settings, *allocator, component); !shown) {
+        if (auto shown = ShowScale(*value, handle, preferences, *allocator, component); !shown) {
             WarnHandleError(handle, "show", shown.Error());
         }
     }
@@ -61,7 +61,7 @@ struct ScaleEdit {
 } // namespace
 
 Result<InspectorValueCell> MakeScaleValue(const InspectorValueArgs& args,
-                                          InspectorUserSettings* settings) noexcept {
+                                          InspectorPreferences* preferences) noexcept {
     auto edit = SharedPtr<ScaleEdit>::TryMake(args.allocator);
     if (!edit) {
         return Result<InspectorValueCell>::Failure(edit.Error());
@@ -101,7 +101,7 @@ Result<InspectorValueCell> MakeScaleValue(const InspectorValueArgs& args,
     }
 
     if (ready) {
-        ready = ShowScale(value, args.handle, settings, args.allocator, {});
+        ready = ShowScale(value, args.handle, preferences, args.allocator, {});
     }
 
     if (!ready) {
@@ -110,7 +110,7 @@ Result<InspectorValueCell> MakeScaleValue(const InspectorValueArgs& args,
 
     ScaleEdit& state = *edit.Value();
     state.handle = args.handle;
-    state.settings = settings;
+    state.preferences = preferences;
     state.allocator = &args.allocator;
     state.value = &value;
     const SharedPtr<ScaleEdit> shared = edit.Value();
@@ -132,23 +132,29 @@ Result<InspectorValueCell> MakeScaleValue(const InspectorValueArgs& args,
             shared->edits.DragEnd(component, number);
             shared->Refresh(component);
         }));
-    // 잠금 버튼은 설정을 바꾼다(같은 설정을 쓰는 다른 칸은 다음 다시 보이기에 따른다).
+    // 잠금 버튼은 설정을 바꾼다(같은 설정을 쓰는 다른 칸은 다음 다시 보이기에 따른다). 쓰기에
+    // 실패하면(InspectorPreferences가 Error를 남겼다) 버튼을 설정 값으로 되돌린다.
     value.SetOnPreserveScaleRatioChanged(
-        Delegate<void(bool)>::CreateLambda([settings](bool preserve) noexcept {
-            if (settings != nullptr) {
-                settings->preserveScaleRatio = preserve;
+        Delegate<void(bool)>::CreateLambda([preferences, shared](bool preserve) noexcept {
+            if (preferences == nullptr || preferences->SetPreserveScaleRatio(preserve)) {
+                return;
+            }
+
+            if (shared->value != nullptr) {
+                (void)shared->value->SetPreserveScaleRatio(
+                    preferences->Values().preserveScaleRatio);
             }
         }));
     return Result<InspectorValueCell>::Success(InspectorValueCell{
         .element = made.Value(),
         .sync = InspectorValueSync::CreateLambda(
-            [settings](ui::Element& element, const InspectorValueArgs& args) noexcept {
+            [preferences](ui::Element& element, const InspectorValueArgs& args) noexcept {
                 auto* value = ui::ElementCast<ui::TransformRowValue>(&element);
                 if (value == nullptr) {
                     return Result<void>::Failure(ErrorCode::TypeMismatch);
                 }
 
-                return ShowScale(*value, args.handle, settings, args.allocator, {});
+                return ShowScale(*value, args.handle, preferences, args.allocator, {});
             })});
 }
 

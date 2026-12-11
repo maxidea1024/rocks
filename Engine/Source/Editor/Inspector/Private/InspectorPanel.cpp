@@ -23,10 +23,10 @@ InspectorPanel::InspectorPanel(Allocator& allocator, EditorLevelSession& session
                                const InspectorValueEditors& editors,
                                const InspectorClassLayouts& layouts, InspectorAssetContext assets,
                                StringView viewId, InspectorViewState& state,
-                               InspectorUserSettings& settings) noexcept
+                               InspectorPreferences& preferences) noexcept
     : Element(allocator), allocator_(allocator), session_(session), shaper_(Move(shaper)),
       platform_(platform), editors_(editors), layouts_(layouts), assets_(assets), viewId_(viewId),
-      state_(state), settings_(settings) {
+      state_(state), preferences_(preferences) {
 }
 
 InspectorPanel::~InspectorPanel() noexcept {
@@ -54,7 +54,7 @@ Result<void> InspectorPanel::Initialize() noexcept {
                                     .viewId = viewId_,
                                     .state = &state_,
                                     .layouts = &layouts_,
-                                    .settings = &settings_,
+                                    .preferences = &preferences_,
                                     .lockable = true});
     view_->SetAssetContext(assets_);
     if (built) {

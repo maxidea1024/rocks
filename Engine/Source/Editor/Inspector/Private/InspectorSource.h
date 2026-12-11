@@ -10,7 +10,7 @@
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorDefaultsProvider.h>
 #include <Inspector/InspectorTargets.h>
-#include <Inspector/InspectorUserSettings.h>
+#include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
 #include <Object/ObjectRegistry.h>
@@ -248,14 +248,10 @@ public:
         layouts_ = layouts;
     }
 
-    // 사용자 설정이다(29장 ST6d2c2 — 배율 잠금, null이면 잠금 버튼·비율 맞춤 없음). 원본보다 오래
-    // 살아야 한다.
-    void SetUserSettings(InspectorUserSettings* settings) noexcept {
-        settings_ = settings;
-    }
-
-    InspectorUserSettings* UserSettings() const noexcept {
-        return settings_;
+    // 사용자 설정이다(29장 ST6d2c2·31장 세부 12 — 배율 잠금, null이면 잠금 버튼·비율 맞춤 없음).
+    // 원본보다 오래 살아야 한다.
+    void SetPreferences(InspectorPreferences* preferences) noexcept {
+        preferences_ = preferences;
     }
 
     // 다름·되돌리기 hook이다(31장 STD132 — null이면 기준 객체 비교·ResetToDefault 명령). 원본보다
@@ -498,7 +494,7 @@ private:
     DragKind dragKind_ = DragKind::Value;
     Array<Rotator<double>> rotationStarts_;
     Array<double> ratioStarts_;
-    InspectorUserSettings* settings_ = nullptr;
+    InspectorPreferences* preferences_ = nullptr;
     InspectorDefaultsProvider* defaults_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;

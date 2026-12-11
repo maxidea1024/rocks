@@ -94,6 +94,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavLink::area",
+      "id": "e9220e2ecbaf4372a6a4b481f59143eb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLink::direction",
+      "id": "08f0a9fb6ad94f9aa7573d265530384b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLink::left",
+      "id": "341ba09e992b4ce9966222b993a777f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLink::leftProjectHeight",
+      "id": "8e42f8586a974a4f8ee8f52169377267",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLink::maxFallDownLength",
+      "id": "1b5d230be8284d438973b0e5d36b0249",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLink::right",
+      "id": "caad1eb0b5f74afc902eaa310f194256",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLink::snapRadius",
+      "id": "f66856df2a62424fbd2a183135ccda0d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLink::supportedAgents",
+      "id": "679a47fe9beb4d2a8930fcce807706ed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavLinkComponent::links",
+      "id": "95fa8feac3d5405ca6081b097d0a61a6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavMeshGenerationSettings::cellHeight",
       "id": "cd7c2824047e4d299a8a49d22d88e1ba",
       "aliases": [],
@@ -234,6 +297,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::NavLinkProxy::linkComponent",
+      "id": "a744521d057c44dcb4aa2f49aaf41f2d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::NavMeshBoundsVolume::boundsComponent",
       "id": "bca82295417144a99b901cf28f6e2a53",
       "aliases": [],
@@ -264,6 +334,34 @@
       "kind": "type",
       "name": "rocks::NavAreaDefinition",
       "id": "6f657282a8cf4d41a20e181362f5cb6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavLink",
+      "id": "b3632b0ff7ae4d94b22b35d9d9a30876",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavLinkComponent",
+      "id": "8442c0b7bbbf44998f2cf5ef135450ce",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavLinkDirection",
+      "id": "e68022916d2143ebaaec00b70fc289cb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavLinkProxy",
+      "id": "739f340a8a6a4a428fe9ed26f6bb564a",
       "aliases": [],
       "retired": false
     },

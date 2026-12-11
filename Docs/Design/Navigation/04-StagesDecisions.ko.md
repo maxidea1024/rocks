@@ -442,3 +442,7 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 51(2026-12-11): NV6 상세 교차검증 반영 — 자리 키우기의 salt 보존과 질의 문맥 다시 init, link 투영을 다음 Tick으로 미루고 link 표에 둠, UE 비동기 서술 정정과 중단 표지·남은 질의 되돌리기, 조용히 빠지는 link Warning, `AppendTileBytes` 정규형, 관찰 첫 확인과 모든 `OnTick` 경로, 멈춤 자리를 변경 함수 단위로, 차이 36–39 고침
 - 개정 52(2026-12-11): NV6a1 구현(6.10절) — `NavOffMeshLink`·`NavGeometry::links`, 빌드 agent 번호, 저장되지 않은 link 보고(`NavDroppedLink`), 정규형 tile 정점, 레벨 데이터 off-mesh 검사
 - 개정 53(2026-12-11): NV6a1 리뷰 반영(6.10절) — 저장 안 된 link는 담은 tile 표시로 판정, off-mesh 다각형 정점 배치·이웃 없음 검사, 6.3.1절 link 고르기·빌더가 알리지 않는 것
+- 개정 54(2026-12-11): NV6a2 설계 보강(6.3절) — tile 범위 초과와 시작점 미연결 판정을 빌더로(사유 있는 `NavDroppedLink`), link 표를 요소 색인과 따로 두고 시작 빌드가 표를 새로 만듦
+- 개정 55(2026-12-11): NV6a2 리뷰 반영(6.3·6.8·6.10절) — 값이 같은 다시 투영은 owner·Warning 표지 이어받기, 높이 범위 밖 시작점 link 빌더 제외, 물리 장면 없는 투영 Warning, 시험 보강
+- 개정 56(2026-12-11): NV6b 세부·구현(6.4·6.8·6.10절) — `Invalidated` 뒤 다시 찾기 사건, 상한 넘김은 다음 Tick·시험 접점, 자리 키우기는 빈 자리 salt도 옮김, `IsValidPolyRef`
+- 개정 57(2026-12-11): NV6b 리뷰 반영(6.4·6.8·6.10절) — `Invalidated`는 상한과 관계없이 바로, 다시 찾기만 FIFO 대기 줄, 할당 실패로 사건을 잃지 않음, 자리는 키우기만, 빈 통로 거절, delegate 안 EndPlay·끝난 id

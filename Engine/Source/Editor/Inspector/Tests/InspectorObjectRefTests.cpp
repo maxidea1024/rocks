@@ -95,7 +95,7 @@ String TypeName(Fixture& fixture, ObjectHandle object) noexcept {
     auto lease = fixture.world->Objects().AcquireType(fixture.world->Access(), object);
     CHECK(lease.IsOk());
     if (lease) {
-        CHECK(editor::TypeDisplayName(lease.Value().Schema(), name).IsOk());
+        CHECK(TypeDisplayName(lease.Value().Schema(), name).IsOk());
     }
 
     return name;

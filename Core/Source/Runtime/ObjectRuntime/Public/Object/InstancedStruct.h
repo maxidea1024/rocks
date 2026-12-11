@@ -124,6 +124,22 @@ public:
         return type_.IsValid() ? type_.Struct() : StructView{};
     }
 
+    // 담긴 값의 주소다(비어 있으면 nullptr — 형은 Type()). 형을 실행 중에만 아는 호출자가
+    // RuntimeStructOps(Type().StructOps() — copy 등)·AssignmentTarget::Value와 함께
+    // 쓴다(Docs/Design/ ReflectionExtensions.ko.md 11절, 설정 화면 RocksStrata 31장 ST5g3b). 이
+    // 값이 바뀌거나 소멸할 때까지 유효하다. 객체 필드면 쓰기 Borrow(ResolveForWrite) 동안만 바꾼다.
+    //
+    // 사용 예:
+    //   const RuntimeStructOps& ops = row.Type().StructOps();
+    //   if (ops.copy != nullptr) { auto copied = ops.copy(row.Data(), source, allocator); }
+    void* Data() noexcept {
+        return value_;
+    }
+
+    const void* Data() const noexcept {
+        return value_;
+    }
+
     // 값 블록의 allocator다(비어 있으면 nullptr).
     Allocator* GetAllocator() const noexcept {
         return allocator_;

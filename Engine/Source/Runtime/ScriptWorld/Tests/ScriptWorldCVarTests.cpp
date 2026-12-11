@@ -21,6 +21,8 @@
 // `CVar("x")`는 이름·칸 종류를 링크 때 확인하고(모르는 이름·종류 다름·이름 지정 인자·설정 문맥 없음
 // 거부), `CVarRef<T>.Value`는 게임 lane snapshot의 World 범위 값을 읽으며(Sync 전 그대로·뒤 새 값),
 // `CVars.Find<T>`는 없는 이름·종류 다름을 null로 돌려준다. travel 뒤에는 새 World의 범위를 읽는다.
+// `on CVars.Changed()`(25.6절 d3-D4·D5)는 World에서 보이는 값이 바뀐 Sync 뒤 첫 스크립트 단계에 한
+// 번씩 받는다.
 namespace script_world_cvar_test {
 
 using namespace rocks;
@@ -59,6 +61,7 @@ constexpr int64 TravelCount = 9;
 constexpr int64 ScopedSeed = -5;
 constexpr double ScopedSpeed = 2.5;
 constexpr float ScopedScale = 0.5f;
+constexpr int64 MaskedCount = 11;
 
 constexpr StringView SchemaText =
     R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
@@ -110,6 +113,17 @@ class Finder : Actor {
         WrongType = CVars.Find<string>("game.script.count") == null;
     }
 }
+
+class Listener : Actor {
+    var Count: CVarRef<int> = CVar("game.script.count");
+    var Changes: int = 0;
+    var Seen: int = 0;
+
+    on CVars.Changed() {
+        Changes = Changes + 1;
+        Seen = Count.Value;
+    }
+}
 )";
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
@@ -131,7 +145,11 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Finder.Found", "id": "00000000000000000000000000000d21", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Finder.FoundValue", "id": "00000000000000000000000000000d22", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Finder.Missing", "id": "00000000000000000000000000000d23", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Finder.WrongType", "id": "00000000000000000000000000000d24", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Finder.WrongType", "id": "00000000000000000000000000000d24", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Listener", "id": "00000000000000000000000000000d03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Count", "id": "00000000000000000000000000000d31", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Changes", "id": "00000000000000000000000000000d32", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Seen", "id": "00000000000000000000000000000d33", "aliases": [], "retired": false }
 ] })json";
 
 constexpr TypeId ReaderType{0, 0xd01};
@@ -147,6 +165,9 @@ constexpr Guid FinderFoundId{0, 0xd21};
 constexpr Guid FinderFoundValueId{0, 0xd22};
 constexpr Guid FinderMissingId{0, 0xd23};
 constexpr Guid FinderWrongTypeId{0, 0xd24};
+constexpr TypeId ListenerType{0, 0xd03};
+constexpr Guid ListenerChangesId{0, 0xd32};
+constexpr Guid ListenerSeenId{0, 0xd33};
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
 
@@ -324,6 +345,15 @@ struct Fixture {
         return read.Value().string.View() == expected
                    ? true
                    : FailWith("text", read.Value().string.View());
+    }
+
+    bool Tick() noexcept {
+        return world->Tick(Frame).IsOk() ? true : FailWith("tick", "failed");
+    }
+
+    // listener가 받은 `CVars.Changed` 수와 마지막에 읽은 Count 값이 expected다.
+    bool HeardIs(ObjectHandle listener, int64 changes, int64 seen) noexcept {
+        return IntIs(listener, ListenerChangesId, changes) && IntIs(listener, ListenerSeenId, seen);
     }
 
     // 새 Reader 하나가 Awake에서 읽은 값이 expected다.
@@ -524,6 +554,109 @@ TEST(ScriptCVar_ExposedFieldsAreRefused) {
         CHECK(
             logs.Contains("CVarRef fields stay in the script; save or edit the CVar name instead"));
     }
+}
+
+// `on CVars.Changed()`: 바뀐 것이 없는 Sync는 알리지 않고, Global 바뀜·World 범위 바뀜은 Sync 뒤 첫
+// 스크립트 단계에 한 번(Sync마다) 준다. World 범위가 가린 Global 바뀜은 World에서 보이지 않는다.
+// 묶음은 구독 instance마다 하나이고 파괴하면 빠진다.
+TEST(ScriptCVar_ChangedAfterSync) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start(1));
+    auto spawned = fixture.world->SpawnActor(ListenerType);
+    REQUIRE(spawned);
+    const ObjectHandle listener = spawned.Value();
+    CHECK(fixture.session.CVarChangedBindingCount() == 1);
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settings().Sync());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(listener, 0, 0));
+
+    // Global 바뀜: Sync 뒤 첫 단계에서 새 값을 읽는다.
+    REQUIRE(ScriptCount.Set(int32(GlobalCount)));
+    REQUIRE(fixture.Settings().Sync());
+    CHECK(fixture.HeardIs(listener, 0, 0));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(listener, 1, GlobalCount));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(listener, 1, GlobalCount));
+
+    // World 범위 바뀜.
+    REQUIRE(fixture.SetScoped(ScopedCount));
+    REQUIRE(fixture.Settings().Sync());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(listener, 2, ScopedCount));
+
+    // World 범위가 가린 Global 바뀜은 알리지 않고, 가리지 않은 변수(map)의 Global 바뀜은 알린다.
+    REQUIRE(ScriptCount.Set(int32(MaskedCount)));
+    REQUIRE(fixture.Settings().Sync());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(listener, 2, ScopedCount));
+    REQUIRE(ScriptMap.Set("Arena"));
+    REQUIRE(fixture.Settings().Sync());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(listener, 3, ScopedCount));
+
+    // Sync마다 한 번이다.
+    REQUIRE(ScriptMap.Set("Lobby"));
+    REQUIRE(fixture.Settings().Sync());
+    REQUIRE(ScriptMap.Set("Arena"));
+    REQUIRE(fixture.Settings().Sync());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(listener, 5, ScopedCount));
+
+    // 묶음은 instance마다 하나이고 파괴하면 빠진다.
+    auto other = fixture.world->SpawnActor(ListenerType);
+    REQUIRE(other);
+    CHECK(fixture.session.CVarChangedBindingCount() == 2);
+    REQUIRE(fixture.world->DestroyActor(listener));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.session.CVarChangedBindingCount() == 1);
+    REQUIRE(ScriptMap.Set("Lobby"));
+    REQUIRE(fixture.Settings().Sync());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(other.Value(), 1, ScopedCount));
+    CHECK(logs.Warnings() == 0);
+}
+
+// travel 뒤에는 새 World의 범위를 관찰하고(지난 World의 묶음은 빠졌다), 묶기는 서술자 `x>void`만
+// 받는다.
+TEST(ScriptCVar_ChangedFollowsTravel) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start(1));
+    REQUIRE(fixture.world->SpawnActor(ListenerType));
+    CHECK(fixture.session.CVarChangedBindingCount() == 1);
+    REQUIRE(fixture.world->Shutdown());
+    REQUIRE(fixture.session.EndWorld(*fixture.world, ScriptWorldEnd::Travel));
+    fixture.world.Reset();
+    CHECK(fixture.session.CVarChangedBindingCount() == 0);
+    REQUIRE(fixture.Settings().Sync());
+
+    REQUIRE(fixture.Start(2));
+    REQUIRE(fixture.Settings().Sync());
+    auto spawned = fixture.world->SpawnActor(ListenerType);
+    REQUIRE(spawned);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(spawned.Value(), 0, 0));
+    REQUIRE(fixture.SetScoped(TravelCount));
+    REQUIRE(fixture.Settings().Sync());
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.HeardIs(spawned.Value(), 1, TravelCount));
+
+    sparks::VmBindRequest request;
+    request.kind = sparks::BytecodeRefKind::Event;
+    request.name = "CVars.Changed";
+    request.descriptor = "x,i64>void";
+    StringBuilder<256> reason(fixture.allocator);
+    CHECK(!fixture.session.Runtime()->Host().Bind(request, reason));
+    CHECK(Mentions(reason.View(), "does not match the CVars.Changed signature 'x>void'"));
+    request.descriptor = "x>void";
+    reason.Clear();
+    CHECK(fixture.session.Runtime()->Host().Bind(request, reason).IsOk());
+    CHECK(logs.Warnings() == 0);
 }
 
 } // namespace script_world_cvar_tests_file

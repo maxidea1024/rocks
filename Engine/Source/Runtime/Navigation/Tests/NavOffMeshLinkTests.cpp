@@ -162,6 +162,14 @@ bool SameBytes(const Array<uint8>& a, const Array<uint8>& b) noexcept {
 
 // 시작점이 x tile 경계(X = 0 — Recast x 0)에 놓인 장면이다(두 tile에 걸친 바닥).
 constexpr double WideMinX = -900.0;
+// 아래층 tile(−1, −1)에서 tile 둘 떨어진 tile(−1, 1)의 바닥과 그것을 담는 경계다(원점 그대로).
+constexpr double FarFloorMinY = -1900.0;
+constexpr double FarFloorMaxY = -1100.0;
+const Vec3d FarFloorPoint(500.0, -1500.0, UpperHeight);
+const Box<double> FarBounds[] = {Bounds(-1000.0, -2000.0, -100.0, 1000.0, 2000.0, 400.0)};
+const NavTileCoord FarTile{-1, 1};
+// 빌드 높이 범위(z −100..400) 훨씬 위다.
+constexpr double FarAboveHeight = 2000.0;
 // 손상 데이터 질의의 난수 seed다.
 constexpr uint64 CorruptionSeed = 17;
 // 손상 데이터 임의 점 질의 반경이다.
@@ -557,6 +565,103 @@ TEST(NavOffMeshLink_RejectsOffMeshCorruption) {
     }
 
     CHECK(opened < good.Size());
+}
+
+TEST(NavOffMeshLink_ReportsReasons) {
+    // 6.3.1절 개정 54: 높은 시작점은 StartOffNavmesh, tile 둘 넘게 건너는 link는 SpansTiles(어느
+    // tile에도 넣지 않는다), 시작점이 바닥 밖(snap 반경 밖)이면 담기지만 NoPolygonAtStart다.
+    NavOffMeshLink high = SceneLink();
+    high.start.z = HighStart;
+    NavOffMeshLink spans = SceneLink();
+    spans.end = Vec3d(500.0, -2500.0, UpperHeight);
+    spans.owner = LinkOwner + 1;
+    NavOffMeshLink loose = SceneLink();
+    loose.start = Vec3d(500.0, LowerMinY - 50.0, 0.0);
+    loose.owner = LinkOwner + 2;
+    NavGeometry geometry = SceneGeometry(true, false, high);
+    REQUIRE(geometry.AddLink(high));
+    REQUIRE(geometry.AddLink(spans));
+    REQUIRE(geometry.AddLink(loose));
+
+    auto reasonOf = [](Span<const NavDroppedLink> dropped, uint32 owner,
+                       NavDroppedLinkReason& out) {
+        usize count = 0;
+        for (const NavDroppedLink& link : dropped) {
+            if (link.owner == owner) {
+                out = link.reason;
+                ++count;
+            }
+        }
+
+        return count;
+    };
+
+    Result<NavMesh> built = BuildScene(geometry);
+    REQUIRE(built);
+    NavMesh& navMesh = built.Value();
+    CHECK(navMesh.DroppedLinks().Size() == 3u);
+    NavDroppedLinkReason reason = NavDroppedLinkReason::StartOffNavmesh;
+    CHECK(reasonOf(navMesh.DroppedLinks(), LinkOwner, reason) == 1u);
+    CHECK(reason == NavDroppedLinkReason::StartOffNavmesh);
+    CHECK(reasonOf(navMesh.DroppedLinks(), LinkOwner + 1, reason) == 1u);
+    CHECK(reason == NavDroppedLinkReason::SpansTiles);
+    CHECK(reasonOf(navMesh.DroppedLinks(), LinkOwner + 2, reason) == 1u);
+    CHECK(reason == NavDroppedLinkReason::NoPolygonAtStart);
+    CHECK(!Reaches(navMesh, LowerPoint, UpperPoint));
+
+    // tile 다시 짓기: 짓기는 담지 않은 것만, commit이 이어지지 않은 시작점을 더한다.
+    Result<NavTileData> tile = NavMeshBuilder::BuildTile(navMesh, LowerTile, geometry);
+    REQUIRE(tile);
+    CHECK(tile.Value().DroppedLinks().Size() == 2u);
+    CHECK(reasonOf(tile.Value().DroppedLinks(), LinkOwner + 2, reason) == 0u);
+    REQUIRE(NavMeshBuilder::CommitTiles(navMesh, Span<NavTileData>(&tile.Value(), 1)));
+    CHECK(tile.Value().DroppedLinks().Size() == 3u);
+    CHECK(reasonOf(tile.Value().DroppedLinks(), LinkOwner + 2, reason) == 1u);
+    CHECK(reason == NavDroppedLinkReason::NoPolygonAtStart);
+
+    // 끝 tile만 다시 지으면 시작 tile 보고는 없다(끝 tile에서 시작하는 link가 없다).
+    Result<NavTileData> upper = NavMeshBuilder::BuildTile(navMesh, UpperTile, geometry);
+    REQUIRE(upper);
+    REQUIRE(NavMeshBuilder::CommitTiles(navMesh, Span<NavTileData>(&upper.Value(), 1)));
+    CHECK(upper.Value().DroppedLinks().IsEmpty());
+}
+
+TEST(NavOffMeshLink_SkippedLinksReserveNothing) {
+    // 6.3.1절 개정 55: tile을 넘는 link와 시작점이 빌드 높이 범위 훨씬 위인 link는 끝 tile에도
+    // 자리를 잡지 않는다(그 link가 없는 빌드와 tile byte가 같다). 둘 다 보고된다.
+    NavGeometry plain = SceneGeometry(true, false, SceneLink());
+    REQUIRE(AddFloor(plain, FloorMinX, FarFloorMinY, FloorMaxX, FarFloorMaxY, UpperHeight));
+    NavGeometry linked = SceneGeometry(true, false, SceneLink());
+    REQUIRE(AddFloor(linked, FloorMinX, FarFloorMinY, FloorMaxX, FarFloorMaxY, UpperHeight));
+    NavOffMeshLink spans = SceneLink();
+    spans.end = FarFloorPoint;
+    NavOffMeshLink above = SceneLink();
+    above.start.z = FarAboveHeight;
+    above.end.z = FarAboveHeight;
+    above.owner = LinkOwner + 1;
+    REQUIRE(linked.AddLink(spans));
+    REQUIRE(linked.AddLink(above));
+
+    auto buildFar = [](const NavGeometry& geometry) {
+        return NavMeshBuilder::Build(geometry, FarBounds, NavAgentSettings{},
+                                     NavMeshGenerationSettings{}, NavAreaTable(), nullptr, 0);
+    };
+    Result<NavMesh> withoutLinks = buildFar(plain);
+    Result<NavMesh> withLinks = buildFar(linked);
+    REQUIRE(withoutLinks);
+    REQUIRE(withLinks);
+    CHECK(SameTileBytes(withLinks.Value(), withoutLinks.Value()));
+    Span<const NavDroppedLink> dropped = withLinks.Value().DroppedLinks();
+    REQUIRE(dropped.Size() == 2u);
+    for (const NavDroppedLink& link : dropped) {
+        CHECK(link.reason == (link.owner == LinkOwner ? NavDroppedLinkReason::SpansTiles
+                                                      : NavDroppedLinkReason::StartOffNavmesh));
+    }
+
+    // 끝 tile만 다시 지어도 자리를 잡지 않는다.
+    REQUIRE(Rebuild(withLinks.Value(), UpperTile, linked));
+    REQUIRE(Rebuild(withLinks.Value(), FarTile, linked));
+    CHECK(SameTileBytes(withLinks.Value(), withoutLinks.Value()));
 }
 
 } // namespace rocks::test::nav_off_mesh_link_tests_file

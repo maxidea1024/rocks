@@ -1,7 +1,7 @@
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Menus/MenuFillContext.h>
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>

@@ -19,10 +19,10 @@ public sealed class Inspector : EngineModuleRules
     protected override string[] PublicDependencies =>
         ["Core", "EditorBackend", "ObjectRuntime", "MetaSchema", "ToolElements", "UiFramework", "UiCore", "Localization"];
 
-    // ModuleLoader: the module entry. EditorFramework and EditorShellApi: the shell panel extension and its context. CoreTypeBindings: the Core value type
+    // ModuleLoader: the module entry. Config: the Inspector user settings (read from and written to the user layer - section 31 STD137). EditorFramework and EditorShellApi: the shell panel extension and its context. CoreTypeBindings: the Core value type
     // mirrors (vector, rotator, quaternion and color editors are registered by type id). PlatformWindow: the value editor
     // clipboard. World: the panel self-test spawns an actor in its level. InspectorGallery: the gallery page objects (section 29 ST6e2 - its own
     // world and type registry). LevelAssets: the game type self-test reads a level body back in memory (section 30.4 9 ST7e2).
     protected override string[] PrivateDependencies =>
-        ["ModuleLoader", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World", "ObjectSerialization", "ReflectionText", "InspectorGallery", "LevelAssets"];
+        ["ModuleLoader", "Config", "EditorFramework", "EditorShellApi", "CoreTypeBindings", "PlatformWindow", "World", "ObjectSerialization", "ReflectionText", "InspectorGallery", "LevelAssets"];
 }

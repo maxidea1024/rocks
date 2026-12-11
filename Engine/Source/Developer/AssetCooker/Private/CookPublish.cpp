@@ -1,5 +1,5 @@
 #include <AssetCooker/CookPublish.h>
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
 #include <ContentHashing/ContentHasher.h>
 #include <Core/FileError.h>

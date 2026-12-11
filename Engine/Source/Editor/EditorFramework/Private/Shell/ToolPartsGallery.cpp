@@ -34,7 +34,9 @@ ToolPartsGallery::ToolPartsGallery(Allocator& allocator, ShellExtensions& extens
                 .menus = context.menus,
                 .commands = context.commands,
                 .notifications = context.notifications,
-                .assetBrowsing = context.assetBrowsing},
+                .assetBrowsing = context.assetBrowsing,
+                .settings = context.settings,
+                .modules = context.modules},
       texts_(context.texts), makeLabel_(makeLabel), padding_(padding), hintText_(hint.Clone()),
       failedText_(failed.Clone()), current_(allocator) {
 }
@@ -156,7 +158,9 @@ Result<void> ToolPartsGallery::ShowPage(StringView id) noexcept {
                                .menus = services_.menus,
                                .commands = services_.commands,
                                .notifications = services_.notifications,
-                               .assetBrowsing = services_.assetBrowsing};
+                               .assetBrowsing = services_.assetBrowsing,
+                               .settings = services_.settings,
+                               .modules = services_.modules};
     SharedPtr<ui::Element> body;
     auto content = extensions_.MakeGalleryPage(id, context);
     if (content) {

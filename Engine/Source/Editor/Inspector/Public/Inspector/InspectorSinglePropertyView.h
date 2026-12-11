@@ -6,7 +6,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Inspector/FieldHandle.h>
-#include <Inspector/InspectorUserSettings.h>
+#include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Text.h>
 #include <Object/ObjectHandle.h>
@@ -38,12 +38,12 @@ enum class InspectorPropertyNamePlacement : uint8 {
 };
 
 // InspectorSinglePropertyView::Initialize 인자다(UE FSinglePropertyParams). editors는 보기보다
-// 오래 산다(모듈 등록부). settings는 사용자 설정이다(배율 잠금 — null이면 없음, 있으면 보기보다
+// 오래 산다(모듈 등록부). preferences는 사용자 설정이다(배율 잠금 — null이면 없음, 있으면 보기보다
 // 오래 산다). name은 이름 덮어쓰기다(비면 행 표시 이름). showReset이면 값 뒤에 기본값 되돌리기
 // 화살표를 둔다(값이 기본과 다를 때만 보인다).
 struct InspectorSinglePropertyArgs {
     const InspectorValueEditors* editors = nullptr;
-    InspectorUserSettings* settings = nullptr;
+    InspectorPreferences* preferences = nullptr;
     Text name{};
     InspectorPropertyNamePlacement namePlacement = InspectorPropertyNamePlacement::Left;
     bool showReset = true;

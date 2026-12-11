@@ -211,10 +211,12 @@ struct OneGuid {
     }
 };
 
-// 경로 원소와 같은 수의 transforms(이동 값 offsets)를 가진 경로 표 원소다.
+// 경로 원소와 같은 수의 transforms(이동 값 offsets)를 가진 경로 표 원소다(빈 경로가 아니면 끝
+// 중첩 prefab은 시험 고정 id다).
 bool PushPath(Array<PrefabArchetypePath>& paths, std::initializer_list<Guid> path,
               std::initializer_list<double> offsets) noexcept {
     PrefabArchetypePath row(paths.GetAllocator());
+    row.prefab = path.size() != 0 ? AssetId{Guid{0x50415448ull, 1}} : AssetId{};
     for (const Guid& step : path) {
         if (!row.path.TryPushBack(step)) {
             return false;
@@ -425,12 +427,15 @@ TEST(PrefabArchetype_FinishRejectsMalformedParts) {
         LaterPathEmpty,
         EmptyInstance,
         SamePathRows,
-        SameAddress
+        SameAddress,
+        PathPrefabMissing,
+        EmptyPathPrefab
     };
-    const Break cases[] = {Break::TableLength,       Break::NodePathsLength,  Break::PathNumber,
-                           Break::FirstPathNotEmpty, Break::TransformsLength, Break::PathTooLong,
-                           Break::LaterPathEmpty,    Break::EmptyInstance,    Break::SamePathRows,
-                           Break::SameAddress};
+    const Break cases[] = {
+        Break::TableLength,       Break::NodePathsLength,   Break::PathNumber,
+        Break::FirstPathNotEmpty, Break::TransformsLength,  Break::PathTooLong,
+        Break::LaterPathEmpty,    Break::EmptyInstance,     Break::SamePathRows,
+        Break::SameAddress,       Break::PathPrefabMissing, Break::EmptyPathPrefab};
     for (const Break broken : cases) {
         PrefabArchetypeParts parts(scene.allocator);
         Array<GraphNodeTableEntry> table(scene.allocator);
@@ -478,6 +483,12 @@ TEST(PrefabArchetype_FinishRejectsMalformedParts) {
             parts.nodePaths[1] = 0;
             parts.nodeInfo[1].node = parts.nodeInfo[0].node;
             expected = AssetDiagnosticCode::PrefabDuplicateNodeGuid;
+            break;
+        case Break::PathPrefabMissing:
+            parts.paths[1].prefab = AssetId{};
+            break;
+        case Break::EmptyPathPrefab:
+            parts.paths[0].prefab = parts.paths[1].prefab;
             break;
         }
 

@@ -1,7 +1,7 @@
 #include "DemoSettingsFile.h"
 #include "DemoLog.h"
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileRead.h>
 #include <Core/Text/StringBuilder.h>

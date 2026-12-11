@@ -1,0 +1,541 @@
+#include "SettingsSession.h"
+
+#include "SettingsEditorLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/Json.h>
+#include <Core/Text/StringBuilder.h>
+#include <Meta/TypeSchema.h>
+#include <ReflectionText/TextAssignments.h>
+#include <ReflectionText/TextCodecOptions.h>
+#include <ReflectionText/TextJson.h>
+#include <SettingsEditor/SettingsSectionObject.generated.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 설정 세션 대리 Registry의 문맥 ID다(다른 Registry와 겹치지 않는 고정 값 — "SETTPRXY").
+constexpr ContextId SettingsProxyContext{0x5345545450525859, 1};
+
+// 맨 위 멤버 값 하나의 compact JSON 글자 예상 크기다(작은 값은 할당 없이 쓴다).
+constexpr usize SettingsValueTextBytes = 128;
+
+// 대리·config 값 내보내기 글자 예상 크기다.
+constexpr usize SettingsExportTextBytes = 1024;
+
+StringView SettingsToolName(const FieldSchema& field) noexcept {
+    const Span<const char> name = EffectiveToolName(field);
+    return StringView(name.Data(), name.Size());
+}
+
+// schema에서 member의 설정 지정자 비트(SettingsFieldFlags)다(없으면 0).
+uint32 SettingsFlagsOf(const SettingsSchema& schema, Guid member) noexcept {
+    for (const SettingsFieldSchema& field : schema.fields) {
+        if (field.field == member) {
+            return field.flags;
+        }
+    }
+
+    return 0;
+}
+
+// container 대상 층에 쓸 멤버인지다(Editor Preferences는 UserConfig 멤버만 — 31.4 세부 6).
+bool SettingsWritesMember(const SettingsDocument::Proxy& proxy, Guid member) noexcept {
+    return proxy.container != SettingsContainer::EditorPreferences ||
+           HasFlag(SettingsFlagsOf(*proxy.schema, member), SettingsFieldFlags::UserConfig);
+}
+
+config::ConfigLayer SettingsLayerOf(SettingsContainer container) noexcept {
+    return container == SettingsContainer::EditorPreferences ? config::ConfigLayer::User
+                                                             : config::ConfigLayer::Project;
+}
+
+const FieldSchema* SettingsFindMember(const SettingsDocument::Proxy& proxy, Guid member) noexcept {
+    for (const FieldSchema& field : proxy.lease.Schema().fields) {
+        if (field.id == member) {
+            return &field;
+        }
+    }
+
+    return nullptr;
+}
+
+// value(proxy 형의 값)를 Edit 용도 JSON으로 내보내 document에 읽는다.
+Result<void> SettingsExportValue(ObjectRegistry& objects, const SettingsDocument::Proxy& proxy,
+                                 NamePool* names, const void* value,
+                                 JsonDocument& document) noexcept {
+    StringBuilder<SettingsExportTextBytes> text(objects.ObjectAllocator());
+    JsonWriter writer(text);
+    reflection_text::TextCodecOptions options;
+    options.names = names;
+    // 내보내기는 경로 읽기만 한다(값을 바꾸지 않는다) — config 값의 const를 떼어도 된다.
+    if (auto exported =
+            reflection_text::ExportJson(reflection_text::AssignmentTarget::Value(
+                                            objects, objects.OwnerAccess(), proxy.lease,
+                                            const_cast<void*>(value), objects.ObjectAllocator()),
+                                        writer, options);
+        !exported) {
+        return exported;
+    }
+
+    if (auto finished = writer.Finish(); !finished) {
+        return finished;
+    }
+
+    if (!document.Parse(text.View()).Succeeded()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+SettingsSession::SettingsSession(Allocator& allocator, config::ConfigContext& config,
+                                 TypeRegistry& types, platform::FileSystem& files,
+                                 const SettingsSections& overrides) noexcept
+    : allocator_(allocator), config_(config), types_(types), overrides_(overrides),
+      target_(allocator, config, files), catalog_(allocator), pendingReload_(allocator) {
+}
+
+SettingsSession::~SettingsSession() noexcept {
+    Stop();
+}
+
+Result<void> SettingsSession::Start() noexcept {
+    if (IsStarted()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    NamePool* names = config_.Names();
+    if (names == nullptr) {
+        Log::Error(LogSettingsEditor,
+                   "The settings session needs the config context name pool, but it has none");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto started = [&]() noexcept -> Result<void> {
+        if (auto prepared = target_.Prepare(); !prepared) {
+            return prepared;
+        }
+
+        if (auto built = catalog_.Build(config_, types_, overrides_); !built) {
+            return built;
+        }
+
+        RegistryOptions options;
+        options.names = names;
+        auto objects = UniquePtr<ObjectRegistry>::TryMake(allocator_, allocator_, types_,
+                                                          SettingsProxyContext, options);
+        if (!objects) {
+            return Result<void>::Failure(objects.Error());
+        }
+
+        objects_ = Move(objects.Value());
+        auto document = UniquePtr<SettingsDocument>::TryMake(allocator_, allocator_, *objects_);
+        if (!document) {
+            return Result<void>::Failure(document.Error());
+        }
+
+        document_ = Move(document.Value());
+        if (auto begun = document_->Start(); !begun) {
+            return begun;
+        }
+
+        auto documents = UniquePtr<EditDocuments>::TryMake(allocator_, allocator_);
+        if (!documents) {
+            return Result<void>::Failure(documents.Error());
+        }
+
+        documents_ = Move(documents.Value());
+        if (auto registered = documents_->Register(*document_); !registered) {
+            return Result<void>::Failure(registered.Error());
+        }
+
+        auto commands = UniquePtr<EditCommands>::TryMake(allocator_, allocator_, *documents_);
+        if (!commands) {
+            return Result<void>::Failure(commands.Error());
+        }
+
+        commands_ = Move(commands.Value());
+        if (auto added = document_->History().AddListener(*this); !added) {
+            return added;
+        }
+
+        listening_ = true;
+        auto handle = config_.OnSynced().TryAddLambda(
+            [this](const config::SyncChanges& changes) noexcept { OnConfigSynced(changes); });
+        if (!handle) {
+            return Result<void>::Failure(handle.Error());
+        }
+
+        synced_ = handle.Value();
+        return Result<void>::Success();
+    }();
+    if (!started) {
+        Stop();
+    }
+
+    return started;
+}
+
+void SettingsSession::Stop() noexcept {
+    if (synced_.IsValid()) {
+        (void)config_.OnSynced().Remove(synced_);
+        synced_ = DelegateHandle{};
+    }
+
+    if (listening_) {
+        document_->History().RemoveListener(*this);
+        listening_ = false;
+    }
+
+    // 명령(열린 끌기를 되돌린다) → 문서 등록 해제 → 문서(대리 root를 놓는다) → Registry 순이다.
+    commands_ = nullptr;
+    if (documents_ != nullptr && document_ != nullptr) {
+        documents_->Unregister(*document_);
+    }
+
+    documents_ = nullptr;
+    document_ = nullptr;
+    if (objects_ != nullptr) {
+        if (auto shut = objects_->Shutdown(objects_->OwnerAccess()); !shut) {
+            Log::Error(LogSettingsEditor, "The settings proxy registry did not shut down ({Error})",
+                       ErrorCodeName(shut.Error()));
+        }
+
+        objects_ = nullptr;
+    }
+
+    pendingReload_.Clear();
+    clearHistory_ = false;
+}
+
+Result<ObjectHandle> SettingsSession::Open(TypeId type) noexcept {
+    if (!IsStarted()) {
+        return Result<ObjectHandle>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const SettingsCatalogSection* section = catalog_.Find(type);
+    const void* value = config_.FindSettings(type);
+    if (section == nullptr || !section->available || value == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    auto opened = document_->Open(*section, value, target_.CanWrite(section->container));
+    if (!opened) {
+        Log::Warning(LogSettingsEditor, "Settings {Branch}.{Section} could not be shown ({Error})",
+                     section->branch, section->section, ErrorCodeName(opened.Error()));
+    }
+
+    return opened;
+}
+
+void SettingsSession::OnTransactionEvent(const TransactionEvent& event) noexcept {
+    switch (event.kind) {
+    case TransactionEventKind::Finalized:
+    case TransactionEventKind::UndoApplied:
+    case TransactionEventKind::RedoApplied:
+        break;
+    case TransactionEventKind::Canceled:
+        if (!event.contentChanged) {
+            return;
+        }
+
+        break;
+    default:
+        return;
+    }
+
+    // 바깥 변경을 다시 읽기 전이면 편집 값을 쓰지 않는다(바깥 값이 이긴다 — 31.4 세부 10).
+    if (!pendingReload_.IsEmpty()) {
+        Log::Warning(
+            LogSettingsEditor,
+            "Settings edits were discarded because the settings changed outside the editor");
+        clearHistory_ = true;
+        return;
+    }
+
+    WriteChanged();
+}
+
+void SettingsSession::WriteChanged() noexcept {
+    for (const SettingsDocument::Proxy& proxy : document_->Proxies()) {
+        if (proxy.writable) {
+            WriteProxy(proxy);
+        }
+    }
+}
+
+void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept {
+    const void* configValue = config_.FindSettings(proxy.type);
+    Borrow<SettingsSectionObject> borrow;
+    auto proxyValue = document_->ValueOf(proxy, borrow);
+    if (configValue == nullptr || !proxyValue) {
+        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
+                   proxy.branch, proxy.section,
+                   ErrorCodeName(proxyValue ? ErrorCode::NotFound : proxyValue.Error()));
+        return;
+    }
+
+    JsonDocument before(allocator_);
+    JsonDocument after(allocator_);
+    if (auto exported = SettingsExportValue(*objects_, proxy, config_.Names(), configValue, before);
+        !exported) {
+        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
+                   proxy.branch, proxy.section, ErrorCodeName(exported.Error()));
+        return;
+    }
+
+    if (auto exported =
+            SettingsExportValue(*objects_, proxy, config_.Names(), proxyValue.Value(), after);
+        !exported) {
+        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
+                   proxy.branch, proxy.section, ErrorCodeName(exported.Error()));
+        return;
+    }
+
+    borrow = Borrow<SettingsSectionObject>{};
+
+    // 다른 맨 위 멤버의 값 글자를 values 한 곳에 모으고 범위를 적어 둔다(글자 view가 흔들리지
+    // 않게 다 모은 뒤 SettingsFieldText를 만든다).
+    struct Changed {
+        StringView field;
+        usize begin;
+        usize end;
+    };
+
+    StringBuilder<SettingsExportTextBytes> values(allocator_);
+    Array<Changed> changed(allocator_);
+    for (const FieldSchema& field : proxy.lease.Schema().fields) {
+        if (!SettingsWritesMember(proxy, field.id)) {
+            continue;
+        }
+
+        const StringView tool = SettingsToolName(field);
+        const JsonValue now = after.Root().Find(tool);
+        const JsonValue old = before.Root().Find(tool);
+        if (!now.IsValid() || (old.IsValid() && JsonEquals(old, now))) {
+            continue;
+        }
+
+        StringBuilder<SettingsValueTextBytes> text(allocator_);
+        JsonWriter writer(text,
+                          JsonWriterOptions{.mode = JsonNumberMode::Preserve, .compact = true});
+        const usize begin = values.ByteCount();
+        if (auto written = writer.Value(now);
+            !written || !values.TryAppend(text.View()) ||
+            !changed.TryPushBack({tool, begin, values.ByteCount()})) {
+            Log::Error(LogSettingsEditor,
+                       "Settings {Branch}.{Section} could not be written ({Error})", proxy.branch,
+                       proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
+            return;
+        }
+    }
+
+    if (changed.IsEmpty()) {
+        return;
+    }
+
+    Array<SettingsFieldText> fields(allocator_);
+    if (!fields.TryReserve(changed.Size())) {
+        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be written ({Error})",
+                   proxy.branch, proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
+        return;
+    }
+
+    for (const Changed& item : changed) {
+        (void)fields.TryPushBack(SettingsFieldText{
+            .field = item.field,
+            .value = values.View().SliceBytes(item.begin, item.end - item.begin)});
+    }
+
+    writing_ = true;
+    writingType_ = proxy.type;
+    auto written = target_.Write(proxy.container, proxy.branch, proxy.section, fields.View());
+    writing_ = false;
+    writingType_ = TypeId{};
+    ++last_.writes;
+    if (!written) {
+        // 층 입력 거부·파일 쓰기 실패: config 값은 그대로다 — 대리 값을 되돌린다(SettingsTarget이
+        // 원인을 기록했다).
+        last_ = {.error = written.Error(), .writes = last_.writes};
+        QueueReload(proxy.type);
+        return;
+    }
+
+    last_ = {.shadowed = written.Value().shadowed,
+             .saveError = written.Value().saveError,
+             .writes = last_.writes};
+}
+
+void SettingsSession::OnConfigSynced(const config::SyncChanges& changes) noexcept {
+    if (!IsStarted()) {
+        return;
+    }
+
+    for (const TypeId type : changes.settings) {
+        if (writing_ && type == writingType_) {
+            continue;
+        }
+
+        if (document_->FindType(type) != nullptr) {
+            QueueReload(type);
+        }
+    }
+
+    if (!writing_) {
+        Flush();
+    }
+}
+
+void SettingsSession::QueueReload(TypeId type) noexcept {
+    clearHistory_ = true;
+    for (const TypeId queued : pendingReload_) {
+        if (queued == type) {
+            return;
+        }
+    }
+
+    if (!pendingReload_.TryPushBack(type)) {
+        Log::Error(LogSettingsEditor, "A settings reload could not be queued ({Error})",
+                   ErrorCodeName(ErrorCode::OutOfMemory));
+    }
+}
+
+void SettingsSession::Flush() noexcept {
+    if (!IsStarted() || !HasPending()) {
+        return;
+    }
+
+    TransactionHistory& history = document_->History();
+    if (!history.CheckIdle() || document_->OpenDrags() != 0) {
+        return;
+    }
+
+    for (const TypeId type : pendingReload_) {
+        const SettingsDocument::Proxy* proxy = document_->FindType(type);
+        const void* value = config_.FindSettings(type);
+        if (proxy == nullptr || value == nullptr) {
+            continue;
+        }
+
+        if (auto reloaded = document_->Reload(*proxy, value); !reloaded) {
+            Log::Error(LogSettingsEditor,
+                       "Settings {Branch}.{Section} could not be reloaded ({Error})", proxy->branch,
+                       proxy->section, ErrorCodeName(reloaded.Error()));
+        }
+    }
+
+    pendingReload_.Clear();
+    clearHistory_ = false;
+    if (auto reset = history.Reset(); !reset) {
+        Log::Error(LogSettingsEditor, "The settings edit history could not be cleared ({Error})",
+                   ErrorCodeName(reset.Error()));
+    }
+
+    history.NoteUnrecorded();
+}
+
+Result<void> SettingsSession::ClearMember(const SettingsDocument::Proxy& proxy,
+                                          Guid member) noexcept {
+    if (!proxy.writable || !SettingsWritesMember(proxy, member)) {
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    const FieldSchema* field = SettingsFindMember(proxy, member);
+    if (field == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    const StringView tool = SettingsToolName(*field);
+    writing_ = true;
+    writingType_ = proxy.type;
+    auto cleared = target_.Clear(proxy.container, proxy.branch, proxy.section,
+                                 Span<const StringView>(&tool, 1));
+    writing_ = false;
+    writingType_ = TypeId{};
+    QueueReload(proxy.type);
+    return cleared;
+}
+
+Result<void> SettingsSession::ResetSection(TypeId type) noexcept {
+    const SettingsDocument::Proxy* proxy = IsStarted() ? document_->FindType(type) : nullptr;
+    if (proxy == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!proxy->writable) {
+        return Result<void>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    Array<StringView> tools(allocator_);
+    for (const FieldSchema& field : proxy->lease.Schema().fields) {
+        if (SettingsWritesMember(*proxy, field.id) && !tools.TryPushBack(SettingsToolName(field))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    writing_ = true;
+    writingType_ = proxy->type;
+    auto cleared = target_.Clear(proxy->container, proxy->branch, proxy->section, tools.View());
+    writing_ = false;
+    writingType_ = TypeId{};
+    QueueReload(proxy->type);
+    Flush();
+    return cleared;
+}
+
+bool SettingsSession::Differs(ObjectHandle target, const PropertyPath& path) noexcept {
+    const SettingsDocument::Proxy* proxy = IsStarted() ? document_->Find(target) : nullptr;
+    if (proxy == nullptr || path.steps.Size() < 2) {
+        return false;
+    }
+
+    const FieldSchema* field = SettingsFindMember(*proxy, path.steps[1].fieldId);
+    if (field == nullptr) {
+        return false;
+    }
+
+    Array<config::ConfigSourceRef> sources(allocator_);
+    if (auto found =
+            config_.GetSources(proxy->branch, proxy->section, SettingsToolName(*field), sources);
+        !found) {
+        return false;
+    }
+
+    const config::ConfigLayer layer = SettingsLayerOf(proxy->container);
+    for (const config::ConfigSourceRef& source : sources) {
+        if (source.layer == layer) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> SettingsSession::Reset(Span<const ObjectHandle> targets,
+                                    const PropertyPath& path) noexcept {
+    if (!IsStarted() || path.steps.Size() < 2) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Result<void> result = Result<void>::Success();
+    for (const ObjectHandle target : targets) {
+        const SettingsDocument::Proxy* proxy = document_->Find(target);
+        if (proxy == nullptr) {
+            result = Result<void>::Failure(ErrorCode::InvalidArgument);
+            continue;
+        }
+
+        if (auto cleared = ClearMember(*proxy, path.steps[1].fieldId); !cleared && result) {
+            result = Move(cleared);
+        }
+    }
+
+    Flush();
+    return result;
+}
+
+} // namespace rocks::editor

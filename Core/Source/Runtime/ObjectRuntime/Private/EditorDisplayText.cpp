@@ -115,6 +115,22 @@ Result<void> FieldDisplayName(const FieldSchema& field, String& out) noexcept {
     return DefaultDisplayName(StringView(name.Data(), name.Size()), out);
 }
 
+Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept {
+    if (schema.editor != nullptr && schema.editor->displayName.Size() != 0) {
+        return out.TryAssign(
+            StringView(schema.editor->displayName.Data(), schema.editor->displayName.Size()));
+    }
+
+    const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+    return DefaultDisplayName(StringView(name.Data(), name.Size()), out);
+}
+
+StringView TypeHelpText(const TypeSchema& schema) noexcept {
+    return schema.editor != nullptr
+               ? StringView(schema.editor->help.Data(), schema.editor->help.Size())
+               : StringView();
+}
+
 StringView FieldHelpText(const FieldSchema& field) noexcept {
     return field.editor != nullptr
                ? StringView(field.editor->help.Data(), field.editor->help.Size())

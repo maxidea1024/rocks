@@ -248,6 +248,27 @@ private:
     ConstantValue AttributeNumber(uint32 module, uint32 expression, bool integer,
                                   bool nonNegative) noexcept;
 
+    // `@cvar` 인자다(ScriptRuntime 21장 25.9절 d4-D1). name·help는 문자열 리터럴 원문(따옴표 포함
+    // — 값은 StringLiteralReader로 푼다)이고 범위는 쓴 칸만 표지가 선다.
+    struct CVarAttribute {
+        StringView name;
+        StringView help;
+        bool hasMin = false;
+        bool hasMax = false;
+        double min = 0.0;
+        double max = 0.0;
+    };
+    // 필드 선언의 `@cvar` 인자를 out에 읽는다(attribute나 이름·Help가 없으면 false — 검사를 통과한
+    // 선언에서 쓴다).
+    bool CVarAttributeOf(uint32 module, uint32 declaration, CVarAttribute& out) noexcept;
+    // `@cvar` 인자·필드 타입·초기값·겸용 attribute를 검사한다(d4-D1).
+    void CheckCVarArguments(const CheckContext& context, uint32 declaration, uint32 attribute,
+                            Span<const uint32> arguments) noexcept;
+    // 필드 초기값의 접힌 상수다(FieldType이 기록한다 — 초기값이 없거나 접히지 않으면 kind None).
+    ConstantValue FieldConstant(uint32 field) noexcept;
+    // node가 덮는 원문이다(문자열 리터럴이면 따옴표·`@` 포함).
+    StringView NodeSource(uint32 module, uint32 node) const noexcept;
+
     // handler 하나의 `@tick` 인자 값이다(EI3b1d — 검사와 같은 해석). flags 비트는 bytecode
     // BytecodeTick*Set과 같고 phase는 TickPhaseNames 순번(BytecodeTickPhase와 같다)이다. 규칙에
     // 맞지 않는 인자(검사가 이미 알렸다)는 싣지 않는다. *Node는 그 인자 노드(진단 위치)다.
@@ -562,7 +583,7 @@ private:
     uint32 errorEnum_ = NoSymbol; // 엔진 `Error`
     // 필드·const 타입 추론의 진행 표시(심볼 번호 → 0 미정, 1 진행 중, 2 끝)다.
     Array<uint8> inference_;
-    // const 심볼의 값이다(심볼 번호).
+    // const 심볼의 값, 필드 초기값의 접힌 상수(`@cvar` 기본값 — FieldType)다(심볼 번호).
     Array<ConstantValue> constants_;
     // 모든 case를 다룬 enum switch((모듈 << 32) | 노드)다(끝나는 문장 판정).
     Array<uint64> exhaustiveSwitches_;

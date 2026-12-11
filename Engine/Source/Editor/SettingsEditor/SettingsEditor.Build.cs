@@ -1,0 +1,24 @@
+using Rocks.Build;
+using Rocks.Build.Descriptors;
+using Rocks.Build.Rules;
+
+// Rocks Strata settings screen (Docs/Design/RocksStrata section 31, UE Developer/SettingsEditor): lists the registered config settings structs as
+// Editor Preferences and Project Settings sections, shows each section through the Inspector on a proxy object, and writes changed fields to the
+// user or project config layer. Other editor modules override section categories and names through its public headers. Loaded at run time by the
+// RocksStrata host (StrataFeatureModules, DynamicModules).
+public sealed class SettingsEditor : EngineModuleRules
+{
+    protected override string Group => "Editor";
+
+    protected override string ModuleName => "SettingsEditor";
+
+    // Loaded after the shell module, like the other editor feature modules (Docs/Design/RocksStrata section 6.3 step 4).
+    protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
+
+    // Public: section overrides name settings struct types (MetaSchema TypeId); the proxy object is a reflected class (ObjectRuntime).
+    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime"];
+
+    // ModuleLoader: the module entry. Config: the settings struct list, layer writes and sources. EditorBackend: the proxy edit document,
+    // its history and commands. Inspector: the defaults hook. ReflectionText: proxy and config value export for comparison.
+    protected override string[] PrivateDependencies => ["ModuleLoader", "Config", "EditorBackend", "Inspector", "ReflectionText"];
+}

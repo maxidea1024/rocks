@@ -12,12 +12,20 @@
 #include <World/Navigation/NavPathQuery.h>
 #include <World/Navigation/NavPathResult.h>
 #include <World/Navigation/NavRaycastResult.h>
+#include <Core/Delegate.h>
+#include <World/Navigation/NavPathEvent.h>
+#include <World/Navigation/NavPathWatchId.h>
+#include <World/Navigation/NavPath.h>
 
 namespace rocks {
 
 class PrimitiveComponent;
 struct NavQueryFilter;
 class RandomStream;
+
+// 경로 관찰 사건 delegate다. 결과 인자는 Repathed·RepathFailed일 때만 null이 아니다(호출
+// 동안만 산다).
+using NavPathWatchDelegate = Delegate<void(NavPathWatchId, NavPathEvent, const NavPathResult*)>;
 
 // World가 부르는 내비게이션 접점이다(Docs/Design/Navigation 4.6절 NV2a — UE UNavigationSystemV1의
 // 질의 몫). World 모듈은 navmesh를 모르므로 이 추상 클래스만 알고, 구현은 Navigation 모듈의
@@ -63,6 +71,23 @@ public:
     RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept = 0;
+
+    // 경로를 관찰한다(Docs/Design/Navigation 6.4절 NV6b — UE FNavigationPath 관찰자·자동 다시
+    // 찾기). 통로·agent·빌드 번호를 복사하고, repath가 있으면 질의와 filter를 복사해 죽었을 때 다시
+    // 찾는다. 매 Tick 끝에 통로 생존을 보고 onEvent를 부른다(Invalidated 뒤 다시 찾기 결과). 새
+    // 관찰은 다음 Tick에 첫 확인을 한다(이미 죽은 경로도 그때 알린다). 실패는 0이다(Warning — 경로
+    // agent의 navmesh 없음, 할당 실패).
+    // 예: id = navigation->WatchPath(result.path, NavPathWatchDelegate::CreateRaw(this,
+    //         &Mover::OnPathEvent), &query);
+    virtual NavPathWatchId WatchPath(const NavPath& path, NavPathWatchDelegate onEvent,
+                                     const NavPathQuery* repath = nullptr) noexcept = 0;
+
+    // 관찰을 끝낸다(사건을 부르지 않는다 — delegate 안에서 불러도 된다). 끝난 id는 false다.
+    virtual bool UnwatchPath(NavPathWatchId id) noexcept = 0;
+
+    // 다시 찾기 질의의 시작점을 바꾼다(경로를 따라가는 쪽이 지금 위치를 넣는다). 끝난 id이거나
+    // 다시 찾기 질의가 없는 관찰이면 false다.
+    virtual bool SetWatchedPathStart(NavPathWatchId id, const Vec3d& start) noexcept = 0;
 
     // Primitive가 바뀌었다(2.5절 NV4 — NavElementChange). Registered·Unregistered·DataChanged는
     // 등록된 모든 Primitive가 보내고 Moved는 navigationTracked가 참인 것만 보낸다. 받는 쪽이 관여를

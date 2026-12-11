@@ -4,7 +4,7 @@
 
 #include <Core/Math/MathUtility.h>
 #include <Inspector/InspectorClassLayout.h>
-#include <Inspector/InspectorUserSettings.h>
+#include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <ToolElements/Inputs/TransformRowValue.h>
 #include <UiFramework/Application/Application.h>
@@ -25,9 +25,9 @@ namespace inspector_scale_lock_tests_file {
 
 using editor::FieldHandle;
 using editor::InspectorClassLayouts;
+using editor::InspectorPreferences;
 using editor::InspectorSource;
 using editor::InspectorUiContext;
-using editor::InspectorUserSettings;
 using editor::InspectorValueEditors;
 using inspector_test_fixture::Describe;
 using inspector_test_fixture::Fixture;
@@ -106,11 +106,11 @@ FieldValue Float64Value(Allocator& allocator, double number) noexcept {
 
 // Actor 기본 배치와 설정을 쓰는 원본이다.
 struct ScaleSource {
-    explicit ScaleSource(Fixture& fixture, InspectorUserSettings* settings) noexcept
+    explicit ScaleSource(Fixture& fixture, InspectorPreferences* settings) noexcept
         : layouts(fixture.allocator), source(fixture.allocator) {
         ready = editor::RegisterDefaultClassLayouts(layouts).IsOk();
         source.SetClassLayouts(&layouts);
-        source.SetUserSettings(settings);
+        source.SetPreferences(settings);
     }
 
     InspectorClassLayouts layouts;
@@ -130,7 +130,8 @@ TEST(InspectorScaleLock_CommitScalesOtherAxesPerTarget) {
     REQUIRE(!first.IsNull());
     REQUIRE(!second.IsNull());
 
-    InspectorUserSettings settings{.preserveScaleRatio = true};
+    InspectorPreferences settings;
+    REQUIRE(settings.SetPreserveScaleRatio(true));
     ScaleSource scale(fixture, &settings);
     REQUIRE(scale.ready);
     const ObjectHandle both[] = {first, second};
@@ -170,7 +171,8 @@ TEST(InspectorScaleLock_NearZeroKeepsOtherAxes) {
     REQUIRE(!first.IsNull());
     REQUIRE(!second.IsNull());
 
-    InspectorUserSettings settings{.preserveScaleRatio = true};
+    InspectorPreferences settings;
+    REQUIRE(settings.SetPreserveScaleRatio(true));
     ScaleSource scale(fixture, &settings);
     REQUIRE(scale.ready);
     const ObjectHandle both[] = {first, second};
@@ -198,7 +200,8 @@ TEST(InspectorScaleLock_DragIsOneUndoAndCancels) {
     const ObjectHandle actor = MakeScaledActor(fixture, start, root);
     REQUIRE(!actor.IsNull());
 
-    InspectorUserSettings settings{.preserveScaleRatio = true};
+    InspectorPreferences settings;
+    REQUIRE(settings.SetPreserveScaleRatio(true));
     ScaleSource scale(fixture, &settings);
     REQUIRE(scale.ready);
     const ObjectHandle targets[] = {actor};
@@ -267,7 +270,7 @@ TEST(InspectorScaleLock_UnlockedOrNoSettingsChangesOneAxis) {
     const ObjectHandle targets[] = {actor};
 
     // 잠금 꺼짐: 그 축만(명령 끌기·SetProperty — 제목도 행 제목).
-    InspectorUserSettings settings{};
+    InspectorPreferences settings;
     ScaleSource scale(fixture, &settings);
     REQUIRE(scale.ready);
     REQUIRE(scale.source.SetTargets(fixture.Targets(targets)).IsOk());
@@ -290,7 +293,7 @@ TEST(InspectorScaleLock_UnlockedOrNoSettingsChangesOneAxis) {
 
     // 잠금은 비율 행 멤버만이다(Location X는 그 축만 — 다른 원본이 바꿨으니 다시 읽는다).
     scale.source.ReadValues();
-    settings.preserveScaleRatio = true;
+    REQUIRE(settings.SetPreserveScaleRatio(true));
     const FieldHandle locationX =
         scale.source.Handle(FindTransformRows(scale.source).location).Child("x");
     REQUIRE(locationX.Set(Float64Value(fixture.allocator, 9.0)).IsOk());
@@ -308,7 +311,8 @@ TEST(InspectorScaleLock_ButtonChangesSettings) {
     REQUIRE(editor::RegisterDefaultValueEditors(editors).IsOk());
     auto shaper = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
     REQUIRE(shaper.IsOk());
-    InspectorUserSettings settings{.preserveScaleRatio = true};
+    InspectorPreferences settings;
+    REQUIRE(settings.SetPreserveScaleRatio(true));
     ScaleSource scale(fixture, &settings);
     REQUIRE(scale.ready);
     scale.source.SetValueEditors(&editors, InspectorUiContext{.shaper = shaper.Value()});
@@ -348,14 +352,14 @@ TEST(InspectorScaleLock_ButtonChangesSettings) {
     const Vec2 at = lock.GetGeometry().render.Apply(lock.GetGeometry().size * 0.5f);
     REQUIRE(app.RoutePointer({ui::PointerEventType::Down, at}).IsOk());
     REQUIRE(app.RoutePointer({ui::PointerEventType::Up, at}).IsOk());
-    CHECK(!settings.preserveScaleRatio);
+    CHECK(!settings.Values().preserveScaleRatio);
     CHECK(!value->IsPreserveScaleRatio());
     REQUIRE(app.RoutePointer({ui::PointerEventType::Down, at}).IsOk());
     REQUIRE(app.RoutePointer({ui::PointerEventType::Up, at}).IsOk());
-    CHECK(settings.preserveScaleRatio);
+    CHECK(settings.Values().preserveScaleRatio);
 
     // 다른 곳에서 바뀐 설정은 다시 보이기가 따른다.
-    settings.preserveScaleRatio = false;
+    REQUIRE(settings.SetPreserveScaleRatio(false));
     scale.source.SyncCells(nullptr);
     CHECK(!value->IsPreserveScaleRatio());
     app.Shutdown();

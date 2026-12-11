@@ -45,7 +45,7 @@ class Door : ScriptableComponent {
 }
 
 class Keeper : WorldService {
-    @cvar("game.keeper.rate") var Rate = 1.0;
+    @cvar("game.keeper.rate", Help: "Keeper speed") var Rate = 1.0;
 }
 
 const Limit: float = 9.0;

@@ -32,6 +32,18 @@ ROCKS_OBJECTRUNTIME_API Result<void> DefaultDisplayName(StringView toolName, Str
 ROCKS_OBJECTRUNTIME_API Result<void> FieldDisplayName(const FieldSchema& field,
                                                       String& out) noexcept;
 
+// 타입 표시 이름을 out(덮어쓴다)에 쓴다: 편집 블록 DisplayName이 있으면 그것, 없으면 도구
+// 이름(없으면 이름)의 DefaultDisplayName이다(EditorMetadata 1.4절). Inspector 범주·후보 이름과 설정
+// 화면 절 이름(RocksStrata 31장 STD128)이 쓴다. 오류: 할당 실패.
+//
+// 사용 예:
+//   TypeDisplayName(GeneratedType<PhysicsSettings>::Schema(), name);   // "Physics Settings"
+ROCKS_OBJECTRUNTIME_API Result<void> TypeDisplayName(const TypeSchema& schema,
+                                                     String& out) noexcept;
+
+// 타입 도움말(편집 블록 Help — 없으면 빈 값)이다. 설정 화면 절 설명이 쓴다.
+ROCKS_OBJECTRUNTIME_API StringView TypeHelpText(const TypeSchema& schema) noexcept;
+
 // 필드 도움말(편집 블록 Help — 없으면 빈 값)이다.
 ROCKS_OBJECTRUNTIME_API StringView FieldHelpText(const FieldSchema& field) noexcept;
 

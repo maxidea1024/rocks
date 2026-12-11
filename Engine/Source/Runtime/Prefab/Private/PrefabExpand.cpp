@@ -592,7 +592,10 @@ Result<void> PrefabExpander::BuildPaths() noexcept {
                 return Contract("an expanded path is longer than MaxPrefabNestingDepth");
             }
 
+            // 경로 끝 중첩 배치의 prefab: 층 원형 안 경로면 그 행의 것, 층 접두 행이면 층 원형
+            // 자신이다(접두 끝이 그 prefab의 배치다).
             PrefabArchetypePath full(allocator_);
+            full.prefab = row.path.IsEmpty() ? layer.archetype->Asset() : row.prefab;
             if (!full.path.TryAppend(layer.prefix.View()) ||
                 !full.path.TryAppend(row.path.View()) ||
                 !full.transforms.TryAppend(layer.prefixTransforms.View()) ||
