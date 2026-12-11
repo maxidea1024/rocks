@@ -37,8 +37,9 @@ class ROCKS_UIFRAMEWORK_API TextEntryPopup final : public Element {
     ROCKS_UI_ELEMENT(TextEntryPopup, Element)
 
 public:
-    // 검사: 받아들일 수 없으면 오류 문구(영어 — 실행 메시지), 받아들이면 빈 글자다.
-    using Verifier = Delegate<StringView(StringView)>;
+    // 검사: 받아들일 수 없으면 오류 문구(보통 Loc — 창의 언어로 보인다), 받아들이면 빈 Text다
+    // (Text::IsEmpty).
+    using Verifier = Delegate<Text(StringView)>;
 
     struct Args {
         // 위 레이블과 상자 힌트다(창의 언어를 따른다 — 비우면 없다). text는 처음 편집 글자다.
@@ -58,8 +59,8 @@ public:
     Result<void> Initialize(Args&& args) noexcept;
     // 편집 상자다(시험 — Initialize 전에는 null).
     EditableTextBox* Box() const noexcept;
-    // 지금 오류 문구다(없으면 빈 글자 — 시험).
-    StringView ErrorText() const noexcept;
+    // 지금 오류 문구다(없으면 빈 Text — 시험).
+    const Text& ErrorText() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
@@ -68,7 +69,7 @@ public:
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;
     void HandleCommitted(StringView text, bool enter) noexcept;
-    void ShowError(StringView message) noexcept;
+    void ShowError(Text message) noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -80,7 +81,7 @@ private:
     bool initialized_ = false;
     Verifier verify_;
     Delegate<void(StringView)> committed_;
-    String error_;
+    Text error_;
     SharedPtr<TextLabel> label_;
     SharedPtr<EditableTextBox> box_;
 };

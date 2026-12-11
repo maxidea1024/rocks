@@ -652,6 +652,10 @@ public:
     // 생존 객체 또는 이 트랜잭션의 공개 전 객체(생성자 실행 뒤)의 실제 타입 lease다(staged 참조
     // 대상 규칙 — 그 밖은 파괴 요청·cutoff 포함 StaleHandle, A0-Oe의 2b imports 확인).
     Result<TypeLease> AcquireType(ObjectHandle object) noexcept;
+    // 같은 기준의 Outer 조회다(Outer는 예약 때 정해져 공개 전에도 읽는다, 없으면 null). prefab
+    // spawn이 원형 노드 staged 객체가 기대한 Outer 아래인지 대조한다(Prefab 16.28.7절 흡수 규칙,
+    // 2026-12-11 추가).
+    Result<ObjectHandle> GetOuter(ObjectHandle object) noexcept;
 };
 ```
 

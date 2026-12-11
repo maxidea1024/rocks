@@ -896,6 +896,9 @@ Result<void> RendererGpu::CopyReflectionCaptureArray(RenderGraph& graph, Pipelin
     if (array.clearPending) {
         const uint32 first = array.copyPending ? array.previousCubes : 0u;
         for (uint32 slot = first; slot < array.cubes; ++slot) {
+            // 이번 프레임 job의 slot도 지운다: capture가 실패하면(머티리얼 pass 없음·cubemap 준비
+            // 안 됨) 그 slot을 쓰는 pass가 없어 export·셰이딩이 만들어지지 않은 층을 읽는다(리뷰
+            // 제안을 시험이 막음 — light grid 시험).
             if (auto cleared = AddReflectionCaptureClearPasses(
                     graph, cache, *shaders_, skyLight_, bindings,
                     renderer_->ReflectionCaptures().resolution, array.array, slot);

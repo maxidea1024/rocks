@@ -1,5 +1,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -21,7 +23,6 @@
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <UiFramework/Controls/Image.h>
-#include <UiFramework/Popups/ToolTip.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -38,15 +39,34 @@ constexpr double PickerHueDelta = 1.0;
 constexpr Vec2 PickerIconSize{20.0f, 20.0f};
 // HDR 강도 글자 자릿수(소수 2자리)다.
 constexpr double HdrDigitsScale = 100.0;
-// 오류 문구다(영어 — 실행 메시지).
-constexpr StringView HexErrorText = "Not a hex color";
+// HDR 강도 글자 칸 크기(NUL 포함)다.
+constexpr usize PickerHdrIntensityCapacity = 32;
+// 16진 칸 오류 문구다(창 언어를 따른다).
+constexpr TextLiteral HexErrorText = Loc("ToolElements.ColorPicker.HexError", "Not a hex color");
 // 팝업 틀 제목이다(UE 선택기 창 제목).
-constexpr StringView PickerTitle = "Color Picker";
+constexpr TextLiteral PickerTitle = Loc("ToolElements.ColorPicker.Title", "Color Picker");
 // 테마 표시 버튼·견본 "+" 툴팁이다(UE LOCTEXT와 같은 문구).
-constexpr StringView ThemesToolTipText = "Toggle visibility of color themes";
-constexpr StringView PreviewAddToolTipText = "Add this color to the current color theme";
+constexpr TextLiteral ThemesToolTipText =
+    Loc("ToolElements.ColorPicker.ThemesToolTip", "Toggle visibility of color themes");
+constexpr TextLiteral PreviewAddToolTipText =
+    Loc("ToolElements.ColorPicker.AddToThemeToolTip", "Add this color to the current color theme");
 
-constexpr const char* ChannelLabels[ChannelCount] = {"R", "G", "B", "A", "H", "S", "V"};
+constexpr TextLiteral ChannelLabels[ChannelCount] = {
+    Loc("ToolElements.ColorPicker.ChannelR", "R"), Loc("ToolElements.ColorPicker.ChannelG", "G"),
+    Loc("ToolElements.ColorPicker.ChannelB", "B"), Loc("ToolElements.ColorPicker.ChannelA", "A"),
+    Loc("ToolElements.ColorPicker.ChannelH", "H"), Loc("ToolElements.ColorPicker.ChannelS", "S"),
+    Loc("ToolElements.ColorPicker.ChannelV", "V")};
+// HDR 강도(UE에 없음)·sRGB 미리 보기·16진 모드·대화상자 단추 글자다(HDR 밖은 UE SColorPicker
+// LOCTEXT와 같은 문구).
+constexpr TextLiteral PickerHdrText =
+    Loc("ToolElements.ColorPicker.Hdr", "HDR x{Intensity}",
+        {.note = "HDR intensity of the color; Intensity is a number such as 1.25."});
+constexpr TextLiteral PickerSrgbPreviewText =
+    Loc("ToolElements.ColorPicker.SrgbPreview", "sRGB Preview");
+constexpr TextLiteral PickerHexSrgbText = Loc("ToolElements.ColorPicker.HexSrgb", "Hex sRGB");
+constexpr TextLiteral PickerHexLinearText = Loc("ToolElements.ColorPicker.HexLinear", "Hex Linear");
+constexpr TextLiteral PickerOkText = Loc("ToolElements.ColorPicker.OK", "OK");
+constexpr TextLiteral PickerCancelText = Loc("ToolElements.ColorPicker.Cancel", "Cancel");
 
 usize Index(ColorPickerChannel channel) noexcept {
     return static_cast<usize>(channel);
@@ -82,6 +102,39 @@ LinearColor ClampUnit(LinearColor color) noexcept {
 }
 
 // 네 모서리가 같은 반경이다.
+// HDR 강도를 소수 2자리 글자(예: "1.25")로 쓴 실행 중 값이다. 언어별 소수점 표기는 따르지
+// 않는다(Text 숫자 서식에 자릿수 선택이 없다 — LZ2d 검토 목록).
+Text PickerHdrIntensityText(float peak) noexcept {
+    char line[PickerHdrIntensityCapacity] = {};
+    const auto hundredths =
+        static_cast<int64>(math::Floor(static_cast<double>(peak) * HdrDigitsScale + 0.5));
+    const int64 whole = hundredths / static_cast<int64>(HdrDigitsScale);
+    const int64 fraction = hundredths % static_cast<int64>(HdrDigitsScale);
+    usize length = 0;
+    const auto appendNumber = [&](int64 number, int32 minimumDigits) noexcept {
+        char digits[24] = {};
+        int32 count = 0;
+        do {
+            digits[count++] = static_cast<char>('0' + number % 10);
+            number /= 10;
+        } while (number > 0 && count < 23);
+        while (count < minimumDigits) {
+            digits[count++] = '0';
+        }
+
+        while (count > 0 && length + 1 < sizeof(line)) {
+            line[length++] = digits[--count];
+        }
+    };
+    appendNumber(whole, 1);
+    if (length + 1 < sizeof(line)) {
+        line[length++] = '.';
+    }
+
+    appendNumber(fraction, 2);
+    return Text::FromValue(StringView(line, length));
+}
+
 Vec4 UniformRadii(float radius) noexcept {
     return {radius, radius, radius, radius};
 }
@@ -100,23 +153,11 @@ ColorPicker::~ColorPicker() noexcept {
     }
 }
 
-Result<SharedPtr<TextLabel>> ColorPicker::MakeLabel(StringView value) noexcept {
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    if (!label) {
-        return label;
-    }
-
-    Text text = Text::FromValue(value);
-
-    auto shaped = shaper_->Shape(*label.Value(), text, fontSize_);
-    if (!shaped) {
-        return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
-    }
-
-    return label;
+Result<SharedPtr<TextLabel>> ColorPicker::MakeLabel(const Text& value) noexcept {
+    return MakePlainLabel(allocator_, shaper_, value, fontSize_);
 }
 
-Result<SharedPtr<Button>> ColorPicker::MakeTextButton(StringView value, bool primary) noexcept {
+Result<SharedPtr<Button>> ColorPicker::MakeTextButton(const Text& value, bool primary) noexcept {
     auto label = MakeLabel(value);
     if (!label) {
         return Result<SharedPtr<Button>>::Failure(label.Error());
@@ -397,9 +438,10 @@ Result<void> ColorPicker::BuildTools() noexcept {
         }
     }
 
-    auto hdr = MakeLabel("HDR x1.00");
+    // 첫 글자는 자리 채움이다(Initialize의 RefreshControls가 지금 색으로 바로 바꾼다).
+    auto hdr = MakeLabel(PickerHdrText.Format({{"Intensity", PickerHdrIntensityText(1.0f)}}));
     auto check = SharedPtr<CheckBox>::TryMake(allocator_, allocator_);
-    auto checkLabel = MakeLabel("sRGB Preview");
+    auto checkLabel = MakeLabel(PickerSrgbPreviewText);
     auto mode = MakeIconButton(ModeIcon(NextMode(settings_.mode)), &modeIcon_);
     auto dropper = SharedPtr<EyeDropperButton>::TryMake(allocator_, allocator_, shaper_);
     if (!hdr || !check || !checkLabel || !mode || !dropper) {
@@ -454,8 +496,8 @@ Result<void> ColorPicker::BuildTools() noexcept {
 }
 
 Result<void> ColorPicker::BuildHexRow() noexcept {
-    auto modeLabel =
-        MakeLabel(settings_.hexMode == ColorPickerHexMode::Srgb ? "Hex sRGB" : "Hex Linear");
+    auto modeLabel = MakeLabel(settings_.hexMode == ColorPickerHexMode::Srgb ? PickerHexSrgbText
+                                                                             : PickerHexLinearText);
     if (!modeLabel) {
         return Result<void>::Failure(modeLabel.Error());
     }
@@ -506,8 +548,8 @@ Result<void> ColorPicker::BuildHexRow() noexcept {
 }
 
 Result<void> ColorPicker::BuildDialogButtons() noexcept {
-    auto ok = MakeTextButton("OK", true);
-    auto cancel = MakeTextButton("Cancel", false);
+    auto ok = MakeTextButton(PickerOkText, true);
+    auto cancel = MakeTextButton(PickerCancelText, false);
     if (!ok || !cancel) {
         return Result<void>::Failure(!ok ? ok.Error() : cancel.Error());
     }
@@ -593,26 +635,7 @@ Result<SharedPtr<Button>> ColorPicker::MakePreviewAddButton(bool old) noexcept {
     }
 
     if (ready) {
-        ready = button.Value()->SetToolTipFactory(
-            Element::ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
-                auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-                Text text = Text::FromValue(PreviewAddToolTipText);
-                auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-                if (!label || !text.IsValid() || !tip) {
-                    return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
-                }
-
-                auto shaped = shaper_->Shape(*label.Value(), text, ToolTipTextSize(*this));
-                if (shaped) {
-                    shaped = tip.Value()->Construct({.text = label.Value()});
-                }
-
-                if (!shaped) {
-                    return Result<SharedPtr<Element>>::Failure(shaped.Error());
-                }
-
-                return Result<SharedPtr<Element>>::Success(tip.Value());
-            }));
+        ready = SetTextToolTip(*button.Value(), allocator_, shaper_, PreviewAddToolTipText);
     }
 
     if (!ready) {
@@ -673,21 +696,7 @@ Result<void> ColorPicker::BuildThemes() noexcept {
     addOldButton_ = addOld.Value();
     themesButton_->SetOnClicked(
         Delegate<void()>::CreateLambda([this]() noexcept { ToggleThemes(); }));
-    auto tip = themesButton_->SetToolTipFactory(
-        Element::ToolTipFactory::CreateLambda([this]() noexcept -> Result<SharedPtr<Element>> {
-            auto label = MakeLabel(ThemesToolTipText);
-            auto made = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-            if (!label || !made) {
-                return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
-            }
-
-            auto built = made.Value()->Construct({.text = label.Value()});
-            if (!built) {
-                return Result<SharedPtr<Element>>::Failure(built.Error());
-            }
-
-            return Result<SharedPtr<Element>>::Success(made.Value());
-        }));
+    auto tip = SetTextToolTip(*themesButton_, allocator_, shaper_, ThemesToolTipText);
     if (!tip) {
         return tip;
     }
@@ -1121,28 +1130,18 @@ void ColorPicker::HandleHexCommitted(StringView text) noexcept {
     WriteHexText(shown);
     // 지금 표시값과 같으면 아무것도 하지 않는다(초점 잃음만으로 HDR이 잘리지 않게 — 25.6절).
     if (text == StringView(shown)) {
-        Text cleared = Text::FromValue({});
-        if (cleared.IsValid()) {
-            (void)hexBox_->SetError(cleared);
-        }
-
+        (void)hexBox_->SetError(Text());
         return;
     }
 
     Color parsed;
     if (!Color::TryParseHex(text, parsed)) {
-        Text message = Text::FromValue(HexErrorText);
-        if (message.IsValid()) {
-            (void)hexBox_->SetError(message);
-        }
+        (void)hexBox_->SetError(HexErrorText);
 
         return;
     }
 
-    Text cleared = Text::FromValue({});
-    if (cleared.IsValid()) {
-        (void)hexBox_->SetError(cleared);
-    }
+    (void)hexBox_->SetError(Text());
 
     LinearColor rgb = settings_.hexMode == ColorPickerHexMode::Srgb ? LinearColor::FromSRGB(parsed)
                                                                     : parsed.ReinterpretAsLinear();
@@ -1264,39 +1263,13 @@ void ColorPicker::RefreshControls() noexcept {
     if (hdrLabel_) {
         const float peak = math::Max(currentRgb_.r, math::Max(currentRgb_.g, currentRgb_.b));
         if (peak > 1.0f) {
-            char line[32] = {};
-            const auto hundredths =
-                static_cast<int64>(math::Floor(static_cast<double>(peak) * HdrDigitsScale + 0.5));
-            const int64 whole = hundredths / static_cast<int64>(HdrDigitsScale);
-            const int64 fraction = hundredths % static_cast<int64>(HdrDigitsScale);
-            usize length = 0;
-            const auto append = [&](const char* text) noexcept {
-                for (usize i = 0; text[i] != '\0' && length + 1 < sizeof(line); ++i) {
-                    line[length++] = text[i];
-                }
-            };
-            const auto appendNumber = [&](int64 number, int32 minimumDigits) noexcept {
-                char digits[24] = {};
-                int32 count = 0;
-                do {
-                    digits[count++] = static_cast<char>('0' + number % 10);
-                    number /= 10;
-                } while (number > 0 && count < 23);
-                while (count < minimumDigits) {
-                    digits[count++] = '0';
-                }
-
-                while (count > 0 && length + 1 < sizeof(line)) {
-                    line[length++] = digits[--count];
-                }
-            };
-            append("HDR x");
-            appendNumber(whole, 1);
-            append(".");
-            appendNumber(fraction, 2);
-            Text text = Text::FromValue(StringView(line, length));
-            if (text.IsValid()) {
-                (void)shaper_->Shape(*hdrLabel_, text, fontSize_);
+            const Text intensity = PickerHdrIntensityText(peak);
+            if (auto shown =
+                    BindPlainLabel(*hdrLabel_, shaper_,
+                                   PickerHdrText.Format({{"Intensity", intensity}}), fontSize_);
+                !shown) {
+                Log::Warning(LogColorPicker, "The HDR intensity text could not be shown ({Error})",
+                             ErrorCodeName(shown.Error()));
             }
 
             hdrLabel_->SetVisibility(Visibility::Visible);
@@ -1338,11 +1311,11 @@ void ColorPicker::RefreshHexModeLabel() noexcept {
         return;
     }
 
-    Text text =
-        Text::FromValue(settings_.hexMode == ColorPickerHexMode::Srgb ? StringView("Hex sRGB")
-                                                                      : StringView("Hex Linear"));
-    if (text.IsValid()) {
-        (void)shaper_->Shape(*hexModeLabel_, text, fontSize_);
+    const TextLiteral text =
+        settings_.hexMode == ColorPickerHexMode::Srgb ? PickerHexSrgbText : PickerHexLinearText;
+    if (auto shown = BindPlainLabel(*hexModeLabel_, shaper_, text, fontSize_); !shown) {
+        Log::Warning(LogColorPicker, "The hex mode text could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
     }
 
     InvalidateLayout();

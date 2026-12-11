@@ -179,6 +179,9 @@ inline constexpr rocks::uint32 SubsurfaceTileFrameCount = 2;
 // 직접광 프레임의 passthrough 문턱이다(중심 표본 CDF — 장면 I 산란 픽셀의 CDF 범위 안: FullRes에서
 // 0.843–1.0, 측정. 0.5는 모든 타일이 passthrough였다).
 inline constexpr float SubsurfaceTileTestThreshold = 0.95f;
+// 간접광 프레임(HalfRes)의 문턱이다(HalfRes CDF 0.968–1.0 — 측정. 기본 1은 대부분 모호였다 — 리뷰
+// 반영).
+inline constexpr float SubsurfaceTileHalfResThreshold = 0.99f;
 
 // 산란 타일 분류 하나의 readback이다(GPU 버퍼 그대로 — R32Uint).
 struct SubsurfaceTileReadback {

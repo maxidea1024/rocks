@@ -18,9 +18,10 @@ VmBuffer* VmEventChild(uint64 bits) noexcept {
     return reinterpret_cast<VmBuffer*>(static_cast<usize>(bits));
 }
 
-// 값 비교(SL 5.3절): 문자열 byte, 컨테이너·struct·Result 원소별(Buf 원소는 다시 비교), Text는 같은
-// 버퍼만, 그 밖은 비트.
-bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right) noexcept {
+// 값 비교(SL 5.3절): 문자열 byte, 컨테이너·struct·Result 원소별(Buf 원소는 다시 비교), Text는 host
+// 같음 hook(없으면 같은 버퍼만), 그 밖은 비트.
+bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right,
+                   const VmExecution& execution) noexcept {
     if (left == right) {
         return true;
     }
@@ -34,10 +35,10 @@ bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right) noexcept {
         return VmStringOf(left) == VmStringOf(right);
     }
 
-    // Text는 언어의 같음이 없다(`==` 대상 아님). 다른 버퍼는 다른 값이다(Changed는 새 Text 대입을
-    // 바뀜으로 본다 — host 값은 버퍼마다 따로다, ScriptRuntime 23.2절 b-D6).
+    // Text는 언어의 같음이 없다(`==` 대상 아님). 값 같음은 host가 정한다(ScriptRuntime 23.11절 —
+    // 엔진 Text의 IsIdentical. hook이 없으면 다른 버퍼는 다른 값이다).
     if (left->kind == VmBufferKind::Text) {
-        return false;
+        return execution.HostValuesSame(VmTextValue(left), VmTextValue(right));
     }
 
     if (left->keyBank != right->keyBank || left->keySlots != right->keySlots ||
@@ -56,7 +57,7 @@ bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right) noexcept {
                                                                        : left->count;
         for (uint32 slot = 0; slot < left->count; ++slot) {
             const bool buffer = slot >= firstBuffer;
-            if (buffer ? !VmValuesEqual(VmEventChild(a[slot]), VmEventChild(b[slot]))
+            if (buffer ? !VmValuesEqual(VmEventChild(a[slot]), VmEventChild(b[slot]), execution)
                        : a[slot] != b[slot]) {
                 return false;
             }
@@ -72,7 +73,7 @@ bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right) noexcept {
             const uint64 at = uint64(element) * stride + slot;
             const bool key = slot < left->keySlots;
             const bool buffer = (key ? left->keyBank : left->valueBank) == VmEventBufBank;
-            if (buffer ? !VmValuesEqual(VmEventChild(a[at]), VmEventChild(b[at]))
+            if (buffer ? !VmValuesEqual(VmEventChild(a[at]), VmEventChild(b[at]), execution)
                        : a[at] != b[at]) {
                 return false;
             }
@@ -84,8 +85,9 @@ bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right) noexcept {
 
 } // namespace
 
-bool VmValuesSame(const VmBuffer* left, const VmBuffer* right) noexcept {
-    return VmValuesEqual(left, right);
+bool VmValuesSame(const VmBuffer* left, const VmBuffer* right,
+                  const VmExecution& execution) noexcept {
+    return VmValuesEqual(left, right, execution);
 }
 
 uint32 VmSession::QueuedCount() const noexcept {
@@ -515,7 +517,7 @@ Result<void> VmSession::EndFragment() noexcept {
         bool same = true;
         if (write.bank == VmEventBufBank) {
             VmBuffer* start = writeBuffers_[write.firstValue];
-            same = VmValuesEqual(start, entry.buffers[write.at]);
+            same = VmValuesEqual(start, entry.buffers[write.at], execution_);
             execution_.Release(start);
         } else {
             const Array<uint64>& values =
@@ -1115,8 +1117,8 @@ Result<void> VmSession::OpenPhase() noexcept {
     return drained;
 }
 
-bool VmSession::ValuesSame(const VmBuffer* left, const VmBuffer* right) noexcept {
-    return VmValuesEqual(left, right);
+bool VmSession::ValuesSame(const VmBuffer* left, const VmBuffer* right) const noexcept {
+    return VmValuesEqual(left, right, execution_);
 }
 
 bool VmSession::ChangedPublishable(uint64 publisher) const noexcept {

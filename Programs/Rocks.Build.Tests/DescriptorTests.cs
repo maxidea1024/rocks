@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Rocks.Build;
 using Rocks.Build.Descriptors;
 using Rocks.Build.Rules;
@@ -17,6 +18,7 @@ internal static class DescriptorTests
         SelectsModulesForBuild(directory);
         SelectsModulesByTargetKind(directory);
         ResolvesPluginConditions(directory);
+        ResolvesSharedFixture(repository);
 
         // 저장소의 게임 템플릿 기술자도 형식에 맞아야 한다.
         if (repository is not null)
@@ -658,6 +660,59 @@ internal static class DescriptorTests
         Check(PluginCatalog.ResolveEnabled(TargetPluginReferences.Combine([new PluginReference("Steam", true) { Targets = [TargetType.Editor] }], []),
             PluginReferrer.OfTarget("Tool"), all, applyDefaults: false, new PluginContext(TargetType.Program, NativePlatform.Windows,
                 NativeConfiguration.Debug)).Count == 0, "a target rule reference condition");
+    }
+
+    // C++ Projects 시험과 함께 읽는 플러그인 해석 fixture다(Docs/Design/RocksStrata 30.4절 5): 엔진 플러그인 묶음과 경우별 프로젝트를
+    // 그 자리에서 읽어, 켠 플러그인(의존 순서)과 이번 문맥에 들어가는 모듈이 있는 플러그인(이름 순) 또는 오류 문장 일부를 단언한다. 타깃
+    // 이름은 "Target"이다.
+    private static void ResolvesSharedFixture(string? repository)
+    {
+        if (repository is null)
+        {
+            throw new InvalidOperationException("the plugin resolution fixture needs the repository root (run from it or pass --root)");
+        }
+
+        string data = Path.Combine(repository, "Programs", "Rocks.Build.Tests", "Data", "PluginResolution");
+        using JsonDocument cases = JsonDocument.Parse(File.ReadAllText(Path.Combine(data, "Cases.json")));
+        static string[] Names(JsonElement test, string key) => [.. test.GetProperty(key).EnumerateArray().Select(item => item.GetString()!)];
+        int count = 0;
+        foreach (JsonElement test in cases.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            string name = test.GetProperty("name").GetString()!;
+            string projectName = test.GetProperty("project").GetString()!;
+            string projectDirectory = Path.Combine(data, "Projects", projectName);
+            ProjectDescriptor project = DescriptorReader.ReadProject(Path.Combine(projectDirectory, projectName + DescriptorReader.ProjectExtension));
+            IReadOnlyList<PluginDescriptor> available = PluginCatalog.Discover([Path.Combine(data, "Engine", "Plugins"),
+                Path.Combine(projectDirectory, "Plugins")]);
+            PluginReference[] targetPlugins = test.TryGetProperty("targetPlugins", out JsonElement references)
+                ? [.. references.EnumerateArray().Select(reference => new PluginReference(reference.GetProperty("name").GetString()!,
+                    reference.GetProperty("enabled").GetBoolean()))]
+                : [];
+            JsonElement context = test.GetProperty("context");
+            var target = Enum.Parse<TargetType>(context.GetProperty("target").GetString()!);
+            var platform = Enum.Parse<NativePlatform>(context.GetProperty("platform").GetString()!);
+            var configuration = Enum.Parse<NativeConfiguration>(context.GetProperty("configuration").GetString()!);
+            bool expectsError = test.TryGetProperty("error", out JsonElement expected);
+            try
+            {
+                DescriptorModuleSet set = DescriptorModuleSet.Resolve(DescriptorOwner.ForProject(project, "Target", targetPlugins), available,
+                    platform, configuration, new TargetKind(target));
+                string[] enabled = [.. set.EnabledPlugins.Select(plugin => plugin.Name)];
+                string[] built = [.. set.Modules.Where(module => module.FromPlugin && module.Included).Select(module => module.OwnerName)
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal)];
+                Check(!expectsError, $"fixture case {name} resolved ({string.Join(", ", enabled)}) but expects an error");
+                Check(enabled.SequenceEqual(Names(test, "enabled")), $"fixture case {name}: enabled {string.Join(", ", enabled)}");
+                Check(built.SequenceEqual(Names(test, "built")), $"fixture case {name}: built {string.Join(", ", built)}");
+            }
+            catch (DescriptorException error) when (expectsError)
+            {
+                Check(error.Message.Contains(expected.GetString()!, StringComparison.Ordinal), $"fixture case {name}: {error.Message}");
+            }
+
+            ++count;
+        }
+
+        Check(count != 0, "the plugin resolution fixture has no cases");
     }
 
     // 조건 없는 해석 시험의 문맥이다(Windows Debug).

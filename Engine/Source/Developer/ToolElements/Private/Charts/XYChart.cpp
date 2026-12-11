@@ -13,6 +13,7 @@
 #include <ToolElements/Charts/ChartReducer.h>
 #include <ToolElements/Charts/ChartTicks.h>
 #include <ToolElements/Charts/XYChart.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -21,7 +22,6 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogXYChart{"UiFramework.Charts"};
-constexpr StringView NoDataText = "No Data";
 // 시리즈 기본 색 순서(테마 Accent)다.
 constexpr ThemeSlot SeriesSlots[] = {ThemeSlot::AccentBlue,   ThemeSlot::AccentGreen,
                                      ThemeSlot::AccentOrange, ThemeSlot::AccentPurple,
@@ -123,12 +123,17 @@ Result<void> XYChart::Initialize(Args&& args) noexcept {
     fixedYMin_ = args.yMin;
     fixedYMax_ = args.yMax;
     auto title = MakeLabel(args.title);
-    auto empty = MakeLabel(NoDataText);
+    auto empty = MakePlainLabel(allocator_, shaper_, XYChartNoDataText, fontSize_);
     auto overlay = SharedPtr<ChartOverlay>::TryMake(allocator_, allocator_);
     auto readout = MakeLabel({});
     if (!title || !empty || !overlay || !readout) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+        return Result<void>::Failure(!title     ? title.Error()
+                                     : !empty   ? empty.Error()
+                                     : !overlay ? overlay.Error()
+                                                : readout.Error());
     }
+
+    empty.Value()->SetVisibility(Visibility::HitTestInvisible);
 
     auto added = overlay.Value()->Initialize(readout.Value());
     if (added) {

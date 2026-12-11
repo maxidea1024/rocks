@@ -1,6 +1,5 @@
 #include <UiFramework/Effects/ShadowBox.h>
 
-#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <UiCore/PaintList.h>
@@ -9,16 +8,14 @@ namespace rocks::ui {
 
 namespace {
 
-constexpr LogCategory LogShadowBox{"UiFramework.ShadowBox"};
-
 // Content 그림자의 Gaussian σ(로컬 단위)다. blur 0이면 0이다(흐리지 않은 마스크 — 45.6절 5항).
 float ContentSigma(const BoxShadow& shadow) noexcept {
     return shadow.blur / BoxShadowBlurPerSigma;
 }
 
-// 마스크 기록 비교의 허용 오차다. 위치는 표면 화소, 축 성분은 배율 단위다. 창 좌표 기록을 요소
-// 변환의 역으로 옮기면 스크롤 위치마다 1e-5 안팎으로 달라진다(이동만 한 프레임을 다시 캡처하지
-// 않게 — 45.6절 4항).
+// 마스크 기록 비교의 허용 오차다. 위치는 표면 화소, 축 성분은 배율 단위다. 기록 공간(요소
+// 변환의 역)을 곱한 기록은 스크롤 위치마다 1e-5 안팎으로 달라진다(이동만 한 프레임을 다시
+// 캡처하지 않게 — 45.6절 4항, 45.7절 SH-F2 3항).
 constexpr float CapturePositionTolerance = 1.0f / 256.0f;
 constexpr float CaptureAxisTolerance = 1.0f / 65536.0f;
 
@@ -190,9 +187,10 @@ Result<void> ShadowBox::OnPaint(PaintList& list, int32 layer) const noexcept {
     const Geometry& geometry = GetGeometry();
     const Box2<float> bounds = SurfaceBounds(geometry.size);
     Vec2 origin = bounds.min + shadow_.offset;
-    // 축 정렬이면 표면 원점을 창 화소에 맞춘다(단단한 그림자 가장자리가 쌍선형 표본으로 반 화소
-    // 흐려지지 않게 — 45.6절 7항).
-    const AffineTransform2D& render = geometry.render;
+    // 축 정렬이면 표면 원점을 기록 화소에 맞춘다(단단한 그림자 가장자리가 쌍선형 표본으로 반 화소
+    // 흐려지지 않게 — 45.6절 7항). 기록 화소는 창이거나, 보관 표면 안이면 그 표면이다(45.7절
+    // SH-F2 — 목록 기록 공간을 곱한 변환으로 맞춘다).
+    const AffineTransform2D render = list.SpacedTransform(geometry.render);
     if (render.m01 == 0 && render.m10 == 0 && render.m00 != 0 && render.m11 != 0) {
         const Vec2 window = render.Apply(origin);
         const Vec2 snapped{math::Round(window.x), math::Round(window.y)};
@@ -283,6 +281,19 @@ Result<void> ShadowBox::PrepareCapture(const PaintList* output) const noexcept {
         contentCache_.SetFrameTime(output->GetFrameTime());
     }
 
+    // 표면 좌표 = (로컬 − 사각형 최소) × 배율이다. 로컬은 요소 render 변환의 역으로 구한다. 자식은
+    // 표면 좌표로 바로 기록한다(45.7절 SH-F2 — 글리프가 표면 화소에 맞춰져 요소가 소수 위치로
+    // 옮겨도 기록이 같고, 회전한 요소 안의 자르는 자식도 표면 공간에서는 축 정렬이다).
+    AffineTransform2D inverse;
+    if (!GetGeometry().render.TryInverse(inverse)) {
+        pendingValid_ = false;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const float scale = key.scale;
+    contentCache_.SetRecordSpace(
+        AffineTransform2D{scale, 0, 0, scale, -key.bounds.min.x * scale, -key.bounds.min.y * scale}
+            .Compose(inverse));
     if (auto updated = contentCache_.Update(*child, 0, paintForeground_, paintDisabled_);
         !updated) {
         pendingValid_ = false;
@@ -293,55 +304,12 @@ Result<void> ShadowBox::PrepareCapture(const PaintList* output) const noexcept {
         return Result<void>::Success();
     }
 
-    // 표면 좌표 = (로컬 − 사각형 최소) × 배율이다. 로컬은 요소 render 변환의 역으로 구한다.
-    AffineTransform2D inverse;
-    if (!GetGeometry().render.TryInverse(inverse)) {
-        pendingValid_ = false;
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    const float scale = key.scale;
-    const AffineTransform2D toSurface =
-        AffineTransform2D{scale, 0, 0, scale, -key.bounds.min.x * scale, -key.bounds.min.y * scale}
-            .Compose(inverse);
     pending_.Clear();
-    for (auto box : contentCache_.List().Boxes()) {
-        box.geometry.render = toSurface.Compose(box.geometry.render);
-        box.geometry.layout = toSurface.Compose(box.geometry.layout);
-        if (box.hasClip && !box.emptyClip) {
-            // 회전한 요소 안의 자르기는 축 정렬 사각형으로 옮길 수 없다(OffscreenLayer와 같은
-            // 조건). 마스크를 비워 이 그림자 전체를 생략한다(45.6절 9항).
-            if ((toSurface.m01 != 0 || toSurface.m10 != 0) &&
-                (toSurface.m00 != 0 || toSurface.m11 != 0)) {
-                if (!unsupportedWarned_) {
-                    unsupportedWarned_ = true;
-                    Log::Warning(LogShadowBox,
-                                 "A content shadow skips its shadow: a clipping child inside a "
-                                 "rotated shadow box cannot be recorded into the mask");
-                }
-
-                pending_.Clear();
-                break;
-            }
-
-            Geometry clip = Geometry::Root(box.clip.max - box.clip.min, {});
-            clip.render.tx = box.clip.min.x;
-            clip.render.ty = box.clip.min.y;
-            clip.render = toSurface.Compose(clip.render);
-            auto clipped = clip.WindowBounds();
-            if (!clipped) {
-                pendingValid_ = false;
-                return Result<void>::Failure(clipped.Error());
-            }
-
-            box.clip = clipped.Value();
-        }
-
-        if (auto appended = pending_.TryAppendRecorded({&box, 1}, contentCache_.List().Pools());
-            !appended) {
-            pendingValid_ = false;
-            return appended;
-        }
+    if (auto appended =
+            pending_.TryAppendRecorded(contentCache_.List().Boxes(), contentCache_.List().Pools());
+        !appended) {
+        pendingValid_ = false;
+        return appended;
     }
 
     pendingRevision_ = contentCache_.Revision();

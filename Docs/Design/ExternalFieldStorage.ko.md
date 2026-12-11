@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-02 · 개정 28 · 상태: XF1–XF9·XF10a·XF10b·XF10c·XF11 구현
+기준일: 2026-12-11 · 개정 29 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF11 구현
 
 ## 개정 이력
 
+- 개정 29(2026-12-11): XF9b 형식 지움 Map의 Text 값 칸(28절 — ScriptRuntime EI5b4c2).
 - 개정 28(2026-12-07): XF11 구현(27절 "구현에서 정한 점" — 리뷰 반영: present 없는 칸 값은 null, 상속 칸 번호 고정, 칸 필드 Notify·접근 칸 거부, trace 기반 위치 없음 Fatal).
 - 개정 27(2026-12-07): XF11 런타임 참조 칸 설계(27절 — ScriptRuntime f9 소유 component 필드, 교차 검토 반영: 저장소 크기 helper·GcType 칸·사슬 배치 고정·revision 대조).
 - 개정 26(2026-12-07): XF10c 구현(26절 "구현에서 정한 점"), 리뷰 반영 XF-D32(InstancedStruct 담기 거부·독립 Record 데이터 깊이).
@@ -327,7 +328,7 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
 
 ## 19. 설계(XF9 상세 — 형식 지움 Set·Map)
 
-- **범위:** C++ 형식 없이 런타임 TypeId로만 아는 키·값의 Set·Map 객체 밖 필드(ScriptRuntime EI2f8d2b). 키(Set 원소 포함)는 정수 8종·bool·String·Soft·enum이다(엔진 키 규칙 중 스크립트가 쓰는 것 — Name·Guid·AssetId·Digest·ClassRef 키는 받지 않는다). Map 값은 정수·실수·bool·String·Soft·enum·weak 객체(`WeakObjectRef` 칸 — handle)·struct(`inner` 값 연산 — XF6과 같다)다. weak 값의 대상 검증 경계(리뷰 반영): 경로 실행기(`ValidateFieldWrite`)가 생존과 스키마 기대 타입의 native 파생을 보고, 생성 thunk의 `CheckWeakTarget`은 정적 C++ 대상 파생을 더 볼 뿐이다 — 형식 지움 진입은 정적 대상이 없어 그 검사를 건너뛴다(null — 고정 `WeakObjectRef<Object>` 배열과 같다). native 파생은 같은 C++ 기반의 다른 런타임 타입(Sparks 클래스)을 가르지 못하므로 TypeId 기준 대상 확인(IsA)은 저장소 주인(host prepare)이 한다(ScriptRuntime 12절 EI2f8d2b 리뷰 반영). 고정 C++ 원소의 Set은 기존 `MakeExternalFieldOps<OrderedSet<T>>`다(ScriptRuntime f8d2a) — 형식 지움 Set은 enum 원소만 맡는다.
+- **범위:** C++ 형식 없이 런타임 TypeId로만 아는 키·값의 Set·Map 객체 밖 필드(ScriptRuntime EI2f8d2b). 키(Set 원소 포함)는 정수 8종·bool·String·Soft·enum이다(엔진 키 규칙 중 스크립트가 쓰는 것 — Name·Guid·AssetId·Digest·ClassRef 키는 받지 않는다). Map 값은 정수·실수·bool·String·Soft·enum·weak 객체(`WeakObjectRef` 칸 — handle)·struct(`inner` 값 연산 — XF6과 같다)·Text(XF9b — 28절)다. weak 값의 대상 검증 경계(리뷰 반영): 경로 실행기(`ValidateFieldWrite`)가 생존과 스키마 기대 타입의 native 파생을 보고, 생성 thunk의 `CheckWeakTarget`은 정적 C++ 대상 파생을 더 볼 뿐이다 — 형식 지움 진입은 정적 대상이 없어 그 검사를 건너뛴다(null — 고정 `WeakObjectRef<Object>` 배열과 같다). native 파생은 같은 C++ 기반의 다른 런타임 타입(Sparks 클래스)을 가르지 못하므로 TypeId 기준 대상 확인(IsA)은 저장소 주인(host prepare)이 한다(ScriptRuntime 12절 EI2f8d2b 리뷰 반영). 고정 C++ 원소의 Set은 기존 `MakeExternalFieldOps<OrderedSet<T>>`다(ScriptRuntime f8d2a) — 형식 지움 Set은 enum 원소만 맡는다.
 - **XF-D20 저장(17절 XF-D19의 "선형 탐색으로 시작"을 바꾼다):** 상자 `detail::ErasedMap`은 Core `OrderedMap<ErasedSlot, ErasedSlot>`(Set은 `OrderedSet<ErasedSlot>`)을 쥔다. 그래서 해시 색인(키 조회 O(1) — 큰 decode의 중복 판정도), 넣은 순서, 할당·게시를 나누는 예약(`PrepareReserve`·`CommitReserve`), 순회 보호(`IsIterating`)를 생성 컨테이너와 같은 구현으로 얻는다. `ErasedSlot`은 `bits[2]`(정수·bool·enum은 `bits[0]` — enum은 enumerator 값 int64, 부호 없는 정수는 비트 그대로, 실수는 그 폭의 bit 패턴, Soft는 asset Guid의 low·high), `String text`(String 값, Soft의 객체 경로), `void* structure`(struct 값 — 상자 allocator로 `inner`가 만든 저장소), `const RuntimeValueOps* inner`다. 옮김은 칸 교환(할당 없음), 소멸은 struct면 `inner->destroy` 뒤 반환한다. 키 같음·해시는 `bits`·`text`만 본다(한 상자의 키는 한 종류이고 같음은 wire 같음과 같다 — String·Soft 경로는 byte, 정수·enum·Guid는 값). 조회는 할당 없는 `ErasedSlotView{bits, StringView}`(Hash·Equal의 이질 오버로드 — 생성 String 키의 StringView 조회와 같다). 칸 정규형(리뷰 반영 — 깨지면 같은 키가 둘로 들어간다): 부호 있는 정수·enum은 int64로 부호 확장, 부호 없는 정수·bool은 0 확장, `bits[1]`은 Soft 밖에서 0, `text`는 String·Soft 경로 밖에서 빈 값, weak 값은 `bits[0]`에 handle. 칸의 `inner`는 상자 값 `inner`와 같아야 한다(칸 소멸자가 쓰므로 칸에 둔다 — 넣을 때 단언).
   - 크기 trade-off(기록): 항목은 키·값 고정 크기 칸 한 벌씩이다(배열 XF8의 종류별 압축과 다르다). OrderedMap 재사용이 주는 것(색인·예약·순회 보호·순서 — 생성과 같은 게시 규칙)이 이유이고, 스크립트 Map은 객체 밖이라 엔진 접근마다 통째 load(O(N))이므로 크기보다 그 비용이 먼저다. 큰 스크립트 Map의 메모리가 문제가 되면 측정 뒤 종류별 열 저장으로 바꾼다.
 - **상자 형식 정보:** 키 종류·키 enum ID, 값 종류·값 enum ID·값 `inner`, Set 여부. 불변식은 XF8과 같다 — host load와 decode 2단계가 채우고 진입·codec은 상자 자신의 형식을 기준으로 한다. native 키 `ErasedMapNativeType()`, 상자 값 연산 `ErasedMapValueOps()`(복사는 대상 allocator의 새 상자 뒤 교환 — 강한 보장, `validateTree`는 struct 값마다).
@@ -433,3 +434,16 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - 등록: 칸 필드는 `FieldSchema::kind = ObjectReference`·ReadOnly여야 하고 Notify·객체 안 접근 칸(storage·getter·setter·path)을 거부한다(통지는 storage 주소로 필드를 찾는다 — 조용히 빠지는 통지 대신 거부). 칸 있는 기반의 파생은 기반 칸 필드를 같은 FieldId·같은 칸 번호로 가져야 하고, 새 칸 필드는 기반 칸 수 뒤다(InvalidArgument). ClassDefaults는 기록 모드(`BuildSubobjectDefaults` 소유자)뿐 아니라 클래스 레코드(`BuildDefaults`)·subobject 타입 반복에서도 칸 있는 타입을 ManualFields로 거른다(방어).
   - `SubobjectDefaultsContext::SetDeclaringType`은 공개다(ObjectRuntime 내보내기 함수 friend 선언이 dllimport 속성과 어긋나 — 주석으로 hook이 부르지 않는다고 적었다).
   - 시험(`ReferenceSlot_*` 9개): 칸 소유 필드 subobject 생성·`DeclaredSubobject`·hook 문맥(`DeclaringType`·`IndexOf`·`Transaction`·staged 경로 쓰기)·칸 필드 읽기·ReadOnly 쓰기 Unsupported·`ClearSubobjectField`, 칸 null 시작·staged 쓰기·present 없는 값 null·TypeMismatch·GC 생존과 회수(표 켬·끔, 같은 trace 두 타입), 소유자 범위(마지막 칸 안·칸 끝 밖 InvalidArgument), 버린 트랜잭션의 칸 간선(대상 회수), revision 교체 뒤 GC(표 켬·끔), 등록 거부(칸 수 상한·잎·칸 번호 밖·칸 공유·ReadOnly 아님·Notify·storage·항목 접근자와 칸 둘 다/둘 다 없음/다른 칸·파생 size·칸 수·상속 칸 번호 바꿈·상속 칸 필드 뺌), revision 배치 대조. graph 왕복(encode·decode·null 포함)과 `RestoreDeclaredSubobjectList`의 칸 경로는 생성 코덱이 있는 소유 클래스가 필요해 ScriptRuntime f9c 시험이 덮는다. 클러스터 `LeaveTrace`·`VerifyClusterLedger`의 칸 간선은 같은 helper를 쓰며 따로 시험하지 않았다.
+
+## 28. 형식 지움 Map의 Text 값(XF9b — ScriptRuntime EI5b4c2)
+
+- **배경:** 스크립트 `Map<K, Text>`(ScriptRuntime 19장 23.14절)는 형식 지움 Map 상자(XF-D20)에 둔다. 칸(`ErasedSlot` — bits·Guid·String·struct)은 Text를 담지 못했다. Text는 키·Set 원소 종류가 아니므로(같음이 문구 정체성이 아니라 wire byte — 리플렉션 B9l) **Map 값 자리만** 넓힌다.
+- **XF-D33 Text 값 칸:** `ErasedSlot`에 `Text localized`를 더한다(Map 값 Text — 그 밖의 칸에서는 빈 Text). 노드는 문구 allocator(프로세스 수명 — Localization 4.8절)에 있어 칸 allocator와 무관하고, 사본은 노드 공유 `Clone`(할당 없음)이다. 이동 생성은 출처를 비우고 이동 대입은 칸 교환에 함께 넣는다. 해시·같음(키 전용)은 보지 않는다. 크기: 칸이 포인터 하나만큼 커진다(XF-D20 크기 trade-off와 같은 기록).
+- **규칙(생성 `OrderedMap<K, Text>` — MapFieldCodec·PathValue와 같다):**
+  - 값 종류: `MapValueKind`가 Text를 받는다(decode 형식 대조·등록).
+  - 칸 변환: 입력(경로 쓰기·host `AssignErasedSlot`)은 `value.text.Clone()`, 칸 → FieldValue(`SlotValue`·`CopyErasedSlotValue` — encode·previous·removed)는 `slot.localized.Clone()`, 칸 복사(`CopyErasedSlot`)도 Clone이다.
+  - encode: Text 값은 가변 칸이라 항목마다 writer `Check`, 값은 `WriteValueWire`의 Text(영속 형태 — 생성 `WriteTextValue`와 같은 byte).
+  - decode: 1단계는 생성과 같이 형태·원문을 검사하고 원문 byte를 2단계 몫(2 × 문자열 byte)에 센다. 2단계는 `MakeParsedText`(Empty·Invariant·Localized·CodeLiteral)로 칸을 채운다(실패는 그 오류 — 생성과 같다).
+  - 경로: 값 Read·Write는 `PathCursor::ReadTextValue`·`WriteTextValue`(고정 아래 새 노드 준비, 게시는 노드 교환, 옛 노드는 고정 밖에서 반환 — 생성 `PathValue<Text>`와 같다). 없는 키의 Write는 `InsertMapValue`(입력 Clone — previous present = false), EraseKey removed는 옛 값 Clone.
+- **대상 밖:** 런타임 struct(XF10)의 단일 값 Text 멤버는 이 칸을 쓰지 않는다(ScriptRuntime은 Text 멤버를 엔진 Text 상자 멤버로 둔다 — 19장 23.12절). 칸 배치가 Text 단일 값 멤버를 받게 할지는 소비자가 생길 때 정한다.
+- **시험(`ErasedExternalMap_SetAndMapFields`에 상자 하나 — `Captions: Map<int32, Text>`):** 없는 키 Write(previous present = false), 있는 키 교체(previous는 옛 Text — `IsIdentical`), Read, EraseKey removed, 그래프 왕복에서 Invariant·Localized 형태가 그대로(`IsIdentical`), 빈 Text 값 왕복.

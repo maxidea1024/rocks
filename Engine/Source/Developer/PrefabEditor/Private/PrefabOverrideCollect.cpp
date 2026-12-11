@@ -1,4 +1,5 @@
 #include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -108,6 +109,29 @@ bool SamePath(Span<const Guid> left, Span<const Guid> right) noexcept {
     return !PathLess(left, right) && !PathLess(right, left);
 }
 
+// 값 항목 정렬 순서다(주소, 경로) — 수집 결과에서 유일하다.
+bool ValueOverrideLess(const PrefabValueOverride& left, const PrefabValueOverride& right) noexcept {
+    return left.address != right.address ? left.address < right.address
+                                         : PathLess(left.path.View(), right.path.View());
+}
+
+// key 항목 정렬 순서다(주소, 경로, key 종류, key) — 수집 결과에서 유일하다.
+bool KeyOverrideLess(const PrefabKeyOverride& left, const PrefabKeyOverride& right) noexcept {
+    if (left.address != right.address) {
+        return left.address < right.address;
+    }
+
+    if (!SamePath(left.path.View(), right.path.View())) {
+        return PathLess(left.path.View(), right.path.View());
+    }
+
+    if (left.keyKind != right.keyKind) {
+        return left.keyKind < right.keyKind;
+    }
+
+    return BytesLess(left.key.View(), right.key.View());
+}
+
 // 수집 한 번의 상태다.
 class Collector {
 public:
@@ -207,6 +231,21 @@ private:
     Result<void> AddTypeVersion(const TypeSchema& schema) noexcept;
     void Sort() noexcept;
     Result<void> ReportEditScope() noexcept;
+
+    // 옮긴 값·key의 정렬 열쇠 사본이다(carriedOut — 값은 주소·경로, key는 주소·경로·종류·key만
+    // 채운다).
+    struct CarriedKeys {
+        explicit CarriedKeys(Allocator& allocator) noexcept : values(allocator), keys(allocator) {
+        }
+
+        Array<PrefabValueOverride> values;
+        Array<PrefabKeyOverride> keys;
+    };
+
+    // 합친 뒤 끝 [normalValues, ...)·[normalKeys, ...)의 옮긴 항목 열쇠를 out에 복사한다.
+    Result<void> KeepCarriedKeys(usize normalValues, usize normalKeys, CarriedKeys& out) noexcept;
+    // 정렬 뒤 옮긴 항목 위치를 input_.carriedOut에 낸다(추가 노드는 [normalAdded, ...)).
+    Result<void> EmitCarried(const CarriedKeys& carried, usize normalAdded) noexcept;
 
     static Result<uint32> Number(ObjectHandle target, bool weak, void* user) noexcept;
     // Event 바인딩 판정용 번호다(표 밖 대상도 실패 대신 ExternalBindingNumber — 바인딩이 있다).
@@ -415,11 +454,105 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     carryNodes.archetypeTypes = expected_.View();
     carryNodes.alive = alive_.View();
     carryNodes.addedTypes = addedLeases_.View();
+    const usize normalValues = out_.values.Size();
+    const usize normalKeys = out_.keys.Size();
+    const usize normalAdded = out_.added.Size();
     if (auto merged = carry_.Merge(out_, carryNodes, issues_); !merged) {
         return merged;
     }
 
+    // 옮긴 값·key는 끝에 붙었다 — 정렬이 섞기 전에 열쇠를 남겨 정렬 뒤 위치를 찾는다.
+    CarriedKeys carried(allocator_);
+    if (input_.carriedOut != nullptr) {
+        if (auto kept = KeepCarriedKeys(normalValues, normalKeys, carried); !kept) {
+            return kept;
+        }
+    }
+
     Sort();
+    if (input_.carriedOut != nullptr) {
+        return EmitCarried(carried, normalAdded);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Collector::KeepCarriedKeys(usize normalValues, usize normalKeys,
+                                        CarriedKeys& out) noexcept {
+    if (!out.values.TryReserve(out_.values.Size() - normalValues) ||
+        !out.keys.TryReserve(out_.keys.Size() - normalKeys)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = normalValues; index < out_.values.Size(); ++index) {
+        const PrefabValueOverride& source = out_.values[index];
+        PrefabValueOverride copy(allocator_);
+        copy.address = source.address;
+        if (!copy.path.TryAppend(source.path.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (void)out.values.TryPushBack(Move(copy));
+    }
+
+    for (usize index = normalKeys; index < out_.keys.Size(); ++index) {
+        const PrefabKeyOverride& source = out_.keys[index];
+        PrefabKeyOverride copy(allocator_);
+        copy.address = source.address;
+        copy.keyKind = source.keyKind;
+        if (!copy.path.TryAppend(source.path.View()) || !copy.key.TryAppend(source.key.View())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        (void)out.keys.TryPushBack(Move(copy));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Collector::EmitCarried(const CarriedKeys& carried, usize normalAdded) noexcept {
+    Array<PrefabOverrideEntryRef>& refs = *input_.carriedOut;
+    refs.Clear();
+    if (!refs.TryReserve(carried.values.Size() + carried.keys.Size() + out_.added.Size() -
+                         normalAdded)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 정렬 순서(Sort와 같은 비교)에서 열쇠의 위치다(옮긴 항목은 평소 결과와 겹치면 버려졌다).
+    // 찾지 못하면 정렬·병합 계약 위반이다.
+    auto missing = []() noexcept {
+        platform::Fatal("Prefab collect: a carried entry disappeared while sorting");
+    };
+
+    for (const PrefabValueOverride& wanted : carried.values) {
+        const usize at = algo::LowerBound(out_.values.View(), wanted, ValueOverrideLess);
+        if (at == out_.values.Size() || ValueOverrideLess(wanted, out_.values[at])) {
+            missing();
+        }
+
+        (void)refs.TryPushBack(
+            PrefabOverrideEntryRef{PrefabOverrideEntryKind::Value, static_cast<uint32>(at)});
+    }
+
+    for (const PrefabKeyOverride& wanted : carried.keys) {
+        const usize at = algo::LowerBound(out_.keys.View(), wanted, KeyOverrideLess);
+        if (at == out_.keys.Size() || KeyOverrideLess(wanted, out_.keys[at])) {
+            missing();
+        }
+
+        (void)refs.TryPushBack(
+            PrefabOverrideEntryRef{PrefabOverrideEntryKind::Key, static_cast<uint32>(at)});
+    }
+
+    // 추가 노드는 정렬하지 않는다(주소 순 — 옮긴 추가 노드는 평소 추가 노드 뒤).
+    for (usize index = normalAdded; index < out_.added.Size(); ++index) {
+        (void)refs.TryPushBack(
+            PrefabOverrideEntryRef{PrefabOverrideEntryKind::Added, static_cast<uint32>(index)});
+    }
+
+    refs.Sort([](const PrefabOverrideEntryRef& left, const PrefabOverrideEntryRef& right) noexcept {
+        return left < right;
+    });
     return Result<void>::Success();
 }
 
@@ -2067,26 +2200,8 @@ Result<void> Collector::AddTypeVersion(const TypeSchema& schema) noexcept {
 }
 
 void Collector::Sort() noexcept {
-    out_.values.Sort(
-        [](const PrefabValueOverride& left, const PrefabValueOverride& right) noexcept {
-            return left.address != right.address ? left.address < right.address
-                                                 : PathLess(left.path.View(), right.path.View());
-        });
-    out_.keys.Sort([](const PrefabKeyOverride& left, const PrefabKeyOverride& right) noexcept {
-        if (left.address != right.address) {
-            return left.address < right.address;
-        }
-
-        if (!SamePath(left.path.View(), right.path.View())) {
-            return PathLess(left.path.View(), right.path.View());
-        }
-
-        if (left.keyKind != right.keyKind) {
-            return left.keyKind < right.keyKind;
-        }
-
-        return BytesLess(left.key.View(), right.key.View());
-    });
+    out_.values.Sort(ValueOverrideLess);
+    out_.keys.Sort(KeyOverrideLess);
     out_.typeVersions.Sort(
         [](const PrefabTypeVersion& left, const PrefabTypeVersion& right) noexcept {
             return GuidLess(left.type, right.type);
@@ -2165,6 +2280,10 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         input.numbers->Clear();
     }
 
+    if (input.carriedOut != nullptr) {
+        input.carriedOut->Clear();
+    }
+
     if (input.frameMismatches != nullptr) {
         *input.frameMismatches = 0;
     }
@@ -2173,6 +2292,10 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         ClearSet(out);
         if (input.numbers != nullptr) {
             input.numbers->Clear();
+        }
+
+        if (input.carriedOut != nullptr) {
+            input.carriedOut->Clear();
         }
 
         if (failure != nullptr) {
@@ -2252,6 +2375,10 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         ClearSet(out);
         if (input.numbers != nullptr) {
             input.numbers->Clear();
+        }
+
+        if (input.carriedOut != nullptr) {
+            input.carriedOut->Clear();
         }
 
         return valid;

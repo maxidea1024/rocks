@@ -50,8 +50,8 @@ SubsurfaceViewport ComputeSubsurfaceViewport(IntVec2 viewRectMin, IntVec2 render
 
     // UE GetDownscaledViewport: 사각형 min·max와 extent를 각각 ⌈÷ 2⌉한다.
     const IntVec2 rectMax(viewRectMin.x + renderSize.x, viewRectMin.y + renderSize.y);
-    viewport.rectMin = IntVec2(SubsurfaceDivideRoundUp(viewRectMin.x, 2),
-                               SubsurfaceDivideRoundUp(viewRectMin.y, 2));
+    // UE GetDownscaledRect(ScreenPass.inl:27–32): min은 내림, max는 올림이다.
+    viewport.rectMin = IntVec2(viewRectMin.x / 2, viewRectMin.y / 2);
     viewport.rectSize = IntVec2(SubsurfaceDivideRoundUp(rectMax.x, 2) - viewport.rectMin.x,
                                 SubsurfaceDivideRoundUp(rectMax.y, 2) - viewport.rectMin.y);
     viewport.extent = IntVec2(SubsurfaceDivideRoundUp(sceneExtent.x, 2),

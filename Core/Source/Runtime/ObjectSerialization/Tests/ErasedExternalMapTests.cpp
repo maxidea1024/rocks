@@ -2,6 +2,7 @@
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
 #include <ReflectionTestFixtures/TextFixture.generated.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Text.h>
 #include <Object/ExternalFieldOps.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -19,6 +20,7 @@
 // 키 그대로·struct 값 기본 값 교체)·EraseKey(removed)·ReadKeys·Length·Clear, 단일 값 Map 값
 // 읽기·쓰기 (있는 키 교체·없는 키 넣기·previous present = false), struct 값 멤버 경로, 미선언 enum
 // 키 거부, EraseKey 뒤 다시 넣은 키는 끝으로, 그래프 왕복 순서 보존, 클래스 기본값 레코드를 본다.
+// Text 값 Map(28절 XF9b)은 값 쓰기·교체·EraseKey와 그래프 왕복의 형태 보존을 본다.
 using namespace rocks;
 using reflection_fixture::AssignInner;
 using reflection_fixture::TextQuality;
@@ -35,7 +37,11 @@ constexpr Guid LayersId{0x584666, 0x12};
 constexpr Guid RanksId{0x584666, 0x13};
 constexpr Guid OffsetsId{0x584666, 0x14};
 constexpr Guid PacksId{0x584666, 0x15};
-constexpr usize FieldCount = 6;
+constexpr Guid CaptionsId{0x584666, 0x16};
+constexpr usize FieldCount = 7;
+// Localized Text 값의 문구 id·원문 판이다(28절 시험).
+constexpr Guid CaptionTextId{0x584666, 0x99};
+constexpr uint64 CaptionRevision = 3;
 constexpr usize MaxInstances = 8;
 
 // 가짜 host다(handle별 상자 넷 — attach는 Tags {High}, Scores {"a": 1}, Layers {Low: 기본 struct},
@@ -48,7 +54,8 @@ struct MapHost {
         explicit Slot(Allocator& allocator) noexcept
             : maps{detail::ErasedMap(allocator), detail::ErasedMap(allocator),
                    detail::ErasedMap(allocator), detail::ErasedMap(allocator),
-                   detail::ErasedMap(allocator), detail::ErasedMap(allocator)} {
+                   detail::ErasedMap(allocator), detail::ErasedMap(allocator),
+                   detail::ErasedMap(allocator)} {
         }
 
         ObjectHandle handle{};
@@ -93,7 +100,7 @@ Result<void> FillDefault(MapHost& host, usize index, detail::ErasedMap& map) noe
     map.SetShape(host.shapes[index]);
     map.Clear();
     if (index >= 4) {
-        return Result<void>::Success(); // Offsets·Packs는 비어 시작한다
+        return Result<void>::Success(); // Offsets·Packs·Captions는 비어 시작한다
     }
 
     detail::ErasedSlot key = map.MakeSlot();
@@ -280,9 +287,14 @@ struct MapWorld {
                           {ValueKind::SoftObjectReference, TypeId{}},
                           {ValueKind::Utf8String, TypeId{}},
                           nullptr};
-        const Guid ids[FieldCount] = {TagsId, ScoresId, LayersId, RanksId, OffsetsId, PacksId};
-        const char* names[FieldCount] = {"Tags", "Scores", "Layers", "Ranks", "Offsets", "Packs"};
-        const usize lengths[FieldCount] = {4, 6, 6, 5, 7, 5};
+        // Captions: Map<int32, Text>(Text 값 칸 — 28절 XF9b).
+        host.shapes[6] = {
+            false, {ValueKind::Int32, TypeId{}}, {ValueKind::Text, TypeId{}}, nullptr};
+        const Guid ids[FieldCount] = {TagsId,    ScoresId, LayersId,  RanksId,
+                                      OffsetsId, PacksId,  CaptionsId};
+        const char* names[FieldCount] = {"Tags",    "Scores", "Layers",  "Ranks",
+                                         "Offsets", "Packs",  "Captions"};
+        const usize lengths[FieldCount] = {4, 6, 6, 5, 7, 5, 8};
         for (usize index = 0; index < FieldCount; ++index) {
             const detail::ErasedMapShape& shape = host.shapes[index];
             contexts[index] = MapField{&host, index};
@@ -390,6 +402,20 @@ PathKeyValue SoftKey(Guid asset, StringView path) noexcept {
     key.guid = asset;
     key.text = path;
     return key;
+}
+
+PathKeyValue NumberKey(int32 value) noexcept {
+    PathKeyValue key;
+    key.kind = ValueKind::Int32;
+    key.signedInteger = value;
+    return key;
+}
+
+FieldValue TextValue(Allocator& allocator, Text text) noexcept {
+    FieldValue out(allocator);
+    out.kind = ValueKind::Text;
+    out.text = Move(text);
+    return out;
 }
 
 PathKeyValue SmallKey(uint8 value) noexcept {
@@ -564,6 +590,30 @@ TEST(ErasedExternalMap_SetAndMapFields) {
                                   path.Make(PacksId, SoftKey(Guid{0x55, 0x66}, "Sub")), word));
                 CHECK(slot->maps[5].Count() == 2);
 
+                // int32 → Text Map(28절 XF9b): 없는 키 쓰기(previous present = false), 있는 키
+                // 교체(previous는 옛 Text), 읽기, EraseKey removed, 빈 Text 값.
+                const Text first = Text::FromValue("first");
+                auto localized = Text::Localized(CaptionTextId, CaptionRevision, "Hello");
+                REQUIRE(localized);
+                REQUIRE(PathWrite(registry, access, handle, path.Make(CaptionsId, NumberKey(1)),
+                                  TextValue(allocator, first.Clone()), &previous));
+                CHECK(!previous.present);
+                REQUIRE(PathWrite(registry, access, handle, path.Make(CaptionsId, NumberKey(1)),
+                                  TextValue(allocator, localized.Value().Clone()), &previous));
+                CHECK(previous.kind == ValueKind::Text && previous.text.IsIdentical(first));
+                REQUIRE(
+                    PathRead(registry, access, handle, path.Make(CaptionsId, NumberKey(1)), read));
+                CHECK(read.kind == ValueKind::Text && read.text.IsIdentical(localized.Value()));
+                REQUIRE(PathWrite(registry, access, handle, path.Make(CaptionsId, NumberKey(2)),
+                                  TextValue(allocator, Text::FromValue("gone"))));
+                REQUIRE(PathWrite(registry, access, handle, path.Make(CaptionsId, NumberKey(3)),
+                                  TextValue(allocator, Text())));
+                REQUIRE(PathEraseKey(registry, access, handle, path.Make(CaptionsId, NumberKey(2)),
+                                     &removed));
+                CHECK(removed.kind == ValueKind::Text &&
+                      removed.text.IsIdentical(Text::FromValue("gone")));
+                CHECK(slot->maps[6].Count() == 2);
+
                 // 그래프 왕복(순서 보존).
                 auto bytes = SaveObjectGraph(allocator, registry, access, handle);
                 REQUIRE(bytes);
@@ -597,6 +647,20 @@ TEST(ErasedExternalMap_SetAndMapFields) {
                     REQUIRE(PathRead(registry, access, copy,
                                      path.Make(PacksId, SoftKey(Guid{0x55, 0x66}, {})), read));
                     CHECK(read.string.View() == StringView("whole"));
+                    // Text 값은 형태(Localized id·판·원문, 빈 값)가 그대로다.
+                    REQUIRE(PathReadKeys(registry, access, copy, Top(top, CaptionsId), keys));
+                    REQUIRE(keys.Size() == 2);
+                    CHECK(keys[0].signedInteger == 1 && keys[1].signedInteger == 3);
+                    REQUIRE(PathRead(registry, access, copy, path.Make(CaptionsId, NumberKey(1)),
+                                     read));
+                    CHECK(read.text.IsIdentical(localized.Value()));
+                    TextPersistentView form;
+                    REQUIRE(read.text.TryGetPersistentForm(form));
+                    CHECK(form.form == TextPersistentForm::Localized && form.id == CaptionTextId &&
+                          form.sourceRevision == CaptionRevision);
+                    REQUIRE(PathRead(registry, access, copy, path.Make(CaptionsId, NumberKey(3)),
+                                     read));
+                    CHECK(read.kind == ValueKind::Text && read.text.IsEmpty());
                 }
 
                 // 있는 struct 값 키의 InsertKey는 기본 값으로 바꾼다(자리 유지 — 결과 0).

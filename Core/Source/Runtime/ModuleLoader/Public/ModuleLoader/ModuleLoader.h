@@ -11,6 +11,7 @@
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleReport.h>
 #include <ModuleLoader/ModuleTypeRegistrar.h>
+#include <ModuleLoader/ProjectManifestPluginCheck.h>
 
 namespace rocks {
 
@@ -191,25 +192,37 @@ public:
     // 기술)하고 표를 기존 행 + 붙인 행으로
     // 바꾼다. 이후 StartPhase·Load·Table·EntryAt이 붙인 행을 포함한다.
     //
+    // check가 있으면 해석 뒤·라이브러리를 열기 전에 manifest의 plugins 이름과 targetPlugins를 넘겨
+    // 대조한다(Docs/Design/RocksStrata 30.4절 5 ST7b2d — 로더는 플러그인 기술자를 모른다). check는
+    // 이 호출 동안 살아 있어야 한다.
+    //
     // 전부 또는 아무것도: 실패하면 붙이며 연 라이브러리를 닫고 표는 붙이기 전 그대로다(호출자는
     // 엔진 전용으로 계속할 수 있다). report 코드:
     // - WrongThread: 로더 스레드가 아니다.
     // - NotSupported: manifest로 만든 로더가 아니다(정적 표 로더·Monolithic).
     // - InvalidState: 이미 붙였거나, 시작했던 모듈·발급한 lease가 있거나, 단계를 돌았다(표를 바꾸면
     //   기록 주소가 바뀐다 — Launch가 부트 단계 전에 부른다).
+    // - Incompatible·단계 "Plugins": check가 거부했다(문구는 check의 까닭).
     // - NotFound·Incompatible·OsLoadFailed·EntryMissing: TryCreateFromManifest와 같다.
     //
     // 사용 예(Launch — 부트 단계 전):
     //   ModuleLoadReport report;
-    //   if (!loader.TryAttachManifest(projectManifestPath, report)) {
+    //   if (!loader.TryAttachManifest(projectManifestPath, report, &descriptorCheck)) {
     //       Log::Warning(LogLaunch, "Project modules were not loaded ({Code}): {Message}",
     //                    ModuleLoadCodeName(report.code), report.message);
     //   }
-    bool TryAttachManifest(StringView manifestPath, ModuleLoadReport& report) noexcept;
+    bool TryAttachManifest(StringView manifestPath, ModuleLoadReport& report,
+                           ProjectManifestPluginCheck* check = nullptr) noexcept;
 
     // 붙인 프로젝트 manifest의 행 수다(TryAttachManifest가 성공하기 전에는 0). 붙인 행은 표의
     // [ModuleCount() - AttachedModuleCount(), ModuleCount())다.
     usize AttachedModuleCount() const noexcept;
+
+    // 실행 파일 manifest plugins 항목의 수와 이름(manifest 순서)이다. 모듈 없는 프로젝트의 엔진
+    // 플러그인 대조에 쓴다(30.4절 5 ST7b2d). manifest로 만든 로더가 아니면 0이다. 이름은 로더와
+    // 같이 산다. index는 [0, ManifestPluginCount())다.
+    usize ManifestPluginCount() const noexcept;
+    StringView ManifestPluginName(usize index) const noexcept;
 
     // TryCreate 전용이다(UniquePtr::TryMake가 부른다). 직접 부를 수 없다.
     ModuleLoader(CreateTag, Allocator& allocator, ModuleTable table) noexcept;

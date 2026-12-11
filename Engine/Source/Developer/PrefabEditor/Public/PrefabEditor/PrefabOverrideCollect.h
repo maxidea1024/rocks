@@ -80,6 +80,11 @@ struct PrefabCollectInput {
     Span<const ObjectHandle> removed{};
     // 옮길 고아·검토 항목이다(빈 항목이면 옮기지 않는다 — PrefabCollectCarried).
     PrefabCollectCarried carried{};
+    // 선택 출력: 옮긴 항목의 결과 위치다(null 가능 — Docs/Design/Prefab/17-Pf7cApply.ko.md
+    // 16.29.5절, Apply가 옮긴 항목을 Carried로 분류한다). 들어올 때 비우고, 성공하면 out 안에서
+    // carried가 옮겨 넣은 값·key·추가 항목의 (종류, out 위치)를 종류·위치 순으로 담는다. 평소 수집
+    // 결과가 이겨 버린 옮긴 항목은 들지 않는다. 실패하면 빈다.
+    Array<PrefabOverrideEntryRef>* carriedOut = nullptr;
 };
 
 // prefabs World에 spawn한 archetype 인스턴스 하나의 override 집합을 out에 만든다(13.7.1절). out은

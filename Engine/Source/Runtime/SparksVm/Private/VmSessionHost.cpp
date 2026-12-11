@@ -279,7 +279,8 @@ bool VmSession::SealDrafts(VmInitialValues& values) noexcept {
     return true;
 }
 
-bool VmSession::SameDrafts(const VmInitialValues& left, const VmInitialValues& right) noexcept {
+bool VmSession::SameDrafts(const VmInitialValues& left,
+                           const VmInitialValues& right) const noexcept {
     if (left.components.Size() != right.components.Size() ||
         left.componentWrites.Size() != right.componentWrites.Size()) {
         return false;
@@ -306,7 +307,7 @@ bool VmSession::SameDrafts(const VmInitialValues& left, const VmInitialValues& r
             const bool same =
                 a.bank == static_cast<uint8>(BytecodeBank::Buf)
                     ? VmValuesSame(left.componentBuffers[a.at + slot],
-                                   right.componentBuffers[b.at + slot])
+                                   right.componentBuffers[b.at + slot], execution_)
                     : left.componentValues[a.at + slot] == right.componentValues[b.at + slot];
             if (!same) {
                 return false;
@@ -437,7 +438,7 @@ Result<VmCaptureOutcome> VmSession::CaptureInitialValues(const VmLinkedModule& m
     }
 
     for (usize at = 0; same && at < out.buffers.Size(); ++at) {
-        same = VmValuesSame(out.buffers[at], again.buffers[at]);
+        same = VmValuesSame(out.buffers[at], again.buffers[at], execution_);
     }
 
     same = same && SameDrafts(out, again);
