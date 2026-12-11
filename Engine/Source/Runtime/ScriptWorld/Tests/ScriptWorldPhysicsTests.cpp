@@ -41,7 +41,9 @@ constexpr StringView SchemaText =
 { "name": "Actor", "id": @{Actor}, "kind": "object", "scriptExtensible": true },
 { "name": "Component", "id": @{Component}, "kind": "object" },
 { "name": "PrimitiveComponent", "id": @{PrimitiveComponent}, "kind": "object", "base": "Component" },
-{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true }
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
+{ "name": "HitResult", "id": @{HitResult}, "kind": "struct", "constructible": false, "fields": [
+  { "name": "Distance", "id": @{HitResult.distance}, "type": "float64", "access": "read" } ] }
 ] })";
 
 // Recorder가 hook 순서(Gate 시작 1·끝 2, Sensor 시작 3·끝 4)와 인자 대조를 모은다.
@@ -54,6 +56,15 @@ constexpr StringView Program = R"(class Recorder : Actor {
 
     fn Note(step: int) {
         Trace = Trace * 10 + step;
+    }
+
+    fn SeeHit(other: Actor?, near: bool) {
+        if (other == Expected) {
+            Matched = Matched + 1;
+        }
+        if (near) {
+            Matched = Matched + 100;
+        }
     }
 
     fn See(other: Actor?, trigger: PrimitiveComponent?) {
@@ -86,6 +97,24 @@ class Gate : Actor {
     }
 }
 
+class Crate : Actor {
+    var Board: Recorder?;
+
+    on CollisionEnter(other: Actor, hit: HitResult) {
+        if (let b = Board) {
+            b.Note(5);
+            b.SeeHit(other, hit.Distance > 4.0 && hit.Distance < 6.0);
+        }
+    }
+
+    on CollisionExit(other: Actor, hit: HitResult) {
+        if (let b = Board) {
+            b.Note(6);
+            b.SeeHit(other, hit.Distance < 0.5);
+        }
+    }
+}
+
 class Sensor : ScriptableComponent {
     var Board: Recorder?;
 
@@ -112,6 +141,10 @@ constexpr Guid ExpectedTriggerId{0, 0x915};
 constexpr TypeId GateType{0, 0x902};
 constexpr Guid GateBoardId{0, 0x921};
 constexpr TypeId SensorType{0, 0x903};
+constexpr TypeId CrateType{0, 0x904};
+constexpr Guid CrateBoardId{0, 0x941};
+// Collision 시험 hit의 거리(cm)다(Crate가 4–6 사이인지 본다).
+constexpr double ContactDistance = 5.0;
 constexpr Guid SensorBoardId{0, 0x931};
 
 constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
@@ -124,7 +157,9 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "type", "name": "Game/Main.Gate", "id": "00000000000000000000000000000902", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Gate.Board", "id": "00000000000000000000000000000921", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Sensor", "id": "00000000000000000000000000000903", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Sensor.Board", "id": "00000000000000000000000000000931", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Sensor.Board", "id": "00000000000000000000000000000931", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Crate", "id": "00000000000000000000000000000904", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Crate.Board", "id": "00000000000000000000000000000941", "aliases": [], "retired": false }
 ] })json";
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
@@ -188,13 +223,15 @@ struct Fixture {
         auto madeRecorder = world->SpawnActor(RecorderType);
         auto madeGate = world->SpawnActor(GateType);
         auto madeOther = world->SpawnActor<Actor>();
-        if (!madeRecorder || !madeGate || !madeOther) {
+        auto madeCrate = world->SpawnActor(CrateType);
+        if (!madeRecorder || !madeGate || !madeOther || !madeCrate) {
             return FailWith("spawn", "actors");
         }
 
         recorder = madeRecorder.Value();
         gate = madeGate.Value();
         other = madeOther.Value();
+        crate = madeCrate.Value();
         auto madeSensor = world->AddComponent(gate, SensorType);
         auto madeBox = world->AddComponent<BoxComponent>(gate);
         auto madeOtherBox = world->AddComponent<BoxComponent>(other);
@@ -206,7 +243,8 @@ struct Fixture {
         box = madeBox.Value();
         otherBox = madeOtherBox.Value();
         return WriteRef(gate, GateBoardId, recorder) && WriteRef(sensor, SensorBoardId, recorder) &&
-               WriteRef(recorder, ExpectedId, other) && WriteRef(recorder, ExpectedTriggerId, box);
+               WriteRef(crate, CrateBoardId, recorder) && WriteRef(recorder, ExpectedId, other) &&
+               WriteRef(recorder, ExpectedTriggerId, box);
     }
 
     bool WriteRef(ObjectHandle object, Guid id, ObjectHandle target) noexcept {
@@ -225,9 +263,10 @@ struct Fixture {
 
     // gate 쪽 시점의 통지다(상대는 other·otherBox).
     void Notify(ExternalPhysicsNoticeKind kind, ObjectHandle self = {},
-                ObjectHandle otherActor = {}) noexcept {
+                ObjectHandle otherActor = {}, double distance = 0.0) noexcept {
         ExternalPhysicsNotice notice;
         notice.kind = kind;
+        notice.hit.distance = distance;
         notice.actor = self.IsNull() ? gate : self;
         notice.myComponent = box;
         notice.otherActor = otherActor.IsNull() ? other : otherActor;
@@ -273,6 +312,7 @@ struct Fixture {
     ObjectHandle box;
     ObjectHandle other;
     ObjectHandle otherBox;
+    ObjectHandle crate;
     bool prepared = false;
 };
 
@@ -354,6 +394,31 @@ TEST(ScriptWorldPhysics_AdmissionSkipsDisabledAndDestroyed) {
     fixture.Notify(ExternalPhysicsNoticeKind::OverlapBegin);
     REQUIRE(fixture.Tick());
     CHECK(fixture.IntIs(TraceId, 1324));
+    CHECK(logs.Warnings() == BoxProfileWarnings);
+    CHECK(logs.Contains("CollisionProfileMissing"));
+}
+
+// Collision(f3d): 접촉 쌍 시작·끝 통지가 CollisionEnter(상대, 통지의 hit 값)·CollisionExit(상대,
+// 기본 hit)로 간다. hit 통지(접촉이 이어지는 동안 스텝마다)는 Collision hook이 아니다.
+TEST(ScriptWorldPhysics_ContactNoticesReachCollisionHooks) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    fixture.Notify(ExternalPhysicsNoticeKind::ContactBegin, fixture.crate, {}, ContactDistance);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(TraceId, 5));
+    CHECK(fixture.IntIs(MatchedId, 101));
+    fixture.Notify(ExternalPhysicsNoticeKind::Hit, fixture.crate, {}, ContactDistance);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(TraceId, 5));
+    fixture.Notify(ExternalPhysicsNoticeKind::ContactEnd, fixture.crate);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(TraceId, 56));
+    CHECK(fixture.IntIs(MatchedId, 202));
+    // Trigger hook만 가진 Gate에는 접촉 통지가 아무것도 부르지 않는다.
+    fixture.Notify(ExternalPhysicsNoticeKind::ContactBegin);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(TraceId, 56));
     CHECK(logs.Warnings() == BoxProfileWarnings);
     CHECK(logs.Contains("CollisionProfileMissing"));
 }
