@@ -5,7 +5,18 @@
 #include <RenderData/MaterialEnums.h>
 #include <RenderData/RenderLightDesc.h>
 
+#include "../../../Engine/Shaders/Shared/SubsurfaceProfileLayout.h"
+
 namespace sandbox {
+
+// SubsurfaceProfile 투과 값(atlas 열 3 — 셰이더 SubsurfaceProfileTransmissionParams, UE
+// FTransmissionProfileParams)이다: 해독한 소광 배율, 법선 배율, 산란 분포(HG g, −1–1), 1 / IOR.
+struct ReferenceTransmissionParams {
+    double extinctionScale = 1.0;
+    double normalScale = 0.0;
+    double scatteringDistribution = 0.0;
+    double oneOverIor = 1.0;
+};
 
 // 표면 값이다(머티리얼 출력 — UE GBuffer 칸). shadingModel이 GBuffer D 모델(Docs/Design/Renderer
 // 32.3절 RS9a1)이면 subsurfaceColor·opacity·customData0·1을 읽는다: Subsurface·TwoSidedFoliage는
@@ -37,6 +48,16 @@ struct ReferenceSurface {
     // F0는 baseColor로 구하고 확산 색은 (1, 1, 1) × (1 − metallic)이다. 표면 규칙 뒤 모델이
     // SubsurfaceProfile일 때만 듣는다(opacity 문턱으로 DefaultLit이 된 표면은 그대로).
     bool subsurfaceScatterAlbedo = false;
+    // SubsurfaceProfile 투과(32.6.19절 RS9b2c1 — Deferred 조명 pass 셰이더
+    // DIRECT_LIGHTING_TRANSMISSION, UE USE_TRANSMISSION)다. 켜지면 투과 광원(transmission ∧
+    // castShadows ∧ point가 아님 — point는 RS9b2c2 전까지 0)에서
+    // ReferenceLightShadow::transmission을 부호화 광학 깊이(1 − od / 5 — 셰이더 그림자 y)로 읽어
+    // 투과 항(투과 profile(od) × falloff × ApproximateHG(−L · refract(V, −N, 1 / IOR), g))을
+    // 만든다. 누적은 다른 투과와 같다(× transmission). subsurfaceTransmissionParams는 atlas 열 3,
+    // subsurfaceTransmissionProfile은 열 34–65의 rgb를 장치 형식으로 해독한 값이다.
+    bool subsurfaceProfileTransmission = false;
+    ReferenceTransmissionParams subsurfaceTransmissionParams;
+    rocks::Vec3d subsurfaceTransmissionProfile[rocks::render::SubsurfaceTransmissionProfileSize];
 };
 
 // 이중 반사 lobe 0의 거칠기 하한이다(UE GetSubsurfaceProfileDualSpecular — CPU 기준 상수, 셰이더는
@@ -66,7 +87,8 @@ ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& surface) noe
 
 // 광원 하나의 직접광 기여의 CPU 참조다(Engine/Shaders/Private/Lighting/DirectLighting.rsh
 // ForwardLightContribution과 같은 식을 double로: UE DefaultLitBxDF·ClearCoatBxDF·SubsurfaceBxDF·
-// TwoSidedBxDF·ClothBxDF·SubsurfaceProfileBxDF(투과 없음 — RS9b2a), SpecularGGX·DualSpecularGGX·
+// TwoSidedBxDF·ClothBxDF·SubsurfaceProfileBxDF(투과는 subsurfaceProfileTransmission — RS9b2c1),
+// SpecularGGX·DualSpecularGGX·
 // Diffuse_Burley·EnergyNormalization·SphereMaxNoH·SphereHorizonCosWrap·
 // GetLocalLightAttenuation). light는 렌더러에 보낸 desc 그대로(world 위치), position은 world
 // 위치, normal·toCamera는 단위 벡터다. lighting channel 0(bit 0)이 없는 광원은 0이다. 반환은 광원
@@ -90,6 +112,12 @@ ReferenceLightSplit ReferenceLightContributionSplit(
     const ReferenceSurface& surface, const rocks::Vec3d& position, const rocks::Vec3d& normal,
     const rocks::Vec3d& toCamera, const rocks::render::RenderLightDesc& light,
     const ReferenceLightShadow& shadow, const ReferenceLightingInputs& inputs) noexcept;
+
+// UE CalculateOpticalDepth(NoL 1 — 셰이더 SubsurfaceOpticalDepth)다: (receiver − stored) ×
+// extinction에 법선 배율을 더해 [0.15, 5]로 자르고 0.25를 더한다. stored·receiver는 정규화 그림자
+// 깊이, extinction은 소광 배율 × 깊이 범위(cm)다.
+double ReferenceSubsurfaceOpticalDepth(double stored, double receiver, double extinction,
+                                       double normalScale) noexcept;
 
 // 작업 색 공간(Rec.709) 휘도다(셰이더 ColorSpaces.rsh Luminance — UE LuminanceFactors).
 double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;

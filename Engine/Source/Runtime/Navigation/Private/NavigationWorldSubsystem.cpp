@@ -219,6 +219,7 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     }
 
     // Editor World는 편집을 따라가야 하므로 늘 Dynamic이다(UE 편집기 자동 갱신).
+    staticNoticeLogged_ = false;
     runtimeGeneration_ = world.Kind() == WorldKind::Editor ? NavRuntimeGeneration::Dynamic
                          : settings != nullptr             ? settings->runtimeGeneration
                                                            : NavRuntimeGeneration::Static;
@@ -402,35 +403,48 @@ Result<NavLocation> NavigationWorldSubsystem::RandomReachablePointInRadius(
 
 void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
                                                           NavElementChange change) noexcept {
-    // NV4a1: navmesh에 무엇을 내는 Primitive(관여 형상·장애물·volume 상자)를 표지로 따라가고, 갱신
-    // 방식이 받는 바뀜이면 다음 Tick에 모든 agent를 다시 짓는다(색인·dirty 영역·tile 다시 짓기는
-    // NV4a3 — 2.5절). Static(Game·Tryout 기본)은 따라가지 않는다(UE RequiresNavOctree).
+    // NV4a1: 갱신 방식이 받는 종류(관여 형상·장애물·volume 상자)의 Primitive를 표지(종류)로
+    // 따라가고, 바뀌면 다음 Tick에 모든 agent를 다시 짓는다(색인·dirty 영역·tile 다시 짓기는 NV4a3
+    // — 2.5절).
     if (runtimeGeneration_ == NavRuntimeGeneration::Static) {
+        // Static(Game·Tryout 기본)은 따라가지 않는다(UE RequiresNavOctree). 빌드 뒤 버리는 바뀜은
+        // 처음 한 번 알린다(BeginPlay 뒤 읽힌 메시 등이 조용히 빠지지 않게).
+        if (built_ && !staticNoticeLogged_ && change != NavElementChange::Moved &&
+            ClassifyElement(primitive) != NavTrackedKind::None) {
+            staticNoticeLogged_ = true;
+            Log::Info(navigation::LogNavigation,
+                      "Navigation element #{Slot} changed after the navmesh build, but "
+                      "Navigation.runtimeGeneration is Static; the navmesh keeps its build (set "
+                      "it to Dynamic to follow world changes)",
+                      primitive.Handle().slot);
+        }
+
         return;
     }
 
-    const bool wasTracked = primitive.IsNavigationTracked();
-    const NavTrackedKind kind =
-        change == NavElementChange::Moved ? NavTrackedKind::None : ClassifyElement(primitive);
+    // 표지는 받는 종류만 쥔다(DynamicModifiersOnly의 형상은 따라가지 않는다). 해제·값 바뀜은 표지의
+    // 이전 종류로 본다(소유 Actor가 먼저 빠지는 해제 순서에도 다시 판정하지 않는다).
+    const bool wasAccepted = primitive.IsNavigationTracked();
+    auto track = [&](NavTrackedKind kind) noexcept {
+        const bool accepted = AcceptsKind(runtimeGeneration_, kind);
+        primitive.SetNavigationTrackTag(accepted ? static_cast<uint8>(kind) : uint8{0});
+        return accepted;
+    };
     switch (change) {
     case NavElementChange::Registered:
-        primitive.SetNavigationTracked(kind != NavTrackedKind::None);
-        dirty_ = dirty_ || AcceptsKind(runtimeGeneration_, kind);
+        dirty_ = track(ClassifyElement(primitive)) || dirty_;
         break;
     case NavElementChange::Unregistered:
-        primitive.SetNavigationTracked(false);
-        dirty_ = dirty_ || (wasTracked && AcceptsKind(runtimeGeneration_, kind));
+        primitive.SetNavigationTrackTag(0);
+        dirty_ = dirty_ || wasAccepted;
         break;
     case NavElementChange::Moved:
-        // 표지가 켜진 것만 온다. 종류는 바뀌지 않았으므로 다시 본다.
-        dirty_ = dirty_ || AcceptsKind(runtimeGeneration_, ClassifyElement(primitive));
+        // 받는 종류만 표지가 있어 Moved가 온다.
+        dirty_ = true;
         break;
     case NavElementChange::DataChanged:
-        // 관여 → 아님 전이도 navmesh를 바꾼다(이전 종류는 NV4a3 색인이 쥔다 — 지금은 Dynamic에서만
-        // 이전 표지로 본다).
-        primitive.SetNavigationTracked(kind != NavTrackedKind::None);
-        dirty_ = dirty_ || AcceptsKind(runtimeGeneration_, kind) ||
-                 (wasTracked && runtimeGeneration_ == NavRuntimeGeneration::Dynamic);
+        // 받는 종류로 바뀌었거나 받던 종류에서 벗어났으면(장애물 끔·관여 → 아님) navmesh가 바뀐다.
+        dirty_ = track(ClassifyElement(primitive)) || wasAccepted || dirty_;
         break;
     }
 }

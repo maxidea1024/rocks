@@ -119,6 +119,8 @@ private:
     uint64 buildCount_ = 0;
     NavRuntimeGeneration runtimeGeneration_ = NavRuntimeGeneration::Static;
     bool skipHeightCheck_ = false;
+    // Static에서 바뀜을 버린 것을 알렸다(처음 한 번 Info).
+    bool staticNoticeLogged_ = false;
     bool built_ = false;
     bool dirty_ = false;
     bool warnedUnknownName_ = false;
