@@ -32,12 +32,14 @@ struct PrefabUnpackLayerRoot {
 // 한 층 풀기 재료다.
 struct PrefabUnpackLayers {
     explicit PrefabUnpackLayers(Allocator& allocator) noexcept
-        : parts(allocator), roots(allocator), adopted(allocator), body(allocator),
-          remaining(allocator) {
+        : parts(allocator), layers(allocator), roots(allocator), adopted(allocator),
+          body(allocator), remaining(allocator) {
     }
 
     // 층 순서(I 원형 길이 1 경로 행 순서)의 J 항목이다(SplitInstance 입력). 빈 층(B6)은 빠진다.
     Array<PrefabSplitPart> parts;
+    // parts 순서의 층 NodeGuid L이다(세션 한 층 풀기의 접두 별칭 [N, L] → J — 16.33.14절 S5).
+    Array<Guid> layers;
     // 지금 앵커가 있는 J 실효 루트 Component다(J 순서, 그 안 actors 순).
     Array<PrefabUnpackLayerRoot> roots;
     // I에서는 원형 노드(PrefabNode)였고 J에서는 추가 노드인 살아 있는 객체다(출처를 InstanceAdded로

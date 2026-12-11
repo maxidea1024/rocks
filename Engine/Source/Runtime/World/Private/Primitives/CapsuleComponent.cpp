@@ -24,6 +24,19 @@ float CapsuleComponent::ScaledCapsuleHalfHeight() const noexcept {
     return capsuleHalfHeight_ * static_cast<float>(WorldScale3D().z);
 }
 
+void CapsuleComponent::CalcBoundingCylinder(double& radius, double& halfHeight) const noexcept {
+    // UE CalcBoundingCylinder(CapsuleComponent.cpp:110–120): 축 = 회전 × (0, 0, 끝 반구 중심 ×
+    // scale.z), 반지름은 max(scale.x, scale.y)(부호 그대로).
+    const Vec3d scale = WorldScale3D();
+    const double endCapCenter =
+        math::Max(static_cast<double>(capsuleHalfHeight_) - capsuleRadius_, 0.0);
+    const Vec3d axis = WorldQuaternion().RotateVector(Vec3d(0.0, 0.0, endCapCenter * scale.z));
+    const double scaledRadius =
+        static_cast<double>(capsuleRadius_) * (scale.x > scale.y ? scale.x : scale.y);
+    radius = scaledRadius + math::Sqrt(axis.x * axis.x + axis.y * axis.y);
+    halfHeight = scaledRadius + axis.z;
+}
+
 Result<void> CapsuleComponent::SetCapsuleSize(float radius, float halfHeight) noexcept {
     if (!component_checks::NonNegative(radius) || !component_checks::NonNegative(halfHeight)) {
         return component_checks::Invalid();

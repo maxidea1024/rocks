@@ -267,6 +267,16 @@ public:
     Result<void> SetLabel(StringView label) noexcept;
 #endif
 
+    // 충돌 원기둥이다(UE AActor::GetSimpleCollisionCylinder — Actor.cpp:2176, Docs/Design/
+    // EngineRuntime 39.2절): 뿌리가 등록됐고 충돌이 켜져 있으면 뿌리의 경계 원기둥, 아니면 등록됐고
+    // 충돌이 켜진 Primitive들의 경계 원기둥 반경·반 높이 각각의 최댓값(UE
+    // GetComponentsBoundingCylinder — 원기둥 위치는 보지 않는다). 없으면 둘 다 0이다(cm).
+    void SimpleCollisionCylinder(double& radius, double& halfHeight) const noexcept;
+
+    // 뿌리 SceneComponent의 월드 위치다(UE AActor::GetActorLocation — 뿌리가 없거나 World 밖이면
+    // 0 벡터, cm).
+    Vec3d ActorLocation() const noexcept;
+
     // 대표 SceneComponent다. 없으면 null handle이다.
     ObjectHandle RootComponent() const noexcept {
         return rootComponent_.Handle();

@@ -72,16 +72,21 @@ struct PrefabCrossReference {
 //
 // 필드:
 // - from: 옛 주소다(경로가 비지 않는다 — 풀린 중첩 NodeGuid로 시작, MaxPrefabNestingDepth 이하).
-// - to: 이 prefab 본문 노드의 NodeGuid다(빈 경로).
+// - to: 대상 노드의 NodeGuid다.
+// - toPath: 대상 노드의 경로다(Docs/Design/Prefab/25-Pf7e3c2Session.ko.md 16.33.16절 S12). 비면
+//   이 prefab 본문 노드이고, 아니면 이 prefab 중첩 배치(toPath[0])로 시작하는 경로다(한 층 풀기가
+//   남긴 중첩 J로 간 빈 경로 노드 — ([N], G) → ([J], G)). 원소에 빈 Guid가 없고 길이는
+//   MaxPrefabNestingDepth − 1 이하다.
 ROCKS_STRUCT()
 struct PrefabNodeAlias {
     ROCKS_GENERATED_BODY()
 
-    explicit PrefabNodeAlias(Allocator& allocator) noexcept : from(allocator) {
+    explicit PrefabNodeAlias(Allocator& allocator) noexcept : from(allocator), toPath(allocator) {
     }
 
     ROCKS_PROPERTY() PrefabNodeAddress from;
     ROCKS_PROPERTY() Guid to;
+    ROCKS_PROPERTY(MaxElements = 15) Array<Guid> toPath;
 };
 
 // 접두 별칭 하나다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12절 — 편집 세션이 중첩

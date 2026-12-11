@@ -14,7 +14,7 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 | 단계 | 내용 | 모듈 |
 |---|---|---|
-| CR39a | 이동 쪽 경로 추종 접점(39.2절): `PathFollowingAgentComponent`, `NavMovementComponent`의 발 위치·충돌 원기둥·agent 크기·제동 거리·멈춤, `Actor::SimpleCollisionCylinder`, `Pawn` 눈 높이·view 위치·nav agent 위치·목표 도착 값, `CharacterMovementComponent` 재정의·떨어짐·착지 알림, Pawn 이동 Tick 간선 | World, Gameplay |
+| CR39a | 이동 쪽 경로 추종 접점(39.2절): `PathFollowingAgentComponent`, `NavMovementComponent`의 발 위치·충돌 원기둥·agent 크기·제동 거리·멈춤, `Actor::SimpleCollisionCylinder`·`ActorLocation`, `Pawn` 눈 높이·view 위치·nav agent 위치·목표 도착 값, `CharacterMovementComponent` 재정의·떨어짐·착지 알림, Pawn 이동 Tick 간선 — 구현 완료(2026-12-12) | World, Gameplay |
 | CR39b | `AiController` 핵심(39.3절): 파일 옮기기, focus 우선순위, control rotation 갱신, `BrainComponent` 기반과 논리 시작·멈춤, `StopMovement`·`IsFollowingAPath` | Gameplay |
 | CR39c | `PathFollowingComponent`(39.4절): 요청·결과·상태, 구간 따라가기, 도착 판정, 감속, 막힘 감지, 멈춤·재개, move focus, 목표 충돌 | Gameplay |
 | CR39d | `AiController` 이동 요청(39.5절): `AiMoveRequest`, `MoveTo`·`MoveToActor`·`MoveToLocation`, 경로 찾기 질의, 이전 경로 합치기, 경로 관찰(내비 바뀜 다시 찾기·목표 Actor 이동 다시 찾기·link 위 미룸) | Gameplay, World 접점 두 함수 |
@@ -44,20 +44,24 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 - `UseAccelerationForPathFollowing()`: `useAccelerationForPaths`(`NMI:53`).
 - `StopMovementImmediately` 재정의: 기반(속도 0) → `StopActiveMovement()`(`stopMovementAbortPaths`면 경로 추종 `OnUnableToMove(this)` — `NMI:9`).
 - `StopMovementKeepPathing()`: `stopMovementAbortPaths`를 잠시 끄고 `StopMovementImmediately` 뒤 되켠다(`NMI:23` — 경로 추종을 끝내지 않고 속도만 0).
+- `SetNavAgentProperties(properties)`: 반경·높이가 유한하고 0 이상이거나 −1(모름)이어야 한다(아니면 `InvalidArgument`).
+- 파생 이동이 부르는 protected `NotifyPathFollowingStartedFalling()`·`NotifyPathFollowingLanded()`(UE `GetPathFollowingAgent()->OnStartedFalling`·`OnLanded`).
 
-**`Actor::SimpleCollisionCylinder(radius&, halfHeight&)`**(UE `AActor:2176`): 뿌리가 등록됐고 충돌이 켜진 Primitive면 그 경계 원기둥, 아니면 충돌이 켜진 Primitive 전부의 경계 원기둥(Actor 위치 기준 — UE `GetComponentsBoundingCylinder(false)`). 컴포넌트 경계 원기둥은 `CapsuleComponent`가 scale 적용 반경·반 높이, 그 밖은 bounds 상자에서 반경 = √(x² + y²), 반 높이 = z다(UE `CalcBoundingCylinder`). 없으면 둘 다 0이다.
+**`Actor::SimpleCollisionCylinder(radius&, halfHeight&)`**(UE `AActor:2176`): 뿌리가 등록됐고 충돌이 켜진 Primitive면 그 경계 원기둥, 아니면 충돌이 켜진 Primitive 전부의 경계 원기둥(Actor 위치 기준 — UE `GetComponentsBoundingCylinder(false)`). 컴포넌트 경계 원기둥(`SceneComponent::CalcBoundingCylinder` virtual)은 기본이 bounds 상자에서 반경 = √(x² + y²), 반 높이 = z다. `CapsuleComponent`는 축 = 회전 × (0, 0, max(반 높이 − 반경, 0) × scale.z), 반경 = 반지름 × max(scale.x, scale.y) + 축의 수평 길이, 반 높이 = 반지름 × max(scale.x, scale.y) + 축 z다(UE `CapsuleComponent.cpp:110–120`). 충돌 켬은 `SceneComponent::IsCollisionEnabled`(virtual, 기본 거짓 — Primitive는 해석한 충돌 값이 `NoCollision`이 아님)다. 없으면 둘 다 0이다.
+
+**`Actor::ActorLocation()`**(UE `GetActorLocation`): 뿌리 SceneComponent의 월드 위치, 뿌리가 없거나 World 밖이면 0 벡터다.
 
 **`Pawn`**(UE `APawn` — `INavAgentInterface` 몫):
 
-- 속성 `baseEyeHeight` 64 cm(`PwN:90`). `EyeHeight()`(virtual): 기본은 `baseEyeHeight`, `Character`는 웅크렸으면 `crouchedEyeHeight`(UE `RecalculateBaseEyeHeight`가 값을 바꾸는 대신 읽을 때 고른다 — 같은 값). `Character::crouchedEyeHeight` = 웅크린 반 높이 × 0.8(UE `Chr:533–541`, 이름 있는 상수 `CrouchedEyeHeightRatio`), 웅크림 반 높이를 바꾸면 다시 계산한다.
+- 속성 `baseEyeHeight` 64 cm(`PwN:90`, 상수 `DefaultBaseEyeHeight`, `SetBaseEyeHeight`는 비유한을 거절). `EyeHeight()`(virtual): 기본은 `baseEyeHeight`, `Character`는 웅크렸으면 `crouchedEyeHeight`(UE `RecalculateBaseEyeHeight`가 값을 바꾸는 대신 읽을 때 고른다 — 같은 값). `Character::CrouchedEyeHeight()` = 이동 컴포넌트 `crouchedHalfHeight` × 0.8(UE `Chr:533–541`, 이름 있는 상수 `CrouchedEyeHeightRatio`)을 읽을 때 계산하므로 웅크림 반 높이를 바꾸면 따라간다(이동 컴포넌트가 없으면 `baseEyeHeight`).
 - `PawnViewLocation()` = Actor 위치 + (0, 0, `EyeHeight()`)(`PwN:355`).
 - `NavAgentLocation()`(virtual) = Actor 위치 − (0, 0, `EyeHeight()`)(UE `Pawn.h:336`). `Character`는 이동 컴포넌트의 `FeetLocation()`, 없으면 capsule 바닥(`Chr:1337`).
 - `MoveGoalOffset(movingActor)`(virtual) = 0, `MoveGoalReachTest(movingActor, moveOffset, goalOffset&, goalRadius&, goalHalfHeight&)`(virtual): offset 0, 반경·반 높이는 `SimpleCollisionCylinder`(`PwN:1203`).
 - 목표가 Pawn이 아닌 Actor면 위치는 Actor 위치, 반경·반 높이 0이다(UE `INavAgentInterface`가 아닌 Actor).
 
-**`CharacterMovementComponent` 재정의**: `FeetLocation()` = 대상 위치 + capsule 반 높이 × `GravityDirection()`(`CMC:4012`), `PathFollowingBrakingDistance(maxSpeed)` = 고정이면 그 값, 아니면 |`MaxBrakingDeceleration()`| < 1e-8(UE `UE_SMALL_NUMBER`)이면 maxSpeed, 아니면 maxSpeed² / (2 × 감속)(`CMC:4091`), `CanStopPathFollowing()` = 떨어지는 중이 아님(`CMC:4086`). 이동 모드가 Falling으로 바뀌면(이전이 Falling이 아닐 때) 경로 추종 `OnStartedFalling`(`CMC:1483`), 착지 처리 끝(다음 물리 시작 전)에 `OnLanded`(`CMC:6403`).
+**`CharacterMovementComponent` 재정의**: `FeetLocation()` = 대상 위치 + capsule(소유 Character의 capsule, 없으면 대상이 capsule일 때) scale 적용 반 높이 × `GravityDirection()`, capsule이 없으면 기반 값(`CMC:4012`), `PathFollowingBrakingDistance(maxSpeed)` = 고정이면 그 값, 아니면 |`MaxBrakingDeceleration()`| < 1e-8(UE `UE_SMALL_NUMBER`)이면 maxSpeed, 아니면 maxSpeed² / (2 × 감속)(`CMC:4091`), `CanStopPathFollowing()` = 떨어지는 중이 아님(`CMC:4086`). 이동 모드가 Falling으로 바뀌면(이전이 Falling이 아닐 때) 경로 추종 `OnStartedFalling`(`CMC:1483`), 착지 처리 끝(다음 물리 시작 전)에 `OnLanded`(`CMC:6403`).
 
-**Pawn 이동 Tick 간선(ERD127).** `Controller::SetPawn`은 지금 Pawn `OnTick` → Controller `OnTick` 간선만 건다. UE `AddPawnTickDependency`(`Controller.cpp:495–517`)처럼 Pawn의 `PawnMovementComponent`가 Tick하면 그 Tick에 Controller Tick 선행을 걸고, Pawn Tick 간선은 이동 컴포넌트 간선이 없을 때만 건다(이동 컴포넌트가 Pawn보다 먼저 Tick하거나 Pawn Tick이 이미 이동 Tick을 기다리면 생략 — UE와 같다). 바꿀 때 옛 간선을 뗀다.
+**Pawn 이동 Tick 간선(ERD127).** `Controller::SetPawn`은 지금 Pawn `OnTick` → Controller `OnTick` 간선만 건다. UE `AddPawnTickDependency`(`Controller.cpp:495–517`)처럼 Pawn의 `PawnMovementComponent`가 Tick하면(World가 간선을 받으면) 그 Tick에 Controller Tick 선행을 건다. Pawn Tick 간선은 이동 간선을 걸었고 이동 컴포넌트가 소유보다 먼저 Tick하면(`TicksBeforeOwner` — Rocks에서 Pawn Tick이 이동 Tick을 기다리는 유일한 경로) 생략하고, 그 밖에는 건다(UE와 같다). 바꿀 때 옛 두 간선을 뗀다(UE `RemovePawnTickDependency` — 없는 간선의 `NotFound`는 무시). Controller가 Tick하지 않으면 World가 두 간선을 모두 거절한다(20.8절 — `AiController` Tick은 CR39b).
 
 ### 39.3 AiController 핵심(CR39b)
 

@@ -216,6 +216,27 @@ uint64 MaximumDimension(const TextureBuildSettings& settings) noexcept {
     return maximum > margin ? maximum - margin : 1;
 }
 
+// 위도·경도 원본을 바꾼 6면 Cube의 빌드 설정이다(Renderer 28.10절 RS5h1 — 형식 RGBA32F, 한 변 UE
+// ComputeLongLatCubemapExtents(가로, 최대 크기), 원본 mip 1, 나머지 칸 그대로). 바뀐 Cube는 한 변이
+// 최대 크기 이하라 최대 크기 단계가 다시 줄이지 않는다(UE — longlat은 이 계산이 최대 크기를
+// 대신한다). 위도·경도가 아니면 그대로다.
+TextureBuildSettings EffectiveBuildSettings(const TextureBuildSettings& settings) noexcept {
+    if (!settings.longLatCubemap) {
+        return settings;
+    }
+
+    TextureBuildSettings cube = settings;
+    const uint32 extent = texture_build_detail::build_angular::LongLatCubeExtent(
+        settings.sizeX, MaximumDimension(settings));
+    cube.format = TextureSourceFormat::RGBA32F;
+    cube.sizeX = extent;
+    cube.sizeY = extent;
+    cube.numSlices = TextureCubeFaces;
+    cube.sourceMips = 1;
+    cube.longLatCubemap = false;
+    return cube;
+}
+
 SourceMipUse SourceMipsFor(const TextureBuildSettings& settings, bool resized) noexcept {
     SourceMipUse use;
     const bool leave = settings.mipGenSettings == TextureMipGenSettings::LeaveExistingMips;
@@ -369,7 +390,9 @@ Result<void> ChooseFormat(const TextureBuildSettings& settings, bool alphaTransp
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const SizePlan plan = PlanSizes(settings);
+    // 크기 계획은 빌드가 실제로 도는 설정(위도·경도면 6면 Cube)으로, 형식 요청의 원본 형식은 원래
+    // 원본으로 한다(UE 기본 형식 선택 HasHDRSource — 28.10절).
+    const SizePlan plan = PlanSizes(EffectiveBuildSettings(settings));
     return SelectTextureFormat(FormatRequest(settings, plan), FormatTarget(settings),
                                alphaTransparent, choice);
 }
@@ -483,10 +506,18 @@ Result<void> TextureBuildTopMipSize(const TextureBuildSettings& settings, uint32
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const SizePlan plan = PlanSizes(settings);
+    const SizePlan plan = PlanSizes(EffectiveBuildSettings(settings));
     sizeX = plan.topX;
     sizeY = plan.topY;
     return Result<void>::Success();
+}
+
+uint32 TextureBuildOutputSlices(const TextureBuildSettings& settings) noexcept {
+    if (settings.dimension == TextureDimension::Volume) {
+        return 1;
+    }
+
+    return settings.longLatCubemap ? TextureCubeFaces : settings.numSlices;
 }
 
 Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimension dimension,
@@ -506,9 +537,11 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
         slicesOk = slices == 1;
         break;
     case TextureDimension::TextureCube:
-        slicesOk = slices == TextureCubeFaces;
+        // slice 1은 위도·경도 원본이다(UE IsLongLatCubemap — Renderer 28.10절 RS5h1).
+        slicesOk = slices == TextureCubeFaces || slices == 1;
         break;
     case TextureDimension::TextureCubeArray:
+        // CubeArray 위도·경도(slice가 6의 배수가 아님)는 후속이다(28.10절 — UE는 받는다).
         slicesOk = slices >= TextureCubeFaces && slices % TextureCubeFaces == 0;
         break;
     default:
@@ -588,6 +621,7 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.sizeY = source.sizeY;
     out.numSlices = slices;
     out.sourceMips = source.numMips;
+    out.longLatCubemap = dimension == TextureDimension::TextureCube && slices == 1;
     // 거리장은 R16F(HalfFloat — 값을 자르지 않는다)이고 덮임은 데이터라 선형으로 읽는다.
     out.compression =
         distanceField ? TextureCompressionSettings::HalfFloat : texture.compressionSettings;
@@ -726,11 +760,15 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     return Result<void>::Success();
 }
 
-// 빌드 본문이다(결정적 부동소수 환경 안에서 불린다 — BuildTexture).
+// 빌드 본문이다(결정적 부동소수 환경 안에서 불린다 — BuildTexture). formatSettings는 형식 선택·
+// 경고의 설정이다(보통 settings, 위도·경도면 원래 설정 — 28.10절). converted가 있으면 원본 mip 0은
+// sourcePixels 대신 이미 푼 면(settings 크기·slice)이다.
 static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSettings& settings,
                                      Span<const uint8> sourcePixels, TextureBuildResult& out,
                                      const TextureBuildExecution& execution,
-                                     const TextureCompositeSource* composite) noexcept {
+                                     const TextureCompositeSource* composite,
+                                     const TextureBuildSettings& formatSettings,
+                                     Level* converted) noexcept {
     out.mips.Clear();
     out.warnings.Clear();
     out.failure = TextureBuildFailure{};
@@ -761,8 +799,9 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     const bool mipsOk =
         settings.sourceMips != 0 && sized && settings.sourceMips <= FloorLog2(sourceLongest) + 1;
     if (!sized || !mipsOk ||
-        TextureSourceBytes(settings.format, settings.sizeX, settings.sizeY, settings.numSlices,
-                           settings.sourceMips, volume) != sourcePixels.Size()) {
+        (converted == nullptr &&
+         TextureSourceBytes(settings.format, settings.sizeX, settings.sizeY, settings.numSlices,
+                            settings.sourceMips, volume) != sourcePixels.Size())) {
         return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
                     sourcePixels.Size());
     }
@@ -868,8 +907,8 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     }
 
     // 형식 선택 입력이 맞는지 먼저 본다(대상 backend의 보장 대체가 없으면 InvalidSetting — TD12).
-    const TextureFormatRequest request = FormatRequest(settings, plan);
-    const TextureFormatTarget target = FormatTarget(settings);
+    const TextureFormatRequest request = FormatRequest(formatSettings, plan);
+    const TextureFormatTarget target = FormatTarget(formatSettings);
     TextureFormatChoice choice;
     if (!SelectTextureFormat(request, target, false, choice)) {
         return Fail(out, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
@@ -903,7 +942,9 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     };
 
     Level level(allocator);
-    if (auto decoded = decodeMip(0, level); !decoded) {
+    if (converted != nullptr) {
+        level = rocks::Move(*converted);
+    } else if (auto decoded = decodeMip(0, level); !decoded) {
         return Fail(out, AssetDiagnosticCode::None, decoded.Error(), 0);
     }
 
@@ -1166,7 +1207,7 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     }
 
     TextureBuildWarning warnings[TextureBuildMaxWarnings];
-    const usize warningCount = TextureBuildWarnings(settings, alphaTransparent, warnings);
+    const usize warningCount = TextureBuildWarnings(formatSettings, alphaTransparent, warnings);
     for (usize index = 0; index < warningCount; ++index) {
         if (auto warned = Warn(out, warnings[index]); !warned) {
             return warned;
@@ -1216,10 +1257,71 @@ struct Job {
     Result<void> result;
 };
 
+// 위도·경도 원본 빌드다(Renderer 28.10절 RS5h1 — UE GenerateBaseCubeMipFromLongitudeLatitude2D가
+// 빌드 첫 단계): 원본 mip 0을 선형으로 풀어 6면으로 바꾼 뒤 그 Cube 설정으로 본문을 돈다(형식
+// 선택·경고는 원래 설정). 원본 mip 1 이상은 쓰지 않는다(UE와 같다).
+Result<void> BuildLongLat(const Job& job) noexcept {
+    const TextureBuildSettings& settings = *job.settings;
+    TextureBuildResult& out = *job.out;
+    out.mips.Clear();
+    out.warnings.Clear();
+    out.failure = TextureBuildFailure{};
+    out.pixelFormat = graphics::PixelFormat::Unknown;
+    if (job.execution->scheduler != nullptr && job.execution->scratch == nullptr) {
+        return Fail(out, AssetDiagnosticCode::None, ErrorCode::InvalidArgument, 0);
+    }
+
+    const uint32 longest = settings.sizeX > settings.sizeY ? settings.sizeX : settings.sizeY;
+    const bool shaped = settings.dimension == TextureDimension::TextureCube &&
+                        settings.numSlices == 1 &&
+                        settings.format != TextureSourceFormat::Invalid && settings.sizeX != 0 &&
+                        settings.sizeY != 0 && settings.sourceMips != 0 &&
+                        settings.sourceMips <= FloorLog2(longest) + 1;
+    if (!shaped || TextureSourceBytes(settings.format, settings.sizeX, settings.sizeY, 1,
+                                      settings.sourceMips, false) != job.pixels.Size()) {
+        return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::InvalidArgument,
+                    job.pixels.Size());
+    }
+
+    TextureBuildSettings cube = EffectiveBuildSettings(settings);
+    if (!WithinWorkingBytes(settings.sizeX, settings.sizeY, 1, 1) ||
+        !WithinWorkingBytes(cube.sizeX, cube.sizeY, 1, TextureCubeFaces)) {
+        return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::CapacityExceeded,
+                    job.pixels.Size());
+    }
+
+    Level faces(*job.allocator);
+    {
+        // 원본 mip 0 한 평면(선형화 — 8비트 sRGB는 UE 표, float는 그대로)이다.
+        TextureBuildSettings plane = settings;
+        plane.dimension = TextureDimension::Texture2D;
+        plane.sourceMips = 1;
+        const uint64 bytes =
+            TextureSourceBytes(settings.format, settings.sizeX, settings.sizeY, 1, 1, false);
+        Level longLat(*job.allocator);
+        if (auto decoded =
+                DecodeSource(plane, job.pixels.Slice(0, static_cast<usize>(bytes)), longLat);
+            !decoded) {
+            return Fail(out, AssetDiagnosticCode::None, decoded.Error(), 0);
+        }
+
+        if (auto made = texture_build_detail::build_angular::LongLatToCube(
+                *job.allocator, longLat, cube.sizeX, faces, *job.execution);
+            !made) {
+            return Fail(out, AssetDiagnosticCode::None, made.Error(), 0);
+        }
+    }
+
+    return BuildTextureBody(*job.allocator, cube, {}, out, *job.execution, job.composite, settings,
+                            &faces);
+}
+
 void Run(void* opaque) noexcept {
     Job& job = *static_cast<Job*>(opaque);
-    job.result = BuildTextureBody(*job.allocator, *job.settings, job.pixels, *job.out,
-                                  *job.execution, job.composite);
+    job.result = job.settings->longLatCubemap
+                     ? BuildLongLat(job)
+                     : BuildTextureBody(*job.allocator, *job.settings, job.pixels, *job.out,
+                                        *job.execution, job.composite, *job.settings, nullptr);
 }
 
 } // namespace build_environment

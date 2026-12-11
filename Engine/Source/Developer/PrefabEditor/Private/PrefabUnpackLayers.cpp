@@ -1668,10 +1668,15 @@ Result<void> UnpackLayerBuilder::BuildPart(Layer& layer) noexcept {
     PrefabSplitPart part;
     part.record = Move(made.Value());
     part.lease = Move(lease);
+    if (!out_.layers.TryReserve(out_.layers.Size() + 1)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
     if (auto pushed = out_.parts.TryPushBack(Move(part)); !pushed) {
         return Fail(pushed.Error());
     }
 
+    (void)out_.layers.TryPushBack(layer.node);
     return Result<void>::Success();
 }
 
@@ -1778,6 +1783,7 @@ Result<void> BuildPrefabUnpackLayers(PrefabLevelPlacements& placements, EditorPa
                                      Span<const ObjectHandle> live, PrefabUnpackLayers& out,
                                      AssetDiagnostic* failure) noexcept {
     out.parts.Clear();
+    out.layers.Clear();
     out.roots.Clear();
     out.adopted.Clear();
     out.body.Clear();
@@ -1792,6 +1798,7 @@ Result<void> BuildPrefabUnpackLayers(PrefabLevelPlacements& placements, EditorPa
     auto built = builder.Run();
     if (!built) {
         out.parts.Clear();
+        out.layers.Clear();
         out.roots.Clear();
         out.adopted.Clear();
         out.body.Clear();
