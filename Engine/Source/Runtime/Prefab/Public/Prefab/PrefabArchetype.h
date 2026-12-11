@@ -99,7 +99,9 @@ struct PrefabArchetypePath {
 // 1. 표 판정(CheckWorldBodyTables — label "Prefab body", 읽기 전용 열기 없음) 2. NodeTable과
 // objectCount 대조, ValidatePrefabNodeInfo 3. 본문 타입 lease, NodeGuid 색인, root 목록. 입력
 // byte와 types만 쓰므로 어느 스레드에서나 부른다. failure는 들어올 때 비우고, 진단 없는 실패도
-// failure.error에 담는다.
+// failure.error에 담는다. 빈 본문(body byte 없음·objectCount 0·노드 정보와 본문 표 없음 — 중첩만
+// 담은 prefab의 본문 층)은 노드 0 원형이다(16.29.12절 — spawn은 놓기 override가 최상위 Actor를 더할
+// 때만 받는다).
 //
 // 사용 예(캐시가 없을 때 — GetPrefabArchetype 안):
 //   auto made = ResolvePrefabArchetype(allocator, types, configuration, Move(input), &diagnostic);
@@ -109,9 +111,10 @@ struct PrefabArchetypePath {
 // NotFound, 낮은 스키마 Unsupported·UnsupportedVersion, Cooked의 높은 스키마·지문 다름
 // Unsupported·UnsupportedVersion, Editor의 높은 스키마 Unsupported·NewerVersion(Editor 지문 다름은
 // Warning과 계속 — ChangedDefaults), NodeTable 읽기 오류(그 코드 — 형식 Unsupported·한도
-// CapacityExceeded·손상 CorruptData)·PrefabNodeTableMismatch, 노드 수가 objectCount와 다름
-// CorruptData· PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 종류 0 노드의
-// 타입이 bodyTypes에 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
+// CapacityExceeded·손상 CorruptData)·PrefabNodeTableMismatch, 본문 byte가 없는데 objectCount·
+// 노드 정보·본문 타입·subobject 표가 있음 CorruptData·PrefabNodeTableMismatch, 노드 수가
+// objectCount와 다름 CorruptData· PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단),
+// 종류 0 노드의 타입이 bodyTypes에 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                        ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
