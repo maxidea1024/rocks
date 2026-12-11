@@ -362,6 +362,37 @@ TEST(ToolElements_TransformScaleLockReportsEveryAxis) {
     dragBench.app.Shutdown();
 }
 
+// constrainScale을 끄면 잠금이어도 다른 축을 고치지 않고 바꾼 성분만 알린다(34.3절 개정 5 — 비율은
+// 호출자가 맞춘다). 잠금 버튼은 그대로 만든다.
+TEST(ToolElements_TransformScaleLockWithoutConstrain) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto row = SharedPtr<TransformRowValue>::TryMake(allocator, allocator, shaper, TestPlatform);
+    REQUIRE(shaper && row);
+    REQUIRE(row.Value()->Initialize(TransformRow::Scale, {.fontSize = TransformTestFontSize,
+                                                          .allowSpin = false,
+                                                          .embedScaleLock = false,
+                                                          .constrainScale = false}));
+    REQUIRE(row.Value()->ScaleLock());
+    REQUIRE(row.Value()->SetPreserveScaleRatio(true));
+    CHECK(row.Value()->IsPreserveScaleRatio());
+    REQUIRE(row.Value()->SetComponent(0, 1.0));
+    REQUIRE(row.Value()->SetComponent(1, 2.0));
+    REQUIRE(row.Value()->SetComponent(2, 4.0));
+    usize reports = 0;
+    row.Value()->SetOnComponentCommitted(
+        Delegate<void(uint32, double, SpinCommitReason)>::CreateLambda(
+            [&reports](uint32, double, SpinCommitReason) noexcept { ++reports; }));
+    TransformBench bench(allocator);
+    REQUIRE(bench.Build(row.Value()));
+    bench.TypeAndEnter(*row.Value()->Vector(), 0, "2");
+    CHECK(reports == 1u);
+    CHECK(TransformNear(row.Value()->GetComponent(0).Value(), 2.0));
+    CHECK(TransformNear(row.Value()->GetComponent(1).Value(), 2.0));
+    CHECK(TransformNear(row.Value()->GetComponent(2).Value(), 4.0));
+    bench.app.Shutdown();
+}
+
 // 위치 단위 표시를 켜면 "1m"을 cm로 받는다(34.3절).
 TEST(ToolElements_TransformLocationAcceptsUnitText) {
     SystemAllocator allocator;

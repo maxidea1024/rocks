@@ -52,10 +52,11 @@ struct InspectorQueries {
     void* user = nullptr;
 };
 
-// 원본이 확인한 객체 구획 행이다: 구획 struct의 멤버 번호와 행 이름.
+// 원본이 확인한 객체 구획 행이다: 구획 struct의 멤버 번호와 행 이름, 비율 행(29장 ST6d2c2).
 struct InspectorBuildSectionRow {
     uint32 member = 0;
     StringView name{};
+    bool keepsRatio = false;
 };
 
 // 원본이 확인한 객체 구획이다(29장 ST6d 세부 3): group은 묶음 번호(1부터), field는 묶음 공통

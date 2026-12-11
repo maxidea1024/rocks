@@ -114,7 +114,8 @@ InspectorLayoutBuilder::AddObjectSection(const InspectorObjectSection& section) 
     }
 
     for (const InspectorSectionRow& row : section.rows) {
-        SectionRow copy{.member = String(allocator_), .name = row.name};
+        SectionRow copy{
+            .member = String(allocator_), .name = row.name, .keepsRatio = row.keepsRatio};
         if (auto named = copy.member.TryAssign(row.member); !named) {
             return named;
         }

@@ -270,11 +270,16 @@ public:
     // value를 모든 대상에 쓴다(SetProperty — Transaction 하나). 오류(명령을 부르지 않음): 없는 행
     // NotFound, 값이 아닌 행 Unsupported, 읽기 전용 행(DisplayOnly·ReadOnly·읽기 실패·원본에 편집
     // 명령 없음) PermissionDenied, 원본에 진행 중인 끌기 Busy, 할당 실패. 명령 거부·충돌·실패는
-    // 성공 결과 안의 CommandResult다.
+    // 성공 결과 안의 CommandResult다. 비율 행(Actor Transform Scale)의 멤버이고 배율 잠금이 켜져
+    // 있으면(InspectorUserSettings::preserveScaleRatio) 대상마다 다른 멤버에 새 값 / 그 대상 옛
+    // 값을 곱해 함께 쓴다(Transaction 하나, 제목은 행 제목 — 옛 값이 0 근처면 다른 멤버는 그대로,
+    // 29장 ST6d2c2). 이때 숫자가 아닌 value는 TypeMismatch, x·y·z 숫자 struct가 아닌 행은
+    // Unsupported다.
     Result<CommandResult> Set(const FieldValue& value) const noexcept;
 
-    // 이 행의 끌기를 시작한다(BeginInteractive). 오류는 Set과 같다(다른 행·같은 행 끌기가 이미
-    // 있으면 Busy).
+    // 이 행의 끌기를 시작한다(BeginInteractive — 잠금인 비율 행 멤버는 BeginTransaction과 대상마다
+    // 시작 값, 단계마다 다른 멤버 = 새 값 × 시작 다른 / 시작 축). 오류는 Set과 같다(다른 행·같은
+    // 행 끌기가 이미 있으면 Busy).
     Result<CommandResult> BeginDrag() const noexcept;
 
     // 끌기 중 값·마지막 값·취소다. 이 행의 끌기가 없으면 WrongContext다. CommitDrag가 Failed면
