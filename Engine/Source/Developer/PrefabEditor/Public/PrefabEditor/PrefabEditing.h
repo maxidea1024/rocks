@@ -32,7 +32,9 @@ struct PrefabSaveInput {
     // 본문에 둘 중첩 인스턴스다(prefabs의 추적 인스턴스 — 저장 순서는 instanceGuid 순, 중첩
     // NodeGuid = instanceGuid).
     Span<const PrefabInstanceId> nested{};
-    // 유효하면 variant 저장이다(PF6e2 — 그 전에는 Unsupported).
+    // 유효하면 variant 저장이다(15.29.10절 PF6e2b): prefabs의 추적 인스턴스(instanceGuid =
+    // PrefabVariantEditGuid(asset) — OpenPrefabAssetForEditing이 연 variant 편집 인스턴스)를
+    // 수집해 overrides로, 그 원형 에셋을 base로 쓴다. roots·nested는 빈다.
     PrefabInstanceId variant;
     // 인스턴스마다 수집 입력을 채운다(편집 세션이 더한 최상위 Actor·NodeGuid 콜백·명시 override
     // — fill이 null이면 빈 입력: 새 추가 노드가 있으면 수집 오류).
@@ -51,6 +53,17 @@ inline PrefabSaveInput MakePrefabBodySaveInput(Span<const ObjectHandle> roots,
     input.guids = guids;
     return input;
 }
+
+// variant 편집 인스턴스 instanceGuid의 유도 도메인이다(15.29.10절).
+inline constexpr StringView PrefabVariantEditDomain = "Rocks.Prefab.VariantEdit.v1";
+
+// asset variant를 편집할 때 기준 원형을 펼친 추적 인스턴스의 instanceGuid다(DeriveGuid(
+// PrefabVariantEditDomain, AssetId) — 결정적이라 다시 열어도 같은 Actor Entity다). 어느
+// 스레드에서나 부른다.
+//
+// 사용 예:
+//   const Guid instance = PrefabVariantEditGuid(prefabId);
+ROCKS_PREFABEDITOR_API Guid PrefabVariantEditGuid(AssetId asset) noexcept;
 
 // 저장 결과다.
 struct PrefabSaveResult {
@@ -74,8 +87,9 @@ ROCKS_PREFABEDITOR_API WorldBodyReferenceRules PrefabReferenceRules(AssetId asse
 
 // input을 asset 프리팹 패키지에 원형으로 저장한다(asset이 열려 있지 않으면 연다 — 15.29.3절).
 // lock은 쥔 에셋 DB 잠금이다. 순서: 색인·hook 표 → 패키지 열기 → 대표 타입 → 읽기 전용 → 안전
-// 지점 → 입력 모양 → Level 소속 → 중첩 수집(CapturePrefabPlacement — instanceGuid 순, 주소 번호
-// 대응) → 중첩 root shear 검사 → 본문 인코딩(roots가 있을 때 — 수집 번호로 만든 중첩 대상 표를
+// 지점 → variant 수집(variant 저장 — 입력 모양을 보고 CapturePrefabPlacement로 overrides, 원형
+// 에셋이 base) → 입력 모양 → Level 소속 → 중첩 수집(CapturePrefabPlacement — instanceGuid 순, 주소
+// 번호 대응) → 중첩 root shear 검사 → 본문 인코딩(roots가 있을 때 — 수집 번호로 만든 중첩 대상 표를
 // 넘겨 본문 → 중첩 참조를 crossReferences 행으로) → 노드 정보 자기 검사 → 모양
 // 규칙(ValidatePrefabComposition Caller) → 순환·깊이·노드 수(CheckPrefabResolveChain — 저장할 새
 // 칸으로) → 의존 분류(본문 Soft 쓰임 + 중첩 prefab·중첩 override의 추가 중첩 prefab은 Hard) →
@@ -86,8 +100,11 @@ ROCKS_PREFABEDITOR_API WorldBodyReferenceRules PrefabReferenceRules(AssetId asse
 //
 // 오류(처음 걸린 것, failure 진단): set에 색인·hook 표 없음·asset 0 InvalidArgument, 패키지 열기
 // 오류, 대표 타입이 PrefabAsset이 아님 TypeMismatch·TypeMismatch, 읽기 전용 패키지
-// Unsupported·NewerVersion, 안전 지점 밖(미룬 편집 효과·파괴 대기·Tick 안) Busy, variant 저장
-// Unsupported(PF6e2), 입력 모양(roots·nested 모두 빔 InvalidArgument, nested가 있는데 prefabs 없음·
+// Unsupported·NewerVersion, 안전 지점 밖(미룬 편집 효과·파괴 대기·Tick 안) Busy, variant 입력
+// 모양(roots나 nested가 함께 있음·prefabs 없음·prefabs가 world의 것이 아님·부착 부모가 있음·
+// instanceGuid가 PrefabVariantEditGuid(asset)가 아님 InvalidArgument·PrefabUnsaveableNode, 낡은 id
+// StaleHandle, Name pool 다름 InvalidArgument — Error 로그), 입력 모양(roots·nested 모두 빔
+// InvalidArgument, nested가 있는데 prefabs 없음·
 // prefabs가 world의 것이 아님·nested id 중복·무효 id InvalidArgument·PrefabUnsaveableNode, 낡은 id
 // StaleHandle, 부착 부모가 있는 중첩 InvalidArgument·PrefabUnsaveableNode, world와 패키지 집합의
 // Name pool이 다름 InvalidArgument — Error 로그), 서로 다른 Level 소속 root·중첩

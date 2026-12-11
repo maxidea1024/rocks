@@ -175,9 +175,74 @@ struct PrefabEditOpenAccess {
         }
     }
 
+    static Result<void> OpenVariant(const PrefabEditOpenInput& input,
+                                    const PrefabArchetypeInput& copied, PrefabEditSession& out,
+                                    AssetDiagnostic* failure) noexcept;
+
     static Result<void> OpenAsset(const PrefabEditOpenInput& input, PrefabEditSession& out,
                                   AssetDiagnostic* failure) noexcept;
 };
+
+// variant 편집 인스턴스를 연다(15.29.10절 PF6e2b — 기준 원형 공급, 추적 spawn, 세션 variant·base).
+// 실패하면 World에 아무것도 남지 않는다(spawn은 편입 전 실패를 되돌린다).
+Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
+                                               const PrefabArchetypeInput& copied,
+                                               PrefabEditSession& out,
+                                               AssetDiagnostic* failure) noexcept {
+    const AssetId asset = input.asset;
+    const AssetId base = copied.base;
+    PrefabLevelPlacements& placements = *input.placements;
+    const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
+    auto source = archetypes.resolve(base, failure, archetypes.user);
+    if (!source) {
+        Log::Error(
+            LogPrefabEditSession,
+            "Prefab {Prefab} variant could not get the archetype of its base {Base}: {Error}",
+            asset.value, base.value, ErrorCodeName(source.Error()));
+        return OpenForward(failure, source.Error(), asset);
+    }
+
+    const SharedPtr<const PrefabArchetype>& archetype = source.Value().archetype;
+    const AssetLease& lease = source.Value().lease;
+    if (archetype.Get() == nullptr || archetype->Asset() != base ||
+        (lease.IsValid() && lease.Asset() != base)) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} variant was supplied no archetype or another asset's archetype "
+                   "for its base {Base}",
+                   asset.value, base.value);
+        return OpenFail(failure, ErrorCode::InvalidArgument, asset);
+    }
+
+    const PrefabOverrideSet& overrides = copied.overrides;
+    const bool emptySet = overrides.addresses.IsEmpty() && overrides.values.IsEmpty() &&
+                          overrides.keys.IsEmpty() && overrides.added.IsEmpty() &&
+                          overrides.removed.IsEmpty() && overrides.typeVersions.IsEmpty();
+    SpawnPrefabParams params;
+    params.level = input.level;
+    params.instanceGuid = PrefabVariantEditGuid(asset);
+    params.tracked = true;
+    params.overrides = emptySet ? nullptr : &overrides;
+    params.issues = input.issues;
+    // variant overrides는 인스턴스 밖 Entity를 가리킬 수 없다 — 지운 기준 노드를 가리키던 값은
+    // 펼치기처럼 비우고 진단한다.
+    params.clearUnmatchedEntities = true;
+    PrefabWorld& prefabs = placements.Prefabs();
+    auto spawned = lease.IsValid()
+                       ? SpawnPrefab(prefabs, lease, params, failure)
+                       : SpawnPrefabArchetype(prefabs, archetype, params, {}, nullptr, failure);
+    if (!spawned) {
+        return OpenForward(failure, spawned.Error(), asset);
+    }
+
+    if (!spawned.Value().instance.IsValid()) {
+        return OpenFail(failure, ErrorCode::InvalidArgument, asset);
+    }
+
+    out.variant_ = spawned.Value().instance;
+    out.base_ = base;
+    out.asset_ = asset;
+    return Result<void>::Success();
+}
 
 Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
                                              PrefabEditSession& out,
@@ -196,6 +261,18 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
     PrefabWorld& prefabs = placements.Prefabs();
     World& world = prefabs.GetWorld();
     Allocator& allocator = prefabs.GetAllocator();
+
+    // 편집 World·편집기 구성만 연다(Cooked 해석은 EditorOnly 칸을 빼서 다시 저장하면 잃는다).
+    // 중첩·variant spawn 전에 본다(놓기 가드만으로는 중첩만 있는 prefab이 지나가고, 본문이 있으면
+    // 중첩을 만든 뒤 거부해 파괴 대기만 남긴다).
+    if (world.Kind() != WorldKind::Editor ||
+        prefabs.Configuration() != ClassDefaultsConfiguration::Editor) {
+        Log::Error(LogPrefabEditSession,
+                   "Prefab {Prefab} opens for editing only in an editor world with the editor "
+                   "configuration",
+                   asset.value);
+        return OpenFail(failure, ErrorCode::Unsupported, asset);
+    }
 
     // 1. 패키지와 대표 PrefabAsset(빌린 동안 모양 검사와 입력 복사).
     ObjectHandle package;
@@ -216,11 +293,16 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         const ObjectAccessContext access = set.Access();
         auto representative = registry.FindChild(access, package, StringView());
         if (!representative) {
+            Log::Error(LogPrefabEditSession,
+                       "Prefab {Prefab} package has no representative object: {Error}", asset.value,
+                       ErrorCodeName(representative.Error()));
             return OpenFail(failure, representative.Error(), asset);
         }
 
         auto owner = registry.Resolve<Package>(access, package);
         if (!owner) {
+            Log::Error(LogPrefabEditSession, "Prefab {Prefab} package could not be read: {Error}",
+                       asset.value, ErrorCodeName(owner.Error()));
             return OpenFail(failure, owner.Error(), asset);
         }
 
@@ -275,11 +357,9 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         return OpenFail(failure, ErrorCode::Unsupported, asset);
     }
 
-    // 3. variant 편집은 PF6e2b에서 연다.
+    // 3. variant(본문·nested 없음 — 모양 규칙): 기준 원형을 이 prefab의 overrides로 추적 spawn한다.
     if (!copied.base.IsNull()) {
-        Log::Error(LogPrefabEditSession,
-                   "Prefab {Prefab} is a variant; variant editing opens with PF6e2b", asset.value);
-        return OpenFail(failure, ErrorCode::Unsupported, asset);
+        return OpenVariant(input, copied, out, failure);
     }
 
     auto levelInstance = world.GetLevelInstanceGuid(input.level);
@@ -388,6 +468,18 @@ void PrefabEditSession::Clear() noexcept {
     actors_.Clear();
     nodes_.Clear();
     nested_.Clear();
+    variant_ = PrefabInstanceId{};
+    base_ = AssetId{};
+}
+
+PrefabSaveInput PrefabEditSession::SaveInput(PrefabWorld& prefabs) noexcept {
+    PrefabSaveInput input;
+    input.roots = actors_.View();
+    input.guids = Guids();
+    input.prefabs = &prefabs;
+    input.nested = nested_.View();
+    input.variant = variant_;
+    return input;
 }
 
 Result<Guid> PrefabEditSession::Lookup(ObjectHandle node, void* user) noexcept {

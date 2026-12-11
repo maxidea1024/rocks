@@ -296,7 +296,7 @@ TEST(PrefabChain_DepthRejectedOnSave) {
 }
 
 // 입력 모양(15.29.3절 1): 본문·중첩 모두 빔, PrefabWorld 없음·다른 World의 것, 추적하지 않은 id,
-// 같은 id 두 번, variant(PF6e2 전), 다른 Level의 root, 낡은 id, 부착 부모가 있는 중첩, 중첩
+// 같은 id 두 번, 중첩과 함께 준 variant, 다른 Level의 root, 낡은 id, 부착 부모가 있는 중첩, 중첩
 // NodeGuid가 본문 NodeGuid와 겹침, World와 패키지 집합의 이름 pool이 다름 — 각자의 오류이고
 // 패키지는 그대로다.
 TEST(PrefabEditing_SaveInputShape) {
@@ -319,8 +319,8 @@ TEST(PrefabEditing_SaveInputShape) {
                  AssetDiagnosticCode::PrefabUnsaveableNode, "same id twice");
     PrefabSaveInput variant = save.Input(one);
     variant.variant = nested.Value();
-    CheckRefused(save, variant, OuterId, ErrorCode::Unsupported, AssetDiagnosticCode::None,
-                 "variant before PF6e2");
+    CheckRefused(save, variant, OuterId, ErrorCode::InvalidArgument,
+                 AssetDiagnosticCode::PrefabUnsaveableNode, "variant with nested");
     auto other = save.side.world->CreateLevel("Other");
     REQUIRE(other);
     const ObjectHandle stray[] = {save.Spawn<SaveActor>(other.Value())};
