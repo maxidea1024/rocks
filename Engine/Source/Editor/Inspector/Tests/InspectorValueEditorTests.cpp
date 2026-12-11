@@ -42,9 +42,9 @@ constexpr StringView ModeRow = "InspectorProbeComponent/Behavior/mode";
 constexpr StringView NoteRow = "InspectorProbeComponent/Inspector Probe Component/note";
 constexpr StringView TagRow = "InspectorProbeComponent/Inspector Probe Component/tag";
 constexpr StringView RangeRow = "InspectorProbeComponent/Behavior|Limits/range";
-// 기본 공장 수다(bool 1, 숫자 10, 글자 2, enum 1, 읽기 전용 4, InstancedStruct 1, ClassRef 1,
-// struct 14 — 벡터 8·Rotator 2·Quat 2·색 2).
-constexpr usize DefaultEditorCount = 34;
+// 기본 공장 수다(bool 1, 숫자 10, 글자 2, enum 1, 읽기 전용 4, InstancedStruct 1, ClassRef 1, 객체
+// 참조 2, struct 14 — 벡터 8·Rotator 2·Quat 2·색 2).
+constexpr usize DefaultEditorCount = 36;
 
 Result<editor::InspectorValueCell> NoValue(const editor::InspectorValueArgs&) noexcept {
     return Result<editor::InspectorValueCell>::Success(editor::InspectorValueCell{});
@@ -113,9 +113,9 @@ TEST(InspectorValueEditors_RegistryRules) {
     FieldSchema intField;
     intField.value = {ValueKind::Int32, {}};
     CHECK(editors.Find(intField.value) != nullptr);
-    FieldSchema referenceField;
-    referenceField.value = {ValueKind::ObjectReference, {}};
-    CHECK(editors.Find(referenceField.value) == nullptr);
+    FieldSchema opaqueField;
+    opaqueField.value = {ValueKind::Opaque, {}};
+    CHECK(editors.Find(opaqueField.value) == nullptr);
 
     // 주인마다 지운다.
     CHECK(editors.UnregisterOwner("Custom") == 1u);

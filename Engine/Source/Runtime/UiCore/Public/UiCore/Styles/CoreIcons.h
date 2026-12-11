@@ -78,6 +78,11 @@ inline constexpr VectorImageKey Success = VectorImageKey::FromPath("Common/Succe
 inline constexpr VectorImageKey Throbber = VectorImageKey::FromPath("Common/Throbber");
 // 복사다(UE "Icons.Clipboard"·GenericCommands Copy — 알림 복사 단추 41.2절).
 inline constexpr VectorImageKey Copy = VectorImageKey::FromPath("Common/Copy");
+// 선택한 것 쓰기·장면에서 고르기다(UE "Icons.Use" use-circle·"Icons.SelectInViewport" — 참조 칸
+// 단추, Docs/Design/RocksStrata 29장 ST6b3d 세부 4, Rocks가 그린 SVG).
+inline constexpr VectorImageKey Use = VectorImageKey::FromPath("Common/Use");
+inline constexpr VectorImageKey SelectInViewport =
+    VectorImageKey::FromPath("Common/SelectInViewport");
 // 색 선택 아이콘이다(Docs/Design/UiToolkit 25.2절 — UE ColorPicker.EyeDropperLarge·ModeWheel·
 // ModeSpectrum·ColorThemes·ColorThemesSmall·ColorThemesOff, 사각형 모드는 Rocks 추가).
 inline constexpr VectorImageKey ColorPickerEyeDropper =
