@@ -85,7 +85,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 71);
+    REQUIRE(types.Size() == 73);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -153,12 +153,28 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
         return false;
     };
-    // 하늘·안개·굴절 적용 표본별 PS는 Forward+만이다(31.9절 RS8b1 — Deferred view는 1표본).
+    // 하늘·안개·굴절 적용 표본별 PS와 장면 색 복사 MSAA 판은 Forward+만이다(31.9절 RS8b1·28.7절
+    // RS5f — Deferred view는 1표본).
     const auto forwardPlusOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
         return type->name == StringView("HeightFogMsaaPixel") ||
                type->name == StringView("SkyAtmosphereMsaaPixel") ||
-               type->name == StringView("DistortionApplyMsaaPixel");
+               type->name == StringView("DistortionApplyMsaaPixel") ||
+               type->name == StringView("SceneColorCopyMsaaPixel");
     };
+    // 장면 색 복사 PS(28.7절 RS5f): 파라미터 하나(자원), 1표본은 퍼뮤테이션 없음, MSAA 판은
+    // MSAA_SAMPLE_COUNT 하나이고 픽셀 빈도라 요구 기능이 없다.
+    const shader::ShaderTypeDesc* sceneColorCopy = FindType("SceneColorCopyPixel");
+    const shader::ShaderTypeDesc* sceneColorCopyMsaa = FindType("SceneColorCopyMsaaPixel");
+    REQUIRE(sceneColorCopy != nullptr);
+    REQUIRE(sceneColorCopyMsaa != nullptr);
+    CHECK(sceneColorCopy->stage == shader::ShaderStagePixel && sceneColorCopy->flags == 0);
+    CHECK(sceneColorCopy->parameterLayouts.Size() == 1 &&
+          sceneColorCopy->permutation.dimensions.Size() == 0);
+    CHECK(sceneColorCopyMsaa->parameterLayouts.Size() == 1);
+    REQUIRE(sceneColorCopyMsaa->permutation.dimensions.Size() == 1);
+    CHECK(sceneColorCopyMsaa->permutation.dimensions[0].defineName ==
+          StringView("MSAA_SAMPLE_COUNT"));
+    CHECK(sceneColorCopyMsaa->requiredFeatures == 0);
     for (const StringView name : ambientOcclusionTypes) {
         const shader::ShaderTypeDesc* type = FindType(name);
         REQUIRE(type != nullptr);
@@ -270,15 +286,17 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // deferred decal VS 하나(30.5절 개정 136 — 두 경로, 정점 입력 축 없음)다. decal PS는
         // 머티리얼 타입이라 엔진 열거에 없다.
         constexpr usize DecalVertexTypeCount = 1;
-        // 하늘·안개·굴절 적용 표본별 PS 셋 × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1 — 두 형식 모두
-        // sampleRateShading, 기본 경로 Forward+)이다.
-        constexpr usize MsaaPassCombinationCount = 3 * 2;
+        // 장면 색 복사 PS 하나(28.7절 RS5f)다.
+        constexpr usize SceneColorCopyTypeCount = 1;
+        // 하늘·안개·굴절 적용 표본별 PS 셋과 장면 색 복사 MSAA 판 하나 × 표본 수 퍼뮤테이션
+        // 둘(31.9절 RS8b1·28.7절 RS5f — 기본 경로 Forward+)이다.
+        constexpr usize MsaaPassCombinationCount = 4 * 2;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
-                                           InstanceCullTypeCount + HeightFogTypeCount +
-                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                                           PostChainTypeCount + SkyLightCaptureTypeCount +
-                                           DecalVertexTypeCount + MsaaPassCombinationCount);
+        REQUIRE(combinations.Size() ==
+                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
+                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
+                    SceneColorCopyTypeCount + MsaaPassCombinationCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -294,6 +312,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("HeightFogMsaaPixel") ||
                        combination.type == FindType("SkyAtmosphereMsaaPixel") ||
                        combination.type == FindType("DistortionApplyMsaaPixel") ||
+                       combination.type == FindType("SceneColorCopyPixel") ||
+                       combination.type == FindType("SceneColorCopyMsaaPixel") ||
                        combination.type == FindType("PostTonemapPixel") ||
                        combination.type == FindType("PostFxaaPixel") ||
                        combination.type == FindType("PostUpscalePixel")) {

@@ -379,8 +379,12 @@ struct alignas(16) MeshPassParameters {
     ForwardLightResources forwardLight;
     // 머티리얼 noise LUT 시스템 텍스처(21.13절 — 모든 메시 pass가 넣는다)다.
     SystemTextureResources systemTextures;
-    // 장면 깊이(reversed-Z — 굴절 누적 pass만 묶는다, Renderer 28.4절 RS5c)다.
+    // 장면 깊이(reversed-Z, 1표본 — 굴절 누적 pass(Renderer 28.4절 RS5c)와 scene을 읽는 투명
+    // pass(28.7절 RS5f — MSAA view는 resolve된 깊이)가 묶는다, 정수 Load)다.
     GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    // 부호화 장면 색 복사본(RGBA8 — Renderer 28.7절 RS5f, 짝 샘플러 bilinear clamp)이다. scene을
+    // 읽는 투명 pass가 묶고, 굴절 누적 pass는 1×1 검정(SceneColor 0 — UE와 같다)을 묶는다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
     // 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;
@@ -638,6 +642,20 @@ ROCKS_SHADER_PARAMETERS(Name = "DistortionApplyMsaa")
 struct alignas(16) DistortionApplyMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2DMS<>> distortion;
     GraphTextureParameter<shader::ShaderTexture2DMS<>> sceneColorCopy;
+};
+
+// 장면 색 복사 PS 파라미터 구조체다(Renderer 28.7절 RS5f — 엔진 타입 SceneColorCopyPixel). 입력
+// 장면 색(RGBA16Float, 1표본)을 Load로 읽는다(UE point clamp).
+ROCKS_SHADER_PARAMETERS(Name = "SceneColorCopy")
+struct alignas(16) SceneColorCopyParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+};
+
+// 장면 색 복사 PS의 MSAA 판 파라미터 구조체다(Renderer 28.7절 RS5f — 엔진 타입
+// SceneColorCopyMsaaPixel). HLSL 이름은 1표본 판과 같고 MSAA 장면 색을 표본별로 Load한다.
+ROCKS_SHADER_PARAMETERS(Name = "SceneColorCopyMsaa")
+struct alignas(16) SceneColorCopyMsaaParameters {
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> sceneColorInput;
 };
 
 // 굴절 적용 합성판 파라미터 구조체다(Renderer 28.4.1절 RS5c2 — 엔진 타입

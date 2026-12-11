@@ -3,9 +3,12 @@
 // 컴파일하고 두 렌더 경로가 같이 쓴다. 대상은 Distortion(RGBA16Float, 블렌드 One·One)이고 깊이 대상은 없다:
 // 가려진 픽셀은 장면 깊이(sceneDepth)와 비교해 버린다(UE 모바일 ClipOccludedPixel). 출력은 buffer UV offset
 // × 4의 양수부(rg)와 음수부 절댓값(ba)이고, CPU 참조는 Renderer/Distortion.h다.
+// scene 공급(28.7절 RS5f — UE FDistortionPassUniformParameters의 SceneTextures)은 장면 깊이만 실제
+// 값이고 SceneColor는 0이다(색 복사 자리가 1×1 검정 — UE distortion pass에 SceneColorCopy가 없다).
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
+#define MATERIAL_SUPPLY_SCENE 1
 #include "/Engine/Private/BasePass/MeshPassCommon.rsh"
 
 // UE 굴절 offset 보정 계수(OffsetFudgeFactor)·누적 배율(DistortionScaleBias)·깊이 가중 폭 상한(cm)이다.
