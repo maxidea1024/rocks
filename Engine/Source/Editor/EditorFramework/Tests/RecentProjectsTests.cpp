@@ -1,6 +1,6 @@
 #include "../Private/Projects/RecentProjects.h"
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>

@@ -26,7 +26,7 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
