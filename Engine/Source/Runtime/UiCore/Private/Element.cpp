@@ -109,6 +109,10 @@ bool Element::IsHostedPopupLayer(const Element&) const noexcept {
     return false;
 }
 
+bool Element::HasOpenMenuLayers() const noexcept {
+    return false;
+}
+
 Optional<Vec2> Element::PopupWorkAreaPoint() const noexcept {
     return {};
 }

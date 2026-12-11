@@ -16,6 +16,7 @@ public:
     Result<void> AttachPopupLayer(const PopupRequest& popup) noexcept override;
     void DismissHostedPopups() noexcept override;
     bool IsHostedPopupLayer(const Element& child) const noexcept override;
+    bool HasOpenMenuLayers() const noexcept override;
     bool RemoveChild(Element& child) noexcept override;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
@@ -45,6 +46,8 @@ private:
         bool keepWhileHidden;
         // DismissHostedPopups가 닫는지다(끌기 장식 층은 닫지 않는다).
         bool dismissible;
+        // 열린 메뉴로 세는지다(PopupRequest::countsAsMenu).
+        bool countsAsMenu;
     };
     Array<OpenPopup> popups_;
     bool dismissingPopups_ = false;

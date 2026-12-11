@@ -325,4 +325,49 @@ TEST(UiFramework_PopupWorkAreaUnderScaledHost) {
     CHECK((bench.MenuOrigin() == Vec2{110, 60}));
 }
 
+// 열린 팝업 조회(44.6절): 실제 메뉴 anchor로 연 메뉴는 열린 메뉴이고 닫으면 아니다.
+TEST(UiFramework_HasOpenPopupsFollowsMenuAnchor) {
+    PopupBench bench;
+    REQUIRE(bench.Build({20, 20, 40, 20}, MenuPlacement::Below));
+    CHECK(!bench.app.HasOpenPopups());
+    REQUIRE(bench.OpenAndArrange());
+    CHECK(bench.app.HasOpenPopups());
+    bench.anchor->Close();
+    CHECK(!bench.app.HasOpenPopups());
+}
+
+// 툴팁은 열린 메뉴로 세지 않는다(UE MenuStack에 들지 않는다 — 44.6절, 리뷰 M1). 루트가 Overlay가
+// 아니라 Application이 임시 호스트로 감싼 경우다.
+TEST(UiFramework_HasOpenPopupsIgnoresToolTips) {
+    SystemAllocator allocator;
+    Application app(allocator);
+    auto root = SharedPtr<AnchorCanvas>::TryMake(allocator, allocator);
+    auto owner = SharedPtr<Button>::TryMake(allocator, allocator);
+    auto content = SharedPtr<Frame>::TryMake(allocator, allocator);
+    REQUIRE(root && owner && content);
+    content.Value()->SetDesiredSize({30, 10});
+    REQUIRE(owner.Value()->SetToolTipFactory(Element::ToolTipFactory::CreateLambda(
+        [element = content.Value()]() noexcept -> Result<SharedPtr<Element>> {
+            return Result<SharedPtr<Element>>::Success(element);
+        })));
+    REQUIRE(root.Value()->TryAddSlot(owner.Value(), {.offset = {0, 40, 20, 10}, .alignment = {}}));
+    app.SetRoot(root.Value());
+    workTipClock = 0;
+    app.SetClock(ClockFunction::CreateStatic(&ReadWorkTipClock));
+    ROCKS_ON_SCOPE_EXIT {
+        app.SetClock({});
+    };
+    REQUIRE(app.SetToolTipTiming(0.5, 0));
+    const auto frame = [&]() noexcept {
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(WindowSize, {}), 1));
+    };
+    REQUIRE(frame());
+    REQUIRE(app.SetFocus(0, owner.Value(), FocusCause::Navigation));
+    workTipClock = 1;
+    REQUIRE(frame());
+    REQUIRE(frame());
+    REQUIRE(app.IsToolTipOpen(0));
+    CHECK(!app.HasOpenPopups());
+}
+
 } // namespace rocks::ui

@@ -38,6 +38,9 @@ struct PopupRequest {
     // 호스트의 팝업 모두 닫기(DismissHostedPopups — 창 테두리 누름 등)가 이 층을 닫는지다. 끌기
     // 장식 층은 닫지 않는다(Docs/Design/UiToolkit 29.4절 — 닫으면 끌기가 장식 없이 남는다).
     bool dismissible = true;
+    // 열린 메뉴로 세는지다(Application::HasOpenPopups — UE MenuStack에 드는 팝업: 메뉴·콤보·하위
+    // 메뉴·오류 표지). 툴팁·끌기 장식·진단 강조는 거짓이다(Docs/Design/UiToolkit 44.6절).
+    bool countsAsMenu = true;
 };
 
 // 요소가 커서를 정하지 않았다는 표지다(cursorOverride_ — 부모나 기본 커서를 쓴다).
@@ -190,6 +193,10 @@ public:
     // child가 이 요소가 품은 팝업 층인지다(팝업 호스트 Overlay가 답한다). 창 영역 판정이 팝업 위
     // 지점을 크기 조절 가장자리보다 앞세울 때 쓴다(input::WindowRegion::Popup).
     virtual bool IsHostedPopupLayer(const Element& child) const noexcept;
+    // 이 요소가 품은 팝업 층 중 메뉴로 세는 층(PopupRequest::countsAsMenu)이 열려 있는지다.
+    // Application::HasOpenPopups가 쓴다. 팝업 층을 품는 호스트(AttachPopupLayer로 층을 받는 요소 —
+    // 지금은 Overlay)는 반드시 재정의한다.
+    virtual bool HasOpenMenuLayers() const noexcept;
     // 팝업 층이 허용 영역(모니터 작업 영역)을 고를 기준 창 좌표 지점이다. 비우면 호스트가 앵커의
     // 왼쪽 위를 쓴다(UE CalculatePopupWindowPosition — 앵커 왼쪽 위 1 px로 가장 가까운 모니터).
     // 커서에 붙는 툴팁 층은 커서 지점을 준다(UE CalculateTooltipWindowPosition). 여러 모니터에

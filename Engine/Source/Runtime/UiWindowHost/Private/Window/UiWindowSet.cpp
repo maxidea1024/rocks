@@ -147,6 +147,17 @@ UiWindow* UiWindowSet::Primary() noexcept {
     return primary_.IsNull() ? nullptr : windows_[primary_].Get();
 }
 
+bool UiWindowSet::AnyMenusOpen() noexcept {
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull() && windows_[handle]->App().HasOpenPopups()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> UiWindowSet::CollectWindows(Array<UiWindow*>& out) noexcept {
     out.Clear();
     if (UiWindow* primary = Primary()) {
