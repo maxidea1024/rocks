@@ -878,9 +878,15 @@ protected:
     // 충돌 값이 바뀌면 body마다 생성 규칙(9.5절 1 — body 응답 Disabled면 Ignore·PhysicsOnly)의
     // 필터를 넣는다(UE OnComponentCollisionSettingsChanged — PH9d3b).
     void PushBodyCollision() noexcept override;
-    // 실효 재질이 바뀌면 body마다 생성 규칙의 재질(받은 override, 없으면 body 재질)을 넣는다(UE
+    // 실효 재질이 바뀌면 body마다 생성 규칙의 재질(ArticulatedBodyMaterial)을 넣는다(UE
     // SetPhysMaterialOverride → UpdatePhysicalMaterials — PH9d3b).
     void OnBodyMaterialRefreshed() noexcept override;
+    // 슬롯 머티리얼이 바뀌어 대체 재질(슬롯 0)이 바뀌면 그것을 따르는 뼈 body에 접촉 값을 넣는다
+    // (밀도·질량 거듭제곱은 body에 들어간 값 — 9.9.12절 PH9e13a, UE는 루트 body만).
+    void OnBodyContactMaterialRefreshed() noexcept override;
+    // physics asset body의 실효 재질이다(UE GetSimplePhysicalMaterial — 9.9.12절 PH9e13a): 컴포넌트
+    // override → body 재질(source가 있을 때) → 대체 재질(슬롯 0) → 기본.
+    BodyMaterial ArticulatedBodyMaterial(const PhysicsAssetBodyShared& body) const noexcept;
     // weld 루트 찾기는 여기서 멈춘다(UE GetRootWelded — skeletal GetBodyInstance(socket)). socket을
     // 뼈 이름, 없으면 메시 socket의 뼈로 풀고 그 body handle과 시뮬레이션 여부를 쓴다. 뼈 body
     // 칸은 있는데 handle이 비었으면(UE 무효 body) 거짓이다(PH9d3c).
@@ -1204,6 +1210,9 @@ private:
     // body마다 실행 값(UE body instance 값)이다. 생성 때 body 값에 컴포넌트 값을 겹친 값이고
     // handle이 없는 body는 기본값이다. simulatePhysics는 body 전환과 함께 바꾼다(9.5절 PH9d3a).
     ROCKS_NATIVE() Array<BodySettings> bodyInstanceSettings_;
+    // body마다 장면에 넣은 재질 값이다(handle이 없는 body는 기본값 — 접촉 값만 바꿀 때 밀도·질량
+    // 거듭제곱을 둔다, 9.9.12절).
+    ROCKS_NATIVE() Array<BodyMaterial> bodySceneMaterials_;
     ROCKS_NATIVE() Array<PhysicsConstraintHandle> constraints_;
     ROCKS_NATIVE() double constraintScale_ = 1.0;
     // constraint instance 프로필 값이다(UE FConstraintInstance::ProfileInstance — 에셋 순,

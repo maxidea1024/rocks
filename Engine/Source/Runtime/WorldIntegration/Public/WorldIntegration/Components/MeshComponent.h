@@ -140,6 +140,12 @@ protected:
     // 등록 때 낸 override 머티리얼 요청이 대기 중이면 물리 body를 만들지 않는다.
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
 
+    // 등록 때 낸 override 머티리얼 요청을 기다리는 중인지다(받으면 물리 상태를 만든다). 물리 판정을
+    // 따로 하는 파생(SkeletalMeshComponent 래그돌 — PhysicsModule 9.9.12절)이 쓴다.
+    bool AreMaterialsSettling() const noexcept {
+        return materialsSettling_;
+    }
+
     // 슬롯 overlay 배열을 늘릴 수 있는 슬롯 수 상한(배타)이다(기반은 NumMaterials — UE와 같다).
     virtual usize SlotOverlayLimit() const noexcept {
         return NumMaterials();

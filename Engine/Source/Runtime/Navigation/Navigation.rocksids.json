@@ -185,6 +185,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::runtimeGeneration",
+      "id": "b497bbd26ad74a86b2fa9c94b4d0c3c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::skipAgentHeightCheckWhenPickingNavData",
       "id": "154b932b29e44648b3ede6d51506710c",
       "aliases": [],
@@ -257,6 +264,13 @@
       "kind": "type",
       "name": "rocks::NavRegionPartitioning",
       "id": "3ef859600b4148bb972e39a5f390a65d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavRuntimeGeneration",
+      "id": "ff6428c3b78b4d828f0d838878744c25",
       "aliases": [],
       "retired": false
     },

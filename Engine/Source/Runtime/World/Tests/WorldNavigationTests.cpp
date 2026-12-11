@@ -285,12 +285,30 @@ TEST(WorldNavigation_ElementChangeNotifies) {
     CHECK(navigation.Count(NavElementChange::Unregistered) == 1u);
     CHECK(navigation.trackedAtUnregister);
 
+    // 부착 자식도 부모 이동 때 각자 Moved를 받는다(둘 다 따라가는 중).
+    auto owner = world.SpawnActor<NavEmptyActor>();
+    REQUIRE(owner);
+    auto parent = world.AddComponent<BoxComponent>(owner.Value());
+    auto child = world.AddComponent<BoxComponent>(owner.Value());
+    REQUIRE(parent);
+    REQUIRE(child);
+    const ObjectHandle parentHandle = parent.Value();
+    REQUIRE(fixture.WithBox(child.Value(), [&](BoxComponent& value) noexcept {
+        return value.AttachTo(parentHandle).IsOk();
+    }));
+    const uint32 movedBefore = navigation.Count(NavElementChange::Moved);
+    REQUIRE(fixture.WithBox(parentHandle, [](BoxComponent& value) noexcept {
+        return value.SetRelativeLocation({0, 0, 30}).IsOk();
+    }));
+    CHECK(navigation.Count(NavElementChange::Moved) == movedBefore + 2u);
+
     // navigation system이 없으면 아무것도 보내지 않는다.
+    const uint32 dataBefore = navigation.Count(NavElementChange::DataChanged);
     REQUIRE(world.SetNavigationSystem(nullptr));
     REQUIRE(fixture.WithBox(quiet, [](BoxComponent& value) noexcept {
         return value.SetBoxExtent({20, 20, 20}).IsOk();
     }));
-    CHECK(navigation.Count(NavElementChange::DataChanged) == 7u);
+    CHECK(navigation.Count(NavElementChange::DataChanged) == dataBefore);
 }
 
 } // namespace rocks::test::world_navigation_tests_file
