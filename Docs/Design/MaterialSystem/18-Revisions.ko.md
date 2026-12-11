@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 99(초안) | 2026-12-11 | 20장 머티리얼 쇼케이스 설계(사용자 요청 — Sandbox `--showcase materials`): 4줄 × 6 전시대(표면 기본 인스턴스·shading model·블렌드·절차/애니메이션), 생성 스크립트가 메시 glb·이름표 atlas·머티리얼 원천·임포트 명령을 만듦, 맵은 로직 경로로 에셋을 찾음, 확인은 capture 자체 확인과 엔진 호스트 자동 검사, 단계 SC1–SC5 |
 | 98(초안) | 2026-12-11 | 6.13절 LUT 값 대조 리뷰 반영: `M_NoiseLut` z 5.5·SimplexTex Levels 2·GradientTex RepeatSize 8(레벨 루프·wrap·강제 타일링을 값으로 확인), 3D 허용 0.05(유도한 상계), NaN은 어긋남, 2D +0.5 texel은 값 대조 밖임을 적음 |
 | 97(초안) | 2026-12-11 | 6.13절 LUT 값 대조 구현(MPQ-NoiseTexture 후속 b2): `M_NoiseLut`·noise 장면·CPU 기준(`MaterialSceneNoise`), 장면 전 내장 팩 텍스처 내용 확인. 첫 실행이 렌더러의 시스템 텍스처 pass 선언 누락을 찾아 Renderer에 넘겼고(개정 204에서 고침), 수정 뒤 일곱 장치 모두 통과(최대 오차 2D 0.0028, 3D 0.022) — 허용은 그대로 |
 | 96(초안) | 2026-12-11 | 6.13절 LUT 값 대조(MPQ-NoiseTexture 후속 b) 설계: 시험 머티리얼 `M_NoiseLut`·noise 장면(coverage 장면 배치, Forward+·Deferred)·CPU 기준(RenderBase 표 byte로 UE 식)·허용(2D 0.02, 3D 0.1 — 필터 가중치 양자화 상계)·표준편차 하한. 16장 MUT2(UI pass noise 시스템 텍스처 공급 — 같은 날 UI 세션이 충족, UiToolkit 41.17절) |
