@@ -127,7 +127,7 @@ Result<String> ResolveText(const Text& text, const TextContextSnapshot& context,
   - 반환은 `Result<ResolvedText>`(문자열과 진단)다 — 위 코드의 `Result<String>`이 아니다. 진단을 쓰는 곳(시험·셸 Warning)이 있다.
   - `Rules()`(`CultureRules`)는 LZ4에서 더한다. 그때까지 숫자·복수형은 임시 영어 규칙이다.
   - **사슬 조회**: 문구마다 사슬 앞에서부터 보며 같은 TextId이고 sourceRevision이 맞는 첫 번역을 쓴다. 맞는 번역이 없으면 원문이다. 어느 단계에 같은 TextId가 있었으면 stale, 없었으면 missing을 하나 센다. **빈 사슬(원문 언어)은 찾지 않고 세지 않는다**(원문이 정상 표시다 — 전에는 무효 catalog가 missing을 셌다). catalog 조회 작업량은 지금처럼 항목마다 1이다(이진 탐색은 LZ3 catalog 재구성 — 7.6절).
-  - (언어, TextId)마다 한 번 남기는 로그(8.7절)는 TextService와 함께 LZ3에서 한다. 그때 낡음·없음이 난 사슬 단계도 진단에 싣는다(지금 `ResolveLocalizedText`의 Warning은 "사슬 첫 culture부터"라고만 적는다).
+  - (언어, TextId)마다 한 번 남기는 로그(8.7절)는 TextService와 함께 LZ3에서 한다. 그때 낡음·없음이 난 사슬 단계도 진단에 싣는다(전의 `ResolveLocalizedText` Warning은 LZ2c2에서 함께 지웠다. LZ2c2부터 LZ3까지는 번역이 낡거나 없어 원문으로 떨어져도 로그가 없다 — 이 기간에는 번역 catalog를 싣지 않으므로 드러나는 일이 없다).
 - Format 이력은 패턴과 인자 값(Text·숫자)을 그대로 가지고 있으므로, 언어가 바뀌면 같은 이력을 새 catalog·규칙으로 다시 푼다. 복수형·조사도 다시 고른다.
 - 진단(`missingTranslations`·`staleTranslations`)은 지금과 같다. 로그는 (언어, TextId)마다 한 번만 남긴다(같은 문구가 매 프레임 Warning을 내지 않게, 8.7절).
 - 결과가 `Result`인 것은 해석 한도(`TextResolveLimits` — 깊이·작업량) 초과 때문이다. 할당 실패는 Fatal이다(4.8절).

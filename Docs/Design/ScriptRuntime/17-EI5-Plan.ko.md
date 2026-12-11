@@ -54,4 +54,4 @@
   - **make:** `MakeLiteral`에서 묶음 id로 값을 결과 창 0번에 만든다. 부작용 없는 결정적 생성이다(VmHost 계약 — 초기값 캡처가 부른다).
 - **등록:** 공급자는 모듈 적재 전에 runtime에 등록한다(host 정의 이벤트 `DefineHostEvent`와 같은 시점 규칙 — f3e). 시스템 bridge는 11장 방침대로 `Script<기능>` 모듈(의존을 더하는 경우) 또는 ScriptWorld(World만 쓰는 경우)가 등록한다. 같은 종류를 두 번 등록하면 AlreadyExists다.
 - **공급자 없는 종류:** 링크가 "no literal provider for '<종류>' (registered by <단계>)" 원인으로 거부한다(지금처럼 실패하되 원인이 구체적이다).
-- **세부는 EI5a 설계에서 정한다:** 공급자 함수 모양·수명(runtime마다 또는 공유 — g2 공유 등록과의 관계), 이름 번호 표(Tag·Name 값과 `AppendName`), 초기값 캡처에서의 make.
+- **세부는 EI5a 설계에서 정한다(18장 22절에서 정함):** 공급자 함수 모양·수명(runtime마다 또는 공유 — g2 공유 등록과의 관계), 이름 번호 표(Tag·Name 값과 `AppendName`), 초기값 캡처에서의 make.

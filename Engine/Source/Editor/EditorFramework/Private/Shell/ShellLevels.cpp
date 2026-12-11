@@ -32,21 +32,21 @@ constexpr int32 PromptDiscardButton = 1;
 constexpr StringView TitleSeparator = " - ";
 constexpr StringView TitleDirtyMark = "*";
 
-constexpr TextLiteral UndoText = Loc("Strata.Levels.Menu.Undo", "Undo");
-constexpr TextLiteral UndoTitleText = Loc("Strata.Levels.Menu.UndoTitle", "Undo {Title}");
-constexpr TextLiteral RedoText = Loc("Strata.Levels.Menu.Redo", "Redo");
-constexpr TextLiteral RedoTitleText = Loc("Strata.Levels.Menu.RedoTitle", "Redo {Title}");
-constexpr TextLiteral PromptTitleText = Loc("Strata.Levels.Prompt.Title", "Save Changes");
+constexpr TextLiteral UndoText = Loc("Levels.Menu.Undo", "Undo");
+constexpr TextLiteral UndoTitleText = Loc("Levels.Menu.UndoTitle", "Undo {Title}");
+constexpr TextLiteral RedoText = Loc("Levels.Menu.Redo", "Redo");
+constexpr TextLiteral RedoTitleText = Loc("Levels.Menu.RedoTitle", "Redo {Title}");
+constexpr TextLiteral PromptTitleText = Loc("Levels.Prompt.Title", "Save Changes");
 constexpr TextLiteral PromptMessageText =
-    Loc("Strata.Levels.Prompt.Message", "Save changes to ''{Name}''?");
-constexpr TextLiteral PromptSaveText = Loc("Strata.Levels.Prompt.Save", "Save");
-constexpr TextLiteral PromptDiscardText = Loc("Strata.Levels.Prompt.Discard", "Don''t Save");
-constexpr TextLiteral PromptCancelText = Loc("Strata.Levels.Prompt.Cancel", "Cancel");
-constexpr TextLiteral ErrorTitleText = Loc("Strata.Levels.Error.Title", "Level");
+    Loc("Levels.Prompt.Message", "Save changes to ''{Name}''?");
+constexpr TextLiteral PromptSaveText = Loc("Levels.Prompt.Save", "Save");
+constexpr TextLiteral PromptDiscardText = Loc("Levels.Prompt.Discard", "Don''t Save");
+constexpr TextLiteral PromptCancelText = Loc("Levels.Prompt.Cancel", "Cancel");
+constexpr TextLiteral ErrorTitleText = Loc("Levels.Error.Title", "Level");
 constexpr TextLiteral OpenFailedText =
-    Loc("Strata.Levels.Error.Open", "The level could not be opened ({Error}, {Diagnostic}).");
+    Loc("Levels.Error.Open", "The level could not be opened ({Error}, {Diagnostic}).");
 constexpr TextLiteral SaveFailedText =
-    Loc("Strata.Levels.Error.Save", "The level could not be saved ({Error}, {Diagnostic}).");
+    Loc("Levels.Error.Save", "The level could not be saved ({Error}, {Diagnostic}).");
 
 // 실패 문구다(오류 코드와 진단 코드 이름).
 Text FailureText(const TextLiteral& pattern, ErrorCode error,

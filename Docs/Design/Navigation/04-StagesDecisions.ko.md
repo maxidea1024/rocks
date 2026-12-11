@@ -375,6 +375,12 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
   - 위치가 비유한인 invoker는 그 갱신에서 건너뛴다(등록은 둔다). 빠진 좌표의 빈 tile은 빈 형상 `BuildTile`로 만든다.
   - 빠진·더한 좌표는 (y, x) 순으로 다룬다(대기 도착 차례가 결정적이다).
   - 경계를 바꾼 Tick은 갱신 뒤라, 넓어진 경계 좌표는 그다음 Tick 갱신이 더한다.
+- 리뷰 반영(개정 33):
+  - 전체 빌드는 navmesh를 새로 바꾼 agent만 활성 집합을 비운다(M1). Build가 실패해 이전 navmesh를 둔 agent는 집합이 그대로 맞으므로 두고, 이 빌드가 비운 대기·dirty 영역 대신 활성 좌표를 모두 다시 짓는다(할당 실패면 다음 Tick 전체 다시 짓기).
+  - 등록은 이 World의 살아 있는 Actor만 받는다(null·component·회수·파괴 요청은 `InvalidArgument` Warning — L2).
+  - 위치가 비유한인 invoker는 invoker마다 처음 한 번 Warning이다(다시 등록하면 다시 알린다 — L3).
+  - 미룸: `ScanInvoker`가 좌표마다 모든 경계의 tile 범위를 다시 센다(L4). 성능만의 문제라 측정 뒤 경계별 범위 캐시를 정한다.
+  - 시험 보강(L1·L5): 원점이 바뀌는 전체 다시 짓기, Build 실패 뒤 이전 navmesh 유지, 짓는 중 빠졌다 다시 드는 좌표.
 
 ### 4.11 개정 이력
 
@@ -406,6 +412,7 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 30(2026-12-11): NV4c 상세 — invoker 입력 접점(`NavInvokerSettings`·`RegisterNavigationInvoker`), 활성 tile 모드 조건(Static·Editor 제외), 갱신 주기·순서, 활성 집합 생성·유지 범위(UE `UpdateActiveTiles`), 경계 밖 좌표 제외, 빠진 좌표 지움·짓는 중 결과 버림, 활성 모드 전체 빌드, invoker seed, 차이 23·24, 시험.
 - 개정 31(2026-12-11): NV4c 교차검증 반영 — 활성 모드 전체 빌드는 집합을 비우고 바로 갱신(M1 — 원점이 바뀜), 경계 바뀜 좌표는 바꾸기 전 집합으로 거른 뒤 상한을 셈·경계 바뀜 뒤 바로 갱신(M2·L5·L6), 살피는 범위는 UE 식(M3)·경계 tile 외접 범위와 교집합(M4), invoker seed·갱신·WP 차이 23에(L1), 활성 모드 아님 로그 이유별(L2), 지움 반경 올림 Verbose(L3), agent 상한 32(L4), 시험 보강(L7).
 - 개정 32(2026-12-11): NV4c 구현 반영 — Debug 로그, `NotReady`·`UsesActiveTiles`, 문맥 `TileWidth`·`Origin`·`IsBoundsTile`·`BoundsTileRange`와 비공개 `NavBoundsTiles.h`, 비유한 위치 건너뜀, 좌표 순 처리, 경계 바뀜 다음 Tick 더함.
+- 개정 33(2026-12-11): NV4c 리뷰 반영 — 이전 navmesh를 둔 agent는 활성 집합 유지·다시 짓기(M1), 등록은 살아 있는 Actor만(L2), 비유한 위치 Warning(L3), 경계 범위 캐시 미룸(L4), 시험 보강(L1·L5).
 - 개정 29(2026-12-11): NV4b 리뷰 반영 — GC 병렬 표식 참여자 합류·회수(GC 설계 개정 17)로 tile job이 STW를 늘리지 않음(M1), gate 기다리기 전 job 단언(L1), 실행 중 버림 시험 문구(L2), 시험 접점은 job에 담음(L3), 경계에서 빠진 좌표는 job(L4), 굶음은 이어진 Tick(L5), 버린 뒤 직접 `Rebuild` 실패는 다음 Tick 다시 짓기(L6).
 - 개정 28(2026-12-11): NV4b 구현 반영 — 시험 접점 공개 헤더 `NavTileJobTestHooks.h`(`beforeBuild`·`failSubmit`), `maxSimultaneousTileJobs` 1 미만은 층 거부, 상한이 찬 agent는 형상 없는 좌표도 다음 Tick, 시험 목록(막힌 worker 동안 파괴 금지).
 - 개정 27(2026-12-11): NV4b 교차검증 반영 — 동기 경로도 짓는 중 좌표를 건너뜀(M1), 공유 scheduler라 모든 agent 짓는 중 합 상한 min(worker 수, 설정)·시작 agent 돌림(M2), 경계 바뀜 한 Tick 옛 tile 수렴(L1), 실행 중 시험 접점(L2), 다 지음 = 대기 + 짓는 중(L3), `Submit` 굶음 Warning(L4), 문맥 캐시·사본 OOM(L5), seed 없음은 경계 합 중심·seed 비움(L6), 형상 없는 좌표는 job 없이(L7).

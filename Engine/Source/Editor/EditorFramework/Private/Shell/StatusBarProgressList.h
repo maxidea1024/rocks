@@ -7,6 +7,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
+#include <Localization/Text.h>
 #include <UiCore/Styles/StyleBrush.h>
 
 namespace rocks::ui {
@@ -45,9 +46,9 @@ class StatusBarProgressList {
 public:
     using CancelAction = Delegate<void(ProgressTaskId)>;
 
-    // cancelText는 단추 글자(셸 문자열 — 셸 화면보다 오래 산다)다.
+    // cancelText는 단추 글자다(복제해 쥐고 단추 레이블에 묶는다 — 그 창의 언어로 보인다).
     StatusBarProgressList(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                          const StatusBarProgressListStyle& style, StringView cancelText,
+                          const StatusBarProgressListStyle& style, const Text& cancelText,
                           CancelAction&& onCancel) noexcept;
 
     StatusBarProgressList(const StatusBarProgressList&) = delete;
@@ -95,7 +96,7 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     StatusBarProgressListStyle style_;
-    StringView cancelText_;
+    Text cancelText_;
     CancelAction onCancel_;
     SharedPtr<ui::Element> root_;
     SharedPtr<ui::VerticalStack> stack_;

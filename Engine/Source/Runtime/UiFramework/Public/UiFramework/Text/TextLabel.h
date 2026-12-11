@@ -108,6 +108,16 @@ public:
     Result<void> Arrange(const Geometry& geometry) noexcept override;
     Result<void> SetParagraphStyle(const text::ParagraphMetrics& metrics, Vec2 shadowOffset,
                                    LinearColor shadowColor) noexcept;
+    // 글자 외곽선이다(UE FSlateFontInfo::OutlineSettings — Docs/Design/UiToolkit 45.2절). 그림자 →
+    // 외곽선 → 채움 순으로 그리고, 외곽선 두께만큼 문단 네 변에 여백을 둔다(줄 높이는 그대로).
+    // 글꼴 지정으로 셰이핑하는 길(BindText·RefreshText·FontText::SetText(FontStyle))은 셰이핑 뒤
+    // 그 지정의 외곽선을 넣으므로, 직접 부르는 것은 SetShapedText로 넣은 글자에만 남는다. 두께가
+    // 0–MaxFontOutlineSize 밖·비유한이거나 색이 무효면 InvalidArgument다.
+    //
+    // 사용 예:
+    //   (void)label->SetOutline({.size = 2, .color = ColorRef::Specified({0, 0, 0, 1})});
+    Result<void> SetOutline(const FontOutline& outline) noexcept;
+    const FontOutline& GetOutline() const noexcept;
     void SetDecoration(bool underline, bool strikeThrough) noexcept;
     float LineStride() const noexcept;
     Result<void> SetMinDesiredWidth(float width) noexcept;
@@ -225,18 +235,29 @@ private:
     Result<void> Reflow(Span<const text::TextCluster> clusters, Span<const LabelGlyph> glyphs,
                         float width, float lineHeight, text::TextAlignment alignment,
                         bool rightToLeft, float alignmentWidth, text::TextWrapPolicy policy,
-                        const text::ParagraphMetrics& metrics, Vec2 shadowExtent,
+                        const text::ParagraphMetrics& metrics, Vec4 inkMargin,
                         float baseline) noexcept;
     Result<void> ReflowCurrent() noexcept;
     // 지금 배치 영역으로 말줄임 표(visibleRuns_·markers_)를 다시 만든다(Arrange — 27.9절).
     Result<void> PlanElision() noexcept;
 
+    // 구간별 그리기 단계다. 단계마다 모든 줄·구간을 그린 뒤 다음 단계로 간다(다음 줄 외곽선이
+    // 윗줄 채움을 덮지 않게 — 45.2절 7항).
+    enum class SpanPhase : uint8 {
+        // 바탕 highlight·선택 바탕
+        Background,
+        // 글자 외곽선
+        Outline,
+        // 글리프·밑줄·취소선
+        Content
+    };
+
     Result<void> PaintOverflow(PaintList& list, int32 layer) const noexcept;
-    // 줄의 시각 구간 [first, first + count)를 바탕 → 글리프 → 밑줄·취소선 순으로 그린다. area는
-    // 이동량을 더한 레이블 영역이다.
+    // 줄의 시각 구간 [first, first + count)의 phase 단계를 그린다. area는 이동량을 더한 레이블
+    // 영역이다.
     Result<void> PaintSpan(PaintList& list, const Geometry& area, int32 layer,
-                           const text::TextLine& line, usize first, usize count,
-                           LinearColor color) const noexcept;
+                           const text::TextLine& line, usize first, usize count, LinearColor color,
+                           SpanPhase phase) const noexcept;
     // 선택 바탕을 그린다(바탕 highlight 다음, 글리프 앞 — 27.8절).
     Result<void> PaintSelection(PaintList& list, const Geometry& area, int32 layer,
                                 const text::TextLine& line, usize firstIndex,
@@ -247,12 +268,24 @@ private:
     Result<void> PaintGlyphSpans(PaintList& list, const Geometry& area, int32 layer,
                                  const text::TextLine& line, usize first, usize count,
                                  LinearColor color) const noexcept;
+    // glyphs의 그림자를 tint로 그린다. geometry는 그림자 offset을 더한 자리다. 그림자에 외곽선을
+    // 쓰면 외곽선 글리프로 그리고, 채움 분리일 때만 채움 글리프도 그린다(45.2절 9항).
+    Result<void> PaintShadowGlyphs(PaintList& list, const Geometry& geometry,
+                                   Span<const PaintGlyph> glyphs, LinearColor tint,
+                                   int32 layer) const noexcept;
+    // glyphs의 외곽선을 외곽선 색으로 그린다(외곽선이 없으면 아무것도 하지 않는다).
+    Result<void> PaintOutlineGlyphs(PaintList& list, const Geometry& geometry,
+                                    Span<const PaintGlyph> glyphs, int32 layer) const noexcept;
+    PaintGlyphOutline RasterOutline() const noexcept;
     Result<void> PaintDecorations(PaintList& list, const Geometry& area, int32 layer,
                                   const text::TextLine& line, usize first,
                                   usize count) const noexcept;
     // 클러스터별 색·바탕이 있어 구간마다 나눠 그려야 하는지다.
     bool HasClusterPaint() const noexcept;
     float ParagraphBaseline() const noexcept;
+    // 지금 그림자·외곽선이 차지하는 문단 여백(왼쪽·위·오른쪽·아래)이다(45.2절 4항 — 배치·재기·
+    // 말줄임이 같은 값을 쓴다).
+    Vec4 CurrentInkMargin() const noexcept;
 
     Allocator& allocator_;
     String source_;
@@ -273,6 +306,7 @@ private:
     text::ParagraphMetrics metrics_{};
     Vec2 shadowOffset_{};
     LinearColor shadowColor_{0, 0, 0, 0};
+    FontOutline outline_{};
     bool underline_ = false;
     bool strikeThrough_ = false;
     ColorRef color_{ColorSource::Foreground};
