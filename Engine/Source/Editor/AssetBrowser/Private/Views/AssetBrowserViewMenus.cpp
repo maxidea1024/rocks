@@ -1,21 +1,26 @@
 #include "AssetBrowserView.h"
 
 #include "../Actions/AssetBrowserActions.h"
+#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserMenus.h"
+#include "AssetBrowserTexts.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <Localization/Loc.h>
+#include <ToolElements/Controls/ActionButton.h>
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Popups/TextToolTip.h>
 #include <UiFramework/Text/CommonText.h>
 
 // Asset Browser 문맥 메뉴다(Docs/Design/RocksStrata 25장 STD82·25.5절 7): 메뉴 등록부의 항목·빈
-// 자리 메뉴를 이 본체를 문맥 객체로 채우고, 묶음마다 글·켜짐을 지금 고른 것과 기록에서 정한다.
+// 자리·Add 메뉴(33.12절 4)를 이 본체를 문맥 객체로 채우고, 묶음마다 글·켜짐을 지금 고른 것과
+// 기록에서 정한다.
 namespace rocks::editor {
 
 namespace {
@@ -34,9 +39,20 @@ constexpr TextLiteral CopyReferenceToolTipText =
 constexpr TextLiteral ImportToMenuText =
     Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
 constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
-constexpr TextLiteral NewLevelMenuText = Loc("AssetBrowser.Menu.NewLevel", "New Level");
+// Add 단추·New Folder 문구다(33.12절 4 — UE SContentBrowser·NewAssetOrClassContextMenu).
+constexpr TextLiteral AddText = Loc("AssetBrowser.Add", "Add");
+constexpr TextLiteral AddToolTipText =
+    Loc("AssetBrowser.AddToolTip", "Create new content in {Folder}...");
+constexpr TextLiteral AddCannotWriteText =
+    Loc("AssetBrowser.AddCannotWrite", "Cannot write to path {Folder}...");
+constexpr TextLiteral NewFolderMenuText = Loc("AssetBrowser.Menu.NewFolder", "New Folder");
+constexpr TextLiteral NewFolderToolTipText =
+    Loc("AssetBrowser.Menu.NewFolderToolTip", "Create a new folder in {Folder}.");
+constexpr TextLiteral NewFolderCannotText =
+    Loc("AssetBrowser.Menu.NewFolderCannot", "Cannot create new folders in {Folder}.");
 constexpr TextLiteral ReimportWithNewFileMenuText =
     Loc("AssetBrowser.Menu.ReimportWithNewFile", "Reimport with New File...");
+
 Delegate<bool()> AssetMenuEnabled(bool enabled) noexcept {
     return Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; });
 }
@@ -74,18 +90,35 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
-    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *contextMenu_);
-    if (!context) {
-        return Result<SharedPtr<ui::Element>>::Failure(context.Error());
-    }
-
     // 빈 자리면 빈 자리 메뉴, 항목이면 항목 메뉴다(25장 STD82). 고른 것이 모두 에셋이고 공통
     // 종류가 있으면 그 종류 메뉴다(33.11절 3 — 항목 메뉴를 부모로 물려받는다).
     String kindMenu(allocator_);
     const StringView name = menuKey_ == 0                 ? AssetBrowserAreaContextMenuName
                             : SelectionKindMenu(kindMenu) ? kindMenu.View()
                                                           : AssetBrowserItemContextMenuName;
-    ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
+    return MakeRegisteredMenu(name, *contextMenu_);
+}
+
+Result<SharedPtr<ui::Element>> AssetBrowserView::MakeAddMenu() noexcept {
+    // Add 단추는 지금 폴더 대상이다(33.12절 4 — 빈 자리 메뉴와 같은 묶음).
+    if (menus_ == nullptr || !add_) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser Add menu needs the shell menu registry");
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    menuKey_ = 0;
+    menuUser_ = 0;
+    return MakeRegisteredMenu(AssetBrowserAddNewContextMenuName, *add_);
+}
+
+Result<SharedPtr<ui::Element>>
+AssetBrowserView::MakeRegisteredMenu(StringView name, ui::MenuAnchor& owner) noexcept {
+    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, owner);
+    if (!context) {
+        return Result<SharedPtr<ui::Element>>::Failure(context.Error());
+    }
+
+    ui::MenuBuilder menu(context.Value(), &owner);
     MenuFillContext fill;
     Result<void> filled = fill.Add(*this);
     if (filled) {
@@ -94,7 +127,7 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
 
     if (!filled) {
         Log::Warning(LogAssetBrowser,
-                     "The Asset Browser context menu could not be filled ({Error})",
+                     "The Asset Browser menu '{Menu}' could not be filled ({Error})", name,
                      ErrorCodeName(filled.Error()));
         return Result<SharedPtr<ui::Element>>::Failure(filled.Error());
     }
@@ -126,25 +159,42 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
             ShortcutOf(GenericRedoCommand));
         break;
     }
-    case AssetBrowserMenuSection::Create:
+    case AssetBrowserMenuSection::NewFolder: {
+        // 지금 폴더 안이다(33.12절 4 — 쓸 수 없으면 꺼지고 툴팁이 이유).
+        const bool enabled = CanCreateFolderAt(0);
+        const StringView path = FolderPathAt(0);
+        const Text folder = path.IsEmpty() ? Text(AssetBrowserAllText) : Text::FromValue(path);
+        menu.AddEntry(NewFolderMenuText,
+                      {.execute = Delegate<void()>::CreateLambda(
+                           [self, user]() noexcept { self->CreateFolderAt(0, user); }),
+                       .canExecute = AssetMenuEnabled(enabled),
+                       .toolTip = Text::Format(enabled ? NewFolderToolTipText : NewFolderCannotText,
+                                               {{"Folder", folder}})});
+        break;
+    }
+    case AssetBrowserMenuSection::GetContent:
         menu.AddEntry(
             Text::Format(ImportToMenuText, {{"Folder", Text::FromValue(ImportFolderPath())}}),
             {.execute =
                  Delegate<void()>::CreateLambda([self]() noexcept { self->OpenImportDialog(); }),
              .canExecute = AssetMenuEnabled(CanImportHere())});
-        menu.AddEntry(NewLevelMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->CreateLevelAt(0, user); }),
-                       .canExecute = AssetMenuEnabled(CanCreateLevelAt(0))});
+        break;
+    case AssetBrowserMenuSection::NewBasicAsset:
+        // 만들 수 있는 Basic 종류다(33.12절 5 — 셸 LevelAsset 등).
+        FillNewAssetEntries(menu, true);
+        break;
+    case AssetBrowserMenuSection::NewAdvancedAsset:
+        // Basic 밖 범주 하위 메뉴다(없으면 비어 머리글도 보이지 않는다 — 빈 묶음 규칙).
+        FillNewAssetEntries(menu, false);
         break;
     case AssetBrowserMenuSection::Folder: {
-        // 폴더 카드면 그 폴더 안에 새 레벨을 만든다(24장 STD68).
+        // 폴더 카드면 그 폴더 안에 새 폴더를 만든다(33.12절 4).
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
         if (entry.IsValid() && entry.folder) {
-            menu.AddEntry(NewLevelMenuText,
+            menu.AddEntry(NewFolderMenuText,
                           {.execute = Delegate<void()>::CreateLambda(
-                               [self, key, user]() noexcept { self->CreateLevelAt(key, user); }),
-                           .canExecute = AssetMenuEnabled(CanCreateLevelAt(key))});
+                               [self, key, user]() noexcept { self->CreateFolderAt(key, user); }),
+                           .canExecute = AssetMenuEnabled(CanCreateFolderAt(key))});
         }
         break;
     }
@@ -212,14 +262,55 @@ bool AssetBrowserView::CheckContextMenus() noexcept {
 
     const StringView itemSections[] = {AssetBrowserFolderSection, AssetBrowserEditSection,
                                        AssetBrowserReimportSection, AssetBrowserExploreSection};
-    const StringView areaSections[] = {AssetBrowserHistorySection, AssetBrowserCreateSection};
+    const StringView addSections[] = {AssetBrowserNewFolderSection, AssetBrowserGetContentSection,
+                                      AssetBrowserNewBasicAssetSection,
+                                      AssetBrowserNewAdvancedAssetSection};
+    const StringView areaSections[] = {AssetBrowserNewFolderSection, AssetBrowserGetContentSection,
+                                       AssetBrowserNewBasicAssetSection,
+                                       AssetBrowserNewAdvancedAssetSection,
+                                       AssetBrowserHistorySection};
     expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserItemContextMenuName, itemSections,
                                 sizeof(itemSections) / sizeof(itemSections[0])),
            "the asset context menu has the folder, edit, reimport and explore sections");
     expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserAreaContextMenuName, areaSections,
                                 sizeof(areaSections) / sizeof(areaSections[0])),
-           "the empty-space context menu has the history and create sections");
+           "the empty-space context menu inherits the Add menu and ends with history");
+    expect(AssetMenuSectionsAre(*menus_, allocator_, AssetBrowserAddNewContextMenuName, addSections,
+                                sizeof(addSections) / sizeof(addSections[0])),
+           "the Add menu has the folder, get content, basic and advanced sections");
     return passed;
+}
+
+Result<SharedPtr<ui::ActionButton>> AssetBrowserView::MakeAddButton() noexcept {
+    // "+ Add" 단추다(UE ContentBrowserMenus SPositiveActionButton — 늘 켜짐, 메뉴 안 항목이
+    // 꺼진다).
+    auto button = SharedPtr<ui::ActionButton>::TryMake(allocator_, allocator_, shaper_);
+    if (!button) {
+        return button;
+    }
+
+    auto ready = button.Value()->Initialize(
+        {.kind = ui::ActionButtonKind::Positive,
+         .text = AddText,
+         .makeMenu = ui::MenuAnchor::MenuFactory::CreateRaw(this, &AssetBrowserView::MakeAddMenu)});
+    return ready ? Move(button) : Result<SharedPtr<ui::ActionButton>>::Failure(ready.Error());
+}
+
+void AssetBrowserView::UpdateAddToolTip() noexcept {
+    if (!add_) {
+        return;
+    }
+
+    // 쓸 수 있는 곳은 `/Game` 아래다(UE GetAddNewToolTipText — 동작 중인지는 보지 않는다).
+    const StringView path = FolderPathAt(0);
+    const Text folder = path.IsEmpty() ? Text(AssetBrowserAllText) : Text::FromValue(path);
+    const bool writable = IsAssetBrowserGamePath(path) && session_.CanImport();
+    const Text tip =
+        Text::Format(writable ? AddToolTipText : AddCannotWriteText, {{"Folder", folder}});
+    if (auto set = ui::SetTextToolTip(*add_, allocator_, shaper_, tip); !set) {
+        Log::Warning(LogAssetBrowser, "The Asset Browser Add tooltip could not be set ({Error})",
+                     ErrorCodeName(set.Error()));
+    }
 }
 
 } // namespace rocks::editor

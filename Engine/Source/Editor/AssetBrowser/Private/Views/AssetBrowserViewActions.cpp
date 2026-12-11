@@ -98,7 +98,8 @@ AssetBrowserMenuState AssetBrowserView::MenuState() const noexcept {
     bool assets = true;
     for (const uint64 key : keys) {
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-        if (!entry.IsValid()) {
+        // 이름 짓는 중인 새 에셋 임시 항목은 아직 없는 에셋이다(조작 없음).
+        if (!entry.IsValid() || IsPendingCreate(key)) {
             return {};
         }
 
@@ -219,6 +220,32 @@ bool AssetBrowserView::ValidateName(uint64 key, StringView name, Text& error) co
 
 void AssetBrowserView::CommitRename(uint64 key, StringView name,
                                     ui::TextCommitReason reason) noexcept {
+    // 새 에셋 임시 항목은 Enter면 만들고 Esc·초점 잃음이면 버린다(33.12절 5). 배치 중 Enter는
+    // 이름 바꾸기와 같이 배치 끝으로 미룬다. 배치 중 초점 잃음은 행 회수가 뺏은 것이라 버리지 않고
+    // 배치 끝에서 이름 편집을 다시 연다.
+    if (IsPendingCreate(key)) {
+        if (arranging_) {
+            if (reason != ui::TextCommitReason::Enter) {
+                reopenCreate_ = true;
+                return;
+            }
+
+            if (!commitName_.TryAssign(name)) {
+                Log::Warning(LogAssetBrowser, "The Asset Browser could not keep the new asset "
+                                              "name during layout; naming continues");
+                commitName_.Clear();
+                reopenCreate_ = true;
+                return;
+            }
+
+            commitKey_ = key;
+            return;
+        }
+
+        FinishCreateAsset(name, reason == ui::TextCommitReason::Enter);
+        return;
+    }
+
     if (reason == ui::TextCommitReason::Cleared) {
         return;
     }
@@ -651,6 +678,26 @@ ui::PointerReply AssetBrowserView::OnPointerEvent(const ui::PointerEvent& event)
     return {.handled = true};
 }
 
+void AssetBrowserView::ArrangePendingForSelfTest() noexcept {
+    const ui::Geometry placed = GetGeometry();
+    const ui::Geometry geometry =
+        placed.size.x > 0 && placed.size.y > 0
+            ? placed
+            : ui::Geometry::Root(SelfTestArrangeSize, ui::AffineTransform2D{1, 0, 0, 1, 0, 0});
+    for (uint32 pass = 0; pendingKey_ != 0 && pass <= AssetBrowserRevealMaxArranges; ++pass) {
+        InvalidateLayout();
+        if (auto arranged = Arrange(geometry); !arranged) {
+            Log::Warning(LogAssetBrowser, "The Asset Browser self-test layout failed ({Error})",
+                         ErrorCodeName(arranged.Error()));
+        }
+    }
+
+    // 정한 크기로 배치했으면 다음 실제 배치가 다시 하게 둔다(행은 그때까지 남는다).
+    if (placed.size.x <= 0 || placed.size.y <= 0) {
+        InvalidateLayout();
+    }
+}
+
 bool AssetBrowserView::CheckActions() noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView check) noexcept {
@@ -738,19 +785,7 @@ bool AssetBrowserView::CheckActions() noexcept {
            "the Rename chord runs the Asset Browser Rename command");
     expect(ShortcutOf(GenericDeleteCommand).key == input::Key::Delete,
            "the Asset Browser menu shows the Delete binding");
-    const ui::Geometry placed = GetGeometry();
-    const ui::Geometry geometry =
-        placed.size.x > 0 && placed.size.y > 0
-            ? placed
-            : ui::Geometry::Root(SelfTestArrangeSize, ui::AffineTransform2D{1, 0, 0, 1, 0, 0});
-    for (uint32 pass = 0; pendingKey_ != 0 && pass <= AssetBrowserRevealMaxArranges; ++pass) {
-        InvalidateLayout();
-        if (auto arranged = Arrange(geometry); !arranged) {
-            Log::Warning(LogAssetBrowser, "The Asset Browser self-test layout failed ({Error})",
-                         ErrorCodeName(arranged.Error()));
-        }
-    }
-
+    ArrangePendingForSelfTest();
     AssetBrowserAssetRow* row = AssetRowFor(asset->viewKey);
     ui::InlineEditableText* editor = row ? row->NameEditor() : nullptr;
     expect(editor != nullptr && editor->IsInEditMode() && !editor->IsReadOnly(),
@@ -760,10 +795,6 @@ bool AssetBrowserView::CheckActions() noexcept {
         expect(!editor->IsInEditMode() && editor->IsReadOnly() &&
                    editor->GetText() == asset->Name(),
                "Escape restores the name and the read-only label");
-    }
-
-    if (placed.size.x <= 0 || placed.size.y <= 0) {
-        InvalidateLayout();
     }
 
     return passed;

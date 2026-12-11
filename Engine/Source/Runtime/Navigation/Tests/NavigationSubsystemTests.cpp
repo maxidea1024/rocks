@@ -37,6 +37,7 @@
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
 #include <Platform/Atomics.h>
+#include <Platform/PlatformMath.h>
 #include <Platform/Sync.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Actor.generated.h>
@@ -455,6 +456,15 @@ TEST(NavSubsystem_NoBoundsVolume) {
     CHECK(navigation->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0})).result ==
           NavQueryResult::Error);
     CHECK(navigation->ProjectPoint({0.0, 0.0, 0.0}).Error() == ErrorCode::NotReady);
+
+    // crowd 따라가기 조회도 navmesh 없음이다(7.6절 NV7b1 — agent 0은 있다).
+    constexpr NavPolyRef anyPoly = 1;
+    CHECK(navigation->PolyCenter(0, anyPoly).Error() == ErrorCode::NotReady);
+    CHECK(navigation->ClosestPointOnPoly(0, anyPoly, Vec3d::Zero()).Error() == ErrorCode::NotReady);
+    Vec3d start;
+    Vec3d end;
+    CHECK(!navigation->LinkEndPoints(0, anyPoly, start, end));
+    CHECK(navigation->Crowd() == nullptr);
 }
 
 TEST(NavSubsystem_EditorWorldBuildsOnRequest) {
@@ -623,6 +633,15 @@ TEST(NavSubsystem_QueriesAfterDeinitialize) {
           NavQueryResult::Error);
     CHECK(navigation->ProjectPoint({0.0, 0.0, 0.0}).Error() == ErrorCode::NotReady);
     CHECK(navigation->Rebuild().Error() == ErrorCode::NotReady);
+
+    // crowd 따라가기 조회도 agent가 없어 NotReady다(7.6절 NV7b1 — 범위 밖 InvalidArgument가
+    // 아니다).
+    constexpr NavPolyRef anyPoly = 1;
+    CHECK(navigation->PolyCenter(0, anyPoly).Error() == ErrorCode::NotReady);
+    CHECK(navigation->ClosestPointOnPoly(0, anyPoly, Vec3d::Zero()).Error() == ErrorCode::NotReady);
+    Vec3d start;
+    Vec3d end;
+    CHECK(!navigation->LinkEndPoints(0, anyPoly, start, end));
 }
 
 TEST(NavSubsystem_RejectedSettingsUseDefaultAgent) {
@@ -728,6 +747,368 @@ TEST(NavSubsystem_SettingsValidate) {
     CHECK(NavigationSettings::Validate(settings));
     settings.maxSimultaneousTileJobs = 0;
     CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+}
+
+namespace {
+
+bool SameAvoidance(const NavCrowdAvoidanceConfig& a, const NavCrowdAvoidanceConfig& b) noexcept {
+    return a.velocityBias == b.velocityBias && a.desiredVelocityWeight == b.desiredVelocityWeight &&
+           a.currentVelocityWeight == b.currentVelocityWeight &&
+           a.sideBiasWeight == b.sideBiasWeight && a.impactTimeWeight == b.impactTimeWeight &&
+           a.impactTimeRange == b.impactTimeRange && a.sideBiasThreshold == b.sideBiasThreshold &&
+           a.rightSideBias == b.rightSideBias && a.customPatternIndex == b.customPatternIndex &&
+           a.adaptiveDivisions == b.adaptiveDivisions && a.adaptiveRings == b.adaptiveRings &&
+           a.adaptiveDepth == b.adaptiveDepth;
+}
+
+// 표본 count개(각도 0, 반경 1)의 패턴이다.
+NavCrowdSamplingPattern Pattern(usize count) noexcept {
+    NavCrowdSamplingPattern pattern(DataAllocator());
+    for (usize i = 0; i < count; ++i) {
+        (void)pattern.angles.TryPushBack(0.0f);
+        (void)pattern.radii.TryPushBack(1.0f);
+    }
+
+    return pattern;
+}
+
+// crowd 칸 하나를 바꾸고 Validate가 거부하는지 본 뒤 되돌린다.
+template <typename Change>
+bool CrowdRejects(NavigationSettings& settings, Change change) noexcept {
+    const NavCrowdSettings& crowd = settings.crowd;
+    const int32 maxAgents = crowd.maxAgents;
+    const float radius = crowd.maxAgentRadius;
+    const int32 avoidedAgents = crowd.maxAvoidedAgents;
+    const int32 avoidedWalls = crowd.maxAvoidedWalls;
+    const float check = crowd.navmeshCheckInterval;
+    const float optimize = crowd.pathOptimizationInterval;
+    const float clamp = crowd.separationDirClamp;
+    const float offset = crowd.pathOffsetRadiusMultiplier;
+    change(settings.crowd);
+    const bool rejected =
+        NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument;
+    settings.crowd.maxAgents = maxAgents;
+    settings.crowd.maxAgentRadius = radius;
+    settings.crowd.maxAvoidedAgents = avoidedAgents;
+    settings.crowd.maxAvoidedWalls = avoidedWalls;
+    settings.crowd.navmeshCheckInterval = check;
+    settings.crowd.pathOptimizationInterval = optimize;
+    settings.crowd.separationDirClamp = clamp;
+    settings.crowd.pathOffsetRadiusMultiplier = offset;
+    return rejected;
+}
+
+// 칸 기본 회피 설정 하나를 바꿔 번호 0에 두고 Validate가 거부하는지 본 뒤 뺀다.
+template <typename Change>
+bool AvoidanceRejects(NavigationSettings& settings, Change change) noexcept {
+    NavCrowdAvoidanceConfig config;
+    change(config);
+    if (!settings.crowd.avoidanceConfigs.TryPushBack(config)) {
+        return false;
+    }
+
+    const bool rejected =
+        NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument;
+    (void)settings.crowd.avoidanceConfigs.TryPopBack();
+    return rejected;
+}
+
+// 사용자 패턴 하나·회피 설정 두 칸·간격 0을 주는 층이다(원소의 빠진 멤버는 칸 기본).
+constexpr const char* CrowdLayer = R"({
+  "Navigation": {
+    "crowd": {
+      "maxAgents": 200,
+      "navmeshCheckInterval": 0,
+      "resolveCollisions": true,
+      "samplingPatterns": [ { "angles": [0, 1.5], "radii": [1, 0.5] } ],
+      "avoidanceConfigs": [
+        { "velocityBias": 0.5, "adaptiveDivisions": 5, "adaptiveRings": 2, "adaptiveDepth": 1 },
+        { "customPatternIndex": 0, "sideBiasWeight": 1 }
+      ]
+    }
+  }
+})";
+
+// 회피 설정이 아홉 칸인 층이다(Validate가 거부한다).
+constexpr const char* TooManyAvoidanceLayer = R"({
+  "Navigation": {
+    "crowd": { "maxAgents": 300, "avoidanceConfigs": [ {}, {}, {}, {}, {}, {}, {}, {}, {} ] }
+  }
+})";
+
+} // namespace
+
+TEST(NavSubsystem_CrowdSettingsValidate) {
+    // 기본(UE 생성자 값)은 통과한다(7.6절 NV7b1). 회피 설정 배열은 비었고 번호 0–3은 UE 품질 기본,
+    // 4–7은 칸 기본이다.
+    NavigationSettings settings(DataAllocator());
+    const NavCrowdSettings& crowd = settings.crowd;
+    CHECK(crowd.enabled);
+    CHECK(crowd.maxAgents == 50);
+    CHECK(crowd.maxAgentRadius == 100.0f);
+    CHECK(crowd.maxAvoidedAgents == 6);
+    CHECK(crowd.maxAvoidedWalls == 8);
+    CHECK(crowd.navmeshCheckInterval == 1.0f);
+    CHECK(crowd.pathOptimizationInterval == 0.5f);
+    CHECK(crowd.separationDirClamp == -1.0f);
+    CHECK(crowd.pathOffsetRadiusMultiplier == 1.0f);
+    CHECK(crowd.singleAreaVisibilityOptimization);
+    CHECK(!crowd.pruneStartedOffmeshConnections);
+    CHECK(!crowd.earlyReachTestOptimization);
+    CHECK(crowd.allowPathReplan);
+    CHECK(!crowd.resolveCollisions);
+    const NavCrowdAvoidanceConfig qualities[] = {NavCrowdAvoidanceLow, NavCrowdAvoidanceMedium,
+                                                 NavCrowdAvoidanceGood, NavCrowdAvoidanceHigh};
+    CHECK(crowd.avoidanceConfigs.IsEmpty());
+    for (uint32 i = 0; i < NavCrowdMaxAvoidanceConfigs; ++i) {
+        const NavCrowdAvoidanceConfig expected =
+            i < sizeof(qualities) / sizeof(qualities[0]) ? qualities[i] : NavCrowdAvoidanceConfig{};
+        CHECK(SameAvoidance(crowd.AvoidanceConfigAt(i), expected));
+        CHECK(SameAvoidance(NavCrowdDefaultAvoidanceConfig(i), expected));
+    }
+
+    CHECK(crowd.samplingPatterns.IsEmpty());
+    REQUIRE(NavigationSettings::Validate(settings));
+
+    // 수 칸: maxAgents 1–16383, 이웃·벽 수 0 이상(0은 된다).
+    CHECK(CrowdRejects(settings, [](NavCrowdSettings& c) { c.maxAgents = 0; }));
+    CHECK(CrowdRejects(settings, [](NavCrowdSettings& c) { c.maxAgents = NavCrowdMaxAgents + 1; }));
+    CHECK(!CrowdRejects(settings, [](NavCrowdSettings& c) { c.maxAgents = NavCrowdMaxAgents; }));
+    CHECK(!CrowdRejects(settings, [](NavCrowdSettings& c) { c.maxAgents = 1; }));
+    CHECK(CrowdRejects(settings, [](NavCrowdSettings& c) { c.maxAvoidedAgents = -1; }));
+    CHECK(CrowdRejects(settings, [](NavCrowdSettings& c) { c.maxAvoidedWalls = -1; }));
+    CHECK(!CrowdRejects(settings, [](NavCrowdSettings& c) {
+        c.maxAvoidedAgents = 0;
+        c.maxAvoidedWalls = 0;
+    }));
+
+    // 반경은 유한 양수(이웃 격자 칸 크기)다.
+    const float nan = platform::PlatformMath::QuietNaN<float>();
+    const float infinity = platform::PlatformMath::Infinity<float>();
+    CHECK(CrowdRejects(settings, [](NavCrowdSettings& c) { c.maxAgentRadius = 0.0f; }));
+    CHECK(CrowdRejects(settings, [](NavCrowdSettings& c) { c.maxAgentRadius = -10.0f; }));
+    CHECK(CrowdRejects(settings, [&](NavCrowdSettings& c) { c.maxAgentRadius = nan; }));
+    CHECK(CrowdRejects(settings, [&](NavCrowdSettings& c) { c.maxAgentRadius = infinity; }));
+
+    // 두 간격은 유한 0 이상이다(0은 매 Tick — UE와 같다).
+    CHECK(!CrowdRejects(settings, [](NavCrowdSettings& c) {
+        c.navmeshCheckInterval = 0.0f;
+        c.pathOptimizationInterval = 0.0f;
+    }));
+    CHECK(CrowdRejects(settings, [](NavCrowdSettings& c) { c.navmeshCheckInterval = -0.1f; }));
+    CHECK(CrowdRejects(settings, [](NavCrowdSettings& c) { c.pathOptimizationInterval = -0.1f; }));
+    CHECK(CrowdRejects(settings, [&](NavCrowdSettings& c) { c.navmeshCheckInterval = infinity; }));
+    CHECK(CrowdRejects(settings, [&](NavCrowdSettings& c) { c.pathOptimizationInterval = nan; }));
+
+    // 분리 거름은 유한, 띄우기 배수는 유한 0 이상이다.
+    CHECK(CrowdRejects(settings, [&](NavCrowdSettings& c) { c.separationDirClamp = nan; }));
+    CHECK(CrowdRejects(settings, [&](NavCrowdSettings& c) { c.separationDirClamp = infinity; }));
+    CHECK(!CrowdRejects(settings, [](NavCrowdSettings& c) { c.separationDirClamp = 5.0f; }));
+    CHECK(
+        CrowdRejects(settings, [](NavCrowdSettings& c) { c.pathOffsetRadiusMultiplier = -0.5f; }));
+    CHECK(CrowdRejects(settings, [&](NavCrowdSettings& c) { c.pathOffsetRadiusMultiplier = nan; }));
+    CHECK(CrowdRejects(settings,
+                       [&](NavCrowdSettings& c) { c.pathOffsetRadiusMultiplier = infinity; }));
+    CHECK(
+        !CrowdRejects(settings, [](NavCrowdSettings& c) { c.pathOffsetRadiusMultiplier = 0.0f; }));
+
+    // 회피 설정: 가중치·비율 유한, 부딪힘 시간 범위 유한 양수, 비킴 임계값 0.001–1, 오른쪽 벌점 0
+    // 이상.
+    using Config = NavCrowdAvoidanceConfig;
+    CHECK(!AvoidanceRejects(settings, [](Config&) {}));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.velocityBias = nan; }));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.desiredVelocityWeight = infinity; }));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.currentVelocityWeight = nan; }));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.sideBiasWeight = infinity; }));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.impactTimeWeight = nan; }));
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.impactTimeRange = 0.0f; }));
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.impactTimeRange = -1.0f; }));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.impactTimeRange = nan; }));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.impactTimeRange = infinity; }));
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.sideBiasThreshold = 0.0f; }));
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.sideBiasThreshold = 1.5f; }));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.sideBiasThreshold = nan; }));
+    CHECK(!AvoidanceRejects(settings,
+                            [](Config& c) { c.sideBiasThreshold = NavCrowdMinSideBiasThreshold; }));
+    CHECK(!AvoidanceRejects(settings,
+                            [](Config& c) { c.sideBiasThreshold = NavCrowdMaxSideBiasThreshold; }));
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.rightSideBias = -0.1f; }));
+    CHECK(AvoidanceRejects(settings, [&](Config& c) { c.rightSideBias = infinity; }));
+    CHECK(!AvoidanceRejects(settings, [](Config& c) { c.rightSideBias = 0.5f; }));
+
+    // 적응 표본: 방향 1–32, 고리 1–4, 깊이 1 이상(Detour는 조용히 자르거나 표본이 없다).
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.adaptiveDivisions = 0; }));
+    CHECK(AvoidanceRejects(
+        settings, [](Config& c) { c.adaptiveDivisions = NavCrowdMaxAdaptiveDivisions + 1; }));
+    CHECK(!AvoidanceRejects(settings,
+                            [](Config& c) { c.adaptiveDivisions = NavCrowdMaxAdaptiveDivisions; }));
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.adaptiveRings = 0; }));
+    CHECK(AvoidanceRejects(settings,
+                           [](Config& c) { c.adaptiveRings = NavCrowdMaxAdaptiveRings + 1; }));
+    CHECK(
+        !AvoidanceRejects(settings, [](Config& c) { c.adaptiveRings = NavCrowdMaxAdaptiveRings; }));
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.adaptiveDepth = 0; }));
+    CHECK(!AvoidanceRejects(settings, [](Config& c) { c.adaptiveDepth = 1; }));
+
+    // 회피 설정은 8개까지다.
+    for (usize i = 0; i < NavCrowdMaxAvoidanceConfigs; ++i) {
+        REQUIRE(settings.crowd.avoidanceConfigs.TryPushBack(NavCrowdAvoidanceConfig{}));
+    }
+
+    CHECK(NavigationSettings::Validate(settings));
+    REQUIRE(settings.crowd.avoidanceConfigs.TryPushBack(NavCrowdAvoidanceConfig{}));
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(settings.crowd.avoidanceConfigs.TryResize(0));
+
+    // 패턴 번호는 0xff 또는 있는 패턴이다.
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.customPatternIndex = 0; }));
+    REQUIRE(settings.crowd.samplingPatterns.TryPushBack(Pattern(NavCrowdMaxPatternSamples)));
+    CHECK(!AvoidanceRejects(settings, [](Config& c) { c.customPatternIndex = 0; }));
+    CHECK(AvoidanceRejects(settings, [](Config& c) { c.customPatternIndex = 1; }));
+
+    // 패턴: 표본 1–16개, 두 배열 길이 같음, 유한, 반경 0–1.
+    CHECK(NavigationSettings::Validate(settings));
+    NavCrowdSamplingPattern& pattern = settings.crowd.samplingPatterns[0];
+    REQUIRE(pattern.angles.TryPushBack(0.0f));
+    REQUIRE(pattern.radii.TryPushBack(1.0f));
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    pattern = Pattern(1);
+    CHECK(NavigationSettings::Validate(settings));
+    pattern = Pattern(0);
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    pattern = Pattern(1);
+    REQUIRE(pattern.angles.TryPushBack(0.0f));
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    pattern = Pattern(1);
+    pattern.radii[0] = 1.5f;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    pattern.radii[0] = -0.1f;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    pattern.radii[0] = nan;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    pattern.radii[0] = 0.0f;
+    pattern.angles[0] = nan;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    pattern.angles[0] = infinity;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    pattern.angles[0] = 0.0f;
+    CHECK(NavigationSettings::Validate(settings));
+
+    // 패턴은 255개까지다(0xff는 적응 표본 표지).
+    while (settings.crowd.samplingPatterns.Size() < NavCrowdMaxSamplingPatterns) {
+        REQUIRE(settings.crowd.samplingPatterns.TryPushBack(Pattern(1)));
+    }
+
+    CHECK(NavigationSettings::Validate(settings));
+    REQUIRE(settings.crowd.samplingPatterns.TryPushBack(Pattern(1)));
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+
+    // SetAvoidanceConfig 검사도 같은 규칙이다.
+    CHECK(NavCrowdSettings::IsValidAvoidanceConfig(NavCrowdAvoidanceHigh, 0));
+    NavCrowdAvoidanceConfig custom = NavCrowdAvoidanceLow;
+    custom.customPatternIndex = 2;
+    CHECK(!NavCrowdSettings::IsValidAvoidanceConfig(custom, 2));
+    CHECK(NavCrowdSettings::IsValidAvoidanceConfig(custom, 3));
+    custom.adaptiveRings = 0;
+    CHECK(!NavCrowdSettings::IsValidAvoidanceConfig(custom, 3));
+}
+
+TEST(NavSubsystem_CrowdSettingsFromConfig) {
+    // 설정 파일이 crowd 칸·패턴(배열을 품은 struct 배열)·회피 설정 칸을 준다(7.6절 NV7b1).
+    SubsystemFixture fixture{StringView(CrowdLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.layered);
+    REQUIRE(fixture.synced);
+    const NavigationSettings& settings = fixture.settings.Context().Get<NavigationSettings>();
+    CHECK(NavigationSettings::Validate(settings));
+    const NavCrowdSettings& crowd = settings.crowd;
+    CHECK(crowd.maxAgents == 200);
+    CHECK(crowd.navmeshCheckInterval == 0.0f);
+    CHECK(crowd.resolveCollisions);
+    CHECK(crowd.pathOptimizationInterval == 0.5f);
+    REQUIRE(crowd.samplingPatterns.Size() == 1u);
+    const NavCrowdSamplingPattern& pattern = crowd.samplingPatterns[0];
+    REQUIRE(pattern.angles.Size() == 2u);
+    REQUIRE(pattern.radii.Size() == 2u);
+    CHECK(pattern.angles[0] == 0.0f);
+    CHECK(pattern.angles[1] == 1.5f);
+    CHECK(pattern.radii[0] == 1.0f);
+    CHECK(pattern.radii[1] == 0.5f);
+
+    // 칸이 있는 번호는 그 칸(원소의 빠진 멤버는 칸 기본 — 품질 기본이 아니다), 없는 번호는 번호의
+    // 기본이다.
+    REQUIRE(crowd.avoidanceConfigs.Size() == 2u);
+    CHECK(SameAvoidance(crowd.AvoidanceConfigAt(0), NavCrowdAvoidanceLow));
+    NavCrowdAvoidanceConfig second;
+    second.customPatternIndex = 0;
+    second.sideBiasWeight = 1.0f;
+    CHECK(SameAvoidance(crowd.AvoidanceConfigAt(1), second));
+    CHECK(SameAvoidance(crowd.AvoidanceConfigAt(2), NavCrowdAvoidanceGood));
+    CHECK(SameAvoidance(crowd.AvoidanceConfigAt(3), NavCrowdAvoidanceHigh));
+    CHECK(SameAvoidance(crowd.AvoidanceConfigAt(NavCrowdMaxAvoidanceConfigs - 1),
+                        NavCrowdAvoidanceConfig{}));
+}
+
+TEST(NavSubsystem_CrowdTooManyAvoidanceConfigsRejected) {
+    // 회피 설정이 8개를 넘는 층은 거부되고 값은 코드 기본 그대로다(7.6절 NV7b1).
+    SubsystemFixture fixture{StringView(TooManyAvoidanceLayer)};
+    REQUIRE(fixture.registered);
+    CHECK(!fixture.layered);
+    REQUIRE(fixture.synced);
+    const NavCrowdSettings& crowd = fixture.settings.Context().Get<NavigationSettings>().crowd;
+    CHECK(crowd.maxAgents == 50);
+    CHECK(crowd.avoidanceConfigs.IsEmpty());
+}
+
+TEST(NavSubsystem_CrowdQueriesForwardToAgentNavMesh) {
+    // 따라가기 조회는 그 agent의 NavMesh 함수와 같은 값이다(7.6절 NV7b1).
+    SubsystemFixture fixture{StringView(TwoAgentsLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.layered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(MiddleBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentCount() == 2u);
+    NavigationSystem& system = *world.GetNavigationSystem();
+    CHECK(system.Crowd() == nullptr);
+
+    const Vec3d spot(-PathEndX, 0.0, 0.0);
+    const Vec3d above(-PathEndX, 0.0, 50.0);
+    for (uint32 agent = 0; agent < 2u; ++agent) {
+        NavMesh& navMesh = navigation->AgentNavMesh(agent);
+        Result<NavLocation> projected = navMesh.ProjectPoint(spot);
+        REQUIRE(projected);
+        const NavPolyRef poly = projected.Value().polyRef;
+        Result<Vec3d> center = system.PolyCenter(agent, poly);
+        Result<Vec3d> centerDirect = navMesh.PolyCenter(poly);
+        REQUIRE(center);
+        REQUIRE(centerDirect);
+        CHECK(center.Value() == centerDirect.Value());
+        Result<Vec3d> closest = system.ClosestPointOnPoly(agent, poly, above);
+        Result<Vec3d> closestDirect = navMesh.ClosestPointOnPoly(poly, above);
+        REQUIRE(closest);
+        REQUIRE(closestDirect);
+        CHECK(closest.Value() == closestDirect.Value());
+        Vec3d start;
+        Vec3d end;
+        CHECK(!system.LinkEndPoints(agent, poly, start, end));
+        CHECK(system.PolyCenter(agent, InvalidNavPolyRef).Error() == ErrorCode::InvalidArgument);
+    }
+
+    // agent 번호가 범위 밖이면 InvalidArgument(LinkEndPoints는 거짓)다.
+    constexpr uint32 missingAgent = 2;
+    constexpr NavPolyRef anyPoly = 1;
+    CHECK(system.PolyCenter(missingAgent, anyPoly).Error() == ErrorCode::InvalidArgument);
+    CHECK(system.ClosestPointOnPoly(missingAgent, anyPoly, spot).Error() ==
+          ErrorCode::InvalidArgument);
+    Vec3d start;
+    Vec3d end;
+    CHECK(!system.LinkEndPoints(missingAgent, anyPoly, start, end));
 }
 
 TEST(NavSubsystem_SettingsAreasReachFilters) {

@@ -1,6 +1,7 @@
 // NavMesh 수명과 읽기(Docs/Design/Navigation 3.1절). 질의는 NavMeshQueries.cpp.
 #include <Navigation/NavMesh.h>
 
+#include "NavCoordinates.h"
 #include "NavMeshState.h"
 
 #include <Core/Move.h>
@@ -39,6 +40,45 @@ Result<uint8> NavMesh::PolyArea(NavPolyRef poly) const noexcept {
     }
 
     return Result<uint8>::Success(found->getArea());
+}
+
+Result<Vec3d> NavMesh::PolyCenter(NavPolyRef poly) const noexcept {
+    if (!IsValid()) {
+        return Result<Vec3d>::Failure(ErrorCode::NotReady);
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* found = nullptr;
+    if (dtStatusFailed(state_->mesh->getTileAndPolyByRef(poly, &tile, &found)) ||
+        found->vertCount == 0) {
+        return Result<Vec3d>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // UE는 Recast 좌표 정점을 더해 나눈다(같은 평균 — 좌표 변환은 선형이다).
+    Vec3d sum{};
+    for (unsigned int i = 0; i < found->vertCount; ++i) {
+        sum += navigation::FromRecastPoint(&tile->verts[found->verts[i] * 3], state_->origin);
+    }
+
+    return Result<Vec3d>::Success(sum / static_cast<double>(found->vertCount));
+}
+
+bool NavMesh::LinkEndPoints(NavPolyRef poly, Vec3d& start, Vec3d& end) const noexcept {
+    if (!IsValid()) {
+        return false;
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* found = nullptr;
+    if (dtStatusFailed(state_->mesh->getTileAndPolyByRef(poly, &tile, &found)) ||
+        found->getType() != DT_POLYTYPE_OFFMESH_CONNECTION) {
+        return false;
+    }
+
+    // 연결 다각형 정점 0·1이 연결 시작·끝점이다(dtCreateNavMeshData 배치).
+    start = navigation::FromRecastPoint(&tile->verts[found->verts[0] * 3], state_->origin);
+    end = navigation::FromRecastPoint(&tile->verts[found->verts[1] * 3], state_->origin);
+    return true;
 }
 
 Result<uint16> NavMesh::PolyFlags(NavPolyRef poly) const noexcept {

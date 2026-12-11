@@ -58,6 +58,9 @@ struct NavMesh::State {
     Array<Box<double>> bounds;
     // navmesh 빌드 번호다(프로세스 안 증가 값 — NavTileData가 지은 navmesh를 가린다).
     uint64 buildSerial = 0;
+    // Detour navmesh 판이다(7.6절 NV7b1 — 프로세스 안 증가 값, mesh 포인터를 바꾸는 자리마다 새 값,
+    // 0은 쓰지 않는다). crowd가 교체를 알아챈다(빌드 번호가 같은 자리 키우기도 바뀐다).
+    uint64 detourMeshSerial = 0;
     uint32 tilePoolSize = 0;
     uint32 tileCount = 0;
     uint64 version = 0;

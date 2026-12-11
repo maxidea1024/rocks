@@ -154,7 +154,8 @@ private:
     Array<prefab_editor_detail::PrefabApplyReference>* references_;
     // 주소 번호 - 1 → 살아 있는 handle이다(원형에 없거나 지운 주소는 null).
     Array<ObjectHandle> handles_;
-    // S 주소 Entity → 주소 번호다(DerivePrefabAddressEntity — 수집이 정규화한 SoftEntityId 값).
+    // S 주소의 인스턴스 지역 Entity → 주소 번호다(원형 주소는 PrefabArchetype::AddressEntity, 추가
+    // 노드는 주소 계산 — 수집이 정규화한 SoftEntityId 값).
     HashMap<Guid, uint32> entities_;
     HashSet<uint32> topRoots_;
     Guid softEntityField_;
@@ -247,7 +248,15 @@ Result<void> ApplyPlanner::BuildTables(Span<const uint32> topRoots) noexcept {
             plan_.paths[index] = 0;
         }
 
-        const Guid entity = DerivePrefabAddressEntity(address.instancePath.View(), address.node);
+        // 수집이 정규화한 SoftEntityId 값(인스턴스 지역 Entity)과 대조하는 표다(Docs/Design/
+        // Prefab/24-Pf7e3OneLevel.ko.md 16.33.3절): 원형 주소는 원형이 Entity로 계산하고(찾은
+        // 노드는 그 NodeEntity, 옮긴 고아는 가장 긴 접두 경로 행의 Entity 경로), 추가 노드는 주소로
+        // 계산한 값이다.
+        const Guid entity =
+            index < set_.archetypeNodes
+                ? archetype_.AddressEntity(address.instancePath.View(), address.node)
+                : DerivePrefabAddressEntity(address.instancePath.View(), address.node);
+
         if (auto inserted = entities_.InsertOrAssign(entity, number); !inserted) {
             return Result<void>::Failure(inserted.Error());
         }
@@ -910,6 +919,7 @@ Result<void> PlanPrefabApply(PrefabWorld& prefabs, PrefabInstanceId instance,
     Array<PrefabOverrideIssue> collected(allocator);
     PrefabCollectInput collect;
     collect.instanceGuid = record->instanceGuid;
+    collect.entityFrame = record->entityFrame.View();
     collect.nodes = record->nodes.View();
     collect.added = record->added.View();
     collect.addedRoots = input.capture.addedRoots;

@@ -41,10 +41,12 @@ enum class PrefabRevertRejection : uint8 {
 class PrefabRevertPlanner {
 public:
     // archetype은 되돌릴 값의 원형이다. nodes는 원형 노드 순서의 인스턴스 handle이고(archetype 노드
-    // 수와 같은지는 부르는 쪽이 본다), instanceGuid는 SoftEntityId 파생 ID의 인스턴스다. 셋 다 이
+    // 수와 같은지는 부르는 쪽이 본다), instanceGuid·entityFrame은 SoftEntityId 파생 ID의 인스턴스와
+    // 파생 틀이다(틀은 비면 [instanceGuid] — Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md O2). 모두 이
     // 부품보다 오래 산다.
     PrefabRevertPlanner(Allocator& allocator, World& world, const PrefabArchetype& archetype,
-                        const Guid& instanceGuid, Span<const ObjectHandle> nodes) noexcept;
+                        const Guid& instanceGuid, Span<const Guid> entityFrame,
+                        Span<const ObjectHandle> nodes) noexcept;
 
     PrefabRevertPlanner(const PrefabRevertPlanner&) = delete;
     PrefabRevertPlanner& operator=(const PrefabRevertPlanner&) = delete;
@@ -131,6 +133,7 @@ private:
     ObjectAccessContext access_;
     const PrefabArchetype& archetype_;
     Guid instanceGuid_;
+    Span<const Guid> entityFrame_;
     Span<const ObjectHandle> nodes_;
     Array<GraphNodeTableEntry> table_;
     Array<TypeLease> expected_;

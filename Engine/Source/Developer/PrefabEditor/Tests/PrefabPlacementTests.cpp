@@ -1,4 +1,8 @@
 #include "PrefabPlacementTestScene.h"
+#include <Prefab/PrefabAlias.h>
+#include <Prefab/PrefabArchetype.h>
+#include <Prefab/PrefabInstance.h>
+#include <Prefab/PrefabSpawn.h>
 
 // 편집기 레벨 배치 시험이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2): 레벨에 놓은
 // 추적 프리팹 인스턴스는 저장 때 배치 기록(PrefabPlacement)으로 남고 펼친 Actor는 본문에 들지
@@ -187,6 +191,91 @@ TEST(PrefabPlacement_LevelSaveRoundTrip) {
         Array<uint8> reopened(scene.env.allocator);
         REQUIRE(scene.Body(reopened));
         CHECK(SameBytes(once, reopened));
+    }
+}
+
+namespace {
+
+constexpr Guid FrameHead{0x4652414d45480000ull, 1};
+constexpr Guid FrameTail{0x4652414d45540000ull, 2};
+
+} // namespace
+
+// 파생 틀 있는 배치(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2·O4): spawn Entity는 틀로
+// 계산하고 record·capture·저장 기록이 틀을 지닌다. 다시 열면 같은 Entity로 펼친다.
+TEST(PrefabPlacement_FramedPlacementRoundTrip) {
+    PlacementScene scene("prefab-placement-framed");
+    REQUIRE(scene.ready);
+    const Guid frame[] = {FrameHead, FrameTail};
+    const Span<const Guid> frameView(frame, 2);
+    Guid entity;
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(11));
+        REQUIRE(side.Open());
+        PrefabPlacement placement(scene.env.allocator);
+        REQUIRE(side.Placement(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0), placement));
+        REQUIRE(placement.entityFrame.TryAppend(frameView));
+        auto placed = SpawnPrefabPlacement(*side.placements, side.level, placement);
+        REQUIRE(placed);
+        const PrefabInstanceRecord* record = side.prefabs->FindInstance(placed.Value());
+        REQUIRE(record != nullptr && record->archetype.Get() != nullptr);
+        CHECK(SamePrefabInstancePath(record->entityFrame.View(), frameView));
+        const ObjectHandle actor = side.ActorOf(placed.Value());
+        REQUIRE(!actor.IsNull());
+        entity = EntityOf(*side.world, actor);
+        CHECK(entity ==
+              PrefabInstanceEntity(FirstInstance, frameView, record->archetype->NodeEntity(0)));
+        CHECK(entity != DerivePrefabEntityId(FirstInstance, record->archetype->NodeEntity(0)));
+
+        PrefabPlacement captured(scene.env.allocator);
+        PrefabPlacementCaptureInput input;
+        input.guids = side.sync->Guids();
+        REQUIRE(CapturePrefabPlacement(*side.prefabs, placed.Value(), input, captured));
+        CHECK(SamePrefabInstancePath(captured.entityFrame.View(), frameView));
+
+        // 편집기 복사는 새 정체성이라 틀을 비운다(O4): 복사본 Entity = Derive(새 Guid, 노드
+        // Entity).
+        auto copy = DuplicatePrefabPlacement(*side.sync, placed.Value(), SecondInstance,
+                                             At(0.0, SecondY, 0.0));
+        REQUIRE(copy);
+        const PrefabInstanceRecord* copied = side.prefabs->FindInstance(copy.Value());
+        REQUIRE(copied != nullptr);
+        CHECK(copied->entityFrame.IsEmpty());
+        CHECK(EntityOf(*side.world, side.ActorOf(copy.Value())) ==
+              DerivePrefabEntityId(SecondInstance, record->archetype->NodeEntity(0)));
+        record = side.prefabs->FindInstance(placed.Value());
+        REQUIRE(record != nullptr);
+
+        REQUIRE(side.Save());
+        auto saved = side.world->With<Level>(side.level, [&](Level& value) noexcept {
+            // instanceGuid 순: 원본(FirstInstance) 뒤 복사본(SecondInstance)이다.
+            if (value.Placements().Size() != 2) {
+                return false;
+            }
+
+            const PrefabPlacement* stored = value.Placements()[0].Get<PrefabPlacement>();
+            const PrefabPlacement* copied = value.Placements()[1].Get<PrefabPlacement>();
+            return stored != nullptr && copied != nullptr &&
+                   stored->instanceGuid == FirstInstance &&
+                   SamePrefabInstancePath(stored->entityFrame.View(), frameView) &&
+                   copied->entityFrame.IsEmpty();
+        });
+        REQUIRE(saved);
+        CHECK(saved.Value());
+    }
+
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(12));
+        REQUIRE(side.Open());
+        const PrefabInstanceId placed = side.prefabs->FindInstanceByGuid(FirstInstance);
+        const PrefabInstanceRecord* record = side.prefabs->FindInstance(placed);
+        REQUIRE(record != nullptr);
+        CHECK(SamePrefabInstancePath(record->entityFrame.View(), frameView));
+        const ObjectHandle actor = side.ActorOf(placed);
+        REQUIRE(!actor.IsNull());
+        CHECK(EntityOf(*side.world, actor) == entity);
     }
 }
 

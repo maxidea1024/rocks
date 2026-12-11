@@ -152,7 +152,8 @@ private:
 // 편집 세션 fill: 세션이 더한 최상위 Actor·명시 override·세션 guids)으로 CapturePrefabPlacement한
 // 뒤 instanceGuid·transform만 바꿔 source와 같은 Level에 SpawnPrefabPlacement한다(복사본은 source를
 // 지금 저장할 때의 기록과 같다). 복사본은 새 추적
-// 열쇠와 파생 Entity ID(DerivePrefabEntityId(instanceGuid, NodeGuid))를 갖고 override(NodeGuid 공간
+// 열쇠와 파생 Entity ID(DerivePrefabEntityId(instanceGuid, 노드 Entity) — 복사본은 파생 틀을
+// 비운다, Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O4)를 갖고 override(NodeGuid 공간
 // — 추가 노드 포함)를 그대로 옮긴다. 다른 Level로는 복사하지 않는다(override의 레벨 Actor 값은 그
 // Level 값이다 — 다른 Level 복사는 Entity 값 다시 매기기와 함께 ST). 복사본을 가리키는 referrer는
 // 없다. 복사본의 명시 override 표지와 인스턴스 단위 undo는 편집 세션 몫(ST)이다. 새 Guid는 호출자가

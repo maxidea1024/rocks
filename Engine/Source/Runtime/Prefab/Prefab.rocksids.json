@@ -339,6 +339,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabPlacement::entityFrame",
+      "id": "6e937abf817e4926bb447ea069e3a5e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabPlacement::instanceGuid",
       "id": "c85235b4192d4d5096cb8bbd7aeba2aa",
       "aliases": [],

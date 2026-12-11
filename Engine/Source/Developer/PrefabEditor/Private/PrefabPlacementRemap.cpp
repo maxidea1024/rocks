@@ -24,14 +24,16 @@ Result<Guid> Instance(const InstancedStruct<>& element) noexcept {
     return Result<Guid>::Success(placement->instanceGuid);
 }
 
-// 구성 걷기의 일 하나다: prefab을 접두 경로 prefix 아래에 둔다(baseDepth는 그 층의 기준 사슬
-// 길이 — Docs/Design/Prefab 15.27절).
+// 구성 걷기의 일 하나다: prefab을 Entity 접두 prefix 아래에 둔다(중첩 배치 틀 — 없으면 [N]을
+// 이은 값, Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O3). depth는 주소 깊이, baseDepth는
+// 그 층의 기준 사슬 길이다(Docs/Design/Prefab 15.27절).
 struct RemapWalkItem {
     explicit RemapWalkItem(Allocator& allocator) noexcept : prefix(allocator) {
     }
 
     AssetId prefab{};
     Array<Guid> prefix;
+    uint32 depth = 0;
     uint32 baseDepth = 0;
 };
 
@@ -47,14 +49,14 @@ struct RemapWalk {
         : stack(allocator), placement(owner), out(result) {
     }
 
-    // prefab을 prefix(+ extra) 아래 일로 쌓는다.
-    Result<void> Push(AssetId prefab, Span<const Guid> prefix, const Guid* extra,
+    // prefab을 prefix ++ extra(중첩 배치 Entity 틀) 아래 일로 쌓는다.
+    Result<void> Push(AssetId prefab, Span<const Guid> prefix, Span<const Guid> extra, uint32 depth,
                       uint32 baseDepth) noexcept {
         RemapWalkItem item(stack.GetAllocator());
         item.prefab = prefab;
+        item.depth = depth;
         item.baseDepth = baseDepth;
-        if (!item.prefix.TryAppend(prefix) ||
-            (extra != nullptr && !item.prefix.TryPushBack(*extra)) ||
+        if (!item.prefix.TryAppend(prefix) || !item.prefix.TryAppend(extra) ||
             !stack.TryPushBack(Move(item))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -62,7 +64,8 @@ struct RemapWalk {
         return Result<void>::Success();
     }
 
-    // prefix 아래 주소(경로 + NodeGuid)의 Entity를 더한다.
+    // prefix 아래 주소(경로 + NodeGuid)의 Entity를 더한다(집합 주소 경로 안쪽의 틀은 모른다 —
+    // 있는 노드는 구성 걷기가 정확한 값으로 더하고, 이 값은 사라진 노드를 위한 상위 집합이다).
     Result<void> AddAddress(Span<const Guid> prefix, Span<const Guid> path,
                             const Guid& node) noexcept {
         if (node == Guid{}) {
@@ -80,7 +83,8 @@ struct RemapWalk {
 
     // override 집합(prefix 아래 층의 것)의 주소를 더하고 추가 중첩 인스턴스를 쌓는다. 지운 노드·
     // 원형에서 사라진 노드를 가리키던 주소도 더한다(대응은 값이 같을 때만 쓰인다).
-    Result<void> AddSet(const PrefabOverrideSet& set, Span<const Guid> prefix) noexcept {
+    Result<void> AddSet(const PrefabOverrideSet& set, Span<const Guid> prefix,
+                        uint32 depth) noexcept {
         for (const PrefabNodeAddress& address : set.addresses) {
             if (auto added = AddAddress(prefix, address.instancePath.View(), address.node);
                 !added) {
@@ -95,8 +99,8 @@ struct RemapWalk {
                 continue;
             }
 
-            if (auto pushed =
-                    Push(set.added[index].prefab.asset, prefix, &set.addresses[at].node, 0);
+            if (auto pushed = Push(set.added[index].prefab.asset, prefix,
+                                   Span<const Guid>(&set.addresses[at].node, 1), depth + 1, 0);
                 !pushed) {
                 return pushed;
             }
@@ -118,7 +122,7 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
                            RemapWalk& walk) noexcept {
     const PrefabPlacement& placement = walk.placement;
     const AssetId prefab = item.prefab;
-    const bool root = item.prefix.IsEmpty() && item.baseDepth == 0;
+    const bool root = item.depth == 0 && item.baseDepth == 0;
     // 가지 일의 조회 오류는 Warning 뒤 건너뛴다(뿌리 일이면 error를 그대로 돌려준다).
     auto branchFailure = [&](ErrorCode error) noexcept -> Result<void> {
         if (root) {
@@ -214,12 +218,12 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
     const PrefabAsset& read = *pointer.Value();
     const Span<const Guid> prefix = item.prefix.View();
     if (!read.base.IsNull()) {
-        if (auto pushed = walk.Push(read.base.asset, prefix, nullptr, item.baseDepth + 1);
+        if (auto pushed = walk.Push(read.base.asset, prefix, {}, item.depth, item.baseDepth + 1);
             !pushed) {
             return pushed;
         }
 
-        return walk.AddSet(read.overrides, prefix);
+        return walk.AddSet(read.overrides, prefix, item.depth);
     }
 
     for (const PrefabNodeInfo& info : read.nodeInfo) {
@@ -233,17 +237,21 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
     }
 
     for (const PrefabPlacement& nested : read.nested) {
-        if (auto pushed = walk.Push(nested.prefab.asset, prefix, &nested.instanceGuid, 0);
+        // 중첩 배치의 Entity 틀이다(비면 [N]).
+        const Span<const Guid> frame = nested.entityFrame.IsEmpty()
+                                           ? Span<const Guid>(&nested.instanceGuid, 1)
+                                           : nested.entityFrame.View();
+        if (auto pushed = walk.Push(nested.prefab.asset, prefix, frame, item.depth + 1, 0);
             !pushed) {
             return pushed;
         }
 
         Array<Guid> inner(walk.out.GetAllocator());
-        if (!inner.TryAppend(prefix) || !inner.TryPushBack(nested.instanceGuid)) {
+        if (!inner.TryAppend(prefix) || !inner.TryAppend(frame)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        if (auto added = walk.AddSet(nested.overrides, inner.View()); !added) {
+        if (auto added = walk.AddSet(nested.overrides, inner.View(), item.depth + 1); !added) {
             return added;
         }
     }
@@ -257,11 +265,11 @@ Result<void> AddPrefabStep(const EntityRemapAssets* assets, const RemapWalkItem&
 Result<void> AddExpandedEntities(const EntityRemapAssets* assets, const PrefabPlacement& placement,
                                  Array<Guid>& out) noexcept {
     RemapWalk walk(out.GetAllocator(), placement, out);
-    if (auto set = walk.AddSet(placement.overrides, Span<const Guid>()); !set) {
+    if (auto set = walk.AddSet(placement.overrides, Span<const Guid>(), 0); !set) {
         return set;
     }
 
-    if (auto pushed = walk.Push(placement.prefab.asset, Span<const Guid>(), nullptr, 0); !pushed) {
+    if (auto pushed = walk.Push(placement.prefab.asset, Span<const Guid>(), {}, 0, 0); !pushed) {
         return pushed;
     }
 
@@ -277,8 +285,8 @@ Result<void> AddExpandedEntities(const EntityRemapAssets* assets, const PrefabPl
 
         const RemapWalkItem item = Move(popped.Value());
         const bool exhausted = out.Size() > MaxRemapEntities || ++steps > MaxRemapSteps;
-        if (exhausted || item.prefix.Size() > MaxPrefabNestingDepth ||
-            item.baseDepth > MaxPrefabBaseDepth) {
+        if (exhausted || item.depth > MaxPrefabNestingDepth ||
+            item.prefix.Size() > MaxPrefabEntityPathDepth || item.baseDepth > MaxPrefabBaseDepth) {
             if (!warned) {
                 Log::Warning(LogPrefabPlacementRemap,
                              "Prefab {Prefab} of placement {InstanceHigh}:{InstanceLow} nests "
@@ -324,13 +332,16 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 옛 Entity는 옛 틀로, 새 Entity는 새 instanceGuid(틀 없음)로 계산한다(복제본은 틀을 비운다 —
+    // Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O4).
     const Guid old = placement->instanceGuid;
+    const Span<const Guid> frame = placement->entityFrame.View();
     for (usize index = 0; index < nodes.Size(); ++index) {
         if (index != 0 && nodes[index - 1] == nodes[index]) {
             continue;
         }
 
-        (void)out.TryPushBack(EntityRemap{DerivePrefabEntityId(old, nodes[index]),
+        (void)out.TryPushBack(EntityRemap{PrefabInstanceEntity(old, frame, nodes[index]),
                                           DerivePrefabEntityId(fresh, nodes[index])});
     }
 
@@ -345,6 +356,7 @@ Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
     }
 
     placement->instanceGuid = fresh;
+    placement->entityFrame.Clear();
     return prefab_editor_detail::RemapPrefabOverrideSetEntities(scratch, placement->overrides,
                                                                 table);
 }

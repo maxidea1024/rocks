@@ -447,7 +447,7 @@ Result<void> PrefabExplicitOverrides::ApplyAliases(const PrefabArchetype& archet
     for (const PrefabArchetypeAlias& alias : archetype.Aliases()) {
         const Guid from =
             DerivePrefabAddressEntity(alias.from.instancePath.View(), alias.from.node);
-        const Guid to = archetype.NodeEntity(alias.node);
+        const Guid to = archetype.NodeKey(alias.node);
         if (from == to || nodes_.Find(from) == nullptr) {
             continue;
         }

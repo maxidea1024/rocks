@@ -281,6 +281,9 @@ NavLink MakeLink(const Vec3d& left, const Vec3d& right) noexcept {
 }
 
 // 틈을 건너는 link다(오른쪽은 떨어짐 투영으로 바닥에 닿는다).
+// link 다각형 중심 비교 허용 오차다(cm — float 정점).
+constexpr double LinkCenterTolerance = 1.0e-3;
+
 NavLink FallLink() noexcept {
     return MakeLink(Vec3d(LinkLeftX, 0.0, LinkLowZ), Vec3d(LinkRightX, 0.0, LinkHighZ));
 }
@@ -598,6 +601,27 @@ TEST(NavLinkComponent_StaticStartBuildProjects) {
     CHECK(Reaches(path));
     CHECK(HasLinkPoint(path));
     CHECK(CrossesBack(navigation));
+
+    // crowd 따라가기 조회(7.6절 NV7b1): 경로의 link 점 다각형은 off-mesh 연결이고, 끝점은 link
+    // 차례(left 쪽 시작, right 쪽 끝), 중심은 두 끝점 가운데다.
+    NavPolyRef linkPoly = InvalidNavPolyRef;
+    for (const NavPathPoint& point : path.path.points) {
+        if ((point.flags & NavPathPointOffMeshLink) != 0) {
+            linkPoly = point.polyRef;
+            break;
+        }
+    }
+
+    REQUIRE(linkPoly != InvalidNavPolyRef);
+    Vec3d start;
+    Vec3d end;
+    REQUIRE(navigation.LinkEndPoints(0, linkPoly, start, end));
+    CHECK(math::Abs(start.x - LinkLeftX) < math::Abs(start.x - LinkRightX));
+    CHECK(math::Abs(end.x - LinkRightX) < math::Abs(end.x - LinkLeftX));
+    Result<Vec3d> center = navigation.PolyCenter(0, linkPoly);
+    REQUIRE(center);
+    CHECK(math::Abs(center.Value().x - (start.x + end.x) * 0.5) <= LinkCenterTolerance);
+    CHECK(math::Abs(center.Value().z - (start.z + end.z) * 0.5) <= LinkCenterTolerance);
 }
 
 TEST(NavLinkComponent_DynamicUpdates) {

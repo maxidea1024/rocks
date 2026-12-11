@@ -10,10 +10,8 @@
 #include <AssetTestFixtures/EditableAssets.h>
 #include <Core/Text/NameComponent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <LevelAssets/LevelAssetsModule.h>
 #include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
-#include <World/World.h>
 
 #include <initializer_list>
 
@@ -363,39 +361,36 @@ TEST(AssetBrowserActions_Duplicate) {
           fixture.scene.Entry("/Game/Derived1") != nullptr);
 }
 
-// "New Level"(24장 STD68): <폴더>/NewLevel을 만들고 고른 뒤 이름 편집(renameFirst)이다. 차 있으면
-// NewLevel1이고, 되돌리기는 Create 단계 하나(undo는 만든 레벨을 지운다)다. `/Engine` 폴더는 세션이
-// 거부해 실패 알림(General)이고 아무것도 바뀌지 않는다.
-TEST(AssetBrowserActions_CreateLevel) {
+// "New Folder"(33.12절 4): <폴더>/NewFolder를 만들고 고른 뒤 이름 편집(renameFirst)이다. 차
+// 있으면 NewFolder1이고, 폴더 만들기는 되돌리기 기록에 남지 않는다(UE와 같다). `/Game` 밖은 실패
+// 알림(General)이고 아무것도 바뀌지 않는다.
+TEST(AssetBrowserActions_CreateFolder) {
     AssetEnv env;
     REQUIRE(env.Ready());
-    REQUIRE(RegisterWorldTypes(env.modules));
-    REQUIRE(RegisterLevelAssetsTypes(env.modules));
-    ActionsScene fixture(env, "actions-create-level", "actions-create-level-engine");
+    ActionsScene fixture(env, "actions-create-folder", "actions-create-folder-engine");
     REQUIRE(fixture.ready);
     const editor::AssetOperationHistory& history = fixture.scene.session.History();
+    const usize undoCount = history.UndoCount();
 
-    REQUIRE(fixture.actions.CreateLevel("/Game", fixture.done.Callback()));
+    REQUIRE(fixture.actions.CreateFolder("/Game", fixture.done.Callback()));
     CHECK(fixture.done.calls == 1 && fixture.done.changed && fixture.done.renameFirst &&
-          fixture.done.select.Size() == 1 && fixture.done.Selected(0, "/Game/NewLevel"));
-    CHECK(fixture.scene.Entry("/Game/NewLevel") != nullptr);
-    CHECK(history.UndoCount() == 1);
-    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
-                  "Undo Create 'NewLevel'"));
+          fixture.done.select.Size() == 1 && fixture.done.Selected(0, "/Game/NewFolder"));
+    REQUIRE(fixture.actions.CreateFolder("/Game", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 2 && fixture.done.renameFirst &&
+          fixture.done.Selected(0, "/Game/NewFolder1"));
+    CHECK(history.UndoCount() == undoCount);
 
-    REQUIRE(fixture.actions.CreateLevel("/Game", fixture.done.Callback()));
-    CHECK(fixture.done.renameFirst && fixture.done.Selected(0, "/Game/NewLevel1"));
-    CHECK(fixture.scene.Entry("/Game/NewLevel1") != nullptr);
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
+    CHECK(model.FindFolderByPath("/Game/NewFolder") != editor::AssetBrowserNoFolder);
+    CHECK(model.FindFolderByPath("/Game/NewFolder1") != editor::AssetBrowserNoFolder);
 
-    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
-    CHECK(fixture.done.changed && fixture.scene.Entry("/Game/NewLevel1") == nullptr &&
-          fixture.scene.Entry("/Game/NewLevel") != nullptr);
-
-    REQUIRE(fixture.actions.CreateLevel("/Engine", fixture.done.Callback()));
-    CHECK(fixture.done.calls == 4 && !fixture.done.changed && fixture.done.select.IsEmpty());
+    REQUIRE(fixture.actions.CreateFolder("/Engine", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 3 && !fixture.done.changed && fixture.done.select.IsEmpty());
     REQUIRE(fixture.prompter.failures.Size() == 1);
     CHECK(fixture.prompter.failures[0] == AssetBrowserFailureKind::General);
-    CHECK(fixture.scene.Entry("/Engine/NewLevel") == nullptr);
+    REQUIRE(model.Rebuild(fixture.scene.session, nullptr));
+    CHECK(model.FindFolderByPath("/Engine/NewFolder") == editor::AssetBrowserNoFolder);
     CHECK(!fixture.actions.IsBusy());
 }
 

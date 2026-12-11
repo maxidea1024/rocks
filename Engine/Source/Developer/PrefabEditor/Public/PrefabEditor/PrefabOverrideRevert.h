@@ -11,12 +11,13 @@ namespace rocks {
 
 class PrefabExplicitOverrides;
 
-// input(수집과 같은 입력 — instanceGuid·nodes만 쓴다)의 원형 노드 node(input.nodes 안의 handle)에서
-// path를 원형 값(본문 노드 Record → 노드 기준 Record)으로 되돌린다. path는 노드 스키마 경로다:
-// 필드 단계(비Atomic struct면 그 아래 단위 전부 — AddOverrideUnits 정규화), 또는 key 단위 필드
-// (Prefab IsPrefabKeyField) 한 단계 + key 단계(그 key 하나 — 원형에 있으면 원형 값으로 넣기·쓰기,
-// 없으면 지우기 — Name key는 컨테이너 동등 규칙(대소문자 무시)으로 찾고 원형 key 텍스트로 넣는다).
-// 참조는 원형 노드 번호를 input.nodes handle로 푼다(지운 노드는 null — 지운 판정은 수집과 같다),
+// input(수집과 같은 입력 — instanceGuid·entityFrame·nodes만 쓴다 — 틀이 살아 있는 Actor의
+// entityGuid와 어긋나면 InvalidArgument)의 원형 노드 node(input.nodes 안의 handle)에서 path를 원형
+// 값(본문 노드 Record → 노드 기준 Record)으로 되돌린다. path는 노드 스키마 경로다: 필드
+// 단계(비Atomic struct면 그 아래 단위 전부 — AddOverrideUnits 정규화), 또는 key 단위 필드 (Prefab
+// IsPrefabKeyField) 한 단계 + key 단계(그 key 하나 — 원형에 있으면 원형 값으로 넣기·쓰기, 없으면
+// 지우기 — Name key는 컨테이너 동등 규칙(대소문자 무시)으로 찾고 원형 key 텍스트로 넣는다). 참조는
+// 원형 노드 번호를 input.nodes handle로 푼다(지운 노드는 null — 지운 판정은 수집과 같다),
 // SoftEntityId는 원형 NodeGuid를 이 인스턴스의 파생 ID로 바꾼다(지운 Actor는 빈 값). setter
 // 필드는 setter로 쓴다(같은 최상위 필드의 단위는 계획 하나 — setter 한 번). 단위를 모두 계획한 뒤
 // 쓴다 — 검사 실패면 아무것도 쓰지 않는다. setter 필드의 쓰기는 원자다(상자에 모아 setter 한

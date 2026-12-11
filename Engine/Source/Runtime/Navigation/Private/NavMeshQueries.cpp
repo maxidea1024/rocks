@@ -548,6 +548,26 @@ Result<NavLocation> NavMesh::ProjectPoint(const Vec3d& point, const Optional<Vec
     return Result<NavLocation>::Success(NavLocation{projected, ref});
 }
 
+Result<Vec3d> NavMesh::ClosestPointOnPoly(NavPolyRef poly, const Vec3d& point) noexcept {
+    if (!navigation::IsFiniteVector(point)) {
+        return Result<Vec3d>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!IsValid()) {
+        return Result<Vec3d>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    float position[3];
+    navigation::ToRecastPoint(point, state.origin, position);
+    float closest[3];
+    if (dtStatusFailed(state.context.query->closestPointOnPoly(poly, position, closest, nullptr))) {
+        return Result<Vec3d>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<Vec3d>::Success(navigation::FromRecastPoint(closest, state.origin));
+}
+
 NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
                                   const NavQueryFilter* queryFilter) noexcept {
     NavRaycastResult out;

@@ -25,7 +25,8 @@ constexpr TextLiteral DragItemsText =
 
 ui::PointerReply AssetBrowserView::BeginAssetDrag(uint64 key, const ui::PointerEvent&) noexcept {
     const ui::ListView* view = AssetView();
-    if (!view || !actions_ || actions_->IsBusy()) {
+    // 새 에셋 이름 짓는 중엔 끌지 않는다(임시 항목은 아직 없는 에셋이다 — 33.12절 5).
+    if (!view || !actions_ || actions_->IsBusy() || createKey_ != 0) {
         return {};
     }
 

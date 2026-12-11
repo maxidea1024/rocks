@@ -73,9 +73,14 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
 
     out.baseRevision = record->resolvedRevision;
     out.transform = record->transform;
+    out.entityFrame.Clear();
+    if (!out.entityFrame.TryAppend(record->entityFrame.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
 
     PrefabCollectInput collect;
     collect.instanceGuid = record->instanceGuid;
+    collect.entityFrame = record->entityFrame.View();
     collect.nodes = record->nodes.View();
     collect.added = record->added.View();
     collect.addedRoots = input.addedRoots;
@@ -313,7 +318,9 @@ Result<PrefabInstanceId> DuplicatePrefabPlacement(PrefabPlacementSync& sync,
     }
 
     const ObjectHandle level = record->level;
+    // 복제본은 새 정체성이라 틀을 비운다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O4).
     captured.instanceGuid = instanceGuid;
+    captured.entityFrame.Clear();
     captured.transform = transform;
     auto spawned = SpawnPrefabPlacement(placements, level, captured, issues, failure);
     if (!spawned) {

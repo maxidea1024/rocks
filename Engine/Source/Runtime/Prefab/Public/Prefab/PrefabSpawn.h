@@ -60,6 +60,19 @@ ROCKS_PREFAB_API Guid DerivePrefabEntityId(const Guid& instance, const Guid& nod
 //                                            DerivePrefabAddressEntity(path.View(), node));
 ROCKS_PREFAB_API Guid DerivePrefabAddressEntity(Span<const Guid> path, const Guid& node) noexcept;
 
+// 파생 틀 frame(PrefabPlacement::entityFrame — 비면 [instanceGuid])인 인스턴스 instanceGuid의
+// 인스턴스 지역 Entity e(원형 NodeEntity 또는 추가 노드 NodeGuid)가 갖는 Entity ID다
+// (Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.2절 O2): DerivePrefabAddressEntity(frame, e).
+// 틀이 비면 DerivePrefabEntityId(instanceGuid, e)와 같다. 한 층 풀기가 남긴 인스턴스는 바깥
+// 인스턴스 Guid부터 시작하는 틀을 지녀 풀기 전 Entity를 bit까지 그대로 낸다. 어느 스레드에서나
+// 부른다.
+//
+// 사용 예:
+//   const Guid entity = PrefabInstanceEntity(record.instanceGuid, record.entityFrame.View(),
+//                                            archetype.NodeEntity(node));
+ROCKS_PREFAB_API Guid PrefabInstanceEntity(const Guid& instanceGuid, Span<const Guid> frame,
+                                           const Guid& entity) noexcept;
+
 // archetype 경로 표 path번 행(PrefabArchetype::Paths() — 노드의 경로 번호는 NodePaths())의 앵커
 // frame이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.27절 PF6d3 리뷰 반영): 그 행 중첩
 // transform을 가장 안쪽부터 MakeComponentAnchorFrame(World/World.h)으로 합성한다. 추적 spawn이
@@ -304,6 +317,11 @@ struct SpawnPrefabParams {
     ObjectHandle instigator;
     // 인스턴스 Guid다(비면 새로 발급 — 파생 Entity ID의 입력).
     Guid instanceGuid;
+    // 파생 틀이다(PrefabPlacement::entityFrame — 비면 [instanceGuid], Docs/Design/Prefab/
+    // 24-Pf7e3OneLevel.ko.md 16.33.2절 O2). 비지 않으면 instanceGuid도 비지 않아야 하고 정규
+    // 틀이어야 한다(IsCanonicalPrefabEntityFrame — 아니면 InvalidArgument). spawn이 끝날 때까지
+    // 살아 있어야 한다. 추적 항목이 사본을 지닌다.
+    Span<const Guid> entityFrame;
     // 추적하는 spawn이다(14.5절 — 인스턴스 항목을 남긴다, PrefabSpawnResult::instance). 같은
     // instanceGuid의 추적 인스턴스가 살아 있으면 AlreadyExists다. 원점은 최상위 root의 앵커다
     // (World::SetComponentAnchor — root relative는 원형 값 그대로, shear 실패 없음, 14.6절).

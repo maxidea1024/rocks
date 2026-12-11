@@ -7,6 +7,8 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
@@ -50,6 +52,8 @@ constexpr TextLiteral OpenFailedText =
     Loc("Levels.Error.Open", "The level could not be opened ({Error}, {Diagnostic}).");
 constexpr TextLiteral SaveFailedText =
     Loc("Levels.Error.Save", "The level could not be saved ({Error}, {Diagnostic}).");
+constexpr TextLiteral CreateFailedText =
+    Loc("Levels.Error.Create", "The level could not be created ({Error}, {Diagnostic}).");
 
 // 실패 문구다(오류 코드와 진단 코드 이름).
 Text FailureText(const TextLiteral& pattern, ErrorCode error,
@@ -159,14 +163,17 @@ Result<void> ShellLevels::Initialize(const ui::CommandSet& generic, const ui::Co
 
 Result<void> ShellLevels::RegisterKind(AssetKindRegistry& kinds) noexcept {
     ShellLevels* self = this;
-    auto token = kinds.Register({.type = GeneratedType<LevelAsset>::Id(),
-                                 .displayName = Text(LevelKindText),
-                                 .icon = ui::VectorImageKey::FromPath("AssetBrowser/Level"),
-                                 .tint = ui::ThemeSlot::AccentOrange,
-                                 .categories = AssetCategoryBit(AssetCategory::Basic),
-                                 .open = AssetOpener::CreateLambda(
-                                     [self](AssetId id) noexcept { return self->OpenLevel(id); }),
-                                 .lease = {}});
+    auto token = kinds.Register(
+        {.type = GeneratedType<LevelAsset>::Id(),
+         .displayName = Text(LevelKindText),
+         .icon = ui::VectorImageKey::FromPath("AssetBrowser/Level"),
+         .tint = ui::ThemeSlot::AccentOrange,
+         .categories = AssetCategoryBit(AssetCategory::Basic),
+         .open =
+             AssetOpener::CreateLambda([self](AssetId id) noexcept { return self->OpenLevel(id); }),
+         .create = AssetCreator::CreateLambda(
+             [self](const AssetCreateArgs& args) noexcept { return self->CreateLevel(args); }),
+         .lease = {}});
     if (!token) {
         return Result<void>::Failure(token.Error());
     }
@@ -281,6 +288,19 @@ Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<AssetId> ShellLevels::CreateLevel(const AssetCreateArgs& args) noexcept {
+    AssetOperationReport report(allocator_);
+    if (auto created = assets_.Session().CreateLevel(args.path, report); !created) {
+        Log::Error(LogEditorFramework,
+                   "The level '{Path}' could not be created ({Error}, {Diagnostic})", args.path,
+                   ErrorCodeName(created.Error()), AssetDiagnosticName(report.diagnostic.code));
+        ShowError(FailureText(CreateFailedText, created.Error(), report.diagnostic));
+        return Result<AssetId>::Failure(created.Error());
+    }
+
+    return Result<AssetId>::Success(report.id);
 }
 
 bool ShellLevels::SaveLevel() noexcept {

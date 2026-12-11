@@ -375,21 +375,117 @@ TEST(AssetBrowserModel_RebuildKeepsKeys) {
     CHECK(shown.Size() == 2 && shown[0] == eKey && NameOf(model, shown[1]) == "F");
     CHECK(model.TypeCount() == 1 && model.Type(0).count == 3);
 
-    // 폴더가 사라지면 그 키는 더 찾지 못한다(본체는 남은 가장 가까운 부모로 간다).
+    // 에셋을 모두 지워도 폴더는 빈 채 남는다(디스크 디렉터리 — 색인 폴더, UE와 같다).
     AssetOperationReport report(env.allocator);
     REQUIRE(session.Delete("/Game/Props/Sub/E", AssetDeleteMode::Normal, report));
     REQUIRE(session.Delete("/Game/Props/Sub/F", AssetDeleteMode::Normal, report));
     REQUIRE(model.Rebuild(session, nullptr));
-    CHECK(model.FindFolderByPath("/Game/Props/Sub") == AssetBrowserNoFolder);
-    CHECK(model.FindFolderByViewKey(subKey) == AssetBrowserNoFolder);
+    CHECK(model.FindFolderByViewKey(subKey) == model.FindFolderByPath("/Game/Props/Sub"));
     CHECK(!model.FindEntryByViewKey(eKey).IsValid());
-    CHECK(model.FindFolderByViewKey(propsKey) == model.FindFolderByPath("/Game/Props"));
+    REQUIRE(model.Collect({.folder = model.FindFolderByViewKey(subKey)}, shown));
+    CHECK(shown.IsEmpty());
     CHECK(model.Type(0).count == 1);
 
-    // 모두 지우면 뿌리 둘만 남는다.
+    // 폴더가 사라지면(이름 바꾸기) 그 키는 더 찾지 못한다(본체는 남은 가장 가까운 부모로 간다).
+    REQUIRE(session.Rename("/Game/Props/Sub", "Other", report));
+    REQUIRE(model.Rebuild(session, nullptr));
+    CHECK(model.FindFolderByPath("/Game/Props/Sub") == AssetBrowserNoFolder);
+    CHECK(model.FindFolderByViewKey(subKey) == AssetBrowserNoFolder);
+    CHECK(model.FindFolderByPath("/Game/Props/Other") != AssetBrowserNoFolder);
+    CHECK(model.FindFolderByViewKey(propsKey) == model.FindFolderByPath("/Game/Props"));
+
+    // 모두 지워도 빈 폴더는 남는다(Game·Engine·Props·Other).
     REQUIRE(session.Delete("/Game/Props/A", AssetDeleteMode::Normal, report));
     REQUIRE(model.Rebuild(session, nullptr));
-    CHECK(model.FolderCount() == 2 && model.ItemCount() == 0);
+    CHECK(model.FolderCount() == 4 && model.ItemCount() == 0);
+}
+
+// 빈 폴더(33.12절 4): 세션 AddFolder로 만든 폴더(조상 포함)가 패키지 없이 보이고, 패키지 경로
+// 폴더와 같은 키는 하나이며, 자식 정렬·폴더 목록에 들어간다.
+TEST(AssetBrowserModel_EmptyFolders) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-empty-folders", "browser-empty-folders-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    REQUIRE(scene.CreateSaved("/Game/Props/A", PropAId));
+    REQUIRE(session.AddFolder("/Game/Empty/Deep"));
+    REQUIRE(session.AddFolder("/Game/Props/New"));
+
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(session, nullptr));
+    // Game·Engine·Empty·Deep·Props·New.
+    CHECK(model.FolderCount() == 6 && model.ItemCount() == 1);
+    const uint32 empty = model.FindFolderByPath("/Game/Empty");
+    const uint32 deep = model.FindFolderByPath("/Game/Empty/Deep");
+    const uint32 props = model.FindFolderByPath("/Game/Props");
+    REQUIRE(empty != AssetBrowserNoFolder && deep != AssetBrowserNoFolder &&
+            props != AssetBrowserNoFolder);
+    CHECK(model.Folder(deep)->parent == empty && model.Folder(empty)->parent == model.RootAt(0));
+    const AssetBrowserFolder* game = model.Folder(model.RootAt(0));
+    REQUIRE(game->children.Size() == 2);
+    CHECK(game->children[0] == empty && game->children[1] == props);
+
+    // 폴더 목록: Empty는 Deep 카드 하나, Props는 New 카드 뒤 에셋 A다.
+    Array<uint64> shown(env.allocator);
+    REQUIRE(model.Collect({.folder = empty}, shown));
+    CHECK(shown.Size() == 1 && NameOf(model, shown[0]) == "Deep");
+    REQUIRE(model.Collect({.folder = props}, shown));
+    CHECK(shown.Size() == 2 && NameOf(model, shown[0]) == "New" && NameOf(model, shown[1]) == "A");
+
+    // 다시 만들어도 키가 그대로다.
+    const uint64 deepKey = model.Folder(deep)->viewKey;
+    REQUIRE(model.Rebuild(session, nullptr));
+    CHECK(model.FindFolderByViewKey(deepKey) == model.FindFolderByPath("/Game/Empty/Deep"));
+}
+
+// 새 에셋 임시 항목(33.12절 5): 폴더에 이름 짓는 중 항목을 넣는다. 폴더 목록에 보이고 pending이며
+// 형식 개수는 세지 않는다. 있는 에셋·폴더 이름은 AlreadyExists, 잘못된 번호는 InvalidArgument다.
+// 다시 만들면 빠진다(보기가 다시 넣는다).
+TEST(AssetBrowserModel_PendingItem) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-pending-item", "browser-pending-item-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    REQUIRE(scene.CreateSaved("/Game/Props/A", PropAId));
+    REQUIRE(session.AddFolder("/Game/Props/Sub"));
+
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(session, nullptr));
+    const uint32 props = model.FindFolderByPath("/Game/Props");
+    REQUIRE(props != AssetBrowserNoFolder && model.ItemCount() == 1);
+    const uint32 cell = model.ItemAt(0).type;
+    CHECK(model.FindTypeIndex(model.Type(cell).id) == cell);
+    CHECK(model.FindTypeIndex(TypeId{0x7777, 0x7}) == editor::AssetBrowserNoType);
+    const uint32 count = model.Type(cell).count;
+
+    auto added = model.AddPendingItem(props, "NewProp", cell);
+    REQUIRE(added);
+    const AssetBrowserViewEntry entry = model.FindEntryByViewKey(added.Value());
+    REQUIRE(entry.IsValid() && !entry.folder);
+    CHECK(model.ItemAt(entry.index).pending && model.ItemAt(entry.index).Name() == "NewProp");
+    CHECK(model.FindViewKeyByPath("/Game/Props/NewProp") == added.Value());
+    CHECK(model.Type(cell).count == count);
+    Array<uint64> shown(env.allocator);
+    REQUIRE(model.Collect({.folder = props}, shown));
+    CHECK(shown.Size() == 3);
+
+    auto asset = model.AddPendingItem(props, "A", cell);
+    CHECK(!asset && asset.Error() == ErrorCode::AlreadyExists);
+    auto folder = model.AddPendingItem(props, "Sub", cell);
+    CHECK(!folder && folder.Error() == ErrorCode::AlreadyExists);
+    auto twice = model.AddPendingItem(props, "NewProp", cell);
+    CHECK(!twice && twice.Error() == ErrorCode::AlreadyExists);
+    auto badFolder = model.AddPendingItem(static_cast<uint32>(model.FolderCount()), "X", cell);
+    CHECK(!badFolder && badFolder.Error() == ErrorCode::InvalidArgument);
+    auto badType = model.AddPendingItem(props, "X", static_cast<uint32>(model.TypeCount()));
+    CHECK(!badType && badType.Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(model.Rebuild(session, nullptr));
+    CHECK(model.ItemCount() == 1 && model.FindViewKeyByPath("/Game/Props/NewProp") == 0);
 }
 
 } // namespace asset_browser_model_tests_file
