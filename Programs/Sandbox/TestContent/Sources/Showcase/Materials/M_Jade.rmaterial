@@ -1,0 +1,147 @@
+// Material showcase (MaterialSystem 20.4): Subsurface jade: green scattering through a glossy surface.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "e0a6ed03-7511-5db0-8d74-8f3b9233aa7b",
+    "graphs": [
+      {
+        "id": "e0a6ed03-7511-5db0-8d74-8f3b9233aa7b",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "5c921767-c6ef-541c-8229-d2e77baf74df",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "d2c62e03-965b-579a-becf-7ba21be805a3",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Subsurface"
+              }
+            }
+          },
+          {
+            "id": "0235c592-964c-50e9-b628-f40306720d60",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.08,
+                  "g": 0.38,
+                  "b": 0.2,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "66f8a75a-ee39-59fa-a2d8-579bbeda0ae9",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.22
+              }
+            }
+          },
+          {
+            "id": "dd84c8b8-90fa-5278-8a23-9f5c28dcccf5",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.25,
+                  "g": 0.85,
+                  "b": 0.45,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "72eb6631-6d6c-5910-b8d9-875a4d42ddb1",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.7
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "0235c592-964c-50e9-b628-f40306720d60",
+              "Result"
+            ],
+            "to": [
+              "d2c62e03-965b-579a-becf-7ba21be805a3",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "66f8a75a-ee39-59fa-a2d8-579bbeda0ae9",
+              "Result"
+            ],
+            "to": [
+              "d2c62e03-965b-579a-becf-7ba21be805a3",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "dd84c8b8-90fa-5278-8a23-9f5c28dcccf5",
+              "Result"
+            ],
+            "to": [
+              "d2c62e03-965b-579a-becf-7ba21be805a3",
+              "SubSurfaceColor"
+            ]
+          },
+          {
+            "from": [
+              "72eb6631-6d6c-5910-b8d9-875a4d42ddb1",
+              "Result"
+            ],
+            "to": [
+              "d2c62e03-965b-579a-becf-7ba21be805a3",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "d2c62e03-965b-579a-becf-7ba21be805a3",
+              "Result"
+            ],
+            "to": [
+              "5c921767-c6ef-541c-8229-d2e77baf74df",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

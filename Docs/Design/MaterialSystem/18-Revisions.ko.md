@@ -4,6 +4,9 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 102(초안) | 2026-12-11 | 20장 SC6·SC6b: 갤러리 6줄 × 8(사용자 요청 "훨씬 더 다양하게", "굴절") — 굴절 줄(Glass·Water·Crystal·Heat Haze 2D Offset·Modulate·AlphaComposite·Smoke·Additive), 마스크·정점 줄(alpha to coverage·TwoSidedSign·VectorNoise WPO·RotateAboutAxis·SphereMask), 고급 노드·텍스처 줄(BumpOffset·Desaturation·triplanar·TextureCube·Texture2DArray·Texture3D·Custom HLSL), 이름표 글자 그림자(atlas R 제목·G 그림자·B 부제), 맵 표 생성 헤더 `MaterialShowcaseExhibits.h`, 반사 capture 줄마다 하나(렌더 c21fe0501), 20.11절 후속 과제(반투명 패스 scene depth·color 공급 — DepthFade 0, Custom 문맥 인자 `c` 이름 충돌) |
+| 101(초안) | 2026-12-11 | 20.8–20.10절 쇼케이스 확장(사용자 요청 "더 많이 다양하게" — 순서대로): 단계 SC7 파라미터 격자 홀(`--showcase material-sweeps`, Metallic × Roughness 7 × 7·Specular·ClearCoat Roughness·Subsurface Opacity 줄), SC8 전시 메시(Rocks 궤도 볼·꽃병·천·잎 카드·기둥), SC9–SC12(체계 기능·조명 환경·텍스처·자동 투어)는 착수 때 절을 더한다 |
+| 100(초안) | 2026-12-11 | 20장 쇼케이스 SC2–SC5 구현 반영: 계단식 단(줄마다 120 cm), 이름표 판 메시(120 × 30 cm)·atlas 2048 × 4096, M_Frosted → M_Smoke·M_CheckerNormal → M_Tiles(생성 텍스처), 임포트 id uuid5 고정, alwaysCook에 /Game/Showcase/, 반사 capture 두 줄마다 하나(capture 넷 이상 렌더 그래프 오류 — 렌더 보고, SC6 대기), 자동 검사는 기본 머티리얼 경고 대신 전시물 색 판정(`--showcase-self-test`) |
 | 99(초안) | 2026-12-11 | 20장 머티리얼 쇼케이스 설계(사용자 요청 — Sandbox `--showcase materials`): 4줄 × 6 전시대(표면 기본 인스턴스·shading model·블렌드·절차/애니메이션), 생성 스크립트가 메시 glb·이름표 atlas·머티리얼 원천·임포트 명령을 만듦, 맵은 로직 경로로 에셋을 찾음, 확인은 capture 자체 확인과 엔진 호스트 자동 검사, 단계 SC1–SC5 |
 | 98(초안) | 2026-12-11 | 6.13절 LUT 값 대조 리뷰 반영: `M_NoiseLut` z 5.5·SimplexTex Levels 2·GradientTex RepeatSize 8(레벨 루프·wrap·강제 타일링을 값으로 확인), 3D 허용 0.05(유도한 상계), NaN은 어긋남, 2D +0.5 texel은 값 대조 밖임을 적음 |
 | 97(초안) | 2026-12-11 | 6.13절 LUT 값 대조 구현(MPQ-NoiseTexture 후속 b2): `M_NoiseLut`·noise 장면·CPU 기준(`MaterialSceneNoise`), 장면 전 내장 팩 텍스처 내용 확인. 첫 실행이 렌더러의 시스템 텍스처 pass 선언 누락을 찾아 Renderer에 넘겼고(개정 204에서 고침), 수정 뒤 일곱 장치 모두 통과(최대 오차 2D 0.0028, 3D 0.022) — 허용은 그대로 |
