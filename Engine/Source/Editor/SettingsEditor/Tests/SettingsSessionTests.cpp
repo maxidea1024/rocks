@@ -1,5 +1,6 @@
 #include "SettingsEditorTestFixture.h"
 
+#include "../Private/SettingsNotices.h"
 #include "../Private/SettingsSession.h"
 
 #include <Config/ConfigLoader.h>
@@ -365,6 +366,15 @@ TEST(SettingsSession_ShadowedWriteIsCounted) {
     CHECK(scene.session.LastWrite().shadowed == 1);
     CHECK(scene.Editor().gridSize == 40);
     CHECK(scene.session.Differs(opened.Value(), grid.View()));
+
+    // 행 hook(세부 14 c1): 가린 멤버는 쓸 수 있고 가린 층 안내를 단다. 다른 멤버는 안내가 없다.
+    const InspectorEditState shadowed = scene.session.EditState(opened.Value(), grid.View());
+    CHECK(!shadowed.readOnly);
+    CHECK(!shadowed.note.IsEmpty());
+    const MemberPath snap(GeneratedType<SettingsProbeEditor>::Schema(), "snapScale");
+    const InspectorEditState plain = scene.session.EditState(opened.Value(), snap.View());
+    CHECK(!plain.readOnly);
+    CHECK(plain.note.IsEmpty());
 }
 
 TEST(SettingsSession_ExternalChangeReloadsAndClearsHistory) {
@@ -429,6 +439,15 @@ TEST(SettingsSession_EditorPreferencesRefusesNonUserMember) {
     const ObjectHandle targets[] = {opened.Value()};
     CHECK(scene.session.Reset(targets, locked.View()).Error() == ErrorCode::PermissionDenied);
 
+    // 행 hook(세부 14 c1)이 행을 막고 "Not a user setting"을 단다. UserConfig 멤버는 열려 있다.
+    const InspectorEditState lockedState = scene.session.EditState(opened.Value(), locked.View());
+    CHECK(lockedState.readOnly);
+    CHECK(!lockedState.note.IsEmpty());
+    const MemberPath grid(GeneratedType<SettingsProbeEditor>::Schema(), "gridSize");
+    const InspectorEditState gridState = scene.session.EditState(opened.Value(), grid.View());
+    CHECK(!gridState.readOnly);
+    CHECK(gridState.note.IsEmpty());
+
     // 담긴 형 바꾸기(value 통째)도 받지 않는다.
     const PathStep whole[] = {{MemberId(GeneratedType<SettingsSectionObject>::Schema(), "value")}};
     CHECK(!scene.session.Document().CheckEdit(targets, PropertyPath{whole},
@@ -447,6 +466,53 @@ TEST(SettingsSession_StartTwiceAndUnknownSection) {
     REQUIRE(first && second);
     CHECK(first.Value() == second.Value());
     CHECK(scene.session.Document().Proxies().Size() == 1);
+}
+
+// 쓰기 알림(31장 세부 14 c3 — 셸 없이 수만 센다): 가린 쓰기는 보고서에 첫 가린 필드·층·출처를
+// 싣고 가려짐 알림 하나, 재시작 대기가 늘면 재시작 알림 하나(같은 대기 안의 다시 쓰기는 늘지 않아
+// 새 알림이 없다). 셸이 없으면 재시작 요청은 NotReady다.
+TEST(SettingsSession_NoticesShadowAndRestart) {
+    SessionFolder folder("notices");
+    SessionScene scene(folder.Options());
+    REQUIRE(scene.fixture.config->AddLayerText(config::ConfigLayer::Session, "probe", "Editor",
+                                               "<test>", R"({"SettingsProbe": {"gridSize": 40}})"));
+    REQUIRE(scene.fixture.config->Sync());
+    REQUIRE(scene.fixture.config->CompleteStartup());
+    REQUIRE(scene.session.Start());
+    SettingsNotices notices(scene.fixture.allocator, scene.session, nullptr, nullptr);
+    auto opened = scene.session.Open(EditorType());
+    REQUIRE(opened);
+
+    const MemberPath grid(GeneratedType<SettingsProbeEditor>::Schema(), "gridSize");
+    REQUIRE(scene.Set(opened.Value(), grid, Int32Value(scene.fixture.allocator, 16)).IsSuccess());
+    const SettingsWriteReport& shadowed = scene.session.LastWrite();
+    CHECK(shadowed.shadowed == 1);
+    CHECK(shadowed.shadowField == "gridSize");
+    CHECK(shadowed.shadowLayer == config::ConfigLayer::Session);
+    CHECK(shadowed.shadowSource == "<test>");
+    CHECK(shadowed.type == EditorType());
+    CHECK(!shadowed.restartAdded);
+    CHECK(notices.ShadowNotices() == 1);
+    CHECK(notices.RestartNotices() == 0);
+    CHECK(notices.FailureNotices() == 0);
+
+    // workers는 RestartRequired다 — 시작 봉인 뒤 사용자 층 변경은 재시작 대기다.
+    const MemberPath workers(GeneratedType<SettingsProbeEditor>::Schema(), "workers");
+    REQUIRE(scene.Set(opened.Value(), workers, Int32Value(scene.fixture.allocator, 6)).IsSuccess());
+    CHECK(scene.session.LastWrite().restartAdded);
+    CHECK(scene.session.LastWrite().pendingRestarts == 1);
+    CHECK(scene.session.CountPendingRestarts() == 1);
+    CHECK(notices.RestartNotices() == 1);
+    REQUIRE(scene.Set(opened.Value(), workers, Int32Value(scene.fixture.allocator, 7)).IsSuccess());
+    CHECK(!scene.session.LastWrite().restartAdded);
+    CHECK(notices.RestartNotices() == 1);
+
+    // 마지막으로 쓴 대리 값과 견주므로, 가려진 gridSize는 다른 필드를 쓸 때 다시 쓰이지 않는다.
+    CHECK(scene.session.LastWrite().shadowed == 0);
+    CHECK(scene.session.LastWrite().shadowField.IsEmpty());
+    CHECK(notices.ShadowNotices() == 1);
+
+    CHECK(notices.RequestRestart().Error() == ErrorCode::NotReady);
 }
 
 } // namespace settings_session_tests_file

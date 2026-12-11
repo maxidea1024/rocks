@@ -201,7 +201,7 @@ Result<CommandResult> InspectorSource::EditContainer(uint64 key, ContainerOp op)
         return Result<CommandResult>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || container->readOnly || container->unreadable ||
+    if (commands_ == nullptr || IsReadOnlyNode(*container) || container->unreadable ||
         container->field->value.kind == ValueKind::StaticArray) {
         return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
     }
@@ -257,7 +257,7 @@ void InspectorSource::OnArrayDuplicate(uint64 key) noexcept {
 bool InspectorSource::CanGrow(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
     const InspectorNode* container = node != nullptr ? ContainerOf(*node) : nullptr;
-    if (container == nullptr || commands_ == nullptr || container->readOnly ||
+    if (container == nullptr || commands_ == nullptr || IsReadOnlyNode(*container) ||
         container->unreadable || container->field->value.kind == ValueKind::StaticArray ||
         IsKeyedContainer(*container->field)) {
         return false;

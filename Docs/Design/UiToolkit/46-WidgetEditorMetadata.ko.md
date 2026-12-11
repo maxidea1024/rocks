@@ -1,6 +1,6 @@
 ## 46. Widget 편집 메타 이관(CU1f-UI)
 
-- 상태: 개정 6(2026-12-11 — WM3 범위에 SizeBox 재정의 토글 분리, WM3 구현 기록 46.6절). 개정 5(2026-12-11 — WM2 구현 기록 46.6절: Widget·UserWidget·slot 기반·Controls 지정자, Text 필드 `MultiLine` 허용, 리뷰 반영: ComboBox 기반 두 필드, CheckBox Help, ExpandableArea 머리 표지 노출 안 함). 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
+- 상태: 개정 7(2026-12-11 — WM4 구현 기록 46.6절, TextLayout `clipText`를 기반 `clipping`으로 합침). 개정 6(2026-12-11 — WM3 범위에 SizeBox 재정의 토글 분리, WM3 구현 기록 46.6절). 개정 5(2026-12-11 — WM2 구현 기록 46.6절: Widget·UserWidget·slot 기반·Controls 지정자, Text 필드 `MultiLine` 허용, 리뷰 반영: ComboBox 기반 두 필드, CheckBox Help, ExpandableArea 머리 표지 노출 안 함). 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
 - 관련: [편집 메타](../EditorMetadata/README.ko.md) 4.5절 이관(CU1f), [5장 이관 기록](../EditorMetadata/05-Migration/README.ko.md), 7.3절 (a) 노출·편집 위치, 21.5a절 Widget 층 형식.
 
 UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인다. 이 세 모듈은 UI 세션 몫이다(2026-12-07 CU1f 분담). 근거 표(필드마다 UE 5.8 `UPROPERTY` 파일·행)는 EditorMetadata 5.34절부터 적는다. 필드 주석에는 근거를 적지 않는다(4.5절 원칙).
@@ -138,7 +138,7 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 - Widget 스타일(`ButtonStyle` 등) 노출은 UWS 테마 작업 몫이다.
 - setter를 거치지 않는 값(직접 편집 필드·에셋 값)은 `ApplyProperties`가 Element setter 실패를 `(void)`로 넘긴다(예: SizeBox 최소가 최대보다 큼). setter 생성 때 같은 검사를 거치게 하고, 그 전까지 남은 실패는 원인을 로그로 남긴다(WM3 리뷰 L4).
 - `WidgetClipping`의 UE 나머지 값(교차 없는 자르기·항상·필요 시)은 Element 기능이 생기면 더한다.
-- `TextLayoutWidget.clipText`는 글 Element 자르기를 따로 넣어 기반 `clipping`과 겹친다(하위 클래스 값이 이긴다). WM4에서 하나로 합칠지 정한다. 지금은 `SetClipToBounds`가 살아 있는 Element에는 들어가지만 다시 만들면 `clipText` 값으로 돌아간다.
+- (WM4에서 정함) `TextLayoutWidget.clipText`는 지우고 기반 `clipping` 하나로 합쳤다(UE `UTextBlock`과 같다 — 46.6절 WM4).
 
 ### 46.6 기록
 
@@ -147,6 +147,7 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 | WM1 | 끝(2026-12-11, 리뷰 반영) |
 | WM2 | 끝(2026-12-11, 리뷰 반영) |
 | WM3 | 끝(2026-12-11, 리뷰 반영) |
+| WM4 | 끝(2026-12-11, 리뷰 반영) |
 
 **WM1(2026-12-11)**
 
@@ -199,3 +200,13 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 4. 0 표지 둘(WrapStack slot `fillLineWhenSizeLessThan` 0 = 채우지 않음 — UE와 같다, SizeBox `aspectRange` 0 = 그쪽 제한 없음)은 Help로 알린다.
 5. 시험 `UiWidget_SizeBoxOverrideTogglesSurviveRebuild`: 0 재정의, 음수 거부, 다시 만든 Element가 토글을 따름, Clear 뒤 최소 크기로 돌아감. EngineTests 빌드(메타 컴파일), UiWidget 시험 87 통과.
 6. 리뷰 반영(Medium 1·Low 5): Stack slot `padding`은 쌓는 축 기준(앞·뒤, 가로지르는 앞·뒤)이라 다른 여백의 왼·위·오·아래와 칸 뜻이 달라 Help와 5.35절 비고로 밝혔다. `shrinkWeight`를 `weight` 바로 뒤로 옮기고 Help에 내용 크기 비례를 적었다. SafeZone 칸 선언을 UE 순서(왼·오·위·아래)로 바꿨다(WM2 탐색 필드와 같은 기준). setter를 거치지 않는 값의 조용한 실패는 46.5절 후속에 적었다. slot 범주 `Layout` 하나는 그대로다.
+
+**WM4(2026-12-11)**
+
+1. 지정자: EditorMetadata [5.36절](../EditorMetadata/05-Migration/5.36-UiWidgetListsText.ko.md) 표대로 Lists(Carousel·CarouselNavBar·DynamicEntryBox와 `RadialBoxSettings` 멤버·ListView·TileView), Scrolling(ScrollBox·slot·ScrollBar), Numeric(SpinBox·NumericEntryBox·VectorInputBox), Text(TextLayout 기반·TextLabel·RichText와 `RichTextStyle` 멤버·Markdown·EditableText)에 붙였다.
+2. 조건: 숫자 최소·최대·슬라이더 끝은 UE `bOverride_*`처럼 `InlineToggle` 토글. 막대 설정(가시성·두께·여백·트랙·리스트 배치)은 `showScrollbar`일 때만. 방사 설정은 Radial, 간격 패턴은 Overlay일 때만(UE 주석). VectorInputBox z·w는 성분 수 조건. 윤곽 세부는 `outlineSize > 0`, `entrySpacing`은 Radial이 아닐 때만. ScrollBox 배치는 인라인 토글 조건 위에 `ShowIf = "showScrollbar"`. 줄바꿈 너비는 자동 줄바꿈과 함께 상한으로 쓰여 조건을 두지 않는다.
+3. `clipText` 제거: `TextLayoutWidget::SetClipText`와 필드를 지우고(ids retire) 기반 `clipping`만 쓴다. RichText 시험은 기반 자르기가 RichText Element에 걸리고 글자 레이블은 따로 자르지 않음을 본다.
+4. 노출 안 함: ScrollBar `offset`·`thumbSize`, ListView `items`, CarouselNavBar `linkedCarousel`(실행 상태 — UE도 같다).
+5. 필드별 enum 거름 요구를 EditorMetadata 2장 마지막 표에 기록했다(ListView 막대 가시성 Auto·Always). 지정자가 생기기 전까지 Help와 setter 거부다.
+6. 확인: EngineTests 빌드(메타 컴파일), UiWidget 시험 87 통과.
+7. 리뷰 반영(Medium 1·Low 6): `wrapWidth`의 `EnableIf = "!autoWrapText"`를 뺐다 — 자동 줄바꿈이 켜져도 0이 아닌 너비는 상한이다(UE도 같다). 토글이 뒤에 보이던 선언 순서를 UE 순서로 옮겼다(방사 설정·줄바꿈 묶음·EditableText `text` 첫 칸). ScrollBox 배치에 `ShowIf = "showScrollbar"`, `entrySpacing`에 Radial 제외 조건, NavBar `ButtonWidgetType` 기록, `errorText` Help 보강. 하위 클래스별 메타 재정의 요구를 EditorMetadata 2.10절에 적었다.

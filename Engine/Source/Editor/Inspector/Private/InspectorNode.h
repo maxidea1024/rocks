@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
 #include <Inspector/FieldHandle.h>
+#include <Localization/Text.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
 #include <Object/EditCondition.h>
@@ -83,6 +84,10 @@ struct InspectorNode {
     StringView toolTip{};
     bool advanced = false;
     bool readOnly = false;
+    // 행 hook 상태다(InspectorEditGate — ReadValues가 채운다, 31장 세부 14 c1): hook이 읽기
+    // 전용이라 함, 툴팁 끝 안내(첫 대상의 것).
+    bool gateReadOnly = false;
+    Text gateNote{};
     // 인라인 토글 bool이다(29장 ST6c1 세부 5 — 토글 행이면 그 필드, 아니면 null). toggleWhenTrue는
     // 그 bool이 참일 때 EnableIf 값이다(거짓일 때는 반대).
     const FieldSchema* toggle = nullptr;
@@ -110,6 +115,12 @@ struct InspectorNode {
     // 대상마다 다른 멤버를 비율로 맞춘다).
     bool keepsRatio = false;
 };
+
+// 행이 편집을 막는지다: 필드 메타(DisplayOnly·ReadOnly — 지을 때)나 행 hook(InspectorEditGate —
+// 읽을 때, 31장 세부 14 c1).
+inline bool IsReadOnlyNode(const InspectorNode& node) noexcept {
+    return node.readOnly || node.gateReadOnly;
+}
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장
 // ST6b3c 세부 3). Instanced는 값 행이 아니다(통째 읽기·쓰기는 Unsupported — 형 콤보와 멤버 행).

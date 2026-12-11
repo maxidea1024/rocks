@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SettingsNotices.h"
 #include "SettingsSession.h"
 #include "SettingsTypes.h"
 
@@ -45,6 +46,19 @@ public:
         return users_;
     }
 
+    // 쓰기 알림(SettingsNotices)이 쓸 셸 서비스를 단다(모듈 Startup — 셸 모듈 수명, 없으면 null로
+    // 로그만). 다음에 만드는 세션부터 쓴다.
+    void SetShellServices(EditorNotifications* notifications,
+                          ShellExtensions* extensions) noexcept {
+        notifications_ = notifications;
+        extensions_ = extensions;
+    }
+
+    // 세션의 쓰기 알림이다(세션이 없으면 null).
+    SettingsNotices* Notices() const noexcept {
+        return notices_.Get();
+    }
+
 private:
     Allocator& allocator_;
     const SettingsSections& overrides_;
@@ -52,6 +66,10 @@ private:
     // 세션보다 먼저 선언한다(세션이 먼저 부서진다 — Shutdown이 순서를 지킨다).
     UniquePtr<SettingsTypes> types_;
     UniquePtr<SettingsSession> session_;
+    // 세션 대리자를 쥐므로 세션보다 먼저 부서진다(Shutdown이 순서를 지킨다).
+    UniquePtr<SettingsNotices> notices_;
+    EditorNotifications* notifications_ = nullptr;
+    ShellExtensions* extensions_ = nullptr;
     uint32 users_ = 0;
 };
 

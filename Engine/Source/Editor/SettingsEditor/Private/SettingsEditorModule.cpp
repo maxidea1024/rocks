@@ -70,6 +70,9 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // 쓰기·재시작 알림이 셸 알림 목록과 재시작 요청을 쓴다(31장 세부 14 c3).
+        sessions_.SetShellServices(&shell_->Notifications(), &shell_->Extensions());
+
         for (usize index = 0; index < SettingsPanelCount; ++index) {
             const SettingsPanelInfo& info = SettingsPanelInfos[index];
             auto token = shell_->Extensions().RegisterPanel(
@@ -111,6 +114,7 @@ public:
         }
 
         sessions_.Shutdown();
+        sessions_.SetShellServices(nullptr, nullptr);
     }
 
     SettingsSections& Sections() noexcept override {
