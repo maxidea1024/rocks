@@ -1,5 +1,6 @@
 #include "EditorFrameworkModule.h"
 
+#include "Projects/RecentProjects.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
@@ -12,6 +13,7 @@
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellProgress.h"
+#include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestProject.h"
 
@@ -23,6 +25,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
+#include <Core/Time/DateTime.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/HostServices.h>
@@ -54,6 +57,8 @@ namespace {
 constexpr StringView EditorIconDirectory = "Content/Editor/Icons";
 // 사용자 단축키 파일 폴더다(UserDataDirectory 아래 — 배치 파일과 같은 사용자 층, 26장 STD87).
 constexpr StringView KeyBindingsDirectory = "/RocksStrata/Config";
+// 최근 프로젝트 파일 폴더다(UserDataDirectory 아래 — 30장 STD125).
+constexpr StringView RecentProjectsDirectory = "/RocksStrata";
 
 // 주 창 제목과 기본 크기(논리 픽셀)다.
 // 제품 이름이라 번역하지 않는다.
@@ -175,6 +180,47 @@ void EnableKeyBindingsFile(Allocator& allocator, EditorCommands& commands) noexc
     }
 }
 
+// 최근 프로젝트 파일을 읽는다(30장 STD125 — UserDataDirectory/RocksStrata). 참이면 읽었다(형식
+// 오류·읽기 실패는 저장소가 원인을 남기고 빈 목록이다). 뿌리를 얻지 못하면 Warning 뒤 거짓이다(최근
+// 목록 없이 간다).
+bool LoadRecentProjects(Allocator& allocator, RecentProjects& recent) noexcept {
+    String directory(allocator);
+    auto found = UserDataDirectory(directory);
+    if (found) {
+        found = directory.TryAppend(RecentProjectsDirectory);
+    }
+
+    if (found) {
+        auto loaded = recent.Load(directory.View());
+        found = loaded ? Result<void>::Success() : Result<void>::Failure(loaded.Error());
+    }
+
+    if (!found) {
+        Log::Warning(LogEditorFramework,
+                     "The recent project list could not be loaded ({Error}); it is not kept this "
+                     "run",
+                     ErrorCodeName(found.Error()));
+        return false;
+    }
+
+    return true;
+}
+
+// 지금 프로젝트를 최근 목록 맨 앞에 넣고 저장한다(30.4절 8 ST7c2). 실패는 Warning이다(저장소가 쓰기
+// 원인을 Error로 남긴다).
+void RememberRecentProject(RecentProjects& recent, StringView descriptor) noexcept {
+    auto added = recent.Add(descriptor, DateTime::UtcNow());
+    if (added) {
+        added = recent.Save();
+    }
+
+    if (!added) {
+        Log::Warning(LogEditorFramework,
+                     "The project {Path} could not be added to the recent project list ({Error})",
+                     descriptor, ErrorCodeName(added.Error()));
+    }
+}
+
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
                  ShellExtensions& extensions, AssetOpenRegistry& openers, MenuRegistry& menus,
@@ -282,6 +328,27 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 최근 프로젝트와 다른 프로젝트로 다시 띄우기다(30.4절 8 ST7c). 지금 프로젝트는 절대 기술자
+    // 경로로 둔다(self-test 임시 프로젝트·snapshot은 이름이 없어 엔진 전용과 같다). 사람 없는
+    // 실행은 사용자 최근 파일을 읽지도 쓰지도 않는다(STD36과 같다). 패널·메뉴가 날 참조로 쥐므로
+    // 등록부·메뉴보다 먼저 만들어 나중에 부순다.
+    String currentDescriptor(allocator);
+    if (!projectDirectory.IsEmpty() && !scratchProject && !args.projectName.IsEmpty()) {
+        if (auto made = ShellProjectSwitch::MakeDescriptorPath(allocator, projectDirectory,
+                                                               args.projectName, currentDescriptor);
+            !made) {
+            Log::Warning(LogEditorFramework,
+                         "The open project's file path could not be made ({Error}); it is not "
+                         "added to the recent project list",
+                         ErrorCodeName(made.Error()));
+        }
+    }
+
+    RecentProjects recent(allocator);
+    const bool recentLoaded = !headless && LoadRecentProjects(allocator, recent);
+    ShellProjectSwitch projectSwitch(allocator, levels, notifications, args.executablePath,
+                                     args.launchArguments, currentDescriptor.View());
+
     auto content = BuildShellContent(allocator, makeLabel, resources, shaper.Value());
     if (!content) {
         Log::Error(LogEditorFramework, "The shell content could not be built ({Error})",
@@ -350,8 +417,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 나중에 부순다.
     UniquePtr<ProjectRebuildWindow> rebuildWindow;
     if (args.projectRebuild.failed && !headless) {
-        auto made = UniquePtr<ProjectRebuildWindow>::TryMake(allocator, allocator, shaper.Value(),
-                                                             args.projectRebuild);
+        auto made = UniquePtr<ProjectRebuildWindow>::TryMake(
+            allocator, allocator, shaper.Value(), args.projectRebuild, args.executablePath,
+            args.launchArguments);
         if (!made) {
             Log::Error(LogEditorFramework, "The project rebuild window could not be made ({Error})",
                        ErrorCodeName(made.Error()));
@@ -518,6 +586,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
+    projectSwitch.AttachWindow(*primary.Value());
+    ROCKS_ON_SCOPE_EXIT {
+        projectSwitch.DetachWindow();
+    };
     if (rebuildWindow) {
         rebuildWindow->Attach(*content.Value().root, *primary.Value(),
                               content.Value().statusText.Get());
@@ -599,6 +671,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         if (auto shown = ShowAfterSplash(args, windows, *primary.Value()); !shown) {
             return ExitCode(ShellExit::LoopFailed);
         }
+    }
+
+    // 연 프로젝트를 최근 목록 맨 앞에 넣는다(30.4절 8 ST7c2 — 창을 보인 뒤). 게임 모듈을 붙이지
+    // 못한 실행은 넣지 않는다(다시 빌드 뒤 다시 띄운 실행이 넣는다).
+    if (recentLoaded && !currentDescriptor.IsEmpty() && !args.projectRebuild.failed) {
+        RememberRecentProject(recent, currentDescriptor.View());
     }
 
     if (auto ran = windows.Run(); !ran) {

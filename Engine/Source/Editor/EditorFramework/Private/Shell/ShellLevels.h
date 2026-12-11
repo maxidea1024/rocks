@@ -78,6 +78,21 @@ public:
     // 닫기를 다시 요청한다.
     bool RequestExit() noexcept;
 
+    // 물음 답 뒤에 할 일이다(레벨 열기·나가기·다른 프로젝트로 다시 띄우기).
+    using Continuation = Delegate<void()>;
+
+    // dirty 레벨이면 물음을 열고 Save 성공·Don't Save 뒤 next를 부른다(Cancel·닫기는 부르지
+    // 않는다). 깨끗하면 바로 부른다. 물음이 이미 열려 있으면 Info를 남기고 무시한다. next는 물음이
+    // 닫힌 뒤 불린다(모달이 없다 — 주 창 닫기 요청이 지워지지 않는다).
+    void ConfirmDiscard(Continuation&& next) noexcept;
+
+    // 나가기 확인 표지를 켠다: 다음 주 창 닫기에서 다시 묻지 않고 바뀐 레벨을 버린다. 다른
+    // 프로젝트로 다시 띄운 뒤 셸을 닫을 때 쓴다(30.4절 8 ST7c2 — 묻기는 ConfirmDiscard로 이미
+    // 했다).
+    void ConfirmExit() noexcept {
+        exitConfirmed_ = true;
+    }
+
     // 레벨을 연다(LevelAsset 여는 쪽 — 이미 그 레벨이면 성공). dirty 레벨이 열려 있으면 물음을
     // 열고 성공을 돌려준다(답에 따라 나중에 연다). 열기 실패는 오류 대화상자를 띄우고 그 오류다.
     Result<void> OpenLevel(AssetId id) noexcept;
@@ -118,12 +133,6 @@ public:
     }
 
 private:
-    // 물음 답 뒤에 할 일이다(레벨 열기·나가기).
-    using Continuation = Delegate<void()>;
-
-    // dirty 레벨이면 물음을 열고 Save 성공·Don't Save 뒤 next를 부른다(Cancel·닫기는 부르지
-    // 않는다). 깨끗하면 바로 부른다. 물음이 이미 열려 있으면 Info를 남기고 무시한다.
-    void ConfirmDiscard(Continuation&& next) noexcept;
     void HandlePromptClosed(int32 result) noexcept;
     // 오류 대화상자를 띄운다(띄우지 못하면 Warning — 원인은 호출자가 이미 Error로 남겼다).
     void ShowError(const Text& message) noexcept;

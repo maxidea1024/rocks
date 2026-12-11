@@ -963,10 +963,8 @@ void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
         .reason = "Self-test report: the project manifest was not found",
         .expectedModules = Span<const StringView>(modules),
         .configuration = "Development",
-        .executablePath = "SelfTest/NoSdk/RocksStrata.exe",
-        .arguments = {},
     };
-    ProjectRebuildWindow window(allocator, shaper, input);
+    ProjectRebuildWindow window(allocator, shaper, input, "SelfTest/NoSdk/RocksStrata.exe", {});
     expect(!window.ToolAvailable(), "the rebuild tool is off outside an installed SDK");
     window.Attach(*content.root, *windows.Primary(), nullptr);
     expect(window.Open().IsOk(), "the project rebuild window opens");
