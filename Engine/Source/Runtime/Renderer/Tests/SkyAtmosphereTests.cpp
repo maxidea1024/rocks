@@ -79,6 +79,11 @@ render::RenderLightDesc Sun(double intensity, int32 index) noexcept {
     return light;
 }
 
+// 단위 길이로 줄인 방향이다.
+Vec3d UnitDirection(const Vec3d& value) noexcept {
+    return value / value.Length();
+}
+
 // 대기 광원 둘(light0, light1)의 먼 하늘빛이다.
 Vec3d DistantOf(const render::RenderSkyAtmosphereDesc& atmosphere,
                 const render::SkyAtmosphereLight& light0, const render::SkyAtmosphereLight& light1,
@@ -420,6 +425,82 @@ TEST(SkyAtmosphere_SecondLight) {
     CHECK(linear);
     CHECK(alphaSame);
     CHECK(moonMax > 0.0);
+
+    // AP 볼륨이다. 행렬은 clip (x, y, z, 1)을 (x, y, 1, z)로 보내 texel 방향이 (x, y, 1)(위로 향한
+    // 원뿔)이다(대칭 순열이라 행·열 규약에 상관없다).
+    const Mat4d clipToTranslatedWorld =
+        Mat4d::FromRows(Vec4d(1.0, 0.0, 0.0, 0.0), Vec4d(0.0, 1.0, 0.0, 0.0),
+                        Vec4d(0.0, 0.0, 0.0, 1.0), Vec4d(0.0, 0.0, 1.0, 0.0));
+    const auto apOf = [&](const render::SkyAtmosphereLight& light0,
+                          const render::SkyAtmosphereLight& light1, Array<float>& out) noexcept {
+        const render::SkyAtmosphereLight pair[render::RenderAtmosphereLightCount] = {light0,
+                                                                                     light1};
+        return render::BuildSkyAerialPerspectiveVolume(earth, view, pair, clipToTranslatedWorld,
+                                                       luts, out)
+            .IsOk();
+    };
+    Array<float> sunAp(TestAllocator());
+    Array<float> moonAp(TestAllocator());
+    Array<float> moonFirstAp(TestAllocator());
+    Array<float> bothAp(TestAllocator());
+    REQUIRE(apOf(sun, absent, sunAp));
+    REQUIRE(apOf(absent, moon, moonAp));
+    REQUIRE(apOf(moon, absent, moonFirstAp));
+    REQUIRE(apOf(sun, moon, bothAp));
+    bool apSymmetric = true;
+    bool apLinear = true;
+    bool apAlphaSame = true;
+    double moonApMax = 0.0;
+    for (usize texel = 0; texel < bothAp.Size() / render::SkyLutChannels; ++texel) {
+        const usize base = texel * render::SkyLutChannels;
+        for (usize channel = 0; channel < 3; ++channel) {
+            const double moonValue = moonAp[base + channel];
+            const double sum = static_cast<double>(sunAp[base + channel]) + moonValue;
+            apSymmetric = apSymmetric &&
+                          Near(moonValue, moonFirstAp[base + channel], 1.0e-6 * (1.0 + moonValue));
+            apLinear = apLinear && Near(bothAp[base + channel], sum, 1.0e-5 * (1.0 + sum));
+            moonApMax = math::Max(moonApMax, moonValue);
+        }
+
+        apAlphaSame = apAlphaSame && bothAp[base + 3] == sunAp[base + 3] &&
+                      moonAp[base + 3] == sunAp[base + 3];
+    }
+
+    CHECK(apSymmetric);
+    CHECK(apLinear);
+    CHECK(apAlphaSame);
+    CHECK(moonApMax > 0.0);
+
+    // 대기 밖 카메라(지면 + 100 km)의 하늘 픽셀 ray march다(sky view LUT를 쓰지 않는 경로). 시선은
+    // 대기 윗면을 스치는 방향 셋(지면에 닿지 않음 — 아래로 약 8°)과 지면에 닿는 바로 아래다.
+    const render::SkyAtmosphereViewData outside = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, 1.0e7), Vec3d(1.0, 0.0, 0.0), 10.0);
+    const Vec3d outsideDirections[] = {
+        UnitDirection(Vec3d(0.99, 0.0, -0.14)), UnitDirection(Vec3d(0.0, 0.99, -0.15)),
+        UnitDirection(Vec3d(-0.7, 0.7, -0.16)), Vec3d(0.0, 0.0, -1.0)};
+    const auto pixelOf = [&](const render::SkyAtmosphereLight& light0,
+                             const render::SkyAtmosphereLight& light1,
+                             const Vec3d& direction) noexcept {
+        const render::SkyAtmosphereLight pair[render::RenderAtmosphereLightCount] = {light0,
+                                                                                     light1};
+        return render::EvaluateSkyAtmospherePixel(earth, outside, pair, luts, direction, 0.0,
+                                                  Vec3d(), 0.0, 0.0);
+    };
+    for (const Vec3d& direction : outsideDirections) {
+        const render::SkyAtmospherePixel sunPixel = pixelOf(sun, absent, direction);
+        const render::SkyAtmospherePixel moonPixel = pixelOf(absent, moon, direction);
+        const render::SkyAtmospherePixel moonFirstPixel = pixelOf(moon, absent, direction);
+        const render::SkyAtmospherePixel bothPixel = pixelOf(sun, moon, direction);
+        CHECK(moonPixel.luminance.z > 0.0);
+        CHECK(Near(moonPixel.luminance.z, moonFirstPixel.luminance.z,
+                   moonFirstPixel.luminance.z * 1.0e-12));
+        CHECK(Near(bothPixel.luminance.x, sunPixel.luminance.x + moonPixel.luminance.x,
+                   bothPixel.luminance.x * 1.0e-12));
+        CHECK(Near(bothPixel.luminance.z, sunPixel.luminance.z + moonPixel.luminance.z,
+                   bothPixel.luminance.z * 1.0e-12));
+        CHECK(bothPixel.transmittance == sunPixel.transmittance);
+        CHECK(moonPixel.transmittance == sunPixel.transmittance);
+    }
 
     // 상수 w(셰이더 광원 1 켬).
     const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {sun, moon};

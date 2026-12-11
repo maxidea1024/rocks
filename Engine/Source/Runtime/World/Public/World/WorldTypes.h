@@ -182,7 +182,8 @@ enum class TickEdgeSource : uint8 {
 };
 
 // 사용자 등록이 아닌 엔진 단계의 자리다(Docs/Design/EngineRuntime 15.4절 ERD7·ERD102). 한 프레임의
-// 실행 순서: ScriptInput(시계 진행 뒤, 시작 처리 앞) → 고정 스텝마다 ScriptFixedResume(그 스텝의
+// 실행 순서: ScriptInput(시계 진행 뒤, 시작 처리 앞) → CrowdUpdate(시작 처리 뒤, PrePhysics Tick
+// 항목 앞) → 고정 스텝마다 ScriptFixedResume(그 스텝의
 // 사용자 Fixed hook 앞)·PhysicsSimulate(Fixed hook 뒤) → Physics 단계 끝(프레임에 한 번)
 // PhysicsResults → SkeletalPhysicsFinalize → ScriptResume(PostPhysics 단계 시작) → LateUpdate 단계
 // 시작 Timers → TickableSubsystems → CameraUpdate → ScriptFrameEnd(PreRender 끝 파괴 정리 뒤, GC
@@ -209,6 +210,10 @@ enum class EngineStage : uint8 {
     // 정리와 우회 파괴 복구 정리 뒤, GC 조각 앞이다. 그 뒤 그 프레임에는 수명 hook이 돌지 않고,
     // 여기서 요청한 파괴는 다음 프레임 정리에서 처리한다. 문맥 phase는 PreRender다.
     ScriptFrameEnd,
+    // Navigation crowd 계산 자리다(15.4절 ERD121 — UE UCrowdManager::Tick이 PrePhysics Actor Tick
+    // 앞에 도는 것). PrePhysics 단계 시작, 시작 처리 뒤·PrePhysics Tick 항목 앞이다. pause 중에도
+    // 부르고 진행 여부는 콜백이 context.paused로 정한다.
+    CrowdUpdate,
     Count
 };
 

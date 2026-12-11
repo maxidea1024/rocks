@@ -283,8 +283,6 @@ class dtCrowd
 	void updateMoveRequest(const float dt);
 	void checkPathValidity(dtCrowdAgent** agents, const int nagents, const float dt);
 
-	inline int getAgentIndex(const dtCrowdAgent* agent) const  { return (int)(agent - m_agents); }
-
 	// ROCKS: the filter slot of an agent and its heuristic scale.
 	inline const dtQueryFilter* agentFilter(const dtCrowdAgent* agent) const { return m_filters[agent->params.queryFilterType]; }
 	inline float agentHeuristicScale(const dtCrowdAgent* agent) const { return m_filterHeuristicScales[agent->params.queryFilterType]; }
@@ -367,6 +365,13 @@ public:
 	///  @param[in]		heuristicScale	The search heuristic scale of the filter. [Limit: > 0]
 	/// @return False if the arguments are invalid or every slot is in use.
 	bool updateAgentFilter(const int idx, const dtQueryFilter* filter, const float heuristicScale);
+
+	/// ROCKS: Empties a filter slot so the caller can reuse the filter memory with other costs: the slot pointer and
+	/// scale are cleared and the shared boundary data keyed by the old pointer is dropped (Docs/Design/Navigation
+	/// 7.6, NV7b2b1). No active agent may use the slot except the one the caller moves next with
+	/// #updateAgentFilter (which cancels its queued search because the previous filter differs).
+	///  @param[in]		i	The slot index. An index out of range is ignored.
+	void releaseFilter(const int i);
 
 	/// ROCKS: Ends an off-mesh move in progress and resumes the agent: walking, or with @p repath placed back on the
 	/// navmesh and replanned at the next update (Unreal Engine).
@@ -474,7 +479,19 @@ public:
 	/// ROCKS: Unreal Engine off-mesh move: the agent moves itself at its maximum speed and the move ends within 5 cm
 	/// (2D) of the end point or past it, within half the agent height. Called instead of #updateStepOffMeshAnim.
 	void updateStepOffMeshVelocity(const float dt, dtCrowdAgentDebugInfo* debug);
-	
+
+	/// ROCKS: The agents collected by the last #cacheActiveAgents call, for a crowd manager that walks them in its own
+	/// steps (Unreal Engine; Docs/Design/Navigation 7.6 NV7b2a). #addAgent and #removeAgent do not change the list: a
+	/// removed agent stays listed with active false until the next #cacheActiveAgents.
+	inline dtCrowdAgent** getActiveAgents() { return m_activeAgents; }
+	inline int getNumActiveAgents() const { return m_numActiveAgents; }
+	/// ROCKS: The index of an agent of this crowd (public in Unreal Engine; upstream keeps it private).
+	inline int getAgentIndex(const dtCrowdAgent* agent) const  { return (int)(agent - m_agents); }
+
+	/// ROCKS: The off-mesh link animations, indexed like the agents (Unreal Engine getAgentAnims). An entry is in use
+	/// while its active flag is set.
+	inline const dtCrowdAgentAnimation* getAgentAnims() const { return m_agentAnims; }
+
 	/// Gets the filter used by the crowd.
 	/// @return The filter used by the crowd.
 	/// ROCKS: the filter in slot @p i, or null for a slot never used. A slot no active agent uses may keep the

@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorShellApi/EditorShell.h>
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -122,7 +123,10 @@ public:
                        .displayName = AssetBrowserName,
                        .owner = AssetBrowserModuleName,
                        .makeContent = PanelContentFactory::CreateStatic(&MakeAssetBrowserPanel)},
-             .placement = {},
+             // UE 기본 배치의 Content Browser 1 닫힌 자리(뷰포트 아래 묶음 — 20.12절 STD168).
+             .placement = {.relativeTo = ShellViewportPanelId,
+                           .side = ui::DockSide::Bottom,
+                           .share = ShellBottomPanelShare},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckAssetBrowserPanel),
              .openOnRegister = false,

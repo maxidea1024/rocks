@@ -2,6 +2,7 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 
 namespace rocks::editor {
 
@@ -42,7 +43,9 @@ const PanelRegistry::Entry* PanelRegistry::Find(StringView id) const noexcept {
 }
 
 Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
-    if (desc.id.IsEmpty() || desc.displayName.IsEmpty() || !desc.makeContent.IsBound()) {
+    if (desc.id.IsEmpty() || desc.displayName.IsEmpty() || !desc.makeContent.IsBound() ||
+        !math::IsFinite(desc.windowSize.x) || !math::IsFinite(desc.windowSize.y) ||
+        desc.windowSize.x <= 0 || desc.windowSize.y <= 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -67,6 +70,7 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
     }
 
     entry.makeContent = Move(desc.makeContent);
+    entry.windowSize = desc.windowSize;
     // 이 id의 spawner가 이미 독 영역에 있으면(뺐다가 다시 등록) 그대로 쓴다.
     const String* spawnedId = nullptr;
     for (const UniquePtr<String>& spawned : spawned_) {
@@ -197,38 +201,102 @@ Result<void> PanelRegistry::Unregister(StringView id) noexcept {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    // 띄운 패널은 등록이 그 창 영역으로 옮겨 가 주 영역 목록에 없다.
-    bool inMainArea = false;
-    for (usize at = 0; at < area_.RegisteredCount(); ++at) {
-        auto info = area_.TabInfo(at);
-        if (info && info.Value().id == id) {
-            inMainArea = true;
-            break;
-        }
-    }
-
-    if (!inMainArea) {
-        Log::Warning(LogEditorFramework,
-                     "Panel '{Panel}' is in a floating window and stays open until that window "
-                     "closes",
-                     id);
-    } else if (area_.IsOpen(id)) {
-        if (auto closed = area_.CloseTab(id); !closed) {
-            Log::Warning(LogEditorFramework, "Panel '{Panel}' could not be closed ({Error})", id,
-                         ErrorCodeName(closed.Error()));
-        }
-    }
-
+    ClosePanel(id);
     (void)entries_.TryRemoveAt(index);
     return Result<void>::Success();
 }
 
-Result<void> PanelRegistry::Open(StringView id) noexcept {
+Result<void> PanelRegistry::Close(StringView id) noexcept {
     if (Find(id) == nullptr) {
         return Result<void>::Failure(ErrorCode::NotFound);
     }
 
-    return area_.OpenTab(id);
+    if (area_.IsOpen(id)) {
+        return area_.CloseTab(id);
+    }
+
+    if (windowHost_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    auto closed = windowHost_->CloseInWindow(id);
+    if (!closed) {
+        return Result<void>::Failure(closed.Error());
+    }
+
+    return closed.Value() ? Result<void>::Success() : Result<void>::Failure(ErrorCode::NotFound);
+}
+
+void PanelRegistry::ClosePanel(StringView id) noexcept {
+    if (area_.IsOpen(id)) {
+        if (auto closed = area_.CloseTab(id); !closed) {
+            Log::Warning(LogEditorFramework, "Panel '{Panel}' could not be closed ({Error})", id,
+                         ErrorCodeName(closed.Error()));
+        }
+
+        return;
+    }
+
+    // 떠 있는 창의 패널은 창 자리가 닫는다(창이 비면 닫힌다 — 20.12절 STD167).
+    if (windowHost_ != nullptr) {
+        if (auto closed = windowHost_->CloseInWindow(id); !closed) {
+            Log::Warning(LogEditorFramework,
+                         "Panel '{Panel}' could not be closed in its floating window ({Error})", id,
+                         ErrorCodeName(closed.Error()));
+        }
+
+        return;
+    }
+
+    // 창 자리가 없으면 띄운 패널은 그 창이 닫힐 때까지 남는다(등록이 그 창 영역으로 옮겨 가 주 영역
+    // 목록에 없다).
+    for (usize at = 0; at < area_.RegisteredCount(); ++at) {
+        auto info = area_.TabInfo(at);
+        if (info && info.Value().id == id) {
+            return;
+        }
+    }
+
+    Log::Warning(LogEditorFramework,
+                 "Panel '{Panel}' is in a floating window and stays open until that window closes",
+                 id);
+}
+
+Result<void> PanelRegistry::Open(StringView id) noexcept {
+    const Entry* entry = Find(id);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // UE FTabManager::InvokeTab 순서다(20.12절 STD167): 열린 탭 앞으로 → 떠 있는 창의 탭과 창
+    // 앞으로 → 닫힌 자리 되살림 → 새 창.
+    if (area_.IsOpen(id)) {
+        return area_.ActivateTab(id);
+    }
+
+    if (windowHost_ == nullptr) {
+        return area_.OpenTab(id);
+    }
+
+    auto revealed = windowHost_->RevealInWindow(id);
+    if (!revealed || revealed.Value()) {
+        return revealed ? Result<void>::Success() : Result<void>::Failure(revealed.Error());
+    }
+
+    if (area_.CanRestoreTab(id)) {
+        return area_.OpenTab(id);
+    }
+
+    return windowHost_->OpenInNewWindow(id, entry->windowSize);
+}
+
+Result<void> PanelRegistry::SetClosedPlace(StringView id, StringView relativeTo, ui::DockSide side,
+                                           float share) noexcept {
+    if (Find(id) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return area_.SetClosedPlace(id, relativeTo, side, share);
 }
 
 Result<void> PanelRegistry::Reveal(StringView panel) noexcept {
@@ -253,7 +321,8 @@ Result<void> PanelRegistry::DockAtEdge(StringView id, ui::DockSide side, float s
 }
 
 bool PanelRegistry::IsOpen(StringView id) const noexcept {
-    return Find(id) != nullptr && area_.IsOpen(id);
+    return Find(id) != nullptr &&
+           (area_.IsOpen(id) || (windowHost_ != nullptr && windowHost_->IsOpenInWindow(id)));
 }
 
 bool PanelRegistry::IsRegistered(StringView id) const noexcept {
@@ -262,13 +331,8 @@ bool PanelRegistry::IsRegistered(StringView id) const noexcept {
 
 void PanelRegistry::CloseOwner(StringView owner) noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
-        if (entry->owner.View() != owner || !area_.IsOpen(entry->id.View())) {
-            continue;
-        }
-
-        if (auto closed = area_.CloseTab(entry->id.View()); !closed) {
-            Log::Warning(LogEditorFramework, "Panel '{Panel}' could not be closed ({Error})",
-                         entry->id.View(), ErrorCodeName(closed.Error()));
+        if (entry->owner.View() == owner && IsOpen(entry->id.View())) {
+            ClosePanel(entry->id.View());
         }
     }
 }

@@ -51,7 +51,7 @@
     - instanceGuid = `DeriveGuid(PrefabUnpackedNestedDomain, I, L)`(결정적 — redo가 같은 값을 만든다).
     - 틀 = `Frame(I) ++ Frame_I(L)`. Frame(I)는 I의 틀(비면 [I])이고, Frame_I(L)은 I 원형 안 L 배치의 틀(비면 [L])이다.
     - prefab = L 배치의 prefab, `baseRevision` = 지금 L prefab revision이다.
-    - transform: `T_J = TryMultiply(T_L, T_I)`(UE Child × Parent 순)다. 비균일 scale과 회전이 섞여 `TryFromMatrix(M(T_L) × M(T_I))`가 shear이면 InvalidArgument·`PrefabTransformShear`로 거부한다(PF7e1 굽기와 같은 정책).
+    - transform: `T_J = TryMultiply(T_L, T_I)`(UE Child × Parent 순)다. 비균일 scale과 회전이 섞여 `TryFromMatrix(M(T_L) × M(T_I))`가 shear이면 Unsupported·`PrefabTransformShear`로 거부한다(PF7e1 굽기와 같은 코드).
     - override 집합 = `MergePrefabOverrideSets(layer, O, S_L)`이다. layer는 L 원형이고, O에 추가 중첩이 있으면 `MakePlacementLayeredArchetype` 층 원형이다. Merge가 O 추가 노드 삭제와 참조 번호 다시 쓰기를 이미 한다. S_L은 아래 값 공간 규칙으로 준비한 I 집합 몫이다.
     - 원형 = 그 배치를 `ResolvePrefabPlacement`로 해석한 값(J 층 원형)이다.
   - **대응 확인**: 펼친 I 원형은 중첩 배치 집합을 적용한 결과다. O가 지운 노드는 빠지고, O의 추가 노드·추가 중첩 층이 들어 있다. 그래서 I 원형 [L] 아래 노드는 J 원형 노드와 같은 집합이 아니다. 대조 대상은 `BuildOverridePlan(J 층 원형, O)`의 실효 노드다.
@@ -59,7 +59,7 @@
     - O 추가 노드 ([], G') ↔ I의 ([L], G')
     - O 추가 중첩 층 노드 ([G'] ++ p, X) ↔ I의 ([L, G'] ++ p, X)
     - 짝마다 주소와 kind·subobject id·Outer 구조를 대조한다. Actor는 J 틀로 계산한 Entity `PrefabInstanceEntity(J, 틀, e)`가 지금 World `entityGuid`와 같아야 한다. 어긋나면 InvalidArgument이고 Error 로그다(계약 위반). 이 Entity 대조가 틀·값 공간 계산의 잘못도 잡는다.
-    - J 추적 항목의 `nodes`·`added` handle 표는 merged 집합의 `BuildOverridePlan(J 층 원형, merged)` 실효 노드 순서로 I 쪽 handle을 채운다. I 집합이 지운 [L] 아래 노드는 merged의 removed이고 handle은 null이다. merged 추가 노드 순서는 merged `added` 순서를 따른다.
+    - J 추적 항목의 `nodes`(J 원형 노드 순서)·`added`(merged `added` 순서) handle 표를 I 쪽 handle로 채운다(16.33.8절 B5). I 집합이 지운 [L] 아래 노드는 merged의 removed이고 handle은 null이다.
   - **값 공간(S_L 준비)**: override 값의 SoftEntityId는 인스턴스 지역 Entity다(수집이 정규화한다). spawn 다시 매기기는 대응표에 있는 값만 바꾸고 없는 값은 그대로 둔다(`EntityRemap.h`). 그래서 I 집합의 [L, …] 항목을 J로 옮길 때 값을 바꾼다. 부품은 Apply 안쪽 목표의 층 옮기기(`PrefabApplyTargets` — 주소 머리 떼기, 값 대응표, 추가 노드 부모 번호 다시 쓰기)를 함께 쓴다.
     - 값이 J 노드를 가리키면: I 지역 Entity(I 원형의 그 노드 `NodeEntity`)를 J 지역 Entity(J 원형 `NodeEntity` 또는 추가 NodeGuid)로 바꾼다.
     - 값이 J 밖(I 본문, I 추가 Actor, 다른 J)을 가리키면: Level 지역 Entity `PrefabInstanceEntity(I, Frame(I), V)`로 바꾼다(레벨 인스턴스 감싸기 전 값 — 감싸기는 Level 전체에 그 위로 걸린다). J spawn 대응표에 없는 값이라 그대로 남아 맞는 대상을 가리킨다.
@@ -214,3 +214,139 @@
 - **시험**:
   - World: `World_RetagActorLedgers`(거부 전부·표지가 남지 않음·종료 이후·Created), `World_MoveActorsToListRejects`에 hook 안 바꾸기 Busy.
   - Prefab: `PrefabWorld_SplitAndUnsplitInstance`, `PrefabWorld_SplitRejects`(나누기 거부·본문 파괴 대기로 옮기기 실패 뒤 되돌림), `PrefabWorld_SplitTwoPartsReusesFreeSlots`(빈 자리 재사용·빈 자리 목록 순서 복원), `PrefabWorld_SplitUndoReleasesSharedClaims`(같은 새 원형 J 둘의 사용 자리 되돌림·이미 있던 자리), `PrefabWorld_SplitRejectsBadParts`(J 항목 검사 아홉), `PrefabWorld_UnsplitRejects`(열쇠 차지·장부 칸 바뀜·남의 본문 Actor·파괴된 본문 Actor).
+
+#### 16.33.8 PF7e3b2 구현 전 확인 — 레벨 Outermost 풀기
+
+O5를 코드로 옮길 때 정할 것을 적는다(교차검증 반영 — 필수 넷·권장 여덟·사소 다섯). 둘로 나눈다. PF7e3b2a는 J 만들기와 풀기, PF7e3b2b는 Restore와 나머지 시험이다.
+
+- **B1 — API**:
+  - `PrefabUnpackMode { Outermost, Completely }`(PrefabUnpack.h)와 `PrefabUnpackOptions { mode = Outermost; EditorPackageSet* set = nullptr; }`를 둔다. `UnpackPrefabInstance(placements, sessions, instance, out, failure, options)`가 마지막 인자로 받는다(기본 모드 Outermost).
+  - Outermost는 층 집합을 저장물에서 읽으므로 `set`이 있어야 한다. 직속 중첩 층이 있는데 `set`이 null이면 InvalidArgument(Error 로그)다. 직속 층이 없거나 모든 층이 빈 층(B6)이면 PF7e1 길(`DetachInstance`)이다.
+  - `set`은 배치 원형 공급이 읽는 패키지 집합과 같아야 한다(계약 — 어긋남은 B5 대조가 InvalidArgument로 잡는다).
+  - 기존 호출·시험은 중첩 인스턴스를 완전히 풀던 곳에 `Completely`를 준다. 세션 풀기의 모드는 PF7e3c에서 더한다.
+- **B2 — 직속 층과 쌓기**: I 원형 A의 길이 1 경로 행마다 층 L 하나다(행 순서 = `remaining` 순서). 저장물 사슬 [P, P의 기준, …, 기준 없는 B]를 `set`에서 읽는다(Apply 열기와 같은 `CopyPrefabPackageInput`).
+  - **만든 자리**:
+    - 가장 깊은 B의 `nested`에 L이 있으면 O = 그 `overrides`, L prefab·transform·틀은 그 배치다. 쌓기는 그보다 얕은 사슬 층부터다.
+    - 없으면 사슬 variant 층 V_k(기준 쪽부터)나 I 집합에서 NodeGuid가 L인 NestedInstance 추가 노드를 찾는다. O는 빈 집합이고 prefab·transform은 그 추가 노드다. 쌓기는 그 집합 자신부터다(그 집합의 [L, …] 칸 항목이 층 노드 값이다).
+  - **쌓기**: 차례마다 그 집합 Σ의 L 몫 S를 뽑아(B3) `acc = MergePrefabOverrideSets(layer(acc), acc, S)`다. 차례는 기준 쪽 variant 층부터 P까지이고, 마지막이 I 집합이다.
+    - layer(acc)는 `{prefab L, overrides acc}` 배치를 `ResolvePrefabPlacement`로 푼 spawn 원형이다(acc에 추가 중첩이 있으면 층 원형).
+  - **고아 걸러내기**: Merge 전에 S의 원형 칸 가운데 layer(acc)·acc 추가 노드로 풀리지 않는 칸과 그 항목을 뺀다. 펼치기가 원형 issue로 넘긴 사슬 고아다. 수는 `droppedUnapplied`에 더하고 Warning 한 줄을 남긴다.
+  - **타입 버전**: 사슬 집합끼리 같은 타입의 버전이 다르면 Merge가 NeedsReview로 거부한다. 그대로 InvalidArgument로 돌려주고 Error 로그에 사슬 prefab을 다시 저장하라고 적는다(올리기 길은 두지 않는다).
+  - 찾지 못한 층, 길이 1 행 prefab이 만든 자리 prefab과 다름은 InvalidArgument("rebase first")다. 낡은 I 검사(`PrefabInstanceArchetypeChanged`)를 먼저 한다.
+- **B3 — L 몫 뽑기**(`UnpackLayerExtractor` — Apply 목표 옮기기와 같은 번호·값 부품):
+  - 먼저 Σ를 `CanonicalizePrefabOverrideSet(A, Σ)`로 정규화한다(별칭 주소를 지금 주소로).
+  - **귀속**: Σ 원형 칸은 A 노드로 풀고, 그 노드의 소유 Actor 노드 경로 머리로 층을 정한다(빈 경로면 본문). variant 추가 노드는 A에서 빈 경로 원형 노드라 경로 머리로는 가를 수 없다(`CollectBundleOutput` 주 층 0행). Σ 추가 노드는 Outer 사슬 끝 원형 칸의 층이다. L에 귀속하는 것만 남긴다.
+  - **주소**:
+    - 경로 머리가 L인 원형 칸은 머리를 떼어 L 주소로 옮긴다.
+    - 빈 경로 원형 칸(variant 추가 노드 G)은 ([], G) 그대로다. J 쪽에서는 acc의 추가 노드다.
+    - 추가 노드는 빈 경로 그대로이고 부모 번호를 다시 쓴다. NodeGuid가 L인 NestedInstance 추가 노드 자신은 남기지 않는다(J가 된다).
+  - I 집합이면 `unapplied` 항목을 빼고 수를 센다(`droppedUnapplied`).
+  - **참조 번호**: `RenumberPrefabValueReferences`·`RenumberPrefabRecordReferences`로 다시 쓴다.
+    - 다른 층·본문·L NestedInstance 자신의 주소를 가리키면 J 밖 강한 참조다. InvalidArgument·`PrefabExternalReference`이고 Error 로그에 Completely로 풀라고 적는다.
+    - 잃은 칸(고아)이나 남지 않는 추가 노드를 가리키는 참조는 번호 0(null)으로 쓰고 항목은 남긴다. spawn이 이미 null로 둔 값(`PrefabReferenceToRemovedNode`)이라 살아 있는 상태와 같다. 버리는 것은 칸 자체가 잃은 항목과 부모가 남지 않는 추가 노드뿐이다.
+  - **SoftEntityId**(`RemapPrefabOverrideSetEntities` — 모두 Entity 경로 기준, 주소 경로가 아니다): Σ 값은 A 지역 Entity다(variant 기준 묶음은 다시 매기지 않는다). O(쌓기 시작 acc)는 이미 L 지역이라 표를 거치지 않는다. 표는 다음과 같다.
+    - J 원형 노드 k: from = `DerivePrefabAddressEntity(F_L, J층.NodeEntity(k))`, to = `J층.NodeEntity(k)`. F_L은 A의 [L] 행 `entityPath`(비면 [L])다. 지운 노드도 덮는다.
+    - acc 추가 노드 가운데 경로 [L]에 있던 O 추가 노드 G': from = `DerivePrefabAddressEntity(F_L, G')`, to = G'.
+    - variant·I 추가 노드는 양쪽 모두 NodeGuid라 바꾸지 않는다.
+    - J 밖 A 노드(I가 만든 것): `PrefabInstanceEntity(I, Frame(I), NodeEntity)`(Level 지역)다. I가 지운 것(I `nodes` handle null)은 Guid{}로 지운다. spawn `InstanceRemap`의 지우기 대응과 같다.
+    - J 밖 I 추가 노드: 만든 것은 NodeGuid → `PrefabInstanceEntity(I, Frame(I), NodeGuid)`, 만들지 않은 것은 Guid{}다.
+    - 표에 없는 값(인스턴스 밖 Level Entity)은 그대로다.
+  - typeVersions는 남긴 값·key 노드 타입 행만 둔다.
+- **B4 — J 배치와 원형**:
+  - instanceGuid = `DeriveGuid(PrefabUnpackedNestedDomain, I instanceGuid, L)`이다. 도메인은 새 상수 `"Rocks.Prefab.UnpackedNested.v1"`(PrefabUnpack.h)다.
+  - 틀 = Frame(I) ++ F_L이다. 그 길이와 J 원형의 가장 긴 Entity 경로의 합이 `MaxPrefabEntityPathDepth`를 넘으면 InvalidArgument·`PrefabDepthExceeded`다.
+  - transform = `TryMultiply(T_L, T_I)`이다(T_L = [L] 행 `transforms[0]`). shear면 Unsupported·`PrefabTransformShear`다.
+  - `attachParent`는 I의 값을 이어받는다. T_I와 T_J가 같은 부모 기준이다.
+  - J 원형 = `ResolvePrefabPlacement(J 배치)`의 spawn 원형이고, `baseRevision` = 그 원형 `ResolvedRevision()`이다.
+  - 열쇠 = `PrefabInstanceKey(Level 레벨 인스턴스 Guid, J instanceGuid)`다. 추적 표나 같은 Level의 보관 배치(`CollectFailed`)에 같은 instanceGuid가 있으면 InvalidArgument(Error 로그)다.
+- **B5 — 대응 확인과 handle 표**: J record의 `nodes`는 J 원형 노드 순서다.
+  - J 노드 k마다 I 쪽 노드를 찾는다. 경로가 있으면 A의 ([L] ++ path_k, X_k)이고, 빈 경로면 A의 ([L], X_k)다(J 층 원형 빈 경로 = L 본문). 찾으면 kind·subobject id가 같아야 하고 handle은 `I.nodes[찾은 노드]`다. 못 찾으면 merged `removed`여야 하고 handle은 null이다.
+  - J record의 `added`(merged `added` 순서):
+    - NodeGuid가 뽑은 I 추가 노드면 `I.added`의 그 handle이다.
+    - O 추가 노드면 A ([L], NodeGuid)의 `I.nodes` handle이다.
+    - variant 추가 노드면 A ([], NodeGuid)의 `I.nodes` handle이다.
+  - A의 [L] 귀속 노드(B3 귀속 규칙)는 모두 한 번씩 짝이 있어야 한다. 예외는 만들지 않은 노드(I `nodes` handle null)다. I나 사슬이 지운 O 추가 노드·variant 추가 노드와 그 선언 subobject가 그렇고, merged가 그 추가 노드를 지웠으므로 짝이 없다.
+  - J `actors`는 J 원형 실효 루트 순서의 살아 있는 I Actor다. 대조 기준은 Level 지역 값 `Actor::GetEntityGuid()`다. 이것이 `PrefabInstanceEntity(J, 틀, J.NodeEntity(k))`(추가 Actor는 그 NodeGuid)와 같아야 한다. World id(레벨 인스턴스 감싸기)는 대조하지 않는다.
+  - 어긋나면 InvalidArgument(Error 로그 — 계약 위반)다.
+  - **J `unapplied`**: merged 항목 가운데 J 원형에서 풀리지 않는 칸(고아 — O의 고아)과, typeVersions가 지금 타입 버전과 다른 노드의 값·key(검토)를 담는다. 다시 spawn했을 때 `unapplied`가 될 항목이라 수집이 옮긴다.
+- **B6 — 빈 층**: 층에 귀속한 A 노드 가운데 살아 있는 I Actor가 없으면 쌓기 전에 J 없이 버린다. 쌓기·뽑기의 거부(타입 버전·J 밖 참조·대응)로 풀기 전체가 막히지 않게 하려는 것이다. Warning 한 줄을 남기고 `droppedLayers`로 센다(쌓지 않았으므로 항목 수는 적지 않는다). 살아 있는 Actor가 있는데 J `actors`가 비면 대응 어긋남(InvalidArgument)이다.
+- **B7 — 객체 귀속·출처·앵커**:
+  - 본문 Actor는 I의 살아 있는 Actor 가운데 어느 J에도 없는 것이다. 그 부분 트리는 PF7e1처럼 출처를 Default로 바꾸고 앵커를 굽는다.
+  - J 부분 트리의 출처는 그대로다. 다만 J merged의 추가 노드인데 A에서는 원형 노드(PrefabNode)였던 객체는 InstanceAdded로 바꾼다. O 추가 노드와 variant 추가 노드가 그렇다(다시 열면 J 집합 추가 노드로 spawn된다).
+  - J 루트 앵커: 앵커가 있는 J 실효 루트 Component마다 `SetComponentAnchor(c, T_J, MakePrefabPathAnchorFrame(J 원형, 그 노드 경로))`다. 추가 루트는 항등 frame이다. 옛 앵커와 frame을 undo 표에 둔다.
+- **B8 — 순서**:
+  1. 검사·Settle
+  2. 낡은 I
+  3. 층마다 J 만들기(B2–B6, 바꾸지 않는다)
+  4. 모으기(PF7e1 핵심 — 본문 Actor만)
+  5. `SplitInstance`(원자)
+  6. 출처
+  7. J 앵커 다시 걸기
+  8. 본문 앵커 굽기
+  - 5까지 실패하면 아무것도 바뀌지 않는다. 7·8의 실패(변경 통지 관찰자 계약 위반)는 Error 로그 뒤 나머지를 하고 첫 오류를 돌려준다. `out.before`는 찬다.
+- **B9 — 상태와 결과**:
+  - `PrefabUnpackState`에 `split`(PrefabSplitState)과 `reanchored`를 더한다. `reanchored`는 component, 옛 앵커, 옛 frame, 건 앵커다.
+  - J마다 나눌 때의 `resolvedRevision`과 원형 포인터, overrides 해시도 둔다(B10 확인).
+  - J가 있으면 `detached` 대신 `split.original`이 원래 항목을 쥔다.
+  - `PrefabUnpackResult`에 `remaining`(J id — 층 순서)과 `droppedLayers`를 더한다.
+  - 편집기 몫: 명시 표지 I 열쇠 [L, …]를 J 열쇠로 옮기고 `PrefabInstanceId` 표에 J를 더한다. undo 기록에 그 반대를 둔다.
+- **B10 — Restore(PF7e3b2b)**:
+  - **확인**: PF7e1 확인(본문 Actor만)에 더해 본다.
+    - J 항목이 살아 있음
+    - `actors`가 나눌 때와 같음
+    - `resolvedRevision`·원형 포인터·overrides 해시가 같음(전파 in-place 갱신을 잡는다)
+    - 다시 건 앵커가 그대로임
+  - **적용**:
+    1. J 앵커를 옛 값으로 되쓴다.
+    2. `UnsplitInstance`를 한다.
+    3. 출처를 되돌린다.
+    4. 본문 앵커를 되쓴다(마지막).
+  - 1이 실패하면 앞에서 되쓴 칸을 건 값으로 되돌리고 실패한다. 2가 실패하면 J 앵커를 건 값으로 되돌리고 실패한다. 이때 아무것도 바뀌지 않는다. 되돌리는 쓰기마저 실패하면 Error 로그 뒤 계속한다(관찰자 계약 위반).
+  - 4가 실패하면 다시 나누지 않는다. Error 로그 뒤 추적된 채 `out.restored`가 그 id이고 state는 빈다(PF7e1 "다시 떼기마저 실패" 갈래와 같다).
+  - 그 뒤 같은 인스턴스 전파는 PF7e1과 같다. 편집기는 낡은 J id를 `PrefabInstanceId` 표에서 뺀다.
+- **B11 — 시험 나누기**:
+  - PF7e3b2a: 16.33.4절의 구조·J 상태·override 옮김·값 공간·객체 귀속·거부·레벨 인스턴스 Level에 더해 다음을 본다.
+    - variant P가 중첩 노드 아래에 Component를 추가한 경우
+    - 사슬 고아 항목
+    - I가 지운 본문 노드를 가리키는 값
+  - PF7e3b2b: 저장·다시 열기, J 전파, J 다시 풀기, undo·redo byte 왕복, Restore 확인 거부(전파 in-place 갱신 포함).
+
+#### 16.33.9 PF7e3b2a 구현 — 레벨 Outermost 풀기
+
+- **API**: `PrefabUnpackMode`·`PrefabUnpackOptions`·`PrefabUnpackedNestedDomain`(PrefabUnpack.h), `PrefabUnpackReanchor`, `PrefabUnpackState::split`·`reanchored`, `PrefabUnpackOrigin::unpacked`(풀 때 쓴 출처 — 본문은 Default, 넘겨받은 추가 노드는 InstanceAdded), `PrefabUnpackResult::remaining`·`droppedLayers`.
+  - 기존 완전 풀기 호출·시험은 `Completely`를 명시한다.
+  - B9의 J별 확인 값(`resolvedRevision`·원형 포인터·overrides 해시)은 Restore와 함께 PF7e3b2b에서 더한다. 그때까지 나눈 상태의 `RestorePrefabUnpack`은 `detached` 기록이 없어 InvalidArgument다.
+- **층 만들기**(`PrefabUnpackLayers.h/.cpp` — `BuildPrefabUnpackLayers`):
+  - `UnpackLayerBuilder`가 B2·B4·B5·B6을 하고 `UnpackLayerExtractor`가 B3을 한다. 결과 `PrefabUnpackLayers`는 J 항목(`PrefabSplitPart`), J 루트 앵커, 넘겨받을 추가 노드 객체, 본문 Actor, J Actor, 버린 항목·층 수다. 실패하면 out을 비우고 World는 그대로다.
+  - 뽑기는 A 노드마다 칸(`Other`·`Mine`·`Lost`·`Self`)을 매긴다. 추가 노드는 부모 칸을 물려받고, 남는 추가 노드는 고정점 반복으로 정한다. 참조 판정은 `Other`·`Self` 칸을 가리키면 J 밖 참조(거부)이고, `Lost` 칸이나 남기지 않는 추가 노드를 가리키면 그 항목을 버린다(센다).
+  - 틀 길이 검사를 층 배치 해석 앞에 둔다. 틀이 이미 한도를 넘으면 해석이 손상(CorruptData)으로 거부하기 때문이다. 그래서 B4대로 InvalidArgument·`PrefabDepthExceeded`가 된다. J 원형 경로까지 더한 합은 해석 뒤에 본다.
+  - 빈 층(B6)은 그 층이 넣은 루트 앵커를 되돌리고(`TryPopBack`) 넘겨받을 객체도 남기지 않는다.
+  - `RemapPrefabOverrideSetEntities`에 `clearEmpty`를 더했다. 표의 to가 Guid{}면 값을 지운다(B3 "I가 지운 것은 Guid{}").
+- **적용**(PrefabUnpack.cpp `SplitPrefabUnpack`): 넘겨받는 객체의 출처와 다시 걸 앵커를 먼저 state에 적는다. 그다음 `SplitInstance` → 출처 → J 루트 `SetComponentAnchor` → 본문 앵커 굽기 순서다. 모으기(`CollectPrefabUnpack`)는 `remaining` Actor의 부분 트리를 덮음 검사에만 넣고 본문만 모은다.
+- **리뷰 반영**:
+  - I가 지운 O·variant 추가 노드는 짝 검사의 예외다(B5). 잃은 칸·남지 않는 추가 노드를 가리키는 참조는 null로 쓰고 항목을 남긴다(B3). 그전에는 살아 있는 추가 Component를 버려 어느 인스턴스도 추적하지 않는 InstanceAdded 객체가 남았다.
+  - 넘겨받는 객체는 살아 있는 것만이다(지웠지만 아직 모으지 않은 객체에 출처 조회를 하지 않는다).
+  - 빈 층은 쌓기 전에 판정한다(B6).
+  - 원형 없는 추적 항목에 Outermost를 요청하면 Error 로그 뒤 InvalidArgument다(완전 풀기로 바꾸지 않는다).
+  - 사슬 타입 버전 다름 로그는 차례(사슬 prefab 또는 레벨 인스턴스)를 적는다.
+  - `remaining`·`droppedLayers`는 성공 뒤에 채운다. `remaining` 자리는 나누기 전에 잡는다.
+  - 공개 문서의 undo 기록 판정은 `detached.record`나 `split.original.record`다.
+- **시험**(`PrefabUnpackOneLevelTests.cpp` — 열여섯):
+  - `KeepsNestedInstance`(J Guid·틀·transform·앵커·월드 행렬·저장 다시 열기)
+  - `MovesOverrides`(값·지우기·추가 Component·두 SoftEntityId 공간)
+  - `NestedInNested`
+  - `EmptyLayerDetaches`
+  - `AddedNestedLayer`
+  - `VariantChain`(V가 중첩 노드 값과 그 아래 Component를 더함 — 넘겨받은 Component 출처 InstanceAdded)
+  - `ChainOrphanDropped`
+  - `RejectsExternalReference`
+  - `ValueToRemovedBody`
+  - `InLevelInstance`(`LevelInstanceEntityDomain`)
+  - `InstanceRemovesAuthoredAdded`·`InstanceRemovesVariantAdded`(I가 지운 O·variant 추가 노드)
+  - `KeepsAddedWithOrphanReference`(잃은 노드를 가리키는 I 추가 Component가 J로 넘어가고 참조는 null)
+  - `TwoLayers`(J 순서·앵커 둘·빈 본문)
+  - `VariantAddedNestedLayer`(사슬 variant가 추가 중첩으로 만든 층)
+  - `Rejects`(set 없음·열쇠 겹침·shear·Entity 경로 한도·낡은 I)
+- **시험하지 못한 길**:
+  - "짝 없는 선언 subobject는 Outer가 넘겨받은 추가 노드일 때만" 규칙(B5)은 선언 subobject를 가진 Component fixture가 없어 시험이 없다. 코드 길만 있다.
+  - 사슬 타입 버전 다름(NeedsReview), 보관 배치(`CollectFailed`)와 J 열쇠 겹침, I 집합 SoftEntityId가 O 추가 Actor를 가리키는 경우(표의 O 추가 행)는 PF7e3b2b 시험과 함께 더한다.

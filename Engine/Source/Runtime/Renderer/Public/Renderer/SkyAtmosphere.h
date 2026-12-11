@@ -24,7 +24,9 @@
 //   render::BuildSkyMultiScatteringLut(atmosphere, luts.transmittance, luts.multiScattering);
 //   const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
 //       atmosphere, cameraLocation, viewForward, nearClipCm);
-//   render::BuildSkyViewLut(atmosphere, view, sun, luts, luts.skyView);
+//   const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+//       render::MakeSkyAtmosphereLight(sun), render::MakeSkyAtmosphereLight(moon)};
+//   render::BuildSkyViewLut(atmosphere, view, lights, luts, luts.skyView);
 namespace rocks::render {
 
 // LUT 크기다(UE r.SkyAtmosphere.*LUT.Width·Height·DepthResolution 기본).

@@ -70,9 +70,16 @@ ObjectHandle UnpackNodeOf(SaveScene& save, PrefabInstanceId id, const Guid& node
     return found ? found.Value() : ObjectHandle{};
 }
 
+// 이 파일은 완전 풀기(PF7e1) 시험이다 — 중첩 인스턴스도 레벨 본문으로 푼다.
+PrefabUnpackOptions UnpackCompletely() noexcept {
+    PrefabUnpackOptions options;
+    options.mode = PrefabUnpackMode::Completely;
+    return options;
+}
+
 Result<void> UnpackOf(SaveScene& save, PrefabInstanceId id, PrefabUnpackResult& out,
                       AssetDiagnostic* failure = nullptr) noexcept {
-    return UnpackPrefabInstance(*save.side.placements, {}, id, out, failure);
+    return UnpackPrefabInstance(*save.side.placements, {}, id, out, failure, UnpackCompletely());
 }
 
 Result<void> RestoreOf(SaveScene& save, PrefabUnpackState& state, PrefabUnpackRestoreResult& out,
@@ -344,7 +351,8 @@ TEST(PrefabUnpack_OriginsBecomeDefault) {
 
     CHECK(subobjects > 0);
     PrefabUnpackResult result(save.scene.env.allocator);
-    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result));
+    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result, nullptr,
+                                 UnpackCompletely()));
     CHECK(result.actors == 3);
     CHECK(result.objects == changing);
     CHECK(result.before.origins.Size() == changing);
@@ -400,7 +408,8 @@ TEST(PrefabUnpack_BakesAnchors) {
     REQUIRE(anchored.Size() == actors.Size());
     CHECK(framed == 1);
     PrefabUnpackResult result(save.scene.env.allocator);
-    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result));
+    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result, nullptr,
+                                 UnpackCompletely()));
     REQUIRE(result.bakedAnchors == anchored.Size());
     for (usize index = 0; index < anchored.Size(); ++index) {
         CHECK(world.GetComponentAnchor(anchored[index]).Error() == ErrorCode::NotFound);
@@ -625,7 +634,8 @@ TEST(PrefabUnpack_RestoreRollsBackAnchorFailure) {
     World& world = *save.side.world;
     PrefabWorld& prefabs = *save.side.prefabs;
     PrefabUnpackResult result(save.scene.env.allocator);
-    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result));
+    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result, nullptr,
+                                 UnpackCompletely()));
     PrefabUnpackState& state = result.before;
     REQUIRE(state.anchors.Size() == 2);
     REQUIRE(!state.origins.IsEmpty());
@@ -764,7 +774,8 @@ TEST(PrefabUnpack_LayeredInstance) {
     const Guid layeredEntity = EntityOf(*save.side.world, layered.Value());
 
     PrefabUnpackResult result(save.scene.env.allocator);
-    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result));
+    REQUIRE(UnpackPrefabInstance(*save.side.placements, {}, placed.Value(), result, nullptr,
+                                 UnpackCompletely()));
     CHECK(result.actors == 4);
     REQUIRE(save.side.Save());
     CHECK(save.side.prefabs->InstanceCount() == 0);

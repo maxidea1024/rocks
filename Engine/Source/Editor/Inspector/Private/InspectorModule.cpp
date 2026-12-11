@@ -47,7 +47,7 @@ inline constexpr usize InspectorTabCount = sizeof(InspectorTabs) / sizeof(Inspec
 static_assert(InspectorTabCount == 4, "the module holds one view state per Inspector tab");
 
 // 기본 자리는 Outliner 아래다(UE 기본 배치 오른쪽 아래 — Outliner 패널 ID는 LevelEditor 상수와
-// 같다). 닫힌 탭은 열 때 독 영역이 자리를 정한다.
+// 같다). 닫은 첫 탭은 그 자리로 되살아난다(20.12절 STD168).
 constexpr StringView OutlinerPanelId = "Outliner";
 constexpr float InspectorShare = 0.6f;
 
@@ -136,6 +136,15 @@ public:
 
         for (usize index = 0; index < InspectorTabCount; ++index) {
             const InspectorTab& tab = InspectorTabs[index];
+            // 첫 탭만 기본 배치 자리가 있다(UE Details — Details 2–4는 배치에 없어 새 창으로
+            // 열린다, Docs/Design/RocksStrata 20.12절 STD168).
+            PanelPlacement placement{};
+            if (tab.openOnRegister) {
+                placement = {.relativeTo = OutlinerPanelId,
+                             .side = ui::DockSide::Bottom,
+                             .share = InspectorShare};
+            }
+
             auto token = shell->Extensions().RegisterPanel(
                 {.panel = {.id = tab.id,
                            .displayName = tab.name,
@@ -144,9 +153,7 @@ public:
                                [this, index](const PanelContext& panelContext) noexcept {
                                    return MakePanel(panelContext, index);
                                })},
-                 .placement = {.relativeTo = OutlinerPanelId,
-                               .side = ui::DockSide::Bottom,
-                               .share = InspectorShare},
+                 .placement = placement,
                  .lease = context.Lease(),
                  .selfCheck = index == 0 ? PanelSelfCheck::CreateStatic(&CheckInspectorPanel)
                                          : PanelSelfCheck{},

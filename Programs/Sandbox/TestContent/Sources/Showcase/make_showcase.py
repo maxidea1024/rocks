@@ -1530,14 +1530,12 @@ def m_ice(g):
     crack = g.abs_(g.sub(g.noise(g.local_position(), "GradientALU", 0.04, levels=2), 0.5))
     cracks = g.one_minus(g.smoothstep(0.0, 0.03, crack))
     edge = g.fresnel(4.0, 0.04)
-    # 자기 굴절(UE 기본 — 20.11절)이 오려 붙인 상처럼 보이지 않게 가운데도 반쯤 덮는다.
     g.surface("DefaultLit",
-              BaseColor=g.lerp((0.55, 0.78, 0.95), (0.92, 0.97, 1.0), cracks),
+              BaseColor=g.lerp((0.7, 0.86, 1.0), (0.95, 0.98, 1.0), cracks),
               Roughness=g.lerp(0.05, 0.3, cracks),
               Specular=0.5,
-              Opacity=g.saturate(g.add_(g.lerp(0.5, 0.85, edge), g.mul(cracks, 0.4))))
-    # 가운데는 거의 휘지 않고 가장자리만 IOR만큼 휜다(Lerp(1, IOR, Fresnel) — 20.11절).
-    g.out(Refraction=g.append(g.append(g.lerp(1.0, 1.31, edge), 0.0), 0.0))
+              Opacity=g.saturate(g.add_(g.lerp(0.2, 0.65, edge), g.mul(cracks, 0.4))))
+    g.out(Refraction=(1.31, 0.0, 0.0))
     props = dict(LIGHT_TRANSLUCENCY)
     props.update(REFRACTION_IOR)
     return "Ice: lit translucent refraction (IOR 1.31) with white noise cracks.", props
@@ -1545,14 +1543,13 @@ def m_ice(g):
 
 def m_honey(g):
     edge = g.fresnel(4.0, 0.04)
-    # 진한 꿀은 거의 덮고(자기 굴절이 덜 보임 — 20.11절) 안쪽 빛은 발광으로 낸다.
     g.surface("DefaultLit",
-              BaseColor=(0.7, 0.3, 0.02),
+              BaseColor=(1.0, 0.55, 0.06),
               Roughness=0.04,
               Specular=0.5,
-              EmissiveColor=(0.25, 0.07, 0.0),
-              Opacity=g.lerp(0.8, 0.95, edge))
-    g.out(Refraction=g.append(g.append(g.lerp(1.0, 1.5, edge), 0.0), 0.0))
+              EmissiveColor=(0.25, 0.09, 0.0),
+              Opacity=g.lerp(0.55, 0.85, edge))
+    g.out(Refraction=(1.5, 0.0, 0.0))
     props = dict(LIGHT_TRANSLUCENCY)
     props.update(REFRACTION_IOR)
     return "Honey: dense amber refraction (IOR 1.5) with a warm inner glow.", props

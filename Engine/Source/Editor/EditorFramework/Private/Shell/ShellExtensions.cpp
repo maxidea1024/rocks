@@ -121,8 +121,21 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     // 건드리지 않는다).
     entry.published = true;
     AddDrawer(entry);
-    // 열지 않는 확장은 등록만 한다(Window 메뉴로 연다 — 22.4절 4).
+    // 열지 않는 확장은 등록만 한다(Window 메뉴로 연다 — 22.4절 4). placement가 있으면 그 자리가
+    // 닫힌 자리다(UE 기본 배치의 ClosedTab — 20.12절 STD168). 없으면 열 때 새 창이다.
     if (!entry.extension.openOnRegister) {
+        const PanelPlacement& closedPlace = entry.extension.placement;
+        if (!closedPlace.relativeTo.IsEmpty()) {
+            if (auto declared = panels_->SetClosedPlace(panel.id, closedPlace.relativeTo,
+                                                        closedPlace.side, closedPlace.share);
+                !declared) {
+                Log::Warning(LogEditorFramework,
+                             "Panel extension '{Panel}' has no closed place next to '{Target}' "
+                             "({Error}); it opens in a new window",
+                             panel.id, closedPlace.relativeTo, ErrorCodeName(declared.Error()));
+            }
+        }
+
         return Result<void>::Success();
     }
 
@@ -237,7 +250,7 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
             }
 
             if (entry->extension.selfCheck.IsBound()) {
-                passed = CheckClosedExtension(area, *entry, checkContext) && passed;
+                passed = CheckClosedExtension(*entry, checkContext) && passed;
             }
 
             continue;
@@ -286,10 +299,11 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
     return passed;
 }
 
-bool ShellExtensions::CheckClosedExtension(ui::DockManager& area, const Entry& entry,
+bool ShellExtensions::CheckClosedExtension(const Entry& entry,
                                            const PanelSelfCheckContext& context) noexcept {
     const StringView id = entry.extension.panel.id;
-    if (auto opened = panels_->Open(id); !opened || !area.ActivateTab(id)) {
+    // 등록부 Open은 닫힌 자리(주 독 영역)나 새 창에 연다(20.12절 STD167 — 열린 곳은 상관없다).
+    if (auto opened = panels_->Open(id); !opened || !panels_->IsOpen(id)) {
         Log::Error(LogEditorFramework,
                    "Shell self-test check failed: panel extension '{Panel}' opens ({Error})", id,
                    ErrorCodeName(opened ? ErrorCode::NotFound : opened.Error()));
@@ -303,10 +317,12 @@ bool ShellExtensions::CheckClosedExtension(ui::DockManager& area, const Entry& e
                    id);
         passed = false;
     } else {
+        checkSubject_ = content.Get();
         passed = entry.extension.selfCheck.Execute(*content, context);
+        checkSubject_ = nullptr;
     }
 
-    if (auto closed = area.CloseTab(id); !closed || panels_->IsOpen(id)) {
+    if (auto closed = panels_->Close(id); !closed || panels_->IsOpen(id)) {
         Log::Error(LogEditorFramework,
                    "Shell self-test check failed: panel extension '{Panel}' closes after its "
                    "check ({Error})",
@@ -389,7 +405,40 @@ ShellExtensions::MakeAssetPicker(AssetPickerArgs args, AssetPickerConfig&& confi
     return made;
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterReferenceViewer(ReferenceViewerExtension&& extension) noexcept {
+    if (!extension.show.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (referenceViewerHandle_ != 0) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    referenceViewer_ = Move(extension);
+    referenceViewerHandle_ = nextHandle_++;
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, referenceViewerHandle_));
+}
+
+Result<void> ShellExtensions::ShowReferences(Span<const AssetId> assets) noexcept {
+    if (!referenceViewer_.show.IsBound()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (assets.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return referenceViewer_.show.Execute(assets);
+}
+
 void ShellExtensions::Release(uint64 handle) noexcept {
+    if (handle != 0 && handle == referenceViewerHandle_) {
+        referenceViewer_ = {};
+        referenceViewerHandle_ = 0;
+        return;
+    }
+
     if (handle != 0 && handle == pickerHandle_) {
         picker_ = {};
         pickerHandle_ = 0;

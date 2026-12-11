@@ -31,6 +31,7 @@ struct NavLevelAgentPart;
 struct NavLinkTable;
 struct NavPathWatchList;
 struct NavAsyncPathList;
+class NavCrowdManager;
 } // namespace navigation
 
 // World의 내비게이션 시스템이다(UE UNavigationSystemV1 — Docs/Design/Navigation 4.6절 NV2e).
@@ -214,6 +215,8 @@ public:
                        Vec3d& end) noexcept override;
     Result<Vec3d> ClosestPointOnPoly(uint32 agentIndex, NavPolyRef poly,
                                      const Vec3d& point) noexcept override;
+    // crowd 관리자다(7.6절 NV7b2 — crowd.enabled가 참인 Game·Tryout World, 아니면 null).
+    NavCrowd* Crowd() noexcept override;
     // 레벨 navigation 데이터를 붙인다·뗀다(5.4·5.5절 — World가 부른다).
     void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept override;
     void OnLevelAdopted(ObjectHandle level) noexcept override;
@@ -466,6 +469,8 @@ private:
     UniquePtr<navigation::NavPathWatchList> watches_;
     // 비동기 경로 요청 목록이다(6.5절 — Initialize가 만든다).
     UniquePtr<navigation::NavAsyncPathList> asyncPaths_;
+    // crowd 관리자다(7.6절 NV7b2 — Initialize가 만들고 엔진 단계 CrowdUpdate에 단다).
+    UniquePtr<navigation::NavCrowdManager> crowd_;
 };
 
 } // namespace rocks

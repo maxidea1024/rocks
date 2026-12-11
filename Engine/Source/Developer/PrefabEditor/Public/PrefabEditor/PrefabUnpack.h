@@ -25,10 +25,34 @@
 // Busy로 거부한다).
 namespace rocks {
 
-// 풀기에서 출처를 바꾼 객체 하나와 그 옛 출처다.
+// 한 층 풀기가 남기는 중첩 인스턴스 J의 instanceGuid 도메인이다(Docs/Design/Prefab/
+// 24-Pf7e3OneLevel.ko.md 16.33.2절 O5): J = DeriveGuid(이 도메인, I instanceGuid, 층 NodeGuid L) —
+// redo가 같은 값을 만든다.
+inline constexpr StringView PrefabUnpackedNestedDomain = "Rocks.Prefab.UnpackedNested.v1";
+
+// 풀기 모드다(16.33.2절 O1 — UE·Unity 기본은 바깥 한 층).
+enum class PrefabUnpackMode : uint8 {
+    // 바깥 한 층만 푼다: 본문 층 노드는 레벨 본문이 되고, 직속 중첩 층마다 새 추적 인스턴스 J가
+    // 남는다(PF7e3). 직속 중첩이 없으면 Completely와 같다.
+    Outermost,
+    // 안쪽 중첩까지 모두 레벨 본문으로 푼다(PF7e1).
+    Completely
+};
+
+// 풀기 선택이다.
+struct PrefabUnpackOptions {
+    PrefabUnpackMode mode = PrefabUnpackMode::Outermost;
+    // 층 집합(중첩 배치 overrides·variant 사슬)을 읽는 편집기 패키지 집합이다. Outermost로 직속
+    // 중첩이 있는 인스턴스를 풀 때 있어야 한다(열려 있지 않은 prefab 패키지는 연다).
+    EditorPackageSet* set = nullptr;
+};
+
+// 풀기에서 출처를 바꾼 객체 하나와 그 옛 출처·바꾼 출처다(본문 객체는 Default, 한 층 풀기가 남긴
+// 인스턴스의 추가 노드가 된 원형 노드 객체는 InstanceAdded — 16.33.8절 B7).
 struct PrefabUnpackOrigin {
     ObjectHandle object;
     ObjectOrigin origin = ObjectOrigin::Default;
+    ObjectOrigin unpacked = ObjectOrigin::Default;
 };
 
 // 풀기에서 앵커를 구운 Component 하나다.
@@ -44,25 +68,42 @@ struct PrefabUnpackAnchor {
     ObjectHandle attachParent;
 };
 
+// 한 층 풀기가 다시 건 남는 인스턴스 루트 앵커 하나다(16.33.8절 B7).
+struct PrefabUnpackReanchor {
+    ObjectHandle component;
+    // 옛 앵커와 frame이다(되돌릴 때 되쓴다).
+    Transform previous;
+    ComponentAnchorFrame previousFrame;
+    // 건 앵커다(T_J — 되돌릴 때 지금 앵커가 이 값이어야 한다).
+    Transform anchor;
+};
+
 // 풀기의 undo 상태다(RestorePrefabUnpack이 소비한다). 떼어 낸 추적 항목(원형·override 기록·노드
-// 표·unapplied·원점째)과 원형 사용 자리 lease 사본, 바꾼 출처·구운 Component 표, 인스턴스 Actor
-// 부분 트리의 살아 있는 handle을 쥔다. 원형 타입 lease도 이 상태와 함께 산다(undo 기록 수명 —
-// 클래스 다시 올리기 전에 기록을 비운다).
+// 표·unapplied·원점째)과 원형 사용 자리 lease 사본, 바꾼 출처·구운 Component 표, 본문 Actor
+// 부분 트리의 살아 있는 handle을 쥔다. 한 층 풀기면 나누기 상태와 다시 건 앵커 표도 쥔다. 원형 타입
+// lease도 이 상태와 함께 산다(undo 기록 수명 — 클래스 다시 올리기 전에 기록을 비운다).
 struct PrefabUnpackState {
     explicit PrefabUnpackState(Allocator& allocator) noexcept
-        : origins(allocator), anchors(allocator), subtree(allocator) {
+        : origins(allocator), anchors(allocator), subtree(allocator), split(allocator),
+          reanchored(allocator) {
     }
 
     PrefabDetachedInstance detached;
     Array<PrefabUnpackOrigin> origins;
     Array<PrefabUnpackAnchor> anchors;
-    // 인스턴스 Actor 부분 트리(World::CollectSubtree)의 살아 있는 handle이다(Actor 순).
+    // 본문 Actor 부분 트리(World::CollectSubtree)의 살아 있는 handle이다(Actor 순 — 남는 인스턴스가
+    // 없으면 인스턴스 Actor 전부).
     Array<ObjectHandle> subtree;
+    // 한 층 풀기가 남는 인스턴스를 만들었으면 나누기 상태다(split.original이 원래 항목을 쥐고
+    // detached는 빈다 — 16.33.8절 B9).
+    PrefabSplitState split;
+    Array<PrefabUnpackReanchor> reanchored;
 };
 
 // 풀기 결과다.
 struct PrefabUnpackResult {
-    explicit PrefabUnpackResult(Allocator& allocator) noexcept : before(allocator) {
+    explicit PrefabUnpackResult(Allocator& allocator) noexcept
+        : before(allocator), remaining(allocator) {
     }
 
     // undo 입력이다(인스턴스가 풀렸을 때 찬다 — 굽기 단계 실패여도 찬다).
@@ -75,9 +116,21 @@ struct PrefabUnpackResult {
     uint32 bakedAnchors = 0;
     // 버린 적용하지 못한 항목(unapplied — 고아·검토) 수다. 0이 아니면 Warning 로그 한 줄을 남긴다.
     uint32 droppedUnapplied = 0;
+    // 한 층 풀기가 남긴 중첩 인스턴스 J다(층 순서 — Completely이거나 직속 중첩이 없으면 빈다).
+    Array<PrefabInstanceId> remaining;
+    // 살아 있는 Actor가 없어 J를 만들지 않은 층 수다(0이 아니면 Warning 로그 한 줄).
+    uint32 droppedLayers = 0;
 };
 
-// placements World의 레벨 배치 추적 인스턴스 instance를 푼다(16.32.2절 U1–U12). 순서(U10):
+// placements World의 레벨 배치 추적 인스턴스 instance를 푼다(16.32.2절 U1–U12). options.mode가
+// Completely이거나 원형에 직속 중첩 층이 없으면 아래 순서(U10)이고, Outermost면 한 층 풀기다
+// (Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.8절 B8): 검사·Settle → 낡은 원형 거부 → 층마다
+// 남는 인스턴스 J 만들기(options.set의 저장물 사슬로 집합을 쌓는다 — 바꾸지 않는다) → 본문 Actor
+// 모으기 → PrefabWorld::SplitInstance(본문 Actor는 영속 목록, J Actor는 J 항목으로 — 원자) → 출처
+// (본문 Default, J 추가 노드가 된 원형 노드 InstanceAdded) → J 루트 앵커 다시 걸기(J transform·그
+// 노드 경로 frame) → 본문 앵커 굽기. J는 out.remaining(층 순서)이고 살아 있는 Actor가 없는 층은
+// J 없이 풀린다(out.droppedLayers — Warning 로그). 모든 층이 그렇거나 직속 층이 없으면 Completely와
+// 같다. Completely 순서(U10):
 //   1. 검사(편집 World·Editor 구성, sessions에 null이 없고 instance가 그 Variant()·Nested() 원소가
 //      아님 — 세션 중첩 풀기는 UnpackPrefabSessionNested), Settle, 추적 항목
 //   2. 살아 있는 인스턴스 Actor마다 부분 트리(World::CollectSubtree)를 훑어 생존 handle, 생존
@@ -102,14 +155,22 @@ struct PrefabUnpackResult {
 // InvalidArgument(Error 로그), Settle 오류, 무효 id Unsupported(Error 로그), 낡은 id StaleHandle,
 // 부분 트리·출처·앵커 조회 오류, shear Unsupported(PrefabTransformShear, Error 로그), 추적 노드가
 // Actor 부분 트리 밖에 살아 있음 InvalidArgument(Error 로그), DetachInstance의 오류, 할당 실패 —
-// 여기까지는 아무것도 바뀌지 않는다. 굽기 단계 실패(변경 통지 관찰자의 계약 위반 — 쓰였는데 통지만
-// 실패한 것은 성공으로 센다)는 Error 로그 뒤 나머지를 굽고 첫 오류를 돌려준다. 이때도 인스턴스는
-// 풀렸고 out.before가 찬다 — 부른 쪽은 오류여도 out.before.detached.record가 있으면 undo를
-// 기록해야 한다(앵커가 남은 Component가 있으면 되돌리기는 상태 어긋남으로 거부된다).
+// 여기까지는 아무것도 바뀌지 않는다. Outermost는 더해: 직속 층이 있는데 options.set null
+// InvalidArgument(Error 로그), 낡은 원형 InvalidArgument(Error 로그 — rebase first), J 만들기 오류
+// (층 사슬 없음·prefab 다름 InvalidArgument, 사슬 타입 버전 다름 InvalidArgument·
+// PrefabOverrideNeedsReview, J transform shear Unsupported·PrefabTransformShear, Entity 경로 한도
+// InvalidArgument·PrefabDepthExceeded, J 열쇠 겹침 InvalidArgument, J 밖 강한 참조
+// InvalidArgument·PrefabExternalReference — 모두 Error 로그), SplitInstance의 오류 — 여기까지도
+// 아무것도 바뀌지 않는다. J 앵커 다시 걸기 실패는 굽기 실패와 같이 다룬다. 굽기 단계 실패(변경 통지
+// 관찰자의 계약 위반 — 쓰였는데 통지만 실패한 것은 성공으로 센다)는 Error 로그 뒤 나머지를 굽고 첫
+// 오류를 돌려준다. 이때도 인스턴스는 풀렸고 out.before가 찬다 — 부른 쪽은 오류여도
+// out.before.detached.record나 out.before.split.original.record가 있으면 undo를 기록해야 한다
+// (앵커가 남은 Component가 있으면 되돌리기는 상태 어긋남으로 거부된다).
 ROCKS_PREFABEDITOR_API Result<void>
 UnpackPrefabInstance(PrefabLevelPlacements& placements, Span<PrefabEditSession* const> sessions,
                      PrefabInstanceId instance, PrefabUnpackResult& out,
-                     AssetDiagnostic* failure = nullptr) noexcept;
+                     AssetDiagnostic* failure = nullptr,
+                     const PrefabUnpackOptions& options = {}) noexcept;
 
 // 되돌리기 결과다.
 struct PrefabUnpackRestoreResult {

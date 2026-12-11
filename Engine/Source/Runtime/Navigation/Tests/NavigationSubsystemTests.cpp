@@ -464,7 +464,8 @@ TEST(NavSubsystem_NoBoundsVolume) {
     Vec3d start;
     Vec3d end;
     CHECK(!navigation->LinkEndPoints(0, anyPoly, start, end));
-    CHECK(navigation->Crowd() == nullptr);
+    // crowd 관리자는 Game World에 있다(NV7b2 — navmesh가 없으면 Detour crowd만 없다).
+    CHECK(navigation->Crowd() != nullptr);
 }
 
 TEST(NavSubsystem_EditorWorldBuildsOnRequest) {
@@ -1075,7 +1076,7 @@ TEST(NavSubsystem_CrowdQueriesForwardToAgentNavMesh) {
     REQUIRE(navigation != nullptr);
     REQUIRE(navigation->AgentCount() == 2u);
     NavigationSystem& system = *world.GetNavigationSystem();
-    CHECK(system.Crowd() == nullptr);
+    CHECK(system.Crowd() != nullptr && system.Crowd() == navigation->Crowd());
 
     const Vec3d spot(-PathEndX, 0.0, 0.0);
     const Vec3d above(-PathEndX, 0.0, 50.0);

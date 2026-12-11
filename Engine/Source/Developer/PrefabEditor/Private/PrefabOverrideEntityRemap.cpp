@@ -23,9 +23,18 @@ Guid FindPrefabSoftEntityField() noexcept {
     return Guid{};
 }
 
-// table(from 정렬)에서 value의 새 값이다(없거나 지우기 대응이면 그대로 — RewriteRecordGuids map).
+// 대응표와 빈 대응(to = 빈 Guid)의 뜻이다.
+struct PrefabEntityMap {
+    Span<const EntityRemap> table;
+    // 참이면 빈 대응이 값을 지운다(빈 Guid로 쓴다), 거짓이면 그대로 둔다.
+    bool clear = false;
+};
+
+// map.table(from 정렬)에서 value의 새 값이다(없으면 그대로, 빈 대응은 map.clear에 따라 —
+// RewriteRecordGuids map).
 Result<Guid> MapPrefabEntity(Guid value, void* user) noexcept {
-    const auto& table = *static_cast<const Span<const EntityRemap>*>(user);
+    const auto& map = *static_cast<const PrefabEntityMap*>(user);
+    const Span<const EntityRemap> table = map.table;
     usize low = 0;
     usize high = table.Size();
     while (low < high) {
@@ -37,7 +46,7 @@ Result<Guid> MapPrefabEntity(Guid value, void* user) noexcept {
         }
     }
 
-    if (low < table.Size() && table[low].from == value && table[low].to != Guid{}) {
+    if (low < table.Size() && table[low].from == value && (map.clear || table[low].to != Guid{})) {
         return Result<Guid>::Success(table[low].to);
     }
 
@@ -46,7 +55,7 @@ Result<Guid> MapPrefabEntity(Guid value, void* user) noexcept {
 
 // 단위 끝이 SoftEntityId::entity인 wire Guid 값(16 byte)을 table로 고친다.
 Result<void> RemapPrefabLeafGuid(Allocator& scratch, Array<uint8>& payload,
-                                 Span<const EntityRemap>& table) noexcept {
+                                 PrefabEntityMap& map) noexcept {
     auto reader = ArchiveReader::Create(payload.View());
     if (!reader) {
         return Result<void>::Failure(reader.Error());
@@ -57,7 +66,7 @@ Result<void> RemapPrefabLeafGuid(Allocator& scratch, Array<uint8>& payload,
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    auto mapped = MapPrefabEntity(value.Value(), &table);
+    auto mapped = MapPrefabEntity(value.Value(), &map);
     if (!mapped) {
         return Result<void>::Failure(mapped.Error());
     }
@@ -91,7 +100,9 @@ Guid PrefabSoftEntityFieldId() noexcept {
 }
 
 Result<void> RemapPrefabOverrideSetEntities(Allocator& scratch, PrefabOverrideSet& set,
-                                            Span<const EntityRemap> table) noexcept {
+                                            Span<const EntityRemap> table,
+                                            bool clearEmpty) noexcept {
+    PrefabEntityMap map{table, clearEmpty};
     const TypeId softEntity = GeneratedType<SoftEntityId>::Id();
     const Guid entityField = PrefabSoftEntityFieldId();
     if (entityField == Guid{}) {
@@ -106,7 +117,7 @@ Result<void> RemapPrefabOverrideSetEntities(Allocator& scratch, PrefabOverrideSe
                           value.path[value.path.Size() - 1] == entityField &&
                           value.wireType == static_cast<uint32>(WireType::Guid);
         if (leaf) {
-            if (auto rewritten = RemapPrefabLeafGuid(scratch, value.payload, table); !rewritten) {
+            if (auto rewritten = RemapPrefabLeafGuid(scratch, value.payload, map); !rewritten) {
                 return rewritten;
             }
 
@@ -115,7 +126,7 @@ Result<void> RemapPrefabOverrideSetEntities(Allocator& scratch, PrefabOverrideSe
 
         auto rewritten = RewriteWireValueGuids(
             scratch, value.wireType, Span<uint8>(value.payload.Data(), value.payload.Size()),
-            softEntity, entityField, &MapPrefabEntity, &table);
+            softEntity, entityField, &MapPrefabEntity, &map);
         if (!rewritten) {
             return Result<void>::Failure(rewritten.Error());
         }
@@ -128,7 +139,7 @@ Result<void> RemapPrefabOverrideSetEntities(Allocator& scratch, PrefabOverrideSe
 
         auto rewritten = RewriteWireValueGuids(scratch, key.valueWireType,
                                                Span<uint8>(key.value.Data(), key.value.Size()),
-                                               softEntity, entityField, &MapPrefabEntity, &table);
+                                               softEntity, entityField, &MapPrefabEntity, &map);
         if (!rewritten) {
             return Result<void>::Failure(rewritten.Error());
         }
@@ -141,7 +152,7 @@ Result<void> RemapPrefabOverrideSetEntities(Allocator& scratch, PrefabOverrideSe
 
         auto rewritten =
             RewriteRecordGuids(scratch, Span<uint8>(added.record.Data(), added.record.Size()),
-                               softEntity, entityField, &MapPrefabEntity, &table);
+                               softEntity, entityField, &MapPrefabEntity, &map);
         if (!rewritten) {
             return Result<void>::Failure(rewritten.Error());
         }
