@@ -51,7 +51,10 @@ private:
     float maxY_ = 0;
     Vec2 last_{};
     bool hasLast_ = false;
-    String summary_;
+    // 접근성 요약에 넣을 마지막·최소·최대 값 글자다(자료가 없으면 비어 있다).
+    String lastText_;
+    String minText_;
+    String maxText_;
     mutable uint64 warnedRevision_ = 0;
 };
 
