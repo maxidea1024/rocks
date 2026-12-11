@@ -1031,6 +1031,7 @@ public:
 ## 11. InstancedStruct(B9j)
 
 - C++ 값 타입 `InstancedStruct<Base = void>`(ObjectRuntime `Object/InstancedStruct.h`): struct 타입 lease(값이 사는 동안 타입 등록을 붙잡는다), 할당한 값 블록, allocator. 이동 전용, `TryClone`. API: `Emplace(TypeLease, Allocator&)`(기본 생성), `Emplace<S>(Allocator&)`, `Reset`, `Type()`, `Get<S>()`(native 키 대조), `IsEmpty`.
+- 값 주소 `Data()`(2026-12-11 추가 — Docs/Design/RocksStrata 31장 ST5g3b): 담긴 값의 주소(비면 null, 형은 `Type()`)다. 형을 실행 중에만 아는 호출자가 `RuntimeStructOps::copy`·`AssignmentTarget::Value`와 함께 쓴다(설정 화면이 config 값 사본을 넣고 JSON으로 내보낸다). 객체 필드면 쓰기 Borrow 동안만 쓴다.
 - B9j는 `InstancedStruct<>`(제한 없음)를 연다. `InstancedStruct<Base>`는 12절(B9k).
 - **담을 수 있는 struct**(쓰기·`Emplace`·decode가 등록 형질로 검사, `Emplace<S>`는 static_assert):
   - 강한 참조가 없다(`ContainsStrongReference` false). 값 블록이 소유 객체 밖이라 참조 쓰기 범위 검사를 통과할 수 없다(Array<S>와 같은 이유 — RF 4.3절).

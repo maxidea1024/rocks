@@ -151,6 +151,12 @@ public:
     // 진단).
     usize CVarChangedBindingCount() const noexcept;
 
+    // WorldService 객체(type)의 `@cvar` 필드에 묶인 World의 World 범위 CVar 값을 쓰고, 그 뒤 바뀐
+    // Sync마다 다시 쓴다(21-EI5d 25.9절 d4-D4 — ScriptWorldSubsystem이 service를 만든 뒤 Awake 전에
+    // 부른다). 사슬에 `@cvar` 필드가 없으면 아무 일도 없다. 필드 쓰기 실패는 Error 로그(필드는 앞
+    // 값). 오류: 거울 대상 목록 할당 실패.
+    Result<void> MirrorCVarFields(ObjectHandle service, TypeId type) noexcept;
+
     // 더한 모듈 수다.
     usize ModuleCount() const noexcept {
         return modules_.Size();

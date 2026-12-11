@@ -1,7 +1,7 @@
 #include <AssetCooker/CookProject.generated.h>
 
 #include <AssetCooker/CookProject.h>
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Algorithms.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/FileRead.h>

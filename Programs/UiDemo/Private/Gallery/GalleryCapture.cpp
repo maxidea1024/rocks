@@ -3,7 +3,7 @@
 #include "../DemoCapture.h"
 #include "GalleryMaterials.h"
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/StringBuilder.h>

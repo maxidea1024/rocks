@@ -1,0 +1,16 @@
+open class Keeper : WorldService {
+    @cvar("game.keeper.rate", Help: "Keeper speed", Min: 0, Max: 10) var Rate = 1.5;
+    @cvar("game.keeper.count", Help: "Keeper count", Min: -2) var Count: int = -3;
+    var Plain = 0;
+    @cvar("game.keeper.on", Help: "Keeper switch") var On = true;
+    @cvar("game.keeper.title", Help: "Keeper \"title\"") var Title = "a\tb";
+    @cvar("game.keeper.zero", Help: "No initial value") var Zero: float;
+
+    fn Read(): float {
+        return Rate + Zero;
+    }
+}
+
+class Warden : Keeper {
+    @cvar("game.warden.on", Help: "Warden switch") var Alert: bool;
+}

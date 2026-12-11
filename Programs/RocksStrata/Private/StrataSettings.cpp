@@ -72,6 +72,16 @@ bool BootStrataSettings(HostSettings& settings, const StrataSettingsInput& input
         return false;
     }
 
+    // 사람 실행은 설정 파일 hot reload를 켠다(31장 세부 11 — 셸 프레임 Sync가 적용한다). 사람 없는
+    // 실행은 파일 감시가 결정적 검사를 흔들지 않게 켜지 않는다. 켜지 못해도 실행은 계속한다(그
+    // 오류는 HostSettings가 기록했다).
+    if (!input.unattended) {
+        if (auto watched = settings.StartHotReload();
+            !watched && watched.Error() == ErrorCode::Unsupported) {
+            Log::Info(LogRocksStrata, "Settings hot reload is off (release rules)");
+        }
+    }
+
     Log::Info(LogRocksStrata, "Settings started ({Mode}; engine {Engine}; project {Project})",
               input.unattended ? StringView("sealed") : StringView("standard"), engineDirectory,
               input.projectDirectory.IsEmpty() ? StringView("none") : input.projectDirectory);

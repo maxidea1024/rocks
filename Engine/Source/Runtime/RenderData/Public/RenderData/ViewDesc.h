@@ -110,6 +110,10 @@ struct ViewDesc {
     // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;
     bool subsurfaceBilinearFilter = true;
+    // 굴절이 있는 1표본 view에서 일반 반투명을 분리 버퍼에 그리고 장면색만 휜 뒤 합성하는지다
+    // (Docs/Design/Renderer 28.4.1절 RS5c2 — UE r.Translucency.StandardSeparated, Rocks 기본 켬).
+    // 호스트가 설정 render.translucency.standard_separated를 준다.
+    bool translucencyStandardSeparated = true;
 };
 
 } // namespace rocks::render

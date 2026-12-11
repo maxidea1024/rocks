@@ -67,6 +67,9 @@ private:
     // 필드(CLAS 필드·TYPE struct 멤버 — bank·slots가 채워진) symbol의 대상 TypeId(Map이면 값
     // 대상도)를 field에 싣는다(형식 9·11). TYPE 표 등록 실패면 false.
     bool FieldTargets(BytecodeTypeField& field, uint32 symbol) noexcept;
+    // `@cvar` 필드(symbol — 선언 declaration, classFields 번호 field)의 cvars 항목을 붙인다(형식
+    // 19 — 클래스 번호는 부르는 쪽이 클래스를 쓴 뒤 채운다). 실패하면 false(원인은 Fail).
+    bool AddCVar(uint32 symbol, uint32 declaration, uint32 field) noexcept;
     // CLASS 필드의 타입 표기(형식 v5 — SparksReload K4)를 out에 붙인다.
     void AppendFieldType(StringBuilderBase& out, uint32 type) noexcept;
     // CLASS 필드의 형태 표기(형식 v6 — SparksReload 5절)를 out에 붙인다. open은 이 형태에서 이미

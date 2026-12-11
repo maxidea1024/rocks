@@ -87,6 +87,9 @@ struct RenderView {
     // 분리형 표본 집합(최댓값으로 자름)과 입력 bilinear 필터다(32.8.4절 RS9b3b).
     uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;
     bool subsurfaceBilinearFilter = true;
+    // 굴절이 있는 1표본 view의 분리 반투명 설정이다(28.4.1절 RS5c2 — 실제 사용은
+    // StandardTranslucencySeparated 판정).
+    bool translucencyStandardSeparated = true;
     // TAA(29.9절 RS6d): TAA view인가, MainUpsampling인가, jitter(render 픽셀 — x 오른쪽·y 아래),
     // 표본 번호와 수열 길이다. TAA가 아니면 거짓·(0, 0)·0·1이다.
     bool temporalAA = false;

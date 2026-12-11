@@ -2,6 +2,8 @@
 #include "IrBuilder.h"
 #include "LanguageNames.h"
 
+#include <Platform/Memory.h>
+
 // CLASS 구역(형식 버전 3 — Docs/Design/SparksRuntime.ko.md 2.1절)을 쓴다: 모듈의 class마다 기반,
 // 자기 필드 배치(bank 구역 안 위치), hook(이름 하나짜리 `on X`), handler(`on 경로.이벤트` — 재진입
 // 정책·await 여부), 이벤트(인자 서술자). 기반 클래스를 먼저 쓴다(verifier: 기반은 앞선 클래스).
@@ -338,6 +340,7 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
         const uint32 members = tree.Child(node, 4);
         stored.firstField = static_cast<uint32>(out_.classFields.Size());
         stored.firstEvent = static_cast<uint32>(out_.events.Size());
+        const usize firstCVar = out_.cvars.Size();
         for (const uint32 member :
              members == NoNode ? Span<const uint32>() : tree.Children(members)) {
             const SyntaxKind kind = tree.Node(member).kind;
@@ -396,9 +399,16 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                     (memberSymbol < c_.subobjectSymbols_.Size() &&
                              c_.subobjectSymbols_[memberSymbol] != 0
                          ? BytecodeFieldSubobject
-                         : 0u);
+                         : 0u) |
+                    (checker_.HasAttribute(module_, member, "cvar") ? BytecodeFieldCVar : 0u);
                 // 형식 9·11(ScriptRuntime 10절·12절): 대상 TypeId(TYPE struct 멤버와 공용).
                 if (!FieldTargets(field, memberSymbol)) {
+                    return NoBytecodeIndex;
+                }
+
+                // 형식 19(ScriptRuntime 21장 25.9절 d4-D2): `@cvar` 표 항목.
+                if ((field.attributes & BytecodeFieldCVar) != 0 &&
+                    !AddCVar(memberSymbol, member, static_cast<uint32>(out_.classFields.Size()))) {
                     return NoBytecodeIndex;
                 }
 
@@ -597,6 +607,10 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
             return NoBytecodeIndex;
         }
 
+        for (usize at = firstCVar; at < out_.cvars.Size(); ++at) {
+            out_.cvars[at].classIndex = index;
+        }
+
         emitted[position] = index;
         return index;
     };
@@ -606,6 +620,63 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
     }
 
     return checker_.binder_.error_ == ErrorCode::None;
+}
+
+bool BytecodeEncoder::AddCVar(uint32 symbol, uint32 declaration, uint32 field) noexcept {
+    TypeChecker::CVarAttribute attribute;
+    if (!checker_.CVarAttributeOf(module_, declaration, attribute)) {
+        Fail(ErrorCode::InvalidArgument); // 검사를 통과한 선언이다(계약 위반)
+        return false;
+    }
+
+    BytecodeCVar cvar;
+    cvar.field = field;
+    cvar.name = AddDecodedString(attribute.name, false);
+    cvar.help = AddDecodedString(attribute.help, false);
+    const uint32 type = checker_.FieldType(symbol);
+    cvar.kind = type == checker_.boolType_    ? BytecodeCVarKind::Bool
+                : type == checker_.intType_   ? BytecodeCVarKind::Int
+                : type == checker_.floatType_ ? BytecodeCVarKind::Float
+                                              : BytecodeCVarKind::String;
+    cvar.rangeFlags = static_cast<uint8>((attribute.hasMin ? BytecodeCVarMinSet : 0u) |
+                                         (attribute.hasMax ? BytecodeCVarMaxSet : 0u));
+    cvar.min = attribute.min;
+    cvar.max = attribute.max;
+    // 기본값은 초기값 상수(없으면 zero value)다.
+    const ConstantValue value = checker_.FieldConstant(symbol);
+    const bool integer = value.kind == ConstantValue::Kind::Integer;
+    switch (cvar.kind) {
+    case BytecodeCVarKind::Bool:
+        cvar.defaultValue = value.kind == ConstantValue::Kind::Bool && value.boolean ? 1 : 0;
+        break;
+    case BytecodeCVarKind::Int:
+        cvar.defaultValue = !integer ? 0 : value.negative ? 0 - value.magnitude : value.magnitude;
+        break;
+    case BytecodeCVarKind::Float: {
+        const double magnitude = static_cast<double>(value.magnitude);
+        const double number = integer ? (value.negative ? -magnitude : magnitude)
+                              : value.kind == ConstantValue::Kind::Float ? value.real
+                                                                         : 0.0;
+        cvar.defaultValue = platform::BitCast<uint64>(number);
+        break;
+    }
+    default:
+        cvar.defaultValue = value.kind == ConstantValue::Kind::String
+                                ? AddDecodedString(value.text, false)
+                                : AddString(StringView());
+        break;
+    }
+
+    if (checker_.binder_.error_ != ErrorCode::None) {
+        return false;
+    }
+
+    if (auto pushed = out_.cvars.TryPushBack(cvar); !pushed) {
+        Fail(pushed.Error());
+        return false;
+    }
+
+    return true;
 }
 
 } // namespace rocks::sparks::detail

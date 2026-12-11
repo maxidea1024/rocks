@@ -368,11 +368,15 @@ constexpr double TranslucentOpacity[TranslucentPlaneCount] = {0.5, 0.75, 1.0, 0.
 
 // 장면 E 여섯째 프레임에 더하는 굴절 plane(28.4절 RS5c)이다: 투명 plane 앞, 화면에서 겹치지 않는
 // 둘 — 카메라를 향한 2D offset plane과 yaw로 기운 IOR plane이다(그림자 없음).
+// IOR plane yaw다. offset ≈ 4.97 × sin(yaw) 픽셀이라 24°는 약 2.02 픽셀로 point 표본이 texel 가운데
+// 쪽에 놓인다(28.4.1절 리뷰 반영 — 2D offset plane은 경계 근처 경우, 이 plane은 일반 경우).
+constexpr double DistortionIorPlaneYawDegrees = 24.0;
 const SceneInstance DistortionPlanes[] = {
     {Shape::Plane, TestMaterial::Refraction2D,
      Place(Vec3d(0.6, 0.6, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(190.0, 35.0, -30.0))},
     {Shape::Plane, TestMaterial::RefractionIor,
-     Place(Vec3d(0.6, 0.6, 1.0), Rotator<double>(90.0, 30.0, 0.0), Vec3d(185.0, -35.0, 30.0))}};
+     Place(Vec3d(0.6, 0.6, 1.0), Rotator<double>(90.0, DistortionIorPlaneYawDegrees, 0.0),
+           Vec3d(185.0, -35.0, 30.0))}};
 constexpr uint32 DistortionPlaneCount = sizeof(DistortionPlanes) / sizeof(DistortionPlanes[0]);
 // 굴절 plane 머티리얼 원본의 방식과 Refraction 입력 xy다.
 constexpr material::RefractionMethod DistortionMethods[DistortionPlaneCount] = {
@@ -1333,7 +1337,8 @@ struct SceneRun {
           deferredLitDepth(allocator), gbufferA(allocator), foggedLit(allocator),
           foggedDeferredLit(allocator), translucentLit(allocator),
           translucentDeferredLit(allocator), distortedLit(allocator),
-          distortedDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
+          distortedDeferredLit(allocator), distortedUnseparatedLit(allocator),
+          distortedUnseparatedDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
           skyTransmittance(allocator), skyMultiScattering(allocator), skyViewLut(allocator),
           skyAerialPerspective(allocator), skyLightLit(allocator), skyLightDeferredLit(allocator),
           skyLightCube(allocator), skyLightIrradiance(allocator), sceneECaptureArray(allocator),
@@ -1384,9 +1389,12 @@ struct SceneRun {
     Array<uint8> translucentLit;
     Array<uint8> translucentDeferredLit;
     uint32 translucentBatches[2] = {};
-    // 여섯째 프레임(장면 E에 굴절 plane 둘 — 28.4절)의 두 경로 장면 색과 굴절 batch 수다.
+    // 여섯째 프레임(장면 E에 굴절 plane 둘 — 28.4절, 분리 반투명 켬 — 28.4.1절)의 두 경로 장면 색과
+    // 굴절 batch 수, 그 둘째 판(분리 끔)의 두 경로 장면 색이다.
     Array<uint8> distortedLit;
     Array<uint8> distortedDeferredLit;
+    Array<uint8> distortedUnseparatedLit;
+    Array<uint8> distortedUnseparatedDeferredLit;
     uint32 distortionBatches[2] = {};
     // 일곱째 프레임(장면 E에 sky atmosphere — 28.5절 RS5d2, 안개·투명·굴절 plane은 뺐다)의 두 경로
     // 장면 색, view 대기 값과 Forward view의 LUT 넷(RGBA16Float)이다.
@@ -1983,6 +1991,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     deferredView.id = render::ViewId{SlotHandle{1, 1}};
     deferredView.renderPath = render::RenderPath::Deferred;
     const render::ViewDesc bothPaths[] = {view, deferredView};
+    // 굴절 프레임 둘째 판의 두 경로 view(분리 반투명 끔 — 28.4.1절 RS5c2)다.
+    render::ViewDesc unseparatedPaths[] = {view, deferredView};
+    unseparatedPaths[0].translucencyStandardSeparated = false;
+    unseparatedPaths[1].translucencyStandardSeparated = false;
     const render::RenderSceneId idD{3, 1, 0};
     const render::RenderSceneId idB{3, 2, 0};
     const render::RenderSceneId idE{3, 3, 0};
@@ -2015,13 +2027,17 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 다섯째 프레임 장면 E(안개 + 투명 — 28.3절)의 두 경로 장면 색이다.
     render::RenderHandle exportedTranslucent[2];
     const uint64 translucentFrame = fogFrame + 1;
-    // 여섯째 프레임 장면 E(굴절 — 28.4절)의 두 경로 장면 색이다.
+    // 여섯째 프레임 장면 E(굴절 — 28.4절, 분리 반투명 켬 — 28.4.1절 RS5c2)의 두 경로 장면 색이다.
     render::RenderHandle exportedDistorted[2];
     const uint64 distortionFrame = translucentFrame + 1;
+    // 여섯째 프레임 둘째 판: 같은 장면에서 view 분리 설정만 끈다(28.4절 경로 회귀). 뒤 프레임의
+    // 서수는 장면 이야기 순서라 이 판을 세지 않는다.
+    render::RenderHandle exportedDistortedUnseparated[2];
+    const uint64 distortionUnseparatedFrame = distortionFrame + 1;
     // 일곱째 프레임 장면 E(sky atmosphere — 28.5절)의 두 경로 장면 색과 Forward view LUT 넷이다.
     render::RenderHandle exportedSky[2];
     render::RenderHandle exportedSkyLuts[4];
-    const uint64 skyFrame = distortionFrame + 1;
+    const uint64 skyFrame = distortionUnseparatedFrame + 1;
     // 여덟째(대기 + 안개)·아홉째(+ 투명 — 28.5절 RS5d3) 프레임 장면 E의 두 경로 장면 색이다.
     render::RenderHandle exportedSkyFogged[2];
     render::RenderHandle exportedSkyTranslucent[2];
@@ -2274,6 +2290,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         render::RendererFramePacket packetE;
         packetE.scene = idE;
         packetE.views = Span<const render::ViewDesc>(bothPaths, 2);
+        if (frame == distortionUnseparatedFrame) {
+            packetE.views = Span<const render::ViewDesc>(unseparatedPaths, 2);
+        }
+
         if (aoIndex < AmbientOcclusionFrameCount) {
             packetE.views = Span<const render::ViewDesc>(ambientOcclusionPaths[aoIndex], 2);
         }
@@ -2501,8 +2521,18 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 }
             }
 
+            if (ok && frame == distortionUnseparatedFrame) {
+                // 굴절 프레임 둘째 판(분리 끔): 다섯째 프레임 색이 굴절 전 색이다.
+                for (uint32 path = 0; path < 2 && PacketViewCount(renderer) == 2; ++path) {
+                    auto distorted = graph.ExportTexture(outputs[3 + path].sceneColor);
+                    ok = ok && distorted.IsOk();
+                    exportedDistortedUnseparated[path] =
+                        distorted ? distorted.Value() : render::RenderHandle{};
+                }
+            }
+
             if (ok && frame == distortionFrame) {
-                // 굴절 프레임(28.4절): 다섯째 프레임 색이 굴절 전 색이다.
+                // 굴절 프레임(28.4.1절 — 분리 켬): 넷째 프레임 색이 굴절 전 장면색이다.
                 for (uint32 path = 0; path < 2 && PacketViewCount(renderer) == 2; ++path) {
                     out.distortionBatches[path] =
                         static_cast<uint32>(renderer.Views()[path].distortionBatches.Size());
@@ -2906,6 +2936,20 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         RetireHandle(device, handles, exportedDistorted[path], removals);
+    }
+
+    Array<uint8>* unseparatedBytes[2] = {&out.distortedUnseparatedLit,
+                                         &out.distortedUnseparatedDeferredLit};
+    for (uint32 path = 0; path < 2; ++path) {
+        auto texture = handles.Texture(exportedDistortedUnseparated[path]);
+        const bool read =
+            texture && unseparatedBytes[path]->TryResize(pixels * 4 * sizeof(uint16)) &&
+            device.ReadTexture(texture.Value(), 0, 0, unseparatedBytes[path]->View()).IsOk();
+        if (!read) {
+            unseparatedBytes[path]->Clear();
+        }
+
+        RetireHandle(device, handles, exportedDistortedUnseparated[path], removals);
     }
 
     // 대기 프레임 장면 색과 LUT 넷(28.5절)이다.
@@ -5736,6 +5780,107 @@ TranslucentRay TraceTranslucent(const render::RenderView& view, const float* dep
     return ray;
 }
 
+// 투명 plane의 뒤 → 앞 순서다(bounds 중심까지 거리 — 렌더러와 같은 기준).
+void TranslucentBackToFront(const render::RenderView& view,
+                            uint32 (&order)[TranslucentPlaneCount]) noexcept {
+    auto distanceOf = [&](uint32 plane) noexcept {
+        return (TranslucentPlanes[plane].localToWorld.GetTranslation() - view.cameraLocation)
+            .LengthSquared();
+    };
+    for (uint32 plane = 0; plane < TranslucentPlaneCount; ++plane) {
+        order[plane] = plane;
+    }
+
+    for (uint32 i = 1; i < TranslucentPlaneCount; ++i) {
+        for (uint32 j = i; j > 0 && distanceOf(order[j]) > distanceOf(order[j - 1]); --j) {
+            const uint32 swap = order[j];
+            order[j] = order[j - 1];
+            order[j - 1] = swap;
+        }
+    }
+}
+
+// 픽셀 하나에서 맞은 투명 plane을 뒤 → 앞으로 분리 누적한 값이다(28.3절 UE 블렌드·출력 식, plane
+// 점의 CPU 안개 — 28.4.1절 RS5c2 분리 꼴). 장면 S 위 직접 블렌드는
+// CompositeSeparatedTranslucency(S, 이 값)와 같다(단위 시험
+// Distortion_SeparatedAccumulationMatchesDirectBlend). skyLuts가 있으면 안개를 AP 위에
+// 얹는다(28.5절 RS5d3). covered가 있으면 맞은 plane마다 센다.
+render::SeparatedTranslucency SeparatedTranslucentPlanes(
+    const SceneRun& run, uint32 path, const TranslucentRay& ray,
+    const uint32 (&order)[TranslucentPlaneCount], const render::HeightFogConstants& fogConstants,
+    const render::SkyAtmosphereLuts* skyLuts, double ndcX, double ndcY, uint32* covered) noexcept {
+    render::SeparatedTranslucency separated;
+    for (uint32 step = 0; step < TranslucentPlaneCount; ++step) {
+        const uint32 plane = order[step];
+        if ((ray.mask & (1u << plane)) == 0) {
+            continue;
+        }
+
+        if (covered != nullptr) {
+            ++covered[plane];
+        }
+
+        const TestMaterial material = TranslucentPlanes[plane].material;
+        const render::HeightFogSample fog =
+            render::EvaluateHeightFog(fogConstants, ray.hits[plane]);
+        double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
+        double fogAlpha = fog.transmittance;
+        if (skyLuts != nullptr) {
+            // 안개를 AP 위에(UE GetAerialPerspectiveLuminanceTransmittanceWithFogOver): rgb = 안개
+            // + AP × 안개 투과율, 투과율은 곱이다.
+            const render::RenderSkyAtmosphereDesc atmosphere = SceneEAtmosphere();
+            const render::RenderLightDesc sun = SceneEAtmosphereLight();
+            const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
+                render::MakeSkyAtmosphereLight(&sun), render::MakeSkyAtmosphereLight(nullptr)};
+            const render::SkyAtmospherePixel ap = render::EvaluateSkyAtmospherePixel(
+                atmosphere, run.skyViews[path], lights, *skyLuts,
+                ray.hits[plane].TryNormalize().Value(), SkyAerialPerspectiveDeviceDepth,
+                ray.hits[plane], ndcX, ndcY);
+            const double apColor[3] = {ap.luminance.x, ap.luminance.y, ap.luminance.z};
+            for (uint32 channel = 0; channel < 3; ++channel) {
+                fogColor[channel] += apColor[channel] * fogAlpha;
+            }
+
+            fogAlpha *= ap.transmittance;
+        }
+
+        const double opacity = TranslucentOpacity[plane];
+        const float* emissive = ConstantEmissive[static_cast<uint32>(material)];
+        double rgb[3];
+        double alpha = opacity;
+        BlendMode mode = BlendMode::Translucent;
+        for (uint32 channel = 0; channel < 3; ++channel) {
+            switch (material) {
+            case TestMaterial::Translucent:
+                // (C·F.a + F.rgb, opacity), SrcAlpha·InvSrcAlpha.
+                rgb[channel] = emissive[channel] * fogAlpha + fogColor[channel];
+                break;
+            case TestMaterial::Additive:
+                // (C·F.a·opacity, 0), One·One.
+                mode = BlendMode::Additive;
+                alpha = 0.0;
+                rgb[channel] = emissive[channel] * fogAlpha * opacity;
+                break;
+            case TestMaterial::Modulate:
+                // lerp(1, C, F.a²), DestColor·Zero.
+                mode = BlendMode::Modulate;
+                rgb[channel] = 1.0 + (emissive[channel] - 1.0) * fogAlpha * fogAlpha;
+                break;
+            default:
+                // AlphaComposite: (C·F.a + F.rgb·opacity, opacity), One·InvSrcAlpha.
+                mode = BlendMode::AlphaComposite;
+                rgb[channel] = emissive[channel] * fogAlpha + fogColor[channel] * opacity;
+                break;
+            }
+        }
+
+        render::AccumulateSeparatedTranslucency(separated, mode, Vec3d(rgb[0], rgb[1], rgb[2]),
+                                                alpha);
+    }
+
+    return separated;
+}
+
 // 투명 프레임 대조(28.3절 RS5b): 두 경로마다 넷째 프레임(안개) 색 위에 맞은 plane을 뒤 → 앞으로
 // UE 블렌드·출력 식(plane 점의 CPU 안개)으로 섞은 색과 같다. plane·가림 경계 1 픽셀은 뺀다.
 // 투명 대조 한 번의 입력이다: 두 경로의 투명 전·뒤 장면 색, 투명 batch 수, view 안개 상수와 대기가
@@ -5755,34 +5900,17 @@ void CheckTranslucentFrame(const char* label, const SceneRun& run, const Translu
           "both scene E views draw one translucent batch per translucent plane");
     const Array<uint8>* const(&before)[2] = frame.before;
     const Array<uint8>* const(&after)[2] = frame.after;
-    const render::RenderSkyAtmosphereDesc atmosphere = SceneEAtmosphere();
-    const render::RenderLightDesc sun = SceneEAtmosphereLight();
-    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
-        render::MakeSkyAtmosphereLight(&sun), render::MakeSkyAtmosphereLight(nullptr)};
     const render::RenderView& view = run.litView;
     const double frontSign = FrontSign();
     const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
     Mat4d inverses[TranslucentPlaneCount];
-    // 뒤 → 앞 순서다(bounds 중심까지 거리 — 렌더러와 같은 기준).
-    uint32 order[TranslucentPlaneCount];
     for (uint32 plane = 0; plane < TranslucentPlaneCount; ++plane) {
         inverses[plane] =
             (TranslucentPlanes[plane].localToWorld * toCameraRelative).TryInverse().Value();
-        order[plane] = plane;
     }
 
-    auto distanceOf = [&](uint32 plane) noexcept {
-        return (TranslucentPlanes[plane].localToWorld.GetTranslation() - view.cameraLocation)
-            .LengthSquared();
-    };
-    for (uint32 i = 1; i < TranslucentPlaneCount; ++i) {
-        for (uint32 j = i; j > 0 && distanceOf(order[j]) > distanceOf(order[j - 1]); --j) {
-            const uint32 swap = order[j];
-            order[j] = order[j - 1];
-            order[j - 1] = swap;
-        }
-    }
-
+    uint32 order[TranslucentPlaneCount];
+    TranslucentBackToFront(view, order);
     const bool depthRead = run.litDepth.Size() == pixels * sizeof(float);
     Array<uint8> masks(allocator);
     const bool sized = depthRead && masks.TryResize(pixels);
@@ -5830,65 +5958,16 @@ void CheckTranslucentFrame(const char* label, const SceneRun& run, const Translu
                     TraceTranslucent(view, depths, inverses, frontSign, x, y);
                 const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
                 const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
-                double expected[3];
-                for (uint32 channel = 0; channel < 3; ++channel) {
-                    expected[channel] = Float16{pre[pixel * 4 + channel]}.ToFloat();
-                }
-
-                for (uint32 step = 0; step < TranslucentPlaneCount; ++step) {
-                    const uint32 plane = order[step];
-                    if ((ray.mask & (1u << plane)) == 0) {
-                        continue;
-                    }
-
-                    ++covered[plane];
-                    const TestMaterial material = TranslucentPlanes[plane].material;
-                    const render::HeightFogSample fog =
-                        render::EvaluateHeightFog(frame.fogConstants[path], ray.hits[plane]);
-                    double fogColor[3] = {fog.color.x, fog.color.y, fog.color.z};
-                    double fogAlpha = fog.transmittance;
-                    if (frame.skyLuts != nullptr) {
-                        // 안개를 AP 위에(UE GetAerialPerspectiveLuminanceTransmittanceWithFogOver):
-                        // rgb = 안개 + AP × 안개 투과율, 투과율은 곱이다.
-                        const render::SkyAtmospherePixel ap = render::EvaluateSkyAtmospherePixel(
-                            atmosphere, run.skyViews[path], lights, *frame.skyLuts,
-                            ray.hits[plane].TryNormalize().Value(), SkyAerialPerspectiveDeviceDepth,
-                            ray.hits[plane], ndcX, ndcY);
-                        const double apColor[3] = {ap.luminance.x, ap.luminance.y, ap.luminance.z};
-                        for (uint32 channel = 0; channel < 3; ++channel) {
-                            fogColor[channel] += apColor[channel] * fogAlpha;
-                        }
-
-                        fogAlpha *= ap.transmittance;
-                    }
-
-                    const double opacity = TranslucentOpacity[plane];
-                    for (uint32 channel = 0; channel < 3; ++channel) {
-                        const double emissive =
-                            ConstantEmissive[static_cast<uint32>(material)][channel];
-                        double& dst = expected[channel];
-                        switch (material) {
-                        case TestMaterial::Translucent:
-                            // (C·F.a + F.rgb, opacity), SrcAlpha·InvSrcAlpha.
-                            dst = (emissive * fogAlpha + fogColor[channel]) * opacity +
-                                  dst * (1.0 - opacity);
-                            break;
-                        case TestMaterial::Additive:
-                            // (C·F.a·opacity, 0), One·One.
-                            dst = dst + emissive * fogAlpha * opacity;
-                            break;
-                        case TestMaterial::Modulate:
-                            // lerp(1, C, F.a²), DestColor·Zero.
-                            dst = dst * (1.0 + (emissive - 1.0) * fogAlpha * fogAlpha);
-                            break;
-                        default:
-                            // AlphaComposite: (C·F.a + F.rgb·opacity, opacity), One·InvSrcAlpha.
-                            dst = emissive * fogAlpha + fogColor[channel] * opacity +
-                                  dst * (1.0 - opacity);
-                            break;
-                        }
-                    }
-                }
+                // 직접 블렌드 = 분리 누적의 합성(S·a·T + C — 28.4.1절 동치)이다.
+                const render::SeparatedTranslucency separated =
+                    SeparatedTranslucentPlanes(run, path, ray, order, frame.fogConstants[path],
+                                               frame.skyLuts, ndcX, ndcY, covered);
+                const Vec4d composed = render::CompositeSeparatedTranslucency(
+                    Vec4d(Float16{pre[pixel * 4 + 0]}.ToFloat(),
+                          Float16{pre[pixel * 4 + 1]}.ToFloat(),
+                          Float16{pre[pixel * 4 + 2]}.ToFloat(), 1.0),
+                    separated);
+                const double expected[3] = {composed.x, composed.y, composed.z};
 
                 bool pixelMismatch = false;
                 for (uint32 channel = 0; channel < 3; ++channel) {
@@ -6016,14 +6095,29 @@ double DistortionViewDepthAt(const render::RenderView& view, const float* depths
 }
 
 // 굴절 프레임 대조(28.4절 RS5c): 두 경로마다 굴절 plane 픽셀은 다섯째 프레임 색을 CPU offset
-// 위치에서 bilinear로 표본한 값, 나머지는 다섯째 프레임 색 그대로다. plane·가림 경계 1 픽셀은 뺀다.
+// 위치에서 point로 표본한 값, 나머지는 다섯째 프레임 색 그대로다. plane·가림 경계 1 픽셀은 뺀다.
+// 굴절 point 표본 위치가 texel 경계에 가까우면 모호로 뺀다(28.4.1절). GPU offset은 RGBA16Float에
+// 누적하므로 오차가 offset 크기에 비례한다(float16 반 ulp = 2^-11 상대). 창은 축마다 |offset 픽셀|
+// × 상대 몫(반 ulp 넷) + 바닥 값이다.
+constexpr double DistortionOffsetRelativeError = 1.0 / 512.0;
+constexpr double DistortionPointAmbiguityFloorPixels = 1.0e-3;
+// 분리 반투명 항목(a < 1, T ≠ 1, C > 0)이 있다고 보는 최소 차이다(28.4.1절 비공허).
+constexpr double SeparatedTermEpsilon = 1.0e-3;
+
+// 굴절 대조(28.4절 RS5c·28.4.1절 RS5c2): 여섯째 프레임(분리 켬)은 넷째 프레임(안개) 색을 CPU offset
+// 위치에서 point 표본한 값 × a·T + C(투명 plane 넷의 분리 누적 — 굴절 plane은 opacity 0·emissive
+// 0이라 기여 0), 그 둘째 판(분리 끔)은 다섯째 프레임(투명) 색을 같은 위치에서 point 표본한 값이다.
+// 굴절·투명 plane 경계 1 픽셀과 texel 경계에 가까운 표본은 뺀다.
 void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Check(run.distortionBatches[0] == DistortionPlaneCount &&
               run.distortionBatches[1] == DistortionPlaneCount,
           "both scene E views draw one distortion batch per refractive plane");
-    const Array<uint8>* before[2] = {&run.translucentLit, &run.translucentDeferredLit};
-    const Array<uint8>* after[2] = {&run.distortedLit, &run.distortedDeferredLit};
+    const Array<uint8>* fogged[2] = {&run.foggedLit, &run.foggedDeferredLit};
+    const Array<uint8>* translucent[2] = {&run.translucentLit, &run.translucentDeferredLit};
+    const Array<uint8>* separatedAfter[2] = {&run.distortedLit, &run.distortedDeferredLit};
+    const Array<uint8>* unseparatedAfter[2] = {&run.distortedUnseparatedLit,
+                                               &run.distortedUnseparatedDeferredLit};
     const render::RenderView& view = run.litView;
     const double frontSign = FrontSign();
     const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
@@ -6033,7 +6127,16 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
             (DistortionPlanes[plane].localToWorld * toCameraRelative).TryInverse().Value();
     }
 
-    Array<uint8> masks(allocator);
+    Mat4d translucentInverses[TranslucentPlaneCount];
+    for (uint32 plane = 0; plane < TranslucentPlaneCount; ++plane) {
+        translucentInverses[plane] =
+            (TranslucentPlanes[plane].localToWorld * toCameraRelative).TryInverse().Value();
+    }
+
+    uint32 order[TranslucentPlaneCount];
+    TranslucentBackToFront(view, order);
+    // 굴절 plane 번호(+1)와 투명 plane 비트를 한 값으로 둔 경계 판정 mask다.
+    Array<uint16> masks(allocator);
     const bool sized = run.litDepth.Size() == pixels * sizeof(float) && masks.TryResize(pixels);
     Check(sized, "the distortion check has the scene E depth");
     if (!sized) {
@@ -6044,8 +6147,10 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
     for (int32 y = 0; y < SceneSize; ++y) {
         for (int32 x = 0; x < SceneSize; ++x) {
             const uint32 plane = TraceDistortion(view, depths, inverses, frontSign, x, y).plane;
+            const uint32 translucentMask =
+                TraceTranslucent(view, depths, translucentInverses, frontSign, x, y).mask;
             masks[static_cast<usize>(y) * SceneSize + x] =
-                static_cast<uint8>(plane == NoHit ? 0u : plane + 1u);
+                static_cast<uint16>((plane == NoHit ? 0u : plane + 1u) | (translucentMask << 4u));
         }
     }
 
@@ -6055,25 +6160,40 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
     distortionView.bufferWidth = SceneSize;
     distortionView.bufferHeight = SceneSize;
     distortionView.viewToClip00 = view.viewToClip.m[0];
+    const usize bytes = pixels * 4 * sizeof(uint16);
     for (uint32 path = 0; path < 2; ++path) {
-        const bool read = after[path]->Size() == pixels * 4 * sizeof(uint16) &&
-                          before[path]->Size() == after[path]->Size();
-        Check(read, "the distorted scene E colors read back");
+        const bool read = separatedAfter[path]->Size() == bytes &&
+                          unseparatedAfter[path]->Size() == bytes &&
+                          fogged[path]->Size() == bytes && translucent[path]->Size() == bytes;
+        Check(read, "the distorted scene E colors read back with and without separation");
         if (!read) {
             continue;
         }
 
-        const uint16* pre = reinterpret_cast<const uint16*>(before[path]->Data());
-        const uint16* post = reinterpret_cast<const uint16*>(after[path]->Data());
-        auto source = [&](int32 x, int32 y, uint32 channel) noexcept {
+        const uint16* foggedColor = reinterpret_cast<const uint16*>(fogged[path]->Data());
+        const uint16* translucentColor = reinterpret_cast<const uint16*>(translucent[path]->Data());
+        const uint16* separatedColor =
+            reinterpret_cast<const uint16*>(separatedAfter[path]->Data());
+        const uint16* unseparatedColor =
+            reinterpret_cast<const uint16*>(unseparatedAfter[path]->Data());
+        auto at = [](const uint16* image, int32 x, int32 y, uint32 channel) noexcept {
             x = ClampScenePixel(x);
             y = ClampScenePixel(y);
             return static_cast<double>(
-                Float16{pre[(static_cast<usize>(y) * SceneSize + x) * 4 + channel]}.ToFloat());
+                Float16{image[(static_cast<usize>(y) * SceneSize + x) * 4 + channel]}.ToFloat());
         };
-        uint32 mismatches = 0;
+        uint32 separatedMismatches = 0;
+        uint32 unseparatedMismatches = 0;
+        uint32 ambiguous = 0;
         uint32 changed = 0;
+        uint32 switched = 0;
+        uint32 gpuSwitched = 0;
+        uint32 movedBehindAlpha = 0;
+        uint32 movedBehindTransmittance = 0;
+        uint32 movedBehindColor = 0;
         uint32 covered[DistortionPlaneCount] = {};
+        // plane마다 대조한 point 표본 위치가 texel 경계에서 가장 가까웠던 거리(픽셀)다(출력용).
+        double boundaryMargin[DistortionPlaneCount] = {0.5, 0.5};
         for (int32 y = 1; y + 1 < SceneSize; ++y) {
             for (int32 x = 1; x + 1 < SceneSize; ++x) {
                 const usize pixel = static_cast<usize>(y) * SceneSize + x;
@@ -6124,45 +6244,118 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                     }
                 }
 
-                const double positionX = sampleX - 0.5;
-                const double positionY = sampleY - 0.5;
-                const int32 baseX = static_cast<int32>(math::Floor(positionX));
-                const int32 baseY = static_cast<int32>(math::Floor(positionY));
-                const double weightX = positionX - baseX;
-                const double weightY = positionY - baseY;
-                bool pixelMismatch = false;
+                // point 표본 texel이다(UE SF_Point — floor). 경계에 가까우면 모호다.
+                const double fractionX = sampleX - math::Floor(sampleX);
+                const double fractionY = sampleY - math::Floor(sampleY);
+                const double windowX =
+                    math::Abs(sampleX - (x + 0.5)) * DistortionOffsetRelativeError +
+                    DistortionPointAmbiguityFloorPixels;
+                const double windowY =
+                    math::Abs(sampleY - (y + 0.5)) * DistortionOffsetRelativeError +
+                    DistortionPointAmbiguityFloorPixels;
+                if (math::Min(fractionX, 1.0 - fractionX) < windowX ||
+                    math::Min(fractionY, 1.0 - fractionY) < windowY) {
+                    ++ambiguous;
+                    continue;
+                }
+
+                if (ray.plane != NoHit) {
+                    boundaryMargin[ray.plane] =
+                        math::Min(boundaryMargin[ray.plane],
+                                  math::Min(math::Min(fractionX, 1.0 - fractionX),
+                                            math::Min(fractionY, 1.0 - fractionY)));
+                }
+
+                const int32 texelX = static_cast<int32>(math::Floor(sampleX));
+                const int32 texelY = static_cast<int32>(math::Floor(sampleY));
+                const bool moved = texelX != x || texelY != y;
+                const TranslucentRay translucentRay =
+                    TraceTranslucent(view, depths, translucentInverses, frontSign, x, y);
+                const double ndcX = (x + 0.5) / SceneSize * 2.0 - 1.0;
+                const double ndcY = 1.0 - (y + 0.5) / SceneSize * 2.0;
+                const render::SeparatedTranslucency separated = SeparatedTranslucentPlanes(
+                    run, path, translucentRay, order, run.fogConstants[path], nullptr, ndcX, ndcY,
+                    nullptr);
+                const Vec4d composed = render::CompositeSeparatedTranslucency(
+                    Vec4d(at(foggedColor, texelX, texelY, 0), at(foggedColor, texelX, texelY, 1),
+                          at(foggedColor, texelX, texelY, 2), 1.0),
+                    separated);
+                const double separatedExpected[3] = {composed.x, composed.y, composed.z};
+                const double transmittance[3] = {separated.transmittance.x,
+                                                 separated.transmittance.y,
+                                                 separated.transmittance.z};
+                const double color[3] = {separated.color.x, separated.color.y, separated.color.z};
+                bool hasTransmittance = false;
+                bool hasColor = false;
+                bool pixelSeparatedMismatch = false;
+                bool pixelUnseparatedMismatch = false;
                 bool pixelChanged = false;
+                bool pixelSwitched = false;
+                bool pixelGpuSwitched = false;
                 for (uint32 channel = 0; channel < 3; ++channel) {
-                    const double top = source(baseX, baseY, channel) * (1.0 - weightX) +
-                                       source(baseX + 1, baseY, channel) * weightX;
-                    const double bottom = source(baseX, baseY + 1, channel) * (1.0 - weightX) +
-                                          source(baseX + 1, baseY + 1, channel) * weightX;
-                    const double expected = top * (1.0 - weightY) + bottom * weightY;
-                    const double actual = Float16{post[pixel * 4 + channel]}.ToFloat();
-                    const double tolerance =
-                        FogTolerance + FogRelativeTolerance * math::Abs(expected);
-                    pixelChanged = pixelChanged ||
-                                   math::Abs(actual - source(x, y, channel)) > FogChangeThreshold;
-                    if (!(math::Abs(actual - expected) <= tolerance)) {
-                        if (mismatches == 0 && !pixelMismatch) {
-                            printf("    %s distortion path %u pixel (%d, %d) plane %d channel %u: "
-                                   "%f, expected %f (source %f)\n",
+                    hasTransmittance = hasTransmittance || math::Abs(transmittance[channel] - 1.0) >
+                                                               SeparatedTermEpsilon;
+                    hasColor = hasColor || color[channel] > SeparatedTermEpsilon;
+                    const double unseparatedExpected =
+                        at(translucentColor, texelX, texelY, channel);
+                    const double separatedActual = at(separatedColor, x, y, channel);
+                    const double unseparatedActual = at(unseparatedColor, x, y, channel);
+                    const double separatedTolerance =
+                        FogTolerance + FogRelativeTolerance * math::Abs(separatedExpected[channel]);
+                    const double unseparatedTolerance =
+                        FogTolerance + FogRelativeTolerance * math::Abs(unseparatedExpected);
+                    pixelChanged = pixelChanged || math::Abs(unseparatedActual -
+                                                             at(translucentColor, x, y, channel)) >
+                                                       FogChangeThreshold;
+                    pixelSwitched = pixelSwitched ||
+                                    math::Abs(separatedExpected[channel] - unseparatedExpected) >
+                                        separatedTolerance + unseparatedTolerance;
+                    pixelGpuSwitched =
+                        pixelGpuSwitched || math::Abs(separatedActual - unseparatedActual) >
+                                                separatedTolerance + unseparatedTolerance;
+                    if (!(math::Abs(separatedActual - separatedExpected[channel]) <=
+                          separatedTolerance)) {
+                        if (separatedMismatches == 0 && !pixelSeparatedMismatch) {
+                            printf("    %s distortion separated path %u pixel (%d, %d) plane %d "
+                                   "channel %u: %f, expected %f (texel %d, %d, a %f, T %f, C %f)\n",
                                    label, path, x, y,
                                    ray.plane == NoHit ? -1 : static_cast<int32>(ray.plane), channel,
-                                   actual, expected, source(x, y, channel));
+                                   separatedActual, separatedExpected[channel], texelX, texelY,
+                                   separated.alpha, transmittance[channel], color[channel]);
                         }
 
-                        pixelMismatch = true;
+                        pixelSeparatedMismatch = true;
+                    }
+
+                    if (!(math::Abs(unseparatedActual - unseparatedExpected) <=
+                          unseparatedTolerance)) {
+                        if (unseparatedMismatches == 0 && !pixelUnseparatedMismatch) {
+                            printf("    %s distortion unseparated path %u pixel (%d, %d) plane %d "
+                                   "channel %u: %f, expected %f (texel %d, %d)\n",
+                                   label, path, x, y,
+                                   ray.plane == NoHit ? -1 : static_cast<int32>(ray.plane), channel,
+                                   unseparatedActual, unseparatedExpected, texelX, texelY);
+                        }
+
+                        pixelUnseparatedMismatch = true;
                     }
                 }
 
-                mismatches += pixelMismatch ? 1u : 0u;
+                separatedMismatches += pixelSeparatedMismatch ? 1u : 0u;
+                unseparatedMismatches += pixelUnseparatedMismatch ? 1u : 0u;
                 changed += pixelChanged ? 1u : 0u;
+                switched += pixelSwitched && !pixelSeparatedMismatch ? 1u : 0u;
+                gpuSwitched += pixelGpuSwitched ? 1u : 0u;
+                movedBehindAlpha += moved && separated.alpha < 1.0 - SeparatedTermEpsilon ? 1u : 0u;
+                movedBehindTransmittance += moved && hasTransmittance ? 1u : 0u;
+                movedBehindColor += moved && hasColor ? 1u : 0u;
             }
         }
 
-        Check(mismatches == 0,
-              "the distortion passes match the CPU refraction reference on both paths");
+        Check(separatedMismatches == 0,
+              "the separated distortion composite matches the CPU reference on both paths");
+        Check(unseparatedMismatches == 0,
+              "the unseparated distortion passes match the CPU refraction reference on both paths");
         bool coveredAll = true;
         for (uint32 plane = 0; plane < DistortionPlaneCount; ++plane) {
             coveredAll = coveredAll && covered[plane] >= TranslucentMinCoveredPixels;
@@ -6170,10 +6363,20 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
 
         Check(coveredAll && changed >= DistortionMinChangedPixels,
               "every refractive plane covers enough checked pixels and visibly moves the scene");
-        if (mismatches != 0 || !coveredAll || changed < DistortionMinChangedPixels) {
-            printf("    %s distortion path %u: %u mismatches, %u changed, covered %u %u\n", label,
-                   path, mismatches, changed, covered[0], covered[1]);
-        }
+        // 분리가 결과를 바꾸고(켬·끔 기대가 다르고 GPU가 켬에 맞음), 설정이 실제로 경로를 바꾸며,
+        // 굴절로 옮긴 픽셀에서 a·T·C가 각각 쓰인다(28.4.1절 비공허).
+        Check(switched >= DistortionMinChangedPixels && gpuSwitched >= DistortionMinChangedPixels,
+              "separated translucency keeps translucent planes behind refraction unbent");
+        Check(movedBehindAlpha >= TranslucentMinCoveredPixels &&
+                  movedBehindTransmittance >= TranslucentMinCoveredPixels &&
+                  movedBehindColor >= TranslucentMinCoveredPixels,
+              "refracted pixels cover separated alpha, transmittance and color");
+        printf("    %s distortion path %u: separated %u / unseparated %u mismatches, %u ambiguous, "
+               "%u changed, %u switched (GPU %u), refracted with a %u, T %u, C %u, covered %u %u, "
+               "texel boundary margin %.3f %.3f px\n",
+               label, path, separatedMismatches, unseparatedMismatches, ambiguous, changed,
+               switched, gpuSwitched, movedBehindAlpha, movedBehindTransmittance, movedBehindColor,
+               covered[0], covered[1], boundaryMargin[0], boundaryMargin[1]);
     }
 }
 

@@ -106,6 +106,12 @@ StringView TypeChecker::TokenText(uint32 module, uint32 node) const noexcept {
     return StringView(text.Data() + span.begin, span.end - span.begin);
 }
 
+StringView TypeChecker::NodeSource(uint32 module, uint32 node) const noexcept {
+    const SourceSpan span = compilation_.trees_[module].Node(node).span;
+    const StringView text = compilation_.sources_->Get(compilation_.modules_[module].source).Text();
+    return StringView(text.Data() + span.begin, span.end - span.begin);
+}
+
 void TypeChecker::Record(const CheckContext& context, uint32 node, uint32 type) noexcept {
     const uint32 base = compilation_.nodeBase_[context.module];
     if (base != NoNode && node != NoNode) {

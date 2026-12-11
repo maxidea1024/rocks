@@ -51,6 +51,9 @@
 // - render.subsurface.sample_set(실행 중 변경, 0–2, 기본 2)·render.subsurface.filter(실행 중 변경,
 //   0·1, 기본 1): 분리형 산란 커널 표본 수와 입력 필터다(32.8.4절 RS9b3b — UE r.SSS.SampleSet·
 //   r.SSS.Filter). 호스트가 ViewDesc::subsurfaceSampleSet·subsurfaceBilinearFilter에 준다.
+// - render.translucency.standard_separated(실행 중 변경, 0·1, 기본 1): 굴절이 있는 1표본 view의
+//   분리 반투명이다(28.4.1절 RS5c2 — UE r.Translucency.StandardSeparated, UE 기본은 0). 호스트가
+//   ViewDesc::translucencyStandardSeparated에 준다.
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -112,6 +115,10 @@ ROCKS_RENDERER_API float SubsurfaceSubpixelThresholdSetting() noexcept;
 // 전이면 기본값). 호스트가 ViewDesc::subsurfaceSampleSet·subsurfaceBilinearFilter에 준다.
 ROCKS_RENDERER_API uint32 SubsurfaceSampleSetSetting() noexcept;
 ROCKS_RENDERER_API bool SubsurfaceBilinearFilterSetting() noexcept;
+
+// 설정 render.translucency.standard_separated(0·1, 기본 1 — 28.4.1절 RS5c2) 값이다(등록 전이면
+// 기본값). 호스트가 ViewDesc::translucencyStandardSeparated에 준다.
+ROCKS_RENDERER_API bool TranslucencyStandardSeparatedSetting() noexcept;
 
 // 설정 render.subsurface.profile.sampling_channel 값이다(등록 전이면 기본값 — MFP 최대 채널).
 // 호스트가 Renderer::SetSubsurfaceSamplingChannel에 준다.

@@ -73,6 +73,11 @@ struct PrefabCollectInput {
     // 그대로 낸다(NodeGuid·prefab·transform — 객체가 없다). 평범한 원형이면 spawned에
     // NestedInstance가 없어야 한다.
     const PrefabOverrideSet* spawned = nullptr;
+    // 흡수한 추가 중첩 층 G다(비어도 된다 — Docs/Design/Prefab/19-Pf7c2Apply.ko.md 추가 중첩 흡수:
+    // 다음 기준 원형이 같은 중첩 배치 [G]를 가진 층). 수집은 그 G의 NestedInstance 항목만 내지
+    // 않는다. 층 노드 주소는 경로 [G] 그대로라 다음 기준 원형의 중첩 노드로 풀린다. 원소마다
+    // spawned NestedInstance(층 표)에 있어야 한다(없으면 Error 로그 뒤 InvalidArgument).
+    Span<const Guid> absorbedNested{};
     // 인스턴스에서 빼는 객체다(null 가능 원소 — Docs/Design/Prefab 15.29.20절: 세션이 추가 중첩
     // 층을 뺄 때 그 층 노드와 그 아래 추가 노드). 수집하지 않고, 수집한 값이 그 객체를 가리키면
     // 파괴 대기 객체처럼 null과 PrefabReferenceToRemovedNode 진단이다. nodes·added·addedRoots와
@@ -147,7 +152,8 @@ struct PrefabCollectInput {
 //
 // 오류(failure 진단): 원형이 Editor 구성이 아니거나 nodes 길이가 원형 노드 수와 다름
 // InvalidArgument, 층 원형에 spawned 없음·spawned NestedInstance 목록이 층 표와 다름·평범한 원형에
-// NestedInstance 있는 spawned InvalidArgument(Error 로그), carried 항목이 값·key·추가가 아니거나
+// NestedInstance 있는 spawned·spawned 층 표에 없는 absorbedNested InvalidArgument(Error 로그),
+// carried 항목이 값·key·추가가 아니거나
 // 그 목록 범위 밖이거나 set 없이 항목이 있음 InvalidArgument(Error 로그), 같은 handle이 두 노드
 // 자리에 옴·원형 Outer 아래에 있지 않은 노드(옮긴 노드 — PF5) InvalidArgument, 추가 노드 모양
 // 위반(Outer가 표 밖인 Actor 아닌 객체·노드 아래 Actor — 옮긴 노드, 부모 있는 노드의 빈 이름, 소유

@@ -3,7 +3,9 @@
 #include <Base/Types.h>
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <MaterialSchema/MaterialTraitEnums.h>
+#include <RenderData/MaterialEnums.h>
 
 // 굴절(distortion) offset의 CPU 참조다(Docs/Design/Renderer 28.4절 RS5c — UE DistortionCommon.ush
 // ComputeBufferUVDistortion·PostProcessUVDistortion의 Substrate 아닌 경로). 셰이더
@@ -64,5 +66,35 @@ ROCKS_RENDERER_API DistortionOffset ComputeDistortionOffset(const DistortionSurf
 // range = clamp(|bias/2|, 0, 50). 깊이는 view 깊이(cm)다(하늘은 큰 값을 넘긴다).
 ROCKS_RENDERER_API double DistortionDepthWeight(double sceneDepth, double pixelDepth,
                                                 double depthBias) noexcept;
+
+// 분리 반투명(28.4.1절 RS5c2 — UE r.Translucency.StandardSeparated)을 쓰는지 정한다: 설정이 켜져
+// 있고, view에 굴절 batch가 있고, 표본 수가 1일 때다(UE bAllowStandardTranslucencySeparated도
+// MSAA 1표본만). 아니면 반투명은 SceneColor에 바로 그리고 굴절이 그 결과를 휜다(28.4절).
+ROCKS_RENDERER_API bool StandardTranslucencySeparated(bool enabled, bool hasDistortion,
+                                                      uint32 sampleCount) noexcept;
+
+// 분리 반투명 누적 값이다: 분리 색 C(clear 0), 배경 가시도 a(clear 1), Modulate 투과 T(clear 1).
+struct SeparatedTranslucency {
+    Vec3d color = Vec3d(0.0, 0.0, 0.0);
+    double alpha = 1.0;
+    Vec3d transmittance = Vec3d(1.0, 1.0, 1.0);
+};
+
+// 투명 PS 출력 하나(블렌드 앞 rgb·α)를 그 블렌드 모드의 UE 블렌드로 분리 누적에 더한다(뒤 → 앞
+// 차례로 부른다): Translucent C ← rgb·α + C(1 − α); Additive C ← C + rgb; AlphaComposite
+// C ← rgb + C(1 − α); 이 셋은 a ← a(1 − α)(Additive 출력 α는 0이다); Modulate C ← C·rgb,
+// T ← T·rgb(a 그대로 — 분리 투과 pass가 같은 블렌드로 T를 그린다). 다른 모드는 무동작이다.
+ROCKS_RENDERER_API void AccumulateSeparatedTranslucency(SeparatedTranslucency& accumulated,
+                                                        BlendMode mode, const Vec3d& rgb,
+                                                        double alpha) noexcept;
+
+// 같은 PS 출력을 장면 색 dst에 바로 섞은 값이다(28.3절 직접 블렌드 — 분리하지 않는 경로).
+ROCKS_RENDERER_API Vec3d BlendTranslucentDirect(const Vec3d& destination, BlendMode mode,
+                                                const Vec3d& rgb, double alpha) noexcept;
+
+// 휜 장면 색 위에 분리 반투명을 합성한다(UE DistortApplyScreenPS Merge): rgb = scene.rgb·a·T + C,
+// α = scene.a·a·(T.r + T.g + T.b)/3.
+ROCKS_RENDERER_API Vec4d
+CompositeSeparatedTranslucency(const Vec4d& scene, const SeparatedTranslucency& separated) noexcept;
 
 } // namespace rocks::render

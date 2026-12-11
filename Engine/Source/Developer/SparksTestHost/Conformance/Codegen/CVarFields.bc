@@ -1,0 +1,89 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content f1776059b537246ed6f0d9fb1f27f8e1e984d5bde141e26c8fe3f389a38bf7aa
+interface 34532d667790972a23fc84ce9b320cd775032a74a0c7db2b13a9a20cc3efc57a
+k0 = 0x3ff8000000000000
+t0 = "Keeper.Read"
+t1 = ">f64"
+t2 = "Keeper.Rate"
+t3 = "Keeper.Zero"
+t4 = "Keeper.$init"
+t5 = ">i64"
+t6 = "Keeper.Count"
+t7 = "Keeper.Plain"
+t8 = ">b"
+t9 = "Keeper.On"
+t10 = "a\tb"
+t11 = ">s"
+t12 = "Keeper.Title"
+t13 = "Keeper"
+t14 = "WorldService"
+t15 = "Rate"
+t16 = "float"
+t17 = "game.keeper.rate"
+t18 = "Keeper speed"
+t19 = "Count"
+t20 = "int"
+t21 = "game.keeper.count"
+t22 = "Keeper count"
+t23 = "Plain"
+t24 = "On"
+t25 = "bool"
+t26 = "game.keeper.on"
+t27 = "Keeper switch"
+t28 = "Title"
+t29 = "string"
+t30 = "game.keeper.title"
+t31 = "Keeper \"title\""
+t32 = "Zero"
+t33 = "game.keeper.zero"
+t34 = "No initial value"
+t35 = "Warden"
+t36 = "Alert"
+t37 = "game.warden.on"
+t38 = "Warden switch"
+t39 = "sparks 0.4.0"
+t40 = "Main"
+ref0 = field Keeper.Rate args ">f64"
+ref1 = field Keeper.Zero args ">f64"
+ref2 = field Keeper.Count args ">i64"
+ref3 = field Keeper.Plain args ">i64"
+ref4 = field Keeper.On args ">b"
+ref5 = field Keeper.Title args ">s"
+class0 = Keeper : WorldService s5 r0 b1 init Keeper.$init base 5a7e000000000000000000000000000a
+  field Rate s0 x1 float cvar
+  field Count s1 x1 int cvar
+  field Plain s2 x1 int
+  field On s3 x1 bool cvar
+  field Title b0 x1 string cvar
+  field Zero s4 x1 float cvar
+class1 = Warden : class0 s1 r0 b0
+  field Alert s0 x1 bool cvar
+cvar0 = Keeper.Rate "game.keeper.rate" float default 1.5 min=0 max=10 help "Keeper speed"
+cvar1 = Keeper.Count "game.keeper.count" int default -3 min=-2 help "Keeper count"
+cvar2 = Keeper.On "game.keeper.on" bool default true help "Keeper switch"
+cvar3 = Keeper.Title "game.keeper.title" string default "a\tb" help "Keeper \"title\""
+cvar4 = Keeper.Zero "game.keeper.zero" float default 0 help "No initial value"
+cvar5 = Warden.Alert "game.warden.on" bool default false help "Warden switch"
+
+function Keeper.Read  scalar=2/2 ref=1/1 buf=0/0 params=0/1/0 returns sx1
+  body d663b332b051a2f698a3c5f67c9070bb48911c47ea7d30d84a8c8e1192f2f803
+  0000  GETF.S  s0, r0, ref0    ; 10:16
+  0002  GETF.S  s1, r0, ref1    ; 10:23
+  0004  ADD.F64  s0, s0, s1    ; 10:16
+  0005  RET  s0 x1    ; 10:9
+
+function Keeper.$init  scalar=1/1 ref=1/1 buf=1/1 params=0/1/0 returns sx0
+  body 4b1d57cc8074b4b305929d1faff913d6f1fbb36fa1652579ea3e25efdb66412c
+  0000  LOADK  s0, k0    ; 2:5
+  0001  SETF.S  r0, s0, ref0    ; 2:5
+  0003  LOADI  s0, -3    ; 3:5
+  0004  SETF.S  r0, s0, ref2    ; 3:5
+  0006  LOADI  s0, 0    ; 4:5
+  0007  SETF.S  r0, s0, ref3    ; 4:5
+  0009  LOADI  s0, 1    ; 5:5
+  0010  SETF.S  r0, s0, ref4    ; 5:5
+  0012  LOADSTR  b0, t10    ; 6:5
+  0013  SETF.B  r0, b0, ref5    ; 6:5
+  0015  RET  -    ; 12:1

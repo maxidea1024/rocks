@@ -192,10 +192,14 @@ uint32 TypeChecker::FieldType(uint32 field) noexcept {
         // 표기를 해석하지 못한 필드는 기대 타입을 모르는 자리이며 초기값의 타입을 받지 않는다.
         const ExpressionValue value =
             Check(context, initializer, annotated && type == NoType ? UnresolvedType : type);
+        // 접힌 상수는 `@cvar` 기본값이 된다(ScriptRuntime 21장 25.9절 d4-D1).
         if (type != NoType) {
-            static_cast<void>(Coerce(context, value, type, initializer));
+            if (Coerce(context, value, type, initializer) != NoType) {
+                constants_[field] = value.constant;
+            }
         } else if (!annotated) {
             type = Materialize(context, value, initializer);
+            constants_[field] = value.constant;
         }
 
         --initializerDepth_;
@@ -204,6 +208,11 @@ uint32 TypeChecker::FieldType(uint32 field) noexcept {
     c.symbols_[field].type = type;
     inference_[field] = Inferred;
     return type;
+}
+
+ConstantValue TypeChecker::FieldConstant(uint32 field) noexcept {
+    static_cast<void>(FieldType(field));
+    return field < constants_.Size() ? constants_[field] : ConstantValue{};
 }
 
 ConstantValue TypeChecker::ConstOf(uint32 symbol) noexcept {

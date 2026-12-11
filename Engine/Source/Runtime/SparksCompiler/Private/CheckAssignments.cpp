@@ -128,6 +128,7 @@ void TypeChecker::CheckWritablePath(const CheckContext& context, uint32 path,
     // 뿌리의 쓰기 가능 여부(NotWritable이면 그 코드로 알린다).
     const Symbol& entry = c.symbols_[rootSymbol];
     DiagnosticCode reason = WritablePath;
+    bool culpritIsCVar = false;
     switch (entry.kind) {
     case SymbolKind::Local: {
         const SyntaxKind declaration =
@@ -148,6 +149,10 @@ void TypeChecker::CheckWritablePath(const CheckContext& context, uint32 path,
             reason = DiagnosticCode::StructSelfWrite;
         } else if ((entry.flags & SymbolFlags::Let) != 0) {
             reason = DiagnosticCode::LetWrite;
+        } else if (entry.node != NoNode && HasAttribute(entry.module, entry.node, "cvar")) {
+            // CVar의 World 범위 값 거울이다(ScriptRuntime 21장 25.9절 d4-D1).
+            reason = DiagnosticCode::ReadOnlyProperty;
+            culpritIsCVar = true;
         }
 
         break;
@@ -264,6 +269,14 @@ void TypeChecker::CheckWritablePath(const CheckContext& context, uint32 path,
         fix = "Call a function of that class that changes the field.";
         break;
     case DiagnosticCode::ReadOnlyProperty:
+        if (culpritIsCVar) {
+            message.AppendFormat("'{}' mirrors a CVar and can only be read.", culprit);
+            explanation = "A '@cvar' field holds the World value of its CVar; the console and "
+                          "settings layers change it.";
+            fix = "Set the CVar instead.";
+            break;
+        }
+
         message.AppendFormat("'{}' is read-only.", culprit);
         explanation = "This property can be read but not written by scripts.";
         fix = "Use the API that changes it.";
