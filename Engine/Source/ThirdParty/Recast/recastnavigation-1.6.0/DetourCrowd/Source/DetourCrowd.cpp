@@ -670,6 +670,17 @@ bool dtCrowd::updateAgentFilter(const int idx, const dtQueryFilter* filter, cons
 	return true;
 }
 
+// ROCKS: an empty filter slot (Docs/Design/Navigation 7.6, NV7b2b1).
+void dtCrowd::releaseFilter(const int i)
+{
+	if (i < 0 || i >= DT_CROWD_MAX_QUERY_FILTER_TYPE)
+		return;
+
+	m_sharedBoundary.forgetFilter(m_filters[i]);
+	m_filters[i] = 0;
+	m_filterHeuristicScales[i] = 0.0f;
+}
+
 /// @par
 ///
 /// The agent's position will be constrained to the surface of the navigation mesh.

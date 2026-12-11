@@ -16,7 +16,9 @@ Guid PrefabSoftEntityFieldId() noexcept;
 
 // set의 값 항목(단위 끝 필드가 SoftEntityId::entity이고 wire Guid면 그 Guid, 아니면 payload 안
 // SoftEntityId Record)·key 항목 값·추가 노드 record의 SoftEntityId entity를 table(from 오름차순 —
-// GuidLess)로 고친다. table에 없거나 to가 빈 Guid인 값은 그대로 둔다. scratch는 임시 메모리다.
+// GuidLess)로 고친다. table에 없는 값은 그대로 둔다. to가 빈 Guid인 대응은 clearEmpty가 거짓이면
+// 그대로 두고(지우기 대응 표를 함께 쓰는 호출), 참이면 값을 빈 Guid로 지운다(spawn이 만들지 않은
+// 노드 값을 지우는 것과 같게 — 한 층 풀기). scratch는 임시 메모리다.
 //
 // 사용 예:
 //   table.Sort([](const EntityRemap& a, const EntityRemap& b) { return GuidLess(a.from, b.from);
@@ -26,6 +28,7 @@ Guid PrefabSoftEntityFieldId() noexcept;
 // 오류: SoftEntityId 스키마에 entity 멤버 없음 NotFound(Error 로그), payload 손상 CorruptData, 할당
 // 실패. 실패하면 set 일부가 고쳐졌을 수 있다(호출자가 버린다).
 Result<void> RemapPrefabOverrideSetEntities(Allocator& scratch, PrefabOverrideSet& set,
-                                            Span<const EntityRemap> table) noexcept;
+                                            Span<const EntityRemap> table,
+                                            bool clearEmpty = false) noexcept;
 
 } // namespace rocks::prefab_editor_detail

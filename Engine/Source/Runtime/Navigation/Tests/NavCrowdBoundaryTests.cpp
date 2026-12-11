@@ -879,6 +879,39 @@ TEST(NavCrowdBoundary_CrowdForgetsDataOfReplacedFilter) {
     CHECK(UsedSlots(*crowd.getSharedBoundary()) == 0);
 }
 
+TEST(NavCrowdBoundary_ReleaseFilterEmptiesSlot) {
+    // releaseFilter는 칸 포인터를 비우고 그 filter 키 공유 경계 자리를 버린다(7.6절 NV7b2b1 — 같은
+    // 주소에 다른 비용을 쓰기 전). 범위 밖 번호는 무시한다.
+    NavMesh navMesh = WideFloor();
+    REQUIRE(navMesh.IsValid());
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    REQUIRE(state != nullptr);
+    const CrowdHolder holder;
+    REQUIRE(holder.crowd != nullptr);
+    dtCrowd& crowd = *holder.crowd;
+    REQUIRE(crowd.init(MaxAgents, AgentRadius, state->mesh));
+    const int index = AddAgentAt(crowd, *state, Vec3d(NearTileX, LaneY, 0.0));
+    REQUIRE(index >= 0);
+    const int slot = crowd.getAgent(index)->params.queryFilterType;
+    REQUIRE(crowd.getFilter(slot) == &state->filter);
+    (void)crowd.cacheActiveAgents();
+    crowd.updateStepProximityData(StepSeconds, nullptr);
+    REQUIRE(UsedSlots(*crowd.getSharedBoundary()) == 1);
+
+    crowd.releaseFilter(-1);
+    crowd.releaseFilter(DT_CROWD_MAX_QUERY_FILTER_TYPE);
+    CHECK(crowd.getFilter(slot) == &state->filter);
+    CHECK(UsedSlots(*crowd.getSharedBoundary()) == 1);
+
+    crowd.releaseFilter(slot);
+    CHECK(crowd.getFilter(slot) == nullptr);
+    CHECK(UsedSlots(*crowd.getSharedBoundary()) == 0);
+    // 같은 주소를 다시 넘기면 빈 칸을 다시 고른다(옮기는 agent 자신의 칸).
+    REQUIRE(crowd.updateAgentFilter(index, &state->filter, DefaultHeuristicScale(*state)));
+    CHECK(crowd.getAgent(index)->params.queryFilterType == slot);
+    CHECK(crowd.getFilter(slot) == &state->filter);
+}
+
 TEST(NavCrowdBoundary_CrowdSingleAreaWalls) {
     // 단일 area 가시면 공유 자료는 첫 다각형 area 키라 Gate와의 변이 벽이고, 아니면 agent filter라
     // 벽이 아니다.

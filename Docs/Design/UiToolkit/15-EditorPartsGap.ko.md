@@ -19,7 +19,7 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 | `SPrimaryButton`·`SPositiveActionButton`·`SNegativeActionButton`·`SSimpleButton`·`SSimpleComboButton`·`SActionButton` (`TW/`) | 강조 버튼, 아이콘만 있는 버튼 | **있음** `ActionButton` (`TE/Controls/ActionButton.h`, `ActionButtonKind`·`ActionButtonStyle`) |
 | `SCheckBox` (`S/Widgets/Input/SCheckBox.h`) | 체크 상자, 토글 버튼, 라디오 | **있음** `CheckBox` — 3상태, 토글 버튼 모양("ToggleButtonCheckbox"), 라디오 스타일("RadioButton"). 묶음은 호출자가 상태 delegate로 만든다(UE와 같다) |
 | `SSegmentedControl<T>` | 보기 방식 전환 | **있음** `SegmentedControl` (`UF/Controls/SegmentedControl.h`) |
-| `SComboButton` | 화살표 붙은 버튼 + 드롭다운 | **있음** `MenuAnchor` + `ComboButtonStyle`, 툴바 `ToolBarComboButton` |
+| `SComboButton` | 화살표 붙은 버튼 + 드롭다운 | **있음** `ComboButton`(UiFramework `Controls/` — 콤보 모양·화살표·메뉴 채우기, `ComboBox`가 상속, Strata ST8d5c 2026-12-12), 스타일만 다른 `MenuAnchor` + `ComboButtonStyle`, 툴바 `ToolBarComboButton` |
 | `SComboBox<T>`·`STextComboBox` | enum·옵션 선택 | **있음** `ComboBox`·`TextComboBox` |
 | `SSearchableComboBox` | 항목이 많은 enum·클래스 선택 | **있음**(`TE/Controls/SearchableComboBox` — 41.1절) |
 | `SEditableComboBox` | 직접 입력도 받는 콤보 | **있음** `EditableComboBox` |

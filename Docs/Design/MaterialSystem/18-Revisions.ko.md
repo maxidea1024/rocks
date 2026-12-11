@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 109(초안) | 2026-12-12 | 20.11절 자기 굴절 원인 정정: UE 기본 머티리얼 pass는 AfterDOF라 늘 분리 버퍼(`TranslucentRendering.cpp:276–295`)이고 굴절 뒤 합성되어 자기 굴절이 없다 — Rocks가 `translucencyPass`를 안 읽는 렌더 차이. 개정 108의 Ice·Honey 콘텐츠 변경(불투명도·Lerp 굴절)을 되돌리고 렌더에 AfterDOF 분리 요청 |
 | 108(초안) | 2026-12-12 | 20.15절 SC15 먼 곳 무늬 거르기(사용자 보고 — 멀리서 Denim·Carbon Fiber 깜빡임): 수식 반복 무늬 22 전시물이 무늬 좌표의 화면 미분(DDX·DDY)으로 pixel당 주기를 재어 2–4 pixel 사이에서 한 주기 평균으로 Lerp한다. 마스크·저주파 Noise·Custom은 뺀다. 바닥 이방성은 렌더 과제. 20.11절: 자기 굴절은 UE 기본(`r.Translucency.StandardSeparated` 0)과 같은 한계로 바로잡고, Ice·Honey 불투명도·색을 올리고 Refraction을 Lerp(1, IOR, Fresnel)로 해 뚫린 구멍처럼 보이지 않게 함(사용자 보고) |
 | 107(초안) | 2026-12-12 | 8.3절: `MaterialShaderTraits` 버전 6 — `usedSceneTextures`(결과에서 닿는 SceneTextureLookup 상수 id·SceneColorAt·SceneDepthAt·SphericalParticleOpacity, UE `UsedSceneTextures`)·`usesDBufferLookup`(UE `bUsesDBufferTextureLookup`), 렌더 RS5f2 요청(Renderer 28.7.1절 개정 227 — Forward+ GBuffer·Deferred DBuffer 경고). 6.10절 MS2c4: DBufferTextureLookup 공급 없는 기본값 (0, 0, 0, 1)(UE clear 해독 값) |
 | 106(초안) | 2026-12-12 | 20.6·20.11절: 렌더 RS5f1(반투명 패스 scene depth·color 공급)로 `M_Smoke`에 DepthFade 25 cm를 되돌리고, Crystal 자리를 SceneColor 간유리 `M_Frosted`(Frosted Glass — 화면 비율 오프셋 네 점을 noise로 흔들어 평균)로 바꿈(갤러리 96칸 유지). 20.14절: 분리 반투명에서 Glass가 뿌옇던 원인(유리 자신의 흰 diffuse 층 — 렌더 분석)으로 `M_Glass` base color를 0.02로 낮춤 |

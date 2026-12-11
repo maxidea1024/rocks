@@ -1,7 +1,9 @@
 #include <PrefabEditor/PrefabUnpack.h>
 
+#include "PrefabApplyPlanInternal.h"
 #include "PrefabInstanceRespawn.h"
 #include "PrefabUnpackCore.h"
+#include "PrefabUnpackLayers.h"
 
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
@@ -122,6 +124,16 @@ void ClearUnpackTables(PrefabUnpackState& state) noexcept {
     state.origins.Clear();
     state.anchors.Clear();
     state.subtree.Clear();
+    state.reanchored.Clear();
+}
+
+// 풀기가 다룬 원래 항목이다(떼었으면 detached, 나눴으면 split.original — 없으면 null).
+const PrefabInstanceRecord* UnpackedRecord(const PrefabUnpackState& state) noexcept {
+    if (state.detached.record.Get() != nullptr) {
+        return state.detached.record.Get();
+    }
+
+    return state.split.original.record.Get();
 }
 
 } // namespace
@@ -143,7 +155,8 @@ Result<void> CheckPrefabUnpackWorld(PrefabLevelPlacements& placements) noexcept 
 
 Result<void> CollectPrefabUnpack(World& world, const PrefabInstanceRecord& record,
                                  PrefabInstanceId instance, Array<ObjectHandle>& live,
-                                 PrefabUnpackState& state, AssetDiagnosticCode& code) noexcept {
+                                 PrefabUnpackState& state, AssetDiagnosticCode& code,
+                                 Span<const ObjectHandle> remaining) noexcept {
     code = AssetDiagnosticCode::None;
     ClearUnpackTables(state);
     live.Clear();
@@ -163,13 +176,49 @@ Result<void> CollectPrefabUnpack(World& world, const PrefabInstanceRecord& recor
         }
     }
 
-    if (auto collected = CollectUnpackSubtrees(world, live.View(), state.subtree); !collected) {
+    // 본문 Actor(남는 인스턴스 Actor가 아닌 것)만 바꾼다. 남는 Actor 부분 트리는 덮기 검사에만
+    // 쓴다.
+    Allocator& allocator = live.GetAllocator();
+    HashSet<ObjectHandle> kept(allocator);
+    Array<ObjectHandle> body(allocator);
+    Array<ObjectHandle> keptTree(allocator);
+    if (auto reserved = kept.Reserve(remaining.Size()); !reserved) {
+        return fail(reserved.Error());
+    }
+
+    for (const ObjectHandle actor : remaining) {
+        if (auto added = kept.Add(actor); !added) {
+            return fail(added.Error());
+        }
+    }
+
+    if (!body.TryReserve(live.Size())) {
+        return fail(ErrorCode::OutOfMemory);
+    }
+
+    for (const ObjectHandle actor : live) {
+        if (!kept.Contains(actor)) {
+            (void)body.TryPushBack(actor);
+        }
+    }
+
+    if (auto collected = CollectUnpackSubtrees(world, body.View(), state.subtree); !collected) {
         return fail(collected.Error());
     }
 
-    HashSet<ObjectHandle> seen(live.GetAllocator());
-    if (auto reserved = seen.Reserve(state.subtree.Size()); !reserved) {
+    if (auto collected = CollectUnpackSubtrees(world, remaining, keptTree); !collected) {
+        return fail(collected.Error());
+    }
+
+    HashSet<ObjectHandle> seen(allocator);
+    if (auto reserved = seen.Reserve(state.subtree.Size() + keptTree.Size()); !reserved) {
         return fail(reserved.Error());
+    }
+
+    for (const ObjectHandle object : keptTree) {
+        if (auto added = seen.Add(object); !added) {
+            return fail(added.Error());
+        }
     }
 
     for (const ObjectHandle object : state.subtree) {
@@ -184,7 +233,8 @@ Result<void> CollectPrefabUnpack(World& world, const PrefabInstanceRecord& recor
 
         if (origin.Value() == ObjectOrigin::PrefabNode ||
             origin.Value() == ObjectOrigin::InstanceAdded) {
-            if (!state.origins.TryPushBack(PrefabUnpackOrigin{object, origin.Value()})) {
+            if (!state.origins.TryPushBack(
+                    PrefabUnpackOrigin{object, origin.Value(), ObjectOrigin::Default})) {
                 return fail(ErrorCode::OutOfMemory);
             }
         }
@@ -253,8 +303,7 @@ Result<void> DetachPrefabUnpack(PrefabWorld& prefabs, PrefabInstanceId instance,
     ObjectRegistry& registry = world.Objects();
     const ObjectAccessContext access = world.Access();
     for (const PrefabUnpackOrigin& entry : state.origins) {
-        if (auto changed = registry.SetOrigin(access, entry.object, ObjectOrigin::Default);
-            !changed) {
+        if (auto changed = registry.SetOrigin(access, entry.object, entry.unpacked); !changed) {
             // 모으기에서 생존·바꿀 수 있는 출처로 확인했고 그 뒤 통지가 없었다 — 계약 위반이다.
             Log::Error(LogPrefabUnpack,
                        "Prefab unpack could not change the creation origin of object {Slot}: "
@@ -293,7 +342,7 @@ ErrorCode BakePrefabUnpack(World& world, const PrefabUnpackState& state, uint32&
 }
 
 uint32 ReportPrefabUnpackDropped(const PrefabUnpackState& state) noexcept {
-    const PrefabInstanceRecord& unpacked = *state.detached.record;
+    const PrefabInstanceRecord& unpacked = *UnpackedRecord(state);
     const uint32 dropped = static_cast<uint32>(unpacked.unapplied.Size());
     if (dropped != 0) {
         Log::Warning(LogPrefabUnpack,
@@ -320,7 +369,7 @@ Result<void> CheckPrefabUnpackRestore(World& world, const PrefabUnpackState& sta
         auto lifecycle = objects.InspectLifecycle(access, entry.object);
         auto origin = objects.GetOrigin(access, entry.object);
         if (!lifecycle || lifecycle.Value() != ObjectLifecycle::Alive || !origin ||
-            origin.Value() != ObjectOrigin::Default) {
+            origin.Value() != entry.unpacked) {
             return drift("an unpacked object is gone or its creation origin changed");
         }
     }
@@ -414,7 +463,7 @@ Result<void> ApplyPrefabUnpackRestore(PrefabWorld& prefabs, PrefabUnpackState& s
     // --- 출처 ---
     auto setOrigins = [&](bool restore) noexcept {
         for (const PrefabUnpackOrigin& entry : state.origins) {
-            const ObjectOrigin origin = restore ? entry.origin : ObjectOrigin::Default;
+            const ObjectOrigin origin = restore ? entry.origin : entry.unpacked;
             if (auto changed = objects.SetOrigin(access, entry.object, origin); !changed) {
                 Log::Error(LogPrefabUnpack,
                            "Prefab unpack undo could not set the creation origin of object "
@@ -472,17 +521,134 @@ Result<void> ApplyPrefabUnpackRestore(PrefabWorld& prefabs, PrefabUnpackState& s
 
 } // namespace prefab_editor_detail
 
+namespace {
+
+// 한 층 풀기의 바꾸기(16.33.8절 B8 5–8): 나누기 → 출처 → J 루트 앵커 → 본문 굽기. 모으기와 J
+// 만들기는 끝났다. 나누기가 실패하면 아무것도 바뀌지 않는다.
+Result<void> SplitPrefabUnpack(PrefabWorld& prefabs, PrefabInstanceId instance,
+                               prefab_editor_detail::PrefabUnpackLayers& layers,
+                               PrefabUnpackResult& out, AssetId asset,
+                               AssetDiagnostic* failure) noexcept {
+    PrefabUnpackState& state = out.before;
+    World& world = prefabs.GetWorld();
+    ObjectRegistry& registry = world.Objects();
+    const ObjectAccessContext access = world.Access();
+    // --- J 추가 노드가 된 원형 노드 객체의 출처와 J 루트의 옛 앵커(바꾸기 전) ---
+    for (const ObjectHandle object : layers.adopted) {
+        auto origin = registry.GetOrigin(access, object);
+        if (!origin) {
+            ClearUnpackTables(state);
+            return UnpackFail<void>(failure, origin.Error(), asset);
+        }
+
+        if (origin.Value() == ObjectOrigin::InstanceAdded) {
+            continue;
+        }
+
+        if (!state.origins.TryPushBack(
+                PrefabUnpackOrigin{object, origin.Value(), ObjectOrigin::InstanceAdded})) {
+            ClearUnpackTables(state);
+            return UnpackFail<void>(failure, ErrorCode::OutOfMemory, asset);
+        }
+    }
+
+    if (!state.reanchored.TryReserve(layers.roots.Size()) ||
+        !out.remaining.TryReserve(layers.parts.Size())) {
+        ClearUnpackTables(state);
+        return UnpackFail<void>(failure, ErrorCode::OutOfMemory, asset);
+    }
+
+    for (const prefab_editor_detail::PrefabUnpackLayerRoot& root : layers.roots) {
+        auto anchor = world.GetComponentAnchor(root.component);
+        auto frame = world.GetComponentAnchorFrame(root.component);
+        if (!anchor || !frame) {
+            ClearUnpackTables(state);
+            return UnpackFail<void>(failure, !anchor ? anchor.Error() : frame.Error(), asset);
+        }
+
+        PrefabUnpackReanchor entry;
+        entry.component = root.component;
+        entry.previous = anchor.Value();
+        entry.previousFrame = frame.Value();
+        entry.anchor = root.anchor;
+        (void)state.reanchored.TryPushBack(entry);
+    }
+
+    // --- 5. 나누기(원자 — 본문 Actor는 영속 목록, J Actor는 J 항목으로) ---
+    auto split =
+        prefabs.SplitInstance(instance, layers.body.View(),
+                              Span<PrefabSplitPart>(layers.parts.Data(), layers.parts.Size()));
+    if (!split) {
+        ClearUnpackTables(state);
+        return UnpackFail<void>(failure, split.Error(), asset);
+    }
+
+    state.split = Move(split.Value());
+    (void)out.remaining.TryAppend(state.split.parts.View());
+    out.droppedLayers = layers.droppedLayers;
+
+    // --- 6. 출처 ---
+    for (const PrefabUnpackOrigin& entry : state.origins) {
+        if (auto changed = registry.SetOrigin(access, entry.object, entry.unpacked); !changed) {
+            Log::Error(LogPrefabUnpack,
+                       "Prefab unpack could not change the creation origin of object {Slot}: "
+                       "{Error}",
+                       entry.object.slot, changed.Error());
+            continue;
+        }
+
+        if (entry.unpacked == ObjectOrigin::Default) {
+            ++out.objects;
+        }
+    }
+
+    // --- 7. J 루트 앵커(다시 열었을 때의 값 — T_J와 그 노드 경로 frame) ---
+    ErrorCode first = ErrorCode::None;
+    for (usize index = 0; index < layers.roots.Size(); ++index) {
+        const prefab_editor_detail::PrefabUnpackLayerRoot& root = layers.roots[index];
+        if (auto anchored = world.SetComponentAnchor(root.component, root.anchor, root.frame);
+            !anchored) {
+            Log::Error(LogPrefabUnpack,
+                       "Prefab unpack could not anchor remaining instance root {Slot}: {Error}; "
+                       "a change observer must not change the unpacked objects",
+                       root.component.slot, anchored.Error());
+            first = first == ErrorCode::None ? anchored.Error() : first;
+        }
+    }
+
+    // --- 8. 본문 굽기(마지막) ---
+    const ErrorCode bakeError =
+        prefab_editor_detail::BakePrefabUnpack(world, state, out.bakedAnchors);
+    first = first == ErrorCode::None ? bakeError : first;
+    out.actors = static_cast<uint32>(state.split.bodyActors.Size());
+    out.droppedUnapplied =
+        prefab_editor_detail::ReportPrefabUnpackDropped(state) + layers.droppedEntries;
+    if (first != ErrorCode::None) {
+        return UnpackFail<void>(failure, first, asset);
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
 Result<void> UnpackPrefabInstance(PrefabLevelPlacements& placements,
                                   Span<PrefabEditSession* const> sessions,
                                   PrefabInstanceId instance, PrefabUnpackResult& out,
-                                  AssetDiagnostic* failure) noexcept {
+                                  AssetDiagnostic* failure,
+                                  const PrefabUnpackOptions& options) noexcept {
     PrefabUnpackState& state = out.before;
     state.detached = PrefabDetachedInstance{};
+    state.split.original = PrefabDetachedInstance{};
+    state.split.bodyActors.Clear();
+    state.split.parts.Clear();
     ClearUnpackTables(state);
     out.actors = 0;
     out.objects = 0;
     out.bakedAnchors = 0;
     out.droppedUnapplied = 0;
+    out.remaining.Clear();
+    out.droppedLayers = 0;
     if (failure != nullptr) {
         *failure = AssetDiagnostic{};
     }
@@ -517,13 +683,72 @@ Result<void> UnpackPrefabInstance(PrefabLevelPlacements& placements,
     }
 
     const AssetId asset = record->asset;
-    // --- 2. 모은다(바꾸지 않는다) ---
-    Array<ObjectHandle> live(prefabs.GetAllocator());
+    Allocator& allocator = prefabs.GetAllocator();
+    // --- 한 층 풀기: 낡은 원형 거부와 남는 인스턴스 J 만들기(바꾸지 않는다 — 16.33.8절 B8 2·4) ---
+    prefab_editor_detail::PrefabUnpackLayers layers(allocator);
+    if (options.mode == PrefabUnpackMode::Outermost && record->archetype.Get() == nullptr) {
+        Log::Error(LogPrefabUnpack,
+                   "Prefab unpack of instance {Instance} (prefab {Prefab}) cannot keep its nested "
+                   "instances: the tracked instance has no archetype",
+                   record->instanceGuid, asset.value);
+        return UnpackFail<void>(failure, ErrorCode::InvalidArgument, asset);
+    }
+
+    const bool outermost = options.mode == PrefabUnpackMode::Outermost &&
+                           prefab_editor_detail::HasPrefabDirectLayers(*record->archetype);
+    if (outermost) {
+        if (options.set == nullptr) {
+            Log::Error(LogPrefabUnpack,
+                       "Prefab unpack of instance {Instance} (prefab {Prefab}) keeps its nested "
+                       "instances and needs the editor package set to read their overrides",
+                       record->instanceGuid, asset.value);
+            return UnpackFail<void>(failure, ErrorCode::InvalidArgument, asset);
+        }
+
+        auto changed = prefab_editor_detail::PrefabInstanceArchetypeChanged(placements.Archetypes(),
+                                                                            *record, failure);
+        if (!changed) {
+            return UnpackFail<void>(failure, changed.Error(), asset);
+        }
+
+        if (changed.Value()) {
+            Log::Error(LogPrefabUnpack,
+                       "Prefab instance {Instance} of prefab {Prefab} was spawned from an older "
+                       "archetype; rebase first before unpacking it one level",
+                       record->instanceGuid, asset.value);
+            return UnpackFail<void>(failure, ErrorCode::InvalidArgument, asset);
+        }
+
+        Array<ObjectHandle> alive(allocator);
+        if (!alive.TryReserve(record->actors.Size())) {
+            return UnpackFail<void>(failure, ErrorCode::OutOfMemory, asset);
+        }
+
+        for (const ObjectHandle actor : record->actors) {
+            if (world.GetActorLedgerInstance(actor) == instance.slot) {
+                (void)alive.TryPushBack(actor);
+            }
+        }
+
+        if (auto built = prefab_editor_detail::BuildPrefabUnpackLayers(
+                placements, *options.set, instance, *record, alive.View(), layers, failure);
+            !built) {
+            return UnpackFail<void>(failure, built.Error(), asset);
+        }
+    }
+
+    // --- 2. 모은다(바꾸지 않는다 — 한 층 풀기면 본문 Actor만) ---
+    Array<ObjectHandle> live(allocator);
     AssetDiagnosticCode code = AssetDiagnosticCode::None;
-    if (auto collected =
-            prefab_editor_detail::CollectPrefabUnpack(world, *record, instance, live, state, code);
+    if (auto collected = prefab_editor_detail::CollectPrefabUnpack(
+            world, *record, instance, live, state, code, layers.remaining.View());
         !collected) {
         return UnpackFail<void>(failure, collected.Error(), asset, code);
+    }
+
+    // 남는 인스턴스가 하나라도 있으면 나눈다(모든 층이 비었으면 아래 떼기 길 — 16.33.8절 B6).
+    if (!layers.parts.IsEmpty()) {
+        return SplitPrefabUnpack(prefabs, instance, layers, out, asset, failure);
     }
 
     // --- 3·4. 추적 항목·Level 목록·장부를 떼고 출처를 바꾼다(떼기가 실패하면 그대로다) ---
@@ -538,7 +763,9 @@ Result<void> UnpackPrefabInstance(PrefabLevelPlacements& placements,
     const ErrorCode bakeError =
         prefab_editor_detail::BakePrefabUnpack(world, state, out.bakedAnchors);
     out.actors = static_cast<uint32>(state.detached.record->actors.Size());
-    out.droppedUnapplied = prefab_editor_detail::ReportPrefabUnpackDropped(state);
+    out.droppedUnapplied =
+        prefab_editor_detail::ReportPrefabUnpackDropped(state) + layers.droppedEntries;
+    out.droppedLayers = layers.droppedLayers;
     if (bakeError != ErrorCode::None) {
         return UnpackFail<void>(failure, bakeError, asset);
     }
