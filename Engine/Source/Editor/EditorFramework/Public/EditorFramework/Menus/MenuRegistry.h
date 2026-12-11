@@ -121,12 +121,15 @@ private:
     Array<UniquePtr<detail::MenuRecord>> menus_;
     Array<UniquePtr<detail::MenuOwnerRecord>> owners_;
     Array<MenuRegistryListener*> listeners_;
-    // 채우는 중 놓인 소유자다(채우기가 끝나면 뺀다).
+    // 채우는 중 놓인 소유자다(채우기가 끝나면 뺀다). CreateOwner가 소유자마다 한 칸을 미리 잡아
+    // 미루기가 할당으로 실패하지 않는다.
     Array<uint64> pendingReleases_;
     uint64 nextOwner_ = 1;
     uint64 nextOrder_ = 1;
     uint64 revision_ = 0;
     uint32 filling_ = 0;
+    // 진행 중인 관찰자 알림 깊이다(0이 아니면 RemoveListener가 칸을 비우기만 한다).
+    uint32 notifyDepth_ = 0;
 };
 
 } // namespace rocks::editor

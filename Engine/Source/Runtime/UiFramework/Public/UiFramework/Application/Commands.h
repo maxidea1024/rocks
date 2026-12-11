@@ -99,7 +99,7 @@ public:
     explicit BindingManager(Allocator& allocator) noexcept;
 
     // 충돌 검사·설정 읽기에 쓸 명령 셋을 등록한다(셋은 등록하는 동안 살아야 한다). 같은 셋을 다시
-    // 등록하면 AlreadyExists다.
+    // 등록하면 AlreadyExists다. 먼저 읽힌 덮어쓰기 가운데 이 셋 명령의 기본과 같은 항목은 지운다.
     Result<void> Register(const CommandSet& set) noexcept;
     // 등록을 뗀다(등록되지 않은 셋이면 아무것도 하지 않는다). 덮어쓰기 항목은 그대로 둔다.
     void Unregister(const CommandSet& set) noexcept;
@@ -141,8 +141,9 @@ public:
     Result<void> Serialize(String& out) const noexcept;
     // JSON5를 읽어 덮어쓰기를 바꾼다(실패하면 지금 값을 그대로 둔다 — CorruptData, 판이 다르면
     // Unsupported, 실패 지점마다 Warning 로그). 항목은 primary·secondary 키가 둘 다 있어야
-    // 한다(해제는 null). 등록된 셋이 있으면 거기 없는 명령은 Warning 로그 후 건너뛰고, 등록된
-    // 명령의 기본과 같은 항목은 버린다. 바뀜 알림 한 번.
+    // 한다(해제는 null). 등록되지 않은 명령의 항목도 쥐어(Info 로그) 나중에 그 셋이 등록되면
+    // 적용하고 Serialize가 함께 쓴다(UE처럼 꺼진 모듈의 덮어쓰기를 잃지 않는다). 등록된 명령의
+    // 기본과 같은 항목은 버린다. 바뀜 알림 한 번.
     Result<void> Deserialize(StringView text) noexcept;
 
 private:
@@ -176,6 +177,9 @@ public:
                 const BindingManager& bindings) noexcept;
     Result<void> Map(Guid id, CommandAction action) noexcept;
     bool Unmap(Guid id) noexcept;
+    // id에 동작이 매핑돼 있으면 true다(UE FUICommandList::IsActionMapped — 메뉴 문맥이 목록 여럿
+    // 가운데 매핑된 것을 고른다).
+    bool IsMapped(Guid id) const noexcept;
     bool Execute(Guid id) const noexcept;
     // chord에 묶인 명령을 실행한다. Mac은 Command(super) chord가 Ctrl chord 명령도 부른다(주
     // 명령 modifier — Docs/Design/MacPlatform.ko.md 5.2절).
