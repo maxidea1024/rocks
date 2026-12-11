@@ -118,3 +118,24 @@
   - 로드 대기는 `on Start()`(준비 대기)와 이벤트 handler·async 함수에서 된다(`on Tick()`은 기다릴 수 없다). 시험은 Start에서 로드한다.
   - 할당 실패 전수는 하지 않는다: bridge는 모듈 소유 할당자를 쓴다(공개 API에 할당자 인자 없음 — ScriptInput과 같다). 실패 경로(요청 칸·callback·에셋 표 칸)는 `OutOfMemory`·`LoadFailed`로 돌려준다.
 - **시험:** SparksVm `WaitHandleSpace`, 적합성 `Run/Visit`(refs), ScriptAssets 9개(유지 중 회수가 남김·놓은 뒤 회수, 같은 에셋 같은 칸, NotFound·LoadFailed와 Warning, 진행 중 요청 해제의 티켓 반환, 프레임 끝 회수, 닫힘의 전부 해제, AssetManager 없음·에셋이 아닌 타입 인자 bind 거부, 에셋 타입 필드 거부).
+
+### 29.7 EI4a2 상세(개정 194)
+
+- **a2-D1 나눔:** EI4a2a는 에셋 타입 Sparks 필드·원소·멤버(엔진 칸), EI4a2b는 엔진 함수 인자·반환의 에셋 값(native 호출 경계 — 엔진 객체 참조 인자·반환의 대상이 에셋 타입이면 에셋 값)이다. 둘은 고치는 자리(필드 저장소·host 칸 변환 대 호출 서술자·인자 변환)가 달라 따로 시험한다.
+- **a2-D2 저장:** Sparks 타입이 `T`·`T?`이고 `T`를 host 값 종류가 맡는(claimsType — `Soft<…>`는 아님) 클래스 필드·struct 멤버·배열 원소·Map 값은 VM Ref 1 slot의 host 값(0 = 없음)이고, 엔진 칸은 대상 `T`의 `SoftObjectReference`(경로 없음)다.
+  - 같은 칸 종류인 `Soft<T>`(Scalar)와는 기록의 host 값 종류(필드 `hostValue`·원소 `elementHostValue`·멤버 `hostValue`)로 가른다. 분류(원소·키 분류)가 형식과 함께 host 값 종류를 돌려준다(`HostValueOfSlot`의 형식 추측을 걷는다 — InputAction의 Guid 칸도 같은 길).
+  - a1-D8 거부를 걷는다.
+- **a2-D3 VM → 엔진(toId):** 에셋 값의 에셋 표 칸 AssetId다. 놓인 칸(세대가 다름)은 계약 위반이라 그 읽기가 실패한다(host 원인 로그).
+- **a2-D4 엔진 → VM(fromId):** host 값 종류 연산 `fromId`가 대상 타입을 받는다(`fromId(context, id, target, index)` — `ScriptHost::HostValueOfId`도 대상 타입을 받는다, InputAction은 쓰지 않는다). Asset 종류:
+  - 에셋 표에 있는 AssetId면 그 칸이고, 없으면 `AssetManager::AcquireResidentLease`로 상주 에셋만 받는다(로드를 시작하지 않는다 — 엔진 쓰기는 동기다. 하드 참조 로드는 EI4c).
+  - 거부(Warning에 에셋 id·자리 이름): 매니페스트에 없음, 상주가 아님(먼저 로드하라는 사유), 대표 에셋의 타입이 대상 `T`의 파생이 아님, AssetManager 없음, 에셋 표 칸 할당 실패. 경로가 있는 소프트 참조는 그 전에 거부한다(에셋 단위 — EI2f3).
+  - 받은 값은 에셋 표 칸이 lease를 쥐고, 필드에서 사라지면 다음 표시 회수가 놓는다(a1-D7 그대로 — 쓰기 준비 뒤 취소도 같다).
+- **a2-D5 없음과 필수 자리:** 빈 id는 `T?` 자리에서 없음(0)이고, `T` 자리(Optional 아닌 필드·멤버·배열 원소·Map 값)에서는 거부한다(InvalidArgument — VM의 null 아님 불변식). host 값 종류 모두에 같다(InputAction 포함 — 지금까지는 `InputAction` 자리에도 0을 넣었다). 기록에 필수 표지(`hostValueRequired`·`elementHostValueRequired`·멤버 `hostValueRequired`)를 둔다.
+- **a2-D6 키:** 에셋 값은 같음 비교가 없어(29.6절) Set 원소·Map 키로 받지 않는다(등록 거부 Unsupported — 컴파일러도 거부).
+- **a2-D7 bridge가 없을 때:** Asset 종류가 등록되지 않은 runtime(ScriptAssets 없음)에서 에셋 타입 필드는 약한 객체 참조로 남는다. ScriptRuntime은 AssetRuntime에 기대지 않아 에셋 타입을 스스로 알 수 없다. 그런 runtime에는 `Soft.Load`가 링크되지 않아 에셋 값이 생기지 않고, 엔진이 그 칸에 쓴 객체는 VM에서 에셋 값이 아니다(에셋 값을 받는 host 연산은 host 값 종류 확인에서 크게 실패한다 — a2b). 에셋을 쓰는 게임은 ScriptAssets를 설치한다.
+- **EI4a2a 시험(ScriptAssets — 쿠킹 장면):**
+  - 등록: 필드 `T?`·`Array<T>`·`Map<K, T>`·struct 멤버 `T?`의 엔진 칸이 대상 `T`의 소프트 참조, `Set<T>`·`Map<T, V>` 거부.
+  - VM → 엔진: 로드해 필드·배열·Map·struct 멤버에 둔 값의 엔진 읽기가 AssetId다.
+  - 엔진 → VM: 상주 에셋 쓰기(새 칸·이미 있는 칸 — 같은 값), 상주가 아닌 에셋·없는 에셋·타입이 다른 에셋·경로 있는 참조·`T` 자리의 빈 id 거부와 Warning, `T?` 자리의 빈 id는 없음.
+  - 회수: 엔진이 쓴 값은 필드에 있는 동안 남고, 지운 뒤 `Collect`가 놓는다.
+  - InputAction: 필수 자리의 빈 id 거부(a2-D5).
