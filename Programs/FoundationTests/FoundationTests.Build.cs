@@ -45,7 +45,7 @@ public abstract class TestsModule : ModuleRules
 
     // Libraries included by the EngineTests shader tool external library tests (Programs/FoundationTests/Engine), the MeshTools MikkTSpace reference
     // comparison test, the font library tests (Docs/Design/Font section 8.5, FT1), the Jolt physics link test (Docs/Design/PhysicsJoltAdapter.ko.md
-    // section 10.5, JL1), the upstream DetourCrowd test (Docs/Design/Navigation section 7.7, NV7a1) and the ImageCodec JPEG tests that write fixtures
+    // section 10.5, JL1), the DetourCrowd tests (Docs/Design/Navigation section 7.7, NV7a1, NV7a2) and the ImageCodec JPEG tests that write fixtures
     // through libjpeg. Headers enter only through this executable's Private includes (adapter approach) and must produce zero warnings under the
     // engine warning rules (Docs/Design/ShaderSystem section 8). libtiff and OpenEXRCore have process-wide state, so only ImageCodec depends on them
     // (BD29) and the TIFF and EXR tests write fixtures through the ImageCodec encode API (Docs/Design/AssetSystem section 12.10.1).
@@ -83,7 +83,8 @@ public abstract class TestsModule : ModuleRules
         "Engine/Source/Runtime/Physics/Tests/PhysicsSleepSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsTriangleMeshSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsWeldSceneTests.cpp",
-        "Engine/Source/Runtime/Navigation/Tests/NavCrowdUpstreamTests.cpp"
+        "Engine/Source/Runtime/Navigation/Tests/NavCrowdUpstreamTests.cpp",
+        "Engine/Source/Runtime/Navigation/Tests/NavCrowdPatchTests.cpp"
     ];
 
     // Unity build (Docs/Design/UnityBuildPch.ko.md section 9.3). Test sources keep their file-local helpers and TEST bodies in a namespace
