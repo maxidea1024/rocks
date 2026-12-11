@@ -206,6 +206,51 @@ ResolvePrefabResolveInput(Allocator& allocator, TypeRegistry& types,
                           ClassDefaultsConfiguration configuration, PrefabResolveInput&& input,
                           PrefabResolveOutput& out, AssetDiagnostic* failure = nullptr) noexcept;
 
+// 층 원형 가상 뿌리 항목 id의 DeriveGuid 도메인이다(해석 입력 색인 열쇠로만 쓴다 — 결과 원형은 기준
+// 표지를 지닌다, Docs/Design/Prefab 15.29.15절).
+inline constexpr StringView PrefabLayeredDomain = "Rocks.Prefab.Layered.v1";
+
+// 편집기 층 원형이다(Docs/Design/Prefab 15.29.15·15.29.16절): base(펼친 기준 원형 — Editor) 위에
+// set의 NestedInstance 추가 노드마다 nested[i](그 prefab의 펼친 원형 — 같은 순서)를 접두 [G] 층으로
+// 펼친 원형 하나다. "기준 + NestedInstance 뼈대만 가진 가상 variant"를
+// ResolvePrefabResolveInput으로 펼치므로(기준·층 원형은 캐시 원형 항목 — 그 아래를 걷지 않는다) 층
+// 노드는 원형 노드(경로 [G, …], NodeEntity = 주소 Entity)이고 층 root 경로 행 transform은 G의
+// transform이다. 결과는 기준의 (Asset, ResolvedRevision)을 지니고 LayeredNested()가 그
+// NestedInstance 표다. 값·key·삭제· Object 항목은 넣지 않는다(추적 spawn이 이 원형 위에 set을
+// 적용한다). 결과를 캐시에 넣지 않는다. names는 base·nested를 만든 공급과 같은 pool이어야 한다.
+// Game 스레드에서 부른다(편집기).
+//
+// 사용 예(편집기 열기):
+//   auto layered = MakePrefabLayeredArchetype(allocator, types, names, base, overrides,
+//                                             nestedArchetypes.View(), &diagnostic);
+//
+// 오류(failure 진단 — asset은 기준 에셋 또는 실패한 층 prefab): 계약 위반 InvalidArgument와 Error
+// 로그(base·names null, Editor가 아니거나 층 원형인 base·nested, NestedInstance 수와 nested 수 다름
+// 또는 0, nested[i] 에셋이 i번째 NestedInstance prefab이 아님, 같은 prefab의 두 원형 키 다름),
+// 깊이(1 + nested[i] MaxNestingHeight() > MaxPrefabNestingDepth) CapacityExceeded·
+// PrefabDepthExceeded와 Error 로그,
+// ResolvePrefabResolveInput의 오류(노드 수 PrefabNodeLimit, 깊이·경로, 주소 겹침
+// PrefabDuplicateNodeGuid 등 — 실패하면 Error 로그 한 줄 더), 할당 실패.
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
+MakePrefabLayeredArchetype(Allocator& allocator, TypeRegistry& types, NamePool* names,
+                           const SharedPtr<const PrefabArchetype>& base,
+                           const PrefabOverrideSet& set,
+                           Span<const SharedPtr<const PrefabArchetype>> nested,
+                           AssetDiagnostic* failure = nullptr) noexcept;
+
+// set의 NestedInstance 추가 노드 목록(순서·NodeGuid·prefab·transform — transform은 성분이 정확히
+// 같아야 한다)이 층 표 layered(층 원형 LayeredNested())와 같은지다(Docs/Design/Prefab 15.29.15절 —
+// spawn·수집이 층 원형과 집합을 맞춘다). layered가 비면 set에 NestedInstance가 없어야 같다. 다르면
+// reason(null 가능)에 로그용 영어 사유를 둔다(정적 문자열). 주소 표가 추가 노드 수보다 짧은 집합은
+// 다르다고 본다. 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   StringView reason;
+//   if (!MatchPrefabLayeredNested(archetype.LayeredNested(), set, &reason)) { ... }
+ROCKS_PREFAB_API bool MatchPrefabLayeredNested(Span<const PrefabLayeredNested> layered,
+                                               const PrefabOverrideSet& set,
+                                               StringView* reason = nullptr) noexcept;
+
 // id의 해석된 원형이다(조회 길 — Game 스레드, Docs/Design/Prefab 15.26절). 공급 with(id) 안에서
 // 구성 칸을 보고, 없으면 그 자리에서 GetPrefabArchetype(평범한 prefab — 키·캐시·복사·해석)이다.
 // 있으면 with를 나온 뒤 CollectPrefabResolveInput → 뿌리가 캐시 원형이면 그것, 아니면

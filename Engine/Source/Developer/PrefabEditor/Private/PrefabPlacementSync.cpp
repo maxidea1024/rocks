@@ -58,6 +58,8 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
     collect.guids = input.guids;
     collect.explicitOverrides = input.explicitOverrides;
     collect.numbers = input.numbers;
+    // 층 원형 인스턴스는 spawn에 준 집합의 NestedInstance를 그대로 다시 낸다(15.29.15절).
+    collect.spawned = &record->overrides;
     return CollectPrefabOverrides(prefabs, *record->archetype, collect, out.overrides, issues,
                                   failure);
 }
@@ -175,10 +177,22 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
             return emplaced;
         }
 
-        if (auto captured =
-                CapturePrefabPlacement(prefabs, id, input, *element.Get<PrefabPlacement>());
-            !captured) {
+        PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+        if (auto captured = CapturePrefabPlacement(prefabs, id, input, placement); !captured) {
             return captured;
+        }
+
+        // 레벨 에셋은 추가 중첩을 담지 않는다(P6-D8 — 편집 World 층 인스턴스는 세션 몫,
+        // Docs/Design/Prefab 15.29.15절).
+        for (const PrefabAddedNode& node : placement.overrides.added) {
+            if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+                Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
+                           "Prefab {Prefab} instance {Instance} adds a nested prefab instance, "
+                           "which a level placement cannot store; make a variant instead "
+                           "(PrefabOverridePathInvalid)",
+                           placement.prefab.asset.value, placement.instanceGuid);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
         }
 
         if (auto pushed = made.TryPushBack(Move(element)); !pushed) {

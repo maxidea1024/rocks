@@ -251,6 +251,55 @@ bool NestedEntryLess(const NestedEntry& left, const NestedEntry& right) noexcept
 
 // 입력 모양을 보고 중첩 인스턴스를 instanceGuid 순으로 out에 담는다(15.29.3절 1). level은 roots의
 // Level이다(null이면 중첩끼리 같아야 한다).
+// 저장 Level에서 세션 저장 입력(nested·variant)에 들지 않은 추적 인스턴스마다 Warning을 남긴다
+// (Docs/Design/Prefab 15.29.15절 — 편집 World에 새로 놓은 prefab 인스턴스는 세션이 따라가지 않아
+// 저장에서 빠진다, 세션 더하기는 PF6e3b·ST). level은 본문 루트의 Level(없으면 nested·variant
+// 인스턴스의 Level)이다. 저장은 계속한다.
+Result<void> WarnOutsideInstances(const PrefabSaveInput& input, ObjectHandle level,
+                                  AssetId asset) noexcept {
+    if (input.prefabs == nullptr) {
+        return Result<void>::Success();
+    }
+
+    PrefabWorld& prefabs = *input.prefabs;
+    const PrefabInstanceId first =
+        input.variant.IsValid() ? input.variant
+                                : (input.nested.IsEmpty() ? PrefabInstanceId{} : input.nested[0]);
+    if (level.IsNull() && first.IsValid()) {
+        if (const PrefabInstanceRecord* record = prefabs.FindInstance(first)) {
+            level = record->level;
+        }
+    }
+
+    if (level.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    Array<PrefabInstanceId> ids(prefabs.GetAllocator());
+    if (auto listed = prefabs.CollectInstances(level, ids); !listed) {
+        return listed;
+    }
+
+    for (const PrefabInstanceId id : ids) {
+        bool inSession = id == input.variant;
+        for (const PrefabInstanceId nested : input.nested) {
+            inSession = inSession || id == nested;
+        }
+
+        const PrefabInstanceRecord* record = inSession ? nullptr : prefabs.FindInstance(id);
+        if (record == nullptr) {
+            continue;
+        }
+
+        Log::Warning(LogPrefabEditing,
+                     "Prefab {Prefab} save skips prefab {Other} instance {Instance} in the edited "
+                     "level; the editing session does not track it, so it is not saved",
+                     asset.value, record->asset.value, record->instanceGuid);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CheckNestedInput(EditorPackageSet& set, World& world, const PrefabSaveInput& input,
                               ObjectHandle level, AssetId asset, Array<NestedEntry>& out,
                               AssetDiagnostic* failure) noexcept {
@@ -928,6 +977,11 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
             CaptureNested(input, entries.View(), asset, placements, numbers, issueCount, failure);
         !captured) {
         return Result<Out>::Failure(captured.Error());
+    }
+
+    // 세션 밖 추적 인스턴스 경고(15.29.16 R4 — 저장은 계속).
+    if (auto warned = WarnOutsideInstances(input, level, asset); !warned) {
+        return PrefabEditFail<Out>(failure, AssetDiagnosticCode::None, warned.Error(), asset);
     }
 
     // shear 검사(15.29.3절 3).

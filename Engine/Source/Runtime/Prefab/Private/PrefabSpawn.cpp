@@ -1082,9 +1082,34 @@ struct PrefabSpawnAccess {
     // 인자 검사·instanceGuid 발급을 마친 결과 자리를 만든다.
     // overrides 집합마다 검증을 한 번 한다(13.6절 1 — 같은 포인터는 앞 인스턴스가 봤다: seen).
     // failure는 검증 진단을 받는다.
+    // 층 원형(layered 비지 않음 — Docs/Design/Prefab 15.29.15절)은 추적 spawn만 받고 집합의
+    // NestedInstance 추가 노드 목록(순서·NodeGuid·prefab·transform)이 층 표와 같아야 한다.
     static Result<void> CheckOverrides(Allocator& allocator, const SpawnPrefabParams& param,
-                                       HashSet<uptr>& seen, AssetDiagnostic* failure) noexcept {
+                                       Span<const PrefabLayeredNested> layered, HashSet<uptr>& seen,
+                                       AssetDiagnostic* failure) noexcept {
         const PrefabOverrideSet* set = param.overrides;
+        auto layeredMismatch = [&](StringView what) noexcept {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab instance {Instance} layered archetype does not match the "
+                       "overrides' nested instances: {What}",
+                       param.instanceGuid, what);
+            if (failure != nullptr) {
+                failure->code = AssetDiagnosticCode::PrefabOverridePathInvalid;
+                failure->error = ErrorCode::InvalidArgument;
+            }
+
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        };
+        if (!layered.IsEmpty()) {
+            if (set == nullptr) {
+                return layeredMismatch("the spawn has no overrides");
+            }
+
+            if (!param.tracked) {
+                return layeredMismatch("the spawn is not tracked");
+            }
+        }
+
         if (set == nullptr) {
             return Result<void>::Success();
         }
@@ -1102,6 +1127,16 @@ struct PrefabSpawnAccess {
                 ValidatePrefabOverrideSet(allocator, *set, PrefabOverrideSource::Caller, failure);
             !valid) {
             return valid;
+        }
+
+        // 층 원형: 집합 NestedInstance 목록이 층 표와 같아야 한다.
+        if (!layered.IsEmpty()) {
+            StringView reason;
+            if (!MatchPrefabLayeredNested(layered, *set, &reason)) {
+                return layeredMismatch(reason);
+            }
+
+            return Result<void>::Success();
         }
 
         // 추가 중첩 인스턴스는 prefab 에셋의 집합에만 있다(P6-D8 — 인스턴스·배치 집합은 거부).
@@ -1123,9 +1158,10 @@ struct PrefabSpawnAccess {
         return Result<void>::Success();
     }
 
+    // layered는 원형 LayeredNested()다(lease 길은 캐시 원형이라 늘 빈다).
     static Result<void> PrepareResults(Allocator& allocator, Span<const SpawnPrefabParams> params,
-                                       Array<PrefabSpawnResult>& out,
-                                       AssetDiagnostic* failure) noexcept {
+                                       Array<PrefabSpawnResult>& out, AssetDiagnostic* failure,
+                                       Span<const PrefabLayeredNested> layered = {}) noexcept {
         out.Clear();
         if (!out.TryReserve(params.Size())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1139,7 +1175,8 @@ struct PrefabSpawnAccess {
                 return checked;
             }
 
-            if (auto checked = CheckOverrides(allocator, param, seenSets, failure); !checked) {
+            if (auto checked = CheckOverrides(allocator, param, layered, seenSets, failure);
+                !checked) {
                 return checked;
             }
 
@@ -1754,8 +1791,8 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
     Array<PrefabSpawnResult> results(prefabs.GetAllocator());
     const Span<const SpawnPrefabParams> one(&params, 1);
     AssetDiagnostic checked;
-    if (auto prepared =
-            PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results, &checked);
+    if (auto prepared = PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results,
+                                                          &checked, value.LayeredNested());
         !prepared) {
         return SpawnFail<PrefabSpawnResult>(failure, prepared.Error(), value.Asset(), checked.code);
     }
@@ -1795,6 +1832,15 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
 
     if (auto same = PrefabSpawnAccess::CheckConfiguration(prefabs, value, failure); !same) {
         return Out::Failure(same.Error());
+    }
+
+    // 층 원형은 추적 spawn만 받는다(15.29.15절 — 편집 열기는 override가 없다).
+    if (!value.LayeredNested().IsEmpty()) {
+        Log::Error(LogPrefabSpawn,
+                   "Prefab {Prefab} layered archetype can only be spawned as a tracked instance",
+                   value.Asset().value);
+        return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::InvalidArgument, value.Asset(),
+                                            AssetDiagnosticCode::PrefabOverridePathInvalid);
     }
 
     // 편집 열기는 인스턴스 Guid가 없다(Entity ID = 저장 값 entityGuid).

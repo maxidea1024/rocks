@@ -64,16 +64,9 @@ Result<void> SearchableComboBox::Construct(Args&& args) noexcept {
     }
 
     fontSize_ = args.fontSize > 0 ? args.fontSize : NormalFontSize;
-    for (const StringView option : args.options) {
-        String copy(allocator_);
-        auto copied = copy.TryAssign(option);
-        if (copied) {
-            copied = options_.TryPushBack(Move(copy));
-        }
-
-        if (!copied) {
-            return copied;
-        }
+    auto copied = CopyOptions(args.options);
+    if (!copied) {
+        return Result<void>::Failure(copied.Error());
     }
 
     auto combo = SharedPtr<ComboBox>::TryMake(allocator_, allocator_);
@@ -81,17 +74,23 @@ Result<void> SearchableComboBox::Construct(Args&& args) noexcept {
         return Result<void>::Failure(combo.Error());
     }
 
+    options_ = Move(copied.Value());
+    opening_ = Move(args.onOpening);
     combo_ = combo.Value();
-    auto built = combo_->Construct(
-        {.count = options_.Size(),
-         .selected = args.selected,
-         .makeOption = ComboBox::MakeOption::CreateLambda(
-             [this](usize index, bool) noexcept { return MakeOption(index); }),
-         .makeHeader =
-             ComboBox::MakeHeader::CreateLambda([this]() noexcept { return MakeHeader(); }),
-         .onSelectionChanged = Move(args.onSelectionChanged),
-         // 펼칠 때마다 검색 글자를 비운다(UE SSearchableComboBox OnMenuOpenChanged).
-         .onOpening = Delegate<void()>::CreateLambda([this]() noexcept { ApplyFilter({}); })});
+    auto built =
+        combo_->Construct({.count = options_.Size(),
+                           .selected = args.selected,
+                           .makeOption = ComboBox::MakeOption::CreateLambda(
+                               [this](usize index, bool) noexcept { return MakeOption(index); }),
+                           .makeHeader = ComboBox::MakeHeader::CreateLambda(
+                               [this]() noexcept { return MakeHeader(); }),
+                           .onSelectionChanged = Move(args.onSelectionChanged),
+                           // 펼칠 때마다 바깥이 항목을 다시 둘 기회를 주고 검색 글자를 비운다(UE
+                           // SSearchableComboBox OnMenuOpenChanged).
+                           .onOpening = Delegate<void()>::CreateLambda([this]() noexcept {
+                               opening_.ExecuteIfBound();
+                               ApplyFilter({});
+                           })});
     if (!built) {
         return built;
     }
@@ -103,8 +102,61 @@ Result<void> SearchableComboBox::Construct(Args&& args) noexcept {
     return TryAddChild(combo_);
 }
 
+Result<void> SearchableComboBox::SetOptions(Span<const StringView> options,
+                                            int32 selected) noexcept {
+    if (!combo_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (selected < -1 || (selected >= 0 && static_cast<usize>(selected) >= options.Size())) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto copied = CopyOptions(options);
+    if (!copied) {
+        return Result<void>::Failure(copied.Error());
+    }
+
+    // 표시 칸이 새 항목으로 지어지도록 항목을 먼저 바꾼다(실패하면 되돌린다).
+    Array<String> previous = Move(options_);
+    options_ = Move(copied.Value());
+    auto refreshed = combo_->Refresh(options_.Size(), selected);
+    if (!refreshed) {
+        options_ = Move(previous);
+    }
+
+    return refreshed;
+}
+
 ComboBox* SearchableComboBox::Combo() const noexcept {
     return combo_.Get();
+}
+
+usize SearchableComboBox::OptionCount() const noexcept {
+    return options_.Size();
+}
+
+StringView SearchableComboBox::OptionAt(usize index) const noexcept {
+    return index < options_.Size() ? options_[index].View() : StringView{};
+}
+
+Result<Array<String>> SearchableComboBox::CopyOptions(Span<const StringView> options) noexcept {
+    Array<String> copies(allocator_);
+    if (auto reserved = copies.TryReserve(options.Size()); !reserved) {
+        return Result<Array<String>>::Failure(reserved.Error());
+    }
+
+    for (const StringView option : options) {
+        String copy(allocator_);
+        if (auto assigned = copy.TryAssign(option); !assigned) {
+            return Result<Array<String>>::Failure(assigned.Error());
+        }
+
+        // 예약한 만큼이라 실패하지 않는다.
+        (void)copies.TryPushBack(Move(copy));
+    }
+
+    return Result<Array<String>>::Success(Move(copies));
 }
 
 SearchBox* SearchableComboBox::Search() const noexcept {

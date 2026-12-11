@@ -28,10 +28,12 @@ SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
       clipCurves_(allocator), morphOverrideNames_(allocator), morphOverrideValues_(allocator),
       bodies_(allocator), bodyBones_(allocator), bodyWeights_(allocator),
       bodySimulating_(allocator), bodyScales_(allocator), bodyInstanceSettings_(allocator),
-      constraints_(allocator), constraintValues_(allocator), boneBodies_(allocator),
-      animationPose_(allocator), blendLocal_(allocator), blendWorld_(allocator),
-      blendWorldReady_(allocator), perPolyBones_(allocator), perPolyMatrices_(allocator),
-      perPolyVertices_(allocator) {
+      bodySceneMaterials_(allocator), bodyOverrideAssets_(allocator),
+      bodyOverrideValues_(allocator), bodyOverrideStates_(allocator),
+      bodyOverrideIndices_(allocator), constraints_(allocator), constraintValues_(allocator),
+      boneBodies_(allocator), animationPose_(allocator), blendLocal_(allocator),
+      blendWorld_(allocator), blendWorldReady_(allocator), perPolyBones_(allocator),
+      perPolyMatrices_(allocator), perPolyVertices_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
 }

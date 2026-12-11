@@ -48,6 +48,20 @@ struct InspectorTypeChoice {
     String displayName;
 };
 
+// 객체 참조 후보 상한이다(FieldHandle::ObjectChoices — 넘으면 앞 이만큼만 두고 Warning 한 번,
+// 29장 ST6b3d 세부 4. 가상 목록은 후속).
+inline constexpr usize InspectorMaxObjectChoices = 4096;
+
+// 객체 참조 후보 하나다(FieldHandle::ObjectChoices — 29장 ST6b3d 세부 4). displayName은 Actor면
+// label(비면 타입 표시 이름), Component면 "{Actor 표시 이름}.{Component 타입 표시 이름}"이다.
+struct InspectorObjectChoice {
+    explicit InspectorObjectChoice(Allocator& allocator) noexcept : displayName(allocator) {
+    }
+
+    ObjectHandle object{};
+    String displayName;
+};
+
 // struct 멤버 하나의 새 값이다(FieldHandle::SetMembers — member는 멤버 필드 도구 이름, value는
 // 호출 동안 산다).
 struct InspectorMemberValue {
@@ -145,6 +159,32 @@ public:
     //   Array<InspectorTypeChoice> choices(allocator);
     //   if (auto listed = handle.ClassChoices(choices); !listed) { return listed; }
     Result<void> ClassChoices(Array<InspectorTypeChoice>& out) const noexcept;
+
+    // 객체 참조 행(ObjectReference·WeakObjectReference — 필드·원소·Map 값)에 고를 수 있는 객체를
+    // 표시 이름 byte 순(같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World 문서의 파괴
+    // 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고 AllowedTypes·ExcludedTypes·
+    // MustImplement를 지키는 것). World 문서가 아니면 빈 목록이다. InspectorMaxObjectChoices를
+    // 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류: 없는 행 NotFound, 객체 참조
+    // 행이 아님 Unsupported, 형 조회 오류, 할당 실패.
+    //
+    // 사용 예(참조 콤보 후보):
+    //   Array<InspectorObjectChoice> choices(allocator);
+    //   if (auto listed = handle.ObjectChoices(choices); !listed) { return listed; }
+    Result<void> ObjectChoices(Array<InspectorObjectChoice>& out) const noexcept;
+
+    // 문서 선택(선택 순서)에서 처음 ObjectChoices 조건을 만족하는 객체다(UE "Use Selected").
+    // 오류: 맞는 선택이 없으면 NotFound, 나머지는 ObjectChoices와 같다.
+    //
+    // 사용 예(Use Selected 단추):
+    //   if (auto picked = handle.SelectedObject()) { value.reference = picked.Value(); }
+    Result<ObjectHandle> SelectedObject() const noexcept;
+
+    // 행이 가리키는 객체 하나로 문서 선택을 바꾼다(18장 Select Replace — UE "Select Actor in the
+    // viewport", 카메라는 옮기지 않는다). Inspector가 선택을 따르면 원본이 다시 지어질 수 있으므로
+    // 부른 뒤 이 행의 다른 상태를 믿지 않는다. 오류: 없는 행 NotFound, 객체 참조 행이 아님
+    // Unsupported, 대상마다 값이 다르거나 null·읽기 실패 NotFound, 편집 명령 없음 NotReady. 명령
+    // 거부는 결과로 돌려준다(Warning).
+    Result<CommandResult> SelectReferenced() const noexcept;
 
     // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
     bool IsEditable() const noexcept;

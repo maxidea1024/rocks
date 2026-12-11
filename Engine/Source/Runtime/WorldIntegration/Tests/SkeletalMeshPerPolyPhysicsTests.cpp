@@ -272,7 +272,7 @@ TEST(SkeletalPerPoly_SimulatedBodyResultsStayOff) {
 }
 
 // 9.9.1절 PH9e2b2: 삼각형 재질은 그 삼각형 슬롯의 물리 재질이고, body 대체 재질은 슬롯 0이다.
-// 모드를 켜면 대체 재질을 다시 정한다(꺼져 있으면 기본 재질).
+// 대체 재질은 모드와 상관없이 슬롯 0이다(9.9.12절 PH9e13a — 뼈 body도 body 재질이 없으면 쓴다).
 TEST(SkeletalPerPoly_SlotMaterials) {
     Ragdoll rig;
     REQUIRE(rig.ready);
@@ -284,7 +284,7 @@ TEST(SkeletalPerPoly_SlotMaterials) {
         Span<const BodyMaterial>(slots));
     REQUIRE(!mesh.IsNull());
     rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
-        CHECK(component.GetBodyMaterial().source == AssetId{});
+        CHECK(component.GetBodyMaterial().source == PerPolySlotAsset0);
         component.SetEnablePerPolyCollision(true);
         CHECK(component.GetBodyMaterial().source == PerPolySlotAsset0);
     });

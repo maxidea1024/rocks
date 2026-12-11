@@ -24,12 +24,23 @@
 //   3. ResolvePrefabArchetype(어느 스레드 — 입력 byte와 TypeRegistry만) → 캐시에 넣는다.
 namespace rocks {
 
+// 편집기 층 원형의 추가 중첩 층 하나다(Docs/Design/Prefab 15.29.15절 — 층 원형을 만든 집합의
+// NestedInstance 추가 노드 순서).
+struct PrefabLayeredNested {
+    // 그 추가 노드 NodeGuid G다(층 노드 경로의 첫 원소).
+    Guid node;
+    // 그 prefab이다.
+    AssetId prefab{};
+    // 그 추가 노드 transform이다(층 root 경로 행 transform과 같다).
+    Transform transform;
+};
+
 // 해석 입력이다(패키지에서 복사한 값 — 패키지 수명과 무관하다). variant·중첩 칸(base·overrides·
 // nested·crossReferences)은 펼치기(Docs/Design/Prefab 15.6절)가 쓴다.
 struct PrefabArchetypeInput {
     explicit PrefabArchetypeInput(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
-          overrides(allocator), nested(allocator), crossReferences(allocator) {
+          overrides(allocator), nested(allocator), crossReferences(allocator), layered(allocator) {
     }
 
     AssetId asset{};
@@ -46,6 +57,9 @@ struct PrefabArchetypeInput {
     PrefabOverrideSet overrides;
     Array<PrefabPlacement> nested;
     Array<PrefabCrossReference> crossReferences;
+    // 층 원형 표다(MakePrefabLayeredArchetype만 채운다 — 펼치기가 원형 LayeredNested()로 옮긴다.
+    // 패키지에서 복사한 입력은 늘 빈다).
+    Array<PrefabLayeredNested> layered;
 };
 
 // input이 구성 칸(base·nested·crossReferences·비지 않은 overrides)을 가지는지다 — 가지면
@@ -199,6 +213,13 @@ public:
         return holdsSoftEntityIds_;
     }
 
+    // 편집기 층 원형의 추가 중첩 층 표다(Docs/Design/Prefab 15.29.15절 — 평범한 원형은 빈다).
+    // 비지 않으면 이 원형은 기준 prefab의 (Asset, ResolvedRevision)을 지니지만 층 노드를 더 가진다:
+    // 캐시에 넣지 않고 lease spawn에 넘기지 않으며, 추적 항목의 원형으로만 쓴다.
+    Span<const PrefabLayeredNested> LayeredNested() const noexcept {
+        return layered_.View();
+    }
+
     // 빈 경로 노드 node(NodeGuid)의 노드 번호다. 오류: 빈 경로에 없는 NodeGuid NotFound.
     Result<uint32> FindNode(const Guid& node) const noexcept;
 
@@ -227,6 +248,7 @@ private:
     HashMap<Guid, uint32> nodeIndex_;
     Array<uint32> roots_;
     Array<PrefabArchetypeIssue> issues_;
+    Array<PrefabLayeredNested> layered_;
     // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
     Array<TypeLease> types_;
     WorldBodyTableCheck judged_;
