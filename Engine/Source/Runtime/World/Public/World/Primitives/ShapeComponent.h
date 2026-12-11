@@ -69,6 +69,10 @@ public:
         return dynamicObstacle_;
     }
 
+    bool IsNavigationObstacle() const noexcept override {
+        return dynamicObstacle_;
+    }
+
     // 렌더와 무관하다. 바뀌면 navigation system에 DataChanged를 알린다(Navigation 2.5절).
     void SetDynamicObstacle(bool obstacle) noexcept {
         if (dynamicObstacle_ != obstacle) {

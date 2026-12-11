@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 117(2026-12-11): EI3f f2c 상세(15장 19.7절 — schema 내보내기의 generic·`ScriptNonNull`, VM 요청 `typeArgumentId`, host 묶기·호출, 엔진 `Service`, 시험)와 구현 기록(19.8절 — null 원인 Error는 호출마다, 링크 시점).
 - 개정 116(2026-12-11): EI3f f2b 상세·구현(15장 19.5·19.6절 — service 목록, 등록 검사, 만들기·관찰자·Start·Tick·끝, 시험).
 - 개정 115(2026-12-10): EI3f f2a 구현(15장 19.4절 — 형식 17 service 표지, 컴파일러 표지·`World.Service<T>()` S0411, services 검사를 타입 검사 앞으로).
 - 개정 114(2026-12-10): EI3f f1 구현(15장 19.2절 — host 문맥 종류·설정, ScriptWorldContext·GameStarted, 시험) · f2 결정(19.3절 — 형식 17 service 표지, WorldService 기반·수명·Tick, 제네릭 엔진 함수 규약과 `World.Service<T>()`).

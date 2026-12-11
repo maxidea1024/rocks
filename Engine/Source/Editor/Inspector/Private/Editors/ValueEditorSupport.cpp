@@ -5,6 +5,11 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Object/EditorDisplayText.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/StyleBrush.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Popups/TextToolTip.h>
 
 namespace rocks::editor {
 
@@ -191,6 +196,41 @@ void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept {
     if (auto set = handle.Set(value); !set) {
         WarnHandleError(handle, "edit", set.Error());
     }
+}
+
+Result<SharedPtr<ui::Button>> MakeValueIconButton(const InspectorValueArgs& args,
+                                                  ui::VectorImageKey icon, const Text& toolTip,
+                                                  Delegate<void()>&& onClicked) noexcept {
+    auto button = SharedPtr<ui::Button>::TryMake(args.allocator, args.allocator);
+    auto image = SharedPtr<ui::Frame>::TryMake(args.allocator, args.allocator);
+    if (!button || !image) {
+        return Result<SharedPtr<ui::Button>>::Failure(!button ? button.Error() : image.Error());
+    }
+
+    image.Value()->SetDesiredSize(InspectorValueIconSize);
+    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    auto built = image.Value()->SetStyleBrush(
+        ui::StyleBrush::Svg(icon, InspectorValueIconSize, ui::ThemeSlot::Foreground));
+    if (built) {
+        built = button.Value()->Construct({.content = image.Value(),
+                                           .horizontalAlignment = ui::StackAlignment::Center,
+                                           .verticalAlignment = ui::StackAlignment::Center,
+                                           .onClicked = Move(onClicked)});
+    }
+
+    if (built) {
+        built = button.Value()->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
+    }
+
+    if (built) {
+        built = ui::SetTextToolTip(*button.Value(), args.allocator, args.ui.shaper, toolTip);
+    }
+
+    if (!built) {
+        return Result<SharedPtr<ui::Button>>::Failure(built.Error());
+    }
+
+    return Result<SharedPtr<ui::Button>>::Success(button.Value());
 }
 
 void InspectorNumericEdit::BeginDrag() noexcept {

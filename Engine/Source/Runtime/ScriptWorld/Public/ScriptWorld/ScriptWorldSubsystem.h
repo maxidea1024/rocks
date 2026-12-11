@@ -120,8 +120,8 @@ private:
     // runtime의 service 클래스를 검사하고(f2b-D2) 만들어 Awake·Enable을 부른다(f2b-D3). 실패는
     // 원인 Error 로그 뒤 그 오류다(만든 것은 services_에 남아 되돌림이 끝낸다).
     Result<void> CreateServices(World& world) noexcept;
-    // object를 문맥 `services`에 넣는다.
-    Result<void> HoldService(World& world, ObjectHandle object) noexcept;
+    // object(클래스 type)를 문맥 `services`·`serviceTypes`에 넣는다(19.7절 f2c-D5).
+    Result<void> HoldService(World& world, ObjectHandle object, TypeId type) noexcept;
     // 만든 순으로 Start를 부른다(f2b-D5).
     void StartServices(World& world) noexcept;
     // Start가 끝났고 hook이 있는 service마다 Tick 계열 hook을 부른다(f2b-D6).

@@ -52,6 +52,7 @@ constexpr double NarrowBridge = 5.0;        // cm(반 폭 — 어떤 agent도 �
 constexpr double WideBridge = 150.0;        // cm(반 폭 — 기본 agent가 지난다)
 constexpr double MiddleBridge = 100.0;      // cm(반 폭 — 작은 agent만 지난다)
 constexpr double SunkenBridgeDepth = 400.0; // cm(다리를 bounds 아래로 내리는 깊이)
+constexpr double BoundsLiftHeight = 1000.0; // cm(경계 volume을 바닥 위로 올리는 높이)
 constexpr double PathEndX = 800.0;          // cm
 const Vec3d VolumeScale(15.0, 10.0, 3.0);   // 기본 반 크기 100 → 1500 × 1000 × 300
 const Vec3d ObstacleHalf(60.0, 60.0, 50.0); // cm(왼쪽 바닥 위 장애물)
@@ -90,6 +91,11 @@ constexpr const char* DuplicateAgentsLayer = R"({
 })";
 
 // project area Road 하나의 설정이다.
+// 실행 중 갱신 방식 층이다(2.5절 — 기본 Static은 Game World에서 바뀜을 받지 않는다).
+constexpr const char* DynamicLayer = R"({ "Navigation": { "runtimeGeneration": "Dynamic" } })";
+constexpr const char* ModifiersOnlyLayer =
+    R"({ "Navigation": { "runtimeGeneration": "DynamicModifiersOnly" } })";
+
 constexpr const char* RoadAreaLayer = R"({
   "Navigation": {
     "areas": [ { "name": "Road", "defaultCost": 0.5 } ]
@@ -257,6 +263,21 @@ public:
     uint32 mismatches = 0;
 };
 
+// Static이 바뀜을 버린 Info 수다.
+class StaticNoticeCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Info &&
+            Contains(event.message, "runtimeGeneration is Static")) {
+            ++notices;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 notices = 0;
+};
+
 struct AgentNames {
     AgentNames() noexcept : pool(DataAllocator()) {
         ready = pool.Initialize().IsOk();
@@ -359,8 +380,9 @@ TEST(NavSubsystem_PreviewWorldHasNone) {
 }
 
 TEST(NavSubsystem_GeometryChangeRebuildsOnTick) {
-    SubsystemFixture fixture;
+    SubsystemFixture fixture{StringView(DynamicLayer)};
     REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
     World& world = *fixture.world;
     REQUIRE(world.Initialize());
     const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
@@ -672,9 +694,61 @@ TEST(NavSubsystem_ObstacleAreaReachesNavMesh) {
     CHECK(areaUnder() == static_cast<int>(NavFirstProjectArea));
 }
 
-TEST(NavSubsystem_ElementChangesRebuildOnTick) {
-    // NV4a1(2.5절): 관여 Primitive는 등록 때 표지가 켜지고(volume 상자는 아니다), 등록·이동·풀기·
-    // 값 바뀜이 다음 Tick에 다시 짓는다.
+// 바닥 위 점 아래 poly의 area 번호다(투영 실패면 -1).
+int AreaUnder(NavigationWorldSubsystem& navigation, const Vec3d& point) noexcept {
+    NavMesh& navMesh = navigation.AgentNavMesh(0);
+    Result<NavLocation> projected = navMesh.ProjectPoint(point);
+    if (!projected) {
+        return -1;
+    }
+
+    Result<uint8> area = navMesh.PolyArea(projected.Value().polyRef);
+    return area ? static_cast<int>(area.Value()) : -1;
+}
+
+bool IsTracked(World& world, ObjectHandle component) noexcept {
+    auto tracked =
+        world.With<PrimitiveComponent>(component, [](PrimitiveComponent& primitive) noexcept {
+            return primitive.IsNavigationTracked();
+        });
+    return tracked && tracked.Value();
+}
+
+bool MoveBox(World& world, ObjectHandle box, const Vec3d& location) noexcept {
+    auto moved = world.With<BoxComponent>(box, [&](BoxComponent& value) noexcept {
+        return value.SetRelativeLocation(location).IsOk();
+    });
+    return moved && moved.Value();
+}
+
+// volume 상자는 Static이므로 Movable로 바꾼 뒤 옮긴다(실행 중 volume을 움직이는 게임 코드와 같다).
+bool MoveVolumeBox(World& world, ObjectHandle box, const Vec3d& location) noexcept {
+    auto moved = world.With<BoxComponent>(box, [&](BoxComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Movable);
+        return value.SetRelativeLocation(location).IsOk();
+    });
+    return moved && moved.Value();
+}
+
+bool SetWalkerBlock(World& world, ObjectHandle box, CollisionResponse response) noexcept {
+    auto set = world.With<BoxComponent>(box, [&](BoxComponent& value) noexcept {
+        return value.SetCollisionResponseToChannel(CollisionChannel::Pawn, response).IsOk() &&
+               value.SetCollisionResponseToChannel(CollisionChannel::Vehicle, response).IsOk();
+    });
+    return set && set.Value();
+}
+
+TEST(NavSubsystem_StaticIgnoresChanges) {
+    // 기본 Static(2.5절): Game World는 BeginPlay에 한 번 짓고 바뀜을 따라가지 않는다. 빌드 뒤 버린
+    // 바뀜은 처음 한 번 Info다.
+    StaticNoticeCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
     SubsystemFixture fixture;
     REQUIRE(fixture.registered);
     World& world = *fixture.world;
@@ -682,78 +756,238 @@ TEST(NavSubsystem_ElementChangesRebuildOnTick) {
     const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
     REQUIRE(!bridge.IsNull());
     REQUIRE(fixture.AddVolume());
-    auto modifier = world.SpawnActor<NavModifierVolume>(SpawnParams::At(
-        Transform(Quatd::Identity(), Vec3d(0.0, 0.0, -SlabHalfZ), RoadVolumeScale)));
-    REQUIRE(modifier);
-    // 빈 area는 Null(구멍)이므로 지날 수 있는 Obstacle을 칠한다.
-    auto obstacle = fixture.settings.names.TryIntern(NavAreaObstacleName);
-    REQUIRE(obstacle);
-    REQUIRE(
-        world.With<NavModifierVolume>(modifier.Value(), [&](NavModifierVolume& volume) noexcept {
-            volume.SetArea(obstacle.Value());
-        }));
     REQUIRE(world.BeginPlay());
     NavigationWorldSubsystem* navigation = fixture.Navigation();
     REQUIRE(navigation != nullptr);
+    CHECK(navigation->RuntimeGeneration() == NavRuntimeGeneration::Static);
+    CHECK(!IsTracked(world, bridge));
+    REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
+        return box.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
+    }));
+    REQUIRE(!fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(BridgeHalfX, WideBridge, SlabHalfZ))
+                 .IsNull());
+    REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 1u);
-    CHECK(world
-              .With<BoxComponent>(
-                  bridge, [](BoxComponent& box) noexcept { return box.IsNavigationTracked(); })
-              .Value());
-    const ObjectHandle volumeBox =
-        world
-            .With<NavModifierVolume>(
-                modifier.Value(),
-                [](NavModifierVolume& volume) noexcept { return volume.VolumeComponentHandle(); })
-            .Value();
-    CHECK(!world
-               .With<BoxComponent>(
-                   volumeBox, [](BoxComponent& box) noexcept { return box.IsNavigationTracked(); })
-               .Value());
+    CHECK(!Crosses(*navigation));
+    (void)logs.Pump();
+    CHECK(counter.notices == 1u);
+}
+
+TEST(NavSubsystem_ElementChangesRebuildOnTick) {
+    // NV4a1(2.5절, Dynamic): 관여 Primitive는 등록 때 표지가 켜지고, 등록·이동·풀기·값 바뀜이 다음
+    // Tick에 다시 짓는다. 관여 → 아님 전이도 짓고 표지를 끈다(그 뒤 이동은 짓지 않는다).
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
+    REQUIRE(!bridge.IsNull());
+    REQUIRE(fixture.AddVolume());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(navigation->RuntimeGeneration() == NavRuntimeGeneration::Dynamic);
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(IsTracked(world, bridge));
 
     // 넓은 다리를 새로 놓으면 다음 Tick에 건널 수 있다.
-    const ObjectHandle wide =
-        fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(BridgeHalfX, WideBridge, SlabHalfZ));
+    const Vec3d bridgeAt(0.0, 0.0, -SlabHalfZ);
+    const ObjectHandle wide = fixture.AddBox(bridgeAt, Vec3d(BridgeHalfX, WideBridge, SlabHalfZ));
     REQUIRE(!wide.IsNull());
     CHECK(!Crosses(*navigation));
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 2u);
     CHECK(Crosses(*navigation));
 
-    // 넓은 다리를 옮기면 다음 Tick에 다시 짓고 건널 수 없다(바닥 아래로 내린다).
-    REQUIRE(world.With<BoxComponent>(wide, [](BoxComponent& box) noexcept {
-        return box.SetRelativeLocation(Vec3d(0.0, 0.0, -SlabHalfZ - SunkenBridgeDepth)).IsOk();
-    }));
+    // 옮기면(bounds 아래로) 다음 Tick에 다시 짓고, 되돌리면 다시 건넌다.
+    const Vec3d sunkenAt(0.0, 0.0, -SlabHalfZ - SunkenBridgeDepth);
+    REQUIRE(MoveBox(world, wide, sunkenAt));
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 3u);
     CHECK(!Crosses(*navigation));
-
-    // 다시 올리고 지운다 — 풀기도 다시 짓는다.
-    REQUIRE(world.With<BoxComponent>(wide, [](BoxComponent& box) noexcept {
-        return box.SetRelativeLocation(Vec3d(0.0, 0.0, -SlabHalfZ)).IsOk();
-    }));
+    REQUIRE(MoveBox(world, wide, bridgeAt));
     REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 4u);
     CHECK(Crosses(*navigation));
+
+    // 관여 → 아님(Pawn·Vehicle Overlap)은 짓고 표지를 끈다. 그 뒤 이동은 짓지 않는다.
+    REQUIRE(SetWalkerBlock(world, wide, CollisionResponse::Overlap));
+    CHECK(!IsTracked(world, wide));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 5u);
+    CHECK(!Crosses(*navigation));
+    REQUIRE(MoveBox(world, wide, sunkenAt));
+    REQUIRE(MoveBox(world, wide, bridgeAt));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 5u);
+
+    // 다시 관여면 짓는다(한 Tick의 바뀜 여럿은 한 번).
+    REQUIRE(SetWalkerBlock(world, wide, CollisionResponse::Block));
+    CHECK(IsTracked(world, wide));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 6u);
+    CHECK(Crosses(*navigation));
+
     // 파괴는 그 프레임 끝에 등록을 풀고(Unregistered) 다음 Tick에 짓는다.
     REQUIRE(world.DestroyComponent(wide));
     REQUIRE(world.Tick(1.0 / 60.0));
     REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 5u);
+    CHECK(navigation->BuildCount() == 7u);
     CHECK(!Crosses(*navigation));
+}
 
-    // NavModifierVolume area 바뀜은 volume 상자의 값 바뀜이다. 같은 값은 바뀜이 아니다.
-    REQUIRE(world.With<NavModifierVolume>(modifier.Value(), [](NavModifierVolume& volume) noexcept {
-        volume.SetArea(volume.Area());
-        volume.SetAreaToReplace(Name());
-    }));
-    REQUIRE(world.Tick(1.0 / 60.0));
-    CHECK(navigation->BuildCount() == 5u);
+TEST(NavSubsystem_VolumeChangesRebuildOnTick) {
+    // volume 상자(충돌 없음 — 관여 아님)도 따라간다(2.5절): 실행 중 modifier volume 놓기·area
+    // 바꾸기· 옮기기·지우기와 경계 volume 옮기기가 다음 Tick에 다시 짓는다.
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    auto bounds = world.SpawnActor<NavMeshBoundsVolume>(
+        SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), VolumeScale)));
+    REQUIRE(bounds);
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(Crosses(*navigation));
+    const Vec3d bridgeTop(0.0, 0.0, 0.0);
+    CHECK(AreaUnder(*navigation, bridgeTop) == static_cast<int>(NavAreaDefault));
+    const ObjectHandle boundsBox =
+        world
+            .With<NavMeshBoundsVolume>(
+                bounds.Value(),
+                [](NavMeshBoundsVolume& volume) noexcept { return volume.BoundsComponentHandle(); })
+            .Value();
+    CHECK(IsTracked(world, boundsBox));
+
+    // 다리 위에 Obstacle volume을 놓는다(등록과 area 바뀜이 한 Tick — 한 번 짓는다).
+    auto obstacle = fixture.settings.names.TryIntern(NavAreaObstacleName);
+    REQUIRE(obstacle);
+    auto modifier = world.SpawnActor<NavModifierVolume>(SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(0.0, 0.0, -SlabHalfZ), RoadVolumeScale)));
+    REQUIRE(modifier);
     REQUIRE(
         world.With<NavModifierVolume>(modifier.Value(), [&](NavModifierVolume& volume) noexcept {
-            volume.SetAreaToReplace(obstacle.Value());
+            volume.SetArea(obstacle.Value());
+        }));
+    const ObjectHandle volumeBox =
+        world
+            .With<NavModifierVolume>(
+                modifier.Value(),
+                [](NavModifierVolume& volume) noexcept { return volume.VolumeComponentHandle(); })
+            .Value();
+    CHECK(IsTracked(world, volumeBox));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(AreaUnder(*navigation, bridgeTop) == static_cast<int>(NavAreaObstacle));
+
+    // 같은 값은 바뀜이 아니다. 빈 area(Null — 구멍)로 바꾸면 건널 수 없다.
+    REQUIRE(
+        world.With<NavModifierVolume>(modifier.Value(), [&](NavModifierVolume& volume) noexcept {
+            volume.SetArea(obstacle.Value());
+            volume.SetAreaToReplace(Name());
         }));
     REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
+    REQUIRE(world.With<NavModifierVolume>(
+        modifier.Value(), [&](NavModifierVolume& volume) noexcept { volume.SetArea(Name()); }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 3u);
+    CHECK(!Crosses(*navigation));
+
+    // volume을 옮기면(다리 밖 높이로) 다시 건넌다.
+    REQUIRE(MoveVolumeBox(world, volumeBox, Vec3d(0.0, 0.0, SunkenBridgeDepth)));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 4u);
+    CHECK(Crosses(*navigation));
+    REQUIRE(MoveVolumeBox(world, volumeBox, Vec3d(0.0, 0.0, -SlabHalfZ)));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(!Crosses(*navigation));
+
+    // volume Actor를 지우면 다시 건넌다(프레임 끝 등록 풀기 뒤 Tick).
+    REQUIRE(world.DestroyActor(modifier.Value()));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 6u);
+    CHECK(Crosses(*navigation));
+
+    // 경계 volume을 바닥 위로 옮기면 navmesh가 비고, 되돌리면 다시 짓는다.
+    REQUIRE(MoveVolumeBox(world, boundsBox, Vec3d(0.0, 0.0, BoundsLiftHeight)));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 7u);
+    CHECK(!Crosses(*navigation));
+    REQUIRE(MoveVolumeBox(world, boundsBox, Vec3d::Zero()));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 8u);
+    CHECK(Crosses(*navigation));
+}
+
+TEST(NavSubsystem_ObstacleMoveRebuildsOnTick) {
+    // 동적 장애물은 관여라 따라가고, 옮기면 칠한 자리가 따라간다(Dynamic).
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    const Vec3d left(-PathEndX, 0.0, 50.0);
+    const Vec3d right(PathEndX, 0.0, 50.0);
+    const ObjectHandle box = fixture.AddBox(left, ObstacleHalf);
+    REQUIRE(!box.IsNull());
+    REQUIRE(world.With<BoxComponent>(
+        box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(true); }));
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(IsTracked(world, box));
+    CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaObstacle));
+    REQUIRE(MoveBox(world, box, right));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaDefault));
+    CHECK(AreaUnder(*navigation, {PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaObstacle));
+}
+
+TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
+    // DynamicModifiersOnly(2.5절): 형상 바뀜은 짓지 않고 장애물·modifier volume 바뀜만 짓는다.
+    SubsystemFixture fixture{StringView(ModifiersOnlyLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
+    REQUIRE(!bridge.IsNull());
+    REQUIRE(fixture.AddVolume());
+    const ObjectHandle box = fixture.AddBox(Vec3d(-PathEndX, 0.0, 50.0), ObstacleHalf);
+    REQUIRE(!box.IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(navigation->RuntimeGeneration() == NavRuntimeGeneration::DynamicModifiersOnly);
+    REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& value) noexcept {
+        return value.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
+    }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(!IsTracked(world, bridge));
+    REQUIRE(world.With<BoxComponent>(
+        box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(true); }));
+    CHECK(IsTracked(world, box));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaObstacle));
+
+    // 장애물을 끄면(형상이 된다 — 따라가지 않는 종류) 칠한 자리가 없어진다.
+    REQUIRE(world.With<BoxComponent>(
+        box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(false); }));
+    CHECK(!IsTracked(world, box));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 3u);
+    CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) != static_cast<int>(NavAreaObstacle));
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file

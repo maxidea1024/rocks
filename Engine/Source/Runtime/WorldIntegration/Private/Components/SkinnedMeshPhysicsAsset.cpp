@@ -81,6 +81,14 @@ const PhysicsAssetShared* SkinnedMeshComponent::GetPhysicsAsset() const noexcept
     return loaded_ ? loaded_->physicsAsset.Get() : nullptr;
 }
 
+SharedPtr<const PhysicsAssetShared> SkinnedMeshComponent::PhysicsAssetSource() const noexcept {
+    if (!physicsAssetOverride_.IsNull()) {
+        return loadedPhysicsAsset_;
+    }
+
+    return loaded_ ? loaded_->physicsAsset : SharedPtr<const PhysicsAssetShared>{};
+}
+
 Result<void>
 SkinnedMeshComponent::ApplyLoadedPhysicsAsset(AssetId requested,
                                               SharedPtr<const PhysicsAssetShared> shared) noexcept {
@@ -151,6 +159,7 @@ void SkinnedMeshComponent::ReleasePhysicsAssetLoad() noexcept {
 }
 
 void SkinnedMeshComponent::RecreatePhysicsForAsset() noexcept {
+    OnPhysicsAssetChanged();
     if (!IsRegistered()) {
         return;
     }

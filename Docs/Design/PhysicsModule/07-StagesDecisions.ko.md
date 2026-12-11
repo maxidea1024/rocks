@@ -89,6 +89,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 101(2026-12-11): PH9e13b 완료(9.9.12절 — physics asset body override 물리 재질을 skeletal이 slot 80+i로 요청·대기, 재질 순서 맨 앞, 엔진 런타임 33장 slot 표 — PH9e13 끝, 9.9절 표의 막히지 않은 항목 끝).
+- 개정 100(2026-12-11): PH9e13a 완료(9.9.12절 — 뼈 body 재질 순서 컴포넌트 override → body 재질 → 슬롯 0 물리 재질 → 기본, 슬롯 물리 재질은 모든 skinned 메시가 읽음 `slotBodyMaterials`, 래그돌도 override 머티리얼 대기, 슬롯 변경은 슬롯 0을 따르는 모든 뼈 body 접촉 값 — 9.8절 차이 행 고침, PH9e13b body별 override 남음).
 - 개정 99(2026-12-11): PH9e12 완료(9.9.11절 — physics asset constraint `scaleLinearLimits`, skeletal 선형 한계 scale 세 곳이 따름, 9.8절 차이 행 지움).
 - 개정 98(2026-12-11): PH9e11 완료(9.9.10절 — PrimitiveComponent `alwaysCreatePhysicsState`, NoCollision에도 body, 충돌 켬 전환은 body 유지, 등록 중 setter는 바로 맞춤 — 9.8절 차이 행).
 - 개정 97(2026-12-11): PH9e10 완료(9.9.9절 — CVar `physics.ragdoll.enabled`, 끄면 루트 body만 장면 body, 만들 때만 읽음, 시험 rig 설정 문맥).

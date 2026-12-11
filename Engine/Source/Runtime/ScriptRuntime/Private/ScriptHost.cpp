@@ -451,6 +451,35 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         // Result 반환 함수는 결과가 `R<T>`다(12절 EI2f1 — `Result<void>`는 `R<void>`).
         const bool returnsResult = HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult);
 
+        // generic 함수(19.7절 f2c-D3): 타입 인자는 C++ 첫 ClassRef 매개변수로 넣으므로 서술자에
+        // 없다. ID는 Type 참조처럼 등록된 타입이거나 이 runtime의 Sparks 클래스여야 한다(기반
+        // 대조는 호출의 SetArgument — Sparks 클래스는 링크 뒤에 등록된다).
+        usize firstParameter = 0;
+        if (!request.typeArgument.IsEmpty()) {
+            if (schema.parameters.Size() == 0 ||
+                schema.parameters[0].value.kind != ValueKind::ClassReference) {
+                return refuse(ErrorCode::InvalidArgument,
+                              "a type argument needs a ClassRef first parameter");
+            }
+
+            if (request.typeArgumentId.IsZero()) {
+                return refuse(ErrorCode::InvalidArgument, "the type argument has no stable ID");
+            }
+
+            const TypeId argument = GuidOf(request.typeArgumentId);
+            bool known = static_cast<bool>(types.Acquire(argument));
+            for (const Guid& script : scriptClasses_) {
+                known = known || script == argument;
+            }
+
+            if (!known) {
+                return refuse(ErrorCode::NotFound, "no class with the type argument's stable ID");
+            }
+
+            binding.typeArgument = argument;
+            firstParameter = 1;
+        }
+
         // 함수 schema 시그니처를 같은 문법으로 만들어 글자로 대조한다(수신자 `x` 먼저 — static은
         // 없음, SparksVm 6.1절).
         StringBuilder<DescriptorBytes> expected(*allocator_);
@@ -460,9 +489,9 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             expected.Append("x");
         }
 
-        for (const ParameterSchema& parameter : schema.parameters) {
+        for (usize index = firstParameter; index < schema.parameters.Size(); ++index) {
             const char* why = nullptr;
-            if (!AppendParameterLetter(parameter, first, expected, why)) {
+            if (!AppendParameterLetter(schema.parameters[index], first, expected, why)) {
                 return refuse(ErrorCode::Unsupported, why);
             }
 
@@ -474,6 +503,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         expected.Append(returnsResult ? ">R<" : ">");
+        const usize resultAt = expected.View().ByteCount();
         if (returnsResult && (IsNullableKind(schema.result.value.kind) ||
                               schema.result.value.kind == ValueKind::Optional)) {
             // 성공 값이 null일 수 있는 Result는 Sparks에 없다(SparksBinding B14 — RMC2601).
@@ -504,10 +534,21 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             return Out::Failure(expected.Status().Error());
         }
 
+        // 객체 참조 결과는 `?<x>`와 null 금지 `x`(ScriptNonNull — SparksBinding B14 개정 10)를 모두
+        // 받는다(19.7절 f2c-D3).
         if (expected.View() != request.descriptor) {
-            reason.AppendFormat("'{}': descriptor '{}' differs from the engine signature '{}'",
-                                request.name, request.descriptor, expected.View());
-            return Out::Failure(ErrorCode::InvalidArgument);
+            const bool objectResult =
+                !returnsResult && (schema.result.value.kind == ValueKind::ObjectReference ||
+                                   schema.result.value.kind == ValueKind::WeakObjectReference);
+            binding.nonNull = objectResult && request.descriptor.ByteCount() == resultAt + 1 &&
+                              request.descriptor.StartsWith(expected.View().SliceBytes(0, resultAt),
+                                                            StringComparison::CaseSensitive) &&
+                              request.descriptor.EndsWith("x", StringComparison::CaseSensitive);
+            if (!binding.nonNull) {
+                reason.AppendFormat("'{}': descriptor '{}' differs from the engine signature '{}'",
+                                    request.name, request.descriptor, expected.View());
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
         }
 
         // 찾은 함수 표를 주인 lease와 함께 쥔다(부를 때마다 다시 찾지 않는다 — Binding 설명).
@@ -1690,7 +1731,21 @@ sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const
         return Fault(call, binding, "prepare the call", prepared.Error());
     }
 
-    for (usize index = 0; index < schema.parameters.Size(); ++index) {
+    // generic 함수는 타입 인자를 첫 ClassRef 인자로 넣고 창 인자는 둘째 매개변수부터다(19.7절
+    // f2c-D4).
+    usize firstParameter = 0;
+    if (binding.typeArgument != TypeId{}) {
+        FieldValue argument(*allocator_);
+        argument.kind = ValueKind::ClassReference;
+        argument.guid = binding.typeArgument;
+        if (auto set = invocation.SetArgument(*registry_, access_, 0, argument); !set) {
+            return Fault(call, binding, "set the type argument", set.Error());
+        }
+
+        firstParameter = 1;
+    }
+
+    for (usize index = firstParameter; index < schema.parameters.Size(); ++index) {
         // 수학 미러 인자는 C++ 형식별 변환으로 frame 칸에 넣는다(12절 EI2f4).
         if (const script_math::MathMirror* mirror = MirrorOf(schema.parameters[index].value)) {
             double values[MaxValueSlots] = {};
@@ -1862,6 +1917,18 @@ sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
     FieldValue result(*allocator_);
     if (auto read = invocation.ReadResult(result); !read) {
         return Fault(call, binding, "read the result", read.Error());
+    }
+
+    // null 금지 결과(ScriptNonNull)가 null이거나 이 호출에 보이지 않으면 계약 위반이다(19.7절
+    // f2c-D4 — 스크립트는 `T`로 받았다).
+    if (binding.nonNull) {
+        auto encoded = ToVm(result.reference);
+        if (encoded && (encoded.Value() == 0 || !Observable(encoded.Value()))) {
+            lastFault_ = ErrorCode::NotFound;
+            Log::Error(LogScriptHost, "'{Member}' returned null, but the script expects a value",
+                       binding.name);
+            return sparks::VmFaultKind::ContractViolation;
+        }
     }
 
     return Reported(WriteResult(call, schema.result.value, result), binding.name,

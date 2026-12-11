@@ -50,7 +50,7 @@ struct SkinnedMeshLodInfo {
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
         : bones(allocator), renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
-          inverseBindMatrices(allocator), perPolySlotMaterials(allocator) {
+          inverseBindMatrices(allocator), slotBodyMaterials(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -91,10 +91,10 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     bool perPolyCollisionEnabled = false;
     SharedPtr<const SkeletalMeshPerPolySource> perPolyCollision;
     TriangleMeshDeferral perPolyDeferral = TriangleMeshDeferral::None;
-    // per-poly 원천이 있을 때 슬롯 머티리얼마다 물리 재질 값이다(PhysicsModule 9.9.1절 PH9e2b2 —
-    // 삼각형 재질·body 대체 재질, 정적 메시 슬롯 재질과 같은 규칙). 원천이 없거나 registry가
-    // 없으면 비어 있다(그때 슬롯은 기본 재질).
-    Array<BodyMaterial> perPolySlotMaterials;
+    // 슬롯 머티리얼마다 물리 재질 값이다(PhysicsModule 9.9.12절 PH9e13a — 뼈 body·per-poly body
+    // 대체 재질은 슬롯 0, per-poly 삼각형 재질은 그 슬롯, 정적 메시 슬롯 재질과 같은 규칙).
+    // registry가 없으면 비어 있다(그때 슬롯은 기본 재질).
+    Array<BodyMaterial> slotBodyMaterials;
 };
 
 // 메시·스켈레톤에서 공유 사본을 채운다(38.5절). package는 렌더 몫 bulk를 읽을 outermost

@@ -513,6 +513,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
             if (entry.kind == BytecodeRefKind::NativeFunction && entry.detail != NoBytecodeIndex &&
                 entry.detail < count) {
                 request.typeArgument = module.String(module.refs[entry.detail].name);
+                request.typeArgumentId = module.refs[entry.detail].id;
             }
         }
 

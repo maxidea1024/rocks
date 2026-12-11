@@ -39,6 +39,10 @@ constexpr double HsvBranchlessEpsilon = 1.0e-10;
 constexpr double SubsurfaceDualSpecularOpacityThreshold = 0.1;
 constexpr double SubsurfaceDualSpecularFadeScale = 10.0;
 constexpr double SubsurfaceMaxDualSpecularRoughness = 2.0;
+// UE ApproximateHG(ShadingModels.ush:568–577)의 등방 위상 정규화 값과 분모 하한이다(셰이더
+// DirectLighting.rsh와 같다).
+constexpr double ApproximateHgIsotropicPhase = 0.5;
+constexpr double ApproximateHgMinDenominator = 1e-5;
 // Rec.709 휘도 가중이다(Color/ColorSpaces.rsh Rec709LuminanceWeights).
 constexpr double LuminanceRed = 0.2126390059;
 constexpr double LuminanceGreen = 0.7151686788;
@@ -440,10 +444,54 @@ Vec3d DiffuseBurley2012(const Vec3d& diffuseColor, double roughness, double NoV,
     return diffuseColor * (fdV * fdL / Pi);
 }
 
-// UE SubsurfaceProfileBxDF(셰이더 ForwardSubsurfaceProfileBxDF — 투과 없음)다.
+// HLSL refract(i, n, eta)다(전반사면 0).
+Vec3d Refract(const Vec3d& incident, const Vec3d& normal, double eta) noexcept {
+    const double cosine = Dot(normal, incident);
+    const double k = 1.0 - eta * eta * (1.0 - cosine * cosine);
+    if (k < 0.0) {
+        return Vec3d();
+    }
+
+    return incident * eta - normal * (eta * cosine + platform::PlatformMath::Sqrt(k));
+}
+
+// UE ApproximateHG(셰이더 ApproximateHg)다.
+double ApproximateHg(double cosJ, double g) noexcept {
+    const double gcos = 1.0 - g * cosJ;
+    return ApproximateHgIsotropicPhase * (1.0 - g * g) /
+           math::Max(ApproximateHgMinDenominator, gcos * gcos);
+}
+
+// 광학 깊이의 투과 profile 색이다(셰이더 SubsurfaceTransmissionProfile — texel 중심 기준 위치의
+// 가로 두 texel lerp, 마지막 칸에서 자름).
+Vec3d TransmissionProfile(const ReferenceSurface& surface, double opticalDepth) noexcept {
+    constexpr uint32 last = render::SubsurfaceTransmissionProfileSize - 1;
+    const double position = math::Clamp(
+        opticalDepth / render::SubsurfaceMaxTransmissionProfileDistance * static_cast<double>(last),
+        0.0, static_cast<double>(last));
+    const double left = math::Floor(position);
+    const uint32 leftIndex = static_cast<uint32>(left);
+    const uint32 rightIndex = math::Min(leftIndex + 1, last);
+    return Lerp(surface.subsurfaceTransmissionProfile[leftIndex],
+                surface.subsurfaceTransmissionProfile[rightIndex], position - left);
+}
+
+// UE SubsurfaceProfileBxDF(셰이더 ForwardSubsurfaceProfileBxDF)다. transmissionActive면 투과
+// 항(32.6.19절 — encodedOpticalDepth는 그림자 y)을 NoL과 관계없이 만든다.
 Terms SubsurfaceProfileTerms(const ReferenceSurface& surface, const Shading& shading,
-                             const Vec3d& N, const Vec3d& V, const AreaLight& area) noexcept {
+                             const Vec3d& N, const Vec3d& V, const AreaLight& area,
+                             bool transmissionActive, double encodedOpticalDepth) noexcept {
     Terms terms;
+    if (transmissionActive) {
+        const ReferenceTransmissionParams& params = surface.subsurfaceTransmissionParams;
+        const double opticalDepth =
+            (1.0 - encodedOpticalDepth) * render::SubsurfaceMaxTransmissionProfileDistance;
+        const Vec3d refractedV = Refract(V, N * -1.0, params.oneOverIor);
+        const double phase =
+            ApproximateHg(Dot(area.specularL * -1.0, refractedV), params.scatteringDistribution);
+        terms.transmission = TransmissionProfile(surface, opticalDepth) * (area.falloff * phase);
+    }
+
     if (!(area.NoL > 0.0)) {
         return terms;
     }
@@ -613,9 +661,15 @@ ReferenceLightSplit ReferenceLightContributionSplit(
     case ShadingModel::Cloth:
         terms = ClothTerms(surface, shading, normal, toCamera, area);
         break;
-    case ShadingModel::SubsurfaceProfile:
-        terms = SubsurfaceProfileTerms(surface, shading, normal, toCamera, area);
+    case ShadingModel::SubsurfaceProfile: {
+        // 투과 광원(그림자 광원만 — 칸 5 표지, point는 RS9b2c2 전까지 0)이다(32.6.19절).
+        const bool transmissionActive = surface.subsurfaceProfileTransmission &&
+                                        light.transmission && light.castShadows &&
+                                        light.kind != render::RenderLightKind::Point;
+        terms = SubsurfaceProfileTerms(surface, shading, normal, toCamera, area, transmissionActive,
+                                       shadow.transmission);
         break;
+    }
     default:
         terms = DefaultLitTerms(shading, normal, toCamera, area);
         break;
@@ -642,6 +696,16 @@ Vec3d ReferenceLightContribution(const ReferenceSurface& surface, const Vec3d& p
 
 double ReferenceLuminance(const Vec3d& linearRgb) noexcept {
     return linearRgb.x * LuminanceRed + linearRgb.y * LuminanceGreen + linearRgb.z * LuminanceBlue;
+}
+
+double ReferenceSubsurfaceOpticalDepth(double stored, double receiver, double extinction,
+                                       double normalScale) noexcept {
+    const double opticalDepth = (receiver - stored) * extinction;
+    const double adjusted = opticalDepth > 0.0 ? opticalDepth + normalScale
+                                               : math::Max(0.0, opticalDepth + normalScale);
+    return math::Clamp(math::Abs(adjusted), static_cast<double>(render::SubsurfaceOpticalDepthMin),
+                       static_cast<double>(render::SubsurfaceOpticalDepthMax)) +
+           render::SubsurfaceOpticalDepthOffset;
 }
 
 Vec3d ReferenceSubsurfaceRecombine(const Vec3d& color, double alpha,

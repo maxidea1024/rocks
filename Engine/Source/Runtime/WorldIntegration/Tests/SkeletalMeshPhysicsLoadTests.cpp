@@ -9,13 +9,21 @@
 #include <Core/Diagnostics/RuntimeLogSink.h>
 #include <EngineAssets/ComponentAssetLoader.h>
 #include <EngineAssets/ComponentAssetSlots.h>
+#include <Material/Material.generated.h>
+#include <Material/MaterialBase.generated.h>
 #include <Physics/PhysicsSettings.h>
 #include <Physics/PhysicsShapeCook.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.generated.h>
+#include <PhysicsAssets/PhysicalMaterial.h>
 #include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
 #include <PhysicsAssets/SimpleCollision.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
+#include <World/Physics/HitResult.h>
+#include <World/Physics/QueryFilter.h>
+#include <World/Physics/QueryParams.h>
+#include <World/Physics/WorldCollision.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 // skinned 메시 로더 경로의 physics asset 시험이다(Docs/Design/PhysicsModule 9.5절 구현(PH9e1)).
@@ -38,7 +46,10 @@ constexpr double LoadFrameSeconds = 1.0 / 60.0;
 // PhysicsCookedCount·PhysicsCookedEmpty: hand body 하나에 정육면체 convex와 쿠킹 hull(9.9.3절 PH9e4
 // — Stale은 형식 libraryPatch가 다르고, Count는 같은 ref 둘, Empty는 빈 ref 하나다). MeshTwin:
 // PhysicsRagdoll을 참조하는 다른 메시. MeshCookedA·MeshCookedB: PhysicsCookedHull을 참조하는 메시
-// 둘(9.9.3절 PH9e4c — 객체마다 사본 하나).
+// 둘(9.9.3절 PH9e4c — 객체마다 사본 하나). PhysicalSlot: 물리 재질. MaterialSlot: PhysicalSlot을
+// 물리 재질로 둔 머티리얼. MeshSlotMaterial: PhysicsRagdoll과 슬롯 0 머티리얼 MaterialSlot을
+// 참조하는 메시(9.9.12절 PH9e13a). PhysicsBodyOverride: PhysicsRagdoll과 같되 arm body override가
+// PhysicalSlot. MeshBodyOverride: PhysicsBodyOverride를 참조하는 메시(PH9e13b).
 constexpr uint64 SkeletonPackage = 51;
 constexpr uint64 PhysicsRagdoll = 52;
 constexpr uint64 PhysicsHand = 53;
@@ -51,7 +62,12 @@ constexpr uint64 PhysicsCookedEmpty = 59;
 constexpr uint64 MeshTwin = 60;
 constexpr uint64 MeshCookedA = 61;
 constexpr uint64 MeshCookedB = 62;
-constexpr usize PackageCount = 12;
+constexpr uint64 PhysicalSlot = 63;
+constexpr uint64 MaterialSlot = 64;
+constexpr uint64 MeshSlotMaterial = 65;
+constexpr uint64 PhysicsBodyOverride = 66;
+constexpr uint64 MeshBodyOverride = 67;
+constexpr usize PackageCount = 17;
 // 쿠킹 hull 정육면체 반폭(cm)과 점 수다.
 constexpr double CookedHullHalf = 3.0;
 constexpr usize CookedHullCorners = 8;
@@ -63,6 +79,13 @@ constexpr usize RagdollConstraints = 1;
 constexpr int32 LoadBoneCount = 3;
 // 패키지 path 순서(AddFile 순 — 위 id 순)에서 PhysicsHand의 자리다.
 constexpr usize PhysicsHandFile = 2;
+// MaterialSlot의 자리다.
+constexpr usize MaterialSlotFile = 13;
+// PhysicalSlot의 자리다.
+constexpr usize PhysicalSlotFile = 12;
+// 물리 재질 PhysicalSlot의 표면 번호와 뼈 위에서 아래로 쏘는 trace 높이(cm)다.
+constexpr uint8 SlotSurface = 7;
+constexpr double LoadTraceReach = 50.0;
 // World 시험 문맥과 고정 스텝(초당 60, 최대 0.25초, 프레임당 최대 8스텝)이다.
 constexpr uint64 LoadWorldContext = 0x534b4c4f4144ull;
 constexpr double LoadMaxFrameSeconds = 0.25;
@@ -307,7 +330,7 @@ struct SkinnedLoadRig {
 
         ObjectRegistry& registry = *source;
         const ObjectHandle handle = out;
-        const bool ragdoll = id == PhysicsRagdoll;
+        const bool ragdoll = id == PhysicsRagdoll || id == PhysicsBodyOverride;
         const bool filled = asset_test::WithBorrow<PhysicsAsset>(
             registry, handle, [&](PhysicsAsset& asset) noexcept {
                 const StringView bones[] = {"root", "arm"};
@@ -326,6 +349,11 @@ struct SkinnedLoadRig {
                     CollisionSphere sphere;
                     sphere.radius = LoadBodyRadius;
                     if (!body.geometry.spheres.TryPushBack(sphere)) {
+                        return false;
+                    }
+
+                    if (id == PhysicsBodyOverride && index == 1 &&
+                        !body.settings.physMaterialOverride.TryAssign(FixedId(PhysicalSlot), {})) {
                         return false;
                     }
                 }
@@ -422,7 +450,36 @@ struct SkinnedLoadRig {
         return AddFile(id, asset_test::Write(allocator, *source, packages[slot].Handle(), options));
     }
 
-    // 메시 패키지다(스켈레톤 hard 참조, physics가 null이 아니면 그 physics asset hard 참조).
+    // 물리 재질 패키지(PhysicalSlot — 표면 SlotSurface)와 그것을 물리 재질로 둔 머티리얼 패키지
+    // (MaterialSlot)다.
+    bool AddSlotMaterials() noexcept {
+        ObjectRegistry& registry = *source;
+        const ObjectHandle physical = NewAsset<PhysicalMaterial>(PhysicalSlot, 12);
+        if (physical.IsNull() ||
+            !asset_test::WithBorrow<PhysicalMaterial>(registry, physical,
+                                                      [](PhysicalMaterial& value) noexcept {
+                                                          value.surfaceType = SlotSurface;
+                                                          return true;
+                                                      }) ||
+            !WritePackage(PhysicalSlot, 12)) {
+            return false;
+        }
+
+        slotMaterial = NewAsset<rocks::Material>(MaterialSlot, 13);
+        return !slotMaterial.IsNull() &&
+               asset_test::WithBorrow<rocks::Material>(
+                   registry, slotMaterial,
+                   [&](rocks::Material& value) noexcept {
+                       return registry
+                           .SetReference(registry.OwnerAccess(), slotMaterial,
+                                         value.physicalMaterial, physical)
+                           .IsOk();
+                   }) &&
+               WritePackage(MaterialSlot, 13);
+    }
+
+    // 메시 패키지다(스켈레톤 hard 참조, physics가 null이 아니면 그 physics asset hard 참조,
+    // MeshSlotMaterial이면 슬롯 0 머티리얼 MaterialSlot hard 참조).
     bool AddMesh(uint64 id, usize slot, ObjectHandle physics) noexcept {
         const ObjectHandle mesh = NewAsset<SkeletalMesh>(id, slot);
         if (mesh.IsNull()) {
@@ -434,6 +491,15 @@ struct SkinnedLoadRig {
             asset_test::WithBorrow<SkeletalMesh>(registry, mesh, [&](SkeletalMesh& value) noexcept {
                 if (!FillBones(value.bones) || !registry.SetReference(registry.OwnerAccess(), mesh,
                                                                       value.skeleton, skeleton)) {
+                    return false;
+                }
+
+                if (id == MeshSlotMaterial &&
+                    (!registry.AddElement(registry.OwnerAccess(), mesh, value.materialSlots) ||
+                     !registry
+                          .SetElementReference(registry.OwnerAccess(), mesh, value.materialSlots, 0,
+                                               value.materialSlots[0].material, slotMaterial)
+                          .IsOk())) {
                     return false;
                 }
 
@@ -453,7 +519,10 @@ struct SkinnedLoadRig {
             !AddCookedPhysics(PhysicsCookedHull, 5) || !AddCookedPhysics(PhysicsStaleHull, 6) ||
             !AddCookedPhysics(PhysicsCookedCount, 7) || !AddCookedPhysics(PhysicsCookedEmpty, 8) ||
             !AddMesh(MeshTwin, 9, ragdollPhysics) || !AddMesh(MeshCookedA, 10, cookedPhysics) ||
-            !AddMesh(MeshCookedB, 11, cookedPhysics)) {
+            !AddMesh(MeshCookedB, 11, cookedPhysics) || !AddSlotMaterials() ||
+            !AddMesh(MeshSlotMaterial, 14, ragdollPhysics) ||
+            !AddPhysics(PhysicsBodyOverride, 15, overridePhysics) ||
+            !AddMesh(MeshBodyOverride, 16, overridePhysics)) {
             return false;
         }
 
@@ -589,10 +658,11 @@ struct SkinnedLoadRig {
         return value;
     }
 
-    // 지연 Spawn한 actor에 SkeletalMeshComponent를 붙여 메시와 override(0이면 없음)를 정하고
-    // FinishSpawning한다(등록이 요청한다). 물리 상태 생성 통지를 센다.
-    bool Spawn(uint64 mesh, uint64 physicsOverride, ObjectHandle& actor,
-               ObjectHandle& component) noexcept {
+    // 지연 Spawn한 actor에 SkeletalMeshComponent를 붙여 메시와 override(0이면 없음)·슬롯 0 override
+    // 머티리얼(0이면 없음)을 정하고 FinishSpawning한다(등록이 요청한다). 물리 상태 생성 통지를
+    // 센다.
+    bool Spawn(uint64 mesh, uint64 physicsOverride, ObjectHandle& actor, ObjectHandle& component,
+               uint64 material0 = 0) noexcept {
         auto spawned = world->SpawnActorDeferred<EmptyActor>();
         if (!spawned) {
             return false;
@@ -607,6 +677,7 @@ struct SkinnedLoadRig {
         component = added.Value();
         const SoftObjectRef<SkinnedAsset> meshRef = Soft<SkinnedAsset>(mesh);
         const SoftObjectRef<PhysicsAsset> overrideRef = Soft<PhysicsAsset>(physicsOverride);
+        const SoftObjectRef<MaterialBase> materialRef = Soft<MaterialBase>(material0);
         auto configured = world->With<SkeletalMeshComponent>(
             component, [&](SkeletalMeshComponent& target) noexcept {
                 (void)target.componentPhysicsStateChanged.TryAddLambda(
@@ -617,7 +688,8 @@ struct SkinnedLoadRig {
                         }
                     });
                 return target.SetSkinnedAsset(meshRef).IsOk() &&
-                       target.SetPhysicsAsset(overrideRef).IsOk();
+                       target.SetPhysicsAsset(overrideRef).IsOk() &&
+                       (material0 == 0 || target.SetMaterial(0, materialRef).IsOk());
             });
         return configured && configured.Value() && world->FinishSpawning(actor).IsOk();
     }
@@ -655,6 +727,20 @@ struct SkinnedLoadRig {
         return viewed ? viewed.Value() : PhysicsView{};
     }
 
+    // 뼈 x 자리를 위에서 아래로 질의해 맞힌 물리 재질 표면 번호다(못 맞히면 거짓).
+    bool TraceSurface(double x, uint8& surface) noexcept {
+        QueryParams params;
+        params.returnPhysicalMaterial = true;
+        HitResult hit;
+        if (!LineTraceFirst(*world, Vec3d(x, 0.0, LoadTraceReach), Vec3d(x, 0.0, -LoadTraceReach),
+                            QueryFilter::ByChannel(CollisionChannel::Visibility), params, hit)) {
+            return false;
+        }
+
+        surface = hit.surfaceType;
+        return true;
+    }
+
     bool Playing(ObjectHandle actor) noexcept {
         auto state = world->GetActorState(actor);
         return state && state.Value() == ActorState::Playing;
@@ -679,6 +765,8 @@ struct SkinnedLoadRig {
     ObjectHandle ragdollPhysics;
     ObjectHandle handPhysics;
     ObjectHandle cookedPhysics;
+    ObjectHandle slotMaterial;
+    ObjectHandle overridePhysics;
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
@@ -1072,6 +1160,79 @@ TEST(SkeletalPhysicsLoad_CookedSharedAcrossMeshes) {
     REQUIRE(one.physics != nullptr && one.physics == two.physics);
     CHECK(one.liveBodies == HandBodies && two.liveBodies == HandBodies);
     CHECK(rig.world->GetPhysicsScene()->Stats().sharedShapes == 1u);
+}
+
+// 메시 슬롯 0 머티리얼의 물리 재질을 per-poly가 아닌 메시도 읽는다(9.9.12절 PH9e13a): body 재질이
+// 없는 뼈 body(root·arm)가 그 재질(표면 SlotSurface)이다.
+TEST(SkeletalPhysicsLoad_SlotMaterial) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshSlotMaterial, 0, actor, mesh));
+    REQUIRE(rig.Settle());
+    const PhysicsView view = rig.View(mesh);
+    REQUIRE(view.mesh != nullptr && view.liveBodies == RagdollBodies);
+    REQUIRE(!view.mesh->slotBodyMaterials.IsEmpty());
+    CHECK(view.mesh->slotBodyMaterials[0].surfaceType == SlotSurface);
+    uint8 surface = 0;
+    CHECK(rig.TraceSurface(0.0, surface) && surface == SlotSurface);
+    CHECK(rig.TraceSurface(LoadBoneSpacing, surface) && surface == SlotSurface);
+}
+
+// 래그돌도 override 머티리얼 물리 재질을 기다린다(9.9.12절 — 정적 메시와 같다): 머티리얼 읽기만
+// 쥐어 메시가 먼저 오게 하면 body가 없고 Actor도 시작하지 않는다. 머티리얼이 오면 body를 한 번
+// 만들고 뼈 body가 그 물리 재질이다.
+TEST(SkeletalPhysicsLoad_OverrideMaterialSettles) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    rig.io.hold = true;
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshWithPhysics, 0, actor, mesh, MaterialSlot));
+    REQUIRE(rig.SettleExcept(rig.paths[MaterialSlotFile].View()));
+    PhysicsView view = rig.View(mesh);
+    CHECK(view.mesh != nullptr && !view.meshPending);
+    CHECK(view.bodies == 0 && PhysicsLoadReceived::created == 0);
+    rig.Frames(1);
+    CHECK(!rig.Playing(actor));
+
+    rig.io.hold = false;
+    REQUIRE(rig.Settle());
+    view = rig.View(mesh);
+    CHECK(view.liveBodies == RagdollBodies && PhysicsLoadReceived::created == 1);
+    uint8 surface = 0;
+    CHECK(rig.TraceSurface(LoadBoneSpacing, surface) && surface == SlotSurface);
+    rig.Frames(1);
+    CHECK(rig.Playing(actor));
+}
+
+// physics asset body override를 기다린다(9.9.12절 PH9e13b): override 물리 재질 읽기만 쥐면 메시와
+// physics asset이 와도 body가 없고 Actor가 시작하지 않는다. 오면 body를 한 번 만들고 arm만 그
+// 재질(표면 SlotSurface)이다.
+TEST(SkeletalPhysicsLoad_BodyOverrideSettles) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    rig.io.hold = true;
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshBodyOverride, 0, actor, mesh));
+    REQUIRE(rig.SettleExcept(rig.paths[PhysicalSlotFile].View()));
+    PhysicsView view = rig.View(mesh);
+    CHECK(view.mesh != nullptr && view.physics != nullptr);
+    CHECK(view.bodies == 0 && PhysicsLoadReceived::created == 0);
+    rig.Frames(1);
+    CHECK(!rig.Playing(actor));
+
+    rig.io.hold = false;
+    REQUIRE(rig.Settle());
+    view = rig.View(mesh);
+    CHECK(view.liveBodies == RagdollBodies && PhysicsLoadReceived::created == 1);
+    uint8 surface = 0;
+    CHECK(rig.TraceSurface(LoadBoneSpacing, surface) && surface == SlotSurface);
+    CHECK(rig.TraceSurface(0.0, surface) && surface != SlotSurface);
+    rig.Frames(1);
+    CHECK(rig.Playing(actor));
 }
 
 } // namespace rocks::test::skeletal_mesh_physics_load_tests_file

@@ -32,6 +32,9 @@ struct VmBindRequest {
     StringView literal;        // Literal의 글자(`"Game.Door"`의 내용)
     StringView namedArguments; // Literal의 이름 지정 인자 표(`이름=bank글자;…`, 없으면 빈 글자)
     StringView typeArgument;   // 타입 인자를 단 호출의 첫 타입 인자 이름(`Find<Hp>` → `Hp`)
+    // 그 타입 인자 Type 참조의 ID다(BytecodeRef::id — Sparks 클래스는 manifest TypeId, 발급 대기는
+    // 0, ScriptRuntime 19.7절 f2c-D2). host가 generic 엔진 함수의 첫 ClassRef 인자로 넣는다.
+    BytecodeStableId typeArgumentId{};
     // 엔진 선언 참조의 선언 ID와 주인 TypeId(BytecodeRef::id·owner — 형식 8, Sparks 선언은 0).
     BytecodeStableId id{};
     BytecodeStableId owner{};

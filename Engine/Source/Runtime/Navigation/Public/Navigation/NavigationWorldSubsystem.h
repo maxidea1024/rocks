@@ -2,6 +2,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/TypeKey.h>
+#include <Navigation/NavRuntimeGeneration.h>
 #include <Navigation/NavAgentConfig.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavMesh.h>
@@ -76,6 +77,11 @@ public:
         return areas_;
     }
 
+    // 실행 중 갱신 방식이다(NavigationSettings::runtimeGeneration — Editor World는 늘 Dynamic).
+    NavRuntimeGeneration RuntimeGeneration() const noexcept {
+        return runtimeGeneration_;
+    }
+
     // Rebuild가 형상을 모아 지은 횟수다(시험·진단 — 경계 volume이 없어 비운 것도 센다).
     uint64 BuildCount() const noexcept {
         return buildCount_;
@@ -111,7 +117,10 @@ private:
     // 지원 agent가 없을 때(Initialize 전·Deinitialize 뒤) 질의가 쓰는 빈 navmesh다.
     NavMesh empty_;
     uint64 buildCount_ = 0;
+    NavRuntimeGeneration runtimeGeneration_ = NavRuntimeGeneration::Static;
     bool skipHeightCheck_ = false;
+    // Static에서 바뀜을 버린 것을 알렸다(처음 한 번 Info).
+    bool staticNoticeLogged_ = false;
     bool built_ = false;
     bool dirty_ = false;
     bool warnedUnknownName_ = false;
