@@ -82,13 +82,20 @@ inline constexpr rocks::uint32 SubsurfaceTransmissionInstanceCount = SubsurfaceP
 inline constexpr rocks::uint32 SubsurfaceTransmissionScatterOff = 0;
 inline constexpr rocks::uint32 SubsurfaceTransmissionScatterOn = 1;
 inline constexpr rocks::uint32 SubsurfaceTransmissionDeferredViews = 2;
-// 투과 프레임 장면 색 자리다(ShadingModelSceneReadback::transmissionOn·transmissionOff): Forward+,
-// 산란 끔 Deferred, 산란 켬 Deferred의 재합성 전·뒤.
+// 투과 프레임 장면 색
+// 자리다(SubsurfaceTransmissionCase::on·ShadingModelSceneReadback::transmissionOff): Forward+, 산란
+// 끔 Deferred, 산란 켬 Deferred의 재합성 전·뒤.
 inline constexpr rocks::uint32 TransmissionTargetForward = 0;
 inline constexpr rocks::uint32 TransmissionTargetDeferred = 1;
 inline constexpr rocks::uint32 TransmissionTargetScatterLit = 2;
 inline constexpr rocks::uint32 TransmissionTargetScatterFinal = 3;
 inline constexpr rocks::uint32 TransmissionTargetCount = 4;
+// 투과 대조 경우다(32.6.19절 directional, 32.7절 spot·point).
+inline constexpr rocks::uint32 TransmissionCaseDirectional = 0;
+inline constexpr rocks::uint32 TransmissionCaseSpot = 1;
+inline constexpr rocks::uint32 TransmissionCasePoint = 2;
+inline constexpr rocks::uint32 TransmissionCaseCount = 3;
+
 // 장면 I의 등록 profile 수(A·B)다.
 inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 2;
 inline constexpr double SubsurfaceProfileCubeBaseColor[3] = {0.7, 0.6, 0.5};
@@ -130,6 +137,22 @@ struct ShadingModelPixel {
     double thickness = 0.0;
 };
 
+// 투과 경우 하나의 readback이다: 그렸는가, 그 경우의 판 localToWorld, 판까지 넣은 CPU 기하, 투과
+// 광원, Deferred view 둘(SubsurfaceTransmission* 순)의 GPU 광원 데이터(forwardLightData — 그림자
+// view 데이터 포함, 셰이더가 읽는 값 그대로), 그림자 view 설정(저장 깊이의 depth bias·slope 재현 —
+// Renderer::Shadows().views), 투과 켬 장면 색(TransmissionTarget* 순)이다.
+struct SubsurfaceTransmissionCase {
+    explicit SubsurfaceTransmissionCase(rocks::Allocator& allocator) noexcept;
+
+    bool present = false;
+    rocks::Mat4d plate;
+    rocks::Array<ShadingModelPixel> pixels;
+    rocks::render::RenderLightDesc light;
+    rocks::Array<rocks::render::ShadowViewSetup> shadowViews;
+    rocks::Array<rocks::shader::ShaderFloat4> lightData[SubsurfaceTransmissionDeferredViews];
+    rocks::Array<rocks::uint8> on[TransmissionTargetCount];
+};
+
 // 장면 G 실행 하나(depth prepass 켬)의 readback이다. 색은 RGBA16Float, GBuffer B·D는
 // RGBA8Unorm이다.
 struct ShadingModelSceneReadback {
@@ -140,13 +163,9 @@ struct ShadingModelSceneReadback {
           indirectGbufferB(allocator), indirectGbufferC(allocator), indirectGbufferD(allocator),
           skyCube(allocator), skyIrradiance(allocator), subsurfaceAtlas(allocator),
           directScatterLit(allocator), directScatterFinal(allocator), indirectScatterLit(allocator),
-          indirectScatterFinal(allocator), transmissionPixels(allocator),
-          transmissionShadowViews(allocator),
-          transmissionLightData{rocks::Array<rocks::shader::ShaderFloat4>(allocator),
-                                rocks::Array<rocks::shader::ShaderFloat4>(allocator)},
-          transmissionOn{
-              rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
-              rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          indirectScatterFinal(allocator), transmissionCases{SubsurfaceTransmissionCase(allocator),
+                                                             SubsurfaceTransmissionCase(allocator),
+                                                             SubsurfaceTransmissionCase(allocator)},
           transmissionOff{
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
@@ -224,23 +243,15 @@ struct ShadingModelSceneReadback {
     bool recombineAfterLighting = false;
     bool atmosphereAfterRecombine = false;
     bool fogAfterAtmosphere = false;
-    // 장면 I 투과 프레임(32.6.19절 RS9b2c1 — sky light를 끄고 얇은 profile 판과 투과 directional을
-    // 더한 프레임)이다: 그렸는가, 큐브 다섯과 판(SubsurfaceTransmissionPlate)의 localToWorld,
-    // 판까지 넣은 CPU 기하, 투과 광원(켬), Deferred view 둘(SubsurfaceTransmission* 순)의 GPU 광원
-    // 데이터(forwardLightData — 그림자 view 데이터 포함, 셰이더가 읽는 값 그대로)와 view 번호,
-    // 그림자 view 설정(저장 깊이의 depth bias·slope 재현 — Renderer::Shadows().views), 투과 켬·끔
-    // 프레임의 장면 색(TransmissionTarget* 순 — Forward+, 산란 끔 Deferred, 산란 켬 재합성
-    // 전·뒤)이다.
-    bool transmissionPresent = false;
-    rocks::Mat4d transmissionInstances[SubsurfaceTransmissionInstanceCount];
-    rocks::Array<ShadingModelPixel> transmissionPixels;
-    rocks::render::RenderLightDesc transmissionLight;
-    rocks::Array<rocks::render::ShadowViewSetup> transmissionShadowViews;
-    rocks::Array<rocks::shader::ShaderFloat4>
-        transmissionLightData[SubsurfaceTransmissionDeferredViews];
+    // 장면 I 투과 프레임(32.6.19절 RS9b2c1 directional, 32.7절 RS9b2c2 spot·point — sky light를
+    // 끄고 얇은 profile 판과 투과 광원 하나를 더한 프레임)이다: 경우마다의
+    // readback(TransmissionCase* 순), 큐브 다섯의 localToWorld(판은 경우마다), Deferred view 둘의
+    // view 번호와 view(같은 카메라), directional 투과 끔 프레임의 장면 색(TransmissionTarget*
+    // 순)이다.
+    SubsurfaceTransmissionCase transmissionCases[TransmissionCaseCount];
+    rocks::Mat4d transmissionCubes[SubsurfaceProfileCubeCount];
     rocks::uint32 transmissionViewIndex[SubsurfaceTransmissionDeferredViews] = {};
     rocks::render::RenderView transmissionView;
-    rocks::Array<rocks::uint8> transmissionOn[TransmissionTargetCount];
     rocks::Array<rocks::uint8> transmissionOff[TransmissionTargetCount];
 };
 

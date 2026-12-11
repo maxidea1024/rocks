@@ -125,8 +125,8 @@ public:
 
     // level에서 spawn hook이 펼치지 못해 보관한 배치 원소 수다(Docs/Design/Prefab 16.6a절 — 저장
     // sync가 원래 byte 그대로 다시 내고 RetryFailedPrefabPlacements가 다시 펼친다). 사본을 만들지
-    // 못한 잃음 표지는 세지 않는다. 없어진 Level이면 0이다.
-    usize FailedCount(ObjectHandle level) const noexcept;
+    // 못한 잃음 표지는 세지 않는다. 레코드가 없어진 Level이면 0이다.
+    uint32 FailedCount(ObjectHandle level) const noexcept;
 
     // level의 보관 원소 사본을 instanceGuid GuidLess 순으로 out 끝에 더한다(sync 몫이 추적 기록과
     // 섞어 낸다 — 16.6a절). purpose가 Save이고 그 Level에 잃음 표지가 있으면 그 오류다(Error 로그
@@ -146,12 +146,16 @@ private:
     // spawn hook이 펼치지 못한 배치 원소다(16.6a절).
     struct FailedPlacement {
         ObjectHandle level;
-        // 원소의 instanceGuid다(잃음 표지는 빈 값).
+        // 원소의 instanceGuid다(정렬 열쇠 — 비었거나 같은 값의 원소도 따로 둔다).
         Guid instanceGuid;
-        // 원래 원소 사본(PrefabPlacement)이다. 잃음 표지면 비었다.
+        // 원래 원소 사본(PrefabPlacement)이다.
         InstancedStruct<> element;
-        // 사본을 만들지 못한 오류다(None이면 보관 사본).
-        ErrorCode lost = ErrorCode::None;
+    };
+
+    // 사본을 만들지 못한 원소의 잃음 표지다(Save sync가 그 Level을 거부한다).
+    struct LostPlacement {
+        ObjectHandle level;
+        ErrorCode error = ErrorCode::None;
     };
 
     static Result<uint32> OnSpawn(World& world, ObjectHandle level, Span<const uint32> elements,
@@ -160,9 +164,11 @@ private:
                                Array<InstancedStruct<>>& out, void* user) noexcept;
     // level이 이 World의 Level인지다(레코드가 있음).
     bool LevelAlive(ObjectHandle level) const noexcept;
-    // Level 레코드가 없어진 보관 항목을 지운다(World에 Level 파괴 통지가 없다 — 16.6a절).
+    // Level 레코드가 없어진 보관 항목·잃음 표지를 지운다(World에 Level 파괴 통지가 없다 —
+    // 16.6a절).
     void PruneFailed() noexcept;
-    // level의 index 원소를 보관한다(사본을 만들지 못하면 Error 로그 뒤 잃음 표지).
+    // level의 index 원소를 보관한다(사본을 만들지 못하면 Error 로그 뒤 잃음 표지). 다시 시도 중에
+    // 불리면 계약 위반이다(다시 시도가 쥔 보관 원소가 옮겨진다 — Error 로그 뒤 platform::Fatal).
     void KeepFailed(World& world, ObjectHandle level, uint32 index) noexcept;
 
     Allocator& allocator_;
@@ -170,10 +176,14 @@ private:
     PrefabPlacementArchetypes archetypes_;
     PrefabPlacementSyncHook sync_;
     PrefabPlacementStats stats_;
-    // 보관 배치다(instanceGuid GuidLess 순 — 16.6a절).
+    // 보관 배치다(instanceGuid GuidLess 순, 같은 Guid는 넣은 순 — 16.6a절).
     Array<FailedPlacement> failed_;
+    // 잃음 표지다(순서 없음).
+    Array<LostPlacement> lost_;
     // sync 몫 실행 깊이다(0이 아니면 SetSync Busy·ClearSync Fatal).
     uint32 syncing_ = 0;
+    // RetryFailedPrefabPlacements 깊이다(0이 아니면 KeepFailed Fatal).
+    uint32 retrying_ = 0;
     bool bound_ = false;
 };
 
@@ -211,7 +221,7 @@ SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
 // 사용 예:
 //   auto remaining = RetryFailedPrefabPlacements(placements, level);
 //
-// 오류: 이 World의 Level이 아님 StaleHandle.
+// 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Level Destroyed(World::CheckPlacementLevel).
 ROCKS_PREFAB_API Result<uint32> RetryFailedPrefabPlacements(PrefabLevelPlacements& placements,
                                                             ObjectHandle level) noexcept;
 

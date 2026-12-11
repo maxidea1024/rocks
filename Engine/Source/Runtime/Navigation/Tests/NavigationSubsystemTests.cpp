@@ -312,12 +312,14 @@ public:
     uint32 mismatches = 0;
 };
 
-// Static이 바뀜을 버린 Info 수다.
-class StaticNoticeCounter final : public RuntimeLogSink {
+// 따라가지 않는 바뀜을 버린 Info 수다(needle은 갱신 방식 문구).
+class IgnoredChangeCounter final : public RuntimeLogSink {
 public:
+    explicit IgnoredChangeCounter(const char* needle) noexcept : needle_(needle) {
+    }
+
     Result<void> Write(const LogEvent& event) noexcept override {
-        if (event.level == LogLevel::Info &&
-            Contains(event.message, "runtimeGeneration is Static")) {
+        if (event.level == LogLevel::Info && Contains(event.message, needle_)) {
             ++notices;
         }
 
@@ -325,6 +327,9 @@ public:
     }
 
     uint32 notices = 0;
+
+private:
+    const char* needle_;
 };
 
 struct AgentNames {
@@ -800,7 +805,7 @@ bool SetWalkerBlock(World& world, ObjectHandle box, CollisionResponse response) 
 TEST(NavSubsystem_StaticIgnoresChanges) {
     // 기본 Static(2.5절): Game World는 BeginPlay에 한 번 짓고 바뀜을 따라가지 않는다. 빌드 뒤 버린
     // 바뀜은 처음 한 번 Info다.
-    StaticNoticeCounter counter;
+    IgnoredChangeCounter counter("runtimeGeneration is Static");
     SystemAllocator logAllocator;
     LogSystemConfig logConfig;
     logConfig.mode = LogMode::Manual;
@@ -1034,6 +1039,15 @@ TEST(NavSubsystem_ObstacleMoveRebuildsOnTick) {
 
 TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     // DynamicModifiersOnly(2.5절): 형상 바뀜은 짓지 않고 장애물·modifier volume 바뀜만 짓는다.
+    // 버린 형상 바뀜은 처음 한 번 Info다(NV4a3a 재확인 L2).
+    IgnoredChangeCounter counter("runtimeGeneration is DynamicModifiersOnly");
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
     SubsystemFixture fixture{StringView(ModifiersOnlyLayer)};
     REQUIRE(fixture.registered);
     REQUIRE(fixture.synced);
@@ -1057,6 +1071,8 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     CHECK(navigation->PendingTileCount() == 0u);
     CHECK(!IsTracked(world, bridge));
     CHECK(!Crosses(*navigation));
+    (void)logs.Pump();
+    CHECK(counter.notices == 1u);
     TileRebuilds rebuilds;
     REQUIRE(world.With<BoxComponent>(
         box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(true); }));
@@ -1085,6 +1101,8 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     CHECK(!Crosses(*navigation));
     CHECK(
         !navigation->AgentNavMesh(0).ProjectPoint(Vec3d(-120.0, 90.0, 0.0), Vec3d(5.0, 5.0, 50.0)));
+    (void)logs.Pump();
+    CHECK(counter.notices == 1u);
 }
 
 TEST(NavSubsystem_RotatedMoveMatchesFull) {

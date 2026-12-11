@@ -210,7 +210,14 @@ TEST(PrefabPlacement_FailedSpawnRetried) {
     CHECK(spawned.Value() == 1);
     CHECK(side.placements->FailedCount(destroyed) == 1);
     CHECK(side.placements->FailedCount(side.level) == 0);
+    // Actor가 남은 Level은 파괴를 요청해도 Settle까지 파괴 대기다(빈 Level은 바로 회수된다).
+    SpawnParams resident;
+    resident.level = destroyed;
+    REQUIRE(side.world->SpawnActor<SubobjectActor>(resident));
     REQUIRE(side.world->DestroyLevel(destroyed));
+    // 파괴 대기 Level에는 다시 펼치지 않는다(보관은 Settle 전까지 남는다).
+    CHECK(RetryFailedPrefabPlacements(*side.placements, destroyed).Error() == ErrorCode::Destroyed);
+    CHECK(side.placements->FailedCount(destroyed) == 1);
     REQUIRE(side.world->Settle());
     CHECK(side.placements->FailedCount(destroyed) == 0);
     CHECK(RetryFailedPrefabPlacements(*side.placements, destroyed).Error() ==
@@ -265,6 +272,51 @@ TEST(PrefabPlacement_FailedSpawnOrderDeterministic) {
     REQUIRE(scene.Body(twice));
     CHECK(SameBytes(once, twice));
     CHECK(side.placements->FailedCount(side.level) == 1);
+}
+
+// 빈 instanceGuid 둘과 같은 instanceGuid 둘(서로 다른 없는 prefab)은 모두 따로 보관된다 — 같은
+// Guid끼리는 원래 원소 순서이고 빈 Guid가 앞이다. 저장 원소는 넷이며 다시 열어 저장해도 본문이
+// 같다.
+TEST(PrefabPlacement_FailedSpawnDuplicateGuidsKept) {
+    PlacementScene scene("prefab-placement-failed-duplicate");
+    REQUIRE(scene.ready);
+    const Guid instances[] = {SecondInstance, Guid{}, SecondInstance, Guid{}};
+    const uint64 assets[] = {NeverPrefabId, MissingPrefabId, MissingPrefabId, NeverPrefabId};
+    const Transform at[] = {At(FirstX, 0.0, 0.0), At(0.0, SecondY, 0.0), At(0.0, 0.0, ThirdZ),
+                            At(FirstX, SecondY, 0.0)};
+    REQUIRE(WritePlacements(scene, 49, instances, assets, at));
+
+    const Guid expectedInstances[] = {Guid{}, Guid{}, SecondInstance, SecondInstance};
+    const uint64 expectedAssets[] = {MissingPrefabId, NeverPrefabId, NeverPrefabId,
+                                     MissingPrefabId};
+    Array<uint8> first(scene.env.allocator);
+    for (uint64 salt = 50; salt <= 51; ++salt) {
+        EditorSide side(scene);
+        REQUIRE(side.Start(salt));
+        auto opened = side.Open();
+        REQUIRE(opened);
+        CHECK(opened.Value().failedPlacements == 4 && !opened.Value().readOnly);
+        CHECK(side.placements->FailedCount(side.level) == 4);
+
+        REQUIRE(side.Save());
+        Array<PlacementRow> rows(scene.env.allocator);
+        REQUIRE(ReadRows(*side.world, side.level, rows));
+        REQUIRE(rows.Size() == 4);
+        for (usize index = 0; index < rows.Size(); ++index) {
+            CHECK(rows[index].instance == expectedInstances[index]);
+            CHECK(rows[index].asset == FixedId(expectedAssets[index]));
+        }
+
+        Array<uint8> saved(scene.env.allocator);
+        REQUIRE(scene.Body(saved));
+        if (salt == 50) {
+            first = Move(saved);
+        } else {
+            CHECK(SameBytes(first, saved));
+        }
+
+        CHECK(side.placements->FailedCount(side.level) == 4);
+    }
 }
 
 } // namespace rocks::prefab_placement_failed_tests_file

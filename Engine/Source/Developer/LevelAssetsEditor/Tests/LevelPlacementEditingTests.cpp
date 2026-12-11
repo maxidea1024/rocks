@@ -280,6 +280,36 @@ TEST(LevelPlacementEditing_SaveSyncsAndOpenExpands) {
     }
 
     {
+        // sync가 묶인 타입의 spawn hook 오류: hook이 어느 원소를 보관했는지 몰라 World가 저장
+        // sync를 거부한다(DependencyFailed — hook sync를 부르지 않는다). Tryout 목적은 받는다.
+        // SetLevelPlacements로 기록을 통째로 정하면 풀린다.
+        EditorPackageSet other(env.allocator, config);
+        REQUIRE(other.Initialize());
+        UniquePtr<World> world = MakeEditorWorld(env, 5);
+        REQUIRE(world.Get() != nullptr);
+        PlacementHooks state(env);
+        state.spawnError = ErrorCode::OutOfMemory;
+        REQUIRE(Bind(*world, state, true));
+        auto main = OpenLevel(env.allocator, other, *world, FixedId(MainId));
+        REQUIRE(main);
+        const ObjectHandle level = main.Value().level;
+        CHECK(main.Value().failedPlacements == 1 && !main.Value().readOnly);
+        CHECK(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save).Error() ==
+              ErrorCode::DependencyFailed);
+        CHECK(SaveLevel(env.allocator, other, lock, *world, level, FixedId(MainId)).Error() ==
+              ErrorCode::DependencyFailed);
+        CHECK(state.syncCalls == 0);
+        REQUIRE(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout));
+        CHECK(state.syncCalls == 1);
+
+        REQUIRE(world->SetLevelPlacements(level, Array<InstancedStruct<>>(env.allocator)));
+        REQUIRE(world->SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save));
+        CHECK(state.syncCalls == 2);
+        CHECK(FirstValue(*world, level) == SyncedValue);
+        REQUIRE(world->Shutdown());
+    }
+
+    {
         // hook이 없는 World: 배치를 펼치지 않고 실패 수로 센다 — 읽기 전용은 아니고 sync가 원소를
         // 그대로 둔다(저장이 그 배치를 지우지 않는다).
         EditorPackageSet other(env.allocator, config);

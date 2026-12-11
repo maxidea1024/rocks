@@ -214,8 +214,9 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSync
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    // 둘 다 instanceGuid GuidLess 순이다 — 섞어 낸다(같은 Guid면 추적 먼저, 같은 상태면 같은
-    // byte).
+    // 둘 다 instanceGuid GuidLess 순이다 — made는 CollectInstances 순서(항목의 지역 instanceGuid
+    // GuidLess 순)이고 capture가 그 Guid를 placement.instanceGuid로 적는다, kept는 CollectFailed
+    // 순서다. 섞어 낸다(같은 Guid면 추적 먼저, 같은 상태면 같은 byte).
     usize tracked = 0;
     usize stored = 0;
     while (tracked < made.Size() || stored < kept.Size()) {
