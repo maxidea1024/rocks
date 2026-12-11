@@ -63,6 +63,11 @@ struct NavDynamicState {
     NavElementIndex frozenIndex;
     NavGeometry frozenGeometry;
     HashMap<ObjectHandle, NavFrozenRange> frozenRanges;
+    // 경계 volume 바뀜이 쌓였다(다음 Tick이 경계를 다시 모아 바꾼다 — 4.10절 NV4a3b).
+    bool boundsChanged = false;
+    // 고정 범위를 넘은 경계의 지연 전체 다시 짓기를 세는 중이다(남은 초).
+    bool boundsRebuildScheduled = false;
+    double boundsRebuildRemaining = 0.0;
 };
 
 } // namespace rocks::navigation

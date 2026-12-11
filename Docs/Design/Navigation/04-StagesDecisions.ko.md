@@ -237,6 +237,8 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
   - subsystem: 경계 셋(합 상자는 바깥 둘)에서 가운데 경계를 지우기·다시 놓기·옮기기마다 전체 빌드 수 그대로이고 tile byte = 전체 빌드. 고정 범위를 넘는 경계 이동은 0.5초 전에는 전체 빌드 수 그대로·뒤에 한 번이고, 세는 중 다시 옮기면 다시 셈. 경계를 모두 지우면 지연 뒤 빈 navmesh. `DynamicModifiersOnly`는 경계 바뀜을 받지 않음.
   - 수집 Warning: 모르는 area 이름 장애물을 여러 번 다시 모아도 그 대상 Warning 하나, 다른 대상은 따로.
   - 큰 영역: 문턱을 넘는 이동은 Warning, 문턱 아래·0·Editor World는 없음. 설정 검사(음수 거부).
+- 게임 끝(구현 때 더함): World EndPlay가 Actor를 정리하는 동안(`WorldState::EndingPlay` — `OnWorldEndPlay` 전)의 통지는 버리고, `OnWorldEndPlay`는 색인을 끄고 영역·대기·경계 예약을 버린다(끝난 World의 navmesh는 질의만 — 정리 중 해제가 영역·큰 영역 Warning·Static Info를 내지 않게).
+- 구현 반영: 큰 영역 Warning은 통지마다라 상자 하나를 놓으면 등록·크기·위치 통지가 각각 남긴다(UE도 `AddArea`마다). 경계 영역의 tile 좌표는 `GrownTileRange`(dirty 영역과 공용)로 고르고, 거르기 상자 만들기는 `AppendFilterBox`(처음 빌드와 공용)다.
 
 ### 4.11 개정 이력
 
@@ -262,3 +264,4 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 20(2026-12-11): NV4a3a 리뷰 반영 — 색인 상자는 navigation 입력 범위(render bounds 아님)·Moved는 `localBounds` 옮기기, 입력 범위·dirty tile 넓힘에 agent 반경 × 2(miter), `DynamicModifiersOnly` 고정 형상, 전체 빌드 `OutOfMemory` 재시도, 경계 바뀜 전체 다시 짓기는 NV4a3b 전 임시, 시험 보강(OOM 주입 시험은 전역 `NavigationAllocator`라 없음).
 - 개정 21(2026-12-11): NV4a3a 리뷰 재확인 반영 — 장애물·modifier volume은 Moved에도 다시 모음(원기둥 modifier 수직), `DynamicModifiersOnly`의 버린 형상 바뀜 Info 한 번, 전체 빌드 `OutOfMemory` 재시도의 Warning은 들어갈 때 한 번·끝날 때 Info.
 - 개정 22(2026-12-11): NV4a3b 상세 — 경계 영역과 `UpdateBounds`(고정 원점·높이·tile 자리 안이면 경계만 바꿈)·`AppendBoundsAreaTiles`·경계 밖 `BuildTile`은 빈 tile, 지연 전체 다시 짓기(`NavBoundsRebuildDelay` 0.5초, unscaled delta, 다시 오면 다시 셈), `NavCollectWarnings`로 수집 Warning 대상별 한 번, 설정 `dirtyAreaWarningSizeThreshold`(0 끔, Game·Tryout만).
+- 개정 23(2026-12-11): NV4a3b 구현 반영 — EndPlay 정리 중 통지 버림·`OnWorldEndPlay`가 실행 중 갱신을 멈춤, 큰 영역 Warning은 통지마다, 시험 목록.

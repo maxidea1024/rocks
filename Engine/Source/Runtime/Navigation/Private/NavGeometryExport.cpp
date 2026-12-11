@@ -12,6 +12,7 @@
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavModifierVolume.h>
+#include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Physics/PhysicsElementSurface.h>
 #include <Physics/PhysicsSettings.h>
@@ -48,12 +49,47 @@ constexpr uint32 BoxTriangles[NavExportBoxTriangles][3] = {
     {3, 2, 0}, {3, 0, 1}, {7, 3, 1}, {7, 1, 5}, {6, 7, 5}, {6, 5, 4},
     {2, 6, 4}, {2, 4, 0}, {1, 0, 4}, {1, 4, 5}, {7, 6, 2}, {7, 2, 3}};
 
+// 수집 Warning의 대상이다(4.10절 NV4a3b). handle이 비면 대상 없음(공개 원소 도우미), warnings가
+// 있으면 대상마다 처음 한 번만 남긴다.
+struct NavWarnTarget {
+    ObjectHandle handle;
+    NavCollectWarnings* warnings = nullptr;
+};
+
+// 수집 Warning을 남긴다(what — "geometry element"·"area modifier").
+void WarnCollect(const NavWarnTarget& target, const char* what, const char* reason,
+                 ErrorCode error) noexcept {
+    const StringView whatView(what, strlen(what));
+    const StringView reasonView(reason, strlen(reason));
+    if (target.handle.IsNull()) {
+        Log::Warning(navigation::LogNavigation, "Navigation {What} skipped: {Reason} ({Error})",
+                     whatView, reasonView, ErrorCodeName(error));
+        return;
+    }
+
+    if (target.warnings == nullptr) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation {What} of component #{Slot} skipped: {Reason} ({Error})", whatView,
+                     target.handle.slot, reasonView, ErrorCodeName(error));
+        return;
+    }
+
+    if (!target.warnings->MarkWarned(target.handle)) {
+        return;
+    }
+
+    Log::Warning(navigation::LogNavigation,
+                 "Navigation {What} of component #{Slot} skipped: {Reason} ({Error}); later "
+                 "navigation collection warnings for this component are not reported",
+                 whatView, target.handle.slot, reasonView, ErrorCodeName(error));
+}
+
 // 원소를 월드로 옮기며 out 뒤에 더한다. 실패하면 부르기 전 크기로 되돌린다.
 class NavElementWriter {
 public:
     NavElementWriter(NavGeometry& out, const Transform& toWorld, const Vec3d& center,
-                     const Quatd& rotation) noexcept
-        : out_(out), toWorld_(toWorld), center_(center), rotation_(rotation),
+                     const Quatd& rotation, const NavWarnTarget& target) noexcept
+        : out_(out), toWorld_(toWorld), target_(target), center_(center), rotation_(rotation),
           vertexCount_(out.vertices.Size()), indexCount_(out.indices.Size()),
           mirrored_(toWorld.scale.x * toWorld.scale.y * toWorld.scale.z < 0.0) {
     }
@@ -72,10 +108,8 @@ public:
     Result<void> Reserve(usize vertices, usize triangles) noexcept {
         const usize limit = static_cast<usize>(NumericLimits<uint32>::Max());
         if (out_.vertices.Size() > limit || vertices > limit - out_.vertices.Size()) {
-            Log::Warning(navigation::LogNavigation,
-                         "Navigation geometry does not fit 32-bit indices after {Vertices} "
-                         "vertices",
-                         out_.vertices.Size());
+            WarnCollect(target_, "geometry element", "the geometry does not fit 32-bit indices",
+                        ErrorCode::InvalidArgument);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -124,9 +158,14 @@ public:
         kept_ = true;
     }
 
+    const NavWarnTarget& Target() const noexcept {
+        return target_;
+    }
+
 private:
     NavGeometry& out_;
     const Transform& toWorld_;
+    const NavWarnTarget& target_;
     Vec3d center_;
     Quatd rotation_;
     usize vertexCount_;
@@ -141,18 +180,15 @@ bool FiniteSize(double value) noexcept {
     return math::IsFinite(value);
 }
 
-Result<void> RejectElement(const char* kind) noexcept {
-    Log::Warning(navigation::LogNavigation,
-                 "Navigation geometry skipped a {Kind} element: a size, center or rotation is not "
-                 "finite",
-                 StringView(kind, strlen(kind)));
+Result<void> RejectElement(const NavWarnTarget& target, const char* reason) noexcept {
+    WarnCollect(target, "geometry element", reason, ErrorCode::InvalidArgument);
     return Result<void>::Failure(ErrorCode::InvalidArgument);
 }
 
 Result<void> WriteBox(const BodyShapeElement& element, NavElementWriter& writer) noexcept {
     if (!FiniteSize(element.halfExtent.x) || !FiniteSize(element.halfExtent.y) ||
         !FiniteSize(element.halfExtent.z)) {
-        return RejectElement("box");
+        return RejectElement(writer.Target(), "a box size is not finite");
     }
 
     const Vec3d extent(math::Abs(element.halfExtent.x), math::Abs(element.halfExtent.y),
@@ -226,7 +262,7 @@ Result<void> WriteRound(double radius, double length, bool capsule,
 // 위 중심. 감김은 처음부터 바깥이다.
 Result<void> WriteCylinder(const BodyShapeElement& element, NavElementWriter& writer) noexcept {
     if (!FiniteSize(element.radius) || !FiniteSize(element.halfHeight)) {
-        return RejectElement("cylinder");
+        return RejectElement(writer.Target(), "a cylinder size is not finite");
     }
 
     const double radius = math::Abs(element.radius);
@@ -317,50 +353,26 @@ Transform ElementTransform(const BodyShapeElement& element, const Quatd& rotatio
     return Transform(rotation, element.center, Vec3d::One());
 }
 
-Result<void> SkipModifier(const char* reason, ErrorCode error) noexcept {
-    Log::Warning(navigation::LogNavigation, "Navigation area modifier skipped: {Reason} ({Error})",
-                 StringView(reason, strlen(reason)), ErrorCodeName(error));
+Result<void> SkipModifier(const NavWarnTarget& target, const char* reason,
+                          ErrorCode error) noexcept {
+    WarnCollect(target, "area modifier", reason, error);
     return Result<void>::Failure(error);
 }
 
 // 모양 도우미 결과를 수집 규칙으로 바꾼다(거부는 Warning).
-Result<void> ModifierAdded(Result<void> added, const char* shape) noexcept {
+Result<void> ModifierAdded(const NavWarnTarget& target, Result<void> added,
+                           const char* shape) noexcept {
     if (added || added.Error() == ErrorCode::OutOfMemory) {
         return added;
     }
 
-    return SkipModifier(shape, added.Error());
+    return SkipModifier(target, shape, added.Error());
 }
 
-// 등록된 내비 관여 Primitive 하나의 원소를 더한다. 할당 실패만 돌려주고, 원소 오류는 Warning 뒤
-// 건너뛴다.
-Result<void> CollectPrimitive(const PrimitiveComponent& primitive, const PhysicsSettings& physics,
-                              BodyGeometry& geometry, NavGeometry& out) noexcept {
-    if (!primitive.IsRegistered() || !primitive.IsNavigationRelevant()) {
-        return Result<void>::Success();
-    }
-
-    geometry.Clear();
-    if (auto built = primitive.BuildBodyGeometry(geometry); !built) {
-        return built;
-    }
-
-    const Transform toWorld(primitive.WorldQuaternion(), primitive.WorldLocation(),
-                            primitive.WorldScale3D());
-    for (const BodyShapeElement& element : geometry.View()) {
-        Result<void> appended = AppendBodyElementTriangles(element, toWorld, physics, out);
-        if (!appended && appended.Error() == ErrorCode::OutOfMemory) {
-            return appended;
-        }
-    }
-
-    return Result<void>::Success();
-}
-
-} // namespace
-
-Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const Transform& toWorld,
-                                        const PhysicsSettings& physics, NavGeometry& out) noexcept {
+// 원소 하나를 월드 삼각형으로 더한다(AppendBodyElementTriangles — Warning 대상 target).
+Result<void> AppendTriangles(const BodyShapeElement& element, const Transform& toWorld,
+                             const PhysicsSettings& physics, NavGeometry& out,
+                             const NavWarnTarget& target) noexcept {
     if (!ExportsElement(element)) {
         return Result<void>::Success();
     }
@@ -368,10 +380,10 @@ Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const T
     auto rotation = element.rotation.TryNormalize();
     if (!rotation || !math::IsFinite(element.center.x) || !math::IsFinite(element.center.y) ||
         !math::IsFinite(element.center.z)) {
-        return RejectElement("collision");
+        return RejectElement(target, "the element center or rotation is not finite");
     }
 
-    NavElementWriter writer(out, toWorld, element.center, rotation.Value());
+    NavElementWriter writer(out, toWorld, element.center, rotation.Value(), target);
     Result<void> written = Result<void>::Success();
     switch (element.kind) {
     case BodyGeometryKind::Box:
@@ -380,13 +392,13 @@ Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const T
     case BodyGeometryKind::Sphere:
         written = FiniteSize(element.radius)
                       ? WriteRound(math::Abs(element.radius), 0.0, false, writer)
-                      : RejectElement("sphere");
+                      : RejectElement(target, "a sphere size is not finite");
         break;
     case BodyGeometryKind::Capsule: {
         // Rocks halfHeight는 반구를 포함한다(UE Length = 2(halfHeight − radius)). 반경은 반높이를
         // 넘지 않는다(물리 body와 같다).
         if (!FiniteSize(element.radius) || !FiniteSize(element.halfHeight)) {
-            written = RejectElement("capsule");
+            written = RejectElement(target, "a capsule size is not finite");
             break;
         }
 
@@ -404,9 +416,8 @@ Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const T
     }
 
     if (written && !writer.WrittenFinite()) {
-        Log::Warning(navigation::LogNavigation,
-                     "Navigation geometry skipped an element: the component transform gives "
-                     "non-finite points");
+        WarnCollect(target, "geometry element", "the component transform gives non-finite points",
+                    ErrorCode::InvalidArgument);
         written = Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -417,9 +428,10 @@ Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const T
     return written;
 }
 
-Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Transform& toWorld,
-                                       const PhysicsSettings& physics, uint8 area,
-                                       NavGeometry& out) noexcept {
+// 원소 하나를 area modifier로 더한다(AppendBodyElementModifier — Warning 대상 target).
+Result<void> AppendModifier(const BodyShapeElement& element, const Transform& toWorld,
+                            const PhysicsSettings& physics, uint8 area, NavGeometry& out,
+                            const NavWarnTarget& target) noexcept {
     switch (element.kind) {
     case BodyGeometryKind::Box:
     case BodyGeometryKind::Sphere:
@@ -434,7 +446,7 @@ Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Tr
     auto rotation = element.rotation.TryNormalize();
     if (!rotation || !math::IsFinite(element.center.x) || !math::IsFinite(element.center.y) ||
         !math::IsFinite(element.center.z)) {
-        return SkipModifier("the element center or rotation is not finite",
+        return SkipModifier(target, "the element center or rotation is not finite",
                             ErrorCode::InvalidArgument);
     }
 
@@ -443,7 +455,7 @@ Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Tr
     case BodyGeometryKind::Box: {
         if (!FiniteSize(element.halfExtent.x) || !FiniteSize(element.halfExtent.y) ||
             !FiniteSize(element.halfExtent.z)) {
-            return SkipModifier("the box size is not finite", ErrorCode::InvalidArgument);
+            return SkipModifier(target, "the box size is not finite", ErrorCode::InvalidArgument);
         }
 
         const Vec3d half(math::Abs(element.halfExtent.x), math::Abs(element.halfExtent.y),
@@ -464,25 +476,28 @@ Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Tr
                                   math::Max(maximum.z, point.z));
         }
 
-        return ModifierAdded(out.AddBoxModifier(Box<double>(minimum, maximum), toWorld, area),
+        return ModifierAdded(target,
+                             out.AddBoxModifier(Box<double>(minimum, maximum), toWorld, area),
                              "the obstacle box was rejected");
     }
     case BodyGeometryKind::Sphere: {
         if (!FiniteSize(element.radius)) {
-            return SkipModifier("the sphere size is not finite", ErrorCode::InvalidArgument);
+            return SkipModifier(target, "the sphere size is not finite",
+                                ErrorCode::InvalidArgument);
         }
 
         const double radius = math::Abs(element.radius);
         const Transform offset(Quatd::Identity(), element.center - Vec3d(0.0, 0.0, radius),
                                Vec3d::One());
         return ModifierAdded(
+            target,
             out.AddCylinderModifier(radius, 2.0 * radius, ComposeTransforms(offset, toWorld), area),
             "the obstacle sphere was rejected");
     }
     case BodyGeometryKind::Capsule:
     case BodyGeometryKind::Cylinder: {
         if (!FiniteSize(element.radius) || !FiniteSize(element.halfHeight)) {
-            return SkipModifier("the capsule or cylinder size is not finite",
+            return SkipModifier(target, "the capsule or cylinder size is not finite",
                                 ErrorCode::InvalidArgument);
         }
 
@@ -493,7 +508,8 @@ Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Tr
         const Transform down(Quatd::Identity(), Vec3d(0.0, 0.0, -halfHeight), Vec3d::One());
         const Transform placed =
             ComposeTransforms(ComposeTransforms(down, elementToComponent), toWorld);
-        return ModifierAdded(out.AddCylinderModifier(radius, 2.0 * halfHeight, placed, area),
+        return ModifierAdded(target,
+                             out.AddCylinderModifier(radius, 2.0 * halfHeight, placed, area),
                              "the obstacle capsule or cylinder was rejected");
     }
     default:
@@ -518,7 +534,7 @@ Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Tr
                 return extracted;
             }
 
-            return SkipModifier("the obstacle convex has no points", extracted.Error());
+            return SkipModifier(target, "the obstacle convex has no points", extracted.Error());
         }
 
         // 표면은 삼각형마다 꼭짓점 셋이라 같은 점이 여러 번이다 — hull의 점 합치기 전에 지운다.
@@ -535,16 +551,55 @@ Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Tr
         (void)points.TryResize(unique);
     }
 
-    return ModifierAdded(out.AddConvexModifier(points.View(), toWorld, area),
+    return ModifierAdded(target, out.AddConvexModifier(points.View(), toWorld, area),
                          "the obstacle convex was rejected");
+}
+
+// 등록된 내비 관여 Primitive 하나의 원소를 더한다. 할당 실패만 돌려주고, 원소 오류는 Warning 뒤
+// 건너뛴다.
+Result<void> CollectPrimitive(const PrimitiveComponent& primitive, const PhysicsSettings& physics,
+                              BodyGeometry& geometry, NavGeometry& out,
+                              const NavWarnTarget& target) noexcept {
+    if (!primitive.IsRegistered() || !primitive.IsNavigationRelevant()) {
+        return Result<void>::Success();
+    }
+
+    geometry.Clear();
+    if (auto built = primitive.BuildBodyGeometry(geometry); !built) {
+        return built;
+    }
+
+    const Transform toWorld(primitive.WorldQuaternion(), primitive.WorldLocation(),
+                            primitive.WorldScale3D());
+    for (const BodyShapeElement& element : geometry.View()) {
+        Result<void> appended = AppendTriangles(element, toWorld, physics, out, target);
+        if (!appended && appended.Error() == ErrorCode::OutOfMemory) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+Result<void> AppendBodyElementTriangles(const BodyShapeElement& element, const Transform& toWorld,
+                                        const PhysicsSettings& physics, NavGeometry& out) noexcept {
+    return AppendTriangles(element, toWorld, physics, out, NavWarnTarget{});
+}
+
+Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Transform& toWorld,
+                                       const PhysicsSettings& physics, uint8 area,
+                                       NavGeometry& out) noexcept {
+    return AppendModifier(element, toWorld, physics, area, out, NavWarnTarget{});
 }
 
 namespace {
 
 // 동적 장애물 Shape 하나의 원소마다 modifier를 더한다. 할당 실패만 돌려준다.
 Result<void> CollectObstacle(const ShapeComponent& shape, const PhysicsSettings& physics,
-                             const NavAreaTable& areas, BodyGeometry& geometry,
-                             NavGeometry& out) noexcept {
+                             const NavAreaTable& areas, BodyGeometry& geometry, NavGeometry& out,
+                             const NavWarnTarget& target) noexcept {
     if (!shape.IsRegistered() || !shape.IsNavigationRelevant()) {
         return Result<void>::Success();
     }
@@ -552,7 +607,8 @@ Result<void> CollectObstacle(const ShapeComponent& shape, const PhysicsSettings&
     const Name areaName = shape.DynamicObstacleArea();
     const int area = areaName.IsNone() ? static_cast<int>(NavAreaObstacle) : areas.Find(areaName);
     if (area < 0) {
-        (void)SkipModifier("the dynamic obstacle area name is not in the navigation area table",
+        (void)SkipModifier(target,
+                           "the dynamic obstacle area name is not in the navigation area table",
                            ErrorCode::NotFound);
         return Result<void>::Success();
     }
@@ -565,7 +621,7 @@ Result<void> CollectObstacle(const ShapeComponent& shape, const PhysicsSettings&
     const Transform toWorld(shape.WorldQuaternion(), shape.WorldLocation(), shape.WorldScale3D());
     for (const BodyShapeElement& element : geometry.View()) {
         Result<void> added =
-            AppendBodyElementModifier(element, toWorld, physics, static_cast<uint8>(area), out);
+            AppendModifier(element, toWorld, physics, static_cast<uint8>(area), out, target);
         if (!added && added.Error() == ErrorCode::OutOfMemory) {
             return added;
         }
@@ -576,20 +632,22 @@ Result<void> CollectObstacle(const ShapeComponent& shape, const PhysicsSettings&
 
 // NavModifierVolume 하나를 더한다(UE ANavModifierVolume::GetNavigationData). 할당 실패만 돌려준다.
 Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume,
-                                   const NavAreaTable& areas, NavGeometry& out) noexcept {
+                                   const NavAreaTable& areas, NavGeometry& out,
+                                   const NavWarnTarget& target) noexcept {
     const Name areaName = volume.Area();
     const Name replaceName = volume.AreaToReplace();
     const int area = areaName.IsNone() ? static_cast<int>(NavAreaNull) : areas.Find(areaName);
     const int replace = replaceName.IsNone() ? NavNoReplaceArea : areas.Find(replaceName);
     if (area < 0 || (!replaceName.IsNone() && replace < 0)) {
-        (void)SkipModifier("the modifier volume names an area that is not in the navigation area "
+        (void)SkipModifier(target,
+                           "the modifier volume names an area that is not in the navigation area "
                            "table",
                            ErrorCode::NotFound);
         return Result<void>::Success();
     }
 
     if (replace == static_cast<int>(NavAreaNull) || replace == static_cast<int>(NavAreaLowHeight)) {
-        (void)SkipModifier("the modifier volume replaces Null or LowHeight",
+        (void)SkipModifier(target, "the modifier volume replaces Null or LowHeight",
                            ErrorCode::InvalidArgument);
         return Result<void>::Success();
     }
@@ -614,7 +672,8 @@ Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume
 
         const Transform toWorld(box.WorldQuaternion(), box.WorldLocation(), box.WorldScale3D());
         added =
-            ModifierAdded(out.AddConvexModifier(Span<const Vec3d>(corners, NavExportBoxVertices),
+            ModifierAdded(target,
+                          out.AddConvexModifier(Span<const Vec3d>(corners, NavExportBoxVertices),
                                                 toWorld, static_cast<uint8>(area), replace),
                           "the modifier volume box was rejected");
     });
@@ -629,9 +688,10 @@ Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume
 
 Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
                                 const NavAreaTable& areas, Span<const ObjectHandle> components,
-                                NavGeometry& out) noexcept {
+                                NavGeometry& out, NavCollectWarnings* warnings) noexcept {
     BodyGeometry geometry(NavigationAllocator());
     for (const ObjectHandle component : components) {
+        const NavWarnTarget target{component, warnings};
         // 파괴 요청된 컴포넌트는 정리 단계 전에도 빠진다(UE는 Destroy 때 등록을 푼다).
         if (world.IsPendingDestroy(component)) {
             continue;
@@ -649,7 +709,7 @@ Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
         (void)world.With<NavModifierVolume>(owner.Value(), [&](NavModifierVolume& volume) noexcept {
             if (volume.VolumeComponentHandle() == component) {
                 volumeRoot = true;
-                volumeAdded = CollectModifierVolume(world, volume, areas, out);
+                volumeAdded = CollectModifierVolume(world, volume, areas, out, target);
             }
         });
         if (!volumeAdded) {
@@ -666,7 +726,7 @@ Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
         (void)world.With<ShapeComponent>(component, [&](ShapeComponent& shape) noexcept {
             obstacle = shape.IsDynamicObstacle();
             if (obstacle) {
-                modified = CollectObstacle(shape, physics, areas, geometry, out);
+                modified = CollectObstacle(shape, physics, areas, geometry, out, target);
             }
         });
         if (!modified) {
@@ -680,7 +740,7 @@ Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
         Result<void> collected = Result<void>::Success();
         (void)world.With<PrimitiveComponent>(
             component, [&](PrimitiveComponent& primitive) noexcept {
-                collected = CollectPrimitive(primitive, physics, geometry, out);
+                collected = CollectPrimitive(primitive, physics, geometry, out, target);
             });
         if (!collected) {
             return collected;

@@ -6,6 +6,7 @@
 #include <Navigation/NavRuntimeGeneration.h>
 #include <Navigation/NavAgentConfig.h>
 #include <Navigation/NavAreaTable.h>
+#include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavMesh.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
@@ -29,7 +30,11 @@ struct NavDynamicState;
 // - 실행 중 갱신(4.10절 NV4a3a): runtimeGeneration이 Static이 아니면(Editor World는 늘 Dynamic)
 //   전체 빌드 때 nav element 색인을 채우고, 받는 종류의 등록·해제·이동·값 바뀜이 dirty 영역을
 //   쌓는다. Tick은 영역을 agent마다 대기 tile로 바꾸고 agent마다 앞에서 8개를 다시 지어 한 묶음으로
-//   commit한다(판 + 1). 경계 volume 바뀜과 색인·commit 실패는 다음 Tick 전체 다시 짓기다.
+//   commit한다(판 + 1). 색인·commit 실패는 다음 Tick 전체 다시 짓기다. 경계 volume 바뀜은
+//   고정 범위 안이면 tile로 다시 짓고, 넘으면 마지막 바뀜 0.5초 뒤 전체 다시 짓기다(4.10절
+//   NV4a3b).
+// - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
+//   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
 //   종류별로 한 번). 고른 navmesh가 없으면 NavMesh 빈 상태의 결과다(경로·raycast Error, 투영·임의
 //   점 NotReady). Initialize 전·Deinitialize 뒤 질의도 같다.
@@ -48,6 +53,8 @@ public:
 
     Result<void> Initialize(World& world) noexcept override;
     void OnWorldBeginPlay(World& world) noexcept override;
+    // 실행 중 갱신을 멈춘다(색인·영역·대기를 버린다 — 끝난 World의 navmesh는 질의만 된다).
+    void OnWorldEndPlay(World& world) noexcept override;
     void Deinitialize(World& world) noexcept override;
 
     bool IsTickable() const noexcept override {
@@ -125,8 +132,15 @@ private:
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
     // 실행 중 갱신이 실패했을 때(색인·대기·commit) Warning 뒤 다음 Tick 전체 다시 짓기를 건다.
     void RequestFullRebuild(const char* reason, ErrorCode error) noexcept;
-    // 쌓인 dirty 영역을 agent마다 대기 tile로 바꾼다.
+    // 쌓인 dirty 영역을 agent마다 대기 tile로 바꾼다(경계가 바뀌었으면 먼저 경계를 바꾼다).
     void QueueDirtyTiles() noexcept;
+    // 경계를 다시 모아 navmesh마다 바꾼다(4.10절 NV4a3b). 모두 바꿨으면 참이다. 고정 범위를
+    // 넘으면 지연 전체 다시 짓기를 예약하고 거짓이다(할당 실패는 다음 Tick 전체 다시 짓기).
+    bool ApplyBoundsChange() noexcept;
+    // 지연 전체 다시 짓기를 (다시) 센다(처음 예약할 때 Info).
+    void ScheduleBoundsRebuild(const char* reason) noexcept;
+    // 큰 dirty 영역 Warning이다(설정 문턱 — Game·Tryout World).
+    void WarnLargeArea(const Box<double>& bounds, uint8 flags, ObjectHandle source) const noexcept;
     // agent마다 대기 tile을 앞에서 몇 개 다시 지어 commit한다.
     void RebuildPendingTiles() noexcept;
 
@@ -149,6 +163,10 @@ private:
     bool fullRebuildRequested_ = false;
     // 메모리 부족 재시도 중이다(Warning은 재시도에 들어갈 때 한 번).
     bool buildRetrying_ = false;
+    // 수집 Warning을 남긴 대상이다(대상마다 한 번 — Initialize에서 비운다).
+    NavCollectWarnings collectWarnings_;
+    // 큰 dirty 영역 Warning 문턱(cm — 0이면 끔, Editor World는 늘 0)이다.
+    double dirtyAreaWarningSize_ = 0.0;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
 };
