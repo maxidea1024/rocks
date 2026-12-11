@@ -75,8 +75,8 @@ Result<PrefabSpawnResult> Track(CollectScene& scene,
 
 // 추적 인스턴스 id를 CapturePrefabPlacement와 같은 입력(옮길 항목 포함)으로 수집한다.
 Result<void> Carry(CollectScene& scene, PrefabInstanceId id, PrefabOverrideSet& out,
-                   Span<const ObjectHandle> addedRoots = {},
-                   const PrefabNodeGuids& guids = {}) noexcept {
+                   Span<const ObjectHandle> addedRoots = {}, const PrefabNodeGuids& guids = {},
+                   Array<PrefabOverrideEntryRef>* carriedOut = nullptr) noexcept {
     const PrefabInstanceRecord* record = scene.prefabs->FindInstance(id);
     if (record == nullptr) {
         return Result<void>::Failure(ErrorCode::StaleHandle);
@@ -91,6 +91,7 @@ Result<void> Carry(CollectScene& scene, PrefabInstanceId id, PrefabOverrideSet& 
     input.spawned = &record->overrides;
     input.carried.set = &record->overrides;
     input.carried.entries = record->unapplied.View();
+    input.carriedOut = carriedOut;
     return CollectPrefabOverrides(*scene.prefabs, *record->archetype, input, out, &scene.issues);
 }
 
@@ -352,6 +353,133 @@ TEST(PrefabRebase_OrphanOverrideKeptAndReported) {
         CarriedValue);
     CHECK(ValueOf(*scene.target,
                   returned[CollectScene::AddressOf(*orphan.full, orphan.aNode) - 1]) == OtherValue);
+}
+
+// carriedOut의 key와 섞인 값: 평소 노드 a와 옮긴 노드 x가 둘 다 값 둘·map key 하나를 가지면
+// carriedOut은 x의 값 둘과 key 하나의 정렬 뒤 위치만 담는다(a 항목과 섞여도 위치가 맞다).
+TEST(PrefabCollect_CarriedOutKeysAndValues) {
+    CollectScene scene(725);
+    REQUIRE(scene.ready);
+    const ObjectHandle a = AuthorAt(scene, LowNode);
+    const ObjectHandle x = AuthorAt(scene, HighNode);
+    const ObjectHandle both[] = {a, x};
+    const ObjectHandle only[] = {a};
+    auto full = scene.Make(both);
+    auto without = scene.Make(only);
+    REQUIRE(full);
+    REQUIRE(without);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(full, nodes);
+    REQUIRE(spawned);
+    static constexpr uint32 ScoreKey = 5;
+    auto edit = [&](Guid node, int32 value) noexcept {
+        return scene.target->With<PrefabOverrideActor>(
+            nodes[CollectScene::AddressOf(*full, node) - 1],
+            [value](PrefabOverrideActor& actor) noexcept {
+                actor.value = value;
+                actor.limit = value;
+                return static_cast<bool>(actor.scores.InsertOrAssign(ScoreKey, value));
+            });
+    };
+    auto editedA = edit(LowNode, OtherValue);
+    auto editedX = edit(HighNode, CarriedValue);
+    REQUIRE(editedA && editedA.Value());
+    REQUIRE(editedX && editedX.Value());
+    PrefabOverrideSet initial(scene.allocator);
+    REQUIRE(CollectWith(scene, *full, spawned.Value(), nodes.View(), initial, {}, {}));
+    REQUIRE(initial.values.Size() == 4);
+    REQUIRE(initial.keys.Size() == 2);
+
+    Array<ObjectHandle> opened(scene.allocator);
+    auto instance = Track(scene, without, opened, &initial, FirstInstance);
+    REQUIRE(instance);
+    REQUIRE(RecordOf(scene, instance.Value().instance).unapplied.Size() == 3);
+
+    PrefabOverrideSet saved(scene.allocator);
+    Array<PrefabOverrideEntryRef> carriedOut(scene.allocator);
+    REQUIRE(Carry(scene, instance.Value().instance, saved, {}, {}, &carriedOut));
+    REQUIRE(saved.values.Size() == 4);
+    REQUIRE(saved.keys.Size() == 2);
+    REQUIRE(carriedOut.Size() == 3);
+    const uint32 xAddress = AddressIn(saved, HighNode);
+    REQUIRE(xAddress != 0);
+    usize carriedValues = 0;
+    usize carriedKeys = 0;
+    for (const PrefabOverrideEntryRef& ref : carriedOut) {
+        if (ref.kind == Kind::Value) {
+            REQUIRE(ref.entry < saved.values.Size());
+            CHECK(saved.values[ref.entry].address == xAddress);
+            ++carriedValues;
+        } else if (ref.kind == Kind::Key) {
+            REQUIRE(ref.entry < saved.keys.Size());
+            CHECK(saved.keys[ref.entry].address == xAddress);
+            ++carriedKeys;
+        }
+    }
+
+    CHECK(carriedValues == 2);
+    CHECK(carriedKeys == 1);
+    CHECK(carriedOut[0] < carriedOut[1]);
+    CHECK(carriedOut[1] < carriedOut[2]);
+}
+
+// carriedOut(Docs/Design/Prefab 16.29.5절): 옮긴 값(x)·옮긴 추가 노드(x 아래 C)의 결과 위치만
+// 담고 평소 수집 값(a)은 담지 않는다. 위치는 정렬 뒤 out 위치다. 옮길 항목이 없으면 빈다.
+TEST(PrefabCollect_CarriedOutPositions) {
+    CollectScene scene(724);
+    REQUIRE(scene.ready);
+    const ObjectHandle a = AuthorAt(scene, LowNode);
+    const ObjectHandle x = AuthorAt(scene, HighNode);
+    const ObjectHandle both[] = {a, x};
+    const ObjectHandle only[] = {a};
+    auto full = scene.Make(both);
+    auto without = scene.Make(only);
+    REQUIRE(full);
+    REQUIRE(without);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(full, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle xInstance = nodes[CollectScene::AddressOf(*full, HighNode) - 1];
+    REQUIRE(
+        SetValue(*scene.target, nodes[CollectScene::AddressOf(*full, LowNode) - 1], OtherValue));
+    REQUIRE(SetValue(*scene.target, xInstance, CarriedValue));
+    auto component = scene.target->AddComponent<PrefabEventComponent>(xInstance);
+    REQUIRE(component);
+    AddedGuids guids;
+    guids.Add(component.Value(), ComponentNode);
+    PrefabOverrideSet initial(scene.allocator);
+    REQUIRE(CollectWith(scene, *full, spawned.Value(), nodes.View(), initial, {}, guids.Guids()));
+    REQUIRE(initial.values.Size() == 2);
+    REQUIRE(initial.added.Size() == 1);
+
+    Array<ObjectHandle> opened(scene.allocator);
+    auto instance = Track(scene, without, opened, &initial, FirstInstance);
+    REQUIRE(instance);
+    REQUIRE(RecordOf(scene, instance.Value().instance).unapplied.Size() == 2);
+
+    PrefabOverrideSet saved(scene.allocator);
+    Array<PrefabOverrideEntryRef> carriedOut(scene.allocator);
+    REQUIRE(carriedOut.TryPushBack(PrefabOverrideEntryRef{Kind::Key, 9}));
+    REQUIRE(Carry(scene, instance.Value().instance, saved, {}, {}, &carriedOut));
+    REQUIRE(carriedOut.Size() == 2);
+    const uint32 xValue = ValueIndex(saved, HighNode, ValueSpan());
+    const uint32 aValue = ValueIndex(saved, LowNode, ValueSpan());
+    CHECK(Holds(carriedOut.View(), Kind::Value, xValue));
+    CHECK(!Holds(carriedOut.View(), Kind::Value, aValue));
+    const usize added = AddedIndex(saved, ComponentNode);
+    REQUIRE(added < saved.added.Size());
+    CHECK(Holds(carriedOut.View(), Kind::Added, static_cast<uint32>(added)));
+    CHECK(carriedOut[0] < carriedOut[1]);
+
+    // 옮길 항목이 없는 평소 수집은 빈 표다(들어올 때 비운다).
+    PrefabOverrideSet plain(scene.allocator);
+    PrefabCollectInput input;
+    input.instanceGuid = spawned.Value().instanceGuid;
+    input.nodes = nodes.View();
+    input.guids = guids.Guids();
+    input.carriedOut = &carriedOut;
+    REQUIRE(CollectPrefabOverrides(*scene.prefabs, *full, input, plain, &scene.issues));
+    CHECK(carriedOut.IsEmpty());
 }
 
 // 원형 Actor A에 더한 Component C → A를 지운 prefab → 저장한 집합에 C 추가 항목(Record 그대로)이
@@ -1275,6 +1403,260 @@ TEST(PrefabRebase_CarriedReferenceToMissingNode) {
     CHECK(PartnerOf(*scene.target, xReturned) ==
           returned[CollectScene::AddressOf(*full, yNode) - 1]);
     CHECK(ValueOf(*scene.target, xReturned) == CarriedValue);
+}
+
+// ---- 흡수(Docs/Design/Prefab/17-Pf7cApply.ko.md 16.28.7절·16.29절) ----
+
+namespace {
+
+// actor의 PrefabEventComponent 수다.
+usize EventComponentCount(World& world, ObjectHandle actor) noexcept {
+    auto components = world.With<Actor>(actor, [&](Actor& value) noexcept {
+        usize count = 0;
+        for (const ObjectHandle component : value.Components()) {
+            count += world.With<PrefabEventComponent>(
+                              component, [](PrefabEventComponent&) noexcept { return true; })
+                             .IsOk()
+                         ? 1
+                         : 0;
+        }
+
+        return count;
+    });
+    CHECK(components);
+    return components ? components.Value() : 0;
+}
+
+// source Actor actor에 total인 PrefabEventComponent를 더한다.
+ObjectHandle AuthorComponent(CollectScene& scene, ObjectHandle actor, int32 total) noexcept {
+    auto component = scene.source->AddComponent<PrefabEventComponent>(actor);
+    CHECK(component);
+    if (!component) {
+        return ObjectHandle{};
+    }
+
+    CHECK(scene.source->With<PrefabEventComponent>(
+        component.Value(), [total](PrefabEventComponent& value) noexcept { value.total = total; }));
+    return component.Value();
+}
+
+} // namespace
+
+// 인스턴스 Actor A에 더한 Component C(NodeGuid ComponentNode)가 원형에 들어가면(Apply 뒤 — 같은
+// NodeGuid·같은 Outer·같은 타입) 저장한 집합으로 spawn할 때 새로 만들지 않고 그 원형 노드에 추가
+// Record를 적용한다(PrefabAddedNodeAbsorbed). 원형 값(OtherValue — 복사한 인스턴스가 기본으로 둔
+// 것처럼 Apply 값과 다르게 둔다)이 아니라 Record 값이고, 다음 수집에서 추가 항목은 사라지고 값
+// 차이만 남는다.
+TEST(PrefabSpawn_AddedNodeAbsorbed) {
+    CollectScene scene(720);
+    REQUIRE(scene.ready);
+    const ObjectHandle a = AuthorAt(scene, LowNode);
+    const ObjectHandle only[] = {a};
+    auto plain = scene.Make(only);
+    REQUIRE(plain);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(plain, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle aInstance = nodes[CollectScene::AddressOf(*plain, LowNode) - 1];
+    auto component = scene.target->AddComponent<PrefabEventComponent>(aInstance);
+    REQUIRE(component);
+    REQUIRE(scene.target->With<PrefabEventComponent>(
+        component.Value(),
+        [](PrefabEventComponent& value) noexcept { value.total = CarriedTotal; }));
+    AddedGuids guids;
+    guids.Add(component.Value(), ComponentNode);
+    PrefabOverrideSet initial(scene.allocator);
+    REQUIRE(CollectWith(scene, *plain, spawned.Value(), nodes.View(), initial, {}, guids.Guids()));
+    REQUIRE(initial.added.Size() == 1);
+
+    AddedGuids archetypeGuids;
+    archetypeGuids.Add(AuthorComponent(scene, a, OtherValue), ComponentNode);
+    auto applied = scene.Make(only, archetypeGuids.Guids());
+    REQUIRE(applied);
+    const uint32 componentAddress = CollectScene::AddressOf(*applied, ComponentNode);
+    REQUIRE(componentAddress != 0);
+
+    Array<ObjectHandle> tracked(scene.allocator);
+    Array<PrefabSpawnedNode> added(scene.allocator);
+    auto instance = Track(scene, applied, tracked, &initial, FirstInstance, &added);
+    REQUIRE(instance);
+    CHECK(HasIssue(scene.spawnIssues.View(), AssetDiagnosticCode::PrefabAddedNodeAbsorbed,
+                   Kind::Added, ComponentNode));
+    CHECK(!HasIssue(scene.spawnIssues.View(), AssetDiagnosticCode::PrefabOverrideOrphaned,
+                    Kind::Added, ComponentNode));
+    CHECK(AddedHandle(added.View(), ComponentNode).IsNull());
+    const ObjectHandle absorbed = tracked[componentAddress - 1];
+    REQUIRE(!absorbed.IsNull());
+    CHECK(TotalOf(*scene.target, absorbed) == CarriedTotal);
+    const ObjectHandle aTracked = tracked[CollectScene::AddressOf(*applied, LowNode) - 1];
+    CHECK(EventComponentCount(*scene.target, aTracked) == 1);
+    CHECK(RecordOf(scene, instance.Value().instance).unapplied.IsEmpty());
+
+    PrefabOverrideSet saved(scene.allocator);
+    scene.issues.Clear();
+    REQUIRE(Carry(scene, instance.Value().instance, saved));
+    CHECK(saved.added.IsEmpty());
+    const Guid totalPath[] = {FieldOf<PrefabEventComponent>("total")};
+    CHECK(FindValue(saved, ComponentNode, totalPath) != nullptr);
+}
+
+// 같은 추가 Component를 복사해 지닌 두 인스턴스(NodeGuid 유지) 가운데 I1을 Apply한 원형(total =
+// CarriedTotal)으로 spawn하면 둘 다 흡수한다. I2가 기본값(0)으로 둔 total은 원형 값이 아니라
+// 기본값이다(추가 Record는 전부 Record — 16.29.5절). I1은 원형과 같아 다음 수집에서 아무 항목도
+// 남지 않는다.
+TEST(PrefabSpawn_CopiedInstanceAbsorbsAfterApply) {
+    CollectScene scene(723);
+    REQUIRE(scene.ready);
+    const ObjectHandle a = AuthorAt(scene, LowNode);
+    const ObjectHandle only[] = {a};
+    auto plain = scene.Make(only);
+    REQUIRE(plain);
+    const int32 totals[] = {CarriedTotal, 0};
+    PrefabOverrideSet sets[] = {PrefabOverrideSet(scene.allocator),
+                                PrefabOverrideSet(scene.allocator)};
+    for (usize copy = 0; copy < 2; ++copy) {
+        Array<ObjectHandle> nodes(scene.allocator);
+        auto spawned = scene.Spawn(plain, nodes);
+        REQUIRE(spawned);
+        auto component = scene.target->AddComponent<PrefabEventComponent>(
+            nodes[CollectScene::AddressOf(*plain, LowNode) - 1]);
+        REQUIRE(component);
+        const int32 total = totals[copy];
+        REQUIRE(scene.target->With<PrefabEventComponent>(
+            component.Value(),
+            [total](PrefabEventComponent& value) noexcept { value.total = total; }));
+        AddedGuids guids;
+        guids.Add(component.Value(), ComponentNode);
+        REQUIRE(CollectWith(scene, *plain, spawned.Value(), nodes.View(), sets[copy], {},
+                            guids.Guids()));
+        REQUIRE(sets[copy].added.Size() == 1);
+    }
+
+    AddedGuids archetypeGuids;
+    archetypeGuids.Add(AuthorComponent(scene, a, CarriedTotal), ComponentNode);
+    auto applied = scene.Make(only, archetypeGuids.Guids());
+    REQUIRE(applied);
+    const uint32 componentAddress = CollectScene::AddressOf(*applied, ComponentNode);
+    REQUIRE(componentAddress != 0);
+    const Guid instances[] = {FirstInstance, SecondInstance};
+    for (usize copy = 0; copy < 2; ++copy) {
+        scene.spawnIssues.Clear();
+        Array<ObjectHandle> tracked(scene.allocator);
+        auto instance = Track(scene, applied, tracked, &sets[copy], instances[copy]);
+        REQUIRE(instance);
+        CHECK(HasIssue(scene.spawnIssues.View(), AssetDiagnosticCode::PrefabAddedNodeAbsorbed,
+                       Kind::Added, ComponentNode));
+        CHECK(TotalOf(*scene.target, tracked[componentAddress - 1]) == totals[copy]);
+        PrefabOverrideSet saved(scene.allocator);
+        REQUIRE(Carry(scene, instance.Value().instance, saved));
+        CHECK(saved.added.IsEmpty());
+        const Guid totalPath[] = {FieldOf<PrefabEventComponent>("total")};
+        CHECK((FindValue(saved, ComponentNode, totalPath) != nullptr) == (copy == 1));
+    }
+}
+
+// 인스턴스에 더한 루트 Actor(NodeGuid MovedNode)가 원형 루트로 들어가면 흡수한다: Actor는 원형
+// 루트 둘뿐이고(추가 Actor를 따로 만들지 않는다) Entity는 추가 Actor였을 때와 같은
+// Derive(I, MovedNode)다(본문 층 — SoftEntityId·세이브 참조가 그대로 맞는다).
+TEST(PrefabSpawn_AddedRootActorAbsorbed) {
+    CollectScene scene(721);
+    REQUIRE(scene.ready);
+    const ObjectHandle a = AuthorAt(scene, LowNode);
+    const ObjectHandle only[] = {a};
+    auto plain = scene.Make(only);
+    REQUIRE(plain);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(plain, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle mover = scene.Outside<PrefabOverrideActor>();
+    REQUIRE(SetValue(*scene.target, mover, CarriedValue));
+    AddedGuids guids;
+    guids.Add(mover, MovedNode);
+    const ObjectHandle roots[] = {mover};
+    PrefabOverrideSet initial(scene.allocator);
+    REQUIRE(
+        CollectWith(scene, *plain, spawned.Value(), nodes.View(), initial, roots, guids.Guids()));
+    REQUIRE(initial.added.Size() == 1);
+
+    const ObjectHandle moved = AuthorAt(scene, MovedNode);
+    REQUIRE(SetValue(*scene.source, moved, OtherValue));
+    const ObjectHandle both[] = {a, moved};
+    auto applied = scene.Make(both);
+    REQUIRE(applied);
+
+    Array<ObjectHandle> tracked(scene.allocator);
+    auto instance = Track(scene, applied, tracked, &initial, FirstInstance);
+    REQUIRE(instance);
+    CHECK(HasIssue(scene.spawnIssues.View(), AssetDiagnosticCode::PrefabAddedNodeAbsorbed,
+                   Kind::Added, MovedNode));
+    CHECK(instance.Value().actors.Size() == 2);
+    const ObjectHandle absorbed = tracked[CollectScene::AddressOf(*applied, MovedNode) - 1];
+    REQUIRE(!absorbed.IsNull());
+    CHECK(ValueOf(*scene.target, absorbed) == CarriedValue);
+    auto entity = scene.target->With<Actor>(
+        absorbed, [](Actor& value) noexcept { return value.GetEntityGuid(); });
+    REQUIRE(entity);
+    CHECK(entity.Value() == DerivePrefabEntityId(instance.Value().instanceGuid, MovedNode));
+
+    PrefabOverrideSet saved(scene.allocator);
+    scene.issues.Clear();
+    REQUIRE(Carry(scene, instance.Value().instance, saved));
+    CHECK(saved.added.IsEmpty());
+}
+
+// 같은 NodeGuid의 원형 노드가 다른 Outer 아래면(타입은 같다) 흡수하지 않는다: 추가 항목은 고아로
+// unapplied에 남고 만들지 않으며, 원형 노드는 원형 값 그대로다. spawn은 성공한다(주소 겹침 거부를
+// 대신한다).
+TEST(PrefabSpawn_AddedNodeOuterMismatchOrphaned) {
+    CollectScene scene(722);
+    REQUIRE(scene.ready);
+    const ObjectHandle a = AuthorAt(scene, LowNode);
+    const ObjectHandle b = AuthorAt(scene, MiddleNode);
+    const ObjectHandle pair[] = {a, b};
+    auto plain = scene.Make(pair);
+    REQUIRE(plain);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto spawned = scene.Spawn(plain, nodes);
+    REQUIRE(spawned);
+    const ObjectHandle aInstance = nodes[CollectScene::AddressOf(*plain, LowNode) - 1];
+    auto component = scene.target->AddComponent<PrefabEventComponent>(aInstance);
+    REQUIRE(component);
+    REQUIRE(scene.target->With<PrefabEventComponent>(
+        component.Value(),
+        [](PrefabEventComponent& value) noexcept { value.total = CarriedTotal; }));
+    AddedGuids guids;
+    guids.Add(component.Value(), ComponentNode);
+    PrefabOverrideSet initial(scene.allocator);
+    REQUIRE(CollectWith(scene, *plain, spawned.Value(), nodes.View(), initial, {}, guids.Guids()));
+    REQUIRE(initial.added.Size() == 1);
+
+    AddedGuids archetypeGuids;
+    archetypeGuids.Add(AuthorComponent(scene, b, OtherValue), ComponentNode);
+    auto elsewhere = scene.Make(pair, archetypeGuids.Guids());
+    REQUIRE(elsewhere);
+
+    Array<ObjectHandle> tracked(scene.allocator);
+    auto instance = Track(scene, elsewhere, tracked, &initial, FirstInstance);
+    REQUIRE(instance);
+    CHECK(HasIssue(scene.spawnIssues.View(), AssetDiagnosticCode::PrefabOverrideOrphaned,
+                   Kind::Added, ComponentNode));
+    CHECK(!HasIssue(scene.spawnIssues.View(), AssetDiagnosticCode::PrefabAddedNodeAbsorbed,
+                    Kind::Added, ComponentNode));
+    CHECK(Holds(RecordOf(scene, instance.Value().instance).unapplied.View(), Kind::Added, 0));
+    const ObjectHandle aTracked = tracked[CollectScene::AddressOf(*elsewhere, LowNode) - 1];
+    CHECK(EventComponentCount(*scene.target, aTracked) == 0);
+    const ObjectHandle archetypeComponent =
+        tracked[CollectScene::AddressOf(*elsewhere, ComponentNode) - 1];
+    REQUIRE(!archetypeComponent.IsNull());
+    CHECK(TotalOf(*scene.target, archetypeComponent) == OtherValue);
+
+    // 다시 모으면 원형 노드와 같은 주소가 되는 미적용 추가 노드는 진단과 함께 버린다(둘이 한
+    // 주소를 써 수집이 실패하지 않는다).
+    PrefabOverrideSet saved(scene.allocator);
+    REQUIRE(Carry(scene, instance.Value().instance, saved));
+    CHECK(saved.added.Size() == 0);
+    CHECK(HasIssue(scene.issues.View(), AssetDiagnosticCode::PrefabDuplicateNodeGuid, Kind::Added,
+                   ComponentNode));
 }
 
 } // namespace rocks::prefab_override_test::carry_file

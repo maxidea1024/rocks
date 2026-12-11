@@ -409,7 +409,7 @@ Result<void> ScriptEventLinks::CompareWatch(uint32 index, const ScriptHost::Even
 
     // 값 비교는 SL 5.3절 규칙이다(Scalar 비트, Ref handle, Buf 구조 — VmValuesSame).
     Slot& slot = slots_[index];
-    bool same = slot.known && slot.ref == ref && sparks::VmSession::ValuesSame(slot.buffer, buffer);
+    bool same = slot.known && slot.ref == ref && session.ValuesSame(slot.buffer, buffer);
     for (usize at = 0; at < scalarCount && same; ++at) {
         same = slot.scalars[at] == scalars[at];
     }

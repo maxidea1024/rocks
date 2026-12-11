@@ -1,5 +1,6 @@
 #include "SandboxGame.h"
 #include "MaterialShowcase.h"
+#include "MaterialShowcaseTourCamera.h"
 #include "SandboxSounds.h"
 #include "SandboxSpawn.h"
 
@@ -416,7 +417,7 @@ constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c4
 Result<void> PopulateMain(World& world, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
     if (game.showcase == SandboxShowcase::Materials) {
-        return PopulateMaterialShowcase(world);
+        return PopulateMaterialShowcase(world, game.showcaseTour);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -485,9 +486,9 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
 
 } // namespace
 
-SandboxGame::SandboxGame(AssetId mesh, const Transform& placement,
-                         SandboxShowcase selected) noexcept
-    : previewMesh(mesh), previewPlacement(placement), showcase(selected) {
+SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowcase selected,
+                         bool startTour) noexcept
+    : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
@@ -512,7 +513,13 @@ Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {
     }
 
     auto director = RegisterNativeClass<SandboxDirector>(types);
-    return director ? Result<void>::Success() : Result<void>::Failure(director.Error());
+    if (!director) {
+        return Result<void>::Failure(director.Error());
+    }
+
+    // 머티리얼 쇼케이스 자동 투어 카메라(Docs/Design/MaterialSystem 20.12절)다.
+    auto tour = RegisterNativeClass<MaterialShowcaseTourCamera>(types);
+    return tour ? Result<void>::Success() : Result<void>::Failure(tour.Error());
 }
 
 } // namespace sandbox

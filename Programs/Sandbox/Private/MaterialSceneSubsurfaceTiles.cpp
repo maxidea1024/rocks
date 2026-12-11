@@ -12,8 +12,12 @@ namespace sandbox {
 namespace {
 
 // GPU float와 CPU double의 중심 CDF가 이 안에서 문턱과 가까우면 그 픽셀의 passthrough 판정은
-// 모호다(그 픽셀을 품은 타일은 passthrough 비트 둘 다 받는다 — 32.8.3절).
-constexpr double CenterCdfAmbiguity = 1.0e-3;
+// 모호다(그 픽셀을 품은 타일은 passthrough 비트 둘 다 받는다 — 32.8.3절). float CDF 오차(1e-6대)와
+// CPU 기하· 깊이 버퍼 깊이 차의 영향보다 넉넉하고, 모호 타일이 판정 대조를 덮지 않게 좁다(리뷰
+// 반영).
+constexpr double CenterCdfAmbiguity = 1.0e-4;
+// 프레임마다 모호하지 않은 passthrough 타일과 효과 있는 타일이 이만큼은 있어야 한다(공허 방지).
+constexpr rocks::uint32 MinimumDecidedTiles = 4;
 // 처음 몇 어긋남만 출력한다.
 constexpr rocks::uint32 PrintedTileMismatches = 4;
 
@@ -40,8 +44,8 @@ TileTexel ClassifyTexel(const ShadingModelSceneReadback& run, rocks::IntVec2 tex
 
     const rocks::render::GBufferSurface stored =
         rocks::render::DecodeGBuffer(texels, run.clearCoatBottomNormal);
-    out.scatter = stored.shadingModel ==
-                  static_cast<rocks::uint32>(rocks::ShadingModel::SubsurfaceProfile);
+    out.scatter =
+        stored.shadingModel == static_cast<rocks::uint32>(rocks::ShadingModel::SubsurfaceProfile);
     if (!out.scatter) {
         return out;
     }
@@ -116,6 +120,8 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
     const double uvMaxY = (sceneExtent.y - 0.5) * sceneInverseY;
     rocks::uint32 mismatches = 0;
     rocks::uint32 ambiguousTiles = 0;
+    rocks::uint32 decidedPassthrough = 0;
+    rocks::uint32 decidedEffective = 0;
     rocks::uint32 scatterTiles = 0;
     double minimumCdf = 2.0;
     double maximumCdf = -1.0;
@@ -184,6 +190,10 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
                 tiles.flags[static_cast<rocks::usize>(tileY) * dimension.x + tileX];
             scatterTiles += scatterCount > 0 ? 1u : 0u;
             ambiguousTiles += ambiguous ? 1u : 0u;
+            if (scatterCount > 0 && !ambiguous) {
+                decidedPassthrough += passthroughCount == scatterCount ? 1u : 0u;
+                decidedEffective += passthroughCount != scatterCount ? 1u : 0u;
+            }
             const rocks::uint32 compareMask =
                 ambiguous ? rocks::render::SubsurfaceTileFlagScatter : 0xFFFF'FFFFu;
             if ((actual & compareMask) != (expected & compareMask)) {
@@ -237,11 +247,13 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
     check(listsMatch,
           "scene I subsurface tile lists, counts and dispatch arguments match the flags in order");
     check(all > 0, "scene I subsurface tiles find scattering pixels");
-    if (slot == SubsurfaceTileFrameFullRes) {
-        // 낮은 문턱 프레임은 passthrough 타일과 효과 있는 타일이 함께 있어야 한다(공허 방지).
-        check(passthrough > 0 && passthrough < all,
-              "scene I subsurface tiles classify some tiles as passthrough below the threshold");
-    }
+    // 두 프레임 모두 모호하지 않은 passthrough 타일과 효과 있는 타일이 함께 있어야 한다(공허 방지 —
+    // 리뷰 반영: 모호 타일은 passthrough 비트를 대조하지 않는다).
+    printf("    %s scene I subsurface tiles %s: decided passthrough %u, decided effective %u\n",
+           label, name, decidedPassthrough, decidedEffective);
+    check(passthrough > 0 && passthrough < all && decidedPassthrough >= MinimumDecidedTiles &&
+              decidedEffective >= MinimumDecidedTiles,
+          "scene I subsurface tiles decide both passthrough and scattering tiles");
 }
 
 } // namespace

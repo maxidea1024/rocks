@@ -1222,6 +1222,13 @@ void FakeHost::ReleaseTextValue(void* context, uint64 value) noexcept {
     host.texts_[value - 1].live = false;
 }
 
+bool FakeHost::SameTextValue(void* context, uint64 left, uint64 right) noexcept {
+    const FakeHost& host = *static_cast<const FakeHost*>(context);
+    StringView first;
+    StringView second;
+    return host.TextOf(left, first) && host.TextOf(right, second) && first == second;
+}
+
 uint32 FakeHost::LiveTexts() const noexcept {
     uint32 count = 0;
     for (const FakeText& text : texts_) {

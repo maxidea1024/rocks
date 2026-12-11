@@ -342,12 +342,14 @@ Result<VmBuffer*> VmExecution::NewTagSet(Span<const uint64> tags) noexcept {
     return Result<VmBuffer*>::Success(buffer);
 }
 
-bool VmExecution::SetHostValueRelease(VmHostValueRelease release, void* context) noexcept {
+bool VmExecution::SetHostValueHooks(VmHostValueRelease release, VmHostValueSame same,
+                                    void* context) noexcept {
     if (liveTexts_ != 0) {
         return false;
     }
 
     hostValueRelease_ = release;
+    hostValueSame_ = release == nullptr ? nullptr : same;
     hostValueContext_ = release == nullptr ? nullptr : context;
     return true;
 }

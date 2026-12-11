@@ -18,6 +18,7 @@
 namespace rocks {
 
 class NavTileBuildContext;
+class NavTileData;
 class WorkerScheduler;
 struct NavLevelAgent;
 
@@ -213,6 +214,18 @@ public:
     // 좌표). agent가 범위 밖이면 거짓.
     bool IsTileUnloaded(usize agent, NavTileCoord coord) const noexcept;
 
+    // 형상을 고정한 수다(DynamicModifiersOnly — 전체 빌드와 레벨 데이터 모드의 첫 다시 짓기, 5.5절
+    // NV5d).
+    uint64 GeometryFreezeCount() const noexcept {
+        return geometryFreezeCount_;
+    }
+
+    // 고정 형상에서 쓰는 삼각형 index 수다(버린 범위 제외 — 고정 형상이 없으면 0).
+    usize FrozenIndexCount() const noexcept;
+
+    // 고정 형상이 담은 삼각형 index 수다(버린 범위 포함 — 레벨 떼기 뒤 compaction 확인).
+    usize FrozenStoredIndexCount() const noexcept;
+
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
 
@@ -291,6 +304,35 @@ private:
     void WarnPackageLevelsWithoutData() noexcept;
     // 형상 빌드가 navmesh를 바꾼 agent(all이면 모두)의 쌓기·미상주·base를 비운다.
     void ResetLevelAgents(uint64 replaced, bool all) noexcept;
+    // 레벨 데이터가 하나라도 붙어 있는지다.
+    bool LevelDataAttached() const noexcept;
+    // 데이터 모드(그 agent에 처음 붙인 뒤)에서 coord가 다시 지을 좌표인지다(쌓기에 있거나 base
+    // 경계 tile — 5.5절 NV5d). 데이터 모드가 아니면 참이다.
+    bool TileLive(usize agent, NavTileCoord coord) const noexcept;
+    // coord 쌓기 맨 위가 level의 tile인지다.
+    bool TileTopOwnedBy(usize agent, NavTileCoord coord, ObjectHandle level) const noexcept;
+    // 색인을 형상 없이 채운다(데이터 모드 시작·전체 다시 짓기 대체 — 5.5절 NV5d). 고정 색인이
+    // 꺼져 있으면 켜고 형상 미고정으로 둔다.
+    Result<void> FillModifierIndex() noexcept;
+    // World 형상을 모아 고정한다(데이터 모드의 첫 다시 짓기 앞 — 짓지 않는다).
+    Result<void> FreezeWorldGeometry() noexcept;
+    // 요소 하나의 형상을 고정 형상 끝에 더하고 범위·고정 색인·레벨 소속을 둔다.
+    Result<void> FreezeElement(const PrimitiveComponent& primitive, ObjectHandle level) noexcept;
+    // level 소속 고정 요소를 뺀다(버린 index가 살아 있는 것보다 많으면 다시 채운다).
+    void DropFrozenLevel(ObjectHandle level) noexcept;
+    // 고정 형상을 살아 있는 범위만으로 다시 채운다.
+    void CompactFrozenGeometry() noexcept;
+    // 컴포넌트 소유 Actor의 레벨이다(없으면 null).
+    ObjectHandle LevelOfComponent(const PrimitiveComponent& primitive) const noexcept;
+    // 붙이기·떼기가 agent의 짓는 중 job 결과를 무효로 한다.
+    void BumpAttachStamp(usize agent) noexcept;
+    // 떼기로 되돌린 좌표를 대기에 넣는다(ModifiersOnly — 저장 당시 tile이다).
+    void QueueRestoredTile(usize agent, NavTileCoord coord) noexcept;
+    // 다시 지은 tile을 commit한다. 데이터 모드에서 자리가 모자라면 키우고, 그래도 안 되면 Warning
+    // 뒤 묶음을 버리고 성공이다(전체 다시 짓기를 부르지 않는다).
+    Result<void> CommitRebuiltTiles(usize agent, Span<NavTileData> tiles) noexcept;
+    // 데이터 모드의 전체 다시 짓기 대체다(색인 다시 채우기 뒤 경계 좌표를 모두 대기에 넣는다).
+    bool RequeueLevelDataTiles() noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
@@ -328,10 +370,15 @@ private:
     double invokerUpdateInterval_ = NavDefaultActiveTilesUpdateInterval;
     // 활성 tile 모드 아님을 알렸다(처음 등록 때 한 번).
     bool invokerModeLogged_ = false;
-    // 레벨 navigation 데이터 붙이기 상태다(Static Game·Tryout World만 Initialize가 만든다).
+    // 레벨 navigation 데이터 붙이기 상태다(Static·DynamicModifiersOnly Game·Tryout World만 —
+    // 활성 tile 모드 제외 — Initialize가 만든다).
     UniquePtr<navigation::NavLevelDataState> levelData_;
-    // DynamicModifiersOnly에서 데이터를 쓰지 않음을 알렸다(World마다 한 번 — NV5d 전).
-    bool modifiersOnlyDataWarned_ = false;
+    // 형상을 고정한 수다(시험 — GeometryFreezeCount).
+    uint64 geometryFreezeCount_ = 0;
+    // 데이터 모드 전체 다시 짓기 대체가 할당 실패로 되풀이 중이다(Warning은 처음 한 번).
+    bool dataRequeueRetrying_ = false;
+    // 데이터 모드 형상 고정이 할당 실패로 되풀이 중이다(Warning은 처음 한 번).
+    bool freezeRetrying_ = false;
     // 형상 전체 빌드를 했다(5.2절 ND20 — 데이터 없는 레벨 Warning 판정).
     bool geometryBuilt_ = false;
 };

@@ -28,6 +28,11 @@ struct EngineHostOptions {
     bool ignoreInput = false;
     // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장).
     SandboxShowcase showcase = SandboxShowcase::None;
+    // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
+    bool showcaseTour = false;
+    // 시험용: 창 모드도 실제 시간 대신 고정 프레임 시간(1/60초)으로 돈다(`--fixed-frame-delta` —
+    // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게).
+    bool fixedFrameDelta = false;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
     const char* configPath = nullptr;

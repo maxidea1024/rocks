@@ -1635,8 +1635,10 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
     // 실행 단위는 session 하나다(SparksRuntime 2.2절 — 메서드 호출의 수신자는 session instance).
     VmSession session(allocator, &host);
     VmExecution& execution = session.Execution();
-    // 가짜 Text의 해제 hook(ScriptRuntime 23.2절 b-D5 — host는 session보다 먼저 선언돼 오래 산다).
-    static_cast<void>(execution.SetHostValueRelease(&FakeHost::ReleaseTextValue, &host));
+    // 가짜 Text의 해제·같음 hook(ScriptRuntime 23.2절 b-D5·23.11절 — host는 session보다 먼저
+    // 선언돼 오래 산다).
+    static_cast<void>(
+        execution.SetHostValueHooks(&FakeHost::ReleaseTextValue, &FakeHost::SameTextValue, &host));
     for (const RunCode& entry : codes) {
         if (auto added = session.AddModule(*entry.link); !added) {
             return added;

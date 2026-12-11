@@ -137,8 +137,6 @@ private:
     mutable const ThemeColors* recordTheme_ = nullptr;
     mutable uint64 recordThemeRevision_ = 0;
     mutable VectorImageResolver* recordVectorImages_ = nullptr;
-    // 회전 + 자르는 자식 Warning을 한 번만 남긴다.
-    mutable bool unsupportedWarned_ = false;
 };
 
 } // namespace rocks::ui

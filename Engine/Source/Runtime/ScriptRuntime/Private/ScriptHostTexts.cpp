@@ -100,13 +100,20 @@ Result<sparks::VmBuffer*> ScriptHost::TextBufferOf(sparks::VmExecution& executio
         if (made.Error() == ErrorCode::WrongContext) {
             Log::Error(LogScriptHostTexts,
                        "A Sparks Text value cannot be made: the VM execution has no Text release "
-                       "hook (VmExecution::SetHostValueRelease with ScriptHost::ReleaseTextValue)");
+                       "hook (VmExecution::SetHostValueHooks with ScriptHost::ReleaseTextValue)");
         }
 
         return Out::Failure(made.Error());
     }
 
     return Out::Success(made.Value());
+}
+
+bool ScriptHost::SameTextValue(void*, uint64 left, uint64 right) noexcept {
+    // 값 같음은 엔진 Text의 이력 구조 같음이다(UE FText::IdenticalTo — 23.11절).
+    const Text& first = *reinterpret_cast<const Text*>(static_cast<usize>(left));
+    const Text& second = *reinterpret_cast<const Text*>(static_cast<usize>(right));
+    return first.IsIdentical(second);
 }
 
 bool ScriptHost::TextOfBuffer(const sparks::VmBuffer* buffer, const Text*& out) noexcept {

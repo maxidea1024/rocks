@@ -1218,4 +1218,217 @@ TEST(PrefabResolve_ExpansionContractAndLaterStage) {
     }
 }
 
+// ---- 흡수(Docs/Design/Prefab/17-Pf7cApply.ko.md 16.28.7절·16.29.1절 F5) ----
+
+namespace {
+
+// 흡수 시험 값이다(원형 값 — Apply 뒤 원형이 지닌 값, 추가 Record 값과 다르다).
+constexpr int32 ArchetypeTotal = 4;
+
+// 노드 하나의 NodeGuid 표다(저장이 묻는 더한 노드 NodeGuid).
+struct OneGuid {
+    ObjectHandle handle;
+    Guid guid;
+
+    static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept {
+        const auto* self = static_cast<const OneGuid*>(user);
+        return Result<Guid>::Success(node == self->handle ? self->guid : Guid{});
+    }
+
+    PrefabNodeGuids Guids() const noexcept {
+        return PrefabNodeGuids{&OneGuid::Lookup, const_cast<OneGuid*>(this)};
+    }
+};
+
+// source Actor actor에 total인 PrefabEventComponent를 더한다.
+ObjectHandle AuthorEvent(ExpandScene& scene, ObjectHandle actor, int32 total) noexcept {
+    auto component = scene.source->AddComponent<world_fixture::PrefabEventComponent>(actor);
+    CHECK(component);
+    if (!component) {
+        return ObjectHandle{};
+    }
+
+    CHECK(scene.source->With<world_fixture::PrefabEventComponent>(
+        component.Value(),
+        [total](world_fixture::PrefabEventComponent& value) noexcept { value.total = total; }));
+    return component.Value();
+}
+
+int32 TotalOf(World& world, ObjectHandle component) noexcept {
+    auto total = world.With<world_fixture::PrefabEventComponent>(
+        component, [](world_fixture::PrefabEventComponent& value) noexcept { return value.total; });
+    CHECK(total);
+    return total ? total.Value() : -1;
+}
+
+bool HasCode(Span<const PrefabArchetypeIssue> issues, AssetDiagnosticCode code) noexcept {
+    for (const PrefabArchetypeIssue& issue : issues) {
+        if (issue.issue.code == code) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 기증 Component(total = AddedScore — 원형 밖 Actor 아래)의 추가 Record다.
+Array<uint8> AddedEventRecord(ExpandScene& scene) noexcept {
+    const ObjectHandle holder = scene.Scored(0);
+    auto record = scene.Record(AuthorEvent(scene, holder, AddedScore));
+    CHECK(record);
+    return record ? Move(record.Value()) : Array<uint8>(scene.allocator);
+}
+
+} // namespace
+
+// variant B의 추가 Component X(기준 Actor 아래, NodeGuid AddedComponent)가 Apply로 기준 A에
+// 들어가면(같은 NodeGuid·Outer·타입) 펼치기가 흡수한다: 노드는 하나이고 값은 추가 Record 값이며
+// PrefabAddedNodeAbsorbed 진단이 B 층에 남는다(흡수는 spawn과 펼치기가 같이 쓰는 적용 부품이다).
+TEST(PrefabResolve_VariantAddedNodeAbsorbedAfterApply) {
+    ExpandScene scene(36);
+    REQUIRE(scene.Ready());
+    const ObjectHandle actor = scene.Scored(BaseScore);
+    const Guid node = scene.NodeOf(actor);
+    const Array<uint8> record = AddedEventRecord(scene);
+    const OneGuid guids{AuthorEvent(scene, actor, ArchetypeTotal), AddedComponent};
+    const ObjectHandle roots[] = {actor};
+    SetBuilder b(scene.allocator);
+    const uint32 base = b.Archetype(node);
+    REQUIRE(b.Add(PrefabAddedNodeKind::Object, base,
+                  GeneratedType<world_fixture::PrefabEventComponent>::Id(), scene.Intern("Extra"),
+                  AddedComponent,
+                  GeneratedType<world_fixture::PrefabEventComponent>::Schema().version,
+                  record.View()) != 0);
+    auto bInput = scene.Composite(AssetB, 2);
+    bInput->base = AssetA;
+    bInput->overrides = Move(b.set);
+    InputBuilder builder(scene, AssetB);
+    builder.Add(Move(bInput));
+    builder.Add(scene.PlainInput(roots, AssetA, guids.Guids()));
+
+    PrefabResolveOutput out(scene.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(Resolve(scene, builder, out, failure));
+    const PrefabArchetype& root = *out.root;
+    REQUIRE(root.NodeCount() == 2);
+    auto component = root.FindNode(Span<const Guid>{}, AddedComponent);
+    REQUIRE(component);
+    CHECK(HasResolveIssue(root.ResolveIssues(), AssetB,
+                          AssetDiagnosticCode::PrefabAddedNodeAbsorbed,
+                          PrefabOverrideEntryKind::Added, 0, 0));
+    CHECK(!HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabOverrideOrphaned));
+
+    ObjectHandle spawned[2];
+    auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 2));
+    REQUIRE(made);
+    CHECK(TotalOf(*scene.target, spawned[component.Value()]) == AddedScore);
+}
+
+// 바깥 prefab의 중첩 override(nested[i].overrides)가 더한 Component X가 Apply로 안쪽 prefab에
+// 들어가면 펼치기가 흡수한다: 중첩 노드는 둘(Actor·X)이고 X 값은 추가 Record 값이다.
+TEST(PrefabResolve_NestedOverrideAddedNodeAbsorbed) {
+    ExpandScene scene(37);
+    REQUIRE(scene.Ready());
+    const ObjectHandle actor = scene.Scored(BaseScore);
+    const Guid node = scene.NodeOf(actor);
+    const Array<uint8> record = AddedEventRecord(scene);
+    const OneGuid guids{AuthorEvent(scene, actor, ArchetypeTotal), AddedComponent};
+    const ObjectHandle innerRoots[] = {actor};
+    const ObjectHandle body = scene.Scored(0);
+    const ObjectHandle bodyRoots[] = {body};
+    SetBuilder first(scene.allocator);
+    const uint32 address = first.Archetype(node);
+    REQUIRE(first.Add(PrefabAddedNodeKind::Object, address,
+                      GeneratedType<world_fixture::PrefabEventComponent>::Id(),
+                      scene.Intern("Extra"), AddedComponent,
+                      GeneratedType<world_fixture::PrefabEventComponent>::Schema().version,
+                      record.View()) != 0);
+    auto outerInput = scene.PlainInput(bodyRoots, OuterAsset);
+    PrefabPlacement placement = scene.Nested(NestedFirst, InnerAsset);
+    placement.overrides = Move(first.set);
+    REQUIRE(outerInput->nested.TryPushBack(Move(placement)));
+    InputBuilder builder(scene, OuterAsset);
+    builder.Add(Move(outerInput));
+    builder.Add(scene.PlainInput(innerRoots, InnerAsset, guids.Guids()));
+
+    PrefabResolveOutput out(scene.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(Resolve(scene, builder, out, failure));
+    const PrefabArchetype& root = *out.root;
+    REQUIRE(root.NodeCount() == 3);
+    const Guid path[] = {NestedFirst};
+    auto component = root.FindNode(Span<const Guid>(path, 1), AddedComponent);
+    REQUIRE(component);
+    CHECK(HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabAddedNodeAbsorbed));
+    CHECK(!HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabOverrideOrphaned));
+    // 집합의 주 층 빈 경로 노드로 흡수했다 — Entity가 그대로다.
+    CHECK(!HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabAddedNodeAddressChanged));
+
+    ObjectHandle spawned[3];
+    auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 3));
+    REQUIRE(made);
+    CHECK(TotalOf(*scene.target, spawned[component.Value()]) == AddedScore);
+}
+
+// 바깥 집합이 중첩 경로 [M]의 Actor 아래 더한 Component X가 Apply로 안쪽 prefab에 들어가면 흡수하되
+// 노드 Entity가 바뀐다(AddressEntity([M], X) — 16.29.8절): PrefabAddedNodeAddressChanged가 남고, 옛
+// Entity X를 가리키던 SoftEntityId는 매달리지 않고 빈다(만들지 않은 노드처럼).
+TEST(PrefabResolve_NestedPathAbsorbChangesEntity) {
+    ExpandScene scene(38);
+    REQUIRE(scene.Ready());
+    const ObjectHandle actor = scene.Scored(BaseScore);
+    const Guid node = scene.NodeOf(actor);
+    const Array<uint8> record = AddedEventRecord(scene);
+    const ObjectHandle donor = scene.Scored(0);
+    REQUIRE(scene.source->With<SaveActor>(
+        donor, [](SaveActor& value) noexcept { value.target.entity = AddedComponent; }));
+    auto pointing = scene.Record(donor);
+    REQUIRE(pointing);
+    const OneGuid guids{AuthorEvent(scene, actor, ArchetypeTotal), AddedComponent};
+    const ObjectHandle innerRoots[] = {actor};
+
+    // Mid = Inner 중첩 M, Outer = Mid 중첩 N(집합이 [M] Actor 아래 X를 더하고 그 Actor의
+    // SoftEntityId가 X를 가리킨다).
+    auto midInput = scene.Composite(MidAsset, 6);
+    REQUIRE(midInput->nested.TryPushBack(scene.Nested(NestedInner, InnerAsset)));
+    const Guid innerStep[] = {NestedInner};
+    SetBuilder set(scene.allocator);
+    const uint32 address = set.ArchetypeAt(Span<const Guid>(innerStep, 1), node);
+    REQUIRE(set.Add(PrefabAddedNodeKind::Object, address,
+                    GeneratedType<world_fixture::PrefabEventComponent>::Id(), scene.Intern("Extra"),
+                    AddedComponent,
+                    GeneratedType<world_fixture::PrefabEventComponent>::Schema().version,
+                    record.View()) != 0);
+    set.TargetFrom(pointing.Value().View(), address);
+    set.Version(VersionOf<SaveActor>());
+    auto outerInput = scene.Composite(OuterAsset, 5);
+    PrefabPlacement placement = scene.Nested(NestedFirst, MidAsset);
+    placement.overrides = Move(set.set);
+    REQUIRE(outerInput->nested.TryPushBack(Move(placement)));
+    InputBuilder builder(scene, OuterAsset);
+    builder.Add(Move(outerInput));
+    builder.Add(Move(midInput));
+    builder.Add(scene.PlainInput(innerRoots, InnerAsset, guids.Guids()));
+
+    PrefabResolveOutput out(scene.allocator);
+    AssetDiagnostic failure;
+    REQUIRE(Resolve(scene, builder, out, failure));
+    const PrefabArchetype& root = *out.root;
+    REQUIRE(root.NodeCount() == 2);
+    const Guid deepPath[] = {NestedFirst, NestedInner};
+    auto component = root.FindNode(Span<const Guid>(deepPath, 2), AddedComponent);
+    auto owner = root.FindNode(Span<const Guid>(deepPath, 2), node);
+    REQUIRE(component);
+    REQUIRE(owner);
+    CHECK(HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabAddedNodeAbsorbed));
+    CHECK(HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabAddedNodeAddressChanged));
+    CHECK(!HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabOverrideOrphaned));
+
+    ObjectHandle spawned[2];
+    auto made = scene.Spawn(out.root, Span<ObjectHandle>(spawned, 2));
+    REQUIRE(made);
+    CHECK(TotalOf(*scene.target, spawned[component.Value()]) == AddedScore);
+    CHECK(scene.TargetOf(spawned[owner.Value()]) == Guid{});
+}
+
 } // namespace prefab_expand_tests_file
