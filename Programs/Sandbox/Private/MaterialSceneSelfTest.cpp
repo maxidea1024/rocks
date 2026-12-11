@@ -3795,9 +3795,12 @@ constexpr uint64 ShadingModelStepsFrame = FirstFrame + 16;
 // 장면 I만: cascade 전환 투과 프레임(32.7.8절 RS9b2c3b1 — directional 단 둘)이다.
 constexpr uint64 ShadingModelCascadeSetupFrame = FirstFrame + 17;
 constexpr uint64 ShadingModelCascadeFrame = FirstFrame + 18;
+// 장면 I만: point 면 경계 투과 프레임(32.7.9절 RS9b2c3b2)이다.
+constexpr uint64 ShadingModelPointEdgeSetupFrame = FirstFrame + 19;
+constexpr uint64 ShadingModelPointEdgeFrame = FirstFrame + 20;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 19;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 21;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -4249,7 +4252,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
         } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame ||
                    frame == ShadingModelPointAxisSetupFrame ||
-                   frame == ShadingModelStepsSetupFrame || frame == ShadingModelCascadeSetupFrame) {
+                   frame == ShadingModelStepsSetupFrame || frame == ShadingModelCascadeSetupFrame ||
+                   frame == ShadingModelPointEdgeSetupFrame) {
             // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절). 두께
             // 계단 경우는 판 B도 더한다(32.7.7절).
             const uint32 next =
@@ -4257,7 +4261,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 : frame == ShadingModelPointSetupFrame     ? TransmissionCasePoint
                 : frame == ShadingModelPointAxisSetupFrame ? TransmissionCasePointAxis
                 : frame == ShadingModelStepsSetupFrame     ? TransmissionCaseSteps
-                                                           : TransmissionCaseCascadeBlend;
+                : frame == ShadingModelCascadeSetupFrame   ? TransmissionCaseCascadeBlend
+                                                           : TransmissionCasePointEdge;
             // 판 B는 두께 계단 경우에만 있다(그 설정 프레임에 더하고 다음 경우 설정 프레임에 뺀다).
             if (next == TransmissionCaseSteps) {
                 packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateBAdd, 1);
@@ -4297,6 +4302,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             : frame == ShadingModelPointAxisFrame  ? TransmissionCasePointAxis
             : frame == ShadingModelStepsFrame      ? TransmissionCaseSteps
             : frame == ShadingModelCascadeFrame    ? TransmissionCaseCascadeBlend
+            : frame == ShadingModelPointEdgeFrame  ? TransmissionCasePointEdge
                                                    : TransmissionCaseCount;
         const bool transmissionFrame =
             transmissionCase != TransmissionCaseCount || frame == ShadingModelTransmissionOffFrame;
@@ -8045,6 +8051,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (meshes && testContent) {
                 CheckShadingModelReferenceGolden(&Check);
                 CheckSubsurfaceShrunkPositionGolden(&Check);
+                CheckPointCrossFaceGolden(&Check);
                 ShadingModelSceneReadback shadingRun(allocator);
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),

@@ -4,6 +4,7 @@
 
 #include "NavAreaMarking.h"
 #include "NavBoundsTiles.h"
+#include "NavBuildLimits.h"
 #include "NavCoordinates.h"
 #include "NavMeshState.h"
 #include "NavTileContextState.h"
@@ -30,30 +31,11 @@ namespace rocks {
 
 namespace {
 
-// 고정 값이다(UE와 같다 — RecastNavMeshGenerator.cpp:5360–5368, 2.2절).
-constexpr int NavMaxVertsPerPoly = 6;
-constexpr float NavDetailSampleDistance = 600.0f; // cm
-constexpr float NavDetailSampleMaxError = 1.0f;   // cm
-constexpr float NavMaxEdgeLengthWorld = 1200.0f;  // cm(voxel 수 = trunc(1200 / cellSize))
-// tile 가장자리 여유 voxel이다(borderSize = walkableRadius + 3 — upstream RecastDemo·UE).
-constexpr int NavBorderPadding = 3;
-// tile 수 상한이다(DT_POLYREF64 tile bit 28).
-constexpr uint64 NavMaxTiles = uint64{1} << 28;
-// tile 자리 여유 배수다(4.10절 NV4a2 — 경계가 넓어져도 전체 다시 짓기를 줄인다).
-constexpr uint64 NavTilePoolHeadroom = 2;
 // 한 tile 꼭짓점 상한이다(Detour 다각형 꼭짓점 번호 unsigned short).
 constexpr int NavMaxTileVertices = 0xffff;
 // heightfield 한 변 voxel 상한이다(UE MaxHeightfieldSize — RecastNavMeshGenerator.cpp:96. 넘으면
 // Recast 안 int 넓이 계산이 넘칠 수 있다).
 constexpr double NavMaxHeightfieldSize = 16381.0;
-// span 높이 상한(voxel)이다(upstream RC_SPAN_HEIGHT_BITS 13 — 넘는 높이는 rasterize가 잘라 버린다).
-constexpr double NavMaxSpanHeight = static_cast<double>(RC_SPAN_MAX_HEIGHT);
-// tile 번호 절댓값 상한이다(int tile 번호와 tx + 1이 넘치지 않게).
-constexpr double NavMaxTileCoordinate = static_cast<double>(1 << 30);
-// 원점에서 tile 범위(가장자리 포함)까지의 거리 상한(cm)이다. Recast는 float라 이 안에서 좌표 간격이
-// 0.5 cm 이하다(1.3절 — 2^22 cm, 약 41 km). 떨어진 경계 여럿이면 원점이 그 사이 빈 곳에 놓여
-// 경계가 모두 멀 수 있으므로 정밀도가 무너지기 전에 거부한다(UE는 Recast를 double로 쓴다).
-constexpr double NavMaxRecastCoordinate = 4194304.0;
 
 // 한 tile을 짓는 동안의 Recast 중간 결과다(끝나면 푼다).
 struct NavTileWork {
@@ -194,14 +176,15 @@ Result<void> MakeConfig(const NavAgentSettings& agent, const NavMeshGenerationSe
     const double walkableRadius = math::Ceil(static_cast<double>(agent.radius) / cs);
     const double tileVoxels =
         math::Max(math::Trunc(static_cast<double>(generation.tileSize) / cs), 1.0);
-    const double heightfieldSize = tileVoxels + 2.0 * (walkableRadius + NavBorderPadding);
-    if (walkableHeight > NavMaxSpanHeight || walkableClimb > NavMaxSpanHeight ||
-        heightfieldSize > NavMaxHeightfieldSize) {
+    const double heightfieldSize =
+        tileVoxels + 2.0 * (walkableRadius + navigation::NavBorderPadding);
+    if (walkableHeight > navigation::NavMaxSpanHeight ||
+        walkableClimb > navigation::NavMaxSpanHeight || heightfieldSize > NavMaxHeightfieldSize) {
         Log::Warning(
             navigation::LogNavigation,
             "Navmesh build rejected: agent height {Height}, step {Step} or tile heightfield "
             "size {Size} voxels exceed the Recast limits (span {SpanLimit}, size {SizeLimit})",
-            walkableHeight, walkableClimb, heightfieldSize, NavMaxSpanHeight,
+            walkableHeight, walkableClimb, heightfieldSize, navigation::NavMaxSpanHeight,
             NavMaxHeightfieldSize);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -212,19 +195,19 @@ Result<void> MakeConfig(const NavAgentSettings& agent, const NavMeshGenerationSe
     config.walkableHeight = static_cast<int>(walkableHeight);
     config.walkableClimb = static_cast<int>(walkableClimb);
     config.walkableRadius = static_cast<int>(walkableRadius);
-    config.maxEdgeLen = static_cast<int>(NavMaxEdgeLengthWorld / cs);
+    config.maxEdgeLen = static_cast<int>(navigation::NavMaxEdgeLengthWorld / cs);
     config.maxSimplificationError = generation.maxSimplificationError;
     const float minRegion = generation.minRegionArea / cs;
     const float mergeRegion = generation.mergeRegionSize / cs;
     config.minRegionArea = static_cast<int>(minRegion * minRegion);
     config.mergeRegionArea = static_cast<int>(mergeRegion * mergeRegion);
-    config.maxVertsPerPoly = NavMaxVertsPerPoly;
+    config.maxVertsPerPoly = navigation::NavMaxVertsPerPoly;
     config.tileSize = static_cast<int>(tileVoxels);
-    config.borderSize = config.walkableRadius + NavBorderPadding;
+    config.borderSize = config.walkableRadius + navigation::NavBorderPadding;
     config.width = config.tileSize + config.borderSize * 2;
     config.height = config.tileSize + config.borderSize * 2;
-    config.detailSampleDist = NavDetailSampleDistance;
-    config.detailSampleMaxError = NavDetailSampleMaxError;
+    config.detailSampleDist = navigation::NavDetailSampleDistance;
+    config.detailSampleMaxError = navigation::NavDetailSampleMaxError;
     plan.tileWidth = static_cast<float>(config.tileSize) * cs;
 
     if (config.tileSize == 1) {
@@ -325,23 +308,6 @@ bool TileBefore(const NavTileTask& a, const NavTileTask& b) noexcept {
     return a.ty != b.ty ? a.ty < b.ty : a.tx < b.tx;
 }
 
-// tile 번호가 int에 들고 tile 범위(가장자리 border 포함)가 float 정밀도 한도 안인지 본다.
-bool TileRangeInLimits(const navigation::NavBoundsTiles& tiles, double tileWidth,
-                       double border) noexcept {
-    if (!math::IsFinite(tiles.firstX) || !math::IsFinite(tiles.lastX) ||
-        !math::IsFinite(tiles.firstY) || !math::IsFinite(tiles.lastY) ||
-        tiles.firstX < -NavMaxTileCoordinate || tiles.lastX > NavMaxTileCoordinate ||
-        tiles.firstY < -NavMaxTileCoordinate || tiles.lastY > NavMaxTileCoordinate) {
-        return false;
-    }
-
-    const double reach = math::Max(math::Max(math::Abs(tiles.firstX * tileWidth - border),
-                                             math::Abs((tiles.lastX + 1.0) * tileWidth + border)),
-                                   math::Max(math::Abs(tiles.firstY * tileWidth - border),
-                                             math::Abs((tiles.lastY + 1.0) * tileWidth + border)));
-    return reach <= NavMaxRecastCoordinate;
-}
-
 // 빌드 경계 하나의 넓힌 거르기 상자(Recast 좌표 — NavFilterBoxFloats개)를 out 뒤에 더한다. 자리는
 // 부른 쪽이 잡는다.
 void AppendFilterBox(const Box<double>& box, const navigation::NavBoundsTiles& range,
@@ -361,11 +327,6 @@ void AppendFilterBox(const Box<double>& box, const navigation::NavBoundsTiles& r
 // 거르기 상자 여유(cm — agent 반경 cell)다.
 double FilterMargin(const navigation::NavBuildPlan& plan) noexcept {
     return static_cast<double>(plan.config.walkableRadius) * static_cast<double>(plan.config.cs);
-}
-
-// tile 가장자리 폭(cm — borderSize × cs)이다.
-double TileBorder(const navigation::NavBuildPlan& plan) noexcept {
-    return static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs);
 }
 
 int ClampTile(double tile, int minimum, int maximum) noexcept {
@@ -750,10 +711,10 @@ Result<void> PlanBuild(Span<const Box<double>> bounds, const NavAgentSettings& a
     // 높이 범위가 span 높이 한도를 넘으면 위쪽 형상이 소리 없이 잘리므로 거부한다(UE는 span 높이를
     // 29 bit로 넓혀 쓴다 — upstream은 13 bit). 경계 여럿이면 합 상자의 높이다.
     const double heightVoxels = (united.max.z - united.min.z) / generation.cellHeight;
-    if (heightVoxels > NavMaxSpanHeight) {
+    if (heightVoxels > navigation::NavMaxSpanHeight) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh build rejected: the bounds are {Voxels} cells high (limit {Limit})",
-                     heightVoxels, NavMaxSpanHeight);
+                     heightVoxels, navigation::NavMaxSpanHeight);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -773,15 +734,15 @@ Result<void> PlanBuild(Span<const Box<double>> bounds, const NavAgentSettings& a
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const double border = TileBorder(plan);
+    const double border = navigation::TileBorder(plan);
     double requestedTiles = 0.0;
     for (const Box<double>& box : bounds) {
         const navigation::NavBoundsTiles range = navigation::TilesOf(box, origin, tileWidth);
-        if (!TileRangeInLimits(range, tileWidth, border)) {
+        if (!navigation::TileRangeInLimits(range, tileWidth, border)) {
             Log::Warning(navigation::LogNavigation,
                          "Navmesh build rejected: a build bounds box reaches farther than "
                          "{Limit} cm from the navmesh origin (float precision limit)",
-                         NavMaxRecastCoordinate);
+                         navigation::NavMaxRecastCoordinate);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -789,10 +750,10 @@ Result<void> PlanBuild(Span<const Box<double>> bounds, const NavAgentSettings& a
         requestedTiles += (range.lastX - range.firstX + 1.0) * (range.lastY - range.firstY + 1.0);
     }
 
-    if (requestedTiles > static_cast<double>(NavMaxTiles)) {
+    if (requestedTiles > static_cast<double>(navigation::NavMaxTiles)) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh build rejected: the bounds need {Tiles} tiles (limit {Limit})",
-                     requestedTiles, NavMaxTiles);
+                     requestedTiles, navigation::NavMaxTiles);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -914,11 +875,12 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
     }
 
     // tile 자리: 경계 격자 tile 수 × 여유(4.10절 NV4a2).
-    const uint64 poolSize = static_cast<uint64>(tiles.tasks.Size()) * NavTilePoolHeadroom;
-    if (poolSize > NavMaxTiles) {
+    const uint64 poolSize =
+        static_cast<uint64>(tiles.tasks.Size()) * navigation::NavTilePoolHeadroom;
+    if (poolSize > navigation::NavMaxTiles) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh build rejected: the tile pool needs {Tiles} tiles (limit {Limit})",
-                     poolSize, NavMaxTiles);
+                     poolSize, navigation::NavMaxTiles);
         return BuildFailure(ErrorCode::InvalidArgument);
     }
 
@@ -982,14 +944,14 @@ bool CheckTileCoord(const navigation::NavBuildPlan& plan, NavTileCoord tile) noe
     range.lastX = static_cast<double>(tile.x);
     range.firstY = static_cast<double>(tile.y);
     range.lastY = static_cast<double>(tile.y);
-    if (TileRangeInLimits(range, tileWidth, border)) {
+    if (navigation::TileRangeInLimits(range, tileWidth, border)) {
         return true;
     }
 
     Log::Warning(navigation::LogNavigation,
                  "Navmesh tile ({X}, {Y}) rejected: it reaches farther than {Limit} cm from the "
                  "navmesh origin (float precision limit)",
-                 tile.x, tile.y, NavMaxRecastCoordinate);
+                 tile.x, tile.y, navigation::NavMaxRecastCoordinate);
     return false;
 }
 
@@ -1008,7 +970,7 @@ navigation::NavBoundsTiles GrownTileRange(const NavMesh::State& state,
     const navigation::NavBuildPlan& plan = state.plan;
     const Vec3d& origin = state.origin;
     const double tileWidth = static_cast<double>(plan.tileWidth);
-    const double grow = TileBorder(plan) + TileInputMargin(plan, state.agent);
+    const double grow = navigation::TileBorder(plan) + TileInputMargin(plan, state.agent);
     navigation::NavBoundsTiles range;
     range.firstX = math::Floor((-(area.max.x - origin.x) - grow) / tileWidth);
     range.lastX = math::Floor((-(area.min.x - origin.x) + grow) / tileWidth);
@@ -1093,11 +1055,11 @@ Result<void> FitBounds(const NavMesh::State& state, Span<const Box<double>> boun
     const navigation::NavBuildPlan& plan = state.plan;
     const Vec3d& origin = state.origin;
     const double tileWidth = static_cast<double>(plan.tileWidth);
-    const double border = TileBorder(plan);
+    const double border = navigation::TileBorder(plan);
     const double pool = static_cast<double>(state.tilePoolSize);
     for (const Box<double>& box : bounds) {
         const navigation::NavBoundsTiles range = navigation::TilesOf(box, origin, tileWidth);
-        if (!TileRangeInLimits(range, tileWidth, border) ||
+        if (!navigation::TileRangeInLimits(range, tileWidth, border) ||
             static_cast<float>(box.min.z - origin.z) < plan.minHeight ||
             static_cast<float>(box.max.z - origin.z) > plan.maxHeight ||
             (range.lastX - range.firstX + 1.0) * (range.lastY - range.firstY + 1.0) > pool) {
@@ -1591,11 +1553,11 @@ Result<NavMesh> NavMeshBuilder::CreateForLevelData(const NavLevelAgent& data,
         return BuildFailure(ErrorCode::InvalidArgument);
     }
 
-    if (tilePoolSize == 0 || tilePoolSize > NavMaxTiles) {
+    if (tilePoolSize == 0 || tilePoolSize > navigation::NavMaxTiles) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh for level data rejected: the tile pool of {Tiles} tiles is out of "
                      "range (1 to {Limit})",
-                     tilePoolSize, NavMaxTiles);
+                     tilePoolSize, navigation::NavMaxTiles);
         return BuildFailure(ErrorCode::InvalidArgument);
     }
 
@@ -1649,6 +1611,14 @@ Result<void> NavMeshBuilder::CheckLevelOrigin(const NavMesh& navMesh,
     const double tileWidth = static_cast<double>(state->plan.tileWidth);
     const double cellHeight = static_cast<double>(state->plan.config.ch);
     const Vec3d delta = state->origin - data.origin;
+    // 원점 차이가 한도의 두 배를 넘으면 옮긴 tile이 어차피 한도 밖이다(먼저 막아 tile 이동량의 int
+    // 변환이 넘치지 않게 한다).
+    constexpr double MaxOriginShift = 2.0 * navigation::NavMaxRecastCoordinate;
+    if (!(math::Abs(delta.x) <= MaxOriginShift) || !(math::Abs(delta.y) <= MaxOriginShift) ||
+        !(math::Abs(delta.z) <= MaxOriginShift)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (data.tileWidth != state->plan.tileWidth || !IsWhole(delta.x / tileWidth) ||
         !IsWhole(delta.y / tileWidth) || !IsWhole(delta.z / cellHeight)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -1677,11 +1647,19 @@ Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavL
     const Vec3d& on = state->origin;
     const Vec3d& od = data.origin;
     const double d[3] = {on.x - od.x, od.z - on.z, on.y - od.y};
-    const NavTileCoord coord{source.coord.x + static_cast<int>(d[0] / tileWidth),
-                             source.coord.y + static_cast<int>(d[2] / tileWidth)};
-    if (!CheckTileCoord(state->plan, coord)) {
+    // tile 번호는 int64로 옮기고 한도(로그 없음)를 본 뒤 줄인다(int 덧셈 넘침 방지).
+    const int64 x = int64{source.coord.x} + static_cast<int64>(d[0] / tileWidth);
+    const int64 y = int64{source.coord.y} + static_cast<int64>(d[2] / tileWidth);
+    navigation::NavBoundsTiles range;
+    range.firstX = static_cast<double>(x);
+    range.lastX = range.firstX;
+    range.firstY = static_cast<double>(y);
+    range.lastY = range.firstY;
+    if (!navigation::TileRangeInLimits(range, tileWidth, navigation::TileBorder(state->plan))) {
         return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
     }
+
+    const NavTileCoord coord{static_cast<int32>(x), static_cast<int32>(y)};
 
     const usize size = source.bytes.Size();
     auto* bytes = static_cast<uint8*>(dtAlloc(static_cast<int>(size), DT_ALLOC_PERM));
@@ -1755,13 +1733,37 @@ Result<NavTileData> NavMeshBuilder::TakeTile(NavMesh& navMesh, NavTileCoord coor
     return Result<NavTileData>::Success(Move(tile));
 }
 
+Result<void> NavMeshBuilder::RemoveTile(NavMesh& navMesh, NavTileCoord coord) noexcept {
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const dtTileRef ref = state->mesh->getTileRefAt(coord.x, coord.y, 0);
+    if (ref == 0) {
+        return Result<void>::Success();
+    }
+
+    // tile은 DT_TILE_FREE_DATA로 붙어 있어 Detour가 byte를 푼다.
+    if (dtStatusFailed(state->mesh->removeTile(ref, nullptr, nullptr))) {
+        Log::Warning(navigation::LogNavigation, "Navmesh tile ({X}, {Y}) could not be removed",
+                     coord.x, coord.y);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    --state->tileCount;
+    ++state->version;
+    return Result<void>::Success();
+}
+
 Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSize) noexcept {
     NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
     if (state == nullptr || state->mesh == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (tilePoolSize < state->tileCount || tilePoolSize == 0 || tilePoolSize > NavMaxTiles) {
+    if (tilePoolSize < state->tileCount || tilePoolSize == 0 ||
+        tilePoolSize > navigation::NavMaxTiles) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1821,14 +1823,14 @@ Result<void> NavMeshBuilder::SetLevelBounds(NavMesh& navMesh, Span<const Box<dou
 
     const double cellHeight = static_cast<double>(state->plan.config.ch);
     if ((static_cast<double>(maxHeight) - static_cast<double>(minHeight)) / cellHeight >
-        NavMaxSpanHeight) {
+        navigation::NavMaxSpanHeight) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
 
     const Vec3d& origin = state->origin;
     const double tileWidth = static_cast<double>(state->plan.tileWidth);
     const double filterMargin = FilterMargin(state->plan);
-    const double border = TileBorder(state->plan);
+    const double border = navigation::TileBorder(state->plan);
     Array<Box<double>> nextBounds(NavigationAllocator());
     Array<float> nextFilters(NavigationAllocator());
     if (!nextBounds.TryAppend(bounds) ||
@@ -1844,7 +1846,7 @@ Result<void> NavMeshBuilder::SetLevelBounds(NavMesh& navMesh, Span<const Box<dou
         }
 
         const navigation::NavBoundsTiles range = navigation::TilesOf(box, origin, tileWidth);
-        if (!TileRangeInLimits(range, tileWidth, border)) {
+        if (!navigation::TileRangeInLimits(range, tileWidth, border)) {
             return Result<void>::Failure(ErrorCode::CapacityExceeded);
         }
 

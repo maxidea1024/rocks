@@ -588,6 +588,9 @@ public:
         uint8 slots = 0;
         uint16 offset = 0;
         const BoxedMember* box = nullptr;
+        // Sparks struct의 `Tag` 멤버(Scalar 1 — 이름 번호, 없음이 없다 — 18장 22.5절 a2-D5)다.
+        // 엔진 struct의 tags::Tag 멤버는 `?<n>`(Scalar 2)이라 거짓이다.
+        bool plainTag = false;
     };
 
     // Sparks struct type(런타임 struct — 12절 EI2f8e3d)의 host 배치를 TYPE 배치로 더하고 번호를
@@ -971,6 +974,8 @@ private:
     // 태그 값을 쓰는 묶음의 준비다: 사전과 저장 struct 멤버 FieldId(Tag::id·TagSet::tags)를
     // 확인한다. 실패는 why(사유)와 오류다(사전 없음 WrongContext, 타입 미등록 NotFound).
     Result<void> PrepareTagValues(const char*& why) noexcept;
+    // struct 태그 멤버 값을 옮기기 전의 PrepareTagValues다(실패는 원인 Error 로그).
+    Result<void> EnsureTagValues() noexcept;
     // source의 경로 steps[0, count)에 있는 태그 저장 값을 읽고 쓴다(steps는 MaxPropertyPathSteps
     // 칸 — 뒤 두 칸을 멤버 단계로 쓴다).
     Result<Guid> ReadTagAt(const PathTarget& source, PathStep* steps, usize count) noexcept;

@@ -78,7 +78,7 @@ internal static class GameProjectFilesTests
             values.Build.Contains($"-Target {name} -Configuration Debug", StringComparison.Ordinal), "game NMake build command: " + values.Build);
         Require(string.Equals(values.Output, Path.Combine(GameProjectLayout.DefaultOutput(game, name, NativeConfiguration.Debug), "bin", name + ".exe"),
             StringComparison.OrdinalIgnoreCase), "game NMakeOutput: " + values.Output);
-        string[] expected = [.. Directory.GetFiles(Path.Combine(game, "Source"), "*.cpp").Select(Path.GetFullPath).Order(StringComparer.OrdinalIgnoreCase)];
+        string[] expected = [.. Directory.GetFiles(Path.Combine(game, "Source"), "*.cpp", SearchOption.AllDirectories).Select(Path.GetFullPath).Order(StringComparer.OrdinalIgnoreCase)];
         Require(values.Sources.Order(StringComparer.OrdinalIgnoreCase).SequenceEqual(expected, StringComparer.OrdinalIgnoreCase) && values.Sources.All(File.Exists),
             "game ClCompile items: " + string.Join(", ", values.Sources));
         Require(values.SdkSources.Count == 0 && values.SdkHeaders.Count != 0 && values.SdkHeaders.All(header => DirectoryPath.IsAtOrUnder(header, sdk) && File.Exists(header)) &&
@@ -95,8 +95,8 @@ internal static class GameProjectFilesTests
         Require(File.Exists(values.Output), "game NMake rebuild did not build " + values.Output);
 
         // 파일 하나 컴파일(Ctrl+F7, 7.4절): 게임 소스 하나를 SDK의 IdeBuild로 논리 명령 그대로 컴파일한다.
-        await IdeScriptsTests.CompileSelectedAsync(gameProject, "Debug", output, [Path.Combine(game, "Source", "Main.cpp")],
-            Path.Combine(game, "Source", "GameObject.h"), game, environment);
+        await IdeScriptsTests.CompileSelectedAsync(gameProject, "Debug", output, [Path.Combine(game, "Source", name + "Launch", "Main.cpp")],
+            Path.Combine(game, "Source", name, "GameObject.h"), game, environment);
 
         // associate: 생성 상태가 있으면 다시 만든다.
         var associated = await Cli("associate", "--project", game, "--sdk", sdk);

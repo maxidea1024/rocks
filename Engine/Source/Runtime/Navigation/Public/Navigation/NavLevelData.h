@@ -73,7 +73,8 @@ public:
 
     // bytes를 검사하고 연다(5.3절 읽기 검사 — Detour addTile에 넘겨도 안전한 tile만 받는다).
     // 실패: Unsupported(형식·Detour 판·배치 표지가 다름), CorruptData(그 밖의 어긋남 —
-    // 길이, 정렬, 같은 좌표, tile 내부 색인, 비유한 값, 상한), OutOfMemory.
+    // 길이, 정렬, 같은 좌표·상자·agent 이름, tile 내부 색인, 빈 tile, off-mesh 연결, 비유한 값,
+    // 상한), OutOfMemory.
     static Result<NavLevelData> Open(Span<const uint8> bytes) noexcept;
 
     Span<const NavLevelAgent> Agents() const noexcept {
@@ -97,10 +98,11 @@ public:
     NavLevelDataWriter() noexcept;
 
     // navMesh에서 boxes(그 레벨 경계 volume 상자) 각각의 빌드 tile 범위에 드는 tile을 agent 하나의
-    // 항목으로 더한다(5.2절 ND16). 지문은 navMesh 설정·area 표로 셈한다(names로 area 이름을 읽는다
-    // — NavBuildFingerprint). 상자가 없으면 tile 없는 항목이다. 실패(쓴 것은 그대로):
-    // NotReady(빈 navmesh), InvalidArgument(유효하지 않은 상자, 이름이 너무 김 — Warning),
-    // CapacityExceeded(agent·상자·byte 상한), OutOfMemory, 이름 pool의 오류.
+    // 항목으로 더한다(5.2절 ND16). 같은 상자는 하나만 쓴다. 지문은 navMesh 설정·area 표로 셈한다
+    // (names로 area 이름을 읽는다 — NavBuildFingerprint). 상자가 없으면 tile 없는 항목이다.
+    // 실패(쓴 것은 그대로): NotReady(빈 navmesh), InvalidArgument(유효하지 않은 상자, 이름이 너무
+    // 김, names 없음 — Warning), CapacityExceeded(agent·상자·byte 상한, 상자가 원점의 float 정밀도
+    // 한도 밖 — Warning), OutOfMemory, 이름 pool의 오류.
     Result<void> AddAgent(const NavMesh& navMesh, StringView agentName,
                           Span<const Box<double>> boxes, NamePool* names) noexcept;
 
@@ -113,9 +115,10 @@ private:
 };
 
 // tile을 바꾸는 설정의 지문이다(5.2절 ND17 — BLAKE3): tile 빌드 판, agent 반경·높이·단 높이·경사,
-// 생성 설정(tile·cell 크기, region·단순화, 분할 방식), area 표(번호마다 정의 여부·이름 글자·flag).
-// 질의만 쓰는 값(질의 범위·node 수·heuristic·비용)은 넣지 않는다. names가 없으면 이름은 빈 글자로
-// 친다. 실패: 이름 pool의 오류(Acquire).
+// 생성 설정(tile·cell 크기, region·단순화, 분할 방식), 빌드 고정 값(다각형 정점 수, detail 표본,
+// 변 길이, 가장자리 여유, span 높이 상한), area 표(번호마다 정의 여부·이름 글자·flag). 질의만 쓰는
+// 값(질의 범위·node 수·heuristic·비용)은 넣지 않는다. 실패: InvalidArgument(names 없음 — Warning),
+// 이름 pool의 오류(Acquire), OutOfMemory.
 ROCKS_NAVIGATION_API Result<ContentHash>
 NavBuildFingerprint(const NavAgentSettings& agent, const NavMeshGenerationSettings& generation,
                     const NavAreaTable& areas, NamePool* names) noexcept;

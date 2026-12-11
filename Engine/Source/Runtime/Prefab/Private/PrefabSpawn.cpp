@@ -1404,6 +1404,44 @@ Result<bool> PrefabWorld::ForgetUnappliedEntry(PrefabInstanceId id,
     return Result<bool>::Success(true);
 }
 
+Result<void>
+PrefabWorld::RebindInstanceArchetype(PrefabInstanceId id,
+                                     SharedPtr<const PrefabArchetype> archetype) noexcept {
+    if (FindInstance(id) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    PrefabInstanceRecord& record = *instances_[id.slot - 1].record;
+    const PrefabArchetype* next = archetype.Get();
+    const PrefabArchetype* current = record.archetype.Get();
+    if (next == nullptr || current == nullptr || next->Asset() != record.asset ||
+        next->Configuration() != current->Configuration()) {
+        Log::Error(LogPrefabSpawn,
+                   "Prefab instance {Instance} archetype rebind needs an archetype of the same "
+                   "prefab {Prefab} and configuration",
+                   record.instanceGuid, record.asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto same = SamePrefabArchetypeShape(allocator_, *current, *next);
+    if (!same) {
+        return Result<void>::Failure(same.Error());
+    }
+
+    if (!same.Value()) {
+        Log::Error(
+            LogPrefabSpawn,
+            "Prefab instance {Instance} archetype rebind got an archetype of prefab {Prefab} "
+            "with another node shape; the instance node handles would not match",
+            record.instanceGuid, record.asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    record.resolvedRevision = next->ResolvedRevision();
+    record.archetype = Move(archetype);
+    return Result<void>::Success();
+}
+
 PrefabInstanceId PrefabWorld::FindInstanceByGuid(const Guid& key) const noexcept {
     const uint32* slot = instanceIndex_.Find(key);
     return slot != nullptr ? PrefabInstanceId{*slot + 1, instances_[*slot].generation}
@@ -1694,12 +1732,14 @@ Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId
         return Out::Failure(ErrorCode::NotFound);
     }
 
+    // Registry 파괴 요청(Settle 뒤 회수 전)도 지운 노드다(수집 판정의 Resolve와 같다).
     World& world = prefabs.GetWorld();
-    if (auto origin = world.Objects().GetOrigin(world.Access(), handle); !origin) {
-        return Out::Failure(origin.Error());
+    auto lifecycle = world.Objects().InspectLifecycle(world.Access(), handle);
+    if (!lifecycle) {
+        return Out::Failure(lifecycle.Error());
     }
 
-    if (world.IsPendingDestroy(handle)) {
+    if (lifecycle.Value() != ObjectLifecycle::Alive || world.IsPendingDestroy(handle)) {
         return Out::Failure(ErrorCode::Destroyed);
     }
 

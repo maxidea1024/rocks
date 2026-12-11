@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Controls/ChordEditBox.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <UiFramework/Application/Commands.h>
@@ -16,9 +17,11 @@ class StackPanel;
 
 // 단축키 표 값이다(Docs/Design/UiToolkit 34.7절 — UE InputBindingEditorModule 402–449행).
 inline constexpr float BindingNameMinWidth = 500.0f;
-inline constexpr StringView BindingResetAllLabel = "Reset All";
-inline constexpr StringView BindingResetAllQuestion =
-    "Reset all keyboard shortcuts to their defaults?";
+inline constexpr TextLiteral BindingResetAllLabel =
+    Loc("ToolElements.CommandBindingTable.ResetAll", "Reset All");
+inline constexpr TextLiteral BindingResetAllQuestion =
+    Loc("ToolElements.CommandBindingTable.ResetAllQuestion",
+        "Reset all keyboard shortcuts to their defaults?");
 
 // 명령 단축키 표다(Docs/Design/UiToolkit 34.7절 — UE 단축키 편집기 패널). 위에 검색 상자와 "Reset
 // All", 아래 범주(명령 범주) 머리 행 · 묶음(bundle) 머리 행 · 명령 행이다. 명령 행은 [이름(최소

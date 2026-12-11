@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextId.h>
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
@@ -162,7 +163,7 @@ TEST(ToolElements_ChordEditBoxCapturesShowsHeldKeysAndClears) {
     REQUIRE(bench.Make(allocator, chord.Value(), StackAlignment::Start));
     REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, FindCommand, CommandPrimarySlot));
     REQUIRE(bench.Frame());
-    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == ChordUnboundText);
+    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == ChordUnboundText.Source());
     CHECK(chord.Value()->ClearButton()->GetVisibility() == Visibility::Hidden);
 
     // 누르면 편집, 보조 키는 누르는 동안 보이고 일반 키에서 즉시 확정한다(충돌 없음).
@@ -333,11 +334,19 @@ TEST(ToolElements_CommandBindingTableFollowsTheHostLanguage) {
     REQUIRE(view.SetCategoryExpanded(tools, false));
     REQUIRE(bench.Frame());
     CHECK(!view.FindRow(AlphaCommand) && !view.FindRow(BetaCommand));
-    const CatalogEntry entries[] = {{AlphaLabelId, LocalizedTableRevision, "Zulu"},
-                                    {BetaLabelId, LocalizedTableRevision, "Anton"},
-                                    {ToolsCategoryId, LocalizedTableRevision, "Werkzeuge"},
-                                    {AlphaDescriptionId, LocalizedTableRevision, "Startet alpha"},
-                                    {GroupBundleId, LocalizedTableRevision, "Gruppe"}};
+    CHECK(FindLabelShowing(view, BindingResetAllLabel.Source()) != nullptr);
+    const CatalogEntry entries[] = {
+        {AlphaLabelId, LocalizedTableRevision, "Zulu"},
+        {BetaLabelId, LocalizedTableRevision, "Anton"},
+        {ToolsCategoryId, LocalizedTableRevision, "Werkzeuge"},
+        {AlphaDescriptionId, LocalizedTableRevision, "Startet alpha"},
+        {GroupBundleId, LocalizedTableRevision, "Gruppe"},
+        {CodeKeyTextId(BindingResetAllLabel.Key()),
+         CodeTextSourceRevision(BindingResetAllLabel.Source()), "Alles zuruecksetzen"},
+        {CodeKeyTextId(ChordTypeHint.Key()), CodeTextSourceRevision(ChordTypeHint.Source()),
+         "Neue Belegung tippen"},
+        {CodeKeyTextId(ChordUnboundText.Key()), CodeTextSourceRevision(ChordUnboundText.Source()),
+         "Nicht belegt"}};
     provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
     // 언어 전환은 측정 중에 알고 행은 다음 프레임에 다시 짓는다.
     REQUIRE(bench.Frame());
@@ -345,6 +354,9 @@ TEST(ToolElements_CommandBindingTableFollowsTheHostLanguage) {
     CHECK(!view.FindRow(AlphaCommand) && !view.FindRow(BetaCommand));
     CHECK(FindLabelShowing(view, "Werkzeuge") != nullptr);
     CHECK(FindLabelShowing(view, "Tools") == nullptr);
+    // 부품 문구(Reset All)도 같은 레이블이 새 언어다(LZ2c3a).
+    CHECK(FindLabelShowing(view, "Alles zuruecksetzen") != nullptr);
+    CHECK(FindLabelShowing(view, BindingResetAllLabel.Source()) == nullptr);
 
     // 펴면 번역 글자 순서(묶음 Gruppe → Zulu)이고 이름·묶음 머리·툴팁이 새 언어다.
     REQUIRE(view.SetCategoryExpanded(tools, true));
@@ -367,6 +379,13 @@ TEST(ToolElements_CommandBindingTableFollowsTheHostLanguage) {
     REQUIRE(tipLabel);
     REQUIRE(name->ResolveDisplayText(tipLabel->DefaultAccessibleText(), shown));
     CHECK(shown.View() == "Startet alpha\n\nDefault Primary: \"Ctrl+K\"\nDefault Secondary: \"\"");
+    // 바인딩 없는 칸: 안내 글자와 접근 글자("Unbound")가 새 언어다.
+    const CommandBindingTable::CommandRow* unbound = view.FindRow(BetaCommand);
+    REQUIRE(unbound && unbound->secondary);
+    CHECK(FindLabelShowing(*unbound->secondary, "Neue Belegung tippen") != nullptr);
+    REQUIRE(
+        unbound->secondary->ResolveDisplayText(unbound->secondary->DefaultAccessibleText(), shown));
+    CHECK(shown.View() == "Nicht belegt");
 
     // 검색은 번역 글자로 한다(원문 이름은 더 맞지 않는다).
     REQUIRE(view.SetSearchText("Zulu"));
@@ -405,6 +424,45 @@ TEST(ToolElements_CommandBindingTableFollowsTheHostLanguage) {
     CHECK(FindLabelShowing(*bench.app.GetRoot(), "Ctrl+K is already bound to Zulu") != nullptr);
     bench.Press(input::Key::Escape);
     REQUIRE(bench.Frame());
+    bench.app.Shutdown();
+}
+
+// 단축키 칸 안내 글자는 묶인 레이블이라 칸을 다시 짓지 않아도 언어를 따르고, 기본값이 있는 빈 칸을
+// 편집하면 "Default: {Chord}" 서식을 보인다(Docs/Design/Localization 9.2c절 LZ2c3a).
+TEST(ToolElements_ChordEditBoxTextFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto chord = SharedPtr<ChordEditBox>::TryMake(allocator, allocator, shaper);
+    REQUIRE(shaper && chord);
+    ChordBench bench(allocator);
+    bench.app.SetTextContextProvider(&provider);
+    REQUIRE(chord.Value()->Initialize(ChordTestFontSize));
+    REQUIRE(bench.Make(allocator, chord.Value(), StackAlignment::Start));
+    REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, FindCommand, CommandPrimarySlot));
+    REQUIRE(bench.Frame());
+    TextLabel* hint = FindLabelShowing(*chord.Value(), ChordTypeHint.Source());
+    REQUIRE(hint);
+
+    const CatalogEntry entries[] = {{CodeKeyTextId(ChordTypeHint.Key()),
+                                     CodeTextSourceRevision(ChordTypeHint.Source()),
+                                     "Neue Belegung tippen"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    REQUIRE(bench.Frame());
+    CHECK(hint->GetText() == "Neue Belegung tippen");
+
+    // 기본값(Ctrl+S)이 있는 주 칸을 비우고 편집하면 기본값 안내이고 접근 글자는 "Unbound"다.
+    REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, SaveCommand, CommandPrimarySlot));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Click(*chord.Value()->ClearButton()));
+    REQUIRE(bench.Frame());
+    CHECK(bench.Chords(SaveCommand).primary == KeyChord{});
+    REQUIRE(bench.Click(*chord.Value()));
+    REQUIRE(chord.Value()->IsEditing());
+    CHECK(hint->GetText() == "Default: Ctrl+S");
+    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == ChordUnboundText.Source());
     bench.app.Shutdown();
 }
 
@@ -506,8 +564,8 @@ TEST(ToolElements_ChordEditBoxMovesWithinCommandAndCancelsOnFocusLoss) {
 
     // 바인딩 없는 칸: 화면은 힌트, 접근 글자는 "Unbound".
     REQUIRE(chord.Value()->Bind(bench.bindings, bench.set, FindCommand, CommandPrimarySlot));
-    CHECK(shaper->last.View() == ChordTypeHint);
-    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == ChordUnboundText);
+    CHECK(shaper->last.View() == ChordTypeHint.Source());
+    CHECK(chord.Value()->DefaultAccessibleText().SourcePattern() == ChordUnboundText.Source());
     bench.app.Shutdown();
 }
 

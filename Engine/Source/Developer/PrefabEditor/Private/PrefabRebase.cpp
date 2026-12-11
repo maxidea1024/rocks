@@ -8,11 +8,12 @@
 #include <PrefabEditor/PrefabRebase.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include "PrefabInPlaceUpdate.h"
 #include "PrefabInstanceRespawn.h"
 
-// 원형 저장 뒤 전파다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.7·16.18·16.20절 PF7a2):
-// 대상마다 키 비교 → 준비(fill·Capture)·다음 원형 해석 → Level마다 본문 한 번 훑기 → 하나씩 다시
-// spawn.
+// 원형 저장 뒤 전파다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.7·16.18·16.20절 PF7a2,
+// 16-Pf7bInPlace.ko.md 16.24절 PF7b): 대상마다 키 비교 → 준비(fill·Capture)·다음 원형 해석 → 제자리
+// 갱신 판정·쓰기 → 남은 대상을 Level마다 본문 한 번 훑기 → 하나씩 다시 spawn.
 namespace rocks {
 
 namespace {
@@ -101,6 +102,7 @@ void ResetResult(PrefabRebaseResult& out, PrefabInstanceId instance) noexcept {
     out.old = instance;
     out.current = instance;
     out.rebased = false;
+    out.inPlace = false;
     out.error = ErrorCode::None;
     out.before.archetype = SharedPtr<const PrefabArchetype>{};
     out.before.placement = PrefabPlacement(out.issues.GetAllocator());
@@ -252,6 +254,56 @@ void KeepLostInstance(PrefabLevelPlacements& placements, const RebaseStaged& sta
                  "Prefab {Prefab} lost instance {Instance} is kept as a failed placement; saving "
                  "keeps its record and retrying the level's failed placements expands it again",
                  staged.asset.value, placement.instanceGuid);
+}
+
+// 준비한 대상을 제자리로 갱신해 본다(16.24.5절 — 준비 뒤, Level 묶음 전). 참이면 이 대상은
+// 끝났다(제자리 성공, 또는 오류를 결과에 적음 — 인스턴스는 그대로). 거짓이면 다시 spawn 대상이다
+// (강제 다시 spawn, 되돌리기 입력, 판정이 다시 spawn을 고름, 중간 쓰기 실패).
+bool RebaseInPlace(RebaseStaged& staged, const PrefabRebaseOptions& options,
+                   RebaseFailures& failures) noexcept {
+    // 되돌리기(다음 기록 = state)는 규칙의 전제(S = 지금 Capture)가 없어 늘 다시 spawn이다.
+    if (options.respawnOnly || !staged.nextIsCurrent) {
+        return false;
+    }
+
+    PrefabRebaseResult& result = *staged.result;
+    AssetDiagnostic diagnostic;
+    // undo 입력은 쓰기 전에 만든다(실패하면 상태 불변).
+    if (options.before) {
+        if (auto copied =
+                CopyPrefabEditPlacement(staged.prepared.current.placement, result.before.placement);
+            !copied) {
+            failures.Note(result, copied.Error(), diagnostic, staged.asset);
+            return true;
+        }
+
+        result.before.archetype = staged.prepared.current.archetype;
+    }
+
+    auto updated = UpdatePrefabInstanceInPlace(staged.prepared, staged.archetype, staged.asset);
+    if (!updated) {
+        failures.Note(result, updated.Error(), diagnostic, staged.asset);
+        return true;
+    }
+
+    if (updated.Value() == PrefabInPlaceOutcome::Respawn) {
+        return false;
+    }
+
+    result.rebased = true;
+    result.inPlace = true;
+    if (options.stats != nullptr) {
+        ++options.stats->rebased;
+        ++options.stats->inPlace;
+    }
+
+    // 다음 상태는 S 그대로라 S Capture 진단이 그 진단이다(받을 곳이 없으면 Warning 로그).
+    const Span<const PrefabOverrideIssue> issues = staged.prepared.captureIssues.View();
+    if (!issues.IsEmpty() && !(options.issues && result.issues.TryAppend(issues))) {
+        LogPrefabOverrideIssues(staged.asset, issues);
+    }
+
+    return true;
 }
 
 // group 가운데 주소 번호 handle을 다른 대상과 나누는 대상에 1을 둔다(같은 Actor를 두 fill이 줌 —
@@ -592,6 +644,10 @@ Result<void> RebasePrefabInstance(PrefabPlacementSync& sync,
         return failures.Outcome();
     }
 
+    if (RebaseInPlace(staged, options, failures)) {
+        return failures.Outcome();
+    }
+
     return RespawnRebaseOne(placements, staged, options, failures);
 }
 
@@ -647,6 +703,11 @@ Result<void> RebasePrefabEditInstance(PrefabEditSession& session, PrefabLevelPla
 
     if (!made) {
         failures.Note(out, made.Error(), diagnostic, staged.asset);
+        return failures.Outcome();
+    }
+
+    // 제자리면 id가 그대로라 세션 hook(id 바꾸기·Forget)을 부르지 않는다.
+    if (RebaseInPlace(staged, options, failures)) {
         return failures.Outcome();
     }
 
@@ -763,7 +824,7 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
         (void)out.TryPushBack(Move(result));
     }
 
-    // 키 비교 → 바뀐 대상 준비(실패한 대상은 결과에 오류를 적고 나머지를 계속한다).
+    // 키 비교 → 바뀐 대상 준비 → 제자리 갱신(실패한 대상은 결과에 오류를 적고 나머지를 계속한다).
     RebaseFailures notes(failure, options.stats);
     Array<UniquePtr<RebaseStaged>> staged(allocator);
     for (usize index = 0; index < targets.Size(); ++index) {
@@ -819,6 +880,12 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
 
         if (!filled) {
             notes.Note(result, filled.Error(), diagnostic, entry.asset);
+            continue;
+        }
+
+        // 제자리로 끝난 대상은 Level 묶음에 넣지 않는다(다시 spawn 대상이 없는 Level은 훑지
+        // 않는다).
+        if (RebaseInPlace(entry, options, notes)) {
             continue;
         }
 

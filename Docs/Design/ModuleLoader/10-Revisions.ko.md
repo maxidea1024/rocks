@@ -2,6 +2,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 14 | 2026-12-11 | ML5b 첫 부분([Rocks Strata](../RocksStrata/30-ProjectOpen.ko.md) 30장 ST7b1): `ModuleLoader::TryAttachManifest(manifestPath, report)`가 프로젝트 manifest(게임 Editor 빌드의 게임 모듈 행)를 manifest 로더 표 뒤에 붙인다. 해석은 3.13·3.15절 규칙에 프로젝트 manifest 규칙(최상위 `targetPlugins`, 머리 값 대조, 빈 `plugins`, 호스트 행 없음, 기존 최대 `order`보다 큰 `order`, 기존 이름과 겹치지 않음, 의존은 기존 행 또는 앞선 붙인 행)을 더한다. 붙인 행만 Prepare하고 합친 표로 기록을 다시 만든다(전부 또는 아무것도). 시작했던 모듈·lease·돈 단계가 있거나 이미 붙였으면 `InvalidState`, manifest 로더가 아니면 `NotSupported`(새 report 코드 둘). 붙인 행 수는 `AttachedModuleCount()`다. 실행 파일 manifest에 `targetPlugins`가 있으면 오류다 |
 | 13 | 2026-11-27 | 모듈 시작 관찰자(3.16절): `ModuleStartObserver`·`SetStartObserver`. [시작 화면](../SplashScreen/README.ko.md) SP2가 `StartPhase` 진행을 보이려는 것이다. 로더는 부트 묶음이라 Progress에 의존하지 않고, Engine의 `ModuleStartProgress`가 구간을 연다. 버린 대안 둘 |
 | 12 | 2026-11-26 | [시작 화면](../SplashScreen/README.ko.md) 설계(SPD11)에 맞춰 `PostSplashScreen` 계열 단계를 두지 않는 근거를 3.3절·9.1절에 고쳐 적었다(단계 추가 없음) |
 | 11 | 2026-11-23 | ML5를 ML5a(엔진 플러그인 Modular)와 ML5b(Rocks Strata 적재)로 나눴다. ML5a 세부(3.15절): 플러그인 binaries 폴더 `<출력>/Plugins/<상대 경로>/Binaries/<Platform>/`(MD23), Modular 호스트는 켠 플러그인 모듈을 링크하지 않음, 플러그인 manifest, 실행 파일 manifest의 `plugins`·행 `order`(schema 4 — Monolithic 표 순서), manifest 사이 `buildId`·엔진 버전·툴체인 지문 대조, 로더 두 단계(해석 → 합치기), Windows는 manifest 순서로 import를 풀고(행 없는 공유 라이브러리는 부트 폐포 안이어야 함) macOS·Linux는 rpath, `EngineModular`가 플러그인 시험을 담음. 설계 리뷰(리뷰어 1명) 반영: 호스트 링크·순서 번호·로더 저장소·경로 모양·report 이름·`bin` 고정 경로·문서 불일치 |

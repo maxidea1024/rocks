@@ -12,8 +12,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     rocks::Allocator& allocator = context.DefaultAllocator();
     rocks::TypeRegistry types(allocator);
     // RegisterModuleTypes (declared in the module generated header, defined in the module generated
-    // source that the build compiles into this executable) registers the reflection types of this
-    // module and its dependencies, bases first. GeneratedType<foundationtemplate::GameObject> comes
+    // source that the build compiles into the FoundationTemplate game module) registers the reflection
+    // types of the game module and its dependencies, bases first. GeneratedType<foundationtemplate::GameObject> comes
     // from the generated header of that type, <GameObject.generated.h>.
     rocks::ModuleRegistration registration(types, allocator);
     if (!rocks::generated::FoundationTemplate::RegisterModuleTypes(registration)) {

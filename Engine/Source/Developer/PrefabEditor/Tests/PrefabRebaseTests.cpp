@@ -134,8 +134,9 @@ bool StartWrapped(EditorSide& side, MissingSupply& supply, uint64 salt) noexcept
 
 } // namespace
 
-// prefab 값을 바꿔 저장한 뒤 전파하면 override 안 한 값은 새 값이다: 새 id로 다시 spawn하고 옛
-// 항목은 없으며 추적 항목 키는 새 원형 키다.
+// prefab 값을 바꿔 저장한 뒤 강제 다시 spawn으로 전파하면 override 안 한 값은 새 값이다: 새 id로
+// 다시 spawn하고 옛 항목은 없으며 추적 항목 키는 새 원형 키다(값만 바뀐 기본 전파는 제자리 —
+// PrefabInPlace 시험).
 TEST(PrefabRebase_NonOverriddenFollowsNewBase) {
     SaveScene save("prefab-rebase-follows");
     REQUIRE(save.ready);
@@ -149,8 +150,11 @@ TEST(PrefabRebase_NonOverriddenFollowsNewBase) {
     REQUIRE(Resave(save, roots));
 
     PrefabRebaseResult result(save.scene.env.allocator);
-    REQUIRE(Rebase(save, placed.Value(), result));
+    PrefabRebaseOptions options;
+    options.respawnOnly = true;
+    REQUIRE(Rebase(save, placed.Value(), result, options));
     CHECK(result.rebased);
+    CHECK(!result.inPlace);
     CHECK(result.error == ErrorCode::None);
     CHECK(result.old == placed.Value());
     REQUIRE(result.current.IsValid());

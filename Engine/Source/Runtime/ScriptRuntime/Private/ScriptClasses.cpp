@@ -201,6 +201,11 @@ ScriptTagField TagFieldOf(StringView type, uint8 bank, uint8 slots) noexcept {
                                                              : ScriptTagField::None;
 }
 
+// 원소·Map 값 형식 type이 언어 값 `Tag`(엔진 tags::Tag 칸)인지다.
+bool IsTagValue(const ValueType& type) noexcept {
+    return type.kind == ValueKind::Struct && type.type == TypeIdOf<tags::Tag>();
+}
+
 // CLAS 필드 타입 표기가 `Soft<…>?`(SL 3.6 정규형 — 12절 EI2f8a)인지다.
 bool IsSoftFieldType(StringView type) noexcept {
     return type.StartsWith("Soft<") && type.EndsWith(">?");
@@ -1092,6 +1097,9 @@ struct ScriptClassOps {
         } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
             bank = RefBank;
             slots = 1;
+        } else if constexpr (IsSameV<T, tags::Tag>) {
+            bank = ScalarBank; // 원소 `Tag`는 이름 번호 하나다(18장 22.5절 a2-D2)
+            slots = 1;
         } else if constexpr (IsClassV<T>) {
             bank = ScalarBank;
             slots = field.mirror->slots;
@@ -1175,6 +1183,12 @@ struct ScriptClassOps {
         }
 
         ScriptRuntime& runtime = *field.runtime;
+        if constexpr (IsSameV<T, tags::Tag>) {
+            if (!HasTagDictionary(field)) {
+                return Result<void>::Failure(ErrorCode::WrongContext);
+            }
+        }
+
         for (uint32 index = 0; index < buffer->count; ++index) {
             const uint64* element = sparks::VmContainerElement(buffer, index);
             if constexpr (IsSameV<T, String>) {
@@ -1198,6 +1212,17 @@ struct ScriptClassOps {
                 if (auto pushed = AppendElement(
                         field, index, out, WeakObjectRef<Object>(runtime.host_.FromVm(element[0])));
                     !pushed) {
+                    return pushed;
+                }
+            } else if constexpr (IsSameV<T, tags::Tag>) {
+                // 원소 `Tag`는 [번호]다(있음으로 본다 — 사전 밖 번호는 계약 위반).
+                const uint64 pair[script_tags::TagSlots] = {1, element[0]};
+                tags::Tag value;
+                if (!runtime.host_.GuidOfTagSlots(pair, field.name, value.id)) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                if (auto pushed = AppendElement(field, index, out, Move(value)); !pushed) {
                     return pushed;
                 }
             } else if constexpr (IsClassV<T>) {
@@ -1292,6 +1317,12 @@ struct ScriptClassOps {
             return reserved;
         }
 
+        if constexpr (IsSameV<T, tags::Tag>) {
+            if (!HasTagDictionary(field)) {
+                return Result<void>::Failure(ErrorCode::WrongContext);
+            }
+        }
+
         usize next = 0;
         for (const T& item : value) {
             const usize index = next++;
@@ -1330,6 +1361,13 @@ struct ScriptClassOps {
                 }
 
                 element[0] = encoded.Value();
+            } else if constexpr (IsSameV<T, tags::Tag>) {
+                // 원소 `Tag`에는 없음이 없다 — 빈·모르는 id는 거부(로드라면 그 객체의 로드
+                // 실패, 18장 22.5절 a2-D5).
+                element[0] = runtime.host_.TagNumberOf(item.id);
+                if (element[0] == 0) {
+                    return reject(index, "is an empty tag id or one not in the tag dictionary");
+                }
             } else if constexpr (IsClassV<T>) {
                 double components[script_math::MaxMathSlots] = {};
                 field.mirror->fromBox(&item, components);
@@ -1674,6 +1712,8 @@ struct ScriptClassOps {
         if (mirror != nullptr) {
             bank = ScalarBank;
             slots = mirror->slots;
+        } else if (IsTagValue(type)) {
+            bank = ScalarBank; // Map 값 `Tag`는 이름 번호 하나다(18장 22.5절 a2-D2)
         } else if (type.kind == ValueKind::Utf8String || type.kind == ValueKind::Struct) {
             bank = BufBank;
         } else if (type.kind == ValueKind::WeakObjectReference) {
@@ -1702,6 +1742,21 @@ struct ScriptClassOps {
                 }
 
                 mirror->toBox(values, out.structure);
+                return Result<void>::Success();
+            }
+
+            // Map 값 `Tag`는 [번호]다(있음으로 본다 — 사전 밖 번호는 계약 위반).
+            if (IsTagValue(type)) {
+                if (!HasTagDictionary(field)) {
+                    return Result<void>::Failure(ErrorCode::WrongContext);
+                }
+
+                const uint64 pair[script_tags::TagSlots] = {1, slots[0]};
+                if (!runtime.host_.GuidOfTagSlots(pair, field.name,
+                                                  static_cast<tags::Tag*>(out.structure)->id)) {
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
                 return Result<void>::Success();
             }
 
@@ -1757,6 +1812,24 @@ struct ScriptClassOps {
             mirror->fromBox(slot.structure, components);
             if (!script_math::SlotsFromValues(*mirror, components, element)) {
                 why = "is not finite";
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            return Result<void>::Success();
+        }
+
+        // Map 값 `Tag`에는 없음이 없다 — 빈·모르는 id는 거부(로드라면 그 객체의 로드 실패, 18장
+        // 22.5절 a2-D5).
+        if (IsTagValue(type)) {
+            if (!HasTagDictionary(field)) {
+                why = "needs the tag dictionary";
+                return Result<void>::Failure(ErrorCode::WrongContext);
+            }
+
+            element[0] =
+                runtime.host_.TagNumberOf(static_cast<const tags::Tag*>(slot.structure)->id);
+            if (element[0] == 0) {
+                why = "is an empty tag id or one not in the tag dictionary";
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
@@ -2176,6 +2249,11 @@ struct ScriptClassOps {
         case ValueKind::Enum:
             return ErasedArrayOps(field, nativeType);
         case ValueKind::Struct:
+            // 원소 `Tag`는 언어 값이다(18장 22.5절 a2-D5 — 상자 Array<tags::Tag>).
+            if (field.element.type == TypeIdOf<tags::Tag>()) {
+                return MathArrayOps<tags::Tag>(nativeType);
+            }
+
             if (field.mirror == nullptr) {
                 return ErasedArrayOps(field, nativeType);
             }
@@ -3679,10 +3757,24 @@ struct ScriptClassOps {
                               "nested containers have no engine field type");
             }
 
+            if (inner == "TagSet") {
+                return Refuse(ErrorCode::Unsupported,
+                              "a TagSet inside a container or an Optional has no engine storage "
+                              "(use a TagSet field or member)");
+            }
+
             if (ScalarKindOf(inner) != ValueKind::Opaque) {
                 out = ValueType{ScalarKindOf(inner), TypeId{}};
             } else if (inner == "string") {
                 out = ValueType{ValueKind::Utf8String, TypeId{}};
+            } else if (inner == "Tag") {
+                // 원소 `Tag`(18장 22.5절 a2-D5 — 엔진 tags::Tag, 없음이 없다).
+                if (!types.AcquireValueType(TypeIdOf<tags::Tag>(), TypeKind::Struct)) {
+                    return Refuse(ErrorCode::NotFound,
+                                  "the tag value type rocks::tags::Tag is not registered");
+                }
+
+                out = ValueType{ValueKind::Struct, TypeIdOf<tags::Tag>()};
             } else if (mirror != nullptr) {
                 out = ValueType{ValueKind::Struct, mirror->type};
             } else if (auto enumeration = types.AcquireValueType(target, TypeKind::Enum);
@@ -3852,6 +3944,11 @@ struct ScriptClassOps {
         }
 
         if (field.kind == ValueKind::Array) {
+            if (field.element.kind == ValueKind::Struct &&
+                field.element.type == TypeIdOf<tags::Tag>()) {
+                return BoxedOf<Array<tags::Tag>, tags::Tag>(field);
+            }
+
             if (field.element.kind == ValueKind::Enum ||
                 (field.element.kind == ValueKind::Struct && field.mirror == nullptr)) {
                 return ScriptHost::BoxedMember{&field, &BoxErasedArrayFromVm, &BoxErasedArrayToVm};
@@ -3944,7 +4041,8 @@ struct ScriptClassOps {
 
         if (field.kind == ValueKind::Array &&
             (field.element.kind == ValueKind::Enum ||
-             (field.element.kind == ValueKind::Struct && field.mirror == nullptr))) {
+             (field.element.kind == ValueKind::Struct && field.mirror == nullptr &&
+              field.element.type != TypeIdOf<tags::Tag>()))) {
             return &ShapeErasedArray;
         }
 
@@ -4484,18 +4582,19 @@ struct ScriptClassOps {
             const bool set = closed && text.StartsWith("Set<");
             const bool map = closed && text.StartsWith("Map<");
             const StringView bare = optional ? StringView(text.Data(), text.ByteCount() - 1) : text;
+            // 태그 멤버(18장 22.5절 a2-D5): `Tag`·`Tag?`는 단일 값, `TagSet`은 Buf 1 단일 값이다.
+            const ScriptTagField tagMember = TagFieldOf(text, field.bank, field.slots);
 
-            // 대상 TypeId가 없는 언어 타입(Name·Tag·Row·InputAction·Clock)은 아직 엔진 대응이 없다
+            // 대상 TypeId가 없는 언어 타입(Name·Row·InputAction·Clock)은 아직 엔진 대응이 없다
             // (클래스 단일 필드와 같은 사유 — 대상 발급 대기와 가른다).
-            if (!array && !set && !map && field.targetId.IsZero() && !reference &&
-                ScalarKindOf(bare) == ValueKind::Opaque && bare != "string" &&
-                MathFieldMirror(bare) == nullptr &&
+            if (tagMember == ScriptTagField::None && !array && !set && !map &&
+                field.targetId.IsZero() && !reference && ScalarKindOf(bare) == ValueKind::Opaque &&
+                bare != "string" && MathFieldMirror(bare) == nullptr &&
                 !IsModuleType(bytecode, bare, sparks::BytecodeTypeKind::Enum) &&
                 !IsModuleType(bytecode, bare, sparks::BytecodeTypeKind::Struct)) {
                 static_cast<void>(classify.Refuse(ErrorCode::Unsupported,
                                                   "the member type has no engine value mapping "
-                                                  "yet (Name, Tag, Row, InputAction and Clock: "
-                                                  "EI5)"));
+                                                  "yet (Name, Row, InputAction and Clock: EI5)"));
                 return skip(ErrorCode::Unsupported);
             }
 
@@ -4517,7 +4616,19 @@ struct ScriptClassOps {
 
                 return classify.Element(part, target, element, nestedLayout, lease);
             };
-            if (array) {
+            if (tagMember != ScriptTagField::None) {
+                const TypeId tagType = tagMember == ScriptTagField::TagSet
+                                           ? TypeIdOf<tags::TagSet>()
+                                           : TypeIdOf<tags::Tag>();
+                if (!types.AcquireValueType(tagType, TypeKind::Struct)) {
+                    static_cast<void>(classify.Refuse(ErrorCode::NotFound,
+                                                      "the tag value types (rocks::tags::Tag, "
+                                                      "TagSet) are not registered"));
+                    return skip(ErrorCode::NotFound);
+                }
+
+                value = ValueType{ValueKind::Struct, tagType};
+            } else if (array) {
                 value = ValueType{ValueKind::Array, TypeId{}};
                 classified = elementOrSelf(StringView(text.Data() + 6, text.ByteCount() - 7),
                                            GuidOf(field.targetId));
@@ -4540,8 +4651,8 @@ struct ScriptClassOps {
                     classified = elementOrSelf(valueText, GuidOf(field.valueTargetId));
                 }
 
-                // 수학 미러 값은 double 판 엔진 struct 저장소다(클래스 Map 필드와 같다).
-                if (classified && MathFieldMirror(valueText) != nullptr) {
+                // 수학 미러 값·`Tag` 값은 엔진 struct 칸이다(클래스 Map 필드와 같다).
+                if (classified && (MathFieldMirror(valueText) != nullptr || IsTagValue(element))) {
                     auto structure = types.AcquireValueType(element.type, TypeKind::Struct);
                     if (!structure) {
                         static_cast<void>(classify.Refuse(ErrorCode::NotFound,
@@ -4600,7 +4711,8 @@ struct ScriptClassOps {
             slot.bank = field.bank;
             slot.slots = field.slots;
             slot.offset = static_cast<uint16>(field.offset);
-            if (array || set || map || optional) {
+            slot.plainTag = tagMember == ScriptTagField::Tag;
+            if (tagMember == ScriptTagField::None && (array || set || map || optional)) {
                 // 상자 멤버: 멤버 함수표·상자 형식·host 변환은 멤버 기록이 쥔다(클래스 필드와
                 // 같은 분류 — OpsFor).
                 auto boxMade = UniquePtr<ScriptFieldRecord>::TryMake(allocator);
@@ -5151,6 +5263,18 @@ struct ScriptClassOps {
                                                        element, structLayout, structLease);
                     !classified) {
                     return classified;
+                }
+
+                // Map 값 `Tag`는 tags::Tag 칸이다(18장 22.5절 a2-D5 — 칸 변환은 SlotFromVm·
+                // SlotToVm).
+                if (IsTagValue(element)) {
+                    auto structure = types.AcquireValueType(element.type, TypeKind::Struct);
+                    if (!structure) {
+                        return refuse(ErrorCode::NotFound,
+                                      "the tag value type rocks::tags::Tag is not registered");
+                    }
+
+                    structLease = Move(structure.Value());
                 }
 
                 // 수학 미러 값은 double 판 엔진 struct 저장소다(칸은 struct 값 — 미러가 바꾼다).

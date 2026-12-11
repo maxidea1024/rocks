@@ -13,5 +13,5 @@ public sealed class AssetCommandlets : EngineModuleRules
 
     protected override string ModuleName => "AssetCommandlets";
 
-    protected override string[] PublicDependencies => ["AssetCooker", "AssetDatabase", "HostConfig", "ModuleLoader", "Task"];
+    protected override string[] PublicDependencies => ["AssetCooker", "AssetDatabase", "HostConfig", "ModuleLoader", "Projects", "Task"];
 }

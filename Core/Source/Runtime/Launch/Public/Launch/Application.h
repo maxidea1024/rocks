@@ -3,6 +3,7 @@
 #include <Base/Types.h>
 #include <Core/Containers/Span.h>
 #include <Core/Text/StringView.h>
+#include <Launch/ProjectInfo.h>
 #include <Platform/CrashReporting.h>
 
 namespace rocks {
@@ -197,6 +198,16 @@ public:
     // 프로세스를 끝내지 않으므로 무시한다.
     void RequestExitWithoutStaticTeardown() noexcept;
 
+    // Launch가 연 프로젝트다(ApplicationDescription::opensProject 앱 — Docs/Design/RocksStrata
+    // 30.4절 6). 위치 인자가 없거나 opensProject가 아닌 앱이면 modules가 None이고 폴더·이름이 빈
+    // 값이다. Attached면 게임 모듈 행이 Modules() 표 뒤에 붙어 있고 단계에 따라 시작한다. Failed면
+    // report가 이유이고 표는 엔진 모듈만이다(Launch가 Warning을 한 번 남겼다).
+    //
+    // 사용 예:
+    //   const ProjectInfo& project = context.Project();
+    //   if (project.modules == ProjectModulesState::Failed) { ...다시 빌드 안내... }
+    const ProjectInfo& Project() const noexcept;
+
 private:
     friend class ApplicationRunner;
 
@@ -207,11 +218,15 @@ private:
     ModuleLoader* modules_ = nullptr;
     LogSystem* toolLog_ = nullptr;
     const ApplicationSettings* settings_ = nullptr;
+    const ProjectInfo* project_ = nullptr;
     bool exitWithoutStaticTeardown_ = false;
 };
 
 // 명령줄을 캡처하지 못했을 때의 기본 종료 코드다(stderr에 한 줄을 남긴다).
 inline constexpr int CommandLineFailureExitCode = 1;
+
+// 프로젝트 인자를 풀지 못했을 때의 기본 종료 코드다(Launch가 Error로 원인을 한 번 기록한다).
+inline constexpr int ProjectOpenFailureExitCode = 1;
 
 // 모듈 로더를 만들지 못했거나 부트 모듈이 시작하지 못했을 때의 종료 코드다(Launch가 Error로 원인을
 // 한 번 기록한다 — Docs/Design/ModuleLoader 3.11절).
@@ -234,6 +249,15 @@ struct ApplicationDescription {
     // 명령줄 캡처 실패(잘못된 인코딩·상한 초과)의 종료 코드다. 사용법 오류를 따로 정한 도구가
     // 바꾼다(예: Commandlet은 2).
     int commandLineFailureExitCode = CommandLineFailureExitCode;
+    // 프로젝트를 여는 앱인지다(Rocks Strata — Docs/Design/RocksStrata 30.4절 6, STD120). 참이면
+    // "Launch.Project" 단계가 위치 인자(`--`로 시작하지 않는 것) 하나를 프로젝트 폴더나
+    // `.rocksproject`로 풀고 기술자 modules를 읽는다. 그다음 "Launch.Modules"가 부트 모듈을 시작하기
+    // 전에 프로젝트 manifest(`<프로젝트>/out/<호스트>-<프로젝트 소문자>editor-<구성 소문자>/bin/<실행
+    // 파일 manifest 파일 이름>`)를 로더에 붙인다. 결과는 ApplicationContext::Project()다.
+    bool opensProject = false;
+    // opensProject 앱이 프로젝트 인자를 풀지 못했을 때(인자 둘 이상, 폴더·기술자 없음, 기술자 읽기
+    // 실패)의 종료 코드다. 본문 없이 끝난다.
+    int projectOpenFailureExitCode = ProjectOpenFailureExitCode;
     // Android APK가 Intent extra(rocks.args) 없이 시작했을 때의 프로그램 인자다(실행 파일 이름
     // 제외, Docs/Design/AndroidPlatform.ko.md 6절). 런처 아이콘으로 띄우면 extra가 없다. 다른
     // 플랫폼은 쓰지 않는다.
@@ -243,8 +267,10 @@ struct ApplicationDescription {
 // 진입점 공통 본문이다. 실행 파일은 직접 부르지 않고 EntryPoint.h의 매크로를 쓴다.
 // 순서(설계 8.1절): 도우미 모드 분기 → 이른 크래시 수집 설치 → 보호 프레임 안에서 명령줄 캡처 →
 // configure → 설정 적용(대화상자·크래시 설정·도우미 시작) → 종료 요청 처리기 → 범용 할당자 → 도구
-// 로그 → 모듈 로더(부트 모듈) → 본문 → 시작한 단계만 역순 정리 → 보호 프레임 밖에서 크래시 수집
-// 해제 → 종료 코드. 모듈 로더 단계가 실패하면 본문 없이 ModuleStartupFailureExitCode다.
+// 로그 → 프로젝트(opensProject 앱) → 모듈 로더(프로젝트 manifest 붙이기·부트 모듈) → 본문 → 시작한
+// 단계만 역순 정리 → 보호 프레임 밖에서 크래시 수집 해제 → 종료 코드. 프로젝트 단계가 실패하면 본문
+// 없이 description.projectOpenFailureExitCode, 모듈 로더 단계가 실패하면 본문 없이
+// ModuleStartupFailureExitCode다.
 // 초기화 실패(명령줄 캡처)는 성공한 단계만 역순으로 정리하고 종료 코드는
 // description.commandLineFailureExitCode다(stderr 한 줄에 원인과 상한을 적는다). 정리는 반환 경로
 // 하나에서 한 번만 한다. 크래시 종료는 이 경로를 타지 않는다. description.name이나 run이 없으면

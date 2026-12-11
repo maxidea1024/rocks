@@ -464,4 +464,95 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
 
 } // namespace detail
 
+Result<bool> SamePrefabArchetypeShape(Allocator& allocator, const PrefabArchetype& a,
+                                      const PrefabArchetype& b) noexcept {
+    const Span<const PrefabNodeInfo> leftInfo = a.NodeInfo();
+    const Span<const PrefabNodeInfo> rightInfo = b.NodeInfo();
+    if (leftInfo.Size() != rightInfo.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    for (usize index = 0; index < leftInfo.Size(); ++index) {
+        const PrefabNodeInfo& left = leftInfo[index];
+        const PrefabNodeInfo& right = rightInfo[index];
+        if (!(left.node == right.node) || left.kind != right.kind ||
+            !(left.subobject == right.subobject) || a.NodePaths()[index] != b.NodePaths()[index]) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    // 본문 타입 표(TypeId·스키마 버전)다 — 기본값 지문은 지금 클래스 기본값 판정이라 보지 않는다.
+    const Span<const WorldBodyType> leftTypes = a.BodyTypes();
+    const Span<const WorldBodyType> rightTypes = b.BodyTypes();
+    if (leftTypes.Size() != rightTypes.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    for (usize index = 0; index < leftTypes.Size(); ++index) {
+        if (!(leftTypes[index].type == rightTypes[index].type) ||
+            leftTypes[index].schemaVersion != rightTypes[index].schemaVersion) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    const Span<const PrefabArchetypePath> leftPaths = a.Paths();
+    const Span<const PrefabArchetypePath> rightPaths = b.Paths();
+    if (leftPaths.Size() != rightPaths.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    for (usize row = 0; row < leftPaths.Size(); ++row) {
+        const PrefabArchetypePath& left = leftPaths[row];
+        const PrefabArchetypePath& right = rightPaths[row];
+        if (left.path.Size() != right.path.Size() ||
+            left.transforms.Size() != right.transforms.Size()) {
+            return Result<bool>::Success(false);
+        }
+
+        for (usize step = 0; step < left.path.Size(); ++step) {
+            if (!(left.path[step] == right.path[step])) {
+                return Result<bool>::Success(false);
+            }
+        }
+
+        // 성분 그대로 비교한다(같은 원형 데이터면 같은 byte — 회전 q·-q도 다르게 본다).
+        for (usize step = 0; step < left.transforms.Size(); ++step) {
+            const Transform& from = left.transforms[step];
+            const Transform& to = right.transforms[step];
+            if (!(from.rotation == to.rotation) || !(from.translation == to.translation) ||
+                !(from.scale == to.scale)) {
+                return Result<bool>::Success(false);
+            }
+        }
+    }
+
+    // 본문 NodeTable(타입·Outer·종류·SubobjectGuid)이다.
+    Array<GraphNodeTableEntry> leftTable(allocator);
+    Array<GraphNodeTableEntry> rightTable(allocator);
+    if (auto read = ReadGraphNodeTable(allocator, a.Body(), MakePrefabGraphLimits(), leftTable);
+        !read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    if (auto read = ReadGraphNodeTable(allocator, b.Body(), MakePrefabGraphLimits(), rightTable);
+        !read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    if (leftTable.Size() != rightTable.Size()) {
+        return Result<bool>::Success(false);
+    }
+
+    for (usize index = 0; index < leftTable.Size(); ++index) {
+        const GraphNodeTableEntry& left = leftTable[index];
+        const GraphNodeTableEntry& right = rightTable[index];
+        if (!(left.type == right.type) || left.outer != right.outer || left.kind != right.kind ||
+            !(left.subobject == right.subobject)) {
+            return Result<bool>::Success(false);
+        }
+    }
+
+    return Result<bool>::Success(true);
+}
+
 } // namespace rocks

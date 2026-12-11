@@ -28,7 +28,13 @@ enum class ModuleLoadCode : uint8 {
     // 로더 스레드가 아니다.
     WrongThread,
     // 묶음 종료가 진행 중이거나 프로세스 종료 중이다.
-    ShuttingDown
+    ShuttingDown,
+    // 지금 상태에서 할 수 없다(TryAttachManifest — 이미 시작한 모듈·발급한 lease가 있거나 이미
+    // 붙였다. 표를 바꾸면 기록 주소가 바뀐다).
+    InvalidState,
+    // 이 로더가 지원하지 않는 요청이다(TryAttachManifest — manifest로 만든 로더가 아니다: 정적 표
+    // 로더·Monolithic).
+    NotSupported
 };
 
 // 실행 중 해제 요청의 결과 코드다(3.4절). 해제 API(Unload)는 ML6에 더한다.

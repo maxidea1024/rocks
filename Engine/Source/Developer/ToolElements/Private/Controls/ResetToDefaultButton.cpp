@@ -81,7 +81,7 @@ void ResetToDefaultButton::SetOnReset(Delegate<void()>&& callback) noexcept {
 }
 
 Text ResetToDefaultButton::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(ResetToDefaultToolTip);
+    return ResetToDefaultToolTip;
 }
 
 void ResetToDefaultButton::OnActivated() noexcept {
@@ -110,8 +110,9 @@ void ResetToDefaultButton::Refresh() noexcept {
 }
 
 Result<SharedPtr<Element>> ResetToDefaultButton::MakeToolTipElement() noexcept {
-    const StringView text = keepSlot_ ? ResetToDefaultRowToolTip : ResetToDefaultToolTip;
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text), ToolTipTextSize(*this));
+    auto label = MakePlainLabel(allocator_, shaper_,
+                                keepSlot_ ? ResetToDefaultRowToolTip : ResetToDefaultToolTip,
+                                ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());

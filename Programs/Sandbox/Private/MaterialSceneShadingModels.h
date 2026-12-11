@@ -103,7 +103,9 @@ inline constexpr rocks::uint32 TransmissionCasePointAxis = 3;
 inline constexpr rocks::uint32 TransmissionCaseSteps = 4;
 // cascade 전환(32.7.8절 RS9b2c3b1 — directional 단 둘, 판 가운데가 0단 전환 구간 가운데)이다.
 inline constexpr rocks::uint32 TransmissionCaseCascadeBlend = 5;
-inline constexpr rocks::uint32 TransmissionCaseCount = 6;
+// point 면 경계(32.7.9절 RS9b2c3b2 — 광원이 판에서 방위 45°, −X/−Y 면 경계가 판을 지난다)다.
+inline constexpr rocks::uint32 TransmissionCasePointEdge = 6;
+inline constexpr rocks::uint32 TransmissionCaseCount = 7;
 
 // 장면 I의 등록 profile 수(A·B·T — T는 SP_Transmission, 32.7.7절)다.
 inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 3;
@@ -182,7 +184,8 @@ struct ShadingModelSceneReadback {
           transmissionCases{
               SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator),
               SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator),
-              SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator)},
+              SubsurfaceTransmissionCase(allocator), SubsurfaceTransmissionCase(allocator),
+              SubsurfaceTransmissionCase(allocator)},
           transmissionOff{
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
