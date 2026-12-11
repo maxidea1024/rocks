@@ -263,6 +263,21 @@ public:
     uint32 mismatches = 0;
 };
 
+// Static이 바뀜을 버린 Info 수다.
+class StaticNoticeCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Info &&
+            Contains(event.message, "runtimeGeneration is Static")) {
+            ++notices;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 notices = 0;
+};
+
 struct AgentNames {
     AgentNames() noexcept : pool(DataAllocator()) {
         ready = pool.Initialize().IsOk();
@@ -724,7 +739,16 @@ bool SetWalkerBlock(World& world, ObjectHandle box, CollisionResponse response) 
 }
 
 TEST(NavSubsystem_StaticIgnoresChanges) {
-    // 기본 Static(2.5절): Game World는 BeginPlay에 한 번 짓고 바뀜을 따라가지 않는다.
+    // 기본 Static(2.5절): Game World는 BeginPlay에 한 번 짓고 바뀜을 따라가지 않는다. 빌드 뒤 버린
+    // 바뀜은 처음 한 번 Info다.
+    StaticNoticeCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
     SubsystemFixture fixture;
     REQUIRE(fixture.registered);
     World& world = *fixture.world;
@@ -745,6 +769,8 @@ TEST(NavSubsystem_StaticIgnoresChanges) {
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 1u);
     CHECK(!Crosses(*navigation));
+    (void)logs.Pump();
+    CHECK(counter.notices == 1u);
 }
 
 TEST(NavSubsystem_ElementChangesRebuildOnTick) {
@@ -947,11 +973,21 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresGeometry) {
     }));
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 1u);
+    CHECK(!IsTracked(world, bridge));
     REQUIRE(world.With<BoxComponent>(
         box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(true); }));
+    CHECK(IsTracked(world, box));
     REQUIRE(world.Tick(1.0 / 60.0));
     CHECK(navigation->BuildCount() == 2u);
     CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) == static_cast<int>(NavAreaObstacle));
+
+    // 장애물을 끄면(형상이 된다 — 따라가지 않는 종류) 칠한 자리가 없어진다.
+    REQUIRE(world.With<BoxComponent>(
+        box, [](BoxComponent& value) noexcept { value.SetDynamicObstacle(false); }));
+    CHECK(!IsTracked(world, box));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 3u);
+    CHECK(AreaUnder(*navigation, {-PathEndX, 0.0, 0.0}) != static_cast<int>(NavAreaObstacle));
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file

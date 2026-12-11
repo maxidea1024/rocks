@@ -12,7 +12,7 @@ namespace rocks {
 //   void OnNavigationElementChanged(PrimitiveComponent& primitive,
 //                                   NavElementChange change) noexcept override {
 //       if (change == NavElementChange::Registered) {
-//           primitive.SetNavigationTracked(primitive.IsNavigationRelevant());
+//           primitive.SetNavigationTrackTag(primitive.IsNavigationRelevant() ? 1 : 0);
 //       }
 //   }
 enum class NavElementChange : uint8 {

@@ -61,7 +61,7 @@ public:
                                     NavElementChange change) noexcept override {
         ++counts[static_cast<uint32>(change)];
         if (change == NavElementChange::Registered && trackOnRegister) {
-            primitive.SetNavigationTracked(true);
+            primitive.SetNavigationTrackTag(1);
         }
 
         if (change == NavElementChange::Unregistered) {

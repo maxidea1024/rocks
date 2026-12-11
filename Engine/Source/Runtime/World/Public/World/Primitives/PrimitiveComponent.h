@@ -443,17 +443,26 @@ public:
         }
     }
 
-    // navigation system이 이 Primitive를 따라가는지다(2.5절 NV4 — UE bNavigationRelevant의 등록
-    // 뒤 값). 참이면 이동마다 NavElementChange::Moved를 받는다. navigation system만 켜고 끈다
-    // (OnNavigationElementChanged 안). 등록을 풀면 World가 끈다. 저장하지 않는다. 표지는 등록 때
-    // 정해지므로 navigation system은 Primitive 등록 전(World Initialize — subsystem)에 꽂는다. 뒤에
-    // 꽂거나 빼면 이미 등록된 Primitive의 표지는 맞지 않는다(NV4a3 색인 채우기가 다시 맞춘다).
-    bool IsNavigationTracked() const noexcept {
-        return navigationTracked_;
+    // navigation system이 이 Primitive에 붙인 표지다(2.5절 NV4 — UE bNavigationRelevant의 등록 뒤
+    // 값). 0이면 따라가지 않고, 0이 아니면 이동마다 NavElementChange::Moved를 받는다. 값의 뜻은
+    // navigation system이 정한다(Rocks Navigation은 요소 종류 — 해제·값 바뀜 때 이전 종류를 본다).
+    // navigation system만 정한다(OnNavigationElementChanged 안). 등록을 풀면 World가 0으로 둔다.
+    // 저장하지 않는다. 표지는 등록 때 정해지므로 navigation system은 Primitive 등록 전(World
+    // Initialize — subsystem)에 꽂는다. 뒤에 꽂거나 빼면 이미 등록된 Primitive의 표지는 맞지 않는다
+    // (NV4a3 색인 채우기가 다시 맞춘다).
+    //
+    // 사용 예:
+    //   primitive.SetNavigationTrackTag(static_cast<uint8>(kind)); // 0이면 따라가지 않음
+    uint8 NavigationTrackTag() const noexcept {
+        return navigationTrackTag_;
     }
 
-    void SetNavigationTracked(bool tracked) noexcept {
-        navigationTracked_ = tracked;
+    bool IsNavigationTracked() const noexcept {
+        return navigationTrackTag_ != 0;
+    }
+
+    void SetNavigationTrackTag(uint8 tag) noexcept {
+        navigationTrackTag_ = tag;
     }
 
     // 수집 결과를 바꿀 수 있는 값이 바뀌었음을 navigation system에 알린다(2.5절 NV4
@@ -1554,8 +1563,8 @@ private:
     ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;
     // ApplyPhysicsTransform 안이다(OnTransformUpdated가 body로 되돌려 보내지 않는다).
     ROCKS_NATIVE() bool applyingPhysicsResult_ = false;
-    // navigation system이 따라간다(IsNavigationTracked — 실행 상태).
-    ROCKS_NATIVE() bool navigationTracked_ = false;
+    // navigation system 표지다(NavigationTrackTag — 실행 상태).
+    ROCKS_NATIVE() uint8 navigationTrackTag_ = 0;
     // 이동 sweep 무시 목록이다(UE MoveIgnoreActors·MoveIgnoreComponents — Transient).
     ROCKS_NATIVE() Array<ObjectHandle> moveIgnoreActors_;
     ROCKS_NATIVE() Array<ObjectHandle> moveIgnoreComponents_;
