@@ -36,8 +36,6 @@ Sign.Clear(#1) -> void (11 steps)
   log info "label"
   deliver #1 Sign.on Label.Changed -> ok (4 steps)
 Sign.Clear(#1) -> void (11 steps)
-  log info "label"
-  deliver #1 Sign.on Label.Changed -> ok (4 steps)
 fields #1 -> Sign(Label: text(""), Kept: text("1 items"), Never: none)
 Sign.Reset(#1) -> void (3 steps)
   log info "label"

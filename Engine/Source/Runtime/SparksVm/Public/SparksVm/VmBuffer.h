@@ -23,7 +23,7 @@ enum class VmBufferKind : uint8 {
     Result,
     TagSet,
     // host 값 하나(불투명 64비트 — 엔진 Text, ScriptRuntime 23.2절 b-D5)를 담는다. VM은 내용을
-    // 모르고, 0 참조로 풀릴 때 VmExecution::SetHostValueRelease의 hook에 넘긴다.
+    // 모르고, 0 참조로 풀릴 때 VmExecution::SetHostValueHooks의 hook에 넘긴다.
     Text
 };
 

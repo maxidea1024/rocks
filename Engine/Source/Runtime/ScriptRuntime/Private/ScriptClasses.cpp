@@ -14,6 +14,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <Localization/Text.h>
 #include <Object/ExternalFieldOps.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
@@ -487,6 +488,15 @@ struct ScriptClassOps {
         if constexpr (IsSameV<T, String>) {
             const sparks::VmBuffer* buffer = storage.Value().buffers[at];
             return out.TryAssign(buffer == nullptr ? StringView() : sparks::VmStringOf(buffer));
+        } else if constexpr (IsSameV<T, Text>) {
+            // null은 빈 Text다(19장 b-D5). 다른 종류의 버퍼는 저장소 손상이다.
+            const Text* text = nullptr;
+            if (!ScriptHost::TextOfBuffer(storage.Value().buffers[at], text)) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            out = text != nullptr ? text->Clone() : Text();
+            return Result<void>::Success();
         } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
             // 약한 참조다: 죽은 handle은 엔진 weak 규칙(읽을 때 null)을 따른다.
             out = WeakObjectRef<Object>(field.runtime->host_.FromVm(storage.Value().refs[at]));
@@ -527,6 +537,16 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
+    // 엔진 문자열·Text 값의 새 VM 버퍼다(Prepare).
+    static Result<sparks::VmBuffer*> BufferOf(ScriptRuntime& runtime,
+                                              const String& value) noexcept {
+        return runtime.session_.Execution().NewString(value.View());
+    }
+
+    static Result<sparks::VmBuffer*> BufferOf(ScriptRuntime& runtime, const Text& value) noexcept {
+        return runtime.host_.TextBufferOf(runtime.session_.Execution(), value);
+    }
+
     template <class T>
     static Result<void> Prepare(const RuntimeExternalFieldOps& self,
                                 const ExternalFieldTarget& target, void* box,
@@ -557,16 +577,18 @@ struct ScriptClassOps {
         slot.instance = storage.Value().instance;
         slot.at = field.location.at;
         slot.bank = field.location.bank;
-        if constexpr (IsSameV<T, String>) {
-            // 상자는 dispatcher가 소멸하므로 VM 문자열로 복사해 쥔다.
-            auto made = runtime.session_.Execution().NewString(value.View());
+        if constexpr (IsSameV<T, String> || IsSameV<T, Text>) {
+            // 상자는 dispatcher가 소멸하므로 VM 문자열·Text 버퍼로 복사해 쥔다(빈 Text는 null —
+            // 19장 b-D5).
+            auto made = BufferOf(runtime, value);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
 
             // 엔진 경로 쓰기도 VM SETF와 같은 instance 메모리 예산을 지킨다(넘는 값을 두면 뒤의 VM
             // Buf 쓰기가 모두 BudgetExceeded가 된다).
-            if (!runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
+            if (made.Value() != nullptr &&
+                !runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
                 runtime.session_.Execution().Release(made.Value());
                 Log::Warning(
                     LogScriptClass,
@@ -3018,6 +3040,8 @@ struct ScriptClassOps {
             return OpsOf<double, ValueKind::Float64>();
         case ValueKind::Utf8String:
             return OpsOf<String, ValueKind::Utf8String>();
+        case ValueKind::Text:
+            return OpsOf<Text, ValueKind::Text>();
         case ValueKind::SoftObjectReference:
             return OpsOf<SoftObjectRef<Object>, ValueKind::SoftObjectReference>();
         default:
@@ -5351,6 +5375,10 @@ struct ScriptClassOps {
                 structLease = Move(structure.Value());
             } else if (field.slots == 1 && field.bank == BufBank && type == "string") {
                 value.kind = ValueKind::Utf8String;
+            } else if (field.slots == 1 && field.bank == BufBank &&
+                       (type == "Text" || type == "Text?")) {
+                // `Text`·`Text?`는 엔진 Text 필드다(19장 b-D9 — 빈 Text와 없음이 같은 null).
+                value.kind = ValueKind::Text;
             } else if (field.slots == 1 && field.bank == RefBank && !field.targetId.IsZero()) {
                 // 객체 필드는 대상 TypeId의 약한 참조다(XF-D5) — 엔진 경로가 다른 타입을 넣지
                 // 못한다.

@@ -147,9 +147,14 @@ struct VmCallResult {
 class VmSession;
 
 // Text 버퍼의 host 값을 놓는 hook이다(ScriptRuntime 23.2절 b-D5). context는
-// VmExecution::SetHostValueRelease에 준 값이고 value는 NewText에 준 host 값이다. 버퍼가 0 참조로
+// VmExecution::SetHostValueHooks에 준 값이고 value는 NewText에 준 host 값이다. 버퍼가 0 참조로
 // 풀릴 때 한 번 부른다. 실패하지 않고, VM을 다시 부르지 않는다(해제 중이다).
 using VmHostValueRelease = void (*)(void* context, uint64 value) noexcept;
+
+// 두 Text 버퍼의 host 값이 같은 값인지 보는 hook이다(ScriptRuntime 23.11절 — 값 같음은 Changed와
+// 초기값 캡처의 결정성 검사가 쓴다). left·right는 NewText에 준 서로 다른 host 값이다. 할당하지
+// 않고, VM을 다시 부르지 않는다.
+using VmHostValueSame = bool (*)(void* context, uint64 left, uint64 right) noexcept;
 
 class ROCKS_SPARKSVM_API VmExecution final {
 public:
@@ -214,12 +219,20 @@ public:
     //   auto made = call.Execution().NewTagSet(tags);
     Result<VmBuffer*> NewTagSet(Span<const uint64> tags) noexcept;
 
-    // Text 버퍼의 host 값 해제 hook을 둔다(ScriptRuntime 23.2절 b-D5). context는 hook을 부를 때마다
-    // 넘기고, hook과 context는 이 실행 문맥의 Text 버퍼가 모두 풀릴 때까지(실행 문맥·session 소멸
-    // 포함) 살아야 한다. 살아 있는 Text 버퍼가 있으면 바꿀 수 없다(false — 이미 만든 값을 다른
-    // hook이 놓지 않게). release가 null이면 hook을 지운다(그 뒤 NewText는 WrongContext).
-    //   execution.SetHostValueRelease(&ReleaseTextValue, &runtime);
-    bool SetHostValueRelease(VmHostValueRelease release, void* context) noexcept;
+    // Text 버퍼의 host 값 hook(해제·같음)을 둔다(ScriptRuntime 23.2절 b-D5·23.11절). context는
+    // hook을 부를 때마다 넘기고, hook과 context는 이 실행 문맥의 Text 버퍼가 모두 풀릴 때까지(실행
+    // 문맥·session 소멸 포함) 살아야 한다. 살아 있는 Text 버퍼가 있으면 바꿀 수 없다(false — 이미
+    // 만든 값을 다른 hook이 놓지 않게). release가 null이면 hook을 모두 지운다(그 뒤 NewText는
+    // WrongContext). same이 null이면 같은 버퍼만 같은 값이다.
+    //   execution.SetHostValueHooks(&ReleaseTextValue, &SameTextValue, &runtime);
+    bool SetHostValueHooks(VmHostValueRelease release, VmHostValueSame same,
+                           void* context) noexcept;
+
+    // 두 Text host 값이 같은 값인지다(같은 값이거나 같음 hook이 참).
+    bool HostValuesSame(uint64 left, uint64 right) const noexcept {
+        return left == right ||
+               (hostValueSame_ != nullptr && hostValueSame_(hostValueContext_, left, right));
+    }
 
     // host의 Text 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime 23.2절
     // b-D5). value는 host가 정한 불투명 값(0이 아님 — 빈 Text는 버퍼가 아니라 null 값)이고,
@@ -410,6 +423,7 @@ private:
     uint64 liveBytes_ = 0;
     // Text 버퍼의 host 값 해제 hook과 그 문맥, 살아 있는 Text 버퍼 수다(b-D5).
     VmHostValueRelease hostValueRelease_ = nullptr;
+    VmHostValueSame hostValueSame_ = nullptr;
     void* hostValueContext_ = nullptr;
     uint64 liveTexts_ = 0;
     // 언어 함수 묶음(참조 번호별 — VmLibrary가 배치를 정한다)과 그 모듈, Random·로그 상태.
