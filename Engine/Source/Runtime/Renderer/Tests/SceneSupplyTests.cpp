@@ -103,22 +103,146 @@ TEST(SceneSupply_PointTexelAndLookup) {
     const IntVec2 low = render::ScenePointTexel(Vec2d(-0.1, -0.5), size);
     CHECK(low.x == 0 && low.y == 0);
 
-    // SceneDepth·CustomDepth는 네 채널 복제(UE float → float4), SeparateTranslucency·
-    // AmbientOcclusion(24 — 화면 AO가 없는 UE 흰 텍스처)은 1,
-    // CustomStencil(25)·GBuffer id(WorldNormal 8)는 0이다.
-    const Vec4d depth = render::SceneTextureLookupValue(1u, 350.0, 1.0e6);
+    // SceneDepth·CustomDepth·AmbientOcclusion(24 — 화면 AO)은 네 채널 복제(UE float → float4),
+    // SeparateTranslucency는 1, CustomStencil(25)은 0이다. GBuffer가 없는 자리(0 표본 — Forward+
+    // view의 1×1 검정)의 WorldNormal(8)은 UE 대체 값 (−1, −1, −1, 0)이다.
+    render::SceneTextureLookupInputs inputs;
+    inputs.sceneDepth = 350.0;
+    inputs.customDepth = 1.0e6;
+    inputs.ambientOcclusion = 0.625;
+    const Vec4d depth = render::SceneTextureLookupValue(1u, inputs);
     CHECK(Near(depth.x, 350.0) && Near(depth.y, 350.0) && Near(depth.z, 350.0) &&
           Near(depth.w, 350.0));
-    const Vec4d custom = render::SceneTextureLookupValue(13u, 350.0, 1.0e6);
+    const Vec4d custom = render::SceneTextureLookupValue(13u, inputs);
     CHECK(Near(custom.x, 1.0e6) && Near(custom.w, 1.0e6));
-    const Vec4d separate = render::SceneTextureLookupValue(9u, 350.0, 1.0e6);
+    const Vec4d separate = render::SceneTextureLookupValue(9u, inputs);
     CHECK(Near(separate.x, 1.0) && Near(separate.w, 1.0));
-    const Vec4d occlusion = render::SceneTextureLookupValue(24u, 350.0, 1.0e6);
-    CHECK(Near(occlusion.x, 1.0) && Near(occlusion.w, 1.0));
-    const Vec4d stencil = render::SceneTextureLookupValue(25u, 350.0, 1.0e6);
+    const Vec4d occlusion = render::SceneTextureLookupValue(24u, inputs);
+    CHECK(Near(occlusion.x, 0.625) && Near(occlusion.w, 0.625));
+    const Vec4d stencil = render::SceneTextureLookupValue(25u, inputs);
     CHECK(Near(stencil.x, 0.0) && Near(stencil.w, 0.0));
-    const Vec4d normal = render::SceneTextureLookupValue(8u, 350.0, 1.0e6);
-    CHECK(Near(normal.x, 0.0) && Near(normal.w, 0.0));
+    const Vec4d normal = render::SceneTextureLookupValue(8u, inputs);
+    CHECK(Near(normal.x, -1.0) && Near(normal.y, -1.0) && Near(normal.z, -1.0) &&
+          Near(normal.w, 0.0));
+}
+
+// GBuffer id 해독(28.7.1절 RS5f2a — UE DecodeGBufferData(bGetNormalizedNormal
+// 거짓)·SceneTextureLookup 비-Substrate 갈래)이다. 기대값은 손 계산이다.
+TEST(SceneSupply_GBufferLookupMatchesUnrealDecode) {
+    // DefaultLit(1): 법선 A = (0.75, 0.5, 1)이라 n = (0.5, 0, 1)(길이 √1.25 — 정규화하지 않는다),
+    // metallic 0.25, specular 0.5, roughness 0.75, base (0.8, 0.4, 0.2), AO 0.5, D는 모델이 아니라
+    // 읽지 않는다.
+    render::SceneGBufferSample lit;
+    lit.a = Vec4d(0.75, 0.5, 1.0, 0.0);
+    lit.b = Vec4d(0.25, 0.5, 0.75, 1.0 / 255.0);
+    lit.c = Vec4d(0.8, 0.4, 0.2, 0.5);
+    lit.d = Vec4d(0.9, 0.9, 0.9, 0.9);
+    const Vec4d normal = render::SceneGBufferLookupValue(8u, lit);
+    CHECK(Near(normal.x, 0.5) && Near(normal.y, 0.0) && Near(normal.z, 1.0) && Near(normal.w, 0.0));
+    // diffuse = base × (1 − 0.25), F0 = lerp(0.08 × 0.5, base, 0.25) = 0.04 + (base − 0.04) × 0.25.
+    const Vec4d diffuse = render::SceneGBufferLookupValue(2u, lit);
+    CHECK(Near(diffuse.x, 0.6) && Near(diffuse.y, 0.3) && Near(diffuse.z, 0.15) &&
+          Near(diffuse.w, 0.0));
+    const Vec4d specularColor = render::SceneGBufferLookupValue(3u, lit);
+    CHECK(Near(specularColor.x, 0.23) && Near(specularColor.y, 0.13) &&
+          Near(specularColor.z, 0.08));
+    const Vec4d baseColor = render::SceneGBufferLookupValue(5u, lit);
+    CHECK(Near(baseColor.x, 0.8) && Near(baseColor.z, 0.2) && Near(baseColor.w, 0.0));
+    CHECK(Near(render::SceneGBufferLookupValue(6u, lit).w, 0.5));
+    CHECK(Near(render::SceneGBufferLookupValue(7u, lit).y, 0.25));
+    CHECK(Near(render::SceneGBufferLookupValue(11u, lit).z, 0.75));
+    CHECK(Near(render::SceneGBufferLookupValue(12u, lit).x, 0.5));
+    // D 모델이 아니면 customData는 0이다(Opacity 10·SubsurfaceColor 4).
+    CHECK(Near(render::SceneGBufferLookupValue(10u, lit).x, 0.0));
+    CHECK(Near(render::SceneGBufferLookupValue(4u, lit).w, 0.0));
+    const Vec4d modelColor = render::SceneGBufferLookupValue(22u, lit);
+    CHECK(Near(modelColor.x, 0.1) && Near(modelColor.y, 1.0) && Near(modelColor.z, 0.1) &&
+          Near(modelColor.w, 1.0));
+    const Vec4d modelId = render::SceneGBufferLookupValue(23u, lit);
+    CHECK(Near(modelId.x, 1.0) && Near(modelId.y, 0.0));
+    const Vec4d storedSpecular = render::SceneGBufferLookupValue(27u, lit);
+    CHECK(Near(storedSpecular.x, 0.5) && Near(storedSpecular.z, 0.5) &&
+          Near(storedSpecular.w, 0.0));
+    // WorldTangent 29·Anisotropy 30·IsFirstPerson 31은 0이다(GBuffer F·선택 출력 mask 없음).
+    CHECK(Near(render::SceneGBufferLookupValue(29u, lit).x, 0.0));
+    CHECK(Near(render::SceneGBufferLookupValue(30u, lit).x, 0.0));
+    CHECK(Near(render::SceneGBufferLookupValue(31u, lit).x, 0.0));
+
+    // Subsurface(2): IsSubsurfaceModel이라 SubsurfaceColor = (D.rgb², D.a), Opacity = D.a다.
+    render::SceneGBufferSample subsurface = lit;
+    subsurface.b.w = 2.0 / 255.0;
+    subsurface.d = Vec4d(0.5, 0.25, 1.0, 0.4);
+    const Vec4d subsurfaceColor = render::SceneGBufferLookupValue(4u, subsurface);
+    CHECK(Near(subsurfaceColor.x, 0.25) && Near(subsurfaceColor.y, 0.0625) &&
+          Near(subsurfaceColor.z, 1.0) && Near(subsurfaceColor.w, 0.4));
+    CHECK(Near(render::SceneGBufferLookupValue(10u, subsurface).y, 0.4));
+
+    // ClearCoat(4): D 모델이지만 IsSubsurfaceModel이 아니라 SubsurfaceColor = customData 그대로다.
+    render::SceneGBufferSample clearCoat = lit;
+    clearCoat.b.w = 4.0 / 255.0;
+    clearCoat.d = Vec4d(0.6, 0.3, 0.0, 0.0);
+    const Vec4d coat = render::SceneGBufferLookupValue(4u, clearCoat);
+    CHECK(Near(coat.x, 0.6) && Near(coat.y, 0.3) && Near(coat.w, 0.0));
+    const Vec4d coatColor = render::SceneGBufferLookupValue(22u, clearCoat);
+    CHECK(Near(coatColor.x, 0.1) && Near(coatColor.y, 0.4) && Near(coatColor.z, 0.4));
+
+    // Eye(9): metallic은 0이 되고 Stored 값(specular)은 그대로다 — diffuse = base.
+    render::SceneGBufferSample eye = lit;
+    eye.b.w = 9.0 / 255.0;
+    CHECK(Near(render::SceneGBufferLookupValue(7u, eye).x, 0.0));
+    CHECK(Near(render::SceneGBufferLookupValue(2u, eye).x, 0.8));
+
+    // 검정(GBuffer 없음 — UE SystemTextures.Black 대체): WorldNormal (−1, −1, −1, 0), Unlit 색
+    // (0.1, 0.1, 0.2, 1), 나머지 0.
+    const render::SceneGBufferSample black;
+    const Vec4d blackColor = render::SceneGBufferLookupValue(22u, black);
+    CHECK(Near(blackColor.x, 0.1) && Near(blackColor.y, 0.1) && Near(blackColor.z, 0.2) &&
+          Near(blackColor.w, 1.0));
+    CHECK(Near(render::SceneGBufferLookupValue(8u, black).x, -1.0));
+    CHECK(Near(render::SceneGBufferLookupValue(5u, black).x, 0.0));
+    CHECK(Near(render::SceneGBufferLookupValue(23u, black).x, 0.0));
+
+    // 표 밖 번호는 흰색이고, GBuffer mask는 UE GetGBufferMask다(SceneDepth 1·AO 24는 아니다).
+    const Vec3d white = render::SceneShadingModelColor(14u);
+    CHECK(Near(white.x, 1.0) && Near(white.y, 1.0) && Near(white.z, 1.0));
+    const Vec3d substrate = render::SceneShadingModelColor(12u);
+    CHECK(Near(substrate.x, 1.0) && Near(substrate.y, 1.0) && Near(substrate.z, 0.0));
+    CHECK(render::SceneTextureIdReadsGBuffer(8u) && render::SceneTextureIdReadsGBuffer(21u) &&
+          render::SceneTextureIdReadsGBuffer(28u) && render::SceneTextureIdReadsGBuffer(31u));
+    CHECK(!render::SceneTextureIdReadsGBuffer(1u) && !render::SceneTextureIdReadsGBuffer(9u) &&
+          !render::SceneTextureIdReadsGBuffer(13u) && !render::SceneTextureIdReadsGBuffer(24u) &&
+          !render::SceneTextureIdReadsGBuffer(25u) && !render::SceneTextureIdReadsGBuffer(40u));
+    // traits 집합(usedSceneTextures): GBuffer id 하나라도 있으면 참이다(Forward+ Warning).
+    CHECK(render::SceneTexturesReadGBuffer((1u << 1) | (1u << 8)));
+    CHECK(render::SceneTexturesReadGBuffer(1u << 31));
+    CHECK(!render::SceneTexturesReadGBuffer((1u << 1) | (1u << 9) | (1u << 13) | (1u << 24)));
+    CHECK(!render::SceneTexturesReadGBuffer(0u));
+    // AO id(24)만 화면 AO를 묶게 한다.
+    CHECK(render::SceneTexturesReadAmbientOcclusion((1u << 1) | (1u << 24)));
+    CHECK(!render::SceneTexturesReadAmbientOcclusion((1u << 1) | (1u << 8) | (1u << 25)));
+    CHECK(!render::SceneTexturesReadAmbientOcclusion(0u));
+}
+
+// 렌더 타깃 byte → GPU Load 값이다(A RGB10A2, C sRGB).
+TEST(SceneSupply_GBufferSampleOfTexels) {
+    render::GBufferTexels texels;
+    // r 1023, g 0, b 512, a 3.
+    texels.a = 1023u | (0u << 10) | (512u << 20) | (3u << 30);
+    texels.b[0] = 255;
+    texels.b[1] = 51;
+    texels.b[3] = 1;
+    texels.c[0] = 255;
+    texels.c[1] = 0;
+    texels.c[3] = 128;
+    texels.d[2] = 255;
+    const render::SceneGBufferSample sample = render::SceneGBufferSampleOf(texels);
+    CHECK(Near(sample.a.x, 1.0) && Near(sample.a.y, 0.0) && Near(sample.a.z, 512.0 / 1023.0) &&
+          Near(sample.a.w, 1.0));
+    CHECK(Near(sample.b.x, 1.0) && Near(sample.b.y, 0.2) && Near(sample.b.w, 1.0 / 255.0));
+    // sRGB 255 → 1, 0 → 0, alpha는 선형 128/255다.
+    CHECK(math::Abs(sample.c.x - 1.0) <= 1.0e-4 && Near(sample.c.y, 0.0) &&
+          Near(sample.c.w, 128.0 / 255.0));
+    CHECK(Near(sample.d.z, 1.0) && Near(sample.d.x, 0.0));
 }
 
 } // namespace scene_supply_tests_file

@@ -90,6 +90,15 @@ MakePrefabPathAnchorFrame(const PrefabArchetype& archetype, uint32 path) noexcep
 ROCKS_PREFAB_API Guid PrefabInstanceKey(const Guid& levelInstanceGuid,
                                         const Guid& instanceGuid) noexcept;
 
+// 뗀 추적 항목과 원형 사용 자리의 lease 사본이다(PrefabWorld::DetachInstance — Docs/Design/Prefab/
+// 23-Pf7eUnpack.ko.md 16.32.4절, Unpack undo 상태). lease는 떼기 때 자리가 쥐던 lease의 사본이다
+// (자리에 없었으면 무효 — 다시 넣기가 그 사본으로 자리를 얻거나 lease 없는 자리를 채운다). 이동
+// 전용이다.
+struct PrefabDetachedInstance {
+    UniquePtr<PrefabInstanceRecord> record;
+    AssetLease lease;
+};
+
 // PrefabWorld를 만드는 인자다.
 struct PrefabWorldDesc {
     // 대상 World다(Initialize 뒤 — PrefabWorld보다 오래 산다).
@@ -204,6 +213,37 @@ public:
     //   Array<PrefabInstanceId> ids(allocator);
     //   if (auto listed = prefabs.CollectInstances(level, ids); !listed) { return listed; }
     Result<void> CollectInstances(ObjectHandle level, Array<PrefabInstanceId>& out) const noexcept;
+
+    // id 추적 항목을 떼어 돌려준다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.4절 — 편집기
+    // Unpack). 살아 있는 인스턴스 Actor(World 레코드가 있고 이 항목의 장부 칸을 가진 것 — 항목
+    // actors를 그것으로 줄이고 liveActors를 그 수로 둔다)를 World::MoveActorsToList(Placed)로 영속
+    // 목록에 옮기고(장부 칸 0, 통지 없음) 원형 사용 계수를 그 수만큼 내린 뒤(0이면 자리를 비운다 —
+    // 자리가 lease를 쥐면 계수와 무관하게 먼저 사본을 떠 결과에 담는다) 항목을 표에서 뺀다(id는
+    // 낡는다). 노드
+    // 표·override 기록·원점은 그대로다. 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   auto detached = prefabs.DetachInstance(id);
+    //   if (!detached) { return detached.Error(); }
+    //   state.detached = Move(detached.Value());   // undo: AttachInstance(state.detached)
+    //
+    // 오류: 무효·낡은 id StaleHandle, 살아 있는 Actor 없음·사용 자리 없음 InvalidArgument(Error
+    // 로그 — 계약 위반), MoveActorsToList의 오류(편집 World 아님 Unsupported·hook 안 Busy·파괴 대기
+    // Destroyed 등), lease 사본·할당 실패 — 실패하면 아무것도 바뀌지 않는다.
+    Result<PrefabDetachedInstance> DetachInstance(PrefabInstanceId id) noexcept;
+
+    // DetachInstance가 뗀 항목을 다시 넣는다(16.32.4절 — Unpack undo): 원형 사용 자리를
+    // 얻어(lease가 유효하면 그 사본으로) 계수를 올리고 항목을 표에 넣은 뒤 record.actors를
+    // World::MoveActorsToList(Spawned, 사용 자리 + 1, 항목 자리 + 1)로 실행 중 생성 목록에
+    // 되돌린다. 성공하면 detached는 비고 새 id를 돌려준다. 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   auto attached = prefabs.AttachInstance(state.detached);
+    //
+    // 오류: null record·빈 actors·liveActors가 actors 수와 다름 InvalidArgument, 같은 열쇠의 항목이
+    // 있음 AlreadyExists, MoveActorsToList의 오류, lease 사본·할당 실패 — 실패하면 아무것도 바뀌지
+    // 않고 detached는 그대로다.
+    Result<PrefabInstanceId> AttachInstance(PrefabDetachedInstance& detached) noexcept;
 
 private:
     friend struct PrefabSpawnAccess;
