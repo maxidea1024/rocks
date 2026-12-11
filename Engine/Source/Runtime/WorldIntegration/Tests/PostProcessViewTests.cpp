@@ -1,0 +1,178 @@
+#include <Platform/Memory.h>
+#include <TestSupport/Test.h>
+#include <WorldIntegration/Rendering/PostProcessView.h>
+
+// World 후처리 값 → 장면 view 후처리 변환 시험이다(Docs/Design/EngineRuntime 28.4.1절).
+namespace post_process_view_tests_file {
+
+// 호스트가 미리 넣어 둔 값이다(override가 꺼진 필드는 이 값이 남아야 한다).
+constexpr float HostBloomIntensity = 2.5f;
+constexpr float HostVignette = 0.1f;
+constexpr float HostExposureBias = -1.5f;
+
+rocks::render::PostSettings HostPost() noexcept {
+    rocks::render::PostSettings post;
+    post.bloomIntensity = HostBloomIntensity;
+    post.vignetteIntensity = HostVignette;
+    post.exposureBias = HostExposureBias;
+    post.temporalUpsampling = false;
+    return post;
+}
+
+bool SameText(const char* first, const char* second) noexcept {
+    return first != nullptr && second != nullptr && rocks::platform::CStringEquals(first, second);
+}
+
+} // namespace post_process_view_tests_file
+
+// override가 하나도 없으면 아무것도 바꾸지 않는다(호스트 값 유지).
+TEST(PostProcessView_NoOverrideKeepsHostValues) {
+    rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
+    const rocks::PostProcessViewApply result =
+        rocks::ApplyPostProcessToView(rocks::PostProcessSettings(), post);
+    CHECK(result.applied == 0u);
+    CHECK(result.unsupported == 0u);
+    CHECK(result.firstUnsupported == nullptr);
+    CHECK(post.bloomIntensity == post_process_view_tests_file::HostBloomIntensity);
+    CHECK(post.vignetteIntensity == post_process_view_tests_file::HostVignette);
+    CHECK(post.exposureBias == post_process_view_tests_file::HostExposureBias);
+    CHECK(!post.temporalUpsampling);
+}
+
+// 노출 계열 override는 모두 렌더 필드로 옮긴다(밝기 범위는 EV100 그대로, DOF 조리개는 수동 노출
+// 조리개로).
+TEST(PostProcessView_ExposureFieldsCopy) {
+    rocks::PostProcessSettings settings;
+    settings.overrideAutoExposureMethod = true;
+    settings.autoExposureMethod = rocks::AutoExposureMethod::Manual;
+    settings.overrideAutoExposureBias = true;
+    settings.autoExposureBias = -2.0f;
+    settings.overrideAutoExposureMinBrightness = true;
+    settings.autoExposureMinBrightness = 1.5f;
+    settings.overrideAutoExposureMaxBrightness = true;
+    settings.autoExposureMaxBrightness = 1.5f;
+    settings.overrideAutoExposureSpeedUp = true;
+    settings.autoExposureSpeedUp = 5.0f;
+    settings.overrideAutoExposureSpeedDown = true;
+    settings.autoExposureSpeedDown = 0.5f;
+    settings.overrideAutoExposureLowPercent = true;
+    settings.autoExposureLowPercent = 20.0f;
+    settings.overrideAutoExposureHighPercent = true;
+    settings.autoExposureHighPercent = 80.0f;
+    settings.overrideAutoExposureApplyPhysicalCameraExposure = true;
+    settings.autoExposureApplyPhysicalCameraExposure = false;
+    settings.overrideCameraShutterSpeed = true;
+    settings.cameraShutterSpeed = 250.0f;
+    settings.overrideCameraIso = true;
+    settings.cameraIso = 400.0f;
+    settings.overrideDepthOfFieldFstop = true;
+    settings.depthOfFieldFstop = 11.0f;
+    rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
+    const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
+    CHECK(result.applied == 12u);
+    CHECK(result.unsupported == 0u);
+    CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Manual);
+    CHECK(post.exposureBias == -2.0f);
+    CHECK(post.exposureMinEv100 == 1.5f);
+    CHECK(post.exposureMaxEv100 == 1.5f);
+    CHECK(post.exposureSpeedUp == 5.0f);
+    CHECK(post.exposureSpeedDown == 0.5f);
+    CHECK(post.exposureLowPercent == 20.0f);
+    CHECK(post.exposureHighPercent == 80.0f);
+    CHECK(!post.applyPhysicalCameraExposure);
+    CHECK(post.cameraShutterSpeed == 250.0f);
+    CHECK(post.cameraIso == 400.0f);
+    CHECK(post.cameraFstop == 11.0f);
+    // 노출 밖 필드는 호스트 값 그대로다.
+    CHECK(post.bloomIntensity == post_process_view_tests_file::HostBloomIntensity);
+}
+
+// filmic·bloom·vignette·AO override를 옮기고, 같은 방식(Filmic·Standard·Histogram) override는
+// 옮긴 것으로 센다.
+TEST(PostProcessView_FilmBloomVignetteAoCopy) {
+    rocks::PostProcessSettings settings;
+    settings.overrideTonemappingMethod = true;
+    settings.tonemappingMethod = rocks::TonemappingMethod::Filmic;
+    settings.overrideFilmSlope = true;
+    settings.filmSlope = 0.7f;
+    settings.overrideFilmToe = true;
+    settings.filmToe = 0.4f;
+    settings.overrideFilmShoulder = true;
+    settings.filmShoulder = 0.3f;
+    settings.overrideFilmBlackClip = true;
+    settings.filmBlackClip = 0.01f;
+    settings.overrideFilmWhiteClip = true;
+    settings.filmWhiteClip = 0.05f;
+    settings.overrideBloomMethod = true;
+    settings.bloomMethod = rocks::BloomMethod::Standard;
+    settings.overrideBloomIntensity = true;
+    settings.bloomIntensity = 0.0f;
+    settings.overrideBloomThreshold = true;
+    settings.bloomThreshold = 1.0f;
+    settings.overrideBloomSizeScale = true;
+    settings.bloomSizeScale = 2.0f;
+    settings.overrideAutoExposureMethod = true;
+    settings.autoExposureMethod = rocks::AutoExposureMethod::Histogram;
+    settings.overrideVignetteIntensity = true;
+    settings.vignetteIntensity = 0.0f;
+    settings.overrideAmbientOcclusionIntensity = true;
+    settings.ambientOcclusionIntensity = 1.0f;
+    settings.overrideAmbientOcclusionRadius = true;
+    settings.ambientOcclusionRadius = 50.0f;
+    rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
+    post.exposureMethod = rocks::render::AutoExposureMethod::Manual;
+    const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
+    CHECK(result.applied == 14u);
+    CHECK(result.unsupported == 0u);
+    CHECK(post.filmSlope == 0.7f);
+    CHECK(post.filmToe == 0.4f);
+    CHECK(post.filmShoulder == 0.3f);
+    CHECK(post.filmBlackClip == 0.01f);
+    CHECK(post.filmWhiteClip == 0.05f);
+    CHECK(post.bloomIntensity == 0.0f);
+    CHECK(post.bloomThreshold == 1.0f);
+    CHECK(post.bloomSizeScale == 2.0f);
+    CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Histogram);
+    CHECK(post.vignetteIntensity == 0.0f);
+    CHECK(post.ambientOcclusionIntensity == 1.0f);
+    CHECK(post.ambientOcclusionRadius == 50.0f);
+    // 노출 bias는 override가 없어 호스트 값이다.
+    CHECK(post.exposureBias == post_process_view_tests_file::HostExposureBias);
+}
+
+// 렌더러에 대응이 없는 override는 옮기지 않고 세며, 첫 이름은 처리 순서(색 보정 → 톤 매핑 →
+// fringe → bloom 방식 → 노출 방식 → 렌즈 → DOF·motion blur)의 첫 것이다.
+TEST(PostProcessView_UnsupportedCounted) {
+    rocks::PostProcessSettings settings;
+    settings.overrideColorSaturation = true;
+    settings.overrideTonemappingMethod = true;
+    settings.tonemappingMethod = rocks::TonemappingMethod::StandardAces;
+    settings.overrideBloomMethod = true;
+    settings.bloomMethod = rocks::BloomMethod::Convolution;
+    settings.overrideAutoExposureMethod = true;
+    settings.autoExposureMethod = rocks::AutoExposureMethod::Basic;
+    settings.overrideLensFlareIntensity = true;
+    settings.overrideFilmGrainIntensity = true;
+    settings.overrideDepthOfFieldFocalDistance = true;
+    settings.overrideMotionBlurAmount = true;
+    settings.overrideVignetteIntensity = true;
+    settings.vignetteIntensity = 0.25f;
+    rocks::render::PostSettings post = post_process_view_tests_file::HostPost();
+    const rocks::PostProcessViewApply result = rocks::ApplyPostProcessToView(settings, post);
+    CHECK(result.unsupported == 8u);
+    CHECK(result.applied == 1u);
+    CHECK(post_process_view_tests_file::SameText(result.firstUnsupported, "ColorSaturation"));
+    // 대응 없는 방식은 렌더 방식을 바꾸지 않는다.
+    CHECK(post.exposureMethod == rocks::render::AutoExposureMethod::Histogram);
+    CHECK(post.vignetteIntensity == 0.25f);
+
+    // 하나만 있으면 그 이름이다.
+    rocks::PostProcessSettings basic;
+    basic.overrideAutoExposureMethod = true;
+    basic.autoExposureMethod = rocks::AutoExposureMethod::Basic;
+    rocks::render::PostSettings other = post_process_view_tests_file::HostPost();
+    const rocks::PostProcessViewApply only = rocks::ApplyPostProcessToView(basic, other);
+    CHECK(only.unsupported == 1u);
+    CHECK(only.applied == 0u);
+    CHECK(post_process_view_tests_file::SameText(only.firstUnsupported, "AutoExposureMethod"));
+}

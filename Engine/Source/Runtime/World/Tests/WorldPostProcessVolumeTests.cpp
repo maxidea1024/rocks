@@ -522,6 +522,42 @@ TEST(PostProcessVolume_BlendVolumes) {
     REQUIRE(world.Shutdown());
 }
 
+// 28.4절 표지 합: 적용한 볼륨의 override 표지만 결과에 켜진다(가중치 0이면 켜지지 않는다).
+TEST(PostProcessVolume_BlendMergesOverrides) {
+    VolumeFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+
+    // 전역(unbound)은 bloom을, 상자(반 크기 100, blendRadius 100)는 vignette를 덮는다.
+    const ObjectHandle global = fixture.Add<PostProcessComponent>(fixture.Spawn());
+    REQUIRE(world.With<PostProcessComponent>(global, [](PostProcessComponent& c) noexcept {
+        return c.SetSettings(BloomSettings(2.0f));
+    }));
+    ObjectHandle box;
+    const ObjectHandle local = fixture.BoxVolume(Vec3d(0.0, 0.0, 0.0), Vec3d(100, 100, 100), box);
+    REQUIRE(!local.IsNull());
+    PostProcessSettings vignette;
+    vignette.overrideVignetteIntensity = true;
+    vignette.vignetteIntensity = 0.75f;
+    REQUIRE(world.With<PostProcessComponent>(
+        local, [&vignette](PostProcessComponent& c) noexcept { return c.SetSettings(vignette); }));
+
+    PostProcessSettings inside;
+    auto both = BlendPostProcessVolumes(world, fixture.allocator, Vec3d(0.0, 0.0, 0.0), inside);
+    CHECK(both && both.Value() == 2);
+    CHECK(inside.overrideBloomIntensity);
+    CHECK(inside.overrideVignetteIntensity);
+    CHECK(!inside.overrideAutoExposureMinBrightness);
+
+    PostProcessSettings outside;
+    auto one = BlendPostProcessVolumes(world, fixture.allocator, Vec3d(250.0, 0.0, 0.0), outside);
+    CHECK(one && one.Value() == 1);
+    CHECK(outside.overrideBloomIntensity);
+    CHECK(!outside.overrideVignetteIntensity);
+    REQUIRE(world.Shutdown());
+}
+
 // 28.4절: 같은 priority면 큰 상자가 먼저(작은 상자가 뒤에 덮는다), 속성이 같으면 handle 순,
 // Actor 하나에 컴포넌트가 16개를 넘어도 모은다.
 TEST(PostProcessVolume_GatherOrderAndManyComponents) {
