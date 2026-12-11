@@ -45,14 +45,18 @@ StringView TokenValue(StringView token, StringView prefix, bool& exact) noexcept
         exact);
 }
 
+// 명령 문구는 Text지만 표의 정렬·검색·머리는 아직 원문 패턴으로 한다(Docs/Design/Localization
+// 9.2c절 — 그 창의 언어로 풀어 다시 정렬하는 일은 LZ2c1b).
+//
 // UE FChordSort 기본 글자다: 묶음이 있으면 묶음 이름, 없으면 자기 이름.
 StringView SortText(const CommandInfo& info) noexcept {
-    return info.bundle.IsEmpty() ? info.label.View() : info.bundle.View();
+    return info.bundle.IsEmpty() ? info.label.SourcePattern() : info.bundle.SourcePattern();
 }
 
 // a가 b 앞이면 true다(범주 → 기본 글자 → 이름, ASCII 대소문자 무시 — UE 77–126행).
 bool SortsBefore(const CommandInfo& a, const CommandInfo& b) noexcept {
-    if (const int category = CompareIgnoringAsciiCase(a.category.View(), b.category.View());
+    if (const int category =
+            CompareIgnoringAsciiCase(a.category.SourcePattern(), b.category.SourcePattern());
         category != 0) {
         return category < 0;
     }
@@ -61,7 +65,7 @@ bool SortsBefore(const CommandInfo& a, const CommandInfo& b) noexcept {
         return primary < 0;
     }
 
-    return CompareIgnoringAsciiCase(a.label.View(), b.label.View()) < 0;
+    return CompareIgnoringAsciiCase(a.label.SourcePattern(), b.label.SourcePattern()) < 0;
 }
 
 // 공백으로 낱말을 나눈다(따옴표 안 공백은 낱말 안 — keybind:"Ctrl+Shift S" 같은 입력).
@@ -339,7 +343,7 @@ bool CommandBindingTable::Matches(const CommandInfo& info) const noexcept {
         // chord 글자를 못 만들면 chord 조건으로 거르지 못한다 — 숨기지 않고 알린다.
         Log::Warning(LogBindingTable,
                      "The shortcut text of '{Command}' could not be built: {Error}",
-                     info.label.View(), ErrorCodeName(formatted.Error()));
+                     info.label.SourcePattern(), ErrorCodeName(formatted.Error()));
         return true;
     }
 
@@ -359,12 +363,13 @@ bool CommandBindingTable::Matches(const CommandInfo& info) const noexcept {
         if (token.StartsWith(TokenContext)) {
             bool exact = false;
             const StringView category = TokenValue(token, TokenContext, exact);
-            return exact ? EqualsIgnoringAsciiCase(info.category.View(), category)
-                         : info.category.View().Contains(category);
+            return exact ? EqualsIgnoringAsciiCase(info.category.SourcePattern(), category)
+                         : info.category.SourcePattern().Contains(category);
         }
 
-        return info.label.View().Contains(token) || info.description.View().Contains(token) ||
-               primary.View().Contains(token) || secondary.View().Contains(token);
+        return info.label.SourcePattern().Contains(token) ||
+               info.description.SourcePattern().Contains(token) || primary.View().Contains(token) ||
+               secondary.View().Contains(token);
     });
 }
 
@@ -387,7 +392,7 @@ Result<void> CommandBindingTable::Rebuild() noexcept {
             continue;
         }
 
-        const StringView commandCategory = info->category.View();
+        const StringView commandCategory = info->category.SourcePattern();
         if (!category || category.Value() != commandCategory) {
             category = commandCategory;
             bundle.Reset();
@@ -403,7 +408,7 @@ Result<void> CommandBindingTable::Rebuild() noexcept {
 
         // 묶음 없는 명령은 묶음 사이에 섞인다(UE FChordSort) — 그 뒤 같은 묶음이 다시 오면 머리를
         // 다시 둔다.
-        const StringView commandBundle = info->bundle.View();
+        const StringView commandBundle = info->bundle.SourcePattern();
         if (commandBundle.IsEmpty()) {
             bundle.Reset();
         } else if (!bundle || bundle.Value() != commandBundle) {
@@ -524,7 +529,7 @@ Result<void> CommandBindingTable::AddBundleRow(StringView bundle) noexcept {
 
 Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
                                                 const CommandInfo& info) noexcept {
-    auto name = MakePlainLabel(allocator_, shaper_, Text::FromValue(info.label.View()), fontSize_);
+    auto name = MakePlainLabel(allocator_, shaper_, info.label, fontSize_);
     auto nameBox = SharedPtr<SizeBox>::TryMake(allocator_, allocator_);
     auto primary = SharedPtr<ChordEditBox>::TryMake(allocator_, allocator_, shaper_);
     auto secondary = SharedPtr<ChordEditBox>::TryMake(allocator_, allocator_, shaper_);
@@ -537,7 +542,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
 
     // 이름 툴팁: UE 형식 그대로 — 설명 + 기본 주·보조 단축키 두 줄(없어도 빈 따옴표, UE 408–428행).
     String tip(allocator_);
-    auto built = tip.TryAppend(info.description.View());
+    auto built = tip.TryAppend(info.description.SourcePattern());
     if (built) {
         built = tip.TryAppend(BindingToolTipDefaultPrimary);
     }
@@ -612,7 +617,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
         {.align = StackAlignment::Center, .content = reset.Value()}};
     built = line.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 4)});
     if (built) {
-        built = row.Value()->Initialize(info.label.View(), line.Value());
+        built = row.Value()->Initialize(info.label.SourcePattern(), line.Value());
     }
 
     if (built) {

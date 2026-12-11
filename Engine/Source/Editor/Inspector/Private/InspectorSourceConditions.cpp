@@ -54,16 +54,17 @@ bool IsIntegerValueKind(ValueKind kind) noexcept {
 
 } // namespace
 
-bool InspectorSource::QueryShown(void* user, const FieldSchema& field,
+bool InspectorSource::QueryShown(void* user, uint32 group, const FieldSchema& field,
                                  PropertyPath ownerPath) noexcept {
-    return static_cast<InspectorSource*>(user)->FieldShown(field, ownerPath);
+    return static_cast<InspectorSource*>(user)->FieldShown(group, field, ownerPath);
 }
 
-bool InspectorSource::FieldShown(const FieldSchema& field, PropertyPath ownerPath) noexcept {
+bool InspectorSource::FieldShown(uint32 group, const FieldSchema& field,
+                                 PropertyPath ownerPath) noexcept {
     const FieldEditorMeta& meta = *field.editor;
     // 편집 위치는 명령 6단계와 같은 판정이다(STD115 — 하나라도 맞지 않으면 숨김).
     if (document_ != nullptr) {
-        for (const ObjectHandle target : targets_) {
+        for (const ObjectHandle target : TargetsOf(group)) {
             if (!AllowsEditScope(meta.scope, document_->TargetScope(target))) {
                 return false;
             }
@@ -76,13 +77,14 @@ bool InspectorSource::FieldShown(const FieldSchema& field, PropertyPath ownerPat
 
     // 모든 대상이 False일 때만 숨긴다(Indeterminate·평가 실패는 보임 — 평가 실패 로그는
     // EvaluateEditCondition이 낸다).
-    auto shown = EvaluateCondition(field, meta.showIf, ownerPath, ToolNameOf(field));
+    auto shown = EvaluateCondition(group, field, meta.showIf, ownerPath, ToolNameOf(field));
     const bool hidden = shown && shown.Value() == EditConditionResult::False;
     const ShowCheck check{.field = &field,
                           .stepStart = static_cast<uint32>(showSteps_.Size()),
                           .stepCount = static_cast<uint32>(ownerPath.steps.Size()),
                           .keyStart = static_cast<uint32>(showKeys_.Size()),
                           .keyCount = static_cast<uint32>(ownerPath.keys.Size()),
+                          .group = group,
                           .hidden = hidden};
     auto remembered = showSteps_.TryAppend(ownerPath.steps);
     if (remembered) {
@@ -104,14 +106,16 @@ bool InspectorSource::FieldShown(const FieldSchema& field, PropertyPath ownerPat
 }
 
 Result<EditConditionResult>
-InspectorSource::EvaluateCondition(const FieldSchema& field, const EditConditionProgram& program,
-                                   PropertyPath ownerPath, StringView diagnostic) const noexcept {
+InspectorSource::EvaluateCondition(uint32 group, const FieldSchema& field,
+                                   const EditConditionProgram& program, PropertyPath ownerPath,
+                                   StringView diagnostic) const noexcept {
+    const Span<const ObjectHandle> targets = TargetsOf(group);
     Array<EditConditionOwner> owners(allocator_);
-    if (auto reserved = owners.TryReserve(targets_.Size()); !reserved) {
+    if (auto reserved = owners.TryReserve(targets.Size()); !reserved) {
         return Result<EditConditionResult>::Failure(reserved.Error());
     }
 
-    for (const ObjectHandle target : targets_) {
+    for (const ObjectHandle target : targets) {
         (void)owners.TryPushBack(EditConditionOwner{PathTarget(target), ownerPath});
     }
 
@@ -121,7 +125,7 @@ InspectorSource::EvaluateCondition(const FieldSchema& field, const EditCondition
                                         .types = &registry.Types(),
                                         .allocator = &allocator_,
                                         .owners = owners.View(),
-                                        .ownerType = BaseType(),
+                                        .ownerType = GroupType(group),
                                         .field = field.id,
                                         .fieldPath = diagnostic};
     return EvaluateEditCondition(condition, program);
@@ -150,7 +154,7 @@ void InspectorSource::ReadConditions() noexcept {
 
     // ShowIf 결과가 지을 때와 다르면 행이 생기거나 사라진다 — 다시 짓는다(STD113).
     for (const ShowCheck& check : showChecks_) {
-        auto shown = EvaluateCondition(*check.field, check.field->editor->showIf,
+        auto shown = EvaluateCondition(check.group, *check.field, check.field->editor->showIf,
                                        ShowOwnerPath(check), ToolNameOf(*check.field));
         const bool hidden = shown && shown.Value() == EditConditionResult::False;
         if (hidden != check.hidden) {
@@ -164,8 +168,9 @@ void InspectorSource::ReadConditions() noexcept {
         if (IsFieldNode(node) && node.field->editor != nullptr &&
             !node.field->editor->enableIf.ops.IsEmpty()) {
             // 평가 실패는 켜짐이다(EditorMetadata 3.4절 — 로그는 평가 함수가 낸다).
-            auto evaluated = EvaluateCondition(*node.field, node.field->editor->enableIf,
-                                               OwnerPathOf(node), node.persistId.View());
+            auto evaluated =
+                EvaluateCondition(node.group, *node.field, node.field->editor->enableIf,
+                                  OwnerPathOf(node), node.persistId.View());
             if (evaluated) {
                 node.condition = evaluated.Value();
             }
@@ -271,7 +276,7 @@ void InspectorSource::OnEditConditionChanged(uint64 key, bool enabled) noexcept 
     // 모든 대상이 이미 그 값이면 쓰지 않는다(빈 undo를 쌓지 않는다 — Set과 같다).
     bool same = true;
     FieldValue current(allocator_);
-    for (const ObjectHandle target : targets_) {
+    for (const ObjectHandle target : TargetsOf(*node)) {
         auto read = PathRead(Registry(), Access(), target, path, current);
         if (!read || current.kind != ValueKind::Bool || current.boolean != wanted) {
             same = false;
@@ -303,7 +308,7 @@ void InspectorSource::OnEditConditionChanged(uint64 key, bool enabled) noexcept 
         return;
     }
 
-    const CommandResult result = commands_->SetProperty(Header(readRevision_, 0), targets_.View(),
+    const CommandResult result = commands_->SetProperty(Header(readRevision_, 0), TargetsOf(*node),
                                                         path, value, nullptr, title.View());
     AfterCommand(*node, result, "toggle the edit condition of");
 }

@@ -10,12 +10,66 @@ namespace rocks::editor {
 
 namespace {
 
-// quaternion 행 편집 상태다(값 칸 콜백이 쥔다). kind는 멤버 값 종류(Quat Float32·Quatd Float64)다.
+// 회전 칸 성분 번호는 회전 축 순서와 같다(UE X Roll·Y Pitch·Z Yaw).
+static_assert(ui::RotatorRollComponent == static_cast<uint32>(InspectorRotationAxis::Roll) &&
+              ui::RotatorPitchComponent == static_cast<uint32>(InspectorRotationAxis::Pitch) &&
+              ui::RotatorYawComponent == static_cast<uint32>(InspectorRotationAxis::Yaw));
+
+// quaternion 행 편집 상태다(값 칸 콜백이 쥔다).
 struct QuatEdit {
     FieldHandle handle;
-    ValueKind kind = ValueKind::Opaque;
     // 콜백의 임시 값 allocator다(행 allocator — 행이 콜백보다 오래 산다).
     Allocator* allocator = nullptr;
+
+    // 성분 칸 사건들이다(29장 ST6d2b — 끌기는 회전 끌기, 확정은 그 축만 대상마다 합친다). 범위 밖
+    // 성분 번호는 무시한다(위젯이 성분 수 안의 번호만 낸다).
+    void BeginDrag(uint32 component) noexcept {
+        if (component >= ui::RotatorComponentCount) {
+            return;
+        }
+
+        if (auto begun = handle.BeginRotationDrag(); !begun) {
+            WarnHandleError(handle, "start dragging", begun.Error());
+        }
+    }
+
+    void Changed(uint32 component, double degrees) noexcept {
+        if (component >= ui::RotatorComponentCount || !handle.IsDragging()) {
+            return;
+        }
+
+        if (auto updated =
+                handle.UpdateRotationDrag(static_cast<InspectorRotationAxis>(component), degrees);
+            !updated) {
+            WarnHandleError(handle, "drag", updated.Error());
+        }
+    }
+
+    void Committed(uint32 component, double degrees) noexcept {
+        if (component >= ui::RotatorComponentCount) {
+            return;
+        }
+
+        const auto axis = static_cast<InspectorRotationAxis>(component);
+        if (handle.IsDragging()) {
+            if (auto ended = handle.CommitRotationDrag(axis, degrees); !ended) {
+                WarnHandleError(handle, "finish dragging", ended.Error());
+            }
+
+            return;
+        }
+
+        if (auto set = handle.SetRotationAxis(axis, degrees); !set) {
+            WarnHandleError(handle, "edit", set.Error());
+        }
+    }
+
+    // 확정 사건이 끌기를 끝내지 못했으면(확정 없는 끝) 여기서 끝낸다(숫자 칸과 같다).
+    void DragEnd(uint32 component, double degrees) noexcept {
+        if (handle.IsDragging()) {
+            Committed(component, degrees);
+        }
+    }
 };
 
 Result<void> ShowQuat(ui::RotatorInputBox& box, const FieldHandle& handle,
@@ -70,7 +124,6 @@ Result<InspectorValueCell> MakeQuatValue(const InspectorValueArgs& args) noexcep
     }
 
     edit.Value()->handle = args.handle;
-    edit.Value()->kind = first->value.kind;
     edit.Value()->allocator = &args.allocator;
     auto made = SharedPtr<ui::RotatorInputBox>::TryMake(args.allocator, args.allocator,
                                                         args.ui.shaper, args.ui.platform);
@@ -78,11 +131,10 @@ Result<InspectorValueCell> MakeQuatValue(const InspectorValueArgs& args) noexcep
         return Result<InspectorValueCell>::Failure(made.Error());
     }
 
-    // UE FQuat 행처럼 Euler로 보인다. 성분 하나의 끌기가 멤버 넷을 바꾸므로 끌기는 ST6d까지 끈다
-    // (입력만 — 29장 ST6b3a 세부 4).
+    // UE FQuat 행처럼 Euler로 보이고 성분을 끈다(회전 끌기 — 29장 ST6d2b).
     ui::RotatorInputBox& box = *made.Value();
     auto ready = box.Initialize(args.ui.fontSize, ui::RotatorInputOptions{.colorAxisLabels = true,
-                                                                          .allowSpin = false,
+                                                                          .allowSpin = true,
                                                                           .displayToggle = false,
                                                                           .swizzle = {0, 1, 2},
                                                                           .displayUnits = true});
@@ -104,30 +156,22 @@ Result<InspectorValueCell> MakeQuatValue(const InspectorValueArgs& args) noexcep
         return Result<InspectorValueCell>::Failure(ready.Error());
     }
 
+    // 성분마다 그 축만 대상마다 합친다(대상마다 다른 회전도 축 하나를 고칠 수 있다).
     const SharedPtr<QuatEdit> state = edit.Value();
-    ui::RotatorInputBox* const shown = &box;
-    // 다른 성분이 대상마다 다르면 회전을 이룰 수 없다 — 쓰지 않고 알린다(대상마다 따로 합치기는
-    // 후속 — 29.7절). 콜백은 상자가 쥐므로 상자 주소는 콜백 동안 유효하다.
-    box.SetOnComponentCommitted(Delegate<void(uint32, double, ui::SpinCommitReason)>::CreateLambda(
-        [state, shown](uint32, double, ui::SpinCommitReason) noexcept {
-            if (shown->GetRotator()) {
-                return;
-            }
-
-            Log::Warning(LogInspector,
-                         "The Inspector cannot yet edit one angle of rotations that differ "
-                         "between the selected objects; the edit is dropped");
-            (void)ShowQuat(*shown, state->handle, *state->allocator);
+    box.SetOnBeginSliderMovement(Delegate<void(uint32)>::CreateLambda(
+        [state](uint32 component) noexcept { state->BeginDrag(component); }));
+    box.SetOnComponentChanged(Delegate<void(uint32, double)>::CreateLambda(
+        [state](uint32 component, double degrees) noexcept {
+            state->Changed(component, degrees);
         }));
-    box.SetOnRotatorCommitted(
-        Delegate<void(const Rotator<double>&, ui::SpinCommitReason)>::CreateLambda(
-            [state](const Rotator<double>& rotator, ui::SpinCommitReason) noexcept {
-                auto set = SubmitInspectorQuatEuler(state->handle, state->kind, rotator,
-                                                    *state->allocator);
-                if (!set) {
-                    WarnHandleError(state->handle, "edit", set.Error());
-                }
-            }));
+    box.SetOnComponentCommitted(Delegate<void(uint32, double, ui::SpinCommitReason)>::CreateLambda(
+        [state](uint32 component, double degrees, ui::SpinCommitReason) noexcept {
+            state->Committed(component, degrees);
+        }));
+    box.SetOnEndSliderMovement(Delegate<void(uint32, double)>::CreateLambda(
+        [state](uint32 component, double degrees) noexcept {
+            state->DragEnd(component, degrees);
+        }));
     return Result<InspectorValueCell>::Success(InspectorValueCell{
         .element = made.Value(), .sync = InspectorValueSync::CreateStatic(&SyncQuat)});
 }

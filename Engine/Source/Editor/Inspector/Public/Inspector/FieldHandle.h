@@ -86,6 +86,14 @@ struct InspectorMemberValue {
     const FieldValue* value = nullptr;
 };
 
+// quaternion 행 회전 편집의 축이다(Docs/Design/RocksStrata 29장 ST6d2b — UE 회전 행 칸 순서 X
+// Roll·Y Pitch·Z Yaw, 값은 도).
+enum class InspectorRotationAxis : uint8 {
+    Roll,
+    Pitch,
+    Yaw,
+};
+
 // Inspector 행 하나의 값 연결이다(Docs/Design/RocksStrata 29장 STD109 — UE IPropertyHandle). 원본과
 // 행 키만 쥐고, 부를 때마다 원본이 지금 마디를 다시 찾는다(원본이 다시 지어 행이 없어졌으면
 // NotFound). 값 칸 공장·사용자 정의는 이것만으로 값을 읽고 쓴다. 원본보다 오래 쓰지 않는다(값
@@ -275,8 +283,38 @@ public:
     Result<CommandResult> CommitDrag(const FieldValue& value) const noexcept;
     Result<CommandResult> CancelDrag() const noexcept;
 
-    // 이 행의 끌기가 진행 중인지다.
+    // 이 행의 끌기가 진행 중인지다(회전 끌기 포함).
     bool IsDragging() const noexcept;
+
+    // quaternion 행(Quat·Quatd struct)의 축 하나 회전 편집이다(29장 ST6d2b — UE
+    // FComponentTransformDetails 회전 슬라이더). 대상마다 지금 회전을 Euler로 보고 그 축만
+    // degrees로 바꾼 quaternion 네 멤버를 쓴다 — 다른 축은 대상마다 그대로다(대상마다 다른 회전도
+    // 된다).
+    //
+    // SetRotationAxis는 Transaction 하나다(제목은 Set과 같다 — 구획 행이면 "Set Rotation"). 이미 그
+    // 각인 대상은 쓰지 않고, 모두 그 각이면 명령 없이 성공이다.
+    // BeginRotationDrag는 Transaction을 열고 대상마다 시작 Euler를 기억한다(끌기 중 Euler 뒤집힘이
+    // 없다). UpdateRotationDrag는 기억한 Euler에서 그 축만 바꿔 쓰고(열린 Transaction 안이라 undo
+    // 하나), CommitRotationDrag는 마지막 값을 쓰고 닫는다(모든 대상이 시작 각이면 기록 없이 취소).
+    // CancelDrag는 Transaction을 취소해 시작 값으로 돌린다. 끌기 중 다른 쓰기는 Busy다.
+    //
+    // 오류: 없는 행 NotFound, quaternion 행이 아님 Unsupported, 읽기 전용 PermissionDenied, 끌기 중
+    // Busy, 대상 회전 읽기 오류(영 quaternion InvalidArgument), 할당 실패. 이 행의 회전 끌기가 없는
+    // Update·Commit은 WrongContext다. 명령 거부·충돌·실패는 성공 결과 안의 CommandResult다(Commit이
+    // Success가 아니면 끌기가 남는다 — CancelDrag로 끝낸다).
+    //
+    // 사용 예:
+    //   auto rotation = view.FindField("Actor/Transform/relativeTransform.rotation");
+    //   (void)rotation.BeginRotationDrag();
+    //   (void)rotation.UpdateRotationDrag(InspectorRotationAxis::Yaw, 30);
+    //   (void)rotation.CommitRotationDrag(InspectorRotationAxis::Yaw, 45);   // undo 하나
+    Result<CommandResult> SetRotationAxis(InspectorRotationAxis axis,
+                                          double degrees) const noexcept;
+    Result<CommandResult> BeginRotationDrag() const noexcept;
+    Result<CommandResult> UpdateRotationDrag(InspectorRotationAxis axis,
+                                             double degrees) const noexcept;
+    Result<CommandResult> CommitRotationDrag(InspectorRotationAxis axis,
+                                             double degrees) const noexcept;
 
     // struct 행의 멤버 행 handle이다(member는 멤버 필드 도구 이름 — 예: "x"). 없는 행·struct가
     // 아닌 행·없는 멤버면 IsValid가 거짓인 handle이다(29장 ST6b3a 세부 2).

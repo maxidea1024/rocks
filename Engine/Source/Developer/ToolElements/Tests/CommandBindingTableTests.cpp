@@ -1,4 +1,5 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <UiCore/StyleRegistry.h>
@@ -39,10 +40,12 @@ struct ChordBench {
               StackAlignment align = StackAlignment::Fill) noexcept {
         const KeyChord ctrlS{.key = input::Key::S, .control = true};
         const KeyChord ctrlO{.key = input::Key::O, .control = true};
-        if (!set.Add(SaveCommand, "Save", "Save the level", {ctrlS, {.key = input::Key::F2}},
-                     "Level", "File") ||
-            !set.Add(OpenCommand, "Open", "Open a level", {ctrlO, {}}, "Level", "File") ||
-            !set.Add(FindCommand, "Find", "Find anything", {}, "Editor") ||
+        if (!set.Add(SaveCommand, Invariant("Save"), Invariant("Save the level"),
+                     {ctrlS, {.key = input::Key::F2}}, Invariant("Level"), Invariant("File")) ||
+            !set.Add(OpenCommand, Invariant("Open"), Invariant("Open a level"), {ctrlO, {}},
+                     Invariant("Level"), Invariant("File")) ||
+            !set.Add(FindCommand, Invariant("Find"), Invariant("Find anything"), {},
+                     Invariant("Editor")) ||
             !bindings.Register(set)) {
             return false;
         }
@@ -277,8 +280,10 @@ TEST(ToolElements_CommandBindingTableSortsSearchesAndResetsThroughButtons) {
     // 묶음 없는 "Build"는 묶음 "File" 앞, "Zoom"은 뒤에 섞인다(UE FChordSort).
     constexpr Guid buildCommand{0x4342, 4};
     constexpr Guid zoomCommand{0x4342, 5};
-    REQUIRE(bench.set.Add(buildCommand, "build", "Build lighting", {}, "Level"));
-    REQUIRE(bench.set.Add(zoomCommand, "Zoom", "Zoom the view", {}, "Level"));
+    REQUIRE(bench.set.Add(buildCommand, Invariant("build"), Invariant("Build lighting"), {},
+                          Invariant("Level")));
+    REQUIRE(bench.set.Add(zoomCommand, Invariant("Zoom"), Invariant("Zoom the view"), {},
+                          Invariant("Level")));
     const CommandSet* sets[] = {&bench.set};
     REQUIRE(bench.Make(allocator, table.Value()));
     REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));

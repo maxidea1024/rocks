@@ -14,13 +14,16 @@
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Inspector/InspectorView.h>
 #include <World/Actor.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/SceneComponent.h>
 #include <World/World.h>
 
 // Inspector 패널 self-test다(Docs/Design/RocksStrata 29장 29.5절): 레벨 상태와 보기가 맞는지 보고,
-// self-test 프로젝트면 레벨을 만들어 열고 Actor 하나를 Spawn해 고른 뒤 Inspector가 그 Actor를
-// 보이고(Enabled 행), 값 칸 handle로 값을 바꾸면 Actor 값·Transaction 제목("Edit Enabled")이
-// 맞고, 캡처(Inspector.ppm)한 뒤 Undo로 돌아가 값 칸이 다시 읽는지, 선택을 비우면 대상 없음
-// 안내인지 확인하고 레벨을 닫는다(셸 self-test는 레벨 없는 상태를 다시 본다).
+// self-test 프로젝트면 레벨을 만들어 열고 Actor 하나를 Spawn해 root SceneComponent를 붙여 고른
+// 뒤 Inspector가 그 Actor를 보이고(Transform 구획 행·Enabled 행), 값 칸 handle로 값을 바꾸면 Actor
+// 값·Transaction 제목("Edit Enabled")이 맞고, 캡처(Inspector.ppm)한 뒤 Undo로 돌아가 값 칸이 다시
+// 읽는지, 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다(셸 self-test는 레벨 없는 상태를
+// 다시 본다).
 namespace rocks::editor {
 
 namespace {
@@ -30,6 +33,10 @@ constexpr StringView SelfTestLevelPath = "/Game/Maps/InspectorSelfTest";
 // 바꿀 행이다(Actor의 Activation 범주 enabled — Edit bool).
 constexpr StringView EnabledRow = "Actor/Activation/enabled";
 constexpr StringView EnabledEditTitle = "Edit Enabled";
+// Actor 배치의 Transform 구획 행이다(root SceneComponent의 relativeTransform 멤버).
+constexpr StringView TransformRows[] = {"Actor/Transform/relativeTransform.translation",
+                                        "Actor/Transform/relativeTransform.rotation",
+                                        "Actor/Transform/relativeTransform.scale"};
 // 캡처 파일 이름이다.
 constexpr StringView InspectorCaptureFileName = "Inspector.ppm";
 
@@ -108,9 +115,24 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
         session_.StructureCommands().SpawnActor(header(), ObjectTypeIdOf<Actor>(), params);
     const ObjectHandle actor =
         spawned.status == CommandStatus::Success ? spawned.created : ObjectHandle{};
+    // root SceneComponent를 붙인다(Transform 구획이 그 상대 Transform을 보인다 — 29장 ST6d2a).
+    // root 지정 명령이 아직 없어 World에서 바로 정한다(레벨은 버리고 닫는다).
+    bool rooted = false;
+    if (!actor.IsNull() && session_.GetWorld() != nullptr) {
+        const CommandResult added = session_.StructureCommands().AddComponent(
+            header(), actor, ObjectTypeIdOf<SceneComponent>());
+        if (added.status == CommandStatus::Success && !added.created.IsNull()) {
+            auto set = session_.GetWorld()->With<Actor>(actor, [&added](Actor& value) noexcept {
+                return value.SetRootComponent(added.created).IsOk();
+            });
+            rooted = set.IsOk() && set.Value();
+        }
+    }
+
     const ObjectHandle chosen[] = {actor};
     const bool selected =
         expect(!actor.IsNull(), "the Inspector self-test actor is spawned") &&
+        expect(rooted, "the Inspector self-test actor has a root scene component") &&
         expect(session_.Commands()
                        .Select(header(), {.mode = SelectionMode::Replace, .handles = chosen})
                        .status == CommandStatus::Success,
@@ -119,6 +141,10 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
         view_->FlushPending();
         expect(view_->TargetCount() == 1 && view_->IsShowingGrid(),
                "the Inspector shows the selected actor");
+        for (const StringView row : TransformRows) {
+            expect(view_->FindField(row).IsValid(),
+                   "the Inspector shows the Transform section rows of the root component");
+        }
         FieldHandle enabled = view_->FindField(EnabledRow);
         FieldValue value(allocator_);
         const bool readable = expect(enabled.IsValid() && enabled.IsEditable(),

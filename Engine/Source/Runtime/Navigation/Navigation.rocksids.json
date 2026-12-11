@@ -185,6 +185,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavigationSettings::dirtyAreaWarningSizeThreshold",
+      "id": "5b6d7c9ec27d41b5841370e86c04d76f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavigationSettings::runtimeGeneration",
       "id": "b497bbd26ad74a86b2fa9c94b4d0c3c7",
       "aliases": [],

@@ -1846,7 +1846,10 @@ void JoltPhysicsScene::RefreshPartLayers(BodySlot& slot) noexcept {
         }
 
         // 부분 접촉 재질(마찰·반발·결합 방식)이 다르면 합친 manifold가 한 부분 재질로 결합하지
-        // 않게 reduction을 끈다(7.1.31절 PH7a1 — UE는 형상 쌍마다 구속이다).
+        // 않게 reduction을 끈다(7.1.31절 PH7a1 — UE는 형상 쌍마다 구속이다). 부분이 둘 이상이면
+        // 늘 끈다: Jolt는 법선이 같은 manifold를 거리와 상관없이 합치고 하위 형상 ID 하나만 남겨
+        // 떠 있는 weld 자식의 접촉과 루트의 충격량이 한 부분으로 보고된다(7.1.24절 — PH10 리뷰).
+        mixed = mixed || index > 0;
         const BodyMaterial& first = slot.parts[0].material;
         mixed = mixed || part.material.friction != first.friction ||
                 part.material.restitution != first.restitution ||
@@ -2005,7 +2008,7 @@ void JoltPhysicsScene::CollectContactHits() noexcept {
             ++end;
         }
 
-        EmitContactPair(Span<const ContactNotice>(notices.Data() + begin, end - begin));
+        EmitContactPair(Span<ContactNotice>(notices.Data() + begin, end - begin));
         begin = end;
     }
 
@@ -2053,7 +2056,7 @@ bool JoltPhysicsScene::IsVelocityChangeUnderThreshold(const BodySlot& slot) cons
            math::Abs(change.z) <= threshold;
 }
 
-void JoltPhysicsScene::EmitContactPair(Span<const ContactNotice> group) noexcept {
+void JoltPhysicsScene::EmitContactPair(Span<ContactNotice> group) noexcept {
     const ContactNotice& first = group[0];
     const PhysicsBodyHandle handle1{UserDataIndex(first.userData1),
                                     UserDataGeneration(first.userData1)};
@@ -2083,20 +2086,37 @@ void JoltPhysicsScene::EmitContactPair(Span<const ContactNotice> group) noexcept
         impulse = solved && appliedPoints != 0 ? applied : estimated;
     }
 
+    // 통지마다 그 하위 형상 쌍(Jolt manifold — UE 형상 쌍 constraint) 충격량이다: 같은 규칙으로
+    // solver 값, 없으면(CCD로만 닿음) 그 통지의 추정값. 통지의 body·하위 형상 순서가 Jolt 캐시
+    // key 순서다(listener가 받은 그대로).
+    for (ContactNotice& notice : group) {
+        if (notice.probe) {
+            continue;
+        }
+
+        const JPH::SubShapeIDPair key(slot1->body, notice.subShape1, slot2->body, notice.subShape2);
+        JPH::Vec3 applied = JPH::Vec3::sZero();
+        JPH::uint appliedPoints = 0;
+        const bool solved = system_.GetAppliedManifoldImpulse(key, applied, appliedPoints);
+        notice.impulse = solved && appliedPoints != 0 ? applied : notice.estimatedImpulse;
+    }
+
     const bool underThreshold = minDeltaVelocityForHitEvents_ > 0.0 &&
                                 IsVelocityChangeUnderThreshold(*slot1) &&
                                 IsVelocityChangeUnderThreshold(*slot2);
-    // hit는 받는 쪽마다 하나이고, 받는 쪽 부분이 알림 표지를 켠 첫 통지(정렬 순 — 부분 쌍 순)로
-    // 정한다(UE GetPendingCollisionForContactPair·GetBodyInstanceFromProxyAndShape — 형상 filter
-    // data의 알림 bit, PhysScene_Chaos.cpp:1065·1110-1114, 7.1.22·7.1.24절). sign은 Jolt
-    // 법선·충격량(body 2 기준)을 받는 쪽 기준으로 바꾼다(body 1이면 −1).
+    // hit는 받는 쪽마다 하나이고, 받는 쪽 부분이 알림 표지를 켜고 실제로 민(하위 형상 쌍 충격량이
+    // 0이 아니거나 probe) 첫 통지(정렬 순 — 부분 쌍 순)로 정한다(UE
+    // GetPendingCollisionForContactPair·GetBodyInstanceFromProxyAndShape — 형상 filter data의 알림
+    // bit, PhysScene_Chaos.cpp:1065·1110-1114, 충격량 0인 형상 쌍은 EventDefaults.cpp:173이
+    // 거른다, 7.1.22·7.1.24절). sign은 Jolt 법선·충격량(body 2 기준)을 받는 쪽 기준으로 바꾼다
+    // (body 1이면 −1).
     auto emit = [&](bool receiverIsFirst) noexcept {
         const BodySlot& meSlot = receiverIsFirst ? *slot1 : *slot2;
         const BodySlot& otherSlot = receiverIsFirst ? *slot2 : *slot1;
         const ContactNotice* chosen = nullptr;
         for (const ContactNotice& notice : group) {
             const uint32 mePart = receiverIsFirst ? notice.part1 : notice.part2;
-            if (PartOf(meSlot, mePart).notifyContacts) {
+            if (PartOf(meSlot, mePart).notifyContacts && notice.Pushes()) {
                 chosen = &notice;
                 break;
             }
@@ -2106,9 +2126,8 @@ void JoltPhysicsScene::EmitContactPair(Span<const ContactNotice> group) noexcept
             return;
         }
 
-        // UE는 누적 충격량이 정확히 0인 접촉(닿지 않은 speculative 접촉)을 내지 않는다. probe는
-        // 반작용이 없어 충격량 0이고 속도 변화로 거르지 않는다.
-        if (!chosen->probe && (impulse == JPH::Vec3::sZero() || underThreshold)) {
+        // probe는 반작용이 없어 충격량 0이고 속도 변화로 거르지 않는다.
+        if (!chosen->probe && underThreshold) {
             return;
         }
 

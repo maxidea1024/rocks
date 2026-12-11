@@ -1,8 +1,10 @@
 #pragma once
 
+#include "InspectorBuilder.h"
 #include "InspectorNode.h"
 
 #include <Core/Containers/HashSet.h>
+#include <Core/Math/Rotator.h>
 #include <Inspector/FieldHandle.h>
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
@@ -18,6 +20,9 @@
 namespace rocks::editor {
 
 struct InspectorElements;
+
+// quaternion 행의 멤버 수다(x·y·z·w — 29장 ST6d2b 회전 편집).
+inline constexpr uint32 InspectorRotationMemberCount = 4;
 
 // 리플렉션 격자 원본이다(Docs/Design/RocksStrata 29장 STD108·STD118 — UE SDetailsView의 원본 몫과
 // IPropertyRowGenerator). 대상(InspectorTargets)을 받아 기준 타입(대상 타입들의 가장 깊은 공통
@@ -131,6 +136,12 @@ public:
     uint64 MemberKey(uint64 key, StringView member) const noexcept;
     Result<CommandResult> WriteMembers(uint64 key,
                                        Span<const InspectorMemberValue> values) noexcept;
+    // quaternion 행 회전 편집이다(29장 ST6d2b — 규칙은 FieldHandle::SetRotationAxis 주석).
+    Result<CommandResult> SetRotationAxis(uint64 key, InspectorRotationAxis axis,
+                                          double degrees) noexcept;
+    Result<CommandResult> BeginRotationDrag(uint64 key) noexcept;
+    Result<CommandResult> StepRotationDrag(uint64 key, InspectorRotationAxis axis, double degrees,
+                                           bool commit) noexcept;
 
     Result<TypeLease> AcquireEnum(uint64 key) const noexcept;
     Result<Name> MakeName(uint64 key, StringView text) const noexcept;
@@ -222,15 +233,45 @@ private:
         uint32 stepCount = 0;
         uint32 keyStart = 0;
         uint32 keyCount = 0;
+        uint32 group = 0;
         bool hidden = false;
     };
 
+    // 대상 묶음 하나다(29장 ST6d 세부 3 — 객체 구획의 거른 객체와 공통 조상 lease, 그 묶음 마디의
+    // 스키마를 지킨다).
+    struct TargetGroup {
+        Array<ObjectHandle> objects;
+        TypeLease type;
+    };
+
+    // 묶음 group(0은 원본 대상)의 대상·공통 타입이다.
+    Span<const ObjectHandle> TargetsOf(uint32 group) const noexcept;
+    Span<const ObjectHandle> TargetsOf(const InspectorNode& node) const noexcept {
+        return TargetsOf(node.group);
+    }
+
+    TypeId GroupType(uint32 group) const noexcept;
+    // base를 type과의 가장 깊은 공통 조상으로 올린다(없으면 base를 비우고 거짓). 오류는 조상 조회
+    // 오류다.
+    Result<bool> WidenBase(TypeLease& base, const TypeLease& type) const noexcept;
+    // 배치가 기록한 객체 구획을 확인해 묶음(groups_)과 짓는 쪽 구획으로 바꾼다(맞지 않는 구획·행은
+    // Warning 뒤 뺀다). 오류는 할당 실패다.
+    Result<void> ResolveSections(const InspectorLayoutBuilder& layout,
+                                 Array<InspectorBuildSection>& sections,
+                                 Array<InspectorBuildSectionRow>& rows) noexcept;
+    // 구획 행(또는 그 자식) node의 행 이름이다(구획 행이 아니면 빈 글자).
+    StringView SectionName(const InspectorNode& node) const noexcept;
+    // 구획 행이면 "{prefix}{행 이름}"을 out에 두고 참이다(아니면 거짓 — out은 그대로).
+    Result<bool> SectionTitle(const InspectorNode& node, StringView prefix,
+                              String& out) const noexcept;
+
     // 보임 질의다(세부 3 — user는 원본, 짓는 동안 ShowIf 판정을 기억한다).
-    static bool QueryShown(void* user, const FieldSchema& field, PropertyPath ownerPath) noexcept;
-    bool FieldShown(const FieldSchema& field, PropertyPath ownerPath) noexcept;
-    // program을 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가 EnableIf면 켜짐,
-    // ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
-    Result<EditConditionResult> EvaluateCondition(const FieldSchema& field,
+    static bool QueryShown(void* user, uint32 group, const FieldSchema& field,
+                           PropertyPath ownerPath) noexcept;
+    bool FieldShown(uint32 group, const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    // program을 묶음 group 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가
+    // EnableIf면 켜짐, ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
+    Result<EditConditionResult> EvaluateCondition(uint32 group, const FieldSchema& field,
                                                   const EditConditionProgram& program,
                                                   PropertyPath ownerPath,
                                                   StringView diagnostic) const noexcept;
@@ -258,20 +299,20 @@ private:
     // 컨테이너 path의 대상별 원소 수(keyed면 Set·Map 키 — wire와 첫 대상의 값)를 읽는다(모든
     // 대상의 수·키 byte가 같으면 same, 첫 대상 것은 out). 오류는 첫 실패 대상의 PathCount·
     // PathReadKeys·키 wire 오류다.
-    Result<void> ReadElements(PropertyPath path, bool keyed, InspectorElements& out,
+    Result<void> ReadElements(uint32 group, PropertyPath path, bool keyed, InspectorElements& out,
                               bool& same) const noexcept;
     // InspectorCounter 질의다(user는 원본 — 같은 수·키만 답한다).
-    static bool CountElements(void* user, PropertyPath path, bool keyed,
+    static bool CountElements(void* user, uint32 group, PropertyPath path, bool keyed,
                               InspectorElements& out) noexcept;
     // 머리 마디의 원소 수(Set·Map은 키도)를 다시 읽어 다름·읽기 실패·구조 바뀜을 고친다.
     void ReadContainer(InspectorNode& node) noexcept;
     // path 값의 대상별 모양을 읽는다(29장 ST6b3c 세부 3·4 — kind는 Optional·InstancedStruct).
     // 읽지 못한 대상이 있으면 out.state가 Unreadable이고 error가 첫 오류다.
-    void ReadShape(PropertyPath path, ValueKind kind, bool structInner, InspectorShape& out,
-                   TypeLease& lease, ErrorCode& error) const noexcept;
+    void ReadShape(uint32 group, PropertyPath path, ValueKind kind, bool structInner,
+                   InspectorShape& out, TypeLease& lease, ErrorCode& error) const noexcept;
     // InspectorQueries 모양 질의다(user는 원본).
-    static void QueryShape(void* user, PropertyPath path, ValueKind kind, bool structInner,
-                           InspectorShape& out, TypeLease& lease) noexcept;
+    static void QueryShape(void* user, uint32 group, PropertyPath path, ValueKind kind,
+                           bool structInner, InspectorShape& out, TypeLease& lease) noexcept;
     // Optional·Instanced 마디의 모양을 다시 읽어 읽기 실패·구조 바뀜을 고친다.
     void ReadShapeNode(InspectorNode& node) noexcept;
     // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
@@ -318,6 +359,27 @@ private:
     // 멤버 쓰기 Transaction을 취소한다(멤버 쓰기가 Success가 아닐 때 — 실패는 Warning).
     void CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept;
 
+    // quaternion 행과 그 멤버 마디(x·y·z·w 순)다(29장 ST6d2b).
+    struct RotationRow {
+        InspectorNode* row = nullptr;
+        InspectorNode* members[InspectorRotationMemberCount] = {};
+        ValueKind kind = ValueKind::Opaque;
+    };
+
+    // key가 쓸 수 있는 quaternion 행이면 그 행이다(오류는 FieldHandle::SetRotationAxis 주석).
+    Result<RotationRow> RotationNode(uint64 key) noexcept;
+    // 행 대상마다 지금 회전의 Euler를 out에 둔다(대상 순서). 오류는 멤버 읽기·변환 오류다.
+    Result<void> ReadRotations(const RotationRow& row, Array<Rotator<double>>& out) const noexcept;
+    // 열린 Transaction transaction 안에서 대상마다 starts[i]의 axis만 degrees로 바꾼 quaternion을
+    // 쓴다(skipSame이면 이미 그 각인 대상은 건너뛴다). 첫 Success가 아닌 결과에서 멈춘다. written은
+    // 쓴 대상 수다.
+    Result<CommandResult> WriteRotations(const RotationRow& row, uint64 transaction,
+                                         Span<const Rotator<double>> starts,
+                                         InspectorRotationAxis axis, double degrees,
+                                         StringView title, bool skipSame, uint32& written) noexcept;
+    // 회전 끌기를 끝낸다(상태를 지운다).
+    void ClearRotationDrag() noexcept;
+
     // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
     struct LiveCell {
         uint64 key = 0;
@@ -335,6 +397,10 @@ private:
     // 진행 중인 끌기의 행 키와 명령 끌기 번호다(없으면 0).
     uint64 dragKey_ = 0;
     uint64 dragTransaction_ = 0;
+    // 진행 중인 끌기가 회전 끌기인지와(그때 dragTransaction_은 BeginTransaction 번호) 대상마다
+    // 시작 Euler다(29장 ST6d2b).
+    bool rotationDrag_ = false;
+    Array<Rotator<double>> rotationStarts_;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;
     InspectorUiContext ui_{};
@@ -343,6 +409,8 @@ private:
     HashSet<uint32> warnedKinds_;
     Array<ObjectHandle> targets_;
     TypeLease base_;
+    // 객체 구획 묶음이다(묶음 번호 g는 groups_[g - 1] — 표보다 늦게 소멸하도록 표 앞에 둔다).
+    Array<TargetGroup> groups_;
     InspectorTable table_;
     // 읽기 실패 Warning을 한 번만 내려고 기억한 (첫 실패 행 키, 오류) 짝의 해시다.
     HashSet<uint64> warnedReads_;

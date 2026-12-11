@@ -165,6 +165,11 @@ public:
 	/// Returns false (zero impulse, no contact points) when the pair had no contact manifold, for example when both bodies are asleep.
 	bool						GetAppliedContactImpulse(const BodyID &inBody1ID, const BodyID &inBody2ID, QuatArg inRotationOfLargerBody, Vec3 &outImpulseOnBody2, uint &outNumContactPoints) const;
 
+	/// Rocks modification: the same sum as GetAppliedContactImpulse for the single sub shape pair manifold inKey, as a world space vector acting on inKey.GetBody2ID().
+	/// inKey is the body and sub shape order that ContactListener::OnContactAdded / OnContactPersisted received (the contact cache uses the same order for its key), so the cached normal is in the local space of inKey.GetBody2ID() and inRotationOfBody2 must be the current rotation of that body.
+	/// Returns false (zero impulse, no contact points) when the read cache has no such manifold, for example when the sub shapes only touched through continuous collision detection.
+	bool						GetAppliedManifoldImpulse(const SubShapeIDPair &inKey, QuatArg inRotationOfBody2, Vec3 &outImpulseOnBody2, uint &outNumContactPoints) const;
+
 	/// Get the number of contact constraints that were found
 	uint32						GetNumConstraints() const											{ return min<uint32>(uint32(mNumConstraintsAndNextConstraintOffset.load(memory_order_relaxed)), mMaxConstraints); }
 
