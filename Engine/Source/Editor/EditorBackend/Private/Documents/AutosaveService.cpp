@@ -169,7 +169,7 @@ Result<void> AutosaveService::Start(DateTime now) noexcept {
         tableWritten_ = exists;
     }
 
-    nextDue_ = now + AutosaveSeconds(settings_.intervalSeconds);
+    nextDue_ = now + AutosaveSeconds(settings_.intervalMinutes * AutosaveSecondsPerMinute);
     started_ = true;
     return Result<void>::Success();
 }
@@ -199,6 +199,37 @@ bool AutosaveService::IsWarningDue(DateTime now) const noexcept {
     }
 
     return nextDue_ - now <= AutosaveSeconds(settings_.warningSeconds);
+}
+
+void AutosaveService::Postpone(DateTime now) noexcept {
+    if (!IsStarted()) {
+        return;
+    }
+
+    nextDue_ = now + AutosaveSeconds(settings_.intervalMinutes * AutosaveSecondsPerMinute);
+    warned_ = false;
+    requested_ = false;
+}
+
+void AutosaveService::RequestNow() noexcept {
+    if (IsStarted()) {
+        requested_ = true;
+    }
+}
+
+Result<void> AutosaveService::CarriedEntries(Array<const AutosaveEntry*>& out) const noexcept {
+    out.Clear();
+    for (const AutosaveEntry& entry : entries_) {
+        if (!entry.carried) {
+            continue;
+        }
+
+        if (auto pushed = out.TryPushBack(&entry); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 const AutosaveEntry* AutosaveService::FindEntry(AssetId id) const noexcept {
@@ -256,7 +287,7 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
         return Result<Out>::Success(result);
     }
 
-    if (now < nextDue_) {
+    if (now < nextDue_ && !requested_) {
         result.state = AutosaveTickState::NotDue;
         return Result<Out>::Success(result);
     }
@@ -272,7 +303,7 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
         return Result<Out>::Success(result);
     }
 
-    if (!warned_ && interacted_ &&
+    if (!warned_ && !requested_ && interacted_ &&
         now - lastInteraction_ < AutosaveSeconds(settings_.interactionDelaySeconds)) {
         result.state = AutosaveTickState::DeferredInteraction;
         return Result<Out>::Success(result);
@@ -388,8 +419,9 @@ Result<AutosaveTickResult> AutosaveService::Tick(DateTime now) noexcept {
 
     WriteTable(true);
 
-    nextDue_ = now + AutosaveSeconds(settings_.intervalSeconds);
+    nextDue_ = now + AutosaveSeconds(settings_.intervalMinutes * AutosaveSecondsPerMinute);
     warned_ = false;
+    requested_ = false;
     result.state = AutosaveTickState::Ran;
     return Result<Out>::Success(result);
 }

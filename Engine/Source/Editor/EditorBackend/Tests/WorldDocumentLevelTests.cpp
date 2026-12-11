@@ -48,7 +48,8 @@ namespace {
 constexpr uint64 MainLevelId = 5601;
 constexpr uint64 UnknownLevelId = 5699;
 // 자동 저장 주기(초)와 시험 시작 시각(Unix 초 — 2026-12-08T00:00:00Z)이다.
-constexpr uint32 TestIntervalSeconds = 60;
+constexpr uint32 TestIntervalMinutes = 1;
+constexpr uint32 TestIntervalSeconds = TestIntervalMinutes * editor::AutosaveSecondsPerMinute;
 constexpr int64 TestStartUnixSeconds = 1796688000;
 
 DateTime TestAt(int64 seconds) noexcept {
@@ -208,7 +209,7 @@ TEST(WorldDocument_AutosavesLevelCopies) {
     REQUIRE(document.SaveLevel(FixedId(MainLevelId), scene.lock));
 
     AutosaveSettings settings;
-    settings.intervalSeconds = TestIntervalSeconds;
+    settings.intervalMinutes = TestIntervalMinutes;
     auto made =
         UniquePtr<AutosaveService>::TryMake(scene.allocator, scene.allocator, *scene.set,
                                             scene.project.files, scene.project.layout, settings);

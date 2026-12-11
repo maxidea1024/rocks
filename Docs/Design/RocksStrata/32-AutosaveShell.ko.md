@@ -36,7 +36,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 
 | ID | 결정 | 이유 |
 |---|---|---|
-| STD140 | **설정은 Editor Preferences "Loading & Saving" 절이다.** `AutosaveSettings`를 설정 struct로 바꾼다(`Settings(Branch = "Editor", Section = "LoadingSaving")`, 범주 "Auto Save", 모든 멤버 `UserConfig`). 필드와 표시 이름은 UE와 같다. 주기는 분 단위 `intervalMinutes`(Min 1)로 바꾼다(UE "Frequency in Minutes"). 조작 미룸은 Min 15, 경고는 Min 0·UI 최대 20이다. Maximum number of AutoSaves는 두지 않는다(Rocks는 패키지당 사본 하나 — 31.6과 같은 한계 목록) | UE 대응, 사용자 층(사용자·프로젝트별)이 UE `EditorPerProjectUserSettings`와 같다 |
+| STD140 | **설정은 Editor Preferences "Loading & Saving" 절이다.** `AutosaveSettings`를 설정 struct로 바꾼다(`Settings(Branch = "Editor", Section = "LoadingSaving")`, 범주 "Auto Save", 모든 멤버 `UserConfig`). 필드와 표시 이름은 UE와 같다. 주기는 분 단위 `intervalMinutes`(Min 1)로 바꾼다(UE "Frequency in Minutes"). 조작 미룸은 Min 15, 경고는 Min 0·SliderMax 20이다(UE UIMax). Maximum number of AutoSaves는 두지 않는다(Rocks는 패키지당 사본 하나 — 31.6과 같은 한계 목록) | UE 대응, 사용자 층(사용자·프로젝트별)이 UE `EditorPerProjectUserSettings`와 같다 |
 | STD141 | **셸 자동 저장 재료 `ShellAutosave`(EditorFramework private `Shell/`)를 둔다.** 프로젝트가 열린 사람 실행만 서비스를 만든다. 엔진 전용·사람 없는 실행은 만들지 않는다(복구 표도 읽지 않는다 — UE unattended처럼 버리지도 않는다: self-test 프로젝트는 새로 만들고, snapshot은 엔진 전용이다) | 사용자 파일 불변(STD36·STD58) |
 | STD142 | **Tick은 frame update에서 부른다**(background update는 live resize 바로 그리기에서도 불린다 — 사본 쓰기를 그 안에서 하지 않는다). 시각은 `DateTime::UtcNow()`다. 조작은 주 창 입력 전처리기가 `NoteInteraction`으로 알린다(소비하지 않는다). 바쁨은 모달 창이 있거나 진행 창이 열렸거나 팝업(메뉴)이 열린 프레임이다 | UE `CanAutoSave`와 같은 조건 |
 | STD143 | **경고 알림은 UE와 같다.** `IsWarningDue`가 참이 된 첫 프레임에 띄우고 `NoteWarningShown`을 부른다. 단추 Cancel(미룸 — 서비스 `Postpone(now)`)과 Save Now(바로 — 서비스 `RequestNow()`)를 단다. 대상 수는 세지 않는다(서비스가 Tick 전에 대상을 확정하지 않는다 — 참여자 미룸): 글은 "Autosave in {Seconds} seconds"(복수 규칙)와 마감 뒤 "Autosave pending"이다. 닫기 글·상태는 UE와 같고, 저장 성공 글은 "Autosaved"다(Rocks는 Tick 안에서 쓰기를 끝낸다 — "Saving"은 진행 중이라는 뜻이라 맞지 않다) | UE 대응, Rocks 동기 쓰기 |
@@ -93,7 +93,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 
 | 단계 | 내용 | 시험 |
 |---|---|---|
-| ST5h1 | 백엔드: `AutosaveSettings` 설정 struct(분 단위)·`Postpone`·`RequestNow`·`CarriedEntries`, EditorFramework `RegisterSettings` | EditorTests(`AutosaveService_*`) |
+| ST5h1 | 백엔드: `AutosaveSettings` 설정 struct(분 단위)·`Postpone`·`RequestNow`·`CarriedEntries`, EditorFramework `RegisterSettings` — 끝(EditorBackend 안정 ID manifest 새로) | EditorTests(`AutosaveService_*` 12·`WorldDocument_AutosavesLevelCopies`), Strata self-test |
 | ST5h2 | 셸 `ShellAutosave`: 수명·Tick·조작·바쁨·설정 따르기·참여자·closer·경고 알림 | EditorTests(`ShellAutosave_*`), Strata 빌드 |
 | ST5h3 | 복구 창 `AutosaveRestoreWindow`·첫 프레임 열기·레벨 열기 | EditorTests(`AutosaveRestoreWindow_*`) |
 | ST5h4 | self-test(세부 6)·캡처 확인 | Strata self-test |

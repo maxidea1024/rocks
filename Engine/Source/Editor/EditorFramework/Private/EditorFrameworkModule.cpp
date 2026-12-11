@@ -28,7 +28,10 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <Core/ScopeExit.h>
+#include <Config/ConfigContext.h>
 #include <Core/Time/DateTime.h>
+#include <EditorBackend/Documents/AutosaveSettings.generated.h>
+#include <EditorBackend/Documents/AutosaveSettings.h>
 #include <Graphics/GraphicsBackendRegistry.h>
 #include <HostConfig/HostSettings.h>
 #include <ModuleLoader/HostServices.h>
@@ -860,6 +863,10 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
 EditorFrameworkModule::EditorFrameworkModule() noexcept
     : extensions_(allocator_), openers_(allocator_), menus_(allocator_), commands_(allocator_),
       shellCommands_(allocator_) {
+}
+
+Result<void> EditorFrameworkModule::RegisterSettings(config::ConfigContext& context) noexcept {
+    return context.RegisterSettings<AutosaveSettings>();
 }
 
 Result<void> EditorFrameworkModule::Startup(ModuleStartContext&) noexcept {

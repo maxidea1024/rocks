@@ -104,7 +104,7 @@ public:
     AutosaveService(const AutosaveService&) = delete;
     AutosaveService& operator=(const AutosaveService&) = delete;
 
-    // 첫 마감을 now + intervalSeconds로 둔다(표는 쓰지 않는다 — LoadRestoreTable을 부르지 않았으면
+    // 첫 마감을 now + intervalMinutes로 둔다(표는 쓰지 않는다 — LoadRestoreTable을 부르지 않았으면
     // 표 파일이 있는지만 본다, 있으면 다음 표 쓰기가 덮는다). 오류: 두 번째 호출 InvalidArgument.
     Result<void> Start(DateTime now) noexcept;
 
@@ -145,6 +145,15 @@ public:
     // 켜져 있고 마감 warningSeconds 안인지다(화면 알림용).
     bool IsWarningDue(DateTime now) const noexcept;
 
+    // 다음 마감을 now + 주기로 미루고 경고·바로 저장 표지를 지운다(경고 알림 Cancel — UE
+    // ResetAutoSaveTimer, 32장 세부 2). Start 전·Shutdown 뒤는 아무것도 하지 않는다.
+    void Postpone(DateTime now) noexcept;
+
+    // 다음 Tick이 마감을 기다리지 않고 조작으로 미루지도 않게 한다(경고 알림 Save Now — UE
+    // ForceAutoSaveTimer). 셸 바쁨·참여자 미룸은 그대로이고 쓰기를 마친 Tick이 표지를 지운다. Start
+    // 전·Shutdown 뒤는 아무것도 하지 않는다.
+    void RequestNow() noexcept;
+
     // 다음 마감이다(Start 전에는 기본값).
     DateTime NextDue() const noexcept {
         return nextDue_;
@@ -166,6 +175,10 @@ public:
     // InvalidArgument, 표가 상한을 넘거나 모양·값이 어긋남 CorruptData(Warning 로그 — 항목 없음,
     // 파일은 그대로), 읽기 IO 오류, 할당 실패.
     Result<bool> LoadRestoreTable() noexcept;
+
+    // 이어받은 항목(복구 창 목록 — 32장 STD144)을 표 순서로 out에 담는다(비운 뒤). 포인터는 다음
+    // Restore·Discard·Tick까지 유효하다. 오류: 할당 실패.
+    Result<void> CarriedEntries(Array<const AutosaveEntry*>& out) const noexcept;
 
     // 고른 이어받은 항목을 사본으로 연다(EditorPackageSet::OpenFromCopy). 결과는 ids마다 하나씩
     // outcomes에 둔다(비운 뒤). 원래 파일이 있던 항목 먼저 id 순, 새 패키지 다음 id 순으로 열고,
@@ -246,6 +259,8 @@ private:
     DateTime lastInteraction_{};
     bool interacted_ = false;
     bool warned_ = false;
+    // RequestNow가 켠다(쓰기를 마친 Tick·Postpone이 지운다).
+    bool requested_ = false;
     bool shellBusy_ = false;
     // 표를 다시 써야 한다(바뀌었거나 지난 쓰기가 실패했다).
     bool tableDirty_ = false;
