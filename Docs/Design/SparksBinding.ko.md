@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 엔진 연동의 첫 단계 EI1(SparksEngineIntegration 3절 — 실제 엔진 선언에서 binding schema `<모듈>.sparkbind.json`을 생성하고 컴파일러가 실제 엔진 API로 타입을 검사한다)을 어떻게 만드는지 정한다. schema 파일 형식은 SL 10.2절 "binding schema 파일 형식"이 정본이고, 이 문서는 C++ 리플렉션 선언 → schema 항목의 규칙(노출 지정자·타입 대응·이름·검사)과 생성 위치·시험을 정한다. 리플렉션 지정자 목록의 정본은 구현 문서 ReflectionMetadata(지정자 표)다.
 
+- 개정 13(2026-12-12): 클래스 참조 Set 원소·Map 키(B4 — `Set<Class<Base>>`·`Map<Class<Base>, V>`, SL `Class<T>` `==` — ScriptRuntime 23장 27.11·27.12절).
 - 개정 12(2026-12-12): 클래스 참조 대응(B4 — `ClassRef<Base>` → 최상위 `Class<Base>?`·타입 인자 안 `Class<Base>`, Set 원소·Map 키는 EI5g4d까지 노출할 수 없다, B14 — 둘째 자리부터의 ClassRef는 값 매개변수 — ScriptRuntime 23장 27.9·27.10절).
 - 개정 11(2026-12-11): 태그 대응(B4 — `tags::Tag` → `Tag?`·타입 인자 안 `Tag`, `tags::TagSet` → `TagSet`, 노출할 수 없는 조합 — ScriptRuntime 18장 22.5절).
 - 개정 10(2026-12-11): generic 엔진 함수(B14 — 첫 매개변수 `ClassRef<Base>` → `typeParameters`, 반환 `T?`)와 함수 지정자 `ScriptNonNull`(B11·B14 — 객체 참조 반환을 `?` 없이, host가 null을 계약 위반으로 본다 — ScriptRuntime 15장 19.7절).
@@ -51,7 +52,7 @@ EI1a가 끝나면 컴파일러가 실제 엔진 타입·필드를 읽어 타입 
 | Struct — 그 밖 | 그 struct의 스크립트 이름(`ScriptType`이어야 한다) | 같음 |
 | ObjectReference, WeakObjectReference | `T?`(T는 대상 클래스의 스크립트 이름 — SL 4장 "그 밖의 객체 필드". `Required`도 `T?`) | `T` |
 | SoftObjectReference | `Soft<T>?`(T는 `asset` 종류 — SL SD19, 빈 값이 있다) | `Soft<T>` |
-| ClassReference | `Class<Base>?`(개정 12 — Base는 노출 object 타입, 아니면 RMC2602. 엔진 null이 없음. `Class<T>`는 full 전용이라 core 패키지가 이 멤버를 쓰면 S1113 — ScriptRuntime 23장 27.9절 g4c1-D5) | `Class<Base>`(Array 원소·Map 값. Set 원소·Map 키는 EI5g4d까지 RMC2601) |
+| ClassReference | `Class<Base>?`(개정 12 — Base는 노출 object 타입, 아니면 RMC2602. 엔진 null이 없음. `Class<T>`는 full 전용이라 core 패키지가 이 멤버를 쓰면 S1113 — ScriptRuntime 23장 27.9절 g4c1-D5) | `Class<Base>`(Array 원소·Set 원소·Map 키·Map 값 — 개정 13) |
 | Optional | 내부 표기 + `?`(내부는 값 종류뿐이다 — 참조는 Optional 내부가 될 수 없다) | 노출할 수 없다 |
 | Array, Map, Set | `Array<T>`, `Map<K, V>`, `Set<T>`(원소·키·값이 "타입 인자 안" 열로 표기될 때) | 노출할 수 없다(중첩 컨테이너는 리플렉션에 없다) |
 | Name, Guid, AssetId, Digest256, StaticArray, InstancedStruct, Opaque | 노출할 수 없다(Sparks에 대응 타입이 없다 — `Name`·태그 사전은 SE-G2, 에셋 id는 `Soft<T>`로) | — |

@@ -488,6 +488,12 @@ sparks::VmFaultKind ScriptHost::GetContainerField(sparks::VmHostCall& call, cons
                 }
 
                 AssetSlots(keys[index].guid, slots[0], slots[1]);
+            } else if (ElementKindOf(keyType) == ElementKind::Class) {
+                // 키 `Class<T>`는 이름 번호 하나다(23장 27.11절 g4d-D4 — ScalarsOf는 최상위 모양).
+                if (auto numbered = ClassSlotsOf(keys[index].guid, 1, slots); !numbered) {
+                    read = Result<void>::Failure(numbered.Error());
+                    break;
+                }
             } else {
                 uint64 scalar[MaxValueSlots] = {};
                 if (!ScalarsOf(keyType, keys[index], scalar)) {

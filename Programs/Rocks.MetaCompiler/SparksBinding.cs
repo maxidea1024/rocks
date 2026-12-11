@@ -551,19 +551,10 @@ internal static partial class SparksBinding
             case "Array":
                 return topLevel ? "Array<" + Element(field.ElementKind ?? "", field.Reference, top: false) + ">" : Unsupported("a nested container");
             case "Set":
-                // struct 원소·키는 리플렉션이 먼저 막는다(RMC2305) — 태그 집합은 TagSet이다. ClassRef 원소·키는 EI5g4d다.
-                if (field.ElementKind == "ClassReference")
-                {
-                    return Unsupported("a class reference set element (EI5g4d)");
-                }
-
+                // struct 원소·키는 리플렉션이 먼저 막는다(RMC2305) — 태그 집합은 TagSet이다. ClassRef 원소·키는 `Class<T>`다(B4 개정 13 —
+                // ScriptRuntime 23장 27.11절 g4d-D4).
                 return topLevel ? "Set<" + Element(field.ElementKind ?? "", field.Reference, top: false) + ">" : Unsupported("a nested container");
             case "Map":
-                if (field.KeyKind == "ClassReference")
-                {
-                    return Unsupported("a class reference map key (EI5g4d)");
-                }
-
                 return topLevel
                     ? "Map<" + Element(field.KeyKind ?? "", field.KeyReference, top: false) + ", " + Element(field.ElementKind ?? "", field.Reference, top: false) + ">"
                     : Unsupported("a nested container");
