@@ -96,7 +96,7 @@ UE 대조(5.8.4, 16.3절과 같은 clone): `FPropertyNode::PropagatePropertyChan
 
 - `PrefabRebaseResult::inPlace`(bool)를 둔다. 제자리면 참이고 `current == old`, `rebased` 참, `before`는 그대로 채운다(undo는 다시 spawn으로 되돌린다).
 - `PrefabRebaseStats::inPlace`: 제자리 수. `rebased`는 제자리와 다시 spawn을 함께 센다. `bodyWalks`는 다시 spawn 묶음 훑기만 센다.
-- 판정이 다시 spawn으로 가면 Verbose 로그로 까닭(C1·C2·C3·C4 가운데 어느 것, C3면 노드·경로, C4면 진단 코드·노드)을 남긴다. 정상 선택이라 Warning이 아니다. 중간 쓰기 실패는 Warning이다(16.24.4절).
+- 판정이 다시 spawn으로 가면 Debug 로그로 까닭(C1·C2·C3·C4 가운데 어느 것, C3면 노드)을 남긴다(Rocks 로그에는 Verbose 단계가 없다 — 16.26절). 정상 선택이라 Warning이 아니다. 중간 쓰기 실패는 Warning이다(16.24.4절).
 
 #### 16.24.7 단계
 
@@ -130,7 +130,7 @@ PF7b 하나로 둔다:
 - 건너뛰기:
   - `PrefabInPlace_RemovedNodeSkipped`: 인스턴스가 지운 노드의 원형 값이 바뀌어도 오류 없이 건너뛴다.
   - `PrefabInPlace_AddedNodeUntouched`: 추가 노드 값은 그대로다.
-- 다시 spawn으로 가는 경우(각각 새 id, `inPlace` 0, Verbose 로그):
+- 다시 spawn으로 가는 경우(각각 새 id, `inPlace` 0, Debug 까닭 로그):
   - `PrefabInPlace_NodeAddedRespawns`: 원형에 노드를 더함(C1).
   - `PrefabInPlace_NodeTypeChangedRespawns`: 노드 타입이 바뀜(C1).
   - `PrefabInPlace_NestedTransformRespawns`: 중첩 배치 transform이 바뀜(C2).
@@ -170,3 +170,19 @@ PF7b 하나로 둔다:
   - R5: `overrides`는 spawn 입력 기록이라는 규칙과 읽는 곳 목록, 층 표 정합.
 - 사소: S1 `entityGuid`·소유 목록은 차이에서 뺌, S2 `Reverter`는 B로 만듦, S3 C2에 층 경로 행, S4 Verbose 까닭에 C4. UE 컨테이너 통째 비교(:4285-4297)와의 차이를 적었다.
 - 시험 열을 더했다(모두 서른여섯).
+
+### 16.26 PF7b 구현(개정 20)
+
+16.24·16.25절대로 구현했다. 문서와 달라진 점과 구현에서 정한 점:
+
+- **로그 단계**: Rocks 로그에는 Verbose가 없어 다시 spawn 까닭은 `Log::Debug`(범주 `LogPrefabInPlace`)다. 까닭 문구는 C1/C2(노드 표·경로 표), C1(집합 주소 수), C3(Event 차이, 새 원형에 값 없음, key 필드 통째 변경 + 인스턴스 key 기록, spawn이 정하는 필드, 최상위 root 부착·앵커 없는 transform, 제자리로 못 쓰는 구조 필드·값), C4(body 진단, frame 불일치)로 나눈다. C3 까닭에는 노드 번호를 붙인다. C4 까닭에는 진단 코드를 붙이지 않는다(진단은 결과 `issues`나 Warning 로그로 따로 나간다).
+- **되돌리기 부품 나누기**: `PrefabOverrideRevert.cpp`의 `Reverter`를 Private `PrefabRevertPlanner`(namespace `prefab_editor_detail`)로 옮겼다. 거부 종류는 `PrefabRevertRejection { None, SpawnField, TopRoot, Unplannable }`다. 공개 되돌리기는 거부를 예전 오류·진단 코드로 바꾸고, 제자리 갱신은 거부를 다시 spawn 까닭으로 바꾼다. 같은 노드·같은 최상위 필드의 계획은 하나로 합쳐 한 번 쓴다.
+- **판정 순서**: `UpdatePrefabInstanceInPlace`는 모양(C1·C2 `SamePrefabArchetypeShape`) → body 진단 → frame 불일치 → 차이 계획(C3) → 쓰기 → `RebindInstanceArchetype` 순이다. 계획 단계의 거부가 아닌 오류(할당 실패, 원형 값을 못 읽는 `CorruptData`)는 다시 spawn으로 돌리지 않고 그 인스턴스의 실패로 남긴다(쓰기 전이라 상태 불변). 쓰기·재결합 실패만 Warning 뒤 다시 spawn이다.
+- **추가 Actor(fill `addedRoots`)**: 제자리 갱신은 fill이 준 Actor를 추가 노드로 바꾸지 않고 그대로 둔다(같은 handle·값). 그 Actor는 S Capture에 추가 노드로 들어가므로, 저장 sync·다음 Capture가 지금처럼 추가 노드로 기록한다. 추적 항목 `overrides.added`는 spawn 입력 기록 규칙(16.24.4절)대로 바뀌지 않는다.
+- **`FindPrefabNode` 고침**: 노드 생존을 `GetOrigin`(파괴 요청 뒤 회수 전에도 성공)으로 보던 것을 `InspectLifecycle`(Alive만)로 바꿨다. 주석("파괴됨 Destroyed")과 수집 판정(`Resolve`)이 같은 뜻이 됐다. `Settle` 뒤 지운 노드를 찾으면 이제 `Destroyed`다.
+- **수집 출력**: `PrefabCollectInput::frameMismatches`·`PrefabPlacementCaptureInput::frameMismatches`(null 가능)를 더했다. 준비(`PreparePrefabRespawn`)가 S Capture의 수를 `PrefabRespawnPrepared::frameMismatches`에 담는다.
+- **기존 시험**: 다시 spawn 동작(새 id·훑기 수·fill Actor를 추가 노드로)을 보는 PF7a2 시험은 `RespawnOnlyOptions()`(`respawnOnly` 참)를 쓴다. 키만 보는 시험은 그대로 두었고 이제 제자리로 지난다.
+- **시험**: `PrefabInPlaceTests.cpp`(제자리 기본·값 종류·건너뛰기 열다섯)와 `PrefabInPlaceRespawnTests.cpp`(다시 spawn 여덟·묶음·세션 넷·뒤 확인 넷·값 셋·`PrefabPlacement_RebindRejectsShape`)로 서른넷이다. 다시 spawn 시험은 Debug 까닭 로그를 하나씩 센다. `AttachParentRespawns`(선언 subobject part의 부착)의 까닭은 "제자리로 못 쓰는 구조 필드"(`PlanRevertTo` Unsupported)다.
+- **빈틈 둘**:
+  - `PrefabInPlace_WriteFailureFallsBack`: 쓰기 중간 실패를 결정적으로 낼 fixture(할당 실패 주입)가 없다(16.24.9절). 코드 길(Warning → 다시 spawn, 계수 한 번)은 리뷰로 본다.
+  - `PrefabInPlace_KeyFieldWholeEntryCovers`: 수집은 wire가 다르거나 원형에 없는 key 필드만 통째로 기록한다. C1이 타입·스키마 버전을 맞추므로 wire가 다른 경우는 제자리 판정에 오지 않고, 시험 fixture로 그런 S 항목을 실제 Capture에서 만들 길을 찾지 못했다. 덮기 규칙은 코드에 두고 시험은 비운다.

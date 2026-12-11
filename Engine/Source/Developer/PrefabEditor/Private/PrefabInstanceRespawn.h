@@ -56,6 +56,8 @@ struct PrefabRespawnPrepared {
     HashMap<ObjectHandle, uint32> numbers;
     // S Capture 진단이다(호출자 칸에는 끝에서만 붙인다 — 15.29.22절 R1).
     Array<PrefabOverrideIssue> captureIssues;
+    // S Capture의 앵커 frame 불일치 root 수다(제자리 갱신 C4 — 16.24.2절).
+    uint32 frameMismatches = 0;
 };
 
 // 준비다: 편집 World·Editor 구성 검사 → Settle → 추적 항목 → S Capture(numbers·진단 — capture의

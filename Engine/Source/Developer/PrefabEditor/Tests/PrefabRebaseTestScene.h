@@ -121,6 +121,14 @@ inline bool SaveVariant(SaveScene& save, uint64 base) noexcept {
     return edit && save.Save(VariantInput(save, edit.Value()), VariantId).IsOk();
 }
 
+// 제자리 갱신 판정 없이 다시 spawn하는 선택이다(다시 spawn 동작 — 새 id·본문 훑기·fill Actor를 추가
+// 노드로 — 을 보는 시험).
+inline PrefabRebaseOptions RespawnOnlyOptions() noexcept {
+    PrefabRebaseOptions options;
+    options.respawnOnly = true;
+    return options;
+}
+
 inline Result<void> RebaseWorld(EditorSide& side, Span<PrefabEditSession* const> sessions,
                                 Array<PrefabRebaseResult>& out,
                                 const PrefabRebaseOptions& options = {},
