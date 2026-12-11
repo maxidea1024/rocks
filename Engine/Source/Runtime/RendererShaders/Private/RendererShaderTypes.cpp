@@ -353,9 +353,11 @@ constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
 
-// SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로
-// Deferred일 때만).
+// SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
+// 모드는 draw 상수, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout SubsurfaceRecombineLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SubsurfaceRecombineConstants>(),
     shader::ShaderParameterLayoutOf<SubsurfaceRecombineParameters>()};
 
 constexpr shader::ShaderTypeDesc MakeSubsurfaceRecombinePixel() noexcept {

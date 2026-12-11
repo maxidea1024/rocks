@@ -125,13 +125,13 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
               StringView("CLEAR_COAT_BOTTOM_NORMAL") &&
           !deferredLighting->permutation.dimensions[0].developmentOnly);
     CHECK(render::DeferredLightingClearCoatBottomNormal == 1);
-    // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — 파라미터 SubsurfaceRecombine 하나, 퍼뮤테이션
-    // 없음)다.
+    // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b, 산란 모드 32.8.5절 RS9b3c — 파라미터 셋(View·
+    // SubsurfaceRecombine 상수·자원), 퍼뮤테이션 없음 — 모드는 draw 상수)다.
     const shader::ShaderTypeDesc* recombine = FindType("SubsurfaceRecombinePixel");
     REQUIRE(recombine != nullptr);
     CHECK(recombine->renderPaths == shader::ShaderRenderPathDeferred);
     CHECK(recombine->stage == shader::ShaderStagePixel && recombine->flags == 0);
-    CHECK(recombine->parameterLayouts.Size() == 1);
+    CHECK(recombine->parameterLayouts.Size() == 3);
     CHECK(recombine->permutation.dimensions.Size() == 0);
     // 화면 AO CS 여섯, 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)과 setup·분리형 CS 둘(32.8.4절
     // RS9b3b)이다 — 모두 Deferred 전용 compute, 퍼뮤테이션 없음, 파라미터 셋(View·상수·자원)이다.

@@ -38,6 +38,17 @@ ROCKS_SUBSURFACE_SEPARABLE_UINT SubsurfaceSeparableThreads = 64;
 ROCKS_SUBSURFACE_SEPARABLE_UINT SubsurfaceSeparableFlagHalfRes = 1;
 ROCKS_SUBSURFACE_SEPARABLE_UINT SubsurfaceSeparableFlagPassthrough = 2;
 ROCKS_SUBSURFACE_SEPARABLE_UINT SubsurfaceSeparableFlagVertical = 4;
+// 재합성 모드(상수 controls.x — 32.8.5절 RS9b3c)다: Bypass(산란 없이 재구성 — UE
+// SUBSURFACE_RECOMBINE_MODE_NO_SCATTERING), FullRes(LerpFactor 1), HalfRes(UE ComputeFullResLerp).
+ROCKS_SUBSURFACE_SEPARABLE_UINT SubsurfaceRecombineModeBypass = 0;
+ROCKS_SUBSURFACE_SEPARABLE_UINT SubsurfaceRecombineModeFullRes = 1;
+ROCKS_SUBSURFACE_SEPARABLE_UINT SubsurfaceRecombineModeHalfRes = 2;
+// HalfRes 섞기 비율(UE ComputeFullResLerp)은 saturate(PixelSizeRadius − 4) × saturate(opacity ×
+// 10)이다.
+ROCKS_SUBSURFACE_SEPARABLE_FLOAT SubsurfaceFullResLerpPixelSize = 4.0f;
+ROCKS_SUBSURFACE_SEPARABLE_FLOAT SubsurfaceFullResLerpOpacityScale = 10.0f;
+// 산란 결과 재정규화(rgb ÷ max(a, 이 값))의 알파 하한이다(UE SubsurfaceRecombinePS 0.00001).
+ROCKS_SUBSURFACE_SEPARABLE_FLOAT SubsurfaceRecombineMinAlpha = 0.00001f;
 
 ROCKS_SHADER_STATIC_ASSERT(SubsurfaceSeparableThreads == SubsurfaceTileSize * SubsurfaceTileSize,
                            "a separable subsurface group covers one tile");
