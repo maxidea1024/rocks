@@ -48,7 +48,8 @@ constexpr double LoadFrameSeconds = 1.0 / 60.0;
 // PhysicsRagdoll을 참조하는 다른 메시. MeshCookedA·MeshCookedB: PhysicsCookedHull을 참조하는 메시
 // 둘(9.9.3절 PH9e4c — 객체마다 사본 하나). PhysicalSlot: 물리 재질. MaterialSlot: PhysicalSlot을
 // 물리 재질로 둔 머티리얼. MeshSlotMaterial: PhysicsRagdoll과 슬롯 0 머티리얼 MaterialSlot을
-// 참조하는 메시(9.9.12절 PH9e13a).
+// 참조하는 메시(9.9.12절 PH9e13a). PhysicsBodyOverride: PhysicsRagdoll과 같되 arm body override가
+// PhysicalSlot. MeshBodyOverride: PhysicsBodyOverride를 참조하는 메시(PH9e13b).
 constexpr uint64 SkeletonPackage = 51;
 constexpr uint64 PhysicsRagdoll = 52;
 constexpr uint64 PhysicsHand = 53;
@@ -64,7 +65,9 @@ constexpr uint64 MeshCookedB = 62;
 constexpr uint64 PhysicalSlot = 63;
 constexpr uint64 MaterialSlot = 64;
 constexpr uint64 MeshSlotMaterial = 65;
-constexpr usize PackageCount = 15;
+constexpr uint64 PhysicsBodyOverride = 66;
+constexpr uint64 MeshBodyOverride = 67;
+constexpr usize PackageCount = 17;
 // 쿠킹 hull 정육면체 반폭(cm)과 점 수다.
 constexpr double CookedHullHalf = 3.0;
 constexpr usize CookedHullCorners = 8;
@@ -78,6 +81,8 @@ constexpr int32 LoadBoneCount = 3;
 constexpr usize PhysicsHandFile = 2;
 // MaterialSlot의 자리다.
 constexpr usize MaterialSlotFile = 13;
+// PhysicalSlot의 자리다.
+constexpr usize PhysicalSlotFile = 12;
 // 물리 재질 PhysicalSlot의 표면 번호와 뼈 위에서 아래로 쏘는 trace 높이(cm)다.
 constexpr uint8 SlotSurface = 7;
 constexpr double LoadTraceReach = 50.0;
@@ -325,7 +330,7 @@ struct SkinnedLoadRig {
 
         ObjectRegistry& registry = *source;
         const ObjectHandle handle = out;
-        const bool ragdoll = id == PhysicsRagdoll;
+        const bool ragdoll = id == PhysicsRagdoll || id == PhysicsBodyOverride;
         const bool filled = asset_test::WithBorrow<PhysicsAsset>(
             registry, handle, [&](PhysicsAsset& asset) noexcept {
                 const StringView bones[] = {"root", "arm"};
@@ -344,6 +349,11 @@ struct SkinnedLoadRig {
                     CollisionSphere sphere;
                     sphere.radius = LoadBodyRadius;
                     if (!body.geometry.spheres.TryPushBack(sphere)) {
+                        return false;
+                    }
+
+                    if (id == PhysicsBodyOverride && index == 1 &&
+                        !body.settings.physMaterialOverride.TryAssign(FixedId(PhysicalSlot), {})) {
                         return false;
                     }
                 }
@@ -510,7 +520,9 @@ struct SkinnedLoadRig {
             !AddCookedPhysics(PhysicsCookedCount, 7) || !AddCookedPhysics(PhysicsCookedEmpty, 8) ||
             !AddMesh(MeshTwin, 9, ragdollPhysics) || !AddMesh(MeshCookedA, 10, cookedPhysics) ||
             !AddMesh(MeshCookedB, 11, cookedPhysics) || !AddSlotMaterials() ||
-            !AddMesh(MeshSlotMaterial, 14, ragdollPhysics)) {
+            !AddMesh(MeshSlotMaterial, 14, ragdollPhysics) ||
+            !AddPhysics(PhysicsBodyOverride, 15, overridePhysics) ||
+            !AddMesh(MeshBodyOverride, 16, overridePhysics)) {
             return false;
         }
 
@@ -754,6 +766,7 @@ struct SkinnedLoadRig {
     ObjectHandle handPhysics;
     ObjectHandle cookedPhysics;
     ObjectHandle slotMaterial;
+    ObjectHandle overridePhysics;
     CookedManifest manifest;
     Array<Array<uint8>> files;
     Array<String> paths;
@@ -1190,6 +1203,34 @@ TEST(SkeletalPhysicsLoad_OverrideMaterialSettles) {
     CHECK(view.liveBodies == RagdollBodies && PhysicsLoadReceived::created == 1);
     uint8 surface = 0;
     CHECK(rig.TraceSurface(LoadBoneSpacing, surface) && surface == SlotSurface);
+    rig.Frames(1);
+    CHECK(rig.Playing(actor));
+}
+
+// physics asset body override를 기다린다(9.9.12절 PH9e13b): override 물리 재질 읽기만 쥐면 메시와
+// physics asset이 와도 body가 없고 Actor가 시작하지 않는다. 오면 body를 한 번 만들고 arm만 그
+// 재질(표면 SlotSurface)이다.
+TEST(SkeletalPhysicsLoad_BodyOverrideSettles) {
+    SkinnedLoadRig rig;
+    REQUIRE(rig.Start());
+    rig.io.hold = true;
+    ObjectHandle actor;
+    ObjectHandle mesh;
+    REQUIRE(rig.Spawn(MeshBodyOverride, 0, actor, mesh));
+    REQUIRE(rig.SettleExcept(rig.paths[PhysicalSlotFile].View()));
+    PhysicsView view = rig.View(mesh);
+    CHECK(view.mesh != nullptr && view.physics != nullptr);
+    CHECK(view.bodies == 0 && PhysicsLoadReceived::created == 0);
+    rig.Frames(1);
+    CHECK(!rig.Playing(actor));
+
+    rig.io.hold = false;
+    REQUIRE(rig.Settle());
+    view = rig.View(mesh);
+    CHECK(view.liveBodies == RagdollBodies && PhysicsLoadReceived::created == 1);
+    uint8 surface = 0;
+    CHECK(rig.TraceSurface(LoadBoneSpacing, surface) && surface == SlotSurface);
+    CHECK(rig.TraceSurface(0.0, surface) && surface != SlotSurface);
     rig.Frames(1);
     CHECK(rig.Playing(actor));
 }

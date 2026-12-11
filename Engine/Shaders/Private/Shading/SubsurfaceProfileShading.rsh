@@ -50,6 +50,41 @@ SubsurfaceProfileLobes SubsurfaceProfileSingleLobe(float roughness) {
     return lobes;
 }
 
+// 투과 값이다(atlas 열 3 — UE FTransmissionProfileParams·GetTransmissionProfileParams): 해독한 소광 배율,
+// 법선 배율, 산란 분포(HG g, −1–1), 1 / IOR.
+struct SubsurfaceTransmissionParams {
+    float extinctionScale;
+    float normalScale;
+    float scatteringDistribution;
+    float oneOverIor;
+};
+
+SubsurfaceTransmissionParams SubsurfaceProfileTransmissionParams(uint row) {
+    const float4 data = SubsurfaceProfileTexel(SubsurfaceTransmissionColumn, row);
+    SubsurfaceTransmissionParams params;
+    params.extinctionScale = data.x / SubsurfaceExtinctionScaleEncode;
+    params.normalScale = data.y;
+    params.scatteringDistribution = data.z * 2.0 - 1.0;
+    params.oneOverIor = data.w;
+    return params;
+}
+
+// 광학 깊이(0–SubsurfaceMaxTransmissionProfileDistance)의 투과 profile 색이다(UE GetTransmissionProfile — 32.6.19절).
+// UE의 bilinear clamp 표본은 행 중심이라 세로 가중이 0이므로 가로 두 texel의 Load와 lerp로 같은 값을 만든다(sampler를
+// 더하지 않는다). texel 위치 t는 texel 중심 기준이다.
+float3 SubsurfaceTransmissionProfile(uint row, float opticalDepth) {
+    const float position = float(SubsurfaceTransmissionProfileColumn) +
+                           opticalDepth / SubsurfaceMaxTransmissionProfileDistance *
+                               float(SubsurfaceTransmissionProfileSize - 1u);
+    const float lastColumn = float(SubsurfaceAtlasWidth - 1u);
+    const float clamped = clamp(position, 0.0, lastColumn);
+    const float left = floor(clamped);
+    const uint leftColumn = uint(left);
+    const uint rightColumn = min(leftColumn + 1u, SubsurfaceAtlasWidth - 1u);
+    return lerp(SubsurfaceProfileTexel(leftColumn, row).rgb, SubsurfaceProfileTexel(rightColumn, row).rgb,
+                clamped - left);
+}
+
 // atlas 열 5의 이중 lobe다(UE GetSubsurfaceProfileDualSpecular): opacity가 문턱 근처면 배율이 1로 섞여 단일
 // lobe로 간다.
 SubsurfaceProfileLobes SubsurfaceProfileDualSpecular(uint row, float roughness, float opacity) {

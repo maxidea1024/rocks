@@ -128,9 +128,10 @@ Result<Guid> PrefabPlacementSync::Lookup(ObjectHandle node, void* user) noexcept
 }
 
 Result<void> PrefabPlacementSync::OnSync(PrefabLevelPlacements& placements, ObjectHandle level,
+                                         LevelPlacementSyncPurpose purpose,
                                          Array<InstancedStruct<>>& out, void* user) noexcept {
     (void)placements;
-    return static_cast<PrefabPlacementSync*>(user)->Collect(level, out);
+    return static_cast<PrefabPlacementSync*>(user)->Collect(level, purpose, out);
 }
 
 Result<void> PrefabPlacementSync::FillCaptureInput(PrefabInstanceId instance,
@@ -144,7 +145,7 @@ Result<void> PrefabPlacementSync::FillCaptureInput(PrefabInstanceId instance,
     return inputs_.fill(instance, record, input, inputs_.user);
 }
 
-Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
+Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSyncPurpose purpose,
                                           Array<InstancedStruct<>>& out) noexcept {
     PrefabPlacementSync& self = *this;
     PrefabWorld& prefabs = placements_->Prefabs();
@@ -183,9 +184,11 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
         }
 
         // 레벨 에셋은 추가 중첩을 담지 않는다(P6-D8 — 편집 World 층 인스턴스는 세션 몫,
-        // Docs/Design/Prefab 15.29.15절).
+        // Docs/Design/Prefab 15.29.15·15.29.19절). Tryout 복제는 같은 구성으로 다시 spawn하므로
+        // 받는다.
         for (const PrefabAddedNode& node : placement.overrides.added) {
-            if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+            if (purpose == LevelPlacementSyncPurpose::Save &&
+                node.kind == PrefabAddedNodeKind::NestedInstance) {
                 Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
                            "Prefab {Prefab} instance {Instance} adds a nested prefab instance, "
                            "which a level placement cannot store; make a variant instead "

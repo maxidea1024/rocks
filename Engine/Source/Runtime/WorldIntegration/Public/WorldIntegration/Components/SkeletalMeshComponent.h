@@ -342,8 +342,22 @@ public:
     bool IsClipLoadPending() const noexcept;
 
     bool IsReadyToStart() const noexcept override {
-        return !IsClipLoadPending() && SkinnedMeshComponent::IsReadyToStart();
+        return !IsClipLoadPending() && !IsBodyOverrideLoadPending() &&
+               SkinnedMeshComponent::IsReadyToStart();
     }
+
+    // --- physics asset body override 물리 재질(PhysicsModule 9.9.12절 PH9e13b) ---
+
+    // 지금 physics asset의 body override 요청이 통지를 기다리는지다(래그돌 생성과 Actor 시작을
+    // 미룬다). World 밖·등록 전이면 거짓이다.
+    bool IsBodyOverrideLoadPending() const noexcept;
+
+    // 준비 통지가 서로 다른 override 에셋 index의 물리 재질 값을 넣는다(성공이면 material, 로드·
+    // 해석 실패면 nullptr — 그 override 없이 다음 순서). 모두 오면 기다리던 래그돌을 만들고, 물리
+    // 상태가 이미 있으면 모든 body 재질을 다시 넣는다. 오류: index가 범위 밖이거나 requested가
+    // 그 자리 에셋과 다름, 값이 IsValidBodyMaterial이 아님(InvalidArgument — 값 유지).
+    Result<void> ApplyBodyOverrideMaterial(usize index, AssetId requested,
+                                           const BodyMaterial* material) noexcept;
 
     // --- 단일 클립 재생 API(38.10절 CM7e2 — UE USkeletalMeshComponent 같은 이름) ---
     // enableAnimation 거짓이거나 단일 노드가 아니면 Warning 뒤 무동작이다(질의는 0·거짓).
@@ -845,6 +859,8 @@ protected:
     void OnUnregister() noexcept override;
     // 메시 사본이 바뀌면 binding을 다시 만든다.
     void OnSkinnedMeshChanged() noexcept override;
+    // physics asset이 바뀌면 body override 요청을 맞춘다(9.9.12절 PH9e13b).
+    void OnPhysicsAssetChanged() noexcept override;
     // 단일 노드면 시간을 진행하고 pose·커브를 평가한다(38.10절 CM7e2).
     void OnPoseTick(const TickContext& context) noexcept override;
     // 메시 참조가 바뀌면 morph override를 비우고, enableAnimation이면 단일 노드를 저장 값으로 다시
@@ -884,9 +900,18 @@ protected:
     // 슬롯 머티리얼이 바뀌어 대체 재질(슬롯 0)이 바뀌면 그것을 따르는 뼈 body에 접촉 값을 넣는다
     // (밀도·질량 거듭제곱은 body에 들어간 값 — 9.9.12절 PH9e13a, UE는 루트 body만).
     void OnBodyContactMaterialRefreshed() noexcept override;
-    // physics asset body의 실효 재질이다(UE GetSimplePhysicalMaterial — 9.9.12절 PH9e13a): 컴포넌트
-    // override → body 재질(source가 있을 때) → 대체 재질(슬롯 0) → 기본.
-    BodyMaterial ArticulatedBodyMaterial(const PhysicsAssetBodyShared& body) const noexcept;
+    // physics asset body index의 실효 재질이다(UE GetSimplePhysicalMaterial — 9.9.12절): body
+    // override(받은 값 — PH9e13b) → 컴포넌트 override → body 재질(source가 있을 때) → 대체
+    // 재질(슬롯 0) → 기본.
+    BodyMaterial ArticulatedBodyMaterial(const PhysicsAssetBodyShared& body,
+                                         usize index) const noexcept;
+    // body override 요청(SkeletalMeshBodyOverrides.cpp — 9.9.12절 PH9e13b)이다. Sync는 등록 중
+    // 지금 physics asset 사본이 요청한 사본과 다르면 옛 요청을 놓고 새로 요청한다(등록 밖이면
+    // 놓기만). BodyOverrideMaterial은 body index의 받은 값이다(없거나 대기·실패면 nullptr).
+    void SyncBodyOverrides() noexcept;
+    void ReleaseBodyOverrides() noexcept;
+    const BodyMaterial* BodyOverrideMaterial(usize body) const noexcept;
+    static void OnBodyOverrideReady(const ComponentAssetReady& ready) noexcept;
     // weld 루트 찾기는 여기서 멈춘다(UE GetRootWelded — skeletal GetBodyInstance(socket)). socket을
     // 뼈 이름, 없으면 메시 socket의 뼈로 풀고 그 body handle과 시뮬레이션 여부를 쓴다. 뼈 body
     // 칸은 있는데 handle이 비었으면(UE 무효 body) 거짓이다(PH9d3c).
@@ -1213,6 +1238,15 @@ private:
     // body마다 장면에 넣은 재질 값이다(handle이 없는 body는 기본값 — 접촉 값만 바꿀 때 밀도·질량
     // 거듭제곱을 둔다, 9.9.12절).
     ROCKS_NATIVE() Array<BodyMaterial> bodySceneMaterials_;
+    // body override 요청 상태(9.9.12절 PH9e13b)다: 요청한 physics asset 사본, 서로 다른 override
+    // 에셋과 그 값·상태(SkeletalMeshBodyOverrides.cpp BodyOverrideState), body마다 에셋 번호(없으면
+    // NoBodyOverride).
+    static constexpr int32 NoBodyOverride = -1;
+    ROCKS_NATIVE() SharedPtr<const PhysicsAssetShared> bodyOverrideSource_;
+    ROCKS_NATIVE() Array<AssetId> bodyOverrideAssets_;
+    ROCKS_NATIVE() Array<BodyMaterial> bodyOverrideValues_;
+    ROCKS_NATIVE() Array<uint8> bodyOverrideStates_;
+    ROCKS_NATIVE() Array<int32> bodyOverrideIndices_;
     ROCKS_NATIVE() Array<PhysicsConstraintHandle> constraints_;
     ROCKS_NATIVE() double constraintScale_ = 1.0;
     // constraint instance 프로필 값이다(UE FConstraintInstance::ProfileInstance — 에셋 순,

@@ -195,11 +195,12 @@ Result<uint32> PrefabLevelPlacements::OnSpawn(World& world, ObjectHandle level,
 }
 
 Result<void> PrefabLevelPlacements::OnSync(World& world, ObjectHandle level,
+                                           LevelPlacementSyncPurpose purpose,
                                            Array<InstancedStruct<>>& out, void* user) noexcept {
     PrefabLevelPlacements& self = *static_cast<PrefabLevelPlacements*>(user);
     if (self.sync_.sync != nullptr) {
         ++self.syncing_;
-        auto synced = self.sync_.sync(self, level, out, self.sync_.user);
+        auto synced = self.sync_.sync(self, level, purpose, out, self.sync_.user);
         --self.syncing_;
         return synced;
     }
@@ -315,6 +316,16 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     SharedPtr<const PrefabArchetype> layered;
     if (prefabs.Configuration() == ClassDefaultsConfiguration::Editor &&
         prefab_level_placements::HasNestedInstance(placement.overrides)) {
+        // 층 원형은 추적 항목만 쥐므로 상주 lease(게임 형태 공급)의 수명을 따를 수 없다 —
+        // 조용히 lease를 버리지 않고 거부한다(15.29.19절).
+        if (lease.IsValid()) {
+            Log::Error(prefab_level_placements::LogPrefabPlacement,
+                       "Prefab {Prefab} instance {Instance} adds nested prefab instances, which a "
+                       "resident (leased) archetype supply cannot spawn",
+                       placement.prefab.asset.value, placement.instanceGuid);
+            return fail(ErrorCode::Unsupported);
+        }
+
         auto made =
             MakePlacementLayeredArchetype(placements, archetype, placement.overrides, failure);
         if (!made) {
@@ -399,6 +410,16 @@ MakePlacementLayeredArchetype(PrefabLevelPlacements& placements,
                        "its added nested prefab {Nested}",
                        baseAsset.value, asset.value);
             return fail(ErrorCode::InvalidArgument, asset);
+        }
+
+        // 상주 lease는 층 원형이 쥘 수 없다(SpawnPrefabPlacement와 같은 거부 — 15.29.19절).
+        if (source.Value().lease.IsValid()) {
+            Log::Error(
+                prefab_level_placements::LogPrefabPlacement,
+                "Prefab {Prefab} added nested prefab {Nested} comes from a resident (leased) "
+                "archetype supply, which a layered archetype cannot hold",
+                baseAsset.value, asset.value);
+            return fail(ErrorCode::Unsupported, asset);
         }
 
         if (!nested.TryPushBack(Move(layer))) {

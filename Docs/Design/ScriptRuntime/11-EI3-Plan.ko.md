@@ -17,7 +17,7 @@
     - 새 런타임 모듈 `ScriptWorld`(World + ScriptRuntime 의존)에 `ScriptableComponent`, 스크립트 session 소유 객체, World별 단계 연결을 둔다.
     - ScriptRuntime은 World를 모르는 채로 둔다(ReflectionTestFixtures만으로 시험).
     - World는 Sparks를 모른다. World에 더하는 것은 엔진 단계 값(EI3a)과 일반 외부 instance 수명 통로(EI3b1)뿐이다.
-    - 기능 bridge 방침: World만 쓰는 bridge는 ScriptWorld에 둔다. 다른 모듈 의존을 더하는 bridge는 `Script<기능>` 모듈로 따로 둔다(물리 hook은 `ScriptPhysics`, EI4 에셋·Spawn, EI5 입력·Tag). ScriptWorld의 의존이 늘지 않게 하기 위해서다.
+    - 기능 bridge 방침: World만 쓰는 bridge는 ScriptWorld에 둔다. 다른 모듈 의존을 더하는 bridge는 `Script<기능>` 모듈로 따로 둔다(EI4 에셋·Spawn, EI5 입력·Tag — 물리 hook은 overlap·hit 발행 자리가 World 모듈이라 ScriptWorld에 둔다, 15장 19.9절). ScriptWorld의 의존이 늘지 않게 하기 위해서다.
   - **소유 계층(검토 필수 1):**
     - SL 9.1절과 종료 표(SD20)에 따르면 travel은 이전 World만 끝내고 session은 유지한다. CloseSession은 Tryout Stop·process 종료 때만 한다.
     - 그래서 ScriptRuntime·VmSession·모듈 적재·클래스 등록은 World 위에 있는 스크립트 session 소유 객체(`ScriptSession` — ScriptWorld)가 가진다. 이 객체는 게임 session 또는 Tryout session 계층이 소유한다.
