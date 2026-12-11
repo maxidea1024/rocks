@@ -29,6 +29,7 @@ struct NavLevelDataState;
 struct NavAttachedLevel;
 struct NavLevelAgentPart;
 struct NavLinkTable;
+struct NavPathWatchList;
 } // namespace navigation
 
 // World의 내비게이션 시스템이다(UE UNavigationSystemV1 — Docs/Design/Navigation 4.6절 NV2e).
@@ -235,6 +236,15 @@ public:
     // 투영 대기 link 컴포넌트 수다(다음 Tick 처음에 투영한다).
     usize PendingNavLinkCount() const noexcept;
 
+    // 경로 관찰(6.4절 NV6b — NavigationSystem 접점). 관찰은 Tick 끝에 본다.
+    NavPathWatchId WatchPath(const NavPath& path, NavPathWatchDelegate onEvent,
+                             const NavPathQuery* repath = nullptr) noexcept override;
+    bool UnwatchPath(NavPathWatchId id) noexcept override;
+    bool SetWatchedPathStart(NavPathWatchId id, const Vec3d& start) noexcept override;
+
+    // 관찰 중인 경로 수다(끝났지만 사건을 부르는 중인 관찰 포함).
+    usize WatchedPathCount() const noexcept;
+
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
 
@@ -365,6 +375,12 @@ private:
                        ObjectHandle dataLevel) noexcept;
     // link 경계 높이 여유다(지원 agent마다 maxStepHeight + 2 × cellHeight의 가장 큰 값 — 6.3.2절).
     double LinkBoundsHeight() const noexcept;
+    // Tick의 navmesh 갱신이다(OnTick이 부른 뒤 관찰을 본다 — 이른 return 포함, 6.4절).
+    void TickNavMeshes(const TickContext& context) noexcept;
+    // 관찰한 경로의 통로 생존을 보고 사건을 모아 부른다(6.4절 ND30 — Tick 끝).
+    void CheckWatchedPaths() noexcept;
+    // 관찰을 사건 없이 지운다(EndPlay·Deinitialize — Debug 로그로 수).
+    void ClearWatchedPaths(const char* when) noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
@@ -415,6 +431,8 @@ private:
     bool geometryBuilt_ = false;
     // off-mesh link 표·투영 대기다(6.3.2절 — Initialize가 만든다).
     UniquePtr<navigation::NavLinkTable> links_;
+    // 경로 관찰 목록이다(6.4절 — Initialize가 만든다).
+    UniquePtr<navigation::NavPathWatchList> watches_;
 };
 
 } // namespace rocks

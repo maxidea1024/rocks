@@ -12,11 +12,14 @@ namespace rocks::navigation {
 // - failSubmit: None이 아니면 Submit 대신 이 오류다(CapacityExceeded는 되밀기, 그 밖은 동기 경로).
 // - failCommit: None이 아니면 다시 지은 tile commit 대신 이 오류다(전체 다시 짓기 요청 경로 —
 //   5.5절 NV5d). 게임 스레드만 읽는다.
+// - maxRepathsPerTick: 0이 아니면 한 Tick 경로 관찰 다시 찾기 상한이다(6.4절 NV6b — 상한 넘김
+//   시험). 게임 스레드만 읽는다.
 struct NavTileJobTestHooks {
     void (*beforeBuild)(void* context) noexcept = nullptr;
     void* context = nullptr;
     ErrorCode failSubmit = ErrorCode::None;
     ErrorCode failCommit = ErrorCode::None;
+    uint32 maxRepathsPerTick = 0;
 };
 
 // 시험 접점을 건다(nullptr이면 끈다). 게임 스레드에서 부르고 다음 Submit부터 쓴다 — job은 낼 때
