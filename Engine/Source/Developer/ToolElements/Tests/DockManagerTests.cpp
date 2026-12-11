@@ -1,6 +1,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Json.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/StyleRegistry.h>
@@ -310,4 +311,37 @@ TEST(ToolElements_DockTabHeaderFollowsThemeAfterTransfer) {
     CHECK(math::IsNearlyEqual(header->GetDesiredSize().y, before + 10 * taller.verticalPaddingScale,
                               math::KindaSmallNumber<float>));
     app.SetRoot({});
+}
+
+// 생성기 탭의 표시 이름(Docs/Design/Localization 9.2d절 LZ2d3): 등록한 Text를 복제해 쥐고(목록
+// 정보와 같은 주소) 다른 영역으로 옮겨도 같은 문구다. 이름 없이 등록한 탭과 모르는 id는 null이다.
+TEST(ToolElements_DockSpawnerKeepsTheDisplayNameText) {
+    SystemAllocator allocator;
+    auto source = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto destination = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    REQUIRE(source && destination);
+    const auto spawner = []() noexcept {
+        return DockTabSpawner::CreateLambda([](Allocator&) noexcept -> Result<DockTabViews> {
+            return Result<DockTabViews>::Failure(ErrorCode::NotReady);
+        });
+    };
+    constexpr TextLiteral name = Loc("Test.Dock.OutputLog", "Output Log");
+    REQUIRE(
+        source.Value()->RegisterSpawner("Log", name, {}, DockRole::Panel, true, true, spawner()));
+    REQUIRE(source.Value()->RegisterSpawner("Plain", Text(), {}, DockRole::Panel, true, true,
+                                            spawner()));
+    const Text* held = source.Value()->DisplayName("Log");
+    REQUIRE(held != nullptr);
+    CHECK(held->IsIdentical(name));
+    auto info = source.Value()->TabInfo(0);
+    REQUIRE(info);
+    CHECK(info.Value().displayName == held);
+    CHECK(source.Value()->DisplayName("Plain") == nullptr);
+    CHECK(source.Value()->DisplayName("Missing") == nullptr);
+
+    REQUIRE(source.Value()->TransferTabTo("Log", *destination.Value()));
+    CHECK(source.Value()->DisplayName("Log") == nullptr);
+    const Text* moved = destination.Value()->DisplayName("Log");
+    REQUIRE(moved != nullptr);
+    CHECK(moved->IsIdentical(name));
 }

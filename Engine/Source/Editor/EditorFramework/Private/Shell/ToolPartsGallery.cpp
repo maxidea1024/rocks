@@ -37,7 +37,7 @@ ToolPartsGallery::ToolPartsGallery(Allocator& allocator, ShellExtensions& extens
                 .assetBrowsing = context.assetBrowsing,
                 .settings = context.settings,
                 .modules = context.modules},
-      texts_(context.texts), makeLabel_(makeLabel), padding_(padding), hintText_(hint.Clone()),
+      makeLabel_(makeLabel), padding_(padding), hintText_(hint.Clone()),
       failedText_(failed.Clone()), current_(allocator) {
 }
 
@@ -149,7 +149,6 @@ Result<void> ToolPartsGallery::ShowPage(StringView id) noexcept {
     pageBuilt_ = false;
     const PanelContext context{.allocator = allocator_,
                                .shaper = services_.shaper,
-                               .texts = texts_,
                                .assets = services_.assets,
                                .assetEvents = services_.assetEvents,
                                .types = services_.types,

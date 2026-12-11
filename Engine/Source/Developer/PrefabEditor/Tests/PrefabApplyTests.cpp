@@ -1096,7 +1096,10 @@ TEST(PrefabApply_UndoMaterial) {
     const ContentHash old = scene.Revision();
     PrefabApplyResult result(scene.save.scene.env.allocator);
     REQUIRE(scene.Apply(result));
-    CHECK(result.previousRevision == old);
+    REQUIRE(result.saves.Size() == 1);
+    CHECK(result.saves[0].asset == FixedId(OuterId));
+    CHECK(result.saves[0].previousRevision == old);
+    CHECK(result.saves[0].saved && result.saves[0].written);
     CHECK(scene.Revision() != old);
     const PrefabRebaseResult* own = AppliedElement(result, scene.instance);
     REQUIRE(own != nullptr);
