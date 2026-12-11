@@ -127,6 +127,8 @@ enum class DiagnosticCode : uint16 {
     LocSource = 430,
     LocArguments = 431,
     LocKeyConflict = 432,
+    UnknownLiteralName = 433,
+    LiteralTypeMismatch = 434,
     IntegerDivision = 501,
     FloatToIntConversion = 502,
     ConstantOverflow = 503,
@@ -202,6 +204,7 @@ enum class DiagnosticCode : uint16 {
     DuplicatePackage = 1112,
     FullProfileOnly = 1113,
     InvalidBindingSchema = 1120,
+    InvalidLiteralDictionary = 1121,
     FunctionTooLarge = 1150
 };
 
