@@ -1308,8 +1308,14 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckUiPump(windows, progress, expect);
     CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
     CheckSettings(allocator, settings, scratchProject, expect);
-    CheckProjects(allocator, windows, primary, content, panels, menus, recent, projectSwitch,
-                  expect);
+    // Projects 검사는 self-test 프로젝트 폴더에 최근 목록 파일을 쓰므로 그 프로젝트에서만 한다(23장
+    // STD58과 같다 — 인자로 준 프로젝트면 그 폴더가 없다).
+    if (scratchProject) {
+        CheckProjects(allocator, windows, primary, content, panels, menus, recent, projectSwitch,
+                      expect);
+    } else {
+        Log::Info(LogEditorFramework, "The Projects panel checks are skipped on a user project");
+    }
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");
