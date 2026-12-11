@@ -38,3 +38,4 @@
 - [5.32 Mesh — SkeletalMesh·스킨 축소·스킨 가중치 프로필](5.32-MeshSkeletal.ko.md)
 - [5.33 CurveAssets — 커브 에셋·인라인 커브 원천·커브 표](5.33-CurveAssets.ko.md)
 - [5.34 UiWidget — Widget·UserWidget·Slot 기반·Controls](5.34-UiWidgetCore.ko.md)
+- [5.35 UiWidget — Layout 패널·slot](5.35-UiWidgetLayout.ko.md)

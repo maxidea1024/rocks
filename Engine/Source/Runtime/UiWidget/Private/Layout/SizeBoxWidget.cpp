@@ -49,6 +49,7 @@ Result<void> SizeBoxWidget::SetWidthOverride(float value) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    overrideWidth_ = true;
     widthOverride_ = value;
     if (auto live = CachedElement()) {
         return StaticElementCast<SizeBox>(*live).SetWidthOverride(value);
@@ -58,7 +59,7 @@ Result<void> SizeBoxWidget::SetWidthOverride(float value) noexcept {
 }
 
 void SizeBoxWidget::ClearWidthOverride() noexcept {
-    widthOverride_ = -1;
+    overrideWidth_ = false;
     if (auto live = CachedElement()) {
         StaticElementCast<SizeBox>(*live).ClearWidthOverride();
     }
@@ -69,6 +70,7 @@ Result<void> SizeBoxWidget::SetHeightOverride(float value) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    overrideHeight_ = true;
     heightOverride_ = value;
     if (auto live = CachedElement()) {
         return StaticElementCast<SizeBox>(*live).SetHeightOverride(value);
@@ -78,7 +80,7 @@ Result<void> SizeBoxWidget::SetHeightOverride(float value) noexcept {
 }
 
 void SizeBoxWidget::ClearHeightOverride() noexcept {
-    heightOverride_ = -1;
+    overrideHeight_ = false;
     if (auto live = CachedElement()) {
         StaticElementCast<SizeBox>(*live).ClearHeightOverride();
     }
@@ -105,13 +107,13 @@ void SizeBoxWidget::ApplyProperties(Element& element) noexcept {
     auto& native = StaticElementCast<SizeBox>(element);
     (void)native.SetSizeRange(minimumSize_, maximumSize_);
     (void)native.SetAspectRatioRange(aspectRange_.x, aspectRange_.y);
-    if (widthOverride_ >= 0) {
+    if (overrideWidth_) {
         (void)native.SetWidthOverride(widthOverride_);
     } else {
         native.ClearWidthOverride();
     }
 
-    if (heightOverride_ >= 0) {
+    if (overrideHeight_) {
         (void)native.SetHeightOverride(heightOverride_);
     } else {
         native.ClearHeightOverride();

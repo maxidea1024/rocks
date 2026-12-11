@@ -31,8 +31,10 @@ protected:
 
 private:
     Result<void> SetFill(Array<float>& weights, uint32 index, float value, bool column) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "columnFill") Array<float> columnFill_;
-    ROCKS_PROPERTY(ReadOnly, Name = "rowFill") Array<float> rowFill_;
+    ROCKS_PROPERTY(ReadOnly, Name = "columnFill", Edit, Category = "Fill Rules", Min = 0)
+    Array<float> columnFill_;
+    ROCKS_PROPERTY(ReadOnly, Name = "rowFill", Edit, Category = "Fill Rules", Min = 0)
+    Array<float> rowFill_;
 };
 
 } // namespace rocks::ui

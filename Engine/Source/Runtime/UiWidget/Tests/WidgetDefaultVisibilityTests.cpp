@@ -7,12 +7,14 @@
 #include <UiWidget/Core/UserWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/OverlayWidget.generated.h>
+#include <UiWidget/Layout/SizeBoxWidget.generated.h>
 #include <UiWidget/Layout/SpacerWidget.generated.h>
 #include <UiWidget/Scrolling/ScrollBoxWidget.generated.h>
 #include <UiWidget/Text/EditableTextBoxWidget.generated.h>
 #include <UiWidget/Text/EditableTextWidget.generated.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
 #include <UiWidget/Window/WindowTitleBarAreaWidget.generated.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui {
@@ -314,6 +316,48 @@ TEST(UiWidget_OverrideTogglesSurviveRebuild) {
     REQUIRE(third);
     CHECK(StaticElementCast<ScrollView>(*third.Value()).GetScrollBarPlacement() == policy);
     scroll->ReleaseElements();
+}
+
+// SizeBox 너비·높이 재정의는 토글과 값으로 나뉜다(UiToolkit 46.4절 WM3 — UE
+// bOverride_WidthOverride). 0도 재정의 값이고, Clear는 토글만 끄며, 다시 만든 Element도 토글을
+// 따른다.
+TEST(UiWidget_SizeBoxOverrideTogglesSurviveRebuild) {
+    DefaultsBench bench;
+    REQUIRE(bench.registered);
+    const auto access = bench.objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    REQUIRE(bench.Begin());
+    const ObjectHandle boxId = bench.Make(GeneratedType<SizeBoxWidget>::Id(), "Sized");
+    REQUIRE(!boxId.IsNull());
+    auto boxRef = bench.objects.ResolveForWrite<SizeBoxWidget>(access, boxId);
+    REQUIRE(boxRef);
+    auto* box = boxRef.Value().Get().Value();
+    REQUIRE(box->SetMinimumSize({5, 7}));
+    const auto desired = [](const SharedPtr<Element>& element) noexcept {
+        return StaticElementCast<SizeBox>(*element).ComputeDesiredSize(0);
+    };
+
+    auto first = box->TakeElement(bench.objects);
+    REQUIRE(first);
+    CHECK(desired(first.Value()) == Vec2(5, 7));
+    REQUIRE(box->SetWidthOverride(30));
+    REQUIRE(box->SetHeightOverride(0));
+    CHECK(desired(first.Value()) == Vec2(30, 7));
+    CHECK(!box->SetWidthOverride(-1));
+    box->ReleaseElements();
+
+    auto second = box->TakeElement(bench.objects);
+    REQUIRE(second);
+    CHECK(desired(second.Value()) == Vec2(30, 7));
+    box->ClearWidthOverride();
+    box->ClearHeightOverride();
+    CHECK(desired(second.Value()) == Vec2(5, 7));
+    box->ReleaseElements();
+
+    auto third = box->TakeElement(bench.objects);
+    REQUIRE(third);
+    CHECK(desired(third.Value()) == Vec2(5, 7));
+    box->ReleaseElements();
 }
 
 } // namespace rocks::ui
