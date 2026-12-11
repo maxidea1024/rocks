@@ -137,6 +137,18 @@ public:
     //   if (auto listed = placements.CollectFailed(level, kept); !listed) { return listed; }
     Result<void> CollectFailed(ObjectHandle level, Array<InstancedStruct<>>& out) const noexcept;
 
+    // 편집 길이 잃은 추적 인스턴스의 배치 기록 placement를 level 보관에 넣는다(Docs/Design/Prefab
+    // 16.22절 — PrefabEditor 전파·되돌리기의 다시 spawn이 실패해 인스턴스를 잃은 경우): 펼치지 못한
+    // 배치와 같이 저장 sync가 그 기록을 내고 RetryFailedPrefabPlacements가 다시 펼친다(저장이
+    // 배치를 조용히 지우지 않는다). 사본은 이 서비스 allocator로 만든다.
+    //
+    // 사용 예:
+    //   if (auto kept = placements.KeepPlacement(level, placement); !kept) { ... }
+    //
+    // 오류: level이 이 World의 Level이 아님(레코드 없음) StaleHandle, 할당 실패(보관은 그대로).
+    // RetryFailedPrefabPlacements 안에서 부르면 계약 위반이다(Error 로그 뒤 platform::Fatal).
+    Result<void> KeepPlacement(ObjectHandle level, const PrefabPlacement& placement) noexcept;
+
 private:
     friend struct PrefabLevelPlacementsAccess;
 
@@ -161,6 +173,10 @@ private:
     // 옮겨진다 — Error 로그 뒤 platform::Fatal). 오류: 사본·보관 할당 실패 등(Error 로그 —
     // OnSpawn이 hook 오류로 돌려줘 World가 Save sync를 거부한다).
     Result<void> KeepFailed(World& world, ObjectHandle level, uint32 index) noexcept;
+    // 보관 넣기 전 검사다: 다시 시도 중이면 Fatal, 없어진 Level 항목을 지운다.
+    void BeginKeep() noexcept;
+    // entry를 instanceGuid 순 자리(같은 Guid 뒤)에 넣는다. 오류: 할당 실패.
+    Result<void> InsertFailed(FailedPlacement&& entry) noexcept;
 
     Allocator& allocator_;
     PrefabWorld* prefabs_ = nullptr;
