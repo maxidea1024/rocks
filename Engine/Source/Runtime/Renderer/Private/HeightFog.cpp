@@ -40,11 +40,18 @@ double LineIntegralShared(double falloff, double rayDirectionZ, double rayOrigin
 
 } // namespace
 
+HeightFogConstants NoHeightFogConstants() noexcept {
+    HeightFogConstants constants{};
+    constants.inscatteringLightDirection.w = HeightFogNoDirectionalInscattering;
+    constants.directionalInscatteringColor.w = HeightFogNoDirectionalExponent;
+    return constants;
+}
+
 HeightFogConstants ComputeHeightFogConstants(const RenderHeightFogDesc& fog, double cameraZ,
                                              const RenderLightDesc* sun) noexcept {
     HeightFogConstants constants;
     if (!fog.present) {
-        return constants;
+        return NoHeightFogConstants();
     }
 
     // 밀도 있는 층만 관측 높이를 제한한다(UE: 없으면 float 최댓값).

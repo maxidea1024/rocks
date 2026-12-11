@@ -129,6 +129,8 @@ enum class TestMaterial : uint8 {
     ProfileSkinCustom,
     ProfileNone,
     ProfileBelowThreshold,
+    // opacity 1 반투명 profile A(RS9b2b3 32.6.17절 — 장면 I만 쓴다).
+    ProfileTranslucent,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
@@ -171,6 +173,7 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {
     "/Game/Materials/M_ProfileSkinCustom",
     "/Game/Materials/M_ProfileNone",
     "/Game/Materials/M_ProfileBelowThreshold",
+    "/Game/Materials/M_ProfileTranslucent",
     "/Game/Materials/M_ClearCoatBottomNormal",
     "/Game/Materials/M_ClearCoatNoBottomNormal"};
 
@@ -183,7 +186,7 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -1010,9 +1013,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 31, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 32, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -3458,13 +3462,19 @@ const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
 // 단 B 큐브(SP_SkinCustom)는 -X 면 법선이 카메라와 point 광원의 half vector가 되게 돌려(32.6.13절
 // RS9b2a) 그 면에 반사 하이라이트가 생긴다 — 이중 lobe와 단일 lobe의 차가 보이는 자리다.
 constexpr Rotator<double> SubsurfaceProfileHighlightRotation(0.0, 21.6, 0.0);
+// 반투명 profile 큐브(32.6.17절 RS9b2b3)도 장면 G DefaultLit 큐브 자리에서 -X 면 법선이 그 면
+// 중심의 카메라·point 광원 half vector가 되게 돈다(기본 profile lobe 차가 하이라이트에서만 보인다).
+constexpr Rotator<double> SubsurfaceTranslucentHighlightRotation(-7.6, 4.4, 0.0);
 const SceneInstance SubsurfaceProfileCubes[SubsurfaceProfileCubeCount] = {
     {Shape::Cube, TestMaterial::ProfileSkinDefault, ShadingModelCubes[0].localToWorld},
     {Shape::Cube, TestMaterial::ProfileSkinCustom,
      Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
            SubsurfaceProfileHighlightRotation, Vec3d(400.0, 110.0, 70.0))},
     {Shape::Cube, TestMaterial::ProfileNone, ShadingModelCubes[2].localToWorld},
-    {Shape::Cube, TestMaterial::ProfileBelowThreshold, ShadingModelCubes[3].localToWorld}};
+    {Shape::Cube, TestMaterial::ProfileBelowThreshold, ShadingModelCubes[3].localToWorld},
+    {Shape::Cube, TestMaterial::ProfileTranslucent,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           SubsurfaceTranslucentHighlightRotation, Vec3d(650.0, 0.0, 0.0))}};
 
 // 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
 // 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
@@ -6764,16 +6774,20 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
             const uint32 cube = pixel.id / 8;
             const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
             const bool dModel = ShadingModelCubeUsesGBufferD(run, cube);
+            // 반투명 큐브(장면 I RS9b2b3)는 Deferred view에서도 forward 조명이다(GBuffer 없음 —
+            // 머티리얼 표면과 Forward+ sky 식).
+            const bool translucent = ShadingModelCubeTranslucent(run, cube);
             for (uint32 path = 0; path < 2; ++path) {
                 if (path == 1 && !run.deferredCustomData && dModel) {
                     continue;
                 }
 
+                const bool gbufferPath = path == 1 && !translucent;
                 ReferenceSurface shaded = surface;
                 Vec3d normal = pixel.normal;
                 double gbufferAo = 1.0;
                 uint32 storedModel = 0;
-                if (path == 1) {
+                if (gbufferPath) {
                     render::GBufferTexels texels;
                     platform::MemoryCopy(&texels.a, run.indirectGbufferA.Data() + index * 4, 4);
                     platform::MemoryCopy(texels.b, run.indirectGbufferB.Data() + index * 4, 4);
@@ -6806,7 +6820,7 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                 // 장면 I 산란 켬 Deferred view(32.6.13절 RS9b2b): 같은 GBuffer 표면으로 profile
                 // 픽셀은 base color 1 sky 조명·알파 = 확산 휘도 × preExposure, 재합성 뒤는 CPU
                 // Bypass 재구성(저장 base color)·알파 0이다.
-                if (path == 1 && scatterScene) {
+                if (gbufferPath && scatterScene) {
                     ReferenceSurface lit = shaded;
                     lit.subsurfaceScatterAlbedo =
                         storedModel == static_cast<uint32>(ShadingModel::SubsurfaceProfile);
@@ -6883,7 +6897,7 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                 }
 
                 const IndirectTerms terms = ShadingModelIndirectTerm(
-                    run, packed, gf.View(), shaded, normal, pixel.toCamera, gbufferAo, path == 1);
+                    run, packed, gf.View(), shaded, normal, pixel.toCamera, gbufferAo, gbufferPath);
                 if (!terms.valid) {
                     continue;
                 }

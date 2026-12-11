@@ -67,7 +67,8 @@ struct SkyLightShaders {
 
 // capture 입력이다(그래프 자원 — 같은 그래프의 것).
 struct SkyLightCaptureInputs {
-    // View·SkyAtmosphere·Fog 상수(capture 위치 값 — 대기·안개가 없으면 0 상수)가 묶인 묶음이다.
+    // View·SkyAtmosphere·Fog 상수(capture 위치 값 — 대기가 없으면 0 상수, 안개가 없으면
+    // NoHeightFogConstants)가 묶인 묶음이다.
     const SharedConstantBindings* bindings = nullptr;
     // 대기 LUT 둘(대기가 없으면 null — 1×1 검은 텍스처를 대신 묶는다)이다.
     GraphTexture transmittanceLut{};

@@ -19,7 +19,8 @@ class Splitter;
 // 상자는 이름 칸 안 — 깊이와 상관없이 열 경계가 같다, UE NameColumnBox) 열 나눔은 격자
 // 공유(PropertyGridColumns)다. 한 행 전체 공장이 있으면 이름·값 대신 그것이다. 편집 조건이 꺼졌거나
 // enabled가 거짓이면 이름·값을 비활성으로 둔다. 배열 머리는 값 칸에 "{n} Array
-// element(s)"·더하기·비우기, 원소는 이름 "Index [n]"과 값 뒤 원소 메뉴(Insert·Delete·Duplicate)를
+// element(s)"·더하기·비우기, 원소는 이름 "Index [n]"(Map은 원본 이름 — 키)과 값 뒤 원소
+// 메뉴(Insert·Delete·Duplicate — Set·Map은 Delete만)를
 // 둔다.
 class ROCKS_TOOLELEMENTS_API PropertyGridPropertyRow final : public PropertyGridRow {
     ROCKS_UI_ELEMENT(PropertyGridPropertyRow, PropertyGridRow)
@@ -67,7 +68,8 @@ private:
                                  HorizontalStack& stack) noexcept;
     Result<SharedPtr<Button>> MakeIconButton(PropertyGrid& grid, VectorImageKey icon,
                                              StringView toolTip) noexcept;
-    Result<SharedPtr<Element>> MakeElementMenu(PropertyGrid& grid) noexcept;
+    Result<SharedPtr<Element>> MakeElementMenu(PropertyGrid& grid,
+                                               PropertyGridContainerKind container) noexcept;
     Result<SharedPtr<Splitter>> MakeColumns(PropertyGrid& grid, const SharedPtr<Element>& name,
                                             const SharedPtr<Element>& value,
                                             const SharedPtr<Element>& right) noexcept;

@@ -83,30 +83,7 @@ Result<bool> PinReferences(AssignmentState& state, const TextValue& value, TextS
 // Map 키·Set 원소 값의 key wire를 wire 뒤에 붙인다.
 Result<void> AppendKeyWire(AssignmentState& state, const FieldValue& value,
                            Array<uint8>& wire) noexcept {
-    return AppendValueKeyWire(state.options.names, state.allocator, value, wire);
-}
-
-Result<void> AppendValueKeyWire(NamePool* names, Allocator& allocator, const FieldValue& value,
-                                Array<uint8>& wire) noexcept {
-    PathKeyValue key;
-    key.kind = value.kind;
-    key.boolean = value.boolean;
-    key.unsignedInteger = value.unsignedInteger;
-    key.signedInteger = value.signedInteger;
-    key.guid = value.guid;
-    key.digest = value.digest;
-    key.text = value.string.View();
-    if (value.kind != ValueKind::Name) {
-        return AppendPathKey(key, wire);
-    }
-
-    auto display = AcquireNameFieldText(names, value.name, allocator);
-    if (!display) {
-        return Result<void>::Failure(display.Error());
-    }
-
-    key.text = display.Value().View();
-    return AppendPathKey(key, wire);
+    return AppendValuePathKey(state.options.names, state.allocator, value, wire);
 }
 
 namespace {
