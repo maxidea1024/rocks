@@ -29,7 +29,7 @@ class Wheel : ScriptableComponent {
 }
 
 class Mover : ScriptableComponent {
-    let Range = SphereCollider(Radius: 1.0);
+    let Range = SphereComponent(SphereRadius: 1.0);
 
     fn Find(): Spawner {
         return World.Service<Spawner>();
@@ -109,7 +109,7 @@ async fn Errors(i: int, u: uint32, f: float, a: Actor, p: Point, v: vec3) {
     _ = Required();
     _ = Required(Count: 1, 2);
     _ = Point(X: "a");
-    _ = Hit();
+    _ = HitResult();
     _ = Actor();
     _ = Actor(1);
     _ = Point<int>(X: 1);

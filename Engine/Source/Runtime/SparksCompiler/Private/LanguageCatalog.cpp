@@ -60,9 +60,9 @@ StringView HookParameterText(HookParameters parameters) noexcept {
     case HookParameters::Tick:
         return "(dt: float)";
     case HookParameters::Trigger:
-        return "(other: Actor, trigger: Collider)";
+        return "(other: Actor, trigger: PrimitiveComponent)";
     case HookParameters::Collision:
-        return "(other: Actor, hit: Hit)";
+        return "(other: Actor, hit: HitResult)";
     case HookParameters::None:
         break;
     }

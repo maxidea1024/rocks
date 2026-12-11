@@ -415,7 +415,7 @@ MoveTo 2 1MoveTo | async fn Rocks.Actor.MoveTo(target: vec3): bool
 RequestDestroy 2 1RequestDestroy | fn Rocks.Actor.RequestDestroy()
 Respawned 23 1Respawned | event Rocks.Actor.Respawned()
 Tags 5 1Tags | let Rocks.Actor.Tags: TagSet
-TriggerEntered 23 1TriggerEntered | event Rocks.Actor.TriggerEntered(other: Actor, trigger: Collider)
+TriggerEntered 23 1TriggerEntered | event Rocks.Actor.TriggerEntered(other: Actor, trigger: PrimitiveComponent)
 == Unity GetComponent
 Find 2 1Find | Unity: GetComponent | filter GetComponent
 == override seen once
@@ -428,14 +428,13 @@ Width 5 1Width | var Panel.Width: int
 == scope prefix
 count 6 0count | param count: int
 Color 7 4Color | type Color
-Collider 7 5Collider | class Rocks.Collider : Rocks.SceneComponent
 CollisionChannel 13 5CollisionChannel | enum Rocks.CollisionChannel
 Component 7 5Component | class Rocks.Component
 Connection 7 5Connection | class Rocks.Connection
 const 14 6const | keyword
 continue 14 6continue | keyword
 == scope prefix (engine type)
-SphereCollider 7 5SphereCollider | class Rocks.SphereCollider : Rocks.Collider
+SphereComponent 7 5SphereComponent | class Rocks.SphereComponent : Rocks.PrimitiveComponent
 == keyword prefix
 return 14 6return | keyword
 == digit prefix
@@ -531,14 +530,13 @@ void 7 4void | type void
 Actor 7 5Actor | class Rocks.Actor
 AudioSystem 7 5AudioSystem | class Rocks.AudioSystem
 Character 7 5Character | class Rocks.Character : Rocks.Pawn
-Collider 7 5Collider | class Rocks.Collider : Rocks.SceneComponent
 CollisionChannel 13 5CollisionChannel | enum Rocks.CollisionChannel
 Component 7 5Component | class Rocks.Component
 Connection 7 5Connection | class Rocks.Connection
 DataAsset 7 5DataAsset | class Rocks.DataAsset
 Error 13 5Error | enum Rocks.Error
 HandleBase 7 5HandleBase | class Rocks.HandleBase
-Hit 22 5Hit | struct Rocks.Hit
+HitResult 22 5HitResult | struct Rocks.HitResult
 InputSystem 7 5InputSystem | class Rocks.InputSystem
 Interactable 8 5Interactable | interface Rocks.Interactable
 LevelScript 7 5LevelScript | class Rocks.LevelScript : Rocks.Actor
@@ -546,11 +544,12 @@ LoopHandle 7 5LoopHandle | class Rocks.LoopHandle : Rocks.HandleBase
 Pawn 7 5Pawn | class Rocks.Pawn : Rocks.Actor
 PlaySession 7 5PlaySession | class Rocks.PlaySession
 Pressable 8 5Pressable | interface Rocks.Pressable : Rocks.Interactable
+PrimitiveComponent 7 5PrimitiveComponent | class Rocks.PrimitiveComponent : Rocks.SceneComponent
 SceneComponent 7 5SceneComponent | class Rocks.SceneComponent : Rocks.Component
 ScriptableComponent 7 5ScriptableComponent | class Rocks.ScriptableComponent : Rocks.Component
 SoundAsset 7 5SoundAsset | class Rocks.SoundAsset
 SpawnParams 22 5SpawnParams | struct Rocks.SpawnParams
-SphereCollider 7 5SphereCollider | class Rocks.SphereCollider : Rocks.Collider
+SphereComponent 7 5SphereComponent | class Rocks.SphereComponent : Rocks.PrimitiveComponent
 Widget 7 5Widget | class Rocks.Widget
 WidgetController 7 5WidgetController | class Rocks.WidgetController
 World 7 5World | class Rocks.World
@@ -617,7 +616,6 @@ count 6 0count | param count: int
 == interpolation
 count 6 0count | param count: int
 Color 7 4Color | type Color
-Collider 7 5Collider | class Rocks.Collider : Rocks.SceneComponent
 CollisionChannel 13 5CollisionChannel | enum Rocks.CollisionChannel
 Component 7 5Component | class Rocks.Component
 Connection 7 5Connection | class Rocks.Connection
@@ -636,9 +634,9 @@ Point 22 2Point | struct Point
 == on (hooks, fields, World)
 Arm 5 1Arm | var Door.Arm: SceneComponent?
 Awake 3 1Awake | on Awake()
-CollisionEnter 3 1CollisionEnter | on CollisionEnter(other: Actor, hit: Hit)
+CollisionEnter 3 1CollisionEnter | on CollisionEnter(other: Actor, hit: HitResult)
 CollisionEnter 3 1CollisionEnter | Unity: OnCollisionEnter | filter OnCollisionEnter
-CollisionExit 3 1CollisionExit | on CollisionExit(other: Actor, hit: Hit)
+CollisionExit 3 1CollisionExit | on CollisionExit(other: Actor, hit: HitResult)
 CollisionExit 3 1CollisionExit | Unity: OnCollisionExit | filter OnCollisionExit
 Destroy 3 1Destroy | on Destroy()
 Destroy 3 1Destroy | Unity: OnDestroy | filter OnDestroy
@@ -661,9 +659,9 @@ Start 3 1Start | on Start()
 Swing 5 1Swing | var Door.Swing: float
 Tick 3 1Tick | on Tick(dt: float)
 Tick 3 1Tick | Unity: Update | filter Update
-TriggerEnter 3 1TriggerEnter | on TriggerEnter(other: Actor, trigger: Collider)
+TriggerEnter 3 1TriggerEnter | on TriggerEnter(other: Actor, trigger: PrimitiveComponent)
 TriggerEnter 3 1TriggerEnter | Unity: OnTriggerEnter | filter OnTriggerEnter
-TriggerExit 3 1TriggerExit | on TriggerExit(other: Actor, trigger: Collider)
+TriggerExit 3 1TriggerExit | on TriggerExit(other: Actor, trigger: PrimitiveComponent)
 TriggerExit 3 1TriggerExit | Unity: OnTriggerExit | filter OnTriggerExit
 Validate 3 1Validate | on Validate()
 Validate 3 1Validate | Unity: OnValidate | filter OnValidate
@@ -701,7 +699,7 @@ Damaged 23 1Damaged | event Rocks.Actor.Damaged(amount: float)
 Destroyed 23 1Destroyed | event Rocks.Actor.Destroyed()
 Interacted 23 1Interacted | event Rocks.Actor.Interacted()
 Respawned 23 1Respawned | event Rocks.Actor.Respawned()
-TriggerEntered 23 1TriggerEntered | event Rocks.Actor.TriggerEntered(other: Actor, trigger: Collider)
+TriggerEntered 23 1TriggerEntered | event Rocks.Actor.TriggerEntered(other: Actor, trigger: PrimitiveComponent)
 == on World
 Dawn 23 1Dawn | event Rocks.World.Dawn()
 GameStarted 23 1GameStarted | event Rocks.World.GameStarted()
@@ -709,9 +707,9 @@ GameStarted 23 1GameStarted | event Rocks.World.GameStarted()
 (empty)
 == on (Actor class)
 Awake 3 1Awake | on Awake()
-CollisionEnter 3 1CollisionEnter | on CollisionEnter(other: Actor, hit: Hit)
+CollisionEnter 3 1CollisionEnter | on CollisionEnter(other: Actor, hit: HitResult)
 CollisionEnter 3 1CollisionEnter | Unity: OnCollisionEnter | filter OnCollisionEnter
-CollisionExit 3 1CollisionExit | on CollisionExit(other: Actor, hit: Hit)
+CollisionExit 3 1CollisionExit | on CollisionExit(other: Actor, hit: HitResult)
 CollisionExit 3 1CollisionExit | Unity: OnCollisionExit | filter OnCollisionExit
 Destroy 3 1Destroy | on Destroy()
 Destroy 3 1Destroy | Unity: OnDestroy | filter OnDestroy
@@ -729,9 +727,9 @@ Start 3 1Start | on Start()
 Tags 5 1Tags | let Rocks.Actor.Tags: TagSet
 Tick 3 1Tick | on Tick(dt: float)
 Tick 3 1Tick | Unity: Update | filter Update
-TriggerEnter 3 1TriggerEnter | on TriggerEnter(other: Actor, trigger: Collider)
+TriggerEnter 3 1TriggerEnter | on TriggerEnter(other: Actor, trigger: PrimitiveComponent)
 TriggerEnter 3 1TriggerEnter | Unity: OnTriggerEnter | filter OnTriggerEnter
-TriggerExit 3 1TriggerExit | on TriggerExit(other: Actor, trigger: Collider)
+TriggerExit 3 1TriggerExit | on TriggerExit(other: Actor, trigger: PrimitiveComponent)
 TriggerExit 3 1TriggerExit | Unity: OnTriggerExit | filter OnTriggerExit
 Validate 3 1Validate | on Validate()
 Validate 3 1Validate | Unity: OnValidate | filter OnValidate
@@ -742,7 +740,7 @@ Damaged 23 1Damaged | event Rocks.Actor.Damaged(amount: float)
 Destroyed 23 1Destroyed | event Rocks.Actor.Destroyed()
 Interacted 23 1Interacted | event Rocks.Actor.Interacted()
 Respawned 23 1Respawned | event Rocks.Actor.Respawned()
-TriggerEntered 23 1TriggerEntered | event Rocks.Actor.TriggerEntered(other: Actor, trigger: Collider)
+TriggerEntered 23 1TriggerEntered | event Rocks.Actor.TriggerEntered(other: Actor, trigger: PrimitiveComponent)
 == emit (own events only)
 Closed 23 1Closed | event Gate.Closed()
 Owner 5 1Owner | let Rocks.Component.Owner: Actor
@@ -821,9 +819,9 @@ tableRow 14 1tableRow | @tableRow
 == core: on
 Arm 5 1Arm | var Door.Arm: SceneComponent?
 Awake 3 1Awake | on Awake()
-CollisionEnter 3 1CollisionEnter | on CollisionEnter(other: Actor, hit: Hit)
+CollisionEnter 3 1CollisionEnter | on CollisionEnter(other: Actor, hit: HitResult)
 CollisionEnter 3 1CollisionEnter | Unity: OnCollisionEnter | filter OnCollisionEnter
-CollisionExit 3 1CollisionExit | on CollisionExit(other: Actor, hit: Hit)
+CollisionExit 3 1CollisionExit | on CollisionExit(other: Actor, hit: HitResult)
 CollisionExit 3 1CollisionExit | Unity: OnCollisionExit | filter OnCollisionExit
 Destroy 3 1Destroy | on Destroy()
 Destroy 3 1Destroy | Unity: OnDestroy | filter OnDestroy
@@ -846,9 +844,9 @@ Start 3 1Start | on Start()
 Swing 5 1Swing | var Door.Swing: float
 Tick 3 1Tick | on Tick(dt: float)
 Tick 3 1Tick | Unity: Update | filter Update
-TriggerEnter 3 1TriggerEnter | on TriggerEnter(other: Actor, trigger: Collider)
+TriggerEnter 3 1TriggerEnter | on TriggerEnter(other: Actor, trigger: PrimitiveComponent)
 TriggerEnter 3 1TriggerEnter | Unity: OnTriggerEnter | filter OnTriggerEnter
-TriggerExit 3 1TriggerExit | on TriggerExit(other: Actor, trigger: Collider)
+TriggerExit 3 1TriggerExit | on TriggerExit(other: Actor, trigger: PrimitiveComponent)
 TriggerExit 3 1TriggerExit | Unity: OnTriggerExit | filter OnTriggerExit
 World 6 1World | World: World
 == core: keyword o

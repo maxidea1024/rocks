@@ -35,6 +35,8 @@ struct PrefabArchetypeParts {
     Array<PrefabArchetypeIssue> issues;
     // 편집기 층 원형 표다(평범한 원형·펼친 원형은 빈다 — 15.29.15절).
     Array<PrefabLayeredNested> layered;
+    // 편집기 층 원형의 기준 원형이다(layered와 함께 — 15.29.20절 층 재료).
+    SharedPtr<const PrefabArchetype> layeredBase;
     // 펼친 층 원형 하나라도 기본값 지문이 달랐는지다(15.17절).
     bool layerChangedDefaults = false;
 };

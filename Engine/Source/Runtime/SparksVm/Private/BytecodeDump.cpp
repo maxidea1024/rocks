@@ -191,6 +191,11 @@ public:
                     out_.AppendFormat(" priority={}", hook.tickPriority);
                 }
 
+                if (hook.reentry != BytecodeReentry::None) {
+                    out_.Append(hook.reentry == BytecodeReentry::SkipWhileBusy ? " skipWhileBusy"
+                                                                               : " restart");
+                }
+
                 out_.Append("\n");
             }
 

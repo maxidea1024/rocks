@@ -2691,6 +2691,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentContactBegan",
+      "id": "428ef67271934b2799a8f4ed04b0d968",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrimitiveComponent::componentContactEnded",
+      "id": "4c1cdf52a3ba48eaa611fd684bc07119",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::componentHit",
       "id": "f872afafc6354c69b4f18f444156f43f",
       "aliases": [],

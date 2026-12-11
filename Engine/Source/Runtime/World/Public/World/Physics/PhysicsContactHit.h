@@ -27,4 +27,13 @@ struct PhysicsContactHit {
     uint8 selfSurfaceType = 0;
 };
 
+// 접촉 쌍 시작·끝 하나다(Docs/Design/PhysicsModule 5.4.1절 PH10 — Rocks 확장). 물리 장면이 step
+// 뒤 쌓고 PhysicsResults가 PrimitiveComponent::DispatchPhysicsContactChange로 발행한다. contact의
+// my 쪽이 받는 컴포넌트다. 시작이면 contact.hit·normalImpulse가 쌍 첫 접촉 값(PhysicsContactHit와
+// 같은 규칙)이고, 끝이면 컴포넌트·Actor만 채운다.
+struct PhysicsContactChange {
+    bool began = false;
+    PhysicsContactHit contact;
+};
+
 } // namespace rocks

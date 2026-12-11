@@ -183,6 +183,12 @@ Result<void> PhysicsWorldSubsystem::ApplyResults(World& world, bool paused) noex
                                              });
     }
 
+    // 깨움 이벤트 뒤·hit 앞에 접촉 쌍 시작·끝을 스텝 순서대로 발행한다(5.4.1절 PH10 — 스텝 안은
+    // 끝 → 시작). 꺼낸 목록은 hook이 장면을 바꿔도 그대로다.
+    for (const PhysicsContactChange& change : scene.TakeContactChanges()) {
+        PrimitiveComponent::DispatchPhysicsContactChange(world, change);
+    }
+
     // 결과 반영 뒤 시뮬레이션 접촉 hit를 스텝 순서대로 발행한다(3.1절 (2), 7.1.12절). 결과 반영이
     // 실패해도 발행한다(쌓인 hit는 다음 프레임으로 미루지 않는다). 꺼낸 목록은 hook이 장면을 바꿔도
     // 그대로다.
