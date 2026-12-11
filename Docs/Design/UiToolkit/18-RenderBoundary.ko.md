@@ -81,7 +81,7 @@ ui::Application ── Paint ──► PaintList ──► DrawBatch
   - (1) 배경·post buffer 복사 대상은 그래프 밖 lane 소유 장치 텍스처로 두고 import하지 않는다. 같은 pass 안에서 CopyDest와 읽기가 함께 일어나 그래프가 거부하기 때문이다. post buffer 렌더 타깃은 게임 lane이 만든 `UiTextureId`의 handle이지만, 그 pass에서는 선언 없이 장치 handle로 쓴다.
   - (2) pipeline과 배경 텍스처는 `AddPasses`에서(기록 함수 밖에서) 준비한다. 병렬 기록 함수는 장치 생성을 부를 수 없다.
   - (3) 배경 텍스처는 (크기, 형식) 키 cache다(8칸). `CopyPassTarget`은 대상과 크기·형식이 같아야 한다. 칸을 바꿀 때 지금 그래프가 쓰는 칸은 건드리지 않는다(기록 중인 pass의 텍스처를 Retire하지 않는다). 한 대상 안에서 크기가 다른 흐림 대상이 8개를 넘으면 그 pass가 CapacityExceeded로 실패한다.
-  - (4) pass 안 `CopyPassTarget`이 실패하면(크기·형식 불일치 등) 그 흐림 그리기를 건너뛰되 조용히 넘기지 않는다(2026-12-09). pass 끝에 실패 수와 첫 오류를 Error 한 줄로 남기고 `UiLaneRenderer::BackdropCopyFailures()`(원자 누계 — 병렬 기록 함수가 센다)를 올린다. BlurToBuffer의 되돌림 복사 실패도 센다.
+  - (4) pass 안 `CopyPassTarget`이 실패하면(크기·형식 불일치 등) 그 흐림 그리기를 건너뛰되 조용히 넘기지 않는다(2026-12-09). 렌더러의 첫 실패만 그 pass의 실패 수와 첫 오류를 Error 한 줄로 남기고, 모든 실패를 `UiLaneRenderer::BackdropCopyFailures()`(원자 누계 — 병렬 기록 함수가 센다)로 센다(2026-12-11 리뷰 반영 — 크기·형식이 계속 어긋나면 프레임마다 흐림 수만큼 Error가 쌓였다). BlurToBuffer의 되돌림 복사 실패도 센다.
     - 조사(2026-12-09): 11-25에 "실제 창에서 배경 흐림이 안 된다"로 남긴 항목은 지금 재현되지 않는다. UiDemo 창을 Effects 탭으로 띄워 PrintWindow로 찍으면 흐림이 스냅샷과 같다. 원인은 위 창 대상 규칙의 스왑 체인 크기 맞춤(11-27) 전 "UI 프레임 크기 ≠ 스왑 체인 크기"로 복사가 InvalidArgument였고, 그 실패가 조용히 건너뛰어져 보이지 않았던 것으로 본다(형식은 둘 다 RGBA8UnormSrgb).
     - 시험: UiDemo self-test `VerifyWindowPresents`가 숨은 창의 실제 스왑 체인(D3D11 WARP)에 색 상자와 BlurBackdrop 상자를 그린 UI 그래프를 실행하고, present 1회와 `BackdropCopyFailures()`가 늘지 않음을 본다.
 - 정점·index: 1차는 대상마다 `graph` 버퍼 생성 + 업로드로 매 프레임 전체를 올린다. 지금의 바뀐 범위 갱신(대상별 지속 버퍼 + 바뀐 범위만 arena 복사)은 후속이다(UR3 예산 측정 때 판단).
@@ -261,3 +261,10 @@ UW6 구현 범위는 UiDemo까지였다. Sandbox 연결은 UT5에서 렌더 세�
 - **pass 안에서 표본 수만 늘리기(가우스 2-pass 없이 큰 커널)**: 버린다. 세기 20이면 한 픽셀에 수천 표본이다. UE도 다단 사슬로 바꿨다.
 - **사슬 결과를 블렌드로 합성**: 버린다. 오프스크린 대상이 반투명이면 원본과 겹쳐 더해진다. 원본을 읽는 lerp는 블렌드 없이 정확하다.
 - **흐림 영역을 clip과 교차**: 버린다. 스크롤 중 가장자리 결과가 바뀐다(UE도 교차하지 않는다).
+
+**리뷰 반영(2026-12-11).** BQ1·창 흐림 조사를 리뷰어 하나가 봤다. UE 5.8 대조(경계값·resample 대체식·다운샘플·셰이더 식·표본 사상)는 일치했다.
+- 복사 실패 로그: 렌더러의 첫 실패만 Error다(18.4절 4).
+- 이름: `PaintBox::blurRadius`가 세기를 담아 위젯 `blurRadius`(커널)와 같은 단어가 두 뜻이었다. 3의 이름대로 `PaintBox::blurStrength`로 바꿨다(`blurKernel`은 그대로).
+- 시험 빈틈: 한 batch 안 흐림 여럿과 BlurToBuffer 되돌림을 GPU로 보지 않았다. `VerifyBlurQuality`에 두 검사를 더했다.
+  - 139: 둘째 흐림(세기 2)은 앞 흐림의 합성 결과를 읽는다. 둘째 상자 안 줄이 "앞 흐림만 그린 것"과 10 이내다. 원본 경계를 읽었다면 "둘째만 그린 것"과 같아진다. 두 기준이 24 이상 달라야 검사가 뜻을 가진다(141).
+  - 140: BlurToBuffer 뒤 대상은 원본으로 되돌아간다. 뒤 흐림은 원본을 읽어 "둘째만 그린 것"과 10 이내다.

@@ -15,11 +15,16 @@ constexpr LogCategory LogUiGlass{"UiFramework.Glass"};
 // 그룹 공간에 대한 변환의 회전·기울임 성분을 0으로 볼 허용 오차다.
 constexpr float GlassAxisTolerance = 1.0e-4f;
 
-// 가장 가까운 조상 GlassGroup이다(없으면 nullptr).
+// 가장 가까운 조상 GlassGroup이다(없으면 nullptr). 조상 GlassSurface에서 멈춘다 — 유리 판 안의
+// 유리는 바깥 그룹에 합치지 않고 판 위에 따로 그린다(43.10절 6).
 const GlassGroup* FindGlassGroup(const Element& element) noexcept {
     for (const Element* parent = element.Parent(); parent != nullptr; parent = parent->Parent()) {
         if (const GlassGroup* group = ElementCast<GlassGroup>(parent)) {
             return group;
+        }
+
+        if (ElementCast<GlassSurface>(parent) != nullptr) {
+            return nullptr;
         }
     }
 
@@ -87,6 +92,7 @@ Result<void> GlassSurface::SetShapeImage(VectorImageKey key) noexcept {
     ClearShapeAsset();
     if (shapeImage_ != key) {
         shapeImage_ = key;
+        shapeImageWarned_ = false;
         InvalidatePaint();
     }
 
@@ -115,7 +121,7 @@ Result<void> GlassSurface::SetShapeAsset(UiAssetKey key) noexcept {
     }
 
     shapeAsset_ = key;
-    shapeAssetWarned_ = false;
+    ResetShapeAssetWarnings();
     shapeLease_.Release();
     shapeState_ = {};
     SyncShapeLease(FindUiHostServices(), false);
@@ -131,7 +137,7 @@ void GlassSurface::ClearShapeAsset() noexcept {
     }
 
     shapeAsset_ = {};
-    shapeAssetWarned_ = false;
+    ResetShapeAssetWarnings();
     shapeLease_.Release();
     shapeState_ = {};
     InvalidatePaint();
@@ -159,8 +165,8 @@ void GlassSurface::SyncShapeLease(const UiHostServices* host, bool report) noexc
 
     UiAssetResolver* resolver = host->AssetResolver();
     if (resolver == nullptr) {
-        if (report && !shapeAssetWarned_) {
-            shapeAssetWarned_ = true;
+        if (report && !noResolverWarned_) {
+            noResolverWarned_ = true;
             Log::Warning(LogUiGlass,
                          "Glass shape asset {Key} has no asset resolver on its host; the glass is "
                          "not drawn until one is attached",
@@ -177,8 +183,8 @@ void GlassSurface::SyncShapeLease(const UiHostServices* host, bool report) noexc
         auto acquired = resolver->Acquire(shapeAsset_);
         if (!acquired) {
             shapeLease_.Release();
-            if (report && !shapeAssetWarned_) {
-                shapeAssetWarned_ = true;
+            if (report && !leaseWarned_) {
+                leaseWarned_ = true;
                 Log::Warning(LogUiGlass,
                              "Glass shape asset {Key} could not acquire a lease: {Error}",
                              shapeAsset_.id, acquired.Error());
@@ -209,8 +215,8 @@ bool GlassSurface::ResolveShapeTexture(GlassFieldTexture& out) const noexcept {
 
     if (state.kind != UiAssetKind::Texture || !state.distanceField.IsDistanceField() ||
         state.texture == NoUiTexture) {
-        if (!shapeAssetWarned_) {
-            shapeAssetWarned_ = true;
+        if (!notFieldWarned_) {
+            notFieldWarned_ = true;
             Log::Warning(LogUiGlass,
                          "Glass shape asset {Key} is not a distance field texture; the glass is "
                          "not drawn (enable distanceField on the Texture2D asset)",
@@ -224,6 +230,31 @@ bool GlassSurface::ResolveShapeTexture(GlassFieldTexture& out) const noexcept {
     out.contentSize = state.distanceField.contentSize;
     out.spreadPixels = static_cast<float>(state.distanceField.spread);
     return true;
+}
+
+void GlassSurface::ResetShapeAssetWarnings() noexcept {
+    noResolverWarned_ = false;
+    leaseWarned_ = false;
+    notFieldWarned_ = false;
+}
+
+Result<void> GlassSurface::AddGlass(PaintList& list, const GlassPaint& paint,
+                                    int32 layer) const noexcept {
+    auto added = list.TryAddGlass(GetGeometry(), paint, layer);
+    if (added || shapeImage_.IsNull() || added.Error() == ErrorCode::OutOfMemory) {
+        return added;
+    }
+
+    if (!shapeImageWarned_) {
+        shapeImageWarned_ = true;
+        Log::Warning(LogUiGlass,
+                     "Glass shape image (key hash {Key}) could not be drawn ({Error}); this glass "
+                     "surface is "
+                     "not drawn",
+                     shapeImage_.hash, added.Error());
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> GlassSurface::SetStyle(const GlassStyle& style) noexcept {
@@ -323,7 +354,7 @@ Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept 
     paint.style = style_;
     const GlassGroup* group = FindGlassGroup(*this);
     if (group == nullptr) {
-        return list.TryAddGlass(GetGeometry(), paint, layer);
+        return AddGlass(list, paint, layer);
     }
 
     // 그룹 공간에서 자기 사각형을 구한다: 자기 render = 그룹 render ∘ relative.
@@ -340,7 +371,7 @@ Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept 
                          "drawn alone and does not merge with the group");
         }
 
-        return list.TryAddGlass(GetGeometry(), paint, layer);
+        return AddGlass(list, paint, layer);
     }
 
     const Vec2 size = GetGeometry().size;
@@ -350,7 +381,7 @@ Result<void> GlassSurface::OnPaint(PaintList& list, int32 layer) const noexcept 
     paint.shape.rect = {{relative.tx, relative.ty},
                         {relative.tx + relative.m00 * size.x, relative.ty + relative.m11 * size.y}};
     paint.shape.cornerRadius = radius * math::Min(relative.m00, relative.m11);
-    return list.TryAddGlass(GetGeometry(), paint, layer);
+    return AddGlass(list, paint, layer);
 }
 
 } // namespace rocks::ui

@@ -387,7 +387,8 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
                     old.roundedSize == updated.roundedSize &&
                     old.outlineWidth == updated.outlineWidth &&
                     old.outlineColor == updated.outlineColor && old.hasClip == updated.hasClip &&
-                    old.emptyClip == updated.emptyClip && old.blurRadius == updated.blurRadius &&
+                    old.emptyClip == updated.emptyClip &&
+                    old.blurStrength == updated.blurStrength &&
                     old.blurKernel == updated.blurKernel &&
                     (!old.hasClip || old.clip == updated.clip);
                 old = updated;

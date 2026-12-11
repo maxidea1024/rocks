@@ -1015,8 +1015,13 @@ Result<void> UiLaneRenderer::AddBatchPass(
             continue;
         }
 
-        // 유리 값은 batch 배열에 있다(DrawBatch가 보장 — 어긋난 packet은 계약 위반).
+        // 거리장 페이지가 준비되지 않은 유리는 그리지 않으므로 구간도 나누지 않는다(43.10절 5).
         const bool glass = command.operation == PaintOperation::Glass;
+        if (glass && !command.resource.IsNull() && resolved[index].IsNull()) {
+            continue;
+        }
+
+        // 유리 값은 batch 배열에 있다(DrawBatch가 보장 — 어긋난 packet은 계약 위반).
         if (glass && command.glassIndex >= batch.glass.Size()) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
@@ -1328,14 +1333,16 @@ Result<void> UiLaneRenderer::AddBatchPass(
                                glassShapeFailures, ErrorCodeName(glassShapeError));
                 }
 
-                if (backdropCopyFailures != 0) {
-                    (void)copyFailures->FetchAdd<platform::MemoryOrder::Relaxed>(
-                        backdropCopyFailures);
+                // 처음 실패만 Error로 남긴다(크기·형식이 계속 어긋나면 프레임마다 흐림 수만큼
+                // 쌓인다 — 뒤 실패는 BackdropCopyFailures 수로 센다).
+                if (backdropCopyFailures != 0 &&
+                    copyFailures->FetchAdd<platform::MemoryOrder::Relaxed>(backdropCopyFailures) ==
+                        0) {
                     Log::Error(
                         LogUiLane,
                         "{Count} UI backdrop copies failed in a {Width}x{Height} pass ({Error}); "
                         "their blur draws show stale content (the blur target must match the "
-                        "pass target size and format)",
+                        "pass target size and format). Later failures are only counted",
                         backdropCopyFailures, width, height, ErrorCodeName(backdropCopyError));
                 }
             });

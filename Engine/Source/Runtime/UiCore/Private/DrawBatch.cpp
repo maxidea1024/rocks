@@ -14,8 +14,25 @@ constexpr usize QuadVertexCount = 4;
 constexpr uint32 QuadIndexCount = 6;
 // 유리 기록이 아직 명령에 속하지 않았다는 표지다.
 constexpr uint32 NoGlassChunk = NumericLimits<uint32>::Max();
-// smooth min으로 합친 모양이 합집합 밖으로 부푸는 최대 거리 / k다(43.7절 1).
+// smooth min 한 번 접기가 합집합 밖으로 부푸는 최대 거리 / k다(43.7절 1 — 모양 n개면 n - 1번).
 constexpr float GlassMergeBulge = 0.25f;
+// 유리·흐림 합성 정점 사각형을 넓히는 지역 단위 하한이자 화면 1픽셀이다(43.10절 4 — 경계가 픽셀
+// 사이에 오면 바깥쪽 덮음이 잘리지 않게). 열 길이가 MinAaMarginScale보다 짧으면(보이지 않는
+// 변환) 하한만 쓴다.
+constexpr float GlassAaMarginLocal = 1.0f;
+constexpr float MinAaMarginScale = 1.0e-4f;
+
+// 변환 render에서 화면 1픽셀을 덮는 지역 여유다: max(GlassAaMarginLocal, 1 / 짧은 열 길이).
+float AaMarginLocal(const AffineTransform2D& render) noexcept {
+    const float scaleX = math::Sqrt(render.m00 * render.m00 + render.m10 * render.m10);
+    const float scaleY = math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11);
+    const float shorter = math::Min(scaleX, scaleY);
+    if (!math::IsFinite(shorter) || shorter < MinAaMarginScale) {
+        return GlassAaMarginLocal;
+    }
+
+    return math::Max(GlassAaMarginLocal, 1.0f / shorter);
+}
 
 constexpr LogCategory LogUiDrawBatch{"UiCore.DrawBatch"};
 
@@ -26,13 +43,16 @@ bool IsClippedAway(const PaintBox& box) noexcept {
                                                      box.clip.min.y == box.clip.max.y)));
 }
 
-// 유리 명령 정점이다(43.7절 3): 명령 공간 사각형 bounds를 공간 변환으로 옮기고, 색 칸에 명령
-// 공간 위치와 bounds 크기를 싣는다(혼자인 유리는 bounds가 (0, 0, 크기)라 LQ1 지역 상자와 같다).
+// 유리 명령 정점이다(43.7절 3): 명령 공간 사각형 bounds를 AA 여유만큼 넓혀(43.10절 4) 공간 변환으로
+// 옮기고, 색 칸에 명령 공간 위치와 bounds 크기를 싣는다(혼자인 유리는 bounds가 (0, 0, 크기)라 LQ1
+// 지역 상자와 같다).
 Result<void> AppendGlassVertices(const AffineTransform2D& space, const Box2<float>& bounds,
                                  Array<DrawVertex>& vertices) noexcept {
     const Vec2 size = bounds.Size();
+    const float margin = AaMarginLocal(space);
+    const Box2<float> drawn = bounds.ExpandedBy({margin, margin});
     const Vec2 corners[] = {
-        bounds.min, {bounds.max.x, bounds.min.y}, bounds.max, {bounds.min.x, bounds.max.y}};
+        drawn.min, {drawn.max.x, drawn.min.y}, drawn.max, {drawn.min.x, drawn.max.y}};
     for (const Vec2 corner : corners) {
         const Vec2 position = space.Apply(corner);
         if (!position.IsFinite()) {
@@ -67,7 +87,15 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
     const bool horizontalEnd[QuadVertexCount] = {false, true, true, false};
     const bool verticalEnd[QuadVertexCount] = {false, false, true, true};
 
-    const Vec2 corners[] = {{0, 0}, {size.x, 0}, {size.x, size.y}, {0, size.y}};
+    // 흐림 합성은 덮음이 사각형 밖 1 지역 단위까지라 정점 사각형을 AA 여유만큼 넓힌다(43.10절 4).
+    // 지역 상자 칸의 위치는 넓힌 모서리 값이고 크기는 넓히기 전 값이다. BlurToBuffer는 합성하지
+    // 않아 넓히지 않는다.
+    const float margin =
+        box.operation == PaintOperation::BlurBackdrop ? AaMarginLocal(box.geometry.render) : 0.0f;
+    const Vec2 corners[] = {{-margin, -margin},
+                            {size.x + margin, -margin},
+                            {size.x + margin, size.y + margin},
+                            {-margin, size.y + margin}};
     // 머티리얼 칸이다: brush 전체 안의 로컬 uv와 brush 전체의 픽셀 크기(로컬 크기 x 누적 변환의 두
     // 열 길이 — UE PixelSize).
     const Vec2 whole = box.materialSize == Vec2{} ? size : box.materialSize;
@@ -83,7 +111,7 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
     // 흐림 세기·커널은 명령 필드다(18.9절 3). 흐림 합성 셰이더는 UV를 읽지 않는다.
     if ((box.operation == PaintOperation::BlurBackdrop ||
          box.operation == PaintOperation::BlurToBuffer) &&
-        (!math::IsFinite(box.blurRadius) || box.blurRadius < 0)) {
+        (!math::IsFinite(box.blurStrength) || box.blurStrength < 0)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -312,7 +340,7 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             auto added = commands.TryPushBack(
                 {firstIndex, indexCount, box.hasClip, box.clip, box.resource, box.material,
                  box.operation, box.cornerRadius, box.roundedBox, box.roundedSize, box.outlineWidth,
-                 box.outlineColor, line, insideFilterU, box.blurRadius, box.blurKernel, 0});
+                 box.outlineColor, line, insideFilterU, box.blurStrength, box.blurKernel, 0});
             if (!added) {
                 return added;
             }
@@ -528,11 +556,12 @@ Result<void> DrawBatch::GroupGlass(const PaintList& list) noexcept {
         scratchGlassChunkOf_[i] = static_cast<uint32>(chunk);
     }
 
-    // 둘 이상 합친 명령은 smooth min이 부푸는 만큼 영역을 넓힌다(43.7절 1).
+    // 둘 이상 합친 명령은 smooth min이 부푸는 만큼(접기마다 k/4 — 43.10절 3) 영역을 넓힌다.
     for (usize c = 0; c < scratchGlassChunks_.Size(); ++c) {
         GlassChunk& chunk = scratchGlassChunks_[c];
         if (chunk.draw.shapeCount > 1) {
-            const float grow = chunk.draw.style.mergeDistance * GlassMergeBulge;
+            const float folds = static_cast<float>(chunk.draw.shapeCount - 1);
+            const float grow = chunk.draw.style.mergeDistance * GlassMergeBulge * folds;
             chunk.bounds = chunk.bounds.ExpandedBy({grow, grow});
         }
     }

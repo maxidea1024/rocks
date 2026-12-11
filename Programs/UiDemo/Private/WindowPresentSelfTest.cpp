@@ -47,7 +47,7 @@ bool BuildBlurBatch(DrawBatch& batch, Array<UiFrameTexture>& textures, UiFrameBa
     PaintBox color{Geometry::Root({size.x / 2, size.y}, {}), BlurProbeColor, 0};
     PaintBox blur{Geometry::Root(size, {}), {1, 1, 1, 1}, 1};
     blur.operation = PaintOperation::BlurBackdrop;
-    blur.blurRadius = BlurProbeRadius;
+    blur.blurStrength = BlurProbeRadius;
     if (!list.TryAddBox(color) || !list.TryAddBox(blur) || !batch.Build(list)) {
         return false;
     }

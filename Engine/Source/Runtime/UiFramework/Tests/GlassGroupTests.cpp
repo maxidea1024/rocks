@@ -118,9 +118,9 @@ TEST(UiFramework_GlassGroupRepaintsMembersOnStyleAndMove) {
     REQUIRE(bench.Paint({30, 5}));
     REQUIRE(bench.batch.Glass().Size() == 1);
     CHECK(bench.batch.Glass()[0].shapes[1].rect == RectBox(SecondMemberRect));
-    // 정점은 창으로 옮긴 그룹 공간 영역이다(합친 영역 최소 = (10, 20) - 20 / 4).
+    // 정점은 창으로 옮긴 그룹 공간 영역이다(합친 영역 최소 = (10, 20) - 20 / 4 - AA 여유 1).
     const uint32 vertex = bench.batch.Indices()[bench.batch.Commands()[0].firstIndex];
-    CHECK(bench.batch.Vertices()[vertex].position == Vec2(35, 20));
+    CHECK(bench.batch.Vertices()[vertex].position == Vec2(34, 19));
 }
 
 // 그룹에 대해 회전한 멤버는 혼자 그린다(다른 멤버는 그룹 명령에 남는다).
@@ -227,6 +227,51 @@ TEST(UiFramework_GlassSurfaceShapeImageRecordsFieldShape) {
     CHECK(bench.batch.Glass()[0].shapes[0].fieldImage.IsNull());
     CHECK(bench.batch.Glass()[0].shapes[0].cornerRadius == MemberRadius);
     CHECK(bench.batch.Glass()[0].fieldResource.IsNull());
+}
+
+// 셋을 합친 명령은 접기 둘만큼(2 · k/4) 넓히고 AA 여유 1을 더한다(43.10절 3·4). 정점 지역 상자
+// 칸은 넓힌 모서리 위치와 넓히기 전 크기다.
+TEST(UiFramework_GlassGroupThreeMembersGrowTwice) {
+    GroupBench bench;
+    REQUIRE(bench.Setup());
+    auto third = SharedPtr<GlassSurface>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(third);
+    REQUIRE(bench.canvas->TryAddSlot(third.Value(), SlotAt({130, 20, 40, 30})));
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.batch.Glass().Size() == 1);
+    REQUIRE(bench.batch.Glass()[0].shapeCount == 3);
+    const uint32 vertex = bench.batch.Indices()[bench.batch.Commands()[0].firstIndex];
+    const DrawVertex& corner = bench.batch.Vertices()[vertex];
+    // 합집합 (10, 20)-(170, 50)을 10 넓히고 1을 더한다.
+    CHECK(corner.position == Vec2(-1, 9));
+    CHECK(corner.color == LinearColor(-1, 9, 180, 50));
+}
+
+// 유리 판 안의 유리는 바깥 그룹에 합치지 않고 혼자 그린다(43.10절 6).
+TEST(UiFramework_GlassSurfaceInsideSurfaceDrawsAlone) {
+    GroupBench bench;
+    REQUIRE(bench.Setup());
+    auto inner = SharedPtr<GlassSurface>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(inner);
+    REQUIRE(bench.first->TryAddChild(inner.Value()));
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.batch.Glass().Size() == 2);
+    CHECK(bench.batch.Glass()[0].shapeCount == 2);
+    CHECK(bench.batch.Glass()[1].shapeCount == 1);
+    CHECK(bench.batch.Glass()[1].style == GlassStyle{});
+}
+
+// 풀 수 없는 모양 이미지(모르는 키)는 그 멤버만 그리지 않고 창 그리기는 성공한다(43.10절 11).
+TEST(UiFramework_GlassSurfaceUnknownShapeImageSkipsOnlyItself) {
+    GroupFieldResolver resolver;
+    GroupBench bench;
+    REQUIRE(bench.Setup());
+    bench.app.SetVectorImageResolver(&resolver);
+    REQUIRE(bench.first->SetShapeImage(VectorImageKey::FromPath("Test/Missing")));
+    REQUIRE(bench.Paint());
+    REQUIRE(bench.batch.Glass().Size() == 1);
+    REQUIRE(bench.batch.Glass()[0].shapeCount == 1);
+    CHECK(bench.batch.Glass()[0].shapes[0].rect == RectBox(SecondMemberRect));
 }
 
 } // namespace rocks::ui

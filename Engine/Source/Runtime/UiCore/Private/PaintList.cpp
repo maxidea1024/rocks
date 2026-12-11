@@ -516,9 +516,10 @@ Result<GlassShapeField> TextureGlassField(const GlassShape& shape) noexcept {
     field.resource = texture.texture;
     field.uv = {{spread / total.x, spread / total.y},
                 {(spread + content.x) / total.x, (spread + content.y) / total.y}};
-    field.distanceScale = 0.5f * (size.x / content.x + size.y / content.y);
+    // 늘린 rect는 축마다 배율이 다르다(43.10절 7).
+    field.distanceScale = {size.x / content.x, size.y / content.y};
     field.spreadPixels = spread;
-    if (!math::IsFinite(field.distanceScale)) {
+    if (!field.distanceScale.IsFinite()) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -606,29 +607,33 @@ Result<GlassShapeField> PaintList::ResolveGlassField(const GlassPaint& paint) no
         return ResultType::Failure(ErrorCode::Unsupported);
     }
 
-    // 화소 크기는 벡터 brush와 같다(rect 크기 x 공간 render 두 열 길이, 반올림).
+    // 그린 화소 크기는 벡터 brush와 같다(rect 크기 x 공간 render 두 열 길이, 반올림). 아래에서
+    // 단위로 올린다.
     const AffineTransform2D& render = paint.space.render;
     const float scaleX = math::Sqrt(render.m00 * render.m00 + render.m10 * render.m10);
     const float scaleY = math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11);
     const Vec2 size = shape.rect.Size();
     const float drawnWidth = size.x * scaleX;
     const float drawnHeight = size.y * scaleY;
-    const GlassStyle& style = paint.style;
-    const float reach =
-        math::Max(style.bezelWidth, math::Max(style.rimWidth, style.mergeDistance)) *
-        math::Max(scaleX, scaleY);
+    const float reach = paint.style.mergeDistance * math::Max(scaleX, scaleY);
     if (!math::IsFinite(drawnWidth) || !math::IsFinite(drawnHeight) || !math::IsFinite(reach)) {
         return ResultType::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 안쪽은 턱·띠 폭만큼, 바깥은 합칠 거리만큼 거리가 정확해야 한다(43.8절 4).
+    // 안쪽 거리는 그림 전체에서 정확하고, 띠는 바깥(합칠 거리·안티에일리어싱)만 담는다(43.10절 9).
     const uint32 spread = static_cast<uint32>(
         math::Clamp(math::Ceil(reach) + static_cast<float>(GlassFieldSpreadMarginPixels),
                     static_cast<float>(MinGlassFieldSpreadPixels),
                     static_cast<float>(MaxGlassFieldSpreadPixels)));
+    // 화소 크기는 GlassFieldSizeStepPixels 배수로 올린다(43.10절 8 — 크기 애니메이션이 프레임마다
+    // 거리장을 새로 만들지 않게).
     const float limit = static_cast<float>(MaxVectorImagePixels - 2 * spread);
-    const float width = math::Clamp(math::Round(drawnWidth), 1.0f, limit);
-    const float height = math::Clamp(math::Round(drawnHeight), 1.0f, limit);
+    const float step = static_cast<float>(GlassFieldSizeStepPixels);
+    const auto quantize = [&](float drawn) noexcept {
+        return math::Clamp(math::Ceil(math::Round(drawn) / step) * step, step, limit);
+    };
+    const float width = quantize(drawnWidth);
+    const float height = quantize(drawnHeight);
     auto resolved = vectorImages_->ResolveDistanceField(
         shape.fieldImage, static_cast<uint32>(width), static_cast<uint32>(height), spread);
     if (!resolved) {
@@ -638,7 +643,7 @@ Result<GlassShapeField> PaintList::ResolveGlassField(const GlassPaint& paint) no
     GlassShapeField field;
     field.resource = resolved.Value().resource;
     field.uv = resolved.Value().uv;
-    field.distanceScale = 0.5f * (size.x / width + size.y / height);
+    field.distanceScale = {size.x / width, size.y / height};
     field.spreadPixels = static_cast<float>(resolved.Value().spreadPixels);
     return ResultType::Success(field);
 }
