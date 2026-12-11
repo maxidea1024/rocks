@@ -41,8 +41,9 @@ bool Append(Array<uint8>& out, const void* bytes, usize size) noexcept {
 }
 
 // tile 하나를 쓴다: link 영역을 빼고 다각형 firstLink를 0으로 둔 데이터다(link는 addTile이 이웃
-// 순서·salt로 채운다 — Detour 데이터 배치는 dtNavMesh::addTile과 같다).
-bool AppendTile(const dtMeshTile& tile, Array<uint8>& out) noexcept {
+// 순서·salt로 채운다 — Detour 데이터 배치는 dtNavMesh::addTile과 같다). 실패: CorruptData(배치가
+// tile 데이터 크기를 넘음), OutOfMemory.
+Result<void> AppendTile(const dtMeshTile& tile, Array<uint8>& out) noexcept {
     const dtMeshHeader& header = *tile.header;
     const usize headerSize = static_cast<usize>(dtAlign4(sizeof(dtMeshHeader)));
     const usize vertsSize = static_cast<usize>(dtAlign4(sizeof(float) * 3 * header.vertCount));
@@ -51,7 +52,7 @@ bool AppendTile(const dtMeshTile& tile, Array<uint8>& out) noexcept {
     const usize dataSize = static_cast<usize>(tile.dataSize);
     const usize restStart = headerSize + vertsSize + polysSize + linksSize;
     if (restStart > dataSize) {
-        return false;
+        return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
     const uint32 size = static_cast<uint32>(dataSize - linksSize);
@@ -61,7 +62,7 @@ bool AppendTile(const dtMeshTile& tile, Array<uint8>& out) noexcept {
     }
 
     if (!Append(out, prefix, TileSizeBytes) || !Append(out, tile.data, headerSize + vertsSize)) {
-        return false;
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     const uint8* polys = tile.data + headerSize + vertsSize;
@@ -70,13 +71,17 @@ bool AppendTile(const dtMeshTile& tile, Array<uint8>& out) noexcept {
         memcpy(&poly, polys + static_cast<usize>(i) * sizeof(dtPoly), sizeof(dtPoly));
         poly.firstLink = 0;
         if (!Append(out, &poly, sizeof(dtPoly))) {
-            return false;
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
     const usize polyBytes = sizeof(dtPoly) * static_cast<usize>(header.polyCount);
-    return Append(out, polys + polyBytes, polysSize - polyBytes) &&
-           Append(out, tile.data + restStart, dataSize - restStart);
+    if (!Append(out, polys + polyBytes, polysSize - polyBytes) ||
+        !Append(out, tile.data + restStart, dataSize - restStart)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace
@@ -104,9 +109,9 @@ Result<void> AppendTileBytes(const NavMesh& navMesh, Array<uint8>& out) noexcept
     algo::Sort(slots.View(), &SlotBefore);
     const usize before = out.Size();
     for (const TileSlot& entry : slots) {
-        if (!AppendTile(*mesh.getTile(entry.slot), out)) {
+        if (Result<void> appended = AppendTile(*mesh.getTile(entry.slot), out); !appended) {
             (void)out.TryResize(before);
-            return Result<void>::Failure(ErrorCode::OutOfMemory);
+            return appended;
         }
     }
 
