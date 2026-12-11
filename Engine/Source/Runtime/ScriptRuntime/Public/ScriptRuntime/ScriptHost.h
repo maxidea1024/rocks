@@ -639,6 +639,9 @@ private:
         ScriptLanguageCall language = nullptr;
         void* provider = nullptr;
         uint64 providerValue = 0;
+        // Field: 값이 태그 저장 값이면 그 종류다(script_tags::TagValueKind — 0은 아님, 22.5절
+        // a2-D2).
+        uint8 tagValue = 0;
     };
 
     // 엔진 struct 하나의 host 배치다(멤버는 structMembers_[firstMember, +memberCount)). defaults는
@@ -708,6 +711,10 @@ private:
         // 대조한 것, null은 빈 컨테이너).
         bool containerWrite = false;
         const sparks::VmBuffer* container = nullptr;
+        // 태그 값 쓰기(22.5절 a2-D3 — script_tags::TagValueKind, 0은 아님)와 그 저장 id다(Tag는
+        // tags[0] 하나, TagSet은 명시 태그 번호 순).
+        uint8 tagWrite = 0;
+        Span<const Guid> tags;
     };
 
     // 창의 bank별 다음 자리다(인자는 bank마다 앞에서부터 — SparksVm 6.2절, 수신자는 Ref 0번).
@@ -938,6 +945,46 @@ private:
     static bool BuiltinLanguageFunction(StringView name, ScriptLanguageBind& bind,
                                         ScriptLanguageCall& call) noexcept;
 
+    // ---- 엔진 태그 값(22.5절 EI5a2 — ScriptHostTagValues.cpp) ----
+    // 태그 값을 쓰는 묶음의 준비다: 사전과 저장 struct 멤버 FieldId(Tag::id·TagSet::tags)를
+    // 확인한다. 실패는 why(사유)와 오류다(사전 없음 WrongContext, 타입 미등록 NotFound).
+    Result<void> PrepareTagValues(const char*& why) noexcept;
+    // 엔진 → VM `Tag?`: 빈 Guid는 없음, 사전에 없는 Guid도 없음이고 member 이름으로 Warning을
+    // 남긴다. slots는 TagSlots개(있음 표지·이름 번호)다.
+    void TagSlotsOf(Guid id, StringView member, uint64* slots) const noexcept;
+    // 엔진 → VM `TagSet`: 빈·모르는 id를 빼고(뺀 수를 Warning으로) 정렬·중복 제거한 버퍼다(비면
+    // null). 할당 실패는 OutOfMemory다.
+    Result<sparks::VmBuffer*> TagSetOf(sparks::VmExecution& execution, Span<const Guid> ids,
+                                       StringView member) noexcept;
+    // VM → 엔진 `Tag?`: 없음은 빈 Guid다. 번호가 이 사전 밖이면 거짓이다(계약 위반 — 원인 로그).
+    bool GuidOfTagSlots(const uint64* slots, StringView member, Guid& out) const noexcept;
+    // VM → 엔진 `TagSet`: 명시 태그 번호 순 저장 id다. 버퍼 종류·번호가 맞지 않으면
+    // InvalidArgument(원인 로그), 할당 실패는 OutOfMemory다.
+    Result<void> GuidsOfTagSet(const sparks::VmBuffer* buffer, StringView member,
+                               Array<Guid>& out) noexcept;
+    // source의 경로 steps[0, count)에 있는 태그 저장 값을 읽고 쓴다(steps는 MaxPropertyPathSteps
+    // 칸 — 뒤 두 칸을 멤버 단계로 쓴다).
+    Result<Guid> ReadTagAt(const PathTarget& source, PathStep* steps, usize count) noexcept;
+    Result<void> ReadTagSetAt(const PathTarget& source, PathStep* steps, usize count,
+                              Array<Guid>& out) noexcept;
+    Result<void> WriteTagAt(const PathTarget& target, PathStep* steps, usize count,
+                            Guid id) noexcept;
+    Result<void> WriteTagSetAt(const PathTarget& target, PathStep* steps, usize count,
+                               Span<const Guid> ids) noexcept;
+    // 태그 값 필드 읽기·쓰기(GETF·SETF — 쓰기는 상자 하나에 쓴 뒤 setter 한 번 또는 자리 교환,
+    // 수학 미러와 같은 CommitAggregate)다.
+    sparks::VmFaultKind GetTagField(sparks::VmHostCall& call, const Binding& binding,
+                                    ObjectHandle object) noexcept;
+    sparks::VmFaultKind WriteTagField(sparks::VmHostCall& call, const Binding& binding,
+                                      const PathTarget& target) noexcept;
+    // native 인자 index(태그 값)를 창에서 칸(Prepare가 기본값으로 만든 struct)에 쓰고, 결과 칸의
+    // 태그 값을 결과 창 0번에 쓴다.
+    sparks::VmFaultKind SetTagArgument(sparks::VmHostCall& call, const Binding& binding,
+                                       FunctionCall& invocation, usize index,
+                                       WindowCursor& cursor) noexcept;
+    sparks::VmFaultKind WriteTagResult(sparks::VmHostCall& call, const Binding& binding,
+                                       const FunctionCall& invocation) noexcept;
+
     Allocator* allocator_;
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
@@ -1012,6 +1059,9 @@ private:
     Array<LiteralProviderEntry> literalProviders_;
     Array<LanguageFunctionEntry> languageFunctions_;
     const tags::TagDictionary* tags_ = nullptr;
+    // 태그 저장 struct의 멤버 FieldId다(PrepareTagValues가 처음 채운다 — 22.5절 a2-D2).
+    Guid tagIdField_{};
+    Guid tagSetTagsField_{};
 };
 
 } // namespace rocks

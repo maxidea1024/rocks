@@ -1426,7 +1426,7 @@ Core 커밋(B9b1·B9c1·B9f1·B9i1)은 다른 단계와 독립이라 먼저 해�
 | A5 | 숨김 열거자 → InvalidSetting | B9i3 | AS 435행 |
 | A6 | 검증 보고 출력(선택 — JsonWriter 직접 출력도 된다) | B9i4 | AS 1절 A6 |
 | (World) | 부착 계층 영속화 재검토(결정 21), 외부 객체 패키지의 weak import | B9d1 | RF 1023행 |
-| (Sparks) | `T?`(같은 저장 단위 안 weak)·`Map`·`Set`·`Class<T>`·`@tableRow`(`OrderedMap<Name, InstancedStruct<>>`), Tag → Name, TagSet → `OrderedSet<Name>`, `Row<T>` → Name(`Tag?`·`Row<T>?`는 None Name — Optional<Name>을 쓰지 않는다, SL 19절 SD19) | B9c·B9d·B9e·B9f·B9j | SL 311·481-484·495·1090·1115행 |
+| (Sparks) | `T?`(같은 저장 단위 안 weak)·`Map`·`Set`·`Class<T>`·`@tableRow`(`OrderedMap<Name, InstancedStruct<>>`), Tag → `tags::Tag`, TagSet → `tags::TagSet`(ScriptRuntime 18장 22.5절 — `Tag?`는 빈 `tags::Tag`), `Row<T>` → Name(`Row<T>?`는 None Name — Optional<Name>을 쓰지 않는다, SL 19절 SD19) | B9c·B9d·B9e·B9f·B9j | SL 311·481-484·495·1090·1115행 |
 | (UI) | CU4 map key 경로(인코딩 가능한 key 단계), CU8 Text(DeepClone) | B9f3·B9l | UI 7절 CU4·CU8 행 |
 | (Prefab) | override 단위 정규화(`OverridePaths` — Map·Set은 기록기가 key 단위를 직접 추출), 대입 묶음·분리 경로로 `ApplyPathWire`, decode 정책 `skippedFlags`(복제 제외 필드 건너뛰기) | B9i·B9h1 | [Prefab](Prefab/03-ArchetypeSpawnOverride.ko.md) 3.3·3.5절(PF2·PF4) |
 
@@ -1560,7 +1560,7 @@ U5의 Deprecated 저장 범위: UE의 저장 불가 판정은 패키지 저장 �
 | AS | 13절(571-600행) | 타입 도구 이름, `--unset`·`--erase` 목록 옵션, Map `k:v`(첫 `:`), Flags `+`, key 경로 문법, escape 표, asset-info 출력(`<경로>=<값>`·`--json`·`--all`) |
 | SL | 20·482-484행 | 컨테이너 = OrderedMap·OrderedSet, `Class<T>` = ClassRef, 타입 도구 이름, 키 제한(실수 키 불가) |
 | SL | 24·213·495행 | 객체 `T?` 필드 = 같은 저장 단위 안 WeakObjectRef, 셀 사이는 World 영속 참조 |
-| SL | 1115·1198행 | 저장 가능 타입의 C++ 대응(Tag → Name, TagSet → OrderedSet<Name>, Row<T> → Name, `?`는 None) |
+| SL | 1115·1198행 | 저장 가능 타입의 C++ 대응(Tag → `tags::Tag`, TagSet → `tags::TagSet`, Row<T> → Name, `?`는 None·빈 Tag) |
 | UI | 7절 CU8 행 | 낡은 "bool·정수·실수·Guid·String·ObjectRef만" 서술 정정 — 반영 완료(UI 초안 2.0의 CU8 행이 이미 고친 서술이다) |
 | UI | 7절 CU4 행 | map key 경로는 B9f3(인코딩 가능한 key 단계) |
 | EIP | 2.3절(133-139행) | authoring LocalTransform은 `Transform`(혼합 — 2026-11-17부터 모든 성분 double), Transform3f·Transform3d는 같은 실패 규약의 단일 정밀도 값 타입 |

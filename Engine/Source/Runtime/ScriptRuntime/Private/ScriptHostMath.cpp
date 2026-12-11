@@ -1,6 +1,7 @@
 #include <ScriptRuntime/ScriptHost.h>
 
 #include "ScriptMath.h"
+#include "ScriptTagValues.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
@@ -257,7 +258,14 @@ Result<void> ScriptHost::WriteAggregate(const PathTarget& target, const Binding&
                                 : PathEmplaceOptional(*registry_, access_, target, topPath);
     }
 
-    if (written && source.math != nullptr) {
+    if (written && source.tagWrite != 0) {
+        // 태그 저장 값(18장 22.5절 a2-D3): Tag는 id 하나, TagSet은 비운 뒤 원소마다.
+        PathStep steps[MaxPropertyPathSteps];
+        steps[0] = top;
+        written = source.tagWrite == static_cast<uint8>(script_tags::TagValueKind::Tag)
+                      ? WriteTagAt(target, steps, 1, source.tags[0])
+                      : WriteTagSetAt(target, steps, 1, source.tags);
+    } else if (written && source.math != nullptr) {
         const script_math::MathMirror& mirror = *binding.mirror;
         auto ids = MathLeafIds(mirror);
         written = ids ? Result<void>::Success() : Result<void>::Failure(ids.Error());

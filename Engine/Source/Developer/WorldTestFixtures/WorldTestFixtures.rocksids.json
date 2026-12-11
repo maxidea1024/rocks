@@ -1237,6 +1237,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::marker",
+      "id": "a3b5623ce8e44c269bfca86648999631",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::mixed",
+      "id": "86f53b9f6400484bbea82fdd59d29db3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::received",
+      "id": "37eec7eb471f4402b3bbcc103aab67c4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::stray",
+      "id": "aa92500c0fe84879a16f97cdc429113a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::traits",
+      "id": "9d0ebad637f642d881ea3777bad8fc00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SubobjectLogicComponent::level",
       "id": "28d8a168f3bd4366b741d53769ba9437",
       "aliases": [],
@@ -1267,6 +1302,34 @@
       "kind": "function",
       "name": "rocks::world_fixture::PrefabEventComponent::Add",
       "id": "48c27324244a4a65a6fb8aa70099f95d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::ScriptTagActor::Echo",
+      "id": "6cbe0d2d0eb74780bacceb4df785ac74",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::ScriptTagActor::Fill",
+      "id": "ca71622dd09e4affb6b723492bf810c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::ScriptTagActor::Snapshot",
+      "id": "e9b70b7545bd4e9084c9a1b3d0c2097e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::world_fixture::ScriptTagActor::Take",
+      "id": "376c9a5199d849ffbe6567fd2321e8d9",
       "aliases": [],
       "retired": false
     },
@@ -1701,6 +1764,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::SaveWeakPlacement",
       "id": "f1ae8ee866e0408bad4bd1e27ac35736",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ScriptTagActor",
+      "id": "31694254d79f4c0cbfb9465ca18b2c68",
       "aliases": [],
       "retired": false
     },
