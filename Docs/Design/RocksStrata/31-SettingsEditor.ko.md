@@ -188,7 +188,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | ST5g1 | Core: `GetSettingsTypes`·`ClearPath`·`Json5Edit` — 끝(6e39f194d·ST5g1b, 2026-12-11) | Foundation(`Config_ClearPath*` 5·`Config_GetSettingsTypesInRegistrationOrder`·`Config_UserClearPathRevealsProjectAndSaves`)·CoreFoundation(`Json5Edit_*` 4) |
 | ST5g2 | Inspector: InstancedStruct FlattenStruct·MetaCompiler 검사, 원본 다름·되돌리기 hook — 끝(2026-12-11) | EditorTests(`InspectorInstanced_FlattenRows`·`InspectorDefaults_Provider`)·meta(`Meta.EditorFlattenStructAcceptsStructs`) |
 | ST5g3a | Core 보강(`SettingsTypeInfo::schema`·`ProjectDirectory`·`UserConfigDirectory` export), SettingsEditor 모듈 뼈대(빌드·Strata·EditorTests 등록), `SettingsSectionDesc`·카탈로그, 시험 설정 struct — 끝(75f58b9d6·d6b2b0b0c) | EditorTests(카탈로그), Foundation(`Config_GetSettingsTypes*`) |
-| ST5g3b | 대리 객체·설정 문서·층별 쓰기·되돌리기 hook·바깥 변경·세션, 원자 쓰기 Core 이동 | EditorTests(31.5 설정 문서 항목) |
+| ST5g3b | 대리 객체·설정 문서·층별 쓰기·되돌리기 hook·바깥 변경·세션, 원자 쓰기 Core 이동 — 끝(6f8fff81d·89b7804a5) | EditorTests(`SettingsSession_*` 9) |
 | ST5g3c | 형식 등록부(`SettingsTypes` — 로더 등록기, 모듈이 로더를 받는 자리와 함께), `PanelContext` settings·modules, 셸 프레임 Sync, Strata hot reload | EditorTests(셸 Sync), Strata 빌드 |
 | ST5g4 | 패널 둘·Edit 메뉴·절 머리·재시작 알림, `InspectorUserSettings`를 Editor 설정으로(STD137), self-test·캡처 | self-test, snapshot |
 
@@ -203,3 +203,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 5 | 2026-12-11 | ST5g3a 구현 기록(SettingsTypeInfo::schema·ProjectDirectory·UserConfigDirectory export, TypeDisplayName 공용화, 모듈 뼈대·카탈로그), ST5g3b 세부 10(쓰기 시점·Flush·바깥 변경·실패 처리), InstancedStruct::Data |
 | 6 | 2026-12-11 | 세부 9 정정: 끌기 확정 Finalized는 끌기 수 1에서 오므로 쓰기는 끌기 수를 보지 않음(비교 기반), 쓰는 필드 범위, 다름·되돌리기 hook 단위(31.6) |
 | 7 | 2026-12-11 | 원자 쓰기 `WriteFileAtomically`를 AssetDatabase에서 Core로 옮김(Config 사용자 저장의 자체 구현과 합침 — 중복 공용 함수 금지), 형식 등록부(`SettingsTypes`)를 ST5g3c로 옮김(로더를 받는 자리와 함께) |
+| 8 | 2026-12-11 | ST5g3b 구현 기록: `SettingsSession`(맨 위 멤버 compact JSON 비교 → `SettingsTarget` 쓰기, 실패·바깥 변경은 다시 읽기 대기 → `Flush`), `SettingsDocument`(늦게 만드는 대리 객체, `CheckEdit` 규칙), `SettingsTarget`(사용자 층·프로젝트 파일 Json5Edit), 시험 9 |
