@@ -7,6 +7,7 @@
 #include <Navigation/NavAgentConfig.h>
 #include <Navigation/NavAgentSelection.h>
 #include <Navigation/NavAreaDefinition.h>
+#include <Navigation/NavRuntimeGeneration.h>
 #include <World/Navigation/NavAgentProperties.h>
 
 namespace rocks {
@@ -31,6 +32,11 @@ struct NavigationSettings {
     // (Null·Obstacle·LowHeight·Default)은 늘 있다.
     ROCKS_PROPERTY(Edit, Category = "Areas", ElementTitle = "name")
     Array<NavAreaDefinition> areas;
+    // 실행 중 갱신 방식이다(UE ARecastNavMesh::RuntimeGeneration — 기본 Static. Editor World는 늘
+    // Dynamic).
+    ROCKS_PROPERTY(Edit, Category = "Generation",
+                   Help = "How the navmesh follows world changes while the game runs.")
+    NavRuntimeGeneration runtimeGeneration = NavRuntimeGeneration::Static;
 
     // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다).
     // 오류(InvalidArgument — Warning을 남긴다): agent가 둘 이상인데 이름이 빔, 이름 겹침,

@@ -224,7 +224,20 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
     // 펼치기처럼 비우고 진단한다.
     params.clearUnmatchedEntities = true;
     PrefabWorld& prefabs = placements.Prefabs();
-    auto spawned = lease.IsValid()
+
+    // 추가 중첩이 있으면 기준 위에 층을 붙인 층 원형으로 spawn한다(15.29.15절).
+    SharedPtr<const PrefabArchetype> layered;
+    if (HasNestedInstance(overrides)) {
+        auto made = MakePlacementLayeredArchetype(placements, archetype, overrides, failure);
+        if (!made) {
+            return OpenForward(failure, made.Error(), asset);
+        }
+
+        layered = Move(made.Value());
+    }
+
+    auto spawned = layered ? SpawnPrefabArchetype(prefabs, layered, params, {}, nullptr, failure)
+                   : lease.IsValid()
                        ? SpawnPrefab(prefabs, lease, params, failure)
                        : SpawnPrefabArchetype(prefabs, archetype, params, {}, nullptr, failure);
     if (!spawned) {
@@ -340,20 +353,8 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         }
     }
 
-    // 2. 추가 중첩(층 인스턴스)은 PF6e3에서 연다.
-    bool addedNested = HasNestedInstance(copied.overrides);
-    for (const PrefabPlacement& nested : copied.nested) {
-        addedNested = addedNested || HasNestedInstance(nested.overrides);
-    }
-
-    if (addedNested) {
-        Log::Error(LogPrefabEditSession,
-                   "Prefab {Prefab} holds added nested prefab instances; added nested prefab "
-                   "instances open with PF6e3",
-                   asset.value);
-        return OpenFail(failure, ErrorCode::Unsupported, asset);
-    }
-
+    // 2. 추가 중첩(층 인스턴스)은 층 원형으로 연다(15.29.15절 — variant는 OpenVariant, 중첩은
+    // SpawnPrefabPlacement가 만든다).
     // 3. variant(본문·nested 없음 — 모양 규칙): 기준 원형을 이 prefab의 overrides로 추적 spawn한다.
     if (!copied.base.IsNull()) {
         return OpenVariant(input, copied, out, failure);

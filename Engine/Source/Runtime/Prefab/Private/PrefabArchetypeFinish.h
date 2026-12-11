@@ -15,7 +15,8 @@ namespace rocks {
 struct PrefabArchetypeParts {
     explicit PrefabArchetypeParts(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
-          judged(allocator), nodePaths(allocator), paths(allocator), issues(allocator) {
+          judged(allocator), nodePaths(allocator), paths(allocator), issues(allocator),
+          layered(allocator) {
     }
 
     AssetId asset{};
@@ -32,6 +33,8 @@ struct PrefabArchetypeParts {
     // 경로 표다(비면 빈 경로 하나 — 평범한 원형). 있으면 0번이 빈 경로여야 한다.
     Array<PrefabArchetypePath> paths;
     Array<PrefabArchetypeIssue> issues;
+    // 편집기 층 원형 표다(평범한 원형·펼친 원형은 빈다 — 15.29.15절).
+    Array<PrefabLayeredNested> layered;
     // 펼친 층 원형 하나라도 기본값 지문이 달랐는지다(15.17절).
     bool layerChangedDefaults = false;
 };

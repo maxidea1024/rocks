@@ -151,7 +151,8 @@ struct PrefabEditOpenInput {
 // input.asset 프리팹을 편집 World에 열고 out을 채운다(15.29.10절): out을 비우고, 편집 World·편집기
 // 구성인지 본 뒤 패키지를 열어 대표 PrefabAsset의 구성 모양을 보고(ValidatePrefabComposition
 // Loaded) 해석 입력을 복사한 뒤, variant(base 있음)면 기준 원형을 placements.Archetypes()로 얻어 이
-// prefab의 overrides로 추적 spawn하고(instanceGuid = PrefabVariantEditGuid(asset), 원점·부착 없음,
+// prefab의 overrides로 추적 spawn하고(overrides에 추가 중첩이 있으면 그 층 원형으로 — 15.29.15절,
+// instanceGuid = PrefabVariantEditGuid(asset), 원점·부착 없음,
 // 지운 기준 노드를 가리키던 SoftEntityId는 비우고 진단 — 세션 Variant()·Base()) 끝낸다. 아니면 중첩
 // 배치마다 SpawnPrefabPlacement(추적 — instanceGuid = 중첩 NodeGuid, 앵커 = 중첩 transform)하고,
 // 본문이 있으면 구성 칸을 뺀 본문 원형을 해석해(캐시에 넣지 않는다) PlacePrefabArchetype으로 놓으며
@@ -166,9 +167,9 @@ struct PrefabEditOpenInput {
 // 오류(failure 진단): set·placements null·asset 0·level null InvalidArgument, 편집 World·편집기
 // 구성이 아님 Unsupported(Error 로그), 패키지 열기 오류, 대표 객체 없음·패키지 읽기 오류(Error
 // 로그), 대표 객체가 PrefabAsset 아님 TypeMismatch(Error 로그), ValidatePrefabComposition의 오류,
-// CopyPrefabArchetypeInput의 오류, NestedInstance 추가 노드가 있음 Unsupported(PF6e3 전 — Error
-// 로그), variant 기준 원형 공급 오류(resolve 오류 그대로, null 원형·다른 에셋의 원형
-// InvalidArgument), variant spawn 오류(SpawnPrefab·SpawnPrefabArchetype — 같은 열쇠 AlreadyExists
+// CopyPrefabArchetypeInput의 오류, variant 기준 원형 공급 오류(resolve 오류 그대로, null 원형·다른
+// 에셋의 원형 InvalidArgument), 추가 중첩(NestedInstance)이 있는 variant·중첩의 층 원형 오류
+// (MakePlacementLayeredArchetype — G prefab 공급·층 계약·깊이), variant spawn 오류(SpawnPrefab·SpawnPrefabArchetype — 같은 열쇠 AlreadyExists
 // 등), SpawnPrefabPlacement의 오류(같은 열쇠의 추적 인스턴스 AlreadyExists 등), 본문 키·해석
 // 오류(ComputePrefabResolvedRevision·
 // ResolvePrefabArchetype), OpenPrefabForEditing·PlacePrefabArchetype의 오류(같은 Entity

@@ -8,6 +8,7 @@
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
 #include <World/Lights/LightingChannels.h>
+#include <World/Navigation/NavElementChange.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyGeometry.h>
 #include <Collision/BodyMaterial.h>
@@ -433,16 +434,45 @@ public:
         return canEverAffectNavigation_;
     }
 
-    // 렌더와 무관하므로 렌더 상태를 건드리지 않는다. 관여가 바뀐 navmesh 갱신은 NV4다(UE
-    // UpdateNavigationData).
+    // 렌더와 무관하므로 렌더 상태를 건드리지 않는다. 바뀌면 navigation system에 DataChanged를
+    // 알린다(UE SetCanEverAffectNavigation → UpdateNavigationData).
     void SetCanEverAffectNavigation(bool affect) noexcept {
-        canEverAffectNavigation_ = affect;
+        if (canEverAffectNavigation_ != affect) {
+            canEverAffectNavigation_ = affect;
+            NotifyNavigationDataChanged();
+        }
     }
+
+    // navigation system이 이 Primitive를 따라가는지다(2.5절 NV4 — UE bNavigationRelevant의 등록
+    // 뒤 값). 참이면 이동마다 NavElementChange::Moved를 받는다. navigation system만 켜고 끈다
+    // (OnNavigationElementChanged 안). 등록을 풀면 World가 끈다. 저장하지 않는다. 표지는 등록 때
+    // 정해지므로 navigation system은 Primitive 등록 전(World Initialize — subsystem)에 꽂는다. 뒤에
+    // 꽂거나 빼면 이미 등록된 Primitive의 표지는 맞지 않는다(NV4a3 색인 채우기가 다시 맞춘다).
+    bool IsNavigationTracked() const noexcept {
+        return navigationTracked_;
+    }
+
+    void SetNavigationTracked(bool tracked) noexcept {
+        navigationTracked_ = tracked;
+    }
+
+    // 수집 결과를 바꿀 수 있는 값이 바뀌었음을 navigation system에 알린다(2.5절 NV4
+    // NavElementChange::DataChanged — 형상 크기·메시 읽기 끝·충돌 설정 등). 관여 여부와 관계없이
+    // 보낸다(받는 쪽이 관여를 다시 본다). 등록 전이거나 navigation system이 없으면 아무것도 하지
+    // 않는다. 파생·소유 Actor가 자기 navigation 값(NavModifierVolume area 등)을 바꿀 때 부른다.
+    void NotifyNavigationDataChanged() noexcept;
 
     // navmesh 수집 대상인지다(UE IsNavigationRelevant — PrimitiveComponent.cpp:3672–3687):
     // canEverAffectNavigation이 참이고, 실효 충돌에 질의가 있고, Pawn 또는 Vehicle 응답이
     // Block이다. World 장부 밖이면 거짓이다.
     virtual bool IsNavigationRelevant() const noexcept;
+
+    // 형상 대신 area modifier를 내는 동적 장애물인지다(ShapeComponent::IsDynamicObstacle —
+    // navigation system이 형상과 장애물을 다른 dirty 표지로 나눈다, Navigation 2.5절). 기본은
+    // 거짓이다.
+    virtual bool IsNavigationObstacle() const noexcept {
+        return false;
+    }
 
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
     StringView CollisionProfileName() const noexcept;
@@ -1181,10 +1211,6 @@ protected:
                    Help = "Whether the primitive can ever affect navigation mesh generation.")
     bool canEverAffectNavigation_ = false;
 
-    // 관여 Primitive의 충돌 형상이 바뀌었음을 World 내비게이션 접점에 알린다(4.6절 NV2a — 형상
-    // 크기 바뀜과 메시 읽기 끝). 관여가 아니거나 접점이 없으면 아무것도 하지 않는다.
-    void NotifyNavigationGeometryChanged() noexcept;
-
 protected:
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE
     // UStaticMeshComponent::SetCollisionProfileName이 bUseDefaultCollision을 끄는 것, EngineRuntime
@@ -1490,6 +1516,9 @@ private:
     // 충돌 값이 바뀐 뒤 부른다(2.3.1절): NoCollision 경계를 넘으면 body를 그 자리에서 만들거나
     // 지우고 (RecreateSystemStateNow), 아니면 body 필터만 바꾼다.
     void UpdateBodyCollision() noexcept;
+    // navigation system에 바뀜을 보낸다(2.5절 NV4 — Registered·Unregistered는 등록 표지가 서기
+    // 전·내려간 뒤에도 보낸다. Moved는 navigationTracked일 때만).
+    void SendNavigationElementChange(NavElementChange change) noexcept;
 
     // 실효 값을 편집해 바뀌면 "Custom"으로 옮긴다(위 네 setter의 공통 경로).
     template <class Edit>
@@ -1532,6 +1561,8 @@ private:
     ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;
     // ApplyPhysicsTransform 안이다(OnTransformUpdated가 body로 되돌려 보내지 않는다).
     ROCKS_NATIVE() bool applyingPhysicsResult_ = false;
+    // navigation system이 따라간다(IsNavigationTracked — 실행 상태).
+    ROCKS_NATIVE() bool navigationTracked_ = false;
     // 이동 sweep 무시 목록이다(UE MoveIgnoreActors·MoveIgnoreComponents — Transient).
     ROCKS_NATIVE() Array<ObjectHandle> moveIgnoreActors_;
     ROCKS_NATIVE() Array<ObjectHandle> moveIgnoreComponents_;

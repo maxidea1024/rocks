@@ -60,6 +60,30 @@ Result<void> FieldHandle::ClassChoices(Array<InspectorTypeChoice>& out) const no
     return source_->ClassChoices(key_, out);
 }
 
+Result<void> FieldHandle::ObjectChoices(Array<InspectorObjectChoice>& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ObjectChoices(key_, out);
+}
+
+Result<ObjectHandle> FieldHandle::SelectedObject() const noexcept {
+    if (source_ == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->SelectedObject(key_);
+}
+
+Result<CommandResult> FieldHandle::SelectReferenced() const noexcept {
+    if (source_ == nullptr) {
+        return Result<CommandResult>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->SelectReferenced(key_);
+}
+
 bool FieldHandle::IsEditable() const noexcept {
     return source_ != nullptr && source_->CanWrite(key_);
 }

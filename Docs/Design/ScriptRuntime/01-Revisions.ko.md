@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 116(2026-12-11): EI3f f2b 상세·구현(15장 19.5·19.6절 — service 목록, 등록 검사, 만들기·관찰자·Start·Tick·끝, 시험).
 - 개정 115(2026-12-10): EI3f f2a 구현(15장 19.4절 — 형식 17 service 표지, 컴파일러 표지·`World.Service<T>()` S0411, services 검사를 타입 검사 앞으로).
 - 개정 114(2026-12-10): EI3f f1 구현(15장 19.2절 — host 문맥 종류·설정, ScriptWorldContext·GameStarted, 시험) · f2 결정(19.3절 — 형식 17 service 표지, WorldService 기반·수명·Tick, 제네릭 엔진 함수 규약과 `World.Service<T>()`).
 - 개정 113(2026-12-09): EI3f 설계(15장 19절 — 하위 단계 f1 World 문맥·이벤트, f2 WorldService, f3 물리 hook. Actor 순서는 이미 충족, LevelScript는 엔진 Level 자리가 없어 LevelScript 단계로) · f1 결정(19.1절).

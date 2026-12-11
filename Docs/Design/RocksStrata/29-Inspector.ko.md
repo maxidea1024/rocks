@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 17(2026-12-11 — ST6b3d1 끝, ST6b3d2 상세, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 18(2026-12-11 — ST6b3d1·ST6b3d2 끝, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -184,6 +184,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - 값 칸은 기본 공장(값 종류 ObjectReference·WeakObjectReference — 기본 공장 36개): 가로 상자에 검색 콤보(`SearchableComboBox` — "None"(NoClear면 없음) + 후보 표시 이름), "Use Selected" 단추(아이콘 `Use` — UE "Icons.Use", 툴팁 "Use Selected Object from the Level Editor"), 찾아가기 단추(아이콘 `SelectInViewport` — UE "Icons.SelectInViewport", 툴팁 "Select Object in the viewport")다. 고름은 지금 값이다(다르거나 후보가 아니면 고름 없음 — 클래스 콤보와 같다). 콤보를 펼칠 때마다 후보를 다시 읽는다(UE 메뉴가 펼칠 때 목록을 짓는다 — `SearchableComboBox`에 `onOpening`·`SetOptions`를 더한다). 고르면 `Set`(행 값 종류 그대로, "None"은 null, 제목 "Edit {Name}")이다. Use Selected는 `SelectedObject` 뒤 `Set`이고 맞는 선택이 없으면 쓰지 않고 Warning이다. 찾아가기는 `SelectReferenced`이고 값이 같고 null이 아닐 때만 켜진다. 읽기 전용 행은 콤보·Use Selected를 끄고 찾아가기는 둔다(UE도 읽기 전용에서 찾아가기를 둔다). 다시 보이기는 고름(지난 후보에 없으면 후보를 다시 읽는다)과 찾아가기 켜짐을 맞춘다.
    - 아이콘: `Engine/Content/Ui/Icons/Common/Use.svg`·`SelectInViewport.svg`(Rocks가 그린 SVG — UE `use-circle`·`SelectInViewport` 대응, `ui::icons::Use`·`SelectInViewport`, UiToolkit 17.3절 표).
    - 시험 fixture(`CommandShapeProbeComponent` 범주 "Links"): `ObjectRef<Actor> target`, `WeakObjectRef<Component> part`(NoClear), `WeakObjectRef<Component> otherPart`(`ExcludedTypes` = `CommandShapeProbeComponent`). 시험: 후보(Actor label 순·빈 label은 타입 이름, Component 이름, 필터, 종류 오류), 값 칸(선택지·고름·쓰기·NoClear·다른 값), Use Selected·찾아가기(선택 순서, 맞는 것 없음, null·다른 값).
+   - 구현 기록(ST6b3d2): 후보·선택 함수는 `InspectorSourceChoices.cpp`(`ObjectChoiceCollector` — Actor를 먼저 모은 뒤 Actor마다 label·Component 목록을 읽고, 순회 사이에 사라진 객체(StaleHandle)는 건너뛴다)이고 필터 판정은 ST6b3d1과 같은 `PassesFilters`다. `SelectedObject`는 문서가 담고 파괴 대기가 아닌 선택만 본다. `SelectReferenced`는 문서가 담지 않는 값도 NotFound이고, 명령 뒤에는 마디를 보지 않는다(선택을 따르는 패널이 원본을 바로 다시 짓는다 — 눌린 단추는 사건 경로가 쥐고 있어 안전하다, 배열 비우기 단추와 같다). 값 칸은 `Editors/ObjectValueEditor.cpp`(기본 공장 36개)이고 작은 아이콘 단추는 Optional 지우기 단추와 함께 `MakeValueIconButton`(ValueEditorSupport)을 쓴다. 맞는 선택이 없는 Use Selected는 "could not use the selection for" Warning이다. 다시 보이기는 지금 값이 지난 후보에 없을 때만 후보를 다시 읽는다(큰 World에서 revision마다 다시 모으지 않는다). 에셋 문서의 객체 참조(오디오 에셋의 `ObjectRef<MixBus>` 같은 다른 에셋 객체 — UE는 에셋 고르기)는 지금 후보가 비어 있다 — ST6b3d3 세부에서 에셋 색인으로 고르게 정한다. 시험 `InspectorObjectRef_Choices`·`_ValueCell`·`_UseSelectedAndBrowse`(EditorTests), `ToolElements_SearchableComboBoxOpeningRefreshesOptions`(EngineTests). 화면 확인은 ST6e 갤러리 캡처 때 한다(레벨 컴포넌트에 Edit 객체 참조 필드가 아직 없다).
 
 ### 29.9 개정 이력
 
@@ -206,3 +207,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 15 | 2026-12-11 | ST6b3d 세부와 ST6b3d1–3 나눔: UE 에셋·Actor·클래스 칸 확인 사실, Rocks 참조 값·필터 메타·에셋 색인, ST6b3d1 상세(`InspectorTypeChoice`·`ClassChoices` 규칙, StructChoices 필터 보강, ClassRef 콤보, fixture) |
 | 16 | 2026-12-11 | ST6b3d1 구현 기록(ST6b3d 세부 3항): 공용 `TypeChoices`, 필터 만족 규칙, 클래스 콤보·기본 공장 34개, fixture, 시험 |
 | 17 | 2026-12-11 | ST6b3d2 상세(ST6b3d 세부 4항): `ObjectChoices`·`SelectedObject`·`SelectReferenced` 규칙, 검색 콤보·Use Selected·찾아가기 칸, 아이콘 둘, fixture·시험, 29.7절 한계 |
+| 18 | 2026-12-11 | ST6b3d2 구현 기록(ST6b3d 세부 4항): 후보 수집·선택 함수 세부, 값 칸·공용 아이콘 단추, 다시 보이기 규칙, 에셋 문서 객체 참조는 ST6b3d3로, 시험 |

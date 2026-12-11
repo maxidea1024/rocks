@@ -50,6 +50,11 @@ Result<InspectorValueCell> MakeInstancedStructValue(const InspectorValueArgs& ar
 // 대상마다 다르면 고름 없음 — UE SPropertyEditorClass, 29장 ST6b3d 세부 3).
 Result<InspectorValueCell> MakeClassValue(const InspectorValueArgs& args) noexcept;
 
+// ObjectReference·WeakObjectReference: 검색 콤보("None"(NoClear면 없음) + 레벨 객체 후보 — 펼칠
+// 때마다 다시 읽는다, 고르면 Set) 뒤 Use Selected·찾아가기 단추(UE SPropertyMenuActorPicker·
+// SPropertyEditorAsset Actor 모양, 29장 ST6b3d 세부 4).
+Result<InspectorValueCell> MakeObjectValue(const InspectorValueArgs& args) noexcept;
+
 // Text·Guid·AssetId·Digest256: 읽기 전용 글자(Text 편집은 현지화 키 문맥이 필요해 후속 — 29.7절).
 Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
 

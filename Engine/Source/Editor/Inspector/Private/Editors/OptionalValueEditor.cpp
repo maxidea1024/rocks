@@ -2,7 +2,6 @@
 #include "ValueEditorSupport.h"
 
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
-#include <UiCore/Styles/StyleBrush.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Controls/Button.h>
@@ -34,12 +33,6 @@ constexpr StringView MultipleStatesOptions[] = {"Multiple States", "Set all to V
 constexpr int32 MultipleStatesOption = 0;
 constexpr int32 SetAllToValueOption = 1;
 constexpr int32 SetAllToNoneOption = 2;
-
-// 지우기 단추 아이콘 크기다(격자 행 아이콘과 같다 — PropertyGrid 행 단추).
-constexpr Vec2 ClearIconSize{12, 12};
-
-// 안쪽 칸과 지우기 단추 사이 여백이다.
-constexpr float ClearButtonGap = 2.0f;
 
 void SubmitOptional(const FieldHandle& handle, bool set) noexcept {
     if (auto done = handle.SetOptional(set); !done) {
@@ -76,41 +69,15 @@ Result<InspectorValueCell> MakeSetButton(const InspectorValueArgs& args) noexcep
 }
 
 Result<SharedPtr<ui::Button>> MakeClearButton(const InspectorValueArgs& args) noexcept {
-    auto button = SharedPtr<ui::Button>::TryMake(args.allocator, args.allocator);
-    auto image = SharedPtr<ui::Frame>::TryMake(args.allocator, args.allocator);
-    if (!button || !image) {
-        return Result<SharedPtr<ui::Button>>::Failure(!button ? button.Error() : image.Error());
-    }
-
-    image.Value()->SetDesiredSize(ClearIconSize);
-    image.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
-    auto built = image.Value()->SetStyleBrush(
-        ui::StyleBrush::Svg(ui::icons::CloseSmall, ClearIconSize, ui::ThemeSlot::Foreground));
     const FieldHandle handle = args.handle;
-    if (built) {
-        built = button.Value()->Construct(
-            {.content = image.Value(),
-             .horizontalAlignment = ui::StackAlignment::Center,
-             .verticalAlignment = ui::StackAlignment::Center,
-             .onClicked = Delegate<void()>::CreateLambda(
-                 [handle]() noexcept { SubmitOptional(handle, false); })});
+    auto button = MakeValueIconButton(
+        args, ui::icons::CloseSmall, Text(ClearOptionalToolTip),
+        Delegate<void()>::CreateLambda([handle]() noexcept { SubmitOptional(handle, false); }));
+    if (button) {
+        button.Value()->SetEnabled(!args.item.readOnly);
     }
 
-    if (built) {
-        built = button.Value()->SetThemeStyle(ui::SimpleButtonStyleName, ui::SimpleButtonStyle);
-    }
-
-    if (built) {
-        built = ui::SetTextToolTip(*button.Value(), args.allocator, args.ui.shaper,
-                                   Text(ClearOptionalToolTip));
-    }
-
-    if (!built) {
-        return Result<SharedPtr<ui::Button>>::Failure(built.Error());
-    }
-
-    button.Value()->SetEnabled(!args.item.readOnly);
-    return Result<SharedPtr<ui::Button>>::Success(button.Value());
+    return button;
 }
 
 Result<InspectorValueCell> MakeStatesCombo(const InspectorValueArgs& args) noexcept {
@@ -194,7 +161,8 @@ Result<InspectorValueCell> MakeSetRow(const InspectorValueArgs& args,
     }
 
     if (inside.element) {
-        if (auto spaced = row.Value()->SetSlotBefore(*clear.Value(), ClearButtonGap); !spaced) {
+        if (auto spaced = row.Value()->SetSlotBefore(*clear.Value(), InspectorValueButtonGap);
+            !spaced) {
             return Result<InspectorValueCell>::Failure(spaced.Error());
         }
     }

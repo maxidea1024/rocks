@@ -69,8 +69,16 @@ public:
         return dynamicObstacle_;
     }
 
+    bool IsNavigationObstacle() const noexcept override {
+        return dynamicObstacle_;
+    }
+
+    // 렌더와 무관하다. 바뀌면 navigation system에 DataChanged를 알린다(Navigation 2.5절).
     void SetDynamicObstacle(bool obstacle) noexcept {
-        Change(dynamicObstacle_, obstacle);
+        if (dynamicObstacle_ != obstacle) {
+            dynamicObstacle_ = obstacle;
+            NotifyNavigationDataChanged();
+        }
     }
 
     // 동적 장애물이 칠할 area 이름이다(navigation area 표 — 비면 기본 장애물 area "Obstacle". UE
@@ -81,7 +89,10 @@ public:
     }
 
     void SetDynamicObstacleArea(Name area) noexcept {
-        Change(dynamicObstacleArea_, area);
+        if (!(dynamicObstacleArea_ == area)) {
+            dynamicObstacleArea_ = area;
+            NotifyNavigationDataChanged();
+        }
     }
 
     // 월드에 놓인 영역 형상이다(Docs/Design/EngineRuntime 28.3절): 중심 WorldLocation, 회전

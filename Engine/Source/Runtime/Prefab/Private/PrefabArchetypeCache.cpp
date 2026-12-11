@@ -59,6 +59,15 @@ Result<void> PrefabArchetypeCache::Insert(SharedPtr<const PrefabArchetype> arche
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 층 원형은 기준 (asset, 키)를 지니지만 층 노드가 더 있다 — 넣으면 같은 키의 평범한 기준
+    // 원형을 가린다(Docs/Design/Prefab 15.29.16절 R2, 계약 위반).
+    if (!archetype->LayeredNested().IsEmpty()) {
+        Log::Error(LogPrefabArchetypeCache,
+                   "Prefab {Prefab} layered archetype cannot enter the archetype cache",
+                   archetype->Asset().value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     const AssetId asset = archetype->Asset();
     Entry entry;
     entry.revision = archetype->ResolvedRevision();
