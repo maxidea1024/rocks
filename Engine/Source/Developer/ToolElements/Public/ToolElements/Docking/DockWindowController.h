@@ -22,7 +22,7 @@ namespace rocks::ui {
 //   auto primary = windows.Add(Move(window), area, title);
 //   DockWindowController docks(allocator, windows);
 //   if (auto attached = docks.Attach(*primary.Value(), area); !attached) { ... }
-//   auto ran = windows.Run();   // 떠 있는 창은 Run 끝에 탭을 주 창으로 되돌린다
+//   auto ran = windows.Run();   // 떠 있는 창은 Run 끝에 탭을 닫아 주 창 등록으로 되돌린다
 class ROCKS_TOOLELEMENTS_API DockWindowController final : public UiWindowSetListener {
 public:
     DockWindowController(Allocator& allocator, UiWindowSet& windows) noexcept;
@@ -34,6 +34,26 @@ public:
     // window의 독 영역 area를 맡는다(탭 띄우기·창 사이 끌기 대상). 떠 있는 창의 탭은 집합의 주 창
     // 영역으로 되돌린다(주 창도 Attach해야 한다). 오류: listener 등록·할당 실패 OutOfMemory.
     Result<void> Attach(UiWindow& window, const SharedPtr<DockManager>& area) noexcept;
+
+    // owner 창 영역에 등록된 닫힌 탭 id를 새 떠 있는 창에 연다(UE InvokeTab의 새 창 — 배치에 자리가
+    // 없는 탭, Docs/Design/UiToolkit 33.19절). size는 독 영역 내용의 논리 크기다(창은 테두리·제목
+    // 막대만큼 크다). 창은 owner 가운데 점이 놓인 모니터 작업 영역 가운데에 뜨고, 넘치면 그 축을
+    // 줄인다. 집합 주 창이 OS owner다.
+    //
+    // 사용 예:
+    //   (void)docks.OpenTabInNewWindow(*primary, "EditorPreferences", Vec2(1000, 600));
+    //
+    // 오류: owner가 붙지 않음·모르는 탭 NotFound, 이미 열린 탭 AlreadyExists, 0 이하·유한하지 않은
+    // 크기 InvalidArgument, 창 만들기·옮기기 오류(창은 남지 않는다).
+    Result<void> OpenTabInNewWindow(UiWindow& owner, StringView id, Vec2 size) noexcept;
+    // 붙은 영역 중 탭 id가 열린 곳에서 그 탭을 앞으로 하고 그 창을 앞으로 낸다. 열린 곳이 없으면
+    // 거짓이다. 오류: 탭 앞으로 하기 오류.
+    Result<bool> RevealTab(StringView id) noexcept;
+    // 붙은 영역 어디든 탭 id가 열려 있는지다.
+    bool IsTabOpen(StringView id) const noexcept;
+    // 붙은 영역 어디든 열린 탭 id를 닫는다(창이 비면 다음 Step에 닫힌다). 닫을 것이 없으면
+    // 거짓이다. 오류: 독 영역 CloseTab 오류.
+    Result<bool> CloseTab(StringView id) noexcept;
 
     void OnWindowFrame(UiWindow& window, bool visible) noexcept override;
     bool ShouldCloseWindow(UiWindow& window) noexcept override;
@@ -53,6 +73,17 @@ private:
     Entry* Find(UiWindow& window) noexcept;
     SharedPtr<DockManager> FindArea(Entry& source, Vec2 point, Vec2& clientPoint) noexcept;
     Result<void> FloatTab(Entry& source, StringView id) noexcept;
+    // 떠 있는 창 자리다. centered면 owner 작업 영역 가운데(desktop은 쓰지 않는다), 아니면 독 영역
+    // 내용 왼쪽 위가 desktop(물리 픽셀)이다. size는 독 영역 내용 논리 크기다.
+    struct TabWindowPlacement {
+        Vec2 size{};
+        IntVec2 desktop{};
+        bool centered = false;
+    };
+    // source 영역의 탭 id를 새 떠 있는 창으로 옮긴다(FloatTab·OpenTabInNewWindow 공통 — 열린 탭은
+    // 열린 채, 닫힌 탭은 새 창에서 연다).
+    Result<void> OpenTabWindow(Entry& source, StringView id,
+                               const TabWindowPlacement& placement) noexcept;
     Result<void> UpdateDragImage(Entry& entry) noexcept;
     Result<void> ReturnTabs(Entry& entry) noexcept;
     void ResetDragImage(Entry& entry) noexcept;

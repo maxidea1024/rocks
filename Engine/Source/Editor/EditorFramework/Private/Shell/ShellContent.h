@@ -5,6 +5,7 @@
 #include "StatusBarProgressArea.h"
 
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Shell/ShellPanelIds.h>
 
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Memory/SharedPtr.h>
@@ -52,9 +53,7 @@ struct ShellContent {
 // 셸이 쓰는 모듈 이름(패널 소유자)이다.
 inline constexpr StringView ShellModuleName = "EditorFramework";
 
-// 셸 기본 패널 ID다(16.3절 4 — Log 자리·부품 갤러리 자리, 20.9절 STD157 — 레벨 뷰포트 자리).
-inline constexpr StringView ViewportPanelId = "LevelViewport";
-inline constexpr StringView LogPanelId = "OutputLog";
+// 부품 갤러리 패널 ID다(16.3절 4 — 레벨 뷰포트·Output Log ID는 공개 ShellPanelIds.h, 20.12절).
 inline constexpr StringView PartsPanelId = "ToolParts";
 
 // 셸 부품이 읽는 스타일이다(Docs/Design/RocksStrata 16.13절). 모두 셸 화면보다 오래 산다.

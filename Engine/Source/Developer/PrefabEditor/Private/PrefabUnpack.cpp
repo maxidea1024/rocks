@@ -5,9 +5,11 @@
 #include "PrefabUnpackCore.h"
 #include "PrefabUnpackLayers.h"
 
+#include <ContentHashing/ContentHasher.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectRegistry.h>
+#include <Prefab/PrefabRevision.h>
 #include <Prefab/PrefabSpawn.h>
 #include <World/Actor.generated.h>
 #include <World/Level.generated.h>
@@ -39,6 +41,14 @@ Result<T> UnpackFail(AssetDiagnostic* failure, ErrorCode error, AssetId asset,
 bool SameUnpackTransform(const Transform& left, const Transform& right) noexcept {
     return left.rotation == right.rotation && left.translation == right.translation &&
            left.scale == right.scale;
+}
+
+bool SameUnpackFrame(const ComponentAnchorFrame& left, const ComponentAnchorFrame& right) noexcept {
+    if (left.identity || right.identity) {
+        return left.identity == right.identity;
+    }
+
+    return left.matrix == right.matrix && SameUnpackTransform(left.components, right.components);
 }
 
 Result<Transform> UnpackRelativeOf(World& world, ObjectHandle component) noexcept {
@@ -125,6 +135,24 @@ void ClearUnpackTables(PrefabUnpackState& state) noexcept {
     state.anchors.Clear();
     state.subtree.Clear();
     state.reanchored.Clear();
+    state.remainingChecks.Clear();
+}
+
+// 남은 인스턴스 J overrides의 해시다(되돌리기 확인 값 — 16.33.10절). World Name pool이 없으면
+// 계약 위반이다(편집 World는 늘 있다).
+Result<ContentHash> UnpackOverridesHash(World& world, const PrefabOverrideSet& set) noexcept {
+    NamePool* names = world.Objects().Names();
+    if (names == nullptr) {
+        Log::Error(LogPrefabUnpack, "Prefab unpack needs the world name pool to hash overrides");
+        return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    ContentHasher hasher;
+    if (auto hashed = HashPrefabOverrideSet(hasher, *names, set); !hashed) {
+        return Result<ContentHash>::Failure(hashed.Error());
+    }
+
+    return Result<ContentHash>::Success(hasher.Finish());
 }
 
 // 풀기가 다룬 원래 항목이다(떼었으면 detached, 나눴으면 split.original — 없으면 null).
@@ -355,7 +383,7 @@ uint32 ReportPrefabUnpackDropped(const PrefabUnpackState& state) noexcept {
 }
 
 Result<void> CheckPrefabUnpackRestore(World& world, const PrefabUnpackState& state) noexcept {
-    const PrefabInstanceRecord& record = *state.detached.record;
+    const PrefabInstanceRecord& record = *UnpackedRecord(state);
     ObjectRegistry& objects = world.Objects();
     const ObjectAccessContext access = world.Access();
     auto drift = [&](const char* reason) noexcept {
@@ -395,8 +423,11 @@ Result<void> CheckPrefabUnpackRestore(World& world, const PrefabUnpackState& sta
         }
     }
 
-    // 인스턴스 Actor가 영속 목록 끝에 같은 순서로 있다(redo가 다시 끝에 붙인다 — 저장 byte 왕복).
-    const Span<const ObjectHandle> actors = record.actors.View();
+    // 본문 Actor가 영속 목록 끝에 같은 순서로 있다(redo가 다시 끝에 붙인다 — 저장 byte 왕복).
+    // 나눈 상태면 영속 목록으로 옮긴 본문 Actor만이다.
+    const Span<const ObjectHandle> actors = state.detached.record.Get() != nullptr
+                                                ? record.actors.View()
+                                                : state.split.bodyActors.View();
     auto ordered = world.With<Level>(record.level, [&](Level& level) noexcept {
         const auto& placed = level.Actors();
         if (placed.Size() < actors.Size()) {
@@ -571,7 +602,30 @@ Result<void> SplitPrefabUnpack(PrefabWorld& prefabs, PrefabInstanceId instance,
         entry.previous = anchor.Value();
         entry.previousFrame = frame.Value();
         entry.anchor = root.anchor;
+        entry.frame = root.frame;
         (void)state.reanchored.TryPushBack(entry);
+    }
+
+    // J 확인 값(나누기 전 — 해시 실패로 바꾼 것 없이 멈출 수 있게)이다.
+    if (!state.remainingChecks.TryReserve(layers.parts.Size())) {
+        ClearUnpackTables(state);
+        return UnpackFail<void>(failure, ErrorCode::OutOfMemory, asset);
+    }
+
+    for (const PrefabSplitPart& part : layers.parts) {
+        const PrefabInstanceRecord& record = *part.record;
+        auto hash = UnpackOverridesHash(world, record.overrides);
+        if (!hash) {
+            ClearUnpackTables(state);
+            return UnpackFail<void>(failure, hash.Error(), asset);
+        }
+
+        PrefabUnpackRemainingCheck check;
+        check.key = record.key;
+        check.resolvedRevision = record.resolvedRevision;
+        check.archetype = record.archetype;
+        check.overrides = hash.Value();
+        (void)state.remainingChecks.TryPushBack(Move(check));
     }
 
     // --- 5. 나누기(원자 — 본문 Actor는 영속 목록, J Actor는 J 항목으로) ---
@@ -625,6 +679,170 @@ Result<void> SplitPrefabUnpack(PrefabWorld& prefabs, PrefabInstanceId instance,
         prefab_editor_detail::ReportPrefabUnpackDropped(state) + layers.droppedEntries;
     if (first != ErrorCode::None) {
         return UnpackFail<void>(failure, first, asset);
+    }
+
+    return Result<void>::Success();
+}
+
+// 나눈 상태 되돌리기의 J 확인이다(16.33.10절 — 바꾸기 전): 열쇠로 J의 지금 id를 찾아
+// state.split.parts를 고치고, 원형·revision·overrides 해시와 다시 건 루트 앵커를 본다.
+// 나눈 상태 되돌리기의 J 확인이다(16.33.10절 — 아무것도 바꾸지 않는다). J마다 열쇠로 찾은 지금
+// id를 found에 넣는다(split.parts 순서).
+Result<void> CheckSplitRestore(PrefabWorld& prefabs, const PrefabUnpackState& state,
+                               Array<PrefabInstanceId>& found) noexcept {
+    const PrefabInstanceRecord& original = *state.split.original.record;
+    World& world = prefabs.GetWorld();
+    auto drift = [&](const char* reason) noexcept {
+        Log::Error(
+            LogPrefabUnpack,
+            "Prefab unpack of instance {Instance} (prefab {Prefab}) cannot be undone: {Reason}",
+            original.instanceGuid, original.asset.value, reason);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    };
+    if (state.remainingChecks.Size() != state.split.parts.Size()) {
+        return drift("the remaining instance checks do not match the split state");
+    }
+
+    found.Clear();
+    if (!found.TryReserve(state.remainingChecks.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < state.remainingChecks.Size(); ++index) {
+        const PrefabUnpackRemainingCheck& check = state.remainingChecks[index];
+        const PrefabInstanceId id = prefabs.FindInstanceByGuid(check.key);
+        const PrefabInstanceRecord* record = id.IsValid() ? prefabs.FindInstance(id) : nullptr;
+        if (record == nullptr) {
+            return drift("a remaining nested instance is gone");
+        }
+
+        if (record->archetype.Get() != check.archetype.Get() ||
+            record->resolvedRevision != check.resolvedRevision) {
+            return drift("a remaining nested instance was updated to another prefab revision");
+        }
+
+        auto hash = UnpackOverridesHash(world, record->overrides);
+        if (!hash) {
+            return Result<void>::Failure(hash.Error());
+        }
+
+        if (hash.Value() != check.overrides) {
+            return drift("the overrides of a remaining nested instance changed");
+        }
+
+        (void)found.TryPushBack(id);
+    }
+
+    for (const PrefabUnpackReanchor& entry : state.reanchored) {
+        auto anchor = world.GetComponentAnchor(entry.component);
+        auto frame = world.GetComponentAnchorFrame(entry.component);
+        if (!anchor || !frame || !SameUnpackTransform(anchor.Value(), entry.anchor) ||
+            !SameUnpackFrame(frame.Value(), entry.frame)) {
+            return drift("a remaining nested instance root anchor changed");
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void SwapSplitParts(PrefabUnpackState& state, Array<PrefabInstanceId>& found) noexcept {
+    for (usize index = 0; index < found.Size(); ++index) {
+        const PrefabInstanceId kept = state.split.parts[index];
+        state.split.parts[index] = found[index];
+        found[index] = kept;
+    }
+}
+
+// 확인이 끝난 뒤 split.parts를 J의 지금 id로 고치고 UnsplitInstance 검사를 미리 한다(그 뒤
+// UnsplitInstance는 할당·World 바꾸기 오류 말고는 실패하지 않는다). 실패하면 옛 id로 되돌린다.
+Result<void> CommitSplitParts(PrefabWorld& prefabs, PrefabUnpackState& state,
+                              Array<PrefabInstanceId>& found) noexcept {
+    SwapSplitParts(state, found);
+    if (auto checked = prefabs.CheckUnsplitInstance(state.split); !checked) {
+        SwapSplitParts(state, found);
+        return checked;
+    }
+
+    return Result<void>::Success();
+}
+
+// 다시 건 J 루트 앵커를 [0, count) 칸만 건 값으로 되돌린다(되돌리기 실패 정리 — 그마저 실패하면
+// Error 로그).
+void ReanchorSplitRoots(World& world, const PrefabUnpackState& state, usize count) noexcept {
+    for (usize index = 0; index < count; ++index) {
+        const PrefabUnpackReanchor& entry = state.reanchored[index];
+        if (auto put = world.SetComponentAnchor(entry.component, entry.anchor, entry.frame); !put) {
+            Log::Error(LogPrefabUnpack,
+                       "Prefab unpack undo could not put the remaining instance root anchor of "
+                       "component {Slot} back: {Error}",
+                       entry.component.slot, put.Error());
+        }
+    }
+}
+
+// 나눈 상태 되돌리기의 적용이다(16.33.10절): J 루트 앵커 옛 값 → UnsplitInstance → 출처 → 본문
+// 앵커. 앞 둘이 실패하면 되쓴 앵커를 되돌리고 state는 그대로다. 본문 앵커 실패는 다시 나누지
+// 않는다.
+Result<void> ApplySplitRestore(PrefabWorld& prefabs, PrefabUnpackState& state,
+                               PrefabInstanceId& restored) noexcept {
+    restored = PrefabInstanceId{};
+    World& world = prefabs.GetWorld();
+    ObjectRegistry& objects = world.Objects();
+    const ObjectAccessContext access = world.Access();
+    const Guid instanceGuid = state.split.original.record->instanceGuid;
+    // --- 1. J 루트 앵커를 옛 값으로 ---
+    for (usize index = 0; index < state.reanchored.Size(); ++index) {
+        const PrefabUnpackReanchor& entry = state.reanchored[index];
+        if (auto put =
+                world.SetComponentAnchor(entry.component, entry.previous, entry.previousFrame);
+            !put) {
+            Log::Error(LogPrefabUnpack,
+                       "Prefab unpack undo of instance {Instance} could not restore the anchor of "
+                       "component {Slot}: {Error}",
+                       instanceGuid, entry.component.slot, put.Error());
+            ReanchorSplitRoots(world, state, index);
+            return Result<void>::Failure(put.Error());
+        }
+    }
+
+    // --- 2. 나누기 되돌리기(원자) ---
+    auto unsplit = prefabs.UnsplitInstance(state.split);
+    if (!unsplit) {
+        ReanchorSplitRoots(world, state, state.reanchored.Size());
+        return Result<void>::Failure(unsplit.Error());
+    }
+
+    // --- 3. 출처 ---
+    for (const PrefabUnpackOrigin& entry : state.origins) {
+        if (auto changed = objects.SetOrigin(access, entry.object, entry.origin); !changed) {
+            Log::Error(LogPrefabUnpack,
+                       "Prefab unpack undo could not set the creation origin of object {Slot}: "
+                       "{Error}",
+                       entry.object.slot, changed.Error());
+        }
+    }
+
+    // --- 4. 본문 앵커(마지막 — 실패해도 다시 나누지 않는다) ---
+    ErrorCode first = ErrorCode::None;
+    for (const PrefabUnpackAnchor& entry : state.anchors) {
+        auto put = world.RestoreComponentAnchor(entry.component, entry.relative, entry.anchor,
+                                                entry.frame);
+        if (!put) {
+            Log::Error(LogPrefabUnpack,
+                       "Prefab unpack undo of instance {Instance} could not restore the anchor of "
+                       "component {Slot}: {Error}; the instance stays tracked; a change observer "
+                       "must not change the restored objects",
+                       instanceGuid, entry.component.slot, put.Error());
+            first = first == ErrorCode::None ? put.Error() : first;
+        }
+    }
+
+    ClearUnpackTables(state);
+    state.split.bodyActors.Clear();
+    state.split.parts.Clear();
+    restored = unsplit.Value();
+    if (first != ErrorCode::None) {
+        return Result<void>::Failure(first);
     }
 
     return Result<void>::Success();
@@ -781,25 +999,45 @@ Result<void> RestorePrefabUnpack(PrefabPlacementSync& sync, Span<PrefabEditSessi
         *failure = AssetDiagnostic{};
     }
 
-    if (state.detached.record.Get() == nullptr) {
+    const PrefabInstanceRecord* unpacked = UnpackedRecord(state);
+    if (unpacked == nullptr) {
         return UnpackFail<void>(failure, ErrorCode::InvalidArgument, AssetId{});
     }
 
-    const AssetId asset = state.detached.record->asset;
-    const Guid instanceGuid = state.detached.record->instanceGuid;
+    const bool split = state.detached.record.Get() == nullptr;
+    const AssetId asset = unpacked->asset;
+    const Guid instanceGuid = unpacked->instanceGuid;
     PrefabLevelPlacements& placements = sync.Placements();
     if (auto checked = prefab_editor_detail::CheckPrefabUnpackWorld(placements); !checked) {
         return UnpackFail<void>(failure, checked.Error(), asset);
     }
 
     PrefabWorld& prefabs = placements.Prefabs();
+    // J 확인을 본문 확인보다 먼저 한다(J 원형 갱신이 넘겨받은 객체를 없앴으면 그 원인을 말한다).
+    Array<PrefabInstanceId> found(prefabs.GetAllocator());
+    if (split) {
+        if (auto checked = CheckSplitRestore(prefabs, state, found); !checked) {
+            return UnpackFail<void>(failure, checked.Error(), asset);
+        }
+    }
+
     if (auto checked = prefab_editor_detail::CheckPrefabUnpackRestore(prefabs.GetWorld(), state);
         !checked) {
         return UnpackFail<void>(failure, checked.Error(), asset);
     }
 
-    if (auto applied = prefab_editor_detail::ApplyPrefabUnpackRestore(prefabs, state, out.restored);
-        !applied) {
+    if (split) {
+        if (auto committed = CommitSplitParts(prefabs, state, found); !committed) {
+            return UnpackFail<void>(failure, committed.Error(), asset);
+        }
+    }
+
+    auto applied =
+        split ? ApplySplitRestore(prefabs, state, out.restored)
+              : prefab_editor_detail::ApplyPrefabUnpackRestore(prefabs, state, out.restored);
+    if (!applied) {
+        // 본문 앵커 되쓰기 실패여도 인스턴스가 추적됐으면(out.restored) 전파는 하지 않고 오류를
+        // 돌려준다.
         return UnpackFail<void>(failure, applied.Error(), asset);
     }
 

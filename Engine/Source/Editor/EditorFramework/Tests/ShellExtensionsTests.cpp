@@ -770,4 +770,129 @@ TEST(ShellExtensions_DrawersFollowExtensions) {
     CHECK(drawers.removed == 2);
 }
 
+namespace {
+
+// 떠 있는 창 대역이다(창 하나에 패널 하나 — 20.12절 STD167 시험).
+class FakePanelWindows final : public editor::PanelWindowHost {
+public:
+    explicit FakePanelWindows(Allocator& allocator) noexcept : inWindow(allocator) {
+    }
+
+    Result<bool> RevealInWindow(StringView id) noexcept override {
+        ++reveals;
+        return Result<bool>::Success(!inWindow.IsEmpty() && inWindow.View() == id);
+    }
+
+    Result<void> OpenInNewWindow(StringView id, Vec2 size) noexcept override {
+        ++newWindows;
+        lastSize = size;
+        return inWindow.TryAssign(id);
+    }
+
+    bool IsOpenInWindow(StringView id) const noexcept override {
+        return !inWindow.IsEmpty() && inWindow.View() == id;
+    }
+
+    Result<bool> CloseInWindow(StringView id) noexcept override {
+        ++closes;
+        if (!IsOpenInWindow(id)) {
+            return Result<bool>::Success(false);
+        }
+
+        inWindow.Clear();
+        return Result<bool>::Success(true);
+    }
+
+    String inWindow;
+    Vec2 lastSize{};
+    uint32 reveals = 0;
+    uint32 newWindows = 0;
+    uint32 closes = 0;
+};
+
+constexpr StringView PrefsId = "Prefs";
+constexpr StringView SmallId = "Small";
+constexpr Vec2 SmallWindowSize{300, 200};
+
+} // namespace
+
+// 등록부 열기 순서다(Docs/Design/RocksStrata 20.12절 STD167 — UE InvokeTab): 열린 탭 앞으로 → 떠
+// 있는 창의 탭 앞으로 → 닫힌 자리 → 새 창(windowSize). 창 자리가 없으면 첫 묶음이다. IsOpen·Close·
+// Unregister·CloseOwner는 떠 있는 창도 본다. 열지 않는 확장의 placement는 닫힌 자리가 된다.
+TEST(ShellExtensions_PanelOpenFollowsTheUnrealOrder) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    ui::DockManager& area = scene.Area();
+    Counters prefs;
+    Counters small;
+    Counters browser;
+    REQUIRE(panels.Register(
+        {.id = PrefsId, .displayName = TestPanelName, .makeContent = MakeContent(prefs)}));
+    REQUIRE(panels.Register({.id = SmallId,
+                             .displayName = TestPanelName,
+                             .owner = "TestModule",
+                             .makeContent = MakeContent(small),
+                             .windowSize = SmallWindowSize}));
+    CHECK(panels
+              .Register({.id = "Zero",
+                         .displayName = TestPanelName,
+                         .makeContent = MakeContent(small),
+                         .windowSize = {0, 10}})
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(panels.SetClosedPlace("Missing", LogId, ui::DockSide::Bottom).Error() ==
+          ErrorCode::NotFound);
+
+    // 열지 않는 확장의 placement는 닫힌 자리다(UE 배치의 ClosedTab).
+    ShellExtensions extensions(allocator);
+    PanelExtension closed = MakeExtension(BrowserId, LogId, browser);
+    closed.placement.side = ui::DockSide::Bottom;
+    closed.placement.share = 0.35f;
+    closed.openOnRegister = false;
+    auto token = extensions.RegisterPanel(Move(closed));
+    REQUIRE(token);
+    extensions.Attach(panels);
+    CHECK(area.CanRestoreTab(BrowserId) && !panels.IsOpen(BrowserId));
+
+    FakePanelWindows windows(allocator);
+    panels.SetWindowHost(&windows);
+    // 열린 탭은 앞으로만(창 자리를 부르지 않는다).
+    REQUIRE(panels.Open(LogId));
+    CHECK(windows.reveals == 0 && windows.newWindows == 0);
+    // 닫힌 자리가 있으면 그 자리다.
+    REQUIRE(panels.Open(BrowserId));
+    CHECK(area.IsOpen(BrowserId) && area.IsActive(LogId) && windows.newWindows == 0);
+    // 자리가 없으면 새 창이고, 크기는 windowSize다(기본 1000×600).
+    REQUIRE(panels.Open(PrefsId));
+    CHECK(windows.newWindows == 1 && windows.inWindow.View() == PrefsId);
+    CHECK(windows.lastSize.x == editor::PanelDefaultWindowSize.x &&
+          windows.lastSize.y == editor::PanelDefaultWindowSize.y);
+    CHECK(!area.IsOpen(PrefsId) && panels.IsOpen(PrefsId));
+    // 다시 열면 창을 앞으로 낼 뿐이다.
+    REQUIRE(panels.Open(PrefsId));
+    CHECK(windows.newWindows == 1);
+    REQUIRE(panels.Close(PrefsId));
+    CHECK(!panels.IsOpen(PrefsId) && windows.closes == 1);
+    // 닫을 것이 없으면 NotFound다(창 자리에도 묻는다).
+    CHECK(panels.Close(PrefsId).Error() == ErrorCode::NotFound);
+    REQUIRE(panels.Open(SmallId));
+    CHECK(windows.newWindows == 2 && windows.lastSize.x == SmallWindowSize.x &&
+          windows.lastSize.y == SmallWindowSize.y);
+    // 모듈 내리기(CloseOwner)는 떠 있는 창의 패널도 닫는다.
+    panels.CloseOwner("TestModule");
+    CHECK(!panels.IsOpen(SmallId) && windows.closes == 3);
+    // Unregister도 떠 있는 창의 패널을 닫는다.
+    REQUIRE(panels.Open(PrefsId));
+    REQUIRE(panels.Unregister(PrefsId));
+    CHECK(windows.inWindow.IsEmpty() && windows.closes == 4);
+
+    // 창 자리가 없으면 자리 없는 패널은 첫 묶음에 열린다.
+    panels.SetWindowHost(nullptr);
+    REQUIRE(panels.Open(SmallId));
+    CHECK(area.IsOpen(SmallId) && windows.newWindows == 3);
+    token.Value().Reset();
+    extensions.Detach();
+}
+
 } // namespace shell_extensions_tests_file

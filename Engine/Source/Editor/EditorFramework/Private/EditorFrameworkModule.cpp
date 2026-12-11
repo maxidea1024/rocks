@@ -21,6 +21,7 @@
 #include "Shell/ShellLevels.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
+#include "Shell/ShellPanelWindows.h"
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellSelfTest.h"
@@ -774,7 +775,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     primary.Value()->App().SetNotificationList(content.Value().notifications);
     notifications.Attach(content.Value().notifications,
                          EditorNotifications::ShowLogAction::CreateLambda([&panels]() noexcept {
-                             if (auto opened = panels.Open(LogPanelId); !opened) {
+                             if (auto opened = panels.Open(ShellOutputLogPanelId); !opened) {
                                  Log::Warning(LogEditorFramework,
                                               "Show Log could not open the Output Log ({Error})",
                                               ErrorCodeName(opened.Error()));
@@ -791,6 +792,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                    ErrorCodeName(attached.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    // 패널 창 자리다(20.12절 STD167 — 배치에 자리가 없는 패널은 새 창). 기본 배치·저장 배치를 만든
+    // 뒤에 단다(기본 배치를 여는 동안은 독 영역 첫 묶음이 대체 자리다). 확장 끊기(Detach — 떠 있는
+    // 창의 확장 패널도 닫는다)가 끝난 뒤에 뗀다.
+    ShellPanelWindows panelWindows(docks, *primary.Value());
+    ROCKS_ON_SCOPE_EXIT {
+        panels.SetWindowHost(nullptr);
+    };
 
     if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog, extensions);
         !registered) {
@@ -828,7 +837,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 코드)·에셋 찾아가기 대체·창 명령을 놓는다.
     ShellDrawers drawers(allocator, content.Value().drawers, panels, &assetBrowsing,
                          shaper.Value());
-    if (auto added = drawers.AddOutputLog(LogPanelId); !added) {
+    if (auto added = drawers.AddOutputLog(ShellOutputLogPanelId); !added) {
         Log::Error(LogEditorFramework, "The Output Log drawer could not be added ({Error})",
                    ErrorCodeName(added.Error()));
         return ExitCode(ShellExit::WindowFailed);
@@ -866,6 +875,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                    ErrorCodeName(restored.Error()));
         return ExitCode(ShellExit::WindowFailed);
     }
+
+    panels.SetWindowHost(&panelWindows);
 
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
