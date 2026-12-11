@@ -866,12 +866,31 @@ Result<void> RendererGpu::PrepareReflectionCaptureArray(RenderHandleTable& handl
     out.array = created.Value();
     out.cubes = cubes;
     out.created = true;
+    out.clearPending = true;
     return Result<void>::Success();
 }
 
 Result<void> RendererGpu::CopyReflectionCaptureArray(RenderGraph& graph, PipelineCache& cache,
                                                      const SharedConstantBindings& bindings,
                                                      ReflectionArrayFrame& array) noexcept {
+    // 복사하지 않는 slot(옛 cube 수부터 — 1.5^k로 키운 여유 포함)을 먼저 지운다. 이번 프레임
+    // capture가 뒤에 덮어쓴다(그래프 pass 순서). 지우지 않으면 셰이딩 pass가 만들어지지 않은 층을
+    // 읽는다.
+    if (array.clearPending) {
+        const uint32 first = array.copyPending ? array.previousCubes : 0u;
+        for (uint32 slot = first; slot < array.cubes; ++slot) {
+            if (auto cleared = AddReflectionCaptureClearPasses(
+                    graph, cache, *shaders_, skyLight_, bindings,
+                    renderer_->ReflectionCaptures().resolution, array.array, slot);
+                !cleared) {
+                return cleared;
+            }
+        }
+
+        array.clearPending = false;
+        array.written = true;
+    }
+
     if (!array.copyPending) {
         return Result<void>::Success();
     }

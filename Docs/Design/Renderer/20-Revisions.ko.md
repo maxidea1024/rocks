@@ -64,6 +64,7 @@
 - 개정 188(2026-12-11): RS9b2b2 구현 — 32.6.16절. 산란 켬(view 표지 bit 1, Deferred 해독 base color 1, 조명 pass 알파 = 산란 휘도), view shading model mask, Bypass 재합성 pass·`sceneColorBeforeSubsurface`, `RenderGraph::PassCount`·`PassName`, CPU 확산·반사 분리·재합성 기준, 장면 I(산란 끔 view·pass 순서 프레임)·장면 G(재합성 없음·알파 0) 시험, 반투명 profile 큐브는 RS9b2b3으로 나눔.
 - 개정 189(2026-12-11): RS9b2b3 구현 — 32.6.17절. 반투명 profile 큐브(`M_ProfileTranslucent`, 하이라이트 회전, 세 view·lobe 차 대조), 안개 없는 view 상수 정정(`NoHeightFogConstants` — UE 더미, 모든 칸 0이 셰이더 `pow(0, 0)` NaN을 내 안개 없는 view의 lit 반투명이 NaN이던 결함), 28.3절 문장 정정.
 - 개정 190(2026-12-11): RS9b2b 리뷰 반영 — 32.6.18절. 안개 상수 멤버 기본값을 더미로(constexpr `NoHeightFogConstants`), line integral Taylor 갈래 분모 1, `render.subsurface.scale` 상한 해제(UE [0, N] — 32.6.13절 정정), 반투명 lobe 차 상대 허용, pass 순서 재합성 < 대기 < 안개.
+- 개정 212(2026-12-11): 30.3절 정정 — 반사 capture cube array를 키울 때 복사하지 않는 slot(1.5^k 여유 포함)을 capture 전에 0으로 지운다(capture 넷에서 다섯째 slot을 읽어 그래프 실패 — 머티리얼 세션 보고). 장면 B 회귀 시험(capture 넷, 5 cube, 여유 slot 0).
 - 개정 211(2026-12-11): RS9b3a 타일 목록을 atomic 없이 결정적으로 — 32.8.3절. 타일 표지 버퍼(mark)와 한 그룹 prefix 합 compaction(build lists·indirect args 합침), 시험은 순서까지 대조.
 - 개정 210(2026-12-11): RS9b3 상세 — 32.8절 새 파일. UE 분리형 경로(타일 분류·setup·가로/세로·재합성), 타일 분류를 RS9b4에서 RS9b3a로 옮김(32.6.3절 표 정정), RS9b3a 상세(모드·show flag 대응 subsurfaceScatteringPass·HalfRes 표본 식·Burley 중심 CDF·시험), 교차검증 반영(HalfRes 판정 하나 이상, CDF 입력 출처, FullRes 중간 차이, setup 세부는 RS9b3b로).
 - 개정 209(2026-12-11): RS9b2c3b2·FXC·cascade 리뷰 반영 — 32.7.9절. cascade 판 2.5°(1단 하한 위 1.147), point 면 재선택 색 수준 단언(44/44 px), 검증 고리 기록, FXC 런타임 비용 측정은 RS-T.
