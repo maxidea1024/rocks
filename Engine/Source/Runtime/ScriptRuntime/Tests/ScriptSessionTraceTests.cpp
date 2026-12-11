@@ -75,11 +75,11 @@ public:
         return Result<VmHostBinding>::Failure(ErrorCode::Unsupported);
     }
 
-    Result<void> OnEventConnected(uint64, uint64, const VmEventKey&) noexcept override {
+    Result<void> OnEventConnected(uint64, uint64, uint64, const VmEventKey&) noexcept override {
         return Result<void>::Success();
     }
 
-    void OnEventDisconnected(uint64, uint64) noexcept override {
+    void OnEventDisconnected(uint64, uint64, uint64) noexcept override {
     }
 
     bool IsAlive(uint64 handle) noexcept override {
