@@ -28,7 +28,9 @@ protected:
                             String& out) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "options") Array<String> options_;
+    ROCKS_PROPERTY(ReadOnly, Name = "options", Edit, Category = "Content",
+                   DisplayName = "Default Options")
+    Array<String> options_;
 };
 
 } // namespace rocks::ui
