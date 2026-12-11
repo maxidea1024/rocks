@@ -18,7 +18,7 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "size") Vec2 size_ {};
+    ROCKS_PROPERTY(Name = "size", Edit, Category = "Appearance", Min = 0) Vec2 size_ {};
 };
 
 } // namespace rocks::ui

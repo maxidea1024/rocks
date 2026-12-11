@@ -16,7 +16,10 @@ public:
     Vec4 SafeAreaScale() const noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "titleSafe") bool titleSafe_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "safeAreaScale") Vec4 safeAreaScale_ { 1, 1, 1, 1 };
+    ROCKS_PROPERTY(ReadOnly, Name = "titleSafe", Edit, Category = "Safe Zone",
+                   DisplayName = "Is Title Safe")
+    bool titleSafe_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "safeAreaScale", Edit, Category = "Safe Zone", Min = 0)
+    Vec4 safeAreaScale_{1, 1, 1, 1};
 };
 } // namespace rocks::ui
