@@ -535,6 +535,52 @@ Result<void> ScriptRuntime::FixedStep() noexcept {
     return session_.FixedStep();
 }
 
+Result<bool> ScriptRuntime::RunPhysicsHook(ObjectHandle target, ScriptPhysicsHook hook,
+                                           ObjectHandle other, ObjectHandle collider) noexcept {
+    if (session_.Running()) {
+        return Result<bool>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (hook != ScriptPhysicsHook::TriggerEnter && hook != ScriptPhysicsHook::TriggerExit) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument); // Collision은 f3d
+    }
+
+    auto encoded = host_.ToVm(target);
+    auto encodedOther = host_.ToVm(other);
+    auto encodedCollider = host_.ToVm(collider);
+    if (!encoded || !encodedOther || !encodedCollider) {
+        return Result<bool>::Failure(ErrorCode::WrongContext);
+    }
+
+    const uint64 vm = encoded.Value();
+    const uint32 instance = session_.Find(vm);
+    const InstanceState* state = instances_.Find(vm);
+    if (instance == sparks::NoBytecodeIndex || state == nullptr || !state->enabled) {
+        return Result<bool>::Success(false);
+    }
+
+    if (host_.IsPendingDestroy(vm)) {
+        ++pendingHookSkips_;
+        return Result<bool>::Success(false);
+    }
+
+    // 죽은 상대·collider는 null이다(값 통지 뒤 batch 사이에 파괴됐을 수 있다 — 19.9절 f3-D5).
+    auto live = [&](uint64 value) noexcept {
+        return value != 0 && host_.IsAlive(value) ? value : uint64{0};
+    };
+    const uint64 refs[] = {live(encodedOther.Value()), live(encodedCollider.Value())};
+    const sparks::BytecodeHookKind kind = hook == ScriptPhysicsHook::TriggerEnter
+                                              ? sparks::BytecodeHookKind::TriggerEnter
+                                              : sparks::BytecodeHookKind::TriggerExit;
+    ScriptLifecycleEntry entry(*this);
+    auto ran = session_.RunPhysicsHook(instance, kind, refs[0], Span<const uint64>(refs, 2));
+    if (!ran) {
+        return Result<bool>::Failure(ran.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 Result<void> ScriptRuntime::RunWantedStarts(bool paused) noexcept {
     if (session_.Running()) {
         return Result<void>::Failure(ErrorCode::WrongContext);
