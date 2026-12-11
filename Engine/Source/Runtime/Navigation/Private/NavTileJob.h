@@ -24,6 +24,8 @@ struct NavTileJob {
     NavTileData data;
     ErrorCode error = ErrorCode::None;
     WorkerTaskHandle handle;
+    // 낼 때 잡은 시험 접점이다(없으면 nullptr — 몸체가 읽는다).
+    const NavTileJobTestHooks* hooks = nullptr;
 };
 
 } // namespace rocks::navigation

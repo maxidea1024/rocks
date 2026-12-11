@@ -64,6 +64,8 @@
 - 개정 188(2026-12-11): RS9b2b2 구현 — 32.6.16절. 산란 켬(view 표지 bit 1, Deferred 해독 base color 1, 조명 pass 알파 = 산란 휘도), view shading model mask, Bypass 재합성 pass·`sceneColorBeforeSubsurface`, `RenderGraph::PassCount`·`PassName`, CPU 확산·반사 분리·재합성 기준, 장면 I(산란 끔 view·pass 순서 프레임)·장면 G(재합성 없음·알파 0) 시험, 반투명 profile 큐브는 RS9b2b3으로 나눔.
 - 개정 189(2026-12-11): RS9b2b3 구현 — 32.6.17절. 반투명 profile 큐브(`M_ProfileTranslucent`, 하이라이트 회전, 세 view·lobe 차 대조), 안개 없는 view 상수 정정(`NoHeightFogConstants` — UE 더미, 모든 칸 0이 셰이더 `pow(0, 0)` NaN을 내 안개 없는 view의 lit 반투명이 NaN이던 결함), 28.3절 문장 정정.
 - 개정 190(2026-12-11): RS9b2b 리뷰 반영 — 32.6.18절. 안개 상수 멤버 기본값을 더미로(constexpr `NoHeightFogConstants`), line integral Taylor 갈래 분모 1, `render.subsurface.scale` 상한 해제(UE [0, N] — 32.6.13절 정정), 반투명 lobe 차 상대 허용, pass 순서 재합성 < 대기 < 안개.
+- 개정 202(2026-12-11): RS9b2c3b 나눔(b1 cascade 전환·spot fade, b2 point cross-face golden·GPU 경우·FXC 측정)과 RS9b2c3b1 상세 — 32.7.8절.
+- 개정 201(2026-12-11): RS9b2c3a 리뷰 반영 — 32.7.7절. 축소 민감도를 색 수준으로(축소 없는 CPU 색 두 끝이 기대 범위 밖인 판 B 픽셀 64 이상 — 측정 90), 빠진 픽셀 출력에 판끼리 가림, pass 순서 프레임 광원 주석, 행 T가 NormalScale로만 구별됨을 기록.
 - 개정 200(2026-12-11): RS9b2c3a 구현 — 32.7.7절. `SP_Transmission`·`M_ProfileTransmission`, 두께 계단 경우(판 A 1 cm·판 B 2 cm, 광원 배율 128 — 판 B 투과가 보임 하한 아래였다), TestContent profile 수 3과 수 어긋남 출력, 판마다 CPU 투과 최대 출력.
 - 개정 199(2026-12-11): RS9b2c3 나눔(c3a 큰 NormalScale profile·두께 다른 두 판, c3b cascade 전환·spot fade·cross-face golden·FXC 측정)과 RS9b2c3a 상세 — 32.7.7절.
 - 개정 198(2026-12-11): RS9b2c2 리뷰 반영 — 32.7.6절. point 그림자 bias를 UE 식·수신 쪽으로(RS3 26.6절 정정 — 저장 깊이 bias 없음, 수신 w' = w·C/(C + B)), 투과 시험 point 광원 bias 기본값, 퇴화 축 프레임(판 위 point), 반경 밖 od 1, 배치 안 된 표본 면 od 0, spot 범위 정정, spot·point 판 100 cm.

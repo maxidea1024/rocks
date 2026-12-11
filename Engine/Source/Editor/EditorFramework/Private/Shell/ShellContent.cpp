@@ -1,5 +1,7 @@
 #include "ShellContent.h"
 
+#include "ToolPartsGallery.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
@@ -115,6 +117,34 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
 
             source->view = WeakPtr<ui::OutputLog>(view.Value());
             return Result<SharedPtr<ui::Element>>::Success(view.Value());
+        });
+}
+
+// Tool Parts 패널 내용을 만드는 함수다(29장 ST6e1): 기능 모듈 갤러리 쪽을 고르는 ToolPartsGallery.
+// 안내 글은 texts가 쥔 문자열이다(texts는 패널보다 오래 산다).
+PanelContentFactory ToolPartsPanel(ShellExtensions& extensions, const PanelLabelFactory& makeLabel,
+                                   Vec4 padding, const ShellTexts& texts) noexcept {
+    ShellExtensions* source = &extensions;
+    const PanelLabelFactory* labels = &makeLabel;
+    const ShellTexts* strings = &texts;
+    return PanelContentFactory::CreateLambda(
+        [source, labels, padding,
+         strings](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+            auto gallery = SharedPtr<ToolPartsGallery>::TryMake(
+                context.allocator, context.allocator, *source, context, *labels, padding,
+                strings->Get(ShellText::ToolPartsHint),
+                strings->Get(ShellText::ToolPartsPageFailed));
+            if (!gallery) {
+                return Result<SharedPtr<ui::Element>>::Failure(gallery.Error());
+            }
+
+            if (auto ready = gallery.Value()->Initialize(); !ready) {
+                Log::Error(LogEditorFramework, "The Tool Parts panel could not be built ({Error})",
+                           ErrorCodeName(ready.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+            }
+
+            return Result<SharedPtr<ui::Element>>::Success(gallery.Value());
         });
 }
 
@@ -265,7 +295,8 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
 }
 
 Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory& makeLabel,
-                                 const ShellResources& resources, ShellOutputLog& log) noexcept {
+                                 const ShellResources& resources, ShellOutputLog& log,
+                                 ShellExtensions& extensions) noexcept {
     auto hintPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::PanelHintPadding);
     if (!hintPadding) {
         return Result<void>::Failure(hintPadding.Error());
@@ -288,8 +319,7 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
         {.id = PartsPanelId,
          .displayName = ShellTextDesc(ShellText::ToolPartsName),
          .owner = ShellModuleName,
-         .makeContent =
-             HintPanel(makeLabel, texts.Get(ShellText::ToolPartsHint), hintPadding.Value())}};
+         .makeContent = ToolPartsPanel(extensions, makeLabel, hintPadding.Value(), texts)}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {

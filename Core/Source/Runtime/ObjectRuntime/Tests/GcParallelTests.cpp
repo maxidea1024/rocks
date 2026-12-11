@@ -1,10 +1,12 @@
 #include <TestSupport/Test.h>
 
 #include <Base/Compiler.h>
+#include <Core/Function.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Object/ConstructionContext.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+#include <Platform/Sync.h>
 #include <Task/WorkerScheduler.h>
 
 namespace gc_parallel_tests_file {
@@ -16,6 +18,8 @@ namespace gc_parallel_tests_file {
 //   타입, Outer 사슬이 섞여 소유 스레드 큐와 worker 큐가 서로를 채운다.
 // - 병렬 slice 사이의 삽입 장벽(장벽 큐)이 slice 뒤에 연결한 객체를 지킨다.
 // - Debug는 강한 간선의 옛 handle(회수된 객체 세대)을 잡는다(Release는 세대를 보지 않는다).
+// - worker 일부·전부를 다른 작업(gate task)이 쥐어도 표식이 끝나고 oracle과 같다(시작하지 못한
+//   참여자는 기다리지 않고 회수한다 — 설계 GC-S4 개정 17).
 // 단언은 결과 집합과 계수로만 하고 시간·경쟁 운에 기대지 않는다(표식 순서는 실행마다 달라도 된다).
 namespace {
 
@@ -265,14 +269,54 @@ enum class Mode : uint8 {
     CancelThenCollect
 };
 
-// workers개 worker로 mode에 따라 병렬 표식을 하고 oracle과 대조한다.
-void RunOracle(uint32 workers, Mode mode, uint64 seed) noexcept {
+// 막을 수 있는 worker 수 상한이다.
+constexpr uint32 MaxBlockedWorkers = 8;
+
+// worker를 쥐는 다른 작업이다(공유 scheduler — 내비게이션 tile job 같은 것). task는 들어오면
+// entered를 올리고 open까지 기다린다.
+struct WorkerGate {
+    WorkerGate() noexcept : entered(0, MaxBlockedWorkers) {
+    }
+
+    platform::ManualResetEvent open;
+    platform::Semaphore entered;
+};
+
+// 끝날 때 gate를 연다(REQUIRE로 일찍 끝나도 scheduler 정리가 막히지 않는다).
+struct GateOpener {
+    ~GateOpener() {
+        gate.open.Signal();
+    }
+
+    WorkerGate& gate;
+};
+
+// workers개 worker로 mode에 따라 병렬 표식을 하고 oracle과 대조한다. blocked개 worker는 표식
+// 내내 다른 작업이 쥔다(표식 참여자가 그 worker에서 시작하지 못한다).
+void RunOracle(uint32 workers, Mode mode, uint64 seed, uint32 blocked = 0) noexcept {
     static Graph graph;
     graph.Build(seed);
     SystemAllocator allocator;
     {
+        WorkerGate gate;
         WorkerScheduler scheduler(allocator);
         REQUIRE(scheduler.Start({workers, 256, 16}));
+        REQUIRE(blocked <= MaxBlockedWorkers && blocked <= workers);
+        GateOpener opener{gate};
+        WorkerTaskHandle blockers[MaxBlockedWorkers];
+        for (uint32 index = 0; index < blocked; ++index) {
+            auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+                allocator, [&gate](WorkerTaskContext&) noexcept {
+                    (void)gate.entered.Release();
+                    (void)gate.open.Wait();
+                });
+            REQUIRE(body);
+            auto task = scheduler.Submit(Move(body.Value()));
+            REQUIRE(task);
+            blockers[index] = Move(task.Value());
+            REQUIRE(gate.entered.Wait() == platform::WaitResult::Signaled);
+        }
+
         TypeRegistry types(allocator);
         REQUIRE(RegisterParallelTypes(types));
         static ObjectHandle handles[GraphSize];
@@ -321,6 +365,12 @@ void RunOracle(uint32 workers, Mode mode, uint64 seed) noexcept {
             REQUIRE(objects.Shutdown(access));
         }
 
+        // 막은 작업은 표식 내내 worker를 쥐었다(표식이 그것을 기다리지 않았다).
+        gate.open.Signal();
+        for (uint32 index = 0; index < blocked; ++index) {
+            CHECK(blockers[index].Wait());
+        }
+
         REQUIRE(scheduler.Shutdown());
         REQUIRE(types.Shutdown());
     }
@@ -340,6 +390,22 @@ TEST(ObjectGcParallel_CollectMatchesOracleWithTwoWorkers) {
 
 TEST(ObjectGcParallel_CollectMatchesOracleWithEightWorkers) {
     RunOracle(8, Mode::Collect, 13);
+}
+
+TEST(ObjectGcParallel_CollectWithOneOfTwoWorkersBlocked) {
+    RunOracle(2, Mode::Collect, 21, 1);
+}
+
+TEST(ObjectGcParallel_CollectWithEveryWorkerBlocked) {
+    RunOracle(2, Mode::Collect, 22, 2);
+}
+
+TEST(ObjectGcParallel_IncrementalWithEveryWorkerBlocked) {
+    RunOracle(2, Mode::Incremental, 23, 2);
+}
+
+TEST(ObjectGcParallel_IncrementalWithThreeOfEightWorkersBlocked) {
+    RunOracle(8, Mode::Incremental, 24, 3);
 }
 
 TEST(ObjectGcParallel_IncrementalMatchesOracleWithOneWorker) {

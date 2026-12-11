@@ -17,6 +17,26 @@ constexpr LogCategory LogPrefabCarry{"Prefab"};
 constexpr const char* UnknownMembersReason = "unknown members";
 constexpr const char* OlderVersionReason = "references inside an older schema version";
 constexpr const char* UnregisteredTypeReason = "unregistered type";
+constexpr const char* AmbiguousNumberReason = "numbers that may be node references";
+constexpr const char* OpaqueValueReason = "values that cannot be walked";
+
+constexpr uint32 RecordWire = static_cast<uint32>(WireType::Record);
+
+// Prepare가 payload 번호로 표시하는 옛 원형 주소다(NeedNumber).
+struct NeededAddresses {
+    Array<uint8>& needed;
+    uint32 archetypeNodes = 0;
+};
+
+// payload의 U32 번호가 옛 원형 주소일 수 있으면 표시한다(정수도 표시할 수 있다 — 16.17절).
+Result<void> NeedNumber(uint32 value, void* user) noexcept {
+    NeededAddresses& state = *static_cast<NeededAddresses*>(user);
+    if (value <= state.archetypeNodes) {
+        state.needed[value - 1] = 1;
+    }
+
+    return Result<void>::Success();
+}
 
 bool IsPrefix(Span<const Guid> prefix, Span<const Guid> path) noexcept {
     if (prefix.Size() > path.Size()) {
@@ -198,18 +218,9 @@ Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
         (*flags)[entry.entry] = 1;
     }
 
-    // 옮길 추가 노드를 주소로 둔 값·key도 옮긴다(규칙 1 — 표가 이미 품지만 손으로 만든 표도 같게).
+    // 옮길 추가 노드를 주소로 둔 값·key는 표에 있는 것만 옮긴다(spawn 표는 만들지 않은 추가 노드의
+    // 값·key를 늘 품는다 — 빠진 것은 RevertPrefabCarriedEntry가 뺀 것이다, 16.17절).
     const uint32 oldArchetype = old.archetypeNodes;
-    auto onCarriedAdded = [&](uint32 address) noexcept {
-        return address > oldArchetype && added_[address - oldArchetype - 1] != 0;
-    };
-    for (usize index = 0; index < old.values.Size(); ++index) {
-        values_[index] = values_[index] != 0 || onCarriedAdded(old.values[index].address) ? 1 : 0;
-    }
-
-    for (usize index = 0; index < old.keys.Size(); ++index) {
-        keys_[index] = keys_[index] != 0 || onCarriedAdded(old.keys[index].address) ? 1 : 0;
-    }
 
     // 옮길 항목이 주소·부모로 쓰는 옛 원형 주소다.
     Array<uint8> needed(allocator_);
@@ -237,6 +248,38 @@ Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
     for (usize index = 0; index < old.added.Size(); ++index) {
         if (added_[index] != 0) {
             need(old.added[index].parent);
+        }
+    }
+
+    // 옮길 값·추가 노드 payload가 참조로 가리킬 수 있는 주소도 넣는다 — 사라진 노드 둘이 함께
+    // 돌아오면 그 참조가 이어진다(16.17절). 스키마 없이 U32를 모두 보므로 정수 값이 쓰이지 않는
+    // 주소를 넣을 수 있다(무해 — 다음 수집이 뺀다). 손상은 여기서 넘기고 뒤 다시 쓰기가 같은
+    // 손상으로 그 항목을 버린다(Error 로그).
+    NeededAddresses numbers{needed, oldArchetype};
+    auto scan = [&](uint32 wire, Span<const uint8> payload) noexcept -> Result<void> {
+        auto scanned = ScanWireNumbers(allocator_, wire, payload, &NeedNumber, &numbers);
+        return !scanned && scanned.Error() == ErrorCode::OutOfMemory
+                   ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                   : Result<void>::Success();
+    };
+    for (usize index = 0; index < old.values.Size(); ++index) {
+        if (values_[index] == 0) {
+            continue;
+        }
+
+        if (auto scanned = scan(old.values[index].wireType, old.values[index].payload.View());
+            !scanned) {
+            return scanned;
+        }
+    }
+
+    for (usize index = 0; index < old.added.Size(); ++index) {
+        if (added_[index] == 0 || old.added[index].record.IsEmpty()) {
+            continue;
+        }
+
+        if (auto scanned = scan(RecordWire, old.added[index].record.View()); !scanned) {
+            return scanned;
         }
     }
 
@@ -382,6 +425,34 @@ Result<uint32> PrefabCarry::Renumber(uint32 wire, void* user) noexcept {
     return Result<uint32>::Success(mapped);
 }
 
+Result<void> PrefabCarry::NoteNumber(uint32 value, void* user) noexcept {
+    auto* self = static_cast<PrefabCarry*>(user);
+    // 옛 주소 수보다 큰 값은 참조일 수 없다(spawn이 거부한다) — 정수다.
+    if (value <= self->carried_.set->addresses.Size() && self->MapNumber(value) != value) {
+        ++self->ambiguous_;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<const char*> PrefabCarry::CheckBytes(uint32 wire, Span<const uint8> payload) noexcept {
+    ambiguous_ = 0;
+    auto scanned = ScanWireNumbers(allocator_, wire, payload, &PrefabCarry::NoteNumber, this);
+    if (!scanned) {
+        if (scanned.Error() == ErrorCode::OutOfMemory) {
+            return Result<const char*>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<const char*>::Success(ErrorCodeName(scanned.Error()));
+    }
+
+    if (scanned.Value().opaque != 0) {
+        return Result<const char*>::Success(OpaqueValueReason);
+    }
+
+    return Result<const char*>::Success(ambiguous_ != 0 ? AmbiguousNumberReason : nullptr);
+}
+
 Result<bool> PrefabCarry::RewriteAddedRecords(Array<PrefabOverrideIssue>& issues) noexcept {
     const PrefabOverrideSet& old = *carried_.set;
     bool dropped = false;
@@ -419,6 +490,24 @@ Result<bool> PrefabCarry::RewriteAddedRecords(Array<PrefabOverrideIssue>& issues
             addedCleared_[index] = cleared_ != 0 ? 1 : 0;
             continue;
         }
+
+        // 스키마로 믿을 수 없으면(등록 해제 타입·모르는 멤버·옛 버전) wire만 본다 — 바뀔 번호가
+        // 없으면 원본 byte 그대로 옮긴다(16.17절).
+        auto plain = CheckBytes(RecordWire, old.added[index].record.View());
+        if (!plain) {
+            return Result<bool>::Failure(plain.Error());
+        }
+
+        if (plain.Value() == nullptr) {
+            record.Clear();
+            if (!record.TryAppend(old.added[index].record.View())) {
+                return Result<bool>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            continue;
+        }
+
+        reason = plain.Value();
 
         Log::Error(
             LogPrefabCarry,
@@ -630,8 +719,14 @@ Result<void> PrefabCarry::Merge(PrefabOverrideSet& out, const PrefabCarryNodes& 
     Array<CarryConflict> conflicts(allocator_);
     TypeLease scratch;
 
-    // 대상이 사라졌거나(사용자가 지움) 지운 원형 노드면 버린다(Warning — 목적 달성).
+    // 대상이 사라졌거나(사용자가 지움) 지운 원형 노드면 버린다(Warning — 목적 달성). 버린 옮긴 추가
+    // 노드(부모가 사라짐·다시 쓸 수 없음)의 항목은 그 노드를 버릴 때 로그를 남겼으므로 조용히 뺀다.
     auto target = [&](uint32 oldAddress) noexcept -> uint32 {
+        if (oldAddress > old.archetypeNodes &&
+            addedDropped_[oldAddress - old.archetypeNodes - 1] != 0) {
+            return 0;
+        }
+
         const uint32 address = MapNumber(oldAddress);
         if (address == 0 || (address <= currentArchetypeNodes_ && nodes.alive[address - 1] == 0)) {
             Log::Warning(LogPrefabCarry,
@@ -800,6 +895,22 @@ Result<void> PrefabCarry::Merge(PrefabOverrideSet& out, const PrefabCarryNodes& 
                          : rewritten.Value().unknownMembers != 0 ? UnknownMembersReason
                          : mismatched && rewritten.Value().changed != 0 ? OlderVersionReason
                                                                         : nullptr;
+            }
+
+            // 스키마로 믿을 수 없으면(사라진 필드·형식 불일치·등록 해제 타입·옛 버전) wire만 본다 —
+            // 바뀔 번호가 없으면 원본 byte 그대로 옮긴다(16.17절).
+            if (reason != nullptr) {
+                auto plain = CheckBytes(source.wireType, source.payload.View());
+                if (!plain) {
+                    return Result<void>::Failure(plain.Error());
+                }
+
+                reason = plain.Value();
+                cleared_ = 0;
+                copy.payload.Clear();
+                if (!copy.payload.TryAppend(source.payload.View())) {
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
             }
 
             if (reason != nullptr) {
