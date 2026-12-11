@@ -18,7 +18,8 @@
 // - 결과가 NaN이면 항상 고정 quiet NaN(double 0x7FF8000000000000)이다(CPU마다 다른 기본 NaN 비트를
 //   쓰지 않는다).
 // - 정확도는 결정성과 별개다. 상한(가장 가까운 double까지의 비트 거리)은 생성한 고정밀 기준값 표로
-//   시험한다: Exp2·Log2·Acos 1, Pow·sRGB·Gamma22 2, SinPi·CosPi 2(비정규 결과는 1 더), Cos·Atan 2.
+//   시험한다: Exp2·Log2·Acos 1, Pow·sRGB·Gamma22 2, SinPi·CosPi 2(비정규 결과는 1 더), Cos·Atan·
+//   Atan2 2.
 //   결과 비트를 바꾸는 변경은 Version을 올린다(너겟 키·cookKey에 들어간다).
 //
 // 사용 예:
@@ -65,6 +66,16 @@ ROCKS_DETERMINISTICMATH_API double Sin(double x) noexcept;
 // arctan(x)(라디안, [−π/2, π/2])다. 정확도 상한 2 ulp, ±Inf → ±π/2(가장 가까운 double), ±0 → ±0,
 // NaN → 고정 NaN. 커브 쿠킹 평가의 가중 접선 각도(UE atanf 자리 — CurveData 5.9절)가 쓴다.
 ROCKS_DETERMINISTICMATH_API double Atan(double x) noexcept;
+
+// atan2(y, x)(라디안, [−π, π] — 점 (x, y)의 편각)다. 정확도 상한 2 ulp(결과가 비정규 수가 아닐 때).
+// 특수값은 C99 부록 F와 같다: y = ±0이면 x > 0·+0에서 ±0, x < 0·−0에서 ±π. x = ±0(y ≠ 0)이면 ±π/2.
+// y = ±Inf이면 x가 +Inf ±π/4, −Inf ±3π/4, 유한 ±π/2. x = +Inf(y 유한)이면 ±0, x = −Inf면 ±π.
+// 결과의 부호는 y의 부호다. NaN 입력은 고정 NaN. 텍스처 빌드의 위도·경도 Cube 변환(UE atan2 —
+// Docs/Design/Renderer 28.10절)이 쓴다.
+//
+// 사용 예:
+//   const double angle = deterministic::Atan2(1.0, -1.0); // 3π/4
+ROCKS_DETERMINISTICMATH_API double Atan2(double y, double x) noexcept;
 
 // arccos(x)(라디안, [0, π])다. Acos(1) = +0, Acos(−1) = π(가장 가까운 double), |x| > 1·NaN은
 // 고정 NaN. MikkTSpace 패치·가중 법선의 코너 각(Docs/Design/MeshAnimationAssets 결정 MA-D5)이 쓴다.
