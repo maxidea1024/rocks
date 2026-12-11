@@ -153,6 +153,13 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
     - 다시 읽기 대기 중에 온 확정 통지는 쓰지 않는다(바깥 값이 이긴다 — 끌기 중 파일이 바뀌면 끌기 값을 버리고 Warning을 남긴다).
     - 사용자 층 저장 실패는 Sync한 메모리 값을 두고 Error로 알린다(다음 저장이 다시 쓴다). 층 입력 거부·프로젝트 파일 쓰기 실패는 대리 값을 config 값으로 되돌린다.
     - 프로젝트 층 쓰기 순서: 파일 원문 읽기(없으면 빈 객체) → `Json5SetMember` → `ReplaceLayerText`(검사·큐) → 임시 파일 쓰기와 원자 교체 → `Sync`. 파일 교체가 실패하면 옛 원문으로 `ReplaceLayerText`(원문이 없었으면 `Unset`)해 큐를 되돌린다.
+11. **셸 재료·프레임 Sync·hot reload(ST5g3c).**
+    - `PanelServices`·`PanelContext`에 `settings`(`config::ConfigContext*`)·`modules`(`ModuleLoader*`)를 더한다. 셸은 `EditorShellArgs`의 두 값을 그대로 넘긴다. 시험 셸·부품 갤러리에서는 없을 수 있다.
+    - 셸은 프레임 맨 앞(백그라운드 갱신, 에셋 감시 앞)에서 `settings`를 Sync한다(`ShellSettingsSync`). hot reload가 표시한 파일과 다른 스레드 쓰기가 이 지점에 적용되고, `OnSynced`가 설정 세션의 바깥 변경 처리를 부른다.
+    - Sync 호출 오류는 처음 한 번과 오류 코드가 바뀔 때만 Error로 남긴다(프레임마다 같은 줄을 찍지 않는다 — 조용히 버리지도 않는다). 다시 성공하면 Info를 한 번 남긴다.
+    - Strata는 사람 실행(Standard)에서 설정 부팅 뒤 `HostSettings::StartHotReload`를 부른다. 출시 규칙의 Unsupported는 Info "Settings hot reload is off (release rules)"다. 그 밖 오류는 HostSettings가 기록하고 실행은 계속한다(hot reload만 꺼진다). 사람 없는 실행(Sealed)은 켜지 않는다(파일 감시가 결정적 검사를 흔들지 않게).
+    - 형식 등록부 `SettingsTypes`는 `TypeRegistry`와 `ModuleTypeRegistrations`를 가진다. 로더는 Load 중 `AttachTypeRegistrar`가 Fatal이므로 모듈 Startup이 아니라 세션을 만들 때(첫 설정 패널 열기) 붙인다. 떼기는 세션을 부순 뒤, 등록부 Shutdown 앞이다. 붙이기 report가 실패면 Error와 함께 세션을 만들지 않는다.
+    - 세션 수명은 SettingsEditor 모듈의 `SettingsSessionHost`가 맡는다. `Acquire(PanelContext)`는 첫 호출에 형식 등록부를 붙이고 세션을 시작한 뒤 참조 수를 센다. `Release`가 0이 되면 세션 → 형식 등록부 순으로 내린다. `settings`·`modules`가 없으면 NotFound다(패널이 안내 글자를 보인다 — ST5g4). 모듈 Shutdown 때 남은 세션은 같은 순서로 내린다.
 
 ### 31.5 시험
 
@@ -189,7 +196,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | ST5g2 | Inspector: InstancedStruct FlattenStruct·MetaCompiler 검사, 원본 다름·되돌리기 hook — 끝(2026-12-11) | EditorTests(`InspectorInstanced_FlattenRows`·`InspectorDefaults_Provider`)·meta(`Meta.EditorFlattenStructAcceptsStructs`) |
 | ST5g3a | Core 보강(`SettingsTypeInfo::schema`·`ProjectDirectory`·`UserConfigDirectory` export), SettingsEditor 모듈 뼈대(빌드·Strata·EditorTests 등록), `SettingsSectionDesc`·카탈로그, 시험 설정 struct — 끝(75f58b9d6·d6b2b0b0c) | EditorTests(카탈로그), Foundation(`Config_GetSettingsTypes*`) |
 | ST5g3b | 대리 객체·설정 문서·층별 쓰기·되돌리기 hook·바깥 변경·세션, 원자 쓰기 Core 이동 — 끝(6f8fff81d·89b7804a5) | EditorTests(`SettingsSession_*` 9) |
-| ST5g3c | 형식 등록부(`SettingsTypes` — 로더 등록기, 모듈이 로더를 받는 자리와 함께), `PanelContext` settings·modules, 셸 프레임 Sync, Strata hot reload | EditorTests(셸 Sync), Strata 빌드 |
+| ST5g3c | 형식 등록부(`SettingsTypes` — 로더 등록기)·세션 수명(`SettingsSessionHost`), `PanelContext` settings·modules, 셸 프레임 Sync(`ShellSettingsSync`), Strata hot reload — 세부 11 | EditorTests(`ShellSettingsSync_*`·`SettingsSessionHost_*`), Strata 빌드 |
 | ST5g4 | 패널 둘·Edit 메뉴·절 머리·재시작 알림, `InspectorUserSettings`를 Editor 설정으로(STD137), self-test·캡처 | self-test, snapshot |
 
 ### 31.8 개정 이력
@@ -204,3 +211,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 6 | 2026-12-11 | 세부 9 정정: 끌기 확정 Finalized는 끌기 수 1에서 오므로 쓰기는 끌기 수를 보지 않음(비교 기반), 쓰는 필드 범위, 다름·되돌리기 hook 단위(31.6) |
 | 7 | 2026-12-11 | 원자 쓰기 `WriteFileAtomically`를 AssetDatabase에서 Core로 옮김(Config 사용자 저장의 자체 구현과 합침 — 중복 공용 함수 금지), 형식 등록부(`SettingsTypes`)를 ST5g3c로 옮김(로더를 받는 자리와 함께) |
 | 8 | 2026-12-11 | ST5g3b 구현 기록: `SettingsSession`(맨 위 멤버 compact JSON 비교 → `SettingsTarget` 쓰기, 실패·바깥 변경은 다시 읽기 대기 → `Flush`), `SettingsDocument`(늦게 만드는 대리 객체, `CheckEdit` 규칙), `SettingsTarget`(사용자 층·프로젝트 파일 Json5Edit), 시험 9 |
+| 9 | 2026-12-11 | ST5g3c 세부 11(셸 재료 settings·modules, 프레임 Sync와 오류 한 번 기록, Strata hot reload, 형식 등록부를 세션 만들 때 붙임, `SettingsSessionHost` 참조 수 수명) |
