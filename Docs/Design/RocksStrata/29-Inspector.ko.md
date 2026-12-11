@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 12(2026-12-11 — ST6b3c 세부, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 13(2026-12-11 — ST6b3c2 Optional 행, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -154,6 +154,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - 값 칸은 원본이 만든다(모양이 원본 몫이라 등록부 밖 — 안쪽 칸만 등록부): 모두 unset이면 "Set to Value" 단추(툴팁 "Set Optional to default value."), 다르면 `TextComboBox` "Multiple States"(고름 0)·"Set all to Value"·"Set all to None", 모두 set이면 안쪽 형식 공장(등록부 `Find(field.element)` — 단일 값 종류·struct 사용자 정의)의 칸 뒤에 X 단추(`icons::CloseSmall`, 툴팁 "Clear Optional"), 공장이 없으면(일반 값 struct) X 단추만이다. 다시 보이기는 안쪽 칸 위임을 그대로 부르고, 다름 콤보는 고름을 0으로 되돌린다.
    - `FieldHandle::Shape()`(모양), `FieldHandle::SetOptional(set)`(18장 `SetOptional`, 제목 기본). 오류: Optional 행이 아님 Unsupported, 읽기 전용·읽지 못함·명령 없음 PermissionDenied, 끌기 중 Busy. 모두 unset인데 지우기면 명령 없이 성공이다(빈 undo가 쌓이지 않게).
    - 다시 읽기(`ReadValues`)는 `Optional`·`Instanced` 마디마다 모양을 다시 읽어 지을 때와 다르면 `StructureChanged()`다(STD113 — set·unset이 바뀌면 자식이 바뀐다, 다시 짓는다).
+   - 구현 기록(ST6b3c2): 값 행·멤버 부모 판정은 마디 공용 함수 `IsValueNode`(`Value`, 또는 단일 값 안쪽의 Same·set `Optional`)·`HasMemberNodes`(`Struct`, 또는 값 struct 안쪽의 Same·set `Optional`)이고 읽기·쓰기·`CanWrite`·멤버 키가 이것을 쓴다. 모양 질의 함수는 `InspectorShapeFunction`(경로·값 종류·struct 안쪽 여부 → 모양·lease)이고 원본 몫은 `InspectorSourceShapes.cpp`다(InstancedStruct 모양은 ST6b3c3까지 Unsupported). 다름 모양의 `set`은 거짓이고, 다름 행은 미정(`undetermined`)이 아니다(콤보가 다름을 보인다 — set 값 행의 값 다름만 미정). Optional 칸은 `Editors/OptionalValueEditor.cpp`(`MakeOptionalValue` — 원본 `MakeValueElement`가 안쪽 공장과 함께 부르고, 칸 등록은 공용 `KeepCell`)다. 시험 `InspectorOptional_SingleValueRows`·`_StructMembers`·`_DifferentTargets`·`_ReadOnlyRows`·`_ValueCells`(EditorTests). 화면 확인은 Optional 필드를 가진 에디터 컴포넌트가 아직 없어 ST6e 갤러리 캡처 때 한다.
 4. **InstancedStruct 행(ST6b3c3).**
    - InstancedStruct 값(필드·멤버·배열 원소·Map 값)은 마디 종류 `Instanced`다(값 형식은 그 InstancedStruct 형식 — type은 Base, 0이면 제한 없음). 모두 같은 형이고 비어 있지 않으면 그 struct 멤버가 자식이다. 표가 그 형 lease를 쥔다(`InspectorTable::leases` — 멤버 스키마 수명).
    - 값 칸은 등록부 기본 공장(값 종류 InstancedStruct — 기본 공장 33개)이다: `TextComboBox` "None" + 후보 표시 이름이고, 고름은 지금 형이다(다르면 고름 없음 — enum 콤보와 같은 한계, 29.7절). 고르면 `FieldHandle::SetInstancedType(type)`(18장 `SetInstancedType`, "None"은 0)이다.
@@ -176,3 +177,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 10 | 2026-12-11 | ST6b3b3 구현 기록(ST6b3b 세부 4항): 표 경로 키(`keyWires`·`keys`), 질의 `InspectorElements`(수 + 키 wire, 모든 대상 byte 같음), Key 마디(Set 키 글자 칸), Map 키 글자 이름(None·ClassRef·Soft·enum 규칙), 키 바뀜 다시 짓기, Set·Map 원소 Delete만, ObjectRuntime `AppendValuePathKey`(ReflectionText 중복 제거), 격자 Set·Map 원소 모양(UiToolkit 35장 개정 8) |
 | 11 | 2026-12-11 | ST6b3b4 미룸: Core 경로 원소 복사 연산(`PathDuplicateElement`)이 먼저(리플렉션 경로 실행기 몫) — 다음은 ST6b3c |
 | 12 | 2026-12-11 | ST6b3c 세부와 ST6b3c1–3 나눔: UE Optional·InstancedStruct 확인 사실, 18장 `SetOptional`·`SetInstancedType`(STD110 — `ContainerOp` 확장 대신 명령 둘), Optional 행은 UE 단추 모양(STD111 — 체크 상자 대신), 모양 질의·`Optional`·`Instanced` 마디, 형 콤보 후보 |
+| 13 | 2026-12-11 | ST6b3c2 구현 기록(ST6b3c 세부 3항): `IsValueNode`·`HasMemberNodes`, 모양 질의 함수와 원본 파일, 다름 행은 미정 아님, `OptionalValueEditor`·`KeepCell`, 시험 다섯, 화면 확인은 ST6e |

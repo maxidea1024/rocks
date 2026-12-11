@@ -24,8 +24,17 @@ struct InspectorElements {
 using InspectorCountFunction = bool (*)(void* user, PropertyPath path, bool keyed,
                                         InspectorElements& out) noexcept;
 
-struct InspectorCounter {
-    InspectorCountFunction function = nullptr;
+// 모양 질의다(29장 ST6b3c 세부 3·4 — 원본이 대상마다 읽는다): path 값(kind는 Optional·
+// InstancedStruct, structInner는 Optional 안쪽이 값 struct인지)의 모양을 out에 둔다.
+// InstancedStruct가 모든 대상에서 같은 형이면 lease는 그 struct다(멤버 행 — 표가 쥔다).
+using InspectorShapeFunction = void (*)(void* user, PropertyPath path, ValueKind kind,
+                                        bool structInner, InspectorShape& out,
+                                        TypeLease& lease) noexcept;
+
+// 짓는 쪽이 원본에 묻는 질의다(원소 수·키와 모양 — 없으면 원소 행·모양 자식을 만들지 않는다).
+struct InspectorQueries {
+    InspectorCountFunction count = nullptr;
+    InspectorShapeFunction shape = nullptr;
     void* user = nullptr;
 };
 
@@ -39,14 +48,15 @@ struct InspectorCounter {
 // — EditorMetadata 2.2절). 범주가 없는 필드는 선언한 타입의 표시 이름 범주다(UE와 같다 — 범주
 // 없는 속성은 소유 클래스 이름 범주). 배열·정적 배열·Set·Map은 머리 마디(Container) 아래 원소
 // 마디이고(배열은 번호 이름, Map은 키 글자 이름, Set은 번호 이름의 Key 마디 — struct 원소·값은
-// 멤버가 자식), 원소 수·키는 counter가 답한다(ST6b3b2·ST6b3b3). Optional·InstancedStruct는 ST6b3c가
-// 더한다 — 지금은 마디를 만들지 않는다. 고급(Advanced)은 범주에 놓이는 필드만 본다(struct 멤버 행의
-// 고급은 후속 — 29.7절).
+// 멤버가 자식), 원소 수·키는 queries가 답한다(ST6b3b2·ST6b3b3). Optional 필드는 Optional 마디이고
+// 모든 대상이 set이면 안쪽 값 struct 멤버가 자식이다(모양은 queries가 답한다 — ST6b3c2).
+// InstancedStruct는 ST6b3c3이 더한다 — 지금은 마디를 만들지 않는다. 고급(Advanced)은 범주에 놓이는
+// 필드만 본다(struct 멤버 행의 고급은 후속 — 29.7절).
 class InspectorBuilder {
 public:
     InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table,
-                     InspectorCounter counter = {}) noexcept
-        : allocator_(allocator), types_(types), table_(table), counter_(counter),
+                     InspectorQueries queries = {}) noexcept
+        : allocator_(allocator), types_(types), table_(table), queries_(queries),
           ancestors_(allocator) {
     }
 
@@ -92,6 +102,9 @@ private:
     Result<void> FillFieldNode(uint32 index, const FieldSchema& field, const Frame& frame,
                                bool topLevel) noexcept;
     Result<void> AddMembers(StructView view, uint32 parent, Frame& frame) noexcept;
+    // Optional 마디 index의 모양을 묻고, 모든 대상이 set이고 안쪽이 값 struct면 멤버를 짓는다.
+    Result<void> AddOptional(const FieldSchema& field, StructView innerStruct, uint32 index,
+                             Frame& frame) noexcept;
     // 컨테이너 머리 container 아래 원소 마디를 짓는다(seed는 머리 키 씨앗).
     Result<void> AddElements(const FieldSchema& field, StructView elementStruct, uint32 container,
                              uint64 seed, Frame& frame) noexcept;
@@ -108,7 +121,7 @@ private:
     Allocator& allocator_;
     TypeRegistry& types_;
     InspectorTable& table_;
-    InspectorCounter counter_;
+    InspectorQueries queries_;
     // 기준 타입부터 조상으로 올라가는 lease다(표시 순서·범주 없는 필드의 선언 타입 판정).
     Array<TypeLease> ancestors_;
     const TypeEditorMeta* typeMeta_ = nullptr;

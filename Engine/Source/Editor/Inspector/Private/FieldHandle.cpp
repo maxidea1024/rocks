@@ -28,6 +28,18 @@ Result<CommandResult> FieldHandle::EditContainer(ContainerOp op) const noexcept 
     return source_ != nullptr ? source_->EditContainer(key_, op) : NoSource();
 }
 
+Result<InspectorShape> FieldHandle::Shape() const noexcept {
+    if (source_ == nullptr) {
+        return Result<InspectorShape>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ShapeOf(key_);
+}
+
+Result<CommandResult> FieldHandle::SetOptional(bool set) const noexcept {
+    return source_ != nullptr ? source_->SetOptional(key_, set) : NoSource();
+}
+
 bool FieldHandle::IsEditable() const noexcept {
     return source_ != nullptr && source_->CanWrite(key_);
 }

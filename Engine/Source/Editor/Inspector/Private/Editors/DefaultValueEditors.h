@@ -34,6 +34,13 @@ Result<InspectorValueCell> MakeQuatValue(const InspectorValueArgs& args) noexcep
 // FColorStructCustomization).
 Result<InspectorValueCell> MakeColorValue(const InspectorValueArgs& args) noexcept;
 
+// Optional(원본이 부른다 — 모양이 원본 몫이라 등록부 밖): 모두 unset이면 "Set to Value" 단추,
+// 대상마다 다르면 "Multiple States" 콤보("Set all to Value"·"Set all to None"), 모두 set이면 안쪽
+// 칸(inner — 안쪽 형식 공장, 없으면 생략) 뒤 지우기 단추, 읽지 못하면 빈 칸이다(UE
+// SPropertyEditorOptional — 29장 ST6b3c 세부 3).
+Result<InspectorValueCell> MakeOptionalValue(const InspectorValueArgs& args,
+                                             const InspectorShape& shape,
+                                             InspectorValueFactory inner) noexcept;
 // Text·Guid·AssetId·Digest256: 읽기 전용 글자(Text 편집은 현지화 키 문맥이 필요해 후속 — 29.7절).
 Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
 
