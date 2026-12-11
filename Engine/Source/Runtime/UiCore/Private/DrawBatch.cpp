@@ -43,6 +43,36 @@ bool IsClippedAway(const PaintBox& box) noexcept {
                                                      box.clip.min.y == box.clip.max.y)));
 }
 
+// 기록이 쓰는 zone 수다(clip이 없으면 zone도 없다).
+uint32 ZoneCountOf(const PaintBox& box) noexcept {
+    return box.hasClip ? box.clipZoneCount : 0;
+}
+
+// 기록이 쓰는 zone 범위의 시작이다(zone이 없으면 0).
+uint32 ZoneFirstOf(const PaintBox& box) noexcept {
+    return ZoneCountOf(box) != 0 ? box.clipZoneFirst : 0;
+}
+
+// zone 범위가 풀 안인지다.
+bool IsZoneRange(Span<const ClipZone> pool, uint32 first, uint32 count) noexcept {
+    return first <= pool.Size() && count <= pool.Size() - first;
+}
+
+// 두 zone 목록의 내용이 같은지다.
+bool SameZones(Span<const ClipZone> left, Span<const ClipZone> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (!(left[index] == right[index])) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 유리 명령 정점이다(43.7절 3): 명령 공간 사각형 bounds를 AA 여유만큼 넓혀(43.10절 4) 공간 변환으로
 // 옮기고, 색 칸에 명령 공간 위치와 bounds 크기를 싣는다(혼자인 유리는 bounds가 (0, 0, 크기)라 LQ1
 // 지역 상자와 같다).
@@ -148,9 +178,10 @@ Result<void> AppendVertices(const PaintBox& box, Array<DrawVertex>& vertices) no
 DrawBatch::DrawBatch(Allocator& allocator) noexcept
     : vertices_(allocator), indices_(allocator), commands_(allocator), scratchVertices_(allocator),
       scratchIndices_(allocator), scratchCommands_(allocator), glass_(allocator),
-      scratchGlass_(allocator), scratchGlassChunks_(allocator), scratchGlassChunkOf_(allocator),
-      scratchOrder_(allocator), firstVertex_(allocator), scratchFirstVertex_(allocator),
-      changedVertices_(allocator), scratchRanges_(allocator) {
+      scratchGlass_(allocator), clipZones_(allocator), scratchClipZones_(allocator),
+      scratchGlassChunks_(allocator), scratchGlassChunkOf_(allocator), scratchOrder_(allocator),
+      firstVertex_(allocator), scratchFirstVertex_(allocator), changedVertices_(allocator),
+      scratchRanges_(allocator) {
 }
 
 Result<void> DrawBatch::Build(const PaintList& list) noexcept {
@@ -167,6 +198,9 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
     Array<GlassDraw>& glass = scratchGlass_;
     order.Clear();
     glass.Clear();
+    scratchClipZones_.Clear();
+    lastZoneFirst_ = 0;
+    lastZoneCount_ = 0;
     vertices.Clear();
     indices.Clear();
     commands.Clear();
@@ -255,6 +289,16 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             command.indexCount = QuadIndexCount;
             command.hasClip = chunk.hasClip;
             command.clip = chunk.clip;
+            if (chunk.clipZoneCount != 0) {
+                auto placed = PlaceClipZones(list, chunk.clipZoneFirst, chunk.clipZoneCount,
+                                             command.clipZoneFirst);
+                if (!placed) {
+                    return placed;
+                }
+
+                command.clipZoneCount = chunk.clipZoneCount;
+            }
+
             command.operation = PaintOperation::Glass;
             command.cornerRadius = chunk.draw.shapes[0].cornerRadius;
             // 거리장 페이지는 텍스처 명령과 같은 길로 장치 텍스처를 푼다(43.8절 5).
@@ -330,12 +374,25 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
         const auto sameLine = [&](const DrawCommand& last) noexcept {
             return last.line == line && (!line || last.insideFilterU == insideFilterU);
         };
+        // zone 목록을 명령 풀로 옮긴다. 직전과 내용이 같으면 같은 범위라 범위 비교가 내용
+        // 비교다(45.7절 SH-F4 2항 — 같은 zone 목록끼리만 묶는다).
+        const uint32 zoneCount = ZoneCountOf(box);
+        uint32 zoneFirst = 0;
+        if (zoneCount != 0) {
+            auto placed = PlaceClipZones(list, box.clipZoneFirst, zoneCount, zoneFirst);
+            if (!placed) {
+                return placed;
+            }
+        }
+
         if (box.operation == PaintOperation::Draw && !commands.IsEmpty() &&
             commands[commands.Size() - 1].operation == PaintOperation::Draw &&
             commands[commands.Size() - 1].hasClip == box.hasClip &&
             commands[commands.Size() - 1].resource == box.resource &&
             commands[commands.Size() - 1].material == box.material &&
             (!box.hasClip || commands[commands.Size() - 1].clip == box.clip) &&
+            commands[commands.Size() - 1].clipZoneCount == zoneCount &&
+            (zoneCount == 0 || commands[commands.Size() - 1].clipZoneFirst == zoneFirst) &&
             sameRoundedBox(commands[commands.Size() - 1]) &&
             sameLine(commands[commands.Size() - 1])) {
             commands[commands.Size() - 1].indexCount += indexCount;
@@ -345,6 +402,8 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             command.indexCount = indexCount;
             command.hasClip = box.hasClip;
             command.clip = box.clip;
+            command.clipZoneFirst = zoneFirst;
+            command.clipZoneCount = zoneCount;
             command.resource = box.resource;
             command.material = box.material;
             command.operation = box.operation;
@@ -376,14 +435,17 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
     Array<uint32> oldIndices = Move(indices_);
     Array<DrawCommand> oldCommands = Move(commands_);
     Array<GlassDraw> oldGlass = Move(glass_);
+    Array<ClipZone> oldZones = Move(clipZones_);
     vertices_ = Move(scratchVertices_);
     indices_ = Move(scratchIndices_);
     commands_ = Move(scratchCommands_);
     glass_ = Move(scratchGlass_);
+    clipZones_ = Move(scratchClipZones_);
     scratchVertices_ = Move(oldVertices);
     scratchIndices_ = Move(oldIndices);
     scratchCommands_ = Move(oldCommands);
     scratchGlass_ = Move(oldGlass);
+    scratchClipZones_ = Move(oldZones);
     ++batchRevision_;
     ++topologyRevision_;
     changedVertices_.Clear();
@@ -478,6 +540,47 @@ Span<const GlassDraw> DrawBatch::Glass() const noexcept {
     return glass_.View();
 }
 
+Span<const ClipZone> DrawBatch::ClipZones() const noexcept {
+    return clipZones_.View();
+}
+
+Result<void> DrawBatch::PlaceClipZones(const PaintList& list, uint32 sourceFirst, uint32 count,
+                                       uint32& first) noexcept {
+    const Span<const ClipZone> pool = list.ClipZones();
+    if (!IsZoneRange(pool, sourceFirst, count)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Span<const ClipZone> source = pool.Slice(sourceFirst, count);
+    for (const ClipZone& zone : source) {
+        if (!zone.topLeft.IsFinite() || !zone.topRight.IsFinite() || !zone.bottomLeft.IsFinite() ||
+            !zone.bottomRight.IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    if (lastZoneCount_ == count &&
+        SameZones(scratchClipZones_.View().Slice(lastZoneFirst_, lastZoneCount_), source)) {
+        first = lastZoneFirst_;
+        return Result<void>::Success();
+    }
+
+    if (scratchClipZones_.Size() > NumericLimits<uint32>::Max() - count) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    const usize start = scratchClipZones_.Size();
+    auto appended = scratchClipZones_.TryAppend(source);
+    if (!appended) {
+        return appended;
+    }
+
+    first = static_cast<uint32>(start);
+    lastZoneFirst_ = first;
+    lastZoneCount_ = count;
+    return Result<void>::Success();
+}
+
 uint64 DrawBatch::GlassGroupOverflows() const noexcept {
     return glassGroupOverflows_;
 }
@@ -495,11 +598,15 @@ Result<void> DrawBatch::GroupGlass(const PaintList& list) noexcept {
         return sized;
     }
 
-    const auto sameCommand = [](const GlassChunk& chunk, const PaintBox& box,
-                                const GlassPaint& paint) noexcept {
+    const Span<const ClipZone> zones = list.ClipZones();
+    // 같은 그룹이어도 zone 목록 내용이 다르면 다른 명령이다(45.7절 SH-F4 2항).
+    const auto sameCommand = [zones](const GlassChunk& chunk, const PaintBox& box,
+                                     const GlassPaint& paint) noexcept {
         return chunk.first->group == paint.group && chunk.hasClip == box.hasClip &&
                (!box.hasClip || chunk.clip == box.clip) && chunk.first->style == paint.style &&
-               chunk.first->space == paint.space;
+               chunk.first->space == paint.space &&
+               SameZones(zones.Slice(chunk.clipZoneFirst, chunk.clipZoneCount),
+                         zones.Slice(ZoneFirstOf(box), ZoneCountOf(box)));
     };
     for (usize i = 0; i < scratchOrder_.Size(); ++i) {
         scratchGlassChunkOf_[i] = NoGlassChunk;
@@ -508,7 +615,8 @@ Result<void> DrawBatch::GroupGlass(const PaintList& list) noexcept {
             continue;
         }
 
-        if (box.glassIndex >= pool.Size()) {
+        if (box.glassIndex >= pool.Size() ||
+            !IsZoneRange(zones, ZoneFirstOf(box), ZoneCountOf(box))) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
@@ -557,6 +665,8 @@ Result<void> DrawBatch::GroupGlass(const PaintList& list) noexcept {
             made.first = &paint;
             made.hasClip = box.hasClip;
             made.clip = box.clip;
+            made.clipZoneFirst = ZoneFirstOf(box);
+            made.clipZoneCount = ZoneCountOf(box);
             made.draw.style = paint.style;
             made.bounds = paint.shape.rect;
             auto added = scratchGlassChunks_.TryPushBack(made);

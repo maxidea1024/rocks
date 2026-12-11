@@ -370,16 +370,33 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
 // 편집 열기의 본문 → 중첩 참조 행 채우기 입력이다(Docs/Design/Prefab 15.29.10절 —
 // OpenPrefabAssetForEditing이 쓴다). 행 대상은 이미 spawn한 중첩 인스턴스의 객체다.
 struct PrefabPlaceReferences {
-    // 놓을 본문 원형 노드 번호 기준 행이다(모양 검사를 지난 PrefabAsset::crossReferences).
+    // 실효 노드 번호 기준 행이다(모양 검사를 지난 PrefabAsset::crossReferences와 Apply 교차 고침 행
+    // — referrer가 원형 노드 수 미만이면 원형 노드, 원형 노드 수 + k면 overrides->added[k]).
     Span<const PrefabCrossReference> rows{};
     // 행 대상 주소의 객체다. null handle은 지운 노드(PrefabReferenceToRemovedNode 진단)이고 오류는
     // 놓기 실패다.
     Result<ObjectHandle> (*resolve)(const PrefabNodeAddress& target, void* user) noexcept = nullptr;
     // resolve에 그대로 넘긴다.
     void* user = nullptr;
-    // 행 진단(종류 CrossReference, entry = 행 번호, node = 참조를 담은 본문 노드, path 0)을 끝에
-    // 붙인다(null이면 종류·코드마다 Warning 로그). 놓기가 실패해도 그때까지 붙인 진단은 남는다.
+    // 행 진단(종류 CrossReference, entry = 행 번호, node = 참조를 담은 노드의 NodeGuid, path 0)을
+    // 끝에 붙인다(null이면 종류·코드마다 Warning 로그). 놓기가 실패해도 그때까지 붙인 진단은
+    // 남는다.
     Array<PrefabOverrideIssue>* issues = nullptr;
+};
+
+// 편집 열기 놓기의 선택 입력이다(Docs/Design/Prefab 16.29.12절 PF7c2a). 모든 포인터는
+// PlacePrefabArchetype이 돌아올 때까지 살아 있어야 한다.
+struct PrefabPlaceOptions {
+    // 놓을 본문에 적용할 집합이다(원형 주소 체계 — Apply의 본문 층 집합). null이면 원형 그대로다.
+    // NestedInstance 추가 항목은 받지 않는다(새 중첩 배치는 열기가 따로 spawn한다).
+    const PrefabOverrideSet* overrides = nullptr;
+    // override 진단을 끝에 붙인다(SpawnPrefabParams::issues와 같다 — null이면 Warning 로그).
+    Array<PrefabOverrideIssue>* issues = nullptr;
+    // 주면 들어올 때 비우고 성공하면 overrides 추가 노드마다 {handle, NodeGuid}를 set.added 순서로
+    // 채운다(만들지 않은 노드는 null handle — SpawnPrefabArchetype과 같다).
+    Array<PrefabSpawnedNode>* added = nullptr;
+    // 행 채우기 입력이다(null이면 행 없음).
+    const PrefabPlaceReferences* references = nullptr;
 };
 
 // 편집 World로 열기 길이다(12.7절 — PrefabEditor OpenPrefabForEditing이 쓴다). archetype을 level에
@@ -387,17 +404,26 @@ struct PrefabPlaceReferences {
 // Transform·부착·owner 없이, Entity ID = 저장 값 entityGuid(= Actor NodeGuid)로 편입한다. 원형 안
 // SoftEntityId는 다시 매기지 않고(이미 맞다) 복제 제외 필드도 저장 값으로 되살린다(열기는 로드다).
 // 결과 instanceGuid는 비었다. 편집 World는 게임 hook을 부르지 않는다. nodes를 주면(길이 = 원형 노드
-// 수) 노드 번호마다 만든 handle을 쓴다(편입 성공 뒤에만).
+// 수) 노드 번호마다 만든 handle을 쓴다(편입 성공 뒤에만 — overrides가 지운 노드와 그 Outer 자손은
+// null).
 //
 // 사용 예:
 //   ObjectHandle nodes[MaxPrefabNodes];
 //   auto placed = PlacePrefabArchetype(prefabs, archetype, level,
 //                                      Span<ObjectHandle>(nodes, archetype->NodeInfo().Size()));
 //
-// references가 있으면 행마다 대상을 찾아 그 자리를 채운다(15.29.10절): 강한 자리는 Stage 뒤·Commit
-// 전 staged 쓰기(대상은 살아 있는 중첩 객체), weak 자리는 Commit 뒤·편입 전 복원 쓰기다. 지운
-// 대상은 null과 PrefabReferenceToRemovedNode, 없는 필드는 PrefabOverrideOrphaned, 모양·대상 타입
-// 다름은 PrefabOverrideTypeMismatch 진단이고 놓기는 성공한다.
+// options->overrides가 있으면 spawn과 같은 적용 부품으로 Stage 안에서 적용한다(16.29.12절 PF7c2a):
+// 추가 Actor Entity ID·entityGuid는 NodeGuid(빈 경로 주소 Entity)이고, 집합이 지운 노드·만들지 않은
+// 추가 노드를 가리키던 SoftEntityId는 비우고 진단한다(spawn과 같은 지우기 대응 — 나머지 값은
+// 그대로). 원형 root가 없어도(본문 없는 prefab) 집합이 최상위 추가 Actor를 더하면 놓는다.
+//
+// options->references가 있으면 행마다 대상을 찾아 그 자리를 채운다(15.29.10절): 강한 자리는 Stage
+// 뒤·Commit 전 staged 쓰기(대상은 살아 있는 중첩 객체), weak 자리는 Commit 뒤·편입 전 복원 쓰기다.
+// 집합이 지운 노드·만들지 않은 추가 노드가 referrer인 행은 대상을 찾지 않고 건너뛴다(원인 진단은
+// 삭제 선택·적용 부품의 고아 진단 — 수는 Debug 로그). 지운 대상은 null과
+// PrefabReferenceToRemovedNode, 없는 필드는 PrefabOverrideOrphaned, 모양·대상 타입 다름은
+// PrefabOverrideTypeMismatch 진단이고 놓기는 성공한다. 행은 집합 적용 뒤에 쓰므로 집합 값이 덮는
+// 자리의 옛 행은 호출자가 빼고 넘긴다.
 //
 // 함수를 못 찾은 이벤트 바인딩은 버리지 않고 남긴다(다시 저장해도 잃지 않는다). 편집 World 하나에
 // 프리팹 하나를 연다는 전제다(Entity ID가 원형 NodeGuid라 같은 원형·NodeGuid를 복사한 원형을 함께
@@ -406,14 +432,16 @@ struct PrefabPlaceReferences {
 // 오류: 원형 없음·nodes 길이 다름 InvalidArgument, 편집 World가 아니거나 PrefabWorld 구성이
 // Editor가 아님 Unsupported(해석 전), 펼친 원형(경로 행이 둘 이상 — 중첩이 있음)
 // Unsupported와 Error 로그(구성 prefab은 OpenPrefabAssetForEditing이 연다 — Docs/Design/Prefab
-// 15.29.3절), 원형 구성이 PrefabWorld와 다름 InvalidArgument, 같은 Entity ID(Actor NodeGuid)가
-// 이미 World에 있음 AlreadyExists, 행 계약 위반(행이 있는데 resolve null·referrer가 원형 노드 수
-// 밖·경로 단계 수 0 또는 MaxPropertyPathSteps 초과 — Error 로그) InvalidArgument, resolve의 오류,
-// 행 쓰기 오류(원소 index 범위 밖 CorruptData 등), 그 밖은 SpawnPrefabArchetype과 같다.
+// 15.29.3절), 원형 구성이 PrefabWorld와 다름 InvalidArgument, 실효 root가 없음 CorruptData, 같은
+// Entity ID(Actor NodeGuid)가 이미 World에 있음 AlreadyExists, 집합 검사·계획 오류(NestedInstance
+// 추가 항목 Unsupported·PrefabOverridePathInvalid 등 — SpawnPrefabArchetype과 같다), 행 계약
+// 위반(행이 있는데 resolve null·referrer가 실효 노드 수 밖·경로 단계 수 0 또는
+// MaxPropertyPathSteps 초과 — Error 로그) InvalidArgument, resolve의 오류, 행 쓰기 오류(원소 index
+// 범위 밖 CorruptData 등), 그 밖은 SpawnPrefabArchetype과 같다.
 ROCKS_PREFAB_API Result<PrefabSpawnResult>
 PlacePrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,
                      ObjectHandle level, Span<ObjectHandle> nodes = {},
                      AssetDiagnostic* failure = nullptr,
-                     const PrefabPlaceReferences* references = nullptr) noexcept;
+                     const PrefabPlaceOptions* options = nullptr) noexcept;
 
 } // namespace rocks

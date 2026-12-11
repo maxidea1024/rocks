@@ -95,12 +95,19 @@ Result<ObjectHandle> ResolveRowTarget(const PrefabNodeAddress& target, void* use
 // 세션 내부 칸에 닿는 열기 함수들의 문이다.
 struct PrefabEditOpenAccess {
     // archetype(구성 칸 없는 본문 원형)을 놓고 out의 대응표·Actor 목록을 채운다(out을 비우지 않고
-    // asset도 두지 않는다 — 부르는 쪽 몫). 할당은 놓기 전에 끝낸다.
+    // asset도 두지 않는다 — 부르는 쪽 몫). 할당은 놓기 전에 끝낸다. options의 집합이 지운 노드와
+    // 만들지 않은 추가 노드(null handle)는 대응표에 넣지 않고, 추가 Component(root가 아닌 추가
+    // Object 노드)는 handle → NodeGuid를 넣는다(다시 저장해도 NodeGuid가 그대로 — 16.29.12절).
+    // options.added는 PlacePrefabArchetype처럼 들어올 때 비우고 성공할 때만 채운다.
     static Result<void> PlaceBody(PrefabWorld& prefabs,
                                   const SharedPtr<const PrefabArchetype>& archetype,
                                   ObjectHandle level, PrefabEditSession& out,
-                                  const PrefabPlaceReferences* references,
+                                  const PrefabPlaceOptions& options,
                                   AssetDiagnostic* failure) noexcept {
+        if (options.added != nullptr) {
+            options.added->Clear();
+        }
+
         const AssetId asset = archetype ? archetype->Asset() : AssetId{};
         // 대응표 대상은 선언 subobject가 아니고 root가 아닌 노드다 — World 본문에서 root ⇔ Actor라
         // (저장이 Outer 없는 Actor만 root로 받고 World에는 Actor 아래 Actor가 없다) 저장이
@@ -108,10 +115,16 @@ struct PrefabEditOpenAccess {
         const usize nodeCount = archetype ? archetype->NodeInfo().Size() : 0;
         Array<ObjectHandle> nodes(prefabs.GetAllocator());
         Array<uint8> isRoot(prefabs.GetAllocator());
+        Array<PrefabSpawnedNode> added(prefabs.GetAllocator());
         if (!nodes.TryResize(nodeCount) || !isRoot.TryResize(nodeCount)) {
             return OpenFail(failure, ErrorCode::OutOfMemory, asset);
         }
 
+        const PrefabOverrideSet* set = options.overrides;
+        const auto addedComponent = [&](usize index) noexcept {
+            const PrefabAddedNode& node = set->added[index];
+            return node.kind == PrefabAddedNodeKind::Object && node.parent != 0;
+        };
         if (archetype) {
             for (const uint32 at : archetype->Roots()) {
                 if (at < nodeCount) {
@@ -127,14 +140,26 @@ struct PrefabEditOpenAccess {
                 }
             }
 
+            usize addedRoots = 0;
+            for (usize index = 0; set != nullptr && index < set->added.Size(); ++index) {
+                if (addedComponent(index)) {
+                    ++mapped;
+                } else if (set->added[index].kind == PrefabAddedNodeKind::Object) {
+                    ++addedRoots;
+                }
+            }
+
             if (!out.nodes_.Reserve(out.nodes_.Count() + mapped) ||
-                !out.actors_.TryReserve(out.actors_.Size() + archetype->Roots().Size())) {
+                !out.actors_.TryReserve(out.actors_.Size() + archetype->Roots().Size() +
+                                        addedRoots)) {
                 return OpenFail(failure, ErrorCode::OutOfMemory, asset);
             }
         }
 
+        PrefabPlaceOptions place = options;
+        place.added = set != nullptr ? &added : nullptr;
         auto placed =
-            PlacePrefabArchetype(prefabs, archetype, level, nodes.View(), failure, references);
+            PlacePrefabArchetype(prefabs, archetype, level, nodes.View(), failure, &place);
         if (!placed) {
             return Result<void>::Failure(placed.Error());
         }
@@ -142,12 +167,23 @@ struct PrefabEditOpenAccess {
         // 용량을 확보했으므로 아래는 실패하지 않는다.
         const Span<const PrefabNodeInfo> info = archetype->NodeInfo();
         for (usize index = 0; index < nodeCount; ++index) {
-            if (info[index].kind == PrefabNodeKind::Object && isRoot[index] == 0) {
+            if (info[index].kind == PrefabNodeKind::Object && isRoot[index] == 0 &&
+                !nodes[index].IsNull()) {
                 (void)out.nodes_.Insert(nodes[index], info[index].node);
             }
         }
 
+        for (usize index = 0; index < added.Size(); ++index) {
+            if (addedComponent(index) && !added[index].handle.IsNull()) {
+                (void)out.nodes_.Insert(added[index].handle, added[index].node);
+            }
+        }
+
         (void)out.actors_.TryAppend(placed.Value().actors.View());
+        if (options.added != nullptr) {
+            *options.added = Move(added);
+        }
+
         return Result<void>::Success();
     }
 
@@ -424,8 +460,9 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         references.resolve = &ResolveRowTarget;
         references.user = &targets;
         references.issues = input.issues;
-        if (auto placed =
-                PlaceBody(prefabs, archetype.Value(), input.level, out, &references, failure);
+        PrefabPlaceOptions options;
+        options.references = &references;
+        if (auto placed = PlaceBody(prefabs, archetype.Value(), input.level, out, options, failure);
             !placed) {
             return fail(placed.Error());
         }
@@ -496,8 +533,8 @@ Result<void> OpenPrefabForEditing(PrefabWorld& prefabs,
                                   ObjectHandle level, PrefabEditSession& out,
                                   AssetDiagnostic* failure) noexcept {
     out.Clear();
-    if (auto placed =
-            PrefabEditOpenAccess::PlaceBody(prefabs, archetype, level, out, nullptr, failure);
+    if (auto placed = PrefabEditOpenAccess::PlaceBody(prefabs, archetype, level, out,
+                                                      PrefabPlaceOptions{}, failure);
         !placed) {
         out.Clear();
         return placed;

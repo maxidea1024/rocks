@@ -39,10 +39,26 @@ bool NearBox(const Box2<float>& left, const Box2<float>& right) noexcept {
            Near(left.max.y, right.max.y, CapturePositionTolerance);
 }
 
-// 두 기록 풀이 같은지다(점·유리 값).
+bool NearPoint(Vec2 left, Vec2 right) noexcept {
+    return Near(left.x, right.x, CapturePositionTolerance) &&
+           Near(left.y, right.y, CapturePositionTolerance);
+}
+
+// 두 기록 풀이 같은지다(점·유리 값, stencil clip zone — zone은 기록처럼 역변환 실수 오차를
+// 허용한다).
 bool SamePools(const PaintRecordPools& left, const PaintRecordPools& right) noexcept {
-    if (left.points.Size() != right.points.Size() || left.glass.Size() != right.glass.Size()) {
+    if (left.points.Size() != right.points.Size() || left.glass.Size() != right.glass.Size() ||
+        left.clipZones.Size() != right.clipZones.Size()) {
         return false;
+    }
+
+    for (usize index = 0; index < left.clipZones.Size(); ++index) {
+        const ClipZone& a = left.clipZones[index];
+        const ClipZone& b = right.clipZones[index];
+        if (!NearPoint(a.topLeft, b.topLeft) || !NearPoint(a.topRight, b.topRight) ||
+            !NearPoint(a.bottomLeft, b.bottomLeft) || !NearPoint(a.bottomRight, b.bottomRight)) {
+            return false;
+        }
     }
 
     for (usize index = 0; index < left.points.Size(); ++index) {
