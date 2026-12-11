@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 173(2026-12-11): EI5g2·g3 구현(23장 27.6절 — 엔진 enum `ScriptClock`·`RegisterScriptRuntimeTypes`, `Clock` 분류, 거부 문구).
 - 개정 172(2026-12-11): EI5g2·g3 상세(23장 27.5절 — `Name`은 SL 타입이 없어 문구만, `Clock`은 엔진 enum `ScriptClock`·host 분류).
 - 개정 171(2026-12-11): EI5g1 구현(23장 27.4절 — Sparks·엔진 struct의 수학 Optional 멤버 배치·읽기·쓰기, ClassDefaults golden CaptionTarget 줄).
 - 개정 170(2026-12-11): EI5g 설계(23장 27절 — EI5f는 EI4 하드 참조 뒤로, 하위 단계 g1–g5, g1 수학 Optional 멤버의 배치·읽기·쓰기).

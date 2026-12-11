@@ -3,6 +3,8 @@
 #include <Core/Module/ModuleEntry.h>
 #include <ModuleLoader/HostServices.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <ScriptRuntime/ScriptClock.h>
+#include <ScriptRuntime/ScriptRuntime.module.generated.h>
 #include <ScriptRuntime/ScriptTrace.h>
 #include <TraceCapture/TraceSession.h>
 
@@ -55,6 +57,10 @@ private:
 };
 
 } // namespace
+
+Result<void> RegisterScriptRuntimeTypes(ModuleRegistration& registration) noexcept {
+    return generated::ScriptRuntime::RegisterModuleTypes(registration);
+}
 
 } // namespace rocks
 
