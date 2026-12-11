@@ -961,13 +961,30 @@ private:
     bool IsRootBodyAwake() const noexcept;
     // end physics 등록을 조건(9.5절 6)에 맞춘다.
     void UpdateEndPhysicsRegistration() noexcept;
+    // kinematic 갱신을 물리 진행 전으로 미뤄도 되는지다(UE EAllowKinematicDeferral — 9.9.6절).
+    enum class KinematicDeferral : uint8 {
+        Allow,
+        Disallow
+    };
     // 지금 componentSpace_로 body를 옮긴다(UE UpdateKinematicBonesToAnim — 9.5절 5).
     // needsSkinning은 애니메이션 평가 뒤 호출인지다(per-poly 정점 갱신 — 9.9.1절 PH9e2c).
-    void UpdateKinematicBonesToAnim(TeleportMode teleport, bool needsSkinning) noexcept;
+    // deferral이 Allow이고 미루는 조건이면 장면에 표시만 한다(9.9.6절).
+    void UpdateKinematicBonesToAnim(TeleportMode teleport, bool needsSkinning,
+                                    KinematicDeferral deferral = KinematicDeferral::Allow) noexcept;
     // per-poly body를 갱신한다(9.9.1절 PH9e2c — UE UpdateKinematicBonesToAnim의 per-poly 갈래):
     // needsSkinning이면 원천 정점을 지금 pose로 skinning해 형상 정점을 바꾸고, 그다음 body를
-    // 컴포넌트 자리(생성 scale)로 옮긴다.
-    void UpdatePerPolyToAnim(TeleportMode teleport, bool needsSkinning) noexcept;
+    // 컴포넌트 자리(생성 scale)로 옮긴다. deferral은 UpdateKinematicBonesToAnim과 같다.
+    void UpdatePerPolyToAnim(TeleportMode teleport, bool needsSkinning,
+                             KinematicDeferral deferral) noexcept;
+    // 미루는 조건(deferKinematicBoneUpdate_ || 컴포넌트 충돌 켬 PhysicsOnly)이면 장면에 표시하고
+    // 참이다(9.9.6절). 표시 실패는 Warning 뒤 거짓(바로 갱신)이다.
+    bool DeferKinematicUpdate(TeleportMode teleport, bool needsSkinning) noexcept;
+    // 뼈 body를 지금 pose·컴포넌트 transform으로 mode 이동한다. moveSimulating이 거짓이면
+    // 시뮬레이션 body는 건너뛴다(바로 갱신·미룬 반영의 공통 몫).
+    void PushBonesToBodies(TeleportMode mode, bool moveSimulating) noexcept;
+    // 미룬 kinematic 갱신 반영이다(UE UpdateKinematicsOnDeferredSkelMeshes — 9.9.6절). per-poly는
+    // 바로 갱신, 뼈 body는 (시뮬레이션 안 함 || teleport ≠ None)이면 늘 순간이동이다.
+    void OnDeferredKinematicUpdate(TeleportMode teleport, bool needsSkinning) noexcept override;
     // per-poly 원천 정점을 지금 pose로 skinning해 perPolyVertices_에 쓴다(component 공간). 오류:
     // inverse bind·pose 길이가 메시 본 수와 다름(NotReady), 영향 뼈가 범위 밖(CorruptData),
     // 할당 실패.

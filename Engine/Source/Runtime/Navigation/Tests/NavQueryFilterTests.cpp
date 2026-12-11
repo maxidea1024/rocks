@@ -1,5 +1,6 @@
 // query filter·경로 비용 시험(Docs/Design/Navigation 4.9절 NV3b — World 없이 형상·area modifier·
-// filter를 직접 만든다).
+// filter를 직접 만든다). 비공개 NavFilterCosts 규칙도 직접 본다.
+#include "../Private/NavFilterCosts.h"
 #include "NavTestGeometry.h"
 
 #include <Core/Math/MathUtility.h>
@@ -30,6 +31,13 @@ constexpr float RoadCost = 0.5f;
 constexpr uint16 SwimFlag = 2;
 constexpr int RandomDraws = 32;
 constexpr uint64 RandomSeed = 77;
+constexpr double SmallHalf = 150.0;      // cm(다각형 하나 바닥)
+constexpr double SamePolyX = 80.0;       // cm(작은 바닥 한쪽 다각형 안 — 같은 다각형 경로)
+constexpr double SamePolyNear = 20.0;    // cm
+constexpr double SamePolyFar = 70.0;     // cm
+constexpr double SmallExtent = 50.0;     // cm(바닥 밖 끝점이 투영되지 않는 질의 범위)
+constexpr double FarEndX = 1000.0;       // cm(작은 바닥 밖 끝점)
+constexpr float HeuristicScale = 0.999f; // UE 기본 heuristic 배율
 
 constexpr uint8 Mud = NavFirstProjectArea;
 constexpr uint8 Gate = NavFirstProjectArea + 1;
@@ -307,15 +315,6 @@ TEST(NavFilter_PathCost) {
     CHECK(gate.path.cost > base.path.cost + GateEnteringCost - 100.0);
     CHECK(gate.path.cost < base.path.cost + GateEnteringCost + 100.0);
 
-    // 시작·끝이 같은 다각형이면 직선 거리 × 그 area 이동 비용이다(진입 비용 없음).
-    NavPathQuery inside = PathQuery({-400.0, 300.0, 0.0}, {-400.0, -300.0, 0.0});
-    NavPathResult same = mud.Value().FindPath(inside);
-    REQUIRE(Succeeded(same));
-    REQUIRE(same.path.points.Size() == 2u);
-    if (same.path.points[0].polyRef == same.path.points[1].polyRef) {
-        CHECK(math::Abs(same.path.cost - same.path.Length() * MudCost) < 1.0e-3);
-    }
-
     // 부분 경로는 마지막 다각형까지의 누적 비용이다.
     NavPathQuery limited = Across(nullptr);
     limited.costLimit = base.path.cost * 0.5;
@@ -363,6 +362,169 @@ TEST(NavFilter_CheapAreaScalesHeuristic) {
         CHECK(farthest > 300.0);
         CHECK(path.path.cost < base.path.cost);
     }
+}
+
+TEST(NavFilter_SingleCorridorCost) {
+    FilterNames names;
+    REQUIRE(names.ready);
+    // 작은 Mud 바닥(다각형 몇 개 — 두 점이 같은 다각형인지는 투영으로 확인한다).
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, -SmallHalf, -SmallHalf, SmallHalf, SmallHalf, 0.0));
+    REQUIRE(geometry.AddBoxModifier(Slab(-2000.0, -2000.0, 2000.0, 2000.0), Transform(), Mud));
+    Result<NavMesh> built =
+        BuildIn(geometry, Bounds(-SmallHalf, -SmallHalf, -200.0, SmallHalf, SmallHalf, 400.0), {},
+                {}, names.table);
+    REQUIRE(built);
+    NavMesh& navMesh = built.Value();
+
+    // 같은 다각형: 투영한 두 점의 직선 거리 × 10(진입 비용 없음).
+    const Vec3d sameStart(SamePolyX, -SamePolyNear, 0.0);
+    const Vec3d sameEnd(SamePolyX, -SamePolyFar, 0.0);
+    Result<NavLocation> startProjected = navMesh.ProjectPoint(sameStart);
+    Result<NavLocation> endProjected = navMesh.ProjectPoint(sameEnd);
+    REQUIRE(startProjected && endProjected);
+    REQUIRE(startProjected.Value().polyRef == endProjected.Value().polyRef);
+    NavPathResult same = navMesh.FindPath(PathQuery(sameStart, sameEnd));
+    REQUIRE(Succeeded(same));
+    REQUIRE(same.path.points.Size() == 2u);
+    CHECK(math::Abs(same.path.cost - same.path.Length() * MudCost) < 1.0e-2);
+
+    // 끝 poly가 없는 부분 경로(requireNavigableEndLocation 거짓)도 corridor가 하나면 투영한
+    // 시작점에서 투영하지 않은 끝점까지 직선 거리 × 10이다(UE PostProcessPath).
+    // 시작 다각형의 node가 끝점에 가장 가깝다(이웃 다각형 node는 더 멀다).
+    NavPathQuery outside = PathQuery({SamePolyFar, -SamePolyNear, 0.0}, {FarEndX, 0.0, 0.0});
+    outside.requireNavigableEndLocation = false;
+    outside.queryExtent = Vec3d(SmallExtent, SmallExtent, SmallExtent);
+    NavPathResult partial = navMesh.FindPath(outside);
+    REQUIRE(Succeeded(partial));
+    CHECK(partial.partial);
+    const double distance = (Vec3d(FarEndX, 0.0, 0.0) - partial.path.points[0].location).Length();
+    CHECK(math::Abs(partial.path.cost - distance * MudCost) < distance * 1.0e-4);
+}
+
+TEST(NavFilter_EnteringCostOnceAtEnd) {
+    FilterNames names;
+    REQUIRE(names.ready);
+    // 끝점이 Gate 띠 안이다: 진입 비용은 한 번이고 끝 구간에는 붙지 않는다. 같은 navmesh에서 진입
+    // 비용만 0으로 덮어쓴 경로(같은 corridor)와의 차이가 진입 비용 하나다.
+    NavMesh navMesh = StripFloor(names.table, Gate, true);
+    REQUIRE(navMesh.IsValid());
+    NavPathQuery toGate = PathQuery({-600.0, 0.0, 0.0}, {0.0, 0.0, 0.0});
+    NavPathResult gate = navMesh.FindPath(toGate);
+    REQUIRE(Succeeded(gate));
+    NavQueryFilter noEntering(names.allocator);
+    NavFilterArea zero = names.Override("Gate");
+    zero.overrideEnteringCost = true;
+    zero.enteringCostOverride = 0.0f;
+    REQUIRE(noEntering.areas.TryPushBack(zero));
+    toGate.filter = &noEntering;
+    NavPathResult base = navMesh.FindPath(toGate);
+    REQUIRE(Succeeded(base));
+    CHECK(math::Abs(gate.path.cost - (base.path.cost + GateEnteringCost)) < 1.0);
+}
+
+TEST(NavFilter_EmptyAreaNameIsSkipped) {
+    FilterNames names;
+    REQUIRE(names.ready);
+    NavMesh navMesh = StripFloor(names.table, Mud, true);
+    REQUIRE(navMesh.IsValid());
+    // 이름 없는 항목은 건너뛴다(UE AreaClass 없음). 다른 항목은 그대로 적용한다.
+    NavQueryFilter filter(names.allocator);
+    NavFilterArea empty;
+    empty.excluded = true;
+    REQUIRE(filter.areas.TryPushBack(empty));
+    NavPathResult open = navMesh.FindPath(Across(&filter));
+    REQUIRE(Succeeded(open));
+    CHECK(!open.partial);
+    NavFilterArea mud = names.Override("Mud");
+    mud.excluded = true;
+    REQUIRE(filter.areas.TryPushBack(mud));
+    NavPathResult blocked = navMesh.FindPath(Across(&filter));
+    REQUIRE(blocked.result == NavQueryResult::Success);
+    CHECK(blocked.partial);
+}
+
+TEST(NavFilter_SamePointIgnoresFilter) {
+    FilterNames names;
+    REQUIRE(names.ready);
+    NavMesh navMesh = StripFloor(names.table, Mud, false);
+    REQUIRE(navMesh.IsValid());
+    // 시작·끝이 같은 점이면 filter를 보기 전에 끝난다(UE와 같다 — 잘못된 filter도 Success).
+    NavQueryFilter unknown(names.allocator);
+    REQUIRE(unknown.areas.TryPushBack(names.Override("Lava")));
+    NavPathQuery query = PathQuery({-600.0, 0.0, 0.0}, {-600.0, 0.0, 0.0});
+    query.filter = &unknown;
+    const NavPathResult same = navMesh.FindPath(query);
+    CHECK(same.result == NavQueryResult::Success);
+    CHECK(same.path.points.Size() == 1u);
+}
+
+// NavFilterCosts 단위 시험(UE FRecastQueryFilter·InitializeFilter·getInlineCost 규칙).
+TEST(NavFilter_CostRules) {
+    FilterNames names;
+    REQUIRE(names.ready);
+    navigation::NavFilterCosts base;
+    base.Reset(names.table);
+    // lowest 이력: Road 0.5가 남는다 — 배율 0.999 × 0.5.
+    CHECK(math::Abs(base.HeuristicScale(HeuristicScale) - HeuristicScale * RoadCost) < 1.0e-6f);
+    CHECK(base.TravelCost(NavAreaNull) == navigation::NavUnwalkableCost);
+    CHECK(!base.Passes(1, NavAreaNull));
+    CHECK(base.Passes(1, Mud));
+    CHECK(base.Passes(SwimFlag, Swim));
+
+    // Road를 1로 덮어쓰거나 제외해도 이력은 0.5다.
+    NavQueryFilter overrideRoad(names.allocator);
+    NavFilterArea road = names.Override("Road");
+    road.overrideTravelCost = true;
+    road.travelCostOverride = 1.0f;
+    REQUIRE(overrideRoad.areas.TryPushBack(road));
+    navigation::NavFilterCosts applied;
+    REQUIRE(navigation::ApplyQueryFilter(base, names.table, overrideRoad, applied) ==
+            navigation::NavFilterResolution::Applied);
+    CHECK(applied.TravelCost(Road) == 1.0f);
+    CHECK(math::Abs(applied.HeuristicScale(HeuristicScale) - HeuristicScale * RoadCost) < 1.0e-6f);
+    overrideRoad.areas[0].excluded = true;
+    REQUIRE(navigation::ApplyQueryFilter(base, names.table, overrideRoad, applied) ==
+            navigation::NavFilterResolution::Applied);
+    CHECK(applied.TravelCost(Road) == navigation::NavUnwalkableCost);
+    CHECK(!applied.Passes(1, Road));
+    CHECK(math::Abs(applied.HeuristicScale(HeuristicScale) - HeuristicScale * RoadCost) < 1.0e-6f);
+
+    // 제외 뒤 이동 비용 덮어쓰기는 제외를 푼다. 제외 항목의 진입 비용 덮어쓰기는 보지 않는다.
+    NavQueryFilter order(names.allocator);
+    NavFilterArea excludeMud = names.Override("Mud");
+    excludeMud.excluded = true;
+    excludeMud.overrideEnteringCost = true;
+    excludeMud.enteringCostOverride = 7.0f;
+    NavFilterArea reopenMud = names.Override("Mud");
+    reopenMud.overrideTravelCost = true;
+    reopenMud.travelCostOverride = 3.0f;
+    REQUIRE(order.areas.TryPushBack(excludeMud));
+    REQUIRE(order.areas.TryPushBack(reopenMud));
+    REQUIRE(navigation::ApplyQueryFilter(base, names.table, order, applied) ==
+            navigation::NavFilterResolution::Applied);
+    CHECK(applied.TravelCost(Mud) == 3.0f);
+    CHECK(applied.EnteringCost(Mud) == 0.0f);
+    CHECK(applied.Passes(1, Mud));
+
+    // 비용: 다음 다각형 없음·같은 area는 진입 비용이 없고, 다른 area면 그 area 진입 비용이 붙는다.
+    CHECK(math::Abs(base.Cost(100.0f, Mud, navigation::NavNoNextArea) - 100.0f * MudCost) <
+          1.0e-3f);
+    CHECK(math::Abs(base.Cost(100.0f, Mud, Mud) - 100.0f * MudCost) < 1.0e-3f);
+    CHECK(math::Abs(base.Cost(100.0f, Mud, Gate) - (100.0f * MudCost + GateEnteringCost)) <
+          1.0e-2f);
+    CHECK(math::Abs(base.Cost(100.0f, Gate, Gate) - 100.0f) < 1.0e-3f);
+
+    // flag: include·exclude를 적용한다(덮어쓰기 없이 flag만 바꿔도 Applied).
+    NavQueryFilter noSwim(names.allocator);
+    noSwim.excludeFlags = SwimFlag;
+    REQUIRE(navigation::ApplyQueryFilter(base, names.table, noSwim, applied) ==
+            navigation::NavFilterResolution::Applied);
+    CHECK(!applied.Passes(SwimFlag, Swim));
+    CHECK(applied.Passes(1, Mud));
+    NavQueryFilter plain(names.allocator);
+    CHECK(navigation::ApplyQueryFilter(base, names.table, plain, applied) ==
+          navigation::NavFilterResolution::Default);
 }
 
 } // namespace rocks::test::nav_query_filter_tests_file

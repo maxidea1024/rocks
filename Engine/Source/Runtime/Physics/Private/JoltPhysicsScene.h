@@ -132,6 +132,11 @@ public:
     void SetFixedStepLoop(bool inside) noexcept override {
         inFixedStepLoop_ = inside;
     }
+    Result<void> MarkDeferredKinematicUpdate(ObjectHandle component, TeleportMode teleport,
+                                             bool needsSkinning) noexcept override;
+    void ClearDeferredKinematicUpdate(ObjectHandle component) noexcept override;
+    bool HasDeferredKinematicUpdate(ObjectHandle component) const noexcept override;
+    Span<const DeferredKinematicUpdate> TakeDeferredKinematicUpdates() noexcept override;
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
@@ -831,6 +836,9 @@ private:
     Array<uint64> apiIgnoreKeys_;
     // end physics 콜백 등록 컴포넌트(등록 순서)다(9.4절).
     Array<ObjectHandle> endPhysics_;
+    // 미룬 kinematic 갱신 표시(표시 순서)와 꺼낸 표시다(9.9.6절 — 꺼낸 span은 다음 Take까지).
+    Array<DeferredKinematicUpdate> deferredKinematics_;
+    Array<DeferredKinematicUpdate> takenKinematics_;
     JPH::PhysicsSystem system_;
     uint64 steps_ = 0;
     uint64 floatingPointCorrections_ = 0;

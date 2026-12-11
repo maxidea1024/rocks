@@ -122,6 +122,13 @@ Result<void> SkeletalMeshComponent::CreateSystemState(SystemStateKind kind) noex
 
 void SkeletalMeshComponent::DestroySystemState(SystemStateKind kind) noexcept {
     if (kind == SystemStateKind::Physics) {
+        // 미룬 kinematic 갱신 표시를 지운다(뼈 body·per-poly 모두 — 9.9.6절, UE OnUnregister의
+        // ClearPreSimKinematicUpdate).
+        if (PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+            scene != nullptr) {
+            scene->ClearDeferredKinematicUpdate(Handle());
+        }
+
         DestroyArticulated();
     }
 

@@ -1,33 +1,44 @@
 #pragma once
 
+#include <AssetDatabase/EditorPackageSet.h>
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Prefab/PrefabBody.h>
+#include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabSpawn.h>
 
-// 프리팹을 편집 World로 열기다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.7절 PF3d). 원형을 편집
-// World의 Level에 영속 Actor로 펼치고(PlacePrefabArchetype), 저장(SavePrefab)이 물을 NodeGuid를
-// 기억하는 세션을 채운다 — 다시 저장해도 Actor·Component의 NodeGuid가 그대로다.
+// 프리팹을 편집 World로 열기다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.7절 PF3d,
+// 13-Pf6eEditor.ko.md 15.29.4·15.29.10절 PF6e2). 원형을 편집 World의 Level에 영속 Actor로
+// 펼치고(PlacePrefabArchetype), 중첩 배치는 추적 인스턴스로 spawn하고, 저장(SavePrefab)이 물을
+// NodeGuid를 기억하는 세션을 채운다 — 다시 저장해도 Actor·Component의 NodeGuid가 그대로다.
 //
-// 사용 예(편집기 — 프리팹 편집 열기·저장):
+// 사용 예(편집기 — 프리팹 에셋 편집 열기·저장):
 //   PrefabEditSession session(allocator);
-//   if (auto opened = OpenPrefabForEditing(prefabs, archetype, level, session); !opened) { ... }
+//   PrefabEditOpenInput open;
+//   open.set = &set;
+//   open.placements = &placements;
+//   open.asset = prefabId;
+//   open.level = world.PersistentLevel();
+//   if (auto opened = OpenPrefabAssetForEditing(open, session); !opened) { ... }
 //   ... 편집(AddComponent 등) ...
 //   PrefabSaveInput input;
 //   input.roots = session.Actors();
 //   input.guids = session.Guids();
+//   input.prefabs = &placements.Prefabs();
+//   input.nested = session.Nested();
 //   auto saved = SavePrefab(allocator, set, lock, world, input, session.Asset());
 //
 // 스레드: 편집기 게임 스레드(World 소유 스레드) 전용이다.
 namespace rocks {
 
-// 연 프리팹 하나의 편집 상태다: 연 Actor(원형 root 순서)와 노드 대응표(handle → NodeGuid —
+// 연 프리팹 하나의 편집 상태다: 연 Actor(원형 root 순서), 노드 대응표(handle → NodeGuid —
 // Actor·선언 subobject가 아닌 노드만. Actor는 entityGuid, 선언 subobject는 소유 노드에서
-// 파생되므로 저장이 묻지 않는다). 대응표에 없는 노드(편집 중 더한 Component)는 처음 물을 때
-// 무작위 NodeGuid를 발급해 기억한다(같은 노드에 같은 값 — PrefabNodeGuids 계약).
+// 파생되므로 저장이 묻지 않는다), 중첩 추적 인스턴스. 대응표에 없는 노드(편집 중 더한 Component)는
+// 처음 물을 때 무작위 NodeGuid를 발급해 기억한다(같은 노드에 같은 값 — PrefabNodeGuids 계약).
 //
-// 수명: World·PrefabWorld와 묶이지 않는다(handle만 쥔다). 닫기는 호출자가 연 Actor를 파괴하고
-// 세션을 버린다. Guids()가 돌려준 콜백은 세션을 가리키므로 세션보다 오래 쓰지 않는다.
+// 수명: World·PrefabWorld와 묶이지 않는다(handle·id만 쥔다). 닫기는 호출자가 연 Actor와 중첩
+// 인스턴스 Actor를 파괴하고 세션을 버린다. Guids()가 돌려준 콜백은 세션을 가리키므로 세션보다 오래
+// 쓰지 않는다.
 class ROCKS_PREFABEDITOR_API PrefabEditSession {
 public:
     explicit PrefabEditSession(Allocator& allocator) noexcept;
@@ -44,6 +55,13 @@ public:
     // (PF3d 한계 — 세션은 Actor 목록 변경을 따라가지 않는다).
     Span<const ObjectHandle> Actors() const noexcept {
         return actors_.View();
+    }
+
+    // 연 중첩 추적 인스턴스다(PrefabAsset::nested 순서 — 열 때 값으로 고정된다). SavePrefab의
+    // nested로 쓴다. 편집 중 중첩을 더하거나 빼는 것은 따라가지 않는다(Docs/Design/Prefab
+    // 15.29.10절).
+    Span<const PrefabInstanceId> Nested() const noexcept {
+        return nested_.View();
     }
 
     // node의 NodeGuid다. 대응표에 없으면 무작위로 발급해 기억한다. 오류: node가 null
@@ -70,25 +88,66 @@ private:
     friend ROCKS_PREFABEDITOR_API Result<void>
     OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArchetype>&, ObjectHandle,
                          PrefabEditSession&, AssetDiagnostic*) noexcept;
+    friend struct PrefabEditOpenAccess;
 
     static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept;
 
     AssetId asset_{};
     Array<ObjectHandle> actors_;
     HashMap<ObjectHandle, Guid> nodes_;
+    Array<PrefabInstanceId> nested_;
 };
 
 // archetype(편집기 구성으로 해석한 원형)을 편집 World의 level에 열고 out을 채운다(12.7절):
 // out을 비우고 대응표·Actor 목록 용량을 먼저 확보한 뒤 PlacePrefabArchetype으로 펼치고, 선언
 // subobject가 아니고 root가 아닌 노드(World 본문에서 root ⇔ Actor — 저장이 NodeGuid를 묻는
 // 노드)의 handle → 원형 NodeGuid를 대응표에 넣고 Actor handle과 AssetId를 기억한다. 실패하면 out은
-// 빈 채고 World에 아무것도 남지 않는다(할당은 편입 전에 끝낸다). failure는 들어올 때 비운다.
+// 빈 채고 World에 아무것도 남지 않는다(할당은 편입 전에 끝낸다). failure는 들어올 때 비운다. 구성
+// 칸 있는 prefab(펼친 원형)은 놓기가 거부한다 — OpenPrefabAssetForEditing으로 연다.
 //
 // 오류: 용량 확보 실패 OutOfMemory, PlacePrefabArchetype의 오류(편집 World·편집기 구성 아님
-// Unsupported, 같은 Entity ID가 이미 있음 AlreadyExists 등).
+// Unsupported, 펼친 원형 Unsupported, 같은 Entity ID가 이미 있음 AlreadyExists 등).
 ROCKS_PREFABEDITOR_API Result<void>
 OpenPrefabForEditing(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype>& archetype,
                      ObjectHandle level, PrefabEditSession& out,
                      AssetDiagnostic* failure = nullptr) noexcept;
+
+// 프리팹 에셋 편집 열기 입력이다(Docs/Design/Prefab 15.29.4·15.29.10절). 포인터는 열기가 돌아올
+// 때까지 살아 있어야 한다.
+struct PrefabEditOpenInput {
+    // 프리팹 패키지를 여는 편집기 패키지 집합이다(열려 있지 않으면 연다).
+    EditorPackageSet* set = nullptr;
+    // 편집 World의 배치 서비스다(중첩 원형 공급과 추적 spawn — Prefabs()가 편집 World의
+    // PrefabWorld).
+    PrefabLevelPlacements* placements = nullptr;
+    // 열 프리팹이다.
+    AssetId asset{};
+    // 열 Level이다(편집 World의 살아 있는 Level).
+    ObjectHandle level;
+    // 중첩 spawn·행 진단을 끝에 붙인다(null이면 종류·코드마다 Warning 로그).
+    Array<PrefabOverrideIssue>* issues = nullptr;
+};
+
+// input.asset 프리팹을 편집 World에 열고 out을 채운다(15.29.10절): out을 비우고, 패키지를 열어
+// 대표 PrefabAsset의 구성 모양을 보고(ValidatePrefabComposition Loaded) 해석 입력을 복사한 뒤,
+// 중첩 배치마다 SpawnPrefabPlacement(추적 — instanceGuid = 중첩 NodeGuid, 앵커 = 중첩
+// transform)하고, 본문이 있으면 구성 칸을 뺀 본문 원형을 해석해(캐시에 넣지 않는다)
+// PlacePrefabArchetype으로 놓으며 본문 → 중첩 참조 행을 그 중첩 객체로 채운다(지운 대상은 null과
+// PrefabReferenceToRemovedNode 진단). 실패하면 이미 spawn한 중첩 인스턴스의 Actor를 파괴 요청하고
+// out을 비운다 — 파괴 대기 Actor와 추적 항목은 안전 지점까지 남으므로 같은 World에서 다시 열기는
+// Settle 뒤다(그 전에는 AlreadyExists). failure는 들어올 때 비운다.
+//
+// 사용 예: 파일 머리 주석.
+//
+// 오류(failure 진단): set·placements null·asset 0·level null InvalidArgument, 패키지 열기 오류,
+// 대표 객체가 PrefabAsset 아님 TypeMismatch(Error 로그), ValidatePrefabComposition의 오류,
+// CopyPrefabArchetypeInput의 오류, NestedInstance 추가 노드가 있음 Unsupported(PF6e3 전 — Error
+// 로그), variant(base 있음) Unsupported(PF6e2b 전 — Error 로그), SpawnPrefabPlacement의 오류(같은
+// 열쇠의 추적 인스턴스 AlreadyExists 등), 본문 키·해석 오류(ComputePrefabResolvedRevision·
+// ResolvePrefabArchetype), OpenPrefabForEditing·PlacePrefabArchetype의 오류(같은 Entity
+// AlreadyExists, 행 대상 머리가 연 중첩이 아님 InvalidArgument 등), 할당 실패.
+ROCKS_PREFABEDITOR_API Result<void>
+OpenPrefabAssetForEditing(const PrefabEditOpenInput& input, PrefabEditSession& out,
+                          AssetDiagnostic* failure = nullptr) noexcept;
 
 } // namespace rocks

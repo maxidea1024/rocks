@@ -42,12 +42,21 @@ bool Near(double actual, double expected, double tolerance = Tolerance) noexcept
 
 } // namespace
 
-// 시험 1: 안개가 없으면 0 상수, 한 층 수평 광선은 2^(−밀도 × ln2 × 길이)이고 색은 inscattering × (1
-// − T)다.
+// 시험 1: 안개가 없으면 방향성 두 w만 −1인 0 상수(UE 더미 — 투과율 1·색 0, 방향성 분기 닫힘), 한 층
+// 수평 광선은 2^(−밀도 × ln2 × 길이)이고 색은 inscattering × (1 − T)다.
 TEST(HeightFog_HorizontalRay) {
     const render::RenderHeightFogDesc absent;
-    const render::HeightFogConstants zero = render::ComputeHeightFogConstants(absent, 0.0, nullptr);
-    CHECK(zero.exponentialFogParameters.x == 0.0f && zero.exponentialFogColorParameter.w == 0.0f);
+    const render::HeightFogConstants none = render::ComputeHeightFogConstants(absent, 0.0, nullptr);
+    CHECK(none.exponentialFogParameters.x == 0.0f && none.exponentialFogColorParameter.w == 0.0f);
+    CHECK(none.inscatteringLightDirection.w == render::HeightFogNoDirectionalInscattering);
+    CHECK(none.directionalInscatteringColor.w == render::HeightFogNoDirectionalExponent);
+    const render::HeightFogConstants dummy = render::NoHeightFogConstants();
+    CHECK(dummy.inscatteringLightDirection.w == render::HeightFogNoDirectionalInscattering &&
+          dummy.directionalInscatteringColor.w == render::HeightFogNoDirectionalExponent &&
+          dummy.exponentialFogParameters2.x == 0.0f && dummy.fogDistances.z == 0.0f);
+    const render::HeightFogSample clear = render::EvaluateHeightFog(dummy, Vec3d(1000.0, 0.0, 0.0));
+    CHECK(clear.transmittance == 1.0 && clear.color.x == 0.0 && clear.color.y == 0.0 &&
+          clear.color.z == 0.0);
 
     const render::RenderHeightFogDesc fog = OneLayer();
     const render::HeightFogConstants constants =

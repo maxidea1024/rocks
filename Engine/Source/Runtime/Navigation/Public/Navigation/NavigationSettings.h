@@ -6,6 +6,7 @@
 #include <Meta/Annotations.h>
 #include <Navigation/NavAgentConfig.h>
 #include <Navigation/NavAgentSelection.h>
+#include <Navigation/NavAreaDefinition.h>
 #include <World/Navigation/NavAgentProperties.h>
 
 namespace rocks {
@@ -17,7 +18,8 @@ ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Navigation"))
 struct NavigationSettings {
     ROCKS_GENERATED_BODY()
 
-    explicit NavigationSettings(Allocator& allocator) noexcept : supportedAgents(allocator) {
+    explicit NavigationSettings(Allocator& allocator) noexcept
+        : supportedAgents(allocator), areas(allocator) {
     }
 
     ROCKS_PROPERTY(Edit, Category = "Agents", ElementTitle = "name")
@@ -25,10 +27,16 @@ struct NavigationSettings {
     // 참이면 agent를 고를 때 높이를 보지 않는다(UE bSkipAgentHeightCheckWhenPickingNavData).
     ROCKS_PROPERTY(Edit, Category = "Agents")
     bool skipAgentHeightCheckWhenPickingNavData = false;
+    // 프로젝트 area다(UE UNavArea 하위 클래스 — 3.6절). 번호는 차례로 2부터다. 기본 area 넷
+    // (Null·Obstacle·LowHeight·Default)은 늘 있다.
+    ROCKS_PROPERTY(Edit, Category = "Areas", ElementTitle = "name")
+    Array<NavAreaDefinition> areas;
 
     // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다).
     // 오류(InvalidArgument — Warning을 남긴다): agent가 둘 이상인데 이름이 빔, 이름 겹침,
-    // agent·생성 설정 칸 검사 실패(NavAgentSettings·NavMeshGenerationSettings::Validate).
+    // agent·생성 설정 칸 검사 실패(NavAgentSettings·NavMeshGenerationSettings::Validate), area
+    // 검사 실패(NavAreaTable::ValidateProject — 60개 이하, 이름 있음·겹치지 않음, 비용 0 이상
+    // 유한. 기본 이름과 겹침은 pool이 있어야 해 subsystem이 표를 만들 때 거부한다).
     ROCKS_NAVIGATION_API static Result<void> Validate(const NavigationSettings& settings) noexcept;
 };
 
