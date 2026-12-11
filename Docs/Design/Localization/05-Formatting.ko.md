@@ -64,8 +64,9 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 
 - 복수 범주(기수·서수), 숫자 기호(소수점·묶음 기호·묶음 크기·숫자 체계), 언어 태그의 정규화와 부모 사슬(8.2절)은 **CLDR 데이터에서 생성한 표**로 Localization 안에 둔다(LD12).
 - 이유: vendored ICU는 `source/common`만 가져왔고 복수 규칙(`plurrule`)·숫자 서식(`number_*`)이 있는 i18n 라이브러리가 없다(`ThirdParty/Icu/ThirdParty.json` notes). i18n을 들이면 RTTI 예외 범위와 모바일 바이너리 크기가 커지고, IcuData는 TextLayoutBackend가 프로세스 전역으로 등록해 두 번째 등록자와 부딪친다. 필요한 것은 규칙 표 몇 개뿐이다.
-- 데이터는 `ThirdParty/CldrData`(cldr-json의 `plurals.json`·`ordinals.json`·언어별 `numbers.json`·`parentLocales.json`·`likelySubtags.json`, ThirdParty.json에 판·해시·라이선스 Unicode-3.0)로 vendoring한다.
-- C# 생성기(`Rocks.Tooling`)가 빌드 때 `Localization/Private/Generated/CldrTables.inl`을 만든다: 복수 규칙은 언어별 조건식을 C++ 함수로(피연산자 n·i·v·w·f·t·e — CLDR 규칙 문법), 숫자 기호와 부모 사슬은 정렬된 표로. 생성은 결정적이다.
+- 데이터는 `Core/Source/ThirdParty/CldrData`(cldr-json release zip에서 쓰는 파일만 byte 그대로, ThirdParty.json에 판·해시·라이선스 Unicode-3.0, `embeddedIn` Localization)로 vendoring한다. 판은 vendored ICU(79.1)와 같은 CLDR 49다. LZ3b는 `cldr-core/supplemental`의 `likelySubtags.json`·`parentLocales.json`·`aliases.json`을, LZ4는 `plurals.json`·`ordinals.json`·언어별 `numbers.json`을 더한다.
+- C# 생성기(`Rocks.Tooling.Checks` `CldrTables`)가 `Core/Source/Runtime/Localization/Private/CldrTables.generated.h`를 만들어 저장소에 둔다(Unicode 표와 같은 방식 — 빌드 때 만들지 않는다). `Rocks.ToolTests cldr-tables --root . --write`로 다시 만들고, 정책 검사 `cldr-tables`가 저장소 파일이 원본으로 만든 결과와 byte 단위로 같은지 본다. 원본 해시가 manifest와 다르면 만들지 않는다. 복수 규칙은 언어별 조건식을 C++ 함수로(피연산자 n·i·v·w·f·t·e — CLDR 규칙 문법, LZ4), 언어 태그 표(LZ3b)와 숫자 기호는 정렬된 표로. 생성은 결정적이다.
+- 언어 태그 표(LZ3b)는 태그를 32-bit 하나로 묶는다: 언어(2–3 글자, 글자마다 5 bit) 15 bit, 문자 체계 번호 8 bit, 지역 번호 9 bit(번호는 생성 표의 정렬된 코드 목록 위치 + 1, 0은 없음). CLDR 49에서 likely subtags 7,868개·parentLocales 198개·한 subtag 언어 별칭 437개·대체가 하나인 지역 별칭 317개(ISO alpha-3 키는 BCP 47 지역 문법이 아니라 뺀다)이고, 문자 체계 182개·지역 296개다. 표 크기는 항목마다 8 byte(약 70 KB)다. likely 값의 언어가 und인 항목(`und-Cpmn` → `und-Cpmn-CY`)도 그대로 둔다. 생성기는 언어가 3 글자를 넘거나, 문자 체계 255개·지역 511개를 넘거나, parentLocales에 고리가 있거나, 원본 해시·CLDR 판이 manifest와 다르면 실패한다.
 - 그래서 서버·도구·Sandbox 모두 같은 규칙으로 돈다(LR12).
 - LZ1–LZ3 동안(생성 표 전)은 영어 규칙만 손으로 쓴 임시 구현이다: 기수 one = 정수 1, 서수 one(n%10=1, n%100≠11)·two(n%10=2, n%100≠12)·few(n%10=3, n%100≠13)·other, 숫자는 `,` 묶음 3자리와 `.` 소수점. 다른 언어로 `SetCulture`하면 `Unsupported`다. LZ4가 이것을 생성 표로 바꾼다.
 - 넣는 언어 범위는 CLDR "modern" 범위 전부다(규칙 표는 작다 — 크기는 LZ4에서 재서 기록).

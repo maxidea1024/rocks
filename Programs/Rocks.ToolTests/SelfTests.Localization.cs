@@ -1,4 +1,5 @@
 using Rocks.Tooling.Checks;
+using Rocks.Tooling.Common;
 
 namespace Rocks.ToolTests;
 
@@ -12,6 +13,39 @@ internal static partial class SelfTests
     private static void RegisterLocalizationPolicy(TestSuite suite, Options options)
     {
         suite.Add("Policy.RepositoryLocalization", () => NoFailures(PolicyChecks.LocalizationPolicy(options.Root).Failures));
+
+        // 언어 태그 표(LZ3b, Docs/Design/Localization 5.5절): 저장소 파일이 CLDR 원본으로 만든 결과와 같고 생성기가 결정적이다.
+        suite.Add("Policy.RepositoryCldrTables", () =>
+        {
+            NoFailures(CldrTables.Check(options.Root));
+            Verify.Equal(CldrTables.Generate(options.Root), CldrTables.Generate(options.Root), "CLDR table generator is not deterministic");
+        });
+
+        suite.Add("Policy.CldrTablesDetectEdits", () =>
+        {
+            // 없는 생성 파일, 손으로 고친 생성 파일, manifest 해시와 다른 원본을 잡는다. 원본은 저장소의 CLDR 파일을 그대로 복사한다.
+            using TemporaryDirectory temporary = new();
+            string library = Path.Combine(ThirdPartyManifest.CoreThirdPartyRoot, CldrTables.LibraryName);
+            foreach (string file in Directory.EnumerateFiles(Path.Combine(options.Root, library), "*", SearchOption.AllDirectories))
+            {
+                string relative = Path.GetRelativePath(options.Root, file).Replace('\\', '/');
+                Directory.CreateDirectory(Path.GetDirectoryName(temporary.FilePath(relative))!);
+                File.Copy(file, temporary.FilePath(relative));
+            }
+
+            Verify.That(CldrTables.Check(temporary.Root).Count == 1, "missing generated CLDR tables escaped audit");
+            Verify.That(CldrTables.Run(temporary.Root, write: true), "generator must write missing CLDR tables");
+            NoFailures(CldrTables.Check(temporary.Root));
+            Verify.That(!CldrTables.Run(temporary.Root, write: false), "fresh CLDR tables must not be reported stale");
+            File.AppendAllText(temporary.FilePath(CldrTables.OutputPath), "// edited\n");
+            Verify.That(CldrTables.Check(temporary.Root).Count == 1, "edited generated CLDR tables escaped audit");
+
+            string likely = Path.Combine(library, "cldr-49.0.0", "cldr-core", "supplemental", "likelySubtags.json");
+            File.AppendAllText(temporary.FilePath(likely), " ");
+            IReadOnlyList<CheckFailure> changed = CldrTables.Check(temporary.Root);
+            Verify.That(changed.Count == 1 && changed[0].Message.Contains("differs from the manifest SHA-256", StringComparison.Ordinal),
+                "a CLDR source that differs from the manifest escaped audit");
+        });
 
         suite.Add("Policy.LocalizationUiStringSites", () =>
         {
