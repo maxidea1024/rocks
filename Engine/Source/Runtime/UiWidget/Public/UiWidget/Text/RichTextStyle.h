@@ -14,11 +14,12 @@ struct ROCKS_UIWIDGET_API RichTextStyle {
     explicit RichTextStyle(Allocator& allocator) noexcept : name(allocator) {
     }
 
-    ROCKS_PROPERTY() String name;
+    ROCKS_PROPERTY(Edit, Category = "Style", Help = "Name the text uses to apply this style.")
+    String name;
     // 밑줄과 취소선은 글리프가 없는 공백에도 이어지며 줄바꿈 경계에서 끊긴다.
-    ROCKS_PROPERTY() bool underline = false;
-    ROCKS_PROPERTY() bool strikeThrough = false;
-    ROCKS_PROPERTY() LinearColor tint { 1, 1, 1, 1 };
+    ROCKS_PROPERTY(Edit, Category = "Style") bool underline = false;
+    ROCKS_PROPERTY(Edit, Category = "Style") bool strikeThrough = false;
+    ROCKS_PROPERTY(Edit, Category = "Style", DisplayName = "Color") LinearColor tint { 1, 1, 1, 1 };
 };
 
 } // namespace rocks::ui

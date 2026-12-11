@@ -39,3 +39,4 @@
 - [5.33 CurveAssets — 커브 에셋·인라인 커브 원천·커브 표](5.33-CurveAssets.ko.md)
 - [5.34 UiWidget — Widget·UserWidget·Slot 기반·Controls](5.34-UiWidgetCore.ko.md)
 - [5.35 UiWidget — Layout 패널·slot](5.35-UiWidgetLayout.ko.md)
+- [5.36 UiWidget — Lists·Scrolling·Numeric·Text](5.36-UiWidgetListsText.ko.md)

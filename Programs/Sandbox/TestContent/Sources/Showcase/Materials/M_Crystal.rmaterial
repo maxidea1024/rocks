@@ -1,4 +1,4 @@
-// Material showcase (MaterialSystem 20.4): Lit translucent crystal: strong refraction (IOR 2.4).
+// Material showcase (MaterialSystem 20.4): Lit translucent crystal: strong refraction (IOR 1.8).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -136,7 +136,7 @@
               "type": "Constant3Properties",
               "value": {
                 "constant": {
-                  "r": 2.4,
+                  "r": 1.8,
                   "g": 0.0,
                   "b": 0.0,
                   "a": 1.0

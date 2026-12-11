@@ -2203,7 +2203,7 @@
       "name": "rocks::ui::TextLayoutWidget::clipText_",
       "id": "b43ae69522ac4d03875f2b97022c8cb9",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",

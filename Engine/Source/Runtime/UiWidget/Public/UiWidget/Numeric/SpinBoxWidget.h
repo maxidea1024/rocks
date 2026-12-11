@@ -52,29 +52,63 @@ protected:
 private:
     Result<void> ApplyRanges(SpinBox& box) const noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify) float value_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "hasMinValue") bool hasMinValue_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "minValue") float minValue_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "hasMaxValue") bool hasMaxValue_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxValue") float maxValue_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "hasMinSliderValue") bool hasMinSliderValue_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "minSliderValue") float minSliderValue_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "hasMaxSliderValue") bool hasMaxSliderValue_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSliderValue") float maxSliderValue_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "delta") float delta_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "alwaysUsesDeltaSnap") bool alwaysUsesDeltaSnap_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "sliderEnabled") bool sliderEnabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "sliderExponent") float sliderExponent_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "minFractionalDigits") int32 minFractionalDigits_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxFractionalDigits") int32 maxFractionalDigits_ = 6;
-    ROCKS_PROPERTY(ReadOnly, Name = "minDesiredWidth") float minDesiredWidth_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "wheelEnabled") bool wheelEnabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "clearKeyboardFocusOnCommit")
+    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify, Edit, Category = "Content") float value_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "hasMinValue", Edit, Category = "Content", InlineToggle)
+    bool hasMinValue_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "minValue", Edit, Category = "Content",
+                   DisplayName = "Minimum Value", EnableIf = "hasMinValue")
+    float minValue_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "hasMaxValue", Edit, Category = "Content", InlineToggle)
+    bool hasMaxValue_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxValue", Edit, Category = "Content",
+                   DisplayName = "Maximum Value", EnableIf = "hasMaxValue")
+    float maxValue_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "hasMinSliderValue", Edit, Category = "Content", InlineToggle)
+    bool hasMinSliderValue_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "minSliderValue", Edit, Category = "Content",
+                   DisplayName = "Minimum Slider Value", EnableIf = "hasMinSliderValue")
+    float minSliderValue_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "hasMaxSliderValue", Edit, Category = "Content", InlineToggle)
+    bool hasMaxSliderValue_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxSliderValue", Edit, Category = "Content",
+                   DisplayName = "Maximum Slider Value", EnableIf = "hasMaxSliderValue")
+    float maxSliderValue_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "delta", Edit, Category = "Slider", Min = 0) float delta_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "alwaysUsesDeltaSnap", Edit, Category = "Slider")
+    bool alwaysUsesDeltaSnap_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "sliderEnabled", Edit, Category = "Slider",
+                   DisplayName = "Enable Slider")
+    bool sliderEnabled_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "sliderExponent", Edit, Category = "Slider", Min = 0,
+                   ExclusiveMin)
+    float sliderExponent_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "minFractionalDigits", Edit, Category = "Slider", Min = 0,
+                   Max = 15)
+    int32 minFractionalDigits_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxFractionalDigits", Edit, Category = "Slider", Min = 0,
+                   Max = 15)
+    int32 maxFractionalDigits_ = 6;
+    ROCKS_PROPERTY(ReadOnly, Name = "minDesiredWidth", Edit, Category = "Display", Advanced,
+                   DisplayName = "Minimum Desired Width", Min = 0)
+    float minDesiredWidth_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "wheelEnabled", Edit, Category = "Input",
+                   Help = "Lets the mouse wheel change the value.")
+    bool wheelEnabled_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "clearKeyboardFocusOnCommit", Edit, Category = "Input",
+                   Advanced)
     bool clearKeyboardFocusOnCommit_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "selectAllTextOnCommit") bool selectAllTextOnCommit_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "unit") String unit_;
-    ROCKS_PROPERTY(ReadOnly, Name = "displayUnit") String displayUnit_;
-    ROCKS_PROPERTY(ReadOnly, Name = "bestFitUnit") bool bestFitUnit_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "selectAllTextOnCommit", Edit, Category = "Input", Advanced)
+    bool selectAllTextOnCommit_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "unit", Edit, Category = "Display", Advanced,
+                   Help = "Unit the value is stored in, such as cm or Seconds; empty for none.")
+    String unit_;
+    ROCKS_PROPERTY(ReadOnly, Name = "displayUnit", Edit, Category = "Display", Advanced,
+                   Help = "Unit shown in the box; empty shows Unit.")
+    String displayUnit_;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "bestFitUnit", Edit, Category = "Display", Advanced,
+        Help = "Shows the value in the unit that reads best, such as km for a large cm value.")
+    bool bestFitUnit_ = false;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "valueCommitted", Params = "value,reason")
     Event<float, WidgetSpinCommitReason> committed_;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "beginSliderMovement") Event<> beginDrag_;

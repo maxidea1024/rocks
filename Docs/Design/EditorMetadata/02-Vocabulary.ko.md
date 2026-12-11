@@ -149,7 +149,8 @@ CU1d 구현 결정:
 | `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`HintText` | 사용 0–소수. 문자열 검증은 리플렉션 `Validate` hook이 맡는다 |
 | `GetKeyOptions`·`GetValueOptions`·`ReadOnlyKeys`·`ForceInlineRow`, Map 키의 범위·단위·타입 필터 | Map 편집 소비처 때(2.3·2.6절 지정자는 Map 값에만 적용된다) |
 | `ExactClass`(2)·`ShowTreeView`·`BlueprintBaseOnly`·`OnlyPlaceable`·`DisplayThumbnail`(8)·`ThumbnailSize`·`GetAssetFilter`·`GetClassFilter` | 선택 목록 부품 때 |
-| `ValidEnumValues`·`InvalidEnumValues`(2)·`GetRestrictedEnumValues`·`EnumValueDisplayNameOverrides` | 필드별 enum 거름 요구 때 |
+| `ValidEnumValues`·`InvalidEnumValues`(2)·`GetRestrictedEnumValues`·`EnumValueDisplayNameOverrides` | 필드별 enum 거름 요구 때. 요구 발생(개정 19): UiWidget ListView `scrollbarVisibility`(Auto·Always만 — 5.36절) |
+| (UE 없음 — 하위 클래스가 필드를 따로 선언한다) 하위 클래스별 메타 재정의(숨김·`MultiLine`) | 요구 발생(개정 19): UiWidget `EditableTextWidget` `errorText`(상자 있는 하위만)·`text`(MultiLine 하위만 여러 줄) — 5.36절. 지금은 Help |
 | `ShowInnerProperties`·`EditInline`·`Instanced` | 인라인 객체 편집(Instanced subobject)은 Prefab 선언 subobject가 맡는다 |
 | 경로 struct 메타(`ContentDir`·`RelativePath`·`FilePathFilter`·`LongPackageName`) | 경로 선택 struct를 설계할 때 |
 | `ConsoleVariable` | CVar와 설정 struct 동기화는 CVar 설계 몫 |

@@ -10,12 +10,18 @@ namespace rocks::ui {
 ROCKS_STRUCT()
 struct ROCKS_UIWIDGET_API RadialBoxSettings {
     ROCKS_GENERATED_BODY()
-    ROCKS_PROPERTY() float startingAngle = 0;
-    ROCKS_PROPERTY() float sectorAngle = 360;
-    ROCKS_PROPERTY() float angleBetweenItems = 0;
-    ROCKS_PROPERTY() float margin = 0;
-    ROCKS_PROPERTY() bool distributeEvenly = true;
-    ROCKS_PROPERTY() bool clockwise = false;
+    ROCKS_PROPERTY(Edit, Category = "Items", SliderMin = 0, SliderMax = 360)
+    float startingAngle = 0;
+    ROCKS_PROPERTY(Edit, Category = "Items", DisplayName = "Distribute Items Evenly")
+    bool distributeEvenly = true;
+    ROCKS_PROPERTY(Edit, Category = "Items", DisplayName = "Clockwise Order")
+    bool clockwise = false;
+    ROCKS_PROPERTY(Edit, Category = "Items", Min = 0, Max = 360, EnableIf = "!distributeEvenly")
+    float angleBetweenItems = 0;
+    ROCKS_PROPERTY(Edit, Category = "Items", DisplayName = "Sector Central Angle", Min = 0,
+                   Max = 360, EnableIf = "distributeEvenly")
+    float sectorAngle = 360;
+    ROCKS_PROPERTY(Edit, Category = "Items", DisplayName = "Margin Size", Min = 0) float margin = 0;
 
     bool IsValid() const noexcept;
 };
