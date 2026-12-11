@@ -146,6 +146,11 @@ struct VmCallResult {
 
 class VmSession;
 
+// Text 버퍼의 host 값을 놓는 hook이다(ScriptRuntime 23.2절 b-D5). context는
+// VmExecution::SetHostValueRelease에 준 값이고 value는 NewText에 준 host 값이다. 버퍼가 0 참조로
+// 풀릴 때 한 번 부른다. 실패하지 않고, VM을 다시 부르지 않는다(해제 중이다).
+using VmHostValueRelease = void (*)(void* context, uint64 value) noexcept;
+
 class ROCKS_SPARKSVM_API VmExecution final {
 public:
     explicit VmExecution(Allocator& allocator) noexcept;
@@ -208,6 +213,27 @@ public:
     //   const uint64 tags[] = {first, second}; // first < second
     //   auto made = call.Execution().NewTagSet(tags);
     Result<VmBuffer*> NewTagSet(Span<const uint64> tags) noexcept;
+
+    // Text 버퍼의 host 값 해제 hook을 둔다(ScriptRuntime 23.2절 b-D5). context는 hook을 부를 때마다
+    // 넘기고, hook과 context는 이 실행 문맥의 Text 버퍼가 모두 풀릴 때까지(실행 문맥·session 소멸
+    // 포함) 살아야 한다. 살아 있는 Text 버퍼가 있으면 바꿀 수 없다(false — 이미 만든 값을 다른
+    // hook이 놓지 않게). release가 null이면 hook을 지운다(그 뒤 NewText는 WrongContext).
+    //   execution.SetHostValueRelease(&ReleaseTextValue, &runtime);
+    bool SetHostValueRelease(VmHostValueRelease release, void* context) noexcept;
+
+    // host의 Text 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime 23.2절
+    // b-D5). value는 host가 정한 불투명 값(0이 아님 — 빈 Text는 버퍼가 아니라 null 값)이고,
+    // 성공하면 버퍼가 소유한다(0 참조로 풀릴 때 hook이 놓는다). 실패하면 넘겨받지 않는다(호출자가
+    // 놓는다). ledger가 세고 예산은 보지 않는다(host 입력). 실패: 해제 hook이 없으면
+    // WrongContext(놓을 길 없는 값을 만들지 않는다), value가 0이면 InvalidArgument, 할당 실패는
+    // OutOfMemory.
+    //   auto made = call.Execution().NewText(reinterpret_cast<uint64>(copy));
+    Result<VmBuffer*> NewText(uint64 value) noexcept;
+
+    // 살아 있는 Text 버퍼 수다(hook을 바꿀 수 있는지·host 시험).
+    uint64 LiveTexts() const noexcept {
+        return liveTexts_;
+    }
 
     // host의 Buf Result 값을 만든다(참조 하나 — host가 Release로 놓거나 창에 둔다, ScriptRuntime
     // 12절). code는 0이면 성공(values가 값 slot — valueBank의 묶음), 아니면 VmErrorResultCode의
@@ -382,6 +408,10 @@ private:
     Array<VmBuffer*> returnedBuffers_;
     uint64 liveBuffers_ = 0;
     uint64 liveBytes_ = 0;
+    // Text 버퍼의 host 값 해제 hook과 그 문맥, 살아 있는 Text 버퍼 수다(b-D5).
+    VmHostValueRelease hostValueRelease_ = nullptr;
+    void* hostValueContext_ = nullptr;
+    uint64 liveTexts_ = 0;
     // 언어 함수 묶음(참조 번호별 — VmLibrary가 배치를 정한다)과 그 모듈, Random·로그 상태.
     RandomStream random_{0};
     // 재개한 하위 실행의 바깥 frame 수(누적 호출 깊이 — SparksRuntime 2.5절, LC6c2 리뷰 B1).

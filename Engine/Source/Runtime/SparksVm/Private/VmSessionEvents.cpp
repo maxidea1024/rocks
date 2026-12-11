@@ -18,8 +18,8 @@ VmBuffer* VmEventChild(uint64 bits) noexcept {
     return reinterpret_cast<VmBuffer*>(static_cast<usize>(bits));
 }
 
-// 값 비교(SL 5.3절): 문자열 byte, 컨테이너·struct·Result 원소별(Buf 원소는 다시 비교), 그 밖은
-// 비트.
+// 값 비교(SL 5.3절): 문자열 byte, 컨테이너·struct·Result 원소별(Buf 원소는 다시 비교), Text는 같은
+// 버퍼만, 그 밖은 비트.
 bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right) noexcept {
     if (left == right) {
         return true;
@@ -32,6 +32,12 @@ bool VmValuesEqual(const VmBuffer* left, const VmBuffer* right) noexcept {
 
     if (left->kind == VmBufferKind::String) {
         return VmStringOf(left) == VmStringOf(right);
+    }
+
+    // Text는 언어의 같음이 없다(`==` 대상 아님). 다른 버퍼는 다른 값이다(Changed는 새 Text 대입을
+    // 바뀜으로 본다 — host 값은 버퍼마다 따로다, ScriptRuntime 23.2절 b-D6).
+    if (left->kind == VmBufferKind::Text) {
+        return false;
     }
 
     if (left->keyBank != right->keyBank || left->keySlots != right->keySlots ||

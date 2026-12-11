@@ -41,6 +41,8 @@ enum class RunShape : uint8 {
     Enum,
     Optional,
     Result,
+    Text, // Buf bank — 가짜 host Text `text("…")`, null(빈 Text)은 `none`(ScriptRuntime 23.2절
+          // b-D5)
     Unsupported
 };
 
@@ -153,6 +155,8 @@ public:
             result.shape = RunShape::Float32;
         } else if (name == "void") {
             result.shape = RunShape::Void;
+        } else if (name == "Text" && symbol.kind == SymbolKind::PreludeType) {
+            result.shape = RunShape::Text;
         } else if (name == "Result" && entry.argumentCount == 1) {
             result.shape = RunShape::Result;
         } else if ((name == "Array" || name == "Set") && entry.argumentCount == 1) {
@@ -206,6 +210,7 @@ public:
         case RunShape::Container:
         case RunShape::Struct:
         case RunShape::Object:
+        case RunShape::Text:
             out = 1;
             return true;
         case RunShape::Bool:
@@ -265,7 +270,7 @@ public:
         }
 
         return inner.shape == RunShape::String || inner.shape == RunShape::Container ||
-               inner.shape == RunShape::Struct;
+               inner.shape == RunShape::Struct || inner.shape == RunShape::Text;
     }
 
     // struct 필드의 타입이다(표기가 없으면 초기값의 타입).
@@ -343,6 +348,22 @@ public:
                      const VmBuffer* buffer) const noexcept {
         if (type.shape == RunShape::Optional) {
             FormatValue(out, TypeOf(type.type, false), buffer);
+            return;
+        }
+
+        if (type.shape == RunShape::Text) {
+            StringView text;
+            if (buffer == nullptr) {
+                out.Append("none");
+            } else if (buffer->kind == VmBufferKind::Text && host_ != nullptr &&
+                       host_->TextOf(VmTextValue(buffer), text)) {
+                out.Append("text(");
+                AppendQuoted(out, text);
+                out.Append(")");
+            } else {
+                out.Append("?");
+            }
+
             return;
         }
 
@@ -474,6 +495,15 @@ public:
         if (inner.shape == RunShape::Container) {
             VmBuffer* created = nullptr;
             return ParseContainer(text, inner, execution, allocator, created) && push(created);
+        }
+
+        if (inner.shape == RunShape::Text) {
+            if (text == "none") {
+                return push(nullptr);
+            }
+
+            problem_.Append("a Text parameter takes 'none' (the empty Text) only");
+            return false;
         }
 
         if (inner.shape != RunShape::String) {
@@ -656,6 +686,7 @@ public:
         case RunShape::String:
         case RunShape::Container:
         case RunShape::Struct:
+        case RunShape::Text:
             out.Append("?"); // Buf 값은 FormatValue
             return;
         case RunShape::Object:
@@ -906,6 +937,7 @@ public:
         case RunShape::String:
         case RunShape::Container:
         case RunShape::Struct:
+        case RunShape::Text:
         case RunShape::Unsupported:
             break;
         }
@@ -1603,6 +1635,8 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
     // 실행 단위는 session 하나다(SparksRuntime 2.2절 — 메서드 호출의 수신자는 session instance).
     VmSession session(allocator, &host);
     VmExecution& execution = session.Execution();
+    // 가짜 Text의 해제 hook(ScriptRuntime 23.2절 b-D5 — host는 session보다 먼저 선언돼 오래 산다).
+    static_cast<void>(execution.SetHostValueRelease(&FakeHost::ReleaseTextValue, &host));
     for (const RunCode& entry : codes) {
         if (auto added = session.AddModule(*entry.link); !added) {
             return added;
@@ -1702,7 +1736,7 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
             host.ReleaseAll(execution);
             if (lingering || !session.InjectionFired() || execution.LiveBuffers() != 0 ||
                 execution.LiveBytes() != 0 || host.HeldLive() != 0 ||
-                host.ReleaseAnomalies() != 0) {
+                host.ReleaseAnomalies() != 0 || host.LiveTexts() != 0) {
                 StringBuilder<MessageInlineBytes> leak(allocator);
                 if (injection.reload != 0) {
                     leak.AppendFormat("{}: G5 {} after the rollback injected at reload {}",
@@ -2927,6 +2961,10 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
 
     if (host.HeldLive() != 0) {
         return fail(".run: held resources are still alive after CloseSession");
+    }
+
+    if (host.LiveTexts() != 0) {
+        return fail(".run: fake Text values are still alive after their buffers were released");
     }
 
     if (actual.HasFailed()) {
