@@ -1299,6 +1299,13 @@ protected:
     virtual void OnBodyMaterialRefreshed() noexcept {
     }
 
+    // RefreshBodyContactMaterial이 실효 재질이 바뀌어 값을 고친 뒤(자기 body에 보내기 전) 부른다
+    // (머티리얼 슬롯 변경 — 7.1.32절 PH7b1b). 기본은 무동작이다. 여러 body를 가진 파생이 실효
+    // 재질을 따르는 body에 접촉 값을 넣는다(SkeletalMeshComponent — PhysicsModule 9.9.12절
+    // PH9e13a).
+    virtual void OnBodyContactMaterialRefreshed() noexcept {
+    }
+
     // weld 루트 찾기(WeldToImplementation)가 이 컴포넌트에서 멈추는지다(UE GetRootWelded의
     // GetBodyInstance(socket) 판정 — PhysicsModule 9.5절 PH9d3c). socket은 아래 컴포넌트가 이
     // 컴포넌트에 붙은 socket이다. 멈추면 boneBody에 socket 자리 body(없으면 빈 handle)를,
