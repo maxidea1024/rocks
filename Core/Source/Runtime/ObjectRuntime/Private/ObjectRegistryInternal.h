@@ -169,8 +169,9 @@ struct ObjectRegistry::SlotCold {
     uint16 pathBytes = 0;
     bool discarded = false; // Discard됐다(DestroyRequested이고 색인·고리에 없다 — 회수 때 내린다)
     bool destroyListed = false; // 파괴 요청 목록에 있다(아직 TakeDestroyRequests가 꺼내지 않았다)
-    // 생성 출처다(Object/ObjectOrigin.h — 생성 때마다 CreatePending이 정한다). 붙잡힌 슬롯은
-    // 회수 뒤에도 남겨 되살리기가 옛 출처를 되살린다(Docs/Design/Prefab 14.2절).
+    // 생성 출처다(Object/ObjectOrigin.h — 생성 때마다 CreatePending이 정하고 그 뒤에는
+    // SetOrigin만 바꾼다, Docs/Design/Prefab 16.31절). 붙잡힌 슬롯은 회수 뒤에도 남겨 되살리기가
+    // 마지막 출처(바꾼 값 포함)를 되살린다(14.2절).
     ObjectOrigin origin = ObjectOrigin::Default;
 };
 
