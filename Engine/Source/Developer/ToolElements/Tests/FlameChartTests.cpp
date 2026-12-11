@@ -10,7 +10,9 @@
 #include <UiFramework/Layout/Overlay.h>
 #include <ToolElements/Private/Charts/FlameHighlight.h>
 
+#include <Localization/CodeTextId.h>
 #include <UiFramework/Tests/RichTextTestSupport.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 
 // flame chart 시험이다(Docs/Design/UiToolkit 30.6절 UW4h4): UE AddEvent 규칙(최소 1 px·같은 화소
 // 1 px 건너뜀·±2 px 자름·≤ 2 px 같은 색 병합·테두리 × 1.25·글자 > 8 px), 이진 탐색(보이는 구간만),
@@ -25,6 +27,20 @@ constexpr Vec2 FlameViewport{600, 260};
 constexpr uint32 DarkRed = 0xFF200000u;
 constexpr uint32 LightGray = 0xFFF0F0F0u;
 constexpr uint32 Green = 0xFF00C000u;
+// 언어 전환 시험의 제목·트랙 이름이다.
+constexpr TextLiteral FlameTestTitle = Loc("Tests.FlameChart.Title", "Frames");
+constexpr TextLiteral FlameTestGame = Loc("Tests.FlameChart.Game", "Game");
+constexpr TextLiteral FlameTestRender = Loc("Tests.FlameChart.Render", "Render");
+
+// 화면 판독기 글자를 그 요소가 붙은 창의 언어로 푼 것이다(트리 밖이면 원문 문맥).
+String ResolvedFlameSummary(const Element& element, Allocator& allocator) noexcept {
+    String shown(allocator);
+    if (!element.GetAccessibleText(shown)) {
+        shown.Clear();
+    }
+
+    return shown;
+}
 
 // 복사 결과를 담는 가짜 클립보드다(함수 포인터라 캡처가 없다).
 char FlameClipboard[64];
@@ -61,13 +77,14 @@ struct FlameBench {
                            : Result<SharedPtr<FlameChart>>::Failure(shaper.Error());
         const StringView names[] = {"Sim"};
         if (!host || !made ||
-            !made.Value()->Initialize({.title = "Frame", .fontSize = 8, .layout = layout}) ||
+            !made.Value()->Initialize(
+                {.title = Text::FromValue("Frame"), .fontSize = 8, .layout = layout}) ||
             !made.Value()->SetNames(names) || !host.Value()->TryAddChild(made.Value())) {
             return false;
         }
 
         chart = made.Value();
-        auto track = chart->AddTrack("Game");
+        auto track = chart->AddTrack(Text::FromValue("Game"));
         if (!track || !chart->SetTrack(track.Value(), depths, 1)) {
             return false;
         }
@@ -260,8 +277,14 @@ TEST(ToolElements_FlameChartValidates) {
     const Span<const FlameEvent> worse[] = {Span<const FlameEvent>(reversed)};
     CHECK(bench.chart->SetTrack(0, worse, 4).Error() == ErrorCode::InvalidArgument);
     CHECK(bench.chart->EventCount() == 8);
-    CHECK(bench.chart->DefaultAccessibleText().SourcePattern().Contains(
-        "1 tracks, 8 events", StringComparison::CaseSensitive));
+    CHECK(ResolvedFlameSummary(*bench.chart, bench.allocator)
+              .View()
+              .Contains("1 track, 8 events", StringComparison::CaseSensitive));
+    // 고른 구간은 요약 뒤에 이름이 붙는다.
+    REQUIRE(bench.chart->SetSelected(FlameSelection{0, 0, 3}));
+    CHECK(ResolvedFlameSummary(*bench.chart, bench.allocator)
+              .View()
+              .Contains("8 events; selected Sim", StringComparison::CaseSensitive));
 }
 
 // UE SelectUp·DownTimingEvent: ↓는 겹치는 자식 중 가장 긴 구간, ↑는 겹치는 첫 구간, 겹치는 구간이
@@ -349,6 +372,54 @@ TEST(ToolElements_FlameChartTextIndentFollowsTheme) {
     REQUIRE(bench.chart->DrawnTextCount() > 0);
     CHECK(bench.chart->DrawnTextX(0) == 24.0f);
     CHECK(bench.chart->DrawnTextClusterCount(0) == 1);
+}
+
+// 제목·트랙 이름(트리 밖 레이블)이 붙은 창의 언어를 따르고, 붙은 뒤 더한 트랙도 바로 그 언어다.
+// 접근성 요약은 트랙·구간 수 plural이다. 빈 트랙 이름은 InvalidArgument다(Docs/Design/
+// Localization 9.2d절 LZ2d4).
+TEST(ToolElements_FlameChartNamesFollowTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto chart = SharedPtr<FlameChart>::TryMake(allocator, allocator, shaper.Value(),
+                                                Platform{nullptr, WriteFlameClipboard});
+    REQUIRE(chart && chart.Value()->Initialize({.title = FlameTestTitle, .fontSize = 8}));
+    REQUIRE(chart.Value()->AddTrack(FlameTestGame));
+    CHECK(chart.Value()->AddTrack(Text::FromValue("")).Error() == ErrorCode::InvalidArgument);
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(chart.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(FlameViewport, {}), 1));
+    CHECK(chart.Value()->Title()->GetText() == "Frames");
+    CHECK(chart.Value()->TrackLabel(0)->GetText() == "Game");
+    CHECK(ResolvedFlameSummary(*chart.Value(), allocator).View() == "Frames: 1 track, 0 events");
+    const CatalogEntry entries[] = {{CodeKeyTextId(FlameTestTitle.Key()),
+                                     CodeTextSourceRevision(FlameTestTitle.Source()), "Bilder"},
+                                    {CodeKeyTextId(FlameTestGame.Key()),
+                                     CodeTextSourceRevision(FlameTestGame.Source()), "Spiel"},
+                                    {CodeKeyTextId(FlameTestRender.Key()),
+                                     CodeTextSourceRevision(FlameTestRender.Source()),
+                                     "Darstellung"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    app.BeginFrame(FrameTime{});
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(FlameViewport, {}), 1));
+    CHECK(chart.Value()->Title()->GetText() == "Bilder");
+    CHECK(chart.Value()->TrackLabel(0)->GetText() == "Spiel");
+    // 붙은 차트에 더한 트랙은 더할 때 그 창의 문맥으로 푼다(그리기 전에 다시 풀 필요 없음).
+    REQUIRE(chart.Value()->AddTrack(FlameTestRender));
+    CHECK(chart.Value()->TrackLabel(1)->GetText() == "Darstellung");
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(FlameViewport, {}), 1));
+    CHECK(ResolvedFlameSummary(*chart.Value(), allocator).View() == "Bilder: 2 tracks, 0 events");
+    app.Shutdown();
+    // 제목 없는 차트(트리 밖 — 원문 문맥)의 요약은 제목 뺀 서식이다.
+    auto untitled = SharedPtr<FlameChart>::TryMake(allocator, allocator, shaper.Value(),
+                                                   Platform{nullptr, WriteFlameClipboard});
+    REQUIRE(untitled && untitled.Value()->Initialize({.fontSize = 8}));
+    REQUIRE(untitled.Value()->AddTrack(FlameTestGame));
+    CHECK(ResolvedFlameSummary(*untitled.Value(), allocator).View() == "1 track, 0 events");
 }
 
 } // namespace rocks::ui

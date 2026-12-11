@@ -24,6 +24,8 @@ class NotificationItem;
 
 namespace rocks::editor {
 
+class ShellAssetEditing;
+
 class EditorLevelSession;
 class EditorNotifications;
 
@@ -53,6 +55,10 @@ public:
 
     ShellAutosave(const ShellAutosave&) = delete;
     ShellAutosave& operator=(const ShellAutosave&) = delete;
+
+    // 에셋 편집 세션을 참여자로 걸 대상으로 둔다(33장 33.10절 2 — Start가 걸고 소멸이 뗀다). Start
+    // 전에 부른다(뒤에 부르면 InvalidArgument). assetEditing은 이 객체보다 오래 산다.
+    Result<void> SetAssetEditing(ShellAssetEditing* assetEditing) noexcept;
 
     // 지난 세션의 복구 표를 읽고(HasPendingRestore — 복구 창은 ST5h3) 설정을 읽어 서비스를 시작한
     // 뒤 설정 Sync 알림을 구독하고 레벨 세션에 건다. 복구 표 오류는 Warning이고 계속한다(서비스가
@@ -155,6 +161,7 @@ private:
     EditorNotifications& notifications_;
     config::ConfigContext* settings_;
     EditorLevelSession* levels_;
+    ShellAssetEditing* assetEditing_ = nullptr;
     WeakPtr<ui::NotificationItem> warning_;
     WeakPtr<ui::NotificationItem> closed_;
     Text closedText_;
@@ -164,6 +171,7 @@ private:
     int64 shownSeconds_ = -1;
     bool pendingRestore_ = false;
     bool attachedLevels_ = false;
+    bool attachedAssets_ = false;
     bool shutdown_ = false;
 };
 
