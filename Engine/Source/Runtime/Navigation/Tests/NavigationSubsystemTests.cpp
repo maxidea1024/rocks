@@ -26,6 +26,7 @@
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
+#include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
@@ -64,6 +65,8 @@ const Vec3d ObstacleHalf(60.0, 60.0, 50.0);   // cm(왼쪽 바닥 위 장애물)
 const Vec3d RoadVolumeScale(2.5, 2.0, 0.5);   // 다리와 바닥 끝을 덮는 500 × 400 × 100
 constexpr double WideFloorHalf = 3000.0;      // cm(넓은 바닥 반 크기 — tile 여럿)
 const Vec3d WideVolumeScale(35.0, 35.0, 3.0); // 넓은 바닥을 덮는 7000 × 7000 × 600
+constexpr double CornerBoundsOffset = 3250.0; // cm(넓은 경계 모서리 안쪽 경계 중심)
+const Vec3d CornerBoundsScale(2.5, 2.5, 3.0); // 넓은 경계 모서리를 채우는 500 × 500 × 600
 // subsystem이 agent마다 Tick당 다시 짓는 tile 수다(NavMaxSyncTileRebuildsPerTick).
 constexpr usize MaxTileRebuildsPerTick = 8;
 // 시험 Tick 길이(초)와 경계 지연 전체 다시 짓기(NavBoundsRebuildDelay 0.5초)의 Tick 수다.
@@ -1440,11 +1443,50 @@ TEST(NavSubsystem_BoundsRebuildWaitsForDelay) {
     CHECK(Crosses(*navigation));
     CHECK(MatchesFullBuild(world, *navigation));
 
-    // 경계 volume을 지우면 지연 뒤 navmesh가 빈다.
+    // 경계 volume을 지우면 지연 동안은 이전 navmesh가 질의에 남고(리뷰 L4), 지연 뒤 navmesh가 빈다.
     REQUIRE(world.DestroyActor(volume));
-    REQUIRE(TickTimes(world, BoundsDelayTicks + 3));
+    REQUIRE(TickTimes(world, BoundsDelayTicks));
+    CHECK(navigation->BuildCount() == 4u);
+    CHECK(Crosses(*navigation));
+    REQUIRE(TickTimes(world, 3));
     CHECK(navigation->BuildCount() == 5u);
     CHECK(!navigation->AgentNavMesh(0).IsValid());
+}
+
+TEST(NavSubsystem_LargeBoundsChangeWaitsForDelay) {
+    // 합 상자는 그대로라도 다시 지을 tile이 상한(32)보다 많은 경계 바뀜은 지연 전체 다시
+    // 짓기다(4.10절 NV4a3b 리뷰 M1): 넓은 경계를 지우고 모서리 경계 둘만 남기면 tile로 다시 짓지
+    // 않는다.
+    SubsystemFixture fixture{StringView(DynamicLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(
+        !fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ))
+             .IsNull());
+    const ObjectHandle wide = SpawnBounds(world, Vec3d::Zero(), WideVolumeScale);
+    REQUIRE(!wide.IsNull());
+    REQUIRE(
+        !SpawnBounds(world, Vec3d(-CornerBoundsOffset, -CornerBoundsOffset, 0.0), CornerBoundsScale)
+             .IsNull());
+    REQUIRE(
+        !SpawnBounds(world, Vec3d(CornerBoundsOffset, CornerBoundsOffset, 0.0), CornerBoundsScale)
+             .IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentNavMesh(0).IsValid());
+
+    REQUIRE(world.DestroyActor(wide));
+    REQUIRE(TickTimes(world, BoundsDelayTicks));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(navigation->TileRebuildCount() == 0u);
+    CHECK(navigation->PendingTileCount() == 0u);
+    REQUIRE(TickTimes(world, 3));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(navigation->TileRebuildCount() == 0u);
+    CHECK(MatchesFullBuild(world, *navigation));
 }
 
 TEST(NavSubsystem_ModifiersOnlyIgnoresBounds) {
@@ -1468,8 +1510,8 @@ TEST(NavSubsystem_ModifiersOnlyIgnoresBounds) {
 }
 
 TEST(NavSubsystem_CollectWarningOncePerTarget) {
-    // 수집 Warning은 대상 컴포넌트마다 한 번이다(4.10절 NV4a3b): 모르는 area 이름의 장애물을 여러
-    // 번 다시 모아도 하나, 다른 대상은 따로다.
+    // 수집 Warning은 대상 컴포넌트·종류마다 한 번이다(4.10절 NV4a3b): 모르는 area 이름의 장애물을
+    // 여러 번 다시 모아도 하나, 다른 대상은 따로, 전체 빌드 뒤에는 다시 하나씩이다(리뷰 L2).
     WarningCounter counter("area modifier of component #");
     SystemAllocator logAllocator;
     LogSystemConfig logConfig;
@@ -1515,6 +1557,34 @@ TEST(NavSubsystem_CollectWarningOncePerTarget) {
     REQUIRE(FinishPending(world, *navigation));
     (void)logs.Pump();
     CHECK(counter.warnings == 2u);
+
+    REQUIRE(navigation->Rebuild());
+    (void)logs.Pump();
+    CHECK(counter.warnings == 4u);
+    REQUIRE(MoveBox(world, first, Vec3d(-PathEndX, 0.0, 50.0)));
+    REQUIRE(FinishPending(world, *navigation));
+    (void)logs.Pump();
+    CHECK(counter.warnings == 4u);
+}
+
+TEST(NavCollectWarnings_KindsSeparate) {
+    // 같은 대상이라도 종류(형상·modifier)마다 따로 한 번이고, Clear 뒤에는 다시 처음이다.
+    NavCollectWarnings warnings;
+    ObjectHandle target;
+    target.registry = 1;
+    target.slot = 7;
+    target.generation = 1;
+    ObjectHandle other = target;
+    other.slot = 8;
+    CHECK(warnings.MarkWarned(target, NavCollectWarningKind::Modifier));
+    CHECK(!warnings.MarkWarned(target, NavCollectWarningKind::Modifier));
+    CHECK(warnings.HasWarned(target, NavCollectWarningKind::Modifier));
+    CHECK(!warnings.HasWarned(target, NavCollectWarningKind::Geometry));
+    CHECK(warnings.MarkWarned(target, NavCollectWarningKind::Geometry));
+    CHECK(warnings.MarkWarned(other, NavCollectWarningKind::Modifier));
+    warnings.Clear();
+    CHECK(!warnings.HasWarned(target, NavCollectWarningKind::Geometry));
+    CHECK(warnings.MarkWarned(target, NavCollectWarningKind::Modifier));
 }
 
 TEST(NavSubsystem_LargeDirtyAreaWarns) {

@@ -98,12 +98,16 @@ public:
 
     // navMesh의 빌드 경계를 bounds로 바꾼다(4.10절 NV4a3b — 경계 volume 바뀜의 tile 처리). 경계
     // 목록과 거르기 상자만 바꾸고 원점·높이 범위·Recast 설정·tile 자리·빌드 번호·판은 그대로다.
-    // 바꾼 뒤 AppendBoundsAreaTiles로 고른 tile을 다시 지으면 새 경계가 반영된다.
+    // 바꾸기 전에 BoundsChangedTiles로 고른 tile을 바꾼 뒤 다시 지으면 새 경계로 처음 지은
+    // navmesh와 같다.
     //
     // 사용 예(경계 volume이 움직인 뒤):
-    //   if (auto updated = NavMeshBuilder::UpdateBounds(navMesh, bounds.View()); !updated) {
-    //       // CapacityExceeded면 전체 다시 짓기
+    //   Array<NavTileCoord> coords;
+    //   if (!NavMeshBuilder::BoundsChangedTiles(navMesh, bounds.View(), coords) ||
+    //       !NavMeshBuilder::UpdateBounds(navMesh, bounds.View())) {
+    //       // 전체 다시 짓기
     //   }
+    //   // coords를 BuildTile·CommitTiles로 다시 짓는다
     //
     // 실패(navMesh는 그대로): NotReady(빈 navmesh), CapacityExceeded(경계 없음, 상자 tile 범위가
     // 고정 원점의 float 정밀도 한도 밖, 상자 높이가 고정 높이 범위 밖, 경계 tile 수가 tile 자리를
@@ -111,14 +115,14 @@ public:
     // OutOfMemory.
     static Result<void> UpdateBounds(NavMesh& navMesh, Span<const Box<double>> bounds) noexcept;
 
-    // 경계 영역 area(월드 cm — 경계 volume의 이전·새 상자)가 바꿀 수 있는 tile 좌표를 (y, x)
-    // 순서로 out 뒤에 더한다(4.10절 NV4a3b — UE MarkDirtyTiles의 NavigationBounds 영역). XY 여유는
-    // AppendDirtyTiles와 같고, 높이 거르기와 경계 tile 범위 자르기는 하지 않는다(빠진 경계의 tile을
-    // 지우려고 — 그 좌표의 BuildTile은 빈 tile이다). 실패: NotReady(빈 navmesh),
-    // InvalidArgument(유효하지 않은 상자, 좌표가 원점에서 float 정밀도 한도 밖 — Warning),
-    // OutOfMemory(out은 그대로).
-    static Result<void> AppendBoundsAreaTiles(const NavMesh& navMesh, const Box<double>& area,
-                                              Array<NavTileCoord>& out) noexcept;
+    // navMesh 경계를 bounds로 바꿀 때 결과가 달라질 수 있는 tile 좌표를 (y, x) 순서·중복 없이 out
+    // 뒤에 더한다(4.10절 NV4a3b 리뷰 M1 — navMesh는 바꾸지 않는다). 이전·새 경계 tile 목록 한쪽에만
+    // 있는 좌표와, 둘 다 있으면서 바뀐 상자(한쪽 목록에만 있는 상자 — 값 비교)의 넓힌 거르기 상자가
+    // tile heightfield 범위와 겹치는 좌표다. 남은 상자 하나가 그 범위 전체를 덮으면 고르지 않는다.
+    // 고르지 않은 좌표의 tile은 경계를 바꾼 뒤에도 byte가 같다. 경계가 같으면 좌표가 없다.
+    // 실패(out은 그대로): UpdateBounds와 같다(같은 bounds면 두 함수의 들어맞음 결과가 같다).
+    static Result<void> BoundsChangedTiles(const NavMesh& navMesh, Span<const Box<double>> bounds,
+                                           Array<NavTileCoord>& out) noexcept;
 };
 
 } // namespace rocks
