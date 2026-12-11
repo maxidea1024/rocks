@@ -528,7 +528,10 @@ bool ColorPaletteGrid::FindByText(char32_t codePoint) noexcept {
     const usize start = search_.ByteCount() == 1 ? highlight_ + 1 : highlight_;
     for (usize step = 0; step < count; ++step) {
         const usize index = (start + step) % count;
-        if (StartsWithFolded(cells_[index].name.View(), search_.View())) {
+        // "More..." 칸은 원문과 보이는 글자(레이블이 창 언어로 푼 글자) 둘 다로 맞춘다.
+        const Cell& cell = cells_[index];
+        if (StartsWithFolded(cell.name.View(), search_.View()) ||
+            (cell.more && moreLabel_ && StartsWithFolded(moreLabel_->GetText(), search_.View()))) {
             SetHighlight(index);
             break;
         }

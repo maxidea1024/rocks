@@ -24,7 +24,7 @@ namespace rocks::editor {
 //   public:
 //       using EditorDragOperation::EditorDragOperation;
 //   };
-//   op->SetLabel(Text::FromValue("Lamp"));
+//   op->SetLabel(Text::FromValue(actor.Name()));
 //   op->SetVerdict(ui::DragOverReply::Reject, Text(Loc("Self", "Cannot attach to itself")));
 //
 // 수명: Application이 끌기 동안 쥔다. UI 스레드 전용이다.

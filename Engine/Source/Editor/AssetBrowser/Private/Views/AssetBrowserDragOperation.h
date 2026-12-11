@@ -13,7 +13,7 @@ namespace rocks::editor {
 //
 // 사용 예(본체 — 목록 행 끌기 delegate):
 //   auto op = SharedPtr<AssetBrowserDragOperation>::TryMake(allocator, allocator, shaper);
-//   (void)op.Value()->Initialize(paths, Text::FromValue("Rock"));
+//   (void)op.Value()->Initialize(paths, Text::FromValue(firstAssetName));
 //   return ui::PointerReply{.handled = true, .beginDrag = op.Value()};
 //
 // 수명: Application이 끌기 동안 쥔다. 경로는 복사해 둔다(모델이 다시 만들어져도 그대로다). UI
