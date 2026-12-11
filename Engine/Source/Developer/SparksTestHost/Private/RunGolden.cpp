@@ -1175,7 +1175,8 @@ Result<bool> CompileRevision(Allocator& allocator, const CaseInput& input, const
             return Result<bool>::Failure(id.Error());
         }
 
-        if (auto added = revision.compilation.AddBindingSchema(id.Value()); !added) {
+        if (auto added = detail::AddSchemaFile(revision.compilation, id.Value(), schema.path);
+            !added) {
             return Result<bool>::Failure(added.Error());
         }
     }
@@ -1310,7 +1311,8 @@ Result<bool> CompileFolderRevision(Allocator& allocator, const CaseInput& input,
             return Result<bool>::Failure(id.Error());
         }
 
-        if (auto added = revision.compilation.AddBindingSchema(id.Value()); !added) {
+        if (auto added = detail::AddSchemaFile(revision.compilation, id.Value(), schema.path);
+            !added) {
             return Result<bool>::Failure(added.Error());
         }
     }

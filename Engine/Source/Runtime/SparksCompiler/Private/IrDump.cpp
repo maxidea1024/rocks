@@ -273,6 +273,8 @@ private:
             Assign(i.a);
             if (i.sub == IrStringPiece) {
                 out_.AppendFormat("LOADSTR.PIECE \"{}\"", function_.strings[i.b]);
+            } else if (i.sub == IrStringValue) {
+                out_.AppendFormat("LOADSTR.VALUE \"{}\"", function_.strings[i.b]);
             } else {
                 out_.AppendFormat("LOADSTR {}", function_.strings[i.b]);
             }

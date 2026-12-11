@@ -691,6 +691,8 @@ void TypeChecker::CheckCVarArguments(const CheckContext& context, uint32 declara
         return;
     }
 
+    CheckCVarAgainstDictionary(context, nameValue, type);
+
     // 이름 지정 인자: Help(필수)·Min·Max 한 번씩.
     bool seen[3] = {false, false, false};
     ConstantValue bounds[2];

@@ -58,7 +58,8 @@ enum class IrOp : uint8 {
     Move,         // a := b (slot 하나)
     LoadInt,      // a := 정수 상수(b 아래 32비트, extra 위 32비트)
     LoadFloat,    // a := 실수 상수(double 비트 — b 아래 32비트, extra 위 32비트)
-    LoadString,   // a := 문자열 상수(strings[b]). sub IrStringPiece면 escape를 풀지 않은 원문 조각
+    LoadString,   // a := 문자열 상수(strings[b]). sub IrStringPiece면 escape를 풀지 않은 원문 조각,
+                  // IrStringValue면 푼 글자
     LoadNull,     // a := null(Ref·Buf)
     Unary,        // a := op(b) — sub = IrArith
     Binary,       // a := b op c — sub = IrArith
@@ -108,6 +109,8 @@ inline constexpr uint8 IrAwaitValue = 0;
 inline constexpr uint8 IrAwaitOwned = 1;
 inline constexpr uint8 IrStringConstant = 0;
 inline constexpr uint8 IrStringPiece = 1;
+// 이미 푼 글자(원문 escape 없음 — 사전 redirect의 대상 이름, ScriptRuntime 24장 28.2절 h-D3)다.
+inline constexpr uint8 IrStringValue = 2;
 inline constexpr uint8 IrEntryKey = 0;
 inline constexpr uint8 IrEntryValue = 1;
 
