@@ -1,6 +1,6 @@
 ## 32. 자동 저장 셸 연결(ST5h 상세 설계)
 
-ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 4(2026-12-12 — ST5h2 구현, ST5h3 세부).
+ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 5(2026-12-12 — ST5h3 구현).
 
 ### 32.1 확인한 사실
 
@@ -79,7 +79,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - `ShellAutosave_WarningAndClose`: 시각을 넘겨 경고 알림이 뜨고 글이 줄고, Cancel이 미루고(Postponed 글), Save Now가 다음 Tick에 쓰고(Success 글), 실패는 Fail 글.
   - `ShellAutosave_SettingsFollowConfig`: 사용자 층 값 바꾸기 → Sync → 서비스 설정.
   - `EditorLevelSession_AutosaveParticipant`(개정 2 — 레벨 세션 시험): 레벨 열기·닫기에 참여자가 걸리고 떨어짐(닫은 뒤 Tick이 레벨 사본을 쓰지 않음), 저장 뒤·버리고 닫은 뒤 ForgetPackage, `SetAutosave(nullptr)`가 뗌.
-  - `AutosaveRestoreWindow_RestoreAndDiscard`: 고른 항목 Restore·나머지 Discard, Skip은 모두 Discard, 실패는 남음.
+  - `ShellAutosave_RestoreChoices`(개정 5 — 창은 모달 host가 있어야 해 창 없이 `ShellAutosave`로): 지난 세션 사본으로 행, 미루기는 버리지 않음, 고른 항목 Restore·나머지 Discard, 사본이 사라진 항목은 실패로 남음, Skip은 모두 Discard.
 - Strata self-test: 세부 6, 캡처 직접 확인.
 
 ### 32.6 한계·UE와 다른 점
@@ -98,7 +98,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 |---|---|---|
 | ST5h1 | 백엔드: `AutosaveSettings` 설정 struct(분 단위)·`Postpone`·`RequestNow`·`CarriedEntries`, EditorFramework `RegisterSettings` — 끝(EditorBackend 안정 ID manifest 새로) | EditorTests(`AutosaveService_*` 12·`WorldDocument_AutosavesLevelCopies`), Strata self-test |
 | ST5h2 | 레벨 세션 `SetAutosave`(참여자·ForgetPackage), 셸 `ShellAutosave`: 수명·Tick·조작·바쁨·설정 따르기·경고 알림 — 끝 | EditorTests(`ShellAutosave_*`·`EditorLevelSession_AutosaveParticipant`), Strata 빌드 |
-| ST5h3 | 복구 창 `AutosaveRestoreWindow`·첫 프레임 열기·레벨 열기 | EditorTests(`AutosaveRestoreWindow_*`) |
+| ST5h3 | 복구 창 `AutosaveRestoreWindow`·첫 프레임 열기·레벨 열기 — 끝 | EditorTests(`ShellAutosave_RestoreChoices`), Strata self-test |
 | ST5h4 | self-test(세부 6)·캡처 확인 | Strata self-test |
 
 ### 32.8 개정 이력
@@ -109,6 +109,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 2 | 2026-12-11 | 참여자 걸기·떼기와 `ForgetPackage`를 `EditorLevelSession::SetAutosave`로 옮김(문서를 부순 뒤 불리는 관찰자로는 늦다), 셸 closer 감싸기 없앰, 레벨 참여자 시험을 레벨 세션 시험으로 |
 | 3 | 2026-12-12 | ST5h2 구현 기록(32.9절), 한계에 팝업 바쁨·주 창 조작 |
 | 4 | 2026-12-12 | ST5h3 세부: 창은 행 목록만, 복구·버리기는 `ShellAutosave::ApplyRestore`·`SkipRestore`, 창 X는 결정 미룸, 시각은 지역 시각 공용 표기(Core `DateTime::TryToLocal` 새로), 고른 것 없는 Restore는 Skip |
+| 5 | 2026-12-12 | ST5h3 구현 기록(32.9절), 복구 시험을 `ShellAutosave_RestoreChoices`로 |
 
 ### 32.9 구현 기록
 
@@ -118,3 +119,8 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - 경고 글은 남은 초(올림)가 바뀔 때만 고친다. Cancel은 마지막 Tick 시각으로 `Postpone`한다(단추 콜백에는 시각이 없다 — 한 프레임 차이). 소멸자는 떠 있는 경고를 None 상태(단추 숨김)로 사라지게 한다(설정 화면 재시작 알림과 같은 방식).
   - `RunWindows`: 프로젝트가 열린 사람 실행만 만든다. 시작 실패는 Error와 자동 저장 없이 계속이다. frame update에서 Tick(바쁨 = 모달 창 또는 진행 창), 주 창 입력 전처리기가 조작, `windows.Run` 정상 반환 뒤 `Shutdown`이다.
   - 시험: `ShellAutosave_WarningAndClose`·`ShellAutosave_SettingsFollowConfig`(EditorFramework 시험 묶음이 AssetTestFixtures를 보게 `FoundationTests.Build.cs` 시험 묶음 표에 더함), `EditorLevelSession_AutosaveParticipant`. 실제 실행(프로젝트 인자)에서 "Autosave started (every 10 minutes, enabled)" 확인.
+- **ST5h3**(2026-12-12):
+  - `ShellAutosave::RestoreRows`·`ApplyRestore`·`SkipRestore`·`DeferRestore`가 결정을 맡는다. `ApplyRestore`는 고른 이어받은 항목을 `Restore`, 나머지 이어받은 항목을 `Discard`하고 실패(다음 실행이 다시 묻는다)는 Warning 한 줄씩, 요약은 Info다. 첫 레벨은 연 패키지의 대표 객체를 `Resolve<LevelAsset>`로 본다.
+  - `AutosaveRestoreWindow`(`Shell/`): 첫 프레임 Tick이 `HasPendingRestore`면 행을 읽어 CustomDialog(Restore Selected·Skip Restore)를 연다. 행은 체크 상자(경로, 기본 켬)·자동 저장 지역 시각·"New asset"이다. 닫힘: Restore → `ApplyRestore` 뒤 첫 레벨을 `ShellLevels::OpenLevel`, 실패 항목은 Warning MessageDialog(경로·오류·진단 코드), Skip → `SkipRestore`, X·Escape·창 떼기 → `DeferRestore`. 행 읽기·창 열기 실패는 Error와 미룸이다.
+  - 지역 시각 표기 `AppendShellLocalMinute`(`Shell/ShellTimeText`)를 Projects 목록과 같이 쓴다(지역 변환 실패는 Warning과 UTC + " UTC").
+  - 시험: `ShellAutosave_RestoreChoices`(사본이 사라진 항목은 NotFound·MissingFile로 실패). Strata 빌드·self-test 통과. 창 화면 확인은 ST5h4 self-test 캡처다.

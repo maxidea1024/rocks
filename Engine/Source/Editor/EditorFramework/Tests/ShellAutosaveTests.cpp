@@ -1,5 +1,6 @@
 #include "../../../Developer/AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../../Developer/AssetDatabase/Tests/EditorPackageSetTestSupport.h"
+#include "../Private/Shell/AutosaveRestoreRow.h"
 #include "../Private/Shell/ShellAutosave.h"
 
 #include <EditorFramework/Notifications/EditorNotifications.h>
@@ -160,6 +161,19 @@ struct AutosaveScene {
         set = Move(made.Value());
         start = DateTime::TryFromUnixSeconds(ShellAutosaveStartUnixSeconds).Value();
         return Create(FirstAutosaveAssetPath, FirstAutosaveAssetId);
+    }
+
+    // 같은 프로젝트 파일 위에 새 집합을 연다(지난 세션이 끝난 뒤 — 연 패키지가 없다).
+    bool ReopenSet(AssetEnv& env) noexcept {
+        set.Reset();
+        auto made = UniquePtr<EditorPackageSet>::TryMake(allocator, allocator,
+                                                         SaveConfig(env, project, hooks));
+        if (!made || !made.Value()->Initialize()) {
+            return false;
+        }
+
+        set = Move(made.Value());
+        return true;
     }
 
     // 저장하지 않은 새 패키지를 만든다(dirty).
@@ -362,6 +376,125 @@ TEST(ShellAutosave_SettingsFollowConfig) {
     // 소멸 뒤: 알림은 단추를 숨기고(Pending 아님) 사라지고, Sync가 부서진 객체를 부르지 않는다.
     CHECK(leftover->GetCompletionState() == ui::NotificationCompletionState::None);
     CHECK(settings.config->Sync());
+}
+
+// 지난 세션: 새 패키지 둘의 사본을 쓰고 Shutdown 없이 끝난다(복구 켜짐 표). 다음 세션의
+// ShellAutosave가 표를 읽어 복구 행을 내고, ApplyRestore가 고른 것을 dirty 패키지로 열고 나머지를
+// 버린다. 사본이 사라진 항목은 실패로 보고되고 다음 실행이 다시 묻는다. DeferRestore는 아무것도
+// 버리지 않고, SkipRestore는 모두 버린다.
+TEST(ShellAutosave_RestoreChoices) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AutosaveScene scene(env);
+    REQUIRE(scene.Start(env));
+    REQUIRE(scene.Create(SecondAutosaveAssetPath, SecondAutosaveAssetId));
+    NoticeBench bench(env.allocator);
+    auto session = [&](int64 seconds) noexcept {
+        auto made = UniquePtr<ShellAutosave>::TryMake(env.allocator, env.allocator, *scene.set,
+                                                      scene.project.files, scene.project.layout,
+                                                      bench.notifications, nullptr, nullptr);
+        CHECK(made);
+        CHECK(made && made.Value()->Start(scene.At(seconds)));
+        return made ? Move(made.Value()) : UniquePtr<ShellAutosave>();
+    };
+
+    // 지난 세션이 사본 둘을 쓰고 비정상으로 끝난다.
+    {
+        UniquePtr<ShellAutosave> crashed = session(0);
+        REQUIRE(crashed != nullptr);
+        CHECK(!crashed->HasPendingRestore());
+        crashed->SaveNow();
+        crashed->Tick(scene.At(1), false);
+        CHECK(crashed->Service().EntryCount() == 2);
+    }
+
+    // 미루기: 버리지 않는다(다음 세션이 다시 묻는다).
+    REQUIRE(scene.ReopenSet(env));
+    {
+        UniquePtr<ShellAutosave> deferred = session(2);
+        REQUIRE(deferred != nullptr);
+        REQUIRE(deferred->HasPendingRestore());
+        Array<AutosaveRestoreRow> rows(env.allocator);
+        REQUIRE(deferred->RestoreRows(rows));
+        REQUIRE(rows.Size() == 2);
+        CHECK(rows[0].asset == FixedId(FirstAutosaveAssetId) &&
+              rows[0].path.View() == FirstAutosaveAssetPath && rows[0].newAsset);
+        CHECK(rows[1].asset == FixedId(SecondAutosaveAssetId) && rows[1].newAsset);
+        CHECK(rows[0].savedAt == scene.At(1));
+        deferred->DeferRestore();
+        CHECK(!deferred->HasPendingRestore());
+    }
+
+    // 고른 것(First)만 열고 Second는 버린다.
+    REQUIRE(scene.ReopenSet(env));
+    {
+        UniquePtr<ShellAutosave> restored = session(3);
+        REQUIRE(restored != nullptr);
+        REQUIRE(restored->HasPendingRestore());
+        const AssetId chosen[] = {FixedId(FirstAutosaveAssetId)};
+        AutosaveRestoreReport report(env.allocator);
+        REQUIRE(restored->ApplyRestore(chosen, report));
+        CHECK(report.restored == 1 && report.failures.IsEmpty() && report.undiscarded == 0);
+        CHECK(report.firstLevel.IsNull());
+        CHECK(!restored->HasPendingRestore());
+        const EditorPackageInfo* first = scene.set->Find(FixedId(FirstAutosaveAssetId));
+        CHECK(first != nullptr && first->dirty);
+        CHECK(scene.set->Find(FixedId(SecondAutosaveAssetId)) == nullptr);
+        Array<AutosaveRestoreRow> rows(env.allocator);
+        REQUIRE(restored->RestoreRows(rows));
+        CHECK(rows.IsEmpty());
+    }
+
+    // 사본이 사라진 항목은 실패(다음 실행이 다시 묻는다), Skip은 남은 것을 모두 버린다.
+    REQUIRE(scene.ReopenSet(env));
+    REQUIRE(scene.Create(BrokenAutosaveAssetPath, BrokenAutosaveAssetId));
+    String brokenCopy(env.allocator);
+    {
+        UniquePtr<ShellAutosave> writer = session(4);
+        REQUIRE(writer != nullptr);
+        writer->SaveNow();
+        writer->Tick(scene.At(5), false);
+        const AutosaveEntry* entry = writer->Service().FindEntry(FixedId(BrokenAutosaveAssetId));
+        REQUIRE(entry != nullptr);
+        REQUIRE(brokenCopy.TryAssign(scene.project.layout.SavedDirectory()) &&
+                brokenCopy.TryAppend("/") && brokenCopy.TryAppend(entry->autosaveFile.View()));
+    }
+
+    REQUIRE(scene.ReopenSet(env));
+    REQUIRE(scene.project.files.Delete(brokenCopy.View().Data(), brokenCopy.View().ByteCount()));
+    {
+        UniquePtr<ShellAutosave> failing = session(6);
+        REQUIRE(failing != nullptr);
+        REQUIRE(failing->HasPendingRestore());
+        const AssetId chosen[] = {FixedId(BrokenAutosaveAssetId)};
+        AutosaveRestoreReport report(env.allocator);
+        REQUIRE(failing->ApplyRestore(chosen, report));
+        REQUIRE(report.failures.Size() == 1);
+        CHECK(report.failures[0].asset == FixedId(BrokenAutosaveAssetId) &&
+              report.failures[0].path.View() == BrokenAutosaveAssetPath &&
+              report.failures[0].error != ErrorCode::None);
+        Array<AutosaveRestoreRow> rows(env.allocator);
+        REQUIRE(failing->RestoreRows(rows));
+        bool brokenLeft = false;
+        for (const AutosaveRestoreRow& row : rows) {
+            brokenLeft = brokenLeft || row.asset == FixedId(BrokenAutosaveAssetId);
+        }
+
+        CHECK(brokenLeft);
+    }
+
+    REQUIRE(scene.ReopenSet(env));
+    {
+        UniquePtr<ShellAutosave> skipping = session(7);
+        REQUIRE(skipping != nullptr);
+        REQUIRE(skipping->HasPendingRestore());
+        auto skipped = skipping->SkipRestore();
+        REQUIRE(skipped);
+        CHECK(skipped.Value() == 0);
+        Array<AutosaveRestoreRow> rows(env.allocator);
+        REQUIRE(skipping->RestoreRows(rows));
+        CHECK(rows.IsEmpty() && !skipping->HasPendingRestore());
+    }
 }
 
 } // namespace shell_autosave_tests_file
