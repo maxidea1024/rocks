@@ -1,0 +1,11 @@
+# Literal dictionary checks (ScriptRuntime 28.2 h-D3): S0433 for a name the dictionary does not list
+# (tag, input action, CVar), S0434 for a CVar whose type differs from CVarRef<T> or from a '@cvar'
+# field. Script '@cvar' fields are checked from the same compilation; a tag redirect is accepted.
+error S0434 4:11
+error S0433 10:13
+error S0433 11:13
+error S0433 12:13
+error S0433 14:16
+error S0434 19:38
+error S0433 20:38
+error S0434 21:37

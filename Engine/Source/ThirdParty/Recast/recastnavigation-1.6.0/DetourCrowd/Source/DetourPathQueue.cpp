@@ -111,7 +111,7 @@ void dtPathQueue::update(const int maxIters)
 		// Handle query start.
 		if (q.status == 0)
 		{
-			q.status = m_navquery->initSlicedFindPath(q.startRef, q.endRef, q.startPos, q.endPos, q.filter);
+			q.status = m_navquery->initSlicedFindPath(q.startRef, q.endRef, q.startPos, q.endPos, q.heuristicScale, q.costLimit, q.filter); // ROCKS: caller scale and limit
 		}		
 		// Handle query in progress.
 		if (dtStatusInProgress(q.status))
@@ -134,6 +134,7 @@ void dtPathQueue::update(const int maxIters)
 
 dtPathQueueRef dtPathQueue::request(dtPolyRef startRef, dtPolyRef endRef,
 									const float* startPos, const float* endPos,
+									const float heuristicScale, const float costLimit, // ROCKS: caller scale and limit
 									const dtQueryFilter* filter)
 {
 	// Find empty slot
@@ -163,6 +164,8 @@ dtPathQueueRef dtPathQueue::request(dtPolyRef startRef, dtPolyRef endRef,
 	q.status = 0;
 	q.npath = 0;
 	q.filter = filter;
+	q.heuristicScale = heuristicScale; // ROCKS: caller scale and limit
+	q.costLimit = costLimit;
 	q.keepAlive = 0;
 	
 	return ref;
@@ -176,6 +179,23 @@ dtStatus dtPathQueue::getRequestStatus(dtPathQueueRef ref) const
 			return m_queue[i].status;
 	}
 	return DT_FAILURE;
+}
+
+// ROCKS: an abandoned request stops before its filter can go away.
+void dtPathQueue::cancel(dtPathQueueRef ref)
+{
+	if (ref == DT_PATHQ_INVALID)
+		return;
+
+	for (int i = 0; i < MAX_QUEUE; ++i)
+	{
+		if (m_queue[i].ref == ref)
+		{
+			m_queue[i].ref = DT_PATHQ_INVALID;
+			m_queue[i].status = 0;
+			return;
+		}
+	}
 }
 
 dtStatus dtPathQueue::getPathResult(dtPathQueueRef ref, dtPolyRef* path, int* pathSize, const int maxPath)

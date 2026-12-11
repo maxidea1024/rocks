@@ -26,6 +26,7 @@ inline constexpr StringView IdsExtension = ".rocksids.json";
 
 enum class WorkspaceFileKind : uint8 {
     Schema,
+    Dictionary,
     Manifest,
     Ids,
     Module

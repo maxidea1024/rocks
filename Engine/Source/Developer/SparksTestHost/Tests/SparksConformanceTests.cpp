@@ -2180,7 +2180,7 @@ TEST(SparksConformance_FolderCasesAndSchemas) {
         CHECK(report.CasesRun() == 4); // File, Good, PathMissing, Two
         REQUIRE(report.Failures().Size() == 10);
         const StringView expected[] = {
-            "Schema/notes.txt: unexpected item (only .sparkbind.json)",
+            "Schema/notes.txt: unexpected item (only .sparkbind.json and .sparkdict.json)",
             "Area/Both: a file case and a folder case share the name",
             "Area/Empty: the case folder has no files",
             "Area/File.spark: invalid .expect: a file case does not name files",

@@ -104,6 +104,7 @@ CompilationChecker::CompilationChecker(Compilation& compilation,
 Result<void> CompilationChecker::Run() noexcept {
     ReadSchemas();
     CheckSchemaDuplicates();
+    ReadDictionaries();
     ReadManifests();
     CheckPackageNames();
     BuildPackageIndex();
@@ -224,6 +225,50 @@ void CompilationChecker::ReadSchemas() noexcept {
         }
 
         entry.valid = read.Value();
+    }
+}
+
+// 리터럴 사전 파일을 읽고 종류마다 대조할 사전을 정한다(ScriptRuntime 24장 28.2절 h-D2). 같은
+// 종류의 절이 앞 파일에 있으면 그 절 자리에 S1121을 내고 쓰지 않는다(사전은 종류마다 하나).
+void CompilationChecker::ReadDictionaries() noexcept {
+    for (uint32 index = 0; index < compilation_.dictionaries_.Size(); ++index) {
+        auto& entry = compilation_.dictionaries_[index];
+        if (error_ != ErrorCode::None) {
+            return;
+        }
+
+        if (!compilation_.sources_->Get(entry.source).IsUsable()) {
+            continue;
+        }
+
+        auto read = ReadLiteralDictionary(*compilation_.sources_, entry.source, diagnostics_,
+                                          entry.dictionary);
+        if (!read) {
+            error_ = read.Error();
+            return;
+        }
+
+        entry.valid = read.Value();
+        if (!entry.valid) {
+            continue;
+        }
+
+        for (usize kind = 0; kind < static_cast<usize>(LiteralKind::Count); ++kind) {
+            if (!entry.dictionary.HasSection(static_cast<LiteralKind>(kind))) {
+                continue;
+            }
+
+            if (compilation_.dictionaryFor_[kind] == Compilation::NoDictionary) {
+                compilation_.dictionaryFor_[kind] = index;
+                continue;
+            }
+
+            Report(DiagnosticCode::InvalidLiteralDictionary, entry.source,
+                   entry.dictionary.SectionSpan(static_cast<LiteralKind>(kind)),
+                   "This dictionary section is also in an earlier literal dictionary.",
+                   "Each literal kind has one dictionary.",
+                   "Export one dictionary file per project; do not edit it by hand.");
+        }
     }
 }
 

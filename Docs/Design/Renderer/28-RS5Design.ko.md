@@ -164,7 +164,7 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
   - 조회: SceneDepth id는 `SceneDepthAt(uv)`를 네 채널에 복제한다(UE `return CalcSceneDepth(UV)` — float → float4 암묵 변환).
   - CustomDepth id는 먼 깊이 `ConvertFromDeviceZ(0)`을 복제한다(UE custom depth가 없으면 `DepthDummy` = device Z 0). CustomStencil은 0이다(UE `StencilDummy`). custom depth 단계에서 실제 값으로 채운다.
   - GBuffer id는 RS5f2다. PostProcessInput·Velocity·SceneColor id는 번역기가 투명 머티리얼에서 막는다(`CheckSceneTexture`, UE 문구).
-  - **Forward+ view의 GBuffer id(RS5f2에서 구현).** UE는 forward 플랫폼에서 GBuffer id를 컴파일 오류로 막는다. Rocks는 view마다 경로가 달라 컴파일 때 막을 수 없다. Forward+ view는 GBuffer 자리에 1×1 검정을 묶어 UE가 GBuffer를 만들지 않았을 때의 값(검정 해독 — 28.7.1절, 개정 228)을 내고, 렌더러가 그런 머티리얼을 Forward+ view에서 처음 그릴 때 Warning 로그 한 번(머티리얼 이름, "GBuffer scene textures are unavailable in Forward+ views")을 낸다.
+  - **Forward+ view의 GBuffer id(RS5f2에서 구현).** UE는 forward 플랫폼에서 GBuffer id를 컴파일 오류로 막는다. Rocks는 view마다 경로가 달라 컴파일 때 막을 수 없다. Forward+ view는 GBuffer 자리에 1×1 검정을 묶어 UE가 GBuffer를 만들지 않았을 때의 값(검정 해독 — 28.7.1절, 개정 228)을 내고, 렌더러가 그런 머티리얼을 Forward+ view에서 처음 그릴 때 Warning 로그 한 번(렌더 머티리얼 id — 개정 229, "GBuffer scene textures are unavailable in Forward+ views")을 낸다.
 - **결정**(권장안으로 확정).
   - 복사 조건은 Scene 비트다.
   - 복사 형식은 UE와 같은 부호화 RGBA8이다(RGBA16F 그대로 복사가 정밀도는 낫지만 UE 값과 갈린다 — UE를 따른다).
@@ -270,7 +270,7 @@ UE 5.8 근거는 다음이다.
   - `sceneAmbientOcclusion`: 위 AO다.
   - **경로 판정 상수는 두지 않는다(개정 228).** Forward+ view는 검정을 묶고 셰이더는 늘 해독한다. "GBuffer 없음"의 정의가 UE 대체 텍스처 하나뿐이다.
   - **SRV 예산(7.4절):** scene을 읽는 투명 pass는 최대 7장(깊이·색 복사 2 + GBuffer 4 + AO 1)을 더 묶는다. 경로가 실행 중에 갈리므로 GBuffer id를 쓰는 머티리얼은 Forward+만 쓰는 형식에서도 넷을 지우지 못한다(UE는 forward에서 컴파일 오류). 컴파일러는 읽지 않는 자원만 지운다. 16장 형식에서 넘으면 7.4절 제약대로 그 형식 쿠킹 오류다.
-- **Forward+ view의 GBuffer id.** 값은 검정 해독이다(위 — 개정 228). 렌더러가 `usedSceneTextures` ∩ GBuffer 집합이 빈 집합이 아닌 투명 머티리얼을 Forward+ view에서 처음 그릴 때 Warning 로그를 한 번 낸다("GBuffer scene textures are unavailable in Forward+ views; '<머티리얼>' reads 0 (reported once)").
+- **Forward+ view의 GBuffer id.** 값은 검정 해독이다(위 — 개정 228). 렌더러가 `usedSceneTextures` ∩ GBuffer 집합이 빈 집합이 아닌 투명 머티리얼을 Forward+ view에서 처음 그릴 때 Warning 로그를 한 번 낸다("GBuffer scene textures are unavailable in Forward+ views; render material {Index}:{Generation} reads the black GBuffer fallback (reported once)" — 개정 229·230).
 - **RS5f1 리뷰 사소 셋.**
   - **정점 probe 경사.** 반대쪽 view의 벽을 기울여(yaw 30°) 네 정점이 서로 다른 깊이를 읽게 한다. 정점 단계 `ScreenAlignedUv`의 y 뒤집기 판이 ≥ 64 픽셀을 바꾸는지 단언한다.
   - **ViewportUV clamp 실행.** `M_SceneSupplyProbe` G에 셋째 점 C = (−0.25, 1.25)의 `SceneDepth(ViewportUV C)`를 더한다(창의 기준·폭을 함께 바꾼다). C는 `BufferBilinearUVMinMax`로 잘려 사각형 모서리 texel 가운데를 읽는다. "clamp 없음" 판(원점 아닌 view에서 사각형 밖 texel)이 ≥ 64 픽셀을 바꾸는지 단언한다.
@@ -292,3 +292,20 @@ UE 5.8 근거는 다음이다.
     - Forward+ view 셋은 GBuffer 값이 검정 해독(AO 채널은 그 view의 AO)이고, Warning이 한 번이다(self-test 로그 수를 센다 — 머티리얼 traits가 들어온 뒤).
     - 틀린 판(≥ 64 픽셀): 법선 정규화, diffuse가 metallic 무시, F0의 0.08 누락, subsurface 제곱 누락, A·B 채널 순서, y 뒤집기, ShadingModelID 배율, AO를 흰색으로.
   - 끝나면 머티리얼 세션에 hash를 알린다.
+- **RS5f2a 구현 기록(개정 229).**
+  - **렌더러.** `SceneSupply.h`에 `SceneGBufferSample`·`SceneGBufferSampleOf`·`SceneGBufferLookupValue`·`SceneShadingModelColor`·`SceneTextureIdReadsGBuffer`·`SceneTexturesReadGBuffer`(traits mask ∩ GBuffer 집합)와 id 하나로 값을 내는 `SceneTextureLookupValue(id, inputs)`를 둔다. 셰이더 짝은 `MaterialPassSceneSupply.rsh` `MaterialPassSceneGBufferLookup`이다. 메시 pass 파라미터 `sceneGBufferA`–`D`·`sceneAmbientOcclusion`을 투명 pass와 굴절 누적 pass가 같은 함수로 묶는다.
+  - **Forward+ Warning(스펙과 다름).** 렌더 머티리얼 표에는 이름이 없어 Warning은 렌더 머티리얼 id를 쓴다: "GBuffer scene textures are unavailable in Forward+ views; render material {Index}:{Generation} reads the black GBuffer fallback (reported once)"(개정 230 — "reads 0"은 검정 해독 값과 달라 바꿈). 렌더러를 열 때마다 한 번이다(다른 "reported once" 로그와 같다).
+  - **시험 배치(스펙과 다름).** GBuffer probe 여섯은 원점 view 묶음과 따로 +Y(yaw 90°)를 보는 옆 view 셋에 둔다. 원점 view의 판·정점 probe 배치를 건드리지 않기 위해서다.
+    - 옆 Forward+ 원점(AO 켬), 옆 Deferred 원점(AO 켬), 옆 Deferred 원점 아닌 view(AO 끔 — 흰 대체)다. AO는 원점 view가 아니라 이 옆 view 둘에서 켠다.
+    - 장면 S 불투명에 옆 벽, Unlit(0.7), Cloth, TwoSidedFoliage, 가려진 LitOccluded cube(material AO), Subsurface, ClearCoat 판을 더한다. probe는 (±60, 250, {115, 0, −115})에 카메라를 보게 둔다. 배치는 시뮬레이션(`rs5f2a_geom.py`)으로 정했다.
+    - 옆 view마다 GBuffer A–D·화면 AO를 readback한다. 기대값은 readback 값을 `SceneGBufferSampleOf`로 해독한 CPU 값이다. 배경 픽셀(깊이 ≥ 1e5)도 대조한다.
+  - **정점 probe 경사(스펙과 다름).** 반대쪽 벽을 yaw 30°만 돌리면 y 뒤집기가 같은 깊이 쌍을 바꾸기만 해 판이 보이지 않는다. 두 축으로 기울인다(Rotator(−75, 15, 0)). 네 모서리 깊이가 366–440 cm로 모두 다르다. 기대값은 정점 무게 중심 가중(`IntersectMesh` 무게 출력) × 모서리 값이다.
+  - **ViewportUV clamp.** C 아래 사각형 모서리 texel을 덮도록 모서리 판(0.5, (90, 0, 0), (200, −190, −190))을 더한다. 창은 기준 1000·폭 300이다. "clamp 없음" 판은 원점 아닌 view에서만 갈린다.
+  - **GBuffer D 없는 형식(GLES — 결정 RN4).** Deferred view는 D 모델 패치(Subsurface·TwoSidedFoliage·ClearCoat·Cloth)를 그리지 않는다. 그 형식에서는 probe 아래 D 모델 픽셀이 0인지 단언하고, Subsurface·ClearCoat 덮음과 "subsurface 제곱 누락" 판은 D가 있는 형식에서만 단언한다. 두 Deferred view의 D 유무가 같은지도 단언한다(형식 성질).
+  - **리뷰 반영(개정 230).**
+    - **D 기대는 형식 성질.** 장면 S는 Deferred view의 GBuffer D 유무를 readback이 아니라 형식 성질(project 셰이더 라이브러리 `limits.renderTargets` ≥ 5 — 장면 G·H와 같다)로 기대하고, 관측이 같은지 단언한다. D 회귀가 Subsurface·ClearCoat 덮음과 제곱 판을 조용히 끄지 못한다.
+    - **Deferred만 그리는 프레임.** 판을 처음 더하는 프레임에서 옆 Forward+ view를 반대쪽(yaw 270°)으로 돌려 Deferred view만 GBuffer probe를 그린다. 그 프레임 뒤 `LogSystem::Flush`(결정적 gate)로 Warning 0을 단언하고, 다음 프레임(Forward+가 probe를 봄)에서 한 번을 단언한다.
+    - **자원 거름.** 투명·굴절 누적 pass는 그 pass의 어떤 머티리얼도 GBuffer id를 읽지 않으면 GBuffer 자리에 1×1 검정을, AO id(24)를 읽지 않으면 흰 1×1을 묶는다(traits `usedSceneTextures` — `SceneTexturesReadAmbientOcclusion`). GBuffer·화면 AO 수명을 불필요하게 늘리지 않는다(UE는 GBuffer를 어차피 살려 두므로 결과는 같다).
+    - **문구.** Warning "reads the black GBuffer fallback", `SceneSupplyLayout.h` 주석을 검정 해독으로 고침.
+    - **남김(리뷰 사소):** AO decal 뒤 값 선택·굴절 누적 pass의 GBuffer·AO 묶기 GPU 대조는 RS-T24, Eye metallic 0은 RS9b에서 GPU로 본다.
+  - **결과:** 장치 7개(D3D12·WARP, D3D11·WARP, GLES, GLES on GL core, Vulkan) 1·4표본에서 probe 어긋남 0. D3D12 1표본: 옆 view 판마다 2401–2450 픽셀, 배경 588, AO가 어둡게 한 misc 1508(Forward+)·2057(Deferred), Unlit 1404·부분 metallic 4508·Subsurface 684·ClearCoat 684·material AO 1136. 틀린 판 여덟은 684–18388 픽셀을 바꾼다. Forward+ Warning은 한 번이다. 정점 probe는 1600 픽셀이고 y 뒤집기 판이 1522를 바꾼다. "clamp 없음" 판은 2244를 바꾼다.

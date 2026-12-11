@@ -11,11 +11,11 @@ ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
 
 ShellExtensions::~ShellExtensions() noexcept {
     // 토큰은 이 객체보다 먼저 놓여야 한다(기능 모듈이 셸 모듈보다 먼저 내려간다).
-    if (!entries_.IsEmpty() || !pages_.IsEmpty()) {
+    if (!entries_.IsEmpty() || !pages_.IsEmpty() || detailsHandle_ != 0) {
         Log::Error(LogEditorFramework,
-                   "The shell extension registry is destroyed with {Count} panel extension(s) and "
-                   "{Pages} gallery page(s) still registered",
-                   entries_.Size(), pages_.Size());
+                   "The shell extension registry is destroyed with {Count} panel extension(s), "
+                   "{Pages} gallery page(s) and {Details} asset details factory still registered",
+                   entries_.Size(), pages_.Size(), detailsHandle_ != 0 ? 1 : 0);
     }
 }
 
@@ -123,7 +123,9 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
 
     const PanelPlacement& placement = entry.extension.placement;
     Result<void> placed = Result<void>::Success();
-    if (!placement.relativeTo.IsEmpty() && panels_->IsOpen(placement.relativeTo)) {
+    if (placement.edge) {
+        placed = panels_->DockAtEdge(panel.id, placement.side, placement.share);
+    } else if (!placement.relativeTo.IsEmpty() && panels_->IsOpen(placement.relativeTo)) {
         placed = panels_->Dock(panel.id, placement.relativeTo, placement.side, placement.share);
     } else {
         if (!placement.relativeTo.IsEmpty()) {
@@ -282,7 +284,59 @@ bool ShellExtensions::CheckClosedExtension(ui::DockManager& area, const Entry& e
     return passed;
 }
 
+Result<ShellExtensionToken>
+ShellExtensions::RegisterAssetDetails(AssetDetailsExtension&& extension) noexcept {
+    if (!extension.make.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (detailsHandle_ != 0) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    details_ = Move(extension);
+    detailsHandle_ = nextHandle_++;
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, detailsHandle_));
+}
+
+Result<AssetDetailsContent>
+ShellExtensions::MakeAssetDetails(const AssetDetailsArgs& args) noexcept {
+    if (!details_.make.IsBound()) {
+        return Result<AssetDetailsContent>::Failure(ErrorCode::NotFound);
+    }
+
+    auto made = details_.make.Execute(args);
+    if (!made) {
+        return made;
+    }
+
+    if (!made.Value().element) {
+        Log::Error(LogEditorFramework,
+                   "The asset details factory returned no content; the asset window is not "
+                   "opened");
+        if (made.Value().release.IsBound()) {
+            made.Value().release.Execute();
+        }
+
+        return Result<AssetDetailsContent>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    made.Value().lease = details_.lease;
+    return made;
+}
+
 void ShellExtensions::Release(uint64 handle) noexcept {
+    if (handle != 0 && handle == detailsHandle_) {
+        // 창이 이 공장의 내용을 먼저 놓는다(내용은 lease 사본으로 코드를 보존한다).
+        if (detailsListener_ != nullptr) {
+            detailsListener_->OnAssetDetailsReleasing();
+        }
+
+        details_ = {};
+        detailsHandle_ = 0;
+        return;
+    }
+
     for (usize at = 0; at < entries_.Size(); ++at) {
         if (entries_[at]->handle != handle) {
             continue;

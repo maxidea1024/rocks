@@ -61,9 +61,20 @@ public:
     // 정확히 type으로 등록된 종류다(없으면 null).
     const AssetKindDesc* FindExact(TypeId type) const noexcept;
 
-    // type을 열 수 있는지다(찾은 종류에 여는 함수가 있다).
+    // 대체 여는 쪽을 건다(33.10절 9 — 셸 일반 에셋 창, UE UAssetDefinitionDefault::OpenAssets의
+    // FSimpleAssetEditor). 찾은 종류에 여는 함수가 없으면 이것으로 연다. 종류가 없는 형식은 쓰지
+    // 않는다. lease는 함수 코드 lease다(셸 자신은 비워도 된다). 토큰을 놓으면 떨어진다. 오류: 빈
+    // 함수 InvalidArgument, 이미 걸림 AlreadyExists.
+    Result<AssetKindToken> SetFallbackOpener(AssetOpener&& open, ModuleLease lease = {}) noexcept;
+
+    bool HasFallbackOpener() const noexcept {
+        return fallback_.IsBound();
+    }
+
+    // type을 열 수 있는지다(찾은 종류에 여는 함수가 있거나, 종류가 있고 대체 여는 쪽이 있다).
     bool CanOpen(TypeId type) const noexcept;
-    // type의 종류로 id를 연다. 오류: 종류나 여는 함수가 없음 NotFound, 여는 함수의 오류.
+    // type의 종류로 id를 연다(여는 함수가 없으면 대체 여는 쪽). 오류: 종류가 없거나 여는 함수도
+    // 대체 여는 쪽도 없음 NotFound, 여는 함수의 오류.
     Result<void> Open(TypeId type, AssetId id) noexcept;
 
     usize Count() const noexcept {
@@ -90,7 +101,14 @@ private:
 
     void Release(uint64 handle) noexcept;
 
+    // 찾은 종류의 여는 함수다(없으면 대체 여는 쪽, 그것도 없으면 null).
+    const AssetOpener* OpenerFor(TypeId type) const noexcept;
+
     Array<Entry> entries_;
+    AssetOpener fallback_{};
+    ModuleLease fallbackLease_{};
+    // 대체 여는 쪽 토큰 handle이다(걸리지 않았으면 0).
+    uint64 fallbackHandle_ = 0;
     TypeRegistry* types_ = nullptr;
     uint64 nextHandle_ = 1;
     uint64 revision_ = 0;

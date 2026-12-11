@@ -12,15 +12,15 @@ namespace rocks::sparks {
 
 Compilation::Compilation(Allocator& allocator, const SourceSet& sources) noexcept
     : allocator_(&allocator), sources_(&sources), text_(allocator), schemas_(allocator),
-      packages_(allocator), modules_(allocator), trees_(allocator), imports_(allocator),
-      modulePaths_(allocator, ModulePathHash{this}, ModulePathEqual{this}),
+      dictionaries_(allocator), packages_(allocator), modules_(allocator), trees_(allocator),
+      imports_(allocator), modulePaths_(allocator, ModulePathHash{this}, ModulePathEqual{this}),
       packagesByName_(allocator), symbols_(allocator), types_(allocator), typeArguments_(allocator),
       typeIndex_(allocator, TypeHash{this}, TypeEqual{this}), signatures_(allocator),
       signatureParameters_(allocator), symbolBases_(allocator), nodeSymbols_(allocator),
       nodeTypes_(allocator), exprTypes_(allocator), nodeBase_(allocator), sortedModules_(allocator),
       sortedFirst_(allocator), sortedCount_(allocator), irDumps_(allocator), bytecode_(allocator),
-      lowered_(allocator), pendingIds_(allocator), locTexts_(allocator), symbolIds_(allocator),
-      subobjectSymbols_(allocator) {
+      lowered_(allocator), pendingIds_(allocator), locTexts_(allocator),
+      literalRedirects_(allocator), symbolIds_(allocator), subobjectSymbols_(allocator) {
 }
 
 Compilation::TypeProbe Compilation::ProbeOf(uint32 type) const noexcept {
@@ -162,6 +162,14 @@ Result<void> Compilation::AddBindingSchema(SourceId id) noexcept {
     return schemas_.TryPushBack(SchemaEntry{BindingSchema(*allocator_), id, false});
 }
 
+Result<void> Compilation::AddLiteralDictionary(SourceId id) noexcept {
+    if (checked_ || id.index >= sources_->Count()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return dictionaries_.TryPushBack(DictionaryEntry{LiteralDictionary(*allocator_), id, false});
+}
+
 Result<uint32> Compilation::AddPackage(SourceId manifest) noexcept {
     if (checked_ || manifest.index >= sources_->Count()) {
         return Result<uint32>::Failure(ErrorCode::InvalidArgument);
@@ -243,6 +251,25 @@ const BindingSchema& Compilation::Schema(uint32 schema) const noexcept {
     }
 
     return schemas_[schema].schema;
+}
+
+StringView Compilation::LiteralRedirectOf(uint32 module, uint32 node) const noexcept {
+    for (const LiteralRedirect& entry : literalRedirects_) {
+        if (entry.module == module && entry.node == node) {
+            return entry.target;
+        }
+    }
+
+    return {};
+}
+
+const LiteralDictionary* Compilation::DictionaryFor(LiteralKind kind) const noexcept {
+    if (kind >= LiteralKind::Count) {
+        return nullptr;
+    }
+
+    const uint32 index = dictionaryFor_[static_cast<usize>(kind)];
+    return index == NoDictionary ? nullptr : &dictionaries_[index].dictionary;
 }
 
 bool Compilation::PackageIsValid(uint32 package) const noexcept {

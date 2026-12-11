@@ -638,7 +638,20 @@ uint32 IrBuilder::LowerLiteralCall(uint32 node, uint32 literal, Span<const uint3
             }
         }
 
-        const uint32 value = Lower(valueNode, c_.ExpressionType(module_, valueNode));
+        // 사전 redirect로 받은 태그는 대상 이름을 싣는다(ScriptRuntime 24장 28.2절 h-D3).
+        const StringView redirect = loc || argument != arguments[0]
+                                        ? StringView()
+                                        : c_.LiteralRedirectOf(module_, valueNode);
+        uint32 value = NoIrRegister;
+        if (redirect.IsEmpty()) {
+            value = Lower(valueNode, c_.ExpressionType(module_, valueNode));
+        } else {
+            // 대상 이름은 사전 글자(컴파일이 사는 동안 유효)이고 escape가 없다.
+            value = NewValue(checker_.stringType_);
+            Add(IrOp::LoadString, value, AddString(redirect), NoIrRegister, 0, valueNode,
+                IrStringValue);
+        }
+
         const uint32 name =
             nameNode == NoNode ? NoSymbol : AddString(checker_.binder_.NodeText(module_, nameNode));
         if (!values.TryPushBack(name) || !values.TryPushBack(value)) {

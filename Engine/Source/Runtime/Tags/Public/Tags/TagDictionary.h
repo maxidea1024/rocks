@@ -18,6 +18,12 @@ namespace rocks::tags {
 
 class TagDictionaryBuilder;
 
+// redirect 하나다(TagDictionary::RedirectAt — Sparks 리터럴 사전 내보내기 등).
+struct TagRedirectEntry {
+    StringView from; // 옛 이름(사전이 살아 있는 동안 유효)
+    TagId to;        // 최종 대상(빌드가 사슬을 풀었다)
+};
+
 // 빌드한 계층 태그 사전이다(Docs/Design/TagDictionary.ko.md 4절, UE UGameplayTagsManager의 태그
 // 표 대응). TagDictionaryBuilder::TryBuild가 채우고, 그 뒤에는 바뀌지 않는다. 읽기 전용이라 여러
 // 스레드가 잠금 없이 함께 읽는다.
@@ -84,6 +90,16 @@ public:
     uint32 RedirectCount() const noexcept {
         return static_cast<uint32>(redirects_.Size());
     }
+
+    // index번째 redirect다(0..RedirectCount()-1, 옛 이름 byte 순 — ScriptRuntime 24장 28.6절
+    // h2-D1). 범위 밖이면 Fatal이다.
+    //
+    // 사용 예:
+    //   for (uint32 at = 0; at < dictionary.RedirectCount(); ++at) {
+    //       const TagRedirectEntry redirect = dictionary.RedirectAt(at);
+    //       Write(redirect.from, dictionary.Name(redirect.to));
+    //   }
+    TagRedirectEntry RedirectAt(uint32 index) const noexcept;
 
     // 사전 내용(이름·id·redirect) 해시다. 같은 내용이면 같은 값이다(네트워크 색인 대조 —
     // 3절). 빈 사전도 정해진 값을 갖는다(빌드한 사전만 — 직접 만든 빈 사전은 0).
