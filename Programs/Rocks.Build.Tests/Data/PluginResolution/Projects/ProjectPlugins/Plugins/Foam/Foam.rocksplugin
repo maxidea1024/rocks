@@ -1,0 +1,8 @@
+{
+  "fileVersion": 1,
+  "version": 1,
+  "versionName": "1.0",
+  "friendlyName": "Foam",
+  "enabledByDefault": true,
+  "modules": [ { "name": "FoamEditor", "type": "Editor" } ]
+}

@@ -36,10 +36,25 @@ struct ROCKS_MODULELOADER_API ModuleManifestPlugins {
         return engine[index];
     }
 
+    // 프로젝트 manifest의 targetPlugins다(manifest 순서 — 실행 파일·플러그인 manifest는 0개).
+    usize TargetCount() const noexcept {
+        return targetNames.Size();
+    }
+
+    StringView TargetName(usize index) const noexcept {
+        return StringView(text.Data() + targetNames[index]);
+    }
+
+    bool TargetEnabled(usize index) const noexcept {
+        return targetEnabled[index];
+    }
+
     Array<char> text;
     Array<usize> names;
     Array<usize> paths;
     Array<bool> engine;
+    Array<usize> targetNames;
+    Array<bool> targetEnabled;
 };
 
 // 실행 파일 manifest와 그 플러그인 manifest들에서 만든 모듈 표와 그 저장소다. 로더가 소유하고

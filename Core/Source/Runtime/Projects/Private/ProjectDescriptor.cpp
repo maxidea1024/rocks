@@ -1,78 +1,86 @@
 #include <Projects/ProjectDescriptor.h>
 
+#include "DescriptorReader.h"
 #include "ProjectsAllocator.h"
 
-#include <Core/FileRead.h>
-#include <Core/Text/Json.h>
-#include <Core/Text/StringBuilder.h>
 #include <Platform/Fatal.h>
-#include <Platform/File.h>
+#include <Projects/ProjectLocation.h>
 
 namespace rocks {
 
 namespace {
 
-// 기술자 JSON 깊이 한도다(C# Descriptors.Parse MaxDepth와 같다).
-constexpr uint32 MaxDescriptorDepth = 16;
+constexpr StringView ProjectKeys[] = {"fileVersion", "engineVersion", "engineAssociation",
+                                      "description", "modules",       "plugins",
+                                      "targetPlatforms"};
+// engineVersion 각 자리의 최대값이다(C# ushort).
+constexpr uint32 MaxEngineVersionPart = 65535;
+// 오류 문장의 플랫폼 목록 칸 크기다.
+constexpr usize PlatformListBytes = 128;
 
-// 모듈 이름 규칙이다(C 식별자 — 영문자·숫자·'_', 숫자로 시작하지 않음).
-bool IsIdentifier(StringView name) noexcept {
-    if (name.IsEmpty()) {
+// "0" 또는 앞자리 0 없는 10진수이고 MaxEngineVersionPart 이하인가다.
+bool ParseVersionPart(StringView text, uint16& out) noexcept {
+    if (text.IsEmpty() || (text.ByteCount() > 1 && text.Data()[0] == '0')) {
         return false;
     }
 
-    for (usize index = 0; index < name.ByteCount(); ++index) {
-        const char value = name.Data()[index];
-        const bool letter = (value >= 'a' && value <= 'z') || (value >= 'A' && value <= 'Z');
-        const bool digit = value >= '0' && value <= '9';
-        if (!letter && value != '_' && !(digit && index != 0)) {
+    uint32 value = 0;
+    for (usize index = 0; index < text.ByteCount(); ++index) {
+        const char digit = text.Data()[index];
+        if (digit < '0' || digit > '9') {
+            return false;
+        }
+
+        value = value * 10 + static_cast<uint32>(digit - '0');
+        if (value > MaxEngineVersionPart) {
             return false;
         }
     }
 
-    return true;
-}
-
-// 대소문자를 무시한 ASCII 비교다(C# 모듈 이름 중복 검사 StringComparer.OrdinalIgnoreCase와
-// 같다 — 이름은 ASCII 식별자다).
-bool SameIgnoringCase(StringView left, StringView right) noexcept {
-    if (left.ByteCount() != right.ByteCount()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.ByteCount(); ++index) {
-        char a = left.Data()[index];
-        char b = right.Data()[index];
-        a = a >= 'A' && a <= 'Z' ? static_cast<char>(a - 'A' + 'a') : a;
-        b = b >= 'A' && b <= 'Z' ? static_cast<char>(b - 'A' + 'a') : b;
-        if (a != b) {
-            return false;
-        }
-    }
-
+    out = static_cast<uint16>(value);
     return true;
 }
 
 } // namespace
 
 ProjectDescriptor::ProjectDescriptor() noexcept
-    : text_(detail::ProjectsAllocator()), names_(detail::ProjectsAllocator()) {
+    : path_(detail::ProjectsAllocator()), document_(detail::ProjectsAllocator()),
+      modules_(detail::ProjectsAllocator()), plugins_(detail::ProjectsAllocator()) {
 }
 
 ProjectDescriptor::~ProjectDescriptor() noexcept = default;
 
 void ProjectDescriptor::Clear() noexcept {
-    text_.Clear();
-    names_.Clear();
-    error_[0] = '\0';
+    modules_.Clear();
+    plugins_.Clear();
+    document_.Clear();
+    path_.Clear();
+    name_ = StringView();
+    engineAssociation_ = StringView();
+    description_ = StringView();
+    targetPlatforms_ = DescriptorValueSet{};
+    engineMajor_ = 0;
+    engineMinor_ = 0;
 }
 
-StringView ProjectDescriptor::ModuleName(usize index) const noexcept {
-    if (index >= names_.Size()) {
-        platform::Fatal("ProjectDescriptor::ModuleName index out of range");
+StringView ProjectDescriptor::FilePath() const noexcept {
+    return path_.IsEmpty() ? StringView() : StringView(path_.Data(), path_.Size() - 1);
+}
+
+const ModuleDescriptor& ProjectDescriptor::Module(usize index) const noexcept {
+    if (index >= modules_.Size()) {
+        platform::Fatal("ProjectDescriptor::Module index out of range");
     }
 
-    return StringView(text_.Data() + names_[index]);
+    return modules_[index];
+}
+
+const PluginReference& ProjectDescriptor::Plugin(usize index) const noexcept {
+    if (index >= plugins_.Size()) {
+        platform::Fatal("ProjectDescriptor::Plugin index out of range");
+    }
+
+    return plugins_[index];
 }
 
 StringView ProjectDescriptor::ErrorText() const noexcept {
@@ -81,111 +89,109 @@ StringView ProjectDescriptor::ErrorText() const noexcept {
 
 Result<void> ProjectDescriptor::TryRead(StringView path) noexcept {
     Clear();
-    // 실패 이유를 error_에 쓰고(넘치면 자른다) 내용을 비운 채 code를 돌려준다.
-    auto fail = [&](ErrorCode code, StringView format, const auto&... args) noexcept {
-        text_.Clear();
-        names_.Clear();
-        FixedStringBuilder message{Span<char>(error_, ErrorTextBytes - 1)};
-        (void)message.TryAppendFormat(format, args...);
-        error_[message.ByteCount()] = '\0';
-        return Result<void>::Failure(code);
-    };
-
-    Allocator& allocator = detail::ProjectsAllocator();
-    Array<uint8> bytes(allocator);
-    bool existed = false;
-    if (auto read = ReadWholeFile(platform::PhysicalFileSystem(), path, MaxDescriptorBytes, bytes,
-                                  existed);
-        !read) {
-        if (read.Error() == ErrorCode::CapacityExceeded) {
-            return fail(read.Error(), "Project descriptor {} is larger than {} bytes", path,
-                        MaxDescriptorBytes);
-        }
-
-        return fail(read.Error(), "Project descriptor {} cannot be read ({})", path,
-                    StringView(ErrorCodeName(read.Error())));
+    error_[0] = '\0';
+    code_ = ErrorCode::None;
+    // 경로를 복사해 두고(이름·오류 문장이 가리킨다) 읽는다. 실패하면 내용을 비운다.
+    bool copied = path_.TryReserve(path.ByteCount() + 1).IsOk();
+    for (usize index = 0; copied && index < path.ByteCount(); ++index) {
+        copied = path_.TryPushBack(path.Data()[index]).IsOk();
     }
 
-    if (!existed) {
-        return fail(ErrorCode::NotFound, "Project descriptor {} does not exist", path);
+    if (!copied || !path_.TryPushBack('\0')) {
+        detail::DescriptorReader reader(path, Span<char>(error_, ErrorTextBytes));
+        (void)reader.Fail(ErrorCode::OutOfMemory, "out of memory while reading the descriptor.");
+        Clear();
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    JsonDocument document(allocator);
-    JsonReadOptions options;
-    options.maxInputBytes = MaxDescriptorBytes;
-    options.maxDepth = MaxDescriptorDepth;
-    const JsonError parsed = document.Parse(
-        StringView(reinterpret_cast<const char*>(bytes.Data()), bytes.Size()), options);
-    if (!parsed.Succeeded()) {
-        if (parsed.code == JsonErrorCode::OutOfMemory) {
-            return fail(ErrorCode::OutOfMemory, "Out of memory while reading project descriptor {}",
-                        path);
-        }
-
-        return fail(ErrorCode::CorruptData, "Project descriptor {} is not valid JSON at {}:{}: {}",
-                    path, parsed.position.line, parsed.position.column,
-                    StringView(JsonErrorMessage(parsed.code)));
-    }
-
-    const JsonValue root = document.Root();
-    if (!root.IsObject()) {
-        return fail(ErrorCode::CorruptData, "Project descriptor {} root must be a JSON object",
-                    path);
-    }
-
-    const JsonValue modules = root.Find("modules");
-    if (!modules.IsValid()) {
-        return Result<void>::Success();
-    }
-
-    if (!modules.IsArray()) {
-        return fail(ErrorCode::CorruptData, "Project descriptor {} modules must be an array", path);
-    }
-
-    usize textBytes = 0;
-    for (usize index = 0; index < modules.Size(); ++index) {
-        const JsonValue module = modules.At(index);
-        const JsonValue name = module.IsObject() ? module.Find("name") : JsonValue();
-        if (!name.IsString() || !IsIdentifier(name.GetString())) {
-            return fail(ErrorCode::CorruptData,
-                        "Project descriptor {} modules[{}] must be an object whose name is a C "
-                        "identifier",
-                        path, index);
-        }
-
-        for (usize earlier = 0; earlier < index; ++earlier) {
-            if (SameIgnoringCase(modules.At(earlier).Find("name").GetString(), name.GetString())) {
-                return fail(ErrorCode::CorruptData, "Project descriptor {} lists module {} twice",
-                            path, name.GetString());
-            }
-        }
-
-        textBytes += name.GetString().ByteCount() + 1;
-    }
-
-    if (!text_.TryReserve(textBytes) || !names_.TryReserve(modules.Size())) {
-        return fail(ErrorCode::OutOfMemory, "Out of memory while reading project descriptor {}",
-                    path);
-    }
-
-    for (usize index = 0; index < modules.Size(); ++index) {
-        const StringView name = modules.At(index).Find("name").GetString();
-        if (!names_.TryPushBack(text_.Size())) {
-            platform::Fatal("ProjectDescriptor reserved name push failed");
-        }
-
-        for (usize byte = 0; byte < name.ByteCount(); ++byte) {
-            if (!text_.TryPushBack(name.Data()[byte])) {
-                platform::Fatal("ProjectDescriptor reserved text push failed");
-            }
-        }
-
-        if (!text_.TryPushBack('\0')) {
-            platform::Fatal("ProjectDescriptor reserved text push failed");
-        }
+    if (!ReadContent()) {
+        Clear();
+        return Result<void>::Failure(code_);
     }
 
     return Result<void>::Success();
+}
+
+bool ProjectDescriptor::ReadContent() noexcept {
+    detail::DescriptorReader reader(FilePath(), Span<char>(error_, ErrorTextBytes));
+    auto failed = [&]() noexcept {
+        code_ = reader.Code();
+        return false;
+    };
+
+    StringView folder;
+    if (!reader.ReadName(ProjectDescriptorExtension, name_, folder) || !reader.Parse(document_)) {
+        return failed();
+    }
+
+    const JsonValue root = document_.Root();
+    StringView engineText;
+    if (!reader.RequireKeys(root, "project", Span<const StringView>(ProjectKeys)) ||
+        !reader.ReadFileVersion(root) || !reader.RequiredString(root, "engineVersion", engineText)) {
+        return failed();
+    }
+
+    // "주.부"(앞자리 0 없는 10진, 각 0–65535)다.
+    usize dot = IndexNone;
+    for (usize index = 0; index < engineText.ByteCount(); ++index) {
+        if (engineText.Data()[index] == '.') {
+            dot = dot == IndexNone ? index : engineText.ByteCount();
+        }
+    }
+
+    if (dot >= engineText.ByteCount() ||
+        !ParseVersionPart(StringView(engineText.Data(), dot), engineMajor_) ||
+        !ParseVersionPart(StringView(engineText.Data() + dot + 1, engineText.ByteCount() - dot - 1),
+                          engineMinor_)) {
+        (void)reader.Corrupt("engineVersion '{}' must be '<major>.<minor>' in decimal without "
+                             "leading zeros, each 0-{} (e.g. '0.1').",
+                             engineText, MaxEngineVersionPart);
+        return failed();
+    }
+
+    const JsonValue platforms = root.Find("targetPlatforms");
+    if (platforms.IsValid() &&
+        !reader.ReadValueSet(platforms, "targetPlatforms",
+                             Span<const StringView>(DescriptorPlatformNames), targetPlatforms_)) {
+        return failed();
+    }
+
+    if (!reader.ReadReferences(root, false, plugins_)) {
+        return failed();
+    }
+
+    // 참조의 플랫폼 조건은 프로젝트가 대상으로 하는 플랫폼 안이어야 한다(BuildTargets 3.6절).
+    for (const PluginReference& reference : plugins_) {
+        if (targetPlatforms_.listed && reference.platforms.listed &&
+            (reference.platforms.bits & ~targetPlatforms_.bits) != 0) {
+            char list[PlatformListBytes];
+            (void)reader.Corrupt(
+                "project plugin reference '{}' lists a platform outside targetPlatforms ({}).",
+                reference.name,
+                detail::JoinSetNames(targetPlatforms_,
+                                     Span<const StringView>(DescriptorPlatformNames),
+                                     Span<char>(list)));
+            return failed();
+        }
+    }
+
+    bool present = false;
+    if (!reader.OptionalString(root, "engineAssociation", engineAssociation_, present)) {
+        return failed();
+    }
+
+    if (present && detail::IsBlankText(engineAssociation_)) {
+        (void)reader.Corrupt("engineAssociation must be an SDK path or a registered SDK id; remove "
+                             "the field to pick an SDK by engineVersion.");
+        return failed();
+    }
+
+    if (!reader.OptionalString(root, "description", description_, present) ||
+        !reader.ReadModules(root, modules_)) {
+        return failed();
+    }
+
+    return true;
 }
 
 } // namespace rocks

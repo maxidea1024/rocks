@@ -308,13 +308,14 @@ struct ExpandScene {
         return guid ? guid.Value() : Guid{};
     }
 
-    // roots 본문의 평범한 해석 입력이다(asset·키를 담는다).
-    UniquePtr<PrefabArchetypeInput> PlainInput(Span<const ObjectHandle> roots,
-                                               AssetId asset) noexcept {
+    // roots 본문의 평범한 해석 입력이다(asset·키를 담는다). guids는 Actor 아닌 더한 노드의
+    // NodeGuid다(비면 저장이 정한다).
+    UniquePtr<PrefabArchetypeInput> PlainInput(Span<const ObjectHandle> roots, AssetId asset,
+                                               const PrefabNodeGuids& guids = {}) noexcept {
         auto made = UniquePtr<PrefabArchetypeInput>::TryMake(allocator, allocator);
         PrefabBodyEncodeResult encoded(allocator);
         if (!made || !EncodePrefabBody(allocator, source->Objects(), types, source->Access(), roots,
-                                       {}, encoded)) {
+                                       guids, encoded)) {
             CHECK(false);
             return {};
         }

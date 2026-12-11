@@ -3,6 +3,9 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 144(2026-12-11): EI5b4c1 구현(19장 23.13절 — `Array<Text>` 클래스 필드·struct 멤버, `Map<K, Text>`는 EI5b4c2까지 사유와 함께 거부).
+- 개정 143(2026-12-11): EI5b4b 구현(19장 23.12절 — Sparks struct `Text`·`Text?` 멤버는 엔진 Text 상자 멤버, 엔진 struct Text 멤버 그림 `imageTexts_`).
+- 개정 142(2026-12-11): EI5b4a 구현(19장 23.11절 — Sparks 클래스 `Text`·`Text?` 필드, VM host 값 같음 hook `SetHostValueHooks`·Text 값 같음은 `IsIdentical`, EI5b4를 b4a·b4b·b4c로 나눔). SparksVm 2.2절, SL 3.5절 보충.
 - 개정 141(2026-12-11): EI5b3c 구현(19장 23.10절 — 엔진 `Text` 필드 GETF·SETF, native `Text` 인자·반환·`Result<Text>`, `BufferOfValue` 한 길, fixture `CaptionTarget`).
 - 개정 140(2026-12-11): EI5b3b 구현(19장 23.9절 — 내장 `Loc` 공급자(bind 재대조·패턴 표·make Format)·`Text.Find`·Text 버퍼 helper·해제 hook 연결, `Loc`은 null이 아니다). SL 3.5절·SparksVm 6.3절 보충.
 - 개정 139(2026-12-11): EI5b3a 구현(19장 23.8절 — 현지화 `Text::ScriptCode`·`Text::FindCodeText`, EI5b3을 b3a·b3b·b3c로 나눔). 현지화 4.9·6.3절·개정 9.

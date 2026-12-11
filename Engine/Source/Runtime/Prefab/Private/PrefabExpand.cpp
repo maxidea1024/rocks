@@ -148,6 +148,14 @@ Result<void> ExpandAddMissingEntities(void* user, Array<EntityRemap>& out) noexc
             continue;
         }
 
+        // 주 층 빈 경로 흡수 후보 추가 노드는 같은 Entity의 원형 노드가 있다 — 지우지
+        // 않는다(흡수하지 못한 고아도 그 Entity는 원형 노드 몫이다,
+        // Docs/Design/Prefab 16.28.7·16.29.8절). 중첩 경로·층 후보는 평소처럼 지운다.
+        if (node >= plan.archetypeCount &&
+            bundle.apply->AbsorbKeepsEntity(static_cast<uint32>(node - plan.archetypeCount))) {
+            continue;
+        }
+
         // 추가 중첩 층 노드는 G 다시 매기기 뒤 값(Derive(G, NodeEntity))이다(15.22절).
         Guid from;
         if (node < plan.archetypeCount) {

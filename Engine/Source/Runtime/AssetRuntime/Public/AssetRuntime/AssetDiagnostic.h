@@ -303,7 +303,15 @@ enum class AssetDiagnosticCode : uint16 {
     PrefabDepthExceeded,
     PrefabMissingBase,
     PrefabMissingNested,
-    PrefabCrossReferenceLimit
+    PrefabCrossReferenceLimit,
+    // 프리팹 Apply to source(Docs/Design/Prefab/17-Pf7cApply.ko.md 16.28·16.29절): 추가 노드가 같은
+    // NodeGuid의 원형 노드에 흡수되었다(정보 — 그 노드에 추가 Record를 적용했다), 추가 노드가 안쪽
+    // 층으로 옮겨 Entity가 바뀌었다(경고 — 고칠 수 없는 SoftEntityId 참조가 있을 수 있다), 고른
+    // 항목·인스턴스 상태를 원형에 올리지 않았다(경고 — 분류가 올림이 아니거나 수집이 기록하지 못한
+    // 상태).
+    PrefabAddedNodeAbsorbed,
+    PrefabAddedNodeAddressChanged,
+    PrefabApplySkipped
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

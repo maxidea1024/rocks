@@ -310,7 +310,7 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
             if (!get && !staging && !session_->initializing_) {
                 for (uint32 slot = 0; slot < c && !changed; ++slot) {
                     if (bank == static_cast<uint32>(BytecodeBank::Buf)) {
-                        changed = !VmValuesSame(buffers[slot], banks.b[bb + slot]);
+                        changed = !VmValuesSame(buffers[slot], banks.b[bb + slot], *this);
                     } else {
                         const uint64* registers = bank == 0 ? banks.s : banks.r;
                         changed = values[slot] != registers[bb + slot];

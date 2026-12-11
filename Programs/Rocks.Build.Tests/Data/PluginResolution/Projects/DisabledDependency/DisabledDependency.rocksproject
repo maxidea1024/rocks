@@ -1,0 +1,8 @@
+{
+  "fileVersion": 1,
+  "engineVersion": "0.1",
+  "plugins": [
+    { "name": "Net", "enabled": true },
+    { "name": "Steam", "enabled": false }
+  ]
+}

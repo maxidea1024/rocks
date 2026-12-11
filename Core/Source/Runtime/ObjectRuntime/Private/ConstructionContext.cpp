@@ -187,6 +187,14 @@ Result<TypeLease> ConstructionContext::AcquireType(ObjectHandle object) noexcept
     return registry_.AcquireTypeChecked(access_, object, transaction_);
 }
 
+Result<ObjectHandle> ConstructionContext::GetOuter(ObjectHandle object) noexcept {
+    if (auto state = CheckOpen(); !state) {
+        return Result<ObjectHandle>::Failure(state.Error());
+    }
+
+    return registry_.GetOuterChecked(access_, object, transaction_);
+}
+
 Result<void> ConstructionContext::SetClusterRoot(ObjectHandle object) noexcept {
     if (auto state = CheckOpen(); !state) {
         return state;
