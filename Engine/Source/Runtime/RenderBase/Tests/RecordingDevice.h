@@ -473,6 +473,14 @@ public:
         pixelFormatCaps_ = caps;
     }
 
+    // format 하나의 능력만 caps로 덮는다(형식 대체 선택 시험 — 예: D24UnormS8Uint만 깊이 불가).
+    // 덮는 형식은 하나이고 다시 부르면 바꾼다. 장치를 쓰기 전에 부른다.
+    void OverridePixelFormatCaps(graphics::PixelFormat format,
+                                 graphics::PixelFormatCaps caps) noexcept {
+        overrideFormat_ = format;
+        overrideCaps_ = caps;
+    }
+
     // None이 아니면 CreateTexture가 이 오류로 실패한다(장치 생성 실패 경로 시험). 장치를 쓰기 전에
     // 부른다.
     void SetCreateTextureError(ErrorCode error) noexcept {
@@ -521,6 +529,41 @@ public:
     // 보는 시험).
     Span<const graphics::PixelFormat> CopyPassTargetFormats() const noexcept {
         return copyTargetFormats_.View();
+    }
+
+    // 그리기(Draw·DrawIndexed) 하나의 깊이·stencil 상태다(Docs/Design/UiToolkit 45.7절 SH-F4 —
+    // UI stencil clipping zone 시험). passDepthFormat은 그 pass 깊이 attachment 형식(없거나
+    // 스왑체인이면 Unknown), pipelineDepthFormat은 묶인 파이프라인의 desc.depthFormat이다. 둘이
+    // 다르면 Vulkan·Metal에서 그 그리기는 잘못이다. stencilReference는 그 pass에서 마지막으로 준
+    // SetStencilReference 값이다(pass 시작 때 0 — Vulkan 동적 상태처럼 pass마다 다시 준다).
+    struct DrawDepthState {
+        graphics::PixelFormat passDepthFormat = graphics::PixelFormat::Unknown;
+        graphics::PixelFormat pipelineDepthFormat = graphics::PixelFormat::Unknown;
+        bool stencilTest = false;
+        graphics::CompareFunction compare = graphics::CompareFunction::Always;
+        graphics::StencilOperation passOperation = graphics::StencilOperation::Keep;
+        // 첫 색 대상 쓰기 mask가 None이 아니다.
+        bool colorWrite = true;
+        uint32 stencilReference = 0;
+    };
+
+    // 그리기마다의 깊이·stencil 상태를 그린 순서대로 준다.
+    Span<const DrawDepthState> DrawDepthStates() const noexcept {
+        return drawDepthStates_.View();
+    }
+
+    // pass 시작(BeginPass·BeginFrame) 하나의 깊이·stencil attachment다. 깊이 attachment가 없으면
+    // format이 Unknown이다(스왑체인 pass는 언제나 없다).
+    struct PassDepthTarget {
+        bool swapChain = false;
+        graphics::PixelFormat format = graphics::PixelFormat::Unknown;
+        graphics::LoadAction stencilLoad = graphics::LoadAction::Clear;
+        uint8 clearStencil = 0;
+    };
+
+    // pass 시작마다의 깊이 attachment를 시작한 순서대로 준다(compute 기록은 넣지 않는다).
+    Span<const PassDepthTarget> PassDepthTargets() const noexcept {
+        return passDepthTargets_.View();
     }
 
 private:
@@ -677,6 +720,10 @@ private:
     void Draw(uint32 vertexCount, uint32 instanceCount, uint32 firstVertex) noexcept override;
     void DrawIndexed(uint32 indexCount, uint32 instanceCount, uint32 firstIndex) noexcept override;
     Result<void> CopyPassTarget(graphics::TextureHandle destination) noexcept override;
+    // 그리기 하나의 깊이·stencil 상태를 넣는다(DrawDepthStates).
+    void NoteDrawDepthState() noexcept;
+    // pass 시작 하나의 깊이 attachment를 넣고 지금 pass 상태를 바꾼다(PassDepthTargets).
+    void NotePassDepthTarget(const PassDepthTarget& target) noexcept;
     Result<uint64> WriteTimestamp() noexcept override;
     void PushMarker(StringView name) noexcept override;
     void PopMarker() noexcept override;
@@ -700,6 +747,8 @@ private:
     graphics::FenceTimeline computeTimeline_;
     graphics::DeviceCaps caps_;
     graphics::PixelFormatCaps pixelFormatCaps_ = graphics::PixelFormatCaps::None;
+    graphics::PixelFormat overrideFormat_ = graphics::PixelFormat::Unknown;
+    graphics::PixelFormatCaps overrideCaps_ = graphics::PixelFormatCaps::None;
     ErrorCode createTextureError_ = ErrorCode::None;
     ErrorCode createBufferError_ = ErrorCode::None;
     // BeginFrame 실패 주입이다(SetBeginFrameFailure).
@@ -744,6 +793,10 @@ private:
     struct PipelineFormat {
         graphics::PipelineHandle pipeline;
         graphics::PixelFormat format = graphics::PixelFormat::Unknown;
+        // 깊이 형식·깊이 stencil 상태·첫 색 쓰기 여부다(DrawDepthStates).
+        graphics::PixelFormat depthFormat = graphics::PixelFormat::Unknown;
+        graphics::DepthStencilState depthStencil;
+        bool colorWrite = true;
     };
 
     Array<PipelineFormat> pipelineFormats_;
@@ -751,6 +804,12 @@ private:
     Array<graphics::PixelFormat> boundPipelineFormats_;
     // CopyPassTarget 대상 텍스처의 형식 순서다(CopyPassTargetFormats).
     Array<graphics::PixelFormat> copyTargetFormats_;
+    // 그리기마다의 깊이·stencil 상태와 pass 시작마다의 깊이 attachment다.
+    Array<DrawDepthState> drawDepthStates_;
+    Array<PassDepthTarget> passDepthTargets_;
+    // 지금 pass의 깊이 attachment 형식과 stencil 기준 값이다.
+    graphics::PixelFormat passDepthFormat_ = graphics::PixelFormat::Unknown;
+    uint32 stencilReference_ = 0;
     // 묶인 파이프라인이다(stale·null이면 SetDrawConstants가 거부한다).
     graphics::PipelineHandle boundPipeline_;
     // 스왑체인마다 그리는 중인 프레임이 있으면 1이다(SwapChainPassDesc 규칙).

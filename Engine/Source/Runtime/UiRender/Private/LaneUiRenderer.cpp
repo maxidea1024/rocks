@@ -601,12 +601,14 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
     auto commands = CopySpan(arena, batch.Commands());
     auto textures = arena.TryNewArray<UiFrameTexture>(batch.Commands().Size());
     auto glass = CopySpan(arena, batch.Glass());
-    if (!vertices || !indices || !commands || !textures || !glass) {
+    auto zones = CopySpan(arena, batch.ClipZones());
+    if (!vertices || !indices || !commands || !textures || !glass || !zones) {
         return Result<UiFrameBatch>::Failure(!vertices   ? vertices.Error()
                                              : !indices  ? indices.Error()
                                              : !commands ? commands.Error()
                                              : !textures ? textures.Error()
-                                                         : glass.Error());
+                                             : !glass    ? glass.Error()
+                                                         : zones.Error());
     }
 
     for (usize index = 0; index < batch.Commands().Size(); ++index) {
@@ -620,6 +622,7 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
     copy.indices = indices.Value();
     copy.commands = commands.Value();
     copy.glass = glass.Value();
+    copy.clipZones = zones.Value();
     copy.textures = Span<const UiFrameTexture>(textures.Value().Data(), textures.Value().Size());
     return Result<UiFrameBatch>::Success(copy);
 }

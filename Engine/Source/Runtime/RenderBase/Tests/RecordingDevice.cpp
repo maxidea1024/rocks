@@ -17,9 +17,10 @@ RecordingDevice::RecordingDevice(Allocator& allocator) noexcept
       bufferStrides_(allocator), allocator_(allocator), textures_(allocator),
       transitions_(allocator), bufferUpdates_(allocator), splits_(allocator),
       pendingSplits_(allocator), pipelines_(allocator), pipelineFormats_(allocator),
-      boundPipelineFormats_(allocator), copyTargetFormats_(allocator), swapChains_(allocator),
-      shaders_(allocator), bufferViews_(allocator), constantBuffers_(allocator),
-      retired_(allocator), readbacks_(allocator),
+      boundPipelineFormats_(allocator), copyTargetFormats_(allocator), drawDepthStates_(allocator),
+      passDepthTargets_(allocator), swapChains_(allocator), shaders_(allocator),
+      bufferViews_(allocator), constantBuffers_(allocator), retired_(allocator),
+      readbacks_(allocator),
       staging_(allocator, stagingSource_, graphics::DefaultStagingBudgetBytes),
       timestamps_(allocator), timestampPool_(allocator) {
     stagingSource_.allocator = &allocator;
@@ -785,7 +786,9 @@ Result<PipelineHandle> RecordingDevice::CreatePipeline(const PipelineDesc& desc)
 
     // 형식 기록이 실패하면 시험 장치의 계약 위반이라 생성도 실패로 돌린다(조용히 빠뜨리지 않게).
     const PipelineHandle handle{added.Value()};
-    if (auto noted = pipelineFormats_.TryPushBack({handle, desc.colorFormats[0]}); !noted) {
+    const PipelineFormat format{handle, desc.colorFormats[0], desc.depthFormat, desc.depthStencil,
+                                desc.blend[0].writeMask != graphics::ColorWriteMask::None};
+    if (auto noted = pipelineFormats_.TryPushBack(format); !noted) {
         (void)pipelines_.TryRemove(added.Value());
         return Result<PipelineHandle>::Failure(noted.Error());
     }
@@ -830,6 +833,7 @@ Result<CommandContext*> RecordingDevice::BeginFrame(const SwapChainPassDesc& des
     presentOnEnd_ = desc.present;
     recording_ = true;
     recordingQueue_ = QueueKind::Graphics;
+    NotePassDepthTarget({true, graphics::PixelFormat::Unknown, LoadAction::DontCare, 0});
     Record(Op::BeginFrame, SwapChainPassValue(desc.load, desc.present));
     return Result<CommandContext*>::Success(this);
 }
@@ -937,6 +941,11 @@ Result<CommandContext*> RecordingDevice::BeginPass(const PassDesc& pass) noexcep
         TouchTexture(pass.depth.texture.slot);
     }
 
+    const TextureState* depthTexture =
+        pass.depth.texture.IsNull() ? nullptr : textures_.Find(pass.depth.texture.slot);
+    NotePassDepthTarget(
+        {false, depthTexture != nullptr ? depthTexture->format : graphics::PixelFormat::Unknown,
+         pass.depth.stencilLoad, pass.depth.clearStencil});
     Record(Op::BeginOffscreen);
     return Result<CommandContext*>::Success(this);
 }
@@ -1081,7 +1090,10 @@ uint32 RecordingDevice::GetPixelFormatSampleCounts(PixelFormat format) const noe
 }
 
 PixelFormatCaps RecordingDevice::GetPixelFormatCaps(PixelFormat format) const noexcept {
-    (void)format;
+    if (format != PixelFormat::Unknown && format == overrideFormat_) {
+        return overrideCaps_;
+    }
+
     return pixelFormatCaps_;
 }
 
@@ -1350,7 +1362,37 @@ void RecordingDevice::SetScissor(const ScissorRect& scissor) noexcept {
 }
 
 void RecordingDevice::SetStencilReference(uint32 reference) noexcept {
-    (void)reference;
+    stencilReference_ = reference;
+}
+
+void RecordingDevice::NoteDrawDepthState() noexcept {
+    DrawDepthState state;
+    state.passDepthFormat = passDepthFormat_;
+    state.stencilReference = stencilReference_;
+    // DestroyPipeline이 항목을 지우므로 살아 있는 handle은 목록에 하나뿐이다.
+    for (const PipelineFormat& entry : pipelineFormats_) {
+        if (entry.pipeline == boundPipeline_) {
+            state.pipelineDepthFormat = entry.depthFormat;
+            state.stencilTest = entry.depthStencil.stencilTest;
+            state.compare = entry.depthStencil.front.compare;
+            state.passOperation = entry.depthStencil.front.pass;
+            state.colorWrite = entry.colorWrite;
+            break;
+        }
+    }
+
+    // 기록을 못 하면 시험이 순서를 잘못 볼 수 있으므로 검증 오류로 드러낸다.
+    if (!drawDepthStates_.TryPushBack(state)) {
+        ++validationErrors_;
+    }
+}
+
+void RecordingDevice::NotePassDepthTarget(const PassDepthTarget& target) noexcept {
+    passDepthFormat_ = target.format;
+    stencilReference_ = 0;
+    if (!passDepthTargets_.TryPushBack(target)) {
+        ++validationErrors_;
+    }
 }
 
 Result<void> RecordingDevice::CopyBuffer(BufferHandle destination, uint64 destinationOffset,
@@ -1932,6 +1974,7 @@ void RecordingDevice::Draw(uint32 vertexCount, uint32 instanceCount, uint32 firs
         return;
     }
 
+    NoteDrawDepthState();
     Record(Op::Draw, (static_cast<uint64>(vertexCount) << 40) |
                          (static_cast<uint64>(instanceCount) << 20) | firstVertex);
 }
@@ -1942,6 +1985,7 @@ void RecordingDevice::DrawIndexed(uint32 indexCount, uint32 instanceCount,
         return;
     }
 
+    NoteDrawDepthState();
     Record(Op::DrawIndexed, (static_cast<uint64>(indexCount) << 40) |
                                 (static_cast<uint64>(instanceCount) << 20) | firstIndex);
 }

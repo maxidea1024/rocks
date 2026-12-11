@@ -98,6 +98,12 @@ Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
         DerivePrefabEntityId(static_cast<const InstanceRemap*>(user)->instance, old));
 }
 
+// 편집 놓기의 RemapEntities 새 값 콜백이다(값이 이미 원형 Entity라 그대로 둔다 — 지우기 대응만
+// 쓴다).
+Result<Guid> KeepPlacedEntity(void*, Guid old) noexcept {
+    return Result<Guid>::Success(old);
+}
+
 // 만들지 않은 노드의 주소 Entity → 빈 Guid(그 SoftEntityId 값을 지운다)다. 원형 노드는 원형
 // NodeEntity(펼친 원형의 중첩 노드는 경로로 감싼 값 — 15.16절), 추가 노드는 그 NodeGuid다.
 Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
@@ -214,8 +220,9 @@ Result<void> CheckPlaceRows(Span<const PrefabCrossReference> rows,
 // 편집 열기 행 진단을 받는 곳이다(받을 곳이 없으면 끝날 때 종류·코드마다 Warning 로그).
 struct PlaceRowIssues {
     PlaceRowIssues(Allocator& allocator, const PrefabPlaceReferences* references,
-                   Span<const PrefabNodeInfo> nodeInfo, AssetId asset) noexcept
-        : references(references), nodeInfo(nodeInfo), asset(asset), local(allocator) {
+                   Span<const PrefabNodeInfo> nodeInfo, const PrefabOverrideSet* set,
+                   AssetId asset) noexcept
+        : references(references), nodeInfo(nodeInfo), set(set), asset(asset), local(allocator) {
     }
 
     PlaceRowIssues(const PlaceRowIssues&) = delete;
@@ -233,7 +240,13 @@ struct PlaceRowIssues {
         issue.code = code;
         issue.kind = PrefabOverrideEntryKind::CrossReference;
         issue.entry = static_cast<uint32>(row);
-        issue.node = self.nodeInfo[self.references->rows[row].referrer].node;
+        // referrer가 원형 노드 수 이상이면 집합 추가 노드다(CheckPlaceRows가 범위를 봤다).
+        const uint32 referrer = self.references->rows[row].referrer;
+        issue.node =
+            referrer < self.nodeInfo.Size()
+                ? self.nodeInfo[referrer].node
+                : self.set->addresses[self.set->archetypeNodes + referrer - self.nodeInfo.Size()]
+                      .node;
         Array<PrefabOverrideIssue>& out =
             self.references->issues != nullptr ? *self.references->issues : self.local;
         if (!out.TryPushBack(issue)) {
@@ -245,6 +258,8 @@ struct PlaceRowIssues {
 
     const PrefabPlaceReferences* references = nullptr;
     Span<const PrefabNodeInfo> nodeInfo;
+    // 놓기 집합이다(추가 노드 referrer의 NodeGuid — 없으면 null).
+    const PrefabOverrideSet* set = nullptr;
     AssetId asset{};
     Array<PrefabOverrideIssue> local;
 };
@@ -252,14 +267,22 @@ struct PlaceRowIssues {
 // 편집 열기 행의 대상 찾기·분류·강한 자리 쓰기다(Stage 뒤·Commit 전 — nodes는 본문 staged 노드).
 Result<void> WritePlaceRows(prefab_row_write::RowWriter& writer,
                             const PrefabPlaceReferences& references, World& world,
-                            ConstructionContext& transaction,
-                            Span<const ObjectHandle> nodes) noexcept {
+                            ConstructionContext& transaction, Span<const ObjectHandle> nodes,
+                            AssetId asset) noexcept {
     const Span<const PrefabCrossReference> rows = references.rows;
     if (auto prepared = writer.Prepare(rows); !prepared) {
         return prepared;
     }
 
+    // 집합이 지운 노드·만들지 않은 추가 노드가 referrer인 행은 대상을 찾지 않고 건너뛴다(Prepare가
+    // 모든 행을 Skip으로 잡는다 — 원인 진단은 삭제 선택·적용 부품의 고아 진단, 16.29.12절).
+    usize skipped = 0;
     for (usize index = 0; index < rows.Size(); ++index) {
+        if (nodes[rows[index].referrer].IsNull()) {
+            ++skipped;
+            continue;
+        }
+
         auto target = references.resolve(rows[index].target, references.user);
         if (!target) {
             return Result<void>::Failure(target.Error());
@@ -270,6 +293,14 @@ Result<void> WritePlaceRows(prefab_row_write::RowWriter& writer,
             !classified) {
             return classified;
         }
+    }
+
+    if (skipped != 0) {
+        Log::Debug(
+            LogPrefabSpawn,
+            "Prefab {Prefab} open skipped {Count} reference rows whose referrer the overrides "
+            "removed",
+            asset.value, skipped);
     }
 
     return writer.WriteStrong(world.Objects(), world.Access(), transaction);
@@ -411,7 +442,9 @@ struct PrefabSpawnAccess {
         const Span<const PrefabNodeInfo> nodeInfo = archetype.NodeInfo();
         const usize count = params.Size();
         const usize rootCount = rootNodes.Size();
-        if (rootCount == 0 || rootCount > NumericLimits<uint32>::Max()) {
+        // root 없는 원형(본문 없는 prefab)은 집합이 최상위 추가 Actor를 더할 때만 받는다(실효 root
+        // 검사는 대응 뒤 — 16.29.12절 PF7c2a).
+        if (rootCount > NumericLimits<uint32>::Max()) {
             return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
         }
 
@@ -431,7 +464,11 @@ struct PrefabSpawnAccess {
         // 편집 열기 행 채우기(15.29.10절)의 입력 계약이다(placed 하나만 — 해석 전에 본다).
         const Span<const PrefabCrossReference> placeRows =
             placed && references != nullptr ? references->rows : Span<const PrefabCrossReference>{};
-        if (auto checked = CheckPlaceRows(placeRows, references, nodeInfo.Size(), asset);
+        const usize placeAdded = placed && count == 1 && params[0].overrides != nullptr
+                                     ? params[0].overrides->added.Size()
+                                     : 0;
+        if (auto checked =
+                CheckPlaceRows(placeRows, references, nodeInfo.Size() + placeAdded, asset);
             !checked) {
             return SpawnFail<void>(failure, checked.Error(), asset);
         }
@@ -530,6 +567,15 @@ struct PrefabSpawnAccess {
         usize totalRoots = 0;
         for (usize instance = 0; instance < count; ++instance) {
             (void)rootStart.TryPushBack(totalRoots);
+            if (rootsOf(instance).IsEmpty()) {
+                Log::Error(
+                    LogPrefabSpawn,
+                    "Prefab {Prefab} instance has no root to spawn (no archetype root and no "
+                    "added top-level actor)",
+                    asset.value);
+                return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
+            }
+
             totalRoots += rootsOf(instance).Size();
         }
 
@@ -661,7 +707,8 @@ struct PrefabSpawnAccess {
             }
         } issueLog{applies, asset};
         // 편집 열기 행 쓰기(15.29.10절 — 편집기 구성이라 Cooked 규칙은 꺼 둔다).
-        PlaceRowIssues rowIssues(allocator, references, nodeInfo, asset);
+        PlaceRowIssues rowIssues(allocator, references, nodeInfo,
+                                 count == 1 ? params[0].overrides : nullptr, asset);
         prefab_row_write::RowWriter rowWriter(allocator, false, asset, failure,
                                               &PlaceRowIssues::Add, &rowIssues);
         prefab_override_apply::OverrideApply* current = nullptr;
@@ -698,34 +745,57 @@ struct PrefabSpawnAccess {
                 load.afterApplyUser = current;
             }
 
-            auto stage = BeginWorldBody(allocator, world.Objects(), world.Objects().Types(),
-                                        world.Access(), archetype.Body(), tables, load);
-            if (!stage) {
-                return failBody(stage.Error());
-            }
+            // 빈 본문(노드 0 원형 — 16.29.12절)은 graph가 노드 0개를 담지 못해 Stage할 본문이
+            // 없다: 집합 적용만 afterApply 밖에서 돌려 추가 노드를 만든다(root 검사가 집합 없는 빈
+            // 본문을 이미 거부했다). stages 자리는 null로 둔다(Commit 뒤 마무리가 건너뛴다).
+            UniquePtr<WorldBodyStage> stage;
+            Span<const ObjectHandle> nodes;
+            if (nodeInfo.IsEmpty()) {
+                // 방어 검사다: 집합 없는 빈 본문은 앞의 실효 root 검사가 CorruptData로 이미
+                // 거부한다.
+                if (current == nullptr) {
+                    Log::Error(LogPrefabSpawn,
+                               "Prefab {Prefab} has an empty body but no override set to apply",
+                               asset.value);
+                    return failBody(ErrorCode::InvalidArgument);
+                }
 
-            if (auto valid = ValidateWorldBody(*stage.Value()); !valid) {
-                return failBody(valid.Error());
-            }
+                if (auto applied = current->ApplyStaged(transaction, {}); !applied) {
+                    (void)transaction.Fail(applied.Error());
+                    return failBody(applied.Error());
+                }
 
-            auto staged = StageWorldBodyObjects(*stage.Value(), transaction);
-            if (!staged) {
-                return failBody(staged.Error());
-            }
+                nodes = current->EffectiveNodes();
+            } else {
+                auto begun = BeginWorldBody(allocator, world.Objects(), world.Objects().Types(),
+                                            world.Access(), archetype.Body(), tables, load);
+                if (!begun) {
+                    return failBody(begun.Error());
+                }
 
-            // 실효 노드 = 원형 Stage 노드 + 추가 노드(13.6.3절).
-            const Span<const ObjectHandle> nodes =
-                current != nullptr ? current->EffectiveNodes() : staged.Value();
-            if (current != nullptr && !load.skipNodes.IsEmpty()) {
-                if (auto reported = current->ReportBodyReferences(*stage.Value()); !reported) {
-                    (void)transaction.Fail(reported.Error());
-                    return failBody(reported.Error());
+                stage = Move(begun.Value());
+                if (auto valid = ValidateWorldBody(*stage); !valid) {
+                    return failBody(valid.Error());
+                }
+
+                auto staged = StageWorldBodyObjects(*stage, transaction);
+                if (!staged) {
+                    return failBody(staged.Error());
+                }
+
+                // 실효 노드 = 원형 Stage 노드 + 추가 노드(13.6.3절).
+                nodes = current != nullptr ? current->EffectiveNodes() : staged.Value();
+                if (current != nullptr && !load.skipNodes.IsEmpty()) {
+                    if (auto reported = current->ReportBodyReferences(*stage); !reported) {
+                        (void)transaction.Fail(reported.Error());
+                        return failBody(reported.Error());
+                    }
                 }
             }
 
             if (!placeRows.IsEmpty()) {
                 if (auto written =
-                        WritePlaceRows(rowWriter, *references, world, transaction, nodes);
+                        WritePlaceRows(rowWriter, *references, world, transaction, nodes, asset);
                     !written) {
                     (void)transaction.Fail(written.Error());
                     return failBody(written.Error());
@@ -742,7 +812,7 @@ struct PrefabSpawnAccess {
                 (void)roots.TryPushBack(nodes[root]);
             }
 
-            (void)stages.TryPushBack(Move(stage.Value()));
+            (void)stages.TryPushBack(Move(stage));
         }
 
         current = nullptr;
@@ -764,6 +834,11 @@ struct PrefabSpawnAccess {
             return SpawnForward<void>(failure, error, asset);
         };
         for (const UniquePtr<WorldBodyStage>& stage : stages) {
+            // 빈 본문 인스턴스는 Stage가 없다(null 자리).
+            if (stage.Get() == nullptr) {
+                continue;
+            }
+
             if (auto bound = FinishWorldBodyCommit(*stage); !bound) {
                 return discard(bound.Error());
             }
@@ -778,15 +853,22 @@ struct PrefabSpawnAccess {
         }
 
         // 다시 매기기: 원형이 SoftEntityId를 담을 수 있거나 집합에 값·key 항목이 있으면(payload 안
-        // 값을 미리 모른다) 인스턴스마다 한다. 삭제가 있으면 삭제 노드 값을 지운다(13.6.2절).
+        // 값을 미리 모른다) 인스턴스마다 한다. 삭제가 있으면 삭제 노드 값을 지운다(13.6.2절). 편집
+        // 놓기는 값이 이미 원형 Entity라 새 값을 발급하지 않고, 집합이 있을 때 지운 노드·만들지
+        // 않은 추가 노드 값만 지운다(16.29.12절 PF7c2a — 인스턴스 화면에서 비던 값이 저장되지
+        // 않게).
         Array<EntityRemap> issued(allocator);
         usize applyIndex = 0;
-        for (usize instance = 0; instance < count && !placed; ++instance) {
+        for (usize instance = 0; instance < count; ++instance) {
             prefab_override_apply::OverrideApply* apply = nullptr;
             const prefab_override_apply::OverridePlan* plan = nullptr;
             if (planOf[instance] != 0) {
                 plan = plans[planOf[instance] - 1].Get();
                 apply = applies[applyIndex++].Get();
+            }
+
+            if (placed && apply == nullptr) {
+                continue;
             }
 
             const bool entries =
@@ -804,7 +886,7 @@ struct PrefabSpawnAccess {
                 remap.apply = apply;
                 remap.archetype = &archetype;
                 EntityRemapCallbacks callbacks;
-                callbacks.issue = &IssueInstanceEntity;
+                callbacks.issue = placed ? &KeepPlacedEntity : &IssueInstanceEntity;
                 callbacks.user = &remap;
                 if (apply != nullptr) {
                     callbacks.deriveExpanded = &AddRemovedEntities;
@@ -1895,9 +1977,15 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
                                                const SharedPtr<const PrefabArchetype>& archetype,
                                                ObjectHandle level, Span<ObjectHandle> nodes,
                                                AssetDiagnostic* failure,
-                                               const PrefabPlaceReferences* references) noexcept {
+                                               const PrefabPlaceOptions* options) noexcept {
     using Out = Result<PrefabSpawnResult>;
     ClearFailure(failure);
+    const PrefabPlaceOptions none;
+    const PrefabPlaceOptions& given = options != nullptr ? *options : none;
+    if (given.added != nullptr) {
+        given.added->Clear();
+    }
+
     if (!archetype) {
         return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::InvalidArgument, AssetId{});
     }
@@ -1918,7 +2006,8 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
         return Out::Failure(same.Error());
     }
 
-    // 층 원형은 추적 spawn만 받는다(15.29.15절 — 편집 열기는 override가 없다).
+    // 층 원형은 추적 spawn만 받는다(15.29.15절 — 편집 열기는 구성 칸 없는 본문만 놓고, Apply의
+    // 새 중첩 배치는 열기가 따로 추적 spawn한다).
     if (!value.LayeredNested().IsEmpty()) {
         Log::Error(LogPrefabSpawn,
                    "Prefab {Prefab} layered archetype can only be spawned as a tracked instance",
@@ -1930,6 +2019,20 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
     // 편집 열기는 인스턴스 Guid가 없다(Entity ID = 저장 값 entityGuid).
     SpawnPrefabParams params;
     params.level = level;
+    params.overrides = given.overrides;
+    params.issues = given.issues;
+    // 집합 모양 검사는 spawn과 같다(NestedInstance는 계획이 거부한다 — 층 원형이 아니다).
+    {
+        HashSet<uptr> seen(prefabs.GetAllocator());
+        AssetDiagnostic checked;
+        if (auto valid = PrefabSpawnAccess::CheckOverrides(prefabs.GetAllocator(), params, {}, seen,
+                                                           &checked);
+            !valid) {
+            return SpawnFail<PrefabSpawnResult>(failure, valid.Error(), value.Asset(),
+                                                checked.code);
+        }
+    }
+
     Array<PrefabSpawnResult> results(prefabs.GetAllocator());
     if (!results.TryEmplaceBack(prefabs.GetAllocator())) {
         return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::OutOfMemory, value.Asset());
@@ -1939,7 +2042,7 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
     const Span<const SpawnPrefabParams> one(&params, 1);
     if (auto made =
             PrefabSpawnAccess::SpawnChunk(prefabs, archetype, nullptr, one, results.View(), nodes,
-                                          nullptr, true, true, done, failure, references);
+                                          given.added, true, true, done, failure, given.references);
         !made) {
         return Out::Failure(made.Error());
     }
