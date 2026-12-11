@@ -6,6 +6,7 @@
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <Platform/File.h>
 #include <Platform/Process.h>
 #include <TestSupport/Test.h>
@@ -61,10 +62,12 @@ struct SaveResultListener final : EditorCommandsListener {
 
 // 시험 명령 셋 둘을 정의한다.
 bool DefineCommands(ui::CommandSet& set) noexcept {
-    return set.Add(FirstCommand, "First", "The first command",
-                   {.primary = FirstDefault, .secondary = {}}, "Test")
+    return set.Add(FirstCommand, Invariant("First"), Invariant("The first command"),
+                   {.primary = FirstDefault, .secondary = {}}, Invariant("Test"))
                .IsOk() &&
-           set.Add(SecondCommand, "Second", "The second command", {}, "Test").IsOk();
+           set.Add(SecondCommand, Invariant("Second"), Invariant("The second command"), {},
+                   Invariant("Test"))
+               .IsOk();
 }
 
 // 시험 폴더다(현재 폴더 아래 `rocks-editor-commands-<tag>-<pid>` — 끝나면 지운다).
@@ -168,7 +171,10 @@ TEST(EditorCommands_MenuFillContextCommandLists) {
     ui::CommandSet set(allocator);
     ui::CommandSet other(allocator);
     REQUIRE(DefineCommands(set));
-    REQUIRE(other.Add(Guid{TestCommandDomain, 9}, "Other", "Another set's command").IsOk());
+    REQUIRE(
+        other
+            .Add(Guid{TestCommandDomain, 9}, Invariant("Other"), Invariant("Another set's command"))
+            .IsOk());
     ui::CommandList first(allocator, set, commands.Bindings());
     ui::CommandList second(allocator, other, commands.Bindings());
     ui::CommandList shadow(allocator, set, commands.Bindings());

@@ -97,7 +97,7 @@ TEST(UiFramework_CommandsLastInputUserFollowsKeyAndPress) {
     CommandSet set(allocator);
     BindingManager bindings(allocator);
     constexpr Guid id{1, 3};
-    REQUIRE(set.Add(id, "Command", "", {{input::Key::F6}, {}}));
+    REQUIRE(set.Add(id, Invariant("Command"), {}, {{input::Key::F6}, {}}));
     auto global = SharedPtr<CommandList>::TryMake(allocator, allocator, set, bindings);
     auto root = SharedPtr<Frame>::TryMake(allocator, allocator);
     REQUIRE(global && root);
