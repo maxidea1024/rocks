@@ -1,10 +1,10 @@
 #include <World/SceneComponent.h>
 #include "PrefabExpandTestScene.h"
 
-// 층 원형 시험이다(Docs/Design/Prefab/14-Pf6e3AddedNested.ko.md 15.29.15·15.29.16절 PF6e3a): 편집기가
-// 기준 원형 위에 추가 중첩 G마다 그 펼친 원형을 접두 [G] 층으로 붙인 원형 하나를 만들고 평범한 추적
-// spawn에 넘긴다. 모양(노드·경로·Entity·기준 표지·층 표)과 계약 위반, 깊이 한도, 캐시 거부, 같은
-// variant 집합의 게임 펼침과 같은 spawn 결과, spawn 계약을 본다. 공용 장면은
+// 층 원형 시험이다(Docs/Design/Prefab/14-Pf6e3AddedNested.ko.md 15.29.15·15.29.16절 PF6e3a):
+// 편집기가 기준 원형 위에 추가 중첩 G마다 그 펼친 원형을 접두 [G] 층으로 붙인 원형 하나를 만들고
+// 평범한 추적 spawn에 넘긴다. 모양(노드·경로·Entity·기준 표지·층 표)과 계약 위반, 깊이 한도, 캐시
+// 거부, 같은 variant 집합의 게임 펼침과 같은 spawn 결과, spawn 계약을 본다. 공용 장면은
 // PrefabExpandTestScene.h다.
 using namespace rocks;
 using world_fixture::PrefabOverrideActor;
@@ -272,6 +272,11 @@ TEST(PrefabLayered_ArchetypeShape) {
         CHECK(refused(base, builder.set, twoKeys, &scene.names));
         const SharedPtr<const PrefabArchetype> none[] = {inner};
         CHECK(refused(base, PrefabOverrideSet(scene.allocator), none, &scene.names));
+        // 집합 검증 전의 호출(SpawnPrefabPlacement)도 짧은 주소 표를 계약 위반으로 받는다.
+        PrefabOverrideSet shorter(scene.allocator);
+        REQUIRE(CopyPrefabOverrideSet(builder.set, shorter));
+        REQUIRE(shorter.addresses.TryPopBack());
+        CHECK(refused(base, shorter, nested, &scene.names));
     }
 
     // 층 원형을 층으로 쓰지 않는다(LayeredBase의 층 원형을 G로 둔 집합).

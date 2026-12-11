@@ -4,6 +4,7 @@
 #include <Collision/CollisionProfileTable.h>
 #include <Config/CVarDefinition.h>
 #include <Base/Guid.h>
+#include <World/LevelPlacementSyncPurpose.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
@@ -342,8 +343,9 @@ struct LevelPlacementHooks {
                             void* user) noexcept = nullptr;
     // 그 타입의 새 원소(그 hook의 순서)를 out 끝에 더한다. null이면 그 타입 원소를 그대로 둔다(게임
     // World). 그 타입이 아닌 원소·빈 원소를 더하면 SyncLevelPlacements가 InvalidArgument다.
-    Result<void> (*sync)(World& world, ObjectHandle level, Array<InstancedStruct<>>& out,
-                         void* user) noexcept = nullptr;
+    // purpose는 SyncLevelPlacements가 받은 까닭 그대로다.
+    Result<void> (*sync)(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
+                         Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
     // 묶음을 풀 때까지 살아야 한다.
     void* user = nullptr;
 };
@@ -1297,7 +1299,8 @@ public:
                                                                       bool cooked) noexcept;
 
     // level의 배치 기록을 다시 만든다(레벨 저장 직전 — LevelAssetsEditor SaveLevel·SaveLevelCopy가
-    // 부른다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
+    // purpose Save로, Tryout 복제 직전 SyncLevelsForTryout이 Tryout으로 부른다 — hook에 그대로
+    // 넘긴다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
     // 앞 원소 그대로 두고 타입 TypeId 순(같은 타입 안은 hook 순서·앞 순서)으로 이어
     // SetLevelPlacements한다. sync가 묶인 타입이 하나도 없으면 아무것도 하지 않는다.
     //
@@ -1307,7 +1310,8 @@ public:
     // Level을 파괴 요청한 경우 포함), hook 오류는 그 오류, hook이 다른 타입·빈 원소를 냄
     // InvalidArgument(Error 로그 — 계약 위반), 원소 수 한도 CapacityExceeded, 할당 실패. 실패하면
     // 배치 기록은 그대로다.
-    Result<void> SyncLevelPlacements(ObjectHandle level) noexcept;
+    Result<void> SyncLevelPlacements(ObjectHandle level,
+                                     LevelPlacementSyncPurpose purpose) noexcept;
 
     // 이 World에 레코드가 있는 Level인지다(파괴 대기 포함).
     bool HasLevel(ObjectHandle level) const noexcept;
