@@ -500,6 +500,17 @@ void D3D12Device::SetTexture(ShaderStage stage, uint32 slot, TextureHandle handl
     boundTextures_[stageIndex][slot] = bound;
 }
 
+void D3D12Device::ClearTexture(ShaderStage stage, uint32 slot) noexcept {
+    platform::LockGuard lock(gate_);
+    const uint32 stageIndex = ConstantBufferStageIndex(stage);
+    if (stageIndex >= ConstantBufferStageCount || slot >= MaxResourceSlots) {
+        return;
+    }
+
+    // 기록 시작 때와 같은 빈 칸이다(그리기 때 흰 텍스처로 풀고 세지 않는다).
+    boundTextures_[stageIndex][slot] = {};
+}
+
 Result<void> D3D12Device::SetSampler(ShaderStage stage, uint32 slot,
                                      const SamplerDesc* sampler) noexcept {
     platform::LockGuard lock(gate_);
