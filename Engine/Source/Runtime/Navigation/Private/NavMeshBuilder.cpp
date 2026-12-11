@@ -63,13 +63,29 @@ struct NavTileWork {
 struct NavRecastInput {
     NavRecastInput() noexcept
         : vertices(NavigationAllocator()), triangles(NavigationAllocator()),
-          triangleBounds(NavigationAllocator()) {
+          triangleBounds(NavigationAllocator()), linkVerts(NavigationAllocator()),
+          linkRadii(NavigationAllocator()), linkFlags(NavigationAllocator()),
+          linkAreas(NavigationAllocator()), linkDirections(NavigationAllocator()),
+          linkOwners(NavigationAllocator()) {
     }
 
     Array<float> vertices;
     Array<int> triangles;
     Array<float> triangleBounds;
+    // 이 agent의 off-mesh link다(6.3.1절 NV6a1 — Detour 인자 배열 꼴, 입력 차례). linkVerts는
+    // link마다 시작·끝 Recast 점(6 float), linkOwners는 NavOffMeshLink::owner다.
+    Array<float> linkVerts;
+    Array<float> linkRadii;
+    Array<unsigned short> linkFlags;
+    Array<unsigned char> linkAreas;
+    Array<unsigned char> linkDirections;
+    Array<uint32> linkOwners;
 };
+
+// Recast 점 하나의 float 수다.
+constexpr usize NavPointFloats = 3;
+// off-mesh link 하나의 끝점 float 수다(시작·끝 Recast 점).
+constexpr usize NavLinkFloats = 6;
 
 // 지을 tile 하나다. firstTriangle·triangleCount는 NavTileList::triangles의 이 tile 삼각형 번호
 // 범위다. data는 지은 Detour tile 데이터다(addTile이 넘겨받기 전까지 NavTileList가 푼다).
@@ -100,8 +116,107 @@ struct NavTileList {
     Array<uint32> triangles;
 };
 
+// tile 데이터 배치에서 정점·detail 정점·off-mesh 끝점 자리다(dtNavMesh::addTile과 같은 순서).
+struct LevelTileFloats {
+    usize verts = 0;
+    usize vertFloats = 0;
+    usize detailVerts = 0;
+    usize detailVertFloats = 0;
+    usize offMeshCons = 0;
+    usize offMeshConCount = 0;
+};
+
+LevelTileFloats LevelTileFloatsOf(const dtMeshHeader& header) noexcept {
+    const usize headerSize = static_cast<usize>(dtAlign4(sizeof(dtMeshHeader)));
+    const usize vertsSize = static_cast<usize>(dtAlign4(sizeof(float) * 3 * header.vertCount));
+    const usize polysSize = static_cast<usize>(dtAlign4(sizeof(dtPoly) * header.polyCount));
+    const usize linksSize = static_cast<usize>(dtAlign4(sizeof(dtLink) * header.maxLinkCount));
+    const usize detailMeshesSize =
+        static_cast<usize>(dtAlign4(sizeof(dtPolyDetail) * header.detailMeshCount));
+    const usize detailVertsSize =
+        static_cast<usize>(dtAlign4(sizeof(float) * 3 * header.detailVertCount));
+    const usize detailTrisSize =
+        static_cast<usize>(dtAlign4(sizeof(unsigned char) * 4 * header.detailTriCount));
+    const usize bvTreeSize = static_cast<usize>(dtAlign4(sizeof(dtBVNode) * header.bvNodeCount));
+    LevelTileFloats floats;
+    floats.verts = headerSize;
+    floats.vertFloats = static_cast<usize>(header.vertCount) * 3;
+    floats.detailVerts = headerSize + vertsSize + polysSize + linksSize + detailMeshesSize;
+    floats.detailVertFloats = static_cast<usize>(header.detailVertCount) * 3;
+    floats.offMeshCons = floats.detailVerts + detailVertsSize + detailTrisSize + bvTreeSize;
+    floats.offMeshConCount = static_cast<usize>(header.offMeshConCount);
+    return floats;
+}
+
 Result<NavMesh> BuildFailure(ErrorCode error) noexcept {
     return Result<NavMesh>::Failure(error);
+}
+
+// agentIndex bit가 있는 off-mesh link를 Detour 인자 꼴로 바꾼다(6.3.1절 NV6a1). 실패:
+// InvalidArgument(비유한 끝점·반경, area 표에 없는 area — Warning), OutOfMemory.
+Result<void> ConvertLinks(const NavGeometry& geometry, const Vec3d& origin,
+                          const NavAreaTable& areas, uint32 agentIndex,
+                          NavRecastInput& input) noexcept {
+    const uint32 agentBit = agentIndex < 32u ? (1u << agentIndex) : 0u;
+    usize count = 0;
+    for (const NavOffMeshLink& link : geometry.links) {
+        count += (link.agentMask & agentBit) != 0 ? 1u : 0u;
+    }
+
+    if (count == 0) {
+        return Result<void>::Success();
+    }
+
+    if (!input.linkVerts.TryReserve(count * NavLinkFloats) || !input.linkRadii.TryReserve(count) ||
+        !input.linkFlags.TryReserve(count) || !input.linkAreas.TryReserve(count) ||
+        !input.linkDirections.TryReserve(count) || !input.linkOwners.TryReserve(count)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize i = 0; i < geometry.links.Size(); ++i) {
+        const NavOffMeshLink& link = geometry.links[i];
+        if ((link.agentMask & agentBit) == 0) {
+            continue;
+        }
+
+        float points[NavLinkFloats];
+        navigation::ToRecastPoint(link.start, origin, points);
+        navigation::ToRecastPoint(link.end, origin, points + NavPointFloats);
+        const float radius = static_cast<float>(link.radius);
+        bool finite = navigation::IsFiniteVector(link.start) &&
+                      navigation::IsFiniteVector(link.end) && math::IsFinite(radius) &&
+                      radius >= 0.0f;
+        for (const float value : points) {
+            finite = finite && math::IsFinite(value);
+        }
+
+        if (!finite) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh build rejected: navigation link {Index} is not finite", i);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!areas.IsDefined(link.area)) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh build rejected: navigation link {Index} uses undefined area "
+                         "{Area}",
+                         i, link.area);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 용량을 잡았으므로 아래 추가는 실패하지 않는다.
+        for (const float value : points) {
+            (void)input.linkVerts.TryPushBack(value);
+        }
+
+        (void)input.linkRadii.TryPushBack(radius);
+        (void)input.linkFlags.TryPushBack(areas.Flags(link.area));
+        (void)input.linkAreas.TryPushBack(link.area);
+        (void)input.linkDirections.TryPushBack(link.bidirectional ? 1 : 0);
+        (void)input.linkOwners.TryPushBack(link.owner);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> ConvertInput(const NavGeometry& geometry, const Vec3d& origin,
@@ -443,13 +558,53 @@ Result<void> BucketTriangles(const navigation::NavBuildPlan& plan, const NavReca
 struct NavTileBuffers {
     NavTileBuffers() noexcept
         : triangles(NavigationAllocator()), areas(NavigationAllocator()),
-          boxes(NavigationAllocator()) {
+          boxes(NavigationAllocator()), linkVerts(NavigationAllocator()),
+          linkRadii(NavigationAllocator()), linkFlags(NavigationAllocator()),
+          linkAreas(NavigationAllocator()), linkDirections(NavigationAllocator()) {
     }
 
     Array<int> triangles;
     Array<unsigned char> areas;
     Array<uint32> boxes;
+    // 이 tile에 넘길 off-mesh link다(NavRecastInput link 배열에서 고른 것 — Detour 인자).
+    Array<float> linkVerts;
+    Array<float> linkRadii;
+    Array<unsigned short> linkFlags;
+    Array<unsigned char> linkAreas;
+    Array<unsigned char> linkDirections;
 };
+
+// 점이 Recast x·z 범위(경계 포함) 안인지다.
+bool InsideXz(const float* point, const float* bmin, const float* bmax) noexcept {
+    return point[0] >= bmin[0] && point[0] <= bmax[0] && point[2] >= bmin[2] && point[2] <= bmax[2];
+}
+
+// tile heightfield 범위(가장자리 포함)에 시작점이나 끝점이 드는 link를 Detour 인자로 모은다(6.3.1절
+// — 끝점 tile은 link 자리 예약 몫이고, 시작점이 이 tile이 아닌 연결은 Detour가 담지 않는다).
+ErrorCode SelectTileLinks(const NavRecastInput& input, const float* bmin, const float* bmax,
+                          NavTileBuffers& buffers) noexcept {
+    buffers.linkVerts.Clear();
+    buffers.linkRadii.Clear();
+    buffers.linkFlags.Clear();
+    buffers.linkAreas.Clear();
+    buffers.linkDirections.Clear();
+    for (usize i = 0; i < input.linkOwners.Size(); ++i) {
+        const float* points = &input.linkVerts[i * NavLinkFloats];
+        if (!InsideXz(points, bmin, bmax) && !InsideXz(points + NavPointFloats, bmin, bmax)) {
+            continue;
+        }
+
+        if (!buffers.linkVerts.TryAppend(Span<const float>(points, NavLinkFloats)) ||
+            !buffers.linkRadii.TryPushBack(input.linkRadii[i]) ||
+            !buffers.linkFlags.TryPushBack(input.linkFlags[i]) ||
+            !buffers.linkAreas.TryPushBack(input.linkAreas[i]) ||
+            !buffers.linkDirections.TryPushBack(input.linkDirections[i])) {
+            return ErrorCode::OutOfMemory;
+        }
+    }
+
+    return ErrorCode::None;
+}
 
 // tile 하나를 지어 task.data에 Detour tile 데이터를 둔다. 다각형이 없으면 data는 null이다(빈 tile —
 // 오류 아님). 다른 tile과 공유하는 것은 읽기만 하므로 worker에서 동시에 불러도 된다.
@@ -626,6 +781,17 @@ ErrorCode BuildTile(NavTileTask& task, const navigation::NavBuildPlan& plan,
     params.cs = config.cs;
     params.ch = config.ch;
     params.buildBvTree = true;
+    if (const ErrorCode selected = SelectTileLinks(input, config.bmin, config.bmax, buffers);
+        selected != ErrorCode::None) {
+        return selected;
+    }
+
+    params.offMeshConVerts = buffers.linkVerts.Data();
+    params.offMeshConRad = buffers.linkRadii.Data();
+    params.offMeshConFlags = buffers.linkFlags.Data();
+    params.offMeshConAreas = buffers.linkAreas.Data();
+    params.offMeshConDir = buffers.linkDirections.Data();
+    params.offMeshConCount = static_cast<int>(buffers.linkRadii.Size());
 
     if (!dtCreateNavMeshData(&params, &task.data, &task.dataSize)) {
         task.data = nullptr;
@@ -763,13 +929,159 @@ Result<void> PlanBuild(Span<const Box<double>> bounds, const NavAgentSettings& a
 // tiles의 tile을 geometry로 짓는다(task.data에 결과 — 처음 빌드와 tile 다시 짓기가 같이 쓴다).
 // scheduler가 있으면 worker와 함께 짓는다(batch마다 Recast 문맥·buffer). 첫 실패 tile의 오류가
 // 결과다(ParallelFor는 순차 실행에서 처음 만나는 실패를 돌려준다).
+// link 하나와 그 시작점 tile(Recast tile 번호 — 내림)이다.
+struct NavLinkStart {
+    NavTileCoord tile{};
+    uint32 link = 0;
+};
+
+NavTileCoord LinkStartTile(const float* start, float tileWidth) noexcept {
+    return {static_cast<int32>(math::Floor(static_cast<double>(start[0]) / tileWidth)),
+            static_cast<int32>(math::Floor(static_cast<double>(start[2]) / tileWidth))};
+}
+
+// 시작점이 tile x·z 범위 안인지다(Detour classifyOffMeshPoint가 0xff — 상한은 밖).
+bool StartsInTile(const float* start, const float* bmin, const float* bmax) noexcept {
+    return start[0] >= bmin[0] && start[0] < bmax[0] && start[2] >= bmin[2] && start[2] < bmax[2];
+}
+
+Result<void> PushDropped(const NavRecastInput& input, const NavLinkStart& start,
+                         Array<NavDroppedLink>& dropped) noexcept {
+    NavDroppedLink link;
+    link.owner = input.linkOwners[start.link];
+    link.tile = start.tile;
+    if (!dropped.TryPushBack(link)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+// 시작점 tile이 task인 link 가운데 Detour가 담지 않은 것을 더한다. 다각형이 없는 tile이면 모두다.
+// 있으면 tile header 범위로 Detour와 같이 분류해 이 tile이 시작인 link를 담긴 연결(입력 차례)과
+// 견준다 — float 경계에서 이웃 tile이 담은 link는 이 tile에서 세지 않는다.
+Result<void> AppendTileDropped(const NavRecastInput& input, Span<const NavLinkStart> group,
+                               const NavTileTask& task, Array<NavDroppedLink>& dropped) noexcept {
+    if (task.data == nullptr) {
+        for (const NavLinkStart& start : group) {
+            if (Result<void> pushed = PushDropped(input, start, dropped); !pushed) {
+                return pushed;
+            }
+        }
+
+        return Result<void>::Success();
+    }
+
+    dtMeshHeader header;
+    memcpy(&header, task.data, sizeof(header));
+    const usize cons = LevelTileFloatsOf(header).offMeshCons;
+    int next = 0;
+    for (const NavLinkStart& start : group) {
+        const float* point = &input.linkVerts[static_cast<usize>(start.link) * NavLinkFloats];
+        if (!StartsInTile(point, header.bmin, header.bmax)) {
+            continue;
+        }
+
+        bool stored = false;
+        for (int c = next; c < header.offMeshConCount && !stored; ++c) {
+            dtOffMeshConnection con;
+            memcpy(&con, task.data + cons + static_cast<usize>(c) * sizeof(con), sizeof(con));
+            if (con.pos[0] == point[0] && con.pos[1] == point[1] && con.pos[2] == point[2]) {
+                next = c + 1;
+                stored = true;
+            }
+        }
+
+        if (!stored) {
+            if (Result<void> pushed = PushDropped(input, start, dropped); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 지은 tile이 담지 못한 link를 dropped 뒤에 더한다(6.2절 ND26). tile 목록은 (y, x) 순서다.
+// reportOutside면 목록 밖 tile에서 시작하는 link도 더한다(전체 빌드 — 경계 밖 시작점).
+Result<void> CollectDroppedLinks(const NavRecastInput& input, const NavTileList& tiles,
+                                 float tileWidth, bool reportOutside,
+                                 Array<NavDroppedLink>& dropped) noexcept {
+    const usize linkCount = input.linkOwners.Size();
+    if (linkCount == 0) {
+        return Result<void>::Success();
+    }
+
+    Array<NavLinkStart> starts(NavigationAllocator());
+    if (!starts.TryResize(linkCount)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (usize i = 0; i < linkCount; ++i) {
+        starts[i].tile = LinkStartTile(&input.linkVerts[i * NavLinkFloats], tileWidth);
+        starts[i].link = static_cast<uint32>(i);
+    }
+
+    algo::Sort(starts.View(), [](const NavLinkStart& a, const NavLinkStart& b) noexcept {
+        if (a.tile != b.tile) {
+            return navigation::TileCoordBefore(a.tile, b.tile);
+        }
+
+        return a.link < b.link;
+    });
+
+    usize next = 0;
+    auto skipOutside = [&](usize end) noexcept -> Result<void> {
+        for (; next < end; ++next) {
+            if (reportOutside) {
+                if (Result<void> pushed = PushDropped(input, starts[next], dropped); !pushed) {
+                    return pushed;
+                }
+            }
+        }
+
+        return Result<void>::Success();
+    };
+
+    for (const NavTileTask& task : tiles.tasks) {
+        const NavTileCoord coord{task.tx, task.ty};
+        usize first = next;
+        while (first < linkCount && navigation::TileCoordBefore(starts[first].tile, coord)) {
+            ++first;
+        }
+
+        if (Result<void> skipped = skipOutside(first); !skipped) {
+            return skipped;
+        }
+
+        usize end = next;
+        while (end < linkCount && starts[end].tile == coord) {
+            ++end;
+        }
+
+        const Span<const NavLinkStart> group(starts.Data() + next, end - next);
+        if (Result<void> appended = AppendTileDropped(input, group, task, dropped); !appended) {
+            return appended;
+        }
+
+        next = end;
+    }
+
+    return skipOutside(linkCount);
+}
+
 Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBuildPlan& plan,
                            const Vec3d& origin, const NavAgentSettings& agent,
                            const NavMeshGenerationSettings& generation, const NavAreaTable& areas,
-                           NavTileList& tiles, WorkerScheduler* scheduler) noexcept {
+                           uint32 agentIndex, NavTileList& tiles, WorkerScheduler* scheduler,
+                           bool reportOutside, Array<NavDroppedLink>& dropped) noexcept {
     NavRecastInput input;
     if (Result<void> converted = ConvertInput(geometry, origin, input); !converted) {
         return converted;
+    }
+
+    if (Result<void> linked = ConvertLinks(geometry, origin, areas, agentIndex, input); !linked) {
+        return linked;
     }
 
     if (Result<void> bucketed = BucketTriangles(plan, input, tiles); !bucketed) {
@@ -802,14 +1114,17 @@ Result<void> BuildTileList(const NavGeometry& geometry, const navigation::NavBui
     };
 
     if (scheduler != nullptr) {
-        return ParallelFor(*scheduler, NavigationAllocator(), tiles.tasks.Size(), buildTiles);
-    }
-
-    if (const ErrorCode error = buildTiles(0, tiles.tasks.Size()); error != ErrorCode::None) {
+        if (Result<void> ran =
+                ParallelFor(*scheduler, NavigationAllocator(), tiles.tasks.Size(), buildTiles);
+            !ran) {
+            return ran;
+        }
+    } else if (const ErrorCode error = buildTiles(0, tiles.tasks.Size());
+               error != ErrorCode::None) {
         return Result<void>::Failure(error);
     }
 
-    return Result<void>::Success();
+    return CollectDroppedLinks(input, tiles, plan.tileWidth, reportOutside, dropped);
 }
 
 // navmesh 빌드 번호다(프로세스 안 증가 값 — 0은 쓰지 않는다).
@@ -857,8 +1172,8 @@ Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
 Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
                                       const NavAgentSettings& agent,
                                       const NavMeshGenerationSettings& generation,
-                                      const NavAreaTable& areas,
-                                      WorkerScheduler* scheduler) noexcept {
+                                      const NavAreaTable& areas, WorkerScheduler* scheduler,
+                                      uint32 agentIndex) noexcept {
     navigation::EnsureRecastRuntime();
     if (!NavAgentSettings::Validate(agent) || !NavMeshGenerationSettings::Validate(generation)) {
         Log::Warning(navigation::LogNavigation,
@@ -884,8 +1199,9 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
         return BuildFailure(ErrorCode::InvalidArgument);
     }
 
-    if (Result<void> built =
-            BuildTileList(geometry, plan, origin, agent, generation, areas, tiles, scheduler);
+    Array<NavDroppedLink> dropped(NavigationAllocator());
+    if (Result<void> built = BuildTileList(geometry, plan, origin, agent, generation, areas,
+                                           agentIndex, tiles, scheduler, true, dropped);
         !built) {
         return BuildFailure(built.Error());
     }
@@ -904,6 +1220,8 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
     built.version = 1;
     built.buildSerial = NextBuildSerial();
     built.tilePoolSize = static_cast<uint32>(poolSize);
+    built.agentIndex = agentIndex;
+    built.droppedLinks = Move(dropped);
     if (!built.bounds.TryAppend(bounds)) {
         return BuildFailure(ErrorCode::OutOfMemory);
     }
@@ -985,8 +1303,9 @@ navigation::NavBoundsTiles GrownTileRange(const NavMesh::State& state,
 Result<void> BuildTileWith(const navigation::NavBuildPlan& plan, const Vec3d& origin,
                            const NavAgentSettings& agent,
                            const NavMeshGenerationSettings& generation, const NavAreaTable& areas,
-                           Span<const Box<double>> bounds, NavTileCoord tile,
-                           const NavGeometry& geometry, unsigned char*& data, int& size) noexcept {
+                           Span<const Box<double>> bounds, uint32 agentIndex, NavTileCoord tile,
+                           const NavGeometry& geometry, unsigned char*& data, int& size,
+                           Array<NavDroppedLink>& dropped) noexcept {
     data = nullptr;
     size = 0;
     if (!CheckTileCoord(plan, tile)) {
@@ -1005,8 +1324,8 @@ Result<void> BuildTileWith(const navigation::NavBuildPlan& plan, const Vec3d& or
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    if (Result<void> built =
-            BuildTileList(geometry, plan, origin, agent, generation, areas, tiles, nullptr);
+    if (Result<void> built = BuildTileList(geometry, plan, origin, agent, generation, areas,
+                                           agentIndex, tiles, nullptr, false, dropped);
         !built) {
         return built;
     }
@@ -1156,7 +1475,8 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoo
     result.buildSerial_ = state->buildSerial;
     if (Result<void> built =
             BuildTileWith(state->plan, state->origin, state->agent, state->generation, state->areas,
-                          state->bounds.View(), tile, geometry, result.data_, result.size_);
+                          state->bounds.View(), state->agentIndex, tile, geometry, result.data_,
+                          result.size_, result.droppedLinks_);
         !built) {
         return Result<NavTileData>::Failure(built.Error());
     }
@@ -1177,7 +1497,8 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavTileBuildContext& context
     result.buildSerial_ = state->buildSerial;
     if (Result<void> built =
             BuildTileWith(state->plan, state->origin, state->agent, state->generation, state->areas,
-                          state->bounds.View(), tile, geometry, result.data_, result.size_);
+                          state->bounds.View(), state->agentIndex, tile, geometry, result.data_,
+                          result.size_, result.droppedLinks_);
         !built) {
         return Result<NavTileData>::Failure(built.Error());
     }
@@ -1213,6 +1534,7 @@ Result<NavTileBuildContext> NavMeshBuilder::CaptureTileContext(const NavMesh& na
     copy.generation = state->generation;
     copy.areas = state->areas;
     copy.buildSerial = state->buildSerial;
+    copy.agentIndex = state->agentIndex;
     return Result<NavTileBuildContext>::Success(
         NavTileBuildContext(SharedPtr<const navigation::NavTileContextState>(made.Value())));
 }
@@ -1488,38 +1810,6 @@ Result<void> NavMeshBuilder::BoundsChangedTiles(const NavMesh& navMesh,
 
 namespace {
 
-// tile 데이터 배치에서 정점·detail 정점·off-mesh 끝점 자리다(dtNavMesh::addTile과 같은 순서).
-struct LevelTileFloats {
-    usize verts = 0;
-    usize vertFloats = 0;
-    usize detailVerts = 0;
-    usize detailVertFloats = 0;
-    usize offMeshCons = 0;
-    usize offMeshConCount = 0;
-};
-
-LevelTileFloats LevelTileFloatsOf(const dtMeshHeader& header) noexcept {
-    const usize headerSize = static_cast<usize>(dtAlign4(sizeof(dtMeshHeader)));
-    const usize vertsSize = static_cast<usize>(dtAlign4(sizeof(float) * 3 * header.vertCount));
-    const usize polysSize = static_cast<usize>(dtAlign4(sizeof(dtPoly) * header.polyCount));
-    const usize linksSize = static_cast<usize>(dtAlign4(sizeof(dtLink) * header.maxLinkCount));
-    const usize detailMeshesSize =
-        static_cast<usize>(dtAlign4(sizeof(dtPolyDetail) * header.detailMeshCount));
-    const usize detailVertsSize =
-        static_cast<usize>(dtAlign4(sizeof(float) * 3 * header.detailVertCount));
-    const usize detailTrisSize =
-        static_cast<usize>(dtAlign4(sizeof(unsigned char) * 4 * header.detailTriCount));
-    const usize bvTreeSize = static_cast<usize>(dtAlign4(sizeof(dtBVNode) * header.bvNodeCount));
-    LevelTileFloats floats;
-    floats.verts = headerSize;
-    floats.vertFloats = static_cast<usize>(header.vertCount) * 3;
-    floats.detailVerts = headerSize + vertsSize + polysSize + linksSize + detailMeshesSize;
-    floats.detailVertFloats = static_cast<usize>(header.detailVertCount) * 3;
-    floats.offMeshCons = floats.detailVerts + detailVertsSize + detailTrisSize + bvTreeSize;
-    floats.offMeshConCount = static_cast<usize>(header.offMeshConCount);
-    return floats;
-}
-
 // byte 자리의 Recast 점(x, y, z)들을 d만큼 옮긴다(맞춤 없이 memcpy).
 void MovePoints(uint8* data, usize offset, usize points, const double* d) noexcept {
     for (usize i = 0; i < points; ++i) {
@@ -1543,8 +1833,8 @@ bool IsWhole(double value) noexcept {
 Result<NavMesh> NavMeshBuilder::CreateForLevelData(const NavLevelAgent& data,
                                                    const NavAgentSettings& agent,
                                                    const NavMeshGenerationSettings& generation,
-                                                   const NavAreaTable& areas,
-                                                   uint32 tilePoolSize) noexcept {
+                                                   const NavAreaTable& areas, uint32 tilePoolSize,
+                                                   uint32 agentIndex) noexcept {
     navigation::EnsureRecastRuntime();
     if (!NavAgentSettings::Validate(agent) || !NavMeshGenerationSettings::Validate(generation)) {
         Log::Warning(navigation::LogNavigation,
@@ -1587,6 +1877,7 @@ Result<NavMesh> NavMeshBuilder::CreateForLevelData(const NavLevelAgent& data,
     made.version = 1;
     made.buildSerial = NextBuildSerial();
     made.tilePoolSize = tilePoolSize;
+    made.agentIndex = agentIndex;
     if (Result<void> initialized = InitDetour(made, tilePoolSize); !initialized) {
         return BuildFailure(initialized.Error());
     }

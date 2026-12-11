@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Math/RandomStream.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/UniquePtr.h>
@@ -7,6 +8,7 @@
 #include <Core/Result.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavAreaTable.h>
+#include <Navigation/NavDroppedLink.h>
 #include <World/Navigation/NavLocation.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <World/Navigation/NavPathQuery.h>
@@ -78,6 +80,11 @@ public:
     // 빌드 번호다(프로세스 안 증가 값 — 다시 지은 navmesh는 다르다, 4.10절 NV4b 세대 검사). 빈
     // navmesh는 0이다.
     uint64 BuildSerial() const noexcept;
+    // 지원 agent 번호다(NavMeshBuilder::Build·CreateForLevelData 인자 — link agent 마스크 bit).
+    uint32 AgentIndex() const noexcept;
+    // 전체 빌드(NavMeshBuilder::Build)가 시작 tile에 저장하지 못한 off-mesh link다(6.2절 ND26 —
+    // 부른 쪽이 Warning을 낸다). tile 다시 짓기의 것은 NavTileData::DroppedLinks다.
+    Span<const NavDroppedLink> DroppedLinks() const noexcept;
 
     // 경로를 찾는다(3.2절 — 시작·끝 투영, A*, string pulling). 결과 상태와 표지는 NavPathResult를
     // 본다. 비유한 위치·음수 범위·음수(또는 NaN) 비용 상한·잘못된 filter는 Invalid다. 경로 비용은
