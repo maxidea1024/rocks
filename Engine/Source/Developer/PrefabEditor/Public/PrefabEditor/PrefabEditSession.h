@@ -72,14 +72,22 @@ public:
         return variant_;
     }
 
+    // 주소 별칭이다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절): 열 때 저장물 aliases를
+    // 복사하고 세션 풀기(PrefabEditor/PrefabUnpack.h UnpackPrefabSessionNested)가 끝에
+    // 덧붙인다(정렬하지 않는다 — 저장이 정렬한 사본을 쓴다). SaveInput이 저장에 넘긴다.
+    Span<const PrefabNodeAlias> Aliases() const noexcept {
+        return aliases_.View();
+    }
+
     // variant의 기준 prefab이다(variant가 아니면 0).
     AssetId Base() const noexcept {
         return base_;
     }
 
     // 이 세션의 저장 입력이다(15.29.10절): roots = Actors(), guids = Guids(), prefabs, nested =
-    // Nested(), variant = Variant(). inputs는 빈다(세션에서 더한 최상위 Actor·명시 override는
-    // 호출자가 채운다). 돌려준 값은 세션과 prefabs를 가리키므로 그보다 오래 쓰지 않는다.
+    // Nested(), variant = Variant(), aliases = Aliases(). inputs는 빈다(세션에서 더한 최상위
+    // Actor·명시 override는 호출자가 채운다). 돌려준 값은 세션과 prefabs를 가리키므로 그보다 오래
+    // 쓰지 않는다.
     //
     // 사용 예:
     //   auto saved = SavePrefab(allocator, set, lock, world, session.SaveInput(prefabs),
@@ -113,6 +121,8 @@ private:
     friend struct PrefabEditOpenAccess;
     // 추가 중첩 편집이 세션 인스턴스 id를 바꾼다(PrefabNestedEdit.h).
     friend struct PrefabNestedEditAccess;
+    // 세션 중첩 풀기가 세션 자리·Actor·대응표·별칭을 바꾼다(PrefabUnpack.h).
+    friend struct PrefabSessionUnpackAccess;
 
     static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept;
 
@@ -120,6 +130,7 @@ private:
     Array<ObjectHandle> actors_;
     HashMap<ObjectHandle, Guid> nodes_;
     Array<PrefabInstanceId> nested_;
+    Array<PrefabNodeAlias> aliases_;
     PrefabInstanceId variant_;
     AssetId base_{};
 };

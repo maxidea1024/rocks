@@ -1,5 +1,5 @@
 diff --git a/Detour/Include/DetourNavMeshQuery.h b/Detour/Include/DetourNavMeshQuery.h
-index 101b3c8..f1a3f26 100644
+index 101b3c8..754e446 100644
 --- a/Detour/Include/DetourNavMeshQuery.h
 +++ b/Detour/Include/DetourNavMeshQuery.h
 @@ -192,6 +192,22 @@ public:
@@ -42,7 +42,39 @@ index 101b3c8..f1a3f26 100644
  	/// Updates an in-progress sliced path query.
  	///  @param[in]		maxIter		The maximum number of iterations to perform.
  	///  @param[out]	doneIters	The actual number of iterations completed. [opt]
-@@ -520,6 +546,11 @@ public:
+@@ -375,6 +401,31 @@ public:
+ 									dtPolyRef* resultRef, dtPolyRef* resultParent,
+ 									int* resultCount, const int maxResult) const;
+ 
++	/// ROCKS: Finds the polygons around the center position and the wall segments among them (Unreal Engine
++	/// findWallsInNeighbourhood, Docs/Design/Navigation 7.6 NV7a4). Starting at @p startRef it enters a ground
++	/// neighbour that passes the filter when their portal is within @p radius (2D). A wall is an edge within
++	/// @p radius (2D) that has no neighbour, is an external edge without a link (refs: polygon, 0) or borders a
++	/// neighbour the filter excludes (only the part both edges share; refs: polygon, neighbour). Off-mesh
++	/// neighbours are skipped. Uses the tiny node pool (64 nodes) like #findLocalNeighbourhood.
++	///  @param[in]     startRef        The polygon the search starts from.
++	///  @param[in]     centerPos       The center of the search circle. [(x, y, z)]
++	///  @param[in]     radius          The radius of the search circle.
++	///  @param[in]     filter          The polygon filter to apply to the query.
++	///  @param[out]    neiRefs         The polygons entered, the start polygon first.
++	///  @param[out]    neiCount        The number of polygons entered.
++	///  @param[in]     maxNei          The maximum number of polygons @p neiRefs can hold.
++	///  @param[out]    resultWalls     The wall segments. [(ax, ay, az, bx, by, bz) * @p resultCount]
++	///  @param[out]    resultRefs      The two polygons of each wall. [(polygon, neighbour or 0) * @p resultCount]
++	///  @param[out]    resultCount     The number of wall segments.
++	///  @param[in]     maxResult       The maximum number of walls the result arrays can hold.
++	/// @returns The status flags for the query; #DT_BUFFER_TOO_SMALL when polygons or walls did not fit (Unreal
++	/// Engine drops the extra walls silently).
++	dtStatus findWallsInNeighbourhood(dtPolyRef startRef, const float* centerPos, const float radius,
++									  const dtQueryFilter* filter,
++									  dtPolyRef* neiRefs, int* neiCount, const int maxNei,
++									  float* resultWalls, dtPolyRef* resultRefs, int* resultCount,
++									  const int maxResult) const;
++
+ 	/// Moves from the start to the end position constrained to the navigation mesh.
+ 	///  @param[in]		startRef		The reference id of the start polygon.
+ 	///  @param[in]		startPos		A position of the mover within the start polygon. [(x, y, x)]
+@@ -520,6 +571,11 @@ public:
  	/// @return The navigation mesh the query object is using.
  	const dtNavMesh* getAttachedNavMesh() const { return m_nav; }
  
@@ -54,7 +86,7 @@ index 101b3c8..f1a3f26 100644
  	/// @}
  	
  private:
-@@ -532,8 +563,6 @@ private:
+@@ -532,8 +588,6 @@ private:
  							 const dtQueryFilter* filter, dtPolyQuery* query) const;
  
  	/// Returns portal points between two polygons.
@@ -63,7 +95,7 @@ index 101b3c8..f1a3f26 100644
  	dtStatus getPortalPoints(dtPolyRef from, const dtPoly* fromPoly, const dtMeshTile* fromTile,
  							 dtPolyRef to, const dtPoly* toPoly, const dtMeshTile* toTile,
  							 float* left, float* right) const;
-@@ -569,6 +598,8 @@ private:
+@@ -569,6 +623,8 @@ private:
  		const dtQueryFilter* filter;
  		unsigned int options;
  		float raycastLimitSqr;
@@ -87,7 +119,7 @@ index 2240526..6fceb20 100644
  	m_nextFree = 0;
  	for (int i = m_maxTiles-1; i >= 0; --i)
 diff --git a/Detour/Source/DetourNavMeshQuery.cpp b/Detour/Source/DetourNavMeshQuery.cpp
-index cebe26b..5298310 100644
+index cebe26b..e2f1623 100644
 --- a/Detour/Source/DetourNavMeshQuery.cpp
 +++ b/Detour/Source/DetourNavMeshQuery.cpp
 @@ -974,6 +974,17 @@ dtStatus dtNavMeshQuery::findPath(dtPolyRef startRef, dtPolyRef endRef,
@@ -223,11 +255,246 @@ index cebe26b..5298310 100644
  			
  			// Add or update the node.
  			neighbourNode->pidx = foundShortCut ? bestNode->pidx : m_nodePool->getNodeIdx(bestNode);
+@@ -3271,6 +3307,226 @@ dtStatus dtNavMeshQuery::findLocalNeighbourhood(dtPolyRef startRef, const float*
+ 	return status;
+ }
+ 
++// ROCKS: Unreal Engine wall collection (Docs/Design/Navigation 7.6, NV7a4).
++static bool dtWallEdgeInRadius(const dtMeshTile* tile, const dtPoly* poly, const int edge, const float* centerPos,
++							   const float radiusSqr)
++{
++	const float* va = &tile->verts[poly->verts[edge] * 3];
++	const float* vb = &tile->verts[poly->verts[(edge + 1) % poly->vertCount] * 3];
++	float tseg;
++	return dtDistancePtSegSqr2D(centerPos, va, vb, tseg) <= radiusSqr;
++}
++
++// ROCKS: stores an edge of ref0 as a wall; with a neighbour ref1 only the part of the edge both polygons share (the
++// neighbour edge projected on this edge and clipped to it). False when the result arrays are full.
++static bool dtStoreWallSegment(const dtNavMesh* nav, const dtMeshTile* tile, const dtPoly* poly, const int edge,
++							   const dtPolyRef ref0, const dtPolyRef ref1,
++							   float* resultWalls, dtPolyRef* resultRefs, int* resultCount, const int maxResult)
++{
++	if (*resultCount >= maxResult)
++		return false;
++
++	const float* va = &tile->verts[poly->verts[edge] * 3];
++	const float* vb = &tile->verts[poly->verts[(edge + 1) % poly->vertCount] * 3];
++	float* wall = &resultWalls[*resultCount * 6];
++	dtVcopy(wall, va);
++	dtVcopy(wall + 3, vb);
++	resultRefs[*resultCount * 2 + 0] = ref0;
++	resultRefs[*resultCount * 2 + 1] = ref1;
++	*resultCount += 1;
++
++	if (!ref1)
++		return true;
++
++	const dtMeshTile* neiTile = 0;
++	const dtPoly* neiPoly = 0;
++	nav->getTileAndPolyByRefUnsafe(ref1, &neiTile, &neiPoly);
++	int neiEdge = -1;
++	for (unsigned int i = neiPoly->firstLink; i != DT_NULL_LINK; i = neiTile->links[i].next)
++	{
++		if (neiTile->links[i].ref == ref0)
++		{
++			neiEdge = neiTile->links[i].edge;
++			break;
++		}
++	}
++
++	if (neiEdge < 0)
++		return true;
++
++	const float* va2 = &neiTile->verts[neiPoly->verts[neiEdge] * 3];
++	const float* vb2 = &neiTile->verts[neiPoly->verts[(neiEdge + 1) % neiPoly->vertCount] * 3];
++	float seg[3], diffA[3], diffB[3];
++	dtVsub(seg, vb, va);
++	dtVsub(diffA, va2, va);
++	dtVsub(diffB, vb2, va);
++	const float da = dtVdot(diffA, seg);
++	const float db = dtVdot(diffB, seg);
++	const float ds = dtVdot(seg, seg);
++	const float clip[2] = { dtMin(da, db), dtMax(da, db) };
++	for (int k = 0; k < 2; ++k)
++	{
++		if (clip[k] <= 0)
++			dtVcopy(wall + k * 3, va);
++		else if (clip[k] >= ds)
++			dtVcopy(wall + k * 3, vb);
++		else
++			dtVmad(wall + k * 3, va, seg, clip[k] / ds);
++	}
++
++	return true;
++}
++
++dtStatus dtNavMeshQuery::findWallsInNeighbourhood(dtPolyRef startRef, const float* centerPos, const float radius,
++												  const dtQueryFilter* filter,
++												  dtPolyRef* neiRefs, int* neiCount, const int maxNei,
++												  float* resultWalls, dtPolyRef* resultRefs, int* resultCount,
++												  const int maxResult) const
++{
++	dtAssert(m_nav);
++	dtAssert(m_tinyNodePool);
++
++	if (!neiCount || !resultCount)
++		return DT_FAILURE | DT_INVALID_PARAM;
++
++	*neiCount = 0;
++	*resultCount = 0;
++
++	if (!m_nav->isValidPolyRef(startRef) ||
++		!centerPos || !dtVisfinite(centerPos) ||
++		radius < 0 || !dtMathIsfinite(radius) ||
++		!filter || maxNei < 0 || maxResult < 0 ||
++		(maxNei > 0 && !neiRefs) || (maxResult > 0 && (!resultWalls || !resultRefs)))
++	{
++		return DT_FAILURE | DT_INVALID_PARAM;
++	}
++
++	static const int MAX_STACK = 48;
++	dtNode* stack[MAX_STACK];
++	int nstack = 0;
++
++	m_tinyNodePool->clear();
++
++	dtNode* startNode = m_tinyNodePool->getNode(startRef);
++	startNode->pidx = 0;
++	startNode->id = startRef;
++	startNode->flags = DT_NODE_CLOSED;
++	stack[nstack++] = startNode;
++
++	const float radiusSqr = dtSqr(radius);
++	dtStatus status = DT_SUCCESS;
++
++	int n = 0;
++	if (n < maxNei)
++		neiRefs[n++] = startRef;
++	else
++		status |= DT_BUFFER_TOO_SMALL;
++
++	while (nstack)
++	{
++		// Pop front.
++		dtNode* curNode = stack[0];
++		for (int i = 0; i < nstack - 1; ++i)
++			stack[i] = stack[i + 1];
++		nstack--;
++
++		const dtPolyRef curRef = curNode->id;
++		const dtMeshTile* curTile = 0;
++		const dtPoly* curPoly = 0;
++		m_nav->getTileAndPolyByRefUnsafe(curRef, &curTile, &curPoly);
++
++		for (unsigned int i = curPoly->firstLink; i != DT_NULL_LINK; i = curTile->links[i].next)
++		{
++			const dtLink* link = &curTile->links[i];
++			const dtPolyRef neighbourRef = link->ref;
++			if (!neighbourRef)
++			{
++				if (dtWallEdgeInRadius(curTile, curPoly, link->edge, centerPos, radiusSqr) &&
++					!dtStoreWallSegment(m_nav, curTile, curPoly, link->edge, curRef, 0,
++										resultWalls, resultRefs, resultCount, maxResult))
++					status |= DT_BUFFER_TOO_SMALL;
++				continue;
++			}
++
++			// Skip if cannot alloc more nodes (Unreal Engine: an excluded neighbour then gives no wall).
++			dtNode* neighbourNode = m_tinyNodePool->getNode(neighbourRef);
++			if (!neighbourNode)
++				continue;
++			// Skip visited.
++			if (neighbourNode->flags & DT_NODE_CLOSED)
++				continue;
++
++			const dtMeshTile* neighbourTile = 0;
++			const dtPoly* neighbourPoly = 0;
++			m_nav->getTileAndPolyByRefUnsafe(neighbourRef, &neighbourTile, &neighbourPoly);
++
++			// Skip off-mesh connections.
++			if (neighbourPoly->getType() != DT_POLYTYPE_GROUND)
++				continue;
++
++			// An excluded neighbour is a wall.
++			if (!filter->passFilter(neighbourRef, neighbourTile, neighbourPoly))
++			{
++				if (dtWallEdgeInRadius(curTile, curPoly, link->edge, centerPos, radiusSqr) &&
++					!dtStoreWallSegment(m_nav, curTile, curPoly, link->edge, curRef, neighbourRef,
++										resultWalls, resultRefs, resultCount, maxResult))
++					status |= DT_BUFFER_TOO_SMALL;
++				continue;
++			}
++
++			// Find edge and calc distance to the edge.
++			float va[3], vb[3];
++			if (dtStatusFailed(getPortalPoints(curRef, curPoly, curTile, neighbourRef, neighbourPoly, neighbourTile, va, vb)))
++				continue;
++
++			// If the circle is not touching the next polygon, skip it.
++			float tseg;
++			if (dtDistancePtSegSqr2D(centerPos, va, vb, tseg) > radiusSqr)
++				continue;
++
++			// Mark node visited before the queue check so the polygon is not visited again.
++			neighbourNode->flags |= DT_NODE_CLOSED;
++			neighbourNode->pidx = m_tinyNodePool->getNodeIdx(curNode);
++
++			if (n < maxNei)
++				neiRefs[n++] = neighbourRef;
++			else
++				status |= DT_BUFFER_TOO_SMALL;
++
++			if (nstack < MAX_STACK)
++				stack[nstack++] = neighbourNode;
++		}
++
++		// Hard edges: no neighbour, or an external edge without a link.
++		for (int j = 0; j < (int)curPoly->vertCount; ++j)
++		{
++			bool storeEdge = curPoly->neis[j] == 0;
++			if (curPoly->neis[j] & DT_EXT_LINK)
++			{
++				bool connected = false;
++				for (unsigned int k = curPoly->firstLink; k != DT_NULL_LINK; k = curTile->links[k].next)
++				{
++					if (curTile->links[k].edge == j)
++					{
++						connected = true;
++						break;
++					}
++				}
++
++				storeEdge = !connected;
++			}
++
++			if (storeEdge && dtWallEdgeInRadius(curTile, curPoly, j, centerPos, radiusSqr) &&
++				!dtStoreWallSegment(m_nav, curTile, curPoly, j, curRef, 0,
++									resultWalls, resultRefs, resultCount, maxResult))
++				status |= DT_BUFFER_TOO_SMALL;
++		}
++	}
++
++	*neiCount = n;
++	return status;
++}
++
+ 
+ struct dtSegInterval
+ {
 diff --git a/DetourCrowd/Include/DetourCrowd.h b/DetourCrowd/Include/DetourCrowd.h
-index 854546f..23936e7 100644
+index 854546f..4d25ab7 100644
 --- a/DetourCrowd/Include/DetourCrowd.h
 +++ b/DetourCrowd/Include/DetourCrowd.h
-@@ -66,7 +66,8 @@ enum CrowdAgentState
+@@ -25,6 +25,7 @@
+ #include "DetourPathCorridor.h"
+ #include "DetourProximityGrid.h"
+ #include "DetourPathQueue.h"
++#include "DetourSharedBoundary.h" // ROCKS: Unreal Engine shared boundary (NV7a4)
+ 
+ /// The maximum number of neighbors that a crowd agent can take into account
+ /// for steering decisions.
+@@ -66,7 +67,8 @@ enum CrowdAgentState
  {
  	DT_CROWDAGENT_STATE_INVALID,		///< The agent is not in a valid state.
  	DT_CROWDAGENT_STATE_WALKING,		///< The agent is traversing a normal navigation mesh polygon.
@@ -237,7 +504,7 @@ index 854546f..23936e7 100644
  };
  
  /// Configuration parameters for a crowd agent.
-@@ -86,18 +87,29 @@ struct dtCrowdAgentParams
+@@ -86,18 +88,29 @@ struct dtCrowdAgentParams
  	/// How aggresive the agent manager should be at avoiding collisions with this agent. [Limit: >= 0]
  	float separationWeight;
  
@@ -269,7 +536,7 @@ index 854546f..23936e7 100644
  };
  
  enum MoveRequestState
-@@ -188,7 +200,30 @@ enum UpdateFlags
+@@ -188,7 +201,30 @@ enum UpdateFlags
  	DT_CROWD_OBSTACLE_AVOIDANCE = 2,
  	DT_CROWD_SEPARATION = 4,
  	DT_CROWD_OPTIMIZE_VIS = 8,			///< Use #dtPathCorridor::optimizePathVisibility() to optimize the agent path.
@@ -301,7 +568,7 @@ index 854546f..23936e7 100644
  };
  
  struct dtCrowdAgentDebugInfo
-@@ -203,6 +238,7 @@ struct dtCrowdAgentDebugInfo
+@@ -203,6 +239,7 @@ struct dtCrowdAgentDebugInfo
  class dtCrowd
  {
  	int m_maxAgents;
@@ -309,7 +576,7 @@ index 854546f..23936e7 100644
  	dtCrowdAgent* m_agents;
  	dtCrowdAgent** m_activeAgents;
  	dtCrowdAgentAnimation* m_agentAnims;
-@@ -219,7 +255,13 @@ class dtCrowd
+@@ -219,7 +256,13 @@ class dtCrowd
  	
  	float m_agentPlacementHalfExtents[3];
  
@@ -324,7 +591,7 @@ index 854546f..23936e7 100644
  
  	float m_maxAgentRadius;
  
-@@ -227,12 +269,26 @@ class dtCrowd
+@@ -227,12 +270,27 @@ class dtCrowd
  
  	dtNavMeshQuery* m_navquery;
  
@@ -335,6 +602,7 @@ index 854546f..23936e7 100644
 +	bool m_keepOffmeshConnections;
 +	bool m_earlyReachTest;
 +	dtCrowdSingleAreaFilter m_raycastFilter;
++	dtSharedBoundary m_sharedBoundary; // ROCKS: Unreal Engine shared boundary (NV7a4)
 +
  	void updateTopologyOptimization(dtCrowdAgent** agents, const int nagents, const float dt);
  	void updateMoveRequest(const float dt);
@@ -351,7 +619,7 @@ index 854546f..23936e7 100644
  	bool requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos);
  
  	void purge();
-@@ -251,7 +307,24 @@ public:
+@@ -251,7 +309,24 @@ public:
  	/// Sets the shared avoidance configuration for the specified index.
  	///  @param[in]		idx		The index. [Limits: 0 <= value < #DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS]
  	///  @param[in]		params	The new configuration.
@@ -377,7 +645,7 @@ index 854546f..23936e7 100644
  
  	/// Gets the shared avoidance configuration for the specified index.
  	///  @param[in]		idx		The index of the configuration to retreive. 
-@@ -276,13 +349,79 @@ public:
+@@ -276,13 +351,79 @@ public:
  	/// Adds a new agent to the crowd.
  	///  @param[in]		pos		The requested position of the agent. [(x, y, z)]
  	///  @param[in]		params	The configutation of the agent.
@@ -460,7 +728,7 @@ index 854546f..23936e7 100644
  
  	/// Removes the agent from the crowd.
  	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
-@@ -315,15 +454,30 @@ public:
+@@ -315,15 +456,30 @@ public:
  	/// Updates the steering and positions of all agents.
  	///  @param[in]		dt		The time, in seconds, to update the simulation. [Limit: > 0]
  	///  @param[out]	debug	A debug object to load with debug information. [Opt]
@@ -496,11 +764,30 @@ index 854546f..23936e7 100644
  
  	/// Gets the search halfExtents [(x, y, z)] used by the crowd for query operations. 
  	/// @return The search halfExtents used by the crowd. [(x, y, z)]
+@@ -341,6 +497,9 @@ public:
+ 	/// @return The crowd's proximity grid.
+ 	const dtProximityGrid* getGrid() const { return m_grid; }
+ 
++	/// ROCKS: The walls the agents share (Unreal Engine, Docs/Design/Navigation 7.6 NV7a4).
++	const dtSharedBoundary* getSharedBoundary() const { return &m_sharedBoundary; }
++
+ 	/// Gets the crowd's path request queue.
+ 	/// @return The crowd's path request queue.
+ 	const dtPathQueue* getPathQueue() const { return &m_pathq; }
 diff --git a/DetourCrowd/Include/DetourLocalBoundary.h b/DetourCrowd/Include/DetourLocalBoundary.h
-index 56b5cb2..835a4b3 100644
+index 56b5cb2..0fbd29e 100644
 --- a/DetourCrowd/Include/DetourLocalBoundary.h
 +++ b/DetourCrowd/Include/DetourLocalBoundary.h
-@@ -31,6 +31,7 @@ class dtLocalBoundary
+@@ -21,6 +21,8 @@
+ 
+ #include "DetourNavMeshQuery.h"
+ 
++class dtSharedBoundary; // ROCKS: Unreal Engine shared boundary (NV7a4)
++
+ 
+ class dtLocalBoundary
+ {
+@@ -31,6 +33,7 @@ class dtLocalBoundary
  	{
  		float s[6];	///< Segment start/end
  		float d;	///< Distance for pruning.
@@ -508,7 +795,7 @@ index 56b5cb2..835a4b3 100644
  	};
  	
  	float m_center[3];
-@@ -40,7 +41,7 @@ class dtLocalBoundary
+@@ -40,7 +43,7 @@ class dtLocalBoundary
  	dtPolyRef m_polys[MAX_LOCAL_POLYS];
  	int m_npolys;
  
@@ -517,7 +804,7 @@ index 56b5cb2..835a4b3 100644
  	
  public:
  	dtLocalBoundary();
-@@ -48,7 +49,12 @@ public:
+@@ -48,14 +51,28 @@ public:
  	
  	void reset();
  	
@@ -529,8 +816,16 @@ index 56b5cb2..835a4b3 100644
 +				const bool ignoreAtEnd, const float* endPos, const float* moveDir,
  				dtNavMeshQuery* navquery, const dtQueryFilter* filter);
  	
++	/// ROCKS: Unreal Engine shared boundary update (Docs/Design/Navigation 7.6, NV7a4): takes the polygons (the
++	/// first 16) and the walls within @p collisionQueryRange (2D) of the cached data @p sharedIdx, with the segment
++	/// rules of the other update, leaving out a wall whose two polygons are both in @p path. The center becomes
++	/// @p pos. Nothing changes when @p sharedIdx names no cached data.
++	void update(const dtSharedBoundary* shared, const int sharedIdx, const float* pos,
++				const float collisionQueryRange, const bool ignoreAtEnd, const float* endPos,
++				const dtPolyRef* path, const int npath, const float* moveDir);
++	
  	bool isValid(dtNavMeshQuery* navquery, const dtQueryFilter* filter);
-@@ -56,6 +62,7 @@ public:
+ 	
  	inline const float* getCenter() const { return m_center; }
  	inline int getSegmentCount() const { return m_nsegs; }
  	inline const float* getSegment(int i) const { return m_segs[i].s; }
@@ -808,8 +1103,119 @@ index 310721e..ab6e0f0 100644
  	inline const dtNavMeshQuery* getNavQuery() const { return m_navquery; }
  
  private:
+diff --git a/DetourCrowd/Include/DetourSharedBoundary.h b/DetourCrowd/Include/DetourSharedBoundary.h
+new file mode 100644
+index 0000000..ee1a76d
+--- /dev/null
++++ b/DetourCrowd/Include/DetourSharedBoundary.h
+@@ -0,0 +1,105 @@
++//
++// ROCKS: added file (not in upstream recastnavigation 1.6.0).
++// Shared crowd boundary after the Unreal Engine dtSharedBoundary rules (Docs/Design/Navigation 7.6, NV7a4), written
++// for Rocks: agents close to each other reuse the walls collected around a cached center instead of collecting their
++// own every update.
++//
++
++#ifndef DETOURSHAREDBOUNDARY_H
++#define DETOURSHAREDBOUNDARY_H
++
++#include "DetourNavMeshQuery.h"
++
++static const int DT_SHARED_BOUNDARY_MAX_EDGES = 64;	///< Walls collected per cached data (Unreal Engine).
++static const int DT_SHARED_BOUNDARY_MAX_POLYS = 64;	///< Polygons collected per cached data (Unreal Engine).
++
++/// A wall of the shared boundary: its end points and the polygons on both sides (0 for no neighbour).
++struct dtSharedBoundaryEdge
++{
++	float v0[3];
++	float v1[3];
++	dtPolyRef p0;
++	dtPolyRef p1;
++};
++
++/// Walls and polygons collected around a center. The key is the filter pointer, or the area for single area data.
++struct dtSharedBoundaryData
++{
++	float center[3];
++	float radius;
++	float accessTime;
++	const dtQueryFilter* filter;	///< The key of filter data (null for single area data).
++	unsigned char singleAreaId;		///< The key of single area data.
++	bool singleArea;
++	bool used;
++	int nedges;
++	int npolys;
++	dtSharedBoundaryEdge edges[DT_SHARED_BOUNDARY_MAX_EDGES];
++	dtPolyRef polys[DT_SHARED_BOUNDARY_MAX_POLYS];
++
++	/// True when @p ref is one of the collected polygons.
++	bool containsPoly(dtPolyRef ref) const;
++};
++
++/// The walls cached for a crowd. Data stays at its index until it is cleared, unused for 2 seconds (#tick) or found
++/// invalid.
++class dtSharedBoundary
++{
++public:
++	dtSharedBoundary();
++	~dtSharedBoundary();
++
++	/// Frees the data and resets the clock.
++	void clear();
++
++	/// Advances the clock by @p dt seconds. When the clock passes the next clear time, the next clear time moves
++	/// 2 seconds ahead and data unused for 2 seconds or more is removed.
++	void tick(const float dt);
++
++	/// Returns the index of data around @p center for agents using @p filter, collecting it when no valid data is
++	/// cached: data matches when it has the same filter, its center is within half the radius (3D), its radius is
++	/// within 50 of range * 1.5 and it contains @p centerPoly; it is valid when all its polygons pass @p filter. -1
++	/// when @p centerPoly does not pass @p filter or the data cannot be stored.
++	int cacheData(const float* center, const float range, dtPolyRef centerPoly, const dtNavMeshQuery* navquery,
++				  const dtQueryFilter* filter);
++
++	/// Like #cacheData for single area visibility: the key is @p area and the walls are collected with
++	/// @p areaFilter, which must pass only polygons of @p area.
++	int cacheSingleAreaData(const float* center, const float range, dtPolyRef centerPoly,
++							const dtNavMeshQuery* navquery, unsigned char area, const dtQueryFilter* areaFilter);
++
++	/// Removes the data keyed by @p filter. The crowd calls it when a filter slot takes a filter, so data of a
++	/// freed filter is never matched by a new filter at the same address.
++	void forgetFilter(const dtQueryFilter* filter);
++
++	/// True when @p idx names cached data.
++	bool hasSample(const int idx) const;
++
++	/// The cached data at @p idx; @p idx must satisfy #hasSample.
++	const dtSharedBoundaryData& getData(const int idx) const { return m_data[idx]; }
++
++	/// The number of data slots (cached or free); indices are below it.
++	int getCapacity() const { return m_capacity; }
++
++	float getCurrentTime() const { return m_currentTime; }
++
++private:
++	int findData(const float* center, const float radius, dtPolyRef centerPoly, const dtQueryFilter* filter,
++				 const bool singleArea, const unsigned char area) const;
++	bool isValid(const int idx, const dtNavMeshQuery* navquery, const dtQueryFilter* filter) const;
++	int cache(const float* center, const float range, dtPolyRef centerPoly, const dtNavMeshQuery* navquery,
++			  const dtQueryFilter* keyFilter, const bool singleArea, const unsigned char area,
++			  const dtQueryFilter* filter);
++	int addData();
++
++	dtSharedBoundaryData* m_data;
++	int m_capacity;
++	float m_currentTime;
++	float m_nextClearTime;
++
++	// Explicitly disabled copy constructor and copy assignment operator.
++	dtSharedBoundary(const dtSharedBoundary&);
++	dtSharedBoundary& operator=(const dtSharedBoundary&);
++};
++
++#endif // DETOURSHAREDBOUNDARY_H
 diff --git a/DetourCrowd/Source/DetourCrowd.cpp b/DetourCrowd/Source/DetourCrowd.cpp
-index d7cdae0..7d55f86 100644
+index d7cdae0..a07b665 100644
 --- a/DetourCrowd/Source/DetourCrowd.cpp
 +++ b/DetourCrowd/Source/DetourCrowd.cpp
 @@ -55,6 +55,37 @@ inline float tween(const float t, const float t0, const float t1)
@@ -893,7 +1299,16 @@ index d7cdae0..7d55f86 100644
  }
  
  dtCrowd::~dtCrowd()
-@@ -384,6 +432,13 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+@@ -368,6 +416,8 @@ void dtCrowd::purge()
+ 	dtFreeProximityGrid(m_grid);
+ 	m_grid = 0;
+ 
++	m_sharedBoundary.clear(); // ROCKS: Unreal Engine shared boundary (NV7a4)
++
+ 	dtFreeObstacleAvoidanceQuery(m_obstacleQuery);
+ 	m_obstacleQuery = 0;
+ 	
+@@ -384,6 +434,13 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
  	
  	m_maxAgents = maxAgents;
  	m_maxAgentRadius = maxAgentRadius;
@@ -907,7 +1322,7 @@ index d7cdae0..7d55f86 100644
  
  	// Larger than agent radius because it is also used for agent recovery.
  	dtVset(m_agentPlacementHalfExtents, m_maxAgentRadius*2.0f, m_maxAgentRadius*1.5f, m_maxAgentRadius*2.0f);
-@@ -394,28 +449,12 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+@@ -394,28 +451,12 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
  	if (!m_grid->init(m_maxAgents*4, maxAgentRadius*3))
  		return false;
  	
@@ -941,7 +1356,7 @@ index d7cdae0..7d55f86 100644
  	
  	// Allocate temp buffer for merging paths.
  	m_maxPathResult = 256;
-@@ -461,10 +500,68 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+@@ -461,10 +502,68 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
  	return true;
  }
  
@@ -1013,7 +1428,7 @@ index d7cdae0..7d55f86 100644
  }
  
  const dtObstacleAvoidanceParams* dtCrowd::getObstacleAvoidanceParams(const int idx) const
-@@ -498,17 +595,81 @@ dtCrowdAgent* dtCrowd::getEditableAgent(const int idx)
+@@ -498,17 +597,84 @@ dtCrowdAgent* dtCrowd::getEditableAgent(const int idx)
  	return &m_agents[idx];
  }
  
@@ -1069,6 +1484,9 @@ index d7cdae0..7d55f86 100644
 +			if (!used[i])
 +			{
 +				slot = i;
++				// ROCKS: shared boundary data keyed by the previous or the new filter pointer is stale (NV7a4).
++				m_sharedBoundary.forgetFilter(m_filters[i]);
++				m_sharedBoundary.forgetFilter(filter);
 +				m_filters[i] = filter;
 +				m_filterHeuristicScales[i] = heuristicScale;
 +				break;
@@ -1099,7 +1517,7 @@ index d7cdae0..7d55f86 100644
  {
  	// Find empty slot.
  	int idx = -1;
-@@ -525,13 +686,21 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+@@ -525,13 +691,21 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
  	
  	dtCrowdAgent* ag = &m_agents[idx];		
  
@@ -1123,7 +1541,7 @@ index d7cdae0..7d55f86 100644
  	if (dtStatusFailed(status))
  	{
  		dtVcopy(nearest, pos);
-@@ -539,12 +708,14 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+@@ -539,12 +713,14 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
  	}
  	
  	ag->corridor.reset(ref, nearest);
@@ -1138,7 +1556,7 @@ index d7cdae0..7d55f86 100644
  	
  	dtVset(ag->dvel, 0,0,0);
  	dtVset(ag->nvel, 0,0,0);
-@@ -573,10 +744,88 @@ void dtCrowd::removeAgent(const int idx)
+@@ -573,10 +749,88 @@ void dtCrowd::removeAgent(const int idx)
  {
  	if (idx >= 0 && idx < m_maxAgents)
  	{
@@ -1227,7 +1645,7 @@ index d7cdae0..7d55f86 100644
  bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos)
  {
  	if (idx < 0 || idx >= m_maxAgents)
-@@ -587,7 +836,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
+@@ -587,7 +841,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
  	// Initialize request.
  	ag->targetRef = ref;
  	dtVcopy(ag->targetPos, pos);
@@ -1236,7 +1654,7 @@ index d7cdae0..7d55f86 100644
  	ag->targetReplan = true;
  	if (ag->targetRef)
  		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
-@@ -616,7 +865,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
+@@ -616,7 +870,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
  	// Initialize request.
  	ag->targetRef = ref;
  	dtVcopy(ag->targetPos, pos);
@@ -1245,7 +1663,7 @@ index d7cdae0..7d55f86 100644
  	ag->targetReplan = false;
  	if (ag->targetRef)
  		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
-@@ -636,7 +885,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
+@@ -636,7 +890,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
  	// Initialize request.
  	ag->targetRef = 0;
  	dtVcopy(ag->targetPos, vel);
@@ -1254,7 +1672,7 @@ index d7cdae0..7d55f86 100644
  	ag->targetReplan = false;
  	ag->targetState = DT_CROWDAGENT_TARGET_VELOCITY;
  	
-@@ -654,7 +903,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
+@@ -654,7 +908,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
  	ag->targetRef = 0;
  	dtVset(ag->targetPos, 0,0,0);
  	dtVset(ag->dvel, 0,0,0);
@@ -1263,7 +1681,7 @@ index d7cdae0..7d55f86 100644
  	ag->targetReplan = false;
  	ag->targetState = DT_CROWDAGENT_TARGET_NONE;
  	
-@@ -673,6 +922,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
+@@ -673,6 +927,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
  	return n;
  }
  
@@ -1277,7 +1695,7 @@ index d7cdae0..7d55f86 100644
  
  void dtCrowd::updateMoveRequest(const float /*dt*/)
  {
-@@ -704,7 +960,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
+@@ -704,7 +965,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
  
  			// Quick search towards the goal.
  			static const int MAX_ITER = 20;
@@ -1288,7 +1706,7 @@ index d7cdae0..7d55f86 100644
  			m_navquery->updateSlicedFindPath(MAX_ITER, 0);
  			dtStatus status = 0;
  			if (ag->targetReplan) // && npath > 10)
-@@ -772,7 +1030,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
+@@ -772,7 +1035,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
  	{
  		dtCrowdAgent* ag = queue[i];
  		ag->targetPathqRef = m_pathq.request(ag->corridor.getLastPoly(), ag->targetRef,
@@ -1298,7 +1716,7 @@ index d7cdae0..7d55f86 100644
  		if (ag->targetPathqRef != DT_PATHQ_INVALID)
  			ag->targetState = DT_CROWDAGENT_TARGET_WAITING_FOR_PATH;
  	}
-@@ -931,7 +1190,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
+@@ -931,7 +1195,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
  	for (int i = 0; i < nqueue; ++i)
  	{
  		dtCrowdAgent* ag = queue[i];
@@ -1307,7 +1725,7 @@ index d7cdae0..7d55f86 100644
  		ag->topologyOptTime = 0;
  	}
  
-@@ -945,27 +1204,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -945,27 +1209,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  	for (int i = 0; i < nagents; ++i)
  	{
  		dtCrowdAgent* ag = agents[i];
@@ -1365,7 +1783,7 @@ index d7cdae0..7d55f86 100644
  			dtVcopy(agentPos, nearest);
  
  			if (!agentRef)
-@@ -975,6 +1260,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -975,6 +1265,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  				ag->partial = false;
  				ag->boundary.reset();
  				ag->state = DT_CROWDAGENT_STATE_INVALID;
@@ -1374,7 +1792,7 @@ index d7cdae0..7d55f86 100644
  				continue;
  			}
  
-@@ -988,20 +1275,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -988,20 +1280,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  			replan = true;
  		}
  
@@ -1397,7 +1815,7 @@ index d7cdae0..7d55f86 100644
  				dtVcopy(ag->targetPos, nearest);
  				replan = true;
  			}
-@@ -1015,7 +1298,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -1015,7 +1303,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  		}
  
  		// If nearby corridor is not valid, replan.
@@ -1406,7 +1824,7 @@ index d7cdae0..7d55f86 100644
  		{
  			// Fix current path.
  //			ag->corridor.trimInvalidPath(agentRef, agentPos, m_navquery, &m_filter);
-@@ -1045,36 +1328,51 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -1045,60 +1333,110 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  	
  void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  {
@@ -1420,7 +1838,7 @@ index d7cdae0..7d55f86 100644
 +	// everything without active agents).
 +	if (cacheActiveAgents() == 0)
 +		return;
- 
++
 +	updateStepPaths(dt, debug);
 +	updateStepProximityData(dt, debug);
 +	updateStepNextMovePoint(dt, debug);
@@ -1430,7 +1848,7 @@ index d7cdae0..7d55f86 100644
 +	updateStepCorridor(dt, debug);
 +	updateStepOffMeshAnim(dt, debug);
 +}
-+
+ 
 +// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
 +void dtCrowd::updateStepPaths(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
 +{
@@ -1448,7 +1866,7 @@ index d7cdae0..7d55f86 100644
 +}
 +
 +// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
-+void dtCrowd::updateStepProximityData(const float /*dt*/, dtCrowdAgentDebugInfo* /*debug*/)
++void dtCrowd::updateStepProximityData(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
 +{
  	// Register agents to proximity grid.
  	m_grid->clear();
@@ -1461,6 +1879,8 @@ index d7cdae0..7d55f86 100644
  		const float r = ag->params.radius;
  		m_grid->addItem((unsigned short)i, p[0]-r, p[2]-r, p[0]+r, p[2]+r);
  	}
++
++	m_sharedBoundary.tick(dt); // ROCKS: Unreal Engine shared boundary (NV7a4)
  	
  	// Get nearby navmesh segments and agents to collide with.
 -	for (int i = 0; i < nagents; ++i)
@@ -1471,13 +1891,36 @@ index d7cdae0..7d55f86 100644
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
  
-@@ -1082,23 +1380,38 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
- 		// if it has become invalid.
- 		const float updateThr = ag->params.collisionQueryRange*0.25f;
- 		if (dtVdist2DSqr(ag->npos, ag->boundary.getCenter()) > dtSqr(updateThr) ||
+-		// Update the collision boundary after certain distance has been passed or
+-		// if it has become invalid.
+-		const float updateThr = ag->params.collisionQueryRange*0.25f;
+-		if (dtVdist2DSqr(ag->npos, ag->boundary.getCenter()) > dtSqr(updateThr) ||
 -			!ag->boundary.isValid(m_navquery, &m_filters[ag->params.queryFilterType]))
-+			!ag->boundary.isValid(m_navquery, agentFilter(ag)))
++		// ROCKS: Unreal Engine shared boundary (NV7a4): the walls come from data cached around nearby agents, keyed
++		// by the first polygon area with single area visibility or else by the agent filter.
++		int sharedIdx = -1;
++		if (m_raycastSingleArea)
++		{
++			unsigned char area = 0;
++			if (dtStatusSucceed(m_navquery->getAttachedNavMesh()->getPolyArea(ag->corridor.getFirstPoly(), &area)))
++			{
++				m_raycastFilter.setArea(area);
++				sharedIdx = m_sharedBoundary.cacheSingleAreaData(ag->npos, ag->params.collisionQueryRange,
++																ag->corridor.getFirstPoly(), m_navquery, area,
++																&m_raycastFilter);
++			}
++		}
++		else
++		{
++			sharedIdx = m_sharedBoundary.cacheData(ag->npos, ag->params.collisionQueryRange,
++												   ag->corridor.getFirstPoly(), m_navquery, agentFilter(ag));
++		}
++
++		// ROCKS: the boundary is chosen again every update. Unreal Engine keeps the distance and validity test, but
++		// its shared update never records the center, so the test always passes.
  		{
+-			ag->boundary.update(ag->corridor.getFirstPoly(), ag->npos, ag->params.collisionQueryRange,
+-								m_navquery, &m_filters[ag->params.queryFilterType]);
 +			// ROCKS: Unreal Engine segment flags near the path end and ordering by the move direction.
 +			const bool ignoreAtEnd = ag->ncorners > 0 &&
 +				(ag->cornerFlags[ag->ncorners - 1] & (DT_STRAIGHTPATH_OFFMESH_CONNECTION | DT_STRAIGHTPATH_END)) != 0;
@@ -1487,9 +1930,9 @@ index d7cdae0..7d55f86 100644
 +				dtVsub(moveDir, &ag->cornerVerts[0], ag->npos);
 +			else
 +				dtVcopy(moveDir, ag->vel);
- 			ag->boundary.update(ag->corridor.getFirstPoly(), ag->npos, ag->params.collisionQueryRange,
--								m_navquery, &m_filters[ag->params.queryFilterType]);
-+								ignoreAtEnd, endPos, moveDir, m_navquery, agentFilter(ag));
++			ag->boundary.update(&m_sharedBoundary, sharedIdx, ag->npos, ag->params.collisionQueryRange,
++								ignoreAtEnd, endPos, ag->corridor.getPath(),
++								m_raycastSingleArea ? ag->corridor.getPathCount() : 0, moveDir);
  		}
  		// Query neighbour agents
  		ag->nneis = getNeighbours(ag->npos, ag->params.height, ag->params.collisionQueryRange,
@@ -1517,7 +1960,7 @@ index d7cdae0..7d55f86 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1106,38 +1419,59 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1106,38 +1444,59 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			continue;
  		
  		// Find corners for steering
@@ -1557,7 +2000,9 @@ index d7cdae0..7d55f86 100644
 -			if (debugIdx == i)
 +			const dtQueryFilter* visibilityFilter = agentFilter(ag);
 +			if (m_raycastSingleArea)
-+			{
+ 			{
+-				dtVset(debug->optStart, 0,0,0);
+-				dtVset(debug->optEnd, 0,0,0);
 +				unsigned char area = 0;
 +				if (dtStatusFailed(m_navquery->getAttachedNavMesh()->getPolyArea(ag->corridor.getFirstPoly(), &area)))
 +					continue;
@@ -1568,9 +2013,7 @@ index d7cdae0..7d55f86 100644
 +			const int firstCheckedIdx = ag->ncorners - 1;
 +			const int lastCheckedIdx = (ag->params.updateFlags & DT_CROWD_OPTIMIZE_VIS_MULTI) ? 1 : firstCheckedIdx;
 +			for (int cornerIdx = firstCheckedIdx; cornerIdx >= lastCheckedIdx; --cornerIdx)
- 			{
--				dtVset(debug->optStart, 0,0,0);
--				dtVset(debug->optEnd, 0,0,0);
++			{
 +				const float* target = &ag->cornerVerts[cornerIdx * 3];
 +				if (ag->corridor.optimizePathVisibility(target, ag->params.pathOptimizationRange, m_navquery,
 +														visibilityFilter))
@@ -1597,7 +2040,7 @@ index d7cdae0..7d55f86 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1154,8 +1488,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1154,8 +1513,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			
  			// Adjust the path over the off-mesh connection.
  			dtPolyRef refs[2];
@@ -1613,7 +2056,7 @@ index d7cdae0..7d55f86 100644
  			{
  				dtVcopy(anim->initPos, ag->npos);
  				anim->polyRef = refs[1];
-@@ -1174,11 +1513,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1174,11 +1538,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			}
  		}
  	}
@@ -1632,7 +2075,7 @@ index d7cdae0..7d55f86 100644
  
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1201,8 +1544,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1201,8 +1569,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  				calcStraightSteerDirection(ag, dvel);
  			
  			// Calculate speed scale, which tells the agent to slowdown at the end of the path.
@@ -1648,7 +2091,7 @@ index d7cdae0..7d55f86 100644
  				
  			ag->desiredSpeed = ag->params.maxSpeed;
  			dtVscale(dvel, dvel, ag->desiredSpeed * speedScale);
-@@ -1233,6 +1581,20 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1233,6 +1606,20 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  					continue;
  				const float dist = dtMathSqrtf(distSqr);
  				const float weight = separationWeight * (1.0f - dtSqr(dist*invSeparationDist));
@@ -1669,7 +2112,7 @@ index d7cdae0..7d55f86 100644
  				
  				dtVmad(disp, disp, diff, weight/dist);
  				w += 1.0f;
-@@ -1253,11 +1615,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1253,11 +1640,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		// Set the desired velocity.
  		dtVcopy(ag->dvel, dvel);
  	}
@@ -1692,7 +2135,7 @@ index d7cdae0..7d55f86 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1279,29 +1649,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1279,29 +1674,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  				const float* s = ag->boundary.getSegment(j);
  				if (dtTriArea2D(ag->npos, s, s+3) < 0.0f)
  					continue;
@@ -1728,7 +2171,7 @@ index d7cdae0..7d55f86 100644
  			m_velocitySampleCount += ns;
  		}
  		else
-@@ -1310,11 +1670,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1310,11 +1695,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			dtVcopy(ag->nvel, ag->dvel);
  		}
  	}
@@ -1746,7 +2189,7 @@ index d7cdae0..7d55f86 100644
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
  		integrate(ag, dt);
-@@ -1325,9 +1689,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1325,9 +1714,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  	
  	for (int iter = 0; iter < 4; ++iter)
  	{
@@ -1758,7 +2201,7 @@ index d7cdae0..7d55f86 100644
  			const int idx0 = getAgentIndex(ag);
  			
  			if (ag->state != DT_CROWDAGENT_STATE_WALKING)
-@@ -1377,26 +1741,33 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1377,26 +1766,33 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			}
  		}
  		
@@ -1800,7 +2243,7 @@ index d7cdae0..7d55f86 100644
  
  		// If not using path, truncate the corridor to just one poly.
  		if (ag->targetState == DT_CROWDAGENT_TARGET_NONE || ag->targetState == DT_CROWDAGENT_TARGET_VELOCITY)
-@@ -1406,11 +1777,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1406,11 +1802,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		}
  
  	}
@@ -1819,7 +2262,7 @@ index d7cdae0..7d55f86 100644
  		const int idx = (int)(ag - m_agents);
  		dtCrowdAgentAnimation* anim = &m_agentAnims[idx];
  		if (!anim->active)
-@@ -1424,6 +1799,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1424,6 +1824,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			anim->active = false;
  			// Prepare agent for walking.
  			ag->state = DT_CROWDAGENT_STATE_WALKING;
@@ -1829,7 +2272,7 @@ index d7cdae0..7d55f86 100644
  			continue;
  		}
  		
-@@ -1445,5 +1823,141 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1445,5 +1848,141 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		dtVset(ag->vel, 0,0,0);
  		dtVset(ag->dvel, 0,0,0);
  	}
@@ -1973,18 +2416,19 @@ index d7cdae0..7d55f86 100644
 +	m_keepOffmeshConnections = !removeFromCorridor;
  }
 diff --git a/DetourCrowd/Source/DetourLocalBoundary.cpp b/DetourCrowd/Source/DetourLocalBoundary.cpp
-index 79d4322..c41c814 100644
+index 79d4322..50a5bdc 100644
 --- a/DetourCrowd/Source/DetourLocalBoundary.cpp
 +++ b/DetourCrowd/Source/DetourLocalBoundary.cpp
-@@ -22,6 +22,7 @@
+@@ -22,6 +22,8 @@
  #include "DetourNavMeshQuery.h"
  #include "DetourCommon.h"
  #include "DetourAssert.h"
 +#include "DetourObstacleAvoidance.h" // ROCKS: CrowdBoundaryFlags
++#include "DetourSharedBoundary.h" // ROCKS: Unreal Engine shared boundary (NV7a4)
  
  
  dtLocalBoundary::dtLocalBoundary() :
-@@ -42,7 +43,7 @@ void dtLocalBoundary::reset()
+@@ -42,7 +44,7 @@ void dtLocalBoundary::reset()
  	m_nsegs = 0;
  }
  
@@ -1993,7 +2437,7 @@ index 79d4322..c41c814 100644
  {
  	// Insert neighbour based on the distance.
  	Segment* seg = 0;
-@@ -75,13 +76,40 @@ void dtLocalBoundary::addSegment(const float dist, const float* s)
+@@ -75,13 +77,40 @@ void dtLocalBoundary::addSegment(const float dist, const float* s)
  	}
  	
  	seg->d = dist;
@@ -2034,7 +2478,7 @@ index 79d4322..c41c814 100644
  							 dtNavMeshQuery* navquery, const dtQueryFilter* filter)
  {
  	static const int MAX_SEGS_PER_POLY = DT_VERTS_PER_POLYGON*3;
-@@ -100,6 +128,10 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
+@@ -100,6 +129,10 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
  	navquery->findLocalNeighbourhood(ref, pos, collisionQueryRange,
  									 filter, m_polys, 0, &m_npolys, MAX_LOCAL_POLYS);
  	
@@ -2045,7 +2489,7 @@ index 79d4322..c41c814 100644
  	// Secondly, store all polygon edges.
  	m_nsegs = 0;
  	float segs[MAX_SEGS_PER_POLY*6];
-@@ -111,11 +143,23 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
+@@ -111,15 +144,83 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
  		{
  			const float* s = &segs[k*6];
  			// Skip too distant segments.
@@ -2071,6 +2515,66 @@ index 79d4322..c41c814 100644
  		}
  	}
  }
+ 
++// ROCKS: Unreal Engine shared boundary update (NV7a4).
++static bool dtBoundaryOnPath(const dtPolyRef* path, const int npath, const dtPolyRef ref)
++{
++	for (int i = 0; i < npath; ++i)
++	{
++		if (path[i] == ref)
++			return true;
++	}
++
++	return false;
++}
++
++void dtLocalBoundary::update(const dtSharedBoundary* shared, const int sharedIdx, const float* pos,
++							 const float collisionQueryRange, const bool ignoreAtEnd, const float* endPos,
++							 const dtPolyRef* path, const int npath, const float* moveDir)
++{
++	if (!shared || !shared->hasSample(sharedIdx))
++		return;
++
++	const dtSharedBoundaryData& data = shared->getData(sharedIdx);
++	dtVcopy(m_center, pos);
++	m_npolys = dtMin(data.npolys, MAX_LOCAL_POLYS);
++	memcpy(m_polys, data.polys, sizeof(dtPolyRef) * m_npolys);
++
++	float dir[3];
++	dtVcopy(dir, moveDir);
++	dtBoundaryNormalize(dir);
++
++	m_nsegs = 0;
++	for (int i = 0; i < data.nedges; ++i)
++	{
++		const dtSharedBoundaryEdge& edge = data.edges[i];
++		float tseg = 0.0f;
++		const float distSqr = dtDistancePtSegSqr2D(pos, edge.v0, edge.v1, tseg);
++		if (distSqr > dtSqr(collisionQueryRange))
++			continue;
++		if (dtBoundaryOutsideHeightLimit(pos, edge.v0, edge.v1, tseg))
++			continue;
++		// Both sides on the path (single area visibility): not a wall for this agent.
++		if (dtBoundaryOnPath(path, npath, edge.p0) && dtBoundaryOnPath(path, npath, edge.p1))
++			continue;
++
++		const int segFlags = ignoreAtEnd ? dtBoundarySegmentFlags(endPos, edge.v0, edge.v1, collisionQueryRange) : 0;
++		float s[6];
++		dtVcopy(s, edge.v0);
++		dtVcopy(s + 3, edge.v1);
++		float closestPt[3];
++		float dirToSeg[3];
++		dtVlerp(closestPt, s, s + 3, tseg);
++		dtVsub(dirToSeg, closestPt, pos);
++		dtBoundaryNormalize(dirToSeg);
++		const float dseg = dtVdot2D(dirToSeg, dir);
++		addSegment(distSqr * ((1.0f - dseg) * 0.5f), s, segFlags);
++	}
++}
++
+ bool dtLocalBoundary::isValid(dtNavMeshQuery* navquery, const dtQueryFilter* filter)
+ {
+ 	if (!m_npolys)
 diff --git a/DetourCrowd/Source/DetourObstacleAvoidance.cpp b/DetourCrowd/Source/DetourObstacleAvoidance.cpp
 index 94f7df6..9458a85 100644
 --- a/DetourCrowd/Source/DetourObstacleAvoidance.cpp
@@ -2981,3 +3485,216 @@ index 1ed0cd7..e3a0954 100644
  dtStatus dtPathQueue::getPathResult(dtPathQueueRef ref, dtPolyRef* path, int* pathSize, const int maxPath)
  {
  	for (int i = 0; i < MAX_QUEUE; ++i)
+diff --git a/DetourCrowd/Source/DetourSharedBoundary.cpp b/DetourCrowd/Source/DetourSharedBoundary.cpp
+new file mode 100644
+index 0000000..bc21107
+--- /dev/null
++++ b/DetourCrowd/Source/DetourSharedBoundary.cpp
+@@ -0,0 +1,207 @@
++//
++// ROCKS: added file (not in upstream recastnavigation 1.6.0).
++// Shared crowd boundary after the Unreal Engine dtSharedBoundary rules (Docs/Design/Navigation 7.6, NV7a4).
++//
++
++#include <string.h>
++#include "DetourSharedBoundary.h"
++#include "DetourAlloc.h"
++#include "DetourCommon.h"
++
++static const float DT_SHARED_BOUNDARY_RADIUS_SCALE = 1.5f;		///< Collection radius per collision query range.
++static const float DT_SHARED_BOUNDARY_CENTER_FRACTION = 0.5f;	///< Reuse when the center is within this radius fraction.
++static const float DT_SHARED_BOUNDARY_RADIUS_TOLERANCE = 50.0f;	///< Reuse when the radius differs by less than this.
++static const float DT_SHARED_BOUNDARY_MAX_LIFE_TIME = 2.0f;		///< Seconds unused data is kept.
++static const int DT_SHARED_BOUNDARY_MIN_CAPACITY = 8;
++
++bool dtSharedBoundaryData::containsPoly(dtPolyRef ref) const
++{
++	for (int i = 0; i < npolys; ++i)
++	{
++		if (polys[i] == ref)
++			return true;
++	}
++
++	return false;
++}
++
++dtSharedBoundary::dtSharedBoundary() :
++	m_data(0),
++	m_capacity(0),
++	m_currentTime(0.0f),
++	m_nextClearTime(0.0f)
++{
++}
++
++dtSharedBoundary::~dtSharedBoundary()
++{
++	dtFree(m_data);
++}
++
++void dtSharedBoundary::clear()
++{
++	dtFree(m_data);
++	m_data = 0;
++	m_capacity = 0;
++	m_currentTime = 0.0f;
++	m_nextClearTime = 0.0f;
++}
++
++void dtSharedBoundary::tick(const float dt)
++{
++	m_currentTime += dt;
++	if (m_currentTime > m_nextClearTime)
++	{
++		m_nextClearTime = m_currentTime + DT_SHARED_BOUNDARY_MAX_LIFE_TIME;
++		for (int i = 0; i < m_capacity; ++i)
++		{
++			if (m_data[i].used && m_currentTime - m_data[i].accessTime >= DT_SHARED_BOUNDARY_MAX_LIFE_TIME)
++				m_data[i].used = false;
++		}
++	}
++}
++
++int dtSharedBoundary::cacheData(const float* center, const float range, dtPolyRef centerPoly,
++								const dtNavMeshQuery* navquery, const dtQueryFilter* filter)
++{
++	return cache(center, range, centerPoly, navquery, filter, false, 0, filter);
++}
++
++int dtSharedBoundary::cacheSingleAreaData(const float* center, const float range, dtPolyRef centerPoly,
++										  const dtNavMeshQuery* navquery, unsigned char area,
++										  const dtQueryFilter* areaFilter)
++{
++	return cache(center, range, centerPoly, navquery, 0, true, area, areaFilter);
++}
++
++void dtSharedBoundary::forgetFilter(const dtQueryFilter* filter)
++{
++	for (int i = 0; i < m_capacity; ++i)
++	{
++		if (m_data[i].used && !m_data[i].singleArea && m_data[i].filter == filter)
++			m_data[i].used = false;
++	}
++}
++
++bool dtSharedBoundary::hasSample(const int idx) const
++{
++	return idx >= 0 && idx < m_capacity && m_data[idx].used;
++}
++
++int dtSharedBoundary::findData(const float* center, const float radius, dtPolyRef centerPoly,
++							   const dtQueryFilter* filter, const bool singleArea, const unsigned char area) const
++{
++	// Only cached data is searched, and filter and single area keys never match each other (Unreal Engine walks
++	// the sparse array up to its element count and lets a single area 0 request match filter data).
++	const float distThrSqr = dtSqr(radius * DT_SHARED_BOUNDARY_CENTER_FRACTION);
++	for (int i = 0; i < m_capacity; ++i)
++	{
++		const dtSharedBoundaryData& data = m_data[i];
++		if (!data.used || data.singleArea != singleArea)
++			continue;
++		if (singleArea ? data.singleAreaId != area : data.filter != filter)
++			continue;
++		if (dtVdistSqr(center, data.center) <= distThrSqr &&
++			dtMathFabsf(data.radius - radius) < DT_SHARED_BOUNDARY_RADIUS_TOLERANCE &&
++			data.containsPoly(centerPoly))
++		{
++			return i;
++		}
++	}
++
++	return -1;
++}
++
++bool dtSharedBoundary::isValid(const int idx, const dtNavMeshQuery* navquery, const dtQueryFilter* filter) const
++{
++	const dtSharedBoundaryData& data = m_data[idx];
++	for (int i = 0; i < data.npolys; ++i)
++	{
++		if (!navquery->isValidPolyRef(data.polys[i], filter))
++			return false;
++	}
++
++	return true;
++}
++
++int dtSharedBoundary::addData()
++{
++	for (int i = 0; i < m_capacity; ++i)
++	{
++		if (!m_data[i].used)
++			return i;
++	}
++
++	const int capacity = m_capacity > 0 ? m_capacity * 2 : DT_SHARED_BOUNDARY_MIN_CAPACITY;
++	dtSharedBoundaryData* data =
++		(dtSharedBoundaryData*)dtAlloc(sizeof(dtSharedBoundaryData) * capacity, DT_ALLOC_PERM);
++	if (!data)
++		return -1;
++	if (m_capacity > 0)
++		memcpy(data, m_data, sizeof(dtSharedBoundaryData) * m_capacity);
++	for (int i = m_capacity; i < capacity; ++i)
++		data[i].used = false;
++	dtFree(m_data);
++	m_data = data;
++	const int idx = m_capacity;
++	m_capacity = capacity;
++	return idx;
++}
++
++int dtSharedBoundary::cache(const float* center, const float range, dtPolyRef centerPoly,
++							const dtNavMeshQuery* navquery, const dtQueryFilter* keyFilter, const bool singleArea,
++							const unsigned char area, const dtQueryFilter* filter)
++{
++	// Bail if the requested polygon is not valid (e.g. a rebuild in progress).
++	if (!center || !navquery || !filter || !navquery->isValidPolyRef(centerPoly, filter))
++		return -1;
++
++	const float radius = range * DT_SHARED_BOUNDARY_RADIUS_SCALE;
++	int idx = findData(center, radius, centerPoly, keyFilter, singleArea, area);
++	if (idx >= 0 && !isValid(idx, navquery, filter))
++	{
++		// Unreal Engine keeps invalid data until the next clear and, while it is found first, collects new data
++		// around the current center every time; Rocks frees it now and reuses the new data within half the
++		// radius, so walls at the edge of the radius can differ until that clear.
++		m_data[idx].used = false;
++		idx = -1;
++	}
++
++	if (idx < 0)
++	{
++		idx = addData();
++		if (idx < 0)
++			return -1;
++
++		dtSharedBoundaryData& data = m_data[idx];
++		dtVcopy(data.center, center);
++		data.radius = radius;
++		data.filter = keyFilter;
++		data.singleAreaId = singleArea ? area : 0;
++		data.singleArea = singleArea;
++		data.nedges = 0;
++		data.npolys = 0;
++
++		// At most 64 walls and polygons, like Unreal Engine (the rest is left out).
++		float walls[DT_SHARED_BOUNDARY_MAX_EDGES * 6];
++		dtPolyRef wallRefs[DT_SHARED_BOUNDARY_MAX_EDGES * 2];
++		int nwalls = 0;
++		navquery->findWallsInNeighbourhood(centerPoly, data.center, data.radius, filter,
++										   data.polys, &data.npolys, DT_SHARED_BOUNDARY_MAX_POLYS,
++										   walls, wallRefs, &nwalls, DT_SHARED_BOUNDARY_MAX_EDGES);
++		for (int i = 0; i < nwalls; ++i)
++		{
++			dtSharedBoundaryEdge& edge = data.edges[i];
++			dtVcopy(edge.v0, &walls[i * 6]);
++			dtVcopy(edge.v1, &walls[i * 6 + 3]);
++			edge.p0 = wallRefs[i * 2];
++			edge.p1 = wallRefs[i * 2 + 1];
++		}
++
++		data.nedges = nwalls;
++		data.used = true;
++	}
++
++	m_data[idx].accessTime = m_currentTime;
++	return idx;
++}

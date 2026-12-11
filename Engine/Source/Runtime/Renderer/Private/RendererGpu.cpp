@@ -1563,6 +1563,10 @@ Result<ConstantBlock*> RendererGpu::SkyAtmosphereConstantBlock(SceneBuffers& sce
 
 void RendererGpu::ApplyMaxAnisotropy(graphics::Device& device) noexcept {
     const uint32 wanted = renderer_->GetMaxAnisotropy();
+    if (wanted == 0) {
+        return;
+    }
+
     const uint32 effective =
         graphics::ClampDeviceMaxAnisotropy(wanted, device.Caps().limits.samplerAnisotropy);
     if (device.DefaultMaxAnisotropy() == effective || refusedMaxAnisotropy_ == wanted) {

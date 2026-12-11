@@ -1,4 +1,5 @@
 #include "PrefabOverrideCarry.h"
+#include "PrefabOverrideOrder.h"
 
 #include <Core/Containers/HashMap.h>
 #include <Core/Diagnostics/Log.h>
@@ -55,20 +56,6 @@ bool IsPrefix(Span<const Guid> prefix, Span<const Guid> path) noexcept {
 
 bool PathsOverlap(Span<const Guid> left, Span<const Guid> right) noexcept {
     return IsPrefix(left, right) || IsPrefix(right, left);
-}
-
-bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
-    if (left.Size() != right.Size()) {
-        return false;
-    }
-
-    for (usize index = 0; index < left.Size(); ++index) {
-        if (left[index] != right[index]) {
-            return false;
-        }
-    }
-
-    return true;
 }
 
 // 주소 순으로 정렬한 items에서 address인 범위 [begin, end)다.
@@ -840,7 +827,7 @@ Result<void> PrefabCarry::Merge(PrefabOverrideSet& out, const PrefabCarryNodes& 
             }
 
             if (normalKey.keyKind == key->keyKind &&
-                SameBytes(normalKey.key.View(), key->key.View())) {
+                prefab_editor_detail::OverrideSameBytes(normalKey.key.View(), key->key.View())) {
                 return true;
             }
         }

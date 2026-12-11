@@ -23,6 +23,7 @@
 #include "DetourCommon.h"
 #include "DetourAssert.h"
 #include "DetourObstacleAvoidance.h" // ROCKS: CrowdBoundaryFlags
+#include "DetourSharedBoundary.h" // ROCKS: Unreal Engine shared boundary (NV7a4)
 
 
 dtLocalBoundary::dtLocalBoundary() :
@@ -161,6 +162,62 @@ void dtLocalBoundary::update(dtPolyRef ref, const float* pos, const float collis
 			const float dseg = dtVdot2D(dirToSeg, dir);
 			addSegment(distSqr * ((1.0f - dseg) * 0.5f), s, segFlags);
 		}
+	}
+}
+
+// ROCKS: Unreal Engine shared boundary update (NV7a4).
+static bool dtBoundaryOnPath(const dtPolyRef* path, const int npath, const dtPolyRef ref)
+{
+	for (int i = 0; i < npath; ++i)
+	{
+		if (path[i] == ref)
+			return true;
+	}
+
+	return false;
+}
+
+void dtLocalBoundary::update(const dtSharedBoundary* shared, const int sharedIdx, const float* pos,
+							 const float collisionQueryRange, const bool ignoreAtEnd, const float* endPos,
+							 const dtPolyRef* path, const int npath, const float* moveDir)
+{
+	if (!shared || !shared->hasSample(sharedIdx))
+		return;
+
+	const dtSharedBoundaryData& data = shared->getData(sharedIdx);
+	dtVcopy(m_center, pos);
+	m_npolys = dtMin(data.npolys, MAX_LOCAL_POLYS);
+	memcpy(m_polys, data.polys, sizeof(dtPolyRef) * m_npolys);
+
+	float dir[3];
+	dtVcopy(dir, moveDir);
+	dtBoundaryNormalize(dir);
+
+	m_nsegs = 0;
+	for (int i = 0; i < data.nedges; ++i)
+	{
+		const dtSharedBoundaryEdge& edge = data.edges[i];
+		float tseg = 0.0f;
+		const float distSqr = dtDistancePtSegSqr2D(pos, edge.v0, edge.v1, tseg);
+		if (distSqr > dtSqr(collisionQueryRange))
+			continue;
+		if (dtBoundaryOutsideHeightLimit(pos, edge.v0, edge.v1, tseg))
+			continue;
+		// Both sides on the path (single area visibility): not a wall for this agent.
+		if (dtBoundaryOnPath(path, npath, edge.p0) && dtBoundaryOnPath(path, npath, edge.p1))
+			continue;
+
+		const int segFlags = ignoreAtEnd ? dtBoundarySegmentFlags(endPos, edge.v0, edge.v1, collisionQueryRange) : 0;
+		float s[6];
+		dtVcopy(s, edge.v0);
+		dtVcopy(s + 3, edge.v1);
+		float closestPt[3];
+		float dirToSeg[3];
+		dtVlerp(closestPt, s, s + 3, tseg);
+		dtVsub(dirToSeg, closestPt, pos);
+		dtBoundaryNormalize(dirToSeg);
+		const float dseg = dtVdot2D(dirToSeg, dir);
+		addSegment(distSqr * ((1.0f - dseg) * 0.5f), s, segFlags);
 	}
 }
 

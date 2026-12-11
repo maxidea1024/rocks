@@ -45,6 +45,7 @@ LZ2도 UI 세션·Strata 세션과 맞춘 순서로 나눈다(2026-12-07 — 두
 - LZ3은 LZ2 뒤. LZ4는 LZ3과 병행할 수 있다(Localization 안).
 - LZ5의 에셋 판·쿠킹은 에셋 시스템·쿠킹 담당 세션과 함께 정한다.
 - LZ5의 편집 메타데이터 문구: 리플렉션 CU1a(engine-runtime c64d7c53d)가 표시 문자열 조회를 `Object/EditorDisplayText.h`(`FieldDisplayName`·`FieldHelpText`·`FieldCategoryText`)에 모았고 지금은 원문을 돌려준다. LZ5에서 이 함수들이 `Text`를 돌려주게 바꾼다. TextId 파생(6장 메타데이터 행)은 수집기와 byte 배치가 맞아야 하므로 현지화가 정한다. 키의 TypeId는 선언한 타입이다(상속 필드도 기반 타입 — EditorMetadata 1.3절). 원문은 필드 `editor->help`·`editor->category`, 타입 `TypeSchema::editor`, enum `EnumSchema::editor`에 있다.
+- LZ5 검토 목록에 LP1·LP2 허용 목록의 기준선 항목(LZ2d6 — LP1 238·LP2 70, 이유가 "baseline (LZ2d6)")을 더한다: 표시 문구인 것은 Text로 바꾸고 항목을 지우며, 아닌 것은 범주 이유로 고친다. 그 전에도 해당 API를 고치는 세션은 그 자리를 함께 가른다.
 - LZ6은 Sparks 세션의 EI 진행에 맞춘다(SparksLanguage 3.5절 개정이 먼저).
 
 ### 11.3 후속(이 설계의 단계 밖)

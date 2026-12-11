@@ -3307,6 +3307,226 @@ dtStatus dtNavMeshQuery::findLocalNeighbourhood(dtPolyRef startRef, const float*
 	return status;
 }
 
+// ROCKS: Unreal Engine wall collection (Docs/Design/Navigation 7.6, NV7a4).
+static bool dtWallEdgeInRadius(const dtMeshTile* tile, const dtPoly* poly, const int edge, const float* centerPos,
+							   const float radiusSqr)
+{
+	const float* va = &tile->verts[poly->verts[edge] * 3];
+	const float* vb = &tile->verts[poly->verts[(edge + 1) % poly->vertCount] * 3];
+	float tseg;
+	return dtDistancePtSegSqr2D(centerPos, va, vb, tseg) <= radiusSqr;
+}
+
+// ROCKS: stores an edge of ref0 as a wall; with a neighbour ref1 only the part of the edge both polygons share (the
+// neighbour edge projected on this edge and clipped to it). False when the result arrays are full.
+static bool dtStoreWallSegment(const dtNavMesh* nav, const dtMeshTile* tile, const dtPoly* poly, const int edge,
+							   const dtPolyRef ref0, const dtPolyRef ref1,
+							   float* resultWalls, dtPolyRef* resultRefs, int* resultCount, const int maxResult)
+{
+	if (*resultCount >= maxResult)
+		return false;
+
+	const float* va = &tile->verts[poly->verts[edge] * 3];
+	const float* vb = &tile->verts[poly->verts[(edge + 1) % poly->vertCount] * 3];
+	float* wall = &resultWalls[*resultCount * 6];
+	dtVcopy(wall, va);
+	dtVcopy(wall + 3, vb);
+	resultRefs[*resultCount * 2 + 0] = ref0;
+	resultRefs[*resultCount * 2 + 1] = ref1;
+	*resultCount += 1;
+
+	if (!ref1)
+		return true;
+
+	const dtMeshTile* neiTile = 0;
+	const dtPoly* neiPoly = 0;
+	nav->getTileAndPolyByRefUnsafe(ref1, &neiTile, &neiPoly);
+	int neiEdge = -1;
+	for (unsigned int i = neiPoly->firstLink; i != DT_NULL_LINK; i = neiTile->links[i].next)
+	{
+		if (neiTile->links[i].ref == ref0)
+		{
+			neiEdge = neiTile->links[i].edge;
+			break;
+		}
+	}
+
+	if (neiEdge < 0)
+		return true;
+
+	const float* va2 = &neiTile->verts[neiPoly->verts[neiEdge] * 3];
+	const float* vb2 = &neiTile->verts[neiPoly->verts[(neiEdge + 1) % neiPoly->vertCount] * 3];
+	float seg[3], diffA[3], diffB[3];
+	dtVsub(seg, vb, va);
+	dtVsub(diffA, va2, va);
+	dtVsub(diffB, vb2, va);
+	const float da = dtVdot(diffA, seg);
+	const float db = dtVdot(diffB, seg);
+	const float ds = dtVdot(seg, seg);
+	const float clip[2] = { dtMin(da, db), dtMax(da, db) };
+	for (int k = 0; k < 2; ++k)
+	{
+		if (clip[k] <= 0)
+			dtVcopy(wall + k * 3, va);
+		else if (clip[k] >= ds)
+			dtVcopy(wall + k * 3, vb);
+		else
+			dtVmad(wall + k * 3, va, seg, clip[k] / ds);
+	}
+
+	return true;
+}
+
+dtStatus dtNavMeshQuery::findWallsInNeighbourhood(dtPolyRef startRef, const float* centerPos, const float radius,
+												  const dtQueryFilter* filter,
+												  dtPolyRef* neiRefs, int* neiCount, const int maxNei,
+												  float* resultWalls, dtPolyRef* resultRefs, int* resultCount,
+												  const int maxResult) const
+{
+	dtAssert(m_nav);
+	dtAssert(m_tinyNodePool);
+
+	if (!neiCount || !resultCount)
+		return DT_FAILURE | DT_INVALID_PARAM;
+
+	*neiCount = 0;
+	*resultCount = 0;
+
+	if (!m_nav->isValidPolyRef(startRef) ||
+		!centerPos || !dtVisfinite(centerPos) ||
+		radius < 0 || !dtMathIsfinite(radius) ||
+		!filter || maxNei < 0 || maxResult < 0 ||
+		(maxNei > 0 && !neiRefs) || (maxResult > 0 && (!resultWalls || !resultRefs)))
+	{
+		return DT_FAILURE | DT_INVALID_PARAM;
+	}
+
+	static const int MAX_STACK = 48;
+	dtNode* stack[MAX_STACK];
+	int nstack = 0;
+
+	m_tinyNodePool->clear();
+
+	dtNode* startNode = m_tinyNodePool->getNode(startRef);
+	startNode->pidx = 0;
+	startNode->id = startRef;
+	startNode->flags = DT_NODE_CLOSED;
+	stack[nstack++] = startNode;
+
+	const float radiusSqr = dtSqr(radius);
+	dtStatus status = DT_SUCCESS;
+
+	int n = 0;
+	if (n < maxNei)
+		neiRefs[n++] = startRef;
+	else
+		status |= DT_BUFFER_TOO_SMALL;
+
+	while (nstack)
+	{
+		// Pop front.
+		dtNode* curNode = stack[0];
+		for (int i = 0; i < nstack - 1; ++i)
+			stack[i] = stack[i + 1];
+		nstack--;
+
+		const dtPolyRef curRef = curNode->id;
+		const dtMeshTile* curTile = 0;
+		const dtPoly* curPoly = 0;
+		m_nav->getTileAndPolyByRefUnsafe(curRef, &curTile, &curPoly);
+
+		for (unsigned int i = curPoly->firstLink; i != DT_NULL_LINK; i = curTile->links[i].next)
+		{
+			const dtLink* link = &curTile->links[i];
+			const dtPolyRef neighbourRef = link->ref;
+			if (!neighbourRef)
+			{
+				if (dtWallEdgeInRadius(curTile, curPoly, link->edge, centerPos, radiusSqr) &&
+					!dtStoreWallSegment(m_nav, curTile, curPoly, link->edge, curRef, 0,
+										resultWalls, resultRefs, resultCount, maxResult))
+					status |= DT_BUFFER_TOO_SMALL;
+				continue;
+			}
+
+			// Skip if cannot alloc more nodes (Unreal Engine: an excluded neighbour then gives no wall).
+			dtNode* neighbourNode = m_tinyNodePool->getNode(neighbourRef);
+			if (!neighbourNode)
+				continue;
+			// Skip visited.
+			if (neighbourNode->flags & DT_NODE_CLOSED)
+				continue;
+
+			const dtMeshTile* neighbourTile = 0;
+			const dtPoly* neighbourPoly = 0;
+			m_nav->getTileAndPolyByRefUnsafe(neighbourRef, &neighbourTile, &neighbourPoly);
+
+			// Skip off-mesh connections.
+			if (neighbourPoly->getType() != DT_POLYTYPE_GROUND)
+				continue;
+
+			// An excluded neighbour is a wall.
+			if (!filter->passFilter(neighbourRef, neighbourTile, neighbourPoly))
+			{
+				if (dtWallEdgeInRadius(curTile, curPoly, link->edge, centerPos, radiusSqr) &&
+					!dtStoreWallSegment(m_nav, curTile, curPoly, link->edge, curRef, neighbourRef,
+										resultWalls, resultRefs, resultCount, maxResult))
+					status |= DT_BUFFER_TOO_SMALL;
+				continue;
+			}
+
+			// Find edge and calc distance to the edge.
+			float va[3], vb[3];
+			if (dtStatusFailed(getPortalPoints(curRef, curPoly, curTile, neighbourRef, neighbourPoly, neighbourTile, va, vb)))
+				continue;
+
+			// If the circle is not touching the next polygon, skip it.
+			float tseg;
+			if (dtDistancePtSegSqr2D(centerPos, va, vb, tseg) > radiusSqr)
+				continue;
+
+			// Mark node visited before the queue check so the polygon is not visited again.
+			neighbourNode->flags |= DT_NODE_CLOSED;
+			neighbourNode->pidx = m_tinyNodePool->getNodeIdx(curNode);
+
+			if (n < maxNei)
+				neiRefs[n++] = neighbourRef;
+			else
+				status |= DT_BUFFER_TOO_SMALL;
+
+			if (nstack < MAX_STACK)
+				stack[nstack++] = neighbourNode;
+		}
+
+		// Hard edges: no neighbour, or an external edge without a link.
+		for (int j = 0; j < (int)curPoly->vertCount; ++j)
+		{
+			bool storeEdge = curPoly->neis[j] == 0;
+			if (curPoly->neis[j] & DT_EXT_LINK)
+			{
+				bool connected = false;
+				for (unsigned int k = curPoly->firstLink; k != DT_NULL_LINK; k = curTile->links[k].next)
+				{
+					if (curTile->links[k].edge == j)
+					{
+						connected = true;
+						break;
+					}
+				}
+
+				storeEdge = !connected;
+			}
+
+			if (storeEdge && dtWallEdgeInRadius(curTile, curPoly, j, centerPos, radiusSqr) &&
+				!dtStoreWallSegment(m_nav, curTile, curPoly, j, curRef, 0,
+									resultWalls, resultRefs, resultCount, maxResult))
+				status |= DT_BUFFER_TOO_SMALL;
+		}
+	}
+
+	*neiCount = n;
+	return status;
+}
+
 
 struct dtSegInterval
 {
