@@ -2,7 +2,7 @@
 // UE BasePassPixelShader.usf 투명 분기). 투명 블렌드(Translucent·Additive·Modulate·AlphaComposite)
 // 머티리얼만 컴파일하고 두 렌더 경로가 같이 쓴다(투명은 늘 forward). 색은 emissive + Forward+ 직접광
 // (UE TLM_SurfaceForwardShading)이고, 안개는 픽셀 위치에서 평가한다(UE Compute Fog Per Pixel — 공유
-// slot Fog, 안개 없는 view는 0 상수 = 투과율 1). 대기가 있으면 안개를 카메라 AP 위에 얹는다(28.5절 RS5d3 — UE
+// slot Fog, 안개 없는 view는 방향성 w −1인 0 상수 = 투과율 1). 대기가 있으면 안개를 카메라 AP 위에 얹는다(28.5절 RS5d3 — UE
 // GetAerialPerspectiveLuminanceTransmittanceWithFogOver, 공유 slot SkyAtmosphere와 MeshPass AP 볼륨). 출력·블렌드는
 // UE 식(BasePassPixelShader.usf:2319–2331, TranslucentRendering.cpp GetTranslucentBlendState)이다.
 

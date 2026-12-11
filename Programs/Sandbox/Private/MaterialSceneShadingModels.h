@@ -62,13 +62,16 @@ inline constexpr double ClearCoatNormalTangentBottom[3] = {0.35, -0.25, 0.9};
 
 // 장면 I(32.6.12절 RS9b1b4b — subsurface profile, TestContent) 큐브 순서다: profile A
 // (SP_SkinDefault — UE 기본값), profile B(SP_SkinCustom), profile 없음(기본 행 0), opacity 0.05인
-// profile A(문턱 이하 — DefaultLit). 네 머티리얼 모두 SubsurfaceProfile 모델에 base color
+// profile A(문턱 이하 — DefaultLit), opacity 1 반투명 profile A(M_ProfileTranslucent — 32.6.17절
+// RS9b2b3, 늘 forward 조명: Forward+ view 단일 lobe, Deferred view 이중 lobe·실제 base color,
+// GBuffer를 쓰지 않는다). 다섯 머티리얼 모두 SubsurfaceProfile 모델에 base color
 // SubsurfaceProfileCubeBaseColor·roughness 0.5다.
 inline constexpr rocks::uint32 SubsurfaceProfileCubeSkinDefault = 0;
 inline constexpr rocks::uint32 SubsurfaceProfileCubeSkinCustom = 1;
 inline constexpr rocks::uint32 SubsurfaceProfileCubeNone = 2;
 inline constexpr rocks::uint32 SubsurfaceProfileCubeBelowThreshold = 3;
-inline constexpr rocks::uint32 SubsurfaceProfileCubeCount = 4;
+inline constexpr rocks::uint32 SubsurfaceProfileCubeTranslucent = 4;
+inline constexpr rocks::uint32 SubsurfaceProfileCubeCount = 5;
 // 장면 I의 등록 profile 수(A·B)다.
 inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 2;
 inline constexpr double SubsurfaceProfileCubeBaseColor[3] = {0.7, 0.6, 0.5};
@@ -77,6 +80,7 @@ inline constexpr double SubsurfaceProfileCubeRoughness = 0.5;
 // 반올림이 장치마다 다를 수 있다: D3D 허용 0.6 ULP, 하드웨어 D3D12·D3D11·Vulkan은 127.5 → 127).
 inline constexpr double SubsurfaceProfileCubeOpacity = 0.6;
 inline constexpr double SubsurfaceProfileCubeThresholdOpacity = 0.05;
+inline constexpr double SubsurfaceProfileCubeTranslucentOpacity = 1.0;
 // 장면 I가 렌더러에 직접 주는 atlas 표본 채널이다(32.6.12절 — 월드가 없는 화면은 설정을 읽지
 // 않는다; UE r.SSProfilesSamplingChannelSelection 기본 1).
 inline constexpr rocks::render::SubsurfaceSamplingChannel SubsurfaceProfileSceneChannel =
@@ -226,10 +230,15 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
 rocks::uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept;
 
 // 큐브가 GBuffer D 모델 머티리얼인가다(D를 받지 않는 형식에서는 Deferred view가 그리지 않는다).
-// 장면 G는 D 모델 넷, 장면 H·I는 모든 큐브다(장면 I의 문턱 큐브도 SubsurfaceProfile 머티리얼이라
-// 그리기 판정은 머티리얼 모델로 한다 — 픽셀의 DefaultLit 전환은 셰이더가 한다).
+// 장면 G는 D 모델 넷, 장면 H는 모든 큐브, 장면 I는 반투명 큐브 밖의 모든 큐브다(장면 I의 문턱
+// 큐브도 SubsurfaceProfile 머티리얼이라 그리기 판정은 머티리얼 모델로 한다 — 픽셀의 DefaultLit
+// 전환은 셰이더가 한다).
 bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run,
                                   rocks::uint32 cube) noexcept;
+
+// 큐브가 반투명(GBuffer를 쓰지 않고 두 경로 모두 forward 조명)인가다(장면 I
+// SubsurfaceProfileCubeTranslucent).
+bool ShadingModelCubeTranslucent(const ShadingModelSceneReadback& run, rocks::uint32 cube) noexcept;
 
 // 장면 이름이다("scene G"·"scene H"·"scene I").
 const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept;

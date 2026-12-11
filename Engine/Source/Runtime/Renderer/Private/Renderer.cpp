@@ -762,7 +762,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     // height fog view 상수(28.2절 RS5a — 방향성 광원은 view 첫 directional)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     result.fog = fog.present;
-    result.fogConstants = HeightFogConstants{};
+    result.fogConstants = NoHeightFogConstants();
     if (fog.present) {
         const RenderLightDesc* sun = result.lights.directional.IsEmpty()
                                          ? nullptr

@@ -18,6 +18,7 @@
 #include <RenderBase/UtilityShaderTypes.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/HeightFog.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
@@ -2183,7 +2184,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
             }
 
             const ViewConstants noView{};
-            const HeightFogConstants noFog{};
+            const HeightFogConstants noFog = NoHeightFogConstants();
             const SkyAtmosphereConstants noAtmosphere{};
             if (auto set = buffers.skyCaptureView->SetStruct(noView); !set) {
                 return set;
@@ -4658,8 +4659,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyAerialPerspective = empty.Value();
         }
 
-        // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는 0 상수)이다. 투명
-        // pass용으로 SkyAtmosphere도 묶는다.
+        // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는
+        // NoHeightFogConstants)이다. 투명 pass용으로 SkyAtmosphere도 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
         if (drawMaterials && (view.fog || translucentDraws)) {
             auto fogBlock = FogConstantBlock(buffers, viewIndex);
