@@ -5,14 +5,19 @@
 #include <UiWidget/Controls/ButtonWidget.generated.h>
 #include <UiWidget/Controls/ImageWidget.generated.h>
 #include <UiWidget/Core/UserWidget.generated.h>
+#include <UiWidget/Effects/BackgroundBlurWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiWidget/Layout/OverlayWidget.generated.h>
+#include <UiWidget/Layout/SizeBoxWidget.generated.h>
 #include <UiWidget/Layout/SpacerWidget.generated.h>
 #include <UiWidget/Scrolling/ScrollBoxWidget.generated.h>
 #include <UiWidget/Text/EditableTextBoxWidget.generated.h>
 #include <UiWidget/Text/EditableTextWidget.generated.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
 #include <UiWidget/Window/WindowTitleBarAreaWidget.generated.h>
+#include <UiCore/PaintList.h>
+#include <UiFramework/Effects/BackgroundBlur.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Scrolling/ScrollView.h>
 
 namespace rocks::ui {
@@ -314,6 +319,111 @@ TEST(UiWidget_OverrideTogglesSurviveRebuild) {
     REQUIRE(third);
     CHECK(StaticElementCast<ScrollView>(*third.Value()).GetScrollBarPlacement() == policy);
     scroll->ReleaseElements();
+}
+
+// SizeBox 너비·높이 재정의는 토글과 값으로 나뉜다(UiToolkit 46.4절 WM3 — UE
+// bOverride_WidthOverride). 0도 재정의 값이고, Clear는 토글만 끄며, 다시 만든 Element도 토글을
+// 따른다.
+TEST(UiWidget_SizeBoxOverrideTogglesSurviveRebuild) {
+    DefaultsBench bench;
+    REQUIRE(bench.registered);
+    const auto access = bench.objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    REQUIRE(bench.Begin());
+    const ObjectHandle boxId = bench.Make(GeneratedType<SizeBoxWidget>::Id(), "Sized");
+    REQUIRE(!boxId.IsNull());
+    auto boxRef = bench.objects.ResolveForWrite<SizeBoxWidget>(access, boxId);
+    REQUIRE(boxRef);
+    auto* box = boxRef.Value().Get().Value();
+    REQUIRE(box->SetMinimumSize({5, 7}));
+    const auto desired = [](const SharedPtr<Element>& element) noexcept {
+        return StaticElementCast<SizeBox>(*element).ComputeDesiredSize(0);
+    };
+
+    auto first = box->TakeElement(bench.objects);
+    REQUIRE(first);
+    CHECK(desired(first.Value()) == Vec2(5, 7));
+    REQUIRE(box->SetWidthOverride(30));
+    REQUIRE(box->SetHeightOverride(0));
+    CHECK(desired(first.Value()) == Vec2(30, 7));
+    CHECK(!box->SetWidthOverride(-1));
+    box->ReleaseElements();
+
+    auto second = box->TakeElement(bench.objects);
+    REQUIRE(second);
+    CHECK(desired(second.Value()) == Vec2(30, 7));
+    box->ClearWidthOverride();
+    box->ClearHeightOverride();
+    CHECK(desired(second.Value()) == Vec2(5, 7));
+    box->ReleaseElements();
+
+    auto third = box->TakeElement(bench.objects);
+    REQUIRE(third);
+    CHECK(desired(third.Value()) == Vec2(5, 7));
+    box->ReleaseElements();
+}
+
+// BackgroundBlur 반경은 고정 토글과 값으로 나뉜다(EditorMetadata 5.37절 — UE
+// bOverrideAutoRadiusCalculation). 고정을 끄면 Element는 자동 커널을 받고 값은 남는다.
+TEST(UiWidget_BackgroundBlurRadiusToggleSurvivesRebuild) {
+    DefaultsBench bench;
+    REQUIRE(bench.registered);
+    const auto access = bench.objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    REQUIRE(bench.Begin());
+    const ObjectHandle blurId = bench.Make(GeneratedType<BackgroundBlurWidget>::Id(), "Blur");
+    REQUIRE(!blurId.IsNull());
+    auto blurRef = bench.objects.ResolveForWrite<BackgroundBlurWidget>(access, blurId);
+    REQUIRE(blurRef);
+    auto* blur = blurRef.Value().Get().Value();
+    REQUIRE(blur->SetStrength(4));
+    const auto kernel = [&bench](const SharedPtr<Element>& element) noexcept {
+        PaintList list(bench.allocator);
+        if (!element->Arrange(Geometry::Root(DefaultsScreenSize, {})) || !element->Paint(list, 0) ||
+            list.Boxes().Size() != 1) {
+            return MaxBlurKernelSize + 1;
+        }
+
+        return list.Boxes()[0].blurKernel;
+    };
+
+    auto first = blur->TakeElement(bench.objects);
+    REQUIRE(first);
+    CHECK(kernel(first.Value()) == AutoBlurKernelSize);
+    CHECK(!blur->IsBlurRadiusOverridden());
+    // 경계값은 받는다.
+    REQUIRE(blur->SetBlurRadius(0));
+    CHECK(kernel(first.Value()) == 0);
+    REQUIRE(blur->SetBlurRadius(MaxBlurKernelSize));
+    CHECK(kernel(first.Value()) == MaxBlurKernelSize);
+    REQUIRE(blur->SetBlurRadius(9));
+    CHECK(kernel(first.Value()) == 9);
+    CHECK(blur->IsBlurRadiusOverridden());
+    // 범위 밖은 거부하고 값·토글을 그대로 둔다.
+    CHECK(!blur->SetBlurRadius(AutoBlurKernelSize));
+    CHECK(!blur->SetBlurRadius(MaxBlurKernelSize + 1));
+    CHECK(blur->BlurRadius() == 9);
+    CHECK(blur->IsBlurRadiusOverridden());
+    CHECK(kernel(first.Value()) == 9);
+    blur->ReleaseElements();
+
+    auto second = blur->TakeElement(bench.objects);
+    REQUIRE(second);
+    CHECK(kernel(second.Value()) == 9);
+    blur->UseAutoBlurRadius();
+    CHECK(kernel(second.Value()) == AutoBlurKernelSize);
+    // 토글만 끄고 값은 남긴다.
+    CHECK(!blur->IsBlurRadiusOverridden());
+    CHECK(blur->BlurRadius() == 9);
+    blur->ReleaseElements();
+
+    // 꺼진 토글에 값 9가 남은 상태로 다시 만들어도 자동이다.
+    auto third = blur->TakeElement(bench.objects);
+    REQUIRE(third);
+    CHECK(kernel(third.Value()) == AutoBlurKernelSize);
+    REQUIRE(blur->SetBlurRadius(blur->BlurRadius()));
+    CHECK(kernel(third.Value()) == 9);
+    blur->ReleaseElements();
 }
 
 } // namespace rocks::ui

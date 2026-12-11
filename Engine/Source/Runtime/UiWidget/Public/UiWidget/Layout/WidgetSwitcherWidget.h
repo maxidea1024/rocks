@@ -23,7 +23,9 @@ protected:
 
 private:
     ROCKS_NATIVE() MulticastDelegate<void(uint32)> changed_;
-    ROCKS_PROPERTY(ReadOnly, Name = "activeIndex") uint32 activeIndex_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "activeIndex", Edit, Category = "Switcher",
+                   DisplayName = "Active Widget Index")
+    uint32 activeIndex_ = 0;
 };
 
 } // namespace rocks::ui

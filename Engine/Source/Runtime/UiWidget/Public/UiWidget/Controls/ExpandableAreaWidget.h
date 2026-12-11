@@ -33,7 +33,9 @@ protected:
 private:
     Result<ObjectHandle> AddSection(ObjectRegistry& objects, ObjectHandle child,
                                     bool header) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "expanded", Notify) bool expanded_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "expanded", Notify, Edit, Category = "Expansion",
+                   DisplayName = "Is Expanded")
+    bool expanded_ = false;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "expansionChanged", Params = "expanded")
     Event<bool> changed_;
 };

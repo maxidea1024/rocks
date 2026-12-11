@@ -25,6 +25,7 @@
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -56,7 +57,7 @@ constexpr TextLiteral OutputLogCategoryFiltersLabel =
     Loc("ToolElements.OutputLog.CategoryFilters", "Category Filters");
 constexpr TextLiteral OutputLogShowAllLabel = Loc("ToolElements.OutputLog.ShowAll", "Show All");
 // 행 메뉴 문구다(UE "Copy"·"Select All"·"Clear Log" — 1636행).
-constexpr TextLiteral OutputLogCopyLabel = Loc("ToolElements.OutputLog.Copy", "Copy");
+constexpr TextLiteral OutputLogCopyLabel = ui::CommonText::Copy;
 constexpr TextLiteral OutputLogSelectAllLabel =
     Loc("ToolElements.OutputLog.SelectAll", "Select All");
 constexpr TextLiteral OutputLogClearLabel = Loc("ToolElements.OutputLog.Clear", "Clear Log");

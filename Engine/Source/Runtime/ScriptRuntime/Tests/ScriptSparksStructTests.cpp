@@ -14,6 +14,7 @@
 #include <Object/PropertyPath.h>
 #include <Object/RuntimeTypeOps.h>
 #include <ObjectSerialization/ObjectGraph.h>
+#include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
@@ -27,6 +28,7 @@
 // 원소·그래프 왕복·해제를 본다. 거부: 멤버 ID 발급 대기(쓰는 필드가 사유와 함께), TYPE 배치와 host
 // 형태 불일치, 기본값 함수 없음·다른 모양, 컨테이너를 거친 자기 참조(f8e3e3까지 건너뜀).
 // EI2f8e3e2: 상자 멤버(`Array`·`Set`·`Map`·`T?`·`S?` — ScriptSparksStructs_BoxedMembers).
+// EI5g1(23장 27.3절): 수학 Optional 멤버(ScriptSparksStructs_OptionalMathMembers).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -1474,6 +1476,261 @@ TEST(ScriptSparksStructs_SelfReference) {
             "Loop.spark", LoopManifest);
         CHECK(module == nullptr);
         CHECK(Contains(compiled.FirstDiagnostic(), "leads back to 'Loop' without end"));
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr StringView ProbeProgram = R"(struct Probe {
+    var Spot: vec3? = vec3(1.0, 2.0, 3.0);
+    var Pose: Transform?;
+    var Tint: Color?;
+    var Count: int32 = 4;
+}
+
+class Prober : CallTarget {
+    @save var Held = Probe();
+
+    fn Place(x: float) {
+        Held.Spot = vec3(x, 8.0, 9.0);
+        Held.Pose = Transform(Location: vec3(4.0, 5.0, 6.0));
+        Held.Tint = Color(R: 0.5, A: 1.0);
+    }
+
+    fn Clear() {
+        Held.Spot = null;
+        Held.Pose = null;
+    }
+
+    fn SpotX(): float {
+        if (let s = Held.Spot) {
+            return s.X;
+        }
+
+        return -1.0;
+    }
+
+    fn PoseY(): float {
+        if (let p = Held.Pose) {
+            return p.Location.Y;
+        }
+
+        return -1.0;
+    }
+}
+)";
+
+constexpr StringView ProbeManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Probes.Probe", "id": "00000000000000000000000000000c01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Probes.Prober", "id": "00000000000000000000000000000c02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Probes.Probe.Spot", "id": "00000000000000000000000000000c11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Probes.Probe.Pose", "id": "00000000000000000000000000000c12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Probes.Probe.Tint", "id": "00000000000000000000000000000c13", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Probes.Probe.Count", "id": "00000000000000000000000000000c14", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Probes.Prober.Held", "id": "00000000000000000000000000000c21", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId ProbeType{0, 0xc01};
+constexpr TypeId ProberType{0, 0xc02};
+constexpr Guid ProbeSpotId{0, 0xc11};
+constexpr Guid ProbePoseId{0, 0xc12};
+constexpr Guid ProbeTintId{0, 0xc13};
+constexpr Guid ProbeCountId{0, 0xc14};
+constexpr Guid ProbeHeldId{0, 0xc21};
+
+FieldValue RealOf(Allocator& allocator, double value) noexcept {
+    FieldValue out(allocator);
+    out.kind = ValueKind::Float64;
+    out.float64 = value;
+    return out;
+}
+
+} // namespace
+
+// Sparks struct의 수학 Optional 멤버(23장 27.3절 EI5g1): 등록 형식, 엔진 기본 생성 = SL
+// 초기값(있음· 없음), 필드 캡처, VM 쓰기(있음 — Emplace·잎, 없음 — Reset) → 엔진, 엔진 경로
+// 쓰기(잎·Reset· Emplace) → VM, 비유한 성분 거부와 값 유지, 그래프 왕복(없음 유지)과 로드 객체 VM.
+TEST(ScriptSparksStructs_OptionalMathMembers) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 41});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), ProbeProgram, "Probes.spark", ProbeManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        if (!linked) {
+            FailWith("link", reason.View());
+        }
+
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        const Guid x = MemberOf(types, TypeIdOf<Vec3d>(), "x");
+        const Guid y = MemberOf(types, TypeIdOf<Vec3d>(), "y");
+        const Guid red = MemberOf(types, TypeIdOf<LinearColor>(), "r");
+        const Guid translation = MemberOf(types, TypeIdOf<Transform>(), "translation");
+        REQUIRE(x != Guid{});
+        REQUIRE(red != Guid{});
+        REQUIRE(translation != Guid{});
+        PathStep steps[4];
+        FieldValue read(allocator);
+        const auto isSet = [&](const PathTarget& target, PropertyPath path) noexcept {
+            auto set = PathIsOptionalSet(registry, access, target, path);
+            return set && set.Value();
+        };
+        {
+            // 멤버 형식: Optional의 내부는 수학 미러의 double 판 엔진 struct(Color는 LinearColor).
+            auto probe = types.AcquireValueType(ProbeType, TypeKind::Struct);
+            REQUIRE(probe);
+            const Span<const FieldSchema> fields = probe.Value().Schema().fields;
+            REQUIRE(fields.Size() == 4);
+            CHECK(fields[0].id == ProbeSpotId && fields[0].value.kind == ValueKind::Optional &&
+                  fields[0].element.type == TypeIdOf<Vec3d>());
+            CHECK(fields[1].value.kind == ValueKind::Optional &&
+                  fields[1].element.type == TypeIdOf<Transform>());
+            CHECK(fields[2].value.kind == ValueKind::Optional &&
+                  fields[2].element.type == TypeIdOf<LinearColor>());
+
+            // 엔진 기본 생성은 SL 초기값이다(Spot 있음, Pose·Tint 없음).
+            const RuntimeStructOps& ops = probe.Value().Struct().StructOps();
+            auto storage = allocator.Allocate(ops.size, ops.alignment);
+            REQUIRE(storage);
+            REQUIRE(rocks::detail::ConstructValue(ops, storage.Value(), allocator));
+            const PathTarget target = PathTarget::Value(probe.Value(), probe.Value().Struct(),
+                                                        storage.Value(), allocator);
+            CHECK(isSet(target, MemberPath(steps, {ProbeSpotId})));
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {ProbeSpotId, y}), read));
+            CHECK(read.float64 == 2.0);
+            CHECK(!isSet(target, MemberPath(steps, {ProbePoseId})));
+            CHECK(!isSet(target, MemberPath(steps, {ProbeTintId})));
+            REQUIRE(PathRead(registry, access, target, MemberPath(steps, {ProbeCountId}), read));
+            CHECK(read.signedInteger == 4);
+            ops.destroy(storage.Value());
+            static_cast<void>(allocator.Deallocate(storage.Value()));
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, ProberType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const PathTarget target = PathTarget(handle);
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](uint32 at, StringView method,
+                                  Span<const uint64> scalars) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Prober.").Append(method);
+                auto called = runtime.Session().Call(
+                    at, *linked.Value(), FunctionNamed(*module, qualified.View()), scalars, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&]() noexcept {
+                return platform::BitCast<double>(runtime.Session().Execution().ReturnedSlots()[0]);
+            };
+
+            // 캡처: VM 초기값의 있음·없음이 엔진에 보인다.
+            REQUIRE(PathRead(registry, access, target,
+                             MemberPath(steps, {ProbeHeldId, ProbeSpotId, x}), read));
+            CHECK(read.float64 == 1.0);
+            CHECK(!isSet(target, MemberPath(steps, {ProbeHeldId, ProbePoseId})));
+
+            // VM 쓰기 → 엔진: 있음은 Emplace·잎, 좁은 미러(Color)는 float 잎.
+            const uint64 five[] = {platform::BitCast<uint64>(5.0)};
+            REQUIRE(call(instance, "Place", five));
+            runtime.FlushFieldWrites();
+            REQUIRE(PathRead(registry, access, target,
+                             MemberPath(steps, {ProbeHeldId, ProbeSpotId, x}), read));
+            CHECK(read.float64 == 5.0);
+            REQUIRE(PathRead(registry, access, target,
+                             MemberPath(steps, {ProbeHeldId, ProbeSpotId, y}), read));
+            CHECK(read.float64 == 8.0);
+            REQUIRE(PathRead(registry, access, target,
+                             MemberPath(steps, {ProbeHeldId, ProbePoseId, translation, y}), read));
+            CHECK(read.float64 == 5.0);
+            REQUIRE(PathRead(registry, access, target,
+                             MemberPath(steps, {ProbeHeldId, ProbeTintId, red}), read));
+            CHECK(read.float32 == 0.5f);
+
+            // VM 없음 → 엔진 Reset.
+            REQUIRE(call(instance, "Clear", {}));
+            runtime.FlushFieldWrites();
+            CHECK(!isSet(target, MemberPath(steps, {ProbeHeldId, ProbeSpotId})));
+            CHECK(!isSet(target, MemberPath(steps, {ProbeHeldId, ProbePoseId})));
+            CHECK(isSet(target, MemberPath(steps, {ProbeHeldId, ProbeTintId})));
+
+            // 엔진 경로 쓰기 → VM: Emplace(성분 0), 잎 쓰기, Reset.
+            REQUIRE(PathEmplaceOptional(registry, access, target,
+                                        MemberPath(steps, {ProbeHeldId, ProbeSpotId})));
+            REQUIRE(call(instance, "SpotX", {}));
+            CHECK(returned() == 0.0);
+            REQUIRE(PathWrite(registry, access, target,
+                              MemberPath(steps, {ProbeHeldId, ProbeSpotId, x}),
+                              RealOf(allocator, 6.0)));
+            REQUIRE(call(instance, "SpotX", {}));
+            CHECK(returned() == 6.0);
+
+            // 비유한 성분은 VM에 넣지 않는다(값 유지).
+            const double nan = platform::BitCast<double>(uint64{0x7ff8000000000000});
+            CHECK(!PathWrite(registry, access, target,
+                             MemberPath(steps, {ProbeHeldId, ProbeSpotId, x}),
+                             RealOf(allocator, nan)));
+            REQUIRE(call(instance, "SpotX", {}));
+            CHECK(returned() == 6.0);
+            REQUIRE(PathResetOptional(registry, access, target,
+                                      MemberPath(steps, {ProbeHeldId, ProbeSpotId})));
+            REQUIRE(call(instance, "SpotX", {}));
+            CHECK(returned() == -1.0);
+
+            // 그래프 왕복: 있음 값과 없음이 남고, 로드한 객체의 VM도 잇는다.
+            const uint64 seven[] = {platform::BitCast<uint64>(7.0)};
+            REQUIRE(call(instance, "Place", seven));
+            runtime.FlushFieldWrites();
+            REQUIRE(PathResetOptional(registry, access, target,
+                                      MemberPath(steps, {ProbeHeldId, ProbePoseId})));
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const PathTarget copy = PathTarget(loaded.Value().Handle());
+                REQUIRE(PathRead(registry, access, copy,
+                                 MemberPath(steps, {ProbeHeldId, ProbeSpotId, x}), read));
+                CHECK(read.float64 == 7.0);
+                CHECK(!isSet(copy, MemberPath(steps, {ProbeHeldId, ProbePoseId})));
+                CHECK(isSet(copy, MemberPath(steps, {ProbeHeldId, ProbeTintId})));
+                const uint32 copied =
+                    runtime.Session().Find(runtime.Host().ToVm(loaded.Value().Handle()).Value());
+                REQUIRE(copied != sparks::NoBytecodeIndex);
+                REQUIRE(call(copied, "SpotX", {}));
+                CHECK(returned() == 7.0);
+                REQUIRE(call(copied, "PoseY", {}));
+                CHECK(returned() == -1.0);
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
     }
 
     REQUIRE(registration.Unregister());

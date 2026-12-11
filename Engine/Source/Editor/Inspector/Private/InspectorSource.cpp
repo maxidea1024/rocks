@@ -440,7 +440,8 @@ void InspectorSource::ReadValues() noexcept {
         WarnReadFailure(*firstFailed, firstError, failed);
     }
 
-    // 기본값 다름이다(29장 ST6c2 세부 4).
+    // 행 hook 상태(31장 세부 14 c1)와 기본값 다름이다(29장 ST6c2 세부 4).
+    ReadEditGate();
     ReadDefaults();
 }
 
@@ -563,8 +564,8 @@ void InspectorSource::ReadOne(InspectorNode& node) noexcept {
 
 bool InspectorSource::CanWrite(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    return node != nullptr && IsValueNode(*node) && commands_ != nullptr && !node->readOnly &&
-           !node->unreadable;
+    return node != nullptr && IsValueNode(*node) && commands_ != nullptr &&
+           !IsReadOnlyNode(*node) && !node->unreadable;
 }
 
 Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
@@ -577,7 +578,7 @@ Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
         return Result<InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || node->readOnly || node->unreadable) {
+    if (commands_ == nullptr || IsReadOnlyNode(*node) || node->unreadable) {
         return Result<InspectorNode*>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -815,7 +816,7 @@ Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
         return Result<CommandResult>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || parent->readOnly) {
+    if (commands_ == nullptr || IsReadOnlyNode(*parent)) {
         return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
     }
 
@@ -1039,6 +1040,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     out.displayName = node->displayName.View();
     out.internalName = node->internalName;
     out.toolTip = node->toolTip;
+    out.toolTipNote = &node->gateNote;
     out.valueText = node->valueText.View();
     out.undetermined = node->undetermined;
     out.differsFromDefault = node->differs;
@@ -1058,7 +1060,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
 
     // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3). Set 원소
     // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
-    out.readOnly = node->readOnly || node->unreadable || commands_ == nullptr;
+    out.readOnly = IsReadOnlyNode(*node) || node->unreadable || commands_ == nullptr;
     out.valueWidth =
         ValueWidthOf(*node, editors_ != nullptr && editors_->Find(node->value) != nullptr);
     return true;

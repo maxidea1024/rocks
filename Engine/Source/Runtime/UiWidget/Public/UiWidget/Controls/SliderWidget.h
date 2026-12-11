@@ -37,18 +37,36 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify) float value_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "minimum") float minimum_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "maximum") float maximum_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "step") float step_ = 0.01f;
-    ROCKS_PROPERTY(ReadOnly, Name = "orientation")
+    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify, Edit, Category = "Appearance", SliderMin = 0,
+                   SliderMax = 1)
+    float value_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "minimum", Edit, Category = "Appearance",
+                   DisplayName = "Min Value")
+    float minimum_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "maximum", Edit, Category = "Appearance",
+                   DisplayName = "Max Value")
+    float maximum_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "step", Edit, Category = "Appearance",
+                   DisplayName = "Step Size", Min = 0, ExclusiveMin, SliderMax = 1)
+    float step_ = 0.01f;
+    ROCKS_PROPERTY(ReadOnly, Name = "orientation", Edit, Category = "Appearance")
     WidgetOrientation orientation_ = WidgetOrientation::Horizontal;
-    ROCKS_PROPERTY(ReadOnly, Name = "snapToStep") bool snapToStep_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "locked") bool locked_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "indentHandle") bool indentHandle_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "barTint") LinearColor barTint_ { 1, 1, 1, 1 };
-    ROCKS_PROPERTY(ReadOnly, Name = "handleTint") LinearColor handleTint_ { 1, 1, 1, 1 };
-    ROCKS_PROPERTY(ReadOnly, Name = "requiresControllerLock") bool requiresControllerLock_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "snapToStep", Edit, Category = "Appearance", Advanced,
+                   DisplayName = "Mouse Uses Step")
+    bool snapToStep_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "locked", Edit, Category = "Appearance", Advanced)
+    bool locked_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "indentHandle", Edit, Category = "Appearance", Advanced)
+    bool indentHandle_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "barTint", Edit, Category = "Appearance",
+                   DisplayName = "Slider Bar Color")
+    LinearColor barTint_{1, 1, 1, 1};
+    ROCKS_PROPERTY(ReadOnly, Name = "handleTint", Edit, Category = "Appearance",
+                   DisplayName = "Slider Handle Color")
+    LinearColor handleTint_{1, 1, 1, 1};
+    ROCKS_PROPERTY(ReadOnly, Name = "requiresControllerLock", Edit, Category = "Appearance",
+                   Advanced)
+    bool requiresControllerLock_ = true;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "controllerCaptureBegin")
     Event<> controllerBegin_;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "controllerCaptureEnd")

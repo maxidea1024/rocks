@@ -113,6 +113,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::BackgroundBlurWidget::overrideBlurRadius_",
+      "id": "68af9f8c81044136842b986cb2c9f4ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::BackgroundBlurWidget::strength_",
       "id": "4833737c7572435b97ccd89bd1cdcaf5",
       "aliases": [],
@@ -1727,6 +1734,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::SizeBoxWidget::overrideHeight_",
+      "id": "67f95f6af2754988b8e0977c1eb42c8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SizeBoxWidget::overrideWidth_",
+      "id": "de6f6fc6e38f41c69ef5ff2302e56ab4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::SizeBoxWidget::widthOverride_",
       "id": "009b47357c224fdea8c6f94fb75b9074",
       "aliases": [],
@@ -2189,7 +2210,7 @@
       "name": "rocks::ui::TextLayoutWidget::clipText_",
       "id": "b43ae69522ac4d03875f2b97022c8cb9",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",

@@ -8,6 +8,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
+#include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <ToolElements/ToolElementsLog.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -22,6 +23,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::ui {
 
@@ -43,6 +45,21 @@ SplitterStyle GridSplitterStyle() noexcept {
             .hitSize = PropertyGridSplitterHitSize};
 }
 
+// 행 툴팁 글이다: 도움말, 빈 줄, 원본 안내(Docs/Design/RocksStrata 31장 세부 14 c1). 안내가 없으면
+// 도움말만, 도움말이 없으면 안내만이다.
+Text RowToolTipText(const PropertyGridItem& data) noexcept {
+    if (data.toolTipNote == nullptr || data.toolTipNote->IsEmpty()) {
+        return Text::FromValue(data.toolTip);
+    }
+
+    if (data.toolTip.IsEmpty()) {
+        return data.toolTipNote->Clone();
+    }
+
+    return Text::Format(PropertyGridToolTipWithNote,
+                        {{"ToolTip", Text::FromValue(data.toolTip)}, {"Note", *data.toolTipNote}});
+}
+
 // 컨테이너 종류마다의 원소 수 서식이다(UE SPropertyEditorArray).
 TextLiteral ContainerCountFormat(PropertyGridContainerKind kind) noexcept {
     switch (kind) {
@@ -59,9 +76,8 @@ TextLiteral ContainerCountFormat(PropertyGridContainerKind kind) noexcept {
 
 // 배열 원소 메뉴 글자다(UE PropertyEditorModule 원소 메뉴).
 constexpr TextLiteral GridElementInsert = Loc("ToolElements.PropertyGrid.Insert", "Insert");
-constexpr TextLiteral GridElementDelete = Loc("ToolElements.PropertyGrid.Delete", "Delete");
-constexpr TextLiteral GridElementDuplicate =
-    Loc("ToolElements.PropertyGrid.Duplicate", "Duplicate");
+constexpr TextLiteral GridElementDelete = ui::CommonText::Delete;
+constexpr TextLiteral GridElementDuplicate = ui::CommonText::Duplicate;
 // 원소 이름의 대괄호는 번역하지 않는다.
 constexpr TextLiteral GridIndexOpen = Invariant("[");
 constexpr TextLiteral GridIndexClose = Invariant("]");
@@ -749,7 +765,7 @@ Result<void> PropertyGridPropertyRow::ApplyState(const PropertyGridItem& data) n
         // 툴팁은 서술마다 다시 단다(글자는 Element가 복사한다 — 원본 글자 수명과 무관).
         if (grid_) {
             if (auto tip = SetTextToolTip(*nameElement_, grid_->GridAllocator(),
-                                          grid_->SharedShaper(), Text::FromValue(data.toolTip));
+                                          grid_->SharedShaper(), RowToolTipText(data));
                 !tip) {
                 return tip;
             }

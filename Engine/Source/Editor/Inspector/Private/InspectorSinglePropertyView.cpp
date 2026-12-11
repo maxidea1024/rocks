@@ -67,6 +67,7 @@ InspectorSinglePropertyView::Initialize(const InspectorSinglePropertyArgs& args)
                                                               .fontSize = InspectorValueFontSize});
     source_->SetPlatform(platform_);
     source_->SetPreferences(args.preferences);
+    source_->SetEditGate(args.editGate);
     nameOverride_ = args.name.Clone();
     namePlacement_ = args.namePlacement;
     showReset_ = args.showReset;

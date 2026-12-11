@@ -70,6 +70,9 @@ public:
             return Result<void>::Failure(ErrorCode::NotFound);
         }
 
+        // 쓰기·재시작 알림이 셸 알림 목록과 재시작 요청을 쓴다(31장 세부 14 c3).
+        sessions_.SetShellServices(&shell_->Notifications(), &shell_->Extensions());
+
         for (usize index = 0; index < SettingsPanelCount; ++index) {
             const SettingsPanelInfo& info = SettingsPanelInfos[index];
             auto token = shell_->Extensions().RegisterPanel(
@@ -81,6 +84,19 @@ public:
                                    return MakePanel(panelContext, index);
                                })},
                  .lease = context.Lease(),
+                 // 셸 self-test가 패널을 열어 부르고 닫는다(31장 세부 15).
+                 .selfCheck = PanelSelfCheck::CreateLambda(
+                     [this](ui::Element& content, const PanelSelfCheckContext& check) noexcept {
+                         auto* panel = ui::ElementCast<SettingsPanel>(&content);
+                         if (panel == nullptr) {
+                             Log::Error(LogSettingsEditor,
+                                        "Shell self-test check failed: the settings panel content "
+                                        "is a settings panel");
+                             return false;
+                         }
+
+                         return panel->SelfCheck(check, shell_->Menus());
+                     }),
                  .openOnRegister = false});
             if (!token) {
                 Log::Error(LogSettingsEditor,
@@ -111,6 +127,7 @@ public:
         }
 
         sessions_.Shutdown();
+        sessions_.SetShellServices(nullptr, nullptr);
     }
 
     SettingsSections& Sections() noexcept override {

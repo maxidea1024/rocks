@@ -23,7 +23,8 @@ namespace {
 // 다시 고정했다, 2026-11-29 GetterWidget·GetterWidgetChild 추가, 2026-12-01 EditTarget·
 // EditTargetChild·EditHider 추가, 2026-12-02 콘텐츠 해시 BLAKE3 전환으로 다시 고정, 같은 날
 // ScoreKeeper·ScoreKeeperChild 추가, 2026-12-04 ResultTarget·SoftTarget·MathTarget·StructTarget·
-// OptionalTarget·LinkTarget·ContainerTarget 추가, 2026-12-07 SkipHolder 추가 — Prefab PF2b).
+// OptionalTarget·LinkTarget·ContainerTarget 추가, 2026-12-07 SkipHolder 추가 — Prefab PF2b,
+// 2026-12-11 CaptionTarget 추가).
 constexpr const char* GoldenLines[] = {
     "030270f0-1ebf-46a8-8fe9-b961b318b41b present "
     "6cf3a0dccaaa56dbb293b53edbfee752d2c550892e06609eef2c4cdfe2fadbe7 "
@@ -186,6 +187,9 @@ constexpr const char* GoldenLines[] = {
     "7c2323a8-6560-4b78-a3d9-871987d14b23 present "
     "ff5aa39cda6092c3c17086d5d22c39e5c3f41c6d1f01c8948a9d68c27637d939 "
     "47e523435eebe0ec46db9371c082dfd8c03242c7f68c274346c5a3be4da99b69",
+    "7c5d8afe-5dea-4fd4-b25c-b25b96bac79a present "
+    "4bb304cd7f98a55a94da22fc435246384f7ddc386a7dd6d4c3261a95c43664c5 "
+    "28d32800593594c7689e03b60c9eb998d8a86ac5e2638395733e1c94ecaa99b8",
     "807393f2-2ae4-46b9-81b6-0a28f33bf7af present "
     "89fc0ab03ffcbddc1f6f752e6717ea8258379af1038084bc28e2928977f01631 "
     "0027d976f8ca5b55fd3de9058512e74ef8c3622b9e81804d118023ea7e375cd2",

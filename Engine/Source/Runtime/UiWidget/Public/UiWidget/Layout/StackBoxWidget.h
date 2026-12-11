@@ -20,7 +20,7 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "orientation")
+    ROCKS_PROPERTY(Name = "orientation", Edit, Category = "Behavior")
     WidgetOrientation orientation_ = WidgetOrientation::Horizontal;
 };
 

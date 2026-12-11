@@ -60,6 +60,17 @@ internal static partial class MetaTests
                 "ROCKS_CLASS()\nstruct Value : public rocks::Object {\nROCKS_PROPERTY(Edit, FlattenStruct) Slot slot;\n" +
                 "ROCKS_PROPERTY(Edit, FlattenStruct) rocks::InstancedStruct<> extra;\n};\n}\n");
         });
+        // MultiLine은 문자열과 표시 문구 Text 필드·그 배열이 받는다(EditorMetadata 2.2절, UE FText MultiLine — UiToolkit 46장 WM2).
+        context.Suite.Add("Meta.EditorMultiLineAcceptsStringAndText", async () =>
+        {
+            using Probe probe = new(context.Options, context.Environment, context.Generator, context.Compiler, MetaCompilerArguments.Module);
+            await probe.GenerateAsync("#include <Core/Text/String.h>\n#include <Localization/Text.h>\n" + EditorPreamble +
+                "ROCKS_CLASS()\nstruct Value : public rocks::Object {\n" +
+                "explicit Value(rocks::Allocator& allocator) noexcept : note(allocator), lines(allocator) {}\n" +
+                "ROCKS_PROPERTY(Edit, MultiLine) rocks::String note;\n" +
+                "ROCKS_PROPERTY(Edit, MultiLine) rocks::Text label;\n" +
+                "ROCKS_PROPERTY(Edit, MultiLine) rocks::Array<rocks::Text> lines;\n};\n}\n");
+        });
         // 표시 문자열 규칙(RMC3404).
         AddRejectGroup(context, "Meta.EditorDisplayTextRules", [
             EditorField("Edit, Help = \"\""),
@@ -105,6 +116,7 @@ internal static partial class MetaTests
         AddRejectGroup(context, "Meta.EditorSpecifierFieldKinds", [
             EditorField("Edit, Min = 0", "rocks::String", "value", ""),
             EditorField("Edit, MultiLine"),
+            "#include <Core/Text/Name.h>\n" + EditorField("Edit, MultiLine", "rocks::Name", "value", ""),
             EditorField("Edit, FixedOrder"),
             EditorField("Edit, NoAlpha"),
             EditorField("Edit, FlattenStruct")],

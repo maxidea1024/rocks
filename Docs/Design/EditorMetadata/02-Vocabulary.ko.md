@@ -79,7 +79,7 @@ CU1e2 구현 결정(UE `Core/Private/Math/UnitConversion.cpp`·`Public/Math/Unit
 
 | Rocks | UE 5.8 | 의미 |
 |---|---|---|
-| `MultiLine` | `MultiLine`(20회) | 여러 줄 입력(Shift+Enter 줄바꿈 — `SPropertyEditorText.cpp:94-118`). 문자열(`Utf8String`) 필드와 그 배열, 그리고 표시 문구 `Text` 필드(값 종류가 생기면 — [현지화](../Localization/README.ko.md) 6.4절)에만 |
+| `MultiLine` | `MultiLine`(20회) | 여러 줄 입력(Shift+Enter 줄바꿈 — `SPropertyEditorText.cpp:94-118`). 문자열(`Utf8String`) 필드와 표시 문구 `Text` 필드([현지화](../Localization/README.ko.md) 6.4절), 그 배열에만 |
 | `Options = "Function"` 또는 `"Type::Function"` | `GetOptions`(21회) | 값 후보 목록 콤보. 앞 형식은 같은 클래스(기반 포함)의 `ROCKS_FUNCTION(Pure)` 인자 없는 멤버 함수, 뒤 형식은 그 타입의 static `ROCKS_FUNCTION(Pure)`이다(UE도 `"Class.Function"` static을 받는다 — `PE/PropertyEditorUtils.cpp:49-58`). 반환은 `Array<String>` 또는 `Array<Name>`(UE `TArray<FString>`·`TArray<FName>` — 같은 파일 45-140행). EditorOnly 함수는 안 된다(EM-D12). String·Name 필드와 그 배열에만. struct 멤버는 static 형식만 쓴다(주인 객체가 없다). 여러 대상이면 후보의 교집합(UE와 같다) |
 
 UE `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`GetKeyOptions`·`GetValueOptions`는 미룬다(2.10절).
@@ -149,7 +149,9 @@ CU1d 구현 결정:
 | `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`HintText` | 사용 0–소수. 문자열 검증은 리플렉션 `Validate` hook이 맡는다 |
 | `GetKeyOptions`·`GetValueOptions`·`ReadOnlyKeys`·`ForceInlineRow`, Map 키의 범위·단위·타입 필터 | Map 편집 소비처 때(2.3·2.6절 지정자는 Map 값에만 적용된다) |
 | `ExactClass`(2)·`ShowTreeView`·`BlueprintBaseOnly`·`OnlyPlaceable`·`DisplayThumbnail`(8)·`ThumbnailSize`·`GetAssetFilter`·`GetClassFilter` | 선택 목록 부품 때 |
-| `ValidEnumValues`·`InvalidEnumValues`(2)·`GetRestrictedEnumValues`·`EnumValueDisplayNameOverrides` | 필드별 enum 거름 요구 때 |
+| `ValidEnumValues`·`InvalidEnumValues`(2)·`GetRestrictedEnumValues`·`EnumValueDisplayNameOverrides` | 필드별 enum 거름 요구 때. 요구 발생(개정 19): UiWidget ListView `scrollbarVisibility`(Auto·Always만 — 5.36절). 개정 20: UiScreens HardwareVisibility `hiddenMode`(Collapsed·Hidden만 — 5.37절) |
+| (UE 없음 — 하위 클래스가 필드를 따로 선언한다) 하위 클래스별 메타 재정의(숨김·`MultiLine`) | 요구 발생(개정 19): UiWidget `EditableTextWidget` `errorText`(상자 있는 하위만)·`text`(MultiLine 하위만 여러 줄) — 5.36절. 지금은 Help |
+| (UE는 `TSoftObjectPtr<UCommonInputActionDomain>` 에셋 참조라 에셋 선택 목록이 뜬다) Guid로 가리키는 정의의 선택 목록 | 요구 발생(개정 20): UiScreens Screen `actionDomain`(입력 동작 영역 Guid — 5.37절). 지금은 Guid를 그대로 고친다. 영역이 에셋이 되든 `Options`가 Guid를 받든 입력 동작 정의 쪽 설계 때 정한다 |
 | `ShowInnerProperties`·`EditInline`·`Instanced` | 인라인 객체 편집(Instanced subobject)은 Prefab 선언 subobject가 맡는다 |
 | 경로 struct 메타(`ContentDir`·`RelativePath`·`FilePathFilter`·`LongPackageName`) | 경로 선택 struct를 설계할 때 |
 | `ConsoleVariable` | CVar와 설정 struct 동기화는 CVar 설계 몫 |

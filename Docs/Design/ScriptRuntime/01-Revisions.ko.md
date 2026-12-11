@@ -3,6 +3,11 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 174(2026-12-11): EI5g4 상세(23장 27.7절 — `Class<T>` 하위 단계 g4a–g4d, 이름 번호 표·없음·ClassRef 저장·컴파일러 대상 TypeId).
+- 개정 173(2026-12-11): EI5g2·g3 구현(23장 27.6절 — 엔진 enum `ScriptClock`·`RegisterScriptRuntimeTypes`, `Clock` 분류, 거부 문구).
+- 개정 172(2026-12-11): EI5g2·g3 상세(23장 27.5절 — `Name`은 SL 타입이 없어 문구만, `Clock`은 엔진 enum `ScriptClock`·host 분류).
+- 개정 171(2026-12-11): EI5g1 구현(23장 27.4절 — Sparks·엔진 struct의 수학 Optional 멤버 배치·읽기·쓰기, ClassDefaults golden CaptionTarget 줄).
+- 개정 170(2026-12-11): EI5g 설계(23장 27절 — EI5f는 EI4 하드 참조 뒤로, 하위 단계 g1–g5, g1 수학 Optional 멤버의 배치·읽기·쓰기).
 - 개정 169(2026-12-11): EI5e2 구현(22장 26.5절 — ScriptWorld 시간 언어 함수, 단계·문맥 문구) — EI5e 끝.
 - 개정 168(2026-12-11): EI5e1 구현(22장 26.4절 — 맨 `Time` S0405, 수신자 없는 `Time.X` 호출).
 - 개정 167(2026-12-11): EI5e 설계(22장 26절 — `Time`은 값이 아님·수신자 없는 `CALLL`(GETCTX 배치 버그 제거), ScriptWorld 시간 지원·값 표, UI 시계 = World unscaled 시간(SE-W6)).

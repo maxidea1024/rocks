@@ -31,17 +31,21 @@ public:
 private:
     friend class GridPanelWidget;
     Result<void> Configure(const GridSlot& layout) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "column") uint32 column_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "row") uint32 row_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "columnSpan") uint32 columnSpan_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "rowSpan") uint32 rowSpan_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "layer") int32 layer_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "horizontal")
+    ROCKS_PROPERTY(ReadOnly, Name = "column", Edit, Category = "Layout") uint32 column_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "row", Edit, Category = "Layout") uint32 row_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "columnSpan", Edit, Category = "Layout", Min = 1)
+    uint32 columnSpan_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "rowSpan", Edit, Category = "Layout", Min = 1)
+    uint32 rowSpan_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "layer", Edit, Category = "Layout") int32 layer_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "padding", Edit, Category = "Layout", Min = 0) Vec4 padding_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "horizontal", Edit, Category = "Layout",
+                   DisplayName = "Horizontal Alignment")
     WidgetHorizontalAlignment horizontal_ = WidgetHorizontalAlignment::Fill;
-    ROCKS_PROPERTY(ReadOnly, Name = "vertical")
+    ROCKS_PROPERTY(ReadOnly, Name = "vertical", Edit, Category = "Layout",
+                   DisplayName = "Vertical Alignment")
     WidgetVerticalAlignment vertical_ = WidgetVerticalAlignment::Fill;
-    ROCKS_PROPERTY(ReadOnly, Name = "nudge") Vec2 nudge_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "nudge", Edit, Category = "Layout") Vec2 nudge_ {};
 };
 
 } // namespace rocks::ui

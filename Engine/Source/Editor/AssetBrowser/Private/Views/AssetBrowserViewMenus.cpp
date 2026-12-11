@@ -12,6 +12,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 // Asset Browser 문맥 메뉴다(Docs/Design/RocksStrata 25장 STD82·25.5절 7): 메뉴 등록부의 항목·빈
 // 자리 메뉴를 이 본체를 문맥 객체로 채우고, 묶음마다 글·켜짐을 지금 고른 것과 기록에서 정한다.
@@ -19,9 +20,9 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr TextLiteral RenameMenuText = Loc("AssetBrowser.Menu.Rename", "Rename");
-constexpr TextLiteral DuplicateMenuText = Loc("AssetBrowser.Menu.Duplicate", "Duplicate");
-constexpr TextLiteral DeleteMenuText = Loc("AssetBrowser.Menu.Delete", "Delete");
+constexpr TextLiteral RenameMenuText = ui::CommonText::Rename;
+constexpr TextLiteral DuplicateMenuText = ui::CommonText::Duplicate;
+constexpr TextLiteral DeleteMenuText = ui::CommonText::Delete;
 constexpr TextLiteral ShowInFolderMenuText =
     Loc("AssetBrowser.Menu.ShowInFolder", "Show in Folder");
 constexpr TextLiteral CopyPathMenuText = Loc("AssetBrowser.Menu.CopyPath", "Copy Path");

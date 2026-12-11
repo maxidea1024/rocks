@@ -50,14 +50,28 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "cornerRadius") Vec4 cornerRadius_ {};
+    ROCKS_PROPERTY(Name = "cornerRadius", Edit, Category = "Appearance", Min = 0,
+                   Help = "Ignored when a shape image or shape asset is set.")
+    Vec4 cornerRadius_{};
     // 벡터 이미지 키 경로다(비면 해석 모양).
-    ROCKS_PROPERTY(Name = "shapeImage") String shapeImage_;
+    ROCKS_PROPERTY(Name = "shapeImage", Edit, Category = "Appearance",
+                   Help =
+                       "Vector image key path used as the glass shape when no shape asset is set; "
+                       "with neither, the corner radius shapes the glass.")
+    String shapeImage_;
     // 거리장 텍스처 에셋이다(null이면 없음). shapeImage와 둘 다 차 있으면(손으로 고친 애셋)
     // ApplyProperties가 Warning 한 번을 남기고 에셋을 쓴다.
-    ROCKS_PROPERTY(Name = "shapeAsset") SoftObjectRef<Object> shapeAsset_;
-    ROCKS_PROPERTY(Name = "lowQuality") bool lowQuality_ = false;
-    ROCKS_PROPERTY(Name = "fallbackTint") LinearColor fallbackTint_ { 0, 0, 0, 0 };
+    ROCKS_PROPERTY(Name = "shapeAsset", Edit, Category = "Appearance",
+                   Help = "Texture asset with a cooked distance field used as the glass shape.")
+    SoftObjectRef<Object> shapeAsset_;
+    ROCKS_PROPERTY(Name = "lowQuality", Edit, Category = "Appearance", Advanced,
+                   Help = "Draws the fallback color instead of the glass, as on low-end devices.")
+    bool lowQuality_ = false;
+    ROCKS_PROPERTY(
+        Name = "fallbackTint", Edit, Category = "Appearance",
+        DisplayName = "Low Quality Fallback Color",
+        Help = "Color drawn instead of the glass when it is unavailable or Low Quality is on.")
+    LinearColor fallbackTint_{0, 0, 0, 0};
     ROCKS_NATIVE() Brush fallback_ {};
     ROCKS_NATIVE() GlassStyle style_ {};
     ROCKS_NATIVE() bool styleExplicit_ = false;

@@ -37,7 +37,9 @@ protected:
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "items") ObjectRefArray<Object> items_;
-    ROCKS_PROPERTY(ReadOnly, Name = "rowHeight") float rowHeight_ = 24;
+    ROCKS_PROPERTY(ReadOnly, Name = "rowHeight", Edit, Category = "List Entries",
+                   DisplayName = "Entry Height", Min = 0, ExclusiveMin)
+    float rowHeight_ = 24;
 };
 
 } // namespace rocks::ui

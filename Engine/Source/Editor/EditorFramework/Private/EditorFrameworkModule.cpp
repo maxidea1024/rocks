@@ -654,6 +654,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 등록부보다
     // 먼저 끊는다.
     extensions.Attach(panels);
+    // 설정 화면 Restart Now가 부르는 재시작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로).
+    ShellProjectSwitch* switcher = &projectSwitch;
+    extensions.AttachRestart(ShellExtensions::RestartAction::CreateLambda(
+        [switcher]() noexcept { return switcher->Restart(); }));
     ROCKS_ON_SCOPE_EXIT {
         extensions.Detach();
     };

@@ -239,6 +239,9 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
         return;
     }
 
+    // 붙이기는 Tick 밖에서 navmesh를 바꾸므로 비동기 경로 작업을 먼저 멈춘다(6.5절 ND31).
+    StopAsyncQueries();
+
     // 편입 창(5.5절 NV5d): 이 레벨 Actor(배치 펼침 포함)의 통지는 OnLevelAdopted(없으면 다음
     // Tick)까지 편입 통지다.
     if (dynamic_ && runtimeGeneration_ == NavRuntimeGeneration::DynamicModifiersOnly &&
@@ -314,6 +317,8 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
 }
 
 void NavigationWorldSubsystem::OnLevelRemoving(ObjectHandle level) noexcept {
+    // 떼기는 Tick 밖에서 navmesh를 바꾸므로 비동기 경로 작업을 먼저 멈춘다(6.5절 ND31).
+    StopAsyncQueries();
     // 내리는 레벨의 고정 형상은 바로 뺀다(5.5절 NV5d — Unregistered를 기다리지 않는다).
     if (dynamic_) {
         DropFrozenLevel(level);

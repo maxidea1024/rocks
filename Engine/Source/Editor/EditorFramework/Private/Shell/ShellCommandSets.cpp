@@ -3,6 +3,7 @@
 #include <EditorFramework/Commands/GenericCommandIds.h>
 
 #include <Localization/Loc.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::editor {
 
@@ -29,13 +30,13 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
     // GenericCommands.cpp 22–30행·MainFrameActions와 같다.
     Result<void> added = Result<void>::Success();
     if (!defined_) {
-        added = generic_.Add(GenericUndoCommand, Loc("Shell.Commands.Undo", "Undo"),
+        added = generic_.Add(GenericUndoCommand, ui::CommonText::Undo,
                              Loc("Shell.Commands.UndoToolTip", "Undoes the last action"),
                              {.primary = {.key = input::Key::Z, .control = true}, .secondary = {}},
                              GenericCommandCategory);
         if (added) {
             added =
-                generic_.Add(GenericRedoCommand, Loc("Shell.Commands.Redo", "Redo"),
+                generic_.Add(GenericRedoCommand, ui::CommonText::Redo,
                              Loc("Shell.Commands.RedoToolTip", "Redoes the last undone action"),
                              {.primary = {.key = input::Key::Y, .control = true},
                               .secondary = {.key = input::Key::Z, .shift = true, .control = true}},
@@ -44,21 +45,21 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
 
         if (added) {
             added = generic_.Add(
-                GenericRenameCommand, Loc("Shell.Commands.Rename", "Rename"),
+                GenericRenameCommand, ui::CommonText::Rename,
                 Loc("Shell.Commands.RenameToolTip", "Renames the current selection"),
                 {.primary = {.key = input::Key::F2}, .secondary = {}}, GenericCommandCategory);
         }
 
         if (added) {
             added = generic_.Add(
-                GenericDeleteCommand, Loc("Shell.Commands.Delete", "Delete"),
+                GenericDeleteCommand, ui::CommonText::Delete,
                 Loc("Shell.Commands.DeleteToolTip", "Deletes the current selection"),
                 {.primary = {.key = input::Key::Delete}, .secondary = {}}, GenericCommandCategory);
         }
 
         if (added) {
             added = generic_.Add(
-                GenericDuplicateCommand, Loc("Shell.Commands.Duplicate", "Duplicate"),
+                GenericDuplicateCommand, ui::CommonText::Duplicate,
                 Loc("Shell.Commands.DuplicateToolTip", "Duplicates the current selection"),
                 {.primary = {.key = input::Key::D, .control = true}, .secondary = {}},
                 GenericCommandCategory);

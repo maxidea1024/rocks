@@ -9,6 +9,7 @@
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorDefaultsProvider.h>
+#include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorValueEditors.h>
@@ -254,6 +255,12 @@ public:
         preferences_ = preferences;
     }
 
+    // 행 편집 상태 hook이다(31장 세부 14 c1 — null이면 필드 메타·편집 명령만). 원본보다 오래 살아야
+    // 한다.
+    void SetEditGate(InspectorEditGate* gate) noexcept {
+        editGate_ = gate;
+    }
+
     // 다름·되돌리기 hook이다(31장 STD132 — null이면 기준 객체 비교·ResetToDefault 명령). 원본보다
     // 오래 살아야 한다.
     void SetDefaultsProvider(InspectorDefaultsProvider* defaults) noexcept {
@@ -323,6 +330,8 @@ private:
     void MarkResettable() noexcept;
     // 대상마다 노드 기준과 견줘 되돌릴 수 있는 마디의 differs를 고친다(세부 4 — ReadValues 끝).
     void ReadDefaults() noexcept;
+    // 행 hook 상태를 읽는다(31장 세부 14 c1 — ReadValues 끝, hook이 없으면 모두 지운다).
+    void ReadEditGate() noexcept;
     // 복사·붙여넣기를 받는 단일 값 행이다(세부 7 — 아니면 null).
     const InspectorNode* CopyNode(uint64 key) const noexcept;
     // 붙여넣기 범위 이름이다(구획 행 "Paste {이름}", 아니면 "Paste Property").
@@ -496,6 +505,7 @@ private:
     Array<double> ratioStarts_;
     InspectorPreferences* preferences_ = nullptr;
     InspectorDefaultsProvider* defaults_ = nullptr;
+    InspectorEditGate* editGate_ = nullptr;
     const InspectorValueEditors* editors_ = nullptr;
     const InspectorClassLayouts* layouts_ = nullptr;
     InspectorUiContext ui_{};

@@ -30,11 +30,15 @@ private:
     friend class UniformGridPanelWidget;
     Result<void> Configure(const IntVec2& layout, StackAlignment horizontal,
                            StackAlignment vertical) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "x") int32 x_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "y") int32 y_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "horizontal")
+    ROCKS_PROPERTY(ReadOnly, Name = "x", Edit, Category = "Layout", DisplayName = "Column", Min = 0)
+    int32 x_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "y", Edit, Category = "Layout", DisplayName = "Row", Min = 0)
+    int32 y_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "horizontal", Edit, Category = "Layout",
+                   DisplayName = "Horizontal Alignment")
     WidgetHorizontalAlignment horizontal_ = WidgetHorizontalAlignment::Fill;
-    ROCKS_PROPERTY(ReadOnly, Name = "vertical")
+    ROCKS_PROPERTY(ReadOnly, Name = "vertical", Edit, Category = "Layout",
+                   DisplayName = "Vertical Alignment")
     WidgetVerticalAlignment vertical_ = WidgetVerticalAlignment::Fill;
 };
 

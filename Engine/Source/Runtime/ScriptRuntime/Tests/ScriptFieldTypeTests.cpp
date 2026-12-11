@@ -7,6 +7,7 @@
 #include <ReflectionTestFixtures/SoftFixture.generated.h>
 #include <ReflectionTestFixtures/TextFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <ScriptRuntime/ScriptClock.generated.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Error.h>
@@ -19,6 +20,7 @@
 #include <ObjectSerialization/ClassDefaults.h>
 #include <ObjectSerialization/ObjectGraph.h>
 #include <Platform/Memory.h>
+#include <ScriptRuntime/ScriptClock.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
@@ -50,7 +52,7 @@
 // EI2f8d2b3(형식 지움 Set·Map 스크립트 필드)도 본다: enum 원소 Set, String → int32·enum →
 // struct·int32 → vec3·Soft → string·string → 객체 Map의 등록(키·값 형식·표지), 캡처, 엔진 키
 // 연산·값 쓰기·struct 값 멤버 ↔ VM, VM 쓰기 → 엔진, 경로 있는 Soft 키·다른 클래스 객체 값 거부(값
-// 유지), 그래프 왕복.
+// 유지), 그래프 왕복. EI5g3(언어 enum `Clock` — 엔진 enum ScriptClock, 23장 27.5절)도 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -2731,6 +2733,202 @@ TEST(ScriptFieldTypes_MapFields) {
                 REQUIRE(PathRead(registry, access, copy,
                                  path.Make(PacksMapId, AssetKey(Guid{0x55, 0x66}, {})), read));
                 CHECK(read.string.View() == StringView("x"));
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+namespace {
+
+constexpr StringView ClockProgram = R"(struct Timer {
+    var Which: Clock = Clock.UI;
+    var Seconds: float = 1.0;
+}
+
+class Clocked : CallTarget {
+    @save var Main = Clock.UI;
+    @save var Spare: Clock?;
+    @save var Order: Array<Clock> = [Clock.Game, Clock.UI];
+    @save var Used: Set<Clock> = [];
+    @save var Plan = Timer();
+
+    fn SetGame() {
+        Main = Clock.Game;
+        Spare = Clock.UI;
+        Plan = Timer(Which: Clock.Game);
+    }
+
+    fn IsUi(): bool {
+        return Main == Clock.UI;
+    }
+
+    fn SpareIsUi(): bool {
+        return Spare == Clock.UI;
+    }
+}
+)";
+
+constexpr StringView ClockManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Clocks.Timer", "id": "00000000000000000000000000000b01", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Clocks.Clocked", "id": "00000000000000000000000000000b02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clocks.Timer.Which", "id": "00000000000000000000000000000b11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clocks.Timer.Seconds", "id": "00000000000000000000000000000b12", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clocks.Clocked.Main", "id": "00000000000000000000000000000b21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clocks.Clocked.Spare", "id": "00000000000000000000000000000b22", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clocks.Clocked.Order", "id": "00000000000000000000000000000b23", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clocks.Clocked.Used", "id": "00000000000000000000000000000b24", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Clocks.Clocked.Plan", "id": "00000000000000000000000000000b25", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId TimerType{0, 0xb01};
+constexpr TypeId ClockedType{0, 0xb02};
+constexpr Guid WhichId{0, 0xb11};
+constexpr Guid ClockMainId{0, 0xb21};
+constexpr Guid ClockSpareId{0, 0xb22};
+constexpr Guid ClockOrderId{0, 0xb23};
+constexpr Guid ClockUsedId{0, 0xb24};
+constexpr Guid ClockPlanId{0, 0xb25};
+
+constexpr int64 GameClockValue = static_cast<int64>(ScriptClock::Game);
+constexpr int64 UiClockValue = static_cast<int64>(ScriptClock::UI);
+
+} // namespace
+
+// 언어 enum `Clock`(23장 27.5절 EI5g3): ScriptClock이 없는 registry의 등록 거부 사유,
+// 필드·`Clock?`· 배열·Set 원소·struct 멤버의 등록 형식(ScriptClock), 캡처(UI = 1), VM 쓰기 → 엔진,
+// 엔진 쓰기 → VM, 그래프 왕복.
+TEST(ScriptFieldTypes_ClockFields) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    const TypeId clock = TypeIdOf<ScriptClock>();
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 21});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), ClockProgram, "Clocks.spark", ClockManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        {
+            // ScriptClock을 등록하지 않았으면 원인과 함께 거부한다.
+            ScriptRuntime runtime(allocator, registry, access);
+            StringBuilder<512> reason(allocator);
+            auto linked = runtime.AddModule(*module, reason);
+            REQUIRE(linked);
+            auto registered = runtime.RegisterClasses(*linked.Value(), reason);
+            CHECK(!registered && registered.Error() == ErrorCode::NotFound);
+            CHECK(reason.View().Find("rocks::ScriptClock is not registered",
+                                     StringComparison::CaseSensitive) != StringView::NotFound);
+        }
+
+        REQUIRE(RegisterScriptRuntimeTypes(registration));
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        {
+            auto lease = types.Acquire(ClockedType);
+            REQUIRE(lease);
+            const FieldSchema* main = FieldOf(lease.Value(), ClockMainId);
+            const FieldSchema* spare = FieldOf(lease.Value(), ClockSpareId);
+            const FieldSchema* order = FieldOf(lease.Value(), ClockOrderId);
+            const FieldSchema* used = FieldOf(lease.Value(), ClockUsedId);
+            REQUIRE(main && spare && order && used);
+            CHECK(main->value.kind == ValueKind::Enum && main->value.type == clock);
+            CHECK(spare->value.kind == ValueKind::Optional && spare->element.type == clock);
+            CHECK(order->value.kind == ValueKind::Array && order->element.type == clock);
+            CHECK(used->value.kind == ValueKind::Set && used->element.type == clock);
+            auto timer = types.AcquireValueType(TimerType, TypeKind::Struct);
+            REQUIRE(timer);
+            const FieldSchema& which = timer.Value().Schema().fields[0];
+            CHECK(which.id == WhichId && which.value.kind == ValueKind::Enum &&
+                  which.value.type == clock);
+            auto status = ClassifyClassDefaults(lease.Value(), allocator);
+            REQUIRE(status);
+            CHECK(status.Value().availability == ClassDefaultsAvailability::Present);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, ClockedType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Clocked.").Append(method);
+                auto called =
+                    runtime.Session().Call(instance, *linked.Value(),
+                                           FunctionNamed(*module, qualified.View()), {}, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto returned = [&]() noexcept {
+                return runtime.Session().Execution().ReturnedSlots()[0];
+            };
+
+            // 캡처: VM case 번호가 같은 ScriptClock 값이다.
+            FieldValue value(allocator);
+            REQUIRE(ReadPath(registry, handle, {ClockMainId}, value));
+            CHECK(value.kind == ValueKind::Enum && value.signedInteger == UiClockValue);
+            REQUIRE(ReadPath(registry, handle, {ClockSpareId}, value));
+            CHECK(!value.present);
+            REQUIRE(ReadPath(registry, handle, {ClockPlanId, WhichId}, value));
+            CHECK(value.signedInteger == UiClockValue);
+            {
+                const PathStep step{ClockOrderId, 1, PathSelector::Index};
+                REQUIRE(PathRead(registry, access, handle,
+                                 PropertyPath{Span<const PathStep>(&step, 1)}, value));
+                CHECK(value.signedInteger == UiClockValue);
+            }
+
+            // VM 쓰기 → 엔진.
+            REQUIRE(call("SetGame"));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {ClockMainId}, value));
+            CHECK(value.signedInteger == GameClockValue);
+            REQUIRE(ReadPath(registry, handle, {ClockSpareId}, value));
+            CHECK(value.present && value.signedInteger == UiClockValue);
+            REQUIRE(ReadPath(registry, handle, {ClockPlanId, WhichId}, value));
+            CHECK(value.signedInteger == GameClockValue);
+
+            // 엔진 쓰기 → VM.
+            REQUIRE(WritePath(registry, handle, {ClockMainId},
+                              EnumValue(allocator, clock, UiClockValue)));
+            REQUIRE(call("IsUi"));
+            CHECK(returned() == 1);
+
+            // 그래프 왕복.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                REQUIRE(ReadPath(registry, loaded.Value().Handle(), {ClockMainId}, value));
+                CHECK(value.signedInteger == UiClockValue);
+                REQUIRE(ReadPath(registry, loaded.Value().Handle(), {ClockSpareId}, value));
+                CHECK(value.present && value.signedInteger == UiClockValue);
+                REQUIRE(ReadPath(registry, loaded.Value().Handle(), {ClockPlanId, WhichId}, value));
+                CHECK(value.signedInteger == GameClockValue);
             }
         }
 

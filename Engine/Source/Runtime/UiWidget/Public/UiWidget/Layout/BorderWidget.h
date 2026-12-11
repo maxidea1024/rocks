@@ -23,9 +23,11 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "padding", Edit, Category = "Content", Min = 0)
+    Vec4 padding_{};
     ROCKS_NATIVE() Brush brush_ {};
-    ROCKS_PROPERTY(Name = "tint") LinearColor tint_ { 1, 1, 1, 1 };
+    ROCKS_PROPERTY(Name = "tint", Edit, Category = "Appearance", DisplayName = "Brush Color")
+    LinearColor tint_{1, 1, 1, 1};
 };
 
 } // namespace rocks::ui

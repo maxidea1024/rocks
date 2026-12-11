@@ -58,7 +58,7 @@ constexpr bool IsConfigLayer(ConfigLayer layer) noexcept {
 }
 
 // 층 이름(열거자 철자 — "Engine" 등)이다. 정의되지 않은 값이면 빈 view다. config-dump·진단이 쓴다.
-StringView ConfigLayerName(ConfigLayer layer) noexcept;
+ROCKS_CONFIG_API StringView ConfigLayerName(ConfigLayer layer) noexcept;
 
 // 기본 branch 이름 표다(3.2절 — 파일 단위). ConfigContext::Initialize가 이 순서로 등록하고,
 // 플러그인은 RegisterBranch로 자기 branch를 더한다. 파일 로더는 등록 순서로 branch 파일을 읽는다.

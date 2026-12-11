@@ -1082,10 +1082,10 @@ def m_crystal(g):
               Roughness=0.0,
               Specular=1.0,
               Opacity=g.lerp(0.08, 0.55, edge))
-    g.out(Refraction=(2.4, 0.0, 0.0))
+    g.out(Refraction=(1.8, 0.0, 0.0))
     props = dict(LIGHT_TRANSLUCENCY)
     props.update(REFRACTION_IOR)
-    return "Lit translucent crystal: strong refraction (IOR 2.4).", props
+    return "Lit translucent crystal: strong refraction (IOR 1.8).", props
 
 
 def m_heat_haze(g):
@@ -2028,7 +2028,7 @@ EXHIBIT_ROWS = [
     # 줄 3: 굴절·반투명 블렌드.
     [("M_Glass", "Glass", "Refraction  |  IOR 1.5  |  Fresnel"),
      ("M_Water", "Water", "Refraction  |  IOR 1.33  |  ripples"),
-     ("M_Crystal", "Crystal", "Refraction  |  IOR 2.4"),
+     ("M_Crystal", "Crystal", "Refraction  |  IOR 1.8"),
      ("M_HeatHaze", "Heat Haze", "Refraction  |  2D offset  |  noise"),
      ("M_TintedGlass", "Tinted Glass", "Modulate blend"),
      ("M_Ghost", "Ghost", "AlphaComposite  |  premultiplied"),

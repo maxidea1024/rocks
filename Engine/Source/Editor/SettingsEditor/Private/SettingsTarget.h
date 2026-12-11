@@ -53,6 +53,11 @@ public:
     Result<void> FilePath(SettingsContainer container, StringView branch,
                           String& out) const noexcept;
 
+    // 쓰기에 쓰는 파일 시스템이다(절 머리가 저장 파일이 있는지 본다 — 31.4 세부 8).
+    platform::FileSystem& Files() const noexcept {
+        return files_;
+    }
+
     // 필드 값들을 container 층의 branch 섹션에 쓰고 Sync·저장한다. 오류: 층 없음 PermissionDenied,
     // 층 입력 거부(InvalidArgument — 진단), 파일 읽기·쓰기 오류(FileErrorCode). 층 입력 거부·
     // 프로젝트 파일 쓰기 실패면 config 값은 그대로다. 사용자 파일 저장 실패는 성공으로 돌려주고
