@@ -244,6 +244,16 @@ public:
     //   }
     Result<TypeLease> AcquireType(ObjectHandle object) noexcept;
 
+    // object의 Outer다(Outer가 없으면 ObjectHandle{}). 받는 객체와 순서·오류는 AcquireType과 같다
+    // (생존 또는 이 트랜잭션의 공개 전 객체 — Outer는 예약 때 정해져 공개 전에도 읽는다). prefab
+    // spawn이 원형 노드 staged 객체가 기대한 Outer 아래인지 대조할 때 쓴다(Docs/Design/Prefab
+    // 16.28.7절 흡수 규칙).
+    //
+    // 사용 예:
+    //   auto outer = transaction.GetOuter(node);
+    //   if (outer && outer.Value() == expectedParent) { /* 같은 Outer 아래 노드 */ }
+    Result<ObjectHandle> GetOuter(ObjectHandle object) noexcept;
+
     // ---- 클러스터 지정(엔진 계층 전용 — World·AssetManager, Docs/Design/
     // GarbageCollectionScale.ko.md 13.3절) ----
     // 클러스터는 루트 객체 하나와 소속 객체 집합이다. 루트가 살면 소속이 모두 산다(루트 → 소속 암묵
