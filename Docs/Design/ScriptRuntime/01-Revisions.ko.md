@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 188(2026-12-12): EI5h2 구현(24장 28.7절 — `TagDictionary::RedirectAt`, `ConfigContext::ForEachVariable`, 모듈 `SparksDictionaryExport`, Sandbox `--export-sparks-dictionary`). EI5h2 끝.
 - 개정 187(2026-12-12): EI5h2 상세(24장 28.6절 — `TagDictionary::RedirectAt`, `ConfigContext::ForEachVariable`, 내보내기 모듈 `SparksDictionaryExport` 쓰기 규칙·타입 대응, Sandbox `--export-sparks-dictionary`, Strata 연결은 알림).
 - 개정 186(2026-12-12): EI5h1b 구현(24장 28.5절 — `Tag`·`Action`·`CVar` 사전 대조 S0433·S0434, 같은 컴파일 `@cvar` 표, 태그 redirect의 대상 이름 `IrStringValue`, corpus 시험 사전·사례). EI5h1 끝.
 - 개정 185(2026-12-12): EI5h1a 구현(24장 28.4절 — 리터럴 사전 reader·S1121 사유, `Compilation::AddLiteralDictionary`·종류별 첫 파일, CLI·언어 서버 `--schema` 폴더의 `*.sparkdict.json`, 진단 코드 S0433·S0434 자리).

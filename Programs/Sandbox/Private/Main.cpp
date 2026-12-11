@@ -60,6 +60,10 @@
 //                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
 //                                  --showcase-tour는 자동 투어(카메라 루프 — 20.12절)로 시작한다
 //                                  (T 키가 투어와 자유 이동을 바꾼다)
+//                                  --export-sparks-dictionary <path>는 창 없이 엔진을 시작해 첫
+//                                  프레임 전에 Sparks 리터럴 사전(태그·액션·CVar 이름)을 path에
+//                                  쓰고 끝낸다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절
+//                                  h2-D4 — 종료 코드 0, 실패 1, Release는 실패)
 //   Sandbox --shader-reload-self-test
 //                                  장치마다 감시 재컴파일만 돈다(ShaderSystem 16.3절 SSD78 — 시험
 //                                  루트 원문을 고쳐 쓰고 교체·픽셀·실패 유지·저장 → 교체 시간,
@@ -102,7 +106,7 @@ int Usage() noexcept {
                     "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] "
                     "[--preview-mesh <asset-id>] "
                     "[--preview-placement x y z pitch yaw roll scale] "
-                    "[--capture <png> [--capture-frame N]] "
+                    "[--capture <png> [--capture-frame N]] [--export-sparks-dictionary <path>] "
                     "[--camera-path rotate|fast|cut|cut-reference] "
                     "[--showcase materials [--showcase-tour]] [--config <file>] "
                     "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
@@ -292,6 +296,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.showcase = sandbox::SandboxShowcase::Materials;
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
+        } else if (Is(argument, "--export-sparks-dictionary") && hasValue) {
+            options.exportSparksDictionaryPath = arguments[++index].Data();
         } else if (Is(argument, "--capture-frame") && hasValue &&
                    ParseFrames(arguments[index + 1], options.captureFrame)) {
             ++index;
@@ -324,6 +330,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 창 모드는 --frames가 없으면 창을 닫을 때까지 돈다.
     if (options.window && !framesGiven) {
         options.frames = 0;
+    }
+
+    // 사전 내보내기는 창 없는 엔진 실행에서만 쓴다(첫 프레임 전에 끝낸다).
+    if (options.exportSparksDictionaryPath != nullptr && (!engine || options.window)) {
+        return Usage();
     }
 
     // 쇼케이스는 엔진 실행에서만 쓴다. 쿠킹 루트를 주지 않았으면 TestContent 쿠킹을 Session 층
