@@ -26,6 +26,7 @@
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/SkyLight.h>
+#include <Renderer/SubsurfaceSeparable.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
@@ -514,6 +515,18 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         }
     }
 
+    // 화면 공간 산란 setup·분리형 CS(32.8.4절 RS9b3b): 타일 분류와 같다.
+    SubsurfaceSeparableShaders subsurfaceSeparable;
+    bool subsurfaceSeparableOpen = false;
+    if (deferredOpen) {
+        if (auto opened = OpenSubsurfaceSeparable(*allocator_, shaders, slots, subsurfaceSeparable);
+            opened) {
+            subsurfaceSeparableOpen = true;
+        } else if (opened.Error() != ErrorCode::NotFound) {
+            return opened;
+        }
+    }
+
     if (aoRandom_.IsEmpty()) {
         if (auto sized =
                 aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
@@ -580,6 +593,10 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     subsurfaceTilesOpen_ = subsurfaceTilesOpen;
     subsurfaceTilesMissingReported_ = false;
     platform::AtomicStore(&subsurfaceTileBindFailures_, 0u);
+    subsurfaceSeparable_ = Move(subsurfaceSeparable);
+    subsurfaceSeparableOpen_ = subsurfaceSeparableOpen;
+    subsurfaceSeparableMissingReported_ = false;
+    platform::AtomicStore(&subsurfaceSeparableBindFailures_, 0u);
     platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
     ambientOcclusionDisabledReported_ = false;
     ambientOcclusionForwardPrepassReported_ = false;
@@ -1197,6 +1214,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     subsurfaceRecombineOpen_ = false;
     subsurfaceTiles_ = SubsurfaceTileShaders{};
     subsurfaceTilesOpen_ = false;
+    subsurfaceSeparable_ = SubsurfaceSeparableShaders{};
+    subsurfaceSeparableOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
@@ -4726,6 +4745,44 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                         output.subsurfaceTileLists = classified.Value().lists;
                         output.subsurfaceTileCounts = classified.Value().counts;
                         output.subsurfaceTileDispatch = classified.Value().dispatch;
+                        // setup·분리형(32.8.4절 RS9b3b — UE 강제 분리형 갈래).
+                        if (!subsurfaceSeparableOpen_) {
+                            if (!subsurfaceSeparableMissingReported_) {
+                                subsurfaceSeparableMissingReported_ = true;
+                                Log::Error(LogRenderer,
+                                           "Renderer subsurface scattering needs "
+                                           "SubsurfaceSetupCompute in the engine shader set; "
+                                           "subsurface pixels are not scattered");
+                            }
+                        } else {
+                            SubsurfaceSeparableInputs separable;
+                            separable.sceneColor = output.sceneColor;
+                            separable.depth = depth.Value();
+                            separable.gbufferB = output.gbufferB;
+                            separable.gbufferD = lighting.gbufferD;
+                            separable.subsurfaceProfileAtlas = subsurfaceAtlas;
+                            separable.tiles = classified.Value();
+                            separable.sceneExtent = tiles.sceneExtent;
+                            separable.viewRectMin = view.view.viewRectMin;
+                            separable.renderSize = view.view.renderSize;
+                            separable.halfRes = tiles.halfRes;
+                            separable.sampleSet = view.view.subsurfaceSampleSet;
+                            separable.bilinearFilter = view.view.subsurfaceBilinearFilter;
+                            separable.sssScaleX = tiles.sssScaleX;
+                            separable.sssScaleZ = SubsurfaceScaleZ(view.view.viewToClip.At(0, 0),
+                                                                   view.view.subsurfaceScale);
+                            separable.bindings = &bindings;
+                            separable.bindFailures = &subsurfaceSeparableBindFailures_;
+                            auto scattered = AddSubsurfaceSeparablePasses(
+                                graph, cache, *shaders_, subsurfaceSeparable_, separable);
+                            if (!scattered) {
+                                return Result<void>::Failure(scattered.Error());
+                            }
+
+                            output.subsurfaceSetup = scattered.Value().setup;
+                            output.subsurfaceSubpassOne = scattered.Value().subpassOne;
+                            output.subsurfaceSubpassTwo = scattered.Value().subpassTwo;
+                        }
                     }
                 }
 
