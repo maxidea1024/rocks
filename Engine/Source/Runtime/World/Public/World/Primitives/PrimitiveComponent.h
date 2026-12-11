@@ -445,7 +445,9 @@ public:
 
     // navigation system이 이 Primitive를 따라가는지다(2.5절 NV4 — UE bNavigationRelevant의 등록
     // 뒤 값). 참이면 이동마다 NavElementChange::Moved를 받는다. navigation system만 켜고 끈다
-    // (OnNavigationElementChanged 안). 등록을 풀면 World가 끈다. 저장하지 않는다.
+    // (OnNavigationElementChanged 안). 등록을 풀면 World가 끈다. 저장하지 않는다. 표지는 등록 때
+    // 정해지므로 navigation system은 Primitive 등록 전(World Initialize — subsystem)에 꽂는다. 뒤에
+    // 꽂거나 빼면 이미 등록된 Primitive의 표지는 맞지 않는다(NV4a3 색인 채우기가 다시 맞춘다).
     bool IsNavigationTracked() const noexcept {
         return navigationTracked_;
     }
@@ -464,6 +466,13 @@ public:
     // canEverAffectNavigation이 참이고, 실효 충돌에 질의가 있고, Pawn 또는 Vehicle 응답이
     // Block이다. World 장부 밖이면 거짓이다.
     virtual bool IsNavigationRelevant() const noexcept;
+
+    // 형상 대신 area modifier를 내는 동적 장애물인지다(ShapeComponent::IsDynamicObstacle —
+    // navigation system이 형상과 장애물을 다른 dirty 표지로 나눈다, Navigation 2.5절). 기본은
+    // 거짓이다.
+    virtual bool IsNavigationObstacle() const noexcept {
+        return false;
+    }
 
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
     StringView CollisionProfileName() const noexcept;

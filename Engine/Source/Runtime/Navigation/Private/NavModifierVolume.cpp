@@ -1,4 +1,6 @@
 // navmesh area modifier 영역 Actor(Docs/Design/Navigation 4.8절 NV3c — UE ANavModifierVolume).
+#include "NavigationLog.h"
+
 #include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavModifierVolume.h>
 #include <World/Actor.generated.h>
@@ -55,7 +57,12 @@ void NavModifierVolume::NotifyVolumeChanged() noexcept {
 
     auto notified = GetWorld().With<BoxComponent>(
         box, [](BoxComponent& value) noexcept { value.NotifyNavigationDataChanged(); });
-    (void)notified;
+    if (!notified) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation modifier volume #{Slot} could not notify its volume box: {Error}; "
+                     "the navmesh keeps the previous area",
+                     Handle().slot, ErrorCodeName(notified.Error()));
+    }
 }
 
 } // namespace rocks

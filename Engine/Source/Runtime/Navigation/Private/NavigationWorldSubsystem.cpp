@@ -9,6 +9,10 @@
 #include <Core/Text/NamePool.h>
 #include <Navigation/NavAreaDefinition.generated.h>
 #include <Navigation/NavGeometryExport.h>
+#include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavModifierVolume.h>
+#include <Navigation/NavMeshBoundsVolume.generated.h>
+#include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Navigation/NavigationSettings.generated.h>
@@ -28,6 +32,52 @@ namespace {
 bool WantsNavigation(const void* owner) noexcept {
     const WorldKind kind = static_cast<const World*>(owner)->Kind();
     return kind == WorldKind::Game || kind == WorldKind::Tryout || kind == WorldKind::Editor;
+}
+
+// 따라가는 Primitive의 종류다(NV4a1 — NV4a3 색인이 종류를 쥔다).
+enum class NavTrackedKind : uint8 {
+    None,
+    Geometry,
+    Obstacle,
+    ModifierVolume,
+    Bounds,
+};
+
+// primitive가 navmesh에 무엇을 내는지다. volume 상자는 충돌 없음이라 관여가 아니어도 따라간다.
+NavTrackedKind ClassifyElement(PrimitiveComponent& primitive) noexcept {
+    World& world = primitive.GetWorld();
+    const ObjectHandle self = primitive.Handle();
+    const ObjectHandle owner = primitive.GetOwner();
+    NavTrackedKind kind = NavTrackedKind::None;
+    (void)world.With<NavModifierVolume>(owner, [&](NavModifierVolume& volume) noexcept {
+        if (volume.VolumeComponentHandle() == self) {
+            kind = NavTrackedKind::ModifierVolume;
+        }
+    });
+    (void)world.With<NavMeshBoundsVolume>(owner, [&](NavMeshBoundsVolume& volume) noexcept {
+        if (volume.BoundsComponentHandle() == self) {
+            kind = NavTrackedKind::Bounds;
+        }
+    });
+    if (kind != NavTrackedKind::None || !primitive.IsNavigationRelevant()) {
+        return kind;
+    }
+
+    return primitive.IsNavigationObstacle() ? NavTrackedKind::Obstacle : NavTrackedKind::Geometry;
+}
+
+// 갱신 방식이 이 종류의 바뀜을 받는지다(DynamicModifiersOnly는 장애물·modifier volume만).
+bool AcceptsKind(NavRuntimeGeneration generation, NavTrackedKind kind) noexcept {
+    switch (generation) {
+    case NavRuntimeGeneration::Static:
+        return false;
+    case NavRuntimeGeneration::DynamicModifiersOnly:
+        return kind == NavTrackedKind::Obstacle || kind == NavTrackedKind::ModifierVolume;
+    case NavRuntimeGeneration::Dynamic:
+        return kind != NavTrackedKind::None;
+    }
+
+    return false;
 }
 
 // BeginPlay에서 짓는 World 종류다.
@@ -167,6 +217,11 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
 
         skipHeightCheck_ = settings->skipAgentHeightCheckWhenPickingNavData;
     }
+
+    // Editor World는 편집을 따라가야 하므로 늘 Dynamic이다(UE 편집기 자동 갱신).
+    runtimeGeneration_ = world.Kind() == WorldKind::Editor ? NavRuntimeGeneration::Dynamic
+                         : settings != nullptr             ? settings->runtimeGeneration
+                                                           : NavRuntimeGeneration::Static;
 
     if (agents_.IsEmpty()) {
         if (auto added = agents_.TryPushBack(NavAgentConfig{}); !added) {
@@ -347,26 +402,35 @@ Result<NavLocation> NavigationWorldSubsystem::RandomReachablePointInRadius(
 
 void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
                                                           NavElementChange change) noexcept {
-    // NV4a1: 관여 Primitive를 표지로 따라가고 바뀌면 다음 Tick에 모든 agent를 다시
-    // 짓는다(색인·dirty 영역·tile 다시 짓기는 NV4a3 — 2.5절). DataChanged는 volume 상자(관여
-    // 아님)도 덮도록 늘 짓는다.
-    switch (change) {
-    case NavElementChange::Registered: {
-        const bool relevant = primitive.IsNavigationRelevant();
-        primitive.SetNavigationTracked(relevant);
-        dirty_ = dirty_ || relevant;
-        break;
+    // NV4a1: navmesh에 무엇을 내는 Primitive(관여 형상·장애물·volume 상자)를 표지로 따라가고, 갱신
+    // 방식이 받는 바뀜이면 다음 Tick에 모든 agent를 다시 짓는다(색인·dirty 영역·tile 다시 짓기는
+    // NV4a3 — 2.5절). Static(Game·Tryout 기본)은 따라가지 않는다(UE RequiresNavOctree).
+    if (runtimeGeneration_ == NavRuntimeGeneration::Static) {
+        return;
     }
+
+    const bool wasTracked = primitive.IsNavigationTracked();
+    const NavTrackedKind kind =
+        change == NavElementChange::Moved ? NavTrackedKind::None : ClassifyElement(primitive);
+    switch (change) {
+    case NavElementChange::Registered:
+        primitive.SetNavigationTracked(kind != NavTrackedKind::None);
+        dirty_ = dirty_ || AcceptsKind(runtimeGeneration_, kind);
+        break;
     case NavElementChange::Unregistered:
-        dirty_ = dirty_ || primitive.IsNavigationTracked();
         primitive.SetNavigationTracked(false);
+        dirty_ = dirty_ || (wasTracked && AcceptsKind(runtimeGeneration_, kind));
         break;
     case NavElementChange::Moved:
-        dirty_ = true;
+        // 표지가 켜진 것만 온다. 종류는 바뀌지 않았으므로 다시 본다.
+        dirty_ = dirty_ || AcceptsKind(runtimeGeneration_, ClassifyElement(primitive));
         break;
     case NavElementChange::DataChanged:
-        primitive.SetNavigationTracked(primitive.IsNavigationRelevant());
-        dirty_ = true;
+        // 관여 → 아님 전이도 navmesh를 바꾼다(이전 종류는 NV4a3 색인이 쥔다 — 지금은 Dynamic에서만
+        // 이전 표지로 본다).
+        primitive.SetNavigationTracked(kind != NavTrackedKind::None);
+        dirty_ = dirty_ || AcceptsKind(runtimeGeneration_, kind) ||
+                 (wasTracked && runtimeGeneration_ == NavRuntimeGeneration::Dynamic);
         break;
     }
 }
