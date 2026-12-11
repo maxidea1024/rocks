@@ -278,6 +278,7 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
     out = {};
     out.key = key;
     out.differsFromDefault = Differs(key);
+    // 값 칸 폭은 값 부품 종류대로다(UiToolkit 35.16절 — UE 값 위젯 폭).
     switch (key) {
     case DetailsTransformCategory:
         out.kind = PropertyGridItemKind::Category;
@@ -301,6 +302,7 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
         out.displayName = "Arrays";
         return true;
     case DetailsLocationKey:
+        out.valueWidth = PropertyGridVectorValueWidth(3);
         out.persistId = "RelativeLocation";
         out.displayName = "Location";
         out.internalName = "RelativeLocation";
@@ -308,58 +310,69 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
         out.undetermined = data_.multiple;
         return true;
     case DetailsRotationKey:
+        out.valueWidth = PropertyGridVectorValueWidth(3);
         out.persistId = "RelativeRotation";
         out.displayName = "Rotation";
         out.internalName = "RelativeRotation";
         return true;
     case DetailsScaleKey:
+        out.valueWidth = PropertyGridVectorValueWidth(3);
         out.persistId = "RelativeScale3D";
         out.displayName = "Scale";
         out.internalName = "RelativeScale3D";
         return true;
     case DetailsVisibleKey:
+        out.valueWidth = PropertyGridBoolValueWidth;
         out.persistId = "bVisible";
         out.displayName = "Visible";
         out.internalName = "bVisible";
         out.valueText = data_.visible ? "true" : "false";
         return true;
     case DetailsMobilityKey:
+        out.valueWidth = PropertyGridComboValueWidth;
         out.persistId = "Mobility";
         out.displayName = "Mobility";
         out.valueText = MobilityOptions[data_.mobility];
         return true;
     case DetailsShadowBiasKey:
+        out.valueWidth = PropertyGridNumericValueWidth;
         out.persistId = "ShadowBias";
         out.displayName = "Shadow Bias";
         out.undetermined = data_.multiple;
         return true;
     case DetailsObjectIdKey:
+        out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = "ObjectId";
         out.displayName = "Object Id";
         out.valueText = ObjectIdText;
         out.readOnly = true;
         return true;
     case DetailsCastShadowKey:
+        out.valueWidth = PropertyGridBoolValueWidth;
         out.persistId = "CastShadow";
         out.displayName = "Cast Shadow";
         out.advanced = true;
         return true;
     case DetailsLodScaleKey:
+        out.valueWidth = PropertyGridNumericValueWidth;
         out.persistId = "LodScale";
         out.displayName = "LOD Scale";
         out.filterText = "level of detail";
         out.advanced = true;
         return true;
     case DetailsTintKey:
+        out.valueWidth = PropertyGridColorValueWidth;
         out.persistId = "Tint";
         out.displayName = "Tint";
         return true;
     case DetailsLabelKey:
+        out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = "Label";
         out.displayName = "Label";
         out.valueText = data_.label.View();
         return true;
     case DetailsGlowKey:
+        out.valueWidth = PropertyGridNumericValueWidth;
         out.persistId = "Glow";
         out.displayName = "Glow Amount";
         out.editConditionToggle = ToCheckState(data_.glowEnabled);
@@ -373,6 +386,7 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
         out.undetermined = data_.multiple;
         return true;
     case DetailsNotesKey:
+        out.valueWidth = PropertyGridMultiLineTextValueWidth;
         out.persistId = "Notes";
         out.displayName = "Notes";
         out.valueText = NotesFirstLine;
@@ -383,27 +397,33 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
         out.displayName = "Collision";
         return true;
     case DetailsBodySetupKey:
+        out.valueWidth = PropertyGridStructHeaderValueWidth;
         out.persistId = "BodySetup";
         out.displayName = "Body Setup";
         return true;
     case DetailsOverlapsKey:
+        out.valueWidth = PropertyGridBoolValueWidth;
         out.persistId = "GenerateOverlaps";
         out.displayName = "Generate Overlaps";
         return true;
     case DetailsMassKey:
+        out.valueWidth = PropertyGridNumericValueWidth;
         out.persistId = "BodySetup/Mass";
         out.displayName = "Mass in Kg";
         return true;
     case DetailsResponseKey:
+        out.valueWidth = PropertyGridStructHeaderValueWidth;
         out.persistId = "BodySetup/Response";
         out.displayName = "Response";
         return true;
     case DetailsProfileKey:
+        out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = "BodySetup/Response/Profile";
         out.displayName = "Profile Name";
         out.valueText = data_.profile.View();
         return true;
     case DetailsNotifyKey:
+        out.valueWidth = PropertyGridBoolValueWidth;
         out.persistId = "BodySetup/Response/Notify";
         out.displayName = "Notify Hits";
         out.editConditionToggle = ToCheckState(data_.notifyEnabled);
@@ -424,6 +444,7 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
     if (FindElement(key, header, index) && !(header == DetailsTagsKey && data_.multiple)) {
         const Array<String>& values = *StringArray(header);
         out.kind = PropertyGridItemKind::ArrayElement;
+        out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = header == DetailsTagsKey ? "Tags" : "BodySetup/Response/Channels";
         out.displayName = header == DetailsTagsKey ? "Tags" : "Channels";
         out.arrayIndex = static_cast<uint32>(index);

@@ -55,7 +55,12 @@ Result<InspectorValueCell> MakeClassValue(const InspectorValueArgs& args) noexce
 // SPropertyEditorAsset Actor 모양, 29장 ST6b3d 세부 4).
 Result<InspectorValueCell> MakeObjectValue(const InspectorValueArgs& args) noexcept;
 
-// Text·Guid·AssetId·Digest256: 읽기 전용 글자(Text 편집은 현지화 키 문맥이 필요해 후속 — 29.7절).
+// AssetId·SoftObjectReference: 객체 참조 칸과 같은 모양이다(후보는 에셋 색인, Use Selected는 Asset
+// Browser 선택, 찾아가기는 Asset Browser에서 보이기 — UE SPropertyEditorAsset, 29장 ST6b3d 세부 5).
+// Soft 값의 객체 경로가 비어 있지 않으면 고름 없음이다.
+Result<InspectorValueCell> MakeAssetValue(const InspectorValueArgs& args) noexcept;
+
+// Text·Guid·Digest256: 읽기 전용 글자(Text 편집은 현지화 키 문맥이 필요해 후속 — 29.7절).
 Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
 
 } // namespace rocks::editor

@@ -2,6 +2,7 @@
 
 #include "InspectorBuilder.h"
 #include "InspectorLog.h"
+#include "InspectorTypeFilters.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
@@ -44,43 +45,6 @@ bool TypeChoiceBefore(const InspectorTypeChoice& left, const InspectorTypeChoice
                                              : left.type.low < right.type.low;
 }
 
-// candidate가 필터 타입 filter를 만족하는지다(그 타입이나 파생, 클래스면 interface 구현도 —
-// EditorMetadata 2.6절).
-bool MatchesFilter(const TypeLease& candidate, TypeId filter) noexcept {
-    if (candidate.IsA(filter)) {
-        return true;
-    }
-
-    return candidate.Kind() == TypeKind::Class && candidate.Implements(filter);
-}
-
-// 필드 메타 AllowedTypes(있으면 하나라도)·ExcludedTypes(하나도 아님)·MustImplement를 지키는지다.
-bool PassesFilters(const FieldEditorMeta* meta, const TypeLease& candidate) noexcept {
-    if (meta == nullptr) {
-        return true;
-    }
-
-    if (!meta->allowedTypes.IsEmpty()) {
-        bool allowed = false;
-        for (const Guid& type : meta->allowedTypes) {
-            allowed = allowed || MatchesFilter(candidate, type);
-        }
-
-        if (!allowed) {
-            return false;
-        }
-    }
-
-    for (const Guid& type : meta->excludedTypes) {
-        if (MatchesFilter(candidate, type)) {
-            return false;
-        }
-    }
-
-    return meta->mustImplement == Guid{} ||
-           (candidate.Kind() == TypeKind::Class && candidate.Implements(meta->mustImplement));
-}
-
 // 클래스 후보 표지 조건이다(Abstract는 AllowAbstract일 때만, Deprecated·HiddenInPicker는 빠진다 —
 // UE Class Viewer).
 bool PickableClass(const FieldEditorMeta* meta, const TypeLease& candidate) noexcept {
@@ -96,16 +60,6 @@ bool PickableClass(const FieldEditorMeta* meta, const TypeLease& candidate) noex
     const bool allowAbstract =
         meta != nullptr && HasFlag(meta->flags, FieldEditFlags::AllowAbstract);
     return allowAbstract || !HasFlag(schema.flags, TypeFlags::Abstract);
-}
-
-// 객체 형 candidate가 참조 행에 맞는지다(기대 형식 expected — 빈 lease면 모든 객체, 필드 필터).
-bool AcceptsObjectType(const FieldEditorMeta* meta, const TypeLease& expected,
-                       const TypeLease& candidate) noexcept {
-    if (expected.IsValid() && !candidate.SatisfiesReference(expected)) {
-        return false;
-    }
-
-    return PassesFilters(meta, candidate);
 }
 
 // 객체 후보를 모은다(World의 파괴 대기 아닌 Actor와 그 Component — 29장 ST6b3d 세부 4).
@@ -204,7 +158,7 @@ private:
             }
         }
 
-        if (AcceptsObjectType(meta_, expected_, lease.Value())) {
+        if (AcceptsReferenceType(meta_, expected_, lease.Value())) {
             if (auto added = Add(actor, label.View()); !added) {
                 return added;
             }
@@ -225,7 +179,7 @@ private:
                 return Result<void>::Failure(type.Error());
             }
 
-            if (!AcceptsObjectType(meta_, expected_, type.Value())) {
+            if (!AcceptsReferenceType(meta_, expected_, type.Value())) {
                 continue;
             }
 
@@ -333,7 +287,7 @@ Result<void> InspectorSource::TypeChoices(uint64 key, ValueKind kind,
         const bool usable =
             instanced ? rocks::detail::CheckInstancedStructContent(candidate.Struct()).IsOk()
                       : PickableClass(meta, candidate);
-        if (!usable || !PassesFilters(meta, candidate)) {
+        if (!usable || !PassesTypeFilters(meta, candidate)) {
             continue;
         }
 
@@ -438,7 +392,7 @@ Result<ObjectHandle> InspectorSource::SelectedObject(uint64 key) const noexcept 
         }
 
         auto lease = world.Objects().AcquireType(world.Access(), object);
-        if (lease && AcceptsObjectType(meta, expected.Value(), lease.Value())) {
+        if (lease && AcceptsReferenceType(meta, expected.Value(), lease.Value())) {
             return Result<ObjectHandle>::Success(object);
         }
     }
