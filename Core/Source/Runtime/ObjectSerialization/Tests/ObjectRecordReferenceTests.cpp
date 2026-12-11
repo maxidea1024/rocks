@@ -1,4 +1,5 @@
 #include <ReflectionTestFixtures/AssignFixture.generated.h>
+#include <ReflectionTestFixtures/BytesFixture.generated.h>
 #include <ReflectionTestFixtures/EventFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
 #include <ReflectionTestFixtures/WeakObjectRefFixture.generated.h>
@@ -15,6 +16,7 @@ using reflection_fixture::AssignBundle;
 using reflection_fixture::AssignHolder;
 using reflection_fixture::AssignMixed;
 using reflection_fixture::AssignTarget;
+using reflection_fixture::BytesHolder;
 using reflection_fixture::CallTarget;
 using reflection_fixture::EventPublisher;
 using reflection_fixture::WeakLink;
@@ -238,6 +240,20 @@ uint32 U32At(Span<const uint8> payload) noexcept {
                : 0;
 }
 
+// Record 머리의 schema Guid·schemaVersion 위치다(Serialization Record.cpp ReadRecordHeader — magic
+// 8 byte, 형식 버전 u32 뒤).
+constexpr usize HeaderSchemaOffset = 12;
+constexpr usize HeaderVersionOffset = 28;
+
+// Record 머리의 schema를 바꾼다(little-endian high·low).
+void PutHeaderSchema(Array<uint8>& record, Guid schema) noexcept {
+    for (usize index = 0; index < sizeof(uint64); ++index) {
+        record[HeaderSchemaOffset + index] = static_cast<uint8>(schema.high >> (8 * index));
+        record[HeaderSchemaOffset + sizeof(uint64) + index] =
+            static_cast<uint8>(schema.low >> (8 * index));
+    }
+}
+
 // record에서 path 단위의 사본을 만든다(다시 쓰기는 쓰기 가능한 byte를 받는다).
 bool CopyUnit(Allocator& allocator, Span<const uint8> record, Span<const Guid> path, uint32& wire,
               Array<uint8>& out) noexcept {
@@ -445,6 +461,129 @@ TEST(ObjectRecord_RewriteReferencesNestedWeak) {
             CHECK(single.Value().changed == counts[index]);
             CHECK(SameBytes(unit.View(), expected.View()));
         }
+
+        // Map 값 칸 struct 값(길이 없는 WeakLink Record — maybe의 Optional 안 Record를 빌린다).
+        constexpr usize OptionalPrefix = 1 + sizeof(uint32);
+        uint32 maybeWire = 0;
+        Array<uint8> maybeBefore(allocator);
+        Array<uint8> maybeAfter(allocator);
+        REQUIRE(CopyUnit(allocator, before.Value().View(), Span<const Guid>(&fields[0], 1),
+                         maybeWire, maybeBefore));
+        REQUIRE(CopyUnit(allocator, after.Value().View(), Span<const Guid>(&fields[0], 1),
+                         maybeWire, maybeAfter));
+        Array<uint8> mapValue(allocator);
+        REQUIRE(mapValue.TryAppend(Span<const uint8>(maybeBefore.Data() + OptionalPrefix,
+                                                     maybeBefore.Size() - OptionalPrefix)));
+        auto mapped = RewriteUnitReferences(
+            allocator, fixture.types, lease.Value(), Span<const Guid>(&fields[1], 1),
+            ReferenceUnitSlot::MapValue, Wire(WireType::Record),
+            Span<uint8>(mapValue.Data(), mapValue.Size()), &RenumberFirstToSecond, &renumber);
+        REQUIRE(mapped);
+        CHECK(mapped.Value().changed == 1);
+        CHECK(SameBytes(mapValue.View(), Span<const uint8>(maybeAfter.Data() + OptionalPrefix,
+                                                           maybeAfter.Size() - OptionalPrefix)));
+
+        // InstancedStruct 내용 헤더의 타입: 등록되지 않았으면 풀 수 없는 자리, 클래스면 손상이다.
+        uint32 boxedWire = 0;
+        Array<uint8> boxed(allocator);
+        REQUIRE(CopyUnit(allocator, before.Value().View(), Span<const Guid>(&fields[2], 1),
+                         boxedWire, boxed));
+        PutHeaderSchema(boxed, Guid{0x554e5245, 0x47495354});
+        auto unregistered = RewriteUnitReferences(
+            allocator, fixture.types, lease.Value(), Span<const Guid>(&fields[2], 1),
+            ReferenceUnitSlot::Whole, boxedWire, Span<uint8>(boxed.Data(), boxed.Size()),
+            &RenumberFirstToSecond, &renumber);
+        REQUIRE(unregistered);
+        CHECK(unregistered.Value().unknownMembers == 1);
+        CHECK(unregistered.Value().changed == 0);
+        PutHeaderSchema(boxed, TypeIdOf<WeakTarget>());
+        auto classContent = RewriteUnitReferences(
+            allocator, fixture.types, lease.Value(), Span<const Guid>(&fields[2], 1),
+            ReferenceUnitSlot::Whole, boxedWire, Span<uint8>(boxed.Data(), boxed.Size()),
+            &RenumberFirstToSecond, &renumber);
+        REQUIRE(!classContent);
+        CHECK(classContent.Error() == ErrorCode::CorruptData);
+
+        // 옛 버전 Record: 바깥 헤더 버전만 다르다 — 걷기는 지금 스키마로 하고 그 수를 센다.
+        Array<uint8> older(allocator);
+        REQUIRE(older.TryAppend(before.Value().View()));
+        older[HeaderVersionOffset] = static_cast<uint8>(older[HeaderVersionOffset] + 1);
+        auto aged = RewriteRecordReferences(allocator, fixture.types,
+                                            Span<uint8>(older.Data(), older.Size()),
+                                            &RenumberFirstToSecond, &renumber);
+        REQUIRE(aged);
+        CHECK(aged.Value().versionMismatches == 1);
+        CHECK(aged.Value().changed == References);
+        // 바깥 Record 안 참조는 모두 그 버전 아래에서 바뀌었다(안쪽 WeakLink Record도 바깥에
+        // 싸였다).
+        CHECK(aged.Value().changedInMismatched == References);
+        CHECK(rewritten.Value().versionMismatches == 0);
+        CHECK(rewritten.Value().changedInMismatched == 0);
+        // 버전이 다르지만 항등 표면 바꾼 자리가 없어 위험도 없다.
+        Array<uint8> agedSame(allocator);
+        REQUIRE(agedSame.TryAppend(older.View()));
+        auto agedIdentity = RewriteRecordReferences(
+            allocator, fixture.types, Span<uint8>(agedSame.Data(), agedSame.Size()),
+            [](uint32 wire, void*) noexcept { return Result<uint32>::Success(wire); }, nullptr);
+        REQUIRE(agedIdentity);
+        CHECK(agedIdentity.Value().versionMismatches == 1);
+        CHECK(agedIdentity.Value().changedInMismatched == 0);
+
+        // map이 0을 돌려주면 null이 된다(다시 걸으면 map을 부르지 않는다).
+        Array<uint8> cleared(allocator);
+        REQUIRE(cleared.TryAppend(before.Value().View()));
+        const auto toNull = [](uint32, void*) noexcept { return Result<uint32>::Success(0u); };
+        auto nulled = RewriteRecordReferences(
+            allocator, fixture.types, Span<uint8>(cleared.Data(), cleared.Size()), toNull, nullptr);
+        REQUIRE(nulled);
+        CHECK(nulled.Value().changed == References);
+        Renumber counter;
+        auto again = RewriteRecordReferences(allocator, fixture.types,
+                                             Span<uint8>(cleared.Data(), cleared.Size()),
+                                             &RenumberFirstToSecond, &counter);
+        REQUIRE(again);
+        CHECK(counter.calls == 0 && again.Value().changed == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 참조가 없는 자리: 비어 있는 Optional·InstancedStruct·Map·배열은 아무것도 바꾸지 않고, 바이트
+// 배열(Array<uint8>) 안의 U32처럼 보이는 byte는 참조가 아니다(map을 부르지 않는다).
+TEST(ObjectRecord_RewriteReferencesSkipsNonReferences) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        ObjectRegistry& registry = fixture.registry;
+        auto nest = registry.NewObject<WeakNestHolder>(fixture.access, TypeIdOf<WeakNestHolder>());
+        auto bytes = registry.NewObject<BytesHolder>(fixture.access, TypeIdOf<BytesHolder>());
+        REQUIRE(nest && bytes);
+        {
+            auto view =
+                registry.ResolveForWrite<BytesHolder>(fixture.access, bytes.Value().Handle());
+            REQUIRE(view);
+            const uint8 lookalike[] = {1, 0, 0, 0, 2, 0, 0, 0};
+            REQUIRE(view.Value().Get().Value()->payload.TryAppend(Span<const uint8>(lookalike)));
+        }
+
+        const Numbering first = NumberingOf(fixture.targets, FirstOrder);
+        const ObjectHandle objects[] = {nest.Value().Handle(), bytes.Value().Handle()};
+        for (const ObjectHandle object : objects) {
+            auto encoded = Encode(fixture, object, first);
+            REQUIRE(encoded);
+            Array<uint8> record(allocator);
+            REQUIRE(record.TryAppend(encoded.Value().View()));
+            Renumber renumber;
+            auto rewritten = RewriteRecordReferences(allocator, fixture.types,
+                                                     Span<uint8>(record.Data(), record.Size()),
+                                                     &RenumberFirstToSecond, &renumber);
+            REQUIRE(rewritten);
+            CHECK(renumber.calls == 0);
+            CHECK(rewritten.Value().changed == 0);
+            CHECK(rewritten.Value().unknownMembers == 0);
+            CHECK(SameBytes(record.View(), encoded.Value().View()));
+        }
     }
 
     CHECK(allocator.Stats().liveAllocations == 0);
@@ -601,6 +740,22 @@ TEST(ObjectRecord_RewriteReferencesUnknownAndMismatch) {
             ReferenceUnitSlot::MapValue, Wire(WireType::U64), Span<uint8>(four), identity, nullptr);
         REQUIRE(!mapMismatch);
         CHECK(mapMismatch.Error() == ErrorCode::TypeMismatch);
+        // Map 키 wire도 스키마와 대조한다(키 String → U32로 바꾼 payload).
+        uint32 namedWire = 0;
+        Array<uint8> namedUnit(allocator);
+        REQUIRE(CopyUnit(allocator, encoded.Value().View(), Span<const Guid>(&named, 1), namedWire,
+                         namedUnit));
+        const uint32 wrongKey = Wire(WireType::U32);
+        for (usize index = 0; index < sizeof(uint32); ++index) {
+            namedUnit[index] = static_cast<uint8>(wrongKey >> (8 * index));
+        }
+
+        auto keyMismatch = RewriteUnitReferences(
+            allocator, fixture.types, lease.Value(), Span<const Guid>(&named, 1),
+            ReferenceUnitSlot::Whole, namedWire, Span<uint8>(namedUnit.Data(), namedUnit.Size()),
+            identity, nullptr);
+        REQUIRE(!keyMismatch);
+        CHECK(keyMismatch.Error() == ErrorCode::TypeMismatch);
 
         // 잘린 Record·잘린 단위 값은 CorruptData다.
         Array<uint8> cut(allocator);
@@ -628,6 +783,19 @@ TEST(ObjectRecord_RewriteReferencesUnknownAndMismatch) {
                                                   &RenumberFirstToSecond, &failing);
         REQUIRE(!propagated);
         CHECK(propagated.Error() == ErrorCode::Overflow);
+        // 실패하면 버퍼는 그대로다(바꿀 자리는 걷기가 끝난 뒤 한 번에 쓴다).
+        CHECK(SameBytes(again.View(), encoded.Value().View()));
+        Renumber late;
+        const auto failSecond = [](uint32 wire, void* user) noexcept {
+            Renumber& counter = *static_cast<Renumber*>(user);
+            return ++counter.calls >= 2 ? Result<uint32>::Failure(ErrorCode::Overflow)
+                                        : Result<uint32>::Success(wire + 1);
+        };
+        auto partial = RewriteRecordReferences(
+            allocator, fixture.types, Span<uint8>(again.Data(), again.Size()), failSecond, &late);
+        REQUIRE(!partial);
+        CHECK(late.calls == 2);
+        CHECK(SameBytes(again.View(), encoded.Value().View()));
 
         // 등록되지 않은 헤더 타입은 NotFound다(헤더 schema를 모르는 ID로 바꾼다 — 헤더 앞 Guid).
         Array<uint8> stranger(allocator);
