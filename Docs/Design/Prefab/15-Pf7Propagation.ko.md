@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -65,7 +65,8 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 | 단계 | 내용 | 선행 |
 |---|---|---|
 | PF7a0 | spawn 실패 배치 보존(기록을 들고 sync가 그대로 냄, 다시 시도) | — |
-| PF7a1 | 고아·검토 항목 보존(추적 항목 `unapplied`, 수집 옮기기, 명시 열쇠) | — |
+| PF7a1a | 고아·검토 항목 보존 1: Core 참조 번호 다시 쓰기 부품, spawn이 추적 항목 `unapplied`를 채움 | — |
+| PF7a1b | 고아·검토 항목 보존 2: 수집 옮기기·번호 다시 매기기, `RevertPrefabCarriedEntry`, 명시 열쇠 | PF7a1a |
 | PF7a2 | 재생성 전파(공용 다시 spawn 부품, `RebasePrefabInstance`·`RebasePrefabWorldInstances`) | PF7a1 |
 | PF7b | 제자리 갱신(같은 구조 판정, staged 다음 상태, 단위 차이 쓰기) | PF7a2, CU5 |
 | PF7c | Apply to source | PF7a2 |
@@ -95,10 +96,17 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 1. 옮길 항목 = `unapplied` 항목(표가 자손을 이미 품는다) + 옮길 추가 노드를 주소로 둔 값·key 항목.
 2. **합치는 시점**: 옮긴 항목은 편집 범위 검사(`ReportEditScope` — 원형 노드 값만 보고 "주소 k = 원형 노드 k-1"을 가정한다)가 끝난 뒤에 합친다. 옮긴 항목의 편집 범위는 처음 수집 때 이미 판정했다. 옮긴 추가 노드의 값·key는 그 검사를 지나지 않는다(지나면 범위 밖 색인·Fatal).
-3. **주소와 번호 다시 매기기**: 옮긴 원형 주소(지금 원형에 없는 (`instancePath`, node))는 추가 노드에 번호를 매기기(`CollectAdded`) **전에** 원형 노드 부분 끝에 넣는다 — 뒤에 넣으면 추가 부분 번호가 밀려 평소 항목과 옮긴 항목의 payload 참조(주소 번호로 인코딩)가 다른 노드를 가리킨다. 옮긴 추가 노드는 추가 부분 끝에 둔다. 그 뒤 옛 번호 → 새 번호 표를 만들어 옮긴 항목의 주소 번호, 추가 노드 `parent`, `removed`, payload 안 노드 참조 번호를 모두 고친다(payload는 수집·펼치기가 쓰는 공용 wire 참조 다시 쓰기 부품으로). 주소 표 앞부분은 "수집 때 원형 노드"라 원형에 없는 주소가 있어도 검증(`PrefabOverride.cpp` — 정렬·유일·removed ≤ archetypeNodes)을 지난다.
+3. **주소와 번호 다시 매기기**: 옮긴 원형 주소(지금 원형에 없는 (`instancePath`, node))는 추가 노드에 번호를 매기기(`CollectAdded`) **전에** 원형 노드 부분 끝에 넣는다 — 뒤에 넣으면 추가 부분 번호가 밀려 평소 항목과 옮긴 항목의 payload 참조(주소 번호로 인코딩)가 다른 노드를 가리킨다. 옮긴 추가 노드는 추가 부분 끝에 둔다. 그 뒤 옛 번호 → 새 번호 표를 만들어 옮긴 항목의 주소 번호, 추가 노드 `parent`, `removed`, payload 안 노드 참조 번호를 모두 고친다(payload는 아래 "참조 번호 다시 쓰기" 부품으로 — 표가 항등이면 payload는 byte 그대로 옮긴다). 주소 표 앞부분은 "수집 때 원형 노드"라 원형에 없는 주소가 있어도 검증(`PrefabOverride.cpp` — 정렬·유일·removed ≤ archetypeNodes)을 지난다.
 4. **평소 결과가 이기는 단위**: 값은 (주소, 단위 경로), key는 (주소, 단위 경로, keyKind, key), 추가는 NodeGuid다. 같은 단위가 평소 결과에 있으면 옮긴 그 항목만 버린다(노드가 돌아와 사용자가 새로 쓴 값). 같은 노드의 다른 단위 항목은 옮긴다.
 5. 정렬 규칙(13.4절)은 결과 전체에 다시 적용한다 — 같은 상태면 같은 byte다.
 6. **`typeVersions` 충돌은 옮긴 항목을 버리고 크게 알린다**: 타입 행은 타입마다 하나라 항목마다 버전을 둘 수 없다. 옮긴 항목이 쓰는 타입 행은 옛 집합 값으로 둔다. 지금 수집이 같은 타입을 다른 버전으로 쓰면(타입이 바뀐 뒤 사용자가 같은 타입 노드를 새로 고침) 그 타입의 옮긴 항목을 버린다 — 옛 버전을 쓰면 새 항목이 모두 검토가 되고, 새 버전을 쓰면 옛 payload를 새 버전으로 적용하는 조용한 오적용이다. 버릴 때 Error 로그(`Prefab {Prefab} instance {Instance} drops {Count} carried entries of type {Type} at version {Old}; current entries use version {New}`)와 항목마다 `PrefabOverrideNeedsReview` 진단(entry `PrefabOverrideBodyEntry`, path `PrefabIssueNoPath`, node = 대상)을 남긴다. 마이그레이션(PF7g)이 들어오면 검토 항목이 spawn 때 마이그레이션되어 이 충돌이 생기지 않는다.
+
+**참조 번호 다시 쓰기**(PF7a1a, 구현 전 확인으로 고침): 처음 상세가 기댄 "공용 wire 참조 다시 쓰기 부품"은 없다. 참조 wire는 U32 번호뿐이라 wire만으로는 참조와 `uint32` 값을 가를 수 없다(`RewriteRecordGuids`가 wire만 보는 것은 struct schema id가 wire에 있는 Guid 멤버라서다). 그래서 Core ObjectSerialization에 스키마를 따라 걷는 부품을 새로 둔다:
+
+- `RewriteUnitReferences(scratch, lease, path, wireType, payload, map, user)` — 값 항목 단위(`MakeUnitRecord`와 같은 경로 풀이: 최상위 필드, 그 뒤 비Atomic struct 멤버)와 key 항목 Map 값 칸(path 끝이 Map 필드면 그 값 종류)을 받는다. `RewriteRecordReferences(scratch, types, record, map, user)` — 추가 노드 Record 전체(헤더 schema의 타입). 둘 다 `ObjectRecord.cpp` `RewriteRecordGuids` 걷기를 본떠 FieldSchema `ValueKind`로 내려간다: `ObjectReference`·`WeakObjectReference`(U32 — 0은 null이라 map을 부르지 않는다), `Array`·`StaticArray`(원소 종류 — ValueArray U32 또는 RecordList), `Optional` 안, `Map` 값(참조는 Map 키·Set 원소가 될 수 없다 — `ValueKindTableEntry`), struct Record 멤버, `InstancedStruct`(wire의 타입으로). 길이가 바뀌지 않는 제자리 덮어쓰기다. map은 `Result<uint32>(uint32 wire, void* user)`이고 같은 값을 돌려주면 바꾸지 않는다.
+- 결과 `{changed, unknownMembers}`: Record 멤버 필드 ID가 지금 스키마에 없으면 건드리지 않고 센다(옛 스키마 payload — 검토 항목). 단계의 wire가 스키마와 다르면 `TypeMismatch`.
+- 수집의 쓰임: 표가 항등이 아니고 다시 쓰기가 실패하거나 `unknownMembers ≠ 0`이면(모르는 멤버 안 번호가 다른 노드를 가리키게 된다 — 조용한 오적용) 그 옮긴 항목을 버리고 Error 로그(`Prefab {Prefab} instance {Instance} drops a carried entry whose node references cannot be renumbered ({Error})`)와 `PrefabOverrideNeedsReview` 진단(규칙 6과 같은 모양)을 남긴다. 옛 번호가 새 표에 없으면(가리키던 노드가 옮겨지지도 않음) 0(null)으로 쓰고 `PrefabReferenceToRemovedNode` 진단이다.
+- 단위 스키마: 지금 원형에 있는 노드면 그 노드 타입, 지금 원형에 없는 원형 주소면 옛 집합 `typeVersions` 행 타입 가운데 (상속 포함) 필드에 `path[0]`이 있는 타입(필드 ID는 전역 유일 — 리플렉션 stable ID), 추가 노드 Record는 헤더 schema다. 타입을 찾지 못하면(등록 해제된 타입) 표가 항등이 아닐 때만 위처럼 버린다.
 
 **명시 override 표**: 명시 열쇠(`PrefabNodeRef` — 주소 Entity)가 지금 원형에 없으면 지금처럼 묻지 않고, 표에서 지우지도 않는다(표 정리는 사용자 Revert — ST). 그러면 노드가 돌아왔을 때 명시 표지도 돌아온다.
 
@@ -106,9 +114,16 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 **지우기**: 사용자가 고아를 지우는 길은 Revert다. 대상 주소가 원형에 없어 지금 Revert가 찾지 못하므로 `RevertPrefabCarriedEntry(prefabs, instance, entryRef)`를 더한다 — 추적 항목 `unapplied`에서만 그 항목(추가 항목이면 그 자손·그 노드 주소 값·key 표지까지)을 뺀다. `overrides`는 바꾸지 않는다(`record.added`와 `overrides.added`의 평행, "overrides = spawn한 집합" 불변, `FindAddedSubobject`가 그것에 기댄다). 다음 수집이 옮기지 않으므로 사라진다. `PrefabWorld`에 `unapplied`를 고치는 좁은 API(`ForgetUnappliedEntry`)를 둔다.
 
-**오류·진단**: 옮기기는 새 진단을 내지 않는다(spawn 때 이미 냈다 — 시험은 집합을 직접 본다). 한도: 옮긴 뒤 집합이 `PrefabLimits` 한도를 넘으면 `CapacityExceeded`(평소 수집과 같다).
+**오류·진단**: 옮기기는 새 진단을 내지 않는다(spawn 때 이미 냈다 — 시험은 집합을 직접 본다). 예외는 버리는 경우다(규칙 6 버전 충돌, 번호를 다시 쓸 수 없는 payload — 위 참조 번호 다시 쓰기). 한도: 옮긴 뒤 집합이 `PrefabLimits` 한도를 넘으면 `CapacityExceeded`(평소 수집과 같다).
 
-**시험**(5.3절 PF7 줄의 고아 몫 + 보강):
+**시험**(5.3절 PF7 줄의 고아 몫 + 보강). PF7a1a:
+
+- `ObjectRecord_RewriteReferencesAllPositions`(Core): 필드·struct 멤버·배열(ValueArray·RecordList)·정적 배열·Optional·Map 값·InstancedStruct 안 참조와 weak 참조가 모두 바뀌고 0·`uint32` 값은 그대로, 바꾼 수.
+- `ObjectRecord_RewriteReferencesUnitPath`(Core): 단위 경로(struct 멤버 끝·Map 필드 값 칸) 입구가 Record 입구와 같은 결과.
+- `ObjectRecord_RewriteReferencesUnknownAndMismatch`(Core): 모르는 멤버는 건드리지 않고 `unknownMembers`로 셈, 스키마와 다른 wire는 `TypeMismatch`, 손상 Record `CorruptData`, map 오류 전파.
+- `PrefabRebase_UnappliedRecorded`: 고아 값·key·추가·삭제, 타입 불일치, 검토, 부모 없는 추가(자손 포함) 항목이 추적 항목 `unapplied`에 (kind, entry) 순·중복 없이 들고, `PrefabReferenceToRemovedNode`·이름 충돌은 들지 않음, issues null spawn도 같음, 추적 안 함 spawn은 표 없음.
+
+PF7a1b:
 
 - `PrefabRebase_OrphanOverrideKeptAndReported`: 노드 X에 값 override를 둔 배치 → prefab에서 X를 지우고 다시 저장 → 레벨 다시 열기(고아 진단) → 레벨 저장 → 저장한 배치 집합에 X 항목이 옛 주소로 남음 → prefab에 X를 돌려놓고 다시 열면 값이 다시 적용됨.
 - `PrefabRebase_OrphanAddedComponentKept`: 원형 Actor A에 추가 Component C(값 override 포함) → A를 지운 prefab → 저장한 집합에 C 추가 항목·그 값이 남고 `PrefabAddedNodeParentMissing`.
@@ -227,3 +242,8 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 - 권장: R1 sync 묶인 hook의 통째 실패는 World가 Save sync를 거부(`LevelRecord::unkeptPlacements`, `DependencyFailed` — 계약 주석에 넣음), R2 빈 원소 결정 기록(로드 Reject 기본 → 빈 원소는 배치 아님), R3 다시 시도 중 `KeepFailed`는 Fatal(`retrying_`), R4 다시 시도가 파괴 대기 Level을 Destroyed로 거부(`World::CheckPlacementLevel`을 public으로), R5 읽기 전용 판정이 보수적 근사임·다시 시도가 고아를 되살리지 않음을 적음, R6 `DiscardFailedPrefabPlacement` 계획, R7 시험(중복 Guid, 파괴 대기, World 거부 — 잃음 표지는 할당 실패 주입 장치가 없어 그대로 미시험, Tryout 보관 순서는 기존 OrderDeterministic이 봄).
 - 사소: S1 잃음 표지를 따로 둔 배열(`lost_`), S2 `FailedCount` uint32, S3 Collect 섞기의 made 정렬 전제 주석, S4 `OpenLevel` 경고 if/else, S5 16.6a절 문구.
 - 재확인(권장 1·사소 3·시험 1): 보관 못 한 표지가 있으면 열기부터 읽기 전용(`World::GetUnkeptLevelPlacements`, `LevelOpenResult::unkeptPlacements`), Tryout sync가 메모리 기록을 바꾸는 것은 의도로 기록, 원소 없는 펼치기도 표지를 0으로 덮음, `retrying_`·`syncing_`은 범위 객체(`DepthScope`). 잃음 표지 배열 `lost_`는 없앴다 — 그 배열 할당도 실패할 수 있어, 보관 실패는 spawn hook 오류로 돌려 World 표지(할당 없음)를 쓴다. 할당 실패 시험은 원형 공급 콜백이 allocator를 실패로 돌리는 방식(`PrefabPlacement_FailedSpawnUnkeptRefusesSave`).
+
+### 16.12 PF7a1 구현 전 확인(개정 5)
+
+- 16.6절 규칙 3이 기댄 "수집·펼치기가 쓰는 공용 wire 참조 다시 쓰기 부품"은 없다(수집은 handle → 번호 인코딩 콜백, 펼치기는 번호 → handle 해석 콜백만 쓴다 — 바이트만 든 옮긴 payload에는 쓸 수 없다). 참조 wire는 U32라 스키마 없이 찾을 수 없어 Core에 스키마 걷기 부품 `RewriteUnitReferences`·`RewriteRecordReferences`를 새로 둔다(16.6절 "참조 번호 다시 쓰기"). 옛 스키마 payload의 모르는 멤버 안 번호는 고칠 수 없어, 표가 항등이 아니면 그 옮긴 항목을 크게 알리고 버린다.
+- PF7a1을 둘로 나눈다(16.5절): PF7a1a는 Core 부품과 spawn의 `unapplied` 기록, PF7a1b는 수집 옮기기·번호 다시 매기기·되돌리기와 나머지 시험이다.
