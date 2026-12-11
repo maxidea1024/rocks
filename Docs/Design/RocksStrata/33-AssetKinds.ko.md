@@ -112,6 +112,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 2 | 2026-12-12 | ST8d1 구현 기록(33.9절). 만드는 함수·대체 여는 쪽·메뉴 이름은 쓰는 단계(ST8d2·ST8d3·ST8d4)에서 더한다 |
 | 3 | 2026-12-12 | ST8d2 세부(33.10절): 창은 셸이, 내용은 Inspector 공장이(STD150 개정), 에셋 편집 세션은 레벨 세션 문서 표를 쓰고 창을 닫아도 패키지는 dirty로 남는다, 나가기 Save Content 물음(STD151 개정). 단계 ST8d2a–ST8d2c |
 | 4 | 2026-12-12 | ST8d2b 세부(33.10절 3·4·8): 공장은 내용과 놓기 함수(`AssetDetailsContent`)를 돌려준다, 셸 명령 셋 `Strata.AssetEditor`(Save Ctrl+S — UE FAssetEditorCommonCommands), 대체 여는 쪽은 종류가 있는 형식만 |
+| 5 | 2026-12-12 | ST8d2c 세부(33.10절 10): `ShellSaveContent`(UE Save Content 물음 — 고르기 칸 행, Save Selected·Don't Save·Cancel), `ShellExitPrompts`(레벨 물음 → Save Content 사슬, close guard·프로젝트 바꾸기), `ShellLevels::RequestExit` 없앰 |
 
 ### 33.9 구현 기록
 
@@ -148,7 +149,22 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 |---|---|---|
 | ST8d2a | 완료 — `ShellAssetEditing`(열기·저장·문서 닫기·dirty 목록·자동 저장 참여, `ShellAutosave::SetAssetEditing`, RunWindows가 레벨 재료 뒤에 만든다) | EditorTests `ShellAssetEditing_OpenSaveClose` |
 | ST8d2b | 완료 — `AssetKindRegistry::SetFallbackOpener`, `ShellExtensions::RegisterAssetDetails`·`MakeAssetDetails`(`AssetDetailsContent`·`AssetDetailsListener`), Inspector 공장(보기 ID `AssetDetails`), 셸 명령 셋 `Strata.AssetEditor`, `ShellAssetWindows`(창·제목·Undo·Redo·Save, 제목은 색인 경로 먼저) | EditorTests `AssetKindRegistry_FallbackOpensKindsWithoutOpener`·`ShellExtensions_AssetDetailsFactory`, self-test `AssetProperties.ppm`(직접 확인) |
-| ST8d2c | 나가기·프로젝트 바꾸기 Save Content 물음 | EditorTests, self-test 캡처 |
+| ST8d2c | 완료 — 나가기·프로젝트 바꾸기 Save Content 물음(세부 10 — `ShellSaveContent`·`ShellExitPrompts`) | EditorTests `ShellSaveContent_*`, self-test `SaveContent.ppm` |
 
 8. **명령 셋 `Strata.AssetEditor`**: 셸이 셋째 명령 셋으로 등록한다(단축키 표 범주 "Asset Editor" — UE `FAssetEditorCommonCommands` 문맥 `AssetEditor`, `Source/Editor/UnrealEd/Private/Toolkits/AssetEditorCommonCommands.cpp` 14행 SaveAsset "Save" Ctrl+S). Generic·MainFrame과 관계(부모)가 없어 Save Current Level의 Ctrl+S와 충돌 검사에 걸리지 않는다(창이 다르다). 명령 ID는 `AssetEditorSaveCommand`(`GenericCommandIds.h`), 셋 이름 `AssetEditorCommandSetName`이다.
 9. **대체 여는 쪽**: `AssetKindRegistry::SetFallbackOpener(AssetOpener&&, ModuleLease) → Result<AssetKindToken>`(빈 함수 InvalidArgument, 이미 있음 AlreadyExists). `CanOpen`·`Open`은 찾은 종류에 여는 함수가 없으면 대체 여는 쪽을 쓴다. 종류가 없는 형식(Unknown)은 그대로 NotFound다(무엇인지 모르는 형식을 창으로 열지 않는다). 걸기·놓기마다 `Revision`이 오른다.
+10. **ST8d2c 세부 — Save Content 물음**(개정 5):
+    - 확인한 사실(UE 5.8): `FEditorFileUtils::SaveDirtyPackages`가 `FPackagesDialogModule`을 연다. 제목은 "Save Content", 글은 "Select Content to Save"(`FileHelpers.h` 493–494행)다. 단추는 Save Selected("Attempt to save the selected content")·Don't Save("Do not save any content")·Cancel("Do not save any content and cancel the current operation")이다(`FileHelpers.cpp` 4690–4695행). 행은 고르기 칸·Asset·File·Type 열이다(`SPackagesDialog`). 저장 실패는 "Packages Failed To Save" 대화상자다.
+    - **`ShellSaveContent`**(셸 private `Shell/`): `ShellAssetEditing`의 dirty 패키지를 묻는다.
+      - `CollectRows(out)`: `DirtyPackages` 순서로 행(`SaveContentRow` — id, 이름, 경로, 고름 기본 켬)을 만든다. 경로는 색인 경로가 먼저이고, 색인에 없으면 집합의 첫 저장 경로다(에셋 창 제목과 같다).
+      - `SaveSelected(ids, failure)`: 차례로 `ShellAssetEditing::Save`를 부르고 첫 실패에서 멈춘다(실패 id·진단을 돌려준다). 앞에서 저장한 것은 저장된 채다(UE도 성공한 패키지는 남는다).
+      - `Confirm(next)`: dirty 패키지가 없으면 바로 `next`를 부른다. 물음이 열려 있으면 Info를 남기고 무시한다. 창이 없으면 Error를 남기고 취소한다(버리지 않는다). 그 밖에는 `CustomDialog`(제목·글·행 목록 — 고르기 칸, 이름, 흐린 경로)를 연다. Save Selected는 고른 행을 저장한다. 실패하면 오류 대화상자를 띄우고 `next`를 부르지 않는다. 모두 성공하면 `next`를 부른다(고른 것이 없어도). Don't Save는 `next`를 부른다(패키지는 dirty 그대로 — 나가면 버려진다). Cancel·닫기는 Info만 남긴다.
+      - 문구: `Shell.SaveContent.Title` "Save Content", `Shell.SaveContent.Message` "Select Content to Save", `Shell.SaveContent.SaveSelected` "Save Selected"와 툴팁, `Shell.SaveContent.DontSave` "Don't Save"와 툴팁, Cancel은 `ui::CommonText::Cancel`(툴팁 `Shell.SaveContent.CancelToolTip`), 실패 `Shell.SaveContent.FailedTitle` "Packages Failed To Save"·`Shell.SaveContent.Failed` "{Name} could not be saved ({Error}, {Diagnostic}).".
+    - **`ShellExitPrompts`**(셸 private `Shell/`): 나가기·프로젝트 바꾸기의 물음 사슬이다. 레벨 물음(`ShellLevels::ConfirmDiscard`)을 먼저 하고, 그다음 Save Content(`ShellSaveContent::Confirm`)를 거쳐 `next`를 부른다.
+      - `RequestExit()`는 주 창 close guard다. 확인 표지가 켜졌거나 묻을 것이 없으면 참이다. 아니면 사슬을 열고 거짓을 돌려준다. 사슬이 끝나면 표지를 켜고 주 창 닫기를 다시 요청한다.
+      - `ConfirmDiscard(next)`는 프로젝트 바꾸기·다시 띄우기에 쓴다. `ConfirmExit()`는 표지를 켠다(레벨 표지도 켠다).
+      - `ShellLevels::RequestExit`를 없앤다. `ShellProjectSwitch`는 `ShellLevels` 대신 `ShellExitPrompts`를 쓴다.
+      - 레벨 열기(`ShellLevels::OpenLevel`)는 에셋 패키지를 묻지 않는다. UE 맵 열기도 맵 패키지만 묻는다.
+    - 시험:
+      - EditorTests `ShellSaveContent_CollectsAndSavesSelected`(실제 세션): dirty 둘 → 행 둘(경로·고름), 하나만 저장 → 그것만 깨끗하다. 닫힌 id 저장은 실패 id와 오류를 돌려준다.
+      - self-test `CheckSaveContent`: 에셋 창 검사 뒤 열린 엔진 머티리얼 패키지를 dirty로 표시하고(`SetDirty` — 저장하지 않는다) `ShellExitPrompts::ConfirmDiscard`를 부른다. 대화상자와 행 하나(고름 켬)를 보고 캡처 `SaveContent.ppm`을 쓴다. Cancel → `next` 안 불림, Save Selected(고름을 끈 채) → 아무것도 저장하지 않고 `next` 불림, Don't Save → `next` 불림. 패키지는 dirty 그대로임을 본 뒤 `SetDirty(false)`로 되돌린다.

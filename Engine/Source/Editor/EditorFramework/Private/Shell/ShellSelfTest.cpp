@@ -21,6 +21,8 @@
 #include "ShellPixelChecks.h"
 #include "ShellProgress.h"
 #include "ShellProjectSwitch.h"
+#include "ShellExitPrompts.h"
+#include "ShellSaveContent.h"
 #include "ShellSelfTestProject.h"
 #include "ShellToolBar.h"
 #include "StatusBarProgressArea.h"
@@ -53,6 +55,7 @@
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Notifications/NotificationItem.h>
@@ -100,6 +103,11 @@ constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
 constexpr StringView ProjectRebuildWindowFileName = "ProjectRebuildWindow.ppm";
 constexpr StringView ProjectsWindowFileName = "ProjectsWindow.ppm";
 constexpr StringView AutosaveRestoreFileName = "AutosaveRestore.ppm";
+// Save Content 물음 캡처 파일과 단추 번호다(33.10절 10 — Save Selected·Don't Save·Cancel 순).
+constexpr StringView SaveContentFileName = "SaveContent.ppm";
+constexpr usize SaveContentSaveButton = 0;
+constexpr usize SaveContentDontSaveButton = 1;
+constexpr usize SaveContentCancelButton = 2;
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
@@ -1367,6 +1375,77 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
            "closing the asset window closes its document and keeps the package");
 }
 
+// Save Content 물음 검사다(33.10절 10 ST8d2c). 에셋 창 검사가 열어 둔 엔진 머티리얼 패키지를
+// dirty로 표시하고(저장하지 않는다 — 엔진 콘텐츠) 나가기 사슬을 부른다. 물음이 활성 모달이고 행
+// 하나(고름 켬)를 보이는지 보고 캡처를 SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고,
+// 고름을 끈 Save Selected는 아무것도 저장하지 않고 부르며, Don't Save도 부른다. 패키지는 dirty
+// 그대로임을 본 뒤 깨끗한 표시로 되돌린다.
+void CheckSaveContent(Allocator& allocator, ui::UiWindowSet& windows, ShellAssets& assets,
+                      ShellExitPrompts& exits, ShellSaveContent& saveContent,
+                      const auto& expect) noexcept {
+    auto path = ParseLogicalPath(allocator, AssetWindowSelfTestPath);
+    auto found = path ? assets.Session().Service().Index().FindByPath(path.Value())
+                      : Result<const AssetIndexEntry*>::Failure(path.Error());
+    EditorPackageSet& packages = assets.Session().Packages();
+    if (!found || packages.Find(found.Value()->id) == nullptr) {
+        expect(false, "the engine material package stays open for the Save Content prompt");
+        return;
+    }
+
+    const AssetId id = found.Value()->id;
+    expect(!saveContent.HasDirty() && packages.SetDirty(id, true).IsOk() && saveContent.HasDirty(),
+           "marking the engine material dirty makes Save Content dirty");
+    ROCKS_ON_SCOPE_EXIT {
+        (void)packages.SetDirty(id, false);
+    };
+    usize continued = 0;
+    const auto ask = [&]() noexcept {
+        exits.ConfirmDiscard(
+            ShellExitPrompts::Continuation::CreateLambda([&continued]() noexcept { ++continued; }));
+        (void)DrawShellFrames(windows);
+        return saveContent.Dialog();
+    };
+    const auto choose = [&windows](ui::CustomDialog& dialog, usize button) noexcept {
+        const bool pressed = dialog.PressButton(button).IsOk();
+        return DrawShellFrames(windows) && pressed && windows.ActiveModalWindow() == nullptr;
+    };
+
+    ui::CustomDialog* dialog = ask();
+    ui::UiWindow* modal = dialog != nullptr ? windows.FindModalWindow(dialog->ModalId()) : nullptr;
+    expect(modal != nullptr && windows.ActiveModalWindow() == modal && continued == 0,
+           "the Save Content prompt is the active modal window");
+    ui::CheckBox* check = saveContent.RowCheck(0);
+    expect(saveContent.RowCount() == 1 && check != nullptr &&
+               check->GetState() == ui::CheckState::Checked,
+           "the Save Content prompt lists the dirty package, selected");
+    ShellImage image(allocator);
+    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, image)) {
+        const PixelRect body{.left = 0,
+                             .top = image.height < TitleBarSampleRows ? 0 : TitleBarSampleRows,
+                             .right = image.width,
+                             .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body), "the Save Content prompt is drawn");
+        expect(WriteCapture(allocator, image, SaveContentFileName),
+               "the Save Content capture is written");
+    } else {
+        expect(false, "the Save Content prompt is captured");
+    }
+
+    expect(dialog != nullptr && choose(*dialog, SaveContentCancelButton) && continued == 0,
+           "Cancel stops the exit chain");
+    dialog = ask();
+    check = saveContent.RowCheck(0);
+    const bool unchecked = check != nullptr && check->SetState(ui::CheckState::Unchecked).IsOk();
+    expect(dialog != nullptr && unchecked && choose(*dialog, SaveContentSaveButton) &&
+               continued == 1,
+           "Save Selected with nothing chosen saves nothing and continues");
+    dialog = ask();
+    expect(dialog != nullptr && choose(*dialog, SaveContentDontSaveButton) && continued == 2,
+           "Don't Save continues the exit chain");
+    const EditorPackageInfo* info = packages.Find(id);
+    expect(info != nullptr && info->dirty, "the unsaved package stays dirty");
+}
+
 // Open Project 창 검사다(30.4절 8 ST7c3·ST7c4). File 맨 앞 묶음에 Open Project...·Recent Projects
 // 하위 메뉴(동적 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로 읽어 self-test
 // 기술자(있음)와 없는 기술자 둘을 넣은 뒤 창을 연다. 창은 주 창을 막지 않는 별도 창이고 두 번째
@@ -1682,7 +1761,8 @@ int32 RunShellSelfTest(
     RecentProjects& recent, ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
     config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
     bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
-    ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar) noexcept {
+    ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
+    ShellExitPrompts& exits, ShellSaveContent* saveContent) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -1729,6 +1809,11 @@ int32 RunShellSelfTest(
     CheckAutosaveRestoreWindow(allocator, windows, content, autosave, shaper, expect);
     CheckSettings(allocator, settings, scratchProject, expect);
     CheckAssetWindows(allocator, windows, primary, assets, kinds, assetWindows, expect);
+    if (saveContent != nullptr) {
+        CheckSaveContent(allocator, windows, assets, exits, *saveContent, expect);
+    } else {
+        expect(false, "the Save Content prompt exists (asset editing started)");
+    }
     // Open Project 창 검사는 self-test 프로젝트 폴더에 최근 목록 파일을 쓰므로 그 프로젝트에서만
     // 한다(23장 STD58과 같다 — 인자로 준 프로젝트면 그 폴더가 없다).
     if (scratchProject) {

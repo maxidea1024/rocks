@@ -15,6 +15,7 @@
 #include "Shell/ShellFileNotices.h"
 #include "Shell/ShellDrawers.h"
 #include "Shell/ShellElementTree.h"
+#include "Shell/ShellExitPrompts.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
@@ -23,6 +24,7 @@
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellSelfTest.h"
+#include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
 #include "Shell/ShellToolBar.h"
 
@@ -381,7 +383,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     RecentProjects recent(allocator);
     const bool recentLoaded = !headless && LoadRecentProjects(allocator, recent);
-    ShellProjectSwitch projectSwitch(allocator, levels, notifications, args.executablePath,
+    // 나가기·프로젝트 바꾸기 저장 물음이다(33.10절 10 ST8d2c — 레벨 물음 다음 Save Content). 에셋
+    // 편집이 시작되지 않았으면 에셋 패키지를 묻지 않는다(열린 에셋 문서가 없다).
+    ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
+    ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
+    ShellProjectSwitch projectSwitch(allocator, exits, notifications, args.executablePath,
                                      args.launchArguments, currentDescriptor.View());
 
     auto content = BuildShellContent(allocator, makeLabel, resources, shaper.Value());
@@ -577,9 +583,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
-    // 주 창 닫기는 저장 물음을 거친다(UE FMainFrameHandler::CanCloseEditor).
+    // 주 창 닫기는 저장 물음 사슬(레벨 → Save Content)을 거친다(UE
+    // FMainFrameHandler::CanCloseEditor).
+    ShellExitPrompts* shellExits = &exits;
     windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
-        [shellLevels]() noexcept { return shellLevels->RequestExit(); }));
+        [shellExits]() noexcept { return shellExits->RequestExit(); }));
     // 창 집합이 부서지기 전에 레벨 재료가 창을 놓는다(제목·대화상자 대상).
     ROCKS_ON_SCOPE_EXIT {
         levels.DetachWindow();
@@ -685,6 +693,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
+    saveContent.AttachWindow(content.Value().root);
+    exits.AttachWindow(*primary.Value());
+    ROCKS_ON_SCOPE_EXIT {
+        exits.DetachWindow();
+        saveContent.DetachWindow();
+    };
     projectSwitch.AttachWindow(*primary.Value());
     restoreWindow.Attach(*content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
@@ -844,7 +858,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                 elementTree, recent, projectSwitch, projectsWindow, args.settings,
                                 autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
                                 kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
-                                toolBar);
+                                toolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr);
     }
 
     if (args.snapshot) {
