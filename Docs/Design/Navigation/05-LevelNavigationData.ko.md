@@ -217,6 +217,17 @@ World는 형식을 모르고 byte만 넘긴다.
 - **raycast**: 막힌 변이 link 없는 바깥 변이고 그 너머 좌표가 미상주면 `needsStreaming`이다.
 - 투영과 임의 점은 그대로다. `Result` 오류 코드를 늘리지 않는다.
 - Blocked(EIP)는 NV6 경로 무효화와 함께 본다.
+- 상세(NV5c):
+  - 미상주 집합(ND22)은 NavMesh 내부 상태(`NavMesh::State::unloadedTiles`, 열쇠 `TileKeyOf`)가 갖는다. 질의가 navmesh에서 바로 보므로 `AgentNavMesh(i)`를 직접 불러도 같은 표지다. subsystem은 떼기·붙이기 때 이 집합을 고친다(NV5a2 agent 상태의 집합을 옮긴다). navmesh를 바꾸면(형상 빌드) 새 상태라 비고, 자리 키우기(`ResizeTilePool`)는 상태를 그대로 두므로 남는다. `ResetLevelAgents`(EndPlay·Deinitialize·형상 빌드)가 그 agent navmesh의 집합을 비운다.
+  - 점의 tile 좌표는 Recast 점(navmesh 원점 상대)의 `dtNavMesh::calcTileLoc`이다(붙이기와 같은 격자).
+  - 경로:
+    - 시작점 투영 실패(`startRef` 0)이고 그 tile이 미상주면 `Fail`·`startNotNavigable`·`needsStreaming`이다(미상주가 아니면 지금처럼 `Error`·`startNotNavigable`).
+    - 끝점 투영 실패이고 그 tile이 미상주면 `needsStreaming`이다. `requireNavigableEndLocation`이면 지금처럼 `Fail`이고, 아니면 투영하지 않은 끝점으로 검색을 잇는다(결과는 부분 경로 규칙).
+    - 검색이 부분 경로(`DT_PARTIAL_RESULT`)면 node pool에서 닫힌(`DT_NODE_CLOSED`) node의 다각형을 본다. 변의 `neis`가 `DT_EXT_LINK`이고 그 변(`dtLink::edge`)에 link가 없으며, 변 쪽(`neis & 0xff` — Detour 쪽 번호 0–7)의 이웃 tile 좌표가 미상주면 `needsStreaming`이다. 처음 찾으면 멈춘다. 부분 경로를 `allowPartialPaths` 거짓으로 `Fail`할 때도 본다.
+  - raycast:
+    - 시작점을 품는 다각형이 없고 시작점 tile이 미상주면 `needsStreaming`이다(결과는 지금처럼 시작점에서 막힘).
+    - 막혔으면(hit 시간 ≤ 1) 멈춘 다각형에서 선분이 나가는 변(`dtIntersectSegmentPoly2D`의 `segMax` — Detour raycast와 같은 계산)을 본다. 그 변이 위 조건(link 없는 바깥 변, 이웃 tile 미상주)이면 `needsStreaming`이다.
+  - 시험(`NavLevelStreamingTests.cpp`): 넓은 바닥을 왼쪽·가운데·오른쪽 세 레벨 데이터로 붙이고 가운데를 떼면 왼쪽→오른쪽 경로가 부분 경로이고 `needsStreaming`, raycast가 막히고 `needsStreaming`이다. 가운데를 한 번도 붙이지 않았으면 둘 다 `needsStreaming`이 없다(경계 끝 열린 변). 끝점이 미상주 tile이면 `Fail`·`needsStreaming`, 시작점이 미상주 tile이면 `Fail`·`startNotNavigable`·`needsStreaming`이다. 가운데를 다시 붙이면 경로가 성공하고 표지가 없다. 미상주 tile 시작 raycast는 `needsStreaming`이다.
 
 ## 5.8 단계
 
@@ -346,7 +357,9 @@ World는 형식을 모르고 byte만 넘긴다.
 - NV5b2(개정 42):
   - 쿠킹 지문 검사(5.6절) — `NavSettingsFingerprint.h`, `LevelCookProcessor::SetNavigationFingerprints`, `ConfigureLevelCookNavigation`(`ProductAssetSetup`이 물리 설정 뒤에 부른다). 쿠킹 사본: sidecar 밖 None 배치면 빌린 span을 사본으로 둔다(`bulk.Add`가 쓰기 끝까지 빌린다).
   - Navigation 모듈 `RegisterSettings`(`NavigationSettings`).
-  - 리뷰 반영(개정 41): 영역 없음 표지 레벨은 `levelsWithoutArea`에 두어 BeginPlay 형상 빌드의 "No level navigation data is attached" Warning에서 뺀다(내릴 때 지운다). 붙이기는 데이터에 몫이 없는 지원 agent마다 Warning("…has no usable data for supported agent {Agent}…")을 낸다(그 agent navmesh는 그 레벨 자리가 빈다). 저장 Info 문구가 원인 둘(이 세션에서 짓지 않음, export 미지원)을 적는다.
+  - 리뷰 반영(개정 41): 영역 없음 표지 레벨은 `levelsWithoutArea`에 두어 BeginPlay 형상 빌드의 "No level navigation data is attached" Warning에서 뺀다(내릴 때 지운다). 붙이기는 데이터에 없는 지원 agent마다 Warning("…has no data for supported agent '{Agent}'…" — 이름 글자)을 낸다(그 agent navmesh는 그 레벨 자리가 빈다). 데이터에 있었지만 버린 agent(지문 다름·붙이기 실패)는 자기 Warning만 낸다. 저장 Info 문구가 원인 둘(이 세션에서 짓지 않음, export 미지원)을 적는다.
   - 레벨 복제 hook(`DuplicateLevel`)은 본문 bulk만 바꾸고 navigation bulk는 원본 byte를 그대로 복사한다(같은 원점·같은 tile — 사본을 옮기면 다시 지어 저장한다).
   - 시험: `NavLevelAttach_FindsUnusableAgents`, `NavLevelAttach_WarnsMissingSupportedAgent`, `NavLevelAttach_ExportRoundTrip`(영역 없음 패키지 레벨만 있는 BeginPlay 무경고), `LevelLoader_PassesNavigationData`(쿠킹 codec·푼 수, 쿠킹 뒤 에디터 필드 되돌림), `LevelLoader_WaitsBothReadsAndCancels`(한 읽기만 끝나면 편입 없음, 둘 다 걸린 동안 취소), `LevelLoader_DropsUnusableNavigationData`(navigation 읽기 실패, 쿠킹 Warning), `LevelCook_ConfiguresNavigationFingerprints`. gate IO에 `CompleteFirst`·`FailFirst`를 더했다.
+  - NV5b2 리뷰 반영: 로더 시험은 두 순서(navigation만 끝남, 본문만 끝남)에서 편입이 없음을 보고(gate IO `CompleteLast`), 취소가 두 읽기를 모두 거두는지 단언한다.
+  - 남긴 것: 실행 진단 `Unsupported`는 데이터 판 불일치와 지문 다름을 가리지 않는다(로그 문구로 가린다). 쿠킹 지문은 호스트 설정 문맥으로 센다(플랫폼별 navigation 설정이 생기면 대상 플랫폼 문맥으로 — UE는 대상 플랫폼 설정으로 쿠킹한다). 쿠킹 처리기를 거치는 NotFound·지문 다름 갈래와 사용자 area가 있는 지문 동등성, HostSettings 모듈 등록 경로 시험은 함수 단위 시험으로 대신한다.
   - 손상 sidecar byte로 navigation만 깨는 시험은 하지 않는다(블록 해시가 본문과 같은 블록을 덮어 레벨 전체가 `CorruptData`다). 풀기 실패 경로는 읽기 실패와 같은 Warning 갈래다.

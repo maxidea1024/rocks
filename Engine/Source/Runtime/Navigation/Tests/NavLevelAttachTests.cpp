@@ -789,7 +789,7 @@ TEST(NavLevelAttach_WarnsMissingSupportedAgent) {
     // 두 agent 프로젝트에 한 agent 데이터만 있는 레벨은 그 agent만 붙이고 빠진 agent를 알린다.
     const Array<uint8> walker = BridgeData(WideBridge, StringView(WalkerLayer), "Walker");
     REQUIRE(!walker.IsEmpty());
-    CapturedWarnings warnings("has no usable data for supported agent");
+    CapturedWarnings warnings("has no data for supported agent 'Runner'");
     REQUIRE(warnings.ready);
     LogInstallScope installed(warnings.logs);
     AttachFixture fixture{StringView(WalkerRunnerLayer)};

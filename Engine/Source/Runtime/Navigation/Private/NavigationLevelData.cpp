@@ -390,18 +390,31 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
         return LevelAttach::Unusable;
     }
 
-    // 데이터에 몫이 없는 지원 agent는 그 레벨 영역에 navmesh가 없다(조용한 구멍을 두지 않는다).
+    // 데이터에 없는 지원 agent는 그 레벨 영역에 navmesh가 없다(조용한 구멍을 두지 않는다). 데이터에
+    // 있었지만 버린 agent는 위에서 이미 알렸다.
     for (usize agent = 0; agent < agents_.Size(); ++agent) {
-        bool attachedAgent = false;
-        for (const navigation::NavLevelAgentPart& part : record.parts) {
-            attachedAgent = attachedAgent || part.agent == agent;
+        bool inData = false;
+        for (const usize one : matched) {
+            inData = inData || one == agent;
         }
 
-        if (!attachedAgent) {
+        if (inData) {
+            continue;
+        }
+
+        Result<void> named =
+            WithAgentName(*world_, agents_[agent].name, [&](StringView name) noexcept {
+                Log::Warning(navigation::LogNavigation,
+                             "Navigation data of level {Level} has no data for supported agent "
+                             "'{Agent}'; that agent has no navmesh in the level's area (rebuild "
+                             "and save the level's navigation data)",
+                             asset, name);
+            });
+        if (!named) {
             Log::Warning(navigation::LogNavigation,
-                         "Navigation data of level {Level} has no usable data for supported "
-                         "agent {Agent}; that agent has no navmesh in the level's area (rebuild "
-                         "and save the level's navigation data)",
+                         "Navigation data of level {Level} has no data for supported agent "
+                         "#{Agent}; that agent has no navmesh in the level's area (rebuild and "
+                         "save the level's navigation data)",
                          asset, agent);
         }
     }

@@ -1086,7 +1086,9 @@ TEST(LevelLoader_WaitsBothReadsAndCancels) {
     FillNavigation(bytes);
     CookSetup setup{CookBulkCodec::None, true};
     setup.navigation = Span<const uint8>(bytes);
-    {
+    // 먼저 건 navigation 읽기만, 또는 뒤에 건 본문 읽기만 끝난다.
+    const bool orders[] = {true, false};
+    for (const bool navigationFirst : orders) {
         LoadRecord record;
         LevelLoadScene scene(env);
         REQUIRE(scene.Start(setup));
@@ -1095,8 +1097,12 @@ TEST(LevelLoader_WaitsBothReadsAndCancels) {
         REQUIRE(ticket);
         REQUIRE(scene.Run());
         REQUIRE(scene.io.held.Size() == 2u);
-        // 먼저 건 navigation 읽기만 끝난다.
-        scene.io.CompleteFirst();
+        if (navigationFirst) {
+            scene.io.CompleteFirst();
+        } else {
+            scene.io.CompleteLast();
+        }
+
         REQUIRE(scene.Run());
         CHECK(record.calls == 0u);
         CHECK(scene.navigation.adoptions == 0u);
@@ -1116,6 +1122,9 @@ TEST(LevelLoader_WaitsBothReadsAndCancels) {
     REQUIRE(scene.Run());
     REQUIRE(scene.io.held.Size() == 2u);
     ticket.Value().Release();
+    // 취소가 두 읽기를 모두 거둔다.
+    CHECK(scene.io.held[0].cancelled);
+    CHECK(scene.io.held[1].cancelled);
     scene.io.Complete();
     REQUIRE(scene.Run());
     CHECK(record.calls == 0u);

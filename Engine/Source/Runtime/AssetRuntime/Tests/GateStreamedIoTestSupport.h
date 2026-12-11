@@ -101,6 +101,17 @@ public:
         Finish(entry);
     }
 
+    // 쌓인 읽기 가운데 맨 뒤 하나만 내보낸다(없으면 아무것도 하지 않는다).
+    void CompleteLast() noexcept {
+        if (held.IsEmpty()) {
+            return;
+        }
+
+        const Held entry = held[held.Size() - 1];
+        (void)held.TryPopBack();
+        Finish(entry);
+    }
+
     // 쌓인 읽기 가운데 맨 앞 하나를 error로 끝낸다(한 읽기만 실패할 때 — 없으면 아무것도 하지
     // 않는다).
     void FailFirst(ErrorCode error) noexcept {
