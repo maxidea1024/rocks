@@ -23,6 +23,7 @@ namespace {
 // 셸 메뉴 글자다(Docs/Design/RocksStrata 16.13절).
 constexpr TextLiteral MenuFileText = Loc("Shell.Menu.File", "File");
 constexpr TextLiteral MenuEditText = Loc("Shell.Menu.Edit", "Edit");
+constexpr TextLiteral EditConfigurationText = Loc("Shell.Menu.Edit.Configuration", "Configuration");
 constexpr TextLiteral MenuWindowText = Loc("Shell.Menu.Window", "Window");
 constexpr TextLiteral MenuHelpText = Loc("Shell.Menu.Help", "Help");
 constexpr TextLiteral FileExitText = Loc("Shell.Menu.File.Exit", "Exit");
@@ -227,13 +228,23 @@ Result<void> ShellMenus::RegisterProjectEntries() noexcept {
 Result<void> ShellMenus::RegisterEdit() noexcept {
     // Edit: 레벨 Undo·Redo(글이 기록부 다음 제목을 따른다 — 동적 묶음).
     const ShellLevels* levels = &levels_;
-    return registry_.AddDynamicSection(
+    auto added = registry_.AddDynamicSection(
         owner_, ShellEditMenuName, {.name = ShellEditHistorySection},
         {.menu = MenuDynamicFill::CreateLambda(
              [levels](ui::MenuBuilder& menu, const MenuFillContext&) noexcept -> Result<void> {
                  levels->AddEditEntries(menu);
                  return Result<void>::Success();
              })});
+    // Configuration: 설정 화면 모듈이 Editor Preferences...·Project Settings...를 더한다(UE Edit
+    // "Configuration" 묶음 — 31장 세부 13).
+    if (added) {
+        added = registry_.AddSection(owner_, ShellEditMenuName,
+                                     {.name = ShellEditConfigurationSection,
+                                      .heading = EditConfigurationText,
+                                      .insert = {.position = MenuInsertPosition::Last}});
+    }
+
+    return added;
 }
 
 Result<void> ShellMenus::RegisterWindow() noexcept {

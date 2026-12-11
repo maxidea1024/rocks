@@ -99,6 +99,10 @@ public:
     // index번째 확장 패널 ID다(등록 순서).
     StringView PanelIdAt(usize index) const noexcept;
 
+    // 패널을 연다(이미 열렸으면 앞으로 — 메뉴 항목이 쓴다, 31장 세부 13). 오류: 셸에 붙기 전
+    // NotReady, 그 밖은 패널 등록부 Open의 오류(모르는 id NotFound).
+    Result<void> OpenPanel(StringView id) noexcept;
+
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 등록 실패는
     // Error와 그 확장만 빠진다(나머지는 계속). 배치 자리(relativeTo)가 열려 있지 않으면 Warning과
     // 따로 연다. panels는 Detach까지 산다.
