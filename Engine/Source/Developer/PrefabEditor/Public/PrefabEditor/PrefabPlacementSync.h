@@ -50,7 +50,10 @@ CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId instance,
                        AssetDiagnostic* failure = nullptr) noexcept;
 
 // 편집 세션 입력 콜백이다. sync가 인스턴스마다 부른다(input은 guids가 기본 대응표인 채로 들어온다).
-// 오류를 돌려주면 그 오류로 sync(저장)가 실패한다.
+// 오류를 돌려주면 그 오류로 sync(저장)가 실패한다. 준 addedRoots Span은 그 인스턴스를 Capture할
+// 때까지만 산다고 본다(전파 RebasePrefabWorldInstances는 fill 직후 복사한다). addedRoots는
+// 인스턴스마다 겹치지 않아야 한다(같은 Actor를 두 인스턴스에 주면 전파가 그 둘을 InvalidArgument로
+// 거부한다).
 struct PrefabPlacementInputs {
     Result<void> (*fill)(PrefabInstanceId instance, const PrefabInstanceRecord& record,
                          PrefabPlacementCaptureInput& input, void* user) noexcept = nullptr;

@@ -5,12 +5,57 @@ namespace Rocks.Build.Cli;
 /// 10.3절). 목록은 <c>+</c>·쉼표·세미콜론으로 나누고 기본은 Debug·Development·Release다(Asan·Coverage는 적을 때만). MSBuild <c>-p:</c>는 쉼표와
 /// 세미콜론을 속성 구분자로 읽으므로 <c>Rocks.proj</c>에서는 <c>-p:SdkConfigurations=Debug+Release</c>로 쓴다. 구성 빌드는 각자의 기본 출력
 /// (<c>out/dotnet-&lt;platform&gt;-&lt;target&gt;-&lt;구성&gt;</c>)과 증거를 쓴다. <c>--output</c>은 구성이 하나일 때만 받는다. 하나라도 실패하면 SDK를
-/// 만들지 않는다. <c>--register on</c>이면 게시한 뒤 등록한다(기본 off, 10.2절).
+/// 만들지 않는다. <c>--register on</c>이면 게시한 뒤 등록한다(기본 off, 10.2절). <c>--variants Game+Editor</c>면 구성마다 Editor 타깃
+/// (<c>--editor-target</c>, 기본 RocksStrata)도 빌드해 Editor 변형으로 싣는다(Docs/Design/RocksStrata 30.4절 1, 기본은 Game만).
 /// </summary>
 internal static class SdkExportCommand
 {
+    // SDK 변형 목록 옵션이다(Docs/Design/RocksStrata 30.4절 1 — STD122). Game은 늘 싣고 Editor는 고를 때만 싣는다.
+    internal const string VariantsOption = "variants";
+
+    // Editor 변형을 만드는 Editor 타깃 이름 옵션이다(기본 RocksStrata).
+    internal const string EditorTargetOption = "editor-target";
+
+    internal const string GameVariant = "Game";
+
+    internal const string EditorVariant = "Editor";
+
+    internal const string DefaultEditorTarget = "RocksStrata";
+
+    // Editor 변형을 싣는 구성이다(UE 에디터에도 Shipping 구성이 없다 — Release 구성의 SDK 항목은 Editor가 null이다).
+    internal static readonly NativeConfiguration[] EditorConfigurations = [NativeConfiguration.Debug, NativeConfiguration.Development];
+
     /// <summary>이 명령만 쓰는 옵션이다(공통 파서가 받는 이름 목록에 더한다).</summary>
-    internal static readonly string[] Options = ["configurations"];
+    internal static readonly string[] Options = ["configurations", VariantsOption, EditorTargetOption];
+
+    // Editor 변형 빌드에 넘기지 않는 sdk 옵션이다(타깃·출력은 따로 정하고 나머지는 SDK 전용이다).
+    private static readonly HashSet<string> SdkOnlyOptions = new(["target", "configurations", "register", "destination", "output", VariantsOption,
+        EditorTargetOption], StringComparer.Ordinal);
+
+    /// <summary>
+    /// 변형 목록(<c>+</c>·쉼표·세미콜론, 이름은 대소문자까지 정확히)을 읽어 Editor 변형을 싣는지 돌려준다. Game은 반드시 있어야 한다(도구·템플릿·
+    /// 라이선스와 게임 빌드 모듈 선언을 싣는다). 모르는 이름·중복·Game 없음은 오류다.
+    /// </summary>
+    internal static bool ParseVariants(string list)
+    {
+        string[] names = list.Split(['+', ',', ';'], StringSplitOptions.TrimEntries);
+        if (names.Any(name => name is not (GameVariant or EditorVariant)) || names.Distinct(StringComparer.Ordinal).Count() != names.Length ||
+            !names.Contains(GameVariant, StringComparer.Ordinal))
+        {
+            throw new ArgumentException($"--{VariantsOption} '{list}': list {GameVariant} and optionally {EditorVariant}, each once " +
+                $"(for example {GameVariant}+{EditorVariant}).");
+        }
+
+        return names.Contains(EditorVariant, StringComparer.Ordinal);
+    }
+
+    // Editor 변형의 빌드 명령줄이다. --output이 있으면 Game 빌드 출력과 겹치지 않게 "-<타깃 소문자>" 형제 디렉터리다(선행 타깃 출력과 같은 규칙).
+    internal static string[] EditorBuildArguments(Dictionary<string, string> options, string editorTarget, NativeConfiguration configuration) =>
+    [
+        "build", .. options.Where(pair => !SdkOnlyOptions.Contains(pair.Key)).SelectMany(pair => new[] { "--" + pair.Key, pair.Value }),
+        "--target", editorTarget, "--configuration", configuration.ToString(),
+        .. options.TryGetValue("output", out string? output) ? new[] { "--output", output + "-" + editorTarget.ToLowerInvariant() } : []
+    ];
 
     // 시험 hook: ROCKS_SDK_EXPORT_TEST=1과 함께 이 변수가 구성 이름이면 그 구성을 조립에 더한 바로 뒤 실패한다(앞 구성이 합쳐진 뒤의 실패에서
     // stage가 남지 않고 대상이 생기지 않음을 실제 명령으로 시험한다). 하나만 있으면 경고하고 무시한다.
@@ -47,15 +92,40 @@ internal static class SdkExportCommand
             failAfter = null;
         }
 
+        bool editor = ParseVariants(options.GetValueOrDefault(VariantsOption, GameVariant));
+        string editorTarget = options.GetValueOrDefault(EditorTargetOption, DefaultEditorTarget);
+        if (!editor && options.ContainsKey(EditorTargetOption))
+        {
+            throw new ArgumentException($"--{EditorTargetOption} names the Editor variant target; add Editor to --{VariantsOption}.");
+        }
+
+        if (editor && !(OperatingSystem.IsWindows() || OperatingSystem.IsMacOS()))
+        {
+            throw new ArgumentException("The SDK Editor variant is exported on Windows and macOS hosts only.");
+        }
+
         using var assembly = new SdkAssembly(options["destination"]);
         foreach (NativeConfiguration configuration in configurations)
         {
             Console.WriteLine($"SDK configuration {configuration}:");
-            int code = await BuildCommand.RunAsync([.. Without(args, "configurations", "register"), "--configuration", configuration.ToString()],
-                cancellationToken, null, assembly);
+            int code = await BuildCommand.RunAsync([.. Without(args, "configurations", "register", VariantsOption, EditorTargetOption),
+                "--configuration", configuration.ToString()], cancellationToken, null, assembly);
             if (code != 0)
             {
                 return code;
+            }
+
+            // Editor 변형은 같은 구성의 Editor 타깃 보통 빌드다(선행 타깃 ShaderCompileWorker 포함 — Docs/Design/RocksStrata 30.4절 1). 빌드가 끝나면
+            // BuildCommand가 조립에 그 변형을 더한다.
+            if (editor && EditorConfigurations.Contains(configuration))
+            {
+                Console.WriteLine($"SDK configuration {configuration} Editor variant ({editorTarget}):");
+                code = await BuildCommand.RunAsync(EditorBuildArguments(options, editorTarget, configuration), cancellationToken, null, assembly,
+                    sdkEditorVariant: true);
+                if (code != 0)
+                {
+                    return code;
+                }
             }
 
             if (failAfter == configuration.ToString())
@@ -65,7 +135,7 @@ internal static class SdkExportCommand
         }
 
         assembly.Publish(options.GetValueOrDefault("root", Directory.GetCurrentDirectory()));
-        Console.WriteLine($"Installed SDK: {assembly.Destination} ({string.Join(", ", configurations)})");
+        Console.WriteLine($"Installed SDK: {assembly.Destination} ({string.Join(", ", configurations)}{(editor ? ", Editor variant" : "")})");
         // 등록은 명시적으로만 한다(기본 off — 시험·CI·임시 SDK가 사용자 등록부에 쌓이지 않게, 10.2절). 게시한 뒤라 등록이 실패해도 SDK는
         // 그대로 두고 다시 등록하는 방법을 알린다.
         if (register == "on")

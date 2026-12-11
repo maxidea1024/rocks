@@ -519,6 +519,42 @@ TEST(UiFramework_BindTextRejectsEmptyArguments) {
     CHECK(shaper.Value()->styledShapes == 0);
 }
 
+// 외곽선은 셰이핑 뒤 넣는 그리기 값이다(Docs/Design/UiToolkit 45.2절 3항). 외곽선만 바뀐 다시
+// 묶기는 셰이핑하지 않고, SetOutline은 쥔 양식도 바꿔 언어 전환 뒤에도 남는다. 문단 값 복사도
+// 외곽선을 옮긴다. 무효 외곽선은 묶기 전에 InvalidArgument다.
+TEST(UiFramework_BoundLabelOutlineSurvivesWithoutReshaping) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RecordingShaper>::TryMake(allocator, allocator);
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(shaper && label);
+    FontStyle style{.size = PlainFontSize};
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), style));
+    REQUIRE(shaper.Value()->styledShapes == 1);
+
+    style.outline = {.size = 2};
+    REQUIRE(label.Value()->BindText(Greeting(), shaper.Value(), style));
+    CHECK(shaper.Value()->styledShapes == 1);
+    CHECK(label.Value()->GetOutline().size == 2);
+
+    REQUIRE(label.Value()->SetOutline({.size = 3, .mitered = true}));
+    REQUIRE(label.Value()->RefreshText(GermanContext()));
+    CHECK(shaper.Value()->styledShapes == 2);
+    CHECK(label.Value()->GetText() == StringView(GreetingGerman));
+    CHECK(label.Value()->GetOutline().size == 3 && label.Value()->GetOutline().mitered);
+    CHECK(shaper.Value()->lastStyle.outline.size == 3);
+
+    TextLabel copy(allocator);
+    REQUIRE(label.Value()->CopyParagraphTo(copy));
+    CHECK(copy.GetOutline() == label.Value()->GetOutline());
+
+    FontStyle invalid = style;
+    invalid.outline.size = -1;
+    auto refused = label.Value()->BindText(Greeting(), shaper.Value(), invalid);
+    REQUIRE(!refused);
+    CHECK(refused.Error() == ErrorCode::InvalidArgument);
+    CHECK(label.Value()->GetOutline().size == 3);
+}
+
 TEST(UiFramework_DirectShapingUnbindsTheLabel) {
     SystemAllocator allocator;
     SwitchingTextContextProvider provider(allocator);

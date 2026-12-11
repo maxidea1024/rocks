@@ -147,8 +147,9 @@ public:
     // 바꾼다. 다음 갱신부터 쓴다. removalRadius가 generationRadius보다 작으면 generationRadius로
     // 올린다(UE 규칙 — Debug 로그). 활성 tile 모드가 아니면 처음 한 번 이유를 로그로
     // 남긴다(invoker는 정렬 seed로만 쓴다). 등록은 OnWorldEndPlay·Deinitialize가 비운다. 오류:
-    // Initialize 전·Deinitialize 뒤(NotReady), null actor·비유한·음수·NavInvokerMaxRadius 초과
-    // 반경(InvalidArgument — Warning), 할당 실패(OutOfMemory).
+    // Initialize 전·Deinitialize 뒤(NotReady), 이 World의 살아 있는 Actor가 아님(null·component·
+    // 회수·파괴 요청)·비유한·음수·NavInvokerMaxRadius 초과 반경(InvalidArgument — Warning), 할당
+    // 실패(OutOfMemory).
     //
     // 사용 예:
     //   (void)navigation.RegisterNavigationInvoker(pawn, NavInvokerSettings{});
@@ -194,6 +195,12 @@ public:
                                     NavElementChange change) noexcept override;
 
 private:
+    // 등록된 invoker 하나다(비유한 위치 Warning은 invoker마다 한 번 — 다시 등록하면 다시 알린다).
+    struct InvokerEntry {
+        NavInvokerSettings settings;
+        bool warnedLocation = false;
+    };
+
     NavMesh& Selected(const NavAgentProperties& properties) noexcept;
     // BeginPlay·Tick 빌드가 실패했을 때 다음 Tick에 다시 짓게 한다.
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
@@ -231,6 +238,9 @@ private:
     void UpdateInvokers() noexcept;
     // agent마다 활성 tile 집합을 다시 세어 빠진 좌표를 지우고 더한 좌표를 대기에 넣는다.
     void UpdateActiveTiles() noexcept;
+    // 전체 빌드가 이전 navmesh를 둔 agent(replaced bit 없음)의 활성 좌표를 모두 대기에 다시 넣는다.
+    // 할당 실패면 거짓이다.
+    bool RequeueKeptActiveTiles(uint64 replaced) noexcept;
     // 활성 tile 모드가 아닌데 invoker를 등록하면 처음 한 번 이유를 알린다.
     void LogInvokerMode() noexcept;
 
@@ -262,7 +272,7 @@ private:
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
     // 등록된 invoker다(actor → 입력 값 — 4.10절 NV4c).
-    HashMap<ObjectHandle, NavInvokerSettings> invokers_;
+    HashMap<ObjectHandle, InvokerEntry> invokers_;
     // 설정 generateOnlyAroundInvokers와 그것이 실제로 켠 활성 tile 모드다.
     bool generateOnlyAroundInvokers_ = false;
     bool activeTiles_ = false;

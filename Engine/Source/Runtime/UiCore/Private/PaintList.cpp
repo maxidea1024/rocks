@@ -1,5 +1,7 @@
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Atomics.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::ui {
@@ -15,6 +17,41 @@ constexpr usize NineSliceEdgeCount = NineSliceAxisCount + 1;
 // 하나가 atlas를 넘지 않게).
 constexpr float GlyphScaleSteps = 16;
 constexpr float MaxGlyphRasterScale = 8;
+// 두 축 배율을 같다고 보는 허용 오차(배율 대비)다.
+constexpr float GlyphUniformScaleTolerance = 1e-3f;
+
+// 회전·기울임 없는 변환이다(글리프를 창 픽셀에 맞출 수 있다).
+bool IsGlyphSnapTransform(const AffineTransform2D& render) noexcept {
+    return render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
+}
+
+// 글리프를 다시 래스터할 배율이다. 0이면 배율 1 래스터를 그대로(배율이 1이 아니면 늘려) 그린다.
+// 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가 cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
+// 채움 run과 외곽선 run이 함께 쓴다(규칙이 다르면 외곽선 고리가 채움과 어긋난다 — 45.2절 6항).
+float GlyphRasterScale(const AffineTransform2D& render) noexcept {
+    if (!IsGlyphSnapTransform(render) ||
+        math::Abs(render.m00 - render.m11) > render.m00 * GlyphUniformScaleTolerance) {
+        return 0;
+    }
+
+    const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
+    return quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale ? quantized : 0;
+}
+
+constexpr LogCategory LogUiPaintList{"UiCore.PaintList"};
+
+// 외곽선 글리프 resolve 실패 누계다(프로세스 전체 — 여러 창이 다른 스레드에서 기록한다).
+platform::Atomic<uint64> glyphOutlineFailures{0};
+
+// 실패를 세고 프로세스 첫 실패만 남긴다(atlas가 계속 차면 프레임마다 쌓이지 않게 — 45.2절 6항).
+void ReportGlyphOutlineFailure(ErrorCode error) noexcept {
+    if (glyphOutlineFailures.FetchAdd<platform::MemoryOrder::Relaxed>(1) == 0) {
+        Log::Warning(LogUiPaintList,
+                     "A text outline glyph could not be rasterized and is skipped: {Error} "
+                     "(further outline glyph failures are counted but not logged)",
+                     ErrorCodeName(error));
+    }
+}
 
 } // namespace
 
@@ -80,17 +117,8 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
     // 축 정렬 변환(회전·기울임 없음)이면 글리프 왼쪽 위를 창 픽셀에 맞춘다(UE 글자 픽셀 맞춤).
     // 가운데 정렬 등으로 0.5 px에 놓인 글리프는 두 픽셀에 걸쳐 보간되어 뿌옇게 보인다.
     const AffineTransform2D& render = geometry.render;
-    const bool snap = render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
-    // 다시 래스터할 배율이다(0이면 늘려 그린다). 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가
-    // cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
-    float rasterScale = 0;
-    if (snap && math::Abs(render.m00 - render.m11) <= render.m00 * 1e-3f) {
-        const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
-        if (quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale) {
-            rasterScale = quantized;
-        }
-    }
-
+    const bool snap = IsGlyphSnapTransform(render);
+    const float rasterScale = GlyphRasterScale(render);
     for (const PaintGlyph& glyph : glyphs) {
         if (glyph.size.x == 0 || glyph.size.y == 0) {
             continue;
@@ -103,7 +131,7 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
         bool placed = false;
         if (rasterScale > 0 && glyph.source.resolver != nullptr) {
             // 펜 위치를 창 픽셀에 맞추고 그 배율 래스터의 정수 bearing을 더한다(UE와 같다).
-            auto resolved = glyph.source.resolver->Resolve(glyph.source, rasterScale);
+            auto resolved = glyph.source.resolver->Resolve(glyph.source, rasterScale, {});
             if (resolved) {
                 const ResolvedGlyph& raster = resolved.Value();
                 if (raster.size.x <= 0 || raster.size.y <= 0) {
@@ -141,6 +169,131 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
     }
 
     return Result<void>::Success();
+}
+
+Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
+                                              Span<const PaintGlyph> glyphs,
+                                              const PaintGlyphOutline& outline, LinearColor color,
+                                              int32 layer, GlyphOutlineMissing missing) noexcept {
+    if (!color.IsFinite() || !(outline.size >= 0) || !math::IsFinite(outline.size) ||
+        (missing != GlyphOutlineMissing::Skip && missing != GlyphOutlineMissing::Fill)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool fillMissing = missing == GlyphOutlineMissing::Fill;
+    usize count = 0;
+    for (const PaintGlyph& glyph : glyphs) {
+        if (!glyph.position.IsFinite() || !glyph.size.IsFinite() || glyph.size.x < 0 ||
+            glyph.size.y < 0 || !glyph.source.penOffset.IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 공백(채움 화소 없음)은 외곽선도 없다.
+        if (glyph.size.x > 0 && glyph.size.y > 0 &&
+            (glyph.source.resolver != nullptr || fillMissing)) {
+            ++count;
+        }
+    }
+
+    if (outline.size == 0 || color.a == 0 || count == 0) {
+        return Result<void>::Success();
+    }
+
+    if (count > MaxSize - boxes_.Size()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    auto reserved = boxes_.TryEnsureCapacity(boxes_.Size() + count);
+    if (!reserved) {
+        return reserved;
+    }
+
+    // 채움 run과 같은 배율 규칙이다. 다시 래스터하지 않는 경우(배율 1 포함)도 외곽선 글리프는
+    // 셰이핑 때 만들어 두지 않으므로 배율 1로 resolve해 채움처럼 놓는다.
+    const AffineTransform2D& render = geometry.render;
+    const bool snap = IsGlyphSnapTransform(render);
+    const float rasterScale = GlyphRasterScale(render);
+
+    // 외곽선 글리프가 없는 글리프를 채움 실루엣으로 그린다.
+    const auto fillInstead = [&](const PaintGlyph& glyph) noexcept -> Result<void> {
+        if (!fillMissing) {
+            return Result<void>::Success();
+        }
+
+        return TryAddGlyphRun(geometry, {&glyph, 1}, color, layer, false);
+    };
+    for (const PaintGlyph& glyph : glyphs) {
+        if (glyph.size.x == 0 || glyph.size.y == 0) {
+            continue;
+        }
+
+        if (glyph.source.resolver == nullptr) {
+            auto filled = fillInstead(glyph);
+            if (!filled) {
+                return filled;
+            }
+
+            continue;
+        }
+
+        auto resolved = glyph.source.resolver->Resolve(
+            glyph.source, rasterScale > 0 ? rasterScale : 1.0f, outline);
+        if (!resolved) {
+            // 실패는 세고, 외곽선 그림자(Fill)는 실루엣으로라도 그려 그림자가 빠지지 않게 한다.
+            ReportGlyphOutlineFailure(resolved.Error());
+            auto filled = fillInstead(glyph);
+            if (!filled) {
+                return filled;
+            }
+
+            continue;
+        }
+
+        const ResolvedGlyph& raster = resolved.Value();
+        if (raster.size.x <= 0 || raster.size.y <= 0) {
+            auto filled = fillInstead(glyph);
+            if (!filled) {
+                return filled;
+            }
+
+            continue;
+        }
+
+        // 펜 위치를 기준으로 놓는다(외곽선 bearing이 외곽선만큼 바깥이라 채움과 맞는다).
+        const Vec2 pen = glyph.position + glyph.source.penOffset;
+        Vec2 position;
+        Vec2 size;
+        if (rasterScale > 0) {
+            const Vec2 window = render.Apply(pen);
+            position.x = pen.x + (math::Round(window.x) - window.x + raster.offset.x) / render.m00;
+            position.y = pen.y + (math::Round(window.y) - window.y + raster.offset.y) / render.m11;
+            size = {raster.size.x / render.m00, raster.size.y / render.m11};
+        } else {
+            position = pen + raster.offset;
+            size = raster.size;
+            if (snap) {
+                const Vec2 window = render.Apply(position);
+                position.x += (math::Round(window.x) - window.x) / render.m00;
+                position.y += (math::Round(window.y) - window.y) / render.m11;
+            }
+        }
+
+        const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
+        PaintBox box{geometry.MakeChild(size, offset, {}, {}), color, layer};
+        box.resource = raster.resource;
+        box.uvStart = raster.uv.min;
+        box.uvEnd = raster.uv.max;
+        auto added = TryAddBox(box);
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+uint64 PaintList::GlyphOutlineFailures() noexcept {
+    return glyphOutlineFailures.Load<platform::MemoryOrder::Relaxed>();
 }
 
 namespace {

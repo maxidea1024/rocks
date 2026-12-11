@@ -339,6 +339,8 @@ internal static class ModularManifestTests
         }
 
         pass("modular manifest: rows, files, sizes, dependencies and loading phases");
+        // 이 빌드를 바탕(SDK Editor 변형 자리)으로 모듈을 더하는 Modular 확장 빌드다(Docs/Design/RocksStrata 30.4절 4).
+        await ModularExtensionTests.RunAsync(modular, built, manifestPath, fixture, pass);
 
         // buildId(MD13): 같은 입력의 다시 빌드는 이전 값을 다시 쓰고, 엔진 버전이 바뀌면 새 값이다.
         NativeBuildResult again = await builder.BuildAsync(modular);
@@ -559,7 +561,7 @@ internal static class ModularManifestTests
 
     // 바이너리가 import하는 픽스처 공유 라이브러리 이름(Fixture- 접두)이다. Windows는 llvm-readobj(컴파일러 옆), macOS는 otool -L, 그 밖은
     // readelf -d로 읽는다.
-    private static async Task<string[]> FixtureImports(NativeBuildRequest request, string binary)
+    internal static async Task<string[]> FixtureImports(NativeBuildRequest request, string binary)
     {
         NativePlatform platform = request.Toolchain.Platform;
         string tool = platform == NativePlatform.Windows
@@ -593,7 +595,7 @@ internal static class ModularManifestTests
         return manifest.RootElement.GetProperty("buildId").GetString()!;
     }
 
-    private static string Failure(NativeBuildResult result) =>
+    internal static string Failure(NativeBuildResult result) =>
         result.Failure + "\n" + string.Join("\n", result.Actions.Where(action => !action.Succeeded).Select(action => action.StdOut + action.StdErr));
 
     private static void Check(bool condition, string message)

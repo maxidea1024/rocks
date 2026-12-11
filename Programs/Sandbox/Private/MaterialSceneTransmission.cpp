@@ -46,11 +46,17 @@ constexpr rocks::uint32 PointShadowFaceCount = 6;
 // 반영 — 두 쪽이 모두 "그림자 없음 → 광학 깊이 0"이나 표본 하한으로 떨어져도 통과하지 않게).
 // directional은 두께 1 cm가 광원 축 그대로라 약 2.2(측정), spot은 fade에 따라 낮아질 수 있어 하한을
 // 낮춘다, point는 두께 0.2 cm × 10에 제곱이 없어 약 1.9다.
-constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0, 1.0, 1.0, 1.5};
+constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0, 1.0, 1.0, 1.0};
 constexpr double MaximumDecodedOpticalDepth[TransmissionCaseCount] = {3.5, 3.5, 4.0, 4.0, 4.0, 3.5};
 // cascade 전환 경우(32.7.8절)의 단 수·전환 비율이다(분포 지수는 광원 기본값).
 constexpr rocks::uint32 TransmissionCascadeCount = 2;
 constexpr float TransmissionCascadeTransitionFraction = 0.3f;
+// cascade 전환 경우의 판은 광원 쪽에서 이만큼(도) pitch를 더 든다. 저장 깊이의 slope bias가 단의
+// texel 크기에 비례하므로 단마다 광학 깊이가 달라져 GPU 섞기가 색으로 드러난다(32.7.8절 리뷰 반영
+// — 광원을 마주 보면 두 단의 광학 깊이가 같아 섞지 않아도 통과했다).
+// 30°는 1단 slope bias(약 7.5 × texel × tan)가 두께 1 cm를 넘어 두 단 모두 광학 깊이 하한이었다
+// (측정 0.768). 5°면 0단 약 0.13 cm, 1단 약 0.5 cm다(추정 — 출력으로 확인).
+constexpr double TransmissionCascadePlateTiltDegrees = 5.0;
 // spot 경우의 해상도 fade(시험 설정 — fade 해상도 2048, 상한 1024라 늘 < 1)를 렌더러 식과 대조하는
 // 허용과, 공허하지 않은 범위다.
 constexpr double SpotFadeTolerance = 1.0e-5;
@@ -539,7 +545,8 @@ EncodedRange LightOpticalDepth(const TransmissionScene& scene, rocks::render::Re
                                const LightShadowReference& shadows, double viewDepth,
                                const rocks::Vec3d& translated, const rocks::Vec3d& normal,
                                const rocks::Vec3d& shrunk, double extinctionScale,
-                               double normalScale, Validity& validity) noexcept {
+                               double normalScale, Validity& validity,
+                               double forcedBlend = -1.0) noexcept {
     const rocks::Vec4d slot = Row(data[LightShadowSlot]);
     const rocks::uint32 count = static_cast<rocks::uint32>(slot.y + 0.5);
     const double fade = slot.z;
@@ -577,8 +584,11 @@ EncodedRange LightOpticalDepth(const TransmissionScene& scene, rocks::render::Re
     const rocks::Vec4d split = Row(shadows.views[cascade].data[ShadowSplitRow]);
     EncodedRange value = ViewOpticalDepth(scene, shadows.views[cascade], shrunk, extinctionScale,
                                           normalScale, fade, validity);
-    const double blend =
-        split.w > 0.0 ? rocks::math::Clamp((viewDepth - split.z) / split.w, 0.0, 1.0) : 0.0;
+    // forcedBlend ≥ 0이면 그 가중으로 섞는다(섞기 민감도 — 32.7.8절 리뷰 반영).
+    const double blend = forcedBlend >= 0.0 ? forcedBlend
+                         : split.w > 0.0
+                             ? rocks::math::Clamp((viewDepth - split.z) / split.w, 0.0, 1.0)
+                             : 0.0;
     validity.cascade = cascade;
     validity.blend = blend;
     if (blend > 0.0) {
@@ -734,8 +744,12 @@ struct ViewTally {
     rocks::uint32 ambiguous = 0;
     // point 대체 축 갈래(|d.z| > 한계)를 탄 대조 픽셀 수다.
     rocks::uint32 axisParallel = 0;
-    // 섞기 가중이 (0, 1) 안인(cascade 전환 구간) 대조 픽셀 수다.
+    // 섞기 가중이 (0, 1) 안인(cascade 전환 구간) 대조 픽셀 수와, 그 가운데 가중을 0·1로 강제한 CPU
+    // 색이 둘 다 기대 범위 밖인 수(GPU가 섞지 않았거나 한 단만 읽었으면 어긋나는 픽셀)다.
     rocks::uint32 blended = 0;
+    rocks::uint32 blendSensitive = 0;
+    // 가중을 0·1로 강제한 해독 광학 깊이 합(전환 구간 픽셀 — 단마다 평균 진단 출력)이다.
+    double forcedOpticalDepth[2] = {};
     // 대조 픽셀 CPU 투과 색의 채널 최대(보임 하한 진단 출력)다.
     double maximumExpected = 0.0;
     // 대조 픽셀 해독 광학 깊이의 최소·최대(진단 출력)다.
@@ -834,6 +848,8 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
 
     // spot 경우: 광원 데이터의 해상도 fade가 렌더러 식(LocalLightScreenRadius × texel 배율 →
     // ComputeLocalShadowResolution)과 같고 1보다 작다(32.7.8절 — CPU 부호화는 그 fade를 쓴다).
+    // 렌더러는 프레임 view들의 반경 최댓값을 쓴다. 장면 I의 view(Forward+·Deferred 둘)는 모두 같은
+    // 카메라·크기라 투과 view 하나의 반경과 같다(다른 view를 더하면 이 기대값도 최댓값으로 바꾼다).
     if (caseIndex == TransmissionCaseSpot) {
         const double expectedFade =
             rocks::render::ComputeLocalShadowResolution(
@@ -1010,6 +1026,36 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                         shrinkSensitive += separated ? 1u : 0u;
                     }
 
+                    if (caseIndex == TransmissionCaseCascadeBlend && validity.blend > 0.0 &&
+                        validity.blend < 1.0) {
+                        bool separated = true;
+                        for (rocks::uint32 forced = 0; forced < 2; ++forced) {
+                            Validity forcedValidity;
+                            const EncodedRange single = LightOpticalDepth(
+                                scene, transmission.light.kind, transmission.lightData[view],
+                                shadows[view], viewDepth, translated, normal, shrunk,
+                                shaded.subsurfaceTransmissionParams.extinctionScale, normalScale,
+                                forcedValidity, static_cast<double>(forced));
+                            const double singleEnds[2] = {single.low, single.high};
+                            tally.forcedOpticalDepth[forced] +=
+                                (1.0 - single.low) *
+                                rocks::render::SubsurfaceMaxTransmissionProfileDistance;
+                            separated = separated && forcedValidity.valid;
+                            for (rocks::uint32 end = 0; separated && end < 2; ++end) {
+                                ReferenceLightShadow shadow;
+                                shadow.transmission = singleEnds[end];
+                                const ReferenceLightSplit split = ReferenceLightContributionSplit(
+                                    lit, pixel.position, normal, pixel.toCamera, transmission.light,
+                                    shadow, inputs);
+                                separated =
+                                    !WithinRange((split.diffuse + split.specular) * preExposure,
+                                                 expected[0], expected[1]);
+                            }
+                        }
+
+                        tally.blendSensitive += separated ? 1u : 0u;
+                    }
+
                     ++tally.compared;
                     tally.blended += validity.blend > 0.0 && validity.blend < 1.0 ? 1u : 0u;
                     tally.visible += MaxChannel(expected[0]) > TransmissionVisibleColor ? 1u : 0u;
@@ -1090,8 +1136,12 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
             }
 
             if (caseIndex == TransmissionCaseCascadeBlend) {
-                printf("    %s scene I %s transmission: %u px blend two cascades\n", label, name,
-                       off.blended);
+                printf("    %s scene I %s transmission: %u px blend two cascades, %u px separate "
+                       "the blend from either cascade alone, mean decoded optical depth cascade 0 "
+                       "%.4f cascade 1 %.4f\n",
+                       label, name, off.blended, off.blendSensitive,
+                       off.blended > 0 ? off.forcedOpticalDepth[0] / off.blended : 0.0,
+                       off.blended > 0 ? off.forcedOpticalDepth[1] / off.blended : 0.0);
             }
         }
 
@@ -1120,6 +1170,9 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
             if (caseIndex == TransmissionCaseCascadeBlend) {
                 check(tally.blended >= MinimumTransmissionPixels,
                       "scene I transmission blends two cascades in the transition band");
+                check(tally.blendSensitive >= MinimumTransmissionPixels,
+                      "scene I transmission color separates the cascade blend from either "
+                      "cascade alone");
             }
         }
 
@@ -1217,8 +1270,13 @@ SubsurfaceTransmissionPlateRotation(rocks::uint32 transmissionCase) noexcept {
         return rocks::Rotator<double>(0.0, 0.0, 0.0);
     }
 
-    return rocks::math::ToOrientationRotator(rocks::Vec3d(
+    rocks::Rotator<double> rotation = rocks::math::ToOrientationRotator(rocks::Vec3d(
         TransmissionLightToward[0], TransmissionLightToward[1], TransmissionLightToward[2]));
+    if (transmissionCase == TransmissionCaseCascadeBlend) {
+        rotation.pitch += TransmissionCascadePlateTiltDegrees;
+    }
+
+    return rotation;
 }
 
 void SetSubsurfaceTransmissionCascades(rocks::render::RenderLightDesc& desc, double plateViewDepth,
@@ -1234,8 +1292,9 @@ void SetSubsurfaceTransmissionCascades(rocks::render::RenderLightDesc& desc, dou
     const double firstSplit = nearPlane + (plateViewDepth - nearPlane) / (1.0 + 0.5 * transition);
     const double exponent = static_cast<double>(desc.cascadeDistributionExponent);
     const double distance = nearPlane + (firstSplit - nearPlane) * (1.0 + exponent);
-    desc.dynamicShadowDistance =
-        distance / rocks::math::Clamp(static_cast<double>(settings.distanceScale), 0.0, 2.0);
+    // 배율 0이면 렌더러 거리가 0이라 단이 없다 — 나누지 않고 두면 단 둘 배치 단언이 실패한다.
+    const double scale = rocks::math::Clamp(static_cast<double>(settings.distanceScale), 0.0, 2.0);
+    desc.dynamicShadowDistance = scale > 0.0 ? distance / scale : distance;
 }
 
 rocks::render::RenderLightDesc SubsurfaceTransmissionLight(rocks::uint32 transmissionCase,

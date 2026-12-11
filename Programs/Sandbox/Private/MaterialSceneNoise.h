@@ -10,26 +10,34 @@
 
 // 머티리얼 장면 self-test의 noise LUT 몫이다(Docs/Design/MaterialSystem 6.13절 MS2f3 —
 // MPQ-NoiseTexture 후속 b). 카메라를 마주 본 plane(M_NoiseLut — Emissive R·G·B = Noise
-// SimplexTex·GradientTex· GradientTex3D, Position = (24u, 24v, 5.25), 결과 0.5 + 0.2·n)을
+// SimplexTex·GradientTex·GradientTex3D, Position = (24u, 24v, 5.5), 결과 0.5 + 0.2·n)을
 // Forward+·Deferred view로 그린 장면 색을 읽어, 같은 UV에서 RenderBase noise 표 byte로 계산한 UE 식
 // 값과 채널마다 대조한다.
 //
 // 사용 예(장면 실행은 MaterialSceneSelfTest.cpp):
 //   NoiseSceneReadback run(allocator);
-//   // ... 픽셀마다 run.uv를 채우고, 마지막 프레임에 ExportNoiseSceneFrame, 실행 뒤
-//   ReadNoiseSceneFrame CheckNoiseScene(run, &Check);
+//   // 픽셀마다 run.uv를 채우고, 마지막 프레임에 ExportNoiseSceneFrame, 실행 뒤
+//   // ReadNoiseSceneFrame을 부른 다음
+//   CheckNoiseScene(run, &Check);
 namespace sandbox {
 
 // 시험 머티리얼 M_NoiseLut의 값이다(TestContent 원천 M_NoiseLut.rmaterial과 같아야 한다).
-// TextureCoordinate 배율(u·v 같음)과 Position z 상수다.
+// TextureCoordinate 배율(u·v 같음)과 Position z 상수다(z 소수부 0.5 — 2D 둘째 층·3D z 이웃이
+// 절반씩 든다).
 inline constexpr double NoiseSceneUvScale = 24.0;
-inline constexpr float NoiseSceneDepth = 5.25f;
+inline constexpr float NoiseSceneDepth = 5.5f;
+// SimplexTex의 Levels(레벨 루프 확인)와 모든 노드의 LevelScale(UE 기본 2)이다.
+inline constexpr rocks::uint32 NoiseSceneSimplexLevels = 2;
+inline constexpr float NoiseSceneLevelScale = 2.0f;
+// GradientTex의 RepeatSize다(좌표 [0, 24]에서 wrap이 일어난다 — UE가 타일링을 늘 켠다).
+inline constexpr float NoiseSceneGradientRepeatSize = 8.0f;
 // Noise OutputMin·OutputMax다(색 = 가운데 + 반폭·n).
 inline constexpr float NoiseSceneOutputMin = 0.3f;
 inline constexpr float NoiseSceneOutputMax = 0.7f;
 
-// 픽셀 중심 광선이 plane에 맞지 않았다는 UV 표지다.
+// 픽셀 중심 광선이 plane에 맞지 않았다는 UV 표지와 픽셀 하나의 UV 성분 수다.
 inline constexpr double NoiseSceneMissUv = -1.0;
+inline constexpr rocks::usize NoiseSceneUvComponents = 2;
 
 // 채널 수다(R SimplexTex, G GradientTex, B GradientTex3D).
 inline constexpr rocks::uint32 NoiseSceneChannels = 3;
@@ -55,8 +63,9 @@ struct NoiseSceneReadback {
     rocks::Array<rocks::uint8> deferredColor;
 };
 
-// 위치 (x, y, z)에서 UE 식 셋의 noise 값 n(R·G·B 순 — SimplexNoise3D_TEX·GradientNoise3D_TEX·
-// FastGradientPerlinNoise3D_TEX)이다. MaterialNoise.rsh와 같은 float32 연산 순서로 RenderBase
+// 위치 (x, y, z)에서 M_NoiseLut 노드 셋의 noise 값 n(R·G·B 순 — SimplexNoise3D_TEX 두 레벨·
+// GradientNoise3D_TEX(RepeatSize 8)·FastGradientPerlinNoise3D_TEX)이다. MaterialNoise.rsh와 같은
+// float32 연산 순서로 RenderBase
 // PerlinGradient2DTexels(point·wrap)·PerlinGradient3DTexels(trilinear·wrap)를 읽는다.
 void EvaluateNoiseLut(float x, float y, float z, float (&out)[NoiseSceneChannels]) noexcept;
 
@@ -74,8 +83,8 @@ void ReadNoiseSceneFrame(rocks::graphics::Device& device, rocks::render::RenderH
 
 using NoiseSceneCheck = void (*)(bool condition, const char* what) noexcept;
 
-// 두 view의 픽셀마다 채널 n을 CPU 기준과 대조한다(6.13절 — 2D 점 표본 0.02, 3D 0.1, 채널마다
-// 표준편차 0.1 이상). 채널별 최대 오차를 출력한다.
+// 두 view의 픽셀마다 채널 n을 CPU 기준과 대조한다(6.13절 — 2D 점 표본 0.02, 3D 0.05, NaN은
+// 어긋남, 채널마다 표준편차 0.1 이상). 채널별 최대 오차를 출력한다.
 void CheckNoiseScene(const NoiseSceneReadback& run, NoiseSceneCheck check) noexcept;
 
 } // namespace sandbox

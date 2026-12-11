@@ -155,6 +155,15 @@ public abstract class SourceModuleRules : ModuleRules
     /// <summary>Defines used only by this module's sources (not propagated to dependents).</summary>
     protected virtual IReadOnlyList<string> PrivateDefines(BuildContext context) => [];
 
+    /// <summary>
+    /// Data folders this module reads at run time relative to the engine directory (UE RuntimeDependencies), spelled relative to the
+    /// repository root. The Editor variant of an installed SDK copies them to the same relative path. Example:
+    /// <code>
+    /// protected override string[] RuntimeDependencies => ["Engine/Source/ThirdParty/IcuData"];
+    /// </code>
+    /// </summary>
+    protected virtual string[] RuntimeDependencies => [];
+
     public override NativeModuleInput Configure(BuildContext context) => HasSources
         ? new()
         {
@@ -173,6 +182,7 @@ public abstract class SourceModuleRules : ModuleRules
             PrivatePchHeader = PrivatePchHeader is null ? null : context.PathInRoot($"{ModuleDirectory}/{PrivatePchHeader}"),
             SharedPchHeader = SharedPchHeader,
             Type = ModuleType,
+            RuntimeDependencies = RuntimeDependencies,
             ModuleDirectory = ModuleDirectory
         }
         : new()
@@ -184,6 +194,7 @@ public abstract class SourceModuleRules : ModuleRules
             DynamicModules = DynamicModules,
             LoadingPhase = LoadingPhase,
             Type = ModuleType,
+            RuntimeDependencies = RuntimeDependencies,
             ModuleDirectory = ModuleDirectory
         };
 }

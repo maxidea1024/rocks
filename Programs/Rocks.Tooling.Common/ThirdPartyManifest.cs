@@ -377,8 +377,9 @@ public sealed partial record ThirdPartyManifest(
     /// 아래로 복사한다. BSD 계열처럼 바이너리 배포에 고지 의무가 있는 원문을 정적 라이브러리와 함께 내보내려는 것이다.
     /// <list type="bullet">
     /// <item>code 라이브러리: SDK가 라이브러리 폴더 이름과 같은 모듈을 담으면 <see cref="Licenses"/>의 모든 원문을 복사한다.</item>
-    /// <item>data·headers 라이브러리: 모듈이 아니므로 <see cref="EmbeddedIn"/>의 모듈 가운데 하나라도 SDK에 있을 때만 복사한다.
-    /// embeddedIn이 비어 있는 시험 전용 데이터(예: JsonTestSuite)는 배포하지 않는다.</item>
+    /// <item>data·headers 라이브러리: 모듈이 아니므로 <see cref="EmbeddedIn"/>의 모듈 가운데 하나라도 SDK에 있거나, 그 라이브러리 폴더를
+    /// SDK가 실행 중 자료로 나를 때(<paramref name="runtimeLibraries"/> — 모듈 RuntimeDependencies)만 복사한다. 둘 다 아닌 시험 전용
+    /// 데이터(예: JsonTestSuite)는 배포하지 않는다.</item>
     /// <item>binary 라이브러리: SDK가 워커·도구를 내보내지 않으므로 복사하지 않는다.</item>
     /// <item>복사 위치는 <c>Licenses/&lt;Lib&gt;/&lt;원본 디렉터리 기준 경로&gt;</c>다. 예: zstd의
     /// <c>zstd-1.5.7/LICENSE</c>는 <c>Licenses/Zstd/LICENSE</c>, <c>zstd-1.5.7/lib/dictBuilder/divsufsort.h</c>는
@@ -391,10 +392,12 @@ public sealed partial record ThirdPartyManifest(
     /// <param name="root">저장소 루트. <see cref="ThirdPartyRoots"/>가 하나도 없으면 아무것도 복사하지 않는다.</param>
     /// <param name="destination">SDK stage 루트. 같은 경로의 파일이 이미 있으면 덮어쓰지 않고 <see cref="IOException"/>이다.</param>
     /// <param name="modules">SDK가 담는 모듈 이름(대소문자 구분).</param>
+    /// <param name="runtimeLibraries">SDK가 폴더째 나르는 data·headers 라이브러리 폴더 이름(대소문자 구분, 예: <c>IcuData</c>). null이면 없다.</param>
     /// <returns>복사한 파일의 <paramref name="destination"/> 기준 '/' 상대 경로(루트 순, 그 안에서 라이브러리 폴더 이름 순, 폴더 안은
     /// manifest 순).</returns>
     /// <exception cref="FormatException">manifest가 계약과 다르거나 라이선스 원문이 원본 디렉터리(<see cref="UpstreamDirectory"/>) 밖에 있다.</exception>
-    public static IReadOnlyList<string> CopySdkLicenses(string root, string destination, IReadOnlyCollection<string> modules)
+    public static IReadOnlyList<string> CopySdkLicenses(string root, string destination, IReadOnlyCollection<string> modules,
+        IReadOnlyCollection<string>? runtimeLibraries = null)
     {
         List<string> copied = [];
         foreach (string library in LibraryDirectories(root))
@@ -405,7 +408,8 @@ public sealed partial record ThirdPartyManifest(
             {
                 ThirdPartyKind.Code => modules.Contains(name, StringComparer.Ordinal),
                 ThirdPartyKind.Binary => false,
-                _ => manifest.EmbeddedIn.Any(module => modules.Contains(module, StringComparer.Ordinal))
+                _ => manifest.EmbeddedIn.Any(module => modules.Contains(module, StringComparer.Ordinal)) ||
+                    (runtimeLibraries?.Contains(name, StringComparer.Ordinal) ?? false)
             };
             if (!shipped)
             {

@@ -701,13 +701,22 @@ NavigationWorldSubsystem::RegisterNavigationInvoker(ObjectHandle actor,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (actor.IsNull() || !InvokerRadiusValid(settings.generationRadius) ||
+    // 이 World의 살아 있는 Actor만 받는다(UE는 AActor& — 계약 위반을 갱신이 조용히 지우지 않게,
+    // 4.10절 NV4c 리뷰 L2).
+    if (actor.IsNull() || world_->IsPendingDestroy(actor) ||
+        !world_->With<Actor>(actor, [](Actor&) noexcept {})) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation invoker rejected: #{Slot} is not a live actor of this world",
+                     actor.slot);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!InvokerRadiusValid(settings.generationRadius) ||
         !InvokerRadiusValid(settings.removalRadius)) {
-        Log::Warning(
-            navigation::LogNavigation,
-            "Navigation invoker rejected: the actor is null or a radius is not finite, "
-            "negative or above {Max} cm (generation {Generation} cm, removal {Removal} cm)",
-            NavInvokerMaxRadius, settings.generationRadius, settings.removalRadius);
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation invoker rejected: a radius is not finite, negative or above {Max} "
+                     "cm (generation {Generation} cm, removal {Removal} cm)",
+                     NavInvokerMaxRadius, settings.generationRadius, settings.removalRadius);
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -721,7 +730,7 @@ NavigationWorldSubsystem::RegisterNavigationInvoker(ObjectHandle actor,
         value.removalRadius = value.generationRadius;
     }
 
-    if (auto stored = invokers_.InsertOrAssign(actor, value); !stored) {
+    if (auto stored = invokers_.InsertOrAssign(actor, InvokerEntry{value, false}); !stored) {
         return Result<void>::Failure(stored.Error());
     }
 
@@ -778,20 +787,30 @@ void NavigationWorldSubsystem::UpdateInvokers() noexcept {
     state.invokerSamples.Clear();
     Array<ObjectHandle> gone(NavigationAllocator());
     bool failed = false;
-    for (auto [actor, settings] : invokers_) {
+    for (auto [actor, entry] : invokers_) {
         Result<Vec3d> location = InvokerLocation(world, actor);
         if (!location) {
             failed = !gone.TryPushBack(actor) || failed;
             continue;
         }
 
+        // 비유한 위치는 그 갱신에서 건너뛴다(invoker마다 처음 한 번 Warning — 리뷰 L3).
         const Vec3d& at = location.Value();
         if (!math::IsFinite(at.x) || !math::IsFinite(at.y) || !math::IsFinite(at.z)) {
+            if (!entry.warnedLocation) {
+                Log::Warning(navigation::LogNavigation,
+                             "Navigation invoker #{Slot} has a non-finite location; it is skipped "
+                             "until its location is finite",
+                             actor.slot);
+                entry.warnedLocation = true;
+            }
+
             continue;
         }
 
         failed =
-            !state.invokerSamples.TryPushBack(navigation::NavInvokerSample{at, settings}) || failed;
+            !state.invokerSamples.TryPushBack(navigation::NavInvokerSample{at, entry.settings}) ||
+            failed;
     }
 
     for (const ObjectHandle actor : gone) {
@@ -806,6 +825,32 @@ void NavigationWorldSubsystem::UpdateInvokers() noexcept {
     if (activeTiles_) {
         UpdateActiveTiles();
     }
+}
+
+bool NavigationWorldSubsystem::RequeueKeptActiveTiles(uint64 replaced) noexcept {
+    Array<NavTileCoord> coords(NavigationAllocator());
+    for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
+        navigation::NavPendingTiles& pending = dynamic_->pending[agent];
+        if (((replaced >> agent) & 1u) != 0 || !navMeshes_[agent].IsValid()) {
+            continue;
+        }
+
+        coords.Clear();
+        for (const uint64 key : pending.active) {
+            if (!coords.TryPushBack(navigation::PendingTileCoord(key))) {
+                return false;
+            }
+        }
+
+        algo::Sort(coords.View(), &CoordBefore);
+        for (const NavTileCoord coord : coords) {
+            if (!RequeueTile(pending, coord)) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 void NavigationWorldSubsystem::UpdateActiveTiles() noexcept {
@@ -862,6 +907,8 @@ void NavigationWorldSubsystem::UpdateActiveTiles() noexcept {
             }
         }
 
+        // 할당 실패는 같은 Tick에 바로 돌아가고 다음 Tick Rebuild가 job·대기·집합을 모두 비운다(그
+        // 사이 대기열·집합이 어긋나도 쓰지 않는다 — 아래 실패 경로도 같다).
         if (failed) {
             RequestFullRebuild("active navmesh tiles", ErrorCode::OutOfMemory);
             return;
@@ -1950,11 +1997,19 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     fullRebuildRequested_ = false;
     ++buildCount_;
     bool retry = false;
+    // 새 navmesh로 바꾼 agent bit다(agent는 NavMaxSupportedAgents개까지).
+    uint64 replaced = 0;
     if (bounds.IsEmpty()) {
         Log::Info(navigation::LogNavigation,
                   "No NavMeshBoundsVolume in the world; no navmesh is built");
         for (NavMesh& navMesh : navMeshes_) {
             navMesh = NavMesh();
+        }
+
+        if (activeTiles_) {
+            for (navigation::NavPendingTiles& pending : dynamic_->pending) {
+                pending.active.Clear();
+            }
         }
     } else {
         // 활성 tile 모드는 tile 없는 navmesh(문맥·tile 자리)로 시작한다(4.10절 NV4c — 갱신이 활성
@@ -1985,8 +2040,28 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
                 continue;
             }
 
+            // 새 navmesh는 원점이 바뀔 수 있어 활성 집합을 비운다(4.10절 NV4c 리뷰 M1). 이전
+            // navmesh를 둔 agent는 집합도 그대로 맞다(재리뷰 M1 — 비우면 옛 tile을 아무도 지우지
+            // 않는다).
             navMeshes_[i] = Move(built.Value());
+            replaced |= uint64{1} << i;
+            if (activeTiles_) {
+                dynamic_->pending[i].active.Clear();
+            }
         }
+    }
+
+    // 이전 navmesh를 둔 agent는 이 빌드가 비운 대기·dirty 영역을 잃었으므로 활성 좌표를 모두 다시
+    // 짓는다(지금 형상 — 전체 빌드가 담을 바뀜).
+    // 재시도 중 다시 모자라면 Warning을 되풀이하지 않는다(Build 실패 분기와 같다 — 재확인 L2).
+    if (activeTiles_ && !RequeueKeptActiveTiles(replaced)) {
+        if (!buildRetrying_) {
+            Log::Warning(navigation::LogNavigation,
+                         "Active navmesh tiles of a kept navmesh could not be queued "
+                         "(OutOfMemory); retrying the full build on the next tick");
+        }
+
+        retry = true;
     }
 
     // DynamicModifiersOnly는 이 빌드의 형상을 고정한다(FillIndex의 고정 범위가 가리킨다).
@@ -1994,13 +2069,8 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
         dynamic_->frozenGeometry = Move(geometry);
     }
 
-    // 활성 집합은 비우고 다음 Tick에 바로 다시 센다(4.10절 NV4c 리뷰 M1 — 원점이 바뀌면 옛 좌표가
-    // 다른 땅을 가리킨다).
+    // 다음 Tick에 바로 다시 센다(대기는 이 빌드가 비웠다).
     if (activeTiles_) {
-        for (navigation::NavPendingTiles& pending : dynamic_->pending) {
-            pending.active.Clear();
-        }
-
         dynamic_->nextInvokerUpdate = dynamic_->worldTime;
     }
 

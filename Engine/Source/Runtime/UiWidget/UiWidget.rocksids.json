@@ -2144,6 +2144,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::TextLayoutWidget::outlineApplyToDropShadows_",
+      "id": "9006c0f6e9b24073a04f4f6f444d39b4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TextLayoutWidget::outlineColor_",
+      "id": "c6a070432d874e7ab74c8fcf2fcc5bfb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TextLayoutWidget::outlineMitered_",
+      "id": "322da25c66ce475cb92357f4d38253ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TextLayoutWidget::outlineSeparateFillAlpha_",
+      "id": "66863c7b6dba4a0d869a8a4e023968a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::TextLayoutWidget::outlineSize_",
+      "id": "2fd127f5a7c64267869a228a80d969fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::TextLayoutWidget::shadowColor_",
       "id": "348170c6d9814d289a3a9e8393791cf8",
       "aliases": [],

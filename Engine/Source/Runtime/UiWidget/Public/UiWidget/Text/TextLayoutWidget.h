@@ -35,6 +35,14 @@ public:
     Result<void> SetApplyLineHeightToBottomLine(bool enabled) noexcept;
     // 그림자는 기존 글리프 아틀라스와 투명도를 사용한다. 알파 0이면 그리기를 생략한다.
     Result<void> SetTextShadow(Vec2 offset, LinearColor color) noexcept;
+    // 글자 외곽선이다(UE FSlateFontInfo::OutlineSettings — Docs/Design/UiToolkit 45.2절 11항).
+    // 위젯은 값 색을 보관하므로 색은 지정 색(ColorRef::Specified)이어야 한다. 테마 색이거나 두께가
+    // 0–MaxFontOutlineSize 밖이면 InvalidArgument다.
+    //
+    // 사용 예:
+    //   (void)score->SetTextOutline({.size = 2, .applyToDropShadows = true});
+    Result<void> SetTextOutline(const FontOutline& outline) noexcept;
+    FontOutline TextOutline() const noexcept;
     void SetTextDecoration(bool underline, bool strikeThrough) noexcept;
     // 한 줄 본문이나 고정 높이 상자에서 위젯 바깥으로 넘치는 글자를 자른다.
     void SetClipText(bool enabled) noexcept;
@@ -56,6 +64,13 @@ private:
     bool applyLineHeightToBottomLine_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "shadowOffset") Vec2 shadowOffset_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "shadowColor") LinearColor shadowColor_ { 0, 0, 0, 0 };
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineSize") float outlineSize_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineColor") LinearColor outlineColor_ { 0, 0, 0, 1 };
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineMitered") bool outlineMitered_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineSeparateFillAlpha")
+    bool outlineSeparateFillAlpha_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineApplyToDropShadows")
+    bool outlineApplyToDropShadows_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "underline") bool underline_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "strikeThrough") bool strikeThrough_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "clipText") bool clipText_ = false;

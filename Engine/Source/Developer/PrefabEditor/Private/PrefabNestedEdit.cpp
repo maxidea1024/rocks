@@ -153,13 +153,26 @@ struct PrefabNestedEditAccess {
         respawn.issues = input.issues;
         respawn.before = input.before;
         respawn.current = input.current;
-        respawn.replace = &OnReplace;
-        respawn.forget = &OnForget;
-        respawn.user = &session;
+        Hooks(session, respawn);
         return RespawnPrefabInstance(prepared, rows, 0, respawn, next, placement, nextIssues,
                                      failure);
     }
+
+    static void Hooks(PrefabEditSession& session, PrefabRespawnInput& input) noexcept {
+        input.replace = &OnReplace;
+        input.forget = &OnForget;
+        input.user = &session;
+    }
 };
+
+bool PrefabSessionContains(const PrefabEditSession& session, PrefabInstanceId id,
+                           bool& variant) noexcept {
+    return PrefabNestedEditAccess::Contains(session, id, variant);
+}
+
+void PrefabSessionRespawnHooks(PrefabEditSession& session, PrefabRespawnInput& input) noexcept {
+    PrefabNestedEditAccess::Hooks(session, input);
+}
 
 namespace {
 
@@ -610,6 +623,11 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
         }
 
         dropped[index] = 1;
+        // 만들어지지 않은 노드(옮긴 항목 — null handle)는 수집 옮기기가 버리며 Warning을 낸다.
+        if (record.added[index].handle.IsNull()) {
+            continue;
+        }
+
         PushPrefabEditIssue(dropIssues, AssetDiagnosticCode::PrefabAddedNodeParentMissing,
                             PrefabOverrideEntryKind::Added, PrefabOverrideBodyEntry,
                             record.added[index].node, PrefabIssueNoPath);

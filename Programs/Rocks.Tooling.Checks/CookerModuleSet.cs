@@ -59,7 +59,7 @@ public static class CookerModuleSet
 
                 try
                 {
-                    var set = DescriptorModuleSet.Resolve(DescriptorOwner.ForEngine(target.Name, target.Plugins, root), rules.Plugins, platform,
+                    var set = DescriptorModuleSet.Resolve(DescriptorOwner.ForEngine(target.Name, target.Plugins, root) with { AllowEnginePluginsEnabledByDefault = target.AllowEnginePluginsEnabledByDefault }, rules.Plugins, platform,
                         NativeConfiguration.Release, target.Kind);
                     set.Apply(rules.Modules, target.Modules);
                     IReadOnlyList<string> selected = [.. target.Modules, .. set.IncludedPluginModules];
