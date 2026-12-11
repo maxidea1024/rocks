@@ -83,6 +83,7 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
     source_->SetClassLayouts(args.layouts);
     source_->SetPreferences(args.preferences);
     source_->SetDefaultsProvider(args.defaults);
+    source_->SetEditGate(args.editGate);
     ui::PropertyGrid::Args gridArgs{.source = source_.Get(), .viewId = args.viewId};
     if (state != nullptr) {
         gridArgs.viewOptions = state->ViewOptions();

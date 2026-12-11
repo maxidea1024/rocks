@@ -33,8 +33,8 @@ constexpr uint8 StructBufBank = 2;
 // 없으면 거짓이다(배치에서 뺀다).
 bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept;
 
-// Optional 멤버(단일 값 내부 — 수·enum·문자열)의 bank·slot 수다(12절 EI2f5e2). 그 밖의 내부는
-// 거짓이다(배치에서 뺀다).
+// Optional 멤버(단일 값 내부 — 수·enum·문자열·수학 미러)의 bank·slot 수다(12절 EI2f5e2, 23장
+// 27.3절 g1-D1). 그 밖의 내부는 거짓이다(배치에서 뺀다).
 bool OptionalMemberShape(const ValueType& element, uint8& bank, uint8& slots) noexcept {
     if (element.kind == ValueKind::Utf8String) {
         bank = StructBufBank;
@@ -42,17 +42,48 @@ bool OptionalMemberShape(const ValueType& element, uint8& bank, uint8& slots) no
         return true;
     }
 
+    // 수학 미러 내부는 표지 + 성분 slot이다(컴파일러 IrBuilder::Layout의 Optional과 같다).
+    if (element.kind == ValueKind::Struct) {
+        const script_math::MathMirror* mirror = script_math::FindMathMirror(element.type);
+        if (mirror == nullptr) {
+            return false;
+        }
+
+        bank = StructScalarBank;
+        slots = static_cast<uint8>(1 + mirror->slots);
+        return true;
+    }
+
     uint8 innerBank = 0;
     uint8 innerSlots = 0;
-    if (element.kind == ValueKind::Struct || element.kind == ValueKind::SoftObjectReference ||
-        element.kind == ValueKind::Optional || !MemberShape(element, innerBank, innerSlots) ||
-        innerBank != StructScalarBank) {
+    if (element.kind == ValueKind::SoftObjectReference || element.kind == ValueKind::Optional ||
+        !MemberShape(element, innerBank, innerSlots) || innerBank != StructScalarBank) {
         return false;
     }
 
     bank = StructScalarBank;
     slots = static_cast<uint8>(1 + innerSlots);
     return true;
+}
+
+// 수학 Optional 멤버(`vec3?` 등)의 미러다(그 밖은 null — 23장 27.3절).
+const script_math::MathMirror* OptionalMathMirror(const ValueType& value,
+                                                  const ValueType& element) noexcept {
+    return value.kind == ValueKind::Optional && element.kind == ValueKind::Struct
+               ? script_math::FindMathMirror(element.type)
+               : nullptr;
+}
+
+// Scalar Optional 멤버 창(표지 + 내부 slot count - 1개)의 표지를 본다: 0·1 밖이거나 0이 아닌 slot을
+// 단 없음이면 거짓이다(Soft와 같은 규칙 — VM의 없음은 모든 slot 0).
+bool OptionalSlotsValid(const uint64* slots, uint32 count, bool& present) noexcept {
+    present = slots[0] == 1;
+    bool valid = slots[0] <= 1;
+    for (uint32 slot = 1; valid && !present && slot < count; ++slot) {
+        valid = slots[slot] == 0;
+    }
+
+    return valid;
 }
 
 // 필드 하나의 배치다(Optional은 내부 형식으로 — 12절 EI2f5e2).
@@ -552,34 +583,40 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
                                                     : nullptr;
         if (mirror != nullptr) {
             // 수학 미러 멤버: "멤버 접두 + 미러 잎" 경로(12절 EI2f5 — EI2f4 잎 일반화).
-            auto ids = MathLeafIds(*mirror);
-            if (!ids) {
-                return Out::Failure(ids.Error());
-            }
-
             double values[script_math::MaxMathSlots] = {};
-            for (uint32 leaf = 0; leaf < mirror->slots; ++leaf) {
-                const Guid* entry = ids.Value() + leaf * script_math::MaxLeafDepth;
-                usize count = depth + 1;
-                steps[count++] = PathStep{entry[0]};
-                if (!(entry[1] == Guid{})) {
-                    steps[count++] = PathStep{entry[1]};
-                }
-
-                FieldValue value(*allocator_);
-                auto read = PathRead(*registry_, access_, target,
-                                     PropertyPath{Span<const PathStep>(steps, count)}, value);
-                if (!read) {
-                    return Out::Failure(read.Error());
-                }
-
-                values[leaf] = value.kind == ValueKind::Float32 ? value.float32 : value.float64;
+            if (auto read = ReadMathAt(target, steps, depth, *mirror, values); !read) {
+                return Out::Failure(read.Error());
             }
 
             if (!script_math::SlotsFromValues(*mirror, values, slots)) {
                 return Out::Failure(ErrorCode::InvalidArgument);
             }
 
+            continue;
+        }
+
+        // 수학 Optional 멤버: [있음, 성분] — unset이면 모든 slot 0(23장 27.3절 g1-D3).
+        if (const script_math::MathMirror* inner = OptionalMathMirror(member.value, member.element);
+            inner != nullptr) {
+            auto set = PathIsOptionalSet(*registry_, access_, target, memberPath);
+            if (!set) {
+                return Out::Failure(set.Error());
+            }
+
+            if (!set.Value()) {
+                continue;
+            }
+
+            double values[script_math::MaxMathSlots] = {};
+            if (auto read = ReadMathAt(target, steps, depth, *inner, values); !read) {
+                return Out::Failure(read.Error());
+            }
+
+            if (!script_math::SlotsFromValues(*inner, values, slots + 1)) {
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            slots[0] = 1;
             continue;
         }
 
@@ -1282,11 +1319,6 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
                                                     : nullptr;
         if (mirror != nullptr) {
             double values[script_math::MaxMathSlots] = {};
-            auto ids = MathLeafIds(*mirror);
-            if (!ids) {
-                return Result<void>::Failure(ids.Error());
-            }
-
             if (!script_math::ValuesFromSlots(*mirror, slots, values)) {
                 Log::Error(LogScriptHostStruct,
                            "Script struct member {Field} holds a math value the engine member "
@@ -1295,29 +1327,52 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
 
-            for (uint32 leaf = 0; leaf < mirror->slots; ++leaf) {
-                const Guid* entry = ids.Value() + leaf * script_math::MaxLeafDepth;
-                usize count = depth + 1;
-                steps[count++] = PathStep{entry[0]};
-                if (!(entry[1] == Guid{})) {
-                    steps[count++] = PathStep{entry[1]};
+            if (auto written = WriteMathAt(target, steps, depth, *mirror, values); !written) {
+                return written;
+            }
+
+            continue;
+        }
+
+        // 수학 Optional 멤버(23장 27.3절 g1-D4): 없음은 Reset, 있음은 unset일 때만 Emplace한 뒤
+        // 잎마다 쓴다(이미 set이면 Emplace가 기본값으로 덮어 숨은 멤버를 잃는다 — WriteAggregate와
+        // 같다).
+        if (const script_math::MathMirror* inner = OptionalMathMirror(member.value, member.element);
+            inner != nullptr) {
+            bool present = false;
+            double values[script_math::MaxMathSlots] = {};
+            if (!OptionalSlotsValid(slots, member.slots, present) ||
+                (present && !script_math::ValuesFromSlots(*inner, slots + 1, values))) {
+                Log::Error(LogScriptHostStruct,
+                           "Script struct member {Field} holds an optional math value the engine "
+                           "member cannot take",
+                           member.field);
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            if (!present) {
+                if (auto reset = PathResetOptional(*registry_, access_, target, memberPath);
+                    !reset) {
+                    return reset;
                 }
 
-                FieldValue component(*allocator_);
-                if (mirror->narrow) {
-                    component.kind = ValueKind::Float32;
-                    component.float32 = static_cast<float>(values[leaf]);
-                } else {
-                    component.kind = ValueKind::Float64;
-                    component.float64 = values[leaf];
-                }
+                continue;
+            }
 
-                if (auto written =
-                        PathWrite(*registry_, access_, target,
-                                  PropertyPath{Span<const PathStep>(steps, count)}, component);
-                    !written) {
-                    return written;
+            auto set = PathIsOptionalSet(*registry_, access_, target, memberPath);
+            if (!set) {
+                return Result<void>::Failure(set.Error());
+            }
+
+            if (!set.Value()) {
+                if (auto made = PathEmplaceOptional(*registry_, access_, target, memberPath);
+                    !made) {
+                    return made;
                 }
+            }
+
+            if (auto written = WriteMathAt(target, steps, depth, *inner, values); !written) {
+                return written;
             }
 
             continue;
@@ -1327,12 +1382,8 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
         // 표지는 모양 대조가 아니라 여기서 본다 — 필드는 상자, 인자는 Invoke 전이라 실패해도 대상이
         // 바뀌지 않는다(상자 없이 제자리에 쓰는 경로가 생기면 모양 대조로 앞당긴다).
         if (member.value.kind == ValueKind::Optional) {
-            const bool present = slots[0] == 1;
-            bool valid = slots[0] <= 1;
-            for (uint32 slot = 1; valid && !present && slot < member.slots; ++slot) {
-                valid = slots[slot] == 0;
-            }
-
+            bool present = false;
+            const bool valid = OptionalSlotsValid(slots, member.slots, present);
             FieldValue optional(*allocator_);
             if (!valid || (present && !FromScalars(member.element, slots + 1, optional))) {
                 Log::Error(LogScriptHostStruct,
@@ -1497,13 +1548,16 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
             } else if (mirror != nullptr) {
                 double values[script_math::MaxMathSlots] = {};
                 valid = script_math::ValuesFromSlots(*mirror, slots, values);
+            } else if (const script_math::MathMirror* inner =
+                           OptionalMathMirror(member.value, member.element);
+                       inner != nullptr) {
+                bool present = false;
+                double values[script_math::MaxMathSlots] = {};
+                valid = OptionalSlotsValid(slots, member.slots, present) &&
+                        (!present || script_math::ValuesFromSlots(*inner, slots + 1, values));
             } else if (member.value.kind == ValueKind::Optional) {
-                const bool present = slots[0] == 1;
-                valid = slots[0] <= 1;
-                for (uint32 slot = 1; valid && !present && slot < member.slots; ++slot) {
-                    valid = slots[slot] == 0;
-                }
-
+                bool present = false;
+                valid = OptionalSlotsValid(slots, member.slots, present);
                 FieldValue scratch(*allocator_);
                 valid = valid && (!present || FromScalars(member.element, slots + 1, scratch));
             } else {
@@ -1636,6 +1690,70 @@ sparks::VmFaultKind ScriptHost::WriteReferenceStruct(sparks::VmHostCall& call,
     }
 
     return Fault(call, binding, "write the field", written.Error());
+}
+
+Result<void> ScriptHost::ReadMathAt(const PathTarget& source, PathStep* steps, usize depth,
+                                    const script_math::MathMirror& mirror,
+                                    double* values) noexcept {
+    auto ids = MathLeafIds(mirror);
+    if (!ids) {
+        return Result<void>::Failure(ids.Error());
+    }
+
+    for (uint32 leaf = 0; leaf < mirror.slots; ++leaf) {
+        const Guid* entry = ids.Value() + leaf * script_math::MaxLeafDepth;
+        usize count = depth + 1;
+        steps[count++] = PathStep{entry[0]};
+        if (!(entry[1] == Guid{})) {
+            steps[count++] = PathStep{entry[1]};
+        }
+
+        FieldValue value(*allocator_);
+        if (auto read = PathRead(*registry_, access_, source,
+                                 PropertyPath{Span<const PathStep>(steps, count)}, value);
+            !read) {
+            return read;
+        }
+
+        values[leaf] = value.kind == ValueKind::Float32 ? value.float32 : value.float64;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScriptHost::WriteMathAt(const PathTarget& target, PathStep* steps, usize depth,
+                                     const script_math::MathMirror& mirror,
+                                     const double* values) noexcept {
+    auto ids = MathLeafIds(mirror);
+    if (!ids) {
+        return Result<void>::Failure(ids.Error());
+    }
+
+    for (uint32 leaf = 0; leaf < mirror.slots; ++leaf) {
+        const Guid* entry = ids.Value() + leaf * script_math::MaxLeafDepth;
+        usize count = depth + 1;
+        steps[count++] = PathStep{entry[0]};
+        if (!(entry[1] == Guid{})) {
+            steps[count++] = PathStep{entry[1]};
+        }
+
+        FieldValue component(*allocator_);
+        if (mirror.narrow) {
+            component.kind = ValueKind::Float32;
+            component.float32 = static_cast<float>(values[leaf]);
+        } else {
+            component.kind = ValueKind::Float64;
+            component.float64 = values[leaf];
+        }
+
+        if (auto written = PathWrite(*registry_, access_, target,
+                                     PropertyPath{Span<const PathStep>(steps, count)}, component);
+            !written) {
+            return written;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

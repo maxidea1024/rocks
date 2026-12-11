@@ -4793,17 +4793,9 @@ struct ScriptClassOps {
             } else if (optional) {
                 value = ValueType{ValueKind::Optional, TypeId{}};
                 // `S?` 자기는 SL 값 순환(S0426)이라 등록 순서에서 계약 위반으로 끝난다.
+                // 수학 Optional(`vec3?`)은 host Scalar 단일 값이다(23장 27.3절 g1-D2).
                 classified =
                     classify.Element(bare, GuidOf(field.targetId), element, nestedLayout, lease);
-                // 수학 Optional은 host 단일 값 Optional이 아직 수학 slot을 옮기지 못한다.
-                if (classified && element.kind == ValueKind::Struct &&
-                    MathFieldMirror(bare) != nullptr) {
-                    static_cast<void>(classify.Refuse(ErrorCode::Unsupported,
-                                                      "optional math members arrive in EI5 (the "
-                                                      "host optional value has no math slots "
-                                                      "yet)"));
-                    return skip(ErrorCode::Unsupported);
-                }
             } else {
                 classified =
                     classify.Element(text, GuidOf(field.targetId), value, nestedLayout, lease);
@@ -4893,9 +4885,10 @@ struct ScriptClassOps {
                 const void* nativeType = nullptr;
                 script.ops = OpsFor(script, nativeType);
                 script.ops.context = &script;
-                // host 변환은 Buf 상자 멤버만이다(`int?`·`E?`·`string?`은 host 단일 값 Optional —
-                // 12절 EI2f5e2).
-                if (!optional || element.kind == ValueKind::Struct || textMember) {
+                // host 변환은 Buf 상자 멤버만이다(`int?`·`E?`·`string?`·`vec3?`은 host 단일 값
+                // Optional — 12절 EI2f5e2, 23장 27.3절).
+                if (!optional || (element.kind == ValueKind::Struct && script.mirror == nullptr) ||
+                    textMember) {
                     script.hostBox = BoxedFor(script);
                     if (script.hostBox.fromVm == nullptr) {
                         static_cast<void>(classify.Refuse(ErrorCode::Unsupported,
