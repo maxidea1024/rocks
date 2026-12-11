@@ -117,6 +117,7 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 75(2026-12-11): PF6e3 상세(15.29.15절 — 추가 중첩은 편집기가 만든 층 원형 `MakePrefabLayeredArchetype`(뼈대 가상 variant 펼침, 기준 (Asset, 키)로 다시 붙임)을 평범한 추적 spawn, `BuildOverridePlan` 원형 안 층, 수집 `spawned`, 추적 항목 소비자 표, PF6e3a·b).
 - 개정 76(2026-12-11): PF6e3 상세 교차검증 반영(15.29.16절 — 펼치기 순서 정정, `SpawnPrefabPlacement` 층 원형(Editor 추적), 레벨 저장 NestedInstance 거부, 인스턴스 원형은 `record->archetype`·캐시 Insert·lease 거부, 진단 귀속, PF6e3b 전제, 세션 밖 인스턴스 Warning, 시험 보강).
 - 개정 77(2026-12-11): PF6e3a 구현(15.29.17절 — 층 원형 공용 부품은 런타임 `MakePlacementLayeredArchetype`, 목록 대조 `MatchPrefabLayeredNested`, 층 깊이 먼저 검사, lease 거부는 캐시 Insert 거부로 구조상 보장, `PlacePrefabArchetype` 층 원형 거부, 시험 이름).
+- 개정 78(2026-12-11): PF6e3b 상세(15.29.18절 — 세션 인스턴스 다시 spawn `RespawnPrefabEditInstance`(층 원형 미리 만들기·실패 되돌리기), `AddPrefabAddedNested`·`RemovePrefabAddedNested`(빼기는 다음 원형으로 수집), 본문 행 다시 잇기). 15.29.15절부터 [14-Pf6e3AddedNested](14-Pf6e3AddedNested.ko.md)로 나눔.
 - 개정 59(2026-12-10): PF6d 상세 교차검증 반영(15.27절 — World 앵커 frame(행렬)로 추적 spawn shear 실패 없앰, `removedActors_`·수집 주소 경로·겹침 검사를 PF6d1로, 복제 걷기 집합 접두·한도, 명시 override 주소 열쇠·진단 경로를 PF6d3로, 시험 보강).
 - 개정 58(2026-12-10): PF6c3 리뷰 반영(15.26절 — 기억한 실패를 돌려줄 때 로그 없음·진단 asset = 뿌리, 게임 공급 펼치기 시험), PF6d 상세(15.27절 — PF6d1 주소·Entity 유도 자리, PF6d2 앵커·구움 World root frame, PF6d3 수집 경로).
 - 개정 57(2026-12-10): PF6c3 조회 길(15.26절 — `GetPrefabArchetypeById`·`HasPrefabComposition`, 편집기 배치 공급·게임 lease 조회 전환, 펼치기 실패 뿌리 키 기억, 안쪽 원형 캐시, 시험 다섯·시험 장면 헤더 분리), 15.25절 재확인 뒤 남긴 범위.

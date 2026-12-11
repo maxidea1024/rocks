@@ -1,7 +1,7 @@
 #include <World/SceneComponent.h>
 #include "PrefabExpandTestScene.h"
 
-// 층 원형 시험이다(Docs/Design/Prefab/13-Pf6eEditor.ko.md 15.29.15·15.29.16절 PF6e3a): 편집기가
+// 층 원형 시험이다(Docs/Design/Prefab/14-Pf6e3AddedNested.ko.md 15.29.15·15.29.16절 PF6e3a): 편집기가
 // 기준 원형 위에 추가 중첩 G마다 그 펼친 원형을 접두 [G] 층으로 붙인 원형 하나를 만들고 평범한 추적
 // spawn에 넘긴다. 모양(노드·경로·Entity·기준 표지·층 표)과 계약 위반, 깊이 한도, 캐시 거부, 같은
 // variant 집합의 게임 펼침과 같은 spawn 결과, spawn 계약을 본다. 공용 장면은
