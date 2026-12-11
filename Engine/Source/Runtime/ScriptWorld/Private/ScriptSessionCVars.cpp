@@ -6,6 +6,8 @@
 #include <Config/ConfigSnapshot.h>
 #include <Core/Error.h>
 #include <Meta/TypeSchema.h>
+#include <Object/PropertyPath.h>
+#include <Object/TypeRegistry.h>
 #include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
@@ -33,6 +35,12 @@ constexpr StringView CVarChangedName = "CVars.Changed";
 constexpr StringView CVarChangedDescriptor = "x>void";
 // 언어 이벤트 묶음 값이다(이벤트가 하나라 고정 — 0은 쓰지 않는다).
 constexpr uint64 CVarChangedValue = 1;
+// `@cvar` 기본값 표기 버퍼 크기다(수·bool — 문자열은 원문을 그대로 넘긴다).
+constexpr usize DefaultTextBytes = 64;
+// 한쪽만 쓴 int 범위의 다른 끝이다(Config 범위는 int64 표현 범위 안의 정수 double — -2^63과 2^63
+// 아래 가장 큰 double).
+constexpr double Int64RangeBottom = -9223372036854775808.0;
+constexpr double Int64RangeTop = 9223372036854774784.0;
 
 // Sparks가 읽는 CVar 값 타입이다(d-D4). 언어 함수 묶음 값으로도 쓴다(0은 없음).
 enum class CVarScriptType : uint8 {
@@ -418,10 +426,38 @@ Result<uint64> BindCVarChanged(void* context, StringView name, StringView descri
     return Result<uint64>::Success(CVarChangedValue);
 }
 
+Guid GuidOf(const sparks::BytecodeStableId& id) noexcept {
+    return Guid{id.high, id.low};
+}
+
+// `@cvar` 종류의 Config 값 타입이다(d4-D3: bool→Bool, int→Int64, float→Double, string→String).
+config::ConsoleValueType ConsoleTypeOf(sparks::BytecodeCVarKind kind) noexcept {
+    switch (kind) {
+    case sparks::BytecodeCVarKind::Bool:
+        return config::ConsoleValueType::Bool;
+    case sparks::BytecodeCVarKind::Int:
+        return config::ConsoleValueType::Int64;
+    case sparks::BytecodeCVarKind::Float:
+        return config::ConsoleValueType::Double;
+    default:
+        return config::ConsoleValueType::String;
+    }
+}
+
+// 링크 거부 사유 머리다("@cvar field 'Keeper.Rate' could not register CVar 'game.keeper.rate'").
+void AppendCVarHead(StringBuilderBase& reason, const sparks::BytecodeModule& module,
+                    const sparks::BytecodeCVar& cvar) noexcept {
+    reason.AppendFormat("@cvar field '{}.{}' could not register CVar '{}'",
+                        module.String(module.classes[cvar.classIndex].name),
+                        module.String(module.classFields[cvar.field].name),
+                        module.String(cvar.name));
+}
+
 } // namespace
 
 ScriptCVarSupport::ScriptCVarSupport(ScriptSession& session, Allocator& allocator) noexcept
-    : session_(&session), bindings_(allocator) {
+    : session_(&session), allocator_(&allocator), bindings_(allocator), mirrors_(allocator),
+      services_(allocator) {
 }
 
 ScriptCVarSupport::~ScriptCVarSupport() {
@@ -438,6 +474,9 @@ Result<void> ScriptCVarSupport::Install(ScriptRuntime& runtime) noexcept {
         bindings_.Clear();
     }
 
+    // 새 runtime은 모듈을 처음부터 다시 링크한다(등록이 거울 항목을 다시 만든다).
+    mirrors_.Clear();
+    services_.Clear();
     const ScriptLiteralProvider literal{CVarLiteralKind, this, &BindCVarLiteral, &MakeCVarLiteral};
     if (auto registered = runtime.RegisterLiteralProvider(literal); !registered) {
         return registered;
@@ -493,6 +532,256 @@ void ScriptCVarSupport::Unwatch() noexcept {
     scope_ = cvar::CVarScopeId{};
     synced_ = DelegateHandle();
     baseline_.Reset();
+    services_.Clear();
+}
+
+Result<void> ScriptCVarSupport::RegisterEntry(config::ConfigContext& settings,
+                                              const sparks::BytecodeModule& module, uint32 entry,
+                                              cvar::Index& out,
+                                              StringBuilderBase& reason) noexcept {
+    const sparks::BytecodeCVar& cvar = module.cvars[entry];
+    config::DynamicVarDefinition definition;
+    definition.name = module.String(cvar.name);
+    definition.help = module.String(cvar.help);
+    definition.type = ConsoleTypeOf(cvar.kind);
+    definition.hasRange = cvar.rangeFlags != 0;
+    // 한쪽만 쓴 범위의 다른 끝은 그 타입의 끝이다(Config 범위는 닫힌 두 끝).
+    const bool integer = cvar.kind == sparks::BytecodeCVarKind::Int;
+    const double lowest = integer ? Int64RangeBottom : -NumericLimits<double>::Max();
+    const double highest = integer ? Int64RangeTop : NumericLimits<double>::Max();
+    definition.minimum = (cvar.rangeFlags & sparks::BytecodeCVarMinSet) != 0 ? cvar.min : lowest;
+    definition.maximum = (cvar.rangeFlags & sparks::BytecodeCVarMaxSet) != 0 ? cvar.max : highest;
+    StringBuilder<DefaultTextBytes> text(*allocator_);
+    switch (cvar.kind) {
+    case sparks::BytecodeCVarKind::Bool:
+        text.Append(cvar.defaultValue != 0 ? "true" : "false");
+        break;
+    case sparks::BytecodeCVarKind::Int:
+        text.AppendFormat("{}", static_cast<int64>(cvar.defaultValue));
+        break;
+    case sparks::BytecodeCVarKind::Float:
+        text.AppendFormat("{}", platform::BitCast<double>(cvar.defaultValue)); // 최단 왕복
+        break;
+    default:
+        break;
+    }
+
+    if (text.HasFailed()) {
+        return Result<void>::Failure(text.Status().Error());
+    }
+
+    definition.defaultValue = cvar.kind == sparks::BytecodeCVarKind::String
+                                  ? module.String(static_cast<uint32>(cvar.defaultValue))
+                                  : text.View();
+    auto registered = settings.RegisterDynamic(definition);
+    if (registered) {
+        out = registered.Value();
+        return Result<void>::Success();
+    }
+
+    // 같은 이름·같은 종류(다른 모듈·다시 묶기·reload)는 그 번호를 쓴다(정의 차이는 보지 않는다 —
+    // Config에 해제·갱신이 없다). 이름이 콘솔 명령이면 변수로 찾지 못한다.
+    if (registered.Error() == ErrorCode::AlreadyExists) {
+        if (auto found = settings.FindVariable(definition.name); found) {
+            out = found.Value();
+            return Result<void>::Success();
+        }
+    }
+
+    AppendCVarHead(reason, module, cvar);
+    reason.AppendFormat(": {}", ErrorCodeName(registered.Error()));
+    return Result<void>::Failure(registered.Error());
+}
+
+Result<void> ScriptCVarSupport::RegisterModule(const sparks::BytecodeModule& module,
+                                               StringBuilderBase& reason) noexcept {
+    if (module.cvars.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    config::ConfigContext* settings = SettingsOf(this);
+    if (settings == nullptr) {
+        reason.Append(NoSettingsReason);
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    if (auto reserved = mirrors_.TryReserve(mirrors_.Size() + module.cvars.Size()); !reserved) {
+        return reserved;
+    }
+
+    const usize first = mirrors_.Size();
+    for (uint32 entry = 0; entry < module.cvars.Size(); ++entry) {
+        const sparks::BytecodeCVar& cvar = module.cvars[entry];
+        const sparks::BytecodeStableId owner = module.classes[cvar.classIndex].id;
+        const sparks::BytecodeStableId field = module.classFields[cvar.field].id;
+        if (owner.IsZero() || field.IsZero()) {
+            AppendCVarHead(reason, module, cvar);
+            reason.Append(": the field has no manifest id to mirror the value into");
+            static_cast<void>(mirrors_.TryResize(first));
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        FieldMirror mirror;
+        mirror.module = &module;
+        mirror.entry = entry;
+        mirror.owner = GuidOf(owner);
+        mirror.field = GuidOf(field);
+        if (auto registered = RegisterEntry(*settings, module, entry, mirror.index, reason);
+            !registered) {
+            static_cast<void>(mirrors_.TryResize(first));
+            return registered;
+        }
+
+        static_cast<void>(mirrors_.TryPushBack(mirror)); // 자리를 잡았다
+    }
+
+    return Result<void>::Success();
+}
+
+void ScriptCVarSupport::DropModule(const sparks::BytecodeModule& module) noexcept {
+    for (usize at = mirrors_.Size(); at > 0; --at) {
+        if (mirrors_[at - 1].module == &module) {
+            static_cast<void>(mirrors_.TryRemoveAt(at - 1));
+        }
+    }
+}
+
+Result<void> ScriptCVarSupport::Reregister(StringBuilderBase& reason) noexcept {
+    if (mirrors_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    config::ConfigContext* settings = SettingsOf(this);
+    if (settings == nullptr) {
+        reason.Append(NoSettingsReason);
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    for (FieldMirror& mirror : mirrors_) {
+        if (auto registered =
+                RegisterEntry(*settings, *mirror.module, mirror.entry, mirror.index, reason);
+            !registered) {
+            return registered;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ScriptCVarSupport::MirrorService(ObjectHandle service, TypeId type) noexcept {
+    World* world = SettingsWorldOf(this);
+    if (mirrors_.IsEmpty() || world == nullptr || world->Settings() == nullptr) {
+        return Result<void>::Success();
+    }
+
+    // 이 클래스 사슬에 거울 필드가 있는 service만 둔다.
+    bool mirrored = false;
+    for (const FieldMirror& mirror : mirrors_) {
+        auto derived = world->Objects().Types().IsA(type, mirror.owner);
+        mirrored = mirrored || (derived && derived.Value());
+    }
+
+    if (!mirrored) {
+        return Result<void>::Success();
+    }
+
+    if (auto pushed = services_.TryPushBack(MirroredService{service, type}); !pushed) {
+        return pushed;
+    }
+
+    const SharedPtr<const config::ConfigSnapshot> snapshot = world->Settings()->Acquire();
+    if (snapshot && !WriteMirrors(services_[services_.Size() - 1], *snapshot)) {
+        static_cast<void>(services_.TryRemoveAt(services_.Size() - 1));
+    }
+
+    return Result<void>::Success();
+}
+
+bool ScriptCVarSupport::WriteMirrors(const MirroredService& service,
+                                     const config::ConfigSnapshot& snapshot) noexcept {
+    World* world = SettingsWorldOf(this);
+    if (world == nullptr) {
+        return false;
+    }
+
+    const cvar::CVarScopeId scope = world->CVarScope();
+    ObjectRegistry& registry = world->Objects();
+    const ObjectAccessContext access = world->Access();
+    for (const FieldMirror& mirror : mirrors_) {
+        auto derived = registry.Types().IsA(service.type, mirror.owner);
+        if (!derived || !derived.Value()) {
+            continue;
+        }
+
+        const sparks::BytecodeModule& module = *mirror.module;
+        const sparks::BytecodeCVar& cvar = module.cvars[mirror.entry];
+        const PathStep step{mirror.field};
+        const PropertyPath path{Span<const PathStep>(&step, 1)};
+        FieldValue current(*allocator_);
+        if (auto read = PathRead(registry, access, service.object, path, current); !read) {
+            Log::Error(LogScriptWorld,
+                       "@cvar mirror could not read field {Class}.{Field} of a world service "
+                       "({Error}); the service gets no more CVar values",
+                       module.String(module.classes[cvar.classIndex].name),
+                       module.String(module.classFields[cvar.field].name),
+                       ErrorCodeName(read.Error()));
+            return false;
+        }
+
+        FieldValue next(*allocator_);
+        bool same = false;
+        switch (cvar.kind) {
+        case sparks::BytecodeCVarKind::Bool:
+            next.kind = ValueKind::Bool;
+            next.boolean = cvar::ReadDynamicScoped<bool>(snapshot, mirror.index, scope, false);
+            same = current.kind == next.kind && current.boolean == next.boolean;
+            break;
+        case sparks::BytecodeCVarKind::Int:
+            next.kind = ValueKind::Int64;
+            next.signedInteger = cvar::ReadDynamicScoped<int64>(snapshot, mirror.index, scope, 0);
+            same = current.kind == next.kind && current.signedInteger == next.signedInteger;
+            break;
+        case sparks::BytecodeCVarKind::Float:
+            next.kind = ValueKind::Float64;
+            next.float64 = cvar::ReadDynamicScoped<double>(snapshot, mirror.index, scope, 0.0);
+            same = current.kind == next.kind && current.float64 == next.float64;
+            break;
+        default: {
+            next.kind = ValueKind::Utf8String;
+            const StringView text =
+                cvar::ReadDynamicScoped<String>(snapshot, mirror.index, scope, "");
+            if (auto assigned = next.string.TryAssign(text); !assigned) {
+                Log::Error(LogScriptWorld,
+                           "@cvar mirror could not copy CVar '{Name}' ({Error}); field "
+                           "{Class}.{Field} keeps its previous value",
+                           module.String(cvar.name), ErrorCodeName(assigned.Error()),
+                           module.String(module.classes[cvar.classIndex].name),
+                           module.String(module.classFields[cvar.field].name));
+                continue;
+            }
+
+            same = current.kind == next.kind && current.string.View() == text;
+            break;
+        }
+        }
+
+        if (same) {
+            continue;
+        }
+
+        // 엔진 경로 쓰기라 값이 바뀐 필드의 `Changed`가 다음 스크립트 단계에 간다. 실패는 계약
+        // 위반이다(등록·종류를 링크 때 맞췄다).
+        if (auto written = PathWrite(registry, access, service.object, path, next); !written) {
+            Log::Error(
+                LogScriptWorld,
+                "@cvar mirror could not write CVar '{Name}' into {Class}.{Field} ({Error}); "
+                "the field keeps its previous value",
+                module.String(cvar.name), module.String(module.classes[cvar.classIndex].name),
+                module.String(module.classFields[cvar.field].name), ErrorCodeName(written.Error()));
+        }
+    }
+
+    return true;
 }
 
 usize ScriptCVarSupport::FindBinding(uint64 subscriber) const noexcept {
@@ -564,6 +853,16 @@ void ScriptCVarSupport::OnSynced(const config::SyncChanges& changes) noexcept {
     ScriptRuntime* runtime = session_->Runtime();
     if (!changed || runtime == nullptr) {
         return;
+    }
+
+    // `@cvar` 거울을 먼저 쓴다(d4-D4 — 같은 Sync의 `on CVars.Changed()`가 새 값을 읽는다). 닿지
+    // 못한 service는 목록에서 뺀다(원인 로그).
+    if (baseline_) {
+        for (usize at = services_.Size(); at > 0; --at) {
+            if (!WriteMirrors(services_[at - 1], *baseline_)) {
+                static_cast<void>(services_.TryRemoveAt(at - 1));
+            }
+        }
     }
 
     // Sync는 스크립트 실행 밖이라 항목은 inbox에 들어가고 다음 스크립트 단계가 준다. 붙지 않은

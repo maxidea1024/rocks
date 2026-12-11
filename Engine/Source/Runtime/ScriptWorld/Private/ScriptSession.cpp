@@ -36,15 +36,27 @@ usize ScriptSession::CVarChangedBindingCount() const noexcept {
     return cvars_ ? cvars_->ChangedBindingCount() : 0;
 }
 
+Result<void> ScriptSession::MirrorCVarFields(ObjectHandle service, TypeId type) noexcept {
+    return cvars_ ? cvars_->MirrorService(service, type) : Result<void>::Success();
+}
+
 Result<void> ScriptSession::Register(const sparks::BytecodeModule& module,
                                      StringBuilderBase& reason) noexcept {
+    // `@cvar` 변수는 링크 전에 등록한다(21-EI5d 25.9절 d4-D3 — 링크하지 못하면 거울 항목을 뺀다,
+    // Config 변수는 남는다).
+    if (auto declared = cvars_->RegisterModule(module, reason); !declared) {
+        return declared;
+    }
+
     auto linked = runtime_->AddModule(module, reason);
     if (!linked) {
+        cvars_->DropModule(module);
         return Result<void>::Failure(linked.Error());
     }
 
     auto registered = runtime_->RegisterClasses(*linked.Value(), reason);
     if (!registered) {
+        cvars_->DropModule(module);
         // runtime은 링크를 되돌리지 않는다 — 모듈은 이 runtime이 끝날 때까지 남는다(session
         // 목록에는 넣지 않는다).
         Log::Warning(LogScriptWorld,
@@ -257,6 +269,12 @@ Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noex
             cvars_->Unwatch();
         }
     };
+
+    // 지금 runtime의 `@cvar` 변수를 새 World의 설정 문맥에 둔다(25.9절 d4-D3 — 같은 문맥이면 그
+    // 번호 그대로).
+    if (auto declared = cvars_->Reregister(reason); !declared) {
+        return declared;
+    }
 
     if (auto bound = runtime_->BindRegistry(world.Objects(), world.Access()); !bound) {
         reason.Append("the kept script runtime could not bind the registry of World ");
