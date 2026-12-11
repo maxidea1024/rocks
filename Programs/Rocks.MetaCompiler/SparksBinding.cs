@@ -86,6 +86,12 @@ internal static partial class SparksBinding
         ["rocks::LinearColor"] = "Color",
     };
 
+    // 태그 저장 값 struct(Tags 모듈 — TagDictionary 6절)의 C++ 이름이다. ScriptType 없이 이름으로 알아보고 언어 타입 `Tag`·`TagSet`으로
+    // 싣는다(B4 태그 행 — ScriptRuntime 18장 22.5절 a2-D1).
+    private const string TagStruct = "rocks::tags::Tag";
+
+    private const string TagSetStruct = "rocks::tags::TagSet";
+
     // 값 종류 → Sparks 표기다(B4 표의 스칼라 행).
     private static readonly Dictionary<string, string> Scalars = new(StringComparer.Ordinal)
     {
@@ -459,6 +465,17 @@ internal static partial class SparksBinding
                     return Target(reference, requireAsset: false);
                 case "Struct":
                     {
+                        // 엔진 Tag는 빈 Guid가 없음이라 최상위에서 `Tag?`다(Soft와 같다). 컨테이너 안 TagSet은 중첩 컨테이너다.
+                        if (reference == TagStruct)
+                        {
+                            return top ? "Tag?" : "Tag";
+                        }
+
+                        if (reference == TagSetStruct)
+                        {
+                            return top ? "TagSet" : Unsupported("a TagSet inside a container (a nested container)");
+                        }
+
                         ClassModel target = schema.Find(reference ?? "");
                         if (target.Binds.Length != 0)
                         {
@@ -509,13 +526,22 @@ internal static partial class SparksBinding
             return TypeName(target);
         }
 
+        bool IsTag(string? kind, string? reference) => kind == "Struct" && (reference == TagStruct || reference == TagSetStruct);
+
         switch (field.Kind)
         {
             case "Optional":
+                // 빈 Tag가 이미 없음이다(없음이 둘이 된다), 빈 TagSet은 빈 집합이다(B4 태그 행).
+                if (IsTag(field.ElementKind, field.Reference))
+                {
+                    return Unsupported("an Optional tag value (an empty Tag or TagSet already means none)");
+                }
+
                 return topLevel ? Element(field.ElementKind ?? "", field.Reference, top: false) + "?" : Unsupported("a nested Optional");
             case "Array":
                 return topLevel ? "Array<" + Element(field.ElementKind ?? "", field.Reference, top: false) + ">" : Unsupported("a nested container");
             case "Set":
+                // struct 원소·키는 리플렉션이 먼저 막는다(RMC2305) — 태그 집합은 TagSet이다.
                 return topLevel ? "Set<" + Element(field.ElementKind ?? "", field.Reference, top: false) + ">" : Unsupported("a nested container");
             case "Map":
                 return topLevel
