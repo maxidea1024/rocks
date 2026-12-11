@@ -100,7 +100,8 @@ public:
 
 private:
     Result<SharedPtr<ui::Element>> BuildContent() noexcept;
-    Result<void> AddRow(ui::VerticalStack& column, const AutosaveRestoreRow& row) noexcept;
+    // row가 null이면 열 머리 행이다.
+    Result<void> AddRow(ui::VerticalStack& column, const AutosaveRestoreRow* row) noexcept;
     void HandleClosed(int32 result) noexcept;
     void ApplyChosen() noexcept;
     // 실패 메시지 창을 띄운다(띄우지 못하면 Warning — 원인은 이미 로그에 있다).
