@@ -58,7 +58,8 @@ public:
 
     explicit PrimitiveComponent(Allocator& allocator) noexcept
         : SceneComponent(allocator), componentHit(allocator), componentOverlapBegan(allocator),
-          componentOverlapEnded(allocator), componentWake(allocator), componentSleep(allocator),
+          componentOverlapEnded(allocator), componentContactBegan(allocator),
+          componentContactEnded(allocator), componentWake(allocator), componentSleep(allocator),
           componentPhysicsStateChanged(allocator), collisionProfileName_(allocator),
           bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
           overlappingComponents_(allocator) {
@@ -1010,6 +1011,28 @@ public:
           WeakObjectRef<PrimitiveComponent>>
         componentOverlapEnded;
 
+    // 접촉 쌍 시작·끝 이벤트다(Rocks 확장 — Docs/Design/PhysicsModule 5.4.1절). 이 컴포넌트의
+    // notifyRigidBodyCollision 부분이 다른 컴포넌트와 닿기 시작하면 한 번, 떨어지면(또는 body
+    // 파괴·충돌 끔) 한 번이다. 접촉이 이어지는 동안과 잠든 동안은 다시 나지 않는다(componentHit는
+    // 스텝마다 난다). 시작 hit는 쌍 첫 접촉이다(componentHit와 같은 값 규칙). 결과 반영에서 깨움
+    // 이벤트 뒤·hit 앞에 낸다.
+    //
+    // 사용 예:
+    //   (void)crate.componentContactBegan.TryAddLambda(
+    //       [](WeakObjectRef<PrimitiveComponent> self, WeakObjectRef<Actor> otherActor,
+    //          WeakObjectRef<PrimitiveComponent> otherComponent, const HitResult& hit) noexcept {
+    //           ...   // 처음 닿음
+    //       });
+    ROCKS_PROPERTY(Category = "Collision",
+                   Params = "contactComponent,otherActor,otherComponent,hit")
+    Event<WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
+          WeakObjectRef<PrimitiveComponent>, const HitResult&>
+        componentContactBegan;
+    ROCKS_PROPERTY(Category = "Collision", Params = "contactComponent,otherActor,otherComponent")
+    Event<WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
+          WeakObjectRef<PrimitiveComponent>>
+        componentContactEnded;
+
     // 깨움·잠듦 이벤트다(UE OnComponentWake·OnComponentSleep — 7.1.19절, generateWakeEvents일
     // 때만, 결과 반영 때 컴포넌트 자세 반영 뒤). 뼈 이름 인자는 skeletal(CM7) 때 더한다.
     ROCKS_PROPERTY(Category = "Collision", Params = "wakingComponent")
@@ -1026,6 +1049,11 @@ public:
     // 파괴 대기면 하지 않는다. 소유 Actor의 OnHit(myComponent, otherActor, otherComponent,
     // selfMoved 참, normalImpulse, hit)다.
     static void DispatchPhysicsHit(World& world, const PhysicsContactHit& hit) noexcept;
+
+    // 접촉 쌍 시작·끝 하나를 발행한다(PhysicsModule 5.4.1절 — Physics의 PhysicsResults만 부른다).
+    // change.contact.myComponent나 그 소유 Actor가 사라졌거나 파괴 대기면 하지 않는다.
+    static void DispatchPhysicsContactChange(World& world,
+                                             const PhysicsContactChange& change) noexcept;
 
     // 실효 충돌 값이다(CollisionData 5절 ResolveCollision — World의 profile 표, 이름은
     // CollisionProfileName). profileName은 World 표가 살아 있는 동안 유효하다. 오류: World 장부 밖

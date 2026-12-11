@@ -60,12 +60,39 @@ UE `UpdateOverlapsImpl`(`PrimitiveComponent.cpp:4464–4653`)과 같다. overlap
 - 한 스텝 안의 같은 쌍 접촉은 하나로 합친다(첫 접촉점, 충격량 합). 스텝이 다르면 따로 발행한다(UE key가 쌍과 solver 시간 — 7.1.12절).
 - 발행은 Actor·컴포넌트 이벤트(구독형 통지 — 컴포넌트 도입 CR7)가 있어야 한다. CR7 전에는 가상 hook(`Actor::NotifyHit`·`NotifyActorBeginOverlap` 등)만 부른다(7.1절 단계 선행).
 
+### 5.4.1 접촉 쌍 시작·끝(PH10 — Rocks 확장)
+
+2026-12-11 Sparks 세션 요청(ScriptRuntime 15장 19.9절 f3-D6): 언어 `on CollisionEnter`·`on CollisionExit`는 접촉 쌍마다 시작 한 번, 끝 한 번이다. UE에는 없다(UE hit는 접촉이 이어지면 스텝마다 나고 끝 통지가 없다). 이름은 Rocks가 정한다.
+
+- 단위: 컴포넌트 쌍이다(같은 컴포넌트의 부분끼리 — skeletal 뼈 body 사이 — 는 뺀다). 받는 쪽은 그 접촉 부분이 `notifyRigidBodyCollision`을 켠 컴포넌트다(hit와 같은 문 — 알림 표지가 없는 쌍은 장면이 모으지도 않는다). 양쪽이 켰으면 양쪽이 각각 받는다.
+- 시작: 스텝의 접촉 통지에서 장부에 없는 쌍이고, 그 body 쌍의 solver 충격량(CCD로만 닿았으면 추정값 — 6.4절)이 0이 아니거나 probe 접촉(겹침 깊이 0 이상)일 때다. `HitResult`·`normalImpulse`는 그 스텝의 쌍 첫 접촉으로 hit와 같은 규칙으로 만든다(속도 변화 문턱 — 7.1.12절 — 은 보지 않는다).
+- 이어짐: 장부에 있는 쌍은 Jolt가 접촉(speculative 접촉 포함)을 알리는 동안 이어진다. 시작보다 느슨해 닿았다 떨어졌다 하는 떨림이 없다.
+- 잠듦: Jolt는 body가 잠들면 그 접촉에 `OnContactRemoved`를 부르고 더는 알리지 않는다(`ContactListener.h:103-104`). 그래서 Jolt 제거 통지를 쓰지 않는다. 통지가 없는 스텝에 쌍의 마지막 접촉 body 둘이 모두 활성이 아니면(잠듦·Static·멈춘 Kinematic) 이어진 것으로 둔다(활성 body는 닿아 있으면 반드시 알린다).
+- 끝: 통지가 없는 스텝에 다음 하나면 끝이다.
+  1. 마지막 접촉 body 하나라도 활성이다(떨어졌다).
+  2. body가 없어졌다(컴포넌트 파괴·물리 상태 다시 만들기 — 다시 만든 body가 닿으면 새 시작이다).
+  3. 부분이 없거나 다른 컴포넌트다(weld 변경).
+  4. 부분 충돌 켬이 접촉에 끼지 않는다(NoCollision·QueryOnly) 또는 body 물리가 꺼졌다(9.9.5절).
+  - 그 스텝 접촉 통지를 용량 때문에 놓쳤으면 끝 판정을 하지 않는다(놓침 Warning은 이미 남는다).
+  - 끝은 시작을 받은 쪽에 보낸다(시작·끝이 짝을 이룬다 — 그 사이 알림 표지를 꺼도).
+- 발행: 스텝마다 끝 → 시작(각각 쌍 키 순)으로 쌓고, 프레임의 PhysicsResults에서 깨움·잠듦 이벤트 뒤·hit 앞에 스텝 순서대로 낸다.
+  - `PrimitiveComponent::componentContactBegan(self, otherActor, otherComponent, hit)`·`componentContactEnded(self, otherActor, otherComponent)`(구독형 이벤트, 리플렉션 — Actor·컴포넌트 인자는 `WeakObjectRef`).
+  - 받는 컴포넌트·Actor가 사라졌거나 파괴 대기면 그 쪽만 내지 않는다(상대 쪽은 낸다).
+  - 장면이 없어지면(World 끝) 남은 쌍의 끝은 내지 않는다.
+  - 외부 물리 관찰자(Sparks f3d — `World::SetExternalPhysicsObserver`)는 Sparks 세션이 이 발행 자리에 붙인다.
+- 장면 장부: 쌍 키(컴포넌트 handle 둘, 작은 쪽 먼저) 순 배열이다. 칸은 마지막 접촉 body·부분, 각 쪽 받음 표지, Actor다. 스텝마다 그 스텝 통지에서 만든 쌍(키 순 정렬, 같은 키는 첫 통지)과 병합한다(통지 n·장부 m — O(n log n + m)).
+- 시험(`PhysicsContactPairTests.cpp` — Physics):
+  - 떨어진 상자가 바닥에 닿으면 첫 기록이 시작이다(바닥 컴포넌트·hit 법선 위). 기본 반발(0.3)로 튀어 떨어지면 끝·시작이 번갈아 나고(실제 분리), 잠들 때 마지막은 시작이다. 잠든 뒤 여러 스텝 머물러도 더 나지 않는다(잠듦은 끝이 아니다). 들어 올리면(teleport) 끝 한 번이다.
+  - 바닥을 파괴하면 상자에 끝이다(파괴는 프레임 끝에 처리되므로 body가 없어진 다음 스텝). 잠든 채 바닥 충돌을 QueryOnly로 바꾸면 끝이다.
+  - 알림을 끈 쪽은 받지 않고, 양쪽이 켜면 양쪽이 받는다.
+
 ## 5.5 게임 코드 접점
 
 | 이벤트 | 컴포넌트 | Actor |
 |---|---|---|
 | overlap 시작·끝 | `OnComponentBeginOverlap`·`OnComponentEndOverlap`(CR7) | `NotifyActorBeginOverlap`·`NotifyActorEndOverlap`(가상), `OnActorBeginOverlap`·`OnActorEndOverlap`(CR7) |
 | hit | `OnComponentHit`(CR7) | `NotifyHit`(가상), `OnActorHit`(CR7) |
+| 접촉 쌍 시작·끝(Rocks — 5.4.1절) | `componentContactBegan`·`componentContactEnded` | — |
 | 깨움·잠듦 | `OnComponentWake`·`OnComponentSleep`(CR7) | — |
 | 물리 상태 바뀜 | `OnComponentPhysicsStateChanged`(CR7 — UE `PrimitiveComponent.cpp:971`) | — |
 
