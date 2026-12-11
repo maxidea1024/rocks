@@ -52,6 +52,16 @@ inline bool InBoundsTiles(Span<const Box<double>> bounds, const Vec3d& origin, d
 }
 
 // tile 좌표 순서((y, x) 오름차순 — 레벨 데이터 tile 순서와 정렬·중복 제거에 쓴다)다.
+// tile 좌표 열쇠다(x 위 32 bit, y 아래 32 bit — layer는 늘 0).
+inline uint64 TileKeyOf(NavTileCoord coord) noexcept {
+    return (uint64{static_cast<uint32>(coord.x)} << 32) | uint64{static_cast<uint32>(coord.y)};
+}
+
+inline NavTileCoord TileOfKey(uint64 key) noexcept {
+    return NavTileCoord{static_cast<int32>(static_cast<uint32>(key >> 32)),
+                        static_cast<int32>(static_cast<uint32>(key))};
+}
+
 inline bool TileCoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
     return a.y != b.y ? a.y < b.y : a.x < b.x;
 }

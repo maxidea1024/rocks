@@ -41,8 +41,7 @@ void Application::SetTheme(const ThemeColors& theme) noexcept {
     }
 
     theme_ = theme;
-    ++themeRevision_;
-    cache_.SetTheme(&theme_, themeRevision_);
+    ThemeChanged();
 }
 
 const ThemeColors& Application::Theme() const noexcept {
@@ -58,8 +57,7 @@ void Application::SetVectorImageResolver(VectorImageResolver* resolver) noexcept
     vectorRevision_ = resolver ? resolver->Revision() : 0;
     cache_.SetVectorImageResolver(resolver);
     // 지역 캐시(CachePanel)는 테마 revision이 바뀌어야 다시 기록한다.
-    ++themeRevision_;
-    cache_.SetTheme(&theme_, themeRevision_);
+    ThemeChanged();
 }
 
 Result<void> Application::SetAssetResolver(UiAssetResolver* resolver) noexcept {
@@ -96,8 +94,15 @@ void Application::SyncVectorRevision() noexcept {
     }
 
     vectorRevision_ = vectorImages_->Revision();
+    ThemeChanged();
+}
+
+void Application::ThemeChanged() noexcept {
     ++themeRevision_;
     cache_.SetTheme(&theme_, themeRevision_);
+    if (host_) {
+        host_->SetTheme(&theme_, themeRevision_);
+    }
 }
 
 Application::~Application() noexcept {
@@ -190,6 +195,7 @@ UiHostServices* Application::EnsureHostServices() noexcept {
         host_ = Move(made.Value());
         host_->SetOwner(&ApplicationOwnerKind, this);
         host_->SetFrameTime(frameTime_);
+        host_->SetTheme(&theme_, themeRevision_);
         ApplyHostServices();
     }
 
@@ -373,8 +379,7 @@ void Application::SyncStyleRevision() noexcept {
 
     // 스타일 값이 크기를 바꿀 수 있어(여백·글꼴) 측정과 그리기 기록을 모두 다시 한다(테마와 같다).
     styleRevision_ = revision;
-    ++themeRevision_;
-    cache_.SetTheme(&theme_, themeRevision_);
+    ThemeChanged();
     if (root_) {
         InvalidateSubtreeLayout(*root_);
     }

@@ -21,6 +21,22 @@ enum class WidgetSurfaceKind : uint8 {
 
 inline constexpr uint32 PostBufferChannelCount = 5;
 
+// 보관 표면 배율을 맞추는 단위(1/16)다. 배치 배율이 조금 흔들려도 타깃을 다시 만들지 않는다
+// (Docs/Design/UiToolkit 45.6절 3항·45.7절 SH-F1).
+inline constexpr float SurfaceScaleSteps = 16.0f;
+// 보관 내용 표면 긴 변의 상한(화소)이다. 선명해야 하므로 데스크톱 장치가 보장하는 2D 텍스처
+// 크기(D3D11 FL11·Vulkan 일반)로 둔다(5K 창 전체 레이어도 배율 2 그대로다). 장치 한계가 이보다
+// 작으면 렌더 타깃 만들기가 실패해 Record 오류로 올라온다(조용히 줄이지 않는다).
+inline constexpr float MaxSurfacePixels = 16384.0f;
+
+// 보관 표면 배율이다. layout 변환(DPI·배치 배율)의 x축 길이를 1/16 단위로 맞추고 최소 1/16이다.
+// render 변환(팝업 확대 애니메이션 등)은 넣지 않는다 — 애니메이션 동안 타깃을 매 프레임 다시
+// 만들지 않게. 예: 배율 2 창 → 2, 1.3 → 1.3125.
+ROCKS_UICORE_API float QuantizedSurfaceScale(const AffineTransform2D& layout) noexcept;
+// bounds의 긴 변 × scale의 올림이 maxPixels를 넘으면 넘지 않게 낮춘 배율이고, 아니면 scale이다.
+ROCKS_UICORE_API float LimitSurfaceScale(float scale, const Box2<float>& bounds,
+                                         float maxPixels = MaxSurfacePixels) noexcept;
+
 class ROCKS_UICORE_API WidgetSurface {
 public:
     virtual ~WidgetSurface() noexcept = default;

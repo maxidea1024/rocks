@@ -14,6 +14,9 @@ struct NavRaycastResult {
     bool hit = false;
     Vec3d hitLocation{};
     NavPolyRef hitPoly = InvalidNavPolyRef;
+    // 내려간 레벨 navigation tile(미상주 — Docs/Design/Navigation 5.7절)에 막혔다: 시작점이 미상주
+    // tile에 있거나, 막힌 변 너머가 미상주 tile이다.
+    bool needsStreaming = false;
 };
 
 } // namespace rocks

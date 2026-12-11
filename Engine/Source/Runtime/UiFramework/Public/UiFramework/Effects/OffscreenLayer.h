@@ -6,6 +6,7 @@
 
 #include <UiCore/WidgetSurface.h>
 #include <UiCore/CacheRoot.h>
+#include <UiCore/ThemeColors.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 
@@ -54,8 +55,14 @@ public:
     bool NeedsCapture(uint64 frame) const noexcept override;
     Result<void> SetEffectTint(LinearColor tint) noexcept;
     void RequestRender() noexcept;
-    // 자식을 타깃 로컬 좌표로 기록한다. 성공적으로 그린 뒤 SetRetainedTexture로 게시한다.
+    // 자식을 타깃 좌표(로컬 × SurfaceScale)로 기록한다. 창 테마(FindTheme), 마지막 OnPaint가 본
+    // 물려받은 전경색·비활성, output의 벡터 brush resolver·프레임 시각으로 기록한다(창에 직접 그린
+    // 자식과 같게 — Docs/Design/UiToolkit 45.7절 SH-F1). 비활성 효과는 기록에 들어가므로 합성
+    // 상자에는 다시 곱하지 않는다. 성공적으로 그린 뒤 SetRetainedTexture로 게시한다.
     Result<void> RecordContent(PaintList& output) const noexcept override;
+    // DPI·배치 배율(layout)을 1/16 단위로 맞춘 값이다(배율 2 창에서도 보관 내용이 선명하다). 긴 변
+    // 상한 MaxSurfacePixels를 넘지 않게 낮춘다.
+    float SurfaceScale() const noexcept override;
     void SetRetainedTexture(SlotHandle texture) noexcept;
 
     // effect 머티리얼이다(UE SRetainerWidget::SetEffectMaterial). 보관 표면을 그 머티리얼의 텍스처
@@ -65,6 +72,9 @@ public:
     //   남기고 그대로 그린다.
     // - 연결할 파라미터를 못 찾으면 효과 없이 합성하고, 그 상태로 표면을 그릴 때 Warning을 남긴다
     //   (효과를 넣고 이름을 나중에 줘도 중간 상태로 경고하지 않는다).
+    // - 표면 UV(TexCoord0·1)는 표면 내용이 찬 부분까지다(타깃이 크기 × 배율의 올림이라 끝이 1 texel
+    //   안쪽일 수 있다). 비네트·와이프처럼 요소 위치로 효과를 계산하면 요소 로컬 0..1인
+    //   TexCoord4를 쓴다.
     // - 한 brush는 레이어 하나가 쓴다(둘이 쓰면 칸 하나에 마지막 표면이 이긴다 — UE MID와 같다).
     //   그 칸에 직접 SetTexture하면 다음 연결(효과·이름·표면이 바뀔 때)까지 레이어는 모른다.
     // - 바꾸거나 떼면 옛 brush 칸에 이 레이어가 넣은 표면 id가 남았을 때만 비운다.
@@ -94,7 +104,27 @@ protected:
     Span<const SharedPtr<Element>> HitTestChildren() const noexcept override;
 
 private:
-    // effect 머티리얼의 연결 칸을 찾는다(41.14절 3항). count는 이름 없을 때 센 Texture 파라미터 수다.
+    // 다시 캡처할지 가르는 값이다. 마지막 캡처와 다르면 위상과 상관없이 다시 캡처한다.
+    struct CaptureKey {
+        Vec2 size{};
+        float scale = 0.0f;
+        LinearColor foreground{1, 1, 1, 1};
+        bool disabled = false;
+        // 창 테마의 주소·revision이다(FindTheme — 비교에만 쓰고 읽지 않는다). 테마 값이 바뀌면
+        // revision이 바뀐다(Application 계약).
+        const ThemeColors* theme = nullptr;
+        uint64 themeRevision = 0;
+
+        bool operator==(const CaptureKey&) const noexcept = default;
+    };
+
+    CaptureKey CurrentKey() const noexcept;
+    // 내용이 찬 표면 화소 크기(크기 × 배율)다. 타깃은 이것의 올림이라, 그리기는 찬 부분(uvEnd)만
+    // 쓴다.
+    Vec2 SurfaceContentPixels() const noexcept;
+
+    // effect 머티리얼의 연결 칸을 찾는다(41.14절 3항). count는 이름 없을 때 센 Texture 파라미터
+    // 수다.
     Result<uint32> FindEffectSlot(const MaterialBrush& brush, uint32& count) const noexcept;
     // 지금 효과·이름·표면으로 칸을 채운다.
     void BindEffect() noexcept;
@@ -122,6 +152,17 @@ private:
     WeakPtr<MaterialBrush> blendReportedBrush_;
     mutable WeakPtr<MaterialBrush> deadReportedBrush_;
     mutable CacheRoot contentCache_;
+    // 마지막 OnPaint가 본 물려받은 전경색·비활성이다. 첫 캡처는 기본값이고 다음 프레임에 맞춘다
+    // (45.6절 4항과 같다). 테마는 기록 때마다 창에서 찾는다(FindTheme).
+    mutable LinearColor paintForeground_{1, 1, 1, 1};
+    mutable bool paintDisabled_ = false;
+    // 자식 기록에 넘긴 테마(주소·revision — 비교용)·resolver다. 바뀔 때만 넘긴다(넘기면 자식
+    // 기록을 모두 다시 만든다).
+    mutable const ThemeColors* recordTheme_ = nullptr;
+    mutable uint64 recordThemeRevision_ = 0;
+    mutable VectorImageResolver* recordVectorImages_ = nullptr;
+    mutable CaptureKey capturedKey_{};
+    mutable bool capturedValid_ = false;
     SlotHandle retained_{};
     uint32 phase_ = 0;
     uint32 phaseCount_ = 1;
