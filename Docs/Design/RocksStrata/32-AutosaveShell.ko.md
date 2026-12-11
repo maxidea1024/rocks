@@ -1,6 +1,6 @@
 ## 32. 자동 저장 셸 연결(ST5h 상세 설계)
 
-ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 3(2026-12-12 — ST5h2 구현).
+ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 4(2026-12-12 — ST5h2 구현, ST5h3 세부).
 
 ### 32.1 확인한 사실
 
@@ -57,7 +57,9 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - 알림: 경고·닫기(STD143). 쓰기 실패는 닫기 글 Fail이고 원인은 서비스 Warning 로그다.
 - 셸 `AutosaveRestoreWindow`(`Shell/AutosaveRestoreWindow.h/.cpp` — 모달 창 내용, 다시 빌드 창과 같은 틀).
   - 첫 프레임 뒤(창을 보인 뒤) `LoadRestoreTable`이 참이면 연다.
-  - 목록 행: 고르기 칸(처음 켜짐), 논리 경로, 자동 저장 시각(지역 시각), 상태 글("New asset" — 원래 파일 없음).
+  - 목록 행: 고르기 칸(처음 켜짐), 논리 경로, 자동 저장 시각("yyyy-mm-dd hh:mm UTC" — 지역 시각 API가 없다, Projects 패널과 같은 공용 표기 `AppendShellUtcMinute`), 상태 글("New asset" — 원래 파일 없음).
+  - 창은 행 목록(`AutosaveRestoreRow` — id·경로·시각·새 에셋)만 그린다. 복구·버리기는 `ShellAutosave::ApplyRestore(고른 id)`(고른 항목 `Restore`, 나머지 이어받은 항목 `Discard`, 실패 행·첫 복구 레벨 보고)와 `SkipRestore()`(모두 `Discard`)가 한다(창 없이 EditorTests가 시험한다, 개정 4).
+  - 창 X·Escape는 결정 미룸이다: 아무것도 부르지 않는다(항목은 pending으로 남아 다음 실행이 다시 묻는다 — 사본을 잃지 않는 쪽. UE는 창 닫기를 `PR_Declined`로 보고 복구 파일을 지운다 — `PackageRestore.cpp` 660행·`PackageAutoSaver.cpp` 683–694행).
   - 단추 결과로 `Restore`·`Discard`를 부르고 창을 닫는다. 실패 목록은 `MessageDialog`(Ok, Warning) "Failed to restore assets"에 "The following assets could not be restored:" + 경로와 원인 이름이다.
 
 ### 32.4 세부
@@ -66,7 +68,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 2. **Postpone·RequestNow.** `Postpone(now)`: 켜졌으면 다음 마감 = now + 주기, 경고 표지·RequestNow 표지를 지운다. `RequestNow()`: 표지를 켠다. Tick은 표지가 켜져 있으면 마감 판정을 참으로 보고 조작 미룸을 건너뛴다(바쁨·참여자 미룸은 그대로 — 표지는 쓰기를 마친 Tick에서 지운다). Start 전·Shutdown 뒤는 아무것도 하지 않는다.
 3. **셸 Tick 순서**(frame update): `SetShellBusy` → 경고 알림(띄우기·글 고치기·마감 뒤 pending 글) → `Tick(now)` → 결과로 알림 닫기(Ran: 실패 수 > 0 Fail, 쓴 수 > 0 Success "Autosaved", 둘 다 0 "Already auto-saved."; Disabled: 알림이 있으면 미룸 글로 닫음). Tick 오류(NotReady 아님)는 Error 로그다.
 4. **조작.** 전처리기는 모든 포인터 사건(이동·누름·뗌·휠)과 키 사건을 조작으로 센다. UE `FSlateApplication::SetLastUserInteractionTime`도 키 Down·Up, 마우스 누름·뗌·두 번 누름·휠, 합성이 아닌 마우스 이동, 창 활성화에서 부른다(`Runtime/Slate/Private/Framework/Application/SlateApplication.cpp` 4989–7147행).
-5. **복구 창 흐름.** 항목이 0이면 열지 않는다. 열린 동안 자동 저장은 바쁨이다(모달). Restore Selected 뒤 레벨이 있으면 STD145. `Restore`·`Discard`의 오류(OutOfMemory 등)는 Error 로그와 실패 메시지 창이다.
+5. **복구 창 흐름.** 항목이 0이면 열지 않는다. 열린 동안 자동 저장은 바쁨이다(모달). Restore Selected 뒤 레벨이 있으면 STD145. `Restore`·`Discard`의 오류(OutOfMemory 등)는 Error 로그와 실패 메시지 창이다. 고른 항목이 없는 Restore Selected는 Skip Restore와 같다. 레벨 판정은 복구한 패키지 대표 객체가 `LevelAsset`인지다(`Resolve<LevelAsset>` — TypeMismatch면 레벨 아님).
 6. **self-test.** 셸 self-test가 서비스 없는 실행임을 보고(STD141), 복구 창을 시험 항목(가짜 항목 둘 — 원래 파일 있음·새 에셋)으로 만들어 캡처 `AutosaveRestore.ppm`을 남긴 뒤 Skip으로 닫는다(서비스를 부르지 않는 보기 시험 모드). 경고 알림은 시각을 넘기는 EditorTests가 본다.
 
 ### 32.5 시험
@@ -106,6 +108,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 1 | 2026-12-11 | 설계: UE PackageAutoSaver·PackageRestore·LoadingSaving 설정 확인 사실, STD140–STD145, 구조·세부·시험·한계, 단계 ST5h1–ST5h4 |
 | 2 | 2026-12-11 | 참여자 걸기·떼기와 `ForgetPackage`를 `EditorLevelSession::SetAutosave`로 옮김(문서를 부순 뒤 불리는 관찰자로는 늦다), 셸 closer 감싸기 없앰, 레벨 참여자 시험을 레벨 세션 시험으로 |
 | 3 | 2026-12-12 | ST5h2 구현 기록(32.9절), 한계에 팝업 바쁨·주 창 조작 |
+| 4 | 2026-12-12 | ST5h3 세부: 창은 행 목록만, 복구·버리기는 `ShellAutosave::ApplyRestore`·`SkipRestore`, 창 X는 결정 미룸, 시각은 UTC 공용 표기, 고른 것 없는 Restore는 Skip |
 
 ### 32.9 구현 기록
 
