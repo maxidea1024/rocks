@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 99(2026-12-11): PH9e12 완료(9.9.11절 — physics asset constraint `scaleLinearLimits`, skeletal 선형 한계 scale 세 곳이 따름, 9.8절 차이 행 지움).
 - 개정 98(2026-12-11): PH9e11 완료(9.9.10절 — PrimitiveComponent `alwaysCreatePhysicsState`, NoCollision에도 body, 충돌 켬 전환은 body 유지, 등록 중 setter는 바로 맞춤 — 9.8절 차이 행).
 - 개정 97(2026-12-11): PH9e10 완료(9.9.9절 — CVar `physics.ragdoll.enabled`, 끄면 루트 body만 장면 body, 만들 때만 읽음, 시험 rig 설정 문맥).
 - 개정 96(2026-12-11): PH9e9 완료(9.9.8절 — 뼈 고르기는 CM14d 구현, UE 차이 셋 유지, weld 자식은 뼈 body를 고름, 시험 하나)와 9.9.7절 경고 충돌 검사 문장.

@@ -164,6 +164,14 @@ bool SkeletalMeshComponent::IsConstraintBroken(usize index) const noexcept {
     return read.Value().broken;
 }
 
+double SkeletalMeshComponent::LinearLimitScale(usize index) const noexcept {
+    // UE bScaleLinearLimits ? LastKnownScale : 1(9.9.11절). constraint 칸은 에셋 순이다.
+    const PhysicsAssetShared* asset = GetPhysicsAsset();
+    const bool scales = asset == nullptr || index >= asset->constraints.Size() ||
+                        asset->constraints[index].scaleLinearLimits;
+    return scales ? constraintScale_ : 1.0;
+}
+
 void SkeletalMeshComponent::PushConstraintValues(usize index) noexcept {
     // UE CopyProfilePropertiesFrom: 끊기지 않은 constraint에만 넣는다(ExecuteOnUnbrokenConstraint).
     const PhysicsConstraintHandle constraint = constraints_[index];
@@ -174,7 +182,7 @@ void SkeletalMeshComponent::PushConstraintValues(usize index) noexcept {
 
     const ConstraintProfileValues& values = constraintValues_[index];
     ConstraintLimits limits = values.limits;
-    limits.linearLimit *= constraintScale_;
+    limits.linearLimit *= LinearLimitScale(index);
     Result<void> applied = scene->SetConstraintLimits(constraint, limits);
     if (applied) {
         applied = scene->SetConstraintDrives(constraint, values.drives);
@@ -222,7 +230,7 @@ Result<void> SkeletalMeshComponent::SetAngularLimits(Name joint, float swing1Deg
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     if (scene != nullptr && !IsConstraintBroken(slot)) {
         ConstraintLimits scaled = limits;
-        scaled.linearLimit *= constraintScale_;
+        scaled.linearLimit *= LinearLimitScale(slot);
         if (auto applied = scene->SetConstraintLimits(constraints_[slot], scaled); !applied) {
             return applied;
         }
