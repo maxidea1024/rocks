@@ -39,7 +39,7 @@ NV5는 편집기에서 지은 navmesh tile을 레벨 패키지에 저장한다. 
 | ND16 | 레벨의 tile | agent마다, 그 레벨이 소유한 `NavMeshBoundsVolume` 상자 각각의 빌드 tile 범위(`TilesOf` — 빌드와 같은 집합)에 드는 tile이다. 두 레벨 경계에 걸친 tile은 두 레벨이 다 담는다. 경계 volume이 없는 레벨은 빈 데이터다 | UE와 같다. 넓힌 거르기 상자로 고르면 이웃 tile이 더 들어가므로 쓰지 않는다 |
 | ND17 | 맞음 판정 | agent마다 **빌드 지문**을 담는다. 지문은 BLAKE3이고 agent 설정, 생성 설정, area 표 이름 순서, tile 빌드 판 상수를 묶는다.<br>붙일 때 지금 설정의 지문과 다르면 그 agent 데이터를 Warning과 함께 버린다. area 번호 대조(4.8절)도 지문이 맡는다 | UE는 chunk에 설정 대조가 없다(차이 29). 다른 설정으로 지은 tile을 조용히 쓰지 않는다 |
 | ND18 | 원점 | 데이터는 그것을 만든 navmesh의 원점을 담는다. 붙이는 navmesh의 원점과 다르면 tile을 옮긴다(재배치 — 5.5절). 원점 차이는 X·Y가 tile 폭의 정수배, Z가 cell 높이의 정수배다(원점 규칙 — 1.3절).<br>navmesh 원점은 처음 붙인 데이터(또는 형상 빌드)가 정한다. 옮긴 범위가 원점에서 2²² cm를 넘는 레벨 데이터는 버린다(Warning). 큰 streaming World는 CR22 World Partition의 몫이다 | 레벨마다 다른 편집 World에서 저장하므로 원점이 다를 수 있다. 원점을 고정점으로 바꾸면 ND2의 정밀도 범위를 잃는다 |
-| ND19 | 실행 방식 | 레벨 데이터는 Game·Tryout World가 `Static`일 때만 붙인다(NV5a). `DynamicModifiersOnly`는 NV5d에서 더한다. 그 전에는 Warning 한 번을 내고 데이터를 쓰지 않는다.<br>`Dynamic`, 활성 tile 모드, Editor World는 붙이지 않는다(Debug 로그) | UE `SupportsStreaming`과 같다. Editor는 차이 30이다(Rocks 편집 World는 Dynamic이라, 붙인 tile과 편집 형상을 맞추는 일은 Strata 빌드 몫이다). ModifiersOnly는 tile을 다시 지을 형상이 필요하다. UE는 tile cache layer를 담지만 Rocks ND6에는 layer가 없다 |
+| ND19 | 실행 방식 | 레벨 데이터는 Game·Tryout World가 `Static`(NV5a)·`DynamicModifiersOnly`(NV5d)일 때 붙인다.<br>`Dynamic`, 활성 tile 모드, Editor World는 붙이지 않는다(Debug 로그) | UE `SupportsStreaming`과 같다. Editor는 차이 30이다(Rocks 편집 World는 Dynamic이라, 붙인 tile과 편집 형상을 맞추는 일은 Strata 빌드 몫이다). ModifiersOnly는 tile을 다시 지을 형상이 필요하다. UE는 tile cache layer를 담지만 Rocks ND6에는 layer가 없다 |
 | ND20 | 시작 빌드 | `Static` Game·Tryout World의 첫 빌드 규칙:<br>- 레벨 데이터가 하나라도 붙어 있으면 형상 전체 빌드를 하지 않는다. navmesh는 붙은 tile이다.<br>- 붙은 데이터가 없으면 형상으로 짓는다. 이때 패키지 레벨(`GetLevelAsset`이 비지 않음)이 편입되어 있으면 Warning을 낸다(UE `SpawnMissingNavigationData`). 저장 레벨이 없는 World(코드로 만든 장면·시험)는 Warning 없이 짓는다.<br>- 데이터가 붙은 뒤 편입한 레벨, 또는 첫 빌드(형상이든 데이터든) 뒤 편입한 패키지 레벨이 데이터가 없거나 데이터가 모두 버려졌으면 레벨마다 Warning을 한 번 낸다("level … has no usable navigation data; its area has no navmesh"). 그 영역은 구멍이다(Static은 다시 짓지 않는다). 첫 빌드 전에 편입한 레벨은 기억했다가 데이터가 먼저 붙으면 그때 알리고, 형상 빌드면 잊는다(형상 빌드가 그 레벨을 덮는다).<br>- 경계 volume이 없는 레벨의 데이터는 agent마다 상자 0이다(걷는 영역 없음 표지). 붙일 것이 없고 데이터 모드에도 들지 않으며 Warning도 없다.<br>- 첫 빌드 뒤 도착한 데이터(BeginPlay 뒤 비동기 로드)는 형상 tile 위에 쌓인다(ND21) | UE 게임도 저장 tile을 쓰고 다시 짓지 않는다. 저장 레벨이 없는 World의 빌드는 Rocks가 지금 하는 일이다. 일부 레벨만 데이터가 없을 때 다시 짓지 않는 것은 UE와 같고(UE는 데이터 Actor 단위로 판정한다), 조용하지 않게 알린다 |
 | ND21 | 겹친 tile | 같은 (agent, x, y, layer)는 나중에 붙인 레벨의 tile로 바꾼다(UE). 앞 tile은 지우지 않고 쌓아 둔다. 맨 아래 항목은 형상 빌드 tile일 수 있다. 나중 레벨을 떼면 아래에 남은 tile을 되돌린다 | UE는 겹친 레벨 하나를 떼면 구멍이 난다(차이 25) |
 | ND22 | 미상주 tile | agent마다 다음 좌표를 기억한다: 이 World에서 레벨 데이터로 붙었다가, 그 레벨과 함께 떨어지고, 다른 tile로 채워지지 않은 좌표. 질의가 그 좌표에 막히면 결과 표지 `needsStreaming`이다(5.7절).<br>한 번도 붙지 않은 레벨의 tile은 알 수 없다. World 단위 tile 목록은 CR22 World Partition의 몫이다 | 알 수 있는 것만 구분한다. 경계 volume 가장자리 tile의 열린 변은 미상주가 아니다 |
@@ -131,7 +131,7 @@ World는 형식을 모르고 byte만 넘긴다.
     - 편집기 저장이 부른다. 성공 값은 그 레벨 tile 가운데 대기 중이거나 짓는 중인 좌표 수다(저장 쪽이 저장·사본 저장에 따라 Warning·Info를 낸다).
     - 그 레벨에 경계 volume이 없으면 agent마다 상자 0인 데이터를 쓴다(걷는 영역 없음 표지 — 붙이기가 Warning 없이 건너뛴다). 빈 byte는 "저장한 데이터 없음"이라 구별한다.
     - `NotReady`면 이 세션에서 짓지 않은 것이다(ND15). 기본 구현은 `Unsupported`다.
-- 등록·해제 통지 억제(데이터가 덮은 tile을 dirty로 쌓지 않는 일)는 NV5d에서 한다. Static에는 색인이 없다. 판정은 시간 구간이 아니라 소속으로 한다. 통지한 Actor가 데이터가 붙은 레벨의 `Level::actors`(배치 펼침 포함)이고 통지 종류가 Registered·Unregistered일 때 억제한다. 실행 중 생성(`spawnedActors`)과 Moved·DataChanged는 억제하지 않는다.
+- 등록·해제 통지 억제(데이터가 덮은 tile을 dirty로 쌓지 않는 일)는 NV5d에서 한다(5.5절 DynamicModifiersOnly — 편입 중·내리는 중 컴포넌트 집합). Static에는 색인이 없다. 판정은 시간 구간이 아니라 소속으로 한다. 통지한 Actor가 데이터가 붙은 레벨의 `Level::actors`(배치 펼침 포함)이고 통지 종류가 Registered·Unregistered일 때 억제한다. 실행 중 생성(`spawnedActors`)과 Moved·DataChanged는 억제하지 않는다.
 
 ## 5.5 subsystem 동작(NV5a)
 
@@ -167,6 +167,21 @@ World는 형식을 모르고 byte만 넘긴다.
   - 맨 위가 아니면 쌓기에서만 뺀다. 가운데 항목도 같다.
   - 남은 tile이 없는 좌표는 미상주 집합(ND22)에 넣는다. 붙이면 미상주 집합에서 뺀다.
   - 레벨이 남긴 상자는 경계에서 뺀다.
+- **DynamicModifiersOnly(NV5d)**:
+  - 붙이는 World: Static과 같은 Game·Tryout World다. 활성 tile 모드(invoker)는 붙이지 않는다(Debug — ND19). NV5a의 "아직 쓰지 않음" Warning은 없앤다.
+  - 시작(ND20): 데이터가 붙어 있으면 형상으로 짓지 않는다. 대신 색인을 형상 없이 채운다(`FillModifierIndex`): 등록된 navigation 요소마다 종류를 나눠 표지를 맞추고, 형상이 아닌 종류(장애물·modifier·경계)만 `CollectElement`로 색인에 넣는다. 고정 색인은 켜지만 비어 있고 "형상 미고정"이다.
+  - 형상 고정 시점(차이 26): 데이터 모드에서 tile을 처음 다시 지을 때다. 그 Tick의 짓기(동기·job) 앞에서 World 형상을 한 번 모아 고정 색인·범위·형상을 채운다(`FreezeWorldGeometry` — 전체 빌드의 고정 수집과 같고 짓지 않는다). 실패(OutOfMemory)는 그 Tick 짓기를 미루고 다음 Tick에 다시 한다. 데이터가 없어 형상으로 지은 World는 빌드가 이미 고정했다.
+  - 고정 뒤 편입된 데이터 레벨의 형상: 편입 통지 억제(아래)에 걸린 형상 Registered는 고정 형상 끝에 그 요소 삼각형을 더하고 범위·고정 색인을 둔다(dirty 없음). 내리는 레벨 요소의 형상 Unregistered는 고정 색인·범위에서 뺀다. 삼각형은 남으므로 고정 형상의 버린 index 수가 살아 있는 index 수보다 많아지면 살아 있는 범위만으로 다시 채운다. 고정 전이면 둘 다 하지 않는다(고정이 그때 World를 모은다).
+  - 통지 억제(5.4절 구체화 — 소속 판정):
+    - `OnLevelAdopting`이 데이터를 붙인 레벨의 `Level::actors` 컴포넌트 가운데 navigation 요소를 "편입 중" 집합에 둔다. 그 컴포넌트의 첫 Registered는 dirty를 쌓지 않는다(색인은 고친다 — 뒤 Moved가 이전 상자를 쓴다). 집합은 다음 Tick 처음에 비운다(편입은 `AdoptLevel` 안에서 끝난다).
+    - `OnLevelRemoving`이 떼는 레벨의 같은 컴포넌트를 "내리는 중" 집합에 둔다. 그 컴포넌트의 Unregistered는 dirty를 쌓지 않는다(tile은 떼기가 이미 지웠다). 집합은 EndPlay·Deinitialize와 쓴 항목에서 지운다.
+    - 실행 중 생성·파괴, Moved·DataChanged, 집합 밖 Registered·Unregistered는 억제하지 않는다(실행 중 지운 배치 장애물은 tile을 다시 짓는다).
+  - 경계 volume: 레벨 데이터가 붙은 동안 경계 종류 바뀜은 영역을 쌓지 않고 처음 한 번 Info다(경계는 데이터 상자와 base가 정한다 — 5.5절). 편입·내림 억제에 걸린 것은 Info도 없다.
+  - 살아 있는 좌표: 데이터 모드(그 agent에 처음 붙인 뒤)에서는 쌓기에 있거나 base 경계 tile인 좌표만 다시 짓는다. 대기 좌표가 살아 있지 않으면(떼어 미상주) 짓지 않고 뺀다.
+  - 붙이기 세대: agent마다 붙이기·떼기 때 올리는 수를 둔다. job은 낼 때 그 수를 담고, 거둘 때 다르면 결과를 버리고 좌표가 살아 있으면 다시 대기에 넣는다(낸 뒤 붙은 데이터 tile을 옛 형상 결과로 덮지 않게).
+  - 떼기로 아래 항목을 되돌린 좌표는 대기에 넣는다(저장 당시 tile이라 그 뒤 modifier 바뀜이 없다 — 고정 형상과 지금 modifier로 다시 짓는다).
+  - 전체 다시 짓기 요청(할당 실패·commit 실패): 레벨 데이터가 붙어 있으면 `Rebuild`(거부) 대신 모든 navmesh의 살아 있는 좌표를 대기에 다시 넣는다. 다시 넣기가 할당에 실패하면 요청을 남겨 다음 Tick에 다시 한다.
+  - 시험(`NavLevelAttachTests.cpp`): ModifiersOnly 데이터 붙이기(시작 빌드 없음·byte 같음), 고정 전에는 형상 수집 없음(형상 고정 수), modifier 이동으로 데이터 tile 다시 짓기(경로가 막힘·형상 고정 한 번), 편입 Registered 억제(편입 직후 대기 0), 실행 중 생성 modifier는 다시 짓기, 실행 중 파괴한 배치 modifier는 다시 짓기, 고정 뒤 편입 레벨 형상 더하기(그 레벨 tile을 다시 지어도 바닥이 남음), 레벨 떼기 뒤 그 좌표 대기 없음·미상주 유지, 되돌린 좌표 다시 짓기, job 세대(gate hook으로 낸 뒤 붙이기 — 옛 결과를 버리고 다시 지음), 경계 바뀜 Info, 전체 다시 짓기 요청이 좌표 다시 넣기로 바뀜.
 - **시작 빌드**(ND20): 첫 빌드 때 붙은 데이터가 있으면 형상 빌드 없이 `built_`가 된다. 형상으로 지은 뒤에 붙는 데이터는 같은 좌표를 바꾼다. 원래 tile은 쌓기 맨 아래의 "형상" 항목이 된다.
 - **데이터가 붙은 뒤의 `Rebuild()`**: 레벨 데이터가 하나라도 붙어 있으면 `Rebuild()`는 Warning을 내고 `Unsupported`를 돌려준다. Static 실행 World에서 전체 빌드를 다시 하면 붙은 tile과 쌓기가 어긋나기 때문이다. 다시 짓고 싶으면 레벨을 다시 편입한다.
 - **질의 판**: 붙이기·떼기는 navmesh 판(`version`)을 올린다. 경로 무효화 통지는 NV6에서 한다.
@@ -286,7 +301,7 @@ World는 형식을 모르고 byte만 넘긴다.
 ## 5.10 UE와 다른 점(4.4절에서 이어짐)
 
 25. 겹친 tile은 쌓아 두고, 나중 레벨을 떼면 앞 tile을 되돌린다(ND21). UE는 구멍이 난다.
-26. `DynamicModifiersOnly` 레벨 데이터 tile을 다시 지을 때 형상은 그때의 World에서 모은다(NV5d). UE는 tile cache layer를 함께 저장한다.
+26. `DynamicModifiersOnly` 레벨 데이터 tile을 다시 지을 때 형상은 처음 다시 지을 때 World에서 한 번 모아 고정한 것이다(그 뒤 편입한 데이터 레벨 형상은 더한다 — NV5d). UE는 tile cache layer를 함께 저장한다.
 27. 영구 레벨의 navmesh Actor가 없어 모든 레벨이 자기 경계의 tile을 담는다(ND14). `Dynamic` World는 저장 tile을 쓰지 않는다. UE는 영구 레벨 tile을 Dynamic에서도 읽고, World Partition은 Dynamic에서도 streaming한다.
 28. 미상주 tile 표지(ND22)는 UE에 없다.
 29. 빌드 지문으로 설정 대조를 한다(ND17). UE chunk는 설정을 대조하지 않는다.
