@@ -83,9 +83,11 @@ struct PrefabApplyPlanInput {
     // 편집 세션 fill이 채운 수집 입력이다(addedRoots·guids·명시 열쇠 — CapturePrefabPlacement와
     // 같다, numbers·frameMismatches 출력 칸은 쓰지 않는다).
     PrefabPlacementCaptureInput capture;
-    // 인스턴스 prefab P가 variant(기준 있는 prefab)인지다. 편집기가 P 저장물의 base로 정한다.
-    // variant면 층이 하나라 CrossLayer가 없다. archetypes가 있으면 P 원형 VariantBase와 같아야
-    // 한다(다르면 InvalidArgument).
+    // S를 variant 층 하나로 분류하는지다. Apply는 인스턴스 prefab P가 variant(기준 있는
+    // prefab)인지로 준다(편집기가 P 저장물의 base로 정한다). variant면 층이 하나라 CrossLayer가
+    // 없다. archetypes가 있으면 P 원형 VariantBase와 같아야 한다(다르면 InvalidArgument). Make
+    // variant는 P가 무엇이든 참으로 주고 archetypes를 주지 않는다(새 V는 P 주소 체계의 층 하나다 —
+    // Docs/Design/Prefab/ 21-Pf7dMakeVariant.ko.md 16.30.1절 D1).
     bool variant = false;
     // 목표 표를 만들 원형 공급이다(편집기는 늘 준다 — null이면 목표 표는 P 하나이고 target은 0만
     // 받는다). PlanPrefabApply가 돌아올 때까지 살아 있어야 한다.
@@ -215,6 +217,24 @@ ROCKS_PREFABEDITOR_API Result<void>
 ClosePrefabApplySelection(const PrefabApplyPlan& plan, Span<const PrefabOverrideEntryRef> selected,
                           Array<PrefabOverrideEntryRef>& closed,
                           Array<PrefabOverrideIssue>* issues = nullptr) noexcept;
+
+// Make variant가 새 variant로 옮길 항목을 moved에 (종류, 위치) 순으로 담는다(Docs/Design/Prefab/
+// 21-Pf7dMakeVariant.ko.md 16.30.1절 D2 — 데이터만 본다). 옮길 항목은 Applicable 항목 가운데
+// ClosePrefabApplySelection의 닫힘이 비올림 항목을 끌지 않는 가장 큰 닫힌 집합이다. 계산은 반대
+// 방향 고정점이다: 비올림 항목에서 시작해, 남는 항목을 끄는 항목을 남긴다(추가 조상·자손과 값·key
+// ↔ 그 추가 노드는 양방향, 남는 추가 중첩 G의 층 항목, 남는 추가 항목을 가리키는 링크 from). 닫힘이
+// 붙잡은 Applicable 항목마다 issues에 {PrefabApplySkipped, 종류, 위치, 노드}(Info)를 낸다.
+// 비올림 항목은 진단하지 않는다(분류 표가 까닭이다). plan은 variant 분류(input.variant 참)를
+// 기대한다 — 비variant 분류의 CrossLayer 항목은 남는다.
+//
+// 사용 예:
+//   Array<PrefabOverrideEntryRef> moved(allocator);
+//   if (auto ok = ClosePrefabVariantSelection(plan, moved, &issues); !ok) { return ok; }
+//
+// 오류: plan 표 길이가 set과 다름 InvalidArgument(Error 로그), 할당 실패. 실패하면 moved는 빈다.
+ROCKS_PREFABEDITOR_API Result<void>
+ClosePrefabVariantSelection(const PrefabApplyPlan& plan, Array<PrefabOverrideEntryRef>& moved,
+                            Array<PrefabOverrideIssue>* issues = nullptr) noexcept;
 
 // P 기준 plan base 번호로 고른 항목 fromBase를 목표 기준 plan target 번호로 옮겨 out에 (종류, 위치)
 // 순으로 담는다(16.29.13절 고른 항목 옮기기 — 데이터만 본다). target에 없는 항목은 빼고 issues에
