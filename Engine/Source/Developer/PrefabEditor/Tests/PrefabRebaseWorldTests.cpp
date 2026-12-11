@@ -125,9 +125,10 @@ TEST(PrefabRebase_FailureKeepsOthers) {
     CHECK(stats.failed == 1);
 }
 
-// 세션 인스턴스(Outer 세션의 중첩 N, V 세션의 variant 편집 인스턴스)와 같은 Level의 레벨 인스턴스는
-// 한 묶음이라 한 번 훑고 셋 다 새 id로 다시 spawn한다: 세션 자리(Nested()[0]·Variant())가 새 id,
-// 옛 항목 없음, 값은 새 원형 값. 결과 순서는 레벨 인스턴스 → sessions 인자 순이다.
+// 강제 다시 spawn이면 세션 인스턴스(Outer 세션의 중첩 N, V 세션의 variant 편집 인스턴스)와 같은
+// Level의 레벨 인스턴스는 한 묶음이라 한 번 훑고 셋 다 새 id로 다시 spawn한다: 세션
+// 자리(Nested()[0]·Variant())가 새 id, 옛 항목 없음, 값은 새 원형 값. 결과 순서는 레벨 인스턴스 →
+// sessions 인자 순이다.
 TEST(PrefabRebase_SessionInstances) {
     SaveScene save("prefab-rebase-world-sessions");
     REQUIRE(save.ready);
@@ -157,7 +158,7 @@ TEST(PrefabRebase_SessionInstances) {
     PrefabEditSession* const sessions[] = {&outer, &variant};
     Array<PrefabRebaseResult> results(allocator);
     PrefabRebaseStats stats;
-    PrefabRebaseOptions options;
+    PrefabRebaseOptions options = RespawnOnlyOptions();
     options.stats = &stats;
     REQUIRE(RebaseWorld(open.side, sessions, results, options));
     REQUIRE(results.Size() == 3);
@@ -243,7 +244,7 @@ TEST(PrefabRebase_BodyWalkOncePerLevel) {
     REQUIRE(ResavePair(save, authors));
     Array<PrefabRebaseResult> results(allocator);
     PrefabRebaseStats stats;
-    PrefabRebaseOptions options;
+    PrefabRebaseOptions options = RespawnOnlyOptions();
     options.stats = &stats;
     REQUIRE(RebaseWorld(save.side, {}, results, options));
     REQUIRE(results.Size() == 3);
@@ -296,7 +297,7 @@ TEST(PrefabRebase_SessionFillKeepsAddedRoots) {
     fill.roots[0] = actor.Value();
     PrefabEditSession* const sessions[] = {&session};
     Array<PrefabRebaseResult> results(allocator);
-    REQUIRE(RebaseWorld(open.side, sessions, results, {}, fill.Inputs()));
+    REQUIRE(RebaseWorld(open.side, sessions, results, RespawnOnlyOptions(), fill.Inputs()));
     REQUIRE(results.Size() == 1);
     CHECK(results[0].rebased);
     CHECK(fill.calls == 1);

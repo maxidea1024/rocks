@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
-#include <Core/Text/StringView.h>
+#include <Localization/Loc.h>
 
 namespace rocks::ui {
 
@@ -18,8 +18,10 @@ enum class TransformRow : uint8 {
 inline constexpr uint32 TransformRowCount = static_cast<uint32>(TransformRow::Count);
 inline constexpr uint32 TransformComponentCount = 3;
 
-// 행 이름이다(UE 디테일 패널 이름 칸 "Location"·"Rotation"·"Scale").
-inline constexpr StringView TransformRowNames[TransformRowCount] = {"Location", "Rotation",
-                                                                    "Scale"};
+// 행 이름이다(UE 디테일 패널 이름 칸 "Location"·"Rotation"·"Scale" — 로그는 Source()).
+inline constexpr TextLiteral TransformRowNames[TransformRowCount] = {
+    Loc("ToolElements.TransformInput.Location", "Location"),
+    Loc("ToolElements.TransformInput.Rotation", "Rotation"),
+    Loc("ToolElements.TransformInput.Scale", "Scale")};
 
 } // namespace rocks::ui

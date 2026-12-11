@@ -245,7 +245,16 @@ Result<usize> ScriptHost::AddStructLayout(TypeId type, Span<const StructMember> 
             return Out::Failure(ErrorCode::TypeMismatch);
         }
 
-        if ((!boxShaped &&
+        // Sparks `Tag` 멤버는 Scalar 1이다(18장 22.5절 a2-D5 — 엔진 struct 규칙 `?<n>`과 다르다).
+        const bool plainTagShaped =
+            member.plainTag &&
+            script_tags::TagValueOf(member.value) == script_tags::TagValueKind::Tag &&
+            member.bank == StructScalarBank && member.slots == 1;
+        if (member.plainTag && !plainTagShaped) {
+            return Out::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if ((!boxShaped && !plainTagShaped &&
              (!FieldShape(shape, bank, count) || bank != member.bank || count != member.slots)) ||
             member.offset < starts[member.bank] ||
             uint32(member.offset) + member.slots > starts[member.bank] + slots[member.bank]) {
@@ -414,6 +423,10 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
             if (script_tags::TagValueOf(member.value) == script_tags::TagValueKind::TagSet) {
                 // TagSet 멤버: 번호를 [수, 번호…]로 imageSlots_ 끝에 둔다(VM 버퍼는
                 // MaterializeChild가 만든다 — 이 그림의 slot 구역은 이미 잡았다).
+                if (auto prepared = EnsureTagValues(); !prepared) {
+                    return Out::Failure(prepared.Error());
+                }
+
                 Array<Guid> ids(*allocator_);
                 if (auto read = ReadTagSetAt(target, steps, depth + 1, ids); !read) {
                     return Out::Failure(read.Error());
@@ -483,14 +496,33 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
         uint64* slots = imageSlots_.Data() + image.firstSlot + member.offset;
         if (script_tags::TagValueOf(member.value) == script_tags::TagValueKind::Tag) {
             // Tag 멤버: `?<n>`(빈·모르는 저장 id는 없음 — 모르는 id는 Warning, 22.5절 a2-D3).
+            // Sparks `Tag` 멤버(Scalar 1)는 없음이 없다 — 빈·모르는 id는 그 값의 거부다.
+            if (auto prepared = EnsureTagValues(); !prepared) {
+                return Out::Failure(prepared.Error());
+            }
+
             auto id = ReadTagAt(target, steps, depth + 1);
             if (!id) {
                 return Out::Failure(id.Error());
             }
 
             char label[script_tags::MemberLabelBytes];
-            TagSlotsOf(id.Value(), script_tags::MemberLabel(member.field, Span<char>(label)),
-                       imageSlots_.Data() + image.firstSlot + member.offset);
+            const StringView name = script_tags::MemberLabel(member.field, Span<char>(label));
+            if (member.plainTag) {
+                const uint64 number = TagNumberOf(id.Value());
+                if (number == 0) {
+                    Log::Error(LogScriptHostStruct,
+                               "Engine value for script {Member} holds the empty or unknown tag "
+                               "id {Id}; a Sparks Tag member cannot hold none",
+                               name, id.Value());
+                    return Out::Failure(ErrorCode::InvalidArgument);
+                }
+
+                imageSlots_[image.firstSlot + member.offset] = number;
+                continue;
+            }
+
+            TagSlotsOf(id.Value(), name, imageSlots_.Data() + image.firstSlot + member.offset);
             continue;
         }
 
@@ -1031,6 +1063,19 @@ private:
 
 } // namespace
 
+Result<void> ScriptHost::EnsureTagValues() noexcept {
+    // Sparks struct 배치는 사전 없이도 만든다(등록이 World 묶기보다 앞설 수 있다) — 태그 멤버 값을
+    // 옮길 때 본다.
+    const char* why = nullptr;
+    if (auto prepared = PrepareTagValues(why); !prepared) {
+        Log::Error(LogScriptHostStruct, "Script struct tag member value cannot move: {Reason}",
+                   StringView(why));
+        return prepared;
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* steps, usize depth,
                                             usize layout, const sparks::VmBuffer& value,
                                             bool defaults) noexcept {
@@ -1078,6 +1123,10 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
             }
 
             if (script_tags::TagValueOf(member.value) == script_tags::TagValueKind::TagSet) {
+                if (auto prepared = EnsureTagValues(); !prepared) {
+                    return prepared;
+                }
+
                 char label[script_tags::MemberLabelBytes];
                 Array<Guid> ids(*allocator_);
                 if (auto converted = GuidsOfTagSet(
@@ -1153,9 +1202,16 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
 
         const uint64* slots = sparks::VmStructScalars(&value).Data() + member.offset;
         if (script_tags::TagValueOf(member.value) == script_tags::TagValueKind::Tag) {
+            if (auto prepared = EnsureTagValues(); !prepared) {
+                return prepared;
+            }
+
+            // Sparks `Tag` 멤버는 [번호]다(있음으로 본다).
+            const uint64 pair[script_tags::TagSlots] = {member.plainTag ? uint64(1) : slots[0],
+                                                        member.plainTag ? slots[0] : slots[1]};
             char label[script_tags::MemberLabelBytes];
             Guid id{};
-            if (!GuidOfTagSlots(slots, script_tags::MemberLabel(member.field, Span<char>(label)),
+            if (!GuidOfTagSlots(pair, script_tags::MemberLabel(member.field, Span<char>(label)),
                                 id)) {
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
@@ -1377,10 +1433,13 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
                     : nullptr;
             bool valid = true;
             if (script_tags::TagValueOf(member.value) == script_tags::TagValueKind::Tag) {
+                const uint64 pair[script_tags::TagSlots] = {member.plainTag ? uint64(1) : slots[0],
+                                                            member.plainTag ? slots[0] : slots[1]};
                 char label[script_tags::MemberLabelBytes];
                 Guid id{};
-                valid = GuidOfTagSlots(
-                    slots, script_tags::MemberLabel(member.field, Span<char>(label)), id);
+                valid = EnsureTagValues() &&
+                        GuidOfTagSlots(
+                            pair, script_tags::MemberLabel(member.field, Span<char>(label)), id);
             } else if (mirror != nullptr) {
                 double values[script_math::MaxMathSlots] = {};
                 valid = script_math::ValuesFromSlots(*mirror, slots, values);

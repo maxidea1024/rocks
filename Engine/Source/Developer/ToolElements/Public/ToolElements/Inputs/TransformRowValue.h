@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Math/MathUtility.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Inputs/TransformRow.h>
 #include <UiFramework/Application/Platform.h>
 #include <UiFramework/Controls/CheckBox.h>
@@ -21,9 +22,10 @@ inline constexpr double TransformRotationSpinDelta = 1.0;
 inline constexpr double TransformScaleSpinDelta = 0.0025;
 // 배율 잠금 버튼 왼쪽 여백이다(250–268행 — 투명 체크 상자, 아이콘 Lock·Unlock).
 inline constexpr float TransformLockPaddingLeft = 4.0f;
-inline constexpr StringView TransformLockToolTip =
-    "When locked, all axis values scale together so the object maintains its proportions in all "
-    "directions.";
+inline constexpr TextLiteral TransformLockToolTip =
+    Loc("ToolElements.TransformInput.LockToolTip",
+        "When locked, all axis values scale together so the object maintains its proportions in "
+        "all directions.");
 // 비율 고정에서 옛 값이 이 크기 이하이면 다른 축을 고치지 않는다(UE KINDA_SMALL_NUMBER — SAdvanced
 // 1351–1369행).
 inline constexpr double TransformScaleRatioEpsilon = 1.0e-4;
