@@ -576,12 +576,12 @@ public:
         return inFixedSteps_;
     }
 
-    // 이번 Tick의 Physics 고정 스텝 루프가 끝났는지다(루프 끝부터 Tick 끝까지 참, Tick 밖은
-    // 거짓). 미룬 kinematic 갱신이 이번 프레임에 더 반영되지 않는 구간이라, skeletal이 부모에서
-    // 전해진 이동을 미루지 않고 바로 갱신할 때 본다(PhysicsModule 9.9.6절 — UE
-    // PropagateFromParent deferral 조건).
-    bool FramePhysicsDone() const noexcept {
-        return framePhysicsDone_;
+    // Tick 안이고 이번 프레임의 Physics 고정 스텝 루프가 아직 끝나지 않았는지다(Tick 시작부터
+    // 루프 끝까지 참, Tick 밖은 거짓). 미룬 kinematic 갱신이 이번 프레임에 아직 반영될 구간이라,
+    // skeletal이 부모에서 전해진 이동을 미뤄도 되는지 볼 때 쓴다(PhysicsModule 9.9.6절 — UE
+    // PropagateFromParent deferral은 PrePhysics·StartPhysics tick 중만).
+    bool FramePhysicsPending() const noexcept {
+        return inTick_ && !framePhysicsDone_;
     }
 
     // 물리 장면 접점을 꽂거나(scene) 뗀다(nullptr). PhysicsWorldSubsystem만 부른다. World가
@@ -2244,7 +2244,7 @@ private:
     RenderLightScene* renderLightScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
-    // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsDone).
+    // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsPending).
     bool framePhysicsDone_ = false;
     cvar::CVarScopeId cvarScope_{};
     CollisionProfileTable collisionProfiles_;

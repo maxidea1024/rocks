@@ -1,15 +1,17 @@
 #include "InspectorSource.h"
 
+#include "InspectorBuilder.h"
 #include "InspectorLog.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Commands/EditCommands.h>
 #include <EditorBackend/Documents/EditDocument.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
 
-// 원본의 컨테이너 몫이다(Docs/Design/RocksStrata 29장 ST6b3b 세부 3 — 배열·정적 배열 머리와 원소
-// 행, 원소 수 다시 읽기·다시 짓기, 격자 머리 단추·원소 메뉴 → 18장 EditContainer).
+// 원본의 컨테이너 몫이다(Docs/Design/RocksStrata 29장 ST6b3b 세부 3·4 — 배열·정적 배열·Set·Map
+// 머리와 원소 행, 원소 수·키 다시 읽기·다시 짓기, 격자 머리 단추·원소 메뉴 → 18장 EditContainer).
 namespace rocks::editor {
 
 namespace {
@@ -37,6 +39,26 @@ bool IsHeaderOp(ContainerOp op) noexcept {
     return op == ContainerOp::Add || op == ContainerOp::Clear;
 }
 
+// Set·Map 필드인지다(원소 행은 Delete만 — 29장 ST6b3b 세부 4).
+bool IsKeyedContainer(const FieldSchema& field) noexcept {
+    return field.value.kind == ValueKind::Set || field.value.kind == ValueKind::Map;
+}
+
+// 두 키 wire가 byte까지 같은지다.
+bool SameKeyWire(Span<const uint8> left, Span<const uint8> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 ValueType InspectorSource::TypeOf(uint64 key) const noexcept {
@@ -44,36 +66,61 @@ ValueType InspectorSource::TypeOf(uint64 key) const noexcept {
     return node != nullptr ? node->value : ValueType{};
 }
 
-Result<void> InspectorSource::ReadCount(PropertyPath path, uint32& count,
-                                        bool& same) const noexcept {
+Result<void> InspectorSource::ReadElements(PropertyPath path, bool keyed, InspectorElements& out,
+                                           bool& same) const noexcept {
     same = true;
-    count = 0;
+    out.count = 0;
+    out.wires.Clear();
+    ObjectRegistry& registry = Registry();
+    Array<FieldValue> keys(allocator_);
     for (usize index = 0; index < targets_.Size(); ++index) {
-        auto read = PathCount(Registry(), Access(), targets_[index], path);
+        auto read = PathCount(registry, Access(), targets_[index], path);
         if (!read) {
             return Result<void>::Failure(read.Error());
         }
 
         const auto current = static_cast<uint32>(read.Value());
         if (index == 0) {
-            count = current;
-        } else if (current != count) {
+            out.count = current;
+        } else if (current != out.count) {
             same = false;
+        }
+
+        // Set·Map은 키 목록(삽입 순서)도 byte까지 같아야 같은 원소 행이다.
+        if (!keyed || !same) {
+            continue;
+        }
+
+        if (auto listed = PathReadKeys(registry, Access(), targets_[index], path, keys); !listed) {
+            return listed;
+        }
+
+        for (usize at = 0; at < keys.Size(); ++at) {
+            Array<uint8> wire(allocator_);
+            if (auto made = AppendValuePathKey(registry.Names(), allocator_, keys[at], wire);
+                !made) {
+                return made;
+            }
+
+            if (index == 0) {
+                if (auto kept = out.wires.TryPushBack(Move(wire)); !kept) {
+                    return kept;
+                }
+            } else if (!SameKeyWire(out.wires[at].View(), wire.View())) {
+                same = false;
+                break;
+            }
         }
     }
 
     return Result<void>::Success();
 }
 
-Optional<uint32> InspectorSource::CountElements(void* user, PropertyPath path) noexcept {
+bool InspectorSource::CountElements(void* user, PropertyPath path, bool keyed,
+                                    InspectorElements& out) noexcept {
     const auto& source = *static_cast<const InspectorSource*>(user);
-    uint32 count = 0;
     bool same = true;
-    if (!source.ReadCount(path, count, same) || !same) {
-        return {};
-    }
-
-    return count;
+    return source.ReadElements(path, keyed, out, same) && same;
 }
 
 void InspectorSource::ReadContainer(InspectorNode& node) noexcept {
@@ -84,14 +131,34 @@ void InspectorSource::ReadContainer(InspectorNode& node) noexcept {
         return;
     }
 
-    uint32 count = 0;
+    const ValueKind kind = node.field->value.kind;
+    const bool keyed = kind == ValueKind::Set || kind == ValueKind::Map;
+    InspectorElements elements(allocator_);
     bool same = true;
-    auto read = ReadCount(table_.PathOf(node), count, same);
+    auto read = ReadElements(table_.PathOf(node), keyed, elements, same);
     node.unreadable = !read;
     node.undetermined = read && !same;
     const bool known = read && same;
-    if (known != node.countKnown || (known && count != node.count)) {
+    if (known != node.countKnown || (known && elements.count != node.count)) {
         structureChanged_ = true;
+    } else if (known && keyed) {
+        // 같은 수라도 보이는 원소 행의 키가 바뀌었으면(지우고 다른 키를 넣음 — undo·다른 쪽 편집)
+        // 다시 짓는다.
+        uint32 at = 0;
+        for (const uint32 child : node.children) {
+            const InspectorNode& element = table_.nodes[child];
+            if (element.element == InspectorNoElement) {
+                continue;
+            }
+
+            if (at >= elements.wires.Size() ||
+                !SameKeyWire(table_.LastKey(element).wire, elements.wires[at].View())) {
+                structureChanged_ = true;
+                break;
+            }
+
+            ++at;
+        }
     }
 
     if (!read) {
@@ -125,10 +192,11 @@ Result<CommandResult> InspectorSource::EditContainer(uint64 key, ContainerOp op)
         return Result<CommandResult>::Failure(ErrorCode::NotFound);
     }
 
-    // 머리 행은 Add·Clear, 원소 행은 Insert·Delete·Duplicate다.
+    // 머리 행은 Add·Clear, 원소 행은 Insert·Delete·Duplicate다(Set·Map 원소는 Delete만).
     const bool header = node->kind == InspectorNodeKind::Container;
     const InspectorNode* container = header ? node : ContainerOf(*node);
-    if (container == nullptr || header != IsHeaderOp(op)) {
+    if (container == nullptr || header != IsHeaderOp(op) ||
+        (!header && IsKeyedContainer(*container->field) && op != ContainerOp::Delete)) {
         return Result<CommandResult>::Failure(ErrorCode::Unsupported);
     }
 
@@ -189,7 +257,8 @@ bool InspectorSource::CanGrow(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
     const InspectorNode* container = node != nullptr ? ContainerOf(*node) : nullptr;
     if (container == nullptr || commands_ == nullptr || container->readOnly ||
-        container->unreadable || container->field->value.kind == ValueKind::StaticArray) {
+        container->unreadable || container->field->value.kind == ValueKind::StaticArray ||
+        IsKeyedContainer(*container->field)) {
         return false;
     }
 

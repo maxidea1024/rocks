@@ -12,6 +12,8 @@
 
 namespace rocks::editor {
 
+struct InspectorElements;
+
 // 리플렉션 격자 원본이다(Docs/Design/RocksStrata 29장 STD108·STD118 — UE SDetailsView의 원본 몫과
 // IPropertyRowGenerator). 대상(InspectorTargets)을 받아 기준 타입(대상 타입들의 가장 깊은 공통
 // 조상 — UE FObjectPropertyNode::SetBestBaseClass)의 노출 필드로 마디 표를 짓고(InspectorBuilder),
@@ -145,21 +147,25 @@ public:
     void OnArrayInsert(uint64 key) noexcept override;
     void OnArrayDelete(uint64 key) noexcept override;
     void OnArrayDuplicate(uint64 key) noexcept override;
-    // 쓸 수 있는 원소 행이고 원소 수가 상한 미만이다(Duplicate는 struct 원소가 아님 — ST6b3b4).
+    // 쓸 수 있는 배열 원소 행이고 원소 수가 상한 미만이다(Duplicate는 struct 원소가 아님 —
+    // ST6b3b4, Set·Map 원소는 거짓 — 격자도 메뉴에 두지 않는다).
     bool CanArrayDuplicate(uint64 key) const noexcept override;
     bool CanArrayInsert(uint64 key) const noexcept override;
 
 private:
-    // 컨테이너 path의 대상별 원소 수를 읽는다(모두 같으면 same, 첫 대상 수는 count). 오류는 첫
-    // 실패 대상의 PathCount 오류다.
-    Result<void> ReadCount(PropertyPath path, uint32& count, bool& same) const noexcept;
-    // InspectorCounter 질의다(user는 원본 — 같은 수만 답한다).
-    static Optional<uint32> CountElements(void* user, PropertyPath path) noexcept;
-    // 머리 마디의 원소 수를 다시 읽어 다름·읽기 실패·구조 바뀜을 고친다.
+    // 컨테이너 path의 대상별 원소 수(keyed면 Set·Map 키 — wire와 첫 대상의 값)를 읽는다(모든
+    // 대상의 수·키 byte가 같으면 same, 첫 대상 것은 out). 오류는 첫 실패 대상의 PathCount·
+    // PathReadKeys·키 wire 오류다.
+    Result<void> ReadElements(PropertyPath path, bool keyed, InspectorElements& out,
+                              bool& same) const noexcept;
+    // InspectorCounter 질의다(user는 원본 — 같은 수·키만 답한다).
+    static bool CountElements(void* user, PropertyPath path, bool keyed,
+                              InspectorElements& out) noexcept;
+    // 머리 마디의 원소 수(Set·Map은 키도)를 다시 읽어 다름·읽기 실패·구조 바뀜을 고친다.
     void ReadContainer(InspectorNode& node) noexcept;
     // key 원소 행의 머리 마디다(원소 행이 아니면 null).
     const InspectorNode* ContainerOf(const InspectorNode& node) const noexcept;
-    // 원소 행 key에 원소를 하나 더 넣을 수 있는지다(Insert·Duplicate).
+    // 원소 행 key에 원소를 하나 더 넣을 수 있는지다(배열 Insert·Duplicate).
     bool CanGrow(uint64 key) const noexcept;
     // 격자 hook 공용 몫이다(EditContainer → 바뀌었으면 Rebuild).
     void ContainerHook(uint64 key, ContainerOp op) noexcept;

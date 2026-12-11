@@ -577,13 +577,13 @@ void SkeletalMeshComponent::OnTransformUpdated() noexcept {
     SkinnedMeshComponent::OnTransformUpdated();
     // 결과 반영·skipPhysicsMove 이동은 body로 되돌려 보내지 않는다(UE SkipPhysicsUpdate).
     if (!IsApplyingPhysicsResult()) {
-        // 부모에서 전해진 이동은 이번 프레임 물리 루프가 끝났으면 미루지 않는다(반영이 다음
-        // 프레임까지 밀린다 — UE PropagateFromParent 조건, 9.9.6절).
-        const bool lateFromParent =
-            IsTransformUpdateFromParent() && HasWorld() && GetWorld().FramePhysicsDone();
+        // 부모에서 전해진 이동은 Tick 안 물리 루프 전에만 미룬다(그 밖은 반영이 다음 프레임까지
+        // 밀린다 — UE PropagateFromParent는 PrePhysics·StartPhysics tick 중만, 9.9.6절).
+        const bool parentBeyondPhysics =
+            IsTransformUpdateFromParent() && !(HasWorld() && GetWorld().FramePhysicsPending());
         UpdateKinematicBonesToAnim(CurrentMoveTeleport(), false,
-                                   lateFromParent ? KinematicDeferral::Disallow
-                                                  : KinematicDeferral::Allow);
+                                   parentBeyondPhysics ? KinematicDeferral::Disallow
+                                                       : KinematicDeferral::Allow);
     }
 }
 

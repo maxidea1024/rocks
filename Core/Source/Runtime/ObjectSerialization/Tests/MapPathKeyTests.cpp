@@ -417,4 +417,84 @@ TEST(PropertyPath_SamePropertyPathComparesKeys) {
     const PathStep none[] = {{field, 3, PathSelector::None}};
     CHECK(!IsCanonicalPathStep(none[0]));
 }
+
+// 읽은 키 값(FieldValue)의 wire는 같은 값의 PathKeyValue wire와 같다(Name은 표시 문자열, None은 빈
+// 문자열). Name은 pool이 있어야 하고 실패하면 out이 그대로다.
+TEST(PathKey_ValueKeyMatchesPathKeyValue) {
+    SystemAllocator allocator;
+    NamePool pool(allocator);
+    REQUIRE(pool.Initialize(NamePoolConfig{}));
+    const auto same = [&](const FieldValue& value, const PathKeyValue& expected) noexcept {
+        Array<uint8> wire(allocator);
+        if (!AppendValuePathKey(&pool, allocator, value, wire)) {
+            return false;
+        }
+
+        const Array<uint8> direct = KeyWire(allocator, expected);
+        return SameBytes(wire.View(), direct.View());
+    };
+
+    FieldValue flag(allocator);
+    flag.kind = ValueKind::Bool;
+    flag.boolean = true;
+    PathKeyValue flagKey = KeyOf(ValueKind::Bool);
+    flagKey.boolean = true;
+    CHECK(same(flag, flagKey));
+
+    FieldValue count(allocator);
+    count.kind = ValueKind::UInt16;
+    count.unsignedInteger = 513;
+    PathKeyValue countKey = KeyOf(ValueKind::UInt16);
+    countKey.unsignedInteger = 513;
+    CHECK(same(count, countKey));
+
+    FieldValue color(allocator);
+    color.kind = ValueKind::Enum;
+    color.signedInteger = -3;
+    PathKeyValue colorKey = KeyOf(ValueKind::Enum);
+    colorKey.signedInteger = -3;
+    CHECK(same(color, colorKey));
+
+    FieldValue asset(allocator);
+    asset.kind = ValueKind::AssetId;
+    asset.guid = Guid{0x0102030405060708, 0x1112131415161718};
+    PathKeyValue assetKey = KeyOf(ValueKind::AssetId);
+    assetKey.guid = asset.guid;
+    CHECK(same(asset, assetKey));
+
+    FieldValue text(allocator);
+    text.kind = ValueKind::Utf8String;
+    REQUIRE(text.string.TryAssign("metal"));
+    PathKeyValue textKey = KeyOf(ValueKind::Utf8String);
+    textKey.text = "metal";
+    CHECK(same(text, textKey));
+
+    auto interned = pool.TryIntern("Android_2");
+    REQUIRE(interned);
+    FieldValue name(allocator);
+    name.kind = ValueKind::Name;
+    name.name = interned.Value();
+    PathKeyValue nameKey = KeyOf(ValueKind::Name);
+    nameKey.text = "Android_2";
+    CHECK(same(name, nameKey));
+
+    FieldValue none(allocator);
+    none.kind = ValueKind::Name;
+    PathKeyValue noneKey = KeyOf(ValueKind::Name);
+    noneKey.text = "";
+    CHECK(same(none, noneKey));
+
+    // pool 없는 Name과 Map 키가 아닌 종류는 실패하고 out은 그대로다.
+    Array<uint8> kept(allocator);
+    REQUIRE(kept.TryPushBack(uint8{7}));
+    auto missing = AppendValuePathKey(nullptr, allocator, name, kept);
+    CHECK(!missing && missing.Error() == ErrorCode::Unsupported);
+    FieldValue real(allocator);
+    real.kind = ValueKind::Float32;
+    auto invalid = AppendValuePathKey(&pool, allocator, real, kept);
+    CHECK(!invalid && invalid.Error() == ErrorCode::InvalidArgument);
+    CHECK(kept.Size() == 1 && kept[0] == 7);
+    CHECK(pool.Shutdown());
+}
+
 } // namespace map_path_key_tests_file

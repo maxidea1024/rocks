@@ -13,8 +13,11 @@
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <UiCore/ColorRef.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
 
 namespace rocks::editor {
 
@@ -37,6 +40,22 @@ Result<SharedPtr<ui::Element>> EmptyValue(Allocator& allocator) noexcept {
     }
 
     return Result<SharedPtr<ui::Element>>::Success(empty.Value());
+}
+
+// 원소 행의 컨테이너 종류다(머리 필드 종류 — 격자 원소 이름·메뉴 모양, UiToolkit 35.15).
+ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexcept {
+    if (field == nullptr) {
+        return ui::PropertyGridContainerKind::Array;
+    }
+
+    switch (field->value.kind) {
+    case ValueKind::Set:
+        return ui::PropertyGridContainerKind::Set;
+    case ValueKind::Map:
+        return ui::PropertyGridContainerKind::Map;
+    default:
+        return ui::PropertyGridContainerKind::Array;
+    }
 }
 
 } // namespace
@@ -715,13 +734,15 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
         break;
     case InspectorNodeKind::Value:
     case InspectorNodeKind::Struct:
+    case InspectorNodeKind::Key:
         out.kind = node->element != InspectorNoElement ? ui::PropertyGridItemKind::ArrayElement
                                                        : ui::PropertyGridItemKind::Property;
         out.arrayIndex = node->element != InspectorNoElement ? node->element : 0;
+        out.containerKind = GridContainerKind(node->field);
         break;
     case InspectorNodeKind::Container:
         out.kind = ui::PropertyGridItemKind::ArrayHeader;
-        out.containerKind = ui::PropertyGridContainerKind::Array;
+        out.containerKind = GridContainerKind(node->field);
         out.arrayCount = node->count;
         break;
     case InspectorNodeKind::More:
@@ -737,7 +758,8 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     out.internalName = node->internalName;
     out.toolTip = node->toolTip;
     out.undetermined = node->undetermined;
-    // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3).
+    // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3). Set 원소
+    // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
     out.readOnly = node->readOnly || node->unreadable || commands_ == nullptr;
     return true;
 }
@@ -761,6 +783,19 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
     // 남은 원소 수 행은 이름만이다("{Count} more elements").
     if (node->kind == InspectorNodeKind::More) {
         return EmptyValue(allocator);
+    }
+
+    // Set 원소 값 칸은 키 글자다(29장 ST6b3b 세부 4 — 키가 바뀌면 표를 다시 지으므로 다시 보이기가
+    // 없다).
+    if (node->kind == InspectorNodeKind::Key) {
+        auto label = ui::MakePlainLabel(allocator, ui_.shaper,
+                                        Text::FromValue(node->keyText.View()), ui_.fontSize);
+        if (!label) {
+            return Result<SharedPtr<ui::Element>>::Failure(label.Error());
+        }
+
+        label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+        return Result<SharedPtr<ui::Element>>::Success(label.Value());
     }
 
     const InspectorValueFactory factory = editors_->Find(node->value);

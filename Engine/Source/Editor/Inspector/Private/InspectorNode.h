@@ -25,15 +25,17 @@ inline constexpr uint32 InspectorMaxElementRows = 1000;
 
 // 마디 종류다(Docs/Design/RocksStrata 29장 STD111). Category·Group은 범주 경로의 첫 마디·나머지
 // 마디, Value는 단일 값 필드·원소(FieldValue로 읽고 쓴다), Struct는 펼침 마디(멤버가 자식),
-// Container는 배열·정적 배열 머리(원소가 자식), More는 원소 행 상한 뒤 남은 원소 수 글자 행이다
-// (29장 ST6b3b 세부 3).
+// Container는 배열·정적 배열·Set·Map 머리(원소가 자식), More는 원소 행 상한 뒤 남은 원소 수 글자
+// 행, Key는 Set 원소(값 칸은 지을 때 읽은 키 글자 — 키 바꾸기는 29.7절 후속)다(29장 ST6b3b
+// 세부 3·4). Map 원소는 값 종류대로 Value·Struct다(경로 끝 단계가 키).
 enum class InspectorNodeKind : uint8 {
     Category,
     Group,
     Value,
     Struct,
     Container,
-    More
+    More,
+    Key
 };
 
 // 행 마디 하나다(Docs/Design/RocksStrata 29.3절 InspectorNode). 경로는 표의 단계 저장소 안
@@ -41,7 +43,7 @@ enum class InspectorNodeKind : uint8 {
 // 타입 lease가 지키는 스키마를 가리킨다(원본이 lease를 쥐는 동안 유효하다).
 struct InspectorNode {
     explicit InspectorNode(Allocator& allocator) noexcept
-        : children(allocator), displayName(allocator), persistId(allocator) {
+        : children(allocator), displayName(allocator), persistId(allocator), keyText(allocator) {
     }
 
     uint64 key = 0;
@@ -50,6 +52,9 @@ struct InspectorNode {
     Array<uint32> children;
     uint32 pathStart = 0;
     uint32 pathCount = 0;
+    // 경로 키 범위다(표 keys 안 — Set·Map 원소와 그 아래 마디).
+    uint32 keyStart = 0;
+    uint32 keyCount = 0;
     const FieldSchema* field = nullptr;
     // 행 값 형식이다(필드는 field->value, 원소 행은 field->element — field는 컨테이너 필드).
     ValueType value{};
@@ -60,6 +65,8 @@ struct InspectorNode {
     bool countKnown = false;
     String displayName;
     String persistId;
+    // Key 마디(Set 원소)의 키 글자다(값 칸 — 지을 때 읽은 키).
+    String keyText;
     StringView internalName{};
     StringView toolTip{};
     bool advanced = false;
@@ -69,16 +76,21 @@ struct InspectorNode {
     bool unreadable = false;
 };
 
-// 원본이 쥐는 마디 표다: 마디, 루트 마디 번호(표시 순서), 경로 단계 저장소, 키 → 마디 번호.
+// 원본이 쥐는 마디 표다: 마디, 루트 마디 번호(표시 순서), 경로 단계·경로 키 저장소, 키 → 마디 번호.
+// 경로 키는 키마다 자기 wire 버퍼(keyWires — 바깥 배열이 자라도 안쪽 버퍼는 옮겨질 뿐 주소가
+// 그대로라 keys의 wire 뷰가 유효하다)와 마디별 PathKey 복사(keys)다(29장 ST6b3b 세부 4).
 struct InspectorTable {
     explicit InspectorTable(Allocator& allocator) noexcept
-        : nodes(allocator), roots(allocator), steps(allocator), index(allocator) {
+        : nodes(allocator), roots(allocator), steps(allocator), keyWires(allocator),
+          keys(allocator), index(allocator) {
     }
 
     void Clear() noexcept {
         nodes.Clear();
         roots.Clear();
         steps.Clear();
+        keys.Clear();
+        keyWires.Clear();
         index.Clear();
     }
 
@@ -95,12 +107,20 @@ struct InspectorTable {
 
     // node의 경로다(표가 바뀔 때까지 유효하다).
     PropertyPath PathOf(const InspectorNode& node) const noexcept {
-        return PropertyPath{Span<const PathStep>(steps.Data() + node.pathStart, node.pathCount)};
+        return PropertyPath{Span<const PathStep>(steps.Data() + node.pathStart, node.pathCount),
+                            Span<const PathKey>(keys.Data() + node.keyStart, node.keyCount)};
+    }
+
+    // node 경로의 마지막 키다(Set·Map 원소 — 키가 없으면 빈 키).
+    PathKey LastKey(const InspectorNode& node) const noexcept {
+        return node.keyCount != 0 ? keys[node.keyStart + node.keyCount - 1] : PathKey{};
     }
 
     Array<InspectorNode> nodes;
     Array<uint32> roots;
     Array<PathStep> steps;
+    Array<Array<uint8>> keyWires;
+    Array<PathKey> keys;
     HashMap<uint64, uint32> index;
 };
 

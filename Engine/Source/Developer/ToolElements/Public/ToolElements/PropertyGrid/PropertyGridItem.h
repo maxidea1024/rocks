@@ -17,7 +17,8 @@ enum class PropertyGridItemKind : uint8 {
     ArrayElement
 };
 
-// 컨테이너 머리 문구 종류다("{n} Array element(s)" — Set·Map은 "Set"·"Map").
+// 컨테이너 종류다: 머리 문구("{n} Array element(s)" — Set·Map은 "Set"·"Map")와 원소 행 모양(Map
+// 원소 이름은 displayName, Set·Map 원소 메뉴는 Delete만 — UiToolkit 35.15).
 enum class PropertyGridContainerKind : uint8 {
     Array,
     Set,

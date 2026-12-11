@@ -14,6 +14,9 @@
 // 경로 키를 같은 규칙으로 비교할 수 있다. 할당은 AppendPathKey의 out 하나뿐이고 스레드와 무관하다.
 namespace rocks {
 
+class NamePool;
+struct FieldValue;
+
 // 키 값 하나의 비소유 표현이다. kind가 쓰는 칸을 고른다:
 //   Bool                 — boolean
 //   UInt8–UInt64         — unsignedInteger(좁은 폭은 그 범위 안)
@@ -68,6 +71,26 @@ ROCKS_OBJECTRUNTIME_API Result<void> AppendPathKey(const PathKeyValue& value,
 //   auto value = ReadPathKey(path.keys[0]);
 //   if (value && value.Value().kind == ValueKind::Name) { /* value.Value().text */ }
 ROCKS_OBJECTRUNTIME_API Result<PathKeyValue> ReadPathKey(const PathKey& key) noexcept;
+
+// value(Map 키·Set 원소 값 — PathReadKeys가 읽은 키)의 wire 정규형을 out 끝에 붙인다(경로 key로
+// 그 항목을 다시 가리킬 때 — 편집기 원소 행·텍스트 경로·JSON export가 함께 쓴다). Name은 names의
+// 표시 문자열로 쓴다(scratch로 표시 문자열 lease를 얻는다 — AcquireNameFieldText). 다른 종류는
+// value의 그 종류 칸을 PathKeyValue로 옮겨 AppendPathKey를 부른다.
+// 오류(실패하면 out은 그대로다): AppendPathKey의 오류, Name 조회의 오류(pool 없음 Unsupported·다른
+// pool WrongContext 등 — AcquireNameFieldText).
+//
+// 사용 예:
+//   Array<FieldValue> keys(allocator);
+//   if (auto read = PathReadKeys(registry, access, holder, PropertyPath{scores}, keys); !read) {
+//       return read;
+//   }
+//   Array<uint8> wire(allocator);
+//   if (auto made = AppendValuePathKey(registry.Names(), allocator, keys[0], wire); !made) {
+//       return made;
+//   }
+ROCKS_OBJECTRUNTIME_API Result<void> AppendValuePathKey(NamePool* names, Allocator& scratch,
+                                                        const FieldValue& value,
+                                                        Array<uint8>& out) noexcept;
 
 namespace detail {
 

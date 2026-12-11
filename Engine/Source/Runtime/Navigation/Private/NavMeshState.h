@@ -40,7 +40,9 @@ struct NavMesh::State {
     dtNavMeshQuery* query = nullptr;
     // navmesh 기본 filter다(지을 때 area 표로 — 3.6절).
     navigation::NavDetourFilter filter;
-    // 덮어쓰기가 있는 질의 filter를 적용하는 자리다(질의마다 기본 filter를 복사한다 — 할당 없음).
+    // 덮어쓰기가 있는 질의 filter를 적용하는 자리다(질의마다 기본 비용을 복사한다 — 할당 없음).
+    // 질의는 한 스레드 계약이라 navmesh에 하나다(NV6 비동기 질의는 질의마다 따로 둔다).
+    navigation::NavFilterCosts queryCosts;
     navigation::NavDetourFilter queryFilter;
     // 잘못된 질의 filter Warning을 남겼는지다(navmesh마다 한 번 — AI가 프레임마다 질의한다).
     bool filterWarningLogged = false;

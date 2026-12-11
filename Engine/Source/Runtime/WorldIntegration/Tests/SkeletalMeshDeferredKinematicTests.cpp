@@ -1,7 +1,8 @@
 // SkeletalMeshComponent 지연 kinematic 갱신 시험이다(Docs/Design/PhysicsModule 9.9.6절 PH9e7):
 // deferKinematicBoneUpdate·PhysicsOnly면 컴포넌트 이동이 장면 표시만 하고 다음 물리 진행 전에
 // 순간이동으로 반영됨, 표시 합치기 규칙, teleport 표시만 시뮬레이션 body를 옮김, pause 중 반영
-// 없음, 물리 루프 뒤 부모 이동은 바로 갱신, 물리 상태를 지우면 표시도 지움, per-poly도 미룸.
+// 없음, 부모 이동은 Tick 안 물리 진행 전에만 미룸(고정 스텝 안 포함), SkipAllBones 표시 규칙,
+// 물리 상태를 지우면 표시도 지움, per-poly도 미룸.
 #include "SkeletalMeshPerPolyTestSupport.h"
 
 #include <World/Physics/MoveOptions.h>
@@ -12,6 +13,7 @@
 namespace rocks::test::skeletal_mesh_deferred_kinematic_tests_file {
 
 using ragdoll_test_support::ArmBody;
+using ragdoll_test_support::FrameSeconds;
 using ragdoll_test_support::HandBody;
 using ragdoll_test_support::Near;
 using ragdoll_test_support::Ragdoll;
@@ -114,32 +116,65 @@ void ShiftParent(World& world, ObjectHandle parent) noexcept {
     CHECK(moved && moved.Value());
 }
 
-// 물리 루프 뒤 엔진 단계(LateUpdate CameraUpdate 자리)에서 부모와 mesh를 옮기고 표시를 읽는다.
-struct LateMoves {
+// 엔진 단계 콜백에서 부모를 옮겨 표시를 읽고, mesh를 직접 옮겨 다시 읽는다.
+struct StageMoves {
     ObjectHandle mesh;
     ObjectHandle parent;
     bool ran = false;
-    bool framePhysicsDone = false;
-    bool deferredAfterParent = true;
+    bool physicsPending = false;
+    bool deferredAfterParent = false;
     bool deferredAfterDirect = false;
 };
 
-Result<void> MoveLate(World& world, const TickContext&, void* user) noexcept {
-    LateMoves& late = *static_cast<LateMoves*>(user);
-    late.ran = true;
-    late.framePhysicsDone = world.FramePhysicsDone();
+Result<void> MoveInStage(World& world, const TickContext&, void* user) noexcept {
+    StageMoves& moves = *static_cast<StageMoves*>(user);
+    moves.ran = true;
+    moves.physicsPending = world.FramePhysicsPending();
     PhysicsScene& scene = *world.GetPhysicsScene();
-    ShiftParent(world, late.parent);
-    late.deferredAfterParent = scene.HasDeferredKinematicUpdate(late.mesh);
-    auto moved =
-        world.With<SkeletalMeshComponent>(late.mesh, [](SkeletalMeshComponent& component) noexcept {
+    ShiftParent(world, moves.parent);
+    moves.deferredAfterParent = scene.HasDeferredKinematicUpdate(moves.mesh);
+    auto moved = world.With<SkeletalMeshComponent>(
+        moves.mesh, [](SkeletalMeshComponent& component) noexcept {
             return component
                 .SetWorldLocationAndRotation(component.WorldLocation() + Vec3d(0.0, Shift, 0.0),
                                              component.WorldQuaternion())
                 .IsOk();
         });
     CHECK(moved && moved.Value());
-    late.deferredAfterDirect = scene.HasDeferredKinematicUpdate(late.mesh);
+    moves.deferredAfterDirect = scene.HasDeferredKinematicUpdate(moves.mesh);
+    return Result<void>::Success();
+}
+
+// 고정 스텝 재개 자리(사용자 Fixed hook 앞)에서 첫 스텝은 부모를 옮기고, 둘째 스텝은 첫 스텝
+// 물리 진행 전 반영이 끝났는지 읽는다.
+struct FixedStepMoves {
+    ObjectHandle mesh;
+    ObjectHandle parent;
+    PhysicsBodyHandle hand;
+    uint32 steps = 0;
+    bool physicsPending = false;
+    bool deferredInFirst = false;
+    bool deferredInSecond = true;
+    Vec3d handInSecond;
+};
+
+Result<void> MoveInFixedStep(World& world, const TickContext&, void* user) noexcept {
+    FixedStepMoves& moves = *static_cast<FixedStepMoves*>(user);
+    PhysicsScene& scene = *world.GetPhysicsScene();
+    if (moves.steps == 0) {
+        moves.physicsPending = world.FramePhysicsPending();
+        ShiftParent(world, moves.parent);
+        moves.deferredInFirst = scene.HasDeferredKinematicUpdate(moves.mesh);
+    } else if (moves.steps == 1) {
+        moves.deferredInSecond = scene.HasDeferredKinematicUpdate(moves.mesh);
+        auto read = scene.ReadKinematics(moves.hand);
+        CHECK(read);
+        if (read) {
+            moves.handInSecond = read.Value().location;
+        }
+    }
+
+    ++moves.steps;
     return Result<void>::Success();
 }
 
@@ -282,8 +317,8 @@ TEST(SkeletalPhysics_DeferredKinematicWaitsWhilePaused) {
     CHECK(NearLocation(rig.Read(hand).location, handStart + Vec3d(0.0, Shift, 0.0)));
 }
 
-// 부모에서 전해진 이동은 Tick 밖이면 미루고, 그 프레임 물리 루프 뒤면 바로 갱신한다. 같은 자리의
-// 직접 이동은 미룬다.
+// 부모에서 전해진 이동은 Tick 안 물리 진행 전(UE PrePhysics·StartPhysics)에만 미루고, Tick 밖과
+// 그 프레임 물리 루프 뒤는 바로 갱신한다. 같은 자리의 직접 이동은 늘 미룬다.
 TEST(SkeletalPhysics_DeferredKinematicParentMoves) {
     Ragdoll rig;
     REQUIRE(rig.ready);
@@ -292,25 +327,100 @@ TEST(SkeletalPhysics_DeferredKinematicParentMoves) {
     const ObjectHandle parent = AttachToParent(rig, mesh);
     REQUIRE(!parent.IsNull());
     rig.Frames(1);
+    const PhysicsBodyHandle hand = BodyOf(rig, mesh, HandBody);
+    const Vec3d handStart = rig.Read(hand).location;
     CHECK(!Deferred(rig, mesh));
-    CHECK(!rig.fixture.world->FramePhysicsDone());
+    CHECK(!rig.fixture.world->FramePhysicsPending());
 
     ShiftParent(*rig.fixture.world, parent);
-    CHECK(Deferred(rig, mesh));
-    rig.Frames(1);
     CHECK(!Deferred(rig, mesh));
+    rig.Frames(1);
+    CHECK(NearLocation(rig.Read(hand).location, handStart + Vec3d(0.0, Shift, 0.0)));
 
-    LateMoves late;
+    StageMoves early;
+    early.mesh = mesh;
+    early.parent = parent;
+    REQUIRE(rig.fixture.world->SetEngineStage(EngineStage::ScriptInput, &MoveInStage, &early));
+    rig.Frames(1);
+    rig.fixture.world->ClearEngineStage(EngineStage::ScriptInput);
+    CHECK(early.ran);
+    CHECK(early.physicsPending);
+    CHECK(early.deferredAfterParent);
+    CHECK(early.deferredAfterDirect);
+    CHECK(!Deferred(rig, mesh));
+    CHECK(NearLocation(rig.Read(hand).location, handStart + Vec3d(0.0, Shift * 3.0, 0.0)));
+
+    StageMoves late;
     late.mesh = mesh;
     late.parent = parent;
-    REQUIRE(rig.fixture.world->SetEngineStage(EngineStage::CameraUpdate, &MoveLate, &late));
+    REQUIRE(rig.fixture.world->SetEngineStage(EngineStage::CameraUpdate, &MoveInStage, &late));
     rig.Frames(1);
     rig.fixture.world->ClearEngineStage(EngineStage::CameraUpdate);
     CHECK(late.ran);
-    CHECK(late.framePhysicsDone);
+    CHECK(!late.physicsPending);
     CHECK(!late.deferredAfterParent);
     CHECK(late.deferredAfterDirect);
-    CHECK(!rig.fixture.world->FramePhysicsDone());
+    CHECK(!rig.fixture.world->FramePhysicsPending());
+    rig.Frames(1);
+    CHECK(!Deferred(rig, mesh));
+    CHECK(NearLocation(rig.Read(hand).location, handStart + Vec3d(0.0, Shift * 5.0, 0.0)));
+}
+
+// 고정 스텝 안(Fixed hook 자리)의 부모 이동도 미루고, 그 스텝 물리 진행 전에 반영한다. 다음 고정
+// 스텝에서는 표시가 없고 hand가 새 자리다.
+TEST(SkeletalPhysics_DeferredKinematicFixedStepFlush) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnDeferred(rig);
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle parent = AttachToParent(rig, mesh);
+    REQUIRE(!parent.IsNull());
+    rig.Frames(1);
+    FixedStepMoves moves;
+    moves.mesh = mesh;
+    moves.parent = parent;
+    moves.hand = BodyOf(rig, mesh, HandBody);
+    const Vec3d handStart = rig.Read(moves.hand).location;
+
+    // 고정 스텝 둘이 되는 프레임 길이다(나머지는 누적기에 남는다).
+    constexpr double TwoStepFrameSeconds = FrameSeconds * 2.5;
+    REQUIRE(rig.fixture.world->SetEngineStage(EngineStage::ScriptFixedResume, &MoveInFixedStep,
+                                              &moves));
+    CHECK(rig.fixture.world->Tick(TwoStepFrameSeconds));
+    rig.fixture.world->ClearEngineStage(EngineStage::ScriptFixedResume);
+    CHECK(moves.steps == 2u);
+    CHECK(moves.physicsPending);
+    CHECK(moves.deferredInFirst);
+    CHECK(!moves.deferredInSecond);
+    CHECK(NearLocation(moves.handInSecond, handStart + Vec3d(0.0, Shift, 0.0)));
+    CHECK(!Deferred(rig, mesh));
+}
+
+// SkipAllBones면 보통 이동은 표시하지 않고(body도 그대로), 시뮬레이션 body가 있을 때 teleport
+// 이동만 표시한다(UE PA:588 — SkipAllBones 판정 뒤 미룸). 반영은 SkipAllBones를 다시 보지 않는다.
+TEST(SkeletalPhysics_DeferredKinematicSkipAllBones) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnLoose(rig, [](SkeletalMeshComponent& component) noexcept {
+        component.SetDeferKinematicBoneUpdate(true);
+        component.SetKinematicBonesUpdateType(KinematicBonesUpdateToPhysics::SkipAllBones);
+    });
+    REQUIRE(!mesh.IsNull());
+    rig.Frames(1);
+    const PhysicsBodyHandle hand = BodyOf(rig, mesh, HandBody);
+    const Vec3d handStart = rig.Read(hand).location;
+
+    ShiftMesh(rig, mesh);
+    CHECK(!Deferred(rig, mesh));
+    rig.Frames(1);
+    CHECK(NearLocation(rig.Read(hand).location, handStart));
+
+    ShiftMesh(rig, mesh, TeleportMode::TeleportPhysics);
+    CHECK(Deferred(rig, mesh));
+    CHECK(NearLocation(rig.Read(hand).location, handStart));
+    rig.Frames(1);
+    CHECK(!Deferred(rig, mesh));
+    CHECK(NearLocation(rig.Read(hand).location, handStart + Vec3d(0.0, Shift * 2.0, 0.0)));
 }
 
 // 물리 상태를 지우면(충돌 끔) 표시도 지운다.

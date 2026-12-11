@@ -8,9 +8,21 @@
 
 namespace rocks::editor {
 
-// 컨테이너 원소 수 질의다(29장 ST6b3b 세부 3 — 원본이 대상마다 PathCount로 답한다): 모든 대상의
-// 원소 수가 같으면 그 수, 다르거나 읽지 못하면 빈 값(원소 행을 만들지 않는다)이다.
-using InspectorCountFunction = Optional<uint32> (*)(void* user, PropertyPath path) noexcept;
+// 컨테이너 원소 질의 결과다(29장 ST6b3b 세부 3·4): 원소 수와, Set·Map이면 삽입 순서의 키(wire —
+// 모든 대상이 byte까지 같다).
+struct InspectorElements {
+    explicit InspectorElements(Allocator& allocator) noexcept : wires(allocator) {
+    }
+
+    uint32 count = 0;
+    Array<Array<uint8>> wires;
+};
+
+// 컨테이너 원소 질의다(원본이 대상마다 PathCount·PathReadKeys로 답한다 — keyed면 키도): 모든 대상의
+// 원소 수(와 키 목록)가 같으면 out을 채우고 참, 다르거나 읽지 못하면 거짓(원소 행을 만들지
+// 않는다)이다.
+using InspectorCountFunction = bool (*)(void* user, PropertyPath path, bool keyed,
+                                        InspectorElements& out) noexcept;
 
 struct InspectorCounter {
     InspectorCountFunction function = nullptr;
@@ -25,10 +37,11 @@ struct InspectorCounter {
 // DisplayAfter다. struct 필드는 펼침 마디(멤버가 자식)이고 FlattenStruct면 바깥 마디 없이 멤버를 그
 // 자리에 둔다(최상위에서는 멤버가 자기 범주에, 범주가 없거나 struct 표시 이름이면 바깥 필드 범주에
 // — EditorMetadata 2.2절). 범주가 없는 필드는 선언한 타입의 표시 이름 범주다(UE와 같다 — 범주
-// 없는 속성은 소유 클래스 이름 범주). 배열·정적 배열은 머리 마디(Container) 아래 원소 마디(번호
-// 이름 — struct 원소는 멤버가 자식)이고, 원소 수는 counter가 답한다(ST6b3b2). Set·Map·Optional·
-// InstancedStruct는 ST6b3b3·ST6b3c가 더한다 — 지금은 마디를 만들지 않는다. 고급(Advanced)은 범주에
-// 놓이는 필드만 본다(struct 멤버 행의 고급은 후속 — 29.7절).
+// 없는 속성은 소유 클래스 이름 범주). 배열·정적 배열·Set·Map은 머리 마디(Container) 아래 원소
+// 마디이고(배열은 번호 이름, Map은 키 글자 이름, Set은 번호 이름의 Key 마디 — struct 원소·값은
+// 멤버가 자식), 원소 수·키는 counter가 답한다(ST6b3b2·ST6b3b3). Optional·InstancedStruct는 ST6b3c가
+// 더한다 — 지금은 마디를 만들지 않는다. 고급(Advanced)은 범주에 놓이는 필드만 본다(struct 멤버 행의
+// 고급은 후속 — 29.7절).
 class InspectorBuilder {
 public:
     InspectorBuilder(Allocator& allocator, TypeRegistry& types, InspectorTable& table,
@@ -45,12 +58,16 @@ public:
         return truncated_;
     }
 
-    // 필드를 내려가는 동안의 경로·상태다: 경로 단계와 그 도구 이름, 범주 경로, 바깥 마디에서
-    // 이어지는 DisplayOnly·ReadOnly flag, 최상위 필드의 setter 여부(있으면 ReadOnly가 편집을 막지
-    // 않는다 — 명령 6단계와 같다, PathFieldChain::topSetter).
+    // 필드를 내려가는 동안의 경로·상태다: 경로 단계와 그 도구 이름·원소 번호(선택자 있는 단계 —
+    // 배열은 index, Set·Map은 삽입 순번), 경로 키(Key 단계의 index가 가리킨다 — 표 keyWires를
+    // 빌린다), 범주 경로, 바깥 마디에서 이어지는 DisplayOnly·ReadOnly flag, 최상위 필드의 setter
+    // 여부(있으면 ReadOnly가 편집을 막지 않는다 — 명령 6단계와 같다, PathFieldChain::topSetter).
     struct Frame {
         PathStep steps[MaxPropertyPathSteps];
         StringView tools[MaxPropertyPathSteps];
+        uint32 elements[MaxPropertyPathSteps] = {};
+        PathKey keys[MaxPropertyPathSteps];
+        uint32 keyCount = 0;
         uint32 depth = 0;
         StringView category{};
         bool displayOnly = false;
@@ -75,11 +92,16 @@ private:
     Result<void> FillFieldNode(uint32 index, const FieldSchema& field, const Frame& frame,
                                bool topLevel) noexcept;
     Result<void> AddMembers(StructView view, uint32 parent, Frame& frame) noexcept;
-    // 배열 머리 container 아래 원소 마디를 짓는다(seed는 머리 키 씨앗).
+    // 컨테이너 머리 container 아래 원소 마디를 짓는다(seed는 머리 키 씨앗).
     Result<void> AddElements(const FieldSchema& field, StructView elementStruct, uint32 container,
                              uint64 seed, Frame& frame) noexcept;
     Result<void> FillElementNode(uint32 index, uint32 container, uint32 element,
                                  const Frame& frame) noexcept;
+    // 경로 단계·키를 표에 옮겨 node 경로로 둔다.
+    Result<void> StorePath(InspectorNode& node, const Frame& frame) noexcept;
+    // Set·Map 키(keyType 형식의 경로 키)의 표시 글자다(29장 ST6b3b 세부 4 — Map 원소 이름·Set 원소
+    // 값 칸).
+    Result<void> KeyText(ValueType keyType, const PathKey& key, String& out) noexcept;
     Result<uint32> AddNode(InspectorNodeKind kind, uint32 parent, uint64 seed) noexcept;
     uint64 UniqueKey(uint64 seed) const noexcept;
 
