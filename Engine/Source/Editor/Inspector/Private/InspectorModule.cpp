@@ -1,4 +1,5 @@
 #include "InspectorActorLayout.h"
+#include "InspectorGalleryPage.h"
 #include "InspectorLog.h"
 #include "InspectorPanel.h"
 
@@ -69,6 +70,23 @@ bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& cont
     return panel->SelfCheck(context) && tabs;
 }
 
+// 부품 갤러리 Inspector 쪽이다(29장 ST6e3).
+constexpr StringView InspectorGalleryPageId = "Inspector";
+constexpr LocalizedTextDesc InspectorGalleryPageName{"Strata.Inspector", "Gallery.Inspector",
+                                                     "Inspector"};
+
+bool CheckInspectorGalleryPage(ui::Element& content,
+                               const PanelSelfCheckContext& context) noexcept {
+    auto* page = ui::ElementCast<InspectorGalleryPage>(&content);
+    if (page == nullptr) {
+        Log::Error(LogInspector, "Shell self-test check failed: the Inspector gallery page content "
+                                 "is an InspectorGalleryPage");
+        return false;
+    }
+
+    return page->SelfCheck(context);
+}
+
 // Inspector 모듈 객체다(29장 STD107·STD112): 값 칸 등록부(기본 공장)·클래스 배치 등록부(Actor 기본
 // 배치 — ST6d 세부 3)를 갖고 InspectorModuleApi로 내놓으며 셸 Inspector 탭 넷(첫 탭만 열림 —
 // ST6d3b)을 등록한다. 내릴 때 패널을 먼저 닫고(토큰) 등록부를 비운다.
@@ -130,11 +148,31 @@ public:
             tokens_[index] = Move(token.Value());
         }
 
+        // 부품 갤러리 쪽이다(29장 ST6e3 — 갤러리 객체를 자기 장면에서 보인다).
+        auto page = shell->Extensions().RegisterGalleryPage(
+            {.id = InspectorGalleryPageId,
+             .displayName = InspectorGalleryPageName,
+             .owner = InspectorModuleName,
+             .makeContent = PanelContentFactory::CreateLambda(
+                 [this](const PanelContext& panelContext) noexcept {
+                     return MakeGalleryPage(panelContext);
+                 }),
+             .lease = context.Lease(),
+             .selfCheck = PanelSelfCheck::CreateStatic(&CheckInspectorGalleryPage)});
+        if (!page) {
+            Log::Error(LogInspector, "The Inspector gallery page could not be registered ({Error})",
+                       ErrorCodeName(page.Error()));
+            Shutdown();
+            return Result<void>::Failure(page.Error());
+        }
+
+        galleryToken_ = Move(page.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
-        // 패널(값 칸 sync 위임 — 이 모듈 코드)을 먼저 닫는다.
+        // 패널·갤러리 쪽(값 칸 sync 위임 — 이 모듈 코드)을 먼저 닫는다.
+        galleryToken_.Reset();
         for (ShellExtensionToken& token : tokens_) {
             token.Reset();
         }
@@ -180,6 +218,29 @@ private:
         return Result<SharedPtr<ui::Element>>::Success(panel.Value());
     }
 
+    // 부품 갤러리 Inspector 쪽 내용이다(고를 때 만든다 — 장면도 그때 선다).
+    Result<SharedPtr<ui::Element>> MakeGalleryPage(const PanelContext& context) noexcept {
+        if (!context.shaper) {
+            Log::Error(LogInspector, "The Inspector gallery page needs the shell text shaper");
+            return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+        }
+
+        const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
+                                    .writeClipboardText = &platform::WriteClipboardText};
+        auto page = SharedPtr<InspectorGalleryPage>::TryMake(context.allocator, context.allocator,
+                                                             context.shaper, platform, editors_,
+                                                             layouts_, settings_);
+        if (!page) {
+            return Result<SharedPtr<ui::Element>>::Failure(page.Error());
+        }
+
+        if (auto ready = page.Value()->Initialize(); !ready) {
+            return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
+        }
+
+        return Result<SharedPtr<ui::Element>>::Success(page.Value());
+    }
+
     SystemAllocator allocator_;
     InspectorValueEditors editors_;
     // 클래스 배치 등록부다(29장 ST6d 세부 2·3 — 기본 배치는 Actor Transform).
@@ -189,6 +250,7 @@ private:
     // Inspector 사용자 설정이다(배율 잠금 — 탭마다가 아니라 하나, 29장 ST6d2c2).
     InspectorUserSettings settings_{};
     ShellExtensionToken tokens_[InspectorTabCount];
+    ShellExtensionToken galleryToken_;
 };
 
 } // namespace
