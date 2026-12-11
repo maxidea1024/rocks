@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 3(2026-12-11 — ST5g1·ST5g2 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 4(2026-12-11 — ST5g1·ST5g2 구현, ST5g3 설계 보강, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
 
 ### 31.1 확인한 사실
 
@@ -45,6 +45,13 @@ ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 �
     - InstancedStruct 필드는 머리 행 아래 자식으로 보인다(ST6b3c).
   - **재시작 기반은 있다.** `ShellRelaunch`(ST7c2)가 같은 인자로 Strata를 다시 띄운다.
   - Inspector 사용자 설정(`InspectorUserSettings` — 배율 잠금)과 보기 기억은 모듈 수명이다. 파일 저장은 "설정 단계"로 미뤘다(29.7절).
+  - **형식 등록부(ST5g3 조사).**
+    - Transaction 부분 기록 decode는 기록부 Registry의 형식 등록부에서 struct 형식을 찾는다(`ObjectSerialization/Private/PartialRecord.cpp` 296행 `transaction_.Registry().Types().AcquireValueType`). 대리 객체 Registry의 등록부에 설정 struct가 없으면 struct 멤버 undo가 NotFound다.
+    - `HostSettings`의 형식 등록부는 private이고 설정 모듈 closure만 담는다(`RegisterSettingsModuleTypes`). 셸 `PanelContext::types`는 에셋 형식 세션이라 설정 모듈이 closure에 없을 수 있다.
+    - 시작한 모듈의 형식을 자기 등록부에 붙이는 표준 길은 `ModuleLoader::AttachTypeRegistrar` + `ModuleTypeRegistrations`다(Engine·AssetTypeSession·WorldBench가 쓴다).
+    - 설정 값의 Name은 문맥 Registry pool의 것이다(`ConfigContext::Names`). `ExportJson`은 대상 Registry pool과 다른 names 옵션을 거부한다.
+  - **셸 재료.** `EditorShellArgs`에는 `modules`(ModuleLoader)·`settings`(ConfigContext)가 있다. `PanelContext`에는 둘 다 없다.
+  - **Core 빈 곳.** `SettingsTypeInfo`에 설정 지정자 표(`SettingsSchema` — UserConfig·RestartRequired)가 없다. 문맥의 프로젝트 폴더를 읽는 API가 없다. `UserConfigDirectory`는 export되지 않았다(모듈 경계 밖에서 링크할 수 없다).
 
 ### 31.2 결정
 
@@ -59,6 +66,8 @@ ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 �
 | STD134 | **자동 저장 복구 화면은 이 장 밖이다.** AutosaveService(ST4e4)는 있지만 셸 연결(주기·복구 표 읽기·고르기 창)은 따로 장을 연다(ST5h). ST5g 다음 차례다 | 이 장에 함께 넣기(장이 500줄을 넘는다) | 확정(권장안) |
 | STD135 | **Strata 셸 프레임마다 Sync.** 셸 갱신 hook이 프레임마다 `ConfigContext::Sync`를 부른다(sync 지점 — ConfigSystem 1절 "프레임 시작"). 프로젝트 `Config/`의 hot reload(`HostSettings::StartHotReload`)는 사람 실행에서 켠다. 바깥 변경이 들어오면 설정 문서가 대리 값을 새로 읽고 자기 편집 기록을 비운다(UE 패키지 다시 읽기와 같다) | 설정 화면만 Sync(다른 소비자가 바뀐 값을 못 본다) | 확정(권장안) |
 | STD136 | **재시작 알림.** 쓰기 뒤 `GetPendingRestarts`가 늘었으면 알림 "Restart required to apply new settings"를 띄운다. 링크는 Restart Now(`ShellRelaunch`)와 Restart Later다(UE와 같다). 절 머리에도 대기 수를 보인다 | 행마다 표시(UE에 없다) | 확정(권장안) |
+| STD138 | **대리 객체는 설정 전용 형식 등록부 위에 둔다.** 설정 세션이 `TypeRegistry` 하나를 두고 프로세스 모듈 로더에 등록기(`ModuleTypeRegistrations`)를 붙인다. 그러면 시작한 모든 모듈의 형식이 등록된다(대리 클래스와 모든 설정 struct — Engine·AssetTypeSession과 같은 길). Name pool은 config 문맥의 pool을 그대로 쓴다(사본 Name이 같은 pool이라야 비교·쓰기가 맞다). 형식을 찾지 못한 설정 struct(모듈이 시작하지 않았다)의 절은 읽기 전용이고 "Settings type is not available"을 보이며 Warning을 남긴다 | HostSettings 등록부에 대리 클래스 넣기(런타임 등록부에 편집기 형식과 모듈 lease 수명이 엉킨다), 셸 에셋 형식 등록부 쓰기(설정 모듈이 closure에 없으면 undo decode가 NotFound) | 확정(권장안) |
+| STD139 | **셸 재료와 설정 세션.** `PanelContext`에 `settings`(ConfigContext)·`modules`(ModuleLoader)를 더한다(셸 인자를 그대로 넘긴다). SettingsEditor 모듈이 설정 세션(`SettingsSession`)을 둔다. 첫 설정 패널이 열 때 만들고 마지막 패널이 닫히면 버린다. 세션은 형식 등록부·설정 문서·자기 `EditDocuments`·`EditCommands`를 가진다. 편집 기록은 셸 레벨 문서와 따로다(Inspector 갤러리 ST6e2와 같다). 패널 Undo·Redo 연결은 ST5g4다 | 셸 전역 편집 기록에 넣기(설정 쓰기는 파일 저장까지 가므로 레벨 undo와 섞이면 레벨 문서 닫기·저장 규칙이 설정 파일까지 번진다) | 확정(권장안) |
 | STD137 | **첫 Editor 설정은 Inspector 사용자 설정이다.** `InspectorUserSettings`를 `Settings(Branch="Editor", Section="Inspector")`로 바꾸고 필드는 `UserConfig`로 둔다. Inspector가 config에서 읽는다. 다른 편집기 사용자 설정(단위 표시·보기 기억)은 각자 단계에서 같은 길로 옮긴다 | 빈 Editor Preferences로 시작 | 확정(권장안) |
 
 ### 31.3 구조
@@ -70,15 +79,18 @@ Engine/Source/Editor/SettingsEditor/          (새 Editor 모듈 — UE Develope
     SettingsEditorModuleApi.h  RegisterSection·Find
   Private/
     SettingsCatalog            config 타입 목록 + 덮어쓰기 → 컨테이너·범주·절 트리
+    SettingsTypes              설정 전용 형식 등록부 + 모듈 로더 등록기(STD138)
     SettingsSectionObject      대리 객체(ROCKS_CLASS, value: InstancedStruct)
-    SettingsDocument           EditDocument — 대리 객체·기록부, 쓰기 반영(STD130–132)
+    SettingsDocument           EditDocument — 대리 객체 Registry·기록부, 다름 판정·되돌리기 hook
     SettingsTarget             층별 쓰기(사용자: AddLayerText+SaveUserConfig, 프로젝트: Json5Edit+원자 교체+ReplaceLayerText)
+    SettingsSession            형식 등록부·문서·EditDocuments·EditCommands, 기록부 통지 → 쓰기 반영(STD130), 바깥 변경(STD135)
     SettingsView               왼쪽 범주 트리 + 절 머리 + Inspector 보기
     SettingsPanels             패널 둘 등록·Edit 메뉴 항목·self-check
-Core: Config  ConfigContext::GetSettingsTypes·ClearPath
+Core: Config  ConfigContext::GetSettingsTypes·ClearPath, SettingsTypeInfo::schema, ConfigContext::ProjectDirectory, UserConfigDirectory export
       Core/Text Json5Edit
 Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 hook
-        EditorFramework  프레임 Sync, hot reload 켜기
+        EditorFramework  PanelContext settings·modules, 프레임 Sync, hot reload 켜기
+Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험 설정 struct — Edit·Category 메타)
 ```
 
 - 패널 이름은 `SettingsEditor.EditorPreferences`·`SettingsEditor.ProjectSettings`이다. 메뉴는 Edit › Editor Preferences...·Project Settings...다(UE 자리). 기본 배치에는 넣지 않는다.
@@ -124,6 +136,13 @@ Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 ho
    - 사용자 층: `UserConfigDirectory` + `<Branch>.json`.
    - 프로젝트 층: `<Project>/Config/<Branch>.json5`.
    - 파일이 아직 없으면 "(created on first change)"를 붙인다.
+9. **설정 세션(STD138·STD139).**
+   - 세션 인자는 config 문맥, 형식 등록부(대리 클래스와 설정 struct가 있어야 한다), 쓰기 규칙(프로젝트 폴더·파일 시스템)이다. Strata는 `SettingsTypes`(로더 등록기)를 넘기고, 시험은 자기 등록부를 넘긴다.
+   - 대리 Registry의 Name pool은 `ConfigContext::Names()`다. 없으면 세션 시작이 InvalidArgument다(조용한 대체 금지).
+   - 값 비교는 `ExportJson`(Edit 용도)이다. 대리 값과 config 값을 같은 등록부 lease로 내보내고, 맨 위 멤버마다 compact JSON 글자를 비교한다. 다른 멤버의 글자가 층 입력·`Json5SetMember`의 값 글자다.
+   - 쓰기는 기록부 통지 Finalized·UndoApplied·RedoApplied·Canceled(내용이 바뀐 것만)에서 한다. 문서에 열린 끌기가 있으면 하지 않는다(끌기 확정이 Finalized로 다시 온다).
+   - Editor Preferences 대상 필드 판정은 `SettingsTypeInfo::schema`의 UserConfig 비트다. 재시작 표시는 RestartRequired 비트다.
+   - 프로젝트 폴더는 `ConfigContext::ProjectDirectory()`(비면 프로젝트 없음)다. 사용자 층 폴더는 `UserConfigDirectory`다(Unsupported면 사용자 층 없음 — 읽기 전용).
 
 ### 31.5 시험
 
@@ -146,6 +165,7 @@ Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 ho
 - Set as Default·Import·Export·Import All·Export All은 후속이다(파일 대화상자는 있다 — 27장).
 - 절 하나만 보인다. 컨테이너 전체 검색(UE 5.8 모든 절 검색)은 후속이다. Inspector 검색은 고른 절 안에서만 된다.
 - 행 되돌리기·Reset to Defaults는 편집 기록 밖이고 기록을 비운다(UE ResetDefaults도 transaction 밖이다).
+- 설정 편집 기록은 설정 세션의 것이다(STD139). UE는 전역 transaction 버퍼에 넣어 레벨 편집과 한 undo 목록을 쓴다.
 - 플랫폼 층(`<Project>/Config/<Platform>/`)·기기 프로필 값 편집은 없다(UE Per-Platform 설정 커스터마이즈 — 후속).
 - 버전 관리 checkout은 없다(Rocks에 소스 관리 연결이 없다). 파일이 읽기 전용이면 Fail 알림이다.
 - 엔진 설정 struct 중 편집 메타(`Edit`·`Category`)가 없는 것(`CollisionSettings` 등)은 행이 없다. 각 모듈이 메타를 붙이면 보인다(EditorMetadata 이전 작업).
@@ -156,7 +176,9 @@ Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 ho
 |---|---|---|
 | ST5g1 | Core: `GetSettingsTypes`·`ClearPath`·`Json5Edit` — 끝(6e39f194d·ST5g1b, 2026-12-11) | Foundation(`Config_ClearPath*` 5·`Config_GetSettingsTypesInRegistrationOrder`·`Config_UserClearPathRevealsProjectAndSaves`)·CoreFoundation(`Json5Edit_*` 4) |
 | ST5g2 | Inspector: InstancedStruct FlattenStruct·MetaCompiler 검사, 원본 다름·되돌리기 hook — 끝(2026-12-11) | EditorTests(`InspectorInstanced_FlattenRows`·`InspectorDefaults_Provider`)·meta(`Meta.EditorFlattenStructAcceptsStructs`) |
-| ST5g3 | SettingsEditor 모듈: 카탈로그·대리 객체·설정 문서·층별 쓰기·되돌리기·바깥 변경, 셸 프레임 Sync·hot reload | EditorTests |
+| ST5g3a | Core 보강(`SettingsTypeInfo::schema`·`ProjectDirectory`·`UserConfigDirectory` export), SettingsEditor 모듈 뼈대(빌드·Strata·EditorTests 등록), `SettingsSectionDesc`·카탈로그, 시험 설정 struct | EditorTests(카탈로그), Foundation(`Config_GetSettingsTypes*`) |
+| ST5g3b | 대리 객체·설정 문서·형식 등록부·층별 쓰기·되돌리기 hook·바깥 변경·세션 | EditorTests(31.5 설정 문서 항목) |
+| ST5g3c | `PanelContext` settings·modules, 셸 프레임 Sync, Strata hot reload | EditorTests(셸 Sync), Strata 빌드 |
 | ST5g4 | 패널 둘·Edit 메뉴·절 머리·재시작 알림, `InspectorUserSettings`를 Editor 설정으로(STD137), self-test·캡처 | self-test, snapshot |
 
 ### 31.8 개정 이력
@@ -166,3 +188,4 @@ Editor: Inspector  FlattenStruct InstancedStruct, 다름·되돌리기 원본 ho
 | 1 | 2026-12-11 | 설계: UE SettingsEditor·DeveloperSettings 확인 사실, Rocks config·Inspector 사실, STD128–STD137, 구조·세부·시험·한계, 단계 ST5g1–ST5g4 |
 | 2 | 2026-12-11 | ST5g1 구현 기록: Config `ClearPath`(대체 입력은 큐 항목이 소유하고 Sync 끝에 입력 목록으로 옮김, 다시 쓸 수 없는 입력은 Error 진단 뒤 그대로)·`GetSettingsTypes`, Core `Json5SetMember`·`Json5RemoveMember`(작은 span 스캐너, 결과 다시 읽기 검사) |
 | 3 | 2026-12-11 | ST5g2 구현 기록: InstancedStruct FlattenStruct(같은 형으로 찬 경우만 행, 지을 때 모양 기록 `InspectorFlatShape`로 바깥 형 바뀜 감지), `InspectorDefaultsProvider`(`Differs`·`Reset`, `InspectorViewArgs::defaults`), MetaCompiler RMC3408 범위 확장 |
+| 4 | 2026-12-11 | ST5g3 조사: 형식 등록부 사실(부분 기록 decode가 Registry 등록부를 쓴다), STD138(설정 전용 형식 등록부·config Name pool)·STD139(PanelContext settings·modules, 설정 세션), Core 빈 곳 보강 목록, 세부 9, ST5g3을 a·b·c로 나눔 |
