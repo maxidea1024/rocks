@@ -4,6 +4,8 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
+#include <Gameplay/Components/InputComponent.generated.h>
+#include <Gameplay/Components/InputComponent.h>
 #include <Gameplay/LocalPlayer.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
@@ -12,6 +14,7 @@
 #include <InputActions/ActionNameDictionary.h>
 #include <InputActions/ActionNameDictionaryBuilder.h>
 #include <InputActions/InputActionData.h>
+#include <InputActions/InputTrigger.h>
 #include <InputActions/InputValue.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/PropertyPath.h>
@@ -24,6 +27,8 @@
 #include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
 #include <SparksVm/VmHost.h>
 #include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/World.h>
 #include <stdio.h>
 
@@ -31,7 +36,10 @@
 // session 확장이 넣은 `InputAction` 리터럴(사전 번호 host 값 — 같은 이름 같은 값, 다른 이름 다른
 // 값, 모르는 이름·이름 지정 인자·사전 없음 거부)과 `InputAction.Value`(부른 instance의 플레이어 —
 // PlayerController 자신의 Sparks component, 조종 Pawn의 Sparks component, 조종되지 않은 Pawn과
-// World 서비스는 0 벡터), `InputAction?` 있음·없음, 다른 session install 거부를 본다.
+// World 서비스는 0 벡터), `InputAction?` 있음·없음, 다른 session install 거부를 본다. phase
+// 이벤트(24.8절 c3-D4 — EI5c3b)는 phase 다섯, instance마다 자기 플레이어만, PlayerController
+// 층·조종 Pawn 층·`EnableInput` 전후 일반 Actor, 스택 막기, 같은 instance의 handler·대기 한 묶음,
+// 연결·끊기 수(UnPossess 뒤 Possess·파괴)를 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -91,6 +99,31 @@ constexpr StringView Program = R"(class Reader : ScriptableComponent {
     }
 }
 
+// Listener는 Jump phase 다섯을 handler로 세고, Fire.Started handler 안에서 Jump.Started를
+// 기다린다(같은 instance의 handler와 대기가 묶음 하나를 같이 쓴다).
+class Listener : ScriptableComponent {
+    var Jump: InputAction = Action("Jump");
+    var Fire: InputAction = Action("Fire");
+    var Started: int = 0;
+    var Triggered: int = 0;
+    var Ongoing: int = 0;
+    var Completed: int = 0;
+    var Cancelled: int = 0;
+    var Awaited: int = 0;
+
+    on Jump.Started() { Started = Started + 1; }
+    on Jump.Triggered() { Triggered = Triggered + 1; }
+    on Jump.Ongoing() { Ongoing = Ongoing + 1; }
+    on Jump.Completed() { Completed = Completed + 1; }
+    on Jump.Cancelled() { Cancelled = Cancelled + 1; }
+
+    @skipWhileBusy
+    on Fire.Started() {
+        await Jump.Started;
+        Awaited = Awaited + 1;
+    }
+}
+
 class Watcher : WorldService {
     var Jump: InputAction = Action("Jump");
     var X: float = 9.0;
@@ -116,6 +149,15 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Reader.Same", "id": "00000000000000000000000000000c19", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Reader.Differ", "id": "00000000000000000000000000000c1a", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Reader.Reads", "id": "00000000000000000000000000000c1b", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Listener", "id": "00000000000000000000000000000c03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Jump", "id": "00000000000000000000000000000c31", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Fire", "id": "00000000000000000000000000000c32", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Started", "id": "00000000000000000000000000000c33", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Triggered", "id": "00000000000000000000000000000c34", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Ongoing", "id": "00000000000000000000000000000c35", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Completed", "id": "00000000000000000000000000000c36", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Cancelled", "id": "00000000000000000000000000000c37", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listener.Awaited", "id": "00000000000000000000000000000c38", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Watcher", "id": "00000000000000000000000000000c02", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Watcher.Jump", "id": "00000000000000000000000000000c21", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Watcher.X", "id": "00000000000000000000000000000c22", "aliases": [], "retired": false },
@@ -134,6 +176,13 @@ constexpr Guid ReaderSpareReadId{0, 0xc18};
 constexpr Guid ReaderSameId{0, 0xc19};
 constexpr Guid ReaderDifferId{0, 0xc1a};
 constexpr Guid ReaderReadsId{0, 0xc1b};
+constexpr TypeId ListenerType{0, 0xc03};
+constexpr Guid ListenerStartedId{0, 0xc33};
+constexpr Guid ListenerTriggeredId{0, 0xc34};
+constexpr Guid ListenerOngoingId{0, 0xc35};
+constexpr Guid ListenerCompletedId{0, 0xc36};
+constexpr Guid ListenerCancelledId{0, 0xc37};
+constexpr Guid ListenerAwaitedId{0, 0xc38};
 constexpr Guid WatcherXId{0, 0xc22};
 constexpr Guid WatcherReadsId{0, 0xc23};
 
@@ -142,6 +191,29 @@ const Vec3d JumpValue(0.25, -0.5, 2.0);
 const Vec3d FireValue(1.0, 0.0, 0.0);
 
 const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
+
+// Listener 하나의 묶음 수다(Jump phase 다섯 + Fire.Started — Jump.Started 대기는 handler 묶음을
+// 같이 쓴다).
+constexpr usize ListenerBindings = 6;
+// Hold 트리거 시간이다(프레임 2와 3 사이 — 1프레임 Started, 2프레임 Ongoing, 3프레임부터
+// Triggered).
+constexpr float HoldSeconds = 2.5f / 60.0f;
+
+// Listener가 센 phase handler 수다.
+struct PhaseCounts {
+    int64 started = 0;
+    int64 triggered = 0;
+    int64 ongoing = 0;
+    int64 completed = 0;
+    int64 cancelled = 0;
+};
+
+input::InputTrigger HoldFor(float seconds) noexcept {
+    input::InputTrigger trigger;
+    trigger.type = input::InputTriggerType::Hold;
+    trigger.holdTime = seconds;
+    return trigger;
+}
 
 bool BuildActions(Allocator& allocator, input::ActionNameDictionary& actions) noexcept {
     input::ActionNameDictionaryBuilder builder(allocator);
@@ -256,28 +328,77 @@ struct Fixture {
 
     // player의 평가기에 Jump·Fire 연속 주입을 건다(평가마다 같은 값 — Tick 순서와 무관하다).
     bool Inject(ObjectHandle player) noexcept {
-        struct Entry {
-            StringView name;
-            input::InputValueType type;
-            Vec3d value;
-        };
-        const Entry entries[] = {{"Jump", input::InputValueType::Axis3D, JumpValue},
-                                 {"Fire", input::InputValueType::Boolean, FireValue}};
-        for (const Entry& entry : entries) {
-            input::InputActionData action(allocator);
-            action.id = actions.IdOf(actions.Find(entry.name));
-            action.settings.valueType = entry.type;
-            const input::InputValue value(entry.type, entry.value);
-            auto injected =
-                world->With<PlayerController>(player, [&](PlayerController& controller) noexcept {
-                    return controller.ActionInput().StartContinuousInjection(action, value);
-                });
-            if (!injected) {
-                return FailWith("inject", ErrorCodeName(injected.Error()));
+        return Press(player, "Jump") && Press(player, "Fire");
+    }
+
+    // player의 평가기에 액션 하나의 연속 주입을 건다(Jump는 3축 JumpValue, Fire는 bool 참).
+    // triggers가 비면 액션 기본(Down)이다.
+    bool Press(ObjectHandle player, StringView name,
+               Span<const input::InputTrigger> triggers = {}) noexcept {
+        const bool jump = name == "Jump";
+        const input::InputValueType type =
+            jump ? input::InputValueType::Axis3D : input::InputValueType::Boolean;
+        input::InputActionData action(allocator);
+        action.id = actions.IdOf(actions.Find(name));
+        action.settings.valueType = type;
+        const input::InputValue value(type, jump ? JumpValue : FireValue);
+        auto injected =
+            world->With<PlayerController>(player, [&](PlayerController& controller) noexcept {
+                return controller.ActionInput().StartContinuousInjection(action, value, triggers);
+            });
+        return injected ? true : FailWith("inject", ErrorCodeName(injected.Error()));
+    }
+
+    // 연속 주입을 멈춘다(다음 평가에서 놓기).
+    bool Release(ObjectHandle player, StringView name) noexcept {
+        const Guid id = actions.IdOf(actions.Find(name));
+        auto stopped =
+            world->With<PlayerController>(player, [&](PlayerController& controller) noexcept {
+                return controller.ActionInput().StopContinuousInjection(id);
+            });
+        return stopped ? true : FailWith("release", name);
+    }
+
+    // count번 Tick한다.
+    bool Ticks(usize count) noexcept {
+        for (usize index = 0; index < count; ++index) {
+            if (!Tick()) {
+                return FailWith("tick", "failed");
             }
         }
 
         return true;
+    }
+
+    ObjectHandle AddListener(ObjectHandle actor) noexcept {
+        auto listener = world->AddComponent(actor, ListenerType);
+        return listener ? listener.Value() : ObjectHandle{};
+    }
+
+    ObjectHandle SpawnPlain() noexcept {
+        auto actor = world->SpawnActor<Actor>();
+        return actor ? actor.Value() : ObjectHandle{};
+    }
+
+    // player가 actor 입력을 켠다(일반 Actor면 그 첫 InputComponent를 Push — 그 handle).
+    ObjectHandle EnableInput(ObjectHandle player, ObjectHandle actor) noexcept {
+        auto enabled =
+            world->With<PlayerController>(player, [actor](PlayerController& controller) noexcept {
+                return controller.EnableInput(actor);
+            });
+        return enabled ? enabled.Value() : ObjectHandle{};
+    }
+
+    bool PhasesAre(ObjectHandle listener, const PhaseCounts& expected) noexcept {
+        return IntIs(listener, ListenerStartedId, expected.started) &&
+               IntIs(listener, ListenerTriggeredId, expected.triggered) &&
+               IntIs(listener, ListenerOngoingId, expected.ongoing) &&
+               IntIs(listener, ListenerCompletedId, expected.completed) &&
+               IntIs(listener, ListenerCancelledId, expected.cancelled);
+    }
+
+    bool StartedIs(ObjectHandle listener, int64 expected) noexcept {
+        return IntIs(listener, ListenerStartedId, expected);
     }
 
     Result<FieldValue> Read(ObjectHandle object, Guid id) noexcept {
@@ -511,6 +632,210 @@ TEST(ScriptInput_OneSessionPerBridge) {
     REQUIRE(fixture.Tick());
     REQUIRE(fixture.Tick());
     CHECK(fixture.JumpIs(reader, JumpValue));
+}
+
+// phase 다섯: Hold 트리거로 Started → Ongoing → Triggered(매 프레임) → 놓아 Completed, 다시 눌러
+// Started 뒤 Hold 전에 놓아 Cancelled. 묶음은 Listener 하나에 6이다. phase 이벤트 묶기는 서술자
+// `x>void`만 받는다.
+TEST(ScriptInput_PhaseEventsFive) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.SpawnPlayer();
+    REQUIRE(!player.IsNull());
+    const ObjectHandle listener = fixture.AddListener(player);
+    REQUIRE(!listener.IsNull());
+    CHECK(fixture.bridge.BindingCount() == ListenerBindings);
+
+    const input::InputTrigger hold[] = {HoldFor(HoldSeconds)};
+    REQUIRE(fixture.Press(player, "Jump", hold));
+    REQUIRE(fixture.Ticks(4)); // Started, Ongoing, Triggered, Triggered
+    REQUIRE(fixture.Release(player, "Jump"));
+    REQUIRE(fixture.Ticks(2)); // Completed, (전달)
+    CHECK(fixture.PhasesAre(listener, {1, 2, 1, 1, 0}));
+
+    REQUIRE(fixture.Press(player, "Jump", hold));
+    REQUIRE(fixture.Ticks(1)); // Started
+    REQUIRE(fixture.Release(player, "Jump"));
+    REQUIRE(fixture.Ticks(2)); // Cancelled, (전달)
+    CHECK(fixture.PhasesAre(listener, {2, 2, 1, 1, 1}));
+
+    sparks::VmBindRequest request;
+    request.kind = sparks::BytecodeRefKind::Event;
+    request.name = "InputAction.Ongoing";
+    request.descriptor = "x>b";
+    StringBuilder<256> reason(fixture.allocator);
+    auto wrong = fixture.session.Runtime()->Host().Bind(request, reason);
+    REQUIRE(!wrong);
+    CHECK(Mentions(reason.View(), "does not match the input phase event signature 'x>void'"));
+    CHECK(logs.Warnings() == 0);
+}
+
+// instance마다 자기 플레이어만: 플레이어 A의 입력은 A의 PlayerController 층과 A가 조종하는 Pawn
+// 층에만 가고 B 쪽은 받지 않는다. 일반 Actor는 `EnableInput` 전에는 받지 않고 뒤에는 받는다.
+TEST(ScriptInput_PhaseEventsOwnPlayer) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle playerA = fixture.SpawnPlayer();
+    const ObjectHandle playerB = fixture.SpawnPlayer();
+    const ObjectHandle pawnA = fixture.SpawnPawn();
+    const ObjectHandle pawnB = fixture.SpawnPawn();
+    const ObjectHandle plain = fixture.SpawnPlain();
+    REQUIRE(!playerA.IsNull());
+    REQUIRE(!playerB.IsNull());
+    REQUIRE(!pawnA.IsNull());
+    REQUIRE(!pawnB.IsNull());
+    REQUIRE(!plain.IsNull());
+    REQUIRE(fixture.Possess(playerA, pawnA));
+    REQUIRE(fixture.Possess(playerB, pawnB));
+    const ObjectHandle onA = fixture.AddListener(playerA);
+    const ObjectHandle onB = fixture.AddListener(playerB);
+    const ObjectHandle onPawnA = fixture.AddListener(pawnA);
+    const ObjectHandle onPawnB = fixture.AddListener(pawnB);
+    const ObjectHandle onPlain = fixture.AddListener(plain);
+    for (const ObjectHandle listener : {onA, onB, onPawnA, onPawnB, onPlain}) {
+        REQUIRE(!listener.IsNull());
+    }
+
+    CHECK(fixture.bridge.BindingCount() == 5 * ListenerBindings);
+    REQUIRE(fixture.Press(playerA, "Jump"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.StartedIs(onA, 1));
+    CHECK(fixture.StartedIs(onPawnA, 1));
+    CHECK(fixture.StartedIs(onB, 0));
+    CHECK(fixture.StartedIs(onPawnB, 0));
+    CHECK(fixture.StartedIs(onPlain, 0));
+
+    // 일반 Actor: EnableInput이 스크립트 입력 컴포넌트(첫 InputComponent)를 Push한다.
+    REQUIRE(!fixture.EnableInput(playerA, plain).IsNull());
+    REQUIRE(fixture.Release(playerA, "Jump"));
+    REQUIRE(fixture.Ticks(1));
+    REQUIRE(fixture.Press(playerA, "Jump"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.StartedIs(onPlain, 1));
+    CHECK(fixture.StartedIs(onA, 2));
+    CHECK(fixture.StartedIs(onPawnA, 2));
+
+    // B의 입력은 B 쪽에만 간다.
+    REQUIRE(fixture.Press(playerB, "Jump"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.StartedIs(onB, 1));
+    CHECK(fixture.StartedIs(onPawnB, 1));
+    CHECK(fixture.StartedIs(onA, 2));
+    CHECK(fixture.StartedIs(onPlain, 1));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 스택 막기: 일반 Actor의 Push한 컴포넌트가 막으면 아래 층(조종 Pawn·PlayerController)은 받지
+// 않는다. 막기를 풀면 모두 받는다.
+TEST(ScriptInput_PhaseEventsStackBlock) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.SpawnPlayer();
+    const ObjectHandle pawn = fixture.SpawnPawn();
+    const ObjectHandle plain = fixture.SpawnPlain();
+    REQUIRE(!player.IsNull());
+    REQUIRE(!pawn.IsNull());
+    REQUIRE(!plain.IsNull());
+    REQUIRE(fixture.Possess(player, pawn));
+    const ObjectHandle onPlayer = fixture.AddListener(player);
+    const ObjectHandle onPawn = fixture.AddListener(pawn);
+    const ObjectHandle onPlain = fixture.AddListener(plain);
+    REQUIRE(!onPlayer.IsNull());
+    REQUIRE(!onPawn.IsNull());
+    REQUIRE(!onPlain.IsNull());
+    const ObjectHandle pushed = fixture.EnableInput(player, plain);
+    REQUIRE(!pushed.IsNull());
+    REQUIRE(fixture.world->With<InputComponent>(
+        pushed, [](InputComponent& input) noexcept { input.SetBlockInput(true); }));
+
+    REQUIRE(fixture.Press(player, "Jump"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.StartedIs(onPlain, 1));
+    CHECK(fixture.StartedIs(onPawn, 0));
+    CHECK(fixture.StartedIs(onPlayer, 0));
+
+    REQUIRE(fixture.world->With<InputComponent>(
+        pushed, [](InputComponent& input) noexcept { input.SetBlockInput(false); }));
+    REQUIRE(fixture.Release(player, "Jump"));
+    REQUIRE(fixture.Ticks(1));
+    REQUIRE(fixture.Press(player, "Jump"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.StartedIs(onPlain, 2));
+    CHECK(fixture.StartedIs(onPawn, 1));
+    CHECK(fixture.StartedIs(onPlayer, 1));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 연결·끊기 수: 같은 instance의 handler와 대기는 묶음 하나를 같이 쓰고, UnPossess한 Pawn의 묶음은
+// 남아 다시 Possess하면 받는다. Actor 파괴·Component 파괴는 그 instance의 묶음을 모두 지운다.
+TEST(ScriptInput_PhaseBindingCounts) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.SpawnPlayer();
+    const ObjectHandle pawn = fixture.SpawnPawn();
+    REQUIRE(!player.IsNull());
+    REQUIRE(!pawn.IsNull());
+    REQUIRE(fixture.Possess(player, pawn));
+    const ObjectHandle onPawn = fixture.AddListener(pawn);
+    REQUIRE(!onPawn.IsNull());
+    CHECK(fixture.bridge.BindingCount() == ListenerBindings);
+    const ObjectHandle onPlayer = fixture.AddListener(player);
+    REQUIRE(!onPlayer.IsNull());
+    CHECK(fixture.bridge.BindingCount() == 2 * ListenerBindings);
+
+    // Fire.Started handler가 Jump.Started를 기다린다 — 묶음 수는 그대로다.
+    REQUIRE(fixture.Press(player, "Fire"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.bridge.BindingCount() == 2 * ListenerBindings);
+    CHECK(fixture.IntIs(onPawn, ListenerAwaitedId, 0));
+    REQUIRE(fixture.Press(player, "Jump"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.IntIs(onPawn, ListenerAwaitedId, 1));
+    CHECK(fixture.IntIs(onPlayer, ListenerAwaitedId, 1));
+    CHECK(fixture.StartedIs(onPawn, 1));
+    CHECK(fixture.StartedIs(onPlayer, 1));
+    CHECK(fixture.bridge.BindingCount() == 2 * ListenerBindings);
+
+    // UnPossess: Pawn 묶음은 남지만 Pawn 층이 없어 받지 않는다.
+    REQUIRE(fixture.world->With<Controller>(player,
+                                            [](Controller& value) noexcept { value.UnPossess(); }));
+    CHECK(fixture.bridge.BindingCount() == 2 * ListenerBindings);
+    REQUIRE(fixture.Release(player, "Jump"));
+    REQUIRE(fixture.Ticks(1));
+    REQUIRE(fixture.Press(player, "Jump"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.StartedIs(onPawn, 1));
+    CHECK(fixture.StartedIs(onPlayer, 2));
+
+    // 다시 Possess하면 Pawn 층으로 다시 받는다.
+    REQUIRE(fixture.Possess(player, pawn));
+    REQUIRE(fixture.Release(player, "Jump"));
+    REQUIRE(fixture.Ticks(1));
+    REQUIRE(fixture.Press(player, "Jump"));
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.StartedIs(onPawn, 2));
+    CHECK(fixture.StartedIs(onPlayer, 3));
+
+    // 파괴: Pawn Actor 파괴는 Pawn 쪽, Component 파괴는 PlayerController 쪽 묶음을 지운다.
+    REQUIRE(fixture.world->DestroyActor(pawn));
+    REQUIRE(fixture.Ticks(1));
+    CHECK(fixture.bridge.BindingCount() == ListenerBindings);
+    REQUIRE(fixture.world->DestroyComponent(onPlayer));
+    REQUIRE(fixture.Ticks(1));
+    CHECK(fixture.bridge.BindingCount() == 0);
+    REQUIRE(
+        fixture.world->With<PlayerController>(player, [](PlayerController& controller) noexcept {
+            CHECK(controller.ActionBindings().BindingCount() == 0);
+        }));
+    CHECK(logs.Warnings() == 0);
 }
 
 } // namespace script_input_bridge_tests_file

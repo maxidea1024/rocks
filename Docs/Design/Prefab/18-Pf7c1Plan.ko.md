@@ -84,3 +84,78 @@
   - `PrefabApply_SelectionClosesAddedSubtreeAndAncestors`: 자손·조상, 겹친 고르기, 빈 고르기 = `Applicable` 전부, 범위 밖·`CrossReference` 종류 `InvalidArgument`.
   - `PrefabApply_SelectionRejectsSkippedInClosure`: 직접 고른 비올림(External 추가 노드)은 빼고 진단, 값이 끌어오면 실패, 빈 고르기도 실패, 직접 고른 항목이 다시 끌려와도 진단 하나.
   - `PrefabApply_SoftEntityLinksAdded`: SoftEntityId가 추가 Actor를 가리키면 값 → 추가 링크, 고르기가 그 추가 노드를 끌어옴.
+
+#### 16.29.11 PF7c1 층 나누기·주소 옮기기 구현 전 확인(개정 30)
+
+16.28.4절·16.29.1절 R4·16.29.3절 S3을 구현 단위로 정한다. 입력은 16.29.10절 plan과 닫은 고르기다. 결과는 PF7c2 열기 apply 입력(16.28.6절)의 재료다.
+
+**API**(PrefabEditor `PrefabApplyLayers.h`):
+
+- `SplitPrefabApplyLayers(TypeRegistry&, const PrefabArchetype& archetype, const PrefabApplyPlan& plan, Span<const PrefabOverrideEntryRef> closed, PrefabApplyLayers& out, Array<PrefabOverrideIssue>* issues)`.
+  - `archetype`은 plan을 만든 추적 항목의 원형 A다(층 원형이면 층 원형). `asset`·`resolvedRevision`이 plan과 다르면 `InvalidArgument`다.
+  - `closed`는 `ClosePrefabApplySelection` 결과여야 한다: (종류, 번호) 오름차순·겹침 없음, 집합 네 종류, 범위 안, 모두 `Applicable`이다. 어기면 `InvalidArgument`(Error 로그)다.
+  - 데이터만 본다(World 없음). 노드 타입은 병합처럼 A 본문 NodeTable과 추가 노드 `type`·소유 subobject 표에서 얻는다.
+- `PrefabApplyLayers`: `variant`, `layers`(`PrefabApplyLayer` 목록), `crossFixes`(`PrefabApplyCrossFix` 목록).
+  - `PrefabApplyLayer`: `head`(빈 Guid = 본문 층 — variant면 V 층 하나), `nestedAdded`(새 중첩 배치면 그 NestedInstance 항목의 `plan.set.added` 위치 + 1, 아니면 0), `set`(그 층 주소 체계로 옮긴 S_L).
+  - `layers[0]`은 늘 본문 층이다(비어도 둔다). 나머지는 `head` GuidLess 순이고 고른 항목이 있는 층만 둔다(새 중첩 배치는 항목이 없어도 둔다).
+- **공용 부품**: 병합의 노드 타입 표·추가 노드 타입·번호 다시 쓰기(스키마 걷기, 믿을 수 없으면 wire 훑기)를 PrefabEditor 내부 헤더 `PrefabOverrideRenumber.h`로 옮겨 병합과 나누기가 같이 쓴다.
+
+**층 나누기**:
+
+- 층 표지는 `plan.layers`다(16.29.10절). variant면 층은 하나다.
+- 비variant에서 본문 층 NestedInstance 추가 항목(`parent` 0)은 본문 집합에 넣지 않는다. 그 NodeGuid를 `head`로 둔 층이 되고 `nestedAdded`가 그 항목을 가리킨다(16.28.6절 새 중첩 배치). transform·prefab은 PF7c2가 그 항목에서 읽는다.
+- NestedInstance 추가 항목은 늘 `parent` 0이라(집합 검증) 본문 층이다. 중첩 층에 추가 중첩이 생기는 경우는 없다.
+- variant면 NestedInstance 항목은 V 집합의 추가 항목으로 남는다. V에 이미 있는 G를 S가 다시 담는 경우(층 원형 수집은 G를 늘 낸다 — 15.29.15절)의 병합 처리는 PF7c2가 정한다.
+
+**주소 표**(층마다):
+
+- 원형 칸: S 원형 칸 가운데 그 층의 고른 항목이 쓰는 칸만 S 순서로 둔다. 쓰는 칸은 값·key·삭제 주소, 추가 항목의 원형 부모, 값 payload·추가 record의 같은 층 참조 대상이다. 중첩 층은 경로 머리를 벗긴다(`([h] + rest, x)` → `(rest, x)`).
+  - 고아 칸(옮긴 항목 주소, A에 없음)은 어느 층에도 넣지 않는다. 넣으면 중첩·variant 층 S_L을 O_i·V와 병합할 때 O 원형 칸도, O 추가 노드도, layer 노드도 아니라 입력 계약(16.29.7절)을 어긴다. 고른 항목은 `Applicable`이라 고아 칸을 쓰지 않는다. 쓰면 plan과 집합이 어긋난 계약 위반 `InvalidArgument`다.
+  - 안 쓰는 칸을 넣지 않는 까닭: O_i에 없는 칸은 병합이 layer 전용 주소로 R에 더하고, 그러면 O 추가 번호가 밀려 O 항목 전부를 다시 쓴다(옛 버전 O 항목이면 피할 수 있는 `NeedsReview`).
+- 추가 칸: 고른 추가 항목 가운데 그 층 것을 S 순서로 둔다(새 중첩 배치로 바뀐 NestedInstance는 뺀다).
+- S 번호 → 층 번호 표를 층마다 만든다.
+
+**항목 옮기기**:
+
+- 값·key: 고른 것만, 주소를 층 번호로 옮긴다. 값 payload의 참조 번호는 아래 표로 다시 쓴다. key 값은 참조가 아니다. 고른 값·key 주소가 추가 노드면 그 추가 항목도 골라져 있어야 한다(새 중첩 배치가 되는 NestedInstance는 안 된다). 어기면 값이 조용히 사라지지 않게 `InvalidArgument`다(수집은 추가 주소에 값을 내지 않는다).
+- 추가: `parent`를 층 번호로 옮긴다. 고른 추가 항목의 부모가 추가 노드면 그 부모도 골라져 있어야 한다(닫힘이 조상을 끈다 — 어기면 `InvalidArgument`). record 참조 번호는 아래 표로 다시 쓴다.
+- 삭제: 그 층 원형 칸 번호로 옮기고 정렬한다.
+- typeVersions: 그 층 항목 노드 타입(원형 노드 타입, 추가 Object `type`, 추가 DeclaredSubobject의 소유 표 타입)의 S 행만 둔다. 상관없는 타입 행이 병합의 타입 단위 충돌(16.29.2절 R1)을 일으키지 않게 한다.
+- 결과 집합은 값·key를 수집 순서로 정렬하고 `ValidatePrefabOverrideSet(Caller)`로 확인한다.
+
+**참조 번호**(16.28.4절 표):
+
+| 대상 | 본문 층 항목 | 중첩 층 항목 |
+|---|---|---|
+| 같은 층 노드 | 그 층 번호 | 그 층 번호 |
+| 본문 층 → 다른 층 노드 | 0과 교차 고침 하나 | — |
+| 중첩 층 → 다른 층 노드 | — | 계약 위반 `InvalidArgument`(분류가 `CrossLayer`로 거른다) |
+| 고르지 않은 추가 노드 | 계약 위반 `InvalidArgument`(닫힘이 끈다) | 같음 |
+
+- variant면 층이 하나라 교차 고침이 없다.
+- 스키마로 걸을 수 없는 항목(`unknownMembers` — variant에서만 `Applicable`로 온다)은 병합처럼 wire로 훑는다. 바뀔 번호가 있으면 `InvalidArgument`·`PrefabOverrideNeedsReview`다.
+- 타입을 모르는 값(노드 타입 lease 없음)은 자리를 걸을 수 없어 교차 고침을 만들지 못한다. 층 밖 참조가 있으면 번호 다시 쓰기의 wire 훑기가 바뀔 번호로 보고 `PrefabOverrideNeedsReview`로 실패한다(진단 코드가 층 밖이 아니라 다시 쓰기 불안전이다).
+- SoftEntityId는 바꾸지 않는다(16.29.3절 S3).
+
+**교차 고침**(`PrefabApplyCrossFix` — 16.29.1절 R4의 행 재료):
+
+- `referrer`: 본문 층 집합의 주소 번호(1부터)다. 값 항목은 그 주소, 추가 항목은 그 추가 노드 자신이다. PF7c2가 놓기 결과 handle·본문 노드 번호로 바꿔 `PrefabCrossReference` 행으로 만든다.
+- `path`: 자리 경로(`LevelExpandedReferenceStep` — 필드, Index면 `indexed`·`index`)다. Core 참조 자리 걷기의 경로 그대로다.
+- `target`: P' frame 대상 주소다. 원형 노드면 A 주소 그대로(`([N_i] + rest, x)`), 추가 노드면 `([h], X)`(h = 그 노드 층 머리)다.
+- `weak`: 자리의 weak 여부다.
+- 자리가 `addressable` 거짓이면 계약 위반 `InvalidArgument`다(분류가 `CrossLayer`로 거른다).
+- 목록은 (referrer, path) 순이다.
+
+**닫힘 보강**(16.29.10절 고르기 닫힘에 더함): 항목의 층 머리가 S의 NestedInstance 추가 항목 NodeGuid면 그 추가 항목을 끌어온다(값·key·추가·삭제 모두, variant 포함). 그 층 노드는 G가 있어야 있다.
+
+**오류**: 위 계약 위반 `InvalidArgument`(Error 로그와 그 항목의 `PrefabApplySkipped` 진단), 층 머리가 S NestedInstance인데 그 항목을 고르지 않음 `InvalidArgument`, `PrefabOverrideNeedsReview`, 노드 타입 lease 실패, 할당 실패. 실패하면 `out`은 빈다.
+
+**시험**(PrefabEditor `PrefabApplyLayerSplitTests.cpp` — 본문 장면, `PrefabApplyLayerTests.cpp` — 층 원형 장면):
+
+- `PrefabApplySplit_BodyCompactsAddedNodes`: 추가 Actor 둘 가운데 값이 가리키는 하나만 고르면 본문 집합 추가 칸이 하나이고, 그 집합으로 원형을 spawn하면 값이 새로 만든 그 Actor를 가리킨다.
+- `PrefabApplySplit_NestedLayerStripsPath`(층 원형 장면): 층 G 값·추가 Component가 G 층 집합으로 가고 경로 머리가 벗겨지며 추가 노드 부모가 층 번호다. 본문 추가 Component의 층 참조는 0과 교차 고침 하나다. G는 `nestedAdded` 층이다.
+- `PrefabApplySplit_VariantSingleLayer`: variant면 층 하나, 경로 그대로, NestedInstance가 추가 항목으로 남고 교차 고침이 없다.
+- `PrefabApply_SelectionPullsAddedNested`: 층 G 값만 골라도 G 추가 항목이 끌려온다.
+- `PrefabApplySplit_RejectsBadInput`: 순서가 틀린 closed·비올림 항목(External)·고르지 않은 추가 노드를 가리키는 값·다른 원형·고르지 않은 추가 노드 주소의 값은 `InvalidArgument`이고 out이 빈다.
+- `PrefabApplySplit_SkipsOrphanSlots`(`PrefabApplyPlanTests.cpp` Carried 장면): 옮긴 고아 항목이 있어도 층 집합에 고아 주소가 없고 원형 칸은 고른 값이 쓰는 하나다. `NestedLayerStripsPath`도 G 층 원형 칸이 하나인지 본다.
+- 병합의 공용 부품 이전은 기존 `PrefabMerge_*` 시험이 그대로 통과하는 것으로 본다.

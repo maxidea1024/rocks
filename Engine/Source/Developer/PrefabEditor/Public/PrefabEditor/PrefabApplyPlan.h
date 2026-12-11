@@ -127,9 +127,10 @@ ROCKS_PREFABEDITOR_API Result<void> PlanPrefabApply(PrefabWorld& prefabs, Prefab
 // — 데이터만 본다). selected가 비면 Applicable 항목 전부를 고른 것으로 본다.
 //
 // 닫힘(고정점까지): 추가 항목은 조상·자손 추가 항목과 그 추가 주소를 주소로 둔 값·key 항목을, 값·
-// key 항목은 그 주소의 추가 항목을, 모든 항목은 plan.links의 대상 추가 항목을 끌어온다. 삭제 항목은
-// 혼자다. 직접 고른 비올림 항목은 빼고 issues에 {PrefabApplySkipped, 종류, 위치, 노드}를 낸다
-// (Info). 닫힘이 끌어온 비올림 항목이 있으면 실패다.
+// key 항목은 그 주소의 추가 항목을, 모든 항목은 plan.links의 대상 추가 항목을 끌어온다. 층 머리가
+// 추가 중첩 G(NestedInstance 추가 항목 NodeGuid)인 항목은 삭제 항목까지 G 추가 항목을
+// 끈다(18-Pf7c1Plan 16.29.11절). 그 밖에 삭제 항목은 혼자다. 직접 고른 비올림 항목은 빼고 issues에
+// {PrefabApplySkipped, 종류, 위치, 노드}를 낸다 (Info). 닫힘이 끌어온 비올림 항목이 있으면 실패다.
 //
 // 사용 예:
 //   Array<PrefabOverrideEntryRef> closed(allocator);

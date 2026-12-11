@@ -2,20 +2,27 @@
 
 #include <Base/NumericLimits.h>
 #include <Core/Error.h>
+#include <Core/Move.h>
+#include <Gameplay/Components/InputComponent.generated.h>
+#include <Gameplay/Components/InputComponent.h>
 #include <Gameplay/Pawn.generated.h>
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <InputActions/ActionNameDictionary.h>
+#include <InputActions/InputActionBindings.h>
 #include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
 #include <SparksVm/VmHost.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
 #include <World/World.h>
+#include "ScriptInputAllocator.h"
 #include "ScriptInputLog.h"
 
-// Sparks 입력 bridge 구현이다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절 c2-D5).
+// Sparks 입력 bridge 구현이다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절 c2-D5·24.8절 c3-D4).
 namespace rocks {
 
 namespace {
@@ -27,6 +34,22 @@ constexpr StringView ActionValueDescriptor = "x>v3";
 constexpr usize ActionValueScalars = 3;
 constexpr StringView NoActionDictionaryReason =
     "no action name dictionary is given to the script input bridge";
+// phase 언어 이벤트의 서술자다(수신자 `x` Ref 1, 인자·결과 없음 — c3-D4).
+constexpr StringView PhaseEventDescriptor = "x>void";
+
+// phase 언어 이벤트 이름과 그 ActionEvent bit다(c3-D4 — 값 = bit).
+struct InputPhaseEvent {
+    StringView name;
+    input::ActionEvent event;
+};
+
+constexpr InputPhaseEvent InputPhaseEvents[] = {
+    {"InputAction.Started", input::ActionEvent::Started},
+    {"InputAction.Triggered", input::ActionEvent::Triggered},
+    {"InputAction.Ongoing", input::ActionEvent::Ongoing},
+    {"InputAction.Completed", input::ActionEvent::Completed},
+    {"InputAction.Cancelled", input::ActionEvent::Canceled},
+};
 
 const ScriptInputBridge& BridgeOf(void* context) noexcept {
     return *static_cast<const ScriptInputBridge*>(context);
@@ -135,6 +158,111 @@ sparks::VmFaultKind CallActionValue(void* context, uint64, sparks::VmHostCall& c
     return sparks::VmFaultKind::None;
 }
 
+Result<uint64> BindPhaseEvent(void* context, StringView name, StringView descriptor,
+                              StringBuilderBase& reason) noexcept {
+    const InputPhaseEvent* found = nullptr;
+    for (const InputPhaseEvent& phase : InputPhaseEvents) {
+        if (phase.name == name) {
+            found = &phase;
+            break;
+        }
+    }
+
+    if (found == nullptr) {
+        reason.Append("the script input bridge has no input phase event with this name");
+        return Result<uint64>::Failure(ErrorCode::NotFound);
+    }
+
+    if (descriptor != PhaseEventDescriptor) {
+        reason.AppendFormat("descriptor '{}' does not match the input phase event signature '{}'",
+                            descriptor, PhaseEventDescriptor);
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (BridgeOf(context).Actions() == nullptr) {
+        reason.Append(NoActionDictionaryReason);
+        return Result<uint64>::Failure(ErrorCode::WrongContext);
+    }
+
+    return Result<uint64>::Success(static_cast<uint64>(found->event));
+}
+
+bool IsPhaseEventValue(uint64 phase) noexcept {
+    for (const InputPhaseEvent& event : InputPhaseEvents) {
+        if (static_cast<uint64>(event.event) == phase) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 입력 phase 전달이다(c3-D4 — 그 구독자에게만, 인자 없음). session이 닫혔으면 끊기 통지가 묶음을
+// 지우기 전이라 받을 instance가 없다. 붙지 않은 구독자는 묶음이 끊기 통지를 놓쳤다는 뜻이라 크게
+// 알린다. 상한·할당 실패는 VM이 버림 수에 센다.
+void PostInputPhase(const ScriptInputBridge& bridge, uint64 subscriber, uint64 publisher,
+                    const sparks::VmEventKey& key) noexcept {
+    ScriptSession* session = bridge.Session();
+    ScriptRuntime* runtime = session != nullptr ? session->Runtime() : nullptr;
+    if (runtime == nullptr) {
+        return;
+    }
+
+    auto posted = runtime->Session().PostNativeTo(subscriber, publisher, key, {}, {}, {});
+    if (!posted && posted.Error() == ErrorCode::NotFound) {
+        Log::Error(LogScriptInput,
+                   "Input phase event '{Name}' has a binding for a script instance ({Value}) that "
+                   "is not attached (the disconnect notice was missed)",
+                   key.name, subscriber);
+    }
+}
+
+// actor의 스크립트 입력 컴포넌트다(c3-D4): Pawn 플레이어 입력 컴포넌트가 아닌 첫 살아 있는
+// InputComponent, 없으면 새로 만든다. 할당 실패는 OutOfMemory, 만들기 실패는 그 오류다.
+Result<ObjectHandle> ScriptInputComponentOf(World& world, ObjectHandle actor) noexcept {
+    auto playerInput =
+        world.With<Pawn>(actor, [](Pawn& pawn) noexcept { return pawn.PlayerInputComponent(); });
+    const ObjectHandle excluded = playerInput ? playerInput.Value() : ObjectHandle{};
+
+    Array<ObjectHandle> components(detail::ScriptInputAllocator());
+    bool complete = true;
+    auto copied = world.With<Actor>(actor, [&](Actor& value) noexcept {
+        const Span<const ObjectHandle> owned = value.Components();
+        if (!components.TryEnsureCapacity(owned.Size())) {
+            complete = false;
+            return;
+        }
+
+        for (const ObjectHandle component : owned) {
+            (void)components.TryPushBack(component);
+        }
+    });
+    if (!copied) {
+        return Result<ObjectHandle>::Failure(copied.Error());
+    }
+
+    if (!complete) {
+        return Result<ObjectHandle>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const ObjectHandle component : components) {
+        if (component == excluded) {
+            continue;
+        }
+
+        auto state = world.GetComponentState(component);
+        if (!state || state.Value() == ComponentState::PendingDestroy) {
+            continue;
+        }
+
+        if (world.With<InputComponent>(component, [](InputComponent&) noexcept {})) {
+            return Result<ObjectHandle>::Success(component);
+        }
+    }
+
+    return world.AddComponent<InputComponent>(actor);
+}
+
 // actor가 PlayerController면 그 자신, PlayerController가 조종하는 Pawn이면 그 Controller다. 아니면
 // null이다.
 ObjectHandle PlayerControllerFor(World& world, ObjectHandle actor) noexcept {
@@ -155,7 +283,7 @@ ObjectHandle PlayerControllerFor(World& world, ObjectHandle actor) noexcept {
 } // namespace
 
 ScriptInputBridge::ScriptInputBridge(const input::ActionNameDictionary* actions) noexcept
-    : actions_(actions) {
+    : actions_(actions), bindings_(detail::ScriptInputAllocator()) {
 }
 
 ScriptSessionExtension ScriptInputBridge::Extension() noexcept {
@@ -190,6 +318,17 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
         return registered;
     }
 
+    for (const InputPhaseEvent& phase : InputPhaseEvents) {
+        const ScriptLanguageEvent event{phase.name, &bridge, &BindPhaseEvent,
+                                        &ScriptInputBridge::ConnectPhase,
+                                        &ScriptInputBridge::DisconnectPhase};
+        if (auto registered = runtime.RegisterLanguageEvent(event); !registered) {
+            reason.AppendFormat("the language event '{}' could not be registered ({})", phase.name,
+                                ErrorCodeName(registered.Error()));
+            return registered;
+        }
+    }
+
     if (auto registered = runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction,
                                                         &IsKnownAction, &bridge);
         !registered) {
@@ -200,6 +339,162 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
 
     bridge.session_ = &session;
     return Result<void>::Success();
+}
+
+usize ScriptInputBridge::FindBinding(uint64 subscriber, uint64 publisher,
+                                     uint64 phase) const noexcept {
+    for (usize index = 0; index < bindings_.Size(); ++index) {
+        const PhaseBinding& binding = bindings_[index];
+        if (binding.subscriber == subscriber && binding.publisher == publisher &&
+            binding.phase == phase) {
+            return index;
+        }
+    }
+
+    return bindings_.Size();
+}
+
+void ScriptInputBridge::RemoveInputBinding(const PhaseBinding& binding) noexcept {
+    World* world = session_ != nullptr ? session_->BoundWorld() : nullptr;
+    if (world == nullptr) {
+        return;
+    }
+
+    // 대상이 이미 없으면(파괴) 그 바인딩도 함께 없어졌다.
+    if (binding.controllerLayer) {
+        (void)world->With<PlayerController>(binding.target, [&](PlayerController& player) noexcept {
+            player.ActionBindings().RemoveBinding(binding.handle);
+        });
+        return;
+    }
+
+    (void)world->With<InputComponent>(binding.target, [&](InputComponent& input) noexcept {
+        input.Bindings().RemoveBinding(binding.handle);
+    });
+}
+
+Result<void> ScriptInputBridge::ConnectPhase(void* context, uint64 phase, uint64 publisher,
+                                             uint64 subscriber,
+                                             const sparks::VmEventKey& key) noexcept {
+    ScriptInputBridge& bridge = *static_cast<ScriptInputBridge*>(context);
+    const usize existing = bridge.FindBinding(subscriber, publisher, phase);
+    if (existing < bridge.bindings_.Size()) {
+        ++bridge.bindings_[existing].count;
+        return Result<void>::Success();
+    }
+
+    const input::ActionNameDictionary* actions = bridge.actions_;
+    const uint32 action =
+        actions != nullptr && ScriptHostValueKindOf(publisher) == ScriptHostValueKind::InputAction
+            ? ActionIndexOf(*actions, ScriptHostValueIndexOf(publisher))
+            : input::NoActionName;
+    if (action == input::NoActionName || !IsPhaseEventValue(phase)) {
+        // 계약 위반이다(묶을 때 사전·서술자를 맞췄다) — 묶지 않는다.
+        Log::Error(LogScriptInput,
+                   "Input phase event '{Name}' got a publisher ({Value}) that is not an input "
+                   "action of the action name dictionary; the handler is not bound",
+                   key.name, publisher);
+        return Result<void>::Success();
+    }
+
+    // 받을 플레이어가 없다(World 없음·소유 Actor 없음 — Value 0과 같은 규칙).
+    ScriptSession* session = bridge.session_;
+    World* world = session != nullptr ? session->BoundWorld() : nullptr;
+    ScriptRuntime* runtime = session != nullptr ? session->Runtime() : nullptr;
+    if (world == nullptr || runtime == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const ObjectHandle self = runtime->Host().FromVm(subscriber);
+    const ObjectHandle actor = self.IsNull() ? ObjectHandle{} : world->GetOwningActor(self);
+    if (actor.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = bridge.bindings_.TryEnsureCapacity(bridge.bindings_.Size() + 1);
+        !reserved) {
+        return reserved;
+    }
+
+    const ScriptInputBridge* owner = &bridge;
+    auto callback = input::InputActionBindings::Callback::TryCreate(
+        detail::ScriptInputAllocator(),
+        [owner, subscriber, publisher, key](const input::ActionEventData&) noexcept {
+            PostInputPhase(*owner, subscriber, publisher, key);
+        });
+    if (!callback) {
+        return Result<void>::Failure(callback.Error());
+    }
+
+    const Guid id = actions->IdOf(action);
+    const input::ActionEvent event = static_cast<input::ActionEvent>(phase);
+    PhaseBinding binding;
+    binding.subscriber = subscriber;
+    binding.publisher = publisher;
+    binding.phase = phase;
+    binding.count = 1;
+
+    Result<input::ActionBindingHandle> bound =
+        Result<input::ActionBindingHandle>::Failure(ErrorCode::NotFound);
+    const bool isController = static_cast<bool>(
+        world->With<PlayerController>(actor, [&](PlayerController& player) noexcept {
+            bound = player.ActionBindings().BindAction(id, event, Move(callback.Value()));
+        }));
+    if (isController) {
+        binding.target = actor;
+        binding.controllerLayer = true;
+    } else {
+        auto component = ScriptInputComponentOf(*world, actor);
+        if (!component) {
+            if (component.Error() == ErrorCode::OutOfMemory) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            Log::Error(LogScriptInput,
+                       "Input phase event '{Name}' could not get a script input component on the "
+                       "owning actor: {Code}; the handler is not bound",
+                       key.name, ErrorCodeName(component.Error()));
+            return Result<void>::Success();
+        }
+
+        binding.target = component.Value();
+        auto with =
+            world->With<InputComponent>(binding.target, [&](InputComponent& input) noexcept {
+                bound = input.Bindings().BindAction(id, event, Move(callback.Value()));
+            });
+        if (!with) {
+            Log::Error(LogScriptInput,
+                       "Input phase event '{Name}' could not reach the script input component: "
+                       "{Code}; the handler is not bound",
+                       key.name, ErrorCodeName(with.Error()));
+            return Result<void>::Success();
+        }
+    }
+
+    if (!bound) {
+        return Result<void>::Failure(bound.Error()); // 할당 실패만 남는다(이벤트·ID는 맞췄다)
+    }
+
+    binding.handle = bound.Value();
+    (void)bridge.bindings_.TryPushBack(binding); // 자리는 위에서 잡았다
+    return Result<void>::Success();
+}
+
+void ScriptInputBridge::DisconnectPhase(void* context, uint64 phase, uint64 publisher,
+                                        uint64 subscriber) noexcept {
+    ScriptInputBridge& bridge = *static_cast<ScriptInputBridge*>(context);
+    const usize index = bridge.FindBinding(subscriber, publisher, phase);
+    if (index == bridge.bindings_.Size()) {
+        return; // 묶지 않은 연결(받을 플레이어 없음·계약 위반 — 연결 때 정했다)
+    }
+
+    PhaseBinding& binding = bridge.bindings_[index];
+    if (--binding.count > 0) {
+        return;
+    }
+
+    bridge.RemoveInputBinding(binding);
+    (void)bridge.bindings_.TryRemoveAtSwap(index);
 }
 
 Vec3d ScriptInputBridge::ActionValue(uint32 action, uint64 viewer) const noexcept {

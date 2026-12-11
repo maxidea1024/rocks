@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 153(2026-12-11): EI5c3b 구현(20장 24.10절 — ScriptInput phase 이벤트 다섯, (구독자, 발행자, phase) 묶음 표, 스크립트 입력 컴포넌트, 모듈 소유 할당자).
 - 개정 152(2026-12-11): EI5c3a 구현(20장 24.9절 — 연결 통지의 구독자, `VmSession::PostNativeTo`, 언어 이벤트 공급자).
 - 개정 151(2026-12-11): EI5c3 상세(20장 24.8절 — 연결 통지의 구독자, `PostNativeTo`, 언어 이벤트 공급자, ScriptInput phase 이벤트, 하위 단계 c3a·c3b).
 - 개정 150(2026-12-11): EI5c2b 구현(20장 24.7절 — 모듈 ScriptInput, `ScriptInputBridge`: `InputAction` 리터럴·`InputAction.Value`·host 값 종류).
