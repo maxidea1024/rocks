@@ -1,6 +1,7 @@
 #include "ProjectsView.h"
 
 #include "../Shell/ShellProjectSwitch.h"
+#include "../Shell/ShellTimeText.h"
 #include "ProjectsRowSource.h"
 #include "RecentProjects.h"
 
@@ -43,58 +44,12 @@ constexpr TextLiteral ProjectsEmptyText =
 constexpr TextLiteral ProjectsOpenMarkText = Loc("Shell.Projects.OpenMark", "{Name} (open)");
 constexpr TextLiteral ProjectsMissingMarkText =
     Loc("Shell.Projects.MissingMark", "{Name} (missing)");
-constexpr TextLiteral ProjectsOpenedText = Loc("Shell.Projects.Opened", "{Time} UTC");
 
 ui::StackSlot ProjectsPaddedSlot() noexcept {
     return {.before = ProjectsBarPadding.y,
             .after = ProjectsBarPadding.w,
             .crossBefore = ProjectsBarPadding.x,
             .crossAfter = ProjectsBarPadding.z};
-}
-
-// 두 자리 0 채움 수를 붙인다.
-Result<void> AppendTwoDigits(StringBuilderBase& out, int32 value) noexcept {
-    if (value < 10) {
-        if (auto zero = out.TryAppend("0"); !zero) {
-            return zero;
-        }
-    }
-
-    return out.TryAppendFormat("{}", value);
-}
-
-// "yyyy-mm-dd hh:mm"이다(UTC — 지역 시각 변환 API가 생기면 바꾼다, 30.4절 8 ST7c3).
-Result<void> AppendOpenedTime(StringBuilderBase& out, DateTime time) noexcept {
-    Result<void> built = out.TryAppendFormat("{}-", time.Year());
-    if (built) {
-        built = AppendTwoDigits(out, time.Month());
-    }
-
-    if (built) {
-        built = out.TryAppend("-");
-    }
-
-    if (built) {
-        built = AppendTwoDigits(out, time.Day());
-    }
-
-    if (built) {
-        built = out.TryAppend(" ");
-    }
-
-    if (built) {
-        built = AppendTwoDigits(out, time.Hour());
-    }
-
-    if (built) {
-        built = out.TryAppend(":");
-    }
-
-    if (built) {
-        built = AppendTwoDigits(out, time.Minute());
-    }
-
-    return built;
 }
 
 } // namespace
@@ -281,8 +236,8 @@ ProjectsRow::Content ProjectsView::RowContent(usize index) const noexcept {
     }
 
     StringBuilder<> time(allocator_);
-    if (AppendOpenedTime(time, entry.openedUtc)) {
-        content.opened = ProjectsOpenedText.Format({{"Time", Text::FromValue(time.View())}});
+    if (AppendShellLocalMinute(time, entry.openedUtc)) {
+        content.opened = Text::FromValue(time.View());
     }
 
     content.path = Text::FromValue(entry.path.View());

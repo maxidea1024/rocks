@@ -13,6 +13,7 @@
 #include "ShellKeyboardShortcuts.h"
 #include "ShellLevels.h"
 #include "ShellMenus.h"
+#include "AutosaveRestoreWindow.h"
 #include "ProjectRebuildWindow.h"
 #include "ShellPixelChecks.h"
 #include "ShellProgress.h"
@@ -82,6 +83,14 @@ constexpr StringView ElementTreeFileName = "ElementTree.ppm";
 constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
 constexpr StringView ProjectRebuildWindowFileName = "ProjectRebuildWindow.ppm";
 constexpr StringView ProjectsPanelFileName = "ProjectsPanel.ppm";
+constexpr StringView AutosaveRestoreFileName = "AutosaveRestore.ppm";
+// 복구 창 보기 시험 행이다(32장 세부 6 — 원래 파일이 있는 레벨 하나와 새 에셋 하나).
+constexpr StringView AutosaveRestoreSelfTestLevel = "/Game/Maps/SelfTestMap";
+constexpr StringView AutosaveRestoreSelfTestAsset = "/Game/Props/SelfTestCrate";
+constexpr usize AutosaveRestoreSelfTestRows = 2;
+// 보기 시험 행의 자동 저장 시각(Unix 초 — 2026-12-11T00:00:00Z)과 두 번째 행까지의 간격(초)이다.
+constexpr int64 AutosaveRestoreSelfTestUnixSeconds = 1796947200;
+constexpr int64 AutosaveRestoreSelfTestGapSeconds = 90;
 // Projects 검사의 최근 목록 폴더(self-test 프로젝트 안 — 실행마다 지워진다)와 없는 프로젝트
 // 이름이다.
 constexpr StringView ProjectsSelfTestRecentDirectory = "Saved/RocksStrata/SelfTestProject/Recent";
@@ -1032,6 +1041,88 @@ void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
            "Open Without Game Modules closes the project rebuild window");
 }
 
+// 자동 저장 복구 창 검사다(32장 세부 6 ST5h4). self-test는 자동 저장 서비스 없이 돈다(STD141 — 사람
+// 실행만). 보기 시험 모드(서비스를 부르지 않음)로 가짜 행 둘(원래 파일 있음·새 에셋)을 띄워 모달
+// 창·행·고르기를 보고 캡처한 뒤 Skip Restore로 닫는다.
+void CheckAutosaveRestoreWindow(Allocator& allocator, ui::UiWindowSet& windows,
+                                const ShellContent& content, const ShellAutosave* autosave,
+                                const SharedPtr<ui::TextShaper>& shaper,
+                                const auto& expect) noexcept {
+    expect(autosave == nullptr, "the self-test runs without autosave");
+    auto start = DateTime::TryFromUnixSeconds(AutosaveRestoreSelfTestUnixSeconds);
+    auto later = DateTime::TryFromUnixSeconds(AutosaveRestoreSelfTestUnixSeconds +
+                                              AutosaveRestoreSelfTestGapSeconds);
+    Array<AutosaveRestoreRow> rows(allocator);
+    bool made = start && later && rows.TryReserve(AutosaveRestoreSelfTestRows);
+    const StringView paths[AutosaveRestoreSelfTestRows] = {AutosaveRestoreSelfTestLevel,
+                                                           AutosaveRestoreSelfTestAsset};
+    for (usize index = 0; made && index < AutosaveRestoreSelfTestRows; ++index) {
+        AutosaveRestoreRow row(allocator);
+        made = static_cast<bool>(row.path.TryAssign(paths[index]));
+        row.savedAt = index == 0 ? start.Value() : later.Value();
+        row.newAsset = index != 0;
+        made = made && rows.TryPushBack(Move(row));
+    }
+
+    expect(made, "the autosave restore preview rows are made");
+    if (!made) {
+        return;
+    }
+
+    AutosaveRestoreWindow window(allocator, shaper, nullptr, nullptr);
+    window.Attach(*content.root);
+    const Result<void> opened = window.Open(Move(rows), true);
+    if (!opened) {
+        Log::Error(LogEditorFramework, "The autosave restore preview could not be opened ({Error})",
+                   ErrorCodeName(opened.Error()));
+    }
+
+    expect(opened.IsOk(), "the autosave restore window opens");
+    (void)DrawShellFrames(windows);
+    ui::CustomDialog* dialog = window.Dialog();
+    ui::UiWindow* modal = dialog != nullptr ? windows.FindModalWindow(dialog->ModalId()) : nullptr;
+    expect(modal != nullptr && windows.ActiveModalWindow() == modal,
+           "the autosave restore window is the active modal window");
+    expect(window.RowCount() == AutosaveRestoreSelfTestRows && window.IsSelected(0) &&
+               window.IsSelected(1),
+           "the autosave restore window lists the rows, all selected");
+    expect(window.SetSelected(1, false).IsOk() && window.IsSelected(0) && !window.IsSelected(1),
+           "an autosave restore row can be unselected");
+    expect(window.SetSelected(AutosaveRestoreSelfTestRows, true).Error() == ErrorCode::NotFound,
+           "an autosave restore row outside the list is NotFound");
+    if (dialog != nullptr) {
+        expect(dialog->ButtonAt(AutosaveRestoreWindow::RestoreButton) != nullptr &&
+                   dialog->ButtonAt(AutosaveRestoreWindow::SkipButton) != nullptr,
+               "the autosave restore window offers Restore Selected and Skip Restore");
+    }
+
+    ShellImage image(allocator);
+    if (modal != nullptr && DrawShellFrames(windows) && Capture(windows, *modal, image)) {
+        const PixelRect title{.left = 0,
+                              .top = 0,
+                              .right = image.width,
+                              .bottom = image.height < TitleBarSampleRows ? image.height
+                                                                          : TitleBarSampleRows};
+        expect(HasMarksOnOwnBackground(image.View(), title),
+               "the autosave restore window title bar is drawn");
+        const PixelRect body{
+            .left = 0, .top = title.bottom, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body),
+               "the autosave restore window body is drawn");
+        expect(WriteCapture(allocator, image, AutosaveRestoreFileName),
+               "the autosave restore window capture is written");
+    } else {
+        expect(false, "the autosave restore window is captured");
+    }
+
+    expect(window.Choose(AutosaveRestoreWindow::SkipButton).IsOk(),
+           "Skip Restore closes the autosave restore preview");
+    (void)DrawShellFrames(windows);
+    expect(!window.IsOpen() && windows.ActiveModalWindow() == nullptr,
+           "the autosave restore window is closed");
+    window.Detach();
+}
+
 // 설정 문맥 검사다(30.4절 9 ST7e1). 호스트가 설정 문맥을 넘겼고 엔진 설정 `TracePresets.default`의
 // 출처가 있는지 본다. self-test 프로젝트(엔진 전용과 같은 층)는 맨 위 출처가 엔진 층이고, 인자로 준
 // 프로젝트는 엔진 층이거나 프로젝트 층이다(그 프로젝트 `Config/Engine.json5`가 고쳤으면 —
@@ -1264,7 +1355,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        ShellFileNotices& fileNotices, ShellProgress& progress,
                        const ShellElementTree& elementTree, RecentProjects& recent,
                        ShellProjectSwitch& projectSwitch, config::ConfigContext* settings,
-                       StringView selfTestType, bool scratchProject,
+                       const ShellAutosave* autosave, StringView selfTestType, bool scratchProject,
                        const SharedPtr<ui::TextShaper>& shaper) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
@@ -1307,6 +1398,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckProgressWindow(allocator, windows, content, progress, expect);
     CheckUiPump(windows, progress, expect);
     CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
+    CheckAutosaveRestoreWindow(allocator, windows, content, autosave, shaper, expect);
     CheckSettings(allocator, settings, scratchProject, expect);
     // Projects 검사는 self-test 프로젝트 폴더에 최근 목록 파일을 쓰므로 그 프로젝트에서만 한다(23장
     // STD58과 같다 — 인자로 준 프로젝트면 그 폴더가 없다).

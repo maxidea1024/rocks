@@ -1203,9 +1203,8 @@ uint64 NextBuildSerial() noexcept {
     return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&serial, 1) + 1;
 }
 
-// Detour navmesh(tile 자리 poolSize)와 게임 스레드 질의 context·버퍼를 잡는다(3.1절). state의 계획
-// tile 폭과 generation이 채워져 있어야 한다.
-Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
+// Detour navmesh(tile 자리 poolSize)만 잡는다. state의 계획 tile 폭이 채워져 있어야 한다.
+Result<void> InitDetourMesh(NavMesh::State& state, uint64 poolSize) noexcept {
     state.mesh = dtAllocNavMesh();
     if (state.mesh == nullptr) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -1221,16 +1220,17 @@ Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const usize corridorSize = state.generation.maxSearchNodes;
-    const usize straightSize = corridorSize + 2;
-    state.query = dtAllocNavMeshQuery();
-    if (state.query == nullptr ||
-        dtStatusFailed(
-            state.query->init(state.mesh, static_cast<int>(state.generation.maxSearchNodes))) ||
-        !state.corridor.TryResize(corridorSize) ||
-        !state.straightPoints.TryResize(straightSize * 3) ||
-        !state.straightFlags.TryResize(straightSize) ||
-        !state.straightRefs.TryResize(straightSize)) {
+    return Result<void>::Success();
+}
+
+// Detour navmesh(tile 자리 poolSize)와 게임 스레드 질의 문맥을 잡는다(3.1절). state의 계획 tile
+// 폭과 generation이 채워져 있어야 한다.
+Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
+    if (Result<void> made = InitDetourMesh(state, poolSize); !made) {
+        return made;
+    }
+
+    if (!state.context.Initialize(state.mesh, state.generation.maxSearchNodes)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -2154,12 +2154,12 @@ Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSiz
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 새 Detour navmesh·질의에 tile 사본을 자리 순서대로 붙인 뒤 바꿔 끼운다(실패하면 새것만
-    // 버린다).
+    // 새 Detour navmesh에 tile 사본을 자리 순서대로 붙인 뒤 바꿔 끼운다(실패하면 새것만 버린다).
+    // 질의 문맥은 새 navmesh에 다시 묶는다(6.5절 NV6c — 할당 없음).
     NavMesh::State fresh;
     fresh.plan.tileWidth = state->plan.tileWidth;
     fresh.generation = state->generation;
-    if (Result<void> initialized = InitDetour(fresh, tilePoolSize); !initialized) {
+    if (Result<void> initialized = InitDetourMesh(fresh, tilePoolSize); !initialized) {
         return initialized;
     }
 
@@ -2192,13 +2192,23 @@ Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSiz
         }
     }
 
-    // 소멸자가 옛 Detour 객체를 푼다(fresh에 옛것을 넘긴다).
+    // 문맥을 새 navmesh에 묶는다. 실패하면 옛 navmesh에 되돌려 묶는다(같은 크기라 할당이 없다).
+    const uint32 maxNodes = state->generation.maxSearchNodes;
+    navigation::NavQueryContext* const async = state->asyncContext.Get();
+    if (!state->context.Rebind(fresh.mesh, maxNodes) ||
+        (async != nullptr && !async->Rebind(fresh.mesh, maxNodes))) {
+        (void)state->context.Rebind(state->mesh, maxNodes);
+        if (async != nullptr) {
+            (void)async->Rebind(state->mesh, maxNodes);
+        }
+
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    // 소멸자가 옛 Detour navmesh를 푼다(fresh에 옛것을 넘긴다).
     dtNavMesh* const oldMesh = state->mesh;
-    dtNavMeshQuery* const oldQuery = state->query;
     state->mesh = fresh.mesh;
-    state->query = fresh.query;
     fresh.mesh = oldMesh;
-    fresh.query = oldQuery;
     state->tilePoolSize = tilePoolSize;
     ++state->version;
     return Result<void>::Success();

@@ -322,13 +322,18 @@ bool ScriptHost::BuiltinLanguageFunction(StringView name, ScriptLanguageBind& bi
 }
 
 bool ScriptHost::AppendName(uint64 value, StringBuilderBase& out) noexcept {
+    // [1, 2^32)는 클래스 이름 번호다(23장 27.7절 g4a-D5).
+    if (value < ScriptTagNumberBase) {
+        return AppendClassName(value, out);
+    }
+
     if (tags_ == nullptr) {
         return false;
     }
 
     const tags::TagId tag = TagOfNumber(*tags_, value);
     if (!tag.IsValid()) {
-        return false; // Row·Class 이름(EI5g)·사전 밖 번호
+        return false; // 사전 밖 번호
     }
 
     out.Append(tags_->Name(tag));

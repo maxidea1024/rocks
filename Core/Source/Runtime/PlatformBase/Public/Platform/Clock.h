@@ -56,6 +56,17 @@ ROCKS_PLATFORMBASE_API int64 UtcTicks() noexcept;
 // UtcTicks와 같은 값을 ticks에 쓰고 true를 돌려준다. OS 조회 실패나 표현 범위 밖이면 Fatal 대신
 // false이고 ticks는 바꾸지 않는다. 실패해도 멈추면 안 되는 곳(로그 출력 스레드의 UTC 환산)이 쓴다.
 ROCKS_PLATFORMBASE_API bool TryUtcTicks(int64& ticks) noexcept;
+
+// utcTicks(UtcTicks와 같은 표현) 순간의 OS 지역 시간대 오프셋(지역 − UTC, 100ns tick)을 offset에
+// 쓰고 true를 돌려준다. 그 순간에 맞는 일광 절약 시간을 포함한다(지금이 아니라 그 날짜의 규칙).
+// Windows는 SystemTimeToTzSpecificLocalTime(현재 시간대 설정), POSIX는 localtime_r의 tm_gmtoff다.
+// OS 변환 실패·표현할 수 없는 시각(Windows FILETIME 1601년 전 등)은 false이고 offset은 바꾸지
+// 않는다. 화면 표시용이다(저장·비교는 UTC로 한다).
+//
+// 사용 예:
+//   int64 offset = 0;
+//   if (TryLocalOffsetTicks(utc, offset)) { /* 지역 벽시계 = utc + offset */ }
+ROCKS_PLATFORMBASE_API bool TryLocalOffsetTicks(int64 utcTicks, int64& offset) noexcept;
 // 현재 native thread의 식별 값이다. 종료된 thread의 ID는 OS가 재사용할 수 있으므로
 // 장기 보존하는 작업·객체의 generation이나 프로세스 간 식별자를 대체하지 않는다.
 ROCKS_PLATFORMBASE_API uint64 CurrentThreadId() noexcept;

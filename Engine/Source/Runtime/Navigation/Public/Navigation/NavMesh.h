@@ -116,6 +116,20 @@ public:
     RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavQueryFilter* filter = nullptr) noexcept;
 
+    // 반경 radius(cm) 원 안 임의 점을 navmesh에 투영한다(6.6절 — UE
+    // GetRandomPointInNavigableRadius). origin과 이어지지 않은 다각형도 고른다. 투영이 실패하면
+    // 원과 닿는 다각형을 무작위로 보며 origin에 가장 가까운 점이 반경 안인 첫 다각형의 그 점이다.
+    // 투영한 점은 원 밖일 수 있다(대체 경로의 점은 늘 원 안). random은 호출 동안만 쓴다(같은
+    // 상태면 같은 점). 실패: InvalidArgument(비유한 origin·음수·비유한 반경, 잘못된 filter),
+    // NotFound(원 안에 쓸 다각형 없음), NotReady(빈 navmesh), OutOfMemory(후보 배열),
+    // CapacityExceeded(후보 다각형 2^32개 이상). random을 뽑는 횟수는 navmesh에 따라 다르다(오류는
+    // 0번, 첫 투영 3번, 대체 경로는 고른 수만큼 더 — 같은 난수열을 다시 쓰려면 상태를 저장한다).
+    // 예: RandomStream random(seed); auto point = navMesh.RandomPointInNavigableRadius(spot,
+    //         500.0, random);
+    Result<NavLocation>
+    RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
+                                 const NavQueryFilter* filter = nullptr) noexcept;
+
 private:
     // 모듈 안과 시험이 Detour 상태를 본다(Private/NavMeshState.h).
     friend struct NavMeshInternal;

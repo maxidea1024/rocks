@@ -50,6 +50,8 @@ namespace rocks::test::nav_level_attach_tests_file {
 using nav_test_geometry::Bounds;
 using nav_test_geometry::PathQuery;
 using nav_tile_job_gate::GateOpener;
+using nav_tile_job_gate::QueryGate;
+using nav_tile_job_gate::QueryHooksScope;
 using nav_tile_job_gate::TestGate;
 using nav_tile_job_gate::TileJobHooksScope;
 using nav_tile_job_gate::TileWorkers;
@@ -495,6 +497,75 @@ TEST(NavLevelAttach_DetachInvalidatesWatchedPaths) {
     REQUIRE(fixture.Tick());
     CHECK(counter.invalidated == 1u);
     CHECK(navigation.WatchedPathCount() == 0u);
+}
+
+namespace {
+
+// 비동기 경로 결과를 버리는 받는 쪽이다(6.5절 NV6c — 멈춤 시험).
+struct AttachPathSink {
+    void OnDone(NavPathRequestId, NavPathResult&) noexcept {
+        ++delivered;
+    }
+
+    uint32 delivered = 0;
+};
+
+} // namespace
+
+TEST(NavLevelAttach_AttachDetachWaitForAsyncQueries) {
+    // 진행 중 비동기 경로 작업이 있으면 레벨 붙이기·떼기가 navmesh를 바꾸기 전에 멈추고 기다린다
+    // (6.5절 ND31 — 중단 hook이 본 navmesh 판은 바뀌기 전이다). 서 있던 첫 질의는 옛 navmesh로
+    // 끝나 다음 Tick에 전달된다.
+    const Array<uint8> home = BridgeData(WideBridge);
+    const Array<uint8> narrow = BridgeData(NarrowBridge);
+    REQUIRE(!home.IsEmpty());
+    REQUIRE(!narrow.IsEmpty());
+    QueryGate gate;
+    TileWorkers workers(1);
+    REQUIRE(workers.started);
+    QueryHooksScope hooks(gate);
+    AttachFixture fixture({}, WorldKind::Game, &workers.scheduler);
+    REQUIRE(fixture.ready);
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    REQUIRE(!fixture.AdoptLevel(home.View()).IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    gate.navigation = &navigation;
+    gate.Allow(0);
+    AttachPathSink sink;
+    const NavPathQuery across = PathQuery(Vec3d(-PathEndX, 0.0, 0.0), Vec3d(PathEndX, 0.0, 0.0));
+    REQUIRE(navigation.FindPathAsync(
+                across, NavPathRequestDelegate::CreateRaw(&sink, &AttachPathSink::OnDone)) !=
+            InvalidNavPathRequestId);
+    REQUIRE(fixture.Tick());
+    REQUIRE(gate.WaitEntered(1));
+
+    // 붙이기(쌓아 덮음)다.
+    const uint64 beforeAttach = navigation.AgentNavMesh(0).Version();
+    const ObjectHandle upper = fixture.AdoptLevel(narrow.View());
+    REQUIRE(!upper.IsNull());
+    CHECK(gate.stops == 1u);
+    CHECK(gate.stopVersion == beforeAttach);
+    CHECK(navigation.AgentNavMesh(0).Version() > beforeAttach);
+    REQUIRE(fixture.Tick());
+    CHECK(sink.delivered == 1u);
+
+    // 새 작업이 선 동안 떼기다.
+    gate.Allow(0);
+    REQUIRE(navigation.FindPathAsync(
+                across, NavPathRequestDelegate::CreateRaw(&sink, &AttachPathSink::OnDone)) !=
+            InvalidNavPathRequestId);
+    REQUIRE(fixture.Tick());
+    REQUIRE(gate.WaitEntered(1));
+    const uint64 beforeDetach = navigation.AgentNavMesh(0).Version();
+    REQUIRE(fixture.world->DestroyLevel(upper));
+    CHECK(gate.stops == 2u);
+    CHECK(gate.stopVersion == beforeDetach);
+    CHECK(navigation.AgentNavMesh(0).Version() > beforeDetach);
+    CHECK(sink.delivered == 1u);
+    CHECK(navigation.PendingPathRequestCount() == 1u);
+    REQUIRE(fixture.Tick());
+    CHECK(sink.delivered == 2u);
+    CHECK(navigation.PendingPathRequestCount() == 0u);
 }
 
 TEST(NavLevelAttach_PoolGrowthKeepsWatchedPaths) {

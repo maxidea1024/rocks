@@ -37,6 +37,12 @@ public:
         return Result<NavLocation>::Failure(ErrorCode::NotFound);
     }
 
+    Result<NavLocation> RandomPointInNavigableRadius(const Vec3d&, double, RandomStream&,
+                                                     const NavAgentProperties&,
+                                                     const NavQueryFilter*) noexcept override {
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
     NavPathWatchId WatchPath(const NavPath&, NavPathWatchDelegate,
                              const NavPathQuery*) noexcept override {
         return InvalidNavPathWatchId;
@@ -47,6 +53,15 @@ public:
     }
 
     bool SetWatchedPathStart(NavPathWatchId, const Vec3d&) noexcept override {
+        return false;
+    }
+
+    NavPathRequestId FindPathAsync(const NavPathQuery&, NavPathRequestDelegate,
+                                   const NavAgentProperties&) noexcept override {
+        return InvalidNavPathRequestId;
+    }
+
+    bool AbortFindPathAsync(NavPathRequestId) noexcept override {
         return false;
     }
 

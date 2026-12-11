@@ -94,7 +94,7 @@ ErasedSlotView ParsedView(ValueKind kind, const ParsedValue& parsed) noexcept {
     ErasedSlotView view;
     ScalarBits(kind, parsed.boolean, parsed.signedInteger, parsed.unsignedInteger, parsed.float32,
                parsed.float64, view.bits);
-    if (kind == ValueKind::SoftObjectReference) {
+    if (kind == ValueKind::SoftObjectReference || kind == ValueKind::ClassReference) {
         view.guid = parsed.guid;
     } else if (kind == ValueKind::WeakObjectReference) {
         view.guid = HandleGuid(parsed.reference.handle);
@@ -119,7 +119,8 @@ Result<void> AssignInput(ValueKind kind, const FieldValue& value, ErasedSlot& sl
     ErasedSlotView view;
     ScalarBits(kind, value.boolean, value.signedInteger, value.unsignedInteger, value.float32,
                value.float64, view.bits);
-    if (kind == ValueKind::SoftObjectReference) {
+    // ClassRef 칸은 클래스 TypeId다(런타임 struct 멤버 — ScriptRuntime 23장 27.7절 g4a-D3).
+    if (kind == ValueKind::SoftObjectReference || kind == ValueKind::ClassReference) {
         view.guid = value.guid;
     } else if (kind == ValueKind::WeakObjectReference) {
         view.guid = HandleGuid(value.reference);
@@ -154,6 +155,7 @@ void SlotValue(const ValueType& type, const ErasedSlot& slot, FieldValue& out,
         out.float64 = platform::BitCast<double>(slot.bits);
         break;
     case ValueKind::SoftObjectReference:
+    case ValueKind::ClassReference:
         out.guid = slot.guid;
         break;
     case ValueKind::WeakObjectReference:
@@ -1146,6 +1148,15 @@ Result<void> ValueAccess(PathCursor& cursor, const ValueType& type, ErasedSlot& 
     // 본다(CheckWeakTargetType — 같은 C++ 기반의 다른 런타임 클래스를 가른다, 21절 리뷰 반영).
     if (type.kind == ValueKind::WeakObjectReference) {
         if (auto checked = cursor.CheckWeakTargetType(type.type); !checked) {
+            return checked;
+        }
+    }
+
+    // ClassRef 칸은 정적 Base가 없어 Object로 본다(등록·스키마 Base 파생은 검증 지점이 봤다).
+    // Deprecated 클래스는 지금 값과 같을 때만 받는다(생성 PathValue<ClassRef>와 같은 규칙 — 런타임
+    // struct 멤버, ScriptRuntime 23장 27.7절 g4a-D3).
+    if (type.kind == ValueKind::ClassReference) {
+        if (auto checked = cursor.CheckClassTarget(NativeTypeKey<Object>(), slot.guid); !checked) {
             return checked;
         }
     }

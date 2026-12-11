@@ -109,6 +109,11 @@ bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept {
         bank = StructScalarBank;
         slots = 1;
         return true;
+    case ValueKind::ClassReference:
+        // 엔진 struct의 ClassRef 멤버는 최상위 모양 `Class<T>?`다(23장 27.9절 g4c1-D3).
+        bank = StructScalarBank;
+        slots = ScriptOptionalClassSlots;
+        return true;
     case ValueKind::SoftObjectReference:
         bank = StructScalarBank;
         slots = 3;
@@ -286,7 +291,12 @@ Result<usize> ScriptHost::AddStructLayout(TypeId type, Span<const StructMember> 
             return Out::Failure(ErrorCode::TypeMismatch);
         }
 
-        if ((!boxShaped && !plainTagShaped &&
+        // Sparks struct의 `Class<T>` 멤버는 Scalar 1, `Class<T>?` 멤버는 Scalar 2다(23장 27.9절
+        // g4c1-D3 — bytecode 칸 수를 따른다. 엔진 struct 멤버는 늘 2다).
+        const bool classShaped = member.value.kind == ValueKind::ClassReference &&
+                                 member.bank == StructScalarBank &&
+                                 (member.slots == 1 || member.slots == ScriptOptionalClassSlots);
+        if ((!boxShaped && !plainTagShaped && !classShaped &&
              (!FieldShape(shape, bank, count) || bank != member.bank || count != member.slots)) ||
             member.offset < starts[member.bank] ||
             uint32(member.offset) + member.slots > starts[member.bank] + slots[member.bank]) {
@@ -651,6 +661,16 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
             }
 
             slots[0] = encoded.Value();
+            continue;
+        }
+
+        // ClassRef 멤버는 멤버 slot 수로 바꾼다(Sparks `Class<T>` 1·`Class<T>?`와 엔진 struct 2 —
+        // 23장 27.9절 g4c1-D3).
+        if (member.value.kind == ValueKind::ClassReference) {
+            if (auto numbered = ClassSlotsOf(value.guid, member.slots, slots); !numbered) {
+                return Out::Failure(numbered.Error());
+            }
+
             continue;
         }
 
@@ -1405,7 +1425,7 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
         }
 
         FieldValue scalar(*allocator_);
-        if (!FromScalars(member.value, slots, scalar)) {
+        if (!MemberFromScalars(member, slots, scalar)) {
             Log::Error(LogScriptHostStruct,
                        "Script struct member {Field} holds a value the engine member cannot take",
                        member.field);
@@ -1562,7 +1582,7 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
                 valid = valid && (!present || FromScalars(member.element, slots + 1, scratch));
             } else {
                 FieldValue scratch(*allocator_);
-                valid = FromScalars(member.value, slots, scratch);
+                valid = MemberFromScalars(member, slots, scratch);
             }
 
             if (!valid) {
@@ -1754,6 +1774,17 @@ Result<void> ScriptHost::WriteMathAt(const PathTarget& target, PathStep* steps, 
     }
 
     return Result<void>::Success();
+}
+
+bool ScriptHost::MemberFromScalars(const StructMember& member, const uint64* slots,
+                                   FieldValue& out) noexcept {
+    // ClassRef 멤버는 멤버 slot 수(1·2)로 읽는다(23장 27.9절 g4c1-D3).
+    if (member.value.kind == ValueKind::ClassReference) {
+        out.kind = ValueKind::ClassReference;
+        return ClassOfSlots(slots, member.slots, "a struct member", out.guid);
+    }
+
+    return FromScalars(member.value, slots, out);
 }
 
 } // namespace rocks

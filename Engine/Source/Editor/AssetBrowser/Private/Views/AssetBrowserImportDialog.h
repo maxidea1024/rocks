@@ -9,7 +9,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <DesktopDialogs/FileDialogFilter.h>
-#include <Localization/TextContext.h>
+#include <Localization/Text.h>
 #include <Meta/TypeSchema.h>
 #include <UiCore/SystemModalService.h>
 
@@ -17,6 +17,10 @@ namespace rocks {
 class AssetImporterTable;
 class TypeRegistry;
 } // namespace rocks
+
+namespace rocks::ui {
+class Element;
+} // namespace rocks::ui
 
 namespace rocks::editor {
 
@@ -40,10 +44,11 @@ public:
                                          const Result<bool>& chosen, Span<const String> files)>;
 
     // importers는 세션 표(nullptr이면 필터 없이 모든 파일), types는 출력 타입 이름(nullptr이면
-    // 임포터 이름 — Warning)이다. 둘 다 이 객체보다 오래 산다. texts는 제목·필터 이름을 푸는 셸
-    // 문맥이다(사본을 쥔다).
+    // 임포터 이름 — Warning)이다. 둘 다 이 객체보다 오래 산다. textOwner는 제목·필터 이름을 그
+    // 요소가 붙은 창의 언어로 푸는 요소다(이 객체를 쥔 보기 — 이 객체보다 오래 산다, OS 파일
+    // 대화상자를 열 때 푼다).
     AssetBrowserImportDialog(Allocator& allocator, const AssetImporterTable* importers,
-                             TypeRegistry* types, const TextContextSnapshot& texts) noexcept;
+                             TypeRegistry* types, const ui::Element& textOwner) noexcept;
 
     void SetOnPicked(PickedCallback&& onPicked) noexcept;
 
@@ -91,7 +96,7 @@ private:
     Allocator& allocator_;
     const AssetImporterTable* importers_;
     TypeRegistry* types_;
-    TextContextSnapshot texts_;
+    const ui::Element& textOwner_;
     PickedCallback onPicked_;
     AssetBrowserFileDialogPurpose purpose_ = AssetBrowserFileDialogPurpose::Import;
     String target_;

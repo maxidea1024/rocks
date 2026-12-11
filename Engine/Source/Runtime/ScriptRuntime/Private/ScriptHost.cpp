@@ -98,6 +98,9 @@ const char* LetterOfKind(ValueKind kind) noexcept {
     case ValueKind::SoftObjectReference:
         // 최상위 엔진 소프트 참조는 `Soft<T>?`다(SparksBinding B4 — 12절 EI2f3).
         return "?<zs2>";
+    case ValueKind::ClassReference:
+        // 최상위 엔진 클래스 참조는 `Class<T>?`다(SparksBinding B4 개정 12 — 23장 27.9절 g4c1-D2).
+        return "?<zs1>";
     default:
         return nullptr;
     }
@@ -121,8 +124,8 @@ const char* LetterOf(const ValueType& type) noexcept {
     return LetterOfKind(type.kind);
 }
 
-// Scalar 값 형식의 slot 수다(Soft는 있음·AssetLo·AssetHi — 12절 EI2f3, 수학 미러는 성분 수 —
-// EI2f4, 그 밖은 1).
+// Scalar 값 형식의 slot 수다(Soft는 있음·AssetLo·AssetHi — 12절 EI2f3, 클래스 참조는 있음·번호 —
+// 23장 g4c1-D3, 수학 미러는 성분 수 — EI2f4, 그 밖은 1).
 usize SlotsOf(const ValueType& type) noexcept {
     if (const script_tags::TagValueKind tag = script_tags::TagValueOf(type);
         tag != script_tags::TagValueKind::None) {
@@ -134,13 +137,18 @@ usize SlotsOf(const ValueType& type) noexcept {
         return mirror == nullptr ? 1 : mirror->slots;
     }
 
+    if (type.kind == ValueKind::ClassReference) {
+        return ScriptOptionalClassSlots;
+    }
+
     return type.kind == ValueKind::SoftObjectReference ? 3 : 1;
 }
 
-// null이 될 수 있는 값 형식(객체 참조·Soft)인지다. Result 결과로 쓸 수 없다(SparksBinding B14).
+// null이 될 수 있는 값 형식(객체 참조·Soft·클래스 참조)인지다. Result 결과로 쓸 수 없다
+// (SparksBinding B14).
 bool IsNullableKind(ValueKind kind) noexcept {
     return kind == ValueKind::ObjectReference || kind == ValueKind::WeakObjectReference ||
-           kind == ValueKind::SoftObjectReference;
+           kind == ValueKind::SoftObjectReference || kind == ValueKind::ClassReference;
 }
 
 uint8 BankOf(const ValueType& type) noexcept {
@@ -182,7 +190,8 @@ bool IsBufInner(const ValueType& element) noexcept {
 bool IsOptionalInner(const ValueType& element) noexcept {
     return element.kind != ValueKind::ObjectReference &&
            element.kind != ValueKind::WeakObjectReference &&
-           element.kind != ValueKind::SoftObjectReference && element.kind != ValueKind::Optional &&
+           element.kind != ValueKind::SoftObjectReference &&
+           element.kind != ValueKind::ClassReference && element.kind != ValueKind::Optional &&
            element.kind != ValueKind::Text && !IsTagValue(element) && LetterOf(element) != nullptr;
 }
 
@@ -197,6 +206,8 @@ const char* ElementLetter(const ValueType& type) noexcept {
     switch (type.kind) {
     case ValueKind::SoftObjectReference:
         return "zs2";
+    case ValueKind::ClassReference:
+        return "zs1"; // 원소 `Class<T>`는 이름 번호 하나다(23장 g4c1-D3)
     case ValueKind::WeakObjectReference:
     case ValueKind::ObjectReference:
         return "x"; // 객체 원소는 Ref 1(Registry 컨테이너 — 12절 EI2f6b)
@@ -378,7 +389,8 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       imageChildren_(allocator), imageStrings_(allocator), imageTexts_(allocator),
       imageBoxes_(allocator), eventBindings_(allocator), hostEvents_(allocator),
       literalProviders_(allocator), languageFunctions_(allocator), languageEvents_(allocator),
-      locPatterns_(allocator), locKeys_(allocator), locLiterals_(allocator) {
+      locPatterns_(allocator), locKeys_(allocator), locLiterals_(allocator), classNames_(allocator),
+      classNumbers_(allocator) {
 }
 
 void ScriptHost::BindRegistry(ObjectRegistry* registry,
@@ -2792,6 +2804,11 @@ bool ScriptHost::FromScalars(const ValueType& type, const uint64* slots, FieldVa
 
         out.guid = asset;
         out.string.Clear();
+    } else if (type.kind == ValueKind::ClassReference) {
+        // 최상위 `Class<T>?` [있음, 번호] → 클래스 TypeId(없음은 null — 23장 27.9절 g4c1-D3).
+        if (!ClassOfSlots(slots, static_cast<uint32>(SlotsOf(type)), "an engine value", out.guid)) {
+            return false;
+        }
     } else if (IsUnsignedKind(type.kind)) {
         out.unsignedInteger = slot;
     } else {
@@ -2849,6 +2866,12 @@ bool ScriptHost::ScalarsOf(const ValueType& type, const FieldValue& value,
             Log::Error(LogScriptHost,
                        "Engine enum value {Value} has no Sparks case (hidden or undeclared)",
                        value.signedInteger);
+            return false;
+        }
+    } else if (type.kind == ValueKind::ClassReference) {
+        // 클래스 TypeId → 최상위 `Class<T>?` [있음, 번호](23장 27.9절 g4c1-D3 — 처음 보는 클래스면
+        // 표에 더한다).
+        if (!ClassSlotsOf(value.guid, static_cast<uint32>(SlotsOf(type)), slots)) {
             return false;
         }
     } else if (IsUnsignedKind(type.kind)) {

@@ -2,7 +2,6 @@
 
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Localization/TextContext.h>
 
 namespace rocks::ui {
 
@@ -41,8 +40,6 @@ struct PanelContext {
     Allocator& allocator;
     // 셸 글꼴 셰이퍼다(글자 레이블·목록 행 — 셸 수명 동안 산다, 쥐어도 된다).
     SharedPtr<ui::TextShaper> shaper;
-    // 셸 표시 문자열 문맥이다(지역화 문구를 푼다 — 이 호출 동안만).
-    const TextContextSnapshot& texts;
     // 셸 에셋 세션이다(없을 수 있다 — 에셋 세션 없이 도는 셸). 패널보다 오래 산다(셸이 독
     // 영역·등록부·창 집합보다 먼저 만든다 — 22.4절 2).
     EditorAssetSession* assets = nullptr;

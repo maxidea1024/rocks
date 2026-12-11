@@ -215,8 +215,7 @@ PanelExtension MakeExtension(StringView id, StringView relativeTo, Counters& cou
 // 셸 패널 하나(Log)를 연 등록부 장면이다.
 struct ShellScene {
     explicit ShellScene(Allocator& allocator) noexcept
-        : texts(TextContextSnapshot::Source()),
-          area(SharedPtr<ui::DockManager>::TryMake(allocator, allocator)),
+        : area(SharedPtr<ui::DockManager>::TryMake(allocator, allocator)),
           shaper(MakePanelShaper(allocator)) {
     }
 
@@ -225,7 +224,7 @@ struct ShellScene {
             return false;
         }
 
-        auto made = UniquePtr<PanelRegistry>::TryMake(allocator, allocator, *area.Value(), texts,
+        auto made = UniquePtr<PanelRegistry>::TryMake(allocator, allocator, *area.Value(),
                                                       MakeLabels(allocator, shaper));
         if (!made) {
             return false;
@@ -243,7 +242,6 @@ struct ShellScene {
         return *area.Value();
     }
 
-    TextContextSnapshot texts;
     Result<SharedPtr<ui::DockManager>> area;
     SharedPtr<ui::TextShaper> shaper;
     Counters logCounters;
@@ -398,8 +396,7 @@ TEST(ShellExtensions_PanelTabHeaderFollowsTheHostLanguage) {
     auto area = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
     auto host = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
     REQUIRE(shaper && area && host);
-    PanelRegistry panels(allocator, *area.Value(), TextContextSnapshot::Source(),
-                         MakeLabels(allocator, shaper));
+    PanelRegistry panels(allocator, *area.Value(), MakeLabels(allocator, shaper));
     Counters counters;
     REQUIRE(panels.Register({.id = LogId,
                              .displayName = MakePanelName(),

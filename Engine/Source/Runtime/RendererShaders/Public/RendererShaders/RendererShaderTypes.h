@@ -109,6 +109,12 @@ ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
 // 굴절 적용 합성판 PS(28.4.1절 RS5c2, 원문 /Engine/Private/Distortion/DistortionApplyComposite.rsf
 // — 엔진 타입, View · DistortionApplyComposite, 1표본만)다.
 ROCKS_SHADER_TYPE_NAME(DistortionApplyCompositePixelType, "DistortionApplyCompositePixel");
+// 장면 색 복사 PS(28.7절 RS5f, 원문 /Engine/Private/Translucency/SceneColorCopy.rsf — 엔진 타입,
+// 두 렌더 경로)다. VS는 엔진 FullscreenTriangleVertex, 파라미터는 SceneColorCopy, 출력은 부호화
+// RGBA8 복사본이다. MSAA 판 SceneColorCopyMsaaPixel은 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(표본별
+// resolve — 픽셀 빈도라 요구 기능 없음), Forward+만, 파라미터 SceneColorCopyMsaa다.
+ROCKS_SHADER_TYPE_NAME(SceneColorCopyPixelType, "SceneColorCopyPixel");
+ROCKS_SHADER_TYPE_NAME(SceneColorCopyMsaaPixelType, "SceneColorCopyMsaaPixel");
 // deferred decal(30.5절 개정 136, 원문 /Engine/Private/Decal/): VS는 엔진 타입(정점 입력 없음 —
 // unit cube, Decal 상수), PS 넷은 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축 없음,
 // ShaderTypeDomainSpecific)이다. 파라미터는 메시 pass 넷 + Decal이다. PS는 경로·stage마다 하나다:

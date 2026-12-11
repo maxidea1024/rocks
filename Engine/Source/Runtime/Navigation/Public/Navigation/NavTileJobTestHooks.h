@@ -9,17 +9,24 @@ namespace rocks::navigation {
 // - beforeBuild: job 몸체가 짓기 전에 worker에서 부른다(시험이 풀 때까지 막는 gate). nullptr이면
 //   부르지 않는다.
 // - context: beforeBuild에 그대로 넘긴다.
-// - failSubmit: None이 아니면 Submit 대신 이 오류다(CapacityExceeded는 되밀기, 그 밖은 동기 경로).
+// - failSubmit: None이 아니면 Submit 대신 이 오류다(tile job은 CapacityExceeded면 되밀기, 그 밖은
+//   동기 경로. 비동기 경로 작업은 어떤 오류든 게임 스레드에서 그 자리에서 돈다 — 6.5절 NV6c).
 // - failCommit: None이 아니면 다시 지은 tile commit 대신 이 오류다(전체 다시 짓기 요청 경로 —
 //   5.5절 NV5d). 게임 스레드만 읽는다.
 // - maxRepathsPerTick: 0이 아니면 한 Tick 경로 관찰 다시 찾기 상한이다(6.4절 NV6b — 상한 넘김
 //   시험). 게임 스레드만 읽는다.
+// - beforeQuery: 비동기 경로 작업이 질의마다 중단 표지를 보기 전에 worker에서 부른다(6.5절 NV6c —
+//   시험 gate). context를 넘긴다.
+// - onQueryStop: 비동기 경로 작업에 중단 표지를 켠 뒤 기다리기 전에 게임 스레드에서 부른다(gate를
+//   연다). context를 넘긴다.
 struct NavTileJobTestHooks {
     void (*beforeBuild)(void* context) noexcept = nullptr;
     void* context = nullptr;
     ErrorCode failSubmit = ErrorCode::None;
     ErrorCode failCommit = ErrorCode::None;
     uint32 maxRepathsPerTick = 0;
+    void (*beforeQuery)(void* context) noexcept = nullptr;
+    void (*onQueryStop)(void* context) noexcept = nullptr;
 };
 
 // 시험 접점을 건다(nullptr이면 끈다). 게임 스레드에서 부르고 다음 Submit부터 쓴다 — job은 낼 때

@@ -57,9 +57,9 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 | ND28 | 모드·레벨 데이터 | link는 modifier다(`NavElementKind::Link`):<br>- `Static`: 시작 빌드에만 든다.<br>- `DynamicModifiersOnly`·`Dynamic`: 등록·바뀜·이동이 dirty 영역을 낸다. NV5d 고정 형상은 삼각형만 담고, 다시 짓는 tile은 link 표의 지금 link를 더한다.<br>저장 tile은 off-mesh 연결을 담을 수 있다. tile byte를 내보내는 모든 길(레벨 데이터 쓰기, `AppendTileBytes`)은 off-mesh 다각형 정점을 연결 원래 끝점으로 되돌려 쓴다(정규형 — 붙은 이웃과 관계없이 결정적) | UE와 같다. 정규형은 5장 tile 형식의 결정성 규칙(5.3절)과 증분 = 전체 byte 시험(NV4)을 지킨다 |
 | ND29 | 주인 | NV6a가 `NavLinkComponent`(PrimitiveComponent — `links` 배열)와 `NavLinkProxy`(Actor — 뿌리 `NavLinkComponent`)를 만든다. smart link(`NavLinkCustomComponent`)는 CR31이다 | World 통지가 Primitive 단위다. `NavModifierVolume`(NV3) 선례. CM16은 이 컴포넌트를 카탈로그 확인만 한다 |
 | ND30 | 경로 관찰 | 경로를 관찰 목록에 올리면, `OnTick`마다(모든 경로의 끝) 통로 다각형이 모두 살아 있는지 본다. Detour poly ref salt가 판정한다: tile을 바꾸면 그 tile ref가 죽는다. navmesh 빌드 번호가 다르면 모두 죽은 것이다.<br>- 죽은 것이 있으면 `Invalidated`를 알린다.<br>- 다시 찾기 질의가 있으면 같은 Tick에 다시 찾고 `Repathed`(성공·부분)나 `RepathFailed`를 알린다.<br>- `Repathed`면 새 통로로 관찰을 잇는다. 그 밖에는 관찰이 끝난다.<br>판·빌드 번호가 지난 확인과 같은 agent는 건너뛴다. 새 관찰은 첫 확인에서 판과 관계없이 본다.<br>tile 자리 키우기(`ResizeTilePool`)는 옛 tile ref를 `addTile`의 `lastRef`로 넘겨 자리와 salt를 그대로 둔다. 그래야 자리 키우기 뒤에도 ref 판정이 맞다(자리는 늘기만 하므로 옛 자리가 있다).<br>한 Tick 다시 찾기 상한은 `NavMaxRepathsPerTick`(1000 — UE)이다. 넘으면 Warning 뒤 나머지는 다음 Tick이다 | UE `InvalidateAffectedPaths`는 바뀐 tile 목록과 견준다. ref 생존은 같은 뜻이고 바뀐 tile 목록을 들고 다니지 않는다. 다시 찾기 시점은 차이 37 |
-| ND31 | 비동기 경로 찾기 | `FindPathAsync`는 질의(filter 복사)를 대기열에 넣고 id를 돌려준다:<br>- navigation `OnTick` 맨 처음(invoker tile 제거·commit보다 앞)에 진행 중 작업을 멈추고 기다린다: 중단 표지를 켜면 작업은 지금 질의만 끝내고 남은 질의를 대기열 앞으로 되돌린다(기다림 상한은 질의 하나). 끝난 결과는 요청 차례로 게임 스레드에서 delegate를 부른다.<br>- `OnTick`의 모든 경로의 끝에서 대기열 전체를 worker 작업 하나로 넘긴다(scheduler가 없으면 그 자리에서 다 돈다).<br>- navmesh 상태를 바꾸는 모든 함수 앞에서도 같은 멈춤·기다림을 한다(6.5절 목록).<br>- `AbortFindPathAsync`는 전달 전이면 빼거나 결과를 버린다(delegate를 부르지 않는다).<br>- EndPlay·Deinitialize는 남은 질의의 delegate를 부르지 않는다(Debug 로그로 수) | UE 구조(작업 하나·중단 표지·남은 질의 되돌리기·다음 navigation Tick 전달) |
+| ND31 | 비동기 경로 찾기 | `FindPathAsync`는 질의(filter 복사)를 대기열에 넣고 id를 돌려준다:<br>- navigation `OnTick` 맨 처음(invoker tile 제거·commit보다 앞)에 진행 중 작업을 멈추고 기다린다: 중단 표지를 켜면 작업은 지금 질의만 끝내고 남은 질의를 대기열 앞으로 되돌린다(기다림 상한은 질의 하나, 작업의 첫 질의는 중단 표지와 관계없이 끝낸다 — 개정 59). 끝난 결과는 요청 차례로 게임 스레드에서 delegate를 부른다.<br>- `OnTick`의 모든 경로의 끝에서 대기열 전체를 worker 작업 하나로 넘긴다(scheduler가 없으면 그 자리에서 다 돈다).<br>- navmesh 상태를 바꾸는 모든 함수 앞에서도 같은 멈춤·기다림을 한다(6.5절 목록).<br>- `AbortFindPathAsync`는 전달 전이면 빼거나 결과를 버린다(delegate를 부르지 않는다).<br>- EndPlay·Deinitialize는 남은 질의의 delegate를 부르지 않는다(Debug 로그로 수) | UE 구조(작업 하나·중단 표지·남은 질의 되돌리기·다음 navigation Tick 전달) |
 | ND32 | sliced 질의 | NV7로 옮긴다(crowd `dtPathQueue`와 같은 몫) | UE도 sliced 경로는 crowd 경로 대기열에서만 쓴다. 4.1절 단계 표를 바꾼다 |
-| ND33 | `RandomPointInNavigableRadius` | UE 알고리즘이다(6.1절). 난수는 인자 `RandomStream`이다(`RandomReachablePointInRadius`와 같다). 투영 범위는 (agent 기본 질의 범위 x, y, 높이 무제한 `NavUnlimitedQueryHeight`)다. 다각형 모으기는 할당하는 수집기로 다 모은다(상한 없음 — UE `GetPolysInBox`) | UE와 같다 |
+| ND33 | `RandomPointInNavigableRadius` | UE 알고리즘이다(6.1절). 난수는 인자 `RandomStream`이다(`RandomReachablePointInRadius`와 같다). 투영 범위는 (agent 기본 질의 범위 x, y, 높이 무제한 `NavUnlimitedQueryHeight`)다. 다각형 모으기는 할당하는 수집기로 다 모은다(상한 없음 — UE `GetPolysInBox`는 256) | UE 구조(차이 40·41) |
 
 ## 6.3 off-mesh link(NV6a)
 
@@ -153,8 +153,15 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - `NavMesh` 객체 교체(전체 빌드 결과, 첫 붙이기의 `CreateForLevelData`, `Rebuild`, 레벨 agent 초기화)
   - EndPlay·Deinitialize
   - 구현은 subsystem이 이 함수들을 부르는 자리를 한 helper(`StopAsyncQueries`) 뒤로 모으고, `OnTick`은 맨 처음에 부른다. area 표와 기본 filter는 `Initialize`에서만 바뀐다.
-- 전달 시점: scheduler가 없으면 요청 다음 `OnTick` 처음이다. scheduler가 있으면 그 `OnTick`이나 그 뒤다(작업이 끝내지 못한 질의는 되돌아간다 — UE와 같다).
+- 전달 시점: scheduler가 없거나 넘기지 못하면 요청 다음 `OnTick` 처음이다. scheduler가 있으면 그 `OnTick`이나 그 뒤다(작업이 끝내지 못한 질의는 되돌아간다 — UE와 같다). 작업마다 첫 질의는 끝내므로 멈춤이 매 Tick 와도 요청이 굶지 않는다(개정 59).
 - 시험 hook: 비동기 작업의 질의마다 gate(NV4 tile 작업 gate와 같은 꼴)로 진행 중 상태와 끝낸 수를 정한다.
+- 세부(개정 58):
+  - 형식(World 모듈): `NavPathRequestId`(`uint64`, 0은 무효), `NavPathRequestDelegate` = `Delegate<void(NavPathRequestId, NavPathResult&)>`(결과는 호출 동안 받는 쪽이 옮겨 가져도 된다).
+  - agent는 요청 때 고른다(동기와 같은 `SelectAgent` — Warning도 같다). 실행 때 그 agent navmesh가 없으면(EndPlay 뒤 등) 빈 navmesh 질의와 같은 Error다.
+  - 작업 몸체는 질의마다 시험 hook → 중단 표지 확인(첫 질의는 건너뜀) → 질의 차례다. 중단 표지를 켠 뒤 기다리기 앞에 게임 스레드 시험 hook을 부른다(`NavTileJobTestHooks::beforeQuery`·`onQueryStop` — gate가 중단을 보고 연다). 시작 전 작업도 회수하지 않고 기다린다(개정 59 — 회수하면 멈춤이 잦을 때 진전이 없다. UE `PostponeAsyncQueries`도 작업이 끝나기를 기다리고 첫 질의 뒤에 중단을 본다).
+  - 비동기 문맥은 넘기기 직전 게임 스레드가 만든다. 문맥을 못 만들거나 작업을 넘기지 못하면(할당 실패·scheduler 거절) 그 묶음을 그 자리에서 게임 스레드 문맥으로 돈다(Warning — world마다 한 번, 그 뒤는 Debug로 수. 결과와 전달 시점은 scheduler 없을 때와 같다). 시험 접점 `failSubmit`은 이 넘기기에도 쓴다(어떤 오류든 이 대체 경로).
+  - 전달 중 `AbortFindPathAsync`는 표지만 남긴다. 전달은 결과 차례가 아니라 요청 차례다. 전달 중 `FindPathAsync`는 그 Tick 끝에 넘긴다.
+  - `PendingPathRequestCount()`(공개 — 전달 전 요청 수)로 시험이 본다.
 
 ## 6.6 `RandomPointInNavigableRadius`(NV6d)
 
@@ -162,6 +169,14 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 - 알고리즘은 ND33이다. 난수 순서는 각도, u₁, u₂다. 대체 경로의 다각형 고르기는 `random`의 정수 범위다. 대체 경로의 거리는 3차원이다(UE `DistSquared`).
 - 결과 점은 반경 밖일 수 있다(첫 투영이 가장 가까운 다각형으로 옮긴다 — UE와 같다). 대체 경로의 점은 반경 안이다.
 - 찾지 못하면 NotFound다.
+- 세부(개정 60):
+  - 난수: `random.NextFloat01()` 셋을 각도(2π·u₀), u₁, u₂ 차례로 뽑는다(UE `FRand` 셋과 같은 차례). 계산은 double이고 후보 점의 높이는 `origin.z`다.
+  - 첫 투영은 `ProjectPoint`와 같은 Detour `findNearestPoly`(3차원으로 가장 가까운 다각형)다. 범위는 (agent `defaultQueryExtent` x, y, 높이 무제한)이고 높이 보정은 더하지 않는다(무제한이라 뜻이 없다). 투영 점이 후보에서 수평 범위 밖이면 버린다(`ProjectPoint`와 같은 마지막 확인 — UE는 `ProjectPoint`를 부른다). 투영 점이 원 밖이어도 그대로 돌려준다.
+  - 대체 경로: 중심 (origin.x, origin.y, 0)·반 크기 (r, r, 높이 무제한)의 상자와 겹치는 다각형을 Detour `queryPolygons` 수집기(`dtPolyQuery` — 할당하는 배열, 상한 없음)로 모은다. off-mesh 연결 다각형은 Detour가 넣지 않는다(UE의 "ground type만"과 같다). 남은 다각형이 있는 동안 `random.NextUInt32Below(수)`로 하나 골라 `closestPointOnPoly(origin)`이 3차원 거리² < r²(엄격)이면 그 점이다. 아니면 마지막 다각형과 바꿔 지운다(UE `RemoveAtSwap`과 같은 구조 — 난수 함수는 다르다: UE `RandHelper`는 `FRand() × N`을 자르고 Rocks는 32bit 거절 표본이라 같은 seed라도 고르는 차례는 UE와 다르다).
+  - 오류: 비유한 origin·비유한·음수 반경은 InvalidArgument, 빈 navmesh는 NotReady(Warning), 잘못된 filter는 InvalidArgument(Warning은 navmesh마다 한 번), 수집 배열 할당 실패는 OutOfMemory(Warning), 후보 다각형이 2^32개 이상이면 CapacityExceeded(Warning — 고르기 난수가 32bit 범위), 그 밖에 못 찾으면 NotFound다. 첫 투영에서 Detour가 실패 상태를 내면 대체 경로 없이 NotFound다(UE는 대체 경로로 가지만 Detour 실패는 비유한 인자뿐이라 대체 상자도 무효 — 결과가 같다, 개정 61). 반경 0은 대체 경로가 고르지 못하므로 첫 투영이 실패하면 NotFound다(UE와 같다).
+  - 반경 상한이 없다: 반경이 아주 크면 Detour `queryPolygons`가 tile 격자 (2r/tile)²칸을 돌고, tile 좌표가 int 범위를 넘으면 조용히 못 찾는다(UE Detour와 같다 — 주의만, 개정 61).
+  - 난수를 뽑는 횟수는 navmesh에 따라 다르다(오류 0번, 첫 투영 3번, 대체 경로는 고른 수만큼 더 — 공개 주석에 적는다).
+  - `NavigationSystem::RandomPointInNavigableRadius(origin, radius, random, agent = {}, filter = nullptr)` — agent 고르기와 navmesh 없음(NotReady)은 `RandomReachablePointInRadius`와 같다. 게임 스레드 질의 문맥을 쓴다.
 
 ## 6.7 단계
 
@@ -221,12 +236,18 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 비동기 문맥이 있는 상태에서 자리 키우기 뒤 비동기 질의가 맞는 결과를 낸다.
   - 진행 중 게임 스레드 동기 질의가 결과를 낸다.
   - 이른 return Tick에도 넘기고 전달한다.
+  - 넘기기 실패(시험 접점)는 게임 스레드에서 돌아 다음 Tick에 전달하고 Warning은 한 번이다. 실패가 풀리면 다시 worker로 넘긴다.
+  - agent 둘: 요청마다 고른 agent navmesh로 돌아 그 agent 동기 결과와 같다. 경계가 없어 navmesh가 비면 Error로 전달한다.
+  - 작업이 도는 동안 게임 스레드 동기 질의가 겹쳐도 두 쪽 결과가 같다(끝에 선 질의로 앞 질의가 끝났음을 안다).
   - 잘못된 인자는 Invalid로 전달한다. filter는 복사본을 쓴다(요청 뒤 원본을 바꿔도 결과가 같다).
 - **NV6d**:
   - 같은 난수 상태면 같은 점이다.
-  - 원 안 navmesh가 origin과 이어지지 않은 섬뿐인 배치에서 점이 섬에 나온다(Reachable은 NotFound).
+  - origin이 섬 사이 틈 위여도 섬 위 점이 나온다. 한 섬 위 origin에서 이어지지 않은 다른 섬 점도 고른다(Reachable은 이어진 섬만).
   - 첫 투영이 실패하는 장면(원 안이 모두 구멍이고 가장자리만 navmesh)에서 대체 경로가 반경 안 점을 낸다.
   - 반경 안에 navmesh가 없으면 NotFound다. 잘못된 인자.
+  - 대체 경로 시험은 같은 씨앗 난수로 첫 후보 점을 시험에서 다시 계산해, 그 점이 기본 수평 범위로 투영되지 않음을 먼저 단언한다(시간·운 없이 대체 경로를 탄다). 고른 점은 반경 안이고 navmesh 위이며 후보에서 기본 수평 범위보다 멀다(대체 경로 점은 다각형 변 위라 작은 범위 투영이 이웃 다각형 ref를 낼 수 있어 ref 같음은 첫 투영 점만 본다).
+  - 겹친 층: 후보 높이에 가까운 층 점이다(차이 40).
+  - filter: 모든 flag를 빼는 filter면 NotFound다(첫 투영과 대체 경로 모두 filter를 쓴다). `NavigationSystem` 경유 결과가 그 agent navmesh 결과와 같다.
 
 ## 6.9 UE와 다른 점(5.10절에서 이어짐)
 
@@ -236,6 +257,8 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 37. 다시 찾기는 상한 안이면 무효화와 같은 Tick이다. UE는 다음 navigation data Tick이다. 다시 찾기를 미루는 agent 접점(UE `INavAgentInterface::ShouldPostponePathUpdates`)은 아직 없다(따라가는 쪽 — CR39·CR31). 사건 이름: `Repathed` = UE `UpdatedDueToNavigationChanged`, `RepathFailed` = `RePathFailed`. 목표 이동 관찰(`GoalMoved`)은 CR39·CR31이다.
 38. 조용히 빠지는 link를 알린다(ND26). 모르는 area는 기본 area로 짓는다. UE는 모두 조용하고, 모르는 area link는 area·flags 0이라 쓸 수 없다.
 39. `RightToLeft`는 이름 뜻대로 `right` → `left`다. UE 5.8은 처리기 교환 뒤 `REVERSED` 표지도 넣고, UE Detour가 그 표지로 통과 방향을 다시 바꾼다(겹친 결과를 따르지 않는다).
+40. `ProjectPoint`와 `RandomPointInNavigableRadius`의 첫 투영은 3차원으로 가장 가까운 다각형(`findNearestPoly`)이다. UE `ProjectPointToNavMesh`는 `findNearestPoly2D`(수평 거리)다 — 높이 무제한 범위에서 층이 여럿이면 UE는 수평으로 가까운 다각형, Rocks는 후보 높이(`origin.z`)에 가까운 층을 고른다.
+41. `RandomPointInNavigableRadius` 대체 경로의 다각형 모으기에 상한이 없다. UE `GetPolysInBox`는 256개까지만 모은다(반경이 크면 일부 다각형만 후보다).
 
 ## 6.10 구현 반영
 
@@ -274,3 +297,24 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 확인은 두 단계다: 죽은 관찰을 모두 `Invalidated`로 모으고 다시 찾기 관찰은 대기 줄(`NavPathWatchList::repathQueue`, `NavPathWatch::repathPending`)에 넣은 뒤, 줄 앞에서부터 상한까지 다시 찾는다. 사건 배열과 대기 줄은 확인 앞에 자리를 잡는다.
   - `ResizeTilePool`은 지금 자리 수보다 작으면 InvalidArgument다(빈 자리 salt 복사가 새 navmesh 밖을 쓰지 않는다). Detour non-const `getTile`은 private라 const 판을 쓴다.
   - 미룸: 비동기 tile job 거두기 뒤 같은 Tick 확인 시험(NV6c gate 시험과 같이), 바뀐 tile만 보는 확인(지금은 판이 바뀌면 관찰마다 통로 전체 — 관찰 수천·매 Tick 장애물이면 잰다), 자리 키우기의 `addTile(lastRef)` free list 훑기(O(빈 자리 × tile) — `NavMaxTiles`에서 잰다). 모든 `FindPath` 결과가 통로를 담는다(UE `PathCorridor`와 같다).
+- NV6c(개정 58):
+  - 공개 형식: `NavPathRequestId`(`World/Navigation/NavPathRequestId.h`), `NavPathRequestDelegate`(`NavigationSystem.h`), `NavigationWorldSubsystem::PendingPathRequestCount`, 시험 접점 `NavTileJobTestHooks::beforeQuery`·`onQueryStop`.
+  - 질의 문맥 `navigation::NavQueryContext`(`Private/NavQueryContext.h`)가 Detour 질의·버퍼·질의 filter 자리를 묶는다. `NavMesh::State`는 게임 스레드 `context`와 비동기 `asyncContext`(첫 넘기기 때 만든다)를 쥐고, filter Warning 표지는 원자 값이다. `ResizeTilePool`은 새 Detour navmesh만 짓고 두 문맥을 같은 node 수로 다시 묶는다(할당 없음 — 실패하면 옛 navmesh로 되돌려 묶는다).
+  - 비동기 접점 `EnsureAsyncQueryContext`·`FindPathAsyncContext`(`Private/NavMeshAsyncQuery.h` — Detour 헤더 없음, 시험이 쓴다).
+  - 요청 목록(`Private/NavAsyncPathList.h`)은 id 오름차순이고 요청마다 단계(Queued·Running·Done)와 끝남 표지를 둔다. 작업은 요청 포인터와 navmesh 포인터 목록을 쥐고, 중단 뒤 끝낸 수(`completed`)로 단계를 정한다. 지우기는 작업이 없을 때만 한다.
+  - 멈춤 자리: `OnTick` 처음, `Rebuild`, `OnLevelAdopting`·`OnLevelRemoving`, EndPlay·Deinitialize. 그 밖의 navmesh 변경은 모두 `OnTick` 안이다.
+  - 시험 gate(`Tests/NavTileJobGate.h` `QueryGate`)는 허용 수까지 질의를 지나게 하고 그 뒤 질의는 중단 hook이 풀 때까지 세운다. 그래서 끝낸 질의 수가 시간과 관계없이 정해진다. 중단이 worker가 gate에 닿기 전에 와도 막히지 않도록 중단은 표지를 남기고, 기다리는 쪽과 중단 쪽 가운데 표지를 먼저 가져간 쪽만 풀기를 정한다(개정 59). `Allow`가 표지를 지운다.
+- NV6c 리뷰 반영(개정 59):
+  - 진전: 회수 없이 기다리고 작업의 첫 질의는 늘 끝낸다(위 6.5절). 서 있던 첫 질의는 멈춤을 부른 변경 전 navmesh로 끝나 다음 Tick에 전달된다 — 결과 경로의 빌드 번호는 옛 것이다(UE와 같다. 바뀐 navmesh를 따라가려면 `WatchPath`).
+  - 넘기기 실패 대체는 `failSubmit`으로 시험하고, 두 번째부터는 Debug로 수를 남긴다.
+  - EndPlay는 Tick·hook 안에서 Busy이므로 전달 delegate 안의 EndPlay 경로는 없다(전달 중 표지만 남기는 정리는 Deinitialize용으로 남긴다).
+  - 주의(미룸): `AgentNavMesh`는 바꿀 수 있는 참조를 돌려준다 — 바깥에서 navmesh를 직접 바꾸는 시험 접점은 멈춤 자리를 거치지 않으므로 진행 중 작업이 없을 때만 쓴다. 작업이 쥔 시험 hook 포인터는 작업이 끝날 때까지 살아 있어야 한다(시험 scope 차례). subsystem은 소멸 전에 Deinitialize가 작업을 멈추므로 작업이 남은 채 소멸하지 않는다(World 계약).
+  - 미룸: 자리 키우기 직후 World 수준 넘기기 시험(NavMesh 수준 시험이 문맥 다시 묶기를 본다).
+- NV6d(개정 60):
+  - `NavMesh`·`NavigationSystem`·`NavigationWorldSubsystem`에 `RandomPointInNavigableRadius`. 수집기는 `NavMeshQueries.cpp`의 `NavPolyRefCollector`(Navigation 할당기 배열).
+  - NV1 바로잡음: `ProjectPoint`가 결과 점이 범위 상자 밖이면 `NotFound`다(3.3절). 틈 위 점이 범위 밖 섬 가장자리로 투영되던 것을 시험에서 찾았다(Detour BV 질의 부정확 — 상자 밖 다각형을 낼 수 있다. 원인은 tile header 경계로 자른 질의 상자로 보이나 재지 않았다). 구멍 가운데 투영 시험은 `NotFound`로, 겹친 층 raycast 시험의 투영은 넓은 범위로 바꿨다.
+  - 시험은 `NavMeshQueryTests.cpp`(섬·첫 투영·대체 경로·겹친 층·오류·filter — 첫 후보를 시험이 같은 난수 차례로 계산해 seed를 고른다, 투영 안쪽 여유는 기본 agent 반경·cell 크기에서 계산)와 `NavSubsystem_TwoAgentsBuildDifferently`(고른 agent navmesh와 같은 결과)다.
+- NV6d 리뷰 반영(개정 61):
+  - `ProjectPoint`가 범위 밖 결과를 버릴 때 Debug 로그(UE는 visual log). 후보 2^32개 이상은 CapacityExceeded.
+  - 시험 한계: 첫 투영의 마지막 확인은 `ProjectPoint`와 같은 판정이고 그 판별은 `NavArea_NullModifierMakesHole`이 한다. 이 질의 시험만으로는 확인을 지워도 결과가 섬·조각 위라 구별되지 않는다.
+  - 미룸: 수집기 OutOfMemory 경로(할당 실패 주입 접점 없음), 32개 넘는 다각형·여러 tile 수집 단언, 일부 area만 빼는 filter 결과 단언.

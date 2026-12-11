@@ -491,7 +491,17 @@ internal static partial class SparksBinding
                 case "SoftObjectReference":
                     return "Soft<" + Target(reference, requireAsset: true) + ">" + (top ? "?" : "");
                 case "ClassReference":
-                    return Unsupported("a class reference (Class<T> is full-profile only and has no host yet)");
+                    {
+                        // 최상위는 `Class<T>?`(엔진 null이 없음), 타입 인자 안은 `Class<T>`다 — Soft와 같은 모양(B4 개정 12, ScriptRuntime
+                        // 23장 27.9절 g4c1-D2). T는 노출 object 클래스다(interface는 SL `Class<T>`의 T가 아니다).
+                        string target = Target(reference, requireAsset: false);
+                        if (schema.Find(reference ?? "").IsInterface)
+                        {
+                            return Unsupported("a class reference to an interface");
+                        }
+
+                        return "Class<" + target + ">" + (top ? "?" : "");
+                    }
                 default:
                     return Unsupported($"a {kind} value");
             }
@@ -541,9 +551,19 @@ internal static partial class SparksBinding
             case "Array":
                 return topLevel ? "Array<" + Element(field.ElementKind ?? "", field.Reference, top: false) + ">" : Unsupported("a nested container");
             case "Set":
-                // struct 원소·키는 리플렉션이 먼저 막는다(RMC2305) — 태그 집합은 TagSet이다.
+                // struct 원소·키는 리플렉션이 먼저 막는다(RMC2305) — 태그 집합은 TagSet이다. ClassRef 원소·키는 EI5g4d다.
+                if (field.ElementKind == "ClassReference")
+                {
+                    return Unsupported("a class reference set element (EI5g4d)");
+                }
+
                 return topLevel ? "Set<" + Element(field.ElementKind ?? "", field.Reference, top: false) + ">" : Unsupported("a nested container");
             case "Map":
+                if (field.KeyKind == "ClassReference")
+                {
+                    return Unsupported("a class reference map key (EI5g4d)");
+                }
+
                 return topLevel
                     ? "Map<" + Element(field.KeyKind ?? "", field.KeyReference, top: false) + ", " + Element(field.ElementKind ?? "", field.Reference, top: false) + ">"
                     : Unsupported("a nested container");

@@ -3,12 +3,14 @@
 
 #include "NavBoundsTiles.h"
 #include "NavCoordinates.h"
+#include "NavMeshAsyncQuery.h"
 #include "NavMeshState.h"
 #include "NavValidation.h"
 #include "NavigationLog.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Base/NumericLimits.h>
+#include <Platform/Atomics.h>
 #include <string.h>
 
 #include <DetourCommon.h>
@@ -23,11 +25,25 @@ constexpr double NavSamePointTolerance = 1.0e-4;
 // 임의 점 질의의 높이 무제한 범위다(UE GetRandomReachablePointInRadius — 높이를 보지 않는다).
 constexpr float NavUnlimitedQueryHeight = 1.0e30f;
 
-// 질의 범위(Recast 반 크기)다: 인자가 없으면 agent 기본 범위, 높이에 수직 보정을 더한다(3.1절).
-void QueryExtent(const NavMesh::State& state, const Optional<Vec3d>& extent, float* out) noexcept {
+// 질의 범위(월드 반 크기)다: 인자가 없으면 agent 기본 범위, 높이에 수직 보정을 더한다(3.1절 — UE
+// GetModifiedQueryExtent).
+Vec3d ModifiedQueryExtent(const NavMesh::State& state, const Optional<Vec3d>& extent) noexcept {
     Vec3d value = extent.HasValue() ? extent.Value() : state.agent.defaultQueryExtent;
     value.z += static_cast<double>(state.generation.verticalDeviationFromGroundCompensation);
-    navigation::ToRecastExtent(value, out);
+    return value;
+}
+
+// 질의 범위(Recast 반 크기)다.
+void QueryExtent(const NavMesh::State& state, const Optional<Vec3d>& extent, float* out) noexcept {
+    navigation::ToRecastExtent(ModifiedQueryExtent(state, extent), out);
+}
+
+// 투영 점이 범위 상자 안인지다(3.3절 — Detour BV 질의는 상자 밖 다각형을 낼 수 있어 UE
+// ProjectPointToNavMesh도 마지막에 이렇게 거른다).
+bool WithinQueryExtent(const Vec3d& projected, const Vec3d& point, const Vec3d& extent) noexcept {
+    const Vec3d delta = projected - point;
+    return math::Abs(delta.x) <= extent.x && math::Abs(delta.y) <= extent.y &&
+           math::Abs(delta.z) <= extent.z;
 }
 
 // Detour 질의 실패를 알린다(내부 오류 — 원인 Warning).
@@ -93,25 +109,27 @@ float NavRandom01() {
 
 // 질의 filter를 고른다(3.6절): null·덮어쓰기 없음은 기본 filter, 덮어쓰기는 질의 filter 자리에
 // 적용한다. 잘못된 filter는 nullptr이고 Warning은 navmesh마다 한 번이다.
-const navigation::NavDetourFilter*
-ResolveFilter(NavMesh::State& state, const NavQueryFilter* filter, const char* query) noexcept {
+// 덮어쓰기는 질의 문맥의 filter 자리에 적용한다(6.5절 — 문맥마다 따로).
+const navigation::NavDetourFilter* ResolveFilter(NavMesh::State& state,
+                                                 navigation::NavQueryContext& context,
+                                                 const NavQueryFilter* filter,
+                                                 const char* query) noexcept {
     if (filter == nullptr) {
         return &state.filter;
     }
 
     switch (navigation::ApplyQueryFilter(state.filter.Costs(), state.areas, *filter,
-                                         state.queryCosts)) {
+                                         context.queryCosts)) {
     case navigation::NavFilterResolution::Default:
         return &state.filter;
     case navigation::NavFilterResolution::Applied:
-        state.queryFilter.Assign(state.queryCosts);
-        return &state.queryFilter;
+        context.queryFilter.Assign(context.queryCosts);
+        return &context.queryFilter;
     case navigation::NavFilterResolution::Invalid:
         break;
     }
 
-    if (!state.filterWarningLogged) {
-        state.filterWarningLogged = true;
+    if (platform::AtomicExchange(&state.filterWarningLogged, 1u) == 0u) {
         Log::Warning(navigation::LogNavigation,
                      "Navmesh {Query} filter rejected: unknown area name or non-finite cost "
                      "override (logged once per navmesh)",
@@ -168,12 +186,12 @@ bool EdgeFacesUnloaded(const NavMesh::State& state, const dtMeshTile& tile, cons
 
 // 방금 끝난 경로 검색이 닿은 node(열림·닫힘 — node pool 안만) 다각형 가운데 미상주 tile로 이어지는
 // 바깥 변이 있는지다(5.7절). node가 모자라 끝난 검색은 경계 근처 다각형이 열린 채 남을 수 있다.
-bool SearchTouchesUnloaded(const NavMesh::State& state) noexcept {
+bool SearchTouchesUnloaded(const NavMesh::State& state, const dtNavMeshQuery& query) noexcept {
     if (state.unloadedTiles.IsEmpty()) {
         return false;
     }
 
-    const dtNodePool* pool = state.query->getNodePool();
+    const dtNodePool* pool = query.getNodePool();
     const int count = pool->getNodeCount();
     for (int index = 1; index <= count; ++index) {
         const dtNode* node = pool->getNodeAtIdx(static_cast<unsigned int>(index));
@@ -249,7 +267,12 @@ uint8 PathPointFlags(unsigned char detourFlags) noexcept {
 
 } // namespace
 
-NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
+namespace {
+
+// 경로 찾기 본문이다(3.2절). 문맥은 부르는 스레드의 것이다(게임 스레드 문맥이나 비동기 작업 문맥 —
+// 6.5절 NV6c). navState가 null이면 빈 navmesh다.
+NavPathResult FindPathIn(NavMesh::State* navState, navigation::NavQueryContext* queryContext,
+                         const NavPathQuery& query) noexcept {
     NavPathResult out(NavigationAllocator());
     if (!navigation::IsFiniteVector(query.start) || !navigation::IsFiniteVector(query.end) ||
         !(query.costLimit >= 0.0) ||
@@ -258,13 +281,21 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
         return out;
     }
 
-    if (!IsValid()) {
+    if (navState == nullptr) {
         EmptyNavMesh("FindPath");
         out.result = NavQueryResult::Error;
         return out;
     }
 
-    State& state = *state_;
+    if (queryContext == nullptr) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh FindPath has no async query context; the request fails");
+        out.result = NavQueryResult::Error;
+        return out;
+    }
+
+    NavMesh::State& state = *navState;
+    navigation::NavQueryContext& context = *queryContext;
     out.path.navMeshVersion = state.version;
     out.path.agentIndex = state.agentIndex;
     out.path.navMeshBuildSerial = state.buildSerial;
@@ -283,7 +314,8 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
         return out;
     }
 
-    const navigation::NavDetourFilter* filter = ResolveFilter(state, query.filter, "FindPath");
+    const navigation::NavDetourFilter* filter =
+        ResolveFilter(state, context, query.filter, "FindPath");
     if (filter == nullptr) {
         out.result = NavQueryResult::Invalid;
         return out;
@@ -299,7 +331,7 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     // 1. 시작점 투영. 없으면 Error·startNotNavigable.
     dtPolyRef startRef = 0;
     float startPoint[3];
-    dtStatus status = state.query->findNearestPoly(start, extent, filter, &startRef, startPoint);
+    dtStatus status = context.query->findNearestPoly(start, extent, filter, &startRef, startPoint);
     if (dtStatusFailed(status)) {
         DetourQueryFailed("FindPath start projection", status);
         out.result = NavQueryResult::Error;
@@ -319,7 +351,7 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     //    Rocks.patch ND4).
     dtPolyRef endRef = 0;
     float endPoint[3];
-    status = state.query->findNearestPoly(end, extent, filter, &endRef, endPoint);
+    status = context.query->findNearestPoly(end, extent, filter, &endRef, endPoint);
     if (dtStatusFailed(status)) {
         DetourQueryFailed("FindPath end projection", status);
         out.result = NavQueryResult::Error;
@@ -345,10 +377,10 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     // heuristic 배율은 filter의 가장 낮은 이동 비용 이력을 곱한다(UE getModifiedHeuristicScale).
     int corridorCount = 0;
     float corridorCost = 0.0f;
-    status = state.query->findPath(startRef, endRef, startPoint, endPoint,
-                                   filter->HeuristicScale(state.generation.heuristicScale),
-                                   costLimit, filter, state.corridor.Data(), &corridorCount,
-                                   static_cast<int>(state.corridor.Size()), &corridorCost);
+    status = context.query->findPath(startRef, endRef, startPoint, endPoint,
+                                     filter->HeuristicScale(state.generation.heuristicScale),
+                                     costLimit, filter, context.corridor.Data(), &corridorCount,
+                                     static_cast<int>(context.corridor.Size()), &corridorCost);
     if (dtStatusFailed(status) || corridorCount == 0) {
         DetourQueryFailed("FindPath search", status);
         out.result = NavQueryResult::Error;
@@ -361,7 +393,7 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     out.path.partial = out.partial;
     // 부분 경로면 검색이 미상주 tile 경계에 막혔는지 본다(5.7절 — 실패·부분 경로일 때만 비용).
     if (out.partial && !out.needsStreaming) {
-        out.needsStreaming = SearchTouchesUnloaded(state);
+        out.needsStreaming = SearchTouchesUnloaded(state, *context.query);
     }
 
     if (out.partial && !query.allowPartialPaths) {
@@ -374,10 +406,10 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     float pathEnd[3];
     dtVcopy(pathEnd, endPoint);
     if (out.partial) {
-        const dtPolyRef last = state.corridor[static_cast<usize>(corridorCount - 1)];
+        const dtPolyRef last = context.corridor[static_cast<usize>(corridorCount - 1)];
         status = corridorCount == 1
-                     ? state.query->closestPointOnPolyBoundary(last, endPoint, pathEnd)
-                     : state.query->closestPointOnPoly(last, endPoint, pathEnd, nullptr);
+                     ? context.query->closestPointOnPolyBoundary(last, endPoint, pathEnd)
+                     : context.query->closestPointOnPoly(last, endPoint, pathEnd, nullptr);
         if (dtStatusFailed(status)) {
             DetourQueryFailed("FindPath partial end", status);
             out.result = NavQueryResult::Error;
@@ -386,10 +418,10 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     }
 
     int pointCount = 0;
-    status = state.query->findStraightPath(
-        startPoint, pathEnd, state.corridor.Data(), corridorCount, state.straightPoints.Data(),
-        state.straightFlags.Data(), state.straightRefs.Data(), &pointCount,
-        static_cast<int>(state.straightRefs.Size()));
+    status = context.query->findStraightPath(
+        startPoint, pathEnd, context.corridor.Data(), corridorCount, context.straightPoints.Data(),
+        context.straightFlags.Data(), context.straightRefs.Data(), &pointCount,
+        static_cast<int>(context.straightRefs.Size()));
     if (dtStatusFailed(status) || pointCount == 0) {
         DetourQueryFailed("FindPath string pulling", status);
         out.result = NavQueryResult::Error;
@@ -399,7 +431,7 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     out.truncated = out.truncated || dtStatusDetail(status, DT_BUFFER_TOO_SMALL);
     if (!out.path.points.TryReserve(static_cast<usize>(pointCount)) ||
         !out.path.corridor.TryAppend(
-            Span<const NavPolyRef>(state.corridor.Data(), static_cast<usize>(corridorCount)))) {
+            Span<const NavPolyRef>(context.corridor.Data(), static_cast<usize>(corridorCount)))) {
         Log::Warning(navigation::LogNavigation, "Navmesh FindPath ran out of memory");
         out.result = NavQueryResult::Error;
         return out;
@@ -408,8 +440,8 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     for (int i = 0; i < pointCount; ++i) {
         const usize index = static_cast<usize>(i);
         (void)out.path.points.TryPushBack(NavPathPoint{
-            navigation::FromRecastPoint(&state.straightPoints[index * 3], state.origin),
-            state.straightRefs[index], PathPointFlags(state.straightFlags[index])});
+            navigation::FromRecastPoint(&context.straightPoints[index * 3], state.origin),
+            context.straightRefs[index], PathPointFlags(context.straightFlags[index])});
     }
 
     // 경로 비용(3.2절): A* 누적 filter 비용(끝 node — 부분 경로는 가장 가까운 node). corridor가
@@ -437,6 +469,37 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     return out;
 }
 
+} // namespace
+
+NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
+    State* const state = state_.Get();
+    return FindPathIn(state, state != nullptr ? &state->context : nullptr, query);
+}
+
+namespace navigation {
+
+bool EnsureAsyncQueryContext(NavMesh& navMesh) noexcept {
+    NavMesh::State* const state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->asyncContext) {
+        return true;
+    }
+
+    auto made = UniquePtr<NavQueryContext>::TryMake(NavigationAllocator());
+    if (!made || !made.Value()->Initialize(state->mesh, state->generation.maxSearchNodes)) {
+        return false;
+    }
+
+    state->asyncContext = Move(made.Value());
+    return true;
+}
+
+NavPathResult FindPathAsyncContext(NavMesh& navMesh, const NavPathQuery& query) noexcept {
+    NavMesh::State* const state = NavMeshInternal::MutableStateOf(navMesh);
+    return FindPathIn(state, state != nullptr ? state->asyncContext.Get() : nullptr, query);
+}
+
+} // namespace navigation
+
 Result<NavLocation> NavMesh::ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent,
                                           const NavQueryFilter* queryFilter) noexcept {
     if (!navigation::IsFiniteVector(point) ||
@@ -450,7 +513,8 @@ Result<NavLocation> NavMesh::ProjectPoint(const Vec3d& point, const Optional<Vec
     }
 
     State& state = *state_;
-    const navigation::NavDetourFilter* filter = ResolveFilter(state, queryFilter, "ProjectPoint");
+    const navigation::NavDetourFilter* filter =
+        ResolveFilter(state, state.context, queryFilter, "ProjectPoint");
     if (filter == nullptr) {
         return Result<NavLocation>::Failure(ErrorCode::InvalidArgument);
     }
@@ -462,18 +526,26 @@ Result<NavLocation> NavMesh::ProjectPoint(const Vec3d& point, const Optional<Vec
     dtPolyRef ref = 0;
     float nearest[3];
     const dtStatus status =
-        state.query->findNearestPoly(center, queryExtent, filter, &ref, nearest);
+        state.context.query->findNearestPoly(center, queryExtent, filter, &ref, nearest);
     if (dtStatusFailed(status)) {
         DetourQueryFailed("ProjectPoint", status);
         return Result<NavLocation>::Failure(ErrorCode::NotFound);
     }
 
+    const Vec3d projected = navigation::FromRecastPoint(nearest, state.origin);
     if (ref == 0) {
         return Result<NavLocation>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<NavLocation>::Success(
-        NavLocation{navigation::FromRecastPoint(nearest, state.origin), ref});
+    if (!WithinQueryExtent(projected, point, ModifiedQueryExtent(state, extent))) {
+        // UE는 같은 자리에서 visual log를 남긴다(진단용 — 결과는 찾지 못함).
+        Log::Debug(navigation::LogNavigation,
+                   "Navmesh ProjectPoint dropped a result outside the query box ({X}, {Y}, {Z})",
+                   projected.x, projected.y, projected.z);
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<NavLocation>::Success(NavLocation{projected, ref});
 }
 
 NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
@@ -491,7 +563,8 @@ NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
     }
 
     State& state = *state_;
-    const navigation::NavDetourFilter* filter = ResolveFilter(state, queryFilter, "Raycast");
+    const navigation::NavDetourFilter* filter =
+        ResolveFilter(state, state.context, queryFilter, "Raycast");
     if (filter == nullptr) {
         out.result = NavQueryResult::Invalid;
         return out;
@@ -504,8 +577,8 @@ NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
     navigation::ToRecastPoint(start, state.origin, from);
     navigation::ToRecastPoint(end, state.origin, to);
 
-    NavContainingPolyQuery containing(*state.query, from, extent[1]);
-    dtStatus status = state.query->queryPolygons(from, extent, filter, &containing);
+    NavContainingPolyQuery containing(*state.context.query, from, extent[1]);
+    dtStatus status = state.context.query->queryPolygons(from, extent, filter, &containing);
     if (dtStatusFailed(status)) {
         DetourQueryFailed("Raycast start search", status);
         out.result = NavQueryResult::Error;
@@ -524,9 +597,9 @@ NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
     float hitTime = 0.0f;
     float hitNormal[3];
     int visited = 0;
-    status = state.query->raycast(containing.Best(), from, to, filter, &hitTime, hitNormal,
-                                  state.corridor.Data(), &visited,
-                                  static_cast<int>(state.corridor.Size()));
+    status = state.context.query->raycast(containing.Best(), from, to, filter, &hitTime, hitNormal,
+                                          state.context.corridor.Data(), &visited,
+                                          static_cast<int>(state.context.corridor.Size()));
     if (dtStatusFailed(status)) {
         DetourQueryFailed("Raycast", status);
         out.result = NavQueryResult::Error;
@@ -543,15 +616,15 @@ NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
 
     const bool walkedAll = !dtStatusDetail(status, DT_BUFFER_TOO_SMALL);
     if (walkedAll) {
-        out.hitPoly =
-            visited > 0 ? state.corridor[static_cast<usize>(visited - 1)] : containing.Best();
+        out.hitPoly = visited > 0 ? state.context.corridor[static_cast<usize>(visited - 1)]
+                                  : containing.Best();
     } else {
         // 지난 다각형이 buffer에 다 담기지 않았으면 마지막 칸은 멈춘 다각형이 아니므로 멈춘 점을
         // 품는 다각형을 다시 찾는다.
         float stop[3];
         navigation::ToRecastPoint(out.hitLocation, state.origin, stop);
-        NavContainingPolyQuery stopped(*state.query, stop, extent[1]);
-        status = state.query->queryPolygons(stop, extent, filter, &stopped);
+        NavContainingPolyQuery stopped(*state.context.query, stop, extent[1]);
+        status = state.context.query->queryPolygons(stop, extent, filter, &stopped);
         if (dtStatusFailed(status)) {
             DetourQueryFailed("Raycast stop search", status);
             out.result = NavQueryResult::Error;
@@ -584,7 +657,7 @@ NavMesh::RandomReachablePointInRadius(const Vec3d& origin, double radius, Random
 
     State& state = *state_;
     const navigation::NavDetourFilter* filter =
-        ResolveFilter(state, queryFilter, "RandomReachablePointInRadius");
+        ResolveFilter(state, state.context, queryFilter, "RandomReachablePointInRadius");
     if (filter == nullptr) {
         return Result<NavLocation>::Failure(ErrorCode::InvalidArgument);
     }
@@ -596,7 +669,8 @@ NavMesh::RandomReachablePointInRadius(const Vec3d& origin, double radius, Random
     navigation::ToRecastPoint(origin, state.origin, center);
     dtPolyRef originRef = 0;
     float projected[3];
-    dtStatus status = state.query->findNearestPoly(center, extent, filter, &originRef, projected);
+    dtStatus status =
+        state.context.query->findNearestPoly(center, extent, filter, &originRef, projected);
     if (dtStatusFailed(status)) {
         DetourQueryFailed("RandomReachablePointInRadius start search", status);
         return Result<NavLocation>::Failure(ErrorCode::NotFound);
@@ -610,8 +684,8 @@ NavMesh::RandomReachablePointInRadius(const Vec3d& origin, double radius, Random
     t_navRandom = &random;
     dtPolyRef randomRef = 0;
     float point[3];
-    status = state.query->findRandomPointAroundCircle(originRef, center, static_cast<float>(radius),
-                                                      filter, NavRandom01, &randomRef, point);
+    status = state.context.query->findRandomPointAroundCircle(
+        originRef, center, static_cast<float>(radius), filter, NavRandom01, &randomRef, point);
     t_navRandom = previous;
     if (dtStatusFailed(status)) {
         DetourQueryFailed("RandomReachablePointInRadius", status);
@@ -624,6 +698,129 @@ NavMesh::RandomReachablePointInRadius(const Vec3d& origin, double radius, Random
 
     return Result<NavLocation>::Success(
         NavLocation{navigation::FromRecastPoint(point, state.origin), randomRef});
+}
+
+namespace {
+
+// 상자와 겹치는 다각형을 모두 모은다(6.6절 — UE GetPolysInBox, 상한 없음). 할당 실패는 표지로
+// 남기고 더 모으지 않는다.
+class NavPolyRefCollector final : public dtPolyQuery {
+public:
+    explicit NavPolyRefCollector(Array<dtPolyRef>& refs) noexcept : refs_(refs) {
+    }
+
+    void process(const dtMeshTile*, dtPoly**, dtPolyRef* refs, int count) override {
+        if (outOfMemory_ ||
+            !refs_.TryAppend(Span<const dtPolyRef>(refs, static_cast<usize>(count)))) {
+            outOfMemory_ = true;
+        }
+    }
+
+    bool OutOfMemory() const noexcept {
+        return outOfMemory_;
+    }
+
+private:
+    Array<dtPolyRef>& refs_;
+    bool outOfMemory_ = false;
+};
+
+} // namespace
+
+Result<NavLocation>
+NavMesh::RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
+                                      const NavQueryFilter* queryFilter) noexcept {
+    if (!navigation::IsFiniteVector(origin) || !math::IsFinite(radius) || radius < 0.0) {
+        return Result<NavLocation>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!IsValid()) {
+        EmptyNavMesh("RandomPointInNavigableRadius");
+        return Result<NavLocation>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    const navigation::NavDetourFilter* filter =
+        ResolveFilter(state, state.context, queryFilter, "RandomPointInNavigableRadius");
+    if (filter == nullptr) {
+        return Result<NavLocation>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원 안 임의 점(UE와 같은 난수 차례 — 각도, u1, u2)을 높이 무제한 범위로 투영한다.
+    const double angle = math::TwoPi<double> * static_cast<double>(random.NextFloat01());
+    const double sum =
+        static_cast<double>(random.NextFloat01()) + static_cast<double>(random.NextFloat01());
+    const double distance = radius * (sum > 1.0 ? 2.0 - sum : sum);
+    const Vec3d candidate(origin.x + math::Cos(angle) * distance,
+                          origin.y + math::Sin(angle) * distance, origin.z);
+    float extent[3];
+    navigation::ToRecastExtent(state.agent.defaultQueryExtent, extent);
+    extent[1] = NavUnlimitedQueryHeight;
+    float center[3];
+    navigation::ToRecastPoint(candidate, state.origin, center);
+    dtPolyRef ref = 0;
+    float projected[3];
+    dtStatus status = state.context.query->findNearestPoly(center, extent, filter, &ref, projected);
+    if (dtStatusFailed(status)) {
+        DetourQueryFailed("RandomPointInNavigableRadius projection", status);
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    // 투영 점은 범위 상자(높이 무제한) 안이어야 한다(ProjectPoint와 같은 마지막 확인).
+    const Vec3d onMesh = navigation::FromRecastPoint(projected, state.origin);
+    if (ref != 0 && math::Abs(onMesh.x - candidate.x) <= state.agent.defaultQueryExtent.x &&
+        math::Abs(onMesh.y - candidate.y) <= state.agent.defaultQueryExtent.y) {
+        return Result<NavLocation>::Success(NavLocation{onMesh, ref});
+    }
+
+    // 대체 경로: 반경 상자(높이 무제한)의 다각형을 무작위로 보며 origin에 가장 가까운 점이 반경
+    // 안인 첫 다각형을 고른다(못 고른 다각형은 마지막과 바꿔 지운다 — UE RemoveAtSwap).
+    Array<dtPolyRef> refs(NavigationAllocator());
+    NavPolyRefCollector collector(refs);
+    navigation::ToRecastExtent(Vec3d(radius, radius, 0.0), extent);
+    extent[1] = NavUnlimitedQueryHeight;
+    navigation::ToRecastPoint(Vec3d(origin.x, origin.y, 0.0), state.origin, center);
+    status = state.context.query->queryPolygons(center, extent, filter, &collector);
+    if (collector.OutOfMemory()) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh RandomPointInNavigableRadius failed: out of memory collecting "
+                     "polygons");
+        return Result<NavLocation>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (dtStatusFailed(status)) {
+        DetourQueryFailed("RandomPointInNavigableRadius polygon search", status);
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    // 고르기 난수는 32bit 범위다(넘으면 고르기가 치우치므로 크게 실패한다).
+    if (refs.Size() > static_cast<usize>(NumericLimits<uint32>::Max())) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh RandomPointInNavigableRadius failed: {Count} candidate polygons "
+                     "exceed the 32-bit selection range",
+                     refs.Size());
+        return Result<NavLocation>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    float originPoint[3];
+    navigation::ToRecastPoint(origin, state.origin, originPoint);
+    const double radiusSquared = radius * radius;
+    while (!refs.IsEmpty()) {
+        const usize index = random.NextUInt32Below(static_cast<uint32>(refs.Size()));
+        float closest[3];
+        if (dtStatusSucceed(state.context.query->closestPointOnPoly(refs[index], originPoint,
+                                                                    closest, nullptr))) {
+            const Vec3d point = navigation::FromRecastPoint(closest, state.origin);
+            if ((point - origin).LengthSquared() < radiusSquared) {
+                return Result<NavLocation>::Success(NavLocation{point, refs[index]});
+            }
+        }
+
+        refs[index] = refs[refs.Size() - 1];
+        (void)refs.TryRemoveAt(refs.Size() - 1, 1);
+    }
+
+    return Result<NavLocation>::Failure(ErrorCode::NotFound);
 }
 
 } // namespace rocks

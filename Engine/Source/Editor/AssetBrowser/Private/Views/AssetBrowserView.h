@@ -9,7 +9,6 @@
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
-#include <Localization/TextContext.h>
 #include <UiCore/Element.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Controls/TextCommitReason.h>
@@ -95,10 +94,10 @@ public:
     // 메뉴 채우기 문맥 객체 형식 표지다(MenuFillContext::Find<AssetBrowserView>).
     static constexpr StringView MenuContextName = "AssetBrowserView";
 
-    // texts는 문구를 푸는 셸 문맥이다(사본을 쥔다 — 경로 막대처럼 글자를 받는 부품용).
+    // 경로 막대처럼 글자를 받는 부품용 문구는 이 보기가 붙은 창의 언어로 푼다(창 언어가 바뀌면
+    // 다시 푼다 — Docs/Design/Localization 9.2d절 LZ2d3).
     AssetBrowserView(Allocator& allocator, EditorAssetSession& session, ShellAssetEvents& events,
-                     TypeRegistry* types, SharedPtr<ui::TextShaper> shaper,
-                     const TextContextSnapshot& texts) noexcept;
+                     TypeRegistry* types, SharedPtr<ui::TextShaper> shaper) noexcept;
     ~AssetBrowserView() noexcept override;
 
     // 에셋 두 번 누르기가 쓰는 여는 쪽 등록부다(24.5절 세부 9 — 셸 PanelContext::openers, 이
@@ -265,7 +264,15 @@ public:
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
 
+protected:
+    // 창 언어가 바뀌었거나 처음 측정된다: 글자를 받는 부품용 문구를 다시 풀고, 바뀌었으면 경로
+    // 막대와 목록을 새로 고친다.
+    void ApplyTextContext(const ui::UiHostServices& host) noexcept override;
+
 private:
+    // 글자를 받는 부품용 문구를 붙은 창의 언어로 푼다(트리 밖이면 원문 — ResolveDisplayText).
+    // 해석 실패는 Error 로그와 원문 패턴이고 할당 실패만 오류다. 글자가 바뀌었으면 changed.
+    Result<void> ResolveLabels(bool& changed) noexcept;
     Result<void> BuildActions() noexcept;
     // 범위 명령 목록을 만들어 Generic Rename·Duplicate·Delete·Undo·Redo를 매핑한다(Initialize —
     // 26.5절 4).
@@ -368,8 +375,7 @@ private:
     AssetOpenRegistry* openers_ = nullptr;
     ShellAssetBrowsing* browsing_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
-    TextContextSnapshot texts_;
-    // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(Initialize가 texts_로 푼다).
+    // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(ResolveLabels — 붙은 창의 언어).
     String allLabel_;
     String gameRootLabel_;
     String engineRootLabel_;

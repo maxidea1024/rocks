@@ -13,12 +13,22 @@
 #include <EditorShellApi/EditorShell.h>
 #include <ToolFontSet/ToolFontSet.h>
 
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
 namespace rocks::editor {
 
 // EditorFramework 모듈의 수명 객체이자 셸 구현이다(Docs/Design/RocksStrata 16.2·16.3절).
 class EditorFrameworkModule final : public EditorShell {
 public:
     EditorFrameworkModule() noexcept;
+
+    // 자동 저장 설정(Editor branch Loading & Saving 절 — Docs/Design/RocksStrata 32장 STD140)을
+    // 등록한다(HostSettings가 모듈 표 순서로 부른다 — 셸이 자동 저장을 소유한다).
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept;
 
     // 셸 명령 셋(Strata.Generic·Strata.MainFrame)을 올린다(기능 모듈 Startup보다 먼저 — 26장
     // 26.5절 1).

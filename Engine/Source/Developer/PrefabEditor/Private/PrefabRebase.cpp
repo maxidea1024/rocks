@@ -8,6 +8,7 @@
 #include <PrefabEditor/PrefabRebase.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
+#include "PrefabApplyPlanInternal.h"
 #include "PrefabInPlaceUpdate.h"
 #include "PrefabInstanceRespawn.h"
 
@@ -35,16 +36,15 @@ bool IsSessionInstance(Span<PrefabEditSession* const> sessions, PrefabInstanceId
 // record가 쓰는 asset 원형의 지금 해석 키다(공급 resolve — 키 메모가 바뀐 기준·중첩을 알아챈다,
 // 15.13절). 실패는 여기서 한 번 Error 로그다. 게임 형태 공급(상주 lease)은 편집 World 전파가 쓸 수
 // 없어 Unsupported다(lease 수명을 추적 항목이 따르지 않는다 — 편집기 공급은 lease를 주지 않는다).
-Result<ContentHash> CurrentKey(PrefabLevelPlacements& placements,
+Result<ContentHash> CurrentKey(const PrefabPlacementArchetypes& archetypes,
                                const PrefabInstanceRecord& record, AssetId asset,
                                AssetDiagnostic* failure) noexcept {
-    const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
     auto source = archetypes.resolve(asset, failure, archetypes.user);
     if (!source) {
         Log::Error(
             LogPrefabRebase,
-            "Prefab {Prefab} instance {Instance} could not be rebased: prefab {Source} could "
-            "not be resolved: {Error}",
+            "Prefab {Prefab} instance {Instance} could not be compared with its current archetype: "
+            "prefab {Source} could not be resolved: {Error}",
             record.asset.value, record.instanceGuid, asset.value, ErrorCodeName(source.Error()));
         return Result<ContentHash>::Failure(source.Error());
     }
@@ -52,16 +52,17 @@ Result<ContentHash> CurrentKey(PrefabLevelPlacements& placements,
     const PrefabArchetype* archetype = source.Value().archetype.Get();
     if (archetype == nullptr || archetype->Asset() != asset) {
         Log::Error(LogPrefabRebase,
-                   "Prefab {Prefab} instance {Instance} could not be rebased: prefab {Source} was "
-                   "supplied no archetype or another asset's archetype",
+                   "Prefab {Prefab} instance {Instance} could not be compared with its current "
+                   "archetype: prefab {Source} was supplied no archetype or another asset's "
+                   "archetype",
                    record.asset.value, record.instanceGuid, asset.value);
         return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
     }
 
     if (source.Value().lease.IsValid()) {
         Log::Error(LogPrefabRebase,
-                   "Prefab {Prefab} instance {Instance} could not be rebased: the archetype supply "
-                   "of prefab {Source} is resident (leased)",
+                   "Prefab {Prefab} instance {Instance} could not be compared with its current "
+                   "archetype: the archetype supply of prefab {Source} is resident (leased)",
                    record.asset.value, record.instanceGuid, asset.value);
         return Result<ContentHash>::Failure(ErrorCode::Unsupported);
     }
@@ -74,28 +75,8 @@ Result<ContentHash> CurrentKey(PrefabLevelPlacements& placements,
 // Error 로그와 그 오류다.
 Result<bool> Changed(PrefabLevelPlacements& placements, const PrefabInstanceRecord& record,
                      AssetDiagnostic* failure) noexcept {
-    auto base = CurrentKey(placements, record, record.asset, failure);
-    if (!base) {
-        return Result<bool>::Failure(base.Error());
-    }
-
-    if (base.Value() != record.resolvedRevision) {
-        return Result<bool>::Success(true);
-    }
-
-    for (const PrefabLayeredNested& layer : record.archetype->LayeredNested()) {
-        auto key = CurrentKey(placements, record, layer.prefab, failure);
-        if (!key) {
-            return Result<bool>::Failure(key.Error());
-        }
-
-        if (layer.archetype.Get() == nullptr ||
-            key.Value() != layer.archetype->ResolvedRevision()) {
-            return Result<bool>::Success(true);
-        }
-    }
-
-    return Result<bool>::Success(false);
+    return prefab_editor_detail::PrefabInstanceArchetypeChanged(placements.Archetypes(), record,
+                                                                failure);
 }
 
 // 다음 기준 원형이 흡수하는 추가 중첩 층 G를 out에 담는다(Docs/Design/Prefab/19-Pf7c2Apply.ko.md
@@ -716,6 +697,37 @@ const PrefabInstanceRecord* FindLevelTarget(PrefabPlacementSync& sync,
 }
 
 } // namespace
+
+namespace prefab_editor_detail {
+
+Result<bool> PrefabInstanceArchetypeChanged(const PrefabPlacementArchetypes& archetypes,
+                                            const PrefabInstanceRecord& record,
+                                            AssetDiagnostic* failure) noexcept {
+    auto base = CurrentKey(archetypes, record, record.asset, failure);
+    if (!base) {
+        return Result<bool>::Failure(base.Error());
+    }
+
+    if (base.Value() != record.resolvedRevision) {
+        return Result<bool>::Success(true);
+    }
+
+    for (const PrefabLayeredNested& layer : record.archetype->LayeredNested()) {
+        auto key = CurrentKey(archetypes, record, layer.prefab, failure);
+        if (!key) {
+            return Result<bool>::Failure(key.Error());
+        }
+
+        if (layer.archetype.Get() == nullptr ||
+            key.Value() != layer.archetype->ResolvedRevision()) {
+            return Result<bool>::Success(true);
+        }
+    }
+
+    return Result<bool>::Success(false);
+}
+
+} // namespace prefab_editor_detail
 
 Result<void> RebasePrefabInstance(PrefabPlacementSync& sync,
                                   Span<PrefabEditSession* const> sessions,
