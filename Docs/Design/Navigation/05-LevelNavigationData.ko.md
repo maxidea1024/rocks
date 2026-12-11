@@ -369,4 +369,4 @@ World는 형식을 모르고 byte만 넘긴다.
   - `NavPathResult::needsStreaming`·`NavRaycastResult::needsStreaming`(World). 미상주 집합은 `NavMesh::State::unloadedTiles`로 옮겼고(subsystem 붙이기·떼기가 고친다), `TileKeyOf`·`TileOfKey`는 `NavBoundsTiles.h`로 옮겼다.
   - 질의(`NavMeshQueries.cpp`): `PointTileUnloaded`(calcTileLoc), `EdgeFacesUnloaded`(link 없는 바깥 변·쪽 표·쪽 8 이상 무시), `SearchTouchesUnloaded`(열림·닫힘 node, 지면 다각형), `ExitFacesUnloaded`(segMax). 집합이 비면 바로 거짓이라 데이터 없는 World는 비용이 없다.
   - 교차검증 반영: 쪽 0xff 거르기, 집합 수명 서술(EndPlay는 그대로), 열린 node도 봄, buffer 모자란 raycast는 보지 않음, 쪽 표·축 경고·거짓 양성 종류.
-  - 시험: `NavLevelAttach_ReportsUnloadedTiles`(가운데 떼기 — 부분 경로·엄격 Fail·끝점·시작점·raycast 두 갈래·무관한 방향 raycast는 표지 없음·다시 붙이면 성공), `NavLevelAttach_OpenEdgesAreNotUnloaded`(한 번도 붙지 않은 가운데 — 표지 없음, 시작점은 `Error`).
+  - 시험(서·중·동을 X축·Y축 두 배치로 — 쪽 0·4와 2·6, 쪽 표 부호 오류는 probe로 실패 확인): `NavLevelAttach_ReportsUnloadedTiles`(가운데 떼기 — 부분 경로·엄격 Fail·끝점(요구하면 Fail, 요구하지 않으면 부분 경로)·시작점·raycast 두 갈래·무관한 방향 raycast는 표지 없음·다시 붙이면 성공), `NavLevelAttach_OpenEdgesAreNotUnloaded`(한 번도 붙지 않은 가운데 — 표지 없음, 시작점은 `Error`).
