@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-12 · 개정 31 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF10e·XF11 구현
+기준일: 2026-12-12 · 개정 32 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF10e·XF11 구현, XF10f 설계
 
 ## 개정 이력
 
+- 개정 32(2026-12-12): XF10f 형식 지움 칸의 Guid 키·값·멤버 설계(31절 — ScriptRuntime EI5g5b).
 - 개정 31(2026-12-12): XF10e 형식 지움 Set·Map의 ClassRef 키·값(30절 — ScriptRuntime EI5g4d).
 - 개정 30(2026-12-11): XF10d 런타임 struct의 ClassRef 단일 값 멤버(29절 — ScriptRuntime EI5g4a).
 - 개정 29(2026-12-11): XF9b 형식 지움 Map의 Text 값 칸(28절 — ScriptRuntime EI5b4c2).
@@ -468,3 +469,13 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - 키 넣기(Map 키·Set 원소): 등록·스키마 Base 파생은 지금처럼 넣기 준비(`PrepareInsertedKey`)가 본다. 정적 Base는 Object라 `CheckKeyClass`는 부르지 않는다(늘 통과한다).
   - 새 Map 값 넣기(`InsertMapValue`): 생성 `InsertMapValue`처럼 `CheckClassTarget(NativeTypeKey<Object>())`를 본다. 있는 값 쓰기는 XF-D34대로 `ValueAccess`가 본다.
 - **시험:** Core 전용 시험은 더하지 않았다. ScriptRuntime `ScriptClassBinding_SetAndMapKeys`가 이 칸을 쓴다: VM 쓰기 → 칸(Set 원소·Map 키·Map 값·struct 멤버 Map 키), 경로 키 읽기·넣기, Base 밖 키·값 넣기와 있는 값 쓰기 거부, 그래프 왕복.
+
+## 31. 형식 지움 칸의 Guid 키·값·멤버(XF10f — ScriptRuntime EI5g5b)
+
+- **배경:** Sparks `InputAction`의 엔진 칸은 액션 실효 id Guid다(ScriptRuntime 23장 27.13절). 원소·키·값과 Sparks struct 멤버(27.15절)는 형식 지움 Map(XF9)과 런타임 struct(XF10)의 칸에 둔다. 칸의 종류에 Guid가 없다.
+- **XF-D36 Guid 칸:** 칸의 `guid`가 값이다(ClassRef XF-D34와 같은 자리 — `bits`·`text`는 비어 있다).
+  - `KeyKind`(Set 원소·Map 키)에 Guid를 더한다. Map 값 종류는 키 종류를 포함하므로 Map 값도 열린다.
+  - 칸 변환: 경로 키 view(`KeyView`), wire 조회 view(`ParsedView`), 입력(`AssignInput` — 경로 쓰기·decode 2단계·host `AssignErasedSlot`), 칸 → FieldValue(`SlotValue`)가 guid를 옮긴다. 해시·같음은 칸 view라 그대로다.
+  - 런타임 struct 단일 값 Guid 멤버도 같은 칸 변환을 쓴다.
+  - 대상 검증은 없다(ClassRef의 `CheckClassTarget`에 해당하는 것이 없다). codec은 생성 Guid 필드와 같은 wire(`EncodeFieldWire`·`ParseFieldValue`)다.
+- **시험:** 형식 지움 Map 시험에 Guid 키·값 상자와 Guid Set 원소 상자를 더한다(경로 키 읽기·넣기·지우기, 그래프 왕복). 런타임 struct Guid 멤버는 ScriptRuntime 시험(27.15절)이 본다.
