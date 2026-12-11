@@ -10,6 +10,7 @@
 #include <Graphics/ShaderBindings.h>
 #include <MaterialRuntime/MaterialRuntime.h>
 #include <MaterialSchema/MaterialBindingNames.h>
+#include <MaterialSchema/MaterialContextFeature.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/ComputeDispatch.h>
@@ -565,6 +566,12 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         return opened;
     }
 
+    // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
+    SceneColorCopyShaders sceneColorCopy;
+    if (auto opened = OpenSceneColorCopy(*allocator_, shaders, slots, sceneColorCopy); !opened) {
+        return opened;
+    }
+
     // MSAA resolve(31.9절 RS8b2): 요청이 2 이상이면 연다. 열리지 않으면(옛 쿠킹 — 원인은
     // OpenMsaaResolve가 Error로 남긴다) 표본 수 판정이 1과 Warning이다.
     MsaaResolveShaders msaaResolve;
@@ -580,10 +587,12 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     msaaSamples_ = 1;
     msaaDecided_ = false;
     msaaDeferredReported_ = false;
+    decalSceneReadsReported_ = false;
     heightFog_ = Move(fog);
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
     distortion_ = Move(distortion);
+    sceneColorCopy_ = Move(sceneColorCopy);
     deferredLighting_ = Move(deferred);
     deferredLightingOpen_ = deferredOpen;
     ambientOcclusion_ = Move(ambientOcclusion);
@@ -1229,6 +1238,7 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     subsurfaceAtlasFormat_ = graphics::PixelFormat::Unknown;
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
+    sceneColorCopy_ = SceneColorCopyShaders{};
     shaders_ = nullptr;
     project_ = nullptr;
 }
@@ -1571,7 +1581,8 @@ void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept
                           : skyAtmosphere_.pass.For(selected) == nullptr
                               ? "sky atmosphere sample rate"
                           : distortion_.pixel.For(selected) == nullptr ? "distortion sample rate"
-                                                                       : nullptr;
+                          : sceneColorCopy_.pixel.For(selected) == nullptr ? "scene color copy MSAA"
+                                                                           : nullptr;
     if (missing != nullptr) {
         Log::Warning(LogRenderer,
                      "Renderer MSAA {Samples}x falls back to 1 sample: the {Shader} shaders are "
@@ -1917,6 +1928,21 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
     if (decal) {
         if (const char* reason = PrepareDecalPasses(*found, textureCount, renderPaths, *entry)) {
             return fail(reason);
+        }
+
+        // decal pass는 scene 공급 밖이다(28.7절 RS5f — UE는 decal의 SceneDepth·WorldNormal을
+        // 허용한다, RS-T). 조용히 0이 되지 않게 처음 하나를 알린다.
+        if (!decalSceneReadsReported_ &&
+            (material::HasFeature(found->traits.pixelFeatures,
+                                  material::MaterialContextFeature::Scene) ||
+             material::HasFeature(found->traits.vertexFeatures,
+                                  material::MaterialContextFeature::Scene))) {
+            decalSceneReadsReported_ = true;
+            Log::Warning(LogRenderer,
+                         "Render material {Index}:{Generation} is a decal that reads scene "
+                         "textures; scene reads in decals are not supplied yet and return 0 "
+                         "(reported once)",
+                         id.slot.index, id.slot.generation);
         }
     }
 
@@ -4978,6 +5004,58 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
+        // 반투명 scene 공급(28.7절 RS5f — UE AddCopySceneColorPass·SceneTextures): scene을 읽는
+        // 투명 머티리얼(정점·픽셀 문맥 Scene)이 있으면 투명 pass가 장면 깊이를 SRV로도 읽고(1표본
+        // view는 읽기 전용 attachment와 같은 텍스처 — DepthRead|Srv, MSAA view는 resolve된 깊이),
+        // 픽셀 Scene이 있으면 안개·하늘 뒤 장면 색을 한 번 부호화 복사한다(일반·Modulate·분리
+        // 반투명이 공유한다). 조건은 Scene 비트라 SceneDepth만 읽는 머티리얼도 복사를 부른다(UE
+        // RequiresSceneColorCopy보다 넓다 — 결과는 같다).
+        bool translucentSceneReads = false;
+        bool translucentSceneColorReads = false;
+        if (translucentDraws) {
+            for (const InstanceBatch& batch : view.translucentBatches.View()) {
+                const RenderMaterial* table = renderer_->Materials().Find(batch.material);
+                if (table == nullptr) {
+                    continue;
+                }
+
+                const bool pixelScene = material::HasFeature(
+                    table->traits.pixelFeatures, material::MaterialContextFeature::Scene);
+                translucentSceneColorReads = translucentSceneColorReads || pixelScene;
+                translucentSceneReads =
+                    translucentSceneReads || pixelScene ||
+                    material::HasFeature(table->traits.vertexFeatures,
+                                         material::MaterialContextFeature::Scene);
+            }
+        }
+
+        GraphTexture translucentSceneColorCopy{};
+        if (translucentSceneColorReads) {
+            SceneColorCopyInputs copyInputs;
+            copyInputs.sceneColor = output.sceneColor;
+            copyInputs.sampleCount = viewSamples;
+            copyInputs.bufferSize =
+                IntVec2(static_cast<int32>(depthDesc.width), static_cast<int32>(depthDesc.height));
+            copyInputs.viewRectMin = view.view.viewRectMin;
+            copyInputs.renderSize = view.view.renderSize;
+            auto copied =
+                AddSceneColorCopyPass(graph, cache, *shaders_, sceneColorCopy_, copyInputs);
+            if (!copied) {
+                return Result<void>::Failure(copied.Error());
+            }
+
+            translucentSceneColorCopy = copied.Value();
+            output.sceneColorCopy = translucentSceneColorCopy;
+        } else if (translucentSceneReads) {
+            // SceneDepth만 읽는 정점 Scene 머티리얼 — 색 복사 자리는 검정(읽는 셰이더가 없다).
+            auto black = CreateSceneColorCopyBlackTexture(graph);
+            if (!black) {
+                return Result<void>::Failure(black.Error());
+            }
+
+            translucentSceneColorCopy = black.Value();
+        }
+
         // 굴절이 있는 1표본 view는 일반 반투명을 분리 버퍼에 그린다(28.4.1절 RS5c2 — UE
         // r.Translucency.StandardSeparated): 분리 색(clear (0, 0, 0, 1) — α는 배경 가시도)과,
         // Modulate batch가 있으면 Modulate 투과(clear 흰색 — 둘째 pass, 없으면 흰 1×1). 굴절 적용
@@ -5074,6 +5152,16 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
                 .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
                 .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
+            // scene 공급(28.7절 RS5f)이다: 장면 깊이(1표본)와 부호화 색 복사본(bilinear clamp).
+            if (translucentSceneReads) {
+                translucentParameters->sceneDepth.texture = depth.Value();
+                translucentParameters->sceneColorCopy.texture = translucentSceneColorCopy;
+                translucentParameters->sceneColorCopy.sampler =
+                    SamplerOverride::Of(SceneColorCopySampler());
+                translucentAccesses.Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
+                    .Texture(translucentSceneColorCopy, graphics::ResourceAccess::SrvGraphics);
+            }
+
             MeshPassRecord translucentRecord = record;
             translucentRecord.bindings = *fogBindings;
             translucentRecord.parameters = translucentParameters;
@@ -5148,6 +5236,18 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             *distortionParameters = *parameters;
             distortionParameters->sceneDepth.texture = depth.Value();
+            // scene 공급(28.7절 RS5f)의 색 복사 자리는 1×1 검정이다(SceneColor 0 — UE distortion
+            // pass에 SceneColorCopy가 없다).
+            auto distortionBlack = CreateSceneColorCopyBlackTexture(graph);
+            if (!distortionBlack) {
+                return Result<void>::Failure(distortionBlack.Error());
+            }
+
+            distortionParameters->sceneColorCopy.texture = distortionBlack.Value();
+            distortionParameters->sceneColorCopy.sampler =
+                SamplerOverride::Of(SceneColorCopySampler());
+            distortionAccesses.Texture(distortionBlack.Value(),
+                                       graphics::ResourceAccess::SrvGraphics);
             GraphColorTarget distortionColor;
             distortionColor.texture = distortionTexture.Value();
             distortionColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};

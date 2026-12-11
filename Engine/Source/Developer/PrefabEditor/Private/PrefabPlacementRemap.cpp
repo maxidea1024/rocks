@@ -1,15 +1,12 @@
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
-#include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabAsset.generated.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabPlacementRemap.h>
-#include <Serialization/Archive.h>
-#include <Serialization/Record.h>
-#include <World/SoftEntityId.generated.h>
+#include "PrefabOverrideEntityRemap.h"
 
 // 레벨 복제의 프리팹 배치 다시 매기기 hook이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절).
 namespace rocks {
@@ -17,43 +14,6 @@ namespace rocks {
 namespace prefab_placement_remap {
 
 constexpr LogCategory LogPrefabPlacementRemap{"Prefab"};
-
-Guid FindEntityFieldId() noexcept {
-    for (const FieldSchema& field : GeneratedType<SoftEntityId>::Schema().fields) {
-        if (StringView(field.name.Data(), field.name.Size()) == "entity") {
-            return field.id;
-        }
-    }
-
-    return Guid{};
-}
-
-// SoftEntityId::entity 멤버 ID다(정적 스키마라 처음 한 번만 찾는다 — 없으면 빈 Guid).
-Guid EntityFieldId() noexcept {
-    static const Guid id = FindEntityFieldId();
-    return id;
-}
-
-// table(from 정렬)에서 value의 새 값이다(없거나 지우기 대응이면 그대로 — RewriteRecordGuids map).
-Result<Guid> MapEntity(Guid value, void* user) noexcept {
-    const auto& table = *static_cast<const Span<const EntityRemap>*>(user);
-    usize low = 0;
-    usize high = table.Size();
-    while (low < high) {
-        const usize middle = low + (high - low) / 2;
-        if (GuidLess(table[middle].from, value)) {
-            low = middle + 1;
-        } else {
-            high = middle;
-        }
-    }
-
-    if (low < table.Size() && table[low].from == value && table[low].to != Guid{}) {
-        return Result<Guid>::Success(table[low].to);
-    }
-
-    return Result<Guid>::Success(value);
-}
 
 Result<Guid> Instance(const InstancedStruct<>& element) noexcept {
     const PrefabPlacement* placement = element.Get<PrefabPlacement>();
@@ -377,45 +337,6 @@ Result<void> Derive(const EntityRemapAssets* assets, const InstancedStruct<>& el
     return Result<void>::Success();
 }
 
-// 단위 끝이 SoftEntityId::entity인 wire Guid 값(16 byte)을 table로 고친다.
-Result<void> RewriteLeafGuid(Allocator& scratch, Array<uint8>& payload,
-                             Span<const EntityRemap>& table) noexcept {
-    auto reader = ArchiveReader::Create(payload.View());
-    if (!reader) {
-        return Result<void>::Failure(reader.Error());
-    }
-
-    auto value = reader.Value().ReadGuid();
-    if (!value) {
-        return Result<void>::Failure(ErrorCode::CorruptData);
-    }
-
-    auto mapped = MapEntity(value.Value(), &table);
-    if (!mapped) {
-        return Result<void>::Failure(mapped.Error());
-    }
-
-    if (mapped.Value() == value.Value()) {
-        return Result<void>::Success();
-    }
-
-    ArchiveWriter writer(scratch);
-    if (auto written = writer.WriteGuid(mapped.Value()); !written) {
-        return written;
-    }
-
-    const Span<const uint8> bytes = writer.View();
-    if (bytes.Size() != payload.Size()) {
-        return Result<void>::Failure(ErrorCode::CorruptData);
-    }
-
-    for (usize index = 0; index < bytes.Size(); ++index) {
-        payload[index] = bytes[index];
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
                    Span<const EntityRemap> table) noexcept {
     PrefabPlacement* placement = element.Get<PrefabPlacement>();
@@ -423,65 +344,9 @@ Result<void> Apply(Allocator& scratch, InstancedStruct<>& element, Guid fresh,
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
-    const TypeId softEntity = GeneratedType<SoftEntityId>::Id();
-    const Guid entityField = EntityFieldId();
-    if (entityField == Guid{}) {
-        Log::Error(
-            LogPrefabPlacementRemap,
-            "SoftEntityId has no 'entity' member in its schema; placement overrides cannot be "
-            "remapped");
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
     placement->instanceGuid = fresh;
-    PrefabOverrideSet& overrides = placement->overrides;
-    for (PrefabValueOverride& value : overrides.values) {
-        const bool leaf = !value.path.IsEmpty() &&
-                          value.path[value.path.Size() - 1] == entityField &&
-                          value.wireType == static_cast<uint32>(WireType::Guid);
-        if (leaf) {
-            if (auto rewritten = RewriteLeafGuid(scratch, value.payload, table); !rewritten) {
-                return rewritten;
-            }
-
-            continue;
-        }
-
-        auto rewritten = RewriteWireValueGuids(
-            scratch, value.wireType, Span<uint8>(value.payload.Data(), value.payload.Size()),
-            softEntity, entityField, &MapEntity, &table);
-        if (!rewritten) {
-            return Result<void>::Failure(rewritten.Error());
-        }
-    }
-
-    for (PrefabKeyOverride& key : overrides.keys) {
-        if (key.value.IsEmpty()) {
-            continue;
-        }
-
-        auto rewritten = RewriteWireValueGuids(scratch, key.valueWireType,
-                                               Span<uint8>(key.value.Data(), key.value.Size()),
-                                               softEntity, entityField, &MapEntity, &table);
-        if (!rewritten) {
-            return Result<void>::Failure(rewritten.Error());
-        }
-    }
-
-    for (PrefabAddedNode& added : overrides.added) {
-        if (added.record.IsEmpty()) {
-            continue;
-        }
-
-        auto rewritten =
-            RewriteRecordGuids(scratch, Span<uint8>(added.record.Data(), added.record.Size()),
-                               softEntity, entityField, &MapEntity, &table);
-        if (!rewritten) {
-            return Result<void>::Failure(rewritten.Error());
-        }
-    }
-
-    return Result<void>::Success();
+    return prefab_editor_detail::RemapPrefabOverrideSetEntities(scratch, placement->overrides,
+                                                                table);
 }
 
 constexpr EntityRemapPlacementHook PlacementRemapHook{&Instance, &Derive, &Apply};

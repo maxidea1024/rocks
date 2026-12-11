@@ -3,6 +3,7 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Delegate.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/CoreStyles.h>
 
@@ -56,7 +57,9 @@ using DockWindowHitTest = Delegate<SharedPtr<DockManager>(Vec2, Vec2&)>;
 
 struct DockTabInfo {
     StringView id;
-    StringView displayName;
+    // 등록한 표시 이름이다(Docs/Design/Localization 9.2d절 LZ2d3). 이름 없이 등록한 탭은 null이고,
+    // 등록이 바뀔 때(등록·옮기기·빼기)까지 유효하다.
+    const Text* displayName;
     StringView group;
     DockRole role;
     bool listed;
@@ -89,11 +92,21 @@ public:
     void SetTextShaper(SharedPtr<TextShaper> shaper) noexcept;
     const SharedPtr<TextShaper>& GetTextShaper() const noexcept;
     Result<void> RegisterTab(const DockTab& tab) noexcept;
-    Result<void> RegisterSpawner(StringView id, StringView displayName, StringView group,
+    // 생성기 탭을 등록한다. displayName은 탭 목록·떠 있는 탭 창 제목의 표시 이름이다(복제해 쥔다 —
+    // 무효 Text면 이름 없음, 제목은 id). 오류: 빈 id·잘못된 UTF-8·생성기 없음·범위 밖 role
+    // InvalidArgument, 같은 id AlreadyExists, 탭 수 한도 Overflow, 생성 중 Busy.
+    //
+    // 사용 예:
+    //   (void)area.RegisterSpawner("Log", Loc("Shell.Panel.Log", "Output Log"), {},
+    //                              DockRole::Panel, true, true, Move(spawner));
+    Result<void> RegisterSpawner(StringView id, const Text& displayName, StringView group,
                                  DockRole role, bool listed, bool closable,
                                  DockTabSpawner&& spawn) noexcept;
     usize RegisteredCount() const noexcept;
     Result<DockTabInfo> TabInfo(usize index) const noexcept;
+    // 등록한 탭의 표시 이름이다. 모르는 id이거나 이름 없이 등록했으면 null이다(수명은
+    // DockTabInfo::displayName과 같다).
+    const Text* DisplayName(StringView id) const noexcept;
     Result<void> OpenTab(StringView id) noexcept;
     Result<void> ActivateTab(StringView id) noexcept;
     Result<void> CloseTab(StringView id) noexcept;
@@ -164,7 +177,8 @@ private:
     struct Tab {
         explicit Tab(Allocator& allocator) noexcept;
         String id;
-        String displayName, group;
+        Text displayName;
+        String group;
         DockTabSpawner spawn;
         bool listed = true;
         bool lazy = false;

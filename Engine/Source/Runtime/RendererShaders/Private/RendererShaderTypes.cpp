@@ -40,6 +40,7 @@ constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
 constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
+constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColorCopy.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
 constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDecalGBuffer.rsf";
 constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
@@ -615,6 +616,36 @@ constexpr shader::ShaderTypeDesc MakeDistortionApplyCompositePixel() noexcept {
 constexpr shader::ShaderTypeDesc DistortionApplyCompositePixelDesc =
     MakeDistortionApplyCompositePixel();
 
+// 장면 색 복사 PS(28.7절 RS5f — 정점 입력 축 없음, 두 렌더 경로)와 MSAA 판(표본별 resolve 뒤 부호화
+// — 픽셀 빈도라 요구 기능 없음, Forward+만 — MSAA는 Forward+ 경로)이다.
+constexpr shader::ShaderParameterLayout SceneColorCopyLayouts[] = {
+    shader::ShaderParameterLayoutOf<SceneColorCopyParameters>()};
+constexpr shader::ShaderParameterLayout SceneColorCopyMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<SceneColorCopyMsaaParameters>()};
+constexpr shader::ShaderPermutationDimension SceneColorCopyMsaaDimensions[] = {
+    shader::ShaderPermutationDimension::SparseInt("MSAA_SAMPLE_COUNT", MsaaShaderSampleCounts)};
+
+constexpr shader::ShaderTypeDesc MakeSceneColorCopyPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SceneColorCopyPixelType, SceneColorCopySource, "SceneColorCopyPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SceneColorCopyLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeSceneColorCopyMsaaPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SceneColorCopyMsaaPixelType, SceneColorCopySource, "SceneColorCopyMsaaPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = SceneColorCopyMsaaLayouts;
+    desc.permutation.dimensions = SceneColorCopyMsaaDimensions;
+    desc.renderPaths = shader::ShaderRenderPathForwardPlus;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SceneColorCopyPixelDesc = MakeSceneColorCopyPixel();
+constexpr shader::ShaderTypeDesc SceneColorCopyMsaaPixelDesc = MakeSceneColorCopyMsaaPixel();
+
 // sky atmosphere LUT CS 넷과 하늘 pass PS(28.5절 RS5d2 — 정점 입력 축·퍼뮤테이션 없음, 모든
 // 형식)다.
 constexpr shader::ShaderParameterLayout SkyAtmosphereLutLayouts[] = {
@@ -820,6 +851,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DistortionPixelDesc,
                                                    &DistortionApplyPixelDesc,
                                                    &DistortionApplyCompositePixelDesc,
+                                                   &SceneColorCopyPixelDesc,
+                                                   &SceneColorCopyMsaaPixelDesc,
                                                    &DeferredDecalVertexDesc,
                                                    &DeferredDecalPixelDesc,
                                                    &DBufferDecalPixelDesc,

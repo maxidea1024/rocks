@@ -2940,4 +2940,211 @@ TEST(ScriptFieldTypes_ClockFields) {
     REQUIRE(types.Shutdown());
 }
 
+namespace {
+
+constexpr StringView ClassProgram = R"(struct Recipe {
+    var Made: Class<CallTarget>;
+    var Count: int = 1;
+}
+
+class Factory : CallTarget {
+    @edit @save var Kind: Class<CallTarget>;
+    @edit @save var Spare: Class<CallTarget>?;
+    @edit @save var Kinds: Array<Class<CallTarget>> = [];
+    @save var Plan: Recipe?;
+
+    fn Copy() {
+        Spare = Kind;
+        Kinds = [Kind, Kind];
+        Plan = Recipe(Made: Kind);
+    }
+
+    fn ClearSpare() {
+        Spare = null;
+    }
+}
+)";
+
+constexpr StringView ClassManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Classes.Recipe", "id": "00000000000000000000000000000c41", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Classes.Factory", "id": "00000000000000000000000000000c42", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Classes.Recipe.Made", "id": "00000000000000000000000000000c51", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Classes.Recipe.Count", "id": "00000000000000000000000000000c52", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Classes.Factory.Kind", "id": "00000000000000000000000000000c61", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Classes.Factory.Spare", "id": "00000000000000000000000000000c62", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Classes.Factory.Kinds", "id": "00000000000000000000000000000c63", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Classes.Factory.Plan", "id": "00000000000000000000000000000c64", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId RecipeType{0, 0xc41};
+constexpr TypeId FactoryType{0, 0xc42};
+constexpr Guid MadeId{0, 0xc51};
+constexpr Guid KindId{0, 0xc61};
+constexpr Guid SpareKindId{0, 0xc62};
+constexpr Guid KindsId{0, 0xc63};
+constexpr Guid PlanId{0, 0xc64};
+
+FieldValue ClassValue(Allocator& allocator, TypeId type) noexcept {
+    FieldValue value(allocator);
+    value.kind = ValueKind::ClassReference;
+    value.guid = type;
+    return value;
+}
+
+} // namespace
+
+// `Class<T>` 값(23장 27.7절 EI5g4a): 필드·`Class<T>?`·배열 원소·struct 멤버의 등록 형식
+// (ClassReference·대상), 엔진 쓰기 → VM 번호(같은 클래스 같은 번호), VM 복사 → 엔진, VM 없음 →
+// null, Base 밖 클래스의 엔진 쓰기 거부(값 유지), 이름 번호의 도구 이름, 그래프 왕복.
+TEST(ScriptFieldTypes_ClassFields) {
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    const TypeId base = TypeIdOf<CallTarget>();
+    const TypeId child = TypeIdOf<reflection_fixture::CallTargetChild>();
+    {
+        ObjectRegistry registry(allocator, types, {0x5346, 22});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        StringBuilder<SchemaBytes> schema(allocator);
+        REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), ClassProgram, "Classes.spark", ClassManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        {
+            auto lease = types.Acquire(FactoryType);
+            REQUIRE(lease);
+            const FieldSchema* kind = FieldOf(lease.Value(), KindId);
+            const FieldSchema* spare = FieldOf(lease.Value(), SpareKindId);
+            const FieldSchema* kinds = FieldOf(lease.Value(), KindsId);
+            REQUIRE(kind && spare && kinds);
+            CHECK(kind->value.kind == ValueKind::ClassReference && kind->value.type == base);
+            // `Class<T>?`도 저장 칸은 ClassRef 하나다(g4a-D2 — 없음은 null).
+            CHECK(spare->value.kind == ValueKind::ClassReference && spare->value.type == base);
+            CHECK(kinds->value.kind == ValueKind::Array &&
+                  kinds->element.kind == ValueKind::ClassReference && kinds->element.type == base);
+            auto recipe = types.AcquireValueType(RecipeType, TypeKind::Struct);
+            REQUIRE(recipe);
+            const FieldSchema& made = recipe.Value().Schema().fields[0];
+            CHECK(made.id == MadeId && made.value.kind == ValueKind::ClassReference &&
+                  made.value.type == base);
+        }
+
+        {
+            auto made = registry.NewObject<CallTarget>(access, FactoryType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method) noexcept {
+                StringBuilder<64> qualified(allocator);
+                qualified.Append("Factory.").Append(method);
+                auto called =
+                    runtime.Session().Call(instance, *linked.Value(),
+                                           FunctionNamed(*module, qualified.View()), {}, {}, {});
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+
+            // 지정 전 값은 null이다(VM 0).
+            FieldValue value(allocator);
+            REQUIRE(ReadPath(registry, handle, {KindId}, value));
+            CHECK(value.kind == ValueKind::ClassReference && value.guid == TypeId{});
+            REQUIRE(ReadPath(registry, handle, {SpareKindId}, value));
+            CHECK(value.guid == TypeId{});
+            CHECK(runtime.Host().ClassNameCount() == 0);
+
+            // 엔진 쓰기(등록된 파생 클래스) → VM 번호 1. 같은 클래스는 같은 번호다.
+            REQUIRE(WritePath(registry, handle, {KindId}, ClassValue(allocator, child)));
+            CHECK(runtime.Host().ClassNameCount() == 1);
+            REQUIRE(WritePath(registry, handle, {SpareKindId}, ClassValue(allocator, child)));
+            CHECK(runtime.Host().ClassNameCount() == 1);
+            REQUIRE(ReadPath(registry, handle, {KindId}, value));
+            CHECK(value.guid == child);
+
+            // 이름 번호의 도구 이름(g4a-D5). 표 밖 번호는 거짓이다.
+            {
+                StringBuilder<64> name(allocator);
+                CHECK(runtime.Host().AppendName(1, name));
+                CHECK(name.View() == StringView("CallTargetChild"));
+                StringBuilder<64> missing(allocator);
+                CHECK(!runtime.Host().AppendName(2, missing));
+            }
+
+            // VM 복사 → 엔진: Optional·배열 원소·struct 멤버.
+            REQUIRE(call("Copy"));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {SpareKindId}, value));
+            CHECK(value.guid == child);
+            {
+                const PathStep step{KindsId, 1, PathSelector::Index};
+                REQUIRE(PathRead(registry, access, handle,
+                                 PropertyPath{Span<const PathStep>(&step, 1)}, value));
+                CHECK(value.kind == ValueKind::ClassReference && value.guid == child);
+            }
+
+            REQUIRE(ReadPath(registry, handle, {PlanId, MadeId}, value));
+            CHECK(value.guid == child);
+
+            // VM 없음 → 엔진 null.
+            REQUIRE(call("ClearSpare"));
+            runtime.FlushFieldWrites();
+            REQUIRE(ReadPath(registry, handle, {SpareKindId}, value));
+            CHECK(value.guid == TypeId{});
+
+            // Base 밖 클래스의 엔진 쓰기는 거부되고 값이 그대로다(g4a-D3 — 리플렉션이 본다).
+            CHECK(!WritePath(registry, handle, {KindId},
+                             ClassValue(allocator, TypeIdOf<MathTarget>())));
+            REQUIRE(ReadPath(registry, handle, {KindId}, value));
+            CHECK(value.guid == child);
+            CHECK(runtime.Host().ClassNameCount() == 1);
+
+            // 기반 클래스는 새 번호다(VM 저장 칸 — Kind는 첫 Scalar 필드).
+            REQUIRE(WritePath(registry, handle, {KindId}, ClassValue(allocator, base)));
+            CHECK(runtime.Host().ClassNameCount() == 2);
+            CHECK(runtime.Session().InstanceStorage(instance).scalars[0] == 2);
+
+            // 그래프 왕복.
+            auto bytes = SaveObjectGraph(allocator, registry, access, handle);
+            REQUIRE(bytes);
+            {
+                auto loaded =
+                    LoadObjectGraph(allocator, registry, types, access, bytes.Value().View());
+                REQUIRE(loaded);
+                const ObjectHandle copy = loaded.Value().Handle();
+                REQUIRE(ReadPath(registry, copy, {KindId}, value));
+                CHECK(value.guid == base);
+                REQUIRE(ReadPath(registry, copy, {SpareKindId}, value));
+                CHECK(value.guid == TypeId{});
+                const PathStep step{KindsId, 0, PathSelector::Index};
+                REQUIRE(PathRead(registry, access, copy,
+                                 PropertyPath{Span<const PathStep>(&step, 1)}, value));
+                CHECK(value.guid == child);
+                REQUIRE(ReadPath(registry, copy, {PlanId, MadeId}, value));
+                CHECK(value.guid == child);
+            }
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
 } // namespace script_field_type_tests_file

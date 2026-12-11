@@ -30,9 +30,9 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
         return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
     }
 
-    auto panel = SharedPtr<AssetBrowserView>::TryMake(context.allocator, context.allocator,
-                                                      *context.assets, *context.assetEvents,
-                                                      context.types, context.shaper, context.texts);
+    auto panel =
+        SharedPtr<AssetBrowserView>::TryMake(context.allocator, context.allocator, *context.assets,
+                                             *context.assetEvents, context.types, context.shaper);
     if (!panel) {
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }

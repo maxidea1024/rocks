@@ -160,6 +160,12 @@ bool BytecodeEncoder::FieldTargets(BytecodeTypeField& field, uint32 symbol) noex
     const uint32 generic = checker_.SymbolOf(nonOptional);
     const bool soft = field.bank == static_cast<uint8>(BytecodeBank::Scalar) && field.slots == 3 &&
                       generic != NoSymbol && c_.symbols_[generic].name == "Soft";
+    // `Class<T>`·`Class<T>?` 필드(Scalar 1·2 slot)는 T의 TypeId(ScriptRuntime 23장 27.7절
+    // g4a-D4).
+    const bool classRef = field.bank == static_cast<uint8>(BytecodeBank::Scalar) &&
+                          (field.slots == 1 || field.slots == 2) && generic != NoSymbol &&
+                          c_.symbols_[generic].kind == SymbolKind::PreludeType &&
+                          c_.symbols_[generic].name == "Class";
     // enum 필드(`E`·`E?` — Scalar 1·2 slot)는 그 enum의 TypeId(엔진 enum은 schema id,
     // Sparks enum은 manifest TypeId — 12절 EI2f8b).
     const bool enumeration =
@@ -195,7 +201,7 @@ bool BytecodeEncoder::FieldTargets(BytecodeTypeField& field, uint32 symbol) noex
             return false;
         }
     } else if ((field.bank == static_cast<uint8>(BytecodeBank::Ref) && field.slots == 1) || soft ||
-               enumeration || structure || array) {
+               classRef || enumeration || structure || array) {
         if (!FieldTarget(array ? checker_.Argument(nonOptional, 0) : nonOptional, field.targetId)) {
             return false;
         }
@@ -205,8 +211,10 @@ bool BytecodeEncoder::FieldTargets(BytecodeTypeField& field, uint32 symbol) noex
 }
 
 bool BytecodeEncoder::FieldTarget(uint32 type, BytecodeStableId& out) noexcept {
+    // `Soft<T>`·`Class<T>`(원소 포함)의 대상은 T다.
     uint32 target = checker_.SymbolOf(type);
-    if (target != NoSymbol && c_.symbols_[target].name == "Soft") {
+    if (target != NoSymbol && c_.symbols_[target].kind == SymbolKind::PreludeType &&
+        (c_.symbols_[target].name == "Soft" || c_.symbols_[target].name == "Class")) {
         target = checker_.SymbolOf(checker_.Argument(type, 0));
     }
 

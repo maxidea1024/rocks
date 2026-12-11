@@ -5,6 +5,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Result.h>
 #include <Prefab/PrefabInstance.h>
+#include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabOverrideIssue.h>
 #include <PrefabEditor/PrefabPlacementSync.h>
@@ -45,14 +46,52 @@ struct PrefabApplyLink {
     uint32 added = 0;
 };
 
+// 목표 표에서 부모 목표에서 자식 목표로 가는 걸음이다(Docs/Design/Prefab/20-Pf7c3Inner.ko.md
+// 16.29.13절 목표 표).
+enum class PrefabApplyTargetStep : uint8 {
+    // 0번 목표 — I의 prefab P(빈 접두)다.
+    Root,
+    // variant 부모의 기준 prefab이다(접두 그대로 — 사이 층은 부모의 V).
+    Base,
+    // 비variant 부모의 저장 중첩 h의 prefab이다(접두 + [h] — 사이 층은 부모의 nested[h]).
+    Nested,
+    // variant 부모의 V가 더한 추가 중첩 h의 prefab이다(접두 + [h] — 사이 층은 부모의 V).
+    VariantAdded,
+    // I가 더한 추가 중첩 h의 prefab이다(부모는 P — 사이 층이 없다).
+    InstanceAdded
+};
+
+// Apply 목표 하나다(I가 쓰는 층 원형 — 16.29.13절).
+struct PrefabApplyTarget {
+    explicit PrefabApplyTarget(Allocator& allocator) noexcept : prefix(allocator) {
+    }
+
+    // 목표 prefab과 plan을 만들 때의 해석 revision이다.
+    AssetId asset{};
+    ContentHash revision{};
+    // I 주소 체계에서 이 목표 뿌리까지의 경로 접두다(중첩 NodeGuid 사슬).
+    Array<Guid> prefix;
+    // 부모 목표 번호다(0번 목표는 0).
+    uint32 parent = 0;
+    PrefabApplyTargetStep step = PrefabApplyTargetStep::Root;
+    // 목표 prefab이 variant인지다.
+    bool variant = false;
+};
+
 // 준비 입력이다.
 struct PrefabApplyPlanInput {
     // 편집 세션 fill이 채운 수집 입력이다(addedRoots·guids·명시 열쇠 — CapturePrefabPlacement와
     // 같다, numbers·frameMismatches 출력 칸은 쓰지 않는다).
     PrefabPlacementCaptureInput capture;
     // 인스턴스 prefab P가 variant(기준 있는 prefab)인지다. 편집기가 P 저장물의 base로 정한다.
-    // variant면 층이 하나라 CrossLayer가 없다.
+    // variant면 층이 하나라 CrossLayer가 없다. archetypes가 있으면 P 원형 VariantBase와 같아야
+    // 한다(다르면 InvalidArgument).
     bool variant = false;
+    // 목표 표를 만들 원형 공급이다(편집기는 늘 준다 — null이면 목표 표는 P 하나이고 target은 0만
+    // 받는다). PlanPrefabApply가 돌아올 때까지 살아 있어야 한다.
+    const PrefabPlacementArchetypes* archetypes = nullptr;
+    // 0이 아니면 결과 plan은 목표 표의 그 목표 기준이다(16.29.13절 목표 기준 plan).
+    uint32 target = 0;
 };
 
 // 준비 결과다. 실패하면 모든 칸이 빈다.
@@ -60,7 +99,10 @@ struct PrefabApplyPlan {
     explicit PrefabApplyPlan(Allocator& allocator) noexcept
         : set(allocator), values(allocator), keys(allocator), added(allocator), removed(allocator),
           carried(allocator), layers(allocator), paths(allocator), links(allocator),
-          skippedStates(allocator) {
+          skippedStates(allocator), targets(allocator), valueTargets(allocator),
+          keyTargets(allocator), addedTargets(allocator), removedTargets(allocator),
+          valueOrigins(allocator), keyOrigins(allocator), addedOrigins(allocator),
+          removedOrigins(allocator) {
     }
 
     // 인스턴스의 지금 집합 S다(원형 주소 체계 — CollectPrefabOverrides 결과).
@@ -88,6 +130,23 @@ struct PrefabApplyPlan {
     // 올라가지 않는다. 코드는 수집 코드 그대로다.
     Array<PrefabOverrideIssue> skippedStates;
     bool variant = false;
+    // 목표 표다(0번은 P — 너비 우선, 같은 부모 아래 (접두, asset) 순, 어느 항목이든 닿는 목표와 그
+    // 조상만). 목표 기준 plan도 P 기준 표를 그대로 지닌다.
+    Array<PrefabApplyTarget> targets;
+    // 이 plan의 기준 목표 번호다(0이면 P 기준). 0이 아니면 set·분류·layers·paths·links는 그 목표
+    // 주소 체계이고 variant는 그 목표가 variant인지다.
+    uint32 target = 0;
+    // 항목마다 닿는 가장 안쪽 목표 번호다(set의 같은 이름 칸과 길이가 같다). 항목이 닿는 목표는 그
+    // 번호와 그 조상이다.
+    Array<uint32> valueTargets;
+    Array<uint32> keyTargets;
+    Array<uint32> addedTargets;
+    Array<uint32> removedTargets;
+    // 항목마다 P 기준 plan의 같은 종류 항목 번호다(목표 0이면 항등).
+    Array<uint32> valueOrigins;
+    Array<uint32> keyOrigins;
+    Array<uint32> addedOrigins;
+    Array<uint32> removedOrigins;
     // 추적 항목의 지역 instanceGuid·원형 에셋·해석 revision이다(적용 때 연 저장물과 대조한다).
     Guid instanceGuid;
     AssetId asset{};
@@ -115,9 +174,20 @@ struct PrefabApplyPlan {
 //       return planned;
 //   }
 //
+// 목표(16.29.13절): archetypes가 있으면 목표 표와 항목마다 닿는 목표를 낸다. input.target이 k(0
+// 아님)면 I가 지금 원형과 같은지(전파 키 판정) 본 뒤, 목표 k에 닿는 항목만 남겨 접두를 벗기고
+// SoftEntityId를 목표 frame으로 옮겨 목표 원형 기준으로 다시 분류한다(옮긴 항목은 없다, origins가
+// P 기준 번호다). archetypes가 있으면 target 0 plan도 목표 표를 만들려고 I가 쓰는 모든 층
+// prefab을 공급에서 푼다 — 그 가운데 하나만 풀지 못해도 실패한다(archetypes 없는 P 기준 plan은
+// 지금 원형 공급을 보지 않는다). 수집 진단(issues의 위치)은 목표와 상관없이 P 기준 plan 번호다 —
+// 목표 plan 번호로 보려면 origins로 옮긴다.
+//
 // 오류: 추적하지 않은 id Unsupported, 낡은 id StaleHandle, CollectPrefabOverrides의 오류, 수집
 // 번호 대응에 없는 살아 있는 항목 주소 InvalidArgument(Error 로그 — 계약 위반), 참조 걷기 오류
-// (손상 CorruptData·TypeMismatch 등), 할당 실패.
+// (손상 CorruptData·TypeMismatch 등), 원형 공급 오류(Error 로그), input.variant가 P 원형과 다름·
+// archetypes 없이 target이 0 아님·target이 목표 표 밖·target 0 아님인데 I가 낡음 InvalidArgument
+// (Error 로그), 목표 집합의 참조 번호를 믿고 다시 쓸 수 없음 InvalidArgument(Error 로그 —
+// PrefabOverrideNeedsReview 진단), 할당 실패.
 ROCKS_PREFABEDITOR_API Result<void> PlanPrefabApply(PrefabWorld& prefabs, PrefabInstanceId instance,
                                                     const PrefabApplyPlanInput& input,
                                                     PrefabApplyPlan& out,
@@ -145,5 +215,26 @@ ROCKS_PREFABEDITOR_API Result<void>
 ClosePrefabApplySelection(const PrefabApplyPlan& plan, Span<const PrefabOverrideEntryRef> selected,
                           Array<PrefabOverrideEntryRef>& closed,
                           Array<PrefabOverrideIssue>* issues = nullptr) noexcept;
+
+// P 기준 plan base 번호로 고른 항목 fromBase를 목표 기준 plan target 번호로 옮겨 out에 (종류, 위치)
+// 순으로 담는다(16.29.13절 고른 항목 옮기기 — 데이터만 본다). target에 없는 항목은 빼고 issues에
+// {PrefabApplySkipped, 종류, 위치, 노드}(Info — 위치·노드는 base 기준)를 낸다. 겹친 항목은 한
+// 번이다.
+//
+// 사용 예(편집기 — "Apply to Prefab 'N'"):
+//   Array<PrefabOverrideEntryRef> picked(allocator);
+//   if (auto ok = TranslatePrefabApplySelection(planP, planN, selected, picked, &issues); !ok) {
+//       return ok;
+//   }
+//
+// 오류: base가 P 기준 plan(target 0)이 아니거나 target이 base의 목표 plan이 아님(target 0·표 밖,
+// instanceGuid·asset·목표 표 내용 다름, origins 길이가 set과 다르거나 오름차순·base 표 안이 아님)·
+// base 종류 표 범위 밖 위치·집합 종류가 아님 InvalidArgument(Error 로그), 할당 실패. 실패하면
+// out은 빈다.
+ROCKS_PREFABEDITOR_API Result<void>
+TranslatePrefabApplySelection(const PrefabApplyPlan& base, const PrefabApplyPlan& target,
+                              Span<const PrefabOverrideEntryRef> fromBase,
+                              Array<PrefabOverrideEntryRef>& out,
+                              Array<PrefabOverrideIssue>* issues = nullptr) noexcept;
 
 } // namespace rocks

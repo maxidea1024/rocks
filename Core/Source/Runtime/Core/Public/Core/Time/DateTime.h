@@ -85,6 +85,14 @@ public:
     // 현재 UTC 시각이다(platform::UtcTicks). OS 시계를 읽지 못하면 Fatal이다.
     static DateTime UtcNow() noexcept;
 
+    // 이 UTC 시각의 OS 지역 벽시계 값이다(platform::TryLocalOffsetTicks — 그 날짜의 일광 절약 시간
+    // 포함). 화면 표시용이다(저장·비교는 UTC). 오류: OS 변환 실패 Unsupported, 결과가 범위 밖
+    // Overflow.
+    //
+    // 사용 예:
+    //   if (auto local = savedAt.TryToLocal(); local) { ... local.Value().Hour() ... }
+    Result<DateTime> TryToLocal() const noexcept;
+
     // 윤년(4로 나누어지고 100으로 나누어지지 않거나, 400으로 나누어지는 해)인지다.
     static constexpr bool IsLeapYear(int32 year) noexcept {
         return (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;

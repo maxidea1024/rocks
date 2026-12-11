@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-11 · 개정 29 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF11 구현
+기준일: 2026-12-11 · 개정 30 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF11 구현
 
 ## 개정 이력
 
+- 개정 30(2026-12-11): XF10d 런타임 struct의 ClassRef 단일 값 멤버(29절 — ScriptRuntime EI5g4a).
 - 개정 29(2026-12-11): XF9b 형식 지움 Map의 Text 값 칸(28절 — ScriptRuntime EI5b4c2).
 - 개정 28(2026-12-07): XF11 구현(27절 "구현에서 정한 점" — 리뷰 반영: present 없는 칸 값은 null, 상속 칸 번호 고정, 칸 필드 Notify·접근 칸 거부, trace 기반 위치 없음 Fatal).
 - 개정 27(2026-12-07): XF11 런타임 참조 칸 설계(27절 — ScriptRuntime f9 소유 component 필드, 교차 검토 반영: 저장소 크기 helper·GcType 칸·사슬 배치 고정·revision 대조).
@@ -447,3 +448,13 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - 경로: 값 Read·Write는 `PathCursor::ReadTextValue`·`WriteTextValue`(고정 아래 새 노드 준비, 게시는 노드 교환, 옛 노드는 고정 밖에서 반환 — 생성 `PathValue<Text>`와 같다). 없는 키의 Write는 `InsertMapValue`(입력 Clone — previous present = false), EraseKey removed는 옛 값 Clone.
 - **대상 밖:** 런타임 struct(XF10)의 단일 값 Text 멤버는 이 칸을 쓰지 않는다(ScriptRuntime은 Text 멤버를 엔진 Text 상자 멤버로 둔다 — 19장 23.12절). 칸 배치가 Text 단일 값 멤버를 받게 할지는 소비자가 생길 때 정한다.
 - **시험(`ErasedExternalMap_SetAndMapFields`에 상자 하나 — `Captions: Map<int32, Text>`):** 없는 키 Write(previous present = false), 있는 키 교체(previous는 옛 Text — `IsIdentical`), Read, EraseKey removed, 그래프 왕복에서 Invariant·Localized 형태가 그대로(`IsIdentical`), 빈 Text 값 왕복.
+
+## 29. 런타임 struct의 ClassRef 멤버(XF10d — ScriptRuntime EI5g4a)
+
+- **배경:** Sparks struct의 `Class<T>` 멤버(ScriptRuntime 23장 27.7절)는 런타임 struct(XF10)의 단일 값 칸에 둔다. 칸 변환이 ClassReference의 Guid를 옮기지 않아 쓰기가 칸에 남지 않고 읽기는 null이었다.
+- **XF-D34 ClassRef 칸:** 칸의 `guid`가 클래스 TypeId다(Soft의 에셋 Guid와 같은 자리 — `bits`·`text`는 비어 있다).
+  - 칸 변환: 입력(`AssignInput` — 경로 쓰기·decode 2단계·host `AssignErasedSlot`)과 wire 조회 view(`ParsedView`)는 `value.guid`, 칸 → FieldValue(`SlotValue` — encode·읽기·previous)는 `slot.guid`다.
+  - 경로 쓰기: 등록·스키마 Base 파생은 검증 지점(PathRunner `ValidateClassReference`)이 이미 본다. 칸은 정적 Base가 없으므로 `CheckClassTarget(NativeTypeKey<Object>(), 지금 칸 값)`으로 Deprecated 규칙(같은 값의 재기록만)을 생성 `PathValue<ClassRef>`와 같게 본다.
+  - codec: encode는 `EncodeFieldWire`, decode는 `ParseFieldValue`(ClassRef 조회·정책 — `ResolveClassReference`)로 생성 필드와 같은 wire다.
+- **대상 밖:** Map 키·값과 Set 원소(`KeyKind`·`MapValueKind`)는 넓히지 않는다(ScriptRuntime EI5g4d에서 정한다).
+- **시험:** ScriptRuntime `ScriptFieldTypes_ClassFields`의 struct 멤버 `Recipe.Made` — VM 쓰기 → 칸(Optional struct 필드 안), 경로 읽기, 그래프 왕복.

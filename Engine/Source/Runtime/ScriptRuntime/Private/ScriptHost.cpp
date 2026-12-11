@@ -378,7 +378,8 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       imageChildren_(allocator), imageStrings_(allocator), imageTexts_(allocator),
       imageBoxes_(allocator), eventBindings_(allocator), hostEvents_(allocator),
       literalProviders_(allocator), languageFunctions_(allocator), languageEvents_(allocator),
-      locPatterns_(allocator), locKeys_(allocator), locLiterals_(allocator) {
+      locPatterns_(allocator), locKeys_(allocator), locLiterals_(allocator), classNames_(allocator),
+      classNumbers_(allocator) {
 }
 
 void ScriptHost::BindRegistry(ObjectRegistry* registry,
@@ -2792,6 +2793,11 @@ bool ScriptHost::FromScalars(const ValueType& type, const uint64* slots, FieldVa
 
         out.guid = asset;
         out.string.Clear();
+    } else if (type.kind == ValueKind::ClassReference) {
+        // 이름 번호 → 클래스 TypeId(0은 null — 23장 27.7절 g4a-D2).
+        if (!ClassOfSlots(slots, 1, "a struct member", out.guid)) {
+            return false;
+        }
     } else if (IsUnsignedKind(type.kind)) {
         out.unsignedInteger = slot;
     } else {
@@ -2849,6 +2855,11 @@ bool ScriptHost::ScalarsOf(const ValueType& type, const FieldValue& value,
             Log::Error(LogScriptHost,
                        "Engine enum value {Value} has no Sparks case (hidden or undeclared)",
                        value.signedInteger);
+            return false;
+        }
+    } else if (type.kind == ValueKind::ClassReference) {
+        // 클래스 TypeId → 이름 번호(23장 27.7절 g4a-D1 — 처음 보는 클래스면 표에 더한다).
+        if (!ClassSlotsOf(value.guid, 1, slots)) {
             return false;
         }
     } else if (IsUnsignedKind(type.kind)) {

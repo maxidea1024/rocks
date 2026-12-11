@@ -131,10 +131,9 @@ bool ContainsKey(Span<const uint64> keys, uint64 key) noexcept {
 
 AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& session,
                                    ShellAssetEvents& events, TypeRegistry* types,
-                                   SharedPtr<ui::TextShaper> shaper,
-                                   const TextContextSnapshot& texts) noexcept
+                                   SharedPtr<ui::TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), session_(session), events_(events), types_(types),
-      shaper_(Move(shaper)), texts_(texts), allLabel_(allocator), gameRootLabel_(allocator),
+      shaper_(Move(shaper)), allLabel_(allocator), gameRootLabel_(allocator),
       engineRootLabel_(allocator), unknownTypeLabel_(allocator), folderTypeName_(allocator),
       model_(allocator), commitName_(allocator), currentKey_(allocator), history_(allocator),
       shown_(allocator), query_(allocator), typeFilter_(allocator) {
@@ -163,30 +162,9 @@ Result<void> AssetBrowserView::Initialize() noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 글자를 받는 부품용 문구를 푼다(풀지 못하면 원문 — 원인은 Warning).
-    const auto resolve = [this](const Text& text, String& out) noexcept {
-        auto shown = ResolveText(text, texts_);
-        const StringView value = shown ? shown.Value().value.View() : text.SourcePattern();
-        WarnFailure(shown, "resolve a label");
-        return out.TryAssign(value);
-    };
-    if (auto resolved = resolve(AssetBrowserAllText, allLabel_); !resolved) {
-        return resolved;
-    }
-
-    if (auto resolved = resolve(AssetBrowserFolderTypeText, folderTypeName_); !resolved) {
-        return resolved;
-    }
-
-    if (auto resolved = resolve(AssetBrowserGameRootText, gameRootLabel_); !resolved) {
-        return resolved;
-    }
-
-    if (auto resolved = resolve(AssetBrowserEngineRootText, engineRootLabel_); !resolved) {
-        return resolved;
-    }
-
-    if (auto resolved = resolve(AssetBrowserUnknownTypeText, unknownTypeLabel_); !resolved) {
+    // 글자를 받는 부품용 문구를 푼다(붙기 전이면 원문 — 붙으면 ApplyTextContext가 다시 푼다).
+    bool labelsChanged = false;
+    if (auto resolved = ResolveLabels(labelsChanged); !resolved) {
         return resolved;
     }
 
@@ -900,6 +878,59 @@ void AssetBrowserView::PruneHistory() noexcept {
 void AssetBrowserView::UpdateHistoryButtons() noexcept {
     back_->SetEnabled(historyIndex_ > 0);
     forward_->SetEnabled(historyIndex_ + 1 < history_.Size());
+}
+
+Result<void> AssetBrowserView::ResolveLabels(bool& changed) noexcept {
+    struct Pair {
+        const TextLiteral& text;
+        String& out;
+    };
+
+    const Pair pairs[] = {{AssetBrowserAllText, allLabel_},
+                          {AssetBrowserFolderTypeText, folderTypeName_},
+                          {AssetBrowserGameRootText, gameRootLabel_},
+                          {AssetBrowserEngineRootText, engineRootLabel_},
+                          {AssetBrowserUnknownTypeText, unknownTypeLabel_}};
+    String shown(allocator_);
+    for (const Pair& pair : pairs) {
+        // 해석 실패는 ResolveDisplayText가 Error로 남기고 원문 패턴을 담는다. 할당 실패와 무효
+        // Text(shown을 채우지 않음)는 오류다.
+        shown.Clear();
+        if (auto resolved = ResolveDisplayText(pair.text, shown);
+            !resolved && (resolved.Error() == ErrorCode::OutOfMemory ||
+                          resolved.Error() == ErrorCode::InvalidArgument)) {
+            return resolved;
+        }
+
+        if (shown.View() != pair.out.View()) {
+            if (auto assigned = pair.out.TryAssign(shown.View()); !assigned) {
+                return assigned;
+            }
+
+            changed = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void AssetBrowserView::ApplyTextContext(const ui::UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    if (!initialized_) {
+        return;
+    }
+
+    // 중간에 실패해도 이미 바뀐 글자는 경로 막대·목록에 반영한다(섞인 채 두지 않는다).
+    bool changed = false;
+    if (auto resolved = ResolveLabels(changed); !resolved) {
+        Log::Error(LogAssetBrowser, "The Asset Browser labels could not be resolved ({Error})",
+                   ErrorCodeName(resolved.Error()));
+    }
+
+    if (changed) {
+        SyncPath();
+        RefreshAssets(true);
+    }
 }
 
 void AssetBrowserView::SyncPath() noexcept {

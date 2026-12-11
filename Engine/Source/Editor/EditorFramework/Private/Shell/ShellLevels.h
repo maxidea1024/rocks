@@ -39,7 +39,7 @@ inline constexpr StringView ShellProductTitle = "Rocks Strata";
 // RunWindows가 셸 에셋 재료 뒤, 패널 등록부·창 집합 전에 만든다(패널이 세션을 빌린다 — 나중에
 // 부서진다). UI 스레드 전용이다.
 //
-// 수명: assets·texts·opener 등록부는 이 객체보다 오래 산다. 소멸은 열린 대화상자 닫기 → 여는 쪽
+// 수명: assets·opener 등록부는 이 객체보다 오래 산다. 소멸은 열린 대화상자 닫기 → 여는 쪽
 // 등록 해제 → 창 명령 떼기 → 레벨 닫기(버리기) → closer 떼기 순서다.
 class ShellLevels {
 public:
