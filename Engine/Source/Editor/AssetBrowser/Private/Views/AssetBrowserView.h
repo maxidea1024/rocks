@@ -299,6 +299,13 @@ private:
     // 범위 명령 목록을 만들어 Generic Rename·Duplicate·Delete·Undo·Redo를 매핑한다(Initialize —
     // 26.5절 4).
     Result<void> BuildCommands() noexcept;
+    // Asset Browser 셋 목록을 만들어 Reference Viewer...를 매핑한다(33.14절 4 — 셋이 없으면 Warning
+    // 뒤 목록 없이).
+    Result<void> BuildBrowserCommands() noexcept;
+    // 고른 에셋(폴더 빼고)이 하나 이상이고 셸 열기 연결이 있는지다.
+    bool CanShowSelectionReferences() noexcept;
+    // 고른 에셋 전부를 뿌리로 Reference Viewer를 연다(실패는 Warning).
+    void ShowSelectionReferences() noexcept;
     // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
     uint32 CommandUser() const noexcept;
     // 범위 목록 바인딩의 표시 단축키다(목록이 없으면 빈 chord — STD89).
@@ -476,6 +483,8 @@ private:
     MenuRegistry* menus_ = nullptr;
     EditorCommands* shellCommands_ = nullptr;
     SharedPtr<ui::CommandList> commands_;
+    // Asset Browser 셋 목록이다(키는 Generic 다음에 본다).
+    SharedPtr<ui::CommandList> browserCommands_;
     SharedPtr<AssetBrowserDialogPrompter> prompter_;
     SharedPtr<AssetBrowserActions> actions_;
     // 파일 열기 대화상자다(시스템 모달 task가 약하게 잡는다).

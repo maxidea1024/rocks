@@ -1,3 +1,4 @@
+#include "AssetBrowserCommands.h"
 #include "AssetBrowserLog.h"
 #include "Picker/AssetPicker.h"
 #include "ReferenceViewer/ReferenceViewerPanel.h"
@@ -12,6 +13,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Module/ModuleEntry.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorFramework/Shell/ShellPanelIds.h>
 #include <EditorShellApi/EditorShell.h>
@@ -23,7 +25,8 @@
 // AssetBrowser 모듈의 수명 객체다(Docs/Design/RocksStrata 22장 STD46): Startup이 셸 확장 등록부에
 // Asset Browser 패널을 등록하고(기본 배치에는 열지 않고 상태 표시줄 Content Drawer로 연다 — 20.10절
 // STD163, UE 5와 같다) Reference Viewer 패널과 그 열기 연결을 단다(33.14절 4 — 배치에 자리가 없어
-// 새 창에 열린다). Shutdown이 토큰을 놓는다.
+// 새 창에 열린다), 명령 셋 "Strata.AssetBrowser"를 올린다(Reference Viewer... Shift+Alt+R).
+// Shutdown이 토큰을 놓는다.
 namespace rocks::editor {
 
 namespace {
@@ -129,7 +132,7 @@ bool CheckReferenceViewerPanel(ui::Element& content,
 
 class AssetBrowserModule final : public ModuleImplementation {
 public:
-    AssetBrowserModule() noexcept : roots_(allocator_) {
+    AssetBrowserModule() noexcept : commandSet_(allocator_), roots_(allocator_) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -193,10 +196,16 @@ public:
             return viewer;
         }
 
+        if (auto commands = RegisterCommands(context); !commands) {
+            Shutdown();
+            return commands;
+        }
+
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
+        commandsToken_.Reset();
         viewerShow_.Reset();
         viewer_.Reset();
         picker_.Reset();
@@ -208,6 +217,36 @@ public:
     }
 
 private:
+    // 명령 셋이다(33.14절 4). 정의는 한 번 만든다(다시 시작하면 같은 정의를 올린다). 패널 내용은
+    // 열 때 지으므로 보기가 범위 목록을 만들 때 이미 올라와 있다.
+    Result<void> RegisterCommands(ModuleStartContext& context) noexcept {
+        if (commandSet_.Find(AssetBrowserReferenceViewerCommand) == nullptr) {
+            if (auto added = commandSet_.Add(
+                    AssetBrowserReferenceViewerCommand, AssetBrowserReferenceViewerCommandText,
+                    AssetBrowserReferenceViewerToolTipText,
+                    {.primary = AssetBrowserReferenceViewerChord, .secondary = {}},
+                    AssetBrowserCommandsCategoryText);
+                !added) {
+                Log::Error(LogAssetBrowser,
+                           "The Asset Browser commands could not be defined ({Error})",
+                           ErrorCodeName(added.Error()));
+                return added;
+            }
+        }
+
+        auto token = shell_->Commands().RegisterSet(AssetBrowserCommandSetName, commandSet_,
+                                                    context.Lease());
+        if (!token) {
+            Log::Error(LogAssetBrowser,
+                       "The Asset Browser commands could not be registered ({Error})",
+                       ErrorCodeName(token.Error()));
+            return Result<void>::Failure(token.Error());
+        }
+
+        commandsToken_ = Move(token.Value());
+        return Result<void>::Success();
+    }
+
     // Reference Viewer 패널(처음 닫힘 — 배치 자리 없음)과 열기 연결이다(33.14절 4).
     Result<void> RegisterReferenceViewer(ModuleStartContext& context) noexcept {
         auto panel = shell_->Extensions().RegisterPanel(
@@ -299,6 +338,8 @@ private:
     }
 
     SystemAllocator allocator_;
+    ui::CommandSet commandSet_;
+    CommandSetToken commandsToken_;
     EditorShell* shell_ = nullptr;
     ShellExtensionToken token_;
     MenuOwnerToken menus_;

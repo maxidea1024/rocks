@@ -102,7 +102,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | ST8d3 | 형식별 문맥 메뉴 사슬, Copy Reference(33.11절 — Reference Viewer 항목은 ST8d6) — 끝 | EditorTests `AssetKindRegistry_MenusFollowKindChain`·`AssetReferenceText_FormatsAndParses`, AssetBrowser CheckSelf |
 | ST8d4 | 세부는 33.12절 단계 ST8d4a–ST8d4c | AssetDatabase 시험, EditorTests, CheckSelf |
 | ST8d5 | 세부는 33.13절 단계 ST8d5a–ST8d5c — 끝 | 시험, self-test 캡처 |
-| ST8d6 | Reference Viewer 패널과 항목 메뉴 Reference Viewer...(Shift+Alt+R) — 세부는 33.14절 단계 ST8d6a·ST8d6b | 시험, self-test 캡처 |
+| ST8d6 | Reference Viewer 패널과 항목 메뉴 Reference Viewer...(Shift+Alt+R) — 세부는 33.14절 단계 ST8d6a·ST8d6b — 끝 | 시험, self-test 캡처 |
 
 ### 33.8 개정 이력
 
@@ -116,6 +116,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 16 | 2026-12-12 | ST8d6b 구현 기록(33.14절 8): 명령 셋 Strata.AssetBrowser(모듈이 패널 다음에 올림), 보기의 둘째 범위 목록, Explore 묶음 Reference Viewer..., 셸 self-test 명령 검사 완화, 캡처 `AssetBrowserItemMenu.ppm`. ST8d6 끝 |
 | 15 | 2026-12-12 | ST8d6b 구현 기록(33.14절 7): 패널·트리 원본·행 파일, 펼침은 모델 기준(다시 만들면 트리 다시 맞춤), 고름은 한 쪽만, 모듈이 뿌리를 기억, 문구 `ReferenceViewer.Kind.Join`·`ReferenceViewer.Menu.MakeRoot.ToolTip`. 명령·항목 메뉴는 이어서 |
 | 14 | 2026-12-12 | ST8d6 세부(33.14절): 뿌리는 고른 에셋 전부(UE와 같다), 거르기 기본에 EditorOnly 켬(UE ini 기본값 — STD156의 토글 셋 가운데 EditorOnly만 켠다), More 행 폭 늘리기, 열기는 `ShellExtensions::RegisterReferenceViewer`·`ShellAssetBrowsing::ShowReferences`(목록), 명령 셋 Strata.AssetBrowser, 단계 ST8d6a·ST8d6b |
 | 13 | 2026-12-12 | ST8d5c 구현 기록(33.13절 9): `FieldHandle::AssetBrowsing`(공개 헤더가 `AssetPickerConfig`를 모른다)·`AssetDisplayName`, "Missing Asset" 글, `AssetDetailsArgs.kinds`, Edit 아이콘, self-test `AssetFieldMenu.ppm` |
@@ -398,3 +399,9 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 오른쪽 누름은 그 행을 고르고 행 메뉴를 연다(More 행은 메뉴 없음). Edit 아이콘은 `Common/Edit`(33.13절 9와 같다).
    - AssetBrowser 모듈 show는 받은 뿌리를 모듈이 기억하고(패널이 아직 없을 때 — 만들 때 넘긴다) `OpenPanel` 뒤 살아 있는 패널(WeakPtr)에 준다. 패널은 처음엔 닫힘(`openOnRegister=false`)이고 배치가 없어 새 창으로 열린다.
    - self-test는 패널 selfCheck(셸이 열고 닫는다)가 빈 안내 → `ShowReferences({M_DefaultSurface})` → 뿌리·펼침·의존 트리의 뿌리 행 이름 → `ReferenceViewer.ppm` → Filters 메뉴 열고 닫기 → 행 메뉴 만들기를 본다.
+8. **ST8d6b 구현 기록 — 명령과 항목 메뉴**(개정 16):
+   - 문구·기본 chord는 AssetBrowser private `AssetBrowserCommands.h`다(모듈이 정의, 보기가 메뉴 글에 쓴다). 툴팁 키는 `AssetBrowser.Commands.ReferenceViewerToolTip`이다(셸 `Shell.Commands.*ToolTip`과 같은 꼴).
+   - 모듈은 패널·열기 연결 다음에 셋을 올린다(패널 내용은 열 때 지으므로 보기가 범위 목록을 만들 때 이미 있다 — 사용자 단축키 파일은 모든 기능 모듈 셋 뒤에 켜진다).
+   - 보기는 셋 목록을 따로 쥐고(`BuildBrowserCommands` — 셋이 없으면 Warning 뒤 목록 없이) 키는 Generic 목록 다음에 본다. 메뉴 단축키 표시(`ShortcutOf`)는 정의가 있는 목록에서 읽는다.
+   - 셸 self-test 명령 검사는 "셸 셋 셋만"에서 "셸 셋 셋이 먼저(기능 모듈 셋은 뒤)"로 바뀌었다.
+   - AssetBrowser CheckSelf(종류 검사)는 종류 메뉴의 Reference Viewer... 줄, 단축키 Shift+Alt+R, 열기 연결이 있을 때 켜짐, 폴더 카드만 고르면 꺼짐을 보고 항목 메뉴를 `AssetBrowserItemMenu.ppm`에 찍는다(표시는 공용 chord 글 순서 "Alt+Shift+R" — UE 표시 순서와 같다).

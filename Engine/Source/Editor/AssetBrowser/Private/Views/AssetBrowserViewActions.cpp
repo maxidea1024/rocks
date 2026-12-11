@@ -7,6 +7,7 @@
 #include "AssetBrowserDragOperation.h"
 #include "AssetBrowserImportDialog.h"
 
+#include <AssetBrowser/AssetBrowserIds.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Commands/CommandMenuItems.h>
@@ -15,6 +16,7 @@
 #include <EditorFramework/Menus/MenuRegistry.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/AssetReferenceText.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
@@ -561,6 +563,10 @@ Result<void> AssetBrowserView::OpenContextMenu(Vec2 local, uint64 key, uint32 us
 }
 
 Result<void> AssetBrowserView::BuildCommands() noexcept {
+    if (auto browser = BuildBrowserCommands(); !browser) {
+        return browser;
+    }
+
     const ui::CommandSet* generic =
         shellCommands_ != nullptr ? shellCommands_->FindSet(GenericCommandSetName) : nullptr;
     if (generic == nullptr) {
@@ -619,21 +625,84 @@ Result<void> AssetBrowserView::BuildCommands() noexcept {
     return Result<void>::Success();
 }
 
+Result<void> AssetBrowserView::BuildBrowserCommands() noexcept {
+    const ui::CommandSet* set =
+        shellCommands_ != nullptr ? shellCommands_->FindSet(AssetBrowserCommandSetName) : nullptr;
+    if (set == nullptr) {
+        // 모듈이 셋을 올리지 않은 실행(시험 셸)이다 — Reference Viewer 키와 메뉴 단축키 표시가
+        // 빈다.
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser has no {Set} command set; the Reference "
+                     "Viewer shortcut is unavailable",
+                     AssetBrowserCommandSetName);
+        return Result<void>::Success();
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *set,
+                                                    shellCommands_->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    AssetBrowserView* self = this;
+    if (auto mapped =
+            list.Value()->Map(AssetBrowserReferenceViewerCommand,
+                              {.execute = Delegate<void()>::CreateLambda(
+                                   [self]() noexcept { self->ShowSelectionReferences(); }),
+                               .canExecute = Delegate<bool()>::CreateLambda([self]() noexcept {
+                                   return self->CanShowSelectionReferences();
+                               })});
+        !mapped) {
+        return mapped;
+    }
+
+    browserCommands_ = Move(list.Value());
+    return Result<void>::Success();
+}
+
+bool AssetBrowserView::CanShowSelectionReferences() noexcept {
+    if (browsing_ == nullptr || !browsing_->CanShowReferences()) {
+        return false;
+    }
+
+    Array<AssetId> assets(allocator_);
+    return SelectedAssets(assets).IsOk() && !assets.IsEmpty();
+}
+
+void AssetBrowserView::ShowSelectionReferences() noexcept {
+    Array<AssetId> assets(allocator_);
+    if (browsing_ == nullptr || !SelectedAssets(assets) || assets.IsEmpty()) {
+        return;
+    }
+
+    if (auto shown = browsing_->ShowReferences(assets.View()); !shown) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser could not show the references of the selection ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
 uint32 AssetBrowserView::CommandUser() const noexcept {
     const ui::Application* application = ui::Application::Find(*this);
     return application != nullptr ? application->LastInputUser() : 0;
 }
 
 ui::KeyChord AssetBrowserView::ShortcutOf(Guid id) const noexcept {
-    return commands_ ? CommandShortcut(*commands_, id) : ui::KeyChord{};
+    if (commands_ && commands_->Definitions().Find(id) != nullptr) {
+        return CommandShortcut(*commands_, id);
+    }
+
+    return browserCommands_ ? CommandShortcut(*browserCommands_, id) : ui::KeyChord{};
 }
 
 ui::KeyReply AssetBrowserView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
     // 범위 목록에 묻는다 — 바인딩이 키를 정하고(Mac Cmd도 Process가 받는다), 켜지지 않은 명령은
     // 키를 위로 넘긴다. 편집 중인 글자 상자가 먼저 받는다(UE SAssetView::OnKeyDown
     // ProcessCommandBindings, 26장 STD88).
-    if (key.input.type == input::InputEventType::KeyDown && commands_ &&
-        commands_->Process(key.chord, key.input.repeat)) {
+    // Generic 다음에 Asset Browser 셋을 본다(33.14절 4).
+    if (key.input.type == input::InputEventType::KeyDown &&
+        ((commands_ && commands_->Process(key.chord, key.input.repeat)) ||
+         (browserCommands_ && browserCommands_->Process(key.chord, key.input.repeat)))) {
         return ui::KeyReply::Handled();
     }
 

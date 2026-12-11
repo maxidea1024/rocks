@@ -563,19 +563,21 @@ void CheckMenuRegistry(ui::UiWindowSet& windows, ShellMenuBar& menuBar, MenuRegi
            "releasing the owner removes the top-level menu");
 }
 
-// 명령 검사다(26장 STD91 중 ST5d1 몫). 셸 셋 셋(Generic·MainFrame·AssetEditor)만 등록됐고(패널
-// 모듈은 Generic을 쓴다), 사람 없는 실행은 사용자 단축키 파일을 켜지 않으며(STD87), 막대 채우기
-// 문맥이 창 명령 목록 둘로 Save· Undo를 찾고, File의 Save Current Level이 명령 항목이며 그 단축키가
-// 바인딩(기본 Ctrl+S)이다.
+// 명령 검사다(26장 STD91 중 ST5d1 몫). 셸 셋 셋(Generic·MainFrame·AssetEditor)이 먼저 등록됐고(기능
+// 모듈 셋은 그 뒤 — 33.14절 4), 사람 없는 실행은 사용자 단축키 파일을 켜지 않으며(STD87), 막대
+// 채우기 문맥이 창 명령 목록 둘로 Save· Undo를 찾고, File의 Save Current Level이 명령 항목이며 그
+// 단축키가 바인딩(기본 Ctrl+S)이다.
 void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRegistry& menus,
                    const ShellLevels& levels, Allocator& allocator, const auto& expect) noexcept {
     const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
     const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
     const ui::CommandSet* assetEditor = commands.FindSet(AssetEditorCommandSetName);
-    expect(commands.SetCount() == ShellCommandSetCount && generic != nullptr &&
-               mainFrame != nullptr && assetEditor != nullptr &&
+    // 셸 셋이 먼저 오르고 기능 모듈 셋(Strata.AssetBrowser 등 — 셸은 이름을 모른다)이 뒤따른다.
+    expect(commands.SetCount() >= ShellCommandSetCount && commands.SetAt(0).set == generic &&
+               commands.SetAt(1).set == mainFrame && commands.SetAt(2).set == assetEditor &&
+               generic != nullptr && mainFrame != nullptr && assetEditor != nullptr &&
                assetEditor->Find(AssetEditorSaveCommand) != nullptr,
-           "the command registry has the Generic, MainFrame and AssetEditor sets only");
+           "the command registry starts with the Generic, MainFrame and AssetEditor sets");
     expect(!commands.IsFileEnabled(), "a headless run does not use the key bindings file");
     const MenuFillContext& fill = menuBar.FillContext();
     expect(levels.MainFrameCommands() != nullptr &&
