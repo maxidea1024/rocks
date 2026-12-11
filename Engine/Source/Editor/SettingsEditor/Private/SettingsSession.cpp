@@ -105,7 +105,8 @@ SettingsSession::SettingsSession(Allocator& allocator, config::ConfigContext& co
                                  TypeRegistry& types, platform::FileSystem& files,
                                  const SettingsSections& overrides) noexcept
     : allocator_(allocator), config_(config), types_(types), overrides_(overrides),
-      target_(allocator, config, files), catalog_(allocator), pendingReload_(allocator) {
+      target_(allocator, config, files), catalog_(allocator), pendingReload_(allocator),
+      shadowSource_(allocator), baselines_(allocator) {
 }
 
 SettingsSession::~SettingsSession() noexcept {
@@ -218,6 +219,7 @@ void SettingsSession::Stop() noexcept {
     }
 
     pendingReload_.Clear();
+    baselines_.Clear();
     clearHistory_ = false;
 }
 
@@ -290,7 +292,17 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
 
     JsonDocument before(allocator_);
     JsonDocument after(allocator_);
-    if (auto exported = SettingsExportValue(*objects_, proxy, config_.Names(), configValue, before);
+    // 기준은 마지막으로 반영한 대리 값, 없으면(처음·다시 읽은 뒤) config 값이다.
+    const String* baseline = FindBaseline(proxy.type);
+    if (baseline != nullptr && !before.Parse(baseline->View()).Succeeded()) {
+        Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
+                   proxy.branch, proxy.section, ErrorCodeName(ErrorCode::CorruptData));
+        return;
+    }
+
+    if (auto exported = baseline != nullptr ? Result<void>::Success()
+                                            : SettingsExportValue(*objects_, proxy, config_.Names(),
+                                                                  configValue, before);
         !exported) {
         Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be compared ({Error})",
                    proxy.branch, proxy.section, ErrorCodeName(exported.Error()));
@@ -348,7 +360,8 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
     }
 
     Array<SettingsFieldText> fields(allocator_);
-    if (!fields.TryReserve(changed.Size())) {
+    Array<StringView> names(allocator_);
+    if (!fields.TryReserve(changed.Size()) || !names.TryReserve(changed.Size())) {
         Log::Error(LogSettingsEditor, "Settings {Branch}.{Section} could not be written ({Error})",
                    proxy.branch, proxy.section, ErrorCodeName(ErrorCode::OutOfMemory));
         return;
@@ -358,25 +371,138 @@ void SettingsSession::WriteProxy(const SettingsDocument::Proxy& proxy) noexcept 
         (void)fields.TryPushBack(SettingsFieldText{
             .field = item.field,
             .value = values.View().SliceBytes(item.begin, item.end - item.begin)});
+        (void)names.TryPushBack(item.field);
     }
 
+    const uint32 restartsBefore = CountPendingRestarts();
     writing_ = true;
     writingType_ = proxy.type;
     auto written = target_.Write(proxy.container, proxy.branch, proxy.section, fields.View());
     writing_ = false;
     writingType_ = TypeId{};
-    ++last_.writes;
     if (!written) {
         // 층 입력 거부·파일 쓰기 실패: config 값은 그대로다 — 대리 값을 되돌린다(SettingsTarget이
         // 원인을 기록했다).
-        last_ = {.error = written.Error(), .writes = last_.writes};
         QueueReload(proxy.type);
+        FinishWrite(proxy, written.Error(), {}, names.View(), restartsBefore, false);
         return;
     }
 
-    last_ = {.shadowed = written.Value().shadowed,
-             .saveError = written.Value().saveError,
-             .writes = last_.writes};
+    SetBaseline(proxy.type, after);
+    FinishWrite(proxy, ErrorCode::None, written.Value(), names.View(), restartsBefore, false);
+}
+
+const String* SettingsSession::FindBaseline(TypeId type) const noexcept {
+    for (const Baseline& baseline : baselines_) {
+        if (baseline.type == type) {
+            return &baseline.json;
+        }
+    }
+
+    return nullptr;
+}
+
+void SettingsSession::SetBaseline(TypeId type, const JsonDocument& value) noexcept {
+    StringBuilder<SettingsExportTextBytes> text(allocator_);
+    JsonWriter writer(text, JsonWriterOptions{.mode = JsonNumberMode::Preserve, .compact = true});
+    Result<void> made = writer.Value(value.Root());
+    if (made) {
+        made = writer.Finish();
+    }
+
+    String* slot = nullptr;
+    for (Baseline& baseline : baselines_) {
+        if (baseline.type == type) {
+            slot = &baseline.json;
+            break;
+        }
+    }
+
+    if (made && slot == nullptr) {
+        made = baselines_.TryPushBack(Baseline{.type = type, .json = String(allocator_)});
+        slot = made ? &baselines_[baselines_.Size() - 1].json : nullptr;
+    }
+
+    if (made) {
+        made = slot->TryAssign(text.View());
+    }
+
+    // 기준을 남기지 못하면 다음 쓰기가 config 값과 견준다(같은 필드를 한 번 더 쓸 수 있다).
+    if (!made) {
+        Log::Warning(LogSettingsEditor, "The written settings value could not be kept ({Error})",
+                     ErrorCodeName(made.Error()));
+        DropBaseline(type);
+    }
+}
+
+void SettingsSession::DropBaseline(TypeId type) noexcept {
+    for (usize index = 0; index < baselines_.Size(); ++index) {
+        if (baselines_[index].type == type) {
+            (void)baselines_.TryRemoveAtSwap(index);
+            return;
+        }
+    }
+}
+
+uint32 SettingsSession::CountPendingRestarts() noexcept {
+    Array<config::ConfigPendingRestart> restarts(allocator_);
+    if (auto listed = config_.GetPendingRestarts(restarts); !listed) {
+        Log::Warning(LogSettingsEditor, "The pending restarts could not be read ({Error})",
+                     ErrorCodeName(listed.Error()));
+        return 0;
+    }
+
+    return static_cast<uint32>(restarts.Size());
+}
+
+void SettingsSession::FinishWrite(const SettingsDocument::Proxy& proxy, ErrorCode error,
+                                  const SettingsWriteResult& result, Span<const StringView> fields,
+                                  uint32 restartsBefore, bool cleared) noexcept {
+    const uint32 restarts = error == ErrorCode::None ? CountPendingRestarts() : restartsBefore;
+    last_ = {.error = error,
+             .shadowed = error == ErrorCode::None ? result.shadowed : 0,
+             .saveError = error == ErrorCode::None ? result.saveError : ErrorCode::None,
+             .writes = last_.writes + 1,
+             .type = proxy.type,
+             .container = proxy.container,
+             .branch = proxy.branch,
+             .section = proxy.section,
+             .pendingRestarts = restarts,
+             .restartAdded = restarts > restartsBefore,
+             .cleared = cleared};
+    shadowSource_.Clear();
+    // 가린 필드는 출처 스택 맨 위가 대상 층보다 강한 첫 필드다(세부 6과 같은 판정).
+    if (last_.shadowed != 0) {
+        const config::ConfigLayer layer = SettingsLayerOf(proxy.container);
+        Array<config::ConfigSourceRef> sources(allocator_);
+        for (const StringView field : fields) {
+            sources.Clear();
+            if (!config_.GetSources(proxy.branch, proxy.section, field, sources) ||
+                sources.IsEmpty()) {
+                continue;
+            }
+
+            const config::ConfigSourceRef& top = sources[sources.Size() - 1];
+            if (top.layer <= layer) {
+                continue;
+            }
+
+            if (!shadowSource_.TryAssign(top.sourceName)) {
+                Log::Warning(LogSettingsEditor,
+                             "The overriding source of {Field} could not be kept ({Error})", field,
+                             ErrorCodeName(ErrorCode::OutOfMemory));
+            }
+
+            last_.shadowField = field;
+            last_.shadowLayer = top.layer;
+            last_.shadowSource = shadowSource_.View();
+            break;
+        }
+    }
+
+    if (onWritten_.IsBound()) {
+        onWritten_.Execute(last_);
+    }
 }
 
 void SettingsSession::OnConfigSynced(const config::SyncChanges& changes) noexcept {
@@ -424,6 +550,8 @@ void SettingsSession::Flush() noexcept {
     }
 
     for (const TypeId type : pendingReload_) {
+        // 다시 읽으면 대리 값이 config 값이 되므로 쓰기 기준도 config로 돌아간다.
+        DropBaseline(type);
         const SettingsDocument::Proxy* proxy = document_->FindType(type);
         const void* value = config_.FindSettings(type);
         if (proxy == nullptr || value == nullptr) {
@@ -459,6 +587,7 @@ Result<void> SettingsSession::ClearMember(const SettingsDocument::Proxy& proxy,
     }
 
     const StringView tool = SettingsToolName(*field);
+    const uint32 restartsBefore = CountPendingRestarts();
     writing_ = true;
     writingType_ = proxy.type;
     auto cleared = target_.Clear(proxy.container, proxy.branch, proxy.section,
@@ -466,6 +595,8 @@ Result<void> SettingsSession::ClearMember(const SettingsDocument::Proxy& proxy,
     writing_ = false;
     writingType_ = TypeId{};
     QueueReload(proxy.type);
+    FinishWrite(proxy, cleared ? ErrorCode::None : cleared.Error(), {},
+                Span<const StringView>(&tool, 1), restartsBefore, true);
     return cleared;
 }
 
@@ -486,12 +617,15 @@ Result<void> SettingsSession::ResetSection(TypeId type) noexcept {
         }
     }
 
+    const uint32 restartsBefore = CountPendingRestarts();
     writing_ = true;
     writingType_ = proxy->type;
     auto cleared = target_.Clear(proxy->container, proxy->branch, proxy->section, tools.View());
     writing_ = false;
     writingType_ = TypeId{};
     QueueReload(proxy->type);
+    FinishWrite(*proxy, cleared ? ErrorCode::None : cleared.Error(), {}, tools.View(),
+                restartsBefore, true);
     Flush();
     return cleared;
 }

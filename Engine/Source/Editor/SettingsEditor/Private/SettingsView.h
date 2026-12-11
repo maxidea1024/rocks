@@ -30,6 +30,7 @@ namespace rocks::editor {
 class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
+class SettingsNotices;
 class SettingsSession;
 struct SettingsCatalogSection;
 class SettingsTreeSource;
@@ -48,6 +49,8 @@ struct SettingsViewArgs {
     const InspectorValueEditors* editors = nullptr;
     const InspectorClassLayouts* layouts = nullptr;
     StringView viewId{};
+    // 쓰기 알림이다(절 머리 Restart Now — null이면 재시작 줄이 없다, 31장 세부 14 c3).
+    SettingsNotices* notices = nullptr;
 };
 
 // 설정 화면 보기다(Docs/Design/RocksStrata 31장 31.3·세부 13 — UE SSettingsEditor): 왼쪽은 한
@@ -114,6 +117,11 @@ public:
         return savePath_.View();
     }
 
+    // 절 머리가 보이는 재시작 대기 수다(숨김이면 0).
+    uint32 PendingRestarts() const noexcept {
+        return pendingRestarts_;
+    }
+
     ui::Button* ResetButton() const noexcept {
         return reset_.Get();
     }
@@ -161,6 +169,8 @@ private:
     void SetNotice(const Text& text) noexcept;
     // 저장 줄("Saved to …")과 Reset 단추 켜짐을 고른 절에 맞춘다(31장 세부 14 c2).
     void RefreshSaveLine() noexcept;
+    // 단추 줄 재시작 대기 글을 세션 대기 수에 맞춘다(알림이 없으면 숨긴다).
+    void RefreshRestartLine() noexcept;
     Result<void> BuildHeaderRows(ui::VerticalStack& details) noexcept;
     // 라벨을 묶는다(실패는 Warning).
     void BindLabel(ui::TextLabel& label, const Text& text, float fontSize) noexcept;
@@ -191,6 +201,10 @@ private:
     SharedPtr<ui::Hyperlink> reveal_;
     SharedPtr<ui::HorizontalStack> actionRow_;
     SharedPtr<ui::Button> reset_;
+    // 단추 줄 재시작 대기 글과 Restart Now 링크다(31장 세부 14 c3 — 대기가 있을 때만).
+    SharedPtr<ui::TextLabel> restartLabel_;
+    SharedPtr<ui::Hyperlink> restartLink_;
+    uint32 pendingRestarts_ = 0;
     SharedPtr<ui::MessageDialog> dialog_;
     Text notice_{};
     Text saveLine_{};

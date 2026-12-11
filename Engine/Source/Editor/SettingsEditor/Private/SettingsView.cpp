@@ -1,6 +1,7 @@
 #include "SettingsView.h"
 
 #include "SettingsEditorLog.h"
+#include "SettingsNotices.h"
 #include "SettingsSession.h"
 #include "SettingsTreeRow.h"
 #include "SettingsTreeSource.h"
@@ -46,6 +47,12 @@ constexpr TextLiteral SettingsViewSavedToNewText =
 constexpr TextLiteral SettingsViewRevealText =
     Loc("SettingsEditor.View.Reveal", "Show in Explorer");
 constexpr TextLiteral SettingsViewResetText = Loc("SettingsEditor.View.Reset", "Reset to Defaults");
+constexpr TextLiteral SettingsViewRestartNowText =
+    Loc("SettingsEditor.View.RestartNow", "Restart Now");
+constexpr TextLiteral SettingsViewPendingRestartsText =
+    Loc("SettingsEditor.View.PendingRestarts",
+        "{Count, plural, one {# change needs a restart} other {# changes need a restart}}",
+        {.note = "Count is the number of changed settings that take effect after a restart."});
 constexpr TextLiteral SettingsViewResetTitleText =
     Loc("SettingsEditor.View.ResetTitle", "Reset to Defaults");
 constexpr TextLiteral SettingsViewResetConfirmText =
@@ -294,6 +301,32 @@ Result<void> SettingsView::BuildHeaderRows(ui::VerticalStack& details) noexcept 
         ready = actionRow.Value()->TryAddSlot(reset.Value(), centered);
     }
 
+    // 재시작 대기 글과 링크(31장 세부 14 c3 — 대기가 있을 때만 보인다).
+    auto restartLabel = SharedPtr<ui::TextLabel>::TryMake(allocator_, allocator_);
+    auto restartLink = SharedPtr<ui::Hyperlink>::TryMake(allocator_, allocator_, shaper_);
+    if (ready && (!restartLabel || !restartLink)) {
+        ready = Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (ready) {
+        ready = restartLink.Value()->Initialize(
+            {.text = Text(SettingsViewRestartNowText),
+             .onNavigate = Delegate<void()>::CreateLambda([self]() noexcept {
+                 if (self->args_.notices != nullptr) {
+                     (void)self->args_.notices->RequestRestart();
+                 }
+             })});
+    }
+
+    if (ready) {
+        restartLabel.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Warning));
+        ready = actionRow.Value()->TryAddSlot(restartLabel.Value(), after);
+    }
+
+    if (ready) {
+        ready = actionRow.Value()->TryAddSlot(restartLink.Value(), after);
+    }
+
     const ui::StackSlot line{.before = SettingsViewHeaderGap,
                              .crossBefore = SettingsViewHeaderMargin,
                              .crossAfter = SettingsViewHeaderMargin};
@@ -311,6 +344,10 @@ Result<void> SettingsView::BuildHeaderRows(ui::VerticalStack& details) noexcept 
 
     saveRow.Value()->SetVisibility(ui::Visibility::Collapsed);
     reset.Value()->SetEnabled(false);
+    restartLabel.Value()->SetVisibility(ui::Visibility::Collapsed);
+    restartLink.Value()->SetVisibility(ui::Visibility::Collapsed);
+    restartLabel_ = restartLabel.Value();
+    restartLink_ = restartLink.Value();
     saveRow_ = saveRow.Value();
     saveLabel_ = saveLabel.Value();
     reveal_ = reveal.Value();
@@ -462,9 +499,25 @@ void SettingsView::Refresh() noexcept {
     }
 }
 
+void SettingsView::RefreshRestartLine() noexcept {
+    pendingRestarts_ = args_.notices != nullptr ? args_.session->CountPendingRestarts() : 0;
+    if (pendingRestarts_ == 0) {
+        restartLabel_->SetVisibility(ui::Visibility::Collapsed);
+        restartLink_->SetVisibility(ui::Visibility::Collapsed);
+        return;
+    }
+
+    restartLabel_->SetVisibility(ui::Visibility::Visible);
+    restartLink_->SetVisibility(ui::Visibility::Visible);
+    BindLabel(*restartLabel_,
+              Text::Format(SettingsViewPendingRestartsText, {{"Count", pendingRestarts_}}),
+              ui::NormalFontSize);
+}
+
 void SettingsView::RefreshSaveLine() noexcept {
     SettingsSession& session = *args_.session;
     seenWrites_ = session.LastWrite().writes;
+    RefreshRestartLine();
     savePath_.Clear();
     saveLine_ = Text{};
     reset_->SetEnabled(editable_);

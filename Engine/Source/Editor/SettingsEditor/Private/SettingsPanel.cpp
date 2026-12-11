@@ -77,7 +77,8 @@ Result<void> SettingsPanel::Initialize(const SettingsPanelArgs& args,
                                            .container = args.container,
                                            .editors = args.editors,
                                            .layouts = args.layouts,
-                                           .viewId = args.panelId});
+                                           .viewId = args.panelId,
+                                           .notices = args.host->Notices()});
     if (ready) {
         ready = TryAddChild(view.Value());
     }
