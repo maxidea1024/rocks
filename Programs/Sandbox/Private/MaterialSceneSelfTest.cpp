@@ -3580,8 +3580,8 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
 // - 기운 면은 pitch 60°·yaw 35°라 DepthFade plane과 probe 뒤 깊이가 texel마다 약 3 cm 바뀐다(28.7절
 //   개정 226 — 평평한 벽은 조회 UV가 틀려도 결과가 같았다).
 // - 반대쪽 벽은 반대쪽 view 앞 약 400 cm에서 두 축으로 기울어(pitch −75°·yaw 15°) 정점 probe 네
-//   정점이 서로 다른 깊이(약 367–440 cm)를 읽는다(28.7.1절 RS5f2a — yaw만 기울이면 위아래 정점이 같은
-//   열이라 y 뒤집기 판이 보이지 않는다).
+//   정점이 서로 다른 깊이(약 367–440 cm)를 읽는다(28.7.1절 RS5f2a — yaw만 기울이면 위아래 정점이
+//   같은 열이라 y 뒤집기 판이 보이지 않는다).
 // - 모서리 plane은 +X view 사각형 왼쪽 아래 모서리 texel을 200 cm에서 덮는다(probe 점 C의 clamp 된
 //   표본 — 28.7.1절 RS5f2a).
 // - 옆 벽과 그 앞의 조각(Unlit·Cloth·기운 TwoSidedFoliage·LitOccluded cube·Subsurface·ClearCoat)은
@@ -3608,8 +3608,7 @@ const SceneInstance SceneSupplyOpaque[] = {
     {Shape::Plane, TestMaterial::Subsurface,
      Place(Vec3d(0.5, 0.5, 1.0), Rotator<double>(90.0, 90.0, 0.0), Vec3d(-40.0, 340.0, -150.0))},
     {Shape::Plane, TestMaterial::ClearCoat,
-     Place(Vec3d(0.5, 0.5, 1.0), Rotator<double>(90.0, 90.0, 0.0),
-           Vec3d(-120.0, 340.0, -130.0))}};
+     Place(Vec3d(0.5, 0.5, 1.0), Rotator<double>(90.0, 90.0, 0.0), Vec3d(-120.0, 340.0, -130.0))}};
 constexpr uint32 SceneSupplyOpaqueCount = sizeof(SceneSupplyOpaque) / sizeof(SceneSupplyOpaque[0]);
 // 장면 S의 투명 plane이다(그림자 없음). M_SceneDepthFade는 카메라를 보고 기운 면 앞에 있어 일부는
 // 기운 면에 가리고 일부는 페이드 거리 20 cm 안이다. M_SceneColorTint는 cube 앞에 있고 offset
@@ -3636,13 +3635,12 @@ const SceneInstance SceneSupplyPlanes[] = {
     {Shape::Plane, TestMaterial::SceneSupplyGBufferDerived,
      Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 90.0, 0.0), Vec3d(60.0, 250.0, -115.0))},
     {Shape::Plane, TestMaterial::SceneSupplyGBufferCustom,
-     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 90.0, 0.0),
-           Vec3d(-60.0, 250.0, -115.0))}};
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 90.0, 0.0), Vec3d(-60.0, 250.0, -115.0))}};
 constexpr uint32 SceneSupplyPlaneCount = sizeof(SceneSupplyPlanes) / sizeof(SceneSupplyPlanes[0]);
 constexpr uint8 SceneSupplyPlaneMarks[SceneSupplyPlaneCount] = {
-    SceneSupplyDepthFadePlane,      SceneSupplyColorTintPlane,     SceneSupplyProbePlane,
-    SceneSupplyVertexProbePlane,    SceneSupplyGBufferNormalPlane, SceneSupplyGBufferSurfacePlane,
-    SceneSupplyGBufferColorPlane,   SceneSupplyGBufferMiscPlane,   SceneSupplyGBufferDerivedPlane,
+    SceneSupplyDepthFadePlane,    SceneSupplyColorTintPlane,     SceneSupplyProbePlane,
+    SceneSupplyVertexProbePlane,  SceneSupplyGBufferNormalPlane, SceneSupplyGBufferSurfacePlane,
+    SceneSupplyGBufferColorPlane, SceneSupplyGBufferMiscPlane,   SceneSupplyGBufferDerivedPlane,
     SceneSupplyGBufferCustomPlane};
 constexpr uint32 SceneSupplyVertexProbeInstance = 3;
 static_assert(SceneSupplyPlaneMarks[SceneSupplyVertexProbeInstance] == SceneSupplyVertexProbePlane,
@@ -3655,9 +3653,14 @@ constexpr int32 SceneSupplyOffsetBufferPadY = 40;
 // 반대쪽을 보는 view와 옆 view의 yaw(도)다.
 constexpr double SceneSupplyAwayYawDegrees = 180.0;
 constexpr double SceneSupplySideYawDegrees = 90.0;
-// 첫 프레임이 장면을 더하고, 둘째 프레임이 판 없는 기준을 읽고, 셋째 프레임이 판을 더해 읽는다.
+// 첫 프레임이 장면을 더하고, 둘째 프레임이 판 없는 기준을 읽고, 셋째 프레임이 판을 더하되 옆
+// Forward+ view가 반대쪽을 봐 Deferred view만 GBuffer probe를 그리고(Warning 없음 단언), 넷째
+// 프레임이 판을 읽는다.
 constexpr uint64 SceneSupplyBaselineFrame = FirstFrame + 1;
-constexpr uint64 SceneSupplyPlaneFrame = SceneSupplyBaselineFrame + 1;
+constexpr uint64 SceneSupplyDeferredOnlyFrame = SceneSupplyBaselineFrame + 1;
+constexpr uint64 SceneSupplyPlaneFrame = SceneSupplyDeferredOnlyFrame + 1;
+// 셋째 프레임에서 옆 Forward+ view를 돌리는 각(도 — probe 반대쪽 −Y)이다.
+constexpr double SceneSupplyTurnAwayDegrees = 180.0;
 // view마다의 export 자리다(판 없는 장면 색, 판 있는 장면 색·복사본·깊이, Deferred 옆 view의
 // GBuffer A–D, AO를 켠 view의 화면 AO).
 constexpr uint32 SceneSupplyBaselineExport = 0;
@@ -3808,8 +3811,11 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
                           render::ShaderSet& projectShaders,
                           const render::SharedConstantSlotTable& slots, LoadedContent& content,
                           const MaterialMesh& cube, const MaterialMesh& plane, uint32 samples,
-                          Array<render::RenderHandle>& removals, SceneSupplyReadback& out) noexcept {
+                          Array<render::RenderHandle>& removals, LogSystem& logs,
+                          const SceneSupplyWarningSink& sink, SceneSupplyReadback& out) noexcept {
     out.requestedSamples = samples;
+    out.expectsGBufferD = projectShaders.Library().Facts().limits.renderTargets >=
+                          render::GBufferPassTargetsWithCustomData;
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -3942,6 +3948,11 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
     }
 
     for (uint64 frame = FirstFrame; frame <= SceneSupplyPlaneFrame; ++frame) {
+        const double sideForwardYaw = frame == SceneSupplyDeferredOnlyFrame
+                                          ? SceneSupplySideYawDegrees + SceneSupplyTurnAwayDegrees
+                                          : SceneSupplySideYawDegrees;
+        views[SceneSupplySideForwardView].cameraRotation =
+            Rotator<double>(0.0, sideForwardYaw, 0.0);
         render::RendererFramePacket packet;
         packet.scene = SceneSupplySceneId;
         packet.views = Span<const render::ViewDesc>(views, SceneSupplyViewCount);
@@ -3953,7 +3964,7 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = addsFirst;
             packet.changes.lightAdds = lightsE;
-        } else if (frame == SceneSupplyPlaneFrame) {
+        } else if (frame == SceneSupplyDeferredOnlyFrame) {
             packet.changes.adds = addsS;
         }
 
@@ -4010,8 +4021,7 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
                     const usize pixels = static_cast<usize>(rendered.bufferSize.x) *
                                          static_cast<usize>(rendered.bufferSize.y);
                     if (view.planes.TryResize(pixels) && view.pixelDepth.TryResize(pixels) &&
-                        view.vertexProbeWeights.TryResize(pixels *
-                                                          SceneSupplyVertexProbeCorners)) {
+                        view.vertexProbeWeights.TryResize(pixels * SceneSupplyVertexProbeCorners)) {
                         ReferenceSceneSupplyPlanes(rendered, view.planes, view.pixelDepth,
                                                    view.vertexProbeWeights);
                     }
@@ -4050,10 +4060,10 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
                     }
 
                     if (ok && side && view.ambientOcclusionOn) {
-                        auto occlusion = output.screenAmbientOcclusion.IsNull()
-                                             ? Result<render::RenderHandle>::Failure(
-                                                   ErrorCode::NotFound)
-                                             : graph.ExportTexture(output.screenAmbientOcclusion);
+                        auto occlusion =
+                            output.screenAmbientOcclusion.IsNull()
+                                ? Result<render::RenderHandle>::Failure(ErrorCode::NotFound)
+                                : graph.ExportTexture(output.screenAmbientOcclusion);
                         ok = occlusion.IsOk();
                         exported[index][SceneSupplyAmbientOcclusionExport] =
                             occlusion ? occlusion.Value() : render::RenderHandle{};
@@ -4079,6 +4089,11 @@ void RunSceneSupplyFrames(graphics::Device& device, Allocator& allocator,
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the scene supply frame");
+        if (frame == SceneSupplyDeferredOnlyFrame) {
+            out.deferredOnlyFlushed = logs.Flush();
+            out.deferredOnlyWarnings = sink.ForwardGBufferWarnings();
+        }
+
         const auto read = [&](render::RenderHandle handle, Array<uint8>& bytes, usize texelBytes,
                               const IntVec2& size) noexcept {
             auto texture = handles.Texture(handle);
@@ -4154,7 +4169,7 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
     {
         LogInstallScope installed(logs);
         RunSceneSupplyFrames(device, allocator, handles, engineShaders, projectShaders, slots,
-                             content, cube, plane, samples, removals, out);
+                             content, cube, plane, samples, removals, logs, sink, out);
     }
 
     logs.Stop();

@@ -71,6 +71,16 @@ TagId TagDictionary::FindById(const Guid& id) const noexcept {
     return {};
 }
 
+TagRedirectEntry TagDictionary::RedirectAt(uint32 index) const noexcept {
+    if (index >= redirects_.Size()) {
+        platform::Fatal("TagDictionary: the redirect index is out of range");
+    }
+
+    const Redirect& redirect = redirects_[index];
+    return TagRedirectEntry{TextAt(redirect.nameOffset, redirect.nameBytes),
+                            TagId{redirect.target}};
+}
+
 StringView TagDictionary::Name(TagId tag) const noexcept {
     const Node& node = NodeAt(tag);
     return TextAt(node.nameOffset, node.nameBytes);

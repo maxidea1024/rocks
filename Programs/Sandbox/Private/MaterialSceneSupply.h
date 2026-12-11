@@ -11,9 +11,10 @@
 // - M_SceneColorTint: offset으로 cube 가장자리를 읽는다.
 // - M_SceneSupplyProbe: SceneTexture(SceneDepth·AmbientOcclusion·CustomDepth·SeparateTranslucency·
 //   Size)와 ViewportUV SceneDepth를 깊이 창으로 낸다(공급 함수 실행).
-// - M_SceneSupplyVertexProbe: 정점 문맥 SceneTexture(SceneDepth)를 VertexInterpolator로 넘긴다(반대쪽
-//   view만 보이고, 그 view는 정점 Scene만이라 색 복사 없이 검정 복사를 묶는다). 반대쪽 벽은 두 축으로
-//   기울어 네 정점이 서로 다른 깊이를 읽는다(28.7.1절 RS5f2a).
+// - M_SceneSupplyVertexProbe: 정점 문맥 SceneTexture(SceneDepth)를 VertexInterpolator로
+// 넘긴다(반대쪽
+//   view만 보이고, 그 view는 정점 Scene만이라 색 복사 없이 검정 복사를 묶는다). 반대쪽 벽은 두
+//   축으로 기울어 네 정점이 서로 다른 깊이를 읽는다(28.7.1절 RS5f2a).
 // - GBuffer probe 여섯(28.7.1절 RS5f2a): +Y를 보는 옆 view 셋 앞에서 GBuffer id·화면 AO를 낸다(식은
 //   MaterialSceneSupplyGBuffer.h).
 // 색 복사 readback(rgb·a) = 판 없는 프레임 장면 색의 CPU 부호화(byte ±1), 투명 결과 = readback으로
@@ -64,8 +65,8 @@ inline constexpr float SceneSupplyTint[3] = {0.8f, 1.0f, 0.6f};
 inline constexpr double SceneSupplyProbeDepthLow = 400.0;
 inline constexpr double SceneSupplyProbeDepthWidth = 150.0;
 // probe G = saturate((깊이(A) + 깊이(B) + 깊이(C) − 하한) ÷ 폭)이다. A·B는 viewport uv(texel
-// 가운데)다. C는 view 사각형 밖이라 BufferBilinearUVMinMax로 잘려 사각형 왼쪽 아래 모서리 texel 가운데를
-// 읽는다(28.7.1절 RS5f2a — 그 texel은 모서리 plane이 덮는다).
+// 가운데)다. C는 view 사각형 밖이라 BufferBilinearUVMinMax로 잘려 사각형 왼쪽 아래 모서리 texel
+// 가운데를 읽는다(28.7.1절 RS5f2a — 그 texel은 모서리 plane이 덮는다).
 inline constexpr double SceneSupplyProbePairLow = 1000.0;
 inline constexpr double SceneSupplyProbePairWidth = 300.0;
 inline constexpr double SceneSupplyProbeViewportA[2] = {158.5 / 256.0, 104.5 / 256.0};
@@ -145,6 +146,13 @@ struct SceneSupplyReadback {
     rocks::uint32 forwardGBufferWarnings = 0;
     // 로그를 모았는가다(LogSystem 시작 실패면 거짓).
     bool warningsCaptured = false;
+    // 판을 처음 더하는 프레임(옆 Forward+ view가 probe 반대쪽을 본다 — Deferred view만 GBuffer
+    // probe를 그린다) 뒤의 Warning 수와 그 앞 로그 flush 성공이다(0이어야 한다).
+    rocks::uint32 deferredOnlyWarnings = 0;
+    bool deferredOnlyFlushed = false;
+    // 형식이 GBuffer D를 받는가다(형식 성질 — renderTargets ≥ 5, GLES는 아니다, 결정 RN4).
+    // Deferred view의 D 유무를 readback이 아니라 이 값으로 기대한다.
+    bool expectsGBufferD = true;
     // 장치가 받는 표본 수다(SelectMsaaSampleCount — Forward+ view가 이 수와 달라야 할 이유가 없다).
     rocks::uint32 deviceSamples = 1;
     SceneSupplyViewReadback views[SceneSupplyViewCount];

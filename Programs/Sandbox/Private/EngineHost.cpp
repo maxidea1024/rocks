@@ -66,6 +66,10 @@
 #if SANDBOX_TRACE_ANALYSIS
 #include <TraceAnalysis/TraceModel.h>
 #endif
+#if SANDBOX_SPARKS_DICTIONARY_EXPORT
+#include <Core/Text/Path.h>
+#include <SparksDictionaryExport/SparksDictionaryExport.h>
+#endif
 #include <TraceCapture/TraceLogSink.h>
 #include <TraceCapture/TraceSession.h>
 #include <TraceControl/TraceController.h>
@@ -615,6 +619,52 @@ void LogApkProbe() noexcept {
               size, StringView(text, length));
 }
 
+// `--export-sparks-dictionary <path>`다(Docs/Design/ScriptRuntime/24-EI5h.ko.md 28.6절 h2-D4): 엔진
+// 태그 사전·GameInstance 액션 이름 사전·호스트 설정 문맥으로 Sparks 리터럴 사전을 path에 쓴다.
+// 실패하면 원인을 로그로 남기고 false다.
+bool ExportSandboxSparksDictionary(Allocator& allocator, Engine& engine, GameInstanceClient& client,
+                                   const config::ConfigContext& settings,
+                                   StringView path) noexcept {
+#if SANDBOX_SPARKS_DICTIONARY_EXPORT
+    auto fileName = Path::FileName(path);
+    auto directory = Path::Directory(path);
+    if (!fileName || !directory || fileName.Value().IsEmpty()) {
+        Log::Error(LogSandboxHost, "Sparks dictionary path '{Path}' has no file name", path);
+        return false;
+    }
+
+    const StringView folder = directory.Value().IsEmpty() ? StringView(".") : directory.Value();
+    auto exported = client.WithInstance(
+        [&](GameInstance& instance) noexcept -> Result<sparks::SparksDictionaryExportOutcome> {
+            sparks::SparksDictionarySources sources;
+            sources.tags = &engine.Tags();
+            sources.actions = &instance.ActionNames();
+            sources.settings = &settings;
+            return sparks::ExportSparksDictionary(platform::PhysicalFileSystem(), allocator, folder,
+                                                  fileName.Value(), sources);
+        });
+    if (!exported) {
+        Log::Error(LogSandboxHost, "Sparks dictionary '{Path}' could not be written: {Error}", path,
+                   ErrorCodeName(exported.Error()));
+        return false;
+    }
+
+    Log::Info(LogSandboxHost, "Sparks dictionary '{Path}' {State}", path,
+              exported.Value().written ? StringView("written") : StringView("unchanged"));
+    return true;
+#else
+    static_cast<void>(allocator);
+    static_cast<void>(engine);
+    static_cast<void>(client);
+    static_cast<void>(settings);
+    Log::Error(
+        LogSandboxHost,
+        "Sparks dictionary '{Path}' was not written: Release builds have no dictionary export",
+        path);
+    return false;
+#endif
+}
+
 // 쿠킹 결과의 매니페스트가 있는가다(ShaderSystem 16.1절 SSD48, RenderBase 18.5절 7항). 쿠킹 루트는
 // EngineAssets와 같은 규칙이다: asset.cooked_root(설정·`--set=` — 시험 콘텐츠 쿠킹 등)가 있으면
 // 그것, 없으면 엔진 전용 기본값(`asset-cook --engine --profile=<실행 프로파일>`)이다.
@@ -873,6 +923,14 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     if (!shaders::Host().Freeze()) {
         (void)engine.Shutdown();
         return 1;
+    }
+
+    // 사전 내보내기는 첫 프레임 전에 쓰고 끝낸다(장치·창을 열지 않는다 — 28.6절 h2-D4).
+    if (options.exportSparksDictionaryPath != nullptr) {
+        const bool exported = ExportSandboxSparksDictionary(
+            allocator, engine, client, settings, StringView(options.exportSparksDictionaryPath));
+        const bool stopped = static_cast<bool>(engine.Shutdown());
+        return exported && stopped ? 0 : 1;
     }
 
     // 창 모드면 장치와 렌더 lane을 시작한다. 엔진 셰이더를 열 원천이 없거나(Release·Android)

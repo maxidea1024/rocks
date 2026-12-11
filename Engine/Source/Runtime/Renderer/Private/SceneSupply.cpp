@@ -24,11 +24,14 @@ static_assert(SceneTextureIdAmbientOcclusion ==
 static_assert(SceneTextureIdCustomStencil ==
                   static_cast<uint32>(material::SceneTextureId::CustomStencil),
               "shader custom stencil id matches the material schema");
-static_assert(SceneTextureIdDiffuseColor == static_cast<uint32>(material::SceneTextureId::DiffuseColor),
+static_assert(SceneTextureIdDiffuseColor ==
+                  static_cast<uint32>(material::SceneTextureId::DiffuseColor),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdSpecularColor == static_cast<uint32>(material::SceneTextureId::SpecularColor),
+static_assert(SceneTextureIdSpecularColor ==
+                  static_cast<uint32>(material::SceneTextureId::SpecularColor),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdSubsurfaceColor == static_cast<uint32>(material::SceneTextureId::SubsurfaceColor),
+static_assert(SceneTextureIdSubsurfaceColor ==
+                  static_cast<uint32>(material::SceneTextureId::SubsurfaceColor),
               "shader scene texture id matches the material schema");
 static_assert(SceneTextureIdBaseColor == static_cast<uint32>(material::SceneTextureId::BaseColor),
               "shader scene texture id matches the material schema");
@@ -36,7 +39,8 @@ static_assert(SceneTextureIdSpecular == static_cast<uint32>(material::SceneTextu
               "shader scene texture id matches the material schema");
 static_assert(SceneTextureIdMetallic == static_cast<uint32>(material::SceneTextureId::Metallic),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdWorldNormal == static_cast<uint32>(material::SceneTextureId::WorldNormal),
+static_assert(SceneTextureIdWorldNormal ==
+                  static_cast<uint32>(material::SceneTextureId::WorldNormal),
               "shader scene texture id matches the material schema");
 static_assert(SceneTextureIdOpacity == static_cast<uint32>(material::SceneTextureId::Opacity),
               "shader scene texture id matches the material schema");
@@ -46,21 +50,27 @@ static_assert(SceneTextureIdMaterialAO == static_cast<uint32>(material::SceneTex
               "shader scene texture id matches the material schema");
 static_assert(SceneTextureIdDecalMask == static_cast<uint32>(material::SceneTextureId::DecalMask),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdShadingModelColor == static_cast<uint32>(material::SceneTextureId::ShadingModelColor),
+static_assert(SceneTextureIdShadingModelColor ==
+                  static_cast<uint32>(material::SceneTextureId::ShadingModelColor),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdShadingModelId == static_cast<uint32>(material::SceneTextureId::ShadingModelID),
+static_assert(SceneTextureIdShadingModelId ==
+                  static_cast<uint32>(material::SceneTextureId::ShadingModelID),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdStoredBaseColor == static_cast<uint32>(material::SceneTextureId::StoredBaseColor),
+static_assert(SceneTextureIdStoredBaseColor ==
+                  static_cast<uint32>(material::SceneTextureId::StoredBaseColor),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdStoredSpecular == static_cast<uint32>(material::SceneTextureId::StoredSpecular),
+static_assert(SceneTextureIdStoredSpecular ==
+                  static_cast<uint32>(material::SceneTextureId::StoredSpecular),
               "shader scene texture id matches the material schema");
 static_assert(SceneTextureIdVelocity == static_cast<uint32>(material::SceneTextureId::Velocity),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdWorldTangent == static_cast<uint32>(material::SceneTextureId::WorldTangent),
+static_assert(SceneTextureIdWorldTangent ==
+                  static_cast<uint32>(material::SceneTextureId::WorldTangent),
               "shader scene texture id matches the material schema");
 static_assert(SceneTextureIdAnisotropy == static_cast<uint32>(material::SceneTextureId::Anisotropy),
               "shader scene texture id matches the material schema");
-static_assert(SceneTextureIdIsFirstPerson == static_cast<uint32>(material::SceneTextureId::IsFirstPerson),
+static_assert(SceneTextureIdIsFirstPerson ==
+                  static_cast<uint32>(material::SceneTextureId::IsFirstPerson),
               "shader scene texture id matches the material schema");
 
 namespace {
@@ -89,7 +99,8 @@ constexpr uint32 SceneGBufferGreenShift = 10;
 constexpr uint32 SceneGBufferBlueShift = 20;
 constexpr uint32 SceneGBufferAlphaShift = 30;
 constexpr uint32 SceneGBufferUnorm10Mask = 0x3FFu;
-// B.a의 shading model 배율과 mask다(셰이더 GBufferShadingModelScale·Mask — UE DecodeShadingModelId).
+// B.a의 shading model 배율과 mask다(셰이더 GBufferShadingModelScale·Mask — UE
+// DecodeShadingModelId).
 constexpr double SceneGBufferShadingModelScale = 255.0;
 constexpr uint32 SceneGBufferShadingModelMask = 0xFu;
 
@@ -174,13 +185,14 @@ IntVec2 ScenePointTexel(const Vec2d& bufferUv, IntVec2 size) noexcept {
 
 SceneGBufferSample SceneGBufferSampleOf(const GBufferTexels& texels) noexcept {
     SceneGBufferSample sample;
-    sample.a = Vec4d(static_cast<double>(texels.a & SceneGBufferUnorm10Mask) / SceneGBufferUnorm10Max,
-                     static_cast<double>((texels.a >> SceneGBufferGreenShift) & SceneGBufferUnorm10Mask) /
-                         SceneGBufferUnorm10Max,
-                     static_cast<double>((texels.a >> SceneGBufferBlueShift) & SceneGBufferUnorm10Mask) /
-                         SceneGBufferUnorm10Max,
-                     static_cast<double>(texels.a >> SceneGBufferAlphaShift) / SceneGBufferUnorm2Max);
-    const auto bytes = [](const uint8 (&channels)[4]) noexcept {
+    sample.a =
+        Vec4d(static_cast<double>(texels.a & SceneGBufferUnorm10Mask) / SceneGBufferUnorm10Max,
+              static_cast<double>((texels.a >> SceneGBufferGreenShift) & SceneGBufferUnorm10Mask) /
+                  SceneGBufferUnorm10Max,
+              static_cast<double>((texels.a >> SceneGBufferBlueShift) & SceneGBufferUnorm10Mask) /
+                  SceneGBufferUnorm10Max,
+              static_cast<double>(texels.a >> SceneGBufferAlphaShift) / SceneGBufferUnorm2Max);
+    const auto bytes = [](const uint8(&channels)[4]) noexcept {
         return Vec4d(static_cast<double>(channels[0]) / SceneGBufferUnorm8Max,
                      static_cast<double>(channels[1]) / SceneGBufferUnorm8Max,
                      static_cast<double>(channels[2]) / SceneGBufferUnorm8Max,
@@ -191,7 +203,8 @@ SceneGBufferSample SceneGBufferSampleOf(const GBufferTexels& texels) noexcept {
     const LinearColor color =
         LinearColor::FromSRGB(Color(texels.c[0], texels.c[1], texels.c[2], texels.c[3]));
     sample.c = Vec4d(static_cast<double>(color.r), static_cast<double>(color.g),
-                     static_cast<double>(color.b), static_cast<double>(texels.c[3]) / SceneGBufferUnorm8Max);
+                     static_cast<double>(color.b),
+                     static_cast<double>(texels.c[3]) / SceneGBufferUnorm8Max);
     sample.d = bytes(texels.d);
     return sample;
 }
@@ -201,7 +214,7 @@ Vec3d SceneShadingModelColor(uint32 shadingModel) noexcept {
         return Vec3d(1.0, 1.0, 1.0);
     }
 
-    const float(&row)[3] = SceneShadingModelColors[shadingModel];
+    const float (&row)[3] = SceneShadingModelColors[shadingModel];
     return Vec3d(static_cast<double>(row[0]), static_cast<double>(row[1]),
                  static_cast<double>(row[2]));
 }
@@ -214,10 +227,15 @@ bool SceneTexturesReadGBuffer(uint32 usedSceneTextures) noexcept {
     return (usedSceneTextures & SceneTextureGBufferMask) != 0u;
 }
 
+bool SceneTexturesReadAmbientOcclusion(uint32 usedSceneTextures) noexcept {
+    return SceneSupplyInMask(usedSceneTextures, SceneTextureIdAmbientOcclusion);
+}
+
 Vec4d SceneGBufferLookupValue(uint32 sceneTextureId, const SceneGBufferSample& sample) noexcept {
     const Vec3d normal(sample.a.x * 2.0 - 1.0, sample.a.y * 2.0 - 1.0, sample.a.z * 2.0 - 1.0);
-    const uint32 shadingModel = static_cast<uint32>(math::Round(sample.b.w * SceneGBufferShadingModelScale)) &
-                                SceneGBufferShadingModelMask;
+    const uint32 shadingModel =
+        static_cast<uint32>(math::Round(sample.b.w * SceneGBufferShadingModelScale)) &
+        SceneGBufferShadingModelMask;
     const double storedSpecular = sample.b.y;
     const Vec3d baseColor(sample.c.x, sample.c.y, sample.c.z);
     // UE IsEyeModel이면 metallic 0이다(Stored 값은 그 전 — DeferredShadingCommon.ush:1127–1137).
@@ -225,13 +243,15 @@ Vec4d SceneGBufferLookupValue(uint32 sceneTextureId, const SceneGBufferSample& s
     const double specular = storedSpecular;
     const double roughness = sample.b.z;
     const double gbufferAo = sample.c.w;
-    const Vec4d customData =
-        SceneSupplyInMask(SHADINGMODEL_CUSTOM_DATA_MASK, shadingModel) ? sample.d : Vec4d(0.0, 0.0, 0.0, 0.0);
+    const Vec4d customData = SceneSupplyInMask(SHADINGMODEL_CUSTOM_DATA_MASK, shadingModel)
+                                 ? sample.d
+                                 : Vec4d(0.0, 0.0, 0.0, 0.0);
     const double dielectric = static_cast<double>(SceneGBufferDielectricF0Scale) * specular;
     const Vec3d specularColor(dielectric + (baseColor.x - dielectric) * metallic,
                               dielectric + (baseColor.y - dielectric) * metallic,
                               dielectric + (baseColor.z - dielectric) * metallic);
-    const Vec3d diffuseColor(baseColor.x - baseColor.x * metallic, baseColor.y - baseColor.y * metallic,
+    const Vec3d diffuseColor(baseColor.x - baseColor.x * metallic,
+                             baseColor.y - baseColor.y * metallic,
                              baseColor.z - baseColor.z * metallic);
 
     switch (sceneTextureId) {
@@ -271,13 +291,14 @@ Vec4d SceneGBufferLookupValue(uint32 sceneTextureId, const SceneGBufferSample& s
     case SceneTextureIdStoredSpecular:
         return Vec4d(storedSpecular, storedSpecular, storedSpecular, 0.0);
     default:
-        // WorldTangent·Anisotropy(GBuffer F 없음)·IsFirstPerson(선택 출력 mask 없음)·DecalMask·Velocity는
-        // 0이다(28.7.1절).
+        // WorldTangent·Anisotropy(GBuffer F 없음)·IsFirstPerson(선택 출력 mask
+        // 없음)·DecalMask·Velocity는 0이다(28.7.1절).
         return Vec4d(0.0, 0.0, 0.0, 0.0);
     }
 }
 
-Vec4d SceneTextureLookupValue(uint32 sceneTextureId, const SceneTextureLookupInputs& inputs) noexcept {
+Vec4d SceneTextureLookupValue(uint32 sceneTextureId,
+                              const SceneTextureLookupInputs& inputs) noexcept {
     if (sceneTextureId == SceneTextureIdSceneDepth) {
         return SceneSupplySplat(inputs.sceneDepth);
     }

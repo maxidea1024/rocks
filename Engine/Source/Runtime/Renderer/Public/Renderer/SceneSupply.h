@@ -12,8 +12,9 @@
 // ScreenPositionScaleBias· BufferBilinearUVMinMax,
 // ScreenAlignedPosition·CalcScreenUVFromOffsetFraction·ViewportUVToBufferUV·
 // ClampSceneTextureUV·SvPositionToBufferUV, CalcSceneDepth의 point texel, SceneTextureLookup —
-// GBuffer id는 28.7.1절 RS5f2a의 DecodeGBufferData 갈래). 셰이더 SceneColorCopy.rsf·MaterialPassSceneSupply.rsh와 같은 식이라 self-test·단위
-// 시험이 GPU 결과를 이것과 대조한다. 상수는 Shared/SceneSupplyLayout.h다.
+// GBuffer id는 28.7.1절 RS5f2a의 DecodeGBufferData 갈래). 셰이더
+// SceneColorCopy.rsf·MaterialPassSceneSupply.rsh와 같은 식이라 self-test·단위 시험이 GPU 결과를
+// 이것과 대조한다. 상수는 Shared/SceneSupplyLayout.h다.
 //
 // 사용 예(픽셀 하나 — view 1280×720이 버퍼 1600×900의 (64, 32)에 있다):
 //   render::SceneSupplyView view{Vec2d(1280, 720), Vec2d(64, 32), Vec2d(1600, 900)};
@@ -72,8 +73,8 @@ ROCKS_RENDERER_API Vec2d SceneSvPositionToBufferUv(const Vec2d& svPosition,
 ROCKS_RENDERER_API IntVec2 ScenePointTexel(const Vec2d& bufferUv, IntVec2 size) noexcept;
 
 // GBuffer A–D의 point 표본 값이다(GPU Load가 내는 float — A는 RGB10A2 ÷ 1023·alpha ÷ 3, B·D는
-// ÷ 255, C는 sRGB 해독한 선형 rgb와 alpha ÷ 255). GBuffer가 없는 자리(Forward+ view·D가 없는 프레임의
-// 1×1 검정, Deferred 배경의 clear 값)는 0이다.
+// ÷ 255, C는 sRGB 해독한 선형 rgb와 alpha ÷ 255). GBuffer가 없는 자리(Forward+ view·D가 없는
+// 프레임의 1×1 검정, Deferred 배경의 clear 값)는 0이다.
 struct SceneGBufferSample {
     Vec4d a = Vec4d(0.0, 0.0, 0.0, 0.0);
     Vec4d b = Vec4d(0.0, 0.0, 0.0, 0.0);
@@ -103,16 +104,21 @@ ROCKS_RENDERER_API Vec3d SceneShadingModelColor(uint32 shadingModel) noexcept;
 // id가 GBuffer를 읽는가다(UE GetGBufferMask — Shared/SceneSupplyLayout.h SceneTextureGBufferMask).
 ROCKS_RENDERER_API bool SceneTextureIdReadsGBuffer(uint32 sceneTextureId) noexcept;
 
-// 머티리얼 traits의 scene texture id 집합(usedSceneTextures — id마다 1 << id)에 GBuffer id가 있는가다.
-// 렌더러가 Forward+ view의 GBuffer 읽기 Warning에 쓴다(28.7.1절). 예: 1 << 8(WorldNormal) → 참,
-// 1 << 1(SceneDepth) → 거짓.
+// 머티리얼 traits의 scene texture id 집합(usedSceneTextures — id마다 1 << id)에 GBuffer id가
+// 있는가다. 렌더러가 Forward+ view의 GBuffer 읽기 Warning에 쓴다(28.7.1절). 예: 1 << 8(WorldNormal)
+// → 참, 1 << 1(SceneDepth) → 거짓.
 ROCKS_RENDERER_API bool SceneTexturesReadGBuffer(uint32 usedSceneTextures) noexcept;
 
-// GBuffer id의 값이다(UE DecodeGBufferData(bGetNormalizedNormal 거짓)와 SceneTextureLookup 비-Substrate
-// 갈래 — 28.7.1절): 법선은 A.rgb × 2 − 1(정규화 안 함), GBufferAO = C.a, customData는 D 모델만,
-// Eye는 metallic 0, specularColor = lerp(0.08 × specular, baseColor, metallic), diffuseColor =
-// baseColor × (1 − metallic)이다. 스칼라 id는 네 채널 복제다. GBuffer id가 아니면 0이다. 0 표본(검정)은
-// UE 대체 값이 된다: WorldNormal (−1, −1, −1, 0), ShadingModelColor (0.1, 0.1, 0.2, 1), 나머지 0.
+// 같은 집합에 AmbientOcclusion id(24)가 있는가다. 렌더러가 화면 AO를 scene 공급 pass에 묶을지
+// 고른다(28.7.1절 — 읽지 않으면 흰 1×1). 예: 1 << 24 → 참, 1 << 8 → 거짓.
+ROCKS_RENDERER_API bool SceneTexturesReadAmbientOcclusion(uint32 usedSceneTextures) noexcept;
+
+// GBuffer id의 값이다(UE DecodeGBufferData(bGetNormalizedNormal 거짓)와 SceneTextureLookup
+// 비-Substrate 갈래 — 28.7.1절): 법선은 A.rgb × 2 − 1(정규화 안 함), GBufferAO = C.a, customData는
+// D 모델만, Eye는 metallic 0, specularColor = lerp(0.08 × specular, baseColor, metallic),
+// diffuseColor = baseColor × (1 − metallic)이다. 스칼라 id는 네 채널 복제다. GBuffer id가 아니면
+// 0이다. 0 표본(검정)은 UE 대체 값이 된다: WorldNormal (−1, −1, −1, 0), ShadingModelColor (0.1,
+// 0.1, 0.2, 1), 나머지 0.
 ROCKS_RENDERER_API Vec4d SceneGBufferLookupValue(uint32 sceneTextureId,
                                                  const SceneGBufferSample& sample) noexcept;
 
