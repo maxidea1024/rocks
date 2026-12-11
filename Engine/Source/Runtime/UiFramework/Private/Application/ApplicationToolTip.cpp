@@ -436,7 +436,11 @@ void Application::AdvanceToolTips() noexcept {
                                                               owner->IsToolTipInteractive(),
                                                               toolTips_[i].keyboard);
                 if (layer && layer.Value()->TryAddChild(tip.Value())) {
-                    auto attached = AttachToolTip({layer.Value(), owner, [](Element&) noexcept {}});
+                    // 툴팁은 메뉴로 세지 않는다(UE MenuStack에 들지 않는다 — 44.6절).
+                    auto attached = AttachToolTip({.layer = layer.Value(),
+                                                   .anchor = owner,
+                                                   .close = [](Element&) noexcept {},
+                                                   .countsAsMenu = false});
                     if (attached) {
                         toolTips_[i].layer = Move(layer.Value());
                         toolTips_[i].opened = now;

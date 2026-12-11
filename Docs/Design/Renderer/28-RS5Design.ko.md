@@ -28,6 +28,8 @@
 
 - **구현(개정 78).** 데이터: `RenderHeightFogDesc`(RenderData)·`SceneChangeList::fogChanged`/`fog`(present 거짓이면 없앰), `RenderLightTable::HeightFog()`, `HeightFogComponent`는 광원과 같은 `RenderLightScene` 항목(역할 `Fog` — 광원 목록에 안 들어감, 위치 바뀜은 값 다시 보내기, 설정 바뀜은 Render 상태 다시 만들기)이고 `RenderSceneSubsystem`은 sky와 같은 dirty·in-flight 규칙으로 첫(가장 먼저 추가된) 안개를 보낸다. 상수: 공유 slot `Fog`(`HeightFogConstants` — UE 칸 여섯 + `fogDistances`(끝 거리, 하늘 거리, 카메라 world Z)), `RenderViewResult::fog`·`fogConstants`(방향성 광원 = view 첫 directional). 셰이더: `Fog/HeightFog.rsh`(평가)·`Fog/HeightFogPass.rsf`(엔진 타입 `HeightFogPixel`, 파라미터 View·Fog·`HeightFog`), pass는 `HeightFogGpu`(블렌드 One·SrcAlpha, RGB만). 시험: `HeightFogTests`(수평 광선 투과율은 UE line integral의 f → 0 극한 ln2라 2^(−밀도·ln2·L)), `WorldIntegration_RenderSceneHeightFog`, self-test 4부 장면 E 넷째 프레임(안개 추가 — 둘째 프레임 색을 안개 전 색으로 두 경로 픽셀 모두 대조, 절반 이상 바뀜).
 
+- **볼륨 안개 Warning(개정 226).** `HeightFogSettings::enableVolumetricFog`(UE `bEnableVolumetricFog`)는 `RenderHeightFogDesc::volumetricFog`로 렌더러에 온다. 볼륨 안개·local fog volume·구름은 A25 볼륨 렌더링 후속이라 지금은 그리지 않는다. 조용히 무시하지 않게 `RenderLightTable`이 켜진 안개를 처음 받을 때 Warning 로그 한 번("volumetric fog is not implemented yet")을 낸다. height fog 자체는 그대로 그린다.
+
 ### 28.3 RS5b 투명
 
 - **지원 범위.** 블렌드 Translucent·Additive·Modulate·AlphaComposite(AlphaHoldout·TranslucentColoredTransmittance는 기존 TODO 그대로 — 머티리얼 진단), shading model Unlit·DefaultLit, Surface 도메인. 조명은 UE `TLM_SurfaceForwardShading`과 같은 Forward+ 직접광(두 경로 모두 — 투명은 늘 forward)이다. UE 기본 `TLM_VolumetricNonDirectional`(조명 볼륨)은 후속(RS7 GI와 함께)이다.
@@ -36,7 +38,7 @@
 - **정렬.** view마다 (행, section)마다 묶음 하나(인스턴스 1)를 만들고 카메라 → world bounds 중심 거리 내림차순(UE `SortByDistance` 기본), 같으면 행·section 오름차순이다(결정적).
 - **pass.** 안개 pass 뒤 두 경로 모두 SceneColor(Load)에 그린다. 깊이는 읽기 전용 GreaterEqual(UE 투명 깊이 시험), 블렌드는 UE `GetTranslucentBlendState`(`TranslucentRendering.cpp:2433–2470`): Translucent (SrcAlpha, InvSrcAlpha | 0, InvSrcAlpha), Additive (One, One | 0, InvSrcAlpha), Modulate (DestColor, 0, RGB만), AlphaComposite (One, InvSrcAlpha | 0, InvSrcAlpha). PS 출력은 UE `BasePassPixelShader.usf:2319–2331`: 색 C = (emissive + 직접광) × preExposure, 안개 F = `EvaluateHeightFog`(픽셀 translated 위치)에 대해 Translucent (C·F.a + F.rgb, opacity), Additive (C·F.a·opacity, 0), Modulate (lerp(1, C, F.a²), opacity), AlphaComposite (C·F.a + F.rgb·opacity, opacity). 안개 없는 view는 `NoHeightFogConstants()`(UE `SetupDummyExponentialHeightFogUniformParameters` — 0에 방향성 두 w 칸만 −1, 투과율 1·색 0)를 묶는다(개정 189 정정: 모든 칸이 0이면 방향성 분기 `w ≥ 0`이 열려 `pow(0, 0)`이 NaN이 된다 — 32.6.17절).
 - **pass 셋.** UE Standard·AfterDOF·AfterMotionBlur 셋은 DOF·motion blur(RS6)가 있어야 갈린다 — RS5b는 Standard 하나만 두고 머티리얼 속성 `translucencyPass`는 RS6에서 읽는다.
-- **시험.** TestContent `M_Translucent`(emissive (0.9, 0.2, 0.1), opacity 0.5)·`M_Additive`((0.1, 0.3, 0.6), opacity 0.75)·`M_Modulate`((0.5, 0.8, 0.3))·`M_AlphaComposite`((0.2, 0.4, 0.6), opacity 0.6) — 모두 Unlit 상수. self-test 4부 장면 E 다섯째 프레임에 겹치는 투명 plane 넷을 더해 CPU 참조(넷째 프레임 색 위에 뒤 → 앞으로 위 식 — plane 교차는 ray, plane 경계 1 픽셀은 제외)와 두 경로 대조, 정렬 단위 시험(거리·동률 순).
+- **시험.** TestContent `M_Translucent`(emissive (0.9, 0.2, 0.1), opacity 0.35 — 개정 226 전에는 0.5라 op와 1 − op가 같아 색 인자 뒤바뀜을 거르지 못했다)·`M_Additive`((0.1, 0.3, 0.6), opacity 0.75)·`M_Modulate`((0.5, 0.8, 0.3))·`M_AlphaComposite`((0.2, 0.4, 0.6), opacity 0.6) — 모두 Unlit 상수. self-test 4부 장면 E 다섯째 프레임에 겹치는 투명 plane 넷을 더해 CPU 참조(넷째 프레임 색 위에 뒤 → 앞으로 위 식 — plane 교차는 ray, plane 경계 1 픽셀은 제외)와 두 경로 대조, 정렬 단위 시험(거리·동률 순).
 
 - **구현(개정 80).** 타입: `TranslucentPassNeeded`(블렌드 넷)인 머티리얼은 `TranslucentVertex`·`TranslucentPixel`만 갖고(파라미터 메시 pass 넷 + Fog) depth·base·그림자 타입은 없다(엔진 기본 머티리얼은 쿠킹 완전성 검사 때문에 모두 컴파일). 그리기 항목: `RebuildDrawItems`가 투명 section을 `MeshPass::Translucent` 하나로만 넣고, `AppendTranslucentBatches`가 view 가시 행에서 item마다 batch 하나(인스턴스 1)를 bounds 중심 거리² 내림차순(동률은 행·item 순)으로 만든다(`RenderViewResult::translucentBatches`). GPU: 안개 pass 뒤 투명 pass(색 대상 1, 깊이 읽기 전용 Load), Fog 묶음은 안개 pass와 함께 쓴다. AlphaComposite의 opacity는 Output 노드 `Opacity` 핀이다(UE Substrate `SUBSTRATE_USE_PREMULTALPHA_OVERRIDE` — 표면 opacity는 1), 나머지 셋은 표면 opacity다. Vulkan: 깊이·스텐실 이미지의 SRV 읽기 layout은 `DEPTH_STENCIL_READ_ONLY_OPTIMAL`(descriptor도 같음 — UE와 같이 DepthRead와 합친 읽기 구간이 layout 하나, 투명 pass의 깊이 읽기와 HZB SRV 읽기가 한 구간이 되며 드러남).
 
@@ -63,7 +65,7 @@
 
 28.4절 적용 pass는 투명 pass가 그린 SceneColor 전체를 복사해 휜다. 그래서 굴절 표면은 자기 색·하이라이트까지 휜다. 머티리얼 쇼케이스 Honey·Ice에서 구체 안에 작고 어긋난 상이 한 번 더 보였다(머티리얼 세션 보고). UE 5.8은 이 문제를 분리 반투명으로 막는다. 굴절이 있으면 일반 반투명을 분리 버퍼에 그리고(`DeferredShadingRenderer.cpp:4011` `bStandardTranslucentCanRenderSeparate = bShouldRenderDistortion`, `TranslucentRendering.cpp:1757`), 굴절이 장면색만 휜 뒤 분리 버퍼를 합성한다(`DistortionRendering.cpp:944–1000` Merge, `DistortApplyScreenPS.usf:211–247`). RS5c2는 이 경로를 옮긴다(개정 219).
 
-- **설정.** `render.translucency.standard_separated`(0·1, 기본 1)이고 view 값은 `ViewDesc::translucencyStandardSeparated`다. UE `r.Translucency.StandardSeparated`(`SceneRendering.cpp:412`)는 기본이 0이라 UE 기본 설정도 자기 굴절이 생긴다. **결정:** Rocks 기본은 1이다(권장안 — 사용자가 결함으로 본 동작이고, 비용은 굴절이 있는 view에만 든다). 0이면 28.4절 경로 그대로다.
+- **설정.** `render.translucency.standard_separated`(0·1, 기본 0)이고 view 값은 `ViewDesc::translucencyStandardSeparated`(기본 거짓)다. UE `r.Translucency.StandardSeparated`(`SceneRendering.cpp:412`)는 기본이 0이라 UE 기본 설정도 자기 굴절이 생긴다. **결정(개정 226에서 바꿈):** Rocks 기본도 UE처럼 0이다. 개정 220은 1이었으나, 분리가 켜지면 다른 반투명이 굴절에 비치지 않아(UE StandardSeparated 1과 같은 동작) 머티리얼 쇼케이스 Glass에 옆 Water 구가 비치지 않았다. 사용자 승인으로 UE 기본에 맞추고 분리는 필요할 때 켜는 선택 사항으로 둔다. 0이면 28.4절 경로 그대로다(자기 굴절 — UE와 같다).
 - **조건.** 설정 ∧ view에 distortion batch ∧ 표본 수 1이다(UE `bAllowStandardTranslucencySeparated`도 `MSAASampleCount == 1` — `SceneRendering.cpp:3325`). 굴절 머티리얼은 늘 투명 batch에도 있으므로 투명 batch 조건은 따로 두지 않는다. 하나라도 아니면 28.4절 경로다. 판정은 순수 함수 `StandardTranslucencySeparated(enabled, hasDistortion, sampleCount)`(`Renderer/Distortion.h`)이고 단위 시험이 본다(MSAA 실행에는 굴절이 없어 대체 경로를 self-test가 지나지 않는다). UE는 모바일 경로도 뺀다(`!bIsMobile`). Rocks에는 아직 별도 모바일 렌더 경로가 없어 GL ES도 같은 조건이다. 모바일 경로가 생기면(RS8c3) 그때 뺀다.
 - **받아들인 한계.** 설정을 켜면 굴절 표면 뒤의 반투명도 휘지 않는다(분리 버퍼에 함께 있으므로). UE도 같다. self-test 여섯째 프레임 비공허 단언이 바로 이 동작이다.
 - **분리 색.** SceneColor 크기 `RGBA16Float` `TranslucencySeparateColor`이고 clear 값은 (0, 0, 0, 1)이다(UE `PF_FloatRGBA`·`FClearValueBinding::Black` — α 1). 투명 pass가 SceneColor 대신 여기에 그린다. 블렌드·깊이 읽기 전용·파이프라인 형식은 같다. α는 배경 가시도다. 블렌드 alpha 식이 이미 dst·(1 − α)이고 Additive 출력 α는 0, Modulate는 α를 쓰지 않는다(UE `GetTranslucentBlendState` 주석 "alpha channel used by separate translucency").
@@ -79,6 +81,8 @@
   - (3) GPU 여섯째 프레임과 그 둘째 판 영상이 허용 오차보다 크게 다른 픽셀이 64 이상이다(설정이 실제로 경로를 바꿈).
   - 굴절 plane은 opacity 0·emissive 0이라 C에 기여하지 않는다. 그래서 굴절 표면 자기 색(Honey·Ice)의 비굴절을 직접 단언하지는 않는다. 같은 batch 경로(굴절 머티리얼의 투명 batch도 분리 버퍼로 감)라 받아들인다. emissive가 있는 굴절 시험 머티리얼은 TestContent 재쿠킹이 필요해 후속이다.
   - 둘째 판 프레임을 끼우면 이후 프레임 번호가 밀리므로 장면 E의 뒤 대조를 모두 다시 돌린다(self-test 전체 실행). MSAA 실행(31.9절)은 굴절이 없어 그대로다.
+
+- **주의(UE와 같은 결과) — 분리 반투명 유리가 뿌옇게 보임(개정 226).** 머티리얼 세션 `M_Glass`(DefaultLit, base color 0.92, 가운데 opacity 약 0.14, IOR 1.5) 캡처에서 분리 켬이 끔보다 유리 가운데가 밝고(182 → 214) 받침 그림자 대비가 줄었다(표준편차 64.7 → 9.1). 유리 자기 색 C(밝은 base color의 조명 결과)가 분리 버퍼에서 휘지 않은 채 d·a 위에 더해지고 tone map 어깨가 대비를 누른 결과다. 합성 식 d·a·T + C와 분리 α는 `M_AlphaComposite`(opacity 0.6)·`M_Translucent` 대조가 맞으므로 UE와 같은 결과로 본다. 맑은 유리는 base color를 0 가까이 두거나 `render.translucency.standard_separated` 0(UE 기본)을 쓴다. 고치지 않는다.
 
 ### 28.5 RS5d sky atmosphere
 
@@ -121,7 +125,7 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
 
 - **나눔.**
   - **RS5f1:** 색 복사(MSAA 포함), 깊이, 화면 UV 함수, SceneDepth scene texture, SceneDepthWithoutWater, 굴절 누적 pass 공급.
-  - **RS5f2:** Deferred view의 GBuffer scene texture(UE `ScreenSpaceData.GBuffer` 갈래 — Rocks GBuffer A–D 해독), DBuffer 조회(`DBufferTextureLookup` — DBuffer가 있는 view), Forward+ view의 GBuffer id 처리(아래).
+  - **RS5f2:** Deferred view의 GBuffer scene texture(UE `ScreenSpaceData.GBuffer` 갈래 — Rocks GBuffer A–D 해독), DBuffer 조회(`DBufferTextureLookup` — DBuffer가 있는 view), Forward+ view의 GBuffer id 처리(아래). 28.7.1절에서 RS5f2a(GBuffer id·화면 AO)와 RS5f2b(DBuffer 조회)로 나눈다(개정 227).
   - RS5f2 전에는 그 id·조회가 0이다(공급 표에 단계로 적는다 — 조용한 대체가 아니라 미구현 범위).
 - **공급 범위.** 문맥 함수 13개(`MaterialPass<이름>`)를 새 `BasePass/MaterialPassSceneSupply.rsh`에 둔다(21.6절 공급 함수와 같은 틀). 다음 두 원문이 `MATERIAL_SUPPLY_SCENE` 1을 정의한다.
   - 투명 pass(`BasePass/TranslucentPass.rsf` — 두 경로, 일반·Modulate·분리 반투명 pass가 같은 원문): 깊이·색 복사 모두 실제 값.
@@ -160,7 +164,7 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
   - 조회: SceneDepth id는 `SceneDepthAt(uv)`를 네 채널에 복제한다(UE `return CalcSceneDepth(UV)` — float → float4 암묵 변환).
   - CustomDepth id는 먼 깊이 `ConvertFromDeviceZ(0)`을 복제한다(UE custom depth가 없으면 `DepthDummy` = device Z 0). CustomStencil은 0이다(UE `StencilDummy`). custom depth 단계에서 실제 값으로 채운다.
   - GBuffer id는 RS5f2다. PostProcessInput·Velocity·SceneColor id는 번역기가 투명 머티리얼에서 막는다(`CheckSceneTexture`, UE 문구).
-  - **Forward+ view의 GBuffer id(RS5f2에서 구현).** UE는 forward 플랫폼에서 GBuffer id를 컴파일 오류로 막는다. Rocks는 view마다 경로가 달라 컴파일 때 막을 수 없다. Forward+ view는 GBuffer id를 0으로 내고, 렌더러가 그런 머티리얼을 Forward+ view에서 처음 그릴 때 Warning 로그 한 번(머티리얼 이름, "GBuffer scene textures are unavailable in Forward+ views")을 낸다.
+  - **Forward+ view의 GBuffer id(RS5f2에서 구현).** UE는 forward 플랫폼에서 GBuffer id를 컴파일 오류로 막는다. Rocks는 view마다 경로가 달라 컴파일 때 막을 수 없다. Forward+ view는 GBuffer 자리에 1×1 검정을 묶어 UE가 GBuffer를 만들지 않았을 때의 값(검정 해독 — 28.7.1절, 개정 228)을 내고, 렌더러가 그런 머티리얼을 Forward+ view에서 처음 그릴 때 Warning 로그 한 번(머티리얼 이름, "GBuffer scene textures are unavailable in Forward+ views")을 낸다.
 - **결정**(권장안으로 확정).
   - 복사 조건은 Scene 비트다.
   - 복사 형식은 UE와 같은 부호화 RGBA8이다(RGBA16F 그대로 복사가 정밀도는 낫지만 UE 값과 갈린다 — UE를 따른다).
@@ -191,3 +195,100 @@ UE sky atmosphere(`SkyAtmosphere.usf`·`SkyAtmosphereCommon.ush`·`SkyAtmosphere
   - **후속.**
     - **RS-T23**: GLES 1표본 view의 장면 깊이 SRV(읽기 전용 attachment와 같은 텍스처 표본은 GLES 3.x에서 feedback loop가 정의되지 않는다 — 깊이 복사본을 읽는 방식, decal 선례와 함께)와 deferred decal pass의 SceneDepth·WorldNormal scene texture 공급(지금은 Warning 한 번과 0). 모바일 단계(RS13) 전에 정한다.
     - **RS-T24**: 굴절 누적 pass의 scene 공급 GPU 값 대조(Refraction 입력에 SceneDepth를 쓰는 시험 머티리얼과 장면).
+- **RS5f1 리뷰 반영(개정 226).**
+  - **DepthFade 장면 재배치.** 구현 기록의 장면 S는 DepthFade plane 뒤가 평평한 벽(깊이 500 cm 균일)이라 깊이 조회 UV가 틀려도 결과가 같았다. 장면 E 위에 기운 불투명 면 `M_LitConstant`(scale 3, pitch 60°·yaw 35°, 카메라 기준 (470, 70, 20) — 판 없는 기준 프레임에도 있다)을 두고, `M_SceneDepthFade` plane은 카메라를 보게(scale 1.5, (440, 110, 80)) 그 앞에 둔다. plane 뒤 깊이가 texel마다 약 3 cm 바뀌고 일부는 plane보다 앞이다(가려진 픽셀은 판 없는 색 그대로 — CPU 식도 opacity 0). 페이드 거리는 60 → 20 cm, emissive는 (0.2, 0.6, 0.9) → (1.6, 0.4, 1.2)로 바꿔 1 texel 어긋남이 허용 오차를 넘게 한다(원본을 고쳐 `asset-reimport`).
+  - **틀린 조회 비공허.** CPU가 틀린 조회 판으로 낸 결과가 기대와 허용 오차보다 크게 다른 픽셀이 판마다 ≥ 64임을 단언한다(대조 view 합). 판은 다음이다.
+    - DepthFade 깊이 texel: ±1 texel(x·y 각각), view 안 y 뒤집기, viewRectMin 누락(원점 아닌 view만).
+    - SceneColor offset: (ox, −oy), (−ox, oy).
+    - preExposure 누락: 해독의 oneOverPreExposure를 1로(SceneColor), emissive의 preExposure를 1로(DepthFade).
+  - **공급 함수 실행 시험.** 리뷰가 지적한 대로 RS5f1 장면은 `SceneTextureDefaultUv`(두 단계)·`SceneTextureLookup` id 갈래·`SceneTextureUvFromViewportUv`·`SceneTextureViewSize`·`BufferUvFromViewportUv`·정점 문맥 Scene·"정점 Scene만이면 검정 복사" 렌더러 갈래를 GPU에서 실행하지 않았다. 시험 머티리얼 둘을 더한다(Unlit Translucent, 깊이 값은 창 (d − 기준) ÷ 폭을 saturate해 float16 출력에서 1 texel 차이가 보이게 한다).
+    - `M_SceneSupplyProbe`(픽셀 문맥): R = saturate((SceneTexture(SceneDepth).r × SceneTexture(AmbientOcclusion).r − 400) ÷ 150), G = saturate((SceneDepth(ViewportUV A) + SceneTexture(SceneDepth, ViewportUV B).r − 800) ÷ 300), B = saturate(SceneTexture(CustomDepth).r × 10⁻⁶) × 0.25 + SceneTexture(SceneDepth).Size.x ÷ 1024, opacity = SceneTexture(SeparateTranslucency).r. A = (158.5, 104.5) ÷ 256, B = (181.5, 120.5) ÷ 256이다(texel 가운데 — point 표본 경계 모호 없음, 둘 다 기운 면 위). plane은 카메라를 보고(scale 1, (360, 50, −55)) 기운 면·cube 앞에 있다. CPU 기대는 깊이 readback에서 같은 식이고 허용 오차는 0.003 + 0.5%다(Unlit·opacity 1이라 블렌드가 정확하다). 틀린 조회 판: R은 ±1 texel·y 뒤집기, G는 y 뒤집기·viewRectMin 누락이다.
+    - `M_SceneSupplyVertexProbe`(정점 문맥): emissive = `VertexInterpolator`(saturate((SceneTexture(SceneDepth).r − 300) ÷ 200)). 반대쪽 view 앞 400 cm에 그 view를 보는 벽(`M_LitConstant`, scale 5)을 두고, plane(scale 1)을 300 cm에 둔다. 네 정점이 모두 벽(깊이 400 cm)을 읽으므로 기대는 0.5 × preExposure다. 그 view는 정점 Scene만 있어 색 복사 pass가 없고 1×1 검정 복사를 묶는 갈래를 지난다(복사 없음 단언은 그대로).
+    - `SceneTextureClampUv`는 `UserSceneTexture`(post process 전용)만 부르고 `SceneDepthWithoutWaterAt`은 번역기가 single layer water·post process 밖에서 막으므로 투명 머티리얼로 실행할 수 없다. 두 함수는 CPU 짝 시험과 셰이더 컴파일로만 확인한다(post process·water 단계에서 GPU 대조).
+  - **AmbientOcclusion id = 1.** UE `SceneTextureLookup`의 AmbientOcclusion은 화면 AO 텍스처이고 AO가 없으면 흰 텍스처라 1이다. RS5f1은 0을 냈다. RS5f2(실제 AO) 전까지 1을 낸다(`SceneTextureIdAmbientOcclusion` 24 — 셰이더·CPU 짝 같이).
+  - **GLES 깊이 feedback Warning.** RS-T23이 정해지기 전에는 GLES 1표본 view가 읽기 전용 깊이 attachment와 같은 텍스처를 표본한다(정의되지 않은 동작). 렌더러가 OpenGL backend에서 그런 투명 pass를 처음 만들 때 Warning 로그 한 번("translucent scene depth reads sample the bound depth attachment; undefined on GLES 3.x until RS-T23")을 낸다.
+  - **검정 복사 공유.** 1×1 검정 복사본을 view·pass마다 만들지 않고 프레임 그래프에 한 번 만들어(처음 쓰는 view — `aoWhite`와 같은 틀) 투명 pass(정점 Scene만)와 굴절 누적 pass가 같이 쓴다.
+  - **원점 아닌 Deferred view.** 장면 S view를 다섯으로 늘린다: Forward+ 원점, Deferred 원점, Forward+ (32, 24) 사각형, Deferred (32, 24) 사각형, 반대쪽 Forward+. 다섯 모두 readback·대조한다(반대쪽은 정점 probe만).
+  - **view마다 복사 하나**는 UE와 같다(UE도 view마다 `AddCopySceneColorPass`). 메모리만 늘고 결과는 같으므로 그대로 둔다.
+  - **`render.translucency.standard_separated` 기본 1 → 0**(28.4.1절 — UE 기본, 머티리얼 세션 요청·사용자 승인). self-test 장면 E 굴절 프레임은 view에 분리 켬을 명시하고 둘째 판이 끔이다(대조 내용은 그대로).
+  - **`M_Translucent` opacity 0.5 → 0.35**(28.3절 — RS5c2 확인 중 찾은 틈). 장면 E 투명·분리 반투명 대조의 기대값은 `TranslucentOpacity` 표를 따라 바뀐다.
+  - **결과(개정 226).** 장치 7개(D3D12·D3D11과 각 WARP, OpenGL ES, GL core, Vulkan)에서 표본 수 1·4 모두 어긋남 0이다(self-test 전체 PASS).
+    - 대조 view 넷마다 복사 65536 픽셀(0이 아닌 것 20113, MSAA Forward+ 20215), SceneColor plane 1406 픽셀, DepthFade plane 1740 픽셀(MSAA Forward+ 1764, 깊이 차 2.08–60.00 cm), probe 1122 픽셀, 가려짐 276 픽셀, 모호 488 픽셀이다.
+    - 합계: DepthFade 부분 페이드 912 픽셀(MSAA 978), offset이 결과를 바꾼 SceneColor 픽셀 5126–5144, probe 4488, 정점 probe 1600(반대쪽 view, 네 정점 깊이 400.000 cm, 기대 0.25 = 0.5 × preExposure 0.5).
+    - 틀린 조회 판이 바꾼 픽셀(1표본 D3D12): DepthFade ±1 texel 912–1044, y 뒤집기 4940, viewRectMin 누락 456, preExposure 누락 5856; SceneColor offset 부호 4832·5210, preExposure 누락 5624; probe R ±1 texel 3312–3440, y 뒤집기 4396; probe G y 뒤집기 4488, viewRectMin 누락 2244. 모두 기준 64를 넘는다.
+    - MSAA 실행은 장치 4표본, Forward+ view 셋 4표본, Deferred view 둘 1표본이다.
+    - EngineTests `SceneSupply`·`RenderLightTable`·`RendererSettings`·`WorldIntegration_RenderSceneHeightFog` 통과.
+
+### 28.7.1 RS5f2 상세(개정 227)
+
+UE 5.8 근거는 다음이다.
+
+- GBuffer id: `MaterialTemplate.ush:3391–3418`(비-Substrate 갈래 — `GetScreenSpaceData(UV, false)`, 법선을 정규화하지 않는다), `DeferredShadingCommon.ush:1076–1180`(`DecodeGBufferData`), `:1305–1341`(`GetGBufferData` — GBuffer 넷을 표본), `:1350–1358`(`GetScreenSpaceData`), `:1057–1071`(투명 pass는 SubsurfaceProfile 색 조정을 하지 않는다), `SceneTexturesCommon.ush:25–32`(GBuffer·AO 샘플러는 point clamp), `ShadingCommon.ush:56–93`(`GetShadingModelColor`), `:320–333`(`IsSubsurfaceModel`).
+- 화면 AO: `MaterialTemplate.ush:3327`(`CalcSceneAO`), `SceneTexturesCommon.ush:148–155`(`.r`), `SceneTextures.cpp:1138, 1195–1198`(AO가 없으면 `GetScreenSpaceAOFallback` 흰 텍스처, 없는 GBuffer는 `Black`).
+- forward 경로의 GBuffer id: HLSLMaterialTranslator `:8316–8324`(`NeedsGBuffer` = `UsedSceneTextures & GetGBufferMask()`, forward면 컴파일 오류).
+- DBuffer 조회: `MaterialTemplate.ush:3511–3537`(수신 프리미티브 ∧ decal 표시일 때만 DBuffer, 아니면 (0, 0, 0, 1)), `DBufferDecalShared.ush:53–71`(DBuffer가 없는 pass는 mask 0), `:428`(법선 해독), `:441–505`(mask가 0이면 clear 기본값), `DBufferTextures.cpp:124`(point clamp), HLSLMaterialTranslator `:8388–8412`(불투명·마스크 surface만).
+
+- **나눔.**
+  - **RS5f2a:** 투명·굴절 누적 pass의 GBuffer id(Deferred view)와 AmbientOcclusion id(두 경로의 실제 화면 AO), Forward+ view의 GBuffer id Warning, RS5f1 리뷰의 사소 셋.
+  - **RS5f2b:** 불투명·마스크 base pass(Forward+ `ForwardOpaquePass`·Deferred `GBufferPass`)의 DBuffer 조회. 상세는 RS5f2b를 시작할 때 이 절에 더한다. 큰 틀은 아래와 같다.
+    - Forward+ view는 DBuffer(decal이 없으면 clear 값 1×1)를 point로 읽는다.
+    - Deferred view는 DBuffer가 없다(Deferred decal은 GBuffer에 쓴다 — 30.5절). 조회는 (0, 0, 0, 1)이다(UE r.DBuffer 0과 같다). 렌더러가 그런 머티리얼을 Deferred view에서 처음 그릴 때 Warning 로그를 한 번 낸다.
+    - DBuffer를 묶지 않는 pass(깊이·velocity·그림자)도 UE처럼 (0, 0, 0, 1)이다.
+    - **UE 조건 둘(개정 228):** DBuffer를 읽는 것은 수신 프리미티브(`MeshDraw.drawFlags` `MESH_DRAW_FLAG_RECEIVES_DECALS` — 이미 base pass에 있다) ∧ decal 표시 view(UE `View.ShowDecalsMask` — `MaterialTemplate.ush:3513`)일 때만이다. 아니면 Forward+에서도 (0, 0, 0, 1)이다. decal 표시를 끈 view는 DBuffer 기본 셋(clear 값)을 묶으므로 해독이 같은 값이 된다.
+    - **좌표:** Forward+ DBuffer는 장면 깊이와 같은 버퍼 크기다(`RendererGpu.cpp` DBuffer desc = depth desc 크기). 그래서 bufferUv × 텍스처 크기 point 식이 원점 아닌 view에서도 맞다. 시험에 원점 아닌 view를 넣는다.
+    - **주의(UE와의 차이):** UE의 mask 0 기본값 `DBufferB = (128/255, 128/255.5, 128/255.5, 1)`(`DBufferDecalShared.ush:432` — 분모 오타)은 해독이 (0, −0.00196, −0.00196, 1)이다. Rocks는 clear 값 128/255를 그대로 써 (0, 0, 0, 1)을 낸다. 차이는 8 bit 반 단계보다 작다. UE 오타를 따라가지 않는다.
+- **머티리얼 세션 요청**(RS5f2a·RS5f2b가 기다린다).
+  - (가) traits `usedSceneTextures`: SceneTextureId 32 bit mask다(UE `UsedSceneTextures` — `SetIsSceneTextureUsed`). 렌더러가 GBuffer mask(아래 id 집합)로 Forward+ Warning을 판정한다.
+  - (나) traits `usesDBufferLookup`(UE `bUsesDBufferTextureLookup`)다.
+  - (다) 생성 표 `DBufferTextureLookup`의 공급 없는 기본값을 float4(0, 0, 0, 1)로 바꾼다(UE: DBuffer가 없는 pass도 clear 기본값을 해독한 (0, 0, 0, 1)이다).
+  - 요청이 들어오기 전에는 RS5f2a의 나머지를 먼저 넣는다. Warning만 그 hash 뒤에 붙인다.
+- **GBuffer id 해독**(투명·굴절 누적 pass 공용 `MaterialPassSceneGBufferLookup`, C++ 짝 `SceneSupply.h` `SceneGBufferLookup`).
+  - **표본:** GBuffer A–D를 point clamp로 읽는다(UE `PointClampSampler`). texel은 clamp(floor(bufferUv × 텍스처 크기), 0, 크기 − 1)이고 정수 Load다(깊이와 같은 식). GBuffer C는 sRGB 형식이라 Load가 선형 값을 낸다(UE C도 sRGB다).
+  - **해독**(UE `DecodeGBufferData`, 정규화 없음 — Rocks `DecodeGBuffer`는 정규화하므로 쓰지 않는다). GBuffer가 없는 자리(Forward+ view의 1×1 검정, Deferred 배경 픽셀의 clear 값 0)도 같은 식으로 해독한다(UE `SystemTextures.Black` 대체와 같다): WorldNormal (−1, −1, −1, 0), ShadingModelColor (0.1, 0.1, 0.2, 1)(Unlit), 나머지 0이다(개정 228).
+    - 법선 n = A.rgb × 2 − 1(정규화하지 않는다).
+    - metallic = B.r, specular = B.g, roughness = B.b, shading model = `DecodeGBufferShadingModel(B.a)`.
+    - baseColor = C.rgb, GBufferAO = C.a(UE `ALLOW_STATIC_LIGHTING`이 아닌 갈래 — Rocks C.a는 머티리얼 AO다, 7.1절). **UE 기본 설정과 다름:** UE 기본 프로젝트는 static lighting을 허용해 MaterialAO가 1이다(C.a가 간접 조도). Rocks GBuffer 배치(C.a = 머티리얼 AO)에서 나온 결정이다.
+    - customData = `ShadingModelUsesCustomData(모델)` ? D : 0. D가 없는 프레임은 1×1 검정을 묶는다(UE `Black`).
+    - Stored 값은 조정 전 값이다(storedBaseColor = baseColor, storedSpecular = specular).
+    - Eye 모델이면 metallic = 0이다(UE `IsEyeModel` — Rocks Eye는 RS9b이므로 그때 갈래가 실제로 쓰인다. 식은 지금 넣는다).
+    - specularColor = lerp(0.08 × specular, baseColor, metallic)(UE `ComputeF0`), diffuseColor = baseColor − baseColor × metallic다. 투명 pass라 SubsurfaceProfile 조정은 없다.
+  - **id별 값**(UE 순서와 같다).
+    - DiffuseColor (diffuseColor, 0), SpecularColor (specularColor, 0), BaseColor (baseColor, 0).
+    - SubsurfaceColor: `IsSubsurfaceModel`이면 (customData.rgb², customData.a), 아니면 customData. `IsSubsurfaceModel`은 Subsurface 2·PreintegratedSkin 3·SubsurfaceProfile 5·TwoSidedFoliage 6·Hair 7·Eye 9·SubstrateToon 13이다(UE 번호 그대로 — Rocks에 아직 없는 모델도 표에 둔다).
+    - customData는 Rocks `SHADINGMODEL_CUSTOM_DATA_MASK` 모델만 읽는다. 이 mask는 UE `HasCustomGBufferData`보다 좁다(Hair·Eye는 RS9b·RS9c에서 더한다). GBuffer PS가 같은 mask로 쓰므로 값은 UE와 같다.
+    - Specular·Metallic·Roughness·MaterialAO(GBufferAO)·Opacity(customData.a)는 스칼라를 네 채널에 복제한다(UE float → float4).
+    - WorldNormal (n, 0), ShadingModelColor (`GetShadingModelColor`, 1), ShadingModelID (id, 0, 0, 0), StoredBaseColor (storedBaseColor, 0), StoredSpecular (storedSpecular 세 채널, 0)이다.
+    - WorldTangent·Anisotropy는 0이다(UE는 GBuffer F의 anisotropy bit가 없으면 0 — Rocks 기본 profile에는 F가 없다). IsFirstPerson은 0이다(Rocks GBuffer에 선택 출력 mask가 없다 — UE first person bit가 없는 픽셀과 같다).
+    - `GetShadingModelColor` 표: Unlit (0.1, 0.1, 0.2), DefaultLit (0.1, 1, 0.1), Subsurface (1, 0.1, 0.1), PreintegratedSkin (0.6, 0.4, 0.1), ClearCoat (0.1, 0.4, 0.4), SubsurfaceProfile (0.2, 0.6, 0.5), TwoSidedFoliage (0.2, 0.2, 0.8), Hair (0.6, 0.1, 0.5), Cloth (0.7, 1, 1), Eye (0.3, 1, 1), SingleLayerWater (0.5, 0.5, 1), ThinTranslucent (1, 0.8, 0.3), 나머지는 흰색이다.
+  - **GBuffer id 집합**(UE `MaterialShared.h:962–984` `GetGBufferMask` 그대로): 2–8, 10–12, 21–23, 26–31. DecalMask 21·Velocity 28은 번역기가 투명에서 막지만 mask는 UE와 같게 둔다.
+- **AmbientOcclusion id.**
+  - 화면 AO 텍스처의 `.r`을 point clamp로 읽어 네 채널에 복제한다(UE `CalcSceneAO`).
+  - 텍스처는 Forward+ view의 `forwardIndirectOcclusion`, Deferred view의 `screenAo`(AO decal을 곱한 최종 값 — 30.5절 RS7d4)다. AO가 꺼졌거나 그리지 못한 view는 흰 1×1(`aoWhite`)이다.
+  - 투명 조명의 `forwardLight.indirectOcclusion`(흰 자리 — 30.4절 RS7c2)과는 다른 자원이다: 메시 pass 파라미터 `sceneAmbientOcclusion`을 새로 둔다.
+- **자원**(메시 pass 파라미터에 더한다 — scene을 읽는 투명 pass와 굴절 누적 pass가 묶는다).
+  - `sceneGBufferA`–`D`: Deferred view는 그 view의 GBuffer(1표본 — Deferred view는 MSAA가 아니다, 31.9절)다. Forward+ view와 D가 없는 프레임은 1×1 검정이다(공유 — 검정 복사와 같은 틀). 모두 정수 Load라 샘플러 slot은 늘지 않는다.
+  - `sceneAmbientOcclusion`: 위 AO다.
+  - **경로 판정 상수는 두지 않는다(개정 228).** Forward+ view는 검정을 묶고 셰이더는 늘 해독한다. "GBuffer 없음"의 정의가 UE 대체 텍스처 하나뿐이다.
+  - **SRV 예산(7.4절):** scene을 읽는 투명 pass는 최대 7장(깊이·색 복사 2 + GBuffer 4 + AO 1)을 더 묶는다. 경로가 실행 중에 갈리므로 GBuffer id를 쓰는 머티리얼은 Forward+만 쓰는 형식에서도 넷을 지우지 못한다(UE는 forward에서 컴파일 오류). 컴파일러는 읽지 않는 자원만 지운다. 16장 형식에서 넘으면 7.4절 제약대로 그 형식 쿠킹 오류다.
+- **Forward+ view의 GBuffer id.** 값은 검정 해독이다(위 — 개정 228). 렌더러가 `usedSceneTextures` ∩ GBuffer 집합이 빈 집합이 아닌 투명 머티리얼을 Forward+ view에서 처음 그릴 때 Warning 로그를 한 번 낸다("GBuffer scene textures are unavailable in Forward+ views; '<머티리얼>' reads 0 (reported once)").
+- **RS5f1 리뷰 사소 셋.**
+  - **정점 probe 경사.** 반대쪽 view의 벽을 기울여(yaw 30°) 네 정점이 서로 다른 깊이를 읽게 한다. 정점 단계 `ScreenAlignedUv`의 y 뒤집기 판이 ≥ 64 픽셀을 바꾸는지 단언한다.
+  - **ViewportUV clamp 실행.** `M_SceneSupplyProbe` G에 셋째 점 C = (−0.25, 1.25)의 `SceneDepth(ViewportUV C)`를 더한다(창의 기준·폭을 함께 바꾼다). C는 `BufferBilinearUVMinMax`로 잘려 사각형 모서리 texel 가운데를 읽는다. "clamp 없음" 판(원점 아닌 view에서 사각형 밖 texel)이 ≥ 64 픽셀을 바꾸는지 단언한다.
+  - **Warning 문구.** GLES depth feedback Warning을 다른 렌더러 로그처럼 대문자 문장으로 쓰고, backend 범위를 바로잡는다: "Translucent scene depth reads sample the bound depth attachment, which is undefined on OpenGL and OpenGL ES until RS-T23 (reported once)". desktop GL core도 texture barrier 없이는 같다.
+- **시험.**
+  - **EngineTests(CPU 짝):** 손으로 만든 GBuffer 네 값(DefaultLit·Subsurface·ClearCoat·SubsurfaceProfile·Unlit·Eye, metallic 0과 1 사이)으로 id마다 값을 맞춘다. 법선은 정규화하지 않는 것(길이 ≠ 1인 입력), customData 규칙, ShadingModelColor 표, GBuffer 집합 mask, 검정 해독(WorldNormal (−1, −1, −1, 0)·ShadingModelColor Unlit)을 본다.
+  - **Sandbox 장면 S:**
+    - 투명 Unlit probe 머티리얼 여섯을 더한다(opacity 1, 출력 [0, 1]).
+      - `M_SceneSupplyGBufferNormal`: WorldNormal × 0.5 + 0.5.
+      - `M_SceneSupplyGBufferSurface`: (Roughness, Metallic, Specular).
+      - `M_SceneSupplyGBufferColor`: BaseColor.
+      - `M_SceneSupplyGBufferMisc`: (ShadingModelID ÷ 16, MaterialAO, AmbientOcclusion).
+      - `M_SceneSupplyGBufferDerived`: (DiffuseColor.g, SpecularColor.g, ShadingModelColor.g).
+      - `M_SceneSupplyGBufferCustom`: (SubsurfaceColor.g, SubsurfaceColor.a, Opacity)(개정 228 — customData 규칙 실행).
+    - plane은 기운 면·cube·벽 앞에 두어 법선·모델이 여러 가지가 되게 한다. 배치는 시뮬레이션으로 정한다.
+    - **probe 아래 조건(개정 228 — 각 ≥ 64 픽셀, 단언):** Normal 아래 Unlit 불투명 픽셀(A = 0이라 길이 √3 — 정규화 판이 보인다), Derived 아래 metallic 0.1–0.9 픽셀, Custom 아래 Subsurface 또는 TwoSidedFoliage 픽셀과 ClearCoat 픽셀(customData 그대로), Misc 아래 AO < 0.99 픽셀.
+    - **AO:** 장면 S의 Forward+ 원점 view와 Deferred 원점 view는 화면 AO를 켠다(나머지 view는 끔 — 흰 대체 갈래). Deferred AO decal 뒤 값을 고르는 것은 CPU 시험과 RS7d4 장면으로 두고 여기서는 보지 않는다.
+    - Deferred view 둘은 GBuffer readback(A–D)과 AO readback으로 낸 CPU 값과 맞춘다(허용 0.003 + 0.5%, 픽셀 윤곽·view 가장자리는 모호). 배경 픽셀(GBuffer clear 0)은 검정 해독으로 그대로 대조한다.
+    - Forward+ view 셋은 GBuffer 값이 검정 해독(AO 채널은 그 view의 AO)이고, Warning이 한 번이다(self-test 로그 수를 센다 — 머티리얼 traits가 들어온 뒤).
+    - 틀린 판(≥ 64 픽셀): 법선 정규화, diffuse가 metallic 무시, F0의 0.08 누락, subsurface 제곱 누락, A·B 채널 순서, y 뒤집기, ShadingModelID 배율, AO를 흰색으로.
+  - 끝나면 머티리얼 세션에 hash를 알린다.

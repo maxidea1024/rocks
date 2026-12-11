@@ -132,9 +132,10 @@ Result<LayoutRestoreState> LayoutFile::Restore(ui::DockManager& area) noexcept {
                   name_, version_);
         return Result<LayoutRestoreState>::Success(LayoutRestoreState::VersionChanged);
     default:
-        // 손상(CorruptData)·모르는 패널(NotFound)과, 저장 배치가 여는 패널을 만들지 못한 실패(기본
-        // 배치에서는 닫혀 있어 드러나지 않던 것 — 그 오류)는 거부다. 원본은 다음 저장 전에 남긴다
-        // (STD34). 저장 파일 때문에 에디터가 뜨지 못하는 일이 없게 기본 배치로 시작한다.
+        // 손상(CorruptData)과, 저장 배치가 여는 패널을 만들지 못한 실패(기본 배치에서는 닫혀 있어
+        // 드러나지 않던 것 — 그 오류)는 거부다. 모르는 패널은 독 영역이 빼고 복원한다(UiToolkit
+        // 6.2절). 원본은 다음 저장 전에 남긴다(STD34). 저장 파일 때문에 에디터가 뜨지 못하는 일이
+        // 없게 기본 배치로 시작한다.
         Log::Warning(LogEditorFramework,
                      "The saved layout '{Name}' was rejected ({Error}); using the default layout. "
                      "The rejected file is kept with the suffix {Suffix} on the next save",

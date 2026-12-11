@@ -17,7 +17,7 @@ public:
 protected:
     Result<SharedPtr<Element>>
     CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "tileWidth", Edit, Category = "List Entries",

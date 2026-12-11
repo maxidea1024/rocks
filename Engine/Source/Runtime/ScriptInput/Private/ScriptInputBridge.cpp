@@ -116,6 +116,39 @@ bool IsKnownAction(void* context, uint64 index) noexcept {
     return actions != nullptr && ActionIndexOf(*actions, index) != input::NoActionName;
 }
 
+// 사전 번호 → 액션 실효 id다(스크립트 InputAction 필드의 엔진 칸 — ScriptRuntime 23장 27.13절
+// g5-D2).
+bool ActionIdOf(void* context, uint64 index, Guid& out) noexcept {
+    const input::ActionNameDictionary* actions = BridgeOf(context).Actions();
+    if (actions == nullptr) {
+        return false;
+    }
+
+    const input::ActionNameIndex action = ActionIndexOf(*actions, index);
+    if (action == input::NoActionName) {
+        return false;
+    }
+
+    out = actions->IdOf(action);
+    return true;
+}
+
+// 액션 실효 id → 사전 번호다(사전에 없는 id는 거짓).
+bool ActionOfId(void* context, const Guid& id, uint64& index) noexcept {
+    const input::ActionNameDictionary* actions = BridgeOf(context).Actions();
+    if (actions == nullptr) {
+        return false;
+    }
+
+    const input::ActionNameIndex action = actions->FindById(id);
+    if (action == input::NoActionName) {
+        return false;
+    }
+
+    index = action;
+    return true;
+}
+
 Result<uint64> BindActionValue(void* context, StringView name, StringView descriptor, TypeId,
                                StringBuilderBase& reason) noexcept {
     if (name != ActionValueName) {
@@ -378,8 +411,11 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
         }
     }
 
+    ScriptHostValueIds ids;
+    ids.toId = &ActionIdOf;
+    ids.fromId = &ActionOfId;
     if (auto registered = runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction,
-                                                        &IsKnownAction, &bridge);
+                                                        &IsKnownAction, &bridge, ids);
         !registered) {
         reason.AppendFormat("the input action host value kind could not be registered ({})",
                             ErrorCodeName(registered.Error()));

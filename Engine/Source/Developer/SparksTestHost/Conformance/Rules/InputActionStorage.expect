@@ -1,0 +1,4 @@
+# InputAction storage (3.15, ScriptRuntime 27.13 g5-D3): InputAction and InputAction? fields, containers and
+# struct members of them are saveable and replicable (stored as the action's effective id); other non-storable
+# types still report S1001.
+error S1001 13:23

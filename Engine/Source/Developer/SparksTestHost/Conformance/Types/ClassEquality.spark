@@ -1,0 +1,18 @@
+class Mover : ScriptableComponent {
+}
+
+fn Same(a: Class<Mover>, b: Class<Mover>, c: Class<Mover>?): bool {
+    _ = a != b;
+    _ = c == a;
+    _ = c != null;
+    return a == b;
+}
+
+fn Keys(a: Set<Class<Mover>>, b: Map<Class<Actor>, int>, c: Map<int, Class<Mover>>, k: Class<Mover>): bool {
+    _ = b.Count + c.Count;
+    return a.Contains(k);
+}
+
+fn Different(a: Class<Mover>, b: Class<Actor>): bool {
+    return a == b;
+}

@@ -1,0 +1,99 @@
+#pragma once
+
+#include <EditorFramework/Shell/AssetKindDesc.h>
+#include <EditorFramework/Shell/AssetKindToken.h>
+
+#include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
+#include <Core/Result.h>
+
+namespace rocks {
+
+class TypeRegistry;
+
+} // namespace rocks
+
+namespace rocks::editor {
+
+// 에셋 종류 등록부다(Docs/Design/RocksStrata/33-AssetKinds.ko.md STD146–STD148 — UE
+// UAssetDefinitionRegistry 대응). 대표 에셋 타입마다 종류 하나(표시 이름·아이콘·색·범주·여는
+// 함수)를 둔다. 조회는 부모 사슬이다: 타입에서 base로 올라가며 처음 등록된 종류다(TypeRegistry가
+// 없으면 정확히 같은 타입만). 셸이 편집기 없는 엔진 형식과 LevelAsset을 등록하고, 에셋 편집기
+// 모듈(ST12)이 자기 형식을 등록한다. Asset Browser가 형식 칸·Filters 메뉴·두 번 누르기에 쓴다.
+// 소유 스레드(UI 스레드)에서만 쓴다.
+//
+// 사용 예:
+//   auto token = shell->AssetKinds().Register(
+//       {.type = GeneratedType<LevelAsset>::Id(),
+//        .displayName = Text(Loc("AssetKind.LevelAsset", "Level")),
+//        .icon = ui::VectorImageKey::FromPath("AssetBrowser/Level"),
+//        .tint = ui::ThemeSlot::AccentOrange,
+//        .categories = AssetCategoryBit(AssetCategory::Basic),
+//        .open = AssetOpener::CreateLambda([&levels](AssetId id) noexcept {
+//            return levels.Open(id);
+//        })});
+//   ...
+//   if (const AssetKindDesc* kind = registry.Find(entry.type)) { /* 이름·아이콘 */ }
+//   (void)registry.Open(entry.type, entry.id);   // 여는 쪽 없으면 NotFound
+//
+// 수명: 토큰은 등록부보다 먼저 놓는다. 여는 함수 안에서 그 등록을 놓지 않는다. Find가 돌려준
+// 포인터는 다음 Register·놓기 전까지만 쓴다. types는 등록부보다 오래 산다.
+class ROCKS_EDITORFRAMEWORK_API AssetKindRegistry {
+public:
+    explicit AssetKindRegistry(Allocator& allocator, TypeRegistry* types = nullptr) noexcept;
+    // 놓지 않은 등록이 남았으면 Error다(토큰이 등록부보다 오래 살면 안 된다 — 남은 토큰은 끊는다).
+    ~AssetKindRegistry() noexcept;
+
+    AssetKindRegistry(const AssetKindRegistry&) = delete;
+    AssetKindRegistry& operator=(const AssetKindRegistry&) = delete;
+
+    // 부모 사슬을 걸을 타입 등록부를 바꾼다(셸이 타입 세션을 연 뒤 건다 — null이면 정확한 타입만).
+    void SetTypes(TypeRegistry* types) noexcept {
+        types_ = types;
+    }
+
+    // 종류를 등록한다. 오류: null 타입·빈 표시 이름 InvalidArgument, 같은 타입이 이미 있음
+    // AlreadyExists, 할당 실패.
+    Result<AssetKindToken> Register(AssetKindDesc&& desc) noexcept;
+
+    // type 자신이나 가장 가까운 조상의 종류다(없으면 null).
+    const AssetKindDesc* Find(TypeId type) const noexcept;
+    // 정확히 type으로 등록된 종류다(없으면 null).
+    const AssetKindDesc* FindExact(TypeId type) const noexcept;
+
+    // type을 열 수 있는지다(찾은 종류에 여는 함수가 있다).
+    bool CanOpen(TypeId type) const noexcept;
+    // type의 종류로 id를 연다. 오류: 종류나 여는 함수가 없음 NotFound, 여는 함수의 오류.
+    Result<void> Open(TypeId type, AssetId id) noexcept;
+
+    usize Count() const noexcept {
+        return entries_.Size();
+    }
+
+    // index번째 등록이다(등록 순서 — 0 ≤ index < Count()).
+    const AssetKindDesc& At(usize index) const noexcept {
+        return entries_[index].desc;
+    }
+
+    // 등록·놓기마다 오르는 번호다(형식 칸 캐시가 다시 풀 때를 안다).
+    uint64 Revision() const noexcept {
+        return revision_;
+    }
+
+private:
+    friend class AssetKindToken;
+
+    struct Entry {
+        uint64 handle = 0;
+        AssetKindDesc desc;
+    };
+
+    void Release(uint64 handle) noexcept;
+
+    Array<Entry> entries_;
+    TypeRegistry* types_ = nullptr;
+    uint64 nextHandle_ = 1;
+    uint64 revision_ = 0;
+};
+
+} // namespace rocks::editor

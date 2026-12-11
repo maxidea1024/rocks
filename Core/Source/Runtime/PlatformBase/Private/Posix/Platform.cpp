@@ -58,6 +58,28 @@ bool TryUtcTicks(int64& ticks) noexcept {
     return true;
 }
 
+bool TryLocalOffsetTicks(int64 utcTicks, int64& offset) noexcept {
+    // 0001-01-01부터 1970-01-01까지는 719162일이다(TryUtcTicks와 같은 기준 차).
+    constexpr int64 UnixOffset = 719162ll * 864000000000ll;
+    constexpr int64 TicksPerSecond = 10000000ll;
+    const int64 sinceUnix = utcTicks - UnixOffset;
+    // 음수 시각은 아래로 내림한 초다(1970년 전).
+    const int64 seconds = sinceUnix >= 0 ? sinceUnix / TicksPerSecond
+                                         : -((-sinceUnix + TicksPerSecond - 1) / TicksPerSecond);
+    const time_t when = static_cast<time_t>(seconds);
+    if (static_cast<int64>(when) != seconds) {
+        return false;
+    }
+
+    tm local{};
+    if (localtime_r(&when, &local) == nullptr) {
+        return false;
+    }
+
+    offset = static_cast<int64>(local.tm_gmtoff) * TicksPerSecond;
+    return true;
+}
+
 int64 UtcTicks() noexcept {
     int64 ticks = 0;
     if (!TryUtcTicks(ticks)) {

@@ -179,13 +179,11 @@ TEST(NavArea_NullModifierMakesHole) {
     REQUIRE(geometry.AddBoxModifier(Slab(-200.0, -200.0, 200.0, 200.0), Transform(), NavAreaNull));
     NavMesh navMesh = BuildWith(geometry);
     REQUIRE(navMesh.IsValid());
-    // 구멍 가운데를 품는 poly는 없다(경계 상자가 겹치는 둘레 poly가 있으면 그 가장 가까운 점 —
-    // 구멍 가장자리 — 으로 투영된다, Detour findNearestPoly).
+    // 구멍 가운데 둘레 범위 상자 안에는 poly가 없다(Detour BV 질의가 둘레 poly를 내도 그 가장
+    // 가까운 점 — 구멍 가장자리 — 은 상자 밖이라 버린다, UE ProjectPointToNavMesh와 같다).
     Result<NavLocation> center =
         navMesh.ProjectPoint(Vec3d(0.0, 0.0, 0.0), Vec3d(50.0, 50.0, ProbeHeight));
-    REQUIRE(center);
-    const Vec3d& location = center.Value().location;
-    CHECK(math::Max(math::Abs(location.x), math::Abs(location.y)) > 200.0);
+    CHECK(!center && center.Error() == ErrorCode::NotFound);
     // 구멍을 가로지르는 raycast는 막힌다.
     const NavRaycastResult ray = navMesh.Raycast(Vec3d(-600.0, 0.0, 0.0), Vec3d(600.0, 0.0, 0.0));
     CHECK(ray.result == NavQueryResult::Success);

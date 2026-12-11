@@ -1,6 +1,7 @@
 #include "ProjectsView.h"
 
 #include "../Shell/ShellProjectSwitch.h"
+#include "../Shell/ShellTimeText.h"
 #include "ProjectsRowSource.h"
 #include "RecentProjects.h"
 
@@ -18,6 +19,7 @@
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -38,63 +40,19 @@ constexpr TextLiteral ProjectsBrowseToolTipText =
 constexpr TextLiteral ProjectsRemoveText = Loc("Shell.Projects.Remove", "Remove from List");
 constexpr TextLiteral ProjectsRemoveToolTipText = Loc(
     "Shell.Projects.RemoveToolTip", "Removes the selected project from the recent project list");
+constexpr TextLiteral ProjectsCancelToolTipText =
+    Loc("Shell.Projects.CancelToolTip", "Closes this window without opening a project");
 constexpr TextLiteral ProjectsEmptyText =
     Loc("Shell.Projects.Empty", "No recent projects. Choose Browse... to open a project file.");
 constexpr TextLiteral ProjectsOpenMarkText = Loc("Shell.Projects.OpenMark", "{Name} (open)");
 constexpr TextLiteral ProjectsMissingMarkText =
     Loc("Shell.Projects.MissingMark", "{Name} (missing)");
-constexpr TextLiteral ProjectsOpenedText = Loc("Shell.Projects.Opened", "{Time} UTC");
 
 ui::StackSlot ProjectsPaddedSlot() noexcept {
     return {.before = ProjectsBarPadding.y,
             .after = ProjectsBarPadding.w,
             .crossBefore = ProjectsBarPadding.x,
             .crossAfter = ProjectsBarPadding.z};
-}
-
-// 두 자리 0 채움 수를 붙인다.
-Result<void> AppendTwoDigits(StringBuilderBase& out, int32 value) noexcept {
-    if (value < 10) {
-        if (auto zero = out.TryAppend("0"); !zero) {
-            return zero;
-        }
-    }
-
-    return out.TryAppendFormat("{}", value);
-}
-
-// "yyyy-mm-dd hh:mm"이다(UTC — 지역 시각 변환 API가 생기면 바꾼다, 30.4절 8 ST7c3).
-Result<void> AppendOpenedTime(StringBuilderBase& out, DateTime time) noexcept {
-    Result<void> built = out.TryAppendFormat("{}-", time.Year());
-    if (built) {
-        built = AppendTwoDigits(out, time.Month());
-    }
-
-    if (built) {
-        built = out.TryAppend("-");
-    }
-
-    if (built) {
-        built = AppendTwoDigits(out, time.Day());
-    }
-
-    if (built) {
-        built = out.TryAppend(" ");
-    }
-
-    if (built) {
-        built = AppendTwoDigits(out, time.Hour());
-    }
-
-    if (built) {
-        built = out.TryAppend(":");
-    }
-
-    if (built) {
-        built = AppendTwoDigits(out, time.Minute());
-    }
-
-    return built;
 }
 
 } // namespace
@@ -180,15 +138,20 @@ Result<void> ProjectsView::BuildButtons() noexcept {
         Delegate<void()> onClicked;
         Delegate<bool()> enabled;
     } buttons[] = {
-        {&open_, ProjectsOpenText, ProjectsOpenToolTipText,
-         Delegate<void()>::CreateLambda([self]() noexcept { self->OpenSelected(); }),
-         Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanOpenSelected(); })},
-        {&browse_, ProjectsBrowseText, ProjectsBrowseToolTipText,
-         Delegate<void()>::CreateLambda([self]() noexcept { self->projects_.Browse(); }),
-         Delegate<bool()>::CreateLambda([self]() noexcept { return self->projects_.CanSwitch(); })},
+        // UE에 없는 Rocks 단추라 왼쪽 끝이다(없는 경로 정리).
         {&remove_, ProjectsRemoveText, ProjectsRemoveToolTipText,
          Delegate<void()>::CreateLambda([self]() noexcept { self->RemoveSelected(); }),
          Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanRemoveSelected(); })},
+        // UE SProjectDialog 열기 모드 순서다(Browse... / Open / Cancel).
+        {&browse_, ProjectsBrowseText, ProjectsBrowseToolTipText,
+         Delegate<void()>::CreateLambda([self]() noexcept { self->projects_.Browse(); }),
+         Delegate<bool()>::CreateLambda([self]() noexcept { return self->projects_.CanSwitch(); })},
+        {&open_, ProjectsOpenText, ProjectsOpenToolTipText,
+         Delegate<void()>::CreateLambda([self]() noexcept { self->OpenSelected(); }),
+         Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanOpenSelected(); })},
+        {&cancel_, ui::CommonText::Cancel, ProjectsCancelToolTipText,
+         Delegate<void()>::CreateLambda([self]() noexcept { self->Cancel(); }),
+         Delegate<bool()>::CreateLambda([]() noexcept { return true; })},
     };
 
     // 여백 칸은 그리지 않는다(투명 — Frame 기본 brush를 끈다).
@@ -214,14 +177,14 @@ Result<void> ProjectsView::BuildButtons() noexcept {
             built = ui::SetTextToolTip(*button.Value(), allocator_, shaper_, entry.toolTip);
         }
 
-        // Remove from List는 오른쪽 끝이다(앞에 여백 칸).
-        if (built && entry.slot == &remove_) {
+        // Browse... 앞에 여백 칸을 두어 UE 단추 셋을 오른쪽으로 민다.
+        if (built && entry.slot == &browse_) {
             built = bar.Value()->TryAddSlot(spacer.Value(), ui::Fill(1));
         }
 
         if (built) {
             ui::StackSlot slot = ui::Auto;
-            slot.after = entry.slot == &remove_ ? 0.0f : ProjectsButtonGap;
+            slot.after = entry.slot == &cancel_ ? 0.0f : ProjectsButtonGap;
             built = bar.Value()->TryAddSlot(button.Value(), slot);
         }
 
@@ -281,8 +244,8 @@ ProjectsRow::Content ProjectsView::RowContent(usize index) const noexcept {
     }
 
     StringBuilder<> time(allocator_);
-    if (AppendOpenedTime(time, entry.openedUtc)) {
-        content.opened = ProjectsOpenedText.Format({{"Time", Text::FromValue(time.View())}});
+    if (AppendShellLocalMinute(time, entry.openedUtc)) {
+        content.opened = Text::FromValue(time.View());
     }
 
     content.path = Text::FromValue(entry.path.View());
@@ -378,11 +341,18 @@ Result<void> ProjectsView::Arrange(const ui::Geometry& geometry) noexcept {
 }
 
 ui::KeyReply ProjectsView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
-    // Enter는 Open이다(목록이 포커스를 가진 채 위로 넘긴 키 — 두 번 누르기와 같다).
-    if (key.input.type == input::InputEventType::KeyDown && !key.input.repeat &&
-        key.input.key == input::Key::Enter && CanOpenSelected()) {
-        OpenSelected();
-        return ui::KeyReply::Handled();
+    // Enter는 Open이다(목록이 포커스를 가진 채 위로 넘긴 키 — 두 번 누르기와 같다). Escape는
+    // Cancel이다.
+    if (key.input.type == input::InputEventType::KeyDown && !key.input.repeat) {
+        if (key.input.key == input::Key::Enter && CanOpenSelected()) {
+            OpenSelected();
+            return ui::KeyReply::Handled();
+        }
+
+        if (key.input.key == input::Key::Escape && onCancel_.IsBound()) {
+            Cancel();
+            return ui::KeyReply::Handled();
+        }
     }
 
     return Element::OnKeyEvent(key);

@@ -38,7 +38,7 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     }
 
     // 에셋 두 번 누르기는 셸 여는 쪽 등록부로 간다(24.5절 세부 9).
-    panel.Value()->SetOpeners(context.openers);
+    panel.Value()->SetKinds(context.kinds);
     // 문맥 메뉴는 셸 메뉴 등록부로 채운다(25장 STD82).
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);

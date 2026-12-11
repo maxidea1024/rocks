@@ -32,8 +32,8 @@ Result<SharedPtr<Element>> ProgressBarWidget::BuildElement(ObjectRegistry& objec
     return Result<SharedPtr<Element>>::Success(bar_);
 }
 
-void ProgressBarWidget::ApplyProperties(Element&) noexcept {
-    (void)bar_->SetValue(value_);
+void ProgressBarWidget::ApplyProperties(Element&, PropertyApplyReport& report) noexcept {
+    report.Check("value", bar_->SetValue(value_));
     bar_->SetMarquee(marquee_);
 }
 

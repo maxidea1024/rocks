@@ -14,6 +14,7 @@ Result<void> RadialSliderWidget::SetLimits(float minimum, float maximum, float s
 
     if (auto live = CachedElement()) {
         auto& slider = StaticElementCast<RadialSlider>(*live);
+        // 위에서 Element와 같은 검사를 통과한 값이다(실패하지 않는다).
         (void)slider.SetRange(minimum, maximum);
         (void)slider.SetStep(step);
     }

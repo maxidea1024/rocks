@@ -27,6 +27,8 @@ constexpr LogCategory LogScriptHostStruct{"ScriptHost"};
 
 constexpr uint8 StructScalarBank = 0;
 constexpr uint8 StructRefBank = 1;
+// host 값 멤버 변환의 원인 로그 이름이다(23장 27.15절 g5b-D3).
+constexpr StringView HostValueMemberLabel = "a script struct member";
 constexpr uint8 StructBufBank = 2;
 
 // 멤버 값 형식의 VM bank·slot 수다(컴파일러 IrBuilder Layout과 같다 — 링크가 대조한다). 대응이
@@ -106,9 +108,13 @@ bool MemberShape(const ValueType& value, uint8& bank, uint8& slots) noexcept {
     case ValueKind::Float32:
     case ValueKind::Float64:
     case ValueKind::Enum:
-    case ValueKind::ClassReference: // 클래스 이름 번호(23장 27.7절 g4a-D1)
         bank = StructScalarBank;
         slots = 1;
+        return true;
+    case ValueKind::ClassReference:
+        // 엔진 struct의 ClassRef 멤버는 최상위 모양 `Class<T>?`다(23장 27.9절 g4c1-D3).
+        bank = StructScalarBank;
+        slots = ScriptOptionalClassSlots;
         return true;
     case ValueKind::SoftObjectReference:
         bank = StructScalarBank;
@@ -287,7 +293,21 @@ Result<usize> ScriptHost::AddStructLayout(TypeId type, Span<const StructMember> 
             return Out::Failure(ErrorCode::TypeMismatch);
         }
 
-        if ((!boxShaped && !plainTagShaped &&
+        // Sparks struct의 `Class<T>` 멤버는 Scalar 1, `Class<T>?` 멤버는 Scalar 2다(23장 27.9절
+        // g4c1-D3 — bytecode 칸 수를 따른다. 엔진 struct 멤버는 늘 2다).
+        const bool classShaped = member.value.kind == ValueKind::ClassReference &&
+                                 member.bank == StructScalarBank &&
+                                 (member.slots == 1 || member.slots == ScriptOptionalClassSlots);
+        // Sparks struct의 `InputAction`·`InputAction?` 멤버는 Ref 1 host 값이다(23장 27.15절
+        // g5b-D3 — host 값 종류가 있는 Guid 멤버만).
+        const bool hostShaped = member.value.kind == ValueKind::Guid &&
+                                member.hostValue != ScriptHostValueKind::None &&
+                                member.bank == StructRefBank && member.slots == 1;
+        if (member.value.kind == ValueKind::Guid && !hostShaped) {
+            return Out::Failure(ErrorCode::TypeMismatch);
+        }
+
+        if ((!boxShaped && !plainTagShaped && !classShaped && !hostShaped &&
              (!FieldShape(shape, bank, count) || bank != member.bank || count != member.slots)) ||
             member.offset < starts[member.bank] ||
             uint32(member.offset) + member.slots > starts[member.bank] + slots[member.bank]) {
@@ -645,6 +665,17 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
             continue;
         }
 
+        // 엔진 id → host 값(23장 27.15절 g5b-D3 — 사전 밖 id는 원인 로그 뒤 거부).
+        if (member.value.kind == ValueKind::Guid) {
+            auto made = HostValueOfId(member.hostValue, value.guid, HostValueMemberLabel);
+            if (!made) {
+                return Out::Failure(made.Error());
+            }
+
+            slots[0] = made.Value();
+            continue;
+        }
+
         if (member.bank == StructRefBank) {
             auto encoded = ToVm(value.reference);
             if (!encoded) {
@@ -652,6 +683,16 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
             }
 
             slots[0] = encoded.Value();
+            continue;
+        }
+
+        // ClassRef 멤버는 멤버 slot 수로 바꾼다(Sparks `Class<T>` 1·`Class<T>?`와 엔진 struct 2 —
+        // 23장 27.9절 g4c1-D3).
+        if (member.value.kind == ValueKind::ClassReference) {
+            if (auto numbered = ClassSlotsOf(value.guid, member.slots, slots); !numbered) {
+                return Out::Failure(numbered.Error());
+            }
+
             continue;
         }
 
@@ -1269,6 +1310,24 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
             continue;
         }
 
+        // host 값 → 엔진 id(23장 27.15절 g5b-D3 — 검증은 CheckStructReferences가 먼저 했다).
+        if (member.value.kind == ValueKind::Guid) {
+            FieldValue id(*allocator_);
+            id.kind = ValueKind::Guid;
+            if (auto converted = HostValueToId(
+                    member.hostValue, sparks::VmStructRefs(&value)[member.offset - scalars],
+                    HostValueMemberLabel, id.guid);
+                !converted) {
+                return converted;
+            }
+
+            if (auto written = PathWrite(*registry_, access_, target, memberPath, id); !written) {
+                return written;
+            }
+
+            continue;
+        }
+
         if (member.bank == StructRefBank) {
             const uint64 handle = sparks::VmStructRefs(&value)[member.offset - scalars];
             // 기본 이미지: 객체는 null뿐이고 막 만든 값도 null이다(쓰지 않는다).
@@ -1406,7 +1465,7 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
         }
 
         FieldValue scalar(*allocator_);
-        if (!FromScalars(member.value, slots, scalar)) {
+        if (!MemberFromScalars(member, slots, scalar)) {
             Log::Error(LogScriptHostStruct,
                        "Script struct member {Field} holds a value the engine member cannot take",
                        member.field);
@@ -1563,7 +1622,7 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
                 valid = valid && (!present || FromScalars(member.element, slots + 1, scratch));
             } else {
                 FieldValue scratch(*allocator_);
-                valid = FromScalars(member.value, slots, scratch);
+                valid = MemberFromScalars(member, slots, scratch);
             }
 
             if (!valid) {
@@ -1571,6 +1630,18 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
                            "Script struct member {Field} holds a value the engine member cannot "
                            "take",
                            member.field);
+                return Result<void>::Failure(ErrorCode::TypeMismatch);
+            }
+
+            continue;
+        }
+
+        // host 값 멤버는 엔진 id로 바꿀 수 있어야 한다(23장 27.15절 g5b-D3 — host가 원인 로그).
+        if (member.value.kind == ValueKind::Guid) {
+            Guid id{};
+            if (!HostValueToId(member.hostValue,
+                               sparks::VmStructRefs(&value)[member.offset - scalars],
+                               HostValueMemberLabel, id)) {
                 return Result<void>::Failure(ErrorCode::TypeMismatch);
             }
 
@@ -1755,6 +1826,17 @@ Result<void> ScriptHost::WriteMathAt(const PathTarget& target, PathStep* steps, 
     }
 
     return Result<void>::Success();
+}
+
+bool ScriptHost::MemberFromScalars(const StructMember& member, const uint64* slots,
+                                   FieldValue& out) noexcept {
+    // ClassRef 멤버는 멤버 slot 수(1·2)로 읽는다(23장 27.9절 g4c1-D3).
+    if (member.value.kind == ValueKind::ClassReference) {
+        out.kind = ValueKind::ClassReference;
+        return ClassOfSlots(slots, member.slots, "a struct member", out.guid);
+    }
+
+    return FromScalars(member.value, slots, out);
 }
 
 } // namespace rocks

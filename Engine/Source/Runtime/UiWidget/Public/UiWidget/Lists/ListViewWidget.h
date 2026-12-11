@@ -31,7 +31,7 @@ public:
     Result<void> SetRowHeight(float height) noexcept;
 
 protected:
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
     Result<SharedPtr<Element>>
     CreateView(Allocator& allocator, const SharedRef<TableRowSource>& source) noexcept override;
 

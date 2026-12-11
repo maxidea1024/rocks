@@ -1,6 +1,6 @@
 ## 44. 진단 기반 — 입력 전처리기·진단 강조(RocksStrata ST5f6)
 
-- 상태: 개정 2(2026-12-10 — DH1 구현: 콜백 안 붙이기는 Busy, 강조 제거는 배치 전·움직임 확인은 그리기 전, `ApplicationDiagnostics.cpp`, UiFramework 시험 2). 개정 1(2026-12-10 — 설계, Rocks Strata ST5f6 선행).
+- 상태: 개정 4(2026-12-12 — DH2 구현·리뷰 반영: 메뉴 표지 `countsAsMenu`(툴팁 제외), 창 전체 `UiWindowSet::AnyMenusOpen`, 절 순서). 개정 3(2026-12-12 — DH2 설계 44.6절: 열린 팝업 조회, Rocks Strata ST5h2 자동 저장 요청). 개정 2(2026-12-10 — DH1 구현: 콜백 안 붙이기는 Busy, 강조 제거는 배치 전·움직임 확인은 그리기 전, `ApplicationDiagnostics.cpp`, UiFramework 시험 2). 개정 1(2026-12-10 — 설계, Rocks Strata ST5f6 선행).
 - 목표: 개발용 UI 트리 검사기(Rocks Strata Element Tree — RocksStrata 28장 STD105, UE Widget Reflector)가 창의 요소를 포인터로 고르고 고른 요소를 화면에 표시할 수 있게 `Application`에 일반 기반 둘을 더한다. 검사기 전용 분기를 Application에 넣지 않는다(UE는 `FSlateApplication`이 `IWidgetReflector`를 직접 안다 — Esc 처리·커서 아래 시각화·그리기 뒤 Visualize).
 - 범위 밖: 그린 요소 기준 고르기(UE Painted picking — 시각 스냅샷), 이벤트 기록, 무효화 시각화.
 
@@ -27,9 +27,25 @@
 
 - UiFramework 시험: 전처리기가 누름·이동·키를 소비하면 요소가 받지 않고 hover가 바뀌지 않는다, 거짓이면 평소대로 간다, 콜백 안에서 빼기, 여러 개는 등록 순서로 첫 참에서 멈춘다.
 - UiFramework 시험: 강조를 걸면 팝업 층이 생겨 그리기 목록에 대상 geometry의 테두리가 있고, 대상을 옮기면 다음 그리기에서 테두리가 따라가며, 대상을 트리에서 빼면 강조가 지워진다. `DismissPopups`에도 남는다.
+- UiFramework 시험(DH2): 빈 창은 거짓이다. 닫히지 않는 층·진단 강조만 있으면 거짓이다. 손으로 붙인 메뉴 층은 참이고, `DismissPopups` 뒤 거짓이다. 실제 `MenuAnchor`(Overlay가 루트보다 깊은 트리)를 열면 참이고, `Close` 뒤 거짓이다. 루트가 Overlay가 아닌 앱(임시 호스트)에서 초점 툴팁만 열려 있으면 거짓이다.
 
 ### 44.5 단계
 
 | 단계 | 내용 | 검증 |
 |---|---|---|
 | DH1 | 입력 전처리기(44.2)·진단 강조(44.3) | UiFramework 시험 |
+| DH2 | 열린 팝업 조회(44.6) — `countsAsMenu`, `HasOpenPopups`, `UiWindowSet::AnyMenusOpen` | UiFramework 시험, Strata 세션에 알림 |
+
+### 44.6 열린 팝업 조회(DH2)
+
+Rocks Strata 자동 저장(ST5h2, RocksStrata 32.6절)은 UE `CanAutoSave`처럼 메뉴가 열려 있으면 저장을 미뤄야 한다. 그런데 UiFramework에는 이를 묻는 조회가 없다. UE는 `FSlateApplication::AnyMenusVisible()`가 `MenuStack.HasMenus()`를 돌려준다(SlateApplication.cpp 2380–2383행). 메뉴 스택에는 메뉴·콤보 같은 `FMenuStack` 팝업만 들고, 툴팁은 들지 않는다.
+
+1. **`PopupRequest::countsAsMenu`**(기본 참): UE MenuStack에 드는 팝업인지 나타낸다. 메뉴·콤보·팝업 단추·하위 메뉴·오류 표지가 해당한다. 툴팁·끌기 장식·진단 강조는 거짓으로 붙인다. `dismissible`("`DismissPopups`가 닫는다")과는 다른 축이다. 툴팁은 닫히지만 메뉴는 아니다(리뷰 M1 — 처음에는 dismissible로 세어 툴팁이 열린 동안 자동 저장이 미뤄졌다).
+2. **`bool Application::HasOpenPopups() const noexcept`**: 이 앱 루트 아래에 메뉴로 세는 층이 하나라도 열려 있으면 참이다.
+   - Element hook `virtual bool HasOpenMenuLayers() const noexcept`(기본 거짓)를 둔다. 팝업 호스트(`Overlay`)가 재정의하고, 앞으로 층을 품는 호스트도 반드시 재정의한다.
+   - `Application`은 `DismissPopups`와 같은 순회로 루트 아래를 찾는다. 루트를 감싼 임시 호스트(`WrapRootForPopup`)도 `root_`라 걸린다.
+   - 이 조회는 저장 판정처럼 드물게 부르므로 순회 비용은 문제가 없다(매 프레임 부르지 않는다).
+3. **`bool UiWindowSet::AnyMenusOpen() noexcept`**: 집합의 모든 창 앱에 묻는다. UE MenuStack이 앱 전역이라 어느 창의 메뉴든 세는 것과 같다(떠 있는 독 창·모달 창 포함). Strata는 이것을 쓴다.
+4. 주의(UE와 같음):
+   - 숨긴 anchor 아래에 남긴 층(`keepWhileHidden`)도 센다. UE도 부모가 접은 hosted 메뉴(`SMenuAnchor` `bIsCollapsedByParent`)를 스택에 남긴다.
+   - EditableTextBox 오류 표지도 센다(`SetKeepOpenWhileHidden`). 오류가 보이는 동안 저장이 미뤄진다. UE `SPopupErrorText`도 SMenuAnchor로 MenuStack에 든다.

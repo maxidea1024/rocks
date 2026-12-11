@@ -194,15 +194,15 @@ TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     }
 }
 
-// 분리 반투명 설정은 등록되어 기본 켬이고 0·1만 받는다(28.4.1절 RS5c2 — UE 기본 0과 다른 결정).
-TEST(RendererSettings_TranslucencyStandardSeparatedRegisteredAndDefaultsOn) {
+// 분리 반투명 설정은 등록되어 기본 끔이고(UE 기본 0과 같다 — 28.4.1절 개정 226) 0·1만 받는다.
+TEST(RendererSettings_TranslucencyStandardSeparatedRegisteredAndDefaultsOff) {
     {
         test::config::ConfigFixture settings(test::config::DevelopmentRules());
         config::ConfigContext& context = settings.Context();
         REQUIRE(render::RegisterRendererSettings(context));
         REQUIRE(context.Sync());
         REQUIRE(context.CompleteStartup());
-        CHECK(render::TranslucencyStandardSeparatedSetting());
+        CHECK(!render::TranslucencyStandardSeparatedSetting());
     }
 
     {
@@ -210,10 +210,10 @@ TEST(RendererSettings_TranslucencyStandardSeparatedRegisteredAndDefaultsOn) {
         config::ConfigContext& context = settings.Context();
         REQUIRE(render::RegisterRendererSettings(context));
         REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
-                                      "render.translucency.standard_separated", "0"));
+                                      "render.translucency.standard_separated", "1"));
         REQUIRE(context.Sync());
         REQUIRE(context.CompleteStartup());
-        CHECK(!render::TranslucencyStandardSeparatedSetting());
+        CHECK(render::TranslucencyStandardSeparatedSetting());
     }
 
     test::config::ConfigFixture settings(test::config::DevelopmentRules());
@@ -223,7 +223,7 @@ TEST(RendererSettings_TranslucencyStandardSeparatedRegisteredAndDefaultsOn) {
                                  "render.translucency.standard_separated", "2"));
     REQUIRE(context.Sync());
     REQUIRE(context.CompleteStartup());
-    CHECK(render::TranslucencyStandardSeparatedSetting());
+    CHECK(!render::TranslucencyStandardSeparatedSetting());
 }
 
 } // namespace renderer_settings_tests_file

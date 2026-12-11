@@ -14,7 +14,7 @@
 | NV4 | 동적 갱신(2.5절): dirty 영역, worker 다시 짓기·commit·navmesh 판, `DynamicModifiersOnly`·`Dynamic`(같은 빌드 경로 — ND6), invoker 입력 | NV3 |
 | NV5 | 쿠킹 저장·로드(레벨 패키지의 navmesh 데이터), 미상주 tile 결과 상태(5장 — NV5a0·a·b·c·d) | NV2, 레벨 패키지 |
 | NV6 | off-mesh link(UE `ANavLinkProxy`·`FNavigationLink` 데이터), 비동기 질의, 경로 무효화 통지, `RandomPointInNavigableRadius`(6장 — NV6a1·a2·b·c·d) | NV4 |
-| NV7 | crowd(DetourCrowd — UE `UCrowdManager`), sliced 경로 질의(crowd 경로 대기열 — ND32) | NV6 |
+| NV7 | crowd(DetourCrowd — UE `UCrowdManager`), sliced 경로 질의(crowd 경로 대기열 — ND32)(7장 — NV7a1·a2·a3·a4·b1·b2) | NV6 |
 | NV8 | 디버그 표시(UE `UNavMeshRenderingComponent` 몫) | NV2, CR23(렌더 RS13) |
 
 CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM16 순이다. 단계마다 설계 세부 → 구현 → 리뷰어 1명 → 커밋·push.
@@ -448,3 +448,8 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 57(2026-12-11): NV6b 리뷰 반영(6.4·6.8·6.10절) — `Invalidated`는 상한과 관계없이 바로, 다시 찾기만 FIFO 대기 줄, 할당 실패로 사건을 잃지 않음, 자리는 키우기만, 빈 통로 거절, delegate 안 EndPlay·끝난 id
 - 개정 58(2026-12-11): NV6c 세부(6.5절) — 요청 id·delegate 형식, 요청 때 agent 고르기, 작업 몸체 hook·중단 확인 차례와 멈춤 hook, 문맥·넘기기 실패는 게임 스레드에서 돌림, 전달 중 abort
 - 개정 59(2026-12-11): NV6c 리뷰 반영(6.5·6.10절) — 회수 없이 기다리고 작업의 첫 질의는 늘 끝냄(진전), 넘기기 실패 시험 접점·Debug 수, 공개 주석 전달 시점, 시험 gate 중단 표지, agent 둘·navmesh 없음·동시 질의 시험
+- 개정 60(2026-12-11): NV6d 세부(6.6절) — 난수 차례·투영(`findNearestPoly`, 차이 40)·대체 경로 수집기(상한 없음, 차이 41)·swap 지우기, 오류, `NavigationSystem` 접점, 시험(대체 경로를 시험이 첫 후보로 확인). NV1 바로잡음: `ProjectPoint`는 결과 점이 범위 상자 밖이면 NotFound(3.3절 — UE 마지막 확인)
+- 개정 61(2026-12-12): NV6d 리뷰 반영(3.3·6.6·6.8·6.10절) — 고르기 난수는 UE와 다른 함수(같은 구조만), 첫 투영 Detour 실패·반경 상한 주의·난수 소비 횟수, CapacityExceeded, `ProjectPoint` 버림 Debug 로그, BV 부정확 원인 문구, 시험 보강(겹친 층·후보 투영 실패·navmesh 위)
+- 개정 62(2026-12-12): NV7 상세(7장 07-Crowd.ko.md) — UE crowd 구조 조사, DetourCrowd 반입·UE 기능 patch(ND34·ND35), World 접점 `NavCrowd`·`NavCrowdAgent`(ND36), 기본 agent navmesh(ND37), Tick 자리(ND38), navmesh 교체 뒤 요청 다시 걸기(ND39), agent id(ND40), 설정(ND41), 사용자 link 미룸(ND42), sliced 공개 API 없음(ND43), 단계 NV7a1·a2·a3·b, 차이 42–45
+- 개정 63(2026-12-12): NV7 상세 교차검증 반영(7장) — UE fork 차이 전부(공유 경계·core `findWallsInNeighbourhood`·sliced heuristic 배율·회피·경계·통로·대기열) patch 범위로, filter 칸 포인터화(ND38), Detour navmesh 판으로 교체 즉시 반영·자리 키우기는 통로 유지·`Rebuild`는 다시 넣고 `OnCrowdReset`(ND39 — 요청 다시 걸기 철회), 등록·용량·`OnCrowdRejected`(ND40), 설정 바로 반영(ND41), link 속도 통과(ND42), Tick 자리·일시정지(ND44), 호출 시점(ND45), 움직이는 목표, 접점 보강, 단계 NV7a4·b1·b2, 시험은 UE 식 손계산 값
+- 개정 64(2026-12-12): NV7a1 세부(7.6절) — DetourCrowd 6쌍 반입(고치지 않음), 공개 경계, 시험의 Recast 헤더 접근(BD29 Monolithic 시험 예외), upstream crowd 시험(긴 복도 — 대기열이 세 Tick 이상, 목표 도착)

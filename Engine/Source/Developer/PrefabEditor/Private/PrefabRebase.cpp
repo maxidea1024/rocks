@@ -11,6 +11,7 @@
 #include "PrefabApplyPlanInternal.h"
 #include "PrefabInPlaceUpdate.h"
 #include "PrefabInstanceRespawn.h"
+#include "PrefabRebaseRetarget.h"
 
 // 원형 저장 뒤 전파다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.7·16.18·16.20절 PF7a2,
 // 16-Pf7bInPlace.ko.md 16.24절 PF7b): 대상마다 키 비교 → 준비(fill·Capture)·다음 원형 해석 → 제자리
@@ -80,13 +81,14 @@ Result<bool> Changed(PrefabLevelPlacements& placements, const PrefabInstanceReco
 }
 
 // 다음 기준 원형이 흡수하는 추가 중첩 층 G를 out에 담는다(Docs/Design/Prefab/19-Pf7c2Apply.ko.md
-// 추가 중첩 흡수 — Apply가 G를 새 중첩 배치로 올린 뒤): 지금 원형 층 표 행 (G, prefab, transform)과
-// 경로가 [G] 하나이고 중첩 prefab·transform 성분이 정확히 같은 행이 다음 기준 원형에 있으면 흡수다.
-// 층이 없으면 공급을 부르지 않는다. lease 공급은 판정하지 않는다(다음 원형 해석 뒤 거부한다). 오류:
-// 공급 오류(Error 로그), 할당 실패.
+// 추가 중첩 흡수 — Apply가 G를 새 중첩 배치로 올린 뒤, 21-Pf7dMakeVariant.ko.md 16.30.1절 D5 — Make
+// variant가 G를 V로 옮긴 뒤): 지금 원형 층 표 행 (G, prefab, transform)과 경로가 [G] 하나이고 중첩
+// prefab·transform 성분이 정확히 같은 행이 다음 기준 원형(next prefab — 전파는 record.asset,
+// retarget은 새 prefab)에 있으면 흡수다. 층이 없으면 공급을 부르지 않는다. lease 공급은 판정하지
+// 않는다(다음 원형 해석 뒤 거부한다). 오류: 공급 오류(Error 로그), 할당 실패.
 Result<void> RebaseAbsorbedLayers(PrefabLevelPlacements& placements,
-                                  const PrefabInstanceRecord& record, Array<Guid>& out,
-                                  AssetDiagnostic* failure) noexcept {
+                                  const PrefabInstanceRecord& record, AssetId next,
+                                  Array<Guid>& out, AssetDiagnostic* failure) noexcept {
     out.Clear();
     const Span<const PrefabLayeredNested> layers = record.archetype->LayeredNested();
     if (layers.IsEmpty()) {
@@ -94,12 +96,13 @@ Result<void> RebaseAbsorbedLayers(PrefabLevelPlacements& placements,
     }
 
     const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
-    auto source = archetypes.resolve(record.asset, failure, archetypes.user);
+    auto source = archetypes.resolve(next, failure, archetypes.user);
     if (!source) {
         Log::Error(LogPrefabRebase,
-                   "Prefab {Prefab} instance {Instance} could not be rebased: the prefab could not "
-                   "be resolved: {Error}",
-                   record.asset.value, record.instanceGuid, ErrorCodeName(source.Error()));
+                   "Prefab {Prefab} instance {Instance} could not be rebased: prefab {Next} could "
+                   "not be resolved: {Error}",
+                   record.asset.value, record.instanceGuid, next.value,
+                   ErrorCodeName(source.Error()));
         return Result<void>::Failure(source.Error());
     }
 
@@ -222,6 +225,9 @@ struct RebaseStaged {
     PrefabEditSession* session = nullptr;
     bool variant = false;
     AssetId asset{};
+    // 0이 아니면 다음 기록을 이 prefab으로 바꾼다(Make variant retarget — 16.30.1절 D5). 늘 다시
+    // spawn이다.
+    AssetId retarget{};
     // 준비 때의 Level이다(추적 항목은 앞 인스턴스의 다시 spawn 뒤 다시 찾는다).
     ObjectHandle level;
     PrefabPlacementCaptureInput capture;
@@ -236,9 +242,10 @@ struct RebaseStaged {
     // 흡수가 있을 때 next Capture의 진단이다(next 번호를 가리킨다 — 다음 상태의 진단).
     Array<PrefabOverrideIssue> absorbedIssues;
 
-    // 다음 상태 기록이다(흡수가 있으면 G 없이 다시 모은 next, 아니면 S).
+    // 다음 상태 기록이다(흡수가 있으면 G 없이 다시 모은 next, retarget이면 prefab을 바꾼 next,
+    // 아니면 S).
     const PrefabPlacement& NextState() const noexcept {
-        return absorbed.IsEmpty() ? prepared.current.placement : next;
+        return absorbed.IsEmpty() && retarget.IsNull() ? prepared.current.placement : next;
     }
 
     // 다음 상태 진단이다(흡수가 있으면 next Capture의 것, 아니면 S Capture의 것).
@@ -275,8 +282,9 @@ Result<void> StageRebase(PrefabLevelPlacements& placements, PrefabInstanceId ins
     }
 
     staged.level = staged.prepared.record->level;
-    if (auto found =
-            RebaseAbsorbedLayers(placements, *staged.prepared.record, staged.absorbed, failure);
+    const AssetId next = staged.retarget.IsNull() ? staged.asset : staged.retarget;
+    if (auto found = RebaseAbsorbedLayers(placements, *staged.prepared.record, next,
+                                          staged.absorbed, failure);
         !found) {
         return found;
     }
@@ -299,6 +307,14 @@ Result<void> StageRebase(PrefabLevelPlacements& placements, PrefabInstanceId ins
                                                    staged.next, &staged.absorbedIssues, failure);
             !captured) {
             return captured;
+        }
+    }
+
+    // retarget이면 다음 기록의 prefab만 바꾼다(S 그대로 — 옮긴 항목은 흡수·같은 값으로 빠진다).
+    if (!staged.retarget.IsNull()) {
+        if (auto assigned = staged.next.prefab.TryAssign(staged.retarget, StringView());
+            !assigned) {
+            return assigned;
         }
     }
 
@@ -352,8 +368,10 @@ void KeepLostInstance(PrefabLevelPlacements& placements, const RebaseStaged& sta
 bool RebaseInPlace(RebaseStaged& staged, const PrefabRebaseOptions& options,
                    RebaseFailures& failures) noexcept {
     // 되돌리기(다음 기록 = state)는 규칙의 전제(S = 지금 Capture)가 없어 늘 다시 spawn이다. 추가
-    // 중첩 흡수도 다시 spawn이다(추적 항목의 spawn 집합이 G를 담아 새 원형과 어긋난다).
-    if (options.respawnOnly || !staged.nextIsCurrent || !staged.absorbed.IsEmpty()) {
+    // 중첩 흡수도 다시 spawn이다(추적 항목의 spawn 집합이 G를 담아 새 원형과 어긋난다). retarget은
+    // 추적 항목의 prefab이 바뀌어 늘 다시 spawn이다(16.30.1절 D5).
+    if (options.respawnOnly || !staged.nextIsCurrent || !staged.absorbed.IsEmpty() ||
+        !staged.retarget.IsNull()) {
         return false;
     }
 
@@ -645,12 +663,14 @@ Result<void> OrderRebaseLevels(World& world, Allocator& allocator,
 }
 
 // state가 record의 다시 spawn 입력인지다(RespawnPrefabEditInstance와 같은 검사 — 15.29.22절).
+// prefab은 record와 달라도 된다(Make variant 되돌리기 — 16.30.1절 D9): state의 원형과 기록이 같은
+// prefab이면 된다. 다른 prefab state는 레벨 인스턴스만 여기로 온다(세션 원소는 FindLevelTarget이
+// 거부한다 — 세션 Nested() 원소는 RespawnPrefabEditInstance가 순환 검사와 함께 받는다).
 bool RespawnStateMatches(const PrefabInstanceRecord& record,
                          const PrefabInstanceEditState& state) noexcept {
     StringView reason;
     const bool owned = state.archetype.Get() != nullptr &&
-                       state.archetype->Asset() == record.asset &&
-                       state.placement.prefab.asset == record.asset &&
+                       state.archetype->Asset() == state.placement.prefab.asset &&
                        state.placement.instanceGuid == record.instanceGuid;
     const bool shaped = owned &&
                         state.archetype->Configuration() == ClassDefaultsConfiguration::Editor &&
@@ -725,6 +745,63 @@ Result<bool> PrefabInstanceArchetypeChanged(const PrefabPlacementArchetypes& arc
     }
 
     return Result<bool>::Success(false);
+}
+
+} // namespace prefab_editor_detail
+
+namespace prefab_editor_detail {
+
+Result<void> RetargetPrefabInstance(PrefabLevelPlacements& placements, PrefabEditSession* session,
+                                    PrefabInstanceId instance,
+                                    const PrefabPlacementCaptureInput& capture, AssetId next,
+                                    const PrefabRebaseOptions& options, PrefabRebaseResult& out,
+                                    AssetDiagnostic* failure) noexcept {
+    ResetResult(out, instance);
+    RebaseFailures failures(failure, options.stats);
+    AssetDiagnostic diagnostic;
+    if (auto checked = CheckRebaseWorld(placements); !checked) {
+        failures.Note(out, checked.Error(), diagnostic, AssetId{});
+        return failures.Outcome();
+    }
+
+    const PrefabInstanceRecord* record = placements.Prefabs().FindInstance(instance);
+    if (record == nullptr || record->archetype.Get() == nullptr) {
+        failures.Note(out, ErrorCode::StaleHandle, diagnostic, AssetId{});
+        return failures.Outcome();
+    }
+
+    bool variant = false;
+    const bool shaped =
+        !next.IsNull() && next != record->asset &&
+        (session == nullptr || (PrefabSessionContains(*session, instance, variant) && !variant &&
+                                capture.guids.nodeGuid != nullptr));
+    if (!shaped) {
+        Log::Error(LogPrefabRebase,
+                   "Prefab {Prefab} instance {Instance} cannot be moved to prefab {Next}: the "
+                   "prefab must be another one, and a session instance must be a nested instance "
+                   "of the session with the session node guids",
+                   record->asset.value, record->instanceGuid, next.value);
+        failures.Note(out, ErrorCode::InvalidArgument, diagnostic, record->asset);
+        return failures.Outcome();
+    }
+
+    RebaseStaged staged(placements.Prefabs().GetAllocator());
+    staged.result = &out;
+    staged.session = session;
+    staged.asset = record->asset;
+    staged.retarget = next;
+    staged.capture = capture;
+    Result<void> made = staged.OwnRoots();
+    if (made) {
+        made = StageRebase(placements, instance, staged, &diagnostic);
+    }
+
+    if (!made) {
+        failures.Note(out, made.Error(), diagnostic, staged.asset);
+        return failures.Outcome();
+    }
+
+    return RespawnRebaseOne(placements, staged, options, failures);
 }
 
 } // namespace prefab_editor_detail

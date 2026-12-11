@@ -1,6 +1,6 @@
 ## 32. 자동 저장 셸 연결(ST5h 상세 설계)
 
-ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 3(2026-12-12 — ST5h2 구현).
+ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 7(2026-12-12 — ST5h 끝, 열린 메뉴 바쁨).
 
 ### 32.1 확인한 사실
 
@@ -57,7 +57,9 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - 알림: 경고·닫기(STD143). 쓰기 실패는 닫기 글 Fail이고 원인은 서비스 Warning 로그다.
 - 셸 `AutosaveRestoreWindow`(`Shell/AutosaveRestoreWindow.h/.cpp` — 모달 창 내용, 다시 빌드 창과 같은 틀).
   - 첫 프레임 뒤(창을 보인 뒤) `LoadRestoreTable`이 참이면 연다.
-  - 목록 행: 고르기 칸(처음 켜짐), 논리 경로, 자동 저장 시각(지역 시각), 상태 글("New asset" — 원래 파일 없음).
+  - 목록 행: 고르기 칸(처음 켜짐), 논리 경로, 자동 저장 시각(지역 시각 "yyyy-mm-dd hh:mm" — Projects 패널과 같은 공용 표기 `AppendShellLocalMinute`, 30장 세부), 상태 글("New asset" — 원래 파일 없음).
+  - 창은 행 목록(`AutosaveRestoreRow` — id·경로·시각·새 에셋)만 그린다. 복구·버리기는 `ShellAutosave::ApplyRestore(고른 id)`(고른 항목 `Restore`, 나머지 이어받은 항목 `Discard`, 실패 행·첫 복구 레벨 보고)와 `SkipRestore()`(모두 `Discard`)가 한다(창 없이 EditorTests가 시험한다, 개정 4).
+  - 창 X·Escape는 결정 미룸이다: 아무것도 부르지 않는다(항목은 pending으로 남아 다음 실행이 다시 묻는다 — 사본을 잃지 않는 쪽. UE는 창 닫기를 `PR_Declined`로 보고 복구 파일을 지운다 — `PackageRestore.cpp` 660행·`PackageAutoSaver.cpp` 683–694행).
   - 단추 결과로 `Restore`·`Discard`를 부르고 창을 닫는다. 실패 목록은 `MessageDialog`(Ok, Warning) "Failed to restore assets"에 "The following assets could not be restored:" + 경로와 원인 이름이다.
 
 ### 32.4 세부
@@ -66,7 +68,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 2. **Postpone·RequestNow.** `Postpone(now)`: 켜졌으면 다음 마감 = now + 주기, 경고 표지·RequestNow 표지를 지운다. `RequestNow()`: 표지를 켠다. Tick은 표지가 켜져 있으면 마감 판정을 참으로 보고 조작 미룸을 건너뛴다(바쁨·참여자 미룸은 그대로 — 표지는 쓰기를 마친 Tick에서 지운다). Start 전·Shutdown 뒤는 아무것도 하지 않는다.
 3. **셸 Tick 순서**(frame update): `SetShellBusy` → 경고 알림(띄우기·글 고치기·마감 뒤 pending 글) → `Tick(now)` → 결과로 알림 닫기(Ran: 실패 수 > 0 Fail, 쓴 수 > 0 Success "Autosaved", 둘 다 0 "Already auto-saved."; Disabled: 알림이 있으면 미룸 글로 닫음). Tick 오류(NotReady 아님)는 Error 로그다.
 4. **조작.** 전처리기는 모든 포인터 사건(이동·누름·뗌·휠)과 키 사건을 조작으로 센다. UE `FSlateApplication::SetLastUserInteractionTime`도 키 Down·Up, 마우스 누름·뗌·두 번 누름·휠, 합성이 아닌 마우스 이동, 창 활성화에서 부른다(`Runtime/Slate/Private/Framework/Application/SlateApplication.cpp` 4989–7147행).
-5. **복구 창 흐름.** 항목이 0이면 열지 않는다. 열린 동안 자동 저장은 바쁨이다(모달). Restore Selected 뒤 레벨이 있으면 STD145. `Restore`·`Discard`의 오류(OutOfMemory 등)는 Error 로그와 실패 메시지 창이다.
+5. **복구 창 흐름.** 항목이 0이면 열지 않는다. 열린 동안 자동 저장은 바쁨이다(모달). Restore Selected 뒤 레벨이 있으면 STD145. `Restore`·`Discard`의 오류(OutOfMemory 등)는 Error 로그와 실패 메시지 창이다. 고른 항목이 없는 Restore Selected는 Skip Restore와 같다. 레벨 판정은 복구한 패키지 대표 객체가 `LevelAsset`인지다(`Resolve<LevelAsset>` — TypeMismatch면 레벨 아님).
 6. **self-test.** 셸 self-test가 서비스 없는 실행임을 보고(STD141), 복구 창을 시험 항목(가짜 항목 둘 — 원래 파일 있음·새 에셋)으로 만들어 캡처 `AutosaveRestore.ppm`을 남긴 뒤 Skip으로 닫는다(서비스를 부르지 않는 보기 시험 모드). 경고 알림은 시각을 넘기는 EditorTests가 본다.
 
 ### 32.5 시험
@@ -77,7 +79,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - `ShellAutosave_WarningAndClose`: 시각을 넘겨 경고 알림이 뜨고 글이 줄고, Cancel이 미루고(Postponed 글), Save Now가 다음 Tick에 쓰고(Success 글), 실패는 Fail 글.
   - `ShellAutosave_SettingsFollowConfig`: 사용자 층 값 바꾸기 → Sync → 서비스 설정.
   - `EditorLevelSession_AutosaveParticipant`(개정 2 — 레벨 세션 시험): 레벨 열기·닫기에 참여자가 걸리고 떨어짐(닫은 뒤 Tick이 레벨 사본을 쓰지 않음), 저장 뒤·버리고 닫은 뒤 ForgetPackage, `SetAutosave(nullptr)`가 뗌.
-  - `AutosaveRestoreWindow_RestoreAndDiscard`: 고른 항목 Restore·나머지 Discard, Skip은 모두 Discard, 실패는 남음.
+  - `ShellAutosave_RestoreChoices`(개정 5 — 창은 모달 host가 있어야 해 창 없이 `ShellAutosave`로): 지난 세션 사본으로 행, 미루기는 버리지 않음, 고른 항목 Restore·나머지 Discard, 사본이 사라진 항목은 실패로 남음, Skip은 모두 Discard.
 - Strata self-test: 세부 6, 캡처 직접 확인.
 
 ### 32.6 한계·UE와 다른 점
@@ -86,7 +88,6 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 - 패키지당 사본 하나다(UE BackupAndRestore 방식의 여러 판 보관 없음).
 - 경고 글에 대상 수가 없다(STD143).
 - 버전 관리 checkout은 없다(31.6과 같다).
-- 메뉴·콤보 같은 팝업이 열린 프레임을 바쁨으로 보지 않는다(STD142와 다름 — UiFramework에 열린 팝업 조회가 없다, UE `AnyMenusVisible` 대응이 생기면 더한다). 사본 쓰기는 동기라 팝업이 열린 채 잠깐 멈출 뿐 상태는 바뀌지 않는다.
 - 조작은 주 창 입력만 센다(띄운 독 창의 입력은 세지 않는다 — 창마다 Application이 따로다).
 - 에셋 편집기가 없어 복구한 에셋은 Asset Browser의 dirty 표시로만 보인다(에셋 편집기 단계에서 연다).
 
@@ -96,8 +97,8 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 |---|---|---|
 | ST5h1 | 백엔드: `AutosaveSettings` 설정 struct(분 단위)·`Postpone`·`RequestNow`·`CarriedEntries`, EditorFramework `RegisterSettings` — 끝(EditorBackend 안정 ID manifest 새로) | EditorTests(`AutosaveService_*` 12·`WorldDocument_AutosavesLevelCopies`), Strata self-test |
 | ST5h2 | 레벨 세션 `SetAutosave`(참여자·ForgetPackage), 셸 `ShellAutosave`: 수명·Tick·조작·바쁨·설정 따르기·경고 알림 — 끝 | EditorTests(`ShellAutosave_*`·`EditorLevelSession_AutosaveParticipant`), Strata 빌드 |
-| ST5h3 | 복구 창 `AutosaveRestoreWindow`·첫 프레임 열기·레벨 열기 | EditorTests(`AutosaveRestoreWindow_*`) |
-| ST5h4 | self-test(세부 6)·캡처 확인 | Strata self-test |
+| ST5h3 | 복구 창 `AutosaveRestoreWindow`·첫 프레임 열기·레벨 열기 — 끝 | EditorTests(`ShellAutosave_RestoreChoices`), Strata self-test |
+| ST5h4 | self-test(세부 6)·캡처 확인 — 끝 | Strata self-test |
 
 ### 32.8 개정 이력
 
@@ -106,6 +107,10 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 1 | 2026-12-11 | 설계: UE PackageAutoSaver·PackageRestore·LoadingSaving 설정 확인 사실, STD140–STD145, 구조·세부·시험·한계, 단계 ST5h1–ST5h4 |
 | 2 | 2026-12-11 | 참여자 걸기·떼기와 `ForgetPackage`를 `EditorLevelSession::SetAutosave`로 옮김(문서를 부순 뒤 불리는 관찰자로는 늦다), 셸 closer 감싸기 없앰, 레벨 참여자 시험을 레벨 세션 시험으로 |
 | 3 | 2026-12-12 | ST5h2 구현 기록(32.9절), 한계에 팝업 바쁨·주 창 조작 |
+| 4 | 2026-12-12 | ST5h3 세부: 창은 행 목록만, 복구·버리기는 `ShellAutosave::ApplyRestore`·`SkipRestore`, 창 X는 결정 미룸, 시각은 지역 시각 공용 표기(Core `DateTime::TryToLocal` 새로), 고른 것 없는 Restore는 Skip |
+| 5 | 2026-12-12 | ST5h3 구현 기록(32.9절), 복구 시험을 `ShellAutosave_RestoreChoices`로 |
+| 6 | 2026-12-12 | ST5h4 구현 기록(32.9절) |
+| 7 | 2026-12-12 | 열린 메뉴 바쁨(STD142 그대로): UiFramework `UiWindowSet::AnyMenusOpen`(UE `AnyMenusVisible`, UiToolkit 44.6절)이 생겨 한계에서 뺐다. 트리를 순회하므로 서비스 `IsDue(now)`가 참인 프레임에만 묻는다 |
 
 ### 32.9 구현 기록
 
@@ -115,3 +120,12 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - 경고 글은 남은 초(올림)가 바뀔 때만 고친다. Cancel은 마지막 Tick 시각으로 `Postpone`한다(단추 콜백에는 시각이 없다 — 한 프레임 차이). 소멸자는 떠 있는 경고를 None 상태(단추 숨김)로 사라지게 한다(설정 화면 재시작 알림과 같은 방식).
   - `RunWindows`: 프로젝트가 열린 사람 실행만 만든다. 시작 실패는 Error와 자동 저장 없이 계속이다. frame update에서 Tick(바쁨 = 모달 창 또는 진행 창), 주 창 입력 전처리기가 조작, `windows.Run` 정상 반환 뒤 `Shutdown`이다.
   - 시험: `ShellAutosave_WarningAndClose`·`ShellAutosave_SettingsFollowConfig`(EditorFramework 시험 묶음이 AssetTestFixtures를 보게 `FoundationTests.Build.cs` 시험 묶음 표에 더함), `EditorLevelSession_AutosaveParticipant`. 실제 실행(프로젝트 인자)에서 "Autosave started (every 10 minutes, enabled)" 확인.
+- **ST5h3**(2026-12-12):
+  - `ShellAutosave::RestoreRows`·`ApplyRestore`·`SkipRestore`·`DeferRestore`가 결정을 맡는다. `ApplyRestore`는 고른 이어받은 항목을 `Restore`, 나머지 이어받은 항목을 `Discard`하고 실패(다음 실행이 다시 묻는다)는 Warning 한 줄씩, 요약은 Info다. 첫 레벨은 연 패키지의 대표 객체를 `Resolve<LevelAsset>`로 본다.
+  - `AutosaveRestoreWindow`(`Shell/`): 첫 프레임 Tick이 `HasPendingRestore`면 행을 읽어 CustomDialog(Restore Selected·Skip Restore)를 연다. 행은 체크 상자(경로, 기본 켬)·자동 저장 지역 시각·"New asset"이다. 닫힘: Restore → `ApplyRestore` 뒤 첫 레벨을 `ShellLevels::OpenLevel`, 실패 항목은 Warning MessageDialog(경로·오류·진단 코드), Skip → `SkipRestore`, X·Escape·창 떼기 → `DeferRestore`. 행 읽기·창 열기 실패는 Error와 미룸이다.
+  - 지역 시각 표기 `AppendShellLocalMinute`(`Shell/ShellTimeText`)를 Projects 목록과 같이 쓴다(지역 변환 실패는 Warning과 UTC + " UTC").
+  - 시험: `ShellAutosave_RestoreChoices`(사본이 사라진 항목은 NotFound·MissingFile로 실패). Strata 빌드·self-test 통과. 창 화면 확인은 ST5h4 self-test 캡처다.
+- **ST5h4**(2026-12-12):
+  - `CheckAutosaveRestoreWindow`(셸 self-test): self-test에 자동 저장이 없음을 보고(`RunShellSelfTest`가 `ShellAutosave*`를 받는다), 보기 시험 행 둘(레벨·새 에셋)로 창을 열어 모달·행·고르기 풀기·범위 밖 NotFound·단추 둘을 본 뒤 캡처 `AutosaveRestore.ppm`을 쓰고 Skip Restore로 닫는다. 캡처를 직접 확인했다(제목·안내 글·열 머리·행 둘의 지역 시각·"New asset"·단추).
+  - 고친 것: 열 머리 행을 빈 asset id로 가리던 것을 명시 인자(null 행)로 바꿨다(보기 행은 id가 없다). 빈 상태 글은 빈 값 Text다(빈 `Text{}`는 레이블 묶기가 InvalidArgument로 거절한다).
+- **열린 메뉴 바쁨**(개정 7, 2026-12-12): frame update의 바쁨은 모달 창, 진행 창, 그리고 마감이 된 프레임(`ShellAutosave::IsDue` — 켜짐이고 마감이 지났거나 Save Now 요청)의 `UiWindowSet::AnyMenusOpen()`이다(모든 창의 메뉴·콤보·하위 메뉴·오류 표지 — UE `AnyMenusVisible`). 순회 비용 때문에 마감 전 프레임은 묻지 않는다. 시험 `AutosaveService_IsDueFollowsDeadline`.

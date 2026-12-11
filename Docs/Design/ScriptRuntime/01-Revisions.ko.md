@@ -3,6 +3,13 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 183(2026-12-12): EI5g5b 구현(23장 27.16절 — 원소·Set 원소·Map 키·값·Sparks struct 멤버 `InputAction` Guid 칸, Core XF10f). EI5g5 끝.
+- 개정 182(2026-12-12): EI5g5b 상세(23장 27.15절 — 원소·키·값·Sparks struct 멤버 `InputAction`은 Guid 칸, 칸마다 host 값 종류 기록, Core XF10f 형식 지움 Guid 칸).
+- 개정 181(2026-12-12): EI5g5a 구현(23장 27.14절 — `InputAction` 클래스 필드는 Guid 엔진 필드, `@edit`·`@save`·`@net` 수용, host 값 id 변환(`ScriptHostValueIds`·`HostValueToId`·`HostValueOfId`), ScriptInput 사전 공급, c2-D4 VM 전용 예외 걷음).
+- 개정 180(2026-12-12): EI5g5 상세(23장 27.13절 — `InputAction` 필드의 엔진 칸은 액션 실효 id Guid, host 값 id 변환 확장점, g5a 클래스 필드·g5b struct 멤버·컨테이너, c2-D4 VM 전용 예외를 걷음).
+- 개정 179(2026-12-12): EI5g4d 구현(23장 27.12절 — `Class<T>` `==`, Set 원소·Map 키·값, 엔진 컨테이너 키 읽기 정정, ExternalFieldStorage XF10e).
+- 개정 178(2026-12-12): EI5g4d 상세(23장 27.11절 — `Class<T>` `==`(SL 3.3), Core 형식 지움 ClassRef 키(XF10e), host Set·Map `Class<T>`, binding Set 원소·Map 키).
+- 개정 177(2026-12-12): EI5g4c1 구현(23장 27.10절 — binding ClassRef 노출(`Class<Base>?`·원소 `Class<Base>`), core S1113, Sparks struct `Class<T>?` 멤버, 27.9절 서술자 표기 정정).
 - 개정 176(2026-12-11): EI5g4b·g4c 상세(23장 27.9절 — `Create`는 EI4로(소유·수명 미정), g4c1 binding ClassRef 노출·core S1113, g4c2 `World.Spawn`은 EI4).
 - 개정 175(2026-12-11): EI5g4a 구현(23장 27.8절 — 컴파일러 `Class<T>` 대상 TypeId, host 클래스 이름 표·`AppendName`, 클래스 필드·`Class<T>?`·배열 원소·struct 멤버의 ClassRef 저장, Core 런타임 struct ClassRef 칸 — ExternalFieldStorage XF10d).
 - 개정 174(2026-12-11): EI5g4 상세(23장 27.7절 — `Class<T>` 하위 단계 g4a–g4d, 이름 번호 표·없음·ClassRef 저장·컴파일러 대상 TypeId).

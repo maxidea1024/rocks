@@ -389,7 +389,8 @@ Result<ObjectHandle> ObjectRegistry::CreatePending(const ObjectAccessContext& ac
         if (target != nullptr) {
             freeSlot = target;
             // 되살리기는 붙잡힌 슬롯의 옛 생성 출처를 되살린다(Docs/Design/Prefab 14.2절 PF5a —
-            // undo가 prefab 노드 출처를 잃지 않게). 선언 subobject 여부는 클래스 구조가 정하므로
+            // undo가 prefab 노드 출처를 잃지 않게). 옛 출처는 파괴 때의 값이라 SetOrigin으로 바꾼
+            // 값이면 그 값이다(16.31절 E5). 선언 subobject 여부는 클래스 구조가 정하므로
             // 호출·옛 출처 어느 쪽이든 ClassSubobject면 호출 출처를 쓴다.
             const ObjectOrigin previous = ColdOf(*freeSlot).origin;
             if (origin != ObjectOrigin::ClassSubobject &&

@@ -144,6 +144,9 @@ public:
 
     // 켜져 있고 마감 warningSeconds 안인지다(화면 알림용).
     bool IsWarningDue(DateTime now) const noexcept;
+    // 켜져 있고 마감이 지났거나 RequestNow를 받았는지다(다음 Tick이 쓰기를 시도한다 — 셸이 비싼
+    // 바쁨 판정을 이때만 한다, 32장 개정 7). Start 전·Shutdown 뒤는 거짓이다.
+    bool IsDue(DateTime now) const noexcept;
 
     // 다음 마감을 now + 주기로 미루고 경고·바로 저장 표지를 지운다(경고 알림 Cancel — UE
     // ResetAutoSaveTimer, 32장 세부 2). Start 전·Shutdown 뒤는 아무것도 하지 않는다.

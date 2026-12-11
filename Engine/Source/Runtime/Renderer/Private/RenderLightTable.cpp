@@ -239,6 +239,13 @@ void RenderLightTable::Apply(const SceneChangeList& changes) noexcept {
 
     if (changes.fogChanged) {
         fog_ = changes.fog;
+        // 볼륨 안개는 아직 그리지 않는다(A25). 조용히 무시하지 않게 처음 한 번 알린다.
+        if (fog_.present && fog_.volumetricFog && !volumetricFogReported_) {
+            volumetricFogReported_ = true;
+            Log::Warning(LogRenderer, "Height fog enables volumetric fog; volumetric fog is not "
+                                      "implemented yet and only the height fog is drawn "
+                                      "(reported once)");
+        }
     }
 
     if (changes.skyAtmosphereChanged) {

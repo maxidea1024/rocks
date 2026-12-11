@@ -157,6 +157,11 @@ private:
     // `?` 없는 객체 필드(S0428)·상수식(S0510)·const 타입(S0512)·프로필(S1113)을 검사한다.
     void CheckDeclarationRules(uint32 module) noexcept;
     void CheckProfile(uint32 module) noexcept;
+    // 타입이나 그 타입 인자가 full 전용 prelude 타입(`Class<T>`)인지다.
+    bool ContainsFullOnlyType(uint32 type) noexcept;
+    // schema 필드의 타입이나 schema 함수의 시그니처가 full 전용 타입을 담는지다(그 밖의 심볼은
+    // 거짓 — ScriptRuntime 23장 27.9절 g4c1-D5).
+    bool UsesFullOnlyType(uint32 symbol) noexcept;
     // const 초기값 순환(S0511, 순환 하나에 하나)을 찾는다(모든 모듈의 검사 뒤).
     void CheckConstCycles() noexcept;
     // root가 상수식이 아니면 처음(왼쪽부터) 상수식이 아닌 하위 식, 상수식이면 NoNode다.

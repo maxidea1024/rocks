@@ -204,6 +204,10 @@ public:
     RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept override;
+    Result<NavLocation>
+    RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
+                                 const NavAgentProperties& agent = {},
+                                 const NavQueryFilter* filter = nullptr) noexcept override;
     // 레벨 navigation 데이터를 붙인다·뗀다(5.4·5.5절 — World가 부른다).
     void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept override;
     void OnLevelAdopted(ObjectHandle level) noexcept override;

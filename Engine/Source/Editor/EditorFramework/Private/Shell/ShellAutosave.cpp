@@ -1,5 +1,7 @@
 #include "ShellAutosave.h"
 
+#include "ShellAssetEditing.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
@@ -7,6 +9,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/Documents/AutosaveSettings.generated.h>
 #include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <LevelAssets/LevelAsset.generated.h>
+#include <LevelAssets/LevelAsset.h>
 #include <Localization/Loc.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 
@@ -48,8 +52,8 @@ ShellAutosave::ShellAutosave(Allocator& allocator, EditorPackageSet& set,
                              platform::FileSystem& files, const ProjectLayout& layout,
                              EditorNotifications& notifications, config::ConfigContext* settings,
                              EditorLevelSession* levels) noexcept
-    : allocator_(allocator), service_(allocator, set, files, layout), notifications_(notifications),
-      settings_(settings), levels_(levels) {
+    : allocator_(allocator), set_(set), service_(allocator, set, files, layout),
+      notifications_(notifications), settings_(settings), levels_(levels) {
 }
 
 ShellAutosave::~ShellAutosave() noexcept {
@@ -60,6 +64,15 @@ ShellAutosave::~ShellAutosave() noexcept {
         item->SetCompletionState(ui::NotificationCompletionState::None);
         item->ExpireAndFadeout();
     }
+}
+
+Result<void> ShellAutosave::SetAssetEditing(ShellAssetEditing* assetEditing) noexcept {
+    if (service_.IsStarted() || shutdown_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    assetEditing_ = assetEditing;
+    return Result<void>::Success();
 }
 
 Result<void> ShellAutosave::Start(DateTime now) noexcept {
@@ -97,6 +110,15 @@ Result<void> ShellAutosave::Start(DateTime now) noexcept {
         }
 
         attachedLevels_ = true;
+    }
+
+    if (assetEditing_ != nullptr) {
+        if (auto set = assetEditing_->SetAutosave(&service_); !set) {
+            Detach();
+            return set;
+        }
+
+        attachedAssets_ = true;
     }
 
     lastNow_ = now;
@@ -155,6 +177,149 @@ void ShellAutosave::Postpone() noexcept {
 
 void ShellAutosave::SaveNow() noexcept {
     service_.RequestNow();
+}
+
+Result<void> ShellAutosave::RestoreRows(Array<AutosaveRestoreRow>& out) const noexcept {
+    out.Clear();
+    Array<const AutosaveEntry*> carried(allocator_);
+    if (auto listed = service_.CarriedEntries(carried); !listed) {
+        return listed;
+    }
+
+    if (auto reserved = out.TryReserve(carried.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const AutosaveEntry* entry : carried) {
+        AutosaveRestoreRow row(allocator_);
+        row.asset = entry->asset;
+        row.savedAt = entry->savedAt;
+        row.newAsset = !entry->hasOriginal;
+        if (auto copied = row.path.TryAssign(entry->logicalPath.View()); !copied) {
+            return copied;
+        }
+
+        (void)out.TryPushBack(Move(row));
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShellAutosave::ApplyRestore(Span<const AssetId> chosen,
+                                         AutosaveRestoreReport& report) noexcept {
+    report.restored = 0;
+    report.failures.Clear();
+    report.firstLevel = AssetId{};
+    report.undiscarded = 0;
+    pendingRestore_ = false;
+    Array<AutosaveRestoreRow> rows(allocator_);
+    if (auto listed = RestoreRows(rows); !listed) {
+        return listed;
+    }
+
+    // 고른 이어받은 항목(표 순서)과 나머지다.
+    Array<AssetId> restore(allocator_);
+    Array<AssetId> drop(allocator_);
+    if (auto reserved = restore.TryReserve(rows.Size()); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = drop.TryReserve(rows.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const AutosaveRestoreRow& row : rows) {
+        bool picked = false;
+        for (const AssetId id : chosen) {
+            picked = picked || id == row.asset;
+        }
+
+        (void)(picked ? restore.TryPushBack(row.asset) : drop.TryPushBack(row.asset));
+    }
+
+    if (!restore.IsEmpty()) {
+        Array<AutosaveRestoreOutcome> outcomes(allocator_);
+        if (auto restored = service_.Restore(restore.View(), outcomes); !restored) {
+            return restored;
+        }
+
+        for (const AutosaveRestoreOutcome& outcome : outcomes) {
+            if (outcome.error == ErrorCode::None) {
+                ++report.restored;
+                if (report.firstLevel.IsNull() && IsLevelPackage(outcome.asset)) {
+                    report.firstLevel = outcome.asset;
+                }
+
+                continue;
+            }
+
+            AutosaveRestoreFailure failure(allocator_);
+            failure.asset = outcome.asset;
+            failure.error = outcome.error;
+            failure.code = outcome.failure.code;
+            for (const AutosaveRestoreRow& row : rows) {
+                if (row.asset == outcome.asset) {
+                    if (auto copied = failure.path.TryAssign(row.path.View()); !copied) {
+                        return copied;
+                    }
+                }
+            }
+
+            Log::Warning(LogEditorFramework,
+                         "The autosaved copy of {Path} could not be restored ({Error}, {Code}); it "
+                         "is offered again next time",
+                         failure.path.View(), ErrorCodeName(failure.error),
+                         AssetDiagnosticName(failure.code));
+            if (auto added = report.failures.TryPushBack(Move(failure)); !added) {
+                return added;
+            }
+        }
+    }
+
+    if (!drop.IsEmpty()) {
+        auto discarded = service_.Discard(drop.View());
+        if (!discarded) {
+            return Result<void>::Failure(discarded.Error());
+        }
+
+        report.undiscarded = discarded.Value();
+    }
+
+    Log::Info(LogEditorFramework,
+              "Restored {Restored} autosaved assets ({Failed} failed, {Dropped} discarded)",
+              report.restored, report.failures.Size(), drop.Size());
+    return Result<void>::Success();
+}
+
+Result<uint32> ShellAutosave::SkipRestore() noexcept {
+    AutosaveRestoreReport report(allocator_);
+    if (auto applied = ApplyRestore({}, report); !applied) {
+        return Result<uint32>::Failure(applied.Error());
+    }
+
+    return Result<uint32>::Success(report.undiscarded);
+}
+
+void ShellAutosave::DeferRestore() noexcept {
+    if (!pendingRestore_) {
+        return;
+    }
+
+    pendingRestore_ = false;
+    Log::Info(LogEditorFramework,
+              "The autosave restore was put off; the autosaved assets are offered again next time");
+}
+
+bool ShellAutosave::IsLevelPackage(AssetId id) const noexcept {
+    const EditorPackageInfo* info = set_.Find(id);
+    if (info == nullptr) {
+        return false;
+    }
+
+    ObjectRegistry& registry = set_.Registry();
+    const ObjectAccessContext access = set_.Access();
+    auto representative = registry.FindChild(access, info->package, StringView());
+    return representative && registry.Resolve<LevelAsset>(access, representative.Value());
 }
 
 void ShellAutosave::Shutdown() noexcept {
@@ -279,6 +444,11 @@ void ShellAutosave::Detach() noexcept {
     if (attachedLevels_) {
         (void)levels_->SetAutosave(nullptr);
         attachedLevels_ = false;
+    }
+
+    if (attachedAssets_) {
+        (void)assetEditing_->SetAutosave(nullptr);
+        attachedAssets_ = false;
     }
 }
 

@@ -130,7 +130,7 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
                                .assets = services_.assets,
                                .assetEvents = services_.assetEvents,
                                .types = services_.types,
-                               .openers = services_.openers,
+                               .kinds = services_.kinds,
                                .levels = services_.levels,
                                .menus = services_.menus,
                                .commands = services_.commands,

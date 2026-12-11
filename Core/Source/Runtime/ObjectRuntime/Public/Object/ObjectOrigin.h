@@ -5,7 +5,9 @@
 namespace rocks {
 
 // 객체가 어디서 만들어졌는지다(Docs/Design/Prefab 3.3절 10항·10.5절 — UE EComponentCreationMethod
-// 대응). Registry 슬롯 표지로 두고 생성 때 정해져 바뀌지 않는다. graph 저장이 읽는다(선언
+// 대응). Registry 슬롯 표지로 두고 생성 때 정한다. 바꾸는 길은 ObjectRegistry::SetOrigin
+// 하나이고 Default·PrefabNode·InstanceAdded 사이만 바꾼다(16.31절 — prefab Unpack과 그 undo,
+// UE AActor::AddInstanceComponent가 CreationMethod를 바꾸는 것과 같다). graph 저장이 읽는다(선언
 // subobject는 노드 종류로 따로 저장한다). graph 형식에는 출처를 넣지 않는다: 구조 되살리기
 // (ObjectSlotHold — undo)는 붙잡힌 슬롯의 옛 출처를 되살리고, 붙여넣기·복제는 새 객체라 그
 // 트랜잭션의 출처를 받는다(Docs/Design/Prefab 14.2절 PF5a).

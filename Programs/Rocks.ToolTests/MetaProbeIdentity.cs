@@ -10,7 +10,7 @@ internal static class MetaProbeIdentity
     private static readonly string[] SparksBindingTypes =
         ["rocks::Asset", "probe::Mood", "probe::Secret", "probe::Cut", "probe::Sound", "probe::Thing", "probe::Sealed", "probe::Internal",
             "probe::Again", "probe::Vec3d", "probe::Both", "probe::Sword", "probe::Label", "probe::Empty", "probe::Bell", "probe::Quiet", "probe::Note",
-            "rocks::tags::Tag", "rocks::tags::TagSet"];
+            "rocks::tags::Tag", "rocks::tags::TagSet", "probe::Gun", "probe::Rack"];
 
     // Sparks binding 시험의 필드다.
     private static readonly string[] SparksBindingFields =
@@ -24,7 +24,8 @@ internal static class MetaProbeIdentity
             "probe::Thing::wide", "probe::Thing::big", "probe::Thing::huge", "probe::Thing::byMood", "probe::Thing::sounds", "probe::Thing::maybeMood",
             "probe::Thing::leaves", "probe::Thing::key", "probe::Thing::grid", "probe::Tool::count", "probe::Thing::health", "probe::Thing::speed", "probe::Thing::flag",
             "probe::Thing::level", "rocks::tags::Tag::id", "rocks::tags::TagSet::tags", "probe::Thing::marker", "probe::Thing::traits",
-            "probe::Thing::markers", "probe::Thing::byName", "probe::Thing::maybe", "probe::Thing::sets"];
+            "probe::Thing::markers", "probe::Thing::byName", "probe::Thing::maybe", "probe::Thing::sets", "probe::Thing::kinds",
+            "probe::Thing::byId", "probe::Thing::counts", "probe::Rack::kind", "probe::Thing::rack"];
 
     // 리플렉션 함수 시험(MetaTests.Functions)의 함수다.
     private static readonly string[] FunctionNames =
@@ -34,7 +35,7 @@ internal static class MetaProbeIdentity
             "probe::Thing::Limit", "probe::Thing::Act", "probe::Thing::TryAct", "probe::Thing::Do_It", "probe::Thing::Score", "probe::Thing::Update",
             "probe::Child::Jump", "probe::Plain::Act", "probe::Thing::TryParse", "probe::Thing::SetScore", "probe::Thing::Pinged", "probe::Thing::Pick",
             // generic 함수 시험(MetaTests.SparksFunctions — B14 개정 10)의 함수다.
-            "probe::Thing::Service", "probe::Thing::Find", "probe::Thing::Count", "probe::Thing::Owner",
+            "probe::Thing::Service", "probe::Thing::Find", "probe::Thing::Count", "probe::Thing::Owner", "probe::Thing::Swap",
             // interface 함수 시험(MetaTests.Interfaces — IF1c)의 함수다.
             "probe::IScore::Score", "probe::IScore::Peek", "probe::IScore2::Score", "probe::IScore2::Rank", "probe::IMark::Ping", "probe::IPong::Ping",
             "probe::Impl::Score", "probe::Impl::Peek", "probe::Impl::Other", "probe::Impl2::Rank", "probe::IRank::Rank"];

@@ -64,6 +64,7 @@
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
+#include <Renderer/SceneSupply.h>
 #include <Renderer/ShadowSetup.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Task/WorkerScheduler.h>
@@ -147,10 +148,14 @@ enum class TestMaterial : uint8 {
     // noise LUT(MaterialSystem 6.13절 MS2f3 — Unlit, emissive = Noise LUT 함수 셋, noise LUT 장면만
     // 쓴다).
     NoiseLut,
-    // 반투명 scene 공급 둘(RS5f1 28.7절 — Unlit Translucent, 장면 S만 쓴다): emissive 상수 ·
-    // opacity = DepthFade(1, 60), emissive = SceneColor(offset (0.05, −0.04)) × 색 · opacity 1.
+    // 반투명 scene 공급 넷(RS5f1 28.7절 — Unlit Translucent, 장면 S만 쓴다): emissive 상수 ·
+    // opacity = DepthFade(1, 20), emissive = SceneColor(offset (0.05, −0.04)) × 색 · opacity 1,
+    // 공급 함수 probe 둘(픽셀 문맥 SceneTexture·ViewportUV SceneDepth, 정점 문맥 SceneTexture —
+    // 개정 226, 식은 MaterialSceneSupply.h).
     SceneDepthFade,
     SceneColorTint,
+    SceneSupplyProbe,
+    SceneSupplyVertexProbe,
     Count
 };
 
@@ -198,7 +203,9 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_ClearCoatNoBottomNormal",
                                          "/Game/Materials/M_NoiseLut",
                                          "/Game/Materials/M_SceneDepthFade",
-                                         "/Game/Materials/M_SceneColorTint"};
+                                         "/Game/Materials/M_SceneColorTint",
+                                         "/Game/Materials/M_SceneSupplyProbe",
+                                         "/Game/Materials/M_SceneSupplyVertexProbe"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -212,7 +219,8 @@ constexpr float ConstantEmissive[][3] = {
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.2f, 0.6f, 0.9f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {1.6f, 0.4f, 1.2f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -371,7 +379,8 @@ const SceneInstance TranslucentPlanes[] = {
      Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(200.0, -30.0, 20.0))}};
 constexpr uint32 TranslucentPlaneCount = sizeof(TranslucentPlanes) / sizeof(TranslucentPlanes[0]);
 // 투명 plane 머티리얼 원본의 opacity다(M_Modulate는 opacity가 없다 — 쓰지 않는다).
-constexpr double TranslucentOpacity[TranslucentPlaneCount] = {0.5, 0.75, 1.0, 0.6};
+// M_Translucent 0.35는 op ≠ 1 − op라 색 인자 뒤바뀜도 드러난다(28.3절 개정 226).
+constexpr double TranslucentOpacity[TranslucentPlaneCount] = {0.35, 0.75, 1.0, 0.6};
 
 // 장면 E 여섯째 프레임에 더하는 굴절 plane(28.4절 RS5c)이다: 투명 plane 앞, 화면에서 겹치지 않는
 // 둘 — 카메라를 향한 2D offset plane과 yaw로 기운 IOR plane이다(그림자 없음).
@@ -1052,9 +1061,11 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 36, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 38, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1994,6 +2005,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 대조 프레임은 화면 AO 없이 한다(두 경로의 AO 식이 다르다 — AO는 끝의 AO 프레임이 두 경로에
     // 켠다, 30.4절 RS7c1·RS7c2).
     view.post.ambientOcclusionIntensity = 0.0f;
+    // 굴절 프레임은 분리 반투명 켬을 대조한다(기본은 UE처럼 끔 — 28.4.1절, 둘째 판이 끔).
+    view.translucencyStandardSeparated = true;
     // 장면 D·E는 같은 카메라의 Deferred view도 그린다(25.5절 RS2c — 두 경로 대조, 출력은 Forward+
     // 다음).
     render::ViewDesc deferredView = view;
@@ -3528,20 +3541,34 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
 // 장면 S(반투명 scene 공급 — Renderer 28.7절 RS5f1)
 // ---------------------------------------------------------------------------------------------
 
-// 장면 S의 투명 plane 둘이다(그림자 없음, 장면 E 불투명 면 위). M_SceneDepthFade는 벽(view 깊이
-// 500 cm) 바로 앞에서 yaw로 기울어 벽과의 깊이 차이가 약 3–61 cm다(페이드 거리 60 cm 안에서
-// 바뀐다). M_SceneColorTint는 cube 앞에 있고 offset (0.05, −0.04)가 cube 가장자리와 벽을 읽는다.
-// 둘은 화면에서 서로·cube·near plane과 겹치지 않는다.
-constexpr double SceneSupplyFadeYawDegrees = 35.0;
+// 장면 S의 불투명 면 둘이다(첫 프레임에 장면 E와 함께 — 판 없는 기준에도 있다, 그림자 없음).
+// 기운 면은 pitch 60°·yaw 35°라 DepthFade plane과 probe 뒤 깊이가 texel마다 약 3 cm 바뀐다(28.7절
+// 개정 226 — 평평한 벽은 조회 UV가 틀려도 결과가 같았다). 반대쪽 벽은 반대쪽 view 앞 400 cm에서 그
+// view를 본다(정점 probe가 읽는 평평한 깊이).
+const SceneInstance SceneSupplyOpaque[] = {
+    {Shape::Plane, TestMaterial::LitConstant,
+     Place(Vec3d(3.0, 3.0, 1.0), Rotator<double>(60.0, 35.0, 0.0), Vec3d(470.0, 70.0, 20.0))},
+    {Shape::Plane, TestMaterial::LitConstant,
+     Place(Vec3d(5.0, 5.0, 1.0), Rotator<double>(-90.0, 0.0, 0.0), Vec3d(-400.0, 0.0, 0.0))}};
+constexpr uint32 SceneSupplyOpaqueCount = sizeof(SceneSupplyOpaque) / sizeof(SceneSupplyOpaque[0]);
+// 장면 S의 투명 plane 넷이다(그림자 없음). M_SceneDepthFade는 카메라를 보고 기운 면 앞에 있어
+// 일부는 기운 면에 가리고 일부는 페이드 거리 20 cm 안이다. M_SceneColorTint는 cube 앞에 있고 offset
+// (0.05, −0.04)가 cube 가장자리와 벽을 읽는다. probe는 기운 면·cube 앞이고, 정점 probe는 반대쪽 벽
+// 앞 300 cm다(반대쪽 view만 본다). 앞의 셋은 화면에서 서로 겹치지 않는다.
 const SceneInstance SceneSupplyPlanes[] = {
     {Shape::Plane, TestMaterial::SceneDepthFade,
-     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, SceneSupplyFadeYawDegrees, 0.0),
-           Vec3d(468.0, 80.0, 60.0))},
+     Place(Vec3d(1.5, 1.5, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(440.0, 110.0, 80.0))},
     {Shape::Plane, TestMaterial::SceneColorTint,
-     Place(Vec3d(0.8, 0.8, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(260.0, -45.0, -15.0))}};
+     Place(Vec3d(0.8, 0.8, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(260.0, -45.0, -15.0))},
+    {Shape::Plane, TestMaterial::SceneSupplyProbe,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(360.0, 50.0, -55.0))},
+    {Shape::Plane, TestMaterial::SceneSupplyVertexProbe,
+     Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(-90.0, 0.0, 0.0), Vec3d(-300.0, 0.0, 0.0))}};
 constexpr uint32 SceneSupplyPlaneCount = sizeof(SceneSupplyPlanes) / sizeof(SceneSupplyPlanes[0]);
-constexpr uint8 SceneSupplyPlaneMarks[SceneSupplyPlaneCount] = {SceneSupplyDepthFadePlane,
-                                                                SceneSupplyColorTintPlane};
+constexpr uint8 SceneSupplyPlaneMarks[SceneSupplyPlaneCount] = {
+    SceneSupplyDepthFadePlane, SceneSupplyColorTintPlane, SceneSupplyProbePlane,
+    SceneSupplyVertexProbePlane};
+constexpr uint32 SceneSupplyVertexProbeInstance = SceneSupplyPlaneCount - 1;
 // 원점이 아닌 view 사각형의 시작(픽셀)과 버퍼 여유다(사각형 오른쪽·아래에도 여유가 남는다).
 constexpr int32 SceneSupplyOffsetRectMinX = 32;
 constexpr int32 SceneSupplyOffsetRectMinY = 24;
@@ -3552,7 +3579,7 @@ constexpr double SceneSupplyAwayYawDegrees = 180.0;
 // 첫 프레임이 장면을 더하고, 둘째 프레임이 판 없는 기준을 읽고, 셋째 프레임이 판을 더해 읽는다.
 constexpr uint64 SceneSupplyBaselineFrame = FirstFrame + 1;
 constexpr uint64 SceneSupplyPlaneFrame = SceneSupplyBaselineFrame + 1;
-// 대조 view마다의 export 자리다(판 없는 장면 색, 판 있는 장면 색·복사본·깊이).
+// view마다의 export 자리다(판 없는 장면 색, 판 있는 장면 색·복사본·깊이).
 constexpr uint32 SceneSupplyBaselineExport = 0;
 constexpr uint32 SceneSupplyResultExport = 1;
 constexpr uint32 SceneSupplyCopyExport = 2;
@@ -3640,10 +3667,45 @@ void ReferenceSceneSupplyPlanes(const render::RenderView& view, Array<uint8>& ma
     }
 }
 
-// 장면 S를 렌더러 표본 수 samples로 그려 판 없는 프레임과 판 있는 프레임을 읽는다(28.7절 RS5f1).
-// view는 Forward+ 원점 사각형·Deferred·원점이 아닌 사각형의 Forward+·반대쪽 Forward+ 넷이고(AA·
-// 화면 AO 없음, preExposure SceneSupplyPreExposure) prepass를 켠다. 그림자 설정은 RunMsaaScene과
-// 같다.
+// 정점 probe 정점(내장 plane 메시)의 화면 정렬 uv point texel이다(정점 문맥 SceneTextureDefaultUv —
+// 28.7절 개정 226). 모든 정점이 카메라 앞이고 view 사각형 안일 때만 projected다.
+void ProjectSceneSupplyVertexProbe(const render::RenderView& view,
+                                   SceneSupplyViewReadback& out) noexcept {
+    const render::BuiltinMeshData data = render::GetBuiltinMeshData(render::BuiltinMesh::Plane);
+    out.vertexProbeProjected = data.vertices.Size() == SceneSupplyVertexProbeCorners;
+    if (!out.vertexProbeProjected) {
+        return;
+    }
+
+    const Mat4d toTranslated = SceneSupplyPlanes[SceneSupplyVertexProbeInstance].localToWorld *
+                               Mat4d::Translation(-view.cameraLocation);
+    render::SceneSupplyView supply;
+    supply.renderSize = Vec2d(view.renderSize.x, view.renderSize.y);
+    supply.viewRectMin = Vec2d(view.viewRectMin.x, view.viewRectMin.y);
+    supply.bufferSize = Vec2d(view.bufferSize.x, view.bufferSize.y);
+    for (uint32 corner = 0; corner < SceneSupplyVertexProbeCorners; ++corner) {
+        const Vec3d translated = toTranslated.TransformPoint(PositionOf(data.vertices[corner]));
+        const Vec4d clip = view.translatedWorldToClip.TransformVector4(
+            Vec4d(translated.x, translated.y, translated.z, 1.0));
+        if (clip.w <= 0.0) {
+            out.vertexProbeProjected = false;
+            return;
+        }
+
+        const Vec2d uv = render::SceneScreenAlignedUv(clip, supply);
+        const IntVec2 texel = render::ScenePointTexel(uv, view.bufferSize);
+        out.vertexProbeTexels[corner] = texel;
+        out.vertexProbeProjected = out.vertexProbeProjected && texel.x >= view.viewRectMin.x &&
+                                   texel.y >= view.viewRectMin.y &&
+                                   texel.x < view.viewRectMin.x + view.renderSize.x &&
+                                   texel.y < view.viewRectMin.y + view.renderSize.y;
+    }
+}
+
+// 장면 S를 렌더러 표본 수 samples로 그려 판 없는 프레임과 판 있는 프레임을 읽는다(28.7절 RS5f1과
+// 개정 226). view는 Forward+·Deferred 원점 사각형, Forward+·Deferred 원점이 아닌 사각형, 반대쪽
+// Forward+ 다섯이고(AA·화면 AO 없음, preExposure SceneSupplyPreExposure) prepass를 켠다. 그림자
+// 설정은 RunMsaaScene과 같다.
 void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                          render::ShaderSet& projectShaders,
@@ -3700,12 +3762,31 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
         lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
     }
 
+    // 첫 프레임은 장면 E와 장면 S 불투명 면을 함께 더한다.
+    render::RenderMaterialId sectionsOpaque[SceneSupplyOpaqueCount];
+    render::RenderInstanceAdd addsFirst[SceneECount + SceneSupplyOpaqueCount];
+    for (uint32 index = 0; index < SceneECount; ++index) {
+        addsFirst[index] = addsE[index];
+    }
+
+    for (uint32 index = 0; index < SceneSupplyOpaqueCount; ++index) {
+        sectionsOpaque[index] = MaterialIdOf(SceneSupplyOpaque[index].material);
+        render::RenderInstanceAdd& add = addsFirst[SceneECount + index];
+        add.id = render::RenderInstanceId{SlotHandle{SceneECount + index, 1}};
+        add.desc.mesh = meshAdds[1].id;
+        add.desc.localToWorld = SceneSupplyOpaque[index].localToWorld;
+        add.desc.actorWorldPosition = SceneSupplyOpaque[index].localToWorld.GetTranslation();
+        add.desc.flags = render::RenderInstanceVisible;
+        add.desc.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsOpaque[index], 1);
+    }
+
     render::RenderMaterialId sectionsS[SceneSupplyPlaneCount];
     render::RenderInstanceAdd addsS[SceneSupplyPlaneCount];
     for (uint32 index = 0; index < SceneSupplyPlaneCount; ++index) {
         sectionsS[index] = MaterialIdOf(SceneSupplyPlanes[index].material);
         render::RenderInstanceDesc& instance = addsS[index].desc;
-        addsS[index].id = render::RenderInstanceId{SlotHandle{SceneECount + index, 1}};
+        addsS[index].id =
+            render::RenderInstanceId{SlotHandle{SceneECount + SceneSupplyOpaqueCount + index, 1}};
         instance.mesh = meshAdds[1].id;
         instance.localToWorld = SceneSupplyPlanes[index].localToWorld;
         instance.actorWorldPosition = SceneSupplyPlanes[index].localToWorld.GetTranslation();
@@ -3725,13 +3806,18 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
     views[SceneSupplyDeferredView] = forward;
     views[SceneSupplyDeferredView].id = render::ViewId{SlotHandle{SceneSupplyDeferredView, 1}};
     views[SceneSupplyDeferredView].renderPath = render::RenderPath::Deferred;
-    views[SceneSupplyOffsetView] = forward;
-    views[SceneSupplyOffsetView].id = render::ViewId{SlotHandle{SceneSupplyOffsetView, 1}};
-    views[SceneSupplyOffsetView].viewRectMin =
+    views[SceneSupplyOffsetForwardView] = forward;
+    views[SceneSupplyOffsetForwardView].id =
+        render::ViewId{SlotHandle{SceneSupplyOffsetForwardView, 1}};
+    views[SceneSupplyOffsetForwardView].viewRectMin =
         IntVec2(SceneSupplyOffsetRectMinX, SceneSupplyOffsetRectMinY);
-    views[SceneSupplyOffsetView].bufferSize =
+    views[SceneSupplyOffsetForwardView].bufferSize =
         IntVec2(SceneSupplyOffsetRectMinX + SceneSize + SceneSupplyOffsetBufferPadX,
                 SceneSupplyOffsetRectMinY + SceneSize + SceneSupplyOffsetBufferPadY);
+    views[SceneSupplyOffsetDeferredView] = views[SceneSupplyOffsetForwardView];
+    views[SceneSupplyOffsetDeferredView].id =
+        render::ViewId{SlotHandle{SceneSupplyOffsetDeferredView, 1}};
+    views[SceneSupplyOffsetDeferredView].renderPath = render::RenderPath::Deferred;
     views[SceneSupplyAwayView] = forward;
     views[SceneSupplyAwayView].id = render::ViewId{SlotHandle{SceneSupplyAwayView, 1}};
     views[SceneSupplyAwayView].cameraRotation =
@@ -3746,7 +3832,7 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
             packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = meshAdds;
-            packet.changes.adds = addsE;
+            packet.changes.adds = addsFirst;
             packet.changes.lightAdds = lightsE;
         } else if (frame == SceneSupplyPlaneFrame) {
             packet.changes.adds = addsS;
@@ -3759,7 +3845,7 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
         graphDesc.arena = &arena;
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
-        render::RenderHandle exported[SceneSupplyCheckedViewCount][SceneSupplyExportCount] = {};
+        render::RenderHandle exported[SceneSupplyViewCount][SceneSupplyExportCount] = {};
         bool ok = true;
         {
             render::RenderGraph graph(graphDesc);
@@ -3771,7 +3857,7 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
                      .IsOk() &&
                  outputs.Size() == SceneSupplyViewCount &&
                  PacketViewCount(renderer) == SceneSupplyViewCount;
-            Check(ok, "the scene supply scene applies, uploads and adds the scene passes of four "
+            Check(ok, "the scene supply scene applies, uploads and adds the scene passes of five "
                       "views");
             if (!ok) {
                 printf("    scene supply %ux frame %llu: graph '%.*s'\n", samples,
@@ -3779,7 +3865,7 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
                        static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
             }
 
-            for (uint32 index = 0; ok && index < SceneSupplyCheckedViewCount; ++index) {
+            for (uint32 index = 0; ok && index < SceneSupplyViewCount; ++index) {
                 const render::RendererSceneOutput& output = outputs[index];
                 SceneSupplyViewReadback& view = out.views[index];
                 if (frame == SceneSupplyBaselineFrame) {
@@ -3808,6 +3894,8 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
                         ReferenceSceneSupplyPlanes(rendered, view.planes, view.pixelDepth);
                     }
 
+                    ProjectSceneSupplyVertexProbe(rendered, view);
+
                     auto result = graph.ExportTexture(output.sceneColor);
                     auto depth = graph.ExportTexture(output.depth);
                     auto copy = output.sceneColorCopy.IsNull()
@@ -3824,8 +3912,6 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
             }
 
             if (ok && frame == SceneSupplyPlaneFrame) {
-                out.awayPresent = !outputs[SceneSupplyAwayView].sceneColor.IsNull();
-                out.awayCopy = !outputs[SceneSupplyAwayView].sceneColorCopy.IsNull();
                 out.deviceSamples =
                     render::SelectMsaaSampleCount(device, gpu.SceneDepthFormat(), samples);
             }
@@ -3850,7 +3936,7 @@ void RunSceneSupplyScene(graphics::Device& device, Allocator& allocator,
             return texture && bytes.TryResize(count * texelBytes) &&
                    device.ReadTexture(texture.Value(), 0, 0, bytes.View()).IsOk();
         };
-        for (uint32 index = 0; ok && index < SceneSupplyCheckedViewCount; ++index) {
+        for (uint32 index = 0; ok && index < SceneSupplyViewCount; ++index) {
             SceneSupplyViewReadback& view = out.views[index];
             const IntVec2 size = views[index].bufferSize;
             const usize colorBytes = 4 * sizeof(uint16);

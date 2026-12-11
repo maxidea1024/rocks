@@ -1,5 +1,7 @@
 #pragma once
 
+#include "AutosaveRestoreRow.h"
+
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Time/DateTime.h>
@@ -21,6 +23,8 @@ class NotificationItem;
 } // namespace rocks::ui
 
 namespace rocks::editor {
+
+class ShellAssetEditing;
 
 class EditorLevelSession;
 class EditorNotifications;
@@ -52,6 +56,10 @@ public:
     ShellAutosave(const ShellAutosave&) = delete;
     ShellAutosave& operator=(const ShellAutosave&) = delete;
 
+    // 에셋 편집 세션을 참여자로 걸 대상으로 둔다(33장 33.10절 2 — Start가 걸고 소멸이 뗀다). Start
+    // 전에 부른다(뒤에 부르면 InvalidArgument). assetEditing은 이 객체보다 오래 산다.
+    Result<void> SetAssetEditing(ShellAssetEditing* assetEditing) noexcept;
+
     // 지난 세션의 복구 표를 읽고(HasPendingRestore — 복구 창은 ST5h3) 설정을 읽어 서비스를 시작한
     // 뒤 설정 Sync 알림을 구독하고 레벨 세션에 건다. 복구 표 오류는 Warning이고 계속한다(서비스가
     // 남긴다). 오류: 두 번째 호출 InvalidArgument, 서비스 Start·구독·레벨 세션 걸기의 오류(할당
@@ -62,14 +70,36 @@ public:
         return service_.IsStarted();
     }
 
-    // 지난 세션이 복구할 항목을 남겼는지다(Start가 읽은 표 — 복구 창을 고를 때까지 참).
+    // 지난 세션이 복구할 항목을 남겼는지다(Start가 읽은 표 — 복구 창이 고르거나 미룰 때까지 참).
     bool HasPendingRestore() const noexcept {
         return pendingRestore_;
     }
 
+    // 복구 창 행(이어받은 항목, 표 순서)을 out에 담는다(비운 뒤). 오류: 할당 실패.
+    Result<void> RestoreRows(Array<AutosaveRestoreRow>& out) const noexcept;
+
+    // Restore Selected다(32장 STD144·STD145): chosen 중 이어받은 항목을 사본으로 열고 나머지
+    // 이어받은 항목은 버린다(고른 것이 없으면 SkipRestore와 같다). 연 항목 수·실패(다음 실행이 다시
+    // 묻는다)· 첫 레벨·지우지 못한 버림 수를 report에 둔다. 결정은 이번 실행에서
+    // 끝난다(HasPendingRestore 거짓). 오류: Restore·Discard의 오류(할당 실패 등 — 그 전까지 한 것은
+    // 남는다).
+    Result<void> ApplyRestore(Span<const AssetId> chosen, AutosaveRestoreReport& report) noexcept;
+
+    // Skip Restore다: 이어받은 항목을 모두 버린다. 값은 사본을 지우지 못해 남은 항목 수다.
+    // 오류: Discard의 오류.
+    Result<uint32> SkipRestore() noexcept;
+
+    // 창 X다: 아무것도 버리지 않고 이번 실행의 결정만 미룬다(다음 실행이 다시 묻는다).
+    void DeferRestore() noexcept;
+
     // 사용자 조작 시각이다(입력 전처리기 — Start 전·Shutdown 뒤에도 해롭지 않다).
     void NoteInteraction(DateTime now) noexcept {
         service_.NoteInteraction(now);
+    }
+
+    // 서비스 마감이 된 프레임인지다(frame update가 열린 메뉴 순회를 이때만 한다 — 32장 개정 7).
+    bool IsDue(DateTime now) const noexcept {
+        return service_.IsDue(now);
     }
 
     // 프레임 한 번이다(32장 세부 3): 바쁨 → 경고 알림 띄우기·고치기 → 서비스 Tick → 결과로 알림
@@ -116,6 +146,8 @@ private:
     // config의 AutosaveSettings를 서비스에 준다(없으면 Warning과 지금 설정 그대로).
     void ApplySettings() noexcept;
     void OnSynced(const config::SyncChanges& changes) noexcept;
+    // 열린 id 패키지의 대표 객체가 LevelAsset인지다(STD145).
+    bool IsLevelPackage(AssetId id) const noexcept;
     // 경고 알림을 띄우거나 남은 초가 바뀌었으면 글을 고친다.
     void ShowWarning(DateTime now) noexcept;
     // 떠 있는 경고 알림을 글·상태로 닫는다(없으면 아무것도 않는다).
@@ -124,10 +156,12 @@ private:
     void Detach() noexcept;
 
     Allocator& allocator_;
+    EditorPackageSet& set_;
     AutosaveService service_;
     EditorNotifications& notifications_;
     config::ConfigContext* settings_;
     EditorLevelSession* levels_;
+    ShellAssetEditing* assetEditing_ = nullptr;
     WeakPtr<ui::NotificationItem> warning_;
     WeakPtr<ui::NotificationItem> closed_;
     Text closedText_;
@@ -137,6 +171,7 @@ private:
     int64 shownSeconds_ = -1;
     bool pendingRestore_ = false;
     bool attachedLevels_ = false;
+    bool attachedAssets_ = false;
     bool shutdown_ = false;
 };
 

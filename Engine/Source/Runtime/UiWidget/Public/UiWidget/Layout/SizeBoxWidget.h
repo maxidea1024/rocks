@@ -25,7 +25,7 @@ public:
 protected:
     TypeId SlotType() const noexcept override;
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "overrideWidth", Edit, Category = "Child Layout", InlineToggle)

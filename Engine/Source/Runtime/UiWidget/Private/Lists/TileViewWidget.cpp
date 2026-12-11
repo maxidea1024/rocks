@@ -1,15 +1,8 @@
 #include "../Core/MakeWidgetElement.h"
 #include <UiWidget/Lists/TileViewWidget.h>
-#include <Core/Diagnostics/Log.h>
 #include <UiFramework/Lists/TileView.h>
 
 namespace rocks::ui {
-
-namespace {
-
-constexpr LogCategory LogTileViewWidget{"UiWidget.TileView"};
-
-} // namespace
 
 TileViewWidget::TileViewWidget(Allocator& allocator) noexcept : ListViewWidget(allocator) {
 }
@@ -33,14 +26,11 @@ Result<void> TileViewWidget::SetTileWidth(float width, bool stretchToFill) noexc
     return Result<void>::Success();
 }
 
-void TileViewWidget::ApplyProperties(Element& element) noexcept {
-    ListViewWidget::ApplyProperties(element);
-    // 속성 값은 SetTileWidth가 이미 검사했다 — 실패하면 계약 위반이라 원인을 남긴다.
-    if (auto set = StaticElementCast<TileView>(element).SetTileWidth(tileWidth_, stretchToFill_);
-        !set) {
-        Log::Warning(LogTileViewWidget, "The tile width could not be applied: {Error}",
-                     ErrorCodeName(set.Error()));
-    }
+void TileViewWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
+    ListViewWidget::ApplyProperties(element, report);
+    // 직접 편집한 폭(0 이하·무한대)은 setter를 거치지 않으므로 여기서 거부된다.
+    report.Check("tileWidth",
+                 StaticElementCast<TileView>(element).SetTileWidth(tileWidth_, stretchToFill_));
 }
 
 } // namespace rocks::ui
