@@ -243,7 +243,8 @@ void InspectorSource::ReadValues() noexcept {
     for (InspectorNode& node : table_.nodes) {
         if (node.kind == InspectorNodeKind::Container) {
             ReadContainer(node);
-        } else if (node.kind == InspectorNodeKind::Optional) {
+        } else if (node.kind == InspectorNodeKind::Optional ||
+                   node.kind == InspectorNodeKind::Instanced) {
             ReadShapeNode(node);
         }
     }
@@ -740,6 +741,7 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     case InspectorNodeKind::Struct:
     case InspectorNodeKind::Key:
     case InspectorNodeKind::Optional:
+    case InspectorNodeKind::Instanced:
         out.kind = node->element != InspectorNoElement ? ui::PropertyGridItemKind::ArrayElement
                                                        : ui::PropertyGridItemKind::Property;
         out.arrayIndex = node->element != InspectorNoElement ? node->element : 0;

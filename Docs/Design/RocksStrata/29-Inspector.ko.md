@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 13(2026-12-11 — ST6b3c2 Optional 행, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 14(2026-12-11 — ST6b3c 끝, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -160,6 +160,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - 값 칸은 등록부 기본 공장(값 종류 InstancedStruct — 기본 공장 33개)이다: `TextComboBox` "None" + 후보 표시 이름이고, 고름은 지금 형이다(다르면 고름 없음 — enum 콤보와 같은 한계, 29.7절). 고르면 `FieldHandle::SetInstancedType(type)`(18장 `SetInstancedType`, "None"은 0)이다.
    - 후보는 `FieldHandle::StructChoices(out)`다: `ListTypeVersions`의 struct 가운데 담을 수 있고 Base 자신이나 파생인 것을 표시 이름 순으로 둔다(`InspectorStructChoice{type, displayName}`). 오류는 Shape·SetOptional과 같은 규칙이다.
    - 범위 밖(29.7절 후속): 형 고정 메타(UE `StructTypeConst`)·후보 숨김 메타·검색 목록(UE struct viewer).
+   - 구현 기록(ST6b3c3): 모양 질의는 대상마다 `PathReadInstancedType`이고 형이 모두 같으면 Same(`set`은 차 있음, `type`은 그 형 — 첫 대상 lease를 짓는 쪽에 준다), 다르면 Different(`set` 거짓·`type` 0·lease 없음)다. 담긴 struct 멤버 순서는 struct 필드와 같은 `MemberOrder`(자기 선언 순서 다음 상속 멤버)이고 UE와 같다(`StructurePropertyNode.cpp`·`ItemPropertyNode.cpp`의 `TFieldIterator`가 자기 멤버를 먼저, SuperStruct 멤버를 나중에 돈다). 모양 명령 공용 검사는 `ShapeCommandNode`다. 모두 빈 비우기는 명령 없이 성공이고, 같은 형 다시 고르기는 명령(기본 값으로 다시 만듦 — 모양은 그대로라 다시 짓지 않는다)이다. 거부 Warning 동작 글자는 "change the struct type of"다. 후보 순서는 표시 이름 byte 순, 같으면 TypeId 순이다. 표시 이름 함수 `TypeDisplayName`은 짓는 쪽과 원본 공용이다(InspectorBuilder.h). 배열·Map의 InstancedStruct 원소를 더하려고 18장 `EditContainer`를 고쳤다(개정 16 — struct처럼 aggregate: Add·Insert 빈 값, Duplicate `NotEditable`, `CanArrayDuplicate` 거짓). 형 콤보 칸은 `Editors/InstancedStructValueEditor.cpp`다. 시험 `InspectorInstanced_FieldRows`·`_ChoicesAndRestriction`·`_ElementsAndTargets`·`_ValueCell`, `EditContainer_InstancedElements`(EditorTests). 화면 확인은 ST6e 갤러리 캡처 때 한다(에디터 컴포넌트에 InstancedStruct 필드가 아직 없다).
 
 ### 29.9 개정 이력
 
@@ -178,3 +179,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 11 | 2026-12-11 | ST6b3b4 미룸: Core 경로 원소 복사 연산(`PathDuplicateElement`)이 먼저(리플렉션 경로 실행기 몫) — 다음은 ST6b3c |
 | 12 | 2026-12-11 | ST6b3c 세부와 ST6b3c1–3 나눔: UE Optional·InstancedStruct 확인 사실, 18장 `SetOptional`·`SetInstancedType`(STD110 — `ContainerOp` 확장 대신 명령 둘), Optional 행은 UE 단추 모양(STD111 — 체크 상자 대신), 모양 질의·`Optional`·`Instanced` 마디, 형 콤보 후보 |
 | 13 | 2026-12-11 | ST6b3c2 구현 기록(ST6b3c 세부 3항): `IsValueNode`·`HasMemberNodes`, 모양 질의 함수와 원본 파일, 다름 행은 미정 아님, `OptionalValueEditor`·`KeepCell`, 시험 다섯, 화면 확인은 ST6e |
+| 14 | 2026-12-11 | ST6b3c3 구현 기록(ST6b3c 세부 4항): InstancedStruct 모양 질의·lease, 멤버 순서(UE `TFieldIterator`와 같음), `ShapeCommandNode`, 같은 형 다시 고르기, 후보 순서, `TypeDisplayName` 공용, 18장 `EditContainer` InstancedStruct 원소(개정 16), 시험 다섯, 화면 확인은 ST6e — ST6b3c 끝 |

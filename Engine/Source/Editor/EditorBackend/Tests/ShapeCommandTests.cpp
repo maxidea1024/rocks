@@ -406,6 +406,41 @@ TEST(SetInstancedType_FieldsElementsUndo) {
     CHECK(fixture.Snapshot(probe).rowZero == TypeId{});
 }
 
+// InstancedStruct 원소·Map 값은 aggregate라 EditContainer Add·Insert가 빈 값을 넣는다(값을 주지
+// 않는다 — 리플렉션 B9j). Duplicate는 깊은 복사가 필요해 struct 원소와 같이 NotEditable(29장
+// ST6b3b4)이다.
+TEST(EditContainer_InstancedElements) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe();
+    REQUIRE(!probe.IsNull());
+    const ObjectHandle targets[] = {probe};
+    const auto edit = [&](StringView text, editor::ContainerOp op) noexcept {
+        PropertyPathBuffer path;
+        if (!fixture.Path(probe, text, path)) {
+            CommandResult failed;
+            failed.status = CommandStatus::Failed;
+            return failed;
+        }
+
+        return fixture.commands.EditContainer(fixture.Header(), targets, path.View(), op);
+    };
+
+    CHECK(edit("payloads", editor::ContainerOp::Add).IsSuccess());
+    CHECK(fixture.Retype(probe, "payloads[0]", GeneratedType<CommandShapeBase>::Id()).IsSuccess());
+    CHECK(edit("payloads[0]", editor::ContainerOp::Insert).IsSuccess());
+    ShapeSnapshot snapshot = fixture.Snapshot(probe);
+    CHECK(snapshot.payloadCount == 2u && snapshot.firstPayload == TypeId{});
+    const usize records = fixture.History().UndoCount();
+    CHECK(RejectedWith(edit("payloads[1]", editor::ContainerOp::Duplicate),
+                       CommandIssue::NotEditable, ErrorCode::Unsupported));
+    CHECK(fixture.History().UndoCount() == records);
+
+    CHECK(edit("rows", editor::ContainerOp::Add).IsSuccess());
+    snapshot = fixture.Snapshot(probe);
+    CHECK(snapshot.rowCount == 1u && snapshot.rowZero == TypeId{});
+}
+
 // 거부: Optional이 아닌 필드·끝 선택자·InstancedStruct가 아닌 값 TypeMismatch, DisplayOnly
 // NotEditable, 미등록 형 InvalidValue(NotFound), Base 파생이 아닌 형·담을 수 없는 형(클래스)
 // InvalidValue(InvalidArgument), 원소 번호·Map 키 없음 InvalidValue(대상 색인), 빈 경로

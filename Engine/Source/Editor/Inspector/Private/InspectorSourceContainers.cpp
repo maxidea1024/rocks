@@ -271,9 +271,10 @@ bool InspectorSource::CanArrayInsert(uint64 key) const noexcept {
 }
 
 bool InspectorSource::CanArrayDuplicate(uint64 key) const noexcept {
-    // struct 원소 복사는 ST6b3b4다(명령이 NotEditable로 거부한다).
+    // struct·InstancedStruct 원소 복사는 ST6b3b4다(명령이 NotEditable로 거부한다).
     const InspectorNode* node = table_.Find(key);
-    return node != nullptr && node->value.kind != ValueKind::Struct && CanGrow(key);
+    return node != nullptr && node->value.kind != ValueKind::Struct &&
+           node->value.kind != ValueKind::InstancedStruct && CanGrow(key);
 }
 
 } // namespace rocks::editor
