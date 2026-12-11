@@ -103,6 +103,8 @@ public:
                           const ResolvedCollision& collision) noexcept override;
     Result<void> SetBodyGeometry(PhysicsBodyHandle body,
                                  Span<const BodyShapeElement> geometry) noexcept override;
+    Result<void> ReplaceDeformableVertices(PhysicsBodyHandle body,
+                                           Span<const Vec3d> vertices) noexcept override;
     Result<void> WeldBody(PhysicsBodyHandle root, const BodyWeldDesc& child) noexcept override;
     void UnweldBody(PhysicsBodyHandle root, ObjectHandle child) noexcept override;
     Result<PhysicsConstraintHandle>
@@ -130,6 +132,11 @@ public:
     void SetFixedStepLoop(bool inside) noexcept override {
         inFixedStepLoop_ = inside;
     }
+    Result<void> MarkDeferredKinematicUpdate(ObjectHandle component, TeleportMode teleport,
+                                             bool needsSkinning) noexcept override;
+    void ClearDeferredKinematicUpdate(ObjectHandle component) noexcept override;
+    bool HasDeferredKinematicUpdate(ObjectHandle component) const noexcept override;
+    Span<const DeferredKinematicUpdate> TakeDeferredKinematicUpdates() noexcept override;
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
@@ -147,6 +154,8 @@ public:
     void UpdateBodySettings(PhysicsBodyHandle body, const BodySettings& settings,
                             BodySettingsChange change) noexcept override;
     void SetBodyAwake(PhysicsBodyHandle body, bool awake) noexcept override;
+    Result<void> SetBodyPhysicsDisabled(PhysicsBodyHandle body, bool disabled) noexcept override;
+    Result<bool> IsBodyPhysicsDisabled(PhysicsBodyHandle body) const noexcept override;
     double DefaultMaxAngularVelocityDegrees() const noexcept override {
         return maxAngularVelocityDegrees_;
     }
@@ -251,7 +260,11 @@ private:
         Motion,
         // 부분 물리 재질이 바뀜(7.1.31절 PH7a1 — 밀도, 깨우지 않고 질량을 늘 다시 계산, 진단
         // 없음).
-        Material
+        Material,
+        // deformable 원소의 정점이 바뀜(9.9.1절 PH9e2b1 — UE UpdateTriMeshVertices: 깨우지 않고
+        // 질량·질량 중심을 다시 계산하지 않고 자유도 구속·constraint frame을 다시 잡지 않으며 진단
+        // 없음).
+        Deform
     };
 
     // body 칸이다. 세대 0은 쓰지 않는다(PhysicsBodyHandle의 "없음").
@@ -267,6 +280,9 @@ private:
         uint32 generation = 1;
         BodyMotion motion = BodyMotion::Static;
         bool live = false;
+        // SetBodyPhysicsDisabled로 껐는지다(9.9.5절 PH9e6a — 참이면 broadphase 밖이라 Jolt
+        // ActivateBody를 부르면 안 된다).
+        bool physicsDisabled = false;
         // 응답 묶음 표 색인이다(object 층 bit 11–31 — 7.1.6절).
         uint32 responseSet = 0;
         // 형상을 다시 만들 때 쓰는 값이다(7.1.5절): scale 전 형상 원소, 지금 형상에 구운 월드
@@ -280,6 +296,9 @@ private:
         // 부분 표(7.1.22절)다: geometry는 부분 순서로 이은 원소, parts[0]은 루트 자신이다.
         Array<BodyPart> parts;
         bool updateMassOnShapeChange = true;
+        // 루트 deformable 원소의 처음 원천이다(정점 교체 뒤에도 남는다 — SetBodyGeometry가 같은
+        // 원천을 다시 넣는지 판정, 9.9.1절 PH9e2b1). 없으면 null이다.
+        SharedPtr<TriangleMeshData> deformableOrigin;
         // 질량 계산 입력이다(형상을 바꿀 때 UE 질량 규칙으로 다시 계산 — 7.1.15절).
         BodyMassValues mass;
         // 지금 질량 속성이다(운동 종류 전환 때 자유도와 함께 다시 넣는다 — 7.1.16절).
@@ -684,6 +703,12 @@ private:
     const ConstraintSlot* FindConstraint(PhysicsConstraintHandle constraint) const noexcept;
     // 칸 값으로 Jolt 구속을 만들어 장면에 넣는다(두 body가 살아 있어야 한다).
     void AttachJoint(ConstraintSlot& slot) noexcept;
+    // 칸의 Jolt 구속이 돌아야 하는지다: 끊기지 않았고 두 body가 모두 물리 켜짐이다(9.9.5절
+    // PH9e6a — UE EnableParticle은 두 particle이 켜지고 끊기지 않은 joint만 다시 켠다).
+    bool JointRuns(const ConstraintSlot& slot) const noexcept;
+    // body를 쓰는 붙은 Jolt 구속의 켜짐을 JointRuns로 맞춘다(물리 끔·켬 뒤). wakePartners면 구속
+    // 상대 body(Static·물리 끈 body 빼고)를 깨운다(끌 때 — Chaos island 깨움).
+    void SyncBodyJoints(PhysicsBodyHandle body, bool wakePartners) noexcept;
     // Jolt 구속을 장면에서 뗀다(칸 값은 둔다).
     void DetachJoint(ConstraintSlot& slot) noexcept;
     // 지울 body를 쓰는 constraint를 떼고 충돌 끔 쌍을 뺀다(8.3절 — 칸 재사용 body에 남지 않게).
@@ -720,16 +745,19 @@ private:
     void UpdateSlerpVelocityTargets() noexcept;
 
     // 루트 형상 값·scale로 형상을 다시 만들어 바꾸고 깨운다(7.1.5절 — weld 부분은 그대로 둔다).
-    // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. 오류: 형상 없음·비유한
-    // 값(InvalidArgument), 할당 실패.
+    // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. deformableReport는
+    // deformable 원소 다시 만들기의 진단이다(새 원천이면 Warn — 9.9.1절 PH9e2b1). 오류: 형상 없음·
+    // 비유한 값(InvalidArgument), 할당 실패.
     Result<void> ReplaceShape(BodySlot& slot, Span<const BodyShapeElement> geometry,
-                              const Vec3d& scale) noexcept;
+                              const Vec3d& scale, TriangleMeshReport deformableReport) noexcept;
 
     // 원소 값·부분 표·scale로 형상을 만들어 칸에 넣는다(성공해야 바꾼다 — 7.1.22절). change가
-    // 깨움·질량 규칙을 고른다. 오류: MakeBodyShape와 같다.
-    Result<void> ApplyShape(BodySlot& slot, Array<BodyShapeElement>&& values,
-                            Array<BodyPart>&& parts, const Vec3d& scale,
-                            ShapeChange change) noexcept;
+    // 깨움·질량 규칙을 고른다. deformableReport는 deformable 원소의 진단이다(처음 보는 원천만
+    // Warn, 나머지는 Quiet — 9.9.1절 PH9e2b1). 오류: MakeBodyShape와 같다.
+    Result<void>
+    ApplyShape(BodySlot& slot, Array<BodyShapeElement>&& values, Array<BodyPart>&& parts,
+               const Vec3d& scale, ShapeChange change,
+               TriangleMeshReport deformableReport = TriangleMeshReport::Quiet) noexcept;
 
     // 칸의 부분 표에서 skip 부분을 뺀 원소 값·부분 표 사본을 values·parts 끝에 만든다(범위를 다시
     // 매긴다). replaceRoot가 null이 아니면 루트 원소를 그것으로 바꾼다. 오류: 할당 실패.
@@ -808,6 +836,9 @@ private:
     Array<uint64> apiIgnoreKeys_;
     // end physics 콜백 등록 컴포넌트(등록 순서)다(9.4절).
     Array<ObjectHandle> endPhysics_;
+    // 미룬 kinematic 갱신 표시(표시 순서)와 꺼낸 표시다(9.9.6절 — 꺼낸 span은 다음 Take까지).
+    Array<DeferredKinematicUpdate> deferredKinematics_;
+    Array<DeferredKinematicUpdate> takenKinematics_;
     JPH::PhysicsSystem system_;
     uint64 steps_ = 0;
     uint64 floatingPointCorrections_ = 0;

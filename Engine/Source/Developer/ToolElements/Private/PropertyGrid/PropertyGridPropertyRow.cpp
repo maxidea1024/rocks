@@ -145,7 +145,9 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
         return custom;
     }
 
-    if (item.kind == PropertyGridItemKind::ArrayElement) {
+    // Map 원소 이름은 원본이 준 이름(키 글자 — UE Map 원소 행은 키가 이름 칸)이다.
+    if (item.kind == PropertyGridItemKind::ArrayElement &&
+        item.containerKind != PropertyGridContainerKind::Map) {
         // 원소 이름은 "Index" + 3 + "[" n "]"이다 — "Index"와 괄호는 subdued, 번호는 보통 색(UE
         // SPropertyNameWidget 배열 원소).
         StringBuilder<> index(allocator);
@@ -215,36 +217,16 @@ PropertyGridPropertyRow::MakeArrayHeaderValue(PropertyGrid& grid,
     auto stack = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
     auto count = MakeGridLabel(allocator, grid.Shaper(), text.View(), Typeface::Regular,
                                ColorRef::FromTheme(ThemeSlot::Foreground));
-    auto add = MakeIconButton(grid, icons::PlusCircle, PropertyGridAddElementToolTip);
-    auto clear = MakeIconButton(grid, icons::Delete, PropertyGridClearElementsToolTip);
-    if (!stack || !count || !add || !clear) {
-        return Result<SharedPtr<Element>>::Failure(!stack   ? stack.Error()
-                                                   : !count ? count.Error()
-                                                   : !add   ? add.Error()
-                                                            : clear.Error());
+    if (!stack || !count) {
+        return Result<SharedPtr<Element>>::Failure(!stack ? stack.Error() : count.Error());
     }
 
     count.Value()->SetEllipsisMarker(grid.EllipsisMarker());
-    arrayAdd_ = add.Value();
-    arrayClear_ = clear.Value();
-    const uint64 key = item.key;
-    PropertyGrid* owner = &grid;
-    arrayAdd_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
-        owner->Source().OnArrayAdd(key);
-        owner->ArrayElementAdded(key);
-    }));
-    arrayClear_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
-        owner->Source().OnArrayClear(key);
-        RefreshStructure(*owner);
-    }));
     auto built = stack.Value()->TryAddSlot(
         count.Value(), {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
-    if (built) {
-        built = stack.Value()->TryAddSlot(arrayAdd_, {.alignment = StackAlignment::Center});
-    }
-
-    if (built) {
-        built = stack.Value()->TryAddSlot(arrayClear_, {.alignment = StackAlignment::Center});
+    // 고정 길이 컨테이너는 원소 수 글자만이다(35.14 — UE C 배열).
+    if (built && !item.fixedCount) {
+        built = AddArrayButtons(grid, item, *stack.Value());
     }
 
     if (!built) {
@@ -268,7 +250,38 @@ PropertyGridPropertyRow::MakeArrayHeaderValue(PropertyGrid& grid,
     return Result<SharedPtr<Element>>::Success(box.Value());
 }
 
-Result<SharedPtr<Element>> PropertyGridPropertyRow::MakeElementMenu(PropertyGrid& grid) noexcept {
+Result<void> PropertyGridPropertyRow::AddArrayButtons(PropertyGrid& grid,
+                                                      const PropertyGridItem& item,
+                                                      HorizontalStack& stack) noexcept {
+    auto add = MakeIconButton(grid, icons::PlusCircle, PropertyGridAddElementToolTip);
+    auto clear = MakeIconButton(grid, icons::Delete, PropertyGridClearElementsToolTip);
+    if (!add || !clear) {
+        return Result<void>::Failure(!add ? add.Error() : clear.Error());
+    }
+
+    arrayAdd_ = add.Value();
+    arrayClear_ = clear.Value();
+    const uint64 key = item.key;
+    PropertyGrid* owner = &grid;
+    arrayAdd_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
+        owner->Source().OnArrayAdd(key);
+        owner->ArrayElementAdded(key);
+    }));
+    arrayClear_->SetOnClicked(Delegate<void()>::CreateLambda([owner, key]() noexcept {
+        owner->Source().OnArrayClear(key);
+        RefreshStructure(*owner);
+    }));
+    auto built = stack.TryAddSlot(arrayAdd_, {.alignment = StackAlignment::Center});
+    if (built) {
+        built = stack.TryAddSlot(arrayClear_, {.alignment = StackAlignment::Center});
+    }
+
+    return built;
+}
+
+Result<SharedPtr<Element>>
+PropertyGridPropertyRow::MakeElementMenu(PropertyGrid& grid,
+                                         PropertyGridContainerKind container) noexcept {
     Allocator& allocator = grid.GridAllocator();
     auto anchor = SharedPtr<MenuAnchor>::TryMake(allocator, allocator);
     auto image = SharedPtr<Frame>::TryMake(allocator, allocator);
@@ -291,7 +304,7 @@ Result<SharedPtr<Element>> PropertyGridPropertyRow::MakeElementMenu(PropertyGrid
     built = elementMenu_->Construct(
         {.content = image.Value(),
          .makeMenu = MenuAnchor::MenuFactory::CreateLambda(
-             [owner, gridPointer, key]() noexcept -> Result<SharedPtr<Element>> {
+             [owner, gridPointer, key, container]() noexcept -> Result<SharedPtr<Element>> {
                  auto context = MenuContext::ForElement(gridPointer->GridAllocator(), *owner,
                                                         gridPointer->SharedShaper(), *owner);
                  if (!context) {
@@ -301,28 +314,37 @@ Result<SharedPtr<Element>> PropertyGridPropertyRow::MakeElementMenu(PropertyGrid
                  PropertyGridSource* source = &gridPointer->Source();
                  MenuBuilder menu(context.Value(), owner);
                  menu.BeginSection();
-                 menu.AddEntry(
-                     Text::FromValue("Insert"),
-                     {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
-                          gridPointer->Source().OnArrayInsert(key);
-                          RefreshStructure(*gridPointer);
-                      }),
-                      .canExecute = Delegate<bool()>::CreateLambda(
-                          [source, key]() noexcept { return source->CanArrayInsert(key); })});
+                 // Insert·Duplicate는 배열만이다(Set·Map은 키가 원소 자리를 정한다 — UE도 배열만).
+                 const bool array = container == PropertyGridContainerKind::Array;
+                 if (array) {
+                     menu.AddEntry(
+                         Text::FromValue("Insert"),
+                         {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
+                              gridPointer->Source().OnArrayInsert(key);
+                              RefreshStructure(*gridPointer);
+                          }),
+                          .canExecute = Delegate<bool()>::CreateLambda(
+                              [source, key]() noexcept { return source->CanArrayInsert(key); })});
+                 }
+
                  menu.AddEntry(
                      Text::FromValue("Delete"),
                      {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
                           gridPointer->Source().OnArrayDelete(key);
                           RefreshStructure(*gridPointer);
                       })});
-                 menu.AddEntry(
-                     Text::FromValue("Duplicate"),
-                     {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
-                          gridPointer->Source().OnArrayDuplicate(key);
-                          RefreshStructure(*gridPointer);
-                      }),
-                      .canExecute = Delegate<bool()>::CreateLambda(
-                          [source, key]() noexcept { return source->CanArrayDuplicate(key); })});
+                 if (array) {
+                     menu.AddEntry(
+                         Text::FromValue("Duplicate"),
+                         {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
+                              gridPointer->Source().OnArrayDuplicate(key);
+                              RefreshStructure(*gridPointer);
+                          }),
+                          .canExecute = Delegate<bool()>::CreateLambda([source, key]() noexcept {
+                              return source->CanArrayDuplicate(key);
+                          })});
+                 }
+
                  auto panel = menu.MakePanel();
                  return panel ? Result<SharedPtr<Element>>::Success(panel.Value())
                               : Result<SharedPtr<Element>>::Failure(panel.Error());
@@ -388,8 +410,8 @@ PropertyGridPropertyRow::MakeValue(PropertyGrid& grid, const PropertyGridItem& i
     }
 
     auto built = stack.Value()->TryAddSlot(content, slot);
-    if (built && item.kind == PropertyGridItemKind::ArrayElement) {
-        auto menu = MakeElementMenu(grid);
+    if (built && item.kind == PropertyGridItemKind::ArrayElement && !item.fixedCount) {
+        auto menu = MakeElementMenu(grid, item.containerKind);
         built =
             menu ? stack.Value()->TryAddSlot(menu.Value(), {.before = grid.Spacing().elementMenuGap,
                                                             .alignment = StackAlignment::Center})

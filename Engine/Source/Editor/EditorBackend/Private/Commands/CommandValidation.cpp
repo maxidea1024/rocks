@@ -2,8 +2,27 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <Object/EditCondition.h>
+#include <Object/PropertyPath.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// 대상 판정 오류(CanEditTargets가 대상을 풀지 못함)의 이유다.
+CommandIssue TargetErrorIssue(ErrorCode error) noexcept {
+    switch (error) {
+    case ErrorCode::Busy:
+        return CommandIssue::Busy;
+    case ErrorCode::StaleHandle:
+    case ErrorCode::Destroyed:
+        return CommandIssue::StaleTarget;
+    default:
+        return CommandIssue::NotEditable;
+    }
+}
+
+} // namespace
 
 CommandResult StartResult(const CommandHeader& header) noexcept {
     CommandResult result;
@@ -82,6 +101,15 @@ void CloseScope(TransactionHistory& history, uint64 id) noexcept {
     }
 }
 
+EditWrite WrittenOf(Result<void> done) noexcept {
+    if (!done) {
+        return EditWrite{
+            .state = EditWriteState::NotWritten, .changed = false, .error = done.Error()};
+    }
+
+    return EditWrite{.state = EditWriteState::Written, .changed = true, .error = ErrorCode::None};
+}
+
 // 18.6절 5단계다.
 bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
                   const ObjectAccessContext& access, Span<const ObjectHandle> targets,
@@ -123,6 +151,94 @@ bool CheckRevision(const CommandHeader& header, const EditDocument& document,
 
     result.status = CommandStatus::Conflict;
     result.revision = document.Revision();
+    return true;
+}
+
+bool CheckField(const EditDocument& document, ObjectRegistry& registry,
+                const ObjectAccessContext& access, Allocator& allocator,
+                Span<const ObjectHandle> targets, PropertyPath path,
+                CommandResult& result) noexcept {
+    // 노출·ReadOnly는 대상마다 자기 스키마로 본다(파생 타입이 섞여도 같은 필드 ID는 같은 선언이다).
+    PathFieldChain first;
+    for (uint32 index = 0; index < targets.Size(); ++index) {
+        PathFieldChain chain;
+        if (auto resolved = ResolvePathFields(registry, access, targets[index], path, chain);
+            !resolved) {
+            Reject(result, CommandIssue::UnknownField, index, resolved.Error());
+            return false;
+        }
+
+        for (usize step = 0; step < chain.count; ++step) {
+            const FieldEditorMeta* meta = chain.fields[step]->editor;
+            const bool readOnly =
+                HasFlag(chain.effectiveFlags[step], FieldFlags::ReadOnly) && !chain.topSetter;
+            if (meta == nullptr || meta->exposure != EditExposure::Edit || readOnly) {
+                Reject(result, CommandIssue::NotEditable, index);
+                return false;
+            }
+        }
+
+        if (index == 0) {
+            first = Move(chain);
+        }
+    }
+
+    auto refused = CanEditTargets(registry, access, targets, path);
+    if (!refused) {
+        Reject(result, TargetErrorIssue(refused.Error()), NoTargetIndex, refused.Error());
+        return false;
+    }
+
+    if (refused.Value() != NoTargetIndex) {
+        Reject(result, CommandIssue::NotEditable, refused.Value());
+        return false;
+    }
+
+    for (uint32 index = 0; index < targets.Size(); ++index) {
+        const EditScope scope = document.TargetScope(targets[index]);
+        for (usize step = 0; step < first.count; ++step) {
+            const EditScope wanted = first.fields[step]->editor->scope;
+            if (wanted != EditScope::Any && wanted != scope) {
+                Reject(result, CommandIssue::WrongScope, index);
+                return false;
+            }
+        }
+    }
+
+    // EnableIf는 마디마다 모든 대상에 함께 평가한다. False만 거부한다(Indeterminate·평가 실패는
+    // 편집할 수 있다 — EditorMetadata 3.4절, UE EditConditionContext).
+    Array<EditConditionOwner> owners(allocator);
+    for (usize step = 0; step < first.count; ++step) {
+        const EditConditionProgram& program = first.fields[step]->editor->enableIf;
+        if (program.ops.IsEmpty()) {
+            continue;
+        }
+
+        const PropertyPath prefix{Span<const PathStep>(path.steps.Data(), step), path.keys};
+        owners.Clear();
+        if (auto reserved = owners.TryReserve(targets.Size()); !reserved) {
+            Fail(result, reserved.Error());
+            return false;
+        }
+
+        for (const ObjectHandle target : targets) {
+            (void)owners.TryPushBack(EditConditionOwner{PathTarget(target), prefix});
+        }
+
+        const EditConditionTarget condition{&registry,
+                                            &access,
+                                            &registry.Types(),
+                                            &allocator,
+                                            owners.View(),
+                                            first.owners[step],
+                                            first.fields[step]->id};
+        auto enabled = EvaluateEditCondition(condition, program);
+        if (enabled && enabled.Value() == EditConditionResult::False) {
+            Reject(result, CommandIssue::Disabled);
+            return false;
+        }
+    }
+
     return true;
 }
 

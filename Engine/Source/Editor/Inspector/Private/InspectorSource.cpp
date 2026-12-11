@@ -1,0 +1,986 @@
+#include "InspectorSource.h"
+
+#include "Editors/DefaultValueEditors.h"
+#include "InspectorBuilder.h"
+#include "InspectorLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Text/NamePool.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Object/FieldValueSame.h>
+#include <Object/PropertyPath.h>
+#include <Object/TypeRegistry.h>
+#include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <UiCore/ColorRef.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 값 쓰기 Transaction 제목 앞말이다(UE FPropertyValueImpl "Edit {0}" — 29장 STD110).
+constexpr StringView InspectorEditTitlePrefix = "Edit ";
+
+// 비어 있는 값 칸이다(struct 머리 — UE 구조체 머리 행은 값 칸이 비고 자식 행이 값이다).
+Result<SharedPtr<ui::Element>> EmptyValue(Allocator& allocator) noexcept {
+    auto empty = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
+    if (!empty) {
+        return Result<SharedPtr<ui::Element>>::Failure(empty.Error());
+    }
+
+    ui::Brush none;
+    none.mode = ui::BrushMode::None;
+    if (auto cleared = empty.Value()->SetBrush(none); !cleared) {
+        return Result<SharedPtr<ui::Element>>::Failure(cleared.Error());
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(empty.Value());
+}
+
+// 원소 행의 컨테이너 종류다(머리 필드 종류 — 격자 원소 이름·메뉴 모양, UiToolkit 35.15).
+ui::PropertyGridContainerKind GridContainerKind(const FieldSchema* field) noexcept {
+    if (field == nullptr) {
+        return ui::PropertyGridContainerKind::Array;
+    }
+
+    switch (field->value.kind) {
+    case ValueKind::Set:
+        return ui::PropertyGridContainerKind::Set;
+    case ValueKind::Map:
+        return ui::PropertyGridContainerKind::Map;
+    default:
+        return ui::PropertyGridContainerKind::Array;
+    }
+}
+
+} // namespace
+
+InspectorSource::InspectorSource(Allocator& allocator) noexcept
+    : allocator_(allocator), warnedKinds_(allocator), targets_(allocator), table_(allocator),
+      warnedReads_(allocator), cells_(allocator) {
+}
+
+InspectorSource::~InspectorSource() {
+    AbandonDrag();
+}
+
+ObjectRegistry& InspectorSource::Registry() const noexcept {
+    return document_->History().Registry();
+}
+
+const ObjectAccessContext& InspectorSource::Access() const noexcept {
+    return document_->History().Access();
+}
+
+void InspectorSource::ClearTargets() noexcept {
+    AbandonDrag();
+    table_.Clear();
+    targets_.Clear();
+    base_.Reset();
+    document_ = nullptr;
+    commands_ = nullptr;
+    readRevision_ = 0;
+    warnedReads_.Clear();
+    cells_.Clear();
+}
+
+bool InspectorSource::HasMissingTargets() const noexcept {
+    if (document_ == nullptr) {
+        return false;
+    }
+
+    for (const ObjectHandle object : targets_) {
+        if (!document_->Contains(object)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+Result<void> InspectorSource::DropMissingTargets() noexcept {
+    if (document_ == nullptr) {
+        return Result<void>::Success();
+    }
+
+    Array<ObjectHandle> kept(allocator_);
+    for (const ObjectHandle object : targets_) {
+        if (!document_->Contains(object)) {
+            continue;
+        }
+
+        if (auto pushed = kept.TryPushBack(object); !pushed) {
+            return pushed;
+        }
+    }
+
+    const InspectorTargets targets{
+        .document = document_, .commands = commands_, .objects = kept.View()};
+    return SetTargets(targets);
+}
+
+Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexcept {
+    ClearTargets();
+    if (auto accepted = AcceptTargets(targets); !accepted) {
+        ClearTargets();
+        return accepted;
+    }
+
+    if (base_.IsValid()) {
+        TypeRegistry& types = Registry().Types();
+        InspectorBuilder builder(
+            allocator_, types, table_,
+            InspectorQueries{.count = &CountElements, .shape = &QueryShape, .user = this});
+        if (auto built = builder.Build(base_); !built) {
+            Log::Warning(LogInspector, "The Inspector could not build the rows of {Type} ({Error})",
+                         base_.Name(), ErrorCodeName(built.Error()));
+            ClearTargets();
+            return built;
+        }
+
+        if (builder.Truncated()) {
+            Log::Warning(LogInspector, "The Inspector shows only the first {Count} rows of {Type}",
+                         InspectorMaxNodes, base_.Name());
+        }
+    }
+
+    ReadValues();
+    return Result<void>::Success();
+}
+
+Result<void> InspectorSource::AcceptTargets(const InspectorTargets& targets) noexcept {
+    if (targets.document == nullptr) {
+        return Result<void>::Success();
+    }
+
+    document_ = targets.document;
+    commands_ = targets.commands;
+    ObjectRegistry& registry = Registry();
+    const ObjectAccessContext& access = Access();
+    HashSet<ObjectHandle> seen(allocator_);
+    bool limited = false;
+    bool commonBase = true;
+    for (const ObjectHandle object : targets.objects) {
+        auto added = seen.Add(object);
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        if (added.Value() == InsertOutcome::AlreadyPresent) {
+            continue;
+        }
+
+        if (targets_.Size() >= InspectorMaxTargets) {
+            limited = true;
+            break;
+        }
+
+        if (!document_->Contains(object)) {
+            Log::Warning(LogInspector,
+                         "The Inspector skipped an object its document does not hold");
+            continue;
+        }
+
+        auto type = registry.AcquireType(access, object);
+        if (!type) {
+            Log::Warning(LogInspector,
+                         "The Inspector skipped an object whose type could not be read ({Error})",
+                         ErrorCodeName(type.Error()));
+            continue;
+        }
+
+        if (auto pushed = targets_.TryPushBack(object); !pushed) {
+            return pushed;
+        }
+
+        // 기준 타입은 가장 깊은 공통 조상이다(UE SetBestBaseClass — 대상이 기준의 파생이 아니면
+        // 기준을 부모로 올린다).
+        if (!base_.IsValid()) {
+            if (commonBase) {
+                base_ = Move(type.Value());
+            }
+
+            continue;
+        }
+
+        while (!type.Value().IsA(base_.Id())) {
+            const TypeId parent = base_.Schema().baseType;
+            if (parent == TypeId{}) {
+                // 리플렉션 공통 조상이 없다(Object 직접 파생끼리) — 보일 필드가 없다.
+                base_.Reset();
+                commonBase = false;
+                break;
+            }
+
+            auto lease = registry.Types().Acquire(parent);
+            if (!lease) {
+                return Result<void>::Failure(lease.Error());
+            }
+
+            base_ = Move(lease.Value());
+        }
+    }
+
+    if (limited) {
+        Log::Warning(LogInspector, "The Inspector shows only the first {Count} selected objects",
+                     InspectorMaxTargets);
+    }
+
+    return Result<void>::Success();
+}
+
+void InspectorSource::ReadValues() noexcept {
+    readRevision_ = document_ != nullptr ? document_->Revision() : 0;
+    // 머리·모양 먼저: 원소 수나 Optional 모양이 지을 때와 다르면 표를 다시 지어야 한다(원소 행
+    // 읽기 실패는 알리지 않는다 — 다시 짓기가 고친다, 29장 ST6b3b 세부 3·ST6b3c 세부 3).
+    structureChanged_ = false;
+    for (InspectorNode& node : table_.nodes) {
+        if (node.kind == InspectorNodeKind::Container) {
+            ReadContainer(node);
+        } else if (node.kind == InspectorNodeKind::Optional ||
+                   node.kind == InspectorNodeKind::Instanced) {
+            ReadShapeNode(node);
+        }
+    }
+
+    FieldValue value(allocator_);
+    // 실패는 오류 하나로 묶어 알린다(첫 행과 행 수 — 대상 하나가 사라지면 모든 행이 실패한다).
+    const InspectorNode* firstFailed = nullptr;
+    ErrorCode firstError = ErrorCode::None;
+    uint32 failed = 0;
+    for (InspectorNode& node : table_.nodes) {
+        if (!IsValueNode(node)) {
+            continue;
+        }
+
+        auto read = ReadNode(node, value);
+        node.unreadable = !read;
+        node.undetermined = read && read.Value() == InspectorValueState::Multiple;
+        if (!read) {
+            ++failed;
+            if (firstFailed == nullptr) {
+                firstFailed = &node;
+                firstError = read.Error();
+            }
+        }
+    }
+
+    if (firstFailed != nullptr && !structureChanged_) {
+        WarnReadFailure(*firstFailed, firstError, failed);
+    }
+}
+
+Result<InspectorValueState> InspectorSource::ReadNode(const InspectorNode& node,
+                                                      FieldValue& out) const noexcept {
+    ObjectRegistry& registry = Registry();
+    const ObjectAccessContext& access = Access();
+    const PropertyPath path = table_.PathOf(node);
+    FieldValue first(out.GetAllocator());
+    FieldValue current(out.GetAllocator());
+    InspectorValueState state = InspectorValueState::Single;
+    for (usize index = 0; index < targets_.Size(); ++index) {
+        FieldValue& into = index == 0 ? first : current;
+        if (auto read = PathRead(registry, access, targets_[index], path, into); !read) {
+            return Result<InspectorValueState>::Failure(read.Error());
+        }
+
+        if (index != 0 && state == InspectorValueState::Single && !SameFieldValue(first, current)) {
+            state = InspectorValueState::Multiple;
+        }
+    }
+
+    out = Move(first);
+    return Result<InspectorValueState>::Success(state);
+}
+
+void InspectorSource::WarnReadFailure(const InspectorNode& node, ErrorCode error,
+                                      uint32 rows) noexcept {
+    // 같은 대상 목록에서 같은 첫 행·오류는 한 번만 알린다(다시 읽을 때마다 되풀이하지 않는다).
+    const uint64 mark = HashCombine(node.key, static_cast<uint64>(error));
+    auto added = warnedReads_.Add(mark);
+    if (added && added.Value() == InsertOutcome::AlreadyPresent) {
+        return;
+    }
+
+    Log::Warning(LogInspector,
+                 "The Inspector could not read {Count} rows of the selection, first {Field} "
+                 "({Error}); the rows are read-only",
+                 rows, node.persistId.View(), ErrorCodeName(error));
+}
+
+bool InspectorSource::HasBaseType() const noexcept {
+    return base_.IsValid();
+}
+
+TypeId InspectorSource::BaseType() const noexcept {
+    return base_.IsValid() ? base_.Id() : TypeId{};
+}
+
+uint64 InspectorSource::FindKey(StringView persistId) const noexcept {
+    for (const InspectorNode& node : table_.nodes) {
+        if (node.persistId.View() == persistId) {
+            return node.key;
+        }
+    }
+
+    return 0;
+}
+
+const FieldSchema* InspectorSource::FieldOf(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr ? node->field : nullptr;
+}
+
+Result<InspectorValueState> InspectorSource::ReadField(uint64 key, FieldValue& out) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr) {
+        return Result<InspectorValueState>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!IsValueNode(*node)) {
+        return Result<InspectorValueState>::Failure(ErrorCode::Unsupported);
+    }
+
+    return ReadNode(*node, out);
+}
+
+void InspectorSource::ReadOne(InspectorNode& node) noexcept {
+    FieldValue value(allocator_);
+    auto read = ReadNode(node, value);
+    node.unreadable = !read;
+    node.undetermined = read && read.Value() == InspectorValueState::Multiple;
+    if (!read) {
+        WarnReadFailure(node, read.Error(), 1);
+    }
+}
+
+bool InspectorSource::CanWrite(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    return node != nullptr && IsValueNode(*node) && commands_ != nullptr && !node->readOnly &&
+           !node->unreadable;
+}
+
+Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
+    InspectorNode* node = table_.Find(key);
+    if (node == nullptr) {
+        return Result<InspectorNode*>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!IsValueNode(*node)) {
+        return Result<InspectorNode*>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (commands_ == nullptr || node->readOnly || node->unreadable) {
+        return Result<InspectorNode*>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    return Result<InspectorNode*>::Success(node);
+}
+
+CommandHeader InspectorSource::Header(uint64 expectedRevision, uint64 transactionId) noexcept {
+    return CommandHeader{.requestId = ++requestId_,
+                         .document = document_->Id(),
+                         .expectedRevision = expectedRevision,
+                         .transactionId = transactionId,
+                         .origin = CommandOrigin::User};
+}
+
+Result<void> InspectorSource::EditTitle(const InspectorNode& node, String& out) const noexcept {
+    if (auto assigned = out.TryAssign(InspectorEditTitlePrefix); !assigned) {
+        return assigned;
+    }
+
+    // 원소 행은 컨테이너 이름이다("Edit Numbers" — 원소 이름은 번호뿐이다).
+    const InspectorNode* container = ContainerOf(node);
+    return out.TryAppend(container != nullptr ? container->displayName.View()
+                                              : node.displayName.View());
+}
+
+void InspectorSource::AfterCommand(const InspectorNode& node, const CommandResult& result,
+                                   StringView action) noexcept {
+    switch (result.status) {
+    case CommandStatus::Success:
+        break;
+    case CommandStatus::Conflict:
+        // 다른 쪽이 먼저 바꿨다 — 지금 값을 다시 읽어 보인다(29.4절 5).
+        Log::Warning(LogInspector,
+                     "The value of {Field} changed while editing; the Inspector shows the current "
+                     "value",
+                     node.persistId.View());
+        break;
+    case CommandStatus::Rejected:
+        Log::Warning(LogInspector, "The Inspector could not {Action} {Field} ({Issue}, {Error})",
+                     action, node.persistId.View(), CommandIssueName(result.issue),
+                     ErrorCodeName(result.error));
+        break;
+    case CommandStatus::Failed:
+        Log::Warning(LogInspector, "The Inspector failed to {Action} {Field} ({Error})", action,
+                     node.persistId.View(), ErrorCodeName(result.error));
+        break;
+    }
+
+    // 성공(훅이 다른 필드를 바꿨을 수 있다)·충돌·실패(일부만 쓰였을 수 있다) 모두 다시 읽는다.
+    if (result.status != CommandStatus::Rejected) {
+        ReadValues();
+    }
+}
+
+Result<CommandResult> InspectorSource::WriteField(uint64 key, const FieldValue& value) noexcept {
+    auto node = WritableNode(key);
+    if (!node) {
+        return Result<CommandResult>::Failure(node.Error());
+    }
+
+    if (dragKey_ != 0) {
+        return Result<CommandResult>::Failure(ErrorCode::Busy);
+    }
+
+    // 모든 대상이 이미 그 값이면 명령을 부르지 않는다(UE도 값이 바뀔 때만 Transaction을 연다 —
+    // 초점을 잃을 때마다 빈 undo가 쌓이지 않는다).
+    if (!node.Value()->undetermined) {
+        FieldValue current(allocator_);
+        auto read = ReadNode(*node.Value(), current);
+        if (read && read.Value() == InspectorValueState::Single && SameFieldValue(current, value)) {
+            return Result<CommandResult>::Success(
+                CommandResult{.status = CommandStatus::Success, .revision = readRevision_});
+        }
+    }
+
+    String title(allocator_);
+    if (auto titled = EditTitle(*node.Value(), title); !titled) {
+        return Result<CommandResult>::Failure(titled.Error());
+    }
+
+    const CommandResult result =
+        commands_->SetProperty(Header(readRevision_, 0), targets_.View(),
+                               table_.PathOf(*node.Value()), value, nullptr, title.View());
+    AfterCommand(*node.Value(), result, "edit");
+    return Result<CommandResult>::Success(result);
+}
+
+Result<CommandResult> InspectorSource::BeginDrag(uint64 key) noexcept {
+    auto node = WritableNode(key);
+    if (!node) {
+        return Result<CommandResult>::Failure(node.Error());
+    }
+
+    if (dragKey_ != 0) {
+        return Result<CommandResult>::Failure(ErrorCode::Busy);
+    }
+
+    String title(allocator_);
+    if (auto titled = EditTitle(*node.Value(), title); !titled) {
+        return Result<CommandResult>::Failure(titled.Error());
+    }
+
+    const CommandResult result = commands_->BeginInteractive(
+        Header(readRevision_, 0), targets_.View(), table_.PathOf(*node.Value()), title.View());
+    if (result.IsSuccess()) {
+        dragKey_ = key;
+        dragTransaction_ = result.transactionId;
+    } else {
+        AfterCommand(*node.Value(), result, "start dragging");
+    }
+
+    return Result<CommandResult>::Success(result);
+}
+
+Result<CommandResult> InspectorSource::StepDrag(uint64 key, const FieldValue& value,
+                                                bool commit) noexcept {
+    if (key == 0 || dragKey_ != key) {
+        return Result<CommandResult>::Failure(ErrorCode::WrongContext);
+    }
+
+    // 끌기는 시작 때 검증을 마쳤다 — 행이 사라졌어도(다시 짓기) 명령 끌기는 끝내야 한다.
+    InspectorNode* node = table_.Find(key);
+    const CommandHeader header = Header(AnyRevision, dragTransaction_);
+    const CommandResult result = commit ? commands_->CommitInteractive(header, value)
+                                        : commands_->UpdateInteractive(header, value);
+    // Commit이 끝났으면 끌기를 지운다(Rejected·Failed면 끌기가 남는다 — EditCommands 규칙).
+    if (commit && result.IsSuccess()) {
+        dragKey_ = 0;
+        dragTransaction_ = 0;
+    }
+
+    if (node == nullptr) {
+        return Result<CommandResult>::Success(result);
+    }
+
+    if (!result.IsSuccess()) {
+        AfterCommand(*node, result, commit ? "finish dragging" : "drag");
+    } else if (commit) {
+        ReadValues();
+    } else {
+        ReadOne(*node);
+    }
+
+    return Result<CommandResult>::Success(result);
+}
+
+Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
+    if (key == 0 || dragKey_ != key) {
+        return Result<CommandResult>::Failure(ErrorCode::WrongContext);
+    }
+
+    const CommandResult result =
+        commands_->CancelInteractive(Header(AnyRevision, dragTransaction_));
+    if (result.IsSuccess()) {
+        dragKey_ = 0;
+        dragTransaction_ = 0;
+        ReadValues();
+    } else if (InspectorNode* node = table_.Find(key); node != nullptr) {
+        AfterCommand(*node, result, "cancel dragging");
+    }
+
+    return Result<CommandResult>::Success(result);
+}
+
+uint64 InspectorSource::MemberKey(uint64 key, StringView member) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || !HasMemberNodes(*node)) {
+        return 0;
+    }
+
+    for (const uint32 child : node->children) {
+        if (table_.nodes[child].internalName == member) {
+            return table_.nodes[child].key;
+        }
+    }
+
+    return 0;
+}
+
+Result<CommandResult>
+InspectorSource::WriteMembers(uint64 key, Span<const InspectorMemberValue> values) noexcept {
+    const InspectorNode* parent = table_.Find(key);
+    if (parent == nullptr) {
+        return Result<CommandResult>::Failure(ErrorCode::NotFound);
+    }
+
+    if (!HasMemberNodes(*parent)) {
+        return Result<CommandResult>::Failure(ErrorCode::Unsupported);
+    }
+
+    if (commands_ == nullptr || parent->readOnly) {
+        return Result<CommandResult>::Failure(ErrorCode::PermissionDenied);
+    }
+
+    if (dragKey_ != 0) {
+        return Result<CommandResult>::Failure(ErrorCode::Busy);
+    }
+
+    // 명령 전에 멤버 행을 모두 검증하고, 모든 대상이 이미 그 값인 멤버는 뺀다(WriteField와 같다).
+    // 명령은 표를 다시 짓지 않으므로(다시 짓기는 대상 바꿈·지워진 대상 빼기뿐) 마디 주소는 이 호출
+    // 동안 유효하다.
+    Array<const InspectorNode*> members(allocator_);
+    Array<const FieldValue*> changed(allocator_);
+    FieldValue current(allocator_);
+    for (const InspectorMemberValue& entry : values) {
+        if (entry.value == nullptr) {
+            return Result<CommandResult>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const uint64 memberKey = MemberKey(key, entry.member);
+        if (memberKey == 0) {
+            return Result<CommandResult>::Failure(ErrorCode::NotFound);
+        }
+
+        auto member = WritableNode(memberKey);
+        if (!member) {
+            return Result<CommandResult>::Failure(member.Error());
+        }
+
+        if (!member.Value()->undetermined) {
+            auto read = ReadNode(*member.Value(), current);
+            if (read && read.Value() == InspectorValueState::Single &&
+                SameFieldValue(current, *entry.value)) {
+                continue;
+            }
+        }
+
+        if (auto kept = members.TryPushBack(member.Value()); !kept) {
+            return Result<CommandResult>::Failure(kept.Error());
+        }
+
+        if (auto kept = changed.TryPushBack(entry.value); !kept) {
+            return Result<CommandResult>::Failure(kept.Error());
+        }
+    }
+
+    if (members.IsEmpty()) {
+        return Result<CommandResult>::Success(
+            CommandResult{.status = CommandStatus::Success, .revision = readRevision_});
+    }
+
+    String title(allocator_);
+    if (auto titled = EditTitle(*parent, title); !titled) {
+        return Result<CommandResult>::Failure(titled.Error());
+    }
+
+    const CommandResult begun = commands_->BeginTransaction(Header(readRevision_, 0), title.View());
+    if (!begun.IsSuccess()) {
+        AfterCommand(*parent, begun, "edit");
+        return Result<CommandResult>::Success(begun);
+    }
+
+    const uint64 transaction = begun.transactionId;
+    uint64 revision = begun.revision;
+    for (usize index = 0; index < members.Size(); ++index) {
+        const CommandResult written = commands_->SetProperty(
+            Header(revision, transaction), targets_.View(), table_.PathOf(*members[index]),
+            *changed[index], nullptr, title.View());
+        if (!written.IsSuccess()) {
+            CancelMembers(*parent, transaction);
+            AfterCommand(*members[index], written, "edit");
+            return Result<CommandResult>::Success(written);
+        }
+
+        revision = written.revision;
+    }
+
+    const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, transaction));
+    if (!ended.IsSuccess()) {
+        CancelMembers(*parent, transaction);
+    }
+
+    AfterCommand(*parent, ended, "edit");
+    return Result<CommandResult>::Success(ended);
+}
+
+void InspectorSource::CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept {
+    const CommandResult cancelled =
+        commands_->CancelTransaction(Header(AnyRevision, transactionId));
+    if (!cancelled.IsSuccess()) {
+        // 다른 쪽 Transaction 안에 중첩된 범위는 취소할 수 없다 — 범위만 닫는다(쓴 멤버는 그
+        // Transaction에 남는다).
+        Log::Warning(LogInspector,
+                     "The Inspector could not cancel the partial edit of {Field} ({Status}, "
+                     "{Issue}, {Error}); the written members stay in the open transaction",
+                     node.persistId.View(), CommandStatusName(cancelled.status),
+                     CommandIssueName(cancelled.issue), ErrorCodeName(cancelled.error));
+        const CommandResult ended = commands_->EndTransaction(Header(AnyRevision, transactionId));
+        if (!ended.IsSuccess()) {
+            Log::Warning(LogInspector,
+                         "The Inspector could not close the edit range of {Field} ({Status}, "
+                         "{Issue}, {Error})",
+                         node.persistId.View(), CommandStatusName(ended.status),
+                         CommandIssueName(ended.issue), ErrorCodeName(ended.error));
+        }
+    }
+
+    // 취소가 앞서 쓴 멤버를 되돌렸다 — 지금 값을 다시 읽는다.
+    ReadValues();
+}
+
+void InspectorSource::AbandonDrag() noexcept {
+    if (dragKey_ == 0) {
+        return;
+    }
+
+    const CommandResult result =
+        commands_->CancelInteractive(Header(AnyRevision, dragTransaction_));
+    if (result.IsSuccess()) {
+        Log::Warning(LogInspector, "The Inspector canceled an unfinished drag");
+    } else {
+        Log::Warning(LogInspector,
+                     "The Inspector could not cancel an unfinished drag ({Status}, "
+                     "{Issue}, {Error})",
+                     CommandStatusName(result.status), CommandIssueName(result.issue),
+                     ErrorCodeName(result.error));
+    }
+
+    dragKey_ = 0;
+    dragTransaction_ = 0;
+}
+
+uint32 InspectorSource::RootCount() const noexcept {
+    return static_cast<uint32>(table_.roots.Size());
+}
+
+uint64 InspectorSource::RootKey(uint32 index) const noexcept {
+    return index < table_.roots.Size() ? table_.nodes[table_.roots[index]].key : 0;
+}
+
+uint32 InspectorSource::ChildCount(uint64 parent) const noexcept {
+    const InspectorNode* node = table_.Find(parent);
+    return node != nullptr ? static_cast<uint32>(node->children.Size()) : 0;
+}
+
+uint64 InspectorSource::ChildKey(uint64 parent, uint32 index) const noexcept {
+    const InspectorNode* node = table_.Find(parent);
+    if (node == nullptr || index >= node->children.Size()) {
+        return 0;
+    }
+
+    return table_.nodes[node->children[index]].key;
+}
+
+bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr) {
+        return false;
+    }
+
+    out = ui::PropertyGridItem{};
+    out.key = node->key;
+    out.persistId = node->persistId.View();
+    switch (node->kind) {
+    case InspectorNodeKind::Category:
+        out.kind = ui::PropertyGridItemKind::Category;
+        break;
+    case InspectorNodeKind::Group:
+        out.kind = ui::PropertyGridItemKind::Group;
+        break;
+    case InspectorNodeKind::Value:
+    case InspectorNodeKind::Struct:
+    case InspectorNodeKind::Key:
+    case InspectorNodeKind::Optional:
+    case InspectorNodeKind::Instanced:
+        out.kind = node->element != InspectorNoElement ? ui::PropertyGridItemKind::ArrayElement
+                                                       : ui::PropertyGridItemKind::Property;
+        out.arrayIndex = node->element != InspectorNoElement ? node->element : 0;
+        out.containerKind = GridContainerKind(node->field);
+        break;
+    case InspectorNodeKind::Container:
+        out.kind = ui::PropertyGridItemKind::ArrayHeader;
+        out.containerKind = GridContainerKind(node->field);
+        out.arrayCount = node->count;
+        break;
+    case InspectorNodeKind::More:
+        out.kind = ui::PropertyGridItemKind::Property;
+        break;
+    }
+
+    // 정적 배열은 원소 수를 바꾸지 않는다(머리 단추·원소 메뉴 없음 — UiToolkit 35.14).
+    out.fixedCount = node->field != nullptr && node->field->value.kind == ValueKind::StaticArray;
+
+    out.advanced = node->advanced;
+    out.displayName = node->displayName.View();
+    out.internalName = node->internalName;
+    out.toolTip = node->toolTip;
+    out.undetermined = node->undetermined;
+    // 읽지 못한 대상이 있는 행과 편집 명령이 없는 원본의 행은 읽기 전용이다(29.4절 3). Set 원소
+    // 값 칸은 키 글자뿐이라(키 바꾸기는 29.7절 후속) 원소 메뉴(Delete)만 이 상태를 따른다.
+    out.readOnly = node->readOnly || node->unreadable || commands_ == nullptr;
+    return true;
+}
+
+Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::PropertyGridItem& item,
+                                                                 Allocator& allocator) noexcept {
+    if (editors_ == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    const InspectorNode* node = table_.Find(item.key);
+    if (node == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    if (node->kind == InspectorNodeKind::Category || node->kind == InspectorNodeKind::Group ||
+        node->kind == InspectorNodeKind::Container) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 남은 원소 수 행은 이름만이다("{Count} more elements").
+    if (node->kind == InspectorNodeKind::More) {
+        return EmptyValue(allocator);
+    }
+
+    // Set 원소 값 칸은 키 글자다(29장 ST6b3b 세부 4 — 키가 바뀌면 표를 다시 지으므로 다시 보이기가
+    // 없다).
+    if (node->kind == InspectorNodeKind::Key) {
+        auto label = ui::MakePlainLabel(allocator, ui_.shaper,
+                                        Text::FromValue(node->keyText.View()), ui_.fontSize);
+        if (!label) {
+            return Result<SharedPtr<ui::Element>>::Failure(label.Error());
+        }
+
+        label.Value()->SetColor(ui::ColorRef::FromTheme(ui::ThemeSlot::Foreground));
+        return Result<SharedPtr<ui::Element>>::Success(label.Value());
+    }
+
+    const FieldHandle handle(*this, item.key);
+    const InspectorValueArgs args{
+        .handle = handle, .item = item, .allocator = allocator, .ui = ui_};
+    const InspectorValueFactory factory = editors_->Find(node->value);
+
+    // Optional 칸은 모양이 원본 몫이라 여기서 짓는다(안쪽 칸만 등록부 공장 — 29장 ST6b3c 세부 3).
+    if (node->kind == InspectorNodeKind::Optional) {
+        auto cell = MakeOptionalValue(args, node->shape, factory);
+        if (!cell) {
+            return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+        }
+
+        return KeepCell(item.key, Move(cell.Value()));
+    }
+
+    if (factory == nullptr) {
+        if (node->kind == InspectorNodeKind::Struct) {
+            return EmptyValue(allocator);
+        }
+
+        // 공장이 없는 종류는 빈 칸으로 두고 종류마다 한 번 알린다(참조는 ST6b3d).
+        const auto kind = static_cast<uint32>(node->value.kind);
+        auto added = warnedKinds_.Add(kind);
+        if (added && added.Value() == InsertOutcome::Inserted) {
+            Log::Warning(LogInspector,
+                         "The Inspector has no value editor for {Field} (value kind {Kind}); the "
+                         "row shows no value",
+                         node->persistId.View(), kind);
+        }
+
+        return EmptyValue(allocator);
+    }
+
+    auto cell = factory(args);
+    if (!cell) {
+        return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+    }
+
+    return KeepCell(item.key, Move(cell.Value()));
+}
+
+Result<SharedPtr<ui::Element>> InspectorSource::KeepCell(uint64 key,
+                                                         InspectorValueCell&& cell) noexcept {
+    // 다시 보일 칸을 기억한다(같은 행의 앞 칸은 격자가 버렸다 — 새 칸으로 바꾼다).
+    if (cell.element && cell.sync.IsBound()) {
+        LiveCell live{.key = key, .element = cell.element, .sync = Move(cell.sync)};
+        LiveCell* same = nullptr;
+        for (LiveCell& existing : cells_) {
+            if (existing.key == key) {
+                same = &existing;
+                break;
+            }
+        }
+
+        if (same != nullptr) {
+            *same = Move(live);
+        } else if (auto kept = cells_.TryPushBack(Move(live)); !kept) {
+            return Result<SharedPtr<ui::Element>>::Failure(kept.Error());
+        }
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(Move(cell.element));
+}
+
+usize InspectorSource::LiveCellCount() const noexcept {
+    usize live = 0;
+    for (const LiveCell& cell : cells_) {
+        if (cell.element.Lock()) {
+            ++live;
+        }
+    }
+
+    return live;
+}
+
+void InspectorSource::SyncCells(const ui::Element* focus) noexcept {
+    const InspectorNode* firstFailed = nullptr;
+    ErrorCode firstError = ErrorCode::None;
+    uint32 failed = 0;
+    for (usize index = cells_.Size(); index > 0; --index) {
+        LiveCell& cell = cells_[index - 1];
+        const SharedPtr<ui::Element> element = cell.element.Lock();
+        const InspectorNode* node = table_.Find(cell.key);
+        if (!element || node == nullptr) {
+            // 범위 안 번호라 실패하지 않는다.
+            (void)cells_.TryRemoveAt(index - 1);
+            continue;
+        }
+
+        if (cell.key == dragKey_) {
+            continue;
+        }
+
+        bool focused = false;
+        for (const ui::Element* at = focus; at != nullptr && !focused; at = at->Parent()) {
+            focused = at == element.Get();
+        }
+
+        if (focused) {
+            continue;
+        }
+
+        ui::PropertyGridItem item;
+        if (!Describe(cell.key, item)) {
+            continue;
+        }
+
+        const FieldHandle handle(*this, cell.key);
+        auto synced = cell.sync.Execute(
+            *element,
+            InspectorValueArgs{.handle = handle, .item = item, .allocator = allocator_, .ui = ui_});
+        if (!synced) {
+            ++failed;
+            if (firstFailed == nullptr) {
+                firstFailed = node;
+                firstError = synced.Error();
+            }
+        }
+    }
+
+    if (firstFailed != nullptr) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not show the new values of {Count} rows, first {Field} "
+                     "({Error}); those rows keep the old values",
+                     failed, firstFailed->persistId.View(), ErrorCodeName(firstError));
+    }
+}
+
+void InspectorSource::SetValueEditors(const InspectorValueEditors* editors,
+                                      InspectorUiContext context) noexcept {
+    editors_ = editors;
+    ui_ = Move(context);
+}
+
+Result<TypeLease> InspectorSource::AcquireEnum(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->field == nullptr) {
+        return Result<TypeLease>::Failure(ErrorCode::NotFound);
+    }
+
+    if (node->value.kind != ValueKind::Enum) {
+        return Result<TypeLease>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Registry().Types().AcquireValueType(node->value.type, TypeKind::Enum);
+}
+
+Result<Name> InspectorSource::MakeName(uint64 key, StringView text) const noexcept {
+    if (table_.Find(key) == nullptr) {
+        return Result<Name>::Failure(ErrorCode::NotFound);
+    }
+
+    NamePool* names = Registry().Names();
+    if (names == nullptr) {
+        return Result<Name>::Failure(ErrorCode::Unsupported);
+    }
+
+    return names->TryIntern(text);
+}
+
+Result<void> InspectorSource::NameText(uint64 key, Name name, String& out) const noexcept {
+    if (table_.Find(key) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    NamePool* names = Registry().Names();
+    if (names == nullptr) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    auto lease = names->Acquire(name);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    return out.TryAssign(lease.Value().View());
+}
+
+} // namespace rocks::editor

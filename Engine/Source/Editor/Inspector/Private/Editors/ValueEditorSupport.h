@@ -1,0 +1,77 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Optional.h>
+#include <Core/Text/String.h>
+#include <Inspector/FieldHandle.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Numeric/NumericKind.h>
+
+namespace rocks::editor {
+
+// 대상마다 값이 다를 때 값 칸에 보이는 문구다(UE PropertyEditorConstants::DefaultUndeterminedText).
+inline constexpr TextLiteral InspectorMultipleValuesText =
+    Loc("Inspector.MultipleValues", "Multiple Values");
+
+// 값 칸 공장들이 함께 쓰는 변환·제출이다(Docs/Design/RocksStrata 29.4절 4). 헤드리스 시험이 위젯
+// 없이 이것을 본다.
+
+// 숫자 칸으로 보이는 값 종류인지다(정수 8종·실수 2종).
+bool IsNumericValueKind(ValueKind kind) noexcept;
+
+// 값 종류의 숫자 칸 형식이다(숫자 종류가 아니면 Double).
+ui::NumericKind NumericKindOf(ValueKind kind) noexcept;
+
+// value(숫자 종류)의 수다. 숫자 종류가 아니면 빈 값이다.
+Optional<double> FieldNumber(const FieldValue& value) noexcept;
+
+// number를 kind 값으로 out에 둔다(형식으로 반올림·범위 자르기 — RoundToNumericKind). 오류:
+// 유한하지 않은 수 InvalidArgument, 숫자 종류가 아님 TypeMismatch.
+Result<void> NumberToField(ValueKind kind, double number, FieldValue& out) noexcept;
+
+// enum 콤보 선택지다: 숨김이 아닌 열거자의 표시 이름(표시 이름이 없으면 도구 이름의 기본 표시
+// 이름)과 값, 선언 순서.
+struct InspectorEnumOptions {
+    explicit InspectorEnumOptions(Allocator& allocator) noexcept
+        : labels(allocator), views(allocator), values(allocator) {
+    }
+
+    Array<String> labels;
+    Array<StringView> views;
+    Array<int64> values;
+
+    // value의 선택지 번호다(없으면 -1).
+    int32 IndexOf(int64 value) const noexcept;
+};
+
+// schema의 선택지를 out에 채운다. 오류: 할당 실패.
+Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept;
+
+// handle 호출 오류를 Warning 한 줄로 알린다(action은 "edit"·"drag" 같은 동사 — 필드 이름과 오류).
+void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept;
+
+// parent(struct 행)의 멤버 member 값을 숫자로 읽는다. 대상마다 다르거나 읽지 못하거나 숫자 멤버가
+// 아니면 빈 값이다(값 칸은 그 성분을 "Multiple Values"로 보인다).
+Optional<double> ReadMemberNumber(const FieldHandle& parent, StringView member,
+                                  Allocator& allocator) noexcept;
+
+// handle에 value를 쓴다(Set). handle 오류(읽기 전용·없는 행 등)는 Warning이다 — 명령 결과는
+// 원본이 이미 알렸다.
+void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept;
+
+// 숫자 칸 끌기 상태다(행 콜백들이 함께 쥔다 — SharedPtr). 끌기 시작 값과 같은 값으로 끝나면
+// 기록을 남기지 않고 취소한다(SpinBox의 Esc 취소도 시작 값으로 끝난다).
+struct InspectorNumericEdit {
+    FieldHandle handle;
+    ValueKind kind = ValueKind::Opaque;
+    double start = 0;
+    // 콜백의 임시 값 allocator다(행 allocator — 행이 콜백보다 오래 산다).
+    Allocator* allocator = nullptr;
+
+    // 숫자 칸 사건들이다(NumericEntryBox 콜백이 부른다).
+    void BeginDrag() noexcept;
+    void Changed(double number) noexcept;
+    void Committed(double number) noexcept;
+};
+
+} // namespace rocks::editor

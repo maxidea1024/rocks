@@ -18,6 +18,7 @@
 #include <RenderBase/UtilityShaderTypes.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/HeightFog.h>
 #include <Renderer/MaterialVertexLayout.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
@@ -373,8 +374,9 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
-      aoRandom_(allocator), preintegratedGf_(allocator), scenes_(allocator), pipelines_(allocator),
-      meshStates_(allocator), materials_(allocator), retiringMaterials_(allocator) {
+      aoRandom_(allocator), preintegratedGf_(allocator), subsurfaceAtlas_(allocator),
+      scenes_(allocator), pipelines_(allocator), meshStates_(allocator), materials_(allocator),
+      retiringMaterials_(allocator) {
 }
 
 RendererGpu::~RendererGpu() = default;
@@ -476,6 +478,18 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         }
     }
 
+    // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b): Deferred와 같이 쿠킹된다. 없으면(NotFound — 옛
+    // 쿠킹) 재합성이 필요한 view를 만날 때 Error 한 번이다.
+    SubsurfaceRecombineShaders recombine;
+    bool recombineOpen = false;
+    if (deferredOpen) {
+        if (auto opened = OpenSubsurfaceRecombine(*allocator_, shaders, recombine); opened) {
+            recombineOpen = true;
+        } else if (opened.Error() != ErrorCode::NotFound) {
+            return opened;
+        }
+    }
+
     if (aoRandom_.IsEmpty()) {
         if (auto sized =
                 aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
@@ -535,6 +549,9 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     ambientOcclusion_ = Move(ambientOcclusion);
     ambientOcclusionOpen_ = ambientOcclusionOpen;
     ambientOcclusionMissingReported_ = false;
+    subsurfaceRecombine_ = Move(recombine);
+    subsurfaceRecombineOpen_ = recombineOpen;
+    subsurfaceRecombineMissingReported_ = false;
     platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
     ambientOcclusionDisabledReported_ = false;
     ambientOcclusionForwardPrepassReported_ = false;
@@ -697,6 +714,19 @@ void RendererGpu::ReleaseScene(graphics::Device& device, SceneBuffers& scene,
     scene.skyCube = RenderHandle{};
     scene.skyIrradiance = RenderHandle{};
     scene.skyCubeSize = 0;
+    // subsurface profile atlas(32.6.10절 RS9b1b2b)다.
+    if (!scene.subsurfaceAtlas.IsNull()) {
+        if (auto pushed = retired.TryPushBack(scene.subsurfaceAtlas); !pushed) {
+            Log::Error(LogRenderer,
+                       "Subsurface profile atlas handle {Index} could not be handed back for "
+                       "retire: {Error}",
+                       scene.subsurfaceAtlas.slot.index, ErrorCodeName(pushed.Error()));
+        }
+    }
+
+    scene.subsurfaceAtlas = RenderHandle{};
+    scene.subsurfaceAtlasHeight = 0;
+    scene.subsurfaceAtlasRevision = 0;
     // 반사 capture cube array(30.3절 RS7b2)다.
     if (!scene.reflectionArray.IsNull()) {
         if (auto pushed = retired.TryPushBack(scene.reflectionArray); !pushed) {
@@ -1057,11 +1087,15 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     deferredLightingOpen_ = false;
     ambientOcclusion_ = AmbientOcclusionShaders{};
     ambientOcclusionOpen_ = false;
+    subsurfaceRecombine_ = SubsurfaceRecombineShaders{};
+    subsurfaceRecombineOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
     preintegratedGf_.Clear();
     preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
+    // atlas 형식도 장치 능력이다. 값은 형식(인코딩)이 바뀌면 다음 Update가 모두 다시 만든다.
+    subsurfaceAtlasFormat_ = graphics::PixelFormat::Unknown;
     post_ = PostChainShaders{};
     distortion_ = DistortionShaders{};
     shaders_ = nullptr;
@@ -1711,6 +1745,8 @@ RendererGpu::MaterialGpu* RendererGpu::PrepareMaterial(graphics::Device& device,
         return nullptr;
     };
 
+    // view shading model mask(32.6.13절 RS9b2b)가 읽는다.
+    entry->shadingModels = found->traits.shadingModels;
     // ClearCoat 아래 법선 설정이 렌더러와 다르면 그리지 않는다(32.4절 RS9a2 — 예: /Engine ClearCoat
     // 머티리얼은 늘 끔으로 쿠킹된다).
     if (ClearCoatBottomNormalMismatch(found->traits, desc_.clearCoatBottomNormal)) {
@@ -2148,7 +2184,7 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
             }
 
             const ViewConstants noView{};
-            const HeightFogConstants noFog{};
+            const HeightFogConstants noFog = NoHeightFogConstants();
             const SkyAtmosphereConstants noAtmosphere{};
             if (auto set = buffers.skyCaptureView->SetStruct(noView); !set) {
                 return set;
@@ -2884,12 +2920,19 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
             if (!recorded) {
                 if (!material->recordFailureReported) {
+                    // 장치가 셰이더·파이프라인을 거부하면(DependencyFailed) 그 이유(GLSL
+                    // 컴파일·링크 로그 등)는 장치 LastError에만 있다.
+                    const StringView deviceReason =
+                        !pipeline && pipeline.Error() == ErrorCode::DependencyFailed
+                            ? device.LastError()
+                            : StringView();
                     Log::Error(LogRenderer,
                                "Render material {Index}:{Generation} draw could not be recorded "
-                               "(mesh {Mesh}, {Step}: {Error}{Link}); its draws are skipped",
+                               "(mesh {Mesh}, {Step}: {Error}{Link}; device: {Device}); its draws "
+                               "are skipped",
                                batch.material.slot.index, batch.material.slot.generation,
                                batch.mesh.slot.index, failedStep, ErrorCodeName(failedError),
-                               cache.LastLinkFailure());
+                               cache.LastLinkFailure(), deviceReason);
                     material->recordFailureReported = true;
                 }
 
@@ -3146,6 +3189,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
     SkyLightGraphResources sky;
     if (auto prepared = PrepareSkyLight(device, handles, graph, cache, scene, buffers, retired,
                                         skySceneLuts, skySceneLutsReady, sky);
+        !prepared) {
+        return prepared;
+    }
+
+    // subsurface profile atlas(32.6.10절 RS9b1b2b — 직접광 pass가 읽는다, 32.6.13절 RS9b2a)다.
+    GraphTexture subsurfaceAtlas{};
+    if (auto prepared = PrepareSubsurfaceProfileAtlas(device, handles, graph, buffers, retired,
+                                                      subsurfaceAtlas);
         !prepared) {
         return prepared;
     }
@@ -4101,6 +4152,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             GraphPassAccesses baseAccesses(graph);
             // GBuffer D는 이 view의 GBuffer PS 가운데 D를 쓰는 것이 있을 때만 붙인다(32.3절 RS9a1).
             const bool gbufferD = deferred && ViewNeedsGBufferD(device, view.baseBatches.View());
+            // view shading model mask(32.6.13절 RS9b2b — 재합성 pass 요구)다.
+            output.shadingModelMask =
+                deferred ? ViewShadingModelMask(device, view.baseBatches.View()) : 0u;
             auto baseDraws = recordMaterialDraws(MeshPass::BasePass, view.baseBatches.View(),
                                                  baseAccesses, deferred, gbufferD);
             if (!baseDraws) {
@@ -4189,10 +4243,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             baseParameters->forwardLight.reflectionCubeArray.sampler =
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
+            baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             baseAccesses.Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
-                .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics);
+                .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
+                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
             if (!deferred) {
                 // DBuffer(30.5절 RS7d3 — decal에 응답하는 머티리얼만 읽는다)다.
                 baseParameters->dbufferA.texture = dbuffer[0];
@@ -4476,6 +4532,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.skyIrradiance = sky.irradiance;
             lighting.preintegratedGf = sky.preintegratedGf;
             lighting.reflectionCubeArray = reflectionArray;
+            lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
             lighting.viewRectMin = view.view.viewRectMin;
             lighting.renderSize = view.view.renderSize;
             lighting.bindings = &bindings;
@@ -4483,6 +4540,39 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     AddDeferredLightingPass(graph, cache, *shaders_, deferredLighting_, lighting);
                 !added) {
                 return added;
+            }
+
+            // SubsurfaceProfile 재합성(32.6.13절 RS9b2b — UE AddSubsurfacePass의 Bypass): 산란 켬
+            // view의 mask에 profile 모델이 있으면 조명 pass 바로 뒤(sky atmosphere·height fog
+            // 앞)다. 셰이더가 없으면 base color 1 조명이 그대로 남으므로 Error 한 번이다.
+            const uint32 profileModel = 1u << static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+            if (view.view.subsurfaceScattering && (output.shadingModelMask & profileModel) != 0) {
+                if (!subsurfaceRecombineOpen_) {
+                    if (!subsurfaceRecombineMissingReported_) {
+                        subsurfaceRecombineMissingReported_ = true;
+                        Log::Error(LogRenderer,
+                                   "Renderer subsurface scattering needs "
+                                   "SubsurfaceRecombinePixel in the engine shader set; "
+                                   "SubsurfaceProfile pixels stay lit with base color 1");
+                    }
+                } else {
+                    SubsurfaceRecombineInputs recombine;
+                    recombine.sceneColor = output.sceneColor;
+                    recombine.gbufferB = output.gbufferB;
+                    recombine.gbufferC = output.gbufferC;
+                    recombine.extent = IntVec2(static_cast<int32>(depthDesc.width),
+                                               static_cast<int32>(depthDesc.height));
+                    recombine.viewRectMin = view.view.viewRectMin;
+                    recombine.renderSize = view.view.renderSize;
+                    auto recombined = AddSubsurfaceRecombinePass(graph, cache, *shaders_,
+                                                                 subsurfaceRecombine_, recombine);
+                    if (!recombined) {
+                        return Result<void>::Failure(recombined.Error());
+                    }
+
+                    output.sceneColorBeforeSubsurface = output.sceneColor;
+                    output.sceneColor = recombined.Value();
+                }
             }
         }
 
@@ -4569,8 +4659,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             skyAerialPerspective = empty.Value();
         }
 
-        // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는 0 상수)이다. 투명
-        // pass용으로 SkyAtmosphere도 묶는다.
+        // Fog 상수 묶음(28.2절 — 안개 pass와 투명 pass가 쓴다, 안개 없는 view는
+        // NoHeightFogConstants)이다. 투명 pass용으로 SkyAtmosphere도 묶는다.
         SharedConstantBindings* fogBindings = nullptr;
         if (drawMaterials && (view.fog || translucentDraws)) {
             auto fogBlock = FogConstantBlock(buffers, viewIndex);
@@ -4639,6 +4729,7 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
+            translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             GraphColorTarget translucentColor;
             translucentColor.texture = output.sceneColor;
@@ -4660,7 +4751,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
-                .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics);
+                .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
+                .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord translucentRecord = record;
             translucentRecord.bindings = *fogBindings;
             translucentRecord.parameters = translucentParameters;

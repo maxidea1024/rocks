@@ -1331,6 +1331,16 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "LostBulk";
     case AssetDiagnosticCode::StaleAutosave:
         return "StaleAutosave";
+    case AssetDiagnosticCode::PrefabCycle:
+        return "PrefabCycle";
+    case AssetDiagnosticCode::PrefabDepthExceeded:
+        return "PrefabDepthExceeded";
+    case AssetDiagnosticCode::PrefabMissingBase:
+        return "PrefabMissingBase";
+    case AssetDiagnosticCode::PrefabMissingNested:
+        return "PrefabMissingNested";
+    case AssetDiagnosticCode::PrefabCrossReferenceLimit:
+        return "PrefabCrossReferenceLimit";
     }
 
     return "Unknown";

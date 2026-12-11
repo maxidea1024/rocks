@@ -146,6 +146,17 @@ public:
     // opacity· shape.opacity가 [0, 1] 밖이거나, 크기가 유한하지 않거나, 멤버의 rect·space가
     // 유효하지 않으면 InvalidArgument이고 목록은 그대로다.
     //
+    // shape.fieldImage가 있으면 그 벡터 이미지 덮임의 거리장이 모양이다(43.8절 4). 화소 크기는
+    // rect 크기 x 공간 render 두 열 길이(반올림, 1..MaxVectorImagePixels - 2 x spread)이고 spread는
+    // 턱 폭·띠 폭·합칠 거리에서 정한다. 반경이 0이 아니면 InvalidArgument, resolver가 없거나
+    // 거리장을 만들지 않으면 Unsupported, 모르는 키는 NotFound, 풀기 실패는 그 오류이고 목록은
+    // 그대로다.
+    //
+    // shape.fieldTexture가 있으면 그 쿠킹 거리장 텍스처의 안쪽(여백 spread를 뺀 contentSize)을
+    // rect에 이은 것이 모양이다(43.8절 16 — resolver를 부르지 않는다). 반경이 0이 아니거나,
+    // contentSize·spread가 0 이하·유한하지 않으면 InvalidArgument다. fieldImage와 함께 주면
+    // InvalidArgument다(출처는 하나).
+    //
     // 사용 예:
     //   GlassPaint glass;
     //   glass.shape.cornerRadius = {16, 16, 16, 16};
@@ -247,6 +258,9 @@ private:
     // glassOpacity 1). 유리 값의 opacity에는 glassOpacity를 곱한다.
     Result<void> AppendBoxesWithPools(Span<const PaintBox> boxes, const PaintRecordPools& pools,
                                       float glassOpacity) noexcept;
+    // 거리장 모양(paint.shape.fieldImage)의 거리장 자리를 푼다(43.8절 4). paint의 rect·space는
+    // 채운 값이다.
+    Result<GlassShapeField> ResolveGlassField(const GlassPaint& paint) noexcept;
     // 선·삼각형 기록 하나를 점 풀과 함께 넣는다.
     Result<void> AddPointRecord(const Geometry& geometry, Span<const Vec2> points,
                                 Span<const LinearColor> colors, PaintBox&& record) noexcept;

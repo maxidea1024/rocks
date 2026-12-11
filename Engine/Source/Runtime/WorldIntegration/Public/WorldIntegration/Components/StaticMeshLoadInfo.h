@@ -6,24 +6,11 @@
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <World/Physics/BodyShapeElement.h>
 #include <World/SceneComponent.h>
+#include <WorldIntegration/Components/TriangleMeshDeferral.h>
 
 namespace rocks {
 
 class Package;
-
-// 메시 삼각형(complex 충돌)을 아직 만들지 않는 이유다(PhysicsModule 7.1.29절 PH6d1b). 넣은
-// 컴포넌트마다 Warning을 남긴다.
-enum class TriangleMeshDeferral : uint8 {
-    None = 0,
-    // Release 구성 — 실행 중 메시 형상을 만들지 않는다(쿠킹 삼각형이 없을 때 — 7.1.30절 PH6e3b).
-    RuntimeCooking = 1,
-    // 충돌 LOD bulk가 스트리밍(sidecar)이라 메모리에 없다.
-    StreamedLod = 2,
-    // 충돌 LOD에 stream이 없다(장치 없는 프로파일 쿠킹 — 전용 서버).
-    NoRenderStreams = 3,
-    // 렌더 LOD가 없다(에디터 패키지 — 원본에서 쿠킹하는 것은 PH6e).
-    NoRenderLods = 4
-};
 
 // StaticMeshComponent의 로드 사본이다(Docs/Design/EngineRuntime 30.3·33.5절). 메시 에셋에서 값만
 // 복사하고 에셋 객체를 쥐지 않는다(Registry 수명이 다르다 — ERD61). 시스템마다 자기 몫 필드를

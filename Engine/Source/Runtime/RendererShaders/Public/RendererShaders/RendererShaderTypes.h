@@ -41,6 +41,11 @@ ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
 // DeferredLightingPixel의 퍼뮤테이션 id다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL 하나 — 32.4절 RS9a2):
 // 0은 끔, 이 값은 켬이다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
+// SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b, 원문
+// /Engine/Private/Deferred/SubsurfaceRecombine.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
+// 퍼뮤테이션 없음). VS는 엔진 FullscreenTriangleVertex, 파라미터는 SubsurfaceRecombine, 출력은 새
+// SceneColor(blend 없음)다.
+ROCKS_SHADER_TYPE_NAME(SubsurfaceRecombinePixelType, "SubsurfaceRecombinePixel");
 // 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
 // Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
 // setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget
@@ -284,11 +289,12 @@ constexpr uint32 ShadingModelBit(ShadingModel model) noexcept {
     return 1u << static_cast<uint32>(model);
 }
 
-// GBuffer D(custom data)를 쓰는 shading model 집합이다(32.3절 RS9a1 — 셰이더 공용 정의
-// Shared/ShadingModelDefinitions.h SHADINGMODEL_CUSTOM_DATA_MASK와 같다, Renderer가 static_assert로
-// 대조).
+// GBuffer D(custom data)를 쓰는 shading model 집합이다(32.3절 RS9a1, 32.6.5절 RS9b1b3 — 셰이더 공용
+// 정의 Shared/ShadingModelDefinitions.h SHADINGMODEL_CUSTOM_DATA_MASK와 같다, Renderer가
+// static_assert로 대조).
 inline constexpr uint32 GBufferCustomDataShadingModels =
     ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::ClearCoat) |
+    ShadingModelBit(ShadingModel::SubsurfaceProfile) |
     ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth);
 // SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다).
 inline constexpr uint32 SubsurfaceShadowShadingModels =
@@ -297,8 +303,8 @@ inline constexpr uint32 SubsurfaceShadowShadingModels =
 inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
 
 // 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
-// DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을
-// 더한다(21.4절).
+// DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을,
+// RS9b1b3(32.6.5절)이 SubsurfaceProfile을 더한다(21.4절).
 inline constexpr uint32 RendererSupportedShadingModels = ShadingModelBit(ShadingModel::Unlit) |
                                                          ShadingModelBit(ShadingModel::DefaultLit) |
                                                          GBufferCustomDataShadingModels;

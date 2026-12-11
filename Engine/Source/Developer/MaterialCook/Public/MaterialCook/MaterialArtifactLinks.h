@@ -5,7 +5,7 @@
 
 // 번역 값의 표 번호 → Material 필드 번호다(Docs/Design/MaterialSystem 12.8절 MS3d2·MS3d3 —
 // MakeMaterialArtifact가 artifact를 순수 값으로 만들 때 쓴다). 처리기가 파라미터 표·
-// referencedTextures·parameterCollections에서 찾아 채운다.
+// referencedTextures·parameterCollections·subsurfaceProfiles에서 찾아 채운다.
 namespace rocks {
 
 struct MaterialArtifactLinks {
@@ -17,6 +17,10 @@ struct MaterialArtifactLinks {
     Span<const uint32> textureParameters{};
     // 값 컬렉션(모듈 순)마다 Material::parameterCollections 번호다.
     Span<const uint32> collections{};
+    // 값 SubsurfaceProfile 단계(단계 순)마다 artifact 주인의 profile 번호(루트 subsurfaceProfiles
+    // ++ 사슬 layerSubsurfaceProfiles)다. 머티리얼에 profile이 없으면
+    // DefaultSubsurfaceProfileReference다(Renderer 32.6.5절).
+    Span<const uint32> subsurfaceProfiles{};
 };
 
 } // namespace rocks

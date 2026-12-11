@@ -7,8 +7,10 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Memory/Allocator.h>
 #include <GraphicsTypes/PixelFormat.h>
+#include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/SubsurfaceProfileAtlas.h>
 
 // 머티리얼 장면 self-test의 shading model 몫이다(Docs/Design/Renderer 32.3절 RS9a1 장면 G). GBuffer
 // D 모델 넷(ClearCoat·Subsurface·TwoSidedFoliage·Cloth)과 DefaultLit 큐브를 Forward+·Deferred
@@ -58,6 +60,42 @@ inline constexpr rocks::uint32 ClearCoatNormalCubeCount = 2;
 // M_ClearCoatBottomNormal의 ClearCoatBottomNormal 출력(tangent 공간 상수 — 정규화 전)이다.
 inline constexpr double ClearCoatNormalTangentBottom[3] = {0.35, -0.25, 0.9};
 
+// 장면 I(32.6.12절 RS9b1b4b — subsurface profile, TestContent) 큐브 순서다: profile A
+// (SP_SkinDefault — UE 기본값), profile B(SP_SkinCustom), profile 없음(기본 행 0), opacity 0.05인
+// profile A(문턱 이하 — DefaultLit), opacity 1 반투명 profile A(M_ProfileTranslucent — 32.6.17절
+// RS9b2b3, 늘 forward 조명: Forward+ view 단일 lobe, Deferred view 이중 lobe·실제 base color,
+// GBuffer를 쓰지 않는다). 다섯 머티리얼 모두 SubsurfaceProfile 모델에 base color
+// SubsurfaceProfileCubeBaseColor·roughness 0.5다.
+inline constexpr rocks::uint32 SubsurfaceProfileCubeSkinDefault = 0;
+inline constexpr rocks::uint32 SubsurfaceProfileCubeSkinCustom = 1;
+inline constexpr rocks::uint32 SubsurfaceProfileCubeNone = 2;
+inline constexpr rocks::uint32 SubsurfaceProfileCubeBelowThreshold = 3;
+inline constexpr rocks::uint32 SubsurfaceProfileCubeTranslucent = 4;
+inline constexpr rocks::uint32 SubsurfaceProfileCubeCount = 5;
+// 장면 I의 등록 profile 수(A·B)다.
+inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 2;
+inline constexpr double SubsurfaceProfileCubeBaseColor[3] = {0.7, 0.6, 0.5};
+inline constexpr double SubsurfaceProfileCubeRoughness = 0.5;
+// opacity는 × 255가 정수에 가까운 값이다(D a를 bit로 대조한다 — 0.5처럼 x.5인 값은 UNORM 변환의
+// 반올림이 장치마다 다를 수 있다: D3D 허용 0.6 ULP, 하드웨어 D3D12·D3D11·Vulkan은 127.5 → 127).
+inline constexpr double SubsurfaceProfileCubeOpacity = 0.6;
+inline constexpr double SubsurfaceProfileCubeThresholdOpacity = 0.05;
+inline constexpr double SubsurfaceProfileCubeTranslucentOpacity = 1.0;
+// 장면 I가 렌더러에 직접 주는 atlas 표본 채널이다(32.6.12절 — 월드가 없는 화면은 설정을 읽지
+// 않는다; UE r.SSProfilesSamplingChannelSelection 기본 1).
+inline constexpr rocks::render::SubsurfaceSamplingChannel SubsurfaceProfileSceneChannel =
+    rocks::render::SubsurfaceSamplingChannel::MaxMeanFreePath;
+
+// RunShadingModelScene 장면 종류다.
+enum class ShadingModelSceneKind : rocks::uint8 {
+    // 장면 G(ShadingModelCube* — GBuffer D 모델 넷과 DefaultLit).
+    ShadingModels = 0,
+    // 장면 H(ClearCoatNormalCube* — 둘째 시험 프로젝트).
+    ClearCoatNormal = 1,
+    // 장면 I(SubsurfaceProfileCube*).
+    SubsurfaceProfile = 2,
+};
+
 // 큐브의 표면 값이다(원본 .rmaterial 상수 — 셰이더 ApplyShadingModelSurfaceRules 뒤와 같다).
 ReferenceSurface ShadingModelCubeSurface(rocks::uint32 cube) noexcept;
 
@@ -83,16 +121,17 @@ struct ShadingModelSceneReadback {
           gbufferD(allocator), shadowedForward(allocator), shadowedDeferred(allocator),
           indirectForward(allocator), indirectDeferred(allocator), indirectGbufferA(allocator),
           indirectGbufferB(allocator), indirectGbufferC(allocator), indirectGbufferD(allocator),
-          skyCube(allocator), skyIrradiance(allocator) {
+          skyCube(allocator), skyIrradiance(allocator), subsurfaceAtlas(allocator),
+          directScatterLit(allocator), directScatterFinal(allocator), indirectScatterLit(allocator),
+          indirectScatterFinal(allocator) {
     }
 
     bool present = false;
     // 형식이 GBuffer D를 받는가(셰이더 형식 limits.renderTargets ≥ 5 — 아니면 Deferred view의 D
     // 모델 그리기가 빠진다)다.
     bool deferredCustomData = true;
-    // 장면 H(ClearCoat 아래 법선 큐브 둘 — ClearCoatNormalCube*)인가다. 아니면 장면
-    // G(ShadingModelCube*)다.
-    bool clearCoatNormalScene = false;
+    // 장면 종류다(큐브 표와 대조 함수가 갈린다).
+    ShadingModelSceneKind kind = ShadingModelSceneKind::ShadingModels;
     // 쿠킹의 셰이더 설정 ClearCoat 아래 법선(CookedManifest shaderSettings — 셰이더
     // CLEAR_COAT_BOTTOM_NORMAL)이다.
     bool clearCoatBottomNormal = false;
@@ -127,6 +166,38 @@ struct ShadingModelSceneReadback {
     // sky light 색과 Deferred EnvBRDF 표 형식(UE 규칙 — RG16Unorm을 거르지 못하면 RG8Unorm)이다.
     rocks::Vec3d skyColor;
     rocks::graphics::PixelFormat preintegratedGfFormat = rocks::graphics::PixelFormat::RG16Unorm;
+    // 장면 I만: 등록 profile A·B의 설정 값(쿠킹 에셋 — 호스트가 렌더러에 넘긴 값)과 렌더러 profile
+    // 표의 행(RenderSubsurfaceProfileTable::RowOf — D r과 atlas 기대값의 기준), 표 행 수(RowCount),
+    // 마지막 프레임 뒤 atlas(LatestSubsurfaceProfileAtlas — 행 순, texel마다 RGBA uint16, 표본 채널
+    // SubsurfaceProfileSceneChannel)와 높이·형식이다.
+    rocks::material::SubsurfaceProfileSettings subsurfaceProfiles[SubsurfaceProfileSceneProfiles];
+    rocks::uint32 subsurfaceProfileRows[SubsurfaceProfileSceneProfiles] = {};
+    rocks::uint32 subsurfaceTableRows = 0;
+    rocks::Array<rocks::uint8> subsurfaceAtlas;
+    rocks::uint32 subsurfaceAtlasHeight = 0;
+    rocks::graphics::PixelFormat subsurfaceAtlasFormat = rocks::graphics::PixelFormat::Unknown;
+    // 장면 I 산란(32.6.13절 RS9b2b): directDeferred·indirectDeferred는 산란 끔 Deferred view(같은
+    // 카메라, ViewDesc::subsurfaceEnable 거짓 — 실제 base color 조명)의 장면 색이다. scatter*는
+    // 산란 켬 Deferred view의 재합성 전 장면 색(sceneColorBeforeSubsurface — profile 픽셀은 base
+    // color 1 조명, 알파 = 산란 휘도 × preExposure)과 재합성 뒤 장면 색이다(직접광·간접광 프레임).
+    rocks::Array<rocks::uint8> directScatterLit;
+    rocks::Array<rocks::uint8> directScatterFinal;
+    rocks::Array<rocks::uint8> indirectScatterLit;
+    rocks::Array<rocks::uint8> indirectScatterFinal;
+    // 직접광 프레임 view마다 재합성 pass가 붙었는가(sceneColorBeforeSubsurface 유무)다: Deferred
+    // view(장면 I는 산란 켬), 장면 I 산란 끔 Deferred view, Forward+ view.
+    bool deferredRecombined = false;
+    bool scatterOffRecombined = false;
+    bool forwardRecombined = false;
+    // 장면 I pass 순서 프레임(sky atmosphere·height fog 켬 — 픽셀은 대조하지 않는다)의 graph
+    // 대조다: 그 프레임을 그렸는가, 재합성 pass 수, 재합성 pass 바로 앞 pass가 Deferred 조명인가,
+    // 재합성 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가(UE 순서 재합성 <
+    // 대기 < 안개).
+    bool passOrderPresent = false;
+    rocks::uint32 recombinePasses = 0;
+    bool recombineAfterLighting = false;
+    bool atmosphereAfterRecombine = false;
+    bool fogAfterAtmosphere = false;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -148,15 +219,31 @@ struct ShadingModelOverlapReadback {
 };
 
 // 픽셀의 머티리얼 표면이다(Forward+가 보는 값 — GBuffer 양자화 전). 장면 G는
-// ShadingModelCubeSurface, 장면 H는 M_ClearCoat 값이다. 아래 법선 설정이 켜진 ClearCoat는 아래
-// 법선을 더한다: 출력 큐브는 ClearCoatNormalTangentBottom을 픽셀 기저(tangent, cross(normal,
-// tangent), normal)로 옮겨 정규화한 값(셰이더 TransformTangentNormalToWorld), 출력이 없으면 픽셀
-// 법선이다.
+// ShadingModelCubeSurface, 장면 H는 M_ClearCoat 값, 장면 I는 DefaultLit 조명 표면(base color·
+// roughness — RS9b2 전 SubsurfaceProfile 조명은 DefaultLit 식)이다. 아래 법선 설정이 켜진
+// ClearCoat는 아래 법선을 더한다: 출력 큐브는 ClearCoatNormalTangentBottom을 픽셀 기저(tangent,
+// cross(normal, tangent), normal)로 옮겨 정규화한 값(셰이더 TransformTangentNormalToWorld), 출력이
+// 없으면 픽셀 법선이다.
 ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
                                           const ShadingModelPixel& pixel) noexcept;
 
-// 장면 큐브 수다(장면 G ShadingModelCubeCount, 장면 H ClearCoatNormalCubeCount).
+// 장면 큐브 수다(장면 G ShadingModelCubeCount, 장면 H ClearCoatNormalCubeCount, 장면 I
+// SubsurfaceProfileCubeCount).
 rocks::uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept;
+
+// 큐브가 GBuffer D 모델 머티리얼인가다(D를 받지 않는 형식에서는 Deferred view가 그리지 않는다).
+// 장면 G는 D 모델 넷, 장면 H는 모든 큐브, 장면 I는 반투명 큐브 밖의 모든 큐브다(장면 I의 문턱
+// 큐브도 SubsurfaceProfile 머티리얼이라 그리기 판정은 머티리얼 모델로 한다 — 픽셀의 DefaultLit
+// 전환은 셰이더가 한다).
+bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run,
+                                  rocks::uint32 cube) noexcept;
+
+// 큐브가 반투명(GBuffer를 쓰지 않고 두 경로 모두 forward 조명)인가다(장면 I
+// SubsurfaceProfileCubeTranslucent).
+bool ShadingModelCubeTranslucent(const ShadingModelSceneReadback& run, rocks::uint32 cube) noexcept;
+
+// 장면 이름이다("scene G"·"scene H"·"scene I").
+const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept;
 
 using ShadingModelSceneCheck = void (*)(bool condition, const char* what) noexcept;
 
@@ -172,6 +259,15 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
 // 끔 갈래 CPU와 허용 안에서 같은가다.
 void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadback& run,
                                ShadingModelSceneCheck check) noexcept;
+
+// 장면 I(32.6.12절 RS9b1b4b) 직접광 프레임과 atlas를 대조한다: GBuffer D(r = 렌더러 표의 행/255 —
+// profile 없음은 행 0, a = opacity)가 CPU EncodeGBuffer(ApplyShadingModelSurfaceRules(...))와 bit,
+// 문턱 큐브의 GBuffer B shading model이 DefaultLit이고 D가 0, 네 큐브의 두 경로 직접광이 DefaultLit
+// CPU 참조와 허용 안(RS9b2 전 조명), atlas readback이 CPU BuildSubsurfaceProfileRow(그 장치 형식
+// 갈래, 표본 채널 SubsurfaceProfileSceneChannel — 행 0 기본 사람 피부, A·B 행은 그 설정, 그 밖의
+// 표 안 행은 설정 기본값, 표 밖 행은 0)와 bit다.
+void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadback& run,
+                                 ShadingModelSceneCheck check) noexcept;
 
 // 장면 G (f)를 대조한다.
 void CheckShadingModelOverlap(const char* label, const ShadingModelOverlapReadback& run,

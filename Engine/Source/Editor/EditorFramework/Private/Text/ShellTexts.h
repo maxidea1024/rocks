@@ -13,6 +13,7 @@ enum class ShellText : uint8 {
     OutputLogUnavailable,
     ToolPartsName,
     ToolPartsHint,
+    KeyboardShortcutsName,
     MenuFile,
     MenuEdit,
     MenuWindow,
@@ -24,6 +25,12 @@ enum class ShellText : uint8 {
     WindowSaveLayoutToolTip,
     WindowResetLayout,
     WindowResetLayoutToolTip,
+    KeyBindingsSaveFailed,
+    LayoutSaveFailed,
+    ProgressDismiss,
+    ProgressCancel,
+    ProgressWindowTitle,
+    ElementTreeName,
     Count
 };
 
@@ -37,6 +44,7 @@ inline constexpr LocalizedTextDesc ShellTextTable[] = {
     {ShellTextNamespace, "Panel.OutputLog.Unavailable", "Log output is not available in this run."},
     {ShellTextNamespace, "Panel.ToolParts.Name", "Tool Parts"},
     {ShellTextNamespace, "Panel.ToolParts.Hint", "The tool parts gallery will appear here."},
+    {ShellTextNamespace, "Panel.KeyboardShortcuts.Name", "Keyboard Shortcuts"},
     {ShellTextNamespace, "Menu.File", "File"},
     {ShellTextNamespace, "Menu.Edit", "Edit"},
     {ShellTextNamespace, "Menu.Window", "Window"},
@@ -48,6 +56,13 @@ inline constexpr LocalizedTextDesc ShellTextTable[] = {
     {ShellTextNamespace, "Menu.Window.SaveLayout.ToolTip", "Saves the current panel layout"},
     {ShellTextNamespace, "Menu.Window.ResetLayout", "Reset Layout"},
     {ShellTextNamespace, "Menu.Window.ResetLayout.ToolTip", "Restores the default panel layout"},
+    {ShellTextNamespace, "Notification.KeyBindingsSaveFailed",
+     "Keyboard shortcuts could not be saved"},
+    {ShellTextNamespace, "Notification.LayoutSaveFailed", "The panel layout could not be saved"},
+    {ShellTextNamespace, "Progress.Dismiss", "Dismiss"},
+    {ShellTextNamespace, "Progress.Cancel", "Cancel"},
+    {ShellTextNamespace, "Progress.WindowTitle", "Working"},
+    {ShellTextNamespace, "Panel.ElementTree.Name", "Element Tree"},
 };
 
 static_assert(sizeof(ShellTextTable) / sizeof(ShellTextTable[0]) ==

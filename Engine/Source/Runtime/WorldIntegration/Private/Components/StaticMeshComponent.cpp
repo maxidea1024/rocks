@@ -25,6 +25,7 @@
 #include <WorldIntegration/Components/StaticMeshComponent.h>
 
 #include "../Physics/SimpleCollisionElements.h"
+#include "MeshSlotBodyMaterial.h"
 #include "MeshSlotRenderMaterial.h"
 
 // 정적 메시 컴포넌트다(Docs/Design/EngineRuntime 30.3절, D2b). 메시 로드는 33장
@@ -37,56 +38,8 @@ constexpr LogCategory LogStaticMeshLoad{"WorldIntegration.StaticMeshLoad"};
 
 // 쿠킹 형상 하나를 읽는다(PhysicsModule 7.1.30절 PH6e3b — 형식·byte 사본·해시 = bulk 해시).
 // 오류: bulk를 못 읽음(그 오류 — Warning), 할당 실패.
-Result<SharedPtr<CookedShape>> ReadCookedShape(const StaticMeshCookedCollision& cooked,
-                                               const BulkDataRef& ref, const Package& package,
-                                               Allocator& allocator, const char* what, usize index,
-                                               Span<const uint16> materialSlots = {}) noexcept {
-    using ShapeResult = Result<SharedPtr<CookedShape>>;
-    auto bytes = package.BulkBytes(ref);
-    if (!bytes) {
-        Log::Warning(LogStaticMeshLoad,
-                     "Static mesh cooked {What} shape {Index} bulk could not be read: {Error}",
-                     what, static_cast<uint64>(index), ErrorCodeName(bytes.Error()));
-        return ShapeResult::Failure(bytes.Error());
-    }
-
-    auto made = SharedPtr<CookedShape>::TryMake(allocator, allocator);
-    if (!made) {
-        return ShapeResult::Failure(made.Error());
-    }
-
-    if (auto copied = made.Value()->bytes.TryAppend(bytes.Value()); !copied) {
-        return ShapeResult::Failure(copied.Error());
-    }
-
-    made.Value()->format = cooked.format;
-    made.Value()->hash = ref.hash;
-    if (auto copied = made.Value()->materialSlots.TryAppend(materialSlots); !copied) {
-        return ShapeResult::Failure(copied.Error());
-    }
-
-    return ShapeResult::Success(Move(made.Value()));
-}
-
 // Release 구성은 실행 중 메시 형상을 만들지 않으므로 삼각형도 읽지 않는다(7.1.29절 PH6d1b).
 constexpr bool RuntimeTriangleMeshes = !ROCKS_BUILD_RELEASE;
-
-const char* TriangleMeshDeferralName(TriangleMeshDeferral deferral) noexcept {
-    switch (deferral) {
-    case TriangleMeshDeferral::None:
-        return "None";
-    case TriangleMeshDeferral::RuntimeCooking:
-        return "RuntimeCooking";
-    case TriangleMeshDeferral::StreamedLod:
-        return "StreamedLod";
-    case TriangleMeshDeferral::NoRenderStreams:
-        return "NoRenderStreams";
-    case TriangleMeshDeferral::NoRenderLods:
-        return "NoRenderLods";
-    }
-
-    return "Unknown";
-}
 
 // 렌더 데이터 손상을 남기고 그 오류를 돌려준다. 손상 LOD는 진단의 index(LOD 수·bounds면
 // MeshNoIndex)이고 collisionLod는 읽던 충돌 LOD다.
@@ -191,9 +144,9 @@ Result<void> ReadTriangleMesh(const StaticMesh& mesh, const Package* package,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto shape =
-        ReadCookedShape(cooked, cooked.triangles, *package, out.collisionElements.GetAllocator(),
-                        "triangle mesh", 0, cooked.triangleSlots.View());
+    auto shape = ReadCookedShapeBulk(
+        cooked.format, cooked.triangles, *package, out.collisionElements.GetAllocator(),
+        LogStaticMeshLoad, "Static mesh", "triangle mesh", 0, cooked.triangleSlots.View());
     if (!shape) {
         return Result<void>::Failure(shape.Error());
     }
@@ -336,30 +289,13 @@ Result<void> ReadSlotMaterials(ObjectRegistry& registry, const StaticMesh& mesh,
         const ObjectHandle material = mesh.materialSlots[index].material.Handle();
         // 렌더 몫: 슬롯 머티리얼 에셋 id다(공용 도우미 — 38.5절과 같다).
         (void)info.renderSlotMaterials.TryPushBack(MeshSlotRenderMaterialAsset(registry, material));
-        if (!material.IsNull()) {
-            ErrorCode error = ErrorCode::None;
-            auto physical =
-                ResolveMaterialPhysicalMaterial(registry, registry.OwnerAccess(), material);
-            if (!physical) {
-                error = physical.Error();
-            } else if (!physical.Value().IsNull()) {
-                BodyMaterial read;
-                if (auto made = ReadPhysicalBodyMaterial(registry, registry.OwnerAccess(),
-                                                         physical.Value(), read);
-                    made) {
-                    value = read;
-                } else {
-                    error = made.Error();
-                }
-            }
-
-            if (error != ErrorCode::None) {
-                Log::Warning(LogStaticMeshLoad,
-                             "Static mesh {Asset} material slot {Slot} physical material is not "
-                             "used: {Error} ({Code})",
-                             asset, static_cast<uint64>(index), ErrorCodeName(error),
-                             DiagPhysMaterialUnresolved);
-            }
+        if (const ErrorCode error = ReadMeshSlotBodyMaterial(registry, material, value);
+            error != ErrorCode::None) {
+            Log::Warning(LogStaticMeshLoad,
+                         "Static mesh {Asset} material slot {Slot} physical material is not "
+                         "used: {Error} ({Code})",
+                         asset, static_cast<uint64>(index), ErrorCodeName(error),
+                         DiagPhysMaterialUnresolved);
         }
 
         // 용량을 앞에서 잡았으므로 실패하지 않는다.
@@ -490,26 +426,10 @@ Result<void> ReadCollisionElements(const SimpleCollision& collision,
     Allocator& allocator = out.collisionElements.GetAllocator();
     Array<SharedPtr<CookedShape>> shapes(allocator);
     if (hasCooked) {
-        if (auto resized = shapes.TryResize(collision.convexes.Size()); !resized) {
-            return resized;
-        }
-
-        for (usize index = 0; index < collision.convexes.Size(); ++index) {
-            if (cooked.convexes[index].IsEmpty()) {
-                continue;
-            }
-
-            if (package == nullptr) {
-                return Result<void>::Failure(ErrorCode::InvalidArgument);
-            }
-
-            auto read = ReadCookedShape(cooked, cooked.convexes[index], *package, allocator,
-                                        "convex", index);
-            if (!read) {
-                return Result<void>::Failure(read.Error());
-            }
-
-            shapes[index] = Move(read.Value());
+        if (auto read = ReadCookedConvexShapes(cooked.format, cooked.convexes.View(), package,
+                                               allocator, LogStaticMeshLoad, "Static mesh", shapes);
+            !read) {
+            return read;
         }
     }
 
@@ -713,6 +633,8 @@ void StaticMeshComponent::OnLoadedMeshChanged() noexcept {
     }
 
     RecreateLoadedMeshState(SystemStateKind::Physics);
+    // 늦게 읽힌 메시도 navmesh에 들게 알린다(Docs/Design/Navigation 4.6절 NV2a).
+    NotifyNavigationGeometryChanged();
 }
 
 void StaticMeshComponent::RecreateLoadedMeshState(SystemStateKind kind) noexcept {

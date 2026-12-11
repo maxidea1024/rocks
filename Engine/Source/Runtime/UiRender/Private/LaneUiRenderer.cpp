@@ -96,6 +96,8 @@ graphics::PixelFormat ToPixelFormat(UiTextureFormat format) noexcept {
         return graphics::PixelFormat::RGBA8Unorm;
     case UiTextureFormat::R8:
         return graphics::PixelFormat::R8Unorm;
+    case UiTextureFormat::R16Float:
+        return graphics::PixelFormat::R16Float;
     case UiTextureFormat::External:
         // 바깥 텍스처는 장치 텍스처를 만들지 않는다 — CreateTexture·ResizeRenderTarget 앞 검사로
         // 여기 오지 않는다(41.16절 5항). 오면 형식 없음으로 장치 생성이 실패한다.

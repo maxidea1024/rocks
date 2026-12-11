@@ -948,6 +948,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Pawn::canAffectNavigationGeneration_",
+      "id": "372fb94b02514dddbdf3b4d6c43a4d6d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Pawn::useControllerRotationPitch_",
       "id": "2e89b42dbd8e450fad2fbcbfbbf4d385",
       "aliases": [],

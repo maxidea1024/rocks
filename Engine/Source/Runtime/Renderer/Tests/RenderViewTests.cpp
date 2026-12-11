@@ -1,5 +1,7 @@
 #include "RendererTestMaterials.h"
 
+#include "../../../../Shaders/Shared/SubsurfaceProfileLayout.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Matrix4.h>
@@ -433,6 +435,34 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(render::MakeRenderView(desc).Value().subsurfaceTransmittanceDistance ==
           render::MaxSubsurfaceTransmittanceDistance);
     desc.subsurfaceTransmittanceDistance = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // subsurface view 표지(32.6.13절 RS9b2a·RS9b2b): Deferred view만 profile 이중 반사 lobe이고,
+    // 산란은 Deferred ∧ enable ∧ 배율 > 0이다(Forward+는 enable이어도 끔).
+    desc.subsurfaceTransmittanceDistance = render::DefaultSubsurfaceTransmittanceDistance;
+    desc.renderPath = render::RenderPath::ForwardPlus;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags == 0u);
+    desc.renderPath = render::RenderPath::Deferred;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags ==
+          (render::SubsurfaceViewDualSpecular | render::SubsurfaceViewScattering));
+    desc.subsurfaceEnable = false;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags == render::SubsurfaceViewDualSpecular);
+    desc.subsurfaceEnable = true;
+    desc.subsurfaceScale = 0.0f;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = -2.0f;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == render::MinSubsurfaceScale);
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = 4.0f;
+    // UE r.SSS.Scale처럼 1보다 큰 배율은 자르지 않는다(산란 반경을 키운다).
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == 4.0f);
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = NumericLimits<float>::Max() * 2.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);
 }
 

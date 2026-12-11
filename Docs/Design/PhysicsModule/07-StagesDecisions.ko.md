@@ -89,6 +89,48 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 96(2026-12-11): PH9e9 완료(9.9.8절 — 뼈 고르기는 CM14d 구현, UE 차이 셋 유지, weld 자식은 뼈 body를 고름, 시험 하나)와 9.9.7절 경고 충돌 검사 문장.
+- 개정 95(2026-12-11): PH9e8b 리뷰 반영(9.9.7절·7.1.23절 — 깨움 이벤트는 루트 body weld 자식만, 전달 API 경고는 자식 이름, weld 자식 `IsSimulatingPhysics`는 weld body 값, 시험 보강).
+- 개정 94(2026-12-11): PH9e8b 완료·PH9e8a 리뷰 반영(9.9.7절 — weld 자식 body API를 weld body와 그 값으로: `WeldBodySettings`·`ApiBody`·`ApiSettings`, 9.8절 차이 행 닫음, 시험 보강) — PH9e8 끝.
+- 개정 93(2026-12-11): PH9e8 설계·PH9e8a 완료(9.9.7절 — 뼈 body weld: `WeldTargetWorldTransform`(뼈 body 장면 자세·생성 scale), skeletal 상태 파괴 전 `UnWeldFromThis`, `WeldToBoneBodyUnsupported` 삭제, 9.8절 weld 루트 행을 API 전달 행으로).
+- 개정 92(2026-12-11): PH9e7 리뷰 반영(9.9.6절 — 부모 이동 지연은 Tick 안 물리 루프 끝 전만(`World::FramePhysicsPending`), Tick 밖은 UE처럼 바로 갱신, 시험 보강, 9.8절 행 갱신).
+- 개정 91(2026-12-11): PH9e7 설계·완료(9.9.6절 — 지연 kinematic 갱신: 장면 표시·합치기, World가 Physics 단계 진입·고정 스텝마다 반영, 뼈 body는 늘 순간이동, 물리 루프 뒤 부모 이동은 바로 갱신, 9.8절 차이 둘).
+- 개정 90(2026-12-11): PH9e6b 리뷰 반영(9.9.5절 — 끈 body 거르기는 UE처럼 컴포넌트 sweep만, overlap은 모든 body, body 하나 sweep 경로도 거름, 시험 보강).
+- 개정 89(2026-12-11): PH9e6b 완료(9.9.5절 — skeletal `SetAllBodiesBelowPhysicsDisabled`·`IsBodyPhysicsDisabled(bone)`, 켤 때 뼈 자세 순간이동, 컴포넌트 body별 질의가 끈 body를 건너뜀 — PH9e6 끝).
+- 개정 88(2026-12-11): PH9e6a 리뷰 반영(9.9.5절 — Static 끄기 무동작(UE `IsRigidBody`), 끌 때 깨움을 충돌하는 층으로 좁힘, 끈 Dynamic awake 읽기 참, 시험 보강).
+- 개정 87(2026-12-11): PH9e6a 완료(9.9.5절 — 장면 `SetBodyPhysicsDisabled`·`IsBodyPhysicsDisabled`, Jolt broadphase 빼기·Dynamic 속도 유지·닿는 body와 joint 상대 깨움(Chaos `WakeNodeIslands`)·joint 켜짐 `JointRuns`·깨움 경로 막기, PH9e6b에 컴포넌트 질의의 꺼진 body 거르기 더함).
+- 개정 86(2026-12-11): PH9e5 리뷰 반영(9.9.4절 — 시험 보강: 그래픽 부모 누적 순서·complement 거짓·위치 skipCustom·Slerp 모드 twist만·장면 drive 효과, 9.8절 차이 두 행).
+- 개정 85(2026-12-11): PH9e6 설계(9.9.5절 — UE 5.8 `SetAllBodiesBelowPhysicsDisabled`·Chaos 입자 끔 확인, PH9e6a 장면 `SetBodyPhysicsDisabled`(Jolt broadphase 빼기·joint 끔·깨움 막기)와 PH9e6b skeletal로 나눔).
+- 개정 84(2026-12-11): PH9e5 설계·완료(9.9.4절 — UE 5.8 `UpdateRBJointMotors`·`SetAll*Motors*`·`SetNamedMotors*` 확인, instance 프로필 drive 값과 `PushConstraintDrives`, 목표 quaternion 순서, 루트 멈춤 UE 그대로, drive 값 검증).
+- 개정 83(2026-12-11): PH9e4c 리뷰 반영(9.9.3절 — `PhysicsAssetShared` export 타입 키, override 경로는 먼저 찾고 없을 때만 lease 범위, 읽기는 access 무관 전제, 시험 보강). PH9e4 끝.
+- 개정 82(2026-12-11): PH9e4c 설계(9.9.3절 — physics asset 로드 사본을 객체 단위로: loader 객체 공유 값 ERD82(약한 참조), `AcquirePhysicsAssetShared`로 메시·override 경로 통일).
+- 개정 81(2026-12-11): PH9e4b 리뷰 반영(9.9.3절 — 공용 `ConvexBakeUsesIdentity`, 적중·미적중 진단 차이와 시험 빈칸을 한계로 기록).
+- 개정 80(2026-12-11): PH9e4b 설계·완료(9.9.3절 — physics asset 너겟: bucket `physics`, 지역 키는 형식·convex 입력만, 값은 머리와 hull, 적중 경고·손상 적중·verify 규칙).
+- 개정 79(2026-12-11): PH9e4a 리뷰 반영(9.9.3절 — body 수 상한 검사, bulk 실패 로그 중복 제거, 건너뜀 Warning 문구, 로드 시험 셋(형식 불일치 Warning·ref 수 불일치·빈 ref), 7.1.30절 PH6e3c에 정적 메시 재쿠킹 영향).
+- 개정 78(2026-12-11): PH9e4a 완료(9.9.3절 — 교차검증 반영: cookKey는 쿠킹 형식 전체 필드(정적 메시도 — 7.1.30절 PH6e3c 보강), 진단 위치 `PhysicsAssetCookSetting`, 장치 없는 프로파일도 굽기, 다른 메시 사이 사본 공유는 PH9e4c).
+- 개정 77(2026-12-11): PH9e4 설계(9.9.3절 — UE 5.8 body setup 쿠킹 데이터 확인, `PhysicsAsset::cookedFormat`·`PhysicsAssetBody::cookedConvexes`, 검증 `CookedCollision`, MeshTools `PhysicsAssetCookProcessor`, 공용 설정 꺼내기·쿠킹 bulk 읽기, 단계 PH9e4a·PH9e4b 너겟).
+- 개정 76(2026-12-11): 채널 overlap 응답 정정(9.9.2절 — `ComponentOverlapAllByChannel` 질의 응답은 자기 컴포넌트 응답 묶음, UE 5.8 `BodyInstance->GetResponseToChannels()` — 그 전 모든 채널 Block 기본값, 엔진 런타임 35장 물리 볼륨 고르기 문구도 정정).
+- 개정 75(2026-12-11): PH9e3 리뷰 반영(9.9.2절 — sweep hit `location`·`traceStart`·`traceEnd`는 질의 궤적 기준, body마다 겹침 버퍼 비움, 루트 body 조건이 같은 이유, 합친 순서, 시험 보강).
+- 개정 74(2026-12-10): PH9e3 설계·완료(9.9.2절 — UE 5.8 skeletal 컴포넌트 sweep·overlap·채널 overlap 확인, `QueryBodies` 가상, 모든 질의가 body 실제 형상 자리를 씀, 결과 합치기 규칙, 9.8절 차이 셋).
+- 개정 73(2026-12-10): PH9e2c 리뷰 반영(9.9.1절 — 컴포넌트 이동 teleport 값을 그대로 넘김(`ResetPhysics`도 순간이동, UE per-poly 갈래), 동적 body 속도 유지 기록, Warning `PerPolySkinningFailed`·다시 만들 때 다시 알림, 비용 기록, 시험 보강).
+- 개정 72(2026-12-10): PH9e2c 완료(9.9.1절 — per-poly CPU skinning 갱신 `UpdatePerPolyToAnim`·`SkinPerPolyVertices`, 컴포넌트 이동은 transform만, 생성 scale, 실패 Warning 규칙, 9.8절 렌더 상태 없음 차이).
+- 개정 71(2026-12-10): PH9e2b2 리뷰 반영(9.9.1절 — per-poly body 결과를 컴포넌트에 되돌리지 않음(`CouplesTransformWithBody`), `ComputePenetration`은 루트 body 경로, weld Warning 한 번, 메시 변경 때 원천 없음 다시 알림, 장면 `deformableOrigin`).
+- 개정 70(2026-12-10): PH9e2b2 완료(9.9.1절 — per-poly 물리 상태, PrimitiveComponent `AllowsWeldToParent`·`SendsTransformToBody` hook, 슬롯 물리 재질 공용 도우미·`perPolySlotMaterials`, 9.8절 per-poly 차이 셋).
+- 개정 69(2026-12-10): PH9e2b1 리뷰 반영(9.9.1절 — 새 deformable 원천을 넣으면 진단, 정점 교체는 자유도 구속·constraint frame을 다시 맞추지 않음, 슬롯 조회표 축소, 시험 보강).
+- 개정 68(2026-12-10): PH9e2b1 완료(9.9.1절 — `BodyShapeElement::deformable`·`DeformableTriangleMesh`, 장면 `ReplaceDeformableVertices`, Release 실행 중 만들기·캐시 밖·처음만 진단, `TriangleMeshReport`, 모두 퇴화한 나눈 메시는 빼고 만듦).
+- 개정 67(2026-12-10): PH9e2a 리뷰 반영(9.9.1절 — 삼각형 없는 LOD 0은 원천 없음 `NoTriangles`, per-poly 읽기가 렌더 검증을 직접 부름, 꺼내기 data 크기 확인, 시험 보강 — 영향 8칸·섹션 역순·꺼내기 실패·Warning 수)과 PH9e2b1 구현 세부(deformable 원소 진단은 처음만, 다시 만들 때 그 자세의 퇴화 삼각형은 Jolt가 받지 않아 뺌, `ShapeChange::Deform`).
+- 개정 66(2026-12-10): PH9e2a 완료(9.9.1절 — 메시 `enablePerPolyCollision`, LOD 0 per-poly 원천 `ExtractSkeletalMeshPerPolySource`·`ReadSkinnedPerPolySource`, 미룸 이유 `TriangleMeshDeferral`을 자기 헤더로 옮기고 `CorruptRenderData` 더함, 0 가중치 칸은 뼈 0으로 담음, PH9d3c 때 놓친 SkeletalMeshComponent 칸 수 시험 정정).
+- 개정 65(2026-12-10): 9.9절 미룬 항목 순서(사용자 지시 "순서대로" — 9.8절 목록 순, 막힌 cloth·radial 쌓기·전용 서버는 건너뜀)와 PH9e2 per-poly 충돌 설계(UE 5.8 확인, 메시·컴포넌트 칸, LOD 0 원천, 컴포넌트 body 하나, CPU skinning 갱신, Release 실행 중 삼각형 예외 `deformable`·`ReplaceDeformableVertices`, 리뷰어 1명 교차검증 반영 — 자기 overlap 없음·컴포넌트 단위 API·weld 없음·위상 고정·렌더 상태 무관 갱신).
+- 개정 64(2026-12-10): PH9e1 리뷰 반영(9.5절 — 시험 4는 override 읽기만 쥐어 메시가 먼저 온 상태를 보고, 시험 6은 비동기 실패 통지 경로를 정확히 셈).
+- 개정 63(2026-12-10): PH9 문서를 절 파일로 나눔(09-Ragdoll/), PH9e를 PH9e1·PH9e2로 나누고 PH9e1 완료(9.5절 — skinned 메시 로더 시험 rig `SkeletalMeshPhysicsLoadTests.cpp`, 메시 로드 통지의 physics asset·사본 나눔·physics 없는 메시, override 먼저·나중·null·로드 실패).
+- 개정 62(2026-12-10): PH9d3c 리뷰 반영(9.5절 9 — weld 루트의 kinematic 뼈 body는 UE처럼 자식 시뮬레이션 끔·경고 없음, 끊기 drive 조건은 UE `angularMode`별 표지, `SetAngularLimits`는 장면 먼저·거부면 무변경, `NoConstraintIndex`, 시험 보강).
+- 개정 61(2026-12-10): PH9d3c 완료(9.5절 9 — skeletal constraint 찾기·각 읽기·각 한계·끊기·프로필·`constraintBroken`, instance 프로필 값 `constraintValues_`·`GetConstraintInstanceValues`, weld 루트 찾기는 UE처럼 skeletal에서 멈춤 — `StopsWeldRootSearch`·Warning `WeldToBoneBodyUnsupported`, 9.8절 weld 루트·각 한계 행).
+- 개정 60(2026-12-10): PH9d3b 리뷰 반영(9.5절 — `GetBodyInstanceSettings`, 읽기 실패 Warning, `SetAllBodiesCollisionObjectType` 두지 않음, 통지 AND 문구, 9.8절 재질 override 질량).
+- 개정 59(2026-12-10): PH9d3b 완료(9.5절 — skeletal 일괄 API, 충돌 통지·충돌 값 바뀜·재질 override의 모든 body 경로 `PushBodyCollision`·`OnBodyMaterialRefreshed`, 깨움 이벤트는 UE 5.8처럼 body마다 루트 body 값으로 거름, 9.8절 모든 body 자세 입력).
+- 개정 58(2026-12-10): PH9d3a 리뷰 반영(9.5절 8 — 뼈 있는 body는 형상이 없어도 에셋 실행 값, 루트 body 값이 없으면 경고 없음, PH9d3b에 깨움 이벤트 body별 판정, 9.8절 `PendingRadialForces`).
+- 개정 57(2026-12-10): PH9d3을 PH9d3a–PH9d3c로 나누고 PH9d3a 완료(9.5절 8 — 컴포넌트 단위 body API의 루트 body 경로 `RootPhysicsBody`·`RootBodySettings`, body별 실행 값, skeletal `GetMass`·radial·중력 재정의, 가상 `GetBodyHandle(bone)` — CM14d 요청).
+- 개정 56(2026-12-10): PH9d2 리뷰 반영(9.5절 — 메시 교체 때 `OnPoseStateReset`, 클립 평가 앞 섞기 되돌림, 미루는 중 bounds·소켓 통지는 end physics 마무리, 미룸은 Tick 앞에서 정하고 조건이 바뀌어도 해소, frame은 `World::LastStep`).
+- 개정 55(2026-12-10): PH9d2 완료(9.5절 — 시뮬레이션 전환·섞기 무게·end physics 등록, 애니메이션 → body, 루트 이동·섞기·마무리, `physicsTeleported`, `AnimationComponentPose`·`AnimationLocalPose`, 로더 경로 시험은 PH9e로).
 - 개정 54(2026-12-10): PH9d1 리뷰 반영(9.1·9.5절 — solver 반복 수·중력 AND·루트 COMNudge, `transformToRoot_` scale 없음, 뼈 없는 body, Static constraint 빈 칸, convex Warning 한 번, 9.8절 선형 한계 scale·body 재질 순서·weld 루트).
 - 개정 53(2026-12-09): PH9d1 완료(9.5절 — `physicsAssetOverride`·`ComponentPhysicsAssetSlot`, 메시 사본의 physics asset, SkeletalMeshComponent 래그돌 생성·파괴·찾기, `IsBodySimulating`·`BodyBlendWeight`).
 - 개정 52(2026-12-09): PH9c 리뷰 반영(칸 재사용 Kinematic 목표 중복, Fixed hook 목표는 그 스텝에 닿음 — 장면 `SetFixedStepLoop`, pause 중 end physics 없음, RadialForce 컴포넌트 한 번, overlap 단위 Rocks 결정 9.8절, Modular 시험 목록).

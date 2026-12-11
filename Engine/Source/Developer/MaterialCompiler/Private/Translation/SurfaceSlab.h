@@ -38,10 +38,14 @@ enum class SlabValue : uint8 {
     HasFuzz = 22,
     HasAnisotropy = 23,
     IsThin = 24,
-    Subsurface = 25
+    Subsurface = 25,
+    // subsurface profile 값(IR SubsurfaceProfile — Renderer 32.6.5절)이다. 기록에서는 노드
+    // profile이 있을 때만 값이 있고, 접은 slab에서는 Profile 종류가 아니면 0이다(UE
+    // SLAB_SSSPROFILEID).
+    SubsurfaceProfileId = 26
 };
 
-inline constexpr usize SlabValueCount = 26;
+inline constexpr usize SlabValueCount = 27;
 
 // SSS 종류 번호다(UE SSS_TYPE_* — 병합은 max·min이므로 번호 순서가 의미다).
 enum class SlabSubsurface : uint32 {

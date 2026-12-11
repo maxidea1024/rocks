@@ -520,6 +520,7 @@ TEST(EditCommand_SetPropertyUndoRedo) {
     CHECK(set.revision > start && set.revision == fixture.document->Revision());
     CHECK(fixture.Count(probe) == 5);
     CHECK(fixture.History().UndoCount() == 1);
+    CHECK(fixture.History().NextUndoTitle() == StringView("Set Property"));
 
     // 같은 값은 기록이 없다.
     auto same = fixture.commands.SetProperty(fixture.Header(), targets, path.View(), five);
@@ -540,6 +541,13 @@ TEST(EditCommand_SetPropertyUndoRedo) {
     CHECK(nothing.error == ErrorCode::NotFound);
     REQUIRE(fixture.commands.Redo(fixture.Header()).IsSuccess());
     CHECK(RejectedWith(fixture.commands.Redo(fixture.Header()), CommandIssue::NoHistory));
+
+    // 제목을 주면 그 제목이다(Inspector "Edit {Name}" — 29장 STD110).
+    const FieldValue six = Int32Value(fixture.allocator, 6);
+    auto titled = fixture.commands.SetProperty(fixture.Header(), targets, path.View(), six, nullptr,
+                                               "Edit Count");
+    CHECK(titled.IsSuccess() && fixture.Count(probe) == 6);
+    CHECK(fixture.History().NextUndoTitle() == StringView("Edit Count"));
 }
 
 // 기대 revision이 다르면 아무것도 바꾸지 않고 지금 revision과 대상별 지금 값을 돌려준다.
@@ -967,7 +975,8 @@ TEST(EditCommand_InteractiveCommitIsOneUndo) {
         CommandStatus::Conflict);
     CHECK(!history.IsOpen());
 
-    auto begun = fixture.commands.BeginInteractive(fixture.Header(start), targets, path.View());
+    auto begun = fixture.commands.BeginInteractive(fixture.Header(start), targets, path.View(),
+                                                   "Edit Intensity");
     REQUIRE(begun.IsSuccess());
     CHECK(begun.transactionId != 0);
     CHECK(history.IsOpen());
@@ -1009,6 +1018,7 @@ TEST(EditCommand_InteractiveCommitIsOneUndo) {
     CHECK(committed.outcome.written == 1);
     CHECK(Intensity(fixture, probe) == 30.0f);
     CHECK(history.UndoCount() == 1);
+    CHECK(history.NextUndoTitle() == StringView("Edit Intensity"));
     CHECK(!history.IsOpen());
     CHECK(committed.revision > start && committed.revision == fixture.document->Revision());
     CHECK(

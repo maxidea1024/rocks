@@ -48,12 +48,36 @@ struct GlassGroupSample {
     float opacity = 0.0f;
 };
 
+// 거리장 uv를 자를 때 들이는 텍셀 수이자 텍셀 가운데 위치다(반 텍셀 — 셰이더와 같은 값).
+inline constexpr float GlassFieldTexelInset = 0.5f;
+
+// 거리장 페이지의 CPU 값이다(43.8절 7). distances는 width x height 부호 거리(필드 화소, 첫 행이
+// 위)다. 시험은 VectorImageAtlas::PagePixels의 half 값을 float로 풀어 준다.
+struct GlassFieldPage {
+    Span<const float> distances{};
+    uint32 width = 0;
+    uint32 height = 0;
+};
+
+// 거리장 모양(IsGlassFieldShape — field가 풀린 값)의 명령 공간 위치 local에서 거리·법선이다(43.8절
+// 6·7 — UiGlassShape.rsh GlassFieldDistance와 같은 식). uv = lerp(field.uv, (local - rect.min) /
+// rect 크기)를 field.uv를 spread 텍셀 넓히고 반 텍셀 들인 사각형으로 자르고 bilinear(텍셀 가운데
+// 기준)로 읽어 distanceScale을 곱한다. 법선은 ±1 텍셀 네 표본의 중심 차분을 정규화한 것이고(길이가
+// GlassMinNormalLength보다 짧으면 0 벡터), 거리는 rect 상자 거리(반경 0)와 큰 쪽이다(상자가 이기면
+// 상자 법선). page가 비었거나 width x height와 길이가 다르면 거리 NumericLimits<float>::Max()(덮지
+// 않음)다.
+ROCKS_UIRENDER_API GlassShapeSample SampleGlassFieldShape(Vec2 local, const GlassShape& shape,
+                                                          const GlassFieldPage& page) noexcept;
+
 // 명령 공간 위치 local에서 모양들(GlassShape::rect는 명령 공간)을 다항 smooth min(합칠 거리
-// mergeDistance, 0이면 min)으로 차례로 접은 거리·법선·불투명도다(43.7절 1). 모양마다
-// SampleGlassShape(local - rect.min, rect 크기, 반경, smoothing)를 쓴다. 모양이 없으면 거리
+// mergeDistance, 0이면 min)으로 차례로 접은 거리·법선·불투명도다(43.7절 1). 해석 모양은
+// SampleGlassShape(local - rect.min, rect 크기, 반경, smoothing), 거리장 모양(IsGlassFieldShape —
+// 벡터 이미지·텍스처 출처 모두)은
+// SampleGlassFieldShape(local, 모양, fieldPage)를 쓴다. 모양이 없으면 거리
 // NumericLimits<float>::Max(), 불투명도 0이다.
 ROCKS_UIRENDER_API GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes,
-                                                     float smoothing, float mergeDistance) noexcept;
+                                                     float smoothing, float mergeDistance,
+                                                     const GlassFieldPage& fieldPage = {}) noexcept;
 
 // 턱 위치 t ∈ [0, 1](가장자리 0)의 높이 H (1 - (1 - t)^4)^(1/4)다(43.3절).
 ROCKS_UIRENDER_API float GlassBezelHeight(float t, float thickness) noexcept;
@@ -91,17 +115,19 @@ struct GlassShaderConstants {
 
 static_assert(sizeof(GlassShaderConstants) == 112, "UiGlassConstants is 112 bytes");
 
-// UiGlass.rsf UiGlassShapes 상수 버퍼다(43.7절 4 — 그리기별 SetConstantData). rects는 명령 공간
-// (최소 x, 최소 y, 최대 x, 최대 y), radii는 모서리 반경, opacity.x는 모양 불투명도다. 앞
-// GlassShaderConstants::shape.y개만 읽는다.
+// UiGlass.rsf UiGlassShapes 상수 버퍼다(43.7절 4·43.8절 6 — 그리기별 SetConstantData). rects는
+// 명령 공간(최소 x, 최소 y, 최대 x, 최대 y), radii는 모서리 반경, opacity는 (모양 불투명도, 거리장
+// 모양이면 1, distanceScale, spread 화소), fields는 거리장 uv(최소 u, 최소 v, 최대 u, 최대 v)다.
+// 앞 GlassShaderConstants::shape.y개만 읽는다.
 struct GlassShapeConstants {
     Vec4 rects[MaxGlassGroupShapes]{};
     Vec4 radii[MaxGlassGroupShapes]{};
     Vec4 opacity[MaxGlassGroupShapes]{};
+    Vec4 fields[MaxGlassGroupShapes]{};
 };
 
-inline constexpr uint32 GlassShapeConstantBytes = 384;
-static_assert(sizeof(GlassShapeConstants) == GlassShapeConstantBytes, "UiGlassShapes is 384 bytes");
+inline constexpr uint32 GlassShapeConstantBytes = 512;
+static_assert(sizeof(GlassShapeConstants) == GlassShapeConstantBytes, "UiGlassShapes is 512 bytes");
 
 // 유리 명령 하나의 셰이더 상수를 만든다. resultRect·downsample은 흐림 사슬 결과(흐림 0이면 원본
 // 배경 전체 — (0, 0, 1 / 폭, 1 / 높이), 1)다. 모양은 MakeGlassShapeConstants가 따로 싣는다.

@@ -4,6 +4,7 @@
 #include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
+#include <World/Physics/BodyKinematics.h>
 #include <World/Physics/PhysicsScene.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
@@ -71,19 +72,153 @@ struct ComponentQuery {
     QueryFilter filter;
     // 형상 값이 0이다(UE IsZeroExtent — PrimitiveComponent::IsZeroExtent).
     bool zeroExtent = false;
+    // body마다 나눠 하는 질의(PrimitiveComponent::QueryBodies — 9.9.2절)와 그 body 목록이다. 목록은
+    // 질의 동안 컴포넌트가 바뀌지 않아 유효하다.
+    bool perBody = false;
+    Span<const PhysicsBodyHandle> bodies;
+    // 지금 컴포넌트 자세(위치·회전 — body 상대 자세의 기준)다.
+    Vec3d componentLocation = Vec3d::Zero();
+    Quatd componentRotation;
 };
 
-// 컴포넌트의 body·채널·응답을 읽는다. body가 없으면 거짓이다.
+// body마다 질의할 자세다(질의 자세에 붙인 body 상대 자세 — 9.9.2절).
+struct BodyQueryPose {
+    Vec3d offset = Vec3d::Zero();
+    Quatd rotation;
+};
+
+// 컴포넌트 sweep에서 뺄 body인지다: 빈 칸과 장면에서 물리를 끈 body다(UE ComponentSweepMulti가
+// GetAllPhysicsObjects를 AreAllDisabled로 거른다 — WorldCollision.cpp:507, PhysicsModule 9.9.5절).
+// overlap은 거르지 않는다(UE skeletal ComponentOverlapMultiImpl은 모든 body — SMP:3095). 끔 읽기가
+// 실패하면(없는 handle) 빼지 않아 뒤 장면 호출이 오류를 낸다.
+bool SkipsSweepBody(const PhysicsScene& scene, PhysicsBodyHandle body) noexcept {
+    if (body.IsNull()) {
+        return true;
+    }
+
+    auto disabled = scene.IsBodyPhysicsDisabled(body);
+    return disabled && disabled.Value();
+}
+
+// body의 지금 월드 자세를 지금 컴포넌트 자세(scale 없음) 기준 상대로 두고 질의 회전에 붙인다:
+// 질의 위치 + offset, rotation이다. 오류: 없는 handle·옛 세대(ReadKinematics).
+Result<BodyQueryPose> PoseBodyForQuery(const PhysicsScene& scene, PhysicsBodyHandle body,
+                                       const ComponentQuery& query,
+                                       const Quatd& queryRotation) noexcept {
+    auto read = scene.ReadKinematics(body);
+    if (!read) {
+        return Result<BodyQueryPose>::Failure(read.Error());
+    }
+
+    const Quatd toComponent = query.componentRotation.Conjugate();
+    const Vec3d relativeOffset =
+        toComponent.RotateVector(read.Value().location - query.componentLocation);
+    const Quatd relativeRotation = toComponent * read.Value().rotation;
+    BodyQueryPose pose;
+    pose.offset = queryRotation.RotateVector(relativeOffset);
+    pose.rotation = queryRotation * relativeRotation;
+    return Result<BodyQueryPose>::Success(pose);
+}
+
+// 컴포넌트 sweep 결과 순서다(UE FCompareFHitResultTime — time, 같으면 막는 hit가 뒤 — 장면
+// TraceBody 병합과 같은 key).
+bool ComponentHitBefore(const HitResult& a, const HitResult& b) noexcept {
+    if (a.time != b.time) {
+        return a.time < b.time;
+    }
+
+    return !a.blockingHit && b.blockingHit;
+}
+
+// body마다 이어 붙인 sweep 결과를 안정 삽입 정렬한다(같은 key는 body 순·원소 순 — 결정성, UE
+// Sort는 불안정). TraceBody가 body마다 정렬해 두어 거의 정렬된 입력이다.
+void SortComponentHitsByTime(Array<HitResult>& hits) noexcept {
+    for (usize index = 1; index < hits.Size(); ++index) {
+        HitResult moving = hits[index];
+        usize slot = index;
+        while (slot > 0 && ComponentHitBefore(moving, hits[slot - 1])) {
+            hits[slot] = hits[slot - 1];
+            --slot;
+        }
+
+        hits[slot] = moving;
+    }
+}
+
+// body마다 overlap한 결과를 (컴포넌트, item)마다 하나로 합친다(막음은 OR — 7.1.22절 컴포넌트 단위
+// 규칙). 오류: 할당 실패.
+Result<void> MergeOverlaps(Span<const OverlapResult> found, Array<OverlapResult>& merged) noexcept {
+    for (const OverlapResult& result : found) {
+        bool existing = false;
+        for (OverlapResult& kept : merged) {
+            if (kept.component == result.component && kept.item == result.item) {
+                kept.blockingHit = kept.blockingHit || result.blockingHit;
+                existing = true;
+                break;
+            }
+        }
+
+        if (!existing) {
+            if (auto pushed = merged.TryPushBack(result); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// body마다 overlap이다(9.9.2절 — 자기 컴포넌트를 뺀다). 반환 값은 겹침이 하나라도 있는지다.
+Result<bool> OverlapPerBody(const PhysicsScene& scene, const ComponentQuery& query,
+                            const Vec3d& position, const Quatd& rotation, const QueryFilter& filter,
+                            const QueryParams& params, Array<OverlapResult>& overlaps) noexcept {
+    const Quatd queryRotation = rotation.TryNormalize().Value();
+    Array<OverlapResult> found(overlaps.GetAllocator());
+    for (const PhysicsBodyHandle body : query.bodies) {
+        if (body.IsNull()) {
+            continue;
+        }
+
+        auto pose = PoseBodyForQuery(scene, body, query, queryRotation);
+        if (!pose) {
+            overlaps.Clear();
+            return Result<bool>::Failure(pose.Error());
+        }
+
+        // 장면 overlap은 결과를 이어 붙이므로 body마다 비운다. 합친 결과는 body 순으로 처음 나온
+        // 순서다.
+        found.Clear();
+        auto overlapped = scene.OverlapBody(body, ObjectHandle{}, position + pose.Value().offset,
+                                            pose.Value().rotation, filter, params, found);
+        if (!overlapped) {
+            overlaps.Clear();
+            return overlapped;
+        }
+
+        if (auto merged = MergeOverlaps(found.View(), overlaps); !merged) {
+            overlaps.Clear();
+            return Result<bool>::Failure(merged.Error());
+        }
+    }
+
+    return Result<bool>::Success(!overlaps.IsEmpty());
+}
+
+// 컴포넌트의 body·채널·응답을 읽는다. body가 없으면(body별 질의가 아니면) 거짓이다.
 bool ReadComponentQuery(World& world, ObjectHandle component, ComponentQuery& query) noexcept {
     bool found = false;
     (void)world.With<PrimitiveComponent>(component, [&](PrimitiveComponent& primitive) noexcept {
         // weld면 루트 body의 내 부분이다(UE OverlapMulti의 weld 경로 — 7.1.23절).
         query.body = primitive.PhysicsBody();
         query.part = primitive.IsWelded() ? component : ObjectHandle{};
+        query.perBody = primitive.QueryBodies(query.bodies);
         auto resolved = primitive.TryResolveCollision();
-        if (query.body.IsNull() || !resolved) {
+        if ((query.body.IsNull() && !query.perBody) || !resolved) {
             return Result<void>::Success();
         }
+
+        query.componentLocation = primitive.WorldLocation();
+        query.componentRotation = primitive.WorldQuaternion();
 
         // UE ComponentSweepMulti: 채널 = object type, 응답 = 컴포넌트 응답 묶음.
         query.filter =
@@ -336,9 +471,49 @@ Result<bool> ComponentTraceAll(World& world, ObjectHandle component, const Vec3d
         return Result<bool>::Success(false);
     }
 
+    // body마다 쓸고 이어 붙인 뒤 시간순 안정 정렬한다(9.9.2절 — 같은 시간은 body 순·원소 순).
+    if (query.perBody) {
+        const Quatd queryRotation = rotation.TryNormalize().Value();
+        bool blocked = false;
+        for (const PhysicsBodyHandle body : query.bodies) {
+            if (SkipsSweepBody(*scene, body)) {
+                continue;
+            }
+
+            auto pose = PoseBodyForQuery(*scene, body, query, queryRotation);
+            if (!pose) {
+                hits.Clear();
+                return Result<bool>::Failure(pose.Error());
+            }
+
+            const usize first = hits.Size();
+            auto traced =
+                scene->TraceBody(body, start + pose.Value().offset, end + pose.Value().offset,
+                                 pose.Value().rotation, query.filter, params, hits);
+            if (!traced) {
+                hits.Clear();
+                return traced;
+            }
+
+            // 위치 칸은 질의(컴포넌트) 궤적 기준이다(HitResult 계약 — UE도 형상을 Start에 두어
+            // Location이 컴포넌트 궤적 위다). 접촉점·법선은 월드 값이라 그대로다.
+            for (usize index = first; index < hits.Size(); ++index) {
+                HitResult& hit = hits[index];
+                hit.location -= pose.Value().offset;
+                hit.traceStart = start;
+                hit.traceEnd = end;
+            }
+
+            blocked = blocked || traced.Value();
+        }
+
+        SortComponentHitsByTime(hits);
+        return Result<bool>::Success(blocked);
+    }
+
     // weld된 컴포넌트는 자기 물리 객체가 없어 쓸 형상이 없다(UE GetPhysicsObjectById가 null —
     // PrimitiveComponentPhysics.cpp:1598-1611, 7.1.23절). 크기 0 line trace는 그 앞이다(UE 순서).
-    if (!query.part.IsNull()) {
+    if (!query.part.IsNull() || SkipsSweepBody(*scene, query.body)) {
         return Result<bool>::Success(false);
     }
 
@@ -359,6 +534,10 @@ Result<bool> ComponentOverlapAll(World& world, ObjectHandle component, const Vec
     if (scene == nullptr || !ReadComponentQuery(world, component, query) ||
         !IsTraceableShape(position, position, rotation, CollisionShape::Sphere(0.0))) {
         return Result<bool>::Success(false);
+    }
+
+    if (query.perBody) {
+        return OverlapPerBody(*scene, query, position, rotation, query.filter, params, overlaps);
     }
 
     auto overlapped = scene->OverlapBody(query.body, query.part, position, rotation, query.filter,
@@ -384,9 +563,16 @@ Result<bool> ComponentOverlapAllByChannel(World& world, ObjectHandle component,
         return Result<bool>::Success(false);
     }
 
-    // UE ComponentOverlapMultiByChannel: 채널은 인자, 응답은 기본(모두 Block)이다.
-    auto overlapped = scene->OverlapBody(query.body, query.part, position, rotation,
-                                         QueryFilter::ByChannel(channel), params, overlaps);
+    // UE ComponentOverlapMultiByChannel: 채널은 인자, 응답은 자기 응답 묶음이다(body 경로
+    // BodyInstance::GetResponseToChannels, 일반 경로 GetCollisionResponseToChannels — 둘 다
+    // 컴포넌트 해석 값).
+    const QueryFilter filter = QueryFilter::ByChannel(channel, query.filter.responses);
+    if (query.perBody) {
+        return OverlapPerBody(*scene, query, position, rotation, filter, params, overlaps);
+    }
+
+    auto overlapped =
+        scene->OverlapBody(query.body, query.part, position, rotation, filter, params, overlaps);
     if (!overlapped) {
         overlaps.Clear();
         return overlapped;

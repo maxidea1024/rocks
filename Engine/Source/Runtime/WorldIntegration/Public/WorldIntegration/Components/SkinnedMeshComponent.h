@@ -638,6 +638,28 @@ protected:
     virtual void OnLeaderPoseChanged() noexcept {
     }
 
+    // 참이면 Tick이 pose 평가 뒤 skinning을 하지 않고 대기로 둔다(UE PostAnimEvaluation이 물리
+    // 섞기 때 FinalizeBoneTransform을 미루는 것 — PhysicsModule 9.5절 PH9d2). 미룬 쪽이
+    // RefreshPendingSkinning으로 끝낸다. 기본은 거짓이다.
+    virtual bool DefersSkinningRefresh() const noexcept {
+        return false;
+    }
+
+    // 사본이 바뀌어 pose 상태를 참조 pose로 다시 잡기 직전에 부른다. 파생이 지난 pose에 묶은 값을
+    // 버린다(SkeletalMeshComponent 섞기 전 애니메이션 pose — PhysicsModule 9.5절 PH9d2). 기본은
+    // 무동작이다.
+    virtual void OnPoseStateReset() noexcept {
+    }
+
+    // 대기 중인 skinning이 있으면 frame으로 한 번 다시 쓴다(Tick과 같은 차례 셈). 실패는
+    // Warning이다.
+    void RefreshPendingSkinning(uint64 frame) noexcept;
+
+    // follower마다 이 컴포넌트의 지금 pose를 복사하고 bounds를 무효로 한 뒤 skinning을 frame으로
+    // 다시 쓴다(UE RefreshFollowerComponents — 9.5절 PH9d2 end physics 마무리). 이 컴포넌트를 다시
+    // 빌리지 않으므로 World 콜백 안에서 부를 수 있다. 사라진 follower는 건너뛴다.
+    void RefreshFollowersFromLeader(uint64 frame) noexcept;
+
     // 로드 사본이 바뀐 뒤(넣기·지우기) 메시 교체 초기화 끝에 부른다. 파생이 메시에 묶은 값을 다시
     // 만든다(SkeletalMeshComponent 단일 클립 binding — 38.10절). 기본은 무동작.
     virtual void OnSkinnedMeshChanged() noexcept {

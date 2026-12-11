@@ -140,9 +140,10 @@ TEST(PrefabOverride_RevertRestoresArchetypeValue) {
     const PathKey keptKey{ValueKind::UInt32, keptWire.View()};
     const PathKey addedKey{ValueKind::UInt32, addedWire.View()};
     PrefabExplicitOverrides explicitOverrides(scene.allocator);
-    REQUIRE(explicitOverrides.Add(holderGuid, lease.Value(), valueSteps));
-    REQUIRE(explicitOverrides.Add(holderGuid, lease.Value(), pointSteps));
-    REQUIRE(explicitOverrides.AddKey(holderGuid, lease.Value(), scoresField, addedKey));
+    REQUIRE(explicitOverrides.Add(PrefabNodeRef(holderGuid), lease.Value(), valueSteps));
+    REQUIRE(explicitOverrides.Add(PrefabNodeRef(holderGuid), lease.Value(), pointSteps));
+    REQUIRE(
+        explicitOverrides.AddKey(PrefabNodeRef(holderGuid), lease.Value(), scoresField, addedKey));
 
     Reverting revert;
     revert.scene = &scene;
@@ -153,19 +154,19 @@ TEST(PrefabOverride_RevertRestoresArchetypeValue) {
 
     // 단일 값: 그 단위의 명시 표지만 지운다(point의 x·y 단위가 남는다).
     REQUIRE(revert.Run(holderInstance, valueSteps));
-    const OverrideSet* units = explicitOverrides.Units(holderGuid);
+    const OverrideSet* units = explicitOverrides.Units(PrefabNodeRef(holderGuid));
     REQUIRE(units != nullptr);
     CHECK(units->Count() == 2);
     // 비Atomic struct 통째(x·y 단위 모두).
     REQUIRE(revert.Run(holderInstance, pointSteps));
-    CHECK(explicitOverrides.Units(holderGuid) == nullptr);
+    CHECK(explicitOverrides.Units(PrefabNodeRef(holderGuid)) == nullptr);
     // 배열 통째.
     const PathStep numbersSteps[] = {{FieldOf<world_fixture::PrefabOverrideActor>("numbers")}};
     REQUIRE(revert.Run(holderInstance, numbersSteps));
     // Map key: 원형에 없는 key 3은 지우고(다시 불러도 성공), key 2는 원형 값으로 쓴다.
     const PathStep keySteps[] = {{scoresField, 0, PathSelector::Key}};
     REQUIRE(revert.Run(holderInstance, keySteps, Span<const PathKey>(&addedKey, 1)));
-    CHECK(explicitOverrides.Keys(holderGuid).IsEmpty());
+    CHECK(explicitOverrides.Keys(PrefabNodeRef(holderGuid)).IsEmpty());
     REQUIRE(revert.Run(holderInstance, keySteps, Span<const PathKey>(&addedKey, 1)));
     REQUIRE(revert.Run(holderInstance, keySteps, Span<const PathKey>(&keptKey, 1)));
     // 참조: 원형 번호 → 이 인스턴스의 pointer handle.
@@ -437,7 +438,7 @@ TEST(PrefabOverride_RevertNameKeyCaseVariant) {
         {reflection_text::AssignmentKind::Set, "nameScores[gold]", "2", 0}};
     REQUIRE(ApplyText(*scene.target, nodes[0], lowered, scene.allocator, &explicitOverrides,
                       actorGuid));
-    CHECK(!explicitOverrides.Keys(actorGuid).IsEmpty());
+    CHECK(!explicitOverrides.Keys(PrefabNodeRef(actorGuid)).IsEmpty());
     PathKeyValue upper;
     upper.kind = ValueKind::Name;
     upper.text = "GOLD";
@@ -453,7 +454,7 @@ TEST(PrefabOverride_RevertNameKeyCaseVariant) {
     const PathStep keySteps[] = {
         {FieldOf<world_fixture::PrefabOverrideActor>("nameScores"), 0, PathSelector::Key}};
     REQUIRE(revert.Run(nodes[0], keySteps, Span<const PathKey>(&key, 1)));
-    CHECK(explicitOverrides.Keys(actorGuid).IsEmpty());
+    CHECK(explicitOverrides.Keys(PrefabNodeRef(actorGuid)).IsEmpty());
     auto count = scene.target->With<world_fixture::PrefabOverrideActor>(
         nodes[0], [](world_fixture::PrefabOverrideActor& value) noexcept {
             return value.nameScores.Count();
@@ -515,9 +516,9 @@ TEST(PrefabOverride_RevertContainersAndOptional) {
     const Array<uint8> keptWire = U32Key(scene.allocator, RevertKeptKey);
     const Array<uint8> addedWire = U32Key(scene.allocator, RevertAddedKey);
     PrefabExplicitOverrides explicitOverrides(scene.allocator);
-    REQUIRE(explicitOverrides.AddKey(limitedGuid, lease.Value(), scoresField,
+    REQUIRE(explicitOverrides.AddKey(PrefabNodeRef(limitedGuid), lease.Value(), scoresField,
                                      PathKey{ValueKind::UInt32, keptWire.View()}));
-    REQUIRE(explicitOverrides.AddKey(limitedGuid, lease.Value(), scoresField,
+    REQUIRE(explicitOverrides.AddKey(PrefabNodeRef(limitedGuid), lease.Value(), scoresField,
                                      PathKey{ValueKind::UInt32, addedWire.View()}));
     Reverting revert;
     revert.scene = &scene;
@@ -530,7 +531,7 @@ TEST(PrefabOverride_RevertContainersAndOptional) {
     const PathStep limitSteps[] = {{FieldOf<world_fixture::PrefabOverrideActor>("limit")}};
     REQUIRE(revert.Run(limitedInstance, markersSteps));
     REQUIRE(revert.Run(limitedInstance, scoresSteps));
-    CHECK(explicitOverrides.Keys(limitedGuid).IsEmpty());
+    CHECK(explicitOverrides.Keys(PrefabNodeRef(limitedGuid)).IsEmpty());
     REQUIRE(revert.Run(limitedInstance, limitSteps));
     REQUIRE(revert.Run(openInstance, limitSteps));
     auto restored = scene.target->With<world_fixture::PrefabOverrideActor>(

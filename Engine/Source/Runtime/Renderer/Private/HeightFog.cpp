@@ -33,9 +33,11 @@ double FogSaturate(double value) noexcept {
 double LineIntegralShared(double falloff, double rayDirectionZ, double rayOriginTerms) noexcept {
     const double scaled = math::Max(FogMinExponent, falloff * rayDirectionZ);
     const double ln2 = platform::PlatformMath::Log(2.0);
-    const double integral = (1.0 - FogExp2(-scaled)) / scaled;
+    // 셰이더와 같게 Taylor 갈래면 분모를 1로 둔다(0으로 나누지 않는다).
+    const bool taylorBranch = !(math::Abs(scaled) > FogLineIntegralEpsilon);
+    const double integral = (1.0 - FogExp2(-scaled)) / (taylorBranch ? 1.0 : scaled);
     const double taylor = ln2 - (0.5 * ln2 * ln2) * scaled;
-    return rayOriginTerms * (math::Abs(scaled) > FogLineIntegralEpsilon ? integral : taylor);
+    return rayOriginTerms * (taylorBranch ? taylor : integral);
 }
 
 } // namespace
@@ -44,7 +46,7 @@ HeightFogConstants ComputeHeightFogConstants(const RenderHeightFogDesc& fog, dou
                                              const RenderLightDesc* sun) noexcept {
     HeightFogConstants constants;
     if (!fog.present) {
-        return constants;
+        return NoHeightFogConstants();
     }
 
     // 밀도 있는 층만 관측 높이를 제한한다(UE: 없으면 float 최댓값).

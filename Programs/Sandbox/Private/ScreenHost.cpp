@@ -648,6 +648,10 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         scenes_->Update();
         sceneCamera_ = camera;
         sceneCut_ = ApplyCameraPath(cameraPath_, submitted_, sceneCamera_);
+        // Subsurface profile atlas 표본 채널은 설정 render.subsurface.profile.sampling_channel이다
+        // (Docs/Design/Renderer 32.6.9절, 전달은 32.6.10절). 다른 렌더 설정처럼 장면이 있을 때 게임
+        // lane에서 읽는다 (장면 없는 화면 시험은 CVar snapshot이 없다).
+        packet.subsurfaceSamplingChannel = render::SubsurfaceSamplingChannelSetting();
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;
@@ -769,6 +773,9 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     // Subsurface 투과 기준 거리는 설정
     // render.subsurface.transmittance_distance다(Docs/Design/Renderer 32.3절 RS9a1).
     out.subsurfaceTransmittanceDistance = render::SubsurfaceTransmittanceDistanceSetting();
+    // SubsurfaceProfile 산란은 설정 render.subsurface.enable·scale이다(32.6.13절 RS9b2b).
+    out.subsurfaceEnable = render::SubsurfaceEnableSetting();
+    out.subsurfaceScale = render::SubsurfaceScaleSetting();
     return true;
 }
 

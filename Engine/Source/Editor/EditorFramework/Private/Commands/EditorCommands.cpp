@@ -157,20 +157,27 @@ void EditorCommands::Release(uint64 handle) noexcept {
     }
 }
 
-void EditorCommands::NotifySetsChanged() noexcept {
+template <class Call>
+void EditorCommands::NotifyListeners(const Call& call) noexcept {
     // 알림 안에서 관찰자를 떼도 되게 사본으로 돈다.
     Array<EditorCommandsListener*> listeners(allocator_);
     if (!listeners.TryAppend(listeners_.View())) {
         Log::Warning(LogEditorFramework,
-                     "The command set observers could not be notified (out of memory)");
+                     "The command registry observers could not be notified (out of memory)");
         return;
     }
 
     for (EditorCommandsListener* listener : listeners) {
         if (listeners_.Contains(listener)) {
-            listener->OnCommandSetsChanged(*this);
+            call(*listener);
         }
     }
+}
+
+void EditorCommands::NotifySetsChanged() noexcept {
+    NotifyListeners([this](EditorCommandsListener& listener) noexcept {
+        listener.OnCommandSetsChanged(*this);
+    });
 }
 
 Result<void> EditorCommands::EnableFile(StringView directory) noexcept {
@@ -250,11 +257,17 @@ Result<void> EditorCommands::EnableFile(StringView directory) noexcept {
 }
 
 void EditorCommands::OnBindingsChanged() noexcept {
+    // 바뀜 구독은 EnableFile이 건다 — 파일이 꺼진 실행에서는 불리지 않는다.
     if (loading_) {
         return;
     }
 
-    (void)SaveFile();
+    // 결과를 관찰자에게 알린다(27장 STD95 — 셸이 실패를 알림으로 띄운다).
+    const Result<void> saved = SaveFile();
+    const ErrorCode error = saved ? ErrorCode::None : saved.Error();
+    NotifyListeners([this, error](EditorCommandsListener& listener) noexcept {
+        listener.OnKeyBindingsSaved(*this, error);
+    });
 }
 
 Result<void> EditorCommands::SaveFile() noexcept {

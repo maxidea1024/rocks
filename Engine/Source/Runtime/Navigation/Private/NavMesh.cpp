@@ -1,0 +1,78 @@
+// NavMesh 수명과 읽기(Docs/Design/Navigation 3.1절). 질의는 NavMeshQueries.cpp.
+#include <Navigation/NavMesh.h>
+
+#include "NavMeshState.h"
+
+#include <Core/Move.h>
+
+namespace rocks {
+
+NavMesh::NavMesh() noexcept = default;
+
+NavMesh::NavMesh(UniquePtr<State> state) noexcept : state_(Move(state)) {
+}
+
+NavMesh::NavMesh(NavMesh&& other) noexcept = default;
+
+NavMesh& NavMesh::operator=(NavMesh&& other) noexcept = default;
+
+NavMesh::~NavMesh() = default;
+
+bool NavMesh::IsValid() const noexcept {
+    return state_.Get() != nullptr;
+}
+
+const NavAreaTable& NavMesh::Areas() const noexcept {
+    static const NavAreaTable builtIn;
+    return IsValid() ? state_->areas : builtIn;
+}
+
+Result<uint8> NavMesh::PolyArea(NavPolyRef poly) const noexcept {
+    if (!IsValid()) {
+        return Result<uint8>::Failure(ErrorCode::NotReady);
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* found = nullptr;
+    if (dtStatusFailed(state_->mesh->getTileAndPolyByRef(poly, &tile, &found))) {
+        return Result<uint8>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<uint8>::Success(found->getArea());
+}
+
+Result<uint16> NavMesh::PolyFlags(NavPolyRef poly) const noexcept {
+    if (!IsValid()) {
+        return Result<uint16>::Failure(ErrorCode::NotReady);
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* found = nullptr;
+    if (dtStatusFailed(state_->mesh->getTileAndPolyByRef(poly, &tile, &found))) {
+        return Result<uint16>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<uint16>::Success(found->flags);
+}
+
+Vec3d NavMesh::Origin() const noexcept {
+    return IsValid() ? state_->origin : Vec3d{};
+}
+
+NavAgentSettings NavMesh::Agent() const noexcept {
+    return IsValid() ? state_->agent : NavAgentSettings{};
+}
+
+NavMeshGenerationSettings NavMesh::Generation() const noexcept {
+    return IsValid() ? state_->generation : NavMeshGenerationSettings{};
+}
+
+uint32 NavMesh::TileCount() const noexcept {
+    return IsValid() ? state_->tileCount : 0;
+}
+
+uint64 NavMesh::Version() const noexcept {
+    return IsValid() ? state_->version : 0;
+}
+
+} // namespace rocks

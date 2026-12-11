@@ -51,10 +51,17 @@ constexpr uint64 TailMip2Offset = 16;
 // Update 돌기 상한이다(읽기·올리기·통지·머티리얼 칸이 몇 바퀴 안에 끝난다).
 constexpr uint32 MaxRounds = 16;
 
+// 거리장 텍스처(AssetSystem 12.18 TP8 — R16Float 한 mip, 그림 2×2·여백 1이라 4×4, 꼬리에 둔다)다.
+constexpr uint32 FieldSpread = 1;
+constexpr uint32 FieldContentSide = 2;
+constexpr uint32 FieldSide = FieldContentSide + 2 * FieldSpread;
+constexpr uint32 FieldBytes = FieldSide * FieldSide * 2;
+
 // 에셋 id다(매니페스트는 AssetId 오름차순 — 더하는 순서도 이 순서다).
 constexpr uint64 TextureA = 0x21;
 constexpr uint64 TextureCpu = 0x22;
 constexpr uint64 CubeAsset = 0x23;
+constexpr uint64 FieldTexture = 0x24;
 constexpr uint64 MaterialGood = 0x31;
 constexpr uint64 MaterialBad = 0x32;
 constexpr uint64 InstanceGood = 0x33;
@@ -225,6 +232,51 @@ struct BrushRig {
             }
 
             return true;
+        });
+        return filled && handles.TryPushBack({id, texture}).IsOk() &&
+               Publish(id, Move(package.Value()), &bulk);
+    }
+
+    // 거리장 텍스처 패키지다(R16Float 한 mip을 꼬리에 두고 거리장 메타를 채운다).
+    bool AddDistanceFieldTexture(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        Array<uint8> distances(allocator);
+        if (!distances.TryResize(FieldBytes)) {
+            return false;
+        }
+
+        const ObjectHandle texture =
+            Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
+        TestBulkSource bulk;
+        const BulkDataRef tailRef = bulk.Add(3, distances.View());
+        const bool filled = WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
+            value.availability = TextureAvailability::GPU;
+            TexturePlatformData& data = value.platformData;
+            data.dimension = TextureDimension::Texture2D;
+            data.pixelFormat =
+                static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::R16Float));
+            data.sizeX = FieldSide;
+            data.sizeY = FieldSide;
+            data.sizeZ = 1;
+            data.numSlices = 1;
+            data.numMips = 1;
+            data.residentTailMips = 1;
+            data.tailBulk = tailRef;
+            data.distanceField = {.spread = FieldSpread,
+                                  .contentSizeX = FieldContentSide,
+                                  .contentSizeY = FieldContentSide};
+            TextureMipData mip;
+            mip.sizeX = FieldSide;
+            mip.sizeY = FieldSide;
+            mip.sizeZ = 1;
+            mip.byteSize = FieldBytes;
+            return data.mips.TryPushBack(mip).IsOk();
         });
         return filled && handles.TryPushBack({id, texture}).IsOk() &&
                Publish(id, Move(package.Value()), &bulk);
@@ -502,6 +554,39 @@ TEST(UiWorld_AssetBrushesTexture) {
     CHECK(rig.brushes->RecordCount() == 0);
     CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 0);
     CHECK(rig.ui->HandleOf(state.texture).IsNull());
+}
+
+// 거리장 텍스처는 캐시 정보의 메타를 UI 상태로 옮긴다(크기는 여백을 더한 값, 43.8절 16). 보통
+// 텍스처의 메타는 비어 있다.
+TEST(UiWorld_AssetBrushesDistanceFieldTexture) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddDistanceFieldTexture(FieldTexture));
+    REQUIRE(rig.Start());
+    auto plain = rig.brushes->Acquire(KeyOf(TextureA));
+    auto field = rig.brushes->Acquire(KeyOf(FieldTexture));
+    REQUIRE(plain);
+    REQUIRE(field);
+    REQUIRE(rig.Run());
+
+    const ui::UiAssetState plainState = rig.brushes->Find(KeyOf(TextureA));
+    REQUIRE(plainState.status == ui::UiAssetStatus::Ready);
+    CHECK(!plainState.distanceField.IsDistanceField());
+    const ui::UiAssetState fieldState = rig.brushes->Find(KeyOf(FieldTexture));
+    REQUIRE(fieldState.status == ui::UiAssetStatus::Ready);
+    CHECK(fieldState.kind == ui::UiAssetKind::Texture);
+    const Vec2 fieldSize{static_cast<float>(FieldSide), static_cast<float>(FieldSide)};
+    const Vec2 contentSize{static_cast<float>(FieldContentSide),
+                           static_cast<float>(FieldContentSide)};
+    CHECK(fieldState.size == fieldSize);
+    CHECK(fieldState.distanceField.spread == FieldSpread);
+    CHECK(fieldState.distanceField.contentSize == contentSize);
+    TextureRenderInfo info;
+    REQUIRE(rig.textures->Find(FixedId(FieldTexture), info));
+    CHECK(info.format == graphics::PixelFormat::R16Float);
+    CHECK(info.distanceField.spread == FieldSpread);
+    CHECK(rig.ui->HandleOf(fieldState.texture) == info.handle);
 }
 
 // 머티리얼 에셋: 칸 텍스처 기록을 Image 키와 나누고, 칸이 모두 Ready일 때 Ready다. 동적 인스턴스를

@@ -2,6 +2,8 @@
 
 #include <Core/Math/Float16.h>
 #include <Core/Math/MathUtility.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
+#include <MaterialSchema/SubsurfaceProfileMath.h>
 #include <Platform/Memory.h>
 #include <Renderer/GBufferEncoding.h>
 #include <stdio.h>
@@ -207,6 +209,28 @@ constexpr uint32 PrintedMismatches = 3;
 constexpr uint8 ClearCoatBottomNormalCenterByte = 128;
 constexpr int32 ShiftedCodeBytes = 4;
 constexpr uint32 MinimumBottomShiftedPixels = 50;
+// 장면 I profile 반사(32.6.13절 RS9b2a)다: atlas 이중 반사 열(Shared/SubsurfaceProfileLayout.h
+// SubsurfaceDualSpecularColumn)과 Unorm16 해독 분모다. profile B 큐브는 CPU 이중 lobe와 단일 lobe의
+// 차가 참조 허용보다 큰 안쪽 픽셀이 MinimumDualLobePixels 이상이어야 한다(공허한 통과 방지 —
+// Deferred 대조가 단일 lobe로도 통과하지 않게).
+constexpr usize SubsurfaceAtlasDualSpecularColumn = 5;
+constexpr double ProfileAtlasUnormScale = 65535.0;
+constexpr uint32 MinimumDualLobePixels = 50;
+// 열 5 값이 이 값이면 lobe 배율이 1이다(값 × 최대 거칠기 2).
+constexpr double UnitDualSpecularScale = 0.5;
+// 장면 I 산란(32.6.13절 RS9b2b)이다: 재합성 뒤 색을 GPU 조명 pass readback에 CPU 재합성 식을 건
+// 값과 대조하는 허용(half 반올림 두 번과 sRGB 해독 차 — 참조 허용보다 좁다)과, CPU 재합성 결과가
+// 재합성 전 값과 참조 허용보다 다른 profile 픽셀 수 하한(공허한 통과 방지 — 저장 base color가
+// 흰색에서 멀다)이다.
+constexpr double RecombineAbsoluteTolerance = 1.0 / 512.0;
+constexpr double RecombineRelativeTolerance = 0.005;
+constexpr uint32 MinimumRecombineVisiblePixels = 50;
+// 장면 I 반투명 profile 큐브(32.6.17절 RS9b2b3)다: GPU 두 view 차(Deferred − Forward+)와 CPU lobe
+// 차(이중 − 단일)를 대조하는 허용이다(같은 셰이더·표면이라 공통 오차가 상쇄돼 half 반올림만
+// 남는다 — 절대 1/512 + 두 값 가운데 큰 쪽 × half ULP 둘(2^-9)). CPU lobe 차가 절대 허용보다 큰
+// 안쪽 픽셀이 MinimumDualLobePixels 이상이어야 한다.
+constexpr double TranslucentLobeDeltaTolerance = 1.0 / 512.0;
+constexpr double TranslucentLobeDeltaRelativeTolerance = 1.0 / 512.0;
 
 // 세 값(x, y, z)의 단위 벡터다.
 Vec3d Normalized(const double* value) noexcept {
@@ -312,6 +336,47 @@ bool Interior(const Array<ShadingModelPixel>& pixels, IntVec2 size, int32 x, int
     return true;
 }
 
+// 픽셀이나 이웃 8 픽셀 가운데 큐브 cube의 픽셀이 있는가다(CPU 기하 — 경계 판정 여백).
+bool NearCube(const Array<ShadingModelPixel>& pixels, IntVec2 size, int32 x, int32 y,
+              uint32 cube) noexcept {
+    for (int32 dy = -1; dy <= 1; ++dy) {
+        for (int32 dx = -1; dx <= 1; ++dx) {
+            const int32 nx = x + dx;
+            const int32 ny = y + dy;
+            if (nx < 0 || ny < 0 || nx >= size.x || ny >= size.y) {
+                continue;
+            }
+
+            const uint32 id = pixels[static_cast<usize>(ny) * size.x + nx].id;
+            if (id != ShadingModelSceneMiss && id / 8 == cube) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// 반투명 픽셀(늘 forward 조명 — 머티리얼 표면 그대로, 양자화 없음)의 CPU 직접광이다(모든 광원,
+// 그림자 없음, × preExposure). dualLobe는 Deferred view다(32.6.13절 — 반투명 pass도 view 표지를
+// 본다).
+Vec3d ExpectedTranslucentDirect(const ShadingModelSceneReadback& run,
+                                const ShadingModelPixel& pixel, const ReferenceSurface& surface,
+                                bool dualLobe) noexcept {
+    ReferenceSurface shaded = surface;
+    shaded.subsurfaceProfileDualLobe = dualLobe;
+    ReferenceLightingInputs inputs;
+    inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    Vec3d total;
+    for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
+        total =
+            total + ReferenceLightContribution(shaded, pixel.position, pixel.normal, pixel.toCamera,
+                                               run.lights[light], ReferenceLightShadow{}, inputs);
+    }
+
+    return total * run.view.preExposure;
+}
+
 // 표면 surface의 CPU 직접광 기여다(경로 0 Forward+ — 머티리얼 표면, 1 Deferred — GBuffer 양자화
 // 표면). shadow는 모든 광원에 거는 그림자 값이다. 장면 H는 끔 갈래 표면을 넘긴다.
 Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelPixel& pixel,
@@ -325,6 +390,9 @@ Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelP
         shaded = QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     }
 
+    // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
+    shaded.subsurfaceProfileDualLobe = path == 1;
+
     Vec3d total;
     for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
         if ((lightMask & (1u << light)) != 0) {
@@ -335,6 +403,46 @@ Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelP
     }
 
     return total * run.view.preExposure;
+}
+
+// 산란 켬 Deferred view(32.6.13절 RS9b2b)의 CPU 조명 pass 값이다: GBuffer 양자화 표면, 이중 lobe,
+// profile 픽셀은 base color 1(F0는 저장 base color)이다. lit은 장면 색(× preExposure), alpha는 산란
+// 휘도(확산 몫 휘도 × preExposure — profile이 아니면 0), storedBaseColor는 재합성이 읽는 GBuffer
+// base color, profile은 표면 규칙 뒤 모델이 SubsurfaceProfile인가다. 모든 광원·그림자 없음이다.
+struct ScatterDirectExpected {
+    Vec3d lit;
+    double alpha = 0.0;
+    Vec3d storedBaseColor;
+    bool profile = false;
+};
+
+ScatterDirectExpected ExpectedScatterDirect(const ShadingModelSceneReadback& run,
+                                            const ShadingModelPixel& pixel,
+                                            const ReferenceSurface& surface) noexcept {
+    ScatterDirectExpected expected;
+    Vec3d normal = pixel.normal;
+    ReferenceLightingInputs inputs;
+    inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    ReferenceSurface shaded =
+        QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
+    shaded.subsurfaceProfileDualLobe = true;
+    shaded.subsurfaceScatterAlbedo = true;
+    expected.storedBaseColor = shaded.baseColor;
+    expected.profile =
+        ApplyReferenceSurfaceRules(shaded).shadingModel == ShadingModel::SubsurfaceProfile;
+    Vec3d diffuse;
+    Vec3d specular;
+    for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
+        const ReferenceLightSplit split =
+            ReferenceLightContributionSplit(shaded, pixel.position, normal, pixel.toCamera,
+                                            run.lights[light], ReferenceLightShadow{}, inputs);
+        diffuse = diffuse + split.diffuse;
+        specular = specular + split.specular;
+    }
+
+    expected.lit = (diffuse + specular) * run.view.preExposure;
+    expected.alpha = expected.profile ? ReferenceLuminance(diffuse) * run.view.preExposure : 0.0;
+    return expected;
 }
 
 // 픽셀의 CPU 직접광 기여다(표면은 ShadingModelPixelSurface — 기본 그림자 없음).
@@ -713,6 +821,99 @@ void CheckTransmission(const char* label, const ShadingModelSceneReadback& run,
     }
 }
 
+bool SameProfileColor(const LinearColor& a, const LinearColor& b) noexcept {
+    return a.r == b.r && a.g == b.g && a.b == b.b && a.a == b.a;
+}
+
+// 두 profile 설정의 모든 칸이 같은가다(텍스트 원본의 같은 십진 값은 같은 float로 읽힌다).
+bool SameProfileSettings(const material::SubsurfaceProfileSettings& a,
+                         const material::SubsurfaceProfileSettings& b) noexcept {
+    return SameProfileColor(a.surfaceAlbedo, b.surfaceAlbedo) &&
+           SameProfileColor(a.meanFreePathColor, b.meanFreePathColor) &&
+           a.meanFreePathDistance == b.meanFreePathDistance &&
+           a.worldUnitScale == b.worldUnitScale && SameProfileColor(a.tint, b.tint) &&
+           SameProfileColor(a.boundaryColorBleed, b.boundaryColorBleed) &&
+           a.implementation == b.implementation && a.extinctionScale == b.extinctionScale &&
+           a.normalScale == b.normalScale && a.distanceScale == b.distanceScale &&
+           a.scatteringDistribution == b.scatteringDistribution && a.ior == b.ior &&
+           a.roughness0 == b.roughness0 && a.roughness1 == b.roughness1 && a.lobeMix == b.lobeMix &&
+           SameProfileColor(a.transmissionTintColor, b.transmissionTintColor);
+}
+
+// TestContent SP_SkinCustom(장면 I profile B)이 기본값에서 바꾼 칸이다(asset-new 인자와 같다).
+constexpr LinearColor SkinCustomSurfaceAlbedo{0.7f, 0.5f, 0.4f, 1.0f};
+constexpr LinearColor SkinCustomMeanFreePathColor{0.5f, 0.3f, 0.15f, 1.0f};
+constexpr float SkinCustomMeanFreePathDistance = 0.4f;
+constexpr LinearColor SkinCustomTint{0.6f, 0.5f, 0.4f, 1.0f};
+constexpr float SkinCustomRoughness0 = 0.9f;
+constexpr float SkinCustomRoughness1 = 1.6f;
+constexpr float SkinCustomLobeMix = 0.6f;
+
+// 장면 I profile(0 = A SP_SkinDefault — UE 기본 에셋 값, 1 = B SP_SkinCustom)의 콘텐츠 정의 값이다.
+material::SubsurfaceProfileSettings SubsurfaceProfileSceneSettings(uint32 profile) noexcept {
+    material::SubsurfaceProfileSettings settings;
+    if (profile == 1) {
+        settings.surfaceAlbedo = SkinCustomSurfaceAlbedo;
+        settings.meanFreePathColor = SkinCustomMeanFreePathColor;
+        settings.meanFreePathDistance = SkinCustomMeanFreePathDistance;
+        settings.tint = SkinCustomTint;
+        settings.implementation = material::SubsurfaceImplementation::Separable;
+        settings.roughness0 = SkinCustomRoughness0;
+        settings.roughness1 = SkinCustomRoughness1;
+        settings.lobeMix = SkinCustomLobeMix;
+    }
+
+    return settings;
+}
+
+// 장면 I 큐브의 profile 행이다(A·문턱 큐브는 profile A 행, B는 B 행 — 렌더러 표 상태, 없음은 행 0).
+uint32 SubsurfaceProfileCubeRow(const ShadingModelSceneReadback& run, uint32 cube) noexcept {
+    switch (cube) {
+    case SubsurfaceProfileCubeSkinDefault:
+    case SubsurfaceProfileCubeBelowThreshold:
+    case SubsurfaceProfileCubeTranslucent:
+        return run.subsurfaceProfileRows[0];
+    case SubsurfaceProfileCubeSkinCustom:
+        return run.subsurfaceProfileRows[1];
+    default:
+        return 0;
+    }
+}
+
+// atlas readback 행 row의 열 5(이중 반사 — Shared/SubsurfaceProfileLayout.h
+// SubsurfaceDualSpecularColumn) xyz를 셰이더처럼 해독한 값이다(Unorm16은 값 / 65535, Float16은
+// half). 행이 atlas 높이 밖이면 행 0이다(셰이더 SubsurfaceProfileRow).
+Vec3d SubsurfaceProfileDualSpecularOf(const ShadingModelSceneReadback& run, uint32 row) noexcept {
+    const usize rowValues = render::SubsurfaceAtlasRowValues;
+    const uint32 clampedRow = row < run.subsurfaceAtlasHeight ? row : 0u;
+    const usize first = clampedRow * rowValues + SubsurfaceAtlasDualSpecularColumn * 4;
+    if (run.subsurfaceAtlas.Size() < (first + 3) * sizeof(uint16)) {
+        return Vec3d();
+    }
+
+    const bool unorm = run.subsurfaceAtlasFormat == graphics::PixelFormat::RGBA16Unorm;
+    double values[3] = {};
+    for (usize channel = 0; channel < 3; ++channel) {
+        uint16 value = 0;
+        platform::MemoryCopy(
+            &value, run.subsurfaceAtlas.Data() + (first + channel) * sizeof(uint16), sizeof(value));
+        values[channel] = unorm ? value / ProfileAtlasUnormScale : Float16{value}.ToFloat();
+    }
+
+    return Vec3d(values[0], values[1], values[2]);
+}
+
+// 이중 반사 값을 단일 lobe와 같게(두 lobe 배율 1 — 열 값 × 최대 거칠기 2, mix 0) 바꾼 표면이다
+// (공허한 통과 방지 대조). R0 하한(0.02)보다 거친 표면에서만 단일 lobe와 같다 — 장면 I 큐브
+// 거칠기는 그보다 크다(아래 static_assert).
+static_assert(SubsurfaceProfileCubeRoughness > ReferenceSubsurfaceMinDualRoughness,
+              "the unit dual specular surface equals a single lobe only above the R0 floor");
+ReferenceSurface SingleLobeSurface(const ReferenceSurface& surface) noexcept {
+    ReferenceSurface out = surface;
+    out.subsurfaceProfileDualSpecular = Vec3d(UnitDualSpecularScale, UnitDualSpecularScale, 0.0);
+    return out;
+}
+
 } // namespace
 
 ReferenceSurface ShadingModelCubeSurface(uint32 cube) noexcept {
@@ -763,15 +964,35 @@ ReferenceSurface ShadingModelCubeSurface(uint32 cube) noexcept {
 ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
                                           const ShadingModelPixel& pixel) noexcept {
     const uint32 cube = pixel.id / 8;
+    if (run.kind == ShadingModelSceneKind::SubsurfaceProfile) {
+        // profile 큐브(32.6.13절 RS9b2a): 이중 반사 값은 그 행의 atlas readback 열 5다(atlas는
+        // CheckSubsurfaceProfileScene이 CPU 행과 bit로 대조한다). 문턱 큐브는 기준 규칙이
+        // DefaultLit로 바꾼다.
+        ReferenceSurface surface;
+        surface.baseColor =
+            Vec3d(SubsurfaceProfileCubeBaseColor[0], SubsurfaceProfileCubeBaseColor[1],
+                  SubsurfaceProfileCubeBaseColor[2]);
+        surface.roughness = SubsurfaceProfileCubeRoughness;
+        surface.shadingModel = ShadingModel::SubsurfaceProfile;
+        surface.opacity =
+            cube == SubsurfaceProfileCubeBelowThreshold ? SubsurfaceProfileCubeThresholdOpacity
+            : cube == SubsurfaceProfileCubeTranslucent  ? SubsurfaceProfileCubeTranslucentOpacity
+                                                        : SubsurfaceProfileCubeOpacity;
+        surface.subsurfaceProfileDualSpecular =
+            SubsurfaceProfileDualSpecularOf(run, SubsurfaceProfileCubeRow(run, cube));
+        return surface;
+    }
+
+    const bool clearCoatNormal = run.kind == ShadingModelSceneKind::ClearCoatNormal;
     ReferenceSurface surface =
-        ShadingModelCubeSurface(run.clearCoatNormalScene ? ShadingModelCubeClearCoat : cube);
+        ShadingModelCubeSurface(clearCoatNormal ? ShadingModelCubeClearCoat : cube);
     if (!run.clearCoatBottomNormal || surface.shadingModel != ShadingModel::ClearCoat) {
         return surface;
     }
 
     surface.clearCoatBottomNormalEnabled = true;
     surface.clearCoatBottomNormal = pixel.normal;
-    if (run.clearCoatNormalScene && cube == ClearCoatNormalCubeOutput) {
+    if (clearCoatNormal && cube == ClearCoatNormalCubeOutput) {
         const Vec3d bitangent = Cross(pixel.normal, pixel.tangent);
         surface.clearCoatBottomNormal = (pixel.tangent * ClearCoatNormalTangentBottom[0] +
                                          bitangent * ClearCoatNormalTangentBottom[1] +
@@ -784,15 +1005,46 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
 }
 
 uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept {
-    return run.clearCoatNormalScene ? ClearCoatNormalCubeCount : ShadingModelCubeCount;
+    switch (run.kind) {
+    case ShadingModelSceneKind::ClearCoatNormal:
+        return ClearCoatNormalCubeCount;
+    case ShadingModelSceneKind::SubsurfaceProfile:
+        return SubsurfaceProfileCubeCount;
+    default:
+        return ShadingModelCubeCount;
+    }
+}
+
+bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run, uint32 cube) noexcept {
+    if (ShadingModelCubeTranslucent(run, cube)) {
+        return false;
+    }
+
+    return run.kind != ShadingModelSceneKind::ShadingModels || cube < ShadingModelDModelCount;
+}
+
+bool ShadingModelCubeTranslucent(const ShadingModelSceneReadback& run, uint32 cube) noexcept {
+    return run.kind == ShadingModelSceneKind::SubsurfaceProfile &&
+           cube == SubsurfaceProfileCubeTranslucent;
+}
+
+const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept {
+    switch (run.kind) {
+    case ShadingModelSceneKind::ClearCoatNormal:
+        return "scene H";
+    case ShadingModelSceneKind::SubsurfaceProfile:
+        return "scene I";
+    default:
+        return "scene G";
+    }
 }
 
 void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadback& run,
                                ShadingModelSceneCheck check) noexcept {
     const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
     const usize colorBytes = pixelCount * 4 * sizeof(uint16);
-    const bool ready = run.present && run.clearCoatNormalScene && run.pixels.Size() == pixelCount &&
-                       run.directForward.Size() == colorBytes &&
+    const bool ready = run.present && run.kind == ShadingModelSceneKind::ClearCoatNormal &&
+                       run.pixels.Size() == pixelCount && run.directForward.Size() == colorBytes &&
                        run.directDeferred.Size() == colorBytes &&
                        (!run.deferredCustomData || run.gbufferD.Size() == pixelCount * 4);
     check(ready, "scene H frames read back");
@@ -951,6 +1203,453 @@ void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadbac
                               "reference without the setting within tolerance");
 }
 
+void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadback& run,
+                                 ShadingModelSceneCheck check) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const usize rowBytes = render::SubsurfaceAtlasRowValues * sizeof(uint16);
+    const bool targets =
+        !run.deferredCustomData ||
+        (run.gbufferD.Size() == pixelCount * 4 && run.indirectGbufferB.Size() == pixelCount * 4 &&
+         run.indirectGbufferD.Size() == pixelCount * 4 &&
+         run.directScatterLit.Size() == colorBytes && run.directScatterFinal.Size() == colorBytes &&
+         run.indirectScatterFinal.Size() == colorBytes);
+    const bool ready = run.present && run.kind == ShadingModelSceneKind::SubsurfaceProfile &&
+                       run.pixels.Size() == pixelCount && run.directForward.Size() == colorBytes &&
+                       run.directDeferred.Size() == colorBytes &&
+                       run.indirectDeferred.Size() == colorBytes && targets &&
+                       run.subsurfaceAtlasHeight >= render::SubsurfaceAtlasMinRowCount &&
+                       run.subsurfaceAtlas.Size() == run.subsurfaceAtlasHeight * rowBytes;
+    check(ready, "scene I frames and the subsurface profile atlas read back");
+    if (!ready) {
+        return;
+    }
+
+    // 행은 렌더러 표 상태에서 온다(번호를 가정하지 않는다 — 32.6.12절).
+    const uint32 rowA = run.subsurfaceProfileRows[0];
+    const uint32 rowB = run.subsurfaceProfileRows[1];
+    const bool rows = rowA != 0 && rowB != 0 && rowA != rowB && rowA < run.subsurfaceTableRows &&
+                      rowB < run.subsurfaceTableRows &&
+                      run.subsurfaceTableRows <= run.subsurfaceAtlasHeight;
+    check(rows, "scene I profiles have distinct registered rows inside the profile table");
+    // 쿠킹된 profile 값이 콘텐츠 정의와 같다(atlas 대조는 같은 값의 CPU 행이라 값 자체는 여기서
+    // 본다): A는 UE 기본 에셋 값(SubsurfaceProfileSettings 기본값), B는
+    // SubsurfaceProfileSceneSettings.
+    check(SameProfileSettings(run.subsurfaceProfiles[0], SubsurfaceProfileSceneSettings(0)),
+          "scene I profile A holds the UE default asset values");
+    check(SameProfileSettings(run.subsurfaceProfiles[1], SubsurfaceProfileSceneSettings(1)),
+          "scene I profile B holds its changed mean free path, Separable and dual specular "
+          "values");
+    check(run.deferredHasCustomData == run.deferredCustomData,
+          "scene I Deferred view creates GBuffer D when the format takes it");
+
+    // 반투명 큐브는 GBuffer를 쓰지 않아 D 인코딩 대조에서 빠진다(행·opacity는 표면 값만 쓴다).
+    const uint32 cubeRows[SubsurfaceProfileCubeCount] = {rowA, rowB, 0, rowA, rowA};
+    const double cubeOpacity[SubsurfaceProfileCubeCount] = {
+        SubsurfaceProfileCubeOpacity, SubsurfaceProfileCubeOpacity, SubsurfaceProfileCubeOpacity,
+        SubsurfaceProfileCubeThresholdOpacity, SubsurfaceProfileCubeTranslucentOpacity};
+    uint32 compared[SubsurfaceProfileCubeCount] = {};
+    uint32 front[SubsurfaceProfileCubeCount] = {};
+    uint32 codeMismatches = 0;
+    uint32 modelMismatches = 0;
+    uint32 thresholdViolations = 0;
+    uint32 mismatches[2] = {};
+    uint32 pathMismatches = 0;
+    uint32 dualLobeDiffers = 0;
+    uint32 scatterProfilePixels = 0;
+    uint32 scatterLitMismatches = 0;
+    uint32 scatterFinalMismatches = 0;
+    uint32 recombineMismatches = 0;
+    uint32 recombineVisible = 0;
+    uint32 offAlphaPixels = 0;
+    uint32 finalAlphaPixels = 0;
+    uint32 translucentMismatches[3] = {};
+    uint32 translucentDualDiffers = 0;
+    uint32 translucentDeltaMismatches = 0;
+    const uint32 allLights = (1u << ShadingModelLightCount) - 1;
+    const bool scatterFinalRead = run.directScatterFinal.Size() == colorBytes;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            // 산란 끔 view와 재합성 뒤 장면 색의 알파는 모든 픽셀(배경 포함)이 0이다(조명 pass
+            // 알파는 산란 켬 view의 profile 픽셀만, 재합성이 0으로 쓴다 — 32.6.13절 RS9b2b). 반투명
+            // 큐브와 그 이웃 픽셀은 반투명 blend가 알파를 쓰므로 보지 않는다.
+            const usize pixelIndex = static_cast<usize>(y) * run.size.x + x;
+            const bool alphaChecked =
+                !NearCube(run.pixels, run.size, x, y, SubsurfaceProfileCubeTranslucent);
+            if (alphaChecked) {
+                offAlphaPixels += HalfAt(run.directDeferred, pixelIndex, 3) != 0.0 ||
+                                          HalfAt(run.indirectDeferred, pixelIndex, 3) != 0.0
+                                      ? 1u
+                                      : 0u;
+            }
+
+            if (alphaChecked && run.deferredCustomData) {
+                finalAlphaPixels += HalfAt(run.directScatterFinal, pixelIndex, 3) != 0.0 ||
+                                            HalfAt(run.indirectScatterFinal, pixelIndex, 3) != 0.0
+                                        ? 1u
+                                        : 0u;
+            }
+
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube >= SubsurfaceProfileCubeCount) {
+                continue;
+            }
+
+            ++compared[cube];
+            front[cube] += math::Max(LightNoL(run, pixel, ShadingModelLightDirectional),
+                                     LightNoL(run, pixel, ShadingModelLightPoint)) > FrontNoL
+                               ? 1u
+                               : 0u;
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            // 반투명 profile 큐브(32.6.17절 RS9b2b3): 늘 forward 조명이라 GBuffer를 보지 않는다.
+            // Forward+ view는 단일 lobe, 산란 끔·켬 Deferred view(켬은 재합성 뒤 — 반투명은 그
+            // 뒤에 그린다)는 이중 lobe·실제 base color(양자화 없음)다. opacity 1 Translucent
+            // blend라 장면 색은 조명 값 그대로다. GBuffer D가 없는 장치도 반투명은 그린다.
+            if (cube == SubsurfaceProfileCubeTranslucent) {
+                const Vec3d single = ExpectedTranslucentDirect(run, pixel, surface, false);
+                const Vec3d dual = ExpectedTranslucentDirect(run, pixel, surface, true);
+                const Vec3d actual[3] = {
+                    ColorAt(run.directForward, index), ColorAt(run.directDeferred, index),
+                    scatterFinalRead ? ColorAt(run.directScatterFinal, index) : dual};
+                const char* names[3] = {"Forward+", "Deferred", "scattering Deferred"};
+                for (uint32 view = 0; view < 3; ++view) {
+                    const Vec3d& expected = view == 0 ? single : dual;
+                    if (!Within(actual[view], expected, ReferenceAbsoluteTolerance,
+                                ReferenceRelativeTolerance) &&
+                        translucentMismatches[view]++ < PrintedMismatches) {
+                        printf("    %s scene I translucent %s (%d, %d) = (%.5f, %.5f, %.5f), CPU "
+                               "(%.5f, %.5f, %.5f)\n",
+                               label, names[view], x, y, actual[view].x, actual[view].y,
+                               actual[view].z, expected.x, expected.y, expected.z);
+                    }
+                }
+
+                // 두 view는 같은 셰이더·표면이라 공통 오차가 상쇄된다: GPU 차(Deferred −
+                // Forward+)가 CPU 차(이중 − 단일 lobe)와 좁은 허용 안이고, CPU 차가 그 허용보다 큰
+                // 픽셀이 있어야 한다(어두운 면은 lobe 차가 참조 허용보다 작다).
+                const Vec3d gpuDelta = actual[1] - actual[0];
+                const Vec3d cpuDelta = dual - single;
+                bool deltaWithin = true;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    // 두 readback이 각각 half로 반올림되므로 허용은 큰 쪽 값의 half ULP 둘만큼
+                    // 커진다.
+                    const double magnitude =
+                        math::Max(math::Abs(actual[0][channel]), math::Abs(actual[1][channel]));
+                    deltaWithin =
+                        deltaWithin && math::Abs(gpuDelta[channel] - cpuDelta[channel]) <=
+                                           TranslucentLobeDeltaTolerance +
+                                               TranslucentLobeDeltaRelativeTolerance * magnitude;
+                }
+
+                if (!deltaWithin && translucentDeltaMismatches++ < PrintedMismatches) {
+                    printf("    %s scene I translucent lobe delta (%d, %d) = (%.5f, %.5f, %.5f), "
+                           "CPU (%.5f, %.5f, %.5f)\n",
+                           label, x, y, gpuDelta.x, gpuDelta.y, gpuDelta.z, cpuDelta.x, cpuDelta.y,
+                           cpuDelta.z);
+                }
+
+                translucentDualDiffers +=
+                    Within(dual, single, TranslucentLobeDeltaTolerance, 0.0) ? 0u : 1u;
+                continue;
+            }
+
+            if (run.deferredCustomData) {
+                // D(r = 행/255, a = opacity)와 B의 shading model이 셰이더와 같은 규칙의 CPU
+                // 인코딩과 bit다. 문턱 큐브는 규칙이 DefaultLit으로 바꿔 D가 0이다. D는 두
+                // 프레임(직접광·간접광) 모두 보고, shading model·문턱은 간접광 프레임의 B·D(한
+                // 프레임의 GBuffer)로 본다.
+                render::GBufferSurface encoded = EncodedSurface(surface, pixel.normal);
+                encoded.shadingModel = static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+                encoded.opacity = static_cast<float>(cubeOpacity[cube]);
+                encoded.subsurfaceProfile =
+                    static_cast<float>(cubeRows[cube]) / material::SubsurfaceProfileRowDivisor;
+                const render::GBufferSurface applied =
+                    render::ApplyShadingModelSurfaceRules(encoded);
+                const render::GBufferTexels texels = render::EncodeGBuffer(applied, false);
+                const Array<uint8>* frames[] = {&run.gbufferD, &run.indirectGbufferD};
+                for (const Array<uint8>* frame : frames) {
+                    const uint8* code = frame->Data() + index * 4;
+                    if (memcmp(code, texels.d, sizeof(texels.d)) != 0 &&
+                        codeMismatches++ < PrintedMismatches) {
+                        printf("    %s scene I GBuffer D (%d, %d) cube %u = (%u, %u, %u, %u), "
+                               "expected (%u, %u, %u, %u)\n",
+                               label, x, y, cube, code[0], code[1], code[2], code[3], texels.d[0],
+                               texels.d[1], texels.d[2], texels.d[3]);
+                    }
+                }
+
+                const uint8* stored = run.indirectGbufferD.Data() + index * 4;
+                const uint32 storedModel =
+                    run.indirectGbufferB[index * 4 + 3] & render::GBufferShadingModelMask;
+                modelMismatches += storedModel != applied.shadingModel ? 1u : 0u;
+                if (cube == SubsurfaceProfileCubeBelowThreshold) {
+                    thresholdViolations +=
+                        applied.shadingModel != static_cast<uint32>(ShadingModel::DefaultLit) ||
+                                storedModel != static_cast<uint32>(ShadingModel::DefaultLit) ||
+                                stored[0] != 0 || stored[1] != 0 || stored[2] != 0 || stored[3] != 0
+                            ? 1u
+                            : 0u;
+                }
+            }
+
+            // 두 경로 직접광이 profile BxDF CPU 참조(Forward+ 단일 lobe, Deferred 이중 lobe —
+            // GBuffer 양자화 표면, 32.6.13절 RS9b2a)와 같다. 문턱 큐브는 DefaultLit이다.
+            const Vec3d forward = ColorAt(run.directForward, index);
+            const Vec3d deferred = ColorAt(run.directDeferred, index);
+            const ReferenceLightShadow unshadowed;
+            const Vec3d expected[2] = {
+                ExpectedDirectOf(run, pixel, surface, 0, allLights, unshadowed),
+                ExpectedDirectOf(run, pixel, surface, 1, allLights, unshadowed)};
+            // 공허한 통과 방지는 Deferred 이중 lobe 대조가 도는 장치만 센다(GBuffer D 대상이 없으면
+            // Deferred 대조를 건너뛴다 — 리뷰 반영).
+            if (run.deferredCustomData && cube == SubsurfaceProfileCubeSkinCustom) {
+                // 같은 양자화 표면의 단일 lobe 값(Deferred 경로 표면에 이중 lobe만 끈다)이다.
+                const Vec3d singleLobe = ExpectedDirectOf(run, pixel, SingleLobeSurface(surface), 1,
+                                                          allLights, unshadowed);
+                dualLobeDiffers += Within(expected[1], singleLobe, ReferenceAbsoluteTolerance,
+                                          ReferenceRelativeTolerance)
+                                       ? 0u
+                                       : 1u;
+            }
+
+            const Vec3d actual[2] = {forward, deferred};
+            for (uint32 path = 0; path < 2; ++path) {
+                if (path == 1 && !run.deferredCustomData) {
+                    continue;
+                }
+
+                if (!Within(actual[path], expected[path], ReferenceAbsoluteTolerance,
+                            ReferenceRelativeTolerance) &&
+                    mismatches[path]++ < PrintedMismatches) {
+                    printf("    %s scene I %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                           "%.5f, %.5f)\n",
+                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual[path].x,
+                           actual[path].y, actual[path].z, expected[path].x, expected[path].y,
+                           expected[path].z);
+                }
+            }
+
+            // 두 경로가 같은 식인 문턱 큐브(DefaultLit)만 서로 대조한다(profile 큐브는 lobe 수가
+            // 다르다).
+            if (run.deferredCustomData && cube == SubsurfaceProfileCubeBelowThreshold) {
+                pathMismatches +=
+                    Within(deferred, forward, PathAbsoluteTolerance, PathRelativeTolerance) ? 0u
+                                                                                            : 1u;
+            }
+
+            // 산란 켬 Deferred view(32.6.13절 RS9b2b): 조명 pass 뒤(재합성 전)는 base color 1
+            // 이중 lobe CPU와 산란 휘도 알파(profile이 아니면 정확히 0), 재합성 뒤는 CPU Bypass
+            // 재구성이고, GPU 조명 pass 값에 재합성 식을 건 값과 좁은 허용으로 같다.
+            if (run.deferredCustomData) {
+                const ScatterDirectExpected scatter = ExpectedScatterDirect(run, pixel, surface);
+                const Vec3d lit = ColorAt(run.directScatterLit, index);
+                const double litAlpha = HalfAt(run.directScatterLit, index, 3);
+                const Vec3d recombined = ColorAt(run.directScatterFinal, index);
+                const Vec3d finalExpected =
+                    scatter.profile ? ReferenceSubsurfaceRecombine(scatter.lit, scatter.alpha,
+                                                                   scatter.storedBaseColor)
+                                    : scatter.lit;
+                const Vec3d fromGpu =
+                    scatter.profile
+                        ? ReferenceSubsurfaceRecombine(lit, litAlpha, scatter.storedBaseColor)
+                        : lit;
+                const bool alphaSame =
+                    scatter.profile ? math::Abs(litAlpha - scatter.alpha) <=
+                                          ReferenceAbsoluteTolerance +
+                                              ReferenceRelativeTolerance * math::Abs(scatter.alpha)
+                                    : litAlpha == 0.0;
+                const bool litSame =
+                    alphaSame && Within(lit, scatter.lit, ReferenceAbsoluteTolerance,
+                                        ReferenceRelativeTolerance);
+                if (!litSame && scatterLitMismatches++ < PrintedMismatches) {
+                    printf("    %s scene I scattering lit (%d, %d) cube %u = (%.5f, %.5f, %.5f, "
+                           "%.5f), CPU (%.5f, %.5f, %.5f, %.5f)\n",
+                           label, x, y, cube, lit.x, lit.y, lit.z, litAlpha, scatter.lit.x,
+                           scatter.lit.y, scatter.lit.z, scatter.alpha);
+                }
+
+                if (!Within(recombined, finalExpected, ReferenceAbsoluteTolerance,
+                            ReferenceRelativeTolerance) &&
+                    scatterFinalMismatches++ < PrintedMismatches) {
+                    printf("    %s scene I scattering recombined (%d, %d) cube %u = (%.5f, %.5f, "
+                           "%.5f), CPU (%.5f, %.5f, %.5f)\n",
+                           label, x, y, cube, recombined.x, recombined.y, recombined.z,
+                           finalExpected.x, finalExpected.y, finalExpected.z);
+                }
+
+                if (!Within(recombined, fromGpu, RecombineAbsoluteTolerance,
+                            RecombineRelativeTolerance) &&
+                    recombineMismatches++ < PrintedMismatches) {
+                    printf("    %s scene I recombine (%d, %d) cube %u = (%.5f, %.5f, %.5f), "
+                           "from the lit readback (%.5f, %.5f, %.5f)\n",
+                           label, x, y, cube, recombined.x, recombined.y, recombined.z, fromGpu.x,
+                           fromGpu.y, fromGpu.z);
+                }
+
+                if (scatter.profile) {
+                    ++scatterProfilePixels;
+                    recombineVisible +=
+                        Within(finalExpected, scatter.lit, ReferenceAbsoluteTolerance,
+                               ReferenceRelativeTolerance)
+                            ? 0u
+                            : 1u;
+                }
+            }
+        }
+    }
+
+    // atlas: 표 안 행은 그 행 설정의 CPU 행(장치 형식 갈래), 표 밖 행은 0이다.
+    const render::SubsurfaceAtlasEncoding encoding =
+        render::SubsurfaceAtlasEncodingFor(run.subsurfaceAtlasFormat);
+    const bool atlasFormat = run.subsurfaceAtlasFormat == graphics::PixelFormat::RGBA16Unorm ||
+                             run.subsurfaceAtlasFormat == graphics::PixelFormat::RGBA16Float;
+    const material::SubsurfaceProfileSettings defaultSkin =
+        material::DefaultSkinSubsurfaceProfile();
+    uint16 expectedRow[render::SubsurfaceAtlasRowValues];
+    uint16 actualRow[render::SubsurfaceAtlasRowValues];
+    uint32 rowMismatches = 0;
+    bool built = true;
+    bool customDiffers = false;
+    for (uint32 row = 0; row < run.subsurfaceAtlasHeight; ++row) {
+        platform::MemoryCopy(actualRow, run.subsurfaceAtlas.Data() + row * rowBytes, rowBytes);
+        if (row < run.subsurfaceTableRows) {
+            const material::SubsurfaceProfileSettings settings =
+                row == 0      ? defaultSkin
+                : row == rowA ? run.subsurfaceProfiles[0]
+                : row == rowB ? run.subsurfaceProfiles[1]
+                              : material::SubsurfaceProfileSettings{};
+            built =
+                built && render::BuildSubsurfaceProfileRow(settings, SubsurfaceProfileSceneChannel,
+                                                           encoding, Span<uint16>(expectedRow))
+                             .IsOk();
+        } else {
+            platform::MemoryZero(expectedRow, rowBytes);
+        }
+
+        if (row == rowB) {
+            const uint8* first = run.subsurfaceAtlas.Data();
+            customDiffers = memcmp(first, actualRow, rowBytes) != 0;
+        }
+
+        if (memcmp(expectedRow, actualRow, rowBytes) == 0) {
+            continue;
+        }
+
+        if (rowMismatches++ < PrintedMismatches) {
+            for (usize value = 0; value < render::SubsurfaceAtlasRowValues; ++value) {
+                if (expectedRow[value] != actualRow[value]) {
+                    printf("    %s scene I atlas row %u value %zu = %u, CPU %u\n", label, row,
+                           value, actualRow[value], expectedRow[value]);
+                    break;
+                }
+            }
+        }
+    }
+
+    printf("    %s scene I: rows %u %u of %u (atlas %u, %s), compared %u %u %u %u, front %u %u %u "
+           "%u, D %u, model %u, threshold %u, mismatches %u/%u, path %u, dual lobe %u, atlas rows "
+           "%u\n",
+           label, rowA, rowB, run.subsurfaceTableRows, run.subsurfaceAtlasHeight,
+           encoding == render::SubsurfaceAtlasEncoding::Unorm16 ? "Unorm16" : "Float16",
+           compared[0], compared[1], compared[2], compared[3], front[0], front[1], front[2],
+           front[3], codeMismatches, modelMismatches, thresholdViolations, mismatches[0],
+           mismatches[1], pathMismatches, dualLobeDiffers, rowMismatches);
+    bool covered = true;
+    for (uint32 cube = 0; cube < SubsurfaceProfileCubeCount; ++cube) {
+        covered =
+            covered && compared[cube] >= MinimumCubePixels && front[cube] >= MinimumFrontPixels;
+    }
+
+    printf("    %s scene I scattering: recombine pass Deferred %u off %u Forward+ %u, order frame "
+           "%u (recombine passes %u, after lighting %u, before atmosphere %u, atmosphere before "
+           "fog %u), profile %u, mismatches lit %u recombined %u from lit %u, recombine visible "
+           "%u, alpha off %u recombined %u\n",
+           label, run.deferredRecombined ? 1u : 0u, run.scatterOffRecombined ? 1u : 0u,
+           run.forwardRecombined ? 1u : 0u, run.passOrderPresent ? 1u : 0u, run.recombinePasses,
+           run.recombineAfterLighting ? 1u : 0u, run.atmosphereAfterRecombine ? 1u : 0u,
+           run.fogAfterAtmosphere ? 1u : 0u, scatterProfilePixels, scatterLitMismatches,
+           scatterFinalMismatches, recombineMismatches, recombineVisible, offAlphaPixels,
+           finalAlphaPixels);
+    // 재합성 pass는 산란 켬 Deferred view에 profile 그리기가 있을 때만 붙는다(GBuffer D가 없는
+    // 장치는 profile 그리기가 빠져 mask에 없다 — 32.6.14절).
+    check(run.deferredRecombined == run.deferredCustomData,
+          "scene I scattering Deferred view adds the recombine pass exactly when its profile "
+          "materials draw");
+    check(!run.scatterOffRecombined, "scene I Deferred view without scattering has no recombine "
+                                     "pass");
+    check(!run.forwardRecombined, "scene I Forward+ view has no recombine pass");
+    check(run.passOrderPresent, "scene I pass order frame with height fog renders");
+    check(run.recombinePasses == (run.deferredCustomData ? 1u : 0u),
+          "scene I pass order frame has one recombine pass for the scattering view only");
+    if (run.deferredCustomData) {
+        check(run.recombineAfterLighting,
+              "scene I recombine pass directly follows the Deferred lighting pass");
+        check(run.atmosphereAfterRecombine,
+              "scene I sky atmosphere pass comes after the recombine pass");
+        check(run.fogAfterAtmosphere,
+              "scene I height fog pass comes after the sky atmosphere pass");
+    }
+
+    // 반투명 profile 큐브(32.6.17절 RS9b2b3)는 GBuffer D가 없는 장치도 본다.
+    printf("    %s scene I translucent: compared %u, front %u, mismatches Forward+ %u Deferred %u "
+           "scattering Deferred %u, lobe delta %u, dual lobe %u\n",
+           label, compared[SubsurfaceProfileCubeTranslucent],
+           front[SubsurfaceProfileCubeTranslucent], translucentMismatches[0],
+           translucentMismatches[1], translucentMismatches[2], translucentDeltaMismatches,
+           translucentDualDiffers);
+    check(scatterFinalRead, "scene I scattering Deferred view color reads back");
+    check(translucentMismatches[0] == 0, "scene I translucent profile cube matches the single "
+                                         "lobe CPU reference in the Forward+ view");
+    check(translucentMismatches[1] == 0 && translucentMismatches[2] == 0,
+          "scene I translucent profile cube matches the dual lobe real base color CPU reference "
+          "in both Deferred views");
+    check(translucentDeltaMismatches == 0,
+          "scene I translucent profile cube Deferred minus Forward+ matches the CPU dual minus "
+          "single lobe difference");
+    check(translucentDualDiffers >= MinimumDualLobePixels,
+          "scene I translucent profile cube dual lobe differs visibly from a single lobe");
+    check(offAlphaPixels == 0, "scene I Deferred view without scattering keeps SceneColor alpha 0");
+    check(covered, "scene I compares the front pixels of every cube");
+    if (run.deferredCustomData) {
+        check(codeMismatches == 0,
+              "scene I GBuffer D carries the profile row and opacity of the CPU encoding");
+        check(modelMismatches == 0, "scene I GBuffer B shading model matches the CPU rules");
+        check(thresholdViolations == 0,
+              "scene I cube at the opacity threshold shades as DefaultLit with GBuffer D 0");
+        check(mismatches[1] == 0, "scene I Deferred view without scattering matches the dual lobe "
+                                  "subsurface profile CPU reference with the real base color");
+        check(scatterProfilePixels >= MinimumCubePixels,
+              "scene I scattering view compares profile pixels");
+        check(scatterLitMismatches == 0,
+              "scene I scattering view lighting pass matches the base color 1 dual lobe CPU "
+              "reference and its scatter luminance alpha");
+        check(scatterFinalMismatches == 0,
+              "scene I recombined direct lighting matches the CPU Bypass reconstruction");
+        check(recombineMismatches == 0,
+              "scene I recombine pass applies the Bypass formula to the lighting pass output");
+        check(finalAlphaPixels == 0, "scene I recombined SceneColor alpha is 0");
+        check(recombineVisible >= MinimumRecombineVisiblePixels,
+              "scene I recombine visibly changes the lit profile pixels");
+        check(pathMismatches == 0,
+              "scene I Forward+ and Deferred direct lighting match on the DefaultLit cube");
+        check(dualLobeDiffers >= MinimumDualLobePixels,
+              "scene I custom profile dual lobe differs visibly from a single lobe");
+    }
+
+    check(mismatches[0] == 0, "scene I Forward+ direct lighting matches the single lobe "
+                              "subsurface profile CPU reference");
+    check(atlasFormat, "scene I atlas uses RGBA16Unorm or RGBA16Float");
+    check(built, "scene I CPU atlas rows build");
+    check(rowMismatches == 0, "scene I atlas matches the CPU rows of the profile table");
+    check(customDiffers, "scene I custom profile row differs from the default skin row");
+}
+
 void CheckShadingModelReferenceGolden(ShadingModelSceneCheck check) noexcept {
     const Vec3d normal(0.0, 0.0, 1.0);
     const Vec3d view = Normalized(GoldenView);
@@ -1012,6 +1711,22 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
         CheckCustomData(label, run, check);
     }
 
+    // profile 머티리얼이 없는 장면은 재합성 pass가 없고, Deferred 장면 색 알파(GBuffer pass
+    // emissive — M_LitConstant 큐브 emissive 0.01 — 와 조명 pass 가산)는 모든 픽셀이
+    // 0이다(32.6.13절 RS9b2b).
+    uint32 alphaPixels = 0;
+    for (usize pixel = 0; pixel < pixelCount; ++pixel) {
+        alphaPixels += HalfAt(run.directDeferred, pixel, 3) != 0.0 ||
+                               HalfAt(run.shadowedDeferred, pixel, 3) != 0.0
+                           ? 1u
+                           : 0u;
+    }
+
+    printf("    %s scene G recombine pass Deferred %u Forward+ %u, Deferred alpha pixels %u\n",
+           label, run.deferredRecombined ? 1u : 0u, run.forwardRecombined ? 1u : 0u, alphaPixels);
+    check(!run.deferredRecombined && !run.forwardRecombined,
+          "scene G views without subsurface profile materials have no recombine pass");
+    check(alphaPixels == 0, "scene G Deferred SceneColor alpha stays 0 with emissive and lighting");
     CheckDirect(label, run, check);
     CheckTransmission(label, run, check);
 }

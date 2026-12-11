@@ -20,10 +20,12 @@
 #include <Renderer/AmbientOcclusionGpu.h>
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
+#include <Renderer/SubsurfaceRecombineGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
+#include <Renderer/SubsurfaceProfileAtlasCache.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -195,6 +197,13 @@ struct RendererSceneOutput {
     // Deferred view의 GBuffer D다(32.3절 RS9a1 — 그 view의 GBuffer PS 가운데 D를 쓰는 것이 있을
     // 때만, 아니면 비어 있다).
     GraphTexture gbufferD{};
+    // view shading model mask다(32.6.13절 RS9b2b — UE ShadingModelMaskInView): Deferred view에서
+    // GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR, Forward+ view·머티리얼 pass가
+    // 없으면 0이다.
+    uint32 shadingModelMask = 0;
+    // 재합성 전 SceneColor다(32.6.13절 RS9b2b — 재합성 pass가 있는 view만, 알파 = 산란 휘도 ×
+    // preExposure). 재합성이 있으면 sceneColor는 재합성 결과(새 텍스처)다.
+    GraphTexture sceneColorBeforeSubsurface{};
     // Forward+ view의 DBuffer A·B·C다(30.5절 RS7d3 — DBuffer decal이 없으면 비어 있다).
     GraphTexture dbufferA{};
     GraphTexture dbufferB{};
@@ -387,6 +396,15 @@ public:
     };
     ReflectionCaptureHandles LatestReflectionCaptures(RenderSceneId scene) const noexcept;
 
+    // 장면의 subsurface profile atlas(32.6.10절 RS9b1b2b — SubsurfaceAtlasWidth × 높이, 형식은
+    // SubsurfaceProfileAtlasFormat, 시험 readback)와 그 높이다. 아직 없으면 null·0이다.
+    struct SubsurfaceAtlasHandles {
+        RenderHandle texture;
+        uint32 height = 0;
+        graphics::PixelFormat format = graphics::PixelFormat::Unknown;
+    };
+    SubsurfaceAtlasHandles LatestSubsurfaceProfileAtlas(RenderSceneId scene) const noexcept;
+
     // 이번 AddScenePasses 전에 담겨 있던 view의 직전 프레임 HZB다(RS4가 이번 그래프에서 import해
     // 읽는다 — 이번 그래프 기록 동안만 유효하다, 주인이 그래프 실행 뒤 retired로 회수한다). 직전
     // 프레임에 그 view가 없었거나 historyReset이거나 HZB 크기가 바뀌었거나 handle이 Ready가
@@ -502,6 +520,12 @@ private:
         uint32 reflectionArrayCubes = 0;
         uint32 reflectionArraySize = 0;
         RenderSkyLightDesc skyCaptured;
+        // subsurface profile atlas(32.6.10절 RS9b1b2b — export handle, 그 높이, 올린 값의 cache
+        // revision)다. 값은 렌더러 전역이고 장면마다 텍스처 하나다(한 그래프에 장면 여럿 — 장면마다
+        // 자기 handle을 import한다).
+        RenderHandle subsurfaceAtlas;
+        uint32 subsurfaceAtlasHeight = 0;
+        uint64 subsurfaceAtlasRevision = 0;
     };
 
     // 한 장면 프레임의 sky light 셰이딩 자원이다(30.2절 RS7a2 — 그래프 자원).
@@ -550,6 +574,15 @@ private:
                                           const RenderViewResult& view, GraphTexture sceneColor,
                                           GraphTexture sceneDepth, ReflectionArrayFrame& array,
                                           GraphTexture& scratch) noexcept;
+    // profile 표를 atlas 값에 반영하고, 장면 텍스처가 올린 revision과 다르면 새 텍스처를 만들어
+    // 올리고 export한다(옛 handle은 retired — UE도 profile이 바뀌면 텍스처 전체를 다시 만든다).
+    // 32.6.10절 RS9b1b2b. 값 반영 실패는 Error 로그 뒤 옛 값을 쓴다(장면은 계속 그린다). out은
+    // 이번 프레임 셰이딩이 읽는 atlas다(32.6.13절 RS9b2a — 한 번도 만들지 못했으면 기본 profile 한
+    // 행 atlas).
+    Result<void> PrepareSubsurfaceProfileAtlas(graphics::Device& device,
+                                               const RenderHandleTable& handles, RenderGraph& graph,
+                                               SceneBuffers& buffers, Array<RenderHandle>& retired,
+                                               GraphTexture& out) noexcept;
     Result<void> PrepareSkyLight(graphics::Device& device, RenderHandleTable& handles,
                                  RenderGraph& graph, PipelineCache& cache, RenderSceneId scene,
                                  SceneBuffers& buffers, Array<RenderHandle>& retired,
@@ -675,6 +708,9 @@ private:
         // GBuffer D 그리기를 뺀다고 알린 원인 bit다(GBufferDrawFailure* — 원인마다 revision마다 한
         // 번, 32.3절 RS9a1).
         uint8 gbufferFailuresReported = 0;
+        // 머티리얼 shading model 비트 집합이다(MaterialShaderTraitsFixed::shadingModels — view
+        // shading model mask, 32.6.13절 RS9b2b).
+        uint32 shadingModels = 0;
     };
 
     // decal 그리기 실패 원인 bit다(MaterialGpu::decalFailuresReported).
@@ -735,6 +771,11 @@ private:
     // view의 base pass에 GBuffer D가 필요한가(그 view 묶음의 GBuffer PS 가운데 그릴 수 있고 D를
     // 쓰는 것이 있다)다. 머티리얼을 준비하므로 recordMaterialDraws 전에 부른다.
     bool ViewNeedsGBufferD(graphics::Device& device, Span<const InstanceBatch> batches) noexcept;
+    // view의 GBuffer base pass가 그리는 머티리얼의 shading model 비트 OR다(32.6.13절 RS9b2b — UE
+    // ShadingModelMaskInView). Deferred view에서 거부되는 머티리얼은 빼고, 열리지 않은 머티리얼은
+    // 그리지 않으므로 뺀다. 불변식: GBuffer를 쓰는 그리기 전부(불투명·masked 목록)의 상위 집합이다.
+    uint32 ViewShadingModelMask(graphics::Device& device,
+                                Span<const InstanceBatch> batches) noexcept;
     // view의 decal stage 하나를 그래프에 넣는다(30.5절 RS7d2 — 정렬·대상 모드 구간마다 pass 하나).
     // 그릴 decal이 없으면 아무것도 하지 않는다. 오류: 할당 실패·그래프 기록 실패.
     struct DecalStageInputs {
@@ -811,6 +852,11 @@ private:
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;
+    // SubsurfaceProfile 재합성 PS(32.6.13절 RS9b2b — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와
+    // 재합성이 필요한 view에서 없음을 알렸는가(한 번)다.
+    SubsurfaceRecombineShaders subsurfaceRecombine_;
+    bool subsurfaceRecombineOpen_ = false;
+    bool subsurfaceRecombineMissingReported_ = false;
     // 화면 AO CS(30.4절 RS7c1 — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와 없음을 알렸는가(한
     // 번), 무작위 기저 텍스처 CPU 데이터(64×64 RG8 — 시작 때 한 번 만들고 프레임마다 올린다)다.
     AmbientOcclusionShaders ambientOcclusion_;
@@ -861,6 +907,11 @@ private:
     RenderTextureRef captureCubemapRejected_;
     Array<uint8> preintegratedGf_;
     graphics::PixelFormat preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
+    // subsurface profile atlas(32.6.10절 RS9b1b2b): 렌더러 전역 CPU 값, 텍스처 형식(처음 준비할 때
+    // 장치 능력으로 고른다), 값 반영 실패를 알렸는가(성공하면 지운다)다.
+    SubsurfaceProfileAtlasCache subsurfaceAtlas_;
+    graphics::PixelFormat subsurfaceAtlasFormat_ = graphics::PixelFormat::Unknown;
+    bool subsurfaceAtlasUpdateReported_ = false;
     // 후처리 사슬(29장 — 첫 장면 색 view가 연다)이다.
     PostChainShaders post_;
     // 굴절 적용 pass(28.4절 RS5c)다.

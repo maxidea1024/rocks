@@ -185,7 +185,7 @@ UE는 정점 입력 타입마다 `bUsedWith*`를 둔다(`Material.h:703–911`, 
 | UE 속성 | 줄 | Rocks | 상태 | 비고 |
 |---|---|---|---|---|
 | `EditorOnlyData` | 360 | — | 다른 곳 | Rocks는 EditorOnly 필드 표지로 나눈다(AssetSystem 6.2절) |
-| `SubsurfaceProfile`·`SubsurfaceProfiles` | 379·385 | `subsurfaceProfiles` | 필드 + TODO | MPQ-SubsurfaceProfile. 노드 속성에서 모아 번역이 채운다 |
+| `SubsurfaceProfile`·`SubsurfaceProfiles` | 379·385 | `subsurfaceProfiles` | 필드 | `ObjectRefArray<SubsurfaceProfile>`(Hard — Material만). 노드 profile 속성에서 참조 동기화가 모은다(12.8절, 개정 94). UE 단일 `SubsurfaceProfile`(기본 profile)은 따로 두지 않는다 — 기본은 번역 순서의 첫 profile이다 |
 | `SpecularProfiles` | 389 | `specularProfiles` | 필드 + TODO | MPQ-SpecularProfile |
 | `ToonProfiles` | 393 | `toonProfiles` | 필드 + TODO | MPQ-ToonShading |
 | `NeuralProfile` | 397 | `neuralProfile` | 필드 + TODO | MPQ-NeuralProfile |

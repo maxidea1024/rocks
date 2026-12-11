@@ -4,6 +4,9 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/ShadingModelDefinitions.h>
+
+#include "HlslMathReference.h"
 
 // GBuffer 인코딩·해독의 CPU 쪽이다(Docs/Design/Renderer 25.3절 — 셰이더 GBufferEncoding.rsh와 같은
 // 식).
@@ -58,6 +61,13 @@ constexpr float ClearCoatBottomNormalEncodeBias = 128.0f / 255.0f;
 constexpr float ClearCoatBottomNormalDecodeScale = 4.0f;
 constexpr float ClearCoatBottomNormalDecodeBias = 512.0f / 255.0f;
 
+// ClearCoat 바닥층 roughness 상한이다(셰이더 SurfaceShading.rsh ClearCoatMaxBottomRoughness, UE
+// 254/255).
+constexpr float ClearCoatMaxBottomRoughness = 254.0f / 255.0f;
+
+static_assert(SubsurfaceProfileOpacityThreshold == SUBSURFACE_PROFILE_OPACITY_EPS,
+              "the C++ profile opacity threshold must match the shader definition");
+
 // 셰이더 UnitVectorEncoding.rsh 팔면체 사상과 같은 식이다.
 struct Octahedral {
     float x = 0.0f;
@@ -98,6 +108,10 @@ void EncodeCustomData(const GBufferSurface& surface, bool clearCoatBottomNormal,
         d[1] = QuantizeByte(EncodeSubsurfaceChannel(surface.subsurfaceColor.y));
         d[2] = QuantizeByte(EncodeSubsurfaceChannel(surface.subsurfaceColor.z));
         d[3] = QuantizeByte(model == ShadingModel::Cloth ? surface.customData0 : surface.opacity);
+    } else if (model == ShadingModel::SubsurfaceProfile) {
+        // UE EncodeSubsurfaceProfile — (profile, 0, 0), a = opacity.
+        d[0] = QuantizeByte(surface.subsurfaceProfile);
+        d[3] = QuantizeByte(surface.opacity);
     } else if (model == ShadingModel::ClearCoat) {
         d[0] = QuantizeByte(surface.customData0);
         d[1] = QuantizeByte(surface.customData1);
@@ -127,6 +141,9 @@ void DecodeCustomData(const uint8 (&d)[4], bool clearCoatBottomNormal,
         } else {
             surface.opacity = channel(3);
         }
+    } else if (model == ShadingModel::SubsurfaceProfile) {
+        surface.subsurfaceProfile = channel(0);
+        surface.opacity = channel(3);
     } else if (model == ShadingModel::ClearCoat) {
         surface.customData0 = channel(0);
         surface.customData1 = channel(1);
@@ -162,6 +179,33 @@ Vec3 DecodeClearCoatBottomNormal(const ClearCoatBottomNormalCode& code,
 bool ShadingModelUsesGBufferD(uint32 shadingModel) noexcept {
     return shadingModel < MaxShadingModelCount &&
            (GBufferCustomDataShadingModels & (1u << shadingModel)) != 0;
+}
+
+GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept {
+    const ShadingModel model = static_cast<ShadingModel>(surface.shadingModel);
+    if (model == ShadingModel::ClearCoat) {
+        surface.customData0 = detail::HlslSaturate(surface.customData0);
+        surface.customData1 = detail::HlslSaturate(surface.customData1);
+        surface.roughness = detail::HlslClamp(surface.roughness, 0.0f, ClearCoatMaxBottomRoughness);
+    } else if (model == ShadingModel::Cloth) {
+        surface.customData0 = detail::HlslSaturate(surface.customData0);
+    }
+
+    if (ShadingModelUsesGBufferD(surface.shadingModel)) {
+        surface.subsurfaceColor = Vec3(detail::HlslSaturate(surface.subsurfaceColor.x),
+                                       detail::HlslSaturate(surface.subsurfaceColor.y),
+                                       detail::HlslSaturate(surface.subsurfaceColor.z));
+        surface.opacity = detail::HlslSaturate(surface.opacity);
+    }
+
+    if (model == ShadingModel::SubsurfaceProfile) {
+        surface.subsurfaceProfile = detail::HlslSaturate(surface.subsurfaceProfile);
+        if (!(surface.opacity > SubsurfaceProfileOpacityThreshold)) {
+            surface.shadingModel = static_cast<uint32>(ShadingModel::DefaultLit);
+        }
+    }
+
+    return surface;
 }
 
 GBufferTexels EncodeGBuffer(const GBufferSurface& surface, bool clearCoatBottomNormal) noexcept {

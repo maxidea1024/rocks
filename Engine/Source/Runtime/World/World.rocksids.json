@@ -1396,6 +1396,69 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavAgentProperties::height",
+      "id": "c874c9f7b2ec493a818a65d708d908d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentProperties::preferredAgent",
+      "id": "7b4879d6011545e180596ea19b144f35",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentProperties::radius",
+      "id": "96011a21c8d542238f8293e6223d4a28",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::area",
+      "id": "ec694753a04f4dbcb4fb74adceefb3ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::enteringCostOverride",
+      "id": "7306b244dcdc4edf81a788c4e85e310e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::excluded",
+      "id": "568b36ed72b24c6c936c112efbe8abb8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::overrideEnteringCost",
+      "id": "195d7e57e3e948d08360005411ed3c7b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::overrideTravelCost",
+      "id": "40005c6e2ca34193a0efaa21c1f15355",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavFilterArea::travelCostOverride",
+      "id": "b09bcbf08fb24459846e3f4ddb0e2ac6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavMovementComponent::navMovementProperties_",
       "id": "9b5a223d42cd4c41a5f113973f62ee2c",
       "aliases": [],
@@ -1433,6 +1496,27 @@
       "kind": "field",
       "name": "rocks::NavMovementProperties::useFixedBrakingDistanceForPaths",
       "id": "ab999407549c4737b9509a0d24404b00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavQueryFilter::areas",
+      "id": "2e8b4bfa12de42d3887890f3b77eea24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavQueryFilter::excludeFlags",
+      "id": "7f059d213474461c972a89e21edeefac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavQueryFilter::includeFlags",
+      "id": "a9355e98e6104624b68fd69a0be6b1c0",
       "aliases": [],
       "retired": false
     },
@@ -1594,6 +1678,20 @@
       "kind": "field",
       "name": "rocks::PhysicsConstraintComponent::constraintActor2_",
       "id": "056a88b48d5c41d9bbebef8c16dea2e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintBone1_",
+      "id": "4d0c658c9c474bbdafbd9fcad0bba284",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicsConstraintComponent::constraintBone2_",
+      "id": "bedc76382406434b8775889c8537e5a4",
       "aliases": [],
       "retired": false
     },
@@ -2502,6 +2600,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrimitiveComponent::canEverAffectNavigation_",
+      "id": "6c01f6a1dba3432caf6333ef1da5523a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrimitiveComponent::castCinematicShadow_",
       "id": "fae9fefcbb3246ae9a61f39185e700c1",
       "aliases": [],
@@ -3218,6 +3323,13 @@
       "kind": "field",
       "name": "rocks::SceneComponent::visible_",
       "id": "a529060c44bd4a96bc497d955c488a44",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ShapeComponent::dynamicObstacleArea_",
+      "id": "f13d659adbfd467f86ecb4be879c2e71",
       "aliases": [],
       "retired": false
     },
@@ -4273,6 +4385,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::NavAgentProperties",
+      "id": "b6ffa534781c4c12affab731dfe02e5e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavFilterArea",
+      "id": "7e5edd6783464b2d8ef0de08977db2ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::NavMovementComponent",
       "id": "70b6ae535639485aa8c2572355086330",
       "aliases": [],
@@ -4282,6 +4408,13 @@
       "kind": "type",
       "name": "rocks::NavMovementProperties",
       "id": "2dd3c4ddc60d4876b45e3690b1145f0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavQueryFilter",
+      "id": "53c120fcb420473a8639b54e61d548ca",
       "aliases": [],
       "retired": false
     },

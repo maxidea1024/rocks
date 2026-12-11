@@ -11,7 +11,9 @@
 #include <Core/Math/RandomStream.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
+#include <PhysicsAssets/PhysicsAsset/ConstraintProfileValues.h>
 #include <AnimationRuntime/RequiredBones.h>
+#include <AnimationRuntime/SkinningMatrix.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
@@ -22,6 +24,8 @@
 #include <WorldIntegration/Components/SkeletalMeshClipEvent.h>
 #include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.h>
 #include <WorldIntegration/Components/PhysicsTransformUpdateMode.h>
+#include <World/Physics/BodyForce.h>
+#include <World/Physics/BodyKinematics.h>
 #include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
@@ -255,9 +259,13 @@ public:
         return enablePerPolyCollision_;
     }
 
-    void SetEnablePerPolyCollision(bool value) noexcept {
-        Change(enablePerPolyCollision_, value);
-    }
+    // per-poly 충돌 모드를 바꾼다(UE bEnablePerPolyCollision — PhysicsModule 9.9.1절 PH9e2b2). 켜면
+    // physics asset body 대신 메시 LOD 0 삼각형 body 하나를 만든다(메시 칸이 켜져 원천이 있어야
+    // 한다). 재질 값을 다시 정하고 등록돼 있으면 물리 상태를 다시 만든다(실패는 Warning).
+    //
+    // 사용 예:
+    //   mesh.SetEnablePerPolyCollision(true);   // 다음 trace가 메시 삼각형과 만난다
+    void SetEnablePerPolyCollision(bool value) noexcept;
 
     bool SkipsKinematicUpdateWhenInterpolating() const noexcept {
         return skipKinematicUpdateWhenInterpolating_;
@@ -397,11 +405,25 @@ public:
 
     // body 번호 없음 표지다(UE INDEX_NONE).
     static constexpr int32 NoPhysicsBody = -1;
+    // constraint 번호 없음 표지다(UE INDEX_NONE).
+    static constexpr int32 NoConstraintIndex = -1;
 
     // physics asset body 순 handle이다(물리 상태가 없으면 빈다). 뼈가 없거나 형상이 없어 만들지
     // 않은 body는 빈 handle이다.
     Span<const PhysicsBodyHandle> PhysicsBodies() const noexcept {
         return bodies_.View();
+    }
+
+    // 컴포넌트 질의는 physics asset body마다다(PhysicsModule 9.9.2절 PH9e3 — UE
+    // GetAllPhysicsObjects). per-poly면 자기 삼각형 body 경로다(거짓).
+    bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept override {
+        if (EnablesPerPolyCollision()) {
+            out = {};
+            return false;
+        }
+
+        out = bodies_.View();
+        return true;
     }
 
     // physics asset constraint 순 handle이다(만들지 않은 constraint는 빈 handle).
@@ -422,7 +444,7 @@ public:
 
     // 뼈 이름의 body handle이다(UE GetBodyInstance). None이면 루트 body다. 물리 상태·body가
     // 없으면 빈 handle이다.
-    PhysicsBodyHandle GetBodyHandle(Name bone) const noexcept;
+    PhysicsBodyHandle GetBodyHandle(Name bone) const noexcept override;
 
     // 뼈 이름의 physics asset body 번호다(UE FindBodyIndex — 물리 상태와 상관없다). physics
     // asset이 없거나 그 뼈의 body가 없으면 NoPhysicsBody다.
@@ -454,6 +476,368 @@ public:
     // 모든 body를 깨운다(UE WakeAllRigidBodies — 물리 상태가 없으면 무동작).
     void WakeAllRigidBodies() noexcept;
 
+    // --- 일괄(9.5절 7 — PH9d3b, SkeletalMeshPhysicsBulk.cpp) ---
+    //
+    // UE USkeletalMeshComponent 같은 이름 함수다. bone 인자의 body 하나는 UE GetBodyInstance(bone)
+    // 규칙(None이면 루트 body)이고, Below는 ForEachBodyBelow 규칙(skipCustomType 거짓)이다. 물리
+    // 상태가 없으면 무동작·0·거짓이다(Below 경로는 ForEachBodyBelow의 Warning). 장면 효력은 장면
+    // 규칙이다(힘·속도는 Dynamic body만).
+    //
+    // 사용 예:
+    //   // 상체를 띄운다
+    //   mesh.AddImpulseToAllBodiesBelow(Vec3d(0.0, 0.0, 300.0), spineName, true);
+    //   mesh.SetAllPhysicsPosition(respawnPoint);   // 래그돌을 통째로 옮긴다
+    //   if (!mesh.IsAnyRigidBodyAwake()) { ... }   // 래그돌이 멈췄다
+
+    // bone body의 실행 값이다(UE GetBodyInstance(bone)의 값 읽기 — None이면 루트 body). 물리
+    // 상태·body가 없으면 null이다. 포인터는 물리 상태를 다시 만들거나 body 값을 바꾸기 전까지만
+    // 쓴다.
+    //
+    // 사용 예:
+    //   if (const BodySettings* hand = mesh.GetBodyInstanceSettings(handName)) {
+    //       const bool ccd = hand->continuousCollision;
+    //   }
+    const BodySettings* GetBodyInstanceSettings(Name bone = Name()) const noexcept;
+
+    // handle 있는 모든 body를 재운다(UE PutAllRigidBodiesToSleep — 이벤트 없음).
+    void PutAllRigidBodiesToSleep() noexcept;
+
+    // 시뮬레이션 중이고 깨어 있는 body가 있는지다(UE IsAnyRigidBodyAwake — IsInstanceAwake는
+    // Dynamic만 참이다).
+    bool IsAnyRigidBodyAwake() const noexcept;
+
+    // bone 아래 body마다 힘·충격량을 준다(UE AddForceToAllBodiesBelow·AddImpulseToAllBodiesBelow).
+    // accelChange·velChange면 질량과 상관없다. bone None·includeSelf면 모든 body다.
+    void AddForceToAllBodiesBelow(const Vec3d& force, Name bone = Name(), bool accelChange = false,
+                                  bool includeSelf = true) noexcept;
+    void AddImpulseToAllBodiesBelow(const Vec3d& impulse, Name bone = Name(),
+                                    bool velChange = false, bool includeSelf = true) noexcept;
+
+    // bone의 body가 있으면 그 아래 body마다 선속도(cm/s)를 넣는다(UE
+    // SetAllBodiesBelowLinearVelocity).
+    void SetAllBodiesBelowLinearVelocity(Name bone, const Vec3d& velocity,
+                                         bool includeSelf = true) noexcept;
+
+    // bone body의 선속도(cm/s)다(UE GetBoneLinearVelocity — body·handle이 없으면 0).
+    Vec3d GetBoneLinearVelocity(Name bone) const noexcept;
+
+    // bone 아래 body마다 물리를 끄거나 다시 켠다(UE SetAllBodiesBelowPhysicsDisabled —
+    // PhysicsModule 9.9.5절 PH9e6b). 끈 body는 시뮬레이션·충돌·질의에서 빠지고(PhysicsScene::
+    // SetBodyPhysicsDisabled — Static body는 끄지 않는다), 다시 켜면 그 body 뼈의 지금
+    // 자세(component 공간 pose × 컴포넌트 월드 transform, scale은 body의 지금 값)로 순간이동하고
+    // Dynamic은 깨어난다. 뼈가 없는 body는 옮기지 않는다. bone None·includeSelf면 모든 body다. 물리
+    // 상태가 없으면 ForEachBodyBelow의 Warning 뒤 무동작이고, 장면 거부는 Warning이다. 물리 상태를
+    // 다시 만들면 모든 body가 켜져 있다.
+    //
+    // 사용 예(팔을 잠시 뺐다가 애니메이션 자세로 되돌린다):
+    //   mesh.SetAllBodiesBelowPhysicsDisabled(upperArm, true);
+    //   ...
+    //   mesh.SetAllBodiesBelowPhysicsDisabled(upperArm, false);
+    void SetAllBodiesBelowPhysicsDisabled(Name bone, bool disabled,
+                                          bool includeSelf = true) noexcept;
+
+    // bone body가 장면에서 물리 꺼졌는지다(UE GetBodyInstance(bone)->IsPhysicsDisabled() 자리 —
+    // None이면 루트 body). 물리 상태·body가 없거나 읽기가 실패하면 거짓이다.
+    bool IsBodyPhysicsDisabled(Name bone) const noexcept;
+
+    // handle 있는 모든 body의 선속도(cm/s)를 넣는다(addToCurrent면 더한다 — UE
+    // SetAllPhysicsLinearVelocity).
+    void SetAllPhysicsLinearVelocity(const Vec3d& velocity, bool addToCurrent = false) noexcept;
+
+    // 루트 body가 있으면 handle 있는 모든 body의 각속도(rad/s·도/s, 월드 축)를 넣는다(UE
+    // SetAllPhysicsAngularVelocityInRadians·InDegrees).
+    void SetAllPhysicsAngularVelocityInRadians(const Vec3d& velocity,
+                                               bool addToCurrent = false) noexcept;
+    void SetAllPhysicsAngularVelocityInDegrees(const Vec3d& velocity,
+                                               bool addToCurrent = false) noexcept;
+
+    // 루트 body를 location(cm)으로 순간이동하고 다른 body에 같은 위치 차를 준 뒤 컴포넌트를 루트
+    // body로 옮긴다(UE SetAllPhysicsPosition). 루트 body handle이 없으면 무동작이다. 오류 없음 —
+    // 비유한 값은 Warning 뒤 무동작.
+    void SetAllPhysicsPosition(const Vec3d& location) noexcept;
+
+    // 루트 body 회전을 rotation으로 두고 다른 body 회전의 오른쪽에 inv(루트 회전) × rotation을
+    // 곱한다(위치는 그대로 — UE SetAllPhysicsRotation). 그다음 컴포넌트를 루트 body로 옮긴다.
+    // 비유한 값·영 quaternion은 Warning 뒤 무동작이다(정규화해 쓴다).
+    void SetAllPhysicsRotation(const Quatd& rotation) noexcept;
+
+    // 모든 body 회전 왼쪽에 deltaRotation을 곱하고 위치에 deltaLocation(cm)을 더한다(위치를 돌리지
+    // 않는다 — UE ApplyDeltaToAllPhysicsTransforms). 그다음 컴포넌트를 루트 body로 옮긴다. 입력
+    // 규칙은 SetAllPhysicsRotation과 같다.
+    void ApplyDeltaToAllPhysicsTransforms(const Vec3d& deltaLocation,
+                                          const Quatd& deltaRotation) noexcept;
+
+    // handle 있는 body의 질량 배율을 scale로 둔다(UE SetAllMassScale). 비유한 값이면 Warning
+    // InvalidBodyValue 뒤 무동작이다.
+    void SetAllMassScale(float scale) noexcept;
+
+    // handle 있는 body의 CCD를 바꾼다(UE SetAllUseCCD — 같은 값이면 그 body는 그대로).
+    void SetAllUseCCD(bool useCcd) noexcept;
+
+    // bone과 그 아래 body 질량(kg)의 합이다(UE GetTotalMassBelowBone — handle 없는 body는 0).
+    float GetTotalMassBelowBone(Name bone) const noexcept;
+
+    // bone body 하나의 중력을 바꾸고 읽는다(UE SetEnableBodyGravity·IsBodyGravityEnabled — 에셋
+    // 값과 AND하지 않는다, 같은 값이면 무동작).
+    void SetEnableBodyGravity(bool enable, Name bone) noexcept;
+    bool IsBodyGravityEnabled(Name bone) const noexcept;
+
+    // bone 아래 body마다 중력을 바꾼다(UE SetEnableGravityOnAllBodiesBelow).
+    void SetEnableGravityOnAllBodiesBelow(bool enable, Name bone, bool includeSelf = true) noexcept;
+
+    // --- 충돌 통지(9.5절 8 — PH9d3b) ---
+    //
+    // body 접촉 hit는 body 값과 컴포넌트 값(GetBodySettings().notifyRigidBodyCollision)이 모두
+    // 참일 때다(UE BuildBodyFilterData). 그래서 아래 body 함수는 컴포넌트 값이 거짓이면 hit를 켜지
+    // 못한다(UE와 같다). 둘을 함께 켜려면 SetAllBodiesNotifyRigidBodyCollision이다.
+    //
+    // 사용 예:
+    //   mesh.SetAllBodiesNotifyRigidBodyCollision(true);   // 모든 뼈 body가 hit를 낸다
+    //   mesh.SetBodyNotifyRigidBodyCollision(false, handName);   // 손만 끈다
+
+    // 모든 body 값을 바꾼다(UE USkeletalMeshComponent::SetNotifyRigidBodyCollision — 컴포넌트 값은
+    // 그대로).
+    void SetNotifyRigidBodyCollision(bool notify) noexcept override;
+
+    // bone body 하나의 값을 바꾼다(UE SetBodyNotifyRigidBodyCollision — None이면 루트 body).
+    void SetBodyNotifyRigidBodyCollision(bool notify, Name bone = Name()) noexcept;
+
+    // bone 아래 body 값을 바꾼다(UE SetNotifyRigidBodyCollisionBelow).
+    void SetNotifyRigidBodyCollisionBelow(bool notify, Name bone = Name(),
+                                          bool includeSelf = true) noexcept;
+
+    // 컴포넌트 값과 모든 body 값을 바꾼다(UE SetAllBodiesNotifyRigidBodyCollision).
+    void SetAllBodiesNotifyRigidBodyCollision(bool notify) noexcept;
+
+    // --- constraint(9.5절 9 — PH9d3c, SkeletalMeshPhysicsConstraints.cpp) ---
+    //
+    // UE USkeletalMeshComponent 같은 이름 함수다. joint은 constraint 이름(UE JointName — 보통 자식
+    // 뼈 이름)이다. constraint 번호는 physics asset 순이다. 장면 constraint가 없는 칸(두 body 중
+    // 하나가 없음, BreakConstraint로 끊음)은 UE terminated다.
+    //
+    // 사용 예:
+    //   mesh.SetConstraintProfileForAll(limpName);   // 모든 관절을 늘어진 프로필로
+    //   float swing1 = 0.0f, twist = 0.0f, swing2 = 0.0f;
+    //   if (mesh.GetCurrentJointAngles(elbowName, swing1, twist, swing2) && twist > 90.0f) {
+    //       mesh.BreakConstraint(hitImpulse, hitLocation, elbowName);   // 팔이 떨어진다
+    //   }
+
+    // joint 이름 constraint 번호다(UE FindConstraintIndex — physics asset 사본에서 찾으므로 물리
+    // 상태가 없어도 된다). 없거나 사본이 없으면 NoConstraintIndex다.
+    int32 FindConstraintIndex(Name joint) const noexcept;
+
+    // index constraint의 자식 뼈 이름이다(UE FindConstraintBoneName). 범위 밖이면 None이다.
+    Name FindConstraintBoneName(int32 index) const noexcept;
+
+    // index constraint instance의 지금 프로필 값이다(UE GetConstraintInstanceByIndex의
+    // ProfileInstance 읽기 — 선형 한계는 scale 전 값). 물리 상태가 없거나 범위 밖이면 null이다.
+    // 포인터는 물리 상태를 다시 만들거나 constraint 값을 바꾸기 전까지만 쓴다.
+    const ConstraintProfileValues* GetConstraintInstanceValues(int32 index) const noexcept;
+
+    // joint constraint의 지금 각(도)을 쓴다(UE GetCurrentJointAngles). 장면 constraint가 없으면
+    // 0이다. 물리 상태가 없거나 이름이 없으면 거짓이고 값을 바꾸지 않는다. 장면 읽기가 실패하면
+    // Warning 뒤 거짓이다.
+    bool GetCurrentJointAngles(Name joint, float& swing1Degrees, float& twistDegrees,
+                               float& swing2Degrees) const noexcept;
+
+    // joint constraint의 각 한계(도)를 바꾼다(UE SetAngularLimits — 0이면 Locked, 180 이상이면
+    // Free, 아니면 Limited). UE처럼 자식 body가 시뮬레이션 중이면 다시 켠다(그 body 무게 1).
+    // 물리 상태·이름·장면 constraint가 없으면 무동작 성공이다. 끊긴 constraint는 값만 둔다.
+    // 오류: 음수·비유한 각(InvalidArgument), 장면 거부(그 오류 — 값은 그대로).
+    Result<void> SetAngularLimits(Name joint, float swing1Degrees, float twistDegrees,
+                                  float swing2Degrees) noexcept;
+
+    // joint constraint를 끊는다(UE BreakConstraint): 자식 body를 시뮬레이션으로 켜고 장면
+    // constraint를 지운 뒤, 장면 constraint가 없는 모든 constraint의 자식 뼈와 그 아래 body를
+    // 시뮬레이션으로 켜고 그 body 뼈 constraint의 drive를 끈다(Slerp drive는 그대로 — UE). 마지막에
+    // joint 이름 뼈 body의 location(월드 cm)에 impulse(kg·cm/s)를 준다. 이미 끊었거나 없으면
+    // 무동작이다. constraintBroken은 내지 않는다(UE).
+    void BreakConstraint(const Vec3d& impulse, const Vec3d& location, Name joint) noexcept;
+
+    // joint constraint에 프로필 값을 넣는다(UE SetConstraintProfile — None이면 기본 값, 이름이
+    // 없으면 defaultIfNotFound일 때만 기본 값). 선형 한계에 생성 scale을 곱한다. 끊긴
+    // constraint는 값만 둔다. 장면이 거부하면 Warning이다.
+    void SetConstraintProfile(Name joint, Name profile, bool defaultIfNotFound = false) noexcept;
+
+    // 모든 constraint에 같은 규칙으로 프로필을 넣는다(UE SetConstraintProfileForAll).
+    void SetConstraintProfileForAll(Name profile, bool defaultIfNotFound = false) noexcept;
+
+    // --- joint motor(9.9.4절 PH9e5 — SkeletalMeshPhysicsMotors.cpp) ---
+    //
+    // UE USkeletalMeshComponent 같은 이름 함수다. 물리 상태의 constraint instance 값을 바꾸고
+    // 끊기지 않은 장면 constraint에 넣는다(끊긴 것은 값만). 물리 상태가 없으면 무동작이다.
+    // skipCustom이면 자식 뼈 body의 physicsType이 Default가 아닌 constraint를 건너뛴다(body가
+    // 없으면 건너뛰지 않는다).
+    //
+    // 사용 예(애니메이션을 따르는 근육 래그돌):
+    //   mesh.SetUpdateJointsFromAnimation(true);
+    //   mesh.SetAllMotorsAngularPositionDrive(true, true);   // swing·twist(와 slerp) 자세 drive
+    //   (void)mesh.SetAllMotorsAngularDriveParams(5000.0f, 100.0f, 0.0f);
+    //   mesh.SetSimulatePhysics(true);   // 이제 매 pose tick 애니메이션 자세를 motor가 쫓는다
+
+    // 애니메이션 local 회전을 각 자세 drive 목표로 넣는다(UE UpdateRBJointMotors — 9.9.4절 규칙).
+    // updateJointsFromAnimation이 거짓이면 무동작이다. pose tick이 애니메이션 갱신 뒤 부른다.
+    void UpdateRBJointMotors() noexcept;
+
+    // 모든 constraint의 각 자세 drive를 켜거나 끈다(UE SetAllMotorsAngularPositionDrive): twist·
+    // swing 표지는 그대로, slerp는 twist || swing이다.
+    void SetAllMotorsAngularPositionDrive(bool enableSwing, bool enableTwist,
+                                          bool skipCustomPhysicsType = false) noexcept;
+
+    // 같은 규칙으로 각 속도 drive를 켜거나 끈다(UE SetAllMotorsAngularVelocityDrive).
+    void SetAllMotorsAngularVelocityDrive(bool enableSwing, bool enableTwist,
+                                          bool skipCustomPhysicsType = false) noexcept;
+
+    // 모든 constraint의 twist·swing·slerp drive에 같은 stiffness·damping·최대 힘(0이면 무제한)을
+    // 둔다(UE SetAllMotorsAngularDriveParams — 값 뜻은 ConstraintDrive). 오류: 음수·비유한
+    // 값(InvalidArgument — 아무것도 바꾸지 않는다).
+    Result<void> SetAllMotorsAngularDriveParams(float spring, float damping, float forceLimit,
+                                                bool skipCustomPhysicsType = false) noexcept;
+
+    // 자식 뼈가 bones에 있는 constraint의 각 자세 drive를 위 규칙으로 둔다(UE
+    // SetNamedMotorsAngularPositionDrive). complement면 나머지 constraint에 반대 값(twist·swing은
+    // 각각 반대, slerp는 !(twist || swing))을 둔다.
+    void SetNamedMotorsAngularPositionDrive(bool enableSwing, bool enableTwist,
+                                            Span<const Name> bones,
+                                            bool setOtherBodiesToComplement = false) noexcept;
+
+    // 같은 규칙으로 각 속도 drive를 둔다(UE SetNamedMotorsAngularVelocityDrive).
+    void SetNamedMotorsAngularVelocityDrive(bool enableSwing, bool enableTwist,
+                                            Span<const Name> bones,
+                                            bool setOtherBodiesToComplement = false) noexcept;
+
+    // --- 시뮬레이션 전환·무게·섞기(9.5절 3·4·6 — PH9d2, SkeletalMeshPhysicsBlend.cpp) ---
+
+    // 컴포넌트 simulatePhysics를 바꾸고 섞기(blendPhysics)를 같은 값으로 둔 뒤 Default body만
+    // 전환한다(UE USkeletalMeshComponent::SetSimulatePhysics). 부모에서 떼지 않는다. body 전환은
+    // 표지와 무게(켜면 1, 끄면 0)를 함께 바꾸고 Kinematic ↔ Dynamic으로 옮긴다(켜면 startAwake일 때
+    // 깨운다). Static·Stationary 컴포넌트에서 켜면 Warning SimulateOnStaticBody 뒤 body는 그대로다.
+    //
+    // 사용 예:
+    //   mesh.SetSimulatePhysics(true);   // 래그돌 — 다음 고정 스텝부터 쓰러진다
+    void SetSimulatePhysics(bool simulate) noexcept override;
+
+    // 루트 body가 시뮬레이션하는지다(UE GetBodyInstance() — 루트 body, 9.5절 8).
+    bool IsSimulatingPhysics() const noexcept override;
+
+    // --- PrimitiveComponent 경로(9.5절 8 — PH9d3a, SkeletalMeshPhysicsBodies.cpp) ---
+    //
+    // 컴포넌트 단위 body API(힘·속도·깨움·body 값 setter·getter)는 루트 body로 간다(UE
+    // GetBodyInstance()). 아래는 UE가 모든 body로 넓히는 재정의다.
+    //
+    // 사용 예:
+    //   if (mesh.IsSimulatingPhysics()) {
+    //       mesh.AddImpulse(push * mesh.GetMass());   // 루트 body에 준다
+    //   }
+    //   mesh.AddRadialImpulse(blast, 500.0, 300.0, RadialFalloff::Constant);   // 모든 body
+
+    // handle이 있는 body 질량(kg)의 합이다(UE USkeletalMeshComponent::GetMass — 경고 없음).
+    float GetMass() const noexcept override;
+
+    // 시뮬레이션 중인 body마다 radial 충격량을 준다(UE). velocityChange면 strength 그대로, 아니면
+    // strength × body 질량 ÷ 전체 질량이라 모든 body가 같은 속도 변화를 받는다.
+    // ignoreRadialImpulse면 무시한다.
+    void AddRadialImpulse(const Vec3d& origin, double radius, double strength,
+                          RadialFalloff falloff, bool velocityChange = false) noexcept override;
+
+    // AddRadialImpulse와 같은 나눔으로 radial 힘을 준다(UE). ignoreRadialForce면 무시한다.
+    void AddRadialForce(const Vec3d& origin, double radius, double strength, RadialFalloff falloff,
+                        bool accelerationChange = false) noexcept override;
+
+    // 컴포넌트 값을 바꾸고 body마다 (enable && 에셋 body 중력)을 넣는다(UE — 에셋에서 끈 body는
+    // 켜지지 않는다). 값이 바뀐 body만 장면에 넣는다.
+    void SetEnableGravity(bool enable) noexcept override;
+
+    // 컴포넌트 값이다(UE USkeletalMeshComponent::IsGravityEnabled — body 값이 아니다).
+    bool IsGravityEnabled() const noexcept override;
+
+    // 모든 body를 종류와 상관없이 전환한다(UE SetAllBodiesSimulatePhysics).
+    void SetAllBodiesSimulatePhysics(bool simulate) noexcept;
+
+    // bone(includeSelf면 그 뼈 포함) 아래 body를 전환한다(UE SetAllBodiesBelowSimulatePhysics —
+    // 찾기 규칙은 ForEachBodyBelow).
+    //
+    // 사용 예:
+    //   mesh.SetAllBodiesBelowSimulatePhysics(upperArmName, true);   // 팔만 늘어뜨린다
+    void SetAllBodiesBelowSimulatePhysics(Name bone, bool simulate,
+                                          bool includeSelf = true) noexcept;
+
+    // bone의 body 하나를 전환한다(UE SetBodySimulatePhysics — None이면 루트 body). 없으면 무동작.
+    void SetBodySimulatePhysics(Name bone, bool simulate) noexcept;
+
+    // 컴포넌트 충돌에 물리가 있으면 Default가 아닌 body를 종류대로(Simulated는 켬, Kinematic은 끔)
+    // 되돌린다(UE ResetAllBodiesSimulatePhysics).
+    void ResetAllBodiesSimulatePhysics() noexcept;
+
+    // 물리 섞기 무게(9.1절 "무게" 행 — UE SetPhysicsBlendWeight). weight > 0과 시뮬레이션 여부가
+    // 다르면 SetSimulatePhysics를 부르고, weight < 1이면 blendPhysics를 끄고 Default body 무게를
+    // weight로 둔다. 오류: 비유한 weight(InvalidArgument — 상태 그대로).
+    //
+    // 사용 예:
+    //   (void)mesh.SetPhysicsBlendWeight(0.5f);   // 애니메이션과 물리를 반씩
+    Result<void> SetPhysicsBlendWeight(float weight) noexcept;
+
+    // 모든 body(skipCustomType이면 Default만)의 무게를 weight로 두고 blendPhysics를 끈다(UE
+    // SetAllBodiesPhysicsBlendWeight). 오류: 비유한 weight(InvalidArgument).
+    Result<void> SetAllBodiesPhysicsBlendWeight(float weight, bool skipCustomType = false) noexcept;
+
+    // bone 아래 body의 무게를 weight로 둔다. 하나라도 찾으면 blendPhysics를 끈다(UE
+    // SetAllBodiesBelowPhysicsBlendWeight). 오류: 비유한 weight(InvalidArgument).
+    Result<void> SetAllBodiesBelowPhysicsBlendWeight(Name bone, float weight,
+                                                     bool skipCustomType = false,
+                                                     bool includeSelf = true) noexcept;
+
+    // bone과 그 아래 body의 무게에 weight를 더한다(1에서 자른다 — UE
+    // AccumulateAllBodiesBelowPhysicsBlendWeight). 하나라도 찾으면 blendPhysics를 끈다. 오류:
+    // 비유한 weight(InvalidArgument).
+    Result<void> AccumulateAllBodiesBelowPhysicsBlendWeight(Name bone, float weight,
+                                                            bool skipCustomType = false) noexcept;
+
+    // body 무게와 상관없이 모든 body를 물리 값으로 쓸지다(UE
+    // bBlendPhysics·SetEnablePhysicsBlending).
+    void SetEnablePhysicsBlending(bool enable) noexcept;
+
+    bool IsPhysicsBlendingEnabled() const noexcept {
+        return blendPhysics_;
+    }
+
+    // end physics에서 섞을지다(UE ShouldBlendPhysicsBones): body가 있고, 컴포넌트 충돌에 물리가
+    // 있고, blendPhysics이거나 무게 > 0인 body가 있다.
+    bool ShouldBlendPhysicsBones() const noexcept;
+
+    // end physics 콜백에 등록돼 있는지다(9.5절 6 — 루트 body 시뮬레이션·깨어 있음 또는 섞기 필요).
+    bool IsEndPhysicsRegistered() const noexcept {
+        return endPhysicsRegistered_;
+    }
+
+    // 섞기 전 component 공간 pose다(UE BoneSpaceTransforms에서 만든 애니메이션 pose — CM14 목표가
+    // 읽는다). 섞기 결과가 올라가 있으면 잡아 둔 애니메이션 pose, 아니면 지금 pose다. 길이는 뼈
+    // 수(사본이 없으면 빈다). pose가 바뀌면 무효다.
+    Span<const Transform3f> AnimationComponentPose() const noexcept;
+
+    // AnimationComponentPose의 부모 상대 local pose를 out에 쓴다(UE GetBoneSpaceTransforms). 오류:
+    // out 길이가 뼈 수와 다름(InvalidArgument).
+    Result<void> AnimationLocalPose(Span<Transform3f> out) const noexcept;
+
+    // teleport 이동(MoveOptions::teleport ≠ None)이 끝나면 낸다(UE OnSkelMeshPhysicsTeleported —
+    // 움직임 없는 이동 포함, 9.5절 10). PhysicalAnimationComponent가 목표를 다시 잡는다.
+    //
+    // 사용 예:
+    //   (void)mesh.physicsTeleported.TryAddLambda(
+    //       [](WeakObjectRef<SkeletalMeshComponent> source) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Physics", Params = "mesh")
+    Event<WeakObjectRef<SkeletalMeshComponent>> physicsTeleported;
+
+    // 물리 장면이 래그돌 constraint를 끊었다(UE OnConstraintBroken — 9.5절 9). constraintIndex는
+    // physics asset 순 번호다. BreakConstraint는 내지 않는다. 결과 반영 중 자세 반영 전에 나며
+    // 받는 쪽은 컴포넌트 API를 불러도 된다.
+    //
+    // 사용 예:
+    //   (void)mesh.constraintBroken.TryAddLambda(
+    //       [](WeakObjectRef<SkeletalMeshComponent> source, int32 index) noexcept { ... });
+    ROCKS_PROPERTY(Category = "Physics", Params = "mesh,constraintIndex")
+    Event<WeakObjectRef<SkeletalMeshComponent>, int32> constraintBroken;
+
 protected:
     // 등록 때 단일 노드 조건이면 시작한다(클립 요청). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
@@ -470,6 +854,58 @@ protected:
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
+    // end physics(9.5절 6): 루트 이동 → 섞기 → 마무리(skinning·bounds·소켓·overlap·follower).
+    void OnEndPhysics() noexcept override;
+    // transform이 바뀌면 애니메이션 pose로 body를 옮긴다(UE OnUpdateTransform —
+    // UpdateKinematicBonesToAnim, 결과 반영·skipPhysicsMove 이동은 건너뛴다).
+    void OnTransformUpdated() noexcept override;
+    // teleport 이동이면 physicsTeleported를 낸다.
+    void OnMoveCompleted(TeleportMode teleport) noexcept override;
+    // Tick 앞에서 정한 값이다: 섞기가 있고 end physics에 등록돼 있으면 skinning·bounds·소켓 통지를
+    // end physics 마무리로 미룬다(UE PostAnimEvaluation이 FinalizeAnimationUpdate를 미룸).
+    bool DefersSkinningRefresh() const noexcept override {
+        return poseFinalizeDeferred_;
+    }
+
+    // 사본이 바뀌면 섞기 전 애니메이션 pose를 버린다(옛 메시 pose를 새 pose 위에 되돌리지 않는다).
+    void OnPoseStateReset() noexcept override;
+
+    // 컴포넌트 단위 body API의 대상은 루트 body와 그 실행 값이다(9.5절 8). 루트 body handle이
+    // 없으면(물리 상태 없음 포함) 빈 handle·null이다.
+    PhysicsBodyHandle RootPhysicsBody() const noexcept override;
+    BodySettings* RootBodySettings() noexcept override;
+    const BodySettings* RootBodySettings() const noexcept override;
+    // 충돌 값이 바뀌면 body마다 생성 규칙(9.5절 1 — body 응답 Disabled면 Ignore·PhysicsOnly)의
+    // 필터를 넣는다(UE OnComponentCollisionSettingsChanged — PH9d3b).
+    void PushBodyCollision() noexcept override;
+    // 실효 재질이 바뀌면 body마다 생성 규칙의 재질(받은 override, 없으면 body 재질)을 넣는다(UE
+    // SetPhysMaterialOverride → UpdatePhysicalMaterials — PH9d3b).
+    void OnBodyMaterialRefreshed() noexcept override;
+    // weld 루트 찾기는 여기서 멈춘다(UE GetRootWelded — skeletal GetBodyInstance(socket)). socket을
+    // 뼈 이름, 없으면 메시 socket의 뼈로 풀고 그 body handle과 시뮬레이션 여부를 쓴다. 뼈 body
+    // 칸은 있는데 handle이 비었으면(UE 무효 body) 거짓이다(PH9d3c).
+    bool StopsWeldRootSearch(StringView socket, PhysicsBodyHandle& boneBody,
+                             bool& boneSimulating) const noexcept override;
+    // 자기 뼈 body면 그 장면 자세(위치·회전)와 생성 scale이다(UE GetUnrealWorldTransform +
+    // Scale3D — 9.9.7절 PH9e8a). 자기 body가 아니거나 장면 읽기가 실패하면 기반 값이다.
+    Transform WeldTargetWorldTransform(PhysicsBodyHandle body) const noexcept override;
+    // 자기 뼈 body면 그 body 실행 값이다(UE WeldParent BodyInstance — 9.9.7절 PH9e8b). 아니면
+    // null이다.
+    BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept override;
+    const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept override;
+    // per-poly 모드(SkeletalMeshPerPolyPhysics.cpp — 9.9.1절 PH9e2b2)의 body 형상(쉬는 자세
+    // deformable 삼각형 원소 하나, complex-as-simple — UE GetBodySetup), 삼각형 재질(슬롯 물리
+    // 재질 — UE GetComplexPhysicalMaterials), 대체 재질(슬롯 0 — UE GetSimplePhysicalMaterial)이다.
+    // per-poly 모드가 아니거나 원천이 없으면 기반 값이다.
+    Result<void> BuildBodyGeometry(BodyGeometry& geometry) const noexcept override;
+    Result<void> BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept override;
+    BodyMaterial FallbackBodyMaterial() const noexcept override;
+    // per-poly 모드면 weld하지 않고 Warning PerPolyWeldUnsupported를 남긴다(컴포넌트마다 한 번 —
+    // 9.8절 차이).
+    bool AllowsWeldToParent() noexcept override;
+    // per-poly 모드면 transform 따라가기로 body를 옮기지 않고(UE SkipPhysicsUpdate) body 결과를
+    // 컴포넌트에 되돌리지 않는다(UE GetBodyInstance null).
+    bool CouplesTransformWithBody() const noexcept override;
 
 private:
     // ForEachBodyBelow의 판정 값이다.
@@ -483,12 +919,106 @@ private:
 
     BodiesBelow BeginBodiesBelow(Name bone, bool includeSelf, bool skipCustomType) const noexcept;
     bool IsBodyBelow(const BodiesBelow& below, usize body) const noexcept;
+    // body 하나를 전환한다(UE SetInstanceSimulatePhysics(b, false, true) — 표지·무게·운동 종류).
+    void SetBodySimulate(usize body, bool simulate) noexcept;
+    // body 전환을 해도 되는지다. Movable이 아닌 컴포넌트에서 켜기는 Warning
+    // SimulateOnStaticBody 뒤 거짓이다(9.8절 — 전환 함수마다 한 번).
+    bool AllowsBodySimulation(bool simulate) const noexcept;
+    // 컴포넌트 실효 충돌에 물리가 있는지다(UE CollisionEnabledHasPhysics(GetCollisionEnabled())).
+    bool CollisionHasPhysics() const noexcept;
+    // 루트 body 장면 자세 기준 컴포넌트 transform을 다시 잰다(UE SetRootBodyIndex).
+    void MeasureTransformToRoot() noexcept;
+    // 시뮬레이션 중인 body마다 radial 충격량·힘을 질량 비례로 나눠 준다(UE AddRadialImpulse·
+    // AddRadialForce의 공통 몫). force.strength는 컴포넌트 전체 세기다.
+    void ApplyRadialToBodies(const BodyForce& force) noexcept;
+    // bone body 번호다(UE GetBodyInstance(bone) — None이면 루트 body). 실행 값 범위 밖(물리 상태
+    // 없음 포함)이면 NoPhysicsBody다.
+    int32 BodyInstanceIndex(Name bone) const noexcept;
+    // body 하나의 접촉 통지 실행 값을 notify && 컴포넌트 값으로 두고 바뀌면 장면에 넣는다.
+    void SetBodyNotifyValue(usize body, bool notify) noexcept;
+    // body 하나의 중력 실행 값을 바꾸고 바뀌면 장면에 넣는다(UE FBodyInstance::SetEnableGravity).
+    void SetBodyGravityValue(usize body, bool enable) noexcept;
+    // 장면 constraint 칸 index가 끊겼는지다(handle 없음은 거짓). 읽기 실패면 Warning 뒤 참(값을
+    // 넣지 않게)이다.
+    bool IsConstraintBroken(usize index) const noexcept;
+    // constraintValues_[index]를 장면 constraint에 넣는다(선형 한계 × constraintScale_ — handle이
+    // 없거나 끊겼으면 무동작). 장면이 거부하면 Warning이다.
+    void PushConstraintValues(usize index) noexcept;
+    // constraintValues_[index]의 drive만 장면 constraint에 넣는다(handle이 없거나 끊겼으면
+    // 무동작 — 9.9.4절). 장면이 거부하면 Warning이다.
+    void PushConstraintDrives(usize index) noexcept;
+    // skipCustom일 때 index constraint를 건너뛰는지다(자식 뼈 body가 있고 Default가 아님).
+    bool SkipsCustomMotor(const PhysicsAssetShared& asset, usize index) const noexcept;
+    // index constraint에 physics asset 프로필을 넣는다(UE ApplyConstraintProfile).
+    void ApplyConstraintProfile(usize index, Name profile, bool defaultIfNotFound) noexcept;
+    // 장면 constraint가 없는 constraint의 자식 뼈 아래 body를 켜고 drive를 끈다(UE
+    // UpdateMeshForBrokenConstraints).
+    void UpdateMeshForBrokenConstraints() noexcept;
+    // 래그돌 constraint 끊김 통지다(PhysicsConstraintBrokenFn — constraintBroken을 낸다).
+    static void OnRagdollConstraintBroken(World& world, ObjectHandle owner,
+                                          PhysicsConstraintHandle constraint) noexcept;
+    // 루트 body handle이 있으면 그 장면 자세를 읽는다(없거나 읽기 실패면 거짓).
+    bool ReadRootBodyPose(BodyKinematics& out) const noexcept;
+    // handle 있는 body마다 위치에 deltaLocation을 더하고 회전을 left × 회전 × right로 두어
+    // TeleportPhysics로 옮긴 뒤 컴포넌트를 루트 body로 옮긴다(UE SetAllPhysicsPosition·Rotation·
+    // ApplyDeltaToAllPhysicsTransforms의 공통 몫).
+    void MoveAllBodies(const Vec3d& deltaLocation, const Quatd& left, const Quatd& right) noexcept;
+    // 루트 body가 시뮬레이션 중이면 MeasureTransformToRoot를 부른다.
+    void MeasureTransformToRootIfSimulating() noexcept;
+    bool IsRootBodyAwake() const noexcept;
+    // end physics 등록을 조건(9.5절 6)에 맞춘다.
+    void UpdateEndPhysicsRegistration() noexcept;
+    // kinematic 갱신을 물리 진행 전으로 미뤄도 되는지다(UE EAllowKinematicDeferral — 9.9.6절).
+    enum class KinematicDeferral : uint8 {
+        Allow,
+        Disallow
+    };
+    // 지금 componentSpace_로 body를 옮긴다(UE UpdateKinematicBonesToAnim — 9.5절 5).
+    // needsSkinning은 애니메이션 평가 뒤 호출인지다(per-poly 정점 갱신 — 9.9.1절 PH9e2c).
+    // deferral이 Allow이고 미루는 조건이면 장면에 표시만 한다(9.9.6절).
+    void UpdateKinematicBonesToAnim(TeleportMode teleport, bool needsSkinning,
+                                    KinematicDeferral deferral = KinematicDeferral::Allow) noexcept;
+    // per-poly body를 갱신한다(9.9.1절 PH9e2c — UE UpdateKinematicBonesToAnim의 per-poly 갈래):
+    // needsSkinning이면 원천 정점을 지금 pose로 skinning해 형상 정점을 바꾸고, 그다음 body를
+    // 컴포넌트 자리(생성 scale)로 옮긴다. deferral은 UpdateKinematicBonesToAnim과 같다.
+    void UpdatePerPolyToAnim(TeleportMode teleport, bool needsSkinning,
+                             KinematicDeferral deferral) noexcept;
+    // 미루는 조건(deferKinematicBoneUpdate_ || 컴포넌트 충돌 켬 PhysicsOnly)이면 장면에 표시하고
+    // 참이다(9.9.6절). 표시 실패는 Warning 뒤 거짓(바로 갱신)이다.
+    bool DeferKinematicUpdate(TeleportMode teleport, bool needsSkinning) noexcept;
+    // 뼈 body를 지금 pose·컴포넌트 transform으로 mode 이동한다. moveSimulating이 거짓이면
+    // 시뮬레이션 body는 건너뛴다(바로 갱신·미룬 반영의 공통 몫).
+    void PushBonesToBodies(TeleportMode mode, bool moveSimulating) noexcept;
+    // 미룬 kinematic 갱신 반영이다(UE UpdateKinematicsOnDeferredSkelMeshes — 9.9.6절). per-poly는
+    // 바로 갱신, 뼈 body는 (시뮬레이션 안 함 || teleport ≠ None)이면 늘 순간이동이다.
+    void OnDeferredKinematicUpdate(TeleportMode teleport, bool needsSkinning) noexcept override;
+    // per-poly 원천 정점을 지금 pose로 skinning해 perPolyVertices_에 쓴다(component 공간). 오류:
+    // inverse bind·pose 길이가 메시 본 수와 다름(NotReady), 영향 뼈가 범위 밖(CorruptData),
+    // 할당 실패.
+    Result<void> SkinPerPolyVertices(const SkinnedMeshShared& mesh) noexcept;
+    // 루트 body 자세로 컴포넌트를 옮긴다(UE SyncComponentToRBPhysics).
+    void SyncComponentToRootBody() noexcept;
+    // 물리 자세를 애니메이션 pose에 섞는다(UE PerformBlendPhysicsBones). 섞었으면 참이다.
+    bool BlendPhysicsBones() noexcept;
+    // 섞기 결과가 올라가 있으면 애니메이션 pose로 되돌린다(skinning·bounds·소켓 갱신).
+    void RestoreAnimationPose() noexcept;
+    // pose를 쓴 뒤 부른다: skinning을 표시하고, 마무리를 미루는 중이 아니면 bounds·소켓 자식을
+    // 바로 갱신한다(미루는 중이면 end physics 마무리가 한다 — 소켓 자식 body가 step 동안 섞기 전
+    // pose로 가지 않게).
+    void OnPoseWritten() noexcept;
+    // 미룬 마무리를 한다(UE FinalizeAnimationUpdate — skinning·소켓 자식·overlap·bounds·follower).
+    void FinalizeDeferredPose() noexcept;
+    // 단일 노드 시간 진행·평가·이벤트다(OnPoseTick 본문 — SkeletalMeshClipPlayback.cpp).
+    void TickSingleNodePose(const TickContext& context) noexcept;
     // 루트 body 번호를 찾는다(메시 뼈 순서로 처음 body가 있는 뼈).
     int32 FindRootBodyIndex(const PhysicsAssetShared& asset) const noexcept;
     // 래그돌 body·constraint·쌍을 만든다(실패하면 만든 것을 지운다).
     Result<void> CreateArticulated(PhysicsScene& scene, const PhysicsAssetShared& asset) noexcept;
     // 래그돌 body·constraint를 지우고 상태 배열을 비운다.
     void DestroyArticulated() noexcept;
+    // per-poly 물리 상태를 만든다(9.9.1절 PH9e2b2): 원천이 있으면 PrimitiveComponent 경로의 body
+    // 하나, 없으면 Warning PerPolyCollisionUnavailable(한 번) 뒤 body 없이 성공한다.
+    Result<void> CreatePerPolyState() noexcept;
     // 상태 배열을 body·constraint 수에 맞춰 잡는다. 오류: 할당 실패.
     Result<void> ReserveArticulated(usize bodies, usize constraints) noexcept;
 
@@ -667,11 +1197,42 @@ private:
     ROCKS_NATIVE() Array<float> bodyWeights_;
     ROCKS_NATIVE() Array<bool> bodySimulating_;
     ROCKS_NATIVE() Array<Vec3d> bodyScales_;
+    // body마다 실행 값(UE body instance 값)이다. 생성 때 body 값에 컴포넌트 값을 겹친 값이고
+    // handle이 없는 body는 기본값이다. simulatePhysics는 body 전환과 함께 바꾼다(9.5절 PH9d3a).
+    ROCKS_NATIVE() Array<BodySettings> bodyInstanceSettings_;
     ROCKS_NATIVE() Array<PhysicsConstraintHandle> constraints_;
     ROCKS_NATIVE() double constraintScale_ = 1.0;
+    // constraint instance 프로필 값이다(UE FConstraintInstance::ProfileInstance — 에셋 순,
+    // constraints_와 같은 길이). 선형 한계는 scale 전 값이다.
+    ROCKS_NATIVE() Array<ConstraintProfileValues> constraintValues_;
     ROCKS_NATIVE() int32 rootBody_ = NoPhysicsBody;
     ROCKS_NATIVE() Transform transformToRoot_;
     ROCKS_NATIVE() bool blendPhysics_ = false;
+    // 뼈 → body 번호(없으면 NoPhysicsBody — 생성 때 만든다)다.
+    ROCKS_NATIVE() Array<int32> boneBodies_;
+    // 섞기 전 애니메이션 pose다. poseBlended_면 componentSpace_에 섞기 결과가 있고 이 값이
+    // 애니메이션 pose다(pose를 쓰는 쪽이 쓰면 거짓).
+    ROCKS_NATIVE() Array<Transform3f> animationPose_;
+    ROCKS_NATIVE() bool poseBlended_ = false;
+    // 섞기 작업 배열(local·월드 캐시·캐시 유효 — 재사용)이다.
+    ROCKS_NATIVE() Array<Transform3d> blendLocal_;
+    ROCKS_NATIVE() Array<Transform3d> blendWorld_;
+    ROCKS_NATIVE() Array<bool> blendWorldReady_;
+    ROCKS_NATIVE() bool endPhysicsRegistered_ = false;
+    // 이번 Tick이 마무리를 end physics로 미뤘는지다(Tick 앞에서 정한다 — 9.5절 6).
+    ROCKS_NATIVE() bool poseFinalizeDeferred_ = false;
+    // per-poly 원천 없음 Warning을 이미 남겼는지다(컴포넌트마다 한 번 — 9.9.1절 PH9e2b2).
+    ROCKS_NATIVE() bool perPolyUnavailableReported_ = false;
+    // per-poly weld 거부 Warning을 이미 남겼는지다(컴포넌트마다 한 번).
+    ROCKS_NATIVE() bool perPolyWeldReported_ = false;
+    // per-poly 갱신 실패 Warning을 이미 남겼는지다(성공하면 다시 알릴 수 있게 되돌린다).
+    ROCKS_NATIVE() bool perPolySkinningReported_ = false;
+    // per-poly body 생성 scale이다(UE UpdateRigidBodyScaling이 per-poly에서 return — 9.9.1절).
+    ROCKS_NATIVE() Vec3d perPolyScale_ = Vec3d(1.0, 1.0, 1.0);
+    // per-poly skinning 작업 배열(메시 본 순 번호·행렬, skinning한 정점 — 재사용)이다.
+    ROCKS_NATIVE() Array<uint16> perPolyBones_;
+    ROCKS_NATIVE() Array<SkinningMatrix> perPolyMatrices_;
+    ROCKS_NATIVE() Array<Vec3d> perPolyVertices_;
 };
 
 } // namespace rocks

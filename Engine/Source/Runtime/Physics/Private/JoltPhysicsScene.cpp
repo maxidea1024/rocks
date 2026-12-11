@@ -212,6 +212,17 @@ void WarnCookedTrianglesWithoutSlots(Span<const BodyShapeElement> geometry,
     }
 }
 
+// 원소 가운데 처음 deformable 원소의 삼각형 원천이다(없으면 null — 9.9.1절 PH9e2b1).
+SharedPtr<TriangleMeshData> FirstDeformableSource(Span<const BodyShapeElement> elements) noexcept {
+    for (const BodyShapeElement& element : elements) {
+        if (element.deformable && element.triangles) {
+            return element.triangles;
+        }
+    }
+
+    return {};
+}
+
 } // namespace
 
 JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runtime,
@@ -221,7 +232,8 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
       temp_(settings.tempAllocatorBytes),
       jobs_(scheduler, JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsBarriers), activations_(allocator),
       contacts_(*this, allocator), ignoreKeys_(allocator), ignoreCounts_(allocator),
-      apiIgnoreKeys_(allocator), endPhysics_(allocator), slots_(allocator), freeSlots_(allocator),
+      apiIgnoreKeys_(allocator), endPhysics_(allocator), deferredKinematics_(allocator),
+      takenKinematics_(allocator), slots_(allocator), freeSlots_(allocator),
       constraints_(allocator), freeConstraints_(allocator), sharedShapes_(allocator),
       pendingResults_(allocator), kinematicTargets_(allocator), kinematicMoving_(allocator),
       wakeEventBodies_(allocator), wakeEvents_(allocator), transitionData_(allocator),
@@ -376,8 +388,11 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
         return Result<PhysicsBodyHandle>::Failure(pushed.Error());
     }
 
-    auto shape = MakeBodyShape(desc.geometry, parts.View(), desc.worldTransform.scale,
-                               shapeOptions_, desc.motion, &elementShapes, &sharedShapes_);
+    // 처음 만들기다(deformable 원소는 이때만 Warning — 9.9.1절 PH9e2b1).
+    BodyShapeOptions initial = shapeOptions_;
+    initial.initialBuild = true;
+    auto shape = MakeBodyShape(desc.geometry, parts.View(), desc.worldTransform.scale, initial,
+                               desc.motion, &elementShapes, &sharedShapes_);
     if (!shape) {
         return Result<PhysicsBodyHandle>::Failure(shape.Error());
     }
@@ -499,6 +514,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     slot.live = true;
     slot.responseSet = responseSet.Value();
     slot.geometry = Move(geometry);
+    slot.deformableOrigin = FirstDeformableSource(slot.geometry.View());
     slot.elementShapes = Move(elementShapes);
     slot.parts = Move(parts);
     slot.parts[0].responseSet = slot.responseSet;
@@ -563,6 +579,8 @@ void JoltPhysicsScene::DestroyBody(PhysicsBodyHandle body) noexcept {
     slot.component = {};
     slot.actor = {};
     slot.live = false;
+    // 끈 body도 지운다(RemoveBody는 broadphase 밖 body에 무동작 — 9.9.5절).
+    slot.physicsDisabled = false;
     slot.pendingResult = false;
     if (slot.notifyContacts) {
         --notifyBodies_;
@@ -573,6 +591,7 @@ void JoltPhysicsScene::DestroyBody(PhysicsBodyHandle body) noexcept {
     // body·묶음 형상을 놓은 뒤라 쓰는 body가 없는 공유 항목이 지워진다(7.1.30절).
     ReleaseElementShapes(&sharedShapes_, slot.elementShapes);
     slot.geometry.Clear();
+    slot.deformableOrigin = {};
     slot.parts.Clear();
     slot.hasTarget = false;
     slot.movedLastStep = false;
@@ -600,7 +619,9 @@ void JoltPhysicsScene::SetBodyTransform(PhysicsBodyHandle body, const Transform&
     if (math::Abs(scaleChange.x) > tolerance || math::Abs(scaleChange.y) > tolerance ||
         math::Abs(scaleChange.z) > tolerance) {
         const Span<const BodyShapeElement> rootGeometry(slot.geometry.Data(), slot.parts[0].count);
-        if (auto replaced = ReplaceShape(slot, rootGeometry, worldTransform.scale); !replaced) {
+        if (auto replaced =
+                ReplaceShape(slot, rootGeometry, worldTransform.scale, TriangleMeshReport::Quiet);
+            !replaced) {
             Log::Warning(LogPhysics,
                          "Physics body #{Slot} kept its previous shape; rebuilding it for the new "
                          "scale failed: {Error} ({Code})",
@@ -613,8 +634,9 @@ void JoltPhysicsScene::SetBodyTransform(PhysicsBodyHandle body, const Transform&
     const JPH::Quat rotation = ToJoltRotation(worldTransform.rotation);
     if (slot.motion == BodyMotion::Kinematic) {
         // 그 자리에서 옮긴다(질의가 바로 본다). step하는 장면의 물리적 이동은 시작 자세를 기록해
-        // 다음 step이 MoveKinematic으로 속도를 준다(3.3절). teleport·step 없는 장면은 속도 0.
-        if (simulates_ && mode == TeleportMode::None) {
+        // 다음 step이 MoveKinematic으로 속도를 준다(3.3절). teleport·step 없는 장면·물리 끈 body는
+        // 속도 0(끈 body는 질의·step에 안 나와 순간이동과 같다 — 9.9.5절).
+        if (simulates_ && mode == TeleportMode::None && !slot.physicsDisabled) {
             if (!slot.hasTarget) {
                 // 목록에 한 번만 넣고, 다음 step에 움직임 목록에 옮길 용량도 함께 잡는다. 용량을
                 // 잡지 못하면 넣은 항목을 뺀다(목록과 표지가 어긋나지 않게).
@@ -933,8 +955,9 @@ void JoltPhysicsScene::SetBodyCollision(PhysicsBodyHandle body,
     slot.parts[0].objectType = collision.objectType;
     RefreshPartLayers(slot);
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
-    // 깨움 이벤트는 없고 쌓인 이벤트를 지운다(UE WakeUp_AssumesLocked — 7.1.19절).
-    if (slot.motion != BodyMotion::Static) {
+    // 깨움 이벤트는 없고 쌓인 이벤트를 지운다(UE WakeUp_AssumesLocked — 7.1.19절). 물리 끈 body는
+    // broadphase 밖이라 깨우지 않는다(9.9.5절).
+    if (slot.motion != BodyMotion::Static && !slot.physicsDisabled) {
         WithoutWakeEvents(slot, true, [&]() noexcept { bodies.ActivateBody(slot.body); });
     }
 
@@ -951,7 +974,89 @@ Result<void> JoltPhysicsScene::SetBodyGeometry(PhysicsBodyHandle body,
     }
 
     BodySlot& slot = slots_[body.index];
-    return ReplaceShape(slot, geometry, slot.scale);
+    // 새 deformable 원천(칸에 없고 처음 원천도 아닌 삼각형 원천)이면 처음 만들기처럼 진단을
+    // 남긴다(9.9.1절 PH9e2b1 — 버린 삼각형을 조용히 넘기지 않는다). 같은 원천을 다시 넣으면
+    // 조용하다(정점을 바꾼 뒤에도 — 칸 원소는 장면이 만든 사본이다).
+    TriangleMeshReport report = TriangleMeshReport::Quiet;
+    for (const BodyShapeElement& element : geometry) {
+        if (!element.deformable || !element.triangles) {
+            continue;
+        }
+
+        bool known = element.triangles.Get() == slot.deformableOrigin.Get();
+        for (const BodyShapeElement& current : slot.geometry) {
+            known = known || current.triangles.Get() == element.triangles.Get();
+        }
+
+        if (!known) {
+            report = TriangleMeshReport::Warn;
+            break;
+        }
+    }
+
+    auto replaced = ReplaceShape(slot, geometry, slot.scale, report);
+    if (replaced) {
+        slot.deformableOrigin = FirstDeformableSource(geometry);
+    }
+
+    return replaced;
+}
+
+Result<void> JoltPhysicsScene::ReplaceDeformableVertices(PhysicsBodyHandle body,
+                                                         Span<const Vec3d> vertices) noexcept {
+    AssertNotStepping();
+    if (FindSlot(body) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    BodySlot& slot = slots_[body.index];
+    // 부분 하나·원소 하나·deformable 삼각형 메시만 받는다(9.9.1절 PH9e2b1).
+    if (slot.parts.Size() != 1 || slot.geometry.Size() != 1) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const BodyShapeElement& current = slot.geometry[0];
+    if (!current.deformable || current.kind != BodyGeometryKind::TriangleMesh ||
+        !current.triangles || current.triangles->vertices.Size() != vertices.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const Vec3d& point : vertices) {
+        if (!math::IsFinite(point.x) || !math::IsFinite(point.y) || !math::IsFinite(point.z)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    // 삼각형 집합(index·슬롯)은 그대로 두고 정점만 바꾼 새 원천이다(장면 원소 값 — 호출자 원천은
+    // 그대로다).
+    Allocator& allocator = slots_.GetAllocator();
+    auto mesh = SharedPtr<TriangleMeshData>::TryMake(allocator, allocator);
+    if (!mesh) {
+        return Result<void>::Failure(mesh.Error());
+    }
+
+    TriangleMeshData& data = *mesh.Value();
+    if (auto copied = data.vertices.TryAppend(vertices); !copied) {
+        return copied;
+    }
+
+    if (auto copied = data.indices.TryAppend(current.triangles->indices.View()); !copied) {
+        return copied;
+    }
+
+    if (auto copied = data.materialSlots.TryAppend(current.triangles->materialSlots.View());
+        !copied) {
+        return copied;
+    }
+
+    Array<BodyShapeElement> values(allocator);
+    Array<BodyPart> parts(allocator);
+    if (!values.TryPushBack(current) || !parts.TryPushBack(slot.parts[0])) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    values[0].triangles = Move(mesh.Value());
+    return ApplyShape(slot, Move(values), Move(parts), slot.scale, ShapeChange::Deform);
 }
 
 Result<void> JoltPhysicsScene::CopyParts(const BodySlot& slot, usize skip,
@@ -997,7 +1102,8 @@ Result<void> JoltPhysicsScene::CopyParts(const BodySlot& slot, usize skip,
 }
 
 Result<void> JoltPhysicsScene::ReplaceShape(BodySlot& slot, Span<const BodyShapeElement> geometry,
-                                            const Vec3d& scale) noexcept {
+                                            const Vec3d& scale,
+                                            TriangleMeshReport deformableReport) noexcept {
     // 새 값을 다 만든 뒤 바꾼다(실패하면 이전 형상·값을 둔다). geometry가 slot.geometry 자신일 수
     // 있어 사본을 먼저 만든다. weld 부분은 그대로 잇는다.
     Array<BodyShapeElement> values(slots_.GetAllocator());
@@ -1006,17 +1112,21 @@ Result<void> JoltPhysicsScene::ReplaceShape(BodySlot& slot, Span<const BodyShape
         return copied;
     }
 
-    return ApplyShape(slot, Move(values), Move(parts), scale, ShapeChange::Resize);
+    return ApplyShape(slot, Move(values), Move(parts), scale, ShapeChange::Resize,
+                      deformableReport);
 }
 
 Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement>&& values,
                                           Array<BodyPart>&& parts, const Vec3d& scale,
-                                          ShapeChange change) noexcept {
+                                          ShapeChange change,
+                                          TriangleMeshReport deformableReport) noexcept {
     Array<ElementShape> elementShapes(slots_.GetAllocator());
     // 실패하면 새로 나눈 형상 항목을 놓는다(형상을 쥔 지역 값보다 나중에 소멸 — 7.1.30절).
     const ElementShapeReleaser releaser(sharedShapes_, elementShapes);
     parts[0].mass = slot.mass;
-    auto shape = MakeBodyShape(values.View(), parts.View(), scale, shapeOptions_, slot.motion,
+    BodyShapeOptions options = shapeOptions_;
+    options.initialBuild = deformableReport == TriangleMeshReport::Warn;
+    auto shape = MakeBodyShape(values.View(), parts.View(), scale, options, slot.motion,
                                &elementShapes, &sharedShapes_);
     if (!shape) {
         return Result<void>::Failure(shape.Error());
@@ -1034,14 +1144,18 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
         });
     } else {
         // UE Weld·UnWeld는 깨우지 않는다(형상 교체와 PostShapeChange뿐 — 7.1.22절). 운동 규칙
-        // 원소의 교체도 운동 전환의 일부라 깨움은 전환이 정한다(7.1.29절 PH6d1b).
+        // 원소의 교체도 운동 전환의 일부라 깨움은 전환이 정한다(7.1.29절 PH6d1b). 재질 교체도
+        // 깨우지 않는다(7.1.31절). 정점 교체는 UE UpdateTriMeshVertices처럼 깨우지 않는다(9.9.1절
+        // PH9e2b1).
         bodies.SetShape(slot.body, bodyMass.shape.GetPtr(), false, JPH::EActivation::DontActivate);
     }
 
     // 질량은 Jolt 기본 계산 대신 UE 규칙으로 넣는다(7.1.15절): 크기 변경은
     // updateMassWhenScaleChanges일 때, weld·unweld와 운동 규칙 교체는 늘(UE PostShapeChange →
-    // UpdateMassProperties — 시뮬레이션할 형상이 바뀌었다).
-    const bool updateMass = change != ShapeChange::Resize || slot.updateMassOnShapeChange;
+    // UpdateMassProperties — 시뮬레이션할 형상이 바뀌었다). 정점 교체는 다시 계산하지 않는다(UE
+    // UpdateTriMeshVertices — 9.9.1절 PH9e2b1).
+    const bool updateMass = change == ShapeChange::Resize ? slot.updateMassOnShapeChange
+                                                          : change != ShapeChange::Deform;
     if (updateMass && slot.motion != BodyMotion::Static) {
         JPH::BodyLockWrite lock(system_.GetBodyLockInterface(), slot.body);
         if (lock.Succeeded()) {
@@ -1053,8 +1167,10 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
     }
 
     // 형상이 바뀌면 질량 중심이 옮겨질 수 있다(질량 중심 이동 × scale) — 구속은 body 변경을
-    // 모르므로 다시 붙인다(Jolt Constraint.h:162-166).
-    if (slot.dofConstraint != nullptr) {
+    // 모르므로 다시 붙인다(Jolt Constraint.h:162-166). 정점 교체는 질량 중심을 다시 계산하지
+    // 않으므로(위 질량 규칙) 다시 붙이지 않는다 — 다시 붙이면 기준 자세가 지금 자세로 바뀌어 잠긴
+    // 축 오차가 쌓인다.
+    if (slot.dofConstraint != nullptr && change != ShapeChange::Deform) {
         DetachDofConstraint(slot);
         ApplyDegreesOfFreedom(slot);
     }
@@ -1068,12 +1184,15 @@ Result<void> JoltPhysicsScene::ApplyShape(BodySlot& slot, Array<BodyShapeElement
     slot.inner = shape.Value().inner;
     ReleaseElementShapes(&sharedShapes_, previous);
     slot.massShift = bodyMass.shift;
-    // 붙은 constraint frame에 질량 중심 이동을 알린다(8.3절).
-    SyncConstraintCenters(static_cast<uint32>(&slot - slots_.Data()));
+    // 붙은 constraint frame에 질량 중심 이동을 알린다(8.3절). 정점 교체는 질량 중심이 그대로라
+    // (Jolt 메시 형상의 질량 중심은 늘 0 — 9.9.1절 PH9e2b1) 다시 맞추지 않는다(warm start 유지).
+    if (change != ShapeChange::Deform) {
+        SyncConstraintCenters(static_cast<uint32>(&slot - slots_.Data()));
+    }
     slot.scale = scale;
-    // 운동 전환의 교체는 전환이 알린다(재질 교체는 형상 역할이 그대로라 알리지 않는다).
+    // 운동 전환의 교체는 전환이 알린다(재질·정점 교체는 형상 역할이 그대로라 알리지 않는다).
     if (slot.motion == BodyMotion::Dynamic && change != ShapeChange::Motion &&
-        change != ShapeChange::Material) {
+        change != ShapeChange::Material && change != ShapeChange::Deform) {
         WarnSimulatedTriangleMesh(slot);
         WarnComplexAsSimpleDynamic(slot);
     }
@@ -1266,7 +1385,10 @@ Result<BodyKinematics> JoltPhysicsScene::ReadKinematics(PhysicsBodyHandle body) 
     kinematics.linearVelocity = FromJoltLinearVelocity(bodies.GetLinearVelocity(slot->body));
     kinematics.angularVelocityRadians =
         FromJoltAngularVelocity(bodies.GetAngularVelocity(slot->body));
-    kinematics.awake = bodies.IsActive(slot->body);
+    // 물리 끈 Dynamic은 깨어 있다고 읽는다(Chaos DisableParticle은 자기 island를 깨우고 잠듦 상태를
+    // 바꾸지 않아 UE IsInstanceAwake가 참 — Jolt에서는 broadphase 밖이라 비활성이다, 9.9.5절).
+    kinematics.awake = bodies.IsActive(slot->body) ||
+                       (slot->physicsDisabled && slot->motion == BodyMotion::Dynamic);
     return Result<BodyKinematics>::Success(kinematics);
 }
 

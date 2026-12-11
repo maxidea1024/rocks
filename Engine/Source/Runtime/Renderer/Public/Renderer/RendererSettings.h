@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/SubsurfaceProfileAtlas.h>
 
 // 렌더러 설정이다(Docs/Design/Renderer 22.7절 결정 RA4·22.9.2절). Renderer 모듈의
 // RegisterSettings가 호스트 설정 읽기 전에 등록한다.
@@ -34,6 +35,15 @@
 //   subsurface 색을 이 거리의 투과율로 본다(32.3절 RS9a1 — UE
 //   r.SSS.SubSurfaceColorAsTansmittanceAtDistance). 호스트가
 //   ViewDesc::subsurfaceTransmittanceDistance에 준다(View 상수 subsurfaceTransmittanceDistance).
+// - render.subsurface.profile.sampling_channel(실행 중 변경, 0·1, 기본 1): subsurface profile
+//   atlas의 표면 albedo·DMFP a 채널 기준이다(32.6.5절 — UE r.SSProfilesSamplingChannelSelection).
+//   0은 DMFP가 가장 큰 채널, 1은 MFP가 가장 큰 채널이다. 호스트가 게임 lane에서 읽어 렌더 lane에
+//   넘기고 RendererLaneScenes::SetSubsurfaceSamplingChannel에 준다(바뀌면 atlas 전체를 다시
+//   만든다).
+// - render.subsurface.enable(실행 중 변경, 0·1, 기본 1)·render.subsurface.scale(실행 중 변경, 0–1,
+//   기본 1): SubsurfaceProfile 화면 공간 산란이다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·
+//   r.SSS.Scale). 호스트가 ViewDesc::subsurfaceEnable·subsurfaceScale에 준다. Deferred view만
+//   산란한다.
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -76,6 +86,18 @@ ROCKS_RENDERER_API bool TemporalUpsamplingSetting() noexcept;
 // 설정 render.subsurface.transmittance_distance 값이다(m, 등록 전이면 기본값 0.15 — 범위는
 // RenderData/ViewDesc.h). 호스트가 ViewDesc::subsurfaceTransmittanceDistance에 준다.
 ROCKS_RENDERER_API float SubsurfaceTransmittanceDistanceSetting() noexcept;
+
+// 설정 render.subsurface.enable 값이다(등록 전이면 기본값 — 켬). 호스트가
+// ViewDesc::subsurfaceEnable에 준다.
+ROCKS_RENDERER_API bool SubsurfaceEnableSetting() noexcept;
+
+// 설정 render.subsurface.scale 값이다(0–1, 등록 전이면 기본값 1). 호스트가
+// ViewDesc::subsurfaceScale에 준다.
+ROCKS_RENDERER_API float SubsurfaceScaleSetting() noexcept;
+
+// 설정 render.subsurface.profile.sampling_channel 값이다(등록 전이면 기본값 — MFP 최대 채널).
+// 호스트가 Renderer::SetSubsurfaceSamplingChannel에 준다.
+ROCKS_RENDERER_API SubsurfaceSamplingChannel SubsurfaceSamplingChannelSetting() noexcept;
 
 // light grid 설정 값이다(등록 전이면 기본값). RendererDesc::lightGrid에 준다.
 ROCKS_RENDERER_API LightGridSettings LightGridSettingsFromCVars() noexcept;

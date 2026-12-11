@@ -142,7 +142,7 @@ TEST(PhysicsHandle_PullsToTarget) {
             });
         REQUIRE(!handle.IsNull());
         CHECK(WithHandle(world, handle, [&](PhysicsHandleComponent& value) noexcept {
-            CHECK(value.GrabComponentAtLocation(boxes[index], at));
+            CHECK(value.GrabComponentAtLocation(boxes[index], Name(), at));
             CHECK(value.GetGrabbedComponent() == boxes[index]);
             CHECK(value.SetTargetLocation(at + Vec3d(0.0, 0.0, LiftHeight)));
             Vec3d location;
@@ -178,7 +178,7 @@ TEST(PhysicsHandle_GrabOffsetHangs) {
     // 잡은 점의 상자 공간 위치다(yaw 90° 상자라 월드 +X는 상자 −Y).
     const Vec3d localGrip = turned.UnrotateVector(grip - at);
     CHECK(WithHandle(world, handle, [&](PhysicsHandleComponent& value) noexcept {
-        CHECK(value.GrabComponentAtLocation(box, grip));
+        CHECK(value.GrabComponentAtLocation(box, Name(), grip));
         CHECK(value.SetTargetLocation(target));
     }));
     fixture.Step(PullSteps * 2);
@@ -207,9 +207,10 @@ TEST(PhysicsHandle_RotationGrab) {
             });
         REQUIRE(!boxes[index].IsNull() && !handle.IsNull());
         CHECK(WithHandle(world, handle, [&](PhysicsHandleComponent& value) noexcept {
-            const bool grabbed = index == 1 ? value.GrabComponentAtLocation(boxes[index], at)
-                                            : value.GrabComponentAtLocationWithRotation(
-                                                  boxes[index], at, Rotator<double>());
+            const bool grabbed =
+                index == 1 ? value.GrabComponentAtLocation(boxes[index], Name(), at)
+                           : value.GrabComponentAtLocationWithRotation(boxes[index], Name(), at,
+                                                                       Rotator<double>());
             CHECK(grabbed);
             CHECK(value.SetTargetRotation(Rotator<double>(0.0, TargetYawDegrees, 0.0)));
         }));
@@ -236,7 +237,7 @@ TEST(PhysicsHandle_ReleaseAndRegrab) {
     const ObjectHandle handle = SpawnHandle(fixture);
     REQUIRE(!a.IsNull() && !b.IsNull() && !handle.IsNull());
     CHECK(WithHandle(world, handle, [&](PhysicsHandleComponent& value) noexcept {
-        CHECK(value.GrabComponentAtLocation(a, first));
+        CHECK(value.GrabComponentAtLocation(a, Name(), first));
     }));
     fixture.Step(HoldSteps);
     CHECK((LocationOf(fixture, a) - first).Length() < PullTolerance);
@@ -245,7 +246,7 @@ TEST(PhysicsHandle_ReleaseAndRegrab) {
     const Vec3d caught = LocationOf(fixture, b);
     CHECK(caught.z < HangHeight - FreeFallMin);
     CHECK(WithHandle(world, handle, [&](PhysicsHandleComponent& value) noexcept {
-        CHECK(value.GrabComponentAtLocation(b, caught));
+        CHECK(value.GrabComponentAtLocation(b, Name(), caught));
         CHECK(value.GetGrabbedComponent() == b);
     }));
     fixture.Step(HoldSteps);
@@ -276,11 +277,11 @@ TEST(PhysicsHandle_NoBodyAndStatic) {
     }));
     fixture.Step(1);
     CHECK(WithHandle(world, handle, [&](PhysicsHandleComponent& value) noexcept {
-        CHECK(!value.GrabComponentAtLocation(ghost, at));
-        CHECK(!value.GrabComponentAtLocation(ObjectHandle{}, at));
+        CHECK(!value.GrabComponentAtLocation(ghost, Name(), at));
+        CHECK(!value.GrabComponentAtLocation(ObjectHandle{}, Name(), at));
         CHECK(value.GetGrabbedComponent().IsNull());
         // 정적 body도 잡지만(UE와 같다) 끌리지 않는다.
-        CHECK(value.GrabComponentAtLocation(wall, at + Vec3d(SideOffset, 0.0, 0.0)));
+        CHECK(value.GrabComponentAtLocation(wall, Name(), at + Vec3d(SideOffset, 0.0, 0.0)));
         CHECK(value.GetGrabbedComponent() == wall);
         CHECK(value.SetTargetLocation(at + Vec3d(SideOffset, 0.0, LiftHeight)));
     }));
@@ -299,7 +300,7 @@ TEST(PhysicsHandle_BodyRecreationReleases) {
     const ObjectHandle handle = SpawnHandle(fixture);
     REQUIRE(!box.IsNull() && !handle.IsNull());
     CHECK(WithHandle(world, handle, [&](PhysicsHandleComponent& value) noexcept {
-        CHECK(value.GrabComponentAtLocation(box, at));
+        CHECK(value.GrabComponentAtLocation(box, Name(), at));
     }));
     fixture.Step(1);
     CHECK(Grabbed(world, handle) == box);
@@ -322,7 +323,7 @@ TEST(PhysicsHandle_UnregisterReleases) {
     const ObjectHandle handle = SpawnHandle(fixture);
     REQUIRE(!box.IsNull() && !handle.IsNull());
     CHECK(WithHandle(world, handle, [&](PhysicsHandleComponent& value) noexcept {
-        CHECK(value.GrabComponentAtLocation(box, at));
+        CHECK(value.GrabComponentAtLocation(box, Name(), at));
     }));
     fixture.Step(HoldSteps);
     CHECK((LocationOf(fixture, box) - at).Length() < PullTolerance);
@@ -357,7 +358,7 @@ TEST(PhysicsHandle_SetterChecks) {
         CHECK(!value.SetTargetLocationAndRotation(Vec3d(), Rotator<double>(0.0, nan, 0.0)));
         CHECK(value.LinearStiffness() == 750.0 && value.InterpolationSpeed() == 50.0);
         CHECK(value.SetLinearStiffness(WeakStiffness) && value.LinearStiffness() == WeakStiffness);
-        CHECK(value.GrabComponentAtLocation(box, at));
+        CHECK(value.GrabComponentAtLocation(box, Name(), at));
         CHECK(value.SetAngularDamping(300.0) && value.AngularDamping() == 300.0);
         CHECK(!value.SetLinearStiffness(TooLargeDriveValue));
         CHECK(value.LinearStiffness() == WeakStiffness);

@@ -35,8 +35,9 @@ struct ROCKS_CURVEASSETS_API CurveTableRowRef {
     Result<float> TryEvaluate(ObjectRegistry& registry, const ObjectAccessContext& access,
                               float time) const noexcept;
 
-    ROCKS_PROPERTY() ObjectRef<CurveTableAsset> table;
-    ROCKS_PROPERTY() Name row;
+    ROCKS_PROPERTY(Edit, Category = "Curve Table Row Handle", DisplayName = "Curve Table")
+    ObjectRef<CurveTableAsset> table;
+    ROCKS_PROPERTY(Edit, Category = "Curve Table Row Handle", DisplayName = "Row Name") Name row;
 };
 
 } // namespace rocks

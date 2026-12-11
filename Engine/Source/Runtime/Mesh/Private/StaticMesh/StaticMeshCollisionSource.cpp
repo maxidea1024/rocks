@@ -27,11 +27,15 @@ bool StaticMeshUsesComplexTriangles(CollisionComplexity complexity,
            simpleShapes == 0;
 }
 
+bool ConvexBakeUsesIdentity(const Transform& transform) noexcept {
+    return !transform.IsValid();
+}
+
 Result<void> BakeConvexPoints(const CollisionConvex& convex, const ConvexGeometry& geometry,
                               Array<Vec3d>& out, bool& identityUsed) noexcept {
     out.Clear();
     Transform transform = convex.transform;
-    identityUsed = !transform.IsValid();
+    identityUsed = ConvexBakeUsesIdentity(transform);
     if (identityUsed) {
         transform = Transform::Identity();
     }

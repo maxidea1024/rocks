@@ -34,3 +34,4 @@
 | [엔진 런타임](../EngineRuntime/README.ko.md) 14장, [에셋 시스템](../AssetSystem/README.ko.md) | 레벨 패키지는 뒤 단계 | Strata 선행으로 올린다: 레벨 패키지(SP-AS2), 객체 안정 ID(SP-WD1), 필드 편집 경로(SP-WD2) | 엔진 런타임·에셋 세션 |
 | [노드 그래프](../NodeGraph/11-ModulesAndView.ko.md) 11절 | `GraphView` 의존 `EditorFramework`, 도메인 편집기 예 `EditorMaterial` | 변화 없음(STD16이 같은 이름 규칙을 쓴다) | 확인만 |
 | [시작 화면](../SplashScreen/15-Stages.ko.md) SP4 | Strata 연결 미착수 | ST3d가 구현 | 확인만 |
+| [진행 보고](../ProgressReporting/09-Consumers.ko.md) 9.4절 | Background 작업은 알림 | 상태 표시줄 진행 영역, 실패만 알림(28장 STD100·STD101 — UE 5) | 이 세션이 고침(진행 보고 개정 7) |

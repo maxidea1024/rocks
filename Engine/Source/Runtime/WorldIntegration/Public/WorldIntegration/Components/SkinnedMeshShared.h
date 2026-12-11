@@ -1,11 +1,14 @@
 #pragma once
 
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <Collision/BodyMaterial.h>
 #include <Object/AssetId.h>
 #include <Core/Containers/Array.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
 #include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
 #include <World/SceneComponent.h>
+#include <WorldIntegration/Components/TriangleMeshDeferral.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 namespace rocks {
@@ -47,7 +50,7 @@ struct SkinnedMeshLodInfo {
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
         : bones(allocator), renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
-          inverseBindMatrices(allocator) {
+          inverseBindMatrices(allocator), perPolySlotMaterials(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -82,6 +85,16 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     // 범위에서 읽는다). 메시에 없거나 읽지 못하면 null이다(읽기 실패는 Warning — 메시는 그대로
     // 쓴다).
     SharedPtr<const PhysicsAssetShared> physicsAsset;
+    // 메시 per-poly 충돌 칸(UE USkeletalMesh::bEnablePerPolyCollision)과 그 원천이다(PhysicsModule
+    // 9.9.1절). 칸이 참이고 LOD 0을 읽었으면 원천(삼각형 하나 이상)이 있고, 못 읽었으면 null이며
+    // 이유가 perPolyDeferral이다(칸이 거짓이면 None).
+    bool perPolyCollisionEnabled = false;
+    SharedPtr<const SkeletalMeshPerPolySource> perPolyCollision;
+    TriangleMeshDeferral perPolyDeferral = TriangleMeshDeferral::None;
+    // per-poly 원천이 있을 때 슬롯 머티리얼마다 물리 재질 값이다(PhysicsModule 9.9.1절 PH9e2b2 —
+    // 삼각형 재질·body 대체 재질, 정적 메시 슬롯 재질과 같은 규칙). 원천이 없거나 registry가
+    // 없으면 비어 있다(그때 슬롯은 기본 재질).
+    Array<BodyMaterial> perPolySlotMaterials;
 };
 
 // 메시·스켈레톤에서 공유 사본을 채운다(38.5절). package는 렌더 몫 bulk를 읽을 outermost

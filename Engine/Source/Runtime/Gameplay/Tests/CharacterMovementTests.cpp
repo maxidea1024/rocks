@@ -1927,8 +1927,8 @@ TEST(CharacterMovement_UpdatedComponentVolumeRegistration) {
 
 // 35.14절: 고르기 경로. Primitive가 아닌 컴포넌트는 WorldDynamic 반지름 0 구 질의와 같은
 // 판정(볼륨의 WorldDynamic 응답이 Overlap이어야), overlap 이벤트를 내는 capsule은 겹침 장부(Pawn과
-// 겹치는 볼륨), 이벤트가 꺼진 capsule은 자기 object type 채널 질의(자기 응답 묶음은 보지 않는다 —
-// UE ComponentOverlapMultiByChannel)다.
+// 겹치는 볼륨), 이벤트가 꺼진 capsule은 자기 object type 채널 질의(응답은 자기 응답 묶음 — UE 5.8
+// ComponentOverlapMultiByChannel의 BodyInstance::GetResponseToChannels, 물리 모듈 개정 76)다.
 TEST(CharacterMovement_VolumeSelectionPaths) {
     Fixture fixture(true);
     REQUIRE(fixture.Start());
@@ -1988,11 +1988,9 @@ TEST(CharacterMovement_VolumeSelectionPaths) {
     fixture.Frames(1);
     CHECK(VolumeOf(world, character) == pawnVolume);
 
-    // 채널 질의: capsule이 WorldDynamic을 무시해도(자기 응답) Pawn 채널로 볼륨을 찾는다.
+    // 채널 질의: Pawn 채널로 찾아 Pawn을 무시하는 볼륨은 빠진다.
     CHECK(world.With<PrimitiveComponent>(capsule, [](PrimitiveComponent& primitive) noexcept {
         primitive.SetGenerateOverlapEvents(false);
-        CHECK(primitive.SetCollisionResponseToChannel(CollisionChannel::WorldDynamic,
-                                                      CollisionResponse::Ignore));
         primitive.UpdatePhysicsVolume(true);
     }));
     CHECK(VolumeOf(world, character) == pawnVolume);
@@ -2002,6 +2000,13 @@ TEST(CharacterMovement_VolumeSelectionPaths) {
         primitive.UpdatePhysicsVolume(true);
     }));
     CHECK(VolumeOf(world, character) == plainVolume);
+    // capsule이 볼륨 object type(WorldDynamic)을 무시하면(자기 응답) 찾지 않아 기본 볼륨이다.
+    CHECK(world.With<PrimitiveComponent>(capsule, [](PrimitiveComponent& primitive) noexcept {
+        CHECK(primitive.SetCollisionResponseToChannel(CollisionChannel::WorldDynamic,
+                                                      CollisionResponse::Ignore));
+        primitive.UpdatePhysicsVolume(true);
+    }));
+    CHECK(VolumeOf(world, character).IsNull());
 }
 
 // 35.14절 오류: 볼륨 값 setter는 비유한 값을 받지 않고(값 그대로), SetPhysicsVolume은 볼륨이 아닌
@@ -2886,6 +2891,40 @@ TEST(CharacterMovement_RadialForceComponentSteadyForce) {
                          Vec3d(ignore ? 0.0 : expected, 0.0, 0.0), 1.0e-6));
         CHECK(ignore ? before.Length() == 0.0 : before.x > 0.0);
     }
+}
+
+// Docs/Design/Navigation 4.6절 NV2a: Pawn canAffectNavigationGeneration 기본 거짓이 capsule을
+// navmesh 관여에서 뺀다(UE ACharacter::UpdateNavigationRelevance). 켜면 capsule이 관여할 수 있다.
+TEST(CharacterMovement_CapsuleSkipsNavigation) {
+    Fixture fixture(false);
+    REQUIRE(fixture.Start());
+    World& world = fixture.Current();
+    auto spawned = world.SpawnActor<Character>();
+    REQUIRE(spawned);
+    const ObjectHandle character = spawned.Value();
+    auto capsuleHandle = world.With<Character>(
+        character, [](Character& value) noexcept { return value.CapsuleComponentHandle(); });
+    REQUIRE(capsuleHandle);
+    auto affects = [&]() noexcept {
+        auto value = world.With<CapsuleComponent>(
+            capsuleHandle.Value(),
+            [](CapsuleComponent& capsule) noexcept { return capsule.CanEverAffectNavigation(); });
+        return value && value.Value();
+    };
+    CHECK(world
+              .With<Character>(
+                  character,
+                  [](Character& value) noexcept { return !value.CanAffectNavigationGeneration(); })
+              .Value());
+    CHECK(!affects());
+    REQUIRE(world.With<Character>(character, [](Character& value) noexcept {
+        value.SetCanAffectNavigationGeneration(true);
+    }));
+    CHECK(affects());
+    REQUIRE(world.With<Character>(character, [](Character& value) noexcept {
+        value.SetCanAffectNavigationGeneration(false);
+    }));
+    CHECK(!affects());
 }
 
 } // namespace gameplay_character_movement_tests_file

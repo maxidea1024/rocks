@@ -11,6 +11,7 @@
 #include <World/Component.generated.h>
 #include <World/Physics/HitResult.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Navigation/NavigationSystem.h>
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyMaterialResolver.h>
 #include <World/Physics/PhysicsScene.h>
@@ -502,6 +503,11 @@ bool PrimitiveComponent::IsZeroExtent() const noexcept {
     return false;
 }
 
+bool PrimitiveComponent::QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept {
+    out = {};
+    return false;
+}
+
 Transform PrimitiveComponent::BodyWorldTransform() const noexcept {
     // 행렬 분해(TryWorldTransform)는 0 scale·shear에서 실패하고 반사 부호를 x축으로 옮긴다. UE처럼
     // 월드 위치·회전·scale을 따로 쓴다(shear·0 scale·반사에서도 값이 있다 — UE
@@ -653,8 +659,9 @@ void PrimitiveComponent::OnSystemStateChanged(SystemStateKind kind, bool created
 
 void PrimitiveComponent::DispatchWakeEvents(bool awake) noexcept {
     World& world = GetWorld();
-    // UE ShouldDispatchWakeEvents — 발행 때의 bGenerateWakeEvents(PrimitiveComponent.cpp:3652).
-    if (bodySettings_.generateWakeEvents && CanNotifyComponent(world, Handle(), false)) {
+    // UE ShouldDispatchWakeEvents — 발행 때 GetBodyInstance()의 bGenerateWakeEvents
+    // (PrimitiveComponent.cpp:3652, skeletal은 루트 body 값 — PhysicsModule 9.5절 PH9d3b).
+    if (GetGenerateWakeEvents() && CanNotifyComponent(world, Handle(), false)) {
         const EventContext context{world.Objects(), world.Access(), Handle()};
         if (awake) {
             componentWake.Broadcast(context, PrimitiveRef(Handle()));
@@ -663,21 +670,40 @@ void PrimitiveComponent::DispatchWakeEvents(bool awake) noexcept {
         }
     }
 
-    // 이 컴포넌트에 직접 weld된 자식에 전한다(UE DispatchWakeEvents — :3623-3637, 7.1.23절).
-    // handler가 계층을 바꿀 수 있어 하나씩 다시 읽는다.
+    // 이 컴포넌트의 루트 body에 직접 weld된 자식에 전한다(UE DispatchWakeEvents — :3623-3637,
+    // 7.1.23절: 자식 WeldParent == GetBodyInstance(None)). 뼈마다 body를 가진 파생은 루트 body에
+    // weld된 자식만이고 다른 뼈 body에 weld된 자식은 받지 않는다(PhysicsModule 9.9.7절). handler가
+    // 계층을 바꿀 수 있어 하나씩 다시 읽는다.
     if (!HasWorld()) {
         return;
     }
 
     const ObjectHandle self = Handle();
+    const PhysicsBodyHandle rootBody = RootPhysicsBody();
     for (usize index = 0; index < Children().Size(); ++index) {
-        (void)world.With<PrimitiveComponent>(Children()[index],
-                                             [&](PrimitiveComponent& child) noexcept {
-                                                 if (child.weldRoot_ == self) {
-                                                     child.DispatchWakeEvents(awake);
-                                                 }
-                                             });
+        (void)world.With<PrimitiveComponent>(
+            Children()[index], [&](PrimitiveComponent& child) noexcept {
+                if (child.weldRoot_ == self && !rootBody.IsNull() && child.weldBody_ == rootBody) {
+                    child.DispatchWakeEvents(awake);
+                }
+            });
     }
+}
+
+void PrimitiveComponent::SetSimulatePhysicsValue(bool simulate) noexcept {
+    bodySettings_.simulatePhysics = simulate;
+}
+
+void PrimitiveComponent::SetNotifyRigidBodyCollisionValue(bool notify) noexcept {
+    bodySettings_.notifyRigidBodyCollision = notify;
+}
+
+void PrimitiveComponent::SetEnableGravityValue(bool enable) noexcept {
+    bodySettings_.enableGravity = enable;
+}
+
+TeleportMode PrimitiveComponent::CurrentMoveTeleport() noexcept {
+    return t_moveTeleport;
 }
 
 void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
@@ -725,14 +751,15 @@ void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
 bool PrimitiveComponent::ComputePenetration(MtdResult& out, const CollisionShape& shape,
                                             const Vec3d& position,
                                             const Quatd& rotation) const noexcept {
-    // UE: body가 없으면 거짓이다.
-    if (bodyHandle_.IsNull() || !HasWorld()) {
+    // UE: 컴포넌트 body(GetBodyInstance — 9.5절 8의 루트 body 경로)가 없으면 거짓이다. per-poly
+    // skeletal은 루트 body가 없어 거짓이다(9.9.1절 PH9e2b2).
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull() || !HasWorld()) {
         return false;
     }
 
     const PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    return scene != nullptr &&
-           scene->ComputePenetration(bodyHandle_, shape, position, rotation, out);
+    return scene != nullptr && scene->ComputePenetration(body, shape, position, rotation, out);
 }
 
 CollisionShape PrimitiveComponent::GetCollisionShape(double inflation) const noexcept {
@@ -835,6 +862,7 @@ void PrimitiveComponent::CreateDeferredBody() noexcept {
 void PrimitiveComponent::RefreshBodyMaterial() noexcept {
     ApplyBodyMaterial(hasOverrideMaterial_ ? overrideMaterial_ : FallbackBodyMaterial());
     PushTriangleMaterials();
+    OnBodyMaterialRefreshed();
 }
 
 Result<void> PrimitiveComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
@@ -1009,12 +1037,8 @@ void PrimitiveComponent::UpdateBodyCollision() noexcept {
     } else if (IsWelded()) {
         // weld 부분의 충돌 켬을 바꾼다(UE UpdatePhysicsFilterData → WeldParent — 7.1.23절).
         ReweldToRoot();
-    } else if (!bodyHandle_.IsNull()) {
-        PhysicsScene* scene = GetWorld().GetPhysicsScene();
-        auto resolved = TryResolveCollision();
-        if (scene != nullptr && resolved) {
-            scene->SetBodyCollision(bodyHandle_, resolved.Value());
-        }
+    } else {
+        PushBodyCollision();
     }
 
     // 응답·켬이 바뀌면 겹침이 달라진다(UE OnComponentCollisionSettingsChanged —
@@ -1022,11 +1046,24 @@ void PrimitiveComponent::UpdateBodyCollision() noexcept {
     UpdateOverlaps();
 }
 
+void PrimitiveComponent::PushBodyCollision() noexcept {
+    if (bodyHandle_.IsNull()) {
+        return;
+    }
+
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    auto resolved = TryResolveCollision();
+    if (scene != nullptr && resolved) {
+        scene->SetBodyCollision(bodyHandle_, resolved.Value());
+    }
+}
+
 void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // weld면 새 형상으로 다시 합친다(7.1.23절).
     if (IsWelded()) {
         ReweldToRoot();
         UpdateOverlaps();
+        NotifyNavigationGeometryChanged();
         return;
     }
 
@@ -1049,6 +1086,35 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // 형상 크기가 바뀌면 겹침이 달라진다(UE SetBoxExtent·SetSphereRadius·SetCapsuleSize의
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
+    NotifyNavigationGeometryChanged();
+}
+
+bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
+    if (!canEverAffectNavigation_) {
+        return false;
+    }
+
+    Result<ResolvedCollision> resolved = TryResolveCollision();
+    if (!resolved) {
+        return false;
+    }
+
+    const ResolvedCollision& collision = resolved.Value();
+    return CollisionEnabledHasQuery(collision.collisionEnabled) &&
+           (collision.responses.Get(CollisionChannel::Pawn) == CollisionResponse::Block ||
+            collision.responses.Get(CollisionChannel::Vehicle) == CollisionResponse::Block);
+}
+
+void PrimitiveComponent::NotifyNavigationGeometryChanged() noexcept {
+    // 등록 전(레벨 채우기 중 값 설정)은 아직 수집 대상이 아니다.
+    if (!HasWorld() || !IsRegistered()) {
+        return;
+    }
+
+    NavigationSystem* navigation = GetWorld().GetNavigationSystem();
+    if (navigation != nullptr && IsNavigationRelevant()) {
+        navigation->OnNavigationGeometryChanged(*this);
+    }
 }
 
 void PrimitiveComponent::OnStart() noexcept {
@@ -1098,6 +1164,7 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
     const double minMovementSquared = sweep ? minSweepDistance * minSweepDistance : 0.0;
     if (deltaSizeSquared <= minMovementSquared) {
         if (SameMoveRotation(unit.Value(), initialRotation)) {
+            OnMoveCompleted(options.teleport);
             return Result<bool>::Success(true);
         }
 
@@ -1241,6 +1308,10 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
         *outHit = blocking;
     }
 
+    if (moved) {
+        OnMoveCompleted(options.teleport);
+    }
+
     return Result<bool>::Success(moved);
 }
 
@@ -1331,8 +1402,7 @@ void PrimitiveComponent::UpdatePhysicsVolume(bool notify) noexcept {
     }
 
     if (anyPotentialOverlap && resolved) {
-        // UE ComponentOverlapMultiByChannel(채널 = 자기 object type, 응답 기본 — 자기 응답 묶음은
-        // 보지 않는다).
+        // UE ComponentOverlapMultiByChannel(채널 = 자기 object type, 응답 = 자기 응답 묶음).
         const ObjectHandle owner = GetOwner();
         QueryParams params;
         params.ignoreBlocks = true;
@@ -1728,6 +1798,11 @@ void PrimitiveComponent::DispatchPhysicsHit(World& world, const PhysicsContactHi
 
 Result<void> PrimitiveComponent::ApplyPhysicsTransform(const Vec3d& location,
                                                        const Quatd& rotation) noexcept {
+    // body 결과를 컴포넌트에 되돌리지 않는 파생(per-poly — PhysicsModule 9.9.1절 PH9e2b2)이다.
+    if (!CouplesTransformWithBody()) {
+        return Result<void>::Success();
+    }
+
     // overlap은 옮기기를 끝내고 표지를 되돌린 뒤 갱신한다: hook이 이 컴포넌트를 옮기면 body도
     // 따라가야 한다(UE MOVECOMP_SkipPhysicsMove는 인자라 hook에 새지 않는다 — 7.1.11절).
     const bool previousDeferred = overlapUpdateDeferred_;
@@ -1757,7 +1832,8 @@ void PrimitiveComponent::OnTransformUpdated() noexcept {
         return;
     }
 
-    if (bodyHandle_.IsNull() || applyingPhysicsResult_) {
+    // 파생이 따로 옮기는 body(per-poly — PhysicsModule 9.9.1절 PH9e2b2)는 옮기지 않는다.
+    if (bodyHandle_.IsNull() || applyingPhysicsResult_ || !CouplesTransformWithBody()) {
         return;
     }
 

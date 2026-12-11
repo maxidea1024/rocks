@@ -3762,6 +3762,118 @@
     },
     {
       "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::boundaryColorBleed",
+      "id": "04ee47c3329c40f0b03d1700bf95454e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::distanceScale",
+      "id": "a71c0d3a357f4e66a80844eece22ec05",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::extinctionScale",
+      "id": "951cd321cc0e4c8d974ed842c27630e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::implementation",
+      "id": "e40300af1d1244c8b49a4a93cc1fe1f7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::ior",
+      "id": "3b0bcd14349a45d38019f1440294e2c7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::lobeMix",
+      "id": "fc715f2f67274540a8690831f81104c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::meanFreePathColor",
+      "id": "9cce768f92ac43419bd59d4c951f74a4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::meanFreePathDistance",
+      "id": "310b7dd37a784ad7a316a53d4833e42f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::normalScale",
+      "id": "97e0c511b1544fe592df34643e3b2d1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::roughness0",
+      "id": "99c3ba83ccb842e68c1ff07023201301",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::roughness1",
+      "id": "05560bc5091e41749e85401aa54519f4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::scatteringDistribution",
+      "id": "5bbf5ddfff3349a8b3814cf550f837d0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::surfaceAlbedo",
+      "id": "5471f7ccfab74a818ef4156c1b21f2fa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::tint",
+      "id": "da55a5752f294175b104295e94cb4773",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::transmissionTintColor",
+      "id": "3987e8ad71994dbfb42cee2b272acaf4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::material::SubsurfaceProfileSettings::worldUnitScale",
+      "id": "4bada81c23d6455388a9966389b8851a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::material::SurfaceAddProperties::useParameterBlending",
       "id": "61917300a58e4396be687a548a35ec94",
       "aliases": [],
@@ -6445,6 +6557,20 @@
       "kind": "type",
       "name": "rocks::material::StencilCompare",
       "id": "29eb3784618f479d80bd54e3d6697592",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::material::SubsurfaceImplementation",
+      "id": "11303029f8f0488f9cd76f137d330068",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::material::SubsurfaceProfileSettings",
+      "id": "f27566c128b847c2a8b27aebac782797",
       "aliases": [],
       "retired": false
     },

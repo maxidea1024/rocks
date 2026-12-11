@@ -5,6 +5,7 @@
 #include <Platform/PlatformMath.h>
 #include <Renderer/TemporalAA.h>
 #include <Renderer/ViewResolution.h>
+#include <Shared/SubsurfaceProfileLayout.h>
 
 namespace rocks::render {
 
@@ -117,6 +118,10 @@ const char* ValidateViewDesc(const ViewDesc& desc) noexcept {
         return "subsurface transmittance distance is not finite";
     }
 
+    if (!math::IsFinite(desc.subsurfaceScale)) {
+        return "subsurface scale is not finite";
+    }
+
     if (desc.projection == ViewProjection::Perspective) {
         if (!(desc.horizontalFov > 0.0) || !(desc.horizontalFov < math::Pi<double>) ||
             !(desc.nearPlane > 0.0) || !math::IsFinite(desc.nearPlane)) {
@@ -154,6 +159,11 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceTransmittanceDistance =
         math::Clamp(desc.subsurfaceTransmittanceDistance, MinSubsurfaceTransmittanceDistance,
                     MaxSubsurfaceTransmittanceDistance);
+    // 산란은 Deferred view만이다(UE: forward면 후처리 산란 없음 —
+    // PostProcessSubsurface.cpp:331–344).
+    view.subsurfaceScale = math::Max(desc.subsurfaceScale, MinSubsurfaceScale);
+    view.subsurfaceScattering = desc.renderPath == RenderPath::Deferred && desc.subsurfaceEnable &&
+                                view.subsurfaceScale > 0.0f;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);
@@ -338,6 +348,12 @@ void FillViewConstants(const RenderView& current, const RenderView& previous, ui
     out.materialTextureDerivativeMultiply =
         static_cast<float>(platform::PlatformMath::Pow(2.0, mipBias));
     out.subsurfaceTransmittanceDistance = current.subsurfaceTransmittanceDistance;
+    // profile 반사는 Deferred view만 이중 lobe다(32.6.13절 RS9b2a — UE FORWARD_SHADING).
+    // 산란 표지(SubsurfaceViewScattering)는 재합성 pass를 붙이는 view(subsurfaceScattering —
+    // Deferred ∧ enable ∧ 배율 > 0)만 켠다(RS9b2b2).
+    out.subsurfaceViewFlags =
+        (current.renderPath == RenderPath::Deferred ? SubsurfaceViewDualSpecular : 0u) |
+        (current.subsurfaceScattering ? SubsurfaceViewScattering : 0u);
     out.stateFrameIndex = static_cast<uint32>(frame);
     out.frameIndexMod8 = static_cast<uint32>(frame % FrameIndexModulus);
     out.postVolumeUserFlags = 0;

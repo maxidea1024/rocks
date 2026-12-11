@@ -155,6 +155,16 @@ public:
     // 컴포넌트 순서로 처음 PawnMovementComponent다(없으면 null — UE GetMovementComponent).
     ObjectHandle MovementComponentHandle() const noexcept;
 
+    // 이 Pawn이 navmesh 생성에 관여하는지다(UE bCanAffectNavigationGeneration — 기본 거짓,
+    // Docs/Design/Navigation 4.6절 NV2a). 값은 UpdateNavigationRelevance가 컴포넌트에 전한다.
+    bool CanAffectNavigationGeneration() const noexcept {
+        return canAffectNavigationGeneration_;
+    }
+
+    // 값을 바꾸고 컴포넌트에 전한다(UE SetCanAffectNavigationGeneration). force면 같은 값이어도
+    // 전한다.
+    void SetCanAffectNavigationGeneration(bool affect, bool force = false) noexcept;
+
 protected:
     // --- 사용자 hook ---
     virtual void OnPossessed(ObjectHandle) noexcept {
@@ -167,6 +177,12 @@ protected:
     }
 
     virtual void OnRestart() noexcept {
+    }
+
+    // canAffectNavigationGeneration을 컴포넌트의 canEverAffectNavigation에 전한다(UE
+    // UpdateNavigationRelevance — 기본은 아무것도 하지 않는다, Character는 capsule). 컴포넌트
+    // 초기화 뒤(OnFrameworkPostAwake — UE PostInitializeComponents)와 setter가 부른다.
+    virtual void UpdateNavigationRelevance() noexcept {
     }
 
     // 사용자 hook: PlayerController가 Possess해 플레이어 입력 컴포넌트를 만든 직후(UE
@@ -204,6 +220,10 @@ private:
     bool useControllerRotationYaw_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "useControllerRotationRoll", Edit, Category = "Pawn")
     bool useControllerRotationRoll_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "canAffectNavigationGeneration", Edit, Advanced,
+                   Category = "Navigation",
+                   Help = "Whether the pawn's collision affects navigation mesh generation.")
+    bool canAffectNavigationGeneration_ = false;
     // 이동 입력이다(UE ControlInputVector·LastControlInputVector — 영속하지 않음).
     ROCKS_NATIVE() Vec3d controlInputVector_;
     ROCKS_NATIVE() Vec3d lastControlInputVector_;

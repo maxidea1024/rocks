@@ -1,19 +1,34 @@
 #include "ShellSelfTest.h"
 
+#include "../ElementTree/ElementTreeSource.h"
+#include "../ElementTree/ElementTreeView.h"
 #include "ShellCommandSets.h"
+#include "KeyboardShortcutsView.h"
 #include "ShellExit.h"
+#include "ShellFileNotices.h"
+#include "ShellKeyboardShortcuts.h"
 #include "ShellLevels.h"
 #include "ShellMenus.h"
 #include "ShellPixelChecks.h"
+#include "ShellProgress.h"
+#include "StatusBarProgressArea.h"
 
+#include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <AssetDatabase/AtomicFileWrite.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
+#include <Progress/ProgressHub.h>
+#include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <UiFramework/Layout/SizeBox.h>
+#include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Notifications/NotificationItem.h>
+#include <UiFramework/Notifications/NotificationList.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/ThemeColors.h>
 #include <UiWindowHost/Capture/PpmImage.h>
@@ -24,6 +39,8 @@ namespace {
 
 // 셸을 그리는 프레임 수다(배치·표면 기록이 자리 잡을 만큼).
 constexpr uint32 ShellCheckFrames = 3;
+// UI 펌프 검사가 진행 창을 열어 크기를 맞추고 보이기까지 펌프를 부르는 수다(모달 프레임 두 번).
+constexpr uint32 UiPumpSettleCount = 2;
 // 캡처가 NotReady(아이콘 atlas가 비워졌거나 크기 조절이 아직 반영되지 않음)면 한 프레임 더 그리고
 // 다시 찍는 횟수다.
 constexpr uint32 MaxCaptureAttempts = 3;
@@ -42,6 +59,24 @@ constexpr StringView MenuSelfTestOwner = "ShellSelfTest";
 constexpr StringView MenuSelfTestSection = "SelfTestSection";
 constexpr StringView MenuSelfTestEntry = "SelfTest";
 constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
+// Keyboard Shortcuts 패널 캡처 파일이다(26.6절 — 사람·도구가 본다).
+constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
+// 상태 표시줄 진행 영역 캡처 파일 이름이다(28장 28.6절 — 사람 대신 직접 보는 그림).
+constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
+constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm";
+constexpr StringView ProgressWindowFileName = "ProgressWindow.ppm";
+constexpr StringView ElementTreeFileName = "ElementTree.ppm";
+constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
+// Keyboard Shortcuts 검사의 시험 셋 이름·명령이다(26.6절 — "STRATEST" 영역, 파일에 남지 않는다).
+constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
+constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
+constexpr Guid ShortcutsSelfTestCommand{ShortcutsSelfTestDomain, 1};
+constexpr StringView ShortcutsSelfTestLabel = "Self-Test Command";
+constexpr StringView ShortcutsSelfTestCategory = "Self Test";
+// 셸 알림 검사의 시험 알림 글이다(27.6절).
+constexpr StringView NotificationSelfTestText = "Shell self-test notification";
+// Save Current Level 주 칸을 덮어쓸 chord다(셸 셋 기본과 겹치지 않는 Ctrl+Alt+S).
+constexpr ui::KeyChord ShortcutsOverrideChord{.key = input::Key::S, .control = true, .alt = true};
 
 // 캡처한 주 창이다.
 struct ShellImage {
@@ -99,6 +134,36 @@ bool Capture(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellImage& image)
             return false;
         }
     }
+}
+
+// 캡처를 Saved/RocksStrata/fileName에 PPM으로 쓴다(원자 교체 — 실패해도 이전 파일이 반쯤 잘린 채
+// 남지 않는다). 실패는 Error 로그와 거짓이다.
+bool WriteCapture(Allocator& allocator, const ShellImage& image, StringView fileName) noexcept {
+    Array<uint8> ppm(allocator);
+    if (auto encoded = ui::EncodePpm(image.rgba.View(), image.width, image.height, ppm); !encoded) {
+        Log::Error(LogEditorFramework, "The capture {File} could not be encoded ({Error})",
+                   fileName, ErrorCodeName(encoded.Error()));
+        return false;
+    }
+
+    auto written = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, SnapshotDirectory,
+                                       fileName, ppm.View());
+    if (!written) {
+        Log::Error(LogEditorFramework,
+                   "The capture could not be written to {Directory}/{File} ({Error})",
+                   SnapshotDirectory, fileName, ErrorCodeName(written.Error()));
+        return false;
+    }
+
+    if (written.Value().notDurable) {
+        Log::Warning(LogEditorFramework,
+                     "The capture {File} was written but the directory sync was not confirmed",
+                     fileName);
+    }
+
+    Log::Info(LogEditorFramework, "Capture written to {Directory}/{File} ({Width}x{Height})",
+              SnapshotDirectory, fileName, image.width, image.height);
+    return true;
 }
 
 // 구조 검사다(16.6절): 메뉴 막대, 기본 패널 둘이 열리고 탭 머리가 있음, 독 영역이 상태 표시줄 위에
@@ -361,10 +426,563 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
            "the Save Current Level chord finds that command");
 }
 
+// Keyboard Shortcuts 패널 검사다(26장 26.6절 ST5d3). 패널을 열면 표에 Generic Undo·MainFrame Save
+// 행이 있고 패널 영역에 글자를 그렸다(캡처를 KeyboardShortcuts.ppm에 쓴다). 시험 셋을 등록하면 표가
+// 다시 지어져 그 행이 생기고 놓으면 빠진다. Save 주 칸 덮어쓰기를 표 칸·메뉴 단축키·FindByChord가
+// 따르고, Serialize → 표 Reset All → Deserialize가 덮어쓰기를 되살린다(메모리 안). Undo 기본
+// chord를 Generic 범위에서 찾으면 Undo다(충돌 팝업의 조회). 끝에 기본으로 돌리고 패널을 닫는다.
+void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                            const ShellContent& content, PanelRegistry& panels,
+                            EditorCommands& commands, const ShellLevels& levels,
+                            const ShellKeyboardShortcuts& shortcuts, const auto& expect) noexcept {
+    const bool opened = panels.Open(KeyboardShortcutsPanelId).IsOk();
+    expect(opened && panels.IsOpen(KeyboardShortcutsPanelId), "the Keyboard Shortcuts panel opens");
+    const bool drawn = opened && DrawShellFrames(windows);
+    SharedPtr<KeyboardShortcutsView> view = shortcuts.view.Lock();
+    expect(drawn && view.Get() != nullptr,
+           "the Keyboard Shortcuts panel content is the shortcuts view");
+    if (!view) {
+        return;
+    }
+
+    const auto table = [&view]() noexcept { return view->Table(); };
+    expect(table() != nullptr && table()->FindRow(GenericUndoCommand) != nullptr &&
+               table()->FindRow(MainFrameSaveLevelCommand) != nullptr,
+           "the shortcuts table has the Generic Undo and MainFrame Save rows");
+
+    ShellImage image(allocator);
+    if (Capture(windows, primary, image)) {
+        auto bounds = view->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the Keyboard Shortcuts panel text is drawn");
+        expect(WriteCapture(allocator, image, KeyboardShortcutsFileName),
+               "the Keyboard Shortcuts capture is written");
+    } else {
+        expect(false, "the main window is captured with the Keyboard Shortcuts panel");
+    }
+
+    // 셋 목록이 바뀌면 표를 다시 짓는다(26.5절 6).
+    {
+        ui::CommandSet testSet(allocator);
+        auto added = testSet.Add(ShortcutsSelfTestCommand, ShortcutsSelfTestLabel, {}, {},
+                                 ShortcutsSelfTestCategory);
+        auto token = added ? commands.RegisterSet(ShortcutsSelfTestSetName, testSet)
+                           : Result<CommandSetToken>::Failure(added.Error());
+        expect(token.IsOk() && table() != nullptr &&
+                   table()->FindRow(ShortcutsSelfTestCommand) != nullptr &&
+                   table()->FindRow(GenericUndoCommand) != nullptr,
+               "registering a command set rebuilds the table with its row");
+        if (token) {
+            token.Value().Reset();
+        }
+
+        expect(table() != nullptr && table()->FindRow(ShortcutsSelfTestCommand) == nullptr &&
+                   table()->FindRow(MainFrameSaveLevelCommand) != nullptr,
+               "releasing the command set removes its row");
+    }
+
+    const ui::CommandSet* generic = commands.FindSet(GenericCommandSetName);
+    const ui::CommandSet* mainFrame = commands.FindSet(MainFrameCommandSetName);
+    const ui::CommandInfo* save =
+        mainFrame != nullptr ? mainFrame->Find(MainFrameSaveLevelCommand) : nullptr;
+    const ui::CommandInfo* undo = generic != nullptr ? generic->Find(GenericUndoCommand) : nullptr;
+    ui::CommandBindingTable* current = table();
+    if (save == nullptr || undo == nullptr || current == nullptr) {
+        expect(false, "the shell sets have Save Current Level and Undo");
+        return;
+    }
+
+    ui::BindingManager& bindings = commands.Bindings();
+    const auto saveCell = [&current]() noexcept {
+        const ui::CommandBindingTable::CommandRow* row =
+            current->FindRow(MainFrameSaveLevelCommand);
+        return row != nullptr ? row->primary->CurrentChord() : ui::KeyChord{};
+    };
+    const bool overridden =
+        bindings.SetChord(*save, ui::CommandPrimarySlot, ShortcutsOverrideChord).IsOk();
+    const auto saveMatch = bindings.FindByChord(ShortcutsOverrideChord, *mainFrame);
+    expect(overridden && saveCell() == ShortcutsOverrideChord,
+           "the shortcuts table cell follows a Save override");
+    expect(levels.MainFrameCommands() != nullptr &&
+               CommandShortcut(*levels.MainFrameCommands(), MainFrameSaveLevelCommand) ==
+                   ShortcutsOverrideChord,
+           "the menu shortcut follows a Save override");
+    expect(saveMatch.HasValue() && saveMatch.Value().command == MainFrameSaveLevelCommand,
+           "the overridden chord finds Save Current Level");
+
+    // 사용자 파일 왕복이다(파일 없이 메모리).
+    String saved(allocator);
+    const bool serialized = bindings.Serialize(saved).IsOk();
+    current->ResetAll();
+    expect(serialized && !bindings.DiffersFromDefault(*save) && saveCell() == SaveLevelChord,
+           "Reset All returns Save Current Level to its default chord");
+    expect(bindings.Deserialize(saved.View()).IsOk() &&
+               bindings.Chords(*save).primary == ShortcutsOverrideChord &&
+               saveCell() == ShortcutsOverrideChord,
+           "the serialized bindings restore the Save override");
+
+    // 충돌 조회다(ChordEditBox 충돌 팝업이 쓰는 FindByChord).
+    const auto undoMatch = bindings.FindByChord(undo->defaults.primary, *generic);
+    expect(undoMatch.HasValue() && undoMatch.Value().command == GenericUndoCommand,
+           "the Undo default chord is found as a conflict in the Generic scope");
+
+    current->ResetAll();
+    expect(!bindings.DiffersFromDefault(*save), "Reset All clears the self-test override");
+    current = nullptr;
+    view = {};
+    const bool closed = content.area->CloseTab(KeyboardShortcutsPanelId).IsOk();
+    expect(closed && !panels.IsOpen(KeyboardShortcutsPanelId) && DrawShellFrames(windows) &&
+               shortcuts.view.Lock().Get() == nullptr,
+           "closing the Keyboard Shortcuts panel destroys its view");
+}
+
+// Element Tree 검사다(28.6절 ST5f5). Ctrl+Shift+W(창 단위 목록의 Process)가 패널을 연다. 패널이
+// 화면에 붙은 뒤 Refresh하면 주 창 트리가 루트부터 들고(첫 행 = 주 창 루트), 상태 표시줄 글
+// 레이블과 패널 자신의 본체도 행이다(UE 반사기와 같다). 상태 표시줄 행을 고르면 세부 글이 생긴다.
+// 모두 펼쳐 캡처를 ElementTree.ppm에 쓰고 패널을 닫는다.
+void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                      const ShellContent& content, PanelRegistry& panels,
+                      const ShellElementTree& elementTree, const auto& expect) noexcept {
+    const bool processed =
+        elementTree.commands && elementTree.commands->Process(OpenElementTreeChord, false);
+    expect(processed && panels.IsOpen(ElementTreePanelId),
+           "Ctrl+Shift+W opens the Element Tree panel");
+    const bool drawn = processed && DrawShellFrames(windows);
+    SharedPtr<ElementTreeView> view = elementTree.view.Lock();
+    expect(drawn && view.Get() != nullptr, "the Element Tree panel content is the tree view");
+    if (!view) {
+        return;
+    }
+
+    view->Refresh();
+    const ElementTreeSource& source = view->Source();
+    const SharedPtr<ui::Element>& root = primary.App().GetRoot();
+    expect(view->CapturedWindow() == &primary && source.EntryCount() != 0 && root &&
+               source.Entry(0).type == &root->GetType() &&
+               source.Entry(0).element.Lock().Get() == root.Get(),
+           "the Element Tree lists the main window tree from its root");
+    usize statusRow = ElementTreeNoEntry;
+    bool listsSelf = false;
+    for (usize index = 0; index < source.EntryCount(); ++index) {
+        const ui::Element* element = source.Entry(index).element.Lock().Get();
+        if (element == content.statusText.Get()) {
+            statusRow = index;
+        }
+
+        listsSelf = listsSelf || element == view.Get();
+    }
+
+    expect(statusRow != ElementTreeNoEntry &&
+               StringView(source.Entry(statusRow).type->name) == StringView("TextLabel"),
+           "the Element Tree has the status bar label row");
+    expect(listsSelf, "the Element Tree lists its own view");
+    ui::TreeView* tree = view->Tree();
+    const bool expanded = tree != nullptr && tree->ExpandAll().IsOk();
+    const bool selected = expanded && statusRow != ElementTreeNoEntry &&
+                          tree->SetItemSelection(ElementTreeSource::KeyOf(statusRow), true).IsOk();
+    expect(selected && !view->DetailsText().IsEmpty(),
+           "choosing the status bar label row shows its details");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+        auto bounds = view->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the Element Tree rows are drawn");
+        expect(WriteCapture(allocator, image, ElementTreeFileName),
+               "the Element Tree capture is written");
+    } else {
+        expect(false, "the main window is captured with the Element Tree panel");
+    }
+
+    view = {};
+    const bool closed = content.area->CloseTab(ElementTreePanelId).IsOk();
+    expect(closed && !panels.IsOpen(ElementTreePanelId) && DrawShellFrames(windows) &&
+               elementTree.view.Lock().Get() == nullptr,
+           "closing the Element Tree panel destroys its view");
+}
+
+// Element Tree 고르기 검사다(28장 28.6절 ST5f6). 패널을 다시 열고 Pick 뒤 주 창 Application에
+// 포인터 사건을 직접 넣는다: 상태 표시줄 글 가운데 Move는 그 점 HitTest 요소를 강조하고 고르기가
+// 이어진다, Down은 그 요소 행을 고르고(세부 글) 소비되며 고르기를 끝낸다, Up도 소비되고 전처리기가
+// 떨어진다, 강조는 남는다. 다시 Pick 뒤 Esc 누름은 소비되고 고르기를 끝낸다. 고른 채 캡처하고 탭을
+// 닫는다.
+void CheckElementTreePick(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                          const ShellContent& content, PanelRegistry& panels,
+                          const ShellElementTree& elementTree, const auto& expect) noexcept {
+    const bool processed =
+        elementTree.commands && elementTree.commands->Process(OpenElementTreeChord, false);
+    SharedPtr<ElementTreeView> view = processed && DrawShellFrames(windows)
+                                          ? elementTree.view.Lock()
+                                          : SharedPtr<ElementTreeView>{};
+    auto bounds = content.statusText->GetGeometry().WindowBounds();
+    expect(view && bounds && panels.IsOpen(ElementTreePanelId),
+           "the Element Tree panel opens again for picking");
+    if (!view || !bounds) {
+        return;
+    }
+
+    ui::Application& app = primary.App();
+    const Vec2 point = bounds.Value().Center();
+    ui::Element* const hit = app.HitTest(point);
+    view->StartPicking();
+    expect(view->IsPicking() && view->PickerHookCount() != 0 && hit != nullptr,
+           "Pick starts picking on the shell windows");
+    const ui::PointerEvent move{.type = ui::PointerEventType::Move, .position = point};
+    (void)app.RoutePointer(move);
+    expect(view->IsPicking() && app.DebugHighlightTarget().Get() == hit,
+           "moving while picking highlights the hit element and keeps picking");
+    const ui::PointerEvent down{.type = ui::PointerEventType::Down, .position = point};
+    auto pressed = app.RoutePointer(down);
+    const ElementTreeSource& source = view->Source();
+    const Span<const uint64> keys = view->Tree()->SelectedKeys();
+    const usize row = keys.Size() == 1 ? source.IndexOf(keys[0]) : ElementTreeNoEntry;
+    expect(pressed && pressed.Value() && !view->IsPicking() && row != ElementTreeNoEntry &&
+               source.Entry(row).element.Lock().Get() == hit && !view->DetailsText().IsEmpty(),
+           "a press while picking chooses the hit element row and is consumed");
+    const ui::PointerEvent up{.type = ui::PointerEventType::Up, .position = point};
+    auto released = app.RoutePointer(up);
+    expect(released && released.Value() && view->PickerHookCount() == 0,
+           "the release after a pick is consumed and the picker is unhooked");
+    expect(app.DebugHighlightTarget().Get() == hit, "the picked element stays highlighted");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+        expect(WriteCapture(allocator, image, ElementTreePickFileName),
+               "the Element Tree pick capture is written");
+    } else {
+        expect(false, "the main window is captured with the picked element");
+    }
+
+    view->StartPicking();
+    const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+    auto escaped = app.RouteKey(0, escape);
+    expect(escaped && escaped.Value() && !view->IsPicking() && view->PickerHookCount() == 0,
+           "Esc while picking is consumed and stops picking");
+    view = {};
+    const bool closed = content.area->CloseTab(ElementTreePanelId).IsOk();
+    expect(closed && DrawShellFrames(windows) && elementTree.view.Lock().Get() == nullptr &&
+               app.DebugHighlightTarget().Get() == nullptr,
+           "closing the Element Tree panel clears the highlight");
+}
+
+// 셸 알림 검사다(27장 27.6절 ST5e1). 주 창 Application에 셸 목록이 달렸고, 서비스 Add가 목록 수를
+// 하나 늘리며, Show Log 링크가 달리고 그 동작이 닫아 둔 Output Log 패널을 연다. 시험 알림은
+// ExpireAndFadeout만 부른다(사라짐 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
+void CheckNotifications(Allocator& allocator, const ShellContent& content, PanelRegistry& panels,
+                        ShellLayout& layout, EditorNotifications& notifications,
+                        const auto& expect) noexcept {
+    expect(notifications.IsAttached() &&
+               ui::NotificationList::Find(*content.root) == content.notifications.Get(),
+           "the main window has the shell notification list");
+    const usize before = content.notifications->Count();
+    ui::NotificationInfo info(allocator);
+    info.text = Text::FromValue(NotificationSelfTestText);
+    info.fireAndForget = false;
+    const bool linked = notifications.AddShowLogLink(info) && info.onHyperlink.IsBound();
+    auto item = notifications.Add(Move(info));
+    expect(linked, "a shell notification gets the Show Log link");
+    expect(item.IsOk() && content.notifications->Count() == before + 1,
+           "a shell notification is added to the main window list");
+    const bool closed = content.area->CloseTab(LogPanelId).IsOk() && !panels.IsOpen(LogPanelId);
+    expect(closed && notifications.ShowLog() && panels.IsOpen(LogPanelId),
+           "Show Log opens the closed Output Log panel");
+    if (item) {
+        item.Value()->ExpireAndFadeout();
+    }
+
+    expect(layout.Reset().IsOk(), "Reset Layout returns to the default layout after Show Log");
+}
+
+// 사용자 파일 저장 실패 알림 검사다(27장 27.6절 ST5e2). 단축키 파일 실패 두 번은 알림 하나, 성공
+// 뒤 실패는 다시 하나, 배치 실패도 하나다(사람 없는 실행은 파일을 켜지 않아 입구에 결과를 직접
+// 준다). 끝에 성공을 줘 막음을 푼다.
+void CheckFileNotices(const ShellContent& content, ShellFileNotices& fileNotices,
+                      const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    fileNotices.ReportKeyBindings(ErrorCode::IoError);
+    fileNotices.ReportKeyBindings(ErrorCode::IoError);
+    expect(list.Count() == before + 1, "repeated key bindings save failures show one notification");
+    fileNotices.ReportKeyBindings(ErrorCode::None);
+    fileNotices.ReportKeyBindings(ErrorCode::Unsupported);
+    expect(list.Count() == before + 2,
+           "a key bindings save failure after a success shows a notification again");
+    fileNotices.ReportLayout(ErrorCode::IoError);
+    expect(list.Count() == before + 3, "a layout save failure shows a notification");
+    const ui::NotificationItem* last = list.Item(list.Count() - 1);
+    expect(last != nullptr && last->GetCompletionState() == ui::NotificationCompletionState::Fail,
+           "the user file failure notification is in the Fail state");
+    fileNotices.ReportKeyBindings(ErrorCode::None);
+    fileNotices.ReportLayout(ErrorCode::None);
+}
+
+// 진행 표시 검사다(28장 28.6절 ST5f1). 진짜 hub에 Background 작업을 열어 Pull이 그 작업을 보고
+// (시작 직후라 지연 전 — 영역은 접힌 채, 시간 의존 없음), Finish(Failed) 뒤 Pull이 Fail 알림을 하나
+// 더하는지 본다. 영역 글·막대는 지연이 지난 요약을 직접 주어 본다. 끝에 알림을 닫고 영역을 접는다.
+void CheckProgress(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                   const ShellContent& content, ShellProgress& progress,
+                   const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    const Text title = Text::FromValue("Self-test background task");
+    auto task = ProgressHub::Get().Begin({.title = &title,
+                                          .parent = NoProgressTask,
+                                          .presentation = ProgressPresentation::Background,
+                                          .cancel = ProgressCancel::NotCancellable,
+                                          .externalCancel = {},
+                                          .weightInParent = 1.0,
+                                          .selfWeight = 1.0,
+                                          .modalDelaySeconds = DefaultModalProgressDelay});
+    expect(task.IsOk(), "the host started the progress hub");
+    if (!task) {
+        return;
+    }
+
+    expect(progress.Pull() && progress.Model().TrackedCount() != 0,
+           "the shell progress consumer sees a live task");
+    expect(!content.progress->IsShown(), "a new background task is not shown before the delay");
+    const Text detail = Text::FromValue("Self-test failure");
+    expect(task.Value().Finish(ProgressOutcome::Failed, detail).IsOk(),
+           "the self-test task finishes as failed");
+    (void)progress.Pull();
+    expect(list.Count() == before + 1 && progress.KeptFailureCount() == 1,
+           "a failed background task shows one notification");
+    const ui::NotificationItem* last = list.Item(list.Count() - 1);
+    expect(last != nullptr && last->GetCompletionState() == ui::NotificationCompletionState::Fail,
+           "the task failure notification is in the Fail state");
+    progress.DismissAll();
+    expect(progress.KeptFailureCount() == 0, "Dismiss closes the task failure notification");
+
+    StatusBarProgressSummary summary;
+    summary.visible = true;
+    summary.fraction = 0.5f;
+    summary.message = Text::FromValue("Cooking packages");
+    summary.moreCount = 2;
+    progress.ApplyStatusBar(summary);
+    expect(content.progress->IsShown() && !content.progress->IsMarquee() &&
+               content.progress->BarValue() == 0.5f,
+           "the status bar progress area shows the summary bar");
+    expect(content.progress->ShownText() == "Cooking packages (+2 more)",
+           "the status bar progress text counts the other tasks");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+        auto bounds = content.progress->Root()->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect),
+               "the status bar progress area is drawn");
+        expect(WriteCapture(allocator, image, StatusBarProgressFileName),
+               "the status bar progress capture is written");
+    } else {
+        expect(false, "the main window is captured with the status bar progress area");
+    }
+
+    progress.ApplyStatusBar(StatusBarProgressSummary{});
+    expect(!content.progress->IsShown(), "the status bar progress area folds without tasks");
+}
+
+// 진행 펼침 목록 검사다(28장 28.6절 ST5f2). 취소 가능한 Background 작업을 열고 영역을 보인 채
+// 목록을 펼쳐 그 작업 줄이 있는지, Cancel이 hub 취소 요청으로 token에 닿는지, 다음 Pull에서 단추가
+// 꺼지는지 본다. 작업이 Cancelled로 끝나면 알림 없이 목록이 닫힌다. 끝에 영역을 접는다.
+void CheckProgressList(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                       const ShellContent& content, ShellProgress& progress,
+                       const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    const Text title = Text::FromValue("Self-test cancellable task");
+    auto task = ProgressHub::Get().Begin({.title = &title,
+                                          .parent = NoProgressTask,
+                                          .presentation = ProgressPresentation::Background,
+                                          .cancel = ProgressCancel::UserCancellable,
+                                          .externalCancel = {},
+                                          .weightInParent = 1.0,
+                                          .selfWeight = 1.0,
+                                          .modalDelaySeconds = DefaultModalProgressDelay});
+    expect(task.IsOk(), "a cancellable background task starts");
+    if (!task) {
+        return;
+    }
+
+    const ProgressTaskId id = task.Value().Id();
+    const Text message = Text::FromValue("Reading files");
+    expect(task.Value().SetMessage(message).IsOk(), "the cancellable task message is set");
+    (void)progress.Pull();
+    StatusBarProgressSummary summary;
+    summary.visible = true;
+    summary.marquee = true;
+    summary.message = Text::FromValue("Self-test cancellable task");
+    progress.ApplyStatusBar(summary);
+    (void)DrawShellFrames(windows);
+    expect(content.progress->OpenList().IsOk(), "the status bar progress list opens");
+    StatusBarProgressList* opened = content.progress->OpenedList();
+    usize row = 0;
+    while (opened != nullptr && row < opened->RowCount() && opened->RowTask(row) != id) {
+        ++row;
+    }
+
+    expect(opened != nullptr && row < opened->RowCount(), "the progress list shows the task");
+    if (opened == nullptr || row >= opened->RowCount()) {
+        (void)task.Value().Finish(ProgressOutcome::Cancelled);
+        content.progress->CloseList();
+        progress.ApplyStatusBar(StatusBarProgressSummary{});
+        return;
+    }
+
+    expect(opened->CanCancel(row), "the progress list task can be cancelled");
+    ShellImage image(allocator);
+    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+        auto bounds = opened->Root()->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the progress list is drawn");
+        expect(WriteCapture(allocator, image, StatusBarProgressListFileName),
+               "the progress list capture is written");
+    } else {
+        expect(false, "the main window is captured with the progress list");
+    }
+
+    expect(opened->PressCancel(row), "the progress list Cancel is pressed");
+    expect(task.Value().Token().IsCancellationRequested(),
+           "the progress list Cancel requests the task cancellation");
+    (void)progress.Pull();
+    opened = content.progress->OpenedList();
+    expect(opened != nullptr && opened->RowCount() > row && !opened->CanCancel(row),
+           "the progress list Cancel is disabled after the request");
+    expect(task.Value().Finish(ProgressOutcome::Cancelled).IsOk(), "the cancelled task finishes");
+    (void)progress.Pull();
+    expect(content.progress->OpenedList() == nullptr, "the progress list closes without tasks");
+    expect(list.Count() == before && progress.KeptFailureCount() == 0,
+           "a cancelled task shows no failure notification");
+    progress.ApplyStatusBar(StatusBarProgressSummary{});
+    expect(!content.progress->IsShown(), "the status bar progress area folds after cancel");
+}
+
+// 진행 창 검사다(28장 28.6절 ST5f3). 지연 0인 취소 가능한 Blocking 작업과 하위 작업을 열고 프레임을
+// 돌면 진행 창이 열려 그 작업(보조 막대 포함)을 보인다. 창을 캡처하고, Cancel이 hub 취소 요청으로
+// token에 닿고 다음 프레임에 단추가 꺼지며, 작업이 Cancelled로 끝나면 창이 닫히고 알림이 없다.
+void CheckProgressWindow(Allocator& allocator, ui::UiWindowSet& windows,
+                         const ShellContent& content, ShellProgress& progress,
+                         const auto& expect) noexcept {
+    ui::NotificationList& list = *content.notifications;
+    const usize before = list.Count();
+    const Text title = Text::FromValue("Self-test blocking task");
+    auto task = ProgressHub::Get().Begin({.title = &title,
+                                          .parent = NoProgressTask,
+                                          .presentation = ProgressPresentation::Blocking,
+                                          .cancel = ProgressCancel::UserCancellable,
+                                          .externalCancel = {},
+                                          .weightInParent = 1.0,
+                                          .selfWeight = 1.0,
+                                          .modalDelaySeconds = 0.0});
+    expect(task.IsOk(), "a blocking task starts");
+    if (!task) {
+        return;
+    }
+
+    const Text message = Text::FromValue("Saving packages");
+    const Text childTitle = Text::FromValue("Writing Main.level");
+    auto child = ProgressHub::Get().Begin({.title = &childTitle,
+                                           .parent = task.Value().Id(),
+                                           .presentation = ProgressPresentation::Blocking,
+                                           .cancel = ProgressCancel::NotCancellable,
+                                           .externalCancel = {},
+                                           .weightInParent = 1.0,
+                                           .selfWeight = 1.0,
+                                           .modalDelaySeconds = 0.0});
+    expect(child.IsOk() && task.Value().SetMessage(message).IsOk() &&
+               child.Value().SetExternalProgress(ProgressShape::Fraction, 0.5, 0, 0).IsOk(),
+           "the blocking task reports a message and a child task");
+    (void)DrawShellFrames(windows);
+    ProgressWindowView* view = progress.OpenedWindow();
+    expect(view != nullptr && view->ItemCount() == 1 && view->ItemTask(0) == task.Value().Id() &&
+               view->ShowsSecondary(0) && view->CanCancel(0),
+           "the progress window shows the blocking task with its child");
+    ui::UiWindow* window = windows.FindModalWindow(progress.WindowId());
+    expect(window != nullptr && windows.ActiveModalWindow() == window,
+           "the progress window is the active modal window");
+    ShellImage image(allocator);
+    if (window != nullptr && Capture(windows, *window, image)) {
+        const PixelRect rect{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the progress window is drawn");
+        expect(WriteCapture(allocator, image, ProgressWindowFileName),
+               "the progress window capture is written");
+    } else {
+        expect(false, "the progress window is captured");
+    }
+
+    if (view != nullptr) {
+        expect(view->PressCancel(0), "the progress window Cancel is pressed");
+        expect(task.Value().Token().IsCancellationRequested(),
+               "the progress window Cancel requests the task cancellation");
+        (void)DrawShellFrames(windows);
+        view = progress.OpenedWindow();
+        expect(view != nullptr && view->ItemCount() == 1 && !view->CanCancel(0),
+               "the progress window Cancel is disabled after the request");
+    }
+
+    expect(task.Value().Finish(ProgressOutcome::Cancelled).IsOk(),
+           "the cancelled blocking task finishes");
+    (void)DrawShellFrames(windows);
+    expect(progress.OpenedWindow() == nullptr && windows.ActiveModalWindow() == nullptr,
+           "the progress window closes without blocking tasks");
+    expect(list.Count() == before && progress.KeptFailureCount() == 0,
+           "a cancelled blocking task shows no failure notification");
+}
+
+// UI 펌프 검사다(28장 28.6절 ST5f4). 셸이 hub UI 펌프로 등록돼 있고, UI 스레드가 Step으로 돌아오지
+// 않는 막는 작업을 흉내 내어(진행 보고 간격 대신 펌프를 직접 부른다 — 시계 없음) 지연 0인 Blocking
+// 작업 동안 펌프만으로 진행 창이 열려 보이고, Cancel이 token에 닿아 다음 펌프에 꺼지며, 작업이
+// 끝나면 펌프가 창을 닫는다.
+void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& expect) noexcept {
+    expect(progress.IsUiPumpAttached(), "the shell is the progress UI pump");
+    const Text title = Text::FromValue("Self-test UI thread task");
+    auto task = ProgressHub::Get().Begin({.title = &title,
+                                          .parent = NoProgressTask,
+                                          .presentation = ProgressPresentation::Blocking,
+                                          .cancel = ProgressCancel::UserCancellable,
+                                          .externalCancel = {},
+                                          .weightInParent = 1.0,
+                                          .selfWeight = 1.0,
+                                          .modalDelaySeconds = 0.0});
+    expect(task.IsOk(), "a UI thread blocking task starts");
+    if (!task) {
+        return;
+    }
+
+    // 첫 펌프가 창을 열어 크기를 맞추고, 다음 펌프가 보인다(모달 프레임 — Step과 같다).
+    for (uint32 pump = 0; pump < UiPumpSettleCount; ++pump) {
+        progress.PumpUi();
+    }
+
+    ProgressWindowView* view = progress.OpenedWindow();
+    ui::UiWindow* window = windows.FindModalWindow(progress.WindowId());
+    expect(view != nullptr && window != nullptr && windows.ActiveModalWindow() == window,
+           "the UI pump opens the progress window");
+    if (view != nullptr) {
+        expect(view->PressCancel(0), "the UI pump progress window Cancel is pressed");
+        expect(task.Value().Token().IsCancellationRequested(),
+               "the UI pump progress window Cancel requests the cancellation");
+        progress.PumpUi();
+        view = progress.OpenedWindow();
+        expect(view != nullptr && !view->CanCancel(0),
+               "the UI pump disables the Cancel after the request");
+    }
+
+    expect(task.Value().Finish(ProgressOutcome::Cancelled).IsOk(),
+           "the UI thread blocking task finishes");
+    progress.PumpUi();
+    expect(progress.OpenedWindow() == nullptr && windows.ActiveModalWindow() == nullptr,
+           "the UI pump closes the progress window");
+    (void)DrawShellFrames(windows);
+}
+
 // 에셋 검사다(22.4절 6·8): 세션이 프로젝트로 열렸고 /Engine도 마운트됐으며 색인을 게시했고
 // (revision 0 아님), 셸 타입 세션에 레벨·프리팹 패키지 타입이 있고, 확장 패널(Asset Browser) 검사가
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
-void CheckAssets(const ShellContent& content, ShellExtensions& extensions, ShellAssets& assets,
+// 확장 검사는 주 창 캡처를 쓸 수 있다(Inspector.ppm — 29장 29.5절).
+void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                 const ShellContent& content, ShellExtensions& extensions, ShellAssets& assets,
                  bool scratchProject, const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
@@ -379,18 +997,27 @@ void CheckAssets(const ShellContent& content, ShellExtensions& extensions, Shell
     expect(hasType(LevelAssetToolName), "the shell type session has the level asset type");
     expect(hasType(PrefabAssetToolName), "the shell type session has the prefab asset type");
     expect(extensions.PanelCount() != 0, "a feature module registered a panel extension");
-    expect(extensions.RunSelfChecks(*content.area, {.scratchProject = scratchProject}),
+    const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
+        ShellImage image(allocator);
+        return DrawShellFrames(windows) && Capture(windows, primary, image) &&
+               WriteCapture(allocator, image, fileName);
+    };
+    expect(extensions.RunSelfChecks(*content.area,
+                                    {.scratchProject = scratchProject,
+                                     .capture = PanelSelfCheckCapture::CreateLambda(capture)}),
            "the panel extension checks pass");
 }
 
 } // namespace
 
 int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                       const ShellContent& content, const PanelRegistry& panels,
-                       ShellLayout& layout, const ShellOutputLog& outputLog, LogSystem* logs,
-                       ShellMenuBar& menuBar, MenuRegistry& menus, ShellExtensions& extensions,
-                       ShellAssets& assets, ShellLevels& levels, EditorCommands& commands,
-                       bool scratchProject) noexcept {
+                       const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
+                       const ShellOutputLog& outputLog, LogSystem* logs, ShellMenuBar& menuBar,
+                       MenuRegistry& menus, ShellExtensions& extensions, ShellAssets& assets,
+                       ShellLevels& levels, EditorCommands& commands,
+                       const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
+                       ShellFileNotices& fileNotices, ShellProgress& progress,
+                       const ShellElementTree& elementTree, bool scratchProject) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -417,9 +1044,19 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckPixels(image.View(), background, content, *menu, expect);
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, outputLog, logs, expect);
-    CheckAssets(content, extensions, assets, scratchProject, expect);
+    CheckAssets(allocator, windows, primary, content, extensions, assets, scratchProject, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
+    CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,
+                           shortcuts, expect);
+    CheckElementTree(allocator, windows, primary, content, panels, elementTree, expect);
+    CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
+    CheckNotifications(allocator, content, panels, layout, notifications, expect);
+    CheckFileNotices(content, fileNotices, expect);
+    CheckProgress(allocator, windows, primary, content, progress, expect);
+    CheckProgressList(allocator, windows, primary, content, progress, expect);
+    CheckProgressWindow(allocator, windows, content, progress, expect);
+    CheckUiPump(windows, progress, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");
@@ -437,34 +1074,11 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
 int32 WriteShellSnapshot(Allocator& allocator, ui::UiWindowSet& windows,
                          ui::UiWindow& primary) noexcept {
     ShellImage image(allocator);
-    if (!DrawShellFrames(windows) || !Capture(windows, primary, image)) {
+    if (!DrawShellFrames(windows) || !Capture(windows, primary, image) ||
+        !WriteCapture(allocator, image, SnapshotFileName)) {
         return ExitCode(ShellExit::SnapshotFailed);
     }
 
-    Array<uint8> ppm(allocator);
-    if (auto encoded = ui::EncodePpm(image.rgba.View(), image.width, image.height, ppm); !encoded) {
-        Log::Error(LogEditorFramework, "The shell snapshot could not be encoded ({Error})",
-                   ErrorCodeName(encoded.Error()));
-        return ExitCode(ShellExit::SnapshotFailed);
-    }
-
-    // 원자 교체로 쓴다(실패해도 이전 스냅샷이 반쯤 잘린 채 남지 않는다).
-    auto written = WriteFileAtomically(platform::PhysicalFileSystem(), allocator, SnapshotDirectory,
-                                       SnapshotFileName, ppm.View());
-    if (!written) {
-        Log::Error(LogEditorFramework,
-                   "The shell snapshot could not be written to {Directory}/{File} ({Error})",
-                   SnapshotDirectory, SnapshotFileName, ErrorCodeName(written.Error()));
-        return ExitCode(ShellExit::SnapshotFailed);
-    }
-
-    if (written.Value().notDurable) {
-        Log::Warning(LogEditorFramework,
-                     "The shell snapshot was written but the directory sync was not confirmed");
-    }
-
-    Log::Info(LogEditorFramework, "Shell snapshot written to {Directory}/{File} ({Width}x{Height})",
-              SnapshotDirectory, SnapshotFileName, image.width, image.height);
     return ExitCode(ShellExit::Success);
 }
 

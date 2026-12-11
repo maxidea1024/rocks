@@ -3,10 +3,14 @@
 #include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
+#include "Shell/ShellFileNotices.h"
+#include "Shell/ShellElementTree.h"
+#include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
 #include "Shell/ShellMenuBar.h"
 #include "Shell/ShellMenus.h"
+#include "Shell/ShellProgress.h"
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestProject.h"
 
@@ -177,7 +181,8 @@ void EnableKeyBindingsFile(Allocator& allocator, EditorCommands& commands) noexc
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
                  ShellExtensions& extensions, AssetOpenRegistry& openers, MenuRegistry& menus,
-                 EditorCommands& commands, const ShellCommandSets& shellCommands) noexcept {
+                 EditorCommands& commands, const ShellCommandSets& shellCommands,
+                 EditorNotifications& notifications) noexcept {
     Allocator& allocator = *args.allocator;
     const PanelLabelFactory makeLabel = MakeLabelFactory(allocator, font);
     // 셸 문자열 문맥이다. 번역 catalog 파일·culture 설정은 SO10 후속(현지화 LZ3 TextService)이라
@@ -285,7 +290,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    auto content = BuildShellContent(allocator, makeLabel, resources);
+    auto content = BuildShellContent(allocator, makeLabel, resources, shaper.Value());
     if (!content) {
         Log::Error(LogEditorFramework, "The shell content could not be built ({Error})",
                    ErrorCodeName(content.Error()));
@@ -310,7 +315,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .openers = &openers,
                                        .levels = &levels.Session(),
                                        .menus = &menus,
-                                       .commands = &commands});
+                                       .commands = &commands,
+                                       .notifications = &notifications});
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -326,7 +332,19 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     // 셸 주 메뉴 등록이다(25장 STD81). 메뉴 동작이 패널 등록부·배치·레벨을 가리키므로 그보다 나중에
     // 만들어 먼저 놓는다(소멸이 소유자를 놓는다).
-    ShellMenus shellMenus(menus, panels, layout, levels, texts);
+    // 사용자 파일 저장 실패 알림이다(27장 STD95 — 메뉴 Save Layout이 가리키므로 메뉴보다 먼저).
+    ShellFileNotices fileNotices(allocator, commands, notifications, texts);
+    if (auto attached = fileNotices.Attach(); !attached) {
+        Log::Error(LogEditorFramework, "The user file notices could not attach ({Error})",
+                   ErrorCodeName(attached.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 작업 진행 표시다(28장 STD99 — 상태 표시줄 진행 영역·실패 알림). 실패 알림 단추가 가리키므로
+    // 창 집합보다 먼저 만들어 나중에 부순다. 서식을 못 만들면 Warning이고 글만 줄어든다.
+    ShellProgress progress(allocator, notifications, texts, content.Value().progress.Get());
+    (void)progress.Initialize();
+    ShellMenus shellMenus(menus, panels, layout, levels, texts, fileNotices);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
@@ -356,14 +374,25 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에셋 세션 감시는 프레임 맨 앞에서 돈다(22.4절 2 — 디스크 변경을 색인에 반영하고 revision이
     // 바뀌면 패널에 알린다). 감시가 일을 미뤄 두지 않으므로 대기 시간을 줄이지 않는다.
     // 창 제목은 같은 자리에서 레벨 상태를 따른다(24.5절 세부 9 — 바뀔 때만 SetTitle).
+    // 진행 표시는 그 뒤에 스냅샷을 당기고, 살아 있는 작업이 있으면 유휴 대기를 줄인다(28.5절 3 —
+    // 막대가 움직이게).
     ShellAssets* shellAssets = &assets;
     ShellLevels* shellLevels = &levels;
+    ShellProgress* shellProgress = &progress;
     windows.SetBackgroundUpdate(
-        Delegate<bool()>::CreateLambda([shellAssets, shellLevels]() noexcept {
+        Delegate<bool()>::CreateLambda([shellAssets, shellLevels, shellProgress]() noexcept {
             shellAssets->Tick();
             shellLevels->Tick();
-            return false;
+            return shellProgress->Pull();
         }));
+    // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
+    // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다.
+    progress.AttachWindows(windows, shaper.Value(), content.Value().progressWindowStyle);
+    windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
+        [shellProgress]() noexcept { shellProgress->SyncWindow(); }));
+    ROCKS_ON_SCOPE_EXIT {
+        progress.DetachWindows();
+    };
     // 주 창 닫기는 저장 물음을 거친다(UE FMainFrameHandler::CanCloseEditor).
     windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
         [shellLevels]() noexcept { return shellLevels->RequestExit(); }));
@@ -376,11 +405,23 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 주 메뉴 막대는 창 조립 때 등록부에서 짓는다(제목 막대 왼쪽 — 25장 STD80). 창 집합보다 나중에
     // 만들어 먼저 부순다(막대가 쥔 메뉴 문맥이 창의 Application을 가리킨다). self-test가 막대를
     // 본다.
+    // Element Tree 명령 목록·본체 약한 참조다(28장 STD105). 메뉴 막대가 목록을 가리키므로 막대보다
+    // 먼저 만든다.
+    ShellElementTree elementTree;
     ShellMenuBar menuBar(allocator, menus, makeLabel);
     // 막대 메뉴의 명령 항목(Save Current Level)이 찾을 창 단위 목록이다(26장 STD89).
     Result<void> menuCommands = menuBar.AddCommands(*levels.MainFrameCommands());
     if (menuCommands) {
         menuCommands = menuBar.AddCommands(*levels.GenericCommands());
+    }
+
+    if (menuCommands) {
+        menuCommands = MakeElementTreeCommands(allocator, shellCommands.MainFrame(),
+                                               commands.Bindings(), panels, elementTree);
+    }
+
+    if (menuCommands) {
+        menuCommands = menuBar.AddCommands(*elementTree.commands);
     }
 
     if (!menuCommands) {
@@ -394,8 +435,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         ShellMenus& menus;
         ShellMenuBar& bar;
         ShellLevels& levels;
+        ShellElementTree& elementTree;
     };
-    MenuParts menuParts{.menus = shellMenus, .bar = menuBar, .levels = levels};
+    MenuParts menuParts{
+        .menus = shellMenus, .bar = menuBar, .levels = levels, .elementTree = elementTree};
     windows.SetMainMenu(ui::UiWindowSet::MainMenuFactory::CreateLambda(
         [&menuParts](ui::Application& app,
                      platform::Window& owner) noexcept -> Result<SharedPtr<ui::Element>> {
@@ -411,6 +454,14 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             // 레벨 명령(Ctrl+S·Ctrl+Z·Ctrl+Y)은 주 창의 창 단위 명령이다.
             if (auto attached = parts.levels.AttachCommands(app); !attached) {
                 Log::Error(LogEditorFramework, "The level commands could not be attached ({Error})",
+                           ErrorCodeName(attached.Error()));
+                return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
+            }
+
+            // Open Element Tree(Ctrl+Shift+W)도 주 창의 창 단위 명령이다(28.5절 7).
+            if (auto attached = app.AddWindowCommands(parts.elementTree.commands); !attached) {
+                Log::Error(LogEditorFramework,
+                           "The Element Tree command could not be attached ({Error})",
                            ErrorCodeName(attached.Error()));
                 return Result<SharedPtr<ui::Element>>::Failure(attached.Error());
             }
@@ -451,6 +502,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
 
+    // 주 창 알림 목록을 달고 셸 알림 서비스에 붙인다(27장 STD92·STD94 — Show Log는 Output Log
+    // 패널을 연다). 등록부보다 먼저 뗀다.
+    primary.Value()->App().SetNotificationList(content.Value().notifications);
+    notifications.Attach(content.Value().notifications,
+                         EditorNotifications::ShowLogAction::CreateLambda([&panels]() noexcept {
+                             if (auto opened = panels.Open(LogPanelId); !opened) {
+                                 Log::Warning(LogEditorFramework,
+                                              "Show Log could not open the Output Log ({Error})",
+                                              ErrorCodeName(opened.Error()));
+                             }
+                         }));
+    ROCKS_ON_SCOPE_EXIT {
+        notifications.Detach();
+    };
+
     // 독 탭을 창 밖으로 띄우고 창 사이로 옮긴다(UI 툴킷 33.6절). 집합보다 먼저 부서진다.
     ui::DockWindowController docks(allocator, windows);
     if (auto attached = docks.Attach(*primary.Value(), content.Value().area); !attached) {
@@ -461,6 +527,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog);
         !registered) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // Keyboard Shortcuts 패널이다(26.5절 6 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
+    ShellKeyboardShortcuts shortcuts;
+    if (auto registered = RegisterShellKeyboardShortcuts(panels, commands, shortcuts);
+        !registered) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // Element Tree 패널이다(28장 STD105 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
+    if (auto registered = RegisterShellElementTree(panels, windows, elementTree); !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
 
@@ -488,7 +566,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     if (args.selfTest) {
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
-                                levels, commands, scratchProject);
+                                levels, commands, shortcuts, notifications, fileNotices, progress,
+                                elementTree, scratchProject);
     }
 
     if (args.snapshot) {
@@ -638,7 +717,7 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
     }
 
     return RunWindows(args, renderer, font, extensions_, openers_, menus_, commands_,
-                      shellCommands_);
+                      shellCommands_, notifications_);
 }
 
 EditorFrameworkModule::EditorFrameworkModule() noexcept

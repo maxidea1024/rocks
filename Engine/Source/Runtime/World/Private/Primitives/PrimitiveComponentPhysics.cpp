@@ -36,13 +36,69 @@ bool PrimitiveComponent::ForwardToWeldRoot(Call&& call) const noexcept {
     }
 
     // 루트를 빌리지 못하면(파괴 중) 아무것도 하지 않는다 — weld 상태는 루트 상태 파괴가 먼저 푼다.
-    (void)GetWorld().With<PrimitiveComponent>(
-        weldRoot_, [&](PrimitiveComponent& root) noexcept { call(root); });
+    // 호출 동안 루트 API는 weld body(뼈 body면 그 body)와 그 값을 쓴다(UE GetBodyInstance()의
+    // WeldParent — PhysicsModule 9.9.7절 PH9e8b).
+    const PhysicsBodyHandle body = weldBody_;
+    (void)GetWorld().With<PrimitiveComponent>(weldRoot_, [&](PrimitiveComponent& root) noexcept {
+        const PhysicsBodyHandle previous = root.forwardedWeldBody_;
+        root.forwardedWeldBody_ = body;
+        call(root);
+        root.forwardedWeldBody_ = previous;
+    });
     return true;
+}
+
+PhysicsBodyHandle PrimitiveComponent::ApiBody() const noexcept {
+    return forwardedWeldBody_.IsNull() ? RootPhysicsBody() : forwardedWeldBody_;
+}
+
+BodySettings* PrimitiveComponent::ApiSettings() noexcept {
+    return forwardedWeldBody_.IsNull() ? RootBodySettings() : WeldBodySettings(forwardedWeldBody_);
+}
+
+const BodySettings* PrimitiveComponent::ApiSettings() const noexcept {
+    return forwardedWeldBody_.IsNull() ? RootBodySettings() : WeldBodySettings(forwardedWeldBody_);
+}
+
+bool PrimitiveComponent::IsSimulatingPhysics() const noexcept {
+    // weld면 weld body 값이다(UE IsSimulatingPhysics → GetBodyInstance()의 WeldParent —
+    // PhysicsModule 9.9.7절 PH9e8b).
+    bool forwarded = false;
+    if (ForwardToWeldRoot(
+            [&](PrimitiveComponent& root) noexcept { forwarded = root.ApiSimulating(); })) {
+        return forwarded;
+    }
+
+    return !PhysicsBody().IsNull() && PhysicsBodyMotion() == BodyMotion::Dynamic;
+}
+
+bool PrimitiveComponent::ApiSimulating() const noexcept {
+    if (forwardedWeldBody_.IsNull()) {
+        return IsSimulatingPhysics();
+    }
+
+    // weld body 값이다(UE WeldParent IsInstanceSimulatingPhysics — 기본 판정과 같은 식: Movable,
+    // body 있음, simulatePhysics).
+    const BodySettings* settings = WeldBodySettings(forwardedWeldBody_);
+    return settings != nullptr && settings->simulatePhysics &&
+           Mobility() == ComponentMobility::Movable;
 }
 
 void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
                                                      bool checkBody) const noexcept {
+    // body 값이 없으면(여러 body를 가진 파생의 루트 body 없음 — 9.5절 8) 경고하지 않는다. UE는
+    // GetBodyInstance()가 null이면 WarnInvalidPhysicsOperations를 부르지 않는다. weld 자식은 자기
+    // 값이 늘 있다(파생은 weld되지 않는다).
+    if (ApiSettings() == nullptr) {
+        return;
+    }
+
+    // weld 자식이 전달한 호출이면 자식이 이미 자기 이름으로 경고했다(UE — 부른 컴포넌트가
+    // WeldParent 값으로 경고, 7.1.23절·PhysicsModule 9.9.7절).
+    if (!forwardedWeldBody_.IsNull()) {
+        return;
+    }
+
     // 모든 물리 호출은 Movable이어야 한다(UE CheckStaticMobilityAndWarn — 경고는 CheckMovable).
     if (!CheckMovable(action)) {
         return;
@@ -55,10 +111,13 @@ void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
 
     // body 검사는 weld면 루트 것이고 경고는 부른 컴포넌트로 남긴다(UE
     // WarnInvalidPhysicsOperations_Internal — GetBodyInstance(BoneName), 7.1.23절).
-    bool simulating = bodySettings_.simulatePhysics;
+    // 여러 body를 가진 파생은 루트 body 값이다(9.5절 8). weld면 루트 컴포넌트 값을 빌린 동안
+    // 복사한다.
+    bool simulating = ApiSettings()->simulatePhysics;
     auto resolved = TryResolveCollision();
     (void)ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
-        simulating = root.bodySettings_.simulatePhysics;
+        const BodySettings* rootSettings = root.ApiSettings();
+        simulating = rootSettings != nullptr && rootSettings->simulatePhysics;
         resolved = root.TryResolveCollision();
     });
     if (!simulating) {
@@ -83,7 +142,9 @@ void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
 }
 
 void PrimitiveComponent::ApplyBodyForce(const BodyForce& force) noexcept {
-    if (PhysicsBody().IsNull()) {
+    // weld면 루트 컴포넌트 body, 아니면 컴포넌트 단위 body다(9.5절 8 — skeletal은 루트 body).
+    const PhysicsBodyHandle body = IsWelded() ? weldBody_ : RootPhysicsBody();
+    if (body.IsNull()) {
         return;
     }
 
@@ -93,7 +154,7 @@ void PrimitiveComponent::ApplyBodyForce(const BodyForce& force) noexcept {
         // — 7.1.17절). Fixed hook 안이면 그 스텝에만 준다.
         BodyForce command = force;
         command.everyFixedStep = !world.InFixedSteps();
-        scene->ApplyBodyForce(PhysicsBody(), command);
+        scene->ApplyBodyForce(body, command);
     }
 }
 
@@ -219,6 +280,11 @@ void PrimitiveComponent::AddTorqueInDegrees(const Vec3d& torque, bool accelerati
 void PrimitiveComponent::SetPhysicsLinearVelocity(const Vec3d& velocity,
                                                   bool addToCurrent) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetPhysicsLinearVelocity", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             root.SetPhysicsLinearVelocity(velocity, addToCurrent);
         })) {
@@ -226,12 +292,13 @@ void PrimitiveComponent::SetPhysicsLinearVelocity(const Vec3d& velocity,
     }
 
     WarnInvalidPhysicsOperation("SetPhysicsLinearVelocity", false);
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    if (body.IsNull()) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->SetBodyLinearVelocity(bodyHandle_, velocity, addToCurrent);
+        scene->SetBodyLinearVelocity(body, velocity, addToCurrent);
     }
 }
 
@@ -244,12 +311,13 @@ Vec3d PrimitiveComponent::GetPhysicsLinearVelocity() const noexcept {
         return forwarded;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    if (body.IsNull()) {
         return Vec3d::Zero();
     }
 
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    auto read = scene != nullptr ? scene->ReadKinematics(bodyHandle_)
+    auto read = scene != nullptr ? scene->ReadKinematics(body)
                                  : Result<BodyKinematics>::Failure(ErrorCode::StaleHandle);
     return read ? read.Value().linearVelocity : Vec3d::Zero();
 }
@@ -263,12 +331,13 @@ Vec3d PrimitiveComponent::GetPhysicsLinearVelocityAtPoint(const Vec3d& point) co
         return forwarded;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    if (body.IsNull()) {
         return Vec3d::Zero();
     }
 
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    auto read = scene != nullptr ? scene->ReadKinematics(bodyHandle_)
+    auto read = scene != nullptr ? scene->ReadKinematics(body)
                                  : Result<BodyKinematics>::Failure(ErrorCode::StaleHandle);
     if (!read) {
         return Vec3d::Zero();
@@ -282,6 +351,11 @@ Vec3d PrimitiveComponent::GetPhysicsLinearVelocityAtPoint(const Vec3d& point) co
 void PrimitiveComponent::SetPhysicsAngularVelocityInRadians(const Vec3d& velocity,
                                                             bool addToCurrent) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetPhysicsAngularVelocity", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             root.SetPhysicsAngularVelocityInRadians(velocity, addToCurrent);
         })) {
@@ -289,12 +363,13 @@ void PrimitiveComponent::SetPhysicsAngularVelocityInRadians(const Vec3d& velocit
     }
 
     WarnInvalidPhysicsOperation("SetPhysicsAngularVelocity", false);
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    if (body.IsNull()) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->SetBodyAngularVelocity(bodyHandle_, velocity, addToCurrent);
+        scene->SetBodyAngularVelocity(body, velocity, addToCurrent);
     }
 }
 
@@ -312,12 +387,13 @@ Vec3d PrimitiveComponent::GetPhysicsAngularVelocityInRadians() const noexcept {
         return forwarded;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    if (body.IsNull()) {
         return Vec3d::Zero();
     }
 
     PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    auto read = scene != nullptr ? scene->ReadKinematics(bodyHandle_)
+    auto read = scene != nullptr ? scene->ReadKinematics(body)
                                  : Result<BodyKinematics>::Failure(ErrorCode::StaleHandle);
     return read ? read.Value().angularVelocityRadians : Vec3d::Zero();
 }
@@ -332,12 +408,13 @@ void PrimitiveComponent::WakeRigidBody() noexcept {
         return;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    if (body.IsNull()) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->SetBodyAwake(bodyHandle_, true);
+        scene->SetBodyAwake(body, true);
     }
 }
 
@@ -347,12 +424,13 @@ void PrimitiveComponent::PutRigidBodyToSleep() noexcept {
         return;
     }
 
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    if (body.IsNull()) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->SetBodyAwake(bodyHandle_, false);
+        scene->SetBodyAwake(body, false);
     }
 }
 
@@ -364,7 +442,7 @@ bool PrimitiveComponent::RigidBodyIsAwake() const noexcept {
         return forwarded;
     }
 
-    if (PhysicsBodyMotion() != BodyMotion::Dynamic) {
+    if (!ApiSimulating()) {
         return false;
     }
 
@@ -373,17 +451,20 @@ bool PrimitiveComponent::RigidBodyIsAwake() const noexcept {
 }
 
 void PrimitiveComponent::PushBodySettings(BodySettingsChange change) noexcept {
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    const BodySettings* settings = ApiSettings();
+    if (body.IsNull() || settings == nullptr) {
         return;
     }
 
     if (PhysicsScene* scene = GetWorld().GetPhysicsScene(); scene != nullptr) {
-        scene->UpdateBodySettings(bodyHandle_, bodySettings_, change);
+        scene->UpdateBodySettings(body, *settings, change);
     }
 }
 
 bool PrimitiveComponent::ReadBodyKinematics(BodyKinematics& out) const noexcept {
-    if (bodyHandle_.IsNull()) {
+    const PhysicsBodyHandle body = ApiBody();
+    if (body.IsNull()) {
         return false;
     }
 
@@ -392,7 +473,7 @@ bool PrimitiveComponent::ReadBodyKinematics(BodyKinematics& out) const noexcept 
         return false;
     }
 
-    auto read = scene->ReadKinematics(bodyHandle_);
+    auto read = scene->ReadKinematics(body);
     if (!read) {
         return false;
     }
@@ -419,7 +500,14 @@ void PrimitiveComponent::WarnInvalidBodyValue(const char* property) const noexce
 float PrimitiveComponent::GetMass() const noexcept {
     // weld면 루트 body 값이다(UE GetBodyInstance() 기본 weld — 7.1.23절).
     float forwarded = 0.0f;
-    if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept { forwarded = root.GetMass(); })) {
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("GetMass", true);
+    }
+
+    if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
+            forwarded = root.PrimitiveComponent::GetMass();
+        })) {
         return forwarded;
     }
 
@@ -430,9 +518,19 @@ float PrimitiveComponent::GetMass() const noexcept {
 
 void PrimitiveComponent::SetMassOverrideInKg(float massInKg, bool overrideMass) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetMassOverrideInKg", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             root.SetMassOverrideInKg(massInKg, overrideMass);
         })) {
+        return;
+    }
+
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
         return;
     }
 
@@ -442,14 +540,24 @@ void PrimitiveComponent::SetMassOverrideInKg(float massInKg, bool overrideMass) 
         return;
     }
 
-    bodySettings_.overrideMass = overrideMass;
-    bodySettings_.massInKgOverride = massInKg;
+    settings->overrideMass = overrideMass;
+    settings->massInKgOverride = massInKg;
     PushBodySettings(BodySettingsChange::Mass);
 }
 
 void PrimitiveComponent::SetMassScale(float scale) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetMassScale", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept { root.SetMassScale(scale); })) {
+        return;
+    }
+
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
         return;
     }
 
@@ -459,7 +567,7 @@ void PrimitiveComponent::SetMassScale(float scale) noexcept {
         return;
     }
 
-    bodySettings_.massScale = scale;
+    settings->massScale = scale;
     PushBodySettings(BodySettingsChange::Mass);
 }
 
@@ -477,8 +585,18 @@ Vec3d PrimitiveComponent::GetCenterOfMass() const noexcept {
 
 void PrimitiveComponent::SetCenterOfMass(const Vec3d& offset) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetCenterOfMass", false);
+    }
+
     if (ForwardToWeldRoot(
             [&](PrimitiveComponent& root) noexcept { root.SetCenterOfMass(offset); })) {
+        return;
+    }
+
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
         return;
     }
 
@@ -488,7 +606,7 @@ void PrimitiveComponent::SetCenterOfMass(const Vec3d& offset) noexcept {
         return;
     }
 
-    bodySettings_.centerOfMassOffset = offset;
+    settings->centerOfMassOffset = offset;
     PushBodySettings(BodySettingsChange::Mass);
 }
 
@@ -507,9 +625,19 @@ Vec3d PrimitiveComponent::GetInertiaTensor() const noexcept {
 void PrimitiveComponent::SetPhysicsMaxAngularVelocityInDegrees(float maxDegrees,
                                                                bool addToCurrent) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetPhysicsMaxAngularVelocity", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             root.SetPhysicsMaxAngularVelocityInDegrees(maxDegrees, addToCurrent);
         })) {
+        return;
+    }
+
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
         return;
     }
 
@@ -525,8 +653,8 @@ void PrimitiveComponent::SetPhysicsMaxAngularVelocityInDegrees(float maxDegrees,
         return;
     }
 
-    bodySettings_.maxAngularVelocity = target;
-    bodySettings_.overrideMaxAngularVelocity = true;
+    settings->maxAngularVelocity = target;
+    settings->overrideMaxAngularVelocity = true;
     PushBodySettings(BodySettingsChange::MaxAngularVelocity);
 }
 
@@ -544,8 +672,13 @@ float PrimitiveComponent::GetPhysicsMaxAngularVelocityInDegrees() const noexcept
         return forwarded;
     }
 
-    if (bodySettings_.overrideMaxAngularVelocity) {
-        return bodySettings_.maxAngularVelocity;
+    const BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return 0.0f;
+    }
+
+    if (settings->overrideMaxAngularVelocity) {
+        return settings->maxAngularVelocity;
     }
 
     const PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
@@ -559,17 +692,23 @@ float PrimitiveComponent::GetPhysicsMaxAngularVelocityInRadians() const noexcept
 
 void PrimitiveComponent::SetEnableGravity(bool enable) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
-    if (ForwardToWeldRoot(
-            [&](PrimitiveComponent& root) noexcept { root.SetEnableGravity(enable); })) {
+    if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
+            root.PrimitiveComponent::SetEnableGravity(enable);
+        })) {
+        return;
+    }
+
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
         return;
     }
 
     // UE는 값이 같으면 아무것도 하지 않는다(깨우지도 않는다 — BodyInstance.cpp:3953).
-    if (bodySettings_.enableGravity == enable) {
+    if (settings->enableGravity == enable) {
         return;
     }
 
-    bodySettings_.enableGravity = enable;
+    settings->enableGravity = enable;
     PushBodySettings(BodySettingsChange::Gravity);
 }
 
@@ -580,12 +719,17 @@ void PrimitiveComponent::SetLinearDamping(float damping) noexcept {
         return;
     }
 
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     if (!math::IsFinite(damping) || damping < 0.0f) {
         WarnInvalidBodyValue("linearDamping");
         return;
     }
 
-    bodySettings_.linearDamping = damping;
+    settings->linearDamping = damping;
     PushBodySettings(BodySettingsChange::Damping);
 }
 
@@ -596,12 +740,17 @@ void PrimitiveComponent::SetAngularDamping(float damping) noexcept {
         return;
     }
 
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     if (!math::IsFinite(damping) || damping < 0.0f) {
         WarnInvalidBodyValue("angularDamping");
         return;
     }
 
-    bodySettings_.angularDamping = damping;
+    settings->angularDamping = damping;
     PushBodySettings(BodySettingsChange::Damping);
 }
 
@@ -611,11 +760,16 @@ void PrimitiveComponent::SetUseCCD(bool useCcd) noexcept {
         return;
     }
 
-    if (bodySettings_.continuousCollision == useCcd) {
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
         return;
     }
 
-    bodySettings_.continuousCollision = useCcd;
+    if (settings->continuousCollision == useCcd) {
+        return;
+    }
+
+    settings->continuousCollision = useCcd;
     PushBodySettings(BodySettingsChange::ContinuousCollision);
 }
 
@@ -626,22 +780,32 @@ void PrimitiveComponent::SetGyroscopicTorqueEnabled(bool enable) noexcept {
         return;
     }
 
-    if (bodySettings_.gyroscopicTorque == enable) {
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
         return;
     }
 
-    bodySettings_.gyroscopicTorque = enable;
+    if (settings->gyroscopicTorque == enable) {
+        return;
+    }
+
+    settings->gyroscopicTorque = enable;
     PushBodySettings(BodySettingsChange::GyroscopicTorque);
 }
 
 void PrimitiveComponent::SetConstraintMode(DofMode mode) noexcept {
+    BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return;
+    }
+
     if (static_cast<uint8>(mode) > static_cast<uint8>(DofMode::None)) {
         WarnInvalidBodyValue("dofMode");
         return;
     }
 
     // UE SetDOFLock은 같은 방식이어도 잠금을 다시 만든다(BodyInstance.cpp:849-853).
-    bodySettings_.dofMode = mode;
+    settings->dofMode = mode;
     PushBodySettings(BodySettingsChange::DegreesOfFreedom);
 }
 
@@ -652,17 +816,28 @@ float PrimitiveComponent::GetMassScale() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.massScale;
+    const BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return 0.0f;
+    }
+
+    return settings->massScale;
 }
 
 bool PrimitiveComponent::IsGravityEnabled() const noexcept {
     bool forwarded = false;
-    if (ForwardToWeldRoot(
-            [&](PrimitiveComponent& root) noexcept { forwarded = root.IsGravityEnabled(); })) {
+    if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
+            forwarded = root.PrimitiveComponent::IsGravityEnabled();
+        })) {
         return forwarded;
     }
 
-    return bodySettings_.enableGravity;
+    const BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return false;
+    }
+
+    return settings->enableGravity;
 }
 
 float PrimitiveComponent::GetLinearDamping() const noexcept {
@@ -672,7 +847,12 @@ float PrimitiveComponent::GetLinearDamping() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.linearDamping;
+    const BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return 0.0f;
+    }
+
+    return settings->linearDamping;
 }
 
 float PrimitiveComponent::GetAngularDamping() const noexcept {
@@ -682,7 +862,12 @@ float PrimitiveComponent::GetAngularDamping() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.angularDamping;
+    const BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return 0.0f;
+    }
+
+    return settings->angularDamping;
 }
 
 bool PrimitiveComponent::GetGyroscopicTorqueEnabled() const noexcept {
@@ -693,7 +878,12 @@ bool PrimitiveComponent::GetGyroscopicTorqueEnabled() const noexcept {
         return forwarded;
     }
 
-    return bodySettings_.gyroscopicTorque;
+    const BodySettings* settings = ApiSettings();
+    if (settings == nullptr) {
+        return false;
+    }
+
+    return settings->gyroscopicTorque;
 }
 
 } // namespace rocks

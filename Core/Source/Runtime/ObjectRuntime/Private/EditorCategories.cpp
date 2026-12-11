@@ -204,6 +204,8 @@ Result<void> MergeTypeCategories(const TypeEditorMeta* parent, const TypeEditorM
     out.meta.prioritizeCategories = prioritize.View();
     out.meta.flags = (own.flags & static_cast<uint32>(TypeEditFlags::HiddenInPicker)) |
                      ((own.flags | base.flags) & static_cast<uint32>(TypeEditFlags::NotPlaceable));
+    // 선언 순서 목록은 상속하지 않는다(own의 view를 빌린다).
+    out.meta.fieldOrder = own.fieldOrder;
     return Result<void>::Success();
 }
 

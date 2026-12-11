@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Base/Types.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Math/IntVector.h>
@@ -31,6 +32,12 @@ inline constexpr double DefaultOrthoFarPlane = 2097152.0;
 inline constexpr float DefaultSubsurfaceTransmittanceDistance = 0.15f;
 inline constexpr float MinSubsurfaceTransmittanceDistance = 0.05f;
 inline constexpr float MaxSubsurfaceTransmittanceDistance = 1.0f;
+// SubsurfaceProfile 산란 배율의 기본값과 범위다(UE r.SSS.Scale 기본 1, [0, N] — 1보다 크면 산란
+// 반경을 키운다, GetSubsurfaceRadiusScale은 max(0, ·)만. Renderer 32.6.13절 RS9b2b). 상한은 float
+// 최댓값(설정 범위가 상한을 요구한다)이다.
+inline constexpr float DefaultSubsurfaceScale = 1.0f;
+inline constexpr float MinSubsurfaceScale = 0.0f;
+inline constexpr float MaxSubsurfaceScale = NumericLimits<float>::Max();
 
 struct ViewDesc {
     ViewId id;
@@ -75,6 +82,13 @@ struct ViewDesc {
     // render.subsurface.transmittance_distance를 준다. 렌더러가 [0.05, 1]로 자른다(UE와 같다),
     // 유한해야 한다.
     float subsurfaceTransmittanceDistance = DefaultSubsurfaceTransmittanceDistance;
+    // SubsurfaceProfile 화면 공간 산란을 켜는가(UE r.SubsurfaceScattering)와 그 배율(UE r.SSS.Scale
+    // — 32.6.13절 RS9b2b)이다. 호스트가 설정 render.subsurface.enable·render.subsurface.scale을
+    // 준다. 렌더러는 Deferred view ∧ subsurfaceEnable ∧ subsurfaceScale > 0이면 산란을 켠다(조명
+    // pass의 확산 분리·재합성 pass). 배율은 유한해야 하고 렌더러가 음수를 0으로 자른다(1보다 크면
+    // RS9b3 산란 반경을 키운다). 예: 산란을 끈 비교 view는 desc.subsurfaceEnable = false.
+    bool subsurfaceEnable = true;
+    float subsurfaceScale = DefaultSubsurfaceScale;
 };
 
 } // namespace rocks::render

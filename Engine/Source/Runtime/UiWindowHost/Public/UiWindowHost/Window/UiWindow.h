@@ -87,6 +87,9 @@ private:
     Application app_;
     InputAdapter adapter_;
     input::InputQueue queue_;
+    // 모달 프레임 동안 막힌 이 창의 창 상태 이벤트다(Docs/Design/UiToolkit 33.17절 — 다음 Step
+    // 갱신이 대기 입력보다 먼저 넣는다).
+    Array<input::InputEvent> held_;
     Array<uint8> consumed_;
     DrawBatch batch_;
     SurfaceRecorder surfaces_;

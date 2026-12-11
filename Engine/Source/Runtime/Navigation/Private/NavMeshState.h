@@ -1,0 +1,69 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Navigation/NavAreaTable.h>
+#include <Navigation/NavMesh.h>
+#include <Navigation/NavigationAllocator.h>
+
+#include "NavDetourFilter.h"
+
+#include <DetourNavMesh.h>
+#include <DetourNavMeshQuery.h>
+
+namespace rocks {
+
+static_assert(sizeof(dtPolyRef) == sizeof(NavPolyRef), "DT_POLYREF64 must reach every consumer");
+
+// NavMesh 내부 상태다(Docs/Design/Navigation 3.1절). Detour navmesh와 게임 스레드 질의 context를
+// 소유한다. 질의 버퍼는 지을 때 한 번 잡는다: 통로는 maxSearchNodes개(통로는 방문 node 수를 넘지
+// 않는다), straight path 점은 통로 + 2개.
+struct NavMesh::State {
+    State() noexcept
+        : corridor(NavigationAllocator()), straightPoints(NavigationAllocator()),
+          straightFlags(NavigationAllocator()), straightRefs(NavigationAllocator()) {
+    }
+
+    ~State() {
+        if (query != nullptr) {
+            dtFreeNavMeshQuery(query);
+        }
+
+        if (mesh != nullptr) {
+            dtFreeNavMesh(mesh);
+        }
+    }
+
+    State(const State&) = delete;
+    State& operator=(const State&) = delete;
+
+    dtNavMesh* mesh = nullptr;
+    dtNavMeshQuery* query = nullptr;
+    // navmesh 기본 filter다(지을 때 area 표로 — 3.6절).
+    navigation::NavDetourFilter filter;
+    // 덮어쓰기가 있는 질의 filter를 적용하는 자리다(질의마다 기본 비용을 복사한다 — 할당 없음).
+    // 질의는 한 스레드 계약이라 navmesh에 하나다(NV6 비동기 질의는 질의마다 따로 둔다).
+    navigation::NavFilterCosts queryCosts;
+    navigation::NavDetourFilter queryFilter;
+    // 잘못된 질의 filter Warning을 남겼는지다(navmesh마다 한 번 — AI가 프레임마다 질의한다).
+    bool filterWarningLogged = false;
+    Vec3d origin{};
+    NavAgentSettings agent;
+    NavMeshGenerationSettings generation;
+    NavAreaTable areas;
+    uint32 tileCount = 0;
+    uint64 version = 0;
+
+    Array<dtPolyRef> corridor;
+    Array<float> straightPoints;
+    Array<unsigned char> straightFlags;
+    Array<dtPolyRef> straightRefs;
+};
+
+// NavMesh 내부 상태 접근이다(모듈 안·시험 전용).
+struct NavMeshInternal {
+    static const NavMesh::State* StateOf(const NavMesh& navMesh) noexcept {
+        return navMesh.state_.Get();
+    }
+};
+
+} // namespace rocks

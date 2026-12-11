@@ -28,7 +28,20 @@ struct ReferenceSurface {
     // 법선이다. 꺼지면 둘 다 normal이다.
     bool clearCoatBottomNormalEnabled = false;
     rocks::Vec3d clearCoatBottomNormal{0.0, 0.0, 1.0};
+    // SubsurfaceProfile(32.6.13절 RS9b2a)의 반사 lobe다: subsurfaceProfileDualLobe(Deferred view —
+    // UE FORWARD_SHADING 0)면 subsurfaceProfileDualSpecular(atlas 열 5의 xyz — Roughness0 / 2,
+    // Roughness1 / 2, LobeMix를 장치 형식으로 해독한 값)와 opacity로 이중 lobe, 아니면 단일 lobe다.
+    bool subsurfaceProfileDualLobe = false;
+    rocks::Vec3d subsurfaceProfileDualSpecular;
+    // SubsurfaceProfile 산란 켬 Deferred view(32.6.13절 RS9b2b — UE GBuffer.BaseColor 1)다: 켜지면
+    // F0는 baseColor로 구하고 확산 색은 (1, 1, 1) × (1 − metallic)이다. 표면 규칙 뒤 모델이
+    // SubsurfaceProfile일 때만 듣는다(opacity 문턱으로 DefaultLit이 된 표면은 그대로).
+    bool subsurfaceScatterAlbedo = false;
 };
+
+// 이중 반사 lobe 0의 거칠기 하한이다(UE GetSubsurfaceProfileDualSpecular — CPU 기준 상수, 셰이더는
+// Shared/SubsurfaceProfileLayout.h SubsurfaceDualSpecularMinRoughness).
+inline constexpr double ReferenceSubsurfaceMinDualRoughness = 0.02;
 
 // 광원 하나의 그림자 항이다(UE SurfaceShadow·TransmissionShadow — 그림자 없는 광원은 surface =
 // 그림자 없는 광원 항(Forward 1·Deferred 화면 AO), transmission = 1).
@@ -47,12 +60,14 @@ struct ReferenceLightingInputs {
 
 // shading model 범위 규칙을 적용한 표면이다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules
 // — UE SetGBufferForShadingModel): ClearCoat customData0·1 saturate·바닥 roughness ≤ 254/255, Cloth
-// customData0 saturate, GBuffer D 모델의 subsurfaceColor·opacity saturate. 다른 칸은 그대로다.
+// customData0 saturate, GBuffer D 모델의 subsurfaceColor·opacity saturate, SubsurfaceProfile은
+// opacity가 문턱(0.1) 이하면 DefaultLit. 다른 칸은 그대로다.
 ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& surface) noexcept;
 
 // 광원 하나의 직접광 기여의 CPU 참조다(Engine/Shaders/Private/Lighting/DirectLighting.rsh
 // ForwardLightContribution과 같은 식을 double로: UE DefaultLitBxDF·ClearCoatBxDF·SubsurfaceBxDF·
-// TwoSidedBxDF·ClothBxDF, SpecularGGX·EnergyNormalization·SphereMaxNoH·SphereHorizonCosWrap·
+// TwoSidedBxDF·ClothBxDF·SubsurfaceProfileBxDF(투과 없음 — RS9b2a), SpecularGGX·DualSpecularGGX·
+// Diffuse_Burley·EnergyNormalization·SphereMaxNoH·SphereHorizonCosWrap·
 // GetLocalLightAttenuation). light는 렌더러에 보낸 desc 그대로(world 위치), position은 world
 // 위치, normal·toCamera는 단위 벡터다. lighting channel 0(bit 0)이 없는 광원은 0이다. 반환은 광원
 // 색 × mask × (surface × (확산 + 반사) + transmission × 투과)다(emissive 제외).
@@ -62,6 +77,29 @@ rocks::Vec3d ReferenceLightContribution(const ReferenceSurface& surface,
                                         const rocks::render::RenderLightDesc& light,
                                         const ReferenceLightShadow& shadow,
                                         const ReferenceLightingInputs& inputs) noexcept;
+
+// 광원 하나의 기여를 확산·반사로 나눈 값이다(셰이더 LightingSplit — UE LightAccumulator_AddSplit).
+// diffuse = 색 × mask × (확산 × surface + 투과 × transmission) × diffuseScale, specular = 색 ×
+// mask × 반사 × surface × specularScale이고 합이 ReferenceLightContribution이다.
+struct ReferenceLightSplit {
+    rocks::Vec3d diffuse;
+    rocks::Vec3d specular;
+};
+
+ReferenceLightSplit ReferenceLightContributionSplit(
+    const ReferenceSurface& surface, const rocks::Vec3d& position, const rocks::Vec3d& normal,
+    const rocks::Vec3d& toCamera, const rocks::render::RenderLightDesc& light,
+    const ReferenceLightShadow& shadow, const ReferenceLightingInputs& inputs) noexcept;
+
+// 작업 색 공간(Rec.709) 휘도다(셰이더 ColorSpaces.rsh Luminance — UE LuminanceFactors).
+double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;
+
+// SubsurfaceProfile Bypass 재합성(셰이더 SubsurfaceRecombine.rsf — UE SubsurfaceRecombinePS의
+// NO_SCATTERING 갈래)이다: L = 휘도(color), DF = L > 0 ? saturate(alpha / L) : 0, 결과 = color × DF
+// × storedBaseColor + color × (1 − DF). color·alpha는 base color 1로 조명한 SceneColor와 그
+// 알파(확산 몫 휘도), storedBaseColor는 GBuffer에 저장된 base color다.
+rocks::Vec3d ReferenceSubsurfaceRecombine(const rocks::Vec3d& color, double alpha,
+                                          const rocks::Vec3d& storedBaseColor) noexcept;
 
 // Forward+ 직접광의 CPU 참조다(Docs/Design/Renderer 24.5절 RS1d·32.3절 RS9a1): 모든 광원의
 // ReferenceLightContribution 합이다(그림자 없음 — grid는 보지 않는다, 모든 광원 — grid는 보수적이라

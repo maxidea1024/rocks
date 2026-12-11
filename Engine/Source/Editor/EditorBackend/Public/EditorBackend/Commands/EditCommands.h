@@ -45,12 +45,63 @@ public:
     // Transaction 안에 중첩된 범위(깊이 2 이상)는 취소할 수 없다 — TransactionMismatch.
     CommandResult CancelTransaction(const CommandHeader& header) noexcept;
 
-    // targets의 path를 value로 쓴다(EditField — kind Committed, 자기 범위 "Set Property"). 18.6절
-    // 1–8단계를 모두 본다. Conflict면 conflictValues(주면)에 대상 순서로 지금 값을 채운다. 일부
-    // 대상만 쓰였으면 Failed이고 outcome이 대상별 수를 알린다.
+    // targets의 path를 value로 쓴다(EditField — kind Committed). 18.6절 1–8단계를 모두 본다.
+    // Conflict면 conflictValues(주면)에 대상 순서로 지금 값을 채운다. 일부 대상만 쓰였으면
+    // Failed이고 outcome이 대상별 수를 알린다. title은 자기 범위 제목이다(비면 "Set Property" —
+    // Inspector는 "Edit {Name}", Docs/Design/RocksStrata 29장 STD110. 복사해 둔다).
     CommandResult SetProperty(const CommandHeader& header, Span<const ObjectHandle> targets,
                               PropertyPath path, const FieldValue& value,
-                              Array<FieldValue>* conflictValues = nullptr) noexcept;
+                              Array<FieldValue>* conflictValues = nullptr,
+                              StringView title = {}) noexcept;
+
+    // targets의 컨테이너를 op로 바꾼다(18.6절 명령 표, Docs/Design/RocksStrata 29장 ST6b3b
+    // 세부 2). path는 Add·Clear면 컨테이너 필드 경로(끝 선택자 없음), Insert·Delete·Duplicate면
+    // 원소 경로(배열 Index, Set·Map Delete Key)다. 1–6단계의 필드 몫(컨테이너 필드로)과 8단계를
+    // 본다. 거부: 컨테이너가 아님·op나 선택자가 종류에 맞지 않음 TypeMismatch, 정적 배열·struct
+    // 원소 Duplicate NotEditable, 원소 번호가 원소 수 이상·상한 도달·기본 키가 이미 있음·지울 키
+    // 없음 InvalidValue(원인 오류 InvalidArgument·CapacityExceeded·AlreadyExists·NotFound, 대상
+    // 색인). 새 원소는 영 값이고 enum은 값 0 열거자(없으면 첫 열거자)다. title은 자기 범위
+    // 제목이다(비면 "Add Element"·"Clear Elements"·"Insert Element"·"Delete Element"·"Duplicate
+    // Element").
+    //
+    // 사용 예(Inspector 배열 머리 추가 단추):
+    //   const PathStep steps[] = {{NumbersId}};
+    //   auto result = commands.EditContainer(header, selected, PropertyPath{steps},
+    //                                        ContainerOp::Add);
+    CommandResult EditContainer(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                PropertyPath path, ContainerOp op, StringView title = {}) noexcept;
+
+    // targets의 Optional 필드 path(끝 선택자 없음)를 켜거나 끈다(18.6절 명령 표, Docs/Design/
+    // RocksStrata 29장 ST6b3c 세부 2 — UE IPropertyHandleOptional::SetOptionalValue·
+    // ClearOptionalValue). set이면 모든 대상을 기본 값으로 set하고(이미 set인 대상도 — UE "Set all
+    // to Value"), 아니면 set인 대상만 unset으로 만든다. 단일 값 Optional은 기본 값(EditContainer
+    // 새 원소 규칙)을 present로 쓰고, Optional<값 struct>는 struct 기본 값을 만든다. 1–6단계의 필드
+    // 몫과 8단계를 본다. 거부: Optional 필드가 아니거나 끝 선택자가 있음 TypeMismatch, 기본 enum
+    // 값을 정하지 못함 InvalidValue. title은 자기 범위 제목이다(비면 "Set Optional"·"Clear
+    // Optional").
+    //
+    // 사용 예(Inspector "Set to Value" 단추):
+    //   const PathStep steps[] = {{MaybeCountId}};
+    //   auto result = commands.SetOptional(header, selected, PropertyPath{steps}, true);
+    CommandResult SetOptional(const CommandHeader& header, Span<const ObjectHandle> targets,
+                              PropertyPath path, bool set, StringView title = {}) noexcept;
+
+    // targets의 InstancedStruct 값 path(필드·struct 멤버·배열 원소 Index·Map 값 Key)를 struct
+    // type의 기본 값으로 바꾸거나(type이 0이면 비운다) 한다(18.6절 명령 표, 29장 ST6b3c 세부 2 —
+    // UE SInstancedStructPicker "Set Struct", InitializeAs). 같은 형이어도 기본 값으로 바꾸고,
+    // 비우기는 이미 빈 대상을 바꾸지 않는다. 1–6단계의 필드 몫(끝 선택자를 뗀 필드 경로로)과
+    // 8단계를 본다. 거부: 값이 InstancedStruct가 아님 TypeMismatch, type 미등록
+    // InvalidValue(NotFound), struct가 아님·담을 수 없음·Base 자신이나 파생이 아님
+    // InvalidValue(InvalidArgument), 원소 번호가 원소 수 이상·Map 키 없음
+    // InvalidValue(InvalidArgument·NotFound, 대상 색인). 위치 깊이 + struct 깊이가 MaxStructDepth를
+    // 넘으면 쓰기에서 Failed다. title은 자기 범위 제목이다(비면 "Set Struct").
+    //
+    // 사용 예(Inspector 형 콤보):
+    //   const PathStep steps[] = {{PayloadId}};
+    //   auto result = commands.SetInstancedType(header, selected, PropertyPath{steps},
+    //                                           GeneratedType<WeaponRow>::Id());
+    CommandResult SetInstancedType(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                   PropertyPath path, TypeId type, StringView title = {}) noexcept;
 
     // 기록부 Undo·Redo다(revision을 검사한다). 되돌릴 것이 없거나 적용이 실패하면 Failed(그
     // 오류)다. 첫 단계를 쓴 뒤의 실패(구조 단계를 되쓰지 못함 — 그 오류, 대상별 실패 — 첫 오류)도
@@ -66,9 +117,10 @@ public:
     // 끌기를 시작한다(18.6절 명령 표 — 기록부 토큰을 열고 InteractiveEdit::Begin). 결과의
     // transactionId가 끌기 번호다(뒤 Update·Commit·Cancel의 header.transactionId). 끝날 때까지 그
     // Registry의 다른 명령은 Busy다(끌기 자신의 Update·Commit·Cancel은 빠진다). 값은 보지 않고
-    // 18.6절 1–6단계(필드 몫)·8단계(revision)를 본다. targets·path는 복사해 둔다.
+    // 18.6절 1–6단계(필드 몫)·8단계(revision)를 본다. targets·path는 복사해 둔다. title은 토큰
+    // 제목이다(비면 "Set Property" — SetProperty와 같다).
     CommandResult BeginInteractive(const CommandHeader& header, Span<const ObjectHandle> targets,
-                                   PropertyPath path) noexcept;
+                                   PropertyPath path, StringView title = {}) noexcept;
 
     // 끌기 중의 값을 쓴다(kind Interactive — 기록은 Commit 때 하나). 값마다 형식·범위를 다시 본다
     // (사용자 출처는 자른다). 거부된 갱신은 Rejected이고 끌기는 계속된다. revision은 검사하지

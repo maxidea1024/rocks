@@ -1,0 +1,354 @@
+#include <EditorBackend/Commands/EditCommands.h>
+
+#include "CommandDefaults.h"
+#include "CommandValidation.h"
+
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/PathKey.h>
+#include <Object/PropertyPath.h>
+#include <Object/TypeLease.h>
+#include <Object/TypeRegistry.h>
+
+// 컨테이너 구조 변경 명령이다(Docs/Design/RocksStrata/18-SelectionAndCommands/ 18.6절 명령 표, 29장
+// ST6b3b 세부 2 — UE FPropertyHandleArray·Set·Map의 AddItem·EmptyArray·Insert·DeleteItem·
+// DuplicateItem).
+namespace rocks::editor {
+
+namespace {
+
+// 명령이 여는 범위 이름이다(29장 STD110 — UE "Add Child" 등에서 원소 낱말만 Rocks 식).
+constexpr StringView AddElementTitle = "Add Element";
+constexpr StringView ClearElementsTitle = "Clear Elements";
+constexpr StringView InsertElementTitle = "Insert Element";
+constexpr StringView DeleteElementTitle = "Delete Element";
+constexpr StringView DuplicateElementTitle = "Duplicate Element";
+
+StringView DefaultTitle(ContainerOp op) noexcept {
+    switch (op) {
+    case ContainerOp::Add:
+        return AddElementTitle;
+    case ContainerOp::Clear:
+        return ClearElementsTitle;
+    case ContainerOp::Insert:
+        return InsertElementTitle;
+    case ContainerOp::Delete:
+        return DeleteElementTitle;
+    case ContainerOp::Duplicate:
+        return DuplicateElementTitle;
+    }
+
+    return AddElementTitle;
+}
+
+EditChangeKind ChangeKind(ContainerOp op) noexcept {
+    switch (op) {
+    case ContainerOp::Add:
+    case ContainerOp::Insert:
+        return EditChangeKind::ElementAdded;
+    case ContainerOp::Clear:
+        return EditChangeKind::Cleared;
+    case ContainerOp::Delete:
+        return EditChangeKind::ElementRemoved;
+    case ContainerOp::Duplicate:
+        return EditChangeKind::ElementDuplicated;
+    }
+
+    return EditChangeKind::General;
+}
+
+// op가 원소 경로를 받는지다(Insert·Delete·Duplicate).
+bool TakesElement(ContainerOp op) noexcept {
+    return op == ContainerOp::Insert || op == ContainerOp::Delete || op == ContainerOp::Duplicate;
+}
+
+// op가 원소를 하나 늘리는지다(상한 검사).
+bool Grows(ContainerOp op) noexcept {
+    return op == ContainerOp::Add || op == ContainerOp::Insert || op == ContainerOp::Duplicate;
+}
+
+bool IsKeyed(ValueKind kind) noexcept {
+    return kind == ValueKind::Set || kind == ValueKind::Map;
+}
+
+// 대상 하나의 쓰기 문맥이다(EditObjects 쓰기 함수 — 대상마다 부른다). container는 끝 선택자 없는
+// 컨테이너 경로, element는 원소 경로(Insert·Delete·Duplicate) 또는 새 키 경로(Set·Map Add)다.
+// fill은 새 원소·Map 값(struct 원소·값 struct Map이면 null)이다.
+struct ContainerWrite {
+    ObjectRegistry& registry;
+    const ObjectAccessContext& access;
+    Allocator& allocator;
+    ContainerOp op;
+    ValueKind shape;
+    PropertyPath container;
+    PropertyPath element;
+    const FieldValue* fill;
+};
+
+EditWrite WriteArray(ContainerWrite& write, ObjectHandle object) noexcept {
+    PathStep steps[MaxPropertyPathSteps];
+    switch (write.op) {
+    case ContainerOp::Add: {
+        auto count = PathCount(write.registry, write.access, object, write.container);
+        if (!count) {
+            return WrittenOf(Result<void>::Failure(count.Error()));
+        }
+
+        const PropertyPath end =
+            IndexPath(write.container, static_cast<uint32>(count.Value()), steps);
+        return WrittenOf(PathInsertElement(write.registry, write.access, object, end, write.fill));
+    }
+    case ContainerOp::Clear:
+        return WrittenOf(PathClear(write.registry, write.access, object, write.container));
+    case ContainerOp::Insert:
+        return WrittenOf(
+            PathInsertElement(write.registry, write.access, object, write.element, write.fill));
+    case ContainerOp::Delete:
+        return WrittenOf(PathRemoveElement(write.registry, write.access, object, write.element));
+    case ContainerOp::Duplicate: {
+        FieldValue copy(write.allocator);
+        if (auto read = PathRead(write.registry, write.access, object, write.element, copy);
+            !read) {
+            return WrittenOf(Result<void>::Failure(read.Error()));
+        }
+
+        const uint32 index = write.element.steps[write.element.steps.Size() - 1].index;
+        const PropertyPath next = IndexPath(write.container, index + 1, steps);
+        return WrittenOf(PathInsertElement(write.registry, write.access, object, next, &copy));
+    }
+    }
+
+    return WrittenOf(Result<void>::Failure(ErrorCode::Unsupported));
+}
+
+EditWrite WriteKeyed(ContainerWrite& write, ObjectHandle object) noexcept {
+    switch (write.op) {
+    case ContainerOp::Add: {
+        if (write.fill != nullptr) {
+            return WrittenOf(
+                PathWrite(write.registry, write.access, object, write.element, *write.fill));
+        }
+
+        auto inserted = PathInsertKey(write.registry, write.access, object, write.element);
+        if (!inserted) {
+            return WrittenOf(Result<void>::Failure(inserted.Error()));
+        }
+
+        return WrittenOf(Result<void>::Success());
+    }
+    case ContainerOp::Clear:
+        return WrittenOf(PathClear(write.registry, write.access, object, write.container));
+    case ContainerOp::Delete:
+        return WrittenOf(PathEraseKey(write.registry, write.access, object, write.element));
+    case ContainerOp::Insert:
+    case ContainerOp::Duplicate:
+        break;
+    }
+
+    return WrittenOf(Result<void>::Failure(ErrorCode::Unsupported));
+}
+
+EditWrite WriteContainer(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    auto& write = *static_cast<ContainerWrite*>(user);
+    return IsKeyed(write.shape) ? WriteKeyed(write, object) : WriteArray(write, object);
+}
+
+// Clear만 쓴다: 이미 빈 대상은 바뀌지 않는다(읽지 못하면 쓰기에서 오류를 낸다).
+bool ContainerNotEmpty(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
+    (void)objectIndex;
+    auto& write = *static_cast<ContainerWrite*>(user);
+    auto count = PathCount(write.registry, write.access, object, write.container);
+    return !count || count.Value() > 0;
+}
+
+// path 끝 선택자가 op와 컨테이너 종류에 맞는지다(Add·Clear는 없음, 배열 원소는 Index, Set·Map
+// Delete는 Key, Set·Map의 Insert·Duplicate는 받지 않는다).
+bool SelectorFits(ContainerOp op, ValueKind shape, PathSelector selector) noexcept {
+    if (!TakesElement(op)) {
+        return selector == PathSelector::None;
+    }
+
+    if (IsKeyed(shape)) {
+        return op == ContainerOp::Delete && selector == PathSelector::Key;
+    }
+
+    return selector == PathSelector::Index;
+}
+
+} // namespace
+
+CommandResult EditCommands::EditContainer(const CommandHeader& header,
+                                          Span<const ObjectHandle> targets, PropertyPath path,
+                                          ContainerOp op, StringView title) noexcept {
+    CommandResult result = StartResult(header);
+    EditDocument* document = nullptr;
+    if (!CheckDocument(documents_, header, true, document, result)) {
+        return result;
+    }
+
+    TransactionHistory& history = document->History();
+    ObjectRegistry& registry = history.Registry();
+    const ObjectAccessContext& access = history.Access();
+    if (!CheckTargets(*document, registry, access, targets, result)) {
+        return result;
+    }
+
+    if (path.steps.IsEmpty() || path.steps.Size() > MaxPropertyPathSteps) {
+        Reject(result, CommandIssue::UnknownField, NoTargetIndex, ErrorCode::InvalidArgument);
+        return result;
+    }
+
+    // 필드 몫은 컨테이너 필드로 본다(원소 경로면 끝 선택자를 뗀다).
+    PathStep containerSteps[MaxPropertyPathSteps];
+    const PathStep last = path.steps[path.steps.Size() - 1];
+    const PropertyPath container = FieldPath(path, containerSteps);
+    if (!CheckField(*document, registry, access, allocator_, targets, container, result)) {
+        return result;
+    }
+
+    PathFieldChain chain;
+    if (auto resolved = ResolvePathFields(registry, access, targets[0], container, chain);
+        !resolved) {
+        Reject(result, CommandIssue::UnknownField, 0, resolved.Error());
+        return result;
+    }
+
+    const FieldSchema& field = *chain.fields[chain.count - 1];
+    const ValueKind shape = field.value.kind;
+    if (shape == ValueKind::StaticArray) {
+        // 고정 길이다(UE도 C 배열에 추가·지우기 단추가 없다).
+        Reject(result, CommandIssue::NotEditable, NoTargetIndex, ErrorCode::Unsupported);
+        return result;
+    }
+
+    if ((shape != ValueKind::Array && !IsKeyed(shape)) || !SelectorFits(op, shape, last.selector)) {
+        Reject(result, CommandIssue::TypeMismatch, NoTargetIndex, ErrorCode::TypeMismatch);
+        return result;
+    }
+
+    // struct·InstancedStruct 원소·값은 aggregate다(넣기는 기본·빈 값 — 값을 주지 않는다, 리플렉션
+    // B9j).
+    const bool structValue =
+        field.element.kind == ValueKind::Struct || field.element.kind == ValueKind::InstancedStruct;
+    if (op == ContainerOp::Duplicate && structValue) {
+        // struct·InstancedStruct 원소를 깊게 복사하는 경로 연산은 29장 ST6b3b4다.
+        Reject(result, CommandIssue::NotEditable, NoTargetIndex, ErrorCode::Unsupported);
+        return result;
+    }
+
+    // 새 원소·Map 값과 Set·Map Add의 새 키 경로다.
+    FieldValue fill(allocator_);
+    const FieldValue* fillValue = nullptr;
+    const bool needsFill = op == ContainerOp::Insert ||
+                           (op == ContainerOp::Add && shape != ValueKind::Set && !structValue);
+    if (needsFill && !structValue) {
+        if (auto made = MakeDefaultValue(registry.Types(), field.element, fill); !made) {
+            Reject(result, CommandIssue::InvalidValue, NoTargetIndex, made.Error());
+            return result;
+        }
+
+        fillValue = &fill;
+    }
+
+    Array<uint8> keyWire(allocator_);
+    Array<PathKey> keys(allocator_);
+    PathStep keySteps[MaxPropertyPathSteps];
+    PropertyPath element = path;
+    if (op == ContainerOp::Add && IsKeyed(shape)) {
+        const ValueType keyType = shape == ValueKind::Set ? field.element : field.key;
+        if (auto made = AppendDefaultKey(registry.Types(), keyType, keyWire); !made) {
+            Reject(result, CommandIssue::InvalidValue, NoTargetIndex, made.Error());
+            return result;
+        }
+
+        if (auto reserved = keys.TryReserve(path.keys.Size() + 1); !reserved) {
+            Fail(result, reserved.Error());
+            return result;
+        }
+
+        (void)keys.TryAppend(path.keys);
+        (void)keys.TryPushBack(PathKey{.kind = keyType.kind, .wire = keyWire.View()});
+        element = IndexPath(container, 0, keySteps);
+        keySteps[path.steps.Size() - 1].selector = PathSelector::Key;
+        keySteps[path.steps.Size() - 1].index = static_cast<uint32>(path.keys.Size());
+        element.keys = keys.View();
+    }
+
+    // 대상마다 원소 번호·상한·키를 본다(쓰기 전에 모두 — 18.6절 STD23).
+    for (uint32 index = 0; index < targets.Size(); ++index) {
+        auto count = PathCount(registry, access, targets[index], container);
+        if (!count) {
+            Reject(result, CommandIssue::InvalidValue, index, count.Error());
+            return result;
+        }
+
+        if (Grows(op) && field.maxElements != 0 && count.Value() >= field.maxElements) {
+            Reject(result, CommandIssue::InvalidValue, index, ErrorCode::CapacityExceeded);
+            return result;
+        }
+
+        if (TakesElement(op) && !IsKeyed(shape) && last.index >= count.Value()) {
+            Reject(result, CommandIssue::InvalidValue, index, ErrorCode::InvalidArgument);
+            return result;
+        }
+
+        if (IsKeyed(shape) && (op == ContainerOp::Add || op == ContainerOp::Delete)) {
+            auto present = PathContains(registry, access, targets[index], element);
+            if (!present) {
+                Reject(result, CommandIssue::InvalidValue, index, present.Error());
+                return result;
+            }
+
+            if (op == ContainerOp::Add && present.Value()) {
+                // UE도 기본 키 원소가 이미 있으면 추가하지 않는다.
+                Reject(result, CommandIssue::InvalidValue, index, ErrorCode::AlreadyExists);
+                return result;
+            }
+
+            if (op == ContainerOp::Delete && !present.Value()) {
+                Reject(result, CommandIssue::InvalidValue, index, ErrorCode::NotFound);
+                return result;
+            }
+        }
+    }
+
+    if (CheckRevision(header, *document, result)) {
+        return result;
+    }
+
+    auto begun = history.Begin(title.IsEmpty() ? DefaultTitle(op) : title);
+    if (!begun) {
+        Fail(result, begun.Error());
+        result.revision = document->Revision();
+        return result;
+    }
+
+    ContainerWrite write{.registry = registry,
+                         .access = access,
+                         .allocator = allocator_,
+                         .op = op,
+                         .shape = shape,
+                         .container = container,
+                         .element = element,
+                         .fill = fillValue};
+    const EditItem items[] = {{.path = container, .kind = ChangeKind(op)}};
+    const EditRequest request{
+        .objects = targets, .items = items, .origin = ToEditOrigin(header.origin)};
+    auto edited = EditObjects(registry, access, request, WriteContainer, &write,
+                              op == ContainerOp::Clear ? ContainerNotEmpty : nullptr);
+    if (!edited) {
+        Fail(result, edited.Error());
+    } else {
+        result.outcome = edited.Value();
+        if (result.outcome.failed + result.outcome.partial > 0) {
+            Fail(result, result.outcome.firstError);
+        }
+    }
+
+    CloseScope(history, begun.Value());
+    result.revision = document->Revision();
+    return result;
+}
+
+} // namespace rocks::editor

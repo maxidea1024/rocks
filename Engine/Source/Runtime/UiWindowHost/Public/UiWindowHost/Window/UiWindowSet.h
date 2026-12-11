@@ -77,12 +77,23 @@ public:
     // 백그라운드 갱신이다(33.13절): Step 맨 앞과 modal 루프 안 바로 그리기(크기 조절·OS 파일
     // 끌기) 앞에서 부르고, 참(비동기 작업이 남음)이면 Run의 유휴 대기 상한을
     // BackgroundUpdateMilliseconds로 줄인다. 원격 이미지 완료 반영 같은 일에 쓴다. 잡은 대상은
-    // 집합보다 오래 살아야 한다. 갱신 안에서 창을 더하거나 빼지 않는다.
+    // 집합보다 오래 살아야 한다. 갱신 안에서 창을 더하거나 빼지 않는다(그 일은 SetFrameUpdate).
     //
     // 사용 예:
     //   windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda(
     //       [&presenter]() noexcept { return presenter.Pump(); }));
     void SetBackgroundUpdate(Delegate<bool()>&& update) noexcept;
+
+    // 프레임 갱신이다(Docs/Design/UiToolkit 33.16절): Step 맨 앞, 백그라운드 갱신 바로 뒤에 한 번
+    // 부른다(OS 메시지 처리·창 갱신 전). live resize·OS 파일 끌기의 바로 그리기에서는 부르지
+    // 않으므로 안에서 창을 더하거나(Add·AddModalWindow) 모달을 닫아도(CloseModalWindow) 된다 — 더한
+    // 창은 같은 Step에서 갱신되고 닫은 모달은 같은 Step에서 빠진다. 잡은 대상은 집합보다 오래
+    // 산다. 비우면 부르지 않는다.
+    //
+    // 사용 예(백그라운드 갱신이 당긴 상태로 창을 여닫기):
+    //   windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
+    //       [&progress]() noexcept { progress.SyncWindow(); }));
+    void SetFrameUpdate(Delegate<void()>&& update) noexcept;
 
     // OS 파일 끌기를 켠다(33.13·36.10절 DT3 — 기본 끔). 창을 더하기 전에 부른다 — Add가 창마다 OS
     // drop·drag 처리기를 건다. 단계는 그 창 Application의 외부 끌기(BeginExternalDrag·Update·Leave·
@@ -165,6 +176,17 @@ public:
     // 주 창이다(창이 없으면 nullptr).
     UiWindow* Primary() noexcept;
 
+    // out을 비우고 집합의 창을 넣는다(Docs/Design/UiToolkit 33.18절, UE
+    // FSlateApplication::GetTopLevelWindows): 주 창 먼저, 나머지는 집합 순서(떠 있는 독 창·모달
+    // 창, 닫기를 기다리는 창도 빠지기 전까지 든다). 포인터는 다음 창 빼기(Step의 미룬 Remove·
+    // Remove)까지만 유효하다 — 더 오래 쥐려면 다음에 다시 모은 목록과 주소로만 비교한다. 오류: 할당
+    // 실패(out은 그때까지 넣은 창).
+    //
+    // 사용 예:
+    //   Array<UiWindow*> list(allocator);
+    //   if (windows.CollectWindows(list)) { for (UiWindow* window : list) { ... } }
+    Result<void> CollectWindows(Array<UiWindow*>& out) noexcept;
+
     // window가 쥔 제목을 title로 바꾼다(복제 — Docs/Design/UiToolkit 33.15절 1, UE
     // SWindow::SetTitle). 직접 그린 테두리면 제목 막대 레이블을 TitleFactory로 새로 만들어 넣고, OS
     // 제목은 다음 Step이 그 창의 언어로 풀어 넘긴다. 무효 Text면 막대 제목을 비우고 OS 제목은
@@ -212,6 +234,19 @@ public:
     // 모달 창이 열려 있고 window가 맨 위 모달이 아니면 참이다(입력을 버린다 — UE
     // ShouldProcessUserInputMessages).
     bool IsInputBlocked(const UiWindow& window) const noexcept;
+
+    // 막는 작업 중 모달 한 프레임을 돈다(Docs/Design/UiToolkit 33.17절 — UE 슬로 작업의
+    // FSlateApplication::Tick). 프레임 갱신 hook(창 여닫기) 뒤 맨 위 모달이 있으면 OS 메시지를
+    // 처리하고 그 모달만 입력·배치·그리기를 한다. 막힌 창은 사용자 입력을 버리고(창 상태 이벤트는
+    // 다음 Step으로 미룸) 그리지 않는다 — 그 창의 입력 처리 안에서 불릴 수 있다. 창 정리·닫기
+    // guard·시스템 모달 task는 다음 Step이다. 그린 창이 있으면 참이다. 주 창이 없거나, 모달 프레임·
+    // 바로 그리기·시스템 모달 task 안이거나, 맨 위 모달이 없으면 아무 일도 없이 거짓이다. 오류: 큐
+    // 할당·모달 창 갱신·제출 오류는 그 오류.
+    //
+    // 사용 예(진행 hub UI 펌프 — 막는 작업의 진행 보고가 UI 스레드에서 부른다):
+    //   (void)progress.Pull();
+    //   if (auto pumped = windows.PumpModalFrame(); !pumped) { /* Warning */ }
+    Result<bool> PumpModalFrame() noexcept;
 
     // owner를 owner로 시스템 모달 task를 맡긴다(Docs/Design/RocksStrata 23장 STD59 — 보통은 요소가
     // UiHostServices의 SystemModalService로 부른다). task는 Step 끝(제출·닫힌 창 정리 뒤)에 맡긴
@@ -327,6 +362,12 @@ private:
     void RemoveOwnedModals(SlotHandle owner) noexcept;
     // 내용에 맞춘 모달 창의 크기·자리를 정하고 보인다(첫 배치 뒤).
     void FitModal(ModalEntry& entry, UiWindow& window) noexcept;
+    // 모달 창의 한 프레임 뒤 일이다: 첫 배치 뒤 크기 맞춤, 그다음 보이기, 닫기 요청(Step과 모달
+    // 프레임이 같이 쓴다). 닫는 중이면 아무 일도 하지 않는다.
+    void SettleModal(usize index, UiWindow& window) noexcept;
+    // 모달 프레임 동안 막힌 창의 대기 입력을 비운다(33.17절 — 사용자 입력은 버리고 창 상태 이벤트는
+    // 그 창에 쥐어 둔다).
+    void HoldBlockedEvents(UiWindow& window) noexcept;
     // 모달 창의 닫기 요청(X·Alt+F4)을 요청 콜백이나 닫기로 바꾼다.
     void HandleModalCloseRequest(usize index) noexcept;
     // 빠진 창이 모달이면 스택에서 빼고 다음 창을 앞으로 가져온다.
@@ -353,6 +394,8 @@ private:
     TitleFactory makeTitle_;
     MainMenuFactory makeMenu_;
     Delegate<bool()> backgroundUpdate_;
+    // Step 맨 앞 프레임 갱신이다(SetFrameUpdate — 바로 그리기에서는 부르지 않는다).
+    Delegate<void()> frameUpdate_;
     // 주 창 닫기 guard다(SetCloseGuard — 비면 묻지 않는다).
     Delegate<bool()> closeGuard_;
     bool osFileDragEnabled_ = false;
@@ -381,6 +424,12 @@ private:
     Array<SlotHandle> systemModalDisabled_;
     bool systemModal_ = false;
     bool systemModalUnsupportedLogged_ = false;
+    // 모달 프레임 안(재진입 막음)·바로 그리기 안(RenderNow — 모달 프레임을 돌지 않는다)이다.
+    bool modalFramePumping_ = false;
+    bool immediateRendering_ = false;
+    // 모달 프레임이 막힌 창의 대기 입력을 받는 큐다(처음 쓸 때 초기화).
+    input::InputQueue pumpQueue_;
+    bool pumpQueueReady_ = false;
     // 막힌 창의 걸러 낸 입력이다(Update마다 다시 쓴다).
     Array<input::InputEvent> filtered_;
     FrameStats submitStats_;

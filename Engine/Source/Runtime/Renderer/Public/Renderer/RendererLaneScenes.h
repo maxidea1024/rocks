@@ -50,9 +50,9 @@ public:
     // 사라진 장면을 놓고(Renderer·RendererGpu RemoveScene), packets를 순서대로 적용
     // (Renderer::ApplyFrame — frameNumber는 lane 프레임 번호) → 업로드 → 장면 pass(graph)한다.
     // outputs에 packet 순·view 순 결과를 붙이고, 그래프 실행 뒤 회수할 handle을 retired에 붙인다.
-    // display가 있으면 장면 색 view마다 후처리 사슬이 그 스왑체인에 쓴다(RendererGpu::AddScenePasses).
-    // 한 packet이 실패해도 나머지는 계속하고 첫 오류를 돌려준다(그 장면은 Log Error). 오류: Open 전
-    // NotReady, 적용·업로드·pass 오류.
+    // display가 있으면 장면 색 view마다 후처리 사슬이 그 스왑체인에
+    // 쓴다(RendererGpu::AddScenePasses). 한 packet이 실패해도 나머지는 계속하고 첫 오류를
+    // 돌려준다(그 장면은 Log Error). 오류: Open 전 NotReady, 적용·업로드·pass 오류.
     Result<void> Record(graphics::Device& device, RenderHandleTable& handles, RenderGraph& graph,
                         PipelineCache& cache, uint64 frameNumber,
                         Span<const RendererFramePacket> packets,
@@ -65,6 +65,13 @@ public:
 
     bool IsOpen() const noexcept {
         return open_;
+    }
+
+    // subsurface profile atlas 표본 채널을 준다(32.6.10절 RS9b1b2b — 렌더 lane은 설정을 읽지
+    // 않는다: 호스트가 게임 lane에서 render.subsurface.profile.sampling_channel을 읽어 lane
+    // packet에 싣고 Record 전에 이것을 부른다). 바뀌면 다음 Record가 atlas 전체를 다시 만든다.
+    void SetSubsurfaceSamplingChannel(SubsurfaceSamplingChannel channel) noexcept {
+        renderer_.SetSubsurfaceSamplingChannel(channel);
     }
 
     const Renderer& GetRenderer() const noexcept {

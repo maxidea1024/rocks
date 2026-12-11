@@ -4,6 +4,8 @@
 #include <MaterialSchema/Nodes/Surface/SurfaceEyeProperties.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.generated.h>
 #include <MaterialSchema/Nodes/Surface/SurfaceSlabProperties.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSelectProperties.generated.h>
+#include <MaterialSchema/Nodes/Surface/SurfaceSelectProperties.h>
 
 #include "MaterialGraphFixture.h"
 
@@ -407,23 +409,50 @@ TEST(MaterialSurfaceBsdf_ThinSurface) {
     CHECK(out.shadingModels == ModelBit(rocks::ShadingModel::ThinTranslucent));
 }
 
-// 값이 있는 profile 속성(subsurface·specular)과 Eye profile은 그 노드의 늦은 진단이다.
-TEST(MaterialSurfaceBsdf_ProfilesPending) {
+// Surface SubsurfaceProfile 결과가 profile asset id의 IR SubsurfaceProfile 값(Float 스칼라,
+// Uniform)인가.
+bool IsProfileResult(const MaterialTranslation& out, Guid profile) noexcept {
+    const IrResult* result = FindEntry(out, IrEntry::Surface, "SubsurfaceProfile");
+    if (result == nullptr) {
+        return false;
+    }
+
+    const IrValue& value = ValueOf(out, result->value);
+    return value.op == IrOp::SubsurfaceProfile && value.type == IrFloat(1) &&
+           value.frequency == IrFrequency::Uniform && value.immediate[0] == profile.high &&
+           value.immediate[1] == profile.low;
+}
+
+// subsurface profile(Renderer 32.6.5절): 꽂힌 slab profile은 SubsurfaceProfile 모델과 그 profile
+// 값이고, 빈 slab profile은 Profile이 되지 않는다(UE bSSSProfilePlugged). Eye는 노드 profile,
+// 비었으면 머티리얼 기본(null asset id)이다. specular profile은 아직 그 노드의 늦은 진단이다.
+TEST(MaterialSurfaceBsdf_SubsurfaceProfiles) {
     TranslatorEnv env;
     REQUIRE(env.ready);
-    const AssetId profile{Guid{0x50524f46ull, 2}};
+    const Guid profile{0x50524f46ull, 2};
     GraphFixture subsurface(env);
     SurfaceSlabProperties withSubsurface;
-    withSubsurface.subsurfaceProfile.assetId = profile;
+    withSubsurface.subsurfaceProfile.assetId = AssetId{profile};
     const Guid first = subsurface.Add("Material.SurfaceSlab", env.Save(withSubsurface));
     subsurface.Connect(first, "Result", OutputNodeId, "Surface");
     MaterialTranslation firstOut(env.allocator);
     REQUIRE(Translate(subsurface, Traits(), firstOut));
-    CHECK(HasOnlyErrorAt(firstOut, MaterialDiagnosticCode::PrerequisiteMissing, first));
+    REQUIRE(firstOut.succeeded);
+    CHECK(firstOut.shadingModels == ModelBit(rocks::ShadingModel::SubsurfaceProfile));
+    CHECK(IsProfileResult(firstOut, profile));
+
+    GraphFixture plain(env);
+    const Guid plainSlab = AddSlab(plain);
+    plain.Connect(plainSlab, "Result", OutputNodeId, "Surface");
+    MaterialTranslation plainOut(env.allocator);
+    REQUIRE(Translate(plain, Traits(), plainOut));
+    REQUIRE(plainOut.succeeded);
+    CHECK(plainOut.shadingModels == ModelBit(rocks::ShadingModel::DefaultLit));
+    CHECK(FindEntry(plainOut, IrEntry::Surface, "SubsurfaceProfile") == nullptr);
 
     GraphFixture specular(env);
     SurfaceSlabProperties withSpecular;
-    withSpecular.specularProfile.assetId = profile;
+    withSpecular.specularProfile.assetId = AssetId{profile};
     const Guid second = specular.Add("Material.SurfaceSlab", env.Save(withSpecular));
     specular.Connect(second, "Result", OutputNodeId, "Surface");
     MaterialTranslation secondOut(env.allocator);
@@ -432,12 +461,177 @@ TEST(MaterialSurfaceBsdf_ProfilesPending) {
 
     GraphFixture eye(env);
     SurfaceEyeProperties withEye;
-    withEye.subsurfaceProfile.assetId = profile;
+    withEye.subsurfaceProfile.assetId = AssetId{profile};
     const Guid third = eye.Add("Material.SurfaceEye", env.Save(withEye));
     eye.Connect(third, "Result", OutputNodeId, "Surface");
     MaterialTranslation thirdOut(env.allocator);
     REQUIRE(Translate(eye, Traits(), thirdOut));
-    CHECK(HasOnlyErrorAt(thirdOut, MaterialDiagnosticCode::PrerequisiteMissing, third));
+    REQUIRE(thirdOut.succeeded);
+    CHECK(thirdOut.shadingModels == ModelBit(rocks::ShadingModel::Eye));
+    CHECK(IsProfileResult(thirdOut, profile));
+
+    GraphFixture defaultEye(env);
+    const Guid fourth = defaultEye.Add("Material.SurfaceEye");
+    defaultEye.Connect(fourth, "Result", OutputNodeId, "Surface");
+    MaterialTranslation fourthOut(env.allocator);
+    REQUIRE(Translate(defaultEye, Traits(), fourthOut));
+    REQUIRE(fourthOut.succeeded);
+    CHECK(IsProfileResult(fourthOut, Guid{}));
+}
+
+// 두 Profile slab의 수평 병합은 saturate(Mix) > 0.5인 쪽 profile, 하나만 Profile이면 그쪽이다(UE
+// S:2938–2952). Mix가 상수라 접혀 한 profile 값이 남는다.
+TEST(MaterialSurfaceBsdf_HorizontalProfileChoice) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const Guid background{0x50524f46ull, 3};
+    const Guid foreground{0x50524f46ull, 4};
+    const float mixes[] = {0.75f, 0.25f};
+    const Guid expected[] = {foreground, background};
+    for (usize index = 0; index < 2; ++index) {
+        GraphFixture fixture(env);
+        SurfaceSlabProperties backProperties;
+        backProperties.subsurfaceProfile.assetId = AssetId{background};
+        SurfaceSlabProperties frontProperties;
+        frontProperties.subsurfaceProfile.assetId = AssetId{foreground};
+        const Guid back = fixture.Add("Material.SurfaceSlab", env.Save(backProperties));
+        const Guid front = fixture.Add("Material.SurfaceSlab", env.Save(frontProperties));
+        const Guid mix = fixture.Add("Material.SurfaceHorizontalMix");
+        fixture.Connect(back, "Result", mix, "Background");
+        fixture.Connect(front, "Result", mix, "Foreground");
+        fixture.Connect(AddConstant(fixture, mixes[index]), "Result", mix, "Mix");
+        fixture.Connect(mix, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out));
+        REQUIRE(out.succeeded);
+        CHECK(IsProfileResult(out, expected[index]));
+    }
+
+    // 한쪽만 Profile이면 Mix와 관계없이 그쪽이다.
+    GraphFixture single(env);
+    SurfaceSlabProperties backProperties;
+    backProperties.subsurfaceProfile.assetId = AssetId{background};
+    const Guid back = single.Add("Material.SurfaceSlab", env.Save(backProperties));
+    const Guid front = AddSlab(single);
+    const Guid mix = single.Add("Material.SurfaceHorizontalMix");
+    single.Connect(back, "Result", mix, "Background");
+    single.Connect(front, "Result", mix, "Foreground");
+    single.Connect(AddConstant(single, 0.9f), "Result", mix, "Mix");
+    single.Connect(mix, "Result", OutputNodeId, "Surface");
+    MaterialTranslation singleOut(env.allocator);
+    REQUIRE(Translate(single, Traits(), singleOut));
+    REQUIRE(singleOut.succeeded);
+    CHECK(IsProfileResult(singleOut, background));
+}
+
+// profile asset id를 단 Diffusion slab이다.
+Guid AddProfileSlab(GraphFixture& fixture, Guid profile) noexcept {
+    SurfaceSlabProperties properties;
+    properties.subsurfaceProfile.assetId = AssetId{profile};
+    return fixture.Add("Material.SurfaceSlab", fixture.env.Save(properties));
+}
+
+// slab을 Weight 노드로 감싸 coverage를 weight로 낮춘다.
+Guid Weighted(GraphFixture& fixture, Guid slab, float weight) noexcept {
+    const Guid node = fixture.Add("Material.SurfaceWeight");
+    fixture.Connect(slab, "Result", node, "A");
+    fixture.Connect(AddConstant(fixture, weight), "Result", node, "Weight");
+    return node;
+}
+
+// 수평 병합의 profile 선택은 coverage를 섞은 무게가 아니라 saturate(Mix)다(UE
+// ForegroundLightingMixFactor, S:2886–2887·2944–2952). 앞 coverage 0.1·Mix 0.51이면 무게는 0.1
+// 근처지만 앞, 뒤 coverage 0.1·Mix 0.49면 무게는 0.9 근처지만 뒤다.
+TEST(MaterialSurfaceBsdf_HorizontalProfileSafeMix) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const Guid background{0x50524f46ull, 5};
+    const Guid foreground{0x50524f46ull, 6};
+    struct Case {
+        float mix;
+        float backgroundWeight;
+        float foregroundWeight;
+        Guid expected;
+    };
+
+    const Case cases[] = {
+        {0.51f, 1.0f, 0.1f, foreground},
+        {0.49f, 0.1f, 1.0f, background},
+    };
+    for (const Case& item : cases) {
+        GraphFixture fixture(env);
+        const Guid back =
+            Weighted(fixture, AddProfileSlab(fixture, background), item.backgroundWeight);
+        const Guid front =
+            Weighted(fixture, AddProfileSlab(fixture, foreground), item.foregroundWeight);
+        const Guid mix = fixture.Add("Material.SurfaceHorizontalMix");
+        fixture.Connect(back, "Result", mix, "Background");
+        fixture.Connect(front, "Result", mix, "Foreground");
+        fixture.Connect(AddConstant(fixture, item.mix), "Result", mix, "Mix");
+        fixture.Connect(mix, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out));
+        REQUIRE(out.succeeded);
+        CHECK(IsProfileResult(out, item.expected));
+    }
+}
+
+// Add는 A가 Profile이면 A, 아니면 B의 profile이다(UE S:3081–3087). Vertical은 SSS를 낮춰 profile을
+// 끄므로 결과는 SubsurfaceProfile 모델이 아니고 profile 칸도 없다. Select는 slab 칸 전체를 고르므로
+// profile도 고른 쪽을 따른다(SelectValue > 0.5면 B).
+TEST(MaterialSurfaceBsdf_ProfileOperators) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const Guid first{0x50524f46ull, 7};
+    const Guid second{0x50524f46ull, 8};
+
+    GraphFixture both(env);
+    const Guid bothAdd = both.Add("Material.SurfaceAdd");
+    both.Connect(AddProfileSlab(both, first), "Result", bothAdd, "A");
+    both.Connect(AddProfileSlab(both, second), "Result", bothAdd, "B");
+    both.Connect(bothAdd, "Result", OutputNodeId, "Surface");
+    MaterialTranslation bothOut(env.allocator);
+    REQUIRE(Translate(both, Traits(), bothOut));
+    REQUIRE(bothOut.succeeded);
+    CHECK(bothOut.shadingModels == ModelBit(rocks::ShadingModel::SubsurfaceProfile));
+    CHECK(IsProfileResult(bothOut, first));
+
+    GraphFixture onlyB(env);
+    const Guid onlyBAdd = onlyB.Add("Material.SurfaceAdd");
+    onlyB.Connect(AddSlab(onlyB), "Result", onlyBAdd, "A");
+    onlyB.Connect(AddProfileSlab(onlyB, second), "Result", onlyBAdd, "B");
+    onlyB.Connect(onlyBAdd, "Result", OutputNodeId, "Surface");
+    MaterialTranslation onlyBOut(env.allocator);
+    REQUIRE(Translate(onlyB, Traits(), onlyBOut));
+    REQUIRE(onlyBOut.succeeded);
+    CHECK(IsProfileResult(onlyBOut, second));
+
+    GraphFixture vertical(env);
+    const Guid layer = vertical.Add("Material.SurfaceVerticalLayer");
+    vertical.Connect(AddProfileSlab(vertical, first), "Result", layer, "Top");
+    vertical.Connect(AddProfileSlab(vertical, second), "Result", layer, "Base");
+    vertical.Connect(layer, "Result", OutputNodeId, "Surface");
+    MaterialTranslation verticalOut(env.allocator);
+    REQUIRE(Translate(vertical, Traits(), verticalOut));
+    REQUIRE(verticalOut.succeeded);
+    CHECK((verticalOut.shadingModels & ModelBit(rocks::ShadingModel::SubsurfaceProfile)) == 0);
+    CHECK(FindEntry(verticalOut, IrEntry::Surface, "SubsurfaceProfile") == nullptr);
+
+    const float selectValues[] = {0.25f, 0.75f};
+    const Guid selected[] = {first, second};
+    for (usize index = 0; index < 2; ++index) {
+        GraphFixture select(env);
+        SurfaceSelectProperties properties;
+        const Guid chooser = select.Add("Material.SurfaceSelect", env.Save(properties));
+        select.Connect(AddProfileSlab(select, first), "Result", chooser, "A");
+        select.Connect(AddProfileSlab(select, second), "Result", chooser, "B");
+        select.Connect(AddConstant(select, selectValues[index]), "Result", chooser, "SelectValue");
+        select.Connect(chooser, "Result", OutputNodeId, "Surface");
+        MaterialTranslation selectOut(env.allocator);
+        REQUIRE(Translate(select, Traits(), selectOut));
+        REQUIRE(selectOut.succeeded);
+        CHECK(IsProfileResult(selectOut, selected[index]));
+    }
 }
 
 } // namespace material_surface_bsdf_tests_file

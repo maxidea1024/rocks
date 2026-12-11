@@ -115,6 +115,10 @@ struct alignas(16) ViewConstants {
     // RS8c1, masked coverage). 대상 attachment 표본 수와 같아야 한다(14장 계약 — 다른 표본 수의
     // 대상에 그리는 pass는 1로 채운 View를 쓴다).
     uint32 msaaSampleCount = 1;
+    // subsurface view 표지 bit(Shared/SubsurfaceProfileLayout.h SubsurfaceView* —
+    // Renderer 32.6.13절 RS9b2a)다: Deferred view는 SubsurfaceViewDualSpecular(profile 이중 반사
+    // lobe — UE FORWARD_SHADING 0)다.
+    uint32 subsurfaceViewFlags = 0;
     // Forward+ 광원(Renderer 24.5절 RS1d): directional 수, local 수(0이면 grid를 읽지 않는다),
     // light grid pixel size, 예약 0이다(UE ForwardLightStruct NumDirectionalLights·NumLocalLights·
     // LightGridPixelSizeShift — 셀 좌표는 나눗셈).
@@ -173,6 +177,9 @@ struct alignas(16) ForwardLightResources {
     // 불투명·마스크 base pass만 읽는다(정수 Load). AO가 없는 view와 투명 pass는 흰 1×1이다.
     // Deferred 조명 pass는 이 칸을 읽지 않고 이미 묶은 화면 AO를 그대로 둔다.
     GraphTextureParameter<shader::ShaderTexture2D<>> indirectOcclusion;
+    // subsurface profile atlas(Renderer 32.6.10절 배치 — Load, 32.6.13절 RS9b2a)다. 장면 atlas가
+    // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
+    GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
 };
 
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은
@@ -387,6 +394,17 @@ struct alignas(16) DeferredLightingParameters {
     // 화면 AO(R — Renderer 30.4절 RS7c1, 꺼지면 1×1 흰 텍스처)다.
     GraphTextureParameter<shader::ShaderTexture2D<>> screenAmbientOcclusion;
     ForwardLightResources forwardLight;
+};
+
+// SubsurfaceProfile 재합성 pass 파라미터 구조체다(Renderer 32.6.13절 RS9b2b — 엔진 타입
+// SubsurfaceRecombinePixel). 텍스처는 Load로 읽는다(같은 extent — 짝 샘플러는 묶이지 않는다).
+ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceRecombine")
+struct alignas(16) SubsurfaceRecombineParameters {
+    // Deferred 조명 pass 뒤 SceneColor(rgb 조명 × preExposure, a = 산란 휘도 × preExposure)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+    // GBuffer B(shading model)·C(저장 base color — Renderer/GBufferEncoding.h 배치)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
 };
 
 // height fog pass 파라미터 구조체다(Renderer 28.2절 RS5a — 엔진 타입 HeightFogPixel). 깊이는 Load로

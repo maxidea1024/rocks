@@ -1,0 +1,129 @@
+#include <Inspector/FieldHandle.h>
+
+#include "InspectorSource.h"
+
+namespace rocks::editor {
+
+namespace {
+
+Result<CommandResult> NoSource() noexcept {
+    return Result<CommandResult>::Failure(ErrorCode::NotFound);
+}
+
+} // namespace
+
+bool FieldHandle::IsValid() const noexcept {
+    return source_ != nullptr && source_->FieldOf(key_) != nullptr;
+}
+
+const FieldSchema* FieldHandle::Field() const noexcept {
+    return source_ != nullptr ? source_->FieldOf(key_) : nullptr;
+}
+
+ValueType FieldHandle::Type() const noexcept {
+    return source_ != nullptr ? source_->TypeOf(key_) : ValueType{};
+}
+
+Result<CommandResult> FieldHandle::EditContainer(ContainerOp op) const noexcept {
+    return source_ != nullptr ? source_->EditContainer(key_, op) : NoSource();
+}
+
+Result<InspectorShape> FieldHandle::Shape() const noexcept {
+    if (source_ == nullptr) {
+        return Result<InspectorShape>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ShapeOf(key_);
+}
+
+Result<CommandResult> FieldHandle::SetOptional(bool set) const noexcept {
+    return source_ != nullptr ? source_->SetOptional(key_, set) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::SetInstancedType(TypeId type) const noexcept {
+    return source_ != nullptr ? source_->SetInstancedType(key_, type) : NoSource();
+}
+
+Result<void> FieldHandle::StructChoices(Array<InspectorStructChoice>& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->StructChoices(key_, out);
+}
+
+bool FieldHandle::IsEditable() const noexcept {
+    return source_ != nullptr && source_->CanWrite(key_);
+}
+
+Result<InspectorValueState> FieldHandle::Read(FieldValue& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<InspectorValueState>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->ReadField(key_, out);
+}
+
+Result<CommandResult> FieldHandle::Set(const FieldValue& value) const noexcept {
+    return source_ != nullptr ? source_->WriteField(key_, value) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::BeginDrag() const noexcept {
+    return source_ != nullptr ? source_->BeginDrag(key_) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::UpdateDrag(const FieldValue& value) const noexcept {
+    return source_ != nullptr ? source_->StepDrag(key_, value, false) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::CommitDrag(const FieldValue& value) const noexcept {
+    return source_ != nullptr ? source_->StepDrag(key_, value, true) : NoSource();
+}
+
+Result<CommandResult> FieldHandle::CancelDrag() const noexcept {
+    return source_ != nullptr ? source_->CancelDrag(key_) : NoSource();
+}
+
+bool FieldHandle::IsDragging() const noexcept {
+    return source_ != nullptr && source_->DragKey() == key_ && key_ != 0;
+}
+
+FieldHandle FieldHandle::Child(StringView member) const noexcept {
+    if (source_ == nullptr) {
+        return FieldHandle{};
+    }
+
+    const uint64 key = source_->MemberKey(key_, member);
+    return key != 0 ? FieldHandle(*source_, key) : FieldHandle{};
+}
+
+Result<CommandResult>
+FieldHandle::SetMembers(Span<const InspectorMemberValue> values) const noexcept {
+    return source_ != nullptr ? source_->WriteMembers(key_, values) : NoSource();
+}
+
+Result<TypeLease> FieldHandle::AcquireEnum() const noexcept {
+    if (source_ == nullptr) {
+        return Result<TypeLease>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->AcquireEnum(key_);
+}
+
+Result<Name> FieldHandle::MakeName(StringView text) const noexcept {
+    if (source_ == nullptr) {
+        return Result<Name>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->MakeName(key_, text);
+}
+
+Result<void> FieldHandle::NameText(Name name, String& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->NameText(key_, name, out);
+}
+
+} // namespace rocks::editor

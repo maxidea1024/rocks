@@ -5,11 +5,13 @@
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Hash/ContentHash.h>
+#include <Core/Math/Transform.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
 #include <Object/ClassDefaults.h>
 #include <Object/TypeRegistry.h>
 #include <Prefab/PrefabAsset.h>
+#include <Prefab/PrefabOverrideIssue.h>
 #include <WorldBody/WorldBody.h>
 
 // 해석된 프리팹 원형이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d). spawn(PF3)이
@@ -22,10 +24,12 @@
 //   3. ResolvePrefabArchetype(어느 스레드 — 입력 byte와 TypeRegistry만) → 캐시에 넣는다.
 namespace rocks {
 
-// 해석 입력이다(패키지에서 복사한 값 — 패키지 수명과 무관하다).
+// 해석 입력이다(패키지에서 복사한 값 — 패키지 수명과 무관하다). variant·중첩 칸(base·overrides·
+// nested·crossReferences)은 펼치기(Docs/Design/Prefab 15.6절)가 쓴다.
 struct PrefabArchetypeInput {
     explicit PrefabArchetypeInput(Allocator& allocator) noexcept
-        : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator) {
+        : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
+          overrides(allocator), nested(allocator), crossReferences(allocator) {
     }
 
     AssetId asset{};
@@ -37,25 +41,55 @@ struct PrefabArchetypeInput {
     Array<WorldBodyType> bodyTypes;
     Array<WorldBodySubobject> bodySubobjects;
     uint32 objectCount = 0;
+    // 기준 prefab이다(없으면 null).
+    AssetId base{};
+    PrefabOverrideSet overrides;
+    Array<PrefabPlacement> nested;
+    Array<PrefabCrossReference> crossReferences;
 };
+
+// input이 구성 칸(base·nested·crossReferences·비지 않은 overrides)을 가지는지다 — 가지면
+// ResolvePrefabResolveInput이 펼치고, ResolvePrefabArchetype은 받지 않는다.
+//
+// 사용 예:
+//   if (!HasPrefabComposition(input)) { return ResolvePrefabArchetype(...); }
+ROCKS_PREFAB_API bool HasPrefabComposition(const PrefabArchetypeInput& input) noexcept;
 
 class PrefabArchetype;
 
-// input을 해석된 원형으로 만든다(11.5절): 1. 표 판정(CheckWorldBodyTables — label "Prefab body",
-// 읽기 전용 열기 없음) 2. NodeTable과 objectCount 대조, ValidatePrefabNodeInfo 3. 본문 타입 lease,
-// NodeGuid 색인, root 목록. 입력 byte와 types만 쓰므로 어느 스레드에서나 부른다. failure는 들어올
-// 때 비우고, 진단 없는 실패도 failure.error에 담는다.
+namespace detail {
+struct PrefabArchetypeAccess;
+} // namespace detail
+
+// 펼친 원형의 경로 표 원소다(Docs/Design/Prefab 15.4절): path는 중첩 인스턴스 NodeGuid
+// 사슬(바깥부터), transforms는 원소마다 그 중첩 노드의 transform(같은 길이)이다. 0번 원소는 빈
+// 경로다.
+struct PrefabArchetypePath {
+    explicit PrefabArchetypePath(Allocator& allocator) noexcept
+        : path(allocator), transforms(allocator) {
+    }
+
+    Array<Guid> path;
+    Array<Transform> transforms;
+};
+
+// input(구성 칸 없는 평범한 prefab — HasPrefabComposition 거짓)을 해석된 원형으로 만든다(11.5절):
+// 1. 표 판정(CheckWorldBodyTables — label "Prefab body", 읽기 전용 열기 없음) 2. NodeTable과
+// objectCount 대조, ValidatePrefabNodeInfo 3. 본문 타입 lease, NodeGuid 색인, root 목록. 입력
+// byte와 types만 쓰므로 어느 스레드에서나 부른다. failure는 들어올 때 비우고, 진단 없는 실패도
+// failure.error에 담는다.
 //
 // 사용 예(캐시가 없을 때 — GetPrefabArchetype 안):
 //   auto made = ResolvePrefabArchetype(allocator, types, configuration, Move(input), &diagnostic);
 //
-// 오류(failure 진단): 표 정렬·중복 CorruptData·CorruptPackage, 미등록 타입 NotFound, 낮은 스키마
-// Unsupported·UnsupportedVersion, Cooked의 높은 스키마·지문 다름 Unsupported·UnsupportedVersion,
-// Editor의 높은 스키마 Unsupported·NewerVersion(Editor 지문 다름은 Warning과 계속 —
-// ChangedDefaults), NodeTable 읽기 오류(그 코드 — 형식 Unsupported·한도 CapacityExceeded·손상
-// CorruptData)·PrefabNodeTableMismatch, 노드 수가 objectCount와 다름 CorruptData·
-// PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 종류 0 노드의 타입이 bodyTypes에
-// 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
+// 오류(failure 진단): 구성 칸 있는 입력은 계약 위반 InvalidArgument와 Error 로그(펼치기는
+// ResolvePrefabResolveInput — 15.26절), 표 정렬·중복 CorruptData·CorruptPackage, 미등록 타입
+// NotFound, 낮은 스키마 Unsupported·UnsupportedVersion, Cooked의 높은 스키마·지문 다름
+// Unsupported·UnsupportedVersion, Editor의 높은 스키마 Unsupported·NewerVersion(Editor 지문 다름은
+// Warning과 계속 — ChangedDefaults), NodeTable 읽기 오류(그 코드 — 형식 Unsupported·한도
+// CapacityExceeded·손상 CorruptData)·PrefabNodeTableMismatch, 노드 수가 objectCount와 다름
+// CorruptData· PrefabNodeTableMismatch, ValidatePrefabNodeInfo의 오류(그 진단), 종류 0 노드의
+// 타입이 bodyTypes에 없음 CorruptData·PrefabNodeTableMismatch, 할당 실패.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
                        ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
@@ -106,19 +140,55 @@ public:
         return bodySubobjects_.View();
     }
 
-    // Outer 없는 노드(원형 root)의 노드 번호다(본문 순서 — NodeGuid 정렬).
+    // Outer 없는 노드(원형 root)의 노드 번호다(본문 노드 순서 — 평범한 원형은 NodeGuid 정렬,
+    // 펼친 원형은 펼친 노드 순서, Docs/Design/Prefab 15.6절).
     Span<const uint32> Roots() const noexcept {
         return roots_.View();
     }
 
-    // 표 판정에서 기본값 지문이 저장 때와 달랐던 타입이 있는지다(Editor만 — Warning과 계속).
+    // 노드마다 경로 표 번호다(Paths() 번호 — 0 = 빈 경로, 평범한 원형은 모두 0, 15.4절).
+    Span<const uint32> NodePaths() const noexcept {
+        return nodePaths_.View();
+    }
+
+    // 경로 표다(0번은 빈 경로 — 늘 있다).
+    Span<const PrefabArchetypePath> Paths() const noexcept {
+        return paths_.View();
+    }
+
+    // 노드 k의 주소 Entity다: DerivePrefabAddressEntity(Paths()[NodePaths()[k]].path,
+    // NodeInfo()[k].node) — Actor 노드면 본문 entityGuid와 같다(빈 경로면 NodeGuid). k는
+    // NodeCount() 미만이어야 한다(계약 위반은 fatal).
+    Guid NodeEntity(uint32 node) const noexcept;
+
+    // Roots()[root]의 경로 번호다(앵커 합성이 쓴다 — P6-D5). root는 Roots() 수 미만이어야 한다.
+    uint32 RootAnchorPath(uint32 root) const noexcept;
+
+    // 가장 긴 경로의 길이다(평범한 원형은 0 — 걷기 메모가 쓴다, 15.5절).
+    uint32 MaxNestingHeight() const noexcept {
+        return maxNestingHeight_;
+    }
+
+    // 본문 노드 수다(NodeInfo() 수).
+    uint32 NodeCount() const noexcept {
+        return static_cast<uint32>(nodeInfo_.Size());
+    }
+
+    // 펼치기의 override 진단이다(층 묶음 표지 — 평범한 원형은 비었다, 15.16절). 해석이 (종류,
+    // 코드)마다 Warning 한 줄을 이미 남겼다.
+    Span<const PrefabArchetypeIssue> ResolveIssues() const noexcept {
+        return issues_.View();
+    }
+
+    // 기본값 지문이 저장 때와 달랐던 타입이 있는지다(Editor만 — Warning과 계속): 표 판정이거나
+    // 펼친 층 원형 하나라도 그랬으면 참이다(15.17절).
     bool ChangedDefaults() const noexcept {
-        return !judged_.changedDefaults.IsEmpty();
+        return !judged_.changedDefaults.IsEmpty() || layerChangedDefaults_;
     }
 
     // 해석 때의 표 판정 결과다(readOnly는 늘 거짓 — 새 스키마는 해석이 거부한다). spawn이
     // WorldBodyLoadOptions::judged로 넘겨 spawn마다 기본값 지문을 다시 세지 않는다(Docs/Design/
-    // Prefab 12.3절). Configuration() 구성의 판정이다.
+    // Prefab 12.3절). Configuration() 구성의 판정이다(펼친 원형은 다시 인코딩한 표의 판정).
     const WorldBodyTableCheck& Judged() const noexcept {
         return judged_;
     }
@@ -129,14 +199,18 @@ public:
         return holdsSoftEntityIds_;
     }
 
-    // node(NodeGuid)의 노드 번호다. 오류: 없는 NodeGuid NotFound.
+    // 빈 경로 노드 node(NodeGuid)의 노드 번호다. 오류: 빈 경로에 없는 NodeGuid NotFound.
     Result<uint32> FindNode(const Guid& node) const noexcept;
 
+    // 주소(경로, NodeGuid)까지 같은 노드의 번호다(색인 키는 주소 Entity — 15.4절). 오류: 없는 주소
+    // NotFound(경로가 MaxPrefabNestingDepth보다 길어도 NotFound).
+    Result<uint32> FindNode(const PrefabNodeAddress& address) const noexcept;
+
+    // 주소 (path, node)의 노드 번호다(위와 같다 — 경로 일부를 떼어 층 안 주소로 찾는 쪽이 쓴다).
+    Result<uint32> FindNode(Span<const Guid> path, const Guid& node) const noexcept;
+
 private:
-    friend ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
-    ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
-                           ClassDefaultsConfiguration configuration, PrefabArchetypeInput&& input,
-                           AssetDiagnostic* failure) noexcept;
+    friend struct detail::PrefabArchetypeAccess;
 
     AssetId asset_{};
     ContentHash resolvedRevision_{};
@@ -145,17 +219,25 @@ private:
     Array<PrefabNodeInfo> nodeInfo_;
     Array<WorldBodyType> bodyTypes_;
     Array<WorldBodySubobject> bodySubobjects_;
+    // 노드마다 경로 번호와 주소 Entity다(nodeInfo_와 같은 길이).
+    Array<uint32> nodePaths_;
+    Array<Guid> nodeEntities_;
+    Array<PrefabArchetypePath> paths_;
+    // 주소 Entity → 노드 번호다.
     HashMap<Guid, uint32> nodeIndex_;
     Array<uint32> roots_;
+    Array<PrefabArchetypeIssue> issues_;
     // 본문 타입 lease다(원형이 사는 동안 타입 등록이 풀리지 않게 — 에셋 lease는 쥐지 않는다).
     Array<TypeLease> types_;
     WorldBodyTableCheck judged_;
+    uint32 maxNestingHeight_ = 0;
+    bool layerChangedDefaults_ = false;
     bool holdsSoftEntityIds_ = false;
 };
 
 // asset(package의 대표 PrefabAsset)에서 해석 입력을 복사한다(본문 bulk·노드 정보·타입 표·노드 수·
-// contentRevision). resolvedRevision은 호출자가 구한 키다. Game 스레드(에셋 Registry 소유 스레드)
-// 전용이다.
+// contentRevision, variant·중첩 칸의 깊은 사본 — 노드 0이고 본문이 빈 참조면 bulk를 읽지 않는다).
+// resolvedRevision은 호출자가 구한 키다. Game 스레드(에셋 Registry 소유 스레드) 전용이다.
 //
 // 사용 예:
 //   PrefabArchetypeInput input(allocator);

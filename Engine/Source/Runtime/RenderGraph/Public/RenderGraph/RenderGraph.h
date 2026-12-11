@@ -512,6 +512,17 @@ public:
     bool IsCulled(GraphPass pass) const noexcept;
     // pass가 실행된(Deferred는 Execute 뒤 확정) pipe다. compute queue를 쓰지 않으면 늘 Graphics다.
     GraphPassPipe PassPipe(GraphPass pass) const noexcept;
+    // 넣은 pass 수(제거된 pass 포함)다. GraphPass{0}부터 PassCount() - 1까지가 선언 순서다(Deferred
+    // 실행 순서와 같다). Execute 앞뒤 어디서나 부를 수 있다(시험이 렌더러가 넣은 pass 순서를
+    // 대조한다 — 예: 재합성 pass가 조명 pass 바로 뒤인가).
+    uint32 PassCount() const noexcept;
+    // pass의 이름(AddPass에 준 TraceScopeName — 정적 수명)이다. 모르는 pass면 빈 문자열이다.
+    //
+    // 사용 예(이름이 Renderer.HeightFog인 첫 pass 번호):
+    //   for (uint32 index = 0; index < graph.PassCount(); ++index) {
+    //       if (graph.PassName(GraphPass{index}) == StringView("Renderer.HeightFog")) { ... }
+    //   }
+    StringView PassName(GraphPass pass) const noexcept;
     GraphLifetime Lifetime(GraphTexture texture) const noexcept;
     GraphLifetime Lifetime(GraphBuffer buffer) const noexcept;
     // 계산한 전이 열이다(pass 순서, 같은 pass 안은 접근 선언 순서). Immediate는 실행한 순서다.

@@ -498,11 +498,13 @@ private:
     // 같은 규칙).
     Result<void> BeforeEdit(const EditChange& change) noexcept;
 #endif
-    // 부모 frame(앵커 × 부모 기준 socket Transform × 부모 월드) 행렬이다. 부모·앵커가 없으면
-    // 단위다.
+    // 부모 frame(앵커 frame × 앵커 × 부모 기준 socket Transform × 부모 월드) 행렬이다. 부모·앵커가
+    // 없으면 단위다.
     Mat4d ParentFrameMatrix() const noexcept;
     // 앵커다(anchored_가 아니거나 World 밖이면 단위).
     Transform AnchorTransform() const noexcept;
+    // 앵커 frame의 성분별 합성이다(WorldScale3D·FrameQuaternion용 — 없으면 단위).
+    Transform AnchorFrameComponents() const noexcept;
     // 부모 frame이 단위가 아닐 수 있다(부모 또는 앵커가 있고 World 장부 안).
     bool HasParentFrame() const noexcept {
         return (!parent_.IsNull() || anchored_) && HasWorld();

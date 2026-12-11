@@ -213,6 +213,8 @@ public:
             out.arrayIndex = static_cast<uint32>(key - FirstTagKey);
             out.displayName = "Tag";
             out.readOnly = tagsReadOnly;
+            out.fixedCount = tagsFixed;
+            out.containerKind = tagsContainer;
             return true;
         }
 
@@ -272,10 +274,11 @@ public:
             return true;
         case TagsKey:
             out.kind = PropertyGridItemKind::ArrayHeader;
-            out.containerKind = PropertyGridContainerKind::Array;
+            out.containerKind = tagsContainer;
             out.arrayCount = tagCount;
             out.displayName = "Tags";
             out.readOnly = tagsReadOnly;
+            out.fixedCount = tagsFixed;
             return true;
         case CastShadowKey:
             out.displayName = "Cast Shadow";
@@ -475,6 +478,9 @@ public:
     bool notesMixed = false;
     bool rotationDiffers = true;
     bool tagsReadOnly = false;
+    // 고정 길이 배열이다(35.14 — 단추·원소 메뉴 없음).
+    bool tagsFixed = false;
+    PropertyGridContainerKind tagsContainer = PropertyGridContainerKind::Array;
     uint32 tagCount = 2;
     uint32 editConditionChanges = 0;
     bool duplicate = false;
@@ -711,7 +717,8 @@ TEST(ToolElements_PropertyGridShowsCategoriesAdvancedRowsAndArrays) {
 }
 
 // 원소 메뉴: Insert·Delete·Duplicate가 원본으로 가고(Duplicate는 CanArrayDuplicate), 읽기 전용
-// 배열은 더하기·비우기·원소 메뉴가 꺼진다. 원소 이름은 "Index" "[" n "]"이다.
+// 배열은 더하기·비우기·원소 메뉴가 꺼지고, 고정 길이 배열은 그것들이 없다. 원소 이름은 "Index" "["
+// n "]"이고(Map은 원본 이름) Set·Map 원소 메뉴는 Delete만이다.
 TEST(ToolElements_PropertyGridArrayElementMenuAndReadOnlyArrays) {
     SystemAllocator allocator;
     GridBench bench(allocator);
@@ -761,6 +768,40 @@ TEST(ToolElements_PropertyGridArrayElementMenuAndReadOnlyArrays) {
     REQUIRE(first && first->ElementMenu());
     CHECK(!tags->ArrayAddButton()->IsEnabled() && !tags->ArrayClearButton()->IsEnabled());
     CHECK(!first->ElementMenu()->IsEnabled());
+
+    // 고정 길이 배열은 원소 수 글자만이고 단추·원소 메뉴가 없다(35.14).
+    bench.source.tagsReadOnly = false;
+    bench.source.tagsFixed = true;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    tags = bench.PropertyRow(TagsKey);
+    first = bench.PropertyRow(FirstTagKey);
+    REQUIRE(tags && first);
+    CHECK(!tags->ArrayAddButton() && !tags->ArrayClearButton());
+    CHECK(!first->ElementMenu());
+
+    // Map 원소 이름은 원본 이름(키)이고 Set·Map 원소 메뉴는 Delete만이다(35.15).
+    bench.source.tagsFixed = false;
+    bench.source.tagsContainer = PropertyGridContainerKind::Map;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    first = bench.PropertyRow(FirstTagKey);
+    REQUIRE(first && first->ElementMenu() && first->NameLabel());
+    CHECK(first->NameLabel()->GetText() == "Tag");
+    REQUIRE(first->ElementMenu()->Open());
+    bench.Frame(0);
+    CHECK(bench.MenuEntry("Delete") && !bench.MenuEntry("Insert") && !bench.MenuEntry("Duplicate"));
+    bench.MenuEntry("Delete")->Invoke();
+    bench.Frame(0);
+    bench.source.tagsContainer = PropertyGridContainerKind::Set;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    first = bench.PropertyRow(FirstTagKey);
+    REQUIRE(first && first->ElementMenu() && first->NameLabel());
+    CHECK(first->NameLabel()->GetText() == PropertyGridIndexLabel);
+    REQUIRE(first->ElementMenu()->Open());
+    bench.Frame(0);
+    CHECK(bench.MenuEntry("Delete") && !bench.MenuEntry("Insert") && !bench.MenuEntry("Duplicate"));
     CHECK(bench.source.lostRecords == 0);
     bench.app.Shutdown();
 }

@@ -158,6 +158,11 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
             return Result<void>::Failure(ErrorCode::StaleHandle);
         }
 
+        Result<void> ReplaceDeformableVertices(PhysicsBodyHandle,
+                                               Span<const Vec3d>) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
         void SetBodyNotifyContacts(PhysicsBodyHandle, bool) noexcept override {
         }
 
@@ -192,6 +197,14 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
         }
 
         void SetBodyAwake(PhysicsBodyHandle, bool) noexcept override {
+        }
+
+        Result<void> SetBodyPhysicsDisabled(PhysicsBodyHandle, bool) noexcept override {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+
+        Result<bool> IsBodyPhysicsDisabled(PhysicsBodyHandle) const noexcept override {
+            return Result<bool>::Failure(ErrorCode::StaleHandle);
         }
 
         double DefaultMaxAngularVelocityDegrees() const noexcept override {
@@ -282,6 +295,22 @@ TEST(Physics_WorldSetPhysicsSceneRules) {
         void EnableBodyPairCollision(PhysicsBodyHandle, PhysicsBodyHandle) noexcept override {
         }
         void SetFixedStepLoop(bool) noexcept override {
+        }
+
+        Result<void> MarkDeferredKinematicUpdate(ObjectHandle, TeleportMode,
+                                                 bool) noexcept override {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        void ClearDeferredKinematicUpdate(ObjectHandle) noexcept override {
+        }
+
+        bool HasDeferredKinematicUpdate(ObjectHandle) const noexcept override {
+            return false;
+        }
+
+        Span<const DeferredKinematicUpdate> TakeDeferredKinematicUpdates() noexcept override {
+            return {};
         }
 
         Result<void> SetEndPhysicsCallback(ObjectHandle, bool) noexcept override {

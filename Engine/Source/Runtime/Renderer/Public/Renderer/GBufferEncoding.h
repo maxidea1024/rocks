@@ -14,7 +14,8 @@
 //   D RGBA8Unorm     GBuffer D 모델만(32.3절 RS9a1 — UE SetGBufferForShadingModel): Subsurface·
 //                    TwoSidedFoliage rgb = √subsurface 색, a = opacity / ClearCoat (coat, coat
 //                    roughness, 0, 0 — 아래 법선 설정이 켜지면 z·a = 아래 법선, 32.4절 RS9a2) /
-//                    Cloth rgb = √fuzz 색, a = cloth. 나머지 모델은 0(해독도 0)이다.
+//                    Cloth rgb = √fuzz 색, a = cloth / SubsurfaceProfile (profile 행 / 255, 0, 0,
+//                    opacity — 32.6.5절 RS9b1b3). 나머지 모델은 0(해독도 0)이다.
 // Unlit은 A = 0, B = (0, 0, 0, Unlit), C = 0이다(UE SetGBufferForUnlit).
 //
 // 사용 예(Deferred 조명 CPU 참조):
@@ -65,6 +66,9 @@ struct GBufferSurface {
     // 벡터이고, 설정이 꺼졌거나 ClearCoat가 아니면 해독한 normal과 같다(셰이더
     // GBufferSurfaceAttributes와 같다).
     Vec3 clearCoatBottomNormal{0.0f, 0.0f, 1.0f};
+    // SubsurfaceProfile 모델의 profile 행 / 255([0, 1] — SurfaceAttributes 같은 이름
+    // 필드, 32.6.5절)다.
+    float subsurfaceProfile = 0.0f;
 };
 
 // ClearCoat 아래 법선의 GBuffer D 저장 값(UNORM으로 자르기 전 float)이다. a는 D.a, z는 D.z다.
@@ -87,6 +91,18 @@ struct GBufferTexels {
 
 // GBuffer D를 쓰는 shading model인가다(셰이더 ShadingModelUsesCustomData와 같다).
 ROCKS_RENDERER_API bool ShadingModelUsesGBufferD(uint32 shadingModel) noexcept;
+
+// SubsurfaceProfile 표면이 DefaultLit로 바뀌는 opacity 문턱이다(이 값 이하 — UE
+// SSSS_OPACITY_THRESHOLD_EPS, 셰이더 SUBSURFACE_PROFILE_OPACITY_EPS와 같다 — static_assert).
+inline constexpr float SubsurfaceProfileOpacityThreshold = 0.1f;
+
+// 표면을 GBuffer가 담는 범위로 맞춘다(셰이더 SurfaceShading.rsh ApplyShadingModelSurfaceRules와
+// 같은 규칙 — UE SetGBufferForShadingModel): ClearCoat customData0·1을 [0, 1]로·roughness를 254/255
+// 아래로, Cloth customData0을 [0, 1]로, D 모델의 subsurfaceColor·opacity를 [0, 1]로,
+// SubsurfaceProfile의 profile 값을 [0, 1]로 자르고 opacity가 문턱 이하이면 DefaultLit으로 바꾼다.
+// EncodeGBuffer는 이 규칙을 거친 값을 받는다(셰이더도 인코딩 전에 부른다). 예: opacity 0.1인
+// SubsurfaceProfile 표면 → shadingModel DefaultLit, D는 0으로 인코딩된다.
+ROCKS_RENDERER_API GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept;
 
 // ClearCoat 아래 법선을 위 법선 기준 팔면체 좌표 차이로 인코딩한다(셰이더 ClearCoatBottomNormal.rsh
 // EncodeClearCoatBottomNormal, UE ShadingModelsMaterial.ush:102–121과 같은 식): (oct(아래) −

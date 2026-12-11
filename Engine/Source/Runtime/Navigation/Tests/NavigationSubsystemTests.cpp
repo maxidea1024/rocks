@@ -1,0 +1,674 @@
+// World 내비게이션 시스템 시험이다(Docs/Design/Navigation 4.6절 NV2e·4.7절): BeginPlay 빌드와 질의,
+// 경계 volume 없음, 형상 바뀜의 다음 Tick 재빌드, agent 둘의 다른 navmesh, agent 고르기 규칙(UE
+// GetNavDataForProps), 설정 검사, 설정 area 표와 이름 pool(4.8절 NV3c).
+#include "NavTestGeometry.h"
+
+#include <Collision/BodySettings.generated.h>
+#include <Collision/CollisionSettings.generated.h>
+#include <Collision/CollisionTypes.generated.h>
+#include <Config/Tests/ConfigTestSupport.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/NamePool.h>
+#include <Navigation/NavAgentConfig.generated.h>
+#include <Navigation/NavAreaDefinition.generated.h>
+#include <Navigation/NavMeshBoundsVolume.generated.h>
+#include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavModifierVolume.generated.h>
+#include <Navigation/NavModifierVolume.h>
+#include <Navigation/NavigationModule.h>
+#include <Navigation/NavigationSettings.generated.h>
+#include <Navigation/NavigationSettings.h>
+#include <Navigation/NavigationWorldSubsystem.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Primitives/BoxComponent.generated.h>
+#include <World/Primitives/BoxComponent.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/ShapeComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/Navigation/NavFilterArea.generated.h>
+#include <World/Navigation/NavQueryFilter.generated.h>
+#include <World/Navigation/NavQueryFilter.h>
+#include <World/World.h>
+#include <string.h>
+
+namespace rocks::test::navigation_subsystem_tests_file {
+
+using nav_test_geometry::PathQuery;
+
+namespace {
+
+constexpr double FloorHalfX = 450.0;        // cm(양쪽 바닥 반 길이)
+constexpr double FloorHalfY = 500.0;        // cm
+constexpr double FloorCenterX = 600.0;      // cm(바닥 사이 틈 300)
+constexpr double SlabHalfZ = 10.0;          // cm(윗면 z = 0)
+constexpr double BridgeHalfX = 200.0;       // cm
+constexpr double NarrowBridge = 5.0;        // cm(반 폭 — 어떤 agent도 못 지난다)
+constexpr double WideBridge = 150.0;        // cm(반 폭 — 기본 agent가 지난다)
+constexpr double MiddleBridge = 100.0;      // cm(반 폭 — 작은 agent만 지난다)
+constexpr double PathEndX = 800.0;          // cm
+const Vec3d VolumeScale(15.0, 10.0, 3.0);   // 기본 반 크기 100 → 1500 × 1000 × 300
+const Vec3d ObstacleHalf(60.0, 60.0, 50.0); // cm(왼쪽 바닥 위 장애물)
+const Vec3d RoadVolumeScale(2.5, 2.0, 0.5); // 다리와 바닥 끝을 덮는 500 × 400 × 100
+
+// 작은·큰 agent 둘의 설정이다(이름 Small·Large).
+constexpr const char* TwoAgentsLayer = R"({
+  "Navigation": {
+    "supportedAgents": [
+      { "name": "Small", "agent": { "radius": 20, "height": 100 } },
+      { "name": "Large", "agent": { "radius": 120, "height": 200 } }
+    ]
+  }
+})";
+
+// 큰 agent의 빌드가 실패하는 설정이다(검사는 통과 — tile heightfield 한 변이 Recast 한도를 넘는다).
+constexpr const char* LargeFailsLayer = R"({
+  "Navigation": {
+    "supportedAgents": [
+      { "name": "Small", "agent": { "radius": 20, "height": 100 } },
+      { "name": "Large", "agent": { "radius": 120, "height": 200 },
+        "generation": { "cellSize": 1, "tileSize": 20000 } }
+    ]
+  }
+})";
+
+// 이름이 겹친 설정이다(층을 얹을 때 Validate 훅이 거부한다 — 문맥은 기본값, 기본 agent 하나로
+// 짓는다).
+constexpr const char* DuplicateAgentsLayer = R"({
+  "Navigation": {
+    "supportedAgents": [
+      { "name": "Same", "agent": { "radius": 20 } },
+      { "name": "Same", "agent": { "radius": 60 } }
+    ]
+  }
+})";
+
+// project area Road 하나의 설정이다.
+constexpr const char* RoadAreaLayer = R"({
+  "Navigation": {
+    "areas": [ { "name": "Road", "defaultCost": 0.5 } ]
+  }
+})";
+
+Allocator& DataAllocator() noexcept {
+    static SystemAllocator allocator;
+    return allocator;
+}
+
+class NavSubsystemActor final : public Actor {
+    ROCKS_NATIVE_TYPE(NavSubsystemActor, Actor, 0x6e61767375627379ull, 0x2c9e71d04b8a5f36ull)
+
+public:
+    explicit NavSubsystemActor(Allocator& allocator) noexcept : Actor(allocator) {
+    }
+};
+
+struct SubsystemFixture {
+    // layer가 비어 있지 않으면 NavigationSettings를 등록하고 그 층을 얹은 설정 문맥을 World에 준다.
+    // World registry 이름 pool은 worldNames(없으면 설정 문맥 pool)다.
+    explicit SubsystemFixture(StringView layer = {}, WorldKind kind = WorldKind::Game,
+                              NamePool* worldNames = nullptr) noexcept
+        : types(allocator), modules(types, allocator) {
+        if (RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk()) {
+            auto token = RegisterNativeClass<NavSubsystemActor>(types);
+            registered = token.IsOk();
+            if (token) {
+                actorToken = token.Value();
+            }
+        }
+
+        if (!layer.IsEmpty()) {
+            rocks::config::ConfigContext& context = settings.Context();
+            registered = registered && RegisterWorldTypes(settings.registration).IsOk() &&
+                         RegisterNavigationTypes(settings.registration).IsOk() &&
+                         context.RegisterSettings<NavigationSettings>().IsOk();
+            layered = registered && context
+                                        .AddLayerText(rocks::config::ConfigLayer::Engine,
+                                                      "Engine.json5", "Engine", "<engine>", layer)
+                                        .IsOk();
+            synced = context.Sync().IsOk();
+        }
+
+        subsystemTypes[0] = NavigationWorldSubsystem::Type();
+        WorldDesc desc;
+        desc.name = "NavigationSubsystem";
+        desc.context = {0x4e415653ull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = kind;
+        desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
+        desc.settings = layer.IsEmpty() ? nullptr : &settings.Context();
+        desc.objects.names = worldNames != nullptr ? worldNames : &settings.names;
+        auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = Move(created.Value());
+        }
+    }
+
+    ~SubsystemFixture() {
+        world.Reset();
+        if (registered) {
+            CHECK(types.Unregister(actorToken).IsOk());
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    NavigationWorldSubsystem* Navigation() noexcept {
+        return world->GetSubsystem<NavigationWorldSubsystem>();
+    }
+
+    // location에 반 크기 half인 이동 가능 상자를 둔다.
+    ObjectHandle AddBox(const Vec3d& location, const Vec3d& half) noexcept {
+        auto actor = world->SpawnActor<NavSubsystemActor>();
+        if (!actor) {
+            return {};
+        }
+
+        auto added = world->AddComponent<BoxComponent>(actor.Value());
+        if (!added) {
+            return {};
+        }
+
+        auto placed = world->With<BoxComponent>(added.Value(), [&](BoxComponent& box) noexcept {
+            return box.SetBoxExtent(half).IsOk() && box.SetRelativeLocation(location).IsOk();
+        });
+        return placed && placed.Value() ? added.Value() : ObjectHandle{};
+    }
+
+    // 왼쪽·오른쪽 바닥과 반 폭 bridgeHalfY인 다리다. 다리 component를 돌려준다.
+    ObjectHandle AddFloors(double bridgeHalfY) noexcept {
+        const Vec3d floorHalf(FloorHalfX, FloorHalfY, SlabHalfZ);
+        if (AddBox(Vec3d(-FloorCenterX, 0.0, -SlabHalfZ), floorHalf).IsNull() ||
+            AddBox(Vec3d(FloorCenterX, 0.0, -SlabHalfZ), floorHalf).IsNull()) {
+            return {};
+        }
+
+        return AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(BridgeHalfX, bridgeHalfY, SlabHalfZ));
+    }
+
+    bool AddVolume() noexcept {
+        auto volume = world->SpawnActor<NavMeshBoundsVolume>(
+            SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), VolumeScale)));
+        return volume.IsOk();
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    TypeRegistrationToken actorToken{};
+    bool registered = false;
+    bool layered = false;
+    bool synced = false;
+    rocks::test::config::ConfigFixture settings;
+    WorldSubsystemType subsystemTypes[1];
+    UniquePtr<World> world;
+};
+
+// 왼쪽 바닥에서 오른쪽 바닥까지의 경로가 다리를 건너 끝까지 가는지다.
+bool Crosses(NavigationSystem& navigation, const NavAgentProperties& agent = {}) noexcept {
+    const NavPathResult path =
+        navigation.FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0}), agent);
+    return path.result == NavQueryResult::Success && !path.partial;
+}
+
+NavAgentProperties Sized(float radius, float height) noexcept {
+    NavAgentProperties properties;
+    properties.radius = radius;
+    properties.height = height;
+    return properties;
+}
+
+NavAgentConfig Agent(Name name, float radius, float height) noexcept {
+    NavAgentConfig config;
+    config.name = name;
+    config.agent.radius = radius;
+    config.agent.height = height;
+    return config;
+}
+
+bool Contains(StringView text, const char* needle) noexcept {
+    const usize needleBytes = strlen(needle);
+    for (usize start = 0; start + needleBytes <= text.ByteCount(); ++start) {
+        if (memcmp(text.Data() + start, needle, needleBytes) == 0) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 이름 pool 불일치 Warning 수다.
+class AreaLogCounter final : public RuntimeLogSink {
+public:
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && Contains(event.message, "different name pool")) {
+            ++mismatches;
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 mismatches = 0;
+};
+
+struct AgentNames {
+    AgentNames() noexcept : pool(DataAllocator()) {
+        ready = pool.Initialize().IsOk();
+        small = Intern("Small");
+        large = Intern("Large");
+        other = Intern("Other");
+    }
+
+    ~AgentNames() {
+        CHECK(pool.Shutdown());
+    }
+
+    Name Intern(StringView text) noexcept {
+        auto interned = pool.TryIntern(text);
+        ready = ready && interned.IsOk();
+        return interned ? interned.Value() : Name();
+    }
+
+    NamePool pool;
+    bool ready = false;
+    Name small;
+    Name large;
+    Name other;
+};
+
+} // namespace
+
+TEST(NavSubsystem_BuildsAtBeginPlay) {
+    SubsystemFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(world.GetNavigationSystem() == navigation);
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+
+    // BeginPlay 전에는 navmesh가 없다(빈 navmesh 결과).
+    CHECK(navigation->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0})).result ==
+          NavQueryResult::Error);
+    REQUIRE(world.BeginPlay());
+    REQUIRE(navigation->AgentCount() == 1u);
+    CHECK(navigation->AgentNavMesh(0).IsValid());
+    CHECK(Crosses(*world.GetNavigationSystem()));
+    Result<NavLocation> projected = navigation->ProjectPoint({-PathEndX, 0.0, 50.0});
+    REQUIRE(projected);
+    CHECK(math::Abs(projected.Value().location.z) <= 15.0);
+}
+
+TEST(NavSubsystem_NoBoundsVolume) {
+    SubsystemFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(!navigation->AgentNavMesh(0).IsValid());
+    CHECK(navigation->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0})).result ==
+          NavQueryResult::Error);
+    CHECK(navigation->ProjectPoint({0.0, 0.0, 0.0}).Error() == ErrorCode::NotReady);
+}
+
+TEST(NavSubsystem_EditorWorldBuildsOnRequest) {
+    SubsystemFixture fixture({}, WorldKind::Editor);
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    const ObjectHandle bridge = fixture.AddFloors(WideBridge);
+    REQUIRE(!bridge.IsNull());
+    REQUIRE(fixture.AddVolume());
+
+    // 처음에는 통지가 있어도 Tick이 짓지 않는다.
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 0u);
+    CHECK(!navigation->AgentNavMesh(0).IsValid());
+    REQUIRE(navigation->Rebuild());
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(Crosses(*navigation));
+
+    // 한 번 지은 뒤에는 통지가 다음 Tick 재빌드를 부른다.
+    REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
+        return box.SetBoxExtent(Vec3d(BridgeHalfX, NarrowBridge, SlabHalfZ)).IsOk();
+    }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(!Crosses(*navigation));
+}
+
+TEST(NavSubsystem_PreviewWorldHasNone) {
+    SubsystemFixture fixture({}, WorldKind::Preview);
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.world->Initialize());
+    CHECK(fixture.Navigation() == nullptr);
+    CHECK(fixture.world->GetNavigationSystem() == nullptr);
+}
+
+TEST(NavSubsystem_GeometryChangeRebuildsOnTick) {
+    SubsystemFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
+    REQUIRE(!bridge.IsNull());
+    REQUIRE(fixture.AddVolume());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(!Crosses(*navigation));
+
+    // 상자를 놓을 때(BeginPlay 전)의 통지는 BeginPlay 빌드가 담는다 — Tick이 다시 짓지 않는다.
+    CHECK(navigation->BuildCount() == 1u);
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 1u);
+
+    // 다리를 넓히면 통지가 오고 다음 Tick에 다시 짓는다(그 전에는 옛 navmesh).
+    REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
+        return box.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
+    }));
+    CHECK(!Crosses(*navigation));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(Crosses(*navigation));
+}
+
+TEST(NavSubsystem_TwoAgentsBuildDifferently) {
+    SubsystemFixture fixture{StringView(TwoAgentsLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.layered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(MiddleBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentCount() == 2u);
+    CHECK(navigation->AgentNavMesh(0).IsValid());
+    CHECK(navigation->AgentNavMesh(1).IsValid());
+
+    // 작은 agent는 다리를 건너고 큰 agent는 못 건넌다.
+    CHECK(navigation->SelectAgent(Sized(10.0f, 90.0f)) == 0u);
+    CHECK(navigation->SelectAgent(Sized(100.0f, 150.0f)) == 1u);
+    CHECK(Crosses(*navigation, Sized(10.0f, 90.0f)));
+    CHECK(!Crosses(*navigation, Sized(100.0f, 150.0f)));
+
+    // 이름으로 고르면 크기를 보지 않는다.
+    auto large = fixture.settings.names.TryIntern("Large");
+    REQUIRE(large);
+    NavAgentProperties named = Sized(10.0f, 90.0f);
+    named.preferredAgent = large.Value();
+    CHECK(navigation->SelectAgent(named) == 1u);
+    CHECK(!Crosses(*navigation, named));
+}
+
+TEST(NavSubsystem_OneAgentBuildFails) {
+    SubsystemFixture fixture{StringView(LargeFailsLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.layered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentCount() == 2u);
+
+    // 작은 agent는 지어지고 큰 agent는 비어 있다.
+    CHECK(navigation->AgentNavMesh(0).IsValid());
+    CHECK(!navigation->AgentNavMesh(1).IsValid());
+    CHECK(Crosses(*navigation, Sized(10.0f, 90.0f)));
+
+    // 큰 Pawn은 작은 agent navmesh로 대신 가지 않는다(UE — 고른 navmesh가 비면 빈 결과).
+    CHECK(navigation->SelectAgent(Sized(100.0f, 150.0f)) == 1u);
+    CHECK(navigation
+              ->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0}),
+                         Sized(100.0f, 150.0f))
+              .result == NavQueryResult::Error);
+}
+
+TEST(NavSubsystem_QueriesAfterDeinitialize) {
+    SubsystemFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->Rebuild());
+    REQUIRE(Crosses(*navigation));
+
+    // 떼면(World가 접점을 받는 Initialized 상태 — 보통은 정리 단계) World에서 빠지고, 직접 쥔
+    // subsystem의 질의는 빈 navmesh 결과다.
+    navigation->Deinitialize(world);
+    CHECK(world.GetNavigationSystem() == nullptr);
+    CHECK(navigation->AgentCount() == 0u);
+    CHECK(navigation->FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0})).result ==
+          NavQueryResult::Error);
+    CHECK(navigation->ProjectPoint({0.0, 0.0, 0.0}).Error() == ErrorCode::NotReady);
+    CHECK(navigation->Rebuild().Error() == ErrorCode::NotReady);
+}
+
+TEST(NavSubsystem_RejectedSettingsUseDefaultAgent) {
+    SubsystemFixture fixture{StringView(DuplicateAgentsLayer)};
+    REQUIRE(fixture.registered);
+    CHECK(!fixture.layered);
+    REQUIRE(fixture.synced);
+    CHECK(fixture.settings.Context().Get<NavigationSettings>().supportedAgents.IsEmpty());
+    REQUIRE(fixture.world->Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentCount() == 1u);
+    CHECK(navigation->AgentConfig(0).name.IsNone());
+    CHECK(navigation->AgentConfig(0).agent.radius == DefaultNavAgentRadius);
+}
+
+TEST(NavSubsystem_SelectNavAgentRules) {
+    AgentNames names;
+    REQUIRE(names.ready);
+    const auto pick = [](Span<const NavAgentConfig> agents, const NavAgentProperties& properties,
+                         bool skipHeightCheck = false) noexcept {
+        return SelectNavAgent(agents, properties, skipHeightCheck).index;
+    };
+
+    // agent 하나 이하면 항상 0이다(표지도 없다).
+    const NavAgentConfig single[] = {Agent(names.small, 20.0f, 100.0f)};
+    const NavAgentSelection lone =
+        SelectNavAgent(Span<const NavAgentConfig>(single), NavAgentProperties{}, false);
+    CHECK(lone.index == 0u);
+    CHECK(!lone.unknownSize);
+    CHECK(pick(Span<const NavAgentConfig>(), Sized(10.0f, 10.0f)) == 0u);
+
+    const NavAgentConfig agents[] = {Agent(names.small, 20.0f, 100.0f),
+                                     Agent(names.large, 120.0f, 200.0f)};
+    const Span<const NavAgentConfig> view(agents);
+
+    // 크기: 초과분 0이 먼저, 다음 양수 가장 작은 것(반경 먼저).
+    CHECK(pick(view, Sized(20.0f, 100.0f)) == 0u);
+    CHECK(pick(view, Sized(10.0f, 90.0f)) == 0u);
+    CHECK(pick(view, Sized(30.0f, 90.0f)) == 1u);
+    CHECK(pick(view, Sized(120.0f, 300.0f)) == 1u);
+    CHECK(pick(view, Sized(500.0f, 500.0f)) == 1u);
+    // 높이 검사를 건너뛰면 반경만 본다.
+    CHECK(pick(view, Sized(10.0f, 300.0f), true) == 0u);
+    // 모르는 크기(−1)는 표지와 함께 가장 작은 agent다.
+    const NavAgentSelection unsized = SelectNavAgent(view, NavAgentProperties{}, false);
+    CHECK(unsized.index == 0u);
+    CHECK(unsized.unknownSize);
+    CHECK(!unsized.unknownName);
+
+    // 같은 크기 agent 둘이면 뒤의 것이다(UE map 순서).
+    const NavAgentConfig twins[] = {Agent(names.small, 50.0f, 100.0f),
+                                    Agent(names.large, 50.0f, 100.0f)};
+    CHECK(pick(Span<const NavAgentConfig>(twins), Sized(50.0f, 100.0f)) == 1u);
+    CHECK(pick(Span<const NavAgentConfig>(twins), Sized(10.0f, 10.0f)) == 1u);
+
+    // 이름: 맞으면 크기와 관계없이 그것, 모르는 이름은 표지와 함께 크기로 고른다.
+    NavAgentProperties named = Sized(10.0f, 90.0f);
+    named.preferredAgent = names.large;
+    const NavAgentSelection byName = SelectNavAgent(view, named, false);
+    CHECK(byName.index == 1u);
+    CHECK(!byName.unknownName);
+    NavAgentProperties unknown = Sized(100.0f, 150.0f);
+    unknown.preferredAgent = names.other;
+    const NavAgentSelection fallback = SelectNavAgent(view, unknown, false);
+    CHECK(fallback.index == 1u);
+    CHECK(fallback.unknownName);
+}
+
+TEST(NavSubsystem_SettingsValidate) {
+    AgentNames names;
+    REQUIRE(names.ready);
+    NavigationSettings settings(DataAllocator());
+    CHECK(NavigationSettings::Validate(settings));
+
+    // agent 하나는 이름 없이 된다.
+    REQUIRE(settings.supportedAgents.TryPushBack(Agent(Name(), 20.0f, 100.0f)));
+    CHECK(NavigationSettings::Validate(settings));
+
+    // 둘 이상이면 이름이 있어야 한다.
+    REQUIRE(settings.supportedAgents.TryPushBack(Agent(names.large, 120.0f, 200.0f)));
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    settings.supportedAgents[0].name = names.large;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    settings.supportedAgents[0].name = names.small;
+    CHECK(NavigationSettings::Validate(settings));
+
+    // agent 칸 검사 실패도 거부한다.
+    settings.supportedAgents[1].agent.radius = -1.0f;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+}
+
+TEST(NavSubsystem_SettingsAreasReachFilters) {
+    // 설정 area가 표에 들어가고(World registry pool), modifier volume과 질의 filter가 같은 이름을
+    // 쓴다(Docs/Design/Navigation 4.8절 NV3c).
+    SubsystemFixture fixture{StringView(RoadAreaLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.layered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    auto road = fixture.settings.names.TryIntern("Road");
+    REQUIRE(road);
+    REQUIRE(navigation->Areas().Find(road.Value()) == static_cast<int>(NavFirstProjectArea));
+    auto obstacle = fixture.settings.names.TryIntern(NavAreaObstacleName);
+    REQUIRE(obstacle);
+    CHECK(navigation->Areas().Find(obstacle.Value()) == static_cast<int>(NavAreaObstacle));
+
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    auto spawned = world.SpawnActor<NavModifierVolume>(SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(0.0, 0.0, -SlabHalfZ), RoadVolumeScale)));
+    REQUIRE(spawned);
+    REQUIRE(world.With<NavModifierVolume>(spawned.Value(), [&](NavModifierVolume& volume) noexcept {
+        volume.SetArea(road.Value());
+    }));
+    REQUIRE(world.BeginPlay());
+    CHECK(Crosses(*navigation));
+
+    // Road를 제외한 filter는 다리를 건너지 못한다.
+    NavQueryFilter filter(DataAllocator());
+    NavFilterArea excluded;
+    excluded.area = road.Value();
+    excluded.excluded = true;
+    REQUIRE(filter.areas.TryPushBack(excluded));
+    NavPathQuery query = PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0});
+    query.filter = &filter;
+    const NavPathResult blocked = navigation->FindPath(query);
+    CHECK(blocked.result == NavQueryResult::Success);
+    CHECK(blocked.partial);
+}
+
+TEST(NavSubsystem_NamePoolMismatchWarns) {
+    // 설정 문맥과 World registry의 이름 pool이 다르면 Warning 한 번이다.
+    AreaLogCounter counter;
+    SystemAllocator logAllocator;
+    LogSystemConfig logConfig;
+    logConfig.mode = LogMode::Manual;
+    logConfig.globalMinimum = LogLevel::Debug;
+    LogSystem logs(logAllocator, logConfig);
+    REQUIRE(logs.Start() && logs.AddSink(counter));
+    LogInstallScope installed(logs);
+    AgentNames other;
+    REQUIRE(other.ready);
+    {
+        SubsystemFixture matched{StringView(RoadAreaLayer)};
+        REQUIRE(matched.registered);
+        REQUIRE(matched.world->Initialize());
+        (void)logs.Pump();
+        CHECK(counter.mismatches == 0u);
+    }
+
+    SubsystemFixture fixture{StringView(RoadAreaLayer), WorldKind::Game, &other.pool};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.world->Initialize());
+    (void)logs.Pump();
+    CHECK(counter.mismatches == 1u);
+    // project area 이름은 World pool에 다시 들어가 World 쪽 Name으로 찾는다.
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    const Name worldRoad = other.Intern("Road");
+    REQUIRE(other.ready);
+    CHECK(navigation->Areas().Find(worldRoad) == static_cast<int>(NavFirstProjectArea));
+    auto settingsRoad = fixture.settings.names.TryIntern("Road");
+    REQUIRE(settingsRoad);
+    CHECK(navigation->Areas().Find(settingsRoad.Value()) < 0);
+}
+
+TEST(NavSubsystem_ObstacleAreaReachesNavMesh) {
+    // 장애물 자리 poly의 area는 Obstacle이고, dynamicObstacleArea Road면 Road다(설정 → 수집 →
+    // 빌드).
+    SubsystemFixture fixture{StringView(RoadAreaLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(!fixture.AddFloors(WideBridge).IsNull());
+    REQUIRE(fixture.AddVolume());
+    const ObjectHandle obstacle = fixture.AddBox(Vec3d(-PathEndX, 0.0, 50.0), ObstacleHalf);
+    REQUIRE(!obstacle.IsNull());
+    REQUIRE(world.With<BoxComponent>(
+        obstacle, [](BoxComponent& box) noexcept { box.SetDynamicObstacle(true); }));
+    REQUIRE(world.BeginPlay());
+    auto areaUnder = [&]() noexcept -> int {
+        NavMesh& navMesh = navigation->AgentNavMesh(0);
+        Result<NavLocation> projected = navMesh.ProjectPoint({-PathEndX, 0.0, 0.0});
+        if (!projected) {
+            return -1;
+        }
+
+        Result<uint8> area = navMesh.PolyArea(projected.Value().polyRef);
+        return area ? static_cast<int>(area.Value()) : -1;
+    };
+    CHECK(areaUnder() == static_cast<int>(NavAreaObstacle));
+
+    auto road = fixture.settings.names.TryIntern("Road");
+    REQUIRE(road);
+    REQUIRE(world.With<BoxComponent>(
+        obstacle, [&](BoxComponent& box) noexcept { box.SetDynamicObstacleArea(road.Value()); }));
+    REQUIRE(navigation->Rebuild());
+    CHECK(areaUnder() == static_cast<int>(NavFirstProjectArea));
+}
+
+} // namespace rocks::test::navigation_subsystem_tests_file

@@ -1,0 +1,271 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentConfig::agent",
+      "id": "4106e8fda14f492389af3fed957ad3ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentConfig::generation",
+      "id": "468d77c462414bc6ab12bbc40cb586ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentConfig::name",
+      "id": "d59bd80c185044d58aff39c06c4d3f76",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentSettings::defaultQueryExtent",
+      "id": "9e7be5795b4841eab9d614bcda007d15",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentSettings::height",
+      "id": "12ecebce0cc94d0ba4a3d5466e4f21fb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentSettings::maxSlope",
+      "id": "0a8d454c574b419586e4bd899078ec6b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentSettings::maxStepHeight",
+      "id": "39521da23c4b43988f71b5bac846be0e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAgentSettings::radius",
+      "id": "7c00fa2cebdf4189a0c0ca1b770dd877",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::areaFlags",
+      "id": "c55b24686c4545bfbf41d240ff2c2245",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::defaultCost",
+      "id": "f7c40f18f7d9471cb83f59eecee5132e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::drawColor",
+      "id": "181824a89c47443fb0a549026b729e24",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::fixedAreaEnteringCost",
+      "id": "b0a88c37501348dc911b811d684366ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavAreaDefinition::name",
+      "id": "a2b0d5e8b19d4dff98df7b976abe755d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::cellHeight",
+      "id": "cd7c2824047e4d299a8a49d22d88e1ba",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::cellSize",
+      "id": "f767a00239b54d548237d9b67812ffbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::heuristicScale",
+      "id": "edc574d513804565aaf33f283ccfe442",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::maxSearchNodes",
+      "id": "629320fa8376443099c60227c13eee14",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::maxSimplificationError",
+      "id": "faab971dfdd244b385427a618fce5d1b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::mergeRegionSize",
+      "id": "77b78ce9d03245d39ebd395232054c1d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::minRegionArea",
+      "id": "26d05e45d3ed4a6883cd3673bef77321",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::partitioning",
+      "id": "85bb75ef73cf43049addf174c6e155ca",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::tileSize",
+      "id": "e317f3b3f26b4f8a902f1e0a7aeb6ae3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavMeshGenerationSettings::verticalDeviationFromGroundCompensation",
+      "id": "7530a543d8274569abb9dc2bce03bfdf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavModifierVolume::area",
+      "id": "810a9c50089f4f18a1fece4e01e3dbee",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavModifierVolume::areaToReplace",
+      "id": "26219cb9f335403db793703334a2bd49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettings::areas",
+      "id": "69bbc0eeb0d9437d975fe1787026a3f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettings::skipAgentHeightCheckWhenPickingNavData",
+      "id": "154b932b29e44648b3ede6d51506710c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::NavigationSettings::supportedAgents",
+      "id": "b397a3739e2c470bb0154702fc6f8887",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::NavMeshBoundsVolume::boundsComponent",
+      "id": "bca82295417144a99b901cf28f6e2a53",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
+      "name": "rocks::NavModifierVolume::volumeComponent",
+      "id": "24ac641db6db4316849c2066c73c5f49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavAgentConfig",
+      "id": "ccb1afef59344038b66093eb4b1f67fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavAgentSettings",
+      "id": "6ab2ece8bc96435a9d117825f2ae4c0a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavAreaDefinition",
+      "id": "6f657282a8cf4d41a20e181362f5cb6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavMeshBoundsVolume",
+      "id": "99bf47fc5fdb4435b3935d3e1538c1dd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavMeshGenerationSettings",
+      "id": "3e9eeaff1da64073abb52aea157b48b5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavModifierVolume",
+      "id": "4c21ce7b15c644fc92411c65dab27dde",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavRegionPartitioning",
+      "id": "3ef859600b4148bb972e39a5f390a65d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::NavigationSettings",
+      "id": "6aebe9606e2549839243bec15b9ef942",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

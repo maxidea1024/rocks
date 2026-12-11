@@ -18,12 +18,22 @@
 #define SHADINGMODEL_THIN_TRANSLUCENT 11
 
 // GBuffer D(custom data)를 쓰는 shading model의 비트 집합(1 << 번호)이다. 렌더러가 평가하는 모델만
-// 넣는다(RS9a1 — Subsurface·ClearCoat·TwoSidedFoliage·Cloth. SubsurfaceProfile·Eye는 RS9b, Hair는
-// RS9c에서 더한다). 머티리얼 생성 정의 MATERIAL_SHADING_MODELS(같은 비트 집합)와 겹치면 GBuffer
-// PS가 D를 쓴다.
+// 넣는다(RS9a1 — Subsurface·ClearCoat·TwoSidedFoliage·Cloth, RS9b1b3 — SubsurfaceProfile. Eye는
+// RS9b, Hair는 RS9c에서 더한다). 머티리얼 생성 정의 MATERIAL_SHADING_MODELS(같은 비트 집합)와
+// 겹치면 GBuffer PS가 D를 쓴다.
 #define SHADINGMODEL_CUSTOM_DATA_MASK                                                              \
     ((1 << SHADINGMODEL_SUBSURFACE) | (1 << SHADINGMODEL_CLEAR_COAT) |                             \
-     (1 << SHADINGMODEL_TWOSIDED_FOLIAGE) | (1 << SHADINGMODEL_CLOTH))
+     (1 << SHADINGMODEL_SUBSURFACE_PROFILE) | (1 << SHADINGMODEL_TWOSIDED_FOLIAGE) |               \
+     (1 << SHADINGMODEL_CLOTH))
+
+// SubsurfaceProfile 표면의 opacity가 이 값 이하이면 DefaultLit로 바꾸고 D를 0으로 둔다(UE
+// SSSS_OPACITY_THRESHOLD_EPS — SubsurfaceProfileCommon.ush:32, SetGBufferForShadingModel
+// ShadingModelsMaterial.ush:61–88, Docs/Design/Renderer 32.6.5절). 값이다(UE의
+// SUBSURFACE_PROFILE_OPACITY_THRESHOLD는 이 검사를 켜는 스위치라 이름을 따르지 않는다). float
+// 접미사는 HLSL·C++ 비교가 같은 float 값이 되게 한다. 머티리얼 exporter(MaterialCompiler
+// SurfaceExporter.cpp ExportProfileThreshold)와 렌더러 CPU 규칙(GBufferEncoding.cpp)이 이 정의를
+// 쓴다.
+#define SUBSURFACE_PROFILE_OPACITY_EPS 0.1f
 
 // SSS 투과 그림자를 받는 shading model의 비트 집합이다(UE IsSubsurfaceModel 가운데 렌더러가
 // 평가하는 모델 — DeferredShadingCommon.ush:325–333, 32.3절). 광원 그림자 표본 때 opacity로 정한

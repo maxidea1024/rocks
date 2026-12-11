@@ -70,3 +70,4 @@ Rocks의 게임 UI와 에디터(Rocks Strata)는 하나의 UI 툴킷을 사용�
 - [41. 편집 거르기·알림·모달과 UI 머티리얼(UW4u — 15장 G4–G6, 9장 UW4u)](41-EditorDialogsAndUiMaterial/README.ko.md)
 - [42. 여백·크기 테마화(UWS — 9장 UWS)](42-StyleMetrics.ko.md)
 - [43. Liquid glass(LQ — 9장 LQ)](43-LiquidGlass.ko.md)
+- [44. 진단 기반 — 입력 전처리기·진단 강조(DH — RocksStrata ST5f6)](44-DiagnosticHooks.ko.md)

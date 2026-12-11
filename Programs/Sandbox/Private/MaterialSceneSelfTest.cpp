@@ -41,6 +41,7 @@
 #include <Material/Material.generated.h>
 #include <Material/EngineMaterialIds.h>
 #include <Material/Material.h>
+#include <Material/MaterialReferenceTables.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
@@ -62,6 +63,7 @@
 #include <Task/WorkerScheduler.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 #include <stdio.h>
 #include <string.h>
@@ -121,6 +123,14 @@ enum class TestMaterial : uint8 {
     Subsurface,
     TwoSidedFoliage,
     Cloth,
+    // subsurface profile 넷(RS9b1b4b 32.6.12절 — 장면 I만 쓴다): profile A(SP_SkinDefault),
+    // profile B(SP_SkinCustom), profile 없음, opacity 0.05인 profile A(문턱 이하).
+    ProfileSkinDefault,
+    ProfileSkinCustom,
+    ProfileNone,
+    ProfileBelowThreshold,
+    // opacity 1 반투명 profile A(RS9b2b3 32.6.17절 — 장면 I만 쓴다).
+    ProfileTranslucent,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
@@ -159,6 +169,11 @@ constexpr const char* MaterialPaths[TestMaterialCount] = {
     "/Game/Materials/M_Subsurface",
     "/Game/Materials/M_TwoSidedFoliage",
     "/Game/Materials/M_Cloth",
+    "/Game/Materials/M_ProfileSkinDefault",
+    "/Game/Materials/M_ProfileSkinCustom",
+    "/Game/Materials/M_ProfileNone",
+    "/Game/Materials/M_ProfileBelowThreshold",
+    "/Game/Materials/M_ProfileTranslucent",
     "/Game/Materials/M_ClearCoatBottomNormal",
     "/Game/Materials/M_ClearCoatNoBottomNormal"};
 
@@ -170,7 +185,8 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -954,6 +970,16 @@ void RetireHandle(graphics::Device& device, render::RenderHandleTable& handles,
 // 장면 실행
 // ---------------------------------------------------------------------------------------------
 
+// 시험 머티리얼 하나의 profile 칸을 담는 고정 배열 크기다(지금 시험 머티리얼은 칸이 많아야 하나 —
+// 이 크기를 넘는 머티리얼은 로드 실패로 알린다).
+constexpr uint32 MaxTestMaterialProfiles = 4;
+
+// 쿠킹 콘텐츠에서 읽은 subsurface profile 하나다(에셋 id와 설정 값 복사).
+struct LoadedProfile {
+    AssetId asset;
+    material::SubsurfaceProfileSettings settings;
+};
+
 // 읽어 들인 머티리얼과 텍스처다(엔진 에셋 런타임 — lease가 상주를 붙잡는다).
 struct LoadedContent {
     explicit LoadedContent(Allocator& allocator) noexcept
@@ -983,8 +1009,14 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
-                                           Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 27, "LoadedContent initializes one array per material");
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator)},
+          profiles(allocator), profileAdds(allocator) {
+        static_assert(TestMaterialCount == 32, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -995,6 +1027,17 @@ struct LoadedContent {
     Array<render::RenderTextureRef> textureRefs[TestMaterialCount];
     // 교체 텍스처(T_MaterialCheckerAlt)다 — 둘째 장면 packet이 M_UnlitTexture에 넣는다.
     render::RenderTextureRef swapTexture;
+    // 머티리얼들이 쓰는 subsurface profile이다(Renderer 32.6.12절 — 에셋마다 하나, 머티리얼 순으로
+    // 처음 나온 차례, 렌더러 id는 SlotHandle{위치, 1}). 월드 경로(MaterialRenderCache)와 같은
+    // 규칙으로 푼다(ResolveMaterialReferenceTables·BuildMaterialProfileTable).
+    Array<LoadedProfile> profiles;
+    // 장면 packet마다 머티리얼 추가와 함께 싣는 profile 추가다(settings는 profiles를 가리킨다 —
+    // profiles를 다 채운 뒤 만든다). profile 머티리얼은 같은 packet까지 그 profile이 추가되어야
+    // 받아들여진다.
+    Array<render::RenderSubsurfaceProfileAdd> profileAdds;
+    // 머티리얼의 artifact 주인 번호 공간 순 profile id와 수다(FillMaterialAdds가 desc에 준다).
+    render::RenderSubsurfaceProfileId profileIds[TestMaterialCount][MaxTestMaterialProfiles] = {};
+    uint32 profileCounts[TestMaterialCount] = {};
     // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
     // RendererGpuDesc에 그대로 넘긴다).
     bool clearCoatBottomNormal = false;
@@ -1021,6 +1064,66 @@ render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
 
 // 엔진 기본 머티리얼의 렌더 id다(시험 머티리얼 다음 index).
 constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMaterialCount, 1}};
+
+// TestContent의 subsurface profile 수다(SP_SkinDefault·SP_SkinCustom — 장면 I).
+constexpr usize TestContentProfileCount = 2;
+
+// LoadedContent::profiles 위치의 렌더러 profile id다.
+render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
+    return render::RenderSubsurfaceProfileId{SlotHandle{static_cast<uint32>(position), 1}};
+}
+
+// 머티리얼 object(시험 머티리얼 index)의 profile 표를 월드 경로와 같은 규칙으로 풀어
+// content.profiles(에셋마다 하나)와 그 머티리얼의 profile id에 넣는다(Renderer 32.6.12절). 실패는
+// 원인을 찍고 거짓이다(풀기 실패, override — 시험 머티리얼은 Material이라 없다, 칸 수 상한, 할당).
+// 에셋 Registry 접근 범위 안에서 부른다.
+bool LoadMaterialProfiles(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle object, Allocator& allocator, uint32 index,
+                          LoadedContent& content) noexcept {
+    MaterialReferenceTables tables(allocator);
+    MaterialProfileTable table(allocator);
+    if (auto resolved = ResolveMaterialReferenceTables(registry, access, object, tables);
+        !resolved) {
+        printf("    material %s reference tables failed to resolve (%s)\n", MaterialPaths[index],
+               ErrorCodeName(resolved.Error()));
+        return false;
+    }
+
+    if (auto built = BuildMaterialProfileTable(registry, access, tables.subsurfaceProfiles.View(),
+                                               object, table);
+        !built) {
+        printf("    material %s profile table failed to build (%s)\n", MaterialPaths[index],
+               ErrorCodeName(built.Error()));
+        return false;
+    }
+
+    if (!table.overrideProfile.IsNull() || table.assets.Size() > MaxTestMaterialProfiles) {
+        printf("    material %s has %zu profile slots (override %s) - the test host takes at most "
+               "%u and no override\n",
+               MaterialPaths[index], table.assets.Size(),
+               table.overrideProfile.IsNull() ? "none" : "set", MaxTestMaterialProfiles);
+        return false;
+    }
+
+    for (usize slot = 0; slot < table.assets.Size(); ++slot) {
+        usize position = 0;
+        while (position < content.profiles.Size() &&
+               content.profiles[position].asset != table.assets[slot]) {
+            ++position;
+        }
+
+        if (position == content.profiles.Size() && !content.profiles.TryPushBack(LoadedProfile{
+                                                       table.assets[slot], table.settings[slot]})) {
+            printf("    material %s profile list could not grow\n", MaterialPaths[index]);
+            return false;
+        }
+
+        content.profileIds[index][slot] = ProfileIdAt(position);
+    }
+
+    content.profileCounts[index] = static_cast<uint32>(table.assets.Size());
+    return true;
+}
 
 // 화면 AO 프레임 수다(30.4절 RS7c1·개정 121·RS7c3): 품질 50의 level 3·1, 품질 100(level 3·셰이더
 // 품질 4), 품질 10(level 1·셰이더 품질 1), 기본 설정 + GTAO 두 프레임(Deferred만 — Forward+ view는
@@ -1671,6 +1774,12 @@ uint32 FillMaterialAdds(const LoadedContent& content,
             static_cast<uint32>(material.parameterCollections.Size());
         materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
                                               : content.textureRefs[index].View();
+        const uint32 profileCount = engineDefault ? 0u : content.profileCounts[index];
+        materialDesc.subsurfaceProfileCount = profileCount;
+        materialDesc.subsurfaceProfiles =
+            engineDefault ? Span<const render::RenderSubsurfaceProfileId>{}
+                          : Span<const render::RenderSubsurfaceProfileId>(content.profileIds[index],
+                                                                          profileCount);
     }
 
     return count;
@@ -1849,8 +1958,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const render::RenderSceneId idE{3, 3, 0};
     const Material& updated = *content.materials[static_cast<uint32>(TestMaterial::UnlitTexture)];
     const render::RenderMaterialUpdate update{
-        MaterialIdOf(TestMaterial::UnlitTexture), updated.parameters.View(),
-        Span<const render::RenderTextureRef>(&content.swapTexture, 1)};
+        MaterialIdOf(TestMaterial::UnlitTexture),
+        updated.parameters.View(),
+        Span<const render::RenderTextureRef>(&content.swapTexture, 1),
+        {},
+        {}};
     render::RenderHandle exportedDepth;
     render::RenderHandle exportedColor;
     render::RenderHandle exportedSwapped;
@@ -2134,6 +2246,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetD.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packetD.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packetD.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packetD.changes.meshAdds = meshAdds;
             packetD.changes.adds = addsD;
             packetB.changes.adds = Span<const render::RenderInstanceAdd>(&addB, 1);
@@ -2995,6 +3108,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = addsE;
             packet.changes.lightAdds = lightsE;
@@ -3225,6 +3339,7 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
             packet.changes.adds = Span<const render::RenderInstanceAdd>(&instanceAdd, 1);
             packet.changes.lightAdds = Span<const render::RenderLightAdd>(&shadowLight, 1);
@@ -3343,6 +3458,23 @@ const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
      ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
     {Shape::Cube, TestMaterial::ClearCoatNoBottomNormal,
      ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+// 장면 I 큐브다(32.6.12절 RS9b1b4b — 순서는 SubsurfaceProfileCube*): 장면 G D 모델 넷의 자리·회전.
+// 단 B 큐브(SP_SkinCustom)는 -X 면 법선이 카메라와 point 광원의 half vector가 되게 돌려(32.6.13절
+// RS9b2a) 그 면에 반사 하이라이트가 생긴다 — 이중 lobe와 단일 lobe의 차가 보이는 자리다.
+constexpr Rotator<double> SubsurfaceProfileHighlightRotation(0.0, 21.6, 0.0);
+// 반투명 profile 큐브(32.6.17절 RS9b2b3)도 장면 G DefaultLit 큐브 자리에서 -X 면 법선이 그 면
+// 중심의 카메라·point 광원 half vector가 되게 돈다(기본 profile lobe 차가 하이라이트에서만 보인다).
+constexpr Rotator<double> SubsurfaceTranslucentHighlightRotation(-7.6, 4.4, 0.0);
+const SceneInstance SubsurfaceProfileCubes[SubsurfaceProfileCubeCount] = {
+    {Shape::Cube, TestMaterial::ProfileSkinDefault, ShadingModelCubes[0].localToWorld},
+    {Shape::Cube, TestMaterial::ProfileSkinCustom,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           SubsurfaceProfileHighlightRotation, Vec3d(400.0, 110.0, 70.0))},
+    {Shape::Cube, TestMaterial::ProfileNone, ShadingModelCubes[2].localToWorld},
+    {Shape::Cube, TestMaterial::ProfileBelowThreshold, ShadingModelCubes[3].localToWorld},
+    {Shape::Cube, TestMaterial::ProfileTranslucent,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           SubsurfaceTranslucentHighlightRotation, Vec3d(650.0, 0.0, 0.0))}};
 
 // 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
 // 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
@@ -3379,6 +3511,16 @@ constexpr uint64 ShadingModelShadowFrame = FirstFrame + 2;
 constexpr uint64 ShadingModelShadowedFrame = FirstFrame + 3;
 constexpr uint64 ShadingModelSkyFrame = FirstFrame + 4;
 constexpr uint64 ShadingModelIndirectFrame = FirstFrame + 5;
+// 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
+// 재합성 자리, 픽셀은 대조하지 않는다).
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 6;
+// 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
+constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
+// pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
+constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
+constexpr const char* SubsurfaceRecombinePassLabel = "Renderer.SubsurfaceRecombine";
+constexpr const char* SkyAtmospherePassLabel = "Renderer.SkyAtmosphere";
+constexpr const char* HeightFogPassLabel = "Renderer.HeightFog";
 
 // 픽셀 중심 광선의 CPU 기하다(32.3절 — 큐브 × 8 + local 면 번호, world 위치·법선, 카메라 쪽,
 // 뒷면이면 directional 쪽으로 큐브를 지나는 거리). instances는 큐브(id 순)다.
@@ -3488,13 +3630,43 @@ constexpr uint32 ShadingModelExportGBufferA = 2;
 constexpr uint32 ShadingModelExportGBufferB = 3;
 constexpr uint32 ShadingModelExportGBufferC = 4;
 constexpr uint32 ShadingModelExportGBufferD = 5;
-constexpr uint32 ShadingModelExportCount = 6;
+// 장면 I 산란 켬 Deferred view의 재합성 전·뒤 장면 색이다(Deferred 자리는 산란 끔 view).
+constexpr uint32 ShadingModelExportScatterLit = 6;
+constexpr uint32 ShadingModelExportScatterFinal = 7;
+constexpr uint32 ShadingModelExportCount = 8;
+
+// pass 순서 프레임 graph의 재합성 자리(32.6.13절 RS9b2b)를 읽는다: 재합성 pass 수, 바로 앞 pass가
+// Deferred 조명인가, 그 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가다.
+void ReadRecombinePassOrder(const render::RenderGraph& graph,
+                            ShadingModelSceneReadback& out) noexcept {
+    const StringView lighting(DeferredLightingPassLabel);
+    const StringView recombine(SubsurfaceRecombinePassLabel);
+    const StringView atmosphere(SkyAtmospherePassLabel);
+    const StringView fog(HeightFogPassLabel);
+    out.passOrderPresent = true;
+    bool recombineSeen = false;
+    for (uint32 index = 0; index < graph.PassCount(); ++index) {
+        const StringView name = graph.PassName(render::GraphPass{index});
+        if (name == recombine) {
+            ++out.recombinePasses;
+            recombineSeen = true;
+            out.recombineAfterLighting =
+                index > 0 && graph.PassName(render::GraphPass{index - 1}) == lighting;
+        } else if (name == atmosphere && recombineSeen) {
+            out.atmosphereAfterRecombine = true;
+        } else if (name == fog && out.atmosphereAfterRecombine) {
+            out.fogAfterAtmosphere = true;
+        }
+    }
+}
 
 // 장면 G를 그려 세 프레임(직접광·그림자·간접광)을 읽는다(32.3절 RS9a1). view는 Forward+·같은 카메라
 // Deferred·(loneView면) DefaultLit만 보는 Deferred이고 prepass를 켠다. 화면 AO·AA는 끈다. cubes는
 // 대조 큐브(id 순 — 장면 G는 ShadingModelCubes, ClearCoat 아래 법선 콘텐츠는
 // ClearCoatNormalCubes)다. shadowFrames가 거짓이면 그림자 두 프레임(켬·읽기)을 건너뛴다(장면 H는
-// 그림자를 대조하지 않는다 — 프레임 번호는 단조 증가만 요구한다).
+// 그림자를 대조하지 않는다 — 프레임 번호는 단조 증가만 요구한다). 장면 I(out.kind)는 셋째 view
+// 자리에 산란 끔 Deferred view(같은 카메라)를 두고, 켬 view의 재합성 전·뒤 장면 색을 더 읽고, 끝에
+// height fog를 켠 pass 순서 프레임을 더한다(32.6.13절 RS9b2b).
 void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                           render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
                           render::ShaderSet& projectShaders,
@@ -3503,7 +3675,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                           bool shadowFrames, Array<render::RenderHandle>& removals,
                           ShadingModelSceneReadback& out) noexcept {
     const uint32 instanceCount = static_cast<uint32>(cubes.Size()) + (loneView ? 1u : 0u);
-    const uint32 viewCount = loneView ? ShadingModelViewCount : ShadingModelLoneView;
+    // 장면 I는 셋째 view 자리에 산란 끔 Deferred view를 둔다(32.6.13절 RS9b2b).
+    const bool profileScene = out.kind == ShadingModelSceneKind::SubsurfaceProfile;
+    const bool thirdView = loneView || profileScene;
+    const uint32 viewCount = thirdView ? ShadingModelViewCount : ShadingModelLoneView;
+    const uint64 lastFrame = profileScene ? ShadingModelPassOrderFrame : ShadingModelIndirectFrame;
     if (instanceCount > ShadingModelInstanceCount) {
         Check(false, "scene G cube list fits the instance table");
         return;
@@ -3536,6 +3712,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
+    // 월드가 없는 화면은 설정을 읽지 않으므로 표본 채널을 직접 준다(32.6.12절 — 장면 I atlas 기준).
+    renderer.SetSubsurfaceSamplingChannel(SubsurfaceProfileSceneChannel);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = true;
@@ -3599,9 +3777,16 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     views[ShadingModelLoneView] = views[ShadingModelDeferredView];
     views[ShadingModelLoneView].id = render::ViewId{SlotHandle{ShadingModelLoneView, 1}};
     views[ShadingModelLoneView].cameraLocation = Vec3d(CameraX, ShadingModelLoneViewY, 0.0);
+    if (profileScene) {
+        views[SubsurfaceScatterOffView] = views[ShadingModelDeferredView];
+        views[SubsurfaceScatterOffView].id =
+            render::ViewId{SlotHandle{SubsurfaceScatterOffView, 1}};
+        views[SubsurfaceScatterOffView].subsurfaceEnable = false;
+    }
+
     const render::RenderSceneId sceneId{5, 5, 0};
     out.present = true;
-    for (uint64 frame = FirstFrame; frame <= ShadingModelIndirectFrame; ++frame) {
+    for (uint64 frame = FirstFrame; frame <= lastFrame; ++frame) {
         if (!shadowFrames &&
             (frame == ShadingModelShadowFrame || frame == ShadingModelShadowedFrame)) {
             continue;
@@ -3614,6 +3799,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
             packet.changes.adds =
                 Span<const render::RenderInstanceAdd>(instanceAdds, instanceCount);
@@ -3624,6 +3810,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.lightRemoves = lightIds;
             packet.changes.skyLightChanged = true;
             packet.changes.skyLight = sky;
+        } else if (frame == ShadingModelPassOrderFrame) {
+            packet.changes.fogChanged = true;
+            packet.changes.fog = SceneEFog();
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
         }
 
         render::RenderGraphDesc graphDesc;
@@ -3650,9 +3841,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             const render::RendererSceneOutput* deferredOutput =
                 FindOutput(outputs, views[ShadingModelDeferredView].id);
             const render::RendererSceneOutput* loneOutput =
-                loneView ? FindOutput(outputs, views[ShadingModelLoneView].id) : nullptr;
+                thirdView ? FindOutput(outputs, views[ShadingModelLoneView].id) : nullptr;
             ok = ok && forwardOutput != nullptr && deferredOutput != nullptr &&
-                 (!loneView || loneOutput != nullptr);
+                 (!thirdView || loneOutput != nullptr);
+            if (ok && frame == ShadingModelPassOrderFrame) {
+                ReadRecombinePassOrder(graph, out);
+            }
             Check(ok, "scene G applies, uploads and adds the scene passes of every view");
             if (!ok) {
                 printf("    scene G frame %llu: graph '%.*s'\n",
@@ -3662,7 +3856,15 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
             if (ok && exportFrame) {
                 render::GraphTexture textures[ShadingModelExportCount] = {
-                    forwardOutput->sceneColor, deferredOutput->sceneColor, {}, {}, {}, {}};
+                    forwardOutput->sceneColor, deferredOutput->sceneColor, {}, {}, {}, {}, {}, {}};
+                // 장면 I: Deferred 자리는 산란 끔 view, 켬 view는 재합성 전·뒤 둘이다.
+                if (profileScene) {
+                    textures[ShadingModelExportDeferred] = loneOutput->sceneColor;
+                    textures[ShadingModelExportScatterLit] =
+                        deferredOutput->sceneColorBeforeSubsurface;
+                    textures[ShadingModelExportScatterFinal] = deferredOutput->sceneColor;
+                }
+
                 if (frame == ShadingModelDirectFrame) {
                     out.view = renderer.Views()[ShadingModelForwardView].view;
                     ReferenceShadingModelPixels(out.view, cubes,
@@ -3670,7 +3872,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                                 out.pixels);
                     out.deferredHasCustomData = !deferredOutput->gbufferD.IsNull();
                     out.defaultLitViewHasCustomData =
-                        loneOutput != nullptr && !loneOutput->gbufferD.IsNull();
+                        loneView && loneOutput != nullptr && !loneOutput->gbufferD.IsNull();
+                    out.deferredRecombined = !deferredOutput->sceneColorBeforeSubsurface.IsNull();
+                    out.forwardRecombined = !forwardOutput->sceneColorBeforeSubsurface.IsNull();
+                    out.scatterOffRecombined =
+                        profileScene && !loneOutput->sceneColorBeforeSubsurface.IsNull();
                     textures[ShadingModelExportGBufferD] = deferredOutput->gbufferD;
                 } else if (frame == ShadingModelShadowedFrame) {
                     for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
@@ -3720,7 +3926,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                        ReadExported(device, handles, exported[ShadingModelExportDeferred],
                                     colorBytes, out.directDeferred) &&
                        ReadExported(device, handles, exported[ShadingModelExportGBufferD],
-                                    targetBytes, out.gbufferD);
+                                    targetBytes, out.gbufferD) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterLit],
+                                    colorBytes, out.directScatterLit) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterFinal],
+                                    colorBytes, out.directScatterFinal);
             } else if (frame == ShadingModelShadowedFrame) {
                 read = ReadExported(device, handles, exported[ShadingModelExportForward],
                                     colorBytes, out.shadowedForward) &&
@@ -3738,7 +3948,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                        ReadExported(device, handles, exported[ShadingModelExportGBufferC],
                                     targetBytes, out.indirectGbufferC) &&
                        ReadExported(device, handles, exported[ShadingModelExportGBufferD],
-                                    targetBytes, out.indirectGbufferD);
+                                    targetBytes, out.indirectGbufferD) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterLit],
+                                    colorBytes, out.indirectScatterLit) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterFinal],
+                                    colorBytes, out.indirectScatterFinal);
             }
 
             Check(read, "scene G frame textures read back");
@@ -3796,6 +4010,45 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     if (!skyRead) {
         out.skyCube.Clear();
         out.skyIrradiance.Clear();
+    }
+
+    // 장면 I: 렌더러 profile 표 상태(A·B 행, 행 수)와 atlas readback이다(32.6.12절 — 기대값은 행
+    // 번호를 가정하지 않고 이 표 상태로 만든다). profile 변경은 첫 프레임에만 실으므로 마지막
+    // 프레임 뒤의 표는 그 프레임 atlas가 반영한 표와 같다.
+    if (out.kind == ShadingModelSceneKind::SubsurfaceProfile) {
+        const render::RenderSubsurfaceProfileTable& table = renderer.SubsurfaceProfiles();
+        const TestMaterial profileMaterials[SubsurfaceProfileSceneProfiles] = {
+            TestMaterial::ProfileSkinDefault, TestMaterial::ProfileSkinCustom};
+        bool live = true;
+        for (uint32 index = 0; index < SubsurfaceProfileSceneProfiles; ++index) {
+            const uint32 material = static_cast<uint32>(profileMaterials[index]);
+            const render::RenderSubsurfaceProfileId id = content.profileIds[material][0];
+            live = live && content.profileCounts[material] == 1 && table.Contains(id) &&
+                   id.slot.index < content.profiles.Size();
+            if (live) {
+                out.subsurfaceProfileRows[index] = table.RowOf(id);
+                out.subsurfaceProfiles[index] = content.profiles[id.slot.index].settings;
+            }
+        }
+
+        out.subsurfaceTableRows = table.RowCount();
+        Check(live, "scene I profiles are live in the renderer profile table");
+        const render::RendererGpu::SubsurfaceAtlasHandles atlas =
+            gpu.LatestSubsurfaceProfileAtlas(sceneId);
+        auto atlasTexture = handles.Texture(atlas.texture);
+        const usize atlasBytes =
+            usize{atlas.height} * render::SubsurfaceAtlasRowValues * sizeof(uint16);
+        const bool atlasRead =
+            out.present && live && atlasTexture && atlas.height != 0 &&
+            out.subsurfaceAtlas.TryResize(atlasBytes) &&
+            device.ReadTexture(atlasTexture.Value(), 0, 0, out.subsurfaceAtlas.View()).IsOk();
+        Check(atlasRead, "scene I subsurface profile atlas reads back");
+        if (atlasRead) {
+            out.subsurfaceAtlasHeight = atlas.height;
+            out.subsurfaceAtlasFormat = atlas.format;
+        } else {
+            out.subsurfaceAtlas.Clear();
+        }
     }
 
     close();
@@ -3984,6 +4237,7 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
             packet.changes.materialAdds =
                 Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packet.changes.meshAdds = meshAdds;
             packet.changes.adds = instanceAdds;
             packet.changes.lightAdds = lightAdds;
@@ -6292,9 +6546,11 @@ constexpr uint32 IndirectMinimumCubePixels = 100;
 constexpr uint32 IndirectMinimumVisiblePixels = 20;
 
 // 간접광 CPU 항이다(셰이더 ForwardSkyLighting·DeferredSkyLighting과 같은 식 — 반사 capture 없음:
-// 합성 = 시작 알파 × sky 반사). back·top은 TwoSidedFoliage 뒷면 SH 항과 ClearCoat 위층 반사 항이다.
+// 합성 = 시작 알파 × sky 반사). back·top은 TwoSidedFoliage 뒷면 SH 항과 ClearCoat 위층 반사 항,
+// diffuse는 total의 확산 몫(셰이더 LightingSplit diffuse — 산란 휘도의 sky 몫)이다.
 struct IndirectTerms {
     Vec3d total;
+    Vec3d diffuse;
     Vec3d back;
     Vec3d top;
     bool valid = true;
@@ -6346,6 +6602,13 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
         const double remappedF0 = SkyLightDielectricF0Scale * remapped;
         specularColor =
             Vec3d(remappedF0, remappedF0, remappedF0) * (1.0 - metallic) + base * metallic;
+    }
+
+    // 산란 켬 Deferred view의 profile 픽셀은 F0 뒤 base color 1이다(32.6.13절 RS9b2b — 호출자가
+    // GBuffer 모델이 profile일 때만 켠다).
+    if (surface.subsurfaceScatterAlbedo &&
+        surface.shadingModel == ShadingModel::SubsurfaceProfile) {
+        diffuseColor = Vec3d(1.0, 1.0, 1.0) * (1.0 - metallic);
     }
 
     // 모델별 확산 색 덧셈(셰이더 SkyLightingIndirectDiffuseColor)과 TwoSidedFoliage 뒷면 SH다.
@@ -6423,6 +6686,7 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
         specularTerm = Multiply(bottom, specularColor * a + Vec3d(f90, f90, f90) * b);
     }
 
+    terms.diffuse = diffuse;
     terms.total = diffuse + specularTerm;
     return terms;
 }
@@ -6439,15 +6703,28 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                                     run.indirectGbufferB.Size() == pixelCount * 4 &&
                                     run.indirectGbufferC.Size() == pixelCount * 4 &&
                                     run.indirectGbufferD.Size() == pixelCount * 4);
+    // 장면 I 산란 켬 view 대조는 GBuffer D가 있는 장치만이다(없으면 profile 그리기가 빠져 재합성이
+    // 없다 — 32.6.14절).
+    const bool scatterScene =
+        run.kind == ShadingModelSceneKind::SubsurfaceProfile && run.deferredCustomData;
+    const bool scatterTargets =
+        !scatterScene || (run.indirectScatterLit.Size() == pixelCount * 8 &&
+                          run.indirectScatterFinal.Size() == pixelCount * 8);
     const bool ready =
         run.present && run.pixels.Size() == pixelCount &&
         run.indirectForward.Size() == pixelCount * 8 &&
-        run.indirectDeferred.Size() == pixelCount * 8 && targets && !run.skyCube.IsEmpty() &&
+        run.indirectDeferred.Size() == pixelCount * 8 && targets && scatterTargets &&
+        !run.skyCube.IsEmpty() &&
         run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
-    const char* sceneName = run.clearCoatNormalScene ? "scene H" : "scene G";
-    Check(ready, run.clearCoatNormalScene
-                     ? "scene H indirect frame, its GBuffer and the sky capture read back"
-                     : "scene G indirect frame, its GBuffer and the sky capture read back");
+    const char* sceneName = ShadingModelSceneName(run);
+    const bool clearCoatNormal = run.kind == ShadingModelSceneKind::ClearCoatNormal;
+    if (!ready) {
+        printf("    %s %s indirect frame, its GBuffer or the sky capture did not read back\n",
+               label, sceneName);
+    }
+
+    Check(ready, "the shading model scene indirect frame, its GBuffer and the sky capture read "
+                 "back");
     if (!ready) {
         return;
     }
@@ -6474,6 +6751,12 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
     uint32 backVisible[2] = {};
     uint32 topVisible[2] = {};
     uint32 bottomVisible[2] = {};
+    uint32 scatterCompared = 0;
+    uint32 scatterProfilePixels = 0;
+    uint32 scatterUnlit = 0;
+    uint32 scatterRecombineVisible = 0;
+    uint32 scatterLitMismatches = 0;
+    uint32 scatterFinalMismatches = 0;
     const int32 width = run.size.x;
     for (int32 y = 1; y + 1 < run.size.y; ++y) {
         for (int32 x = 1; x + 1 < width; ++x) {
@@ -6496,16 +6779,21 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
 
             const uint32 cube = pixel.id / 8;
             const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
-            const bool dModel = run.clearCoatNormalScene || cube < ShadingModelDModelCount;
+            const bool dModel = ShadingModelCubeUsesGBufferD(run, cube);
+            // 반투명 큐브(장면 I RS9b2b3)는 Deferred view에서도 forward 조명이다(GBuffer 없음 —
+            // 머티리얼 표면과 Forward+ sky 식).
+            const bool translucent = ShadingModelCubeTranslucent(run, cube);
             for (uint32 path = 0; path < 2; ++path) {
                 if (path == 1 && !run.deferredCustomData && dModel) {
                     continue;
                 }
 
+                const bool gbufferPath = path == 1 && !translucent;
                 ReferenceSurface shaded = surface;
                 Vec3d normal = pixel.normal;
                 double gbufferAo = 1.0;
-                if (path == 1) {
+                uint32 storedModel = 0;
+                if (gbufferPath) {
                     render::GBufferTexels texels;
                     platform::MemoryCopy(&texels.a, run.indirectGbufferA.Data() + index * 4, 4);
                     platform::MemoryCopy(texels.b, run.indirectGbufferB.Data() + index * 4, 4);
@@ -6532,10 +6820,90 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                     shaded.customData0 = stored.customData0;
                     shaded.customData1 = stored.customData1;
                     gbufferAo = stored.ambientOcclusion;
+                    storedModel = stored.shadingModel;
+                }
+
+                // 장면 I 산란 켬 Deferred view(32.6.13절 RS9b2b): 같은 GBuffer 표면으로 profile
+                // 픽셀은 base color 1 sky 조명·알파 = 확산 휘도 × preExposure, 재합성 뒤는 CPU
+                // Bypass 재구성(저장 base color)·알파 0이다.
+                if (gbufferPath && scatterScene) {
+                    ReferenceSurface lit = shaded;
+                    lit.subsurfaceScatterAlbedo =
+                        storedModel == static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+                    const IndirectTerms litTerms = ShadingModelIndirectTerm(
+                        run, packed, gf.View(), lit, normal, pixel.toCamera, gbufferAo, true);
+                    if (litTerms.valid) {
+                        const Vec3d litExpected = (litTerms.total + surface.emissive) * preExposure;
+                        const double alphaExpected =
+                            lit.subsurfaceScatterAlbedo
+                                ? ReferenceLuminance(litTerms.diffuse) * preExposure
+                                : 0.0;
+                        const Vec3d finalExpected =
+                            lit.subsurfaceScatterAlbedo
+                                ? ReferenceSubsurfaceRecombine(litExpected, alphaExpected,
+                                                               shaded.baseColor)
+                                : litExpected;
+                        double litColor[4] = {};
+                        double finalColor[4] = {};
+                        for (uint32 channel = 0; channel < 4; ++channel) {
+                            uint16 half = 0;
+                            platform::MemoryCopy(
+                                &half, run.indirectScatterLit.Data() + (index * 4 + channel) * 2,
+                                2);
+                            litColor[channel] = platform::PlatformMath::HalfToFloat(half);
+                            platform::MemoryCopy(
+                                &half, run.indirectScatterFinal.Data() + (index * 4 + channel) * 2,
+                                2);
+                            finalColor[channel] = platform::PlatformMath::HalfToFloat(half);
+                        }
+
+                        const auto withinSky = [](double actual, double expected) noexcept {
+                            return math::Abs(actual - expected) <=
+                                   SkyLightAbsoluteTolerance +
+                                       SkyLightRelativeTolerance * math::Abs(expected);
+                        };
+                        bool litSame = withinSky(litColor[3], alphaExpected);
+                        bool finalSame = finalColor[3] == 0.0;
+                        for (uint32 channel = 0; channel < 3; ++channel) {
+                            litSame = litSame && withinSky(litColor[channel], litExpected[channel]);
+                            finalSame =
+                                finalSame && withinSky(finalColor[channel], finalExpected[channel]);
+                        }
+
+                        ++scatterCompared;
+                        if (lit.subsurfaceScatterAlbedo) {
+                            ++scatterProfilePixels;
+                            scatterUnlit += litColor[3] > 0.0 ? 0u : 1u;
+                            bool recombineVisible = false;
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                recombineVisible =
+                                    recombineVisible ||
+                                    !withinSky(finalExpected[channel], litExpected[channel]);
+                            }
+
+                            scatterRecombineVisible += recombineVisible ? 1u : 0u;
+                        }
+
+                        if (!litSame && scatterLitMismatches++ < 3) {
+                            printf("    %s %s indirect scattering lit (%d, %d) cube %u = (%.5f, "
+                                   "%.5f, %.5f, %.5f), CPU (%.5f, %.5f, %.5f, %.5f)\n",
+                                   label, sceneName, x, y, cube, litColor[0], litColor[1],
+                                   litColor[2], litColor[3], litExpected.x, litExpected.y,
+                                   litExpected.z, alphaExpected);
+                        }
+
+                        if (!finalSame && scatterFinalMismatches++ < 3) {
+                            printf("    %s %s indirect scattering recombined (%d, %d) cube %u = "
+                                   "(%.5f, %.5f, %.5f, %.5f), CPU (%.5f, %.5f, %.5f, 0)\n",
+                                   label, sceneName, x, y, cube, finalColor[0], finalColor[1],
+                                   finalColor[2], finalColor[3], finalExpected.x, finalExpected.y,
+                                   finalExpected.z);
+                        }
+                    }
                 }
 
                 const IndirectTerms terms = ShadingModelIndirectTerm(
-                    run, packed, gf.View(), shaded, normal, pixel.toCamera, gbufferAo, path == 1);
+                    run, packed, gf.View(), shaded, normal, pixel.toCamera, gbufferAo, gbufferPath);
                 if (!terms.valid) {
                     continue;
                 }
@@ -6564,7 +6932,7 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                 // 장면 H 출력 큐브: 아래 법선을 끈 같은 표면과 간접광이 허용 두 배보다 다른가
                 // (아래 법선이 SH 방향·바닥층 반사를 바꾸는가)다. 근거는 Forward+ 수다 — Deferred
                 // 끔 표면은 바닥층 반사가 off-specular 방향이라 off-specular 제거 차이도 섞인다.
-                if (run.clearCoatNormalScene && cube == ClearCoatNormalCubeOutput) {
+                if (clearCoatNormal && cube == ClearCoatNormalCubeOutput) {
                     ReferenceSurface off = shaded;
                     off.clearCoatBottomNormalEnabled = false;
                     const IndirectTerms offTerms = ShadingModelIndirectTerm(
@@ -6600,13 +6968,21 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
                backVisible[path], topVisible[path], bottomVisible[path], mismatches[path]);
         bool covered = true;
         for (uint32 cube = 0; cube < cubeCount; ++cube) {
-            const bool dModel = run.clearCoatNormalScene || cube < ShadingModelDModelCount;
-            if (!dModel || deferredDrawn) {
+            if (!ShadingModelCubeUsesGBufferD(run, cube) || deferredDrawn) {
                 covered = covered && compared[path][cube] >= IndirectMinimumCubePixels;
             }
         }
 
-        if (run.clearCoatNormalScene) {
+        if (run.kind == ShadingModelSceneKind::SubsurfaceProfile) {
+            Check(covered, "scene I indirect frame compares every cube");
+            Check(mismatches[path] == 0,
+                  path == 0 ? "scene I Forward+ sky lighting matches the DefaultLit CPU reference"
+                            : "scene I Deferred view without scattering matches the DefaultLit "
+                              "sky CPU reference");
+            continue;
+        }
+
+        if (clearCoatNormal) {
             Check(covered, "scene H indirect frame compares both cubes");
             Check(mismatches[path] == 0,
                   path == 0 ? "scene H Forward+ sky lighting matches the CPU with the bottom normal"
@@ -6632,6 +7008,26 @@ void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadbac
             Check(topVisible[path] >= IndirectMinimumVisiblePixels,
                   "scene G clear coat top-layer reflection is large enough to be checked");
         }
+    }
+
+    // 장면 I 산란 켬 view(32.6.13절 RS9b2b)다. 공허한 통과 방지: profile 픽셀은 모두 알파 > 0(sky
+    // 확산이 늘 있다)이고, 재합성이 결과를 허용보다 크게 바꾸는 픽셀이 있어야 한다.
+    if (scatterScene) {
+        printf("    %s %s indirect scattering: compared %u, profile %u, unlit %u, recombine "
+               "visible %u, mismatches lit %u recombined %u\n",
+               label, sceneName, scatterCompared, scatterProfilePixels, scatterUnlit,
+               scatterRecombineVisible, scatterLitMismatches, scatterFinalMismatches);
+        Check(scatterProfilePixels >= IndirectMinimumCubePixels,
+              "scene I scattering view compares the profile pixels of the indirect frame");
+        Check(scatterLitMismatches == 0,
+              "scene I scattering view lighting pass matches the base color 1 sky CPU reference "
+              "and its scatter luminance alpha");
+        Check(scatterFinalMismatches == 0, "scene I scattering view recombined sky lighting "
+                                           "matches the CPU Bypass reconstruction with alpha 0");
+        Check(scatterUnlit == 0, "scene I profile pixels all carry scatter luminance under the "
+                                 "sky light");
+        Check(scatterRecombineVisible >= IndirectMinimumVisiblePixels,
+              "scene I recombine visibly changes the sky lit profile pixels");
     }
 }
 
@@ -6951,13 +7347,19 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     continue;
                 }
 
+                bool profilesLoaded = false;
                 (void)manager.With(*lease, [&](ObjectHandle object) noexcept {
                     ObjectRegistry& registry = manager.Registry();
-                    auto resolved = registry.Resolve<Material>(registry.OwnerAccess(), object);
+                    const ObjectAccessContext access = registry.OwnerAccess();
+                    auto resolved = registry.Resolve<Material>(access, object);
                     auto value = resolved ? resolved.Value().Get()
                                           : Result<Material*>::Failure(resolved.Error());
                     content.materials[index] = value ? value.Value() : nullptr;
+                    profilesLoaded =
+                        content.materials[index] != nullptr &&
+                        LoadMaterialProfiles(registry, access, object, allocator, index, content);
                 });
+                loaded = loaded && profilesLoaded;
                 const Material* material = content.materials[index];
                 loaded = loaded && material != nullptr;
                 // referencedTextures 순 텍스처 handle이다(올린 텍스처 객체로 찾는다).
@@ -6975,6 +7377,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
             }
 
+            // profile 추가는 profiles를 다 채운 뒤 만든다(settings가 그 원소를 가리킨다).
+            for (usize profile = 0; loaded && profile < content.profiles.Size(); ++profile) {
+                render::RenderSubsurfaceProfileAdd add;
+                add.id = ProfileIdAt(profile);
+                add.desc.settings = &content.profiles[profile].settings;
+                loaded = content.profileAdds.TryPushBack(add).IsOk();
+            }
+
+            loaded = loaded && (!testContent || content.profiles.Size() == TestContentProfileCount);
             loaded = loaded && (!testContent || content.textures.Size() == SwapTextureIndex + 1);
             if (loaded && testContent) {
                 content.swapTexture =
@@ -7109,11 +7520,25 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckShadingModelOverlap(name, overlapRun, &Check);
             }
 
+            // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절
+            // RS9b1b4b).
+            if (meshes && testContent) {
+                ShadingModelSceneReadback profileRun(allocator);
+                profileRun.kind = ShadingModelSceneKind::SubsurfaceProfile;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(SubsurfaceProfileCubes, SubsurfaceProfileCubeCount),
+                    false, false, removals, profileRun);
+                CheckSubsurfaceProfileScene(name, profileRun, &Check);
+                CheckShadingModelIndirect(name, profileRun, allocator);
+            }
+
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
             // RS9a2b2).
             if (meshes && !testContent) {
                 ShadingModelSceneReadback normalRun(allocator);
-                normalRun.clearCoatNormalScene = true;
+                normalRun.kind = ShadingModelSceneKind::ClearCoatNormal;
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube,

@@ -24,6 +24,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::Texture2D::distanceField",
+      "id": "1fc11e903dbe4a7294d5931490de4017",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Texture2D::distanceFieldChannel",
+      "id": "dec3f63cd6434f93a7ee666b5db3473d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::Texture2D::distanceFieldSpread",
+      "id": "1bb0f49b60704bebb01071627369d5c8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Texture2DArray::addressX",
       "id": "e9c508cca34145cf9610300933b80ec1",
       "aliases": [],
@@ -682,6 +703,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureBuildSettings::distanceFieldChannel",
+      "id": "c6267a5e96b14b84b6bb76b3b63944d2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureBuildSettings::distanceFieldSpread",
+      "id": "b10f6501b3d4425e9fbc07d26ffe3a84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureBuildSettings::downscale",
       "id": "20642e25efc94f82b20d8934539392de",
       "aliases": [],
@@ -899,6 +934,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::TextureDistanceFieldMeta::contentSizeX",
+      "id": "4afec411c2f649f2a34d81391f90da3d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureDistanceFieldMeta::contentSizeY",
+      "id": "cc64fcf5291e46d5a74d6d60d45cd817",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TextureDistanceFieldMeta::spread",
+      "id": "c3d4640b4d904500aa95a3799ae346e4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::TextureDownscale::defaultValue",
       "id": "048b2ef27cca48ec8ce6546db0f8bf35",
       "aliases": [],
@@ -1006,6 +1062,13 @@
       "kind": "field",
       "name": "rocks::TexturePlatformData::dimension",
       "id": "1b7b81ea6cc24c9393f7e4e1e1fb8755",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::TexturePlatformData::distanceField",
+      "id": "bd7a4ece84464de48fc8c7dee446f307",
       "aliases": [],
       "retired": false
     },
@@ -1531,6 +1594,20 @@
       "kind": "type",
       "name": "rocks::TextureDimension",
       "id": "6775d8aaa5074f208bf0e2f4ef979293",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextureDistanceFieldChannel",
+      "id": "1ee415626bd94a07a73f8d037525b202",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::TextureDistanceFieldMeta",
+      "id": "b90d55a087a54b1ba44b7d5ab79db3c8",
       "aliases": [],
       "retired": false
     },

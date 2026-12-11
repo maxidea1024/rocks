@@ -13,6 +13,7 @@ static const uint ShadingModelUnlit = SHADINGMODEL_UNLIT;
 static const uint ShadingModelDefaultLit = SHADINGMODEL_DEFAULT_LIT;
 static const uint ShadingModelSubsurface = SHADINGMODEL_SUBSURFACE;
 static const uint ShadingModelClearCoat = SHADINGMODEL_CLEAR_COAT;
+static const uint ShadingModelSubsurfaceProfile = SHADINGMODEL_SUBSURFACE_PROFILE;
 static const uint ShadingModelTwoSidedFoliage = SHADINGMODEL_TWOSIDED_FOLIAGE;
 static const uint ShadingModelCloth = SHADINGMODEL_CLOTH;
 // RenderData ShadingModel::SingleLayerWater(UE MSM_SingleLayerWater) — DBuffer를 받지 않는다(30.5절
@@ -60,6 +61,9 @@ struct SurfaceAttributes {
     // CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat에서만 읽는다. GBuffer pass는 머티리얼 출력(정규화하지 않을 수
     // 있다 — 없으면 픽셀 법선)을 넣고, Deferred 해독은 D z·a에서 되돌린 단위 벡터를 넣는다.
     float3 clearCoatBottomNormal;
+    // subsurface profile 행 / 255다(Docs/Design/Renderer 32.6.5절 — UE GetSubsurfaceProfileId 값). SubsurfaceProfile·
+    // Eye 모델만 읽는다. 0은 행 0(기본 profile 자리가 아닐 수 있다 — 머티리얼 기본은 쿠킹이 정한 행)이다.
+    float subsurfaceProfile;
 };
 
 // 기본 표면(DefaultLit)이다. normal·tangent·clearCoatBottomNormal 기본값은 world 축이다 — 머티리얼
@@ -82,5 +86,6 @@ SurfaceAttributes DefaultSurfaceAttributes() {
     surface.anisotropy = 0.0;
     surface.subsurfaceColor = float3(1.0, 1.0, 1.0);
     surface.clearCoatBottomNormal = float3(0.0, 0.0, 1.0);
+    surface.subsurfaceProfile = 0.0;
     return surface;
 }

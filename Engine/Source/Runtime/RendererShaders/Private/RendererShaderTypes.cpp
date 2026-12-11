@@ -23,6 +23,7 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
 constexpr char AmbientOcclusionSetupSource[] =
     "/Engine/Private/AmbientOcclusion/AmbientOcclusionSetup.rsf";
 constexpr char AmbientOcclusionSource[] = "/Engine/Private/AmbientOcclusion/AmbientOcclusion.rsf";
@@ -346,6 +347,22 @@ constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
+
+// SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로
+// Deferred일 때만).
+constexpr shader::ShaderParameterLayout SubsurfaceRecombineLayouts[] = {
+    shader::ShaderParameterLayoutOf<SubsurfaceRecombineParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSubsurfaceRecombinePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SubsurfaceRecombinePixelType, SubsurfaceRecombineSource, "SubsurfaceRecombinePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = SubsurfaceRecombineLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SubsurfaceRecombinePixelDesc = MakeSubsurfaceRecombinePixel();
 
 // 화면 AO CS 둘이다(30.4절 RS7c1 — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout AmbientOcclusionSetupLayouts[] = {
@@ -719,6 +736,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &SubsurfaceRecombinePixelDesc,
                                                    &AmbientOcclusionSetupComputeDesc,
                                                    &AmbientOcclusionComputeDesc,
                                                    &GtaoCombinedComputeDesc,

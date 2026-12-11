@@ -1,0 +1,249 @@
+#include "ValueEditorSupport.h"
+
+#include "../InspectorLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
+#include <Object/EditorDisplayText.h>
+
+namespace rocks::editor {
+
+namespace {
+
+StringView ViewOf(Span<const char> text) noexcept {
+    return StringView(text.Data(), text.Size());
+}
+
+StringView FieldNameOf(const FieldHandle& handle) noexcept {
+    const FieldSchema* field = handle.Field();
+    return field != nullptr ? ViewOf(field->name) : StringView("(gone)");
+}
+
+} // namespace
+
+void WarnHandleError(const FieldHandle& handle, StringView action, ErrorCode error) noexcept {
+    Log::Warning(LogInspector, "The Inspector could not {Action} {Field} ({Error})", action,
+                 FieldNameOf(handle), ErrorCodeName(error));
+}
+
+bool IsNumericValueKind(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+    case ValueKind::Float32:
+    case ValueKind::Float64:
+        return true;
+    default:
+        return false;
+    }
+}
+
+ui::NumericKind NumericKindOf(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Int8:
+        return ui::NumericKind::Int8;
+    case ValueKind::Int16:
+        return ui::NumericKind::Int16;
+    case ValueKind::Int32:
+        return ui::NumericKind::Int32;
+    case ValueKind::Int64:
+        return ui::NumericKind::Int64;
+    case ValueKind::UInt8:
+        return ui::NumericKind::UInt8;
+    case ValueKind::UInt16:
+        return ui::NumericKind::UInt16;
+    case ValueKind::UInt32:
+        return ui::NumericKind::UInt32;
+    case ValueKind::UInt64:
+        return ui::NumericKind::UInt64;
+    case ValueKind::Float32:
+        return ui::NumericKind::Float;
+    default:
+        return ui::NumericKind::Double;
+    }
+}
+
+Optional<double> FieldNumber(const FieldValue& value) noexcept {
+    switch (value.kind) {
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+        return static_cast<double>(value.signedInteger);
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+        return static_cast<double>(value.unsignedInteger);
+    case ValueKind::Float32:
+        return static_cast<double>(value.float32);
+    case ValueKind::Float64:
+        return value.float64;
+    default:
+        return {};
+    }
+}
+
+Result<void> NumberToField(ValueKind kind, double number, FieldValue& out) noexcept {
+    if (!IsNumericValueKind(kind)) {
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (!math::IsFinite(number)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const double rounded = ui::RoundToNumericKind(number, NumericKindOf(kind));
+    out.kind = kind;
+    out.present = true;
+    switch (kind) {
+    case ValueKind::Int8:
+    case ValueKind::Int16:
+    case ValueKind::Int32:
+    case ValueKind::Int64:
+        out.signedInteger = static_cast<int64>(rounded);
+        break;
+    case ValueKind::UInt8:
+    case ValueKind::UInt16:
+    case ValueKind::UInt32:
+    case ValueKind::UInt64:
+        out.unsignedInteger = static_cast<uint64>(rounded);
+        break;
+    case ValueKind::Float32:
+        out.float32 = static_cast<float>(rounded);
+        break;
+    default:
+        out.float64 = rounded;
+        break;
+    }
+
+    return Result<void>::Success();
+}
+
+int32 InspectorEnumOptions::IndexOf(int64 value) const noexcept {
+    for (usize index = 0; index < values.Size(); ++index) {
+        if (values[index] == value) {
+            return static_cast<int32>(index);
+        }
+    }
+
+    return -1;
+}
+
+Result<void> BuildEnumOptions(const EnumSchema& schema, InspectorEnumOptions& out) noexcept {
+    out.labels.Clear();
+    out.views.Clear();
+    out.values.Clear();
+    for (const EnumeratorSchema& enumerator : schema.values) {
+        if ((enumerator.flags & static_cast<uint32>(EnumeratorFlags::Hidden)) != 0) {
+            continue;
+        }
+
+        String label(out.labels.GetAllocator());
+        auto named =
+            enumerator.displayName.Size() != 0
+                ? label.TryAssign(ViewOf(enumerator.displayName))
+                : DefaultDisplayName(ViewOf(enumerator.toolName.Size() != 0 ? enumerator.toolName
+                                                                            : enumerator.name),
+                                     label);
+        if (!named) {
+            return named;
+        }
+
+        if (auto pushed = out.labels.TryPushBack(Move(label)); !pushed) {
+            return pushed;
+        }
+
+        if (auto pushed = out.values.TryPushBack(enumerator.value); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 글자 view는 글자 배열이 다 찬 뒤에 만든다(배열이 자라면 옮겨진다).
+    for (const String& label : out.labels) {
+        if (auto pushed = out.views.TryPushBack(label.View()); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Optional<double> ReadMemberNumber(const FieldHandle& parent, StringView member,
+                                  Allocator& allocator) noexcept {
+    const FieldHandle child = parent.Child(member);
+    FieldValue value(allocator);
+    auto read = child.Read(value);
+    if (!read || read.Value() == InspectorValueState::Multiple) {
+        return {};
+    }
+
+    return FieldNumber(value);
+}
+
+void SubmitValue(const FieldHandle& handle, const FieldValue& value) noexcept {
+    if (auto set = handle.Set(value); !set) {
+        WarnHandleError(handle, "edit", set.Error());
+    }
+}
+
+void InspectorNumericEdit::BeginDrag() noexcept {
+    FieldValue current(*allocator);
+    if (auto read = handle.Read(current); read) {
+        const Optional<double> number = FieldNumber(current);
+        start = number ? *number : 0;
+    }
+
+    if (auto begun = handle.BeginDrag(); !begun) {
+        WarnHandleError(handle, "start dragging", begun.Error());
+    }
+}
+
+void InspectorNumericEdit::Changed(double number) noexcept {
+    if (!handle.IsDragging()) {
+        return;
+    }
+
+    FieldValue value(*allocator);
+    if (auto converted = NumberToField(kind, number, value); !converted) {
+        WarnHandleError(handle, "drag", converted.Error());
+        return;
+    }
+
+    if (auto updated = handle.UpdateDrag(value); !updated) {
+        WarnHandleError(handle, "drag", updated.Error());
+    }
+}
+
+void InspectorNumericEdit::Committed(double number) noexcept {
+    FieldValue value(*allocator);
+    if (auto converted = NumberToField(kind, number, value); !converted) {
+        WarnHandleError(handle, "edit", converted.Error());
+        if (handle.IsDragging()) {
+            (void)handle.CancelDrag();
+        }
+
+        return;
+    }
+
+    if (!handle.IsDragging()) {
+        SubmitValue(handle, value);
+        return;
+    }
+
+    // 시작 값으로 끝난 끌기(Esc 취소·제자리 놓기)는 기록 없이 취소한다.
+    const Optional<double> finished = FieldNumber(value);
+    const bool unchanged = finished && *finished == start;
+    auto ended = unchanged ? handle.CancelDrag() : handle.CommitDrag(value);
+    if (!ended) {
+        WarnHandleError(handle, "finish dragging", ended.Error());
+    }
+}
+
+} // namespace rocks::editor

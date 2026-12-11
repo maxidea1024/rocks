@@ -63,6 +63,26 @@ constinit CVar<float> SubsurfaceTransmittanceDistanceVar =
               "light transmittance (UE r.SSS.SubSurfaceColorAsTansmittanceAtDistance).")
         .Range(MinSubsurfaceTransmittanceDistance, MaxSubsurfaceTransmittanceDistance);
 
+constinit CVar<int32> SubsurfaceEnableVar =
+    cvar::Var("render.subsurface.enable", 1)
+        .Help("Screen space subsurface scattering of SubsurfaceProfile pixels in Deferred views: "
+              "on (1) or off (0) (UE r.SubsurfaceScattering).")
+        .Range(0, 1);
+
+constinit CVar<float> SubsurfaceScaleVar =
+    cvar::Var("render.subsurface.scale", DefaultSubsurfaceScale)
+        .Help("Scale of screen space subsurface scattering; 0 turns it off (UE r.SSS.Scale).")
+        .Range(MinSubsurfaceScale, MaxSubsurfaceScale);
+
+constinit CVar<int32> SubsurfaceSamplingChannelVar =
+    cvar::Var("render.subsurface.profile.sampling_channel",
+              static_cast<int32>(SubsurfaceSamplingChannel::MaxMeanFreePath))
+        .Help("Channel stored in the alpha of the subsurface profile atlas albedo and diffuse mean "
+              "free path texels: the largest diffuse mean free path (0) or the largest mean free "
+              "path (1) (UE r.SSProfilesSamplingChannelSelection). Changing it rebuilds the atlas.")
+        .Range(static_cast<int32>(SubsurfaceSamplingChannel::MaxDiffuseMeanFreePath),
+               static_cast<int32>(SubsurfaceSamplingChannel::MaxMeanFreePath));
+
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
     cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
         .Help("Forward+ light grid cell size in pixels.")
@@ -101,6 +121,8 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::ScreenPercentageVar,
         renderer_settings_detail::TemporalUpsamplingVar,
         renderer_settings_detail::SubsurfaceTransmittanceDistanceVar,
+        renderer_settings_detail::SubsurfaceEnableVar, renderer_settings_detail::SubsurfaceScaleVar,
+        renderer_settings_detail::SubsurfaceSamplingChannelVar,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
         renderer_settings_detail::LightGridMaxLightsPerCellVar,
@@ -116,6 +138,11 @@ LightGridSettings LightGridSettingsFromCVars() noexcept {
     settings.maxCullingDistance =
         static_cast<double>(renderer_settings_detail::LightCullingMaxDistanceVar.Get());
     return settings;
+}
+
+SubsurfaceSamplingChannel SubsurfaceSamplingChannelSetting() noexcept {
+    return static_cast<SubsurfaceSamplingChannel>(
+        renderer_settings_detail::SubsurfaceSamplingChannelVar.Get());
 }
 
 bool DepthPrepassSetting() noexcept {
@@ -144,6 +171,14 @@ float ScreenPercentageSetting() noexcept {
 
 float SubsurfaceTransmittanceDistanceSetting() noexcept {
     return renderer_settings_detail::SubsurfaceTransmittanceDistanceVar.Get();
+}
+
+bool SubsurfaceEnableSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceEnableVar.Get() != 0;
+}
+
+float SubsurfaceScaleSetting() noexcept {
+    return renderer_settings_detail::SubsurfaceScaleVar.Get();
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {

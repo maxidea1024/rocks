@@ -17,6 +17,7 @@ constexpr AssetTypeIcon AssetTypeIconTable[] = {
     {"MaterialFunctionInstance", Icon("AssetBrowser/Material"), ui::ThemeSlot::AccentGreen},
     {"MaterialAggregate", Icon("AssetBrowser/Material"), ui::ThemeSlot::AccentGreen},
     {"ParameterCollection", Icon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen},
+    {"SubsurfaceProfile", Icon("AssetBrowser/DataAsset"), ui::ThemeSlot::AccentGreen},
     {"Texture2D", Icon("AssetBrowser/Texture"), ui::ThemeSlot::AccentRed},
     {"Texture2DArray", Icon("AssetBrowser/Texture"), ui::ThemeSlot::AccentRed},
     {"VolumeTexture", Icon("AssetBrowser/Texture"), ui::ThemeSlot::AccentRed},

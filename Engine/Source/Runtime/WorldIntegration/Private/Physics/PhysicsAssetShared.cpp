@@ -14,6 +14,8 @@
 #include <World/WorldLog.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
+ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::PhysicsAssetShared)
+
 // physics asset 로드 사본이다(Docs/Design/PhysicsModule 9.3절).
 namespace rocks {
 
@@ -23,16 +25,28 @@ constexpr LogCategory LogPhysicsAssetLoad{"WorldIntegration.PhysicsAssetLoad"};
 
 // body 하나를 옮긴다(형상 변환·값 깊은 복사·재질 해석).
 Result<void> ReadBody(ObjectRegistry& registry, const ObjectAccessContext& access,
-                      const PhysicsAssetBody& body, usize index, const Package& package,
-                      AssetId asset, PhysicsAssetBodyShared& out) noexcept {
+                      const PhysicsAsset& physics, const PhysicsAssetBody& body, usize index,
+                      const Package& package, AssetId asset, PhysicsAssetBodyShared& out) noexcept {
     Allocator& allocator = out.elements.GetAllocator();
     out.boneName = body.boneName;
     out.physicsType = body.physicsType;
     out.collisionResponse = body.collisionResponse;
     out.considerForBounds = body.considerForBounds;
     out.skipScaleFromAnimation = body.skipScaleFromAnimation;
+    // 쿠킹 hull이다(9.9.3절 PH9e4 — 검증이 convex마다 ref 하나임을 이미 확인했다). 개발 구성은
+    // 점도 함께 두고(형식 불일치 대체), Release는 쿠킹 hull만이다.
+    Array<SharedPtr<CookedShape>> cooked(allocator);
+    if (physics.HasCookedCollision()) {
+        if (auto read =
+                ReadCookedConvexShapes(physics.cookedFormat, body.cookedConvexes.View(), &package,
+                                       allocator, LogPhysicsAssetLoad, "Physics asset", cooked);
+            !read) {
+            return read;
+        }
+    }
+
     if (auto read =
-            ReadSimpleCollisionElements(body.geometry, {}, &package, LogPhysicsAssetLoad,
+            ReadSimpleCollisionElements(body.geometry, cooked.View(), &package, LogPhysicsAssetLoad,
                                         "Physics asset", out.elements, out.deferredConvexes);
         !read) {
         return read;
@@ -159,8 +173,8 @@ Result<void> ReadPhysicsAssetShared(ObjectRegistry& registry, const ObjectAccess
 
     for (usize index = 0; index < asset.bodies.Size(); ++index) {
         PhysicsAssetBodyShared body(allocator);
-        if (auto read =
-                ReadBody(registry, access, asset.bodies[index], index, source, out.asset, body);
+        if (auto read = ReadBody(registry, access, asset, asset.bodies[index], index, source,
+                                 out.asset, body);
             !read) {
             return read;
         }
@@ -189,6 +203,33 @@ Result<void> ReadPhysicsAssetShared(ObjectRegistry& registry, const ObjectAccess
 
     return detail::TryCopyValue(out.collisionDisabledPairs, asset.collisionDisabledPairs,
                                 allocator);
+}
+
+Result<SharedPtr<const PhysicsAssetShared>>
+AcquirePhysicsAssetShared(ComponentAssetLoader& loader, ObjectRegistry& registry,
+                          const ObjectAccessContext& access, ObjectHandle object,
+                          Allocator& allocator) noexcept {
+    using AcquireResult = Result<SharedPtr<const PhysicsAssetShared>>;
+    if (SharedPtr<const PhysicsAssetShared> found =
+            loader.FindObjectShared<PhysicsAssetShared>(object)) {
+        return AcquireResult::Success(Move(found));
+    }
+
+    auto made = SharedPtr<PhysicsAssetShared>::TryMake(allocator, allocator);
+    if (!made) {
+        return AcquireResult::Failure(made.Error());
+    }
+
+    if (auto read = ReadPhysicsAssetShared(registry, access, object, *made.Value()); !read) {
+        return AcquireResult::Failure(read.Error());
+    }
+
+    if (auto added = loader.AddObjectShared(object, made.Value()); !added) {
+        Log::Warning(LogPhysicsAssetLoad, "Physics asset {Asset} load copy is not shared: {Error}",
+                     made.Value()->asset, ErrorCodeName(added.Error()));
+    }
+
+    return AcquireResult::Success(SharedPtr<const PhysicsAssetShared>(Move(made.Value())));
 }
 
 } // namespace rocks

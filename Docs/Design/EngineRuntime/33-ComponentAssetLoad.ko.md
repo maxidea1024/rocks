@@ -84,6 +84,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 - **스트리밍 bulk**(sidecar — AssetSystem 20.6절 PR12)는 ready 안에서 기다리지 않는다. 필요한 시스템이 `FindLease`의 lease로 `AssetManager::OpenStreamedBulk`를 열어 비동기로 읽고, 완료를 자기 단계(렌더 lane 업로드 등)에서 처리한다. 게임 lane의 IO 대기는 금지다.
 - **다른 lane으로 넘기는 lease**: 시스템은 lease 복제본을 자기 몫 사본에 담아 자기 lane으로 넘길 수 있어야 한다(렌더 요구 2026-11-28 — 컴포넌트가 메시를 바꾸거나 놓아도 렌더 lane은 이미 기록한 프레임(최대 frame slot 수)의 GPU 사용이 끝날 때까지 옛 메시 렌더 데이터를 쥔다. 복제본은 SceneChangeList로 렌더 lane에 넘어가고 GPU 완료 gate 뒤에 놓인다). 확인(2026-11-28): `AssetLease`는 move-only이고 소멸은 어느 스레드에서도 된다(다음 Pump가 반영 — AssetManager.h). 이동·다른 스레드 소멸은 이미 된다. **복제 함수는 없다** → 에셋 쪽 요구 CL-R1: `AssetManager::DuplicateLease(const AssetLease&) → Result<AssetLease>`(게임 스레드, 같은 상주 단위의 새 lease, 회수·무효 lease는 StaleHandle). lane 전달 표지(`ROCKS_LANE_TRANSFERABLE` — MetaSchema `<Meta/LaneTransfer.h>`)는 `AssetLease`에 붙이고, 못 붙이면 렌더가 RS0b에서 자기 포장 타입에 붙인다. CL-R1은 렌더 세션이 에셋 세션(rocks-2c)에 전달했다(2026-11-28). RS0b 전에 필요하다(이 단계는 쓰지 않는다).
 - **공유 값**(2026-12-02, 물리 PH6e2 — UE 컴포넌트들이 메시의 BodySetup 하나를 쓰는 자리, `UStaticMeshComponent::GetBodySetup`): 같은 대표 에셋 객체를 읽은 통지들이 파생 값 하나를 나눈다. 값 타입은 `ComponentAssetShared`(가상 소멸자 기반)에서 파생하고, 통지 함수 안에서 `ready.loader->FindShared<T>(ready)`로 찾고 없으면 만들어 `AddShared(ready, value)`로 넣는다. 키는 (`ready.object` — lease의 대표 객체 handle, 다시 로드하면 바뀐다, `TypeKeyOf<T>`)다. 값은 그 객체를 쥔 Held 항목이 하나라도 있는 동안 살고, 마지막 항목이 놓이면(Release·교체·ReleaseAll·World 종료) 놓인다. 값은 만든 뒤 바꾸지 않는다(여러 컴포넌트가 읽는다). 값의 할당기는 `ready.allocator`(loader = World 할당기 — World보다 오래 산다)라, 컴포넌트가 값 안의 `SharedPtr` 원천을 그대로 나눠 가져도 된다. 넣기 오류: 실패 통지(객체 없음)는 `InvalidArgument`, 같은 키가 있으면 `AlreadyExists`, 그 객체를 쥔 항목이 없으면(통지 함수가 자기 slot을 놓았고 같은 객체를 쥔 다른 항목도 없음, 또는 holder 등록 할당 실패 — loader가 원인 Warning) `NotFound`, 할당 실패. 공유 값에는 객체마다 정해지는 바꾸지 않는 값만 둔다 — 컴포넌트별 몫(lease 복제본 CL-R1·바뀌는 렌더 상태)은 넣지 않고 컴포넌트가 사본을 넣을 때 만든다(공유 값은 loader가 쥐고 여러 컴포넌트가 읽는다). StaticMeshComponent는 `StaticMeshLoadInfo`를 공유 값으로 읽고 넣을 때 원천 포인터를 나눈다(PhysicsModule 7.1.30절 PH6e2 — 원천이 컴포넌트 할당기 것이 아니면 깊게 복사).
+- **객체 공유 값**(2026-12-11, 물리 PH9e4c — ERD82): 대표 에셋이 hard 참조로 상주시키는 다른 객체(예: 스킨 메시의 physics asset)에서 만든 파생 값을, 그 객체를 쓰는 여러 메시·override 통지가 나눈다(UE physics asset 객체 하나의 body setup을 모든 메시가 쓰는 자리). `ready.loader->FindObjectShared<T>(object)`로 찾고 없으면 만들어 `AddObjectShared(object, value)`로 넣는다. 키는 (객체 handle — 다시 로드하면 세대가 달라진다, `TypeKeyOf<T>`)다. loader는 값을 **약하게** 쥔다: 값은 그것을 가진 쪽(메시 공유 값·컴포넌트)이 있는 동안 살고, 아무도 안 가지면 찾기가 빈 포인터다(그 객체를 쥔 loader 항목이 없을 수 있어 holder 수명(ERD81)을 쓰지 않는다). 만료된 항목은 넣기 때 치운다(그때까지 값이 없는 control block이 남는다). T는 export 타입 키(`ROCKS_DECLARE_NATIVE_TYPE_KEY`)를 선언한다(Modular 구성에서 모듈마다 키가 갈리지 않게). 넣기 오류: null 객체·빈 값 `InvalidArgument`, 같은 키의 살아 있는 값 `AlreadyExists`, 할당 실패. 관측 값 `objectSharedValues`는 살아 있는 값 수다. World 종료(`Deinitialize`)가 표를 비운다. 게임 스레드 전용(loader와 같다).
 - 사본을 만드는 CPU 비용이 큰 일(실행 중 convex hull — PH6c3)은 쿠킹 형상 너겟(PH6e)이 없앤다. 그 전까지 편집기·개발 빌드에서만 하고 그 비용은 그 단계가 적는다.
 
 ### 33.6 한계
@@ -103,6 +104,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | ERD78 | 시작 준비 | 대기 slot이 있으면 `IsReadyToStart` 거짓, 실패는 Warning 뒤 준비 | UE 하드 참조의 "레벨과 함께 로드" 시점, 조용한 대체 금지 |
 | ERD79 | 넣은 뒤 갱신 | bounds 무효화·Render 다시 만들기 표시·물리 상태 즉시 다시 만들기 | UE `SetStaticMesh`(33.1절) |
 | ERD80 | bulk | 패키지 bulk는 ready에서 복사, 스트리밍 bulk는 lease로 비동기 | 게임 lane IO 대기 금지(렌더 요구 4) |
+| ERD82 | 의존 객체 사본 | 대표 에셋이 hard 참조하는 객체의 파생 값을 loader 객체 공유 값으로 나눔(키 = 객체 handle + 값 타입, loader는 약한 참조 — 수명은 값을 가진 쪽) | UE physics asset 객체 하나를 여러 메시가 씀, 의존 객체는 loader 항목이 없어 holder 수명을 못 씀 |
 | ERD81 | 인스턴스 사이 사본 | 같은 대표 에셋 객체의 통지들이 loader 공유 값 하나를 나눔(키 = 객체 handle + 값 타입, 수명 = 그 객체를 쥔 항목이 있는 동안), 실패는 공유 안 함 | UE 컴포넌트들의 BodySetup은 메시 하나(`GetBodySetup`), 물리 장면 공유 형상이 원천 주소로 맞음 |
 
 시험 `WorldIntegration/Tests/StaticMeshLoadTests.cpp`(`MeshLoad_` 접두 — 쿠킹 StaticMesh 패키지와 손으로 돌리는 로더 IO·worker 위 AssetManager, 텍스처 렌더 캐시 시험과 같은 rig, 순서는 모두 시험이 정한다):
@@ -112,6 +114,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 4. 실패: 매니페스트에 없는 id는 요청 오류(Warning, 대기 없음). 로드 실패(IO 오류)는 Failed 통지(Warning, 준비로 침, 사본 없음).
 5. loader 없는 World·묶이지 않은 loader: 요청 없음, 대기 없음, Actor 바로 시작. `BindManager`의 `AlreadyExists`.
 6. 공유 값(ERD81 — `MeshShare_` 접두): loader 규칙(같은 에셋 두 slot 값 하나·다른 타입 못 찾음·`AlreadyExists`·실패 통지 `InvalidArgument`·자기 slot을 놓은 뒤 `NotFound`·한 slot을 놓으면 남고 모두 놓으면 0·ReleaseAll도 놓음), 같은 메시 컴포넌트들의 원천 포인터 공유와 물리 공유 형상 하나(PhysicsModule 7.1.30절 PH6e2 시험).
+6. 객체 공유 값(ERD82 — PhysicsModule 9.9.3절 PH9e4c 시험 `SkeletalPhysicsLoad_` 접두): 다른 메시·override가 같은 physics asset 사본, 값을 가진 쪽이 모두 사라지면 0.
 6. World 종료: 준비된 항목(lease)과 대기 항목이 있는 채 World를 지우고 Pump하면 늦은 callback이 무동작(inbox 닫힘)이고 상주 단위 0.
 7. ready 안 재진입: 통지 함수가 같은 컴포넌트의 다른 slot을 `Request`해도(시험 컴포넌트) lease가 항목으로 돌아간다.
 8. 시스템 다시 만들기: 사본을 넣고 지울 때 Render 다시 만들기 표시가 선다(Render 상태를 원하는 시험 컴포넌트의 Create 횟수). 물리 상태 즉시 다시 만들기는 메시 충돌 body가 생기는 PH6c2 시험이 확인한다.

@@ -3,6 +3,7 @@
 #include <MaterialSchema/MaterialTraitEnums.h>
 #include <Platform/Memory.h>
 #include <RenderData/MaterialEnums.h>
+#include <Shared/ShadingModelDefinitions.h>
 
 #include "LoweringContext.h"
 #include "SurfaceShadingModels.h"
@@ -27,7 +28,10 @@ constexpr float ExportMetalF0Range = 0.4f - 0.08f;
 constexpr float ExportF90FresnelShift = 1.2f;
 constexpr float ExportF90RoughnessFade = 2.0f;
 // SSS profile 반경 배율의 하한(UE SSSS_OPACITY_THRESHOLD_EPS — SubsurfaceProfileCommon.ush:32)이다.
-constexpr float ExportProfileThreshold = 0.1f;
+// 셰이더 표면 규칙(ApplyShadingModelSurfaceRules)과 같은 공용 정의다.
+constexpr float ExportProfileThreshold = SUBSURFACE_PROFILE_OPACITY_EPS;
+// 두 slab이 모두 Profile일 때 전경 profile을 고르는 saturate(Mix) 문턱이다(UE Substrate.ush:2947).
+constexpr float HorizontalProfileMixThreshold = 0.5f;
 // 고전 기본값이다(DefaultSurfaceAttributes — SurfaceAttributes.rsh).
 constexpr float ExportDefaultSpecular = 0.5f;
 constexpr float ExportDefaultRoughness = 0.5f;
@@ -284,6 +288,10 @@ Result<bool> SurfaceExporter::ExportSurface(IrValueId surface, bool underOperato
     return Result<bool>::Success(true);
 }
 
+IrValueId SurfaceExporter::DefaultProfile() noexcept {
+    return math_.Track(context_.Builder().SubsurfaceProfile(Guid{}));
+}
+
 IrValueId SurfaceExporter::FieldDefault(SurfaceField field) noexcept {
     SurfaceMath& m = math_;
     switch (field) {
@@ -314,6 +322,8 @@ IrValueId SurfaceExporter::FieldDefault(SurfaceField field) noexcept {
             context_.ContextValue(field == SurfaceField::Normal ? "VertexNormal" : "VertexTangent");
         return vertex ? vertex.Value() : NoIrValue;
     }
+    case SurfaceField::SubsurfaceProfile:
+        return DefaultProfile();
     }
 
     return NoIrValue;
@@ -382,8 +392,11 @@ Result<void> SurfaceExporter::Fold(IrValueId surface, IrValueId thickness, bool 
     SurfaceMath& m = math_;
     switch (record.kind) {
     case SurfaceKind::Slab: {
+        // 노드 profile이 꽂힌 slab만 Profile이 될 수 있다(UE bSSSProfilePlugged — Slab은 기본
+        // profile을 받지 않는다).
+        const bool profile = record.slab[SlabValue::SubsurfaceProfileId] != NoIrValue;
         if (auto built = BuildSlab(record.slab, static_cast<SlabSubsurface>(record.subsurfaceType),
-                                   false, thickness, bottom, out);
+                                   profile, thickness, bottom, out);
             !built) {
             return built;
         }
@@ -516,6 +529,8 @@ Result<void> SurfaceExporter::BuildSlab(const SurfaceSlab& in, SlabSubsurface ty
     }
 
     out[SlabValue::RadiusScale] = profiled ? scale : m.Scalar(0.0f);
+    out[SlabValue::SubsurfaceProfileId] =
+        profiled ? in[SlabValue::SubsurfaceProfileId] : m.Scalar(0.0f);
     out[SlabValue::Coverage] = m.Scalar(1.0f);
     out[SlabValue::IsThin] = bottom && context_.Traits().thinSurface ? mfpPlugged : m.Bool(false);
     // 표지는 값으로 정한다(S:1657–1714).
@@ -645,6 +660,10 @@ Result<void> SurfaceExporter::LegacyModelSlab(const SurfaceRecord& record, Shadi
         // opacity가 하한보다 크면 profile(기본 profile — UE bSupportDefaultSSSProfile)이다.
         type = SlabSubsurface::Diffusion;
         profile = true;
+        in[SlabValue::SubsurfaceProfileId] =
+            record.Field(SurfaceField::SubsurfaceProfile) != NoIrValue
+                ? record.Field(SurfaceField::SubsurfaceProfile)
+                : DefaultProfile();
         in[SlabValue::RadiusScale] =
             m.Select(m.Greater(opacity, m.Scalar(ExportProfileThreshold)), opacity, m.Scalar(0.0f));
         in[SlabValue::PhaseAnisotropy] = m.Scalar(LegacyProfilePhaseAnisotropy);
@@ -754,7 +773,17 @@ void SurfaceExporter::BlendHorizontal(SurfaceSlab& background, SurfaceSlab& fore
     const IrValueId profile = m.UInt(ExportSubsurface(SlabSubsurface::Profile));
     const IrValueId merged =
         m.MaxUInt(background[SlabValue::Subsurface], foreground[SlabValue::Subsurface]);
-    // profile은 반경 배율만 섞는다(Rocks에는 profile id가 없다 — MPQ-SubsurfaceProfile).
+    // profile은 섞지 못해 고르고(둘 다 Profile이면 saturate(Mix) > 0.5인 쪽, 하나면 그쪽 — UE
+    // ForegroundLightingMixFactor, S:2938–2952) 반경 배율만 섞는다.
+    const IrValueId foregroundProfile = m.Equal(foreground[SlabValue::Subsurface], profile);
+    const IrValueId backgroundProfile = m.Equal(background[SlabValue::Subsurface], profile);
+    result[SlabValue::SubsurfaceProfileId] =
+        m.Select(m.And(foregroundProfile, backgroundProfile),
+                 m.Select(m.Greater(safeMix, m.Scalar(HorizontalProfileMixThreshold)),
+                          foreground[SlabValue::SubsurfaceProfileId],
+                          background[SlabValue::SubsurfaceProfileId]),
+                 m.Select(foregroundProfile, foreground[SlabValue::SubsurfaceProfileId],
+                          background[SlabValue::SubsurfaceProfileId]));
     const IrValueId radius = m.Lerp(m.Select(m.Equal(background[SlabValue::Subsurface], profile),
                                              background[SlabValue::RadiusScale], m.Scalar(0.0f)),
                                     m.Select(m.Equal(foreground[SlabValue::Subsurface], profile),
@@ -812,6 +841,10 @@ void SurfaceExporter::BlendAdd(SurfaceSlab& a, SurfaceSlab& b, SurfaceSlab& out)
                  m.Select(m.Equal(b[SlabValue::Subsurface], profile), b[SlabValue::RadiusScale],
                           m.Scalar(0.0f)));
     result[SlabValue::RadiusScale] = radius;
+    // 둘 다 Profile이면 A다(S:3076–3091).
+    result[SlabValue::SubsurfaceProfileId] =
+        m.Select(m.Equal(a[SlabValue::Subsurface], profile), a[SlabValue::SubsurfaceProfileId],
+                 b[SlabValue::SubsurfaceProfileId]);
     // Add에는 병합 뒤 정리 규칙이 없다(S:3076–3091 — Horizontal만).
     result[SlabValue::Subsurface] = m.MaxUInt(a[SlabValue::Subsurface], b[SlabValue::Subsurface]);
     result[SlabValue::Coverage] = m.Saturate(m.Add(cB, cA));
@@ -895,6 +928,7 @@ void SurfaceExporter::BlendVertical(SurfaceSlab& top, SurfaceSlab& base,
     result[SlabValue::HasAnisotropy] = m.Bool(false);
     result[SlabValue::PhaseAnisotropy] = m.Scalar(0.0f);
     result[SlabValue::RadiusScale] = m.Scalar(0.0f);
+    result[SlabValue::SubsurfaceProfileId] = m.Scalar(0.0f);
     result[SlabValue::HasF90] = m.Bool(false);
     // haze는 위층 것만, fuzz는 둘 다, thin은 아래층 것이다. SSS는 아래층만(profile은 버린다).
     result[SlabValue::HasHaze] = top[SlabValue::HasHaze];
@@ -1077,6 +1111,7 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
     out.Field(SurfaceField::CustomData1) = customData1;
     out.Field(SurfaceField::Opacity) = opacity;
     out.Field(SurfaceField::ShadingModel) = model;
+    out.Field(SurfaceField::SubsurfaceProfile) = slab[SlabValue::SubsurfaceProfileId];
     out.coverage = slab[SlabValue::Coverage];
     if (auto status = m.Status(); !status) {
         return status;
@@ -1099,6 +1134,8 @@ Result<void> SurfaceExporter::ExportSlab(const SurfaceSlab& input, const Guid& o
         {SurfaceField::CustomData0, ExportDefaultCustomData0},
         {SurfaceField::CustomData1, ExportDefaultCustomData1},
         {SurfaceField::Opacity, 1.0f},
+        // Profile 종류가 될 수 없는 slab의 profile 칸이다(SubsurfaceProfile 모델이 닿지 않는다).
+        {SurfaceField::SubsurfaceProfile, 0.0f},
     };
     for (const Default& item : Defaults) {
         if (ExportConstantEquals(context_.Builder(), out.Field(item.field), item.value)) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <AssetRuntime/Package.h>
+#include <Collision/CookedShapeFormat.h>
 #include <Core/Containers/Array.h>
 #include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
@@ -42,6 +43,14 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Physics",
                    Help = "Skip creating the physics state on a dedicated server.")
     bool notForDedicatedServer = false;
+    // body cookedConvexes의 쿠킹 형식이다(쿠킹 패키지 — 모든 hull이 같다, PC05·Docs/Design/
+    // PhysicsModule 9.9.3절 PH9e4). 에디터 패키지는 비어 있다(libraryVersion 0).
+    ROCKS_PROPERTY() CookedShapeFormat cookedFormat;
+
+    // 쿠킹 hull이 있는지다(쿠킹 패키지).
+    bool HasCookedCollision() const noexcept {
+        return cookedFormat.libraryVersion != 0;
+    }
 
     // boneName이 bone인 body 번호다. 없으면 -1이다(UE FindBodyIndex). 선형 탐색이다 — 자주 찾는
     // 소비자는 로드 사본의 이름 표를 쓴다.

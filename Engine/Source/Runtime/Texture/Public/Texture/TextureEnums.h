@@ -380,4 +380,18 @@ enum class TextureSwizzle : uint8 {
     One = 5,
 };
 
+// 거리장 쿠킹이 덮임으로 읽는 채널이다(Rocks 확장 — Docs/Design/AssetSystem 12.18 TP8). 알파 없는
+// 마스크(G8 원본은 RGB가 회색, A는 1)는 Red를 고른다.
+ROCKS_ENUM()
+enum class TextureDistanceFieldChannel : uint8 {
+    Alpha = 0,
+    Red = 1,
+    Green = 2,
+    Blue = 3,
+};
+
+// 거리장 둘레 여백 texel 수의 기본값과 상한이다(12.18 TP8 — 1 이상 상한 이하).
+inline constexpr uint32 TextureDistanceFieldDefaultSpread = 16;
+inline constexpr uint32 TextureDistanceFieldMaxSpread = 256;
+
 } // namespace rocks

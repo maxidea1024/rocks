@@ -39,7 +39,7 @@ UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
     : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
       makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
       closed_(allocator), modals_(allocator), systemModalTasks_(allocator),
-      systemModalDisabled_(allocator), filtered_(allocator) {
+      systemModalDisabled_(allocator), pumpQueue_(allocator), filtered_(allocator) {
     materialOrigin_ = ReadMaterialClock();
 }
 
@@ -145,6 +145,28 @@ void UiWindowSet::RemoveListener(UiWindowSetListener& listener) noexcept {
 
 UiWindow* UiWindowSet::Primary() noexcept {
     return primary_.IsNull() ? nullptr : windows_[primary_].Get();
+}
+
+Result<void> UiWindowSet::CollectWindows(Array<UiWindow*>& out) noexcept {
+    out.Clear();
+    if (UiWindow* primary = Primary()) {
+        if (auto added = out.TryPushBack(primary); !added) {
+            return added;
+        }
+    }
+
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (handle.IsNull() || handle == primary_) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(windows_[handle].Get()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> UiWindowSet::SetTitle(UiWindow& window, const Text& title) noexcept {
@@ -454,7 +476,13 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
     }
 
     OnWindowRemovedForModal(slot);
-    (void)windows_.TryRemove(slot);
+    // slot을 먼저 비우고 창은 그 뒤에 부순다(33.18절 3 — 창 소멸 중 내용 Element가 창 목록을 모아도
+    // 소멸 중인 창이 들지 않는다).
+    auto taken = windows_.TryTake(slot);
+    if (!taken) {
+        Log::Error(LogUiWindowHost, "A window could not be taken out of the window set ({Error})",
+                   ErrorCodeName(taken.Error()));
+    }
 }
 
 void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
@@ -464,6 +492,12 @@ void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
 }
 
 Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept {
+    // 모달 프레임 동안 쥐어 둔 창 상태 이벤트가 먼저다(33.17절 — 그 뒤에 온 입력보다 앞선다).
+    for (const input::InputEvent& held : host.held_) {
+        (void)host.queue_.Push(held);
+    }
+
+    host.held_.Clear();
     // OS 메시지는 Step 앞 PumpMessages가 창마다 나눴다. 이 창의 몫만 가져온다(19.2절).
     host.window_->TakeEvents(host.queue_);
     // 모달이 열린 동안 다른 창은 사용자 입력을 받지 않는다(41.3절 — UE
@@ -740,6 +774,12 @@ void UiWindowSet::RenderNow(UiWindow& window) noexcept {
         return;
     }
 
+    // 이 안에서 진행 보고가 모달 프레임을 부르면 아무 일도 하지 않는다(33.17절 — OS 모달 루프 안).
+    const bool outerImmediate = immediateRendering_;
+    immediateRendering_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        immediateRendering_ = outerImmediate;
+    };
     // modal 루프 동안에도 비동기 작업 완료를 반영한다(33.13절 — 원격 이미지가 멈추지 않게).
     if (backgroundUpdate_.IsBound()) {
         backgroundPending_ = backgroundUpdate_.Execute();
@@ -770,6 +810,10 @@ void UiWindowSet::RenderNow(UiWindow& window) noexcept {
 
 void UiWindowSet::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
     backgroundUpdate_ = Move(update);
+}
+
+void UiWindowSet::SetFrameUpdate(Delegate<void()>&& update) noexcept {
+    frameUpdate_ = Move(update);
 }
 
 void UiWindowSet::SetOsFileDragEnabled(bool enabled) noexcept {
@@ -950,6 +994,8 @@ Result<bool> UiWindowSet::Step() noexcept {
 
     // 비동기 작업의 완료를 이번 바퀴에 반영한다(33.13절 — 남은 작업이 있으면 Run이 짧게 기다린다).
     backgroundPending_ = backgroundUpdate_.IsBound() && backgroundUpdate_.Execute();
+    // 창 집합을 바꿔도 되는 자리다(33.16절 — 아직 창을 돌지 않는다).
+    frameUpdate_.ExecuteIfBound();
     bool painted = false;
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();
@@ -993,23 +1039,7 @@ Result<bool> UiWindowSet::Step() noexcept {
         // 모달 창: 내용에 맞춘 크기를 첫 배치 뒤 정하고(다음 차례에 새 크기로 그린 뒤 보인다), 닫기
         // 요청은 요청 콜백으로 바꾼다(41.3절).
         if (const usize modal = FindModalIndex(handle); modal < modals_.Size()) {
-            ModalEntry& entry = modals_[modal];
-            if (entry.closing || window.removePending_) {
-                continue;
-            }
-
-            if (!entry.sized) {
-                FitModal(entry, window);
-            } else if (entry.showPending) {
-                entry.showPending = false;
-                window.window_->ShowAndActivate();
-            }
-
-            if (window.window_->IsCloseRequested()) {
-                window.window_->ClearCloseRequest();
-                HandleModalCloseRequest(modal);
-            }
-
+            SettleModal(modal, window);
             continue;
         }
 

@@ -283,6 +283,21 @@ GenerateAngularMips(Allocator& allocator, Array<Level>& chain, uint32 numMips,
 
 } // namespace build_angular
 
+namespace build_distance_field {
+
+// level(2D 한 평면 — 처리한 상위 mip)을 거리장 한 장으로 바꾼다(12.18 TP8). channel 값을
+// Clamp01NansTo0으로 접어 덮임으로 쓰고, 둘레 spread texel을 덮임 0으로 넓힌 (W + 2s)×(H + 2s)
+// 격자에서 raster::BuildSignedDistanceField로 거리를 만든다. 결과 R = 거리(texel 단위, 안쪽 음수,
+// 자르지 않음), G·B = 0, A = 1이다. 오류: 깊이·층이 1이 아님·spread 0·넓힌 크기가
+// raster::MaxDistanceFieldDimension 초과는 InvalidArgument, 안쪽 texel(덮임 > 0.5)이 하나도 없는
+// 빈 모양도 InvalidArgument(빌드가 InvalidSource로 알린다), 할당 실패는 OutOfMemory다.
+// 실패하면 level은 그대로다.
+ROCKS_TEXTURETOOLS_API Result<void>
+BuildDistanceFieldLevel(Allocator& allocator, Level& level, uint32 spread,
+                        TextureDistanceFieldChannel channel) noexcept;
+
+} // namespace build_distance_field
+
 namespace build_encode {
 
 // [0, 1]로 자르고 NaN은 0이다.

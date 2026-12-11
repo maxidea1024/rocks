@@ -1238,6 +1238,32 @@ TEST(PrefabOverride_SetValidationBeforeStage) {
     CHECK(scene.SpawnedCount() == 0);
 }
 
+// 인스턴스 override 집합의 추가 중첩 인스턴스는 거부한다(P6-D8 — prefab 에셋 집합에만 있다):
+// Unsupported·PrefabOverridePathInvalid, 아무것도 spawn하지 않는다.
+TEST(PrefabSpawn_NestedInstanceOverrideRejected) {
+    OverrideScene scene(9);
+    REQUIRE(scene.Ready());
+    const ObjectHandle actor = scene.Author<PrefabOverrideActor>();
+    const ObjectHandle roots[] = {actor};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    OverrideBuilder builder(scene.allocator);
+    REQUIRE(builder.Begin(*archetype));
+    PrefabNodeAddress address(scene.allocator);
+    address.node = AddedNode;
+    PrefabAddedNode node(scene.allocator);
+    node.kind = PrefabAddedNodeKind::NestedInstance;
+    node.prefab.asset = AssetId{Guid{0x0e00000000000001ull, 1}};
+    REQUIRE(builder.set.addresses.TryPushBack(Move(address)));
+    REQUIRE(builder.set.added.TryPushBack(Move(node)));
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, builder.set, PrefabOverrideSource::Caller));
+    AssetDiagnostic failure;
+    auto spawned = scene.Spawn(archetype, &builder.set, nullptr, {}, &failure);
+    CHECK(!spawned && spawned.Error() == ErrorCode::Unsupported &&
+          failure.code == AssetDiagnosticCode::PrefabOverridePathInvalid);
+    CHECK(scene.SpawnedCount() == 0);
+}
+
 // 다중 루트 원형의 첫 루트를 지운다(PF4d2 — 13.6.2절): 결과 Actor·Entity ID·장부 계수는 실효
 // 루트다. 사라진 노드 삭제는 무시하고, 모든 루트를 지우면 PrefabRemoveNotAllowed다.
 TEST(PrefabOverride_RemoveFirstRootOfMultiRoot) {
@@ -1814,6 +1840,32 @@ TEST(PrefabOverride_AddedNodeNameConflictAndMissingParent) {
 
     // 추가 루트는 남은 원형 루트 뒤에 있다(모르는 타입 노드는 루트가 아니다).
     CHECK(spawned.Value().actors.Size() == 2);
+}
+
+// 추가 노드 NodeGuid가 (주소 표에 없는) 원형 노드 NodeGuid와 같으면 주소가 어느 노드인지
+// 갈리지 않으므로 spawn은 InvalidArgument·PrefabDuplicateNodeGuid로 실패한다(15.18절 — 평범한
+// 원형에도 적용). 아무것도 남기지 않는다.
+TEST(PrefabOverride_AddedNodeGuidClashRejected) {
+    OverrideScene scene(27);
+    REQUIRE(scene.Ready());
+    const ObjectHandle kept = scene.Author<SubobjectActor>();
+    const ObjectHandle other = scene.Author<SubobjectActor>();
+    const ObjectHandle roots[] = {kept, other};
+    auto archetype = scene.Make(roots);
+    REQUIRE(archetype);
+    OverrideBuilder builder(scene.allocator);
+    REQUIRE(builder.Address(scene.NodeOf(kept)));
+    builder.set.archetypeNodes = 1;
+    REQUIRE(builder.Add(PrefabAddedNodeKind::Object, 1,
+                        GeneratedType<SubobjectLogicComponent>::Id(), scene.Intern("Extra"),
+                        scene.NodeOf(other)) != 0);
+    REQUIRE(ValidatePrefabOverrideSet(scene.allocator, builder.set, PrefabOverrideSource::Caller));
+    AssetDiagnostic failure;
+    auto spawned = scene.Spawn(archetype, &builder.set, nullptr, {}, &failure);
+    CHECK(!spawned && spawned.Error() == ErrorCode::InvalidArgument &&
+          failure.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+    CHECK(scene.SpawnedCount() == 0);
+    CHECK(scene.prefabs->LiveActors(OverrideAsset) == 0);
 }
 
 // 원형 루트를 모두 지워도 추가 루트가 있으면 된다(P4-D5 루트 규칙 — 추가 루트도 센다).

@@ -104,6 +104,60 @@ TEST(RendererSettings_SubsurfaceTransmittanceDistanceDefaultAndRange) {
     CHECK(render::SubsurfaceTransmittanceDistanceSetting() == 0.5f);
 }
 
+// SubsurfaceProfile 산란은 기본 켬·배율 1이고 둘 다 바꿀 수 있으며 범위 밖 값은 받지
+// 않는다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·r.SSS.Scale).
+TEST(RendererSettings_SubsurfaceEnableAndScaleDefaultsAndRange) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::SubsurfaceEnableSetting());
+        CHECK(render::SubsurfaceScaleSetting() == render::DefaultSubsurfaceScale);
+        CHECK(render::ViewDesc{}.subsurfaceEnable);
+        CHECK(render::ViewDesc{}.subsurfaceScale == render::DefaultSubsurfaceScale);
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.subsurface.enable", "0"));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.subsurface.scale", "0.25"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::SubsurfaceEnableSetting());
+        CHECK(render::SubsurfaceScaleSetting() == 0.25f);
+    }
+
+    {
+        // UE r.SSS.Scale처럼 1보다 큰 배율도 받는다(산란 반경을 키운다).
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.subsurface.scale", "2.5"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::SubsurfaceScaleSetting() == 2.5f);
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.subsurface.enable",
+                                 "2"));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test", "render.subsurface.scale",
+                                 "-0.5"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::SubsurfaceEnableSetting());
+    CHECK(render::SubsurfaceScaleSetting() == render::DefaultSubsurfaceScale);
+}
+
 // MSAA 표본 수는 기본 1이고 1·2·4만 받는다(31.2절 결정 RS8-1 — 범위 밖과 3은 거부).
 TEST(RendererSettings_MsaaCountDefaultsToOneAndAcceptsOneTwoFour) {
     {

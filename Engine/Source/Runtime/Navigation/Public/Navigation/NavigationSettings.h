@@ -1,0 +1,56 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <Meta/Annotations.h>
+#include <Navigation/NavAgentConfig.h>
+#include <Navigation/NavAgentSelection.h>
+#include <Navigation/NavAreaDefinition.h>
+#include <World/Navigation/NavAgentProperties.h>
+
+namespace rocks {
+
+// 내비게이션 설정이다(설정 branch Engine, 섹션 Navigation — UE UNavigationSystemV1 config,
+// Docs/Design/Navigation 4.6절 NV2e). supportedAgents가 비면 기본 agent 하나(이름 없음, 기본
+// NavAgentSettings·NavMeshGenerationSettings)로 짓는다(UE와 같다).
+ROCKS_STRUCT(Settings(Branch = "Engine", Section = "Navigation"))
+struct NavigationSettings {
+    ROCKS_GENERATED_BODY()
+
+    explicit NavigationSettings(Allocator& allocator) noexcept
+        : supportedAgents(allocator), areas(allocator) {
+    }
+
+    ROCKS_PROPERTY(Edit, Category = "Agents", ElementTitle = "name")
+    Array<NavAgentConfig> supportedAgents;
+    // 참이면 agent를 고를 때 높이를 보지 않는다(UE bSkipAgentHeightCheckWhenPickingNavData).
+    ROCKS_PROPERTY(Edit, Category = "Agents")
+    bool skipAgentHeightCheckWhenPickingNavData = false;
+    // 프로젝트 area다(UE UNavArea 하위 클래스 — 3.6절). 번호는 차례로 2부터다. 기본 area 넷
+    // (Null·Obstacle·LowHeight·Default)은 늘 있다.
+    ROCKS_PROPERTY(Edit, Category = "Areas", ElementTitle = "name")
+    Array<NavAreaDefinition> areas;
+
+    // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다).
+    // 오류(InvalidArgument — Warning을 남긴다): agent가 둘 이상인데 이름이 빔, 이름 겹침,
+    // agent·생성 설정 칸 검사 실패(NavAgentSettings·NavMeshGenerationSettings::Validate), area
+    // 검사 실패(NavAreaTable::ValidateProject — 60개 이하, 이름 있음·겹치지 않음, 비용 0 이상
+    // 유한. 기본 이름과 겹침은 pool이 있어야 해 subsystem이 표를 만들 때 거부한다).
+    ROCKS_NAVIGATION_API static Result<void> Validate(const NavigationSettings& settings) noexcept;
+};
+
+// agent 설정 가운데 properties에 맞는 것을 고른다(UE GetNavDataForProps —
+// NavigationSystem.cpp:2341–2420). 설정된 agent가 모두 후보다(UE는 navmesh 생성이 실패해도 등록된
+// navigation data를 고른다 — 고른 navmesh가 비면 질의가 빈 navmesh 결과다). 로그는 남기지 않고
+// 표지로 알린다(NavAgentSelection).
+// - agent가 하나 이하면 0(UE MainNavData).
+// - preferredAgent 이름이 맞으면 그것. 모르는 이름이면 unknownName 뒤 크기로 고른다.
+// - 반경·높이를 모르면(−1) unknownSize이고 같은 식으로 고른다(초과분이 크게 나와 가장 작은 agent).
+// - 크기 맞춤은 UE 비교식 그대로다(반경·높이 초과분이 0 → 양수 가장 작음 → 음수 가장 큼, 반경
+//   먼저, 같으면 뒤의 agent). skipHeightCheck면 높이 초과분은 0이다.
+ROCKS_NAVIGATION_API NavAgentSelection SelectNavAgent(Span<const NavAgentConfig> agents,
+                                                      const NavAgentProperties& properties,
+                                                      bool skipHeightCheck) noexcept;
+
+} // namespace rocks

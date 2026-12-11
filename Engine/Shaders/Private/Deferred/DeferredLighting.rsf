@@ -10,6 +10,10 @@
 //   4. Forward+와 같은 직접광 함수(EvaluateDirectLighting — directional 전부 + light grid 셀의 local, 그림자 없는
 //      광원은 화면 AO를 곱한다 — UE SurfaceShadow 시작값)다.
 //   5. sky light(Lighting/SkyLighting.rsh DeferredSkyLighting — UE movable 경로)를 더한다.
+//   6. 산란 켬 view(View subsurfaceViewFlags SubsurfaceViewScattering — 32.6.13절 RS9b2b)의 SubsurfaceProfile 픽셀은
+//      F0를 실제 base color로 만든 뒤 base color 1(확산 색 1 − metallic)로 조명하고, 알파에 확산 몫의 휘도(직접광 +
+//      sky) × preExposure를 쓴다(UE FLightAccumulator 산란 휘도). 재합성 pass(SubsurfaceRecombine.rsf)가 저장 base
+//      color로 되돌린다. 그 밖의 픽셀·끔 view의 알파는 0이다.
 
 #include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
 #include "/Engine/Generated/RendererShaders/DeferredLightingParameters.rsh"
@@ -18,6 +22,7 @@
 #define DIRECT_LIGHTING_LIGHT_GRID forwardLight_lightGrid
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
+#define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
 // UE Deferred 수신자 bias(26.7절 — Forward+는 쓰지 않는다).
 #define DIRECT_LIGHTING_RECEIVER_BIAS 1
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
@@ -29,6 +34,7 @@
 #define REFLECTION_CAPTURES_CUBE_ARRAY_SAMPLER forwardLight_reflectionCubeArraySampler
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
 
 // 직교 투영인가(UE IsOrthoProjection — viewToClip._44 ≥ 1)다.
 bool DeferredIsOrthographicView() {
@@ -89,13 +95,24 @@ float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
     lit.svPosition = svPosition;
     const SurfaceAttributes surface = GBufferSurfaceAttributes(gbuffer);
     lit.shading = MakeShadingParameters(surface);
+    // 산란 켬 view의 profile 픽셀은 base color 1이다(UE DeferredShadingCommon.ush:1151–1156 — F0는 위에서 실제 base
+    // color로 만들었다, sky 확산 색·AO multi-bounce도 이 값).
+    const bool scattering = gbuffer.shadingModel == ShadingModelSubsurfaceProfile &&
+                            (subsurfaceViewFlags & SubsurfaceViewScattering) != 0u;
+    if (scattering) {
+        lit.shading.baseColor = float3(1.0, 1.0, 1.0);
+        lit.shading.diffuseColor = float3(1.0, 1.0, 1.0) * (1.0 - lit.shading.metallic);
+    }
+
     // 그림자 없는 광원은 화면 AO를 곱한다(UE SurfaceShadow 시작값 — 30.4절 개정 121).
     const float screenAo = DeferredScreenAmbientOcclusion(pixel.xy);
     lit.ambientOcclusion = screenAo;
     lit.gbufferAmbientOcclusion = gbuffer.ambientOcclusion;
     // sky light(30.2절 RS7a2 — UE의 별도 가산 pass ReflectionEnvironmentSkyLighting을 같은 가산 PS에서)다.
     const float viewDepth = mul(float4(position, 1.0), translatedWorldToView).z;
-    const float3 sky = DeferredSkyLighting(lit.shading, gbuffer.normal, cameraVector, saturate(surface.roughness),
+    const LightingSplit sky = DeferredSkyLighting(lit.shading, gbuffer.normal, cameraVector, saturate(surface.roughness),
                                            gbuffer.ambientOcclusion, screenAo, position, svPosition, viewDepth);
-    return float4((EvaluateDirectLighting(lit) + sky) * preExposure, 0.0);
+    const LightingSplit direct = EvaluateDirectLighting(lit);
+    const float scatter = scattering ? (Luminance(direct.diffuse) + Luminance(sky.diffuse)) * preExposure : 0.0;
+    return float4((LightingSplitSum(direct) + LightingSplitSum(sky)) * preExposure, scatter);
 }

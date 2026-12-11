@@ -617,14 +617,15 @@ TEST(MeshComponent_ReflectionAndSaveRoundTrip) {
     };
 
     // 필드 수는 상속분을 포함한다(Primitive 65, Actor 9 — 영속 Entity ID·태그 ER 31.4절·물리 이벤트
-    // PH4e·PH5d·returnMaterialOnMove·traceComplexOnMove PH7b3 포함). MeshComponent가 4,
+    // PH4e·PH5d·returnMaterialOnMove·traceComplexOnMove PH7b3·내비 관여 Navigation NV2a 포함).
+    // MeshComponent가 4,
     // StaticMeshComponent가 27, StaticMeshActor가 선언 root 1을 더한다.
     // 에디터 데이터 빌드는 Actor에 편집 전용 label 필드가 하나 더 있다(Docs/Design/LevelPackage/
     // 06-World.ko.md 6.1절 LP-W2).
     constexpr usize ActorEditorFields = ROCKS_WITH_EDITOR_DATA ? 1 : 0;
     const Expected expected[] = {
-        {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 71, true},
-        {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 98, false},
+        {ObjectTypeIdOf<MeshComponent>(), ObjectTypeIdOf<PrimitiveComponent>(), 72, true},
+        {ObjectTypeIdOf<StaticMeshComponent>(), ObjectTypeIdOf<MeshComponent>(), 99, false},
         {ObjectTypeIdOf<StaticMeshActor>(), ObjectTypeIdOf<Actor>(), 10 + ActorEditorFields, false},
     };
     for (const Expected& entry : expected) {

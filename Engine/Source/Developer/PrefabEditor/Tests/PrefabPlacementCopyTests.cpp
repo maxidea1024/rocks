@@ -239,8 +239,8 @@ TEST(EditWorld_NoGameHooksRun) {
         const ObjectHandle roots[] = {scene.authored};
         PrefabNodeGuids guids;
         guids.nodeGuid = &LifecycleNodeGuid;
-        REQUIRE(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author, roots, guids,
-                           FixedId(PrefabId)));
+        REQUIRE(SavePrefab(scene.env.allocator, *scene.set, scene.lock, *scene.author,
+                           MakePrefabBodySaveInput(roots, guids), FixedId(PrefabId)));
     }
     {
         EditorSide edit(scene);

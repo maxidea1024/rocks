@@ -66,6 +66,17 @@ inline constexpr char DiagBodyShapeUpdateFailed[] = "BodyShapeUpdateFailed";
 // - WeldFailed: 물리 body를 루트 body에 합치지(weld) 못했거나 weld를 푼 뒤 자기 body를 다시 만들지
 //   못했다(Warning — Docs/Design/PhysicsModule 7.1.23절). 합치기 실패면 자기 body로 남는다.
 inline constexpr char DiagWeldFailed[] = "WeldFailed";
+// - PerPolyWeldUnsupported: per-poly 충돌 SkeletalMeshComponent는 부모 쪽 루트 body에 weld하지 않고
+//   자기 body로 남는다. UE는 weld한다(Warning — Docs/Design/PhysicsModule 9.9.1절 PH9e2b2).
+inline constexpr char DiagPerPolyWeldUnsupported[] = "PerPolyWeldUnsupported";
+// - PerPolyCollisionUnavailable: per-poly 충돌을 켠 SkeletalMeshComponent의 메시에 per-poly 원천이
+//   없어(메시 칸 끔·LOD 0을 못 읽음) body 없이 물리 상태를 둔다. physics asset으로 바꾸지 않는다
+//   (Warning, 컴포넌트마다 한 번 — Docs/Design/PhysicsModule 9.9.1절 PH9e2b2).
+inline constexpr char DiagPerPolyCollisionUnavailable[] = "PerPolyCollisionUnavailable";
+// - PerPolySkinningFailed: per-poly 충돌 형상을 지금 pose로 갱신하지 못했다(inverse bind·pose 길이
+//   다름, 영향 뼈 범위 밖, 할당·장면 형상 실패). 이전 형상을 둔다(Warning, 연속 실패마다 한 번 —
+//   Docs/Design/PhysicsModule 9.9.1절 PH9e2c).
+inline constexpr char DiagPerPolySkinningFailed[] = "PerPolySkinningFailed";
 // - PhysMaterialUnresolved: body 물리 재질 override를 쓰지 못했다 — World에 해석 접점이 없음, 요청
 //   실패, 로드·해석 실패(다른 클래스·범위 밖 값). 실효 재질은 다음 우선순위다(Warning —
 //   Docs/Design/ PhysicsModule 7.1.31절 PH7a2).

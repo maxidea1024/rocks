@@ -44,6 +44,17 @@ struct PhysicsSceneStats {
     uint32 sharedShapes = 0;
 };
 
+// 물리 진행 전으로 미룬 kinematic 갱신 표시 하나다(PhysicsScene::MarkDeferredKinematicUpdate —
+// UE FDeferredKinematicUpdateInfo, PhysicsModule 9.9.6절).
+struct DeferredKinematicUpdate {
+    // 표시한 컴포넌트다(반영 때 PrimitiveComponent::OnDeferredKinematicUpdate를 받는다).
+    ObjectHandle component;
+    // 합친 순간이동 종류다(None 뒤 TeleportPhysics는 올리고 ResetPhysics는 올리지 않는다).
+    TeleportMode teleport = TeleportMode::None;
+    // 합친 skinning 필요 여부다(OR).
+    bool needsSkinning = false;
+};
+
 // World가 부르는 물리 장면 접점이다(Docs/Design/PhysicsModule 2.2절 — UE UWorld::GetPhysicsScene이
 // 돌려주는 자리). World 모듈은 물리 엔진을 모르므로 이 추상 클래스만 알고, 구현은 Physics 모듈의
 // Jolt 장면이다. 접점은 Physics 모듈의 PhysicsWorldSubsystem이 World 초기화 때 꽂고(World::
@@ -100,6 +111,24 @@ public:
     // 읽는다.
     virtual Result<void> SetBodyGeometry(PhysicsBodyHandle body,
                                          Span<const BodyShapeElement> geometry) noexcept = 0;
+
+    // deformable 삼각형 메시 원소(BodyShapeElement::deformable)의 정점을 바꾼다(PhysicsModule
+    // 9.9.1절 PH9e2b1 — UE UpdateTriMeshVertices, 스킨 메시 per-poly 충돌의 자세 갱신). body는 부분
+    // 하나(weld 없음)·원소 하나여야 하고, vertices는 원소 공간(원소 center·rotation 전) cm이고 수가
+    // 원소 정점 수와 같다. 삼각형 집합은 그대로이고 이 자세에서 퇴화한 삼각형만 형상에서 빠진다.
+    // 깨우지 않고, 질량·질량 중심을 다시 계산하지 않고, Warning을 남기지 않는다. vertices는 호출
+    // 동안만 읽는다.
+    //
+    // 사용 예(애니메이션 뒤):
+    //   Skin(source, pose, skinned);   // 원천 정점을 지금 자세로
+    //   if (auto replaced = scene.ReplaceDeformableVertices(body, skinned.View()); !replaced) {
+    //       // 이전 형상이 남는다 — 호출자가 원인을 남긴다
+    //   }
+    //
+    // 오류(이전 형상을 둔다): 없는 handle·옛 세대(StaleHandle), 조건 어김·정점 수 다름·비유한
+    // 값·모든 삼각형 퇴화(InvalidArgument), 할당 실패.
+    virtual Result<void> ReplaceDeformableVertices(PhysicsBodyHandle body,
+                                                   Span<const Vec3d> vertices) noexcept = 0;
 
     // 부분(part — body의 컴포넌트 또는 weld 자식 컴포넌트, 7.1.22절)의 물리 재질 값을 바꾼다
     // (PhysicsModule 7.1.31절 PH7a1 — 형상을 다시 만들어 밀도·질량을 고치고 다음 접촉부터 결합에
@@ -175,6 +204,29 @@ public:
     // 사용 예:
     //   scene.SetBodyAwake(body, false);   // 쌓인 상자를 재운다
     virtual void SetBodyAwake(PhysicsBodyHandle body, bool awake) noexcept = 0;
+
+    // body의 물리를 끄거나 다시 켠다(PhysicsModule 9.9.5절 PH9e6a — UE FBodyInstance::
+    // SetPhysicsDisabled, Chaos DisableParticle·EnableParticle). 끈 body는 칸·형상·값·속도를 두고
+    // 시뮬레이션·충돌·질의·overlap에서 빠진다. 그 body가 끝점인 constraint는 풀리지 않고(칸·값은
+    // 남는다), 대기 충격량·프레임 힘·Kinematic 목표는 버린다. 끈 동안 힘·충격량과 깨우기·재우기는
+    // 무시하고, 속도·자세·값 setter는 값만 바꾸며(SetBodyTransform은 순간이동) 어떤 경로도 깨우지
+    // 않는다. 끈 body에 만든 constraint는 꺼진 채다. 다시 켜면 Dynamic은 깨어나고, 끊기지 않았고
+    // 상대 body도 켜진 constraint는 다시 풀린다. 끄기·켜기는 끈 body의 깨움·잠듦 이벤트를 내지
+    // 않는다. 끌 때 그 body에 닿을 수 있는 body와 constraint 상대는 깨운다(UE island 깨움 — 그
+    // body들의 이벤트는 난다). 끈 Dynamic은 ReadKinematics에서 깨어 있다고 읽힌다(UE
+    // IsInstanceAwake). 같은 값이면 무동작이고, Static을 끄는 것도 무동작이다(UE는 rigid body만
+    // 끈다 — 충돌·질의에 남는다). body를 다시 만들면 켜진 상태다.
+    //
+    // 사용 예(래그돌 팔을 잠시 뺀다):
+    //   (void)scene.SetBodyPhysicsDisabled(arm, true);
+    //   ...
+    //   (void)scene.SetBodyPhysicsDisabled(arm, false);   // 그 자리에서 다시 시뮬레이션
+    //
+    // 오류: 없는 handle·옛 세대(StaleHandle).
+    virtual Result<void> SetBodyPhysicsDisabled(PhysicsBodyHandle body, bool disabled) noexcept = 0;
+
+    // SetBodyPhysicsDisabled로 끈 body인지다. 오류: 없는 handle·옛 세대(StaleHandle).
+    virtual Result<bool> IsBodyPhysicsDisabled(PhysicsBodyHandle body) const noexcept = 0;
 
     // 물리 설정의 기본 각속도 상한(도/s)이다(PhysicsSettings::maxAngularVelocity — body가
     // overrideMaxAngularVelocity가 아니면 쓰는 값).
@@ -329,6 +381,29 @@ public:
     // 부른다(PhysicsModule 3.3절 PMD34). 루프 안에서 준 Kinematic 목표는 그 스텝에 닿고, 루프
     // 밖(PrePhysics Tick 등)에서 준 목표는 프레임의 남은 고정 스텝에 나뉜다.
     virtual void SetFixedStepLoop(bool inside) noexcept = 0;
+
+    // kinematic 갱신을 물리 진행 전으로 미뤄 표시한다(UE MarkForPreSimKinematicUpdate —
+    // PhysicsModule 9.9.6절). 처음이면 표시 순서 끝에 넣고, 이미 있으면 합친다: teleport는
+    // None일 때 새 값이 TeleportPhysics면 올리고(ResetPhysics는 올리지 않는다), needsSkinning은
+    // OR다. World가 Physics 단계에 들어갈 때와 고정 스텝마다 PhysicsSimulate 앞에서
+    // TakeDeferredKinematicUpdates로 꺼내 컴포넌트에 반영시킨다. 오류: null handle
+    // (InvalidArgument), 할당 실패.
+    //
+    // 사용 예(skeletal 애니메이션 갱신):
+    //   if (scene.MarkDeferredKinematicUpdate(Handle(), teleport, needsSkinning)) { return; }
+    virtual Result<void> MarkDeferredKinematicUpdate(ObjectHandle component, TeleportMode teleport,
+                                                     bool needsSkinning) noexcept = 0;
+
+    // 컴포넌트의 표시를 지운다(UE ClearPreSimKinematicUpdate). 없으면 무동작이다. 물리 상태를
+    // 지울 때 부른다.
+    virtual void ClearDeferredKinematicUpdate(ObjectHandle component) noexcept = 0;
+
+    // 컴포넌트에 반영 전 표시가 있는지다.
+    virtual bool HasDeferredKinematicUpdate(ObjectHandle component) const noexcept = 0;
+
+    // 표시를 표시 순서대로 꺼내고 목록을 비운다. 꺼낸 span은 다음 Take까지 그대로다(반영 중
+    // 새 표시는 다음 꺼내기 몫이다).
+    virtual Span<const DeferredKinematicUpdate> TakeDeferredKinematicUpdates() noexcept = 0;
 
 protected:
     PhysicsScene() noexcept = default;

@@ -91,6 +91,17 @@ struct RenderMaterialId {
     bool operator==(const RenderMaterialId&) const noexcept = default;
 };
 
+// subsurface profile id다(렌더러의 profile 표 — 머티리얼처럼 장면들이 같이 쓴다, 32.6.5절).
+struct RenderSubsurfaceProfileId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderSubsurfaceProfileId&) const noexcept = default;
+};
+
 // view id다(ViewHistory 키 — 장면 id와 함께).
 struct ViewId {
     SlotHandle slot;

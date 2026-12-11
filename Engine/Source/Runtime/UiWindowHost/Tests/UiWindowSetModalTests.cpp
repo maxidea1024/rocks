@@ -187,6 +187,46 @@ public:
     int keys = 0;
 };
 
+// 소멸자에서 창 목록을 모으는 창 내용이다(33.18절 3 — 창 소멸 중 목록에 그 창이 드는지 본다).
+class WindowListProbe final : public Element {
+    ROCKS_UI_ELEMENT(WindowListProbe, Element)
+
+public:
+    struct Seen {
+        bool destroyed = false;
+        bool listed = false;
+        usize count = 0;
+    };
+
+    WindowListProbe(Allocator& allocator, UiWindowSet& windows, Seen& seen) noexcept
+        : Element(allocator), allocator_(allocator), windows_(windows), seen_(seen) {
+    }
+
+    ~WindowListProbe() noexcept override {
+        seen_.destroyed = true;
+        Array<UiWindow*> list(allocator_);
+        if (!windows_.CollectWindows(list)) {
+            return;
+        }
+
+        seen_.count = list.Size();
+        for (const UiWindow* window : list) {
+            seen_.listed = seen_.listed || window == watched;
+        }
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return ModalContentSize;
+    }
+
+    const UiWindow* watched = nullptr;
+
+private:
+    Allocator& allocator_;
+    UiWindowSet& windows_;
+    Seen& seen_;
+};
+
 // 누름을 세는 단추 하나(와 키 요소)를 담은 창 내용이다.
 struct ModalContent {
     SharedPtr<Overlay> root;
@@ -685,6 +725,197 @@ TEST(UiWindowHost_ModalWindowServiceOpensFromElements) {
     CHECK(OpenModalWindow(*loose.button, {.title = Invariant("Loose")}, loose.root).Error() ==
           ErrorCode::NotReady);
     CHECK(CloseModalWindow(*loose.button, opened.Value()).Error() == ErrorCode::NotReady);
+}
+
+// 프레임 갱신은 Step마다 한 번, 창을 돌기 전에 불린다(33.16절): 안에서 연 모달은 같은 Step에
+// 갱신되고(내용 크기 맞춤), 안에서 닫은 모달은 같은 Step에 빠진다.
+TEST(UiWindowHost_FrameUpdateOpensAndClosesModalWindows) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    RemovalOrder order(bench.allocator);
+    REQUIRE(bench.windows.AddListener(order));
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    int calls = 0;
+    bool wantOpen = false;
+    ModalWindowId opened = 0;
+    bench.windows.SetFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept {
+        ++calls;
+        if (wantOpen && opened == 0) {
+            auto added = bench.windows.AddModalWindow({.title = Invariant("Frame")}, content.root,
+                                                      *bench.primary);
+            opened = added ? added.Value() : 0;
+        } else if (!wantOpen && opened != 0) {
+            (void)bench.windows.CloseModalWindow(opened);
+            opened = 0;
+        }
+    }));
+    REQUIRE(bench.Step());
+    CHECK(calls == 1 && opened == 0);
+    wantOpen = true;
+    REQUIRE(bench.Step());
+    CHECK(calls == 2);
+    REQUIRE(opened != 0);
+    REQUIRE(bench.made.Size() == 1);
+    FakeModalWindow& fake = *bench.made[0];
+    UiWindow* modal = bench.windows.FindModalWindow(opened);
+    REQUIRE(modal);
+    // 같은 Step에서 크기를 맞췄고 다음 Step에 보인다.
+    CHECK(fake.resizes == 1 && !fake.visible);
+    REQUIRE(bench.Step());
+    CHECK(fake.visible && bench.windows.ActiveModalWindow() == modal);
+    wantOpen = false;
+    REQUIRE(bench.Step());
+    CHECK(calls == 4 && opened == 0);
+    CHECK(order.kept && order.removed.Size() == 1 && order.removed[0] == modal);
+    CHECK(bench.windows.ActiveModalWindow() == nullptr);
+    bench.windows.SetFrameUpdate({});
+    bench.windows.RemoveListener(order);
+}
+
+// 창 목록(33.18절)은 주 창 먼저이고, 모달을 닫은 Step 뒤에는 주 창만 남는다.
+TEST(UiWindowHost_CollectWindowsListsPrimaryFirst) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    auto opened =
+        bench.windows.AddModalWindow({.title = Invariant("List")}, content.root, *bench.primary);
+    REQUIRE(opened);
+    UiWindow* modal = bench.windows.FindModalWindow(opened.Value());
+    REQUIRE(modal);
+    Array<UiWindow*> list(bench.allocator);
+    // 앞 내용은 지운다.
+    REQUIRE(list.TryPushBack(nullptr));
+    REQUIRE(bench.windows.CollectWindows(list));
+    REQUIRE(list.Size() == 2);
+    CHECK(list[0] == bench.primary && list[1] == modal);
+    REQUIRE(bench.windows.CloseModalWindow(opened.Value()));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.windows.CollectWindows(list));
+    REQUIRE(list.Size() == 1);
+    CHECK(list[0] == bench.primary);
+}
+
+// 창 빼기는 창을 slot에서 꺼낸 뒤 부순다(33.18절 3): 모달 창 내용의 소멸자가 모은 창 목록에는
+// 소멸 중인 모달이 없고 주 창만 있다.
+TEST(UiWindowHost_DestroyedWindowIsNotListed) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    WindowListProbe::Seen seen;
+    ModalWindowId id{};
+    {
+        // 내용은 창만 쥔다(이 scope를 나가면 시험 쪽 참조가 없다).
+        auto probe = SharedPtr<WindowListProbe>::TryMake(bench.allocator, bench.allocator,
+                                                         bench.windows, seen);
+        REQUIRE(probe);
+        auto opened = bench.windows.AddModalWindow({.title = Invariant("Probe")}, probe.Value(),
+                                                   *bench.primary);
+        REQUIRE(opened);
+        probe.Value()->watched = bench.windows.FindModalWindow(opened.Value());
+        REQUIRE(probe.Value()->watched);
+        id = opened.Value();
+    }
+
+    REQUIRE(bench.windows.CloseModalWindow(id));
+    REQUIRE(bench.Step());
+    CHECK(seen.destroyed);
+    CHECK(!seen.listed);
+    CHECK(seen.count == 1);
+}
+
+// 막는 작업의 모달 프레임(33.17절): 모달이 없으면 아무 일도 없고 주 창 입력은 다음 Step에 간다.
+// 모달이 있으면 그 모달만 입력을 받고 주 창 누름은 버려진다(모달이 닫힌 뒤에도 오지 않는다). 모달
+// 단추 콜백 안의 재진입은 아무 일도 하지 않는다.
+TEST(UiWindowHost_ModalFramePumpsOnlyTheTopModal) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    // 모달이 없으면 거짓이고 주 창 입력은 남는다.
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    auto idle = bench.windows.PumpModalFrame();
+    REQUIRE(idle);
+    CHECK(!idle.Value());
+    CHECK(!bench.primaryFake->pending.IsEmpty());
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1);
+
+    ModalContent modal;
+    REQUIRE(modal.Build(bench.allocator));
+    auto opened =
+        bench.windows.AddModalWindow({.title = Invariant("Pump")}, modal.root, *bench.primary);
+    REQUIRE(opened);
+    REQUIRE(bench.made.Size() == 1);
+    FakeModalWindow& modalFake = *bench.made[0];
+    // 모달 프레임 두 번에 크기를 맞추고 보인다(Step과 같다).
+    auto first = bench.windows.PumpModalFrame();
+    REQUIRE(first);
+    CHECK(modalFake.resizes == 1 && !modalFake.visible);
+    REQUIRE(bench.windows.PumpModalFrame());
+    CHECK(modalFake.visible);
+    // 모달 단추는 눌리고 주 창 누름은 버려진다.
+    Result<bool> nested = Result<bool>::Success(true);
+    UiWindowSet* windows = &bench.windows;
+    modal.onClick = Delegate<void()>::CreateLambda(
+        [windows, &nested]() noexcept { nested = windows->PumpModalFrame(); });
+    REQUIRE(modalFake.Click(10, 10));
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    auto pumped = bench.windows.PumpModalFrame();
+    REQUIRE(pumped);
+    CHECK(modal.clicks == 1);
+    // 콜백 안 재진입은 아무 일도 없이 거짓이다.
+    CHECK(nested.IsOk() && !nested.Value());
+    CHECK(bench.primaryFake->pending.IsEmpty());
+    REQUIRE(bench.windows.CloseModalWindow(opened.Value()));
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1);
+    // 모달이 닫힌 뒤에는 다시 아무 일도 없다.
+    auto closed = bench.windows.PumpModalFrame();
+    REQUIRE(closed);
+    CHECK(!closed.Value());
+}
+
+// 모달 프레임은 맨 앞에서 프레임 갱신 hook을 부른다(33.17절): 주 창 단추 콜백(Step 안의 막는
+// 작업)에서 모달 프레임을 돌면 hook이 연 모달이 그 프레임에 갱신되고, 바깥 Step은 이어진다.
+TEST(UiWindowHost_ModalFrameOpensFromFrameUpdateInsideStep) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    ModalContent content;
+    REQUIRE(content.Build(bench.allocator));
+    bool wantOpen = false;
+    ModalWindowId opened = 0;
+    int frameCalls = 0;
+    bench.windows.SetFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept {
+        ++frameCalls;
+        if (wantOpen && opened == 0) {
+            auto added = bench.windows.AddModalWindow({.title = Invariant("Blocking")},
+                                                      content.root, *bench.primary);
+            opened = added ? added.Value() : 0;
+        }
+    }));
+    int pumpsWithModal = 0;
+    bench.primaryContent.onClick = Delegate<void()>::CreateLambda([&]() noexcept {
+        // 막는 작업: 진행 보고마다 모달 프레임을 돈다.
+        wantOpen = true;
+        for (int pass = 0; pass < 3; ++pass) {
+            auto pumped = bench.windows.PumpModalFrame();
+            pumpsWithModal += pumped.IsOk() && bench.windows.ActiveModalWindow() != nullptr;
+        }
+    });
+    REQUIRE(bench.primaryFake->Click(10, 10));
+    const int before = frameCalls;
+    REQUIRE(bench.Step());
+    CHECK(bench.primaryContent.clicks == 1);
+    REQUIRE(opened != 0);
+    CHECK(pumpsWithModal == 3);
+    // Step 한 번 + 모달 프레임 세 번이다.
+    CHECK(frameCalls == before + 4);
+    REQUIRE(bench.made.Size() == 1);
+    CHECK(bench.made[0]->visible);
+    CHECK(bench.windows.ActiveModalWindow() == bench.windows.FindModalWindow(opened));
+    REQUIRE(bench.windows.CloseModalWindow(opened));
+    REQUIRE(bench.Step());
+    bench.windows.SetFrameUpdate({});
 }
 
 } // namespace rocks::ui

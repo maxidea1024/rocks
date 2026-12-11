@@ -17,7 +17,8 @@ enum class PropertyGridItemKind : uint8 {
     ArrayElement
 };
 
-// 컨테이너 머리 문구 종류다("{n} Array element(s)" — Set·Map은 "Set"·"Map").
+// 컨테이너 종류다: 머리 문구("{n} Array element(s)" — Set·Map은 "Set"·"Map")와 원소 행 모양(Map
+// 원소 이름은 displayName, Set·Map 원소 메뉴는 Delete만 — UiToolkit 35.15).
 enum class PropertyGridContainerKind : uint8 {
     Array,
     Set,
@@ -37,6 +38,9 @@ struct PropertyGridItem {
     // 배열 머리의 원소 수·배열 원소의 번호다.
     uint32 arrayCount = 0;
     uint32 arrayIndex = 0;
+    // 원소 수를 바꿀 수 없는 컨테이너다(UiToolkit 35.14 — 정적 배열): 머리는 더하기·비우기 단추가
+    // 없고 원소는 원소 메뉴가 없다.
+    bool fixedCount = false;
     // 고급 항목(범주의 "Advanced" 펼침 아래)인지다.
     bool advanced = false;
     // 범주 색 띠(왼쪽 2 px)다.

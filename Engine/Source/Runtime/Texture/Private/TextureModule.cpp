@@ -101,9 +101,12 @@ uint64 TextureSourceBytes(TextureSourceFormat format, uint32 sizeX, uint32 sizeY
 }
 
 Result<void> TexturePlatformData::Validate(const TexturePlatformData& data) noexcept {
-    // 0은 아직 쿠킹하지 않은 데이터다(에디터 패키지의 기본값).
+    // 0은 아직 쿠킹하지 않은 데이터다(에디터 패키지의 기본값 — 거리장 메타도 기본값 0이어야 한다).
+    const TextureDistanceFieldMeta& field = data.distanceField;
     if (data.pixelFormat == 0) {
-        return Result<void>::Success();
+        return field.spread == 0 && field.contentSizeX == 0 && field.contentSizeY == 0
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
     // 번호는 쿠킹 데이터의 저장 형식이다 — 모르는 번호와 색이 아닌 형식(깊이·다중 plane)은
@@ -113,6 +116,25 @@ Result<void> TexturePlatformData::Validate(const TexturePlatformData& data) noex
                                                ? graphics::GetPixelFormatInfo(format.Value()).kind
                                                : graphics::PixelFormatKind::Unknown;
     if (kind != graphics::PixelFormatKind::Color && kind != graphics::PixelFormatKind::Compressed) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 거리장 메타(12.18 TP8): 거리장이면 R16F 한 mip의 2D이고 spread는 쿠킹 상한 이하, 크기는 원래
+    // 크기 + 둘레 여백 둘이다. 거리장이 아니면 원래 크기 칸도 0이다.
+    if (field.spread == 0) {
+        if (field.contentSizeX != 0 || field.contentSizeY != 0) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        return Result<void>::Success();
+    }
+
+    const uint64 margin = uint64{field.spread} * 2;
+    if (field.spread > TextureDistanceFieldMaxSpread ||
+        data.dimension != TextureDimension::Texture2D || format.Value() != PixelFormat::R16Float ||
+        data.numMips != 1 || field.contentSizeX == 0 || field.contentSizeY == 0 ||
+        uint64{data.sizeX} != field.contentSizeX + margin ||
+        uint64{data.sizeY} != field.contentSizeY + margin) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 

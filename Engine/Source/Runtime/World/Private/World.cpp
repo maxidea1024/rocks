@@ -141,7 +141,8 @@ World::World(Allocator& allocator, TypeRegistry& types, const WorldDesc& desc) n
       name_(allocator), ticks_(allocator), subsystems_(allocator), subsystemTypes_(desc.subsystems),
       timeStep_(desc.timeStep), actors_(allocator), actorIndex_(allocator), entityIndex_(allocator),
       levels_(allocator), levelSlots_(allocator), componentRecords_(allocator),
-      componentAnchors_(allocator), componentNameCounters_(allocator), pendingStart_(allocator),
+      componentAnchors_(allocator), componentAnchorFrames_(allocator),
+      componentNameCounters_(allocator), pendingStart_(allocator),
       pendingComponentStart_(allocator), destroyActors_(allocator), destroyComponents_(allocator),
       gcBudget_(desc.gcBudget), gcScheduler_(desc.gcScheduler), settings_(desc.settings),
       collisionProfiles_(allocator), gcSchedule_(desc.gcSchedule) {
@@ -184,6 +185,21 @@ Result<void> World::SetPhysicsScene(PhysicsScene* scene) noexcept {
     }
 
     physicsScene_ = scene;
+    return Result<void>::Success();
+}
+
+Result<void> World::SetNavigationSystem(NavigationSystem* system) noexcept {
+    // 물리 장면 접점과 같은 규칙이다(Docs/Design/Navigation 4.6절 NV2a — 진행 중에 바뀌면 질의가
+    // 다른 navmesh를 본다).
+    if (state_ != WorldState::Initialized && state_ != WorldState::TearingDown) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (system != nullptr && navigationSystem_ != nullptr && navigationSystem_ != system) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    navigationSystem_ = system;
     return Result<void>::Success();
 }
 
@@ -401,6 +417,7 @@ Result<void> World::Initialize() noexcept {
         persistentLevel_ = {};
         ReleaseCVarScope();
         physicsScene_ = nullptr;
+        navigationSystem_ = nullptr;
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         outerOpen_ = false;
@@ -770,6 +787,7 @@ Result<void> World::Shutdown(EndPlayReason reason) noexcept {
 
         // 장면을 소유한 Subsystem이 정리됐으므로 남은 접점은 빌린 포인터일 뿐이다.
         physicsScene_ = nullptr;
+        navigationSystem_ = nullptr;
         bodyMaterialResolver_ = nullptr;
         renderLightScene_ = nullptr;
         outerOpen_ = false;

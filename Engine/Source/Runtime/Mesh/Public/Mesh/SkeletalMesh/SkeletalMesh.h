@@ -60,6 +60,10 @@ public:
     // 뼈 body·constraint 에셋이다(UE PhysicsAsset — Hard, PhysicsModule 9.3절). 비면 컴포넌트가
     // 뼈 물리 상태를 만들지 않는다. 컴포넌트 override가 있으면 그것이 앞선다.
     ROCKS_PROPERTY(Edit, Category = "Physics") ObjectRef<PhysicsAsset> physicsAsset;
+    // per-poly 충돌 원천을 둘지다(UE bEnablePerPolyCollision — ContainsPhysicsTriMeshData). 참이면
+    // 로드 사본이 LOD 0 삼각형·영향을 읽고, per-poly 컴포넌트가 그것으로 물리 상태를 만든다
+    // (PhysicsModule 9.9.1절).
+    ROCKS_PROPERTY(Edit, Category = "Physics") bool enablePerPolyCollision = false;
 
     // ---- 에디터 데이터 ----
 #if ROCKS_WITH_EDITOR_DATA

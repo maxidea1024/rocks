@@ -93,6 +93,13 @@ Result<void> ValidateBodies(const PhysicsAsset& asset, const Package& package, A
             return FailGeometry(failure, index, collision, bulk.Error());
         }
 
+        // 쿠킹 hull은 형식이 있을 때 convex마다 하나, 없으면 비었다(9.9.3절 PH9e4).
+        const usize cooked = body.cookedConvexes.Size();
+        const usize expected = asset.HasCookedCollision() ? body.geometry.convexes.Size() : 0;
+        if (cooked != expected) {
+            return Fail(failure, PhysicsAssetIssue::CookedCollision, index);
+        }
+
         const Array<PhysicalAnimationProfile>& profiles = body.physicalAnimationProfiles;
         for (usize profile = 0; profile < profiles.Size(); ++profile) {
             if (!IsValidAnimationData(profiles[profile].data)) {
@@ -224,6 +231,8 @@ const char* PhysicsAssetIssueName(PhysicsAssetIssue issue) noexcept {
         return "PairRange";
     case PhysicsAssetIssue::PairOrder:
         return "PairOrder";
+    case PhysicsAssetIssue::CookedCollision:
+        return "CookedCollision";
     }
 
     return "Unknown";
