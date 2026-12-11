@@ -2,6 +2,7 @@
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabPlacement.generated.h>
+#include <Prefab/PrefabResolve.h>
 #include <World/Level.generated.h>
 #include <World/Level.h>
 #include <World/World.h>
@@ -20,6 +21,16 @@ TypeId PlacementType() noexcept {
 bool IsEmptySet(const PrefabOverrideSet& set) noexcept {
     return set.addresses.IsEmpty() && set.values.IsEmpty() && set.keys.IsEmpty() &&
            set.added.IsEmpty() && set.removed.IsEmpty() && set.typeVersions.IsEmpty();
+}
+
+bool HasNestedInstance(const PrefabOverrideSet& set) noexcept {
+    for (const PrefabAddedNode& node : set.added) {
+        if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+            return true;
+        }
+    }
+
+    return false;
 }
 
 // level의 index 원소(PrefabPlacement)를 out에 옮겨 적는다(Level 읽기 범위 밖에서 spawn한다 —
@@ -297,10 +308,27 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     params.overrides =
         prefab_level_placements::IsEmptySet(placement.overrides) ? nullptr : &placement.overrides;
     params.issues = issues;
+
+    // 추가 중첩이 있는 Editor 구성 배치는 층 원형으로 spawn한다(15.29.15절 — Cooked는 spawn이
+    // NestedInstance를 거부한다).
+    PrefabWorld& prefabs = placements.Prefabs();
+    SharedPtr<const PrefabArchetype> layered;
+    if (prefabs.Configuration() == ClassDefaultsConfiguration::Editor &&
+        prefab_level_placements::HasNestedInstance(placement.overrides)) {
+        auto made =
+            MakePlacementLayeredArchetype(placements, archetype, placement.overrides, failure);
+        if (!made) {
+            return fail(made.Error());
+        }
+
+        layered = Move(made.Value());
+    }
+
     // lease가 있으면(게임 형태) 장부가 사본을 쥐어 상주가 펼친 Actor 수명을 따른다.
-    auto spawned = lease.IsValid() ? SpawnPrefab(placements.Prefabs(), lease, params, failure)
-                                   : SpawnPrefabArchetype(placements.Prefabs(), archetype, params,
-                                                          {}, nullptr, failure);
+    auto spawned = layered ? SpawnPrefabArchetype(prefabs, layered, params, {}, nullptr, failure)
+                   : lease.IsValid()
+                       ? SpawnPrefab(prefabs, lease, params, failure)
+                       : SpawnPrefabArchetype(prefabs, archetype, params, {}, nullptr, failure);
     if (!spawned) {
         return fail(spawned.Error());
     }
@@ -315,6 +343,72 @@ Result<PrefabInstanceId> SpawnPrefabPlacement(PrefabLevelPlacements& placements,
     }
 
     return Out::Success(spawned.Value().instance);
+}
+
+Result<SharedPtr<const PrefabArchetype>>
+MakePlacementLayeredArchetype(PrefabLevelPlacements& placements,
+                              const SharedPtr<const PrefabArchetype>& base,
+                              const PrefabOverrideSet& set, AssetDiagnostic* failure) noexcept {
+    using Archetype = SharedPtr<const PrefabArchetype>;
+    using Out = Result<Archetype>;
+    if (failure != nullptr) {
+        *failure = AssetDiagnostic{};
+    }
+
+    const AssetId baseAsset = base.Get() != nullptr ? base->Asset() : AssetId{};
+    auto fail = [&](ErrorCode error, AssetId asset) noexcept {
+        if (failure != nullptr && failure->error == ErrorCode::None) {
+            failure->error = error;
+            failure->asset = asset;
+        }
+
+        return Out::Failure(error);
+    };
+
+    PrefabWorld& prefabs = placements.Prefabs();
+    if (prefabs.Configuration() != ClassDefaultsConfiguration::Editor) {
+        Log::Error(prefab_level_placements::LogPrefabPlacement,
+                   "Prefab {Prefab} layered archetype needs the editor configuration",
+                   baseAsset.value);
+        return fail(ErrorCode::Unsupported, baseAsset);
+    }
+
+    // NestedInstance 추가 노드 순서로 그 prefab 원형을 공급받는다(같은 prefab은 공급이 같은 원형을
+    // 준다 — 다르면 MakePrefabLayeredArchetype이 거부한다).
+    Array<Archetype> nested(placements.GetAllocator());
+    const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
+    for (const PrefabAddedNode& node : set.added) {
+        if (node.kind != PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
+        const AssetId asset = node.prefab.asset;
+        auto source = archetypes.resolve(asset, failure, archetypes.user);
+        if (!source) {
+            Log::Error(prefab_level_placements::LogPrefabPlacement,
+                       "Prefab {Prefab} could not get the archetype of its added nested prefab "
+                       "{Nested}: {Error}",
+                       baseAsset.value, asset.value, ErrorCodeName(source.Error()));
+            return fail(source.Error(), asset);
+        }
+
+        Archetype& layer = source.Value().archetype;
+        if (layer.Get() == nullptr || layer->Asset() != asset) {
+            Log::Error(prefab_level_placements::LogPrefabPlacement,
+                       "Prefab {Prefab} was supplied no archetype or another asset's archetype for "
+                       "its added nested prefab {Nested}",
+                       baseAsset.value, asset.value);
+            return fail(ErrorCode::InvalidArgument, asset);
+        }
+
+        if (!nested.TryPushBack(Move(layer))) {
+            return fail(ErrorCode::OutOfMemory, baseAsset);
+        }
+    }
+
+    ObjectRegistry& registry = prefabs.GetWorld().Objects();
+    return MakePrefabLayeredArchetype(placements.GetAllocator(), registry.Types(), registry.Names(),
+                                      base, set, nested.View(), failure);
 }
 
 namespace prefab_level_placements {

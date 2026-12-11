@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34, PF6e2a 리뷰 반영·PF6e2b 구현 개정 35, PF6e2b 리뷰 반영 개정 36, PF6e3 상세 개정 37·교차검증 반영 개정 38)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34, PF6e2a 리뷰 반영·PF6e2b 구현 개정 35, PF6e2b 리뷰 반영 개정 36, PF6e3 상세 개정 37·교차검증 반영 개정 38, PF6e3a 구현 개정 39)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -383,7 +383,7 @@ ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArche
 | `FindAddedSubobject`·추적 항목 `added` | NestedInstance 자리 handle null(건너뜀) — 그대로 |
 | 저장 중첩 대상 표·shear | 층 노드 주소 `[N, G, …]`·Entity `Derive(N, Derive(G, X))`, 층 root frame — 그대로 |
 
-**열기**(`OpenPrefabAssetForEditing`): 15.29.4 2의 `Unsupported`를 없앤다. 층 원형 spawn은 공용 부품 하나(PrefabEditor Private — 기준과 NestedInstance마다 그 prefab의 원형을 `placements.Archetypes().resolve`로 얻어(공급 계약 — 원형 에셋 = 요청 에셋) `MakePrefabLayeredArchetype` → `SpawnPrefabArchetype`)다. 중첩은 `SpawnPrefabPlacement`가 그 부품을 부르고(위 표 — Editor 구성 추적 spawn일 때, `baseRevision` Warning 그대로), variant는 열기가 직접 부른다(`clearUnmatchedEntities` 켬). Cooked 구성·추적 아닌 spawn은 NestedInstance를 지금처럼 거부한다(P6-D8). NestedInstance가 없으면 지금 길 그대로다. 공급·층 원형 실패면 지금 열기 실패 정리(앞서 spawn한 중첩 파괴 요청·out 빔)다.
+**열기**(`OpenPrefabAssetForEditing`): 15.29.4 2의 `Unsupported`를 없앤다. 층 원형 spawn은 공용 부품 하나(~~PrefabEditor Private~~ 개정 39: 런타임 `MakePlacementLayeredArchetype` — 15.29.17절 — 기준과 NestedInstance마다 그 prefab의 원형을 `placements.Archetypes().resolve`로 얻어(공급 계약 — 원형 에셋 = 요청 에셋) `MakePrefabLayeredArchetype` → `SpawnPrefabArchetype`)다. 중첩은 `SpawnPrefabPlacement`가 그 부품을 부르고(위 표 — Editor 구성 추적 spawn일 때, `baseRevision` Warning 그대로), variant는 열기가 직접 부른다(`clearUnmatchedEntities` 켬). Cooked 구성·추적 아닌 spawn은 NestedInstance를 지금처럼 거부한다(P6-D8). NestedInstance가 없으면 지금 길 그대로다. 공급·층 원형 실패면 지금 열기 실패 정리(앞서 spawn한 중첩 파괴 요청·out 빔)다.
 
 **저장 경고**(15.29.16 R4): 세션 저장 입력에 들지 않은 그 Level의 추적 인스턴스(편집 World에 새로 놓은 prefab 인스턴스 — 세션이 따라가지 않는다)가 있으면 저장이 인스턴스마다 Warning을 남긴다(저장은 계속 — 세션 더하기는 PF6e3b·ST).
 
@@ -428,3 +428,20 @@ PF6e3a 시험:
   - R4: PF6e3b 다시 spawn 전제(Settle·다시 잇기)를 표에 적고, 세션 밖 추적 인스턴스 저장 Warning을 PF6e3a에 넣었다.
   - R5: 시험 여덟 갈래를 더했다.
 - 사소 여섯: 같은 AssetId nested는 같은 원형·names는 같은 공급 pool(S1), 수집 순서 문구(S2), 다시 붙이기는 Finish가 기준 값으로 만들어 원형 접근자에 가상 값이 남지 않음(S3), 모호성 검사는 경로 머리 일치만 뺌(S4), 중첩 열기 clearUnmatched 그대로(S5), 펼치기의 바깥 묶음 겹침 검사(`CheckFrameCollision`)는 편집 열기·저장 걷기에 없다 — 층이 생겨 후보(`Derive(G, X)`)가 늘지만 파생 해시라 겹칠 일이 거의 없어 기존 한계로 남긴다(S6).
+
+#### 15.29.17 PF6e3a 구현 기록(개정 39)
+
+15.29.15·15.29.16을 그대로 구현했다. 명세와 달라졌거나 명세에 없던 것:
+
+- **층 원형 공용 부품 자리**: ~~PrefabEditor Private~~ → `Prefab/PrefabLevelPlacements.h`의 `MakePlacementLayeredArchetype(placements, base, set, failure)`다. `SpawnPrefabPlacement`가 런타임 함수라 편집기 모듈을 부를 수 없다. Editor 구성 `PrefabWorld`가 아니면 `Unsupported`, 각 NestedInstance prefab을 `placements.Archetypes().resolve`로 얻고(공급 계약 — null 아님·`Asset()` = 요청, 어기면 `InvalidArgument`와 Error 로그) World 레지스트리의 Types·Names로 `MakePrefabLayeredArchetype`을 부른다. 열기의 variant 길도 같은 부품이다.
+- **목록 대조 함수**: spawn·수집이 같은 판정을 쓰도록 `MatchPrefabLayeredNested(layered, set, reason)`(`Prefab/PrefabResolve.h`)를 공개했다. 주소 표 길이, NestedInstance 상대 순서·NodeGuid·prefab, transform 성분 정확 일치(층 표가 집합 값을 그대로 복사했다), 수 많음·적음을 본다. Object 추가 노드와 섞인 순서는 받는다.
+- **깊이 검사**: 펼치기 깊이 오류가 층에서 늘 걸리지는 않아(G 원형은 캐시 항목이라 펼치기가 그 아래로 내려가지 않는다) `MakePrefabLayeredArchetype`이 G마다 `1 + MaxNestingHeight() > MaxPrefabNestingDepth`를 먼저 보고 `CapacityExceeded`·`PrefabDepthExceeded`(진단 asset = 기준)와 Error 로그를 낸다.
+- **lease spawn 거부**: 따로 검사를 두지 않았다. lease 길은 캐시에서만 원형을 얻고 캐시 `Insert`가 층 원형을 거부하므로 구조상 층 원형이 lease로 갈 수 없다(시험은 Insert 거부와 `cache.Size() == 0`).
+- **놓기 거부**: `PlacePrefabArchetype`(추적 아닌 편집 놓기)은 층 원형을 `InvalidArgument`·`PrefabOverridePathInvalid`와 Error 로그로 거부한다(spawn 계약 "추적만"을 놓기 입구에서 먼저 본다).
+- **수집**: `CollectPrefabOverrides`는 원형 노드 주소 뒤에 spawned의 NestedInstance를 먼저 내고(주소·추가 노드·null handle·빈 TypeLease), 추가 루트 걷기와 기록 걷기가 null handle을 건너뛴다.
+- **레벨 저장 거부**: `PrefabPlacementSync::Collect`가 Capture한 배치에 NestedInstance가 있으면 `InvalidArgument`와 Error 로그(`... a level placement cannot store; make a variant instead`)로 레벨 저장을 멈춘다.
+- **저장 경고**: `SavePrefab`이 중첩 Capture 뒤 그 Level(variant 인스턴스 또는 첫 중첩의 Level)의 추적 인스턴스 가운데 입력 nested·variant에 없는 것마다 Warning(`... the editing session does not track it, so it is not saved`)을 남긴다.
+- **undo Cooked**: 편집기 시험 장면은 늘 Editor 구성이라 `SpawnPrefabPlacement`의 Cooked 몫(평범한 원형 + NestedInstance → `Unsupported`)은 Prefab 시험 `PrefabSpawn_LayeredArchetypeContract`의 평범한 원형 몫이 덮는다.
+- **시험 이름**: `PrefabEditing_OpenRejectsUnsupportedComposition`은 `PrefabEditing_OpenHandMadeAddedNested`(손으로 만든 추가 중첩이 층으로 열리고 놓기는 거부)로 바꿨다. 섞인 순서·붙인 Object는 `PrefabEditing_VariantAddedNestedOrderAndAttached`, G에서 층 노드를 지운 뒤 열기는 `PrefabEditing_VariantLayerNodeRemovedUpstream`으로 따로 뒀다. 열기 시험 공용 도우미는 `PrefabOpenTestScene.h`로 옮겼다(`PrefabOpenTests.cpp`·`PrefabLayeredOpenTests.cpp`가 함께 쓴다). Prefab 시험은 `PrefabLayeredTests.cpp`다.
+- **확인한 사실**: 층 원형 spawn에서 지운 층 노드를 가리키는 `SoftEntityId`는 비워진다(`PrefabLayered_SpawnMatchesExpansion`이 게임 펼침과 같음을 단언).
+- 검증: EngineTests Debug, `--filter Prefab` 271개·`--filter World` 375개 통과.
