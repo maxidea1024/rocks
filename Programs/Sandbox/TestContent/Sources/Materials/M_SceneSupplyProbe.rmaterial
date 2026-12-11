@@ -1,4 +1,4 @@
-// Renderer RS5f1 review self-test material (Docs/Design/Renderer 28.7): Unlit, Translucent, one-sided. R = saturate((SceneTexture(SceneDepth).r * SceneTexture(AmbientOcclusion).r - 400) / 150), G = saturate((SceneDepth(viewport uv (158.5, 104.5) / 256) + SceneTexture(SceneDepth, viewport uv (181.5, 120.5) / 256).r - 800) / 300), B = saturate(SceneTexture(CustomDepth).r * 1e-6) * 0.25 + SceneTexture(SceneDepth).Size.x / 1024, opacity = SceneTexture(SeparateTranslucency).r.
+// Renderer RS5f1 review and RS5f2a self-test material (Docs/Design/Renderer 28.7, 28.7.1): Unlit, Translucent, one-sided. R = saturate((SceneTexture(SceneDepth).r * SceneTexture(AmbientOcclusion).r - 400) / 150), G = saturate((SceneDepth(viewport uv (158.5, 104.5) / 256) + SceneTexture(SceneDepth, viewport uv (181.5, 120.5) / 256).r + SceneDepth(viewport uv (-0.25, 1.25)) - 1000) / 300) (the third point is clamped to the view rectangle corner texel), B = saturate(SceneTexture(CustomDepth).r * 1e-6) * 0.25 + SceneTexture(SceneDepth).Size.x / 1024, opacity = SceneTexture(SeparateTranslucency).r.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -165,6 +165,29 @@
           },
           {
             "id": "00000000-0000-05f1-0003-000000000010",
+            "type": "Material.SceneDepth",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneDepthProperties",
+              "value": {
+                "inputMode": "Coordinates"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000011",
+            "type": "Material.Constant2",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant2Properties",
+              "value": {
+                "r": -0.25,
+                "g": 1.25
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000012",
             "type": "Material.ComponentMask",
             "typeVersion": 1,
             "properties": {
@@ -178,33 +201,38 @@
             }
           },
           {
-            "id": "00000000-0000-05f1-0003-000000000011",
+            "id": "00000000-0000-05f1-0003-000000000013",
             "type": "Material.Add",
             "typeVersion": 1
           },
           {
-            "id": "00000000-0000-05f1-0003-000000000012",
+            "id": "00000000-0000-05f1-0003-000000000014",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000015",
             "type": "Material.Subtract",
             "typeVersion": 1
           },
           {
-            "id": "00000000-0000-05f1-0003-000000000013",
+            "id": "00000000-0000-05f1-0003-000000000016",
             "type": "Material.Constant",
             "typeVersion": 1,
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 800.0
+                "r": 1000.0
               }
             }
           },
           {
-            "id": "00000000-0000-05f1-0003-000000000014",
+            "id": "00000000-0000-05f1-0003-000000000017",
             "type": "Material.Divide",
             "typeVersion": 1
           },
           {
-            "id": "00000000-0000-05f1-0003-000000000015",
+            "id": "00000000-0000-05f1-0003-000000000018",
             "type": "Material.Constant",
             "typeVersion": 1,
             "properties": {
@@ -215,12 +243,12 @@
             }
           },
           {
-            "id": "00000000-0000-05f1-0003-000000000016",
+            "id": "00000000-0000-05f1-0003-000000000019",
             "type": "Material.Saturate",
             "typeVersion": 1
           },
           {
-            "id": "00000000-0000-05f1-0003-000000000017",
+            "id": "00000000-0000-05f1-0003-00000000001a",
             "type": "Material.SceneTexture",
             "typeVersion": 1,
             "properties": {
@@ -232,7 +260,7 @@
             }
           },
           {
-            "id": "00000000-0000-05f1-0003-000000000018",
+            "id": "00000000-0000-05f1-0003-00000000001b",
             "type": "Material.ComponentMask",
             "typeVersion": 1,
             "properties": {
@@ -244,27 +272,6 @@
                 "a": false
               }
             }
-          },
-          {
-            "id": "00000000-0000-05f1-0003-000000000019",
-            "type": "Material.Multiply",
-            "typeVersion": 1
-          },
-          {
-            "id": "00000000-0000-05f1-0003-00000000001a",
-            "type": "Material.Constant",
-            "typeVersion": 1,
-            "properties": {
-              "type": "ConstantProperties",
-              "value": {
-                "r": 1e-06
-              }
-            }
-          },
-          {
-            "id": "00000000-0000-05f1-0003-00000000001b",
-            "type": "Material.Saturate",
-            "typeVersion": 1
           },
           {
             "id": "00000000-0000-05f1-0003-00000000001c",
@@ -278,23 +285,14 @@
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 0.25
+                "r": 1e-06
               }
             }
           },
           {
             "id": "00000000-0000-05f1-0003-00000000001e",
-            "type": "Material.ComponentMask",
-            "typeVersion": 1,
-            "properties": {
-              "type": "ComponentMaskProperties",
-              "value": {
-                "r": true,
-                "g": false,
-                "b": false,
-                "a": false
-              }
-            }
+            "type": "Material.Saturate",
+            "typeVersion": 1
           },
           {
             "id": "00000000-0000-05f1-0003-00000000001f",
@@ -308,39 +306,12 @@
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 0.0009765625
+                "r": 0.25
               }
             }
           },
           {
             "id": "00000000-0000-05f1-0003-000000000021",
-            "type": "Material.Add",
-            "typeVersion": 1
-          },
-          {
-            "id": "00000000-0000-05f1-0003-000000000022",
-            "type": "Material.Append",
-            "typeVersion": 1
-          },
-          {
-            "id": "00000000-0000-05f1-0003-000000000023",
-            "type": "Material.Append",
-            "typeVersion": 1
-          },
-          {
-            "id": "00000000-0000-05f1-0003-000000000024",
-            "type": "Material.SceneTexture",
-            "typeVersion": 1,
-            "properties": {
-              "type": "SceneTextureProperties",
-              "value": {
-                "sceneTextureId": "SeparateTranslucency",
-                "filtered": false
-              }
-            }
-          },
-          {
-            "id": "00000000-0000-05f1-0003-000000000025",
             "type": "Material.ComponentMask",
             "typeVersion": 1,
             "properties": {
@@ -354,7 +325,64 @@
             }
           },
           {
+            "id": "00000000-0000-05f1-0003-000000000022",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000023",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0009765625
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000024",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000025",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
             "id": "00000000-0000-05f1-0003-000000000026",
+            "type": "Material.Append",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000027",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "SeparateTranslucency",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000028",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": false,
+                "b": false,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0003-000000000029",
             "type": "Material.SurfaceFromShadingModel",
             "typeVersion": 1,
             "properties": {
@@ -478,11 +506,21 @@
           },
           {
             "from": [
+              "00000000-0000-05f1-0003-000000000011",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000010",
+              "Input"
+            ]
+          },
+          {
+            "from": [
               "00000000-0000-05f1-0003-00000000000e",
               "Color"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000010",
+              "00000000-0000-05f1-0003-000000000012",
               "Input"
             ]
           },
@@ -492,7 +530,27 @@
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000011",
+              "00000000-0000-05f1-0003-000000000013",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-000000000012",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000013",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-000000000013",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000014",
               "A"
             ]
           },
@@ -502,38 +560,28 @@
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000011",
-              "B"
-            ]
-          },
-          {
-            "from": [
-              "00000000-0000-05f1-0003-000000000011",
-              "Result"
-            ],
-            "to": [
-              "00000000-0000-05f1-0003-000000000012",
-              "A"
-            ]
-          },
-          {
-            "from": [
-              "00000000-0000-05f1-0003-000000000013",
-              "Result"
-            ],
-            "to": [
-              "00000000-0000-05f1-0003-000000000012",
-              "B"
-            ]
-          },
-          {
-            "from": [
-              "00000000-0000-05f1-0003-000000000012",
-              "Result"
-            ],
-            "to": [
               "00000000-0000-05f1-0003-000000000014",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-000000000014",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000015",
               "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-000000000016",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000015",
+              "B"
             ]
           },
           {
@@ -542,54 +590,34 @@
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000014",
-              "B"
-            ]
-          },
-          {
-            "from": [
-              "00000000-0000-05f1-0003-000000000014",
-              "Result"
-            ],
-            "to": [
-              "00000000-0000-05f1-0003-000000000016",
-              "Input"
-            ]
-          },
-          {
-            "from": [
               "00000000-0000-05f1-0003-000000000017",
-              "Color"
-            ],
-            "to": [
-              "00000000-0000-05f1-0003-000000000018",
-              "Input"
-            ]
-          },
-          {
-            "from": [
-              "00000000-0000-05f1-0003-000000000018",
-              "Result"
-            ],
-            "to": [
-              "00000000-0000-05f1-0003-000000000019",
               "A"
             ]
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-00000000001a",
+              "00000000-0000-05f1-0003-000000000018",
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000019",
+              "00000000-0000-05f1-0003-000000000017",
               "B"
             ]
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-000000000019",
+              "00000000-0000-05f1-0003-000000000017",
               "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000019",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-00000000001a",
+              "Color"
             ],
             "to": [
               "00000000-0000-05f1-0003-00000000001b",
@@ -618,8 +646,8 @@
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-000000000002",
-              "Size"
+              "00000000-0000-05f1-0003-00000000001c",
+              "Result"
             ],
             "to": [
               "00000000-0000-05f1-0003-00000000001e",
@@ -648,12 +676,32 @@
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-00000000001c",
-              "Result"
+              "00000000-0000-05f1-0003-000000000002",
+              "Size"
             ],
             "to": [
               "00000000-0000-05f1-0003-000000000021",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-000000000021",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000022",
               "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-000000000023",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000022",
+              "B"
             ]
           },
           {
@@ -662,7 +710,17 @@
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000021",
+              "00000000-0000-05f1-0003-000000000024",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-000000000022",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000024",
               "B"
             ]
           },
@@ -672,53 +730,53 @@
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000022",
+              "00000000-0000-05f1-0003-000000000025",
               "A"
             ]
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-000000000016",
+              "00000000-0000-05f1-0003-000000000019",
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000022",
+              "00000000-0000-05f1-0003-000000000025",
               "B"
             ]
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-000000000022",
+              "00000000-0000-05f1-0003-000000000025",
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000023",
+              "00000000-0000-05f1-0003-000000000026",
               "A"
-            ]
-          },
-          {
-            "from": [
-              "00000000-0000-05f1-0003-000000000021",
-              "Result"
-            ],
-            "to": [
-              "00000000-0000-05f1-0003-000000000023",
-              "B"
             ]
           },
           {
             "from": [
               "00000000-0000-05f1-0003-000000000024",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0003-000000000026",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0003-000000000027",
               "Color"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000025",
+              "00000000-0000-05f1-0003-000000000028",
               "Input"
             ]
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-000000000026",
+              "00000000-0000-05f1-0003-000000000029",
               "Result"
             ],
             "to": [
@@ -728,21 +786,21 @@
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-000000000023",
+              "00000000-0000-05f1-0003-000000000026",
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000026",
+              "00000000-0000-05f1-0003-000000000029",
               "EmissiveColor"
             ]
           },
           {
             "from": [
-              "00000000-0000-05f1-0003-000000000025",
+              "00000000-0000-05f1-0003-000000000028",
               "Result"
             ],
             "to": [
-              "00000000-0000-05f1-0003-000000000026",
+              "00000000-0000-05f1-0003-000000000029",
               "Opacity"
             ]
           }

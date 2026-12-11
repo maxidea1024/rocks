@@ -3,14 +3,16 @@
 #include <Base/Types.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <Renderer/GBufferEncoding.h>
 
 // 반투명 pass scene 공급(MATERIAL_SUPPLY_SCENE)의 CPU 기준이다(Docs/Design/Renderer 28.7절 RS5f —
 // UE AddCopySceneColorPass 부호화, DecodeSceneColorAndAlpharForMaterialNode,
 // ScreenPositionScaleBias· BufferBilinearUVMinMax,
 // ScreenAlignedPosition·CalcScreenUVFromOffsetFraction·ViewportUVToBufferUV·
-// ClampSceneTextureUV·SvPositionToBufferUV, CalcSceneDepth의 point texel, SceneTextureLookup의
-// RS5f1 값). 셰이더 SceneColorCopy.rsf·MaterialPassSceneSupply.rsh와 같은 식이라 self-test·단위
+// ClampSceneTextureUV·SvPositionToBufferUV, CalcSceneDepth의 point texel, SceneTextureLookup —
+// GBuffer id는 28.7.1절 RS5f2a의 DecodeGBufferData 갈래). 셰이더 SceneColorCopy.rsf·MaterialPassSceneSupply.rsh와 같은 식이라 self-test·단위
 // 시험이 GPU 결과를 이것과 대조한다. 상수는 Shared/SceneSupplyLayout.h다.
 //
 // 사용 예(픽셀 하나 — view 1280×720이 버퍼 1600×900의 (64, 32)에 있다):
@@ -69,11 +71,55 @@ ROCKS_RENDERER_API Vec2d SceneSvPositionToBufferUv(const Vec2d& svPosition,
 // SF_Point).
 ROCKS_RENDERER_API IntVec2 ScenePointTexel(const Vec2d& bufferUv, IntVec2 size) noexcept;
 
-// SceneTextureLookup의 RS5f1 값이다: SceneDepth id는 sceneDepth 복제, CustomDepth id는 customDepth
-// (custom depth가 없으면 먼 깊이 — ConvertFromDeviceZ(0)) 복제, SeparateTranslucency id와
-// AmbientOcclusion id(화면 AO가 없는 UE 흰 텍스처 — 실제 AO는 RS5f2)는 1, 나머지는 0이다(GBuffer는
-// RS5f2).
-ROCKS_RENDERER_API Vec4d SceneTextureLookupValue(uint32 sceneTextureId, double sceneDepth,
-                                                 double customDepth) noexcept;
+// GBuffer A–D의 point 표본 값이다(GPU Load가 내는 float — A는 RGB10A2 ÷ 1023·alpha ÷ 3, B·D는
+// ÷ 255, C는 sRGB 해독한 선형 rgb와 alpha ÷ 255). GBuffer가 없는 자리(Forward+ view·D가 없는 프레임의
+// 1×1 검정, Deferred 배경의 clear 값)는 0이다.
+struct SceneGBufferSample {
+    Vec4d a = Vec4d(0.0, 0.0, 0.0, 0.0);
+    Vec4d b = Vec4d(0.0, 0.0, 0.0, 0.0);
+    Vec4d c = Vec4d(0.0, 0.0, 0.0, 0.0);
+    Vec4d d = Vec4d(0.0, 0.0, 0.0, 0.0);
+};
+
+// SceneTextureLookup이 읽는 그 texel의 scene 값이다.
+struct SceneTextureLookupInputs {
+    // 장면 view 깊이(cm — ConvertFromDeviceZ)다.
+    double sceneDepth = 0.0;
+    // custom depth(없으면 먼 깊이 ConvertFromDeviceZ(0))다.
+    double customDepth = 0.0;
+    // 화면 AO의 r이다(AO가 없는 view는 1 — UE 흰 텍스처).
+    double ambientOcclusion = 1.0;
+    // GBuffer 표본이다(Forward+ view는 0 — 검정 해독, 28.7.1절).
+    SceneGBufferSample gbuffer;
+};
+
+// 렌더 타깃 byte 셋을 GPU Load 값으로 바꾼다(self-test가 GBuffer readback에서 부른다).
+// 예: texels.b = {255, 128, 64, 1} → b = (1, 128/255, 64/255, 1/255).
+ROCKS_RENDERER_API SceneGBufferSample SceneGBufferSampleOf(const GBufferTexels& texels) noexcept;
+
+// UE GetShadingModelColor다(번호 0–12의 표, 그 밖은 흰색). 예: DefaultLit(1) → (0.1, 1, 0.1).
+ROCKS_RENDERER_API Vec3d SceneShadingModelColor(uint32 shadingModel) noexcept;
+
+// id가 GBuffer를 읽는가다(UE GetGBufferMask — Shared/SceneSupplyLayout.h SceneTextureGBufferMask).
+ROCKS_RENDERER_API bool SceneTextureIdReadsGBuffer(uint32 sceneTextureId) noexcept;
+
+// 머티리얼 traits의 scene texture id 집합(usedSceneTextures — id마다 1 << id)에 GBuffer id가 있는가다.
+// 렌더러가 Forward+ view의 GBuffer 읽기 Warning에 쓴다(28.7.1절). 예: 1 << 8(WorldNormal) → 참,
+// 1 << 1(SceneDepth) → 거짓.
+ROCKS_RENDERER_API bool SceneTexturesReadGBuffer(uint32 usedSceneTextures) noexcept;
+
+// GBuffer id의 값이다(UE DecodeGBufferData(bGetNormalizedNormal 거짓)와 SceneTextureLookup 비-Substrate
+// 갈래 — 28.7.1절): 법선은 A.rgb × 2 − 1(정규화 안 함), GBufferAO = C.a, customData는 D 모델만,
+// Eye는 metallic 0, specularColor = lerp(0.08 × specular, baseColor, metallic), diffuseColor =
+// baseColor × (1 − metallic)이다. 스칼라 id는 네 채널 복제다. GBuffer id가 아니면 0이다. 0 표본(검정)은
+// UE 대체 값이 된다: WorldNormal (−1, −1, −1, 0), ShadingModelColor (0.1, 0.1, 0.2, 1), 나머지 0.
+ROCKS_RENDERER_API Vec4d SceneGBufferLookupValue(uint32 sceneTextureId,
+                                                 const SceneGBufferSample& sample) noexcept;
+
+// SceneTextureLookup 값이다: SceneDepth·CustomDepth·AmbientOcclusion id는 그 값 복제,
+// SeparateTranslucency id는 1(UE "todo" 값), GBuffer id는 SceneGBufferLookupValue(inputs.gbuffer),
+// CustomStencil·나머지는 0이다.
+ROCKS_RENDERER_API Vec4d SceneTextureLookupValue(uint32 sceneTextureId,
+                                                 const SceneTextureLookupInputs& inputs) noexcept;
 
 } // namespace rocks::render

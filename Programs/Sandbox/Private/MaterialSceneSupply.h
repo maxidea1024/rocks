@@ -11,22 +11,32 @@
 // - M_SceneColorTint: offset으로 cube 가장자리를 읽는다.
 // - M_SceneSupplyProbe: SceneTexture(SceneDepth·AmbientOcclusion·CustomDepth·SeparateTranslucency·
 //   Size)와 ViewportUV SceneDepth를 깊이 창으로 낸다(공급 함수 실행).
-// - M_SceneSupplyVertexProbe: 정점 문맥 SceneTexture(SceneDepth)를 VertexInterpolator로
-// 넘긴다(반대쪽
-//   view만 보이고, 그 view는 정점 Scene만이라 색 복사 없이 검정 복사를 묶는다).
+// - M_SceneSupplyVertexProbe: 정점 문맥 SceneTexture(SceneDepth)를 VertexInterpolator로 넘긴다(반대쪽
+//   view만 보이고, 그 view는 정점 Scene만이라 색 복사 없이 검정 복사를 묶는다). 반대쪽 벽은 두 축으로
+//   기울어 네 정점이 서로 다른 깊이를 읽는다(28.7.1절 RS5f2a).
+// - GBuffer probe 여섯(28.7.1절 RS5f2a): +Y를 보는 옆 view 셋 앞에서 GBuffer id·화면 AO를 낸다(식은
+//   MaterialSceneSupplyGBuffer.h).
 // 색 복사 readback(rgb·a) = 판 없는 프레임 장면 색의 CPU 부호화(byte ±1), 투명 결과 = readback으로
-// 낸 CPU 머티리얼 식이다. 틀린 조회 판(±1 texel·y 뒤집기·viewRectMin 누락·offset 부호·preExposure
-// 누락)이 결과를 허용 오차보다 크게 바꾸는 픽셀이 판마다 ≥ 64여야 한다(비공허).
+// 낸 CPU 머티리얼 식이다. 틀린 조회 판(±1 texel·y 뒤집기·viewRectMin 누락·clamp 누락·offset 부호·
+// preExposure 누락)이 결과를 허용 오차보다 크게 바꾸는 픽셀이 판마다 ≥ 64여야 한다(비공허).
 namespace sandbox {
 
 // 장면 S view 순서다: Forward+·Deferred 원점 사각형, Forward+·Deferred 원점이 아닌 사각형, 반대쪽을
-// 보는 Forward+(정점 probe만 보인다 — 복사본이 없어야 한다)다. 모두 읽어 대조한다.
+// 보는 Forward+(정점 probe만 보인다 — 복사본이 없어야 한다), +Y를 보는 옆 view 셋(GBuffer probe —
+// Forward+ 원점·Deferred 원점은 화면 AO 켬, Deferred 원점이 아닌 사각형은 AO 끔)이다. 모두 읽어
+// 대조한다.
 inline constexpr rocks::uint32 SceneSupplyForwardView = 0;
 inline constexpr rocks::uint32 SceneSupplyDeferredView = 1;
 inline constexpr rocks::uint32 SceneSupplyOffsetForwardView = 2;
 inline constexpr rocks::uint32 SceneSupplyOffsetDeferredView = 3;
 inline constexpr rocks::uint32 SceneSupplyAwayView = 4;
-inline constexpr rocks::uint32 SceneSupplyViewCount = 5;
+inline constexpr rocks::uint32 SceneSupplySideForwardView = 5;
+inline constexpr rocks::uint32 SceneSupplySideDeferredView = 6;
+inline constexpr rocks::uint32 SceneSupplySideOffsetDeferredView = 7;
+inline constexpr rocks::uint32 SceneSupplyViewCount = 8;
+// 앞의 다섯(+X·−X를 보는 view)이 반투명 공급 plane 넷을 대조하고 나머지 옆 view가 GBuffer probe를
+// 대조한다.
+inline constexpr rocks::uint32 SceneSupplyMainViewCount = 5;
 
 // 픽셀의 plane 표지다(픽셀 중심 광선 — 가장 가까운 투명 plane, 윤곽은 이웃과 표지가 다른 픽셀).
 inline constexpr rocks::uint8 SceneSupplyNoPlane = 0;
@@ -34,6 +44,14 @@ inline constexpr rocks::uint8 SceneSupplyDepthFadePlane = 1;
 inline constexpr rocks::uint8 SceneSupplyColorTintPlane = 2;
 inline constexpr rocks::uint8 SceneSupplyProbePlane = 3;
 inline constexpr rocks::uint8 SceneSupplyVertexProbePlane = 4;
+// GBuffer probe 여섯이다(M_SceneSupplyGBufferNormal·Surface·Color·Misc·Derived·Custom 순).
+inline constexpr rocks::uint8 SceneSupplyGBufferNormalPlane = 5;
+inline constexpr rocks::uint8 SceneSupplyGBufferSurfacePlane = 6;
+inline constexpr rocks::uint8 SceneSupplyGBufferColorPlane = 7;
+inline constexpr rocks::uint8 SceneSupplyGBufferMiscPlane = 8;
+inline constexpr rocks::uint8 SceneSupplyGBufferDerivedPlane = 9;
+inline constexpr rocks::uint8 SceneSupplyGBufferCustomPlane = 10;
+inline constexpr rocks::uint8 SceneSupplyPlaneMarkCount = 11;
 inline constexpr rocks::uint8 SceneSupplySilhouette = 0xFF;
 
 // 머티리얼 원본 값이다(TestContent Sources/Materials의 M_SceneDepthFade·M_SceneColorTint·
@@ -45,11 +63,14 @@ inline constexpr float SceneSupplyTint[3] = {0.8f, 1.0f, 0.6f};
 // probe R = saturate((깊이 × AO − 하한) ÷ 폭)이다.
 inline constexpr double SceneSupplyProbeDepthLow = 400.0;
 inline constexpr double SceneSupplyProbeDepthWidth = 150.0;
-// probe G = saturate((깊이(A) + 깊이(B) − 하한) ÷ 폭)이다. A·B는 viewport uv(texel 가운데)다.
-inline constexpr double SceneSupplyProbePairLow = 800.0;
+// probe G = saturate((깊이(A) + 깊이(B) + 깊이(C) − 하한) ÷ 폭)이다. A·B는 viewport uv(texel
+// 가운데)다. C는 view 사각형 밖이라 BufferBilinearUVMinMax로 잘려 사각형 왼쪽 아래 모서리 texel 가운데를
+// 읽는다(28.7.1절 RS5f2a — 그 texel은 모서리 plane이 덮는다).
+inline constexpr double SceneSupplyProbePairLow = 1000.0;
 inline constexpr double SceneSupplyProbePairWidth = 300.0;
 inline constexpr double SceneSupplyProbeViewportA[2] = {158.5 / 256.0, 104.5 / 256.0};
 inline constexpr double SceneSupplyProbeViewportB[2] = {181.5 / 256.0, 120.5 / 256.0};
+inline constexpr double SceneSupplyProbeViewportC[2] = {-0.25, 1.25};
 // probe B = saturate(CustomDepth × 배율) × 가중 + view 폭 × 크기 배율이다.
 inline constexpr double SceneSupplyProbeCustomDepthScale = 1.0e-6;
 inline constexpr double SceneSupplyProbeCustomDepthWeight = 0.25;
@@ -66,7 +87,9 @@ inline constexpr float SceneSupplyPreExposure = 0.5f;
 struct SceneSupplyViewReadback {
     explicit SceneSupplyViewReadback(rocks::Allocator& allocator) noexcept
         : baseline(allocator), result(allocator), copy(allocator), depth(allocator),
-          planes(allocator), pixelDepth(allocator) {
+          gbufferA(allocator), gbufferB(allocator), gbufferC(allocator), gbufferD(allocator),
+          ambientOcclusion(allocator), planes(allocator), pixelDepth(allocator),
+          vertexProbeWeights(allocator) {
     }
 
     bool present = false;
@@ -86,6 +109,15 @@ struct SceneSupplyViewReadback {
     rocks::Array<rocks::uint8> result;
     rocks::Array<rocks::uint8> copy;
     rocks::Array<rocks::uint8> depth;
+    // Deferred view의 GBuffer A(RGB10A2Unorm)·B(RGBA8Unorm)·C(RGBA8UnormSrgb)·D(RGBA8Unorm — 그
+    // 프레임에 D가 없으면 비어 있다)다. Forward+ view는 모두 비어 있다(검정 1×1을 묶는다).
+    rocks::Array<rocks::uint8> gbufferA;
+    rocks::Array<rocks::uint8> gbufferB;
+    rocks::Array<rocks::uint8> gbufferC;
+    rocks::Array<rocks::uint8> gbufferD;
+    // 화면 AO(RGBA8Unorm — AO를 켠 view만, 아니면 비어 있어 흰 1×1 값 1)다.
+    bool ambientOcclusionOn = false;
+    rocks::Array<rocks::uint8> ambientOcclusion;
     // 픽셀의 plane 표지와 그 plane의 픽셀 view 깊이(cm — PixelDepth)다.
     rocks::Array<rocks::uint8> planes;
     rocks::Array<float> pixelDepth;
@@ -93,6 +125,9 @@ struct SceneSupplyViewReadback {
     // 사각형 안이면 projected).
     bool vertexProbeProjected = false;
     rocks::IntVec2 vertexProbeTexels[SceneSupplyVertexProbeCorners];
+    // 정점 probe 픽셀의 정점 가중(픽셀마다 SceneSupplyVertexProbeCorners개 — 픽셀 중심 광선이 맞은
+    // 삼각형의 무게중심 좌표, 다른 픽셀은 0)이다. plane이 카메라와 평행이라 원근 보정 보간과 같다.
+    rocks::Array<float> vertexProbeWeights;
 };
 
 // 실행 하나(렌더러 표본 수 1 또는 4)의 readback이다.
@@ -100,10 +135,16 @@ struct SceneSupplyReadback {
     explicit SceneSupplyReadback(rocks::Allocator& allocator) noexcept
         : views{SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator),
                 SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator),
-                SceneSupplyViewReadback(allocator)} {
+                SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator),
+                SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator)} {
     }
 
     rocks::uint32 requestedSamples = 1;
+    // 실행 동안의 Forward+ GBuffer 읽기 Warning 수다(28.7.1절 — 옆 Forward+ view가 GBuffer probe를
+    // 그리므로 정확히 1).
+    rocks::uint32 forwardGBufferWarnings = 0;
+    // 로그를 모았는가다(LogSystem 시작 실패면 거짓).
+    bool warningsCaptured = false;
     // 장치가 받는 표본 수다(SelectMsaaSampleCount — Forward+ view가 이 수와 달라야 할 이유가 없다).
     rocks::uint32 deviceSamples = 1;
     SceneSupplyViewReadback views[SceneSupplyViewCount];

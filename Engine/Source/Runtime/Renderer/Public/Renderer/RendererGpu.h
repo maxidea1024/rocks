@@ -980,6 +980,9 @@ private:
     // OpenGL backend에서 투명 pass가 깊이 attachment와 같은 텍스처를 표본함을 알렸는가(28.7절 RS5f
     // — GLES feedback, RS-T23 전 Warning 한 번)다.
     bool translucentDepthFeedbackReported_ = false;
+    // Forward+ view에서 GBuffer scene texture를 읽는 투명 머티리얼을 알렸는가(28.7.1절 RS5f2a —
+    // 검정 해독 값, Warning 한 번)다.
+    bool forwardGBufferReadsReported_ = false;
     // 쓰이지 않는 렌더 경로를 고른 view를 알렸는가(경로별 한 번 — 25.4절)다.
     bool renderPathMissingReported_[2] = {};
     // Deferred view인데 장치가 SceneColor를 블렌드하지 못함을 알렸는가(한 번)다.
