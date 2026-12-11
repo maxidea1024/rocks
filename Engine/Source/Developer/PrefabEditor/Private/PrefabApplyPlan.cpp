@@ -644,6 +644,53 @@ PrefabOverrideIssue SkippedIssue(const PrefabApplyPlan& plan, PrefabOverrideEntr
     return issue;
 }
 
+// 주소마다 그 층 머리인 추가 중첩 G의 추가 항목 위치를 out에 둔다(없으면 set.added.Size() —
+// 16.29.11절 닫힘 보강: G 층 노드는 G가 있어야 있다). 원형 주소는 경로 머리, 추가 주소는 부모의
+// 것(부모가 늘 앞), 최상위 추가 노드는 없음이다. 오류: 할당 실패.
+Result<void> BuildNestedPull(const PrefabOverrideSet& set, Array<usize>& out) noexcept {
+    if (!out.TryResize(set.addresses.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const uint32 archetypeNodes = set.archetypeNodes;
+    const auto nestedOfHead = [&](const Guid& head) noexcept -> usize {
+        for (usize index = 0; index < set.added.Size(); ++index) {
+            const PrefabAddedNode& node = set.added[index];
+            if (node.kind == PrefabAddedNodeKind::NestedInstance && node.parent == 0 &&
+                set.addresses[archetypeNodes + index].node == head) {
+                return index;
+            }
+        }
+
+        return set.added.Size();
+    };
+    for (usize index = 0; index < set.addresses.Size(); ++index) {
+        if (index < archetypeNodes) {
+            const Array<Guid>& path = set.addresses[index].instancePath;
+            out[index] = path.IsEmpty() ? set.added.Size() : nestedOfHead(path[0]);
+        } else {
+            const uint32 parent = set.added[index - archetypeNodes].parent;
+            out[index] = parent == 0 || parent > index ? set.added.Size() : out[parent - 1];
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// plan 분류 표 길이가 집합과 같은지다(아니면 Error 로그).
+bool SelectionTablesMatch(const PrefabApplyPlan& plan) noexcept {
+    const PrefabOverrideSet& set = plan.set;
+    if (plan.values.Size() != set.values.Size() || plan.keys.Size() != set.keys.Size() ||
+        plan.added.Size() != set.added.Size() || plan.removed.Size() != set.removed.Size() ||
+        plan.paths.Size() != set.addresses.Size()) {
+        Log::Error(LogPrefabApplyPlan,
+                   "Prefab apply selection got a plan whose class tables do not match its set");
+        return false;
+    }
+
+    return true;
+}
+
 // 길이 count인 항등 출처 표를 out에 둔다.
 Result<void> FillIdentityOrigins(Array<uint32>& out, usize count) noexcept {
     if (!out.TryResize(count)) {
@@ -901,11 +948,7 @@ Result<void> ClosePrefabApplySelection(const PrefabApplyPlan& plan,
                                        Array<PrefabOverrideIssue>* issues) noexcept {
     closed.Clear();
     const PrefabOverrideSet& set = plan.set;
-    if (plan.values.Size() != set.values.Size() || plan.keys.Size() != set.keys.Size() ||
-        plan.added.Size() != set.added.Size() || plan.removed.Size() != set.removed.Size() ||
-        plan.paths.Size() != set.addresses.Size()) {
-        Log::Error(LogPrefabApplyPlan,
-                   "Prefab apply selection got a plan whose class tables do not match its set");
+    if (!SelectionTablesMatch(plan)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -1005,34 +1048,10 @@ Result<void> ClosePrefabApplySelection(const PrefabApplyPlan& plan,
                                         : set.added.Size();
     };
 
-    // 주소마다 그 층 머리인 추가 중첩 G의 추가 항목 위치다(없으면 set.added.Size() — 16.29.11절
-    // 닫힘 보강: G 층 노드는 G가 있어야 있다). 원형 주소는 경로 머리, 추가 주소는 부모의 것(부모가
-    // 늘 앞), 최상위 추가 노드는 없음이다.
+    // 주소마다 그 층 머리인 추가 중첩 G의 추가 항목 위치다.
     Array<usize> nestedPull(allocator);
-    if (!nestedPull.TryResize(set.addresses.Size())) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    const auto nestedOfHead = [&](const Guid& head) noexcept -> usize {
-        for (usize index = 0; index < set.added.Size(); ++index) {
-            const PrefabAddedNode& node = set.added[index];
-            if (node.kind == PrefabAddedNodeKind::NestedInstance && node.parent == 0 &&
-                set.addresses[archetypeNodes + index].node == head) {
-                return index;
-            }
-        }
-
-        return set.added.Size();
-    };
-    for (usize index = 0; index < set.addresses.Size(); ++index) {
-        if (index < archetypeNodes) {
-            const Array<Guid>& path = set.addresses[index].instancePath;
-            nestedPull[index] = path.IsEmpty() ? set.added.Size() : nestedOfHead(path[0]);
-        } else {
-            const uint32 parent = set.added[index - archetypeNodes].parent;
-            nestedPull[index] =
-                parent == 0 || parent > index ? set.added.Size() : nestedPull[parent - 1];
-        }
+    if (auto built = BuildNestedPull(set, nestedPull); !built) {
+        return built;
     }
 
     for (bool changed = true; changed;) {
@@ -1164,6 +1183,195 @@ Result<void> ClosePrefabApplySelection(const PrefabApplyPlan& plan,
                     return pushed;
                 }
             }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ClosePrefabVariantSelection(const PrefabApplyPlan& plan,
+                                         Array<PrefabOverrideEntryRef>& moved,
+                                         Array<PrefabOverrideIssue>* issues) noexcept {
+    moved.Clear();
+    const PrefabOverrideSet& set = plan.set;
+    if (!SelectionTablesMatch(plan)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 남는 표다(비올림 항목에서 시작 — 16.30.1절 D2).
+    Allocator& allocator = moved.GetAllocator();
+    SelectionMarks stay(allocator);
+    if (!stay.values.TryResize(set.values.Size()) || !stay.keys.TryResize(set.keys.Size()) ||
+        !stay.added.TryResize(set.added.Size()) || !stay.removed.TryResize(set.removed.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const auto table = [&stay](PrefabOverrideEntryKind kind) noexcept -> Array<uint8>& {
+        switch (kind) {
+        case PrefabOverrideEntryKind::Value:
+            return stay.values;
+        case PrefabOverrideEntryKind::Key:
+            return stay.keys;
+        case PrefabOverrideEntryKind::Added:
+            return stay.added;
+        case PrefabOverrideEntryKind::Removed:
+        case PrefabOverrideEntryKind::CrossReference:
+            break;
+        }
+
+        return stay.removed;
+    };
+
+    const PrefabOverrideEntryKind kinds[] = {
+        PrefabOverrideEntryKind::Value, PrefabOverrideEntryKind::Key,
+        PrefabOverrideEntryKind::Added, PrefabOverrideEntryKind::Removed};
+    for (const PrefabOverrideEntryKind kind : kinds) {
+        Array<uint8>& marked = table(kind);
+        for (usize entry = 0; entry < marked.Size(); ++entry) {
+            const PrefabOverrideEntryRef ref{kind, static_cast<uint32>(entry)};
+            marked[entry] = EntryClass(plan, ref) != PrefabApplyClass::Applicable ? 1 : 0;
+        }
+    }
+
+    Array<usize> nestedPull(allocator);
+    if (auto built = BuildNestedPull(set, nestedPull); !built) {
+        return built;
+    }
+
+    const uint32 archetypeNodes = set.archetypeNodes;
+    const auto addedOf = [&](uint32 address) noexcept -> usize {
+        return address > archetypeNodes ? static_cast<usize>(address - archetypeNodes - 1)
+                                        : set.added.Size();
+    };
+
+    // 고정점까지 넓힌다: 닫힘이 남는 항목을 끄는 항목도 남는다(끌기 관계를 거꾸로 따른다).
+    for (bool changed = true; changed;) {
+        changed = false;
+        const auto include = [&](Array<uint8>& marked, usize entry) noexcept {
+            if (entry < marked.Size() && marked[entry] == 0) {
+                marked[entry] = 1;
+                changed = true;
+            }
+        };
+
+        // 추가 중첩 G가 남으면 G 층 항목도 남는다(G 층 항목은 G를 끈다).
+        const auto heldByNested = [&](uint32 address) noexcept {
+            if (address == 0 || address > nestedPull.Size()) {
+                return false;
+            }
+
+            const usize nested = nestedPull[address - 1];
+            return nested < set.added.Size() && stay.added[nested] != 0;
+        };
+        for (usize index = 0; index < set.values.Size(); ++index) {
+            if (heldByNested(set.values[index].address)) {
+                include(stay.values, index);
+            }
+        }
+
+        for (usize index = 0; index < set.keys.Size(); ++index) {
+            if (heldByNested(set.keys[index].address)) {
+                include(stay.keys, index);
+            }
+        }
+
+        for (usize index = 0; index < set.added.Size(); ++index) {
+            if (heldByNested(static_cast<uint32>(archetypeNodes + index + 1))) {
+                include(stay.added, index);
+            }
+        }
+
+        for (usize index = 0; index < set.removed.Size(); ++index) {
+            if (heldByNested(set.removed[index])) {
+                include(stay.removed, index);
+            }
+        }
+
+        // 추가 조상·자손은 함께 간다(양방향).
+        for (usize index = set.added.Size(); index-- > 0;) {
+            const usize parent = addedOf(set.added[index].parent);
+            if (parent < set.added.Size() && stay.added[index] != 0) {
+                include(stay.added, parent);
+            }
+        }
+
+        for (usize index = 0; index < set.added.Size(); ++index) {
+            const usize parent = addedOf(set.added[index].parent);
+            if (parent < set.added.Size() && stay.added[parent] != 0) {
+                include(stay.added, index);
+            }
+        }
+
+        // 값·key 항목과 그 주소의 추가 항목은 함께 간다(양방향).
+        for (usize index = 0; index < set.values.Size(); ++index) {
+            const usize added = addedOf(set.values[index].address);
+            if (added < set.added.Size()) {
+                if (stay.values[index] != 0) {
+                    include(stay.added, added);
+                } else if (stay.added[added] != 0) {
+                    include(stay.values, index);
+                }
+            }
+        }
+
+        for (usize index = 0; index < set.keys.Size(); ++index) {
+            const usize added = addedOf(set.keys[index].address);
+            if (added < set.added.Size()) {
+                if (stay.keys[index] != 0) {
+                    include(stay.added, added);
+                } else if (stay.added[added] != 0) {
+                    include(stay.keys, index);
+                }
+            }
+        }
+
+        // 참조: 남는 추가 항목을 가리키는 항목도 남는다.
+        for (const PrefabApplyLink& link : plan.links) {
+            if (link.added < stay.added.Size() && stay.added[link.added] != 0) {
+                include(table(link.from.kind), link.from.entry);
+            }
+        }
+    }
+
+    // 닫힘이 붙잡은 올림 항목을 알리고, 나머지를 옮길 목록에 담는다.
+    for (const PrefabOverrideEntryKind kind : kinds) {
+        const Array<uint8>& marked = table(kind);
+        for (usize entry = 0; entry < marked.Size(); ++entry) {
+            const PrefabOverrideEntryRef ref{kind, static_cast<uint32>(entry)};
+            if (marked[entry] == 0) {
+                if (auto pushed = moved.TryPushBack(ref); !pushed) {
+                    moved.Clear();
+                    return pushed;
+                }
+
+                continue;
+            }
+
+            if (issues != nullptr && EntryClass(plan, ref) == PrefabApplyClass::Applicable) {
+                if (auto pushed = issues->TryPushBack(SkippedIssue(plan, ref)); !pushed) {
+                    moved.Clear();
+                    return pushed;
+                }
+            }
+        }
+    }
+
+    // 계약 검사(16.30.6절 R3): 옮길 목록은 Apply 닫힘에 닫혀 있어야 한다(두 끌기 관계가 갈리면
+    // 크게 알린다). 빈 목록은 Apply 닫힘이 "Applicable 전부"로 보므로 넘기지 않는다.
+    if (!moved.IsEmpty()) {
+        Array<PrefabOverrideEntryRef> closed(allocator);
+        auto closedOk = ClosePrefabApplySelection(plan, moved.View(), closed, nullptr);
+        bool same = closedOk && closed.Size() == moved.Size();
+        for (usize index = 0; same && index < moved.Size(); ++index) {
+            same = !(closed[index] < moved[index]) && !(moved[index] < closed[index]);
+        }
+
+        if (!same) {
+            Log::Error(LogPrefabApplyPlan,
+                       "Prefab variant selection is not closed under the apply selection rules; "
+                       "the two closures disagree");
+            moved.Clear();
+            return Result<void>::Failure(closedOk ? ErrorCode::InvalidArgument : closedOk.Error());
         }
     }
 
