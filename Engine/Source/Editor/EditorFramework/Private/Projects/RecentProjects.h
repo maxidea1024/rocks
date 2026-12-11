@@ -92,6 +92,10 @@ public:
     // 저장할 수 있는 경로인가(비지 않은 절대 경로, NUL 없음).
     static bool IsStorablePath(StringView path) noexcept;
 
+    // 기술자 경로의 프로젝트 이름(마지막 칸에서 `.rocksproject`를 뺀 것 — path를 빌린다)이다. 예:
+    // "D:/Games/Scene/Scene.rocksproject" → "Scene".
+    static StringView NameOf(StringView path) noexcept;
+
 private:
     Result<void> Parse(StringView text, RecentProjectsLoadState& state) noexcept;
 

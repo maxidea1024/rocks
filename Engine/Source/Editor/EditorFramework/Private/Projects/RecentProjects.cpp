@@ -9,6 +9,7 @@
 #include <Core/Text/Path.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/File.h>
+#include <Projects/ProjectLocation.h>
 
 namespace rocks::editor {
 
@@ -93,6 +94,19 @@ bool RecentProjects::IsStorablePath(StringView path) noexcept {
     default:
         return false;
     }
+}
+
+StringView RecentProjects::NameOf(StringView path) noexcept {
+    const usize slash =
+        path.Find("/", StringComparison::CaseSensitive, StringSearchDirection::FromEnd);
+    StringView name = slash == StringView::NotFound
+                          ? path
+                          : path.SliceBytes(slash + 1, path.ByteCount() - slash - 1);
+    if (name.EndsWith(ProjectDescriptorExtension, StringComparison::CaseSensitive)) {
+        name = name.SliceBytes(0, name.ByteCount() - ProjectDescriptorExtension.ByteCount());
+    }
+
+    return name;
 }
 
 usize RecentProjects::Find(StringView path) const noexcept {

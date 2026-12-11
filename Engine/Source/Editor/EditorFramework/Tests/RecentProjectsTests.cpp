@@ -335,4 +335,13 @@ TEST(RecentProjects_UnreadableFileIsNotSavedOver) {
     CHECK(bytes.Size() == big.ByteCount());
 }
 
+TEST(RecentProjects_NameOfTakesTheDescriptorName) {
+    CHECK(RecentProjects::NameOf("D:/Games/Scene/Scene.rocksproject") == "Scene");
+    CHECK(RecentProjects::NameOf("/games/Water/Water.rocksproject") == "Water");
+    CHECK(RecentProjects::NameOf("Scene.rocksproject") == "Scene");
+    // 확장자가 다르면(대소문자 포함) 그대로다.
+    CHECK(RecentProjects::NameOf("D:/Games/Scene/Scene.ROCKSPROJECT") == "Scene.ROCKSPROJECT");
+    CHECK(RecentProjects::NameOf("D:/Games/Scene/") == "");
+}
+
 } // namespace recent_projects_tests_file

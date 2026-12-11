@@ -1,5 +1,6 @@
 #include "EditorFrameworkModule.h"
 
+#include "Projects/ProjectsView.h"
 #include "Projects/RecentProjects.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ShellAssets.h"
@@ -14,6 +15,7 @@
 #include "Shell/ShellMenus.h"
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectSwitch.h"
+#include "Shell/ShellProjectsPanel.h"
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestProject.h"
 
@@ -429,7 +431,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         rebuildWindow = Move(made.Value());
     }
 
-    ShellMenus shellMenus(menus, panels, layout, levels, fileNotices);
+    ShellMenus shellMenus(menus, panels, layout, levels, fileNotices, recent, projectSwitch);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
@@ -635,6 +637,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // Projects 패널이다(30.4절 8 ST7c3 — 기본 배치에 열지 않는다, Window 메뉴에 든다).
+    if (auto registered = RegisterShellProjects(panels, recent, projectSwitch); !registered) {
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 기능 모듈의 확장 패널을 올리고 기본 배치 자리에 연다(셸 패널 뒤 — 22.4절 3). 등록부보다
     // 먼저 끊는다.
     extensions.Attach(panels);
@@ -660,7 +667,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
-                                elementTree, scratchProject, shaper.Value());
+                                elementTree, recent, projectSwitch, scratchProject, shaper.Value());
     }
 
     if (args.snapshot) {
@@ -677,6 +684,18 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 못한 실행은 넣지 않는다(다시 빌드 뒤 다시 띄운 실행이 넣는다).
     if (recentLoaded && !currentDescriptor.IsEmpty() && !args.projectRebuild.failed) {
         RememberRecentProject(recent, currentDescriptor.View());
+        // 저장 배치가 Projects 패널을 열었으면 새 목록으로 다시 묶는다.
+        if (const SharedPtr<ui::Element> view = panels.Content(ProjectsPanelId)) {
+            ui::StaticElementCast<ProjectsView>(*view).Refresh();
+        }
+    }
+
+    // 엔진 전용 사람 실행은 Projects 패널을 연다(30장 STD126 — 프로젝트를 고르는 자리).
+    if (!headless && projectDirectory.IsEmpty()) {
+        if (auto opened = panels.Open(ProjectsPanelId); !opened) {
+            Log::Warning(LogEditorFramework, "The Projects panel could not be opened ({Error})",
+                         ErrorCodeName(opened.Error()));
+        }
     }
 
     if (auto ran = windows.Run(); !ran) {

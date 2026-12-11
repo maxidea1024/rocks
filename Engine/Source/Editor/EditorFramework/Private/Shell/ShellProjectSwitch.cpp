@@ -10,7 +10,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/Path.h>
+#include <DesktopDialogs/OpenFileDialog.h>
 #include <Localization/Loc.h>
+#include <Localization/TextContext.h>
 #include <Platform/File.h>
 #include <Platform/Path.h>
 #include <PlatformWindow/Window.h>
@@ -31,6 +33,24 @@ constexpr TextLiteral SwitchFailedText =
     Loc("Shell.Projects.SwitchFailed", "Rocks Strata could not be restarted with the project");
 constexpr TextLiteral SwitchOffText =
     Loc("Shell.Projects.SwitchOff", "Rocks Strata cannot restart itself in this run");
+constexpr TextLiteral SwitchDialogFailedText =
+    Loc("Shell.Projects.DialogFailed", "The project file dialog could not be shown");
+constexpr TextLiteral BrowseTitleText = Loc("Shell.Projects.BrowseTitle", "Open Project");
+constexpr TextLiteral BrowseFilterText = Loc("Shell.Projects.BrowseFilter", "Rocks Project");
+
+// 대화상자에 넘길 글을 푼다. 풀지 못하면 원문 패턴이다(원인은 Warning — 조용히 넘기지 않는다).
+Result<void> ResolveSwitchText(const TextLiteral& literal, const TextContextSnapshot& texts,
+                               String& out) noexcept {
+    const Text text(literal);
+    auto shown = ResolveText(text, texts);
+    if (!shown) {
+        Log::Warning(LogEditorFramework, "A project dialog text could not be resolved ({Error})",
+                     ErrorCodeName(shown.Error()));
+        return out.TryAssign(text.SourcePattern());
+    }
+
+    return out.TryAssign(shown.Value().value.View());
+}
 
 } // namespace
 
@@ -108,7 +128,7 @@ void ShellProjectSwitch::SwitchTo(StringView path) noexcept {
                      "Rocks Strata cannot switch to {Path}: it was started without its "
                      "executable path",
                      path);
-        Notify(path, ErrorCode::Unsupported);
+        Notify(SwitchOffText, path);
         return;
     }
 
@@ -124,7 +144,7 @@ void ShellProjectSwitch::SwitchTo(StringView path) noexcept {
         Log::Warning(LogEditorFramework, "The project {Path} cannot be opened: {Reason}", path,
                      status ? StringView("the file does not exist")
                             : StringView(ErrorCodeName(FileErrorCode(status))));
-        Notify(path, ErrorCode::NotFound);
+        Notify(SwitchMissingText, path);
         return;
     }
 
@@ -139,6 +159,57 @@ void ShellProjectSwitch::SwitchTo(StringView path) noexcept {
         ShellLevels::Continuation::CreateLambda([self]() noexcept { self->Launch(); }));
 }
 
+void ShellProjectSwitch::Browse() noexcept {
+    String title(allocator_);
+    String filterName(allocator_);
+    const TextContextSnapshot texts = TextContextSnapshot::Source();
+    Result<void> ready = ResolveSwitchText(BrowseTitleText, texts, title);
+    if (ready) {
+        ready = ResolveSwitchText(BrowseFilterText, texts, filterName);
+    }
+
+    Array<String> files(allocator_);
+    Result<bool> chosen =
+        ready ? Result<bool>::Success(false) : Result<bool>::Failure(ready.Error());
+    if (chosen) {
+        // 필터 확장자는 점 없이 쓴다(FileDialogFilter 규칙).
+        const StringView extensions[] = {
+            ProjectDescriptorExtension.SliceBytes(1, ProjectDescriptorExtension.ByteCount() - 1)};
+        const desktop_dialogs::FileDialogFilter filters[] = {
+            {.name = filterName.View(), .extensions = Span<const StringView>(extensions)}};
+        desktop_dialogs::OpenFileDialogArgs args;
+        if (primary_ != nullptr) {
+            args.parent = primary_->NativeWindow().NativeHandle();
+        }
+
+        args.title = title.View();
+        args.filters = Span<const desktop_dialogs::FileDialogFilter>(filters);
+        chosen = desktop_dialogs::ShowOpenFileDialog(allocator_, args, files);
+    }
+
+    if (!chosen) {
+        Log::Warning(LogEditorFramework, "The project file dialog could not be shown ({Error})",
+                     ErrorCodeName(chosen.Error()));
+        Notify(SwitchDialogFailedText, {});
+        return;
+    }
+
+    if (!chosen.Value() || files.IsEmpty()) {
+        return;
+    }
+
+    // OS 경로 표기('\\')를 기술자 경로 규칙('/')으로 바꾼다.
+    auto path = Path::NormalizeFilename(allocator_, files[0].View());
+    if (!path) {
+        Log::Warning(LogEditorFramework, "The chosen project path '{Path}' is not usable ({Error})",
+                     files[0].View(), ErrorCodeName(path.Error()));
+        Notify(SwitchFailedText, files[0].View());
+        return;
+    }
+
+    SwitchTo(path.Value().View());
+}
+
 void ShellProjectSwitch::Launch() noexcept {
     const StringView path = pending_.View();
     if (path.IsEmpty()) {
@@ -151,14 +222,14 @@ void ShellProjectSwitch::Launch() noexcept {
                    "The arguments for the project {Path} could not be built "
                    "({Error})",
                    path, ErrorCodeName(built.Error()));
-        Notify(path, built.Error());
+        Notify(SwitchFailedText, path);
         pending_.Clear();
         return;
     }
 
     auto launched = RelaunchStrata(allocator_, executablePath_, arguments.View());
     if (!launched) {
-        Notify(path, launched.Error());
+        Notify(SwitchFailedText, path);
         pending_.Clear();
         return;
     }
@@ -177,17 +248,13 @@ void ShellProjectSwitch::Launch() noexcept {
     primary_->NativeWindow().RequestClose();
 }
 
-void ShellProjectSwitch::Notify(StringView path, ErrorCode error) noexcept {
+void ShellProjectSwitch::Notify(const TextLiteral& text, StringView path) noexcept {
     ui::NotificationInfo info(allocator_);
-    if (error == ErrorCode::NotFound) {
-        info.text = Text(SwitchMissingText);
-    } else if (error == ErrorCode::Unsupported) {
-        info.text = Text(SwitchOffText);
-    } else {
-        info.text = Text(SwitchFailedText);
+    info.text = Text(text);
+    if (!path.IsEmpty()) {
+        info.subText = Text::FromValue(path);
     }
 
-    info.subText = Text::FromValue(path);
     info.defaultState = ui::NotificationCompletionState::Fail;
     info.expireDuration = ProjectSwitchFailureExpire;
     (void)notifications_.AddShowLogLink(info);

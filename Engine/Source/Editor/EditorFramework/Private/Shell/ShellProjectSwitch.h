@@ -4,6 +4,7 @@
 #include <Core/Result.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Localization/Text.h>
 
 namespace rocks::ui {
 
@@ -64,6 +65,11 @@ public:
     // 실패는 Error와 알림이고 셸은 그대로다. 물음이 열린 동안 다시 부르면 물음이 무시한다(Info).
     void SwitchTo(StringView path) noexcept;
 
+    // `.rocksproject` 파일 대화상자(부모는 주 창)로 고른 프로젝트로 바꾼다(Projects 패널 Browse...·
+    // File › Open Project... — UE "Open Project"). 취소면 아무것도 하지 않는다. 대화상자 실패는
+    // Warning과 알림이다. 대화상자가 떠 있는 동안 셸 프레임은 돌지 않는다(OS 대화상자 루프).
+    void Browse() noexcept;
+
     // directory(상대면 작업 폴더 기준)와 name으로 절대 기술자 경로 `<폴더>/<이름>.rocksproject`를
     // 짓는다(구분자 '/'). 오류: 빈 인자는 InvalidArgument, 작업 폴더를 얻지 못함(FileErrorCode),
     // 경로 문법 오류(InvalidArgument), 할당 실패.
@@ -73,8 +79,8 @@ public:
 private:
     // 물음 뒤 실제로 띄우고 닫는다.
     void Launch() noexcept;
-    // 실패 알림이다(목록이 없으면 Add가 Warning을 남긴다).
-    void Notify(StringView path, ErrorCode error) noexcept;
+    // 실패 알림이다(path는 아래 줄 — 비면 없음. 목록이 없으면 Add가 Warning을 남긴다).
+    void Notify(const TextLiteral& text, StringView path) noexcept;
 
     Allocator& allocator_;
     ShellLevels& levels_;
