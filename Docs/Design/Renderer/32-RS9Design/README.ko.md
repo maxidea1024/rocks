@@ -14,3 +14,4 @@
 - [32.4 RS9a2 상세 — ClearCoat 아래 법선(프로젝트 셰이더 설정)](32.04-Rs9a2.ko.md)
 - [32.5 리뷰 반영(설계 교차검증, 2026-12-10)](32.05-DesignReview.ko.md)
 - [32.6 RS9b 상세 — SubsurfaceProfile(화면 공간 SSS)·Eye](32.06-Rs9b.ko.md)
+- [32.7 RS9b2c2 상세 — point·spot 투과](32.07-Rs9b2c2.ko.md)

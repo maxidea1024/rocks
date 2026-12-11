@@ -600,6 +600,8 @@ ForwardDirectLightingTerms ForwardSubsurfaceProfileBxDF(ShadingParameters shadin
         const float opticalDepth = (1.0 - encodedOpticalDepth) * SubsurfaceMaxTransmissionProfileDistance;
         const float3 profile = SubsurfaceTransmissionProfile(transmission.row, opticalDepth);
         const float3 refractedV = refract(V, -N, transmission.params.oneOverIor);
+        // UE는 AreaLight.DiffuseL이다. 캡슐 길이 0인 지금은 specularL과 같다(CapsuleLightIntegrate.ush) — 캡슐 광원
+        // 단계에서 ForwardAreaLight에 확산 L을 더할 때 이 자리도 바꾼다.
         const float phase = ApproximateHg(dot(-area.specularL, refractedV), transmission.params.scatteringDistribution);
         terms.transmission = profile * (area.falloff * phase);
     }
