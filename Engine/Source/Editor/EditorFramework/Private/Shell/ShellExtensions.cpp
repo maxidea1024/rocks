@@ -123,7 +123,9 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
 
     const PanelPlacement& placement = entry.extension.placement;
     Result<void> placed = Result<void>::Success();
-    if (!placement.relativeTo.IsEmpty() && panels_->IsOpen(placement.relativeTo)) {
+    if (placement.edge) {
+        placed = panels_->DockAtEdge(panel.id, placement.side, placement.share);
+    } else if (!placement.relativeTo.IsEmpty() && panels_->IsOpen(placement.relativeTo)) {
         placed = panels_->Dock(panel.id, placement.relativeTo, placement.side, placement.share);
     } else {
         if (!placement.relativeTo.IsEmpty()) {

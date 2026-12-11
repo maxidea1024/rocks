@@ -211,6 +211,14 @@ Result<void> PanelRegistry::Dock(StringView id, StringView relativeTo, ui::DockS
     return area_.Dock(id, relativeTo, side, share);
 }
 
+Result<void> PanelRegistry::DockAtEdge(StringView id, ui::DockSide side, float share) noexcept {
+    if (Find(id) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return area_.DockAtEdge(id, side, share);
+}
+
 bool PanelRegistry::IsOpen(StringView id) const noexcept {
     return Find(id) != nullptr && area_.IsOpen(id);
 }

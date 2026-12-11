@@ -115,6 +115,11 @@ public:
     // 분할 도킹 시 새 탭이 차지할 초기 비율이다. 기존 배치를 복원하면 저장된 비율을 쓴다.
     Result<void> Dock(StringView id, StringView relativeTo, DockSide side,
                       float share = 0.5f) noexcept;
+    // 탭을 영역 가장자리(side)에 붙인다 — 지금 트리 전체를 새 분할로 감싸 그 옆에 둔다(편집기 기본
+    // 배치의 오른쪽 기둥처럼 영역 높이·너비 전체, Docs/Design/RocksStrata 20.9절 — UE 맨 위 분할).
+    // 영역이 비었으면 그 탭이 루트다. 오류: 모르는 id NotFound, Center·잘못된 share
+    // InvalidArgument, 탭 생성 중 Busy, 트리 깊이 상한 CapacityExceeded.
+    Result<void> DockAtEdge(StringView id, DockSide side, float share = 0.5f) noexcept;
     // 같은 할당자를 쓰는 창 사이에서 등록·내용·생성기를 함께 옮긴다. 닫힌 탭은 닫힌 채로 옮긴다.
     Result<void> TransferTabTo(StringView id, DockManager& destination, StringView relativeTo = {},
                                DockSide side = DockSide::Center) noexcept;

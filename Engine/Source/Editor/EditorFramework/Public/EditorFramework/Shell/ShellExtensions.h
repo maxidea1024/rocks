@@ -19,6 +19,9 @@ struct PanelPlacement {
     // Center는 relativeTo와 같은 탭 묶음이다.
     ui::DockSide side = ui::DockSide::Center;
     float share = 0.5f;
+    // 참이면 relativeTo 대신 독 영역 가장자리 side에 붙인다(지금 배치 전체 옆 — UE 기본 배치의
+    // 오른쪽 기둥, 20.9절). side는 Center가 아니다.
+    bool edge = false;
 };
 
 // 셸 self-test가 부르는 확장 패널 검사다(Docs/Design/RocksStrata 22.4절 6). content는 그 패널이
