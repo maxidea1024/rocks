@@ -300,10 +300,11 @@ GetResult<T> ReadDynamicScoped(const config::ConfigSnapshot& snapshot, Index ind
 
 // 범위 scope의 값이 before와 after 사이에 바뀌었을 수 있는지다(CVar 14.5절 — 개정 20).
 // `OnSynced`의 번호 목록은 Global 유효값만이라 범위 값을 따르는 쪽(Sparks `on CVars.Changed()`)이
-// 쓴다. scope의 사슬(자기 → 조상)에서 노드가 두 snapshot에 다른 노드 객체이거나 한쪽에만 있으면
-// true다. 범위 표는 바뀌지 않은 노드를 공유하므로 값이 그대로인 범위는 false이고, 같은 값을 다시 쓴
-// 범위는 true일 수 있다(보수적). Global 범위·두 snapshot 모두에 없는 범위는 false다. 어느
-// 스레드에서나 부른다(snapshot은 불변이다).
+// 쓴다. scope의 사슬(자기 → 조상)에서 범위 값이 있는 노드를 차례로 맞춰, 다른 노드 객체이거나
+// 한쪽에만 있으면 true다(값 없는 범위는 읽기에 보태지 않아 건너뛴다 — 값 없는 범위의 생성·파괴는
+// 바뀜이 아니다). 범위 표는 바뀌지 않은 노드를 공유하므로 값이 그대로인 범위는 false이고, 같은 값을
+// 다시 쓴 범위는 true일 수 있다(보수적). Global 범위·두 snapshot 모두에 값 있는 노드가 없는 범위는
+// false다. 어느 스레드에서나 부른다(snapshot은 불변이다).
 //
 // 사용 예:
 //   if (cvar::ScopeValuesDiffer(*previous, *current, world.CVarScope())) { ... 다시 읽는다 ... }
