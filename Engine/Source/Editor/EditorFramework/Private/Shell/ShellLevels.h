@@ -117,6 +117,12 @@ public:
         return mainFrameCommands_.Get();
     }
 
+    // 창 단위 명령 목록의 공유 참조다(주 툴바 — ToolBarBuilder가 목록을 공유 소유한다, 20.11절
+    // STD165). Initialize 전이면 null이다.
+    SharedPtr<const ui::CommandList> MainFrameCommandList() const noexcept {
+        return mainFrameCommands_;
+    }
+
     const ui::CommandList* GenericCommands() const noexcept {
         return genericCommands_.Get();
     }

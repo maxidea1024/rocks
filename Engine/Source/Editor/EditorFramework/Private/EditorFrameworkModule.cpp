@@ -24,6 +24,7 @@
 #include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellSelfTest.h"
 #include "Shell/ShellSelfTestProject.h"
+#include "Shell/ShellToolBar.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
@@ -778,6 +779,20 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 주 툴바다(20.11절 STD164 — 독 영역 위 고정 줄, 등록부 메뉴 Shell.MainToolBar·Settings). 창
+    // 집합보다 나중에 만들어 먼저 부순다(다시 짓기 예약이 주 창 Application을 쓴다).
+    ShellToolBar toolBar(allocator, menus, levels, assetBrowsing, shaper.Value());
+    Result<void> toolBarReady = toolBar.Register();
+    if (toolBarReady) {
+        toolBarReady = toolBar.Build(primary.Value()->App(), content.Value().toolBar);
+    }
+
+    if (!toolBarReady) {
+        Log::Error(LogEditorFramework, "The main tool bar could not be built ({Error})",
+                   ErrorCodeName(toolBarReady.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 상태 표시줄 서랍이다(20.10절 STD163 — Output Log는 셸 서랍, Content Drawer는 Asset Browser
     // 확장 서랍). 확장 등록부가 끊기(Detach) 전에 만들어 나중에 부순다 — 부술 때 서랍 내용(모듈
     // 코드)·에셋 찾아가기 대체·창 명령을 놓는다.
@@ -828,7 +843,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
                                 elementTree, recent, projectSwitch, projectsWindow, args.settings,
                                 autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
-                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers);
+                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
+                                toolBar);
     }
 
     if (args.snapshot) {

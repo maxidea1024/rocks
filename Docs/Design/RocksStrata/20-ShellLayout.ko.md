@@ -80,6 +80,7 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 7 | 2026-12-12 | 주 툴바 설계(20.11절 STD164–STD166, 단계 L3) — 등록부 메뉴 `Shell.MainToolBar`·`Shell.MainToolBar.Settings`, `ShellToolBar`, File·Play·Settings 셸 항목 |
 | 6 | 2026-12-12 | L2 구현 끝: `PanelDrawer`·`PanelDrawerHost`·`ShellDrawers`, `DrawerDesc::order`, `FinishAnimations`, `SearchBox` 초점 위임, Content Drawer 문구는 Asset Browser 모듈 키 |
 | 5 | 2026-12-12 | 상태 표시줄 서랍 설계(20.10절 STD158–STD163, 단계 L2a–L2c) |
 | 4 | 2026-12-12 | UE 기본 배치(20.9절 STD157): 가운데 레벨 뷰포트 자리, 오른쪽 기둥 Outliner·Inspector(가장자리), 아래 Asset Browser·Output Log, Tool Parts 기본 닫힘, `DockAtEdge`, 판 6. 후속 L2 서랍·L3 툴바 |
@@ -166,3 +167,36 @@ public:
 | L2c | 완료 — 셸 서랍(`ShellDrawers`·`PanelDrawer`, 상태 표시줄 `DrawerBar`, Dock in Layout, 명령 둘, 아이콘 `OutputLog.svg`), 기본 배치 판 7, UiToolkit 15장 G7 고침 | self-test `CheckDrawers` 캡처 둘 직접 확인 |
 
 10. **한계·후속**: 서랍 높이 저장(UE `DrawerSizes`)이 없다. 열린 서랍의 단추를 강조하지 않는다(UE는 열린 서랍 단추가 눌린 모양 — 후속). Dock in Layout은 서랍 보기 상태(폴더·검색)를 탭으로 복사하지 않는다. 떠 있는 창(띄운 탭)에는 서랍 줄이 없다(UE는 주요 탭마다 상태 표시줄이 있다 — 에셋 편집기 창 ST12 때 정한다). 서랍 단추에 단축키 글자를 붙이지 않는다(툴팁에 단축키 없음 — 명령 표시 공용 도우미가 생기면 더한다).
+
+### 20.11 주 툴바(L3, 개정 7)
+
+1. **확인한 사실**(UE 5.8):
+   - 툴바는 탭이 아니라 독 영역 위 고정 줄이다(`SLevelEditor` 1832–1857행 — 세로 묶음 [툴바 AutoHeight·아래 여백 2, 보조 모드 툴바, 내용 Fill·여백 (4, 2, 4, 2)]). 줄 안은 가로 묶음 여럿이다(`MakeLevelEditorToolBar` 1640–1690행 — 모드·에셋·재생 툴바 Auto, 사용자 툴바 Fill, 설정 툴바 Auto·오른쪽 여백 7). 바탕은 `SlimToolBar` 바탕이다.
+   - 툴바 하나하나가 `UToolMenus` 등록 메뉴다(`SlimHorizontalToolBar`, 스타일 `AssetEditorToolbar`). 모듈이 그 이름에 항목을 더한다.
+   - `ModesToolBar` "File" 묶음: Save(현재 레벨 저장, 아이콘 `AssetEditor.SaveAsset`), Browse Level(Content Browser에서 레벨 찾기). 둘 다 아이콘만 보인다. 그 뒤 모드 콤보("Selection Mode")가 온다.
+   - `AssetsToolBar` "Content": Add 콤보(배치 목록)·Blueprints·Cinematics 콤보.
+   - `PlayToolBar` "Play": `FPlayWorldCommands::BuildToolbar`(Play·Resume·Pause·SingleFrameAdvance·Stop·Late Join·Simulate·Possess/Eject·재생 옵션 콤보 — 대부분 재생 중에만 보인다).
+   - `SettingsToolbar` "ProjectSettings": Settings 콤보("Settings", 툴팁 "Project and Editor settings", 아이콘 `LevelEditor.GameSettings`, 글자 보임). 메뉴 `LevelToolbarQuickSettings` 첫 묶음 "Game Specific Settings"에 World Settings·Project Settings...가 있다.
+2. **STD164 — 주 툴바는 등록부 메뉴 둘로 채운 고정 줄이다.**
+   - 메뉴 `Shell.MainToolBar`(`MenuKind::ToolBar`, 왼쪽 — UE 모드·에셋·재생 툴바를 한 메뉴의 묶음으로)와 `Shell.MainToolBar.Settings`(`MenuKind::ToolBar`, 오른쪽 — UE `SettingsToolbar`)다. 이름은 `ShellMenuNames.h`에 둔다. 기능 모듈은 이 이름에 묶음·항목을 더한다(25장 등록부 규칙 그대로).
+   - 셸 묶음(왼쪽부터): `ShellToolBarFileSection` "File", `ShellToolBarContentSection` "Content", `ShellToolBarPlaySection` "Play". 오른쪽 메뉴는 `ShellToolBarSettingsSection` "ProjectSettings"다. 빈 묶음은 그려지지 않는다(FillToolBar 규칙).
+   - 줄 모양: `HorizontalStack` [왼쪽 툴바 Fill(넘치면 넘침 메뉴), 오른쪽 툴바 Auto]. 둘 다 `ToolBarKind::Slim`이다. 왼쪽은 글자를 숨기고(UE File·Play 단추는 아이콘만) 오른쪽은 글자를 보인다(UE Settings 콤보). 두 툴바 사이 빈 칸이 UE 사용자 툴바 자리다.
+   - 셸 내용 세로 묶음은 [주 툴바 줄 Auto, 독 영역 칸 Fill, 상태 표시줄 Auto]다. 툴바 줄 자리(`ShellContent::toolBar` — Overlay)는 내용을 만들 때 생기고, 툴바는 주 창을 조립한 뒤 `ShellToolBar::Build(app)`가 넣는다.
+3. **STD165 — `ShellToolBar`(셸)가 등록·짓기·다시 짓기를 맡는다**(`ShellMenuBar`와 같은 꼴):
+   - `Register()`: 소유자 토큰("EditorFramework.ToolBar")으로 메뉴 둘·셸 항목을 등록한다. 두 번 부르면 `AlreadyExists`다.
+   - `Build(app)`: 두 툴바를 지어 자리에 넣고 등록부 관찰을 시작한다. 등록부가 바뀌면(`OnMenusChanged`) 다음 프레임에 둘 다 다시 짓는다(툴바는 지을 때 한 번 채운다 — 메뉴처럼 열 때 채우지 않는다). 다시 짓기가 실패하면 Error 뒤 앞 툴바를 둔다.
+   - 명령 항목은 주 창 `Strata.MainFrame` 명령 목록으로 찾는다(`ToolBarBuilder`가 목록을 공유 소유 — `ShellLevels::MainFrameCommandList()`가 `SharedPtr`를 준다).
+4. **STD166 — 셸 항목**:
+   - File: `MainFrameSaveLevelCommand` 명령 항목(아이콘 `Common/Save` — 글·툴팁·켜짐은 명령, 레벨이 없으면 꺼짐). Browse Level 동작(아이콘 `Common/BrowseContent`, `Shell.ToolBar.BrowseLevel` "Browse Level"·`Shell.ToolBar.BrowseLevelToolTip` "Shows the open level in the Asset Browser." — `ShellAssetBrowsing::ShowAsset(레벨 id)`, 레벨이 없으면 꺼짐, 실패는 Warning).
+   - Play: Play 동작(아이콘 `Common/Play`, `Shell.ToolBar.Play` "Play"·`Shell.ToolBar.PlayToolTip` "Play in Editor is not available yet. It arrives with the level viewport.") — 늘 꺼짐. 재생 기능(PIE)이 생기면 그 모듈이 이 묶음에 진짜 항목을 넣고 셸 자리 항목을 뺀다. 그 전까지 자리와 이유를 보인다(조용히 빈 자리 대신).
+   - Settings(오른쪽): 콤보 `Shell.ToolBar.Settings` "Settings"·`Shell.ToolBar.SettingsToolTip` "Project and Editor settings"(아이콘 `Common/Settings`) → 하위 메뉴 `Shell.MainToolBar.Settings.Menu`. 셸은 묶음 `ShellToolBarSettingsMenuSection` "ProjectSettingsSection"을 등록하고, Settings Editor 모듈이 Edit › Configuration과 같은 두 항목(Project Settings·Editor Preferences)을 여기에도 더한다(UE Quick Settings).
+   - Content(Add 콤보 — 배치 목록)는 레벨 뷰포트·배치(ST9b) 때 더한다. 모드 콤보도 그때다.
+5. **시험**:
+   - self-test `CheckToolBar`: 툴바 줄이 독 영역 위·주 메뉴 아래에 있다. 왼쪽 툴바 블록이 Save·Browse Level·Play 순(구분선 포함)이고 Play가 꺼졌다. 레벨이 열린 동안 Save·Browse가 켜졌다. 오른쪽 툴바에 Settings 콤보가 있고 그 하위 메뉴 채우기(`MenuRegistry::Outline`)에 Settings Editor 항목이 있다. 시험 소유자가 `Shell.MainToolBar` File 묶음에 동작 항목을 더하면 다음 프레임 툴바 블록이 늘고, 토큰을 놓으면 줄어든다. 툴바 픽셀이 그려졌다(`ShellPixelChecks`). 캡처 `ToolBar.ppm`(주 창 전체)을 직접 본다.
+6. **단계**:
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| L3 | `ShellToolBar`, 메뉴 이름·묶음, 아이콘 키 `icons::Save`·`Play`·`Settings`(SVG는 있음), `ShellContent::toolBar`, Settings Editor 항목, `ShellLevels::MainFrameCommandList` | self-test `CheckToolBar`·캡처 직접 확인, Settings Editor self-test |
+
+7. **한계·후속**: Add·모드 콤보는 ST9b 뒤다. 툴바 항목마다 글자 보이기를 정하지 못한다(빌더 단위 — UE `StyleNameOverride`). 등록부가 바뀔 때마다 두 툴바를 다시 지어 열린 콤보 메뉴가 닫힌다(드묾 — 메뉴 막대와 같은 규칙).

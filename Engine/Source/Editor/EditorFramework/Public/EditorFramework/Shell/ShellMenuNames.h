@@ -29,4 +29,23 @@ inline constexpr StringView ShellWindowPanelsSection = "WindowPanels";
 inline constexpr StringView ShellWindowLayoutSection = "WindowLayout";
 inline constexpr StringView ShellHelpAboutSection = "HelpAbout";
 
+// 주 툴바 메뉴 이름이다(Docs/Design/RocksStrata 20.11절 STD164 — UE
+// LevelEditor.LevelEditorToolBar.*). 왼쪽 툴바(File·Content·Play 묶음)와 오른쪽 설정 툴바, 설정
+// 콤보가 여는 메뉴다. 기능 모듈은 이 이름에 묶음·항목을 더한다(등록부가 바뀌면 셸이 다음 프레임에
+// 툴바를 다시 짓는다).
+//
+// 사용 예(기능 모듈 Startup — 설정 콤보 메뉴 항목):
+//   (void)shell->Menus().AddEntry(owner, ShellToolBarSettingsMenuName,
+//                                 ShellToolBarSettingsMenuSection,
+//                                 {.kind = MenuEntryKind::Action, .name = "MySettings", ...});
+inline constexpr StringView ShellMainToolBarName = "Shell.MainToolBar";
+inline constexpr StringView ShellSettingsToolBarName = "Shell.MainToolBar.Settings";
+inline constexpr StringView ShellToolBarSettingsMenuName = "Shell.MainToolBar.Settings.Menu";
+// 주 툴바 묶음 이름이다(UE "File"·"Content"·"Play"·"ProjectSettings"·"ProjectSettingsSection").
+inline constexpr StringView ShellToolBarFileSection = "File";
+inline constexpr StringView ShellToolBarContentSection = "Content";
+inline constexpr StringView ShellToolBarPlaySection = "Play";
+inline constexpr StringView ShellToolBarSettingsSection = "ProjectSettings";
+inline constexpr StringView ShellToolBarSettingsMenuSection = "ProjectSettingsSection";
+
 } // namespace rocks::editor
