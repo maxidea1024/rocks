@@ -142,7 +142,8 @@ struct SubsurfaceRecombineProfile {
 ROCKS_RENDERER_API SubsurfaceRecombineProfile
 SubsurfaceRecombineProfileOf(const SubsurfaceAtlasView& atlas, double profileEncoded) noexcept;
 
-// HalfRes 재합성의 산란 반경(산란 텍스처 픽셀 단위 — UE ComputeFullResLerp의 PixelSizeRadius)이다:
+// HalfRes 재합성의 산란 반경(산란 텍스처 픽셀 × 2 — HalfRes에서 장면 픽셀 단위, UE
+// ComputeFullResLerp의 PixelSizeRadius)이다:
 // finalStep = sssScaleX ÷ depth × 1024 × profileRadiusScale, 결과 = finalStep ÷ (0.5 ÷
 // scatterExtentX)다. depth는 장면 선형 깊이(> 0), scatterExtentX는 산란 텍스처 extent x다.
 ROCKS_RENDERER_API double SubsurfacePixelSizeRadius(double profileRadiusScale, double sssScaleX,
