@@ -799,4 +799,130 @@ TEST(NavLevelAttach_WarnsMissingSupportedAgent) {
     CHECK(warnings.Count() == 1u);
 }
 
+namespace {
+
+// 넓은 바닥을 세 레벨(왼쪽·가운데·오른쪽 상자) 데이터로 나눈다. 가운데 상자는 tile 너비의 두 배보다
+// 넓어 가운데 레벨만 덮는 tile이 있다(원점이 어디든 x = 0을 품는다).
+const Box<double> WestBox = Bounds(-3500.0, -3500.0, -300.0, -1300.0, 3500.0, 300.0);
+const Box<double> MiddleBox = Bounds(-1300.0, -3500.0, -300.0, 1300.0, 3500.0, 300.0);
+const Box<double> EastBox = Bounds(1300.0, -3500.0, -300.0, 3500.0, 3500.0, 300.0);
+const Vec3d WestPoint(-2500.0, 0.0, 0.0);
+const Vec3d EastPoint(2500.0, 0.0, 0.0);
+const Vec3d GapPoint(0.0, 0.0, 0.0);
+// 끝점이 옆 tile로 투영되지 않게 하는 좁은 질의 범위다(cm — 반 크기).
+const Vec3d NarrowExtent(50.0, 50.0, 250.0);
+
+Array<uint8> WideData(const Box<double>& box) noexcept {
+    return LevelData(box, [](AttachFixture& f) noexcept { return f.AddWideFloor(); });
+}
+
+NavPathQuery NarrowQuery(const Vec3d& start, const Vec3d& end) noexcept {
+    NavPathQuery query = PathQuery(start, end);
+    query.queryExtent = Optional<Vec3d>(NarrowExtent);
+    return query;
+}
+
+} // namespace
+
+TEST(NavLevelAttach_ReportsUnloadedTiles) {
+    // 가운데 레벨을 떼면 그 tile에 막힌 질의가 needsStreaming이다(5.7절 NV5c).
+    const Array<uint8> west = WideData(WestBox);
+    const Array<uint8> middle = WideData(MiddleBox);
+    const Array<uint8> east = WideData(EastBox);
+    REQUIRE(!west.IsEmpty());
+    REQUIRE(!middle.IsEmpty());
+    REQUIRE(!east.IsEmpty());
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    NavigationSystem& queries = *fixture.world->GetNavigationSystem();
+    REQUIRE(!fixture.AdoptLevel(west.View()).IsNull());
+    const ObjectHandle middleLevel = fixture.AdoptLevel(middle.View());
+    REQUIRE(!middleLevel.IsNull());
+    REQUIRE(!fixture.AdoptLevel(east.View()).IsNull());
+    {
+        const NavPathResult path = queries.FindPath(PathQuery(WestPoint, EastPoint));
+        CHECK(path.result == NavQueryResult::Success);
+        CHECK(!path.partial);
+        CHECK(!path.needsStreaming);
+    }
+
+    REQUIRE(fixture.world->DestroyLevel(middleLevel));
+    CHECK(navigation.IsTileUnloaded(
+        0, TileAt(navigation.AgentNavMesh(0), GapPoint, DefaultTileWidth)));
+    {
+        // 부분 경로 검색이 미상주 tile 경계에 닿는다.
+        const NavPathResult path = queries.FindPath(PathQuery(WestPoint, EastPoint));
+        CHECK(path.result == NavQueryResult::Success);
+        CHECK(path.partial);
+        CHECK(path.needsStreaming);
+        NavPathQuery strict = PathQuery(WestPoint, EastPoint);
+        strict.allowPartialPaths = false;
+        const NavPathResult failed = queries.FindPath(strict);
+        CHECK(failed.result == NavQueryResult::Fail);
+        CHECK(failed.needsStreaming);
+    }
+
+    {
+        // 끝점·시작점이 미상주 tile이다.
+        const NavPathResult toGap = queries.FindPath(NarrowQuery(WestPoint, GapPoint));
+        CHECK(toGap.result == NavQueryResult::Fail);
+        CHECK(toGap.needsStreaming);
+        const NavPathResult fromGap = queries.FindPath(NarrowQuery(GapPoint, EastPoint));
+        CHECK(fromGap.result == NavQueryResult::Fail);
+        CHECK(fromGap.startNotNavigable);
+        CHECK(fromGap.needsStreaming);
+    }
+
+    {
+        // raycast가 미상주 tile 경계에서 막히고, 미상주 tile에서 시작하면 바로 막힌다.
+        const NavRaycastResult ray = queries.Raycast(WestPoint, EastPoint);
+        CHECK(ray.result == NavQueryResult::Success);
+        CHECK(ray.hit);
+        CHECK(ray.needsStreaming);
+        const NavRaycastResult fromGap = queries.Raycast(GapPoint, EastPoint);
+        CHECK(fromGap.hit);
+        CHECK(fromGap.needsStreaming);
+        // 미상주 경계와 무관한 방향으로 막히면 아니다(바닥 끝 — 경계 volume 가장자리).
+        const NavRaycastResult outward = queries.Raycast(WestPoint, Vec3d(-5000.0, 0.0, 0.0));
+        CHECK(outward.hit);
+        CHECK(!outward.needsStreaming);
+    }
+
+    // 다시 붙이면 표지가 없다.
+    REQUIRE(!fixture.AdoptLevel(middle.View()).IsNull());
+    const NavPathResult path = queries.FindPath(PathQuery(WestPoint, EastPoint));
+    CHECK(path.result == NavQueryResult::Success);
+    CHECK(!path.partial);
+    CHECK(!path.needsStreaming);
+    CHECK(!queries.Raycast(WestPoint, EastPoint).hit);
+}
+
+TEST(NavLevelAttach_OpenEdgesAreNotUnloaded) {
+    // 한 번도 붙지 않은 가운데는 미상주가 아니다(알 수 없는 tile — 5.2절 ND22).
+    const Array<uint8> west = WideData(WestBox);
+    const Array<uint8> east = WideData(EastBox);
+    REQUIRE(!west.IsEmpty());
+    REQUIRE(!east.IsEmpty());
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    NavigationSystem& queries = *fixture.world->GetNavigationSystem();
+    REQUIRE(!fixture.AdoptLevel(west.View()).IsNull());
+    REQUIRE(!fixture.AdoptLevel(east.View()).IsNull());
+    const NavPathResult path = queries.FindPath(PathQuery(WestPoint, EastPoint));
+    CHECK(path.partial);
+    CHECK(!path.needsStreaming);
+    const NavPathResult toGap = queries.FindPath(NarrowQuery(WestPoint, GapPoint));
+    CHECK(toGap.result == NavQueryResult::Fail);
+    CHECK(!toGap.needsStreaming);
+    const NavPathResult fromGap = queries.FindPath(NarrowQuery(GapPoint, EastPoint));
+    CHECK(fromGap.result == NavQueryResult::Error);
+    CHECK(fromGap.startNotNavigable);
+    CHECK(!fromGap.needsStreaming);
+    const NavRaycastResult ray = queries.Raycast(WestPoint, EastPoint);
+    CHECK(ray.hit);
+    CHECK(!ray.needsStreaming);
+    CHECK(!queries.Raycast(GapPoint, EastPoint).needsStreaming);
+}
+
 } // namespace rocks::test::nav_level_attach_tests_file
