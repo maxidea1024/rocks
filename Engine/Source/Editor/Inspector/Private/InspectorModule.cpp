@@ -123,7 +123,7 @@ private:
             context.allocator, context.allocator, *context.levels, context.shaper, platform,
             editors_, layouts_,
             InspectorAssetContext{.assets = context.assets, .browsing = context.assetBrowsing},
-            viewState_);
+            viewState_, settings_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
         }
@@ -143,6 +143,8 @@ private:
     InspectorClassLayouts layouts_;
     // Inspector 패널 보기의 설정·펼침 기억이다(패널을 닫았다 열어도 같다 — 29장 ST6c1 세부 8).
     InspectorViewState viewState_;
+    // Inspector 사용자 설정이다(배율 잠금 — 보기마다가 아니라 하나, 29장 ST6d2c2).
+    InspectorUserSettings settings_{};
     ShellExtensionToken token_;
 };
 

@@ -106,6 +106,9 @@ struct InspectorNode {
     // 객체 구획 행이다(Transaction 제목이 "Set {이름}"·"Reset {이름}" — 그 자식은 이 행 이름을
     // 쓴다).
     bool sectionRow = false;
+    // 비율 행이다(29장 ST6d2c2 — 구획 행의 keepsRatio, 값 칸은 배율 칸이고 잠금이면 멤버 쓰기가
+    // 대상마다 다른 멤버를 비율로 맞춘다).
+    bool keepsRatio = false;
 };
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장

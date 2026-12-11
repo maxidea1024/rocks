@@ -3485,13 +3485,12 @@ const SceneInstance SubsurfaceProfileCubes[SubsurfaceProfileCubeCount] = {
 // 장면 I 투과 프레임의 얇은 profile 판(32.6.19절·32.7절 — 큐브 다섯 뒤 instance,
 // M_ProfileSkinDefault)의 경우마다 배치다.
 SceneInstance SubsurfaceTransmissionPlateInstance(uint32 transmissionCase) noexcept {
-    return SceneInstance{
-        Shape::Cube, TestMaterial::ProfileSkinDefault,
-        Place(Vec3d(SubsurfaceTransmissionPlateThickness(transmissionCase),
-                    SubsurfaceTransmissionPlateExtent, SubsurfaceTransmissionPlateExtent),
-              SubsurfaceTransmissionPlateRotation(transmissionCase),
-              Vec3d(SubsurfaceTransmissionPlatePosition[0], SubsurfaceTransmissionPlatePosition[1],
-                    SubsurfaceTransmissionPlatePosition[2]))};
+    return SceneInstance{Shape::Cube, TestMaterial::ProfileSkinDefault,
+                         Place(Vec3d(SubsurfaceTransmissionPlateThickness(transmissionCase),
+                                     SubsurfaceTransmissionPlateExtent(transmissionCase),
+                                     SubsurfaceTransmissionPlateExtent(transmissionCase)),
+                               SubsurfaceTransmissionPlateRotation(transmissionCase),
+                               SubsurfaceTransmissionPlatePosition(transmissionCase))};
 }
 
 static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
@@ -3543,9 +3542,12 @@ constexpr uint64 ShadingModelSpotSetupFrame = FirstFrame + 9;
 constexpr uint64 ShadingModelSpotFrame = FirstFrame + 10;
 constexpr uint64 ShadingModelPointSetupFrame = FirstFrame + 11;
 constexpr uint64 ShadingModelPointFrame = FirstFrame + 12;
+// 장면 I만: point 퇴화 축 투과 프레임(32.7.6절 — 판 아래 point)이다.
+constexpr uint64 ShadingModelPointAxisSetupFrame = FirstFrame + 13;
+constexpr uint64 ShadingModelPointAxisFrame = FirstFrame + 14;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 13;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 15;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -3974,10 +3976,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         } else if (frame == ShadingModelTransmissionOffFrame) {
             packet.changes.lightUpdates =
                 Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
-        } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame) {
+        } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame ||
+                   frame == ShadingModelPointAxisSetupFrame) {
             // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절).
-            const uint32 next =
-                frame == ShadingModelSpotSetupFrame ? TransmissionCaseSpot : TransmissionCasePoint;
+            const uint32 next = frame == ShadingModelSpotSetupFrame    ? TransmissionCaseSpot
+                                : frame == ShadingModelPointSetupFrame ? TransmissionCasePoint
+                                                                       : TransmissionCasePointAxis;
             packet.changes.lightRemoves =
                 Span<const render::RenderLightId>(&transmissionLightIds[next - 1], 1);
             packet.changes.lightAdds =
@@ -4001,11 +4005,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         render::RenderHandle exported[ShadingModelExportCount] = {};
         // 투과 경우를 읽는 프레임(TransmissionCase* — 아니면 TransmissionCaseCount)과 directional
         // 끔 프레임이다.
-        const uint32 transmissionCase = frame == ShadingModelTransmissionFrame
-                                            ? TransmissionCaseDirectional
-                                        : frame == ShadingModelSpotFrame  ? TransmissionCaseSpot
-                                        : frame == ShadingModelPointFrame ? TransmissionCasePoint
-                                                                          : TransmissionCaseCount;
+        const uint32 transmissionCase =
+            frame == ShadingModelTransmissionFrame ? TransmissionCaseDirectional
+            : frame == ShadingModelSpotFrame       ? TransmissionCaseSpot
+            : frame == ShadingModelPointFrame      ? TransmissionCasePoint
+            : frame == ShadingModelPointAxisFrame  ? TransmissionCasePointAxis
+                                                   : TransmissionCaseCount;
         const bool transmissionFrame =
             transmissionCase != TransmissionCaseCount || frame == ShadingModelTransmissionOffFrame;
         const bool exportFrame = frame == ShadingModelDirectFrame ||

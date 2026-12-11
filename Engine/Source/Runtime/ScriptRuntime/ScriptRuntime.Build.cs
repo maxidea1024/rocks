@@ -14,7 +14,8 @@ public sealed class ScriptRuntime : EngineModuleRules
 
     protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "SparksVm"];
 
-    // Class defaults record comparison (FindChangedFields — Docs/Design/ScriptRuntime/README.ko.md SR-D13) and the math mirror type IDs
-    // (CoreTypeBindings generated headers — section 12 EI2f4).
-    protected override string[] PrivateDependencies => ["ObjectSerialization", "CoreTypeBindings"];
+    // Class defaults record comparison (FindChangedFields — Docs/Design/ScriptRuntime/README.ko.md SR-D13), the math mirror type IDs
+    // (CoreTypeBindings generated headers — section 12 EI2f4), and the script trace channel registered on the running trace session at module
+    // startup (TraceCapture, ModuleLoader — section 16 g3).
+    protected override string[] PrivateDependencies => ["ObjectSerialization", "CoreTypeBindings", "TraceCapture", "ModuleLoader"];
 }

@@ -13,6 +13,8 @@
 #include <EditorBackend/WorldEditing/WorldDocument.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Inspector/InspectorView.h>
+#include <ToolElements/Inputs/TransformRowValue.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -21,9 +23,9 @@
 // Inspector 패널 self-test다(Docs/Design/RocksStrata 29장 29.5절): 레벨 상태와 보기가 맞는지 보고,
 // self-test 프로젝트면 레벨을 만들어 열고 Actor 하나를 Spawn해 root SceneComponent를 붙여 고른
 // 뒤 Inspector가 그 Actor를 보이고(Transform 구획 행·Enabled 행), 값 칸 handle로 값을 바꾸면 Actor
-// 값·Transaction 제목("Edit Enabled")이 맞고, 캡처(Inspector.ppm)한 뒤 Undo로 돌아가 값 칸이 다시
-// 읽는지, 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다(셸 self-test는 레벨 없는 상태를
-// 다시 본다).
+// 값·Transaction 제목("Edit Enabled")이 맞고, 캡처(Inspector.ppm)한 프레임의 Scale 행 이름 뒤에
+// 배율 잠금이 있고, Undo로 돌아가 값 칸이 다시 읽는지, 선택을 비우면 대상 없음 안내인지 확인하고
+// 레벨을 닫는다(셸 self-test는 레벨 없는 상태를 다시 본다).
 namespace rocks::editor {
 
 namespace {
@@ -37,8 +39,38 @@ constexpr StringView EnabledEditTitle = "Edit Enabled";
 constexpr StringView TransformRows[] = {"Actor/Transform/relativeTransform.translation",
                                         "Actor/Transform/relativeTransform.rotation",
                                         "Actor/Transform/relativeTransform.scale"};
+// 배율 잠금을 가진 비율 행이다(29장 ST6d2c2).
+constexpr StringView ScaleRow = TransformRows[2];
 // 캡처 파일 이름이다.
 constexpr StringView InspectorCaptureFileName = "Inspector.ppm";
+
+// element 아래(자신 포함)의 첫 변환 행 값 칸이다(없으면 null).
+const ui::TransformRowValue* FindScaleValue(const ui::Element& element) noexcept {
+    if (const auto* value = ui::ElementCast<ui::TransformRowValue>(&element); value != nullptr) {
+        return value;
+    }
+
+    for (usize index = 0; index < element.ChildCount(); ++index) {
+        if (const ui::Element* child = element.ChildAt(index); child != nullptr) {
+            if (const ui::TransformRowValue* found = FindScaleValue(*child); found != nullptr) {
+                return found;
+            }
+        }
+    }
+
+    return nullptr;
+}
+
+// target이 root 아래(자신 포함)에 놓였는지다.
+bool HoldsElement(const ui::Element& root, const ui::Element& target) noexcept {
+    for (const ui::Element* at = &target; at != nullptr; at = at->Parent()) {
+        if (at == &root) {
+            return true;
+        }
+    }
+
+    return false;
+}
 
 } // namespace
 
@@ -166,6 +198,17 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
             const bool captured = context.capture.IsBound() &&
                                   expect(context.capture.Execute(InspectorCaptureFileName),
                                          "the Inspector panel is captured");
+            // 그린 Scale 행은 배율 칸이고 그 잠금 버튼이 같은 행 이름 뒤에 있다(29장 ST6d2c2).
+            if (captured) {
+                const ui::Element* scaleRow =
+                    view_->Grid()->RowElement(view_->FindField(ScaleRow).Key());
+                const ui::TransformRowValue* scale =
+                    scaleRow != nullptr ? FindScaleValue(*scaleRow) : nullptr;
+                const SharedPtr<ui::CheckBox> lock =
+                    scale != nullptr ? scale->ScaleLock() : SharedPtr<ui::CheckBox>{};
+                expect(lock && HoldsElement(*scaleRow, *lock),
+                       "the Inspector Scale row shows the scale lock after its name");
+            }
             expect(session_.Commands().Undo(header()).status == CommandStatus::Success,
                    "the Inspector edit is undone");
             view_->FlushPending();

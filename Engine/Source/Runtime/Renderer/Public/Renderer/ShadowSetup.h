@@ -75,6 +75,10 @@ struct ShadowSettings {
     float spotDepthBias = 3.0f;
     float spotSlopeScaleDepthBias = 3.0f;
     float maxSlopeScaleDepthBias = 1.0f;
+    // UE r.Shadow.PointLightDepthBias·PointLightSlopeScaleDepthBias(point 면 — 장치 깊이 단위, 투영
+    // 때 수신 쪽에 건다, Renderer 32.7.6절)다.
+    float pointDepthBias = 0.02f;
+    float pointSlopeScaleDepthBias = 3.0f;
     // Deferred 수신자 bias(UE r.Shadow.CSMReceiverBias·SpotLightReceiverBias — [0, 1], point는
     // 그림자 view의 slope bias, 26.7절)다.
     float csmReceiverBias = 0.9f;
@@ -216,9 +220,10 @@ ROCKS_RENDERER_API bool ShadowCasterOverlaps(const ShadowViewSetup& setup, const
 // atlas uv 사상 (u 배율, u offset, v 배율, v offset — uv = clip.xy/w·배율 + offset), 5 표본 uv
 // clamp 사각형 (안쪽 영역 — u min, v min, u max, v max), 6 (directional 1·local 0, near, 1/(far −
 // near), 전이 배율 1/TransitionSize — 배치되지 않으면 0), 7 단 분할 (splitNear, splitFar,
-// fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다 — 배치된 local view는 (1/안쪽 해상도,
-// 0, 0, 0): point 투과 표본 반경, Renderer 32.7절), 8 (atlas 한 변, 역수, Deferred 수신자 bias lerp
-// 하한 z, 0).
+// fadePlane, fadeLength — cascade만, 배치되지 않아도 채운다 — 배치된 local view는 (1/안쪽 해상도 —
+// point 투과 표본 반경, Renderer 32.7절, point 면이면 수신 쪽 depth bias·slope bias(장치 깊이
+// 단위)· point 표지 1, spot은 0 셋 — 32.7.6절)), 8 (atlas 한 변, 역수, Deferred 수신자 bias lerp
+// 하한 z, 저장 깊이 bias w — point 면은 저장 깊이에 bias가 없어 SSS 수신 깊이에만 쓴다).
 inline constexpr uint32 ShadowViewFloat4Count = 9;
 
 // Deferred 수신자 bias의 lerp 하한(UE GetShaderReceiverDepthBias — 1 − clamp(bias, 0,

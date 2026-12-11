@@ -100,4 +100,4 @@
 |---|---|---|
 | MTS1 | TextureStreaming 4.1절·결정 T4 | sampling scale 공급 형식(12.5절). 5.3절 helper·논리 크기 규칙은 이 문서 7.4절이 따른다 |
 | MUT1 | UiToolkit `RetainedPanel` 행·UI 렌더 | `UserInterface` 영역 머티리얼과 UI 머티리얼 pass 타입(정점 입력 축 없음, 엔진 기본 머티리얼도 컴파일 — UiToolkit 41.4절, 개정 85) |
-| MUT2 | UiToolkit UI 머티리얼 pass 공급(`UiMaterialSupply.rsh`)·UI 렌더 | noise 시스템 텍스처 공급(6.13절 MS2f3, 개정 95): 이름 넷 `MaterialPassPerlinNoiseGradientTexture`·`…Sampler`(point·wrap)·`MaterialPassPerlinNoise3DTexture`·`…Sampler`(bilinear·wrap)을 정의하고 RenderBase 내장 팩 텍스처를 묶는다. UE는 Slate 머티리얼에도 View를 묶는다. 그 전까지 LUT Noise를 쓰는 UI 머티리얼은 `#error`로 job이 실패한다(2026-12-11 UI 세션에 요청) |
+| MUT2 | UiToolkit UI 머티리얼 pass 공급(`UiMaterialSupply.rsh`)·UI 렌더 | noise 시스템 텍스처 공급(6.13절 MS2f3, 개정 95): 이름 넷 `MaterialPassPerlinNoiseGradientTexture`·`…Sampler`(point·wrap)·`MaterialPassPerlinNoise3DTexture`·`…Sampler`(bilinear·wrap)을 정의하고 RenderBase 내장 팩 텍스처를 묶는다. UE는 Slate 머티리얼에도 View를 묶는다. **충족**(UiToolkit 41.17절, 351713253 — `UiMaterialSupply.rsh` 이름 넷, UiLaneRenderer가 내장 팩을 묶고 팩이 없으면 LUT 머티리얼만 tint와 Error 한 번) |

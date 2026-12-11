@@ -43,6 +43,10 @@ struct TransformRowOptions {
     // 배율 잠금 버튼을 값 칸 안 오른쪽에 둔다. 끄면 만들기만 하고 ScaleLock()으로 내준다(디테일
     // 격자는 UE처럼 이름 칸에 둔다 — ComponentTransformDetails 249–268행).
     bool embedScaleLock = true;
+    // 배율 잠금일 때 다른 축을 비율로 맞춘다(Docs/Design/UiToolkit 34.3절 개정 5). 끄면 잠금 버튼은
+    // 상태·아이콘·알림만 바꾸고 성분 콜백은 사용자가 바꾼 성분 하나만 부른다 — 값 하나가 대상
+    // 여럿을 대표해 호출자가 대상마다 비율을 맞출 때 끈다(RocksStrata 29장 ST6d2c2).
+    bool constrainScale = true;
 };
 
 // 변환 행 하나의 값 칸이다(Docs/Design/UiToolkit 34.3·35.6절): 위치·배율은 VectorInputBox 3, 회전은
@@ -122,6 +126,8 @@ private:
     SharedPtr<Frame> lockIcon_;
     SharedPtr<Element> content_;
     bool preserve_ = false;
+    // 잠금일 때 다른 축을 비율로 맞추는지다(TransformRowOptions::constrainScale).
+    bool constrainScale_ = true;
     // 끌기 시작 때의 성분 값이다(비율 고정 기준 — 끄는 동안만 유효).
     bool dragging_ = false;
     double dragStart_[TransformComponentCount] = {};

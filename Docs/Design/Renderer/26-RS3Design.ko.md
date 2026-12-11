@@ -69,7 +69,7 @@
 - **그래프 위치**: 장면마다 view pass들 앞에 그림자 pass 하나다(base pass·Deferred 조명보다 앞 — 의존만 맞으면 된다). atlas는 그 pass가 지운다(1.0).
 - **엔진 타입**: `ShadowDepthPositionOnlyVertex`·`ShadowDepthLinearPixel`(구현 세부(RS3b) — UE는 위치 + 법선 stream과 directional VS 깊이·null PS, Rocks 1차는 위치 전용 + 모든 종류 PS `SV_Depth`).
 - **머티리얼 pass 타입**: `ShadowDepthVertex`(WPO)·`ShadowDepthPixel`(마스크 clip, spot·point면 선형 깊이도) — `renderPaths` 0, 거르기 = 지원 머티리얼 ∧ (WPO 또는 마스크)(엔진 기본 머티리얼은 늘).
-- **깊이 식**(UE `SDVS:97–139`): NoL = |광원 z축·법선|, slope = clamp(√(1 − NoL²)/NoL, 0, maxSlope), bias = 상수 + slope·slopeBias. directional: VS가 선형 정규화 깊이 + bias를 쓰고 근평면 앞 정점은 근평면에 붙인다(pancaking — UE `bClampToNearPlane`, 깊이 clamp 능력과 무관). spot·point: PS가 `saturate((z − minZ)/(maxZ − minZ) + bias)`. 비교는 `LessEqual`·clear 1(9.2절 — UE 저장값과 같은 near 0 선형 깊이).
+- **깊이 식**(UE `SDVS:97–139`): NoL = |광원 z축·법선|, slope = clamp(√(1 − NoL²)/NoL, 0, maxSlope), bias = 상수 + slope·slopeBias. directional: VS가 선형 정규화 깊이 + bias를 쓰고 근평면 앞 정점은 근평면에 붙인다(pancaking — UE `bClampToNearPlane`, 깊이 clamp 능력과 무관). spot: PS가 `saturate((z − minZ)/(maxZ − minZ) + bias)`. point 면은 bias 없이 선형 깊이를 쓰고 bias는 투영 때 수신 쪽에 건다(UE와 같다 — 32.7.6절 정정, 개정 198). 비교는 `LessEqual`·clear 1(9.2절 — UE 저장값과 같은 near 0 선형 깊이).
 - **상수**: 그림자 view 상수 블록 `ShadowDepthConstants`(translatedWorldToShadowClip·광원 z축·(bias, slopeBias, maxSlope, invMaxSubjectDepth)·(minZ, pancake 여부))를 그림자 view마다 하나.
 
 - **구현 세부(RS3b)**:
