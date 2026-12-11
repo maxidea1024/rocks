@@ -443,6 +443,8 @@ Transform SkeletalMeshComponent::WeldTargetWorldTransform(PhysicsBodyHandle body
             continue;
         }
 
+        // 읽기 실패는 지운 handle뿐이다. 그때는 뒤의 WeldBody가 StaleHandle로 실패하고 Warning
+        // WeldFailed를 남기므로(자기 body로 남음) 여기서는 기반 값을 돌려준다.
         auto read = scene->ReadKinematics(body);
         if (!read) {
             break;
@@ -452,6 +454,26 @@ Transform SkeletalMeshComponent::WeldTargetWorldTransform(PhysicsBodyHandle body
     }
 
     return PrimitiveComponent::WeldTargetWorldTransform(body);
+}
+
+BodySettings* SkeletalMeshComponent::WeldBodySettings(PhysicsBodyHandle body) noexcept {
+    for (usize index = 0; index < bodies_.Size() && !body.IsNull(); ++index) {
+        if (bodies_[index] == body && index < bodyInstanceSettings_.Size()) {
+            return &bodyInstanceSettings_[index];
+        }
+    }
+
+    return nullptr;
+}
+
+const BodySettings* SkeletalMeshComponent::WeldBodySettings(PhysicsBodyHandle body) const noexcept {
+    for (usize index = 0; index < bodies_.Size() && !body.IsNull(); ++index) {
+        if (bodies_[index] == body && index < bodyInstanceSettings_.Size()) {
+            return &bodyInstanceSettings_[index];
+        }
+    }
+
+    return nullptr;
 }
 
 } // namespace rocks
