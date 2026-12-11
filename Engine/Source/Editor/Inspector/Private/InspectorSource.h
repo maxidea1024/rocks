@@ -104,7 +104,8 @@ public:
     Result<InspectorShape> ShapeOf(uint64 key) const noexcept;
     Result<CommandResult> SetOptional(uint64 key, bool set) noexcept;
     Result<CommandResult> SetInstancedType(uint64 key, TypeId type) noexcept;
-    Result<void> StructChoices(uint64 key, Array<InspectorStructChoice>& out) const noexcept;
+    Result<void> StructChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
+    Result<void> ClassChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
     Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
@@ -176,6 +177,9 @@ private:
                            InspectorShape& out, TypeLease& lease) noexcept;
     // Optional·Instanced 마디의 모양을 다시 읽어 읽기 실패·구조 바뀜을 고친다.
     void ReadShapeNode(InspectorNode& node) noexcept;
+    // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
+    Result<void> TypeChoices(uint64 key, ValueKind kind,
+                             Array<InspectorTypeChoice>& out) const noexcept;
     // 모양 명령(SetOptional·SetInstancedType)을 받을 kind 마디다(오류: 없는 키 NotFound, 다른 종류
     // Unsupported, 읽기 전용·읽지 못함·명령 없음 PermissionDenied, 끌기 중 Busy).
     Result<InspectorNode*> ShapeCommandNode(uint64 key, InspectorNodeKind kind) noexcept;

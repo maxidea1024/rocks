@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 15(2026-12-11 — ST6b3d 세부, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 16(2026-12-11 — ST6b3d1 끝, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -176,6 +176,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - `StructChoices`도 `AllowedTypes`·`ExcludedTypes`를 따른다(2.6절 — ST6b3c3에서 빠졌다).
    - 값 칸은 기본 공장(값 종류 ClassReference — 기본 공장 34개): `TextComboBox` "None"(NoClear면 없음) + 후보이고 고름은 지금 값(다르거나 후보가 아닌 값이면 고름 없음)이다. 고르면 `FieldHandle::Set`(ClassReference 값 — "None"은 0, 제목 "Edit {Name}")이다. 다시 보이기는 값을 다시 읽어 고름을 맞춘다.
    - 시험 fixture(WorldTestFixtures `CommandShapeFixture`): Abstract 클래스 하나와 그 파생(보통·`HiddenInPicker`), ClassRef 필드 둘(보통·`AllowAbstract, NoClear`), `ExcludedTypes`를 단 InstancedStruct 필드 하나.
+   - 구현 기록(ST6b3d1): 후보는 `InspectorSourceChoices.cpp`의 공용 `TypeChoices`(struct·클래스)이고 필터 만족은 그 타입이나 파생(`IsA`), 클래스면 interface 구현도다. ClassRef 후보 행 판정은 행 값 형식(필드·원소·Map 값 모두)이다. 클래스 콤보는 `Editors/ClassValueEditor.cpp`(쓰기는 `SubmitValue` — Warning은 Set과 같다)이고 기본 공장은 34개다. fixture는 `CommandShapeKind`(Abstract)·`CommandShapeKindPlain`·`CommandShapeKindHidden`(HiddenInPicker)·`CommandShapeKindOld`(Deprecated)와 필드 `kind`·`anyKind`(AllowAbstract·NoClear)·`baseOnly`(ExcludedTypes)다. 시험 `InspectorClassRef_Choices`·`_ValueCell`(EditorTests).
 
 ### 29.9 개정 이력
 
@@ -196,3 +197,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 13 | 2026-12-11 | ST6b3c2 구현 기록(ST6b3c 세부 3항): `IsValueNode`·`HasMemberNodes`, 모양 질의 함수와 원본 파일, 다름 행은 미정 아님, `OptionalValueEditor`·`KeepCell`, 시험 다섯, 화면 확인은 ST6e |
 | 14 | 2026-12-11 | ST6b3c3 구현 기록(ST6b3c 세부 4항): InstancedStruct 모양 질의·lease, 멤버 순서(UE `TFieldIterator`와 같음), `ShapeCommandNode`, 같은 형 다시 고르기, 후보 순서, `TypeDisplayName` 공용, 18장 `EditContainer` InstancedStruct 원소(개정 16), 시험 다섯, 화면 확인은 ST6e — ST6b3c 끝 |
 | 15 | 2026-12-11 | ST6b3d 세부와 ST6b3d1–3 나눔: UE 에셋·Actor·클래스 칸 확인 사실, Rocks 참조 값·필터 메타·에셋 색인, ST6b3d1 상세(`InspectorTypeChoice`·`ClassChoices` 규칙, StructChoices 필터 보강, ClassRef 콤보, fixture) |
+| 16 | 2026-12-11 | ST6b3d1 구현 기록(ST6b3d 세부 3항): 공용 `TypeChoices`, 필터 만족 규칙, 클래스 콤보·기본 공장 34개, fixture, 시험 |
