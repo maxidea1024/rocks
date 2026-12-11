@@ -4,6 +4,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Filtering/TextFilterCompare.h>
 #include <ToolElements/Filtering/TextFilterTarget.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -57,14 +58,30 @@ constexpr FilteringAsset FilteringAssets[FilteringAssetCount] = {
     {"BP_RockSlide", "Blueprint", 140},
 };
 
-// 필터 막대 칩이다(Type 범주 — 자산 형식과 같은 이름, Size 범주 — 1 MB 넘음).
-constexpr FilterBarItem FilteringChips[] = {
-    {"Mesh", "Type", ThemeSlot::AccentBlue},
-    {"Texture", "Type", ThemeSlot::AccentRed},
-    {"Material", "Type", ThemeSlot::AccentGreen},
-    {"Sound", "Type", ThemeSlot::AccentYellow},
-    {"Blueprint", "Type", ThemeSlot::AccentPurple},
-    {"Large (> 1 MB)", "Size", ThemeSlot::AccentOrange},
+// 필터 막대 칩이다(Type 범주 — type은 거를 자산 형식, Size 범주 — 1 MB 넘음). 막대에 넘길 때
+// FilterBarItem(Text)으로 만든다.
+struct FilteringChip {
+    TextLiteral name;
+    TextLiteral category;
+    ThemeSlot color;
+    StringView type;
+};
+
+constexpr TextLiteral FilteringTypeCategory = Loc("Gallery.Filtering.Type", "Type");
+constexpr FilteringChip FilteringChips[] = {
+    {Loc("Gallery.Filtering.Mesh", "Mesh"), FilteringTypeCategory, ThemeSlot::AccentBlue, "Mesh"},
+    {Loc("Gallery.Filtering.Texture", "Texture"), FilteringTypeCategory, ThemeSlot::AccentRed,
+     "Texture"},
+    {Loc("Gallery.Filtering.Material", "Material"), FilteringTypeCategory, ThemeSlot::AccentGreen,
+     "Material"},
+    {Loc("Gallery.Filtering.Sound", "Sound"), FilteringTypeCategory, ThemeSlot::AccentYellow,
+     "Sound"},
+    {Loc("Gallery.Filtering.Blueprint", "Blueprint"), FilteringTypeCategory,
+     ThemeSlot::AccentPurple, "Blueprint"},
+    {Loc("Gallery.Filtering.Large", "Large (> 1 MB)"),
+     Loc("Gallery.Filtering.Size", "Size"),
+     ThemeSlot::AccentOrange,
+     {}},
 };
 static_assert(FilteringLargeChip + 1 == sizeof(FilteringChips) / sizeof(FilteringChips[0]),
               "The large-size chip must be the last filter chip");
@@ -166,8 +183,15 @@ Result<SharedPtr<Element>> FilteringSample::BuildSearchRow(Platform platform) no
          .onTextChanged = Delegate<void(StringView)>::CreateLambda(
              [self](StringView text) noexcept { self->ApplySearch(text); })});
     if (built) {
+        constexpr usize chipCount = sizeof(FilteringChips) / sizeof(FilteringChips[0]);
+        FilterBarItem chips[chipCount];
+        for (usize i = 0; i < chipCount; ++i) {
+            chips[i] = {FilteringChips[i].name, FilteringChips[i].category,
+                        FilteringChips[i].color};
+        }
+
         built = bar.Value()->Construct(
-            {.filters = FilteringChips,
+            {.filters = chips,
              .fontSize = SmallFontSize,
              .onChanged = Delegate<void()>::CreateLambda([self]() noexcept { self->Refresh(); })});
     }
@@ -360,7 +384,7 @@ bool FilteringSample::PassesChips(usize asset) const noexcept {
     for (usize chip = 0; chip < FilteringLargeChip; ++chip) {
         if (bar_->IsEnabled(chip)) {
             typeActive = true;
-            typeMatch = typeMatch || FilteringChips[chip].name == FilteringAssets[asset].type;
+            typeMatch = typeMatch || FilteringChips[chip].type == FilteringAssets[asset].type;
         }
     }
 
