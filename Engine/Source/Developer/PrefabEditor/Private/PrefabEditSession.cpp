@@ -10,6 +10,7 @@
 #include <PrefabEditor/PrefabEditSession.h>
 #include <PrefabEditor/PrefabOverrideMerge.h>
 #include <World/World.h>
+#include "PrefabApplyFinish.h"
 
 // 프리팹 편집 열기·NodeGuid 세션이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.7절 PF3d,
 // 13-Pf6eEditor.ko.md 15.29.10절 PF6e2).
@@ -766,10 +767,24 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         }
 
         const PrefabAsset& value = *assetPointer.Value();
-        if (auto valid =
-                ValidatePrefabComposition(allocator, value, PrefabOverrideSource::Loaded, failure);
-            !valid) {
-            return OpenForward(failure, valid.Error(), asset);
+        if (input.variantBase.IsNull()) {
+            if (auto valid = ValidatePrefabComposition(allocator, value,
+                                                       PrefabOverrideSource::Loaded, failure);
+                !valid) {
+                Log::Error(LogPrefabEditSession,
+                           "Prefab {Prefab} package is not a valid prefab composition: {Error}",
+                           asset.value, ErrorCodeName(valid.Error()));
+                return OpenForward(failure, valid.Error(), asset);
+            }
+        } else if (input.variantBase == asset || !prefab_editor_detail::IsEmptyPrefabAsset(value)) {
+            // 새 variant 열기(16.30.1절 D4)는 Create만 한 빈 prefab만 받는다. 빈 prefab은 저장 구성
+            // 규칙(본문 또는 중첩)을 아직 지나지 않으므로 구성 검사 대신 이 빈 판정을 한다(저장이
+            // 최종 구성을 다시 본다).
+            Log::Error(LogPrefabEditSession,
+                       "Prefab {Prefab} cannot be opened as a new variant of {Base}: it is not a "
+                       "new empty prefab, or it is the base itself",
+                       asset.value, input.variantBase.value);
+            return OpenFail(failure, ErrorCode::InvalidArgument, asset);
         }
 
         if (auto made = CopyPrefabArchetypeInput(*ownerPointer.Value(), value, asset, ContentHash{},
@@ -777,6 +792,11 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
             !made) {
             return OpenForward(failure, made.Error(), asset);
         }
+    }
+
+    // 새 variant 열기: 빈 prefab을 그 기준의 빈 variant로 연다.
+    if (!input.variantBase.IsNull()) {
+        copied.base = input.variantBase;
     }
 
     // 2. apply 입력 모양(16.29.12절 PF7c2b — 아무것도 spawn하기 전에).

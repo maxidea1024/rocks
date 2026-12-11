@@ -1,4 +1,5 @@
 #include <ToolElements/Docking/DockManager.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/NumberText.h>
@@ -6,6 +7,8 @@
 namespace rocks::ui {
 
 namespace {
+
+constexpr LogCategory LogDockLayout{"ToolElements.DockManager"};
 
 // 저장 형식의 탭 묶음 한 항목 최소 크기(byte)다.
 constexpr uint32 MinTabRecordBytes = 5;
@@ -15,6 +18,95 @@ constexpr uint64 DockLayoutJsonFormat = 1;
 // 파일 형식 버전과 에디터가 지정한 배치 버전을 따로 검사한다.
 constexpr uint32 DockLayoutMagic = 0x4b434f44;
 constexpr uint32 DockLayoutFormat = 1;
+
+// 복원에서 뺀 모르는 탭 ID를 Warning에 이름으로 적는 최대 개수다(나머지는 개수로 적는다).
+constexpr usize MaxReportedUnknownTabs = 8;
+// Warning에 적는 모르는 탭 ID 하나의 최대 byte 수다(넘으면 잘라 "..."를 붙인다).
+constexpr usize MaxReportedTabIdBytes = 64;
+
+// 모르는 탭 ID를 로그에 적는다. 손상된 파일의 ID가 로그 줄을 망치지 않게 앞
+// MaxReportedTabIdBytes byte까지, 잘못된 UTF-8 앞까지만 적고(잘랐으면 "..."), 제어 문자는 '?'로
+// 바꾼다.
+Result<void> AppendReportedTabId(StringBuilderBase& out, StringView id) noexcept {
+    usize shown = id.FindInvalidUtf8();
+    bool cut = shown != IndexNone;
+    if (!cut) {
+        shown = id.ByteCount();
+    }
+
+    if (shown > MaxReportedTabIdBytes) {
+        shown = MaxReportedTabIdBytes;
+        // UTF-8 문자 중간에서 자르지 않는다(continuation byte는 10xxxxxx).
+        while (shown > 0 && (static_cast<uint8>(id.Data()[shown]) & 0xC0u) == 0x80u) {
+            --shown;
+        }
+
+        cut = true;
+    }
+
+    usize start = 0;
+    for (usize i = 0; i < shown; ++i) {
+        const auto byte = static_cast<uint8>(id.Data()[i]);
+        if (byte < 0x20u || byte == 0x7Fu) {
+            auto run = out.TryAppend(StringView{id.Data() + start, i - start});
+            if (!run) {
+                return run;
+            }
+
+            auto mark = out.TryAppend("?");
+            if (!mark) {
+                return mark;
+            }
+
+            start = i + 1;
+        }
+    }
+
+    auto rest = out.TryAppend(StringView{id.Data() + start, shown - start});
+    if (!rest || !cut) {
+        return rest;
+    }
+
+    return out.TryAppend("...");
+}
+
+// 복원에서 뺀 모르는 탭을 Warning 하나로 알린다(6.2절). restored가 거짓이면 남은 탭이 없어 기존
+// 배치를 둔 경우다. 이름 목록을 만들지 못해도 개수는 남긴다.
+void ReportUnknownTabs(Allocator& allocator, Span<const StringView> unknown,
+                       bool restored) noexcept {
+    const usize count = unknown.Size();
+    const usize listed = math::Min(count, MaxReportedUnknownTabs);
+    StringBuilder<> names(allocator);
+    auto joined = Result<void>::Success();
+    for (usize i = 0; i < listed && joined; ++i) {
+        if (i != 0) {
+            joined = names.TryAppend(", ");
+        }
+
+        if (joined) {
+            joined = AppendReportedTabId(names, unknown[i]);
+        }
+    }
+
+    if (joined && listed < count) {
+        joined = names.TryAppendFormat(" and {} more", count - listed);
+    }
+
+    if (!joined) {
+        Log::Warning(LogDockLayout,
+                     "Layout restore met {Count} unregistered tab(s) (restored: {Restored}); "
+                     "their names could not be listed: {Error}",
+                     count, restored, ErrorCodeName(joined.Error()));
+    } else if (restored) {
+        Log::Warning(LogDockLayout, "Layout restore skipped {Count} unregistered tab(s): {Tabs}",
+                     count, names.View());
+    } else {
+        Log::Warning(LogDockLayout,
+                     "Layout restore kept the current layout because the saved layout has only "
+                     "{Count} unregistered tab(s): {Tabs}",
+                     count, names.View());
+    }
+}
 
 } // namespace
 
@@ -77,6 +169,96 @@ Result<void> DockManager::SaveLayout(uint32 version, Array<uint8>& output) const
     return copied;
 }
 
+DockManager::RestoreState::RestoreState(Allocator& allocator) noexcept
+    : nodes(allocator), locations(allocator), unknown(allocator) {
+}
+
+Result<SlotHandle> DockManager::RestoreStack(RestoreState& state, Span<const StringView> ids,
+                                             usize selected) noexcept {
+    auto slot = state.nodes.TryEmplace(allocator_);
+    if (!slot) {
+        return slot;
+    }
+
+    const SlotHandle handle = slot.Value();
+    Node& stack = state.nodes[handle];
+    auto reserved = stack.tabs.TryReserve(ids.Size());
+    if (!reserved) {
+        return Result<SlotHandle>::Failure(reserved.Error());
+    }
+
+    stack.selected = MaxSize;
+    for (usize i = 0; i < ids.Size(); ++i) {
+        const usize tab = FindTab(ids[i]);
+        if (tab == MaxSize) {
+            // 등록하지 않은 탭은 빼고 이어 간다(6.2절). 같은 ID가 두 번 나오면 손상이다.
+            for (StringView seen : state.unknown) {
+                if (seen == ids[i]) {
+                    return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
+                }
+            }
+
+            auto noted = state.unknown.TryPushBack(ids[i]);
+            if (!noted) {
+                return Result<SlotHandle>::Failure(noted.Error());
+            }
+
+            continue;
+        }
+
+        if (!state.locations[tab].IsNull()) {
+            return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
+        }
+
+        // 위에서 ids 수만큼 확보했으므로 실패하지 않는다.
+        (void)stack.tabs.TryPushBack(tab);
+        state.locations[tab] = handle;
+        if (i == selected) {
+            stack.selected = stack.tabs.Size() - 1;
+        }
+    }
+
+    if (stack.tabs.IsEmpty()) {
+        // 방금 만든 칸이라 지우기는 실패하지 않는다.
+        (void)state.nodes.TryRemove(handle);
+        return Result<SlotHandle>::Success(SlotHandle{});
+    }
+
+    // 활성 탭이 빠졌으면 UE처럼 마지막으로 연(남은 마지막) 탭이 앞에 온다.
+    if (stack.selected == MaxSize) {
+        stack.selected = stack.tabs.Size() - 1;
+    }
+
+    return slot;
+}
+
+Result<SlotHandle> DockManager::RestoreSplit(RestoreState& state, Kind kind, float fraction,
+                                             SlotHandle first, SlotHandle second) noexcept {
+    // 빈 쪽은 없애고 남은 쪽이 분할 자리를 차지한다(비율은 버린다).
+    if (first.IsNull()) {
+        return Result<SlotHandle>::Success(second);
+    }
+
+    if (second.IsNull()) {
+        return Result<SlotHandle>::Success(first);
+    }
+
+    auto slot = state.nodes.TryEmplace(allocator_);
+    if (!slot) {
+        return slot;
+    }
+
+    const SlotHandle handle = slot.Value();
+    Node& split = state.nodes[handle];
+    split.kind = kind;
+    split.fraction = fraction;
+    split.first = first;
+    split.second = second;
+    state.nodes[first].parent = handle;
+    state.nodes[second].parent = handle;
+    return slot;
+}
+
 Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes) noexcept {
     if (spawning_) {
         return Result<void>::Failure(ErrorCode::Busy);
@@ -103,101 +285,80 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    SlotArray<Node> restored(allocator_);
-    Array<SlotHandle> locations(allocator_);
-    auto sized = locations.TryResize(tabs_.Size());
+    RestoreState state(allocator_);
+    auto sized = state.locations.TryResize(tabs_.Size());
     if (!sized) {
         return sized;
     }
 
-    auto readNode = [&](auto&& self, JsonValue value, SlotHandle parent,
-                        uint32 depth) noexcept -> Result<SlotHandle> {
+    // 묶음 하나의 탭 ID다. 묶음은 잎이라 재귀 사이에 다시 쓴다.
+    Array<StringView> ids(allocator_);
+    auto readNode = [&](auto&& self, JsonValue value, uint32 depth) noexcept -> Result<SlotHandle> {
         const auto type = value.Find("type");
         if (depth > MaxDockTreeDepth || !type.IsString()) {
             return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
         }
 
-        auto slot = restored.TryEmplace(allocator_);
-        if (!slot) {
-            return slot;
-        }
-
-        const auto handle = slot.Value();
-        restored[handle].parent = parent;
         const auto kind = type.GetString();
         if (kind == "stack") {
             const auto tabs = value.Find("tabs");
             const auto active = value.Find("activeTab");
-            if (!active.IsString() || !tabs.IsArray() || !tabs.Size() ||
-                tabs.Size() > tabs_.Size()) {
+            if (!active.IsString() || !tabs.IsArray() || !tabs.Size()) {
                 return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
             }
 
-            auto& stack = restored[handle];
-            stack.selected = MaxSize;
+            ids.Clear();
+            usize selected = MaxSize;
             for (usize i = 0; i < tabs.Size(); ++i) {
                 const auto id = tabs.At(i);
                 if (!id.IsString()) {
                     return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
                 }
 
-                const usize tab = FindTab(id.GetString());
-                if (tab == MaxSize) {
-                    return Result<SlotHandle>::Failure(ErrorCode::NotFound);
-                }
-
-                if (!locations[tab].IsNull()) {
-                    return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
-                }
-
-                auto added = stack.tabs.TryPushBack(tab);
+                auto added = ids.TryPushBack(id.GetString());
                 if (!added) {
                     return Result<SlotHandle>::Failure(added.Error());
                 }
 
-                locations[tab] = handle;
                 if (id.GetString() == active.GetString()) {
-                    stack.selected = i;
+                    selected = i;
                 }
             }
 
-            if (stack.selected == MaxSize) {
-                return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
-            }
-        } else {
-            const auto ratio = value.Find("fraction");
-            if ((kind != "horizontal" && kind != "vertical") || !ratio.IsNumber()) {
+            if (selected == MaxSize) {
                 return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
             }
 
-            const auto fraction = TryParseFloat(ratio.RawNumber());
-            if (!fraction || !(fraction.Value() > 0 && fraction.Value() < 1)) {
-                return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
-            }
-
-            auto first = self(self, value.Find("first"), handle, depth + 1);
-            if (!first) {
-                return first;
-            }
-
-            auto second = self(self, value.Find("second"), handle, depth + 1);
-            if (!second) {
-                return second;
-            }
-
-            auto& split = restored[handle];
-            split.kind = kind == "horizontal" ? Kind::Horizontal : Kind::Vertical;
-            split.fraction = fraction.Value();
-            split.first = first.Value();
-            split.second = second.Value();
+            return RestoreStack(state, ids.View(), selected);
         }
 
-        return slot;
+        const auto ratio = value.Find("fraction");
+        if ((kind != "horizontal" && kind != "vertical") || !ratio.IsNumber()) {
+            return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
+        }
+
+        const auto fraction = TryParseFloat(ratio.RawNumber());
+        if (!fraction || !(fraction.Value() > 0 && fraction.Value() < 1)) {
+            return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
+        }
+
+        auto first = self(self, value.Find("first"), depth + 1);
+        if (!first) {
+            return first;
+        }
+
+        auto second = self(self, value.Find("second"), depth + 1);
+        if (!second) {
+            return second;
+        }
+
+        return RestoreSplit(state, kind == "horizontal" ? Kind::Horizontal : Kind::Vertical,
+                            fraction.Value(), first.Value(), second.Value());
     };
 
     SlotHandle root;
     if (!rootValue.IsNull()) {
-        auto loaded = readNode(readNode, rootValue, {}, 1);
+        auto loaded = readNode(readNode, rootValue, 1);
         if (!loaded) {
             return Result<void>::Failure(loaded.Error());
         }
@@ -205,7 +366,14 @@ Result<void> DockManager::RestoreLayout(uint32 version, Span<const uint8> bytes)
         root = loaded.Value();
     }
 
-    return ApplyLayout(Move(restored), locations, root);
+    // 문서에 탭이 있었는데 하나도 남지 않으면 빈 창으로 굳히지 않고 기존 배치를 둔다(6.2절 — UE도
+    // 주 영역을 비우지 않는다). 호출자는 저장 배치를 거부한 것처럼 다룬다.
+    if (root.IsNull() && !state.unknown.IsEmpty()) {
+        ReportUnknownTabs(allocator_, state.unknown.View(), false);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return ApplyLayout(Move(state), root);
 }
 
 Result<void> DockManager::RestoreLegacyLayout(uint32 version, Span<const uint8> bytes) noexcept {
@@ -230,14 +398,15 @@ Result<void> DockManager::RestoreLegacyLayout(uint32 version, Span<const uint8> 
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    SlotArray<Node> restored(allocator_);
-    Array<SlotHandle> locations(allocator_);
-    auto sized = locations.TryResize(tabs_.Size());
+    RestoreState state(allocator_);
+    auto sized = state.locations.TryResize(tabs_.Size());
     if (!sized) {
         return sized;
     }
 
-    auto read = [&](auto&& self, SlotHandle parent, uint32 depth) noexcept -> Result<SlotHandle> {
+    // 묶음 하나의 탭 ID다. 묶음은 잎이라 재귀 사이에 다시 쓴다.
+    Array<StringView> ids(allocator_);
+    auto read = [&](auto&& self, uint32 depth) noexcept -> Result<SlotHandle> {
         if (depth > MaxDockTreeDepth || reader.AtEnd()) {
             return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
         }
@@ -247,76 +416,58 @@ Result<void> DockManager::RestoreLegacyLayout(uint32 version, Span<const uint8> 
             return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
         }
 
-        auto node = restored.TryEmplace(allocator_);
-        if (!node) {
-            return node;
-        }
-
-        const auto handle = node.Value();
-        restored[handle].parent = parent;
-        restored[handle].kind = static_cast<Kind>(tag);
         if (tag != static_cast<uint8>(Kind::Stack)) {
             const float fraction = reader.ReadF32LE();
             if (reader.Failed() || !math::IsFinite(fraction) || fraction <= 0 || fraction >= 1) {
                 return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
             }
 
-            auto first = self(self, handle, depth + 1);
+            auto first = self(self, depth + 1);
             if (!first) {
                 return first;
             }
 
-            auto second = self(self, handle, depth + 1);
+            auto second = self(self, depth + 1);
             if (!second) {
                 return second;
             }
 
-            auto& branch = restored[handle];
-            branch.fraction = fraction;
-            branch.first = first.Value();
-            branch.second = second.Value();
-        } else {
-            const uint32 count = reader.ReadU32LE();
-            const uint32 selected = reader.ReadU32LE();
-            if (reader.Failed() || count == 0 || selected >= count || count > tabs_.Size() ||
-                count > reader.Remaining() / MinTabRecordBytes) {
+            return RestoreSplit(state, static_cast<Kind>(tag), fraction, first.Value(),
+                                second.Value());
+        }
+
+        const uint32 count = reader.ReadU32LE();
+        const uint32 selected = reader.ReadU32LE();
+        // 모르는 탭이 섞일 수 있어 등록 탭 수가 아니라 남은 byte로 상한을 둔다.
+        if (reader.Failed() || count == 0 || selected >= count ||
+            count > reader.Remaining() / MinTabRecordBytes) {
+            return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
+        }
+
+        ids.Clear();
+        auto reserve = ids.TryReserve(count);
+        if (!reserve) {
+            return Result<SlotHandle>::Failure(reserve.Error());
+        }
+
+        for (uint32 i = 0; i < count; ++i) {
+            const uint32 length = reader.ReadU32LE();
+            const auto raw = reader.Take(length);
+            if (reader.Failed() || length == 0) {
                 return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
             }
 
-            auto& stack = restored[handle];
-            stack.selected = selected;
-            auto reserve = stack.tabs.TryReserve(count);
-            if (!reserve) {
-                return Result<SlotHandle>::Failure(reserve.Error());
-            }
-
-            for (uint32 i = 0; i < count; ++i) {
-                const uint32 length = reader.ReadU32LE();
-                const auto raw = reader.Take(length);
-                if (reader.Failed() || length == 0) {
-                    return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
-                }
-
-                const usize tab = FindTab({reinterpret_cast<const char*>(raw.Data()), raw.Size()});
-                if (tab == MaxSize) {
-                    return Result<SlotHandle>::Failure(ErrorCode::NotFound);
-                }
-
-                if (!locations[tab].IsNull()) {
-                    return Result<SlotHandle>::Failure(ErrorCode::CorruptData);
-                }
-
-                locations[tab] = handle;
-                (void)stack.tabs.TryPushBack(tab);
-            }
+            // 위에서 count만큼 확보했으므로 실패하지 않는다.
+            (void)ids.TryPushBack(
+                StringView{reinterpret_cast<const char*>(raw.Data()), raw.Size()});
         }
 
-        return Result<SlotHandle>::Success(handle);
+        return RestoreStack(state, ids.View(), selected);
     };
 
     SlotHandle root;
     if (hasRoot) {
-        auto loaded = read(read, {}, 1);
+        auto loaded = read(read, 1);
         if (!loaded) {
             return Result<void>::Failure(loaded.Error());
         }
@@ -328,12 +479,18 @@ Result<void> DockManager::RestoreLegacyLayout(uint32 version, Span<const uint8> 
         return Result<void>::Failure(ErrorCode::CorruptData);
     }
 
-    return ApplyLayout(Move(restored), locations, root);
+    // 문서에 탭이 있었는데 하나도 남지 않으면 빈 창으로 굳히지 않고 기존 배치를 둔다(6.2절 — UE도
+    // 주 영역을 비우지 않는다). 호출자는 저장 배치를 거부한 것처럼 다룬다.
+    if (root.IsNull() && !state.unknown.IsEmpty()) {
+        ReportUnknownTabs(allocator_, state.unknown.View(), false);
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return ApplyLayout(Move(state), root);
 }
 
-Result<void> DockManager::ApplyLayout(SlotArray<Node>&& restored,
-                                      const Array<SlotHandle>& locations,
-                                      SlotHandle root) noexcept {
+Result<void> DockManager::ApplyLayout(RestoreState&& state, SlotHandle root) noexcept {
+    const Array<SlotHandle>& locations = state.locations;
     // 파싱이 모두 끝난 뒤 실제로 열릴 탭만 생성한다. 생성 실패 시 새 뷰만 해제한다.
     Array<usize> created(allocator_);
     for (usize i = 0; i < tabs_.Size(); ++i) {
@@ -359,7 +516,7 @@ Result<void> DockManager::ApplyLayout(SlotArray<Node>&& restored,
     }
 
     EndDrag();
-    nodes_ = Move(restored);
+    nodes_ = Move(state.nodes);
     root_ = root;
     for (usize i = 0; i < tabs_.Size(); ++i) {
         tabs_[i].stack = locations[i];
@@ -370,6 +527,10 @@ Result<void> DockManager::ApplyLayout(SlotArray<Node>&& restored,
         if (locations[i].IsNull()) {
             DropViews(i);
         }
+    }
+
+    if (!state.unknown.IsEmpty()) {
+        ReportUnknownTabs(allocator_, state.unknown.View(), true);
     }
 
     return Result<void>::Success();

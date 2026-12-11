@@ -158,6 +158,11 @@ struct PrefabEditOpenInput {
     // O_i), 새 중첩 배치 층은 새 중첩으로 spawn하고, 본문 층 집합은 본문 놓기에 적용하며 교차
     // 고침을 행으로 쓴다.
     const PrefabApplyLayers* apply = nullptr;
+    // 0이 아니면 새 variant 열기다(Docs/Design/Prefab/21-Pf7dMakeVariant.ko.md 16.30.1절 D4 — Make
+    // variant): 저장물은 빈 구성이어야 하고(본문·중첩·교차 참조·base·overrides 없음), 이 prefab을
+    // 기준으로 한 빈 variant로 연다. 그 뒤 세션 저장(SavePrefab variant 저장)이 asset에 기준과
+    // overrides를 쓴다. asset 자신일 수 없다.
+    AssetId variantBase{};
 };
 
 // input.asset 프리팹을 편집 World에 열고 out을 채운다(15.29.10절): out을 비우고, 편집 World·편집기
@@ -197,7 +202,9 @@ struct PrefabEditOpenInput {
 // 머리·저장 중첩과 겹치는 새 배치·빈 prefab)·본문 층 원형 칸이 본문에 없거나 경로가 있음·교차 고침
 // referrer가 범위 밖 InvalidArgument(Error 로그), 병합 오류(MergePrefabOverrideSets — 진단은
 // issues), 층 원형·새 배치 공급 오류(MakePlacementLayeredArchetype·ResolvePrefabPlacement), 본문
-// 집합 적용 오류(PlacePrefabArchetype).
+// 집합 적용 오류(PlacePrefabArchetype). variantBase가 있으면 더해: variantBase가 asset이거나
+// 저장물이 빈 구성이 아님 InvalidArgument(Error 로그 — 아무것도 spawn하기 전), 그 뒤는 variant
+// 열기의 오류다.
 ROCKS_PREFABEDITOR_API Result<void>
 OpenPrefabAssetForEditing(const PrefabEditOpenInput& input, PrefabEditSession& out,
                           AssetDiagnostic* failure = nullptr) noexcept;

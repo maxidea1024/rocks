@@ -83,6 +83,13 @@ NV7은 crowd(UE `UCrowdManager` — DetourCrowd 기반 군중 회피·경로 따
 | NV7b1 | `detourMeshSerial`, World 접점(`NavCrowd`·`NavCrowdAgent`·추가 조회), `NavCrowdSettings` | NV7a4 |
 | NV7b2 | `NavCrowdManager`(Tick·등록·요청·filter 칸·교체·설정) | NV7b1 |
 
+NV7a1 세부(개정 64):
+
+- 반입: NV1과 같은 archive(v1.6.0 tag tarball, SHA-256은 `ThirdParty.json` `source`)에서 `DetourCrowd/Include`·`Source` 6쌍(`DetourCrowd`·`DetourLocalBoundary`·`DetourObstacleAvoidance`·`DetourPathCorridor`·`DetourPathQueue`·`DetourProximityGrid`)을 고치지 않고 `recastnavigation-1.6.0/DetourCrowd`에 둔다. `ThirdParty.json`에 번역 단위·include 경로·adapter 헤더·파일 해시를 더하고 검증 문구를 고친다. 이 단계는 `Rocks.patch`를 바꾸지 않는다(UE 기능은 NV7a2부터).
+- 공개 경계: DetourCrowd는 Recast 모듈 안이고 Navigation의 비공개 의존 그대로다. 공개 헤더에 DetourCrowd 타입이 없다(NV7b까지 쓰는 곳은 시험뿐).
+- 시험 접근: Recast는 전역 상태(`globalState`)라 직접 소비 모듈이 Navigation 하나다(BuildTargets BD29). 시험은 Jolt 시험과 같은 예외(Monolithic 시험 실행 파일 `GlobalStateTestConsumer`)로 Recast 헤더를 본다: `FoundationTests.Build.cs`의 `EngineThirdPartyHeaders`·`GlobalStateThirdPartyHeaders`에 Recast, `GlobalStateDirectSources`에 시험 파일. Modular 실행 파일은 이 시험을 건너뛴다.
+- 시험(`NavCrowdUpstreamTests.cpp`): 60000 × 600 cm 복도를 tile 300 cm(`MinNavTileSize`)로 짓고 patch 없는 `dtCrowd`(agent 1, 반경 34 cm, 초속 600 cm)에 `requestMoveTarget`을 건다. `addAgent` 직후 agent는 WALKING이고, 첫 `update`는 짧은 검색(20회)과 같은 `update`의 대기열 갱신(`MAX_ITERS_PER_UPDATE` 100회)으로 끝나지 않아 목표 상태가 정확히 WAITING_FOR_PATH다(upstream `updateMoveRequest` 순서). 경로는 세 번째 `update` 이상에서 완성된다(`update`는 첫 호출부터 1로 센다 — 측정 네 번째, A* 노드 확장 수라 다각형 수와 같지 않아 측정으로 확인). 처음 VALID가 된 그 `update`에서 `partial`이 거짓이고 통로 끝 다각형이 목표 다각형이며 통로 길이가 upstream 상한 256(`m_maxPathResult`)보다 짧다 — 잘린 경로를 replan으로 이어 간 경우를 가려낸다. agent는 목표 10 cm 안에 닿는다(측정 985번째 `update`, 상한 3000). 시간 간격은 고정 0.1초다.
+
 ### 7.7 시험
 
 결정성: 고정 Tick 간격, 시험 agent는 `ApplyCrowdVelocity`로 위치를 옮긴다. UE와 같은지는 UE 식 손계산 값으로 단언한다(켜고 끈 차이만 보지 않는다).
