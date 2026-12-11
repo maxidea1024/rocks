@@ -84,7 +84,7 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
 
         if (added) {
             added = assetEditor_.Add(
-                AssetEditorSaveCommand, Loc("Shell.Commands.SaveAsset", "Save"),
+                AssetEditorSaveCommand, ui::CommonText::Save,
                 Loc("Shell.Commands.SaveAssetToolTip", "Saves this asset"),
                 {.primary = SaveAssetChord, .secondary = {}}, AssetEditorCommandCategory);
         }
