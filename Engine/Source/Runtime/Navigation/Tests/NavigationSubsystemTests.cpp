@@ -15,6 +15,7 @@
 #include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Math/RandomStream.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
@@ -62,17 +63,20 @@ using nav_tile_job_gate::TileWorkers;
 
 namespace {
 
-constexpr double FloorHalfX = 450.0;          // cm(양쪽 바닥 반 길이)
-constexpr double FloorHalfY = 500.0;          // cm
-constexpr double FloorCenterX = 600.0;        // cm(바닥 사이 틈 300)
-constexpr double SlabHalfZ = 10.0;            // cm(윗면 z = 0)
-constexpr double BridgeHalfX = 200.0;         // cm
-constexpr double NarrowBridge = 5.0;          // cm(반 폭 — 어떤 agent도 못 지난다)
-constexpr double WideBridge = 150.0;          // cm(반 폭 — 기본 agent가 지난다)
-constexpr double MiddleBridge = 100.0;        // cm(반 폭 — 작은 agent만 지난다)
-constexpr double SunkenBridgeDepth = 400.0;   // cm(다리를 bounds 아래로 내리는 깊이)
-constexpr double BoundsLiftHeight = 1000.0;   // cm(경계 volume을 바닥 위로 올리는 높이)
-constexpr double PathEndX = 800.0;            // cm
+constexpr double FloorHalfX = 450.0;        // cm(양쪽 바닥 반 길이)
+constexpr double FloorHalfY = 500.0;        // cm
+constexpr double FloorCenterX = 600.0;      // cm(바닥 사이 틈 300)
+constexpr double SlabHalfZ = 10.0;          // cm(윗면 z = 0)
+constexpr double BridgeHalfX = 200.0;       // cm
+constexpr double NarrowBridge = 5.0;        // cm(반 폭 — 어떤 agent도 못 지난다)
+constexpr double WideBridge = 150.0;        // cm(반 폭 — 기본 agent가 지난다)
+constexpr double MiddleBridge = 100.0;      // cm(반 폭 — 작은 agent만 지난다)
+constexpr double SunkenBridgeDepth = 400.0; // cm(다리를 bounds 아래로 내리는 깊이)
+constexpr double BoundsLiftHeight = 1000.0; // cm(경계 volume을 바닥 위로 올리는 높이)
+constexpr double PathEndX = 800.0;          // cm
+// 원 안 투영 임의 점 시험의 seed·반경이다(6.6절 NV6d).
+constexpr uint64 NavigableSeed = 77;
+constexpr double NavigableRadius = 300.0;     // cm
 const Vec3d VolumeScale(15.0, 10.0, 3.0);     // 기본 반 크기 100 → 1500 × 1000 × 300
 const Vec3d ObstacleHalf(60.0, 60.0, 50.0);   // cm(왼쪽 바닥 위 장애물)
 const Vec3d RoadVolumeScale(2.5, 2.0, 0.5);   // 다리와 바닥 끝을 덮는 500 × 400 × 100
@@ -557,6 +561,18 @@ TEST(NavSubsystem_TwoAgentsBuildDifferently) {
     named.preferredAgent = large.Value();
     CHECK(navigation->SelectAgent(named) == 1u);
     CHECK(!Crosses(*navigation, named));
+
+    // 원 안 투영 임의 점(6.6절 NV6d)은 고른 agent navmesh의 결과와 같다.
+    RandomStream viaSystem(NavigableSeed);
+    RandomStream direct(NavigableSeed);
+    const Vec3d spot(-PathEndX, 0.0, 0.0);
+    Result<NavLocation> system = navigation->RandomPointInNavigableRadius(
+        spot, NavigableRadius, viaSystem, Sized(100.0f, 150.0f));
+    Result<NavLocation> mesh =
+        navigation->AgentNavMesh(1).RandomPointInNavigableRadius(spot, NavigableRadius, direct);
+    REQUIRE(system && mesh);
+    CHECK(system.Value().location == mesh.Value().location);
+    CHECK(system.Value().polyRef == mesh.Value().polyRef);
 }
 
 TEST(NavSubsystem_OneAgentBuildFails) {

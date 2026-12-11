@@ -1,11 +1,16 @@
 // navmesh 질의 시험이다(Docs/Design/Navigation 4.5절 NV1): 경로(상자 돌아가기, 끊어진 섬, navmesh
 // 밖 끝점, 비용 상한, node pool, 시작점 밖, 같은 점), 투영, raycast(막힘·안 막힘·시작점 밖·겹친
-// 층), 임의 점 (이어진 다각형·같은 seed·음수 반경).
+// 층), 임의 점 (이어진 다각형·같은 seed·음수 반경), 원 안 투영 임의 점(6.6절 NV6d — 섬, 첫 투영,
+// 대체 경로, 오류, filter).
 #include "NavTestGeometry.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/RandomStream.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Navigation/NavAgentSettings.h>
+#include <Navigation/NavMeshGenerationSettings.h>
 #include <Platform/PlatformMath.h>
+#include <World/Navigation/NavQueryFilter.h>
 
 namespace rocks::test::nav_mesh_query_tests_file {
 
@@ -25,6 +30,25 @@ constexpr double CellTolerance = 19.0; // cm(기본 cellSize)
 constexpr double IslandGap = 400.0;    // cm(섬 사이 틈)
 constexpr int RandomDraws = 32;
 constexpr uint64 RandomSeed = 1234;
+// 원 안 투영 시험(NV6d): 원 가장자리 쪽 바닥 조각과 반경이다.
+constexpr double PatchMinX = 700.0;    // cm
+constexpr double PatchMaxX = 950.0;    // cm
+constexpr double PatchHalfY = 150.0;   // cm
+constexpr double PatchRadius = 1000.0; // cm
+// 첫 후보가 바닥 조각에서 이만큼 떨어지면 투영이 실패한다(기본 범위 50 + 여유).
+constexpr double ProjectionMiss = 100.0; // cm
+// 첫 후보가 바닥 조각 가장자리에서 이만큼 안이면 투영이 그 자리다: 깎임(agent 반경을 cell로 올림 +
+// 격자 정렬 cell 하나)에 여유 cell 하나를 더한다.
+const double ProjectionHit =
+    (math::Ceil(static_cast<double>(DefaultNavAgentRadius) / DefaultNavCellSize) + 2.0) *
+    static_cast<double>(DefaultNavCellSize); // cm
+// 투영 실패를 확인하는 높이 범위다(cm — 바닥 높이 차이보다 충분히 크다).
+constexpr double ProbeHeightExtent = 1000.0;
+constexpr double ProjectionTolerance = 0.5; // cm(투영 점의 수평 차이)
+// 조건에 맞는 첫 후보 seed를 찾는 범위다(결정적 계산).
+constexpr uint64 SeedSearchLimit = 20000;
+// 모든 다각형 flag를 빼는 filter 값이다.
+constexpr uint16 AllPolyFlags = 0xffff;
 
 // 2000 × 2000 바닥 가운데 400 × 400 × 200 상자다.
 NavMesh FloorWithBox() noexcept {
@@ -40,6 +64,65 @@ NavMesh TwoIslands() noexcept {
     (void)AddFloor(geometry, -2000.0, -500.0, -IslandGap * 0.5, 500.0, 0.0);
     (void)AddFloor(geometry, IslandGap * 0.5, -500.0, 2000.0, 500.0, 0.0);
     return BuildDefault(geometry, Bounds(-2000, -500, -100, 2000, 500, 300));
+}
+
+// 원 가장자리 쪽 바닥 조각 하나뿐인 navmesh다(origin = 원점, 반경 PatchRadius).
+NavMesh EdgePatch() noexcept {
+    NavGeometry geometry;
+    (void)AddFloor(geometry, PatchMinX, -PatchHalfY, PatchMaxX, PatchHalfY, 0.0);
+    return BuildDefault(geometry, Bounds(-1100, -1100, -100, 1100, 1100, 300));
+}
+
+// seed로 RandomPointInNavigableRadius가 처음 고를 원 안 후보 점이다(6.6절 난수 차례 — 각도, u1,
+// u2).
+Vec3d FirstCandidate(const Vec3d& origin, double radius, uint64 seed) noexcept {
+    RandomStream random(seed);
+    const double angle = math::TwoPi<double> * static_cast<double>(random.NextFloat01());
+    const double sum =
+        static_cast<double>(random.NextFloat01()) + static_cast<double>(random.NextFloat01());
+    const double distance = radius * (sum > 1.0 ? 2.0 - sum : sum);
+    return Vec3d(origin.x + math::Cos(angle) * distance, origin.y + math::Sin(angle) * distance,
+                 origin.z);
+}
+
+// 점에서 바닥 조각 사각형까지 수평 거리다(안이면 음수 — 가장자리까지 거리의 음수).
+double PatchDistance(const Vec3d& point) noexcept {
+    const double dx = math::Max(PatchMinX - point.x, point.x - PatchMaxX);
+    const double dy = math::Abs(point.y) - PatchHalfY;
+    if (dx <= 0.0 && dy <= 0.0) {
+        return math::Max(dx, dy);
+    }
+
+    const double ox = math::Max(dx, 0.0);
+    const double oy = math::Max(dy, 0.0);
+    return math::Sqrt(ox * ox + oy * oy);
+}
+
+// 결과 점이 그 다각형 위인지다(작은 범위 투영이 같은 다각형을 낸다).
+bool OnItsPoly(NavMesh& navMesh, const NavLocation& location) noexcept {
+    Result<NavLocation> projected = navMesh.ProjectPoint(location.location, Vec3d(1.0, 1.0, 20.0));
+    return location.polyRef != InvalidNavPolyRef && projected &&
+           projected.Value().polyRef == location.polyRef;
+}
+
+// 결과 점이 navmesh 위인지다(작은 범위 투영이 제자리다 — 변 위 점은 이웃 다각형 ref일 수 있다).
+bool OnNavMesh(NavMesh& navMesh, const NavLocation& location) noexcept {
+    Result<NavLocation> projected = navMesh.ProjectPoint(location.location, Vec3d(1.0, 1.0, 20.0));
+    return location.polyRef != InvalidNavPolyRef && projected &&
+           math::Abs(projected.Value().location.x - location.location.x) < ProjectionTolerance &&
+           math::Abs(projected.Value().location.y - location.location.y) < ProjectionTolerance;
+}
+
+// 첫 후보의 바닥 조각 거리가 조건에 맞는 첫 seed다(없으면 0).
+template <typename Predicate>
+uint64 FindSeed(Predicate predicate) noexcept {
+    for (uint64 seed = 1; seed <= SeedSearchLimit; ++seed) {
+        if (predicate(PatchDistance(FirstCandidate(Vec3d::Zero(), PatchRadius, seed)))) {
+            return seed;
+        }
+    }
+
+    return 0;
 }
 
 } // namespace
@@ -191,8 +274,9 @@ TEST(Navigation_RaycastStartsOnContainingLayer) {
     NavMesh navMesh = BuildDefault(geometry, Bounds(-Half, -Half, -100, Half, Half, 500));
     REQUIRE(navMesh.IsValid());
 
+    // 위 바닥 가장자리(agent 반경만큼 깎임)가 들도록 기본보다 넓은 범위로 투영한다.
     const Vec3d start(10.0, 0.0, 190.0);
-    Result<NavLocation> nearest = navMesh.ProjectPoint(start);
+    Result<NavLocation> nearest = navMesh.ProjectPoint(start, Vec3d(100.0, 100.0, 250.0));
     REQUIRE(nearest);
     CHECK(math::Abs(nearest.Value().location.z - 200.0) < 20.0);
 
@@ -230,6 +314,135 @@ TEST(Navigation_RandomReachablePoint) {
     NavMesh none;
     Result<NavLocation> empty = none.RandomReachablePointInRadius({0, 0, 0}, 100.0, first);
     CHECK(!empty && empty.Error() == ErrorCode::NotReady);
+}
+
+TEST(Navigation_RandomNavigablePointIslands) {
+    // origin이 틈 위여도(첫 투영은 범위 상자 밖 다각형을 버린다) 원 안 섬 위 점이 나온다.
+    NavMesh navMesh = TwoIslands();
+    REQUIRE(navMesh.IsValid());
+    RandomStream random(RandomSeed);
+    for (int i = 0; i < RandomDraws; ++i) {
+        Result<NavLocation> point = navMesh.RandomPointInNavigableRadius({0, 0, 0}, 600.0, random);
+        REQUIRE(point);
+        CHECK(math::Abs(point.Value().location.x) > IslandGap * 0.5);
+        CHECK(OnNavMesh(navMesh, point.Value()));
+    }
+
+    // 왼쪽 섬 위 origin에서 Reachable은 왼쪽 섬만 내지만(Navigation_RandomReachablePoint) 이 질의는
+    // 이어지지 않은 오른쪽 섬도 고른다.
+    usize right = 0;
+    for (int i = 0; i < RandomDraws; ++i) {
+        Result<NavLocation> point =
+            navMesh.RandomPointInNavigableRadius({-400, 0, 0}, 1000.0, random);
+        REQUIRE(point);
+        right += point.Value().location.x > IslandGap * 0.5 ? 1u : 0u;
+    }
+
+    CHECK(right > 0u);
+
+    // 같은 난수 상태면 같은 점이다.
+    RandomStream first(RandomSeed);
+    RandomStream second(RandomSeed);
+    Result<NavLocation> a = navMesh.RandomPointInNavigableRadius({-1000, 0, 0}, 500.0, first);
+    Result<NavLocation> b = navMesh.RandomPointInNavigableRadius({-1000, 0, 0}, 500.0, second);
+    REQUIRE(a && b);
+    CHECK(a.Value().location == b.Value().location);
+    CHECK(a.Value().polyRef == b.Value().polyRef);
+}
+
+TEST(Navigation_RandomNavigablePointProjects) {
+    // 첫 후보가 바닥 조각 안이면 그 자리로 투영한다(대체 경로를 타지 않는다).
+    NavMesh navMesh = EdgePatch();
+    REQUIRE(navMesh.IsValid());
+    const uint64 seed = FindSeed([](double distance) { return distance < -ProjectionHit; });
+    REQUIRE(seed != 0u);
+    const Vec3d candidate = FirstCandidate(Vec3d::Zero(), PatchRadius, seed);
+    RandomStream random(seed);
+    Result<NavLocation> point =
+        navMesh.RandomPointInNavigableRadius(Vec3d::Zero(), PatchRadius, random);
+    REQUIRE(point);
+    CHECK(math::Abs(point.Value().location.x - candidate.x) < ProjectionTolerance);
+    CHECK(math::Abs(point.Value().location.y - candidate.y) < ProjectionTolerance);
+    CHECK(math::Abs(point.Value().location.z) < CellTolerance);
+    CHECK(OnItsPoly(navMesh, point.Value()));
+}
+
+TEST(Navigation_RandomNavigablePointFallback) {
+    // 첫 후보 둘레에 navmesh가 없으면 대체 경로가 원 안 다각형 위 origin에 가장 가까운 점을 낸다.
+    NavMesh navMesh = EdgePatch();
+    REQUIRE(navMesh.IsValid());
+    const uint64 seed = FindSeed([](double distance) { return distance > ProjectionMiss; });
+    REQUIRE(seed != 0u);
+    // 첫 후보는 기본 수평 범위로 투영되지 않는다(높이는 넉넉히).
+    const Vec3d candidate = FirstCandidate(Vec3d::Zero(), PatchRadius, seed);
+    CHECK(!navMesh.ProjectPoint(candidate,
+                                Vec3d(DefaultNavQueryExtentHorizontal,
+                                      DefaultNavQueryExtentHorizontal, ProbeHeightExtent)));
+    RandomStream random(seed);
+    Result<NavLocation> point =
+        navMesh.RandomPointInNavigableRadius(Vec3d::Zero(), PatchRadius, random);
+    REQUIRE(point);
+    const Vec3d location = point.Value().location;
+    CHECK(location.Length() < PatchRadius);
+    CHECK(math::Max(math::Abs(location.x - candidate.x), math::Abs(location.y - candidate.y)) >
+          DefaultNavQueryExtentHorizontal);
+    CHECK(OnNavMesh(navMesh, point.Value()));
+    CHECK(location.x > PatchMinX - CellTolerance);
+    CHECK(location.x < PatchMaxX + CellTolerance);
+    CHECK(math::Abs(location.y) < PatchHalfY + CellTolerance);
+
+    // 반경이 조각에 닿지 않으면(가장 가까운 점이 반경 밖) NotFound다. 반경 0도 같다.
+    RandomStream other(seed);
+    Result<NavLocation> shortRadius =
+        navMesh.RandomPointInNavigableRadius(Vec3d::Zero(), PatchMinX * 0.5, other);
+    CHECK(!shortRadius && shortRadius.Error() == ErrorCode::NotFound);
+    Result<NavLocation> zero = navMesh.RandomPointInNavigableRadius(Vec3d::Zero(), 0.0, other);
+    CHECK(!zero && zero.Error() == ErrorCode::NotFound);
+}
+
+TEST(Navigation_RandomNavigablePointNearestLayer) {
+    // 첫 투영은 후보 높이(origin.z)에 3차원으로 가장 가까운 층을 고른다(6.9절 차이 40).
+    NavGeometry geometry;
+    REQUIRE(AddFloor(geometry, -Half, -Half, Half, Half, 0.0));
+    REQUIRE(AddFloor(geometry, -Half, -Half, 0.0, Half, 200.0));
+    NavMesh navMesh = BuildDefault(geometry, Bounds(-Half, -Half, -100, Half, Half, 500));
+    REQUIRE(navMesh.IsValid());
+    RandomStream random(RandomSeed);
+    for (int i = 0; i < RandomDraws; ++i) {
+        Result<NavLocation> point =
+            navMesh.RandomPointInNavigableRadius({-500, 0, 190}, 100.0, random);
+        REQUIRE(point);
+        CHECK(math::Abs(point.Value().location.z - 200.0) < CellTolerance);
+    }
+}
+
+TEST(Navigation_RandomNavigablePointErrors) {
+    NavMesh navMesh = TwoIslands();
+    REQUIRE(navMesh.IsValid());
+    RandomStream random(RandomSeed);
+    const double nan = platform::PlatformMath::QuietNaN<double>();
+    Result<NavLocation> nanOrigin =
+        navMesh.RandomPointInNavigableRadius({nan, 0, 0}, 100.0, random);
+    CHECK(!nanOrigin && nanOrigin.Error() == ErrorCode::InvalidArgument);
+    Result<NavLocation> negative = navMesh.RandomPointInNavigableRadius({0, 0, 0}, -1.0, random);
+    CHECK(!negative && negative.Error() == ErrorCode::InvalidArgument);
+    Result<NavLocation> nanRadius = navMesh.RandomPointInNavigableRadius({0, 0, 0}, nan, random);
+    CHECK(!nanRadius && nanRadius.Error() == ErrorCode::InvalidArgument);
+    Result<NavLocation> offMesh = navMesh.RandomPointInNavigableRadius({0, 5000, 0}, 100.0, random);
+    CHECK(!offMesh && offMesh.Error() == ErrorCode::NotFound);
+    NavMesh none;
+    Result<NavLocation> empty = none.RandomPointInNavigableRadius({0, 0, 0}, 100.0, random);
+    CHECK(!empty && empty.Error() == ErrorCode::NotReady);
+
+    // 모든 flag를 빼는 filter는 첫 투영과 대체 경로 모두에서 다각형을 뺀다.
+    SystemAllocator allocator;
+    NavQueryFilter excluding(allocator);
+    excluding.excludeFlags = AllPolyFlags;
+    for (int i = 0; i < RandomDraws; ++i) {
+        Result<NavLocation> filtered =
+            navMesh.RandomPointInNavigableRadius({-1000, 0, 0}, 500.0, random, &excluding);
+        CHECK(!filtered && filtered.Error() == ErrorCode::NotFound);
+    }
 }
 
 } // namespace rocks::test::nav_mesh_query_tests_file
