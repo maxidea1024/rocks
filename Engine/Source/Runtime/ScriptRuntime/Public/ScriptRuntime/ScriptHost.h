@@ -379,10 +379,13 @@ public:
     }
 
     // ---- Text 값(19장 23.2절 b-D5·b-D6 — ScriptHostTexts.cpp) ----
-    // VM Text 버퍼의 host 값 해제 hook이다(context는 이 host — VmExecution::SetHostValueRelease).
+    // VM Text 버퍼의 host 값 해제 hook이다(context는 이 host — VmExecution::SetHostValueHooks).
     // host 값은 host allocator에 둔 엔진 Text 하나의 주소다. ScriptRuntime이 session 실행 문맥에
     // 둔다(host가 session보다 오래 산다).
     static void ReleaseTextValue(void* context, uint64 value) noexcept;
+    // VM Text 버퍼의 host 값 같음 hook이다(23.11절 — Changed·초기값 캡처). 엔진 Text의
+    // IsIdentical(이력 구조 같음 — UE FText::IdenticalTo)이다.
+    static bool SameTextValue(void* context, uint64 left, uint64 right) noexcept;
     // 엔진 Text를 VM 값으로 만든다(참조 하나 — 호출자가 창에 두거나 놓는다). 보일 글자가 없는
     // Text(!IsValid·IsEmpty)는 null이다(빈 Text = 없음, b-D5). 실패: 실행 문맥에 해제 hook이 없으면
     // WrongContext(원인 Error 로그), 할당 실패는 OutOfMemory다.

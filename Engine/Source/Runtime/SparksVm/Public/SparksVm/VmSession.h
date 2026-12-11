@@ -441,9 +441,10 @@ public:
         return !listenersExact_ || listeners_.Find(publisher) != nullptr;
     }
 
-    // 두 Buf 값이 같은지다(SL 5.3절 Changed 비교 — 문자열 byte, 컨테이너·struct·Result는 원소별, 둘
-    // 다 null이면 같다). host가 엔진 값 사본을 비교할 때 쓴다(ScriptRuntime 18절 e1-D5).
-    static bool ValuesSame(const VmBuffer* left, const VmBuffer* right) noexcept;
+    // 두 Buf 값이 같은지다(SL 5.3절 Changed 비교 — 문자열 byte, 컨테이너·struct·Result는 원소별,
+    // Text는 실행 문맥의 host 같음 hook, 둘 다 null이면 같다). host가 엔진 값 사본을 비교할 때
+    // 쓴다(ScriptRuntime 18절 e1-D5).
+    bool ValuesSame(const VmBuffer* left, const VmBuffer* right) const noexcept;
 
     // publisher(handle)의 Changed를 지금 낼 수 있는지다(ScriptRuntime 18절 e1-D7): VM instance면
     // 활성일 때만(쓰기의 Changed와 같은 규칙), 그 밖(엔진 객체)은 늘 참이다.
@@ -1356,7 +1357,7 @@ private:
     // (아니면 거짓 — NeedsInit).
     bool SealDrafts(VmInitialValues& values) noexcept;
     // 두 캡처의 초안이 같은지다(비결정 검사).
-    static bool SameDrafts(const VmInitialValues& left, const VmInitialValues& right) noexcept;
+    bool SameDrafts(const VmInitialValues& left, const VmInitialValues& right) const noexcept;
 
     // module·classIndex 클래스 사슬(파생 → 기반)을 모은다(Chain과 같다 — instance 없이).
     uint32 ChainOf(const VmLinkedModule& module, uint32 classIndex,
