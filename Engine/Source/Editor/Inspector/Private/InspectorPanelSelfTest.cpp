@@ -109,6 +109,11 @@ bool InspectorPanel::SelfCheck(const PanelSelfCheckContext& context) noexcept {
         Log::Info(LogInspector, "The Inspector level checks are skipped on a user project");
     }
 
+    // 게임 타입 검사는 콘텐츠를 쓰지 않으므로 사용자 프로젝트에서도 한다(30.4절 9 ST7e2).
+    if (!context.selfTestType.IsEmpty()) {
+        passed = CheckGameType(context.selfTestType) && passed;
+    }
+
     return passed;
 }
 

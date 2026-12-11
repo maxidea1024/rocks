@@ -24,6 +24,7 @@ struct NavTileContextState {
     NavAreaTable areas;
     Array<Box<double>> bounds;
     uint64 buildSerial = 0;
+    uint32 agentIndex = 0;
 };
 
 } // namespace rocks::navigation

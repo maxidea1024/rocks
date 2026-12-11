@@ -149,7 +149,8 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
     // 검사 문맥에 등록부를 채운다(캡처 함수는 복사할 수 없어 받은 문맥의 것에 위임한다).
     PanelSelfCheckContext checkContext{.scratchProject = context.scratchProject,
                                        .panels =
-                                           context.panels != nullptr ? context.panels : panels_};
+                                           context.panels != nullptr ? context.panels : panels_,
+                                       .selfTestType = context.selfTestType};
     if (context.capture.IsBound()) {
         const PanelSelfCheckContext* source = &context;
         checkContext.capture = PanelSelfCheckCapture::CreateLambda(

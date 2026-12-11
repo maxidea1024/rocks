@@ -1,4 +1,5 @@
 #include "StrataLog.h"
+#include "StrataSettings.h"
 
 #include <Base/Compiler.h>
 #include <Core/App/ProcessCommandLine.h>
@@ -27,6 +28,9 @@ constexpr rocks::StringView SelfTestArgument = "--self-test";
 constexpr rocks::StringView SnapshotArgument = "--snapshot";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
 constexpr rocks::StringView NoSplashArgument = "--no-splash";
+// self-test가 Inspector에 보일지 볼 게임 타입 인자다(30.4절 9 ST7e2 — `--self-test-type=<도구
+// 이름>`).
+constexpr rocks::StringView SelfTestTypeArgument = "--self-test-type=";
 // 다시 빌드가 쓰는 이 Strata의 빌드 구성 이름이다(SDK 구성 — Asan·Coverage는 Debug, 30.4절 7
 // ST7d3).
 constexpr rocks::StringView StrataBuildConfiguration = ROCKS_BUILD_DEBUG         ? "Debug"
@@ -56,6 +60,7 @@ constexpr int ShellLoadFailed = 21;
 constexpr int ShellMissing = 22;
 constexpr int GraphicsBackendFailed = 23;
 constexpr int FeatureLoadFailed = 25;
+constexpr int SettingsFailed = 26;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
@@ -94,6 +99,19 @@ bool HasArgument(rocks::Span<const rocks::StringView> arguments,
     }
 
     return false;
+}
+
+// `<prefix><값>` 꼴 인자의 값이다(첫 것 — 없으면 빈 view). 값은 arguments를 빌린다.
+rocks::StringView ArgumentValue(rocks::Span<const rocks::StringView> arguments,
+                                rocks::StringView prefix) noexcept {
+    for (const rocks::StringView argument : arguments) {
+        if (argument.StartsWith(prefix, rocks::StringComparison::CaseSensitive)) {
+            return argument.SliceBytes(prefix.ByteCount(),
+                                       argument.ByteCount() - prefix.ByteCount());
+        }
+    }
+
+    return {};
 }
 
 // `--graphics=<이름>` 값이다(없으면 플랫폼 기본, 모르는 이름은 Error와 함께 실패).
@@ -286,6 +304,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.selfTest = HasArgument(arguments, SelfTestArgument);
     args.snapshot = HasArgument(arguments, SnapshotArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
+    args.selfTestType = ArgumentValue(arguments, SelfTestTypeArgument);
     // 프로젝트는 Launch가 풀었다(30.4절 6 — 위치 인자·기술자·게임 모듈 붙이기). 풀지 못한 인자는
     // Launch가 Error와 ShellProjectOpenFailedExitCode로 이미 끝냈다.
     const rocks::launch::ProjectInfo& project = context.Project();
@@ -328,6 +347,19 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         };
     }
 
+    // 설정 문맥을 세운다(30.4절 9 ST7e1 — 프로젝트 설정 층, 셸보다 오래 산다). 시작 화면보다
+    // 먼저다(ui.splash.* 자리). 실패는 BootStrataSettings가 기록했다.
+    rocks::HostSettings settings(context.DefaultAllocator());
+    if (!rocks::editor::BootStrataSettings(settings, {.unattended = args.selfTest || args.snapshot,
+                                                      .projectDirectory = project.directory,
+                                                      .projectName = project.name,
+                                                      .arguments = arguments,
+                                                      .allocator = &context.DefaultAllocator(),
+                                                      .modules = &context.Modules()})) {
+        return SettingsFailed;
+    }
+
+    args.settings = &settings.Context();
     // 진행 중계를 켠다(Docs/Design/RocksStrata 28장 STD98 — 시작 화면보다 먼저 켜고 셸이 끝난 뒤
     // 끈다). 켜지 못해도 시작은 계속한다(진행만 보이지 않는다).
     StrataProgressHub progressHub(context.DefaultAllocator());

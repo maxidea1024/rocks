@@ -108,6 +108,12 @@ public:
         return openResult_;
     }
 
+    // 편집 World의 타입 Registry다(설정의 types — 에셋 세션과 같은 Registry, 게임 모듈 타입 포함).
+    // 설정에 없었으면 null이다. 이 세션보다 오래 산다.
+    TypeRegistry* Types() const noexcept {
+        return config_.types;
+    }
+
     // 편집 World·편입한 Level·World 문서다(열린 레벨이 없으면 null).
     World* GetWorld() const noexcept {
         return world_.Get();

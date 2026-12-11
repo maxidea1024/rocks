@@ -211,4 +211,13 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 
 ## 6.10 구현 반영
 
-(구현하며 채운다.)
+- NV6a1(개정 52):
+  - 공개 형식:
+    - `NavOffMeshLink`(`Navigation/NavOffMeshLink.h` — `owner`는 보고 표지, `NavAllAgentsMask`)
+    - `NavGeometry::links`·`AddLink`
+    - `NavDroppedLink`(`owner`·시작 tile)
+  - agent 번호: `NavMeshBuilder::Build`·`CreateForLevelData`의 마지막 인자 `agentIndex`(기본 0)를 navmesh가 쥔다(`NavMesh::AgentIndex`). tile 다시 짓기와 문맥 사본도 같은 번호로 link 마스크를 거른다. subsystem은 설정 agent 번호를 넘긴다.
+  - 보고: 전체 빌드는 `NavMesh::DroppedLinks`, tile 다시 짓기는 `NavTileData::DroppedLinks`다. link는 시작점 tile(내림)로 나눈다. 다각형 있는 tile은 tile header 범위로 Detour와 같이 분류한 link를 담긴 연결(입력 차례, 시작점 값)과 견준다. 빈 tile은 그 tile에서 시작하는 link 모두다. 전체 빌드는 경계 tile 밖 시작점도 넣는다. tile 다시 짓기는 경계 밖 좌표를 보고하지 않는다(짓지 않는 좌표).
+  - 빌드는 area 표에 없는 link area를 거부한다(InvalidArgument — modifier와 같다).
+  - 정규형은 `navigation::CanonicalTileVerts`(`Private/NavTileCanonical.h`) 하나를 `AppendTileBytes`와 레벨 데이터 쓰기가 같이 쓴다.
+  - 레벨 데이터 검사: 지면 다각형 1개 이상(`offMeshBase ≥ 1`), off-mesh 다각형·연결 칸(6.3.1절). 판은 그대로다.
