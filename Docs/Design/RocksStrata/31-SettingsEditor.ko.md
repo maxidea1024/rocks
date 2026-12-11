@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 17(2026-12-11 — ST5g1–ST5g4c 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 18(2026-12-11 — ST5g1–ST5g4 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
 
 ### 31.1 확인한 사실
 
@@ -211,7 +211,8 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
     - 설정 모듈이 패널 둘에 selfCheck를 단다(`SettingsPanel::SelfCheck` — 파일 `SettingsPanelSelfTest.cpp`). 메뉴 등록부는 모듈이 쥔 셸 `Menus()`를 넘긴다.
       - 공통: 세션을 쥐었고 보기가 있다. Edit › Configuration 묶음에 그 패널 항목(이름 = 패널 ID)이 있다(`MenuRegistry::Outline`).
       - Project Settings: 카탈로그의 Engine.Physics 절을 고른다(`Select`). 행 `defaultGravityZ` 값이 세션 `ExportConfigValue`(그 절 config 값의 Edit 용도 JSON)의 값과 같다. 캡처 `ProjectSettings.ppm`.
-      - Editor Preferences: Editor.Inspector 절을 고르고 캡처 `EditorPreferences.ppm`. self-test 프로젝트면 `preserveScaleRatio` 행을 뒤집어 쓰고(사용자 층 — 사용자 폴더의 self-test 프로젝트 이름 아래라 사용자 프로젝트와 섞이지 않는다) config 값이 바뀌고 저장 줄 파일이 있는지 본 뒤, `ApplyReset`으로 지워 config 값이 처음 값으로 돌아오는지 본다. 사용자 프로젝트에서는 쓰지 않는다(STD58).
+      - Editor Preferences: Editor.Inspector 절을 고르고 행 `preserveScaleRatio` 값이 config 값과 같은지 본다. 캡처 `EditorPreferences.ppm`.
+      - 두 패널 모두: 쓸 층이 없으면(구현 중 확인 — 사람 없는 실행은 Sealed라 사용자 층이 없고, 설정은 self-test 프로젝트를 열기 전에 시작해 프로젝트 층도 없다, STD36) 보기가 읽기 전용이고 안내 줄이 보이며 저장 줄이 숨고 Reset·행 편집이 꺼진다. 그래서 self-test는 쓰지 않는다 — 쓰기·Reset 흐름은 EditorTests(`SettingsSession_*`·`SettingsView_*`)가 본다.
     - 세션 공개: `ExportConfigValue(type, JsonDocument&)` — 연 절(대리 객체가 있는 절)의 지금 config 값이다. 오류: 시작 전 NotReady, 열지 않은 절·config 값 없음 NotFound, 내보내기 오류.
 
 ### 31.5 시험
@@ -227,7 +228,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 - self-test(scratch 프로젝트에서만 — STD58):
   - Edit 메뉴에 두 항목이 있고, 셸이 같은 길(`Open`)로 패널을 연다(세부 15).
   - Project Settings 트리에 Physics 절이 있고 행 값이 config 값과 같다.
-  - Editor Preferences의 Inspector 절 배율 잠금을 바꾸면 사용자 파일에 쓰인다.
+  - Editor Preferences Inspector 절 행 값이 config 값과 같고, 쓸 층이 없는 실행에서 두 패널이 읽기 전용으로 보인다(세부 15).
   - 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm`을 직접 본다.
 
 ### 31.6 한계·UE와 다른 점
@@ -257,7 +258,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | ST5g4c1 | 세부 14 c1: Inspector `InspectorEditGate`·격자 `toolTipNote`, 세션 hook(UserConfig 아닌 멤버 읽기 전용 "Not a user setting", 가린 층 note) — 끝(76747fd46) | EditorTests(`InspectorEditGate_*` 2·`SettingsSession_*` EditState 검사) |
 | ST5g4c2 | 세부 14 c2: 절 머리 저장 줄·Show in Explorer(`platform::RevealInFileManager`), Reset to Defaults 확인 대화상자 — 끝(66506c6b4) | EditorTests(`SettingsView_HeaderShowsSaveLine`)·Foundation(`RevealInFileManager_*` 2) |
 | ST5g4c3 | 세부 14 c3: 세션 `OnWritten`·`SettingsNotices`(쓰기·저장 실패·가려진 쓰기 알림), 재시작 알림·`ShellExtensions::RequestRestart`·절 머리 대기 수, 마지막 쓴 값 기준 비교 — 끝(929579256) | EditorTests(`SettingsSession_NoticesShadowAndRestart`), Strata self-test |
-| ST5g4d | 세부 15: 셸이 열지 않는 확장의 selfCheck를 열어 부름, 설정 패널 selfCheck(메뉴 항목·Physics 행 값·Inspector 절 쓰기와 Reset), 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm` 직접 확인 | Strata self-test |
+| ST5g4d | 세부 15: 셸이 열지 않는 확장의 selfCheck를 열어 부름, 설정 패널 selfCheck(메뉴 항목·Physics·Inspector 행 값·읽기 전용 상태), 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm` 직접 확인 — 끝(03f41d91d) | Strata self-test, EditorTests(`ShellExtensions_RegisterWithoutOpening`·`SettingsSession_StartTwiceAndUnknownSection`) |
 
 ### 31.8 개정 이력
 
@@ -280,3 +281,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 15 | 2026-12-11 | 세부 14(ST5g4c를 c1 행 hook·c2 절 머리·c3 알림·재시작으로 나눔 — `InspectorEditGate`, `RevealInFileManager`, Reset 묻기·적용 분리, `SettingsNotices`, `RequestRestart`) |
 | 16 | 2026-12-11 | ST5g4c 구현 기록: c1 hook은 값 읽기 때 대상마다 부르고 행 툴팁에 note(`PropertyGridItem::toolTipNote`), c2 `RevealInFileManager`는 Windows만(Posix Unsupported), c3 알림 서비스는 모듈 Startup이 host에 줌(`SetShellServices`), 쓰기 비교 기준을 마지막 쓴 대리 값으로(가린·재시작 대기 멤버 되풀이 쓰기 막음), Config `ConfigLayerName` export, 재시작 대기 멤버 다시 읽기 한계(31.6) |
 | 17 | 2026-12-11 | 세부 15(ST5g4d self-test — 셸이 열지 않는 확장의 selfCheck를 열어 부르고 닫음, 설정 패널 selfCheck, 세션 `ExportConfigValue`) |
+| 18 | 2026-12-11 | ST5g4d 구현 기록: self-test 실행은 쓸 층이 없어(Sealed·프로젝트 전 시작) 설정 패널을 읽기 전용으로 확인하고 쓰기는 EditorTests에 맡김, 캡처 둘 직접 확인(절 머리·안내·꺼진 Reset·행 값), Physics Max Linear Velocity 기본값이 긴 소수로 보임(설정 기본값 표시 — 이 장 밖) |
