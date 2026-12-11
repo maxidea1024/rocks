@@ -121,11 +121,12 @@ public:
     Result<void> TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                 LinearColor color, int32 layer, bool useGlyphColor = true) noexcept;
     // glyphs의 외곽선 글리프를 color 한 색으로 기록한다(Docs/Design/UiToolkit 45.2절 6항 — UE
-    // 외곽선 pass). 원본(source.resolver)이 있는 글리프마다 outline으로 resolve한다. 축 정렬
-    // 등배율 변환이면 그 배율(1 포함, 1/16 단위)로 래스터해 창 픽셀에 맞추고, 아니면 배율 1
-    // 래스터를 늘려 그린다. 원본이 없거나 외곽선을 지원하지 않는 글리프는 missing대로 건너뛰거나
-    // 채움 글리프를 color 알파 실루엣으로 그린다(외곽선 그림자 — 45.2절 9항). resolve 실패는 그
-    // 글리프만 건너뛰고 GlyphOutlineFailures()에 세며, 프로세스 첫 실패만 Warning으로 남긴다.
+    // 외곽선 pass). 원본(source.resolver)이 있는 글리프마다 outline으로 resolve한다. 배율 규칙은
+    // TryAddGlyphRun과 같다: 축 정렬 등배율 변환이고 1/16 단위로 맞춘 배율이 1이 아니면 그
+    // 배율로 래스터해 창 픽셀에 맞추고, 아니면 배율 1 래스터를 그린다(배율이 1이 아니면 늘려).
+    // 원본이 없거나 외곽선을 지원하지 않는 글리프는 missing대로 건너뛰거나 채움 글리프를 color
+    // 알파 실루엣으로 그린다(외곽선 그림자 — 45.2절 9항). resolve 실패는 GlyphOutlineFailures()에
+    // 세고(프로세스 첫 실패만 Warning) missing대로 건너뛰거나 실루엣으로 그린다.
     // outline.size가 0이거나 color 알파가 0이면 아무것도 기록하지 않는다. 색·두께·글리프 값이
     // 그릴 수 없는 값이면 InvalidArgument다.
     //

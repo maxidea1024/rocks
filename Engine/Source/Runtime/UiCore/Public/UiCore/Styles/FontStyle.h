@@ -15,6 +15,13 @@ struct FontStyle {
     // 셰이핑에는 쓰지 않고, 글꼴 지정으로 셰이핑한 레이블에 함께 넣는다.
     FontOutline outline{};
     bool operator==(const FontStyle&) const noexcept = default;
+
+    // 셰이핑 결과가 같은 지정인지다(외곽선처럼 셰이핑 뒤 넣는 그리기 값은 빼고 본다 — UE
+    // FSlateFontInfo::IsIdenticalToForCaching). 셰이핑에 쓰는 필드를 더하면 여기에도 더한다.
+    constexpr bool SameShaping(const FontStyle& other) const noexcept {
+        return typeface == other.typeface && size == other.size &&
+               letterSpacing == other.letterSpacing;
+    }
 };
 
 } // namespace rocks::ui

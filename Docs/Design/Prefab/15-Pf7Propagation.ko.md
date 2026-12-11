@@ -485,3 +485,14 @@ PF7a2a 리뷰(필수 없음, 권장 넷·사소 여섯)와 PF7a2b 리뷰(필수 
   - 준비 뒤 묶음 전에 인스턴스가 사라지는 경우(StaleHandle).
   - 실제 잃음 경로: 파괴·Settle·되돌림 실패를 결정적으로 만들 길이 없어 보관은 `KeepPlacement` 단위 시험으로 본다.
 - **검증**: EngineTests 빌드 경고 없음. `PrefabRebase_` 48/0, `Prefab` 338/0(두 번), `World` 404/0, `Level` 134/0.
+
+### 16.23 PF7a2 재리뷰 반영(개정 17)
+
+- **보관 기록도 저장에서 추가 중첩을 거부한다**(R2): 잃은 레벨 인스턴스의 기록(`KeepPlacement`)은 편집 World 기록이라 NestedInstance 추가 노드를 품을 수 있다. 저장 sync가 추적 기록과 보관 원소 모두에 같은 검사(`RejectAddedNested`)를 한다. 레벨에서 읽은 보관 원소가 품었으면 P6-D8을 어긴 레벨이라 역시 거부한다(조용히 다시 쓰지 않는다). Tryout은 받는다.
+- **대상 중복은 id 전체로 본다**(R3): 세션 원소는 낡은 id일 수 있어 slot만 보면 같은 slot의 살아 있는 id가 빠진다. 열쇠는 generation과 slot이고, 낡은 id는 대상으로 남아 결과가 `StaleHandle`이다.
+- **준비 단계의 상주 lease 검사를 되살린다**(S1): 키 비교 뒤 공급이 lease를 주면 `Unsupported`와 Error 로그다.
+- **`KeepPlacement` 주석**(S3): 빈 instanceGuid도 받고 다시 시도가 `InvalidArgument`로 보관에 남긴다.
+- **시험**(R1·S2):
+  - `PrefabRebase_ScratchFillPerInstance`: 두 fill Actor가 모두 파괴(대기)되고 새 노드 handle이 그와 다른지 본다. 복사가 없으면 앞 대상의 Actor가 본문에 남아 잡힌다.
+  - `PrefabPlacement_KeepLostPlacement`: 저장 sync가 보관 기록을 instanceGuid 순으로 섞어 낸다.
+  - 새 `PrefabPlacement_KeptNestedRejectedOnSave`: 추가 중첩을 품은 보관 기록은 저장 sync `InvalidArgument`, Tryout은 받는다.
