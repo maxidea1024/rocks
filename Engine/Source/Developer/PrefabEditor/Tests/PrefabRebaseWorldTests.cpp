@@ -1,6 +1,4 @@
-#include <PrefabEditor/PrefabNestedEdit.h>
-#include <PrefabEditor/PrefabRebase.h>
-#include "PrefabLayeredTestScene.h"
+#include "PrefabRebaseTestScene.h"
 
 // World 일괄 전파·세션 인스턴스 전파·레벨 인스턴스 되돌리기 시험이다(Docs/Design/Prefab/
 // 15-Pf7Propagation.ko.md 16.7·16.20절 PF7a2b): 한 인스턴스가 실패해도 나머지는 전파하고, 세션
@@ -9,21 +7,10 @@
 // 만든 순서와 상관없고, 실패한 배치를 다시 시도하며, before로 되돌린다.
 namespace rocks::prefab_placement_test::rebase_world_file {
 
-using namespace layered_test;
+using namespace rebase_test;
 
 namespace {
 
-// 원형을 다시 저장할 때의 score다.
-constexpr int32 RevisedScore = 31;
-constexpr int32 RevisedHolderScore = 32;
-// 인스턴스에서 바꾼 score다.
-constexpr int32 InstanceScore = 7;
-// 층 extra의 새 score다.
-constexpr int32 RevisedLayerScore = 41;
-// 세션이 더한 Actor의 score다.
-constexpr int32 SessionScore = 23;
-// Outer 안 Pair 중첩의 NodeGuid다.
-constexpr Guid NestedPairNode{0x4e455354ull, 2};
 // 순서 시험 Level 이름이다(이름 순 Alpha < Beta).
 constexpr const char* AlphaLevel = "Alpha";
 constexpr const char* BetaLevel = "Beta";
@@ -37,127 +24,6 @@ constexpr uint64 RetryOpenSalt = 74;
 constexpr uint64 TryoutSalt = 75;
 // 늦게 만드는 prefab 경로다(MissingPrefabId로 만든다).
 constexpr const char* LatePrefabPath = "/Game/Prefabs/LateRebase";
-
-// 저장 World에서 저작한 Pair(holder·target)·Duo(sub·extra) handle과 NodeGuid다(다시 저장용).
-struct Authors {
-    ObjectHandle holder;
-    ObjectHandle target;
-    ObjectHandle sub;
-    ObjectHandle extra;
-    Authored nodes;
-};
-
-bool AuthorAll(SaveScene& save, Authors& out) noexcept {
-    if (!save.NewPrefab(PairId, PairPath) || !save.NewPrefab(DuoId, DuoPath)) {
-        return false;
-    }
-
-    out.holder = save.Spawn<SaveActor>();
-    out.target = save.Spawn<SaveActor>();
-    out.sub = save.Spawn<SubobjectActor>();
-    out.extra = save.Spawn<SaveActor>();
-    const ObjectHandle pair[] = {out.holder, out.target};
-    const ObjectHandle duo[] = {out.sub, out.extra};
-    if (!save.Save(MakePrefabBodySaveInput(pair), PairId) ||
-        !save.Save(MakePrefabBodySaveInput(duo), DuoId)) {
-        return false;
-    }
-
-    World& world = *save.side.world;
-    out.nodes = Authored{EntityOf(world, out.holder), EntityOf(world, out.target),
-                         EntityOf(world, out.sub), EntityOf(world, out.extra)};
-    return true;
-}
-
-bool ResavePair(SaveScene& save, const Authors& authors) noexcept {
-    const ObjectHandle roots[] = {authors.holder, authors.target};
-    return save.Save(MakePrefabBodySaveInput(roots), PairId).IsOk();
-}
-
-bool ResaveDuo(SaveScene& save, const Authors& authors) noexcept {
-    const ObjectHandle roots[] = {authors.sub, authors.extra};
-    return save.Save(MakePrefabBodySaveInput(roots), DuoId).IsOk();
-}
-
-// asset 원형 인스턴스를 level에 추적 spawn한다.
-Result<PrefabInstanceId> PlaceIn(PrefabLevelPlacements& placements, ObjectHandle level,
-                                 Allocator& allocator, Guid instance, uint64 asset) noexcept {
-    PrefabPlacement placement(allocator);
-    placement.instanceGuid = instance;
-    if (!placement.prefab.TryAssign(FixedId(asset), StringView())) {
-        return Result<PrefabInstanceId>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    return SpawnPrefabPlacement(placements, level, placement);
-}
-
-ObjectHandle NodeOf(PrefabWorld& prefabs, PrefabInstanceId id, const Guid& node) noexcept {
-    auto found = FindPrefabNode(prefabs, id, node);
-    return found ? found.Value() : ObjectHandle{};
-}
-
-// results에서 old가 id인 원소다.
-const PrefabRebaseResult* ResultOf(const Array<PrefabRebaseResult>& results,
-                                   PrefabInstanceId id) noexcept {
-    for (const PrefabRebaseResult& result : results) {
-        if (result.old == id) {
-            return &result;
-        }
-    }
-
-    return nullptr;
-}
-
-// Outer(Pair 중첩 하나)를 저장한다.
-bool SaveOuter(SaveScene& save) noexcept {
-    auto nested = save.Place(NestedPairNode, PairId, At(FirstX, 0.0, 0.0));
-    if (!nested) {
-        return false;
-    }
-
-    const PrefabInstanceId nestedIds[] = {nested.Value()};
-    return save.Save(save.Input(nestedIds), OuterId).IsOk();
-}
-
-// base의 variant V를 overrides 없이 저장한다.
-bool SaveVariant(SaveScene& save, uint64 base) noexcept {
-    if (!save.NewPrefab(VariantId, VariantPath)) {
-        return false;
-    }
-
-    auto edit = PlaceVariantEdit(save, base, VariantId);
-    return edit && save.Save(VariantInput(save, edit.Value()), VariantId).IsOk();
-}
-
-Result<void> RebaseWorld(EditorSide& side, Span<PrefabEditSession* const> sessions,
-                         Array<PrefabRebaseResult>& out, const PrefabRebaseOptions& options = {},
-                         const PrefabSessionInputs& inputs = {},
-                         AssetDiagnostic* failure = nullptr) noexcept {
-    return RebasePrefabWorldInstances(*side.placements, side.sync.Get(), sessions, inputs, options,
-                                      out, failure);
-}
-
-// 세션 variant 인스턴스에 세션이 더한 Actor 하나를 addedRoots로 주는 세션 fill이다.
-struct SessionRootsFill {
-    static Result<void> Fill(PrefabEditSession& session, PrefabInstanceId instance,
-                             PrefabPlacementCaptureInput& input, void* user) noexcept {
-        auto* self = static_cast<SessionRootsFill*>(user);
-        ++self->calls;
-        if (&session == self->session && instance == session.Variant()) {
-            input.addedRoots = self->roots;
-        }
-
-        return Result<void>::Success();
-    }
-
-    PrefabSessionInputs Inputs() noexcept {
-        return PrefabSessionInputs{&SessionRootsFill::Fill, this};
-    }
-
-    PrefabEditSession* session = nullptr;
-    ObjectHandle roots[1];
-    uint32 calls = 0;
-};
 
 // MissingPrefabId로 SubobjectActor 하나를 root로 한 prefab을 만든다.
 bool AuthorLatePrefab(PlacementScene& scene) noexcept {
@@ -259,9 +125,9 @@ TEST(PrefabRebase_FailureKeepsOthers) {
     CHECK(stats.failed == 1);
 }
 
-// 세션 인스턴스(Outer 세션의 중첩 N, V 세션의 variant 편집 인스턴스)는 같은 Level이라 한 번 훑고
-// 둘 다 새 id로 다시 spawn한다: 세션 자리(Nested()[0]·Variant())가 새 id, 옛 항목 없음, 값은 새
-// 원형 값. 결과 순서는 sessions 인자 순이다.
+// 세션 인스턴스(Outer 세션의 중첩 N, V 세션의 variant 편집 인스턴스)와 같은 Level의 레벨 인스턴스는
+// 한 묶음이라 한 번 훑고 셋 다 새 id로 다시 spawn한다: 세션 자리(Nested()[0]·Variant())가 새 id,
+// 옛 항목 없음, 값은 새 원형 값. 결과 순서는 레벨 인스턴스 → sessions 인자 순이다.
 TEST(PrefabRebase_SessionInstances) {
     SaveScene save("prefab-rebase-world-sessions");
     REQUIRE(save.ready);
@@ -283,6 +149,8 @@ TEST(PrefabRebase_SessionInstances) {
     const PrefabInstanceId nested = outer.Nested()[0];
     const PrefabInstanceId edit = variant.Variant();
     REQUIRE(edit.IsValid());
+    auto placed = PlaceIn(*open.side.placements, open.side.level, allocator, ThirdInstance, PairId);
+    REQUIRE(placed);
 
     REQUIRE(SetScore(*save.side.world, authors.target, RevisedScore));
     REQUIRE(ResavePair(save, authors));
@@ -292,9 +160,10 @@ TEST(PrefabRebase_SessionInstances) {
     PrefabRebaseOptions options;
     options.stats = &stats;
     REQUIRE(RebaseWorld(open.side, sessions, results, options));
-    REQUIRE(results.Size() == 2);
-    CHECK(results[0].old == nested);
-    CHECK(results[1].old == edit);
+    REQUIRE(results.Size() == 3);
+    CHECK(results[0].old == placed.Value());
+    CHECK(results[1].old == nested);
+    CHECK(results[2].old == edit);
     for (const PrefabRebaseResult& result : results) {
         CHECK(result.rebased);
         CHECK(result.current != result.old);
@@ -302,10 +171,10 @@ TEST(PrefabRebase_SessionInstances) {
         CHECK(ScoreOf(other, NodeOf(opened, result.current, authors.nodes.target)) == RevisedScore);
     }
 
-    CHECK(outer.Nested()[0] == results[0].current);
-    CHECK(variant.Variant() == results[1].current);
+    CHECK(outer.Nested()[0] == results[1].current);
+    CHECK(variant.Variant() == results[2].current);
     CHECK(stats.bodyWalks == 1);
-    CHECK(stats.rebased == 2);
+    CHECK(stats.rebased == 3);
 }
 
 // 층 세션 인스턴스(V 세션에 G = Duo를 더함)는 기준 Pair 키가 같아도 Duo만 다시 저장하면 전파한다:

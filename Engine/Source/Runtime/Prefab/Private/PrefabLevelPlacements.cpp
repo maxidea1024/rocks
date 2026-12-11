@@ -301,16 +301,61 @@ void PrefabLevelPlacements::PruneFailed() noexcept {
     prefab_level_placements::PruneByLevel(failed_, alive);
 }
 
-Result<void> PrefabLevelPlacements::KeepFailed(World& world, ObjectHandle level,
-                                               uint32 index) noexcept {
+void PrefabLevelPlacements::BeginKeep() noexcept {
     if (retrying_ != 0) {
         Log::Error(prefab_level_placements::LogPrefabPlacement,
                    "Prefab placement keeping ran inside RetryFailedPrefabPlacements; the retried "
                    "placement it holds would move");
-        platform::Fatal("PrefabLevelPlacements::KeepFailed inside a retry");
+        platform::Fatal("PrefabLevelPlacements keeping inside a retry");
     }
 
     PruneFailed();
+}
+
+Result<void> PrefabLevelPlacements::InsertFailed(FailedPlacement&& entry) noexcept {
+    // 같은 instanceGuid 뒤(upper bound)에 넣는다 — 비었거나 같은 Guid의 다른 원소도 따로 남고 같은
+    // Guid끼리는 넣은 순서다(spawn hook이 원소를 오름차순으로 넘긴다).
+    usize at = 0;
+    while (at < failed_.Size() && !GuidLess(entry.instanceGuid, failed_[at].instanceGuid)) {
+        ++at;
+    }
+
+    return failed_.TryInsert(Move(entry), at);
+}
+
+Result<void> PrefabLevelPlacements::KeepPlacement(ObjectHandle level,
+                                                  const PrefabPlacement& placement) noexcept {
+    BeginKeep();
+    if (!LevelAlive(level)) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    FailedPlacement entry;
+    entry.level = level;
+    entry.instanceGuid = placement.instanceGuid;
+    TypeRegistry& types = prefabs_->GetWorld().Objects().Types();
+    if (auto emplaced = entry.element.Emplace<PrefabPlacement>(types, allocator_); !emplaced) {
+        return emplaced;
+    }
+
+    PrefabPlacement& copy = *entry.element.Get<PrefabPlacement>();
+    copy.instanceGuid = placement.instanceGuid;
+    copy.baseRevision = placement.baseRevision;
+    copy.transform = placement.transform;
+    if (auto assigned = copy.prefab.TryAssign(placement.prefab.asset, StringView()); !assigned) {
+        return assigned;
+    }
+
+    if (auto copied = CopyPrefabOverrideSet(placement.overrides, copy.overrides); !copied) {
+        return copied;
+    }
+
+    return InsertFailed(Move(entry));
+}
+
+Result<void> PrefabLevelPlacements::KeepFailed(World& world, ObjectHandle level,
+                                               uint32 index) noexcept {
+    BeginKeep();
     FailedPlacement entry;
     entry.level = level;
     auto cloned = world.With<Level>(level, [&](Level& owner) noexcept -> Result<void> {
@@ -333,16 +378,9 @@ Result<void> PrefabLevelPlacements::KeepFailed(World& world, ObjectHandle level,
         entry.element = Move(copy.Value());
         return Result<void>::Success();
     });
-    // 같은 instanceGuid 뒤(upper bound)에 넣는다 — 비었거나 같은 Guid의 다른 원소도 따로 남고 같은
-    // Guid끼리는 원래 원소 순서다(spawn hook이 원소를 오름차순으로 넘긴다).
     ErrorCode error = cloned ? ErrorCode::None : cloned.Error();
     if (error == ErrorCode::None) {
-        usize at = 0;
-        while (at < failed_.Size() && !GuidLess(entry.instanceGuid, failed_[at].instanceGuid)) {
-            ++at;
-        }
-
-        if (auto inserted = failed_.TryInsert(Move(entry), at); !inserted) {
+        if (auto inserted = InsertFailed(Move(entry)); !inserted) {
             error = inserted.Error();
         }
     }

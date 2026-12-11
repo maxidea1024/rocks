@@ -27,8 +27,24 @@ float WrapLimit(float requested, bool automatic, float allotted) noexcept {
     return requested == 0 ? allotted : math::Min(requested, allotted);
 }
 
-Vec2 ShadowExtent(Vec2 offset, LinearColor color) noexcept {
-    return color.a > 0 ? offset : Vec2{};
+// 각진 외곽선이 뾰족한 꼭짓점에서 나가는 두께 배수다(FreeType miter 한계 — TextLayoutBackend
+// FontRaster DefaultMiterLimit와 같다).
+constexpr float MiteredOutlineExtent = 2.0f;
+
+// 그림자·외곽선이 글리프 밖으로 차지하는 문단 여백(왼쪽·위·오른쪽·아래)이다(Docs/Design/UiToolkit
+// 45.2절 4항). 외곽선은 네 변 모두 ceil(두께 × 모서리 배수)만큼 차지한다(소수 두께는 화소로
+// 반올림되어 래스터된다). 보이는 그림자(알파 > 0)는 음수 offset이면 앞쪽을, 양수면 뒤쪽을
+// 차지하고, 그림자에도 외곽선을 쓰면 그 외곽선만큼 더 차지한다. 변마다 큰 쪽이다.
+Vec4 InkMargin(Vec2 shadowOffset, LinearColor shadowColor, const FontOutline& outline) noexcept {
+    const float edge = math::Ceil(outline.size * (outline.mitered ? MiteredOutlineExtent : 1.0f));
+    if (!(shadowColor.a > 0)) {
+        return {edge, edge, edge, edge};
+    }
+
+    const float shadowEdge = outline.applyToDropShadows ? edge : 0.0f;
+    return {
+        math::Max(edge, shadowEdge - shadowOffset.x), math::Max(edge, shadowEdge - shadowOffset.y),
+        math::Max(edge, shadowEdge + shadowOffset.x), math::Max(edge, shadowEdge + shadowOffset.y)};
 }
 
 bool IsValidDecoration(const LabelDecoration& decor) noexcept {
@@ -122,7 +138,7 @@ Result<void> TextLabel::SetShapedText(StringView source, Span<const text::TextCl
 
     auto arranged = Reflow(clusters, glyphs, WrapLimit(wrapWidth_, autoWrap_, allottedWidth_),
                            lineHeight, alignment_, rightToLeft, allottedWidth_, policy_, metrics_,
-                           ShadowExtent(shadowOffset_, shadowColor_), baseline);
+                           InkMargin(shadowOffset_, shadowColor_, outline_), baseline);
     if (!arranged) {
         return arranged;
     }
@@ -272,20 +288,17 @@ Result<void> TextLabel::ReflowCurrent() noexcept {
     return Reflow(clusters_.View(), glyphs_.View(),
                   WrapLimit(wrapWidth_, autoWrap_, allottedWidth_), lineHeight_, alignment_,
                   rightToLeft_, allottedWidth_, policy_, metrics_,
-                  ShadowExtent(shadowOffset_, shadowColor_), baseline_);
+                  InkMargin(shadowOffset_, shadowColor_, outline_), baseline_);
 }
 
 Result<void> TextLabel::Reflow(Span<const text::TextCluster> clusters,
                                Span<const LabelGlyph> glyphs, float width, float height,
                                text::TextAlignment alignment, bool rtl, float alignmentWidth,
                                text::TextWrapPolicy policy, const text::ParagraphMetrics& metrics,
-                               Vec2 shadowExtent, float baseline) noexcept {
+                               Vec4 inkMargin, float baseline) noexcept {
     auto paragraph = metrics;
     if (!glyphs.IsEmpty()) {
-        // 음수 그림자는 앞쪽 여백을, 양수 그림자는 뒤쪽 여백을 차지한다.
-        paragraph.margin = paragraph.margin +
-                           Vec4(math::Max(0.0f, -shadowExtent.x), math::Max(0.0f, -shadowExtent.y),
-                                math::Max(0.0f, shadowExtent.x), math::Max(0.0f, shadowExtent.y));
+        paragraph.margin = paragraph.margin + inkMargin;
     }
 
     text::TextLayoutModel layout(allocator_);
@@ -390,7 +403,7 @@ Result<void> TextLabel::SetLayoutOptions(float width, text::TextAlignment alignm
         auto arranged =
             Reflow(clusters_.View(), glyphs_.View(), WrapLimit(width, autoWrap, allottedWidth_),
                    lineHeight_, alignment, rightToLeft_, allottedWidth_, policy, metrics_,
-                   ShadowExtent(shadowOffset_, shadowColor_), baseline_);
+                   InkMargin(shadowOffset_, shadowColor_, outline_), baseline_);
         if (!arranged) {
             return arranged;
         }
@@ -418,9 +431,9 @@ Result<void> TextLabel::ArrangeForWidth(float width) noexcept {
     if (lineHeight_ > 0 && width != allottedWidth_ &&
         (wrapChanged || alignment_ != text::TextAlignment::Left)) {
         const Vec2 previous = layout_.DesiredSize();
-        auto arranged =
-            Reflow(clusters_.View(), glyphs_.View(), limit, lineHeight_, alignment_, rightToLeft_,
-                   width, policy_, metrics_, ShadowExtent(shadowOffset_, shadowColor_), baseline_);
+        auto arranged = Reflow(clusters_.View(), glyphs_.View(), limit, lineHeight_, alignment_,
+                               rightToLeft_, width, policy_, metrics_,
+                               InkMargin(shadowOffset_, shadowColor_, outline_), baseline_);
         if (!arranged) {
             return arranged;
         }
@@ -456,9 +469,9 @@ Result<void> TextLabel::SetParagraphStyle(const text::ParagraphMetrics& metrics,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const Vec2 extent = ShadowExtent(offset, color);
+    const Vec4 extent = InkMargin(offset, color, outline_);
     const bool layoutChanged =
-        metrics_ != metrics || ShadowExtent(shadowOffset_, shadowColor_) != extent;
+        metrics_ != metrics || InkMargin(shadowOffset_, shadowColor_, outline_) != extent;
     if (layoutChanged && lineHeight_ > 0) {
         auto arranged =
             Reflow(clusters_.View(), glyphs_.View(),
@@ -479,6 +492,47 @@ Result<void> TextLabel::SetParagraphStyle(const text::ParagraphMetrics& metrics,
     shadowOffset_ = offset;
     shadowColor_ = color;
     return Result<void>::Success();
+}
+
+Result<void> TextLabel::SetOutline(const FontOutline& outline) noexcept {
+    if (!outline.IsValid()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (outline == outline_) {
+        return Result<void>::Success();
+    }
+
+    // 여백이 바뀌면(두께·그림자 적용) 다시 배치하고, 색·모서리·채움 분리만 바뀌면 다시 그린다.
+    const Vec4 margin = InkMargin(shadowOffset_, shadowColor_, outline);
+    const bool layoutChanged = InkMargin(shadowOffset_, shadowColor_, outline_) != margin;
+    if (layoutChanged && lineHeight_ > 0) {
+        auto arranged =
+            Reflow(clusters_.View(), glyphs_.View(),
+                   WrapLimit(wrapWidth_, autoWrap_, allottedWidth_), lineHeight_, alignment_,
+                   rightToLeft_, allottedWidth_, policy_, metrics_, margin, baseline_);
+        if (!arranged) {
+            return arranged;
+        }
+    }
+
+    outline_ = outline;
+    // 묶인 레이블은 쥔 양식도 바꾼다(언어 전환으로 다시 셰이핑해도 이 값이 남게 — 45.2절 3항).
+    if (boundText_.IsValid()) {
+        boundStyle_.outline = outline;
+    }
+
+    if (layoutChanged) {
+        InvalidateLayout();
+    } else {
+        InvalidatePaint();
+    }
+
+    return Result<void>::Success();
+}
+
+const FontOutline& TextLabel::GetOutline() const noexcept {
+    return outline_;
 }
 
 void TextLabel::SetDecoration(bool underline, bool strikeThrough) noexcept {
@@ -510,6 +564,10 @@ Result<void> TextLabel::CopyParagraphTo(TextLabel& target) const noexcept {
     auto copied = target.SetLayoutOptions(wrapWidth_, alignment_, autoWrap_, policy_);
     if (copied) {
         copied = target.SetParagraphStyle(metrics_, shadowOffset_, shadowColor_);
+    }
+
+    if (copied) {
+        copied = target.SetOutline(outline_);
     }
 
     return copied;
@@ -644,11 +702,8 @@ Vec2 TextLabel::MeasureText(float width, Optional<text::TextWrapPolicy> policy) 
     }
 
     auto paragraph = metrics_;
-    const Vec2 shadow = ShadowExtent(shadowOffset_, shadowColor_);
     if (!glyphs_.IsEmpty()) {
-        paragraph.margin =
-            paragraph.margin + Vec4(math::Max(0.0f, -shadow.x), math::Max(0.0f, -shadow.y),
-                                    math::Max(0.0f, shadow.x), math::Max(0.0f, shadow.y));
+        paragraph.margin = paragraph.margin + InkMargin(shadowOffset_, shadowColor_, outline_);
     }
 
     text::TextLayoutModel layout(allocator_);
@@ -700,16 +755,20 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
             area.MakeChild(area.size, {1, 0, 0, 1, shadowOffset_.x, shadowOffset_.y}, {}, {});
         const auto shadowColor =
             LinearColor(shadowColor_.r, shadowColor_.g, shadowColor_.b, shadowColor_.a * color.a);
-        auto shadow = list.TryAddGlyphRun(geometry, positioned_.View(), shadowColor, layer, false);
+        auto shadow = PaintShadowGlyphs(list, geometry, positioned_.View(), shadowColor, layer);
         if (!shadow) {
             return shadow;
         }
     }
 
     // 클러스터별 색·바탕·선택이 없으면 글리프를 한 번에 그린다(지금까지의 빠른 길). 선택 바탕은
-    // 글리프 아래라 줄마다 그리는 길로 간다(27.8절).
+    // 글리프 아래라 줄마다 그리는 길로 간다(27.8절). 외곽선은 채움 바로 앞이다(45.2절 7항).
     if (!HasClusterPaint() && selectionBegin_ == selectionEnd_) {
-        auto painted = list.TryAddGlyphRun(area, positioned_.View(), color, layer);
+        auto painted = PaintOutlineGlyphs(list, area, positioned_.View(), layer);
+        if (painted) {
+            painted = list.TryAddGlyphRun(area, positioned_.View(), color, layer);
+        }
+
         if (!painted || (!underline_ && !strikeThrough_ && decorations_.IsEmpty())) {
             return painted;
         }
@@ -724,10 +783,14 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
         return Result<void>::Success();
     }
 
-    for (const auto& line : layout_.Lines()) {
-        auto drawn = PaintSpan(list, area, layer, line, 0, line.visualCount, color);
-        if (!drawn) {
-            return drawn;
+    // 단계마다 모든 줄을 그린다(45.2절 7항).
+    const SpanPhase phases[] = {SpanPhase::Background, SpanPhase::Outline, SpanPhase::Content};
+    for (const SpanPhase phase : phases) {
+        for (const auto& line : layout_.Lines()) {
+            auto drawn = PaintSpan(list, area, layer, line, 0, line.visualCount, color, phase);
+            if (!drawn) {
+                return drawn;
+            }
         }
     }
 
@@ -736,16 +799,28 @@ Result<void> TextLabel::OnPaint(PaintList& list, int32 layer) const noexcept {
 
 Result<void> TextLabel::PaintSpan(PaintList& list, const Geometry& area, int32 layer,
                                   const text::TextLine& line, usize first, usize count,
-                                  LinearColor color) const noexcept {
-    auto painted = PaintHighlights(list, area, layer, line, first, count);
-    if (painted) {
-        painted = PaintSelection(list, area, layer, line, first, count);
+                                  LinearColor color, SpanPhase phase) const noexcept {
+    if (phase == SpanPhase::Background) {
+        auto painted = PaintHighlights(list, area, layer, line, first, count);
+        if (painted) {
+            painted = PaintSelection(list, area, layer, line, first, count);
+        }
+
+        return painted;
     }
 
-    if (painted) {
-        painted = PaintGlyphSpans(list, area, layer, line, first, count, color);
+    if (phase == SpanPhase::Outline) {
+        if (!outline_.IsVisible() || visualGlyphStarts_.IsEmpty() || count == 0) {
+            return Result<void>::Success();
+        }
+
+        const usize glyphBegin = visualGlyphStarts_[line.firstVisual + first];
+        const usize glyphEnd = visualGlyphStarts_[line.firstVisual + first + count];
+        return PaintOutlineGlyphs(list, area,
+                                  {positioned_.Data() + glyphBegin, glyphEnd - glyphBegin}, layer);
     }
 
+    auto painted = PaintGlyphSpans(list, area, layer, line, first, count, color);
     if (painted) {
         painted = PaintDecorations(list, area, layer, line, first, count);
     }
@@ -873,6 +948,46 @@ Result<void> TextLabel::PaintGlyphSpans(PaintList& list, const Geometry& area, i
     return Result<void>::Success();
 }
 
+Vec4 TextLabel::CurrentInkMargin() const noexcept {
+    return InkMargin(shadowOffset_, shadowColor_, outline_);
+}
+
+PaintGlyphOutline TextLabel::RasterOutline() const noexcept {
+    return {outline_.size, outline_.mitered, outline_.separateFillAlpha};
+}
+
+Result<void> TextLabel::PaintShadowGlyphs(PaintList& list, const Geometry& geometry,
+                                          Span<const PaintGlyph> glyphs, LinearColor tint,
+                                          int32 layer) const noexcept {
+    if (!outline_.applyToDropShadows || !outline_.IsVisible()) {
+        return list.TryAddGlyphRun(geometry, glyphs, tint, layer, false);
+    }
+
+    // 외곽선 글리프는 채움 영역을 덮는다. 채움 분리일 때만 채움을 더 그린다(둘 다 그리면 반투명
+    // 그림자가 채움 영역에서만 진해진다). 채움을 따로 그리지 않으면 외곽선이 없는 글리프는 채움
+    // 실루엣으로 그린다(그림자가 빠지지 않게).
+    auto painted = list.TryAddGlyphOutlineRun(
+        geometry, glyphs, RasterOutline(), tint, layer,
+        outline_.separateFillAlpha ? GlyphOutlineMissing::Skip : GlyphOutlineMissing::Fill);
+    if (painted && outline_.separateFillAlpha) {
+        painted = list.TryAddGlyphRun(geometry, glyphs, tint, layer, false);
+    }
+
+    return painted;
+}
+
+Result<void> TextLabel::PaintOutlineGlyphs(PaintList& list, const Geometry& geometry,
+                                           Span<const PaintGlyph> glyphs,
+                                           int32 layer) const noexcept {
+    if (!outline_.IsVisible() || glyphs.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 글자색 알파는 곱하지 않는다(채움만 반투명하게 하는 separateFillAlpha — UE와 같다).
+    const LinearColor color = outline_.color.Resolve(list.Theme(), list.ColorContext());
+    return list.TryAddGlyphOutlineRun(geometry, glyphs, RasterOutline(), color, layer);
+}
+
 Result<void> TextLabel::PaintDecorations(PaintList& list, const Geometry& area, int32 layer,
                                          const text::TextLine& line, usize firstIndex,
                                          usize count) const noexcept {
@@ -951,7 +1066,8 @@ AccessibleRole TextLabel::GetAccessibleRole() const noexcept {
 
 Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
                                  const FontStyle& style) noexcept {
-    if (!text.IsValid() || !shaper || !math::IsFinite(style.size) || style.size <= 0) {
+    if (!text.IsValid() || !shaper || !math::IsFinite(style.size) || style.size <= 0 ||
+        !style.outline.IsValid()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -961,9 +1077,11 @@ Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
     const FontStyle previousStyle = boundStyle_;
     // 같은 shaper·양식으로 다시 묶으면 푼 글자가 지금 글자와 같을 때 셰이핑을 건너뛴다(9.2b절 —
     // 값이 자주 바뀌는 레이블을 매번 묶어도 비용이 없게). 처음 묶거나 shaper·양식이 바뀌면 늘
-    // 셰이핑한다.
+    // 셰이핑한다. 외곽선만 바뀌면 다시 셰이핑하지 않는다(셰이핑 뒤 넣는 그리기 값이다).
     const bool reshape = !previousText.IsValid() || previousShaper.Get() != shaper.Get() ||
-                         !(previousStyle == style);
+                         previousStyle.typeface != style.typeface ||
+                         previousStyle.size != style.size ||
+                         previousStyle.letterSpacing != style.letterSpacing;
     boundText_ = text.Clone();
     boundShaper_ = Move(shaper);
     boundStyle_ = style;
@@ -1108,6 +1226,13 @@ Result<void> TextLabel::ShapeBound(const TextContextSnapshot& context, bool forc
     }
 
     shown = true;
+    // 외곽선은 글꼴 지정의 일부다(45.2절 3항 — 셰이핑과 무관해 같은 글자여도 넣는다).
+    if (auto outlined = SetOutline(boundStyle_.outline); !outlined) {
+        Log::Error(LogTextLabel, "A bound text label could not apply its font outline: {Error}",
+                   ErrorCodeName(outlined.Error()));
+        return outlined;
+    }
+
     return resolved ? Result<void>::Success() : Result<void>::Failure(resolved.Error());
 }
 
