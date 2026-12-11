@@ -105,6 +105,14 @@ public:
     Result<void> RegisterLiteralProvider(const ScriptLiteralProvider& provider) noexcept;
     Result<void> RegisterLanguageFunction(const ScriptLanguageFunction& function) noexcept;
 
+    // host 값 종류(InputAction 등)의 생존 질의를 둔다(20장 24.5절 c2-D2 — 그 종류의 리터럴 공급자와
+    // 함께 등록한다). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미 더했으면 WrongContext(원인
+    // 로그), 그 밖은 ScriptHost::AddHostValueKind와 같다.
+    //   (void)runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction, &IsKnownAction,
+    //   bridge);
+    Result<void> RegisterHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
+                                       void* context) noexcept;
+
     // Tag 리터럴·`Tag.Find`·`TagSet.*`의 태그 사전을 둔다(22절 a-D6 — null이면 없음, 사전은 이
     // runtime보다 오래 산다). 모듈을 더하기 전에는 바꿀 수 있고, 뒤에는 같은 사전만 받는다(링크된
     // 리터럴 번호가 그 사전의 것이다 — 다르면 WrongContext, 원인 로그). ScriptSession이 World의

@@ -181,6 +181,19 @@ ScriptRuntime::RegisterLiteralProvider(const ScriptLiteralProvider& provider) no
     return host_.AddLiteralProvider(provider);
 }
 
+Result<void> ScriptRuntime::RegisterHostValueKind(ScriptHostValueKind kind,
+                                                  ScriptHostValueQuery query,
+                                                  void* context) noexcept {
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks host value kind {Kind} must be registered before any module is added",
+                   static_cast<uint32>(kind));
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.AddHostValueKind(kind, query, context);
+}
+
 Result<void>
 ScriptRuntime::RegisterLanguageFunction(const ScriptLanguageFunction& function) noexcept {
     if (!modules_.IsEmpty()) {
