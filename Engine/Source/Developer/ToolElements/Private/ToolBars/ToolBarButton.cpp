@@ -1,6 +1,8 @@
 #include "ToolBarContent.h"
 
 #include <ToolElements/ToolBars/ToolBarButton.h>
+#include <Core/Text/String.h>
+#include <Localization/Loc.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Popups/ToolTip.h>
@@ -11,6 +13,10 @@
 namespace rocks::ui {
 
 namespace {
+
+// 명령 툴팁 서식이다(설명 + 단축키 — UE MultiBox.cpp 109–117행).
+constexpr TextLiteral ToolTipWithShortcut =
+    Loc("ToolElements.ToolBar.ToolTipWithShortcut", "{Description} ({Shortcut})");
 
 // 토글 해제 이미지로 만든 버튼 스타일이다(체크 이미지는 OnPaint가 고른다). 여백은 토글 여백이다.
 ButtonStyle ToggleButtonStyle(const CheckBoxStyle& toggle, const ButtonStyle& button) noexcept {
@@ -46,7 +52,7 @@ Result<void> ToolBarButton::Initialize(InitArgs&& args) noexcept {
     auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
-                                       .label = args.block->label.View(),
+                                       .label = args.block->label.Clone(),
                                        .showLabel = args.showLabel});
     if (!content) {
         return Result<void>::Failure(content.Error());
@@ -113,49 +119,48 @@ bool ToolBarButton::IsChecked() const noexcept {
     return IsToggle() && checked_.Get();
 }
 
-Result<void> ToolBarButton::BuildToolTipText(String& out) const noexcept {
+Result<Text> ToolBarButton::BuildToolTipText() const noexcept {
     if (!block_) {
-        return Result<void>::Failure(ErrorCode::NotReady);
+        return Result<Text>::Failure(ErrorCode::NotReady);
     }
 
     // 설명은 블록 툴팁이다(명령이면 명령 설명 — UE ToolTip 속성, 라벨로 대체하지 않는다).
-    auto appended = out.TryAppend(block_->toolTip.View());
-    if (!appended || !block_->command || !commands_) {
-        return appended;
-    }
-
-    const CommandInfo* info = commands_->Definitions().Find(*block_->command);
-    if (!info) {
-        return Result<void>::Success();
-    }
-
-    const KeyChord chord = FirstValidChord(commands_->Bindings().Chords(*info));
+    const CommandInfo* info =
+        block_->command && commands_ ? commands_->Definitions().Find(*block_->command) : nullptr;
+    const KeyChord chord = info ? FirstValidChord(commands_->Bindings().Chords(*info)) : KeyChord{};
     if (chord == KeyChord{}) {
-        return Result<void>::Success();
+        return Result<Text>::Success(BlankIfEmpty(block_->toolTip));
     }
 
-    // UE "{ToolTipDescription} ({Keybinding})"(MultiBox.cpp 109–117행).
-    appended = out.TryAppend(" (");
-    if (appended) {
-        appended = FormatKeyChord(chord, out);
+    // UE "{ToolTipDescription} ({Keybinding})"(MultiBox.cpp 109–117행). 단축키 글자는 키 이름이라
+    // 번역하지 않는다.
+    String keys(allocator_);
+    if (auto formatted = FormatKeyChord(chord, keys); !formatted) {
+        return Result<Text>::Failure(formatted.Error());
     }
 
-    if (appended) {
-        appended = out.TryAppend(")");
+    const Text shortcut = Text::FromValue(keys.View());
+    const Text description = BlankIfEmpty(block_->toolTip);
+    if (!shortcut.IsValid() || !description.IsValid()) {
+        return Result<Text>::Failure(ErrorCode::OutOfMemory);
     }
 
-    return appended;
+    Text formatted =
+        ToolTipWithShortcut.Format({{"Description", description}, {"Shortcut", shortcut}});
+    if (!formatted.IsValid()) {
+        return Result<Text>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<Text>::Success(Move(formatted));
 }
 
 Result<SharedPtr<Element>> ToolBarButton::MakeToolTipElement() noexcept {
-    String text(allocator_);
-    auto built = BuildToolTipText(text);
-    if (!built) {
-        return Result<SharedPtr<Element>>::Failure(built.Error());
+    auto text = BuildToolTipText();
+    if (!text) {
+        return Result<SharedPtr<Element>>::Failure(text.Error());
     }
 
-    auto label =
-        MakePlainLabel(allocator_, shaper_, Text::FromValue(text.View()), ToolTipTextSize(*this));
+    auto label = MakePlainLabel(allocator_, shaper_, text.Value(), ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
@@ -199,7 +204,7 @@ Text ToolBarButton::DefaultAccessibleText() const noexcept {
         return Text();
     }
 
-    return Text::FromValue(block_->label.IsEmpty() ? block_->toolTip.View() : block_->label.View());
+    return (block_->label.IsEmpty() ? block_->toolTip : block_->label).Clone();
 }
 
 ColorRef ToolBarButton::GetForegroundColor() const noexcept {

@@ -508,7 +508,7 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
     }
 
     if (written) {
-        written = message.TryAppend(other ? other->label.View() : StringView{});
+        written = message.TryAppend(other ? other->label.SourcePattern() : StringView{});
     }
 
     auto warning =

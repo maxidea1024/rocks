@@ -109,17 +109,16 @@ void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind
         return;
     }
 
-    // 명령 목록은 메뉴보다 오래 산다(문서 계약). 실행·사용 가능·체크는 그때그때 묻는다. 명령
-    // 정의 문구는 아직 String이다(Localization 9.2b절 — LZ2c에서 Text).
+    // 명령 목록은 메뉴보다 오래 산다(문서 계약). 실행·사용 가능·체크는 그때그때 묻는다. 이름·
+    // 설명은 명령의 Text를 그대로 묶는다(언어 전환을 따른다).
     CommandDelegates delegates = MakeCommandAction(commands, id);
     MenuAction action{.execute = Move(delegates.execute),
                       .canExecute = Move(delegates.canExecute),
                       .isChecked = Move(delegates.isChecked),
                       .check = check,
                       .icon = icon,
-                      .toolTip = Text::FromValue(info->description.View())};
-    AddEntry(Text::FromValue(info->label.View()), Move(action),
-             FirstValidChord(commands.Bindings().Chords(*info)));
+                      .toolTip = info->description.Clone()};
+    AddEntry(info->label, Move(action), FirstValidChord(commands.Bindings().Chords(*info)));
 }
 
 void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget) noexcept {

@@ -54,7 +54,7 @@
       accepted: "51b07d2a",
     },
     // 낡음: 원문이 바뀌었는데 번역은 옛 원문 기준
-    "Shell.ExitTip": { text: "에디터를 닫습니다.", translatedFrom: "Close the editor.", state: "needs-review", accepted: "0d4a9e13" },
+    "Shell.ExitToolTip": { text: "에디터를 닫습니다.", translatedFrom: "Close the editor.", state: "needs-review", accepted: "0d4a9e13" },
     // 새 문구: 아직 번역 없음
     "ColorTheme.Empty": { state: "new" },
   },

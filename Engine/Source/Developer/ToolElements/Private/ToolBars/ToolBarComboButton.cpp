@@ -33,7 +33,7 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
     auto content = MakeToolBarContent(allocator_, shaper_, style,
                                       {.kind = args.kind,
                                        .icon = args.block->icon,
-                                       .label = args.block->label.View(),
+                                       .label = args.block->label.Clone(),
                                        .showLabel = args.showLabel,
                                        .iconSize = args.iconSize});
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
@@ -124,8 +124,11 @@ Result<SharedPtr<Element>> ToolBarComboButton::MakeMenu() noexcept {
 }
 
 Result<SharedPtr<Element>> ToolBarComboButton::MakeToolTipElement() noexcept {
-    const StringView text = block_ ? block_->toolTip.View() : StringView{};
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(text), ToolTipTextSize(*this));
+    if (!block_) {
+        return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
+    }
+
+    auto label = MakePlainLabel(allocator_, shaper_, block_->toolTip, ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
     if (!label || !tip) {
         return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
@@ -158,7 +161,7 @@ Text ToolBarComboButton::DefaultAccessibleText() const noexcept {
         return Text();
     }
 
-    return Text::FromValue(block_->label.IsEmpty() ? block_->toolTip.View() : block_->label.View());
+    return (block_->label.IsEmpty() ? block_->toolTip : block_->label).Clone();
 }
 
 } // namespace rocks::ui

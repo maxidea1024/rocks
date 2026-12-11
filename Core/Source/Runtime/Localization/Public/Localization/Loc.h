@@ -330,7 +330,7 @@ ROCKS_LOCALIZATION_API Text InternTextLiteral(StringView key, StringView source)
 //
 // 사용 예:
 //   Text label = Loc("Shell.Save", "Save");
-//   widget.SetToolTip(Loc("Shell.SaveTip", "Save the current level."));
+//   widget.SetToolTip(Loc("Shell.SaveToolTip", "Save the current level."));
 class TextLiteral {
 public:
     // 키다. Invariant이면 비어 있다(데이터도 null).

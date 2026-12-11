@@ -3,6 +3,7 @@
 #include <Core/Guid.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/Button.h>
@@ -47,7 +48,7 @@ TEST(UiFramework_CommandsBubbleBeforeGlobalAndIsolatePlayerModifiers) {
     BindingManager bindings(allocator);
     constexpr Guid id{1, 2};
     const KeyChord controlK{.key = input::Key::K, .control = true};
-    REQUIRE(set.Add(id, "명령", "", {controlK, {input::Key::F4}}));
+    REQUIRE(set.Add(id, Invariant("명령"), {}, {controlK, {input::Key::F4}}));
     auto local = SharedPtr<CommandList>::TryMake(allocator, allocator, set, bindings);
     auto global = SharedPtr<CommandList>::TryMake(allocator, allocator, set, bindings);
     auto root = SharedPtr<Frame>::TryMake(allocator, allocator);
@@ -101,15 +102,19 @@ TEST(UiFramework_BindingManagerSetsSlotsFindsChordsAndRoundTripsJson5) {
     constexpr Guid otherId{7, 4};
     const KeyChord ctrlS{.key = input::Key::S, .control = true};
     const KeyChord f5{.key = input::Key::F5};
-    REQUIRE(level.Add(saveId, "Save", "Save the level", {ctrlS, {}}, "Level", "File"));
-    REQUIRE(level.Add(playId, "Play", "Play in editor", {}, "Level", "Play"));
-    REQUIRE(editor.Add(globalId, "Find", "Find anything", {f5, {}}, "Editor"));
-    REQUIRE(other.Add(otherId, "Other", "Unrelated", {{.key = input::Key::F6}, {}}));
+    REQUIRE(level.Add(saveId, Invariant("Save"), Invariant("Save the level"), {ctrlS, {}},
+                      Invariant("Level"), Invariant("File")));
+    REQUIRE(level.Add(playId, Invariant("Play"), Invariant("Play in editor"), {},
+                      Invariant("Level"), Invariant("Play")));
+    REQUIRE(editor.Add(globalId, Invariant("Find"), Invariant("Find anything"), {f5, {}},
+                       Invariant("Editor")));
+    REQUIRE(other.Add(otherId, Invariant("Other"), Invariant("Unrelated"),
+                      {{.key = input::Key::F6}, {}}));
     REQUIRE(level.SetParent(&editor));
     CHECK(!editor.SetParent(&level));
     REQUIRE(level.Commands().Size() == 2);
-    CHECK(level.Commands()[0].category.View() == "Level" &&
-          level.Commands()[1].bundle.View() == "Play");
+    CHECK(level.Commands()[0].category.SourcePattern() == "Level" &&
+          level.Commands()[1].bundle.SourcePattern() == "Play");
     CHECK(level.IsRelatedTo(editor) && editor.IsRelatedTo(level) && !level.IsRelatedTo(other));
 
     BindingManager bindings(allocator);
@@ -170,6 +175,25 @@ TEST(UiFramework_BindingManagerSetsSlotsFindsChordsAndRoundTripsJson5) {
 }
 
 // 원자적 다시 지정·칸 이동(34.5·34.6절)과 알림 안 구독 추가·제거(MulticastDelegate).
+// 명령 정의는 Text를 쥔다(Docs/Design/Localization 9.2c절 LZ2c1a): 빈 label(무효·빈 원문)은
+// InvalidArgument이고 아무것도 더하지 않는다. 쥔 Text는 넘긴 것과 같은 노드다.
+TEST(UiFramework_CommandSetHoldsTextAndRejectsEmptyLabel) {
+    SystemAllocator allocator;
+    CommandSet set(allocator);
+    constexpr Guid emptyId{8, 9};
+    constexpr Guid saveId{8, 10};
+    CHECK(set.Add(emptyId, Text(), {}).Error() == ErrorCode::InvalidArgument);
+    // 빈 Invariant는 컴파일 시점에 막히므로 실행 중 값으로 빈 원문을 만든다.
+    CHECK(set.Add(emptyId, Text::FromValue(""), {}).Error() == ErrorCode::InvalidArgument);
+    CHECK(set.Commands().Size() == 0);
+    const Text label = Invariant("Save");
+    const Text description = Invariant("Save the level");
+    REQUIRE(set.Add(saveId, label, description));
+    REQUIRE(set.Commands().Size() == 1);
+    CHECK(set.Commands()[0].label.IsIdentical(label));
+    CHECK(set.Commands()[0].description.IsIdentical(description));
+}
+
 TEST(UiFramework_BindingManagerReassignsAtomicallyAndNotifiesReentrantly) {
     SystemAllocator allocator;
     CommandSet set(allocator);
@@ -178,8 +202,8 @@ TEST(UiFramework_BindingManagerReassignsAtomicallyAndNotifiesReentrantly) {
     const KeyChord ctrlS{.key = input::Key::S, .control = true};
     const KeyChord ctrlO{.key = input::Key::O, .control = true};
     const KeyChord f2{.key = input::Key::F2};
-    REQUIRE(set.Add(saveId, "Save", "", {ctrlS, f2}));
-    REQUIRE(set.Add(openId, "Open", "", {ctrlO, {}}));
+    REQUIRE(set.Add(saveId, Invariant("Save"), {}, {ctrlS, f2}));
+    REQUIRE(set.Add(openId, Invariant("Open"), {}, {ctrlO, {}}));
     BindingManager bindings(allocator);
     REQUIRE(bindings.Register(set));
     const CommandInfo& save = *set.Find(saveId);
@@ -241,8 +265,8 @@ TEST(UiFramework_BindingManagerJson5ErrorsWarnAndKeepState) {
         constexpr Guid saveId{9, 1};
         constexpr Guid openId{9, 2};
         const KeyChord ctrlS{.key = input::Key::S, .control = true};
-        REQUIRE(set.Add(saveId, "Save", "", {ctrlS, {}}));
-        REQUIRE(set.Add(openId, "Open", "", {}));
+        REQUIRE(set.Add(saveId, Invariant("Save"), {}, {ctrlS, {}}));
+        REQUIRE(set.Add(openId, Invariant("Open"), {}, {}));
         BindingManager bindings(allocator);
         REQUIRE(bindings.Register(set));
         const CommandInfo& save = *set.Find(saveId);
@@ -315,8 +339,8 @@ TEST(UiFramework_CommandsCommandKeyRunsControlShortcutOnMac) {
     BindingManager bindings(allocator);
     constexpr Guid saveId{7, 1};
     constexpr Guid findId{7, 2};
-    REQUIRE(set.Add(saveId, "Save", "", {{.key = input::Key::S, .control = true}, {}}));
-    REQUIRE(set.Add(findId, "Find", "", {{.key = input::Key::F, .super = true}, {}}));
+    REQUIRE(set.Add(saveId, Invariant("Save"), {}, {{.key = input::Key::S, .control = true}, {}}));
+    REQUIRE(set.Add(findId, Invariant("Find"), {}, {{.key = input::Key::F, .super = true}, {}}));
     CommandList list(allocator, set, bindings);
     int saves = 0;
     int finds = 0;
@@ -337,8 +361,9 @@ TEST(UiFramework_CommandsCommandKeyRunsControlShortcutOnMac) {
     // Command 단축키 명령이 꺼져 있으면 같은 키의 Ctrl 명령으로 넘어가지 않는다.
     constexpr Guid closeId{7, 3};
     constexpr Guid closeTabId{7, 4};
-    REQUIRE(set.Add(closeId, "Close", "", {{.key = input::Key::W, .super = true}, {}}));
-    REQUIRE(set.Add(closeTabId, "Close Tab", "", {{.key = input::Key::W, .control = true}, {}}));
+    REQUIRE(set.Add(closeId, Invariant("Close"), {}, {{.key = input::Key::W, .super = true}, {}}));
+    REQUIRE(set.Add(closeTabId, Invariant("Close Tab"), {},
+                    {{.key = input::Key::W, .control = true}, {}}));
     int closeTabs = 0;
     REQUIRE(list.Map(
         closeId, {.execute = Delegate<void()>::CreateLambda([]() noexcept {}),
