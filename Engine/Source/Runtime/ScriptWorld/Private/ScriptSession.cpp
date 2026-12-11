@@ -12,8 +12,8 @@ ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptSession)
 
 namespace rocks {
 
-ScriptSession::ScriptSession(Allocator& allocator) noexcept
-    : allocator_(&allocator), modules_(allocator) {
+ScriptSession::ScriptSession(Allocator& allocator, ScriptTypeShare* share) noexcept
+    : allocator_(&allocator), share_(share), modules_(allocator) {
 }
 
 ScriptSession::~ScriptSession() noexcept {
@@ -93,8 +93,23 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         return Rebind(world, reason);
     }
 
+    // 공유 객체(16장 20.3절 g2-D1·D2): 같은 TypeRegistry여야 하고 Registry 하나에 runtime 하나다.
+    if (share_ != nullptr) {
+        const char* why = &share_->Types() != &world.Objects().Types()
+                              ? "the World uses another type registry than the shared one"
+                          : share_->RuntimeFor(&world.Objects()) != nullptr
+                              ? "another script session is bound to the World's registry"
+                              : nullptr;
+        if (why != nullptr) {
+            Log::Error(LogScriptWorld, "Script session could not bind World {World}: {Reason}",
+                       world.Name(), why);
+            reason.Append(why);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     auto created = UniquePtr<ScriptRuntime>::TryMake(*allocator_, *allocator_, world.Objects(),
-                                                     world.Access());
+                                                     world.Access(), share_);
     if (!created) {
         return Result<void>::Failure(created.Error());
     }

@@ -9,6 +9,7 @@
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptTypeShare.h>
 #include <SparksVm/VmSession.h>
 #include "ScriptMath.h"
 
@@ -30,6 +31,8 @@ struct ScriptClassRecord;
 struct ScriptFieldRecord {
     // 클래스 필드의 주인 기록이다(Sparks struct 상자 멤버 — 12절 EI2f8e3e2 — 는 null).
     ScriptClassRecord* owner = nullptr;
+    // 주인 클래스 기록의 scriptFields 안 번호다(공유 등록 dispatch — 16장 20.3절 g2-D3).
+    uint32 index = 0;
     // 기록을 쥔 runtime과 주인 이름(클래스 또는 struct — 원인 로그)이다.
     ScriptRuntime* runtime = nullptr;
     StringView ownerName;
@@ -109,6 +112,8 @@ struct ScriptEventRecord {
     }
 
     ScriptClassRecord* owner = nullptr;
+    // 주인 클래스 기록의 events 안 번호다(공유 등록 dispatch — 16장 20.3절 g2-D3).
+    uint32 index = 0;
     // Sparks 기반 사슬의 노출 이벤트 중 위치다(기반 먼저 — instance 이벤트 블록의 번호).
     uint32 chainIndex = 0;
     // 모듈 이벤트 번호(BytecodeModule::events — d2d가 EMIT을 잇는다)다.
@@ -150,6 +155,10 @@ struct ScriptClassRecord {
     }
 
     ScriptRuntime* runtime = nullptr;
+    // 등록을 함께 쓰는 공유 객체와 그 안의 공유 클래스 번호다(16장 20.3절 g2-D3 — 함수표가 대상
+    // 객체의 Registry를 묶은 runtime의 같은 번호 기록을 찾는다).
+    ScriptTypeShare* share = nullptr;
+    uint32 shared = NoScriptSharedClass;
     const sparks::VmLinkedModule* module = nullptr;
     uint32 classIndex = sparks::NoBytecodeIndex;
     TypeId id{};

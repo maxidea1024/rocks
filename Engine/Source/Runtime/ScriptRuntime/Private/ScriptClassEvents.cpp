@@ -242,6 +242,7 @@ struct ScriptEventOps {
 
         ScriptEventRecord& script = *made.Value();
         script.owner = &record;
+        script.index = static_cast<uint32>(record.events.Size());
         script.chainIndex = static_cast<uint32>(record.chainEvents.Size());
         script.moduleEvent = index;
         script.id = Guid{event.id.high, event.id.low};
@@ -394,13 +395,40 @@ struct ScriptEventOps {
         return *static_cast<const ScriptEventRecord*>(self.context);
     }
 
+    // registry를 묶은 runtime의 같은 이벤트 기록이다(16장 20.3절 g2-D3 — 없으면 원인 로그 뒤
+    // null).
+    static const ScriptEventRecord* EventFor(const RuntimeEventOps& self,
+                                             const ObjectRegistry& registry) noexcept {
+        const ScriptEventRecord& context = RecordOf(self);
+        const ScriptClassRecord& owner = *context.owner;
+        const ScriptRuntime* runtime = owner.share->RuntimeFor(&registry);
+        const ScriptClassRecord* record =
+            runtime != nullptr && owner.shared < runtime->shared_.Size()
+                ? runtime->shared_[owner.shared]
+                : nullptr;
+        if (record == nullptr) {
+            Log::Error(LogScriptEvent,
+                       "Sparks event {Event} of {Class} has no runtime bound to the publisher's "
+                       "registry",
+                       context.name, owner.toolName.View());
+            return nullptr;
+        }
+
+        return record->events[context.index].Get();
+    }
+
     // 발행자를 빌려(Write면 쓰기 Borrow) instance의 이벤트 상태를 찾고 callable(FrameEvent* —
     // 블록이 없고 create가 거짓이면 null, 블록)을 부른다. Borrow는 callable이 끝날 때까지 쥔다.
     template <class Out, bool Write, class Callable>
     static Out WithEvent(const RuntimeEventOps& self, ObjectRegistry& registry,
                          const ObjectAccessContext& access, ObjectHandle publisher, bool create,
                          Callable&& callable) noexcept {
-        const ScriptEventRecord& event = RecordOf(self);
+        const ScriptEventRecord* resolved = EventFor(self, registry);
+        if (resolved == nullptr) {
+            return Out::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptEventRecord& event = *resolved;
         ScriptRuntime& runtime = *event.owner->runtime;
         if (&registry != &runtime.host_.Registry()) {
             return Out::Failure(ErrorCode::WrongContext);
@@ -651,7 +679,12 @@ struct ScriptEventOps {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        const ScriptEventRecord& event = RecordOf(self);
+        const ScriptEventRecord* resolved = EventFor(self, registry);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptEventRecord& event = *resolved;
         return WithEvent<Result<void>, false>(
             self, registry, access, publisher, false,
             [&](FrameEvent* native, ScriptEventBlock* block) noexcept {
