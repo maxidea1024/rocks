@@ -20,6 +20,21 @@ inline bool OverrideBytesLess(Span<const uint8> left, Span<const uint8> right) n
     return left.Size() < right.Size();
 }
 
+// 두 byte 열이 같은지다.
+inline bool OverrideSameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
+    if (left.Size() != right.Size()) {
+        return false;
+    }
+
+    for (usize index = 0; index < left.Size(); ++index) {
+        if (left[index] != right[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 // 단위 경로(필드 ID 사슬) 사전 순서다.
 inline bool OverridePathLess(Span<const Guid> left, Span<const Guid> right) noexcept {
     const usize count = left.Size() < right.Size() ? left.Size() : right.Size();

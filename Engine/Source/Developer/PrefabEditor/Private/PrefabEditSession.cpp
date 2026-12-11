@@ -871,8 +871,22 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         }
     }
 
-    if (!out.nested_.TryReserve(copied.nested.Size() + addedNested.Size())) {
+    // 저장물 주소 별칭을 세션에 복사한다(16.32.6절 — 다시 저장해도 지난 풀기의 별칭이 남는다).
+    Array<PrefabNodeAlias> aliases(out.aliases_.GetAllocator());
+    if (!out.nested_.TryReserve(copied.nested.Size() + addedNested.Size()) ||
+        !aliases.TryReserve(copied.aliases.Size())) {
         return OpenFail(failure, ErrorCode::OutOfMemory, asset);
+    }
+
+    for (const PrefabNodeAlias& alias : copied.aliases) {
+        PrefabNodeAlias copy(aliases.GetAllocator());
+        if (auto made =
+                GeneratedType<PrefabNodeAlias>::CopyValue(copy, alias, aliases.GetAllocator());
+            !made) {
+            return OpenFail(failure, made.Error(), asset);
+        }
+
+        (void)aliases.TryPushBack(Move(copy));
     }
 
     auto fail = [&](ErrorCode error) noexcept {
@@ -919,12 +933,13 @@ Result<void> PrefabEditOpenAccess::OpenAsset(const PrefabEditOpenInput& input,
         }
     }
 
+    out.aliases_ = Move(aliases);
     out.asset_ = asset;
     return Result<void>::Success();
 }
 
 PrefabEditSession::PrefabEditSession(Allocator& allocator) noexcept
-    : actors_(allocator), nodes_(allocator), nested_(allocator) {
+    : actors_(allocator), nodes_(allocator), nested_(allocator), aliases_(allocator) {
 }
 
 Result<Guid> PrefabEditSession::NodeGuid(ObjectHandle node) noexcept {
@@ -961,6 +976,7 @@ void PrefabEditSession::Clear() noexcept {
     actors_.Clear();
     nodes_.Clear();
     nested_.Clear();
+    aliases_.Clear();
     variant_ = PrefabInstanceId{};
     base_ = AssetId{};
 }
@@ -972,6 +988,7 @@ PrefabSaveInput PrefabEditSession::SaveInput(PrefabWorld& prefabs) noexcept {
     input.prefabs = &prefabs;
     input.nested = nested_.View();
     input.variant = variant_;
+    input.aliases = aliases_.View();
     return input;
 }
 

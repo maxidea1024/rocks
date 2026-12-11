@@ -147,6 +147,11 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
 //                               load);
 class ROCKS_PREFAB_API PrefabArchetype {
 public:
+    // 주소 별칭 사슬의 끝 표지다(같은 from 주소 Entity 열쇠의 별칭을 잇는 다음 번호 표 — 원형
+    // 색인·펼치기 교차 행 표·세션 풀기가 같은 값을 쓴다, Docs/Design/Prefab/23-Pf7eUnpack.ko.md
+    // 16.32.6절 합성 주소).
+    static constexpr uint32 AliasChainEnd = 0xFFFFFFFFu;
+
     explicit PrefabArchetype(Allocator& allocator) noexcept;
 
     PrefabArchetype(const PrefabArchetype&) = delete;
@@ -306,9 +311,12 @@ private:
     Array<PrefabArchetypePath> paths_;
     // 주소 Entity → 노드 번호다.
     HashMap<Guid, uint32> nodeIndex_;
-    // 펼친 주소 별칭과 그 색인(별칭 from의 주소 Entity → aliases_ 번호)이다.
+    // 펼친 주소 별칭과 그 색인(별칭 from의 주소 Entity → 그 열쇠 사슬의 첫 aliases_ 번호)이다.
+    // 주소 Entity는 합성이라([Q] ++ ([M], X)와 ([Q], AddressEntity([M], X))가 같다) 한 열쇠에 같은
+    // 대상의 별칭이 여럿일 수 있다 — aliasNext_가 같은 열쇠의 다음 번호다(끝은 AliasChainEnd).
     Array<PrefabArchetypeAlias> aliases_;
     HashMap<Guid, uint32> aliasIndex_;
+    Array<uint32> aliasNext_;
     Array<uint32> roots_;
     Array<PrefabArchetypeIssue> issues_;
     Array<PrefabLayeredNested> layered_;

@@ -1307,18 +1307,33 @@ Result<void> PrefabExpander::WriteCrossReferences(ObjectRegistry& registry,
         }
     }
 
-    // 펼친 별칭 색인이다(from 주소 Entity → aliases_ 번호 — 16.32.6절 교차 행 대상). 같은 열쇠는
-    // 앞 것을 둔다(찾을 때 from을 대조한다).
+    // 펼친 별칭 색인이다(from 주소 Entity → 그 열쇠 사슬의 첫 aliases_ 번호, aliasNext가 같은
+    // 열쇠의 다음 번호 — 16.32.6절 교차 행 대상, 합성 주소는 한 열쇠에 여럿이다).
+    constexpr uint32 chainEnd = PrefabArchetype::AliasChainEnd;
     HashMap<Guid, uint32> aliased(allocator_);
-    if (!aliased.Reserve(aliases_.Size())) {
+    Array<uint32> aliasNext(allocator_);
+    if (!aliased.Reserve(aliases_.Size()) || !aliasNext.TryReserve(aliases_.Size())) {
         return Fail(ErrorCode::OutOfMemory);
     }
 
     for (usize index = 0; index < aliases_.Size(); ++index) {
         const PrefabNodeAddress& from = aliases_[index].from;
-        if (!aliased.Insert(DerivePrefabAddressEntity(from.instancePath.View(), from.node),
-                            static_cast<uint32>(index))) {
+        const uint32 row = static_cast<uint32>(index);
+        (void)aliasNext.TryPushBack(chainEnd);
+        auto inserted =
+            aliased.Insert(DerivePrefabAddressEntity(from.instancePath.View(), from.node), row);
+        if (!inserted) {
             return Fail(ErrorCode::OutOfMemory);
+        }
+
+        if (inserted.Value() == InsertOutcome::AlreadyPresent) {
+            uint32 last =
+                *aliased.Find(DerivePrefabAddressEntity(from.instancePath.View(), from.node));
+            while (aliasNext[last] != chainEnd) {
+                last = aliasNext[last];
+            }
+
+            aliasNext[last] = row;
         }
     }
 
@@ -1329,18 +1344,17 @@ Result<void> PrefabExpander::WriteCrossReferences(ObjectRegistry& registry,
             return found;
         }
 
-        const uint32* alias = aliased.Find(key);
-        if (alias == nullptr) {
-            return nullptr;
+        const uint32* first = aliased.Find(key);
+        for (uint32 at = first != nullptr ? *first : chainEnd; at != chainEnd; at = aliasNext[at]) {
+            const PrefabArchetypePartAlias& row = aliases_[at];
+            if (row.from.node == target.node &&
+                SamePrefabInstancePath(row.from.instancePath.View(), target.instancePath.View())) {
+                return addressed.Find(
+                    DerivePrefabAddressEntity(row.to.instancePath.View(), row.to.node));
+            }
         }
 
-        const PrefabArchetypePartAlias& row = aliases_[*alias];
-        const bool same =
-            row.from.node == target.node &&
-            SamePrefabInstancePath(row.from.instancePath.View(), target.instancePath.View());
-        return same ? addressed.Find(
-                          DerivePrefabAddressEntity(row.to.instancePath.View(), row.to.node))
-                    : nullptr;
+        return nullptr;
     };
 
     // 대상 찾기와 분류(지운 대상은 null — 공용 부품이 진단한다), 그 뒤 강한 자리(staged 간선).

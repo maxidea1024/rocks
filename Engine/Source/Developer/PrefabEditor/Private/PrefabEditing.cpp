@@ -5,8 +5,10 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Fatal.h>
+#include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabArchetypeCache.h>
 #include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabOverrideIssue.h>
 #include <Prefab/PrefabPlacement.generated.h>
 #include <Prefab/PrefabResolve.h>
@@ -68,6 +70,7 @@ struct PrefabSaveFields {
     const PrefabOverrideSet* overrides = nullptr;
     Span<const PrefabPlacement> nested;
     Span<const PrefabCrossReference> crossReferences;
+    Span<const PrefabNodeAlias> aliases;
 };
 
 // source의 깊은 사본을 out 끝에 붙인다(리플렉션 값 복사). 오류: 할당 실패.
@@ -105,6 +108,7 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     PrefabOverrideSet overrides(allocator);
     Array<PrefabPlacement> nested(allocator);
     Array<PrefabCrossReference> crossReferences(allocator);
+    Array<PrefabNodeAlias> aliases(allocator);
     if (fields.encoded != nullptr &&
         (!nodeInfo.TryAppend(fields.encoded->nodeInfo.View()) ||
          !types.TryAppend(fields.encoded->description.types.View()) ||
@@ -113,7 +117,8 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     }
 
     if (!soft.TryReserve(fields.soft.Size()) || !nested.TryReserve(fields.nested.Size()) ||
-        !crossReferences.TryReserve(fields.crossReferences.Size())) {
+        !crossReferences.TryReserve(fields.crossReferences.Size()) ||
+        !aliases.TryReserve(fields.aliases.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -144,6 +149,12 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
 
     for (const PrefabCrossReference& row : fields.crossReferences) {
         if (auto copied = AppendCopy(row, crossReferences); !copied) {
+            return copied;
+        }
+    }
+
+    for (const PrefabNodeAlias& alias : fields.aliases) {
+        if (auto copied = AppendCopy(alias, aliases); !copied) {
             return copied;
         }
     }
@@ -179,6 +190,7 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     prefab.overrides = Move(overrides);
     prefab.nested = Move(nested);
     prefab.crossReferences = Move(crossReferences);
+    prefab.aliases = Move(aliases);
     return Result<void>::Success();
 }
 
@@ -871,6 +883,123 @@ Result<void> CaptureVariant(EditorPackageSet& set, World& world, const PrefabSav
     return Result<void>::Success();
 }
 
+// 저장할 주소 별칭을 out에 만든다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 저장):
+// aliases(세션 별칭 — 덧붙이기 순)에서 대상이 이번 본문 nodeInfo에 없는 별칭을 버리고(풀린 노드를
+// 뒤에 지운 경우 — 옛 주소는 고아가 맞다, 본문이 없으면 모두 버린다) (from 경로, from 노드) 순으로
+// 정렬하며 같은 from·같은 대상은 하나로 줄인다. 오류(Error 로그): variant 저장에 별칭, from 경로가
+// 비거나 한도보다 길거나 원소 0, from·to 노드 0, 같은 from 주소 Entity 열쇠에 다른 대상(다음
+// 해석이 거부할 저장물 — 세션 풀기가 미리 거부하는 계약 위반) InvalidArgument, 별칭 수가
+// MaxPrefabNodeAliases보다 많음 CapacityExceeded, 할당 실패.
+Result<void> BuildSaveAliases(Span<const PrefabNodeAlias> aliases,
+                              Span<const PrefabNodeInfo> nodeInfo, bool variant, bool hasBody,
+                              AssetId asset, Array<PrefabNodeAlias>& out,
+                              AssetDiagnostic* failure) noexcept {
+    out.Clear();
+    if (aliases.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto refuse = [&](const char* reason) noexcept {
+        Log::Error(LogPrefabEditing, "Prefab {Prefab} save got invalid node aliases: {Reason}",
+                   asset.value, StringView(reason));
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                    asset);
+    };
+    // variant 세션은 Nested()가 비어 세션 별칭이 생기지 않는다(계약 위반만 온다).
+    if (variant) {
+        return refuse("a variant cannot hold aliases");
+    }
+
+    Allocator& allocator = out.GetAllocator();
+    HashSet<Guid> body(allocator);
+    if (!body.Reserve(nodeInfo.Size()) || !out.TryReserve(aliases.Size())) {
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                    asset);
+    }
+
+    for (const PrefabNodeInfo& info : nodeInfo) {
+        (void)body.Add(info.node);
+    }
+
+    for (const PrefabNodeAlias& alias : aliases) {
+        if (alias.from.instancePath.IsEmpty() ||
+            alias.from.instancePath.Size() > MaxPrefabNestingDepth) {
+            return refuse("an alias source path is empty or too deep");
+        }
+
+        for (const Guid& step : alias.from.instancePath) {
+            if (step == Guid{}) {
+                return refuse("an alias source path holds an empty instance id");
+            }
+        }
+
+        if (alias.from.node == Guid{} || alias.to == Guid{}) {
+            return refuse("an alias has an empty node");
+        }
+
+        if (!hasBody || !body.Contains(alias.to)) {
+            continue;
+        }
+
+        if (auto copied = AppendCopy(alias, out); !copied) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, copied.Error(), asset);
+        }
+    }
+
+    algo::Sort(out.View(), &PrefabNodeAliasLess);
+    usize kept = 0;
+    for (usize index = 0; index < out.Size(); ++index) {
+        if (kept != 0 && !PrefabNodeAliasLess(out[kept - 1], out[index])) {
+            if (!(out[kept - 1].to == out[index].to)) {
+                return refuse("one alias source has two targets");
+            }
+
+            continue;
+        }
+
+        if (kept != index) {
+            out[kept] = Move(out[index]);
+        }
+
+        ++kept;
+    }
+
+    while (out.Size() > kept) {
+        (void)out.TryPopBack();
+    }
+
+    // 주소 Entity는 합성이라 from이 달라도 열쇠가 같을 수 있다 — 한 열쇠는 한 대상이어야 다음
+    // 해석(FinishPrefabArchetype)이 받는다.
+    HashMap<Guid, Guid> targets(allocator);
+    if (!targets.Reserve(out.Size())) {
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                    asset);
+    }
+
+    for (const PrefabNodeAlias& alias : out) {
+        const Guid key = DerivePrefabAddressEntity(alias.from.instancePath.View(), alias.from.node);
+        if (const Guid* target = targets.Find(key)) {
+            if (!(*target == alias.to)) {
+                return refuse("two alias sources with one address entity have two targets");
+            }
+
+            continue;
+        }
+
+        (void)targets.Insert(key, alias.to);
+    }
+
+    if (out.Size() > MaxPrefabNodeAliases) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} save has {Count} node aliases, more than the limit {Limit}",
+                   asset.value, out.Size(), MaxPrefabNodeAliases);
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::CapacityExceeded,
+                                    asset);
+    }
+
+    return Result<void>::Success();
+}
+
 Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& set,
                                         AssetDatabaseLock& lock, World& world,
                                         const PrefabSaveInput& input, AssetId asset,
@@ -1054,11 +1183,17 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return PrefabEditForward<Out>(failure, valid.Error(), asset);
     }
 
+    // 주소 별칭(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 저장 — 세션 풀기가 준다).
+    Array<PrefabNodeAlias> aliases(allocator);
+    if (auto built = BuildSaveAliases(input.aliases, encoded.nodeInfo.View(), isVariant, hasBody,
+                                      asset, aliases, failure);
+        !built) {
+        return Result<Out>::Failure(built.Error());
+    }
+
     // 순환·깊이·노드 수(15.29.3절 7 — 머리 걷기, 패키지 그대로).
-    // 별칭 저장은 세션 풀기(PF7e2b — Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절)가 더한다.
     const PrefabCompositionView composition{base, overrides, placements.View(),
-                                            encoded.crossReferences.View(),
-                                            Span<const PrefabNodeAlias>{}};
+                                            encoded.crossReferences.View(), aliases.View()};
     if (!placements.IsEmpty() || isVariant) {
         // 편집기 공급 묶음이 캐시 칸을 요구해 두는 빈 캐시다(머리 걷기는 with만 부르고 자기 지역
         // 캐시를 쓴다 — 여기 남는 메모는 없다).
@@ -1165,6 +1300,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     fields.overrides = overrides;
     fields.nested = placements.View();
     fields.crossReferences = encoded.crossReferences.View();
+    fields.aliases = aliases.View();
     if (auto written = set.WriteSaveFields(asset, &WritePrefabSaveFields, &fields); !written) {
         // 칸을 바꾸지 못했으면 둔 본문 bulk도 뗀다(패키지 그대로).
         if (hasBody) {
