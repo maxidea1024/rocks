@@ -1,4 +1,5 @@
 #include "D3D12DeviceImpl.h"
+
 #include <Core/Assert.h>
 
 namespace rocks::graphics::d3d12 {
@@ -1021,7 +1022,8 @@ void D3D12Device::Retire(SwapChainHandle handle) noexcept {
 // 작다).
 Result<uint32> D3D12Device::SamplerFor(const SamplerDesc& requested) noexcept {
     // 0(장치 기본)·비이방성 배율을 풀어 캐시 키로 쓴다(Renderer 33.2절 — 0과 명시 N이 같은 객체).
-    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
+    const SamplerDesc desc = ResolveSamplerDesc(
+        requested, ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy));
     ROCKS_ASSERT(desc.maxAnisotropy >= MinMaxAnisotropy);
     for (uint32 index = 0; index < samplerCount_; ++index) {
         if (samplerDescs_[index].desc == desc) {
