@@ -43,7 +43,8 @@ struct SubsurfaceViewport {
 };
 
 // view 사각형(viewRectMin·renderSize)과 장면 extent에서 산란 viewport를 만든다. FullRes는 그대로,
-// HalfRes는 원점 ÷ 2·크기와 extent ⌈÷ 2⌉다(UE FIntPoint::DivideAndRoundUp).
+// HalfRes는 사각형 min ⌊÷ 2⌋·max ⌈÷ 2⌉(UE GetDownscaledRect)와 extent ⌈÷ 2⌉(UE
+// FIntPoint::DivideAndRoundUp)다.
 ROCKS_RENDERER_API SubsurfaceViewport ComputeSubsurfaceViewport(IntVec2 viewRectMin,
                                                                 IntVec2 renderSize,
                                                                 IntVec2 sceneExtent,
