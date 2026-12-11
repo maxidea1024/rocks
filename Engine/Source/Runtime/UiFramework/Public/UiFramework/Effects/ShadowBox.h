@@ -20,10 +20,8 @@ enum class ShadowShape : uint8 {
 // Content 마스크 화소 σ의 상한이다. 흐림이 이보다 크면 마스크 배율을 낮춘다(흐려서 보이지 않는다
 // — 45.6절 3항).
 inline constexpr float ShadowMaskSigmaPixels = 8.0f;
-// Content 마스크의 긴 변 상한(화소)이다.
-inline constexpr float MaxShadowMaskPixels = 4096.0f;
-// Content 마스크 배율을 맞추는 단위(1/16)다. 배치 배율이 조금 흔들려도 타깃을 다시 만들지 않는다.
-inline constexpr float ShadowMaskScaleSteps = 16.0f;
+// Content 마스크 긴 변의 상한(화소)이다. 마스크는 흐리므로 보관 내용(MaxSurfacePixels)보다 낮다.
+inline constexpr float ShadowMaskMaxPixels = 4096.0f;
 
 // 자식 하나 뒤에 그림자를 그린다(UE에는 없다 — CSS box-shadow·drop-shadow, Docs/Design/UiToolkit
 // 45.3절 6항·45.6절). 아무 요소나 감싸면 그림자가 생기는 범용 경로다. 원하는 크기는 자식과 같고
@@ -112,7 +110,7 @@ private:
     CaptureKey CurrentKey() const noexcept;
     // 자식 기록을 갱신하고, 바뀌었으면 표면 좌표로 바꾼 기록을 pending_에 만든다. output이 있으면
     // (RecordContent) 그 목록의 벡터 brush resolver·프레임 시각을 자식 기록에 넘긴다. 테마는
-    // 마지막 OnPaint가 본 것이다.
+    // 창에서 찾은 것이다(FindTheme).
     Result<void> PrepareCapture(const PaintList* output) const noexcept;
     // pending_이 마지막 캡처(captured_)와 같은지다.
     bool PendingMatchesCaptured() const noexcept;
@@ -134,10 +132,8 @@ private:
     // 마지막 OnPaint가 본 물려받은 전경색·비활성이다(마스크 기록이 창과 같은 알파가 되게).
     mutable LinearColor paintForeground_{1, 1, 1, 1};
     mutable bool paintDisabled_ = false;
-    // 마지막 OnPaint가 본 테마와, 자식 기록에 넘긴 테마·resolver다(바뀔 때만 넘긴다 — 넘기면 자식
-    // 기록을 모두 다시 만든다).
-    mutable const ThemeColors* paintTheme_ = nullptr;
-    mutable uint64 paintThemeRevision_ = 0;
+    // 자식 기록에 넘긴 테마(주소·revision — 비교용, 테마는 기록 때마다 창에서 찾는다)·resolver다.
+    // 바뀔 때만 넘긴다(넘기면 자식 기록을 모두 다시 만든다).
     mutable const ThemeColors* recordTheme_ = nullptr;
     mutable uint64 recordThemeRevision_ = 0;
     mutable VectorImageResolver* recordVectorImages_ = nullptr;

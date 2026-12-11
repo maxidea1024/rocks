@@ -776,6 +776,10 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     // SubsurfaceProfile 산란은 설정 render.subsurface.enable·scale이다(32.6.13절 RS9b2b).
     out.subsurfaceEnable = render::SubsurfaceEnableSetting();
     out.subsurfaceScale = render::SubsurfaceScaleSetting();
+    // 산란 해상도·passthrough 문턱은 설정
+    // render.subsurface.half_res·subpixel_threshold다(32.8.3절).
+    out.subsurfaceHalfRes = render::SubsurfaceHalfResSetting();
+    out.subsurfaceSubpixelThreshold = render::SubsurfaceSubpixelThresholdSetting();
     return true;
 }
 

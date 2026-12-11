@@ -1,0 +1,206 @@
+// Material showcase (MaterialSystem 20.4): Custom HLSL: a Mandelbrot set computed in the node's own loop.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "18df66fa-bc47-522f-a551-aa9cccff675e",
+    "graphs": [
+      {
+        "id": "18df66fa-bc47-522f-a551-aa9cccff675e",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "e219aaea-e003-57c0-9242-1a4aa38168ca",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "faaeda98-101b-5ffb-8107-67d5ea8c3e5a",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 2.0,
+                "vTiling": 1.0
+              }
+            }
+          },
+          {
+            "id": "eea08119-4d54-5be5-8893-4641a2549ff6",
+            "type": "Material.CustomHlsl",
+            "typeVersion": 1,
+            "properties": {
+              "type": "CustomHlslProperties",
+              "value": {
+                "code": "float2 seed = (frac(UV) - float2(0.5, 0.5)) * float2(3.0, 3.0) + float2(-0.6, 0.0);\nfloat2 z = float2(0.0, 0.0);\nfloat n = 0.0;\n[loop]\nfor (int i = 0; i < 48; ++i)\n{\n    z = float2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + seed;\n    if (dot(z, z) > 16.0)\n    {\n        break;\n    }\n    n += 1.0;\n}\nfloat t = n / 48.0;\nreturn (0.5 + 0.5 * cos(6.28318 * (sqrt(t) * 1.6 + float3(0.0, 0.33, 0.67)))) * step(t, 0.999);",
+                "outputType": "Float3",
+                "description": "Mandelbrot",
+                "inputs": [
+                  {
+                    "inputName": "UV"
+                  }
+                ]
+              }
+            }
+          },
+          {
+            "id": "0c1eea2d-99b1-5440-add9-8ac4e27cbde2",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "9a0a4614-eb85-5301-b62e-6c6fc326b987",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "56fa3e51-5536-5616-a39c-258c6cea4c77",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "d8cd3ea4-5178-5812-9af7-28e6c0704047",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.8
+              }
+            }
+          },
+          {
+            "id": "68cb2403-51df-57dd-9412-ee7d24a66278",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "0a06da4e-9265-5dde-8730-bc2771331401",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.3
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "faaeda98-101b-5ffb-8107-67d5ea8c3e5a",
+              "Result"
+            ],
+            "to": [
+              "eea08119-4d54-5be5-8893-4641a2549ff6",
+              "UV"
+            ]
+          },
+          {
+            "from": [
+              "eea08119-4d54-5be5-8893-4641a2549ff6",
+              "Result"
+            ],
+            "to": [
+              "0c1eea2d-99b1-5440-add9-8ac4e27cbde2",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "9a0a4614-eb85-5301-b62e-6c6fc326b987",
+              "Result"
+            ],
+            "to": [
+              "0c1eea2d-99b1-5440-add9-8ac4e27cbde2",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "eea08119-4d54-5be5-8893-4641a2549ff6",
+              "Result"
+            ],
+            "to": [
+              "56fa3e51-5536-5616-a39c-258c6cea4c77",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "d8cd3ea4-5178-5812-9af7-28e6c0704047",
+              "Result"
+            ],
+            "to": [
+              "56fa3e51-5536-5616-a39c-258c6cea4c77",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "0c1eea2d-99b1-5440-add9-8ac4e27cbde2",
+              "Result"
+            ],
+            "to": [
+              "68cb2403-51df-57dd-9412-ee7d24a66278",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "0a06da4e-9265-5dde-8730-bc2771331401",
+              "Result"
+            ],
+            "to": [
+              "68cb2403-51df-57dd-9412-ee7d24a66278",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "56fa3e51-5536-5616-a39c-258c6cea4c77",
+              "Result"
+            ],
+            "to": [
+              "68cb2403-51df-57dd-9412-ee7d24a66278",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "68cb2403-51df-57dd-9412-ee7d24a66278",
+              "Result"
+            ],
+            "to": [
+              "e219aaea-e003-57c0-9242-1a4aa38168ca",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

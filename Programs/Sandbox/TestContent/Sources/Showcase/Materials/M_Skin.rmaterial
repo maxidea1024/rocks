@@ -1,0 +1,125 @@
+// Material showcase (MaterialSystem 20.4): SubsurfaceProfile skin with SP_SkinDefault (screen-space diffusion).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "0a9b3deb-0684-552d-86db-aa12adf582a6",
+    "graphs": [
+      {
+        "id": "0a9b3deb-0684-552d-86db-aa12adf582a6",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "326dfffa-f0f9-53e2-9fd4-5d96097bfdaa",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "af318d3a-2ab2-56c3-b6ec-803c64a4a69e",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "SubsurfaceProfile",
+                "subsurfaceProfile": {
+                  "assetId": "13278c43-2001-4393-a826-0fbb311c7d4b",
+                  "expectedClass": "SubsurfaceProfile"
+                }
+              }
+            }
+          },
+          {
+            "id": "94078340-493b-5268-a7a0-2f61ceca9567",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.78,
+                  "g": 0.52,
+                  "b": 0.42,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "439c3c54-8a66-57c6-b3df-db003edaf5c2",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.45
+              }
+            }
+          },
+          {
+            "id": "02c5d423-d2cd-5369-b87a-022493712ae4",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "94078340-493b-5268-a7a0-2f61ceca9567",
+              "Result"
+            ],
+            "to": [
+              "af318d3a-2ab2-56c3-b6ec-803c64a4a69e",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "439c3c54-8a66-57c6-b3df-db003edaf5c2",
+              "Result"
+            ],
+            "to": [
+              "af318d3a-2ab2-56c3-b6ec-803c64a4a69e",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "02c5d423-d2cd-5369-b87a-022493712ae4",
+              "Result"
+            ],
+            "to": [
+              "af318d3a-2ab2-56c3-b6ec-803c64a4a69e",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "af318d3a-2ab2-56c3-b6ec-803c64a4a69e",
+              "Result"
+            ],
+            "to": [
+              "326dfffa-f0f9-53e2-9fd4-5d96097bfdaa",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

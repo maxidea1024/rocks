@@ -191,26 +191,48 @@ bool IsEngineEntry(JsonValue entry) noexcept {
     return root.IsString() && root.GetString() == EngineRoot;
 }
 
-// 모양을 검사한 plugins 목록을 plugins에 담는다(이전 내용은 버린다). project면 root를 본다. 할당
-// 실패면 false다.
-bool StorePluginList(JsonValue list, bool project, ModuleManifestPlugins& plugins) noexcept {
+// 모양을 검사한 manifest 최상위(root)의 plugins 목록과, project면 targetPlugins를 plugins에
+// 담는다(이전 내용은 버린다). project면 root 키를 본다. 할당 실패면 false다.
+bool StorePluginList(JsonValue root, bool project, ModuleManifestPlugins& plugins) noexcept {
     plugins.text.Clear();
     plugins.names.Clear();
     plugins.paths.Clear();
     plugins.engine.Clear();
+    plugins.targetNames.Clear();
+    plugins.targetEnabled.Clear();
     auto text = [](JsonValue entry, StringView key) noexcept {
         const JsonValue value = entry.Find(key);
         return value.IsString() ? value.GetString() : StringView();
     };
+    const JsonValue list = root.Find("plugins");
+    const JsonValue targets = project ? root.Find("targetPlugins") : JsonValue();
+    const usize targetCount = targets.IsArray() ? targets.Size() : 0;
     usize bytes = 0;
     for (usize index = 0; index < list.Size(); ++index) {
         bytes += text(list.At(index), "name").ByteCount() + 1 +
                  text(list.At(index), "manifest").ByteCount() + 1;
     }
 
+    for (usize index = 0; index < targetCount; ++index) {
+        bytes += text(targets.At(index), "name").ByteCount() + 1;
+    }
+
     if (!plugins.text.TryReserve(bytes) || !plugins.names.TryReserve(list.Size()) ||
-        !plugins.paths.TryReserve(list.Size()) || !plugins.engine.TryReserve(list.Size())) {
+        !plugins.paths.TryReserve(list.Size()) || !plugins.engine.TryReserve(list.Size()) ||
+        !plugins.targetNames.TryReserve(targetCount) ||
+        !plugins.targetEnabled.TryReserve(targetCount)) {
         return false;
+    }
+
+    for (usize index = 0; index < targetCount; ++index) {
+        const JsonValue entry = targets.At(index);
+        const usize name = plugins.text.Size();
+        const JsonValue enabled = entry.Find("enabled");
+        if (Store(plugins.text, text(entry, "name")) == nullptr ||
+            !plugins.targetNames.TryPushBack(name) ||
+            !plugins.targetEnabled.TryPushBack(enabled.IsBool() && enabled.GetBool())) {
+            platform::Fatal("ModuleManifest reserved target plugin push failed");
+        }
     }
 
     for (usize index = 0; index < list.Size(); ++index) {
@@ -539,7 +561,8 @@ ModuleManifestData::~ModuleManifestData() noexcept {
 }
 
 ModuleManifestPlugins::ModuleManifestPlugins(Allocator& allocator) noexcept
-    : text(allocator), names(allocator), paths(allocator), engine(allocator) {
+    : text(allocator), names(allocator), paths(allocator), engine(allocator),
+      targetNames(allocator), targetEnabled(allocator) {
 }
 
 void CloseModuleBinaries(ModuleManifestData& data) noexcept {
@@ -625,7 +648,7 @@ bool ListModuleManifestPlugins(StringView text, StringView fileName, ModuleManif
         }
     }
 
-    return StorePluginList(list, project, plugins) || RejectOutOfMemory(report);
+    return StorePluginList(root, project, plugins) || RejectOutOfMemory(report);
 }
 
 bool ParseModuleManifests(Span<const ModuleManifestText> manifests, ModuleManifestData& data,
@@ -737,7 +760,7 @@ bool ParseModuleManifests(Span<const ModuleManifestText> manifests, ModuleManife
     }
 
     data.maxOrder = order[order.Size() - 1].order;
-    if (!StorePluginList(first.Find("plugins"), base != nullptr, data.listed)) {
+    if (!StorePluginList(first, base != nullptr, data.listed)) {
         return RejectOutOfMemory(report);
     }
 

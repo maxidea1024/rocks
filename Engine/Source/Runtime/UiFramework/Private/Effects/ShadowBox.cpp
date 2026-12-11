@@ -16,11 +16,6 @@ float ContentSigma(const BoxShadow& shadow) noexcept {
     return shadow.blur / BoxShadowBlurPerSigma;
 }
 
-// 변환 첫 열의 길이(x 축 배율)다.
-float AxisScale(const AffineTransform2D& transform) noexcept {
-    return math::Sqrt(transform.m00 * transform.m00 + transform.m10 * transform.m10);
-}
-
 // 마스크 기록 비교의 허용 오차다. 위치는 표면 화소, 축 성분은 배율 단위다. 창 좌표 기록을 요소
 // 변환의 역으로 옮기면 스크롤 위치마다 1e-5 안팎으로 달라진다(이동만 한 프레임을 다시 캡처하지
 // 않게 — 45.6절 4항).
@@ -188,8 +183,6 @@ Result<void> ShadowBox::OnPaint(PaintList& list, int32 layer) const noexcept {
     // 마스크 기록이 창의 자식과 같은 알파가 되게 물려받은 상태를 기억한다(다음 캡처가 쓴다).
     paintForeground_ = list.ForegroundColor();
     paintDisabled_ = list.IsDisabledEffect();
-    paintTheme_ = &list.Theme();
-    paintThemeRevision_ = list.ThemeRevision();
     if (surface_.IsNull() || !shadow_.IsVisible()) {
         return Result<void>::Success();
     }
@@ -220,6 +213,8 @@ Result<void> ShadowBox::OnPaint(PaintList& list, int32 layer) const noexcept {
     }
     box.geometry =
         geometry.MakeChild(bounds.max - bounds.min, {1, 0, 0, 1, origin.x, origin.y}, {}, {});
+    // 마스크가 이미 물려받은 비활성으로 기록되었다(그림자가 창 자식처럼 옅다). 다시 곱하지 않는다.
+    PaintList::DisabledEffectExemption exemption(list);
     return list.TryAddBox(box);
 }
 
@@ -268,11 +263,13 @@ Result<void> ShadowBox::PrepareCapture(const PaintList* output) const noexcept {
 
     // 자식 기록도 창과 같은 테마·벡터 brush·프레임 시각으로 한다(Element 지역 캐시와 같은 규칙).
     // 바뀐 테마·resolver는 자식 기록을 모두 다시 만든다.
-    if (paintTheme_ &&
-        (recordTheme_ != paintTheme_ || recordThemeRevision_ != paintThemeRevision_)) {
-        contentCache_.SetTheme(paintTheme_, paintThemeRevision_);
-        recordTheme_ = paintTheme_;
-        recordThemeRevision_ = paintThemeRevision_;
+    // 테마는 지금 창에서 찾은 것이다(오래 든 주소를 읽지 않는다 — 45.7절 SH-F1).
+    uint64 themeRevision = 0;
+    const ThemeColors* theme = &FindTheme(themeRevision);
+    if (recordTheme_ != theme || recordThemeRevision_ != themeRevision) {
+        contentCache_.SetTheme(theme, themeRevision);
+        recordTheme_ = theme;
+        recordThemeRevision_ = themeRevision;
         pendingValid_ = false;
     }
 
@@ -425,23 +422,14 @@ Box2<float> ShadowBox::SurfaceBounds(Vec2 elementSize) const noexcept {
 
 float ShadowBox::SurfaceScale() const noexcept {
     // DPI·배치 배율(layout)을 1/16 단위로 맞춘다. render 변환(확대 애니메이션)은 넣지 않는다.
-    const float layoutScale = AxisScale(GetGeometry().layout);
-    float scale =
-        math::Max(math::Round(layoutScale * ShadowMaskScaleSteps), 1.0f) / ShadowMaskScaleSteps;
+    float scale = QuantizedSurfaceScale(GetGeometry().layout);
     // 흐림이 크면 마스크를 줄인다(마스크 화소 σ 상한).
     const float sigma = ContentSigma(shadow_);
     if (sigma * scale > ShadowMaskSigmaPixels) {
         scale = ShadowMaskSigmaPixels / sigma;
     }
 
-    // 긴 변 상한이다.
-    const Box2<float> bounds = SurfaceBounds(GetGeometry().size);
-    const float longest = math::Max(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y);
-    if (longest * scale > MaxShadowMaskPixels) {
-        scale = MaxShadowMaskPixels / longest;
-    }
-
-    return scale;
+    return LimitSurfaceScale(scale, SurfaceBounds(GetGeometry().size), ShadowMaskMaxPixels);
 }
 
 UiTextureSampling ShadowBox::SurfaceSampling() const noexcept {

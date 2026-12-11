@@ -1,6 +1,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
@@ -21,9 +23,14 @@ namespace {
 constexpr LogCategory LogColorPaletteGrid{"ToolElements.ColorPaletteGrid"};
 
 constexpr StringView PaletteComboStyleKey = "ComboBox";
-// 글자(영어 — 실행 메시지)다.
-constexpr StringView PaletteMoreText = "More...";
-constexpr StringView PaletteRecentHeading = "Recent";
+// 고급 선택기 칸·최근 색 묶음 제목이다(창 언어를 따른다).
+constexpr TextLiteral PaletteMoreText = Loc("ToolElements.ColorPalette.More", "More...");
+constexpr TextLiteral PaletteRecentHeading = Loc("ToolElements.ColorPalette.Recent", "Recent");
+// 테마 slot 묶음 제목이다(UE 테마 색 묶음 이름).
+constexpr TextLiteral PaletteAccentHeading = Loc("ToolElements.ColorPalette.Accent", "Accent");
+constexpr TextLiteral PaletteStatusHeading = Loc("ToolElements.ColorPalette.Status", "Status");
+constexpr TextLiteral PaletteBaseHeading = Loc("ToolElements.ColorPalette.Base", "Base");
+constexpr TextLiteral PaletteUserHeading = Loc("ToolElements.ColorPalette.User", "User");
 
 // 테마 slot 묶음이다(25.9절 표 — 내부용 slot은 넣지 않는다).
 constexpr ThemeSlot AccentSlots[] = {
@@ -73,24 +80,19 @@ ColorPaletteGrid::ColorPaletteGrid(Allocator& allocator, SharedPtr<TextShaper> s
 
 ColorPaletteGrid::~ColorPaletteGrid() noexcept = default;
 
-Result<void> ColorPaletteGrid::AddSection(StringView heading) noexcept {
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    Text text = Text::FromValue(heading);
-    if (!label || !text.IsValid()) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+Result<void> ColorPaletteGrid::AddSection(const Text& heading) noexcept {
+    auto label = MakePlainLabel(allocator_, shaper_, heading, fontSize_);
+    if (!label) {
+        return Result<void>::Failure(label.Error());
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), text, fontSize_);
-    if (shaped) {
-        shaped = TryAddChild(label.Value());
-    }
-
-    if (shaped) {
+    auto added = TryAddChild(label.Value());
+    if (added) {
         label.Value()->SetVisibility(Visibility::HitTestInvisible);
-        shaped = sections_.TryPushBack({.label = label.Value(), .first = cells_.Size()});
+        added = sections_.TryPushBack({.label = label.Value(), .first = cells_.Size()});
     }
 
-    return shaped;
+    return added;
 }
 
 Result<void> ColorPaletteGrid::AddCell(StringView name, const ColorPaletteChoice& choice) noexcept {
@@ -136,7 +138,7 @@ Result<void> ColorPaletteGrid::AddCell(StringView name, const ColorPaletteChoice
     return ready;
 }
 
-Result<void> ColorPaletteGrid::AddSlots(StringView heading, Span<const ThemeSlot> slots,
+Result<void> ColorPaletteGrid::AddSlots(const Text& heading, Span<const ThemeSlot> slots,
                                         const ThemeColors& theme) noexcept {
     auto ready = AddSection(heading);
     for (usize i = 0; ready && i < slots.Size(); ++i) {
@@ -166,17 +168,17 @@ Result<void> ColorPaletteGrid::Initialize(Args&& args) noexcept {
     chosen_ = Move(args.onChosen);
     more_ = Move(args.onMore);
     const ThemeColors& theme = *args.theme;
-    Result<void> ready = AddSlots("Accent", AccentSlots, theme);
+    Result<void> ready = AddSlots(PaletteAccentHeading, AccentSlots, theme);
     if (ready) {
-        ready = AddSlots("Status", StatusSlots, theme);
+        ready = AddSlots(PaletteStatusHeading, StatusSlots, theme);
     }
 
     if (ready) {
-        ready = AddSlots("Base", BaseSlots, theme);
+        ready = AddSlots(PaletteBaseHeading, BaseSlots, theme);
     }
 
     if (ready) {
-        ready = AddSlots("User", UserSlots, theme);
+        ready = AddSlots(PaletteUserHeading, UserSlots, theme);
     }
 
     // 앱 팔레트: 묶음 이름이 처음 나온 순서대로, 같은 묶음 항목은 팔레트 순서대로다.
@@ -191,7 +193,7 @@ Result<void> ColorPaletteGrid::Initialize(Args&& args) noexcept {
             continue;
         }
 
-        ready = AddSection(group);
+        ready = AddSection(Text::FromValue(group));
         for (usize j = i; ready && j < args.palette.Size(); ++j) {
             if (args.palette[j].group.View() != group) {
                 continue;
@@ -224,18 +226,19 @@ Result<void> ColorPaletteGrid::Initialize(Args&& args) noexcept {
 
     // 마지막 칸 "More..."(고급 선택기).
     if (ready) {
-        auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-        Text text = Text::FromValue(PaletteMoreText);
+        auto label = MakePlainLabel(allocator_, shaper_, PaletteMoreText, fontSize_);
+        if (!label) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        // 칸 이름은 원문이다(CellName — 글자 찾기·시험이 쓰는 식별 글자).
         Cell more(allocator_);
-        if (!label || !text.IsValid() || !more.name.TryAssign(PaletteMoreText)) {
+        if (!more.name.TryAssign(PaletteMoreText.Source())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
         more.more = true;
-        ready = shaper_->Shape(*label.Value(), text, fontSize_);
-        if (ready) {
-            ready = TryAddChild(label.Value());
-        }
+        ready = TryAddChild(label.Value());
 
         if (ready) {
             ready = cells_.TryPushBack(Move(more));
@@ -659,22 +662,22 @@ Result<SharedPtr<Element>> ColorPaletteGrid::MakeCellToolTip(usize index) noexce
     char hex[Color::HexTextCapacity] = {};
     cells_[index].choice.color.ToSRGB().WriteHex(hex);
     StringBuilder<> line(allocator_);
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!label || !tip || !line.TryAppend(cells_[index].name.View()) || !line.TryAppend("  #") ||
+    if (!line.TryAppend(cells_[index].name.View()) || !line.TryAppend("  #") ||
         !line.TryAppend(StringView(hex))) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
 
-    Text text = Text::FromValue(line.View());
-
-    auto shaped = shaper_->Shape(*label.Value(), text, ToolTipTextSize(*this));
-    if (shaped) {
-        shaped = tip.Value()->Construct({.text = label.Value()});
+    // 이름·16진은 실행 중 값이라 FromValue로 묶는다(손으로 만든 툴팁 레이블도 묶는다 — LZ2c3b).
+    auto label =
+        MakePlainLabel(allocator_, shaper_, Text::FromValue(line.View()), ToolTipTextSize(*this));
+    auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
+    if (!label || !tip) {
+        return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
     }
 
-    if (!shaped) {
-        return Result<SharedPtr<Element>>::Failure(shaped.Error());
+    auto built = tip.Value()->Construct({.text = label.Value()});
+    if (!built) {
+        return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
     return Result<SharedPtr<Element>>::Success(tip.Value());

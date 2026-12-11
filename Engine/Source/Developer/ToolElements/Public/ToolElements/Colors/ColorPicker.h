@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Delegate.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiCore/Styles/WindowStyle.h>
@@ -105,7 +106,7 @@ public:
 
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;
-    Result<SharedPtr<TextLabel>> MakeLabel(StringView text) noexcept;
+    Result<SharedPtr<TextLabel>> MakeLabel(const Text& text) noexcept;
     Result<void> BuildSliders() noexcept;
     Result<void> BuildTools() noexcept;
     Result<void> BuildHexRow() noexcept;
@@ -131,7 +132,7 @@ private:
     Vec4 FrameInsets() const noexcept;
     // 틀 닫기 버튼: 확인·취소가 아닌 닫기(닫기 규칙)를 요청한다.
     void CloseFromFrame() noexcept;
-    Result<SharedPtr<Button>> MakeTextButton(StringView text, bool primary) noexcept;
+    Result<SharedPtr<Button>> MakeTextButton(const Text& text, bool primary) noexcept;
     // 아이콘 버튼이다. iconOut이 있으면 아이콘 요소를 돌려준다(아이콘을 바꿀 때).
     Result<SharedPtr<Button>> MakeIconButton(VectorImageKey icon,
                                              SharedPtr<Image>* iconOut = nullptr) noexcept;

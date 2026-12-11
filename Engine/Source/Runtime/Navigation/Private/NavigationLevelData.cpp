@@ -84,8 +84,9 @@ usize NavigationWorldSubsystem::AttachedLevelCount() const noexcept {
 }
 
 bool NavigationWorldSubsystem::IsTileUnloaded(usize agent, NavTileCoord coord) const noexcept {
-    return levelData_ && agent < levelData_->agents.Size() &&
-           levelData_->agents[agent].unloaded.Contains(navigation::TileKeyOf(coord));
+    const NavMesh::State* state =
+        agent < navMeshes_.Size() ? NavMeshInternal::StateOf(navMeshes_[agent]) : nullptr;
+    return state != nullptr && state->unloadedTiles.Contains(navigation::TileKeyOf(coord));
 }
 
 Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
@@ -638,7 +639,7 @@ bool NavigationWorldSubsystem::AttachLevelAgent(ObjectHandle level, const NavLev
 
         (void)layers.TryPushBack(navigation::NavTileLayer{level, NavTileData()});
         (void)part.tiles.TryPushBack(key);
-        (void)agentState.unloaded.Erase(key);
+        (void)NavMeshInternal::MutableStateOf(navMesh)->unloadedTiles.Erase(key);
     }
 
     return true;
@@ -650,6 +651,8 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
     for (navigation::NavLevelAgentPart& part : record.parts) {
         navigation::NavAgentLevelState& agentState = levelData_->agents[part.agent];
         NavMesh& navMesh = navMeshes_[part.agent];
+        // 붙인 tile이 있었으므로 navmesh 상태가 있다(없으면 기록 실패로 알린다).
+        NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
         bool restoreFailed = false;
         for (const uint64 key : part.tiles) {
             Array<navigation::NavTileLayer>* layers = agentState.stacks.Find(key);
@@ -683,7 +686,7 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
                 }
 
                 (void)agentState.stacks.Erase(key);
-                if (!agentState.unloaded.Add(key)) {
+                if (state == nullptr || !state->unloadedTiles.Add(key)) {
                     restoreFailed = true;
                 }
 
@@ -695,7 +698,10 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
             if (!NavMeshBuilder::CommitTiles(navMesh, back)) {
                 (void)NavMeshBuilder::RemoveTile(navMesh, coord);
                 (void)agentState.stacks.Erase(key);
-                (void)agentState.unloaded.Add(key);
+                if (state != nullptr) {
+                    (void)state->unloadedTiles.Add(key);
+                }
+
                 restoreFailed = true;
                 continue;
             }
@@ -801,7 +807,12 @@ void NavigationWorldSubsystem::ResetLevelAgents(uint64 replaced, bool all) noexc
 
         navigation::NavAgentLevelState& agentState = levelData_->agents[i];
         agentState.stacks.Clear();
-        agentState.unloaded.Clear();
+        if (i < navMeshes_.Size()) {
+            if (NavMesh::State* state = NavMeshInternal::MutableStateOf(navMeshes_[i])) {
+                state->unloadedTiles.Clear();
+            }
+        }
+
         agentState.baseBounds.Clear();
         agentState.hasBase = false;
         agentState.captured = false;

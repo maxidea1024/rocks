@@ -1,0 +1,1528 @@
+#!/usr/bin/env python3
+# 머티리얼 쇼케이스 콘텐츠 생성기다(Docs/Design/MaterialSystem/20-Showcase.ko.md 20.5절).
+#
+# 이 폴더에 메시 glb·텍스처 png·머티리얼 원천(Materials/*.rmaterial)·임포트 명령
+# (import_showcase.sh)을 만든다. 출력은 입력이 같으면 byte까지 같다(id는 이름에서 uuid5로 정한다).
+#
+# 사용: python Programs/Sandbox/TestContent/Sources/Showcase/make_showcase.py
+#       bash Programs/Sandbox/TestContent/Sources/Showcase/import_showcase.sh
+# 필요: Python 3.10+, Pillow(이름표·타일 이미지).
+
+import json
+import math
+import os
+import struct
+import sys
+import uuid
+
+try:
+    from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont
+except ImportError:
+    sys.exit("make_showcase.py: Pillow is required (pip install pillow)")
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.normpath(os.path.join(HERE, "..", "..", "..", "..", ".."))
+FONT_DIR = os.path.join(REPO, "Engine", "Source", "ThirdParty", "TestFontRoboto",
+                        "roboto-3-classic-v3.016", "hinted", "static")
+
+# id 이름 공간이다. 에셋·노드·파라미터 id는 모두 이 공간의 uuid5라서 다시 만들어도 같다.
+ID_NAMESPACE = uuid.UUID("5c0e6a3e-7d21-4b8e-9a51-2f6c0e5d1a00")
+
+# 로직 경로 뿌리다. 맵 코드(MaterialShowcase.cpp)가 같은 경로로 찾는다.
+GAME_ROOT = "/Game/Showcase"
+
+# SubsurfaceProfile 에셋(TestContent/Content/Profiles/SP_SkinDefault — UE 기본값)이다.
+SKIN_PROFILE_ID = "13278c43-2001-4393-a826-0fbb311c7d4b"
+
+# 메시 해상도다.
+SPHERE_RADIUS_M = 0.5
+SPHERE_SEGMENTS = 96
+SPHERE_RINGS = 48
+PEDESTAL_SEGMENTS = 64
+PLAQUE_WIDTH_M = 1.2
+PLAQUE_HEIGHT_M = 0.3
+PLAQUE_DEPTH_M = 0.02
+
+# 이름표 atlas: 4열 × 16행, 칸 1024 × 256(가로 4:1 — 이름표 판과 같은 비). 채널마다 mask 하나다:
+# R 제목 글자, G 그림자(제목·부제 글자를 옮겨 흐린 것), B 부제 글자. 선형(sRGB 끔)으로 가져온다.
+LABEL_COLUMNS = 4
+LABEL_ROWS = 16
+LABEL_CELL_W = 1024
+LABEL_CELL_H = 256
+LABEL_TITLE_PX = 104
+LABEL_SUBTITLE_PX = 50
+LABEL_MARGIN_PX = 48
+LABEL_TITLE_Y = 34
+LABEL_SUBTITLE_Y = 168
+LABEL_SHADOW_OFFSET_PX = (6, 7)
+LABEL_SHADOW_BLUR_PX = 5
+
+# 타일 텍스처다(줄 6 M_Tiles·M_Parallax·M_Triplanar).
+TILE_TEXTURE_SIZE = 512
+TILE_COUNT = 4
+TILE_GROUT_PX = 6
+TILE_BEVEL_PX = 14
+TILE_NORMAL_STRENGTH = 3.0
+
+# 반사 환경 cube(줄 6 M_Cubemap)의 면 한 변이다.
+CUBE_FACE_SIZE = 256
+# 텍스처 배열(M_TextureArray)의 층 수와 한 변이다.
+ARRAY_LAYERS = 4
+ARRAY_SIZE = 256
+# 볼륨 텍스처(M_VolumeTexture)의 한 변(조각 수)과 조각을 늘어놓은 격자다(가로 8 × 세로 8).
+VOLUME_SIZE = 64
+VOLUME_TILES_PER_ROW = 8
+
+# Transmission SubsurfaceProfile(TestContent/Content/Profiles/SP_Transmission)이다.
+TRANSMISSION_PROFILE_ID = "1ebc265f-574d-44d9-9672-9e2a9f86460e"
+
+# 맵 코드가 쓰는 전시물 표 헤더다(make_showcase.py가 쓴다).
+EXHIBITS_HEADER = os.path.join(REPO, "Programs", "Sandbox", "Private",
+                               "MaterialShowcaseExhibits.h")
+
+
+def asset_id(name):
+    return str(uuid.uuid5(ID_NAMESPACE, "asset:" + name))
+
+
+def guid(*parts):
+    return str(uuid.uuid5(ID_NAMESPACE, ":".join(str(p) for p in parts)))
+
+
+# ---------------------------------------------------------------------------
+# glb 쓰기
+# ---------------------------------------------------------------------------
+
+def write_glb(path, name, positions, normals, uvs, indices):
+    """한 primitive(POSITION·NORMAL·TEXCOORD_0·uint32 index)짜리 glb를 쓴다. 단위 m, Y 위.
+    glTF 머티리얼은 두지 않는다(임포터가 머티리얼 에셋을 따로 만들지 않게 — 맵이 머티리얼을 준다)."""
+    count = len(positions)
+    assert len(normals) == count and len(uvs) == count
+    pos_bytes = b"".join(struct.pack("<3f", *p) for p in positions)
+    nrm_bytes = b"".join(struct.pack("<3f", *n) for n in normals)
+    uv_bytes = b"".join(struct.pack("<2f", *t) for t in uvs)
+    idx_bytes = b"".join(struct.pack("<I", i) for i in indices)
+    views = []
+    blob = b""
+    for data in (pos_bytes, nrm_bytes, uv_bytes, idx_bytes):
+        views.append({"buffer": 0, "byteOffset": len(blob), "byteLength": len(data)})
+        blob += data
+        blob += b"\0" * ((4 - len(blob) % 4) % 4)
+    lo = [min(p[i] for p in positions) for i in range(3)]
+    hi = [max(p[i] for p in positions) for i in range(3)]
+    doc = {
+        "asset": {"version": "2.0", "generator": "Rocks make_showcase.py"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"mesh": 0, "name": name}],
+        "meshes": [{"name": name, "primitives": [{
+            "attributes": {"POSITION": 0, "NORMAL": 1, "TEXCOORD_0": 2},
+            "indices": 3}]}],
+        "buffers": [{"byteLength": len(blob)}],
+        "bufferViews": [dict(views[0], target=34962), dict(views[1], target=34962),
+                        dict(views[2], target=34962), dict(views[3], target=34963)],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": count, "type": "VEC3",
+             "min": lo, "max": hi},
+            {"bufferView": 1, "componentType": 5126, "count": count, "type": "VEC3"},
+            {"bufferView": 2, "componentType": 5126, "count": count, "type": "VEC2"},
+            {"bufferView": 3, "componentType": 5125, "count": len(indices), "type": "SCALAR"},
+        ],
+    }
+    js = json.dumps(doc, separators=(",", ":")).encode("utf-8")
+    js += b" " * ((4 - len(js) % 4) % 4)
+    total = 12 + 8 + len(js) + 8 + len(blob)
+    with open(path, "wb") as f:
+        f.write(struct.pack("<III", 0x46546C67, 2, total))
+        f.write(struct.pack("<II", len(js), 0x4E4F534A))
+        f.write(js)
+        f.write(struct.pack("<II", len(blob), 0x004E4942))
+        f.write(blob)
+
+
+def make_sphere():
+    """원점 중심 UV 구다. u는 경도(0..1), v는 위(0)에서 아래(1)."""
+    positions, normals, uvs, indices = [], [], [], []
+    for ring in range(SPHERE_RINGS + 1):
+        v = ring / SPHERE_RINGS
+        theta = v * math.pi
+        for seg in range(SPHERE_SEGMENTS + 1):
+            u = seg / SPHERE_SEGMENTS
+            phi = u * 2.0 * math.pi
+            n = (math.sin(theta) * math.cos(phi), math.cos(theta), -math.sin(theta) * math.sin(phi))
+            normals.append(n)
+            positions.append(tuple(SPHERE_RADIUS_M * c for c in n))
+            uvs.append((u, v))
+    stride = SPHERE_SEGMENTS + 1
+    for ring in range(SPHERE_RINGS):
+        for seg in range(SPHERE_SEGMENTS):
+            a = ring * stride + seg
+            b = a + stride
+            # 바깥에서 보아 반시계(glTF 앞면)다.
+            if ring != 0:
+                indices += [a, b, a + 1]
+            if ring != SPHERE_RINGS - 1:
+                indices += [a + 1, b, b + 1]
+    return positions, normals, uvs, indices
+
+
+# 받침대 단면(반지름 m, 높이 m)이다. 위에서 아래로 내려가는 바깥 윤곽이고, 구간마다 법선이 따로라
+# 모서리가 또렷하다.
+PEDESTAL_PROFILE = [
+    (0.0, 0.30), (0.40, 0.30), (0.42, 0.285), (0.42, 0.265), (0.33, 0.245),
+    (0.25, 0.215), (0.23, 0.09), (0.30, 0.065), (0.44, 0.045), (0.46, 0.03),
+    (0.46, 0.0), (0.0, 0.0),
+]
+
+
+def make_pedestal():
+    positions, normals, uvs, indices = [], [], [], []
+    total = sum(math.dist(PEDESTAL_PROFILE[i], PEDESTAL_PROFILE[i + 1])
+                for i in range(len(PEDESTAL_PROFILE) - 1))
+    walked = 0.0
+    for i in range(len(PEDESTAL_PROFILE) - 1):
+        (r0, y0), (r1, y1) = PEDESTAL_PROFILE[i], PEDESTAL_PROFILE[i + 1]
+        length = math.dist((r0, y0), (r1, y1))
+        # 단면 진행 방향(dr, dy)의 바깥 법선은 (-dy, dr)이다(위에서 아래로 도는 윤곽).
+        nr, ny = (y0 - y1) / length, (r1 - r0) / length
+        if r0 == 0.0 and r1 == 0.0:
+            continue
+        base = len(positions)
+        v0, v1 = walked / total, (walked + length) / total
+        for seg in range(PEDESTAL_SEGMENTS + 1):
+            u = seg / PEDESTAL_SEGMENTS
+            phi = u * 2.0 * math.pi
+            c, s = math.cos(phi), -math.sin(phi)
+            for r, y, v in ((r0, y0, v0), (r1, y1, v1)):
+                positions.append((r * c, y, r * s))
+                normals.append((nr * c, ny, nr * s))
+                uvs.append((u, v))
+        for seg in range(PEDESTAL_SEGMENTS):
+            a = base + seg * 2
+            # 축 위 점(반지름 0)에서는 두 삼각형 중 하나가 넓이 0이라 빼고 부채꼴로 둔다.
+            if r0 != 0.0:
+                indices += [a, a + 1, a + 2]
+            if r1 != 0.0:
+                indices += [a + 2, a + 1, a + 3]
+        walked += length
+    return positions, normals, uvs, indices
+
+
+def make_plaque():
+    """이름표 판이다. 앞면(+Z)에 글자 칸 UV 0..1(u 왼→오, v 위→아래), 나머지 면은 칸 가장자리의
+    바탕색 한 점을 읽는다."""
+    w, h, d = PLAQUE_WIDTH_M / 2, PLAQUE_HEIGHT_M / 2, PLAQUE_DEPTH_M / 2
+    edge_uv = (0.004, 0.5)
+    faces = [
+        # (법선, 네 모서리(왼아래·오아래·오위·왼위), 앞면 여부)
+        ((0, 0, 1), [(-w, -h, d), (w, -h, d), (w, h, d), (-w, h, d)], True),
+        ((0, 0, -1), [(w, -h, -d), (-w, -h, -d), (-w, h, -d), (w, h, -d)], False),
+        ((1, 0, 0), [(w, -h, d), (w, -h, -d), (w, h, -d), (w, h, d)], False),
+        ((-1, 0, 0), [(-w, -h, -d), (-w, -h, d), (-w, h, d), (-w, h, -d)], False),
+        ((0, 1, 0), [(-w, h, d), (w, h, d), (w, h, -d), (-w, h, -d)], False),
+        ((0, -1, 0), [(-w, -h, -d), (w, -h, -d), (w, -h, d), (-w, -h, d)], False),
+    ]
+    positions, normals, uvs, indices = [], [], [], []
+    for normal, corners, front in faces:
+        base = len(positions)
+        corner_uvs = [(0, 1), (1, 1), (1, 0), (0, 0)] if front else [edge_uv] * 4
+        for p, t in zip(corners, corner_uvs):
+            positions.append(p)
+            normals.append(normal)
+            uvs.append(t)
+        indices += [base, base + 1, base + 2, base, base + 2, base + 3]
+    return positions, normals, uvs, indices
+
+
+# ---------------------------------------------------------------------------
+# 이미지
+# ---------------------------------------------------------------------------
+
+def write_label_atlas(path, exhibits):
+    """R 제목·B 부제 글자 mask와 G 그림자 mask를 담은 atlas다(M_ShowcaseLabel이 판·그림자·부제·제목
+    순으로 섞는다)."""
+    title_font = ImageFont.truetype(os.path.join(FONT_DIR, "Roboto-Bold.ttf"), LABEL_TITLE_PX)
+    sub_font = ImageFont.truetype(os.path.join(FONT_DIR, "Roboto-Regular.ttf"), LABEL_SUBTITLE_PX)
+    size = (LABEL_COLUMNS * LABEL_CELL_W, LABEL_ROWS * LABEL_CELL_H)
+    title = Image.new("L", size, 0)
+    subtitle = Image.new("L", size, 0)
+    title_draw = ImageDraw.Draw(title)
+    subtitle_draw = ImageDraw.Draw(subtitle)
+    limit = LABEL_CELL_W - 2 * LABEL_MARGIN_PX - LABEL_SHADOW_OFFSET_PX[0]
+    for exhibit in exhibits:
+        for text, font in ((exhibit["title"], title_font), (exhibit["subtitle"], sub_font)):
+            width = title_draw.textlength(text, font=font)
+            if width > limit:
+                sys.exit(f"make_showcase.py: label text '{text}' is {width:.0f} px wide; the cell "
+                         f"allows {limit} px (shorten it)")
+        col, row = exhibit["cell"]
+        x = col * LABEL_CELL_W + LABEL_MARGIN_PX
+        y = row * LABEL_CELL_H
+        title_draw.text((x, y + LABEL_TITLE_Y), exhibit["title"], font=title_font, fill=255)
+        subtitle_draw.text((x, y + LABEL_SUBTITLE_Y), exhibit["subtitle"], font=sub_font,
+                           fill=255)
+    # 그림자: 두 글자 mask를 합쳐 오른쪽 아래로 옮기고 흐린다. 칸 여백(48 px)이 옮김·흐림보다 넓어
+    # 이웃 칸으로 번지지 않는다.
+    shadow = ImageChops.lighter(title, subtitle)
+    shadow = ImageChops.offset(shadow, *LABEL_SHADOW_OFFSET_PX)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(LABEL_SHADOW_BLUR_PX))
+    Image.merge("RGB", (title, shadow, subtitle)).save(path, optimize=False)
+
+
+def tile_height(px, py):
+    """타일 높이(0 줄눈 .. 1 타일 윗면)다. 가장자리는 경사(bevel)다."""
+    cell = TILE_TEXTURE_SIZE / TILE_COUNT
+    fx, fy = px % cell, py % cell
+    edge = min(fx, fy, cell - 1 - fx, cell - 1 - fy)
+    if edge < TILE_GROUT_PX:
+        return 0.0
+    return min(1.0, (edge - TILE_GROUT_PX) / TILE_BEVEL_PX)
+
+
+def write_tile_textures(albedo_path, normal_path, height_path):
+    size = TILE_TEXTURE_SIZE
+    cell = size // TILE_COUNT
+    heights = [[tile_height(x, y) for x in range(size)] for y in range(size)]
+    albedo = Image.new("RGB", (size, size))
+    normal = Image.new("RGB", (size, size))
+    height = Image.new("L", (size, size))
+    tints = [(176, 112, 74), (160, 98, 64), (186, 124, 84), (150, 92, 60)]
+    ap = albedo.load()
+    np_ = normal.load()
+    hp = height.load()
+    for y in range(size):
+        for x in range(size):
+            hgt = heights[y][x]
+            hp[x, y] = int(round(hgt * 255))
+            tint = tints[((x // cell) + 3 * (y // cell)) % len(tints)]
+            if hgt <= 0.0:
+                ap[x, y] = (70, 66, 60)
+            else:
+                ap[x, y] = tint
+            dx = heights[y][(x + 1) % size] - heights[y][(x - 1) % size]
+            dy = heights[(y + 1) % size][x] - heights[(y - 1) % size][x]
+            # UE식(DirectX) normal map이다: 녹색 +는 이미지 아래(+v) 방향이다.
+            nx, ny, nz = -dx * TILE_NORMAL_STRENGTH, -dy * TILE_NORMAL_STRENGTH, 1.0
+            inv = 1.0 / math.sqrt(nx * nx + ny * ny + nz * nz)
+            np_[x, y] = tuple(int(round((c * inv * 0.5 + 0.5) * 255)) for c in (nx, ny, nz))
+    albedo.save(albedo_path, optimize=False)
+    normal.save(normal_path, optimize=False)
+    height.save(height_path, optimize=False)
+
+
+def to_srgb8(c):
+    c = max(0.0, min(1.0, c))
+    s = c * 12.92 if c <= 0.0031308 else 1.055 * c ** (1.0 / 2.4) - 0.055
+    return int(round(s * 255))
+
+
+def environment_color(d):
+    """반사 환경(Z 위 월드 방향 d)의 선형 색이다: 하늘 기울기, 따뜻한 지평선, 어두운 바닥, 사각
+    softbox 둘과 작은 해."""
+    x, y, z = d
+    if z >= 0.0:
+        t = min(1.0, z * 1.6)
+        sky = tuple(h + (zn - h) * t for h, zn in zip((0.95, 0.62, 0.36), (0.12, 0.28, 0.75)))
+    else:
+        t = min(1.0, -z * 6.0)
+        sky = tuple(h + (g - h) * t for h, g in zip((0.35, 0.25, 0.18), (0.04, 0.035, 0.03)))
+    # softbox: 방위각·고도로 정한 사각 창(카메라 쪽 −X에서 보면 구체 양옆 위에 비친다).
+    azimuth = math.degrees(math.atan2(y, x))
+    elevation = math.degrees(math.asin(max(-1.0, min(1.0, z))))
+    for center_az, center_el, half_az, half_el in ((140.0, 25.0, 18.0, 10.0),
+                                                   (-150.0, 35.0, 10.0, 16.0)):
+        delta = (azimuth - center_az + 180.0) % 360.0 - 180.0
+        if abs(delta) < half_az and abs(elevation - center_el) < half_el:
+            return (4.0, 3.9, 3.7)
+    sun = (-0.5, 0.35, 0.79)
+    if x * sun[0] + y * sun[1] + z * sun[2] > 0.9985:
+        return (8.0, 7.0, 5.5)
+    return sky
+
+
+# D3D·Vulkan cube 면의 (u, v) → 방향이다(s, t는 −1..1, t는 아래로). 면 순서 px·nx·py·ny·pz·nz.
+CUBE_FACES = [
+    ("px", lambda s, t: (1.0, -t, -s)),
+    ("nx", lambda s, t: (-1.0, -t, s)),
+    ("py", lambda s, t: (s, 1.0, t)),
+    ("ny", lambda s, t: (s, -1.0, -t)),
+    ("pz", lambda s, t: (s, -t, 1.0)),
+    ("nz", lambda s, t: (-s, -t, -1.0)),
+]
+
+
+def write_cube_faces(prefix):
+    """cube 면 여섯(prefix_px.png …)을 쓰고 (면 이름, 파일 이름) 목록을 돌려준다. 방향은 cube를
+    읽는 셰이더 벡터 그대로(월드, Z 위)다."""
+    size = CUBE_FACE_SIZE
+    files = []
+    for face, direction in CUBE_FACES:
+        image = Image.new("RGB", (size, size))
+        px = image.load()
+        for j in range(size):
+            t = (j + 0.5) / size * 2.0 - 1.0
+            for i in range(size):
+                s = (i + 0.5) / size * 2.0 - 1.0
+                dx, dy, dz = direction(s, t)
+                inv = 1.0 / math.sqrt(dx * dx + dy * dy + dz * dz)
+                color = environment_color((dx * inv, dy * inv, dz * inv))
+                px[i, j] = tuple(to_srgb8(c) for c in color)
+        name = f"{prefix}_{face}.png"
+        image.save(os.path.join(HERE, name), optimize=False)
+        files.append((face, name))
+    return files
+
+
+def write_array_layers(prefix):
+    """텍스처 배열 층 넷: 점·줄·바둑·고리 무늬를 층마다 다른 색으로 그린다."""
+    size = ARRAY_SIZE
+    colors = [((240, 190, 40), (40, 30, 70)), ((40, 200, 220), (20, 40, 60)),
+              ((230, 70, 110), (250, 240, 230)), ((120, 220, 90), (30, 60, 30))]
+    files = []
+    for layer in range(ARRAY_LAYERS):
+        image = Image.new("RGB", (size, size))
+        px = image.load()
+        fg, bg = colors[layer]
+        for y in range(size):
+            for x in range(size):
+                u, v = x / size, y / size
+                if layer == 0:
+                    on = math.hypot((u * 8) % 1 - 0.5, (v * 8) % 1 - 0.5) < 0.3
+                elif layer == 1:
+                    on = (u * 10 + v * 10) % 1 < 0.5
+                elif layer == 2:
+                    on = (int(u * 8) + int(v * 8)) % 2 == 0
+                else:
+                    on = (math.hypot(u - 0.5, v - 0.5) * 12) % 1 < 0.45
+                px[x, y] = fg if on else bg
+        name = f"{prefix}{layer}.png"
+        image.save(os.path.join(HERE, name), optimize=False)
+        files.append(name)
+    return files
+
+
+def write_volume_tiles(path):
+    """볼륨 텍스처 조각(z)을 가로 VOLUME_TILES_PER_ROW개씩 늘어놓은 한 장이다. 무늬는 gyroid
+    면(sin x cos y + sin y cos z + sin z cos x = 0) 둘레의 껍질이고 색은 z를 따라 바뀐다."""
+    n = VOLUME_SIZE
+    per_row = VOLUME_TILES_PER_ROW
+    image = Image.new("RGB", (n * per_row, n * (n // per_row)))
+    px = image.load()
+    k = 2.0 * math.pi * 2.0 / n
+    for z in range(n):
+        ox, oy = (z % per_row) * n, (z // per_row) * n
+        hue = z / n
+        shell_color = tuple(0.5 + 0.5 * math.cos(2.0 * math.pi * (hue + o)) for o in (0.0, 0.33, 0.67))
+        for y in range(n):
+            for x in range(n):
+                g = (math.sin(x * k) * math.cos(y * k) + math.sin(y * k) * math.cos(z * k) +
+                     math.sin(z * k) * math.cos(x * k))
+                shell = max(0.0, 1.0 - abs(g) / 0.35)
+                color = tuple(0.03 + (c - 0.03) * shell for c in shell_color)
+                px[ox + x, oy + y] = tuple(to_srgb8(c) for c in color)
+    image.save(path, optimize=False)
+
+
+# ---------------------------------------------------------------------------
+# 머티리얼 그래프
+# ---------------------------------------------------------------------------
+
+class Pin:
+    def __init__(self, node, name):
+        self.node = node
+        self.name = name
+
+
+class Node:
+    def __init__(self, graph, node_id):
+        self.graph = graph
+        self.id = node_id
+
+    def __getitem__(self, pin):
+        return Pin(self, pin)
+
+
+class Graph:
+    """rocks.material-source 문서 하나를 짓는다. 숫자·튜플 인자는 상수 노드가 된다."""
+
+    def __init__(self, name):
+        self.name = name
+        self.nodes = []
+        self.edges = []
+        self.graph_id = guid(name, "graph")
+        self.output = self.add("Material.Output")
+
+    def add(self, node_type, props_type=None, value=None):
+        node_id = guid(self.name, "node", len(self.nodes))
+        node = {"id": node_id, "type": node_type, "typeVersion": 1}
+        if props_type is not None:
+            node["properties"] = {"type": props_type, "value": value}
+        self.nodes.append(node)
+        return Node(self, node_id)
+
+    def pin(self, value):
+        if isinstance(value, Pin):
+            return value
+        if isinstance(value, Node):
+            return value["Result"]
+        if isinstance(value, (int, float)):
+            return self.add("Material.Constant", "ConstantProperties", {"r": float(value)})["Result"]
+        if isinstance(value, tuple) and len(value) == 2:
+            return self.add("Material.Constant2", "Constant2Properties",
+                            {"r": float(value[0]), "g": float(value[1])})["Result"]
+        if isinstance(value, tuple) and len(value) == 3:
+            return self.add("Material.Constant3", "Constant3Properties",
+                            {"constant": {"r": float(value[0]), "g": float(value[1]),
+                                          "b": float(value[2]), "a": 1.0}})["Result"]
+        raise TypeError(f"{self.name}: unsupported graph value {value!r}")
+
+    def link(self, value, node, pin):
+        source = self.pin(value)
+        self.edges.append({"from": [source.node.id, source.name], "to": [node.id, pin]})
+
+    def op(self, node_type, props_type=None, value=None, **inputs):
+        node = self.add(node_type, props_type, value)
+        for pin, source in inputs.items():
+            if source is not None:
+                self.link(source, node, pin)
+        return node["Result"]
+
+    # 수학
+    def mul(self, a, b):
+        return self.op("Material.Multiply", A=a, B=b)
+
+    def add_(self, a, b):
+        return self.op("Material.Add", A=a, B=b)
+
+    def sub(self, a, b):
+        return self.op("Material.Subtract", A=a, B=b)
+
+    def div(self, a, b):
+        return self.op("Material.Divide", A=a, B=b)
+
+    def lerp(self, a, b, alpha):
+        return self.op("Material.LinearInterpolate", A=a, B=b, Alpha=alpha)
+
+    def sin(self, x, period=1.0):
+        return self.op("Material.Sine", "SineProperties", {"period": period}, Input=x)
+
+    def frac(self, x):
+        return self.op("Material.Frac", Input=x)
+
+    def abs_(self, x):
+        return self.op("Material.Abs", Input=x)
+
+    def saturate(self, x):
+        return self.op("Material.Saturate", Input=x)
+
+    def one_minus(self, x):
+        return self.op("Material.OneMinus", Input=x)
+
+    def power(self, base, exponent):
+        return self.op("Material.Power", Base=base, Exponent=exponent)
+
+    def min_(self, a, b):
+        return self.op("Material.Min", A=a, B=b)
+
+    def smoothstep(self, lo, hi, value):
+        return self.op("Material.SmoothStep", Min=lo, Max=hi, Value=value)
+
+    def mask(self, x, channels):
+        value = {c: (c in channels) for c in "rgba"}
+        return self.op("Material.ComponentMask", "ComponentMaskProperties", value, Input=x)
+
+    def append(self, a, b):
+        return self.op("Material.Append", A=a, B=b)
+
+    def length(self, x):
+        return self.op("Material.Length", Input=x)
+
+    def distance(self, a, b):
+        return self.op("Material.Distance", A=a, B=b)
+
+    def cos(self, x, period=1.0):
+        return self.op("Material.Cosine", "CosineProperties", {"period": period}, Input=x)
+
+    def floor(self, x):
+        return self.op("Material.Floor", Input=x)
+
+    def max_(self, a, b):
+        return self.op("Material.Max", A=a, B=b)
+
+    def dot(self, a, b):
+        return self.op("Material.DotProduct", A=a, B=b)
+
+    def normalize(self, x):
+        return self.op("Material.Normalize", VectorInput=x)
+
+    def desaturation(self, x, fraction):
+        return self.op("Material.Desaturation", "DesaturationProperties", {}, Input=x,
+                       Fraction=fraction)
+
+    def black_body(self, temperature):
+        return self.op("Material.BlackBody", Temp=temperature)
+
+    def sphere_mask(self, a, b, radius, hardness):
+        return self.op("Material.SphereMask", A=a, B=b, Radius=radius, Hardness=hardness)
+
+    def depth_fade(self, opacity, distance):
+        return self.op("Material.DepthFade", InOpacity=opacity, FadeDistance=distance)
+
+    def rotate_about_axis(self, axis, angle, pivot, position):
+        return self.op("Material.RotateAboutAxis", "RotateAboutAxisProperties", {"period": 1.0},
+                       NormalizedRotationAxis=axis, RotationAngle=angle, PivotPoint=pivot,
+                       Position=position)
+
+    def rotator(self, coordinate, speed):
+        return self.op("Material.Rotator", "RotatorProperties", {"speed": speed},
+                       Coordinate=coordinate)
+
+    def bump_offset(self, coordinate, height, ratio):
+        return self.op("Material.BumpOffset", "BumpOffsetProperties", {"referencePlane": 0.5},
+                       Coordinate=coordinate, Height=height, HeightRatioInput=ratio)
+
+    def vector_noise(self, position, function, quality=1):
+        return self.op("Material.VectorNoise", "VectorNoiseProperties",
+                       {"noiseFunction": function, "quality": quality}, Position=position)
+
+    def custom(self, description, code, output_type, **inputs):
+        """Custom Hlsl 노드다. 입력 이름이 핀 키이자 HLSL 인자 이름이다."""
+        value = {"code": code, "outputType": output_type, "description": description,
+                 "inputs": [{"inputName": name} for name in inputs]}
+        return self.op("Material.CustomHlsl", "CustomHlslProperties", value, **inputs)
+
+    # 입력
+    def time(self):
+        return self.op("Material.Time", "TimeProperties", {})
+
+    def uv(self, u_tiling=1.0, v_tiling=1.0):
+        return self.op("Material.TextureCoordinate", "TextureCoordinateProperties",
+                       {"uTiling": u_tiling, "vTiling": v_tiling})
+
+    def local_position(self):
+        return self.add("Material.LocalPosition", "LocalPositionProperties", {})["XYZ"]
+
+    def world_position(self):
+        return self.add("Material.WorldPosition", "WorldPositionProperties", {})["XYZ"]
+
+    def vertex_normal(self):
+        return self.op("Material.VertexNormal")
+
+    def object_position(self):
+        return self.op("Material.ObjectPosition", "ObjectPositionProperties", {})
+
+    def reflection_vector(self):
+        return self.op("Material.ReflectionVector", "ReflectionVectorProperties", {})
+
+    def two_sided_sign(self):
+        return self.op("Material.TwoSidedSign")
+
+    def fresnel(self, exponent, base_reflect):
+        return self.op("Material.Fresnel", ExponentIn=exponent, BaseReflectFractionIn=base_reflect)
+
+    def panner(self, coordinate, speed):
+        return self.op("Material.Panner", "PannerProperties", {}, Coordinate=coordinate,
+                       Speed=speed)
+
+    def noise(self, position, function, scale, levels=1, turbulence=False, out_min=0.0,
+              out_max=1.0, quality=1):
+        value = {"scale": scale, "quality": quality, "noiseFunction": function,
+                 "turbulence": turbulence, "levels": levels, "outputMin": out_min,
+                 "outputMax": out_max}
+        return self.op("Material.Noise", "NoiseProperties", value, Position=position)
+
+    def texture(self, texture_name, coordinates, sampler_type="Color", texture_class="Texture2D"):
+        value = {"texture": {"assetId": asset_id(texture_name), "expectedClass": texture_class},
+                 "samplerType": sampler_type, "samplerSource": "FromTextureAsset"}
+        node = self.add("Material.TextureSample", "TextureSampleProperties", value)
+        if coordinates is not None:
+            self.link(coordinates, node, "Coordinates")
+        return node
+
+    def scalar_param(self, name, default):
+        value = {"parameterName": name, "parameterId": param_id(self.name, name),
+                 "defaultValue": float(default)}
+        return self.op("Material.ScalarParameter", "ScalarParameterProperties", value)
+
+    def vector_param(self, name, rgb):
+        value = {"parameterName": name, "parameterId": param_id(self.name, name),
+                 "defaultValue": {"r": rgb[0], "g": rgb[1], "b": rgb[2], "a": 1.0}}
+        return self.add("Material.VectorParameter", "VectorParameterProperties", value)["RGB"]
+
+    # 표면·출력
+    def surface(self, shading_model, profile=None, **inputs):
+        value = {"shadingModelOverride": shading_model}
+        if profile is not None:
+            value["subsurfaceProfile"] = {"assetId": profile, "expectedClass": "SubsurfaceProfile"}
+        node = self.add("Material.SurfaceFromShadingModel", "SurfaceFromShadingModelProperties",
+                        value)
+        for pin, source in inputs.items():
+            self.link(source, node, pin)
+        self.link(node, self.output, "Surface")
+        return node
+
+    def out(self, **inputs):
+        for pin, source in inputs.items():
+            self.link(source, self.output, pin)
+
+    def document(self, comment, properties):
+        props = {"usage.vertexInputs": "StaticMesh"}
+        props.update(properties)
+        doc = {
+            "format": "rocks.material-source", "formatVersion": 1, "properties": props,
+            "graph": {
+                "format": "rocks.graph-document", "formatVersion": 1, "domain": "Material",
+                "documentFormatVersion": 1, "mainGraph": self.graph_id,
+                "graphs": [{"id": self.graph_id, "role": "Main", "nodes": self.nodes,
+                            "edges": self.edges, "comments": [], "bookmarks": []}],
+            },
+        }
+        return "// " + comment + "\n" + json.dumps(doc, indent=2, ensure_ascii=False) + "\n"
+
+
+def param_id(material, name):
+    return guid(material, "param", name)
+
+
+# ---------------------------------------------------------------------------
+# 머티리얼 정의(20.4절 표)
+# ---------------------------------------------------------------------------
+
+LIGHT_TRANSLUCENCY = {"traits.blendMode": "Translucent",
+                      "traits.translucency.lightingMode": "SurfacePerPixelLighting"}
+
+
+def m_standard(g):
+    g.surface("DefaultLit",
+              BaseColor=g.vector_param("BaseColor", (0.5, 0.5, 0.5)),
+              Metallic=g.scalar_param("Metallic", 0.0),
+              Roughness=g.scalar_param("Roughness", 0.5),
+              Specular=g.scalar_param("Specular", 0.5))
+    return ("Showcase parent: DefaultLit with BaseColor, Metallic, Roughness and Specular "
+            "parameters (row 1 instances and the pedestals).", {})
+
+
+def m_label(g):
+    # 칸 UV = 판 UV × (1/열, 1/행) + (LabelColumn/열, LabelRow/행).
+    cell = g.mul(g.uv(), (1.0 / LABEL_COLUMNS, 1.0 / LABEL_ROWS))
+    offset = g.append(g.div(g.scalar_param("LabelColumn", 0.0), float(LABEL_COLUMNS)),
+                      g.div(g.scalar_param("LabelRow", 0.0), float(LABEL_ROWS)))
+    masks = g.texture("T_ShowcaseLabels", g.add_(cell, offset), "LinearColor")
+    title, shadow, subtitle = masks["R"], masks["G"], masks["B"]
+    # 판 → 그림자 → 부제 → 제목 순으로 덮는다(그림자는 판보다 어두운 검정 번짐).
+    color = g.lerp((0.035, 0.038, 0.045), (0.0, 0.0, 0.0), shadow)
+    color = g.lerp(color, (0.6, 0.64, 0.68), subtitle)
+    color = g.lerp(color, (0.95, 0.95, 0.92), title)
+    glow = g.add_(g.mul(title, 0.6), g.mul(subtitle, 0.25))
+    g.surface("DefaultLit",
+              BaseColor=color,
+              Roughness=0.6,
+              EmissiveColor=g.mul(glow, (1.0, 1.0, 0.97)))
+    return ("Showcase label plaque: reads cell (LabelColumn, LabelRow) of T_ShowcaseLabels "
+            "(R title, G drop shadow, B subtitle); slate plate, shadowed light text.", {})
+
+
+def m_floor(g):
+    # 월드 XY 100 cm 격자 선(두께 약 2 cm)과 100 cm 칸 바둑 무늬 명암(주기 200 cm)이다.
+    cells = g.div(g.mask(g.world_position(), "rg"), 100.0)
+    f = g.frac(cells)
+    edge = g.min_(f, g.one_minus(f))
+    line = g.one_minus(g.smoothstep(0.0, 0.02, g.min_(g.mask(edge, "r"), g.mask(edge, "g"))))
+    half_x = g.smoothstep(0.49, 0.51, g.frac(g.mul(g.mask(cells, "r"), 0.5)))
+    half_y = g.smoothstep(0.49, 0.51, g.frac(g.mul(g.mask(cells, "g"), 0.5)))
+    tone = g.lerp(0.05, 0.065, g.abs_(g.sub(half_x, half_y)))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp(g.mul(tone, (1.0, 1.0, 1.0)), (0.16, 0.165, 0.175), line),
+              Roughness=g.lerp(0.7, 0.4, line),
+              Specular=0.4)
+    return "Showcase floor: procedural 100 cm grid from world position.", {}
+
+
+def m_car_paint(g):
+    flakes = g.noise(g.local_position(), "VoronoiALU", 1.2, quality=1)
+    sparkle = g.power(g.one_minus(flakes), 8.0)
+    g.surface("ClearCoat",
+              BaseColor=g.lerp((0.32, 0.015, 0.03), (0.9, 0.25, 0.2), sparkle),
+              Metallic=0.65,
+              Roughness=g.lerp(0.45, 0.2, sparkle),
+              ClearCoat=1.0,
+              ClearCoatRoughness=0.04)
+    return "ClearCoat car paint: Voronoi metal flakes under a smooth clear coat.", {}
+
+
+def m_jade(g):
+    g.surface("Subsurface",
+              BaseColor=(0.08, 0.38, 0.2),
+              Roughness=0.22,
+              SubSurfaceColor=(0.25, 0.85, 0.45),
+              Opacity=0.7)
+    return "Subsurface jade: green scattering through a glossy surface.", {}
+
+
+def m_skin(g):
+    g.surface("SubsurfaceProfile", profile=SKIN_PROFILE_ID,
+              BaseColor=(0.78, 0.52, 0.42),
+              Roughness=0.45,
+              Opacity=1.0)
+    return "SubsurfaceProfile skin with SP_SkinDefault (screen-space diffusion).", {}
+
+
+def m_velvet(g):
+    g.surface("Cloth",
+              BaseColor=(0.22, 0.01, 0.06),
+              Roughness=0.85,
+              SubSurfaceColor=(0.55, 0.2, 0.32),
+              ClearCoat=0.8)
+    return "Cloth velvet: fuzz color on the rim (SubSurfaceColor = fuzz, ClearCoat = cloth).", {}
+
+
+def m_leaf(g):
+    veins = g.abs_(g.sin(g.mul(g.mask(g.uv(), "g"), 24.0)))
+    g.surface("TwoSidedFoliage",
+              BaseColor=g.lerp((0.08, 0.3, 0.03), (0.2, 0.45, 0.06), veins),
+              Roughness=0.55,
+              SubSurfaceColor=(0.45, 0.75, 0.1),
+              Opacity=0.8)
+    return ("TwoSidedFoliage leaf: light passes through to the back side.",
+            {"traits.twoSided": True})
+
+
+def m_neon(g):
+    pulse = g.add_(6.0, g.mul(g.sin(g.mul(g.time(), 0.5)), 2.0))
+    g.surface("Unlit", EmissiveColor=g.mul((0.1, 0.55, 1.0), pulse))
+    return "Unlit neon: HDR emissive pulsing over Time (blooms).", {}
+
+
+def m_glass(g):
+    edge = g.fresnel(4.0, 0.04)
+    g.surface("DefaultLit",
+              BaseColor=(0.92, 0.96, 1.0),
+              Metallic=0.0,
+              Roughness=0.04,
+              Specular=0.5,
+              Opacity=g.lerp(0.12, 0.6, edge))
+    g.out(Refraction=(1.5, 0.0, 0.0))
+    props = dict(LIGHT_TRANSLUCENCY)
+    props.update({"traits.usesDistortion": True, "traits.refractionMethod": "IndexOfRefraction"})
+    return "Lit translucent glass: Fresnel opacity and refraction (IOR 1.5).", props
+
+
+def m_tinted_glass(g):
+    g.surface("Unlit", EmissiveColor=g.lerp((1.0, 0.5, 0.15), (1.0, 0.92, 0.75), g.fresnel(3.0, 0.0)))
+    return "Modulate tinted glass: multiplies the scene behind it.", {
+        "traits.blendMode": "Modulate"}
+
+
+def m_hologram(g):
+    rim = g.fresnel(2.5, 0.0)
+    scan = g.smoothstep(0.4, 0.5, g.frac(g.sub(g.div(g.mask(g.world_position(), "b"), 6.0),
+                                               g.mul(g.time(), 0.4))))
+    glow = g.add_(g.mul(rim, 3.0), g.mul(scan, 0.6))
+    g.surface("Unlit", EmissiveColor=g.mul((0.1, 0.8, 1.0), glow))
+    return "Additive hologram: Fresnel rim and moving scan lines (world Z, Time).", {
+        "traits.blendMode": "Additive"}
+
+
+def m_perforated(g):
+    holes = g.distance(g.frac(g.uv(24.0, 12.0)), (0.5, 0.5))
+    g.surface("DefaultLit",
+              BaseColor=(0.75, 0.75, 0.77),
+              Metallic=1.0,
+              Roughness=0.35)
+    g.out(OpacityMask=g.mul(holes, 2.2))
+    return "Masked two-sided perforated metal: holes from UV distance.", {
+        "traits.blendMode": "Masked", "traits.twoSided": True}
+
+
+def m_dissolve(g):
+    n = g.noise(g.local_position(), "GradientALU", 0.04, levels=3, out_min=0.0, out_max=1.0)
+    threshold = g.add_(0.5, g.mul(g.sin(g.mul(g.time(), 0.12)), 0.48))
+    above = g.sub(n, threshold)
+    edge = g.one_minus(g.saturate(g.div(above, 0.06)))
+    g.surface("DefaultLit",
+              BaseColor=(0.2, 0.21, 0.25),
+              Metallic=0.8,
+              Roughness=0.3,
+              EmissiveColor=g.mul(edge, (12.0, 3.5, 0.6)))
+    g.out(OpacityMask=g.add_(above, 0.3333))
+    return "Masked dissolve: noise threshold over Time with a glowing edge.", {
+        "traits.blendMode": "Masked", "traits.twoSided": True}
+
+
+def m_smoke(g):
+    drift = g.add_(g.local_position(), g.mul(g.time(), (0.0, 0.0, -6.0)))
+    puff = g.noise(drift, "GradientALU", 0.03, levels=4, turbulence=True, out_min=0.0,
+                   out_max=1.0)
+    soft = g.one_minus(g.fresnel(1.5, 0.0))
+    # DepthFade는 렌더러가 반투명 패스에 scene depth를 주면 더한다(20.11절 — 지금은 0이라 연기가
+    # 사라진다).
+    g.surface("Unlit",
+              EmissiveColor=g.mul(puff, (0.55, 0.58, 0.62)),
+              Opacity=g.saturate(g.mul(g.mul(puff, soft), 1.6)))
+    return "Translucent smoke: turbulent noise drifting over Time, soft Fresnel edge.", {
+        "traits.blendMode": "Translucent"}
+
+
+def m_marble(g):
+    p = g.local_position()
+    turb = g.noise(p, "GradientTex", 0.02, levels=4, turbulence=True, out_min=0.0, out_max=1.0)
+    veins = g.power(g.abs_(g.sin(g.add_(g.mul(g.mask(p, "r"), 0.015), g.mul(turb, 1.8)))), 0.25)
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.12, 0.15, 0.13), (0.86, 0.86, 0.83), veins),
+              Roughness=0.18,
+              Specular=0.6)
+    return "Marble: turbulent GradientTex noise bending sine veins.", {}
+
+
+def m_lava(g):
+    flow = g.add_(g.local_position(), g.mul(g.time(), (0.0, 0.0, 2.0)))
+    cells = g.noise(flow, "VoronoiALU", 0.06, quality=2)
+    heat = g.power(g.saturate(g.mul(cells, 1.6)), 4.0)
+    g.surface("DefaultLit",
+              BaseColor=(0.04, 0.03, 0.025),
+              Roughness=0.9,
+              EmissiveColor=g.mul(heat, (30.0, 6.0, 0.8)))
+    return "Lava: Voronoi cells drifting over Time, emissive cracks.", {}
+
+
+def m_tiles(g):
+    uv = g.uv(4.0, 2.0)
+    g.surface("DefaultLit",
+              BaseColor=g.texture("T_ShowcaseTiles", uv)["RGB"],
+              Roughness=0.5,
+              Normal=g.texture("T_ShowcaseTilesN", uv, "Normal")["RGB"])
+    return "Tiles: albedo and normal map textures (generated) tiled 4 x 2.", {}
+
+
+def m_wood(g):
+    p = g.local_position()
+    grain = g.noise(p, "GradientALU", 0.08, levels=2, out_min=0.0, out_max=1.0)
+    rings = g.frac(g.add_(g.mul(g.length(g.mask(p, "rg")), 0.12), g.mul(grain, 0.6)))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.56, 0.36, 0.18), (0.27, 0.14, 0.06), g.power(rings, 3.0)),
+              Roughness=g.lerp(0.45, 0.65, rings))
+    return "Wood: concentric rings from local position with noise grain.", {}
+
+
+def m_wobble(g):
+    p = g.local_position()
+    wave = g.sin(g.add_(g.mul(g.mask(p, "b"), 0.02), g.mul(g.time(), 0.5)))
+    g.surface("DefaultLit",
+              BaseColor=(0.35, 0.12, 0.6),
+              Roughness=0.3)
+    g.out(WorldPositionOffset=g.mul(g.vertex_normal(), g.mul(wave, 5.0)))
+    return "World position offset: the surface breathes along the normal over Time.", {}
+
+
+def m_stripes(g):
+    moving = g.panner(g.uv(8.0, 1.0), (0.25, 0.0))
+    band = g.smoothstep(0.45, 0.55, g.frac(g.mask(moving, "r")))
+    g.surface("DefaultLit",
+              BaseColor=(0.05, 0.05, 0.06),
+              Roughness=0.4,
+              EmissiveColor=g.lerp((0.0, 0.0, 0.0), (4.0, 0.4, 2.5), band))
+    return "Panner: emissive stripes scrolling along U over Time.", {}
+
+
+def hue_wheel(g, phase):
+    """phase(스칼라)에서 무지개 색(0.5 + 0.5 cos 2π(phase + (0, 1/3, 2/3)))을 만든다."""
+    return g.add_(g.mul(g.cos(g.add_(phase, (0.0, 0.33, 0.67))), 0.5), 0.5)
+
+
+def m_pearl(g):
+    fres = g.fresnel(3.0, 0.0)
+    sheen = hue_wheel(g, g.mul(fres, 1.5))
+    g.surface("ClearCoat",
+              BaseColor=g.lerp((0.93, 0.9, 0.86), sheen, g.mul(fres, 0.7)),
+              Metallic=0.25,
+              Roughness=0.28,
+              ClearCoat=1.0,
+              ClearCoatRoughness=0.06)
+    return "ClearCoat pearl: Fresnel-driven rainbow sheen (Cosine hue wheel).", {}
+
+
+def m_wax(g):
+    g.surface("SubsurfaceProfile", profile=TRANSMISSION_PROFILE_ID,
+              BaseColor=(0.9, 0.72, 0.42),
+              Roughness=0.35,
+              Opacity=1.0)
+    return "SubsurfaceProfile candle wax with SP_Transmission (thin-part transmission).", {}
+
+
+def m_carbon_fiber(g):
+    uv = g.uv(24.0, 12.0)
+    cell = g.floor(uv)
+    # 칸마다 씨실·날실을 번갈아(바둑 parity 0 또는 1) 짠다.
+    parity = g.mul(g.frac(g.mul(g.add_(g.mask(cell, "r"), g.mask(cell, "g")), 0.5)), 2.0)
+    f = g.frac(uv)
+    along_u = g.abs_(g.sin(g.mul(g.mask(f, "g"), 3.0)))
+    along_v = g.abs_(g.sin(g.mul(g.mask(f, "r"), 3.0)))
+    weave = g.lerp(along_u, along_v, parity)
+    g.surface("ClearCoat",
+              BaseColor=g.lerp((0.008, 0.008, 0.01), (0.08, 0.085, 0.09), weave),
+              Metallic=0.4,
+              Roughness=g.lerp(0.55, 0.3, weave),
+              ClearCoat=1.0,
+              ClearCoatRoughness=0.03)
+    return "ClearCoat carbon fiber: woven checker of strands under a glossy coat.", {}
+
+
+REFRACTION_IOR = {"traits.usesDistortion": True, "traits.refractionMethod": "IndexOfRefraction"}
+
+
+def m_water(g):
+    t = g.time()
+    uv = g.uv()
+    u, v = g.mask(uv, "r"), g.mask(uv, "g")
+    # 물결 두 겹(Sine)의 기울기로 접선 공간 법선을 만든다.
+    nx = g.add_(g.mul(g.sin(g.add_(g.mul(u, 7.0), g.mul(t, 0.25))), 0.12),
+                g.mul(g.sin(g.sub(g.mul(v, 11.0), g.mul(t, 0.3))), 0.06))
+    ny = g.add_(g.mul(g.sin(g.add_(g.mul(v, 6.0), g.mul(t, 0.2))), 0.12),
+                g.mul(g.sin(g.add_(g.mul(u, 9.0), g.mul(t, 0.35))), 0.06))
+    edge = g.fresnel(5.0, 0.02)
+    g.surface("DefaultLit",
+              BaseColor=(0.03, 0.16, 0.2),
+              Roughness=0.03,
+              Specular=0.5,
+              Normal=g.normalize(g.append(g.append(nx, ny), 1.0)),
+              Opacity=g.lerp(0.25, 0.75, edge))
+    g.out(Refraction=(1.33, 0.0, 0.0))
+    props = dict(LIGHT_TRANSLUCENCY)
+    props.update(REFRACTION_IOR)
+    return "Lit translucent water: rippling normal over Time bends the refraction (IOR 1.33).", props
+
+
+def m_crystal(g):
+    edge = g.fresnel(5.0, 0.04)
+    g.surface("DefaultLit",
+              BaseColor=(0.78, 0.7, 1.0),
+              Roughness=0.0,
+              Specular=1.0,
+              Opacity=g.lerp(0.08, 0.55, edge))
+    g.out(Refraction=(2.4, 0.0, 0.0))
+    props = dict(LIGHT_TRANSLUCENCY)
+    props.update(REFRACTION_IOR)
+    return "Lit translucent crystal: strong refraction (IOR 2.4).", props
+
+
+def m_heat_haze(g):
+    drift = g.add_(g.local_position(), g.mul(g.time(), (0.0, 0.0, -25.0)))
+    nx = g.noise(drift, "GradientALU", 0.06, levels=2, out_min=-1.0, out_max=1.0)
+    ny = g.noise(g.add_(drift, (37.0, 11.0, 5.0)), "GradientALU", 0.06, levels=2, out_min=-1.0,
+                 out_max=1.0)
+    rim = g.fresnel(3.0, 0.0)
+    g.surface("Unlit",
+              EmissiveColor=g.mul(rim, (0.6, 0.25, 0.05)),
+              Opacity=g.mul(rim, 0.15))
+    g.out(Refraction=g.append(g.mul(g.append(nx, ny), 0.12), 0.0))
+    return ("Heat haze: noise drifting over Time pushes the scene behind it (2D offset "
+            "refraction).", {"traits.blendMode": "Translucent", "traits.usesDistortion": True,
+                             "traits.refractionMethod": "Offset2D"})
+
+
+def m_ghost(g):
+    rim = g.fresnel(2.0, 0.05)
+    swirl = g.noise(g.add_(g.local_position(), g.mul(g.time(), (0.0, 0.0, 8.0))), "GradientALU",
+                    0.05, levels=2)
+    alpha = g.saturate(g.add_(g.mul(rim, 0.9), g.mul(swirl, 0.25)))
+    g.surface("Unlit",
+              EmissiveColor=g.mul(alpha, (0.8, 0.5, 1.5)),
+              Opacity=alpha)
+    return "AlphaComposite ghost: premultiplied rim glow with drifting noise.", {
+        "traits.blendMode": "AlphaComposite"}
+
+
+def m_chainlink(g):
+    uv = g.uv(16.0, 8.0)
+    u, v = g.mask(uv, "r"), g.mask(uv, "g")
+    da = g.abs_(g.sub(g.frac(g.add_(u, v)), 0.5))
+    db = g.abs_(g.sub(g.frac(g.sub(u, v)), 0.5))
+    wire = g.min_(da, db)
+    g.surface("DefaultLit",
+              BaseColor=(0.62, 0.64, 0.66),
+              Metallic=1.0,
+              Roughness=0.4)
+    g.out(OpacityMask=g.one_minus(g.smoothstep(0.05, 0.09, wire)))
+    return "Masked chain-link fence with alpha to coverage (soft wire edges).", {
+        "traits.blendMode": "Masked", "traits.twoSided": True, "traits.alphaToCoverage": True}
+
+
+def m_spikes(g):
+    cells = g.vector_noise(g.mul(g.local_position(), 0.07), "VoronoiALU")
+    spike = g.power(g.saturate(g.sub(1.0, g.mul(g.mask(cells, "a"), 2.5))), 2.0)
+    pulse = g.add_(0.75, g.mul(g.sin(g.mul(g.time(), 0.25)), 0.25))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.02, 0.05, 0.07), (0.1, 0.7, 0.9), spike),
+              Metallic=0.6,
+              Roughness=0.3,
+              EmissiveColor=g.mul(g.power(spike, 4.0), (0.3, 2.0, 3.0)))
+    g.out(WorldPositionOffset=g.mul(g.vertex_normal(), g.mul(spike, g.mul(pulse, 16.0))))
+    return "World position offset spikes from Voronoi VectorNoise, pulsing over Time.", {}
+
+
+def m_twist(g):
+    z = g.mask(g.local_position(), "b")
+    angle = g.mul(g.mul(z, 0.006), g.sin(g.mul(g.time(), 0.15)))
+    band = g.smoothstep(0.45, 0.55, g.frac(g.mul(g.mask(g.uv(), "r"), 12.0)))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.9, 0.86, 0.8), (0.8, 0.08, 0.06), band),
+              Roughness=0.25)
+    g.out(WorldPositionOffset=g.rotate_about_axis((0.0, 0.0, 1.0), angle, g.object_position(),
+                                                  g.world_position()))
+    return "RotateAboutAxis twist: height-dependent rotation over Time turns stripes to spirals.", {}
+
+
+def m_cutaway(g):
+    z = g.mask(g.local_position(), "b")
+    cut = g.add_(10.0, g.mul(g.sin(g.mul(g.time(), 0.1)), 15.0))
+    front = g.saturate(g.two_sided_sign())
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.05, 0.02, 0.01), (0.8, 0.82, 0.85), front),
+              Roughness=0.35,
+              EmissiveColor=g.mul(g.one_minus(front), (6.0, 1.6, 0.3)))
+    g.out(OpacityMask=g.sub(cut, z))
+    return "Cutaway: masked plane moving over Time, TwoSidedSign lights the inside.", {
+        "traits.blendMode": "Masked", "traits.twoSided": True}
+
+
+def m_scanner(g):
+    lift = g.mul(g.sin(g.mul(g.time(), 0.2)), 45.0)
+    center = g.add_(g.object_position(), g.append((0.0, 0.0), lift))
+    band = g.sphere_mask(g.world_position(), center, 30.0, 0.85)
+    uv = g.uv(24.0, 12.0)
+    grid = g.smoothstep(0.9, 0.96, g.max_(g.mask(g.frac(uv), "r"), g.mask(g.frac(uv), "g")))
+    glow = g.add_(g.mul(band, 1.5), g.mul(g.mul(grid, band), 6.0))
+    g.surface("DefaultLit",
+              BaseColor=(0.05, 0.05, 0.06),
+              Metallic=0.8,
+              Roughness=0.35,
+              EmissiveColor=g.mul(glow, (0.1, 1.0, 0.6)))
+    return "SphereMask scanner: a glowing grid sphere sweeping up and down over Time.", {}
+
+
+def m_cellnoise(g):
+    cells = g.vector_noise(g.mul(g.local_position(), 0.06), "CellnoiseALU")
+    g.surface("DefaultLit",
+              BaseColor=g.mul(g.mask(cells, "rgb"), 0.85),
+              Roughness=g.lerp(0.2, 0.7, g.mask(cells, "r")))
+    return "Cellnoise VectorNoise: a random color per 3D cell.", {}
+
+
+def m_black_body(g):
+    height = g.saturate(g.add_(g.mul(g.mask(g.local_position(), "b"), 0.01), 0.5))
+    temperature = g.add_(800.0, g.mul(height, 11200.0))
+    # BlackBody 밝기는 (0.0004 T)^4로 커진다 — 색만 보이게 나눈다.
+    brightness = g.power(g.mul(temperature, 0.0004), 4.0)
+    g.surface("Unlit", EmissiveColor=g.mul(g.div(g.black_body(temperature), brightness), 0.9))
+    return "BlackBody: 800 K at the bottom to 12000 K at the top (normalized brightness).", {}
+
+
+def m_swirl(g):
+    f = g.frac(g.uv(2.0, 1.0))
+    turned = g.rotator(f, 0.15)
+    stripes = g.smoothstep(0.4, 0.6, g.abs_(g.sin(g.mul(g.mask(turned, "r"), 4.0))))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.9, 0.75, 0.1), (0.05, 0.05, 0.08), stripes),
+              Roughness=0.4)
+    return "Rotator: stripes turning around the UV center over Time.", {}
+
+
+def m_parallax(g):
+    uv = g.uv(4.0, 2.0)
+    height = g.texture("T_ShowcaseTilesH", uv, "LinearGrayscale")["R"]
+    shifted = g.bump_offset(uv, height, 0.06)
+    stone = g.desaturation(g.texture("T_ShowcaseTiles", shifted)["RGB"], 0.75)
+    g.surface("DefaultLit",
+              BaseColor=g.mul(stone, (0.85, 0.9, 1.0)),
+              Roughness=0.55,
+              Normal=g.texture("T_ShowcaseTilesN", shifted, "Normal")["RGB"])
+    return "Parallax tiles: BumpOffset from a height map, Desaturation to stone.", {}
+
+
+def m_triplanar(g):
+    wp = g.world_position()
+    weights = g.power(g.abs_(g.vertex_normal()), 4.0)
+    weights = g.div(weights, g.dot(weights, (1.0, 1.0, 1.0)))
+    color = None
+    for plane, axis in (("gb", "r"), ("rb", "g"), ("rg", "b")):
+        sample = g.texture("T_ShowcaseTiles", g.div(g.mask(wp, plane), 60.0))["RGB"]
+        term = g.mul(sample, g.mask(weights, axis))
+        color = term if color is None else g.add_(color, term)
+    g.surface("DefaultLit",
+              BaseColor=g.mul(color, (0.55, 0.9, 0.7)),
+              Roughness=0.5)
+    return "Triplanar: three world-aligned projections blended by the normal.", {}
+
+
+def m_cubemap(g):
+    env = g.texture("TC_ShowcaseStudio", g.reflection_vector(), "Color", "TextureCube")
+    g.surface("DefaultLit",
+              BaseColor=(0.01, 0.01, 0.01),
+              Roughness=0.6,
+              Specular=0.1,
+              EmissiveColor=g.mul(env["RGB"], 0.9))
+    return "Cubemap: a studio TextureCube read along the ReflectionVector.", {}
+
+
+def m_texture_array(g):
+    band = g.floor(g.mul(g.mask(g.uv(), "r"), 8.0))
+    layer = g.floor(g.add_(g.mul(g.frac(g.mul(band, 0.25)), 4.0), 0.5))
+    coords = g.append(g.uv(8.0, 4.0), layer)
+    layers = g.texture("TA_ShowcaseLayers", coords, "Color", "Texture2DArray")
+    g.surface("DefaultLit", BaseColor=layers["RGB"], Roughness=0.45)
+    return "Texture2DArray: each vertical band reads one of four layers.", {}
+
+
+def m_volume(g):
+    coords = g.add_(g.add_(g.mul(g.local_position(), 0.012), 0.5),
+                    g.mul(g.time(), (0.0, 0.0, 0.02)))
+    volume = g.texture("TV_ShowcaseGyroid", coords, "Color", "VolumeTexture")
+    g.surface("DefaultLit",
+              BaseColor=volume["RGB"],
+              Roughness=0.35,
+              EmissiveColor=g.mul(volume["RGB"], 0.6))
+    return "Volume texture: 64^3 gyroid shells sampled by local position, drifting over Time.", {}
+
+
+MANDELBROT_HLSL = """float2 seed = (frac(UV) - float2(0.5, 0.5)) * float2(3.0, 3.0) + float2(-0.6, 0.0);
+float2 z = float2(0.0, 0.0);
+float n = 0.0;
+[loop]
+for (int i = 0; i < 48; ++i)
+{
+    z = float2(z.x * z.x - z.y * z.y, 2.0 * z.x * z.y) + seed;
+    if (dot(z, z) > 16.0)
+    {
+        break;
+    }
+    n += 1.0;
+}
+float t = n / 48.0;
+return (0.5 + 0.5 * cos(6.28318 * (sqrt(t) * 1.6 + float3(0.0, 0.33, 0.67)))) * step(t, 0.999);"""
+
+
+def m_custom_hlsl(g):
+    fractal = g.custom("Mandelbrot", MANDELBROT_HLSL, "Float3", UV=g.uv(2.0, 1.0))
+    g.surface("DefaultLit",
+              BaseColor=g.mul(fractal, 0.5),
+              Roughness=0.3,
+              EmissiveColor=g.mul(fractal, 0.8))
+    return "Custom HLSL: a Mandelbrot set computed in the node's own loop.", {}
+
+
+def m_soap_bubble(g):
+    fres = g.fresnel(2.0, 0.02)
+    swirl = g.noise(g.add_(g.local_position(), g.mul(g.time(), (0.0, 0.0, 3.0))), "GradientALU",
+                    0.04, levels=2)
+    film = hue_wheel(g, g.add_(g.mul(fres, 2.0), g.mul(swirl, 0.8)))
+    g.surface("DefaultLit",
+              BaseColor=g.mul(film, 0.6),
+              Roughness=0.02,
+              Specular=0.8,
+              EmissiveColor=g.mul(film, g.mul(fres, 0.8)),
+              Opacity=g.add_(0.06, g.mul(fres, 0.55)))
+    return "Soap bubble: thin-film rainbow from Fresnel and noise, lit translucent.", dict(
+        LIGHT_TRANSLUCENCY)
+
+
+# (이름, 생성 함수). 이름이 원천 파일·로직 경로·id를 정한다.
+MATERIALS = [
+    ("M_ShowcaseStandard", m_standard),
+    ("M_ShowcaseLabel", m_label),
+    ("M_ShowcaseFloor", m_floor),
+    ("M_CarPaint", m_car_paint),
+    ("M_Jade", m_jade),
+    ("M_Skin", m_skin),
+    ("M_Velvet", m_velvet),
+    ("M_Leaf", m_leaf),
+    ("M_Neon", m_neon),
+    ("M_Glass", m_glass),
+    ("M_TintedGlass", m_tinted_glass),
+    ("M_Hologram", m_hologram),
+    ("M_Perforated", m_perforated),
+    ("M_Dissolve", m_dissolve),
+    ("M_Smoke", m_smoke),
+    ("M_Marble", m_marble),
+    ("M_Lava", m_lava),
+    ("M_Tiles", m_tiles),
+    ("M_Wood", m_wood),
+    ("M_Wobble", m_wobble),
+    ("M_Stripes", m_stripes),
+    ("M_Pearl", m_pearl),
+    ("M_Wax", m_wax),
+    ("M_CarbonFiber", m_carbon_fiber),
+    ("M_Water", m_water),
+    ("M_Crystal", m_crystal),
+    ("M_HeatHaze", m_heat_haze),
+    ("M_Ghost", m_ghost),
+    ("M_Chainlink", m_chainlink),
+    ("M_Spikes", m_spikes),
+    ("M_Twist", m_twist),
+    ("M_Cutaway", m_cutaway),
+    ("M_Scanner", m_scanner),
+    ("M_Cellnoise", m_cellnoise),
+    ("M_BlackBody", m_black_body),
+    ("M_Swirl", m_swirl),
+    ("M_Parallax", m_parallax),
+    ("M_Triplanar", m_triplanar),
+    ("M_Cubemap", m_cubemap),
+    ("M_TextureArray", m_texture_array),
+    ("M_VolumeTexture", m_volume),
+    ("M_CustomHlsl", m_custom_hlsl),
+    ("M_SoapBubble", m_soap_bubble),
+]
+
+# M_ShowcaseStandard 인스턴스다: (이름, BaseColor, Metallic, Roughness, Specular).
+STANDARD_INSTANCES = [
+    ("MI_GlossyPlastic", (0.6, 0.04, 0.035), 0.0, 0.12, 0.5),
+    ("MI_RoughPlastic", (0.04, 0.22, 0.6), 0.0, 0.75, 0.5),
+    ("MI_Ceramic", (0.82, 0.82, 0.8), 0.0, 0.28, 0.6),
+    ("MI_Rubber", (0.02, 0.02, 0.022), 0.0, 0.9, 0.3),
+    ("MI_Gold", (1.0, 0.766, 0.336), 1.0, 0.22, 0.5),
+    ("MI_BrushedCopper", (0.955, 0.638, 0.538), 1.0, 0.45, 0.5),
+    ("MI_Brass", (0.91, 0.78, 0.42), 1.0, 0.32, 0.5),
+    ("MI_Chrome", (0.55, 0.556, 0.554), 1.0, 0.04, 0.5),
+    ("MI_Pedestal", (0.11, 0.11, 0.12), 0.0, 0.5, 0.4),
+]
+
+# 전시물(줄 순서 — MaterialShowcaseExhibits.h도 이 표로 만든다): (머티리얼, 제목, 부제).
+EXHIBIT_ROWS = [
+    # 줄 1: 표면 기본(M_ShowcaseStandard 인스턴스).
+    [("MI_GlossyPlastic", "Glossy Plastic", "DefaultLit  |  instance  |  roughness 0.12"),
+     ("MI_RoughPlastic", "Rough Plastic", "DefaultLit  |  instance  |  roughness 0.75"),
+     ("MI_Ceramic", "Ceramic", "DefaultLit  |  instance  |  specular 0.6"),
+     ("MI_Rubber", "Rubber", "instance  |  roughness 0.9  |  specular 0.3"),
+     ("MI_Gold", "Gold", "metallic 1  |  roughness 0.22"),
+     ("MI_BrushedCopper", "Copper", "metallic 1  |  roughness 0.45"),
+     ("MI_Brass", "Brass", "metallic 1  |  roughness 0.32"),
+     ("MI_Chrome", "Chrome", "metallic 1  |  roughness 0.04")],
+    # 줄 2: shading model.
+    [("M_CarPaint", "Car Paint", "ClearCoat  |  Voronoi flakes"),
+     ("M_Pearl", "Pearl", "ClearCoat  |  Fresnel rainbow sheen"),
+     ("M_CarbonFiber", "Carbon Fiber", "ClearCoat  |  procedural weave"),
+     ("M_Jade", "Jade", "Subsurface"),
+     ("M_Skin", "Skin", "SubsurfaceProfile  |  SSS diffusion"),
+     ("M_Wax", "Candle Wax", "SubsurfaceProfile  |  transmission"),
+     ("M_Velvet", "Velvet", "Cloth  |  fuzz"),
+     ("M_Leaf", "Leaf", "TwoSidedFoliage  |  transmission")],
+    # 줄 3: 굴절·반투명 블렌드.
+    [("M_Glass", "Glass", "Refraction  |  IOR 1.5  |  Fresnel"),
+     ("M_Water", "Water", "Refraction  |  IOR 1.33  |  ripples"),
+     ("M_Crystal", "Crystal", "Refraction  |  IOR 2.4"),
+     ("M_HeatHaze", "Heat Haze", "Refraction  |  2D offset  |  noise"),
+     ("M_TintedGlass", "Tinted Glass", "Modulate blend"),
+     ("M_Ghost", "Ghost", "AlphaComposite  |  premultiplied"),
+     ("M_Smoke", "Smoke", "Translucent  |  turbulent noise  |  Time"),
+     ("M_Hologram", "Hologram", "Additive  |  Fresnel  |  scan lines")],
+    # 줄 4: 마스크·정점 애니메이션.
+    [("M_Perforated", "Perforated Metal", "Masked  |  two-sided"),
+     ("M_Chainlink", "Chain Link", "Masked  |  alpha to coverage"),
+     ("M_Dissolve", "Dissolve", "Masked  |  noise threshold  |  Time"),
+     ("M_Cutaway", "Cutaway", "Masked  |  TwoSidedSign  |  Time"),
+     ("M_Wobble", "Wobble", "world position offset  |  Time"),
+     ("M_Spikes", "Spikes", "WPO  |  Voronoi VectorNoise"),
+     ("M_Twist", "Twist", "WPO  |  RotateAboutAxis"),
+     ("M_Scanner", "Scanner", "SphereMask  |  emissive grid")],
+    # 줄 5: 절차 무늬.
+    [("M_Marble", "Marble", "GradientTex turbulence"),
+     ("M_Wood", "Wood", "procedural rings"),
+     ("M_Lava", "Lava", "Voronoi  |  emissive  |  Time"),
+     ("M_Cellnoise", "Cellnoise", "VectorNoise  |  color per cell"),
+     ("M_BlackBody", "Black Body", "BlackBody  |  800 K to 12000 K"),
+     ("M_Stripes", "Stripes", "Panner  |  emissive"),
+     ("M_Swirl", "Swirl", "Rotator  |  Time"),
+     ("M_Neon", "Neon", "Unlit  |  HDR emissive  |  Time")],
+    # 줄 6: 텍스처·고급 노드.
+    [("M_Tiles", "Tiles", "texture + normal map"),
+     ("M_Parallax", "Parallax", "BumpOffset  |  Desaturation"),
+     ("M_Triplanar", "Triplanar", "world-aligned  |  3 projections"),
+     ("M_Cubemap", "Cubemap", "TextureCube  |  ReflectionVector"),
+     ("M_TextureArray", "Texture Array", "Texture2DArray  |  4 layers"),
+     ("M_VolumeTexture", "Volume Texture", "Texture3D  |  gyroid slices"),
+     ("M_CustomHlsl", "Custom HLSL", "Custom node  |  Mandelbrot"),
+     ("M_SoapBubble", "Soap Bubble", "translucent  |  thin-film hue")],
+]
+
+TEXTURES = [
+    # (이름, 원천 파일, import 설정). 원천 파일이 None이면 import 설정이 원천을 준다(cube·배열).
+    ("T_ShowcaseLabels", "T_ShowcaseLabels.png", ["--compressionSettings=BC7", "--srgb=false"]),
+    ("T_ShowcaseTiles", "T_ShowcaseTiles.png", []),
+    ("T_ShowcaseTilesN", "T_ShowcaseTilesN.png", ["--compressionSettings=Normalmap"]),
+    ("T_ShowcaseTilesH", "T_ShowcaseTilesH.png", ["--compressionSettings=Grayscale",
+                                                  "--srgb=false"]),
+    ("TV_ShowcaseGyroid", "TV_ShowcaseGyroid.png",
+     [f"--volume-tile={VOLUME_SIZE}x{VOLUME_SIZE}"]),
+]
+
+MESHES = [
+    ("SM_ShowcaseSphere", "SM_ShowcaseSphere.glb", make_sphere),
+    ("SM_ShowcasePedestal", "SM_ShowcasePedestal.glb", make_pedestal),
+    ("SM_ShowcasePlaque", "SM_ShowcasePlaque.glb", make_plaque),
+]
+
+
+def label_name(material):
+    """전시물 머티리얼 이름에서 이름표 인스턴스 이름을 만든다(MI_Gold → MI_Label_Gold)."""
+    for prefix in ("MI_", "M_"):
+        if material.startswith(prefix):
+            return "MI_Label_" + material[len(prefix):]
+    raise ValueError(f"make_showcase.py: unexpected material name {material}")
+
+
+def exhibits():
+    result = []
+    index = 0
+    for row in EXHIBIT_ROWS:
+        for material, title, subtitle in row:
+            result.append({"material": material, "title": title, "subtitle": subtitle,
+                           "cell": (index % LABEL_COLUMNS, index // LABEL_COLUMNS)})
+            index += 1
+    return result
+
+
+def write_text(path, text):
+    with open(path, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def import_script(items):
+    lines = [
+        "#!/usr/bin/env bash",
+        "# make_showcase.py가 만든 임포트 명령이다(직접 고치지 말 것). 저장소 뿌리에서 RocksCommandlet으로",
+        "# Content/Showcase를 지우고 다시 만든다. id는 고정이라 다시 돌려도 같다.",
+        "set -euo pipefail",
+        'here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
+        'repo="$(cd "$here/../../../../.." && pwd)"',
+        'cd "$repo"',
+        'tool="${ROCKS_COMMANDLET:-out/dotnet-windows-commandlet-debug/bin/RocksCommandlet.exe}"',
+        "project=Programs/Sandbox/TestContent",
+        "src=Programs/Sandbox/TestContent/Sources/Showcase",
+        'run() { MSYS_NO_PATHCONV=1 "$tool" "$@" --project="$project"; }',
+        'rm -rf "$project/Content/Showcase"',
+    ]
+    lines += items
+    return "\n".join(lines) + "\n"
+
+
+def main():
+    os.makedirs(os.path.join(HERE, "Materials"), exist_ok=True)
+    commands = []
+    for name, file_name, builder in MESHES:
+        write_glb(os.path.join(HERE, file_name), name, *builder())
+        commands.append(f'run asset-import {GAME_ROOT}/Meshes/{name} "$src/{file_name}" '
+                        f"--asset-id={asset_id(name)}")
+
+    entries = exhibits()
+    write_label_atlas(os.path.join(HERE, "T_ShowcaseLabels.png"), entries)
+    write_tile_textures(os.path.join(HERE, "T_ShowcaseTiles.png"),
+                        os.path.join(HERE, "T_ShowcaseTilesN.png"),
+                        os.path.join(HERE, "T_ShowcaseTilesH.png"))
+    write_volume_tiles(os.path.join(HERE, "TV_ShowcaseGyroid.png"))
+    for name, file_name, settings in TEXTURES:
+        extra = "".join(" " + s for s in settings)
+        commands.append(f'run asset-import {GAME_ROOT}/Textures/{name} "$src/{file_name}" '
+                        f"--asset-id={asset_id(name)}{extra}")
+
+    # cube·배열은 원천이 여럿이라 위치 인자 원천 없이 --cube=·--array=로 준다.
+    faces = write_cube_faces("TC_ShowcaseStudio")
+    cube = ",".join(f"{face}:$src/{file}" for face, file in faces)
+    commands.append(f'run asset-import {GAME_ROOT}/Textures/TC_ShowcaseStudio "--cube={cube}" '
+                    f"--asset-id={asset_id('TC_ShowcaseStudio')}")
+    layers = ",".join(f"$src/{file}" for file in write_array_layers("TA_ShowcaseLayers"))
+    commands.append(f'run asset-import {GAME_ROOT}/Textures/TA_ShowcaseLayers "--array={layers}" '
+                    f"--asset-id={asset_id('TA_ShowcaseLayers')}")
+
+    for name, builder in MATERIALS:
+        g = Graph(name)
+        comment, props = builder(g)
+        write_text(os.path.join(HERE, "Materials", name + ".rmaterial"),
+                   g.document("Material showcase (MaterialSystem 20.4): " + comment, props))
+        commands.append(f'run asset-import {GAME_ROOT}/Materials/{name} '
+                        f'"$src/Materials/{name}.rmaterial" --asset-id={asset_id(name)}')
+
+    standard = asset_id("M_ShowcaseStandard")
+
+    def key(i, field, name):
+        return [f"'{field}[{i}]={{}}'",
+                f"'{field}[{i}].key.ownerAssetId={standard}'",
+                f"'{field}[{i}].key.parameterId={param_id('M_ShowcaseStandard', name)}'"]
+
+    for name, color, metallic, roughness, specular in STANDARD_INSTANCES:
+        args = [f"parent={GAME_ROOT}/Materials/M_ShowcaseStandard"]
+        args += key(0, "vectorOverrides", "BaseColor")
+        args += [f"'vectorOverrides[0].value.r={color[0]}'",
+                 f"'vectorOverrides[0].value.g={color[1]}'",
+                 f"'vectorOverrides[0].value.b={color[2]}'",
+                 "'vectorOverrides[0].value.a=1'"]
+        for i, (param, value) in enumerate((("Metallic", metallic), ("Roughness", roughness),
+                                            ("Specular", specular))):
+            args += key(i, "scalarOverrides", param)
+            args += [f"'scalarOverrides[{i}].value={value}'"]
+        commands.append(f"run asset-new MaterialInstance {GAME_ROOT}/Materials/{name} " +
+                        " ".join(args))
+
+    label = asset_id("M_ShowcaseLabel")
+    for entry in entries:
+        col, row = entry["cell"]
+        args = [f"parent={GAME_ROOT}/Materials/M_ShowcaseLabel"]
+        for i, (param, value) in enumerate((("LabelColumn", col), ("LabelRow", row))):
+            args += [f"'scalarOverrides[{i}]={{}}'",
+                     f"'scalarOverrides[{i}].key.ownerAssetId={label}'",
+                     f"'scalarOverrides[{i}].key.parameterId={param_id('M_ShowcaseLabel', param)}'",
+                     f"'scalarOverrides[{i}].value={value}'"]
+        commands.append(f"run asset-new MaterialInstance "
+                        f"{GAME_ROOT}/Materials/{label_name(entry['material'])} " + " ".join(args))
+
+    write_text(os.path.join(HERE, "import_showcase.sh"), import_script(commands))
+    write_text(EXHIBITS_HEADER, exhibits_header())
+    print(f"make_showcase.py: wrote {len(MESHES)} meshes, {len(TEXTURES) + 2} textures, "
+          f"{len(MATERIALS)} materials, {len(STANDARD_INSTANCES) + len(entries)} instances")
+
+
+def exhibits_header():
+    """맵 코드(MaterialShowcase.cpp)가 쓰는 전시물 표다. 줄·칸 수와 에셋 경로가 이 생성기와
+    따로 놀지 않게 여기서 만든다."""
+    rows = len(EXHIBIT_ROWS)
+    columns = len(EXHIBIT_ROWS[0])
+    if any(len(row) != columns for row in EXHIBIT_ROWS):
+        sys.exit("make_showcase.py: every exhibit row needs the same number of columns")
+    lines = [
+        "#pragma once",
+        "",
+        "// Generated by Programs/Sandbox/TestContent/Sources/Showcase/make_showcase.py — do not edit.",
+        "// Exhibit table of the material showcase (Docs/Design/MaterialSystem/20-Showcase.ko.md).",
+        "",
+        "#include <Base/Types.h>",
+        "",
+        "namespace sandbox {",
+        "",
+        "struct MaterialShowcaseExhibit {",
+        "    const char* material;",
+        "    const char* label;",
+        "};",
+        "",
+        f"inline constexpr rocks::uint32 MaterialShowcaseRows = {rows};",
+        f"inline constexpr rocks::uint32 MaterialShowcaseColumns = {columns};",
+        "",
+        "inline constexpr MaterialShowcaseExhibit",
+        "    MaterialShowcaseExhibits[MaterialShowcaseRows][MaterialShowcaseColumns] = {",
+    ]
+    for row in EXHIBIT_ROWS:
+        lines.append("        {")
+        for material, _, _ in row:
+            # clang-format 모양 그대로다: 100열에 들어가면 한 줄, 아니면 둘째 경로를 내린다.
+            first = f'"{GAME_ROOT}/Materials/{material}",'
+            second = f'"{GAME_ROOT}/Materials/{label_name(material)}"}},'
+            one_line = f"            {{{first} {second}"
+            if len(one_line) <= 100:
+                lines.append(one_line)
+            else:
+                lines.append(f"            {{{first}")
+                lines.append(f"             {second}")
+        lines.append("        },")
+    lines += ["};", "", "} // namespace sandbox", ""]
+    return "\n".join(lines)
+
+
+if __name__ == "__main__":
+    main()

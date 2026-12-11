@@ -11,6 +11,7 @@
 #include <ToolElements/Colors/ColorPicker.h>
 #include <UiFramework/Controls/Image.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -248,9 +249,12 @@ void ColorPaletteCombo::RefreshDisplay() noexcept {
 
     (void)swatch_->SetColor(color);
     if (displayName_.View() != name.View() && displayName_.TryAssign(name.View())) {
-        Text text = Text::FromValue(displayName_.View());
-        if (text.IsValid()) {
-            (void)shaper_->Shape(*nameLabel_, text, fontSize_);
+        // 이름·16진은 실행 중 값이라 FromValue로 묶는다(Docs/Design/Localization 9.2c절 LZ2c3b).
+        if (auto shown = BindPlainLabel(*nameLabel_, shaper_, Text::FromValue(displayName_.View()),
+                                        fontSize_);
+            !shown) {
+            Log::Warning(LogColorPaletteCombo, "The color name could not be shown ({Error})",
+                         ErrorCodeName(shown.Error()));
         }
 
         InvalidateLayout();

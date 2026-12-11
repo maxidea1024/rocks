@@ -3,6 +3,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Optional.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/ColorPickerStyle.h>
 #include <UiFramework/Application/Platform.h>
@@ -110,7 +111,7 @@ public:
 
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;
-    Result<SharedPtr<TextLabel>> MakeLabel(StringView text, float fontSize) noexcept;
+    Result<SharedPtr<TextLabel>> MakeLabel(const Text& text, float fontSize) noexcept;
     Result<SharedPtr<Image>> MakeIcon(VectorImageKey icon) noexcept;
     Result<SharedPtr<MenuAnchor>> MakeHiddenAnchor() noexcept;
     Result<void> BuildCombo() noexcept;
