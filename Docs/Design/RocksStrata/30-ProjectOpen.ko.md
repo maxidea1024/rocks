@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 8(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3 구현, ST7b2 세부).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 9(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3·ST7b2 구현).
 
 ### 30.1 확인한 사실
 
@@ -159,7 +159,8 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
      - Launch 문맥은 Editor, 호스트 플랫폼(`Windows`·`MacOS`), 빌드 구성(Debug·Development·Release — Asan·Coverage는 Debug)이다.
      - `Launch.Project`: 기술자를 읽고, 엔진 플러그인 뿌리 `<FindEngineDirectory>/Plugins`와 `<프로젝트>/Plugins`로 카탈로그를 만든다. 실패는 Error와 `projectOpenFailureExitCode`(12)다. 기술자 `modules`가 비면 타깃 참조 없이 해석한다(실패는 12). 모듈 있는 프로젝트 플러그인이 있으면 manifest가 필요하고, 없으면 `NoCodeModules`다.
      - 붙이기: check가 manifest의 `targetPlugins`로 다시 해석하고 manifest `plugins` 이름과 `DescribeDifference`로 대조한다. 해석 실패도 같은 거부다(문구는 해석 오류).
-     - `NoCodeModules`: 모듈 있는 엔진 플러그인이 실행 파일 manifest `plugins`에 모두 있어야 한다. 빠지면 `Failed`(report `Incompatible`·단계 `"Plugins"`, "only in the descriptors" 문구)이고 붙이기 실패와 같이 처리한다(Warning, Strata unattended 13). 실행 파일에만 있는 엔진 플러그인은 대조하지 않는다(30.7절).
+     - `NoCodeModules`: 모듈 있는 엔진 플러그인이 실행 파일 manifest `plugins`에 모두 있어야 한다. 빠지면 `Failed`(report `Incompatible`·단계 `"Plugins"`, "only in the descriptors" 문구)이고 붙이기 실패와 같이 처리한다(Warning, Strata unattended 13). 실행 파일에만 있는 엔진 플러그인은 대조하지 않는다(30.7절). Monolithic·내장 진입은 실행 파일 manifest가 없어(엔진 플러그인은 링크 때 정해진다) 대조하지 않고 Info 한 줄을 남긴다.
+     - 시험: 로더 검사 고리는 해석만 한 실행 파일 manifest를 시험 접근점(`ModuleLoaderTestAccess::SetManifest`)으로 받은 로더로 본다(OS 적재 없음 — 검사는 Prepare 전이다). 완료 확인(2026-12-11): SDK `rocks-sdk-st7b2`에서 EdGame 기술자의 Water를 끄고 다시 빌드하지 않으면 `--self-test`가 13과 "only in the build: Water", 되돌리면 0이다.
    - 값 검사·조건 의미는 [빌드 타깃](../BuildTargets/03-Design/03.06-PluginConditions.ko.md) 3.6절과 같다.
 6. **프로젝트 문맥(ST7b1).** `launch::ApplicationContext::Project()`는 `ProjectInfo{directory, name, modules}`를 돌려준다. `modules`의 상태는 넷이다.
    - `None`: 프로젝트 없음
@@ -286,3 +287,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 6 | 2026-12-11 | ST7b1 구현 확인을 반영했다. 붙이기 해석은 `ParseModuleManifests`에 기존 표(base)를 주는 같은 경로다(머리 값·최대 `order`를 기존 표가 기억한다). 로더는 합친 표(기존 행 + 붙인 행)로 기록을 다시 만들고 `AttachedModuleCount()`로 붙인 행 수를 알린다. 붙이기는 한 번이고 단계를 돈 뒤·Load 중·엔진 묶음 사용 중도 `InvalidState`다. `ProjectDescriptor`는 모듈 기본 할당자를 쓰고(공개 인자 없음) 실패 이유를 `ErrorText()`로 준다(모양 위반은 `CorruptData`, 1 MiB 넘음은 `CapacityExceeded`, 이름 중복은 대소문자 무시 — C#과 같다). `ProjectInfo`에 `manifestPath`·`attachedModules`를 더했다. 종료 코드 13은 EditorShellApi `ShellProjectModulesIncompatibleExitCode`다. Strata는 `HostSettings`를 만들지 않으므로 "HostSettings 프로젝트 층"은 Strata가 설정 문맥을 가질 때 `Project()`로 잇는다(지금은 잇는 곳이 없다) |
 | 7 | 2026-12-11 | ST7a3 착수 확인을 반영했다. 게임 빌드는 SDK 엔진 플러그인 기술자를 보지 않았고 SDK manifest에 엔진 플러그인 목록이 없었다. Editor 변형 항목에 `Plugins`를 싣고(SDK `ManifestVersion` 17), Editor 타깃 planning이 SDK `Engine/Plugins` 기술자를 미리 빌드한 플러그인으로 함께 풀어 엔진 항목을 정한다. 확장 빌드는 프로젝트 플러그인 모듈을 받아 플러그인 binaries 폴더와 플러그인 manifest로 내고, `ModularBase.EnginePlugins`를 더한다. 프로젝트 manifest `plugins` 항목은 `{ name, manifest, root }`이고, 붙이기는 `Engine` 항목을 실행 파일 manifest 목록과 대조만 하고 `Project` 항목의 플러그인 manifest를 읽는다. Game 타깃은 엔진 플러그인을 보지 않는다(한계) |
 | 8 | 2026-12-11 | ST7b2 착수 확인을 반영했다. Launch는 HostConfig에 의존하지 않으므로 엔진 폴더 찾기를 Projects로 옮긴다(ST7b2a). 기술자 값 enum·모든 키 읽기·식별자 규칙 정렬(ST7b2b), 카탈로그·`EnabledPluginSet`·모듈 있는 플러그인 집합·대조 문구·저장소 안 fixture 폴더(ST7b2c), 로더 검사 고리 `ProjectManifestPluginCheck`·실행 파일 manifest 플러그인 이름·Launch 흐름(`NoCodeModules`의 엔진 플러그인 대조 포함, ST7b2d)을 정했다. 게임 Editor planning이 조건을 버리고 `targetPlugins`를 싣던 것을 평가값으로 고친다 |
+| 9 | 2026-12-11 | ST7b2 구현 확인을 반영했다. Monolithic·내장 진입은 실행 파일 manifest가 없어 모듈 없는 프로젝트의 엔진 플러그인을 대조하지 않고 Info 한 줄을 남긴다. 로더 검사 고리 시험 방법과 EdGame 완료 확인을 적었다 |
