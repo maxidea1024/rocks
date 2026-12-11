@@ -1,16 +1,18 @@
-#include <AssetDatabase/AtomicFileWrite.h>
-
-#include "AssetDatabaseInternal.h"
+#include <Core/AtomicFileWrite.h>
 
 #include <Core/FileError.h>
 #include <Core/Guid.h>
-#include <Core/Text/String.h>
+#include <Core/Text/StringBuilder.h>
 
 // 작은 파일의 원자 교체 쓰기다(Docs/Design/AssetSystem 7.1절 16·17·10.2절 A4d).
 namespace rocks {
 
-using asset_database_detail::EditorAppendGuidText;
-using asset_database_detail::EditorTempSuffix;
+namespace {
+
+// 경로 글자 예상 크기다(보통 경로는 할당 없이 만든다).
+constexpr usize AtomicPathTextBytes = 256;
+
+} // namespace
 
 Result<AtomicWriteOutcome> WriteFileAtomically(platform::FileSystem& files, Allocator& allocator,
                                                StringView directory, StringView fileName,
@@ -26,34 +28,17 @@ Result<AtomicWriteOutcome> WriteFileAtomically(platform::FileSystem& files, Allo
         return Result<Out>::Failure(guid.Error());
     }
 
-    String target(allocator);
-    String temp(allocator);
-    const StringView targetPieces[] = {directory, "/", fileName};
-    Result<void> step = Result<void>::Success();
-    for (StringView piece : targetPieces) {
-        if (step) {
-            step = target.TryAppend(piece);
-        }
+    StringBuilder<AtomicPathTextBytes> target(allocator);
+    StringBuilder<AtomicPathTextBytes> temp(allocator);
+    static_cast<void>(target.TryAppendFormat("{}/{}", directory, fileName));
+    static_cast<void>(
+        temp.TryAppendFormat("{}.{}{}", target.View(), guid.Value(), AtomicTempSuffix));
+    if (auto status = target.Status(); !status) {
+        return Result<Out>::Failure(status.Error());
     }
 
-    if (step) {
-        step = temp.TryAssign(target.View());
-    }
-
-    if (step) {
-        step = temp.TryAppend(".");
-    }
-
-    if (step) {
-        step = EditorAppendGuidText(temp, guid.Value());
-    }
-
-    if (step) {
-        step = temp.TryAppend(EditorTempSuffix);
-    }
-
-    if (!step) {
-        return Result<Out>::Failure(step.Error());
+    if (auto status = temp.Status(); !status) {
+        return Result<Out>::Failure(status.Error());
     }
 
     auto discard = [&]() noexcept {

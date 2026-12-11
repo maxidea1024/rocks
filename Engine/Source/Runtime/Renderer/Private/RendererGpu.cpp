@@ -18,6 +18,7 @@
 #include <RenderBase/SharedConstantBindings.h>
 #include <RenderBase/UtilityShaderTypes.h>
 #include <RenderGraph/RenderGraph.h>
+#include <Renderer/Distortion.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/HeightFog.h>
 #include <Renderer/MaterialVertexLayout.h>
@@ -47,6 +48,7 @@ TraceScopeName VelocityPassName("Renderer.Velocity");
 TraceScopeName HzbPassName("Renderer.Hzb");
 TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
+TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName DistortionPassName("Renderer.DistortionAccumulate");
 TraceScopeName ShadowDepthPassName("Renderer.ShadowDepth");
 constexpr uint64 GpuSceneEntryBytes = GpuSceneInstanceFloat4Count * sizeof(shader::ShaderFloat4);
@@ -4943,11 +4945,61 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             }
         }
 
-        // 투명(28.3절 RS5b — 안개 뒤, 두 경로, 뒤 → 앞 직접 draw)이다.
-        if (translucentDraws) {
+        // 굴절이 있는 1표본 view는 일반 반투명을 분리 버퍼에 그린다(28.4.1절 RS5c2 — UE
+        // r.Translucency.StandardSeparated): 분리 색(clear (0, 0, 0, 1) — α는 배경 가시도)과,
+        // Modulate batch가 있으면 Modulate 투과(clear 흰색 — 둘째 pass, 없으면 흰 1×1). 굴절 적용
+        // 합성판이 휜 장면색 위에 합성하므로 반투명 표면은 휘지 않는다.
+        const bool distortionDraws = drawMaterials && !view.distortionBatches.IsEmpty();
+        const bool separatedTranslucency =
+            translucentDraws &&
+            StandardTranslucencySeparated(view.view.translucencyStandardSeparated, distortionDraws,
+                                          viewSamples);
+        GraphTexture separatedColor{};
+        GraphTexture separatedTransmittance{};
+        Array<InstanceBatch> modulateBatches(*allocator_);
+        if (separatedTranslucency) {
+            graphics::TextureDesc separatedDesc;
+            separatedDesc.width = depthDesc.width;
+            separatedDesc.height = depthDesc.height;
+            separatedDesc.format = RendererSceneColorFormat;
+            separatedDesc.usage = graphics::TextureUsage::RenderTarget;
+            auto color = graph.CreateTexture(separatedDesc, "TranslucencySeparateColor");
+            if (!color) {
+                return Result<void>::Failure(color.Error());
+            }
+
+            separatedColor = color.Value();
+            for (const InstanceBatch& batch : view.translucentBatches.View()) {
+                const RenderMaterial* table = renderer_->Materials().Find(batch.material);
+                if (table != nullptr && table->traits.blendMode == BlendMode::Modulate) {
+                    if (auto pushed = modulateBatches.TryPushBack(batch); !pushed) {
+                        return Result<void>::Failure(pushed.Error());
+                    }
+                }
+            }
+
+            if (modulateBatches.IsEmpty()) {
+                separatedTransmittance = aoWhite;
+            } else {
+                // UE는 PF_FloatR11G11B10이지만 투명 파이프라인 형식 하나를 쓰려 장면 색 형식이다.
+                auto modulate = graph.CreateTexture(separatedDesc, "TranslucencySeparateModulate");
+                if (!modulate) {
+                    return Result<void>::Failure(modulate.Error());
+                }
+
+                separatedTransmittance = modulate.Value();
+            }
+        }
+
+        // 투명(28.3절 RS5b — 안개 뒤, 두 경로, 뒤 → 앞 직접 draw)이다. 분리면 대상이 분리 색이고,
+        // Modulate batch는 같은 블렌드로 투과에 한 번 더 그린다(UE
+        // TPT_TranslucencyStandardModulate).
+        const auto addTranslucentPass = [&](TraceScopeName& passName,
+                                            Span<const InstanceBatch> batches,
+                                            const GraphColorTarget& translucentColor,
+                                            const char* passLabel) noexcept -> Result<void> {
             GraphPassAccesses translucentAccesses(graph);
-            auto drawsOf = recordMaterialDraws(MeshPass::Translucent,
-                                               view.translucentBatches.View(), translucentAccesses);
+            auto drawsOf = recordMaterialDraws(MeshPass::Translucent, batches, translucentAccesses);
             MeshPassParameters* translucentParameters =
                 graph.AllocateParameters<MeshPassParameters>();
             auto translucentFailures = graph.Arena().TryNew<PassFailures>();
@@ -4970,9 +5022,6 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
-            GraphColorTarget translucentColor;
-            translucentColor.texture = output.sceneColor;
-            translucentColor.load = GraphLoadAction::Load;
             GraphDepthTarget translucentDepth;
             translucentDepth.texture = depthAttachment;
             translucentDepth.depthLoad = GraphLoadAction::Load;
@@ -4997,20 +5046,52 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             translucentRecord.parameters = translucentParameters;
             translucentRecord.draws = drawsOf.Value();
             translucentRecord.failures = translucentFailures.Value();
-            translucentRecord.passLabel = "translucent pass";
-            if (auto added = graph.AddPass(TranslucentPassName, GraphPassKind::Raster,
-                                           GraphPassFlags::None, translucentAccesses,
+            translucentRecord.passLabel = passLabel;
+            if (auto added = graph.AddPass(passName, GraphPassKind::Raster, GraphPassFlags::None,
+                                           translucentAccesses,
                                            [translucentRecord](GraphPassContext& pass) noexcept {
                                                ExecuteMeshPass(pass, translucentRecord);
                                            });
                 !added) {
                 return Result<void>::Failure(added.Error());
             }
+
+            return Result<void>::Success();
+        };
+        if (translucentDraws) {
+            GraphColorTarget translucentColor;
+            if (separatedTranslucency) {
+                translucentColor.texture = separatedColor;
+                translucentColor.load = GraphLoadAction::Clear;
+                translucentColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 1.0f};
+            } else {
+                translucentColor.texture = output.sceneColor;
+                translucentColor.load = GraphLoadAction::Load;
+            }
+
+            if (auto added = addTranslucentPass(TranslucentPassName, view.translucentBatches.View(),
+                                                translucentColor, "translucent pass");
+                !added) {
+                return added;
+            }
+
+            if (separatedTranslucency && !modulateBatches.IsEmpty()) {
+                GraphColorTarget transmittanceTarget;
+                transmittanceTarget.texture = separatedTransmittance;
+                transmittanceTarget.load = GraphLoadAction::Clear;
+                transmittanceTarget.clear = graphics::ClearColor{1.0f, 1.0f, 1.0f, 1.0f};
+                if (auto added =
+                        addTranslucentPass(TranslucentModulatePassName, modulateBatches.View(),
+                                           transmittanceTarget, "translucent modulate pass");
+                    !added) {
+                    return added;
+                }
+            }
         }
 
         // 굴절(28.4절 RS5c — 투명 뒤, 두 경로): 누적 pass가 offset을 모으고 적용 pass가
-        // SceneColor를 다시 쓴다.
-        if (drawMaterials && !view.distortionBatches.IsEmpty()) {
+        // SceneColor를 다시 쓴다(분리 반투명이면 합성판 — 28.4.1절).
+        if (distortionDraws) {
             graphics::TextureDesc distortionDesc;
             distortionDesc.width = depthDesc.width;
             distortionDesc.height = depthDesc.height;
@@ -5065,6 +5146,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             apply.renderSize = view.view.renderSize;
             apply.bindings = &record.bindings;
             apply.sampleCount = viewSamples;
+            apply.translucentColor = separatedColor;
+            apply.translucentTransmittance = separatedTransmittance;
             if (auto added = AddDistortionApplyPasses(graph, cache, *shaders_, distortion_, apply);
                 !added) {
                 return added;

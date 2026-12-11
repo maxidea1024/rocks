@@ -38,6 +38,8 @@ constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
+constexpr char DistortionApplyCompositeSource[] =
+    "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
 constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDecalGBuffer.rsf";
 constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
@@ -595,6 +597,22 @@ constexpr shader::ShaderTypeDesc MakeDistortionApplyPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc DistortionApplyPixelDesc = MakeDistortionApplyPixel();
 
+// 굴절 적용 합성판 PS(28.4.1절 RS5c2 — 분리 반투명 합성, 1표본, 두 렌더 경로)다.
+constexpr shader::ShaderParameterLayout DistortionApplyCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<DistortionApplyCompositeParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeDistortionApplyCompositePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        DistortionApplyCompositePixelType, DistortionApplyCompositeSource,
+        "DistortionApplyCompositePixel", shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = DistortionApplyCompositeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DistortionApplyCompositePixelDesc =
+    MakeDistortionApplyCompositePixel();
+
 // sky atmosphere LUT CS 넷과 하늘 pass PS(28.5절 RS5d2 — 정점 입력 축·퍼뮤테이션 없음, 모든
 // 형식)다.
 constexpr shader::ShaderParameterLayout SkyAtmosphereLutLayouts[] = {
@@ -799,6 +817,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DistortionVertexDesc,
                                                    &DistortionPixelDesc,
                                                    &DistortionApplyPixelDesc,
+                                                   &DistortionApplyCompositePixelDesc,
                                                    &DeferredDecalVertexDesc,
                                                    &DeferredDecalPixelDesc,
                                                    &DBufferDecalPixelDesc,

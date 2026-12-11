@@ -1,6 +1,6 @@
 #include <EditorFramework/Layouts/LayoutFile.h>
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Containers/Array.h>
 #include <Core/FileRead.h>
 #include <Core/Memory/SystemAllocator.h>
