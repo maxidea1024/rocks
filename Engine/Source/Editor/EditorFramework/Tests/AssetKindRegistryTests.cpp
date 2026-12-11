@@ -1,0 +1,298 @@
+#include "../Private/Shell/ShellAssetKinds.h"
+
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+
+#include <Core/Memory/SystemAllocator.h>
+#include <Meta/TypeSchema.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/TypeRegistry.h>
+#include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+
+// 에셋 종류 등록부 시험이다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.5절 — STD146·STD147·
+// STD148): 등록 검증(빈 타입·빈 표시 이름 InvalidArgument, 같은 타입 AlreadyExists), 열기는 찾은
+// 종류의 함수에 id를 넘기고 결과를 그대로 돌려준다, 여는 함수 없는 종류·모르는 타입은 NotFound,
+// 조회는 부모 사슬(Texture2D가 Texture 종류를 물려받고 자기 등록이 이긴다), 토큰을 놓으면(Reset·
+// 소멸·옮긴 뒤) 등록이 빠지고 Revision이 오른다. 셸 기본 표는 도구 이름이 겹치지 않고 표시 이름이
+// 있다. 등록은 타입이 없는 형식만 건너뛴다.
+using namespace rocks;
+
+namespace asset_kind_registry_tests_file {
+
+using editor::AssetCategory;
+using editor::AssetCategoryBit;
+using editor::AssetKindDesc;
+using editor::AssetKindRegistry;
+using editor::AssetKindToken;
+using editor::AssetOpener;
+
+namespace {
+
+constexpr TypeId LevelType{0x1111, 0x1};
+constexpr TypeId PrefabType{0x2222, 0x2};
+constexpr TypeId UnknownType{0x3333, 0x3};
+constexpr AssetId FirstAsset{Guid{0xA, 0x1}};
+constexpr AssetId SecondAsset{Guid{0xB, 0x2}};
+
+// 받은 id와 횟수를 남기는 여는 쪽이다. result로 돌려줄 오류를 고른다(None이면 성공).
+struct OpenLog {
+    uint32 calls = 0;
+    AssetId last{};
+    ErrorCode result = ErrorCode::None;
+};
+
+AssetOpener MakeOpener(OpenLog& log) noexcept {
+    OpenLog* target = &log;
+    return AssetOpener::CreateLambda([target](AssetId id) noexcept {
+        ++target->calls;
+        target->last = id;
+        return target->result == ErrorCode::None ? Result<void>::Success()
+                                                 : Result<void>::Failure(target->result);
+    });
+}
+
+AssetKindDesc MakeKind(TypeId type, StringView name, AssetOpener open = {}) noexcept {
+    return {.type = type,
+            .displayName = Text::FromValue(name),
+            .icon = ui::VectorImageKey::FromPath("AssetBrowser/Level"),
+            .tint = ui::ThemeSlot::AccentOrange,
+            .categories = AssetCategoryBit(AssetCategory::Basic),
+            .open = Move(open),
+            .lease = {}};
+}
+
+// 텍스처 모듈 타입(Texture ← Texture2D·TextureCube)을 등록한 형식 등록부다.
+struct TextureTypes {
+    explicit TextureTypes(Allocator& allocator) noexcept
+        : types(allocator), registration(types, allocator) {
+        REQUIRE(RegisterTextureTypes(registration));
+    }
+
+    ~TextureTypes() noexcept {
+        CHECK(registration.Unregister());
+        CHECK(types.Shutdown());
+    }
+
+    TypeRegistry types;
+    ModuleRegistration registration;
+};
+
+} // namespace
+
+TEST(AssetKindRegistry_RegisterValidatesTheDescription) {
+    SystemAllocator allocator;
+    AssetKindRegistry registry(allocator);
+    OpenLog log;
+
+    auto noType = registry.Register(MakeKind(TypeId{}, "Level", MakeOpener(log)));
+    REQUIRE(!noType);
+    CHECK(noType.Error() == ErrorCode::InvalidArgument);
+
+    AssetKindDesc unnamed = MakeKind(LevelType, "Level");
+    unnamed.displayName = Text();
+    auto noName = registry.Register(Move(unnamed));
+    REQUIRE(!noName);
+    CHECK(noName.Error() == ErrorCode::InvalidArgument);
+    CHECK(registry.Revision() == 0);
+
+    // 여는 함수 없는 종류도 등록된다(이름·아이콘만 — 편집기 없는 형식).
+    auto first = registry.Register(MakeKind(LevelType, "Level"));
+    REQUIRE(first);
+    CHECK(first.Value().IsActive());
+    CHECK(registry.Revision() == 1);
+
+    auto again = registry.Register(MakeKind(LevelType, "Level Again", MakeOpener(log)));
+    REQUIRE(!again);
+    CHECK(again.Error() == ErrorCode::AlreadyExists);
+    CHECK(registry.Count() == 1);
+    CHECK(registry.Revision() == 1);
+    CHECK(log.calls == 0);
+
+    const AssetKindDesc* found = registry.Find(LevelType);
+    REQUIRE(found != nullptr);
+    CHECK(found->displayName.SourcePattern() == "Level");
+    CHECK(found->tint == ui::ThemeSlot::AccentOrange);
+    CHECK(&registry.At(0) == found);
+}
+
+TEST(AssetKindRegistry_OpenCallsTheOpenerOfTheKind) {
+    SystemAllocator allocator;
+    AssetKindRegistry registry(allocator);
+    OpenLog levels;
+    OpenLog prefabs;
+
+    auto level = registry.Register(MakeKind(LevelType, "Level", MakeOpener(levels)));
+    auto prefab = registry.Register(MakeKind(PrefabType, "Prefab", MakeOpener(prefabs)));
+    REQUIRE(level);
+    REQUIRE(prefab);
+    CHECK(registry.CanOpen(LevelType));
+    CHECK(registry.CanOpen(PrefabType));
+    CHECK(!registry.CanOpen(UnknownType));
+
+    CHECK(registry.Open(LevelType, FirstAsset));
+    CHECK(levels.calls == 1);
+    CHECK(levels.last == FirstAsset);
+    CHECK(prefabs.calls == 0);
+
+    CHECK(registry.Open(PrefabType, SecondAsset));
+    CHECK(prefabs.calls == 1);
+    CHECK(prefabs.last == SecondAsset);
+
+    // 여는 쪽의 실패는 그대로 돌아온다(알림은 여는 쪽 몫).
+    levels.result = ErrorCode::CorruptData;
+    auto failed = registry.Open(LevelType, SecondAsset);
+    REQUIRE(!failed);
+    CHECK(failed.Error() == ErrorCode::CorruptData);
+    CHECK(levels.calls == 2);
+
+    auto unknown = registry.Open(UnknownType, FirstAsset);
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+
+    // 여는 함수 없는 종류는 열 수 없다(NotFound — 대체 여는 쪽은 ST8d2).
+    auto plain = registry.Register(MakeKind(UnknownType, "Plain"));
+    REQUIRE(plain);
+    CHECK(registry.Find(UnknownType) != nullptr);
+    CHECK(!registry.CanOpen(UnknownType));
+    auto unopenable = registry.Open(UnknownType, FirstAsset);
+    REQUIRE(!unopenable);
+    CHECK(unopenable.Error() == ErrorCode::NotFound);
+}
+
+TEST(AssetKindRegistry_FindWalksTheBaseTypes) {
+    SystemAllocator allocator;
+    TextureTypes textures(allocator);
+    const TypeId texture = GeneratedType<Texture>::Id();
+    const TypeId texture2D = GeneratedType<Texture2D>::Id();
+    const TypeId textureCube = GeneratedType<TextureCube>::Id();
+
+    // 형식 등록부가 없으면 정확히 같은 타입만 찾는다.
+    AssetKindRegistry registry(allocator);
+    auto parent = registry.Register(MakeKind(texture, "Any Texture"));
+    REQUIRE(parent);
+    CHECK(registry.Find(texture2D) == nullptr);
+
+    // 형식 등록부가 있으면 base로 올라간다(UE GetAssetDefinitionForClass).
+    registry.SetTypes(&textures.types);
+    const AssetKindDesc* inherited = registry.Find(texture2D);
+    REQUIRE(inherited != nullptr);
+    CHECK(inherited->type == texture);
+    CHECK(registry.Find(textureCube) == inherited);
+    CHECK(registry.FindExact(texture2D) == nullptr);
+    CHECK(registry.Find(UnknownType) == nullptr);
+
+    // 자기 등록이 부모보다 먼저다.
+    OpenLog log;
+    auto own = registry.Register(MakeKind(texture2D, "Texture", MakeOpener(log)));
+    REQUIRE(own);
+    const AssetKindDesc* exact = registry.Find(texture2D);
+    REQUIRE(exact != nullptr);
+    CHECK(exact->type == texture2D);
+    CHECK(registry.CanOpen(texture2D));
+    CHECK(!registry.CanOpen(textureCube));
+    CHECK(registry.Open(texture2D, FirstAsset));
+    CHECK(log.calls == 1);
+
+    own.Value().Reset();
+    CHECK(registry.Find(texture2D)->type == texture);
+    registry.SetTypes(nullptr);
+}
+
+TEST(AssetKindRegistry_ReleasingTheTokenRemovesTheKind) {
+    SystemAllocator allocator;
+    AssetKindRegistry registry(allocator);
+    OpenLog log;
+
+    {
+        auto scoped = registry.Register(MakeKind(LevelType, "Level", MakeOpener(log)));
+        REQUIRE(scoped);
+        CHECK(registry.Count() == 1);
+    }
+
+    // 소멸한 토큰은 등록을 뺀다(Revision이 오른다 — 형식 칸 캐시가 다시 푼다).
+    CHECK(registry.Count() == 0);
+    CHECK(registry.Revision() == 2);
+    auto gone = registry.Open(LevelType, FirstAsset);
+    REQUIRE(!gone);
+    CHECK(gone.Error() == ErrorCode::NotFound);
+    CHECK(log.calls == 0);
+
+    auto made = registry.Register(MakeKind(LevelType, "Level", MakeOpener(log)));
+    REQUIRE(made);
+    // 옮긴 토큰이 등록을 쥔다(옮겨 간 쪽은 비활성 — 놓아도 등록이 남는다).
+    AssetKindToken held = Move(made.Value());
+    CHECK(!made.Value().IsActive());
+    made.Value().Reset();
+    CHECK(registry.CanOpen(LevelType));
+
+    held.Reset();
+    CHECK(!held.IsActive());
+    CHECK(!registry.CanOpen(LevelType));
+
+    // 빠진 타입은 다시 등록할 수 있다.
+    auto again = registry.Register(MakeKind(LevelType, "Level", MakeOpener(log)));
+    REQUIRE(again);
+    CHECK(registry.Open(LevelType, SecondAsset));
+    CHECK(log.calls == 1);
+    CHECK(log.last == SecondAsset);
+}
+
+TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {
+    const Span<const editor::ShellAssetKindRow> rows = editor::ShellAssetKindRows();
+    REQUIRE(rows.Size() != 0);
+    for (usize at = 0; at < rows.Size(); ++at) {
+        CHECK(IsTypeToolName(
+            Span<const char>(rows[at].toolName.Data(), rows[at].toolName.ByteCount())));
+        CHECK(!Text(rows[at].displayName).IsEmpty());
+        CHECK(!rows[at].icon.IsNull());
+        // LevelAsset은 ShellLevels 몫이다(겹치면 셸 등록이 AlreadyExists).
+        CHECK(rows[at].toolName != "LevelAsset");
+        for (usize other = at + 1; other < rows.Size(); ++other) {
+            CHECK(rows[at].toolName != rows[other].toolName);
+        }
+    }
+}
+
+TEST(ShellAssetKinds_RegisterSkipsMissingTypes) {
+    SystemAllocator allocator;
+    TextureTypes textures(allocator);
+    AssetKindRegistry registry(allocator, &textures.types);
+
+    // 텍스처 모듈만 있으면 텍스처 형식만 등록되고 나머지는 Warning 뒤 빠진다.
+    usize textureRows = 0;
+    for (const editor::ShellAssetKindRow& row : editor::ShellAssetKindRows()) {
+        auto lease = textures.types.AcquireByToolName(
+            Span<const char>(row.toolName.Data(), row.toolName.ByteCount()));
+        textureRows += lease ? 1 : 0;
+    }
+
+    REQUIRE(textureRows != 0);
+    editor::ShellAssetKinds kinds(allocator);
+    REQUIRE(kinds.Register(registry, textures.types));
+    CHECK(kinds.Count() == textureRows);
+    CHECK(registry.Count() == textureRows);
+
+    const AssetKindDesc* texture2D = registry.Find(GeneratedType<Texture2D>::Id());
+    REQUIRE(texture2D != nullptr);
+    CHECK(texture2D->displayName.SourcePattern() == "Texture");
+    CHECK((texture2D->categories & AssetCategoryBit(AssetCategory::Texture)) != 0);
+    CHECK(!texture2D->open.IsBound());
+
+    auto twice = kinds.Register(registry, textures.types);
+    REQUIRE(!twice);
+    CHECK(twice.Error() == ErrorCode::AlreadyExists);
+
+    // 같은 타입을 다른 쪽이 먼저 등록했으면 표 등록이 AlreadyExists로 실패하고 모두 놓는다.
+    kinds.Reset();
+    CHECK(registry.Count() == 0);
+    auto taken = registry.Register(MakeKind(GeneratedType<Texture2D>::Id(), "Taken"));
+    REQUIRE(taken);
+    auto clash = kinds.Register(registry, textures.types);
+    REQUIRE(!clash);
+    CHECK(clash.Error() == ErrorCode::AlreadyExists);
+    CHECK(kinds.Count() == 0);
+    CHECK(registry.Count() == 1);
+}
+
+} // namespace asset_kind_registry_tests_file

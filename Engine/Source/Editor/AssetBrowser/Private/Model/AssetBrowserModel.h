@@ -8,6 +8,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Containers/HashMap.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/UniquePtr.h>
 
 namespace rocks {
@@ -18,7 +19,12 @@ class TypeRegistry;
 
 namespace rocks::editor {
 
+class AssetKindRegistry;
 class EditorAssetSession;
+
+// 형식 표시 이름을 지금 언어로 푸는 함수다(보기가 건다 — Element::ResolveDisplayText). 오류는 할당
+// 실패·무효 Text만이다(해석 실패는 원문을 담고 성공).
+using AssetBrowserLabelResolver = Delegate<Result<void>(const Text&, String&)>;
 
 // 모델을 만든 적 없음을 뜻하는 revision이다(AssetBrowserModel::Revision).
 inline constexpr uint64 AssetBrowserNoRevision = ~uint64{0};
@@ -41,9 +47,23 @@ public:
 
     // 세션 색인에서 폴더 표·에셋 표를 다시 만든다. 폴더는 배치의 마운트 뿌리와 에셋이 있는 논리
     // 디렉터리다(빈 폴더는 보이지 않는다 — 22.8절 한계). types는 형식 이름을 푸는 등록부다(null이면
-    // 모든 형식이 Unknown — 시험·형식 없는 셸, 형식 칸 캐시는 Rebuild 사이에도 남는다). 마운트 밖
-    // 항목은 Error와 빠진다. 오류: 색인 ListUnder의 오류, 할당 실패(실패하면 모델은 빈 상태다).
-    Result<void> Rebuild(EditorAssetSession& session, TypeRegistry* types) noexcept;
+    // 모든 형식이 Unknown — 시험·형식 없는 셸, 형식 칸 캐시는 Rebuild 사이에도 남는다). kinds는
+    // 형식 표시 이름·아이콘·범주를 주는 종류 등록부다(33장 STD146 — null이면 도구 이름과 일반
+    // 아이콘). types가 있으면 등록된 모든 종류의 형식 칸도 만든다(색인에 없어도 Filters 메뉴에
+    // 보인다 — STD149). 마운트 밖 항목은 Error와 빠진다. 오류: 색인 ListUnder의 오류, 할당 실패
+    // (실패하면 모델은 빈 상태다).
+    Result<void> Rebuild(EditorAssetSession& session, TypeRegistry* types,
+                         const AssetKindRegistry* kinds = nullptr) noexcept;
+
+    // 형식 표시 이름을 푸는 함수를 건다(없으면 원문 — 시험). 이미 있는 칸은 ResolveTypeLabels로
+    // 다시 푼다.
+    void SetLabelResolver(AssetBrowserLabelResolver resolver) noexcept {
+        resolver_ = Move(resolver);
+    }
+
+    // 모든 형식 칸의 label을 다시 푼다(언어가 바뀔 때). 바뀐 칸이 있으면 changed를 켠다. 오류:
+    // 푸는 함수의 오류, 할당 실패.
+    Result<void> ResolveTypeLabels(bool& changed) noexcept;
 
     usize RootCount() const noexcept {
         return roots_.Size();
@@ -118,8 +138,16 @@ private:
     Result<uint32> FindOrAddFolder(StringView path, StringView key, uint32 parent,
                                    AssetMount mount) noexcept;
     Result<void> AddItem(StringView path, StringView key, uint32 folder, uint32 type) noexcept;
-    // 타입 id의 형식 칸 번호다(처음이면 types로 풀어 만든다 — 못 풀면 Unknown과 Warning 한 번).
-    Result<uint32> FindOrAddType(const TypeId& id, TypeRegistry* types) noexcept;
+    // 타입 id의 형식 칸 번호다(처음이면 types로 풀고 kinds에서 종류를 찾아 만든다 — 못 풀면
+    // Unknown과 Warning 한 번).
+    Result<uint32> FindOrAddType(const TypeId& id, TypeRegistry* types,
+                                 const AssetKindRegistry* kinds) noexcept;
+    // 칸의 종류 값(표시 이름·아이콘·색·범주)을 kinds에서 다시 찾고 label을 푼다.
+    Result<void> ApplyKind(AssetBrowserType& type, const AssetKindRegistry* kinds) noexcept;
+    // 칸의 label을 지금 언어로 푼다(바뀌면 changed를 켠다).
+    Result<void> ResolveLabel(AssetBrowserType& type, bool& changed) noexcept;
+    // 종류 등록부가 바뀌었으면 캐시된 칸의 종류 값을 다시 찾고 모든 종류의 칸을 만든다.
+    Result<void> SyncKinds(TypeRegistry* types, const AssetKindRegistry* kinds) noexcept;
     // seed 해시에서 시작해 0·All 키·이미 쓴 키를 비킨 목록 부품 키다.
     uint64 UniqueViewKey(uint64 seed) const noexcept;
     bool IsShown(uint32 folder, bool showEngine) const noexcept;
@@ -142,6 +170,10 @@ private:
     // 형식 칸 캐시다(Rebuild가 지우지 않는다).
     Array<UniquePtr<AssetBrowserType>> types_;
     HashMap<TypeId, uint32> typeIndex_;
+    AssetBrowserLabelResolver resolver_;
+    // 마지막으로 맞춘 종류 등록부와 그 Revision이다(바뀌면 SyncKinds가 다시 찾는다).
+    const AssetKindRegistry* syncedKinds_ = nullptr;
+    uint64 kindsRevision_ = ~uint64{0};
 };
 
 } // namespace rocks::editor

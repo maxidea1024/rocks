@@ -2,7 +2,7 @@
 
 #include "ShellAssets.h"
 
-#include <EditorFramework/Shell/AssetOpenRegistry.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
@@ -56,9 +56,10 @@ public:
     Result<void> Initialize(const ui::CommandSet& generic, const ui::CommandSet& mainFrame,
                             const ui::BindingManager& bindings) noexcept;
 
-    // LevelAsset 여는 쪽을 등록한다(셸 모듈 수명 등록부 — 토큰은 이 객체가 쥐고 소멸 때 푼다).
-    // 오류는 AssetOpenRegistry::Register 오류다(이미 있으면 AlreadyExists).
-    Result<void> RegisterOpener(AssetOpenRegistry& openers) noexcept;
+    // LevelAsset 종류(이름·아이콘·범주·열기)를 등록한다(셸 모듈 수명 등록부 — 토큰은 이 객체가 쥐고
+    // 소멸 때 푼다, 33장 STD148). 오류는 AssetKindRegistry::Register 오류다(이미 있으면
+    // AlreadyExists).
+    Result<void> RegisterKind(AssetKindRegistry& kinds) noexcept;
 
     // 명령 목록 둘을 app의 창 단위 명령으로 붙인다(주 메뉴 조립 때). 두 번 부르면
     // AlreadyExists, 그 밖은 Application 오류다.
@@ -150,7 +151,7 @@ private:
     SharedPtr<ui::CommandList> mainFrameCommands_;
     SharedPtr<ui::CommandList> genericCommands_;
     WeakPtr<ui::Application*> app_;
-    AssetOpenToken opener_;
+    AssetKindToken kind_;
     ui::UiWindowSet* windows_ = nullptr;
     ui::UiWindow* primary_ = nullptr;
     SharedPtr<ui::Element> anchor_;

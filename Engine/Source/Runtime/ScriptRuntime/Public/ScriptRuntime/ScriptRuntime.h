@@ -110,13 +110,14 @@ public:
     // ScriptHost::AddLanguageEvent와 같다.
     Result<void> RegisterLanguageEvent(const ScriptLanguageEvent& event) noexcept;
 
-    // host 값 종류(InputAction 등)의 생존 질의를 둔다(20장 24.5절 c2-D2 — 그 종류의 리터럴 공급자와
-    // 함께 등록한다). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미 더했으면 WrongContext(원인
-    // 로그), 그 밖은 ScriptHost::AddHostValueKind와 같다.
+    // host 값 종류(InputAction 등)의 생존 질의와 엔진 id 변환(선택 — 스크립트 필드의 엔진 칸이
+    // Guid인 종류, 23장 27.13절 g5-D2)을 둔다(20장 24.5절 c2-D2 — 그 종류의 리터럴 공급자와 함께
+    // 등록한다). 모듈을 더하기 전에 부른다. 실패: 모듈을 이미 더했으면 WrongContext(원인 로그), 그
+    // 밖은 ScriptHost::AddHostValueKind와 같다.
     //   (void)runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction, &IsKnownAction,
-    //   bridge);
+    //   bridge, ids);
     Result<void> RegisterHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
-                                       void* context) noexcept;
+                                       void* context, ScriptHostValueIds ids = {}) noexcept;
 
     // Tag 리터럴·`Tag.Find`·`TagSet.*`의 태그 사전을 둔다(22절 a-D6 — null이면 없음, 사전은 이
     // runtime보다 오래 산다). 모듈을 더하기 전에는 바꿀 수 있고, 뒤에는 같은 사전만 받는다(링크된

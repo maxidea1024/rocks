@@ -100,7 +100,7 @@ struct EditorShellArgs {
     config::ConfigContext* settings = nullptr;
 };
 
-class AssetOpenRegistry;
+class AssetKindRegistry;
 class EditorCommands;
 class EditorNotifications;
 class MenuRegistry;
@@ -128,10 +128,11 @@ public:
     // 있는 동안 유효하다.
     virtual ShellExtensions& Extensions() noexcept = 0;
 
-    // 대표 에셋 타입마다 여는 함수를 두는 등록부다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md
-    // STD62 — 정의는 EditorFramework/Shell/AssetOpenRegistry.h). Asset Browser 두 번 누르기가 쓴다.
-    // 셸 모듈이 살아 있는 동안 유효하다.
-    virtual AssetOpenRegistry& AssetOpeners() noexcept = 0;
+    // 대표 에셋 타입마다 종류(표시 이름·아이콘·범주·여는 함수)를 두는 등록부다
+    // (Docs/Design/RocksStrata/33-AssetKinds.ko.md STD146 — 정의는
+    // EditorFramework/Shell/AssetKindRegistry.h). 에셋 편집기 모듈이 자기 형식을 등록하고 Asset
+    // Browser 형식 칸·두 번 누르기가 쓴다. 셸 모듈이 살아 있는 동안 유효하다.
+    virtual AssetKindRegistry& AssetKinds() noexcept = 0;
 
     // 이름 붙은 메뉴 등록부다(Docs/Design/RocksStrata/25-MenuRegistry.ko.md — 정의는
     // EditorFramework/Menus/MenuRegistry.h). 기능 모듈이 Startup에서 소유자 토큰으로 셸 주 메뉴

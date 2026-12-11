@@ -1,4 +1,6 @@
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialShaderTraits.h>
 #include <MaterialSchema/Nodes/Decals/DecalBufferTextureProperties.generated.h>
 #include <MaterialSchema/Nodes/Decals/DecalBufferTextureProperties.h>
 #include <MaterialSchema/Nodes/Depth/SceneDepthProperties.generated.h>
@@ -88,6 +90,21 @@ Guid AddSceneTexture(GraphFixture& fixture, SceneTextureId id) noexcept {
     SceneTextureProperties properties;
     properties.sceneTextureId = id;
     return fixture.Add("Material.SceneTexture", fixture.env.Save(properties));
+}
+
+constexpr uint32 Bit(SceneTextureId id) noexcept {
+    return 1u << static_cast<uint32>(id);
+}
+
+// fixture를 번역해 셰이더 특성을 만든다. 번역이나 유도가 실패하면 false다.
+bool TraitsOf(GraphFixture& fixture, const MaterialTraitsDesc& desc,
+              MaterialShaderTraits& traits) noexcept {
+    MaterialTranslation out(fixture.env.allocator);
+    if (!Run(fixture, desc, out) || !out.succeeded) {
+        return false;
+    }
+
+    return MakeMaterialShaderTraits(out, desc, MaterialQualityLevel::None, traits).IsOk();
 }
 
 } // namespace
@@ -418,6 +435,73 @@ TEST(MaterialScene_BufferTextures) {
     REQUIRE(Run(post, Translucent(MaterialDomain::PostProcess), postOut));
     REQUIRE(postOut.succeeded);
     CHECK(FindExtern(postOut, "PathTracingBufferDefaultUv") != nullptr);
+}
+
+// 셰이더 특성의 scene 사용(8.3절 버전 6 — UE UsedSceneTextures·bUsesDBufferTextureLookup): 닿는
+// SceneTexture lookup id, DepthFade·SceneColor의 SceneDepth·SceneColor 비트, Size만·닿지 않는 간선·
+// 사용자 scene texture는 넣지 않음, DBuffer 조회 표지.
+TEST(MaterialScene_ShaderTraitsSceneUse) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    MaterialShaderTraits traits(env.allocator);
+
+    GraphFixture pair(env);
+    const Guid normal = AddSceneTexture(pair, SceneTextureId::WorldNormal);
+    const Guid custom = AddSceneTexture(pair, SceneTextureId::CustomDepth);
+    const Guid sum = pair.Add("Material.Add");
+    pair.Connect(normal, "Color", sum, "A");
+    pair.Connect(custom, "Color", sum, "B");
+    ToOutput(pair, sum, "Result", true);
+    REQUIRE(TraitsOf(pair, Translucent(), traits));
+    CHECK(traits.usedSceneTextures ==
+          (Bit(SceneTextureId::WorldNormal) | Bit(SceneTextureId::CustomDepth)));
+    CHECK(!traits.usesDBufferLookup);
+
+    GraphFixture fade(env);
+    fade.Connect(fade.Add("Material.DepthFade"), "Result", OutputNodeId, "Opacity");
+    REQUIRE(TraitsOf(fade, Translucent(), traits));
+    CHECK(traits.usedSceneTextures == Bit(SceneTextureId::SceneDepth));
+
+    SceneColorProperties colorProperties;
+    GraphFixture color(env);
+    color.Connect(color.Add("Material.SceneColor", env.Save(colorProperties)), "A", OutputNodeId,
+                  "Opacity");
+    REQUIRE(TraitsOf(color, Translucent(), traits));
+    CHECK(traits.usedSceneTextures == Bit(SceneTextureId::SceneColor));
+
+    GraphFixture sizeOnly(env);
+    ToOutput(sizeOnly, AddSceneTexture(sizeOnly, SceneTextureId::BaseColor), "Size", false);
+    REQUIRE(TraitsOf(sizeOnly, Traits(), traits));
+    CHECK(traits.usedSceneTextures == 0);
+
+    GraphFixture unreached(env);
+    unreached.Connect(AddSceneTexture(unreached, SceneTextureId::BaseColor), "Color",
+                      unreached.Add("Material.Multiply"), "A");
+    unreached.Connect(AddConstant(unreached, 0.5f), "Result", OutputNodeId, "AmbientOcclusion");
+    REQUIRE(TraitsOf(unreached, Traits(), traits));
+    CHECK(traits.usedSceneTextures == 0);
+
+    GraphFixture user(env);
+    UserSceneTextureProperties userProperties;
+    userProperties.userSceneTexture = env.Intern("Bloom");
+    ToOutput(user, user.Add("Material.UserSceneTexture", env.Save(userProperties)), "Color", true);
+    REQUIRE(TraitsOf(user, Translucent(MaterialDomain::PostProcess), traits));
+    CHECK(traits.usedSceneTextures == 0);
+
+    DecalBufferTextureProperties dbuffer;
+    GraphFixture decal(env);
+    ToOutput(decal, decal.Add("Material.DecalBufferTexture", env.Save(dbuffer)), "RGBA", false);
+    REQUIRE(TraitsOf(decal, Traits(), traits));
+    CHECK(traits.usesDBufferLookup);
+    CHECK(traits.usedSceneTextures == 0);
+
+    // 공급하지 않은 DBuffer 조회는 UE clear 해독 값 (0, 0, 0, 1)이다.
+    const MaterialContextValue* lookup = FindMaterialContextValue("DBufferTextureLookup");
+    REQUIRE(lookup != nullptr);
+    CHECK(lookup->defaultValue.values[0] == 0.0f);
+    CHECK(lookup->defaultValue.values[1] == 0.0f);
+    CHECK(lookup->defaultValue.values[2] == 0.0f);
+    CHECK(lookup->defaultValue.values[3] == 1.0f);
 }
 
 // 지연 진단: 결과에 닿지 않는 SceneTexture Color 간선은 불투명 Surface에서도 오류가 없다(UE는

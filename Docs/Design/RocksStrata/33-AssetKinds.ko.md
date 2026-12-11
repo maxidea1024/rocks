@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 설계(개정 1). 구현 전이다.
+상태: 개정 2(2026-12-12 — ST8d1 끝). ST8d2부터 남았다.
 
 ### 33.1 확인한 사실
 
@@ -97,7 +97,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
-| ST8d1 | `AssetKindRegistry`·`AssetCategory`·`ShellAssetKinds`, `AssetOpenRegistry` 제거, AssetBrowser 형식 칸·Filters 범주 메뉴 | EditorTests, AssetBrowser CheckSelf, Strata self-test |
+| ST8d1 | `AssetKindRegistry`·`AssetCategory`·`ShellAssetKinds`, `AssetOpenRegistry` 제거, AssetBrowser 형식 칸·Filters 범주 메뉴 — 끝 | EditorTests, AssetBrowser CheckSelf, Strata self-test |
 | ST8d2 | `ShellAssetEditing`, Inspector `AssetPropertiesWindow`·대체 여는 쪽 | EditorTests, self-test 캡처 |
 | ST8d3 | 형식별 문맥 메뉴 사슬, Copy Reference, Reference Viewer 명령 자리 | EditorTests, CheckSelf |
 | ST8d4 | `AssetIndex` 폴더, New Folder, Add 단추·메뉴, 새 에셋 임시 항목(New Level 이전) | AssetDatabase 시험, CheckSelf |
@@ -109,3 +109,14 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-12 | 설계: UE AssetDefinition·AssetContextMenu·AssetPicker·SPropertyMenuAssetPicker·Reference Viewer 확인 사실, STD146–STD156, 구조·세부·시험·한계, 단계 ST8d1–ST8d6 |
+| 2 | 2026-12-12 | ST8d1 구현 기록(33.9절). 만드는 함수·대체 여는 쪽·메뉴 이름은 쓰는 단계(ST8d2·ST8d3·ST8d4)에서 더한다 |
+
+### 33.9 구현 기록
+
+- **ST8d1**(2026-12-12):
+  - EditorFramework 공개 `Shell/`: `AssetCategory`(bit enum, `AssetCategoryAt`·`AssetCategoryText` — 현지화 키 `AssetCategory.<이름>`), `AssetKindDesc`(`AssetOpener` 포함), `AssetKindToken`, `AssetKindRegistry`(`Register`·`Find`(부모 사슬 — 상한 64단계)·`FindExact`·`CanOpen`·`Open`·`Count`·`At`·`Revision`·`SetTypes`). `AssetCreator`·`SetFallbackOpener`·`MenuName`은 아직 없다(33.3절 — 쓰는 단계에서 더한다).
+  - `AssetOpenRegistry`·`AssetOpenToken`을 지웠다. `EditorShell::AssetKinds()`, `PanelContext::kinds`·`PanelServices::kinds`로 바꿨다(다른 세션에 알림).
+  - 셸: `ShellLevels::RegisterKind`(LevelAsset — "Level", Basic, 열기), `ShellAssetKinds`(기본 표 29줄, 표시 이름 키 `AssetKind.<도구 이름>`). `RunWindows`가 타입 세션을 연 뒤 `SetTypes`와 표 등록을 한다. 셸 타입 세션(`AssetTypeModules`)에 모듈이 없는 형식(지금 InputAction·InputContext·WidgetAsset)은 빠지고 Info 한 줄로 남는다(그 에셋은 색인에서도 Unknown이다 — 타입 세션에 모듈을 더하는 것은 에셋 시스템 쪽 일이다).
+  - AssetBrowser: 아이콘 표(`AssetTypeIcons.cpp`)를 지우고 `AssetBrowserIcons.h`(폴더·일반 아이콘)만 남겼다. `AssetBrowserType`은 도구 이름(필터 키), 표시 이름 Text, 푼 label(정렬·열 폭), 아이콘·색·범주·`hasKind`를 쥔다. 모델 `Rebuild(session, types, kinds)`가 종류 등록부 Revision이 바뀌면 칸을 다시 맞추고 모든 종류의 칸을 만든다. label은 보기가 건 `AssetBrowserLabelResolver`(`ResolveDisplayText`)로 풀고 언어가 바뀌면 `ResolveTypeLabels`가 다시 푼다. Type 정렬은 label 순이다.
+  - Filters 메뉴는 범주 하위 메뉴(보이는 형식이 있는 범주만, 표시 이름 순)와 맨 끝 Unknown 항목이다.
+  - 시험: `AssetKindRegistry_*` 4(부모 사슬은 Texture 모듈 타입 — Texture ← Texture2D·TextureCube), `ShellAssetKinds_*` 2, `AssetBrowserModel_TypesAndEngine`에 종류 경우. AssetBrowser self-check `CheckKinds`: 모든 종류의 칸, 종류 있는 에셋 폴더 목록 캡처(`AssetBrowserKinds.ppm` — 형식 칸 "Material"), Filters 메뉴 캡처(`AssetBrowserFilters.ppm` — 범주 일곱). 캡처를 직접 확인했다.
