@@ -1,6 +1,6 @@
 # Prefab 23. PF7e Unpack
 
-[README](README.ko.md)의 16.32절이다. 개정 125에서 PF7e 상세(구현 전 확인)를 적었고, 개정 126에서 리뷰(필수 1·권장 8·사소 7)를 반영하고 PF7e1을 구현했으며, 구현 리뷰(필수 1·권장 4·사소 4)도 반영했다(16.32.8절). 16.4절 P7-D9와 16.31절(PF7e0 — `ObjectRegistry::SetOrigin`)을 잇는다.
+[README](README.ko.md)의 16.32절이다. 개정 125에서 PF7e 상세(구현 전 확인)를 적었고, 개정 126에서 리뷰(필수 1·권장 8·사소 7)를 반영하고 PF7e1을 구현했으며, 구현 리뷰(필수 1·권장 4·사소 4)도 반영했다(16.32.8절). 개정 127에서 PF7e2 상세를 적고 교차검증을 반영했다(16.32.6절). 16.4절 P7-D9와 16.31절(PF7e0 — `ObjectRegistry::SetOrigin`)을 잇는다.
 
 ### 16.32 PF7e — 인스턴스 풀기(Unpack)
 
@@ -29,7 +29,7 @@ Unity(`PrefabUtility.UnpackPrefabInstance(root, PrefabUnpackMode, InteractionMod
   - 이것이 **PF7e3(한 층 풀기 — Unity `OutermostRoot`, UE `Levels = 1`)**이다. 배치 기록 `entityBase`, spawn·수집·저장·복제(PF5g)의 파생 기준 처리가 필요하므로 PF7e2 뒤에 상세를 적고 구현한다. 그때 기본 동작을 한 층 풀기로 할지도 정한다(UE·Unity 기본은 한 층).
 - **U2 — 대상과 단계**:
   - PF7e1은 편집 World의 레벨 배치 추적 인스턴스다.
-  - PF7e2는 prefab 편집 세션의 중첩 인스턴스(`Nested()` 원소)다. 풀린 노드가 prefab 본문 노드가 되어 NodeGuid와 다른 인스턴스 override 주소가 함께 바뀐다(16.32.6절). 상세는 PF7e1 뒤에 적는다.
+  - PF7e2는 prefab 편집 세션의 중첩 인스턴스(`Nested()` 원소)다. 풀린 노드가 prefab 본문 노드가 되어 NodeGuid와 다른 인스턴스 override 주소가 함께 바뀐다(16.32.6절 — 주소 별칭 표로 잇는다).
   - 세션 `Variant()`(variant 편집의 기준 인스턴스)는 풀지 않는다(InvalidArgument). 그것을 풀면 variant가 기준 없는 prefab이 된다. 그것은 별도 기능이다.
   - 추적하지 않은 spawn(무효 id)·게임·Tryout World는 Unsupported다(편집기 기능 — UE·Unity도 편집기 전용). 낡은 id는 StaleHandle이다.
 - **U3 — 정체성 유지**: 객체 handle·이름·Outer·Actor `entityGuid`(레벨 지역 파생 값 `Derive(I, AddressEntity(path, X))`)·World Entity 색인을 그대로 둔다.
@@ -234,24 +234,156 @@ Result<void> RestorePrefabUnpack(PrefabPlacementSync& sync,
                                  AssetDiagnostic* failure = nullptr) noexcept;
 ```
 
-#### 16.32.6 PF7e2 — 세션 중첩 풀기(줄기)
+#### 16.32.6 PF7e2 — 세션 중첩 풀기
 
-prefab P 편집 세션의 중첩 인스턴스 N(`Nested()` 원소)을 풀면 N의 노드가 P의 본문 노드가 된다.
+prefab P 편집 세션의 중첩 인스턴스 N(`Nested()` 원소)을 풀면 N의 노드가 P의 본문 노드가 된다. 개정 127에서 상세를 적고 교차검증(필수 3·권장 5·사소 4)을 반영했다. 두 단계로 나눈다.
 
-- **전제**: 세션은 중첩 N을 instanceGuid N으로 추적 spawn한다. 그래서 풀린 Actor의 `entityGuid`가 `Derive(N, X)` = `AddressEntity([N], X)`다.
-- **NodeGuid**: 풀린 노드 (path, X)의 본문 NodeGuid는 `AddressEntity(path, X)`(= `DerivePrefabAddressEntity`)다.
-  - 세션 본문 Actor의 NodeGuid는 `entityGuid`이고, 풀린 Actor의 `entityGuid`가 이미 이 값이다.
-  - P의 다른 인스턴스 I에서 그 노드 Entity는 `Derive(I, AddressEntity(path, X))`로 풀기 전과 같다. 레벨의 `SoftEntityId`가 그대로 맞는다.
-  - Actor가 아닌 노드도 같은 규칙으로 세션 대응표에 넣는다.
-  - 새 본문 NodeGuid가 기존 본문 NodeGuid와 겹치면 오류다(해시라 드물지만 불변식).
-- **선언 subobject NodeGuid**: 본문 규칙은 `PrefabSubobjectNodeGuid(AddressEntity(path, X), id)`이고 주소 규칙은 `AddressEntity(path, PrefabSubobjectNodeGuid(X, id))`다. 두 값이 다르므로 PF7e2 상세에서 하나를 고른다. 본문 규칙을 고르면 다른 인스턴스 override의 subobject 주소를 옮길 때 대응이 따로 필요하다.
-- **다른 인스턴스의 override 주소**: P를 둔 다른 인스턴스의 (path, X) 항목은 원형에 그 경로가 없어 고아가 된다.
-  - 해석 자리는 **저장이 남기는 주소 대응 표**(P 에셋에 (N → 본문) 기록)로 한다. spawn 적용의 대체 찾기는 경로가 없을 때 조용히 다른 노드로 가는 대체라 두지 않는다(조용한 대체 금지).
-  - 규칙은 "경로 접미 [… , N] + X → [ … ] + Derive(N, X)"다. 파생이 합성형이라 어느 깊이에서도 Entity가 같다.
-  - 그래서 P를 중첩한 다른 prefab Q의 [Pi, N, X] 주소와 P variant의 기준 사슬 주소에도 같은 표를 적용한다.
-  - 추가 노드·명시 표지 열쇠도 함께 정한다.
-- **세션 표**: `Nested()`에서 빼고 세션 본문 Actor 목록과 대응표에 더한다. undo는 세션 자리를 되돌린다.
-- 상세(대응 표 형식, 선언 subobject 규칙, 시험)는 PF7e1 구현 뒤 16.32 다음 절에 적는다.
+- **PF7e2a**: 주소 별칭 표(asset `aliases`), 원형의 별칭 해석, 편집 파이프라인 정규화.
+- **PF7e2b**: 세션 풀기·되돌리기와 저장이 별칭을 쓰기.
+
+**대조**: Unity는 prefab 에셋 안의 중첩 인스턴스를 풀어도 객체의 fileID가 그대로다. 중첩 객체의 P 지역 fileID가 이미 (인스턴스 fileID, 원본 fileID)의 합성값이라, 바깥 인스턴스의 override가 풀린 뒤에도 같은 객체를 가리킨다. Rocks 원형의 노드 색인 열쇠도 주소 Entity(`DerivePrefabAddressEntity(path, X)` — 합성형)라 같은 성질이 있다. 다만 색인은 찾은 노드의 경로가 요청 경로와 같은지 확인하므로, 별칭 표로 그 확인을 대신한다. UE는 Level Instance 깨기가 복사라 해당 기능이 없다.
+
+##### NodeGuid 규칙(U13)
+
+- **전제**: 세션은 중첩 N을 배치의 instanceGuid N으로 추적 spawn한다(`SpawnPrefabPlacement`). 풀린 노드의 인스턴스 안 주소가 ([N] ++ p, X)이면, 그 Actor의 `entityGuid`는 `Derive(N, AddressEntity(p, X))` = `AddressEntity([N] ++ p, X)`다. 연 Level에 레벨 인스턴스 Guid가 있어도 저장 값 `entityGuid`는 지역 값이라 같다.
+- "N 원형"은 N 추적 항목의 `record.archetype`이다. N이 층 원형(추가 중첩이 있는 집합)으로 spawn됐으면 층 원형이고, 그래서 [N, G, …] 노드도 포함한다.
+- 풀린 노드의 새 본문 NodeGuid는 다음과 같다.
+  - Actor: `entityGuid`(세션 본문 Actor 규칙 — 값이 이미 `AddressEntity([N] ++ p, X)`다).
+  - 선언 subobject가 아닌 나머지 노드(Component·Inner Object): `AddressEntity([N] ++ p, X)`. 세션 대응표에 넣는다.
+  - 선언 subobject: 본문 규칙 `PrefabSubobjectNodeGuid(소유 노드의 새 NodeGuid, id)`. 본문 검증(`ValidatePrefabNodeInfo`)이 이 규칙을 강제하므로 다른 값을 쓸 수 없다. 옛 주소 ([N] ++ p, `PrefabSubobjectNodeGuid(X, id)`)의 Entity와 다르다. 그래서 별칭이 필요하다.
+  - N 집합의 추가 노드 G(원형 안 주소 ([N], G)): 같은 규칙에 p = []를 쓴다(Actor는 `entityGuid` = `Derive(N, G)`). 추가 Object의 선언 subobject는 원형 안 주소가 ([N], `PrefabSubobjectNodeGuid(G, id)`)(15.29.11절)이고 새 NodeGuid는 `PrefabSubobjectNodeGuid(G의 새 NodeGuid, id)`다. NestedInstance 추가 노드는 객체가 없어 대상이 아니다(그 안 노드는 층 원형 노드로 위 규칙을 따른다).
+- 결과: P의 다른 인스턴스 I에서 Actor Entity `Derive(I, 새 NodeGuid)`가 풀기 전 `Derive(I, AddressEntity([N] ++ p, X))`와 같다. 레벨의 `SoftEntityId`가 그대로 맞는다.
+- 선언 subobject가 아닌 노드는 옛 주소와 새 주소의 주소 Entity 열쇠가 같다. 어긋나는 것은 선언 subobject뿐이다. 주소 Entity를 열쇠로 쓰는 표(명시 표지·교차 행 대상 표·병합 `slots`)가 이 차이를 다뤄야 한다(U14).
+- 새 본문 NodeGuid가 기존 본문 NodeGuid와 겹치면 풀기가 InvalidArgument(Error 로그 — 해시라 드물지만 불변식)다.
+
+##### 주소 별칭 표(U14 — PF7e2a)
+
+P를 둔 다른 곳(레벨 배치 override·행, 다른 prefab Q의 중첩 override·교차 행, P variant의 overrides)의 옛 주소 ([N] ++ p, X)는 원형에 그 경로가 없어 고아가 된다. 이 주소를 새 본문 노드로 잇는 것이 별칭이다.
+
+- **형식**: `PrefabAsset::aliases`(ReadOnly, 실행 데이터 — 쿠킹한 레벨의 옛 주소도 해석해야 한다).
+
+  ```cpp
+  ROCKS_STRUCT()
+  struct PrefabNodeAlias {
+      PrefabNodeAddress from;  // 옛 주소(경로가 비지 않는다 — 풀린 중첩 NodeGuid로 시작)
+      Guid to;                 // 이 prefab 본문 노드의 NodeGuid(빈 경로)
+  };
+  ```
+
+  - 정렬은 (from 경로 사전 순, from 노드)이고 같은 from은 하나다.
+  - variant(base 있음)와 본문 없는 prefab은 별칭이 없다(별칭은 본문 노드를 가리킨다).
+  - 별칭은 구성 칸이 아니다(`HasPrefabComposition`이 보지 않는다). 풀기 뒤 P에 중첩·교차 행·override가 모두 없으면 본문만 있는 해석 길(`ResolvePrefabArchetype`)을 탄다. 그래서 그 길도 별칭을 싣는다. `PrefabArchetypeInput::aliases`를 두고, `CopyPrefabArchetypeInput`이 복사하며, `ResolvePrefabArchetype`이 검증하고 `FinishPrefabArchetype`(부품 `PrefabArchetypeParts::aliases`)이 색인을 짓는다. 펼치기는 본문 층 입력에 별칭을 넘긴다.
+- **해석**: `PrefabArchetype::FindNode(path, node)`는 정상 색인을 먼저 본다.
+  - 없고 경로가 비지 않았으면 별칭 색인(열쇠 `DerivePrefabAddressEntity(path, node)`)을 본다. 찾은 별칭의 from 경로·노드가 요청과 같은지 확인한다(다른 주소의 우연한 같은 열쇠로 답하지 않는다). 같으면 그 대상 노드 번호다.
+  - 빈 경로 요청은 별칭을 보지 않는다. 그래서 추가 노드 NodeGuid 모호성 검사(`FindNode(guid)`)와 본문 노드 찾기는 바뀌지 않는다.
+  - 별칭은 정상 노드보다 뒤다. 별칭 from과 같은 주소의 노드가 원형에 다시 생기면 그 노드가 답이다.
+  - 원형은 펼친 별칭 표를 `Aliases()`(from 주소, 대상 노드 번호)로 보인다. 펼치기·명시 표지·정규화가 쓴다.
+- **펼친 원형**: 별칭은 층마다 접두를 붙여 올린다.
+  - 본문 층은 그 asset의 `aliases`(대상 = (빈 경로, to))다.
+  - 접두 S인 층(중첩 배치·추가 중첩·variant 기준·층 원형)은 층 원형의 펼친 별칭 (from, 대상 주소)를 (S ++ from, S ++ 대상 주소)로 올린다.
+  - 올린 from이 경로 한도(`MaxPrefabNestingDepth`)를 넘으면 버린다. 풀기 전에는 그 깊이의 주소를 만들 수 없었으므로(입력 경로 한도) 그 별칭을 쓰는 저장 주소는 없다. P가 풀려 얕아진 뒤 더 깊이 중첩한 Q를 해석 불가로 만들지 않는다.
+  - 대상은 원형을 다 지은 뒤 정상 색인으로 번호를 찾는다. 층 집합이 대상 노드를 지웠으면 그 별칭은 없는 것으로 둔다(지운 노드를 가리키는 옛 주소는 고아 — 지운 원형 노드 주소와 같은 결과다).
+  - 본문만 있는 원형의 별칭 대상이 본문에 없으면 CorruptData(`PrefabNodeTableMismatch`)다. 저장이 대상 있는 별칭만 쓰기 때문이다.
+- **검증**(본문 해석 — 패키지에서 읽은 값): from 경로가 비지 않고 `MaxPrefabNestingDepth` 이하이며 원소 0 없음, from·to 노드 0 아님, 정렬·중복 없음, variant·본문 없는 prefab에 별칭 없음. 위반은 CorruptData·CorruptPackage다. 한도 `MaxPrefabNodeAliases`(65536 — 한 prefab의 별칭 수)다.
+- **내용 해시**: `ComputePrefabContentRevision`은 별칭이 있을 때만 별칭 칸(표지 + 항목)을 더한다. 별칭 없는 prefab의 해시는 그대로다(기존 쿠킹 결과를 다시 만들지 않는다). 해석 원형 열쇠는 내용 해시에서 오므로 따라 바뀌고, P를 쓰는 Q의 해석 열쇠도 바뀐다(다시 해석·쿠킹). `IsEmptyPrefabAsset`은 영향이 없다(본문 없는 prefab의 별칭은 검증이 거부한다).
+- **쿠킹**: 쿠킹 평탄화(PF8)는 asset 별칭이 아니라 층 접두를 올린 펼친 별칭 표 전체를 써야 한다. 쿠킹한 레벨의 옛 주소가 평탄화한 원형에서도 해석되어야 하기 때문이다.
+- **쓰는 곳**: 저장물의 주소는 다시 쓰지 않는다. 길은 두 갈래다.
+  - spawn 적용(값·key·지우기·추가 노드 parent)과 행 찾기(`FindPrefabNode`)는 `FindNode`의 별칭 해석을 그대로 쓴다.
+  - 편집 파이프라인은 입구에서 정규화한 사본을 쓴다(아래 `CanonicalizePrefabOverrideSet`). 주소 동등·주소 Entity 열쇠·경로 머리로 판정하는 곳이 있기 때문이다.
+    - 병합(`MergePrefabOverrideSets` — apply 주소를 base 칸에 잇는 `slots` 열쇠가 주소 Entity라, 선언 subobject의 옛 주소와 정규 주소가 이어지지 않는다).
+    - Apply plan(`PrefabApplyPlan` — 층을 `instancePath[0]`로 정해 옛 주소가 없는 층 N으로 분류된다).
+    - carry(`PrefabOverrideCarry`).
+  - 다음 수집(레벨 sync·prefab 저장)이 원형의 정규 주소로 다시 쓴다.
+  - Apply 대상 사슬(`StepFrom` — 없는 [N] 행에서 멈춰 P에 닿는다)과 기대 Entity 비교(Actor만)는 그대로 맞다.
+- **정규화**: `CanonicalizePrefabOverrideSet(const PrefabArchetype&, const PrefabOverrideSet& in, PrefabOverrideSet& out)`.
+  - 원형 노드 주소마다 `FindNode`(별칭 포함)로 찾아 그 노드의 정규 주소(`Paths()[NodePaths()[i]]`, `NodeInfo()[i].node`)로 바꾼다. 찾지 못한 주소(고아)는 그대로 둔다.
+  - 두 주소가 한 노드로 풀리면 InvalidArgument(`PrefabAliasCollision`, Error 로그)다.
+  - 추가 노드·값·key·지우기 항목은 주소 번호로 가리키므로 그대로이고, 주소 표만 바뀐다. 정렬 규칙(값·key는 주소 번호 순)은 번호가 그대로라 지켜진다.
+  - 원형에 별칭이 없으면 그대로 복사한다.
+  - 병합(O·S 입력), Apply plan 입력, carry 입력이 쓴다.
+- **두 주소 → 한 노드(spawn)**: spawn 적용이 한 집합의 두 원형 노드 주소가 같은 노드로 풀린 것을 보면 Error 로그를 남긴다. 뒤 주소의 항목은 적용하지 않고 검토 진단 `PrefabAliasCollision`으로 `unapplied`에 둔다(조용히 나중 값이 이기게 두지 않는다).
+- **교차 행 대상**: 펼치기의 교차 행 쓰기(`WriteCrossReferences`)는 주소 Entity 표로 대상을 찾는다. 찾지 못하면 펼친 별칭 표로 한 번 더 찾는다(from 확인 — `FindNode`와 같은 규칙). Q의 행이 [Pi, N, …]의 선언 subobject를 가리켜도 이어진다.
+- **명시 표지**: `PrefabExplicitOverrides`는 노드 열쇠로 주소 Entity만 쥔다(경로가 없다). 선언 subobject가 아닌 노드는 열쇠가 그대로라 고칠 것이 없다. `PrefabExplicitOverrides::ApplyAliases(const PrefabArchetype&)`가 원형의 펼친 별칭을 돌며 표지 열쇠를 `AddressEntity(from)` → `AddressEntity(대상 정규 주소)`로 옮긴다. 두 열쇠가 같으면 건너뛴다. 대상 열쇠에 이미 표지가 있으면 합친다. 편집기는 전파 뒤 바뀐 인스턴스마다 부른다.
+- **저장**: `PrefabSaveInput::aliases`(세션이 준다)를 정렬한 사본으로 쓴다.
+  - 대상이 이번 본문에 없는 별칭은 버린다. 풀린 노드를 뒤에 지운 경우로, 지운 노드의 옛 주소는 고아가 맞다.
+  - 같은 from에 다른 대상이 있으면 InvalidArgument(Error 로그 — 계약 위반, 세션 풀기가 미리 거부하므로 생기지 않는다)다.
+  - variant 저장·본문 없는 저장은 별칭이 비어야 한다(아니면 InvalidArgument).
+
+##### 세션 풀기(U15 — PF7e2b)
+
+```cpp
+// prefab 편집 세션의 중첩 인스턴스 nested를 푼다(16.32.6절).
+Result<void> UnpackPrefabSessionNested(PrefabLevelPlacements& placements,
+                                       PrefabEditSession& session, PrefabInstanceId nested,
+                                       PrefabSessionUnpackResult& out,
+                                       AssetDiagnostic* failure = nullptr) noexcept;
+
+// state(풀기의 before)로 되돌린다(같은 handle — 세션 자리·대응표·별칭도 되돌린다).
+Result<void> RestorePrefabSessionUnpack(PrefabLevelPlacements& placements,
+                                        PrefabEditSession& session,
+                                        PrefabSessionUnpackState& state,
+                                        PrefabSessionUnpackRestoreResult& out,
+                                        AssetDiagnostic* failure = nullptr) noexcept;
+```
+
+- **대상**: `session.Nested()`의 원소만이다. 아니면 InvalidArgument다. `Variant()` 세션은 `Nested()`가 비므로 늘 InvalidArgument다(U2). 편집 World·편집기 구성이 아니면 Unsupported다.
+- **본체**: PF7e1과 같은 핵심을 쓴다(검사·Settle → 모으기 → 떼기 → 출처 → 굽기 마지막). 핵심을 내부 함수로 모아 레벨 풀기와 함께 쓴다.
+  - 세션 중첩 root의 앵커는 중첩 transform이고, 더 깊은 중첩은 경로 frame이다. 구우면 본문 relative가 된다.
+- **모으기에 더하는 것**(바꾸기 전 — 실패하면 아무것도 바뀌지 않는다):
+  - 새 NodeGuid 계산과 대응표·별칭 용량 확보.
+  - 새 NodeGuid 충돌 검사: 세션 본문 Actor `entityGuid`·대응표 값·이번 새 NodeGuid끼리.
+  - 별칭 충돌 검사: 이번 별칭 from이 세션 `aliases_`에 이미 다른 대상으로 있으면 InvalidArgument(Error 로그). 같은 대상이면 더하지 않는다.
+- **세션 갱신**(떼기 뒤·굽기 전 — 실패 없는 단계):
+  - `nested_`에서 N을 뺀다(자리 번호는 undo 상태에 둔다).
+  - N의 산 Actor를 `actors_` 끝에 붙인다(추적 항목 `actors` 순).
+  - 선언 subobject가 아닌 Actor 아닌 노드의 새 NodeGuid를 대응표 `nodes_`에 넣는다.
+  - 별칭 `aliases_` 끝에 덧붙인다(세션 별칭은 덧붙이기만 한다 — 정렬은 저장 사본에서 한다. 그래서 undo가 "더하기 전 수로 줄이기"다).
+    - N 원형(`record.archetype`) 노드마다 (([N] ++ p, X) → 새 NodeGuid).
+    - N 집합 추가 Object 노드와 그 선언 subobject마다 (([N], G 또는 `PrefabSubobjectNodeGuid(G, id)`) → 새 NodeGuid).
+    - N 원형의 펼친 별칭마다 (([N] ++ from), 대상 노드의 새 NodeGuid). N이 전에 푼 중첩의 옛 주소도 P 수준으로 잇는다(합성). 경로 한도를 넘는 것은 버린다(위와 같은 근거).
+    - 지운 원형 노드(N 집합 `removed`)는 노드가 없어 별칭도 없다.
+- **세션 별칭의 시작**: 열기가 저장물 `aliases`를 세션에 복사한다. 그래서 다시 저장해도 지난 풀기의 별칭이 남는다. `SaveInput`이 `aliases`로 준다.
+- **버리는 것**: N 집합의 적용하지 못한 항목(`unapplied`) — 결과에 수와 Warning(U7과 같다).
+- **undo 상태**(`PrefabSessionUnpackState`): PF7e1 `PrefabUnpackState`에 다음을 더한다.
+  - `nested_` 자리 번호
+  - 붙인 Actor 수
+  - 대응표에 넣은 handle
+  - 별칭을 더하기 전 수
+- **되돌리기**: 핵심 되돌리기(확인 → `AttachInstance` → 출처 → 앵커)로 새 id를 얻는다. 그 뒤 세션을 고친다.
+  - 확인 단계에 더한다: `actors_` 끝이 붙인 Actor들이고, `aliases_` 수가 더한 뒤 수와 같다(아니면 상태 어긋남 InvalidArgument).
+  - `nested_`의 같은 자리에 새 id를 넣는다.
+  - `actors_` 끝의 붙인 Actor를 뺀다.
+  - 대응표에서 넣은 handle을 뺀다.
+  - 별칭을 더하기 전 수로 줄인다.
+  - 풀어 둔 동안 중첩 원형이 저장됐으면 전파가 이 인스턴스를 건너뛰었다(PF7e1 U9와 같다). 그래서 세션을 고친 뒤 세션 인스턴스 전파 `RebasePrefabEditInstance(session, placements, 새 id, capture{guids = session.Guids()})`를 잇는다(키가 같으면 바꾸지 않는다). 결과는 `out.rebase`이고 실패는 Warning이다(되돌리기는 끝났다). 다시 spawn하면 세션 자리가 새 id가 된다.
+- **한계(주의)**: 풀고 P를 저장한 사이에 레벨이 다시 수집되면 그 주소는 정규 주소 ([], Y)가 된다. 그 뒤 undo로 N을 되살려 P를 다시 저장하면 그 레벨 주소는 고아다(역별칭이 없다). 편집기 undo가 에셋 저장을 넘지 않는 한 생기지 않는다.
+- **세션 저장**: 풀린 Actor는 `actors_`에 있어 본문 root로 저장된다.
+  - P의 교차 행 가운데 N 대상인 것은 열 때 이미 본문 참조로 적용됐다. 풀린 뒤 저장에서는 본문 안 참조가 되어 행이 자연히 빠진다.
+  - 다른 중첩 M의 override는 M 원형 상대 주소라 형제 N을 가리킬 수 없다(행은 P 본문 referrer만 — 구성 검증). 그래서 이 경우는 없다.
+  - `nested`는 N 없이 저장된다.
+  - `aliases`가 써진다.
+
+##### 시험(PF7e2)
+
+- PF7e2a(Prefab):
+  - 별칭 해석: 옛 주소가 별칭으로 본문 노드를 찾는다. 빈 경로·다른 노드는 찾지 않는다. 같은 주소의 정상 노드가 먼저다.
+  - 검증: 정렬·중복·빈 경로·0·variant 별칭·대상 없음이 CorruptData다.
+  - 펼친 원형: Q가 P를 중첩하면 [Pi] ++ 별칭이 해석된다. 층 집합이 대상을 지우면 별칭이 없다. 경로 한도를 넘는 올린 별칭은 버린다.
+  - 본문만 있는 해석 길도 별칭을 싣는다.
+  - 내용 해시: 별칭 없는 prefab은 해시가 같고, 별칭을 더하면 바뀐다.
+  - spawn: 옛 주소 값·key·지우기·추가 노드 parent가 적용된다. 두 주소가 한 노드면 뒤 주소 항목이 `PrefabAliasCollision`으로 `unapplied`다.
+  - `CanonicalizePrefabOverrideSet`: 옛 주소가 정규 주소가 되고 고아는 그대로이며 충돌은 InvalidArgument다.
+  - 교차 행: 선언 subobject 옛 대상이 이어진다.
+- PF7e2b(PrefabEditor):
+  - 세션 풀기: 같은 handle·Entity이고 출처 Default·앵커가 구워진다. 세션 `Nested()`에서 빠지고 `Actors()`에 붙고 대응표·별칭이 찬다.
+  - 저장·다시 열기: N이 본문이 되고 별칭이 저장된다. Actor·Component·선언 subobject·추가 노드(와 그 선언 subobject) NodeGuid가 U13 규칙이다.
+  - 다른 인스턴스: P를 둔 레벨 배치의 override(값·지우기·추가 노드 parent·key)와 행이 옛 주소로 그대로 적용된다. Q가 P를 중첩한 override [Pi, N, …]도 같다. 선언 subobject 값 override도 별칭으로 맞는다. Entity가 같다.
+  - 층 원형 N: 추가 중첩 [N, G, …] 노드도 별칭으로 이어진다.
+  - 합성: N이 전에 푼 중첩의 옛 주소가 P 수준에서도 해석된다.
+  - 병합·Apply: 옛 주소 집합을 가진 인스턴스의 Apply가 정규화로 같은 노드를 한 항목으로 다룬다.
+  - 명시 표지 `ApplyAliases`: 선언 subobject 표지가 옮겨진다.
+  - 되돌리기: 세션 자리·대응표·별칭이 되돌아오고 다시 저장한 byte가 풀기 전과 같다.
+  - 거부: 세션 원소 아님·variant 세션·편집 World 아님·별칭 충돌.
 
 #### 16.32.7 시험(PF7e1)
 
