@@ -186,10 +186,26 @@ internal static class ModularExtensionTests
             "duplicate target plugins");
         Rejects(extension with { TargetName = null }, "needs NativeBuildRequest.TargetName", "an extension without a host target name");
         Rejects(extension with { Targets = [] }, "needs NativeBuildRequest.Targets", "an extension without targets");
+        // 대상에서 닿지 않는 실행 모듈(게임 Editor 타깃 요청 안의 Game 타깃 실행 모듈)은 받고, 대상에서 닿는 실행 모듈은 거부한다.
+        NativeModuleInput tool = new()
+        {
+            Name = "Tool",
+            Kind = NativeModuleKind.Executable,
+            ExecutableName = "ToolHost",
+            Sources = [extensionSource],
+            PublicDependencies = [ExtensionModule, "Launch"]
+        };
+        InputValidation.Validate(extension with { Modules = [.. modules, tool] });
+        Rejects(extension with { Modules = [.. modules, tool], Targets = [.. extension.Targets, tool.Name] }, "has no executable",
+            "an executable in an extension build");
+        Rejects(extension with { Modules = [.. modules, tool with { ExecutableName = "bin/ToolHost" }] }, "must be a plain file name",
+            "an executable name with a directory");
+        Rejects(extension with { Modules = [.. modules, tool with { ExecutableName = ".." }] }, "must be a plain file name",
+            "a dot-dot executable name");
         Rejects(extension with
         {
-            Modules = [.. modules, new() { Name = "Tool", Kind = NativeModuleKind.Executable, Sources = [extensionSource], PublicDependencies = ["Lib"] }]
-        }, "has no executable", "an executable in an extension build");
+            Modules = [.. modules.Select(module => module.Name == ExtensionModule ? module with { ExecutableName = "Ext" } : module)]
+        }, "must be a plain file name", "an executable name on a library module");
         Rejects(extension with
         {
             Modules = [.. modules.Select(module => module.Name == ExtensionModule ? module with { Plugin = new("Plug", "Plug") } : module)]
@@ -206,7 +222,8 @@ internal static class ModularExtensionTests
         {
             Modules = [.. modules.Select(module => module.Name == "Lib" ? module with { PrebuiltShared = false } : module)]
         }, "prebuilt static", "a prebuilt static module in a Modular build");
-        pass("modular extension: a malformed base, a missing host name or targets, executables, plugin modules and misused PrebuiltShared are rejected");
+        pass("modular extension: a malformed base, a missing host name or targets, reached executables, plugin modules, misused PrebuiltShared " +
+            "and malformed executable names are rejected; an executable the targets do not reach is accepted");
     }
 
     private static void Rejects(NativeBuildRequest request, string expected, string name)

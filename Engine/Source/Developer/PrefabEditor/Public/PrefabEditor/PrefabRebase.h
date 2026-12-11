@@ -13,7 +13,10 @@
 // (Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.7·16.18절 PF7a2 — UE 5.8 Level Instance 커밋 뒤
 // UpdateLevelInstanceFromWorldAsset이 모든 World의 같은 world asset 인스턴스를 강제로 다시 로드하는
 // 자리). 지금 기록(Capture — 고아·검토 항목 포함)은 그대로 두고 원형만 갈아탄다: 새 원형 + 같은
-// override = 전파 결과(3.7절). 해석 키(기준 키와 층마다 키)가 같으면 아무것도 하지 않는다.
+// override = 전파 결과(3.7절). 해석 키(기준 키와 층마다 키)가 같으면 아무것도 하지 않는다. 옛·새
+// 원형이 같은 노드 모양이고 인스턴스 상태가 기록에 다 담겼으면 바뀐 단위만 제자리로
+// 쓴다(16-Pf7bInPlace 16.24절 PF7b — 객체 handle 그대로, UE 5.8
+// FPropertyNode::PropagatePropertyChange와 같은 규칙).
 //
 // 사용 예(편집기 — prefab 저장 명령 뒤 레벨 배치 인스턴스 하나):
 //   PrefabRebaseResult result(allocator);
@@ -30,11 +33,14 @@ namespace rocks {
 
 // 전파 계수다(시험·진단 — 부를 때 더한다).
 struct PrefabRebaseStats {
-    // 본문 행 훑기 수다(Level마다 한 번 — 16.7절).
+    // 본문 행 훑기 수다(다시 spawn 대상이 있는 Level마다 한 번 — 16.7절, 제자리 갱신은 훑지
+    // 않는다).
     uint32 bodyWalks = 0;
-    // 다시 spawn에 성공한 인스턴스 수다(전파는 새 원형, RespawnPrefabPlacementInstance는 state로 —
-    // 되돌리기도 센다).
+    // 새 원형으로 갱신한 인스턴스 수다(제자리 갱신과 다시 spawn을 함께 센다 — 전파는 새 원형,
+    // RespawnPrefabPlacementInstance는 state로, 되돌리기도 센다).
     uint32 rebased = 0;
+    // 그 가운데 제자리로 갱신한 수다(16.24절 PF7b — id·handle 그대로).
+    uint32 inPlace = 0;
     // 오류로 끝난 인스턴스 수다(되돌림·잃음·해석 실패 포함).
     uint32 failed = 0;
 };
@@ -43,8 +49,13 @@ struct PrefabRebaseStats {
 struct PrefabRebaseOptions {
     // 인스턴스마다 결과 상태의 진단을 PrefabRebaseResult::issues에 담는다(거짓이면 Warning 로그).
     bool issues = false;
-    // 다시 spawn한 인스턴스의 바꾸기 전 상태를 PrefabRebaseResult::before에 담는다(undo 입력).
+    // 갱신한 인스턴스의 바꾸기 전 상태를 PrefabRebaseResult::before에 담는다(undo 입력 — 제자리
+    // 갱신도 되돌리기는 다시 spawn이다).
     bool before = false;
+    // 참이면 제자리 갱신 판정 없이 다시 spawn한다(편집기 "인스턴스 다시 불러오기" — UE 5.8
+    // UpdateLevelInstanceFromWorldAsset의 강제 다시 로드, 16.24.5절). 거짓이면 같은 노드 모양·
+    // 바뀐 값만이면 제자리, 아니면 다시 spawn이다(결정적 — 호출자가 고르지 않는다).
+    bool respawnOnly = false;
     // 있으면 계수를 더한다(null 가능).
     PrefabRebaseStats* stats = nullptr;
 };
@@ -70,17 +81,20 @@ struct PrefabRebaseResult {
 
     // 부를 때의 id다.
     PrefabInstanceId old;
-    // 지금 살아 있는 id다(키가 같거나 상태 불변 실패면 old, 다시 spawn했으면 새 id, 되돌렸으면
-    // 되돌린 새 id, 잃었으면 무효).
+    // 지금 살아 있는 id다(키가 같거나 상태 불변 실패거나 제자리 갱신이면 old, 다시 spawn했으면 새
+    // id, 되돌렸으면 되돌린 새 id, 잃었으면 무효).
     PrefabInstanceId current;
-    // 새 원형으로 다시 spawn했는지다(되돌렸거나 키가 같으면 거짓).
+    // 새 원형으로 갱신했는지다(제자리 또는 다시 spawn — 되돌렸거나 키가 같으면 거짓).
     bool rebased = false;
+    // 제자리로 갱신했는지다(16.24절 — 참이면 rebased도 참이고 current == old, 객체 handle이
+    // 그대로다).
+    bool inPlace = false;
     // 이 인스턴스의 오류다(성공이면 None).
     ErrorCode error = ErrorCode::None;
-    // options.before이고 다시 spawn을 시도했으면 바꾸기 전 상태(지금 Capture와 옛 원형)다.
+    // options.before이고 갱신을 시도했으면 바꾸기 전 상태(지금 Capture와 옛 원형)다.
     PrefabInstanceEditState before;
-    // options.issues면 결과 상태의 진단이다(다시 spawn 성공: 다음 spawn·다시 잇기 진단, 되돌림:
-    // Capture·되돌림 spawn·다시 잇기 진단).
+    // options.issues면 결과 상태의 진단이다(제자리: Capture 진단, 다시 spawn 성공: 다음 spawn·다시
+    // 잇기 진단, 되돌림: Capture·되돌림 spawn·다시 잇기 진단).
     Array<PrefabOverrideIssue> issues;
 };
 
@@ -88,7 +102,10 @@ struct PrefabRebaseResult {
 // 검사 → Settle → 해석 키 비교(공급 resolve의 기준 키와 추적 항목 resolvedRevision, 지금 원형
 // LayeredNested() 층마다 그 prefab 키) → 다르면 sync.FillCaptureInput으로 지금 기록 S를 Capture하고
 // (PF7a1 — 고아·검토 항목을 옮긴다) S(baseRevision만 새 키)로 ResolvePrefabPlacement한 다음
-// 원형으로 다시 spawn한다(본문 행 다시 잇기·실패면 S로 되돌림 — 세션 인스턴스와 같은 공용 부품).
+// 제자리 갱신 판정(16.24.2절 C1–C4 — options.respawnOnly면 건너뜀)이 맞으면 (옛·새 원형 차이 − S)
+// 단위만 새 원형 값으로 쓰고 추적 항목 원형을 바꾼다(id·handle 그대로, 중간 쓰기 실패면 Warning 뒤
+// 다시 spawn). 아니면 원형으로 다시 spawn한다(본문 행 다시 잇기·실패면 S로 되돌림 — 세션
+// 인스턴스와 같은 공용 부품).
 // 파생 Entity ID가 같아 SoftEntityId·세이브 참조는 그대로 맞고, 본문의 강한·weak 객체 참조는 다시
 // 잇는다. fill이 준 Actor(addedRoots)는 파괴되고 인스턴스 추가 노드가 된다(옛 handle 무효 — 표
 // 갱신은 호출자). out은 들어올 때 비운다(old = current = instance). failure는 들어올 때 비운다.

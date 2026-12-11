@@ -70,8 +70,9 @@ constexpr float TransmissionCascadeTransitionFraction = 0.3f;
 // texel 크기에 비례하므로 단마다 광학 깊이가 달라져 GPU 섞기가 색으로 드러난다(32.7.8절 리뷰 반영
 // — 광원을 마주 보면 두 단의 광학 깊이가 같아 섞지 않아도 통과했다).
 // 30°는 1단 slope bias(약 7.5 × texel × tan)가 두께 1 cm를 넘어 두 단 모두 광학 깊이 하한이었다
-// (측정 0.768). 5°면 0단 약 0.13 cm, 1단 약 0.5 cm다(추정 — 출력으로 확인).
-constexpr double TransmissionCascadePlateTiltDegrees = 5.0;
+// (측정 0.768). 5°도 1단이 하한(0.768)이었다 — 0단 1.537(측정). 2.5°는 1단을 하한 위에 둔다(리뷰
+// 반영 — 하한이면 1단 쪽 광학 깊이 크기 오류가 가려진다).
+constexpr double TransmissionCascadePlateTiltDegrees = 2.5;
 // spot 경우의 해상도 fade(시험 설정 — fade 해상도 2048, 상한 1024라 늘 < 1)를 렌더러 식과 대조하는
 // 허용과, 공허하지 않은 범위다.
 constexpr double SpotFadeTolerance = 1.0e-5;
@@ -490,8 +491,8 @@ rocks::Vec3d PointTransmissionSampleDirection(const rocks::Vec3d& d, double invR
 EncodedRange PointOpticalDepth(const TransmissionScene& scene, const ShadowViewReference* views,
                                const rocks::Vec3d& lightPosition, double invRadius,
                                const rocks::Vec3d& position, const rocks::Vec3d& normal,
-                               double extinctionScale, double normalScale,
-                               Validity& validity) noexcept {
+                               double extinctionScale, double normalScale, Validity& validity,
+                               bool centerFaceOnly = false) noexcept {
     const rocks::Vec3d toLight = lightPosition - position;
     const double distance = toLight.Length();
     const ShadowViewReference& center = views[PointShadowFace(toLight * -1.0)];
@@ -524,8 +525,9 @@ EncodedRange PointOpticalDepth(const TransmissionScene& scene, const ShadowViewR
     for (rocks::uint32 index = 0; index < rocks::render::SubsurfacePointTransmissionSampleCount;
          ++index) {
         const rocks::Vec3d direction = PointTransmissionSampleDirection(d, invResolution, index);
-        const rocks::uint32 face = PointShadowFace(direction);
-        validity.crossFace = validity.crossFace || face != centerFace;
+        // centerFaceOnly면 표본마다 면을 다시 고르지 않는다(면 재선택 민감도 — 32.7.9절 리뷰 반영).
+        const rocks::uint32 face = centerFaceOnly ? centerFace : PointShadowFace(direction);
+        validity.crossFace = validity.crossFace || PointShadowFace(direction) != centerFace;
         const ShadowViewReference& view = views[face];
         // 배치되지 않은 면의 표본은 od 0이다(셰이더와 같다 — 32.7.6절).
         if (!(view.data[ShadowParametersRow].w > 0.0f)) {
@@ -583,8 +585,8 @@ EncodedRange LightOpticalDepth(const TransmissionScene& scene, rocks::render::Re
                                const LightShadowReference& shadows, double viewDepth,
                                const rocks::Vec3d& translated, const rocks::Vec3d& normal,
                                const rocks::Vec3d& shrunk, double extinctionScale,
-                               double normalScale, Validity& validity,
-                               double forcedBlend = -1.0) noexcept {
+                               double normalScale, Validity& validity, double forcedBlend = -1.0,
+                               bool pointCenterFaceOnly = false) noexcept {
     const rocks::Vec4d slot = Row(data[LightShadowSlot]);
     const rocks::uint32 count = static_cast<rocks::uint32>(slot.y + 0.5);
     const double fade = slot.z;
@@ -600,7 +602,7 @@ EncodedRange LightOpticalDepth(const TransmissionScene& scene, rocks::render::Re
     if (kind == rocks::render::RenderLightKind::Point) {
         const rocks::Vec4d light = Row(data[LightPositionSlot]);
         return PointOpticalDepth(scene, shadows.views, light.Xyz(), light.w, translated, normal,
-                                 extinctionScale, normalScale, validity);
+                                 extinctionScale, normalScale, validity, pointCenterFaceOnly);
     }
 
     if (kind == rocks::render::RenderLightKind::Spot) {
@@ -782,8 +784,10 @@ struct ViewTally {
     rocks::uint32 ambiguous = 0;
     // point 대체 축 갈래(|d.z| > 한계)를 탄 대조 픽셀 수다.
     rocks::uint32 axisParallel = 0;
-    // point 표본이 면 경계를 넘은 대조 픽셀 수(32.7.9절)다.
+    // point 표본이 면 경계를 넘은 대조 픽셀 수와, 그 가운데 표본 면을 중심 면으로 고정한 CPU 색이
+    // 기대 범위 밖인 수(GPU가 면을 다시 고르지 않으면 어긋나는 픽셀 — 32.7.9절 리뷰 반영)다.
     rocks::uint32 crossFace = 0;
+    rocks::uint32 crossFaceSensitive = 0;
     // 섞기 가중이 (0, 1) 안인(cascade 전환 구간) 대조 픽셀 수와, 그 가운데 가중을 0·1로 강제한 CPU
     // 색이 둘 다 기대 범위 밖인 수(GPU가 섞지 않았거나 한 단만 읽었으면 어긋나는 픽셀)다.
     rocks::uint32 blended = 0;
@@ -1097,6 +1101,28 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                         tally.blendSensitive += separated ? 1u : 0u;
                     }
 
+                    if (caseIndex == TransmissionCasePointEdge && validity.crossFace) {
+                        Validity fixedValidity;
+                        const EncodedRange fixed = LightOpticalDepth(
+                            scene, transmission.light.kind, transmission.lightData[view],
+                            shadows[view], viewDepth, translated, normal, shrunk,
+                            shaded.subsurfaceTransmissionParams.extinctionScale, normalScale,
+                            fixedValidity, -1.0, true);
+                        const double fixedEnds[2] = {fixed.low, fixed.high};
+                        bool separated = fixedValidity.valid;
+                        for (rocks::uint32 end = 0; separated && end < 2; ++end) {
+                            ReferenceLightShadow shadow;
+                            shadow.transmission = fixedEnds[end];
+                            const ReferenceLightSplit split = ReferenceLightContributionSplit(
+                                lit, pixel.position, normal, pixel.toCamera, transmission.light,
+                                shadow, inputs);
+                            separated = !WithinRange((split.diffuse + split.specular) * preExposure,
+                                                     expected[0], expected[1]);
+                        }
+
+                        tally.crossFaceSensitive += separated ? 1u : 0u;
+                    }
+
                     ++tally.compared;
                     tally.blended += validity.blend > 0.0 && validity.blend < 1.0 ? 1u : 0u;
                     tally.visible += MaxChannel(expected[0]) > TransmissionVisibleColor ? 1u : 0u;
@@ -1177,8 +1203,10 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
             }
 
             if (caseIndex == TransmissionCasePointEdge) {
-                printf("    %s scene I %s transmission: %u px sample across a cube face boundary\n",
-                       label, name, off.crossFace);
+                printf(
+                    "    %s scene I %s transmission: %u px sample across a cube face boundary, %u "
+                    "px separate per-sample faces from the center face alone\n",
+                    label, name, off.crossFace, off.crossFaceSensitive);
             }
 
             if (caseIndex == TransmissionCaseCascadeBlend) {
@@ -1216,6 +1244,9 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
             if (caseIndex == TransmissionCasePointEdge) {
                 check(tally.crossFace >= MinimumCrossFacePixels,
                       "scene I point transmission samples across a cube face boundary");
+                check(tally.crossFaceSensitive >= MinimumCrossFacePixels,
+                      "scene I point transmission color separates per-sample face selection from "
+                      "the center face alone");
             }
 
             if (caseIndex == TransmissionCaseCascadeBlend) {

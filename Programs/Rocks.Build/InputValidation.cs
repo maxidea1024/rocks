@@ -190,6 +190,14 @@ internal static class InputValidation
                 ValidateLinkName(module.Name, "Frameworks", framework);
             }
 
+            if (module.ExecutableName is string executableName &&
+                (module.Kind != NativeModuleKind.Executable || executableName.Length == 0 || executableName is "." or ".." ||
+                 executableName.IndexOfAny(['/', '\\', ':']) >= 0 || executableName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+            {
+                throw new ArgumentException($"Module {module.Name}: ExecutableName '{executableName}' must be a plain file name (no directory, no " +
+                    "'.' or '..') on an executable module.");
+            }
+
             foreach (string directory in module.RuntimeDependencies)
             {
                 if (!IsRepositoryRelative(directory))
@@ -452,7 +460,15 @@ internal static class InputValidation
             throw new ArgumentException("A Modular extension build needs NativeBuildRequest.Targets, the modules it adds to the host.");
         }
 
-        if (request.Modules.FirstOrDefault(module => module.Kind == NativeModuleKind.Executable) is { } executable)
+        // 대상에서 닿는 모듈만 빌드한다. 게임 Editor 타깃 요청에는 같은 프로젝트의 실행 모듈(Game 타깃 몫)도 들어 있지만 닿지 않는다.
+        var byName = new Dictionary<string, NativeModuleInput>(StringComparer.OrdinalIgnoreCase);
+        foreach (NativeModuleInput module in request.Modules)
+        {
+            byName.TryAdd(module.Name, module);
+        }
+
+        HashSet<string> built = LinkClosure.Reachable(request.Targets, byName);
+        if (request.Modules.FirstOrDefault(module => module.Kind == NativeModuleKind.Executable && built.Contains(module.Name)) is { } executable)
         {
             throw new ArgumentException($"Module {executable.Name}: a Modular extension build adds modules to an existing host and has no " +
                 "executable.");
@@ -467,7 +483,7 @@ internal static class InputValidation
                     "and no sources.");
             }
 
-            if (module.Plugin is not null && !module.PrebuiltShared)
+            if (module.Plugin is not null && !module.PrebuiltShared && built.Contains(module.Name))
             {
                 throw new ArgumentException($"Module {module.Name}: plugin modules are not supported in a Modular extension build yet.");
             }
