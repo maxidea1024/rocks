@@ -163,12 +163,13 @@ TEST(UiFramework_GlassBatchCopiesValuesAndLocalBox) {
     CHECK(firstDraw.style == first.style && firstDraw.shapeCount == 1);
     CHECK(firstDraw.shapes[0].cornerRadius == GlassRadius && firstDraw.shapes[0].opacity == 1);
     CHECK(batch.Glass()[1].style == GlassStyle{} && batch.Glass()[1].shapeCount == 1);
-    // 첫 유리의 정점 넷(사각형 뒤 4..7)은 (지역 x, y, 폭, 높이)다.
+    // 첫 유리의 정점 넷(사각형 뒤 4..7)은 (지역 x, y, 폭, 높이)다. 사각형은 AA 여유 1만큼 넓히고
+    // 크기 칸은 넓히기 전 크기다(43.10절 4).
     const Span<const DrawVertex> vertices = batch.Vertices();
     REQUIRE(vertices.Size() == 12);
-    CHECK(vertices[4].color == LinearColor(0, 0, 80, 40));
-    CHECK(vertices[6].color == LinearColor(80, 40, 80, 40));
-    CHECK(vertices[6].position == Vec2(80, 44));
+    CHECK(vertices[4].color == LinearColor(-1, -1, 80, 40));
+    CHECK(vertices[6].color == LinearColor(81, 41, 80, 40));
+    CHECK(vertices[6].position == Vec2(81, 45));
 }
 
 // 기록을 다른 목록에 붙이면 유리 값을 그 풀로 옮기고 칸을 다시 맞춘다. 풀 없이 붙이면 거부한다.
@@ -246,14 +247,14 @@ TEST(UiFramework_GlassGroupMergesInBatch) {
     CHECK(batch.Glass()[commands[2].glassIndex].shapeCount == 1);
     CHECK(batch.Glass()[commands[3].glassIndex].shapeCount == 1);
 
-    // 합친 영역은 합집합 (10, 10)–(120, 40)을 16 / 4 = 4 넓힌 (6, 6)–(124, 44)이고 창은 (5, 7)만큼
-    // 옮긴다. 색 칸은 그룹 공간 위치와 영역 크기다.
+    // 합친 영역은 합집합 (10, 10)–(120, 40)을 16 / 4 = 4 넓힌 (6, 6)–(124, 44)이고, 정점은 AA 여유
+    // 1을 더해 창으로 (5, 7)만큼 옮긴다. 색 칸은 그룹 공간 위치와 영역 크기다.
     const Span<const DrawVertex> vertices = batch.Vertices();
     const uint32 first = batch.Indices()[commands[0].firstIndex];
-    CHECK(vertices[first].position == Vec2(11, 13));
-    CHECK(vertices[first].color == LinearColor(6, 6, 118, 38));
-    CHECK(vertices[first + 2].position == Vec2(129, 51));
-    CHECK(vertices[first + 2].color == LinearColor(124, 44, 118, 38));
+    CHECK(vertices[first].position == Vec2(10, 12));
+    CHECK(vertices[first].color == LinearColor(5, 5, 118, 38));
+    CHECK(vertices[first + 2].position == Vec2(130, 52));
+    CHECK(vertices[first + 2].color == LinearColor(125, 45, 118, 38));
 }
 
 // clip이나 스타일이 다른 멤버는 같은 키여도 합치지 않는다.
@@ -312,6 +313,36 @@ TEST(UiFramework_GlassGroupRejectsInvalidMember) {
     bad.shape.opacity = 2;
     CHECK(list.TryAddGlass(MemberGeometry(rect), bad, 0).Error() == ErrorCode::InvalidArgument);
     CHECK(list.Boxes().IsEmpty() && list.Glass().IsEmpty());
+}
+
+// 유리·흐림 합성 정점 사각형은 화면 1픽셀을 덮는 지역 여유 max(1, 1 / 짧은 열 길이)만큼 넓힌다
+// (43.10절 4). 배율 2는 1, 배율 0.5는 2다. BlurToBuffer는 넓히지 않는다.
+TEST(UiFramework_GlassAndBlurVerticesGrowByAaMargin) {
+    SystemAllocator allocator;
+    PaintList list(allocator);
+    REQUIRE(list.TryAddGlass(Geometry::Root({80, 40}, {2, 0, 0, 2, 10, 10}), RoundGlass(), 0));
+    REQUIRE(
+        list.TryAddGlass(Geometry::Root({80, 40}, {0.5f, 0, 0, 0.5f, 10, 10}), RoundGlass(), 0));
+    PaintBox blur{Geometry::Root({40, 20}, {0.5f, 0, 0, 0.5f, 0, 0}), {1, 1, 1, 1}, 0};
+    blur.operation = PaintOperation::BlurBackdrop;
+    blur.blurStrength = 4;
+    REQUIRE(list.TryAddBox(blur));
+    PaintBox buffered = blur;
+    buffered.operation = PaintOperation::BlurToBuffer;
+    buffered.resource = SlotHandle(0, 1);
+    REQUIRE(list.TryAddBox(buffered));
+    DrawBatch batch(allocator);
+    REQUIRE(batch.Build(list));
+    const Span<const DrawVertex> vertices = batch.Vertices();
+    REQUIRE(vertices.Size() == 16);
+    CHECK(vertices[0].color == LinearColor(-1, -1, 80, 40));
+    CHECK(vertices[0].position == Vec2(8, 8));
+    CHECK(vertices[4].color == LinearColor(-2, -2, 80, 40));
+    CHECK(vertices[4].position == Vec2(9, 9));
+    CHECK(vertices[8].color == LinearColor(-2, -2, 40, 20));
+    CHECK(vertices[10].position == Vec2(21, 11));
+    CHECK(vertices[12].color == LinearColor(0, 0, 40, 20));
+    CHECK(vertices[14].position == Vec2(20, 10));
 }
 
 } // namespace rocks::ui

@@ -76,6 +76,17 @@ public:
     // 것처럼 놓인다. 같은 brush면 아무것도 하지 않는다. 다른 키의 인스턴스를 넣지 않는 것은
     // 부르는 쪽 몫이다.
     void AdoptAssetMaterial(SharedPtr<MaterialBrush> brush) noexcept;
+    // 쥔 MaterialBrush가 에셋에서 만든 동적 인스턴스인지다(GetDynamicMaterial·AdoptAssetMaterial —
+    // SetMaterialBrush로 넣은 사용자 몫이면 거짓).
+    bool HoldsAssetMaterial() const noexcept {
+        return assetMaterial_;
+    }
+
+    // 그리는 에셋의 lease를 하나 더 얻는다. 동적 인스턴스를 요소 밖에서 보관하는 쪽(ImageWidget)이
+    // 같은 키 lease를 함께 쥐는 자리다(UiAssetResolver::CreateDynamicMaterial 수명 계약 — 41.16절
+    // 9항). 오류: 그리는 lease 없음 NotFound, 해석기가 죽었으면 Destroyed, 그 밖은
+    // UiAssetResolver::Acquire 오류.
+    Result<UiAssetLease> AcquireShownAssetLease() const noexcept;
 
     Result<void> TryAddChild(const SharedPtr<Element>& child) noexcept override;
     Vec2 ComputeDesiredSize(float scale) const noexcept override;

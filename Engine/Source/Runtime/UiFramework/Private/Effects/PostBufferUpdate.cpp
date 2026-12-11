@@ -111,7 +111,7 @@ Result<void> PostBufferUpdate::OnPaint(PaintList& list, int32 layer) const noexc
                 continue;
             }
 
-            box.blurRadius = item.blurStrength;
+            box.blurStrength = item.blurStrength;
             box.operation =
                 item.blurStrength > 0 ? PaintOperation::BlurToBuffer : PaintOperation::CopyBackdrop;
             auto added = list.TryAddBox(box);

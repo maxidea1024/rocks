@@ -54,6 +54,8 @@ void ApplyDynamic(AssetBrushSample& sample) noexcept {
         return;
     }
 
+    // 탭을 아직 배치하지 않았으면(요소·lease 없음) 다시 건다. 에셋이 이미 준비됐으면 다음 Tick마다
+    // 한 번 다시 시도한다 — 줄 하나의 Find·등록이라 비용은 작고, 배치되면 그친다.
     if (failure == ErrorCode::NotReady || failure == ErrorCode::NotFound) {
         WaitForDynamic(sample);
         return;

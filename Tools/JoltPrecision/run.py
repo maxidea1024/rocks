@@ -4,7 +4,7 @@ Usage: python Tools/JoltPrecision/run.py [--clang <clang++>] [--work <directory>
 
 The script compiles the Jolt sources of the repository (Engine/Source/ThirdParty/Jolt/ThirdParty.json translation units,
 include directories and defines, Rocks.patch already applied in the tree) twice with the pinned clang++: once with the
-manifest defines (float positions) and once with JPH_DOUBLE_PRECISION added. Each build is linked with JoltPrecisionProbe.cpp.
+manifest defines without JPH_DOUBLE_PRECISION (float positions) and once with it (double positions). Each build is linked with JoltPrecisionProbe.cpp.
 The probes run alternately --runs times; times are medians. The report prints the pile step time, query times, their
 double/float ratios, the stack precision rows and the decision of section 10.4 (double when both ratios are at most 1.20).
 Exit code 0 when both probes ran, 1 otherwise.
@@ -49,7 +49,7 @@ def read_manifest() -> dict:
 
 def compile_build(clang: pathlib.Path, manifest: dict, build: str, directory: pathlib.Path, jobs: int, rebuild: bool) -> pathlib.Path:
     directory.mkdir(parents=True, exist_ok=True)
-    defines = list(manifest['defines']) + ([DOUBLE_DEFINE] if build == 'double' else [])
+    defines = [define for define in manifest['defines'] if define != DOUBLE_DEFINE] + ([DOUBLE_DEFINE] if build == 'double' else [])
     if manifest.get('platformDefines'):
         sys.exit('platformDefines are not supported by this tool; extend run.py')
     includes = [arg for directory_name in manifest['includeDirectories'] for arg in ('-I', str(LIBRARY / directory_name))]

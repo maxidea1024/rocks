@@ -53,6 +53,13 @@ enum class GalleryMaterial : uint32 {
 
 // 갤러리 에셋 brush가 그리는 에셋이다(Docs/Design/UiToolkit 41.16절 10항 — 매니페스트 경로로
 // 찾는다).
+// GalleryMaterials::Tick이 렌더 lane 업로드를 기다릴지다. Uploads는 lane 표지로 업로드를 기다려
+// 반복이 결정적으로 끝난다(SettleAssets). None은 기다리지 않고 받은 통지만 처리한다(배경 갱신).
+enum class GalleryAssetWait : uint8 {
+    None,
+    Uploads
+};
+
 enum class GalleryAsset : uint32 {
     SampleTexture,
     ProgressMaterial,
@@ -78,7 +85,8 @@ enum class GalleryAsset : uint32 {
 //   materials.Load(context.Modules(), root.View(), renderer, lane, device);
 //   auto ripple = materials.MakeBrush(GalleryMaterial::RetainerRipple);
 //   windows.SetAssetResolver(materials.AssetResolver());   // 에셋 brush(41.16절 10항)
-//   // 유휴 갱신에서 materials.Tick(), 끝낼 때 windows.SetAssetResolver(nullptr)
+//   // 유휴 갱신에서 materials.Tick(GalleryAssetWait::None), 끝낼 때
+//   windows.SetAssetResolver(nullptr)
 class GalleryMaterials {
 public:
     explicit GalleryMaterials(Allocator& allocator) noexcept;
@@ -125,10 +133,11 @@ public:
     // 갤러리 에셋의 키다(읽지 않았으면 null 키).
     UiAssetKey AssetKey(GalleryAsset which) const noexcept;
 
-    // 에셋 brush를 한 걸음 진행한다(41.16절 10항): 에셋 Pump → lane 표지 기다림 → 통지 → 텍스처
-    // 캐시 → 머티리얼 캐시 → 해석기 Update → 준비 callback. 읽는 키가 남았으면 참이다(유휴 대기를
-    // 줄인다). 읽지 않았으면 거짓이다. 게임(UI) 스레드.
-    bool Tick() noexcept;
+    // 에셋 brush를 한 걸음 진행한다(41.16절 10항): 에셋 Pump → lane 표지 기다림(wait가 Uploads일
+    // 때만) → 통지 → 텍스처 캐시 → 머티리얼 캐시 → 해석기 Update → 준비 callback. 읽는 키가
+    // 남았으면 참이다(유휴 대기를 줄인다). 읽지 않았으면 거짓이다. UI lane 통지를 모두 가져가는
+    // 유일한 소비자다. 게임(UI) 스레드.
+    bool Tick(GalleryAssetWait wait) noexcept;
     // Tick을 읽는 키가 없어질 때까지 되풀이한다(명시 상한 — 시간이 아니다). 상한을 넘겨도 읽는
     // 중이면 NotReady와 Error다(캡처·self-test가 조용히 반쯤 그리지 않게).
     Result<void> SettleAssets() noexcept;

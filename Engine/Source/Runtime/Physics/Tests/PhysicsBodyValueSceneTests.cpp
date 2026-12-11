@@ -335,8 +335,7 @@ TEST(Physics_BodyInertiaScaleAndCenterOfMass) {
     CHECK(NearRelative(shiftedInertia.y, scaledBase + scaledMass * dz * dz, InertiaTolerance));
     CHECK(NearRelative(shiftedInertia.x, scaledBase, InertiaTolerance));
     scene.Read(b, [&](const JPH::Body& body) noexcept {
-        const Vec3d center =
-            physics::FromJoltPosition(body.GetCenterOfMassPosition(), Vec3d::Zero());
+        const Vec3d center = physics::FromJoltPosition(body.GetCenterOfMassPosition());
         CHECK(Near(center.z, ComOffset.z * ScaleUp, ComTolerance));
         CHECK(Near(center.x, pose.translation.x, ComTolerance));
     });
@@ -529,8 +528,7 @@ TEST(Physics_ShapeChangeKeepsMassRules) {
     CHECK(NearRelative(keptAfter.x, keptInertia.x, InertiaTolerance));
     CHECK(NearRelative(keptAfter.y, keptInertia.y, InertiaTolerance));
     scene.Read(moved, [&](const JPH::Body& body) noexcept {
-        const Vec3d center =
-            physics::FromJoltPosition(body.GetCenterOfMassPosition(), Vec3d::Zero());
+        const Vec3d center = physics::FromJoltPosition(body.GetCenterOfMassPosition());
         CHECK(Near(center.z, ComOffset.z * ScaleUp, ComTolerance));
     });
 }

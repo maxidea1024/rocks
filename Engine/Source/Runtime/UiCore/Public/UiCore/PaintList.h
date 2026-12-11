@@ -45,7 +45,9 @@ struct PaintBox {
     Vec2 uvStart{};
     Vec2 uvEnd{1, 1};
     PaintOperation operation = PaintOperation::Draw;
-    float blurRadius = 0;
+    // 흐림 세기(위젯 세기 × 알파)와 커널(위젯 blurRadius, 없으면 -1 — round(3 × 세기))이다
+    // (Docs/Design/UiToolkit 18.9절 3).
+    float blurStrength = 0;
     int32 blurKernel = -1;
     // 블러는 모서리 반경, 둥근 상자는 모서리 반경(왼쪽 위부터 시계 방향)이다.
     Vec4 cornerRadius{};
@@ -147,8 +149,9 @@ public:
     // 유효하지 않으면 InvalidArgument이고 목록은 그대로다.
     //
     // shape.fieldImage가 있으면 그 벡터 이미지 덮임의 거리장이 모양이다(43.8절 4). 화소 크기는
-    // rect 크기 x 공간 render 두 열 길이(반올림, 1..MaxVectorImagePixels - 2 x spread)이고 spread는
-    // 턱 폭·띠 폭·합칠 거리에서 정한다. 반경이 0이 아니면 InvalidArgument, resolver가 없거나
+    // rect 크기 x 공간 render 두 열 길이를 반올림해 GlassFieldSizeStepPixels 배수로 올린 값
+    // (GlassFieldSizeStepPixels..MaxVectorImagePixels - 2 x spread)이고 spread는 합칠 거리에서
+    // 정한다(43.10절 8·9). 반경이 0이 아니면 InvalidArgument, resolver가 없거나
     // 거리장을 만들지 않으면 Unsupported, 모르는 키는 NotFound, 풀기 실패는 그 오류이고 목록은
     // 그대로다.
     //
