@@ -75,9 +75,127 @@ bool IsShownField(const FieldSchema& field) noexcept {
         return false;
     }
 
+    // 인라인 토글 bool은 자기 행이 없다(짝 필드 행의 체크 상자 — EditorMetadata 3.5절).
+    if (HasFlag(field.editor->flags, FieldEditFlags::InlineToggle)) {
+        return false;
+    }
+
     return field.value.kind == ValueKind::Struct || field.value.kind == ValueKind::Optional ||
            field.value.kind == ValueKind::InstancedStruct || IsContainerField(field) ||
            HasValueKindProperty(field.value.kind, ValueKindProperty::WholeFieldValue);
+}
+
+// bool 연산만 쓰는 편집 조건 식을 그 bool 필드 값 toggle로 계산한다(29장 ST6c1 세부 5). 다른
+// 연산이 있거나 표가 깨졌으면 값 없음이다.
+Optional<bool> EvaluateToggleProgram(Span<const EditConditionOp> ops, bool toggle) noexcept {
+    bool stack[MaxEditConditionOps];
+    usize depth = 0;
+    for (const EditConditionOp& op : ops) {
+        if (depth >= MaxEditConditionOps) {
+            return {};
+        }
+
+        switch (op.code) {
+        case EditConditionOpCode::LoadField:
+            stack[depth++] = toggle;
+            break;
+        case EditConditionOpCode::PushBool:
+            stack[depth++] = op.boolean;
+            break;
+        case EditConditionOpCode::Not:
+            if (depth < 1) {
+                return {};
+            }
+
+            stack[depth - 1] = !stack[depth - 1];
+            break;
+        case EditConditionOpCode::Equal:
+        case EditConditionOpCode::NotEqual:
+        case EditConditionOpCode::And:
+        case EditConditionOpCode::Or: {
+            if (depth < 2) {
+                return {};
+            }
+
+            const bool right = stack[--depth];
+            const bool left = stack[depth - 1];
+            switch (op.code) {
+            case EditConditionOpCode::Equal:
+                stack[depth - 1] = left == right;
+                break;
+            case EditConditionOpCode::NotEqual:
+                stack[depth - 1] = left != right;
+                break;
+            case EditConditionOpCode::And:
+                stack[depth - 1] = left && right;
+                break;
+            default:
+                stack[depth - 1] = left || right;
+                break;
+            }
+
+            break;
+        }
+        default:
+            return {};
+        }
+    }
+
+    if (depth != 1) {
+        return {};
+    }
+
+    return stack[0];
+}
+
+// field의 EnableIf가 owner의 인라인 토글 bool 하나만 읽는 bool 식이면 그 bool 필드다(29장 ST6c1
+// 세부 5 — UE GetSingleBoolProperty). whenTrue는 그 bool이 참일 때 식 값이다. NoInlineToggle,
+// 다른 필드·함수·숫자 연산, 그 bool에 따라 바뀌지 않는 식은 토글이 아니다(null).
+const FieldSchema* InlineToggleOf(const FieldSchema& field, const TypeSchema& owner,
+                                  bool& whenTrue) noexcept {
+    const FieldEditorMeta& meta = *field.editor;
+    if (HasFlag(meta.flags, FieldEditFlags::NoInlineToggle) || meta.enableIf.ops.IsEmpty()) {
+        return nullptr;
+    }
+
+    Guid toggleId{};
+    for (const EditConditionOp& op : meta.enableIf.ops) {
+        if (op.code != EditConditionOpCode::LoadField) {
+            continue;
+        }
+
+        if (toggleId == Guid{}) {
+            toggleId = op.field;
+        } else if (toggleId != op.field) {
+            return nullptr;
+        }
+    }
+
+    if (toggleId == Guid{}) {
+        return nullptr;
+    }
+
+    const FieldSchema* toggle = nullptr;
+    for (const FieldSchema& candidate : owner.fields) {
+        if (candidate.id == toggleId) {
+            toggle = &candidate;
+            break;
+        }
+    }
+
+    if (toggle == nullptr || toggle->editor == nullptr || toggle->value.kind != ValueKind::Bool ||
+        !HasFlag(toggle->editor->flags, FieldEditFlags::InlineToggle)) {
+        return nullptr;
+    }
+
+    const Optional<bool> on = EvaluateToggleProgram(meta.enableIf.ops, true);
+    const Optional<bool> off = EvaluateToggleProgram(meta.enableIf.ops, false);
+    if (!on || !off || on.Value() == off.Value()) {
+        return nullptr;
+    }
+
+    whenTrue = on.Value();
+    return toggle;
 }
 
 // 원소 행 표시 이름·persistId 끝 마디다(번호 — UE FItemPropertyNode FText::AsNumber).
@@ -257,6 +375,8 @@ Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept {
 // 멤버면 struct 단계를 지난다), 범주 경로.
 struct InspectorBuilder::Entry {
     const FieldSchema* field = nullptr;
+    // field를 가진 타입이다(기준 클래스, FlattenStruct로 올린 멤버면 그 struct).
+    const TypeSchema* owner = nullptr;
     StructView fieldStruct{};
     Frame frame{};
     String category;
@@ -293,7 +413,8 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
     String category(allocator_);
     for (const uint32 index : order) {
         const FieldSchema& field = schema.fields[index];
-        if (!IsShownField(field)) {
+        Frame frame;
+        if (!Shown(field, frame)) {
             continue;
         }
 
@@ -301,11 +422,10 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
             return named;
         }
 
-        Frame frame;
         const RuntimeFieldOps* ops = base.FieldOps(index);
         frame.topSetter = ops != nullptr && ops->setter != nullptr;
-        if (auto collected =
-                CollectEntry(field, base.FieldStruct(index), frame, category.View(), entries);
+        if (auto collected = CollectEntry(field, schema, base.FieldStruct(index), frame,
+                                          category.View(), entries);
             !collected) {
             return collected;
         }
@@ -425,9 +545,23 @@ Result<void> InspectorBuilder::ClassOrder(const TypeLease& base,
         order, allocator_);
 }
 
-Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, StructView fieldStruct,
-                                            Frame frame, StringView category,
-                                            Array<Entry>& entries) noexcept {
+bool InspectorBuilder::Shown(const FieldSchema& field, const Frame& frame) const noexcept {
+    if (!IsShownField(field)) {
+        return false;
+    }
+
+    if (queries_.shown == nullptr) {
+        return true;
+    }
+
+    const PropertyPath owner{Span<const PathStep>(frame.steps, frame.depth),
+                             Span<const PathKey>(frame.keys, frame.keyCount)};
+    return queries_.shown(queries_.user, field, owner);
+}
+
+Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const TypeSchema& owner,
+                                            StructView fieldStruct, Frame frame,
+                                            StringView category, Array<Entry>& entries) noexcept {
     const bool flatten = field.value.kind == ValueKind::Struct &&
                          HasFlag(field.editor->flags, FieldEditFlags::FlattenStruct);
     if (!flatten) {
@@ -436,6 +570,7 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, StructView
         }
 
         Entry entry{.field = &field,
+                    .owner = &owner,
                     .fieldStruct = fieldStruct,
                     .frame = frame,
                     .category = String(allocator_)};
@@ -470,14 +605,14 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, StructView
     const TypeSchema& schema = fieldStruct.Schema();
     for (const uint32 index : order) {
         const FieldSchema& member = schema.fields[index];
-        if (!IsShownField(member)) {
+        if (!Shown(member, frame)) {
             continue;
         }
 
         const StringView own = FieldCategoryText(member);
         const StringView memberCategory =
             own.IsEmpty() || own == structName.View() ? category : own;
-        if (auto collected = CollectEntry(member, fieldStruct.FieldStruct(index), frame,
+        if (auto collected = CollectEntry(member, schema, fieldStruct.FieldStruct(index), frame,
                                           memberCategory, entries);
             !collected) {
             return collected;
@@ -563,7 +698,8 @@ Result<void> InspectorBuilder::AddCategoryFields(StringView top,
 
         Frame frame = entry.frame;
         frame.category = entry.category.View();
-        if (auto added = AddField(*entry.field, entry.fieldStruct, parent.Value(), frame, true);
+        if (auto added = AddField(*entry.field, *entry.owner, entry.fieldStruct, parent.Value(),
+                                  frame, true);
             !added) {
             return added;
         }
@@ -631,8 +767,9 @@ Result<uint32> InspectorBuilder::FindOrAddGroups(uint32 category, StringView pat
     }
 }
 
-Result<void> InspectorBuilder::AddField(const FieldSchema& field, StructView fieldStruct,
-                                        uint32 parent, Frame& frame, bool topLevel) noexcept {
+Result<void> InspectorBuilder::AddField(const FieldSchema& field, const TypeSchema& owner,
+                                        StructView fieldStruct, uint32 parent, Frame& frame,
+                                        bool topLevel) noexcept {
     if (frame.depth >= MaxPropertyPathSteps) {
         return Result<void>::Failure(ErrorCode::CapacityExceeded);
     }
@@ -674,7 +811,7 @@ Result<void> InspectorBuilder::AddField(const FieldSchema& field, StructView fie
         if (!added) {
             done = Result<void>::Failure(added.Error());
         } else if (added.Value() != InspectorNoNode) {
-            done = FillFieldNode(added.Value(), field, frame, topLevel);
+            done = FillFieldNode(added.Value(), field, owner, frame, topLevel);
             if (done && structField) {
                 done = AddMembers(fieldStruct, added.Value(), frame);
             } else if (done && arrayField) {
@@ -714,13 +851,15 @@ Result<void> InspectorBuilder::StorePath(InspectorNode& node, const Frame& frame
 }
 
 Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& field,
-                                             const Frame& frame, bool topLevel) noexcept {
+                                             const TypeSchema& owner, const Frame& frame,
+                                             bool topLevel) noexcept {
     InspectorNode& node = table_.nodes[index];
     if (auto stored = StorePath(node, frame); !stored) {
         return stored;
     }
 
     node.field = &field;
+    node.toggle = InlineToggleOf(field, owner, node.toggleWhenTrue);
     node.value = field.value;
     node.internalName = ViewOf(EffectiveToolName(field));
     node.toolTip = FieldHelpText(field);
@@ -1037,7 +1176,7 @@ Result<void> InspectorBuilder::AddMembers(StructView view, uint32 parent, Frame&
 
     Array<uint32> order(allocator_);
     for (const uint32 index : all) {
-        if (IsShownField(schema.fields[index])) {
+        if (Shown(schema.fields[index], frame)) {
             if (auto pushed = order.TryPushBack(index); !pushed) {
                 return pushed;
             }
@@ -1052,7 +1191,7 @@ Result<void> InspectorBuilder::AddMembers(StructView view, uint32 parent, Frame&
 
     for (const uint32 item : order) {
         if (auto added =
-                AddField(schema.fields[item], view.FieldStruct(item), parent, frame, false);
+                AddField(schema.fields[item], schema, view.FieldStruct(item), parent, frame, false);
             !added) {
             return added;
         }

@@ -402,6 +402,104 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::archetypeOnly",
+      "id": "f6baa782c4964c679f24b1c0f962e99e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::bounds",
+      "id": "5b55d1e33c29413dbc4d5d73a25215c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::detail",
+      "id": "66a4bc00d95640a58a3c2be6a8340589",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::distance",
+      "id": "78406ec9fd25449d943174b5b1dcdcf5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::duration",
+      "id": "a95d21bc01ee403cb742d9505ca99bcf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::expert",
+      "id": "a5f5e4affdde4f93a682b46206eecf75",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::instanceOnly",
+      "id": "534f4edc707b487190d87fa0cd48dc26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::limit",
+      "id": "2dcc008cae094d09bb85f1f59769257a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::locked",
+      "id": "3830f62ccb1a4b699a950cc690cb1528",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::offset",
+      "id": "df4fc36a40f44010a901f94e1c9773f0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::scale",
+      "id": "b591b14e1afd4870984c0ee9db43d38b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::useLimit",
+      "id": "a37e5f1f338a420385eee28994c0a7f2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::useScale",
+      "id": "6735244c972c440fa9cb61c13ad24ac9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent::weight",
+      "id": "635495bc4bc741e8af6d71d00101a96b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::InspectorMathProbeComponent::cell",
       "id": "80ca65503e524ded9055e5cbce193739",
       "aliases": [],
@@ -1372,6 +1470,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::ExpandedReferenceProbe",
       "id": "6b82467ecc4148c3b1f7ab80a493afbb",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::InspectorConditionProbeComponent",
+      "id": "2db224cb5253494a8e57533c0b9f919b",
       "aliases": [],
       "retired": false
     },

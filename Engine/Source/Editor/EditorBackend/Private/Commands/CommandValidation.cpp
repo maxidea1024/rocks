@@ -197,8 +197,7 @@ bool CheckField(const EditDocument& document, ObjectRegistry& registry,
     for (uint32 index = 0; index < targets.Size(); ++index) {
         const EditScope scope = document.TargetScope(targets[index]);
         for (usize step = 0; step < first.count; ++step) {
-            const EditScope wanted = first.fields[step]->editor->scope;
-            if (wanted != EditScope::Any && wanted != scope) {
+            if (!AllowsEditScope(first.fields[step]->editor->scope, scope)) {
                 Reject(result, CommandIssue::WrongScope, index);
                 return false;
             }

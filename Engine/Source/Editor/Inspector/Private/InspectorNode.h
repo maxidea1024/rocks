@@ -8,6 +8,7 @@
 #include <Inspector/FieldHandle.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
+#include <Object/EditCondition.h>
 #include <Object/TypeLease.h>
 
 namespace rocks::editor {
@@ -51,7 +52,8 @@ enum class InspectorNodeKind : uint8 {
 // 타입 lease가 지키는 스키마를 가리킨다(원본이 lease를 쥐는 동안 유효하다).
 struct InspectorNode {
     explicit InspectorNode(Allocator& allocator) noexcept
-        : children(allocator), displayName(allocator), persistId(allocator), keyText(allocator) {
+        : children(allocator), displayName(allocator), persistId(allocator), keyText(allocator),
+          valueText(allocator) {
     }
 
     uint64 key = 0;
@@ -81,9 +83,19 @@ struct InspectorNode {
     StringView toolTip{};
     bool advanced = false;
     bool readOnly = false;
+    // 인라인 토글 bool이다(29장 ST6c1 세부 5 — 토글 행이면 그 필드, 아니면 null). toggleWhenTrue는
+    // 그 bool이 참일 때 EnableIf 값이다(거짓일 때는 반대).
+    const FieldSchema* toggle = nullptr;
+    bool toggleWhenTrue = true;
     // 읽기 상태다(InspectorSource::ReadValues가 채운다): 대상마다 값이 다름, 읽지 못한 대상이 있음.
     bool undetermined = false;
     bool unreadable = false;
+    // 편집 조건이다(ReadValues — 세부 4): 자기 EnableIf(없음·평가 실패는 True, 필드 마디만), 꺼짐은
+    // 자기 조건 False이거나 부모 마디 꺼짐.
+    EditConditionResult condition = EditConditionResult::True;
+    bool conditionOff = false;
+    // 검색용 값 글자다(ReadValues — 세부 7, 값 행이 아니거나 미정·읽기 실패면 빈 글자).
+    String valueText;
 };
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장
