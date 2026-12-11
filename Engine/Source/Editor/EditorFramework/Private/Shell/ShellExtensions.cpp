@@ -33,6 +33,14 @@ StringView ShellExtensions::PanelIdAt(usize index) const noexcept {
     return index < entries_.Size() ? entries_[index]->extension.panel.id : StringView();
 }
 
+Result<void> ShellExtensions::OpenPanel(StringView id) noexcept {
+    if (panels_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return panels_->Open(id);
+}
+
 Result<ShellExtensionToken> ShellExtensions::RegisterPanel(PanelExtension&& extension) noexcept {
     const PanelDesc& panel = extension.panel;
     if (panel.id.IsEmpty() || panel.displayName.IsEmpty() || !panel.makeContent.IsBound()) {
