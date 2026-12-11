@@ -29,6 +29,7 @@ name       := [A-Z][A-Za-z0-9]*                      ; PascalCase, 64바이트 �
 - 인자 자리 안 공백(스페이스·탭·줄바꿈)은 넘어간다(`{ Count , number }`). `select`의 selector는 `[A-Za-z0-9_]+`다. 선택 인자 하나의 case는 `MaxTextFormatCases`(32)까지다.
 - 같은 이름을 숫자 자리(`number`·`plural`·`selectordinal`)와 글자 자리(`select`)에 같이 쓰면 문법 오류다(`{Name}`·`josa`는 어느 쪽과도 맞는다).
 - **구현(LZ1c)**: 파서는 `Localization/TextPattern.h`의 constexpr 파서 하나다. 검사 모드(`CheckTextPattern` — 인자 목록과 오류 위치, `ValidateTextPattern` — 문법만)와 출력 모드(`RenderTextPattern` — 처리기가 글자·값·case 선택을 낸다)가 같은 코드를 지난다. `Loc`의 컴파일 때 검사, intern 때 인자 목록, `Format` 대조, 해석이 모두 이것을 쓴다. 오류 종류는 `TextPatternError`(위치 포함)다.
+- **구조 꺼내기(LZ3c2a)**: 번역문 항목 검사(7.9절)는 원문과 번역문의 구조를 비교한다. 검사 모드 파서는 처리기에 선택 hook 둘을 부른다 — 값 자리마다(`{Name}`·`number`·`josa`의 표기와 원문 위치), 선택 인자마다(종류와 case 배열 — selector·`=N`·본문 위치). 처리기가 hook을 정의하지 않으면 부르지 않는다(`if constexpr` — `Loc` 컴파일 때 검사와 intern의 비용·코드가 그대로). `TextPatternOutline`(공개, 문구 allocator)이 hook으로 인자(이름·사용)·값 자리·선택 인자와 selector·서식 밖 글자 수를 모은다. 보는 뷰는 읽은 문구를 빌린다.
 - 인자 이름은 PascalCase다. Sparks의 이름 있는 인자 라벨(PascalCase)과 같은 표기여서 원문의 `{Current}`와 스크립트의 `Current: hp`가 글자 그대로 맞는다(6.3절). C++도 같은 규칙이다.
 - `{N, number, ::group-off}`는 묶음 기호 없이 쓴다(연도, ID). ICU 숫자 skeleton 가운데 이것만 받는다.
 - 중첩은 `MaxTextFormatDepth`(8)까지다. `plural`의 `offset:`과 ICU의 `spellout`·`date`·`time`·`duration`은 받지 않는다(날짜·시각은 후속 — 11.3절).

@@ -212,13 +212,21 @@ constexpr bool IsTextPluralKeyword(StringView word) noexcept {
            word == StringView("few") || word == StringView("many") || word == StringView("other");
 }
 
-// 파서다. Handler는 아래 함수를 가진다(검사 모드는 OnArgument만, 출력 모드는 나머지를 부른다).
+// 파서다. Handler는 아래 함수를 가진다(검사 모드는 OnArgument와 선택 hook, 출력 모드는 나머지를
+// 부른다).
 //   constexpr TextPatternError OnArgument(StringView name, TextArgumentUse use);
 //   bool OnLiteral(StringView bytes);
 //   bool OnValue(StringView name, TextPatternValueStyle style, usize josaPair, StringView raw);
 //   bool OnChoiceTarget(StringView name, TextPatternChoice kind, StringView raw,
 //                       TextPatternChoiceTarget& target);
 //   bool OnPluralNumber(StringView name);
+// 검사 모드의 선택 hook(5.2절 구조 꺼내기 — 처리기가 정의할 때만 부른다, 정의하지 않으면 코드가
+// 없다). 둘 다 그 자리의 인자를 OnArgument로 받은 뒤 한 번 부르고, false면 파서는 그 자리의 '{'
+// 위치로 Stopped다. 선택 인자는 안쪽이 먼저다(닫는 순서). 시그니처가 다르면 hook이 불리지 않으므로
+// 정의하는 처리기는 static_assert로 맞는지 확인한다(TextPatternOutline.cpp).
+//   bool OnCheckedValue(StringView name, TextPatternValueStyle style, usize offset);
+//   bool OnCheckedChoice(StringView name, TextPatternChoice kind, const TextPatternCase* cases,
+//                        usize count, usize offset); // cases는 이 호출 동안만 유효
 // 출력 모드는 문법을 먼저 검사한 pattern에만 쓴다(RenderTextPattern이 그렇게 한다).
 // 출력 함수가 false를 돌려주면 파서는 Stopped로 멈춘다(처리기가 자기 오류를 가진다). raw는 인자
 // 자리 원문({ 부터 } 까지 — 값이 없을 때 그대로 보이려고)이다. CaseCapacity는 선택 인자 하나가 담는
@@ -431,6 +439,32 @@ private:
         return error == TextPatternError::None || Fail(error, offset);
     }
 
+    // 검사 모드의 값 자리 hook이다(5.2절 구조 꺼내기). 처리기가 OnCheckedValue를 정의할 때만
+    // 부른다 — 정의하지 않은 처리기(Loc 컴파일 때 검사·intern)는 코드도 비용도 없다. 처리기가
+    // false를 돌려주면 Stopped다.
+    constexpr bool NoteValue(StringView name, TextPatternValueStyle style, usize start) noexcept {
+        if constexpr (requires { handler_.OnCheckedValue(name, style, start); }) {
+            if (!render_ && !handler_.OnCheckedValue(name, style, start)) {
+                return Fail(TextPatternError::Stopped, start);
+            }
+        }
+
+        return true;
+    }
+
+    // 검사 모드의 선택 인자 hook이다(case 배열은 이 호출 동안만 유효 — selector 뷰는 문구를
+    // 빌린다). 처리기가 OnCheckedChoice를 정의할 때만 부른다.
+    constexpr bool NoteChoice(StringView name, TextPatternChoice kind, const TextPatternCase* cases,
+                              usize count, usize start) noexcept {
+        if constexpr (requires { handler_.OnCheckedChoice(name, kind, cases, count, start); }) {
+            if (!render_ && !handler_.OnCheckedChoice(name, kind, cases, count, start)) {
+                return Fail(TextPatternError::Stopped, start);
+            }
+        }
+
+        return true;
+    }
+
     // 인자 자리 하나를 읽는다(pos_는 { ). depth는 이 인자의 깊이다(맨 위 1).
     constexpr bool Argument(uint32 depth, bool emit, usize& chars) noexcept {
         const usize start = pos_;
@@ -466,7 +500,8 @@ private:
 
         if (data_[pos_] == '}') {
             ++pos_;
-            if (!Note(name, TextArgumentUse::Any, nameBegin)) {
+            if (!Note(name, TextArgumentUse::Any, nameBegin) ||
+                !NoteValue(name, TextPatternValueStyle::Plain, start)) {
                 return false;
             }
 
@@ -722,7 +757,8 @@ private:
         return Note(name,
                     kind == TextPatternChoice::Select ? TextArgumentUse::Text
                                                       : TextArgumentUse::Number,
-                    nameBegin);
+                    nameBegin) &&
+               NoteChoice(name, kind, cases, count, start);
     }
 
     constexpr bool NumberArgument(usize start, StringView name, usize nameBegin,
@@ -743,7 +779,7 @@ private:
         }
 
         if (!Expect('}', TextPatternError::InvalidNumberStyle) ||
-            !Note(name, TextArgumentUse::Number, nameBegin)) {
+            !Note(name, TextArgumentUse::Number, nameBegin) || !NoteValue(name, style, start)) {
             return false;
         }
 
@@ -777,7 +813,8 @@ private:
         }
 
         if (!Expect('}', TextPatternError::InvalidArgumentSyntax) ||
-            !Note(name, TextArgumentUse::Any, nameBegin)) {
+            !Note(name, TextArgumentUse::Any, nameBegin) ||
+            !NoteValue(name, TextPatternValueStyle::Josa, start)) {
             return false;
         }
 

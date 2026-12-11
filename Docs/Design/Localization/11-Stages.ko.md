@@ -43,7 +43,9 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | LZ3a | 메모리 안 catalog 재구성(7.6절): snapshot = TextId 정렬 배열 + (revision, 오프셋, 길이) 배열 + 번역 묶음 하나, 이진 탐색, 정렬 뒤 이웃 비교 중복 검사, 한도 `MaxCatalogEntries` 1M·`MaxCatalogBytes` 256 MiB, 해석 작업량은 사슬 단계마다 조회 1(사슬 자체와 revision이 맞는 첫 번역 고르기는 LZ1e에서 끝 — 8.2절) |
 | LZ3b | 언어 태그(8.2절): `CultureTag`(BCP 47 정규화·CLDR 별칭), CLDR 49 likelySubtags·parentLocales·aliases vendoring(`Core/Source/ThirdParty/CldrData`)과 생성 표(`CldrTables.generated.h`, 정책 `cldr-tables` — 5.5절), 확장형·비교형, 부모 사슬, 폴더 고르기(비교형이 같은 폴더가 여럿이면 더 구체적인 쪽 먼저) |
 | LZ3c1 | `TextCatalog` 모듈(Engine Runtime, 새)과 JSON5 catalog 읽기(7.2절 "실행 중 읽기"): `ReadCultureCatalog` — 루트마다 원문 언어 파일과 언어 폴더 파일, 파일 머리 검사(format·culture·domain), 출처 병합(같은 키 다른 원문 `AlreadyExists`), revision(확정 항목은 `translatedFrom`, 확정 전 항목은 지금 원문), 확정 해시 `TextAcceptanceHash`, 읽기 방식(Preview·Accepted — 7.8절), 항목 거부(모르는 키·필드·state, 중복)와 진단(파일·행·열). Localization에 공개 `TextAllocator()` |
-| LZ3c2 | 7.9절 항목 검사 중 실행 중 몫(인자 이름·형식, 문법, selector, 전각 괄호, 문자, 글자 수 한도, 리치 텍스트 태그) — 복수 범주는 LZ4 |
+| LZ3c2a | 서식 문구 구조 꺼내기(5.2절): 검사 모드 파서의 선택 hook(값 자리 표기·선택 인자 case — 기존 처리기는 그대로, Loc 컴파일 때 검사 비용 없음)과 공개 `TextPatternOutline`(인자·사용·josa·선택 인자마다 selector·글자 수) |
+| LZ3c2b | `RichTextMarkup`을 UiFramework에서 Localization으로 옮김(LD31 — 이동만, 이름 공간 `rocks`, 시험도 옮김, UiToolkit 27장 위치 정정) |
+| LZ3c2c | 7.9절 항목 검사 중 실행 중 몫(`CheckTranslatedText` — TextCatalog): 인자 이름·형식, 문법, selector, 전각 괄호, josa 언어, 리치 텍스트 태그, 앞뒤 공백, 보이지 않는 문자, 원문 복사, 글자 수 한도. `ReadCultureCatalog`가 거부 항목은 넣지 않고 진단. 문자 체계 비율·복수 범주는 LZ4 |
 | LZ3d | `TextService`(8.3절): `SetCulture`·`Culture`·`Acquire`·`OnTextRevisionChanged`, 프로세스 전역 revision, 언어 고르기(명령줄 `-culture`·설정 `Internationalization.culture`·OS `platform::GetPreferredUiLanguages`·원문), 진단(언어·TextId마다 한 번 Warning, Trace 카운터 — 8.7절), 엔진 부트에서 시작 화면 전에 만들기, Sandbox·UiDemo·Strata 호스트가 기본 공급자 대신 이것을 쓰기 |
 | LZ3e | 개발 빌드 파일 감시와 재게시(7.8절): 바뀐 언어 파일만 다시 읽어 게시, 파싱 실패면 이전 내용 유지·Error·화면 알림, 항목 검사 실패 항목만 원문 |
 | LZ3f | UI 언어 변경(9.3절): 창 단위 공급자, revision 변경 때 Layout 무효화·`CompositeFont::SetCulture`·창 제목, Strata 설정(`EditorShellArgs::settings`·`OnSynced`)과 게임 미리보기 서비스(8.4절 `Internationalization.previewCulture`) |

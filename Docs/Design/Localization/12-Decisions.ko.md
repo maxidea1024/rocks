@@ -34,6 +34,7 @@
 | LD28 | 코드 문구 원문의 UTF-8은 컴파일 때가 아니라 첫 변환(intern) 때 검사하고 어기면 Fatal, 수집 도구도 본다. 메모 UTF-8은 수집 도구만 | 상수 평가기의 byte 루프가 `Loc` 1만 개에 약 4초를 더함(4.5절 측정), 잘못된 UTF-8은 `\x` 이스케이프로만 생김(소스 인코딩 오류는 컴파일러가 막음), 빌드 시간 최우선 | 권장안(측정 근거) |
 | LD29 | 따옴표는 ICU `DOUBLE_OPTIONAL` 그대로: `'`는 `{`·`}` 앞, plural·selectordinal 바로 아래에서는 `#` 앞에서만 인용을 시작한다. `|`는 특별하지 않다 | 번역자가 쓰는 도구(ICU 기반)와 결과가 같아야 함, ChoiceFormat은 받지 않음 | 권장안(5.2절 정정) |
 | LD30 | clang 바이트코드 상수 해석기(`-fexperimental-new-constant-interpreter`)는 쓰지 않는다(시도 후 되돌림) | consteval 검사 시간을 약 절반으로 줄이지만, clang 22.1.8이 평범한 코드(`StringTests.cpp:269`, `LoggerTests.cpp:390`)에서 접근 위반으로 죽음 — 어느 코드든 빌드를 막을 수 있음. 새 clang 판에서 같은 파일로 다시 시험 | 사용자 결정(켬, 2026-12-04) → 검증 실패로 되돌림 |
+| LD31 | 리치 텍스트 마크업 문법(`RichTextMarkup` — UiToolkit 27.2절)은 Localization에 둔다(UiFramework에서 옮김, LZ3c2b) | 번역문 항목 검사(7.9절 태그 대조 — TextCatalog)와 pseudo 변환(8.5절 — 해석 때 태그 보존)이 UiFramework 아래에서 같은 문법을 써야 함, 파서는 Core만 의존, 공용 하나(복사 금지) | 사용자 결정(2026-12-12 "꺼내시오") |
 
 ### 12.1 버린 안
 
