@@ -535,7 +535,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog);
+    if (auto registered = RegisterShellPanels(panels, makeLabel, resources, outputLog, extensions);
         !registered) {
         return ExitCode(ShellExit::WindowFailed);
     }
