@@ -596,10 +596,9 @@ public:
     // body가 있고 시뮬레이션하는지다(UE IsSimulatingPhysics — body가 있고 운동 종류가 Dynamic).
     // 이동 컴포넌트는 시뮬레이션하는 대상을 움직이지 않는다(Docs/Design/EngineRuntime 34.3절).
     // 여러 body를 가진 파생(SkeletalMeshComponent)은 루트 body 값으로 재정의한다(PhysicsModule
-    // 9.5절 PH9d2).
-    virtual bool IsSimulatingPhysics() const noexcept {
-        return !PhysicsBody().IsNull() && PhysicsBodyMotion() == BodyMotion::Dynamic;
-    }
+    // 9.5절 PH9d2). weld 자식은 weld body 값이다(UE GetBodyInstance()의 WeldParent — PhysicsModule
+    // 9.9.7절 PH9e8b, 뼈 body면 그 뼈 body).
+    virtual bool IsSimulatingPhysics() const noexcept;
 
     // 물리 시뮬레이션을 켜거나 끈다(UE SetSimulatePhysics — bodySettings.simulatePhysics,
     // PhysicsModule 2.3.1·7.1.5절). 켤 때 등록돼 있고 부모가 있으면 먼저 월드 transform을 유지하며
