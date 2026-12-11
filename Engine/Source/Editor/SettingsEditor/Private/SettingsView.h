@@ -4,6 +4,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
 #include <Localization/Text.h>
 #include <Meta/TypeSchema.h>
 #include <Object/ObjectHandle.h>
@@ -12,6 +13,10 @@
 
 namespace rocks::ui {
 
+class Button;
+class HorizontalStack;
+class Hyperlink;
+class MessageDialog;
 class Splitter;
 class TextLabel;
 class TextShaper;
@@ -26,10 +31,14 @@ class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
 class SettingsSession;
+struct SettingsCatalogSection;
 class SettingsTreeSource;
 
 // 범주 트리 키의 범주 표지다(절 키는 카탈로그 번호 + 1이라 이 bit가 없다).
 inline constexpr uint64 SettingsTreeCategoryBit = uint64{1} << 63;
+
+// 보이는 절이 없다는 카탈로그 번호다.
+inline constexpr uint32 SettingsViewNoSection = ~uint32{0};
 
 // 설정 보기 인자다. 참조·포인터는 보기보다 오래 산다(세션은 SettingsSessionHost, 등록부는
 // Inspector 모듈). viewId는 Inspector 보기 식별자(패널 ID 상수)다.
@@ -76,8 +85,38 @@ public:
         return editable_;
     }
 
-    // 대상을 놓는다(세션 문서 구독을 푼다 — 세션을 놓기 전에 부른다). 그 뒤 보기는 비어 있다.
+    // 대상을 놓는다(세션 문서 구독을 푼다 — 세션을 놓기 전에 부른다). 열린 Reset 확인 대화상자는
+    // 취소로 닫는다. 그 뒤 보기는 비어 있다.
     void Release() noexcept;
+
+    // 세션 쓰기 수가 바뀌었으면 저장 줄을 다시 본다(31장 세부 14 c2 — 패널이 프레임마다 부른다).
+    void Refresh() noexcept;
+
+    // 저장 파일(없으면 그 폴더)을 OS 파일 관리자에서 보인다(Show in Explorer). 오류: 저장 줄이
+    // 없음(쓸 수 없는 절) NotFound, platform::RevealInFileManager 오류(Warning을 남긴다).
+    Result<void> RevealSaveFile() noexcept;
+
+    // Reset to Defaults를 묻는다(MessageDialog YesNo — Yes면 ApplyReset). 오류: 쓸 수 없는 절
+    // PermissionDenied, 대화상자 만들기·열기 오류(창 밖 NotReady).
+    Result<void> RequestReset() noexcept;
+
+    // 고른 절의 필드를 대상 층에서 지운다(SettingsSession::ResetSection — 실패는 Warning). 오류:
+    // 쓸 수 없는 절 PermissionDenied, 세션 오류.
+    Result<void> ApplyReset() noexcept;
+
+    // 저장 줄 글자다(숨김이면 빈 Text — 시험·self-test).
+    const Text& SaveLine() const noexcept {
+        return saveLine_;
+    }
+
+    // 저장 파일 경로다(저장 줄이 없으면 빈 글자).
+    StringView SavePath() const noexcept {
+        return savePath_.View();
+    }
+
+    ui::Button* ResetButton() const noexcept {
+        return reset_.Get();
+    }
 
     InspectorView* Inspector() const noexcept {
         return inspector_.Get();
@@ -115,9 +154,14 @@ private:
     Result<void> BuildParts() noexcept;
     // 카탈로그 index 절을 보인다(머리·안내·Inspector 대상).
     void ShowSection(uint32 index) noexcept;
+    // 머리 제목·설명·안내와 Inspector 대상을 section에 맞춘다(ShowSection 몸통).
+    void ShowSectionBody(const SettingsCatalogSection& section) noexcept;
     void OnTreeSelection() noexcept;
     // 안내 줄을 text로 바꾼다(빈 Text면 숨긴다).
     void SetNotice(const Text& text) noexcept;
+    // 저장 줄("Saved to …")과 Reset 단추 켜짐을 고른 절에 맞춘다(31장 세부 14 c2).
+    void RefreshSaveLine() noexcept;
+    Result<void> BuildHeaderRows(ui::VerticalStack& details) noexcept;
     // 라벨을 묶는다(실패는 Warning).
     void BindLabel(ui::TextLabel& label, const Text& text, float fontSize) noexcept;
 
@@ -141,7 +185,20 @@ private:
     SharedPtr<ui::TextLabel> description_;
     SharedPtr<ui::TextLabel> noticeLabel_;
     SharedPtr<InspectorView> inspector_;
+    // 절 머리 저장 줄(글자·Show in Explorer)과 단추 줄(Reset to Defaults)이다.
+    SharedPtr<ui::HorizontalStack> saveRow_;
+    SharedPtr<ui::TextLabel> saveLabel_;
+    SharedPtr<ui::Hyperlink> reveal_;
+    SharedPtr<ui::HorizontalStack> actionRow_;
+    SharedPtr<ui::Button> reset_;
+    SharedPtr<ui::MessageDialog> dialog_;
     Text notice_{};
+    Text saveLine_{};
+    String savePath_;
+    // 저장 줄을 마지막으로 맞춘 때의 세션 쓰기 수다(SettingsWriteReport::writes).
+    uint32 seenWrites_ = 0;
+    // 보이는 절의 카탈로그 번호다(없으면 SettingsViewNoSection).
+    uint32 selectedIndex_ = SettingsViewNoSection;
     TypeId selected_{};
     ObjectHandle shown_{};
     bool editable_ = false;

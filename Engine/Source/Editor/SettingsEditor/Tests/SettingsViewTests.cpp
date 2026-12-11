@@ -6,6 +6,7 @@
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Platform/File.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
@@ -175,6 +176,33 @@ TEST(SettingsView_NoProjectIsReadOnly) {
     CHECK(!view.Notice().IsEmpty());
     REQUIRE(view.Inspector() != nullptr);
     CHECK(view.Inspector()->IsShowingGrid());
+
+    // 절 머리(세부 14 c2): 쓸 층이 없으면 저장 줄이 없고 Reset·Show in Explorer는 거부한다.
+    CHECK(view.SaveLine().IsEmpty());
+    CHECK(view.SavePath().IsEmpty());
+    REQUIRE(view.ResetButton() != nullptr);
+    CHECK(!view.ResetButton()->IsEnabled());
+    CHECK(view.RevealSaveFile().Error() == ErrorCode::NotFound);
+    CHECK(view.RequestReset().Error() == ErrorCode::PermissionDenied);
+    CHECK(view.ApplyReset().Error() == ErrorCode::PermissionDenied);
+}
+
+// 절 머리(세부 14 c2): 쓸 수 있는 절은 저장 줄(사용자 층 파일 — 아직 없으면 "created on first
+// change")과 켜진 Reset 단추를 보인다. 창 밖에서는 확인 대화상자를 열지 못한다(아무것도 지우지
+// 않는다).
+TEST(SettingsView_HeaderShowsSaveLine) {
+    ViewScene scene(true, SettingsContainer::EditorPreferences);
+    SettingsView& view = *scene.view;
+    CHECK(!view.SaveLine().IsEmpty());
+    CHECK(view.SavePath().EndsWith("Editor.json"));
+    REQUIRE(view.ResetButton() != nullptr);
+    CHECK(view.ResetButton()->IsEnabled());
+    CHECK(!view.RequestReset());
+
+    // 프로젝트 층 절은 프로젝트 Config 파일이다.
+    ViewScene project(true, SettingsContainer::ProjectSettings);
+    CHECK(project.view->SavePath().EndsWith("Render.json5"));
+    CHECK(!project.view->SaveLine().IsEmpty());
 }
 
 } // namespace settings_view_tests_file

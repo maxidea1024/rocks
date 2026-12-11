@@ -177,11 +177,16 @@ void SettingsPanel::StartFrameWork() noexcept {
         return;
     }
 
-    // 세션의 밀린 기록 비우기·다시 읽기를 프레임마다 처리한다(31장 세부 10).
+    // 세션의 밀린 기록 비우기·다시 읽기(31장 세부 10)와 쓰기 뒤 절 머리 저장 줄(세부 14 c2)을
+    // 프레임마다 처리한다.
     auto timer =
         app->StartFrameTimer(self, Delegate<void(double)>::CreateLambda([this](double) noexcept {
                                  if (session_ != nullptr && session_->HasPending()) {
                                      session_->Flush();
+                                 }
+
+                                 if (view_) {
+                                     view_->Refresh();
                                  }
                              }));
     if (!timer) {
