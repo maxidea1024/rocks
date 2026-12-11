@@ -389,7 +389,7 @@ index 1418435..4284e19 100644
  	Vec3						mWorldSpaceSwingLimitYRotationAxis;
  	Vec3						mWorldSpaceSwingLimitZRotationAxis;
 diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.cpp b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
-index 7bc01409..14671dbf 100644
+index 7bc0140..016c24c 100644
 --- a/Jolt/Physics/Constraints/ContactConstraintManager.cpp
 +++ b/Jolt/Physics/Constraints/ContactConstraintManager.cpp
 @@ -854,6 +854,17 @@ void ContactConstraintManager::TemplatedGetContactsFromCache(ContactAllocator &i
@@ -427,7 +427,7 @@ index 7bc01409..14671dbf 100644
  
  		// Mark contact as persisted so that we won't fire OnContactRemoved callbacks
  		input_cm.mFlags |= (uint16)CachedManifold::EFlags::ContactPersisted;
-@@ -1554,6 +1568,37 @@ bool ContactConstraintManager::WereBodiesInContact(const BodyID &inBody1ID, cons
+@@ -1554,6 +1568,58 @@ bool ContactConstraintManager::WereBodiesInContact(const BodyID &inBody1ID, cons
  	return kv != nullptr && kv->GetValue().mFirstCachedManifold != ManifoldMap::cInvalidHandle;
  }
  
@@ -462,14 +462,35 @@ index 7bc01409..14671dbf 100644
 +	return found;
 +}
 +
++bool ContactConstraintManager::GetAppliedManifoldImpulse(const SubShapeIDPair &inKey, QuatArg inRotationOfBody2, Vec3 &outImpulseOnBody2, uint &outNumContactPoints) const
++{
++	// Rocks modification: one manifold of the GetAppliedContactImpulse sum, looked up by its own key in the read cache
++	outImpulseOnBody2 = Vec3::sZero();
++	outNumContactPoints = 0;
++	const ManifoldCache &read_cache = mCache[mCacheWriteIdx ^ 1];
++	const MKeyValue *kv = read_cache.Find(inKey, inKey.GetHash());
++	if (kv == nullptr)
++		return false;
++
++	// The cached normal points along the direction that moves body 2 of the key out of the collision, so the impulse acts on body 2 along it
++	const CachedManifold &manifold = kv->GetValue();
++	float lambda = 0.0f;
++	for (uint16 i = 0; i < manifold.mNumContactPoints; ++i)
++		lambda += manifold.mContactPoints[i].mNonPenetrationLambda;
++	const Vec3 world_normal = inRotationOfBody2 * Vec3::sLoadFloat3Unsafe(manifold.mContactNormal);
++	outImpulseOnBody2 = lambda * world_normal.NormalizedOr(Vec3::sZero());
++	outNumContactPoints = manifold.mNumContactPoints;
++	return true;
++}
++
  template <EMotionType Type1, EMotionType Type2>
  void ContactConstraintManager::sGetVelocities(const MotionProperties *inMotionProperties1, const MotionProperties *inMotionProperties2, Vec3 &outLinearVelocity1, Vec3 &outAngularVelocity1, Vec3 &outLinearVelocity2, Vec3 &outAngularVelocity2)
  {
 diff --git a/Jolt/Physics/Constraints/ContactConstraintManager.h b/Jolt/Physics/Constraints/ContactConstraintManager.h
-index ed6f06d2..929e8a99 100644
+index ed6f06d..24cf859 100644
 --- a/Jolt/Physics/Constraints/ContactConstraintManager.h
 +++ b/Jolt/Physics/Constraints/ContactConstraintManager.h
-@@ -158,6 +158,13 @@ public:
+@@ -158,6 +158,18 @@ public:
  	/// Uses the read collision cache to determine if 2 bodies are in contact.
  	bool						WereBodiesInContact(const BodyID &inBody1ID, const BodyID &inBody2ID) const;
  
@@ -480,11 +501,16 @@ index ed6f06d2..929e8a99 100644
 +	/// Returns false (zero impulse, no contact points) when the pair had no contact manifold, for example when both bodies are asleep.
 +	bool						GetAppliedContactImpulse(const BodyID &inBody1ID, const BodyID &inBody2ID, QuatArg inRotationOfLargerBody, Vec3 &outImpulseOnBody2, uint &outNumContactPoints) const;
 +
++	/// Rocks modification: the same sum as GetAppliedContactImpulse for the single sub shape pair manifold inKey, as a world space vector acting on inKey.GetBody2ID().
++	/// inKey is the body and sub shape order that ContactListener::OnContactAdded / OnContactPersisted received (the contact cache uses the same order for its key), so the cached normal is in the local space of inKey.GetBody2ID() and inRotationOfBody2 must be the current rotation of that body.
++	/// Returns false (zero impulse, no contact points) when the read cache has no such manifold, for example when the sub shapes only touched through continuous collision detection.
++	bool						GetAppliedManifoldImpulse(const SubShapeIDPair &inKey, QuatArg inRotationOfBody2, Vec3 &outImpulseOnBody2, uint &outNumContactPoints) const;
++
  	/// Get the number of contact constraints that were found
  	uint32						GetNumConstraints() const											{ return min<uint32>(uint32(mNumConstraintsAndNextConstraintOffset.load(memory_order_relaxed)), mMaxConstraints); }
  
 diff --git a/Jolt/Physics/Constraints/MotorSettings.cpp b/Jolt/Physics/Constraints/MotorSettings.cpp
-index e4daecdd7..5ddbebb0d 100644
+index e4daecd..5ddbebb 100644
 --- a/Jolt/Physics/Constraints/MotorSettings.cpp
 +++ b/Jolt/Physics/Constraints/MotorSettings.cpp
 @@ -20,6 +20,7 @@ JPH_IMPLEMENT_SERIALIZABLE_NON_VIRTUAL(MotorSettings)
@@ -512,7 +538,7 @@ index e4daecdd7..5ddbebb0d 100644
  
  JPH_NAMESPACE_END
 diff --git a/Jolt/Physics/Constraints/MotorSettings.h b/Jolt/Physics/Constraints/MotorSettings.h
-index 25072a363..31659096a 100644
+index 25072a3..3165909 100644
 --- a/Jolt/Physics/Constraints/MotorSettings.h
 +++ b/Jolt/Physics/Constraints/MotorSettings.h
 @@ -77,6 +77,8 @@ public:
@@ -1097,7 +1123,7 @@ index 6cf2b07..10cb9ee 100644
  
  	uint32 num_constraints = ioStep->mNumActiveConstraints;
 diff --git a/Jolt/Physics/PhysicsSystem.h b/Jolt/Physics/PhysicsSystem.h
-index b244a516..b805e035 100644
+index b244a51..9c1db20 100644
 --- a/Jolt/Physics/PhysicsSystem.h
 +++ b/Jolt/Physics/PhysicsSystem.h
 @@ -5,6 +5,7 @@
@@ -1108,7 +1134,7 @@ index b244a516..b805e035 100644
  #include <Jolt/Physics/Collision/NarrowPhaseQuery.h>
  #include <Jolt/Physics/Collision/ContactListener.h>
  #include <Jolt/Physics/Constraints/ContactConstraintManager.h>
-@@ -250,6 +251,20 @@ public:
+@@ -250,6 +251,34 @@ public:
  	/// - During the ContactListener::OnContactRemoved callback this function can be used to determine if this is the last contact pair between the bodies (function returns false) or if there are other contacts still present (function returns true).
  	bool						WereBodiesInContact(const BodyID &inBody1ID, const BodyID &inBody2ID) const { return mContactManager.WereBodiesInContact(inBody1ID, inBody2ID); }
  
@@ -1124,6 +1150,20 @@ index b244a516..b805e035 100644
 +			return false;
 +		}
 +		return mContactManager.GetAppliedContactImpulse(inBody1ID, inBody2ID, lock.GetBody().GetRotation(), outImpulseOnBody2, outNumContactPoints);
++	}
++
++	/// Rocks modification: world space sum of the non-penetration impulses that the contact solver applied to inKey.GetBody2ID() within the single sub shape pair manifold inKey during the last collision step, see ContactConstraintManager::GetAppliedManifoldImpulse.
++	/// inKey uses the body and sub shape order of the contact listener callbacks. Same timing rules as GetAppliedContactImpulse.
++	bool						GetAppliedManifoldImpulse(const SubShapeIDPair &inKey, Vec3 &outImpulseOnBody2, uint &outNumContactPoints) const
++	{
++		BodyLockRead lock(mBodyLockInterfaceLocking, inKey.GetBody2ID());
++		if (!lock.Succeeded())
++		{
++			outImpulseOnBody2 = Vec3::sZero();
++			outNumContactPoints = 0;
++			return false;
++		}
++		return mContactManager.GetAppliedManifoldImpulse(inKey, lock.GetBody().GetRotation(), outImpulseOnBody2, outNumContactPoints);
 +	}
 +
  	/// Get the bounding box of all bodies in the physics system.

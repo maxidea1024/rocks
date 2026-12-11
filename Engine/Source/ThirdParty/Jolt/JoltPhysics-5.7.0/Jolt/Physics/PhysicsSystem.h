@@ -265,6 +265,20 @@ public:
 		return mContactManager.GetAppliedContactImpulse(inBody1ID, inBody2ID, lock.GetBody().GetRotation(), outImpulseOnBody2, outNumContactPoints);
 	}
 
+	/// Rocks modification: world space sum of the non-penetration impulses that the contact solver applied to inKey.GetBody2ID() within the single sub shape pair manifold inKey during the last collision step, see ContactConstraintManager::GetAppliedManifoldImpulse.
+	/// inKey uses the body and sub shape order of the contact listener callbacks. Same timing rules as GetAppliedContactImpulse.
+	bool						GetAppliedManifoldImpulse(const SubShapeIDPair &inKey, Vec3 &outImpulseOnBody2, uint &outNumContactPoints) const
+	{
+		BodyLockRead lock(mBodyLockInterfaceLocking, inKey.GetBody2ID());
+		if (!lock.Succeeded())
+		{
+			outImpulseOnBody2 = Vec3::sZero();
+			outNumContactPoints = 0;
+			return false;
+		}
+		return mContactManager.GetAppliedManifoldImpulse(inKey, lock.GetBody().GetRotation(), outImpulseOnBody2, outNumContactPoints);
+	}
+
 	/// Get the bounding box of all bodies in the physics system.
 	/// Deprecated: Use GetBroadPhaseQuery().GetBounds() instead.
 	AABox						GetBounds() const											{ return mBroadPhase->GetBounds(); }

@@ -147,6 +147,7 @@ PH8b가 끝나면 컴포넌트 세션이 CM14b 골격을 시작할 수 있다(�
 ## 8.7 UE와 다른 점
 
 - 들이지 않는다(PMD26): projection, shock propagation, mass conditioning, `bParentDominates`, plasticity, `ContactTransferScale`, `LimitViolationResponse`, `ContactDistance`(Chaos soft 접촉 띠 — Jolt 한계는 거리 없이 푼다), violated 통지. 필요해지면 따로 단계를 둔다.
+- 한계는 넘은 스텝부터 켜진다(Jolt 축·반경 한계 — `SixDOFConstraint.cpp`의 `d >= limit` 판정). 위치 반올림으로 한계 바로 안에 든 스텝은 구속 힘이 0이고 다음 스텝에 두 스텝치(정지 하중의 약 두 배)를 받는다. 정지 하중 근처에서 끊김 문턱을 잡을 때는 하중의 두 배 넘게 여유를 둔다(10.6절 — double 위치 build에서 시험이 드러냈다).
 - 끊김 판정은 스텝 속도 충격량 합이다(UE는 위치 반복마다 — 아주 짧은 순간 최대 하중은 덜 민감하다). Jolt 위치 단계(Baumgarte) 보정은 λ에 들어가지 않으므로 큰 위치 오차(부모·anchor teleport, 크게 벌어진 frame)는 UE처럼 큰 하중으로 세지 않아 끊기지 않는다.
 - `ReadConstraint` 힘·토크는 힘이다(UE `GetConstraintForce`는 힘 × 스텝 길이 — PMD29, 8.4절).
 - TwistAndSwing drive는 Jolt 사원수 오차로 푼다(축마다 값이 다르면 UE twist·swing 분해와 조금 다르다). 속도만인 회전 축이 다른 축의 위치 drive와 섞일 때도 같다(8.4절).
