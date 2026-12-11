@@ -78,6 +78,51 @@ struct ScriptHostEventDesc {
 // 안에서만 뜻이 있다.
 inline constexpr uint64 ScriptTagNumberBase = uint64(1) << 32;
 
+// 객체가 아닌 실행 중 값(host 값)의 VM Ref 배치다(Docs/Design/ScriptRuntime/20-EI5c.ko.md 24.5절
+// c2-D1): ScriptHostValueBit | 종류 << ScriptHostValueKindShift | 번호. 객체 handle(slot << 32 |
+// generation, slot < ClusterSlotLimit)은 bit 63에 닿지 않아 두 공간이 겹치지 않는다. 같은 값은 같은
+// bit다(VM `==`·Changed가 bit로 비교한다).
+inline constexpr uint64 ScriptHostValueBit = uint64(1) << 63;
+inline constexpr uint32 ScriptHostValueKindShift = 48;
+inline constexpr uint64 ScriptHostValueKindMask = 0xff;
+inline constexpr uint64 ScriptHostValueIndexMask = (uint64(1) << ScriptHostValueKindShift) - 1;
+
+// host 값의 종류다(c2-D1 — 번호는 고정이라 같은 값이 실행마다 같다). 뒤에 CVarRef·LoopHandle이
+// 온다.
+enum class ScriptHostValueKind : uint8 {
+    None,
+    InputAction,
+    Count
+};
+
+// kind·index의 host 값이다. kind가 None·Count 밖이거나 index가 ScriptHostValueIndexMask를 넘으면
+// Fatal이다(공급자 버그 — 스크립트 입력으로는 생기지 않는다).
+//   call.Refs()[0] = MakeScriptHostValue(ScriptHostValueKind::InputAction, index);
+ROCKS_SCRIPTRUNTIME_API uint64 MakeScriptHostValue(ScriptHostValueKind kind, uint64 index) noexcept;
+
+constexpr bool IsScriptHostValue(uint64 value) noexcept {
+    return (value & ScriptHostValueBit) != 0;
+}
+
+// host 값의 종류다(host 값이 아니면 None).
+constexpr ScriptHostValueKind ScriptHostValueKindOf(uint64 value) noexcept {
+    if (!IsScriptHostValue(value)) {
+        return ScriptHostValueKind::None;
+    }
+
+    const uint64 kind = (value >> ScriptHostValueKindShift) & ScriptHostValueKindMask;
+    return kind < static_cast<uint64>(ScriptHostValueKind::Count)
+               ? static_cast<ScriptHostValueKind>(kind)
+               : ScriptHostValueKind::None;
+}
+
+constexpr uint64 ScriptHostValueIndexOf(uint64 value) noexcept {
+    return value & ScriptHostValueIndexMask;
+}
+
+// host 값 종류의 생존 질의다(c2-D2): index가 아직 뜻이 있는지(액션은 사전 안 번호).
+using ScriptHostValueQuery = bool (*)(void* context, uint64 index) noexcept;
+
 // 검증 리터럴 하나의 묶기 요청이다(22절 a-D4). type은 결과 타입 이름(`Tag`·`Soft<DataAsset>`),
 // text는 글자(`Tag("A.B")`의 `A.B`), namedArguments는 이름 지정 인자 표(`이름=bank글자;…` — 없으면
 // 빈 글자)다. 글자는 묶는 동안만 유효하다.
@@ -367,6 +412,21 @@ public:
     // 로그).
     Result<void> AddLiteralProvider(const ScriptLiteralProvider& provider) noexcept;
     Result<void> AddLanguageFunction(const ScriptLanguageFunction& function) noexcept;
+
+    // Sparks 클래스 필드가 VM 전용인지다(엔진 필드로 싣지 않는다): 유지 자원 필드(10절)와
+    // `InputAction`·`InputAction?` 필드(20장 24.5절 c2-D4 — 엔진 대응은 EI5g)다.
+    static bool IsVmOnlyClassField(const sparks::BytecodeModule& bytecode,
+                                   const sparks::BytecodeTypeField& field) noexcept;
+    // VM 전용 필드 중 엔진 노출 attribute(`@edit`·`@save`·`@net`)를 받을 수 없는 것인지다(c2-D4 —
+    // 등록이 사유와 함께 거부한다).
+    static bool IsInputActionClassField(const sparks::BytecodeModule& bytecode,
+                                        const sparks::BytecodeTypeField& field) noexcept;
+
+    // host 값 종류의 생존 질의를 둔다(20장 24.5절 c2-D2 — ScriptRuntime이 모듈 링크 전에 부른다).
+    // context는 runtime보다 오래 산다. 실패(원인 Error 로그): kind가 None·Count 밖이거나 query가
+    // null이면 InvalidArgument, 이미 있는 종류는 AlreadyExists.
+    Result<void> AddHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
+                                  void* context) noexcept;
 
     // 내장 Tag 리터럴·`Tag.Find`·`TagSet.*`가 쓰는 태그 사전이다(22절 a-D5·a-D6 — null이면 없음,
     // 이 host보다 오래 산다). 바꾸는 규칙은 ScriptRuntime::SetTagDictionary가 지킨다.
@@ -1128,6 +1188,14 @@ private:
     };
     Array<LiteralProviderEntry> literalProviders_;
     Array<LanguageFunctionEntry> languageFunctions_;
+    // host 값 종류마다의 생존 질의다(c2-D2 — 종류 번호가 색인, None 칸은 비어 있다).
+    struct HostValueKindEntry {
+        ScriptHostValueQuery query = nullptr;
+        void* context = nullptr;
+    };
+    HostValueKindEntry hostValueKinds_[static_cast<usize>(ScriptHostValueKind::Count)] = {};
+    // host 값이 살아 있는지다(종류 질의가 없으면 거짓).
+    bool IsHostValueAlive(uint64 value) const noexcept;
     const tags::TagDictionary* tags_ = nullptr;
     // 태그 저장 struct의 멤버 FieldId다(PrepareTagValues가 처음 채운다 — 22.5절 a2-D2).
     Guid tagIdField_{};
