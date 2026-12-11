@@ -42,6 +42,10 @@ using NavKind = navigation::NavElementKind;
 
 // Tick마다 agent 하나가 다시 짓는 대기 tile 수다(4.10절 NV4a3a — 동기 처리 상한).
 constexpr usize NavMaxSyncTileRebuildsPerTick = 8;
+
+// 경계 바뀜 한 번에 agent 하나가 tile로 다시 짓는 좌표 수 상한이다(넘으면 지연 전체 다시 짓기 —
+// 4.10절 NV4a3b 리뷰 M1, 동기 4 Tick 분).
+constexpr usize NavMaxBoundsTileRebuilds = 32;
 // 고정 범위를 넘은 경계 바뀜의 전체 다시 짓기 지연(초)이다(4.10절 NV4a3b — 편집기 끌기 동안 한
 // 번만, 마지막 경계 바뀜부터 센다).
 constexpr double NavBoundsRebuildDelay = 0.5;
@@ -722,13 +726,16 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
 
 void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
     navigation::NavDynamicState& state = *dynamic_;
-    bool boundsApplied = false;
+    // 경계를 바꿨으면 agent마다 다시 지을 좌표다(agent i의 좌표는 boundsTileEnds[i - 1]부터
+    // boundsTileEnds[i] 앞까지).
+    Array<NavTileCoord> boundsTiles(NavigationAllocator());
+    Array<usize> boundsTileEnds(NavigationAllocator());
     if (state.boundsChanged) {
         state.boundsChanged = false;
         if (state.boundsRebuildScheduled) {
             ScheduleBoundsRebuild("the navigation bounds changed again");
         } else {
-            boundsApplied = ApplyBoundsChange();
+            (void)ApplyBoundsChange(boundsTiles, boundsTileEnds);
         }
 
         if (fullRebuildRequested_) {
@@ -737,7 +744,7 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
         }
     }
 
-    if (state.dirtyAreas.IsEmpty()) {
+    if (state.dirtyAreas.IsEmpty() && boundsTiles.IsEmpty()) {
         return;
     }
 
@@ -751,18 +758,23 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
             continue;
         }
 
-        // 한 Tick의 새 좌표는 (y, x) 순이고, 이미 대기 중인 좌표는 자리를 지킨다.
+        // 한 Tick의 새 좌표(경계 비교·dirty 영역)는 (y, x) 순이고, 이미 대기 중인 좌표는 자리를
+        // 지킨다.
         coords.Clear();
-        for (const navigation::NavDirtyArea& area : state.dirtyAreas) {
-            // 경계 영역은 경계를 바꿨을 때만 tile이다(아니면 지연 전체 다시 짓기가 덮는다).
-            const bool boundsArea = (area.flags & navigation::NavDirtyNavigationBounds) != 0;
-            if (boundsArea && !boundsApplied) {
-                continue;
+        if (!boundsTileEnds.IsEmpty()) {
+            const usize first = agent == 0 ? 0 : boundsTileEnds[agent - 1];
+            const Span<const NavTileCoord> changed(boundsTiles.Data() + first,
+                                                   boundsTileEnds[agent] - first);
+            if (!coords.TryAppend(changed)) {
+                RequestFullRebuild("dirty tiles", ErrorCode::OutOfMemory);
+                state.dirtyAreas.Clear();
+                return;
             }
+        }
 
+        for (const navigation::NavDirtyArea& area : state.dirtyAreas) {
             if (Result<void> listed =
-                    boundsArea ? NavMeshBuilder::AppendBoundsAreaTiles(navMesh, area.bounds, coords)
-                               : NavMeshBuilder::AppendDirtyTiles(navMesh, area.bounds, coords);
+                    NavMeshBuilder::AppendDirtyTiles(navMesh, area.bounds, coords);
                 !listed && listed.Error() == ErrorCode::OutOfMemory) {
                 RequestFullRebuild("dirty tiles", listed.Error());
                 state.dirtyAreas.Clear();
@@ -792,7 +804,8 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
     state.dirtyAreas.Clear();
 }
 
-bool NavigationWorldSubsystem::ApplyBoundsChange() noexcept {
+bool NavigationWorldSubsystem::ApplyBoundsChange(Array<NavTileCoord>& tiles,
+                                                 Array<usize>& tileEnds) noexcept {
     Array<Box<double>> bounds(NavigationAllocator());
     if (Result<void> collected = CollectNavBounds(*world_, bounds); !collected) {
         RequestFullRebuild("navigation bounds", collected.Error());
@@ -804,27 +817,56 @@ bool NavigationWorldSubsystem::ApplyBoundsChange() noexcept {
         return false;
     }
 
-    // agent마다 경계를 바꾼다. 하나라도 들어맞지 않으면 전체 다시 짓기가 모두를 덮는다.
-    for (NavMesh& navMesh : navMeshes_) {
-        if (!navMesh.IsValid()) {
-            ScheduleBoundsRebuild("an agent has no navmesh to update");
+    // 먼저 모든 agent를 바꾸지 않고 검사한다(하나라도 안 되면 아무 agent도 바꾸지 않는다 — 리뷰
+    // L1).
+    auto schedule = [&](const char* reason) noexcept {
+        tiles.Clear();
+        tileEnds.Clear();
+        ScheduleBoundsRebuild(reason);
+        return false;
+    };
+
+    auto fail = [&](ErrorCode error) noexcept {
+        if (error == ErrorCode::OutOfMemory) {
+            tiles.Clear();
+            tileEnds.Clear();
+            RequestFullRebuild("navigation bounds", error);
             return false;
         }
 
-        Result<void> updated = NavMeshBuilder::UpdateBounds(navMesh, bounds.View());
-        if (updated) {
-            continue;
+        return schedule(error == ErrorCode::CapacityExceeded
+                            ? "the bounds left the fixed navmesh range"
+                            : "the bounds were rejected");
+    };
+
+    if (!tileEnds.TryReserve(navMeshes_.Size())) {
+        return fail(ErrorCode::OutOfMemory);
+    }
+
+    for (const NavMesh& navMesh : navMeshes_) {
+        if (!navMesh.IsValid()) {
+            return schedule("an agent has no navmesh to update");
         }
 
-        if (updated.Error() == ErrorCode::OutOfMemory) {
-            RequestFullRebuild("navigation bounds", updated.Error());
-        } else {
-            ScheduleBoundsRebuild(updated.Error() == ErrorCode::CapacityExceeded
-                                      ? "the bounds left the fixed navmesh range"
-                                      : "the bounds were rejected");
+        const usize first = tiles.Size();
+        if (Result<void> changed =
+                NavMeshBuilder::BoundsChangedTiles(navMesh, bounds.View(), tiles);
+            !changed) {
+            return fail(changed.Error());
         }
 
-        return false;
+        if (tiles.Size() - first > NavMaxBoundsTileRebuilds) {
+            return schedule("the bounds change touches too many tiles");
+        }
+
+        (void)tileEnds.TryPushBack(tiles.Size());
+    }
+
+    // 검사를 지났으면 바꾸기는 할당 실패뿐이다(그때는 다음 Tick 전체 다시 짓기가 모두를 덮는다).
+    for (NavMesh& navMesh : navMeshes_) {
+        if (Result<void> updated = NavMeshBuilder::UpdateBounds(navMesh, bounds.View()); !updated) {
+            return fail(updated.Error());
+        }
     }
 
     return true;
@@ -943,6 +985,8 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         return collected;
     }
 
+    // 전체 빌드는 수집 Warning을 다시 알린다(고쳤다 다시 깨진 문제 — 4.10절 NV4a3b 리뷰 L2).
+    collectWarnings_.Clear();
     const PhysicsSettings defaultPhysics;
     const PhysicsSettings& physics = PhysicsOf(world, defaultPhysics);
     Array<ObjectHandle> components(NavigationAllocator());
@@ -1161,11 +1205,13 @@ void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& pr
             return;
         }
 
-        // 경계 volume 바뀜은 다음 Tick이 경계를 다시 모아 바꾼다(4.10절 NV4a3b).
+        // 경계 volume 바뀜은 영역을 쌓지 않고 다음 Tick이 경계를 다시 모아 비교한다(4.10절
+        // NV4a3b 리뷰 M1).
         const uint8 flags = DirtyFlagOf(areaKind);
         WarnLargeArea(bounds, flags, handle);
         if (areaKind == NavKind::Bounds) {
             state.boundsChanged = true;
+            return;
         }
 
         if (!state.dirtyAreas.TryPushBack(navigation::NavDirtyArea{bounds, flags})) {

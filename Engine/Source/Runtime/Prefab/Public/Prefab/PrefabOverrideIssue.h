@@ -25,6 +25,22 @@ enum class PrefabOverrideEntryKind : uint8 {
     CrossReference
 };
 
+// override 집합 항목 하나의 주소다(종류와 그 목록 안 번호 — PrefabOverrideIssue의 kind·entry와 같은
+// 뜻). 추적 인스턴스의 적용하지 못한 항목 표(PrefabInstanceRecord::unapplied — Docs/Design/Prefab/
+// 15-Pf7Propagation.ko.md 16.6절)가 (kind, entry) 순으로 정렬해 쓴다. 값 형식이다.
+struct PrefabOverrideEntryRef {
+    PrefabOverrideEntryKind kind = PrefabOverrideEntryKind::Value;
+    uint32 entry = 0;
+
+    friend bool operator==(const PrefabOverrideEntryRef&, const PrefabOverrideEntryRef&) = default;
+
+    // (kind, entry) 순서다.
+    friend bool operator<(const PrefabOverrideEntryRef& left,
+                          const PrefabOverrideEntryRef& right) noexcept {
+        return left.kind != right.kind ? left.kind < right.kind : left.entry < right.entry;
+    }
+};
+
 // PrefabOverrideIssue::entry의 "항목이 아니라 원형 본문 값" 표지다(13.6.2절 — 삭제 노드를 가리키던
 // 본문 참조·SoftEntityId 값을 null로 쓴 진단, kind는 Removed).
 inline constexpr uint32 PrefabOverrideBodyEntry = NumericLimits<uint32>::Max();

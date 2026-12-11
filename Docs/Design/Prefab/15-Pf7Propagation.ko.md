@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -85,7 +85,7 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 | 코드 | 항목 | 까닭 |
 |---|---|---|
-| `PrefabOverrideOrphaned` | 값·key·추가·삭제 | 대상 노드·필드가 새 원형에 없다 |
+| `PrefabOverrideOrphaned` | 값·key·추가 | 대상 노드·필드가 새 원형에 없다 |
 | `PrefabOverrideTypeMismatch` | 값·key | wire가 필드 종류와 맞지 않는다 |
 | `PrefabOverrideNeedsReview` | 값·key·추가 | 버전이 다르다(마이그레이션 전) |
 | `PrefabAddedNodeParentMissing` | 추가 | 부모 노드가 없다 |
@@ -118,10 +118,12 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 **시험**(5.3절 PF7 줄의 고아 몫 + 보강). PF7a1a:
 
-- `ObjectRecord_RewriteReferencesAllPositions`(Core): 필드·struct 멤버·배열(ValueArray·RecordList)·정적 배열·Optional·Map 값·InstancedStruct 안 참조와 weak 참조가 모두 바뀌고 0·`uint32` 값은 그대로, 바꾼 수.
-- `ObjectRecord_RewriteReferencesUnitPath`(Core): 단위 경로(struct 멤버 끝·Map 필드 값 칸) 입구가 Record 입구와 같은 결과.
-- `ObjectRecord_RewriteReferencesUnknownAndMismatch`(Core): 모르는 멤버는 건드리지 않고 `unknownMembers`로 셈, 스키마와 다른 wire는 `TypeMismatch`, 손상 Record `CorruptData`, map 오류 전파.
-- `PrefabRebase_UnappliedRecorded`: 고아 값·key·추가·삭제, 타입 불일치, 검토, 부모 없는 추가(자손 포함) 항목이 추적 항목 `unapplied`에 (kind, entry) 순·중복 없이 들고, `PrefabReferenceToRemovedNode`·이름 충돌은 들지 않음, issues null spawn도 같음, 추적 안 함 spawn은 표 없음.
+- `ObjectRecord_RewriteReferencesAllPositions`(Core): 필드·ReadOnly·weak 필드·struct 멤버·정적 배열·StructRefArray 원소·ObjectRefArray·ObjectRefMap 값·중첩 struct 안 참조가 모두 바뀌고 정수 값은 그대로, 바꾼 수, 항등 표는 byte 그대로(두 번호 매기기로 encode한 Record의 byte 대조).
+- `ObjectRecord_RewriteReferencesEventBindings`(Core): 이벤트 바인딩 기록(events 참 encode)의 대상 번호.
+- `ObjectRecord_RewriteReferencesNestedWeak`(Core): 강한 참조를 담을 수 없는 자리(Optional 내부·Map 값 struct·InstancedStruct 내용·그 배열·struct 정적 배열)의 weak 참조, 단위 입구도 같음(fixture `WeakNestHolder`).
+- `ObjectRecord_RewriteReferencesUnitPath`(Core): 단위 경로(최상위·컨테이너 필드·struct 멤버 끝·Map 필드 값 칸) 입구가 Record 입구와 같은 결과, null 값은 map을 부르지 않음.
+- `ObjectRecord_RewriteReferencesUnknownAndMismatch`(Core): 모르는 멤버는 건드리지 않고 `unknownMembers`로 셈, 스키마와 다른 wire는 `TypeMismatch`, 손상 Record·잘린 값 `CorruptData`, map 오류 전파, 등록되지 않은 헤더 타입 `NotFound`, 인자·경로 오류.
+- `PrefabRebase_UnappliedRecorded`: 고아 값·key·추가, 타입 불일치, 검토, 부모 없는 추가(자손 포함) 항목이 추적 항목 `unapplied`에 (kind, entry) 순·중복 없이 들고, `PrefabReferenceToRemovedNode`·이름 충돌·원형 노드 삭제는 들지 않음, issues null spawn도 같음, 추적 안 함 spawn은 표 없음, override 없는 추적 spawn은 빈 표.
 
 PF7a1b:
 
@@ -247,3 +249,10 @@ PF7a1b:
 
 - 16.6절 규칙 3이 기댄 "수집·펼치기가 쓰는 공용 wire 참조 다시 쓰기 부품"은 없다(수집은 handle → 번호 인코딩 콜백, 펼치기는 번호 → handle 해석 콜백만 쓴다 — 바이트만 든 옮긴 payload에는 쓸 수 없다). 참조 wire는 U32라 스키마 없이 찾을 수 없어 Core에 스키마 걷기 부품 `RewriteUnitReferences`·`RewriteRecordReferences`를 새로 둔다(16.6절 "참조 번호 다시 쓰기"). 옛 스키마 payload의 모르는 멤버 안 번호는 고칠 수 없어, 표가 항등이 아니면 그 옮긴 항목을 크게 알리고 버린다.
 - PF7a1을 둘로 나눈다(16.5절): PF7a1a는 Core 부품과 spawn의 `unapplied` 기록, PF7a1b는 수집 옮기기·번호 다시 매기기·되돌리기와 나머지 시험이다.
+
+### 16.13 PF7a1a 구현 기록(개정 6)
+
+- Core `ObjectRecord.h`: `ReferenceNumberMap`(번호 → 번호 콜백, null 0은 부르지 않음), `ReferenceRewriteResult{changed, unknownMembers}`, `ReferenceUnitSlot{Whole, MapValue}`, `RewriteRecordReferences`(Record 머리 schema로 클래스 → 값 struct 순으로 타입을 찾음)와 `RewriteUnitReferences`(lease + 경로 — 중간 단계는 struct 멤버, 끝 단계 필드의 단위 값 또는 Map 값 칸 하나). 제자리에서 4 byte만 바꾸고 길이는 그대로다. 걷는 자리는 16.6절 목록과 같다(InstancedStruct 내용 타입은 머리 schema로 찾고, 등록되지 않았으면 모르는 멤버로 센다).
+- 시험 fixture `WeakNestHolder`(ReflectionTestFixtures — Optional·Map 값·InstancedStruct·그 배열·struct 정적 배열 안 weak 멤버 struct)를 더했다. 클래스 기본값 지문 골든(`ClassDefaults_FingerprintGolden`)에 그 줄과, PF5f1a(6774d4620)에서 빠졌던 `WeakRestoreHolder` 줄을 넣었다.
+- `PrefabOverrideEntryRef{kind, entry}`(PrefabOverrideIssue.h — `==`·(kind, entry) 순 `<`), `PrefabInstanceRecord::unapplied`. 적용 부품 `OverrideApply::AddIssue`가 거부 코드 넷(Cooked 거부 묶음과 같은 판정)의 항목을 정렬·중복 없이 모으고(`Unapplied()`), 추적 spawn이 항목에 옮긴다. 진단 수신 목록이 없어도 같은 길이다.
+- 16.6절 표 정정: 삭제 항목은 spawn에서 고아 진단을 받지 않는다(대상 노드가 원형에 없으면 진단 없이 목적 달성 — 같은 절 본문). 표의 `PrefabOverrideOrphaned` 행에서 삭제를 뺐다.
