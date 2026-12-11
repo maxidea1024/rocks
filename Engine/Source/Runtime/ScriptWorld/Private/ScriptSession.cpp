@@ -32,6 +32,10 @@ ScriptSession::~ScriptSession() noexcept {
     }
 }
 
+usize ScriptSession::CVarChangedBindingCount() const noexcept {
+    return cvars_ ? cvars_->ChangedBindingCount() : 0;
+}
+
 Result<void> ScriptSession::Register(const sparks::BytecodeModule& module,
                                      StringBuilderBase& reason) noexcept {
     auto linked = runtime_->AddModule(module, reason);
@@ -131,7 +135,17 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     }
 
     // 내장 CVar 지원(21-EI5d 25절 d-D3)도 링크가 보는 공급자다 — 모듈 등록 전이다.
-    if (auto installed = detail::InstallScriptCVars(*this, *runtime_); !installed) {
+    if (!cvars_) {
+        auto made = UniquePtr<detail::ScriptCVarSupport>::TryMake(*allocator_, *this, *allocator_);
+        if (!made) {
+            runtime_.Reset();
+            return Result<void>::Failure(made.Error());
+        }
+
+        cvars_ = Move(made.Value());
+    }
+
+    if (auto installed = cvars_->Install(*runtime_); !installed) {
         Log::Error(LogScriptWorld,
                    "Script session could not install the built-in CVar support for World "
                    "{World} ({Error})",
@@ -140,6 +154,19 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         reason.Append("the built-in CVar support could not be installed");
         return installed;
     }
+
+    // `on CVars.Changed()`의 Sync 관찰(25.6절 d3-D4)이다. 묶지 못하고 끝나면 푼다.
+    if (auto watched = cvars_->Watch(world); !watched) {
+        runtime_.Reset();
+        reason.Append("the CVar change observation could not be started");
+        return watched;
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        if (world_ != &world) {
+            cvars_->Unwatch();
+        }
+    };
 
     // Actor 물리 이벤트는 링크가 보므로 모듈 등록보다 먼저 정의한다(15-EI3f 19.14절 f3e-D5).
     if (auto defined = DefineActorEvents(); !defined) {
@@ -218,6 +245,18 @@ Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noex
         reason.Append("the World uses another tag dictionary than the kept script runtime");
         return tagged;
     }
+
+    // 새 World의 설정 문맥·범위를 관찰한다(21-EI5d 25.6절 d3-D4). 묶지 못하고 끝나면 푼다.
+    if (auto watched = cvars_->Watch(world); !watched) {
+        reason.Append("the CVar change observation could not be started");
+        return watched;
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        if (world_ != &world) {
+            cvars_->Unwatch();
+        }
+    };
 
     if (auto bound = runtime_->BindRegistry(world.Objects(), world.Access()); !bound) {
         reason.Append("the kept script runtime could not bind the registry of World ");
@@ -337,6 +376,7 @@ Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept 
         }
 
         SetWorldCallbacks(nullptr);
+        cvars_->Unwatch();
         world_ = nullptr;
         return Result<void>::Success();
     }
@@ -369,6 +409,7 @@ Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept 
 
     // World를 가리키는 콜백을 먼저 푼다(runtime 소멸 전 — D6 순서).
     SetWorldCallbacks(nullptr);
+    cvars_->Unwatch();
     runtime_.Reset();
     registered_ = 0;
     world_ = nullptr;

@@ -10,6 +10,10 @@
 
 namespace rocks {
 
+namespace detail {
+class ScriptCVarSupport;
+} // namespace detail
+
 class World;
 
 // World를 끝낼 때 session을 어떻게 하는지다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.1절 g1-D4 —
@@ -143,6 +147,10 @@ public:
         return world_ != nullptr ? world_ : binding_;
     }
 
+    // 살아 있는 `on CVars.Changed()` 묶음 수다(구독 instance마다 하나 — 21-EI5d 25.6절 d3-D5, 시험·
+    // 진단).
+    usize CVarChangedBindingCount() const noexcept;
+
     // 더한 모듈 수다.
     usize ModuleCount() const noexcept {
         return modules_.Size();
@@ -185,6 +193,9 @@ private:
     // Actor 물리 이벤트 넷을 runtime에 정의한다(모듈 등록 전 — f3e-D5).
     Result<void> DefineActorEvents() noexcept;
 
+    // 내장 CVar 지원이다(21-EI5d 25절 d-D3 — 처음 BindWorld가 만든다). runtime이 이 객체를 함수
+    // 문맥으로 쥐므로 runtime보다 먼저 선언한다(runtime이 먼저 소멸한다).
+    UniquePtr<detail::ScriptCVarSupport> cvars_;
     UniquePtr<ScriptRuntime> runtime_;
     World* world_ = nullptr;
     // BindWorld가 묶는 동안의 World다(끝나면 nullptr — SettingsWorld).

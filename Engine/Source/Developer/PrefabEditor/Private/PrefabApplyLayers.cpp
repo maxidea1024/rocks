@@ -472,6 +472,8 @@ Result<void> ApplySplitter::BuildLayers() noexcept {
         for (usize index = 0; index < set_.added.Size(); ++index) {
             if (promoted_[index] != 0 && set_.addresses[set_.archetypeNodes + index].node == head) {
                 layer.nestedAdded = static_cast<uint32>(index + 1);
+                layer.prefab = set_.added[index].prefab.asset;
+                layer.transform = set_.added[index].transform;
             }
         }
 

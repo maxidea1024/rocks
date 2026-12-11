@@ -599,8 +599,9 @@ TEST(CVar_FindVariableHidesUnderReleaseRules) {
     CHECK(context.FindVariable("render.scope.debug_view").Error() == ErrorCode::NotFound);
     CHECK(context.FindVariable("render.scope.distance").IsOk());
 }
-// 범위 바뀜 비교(14.5절 — 개정 20): 범위 상태가 그대로인 Sync는 false, 범위 값이 바뀐 범위와 그
-// 자식은 true, 다른 범위만 바뀐 범위는 false, 범위 생성·파괴는 true, Global은 false다.
+// 범위 바뀜 비교(14.5절 — 개정 20·21): 범위 상태가 그대로인 Sync는 false, 범위 값이 바뀐 범위와 그
+// 자식은 true, 다른 범위만 바뀐 범위는 false, 값 없는 범위의 생성은 false, 값 있는 범위의 파괴는
+// true, Global은 false다.
 TEST(CVar_ScopeValuesDiffer) {
     ConfigFixture fixture(DevelopmentRules());
     ConfigContext& context = fixture.Context();
@@ -618,7 +619,8 @@ TEST(CVar_ScopeValuesDiffer) {
     REQUIRE(other);
     REQUIRE(context.Sync());
     const SharedPtr<const ConfigSnapshot> created = context.Acquire();
-    CHECK(cvar::ScopeValuesDiffer(*empty, *created, world.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *created, world.Value()));
+    CHECK(!cvar::ScopeValuesDiffer(*empty, *created, player.Value()));
     CHECK(!cvar::ScopeValuesDiffer(*empty, *created, cvar::CVarScopeId{}));
     CHECK(!cvar::ScopeValuesDiffer(*created, *created, world.Value()));
 
@@ -636,6 +638,7 @@ TEST(CVar_ScopeValuesDiffer) {
     CHECK(cvar::ScopeValuesDiffer(*global, *scoped, world.Value()));
     CHECK(cvar::ScopeValuesDiffer(*global, *scoped, player.Value()));
     CHECK(!cvar::ScopeValuesDiffer(*global, *scoped, other.Value()));
+    CHECK(cvar::ScopeValuesDiffer(*empty, *scoped, world.Value()));
 
     // 자식 범위 값은 부모를 바꾸지 않는다.
     REQUIRE(ScopeDistance.Set(500, {.scope = player.Value()}));

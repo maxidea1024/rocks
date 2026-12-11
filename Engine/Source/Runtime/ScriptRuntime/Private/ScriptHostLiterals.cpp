@@ -314,7 +314,7 @@ Result<sparks::VmHostBinding> ScriptHost::BindLanguageEvent(const sparks::VmBind
     }
 
     if (provider == languageEvents_.Size()) {
-        if (request.name.StartsWith("InputAction.")) {
+        if (request.name.StartsWith("InputAction.") || request.name.StartsWith("CVars.")) {
             reason.AppendFormat("'{}': no language event provider for '{}' ({})", request.name,
                                 request.name, LanguageStage(request.name));
             return Out::Failure(ErrorCode::Unsupported);
