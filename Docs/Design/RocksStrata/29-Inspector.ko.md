@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 9(2026-12-11 — ST6b3b2 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 10(2026-12-11 — ST6b3b3 끝). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -127,7 +127,13 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - `FieldHandle::Type()`은 행 값 형식이다(원소 행은 원소 형식 — 값 칸 공장은 이것으로 고르고 읽는다). 등록부 `Find`도 값 형식을 받는다. `FieldHandle::EditContainer(op)`는 머리 handle이면 Add·Clear, 원소 handle이면 Insert·Delete·Duplicate를 18장 `EditContainer`로 보낸다(제목은 기본 — "Add Element" 등, UE도 행 이름 없는 고정 제목). 오류: 없는 키 NotFound, 컨테이너·원소 행이 아니거나 op가 그 행에 맞지 않음 Unsupported, 읽기 전용·명령 없음·정적 배열 PermissionDenied, 끌기 중 Busy.
    - 다시 읽기(`ReadValues`)는 머리마다 대상별 원소 수를 읽어 다름이면 `undetermined`, 지을 때와 다르면 `StructureChanged()`를 켠다(이때 원소 행 읽기 실패 Warning은 내지 않는다 — 다시 짓는다). 원본 `Rebuild()`는 같은 대상으로 표를 다시 짓는다. 격자 hook(`OnArrayAdd` 등)은 명령 뒤 바뀌었으면 `Rebuild()`(격자가 hook 뒤 `Refresh`를 부른다 — 35.10.1), 보기 `Reread`는 바뀌었으면 `Rebuild()` 뒤 격자 `Refresh`다(undo·다른 쪽 편집).
    - `CanArrayInsert`·`CanArrayDuplicate`는 원소 수가 상한 미만이고(Duplicate는 struct 원소가 아니고 — ST6b3b4) 행이 쓰기 가능할 때다.
-4. Set·Map 행(ST6b3b3): 원소 경로 키는 마디 표가 소유한다(경로 해시에 키 wire). Map 원소 행 이름은 키 글자(`FieldValueText`), 값 칸은 값 종류 공장이다. Set 원소 행은 키 글자 읽기 전용 칸이다(키 바꾸기는 29.7절 후속). Insert·Duplicate 메뉴는 없다.
+4. Set·Map 행(ST6b3b3): 원소 경로 키는 마디 표가 소유한다(경로 해시에 키 wire). Map 원소 행 이름은 키 글자, 값 칸은 값 종류 공장이다. Set 원소 행은 키 글자 읽기 전용 칸이다(키 바꾸기는 29.7절 후속). Insert·Duplicate 메뉴는 없다. 구현 모양:
+   - 머리 헤더 문구는 격자 `containerKind`(Set·Map — "{n} Set element(s)"·"{n} Map element(s)")이고 원소 행도 같은 `containerKind`다. 격자는 Map 원소 이름을 원본 `displayName`(키 글자)으로, Set 원소 이름을 배열처럼 번호로 보이고 Set·Map 원소 메뉴는 Delete만 둔다(UiToolkit 35.15 — UE도 Insert·Duplicate는 배열만).
+   - 짓는 쪽 질의(`InspectorCounter`)는 Set·Map이면 키도 묻는다(`InspectorElements` — 원소 수와 삽입 순서 키 wire). 원본은 대상마다 `PathCount`·`PathReadKeys`로 읽고 키를 `AppendValuePathKey`(ObjectRuntime 공용 — ReflectionText와 같은 함수)로 wire로 바꿔, 모든 대상의 수와 키 byte(순서 포함)가 같을 때만 원소 행을 만든다. 다르면 머리가 "Multiple Values"다.
+   - 표는 키마다 자기 wire 버퍼(`keyWires` — 바깥 배열이 자라도 버퍼 주소가 그대로)와 마디별 경로 키 복사(`keys` — 마디 `keyStart`·`keyCount`)를 쥐고 `PathOf`가 단계와 키를 함께 돌려준다. 짓기 Frame은 경로 키와 단계별 원소 순번을 지니며, 원소·멤버 키 씨앗과 persistId는 순번이다(".../slots/0/weight" — 배열과 같은 모양).
+   - Map 원소는 값 종류대로 `Value`·`Struct` 마디(값 struct는 멤버가 자식 — 경로 끝 단계가 Key), Set 원소는 `Key` 마디다(값 칸은 지을 때 만든 키 글자 레이블 — 경로로 읽을 값이 없다, `CanWrite` 거짓, 원소 메뉴는 머리의 읽기 전용 상태를 따른다). 키 글자는 `AppendScalarText`(enum은 열거자 도구 이름 — 이름 없는 값은 정수와 Warning), Name None·null ClassRef·null Soft 참조는 "None", ClassRef는 클래스 표시 이름, Soft 참조는 객체 경로다.
+   - 다시 읽기는 Set·Map 머리마다 수와 키를 다시 읽어 수가 다르거나 보이는 원소 행 키 byte가 다르면 `StructureChanged()`(지우고 다른 키를 넣은 undo·다른 쪽 편집 — 같은 수라도 다시 짓는다).
+   - `FieldHandle::EditContainer`는 Set·Map 원소 행에서 Delete만 받고(Insert·Duplicate Unsupported) `CanArrayInsert`·`CanArrayDuplicate`는 거짓이다. 머리 Add는 기본 키(18장 — 이미 있으면 AlreadyExists 거부).
 
 ### 29.9 개정 이력
 
@@ -142,3 +148,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 7 | 2026-12-11 | ST6b3a 구현 기록(29.4절 14항): Core 값 타입 미러 멤버 `Edit`·범주 노출, `SetMembers` 순서·취소, 기본 공장 32개, 성분·색 편집 상태, Quat 같은 Euler 확정 생략, 29.7절 Quat 다른 회전의 각 하나 확정은 ST6d |
 | 8 | 2026-12-11 | ST6b3b를 b1(`EditContainer`)·b2(배열 행)·b3(Set·Map 행)·b4(struct 원소 Duplicate)로 나눔, ST6b3b 세부(UE 확인 사실·명령 검증과 적용·기본 원소 값·행 모양) |
 | 9 | 2026-12-11 | ST6b3b2 구현 기록(ST6b3b 세부 3항): 노드 Container·More 종류와 값 타입·원소 번호·원소 수, 원소 행 1000개 상한과 More 행, 원소 수 다름은 머리 행만, `FieldHandle::Type()`·`EditContainer`, 구조 바뀜 재구성, 격자 `fixedCount`(UiToolkit 35장 개정 7) |
+| 10 | 2026-12-11 | ST6b3b3 구현 기록(ST6b3b 세부 4항): 표 경로 키(`keyWires`·`keys`), 질의 `InspectorElements`(수 + 키 wire, 모든 대상 byte 같음), Key 마디(Set 키 글자 칸), Map 키 글자 이름(None·ClassRef·Soft·enum 규칙), 키 바뀜 다시 짓기, Set·Map 원소 Delete만, ObjectRuntime `AppendValuePathKey`(ReflectionText 중복 제거), 격자 Set·Map 원소 모양(UiToolkit 35장 개정 8) |
