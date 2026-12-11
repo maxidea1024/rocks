@@ -21,6 +21,7 @@ public sealed class InputActions : EngineModuleRules
     // InputActions.rocksids.json.
     protected override string[] PublicDependencies => ["Core", "Input", "Curves", "ObjectRuntime", "CoreTypeBindings", "Localization", "AssetRuntime", "CurveAssets"];
 
-    // Config: the generated module registration also registers the reflected types of Input's private dependency Config.
-    protected override string[] PrivateDependencies => ["Config"];
+    // Config: the generated module registration also registers the reflected types of Input's private dependency Config. Tags for
+    // the action name rules of the action name dictionary (stage IA10, Docs/Design/InputActions section 8.1).
+    protected override string[] PrivateDependencies => ["Config", "Tags"];
 }

@@ -2,7 +2,9 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Core/Time/GameClock.h>
 #include <Material/EngineMaterialIds.h>
+#include <World/World.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
 
 namespace rocks {
@@ -725,6 +727,18 @@ Result<void> RenderSceneConnection::BuildFrame(FrameArena& arena, RenderSceneVie
 
         render::ViewDesc view;
         World* host = world.GetWorldOrNull();
+        if (host != nullptr) {
+            // view 시간은 월드 시계다(Docs/Design/Renderer 23장 RS0b 송신 — UE UWorld::GetTime()).
+            // deltaTime은 UE DeltaTimeSeconds처럼 시간 배율을 곱한 delta이고 pause에도 흐른다(UE
+            // LevelTick.cpp — pause는 TimeSeconds만 멈춘다). 그래서 pause 중에도 자동 노출 적응이
+            // 이어진다. 공급 함수는 카메라 칸만 채우고, 시간을 고정하려는 시험만 덮어쓴다.
+            const GameClock& clock = host->Clock();
+            view.time = static_cast<float>(clock.GameTimeSeconds());
+            view.realTime = static_cast<float>(clock.UnscaledTimeSeconds());
+            view.deltaTime =
+                static_cast<float>(host->LastStep().unscaledDeltaSeconds * clock.TimeScale());
+        }
+
         if (views != nullptr && host != nullptr && views(user, *host, view)) {
             auto copied = arena.TryNewArray<render::ViewDesc>(1);
             if (!copied) {

@@ -404,3 +404,38 @@ Result<PrefabApplyResult> ApplyPrefabInstance(const PrefabApplyInput& input, Ass
   - `PrefabResolve_NestedOverrideAddedNodeAbsorbed`: 집합 주 층 빈 경로 흡수는 AddressChanged가 없다.
   - `PrefabCollect_CarriedOutKeysAndValues`: 평소 노드와 옮긴 노드가 값 둘·key 하나씩을 가질 때 carriedOut이 옮긴 셋의 위치만 담는다.
   - 남은 시험(흡수한 선언 subobject의 Required, Cooked 흡수·고아, 추가 중첩 층 G 후보 경로, 흡수한 중첩 X 찾기, 앵커 없는 루트 transform)은 PF7c2 Apply 시험 장면에서 함께 쓴다.
+
+#### 16.29.9 PF7c1 병합 구현 확정(개정 28)
+
+16.29.7절을 구현하며 정한 세부다.
+
+- **`layer`는 층 원형이다**: O에 추가 중첩(NestedInstance G)이 있으면 A에는 G 층 노드 `([G] + rest, x)`가 있다. 16.29.7절의 세 경우(O 원형 칸·O 추가 노드·`layer` 노드)에는 이 노드가 없어 계약 위반이 되던 빈틈이다. 그래서 `layer`는 O의 추가 중첩 층을 붙인 층 원형(`MakePlacementLayeredArchetype(기준, O)` — 15.29.15절)이다. 추가 중첩이 없으면 기준 원형 그대로다. 그러면 G 층 노드도 `layer.FindNode`로 찾는 `layer` 노드다. 타입·Outer도 층 원형 본문 NodeTable에서 얻는다.
+- **노드 타입**(참조 번호 다시 쓰기용):
+  - `layer` 노드: NodeTable 타입. 선언 subobject는 소유 노드 타입의 subobject 표다(수집 노드 판정과 같다).
+  - 추가 Object: `type`. 추가 DeclaredSubobject: 소유 노드(`parent`) 타입의 subobject 표다.
+  - `layer`에 없는 O 원형 칸(고아 — 원형에서 사라진 노드)은 타입이 없다. O→R 번호 표가 항등이 아니면 그 항목의 wire를 `ScanWireNumbers`로 훑는다. 바뀔 번호(O 추가 노드 번호)가 있거나 Opaque 자리가 있으면 실패한다(`InvalidArgument`·`PrefabOverrideNeedsReview`). 없으면 byte 그대로 둔다.
+- **O 번호 표가 항등인 경우**: S_L만 쓰는 `layer` 주소가 없고 버린 O 추가 노드도 없으면 O→R은 항등이다. 그때 O 항목은 다시 쓰지 않는다.
+- **옛 버전 항목**: 단위의 노드 타입에 대한 그 집합의 typeVersions 행이 없거나 지금 버전과 다르면 지금 스키마 걷기를 믿지 않는다. 옛 버전에서 참조였던 자리를 지금 스키마가 정수로 볼 수 있어서다. 고아 칸처럼 wire로 본다(바뀔 번호가 있으면 `PrefabOverrideNeedsReview` 실패). Record는 `changedInMismatched`가 0이 아니거나 모르는 멤버가 있으면 wire로 본다(16.6절과 같은 판정).
+- **O 원형 칸은 대개 layer 전부다**: 수집은 원형 노드 주소를 모두 낸다. 그래서 S_L만 쓰는 layer 주소는 O를 모은 뒤 layer가 노드를 얻었을 때(또는 추가 중첩 G 층 노드)만 생긴다.
+- **덮기 경계**(같은 R 주소):
+  - O 값과 S_L 값의 경로가 접두 겹침(같음 포함)이면 O 값을 버린다.
+  - O key 경로가 S_L 값 경로와 같으면 섞임 실패다. S_L 값 경로가 O key 경로의 진접두면 O key를 버린다(`PrefabMerge_WholeValueDropsKeys`).
+  - O 값 경로가 S_L key 경로의 접두(같음 포함)면 섞임 실패다. O 통째 값의 일부를 key로 덮을 수 없다(접기 없음).
+  - (경로, keyKind, key)가 같은 O key는 버린다.
+- **R에 남는 칸**: 덮기·삭제로 항목을 모두 잃은 원형 칸 주소도 R 주소 표에 남긴다(번호를 바꾸지 않는다). 참조 대상일 수 있고, 항목 없는 주소는 spawn이 보지 않는다.
+- **S_L 추가 노드의 부모**: 지운 노드나 그 자손 아래 S_L 추가 노드는 계약 위반 `InvalidArgument`다(같은 인스턴스 수집은 그런 집합을 내지 않는다).
+- **정렬 비교 공용화**: 값·key 정렬 비교(`ValueOverrideLess`·`KeyOverrideLess`)를 PrefabEditor 내부 헤더 `PrefabOverrideOrder.h`로 옮겨 수집과 병합이 같이 쓴다.
+- **구현**: PrefabEditor `PrefabOverrideMerge.h`·`PrefabOverrideMerge.cpp`. `out`이 `base`·`apply`와 같은 객체면 읽기 전에 `InvalidArgument`다(out 그대로). 그 밖의 실패는 out을 빈 집합으로 둔다.
+- **시험**(PrefabOverrideMergeTests.cpp — 등식 시험은 spawn(Q, R)을 모은 집합과 spawn(Q, O) 위에 같은 고침을 한 뒤 모은 집합을 항목마다 비교한다):
+  - `PrefabMerge_ValueReplaces`·`PrefabMerge_KeyReplaces`
+  - `PrefabMerge_RemoveArchetypeNodeDropsEntries`: 원형 노드 삭제가 그 O 항목과 그 아래 O 추가 노드를 버린다.
+  - `PrefabMerge_RemoveAddedNodeDropsSubtree`: O 추가 최상위 Actor 삭제가 그 아래 추가 Component까지 버린다.
+  - `PrefabMerge_AddedRenumbers`: S_L만 쓰는 layer 노드가 원형 칸 끝에 들어가 O 추가 번호가 밀리고, 부모·참조 번호가 R 번호다.
+  - `PrefabMerge_StaleVersionConflictFails`·`PrefabMerge_MixedKindsFail`·`PrefabMerge_WholeValueDropsKeys`
+  - `PrefabMerge_SameAsLayeredSpawn`: 값·key·Optional·참조·추가 노드를 섞은 등식이다.
+  - `PrefabMerge_UnknownAddressFails`: 세 경우 어디에도 없는 S_L 주소와 out 별칭을 거부한다.
+- **리뷰 반영**:
+  - S_L 추가 NodeGuid는 남은 O 추가 노드뿐 아니라 O 빈 경로 원형 칸(고아 포함)·layer 빈 경로 노드와도 대조한다. 겹치면 그 추가 항목으로 `PrefabDuplicateNodeGuid`다(결과 검증의 뭉개진 진단 대신).
+  - 모든 실패는 Error 로그를 남긴다(out 별칭 거부, layer 노드 타입 lease 실패, 실패 뒤 out 비움).
+  - 시험 더함: `PrefabMerge_AddedNodeValueEdited`(S_L이 O 추가 노드 값을 고침 — 등식), `PrefabMerge_OrphanSlotCheckedByWire`(고아 칸 wire 판정 통과·실패), `PrefabMerge_MixedKindsValueSideFails`.
+  - 추가 중첩 G가 있는 층 원형을 `layer`로 넘기는 경우와 옛 버전 추가 Record 실패는 층 원형 장면이 있는 PF7c2 Apply 시험(`PrefabApply_VariantMerges`·`PrefabApply_SessionNestedAddedNested`)에서 함께 쓴다.

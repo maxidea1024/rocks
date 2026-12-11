@@ -987,13 +987,23 @@ public static class InstalledSdk
 
     // manifest를 뺀 SDK 파일의 상대 경로 전체다. 링크(symlink·junction)는 거부한다. OneDrive 자리 표시자·중복 제거 파일처럼 링크가 아닌 reparse
     // point는 보통 파일이다(Docs/Design/ProjectFiles.ko.md 10.6절).
-    private static HashSet<string> Inventory(string sdk)
+    // SDK Strata가 실행 중 SDK 안에 쓰는 폴더다(엔진 마운트 휴지통·너겟 캐시·잠금 — Docs/Design/RocksStrata 30.7절). export는
+    // 싣지 않고 파일 목록 검사도 보지 않는다(UE FPaths::EngineIntermediateDir가 설치 엔진에서도 엔진 폴더인 것과 같다).
+    internal static readonly string[] RuntimeWriteDirectories = ["Engine/Saved", "Engine/Intermediate"];
+
+    // SDK 뿌리 아래 파일의 상대 경로('/' 구분)다. manifest 파일과 RuntimeWriteDirectories 아래는 뺀다. 링크가 있으면 거부한다.
+    internal static HashSet<string> Inventory(string sdk)
     {
         var actual = new HashSet<string>(StringComparer.Ordinal);
         void Visit(string directory)
         {
             foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
             {
+                if (RuntimeWriteDirectories.Contains(Path.GetRelativePath(sdk, entry).Replace('\\', '/'), StringComparer.Ordinal))
+                {
+                    continue;
+                }
+
                 if (FileLinks.IsLink(entry))
                 {
                     throw new InvalidDataException("SDK inventory must not contain linked files/directories.");

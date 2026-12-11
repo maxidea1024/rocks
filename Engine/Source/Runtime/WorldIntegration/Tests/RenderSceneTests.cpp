@@ -258,6 +258,94 @@ TEST(WorldIntegration_RenderSceneWaitsForEngineDefault) {
     rig.connection->Commit(true);
 }
 
+// 카메라 칸만 채우는 view 공급 함수다(시간은 연결이 월드 시계로 미리 채운다).
+bool CameraOnlyView(void* user, World& world, render::ViewDesc& out) noexcept {
+    (void)user;
+    (void)world;
+    out.cameraLocation = Vec3d(0.0, 0.0, 100.0);
+    return true;
+}
+
+// 시간을 고정하는 view 공급 함수다(시험·캡처가 덮어쓰는 경우).
+constexpr float PinnedViewTime = 42.0f;
+
+bool PinnedTimeView(void* user, World& world, render::ViewDesc& out) noexcept {
+    (void)user;
+    (void)world;
+    out.time = PinnedViewTime;
+    return true;
+}
+
+constexpr double ViewTimeTolerance = 1e-5;
+
+bool NearSeconds(double value, double expected) noexcept {
+    return value >= expected - ViewTimeTolerance && value <= expected + ViewTimeTolerance;
+}
+
+// view 시간(23장 RS0b 송신, UE UWorld::GetTime()): time은 게임 시간(pause면 멈춤), realTime은
+// unscaled 시간(pause에도 감), deltaTime은 시간 배율을 곱한 마지막 delta다(UE DeltaTimeSeconds —
+// pause에도 감). 공급 함수가 바꾼 값이 이긴다.
+TEST(WorldIntegration_RenderSceneFillsViewTimeFromWorldClock) {
+    SceneRig rig;
+    REQUIRE(rig.Begin());
+    constexpr double Step = 1.0 / 60.0;
+    constexpr int32 RunningSteps = 3;
+    for (int32 index = 0; index < RunningSteps; ++index) {
+        REQUIRE(rig.world->Tick(Step));
+    }
+
+    RenderSceneFrame frame;
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &CameraOnlyView, nullptr, frame));
+    REQUIRE(frame.packets.Size() == 1);
+    REQUIRE(frame.packets[0].views.Size() == 1);
+    const render::ViewDesc& running = frame.packets[0].views[0];
+    CHECK(running.cameraLocation.z == 100.0);
+    CHECK(running.time > 0.0f);
+    CHECK(NearSeconds(running.time, rig.world->Clock().GameTimeSeconds()));
+    CHECK(NearSeconds(running.time, RunningSteps * Step));
+    CHECK(NearSeconds(running.realTime, rig.world->Clock().UnscaledTimeSeconds()));
+    CHECK(NearSeconds(running.deltaTime, Step));
+    const float runningTime = running.time;
+    const float runningRealTime = running.realTime;
+    rig.connection->Commit(true);
+
+    // pause: 게임 시간은 멈추고 real 시간과 delta는 간다(UE와 같음).
+    rig.world->SetPaused(true);
+    (void)rig.arena.Reset();
+    REQUIRE(rig.world->Tick(Step));
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &CameraOnlyView, nullptr, frame));
+    REQUIRE(frame.packets[0].views.Size() == 1);
+    const render::ViewDesc& paused = frame.packets[0].views[0];
+    CHECK(paused.time == runningTime);
+    CHECK(NearSeconds(paused.deltaTime, Step));
+    CHECK(NearSeconds(paused.realTime, runningRealTime + Step));
+    rig.connection->Commit(true);
+
+    // 시간 배율: time과 delta가 배율만큼 느리게 간다.
+    constexpr double HalfScale = 0.5;
+    rig.world->SetPaused(false);
+    REQUIRE(rig.world->Clock().SetTimeScale(HalfScale));
+    (void)rig.arena.Reset();
+    REQUIRE(rig.world->Tick(Step));
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &CameraOnlyView, nullptr, frame));
+    REQUIRE(frame.packets[0].views.Size() == 1);
+    const render::ViewDesc& scaled = frame.packets[0].views[0];
+    CHECK(NearSeconds(scaled.deltaTime, Step * HalfScale));
+    CHECK(NearSeconds(scaled.time, runningTime + Step * HalfScale));
+    rig.connection->Commit(true);
+
+    // 공급 함수가 시간을 덮어쓰면 그 값이다.
+    (void)rig.arena.Reset();
+    rig.connection->Update();
+    REQUIRE(rig.connection->BuildFrame(rig.arena, &PinnedTimeView, nullptr, frame));
+    REQUIRE(frame.packets[0].views.Size() == 1);
+    CHECK(frame.packets[0].views[0].time == PinnedViewTime);
+    rig.connection->Commit(true);
+}
+
 constexpr double LightTolerance = 1e-3;
 
 bool Near(double value, double expected, double tolerance = LightTolerance) noexcept {

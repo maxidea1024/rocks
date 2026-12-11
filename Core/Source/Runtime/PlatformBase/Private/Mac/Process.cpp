@@ -849,6 +849,123 @@ void Process::Close() noexcept {
     AlignedFree(state);
 }
 
+FileStatus LaunchDetachedProcess(const ProcessStartInfo& info, DetachedProcess& launched) noexcept {
+    launched = DetachedProcess{};
+    auto status = detail::ValidateDetachedStartInfo(info);
+    if (!status) {
+        return status;
+    }
+
+    CStringBlock executable;
+    status = BuildExecutablePath(info, executable);
+    if (!status) {
+        return status;
+    }
+
+    CStringBlock arguments;
+    char** argv = nullptr;
+    status = BuildArguments(info, arguments, argv);
+    if (!status) {
+        return status;
+    }
+
+    CStringBlock directory;
+    if (detail::HasWorkingDirectory(info)) {
+        if (!directory.Allocate(info.workingDirectoryBytes + 1u)) {
+            return {FileCode::OutOfMemory, 0};
+        }
+
+        MemoryCopy(directory.Data(), info.workingDirectory, info.workingDirectoryBytes);
+        directory.Data()[info.workingDirectoryBytes] = '\0';
+        struct stat directoryStatus{};
+        if (stat(directory.Data(), &directoryStatus) != 0) {
+            return Errno();
+        }
+
+        if (!S_ISDIR(directoryStatus.st_mode)) {
+            return {FileCode::WrongType, 0};
+        }
+    }
+
+    posix_spawn_file_actions_t actions;
+    posix_spawnattr_t attributes;
+    int result = posix_spawn_file_actions_init(&actions);
+    if (result != 0) {
+        return detail::PosixFileError(result);
+    }
+
+    result = posix_spawnattr_init(&attributes);
+    if (result != 0) {
+        posix_spawn_file_actions_destroy(&actions);
+        return detail::PosixFileError(result);
+    }
+
+    // 표준 스트림 셋은 /dev/null이다. 작업 디렉터리를 바꾼다.
+    status = OpenNull(STDIN_FILENO, O_RDONLY, actions);
+    if (status) {
+        status = OpenNull(STDOUT_FILENO, O_WRONLY, actions);
+    }
+
+    if (status) {
+        status = OpenNull(STDERR_FILENO, O_WRONLY, actions);
+    }
+
+    if (status && detail::HasWorkingDirectory(info)) {
+        result = posix_spawn_file_actions_addchdir_np(&actions, directory.Data());
+        status = result == 0 ? FileStatus{} : detail::PosixFileError(result);
+    }
+
+    // 새 세션(부모의 그룹·제어 터미널과 끊는다), 빈 신호 마스크와 기본 신호 처리, file action으로
+    // 연 fd 말고는 모두 닫기다.
+    sigset_t mask;
+    sigemptyset(&mask);
+    sigset_t defaults;
+    sigfillset(&defaults);
+    sigdelset(&defaults, SIGKILL);
+    sigdelset(&defaults, SIGSTOP);
+    if (status) {
+        const short flags = POSIX_SPAWN_SETSID | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF |
+                            POSIX_SPAWN_CLOEXEC_DEFAULT;
+        result = posix_spawnattr_setflags(&attributes, flags);
+        if (result == 0) {
+            result = posix_spawnattr_setsigmask(&attributes, &mask);
+        }
+
+        if (result == 0) {
+            result = posix_spawnattr_setsigdefault(&attributes, &defaults);
+        }
+
+        status = result == 0 ? FileStatus{} : detail::PosixFileError(result);
+    }
+
+    pid_t pid = -1;
+    if (status) {
+        result = posix_spawn(&pid, executable.Data(), &actions, &attributes, argv,
+                             *_NSGetEnviron());
+        status = result == 0 ? FileStatus{} : SpawnError(result);
+    }
+
+    posix_spawn_file_actions_destroy(&actions);
+    posix_spawnattr_destroy(&attributes);
+    if (!status) {
+        return status;
+    }
+
+    // 회수하지 않는다(분리 — 부모가 끝나면 launchd가 회수한다).
+    launched.processId = static_cast<uint32>(pid);
+    if (info.priority == ProcessPriority::Low) {
+        errno = 0;
+        const int current = getpriority(PRIO_PROCESS, 0);
+        if (errno == 0) {
+            const int lowered =
+                current + LowPriorityNice > MaxNice ? MaxNice : current + LowPriorityNice;
+            setpriority(PRIO_PROCESS, static_cast<id_t>(pid), lowered);
+        }
+    }
+
+    return {};
+}
+
 ProcessRunResult RunProcess(const ProcessStartInfo& info,
                             const ProcessRunOptions& options) noexcept {
     ProcessRunResult result;
