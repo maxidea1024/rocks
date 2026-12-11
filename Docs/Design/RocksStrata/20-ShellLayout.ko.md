@@ -80,7 +80,7 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
-| 7 | 2026-12-12 | 주 툴바 설계(20.11절 STD164–STD166, 단계 L3) — 등록부 메뉴 `Shell.MainToolBar`·`Shell.MainToolBar.Settings`, `ShellToolBar`, File·Play·Settings 셸 항목 |
+| 7 | 2026-12-12 | 주 툴바 설계·구현(20.11절 STD164–STD166, 단계 L3 완료) — 등록부 메뉴 `Shell.MainToolBar`·`Shell.MainToolBar.Settings`, `ShellToolBar`, File·Play·Settings 셸 항목 |
 | 6 | 2026-12-12 | L2 구현 끝: `PanelDrawer`·`PanelDrawerHost`·`ShellDrawers`, `DrawerDesc::order`, `FinishAnimations`, `SearchBox` 초점 위임, Content Drawer 문구는 Asset Browser 모듈 키 |
 | 5 | 2026-12-12 | 상태 표시줄 서랍 설계(20.10절 STD158–STD163, 단계 L2a–L2c) |
 | 4 | 2026-12-12 | UE 기본 배치(20.9절 STD157): 가운데 레벨 뷰포트 자리, 오른쪽 기둥 Outliner·Inspector(가장자리), 아래 Asset Browser·Output Log, Tool Parts 기본 닫힘, `DockAtEdge`, 판 6. 후속 L2 서랍·L3 툴바 |
@@ -197,6 +197,6 @@ public:
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
-| L3 | `ShellToolBar`, 메뉴 이름·묶음, 아이콘 키 `icons::Save`·`Play`·`Settings`(SVG는 있음), `ShellContent::toolBar`, Settings Editor 항목, `ShellLevels::MainFrameCommandList` | self-test `CheckToolBar`·캡처 직접 확인, Settings Editor self-test |
+| L3 | 완료 — `ShellToolBar`, 메뉴 이름·묶음, 아이콘 키 `icons::Save`·`Play`·`Settings`(SVG는 있음), `ShellContent::toolBar`, Settings Editor 항목, `ShellLevels::MainFrameCommandList` | self-test `CheckToolBar`·캡처 직접 확인, Settings Editor self-test |
 
 7. **한계·후속**: Add·모드 콤보는 ST9b 뒤다. 툴바 항목마다 글자 보이기를 정하지 못한다(빌더 단위 — UE `StyleNameOverride`). 등록부가 바뀔 때마다 두 툴바를 다시 지어 열린 콤보 메뉴가 닫힌다(드묾 — 메뉴 막대와 같은 규칙).
