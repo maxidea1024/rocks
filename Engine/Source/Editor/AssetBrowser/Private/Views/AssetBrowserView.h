@@ -56,6 +56,7 @@ class EditorAssetSession;
 class EditorCommands;
 class MenuRegistry;
 enum class AssetBrowserMenuSection : uint8;
+class PanelHost;
 class ShellAssetBrowsing;
 class ShellAssetEvents;
 struct AssetBrowserActionResult;
@@ -122,9 +123,14 @@ public:
     }
 
     // 셸 에셋 브라우저 연결에 이 보기를 건다(29장 ST6b3d 세부 5 — 셸 PanelContext::assetBrowsing,
-    // 이 부품보다 오래 산다, 소멸자가 뗀다). null이면 걸지 않는다. 이미 다른 보기가 걸려 있으면
-    // Warning 뒤 걸지 않는다.
-    void SetBrowsing(ShellAssetBrowsing* browsing) noexcept;
+    // 이 부품보다 오래 산다, 소멸자가 뗀다). host·panel은 이 보기를 앞에 내는 곳이다(PanelContext의
+    // host·panel — 셸 Content Drawer가 만든 것이면 null·빈 값). 건 보기가 주 브라우저가 되고 사람이
+    // 누를 때마다 다시 주 브라우저가 된다(20.10절 STD162). null이면 걸지 않는다. 걸기 실패는
+    // Warning이다.
+    void SetBrowsing(ShellAssetBrowsing* browsing, PanelHost* host, StringView panel) noexcept;
+
+    // 누르면 셸의 주 브라우저가 된다(아래로 흘려보낸다).
+    ui::PointerReply OnPreviewPointerDown(const ui::PointerEvent& event) noexcept override;
 
     // AssetBrowsingProvider다(29장 ST6b3d 세부 5): 고른 에셋(폴더 빼고 보기 순서)과 에셋 보이기
     // (색인 id → 경로 → 목록 키 → Show in Folder, 목록에 없으면 모델을 다시 만든 뒤 한 번 더).

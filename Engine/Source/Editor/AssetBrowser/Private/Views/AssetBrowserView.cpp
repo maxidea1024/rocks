@@ -141,7 +141,7 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
-    SetBrowsing(nullptr);
+    SetBrowsing(nullptr, nullptr, StringView());
     if (subscription_ != 0) {
         events_.Unsubscribe(subscription_);
     }

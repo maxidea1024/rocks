@@ -1,4 +1,5 @@
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Panels/PanelHost.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 
@@ -6,60 +7,122 @@
 
 namespace rocks::editor {
 
-ShellAssetBrowsing::ShellAssetBrowsing(Allocator& allocator) noexcept : panel_(allocator) {
+ShellAssetBrowsing::ShellAssetBrowsing(Allocator& allocator) noexcept
+    : allocator_(allocator), entries_(allocator) {
 }
 
-Result<void> ShellAssetBrowsing::SetProvider(AssetBrowsingProvider& provider,
-                                             StringView panel) noexcept {
-    if (provider_ != nullptr && provider_ != &provider) {
-        return Result<void>::Failure(ErrorCode::AlreadyExists);
-    }
+ShellAssetBrowsing::~ShellAssetBrowsing() noexcept = default;
 
-    if (panel.IsEmpty()) {
+Result<void> ShellAssetBrowsing::AddProvider(AssetBrowsingProvider& provider, PanelHost* host,
+                                             StringView panel) noexcept {
+    if (host != nullptr && panel.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (auto named = panel_.TryAssign(panel); !named) {
+    // 자리 복사를 먼저 마쳐 실패하면 아무것도 바뀌지 않게 한다.
+    String copied(allocator_);
+    if (auto named = copied.TryAssign(panel); !named) {
         return named;
     }
 
-    provider_ = &provider;
-    return Result<void>::Success();
-}
-
-void ShellAssetBrowsing::RemoveProvider(AssetBrowsingProvider& provider) noexcept {
-    if (provider_ == &provider) {
-        provider_ = nullptr;
-    }
-}
-
-void ShellAssetBrowsing::SetPanelOpener(PanelOpener&& opener) noexcept {
-    opener_ = Move(opener);
-}
-
-Result<void> ShellAssetBrowsing::SelectedAssets(Array<AssetId>& out) noexcept {
-    if (provider_ == nullptr) {
+    if (const usize index = IndexOf(provider); index != entries_.Size()) {
+        Entry& entry = *entries_[index];
+        entry.host = host;
+        entry.panel = Move(copied);
+        MoveToFront(index);
         return Result<void>::Success();
     }
 
-    return provider_->SelectedAssets(out);
+    auto made = UniquePtr<Entry>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    made.Value()->provider = &provider;
+    made.Value()->host = host;
+    made.Value()->panel = Move(copied);
+    return entries_.TryPushBack(Move(made.Value()));
+}
+
+void ShellAssetBrowsing::RemoveProvider(AssetBrowsingProvider& provider) noexcept {
+    if (const usize index = IndexOf(provider); index != entries_.Size()) {
+        (void)entries_.TryRemoveAt(index);
+    }
+}
+
+void ShellAssetBrowsing::NoteActive(AssetBrowsingProvider& provider) noexcept {
+    if (const usize index = IndexOf(provider); index != entries_.Size()) {
+        MoveToFront(index);
+    }
+}
+
+AssetBrowsingProvider* ShellAssetBrowsing::Primary() const noexcept {
+    return entries_.IsEmpty() ? nullptr : entries_[entries_.Size() - 1]->provider;
+}
+
+void ShellAssetBrowsing::SetFallbackRevealer(FallbackRevealer&& revealer) noexcept {
+    fallback_ = Move(revealer);
+}
+
+Result<void> ShellAssetBrowsing::SelectedAssets(Array<AssetId>& out) noexcept {
+    AssetBrowsingProvider* primary = Primary();
+    if (primary == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return primary->SelectedAssets(out);
 }
 
 Result<void> ShellAssetBrowsing::ShowAsset(AssetId asset) noexcept {
-    if (opener_.IsBound() && !panel_.IsEmpty()) {
-        // 닫힌 패널을 다시 열면 그 보기가 provider로 다시 걸린다.
-        if (auto opened = opener_.Execute(panel_.View()); !opened) {
-            Log::Warning(LogEditorFramework,
-                         "The Asset Browser panel '{Panel}' could not be opened ({Error})",
-                         panel_.View(), ErrorCodeName(opened.Error()));
+    if (entries_.IsEmpty() && fallback_.IsBound()) {
+        // 대체 보이기가 브라우저를 열면 그 보기가 provider로 걸린다.
+        if (auto revealed = fallback_.Execute(); !revealed) {
+            Log::Warning(LogEditorFramework, "No Asset Browser could be opened ({Error})",
+                         ErrorCodeName(revealed.Error()));
         }
     }
 
-    if (provider_ == nullptr) {
+    if (entries_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    return provider_->ShowAsset(asset);
+    Entry& primary = *entries_[entries_.Size() - 1];
+    if (primary.host != nullptr) {
+        if (auto revealed = primary.host->Reveal(primary.panel.View()); !revealed) {
+            Log::Warning(LogEditorFramework,
+                         "The Asset Browser panel '{Panel}' could not be brought forward "
+                         "({Error})",
+                         primary.panel.View(), ErrorCodeName(revealed.Error()));
+        }
+    }
+
+    // 앞에 내기가 목록을 바꿨을 수 있다(새 보기가 걸림) — 주 provider를 다시 읽는다.
+    AssetBrowsingProvider* target = Primary();
+    if (target == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return target->ShowAsset(asset);
+}
+
+usize ShellAssetBrowsing::IndexOf(const AssetBrowsingProvider& provider) const noexcept {
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        if (entries_[at]->provider == &provider) {
+            return at;
+        }
+    }
+
+    return entries_.Size();
+}
+
+void ShellAssetBrowsing::MoveToFront(usize index) noexcept {
+    // 하나 빼고 다시 넣으므로 용량 안이다(할당하지 않는다).
+    UniquePtr<Entry> moved = Move(entries_[index]);
+    (void)entries_.TryRemoveAt(index);
+    if (auto pushed = entries_.TryPushBack(Move(moved)); !pushed) {
+        Log::Error(LogEditorFramework, "An Asset Browser provider could not be reordered ({Error})",
+                   ErrorCodeName(pushed.Error()));
+    }
 }
 
 } // namespace rocks::editor

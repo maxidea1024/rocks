@@ -381,6 +381,57 @@ TEST(ShellExtensions_RegisterWithoutOpening) {
     extensions.Detach();
 }
 
+// 등록부의 자리 넘기기다(Docs/Design/RocksStrata 20.10절 STD162): 탭 내용 문맥의 host는 등록부,
+// panel은 그 id다. MakeContent는 준 host·panel로 새 내용을 만들고 탭 내용 기록(Content)을 바꾸지
+// 않는다. Reveal은 Open과 같다. 없는 id는 둘 다 NotFound다.
+TEST(ShellExtensions_PanelContextCarriesHost) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+
+    struct Seen {
+        uint32 made = 0;
+        editor::PanelHost* host = nullptr;
+        StringView panel{};
+    };
+
+    Seen seen;
+    Seen* target = &seen;
+    REQUIRE(panels.Register(
+        {.id = BrowserId,
+         .displayName = TestPanelName,
+         .owner = "TestModule",
+         .makeContent = PanelContentFactory::CreateLambda(
+             [target](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+                 ++target->made;
+                 target->host = context.host;
+                 target->panel = context.panel;
+                 auto frame = SharedPtr<ui::Frame>::TryMake(context.allocator, context.allocator);
+                 if (!frame) {
+                     return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+                 }
+
+                 return Result<SharedPtr<ui::Element>>::Success(frame.Value());
+             })}));
+
+    REQUIRE(panels.Reveal(BrowserId));
+    REQUIRE(scene.Area().ActivateTab(BrowserId));
+    CHECK(seen.made >= 1 && seen.host == &panels && seen.panel == BrowserId);
+    const SharedPtr<ui::Element> tab = panels.Content(BrowserId);
+    REQUIRE(tab);
+
+    const uint32 before = seen.made;
+    auto drawer = panels.MakeContent(BrowserId, allocator, nullptr, StringView());
+    REQUIRE(drawer);
+    CHECK(seen.made == before + 1 && seen.host == nullptr && seen.panel.IsEmpty());
+    CHECK(drawer.Value().Get() != tab.Get() && panels.Content(BrowserId).Get() == tab.Get());
+
+    CHECK(panels.MakeContent(LoneId, allocator, nullptr, StringView()).Error() ==
+          ErrorCode::NotFound);
+    CHECK(panels.Reveal(LoneId).Error() == ErrorCode::NotFound);
+}
+
 // 탭 머리 레이블은 등록한 이름 Text에 묶여 호스트 언어를 따른다(탭을 다시 열지 않는다).
 // DisplayNameAt은 등록한 Text다(Window 메뉴 항목이 묶는다 — 넘는 번호는 빈 값).
 TEST(ShellExtensions_PanelTabHeaderFollowsTheHostLanguage) {

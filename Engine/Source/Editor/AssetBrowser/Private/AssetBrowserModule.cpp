@@ -43,7 +43,7 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     panel.Value()->SetMenus(context.menus);
     panel.Value()->SetCommands(context.commands);
     // Inspector의 Use Selected·찾아가기가 이 보기를 쓴다(29장 ST6b3d 세부 5).
-    panel.Value()->SetBrowsing(context.assetBrowsing);
+    panel.Value()->SetBrowsing(context.assetBrowsing, context.host, context.panel);
 
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",

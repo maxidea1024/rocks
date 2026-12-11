@@ -105,7 +105,7 @@ struct Scene {
                 assets.CreateSaved("/Game/Zeta/Bolt", ZetaBoltId) &&
                 assets.CreateSaved("/Game/Alpha/Anchor", AnchorId) &&
                 assets.CreateSaved("/Game/Alpha/Bolt", AlphaBoltId) &&
-                browsing.SetProvider(browser, BrowserPanel).IsOk();
+                browsing.AddProvider(browser, nullptr, BrowserPanel).IsOk();
         if (ready) {
             first = fixture.MakeProbe<CommandShapeProbeComponent>();
             second = fixture.MakeProbe<CommandShapeProbeComponent>();

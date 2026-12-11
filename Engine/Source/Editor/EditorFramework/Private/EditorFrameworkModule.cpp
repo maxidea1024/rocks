@@ -398,8 +398,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                              .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
                                                     : SharedPtr<ui::TextShaper>(),
                              .view = {}};
-    // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5). 패널 내용(Asset Browser 보기)이 걸고 떼므로
-    // 등록부보다 먼저 만들어 나중에 부순다. 패널 열기는 등록부를 가리키므로 등록부보다 먼저 푼다.
+    // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5, 20.10절 STD162). 패널 내용(Asset Browser 보기)이
+    // 걸고 떼며 앞에 내기는 그 보기의 PanelContext::host(등록부)가 하므로 등록부보다 먼저 만들어
+    // 나중에 부순다.
     ShellAssetBrowsing assetBrowsing(allocator);
     PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
@@ -414,11 +415,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .assetBrowsing = &assetBrowsing,
                                        .settings = args.settings,
                                        .modules = args.modules});
-    assetBrowsing.SetPanelOpener(ShellAssetBrowsing::PanelOpener::CreateLambda(
-        [&panels](StringView panel) noexcept { return panels.Open(panel); }));
-    ROCKS_ON_SCOPE_EXIT {
-        assetBrowsing.SetPanelOpener({});
-    };
     // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에
     // 만들어 먼저 부순다. 창 집합에는 주 창을 만든 뒤 붙고 집합보다 먼저 뗀다.
     ShellAssetWindows assetWindows(allocator, assetEditing, extensions, shellCommands.Generic(),
