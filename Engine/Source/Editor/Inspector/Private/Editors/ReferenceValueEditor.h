@@ -12,9 +12,9 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 
 // 참조 값 칸의 공용 몫이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 4·5·6 — UE
-// SPropertyEditorAsset의 모양: 검색 콤보, Use Selected, 찾아가기). 객체 참조
-// 칸(ObjectValueEditor)과 에셋 참조 칸·에셋 객체 참조 칸(AssetValueEditor)이 Traits로 후보·값·단추
-// 동작만 바꾼다.
+// SPropertyEditorAsset의 모양: 검색 콤보, Use Selected, 찾아가기). 객체 참조 칸(ObjectValueEditor —
+// World 객체)이 Traits로 후보·값·단추 동작을 준다. 에셋 칸은 메뉴 콤보다(AssetValueEditor —
+// 33.13절 5).
 //
 // Traits는 아래를 둔다(정적):
 //   using Choice; using Key;                         // 후보 하나, 값 열쇠(== 비교·IsNull)

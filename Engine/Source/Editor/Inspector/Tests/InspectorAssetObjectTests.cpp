@@ -1,6 +1,7 @@
 #include "InspectorTestFixture.h"
 
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Editors/InspectorAssetCombo.h"
 #include "../Private/InspectorBuilder.h"
 
 #include <EditorBackend/AssetEditing/AssetDocument.h>
@@ -8,13 +9,10 @@
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <Inspector/InspectorValueEditors.h>
-#include <ToolElements/Controls/SearchableComboBox.h>
 #include <UiFramework/Controls/Button.h>
-#include <UiFramework/Controls/ComboBox.h>
-#include <UiFramework/Controls/SelectionCause.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 
-#include <initializer_list>
+#include <Base/InitializerList.h>
 
 // Inspector 에셋 객체 하드 참조 시험이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 6): 디스크 임시
 // 프로젝트 세션에 EditableAsset 둘(/Game/Kit/Axle, 닫아 둔 /Game/Kit/Wheel)과 EditableLinkAsset
@@ -215,8 +213,9 @@ ui::HorizontalStack* MakeLine(Allocator& allocator, InspectorSource& source, Str
     return line != nullptr && line->ChildCount() > BrowseChild ? line : nullptr;
 }
 
-ui::SearchableComboBox* PickerOf(ui::HorizontalStack& line) noexcept {
-    return ui::ElementCast<ui::SearchableComboBox>(line.ChildAt(ComboChild));
+editor::InspectorAssetMenu* MenuOf(ui::HorizontalStack& line) noexcept {
+    auto* combo = ui::ElementCast<editor::InspectorAssetCombo>(line.ChildAt(ComboChild));
+    return combo != nullptr ? combo->Menu().Get() : nullptr;
 }
 
 ui::Button* ButtonOf(ui::HorizontalStack& line, usize child) noexcept {
@@ -275,8 +274,8 @@ TEST(InspectorAssetObject_Choices) {
           ErrorCode::NotReady);
 }
 
-// 값 칸: 에셋 모양("None" + EditableAsset 후보), 고르면 닫힌 패키지를 열고 대표 handle을 쓴다
-// (Transaction 하나 — "Edit Target"), 다시 보이기가 고름을 맞춘다. NoClear any는 "None"이 없다.
+// 값 칸: 에셋 메뉴 콤보(글 "None"), 고르면 닫힌 패키지를 열고 대표 handle을 쓴다(Transaction
+// 하나 — "Edit Target"), 다시 보이기가 글을 맞춘다. Clear는 비운다. NoClear any는 Clear가 없다.
 TEST(InspectorAssetObject_ValueCell) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -288,33 +287,32 @@ TEST(InspectorAssetObject_ValueCell) {
     SharedPtr<ui::Element> cell;
     ui::HorizontalStack* line = MakeLine(scene.allocator, source, TargetRow, cell);
     REQUIRE(line != nullptr);
-    ui::SearchableComboBox* picker = PickerOf(*line);
-    REQUIRE(picker != nullptr && picker->Combo() != nullptr);
-    REQUIRE(picker->OptionCount() == 3);
-    CHECK(picker->OptionAt(0) == StringView("None") && picker->OptionAt(2) == StringView("Wheel"));
-    CHECK(picker->Combo()->SelectedIndex() == 0);
+    editor::InspectorAssetMenu* menu = MenuOf(*line);
+    REQUIRE(menu != nullptr);
+    CHECK(menu->Label().SourcePattern() == StringView("None"));
+    CHECK(menu->IsClearable() && !menu->HasValue());
     CHECK(!ButtonOf(*line, BrowseChild)->IsEnabled());
 
     const usize before = scene.editing->History().UndoCount();
-    REQUIRE(picker->Combo()->Select(2, ui::SelectionCause::Pointer).IsOk());
+    menu->Pick(FixedId(WheelId));
     CHECK(scene.editing->History().UndoCount() == before + 1);
     CHECK(scene.editing->History().NextUndoTitle() == StringView("Edit Target"));
     const ObjectHandle wheel = RepresentativeOf(scene.assets.session.Packages(), WheelId);
     REQUIRE(!wheel.IsNull());
     CHECK(scene.ReadReference(source, TargetRow) == wheel);
     source.SyncCells(nullptr);
-    CHECK(picker->Combo()->SelectedIndex() == 2);
+    CHECK(menu->Label().SourcePattern() == StringView("Wheel") && menu->Read().pickable);
     CHECK(ButtonOf(*line, BrowseChild)->IsEnabled());
 
-    // None을 고르면 비운다.
-    REQUIRE(picker->Combo()->Select(0, ui::SelectionCause::Pointer).IsOk());
+    // Clear는 비운다.
+    menu->Clear();
     CHECK(scene.ReadReference(source, TargetRow).IsNull());
 
     line = MakeLine(scene.allocator, source, AnyRow, cell);
     REQUIRE(line != nullptr);
-    picker = PickerOf(*line);
-    REQUIRE(picker != nullptr && picker->OptionCount() == 3);
-    CHECK(picker->OptionAt(0) == StringView("Axle") && picker->Combo()->SelectedIndex() == -1);
+    menu = MenuOf(*line);
+    REQUIRE(menu != nullptr);
+    CHECK(!menu->IsClearable() && !menu->CanClear());
 }
 
 // Use Selected는 브라우저 선택 순서에서 처음 맞는 에셋을 열어 쓰고, 찾아가기는 값 객체의 에셋을

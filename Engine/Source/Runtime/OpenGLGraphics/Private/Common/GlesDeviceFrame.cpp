@@ -285,6 +285,9 @@ void GlesDevice::StartPass(const PassDesc& pass) noexcept {
 void GlesDevice::BindUnitTexture(GLuint unit, GLenum target, GLuint texture) noexcept {
     gl_.ActiveTexture(GL_TEXTURE0 + unit);
     if (unit >= TrackedTextureUnitCount) {
+        // 지금 쓰는 유닛은 0–31(PS·VS)과 업로드 유닛 32라 이 갈래에 오지 않는다. typed buffer
+        // view의 위치는 범위 검사가 없어 남겨 둔다. 목록은 ES 3.2 core의 텍스처 target 전부다
+        // (cube 배열·MSAA 배열·buffer 포함).
         constexpr GLenum Targets[] = {GL_TEXTURE_2D,
                                       GL_TEXTURE_3D,
                                       GL_TEXTURE_CUBE_MAP,

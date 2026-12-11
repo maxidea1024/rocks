@@ -101,7 +101,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | ST8d2 | 세부는 33.10절 단계 ST8d2a–ST8d2c | EditorTests, self-test 캡처 |
 | ST8d3 | 형식별 문맥 메뉴 사슬, Copy Reference(33.11절 — Reference Viewer 항목은 ST8d6) — 끝 | EditorTests `AssetKindRegistry_MenusFollowKindChain`·`AssetReferenceText_FormatsAndParses`, AssetBrowser CheckSelf |
 | ST8d4 | 세부는 33.12절 단계 ST8d4a–ST8d4c | AssetDatabase 시험, EditorTests, CheckSelf |
-| ST8d5 | 세부는 33.13절 단계 ST8d5a–ST8d5c | 시험, self-test 캡처 |
+| ST8d5 | 세부는 33.13절 단계 ST8d5a–ST8d5c — 끝 | 시험, self-test 캡처 |
 | ST8d6 | Reference Viewer 패널과 항목 메뉴 Reference Viewer...(Shift+Alt+R) | 시험, self-test 캡처 |
 
 ### 33.8 개정 이력
@@ -116,6 +116,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 13 | 2026-12-12 | ST8d5c 구현 기록(33.13절 9): `FieldHandle::AssetBrowsing`(공개 헤더가 `AssetPickerConfig`를 모른다)·`AssetDisplayName`, "Missing Asset" 글, `AssetDetailsArgs.kinds`, Edit 아이콘, self-test `AssetFieldMenu.ppm` |
 | 12 | 2026-12-12 | ST8d5b 구현 기록(33.13절 8): 공장 등록은 `ShellExtensions::RegisterAssetPicker`(토큰 `ShellExtensionToken`), 명령은 Strata.MainFrame `MainFrameOpenLevelCommand`·문구 `Shell.Commands.OpenLevel*`, 바닥줄은 `AssetBrowser.Footer` 그대로, self-test는 열기·캡처(`OpenLevel.ppm`)·Escape 취소 |
 | 11 | 2026-12-12 | ST8d5a 구현 기록(33.13절 7): `AssetPicker`는 AssetBrowser private(셸 공장으로만), 빈 고름 항목 후속, 질의 `flat`·`typeCells`, 행 host `AssetBrowserRowHost` |
 | 10 | 2026-12-12 | ST8d5 세부(33.13절): 선택기 설정은 EditorFramework `AssetPickerConfig`(Inspector가 AssetBrowser를 모른다), 셸 선택기 공장·대화상자, File › Open Level...(Ctrl+O), Inspector 에셋 칸 메뉴(Current Asset·Browse — Create New Asset은 저장 대화상자 뒤 후속), `FieldHandle::AcceptsAsset`. 33.4절 8 형식 칩은 후속. 단계 ST8d5a–ST8d5c |
@@ -278,7 +279,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 |---|---|---|
 | ST8d5a | `AssetPickerConfig`(EditorFramework)·`AssetPicker`(AssetBrowser), 행 host 분리 — 끝(아래 7) | EditorTests `AssetPicker_*` |
 | ST8d5b | 셸 선택기 공장·대화상자(`ShellAssetBrowsing`), File › Open Level...(Ctrl+O) — 끝(아래 8) | EditorTests, self-test 캡처 |
-| ST8d5c | Inspector 에셋 칸 메뉴(Current Asset·Browse), `FieldHandle::AcceptsAsset` | Inspector 시험, self-test 캡처 |
+| ST8d5c | Inspector 에셋 칸 메뉴(Current Asset·Browse), `FieldHandle::AcceptsAsset` — 끝(아래 9) | Inspector 시험, self-test 캡처 |
 
 3. **ST8d5a — 선택기**:
    - 설정은 EditorFramework public `Shell/AssetPickerConfig.h`다(Inspector가 AssetBrowser를 모르고 셸 공장으로 받으므로 설정 형은 공용 층에 둔다). 내용:
@@ -301,12 +302,18 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 문구: `AssetPicker.Open` "Open", `Levels.Menu.OpenLevel` "Open Level...", `Levels.Menu.OpenLevelToolTip` "Loads an existing level", `Levels.Dialog.OpenLevelTitle` "Open Level", 항목 수 `AssetPicker.ItemCount` "{Count} items".
    - self-test: Open Level 대화상자를 열어 캡처(`AssetPickerDialog.ppm`), 셸 레벨 하나를 골라 Open이 그 레벨을 연다.
 5. **ST8d5c — Inspector 에셋 칸**:
-   - 에셋 칸(AssetId·Soft·에셋 문서 객체 참조)의 검색 콤보를 메뉴 콤보로 바꾼다(글은 지금 에셋 이름, 없으면 "None"). 객체 참조 칸(레벨 객체)은 그대로 검색 콤보다.
+   - 에셋 칸(AssetId·Soft·에셋 문서 객체 참조)의 검색 콤보를 메뉴 콤보로 바꾼다(글은 지금 에셋 이름, 없으면 "None", 대상마다 다르면 "Multiple Values"). 객체 참조 칸(레벨 객체)은 그대로 검색 콤보다. Use Selected·찾아가기 단추는 그대로다.
+   - 메뉴 콤보는 새 `ui::ComboButton`(UiFramework `Controls/ComboButton.h` — UE SComboButton)이다: `MenuAnchor` + 콤보 모양(`ComboBoxStyle`, 테마 "ComboBox")·오른쪽 아래 화살표. `ComboBox`가 이것을 상속한다(UE SComboBox : SComboButton — 모양·화살표·`SetComboStyle`·`SetThemeComboStyle`이 기반으로 옮겨 간다, 동작 그대로). Args {content, makeMenu, onOpening, focusMenuOnOpen}.
+   - 칸의 메뉴 상태는 Inspector private `InspectorAssetMenu`(Editors)다: 항목 켜짐(`CanEdit`·`CanCopy`·`CanPaste`·`CanClear`)과 동작(`Edit`·`Copy`·`Paste`·`Clear`·`Pick(AssetId)`·`MakeBrowser`)을 메뉴 밖에서 부를 수 있다(시험). 콤보는 그 상태를 쥔 `InspectorAssetCombo : ui::ComboButton`이다(`Menu()`로 꺼낸다).
    - 메뉴 묶음(UE 순서):
      - "Current Asset": Edit(값이 있고 `AssetKindRegistry::CanOpen` — 종류로 열기), Copy(`FormatAssetReference` 글을 클립보드로), Paste(클립보드를 `ParseAssetReference` → 색인 경로로 찾고 `AcceptsAsset`이면 쓴다. 못 찾거나 안 맞으면 Warning 로그와 쓰지 않음 — 켜짐은 클립보드 글이 해석될 때), Clear(NoClear면 없음).
      - "Browse": 셸 선택기(`MakeAssetPicker` — List, 300×300, Single, 빈 고름 거짓, 처음 고름 = 지금 값, filter = `FieldHandle::AcceptsAsset`). 누르면 값을 쓰고 메뉴를 닫는다. 공장이 없으면 묶음이 빈다(Warning 한 번).
      - "Create New Asset"은 없다(UE는 저장 대화상자로 경로를 고른다 — 저장 대화상자 뒤 후속).
-   - `FieldHandle::AcceptsAsset(AssetId) → Result<bool>`: `AssetChoices`와 같은 조건(대표 타입·Soft 기대 형식·AllowedTypes·ExcludedTypes·MustImplement)을 에셋 하나에 본다(상한 없음).
+   - `FieldHandle::AcceptsAsset(AssetId) → Result<bool>`: `AssetChoices`와 같은 조건(대표 타입·Soft 기대 형식·AllowedTypes·ExcludedTypes·MustImplement)을 에셋 하나에 본다(상한 없음). 색인에 없거나 id가 겹친 에셋은 거짓이다.
+   - `FieldHandle::AssetReference(String& out)`: 지금 값 에셋의 참조 글(`FormatAssetReference(도구 이름, 경로)` — 도구 이름은 형 schema `toolName`, 없으면 `name`). 값이 다르거나 비었거나 색인에 없으면 NotFound.
+   - `FieldHandle::ParseAsset(StringView text) → Result<AssetId>`: `ParseAssetReference` → `ParseLogicalPath` → 색인 `FindByPath` → `AcceptsAsset`. 글 오류 InvalidArgument, 없음 NotFound, 안 맞음 TypeMismatch.
+   - `FieldHandle::CanEditAsset()`·`EditAsset()`: 값 에셋(객체 참조는 그 패키지 에셋)을 종류 등록부로 연다(`AssetKindRegistry::Open`). 종류 등록부가 없으면 NotReady.
+   - `FieldHandle::MakeAssetPicker(AssetPickerConfig&&)`: 문맥 browsing의 `MakeAssetPicker`(없으면 NotReady).
    - Inspector 에셋 문맥 `InspectorAssetContext`에 `AssetKindRegistry* kinds`(Edit)를 더한다.
    - 문구: `Inspector.Asset.CurrentAsset` "Current Asset", `Edit` "Edit"·"Edit this asset", `Copy` "Copy"·"Copies the asset to the clipboard", `Paste` "Paste"·"Pastes an asset from the clipboard to this field", `Clear` "Clear"·"Clears the asset set on this field", `Browse` "Browse".
    - 시험: Inspector `InspectorAssetRef_*`에 메뉴 묶음(값 있음·없음·NoClear), Paste 두 형식(`Tool'path'`·경로만), 허용 밖 Paste 거절, `AcceptsAsset`. self-test 메뉴 캡처(`InspectorAssetMenu.ppm`).
@@ -327,3 +334,13 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 항목 수 바닥줄은 새 키 `AssetPicker.ItemCount` 대신 Asset Browser 바닥줄 문구(`AssetBrowser.Footer`·`AssetBrowser.FooterSelected`)를 그대로 쓴다(33.13절 7).
    - self-test는 열기·캡처(`OpenLevel.ppm`)·두 번 열기 AlreadyExists·Escape 취소(레벨이 열리지 않음)다. 골라 열기는 뒤 검사("시작 때 레벨 없음")의 상태를 바꾸므로 self-test에서 빼고, 고름 → `OpenLevel`은 같은 `OpenLevel` 경로(종류 여는 쪽)를 ST9a5 self-test가 본다.
    - 시험: EditorTests `ShellExtensions_AssetPickerFactory`(없음 NotFound·빈 공장·두 번·null element·토큰 놓기, 재료 없는 `ShellAssetBrowsing` NotFound).
+9. **ST8d5c 구현 기록**(2026-12-12): 위 5대로 했다. 바꾼 것·더한 것:
+   - `FieldHandle::MakeAssetPicker(AssetPickerConfig&&)` 대신 `FieldHandle::AssetBrowsing() → ShellAssetBrowsing*`(문맥에 없으면 null)다. Inspector는 EditorFramework를 private으로만 의존해 공개 헤더가 `AssetPickerConfig`를 담을 수 없다(전방 선언만 된다). 선택기 설정은 Inspector private `InspectorAssetMenu::MakeBrowser`가 만든다.
+   - `FieldHandle::AssetDisplayName(AssetId, String& out)`를 더했다(색인 에셋 이름 — 콤보 글). 값이 색인에 없으면 콤보 글은 "Missing Asset"(`Inspector.Asset.Missing`)이고, 빈 값 글은 `Inspector.Asset.None` "None"이다.
+   - 칸은 [`InspectorAssetCombo` | Use Selected | 찾아가기]이고 AssetId·Soft 칸과 에셋 문서 객체 참조 칸이 같은 함수(`AssetValueEditor.cpp`)로 만든다. 값이 바뀌면 콤보 글과 찾아가기 켜짐만 고친다.
+   - Copy·Paste는 `ui::Platform`의 클립보드 함수를 쓴다(없으면 꺼짐). Paste 켜짐은 클립보드 글을 `ParseAsset`이 받을 때다. 실패는 Warning 로그와 값 그대로다.
+   - 아이콘: Edit는 새 `Common/Edit.svg`(연필), Copy·Clear는 공용 Copy·Delete, Paste는 `Common/Paste`다. 선택기는 `InspectorAssetBrowserSize`(300×300) SizeBox 안이고 열 때 검색 칸에 초점이다(`focusMenuOnOpen`).
+   - Edit의 종류 등록부는 `InspectorAssetContext::kinds`로 오고, 에셋 창 Inspector에도 오도록 `AssetDetailsArgs`에 `kinds`를 더했다(`ShellAssetWindows`가 Attach 때 받아 넘긴다).
+   - 테마 이름 인자 `SetThemeComboStyle`은 `ComboButton`으로 옮겨 현지화 허용 목록 항목도 옮겼다. 새 공개 문자열 인자(`AssetDisplayName`·`AssetReference`의 out, `ParseAsset`의 text)는 허용 목록에 이유와 함께 올렸다.
+   - self-test 캡처는 `InspectorAssetMenu.ppm` 대신 `AssetFieldMenu.ppm`이다: 에셋 창(M_DefaultSurface) 속성 표를 "Asset"으로 거르고 펼쳐 첫 에셋 칸 메뉴를 연다(Current Asset·Browse 구역이 그려졌는지 본 뒤 닫는다). 레벨 Inspector에는 에셋 칸이 있는 기본 액터가 없다.
+   - 시험: EngineTests `UiFramework_ComboButtonOpensItsMenuWithComboLook`, EditorTests `InspectorAssetRef_Menu`(AcceptsAsset·참조 글·ParseAsset 경우·Copy/Clear/Paste·종류 등록부 Edit·가짜 공장 선택기), 기존 `InspectorAssetRef_*`·`InspectorAssetObject_*`는 메뉴 콤보로 고쳤다.
