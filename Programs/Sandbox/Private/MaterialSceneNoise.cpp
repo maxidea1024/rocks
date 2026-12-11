@@ -90,8 +90,8 @@ rocks::Vec3 GradientTexel(float u, float v) noexcept {
         WrapTexel(rocks::math::FloorToInt32(u * static_cast<float>(Extent)), Extent);
     const rocks::uint32 y =
         WrapTexel(rocks::math::FloorToInt32(v * static_cast<float>(Extent)), Extent);
-    const rocks::uint8* texel =
-        texels.Data() + (static_cast<rocks::usize>(y) * Extent + x) * rocks::render::NoiseTexelBytes;
+    const rocks::uint8* texel = texels.Data() + (static_cast<rocks::usize>(y) * Extent + x) *
+                                                    rocks::render::NoiseTexelBytes;
     return rocks::Vec3(static_cast<float>(texel[0]) / NoiseByteMax * 2.0f - 1.0f,
                        static_cast<float>(texel[1]) / NoiseByteMax * 2.0f - 1.0f,
                        static_cast<float>(texel[2]) / NoiseByteMax * 2.0f - 1.0f);
@@ -204,8 +204,8 @@ float SimplexCorner(const rocks::Vec3& gradient, const rocks::Vec3& evalPos,
 }
 
 rocks::Vec3 Unskew(const rocks::Vec3& value) noexcept {
-    const float shift = rocks::Dot(value, rocks::Vec3(NoiseSimplexUnskew, NoiseSimplexUnskew,
-                                                      NoiseSimplexUnskew));
+    const float shift =
+        rocks::Dot(value, rocks::Vec3(NoiseSimplexUnskew, NoiseSimplexUnskew, NoiseSimplexUnskew));
     return value - rocks::Vec3(shift, shift, shift);
 }
 
@@ -217,17 +217,16 @@ float SimplexTex(const rocks::Vec3& evalPos) noexcept {
     const rocks::Vec3 posA = Floor(orthogonal);
     const rocks::Vec3 posB = posA + rocks::Vec3(1.0f, 1.0f, 1.0f);
     orthogonal -= posA;
-    const float largest = rocks::math::Max(orthogonal.x, rocks::math::Max(orthogonal.y, orthogonal.z));
+    const float largest =
+        rocks::math::Max(orthogonal.x, rocks::math::Max(orthogonal.y, orthogonal.z));
     const float smallest =
         rocks::math::Min(orthogonal.x, rocks::math::Min(orthogonal.y, orthogonal.z));
-    const rocks::Vec3 posC =
-        posA + rocks::Vec3(largest == orthogonal.x ? 1.0f : 0.0f,
-                           largest == orthogonal.y ? 1.0f : 0.0f,
-                           largest == orthogonal.z ? 1.0f : 0.0f);
-    const rocks::Vec3 posD =
-        posA + rocks::Vec3(smallest != orthogonal.x ? 1.0f : 0.0f,
-                           smallest != orthogonal.y ? 1.0f : 0.0f,
-                           smallest != orthogonal.z ? 1.0f : 0.0f);
+    const rocks::Vec3 posC = posA + rocks::Vec3(largest == orthogonal.x ? 1.0f : 0.0f,
+                                                largest == orthogonal.y ? 1.0f : 0.0f,
+                                                largest == orthogonal.z ? 1.0f : 0.0f);
+    const rocks::Vec3 posD = posA + rocks::Vec3(smallest != orthogonal.x ? 1.0f : 0.0f,
+                                                smallest != orthogonal.y ? 1.0f : 0.0f,
+                                                smallest != orthogonal.z ? 1.0f : 0.0f);
     const rocks::Vec3 a = SimplexGradientAt(posA);
     const rocks::Vec3 b = SimplexGradientAt(posB);
     const rocks::Vec3 c = SimplexGradientAt(posC);
@@ -299,8 +298,7 @@ void CheckView(const char* view, const NoiseSceneReadback& run,
         }
     }
 
-    snprintf(what, sizeof(what), "every pixel of the noise LUT scene %s view hits the plane",
-             view);
+    snprintf(what, sizeof(what), "every pixel of the noise LUT scene %s view hits the plane", view);
     check(compared == pixels, what);
     for (rocks::uint32 channel = 0; channel < NoiseSceneChannels; ++channel) {
         const ChannelStats& item = stats[channel];
