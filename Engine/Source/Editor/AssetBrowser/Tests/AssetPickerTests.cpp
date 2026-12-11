@@ -3,6 +3,7 @@
 
 #include <AssetRuntime/Package.generated.h>
 #include <Base/Compiler.h>
+#include <Base/InitializerList.h>
 #include <AssetTestFixtures/ValueAssets.generated.h>
 #include <AssetTestFixtures/ValueAssets.h>
 #include <TestSupport/Test.h>
@@ -10,8 +11,6 @@
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
-
-#include <initializer_list>
 
 // 에셋 선택기 시험이다(Docs/Design/RocksStrata 33.13절 3): 허용 타입은 부모 사슬로 맞추고(Asset을
 // 허용하면 파생 둘 다) 더 거르기가 뺀다, 검색은 이름 부분 일치, 폴더 카드 없이 모든 마운트다.

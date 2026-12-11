@@ -396,6 +396,14 @@ SharedPtr<ui::Element> AssetPicker::SearchField() const noexcept {
     return searchBox_;
 }
 
+SharedPtr<ui::Element> AssetPicker::FocusDelegate() const noexcept {
+    if (config_.focusSearch && searchBox_) {
+        return searchBox_;
+    }
+
+    return view_;
+}
+
 StringView AssetPicker::FolderLabel(uint32) const noexcept {
     return {};
 }

@@ -109,6 +109,8 @@ constexpr usize SaveContentSaveButton = 0;
 constexpr usize SaveContentDontSaveButton = 1;
 constexpr usize SaveContentCancelButton = 2;
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
+// Open Level 대화상자 캡처다(Docs/Design/RocksStrata 33.13절 4 ST8d5b).
+constexpr StringView OpenLevelFileName = "OpenLevel.ppm";
 constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
 constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
 // 주 툴바 캡처 파일과 셸 항목 블록 수다(20.11절 — Save·Browse Level·구분선·Play).
@@ -1375,6 +1377,48 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
            "closing the asset window closes its document and keeps the package");
 }
 
+// Open Level 대화상자 검사다(33.13절 4 ST8d5b): 명령이 켜져 있고, 열면 활성 모달 창에 선택기가
+// 그려지며(OpenLevel.ppm), Escape(검색 칸 초점에서 올라온 키)가 Cancel로 닫는다 — 레벨은 열리지
+// 않는다.
+void CheckOpenLevelDialog(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                          ShellLevels& levels, const auto& expect) noexcept {
+    expect(levels.CanOpenLevelDialog(), "Open Level is enabled with the asset picker");
+    const bool opened = levels.OpenLevelDialog().IsOk();
+    expect(opened && levels.IsChoosingLevel() &&
+               levels.OpenLevelDialog().Error() == ErrorCode::AlreadyExists &&
+               !levels.CanOpenLevelDialog(),
+           "the Open Level dialog opens once");
+    if (!opened || !DrawShellFrames(windows)) {
+        expect(false, "the Open Level dialog is shown");
+        return;
+    }
+
+    ui::UiWindow* modal = windows.ActiveModalWindow();
+    expect(modal != nullptr && windows.IsInputBlocked(primary),
+           "the Open Level dialog is the active modal window");
+    if (modal == nullptr) {
+        return;
+    }
+
+    ShellImage image(allocator);
+    if (Capture(windows, *modal, image)) {
+        const PixelRect body{.left = 0, .top = 0, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body), "the Open Level dialog is drawn");
+        expect(WriteCapture(allocator, image, OpenLevelFileName),
+               "the Open Level dialog capture is written");
+    } else {
+        expect(false, "the Open Level dialog is captured");
+    }
+
+    const input::InputEvent escape = input::InputEvent::KeyDown(input::Key::Escape);
+    auto escaped = modal->App().RouteKey(0, escape);
+    expect(escaped && escaped.Value() && !levels.IsChoosingLevel(),
+           "Escape cancels the Open Level dialog");
+    (void)DrawShellFrames(windows);
+    expect(windows.ActiveModalWindow() == nullptr && !levels.Session().IsOpen(),
+           "cancelling Open Level closes the dialog without opening a level");
+}
+
 // Save Content 물음 검사다(33.10절 10 ST8d2c). 에셋 창 검사가 열어 둔 엔진 머티리얼 패키지를
 // dirty로 표시하고(저장하지 않는다 — 엔진 콘텐츠) 나가기 사슬을 부른다. 물음이 활성 모달이고 행
 // 하나(고름 켬)를 보이는지 보고 캡처를 SaveContent.ppm에 쓴다. Cancel은 다음 할 일을 부르지 않고,
@@ -1809,6 +1853,7 @@ int32 RunShellSelfTest(
     CheckAutosaveRestoreWindow(allocator, windows, content, autosave, shaper, expect);
     CheckSettings(allocator, settings, scratchProject, expect);
     CheckAssetWindows(allocator, windows, primary, assets, kinds, assetWindows, expect);
+    CheckOpenLevelDialog(allocator, windows, primary, levels, expect);
     if (saveContent != nullptr) {
         CheckSaveContent(allocator, windows, assets, exits, *saveContent, expect);
     } else {

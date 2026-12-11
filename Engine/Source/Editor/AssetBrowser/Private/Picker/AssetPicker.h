@@ -4,6 +4,7 @@
 #include "../Views/AssetBrowserRowHost.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Lifetime/ModuleLease.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <EditorFramework/Shell/AssetPickerConfig.h>
@@ -71,6 +72,15 @@ public:
     void Confirm() noexcept;
     // 검색 칸이다(담는 쪽이 초점을 준다 — Initialize 전이면 null).
     SharedPtr<ui::Element> SearchField() const noexcept;
+    // 이 코드를 담은 모듈의 수명 표다(셸 공장이 준다 — 선택기가 살아 있는 동안 모듈을 내리지
+    // 않는다).
+    void KeepModule(ModuleLease lease) noexcept {
+        lease_ = Move(lease);
+    }
+
+    // 초점을 받으면 검색 칸으로(config focusSearch — UE bFocusSearchBoxWhenOpened), 아니면
+    // 목록으로 넘긴다.
+    SharedPtr<ui::Element> FocusDelegate() const noexcept override;
 
     // AssetBrowserRowHost다(폴더 카드·이름 편집·끌기 없음).
     const AssetBrowserModel& Model() const noexcept override {
@@ -120,6 +130,8 @@ private:
     // 고른 것을 모아 callback으로 넘긴다.
     void Notify(const AssetPickerCallback& callback) const noexcept;
 
+    // 먼저 두어 마지막에 놓는다(부품이 모두 풀린 뒤).
+    ModuleLease lease_{};
     Allocator& allocator_;
     EditorAssetSession& session_;
     TypeRegistry* types_;

@@ -21,6 +21,7 @@ class ShellProjectSwitch;
 
 // 셸 항목 이름이다(막대 메뉴 항목은 하위 메뉴 이름의 끝 이름).
 inline constexpr StringView ShellExitEntry = "Exit";
+inline constexpr StringView ShellOpenLevelEntry = "OpenLevel";
 inline constexpr StringView ShellSaveLevelEntry = "SaveCurrentLevel";
 inline constexpr StringView ShellOpenProjectEntry = "OpenProject";
 inline constexpr StringView ShellRecentProjectsEntry = "RecentProjects";

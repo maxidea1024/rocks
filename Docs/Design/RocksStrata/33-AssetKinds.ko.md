@@ -116,6 +116,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 12 | 2026-12-12 | ST8d5b 구현 기록(33.13절 8): 공장 등록은 `ShellExtensions::RegisterAssetPicker`(토큰 `ShellExtensionToken`), 명령은 Strata.MainFrame `MainFrameOpenLevelCommand`·문구 `Shell.Commands.OpenLevel*`, 바닥줄은 `AssetBrowser.Footer` 그대로, self-test는 열기·캡처(`OpenLevel.ppm`)·Escape 취소 |
 | 11 | 2026-12-12 | ST8d5a 구현 기록(33.13절 7): `AssetPicker`는 AssetBrowser private(셸 공장으로만), 빈 고름 항목 후속, 질의 `flat`·`typeCells`, 행 host `AssetBrowserRowHost` |
 | 10 | 2026-12-12 | ST8d5 세부(33.13절): 선택기 설정은 EditorFramework `AssetPickerConfig`(Inspector가 AssetBrowser를 모른다), 셸 선택기 공장·대화상자, File › Open Level...(Ctrl+O), Inspector 에셋 칸 메뉴(Current Asset·Browse — Create New Asset은 저장 대화상자 뒤 후속), `FieldHandle::AcceptsAsset`. 33.4절 8 형식 칩은 후속. 단계 ST8d5a–ST8d5c |
 | 9 | 2026-12-12 | ST8d4c 구현 기록(33.12절 8): 종류 등록부 `CanCreate`·`Create`, 모델 임시 항목(`AddPendingItem`), 임시 항목은 다시 만들어도 다시 넣고 이름 편집을 다시 연다, 폴더 메뉴 New Level·`AssetBrowserActions::CreateLevel` 삭제 |
@@ -276,7 +277,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 단계 | 내용 | 확인 |
 |---|---|---|
 | ST8d5a | `AssetPickerConfig`(EditorFramework)·`AssetPicker`(AssetBrowser), 행 host 분리 — 끝(아래 7) | EditorTests `AssetPicker_*` |
-| ST8d5b | 셸 선택기 공장·대화상자(`ShellAssetBrowsing`), File › Open Level...(Ctrl+O) | EditorTests, self-test 캡처 |
+| ST8d5b | 셸 선택기 공장·대화상자(`ShellAssetBrowsing`), File › Open Level...(Ctrl+O) — 끝(아래 8) | EditorTests, self-test 캡처 |
 | ST8d5c | Inspector 에셋 칸 메뉴(Current Asset·Browse), `FieldHandle::AcceptsAsset` | Inspector 시험, self-test 캡처 |
 
 3. **ST8d5a — 선택기**:
@@ -318,3 +319,11 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - 에셋 id는 목록 키 → 모델 경로 → 색인 `FindByPath`다(임시 항목·색인에 없는 항목은 빠진다). 더 거르기는 이 id로 부른다.
    - 고름 알림은 사람 고름만이다(처음 고름·다시 모으기의 코드 고름은 알리지 않는다). Enter는 선택기 `OnKeyEvent`가 받는다(검색 상자·목록에서 올라온 것).
    - 색인 Revision이 바뀌면 배치 때·검색 때 다시 만든다(보이는 고름 유지).
+8. **ST8d5b 구현 기록**(2026-12-12): 위 4대로 했다. 바꾼 것·더한 것:
+   - 공장 등록은 `ShellAssetBrowsing::SetPickerFactory`가 아니라 셸 확장 등록부 `ShellExtensions::RegisterAssetPicker(AssetPickerExtension{make, lease}) → Result<ShellExtensionToken>`다(에셋 세부 공장 `RegisterAssetDetails`와 같은 자리 — 모듈 수명 토큰을 한 가지로 쓴다). 빈 공장 InvalidArgument, 두 번 AlreadyExists, 공장이 null element를 주면 Error 로그와 InvalidArgument다. 공장 인자 `AssetPickerArgs`(allocator·세션·형식 등록부·종류 등록부·셰이퍼·lease)는 셸이 `ShellAssetBrowsing::SetPickerSource`로 한 번 주고, lease는 등록부가 등록한 모듈의 것으로 채운다. 선택기는 lease를 쥐어(`AssetPicker::KeepModule`) 살아 있는 동안 AssetBrowser 모듈을 내리지 않는다.
+   - `ShellAssetBrowsing::MakeAssetPicker(AssetPickerConfig&&)`(config는 옮긴다 — 콜백을 담는다), `CanMakeAssetPicker()`(재료와 공장이 다 있음). 대화상자 크기는 `AssetPickerDialogSize`(800×560) 상수다. 결과 콜백은 `AssetPickerDialogArgs{title, config, onChosen, onCancelled}`이고, 대화상자가 config의 `onSelected`·`onConfirmed`를 자기 것으로 덮는다(쓰는 쪽은 결과 콜백만 쓴다). 처음 고름이 있으면 Open이 처음부터 켜진다.
+   - 초점: 선택기 `FocusDelegate`가 `focusSearch`면 검색 칸, 아니면 목록이다. 대화상자는 연 뒤 선택기에 초점을 준다(Escape는 검색 칸에서 대화상자까지 올라가 Cancel이다).
+   - 명령은 Strata.Levels 셋이 아니라 기존 창 단위 셋 Strata.MainFrame의 `MainFrameOpenLevelCommand`(번호 5, Save Current Level과 같은 셋 — 레벨 명령이 한 셋에 있다)다. 문구 키도 셋을 따라 `Shell.Commands.OpenLevel` "Open Level..."·`Shell.Commands.OpenLevelToolTip` "Loads an existing level"이다. File 메뉴 레벨 묶음에 Save 앞 `OpenLevel` 명령 항목이다. 켜짐은 대화상자가 닫혀 있고 창·선택기가 있을 때다. `ShellLevels::OpenLevelDialog`가 열고 `IsChoosingLevel`이 상태다.
+   - 항목 수 바닥줄은 새 키 `AssetPicker.ItemCount` 대신 Asset Browser 바닥줄 문구(`AssetBrowser.Footer`·`AssetBrowser.FooterSelected`)를 그대로 쓴다(33.13절 7).
+   - self-test는 열기·캡처(`OpenLevel.ppm`)·두 번 열기 AlreadyExists·Escape 취소(레벨이 열리지 않음)다. 골라 열기는 뒤 검사("시작 때 레벨 없음")의 상태를 바꾸므로 self-test에서 빼고, 고름 → `OpenLevel`은 같은 `OpenLevel` 경로(종류 여는 쪽)를 ST9a5 self-test가 본다.
+   - 시험: EditorTests `ShellExtensions_AssetPickerFactory`(없음 NotFound·빈 공장·두 번·null element·토큰 놓기, 재료 없는 `ShellAssetBrowsing` NotFound).

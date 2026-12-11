@@ -8,6 +8,8 @@ namespace rocks::editor {
 inline constexpr usize ShellCommandSetCount = 3;
 // Save Current Level 기본 단축키다(UE FMainFrameCommands::SaveCurrent와 같은 Ctrl+S).
 inline constexpr ui::KeyChord SaveLevelChord{.key = input::Key::S, .control = true};
+// Open Level 기본 단축키다(UE FGlobalEditorCommonCommands::OpenLevel과 같은 Ctrl+O).
+inline constexpr ui::KeyChord OpenLevelChord{.key = input::Key::O, .control = true};
 // 에셋 창 Save 기본 단축키다(UE FAssetEditorCommonCommands::SaveAsset과 같은 Ctrl+S — MainFrame과
 // 관계없는 셋이라 충돌하지 않는다).
 inline constexpr ui::KeyChord SaveAssetChord{.key = input::Key::S, .control = true};
