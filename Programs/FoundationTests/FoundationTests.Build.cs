@@ -220,7 +220,7 @@ public abstract class TestsModule : ModuleRules
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
-        ["Navigation"] = ["ConfigTestFixtures"],
+        ["Navigation"] = ["ConfigTestFixtures", "ObjectSerialization"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],

@@ -117,12 +117,12 @@ Result<ContentHash> NavBuildFingerprint(const NavAgentSettings&, const NavMeshGe
 
 World는 형식을 모르고 byte만 넘긴다.
 
-- `LevelAdoptOptions::navigationData`(`Array<uint8>` — 비면 데이터 없음). 레벨 로더가 채운다.
+- `LevelAdoptOptions::navigationData`(`Span<const uint8>` — 비면 데이터 없음). 레벨 로더가 채우고 byte는 `AdoptLevel` 호출 동안만 살아 있으면 된다(호출자 소유 — 기본 생성 옵션이라 할당기가 필요한 `Array`를 두지 않는다).
 - `NavigationSystem`에 가상 함수를 더한다. 기본 구현은 아무것도 하지 않는다.
   - `OnLevelAdopting(ObjectHandle level, Span<const uint8> data)`
     - `World::AdoptLevel`이 `RecordActorBatch`에 성공한 직후, `FinishActorBatch` 앞에서 부른다. 이 뒤에는 편입이 되돌려지지 않는다(`WorldLevelAdoption.cpp:117–122`).
     - data가 비어도 부른다(ND20 Warning 판정에 쓴다).
-    - 부른 뒤 World는 options의 byte를 버린다. 붙이지 못하면(OutOfMemory 포함) 그 레벨은 Warning을 남기고 데이터 없이 간다(다시 시도하지 않는다 — byte를 들고 있지 않는다).
+    - 받는 쪽은 byte를 들고 있지 않는다(붙인 tile은 사본이다). 붙이지 못하면(OutOfMemory 포함) 그 레벨은 Warning을 남기고 데이터 없이 간다(다시 시도하지 않는다).
   - `OnLevelRemoving(ObjectHandle level)`
     - `DestroyLevel`의 첫 요청에서 Actor 파괴를 큐에 넣기 전에 한 번 부른다. 이미 `pendingDestroy`면 부르지 않는다.
     - 우회 파괴 복구(`WorldGarbageCollection.cpp:189`)도 이 경로로 오므로 GC 단계 안에서 불릴 수 있다. 받는 쪽은 World를 바꾸지 않는다(navmesh만 고친다).
@@ -296,3 +296,19 @@ World는 형식을 모르고 byte만 넘긴다.
   - 시험: 전 byte 변이가 함께 맞추지 못하는 칸을 골라 바꾼다(link 영역 없는 tile, `bvQuantFactor` 0·1e30, 방향 8 바깥 변, 다각형 수 + 1 이웃, 퇴화 변, detail 삼각형 색인, BV escape·leaf). 같은 상자 둘 왕복, 이름 pool 없는 지문, 아주 먼 원점도 본다.
   - 할당 실패 주입(`ResizeTilePool` 중간·`TakeTile` 사본)은 두지 않았다. Detour 할당은 프로세스 힙 hook(`RecastRuntime`)이라 실패를 주입할 장치가 없다. 두 함수는 사본을 끝까지 만든 뒤에만 바꿔 끼운다(코드로 확인).
   - 정점이 header 범위 안인지는 보지 않는다(밖 접근이 아니라 질의 품질 문제다).
+- NV5a2(개정 39):
+  - World: `LevelAdoptOptions::navigationData`는 `Span<const uint8>`이다(5.4절). `AdoptLevel`은 `FinishActorBatch` 앞, `DestroyLevel`은 `pendingDestroy`를 켠 직후 Actor 파괴 큐 앞에서 부른다. `ExportLevelData`는 NV5b에서 구현한다(지금은 기본 `Unsupported`).
+  - subsystem(`NavigationLevelData.cpp`, 상태는 비공개 `NavLevelDataState.h`):
+    - 상태는 Static Game·Tryout World만 Initialize가 만든다. 다른 World의 데이터는 Debug 로그, ModifiersOnly는 World마다 Warning 한 번이다.
+    - agent 이름은 설정 문맥 이름 pool(없으면 World pool)의 글자로 맞춘다. 지문은 World registry 이름 pool로 셈한다(area 표와 같은 pool).
+    - 쌓기 열쇠는 (x, y)를 묶은 64 bit이고 agent마다 따로다. 형상 빌드 tile은 owner가 null인 항목이고, 형상 항목 하나만 남으면 쌓기를 지운다.
+    - 경계는 "base(처음 붙일 때 뜬 형상 빌드 경계·높이) + 붙은 레벨 상자"로 붙이기·떼기마다 다시 정한다. 데이터만 있는 navmesh는 base가 없다. 레벨이 모두 떨어지면 높이 범위는 그대로 둔다.
+    - 자리는 새 좌표 수(navmesh에 없는 좌표)로 셈하고 모자라면 max(두 배, 필요 수)로 키운다(상한 `NavMaxTiles`).
+    - 떼기는 사본 없는 `NavMeshBuilder::RemoveTile`을 쓴다(할당 실패로 떼지 못하는 일이 없게).
+    - 붙이기 도중 실패(OutOfMemory·commit)는 붙인 데까지 기록하고 Warning("{n} of {m} tiles attached")을 낸다. 붙이기 전 검사(원점·tile 재배치·경계·자리)가 실패하면 그 agent 몫을 버리고, 새로 만든 navmesh면 비운다.
+    - 형상 빌드(`RebuildNavMeshes`)가 navmesh를 바꾼 agent는 쌓기·미상주·base를 비운다(붙은 레벨이 있으면 `Rebuild`가 거부하므로 그때 쌓기는 비어 있다).
+    - 데이터 없는 레벨 Warning: 데이터가 붙어 있으면 편입 때 바로, 아니면 형상 빌드 전까지 기억했다가 처음 데이터가 붙을 때 낸다. 형상으로 지으면 기억을 비운다.
+    - 처음 데이터가 붙으면 대기 중인 형상 빌드 재시도를 그친다(Info — `Rebuild`가 거부하므로 Tick마다 Warning이 나지 않게).
+    - 시험 접근: `AttachedLevelCount`, `IsTileUnloaded`(NV5c 결과 표지도 같은 집합을 쓴다).
+  - 시험(`NavLevelAttachTests.cpp`): 형상 대신 데이터(BeginPlay 빌드 없음·byte 같음·`Rebuild` 거부·떼면 미상주), 쌓기와 되돌리기(맨 위·가운데 떼기, 형상 tile byte 복원), 자리 키우기(넓은 레벨·떼면 좁은 레벨 tile만), Static Game만(Dynamic·Editor·ModifiersOnly Warning 한 번), 쓸 수 없는 데이터(손상·모르는 agent·지문), 데이터 없는 레벨 Warning(늦은 알림·바로 알림·패키지 레벨 형상 빌드 Warning·패키지 없는 World 무경고).
+  - 1만 tile 측정(5.5절 비용)은 아직이다.

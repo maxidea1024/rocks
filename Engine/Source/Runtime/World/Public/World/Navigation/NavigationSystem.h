@@ -1,8 +1,11 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Optional.h>
 #include <Core/Result.h>
+#include <Object/ObjectHandle.h>
 #include <World/Navigation/NavAgentProperties.h>
 #include <World/Navigation/NavElementChange.h>
 #include <World/Navigation/NavLocation.h>
@@ -67,6 +70,32 @@ public:
     // 구조(등록· 파괴)를 바꾸지 않는다.
     virtual void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                             NavElementChange change) noexcept = 0;
+
+    // 레벨이 편입된다(Docs/Design/Navigation 5.4절 NV5 — 레벨 navigation 데이터).
+    // World::AdoptLevel이 편입이 확정된 뒤 Actor를 시작하기 전에 부른다. data는
+    // LevelAdoptOptions::navigationData이고 호출 동안만 유효하다(비어도 부른다). 붙이지 못하면 받는
+    // 쪽이 Warning을 남기고 데이터 없이 간다(World는 결과를 보지 않는다). 기본 구현은 아무것도 하지
+    // 않는다.
+    virtual void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept {
+        (void)level;
+        (void)data;
+    }
+
+    // 레벨이 떨어진다(5.4절). World::DestroyLevel의 첫 요청에서 Actor 파괴를 큐에 넣기 전에 한 번
+    // 부른다(GC 단계의 우회 파괴 복구에서도 불린다 — 안에서 World를 바꾸지 않는다). World 종료
+    // 때는 부르지 않는다. 기본 구현은 아무것도 하지 않는다.
+    virtual void OnLevelRemoving(ObjectHandle level) noexcept {
+        (void)level;
+    }
+
+    // level에 저장할 navigation 데이터를 out에 쓴다(5.6절 — 편집기 저장이 부른다, out은 비운 뒤
+    // 채운다). 오류: NotReady(이 세션에서 navmesh를 짓지 않음 — 저장은 이전 byte를 그대로 쓴다),
+    // Unsupported(기본 구현), StaleHandle, OutOfMemory.
+    virtual Result<void> ExportLevelData(ObjectHandle level, Array<uint8>& out) noexcept {
+        (void)level;
+        (void)out;
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
 };
 
 } // namespace rocks
