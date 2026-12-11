@@ -15,6 +15,10 @@ Result<void> TextLayoutWidget::ApplyTextLayout(TextLabel& label) const noexcept 
     }
 
     if (ready) {
+        ready = label.SetOutline(TextOutline());
+    }
+
+    if (ready) {
         ready = label.SetMinDesiredWidth(minDesiredWidth_);
     }
 
@@ -148,6 +152,34 @@ Result<void> TextLayoutWidget::SetTextShadow(Vec2 offset, LinearColor color) noe
     shadowOffset_ = offset;
     shadowColor_ = color;
     return Result<void>::Success();
+}
+
+Result<void> TextLayoutWidget::SetTextOutline(const FontOutline& outline) noexcept {
+    if (!outline.IsValid() || outline.color.source != ColorSource::Specified) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (auto live = CachedElement()) {
+        auto applied = ResolveTextLabel(*live).SetOutline(outline);
+        if (!applied) {
+            return applied;
+        }
+    }
+
+    outlineSize_ = outline.size;
+    outlineColor_ = outline.color.value;
+    outlineMitered_ = outline.mitered;
+    outlineSeparateFillAlpha_ = outline.separateFillAlpha;
+    outlineApplyToDropShadows_ = outline.applyToDropShadows;
+    return Result<void>::Success();
+}
+
+FontOutline TextLayoutWidget::TextOutline() const noexcept {
+    return {.size = outlineSize_,
+            .mitered = outlineMitered_,
+            .separateFillAlpha = outlineSeparateFillAlpha_,
+            .applyToDropShadows = outlineApplyToDropShadows_,
+            .color = ColorRef::Specified(outlineColor_)};
 }
 
 void TextLayoutWidget::SetTextDecoration(bool underline, bool strikeThrough) noexcept {

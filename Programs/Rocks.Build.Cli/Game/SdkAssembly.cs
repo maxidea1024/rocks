@@ -19,13 +19,20 @@ internal sealed class SdkAssembly : IDisposable
     /// <summary>구성마다 다른 파일을 담는 최상위 디렉터리다.</summary>
     internal const string ConfigurationsDirectory = "Configurations";
 
-    // 구성마다 다른 부분의 최상위 디렉터리다(라이브러리, 리플렉션 descriptor·identity 명세 사본).
-    private static readonly string[] PerConfigurationRoots = ["Libraries", "Metadata"];
+    // 구성마다 다른 부분의 최상위 디렉터리다(라이브러리, 리플렉션 descriptor·identity 명세 사본, Editor 변형의 빌드 출력·메타데이터 —
+    // Docs/Design/RocksStrata 30.4절 1). Editor 변형의 공개 헤더(Editor/Headers)는 한 벌이다.
+    private static readonly string[] PerConfigurationRoots =
+    [
+        "Libraries", "Metadata", .. InstalledSdk.EditorOutputDirectories.Select(directory => $"{InstalledSdk.EditorDirectory}/{directory}"),
+        $"{InstalledSdk.EditorDirectory}/Metadata"
+    ];
 
     private readonly string stage;
     // 한 벌 파일 → (내용 해시, 처음 더한 구성)이다.
     private readonly Dictionary<string, (string Hash, NativeConfiguration Configuration)> shared = new(StringComparer.Ordinal);
     private readonly SortedDictionary<NativeConfiguration, HashSet<string>> sharedByConfiguration = [];
+    // Editor 변형이 낸 한 벌 파일(Editor/Headers·Engine/)이다. Editor 변형을 실은 구성끼리만 비교한다.
+    private readonly SortedDictionary<NativeConfiguration, HashSet<string>> editorSharedByConfiguration = [];
     private readonly SortedDictionary<NativeConfiguration, SdkConfiguration> configurations = [];
     private NativeToolchain? toolchain;
     private EngineVersion? engineVersion;
@@ -97,12 +104,7 @@ internal sealed class SdkAssembly : IDisposable
         {
             SdkModule[] staged = InstalledSdk.StageConfiguration(root, configurationStage, modules, metadata, build);
             string[] files = Merge(configuration, configurationStage);
-            configurations[configuration] = new SdkConfiguration([.. staged.Select(module => module with
-            {
-                Libraries = [.. module.Libraries.Select(path => Target(configuration, path))],
-                Descriptor = module.Descriptor is null ? null : Target(configuration, module.Descriptor),
-                IdentityManifest = module.IdentityManifest is null ? null : Target(configuration, module.IdentityManifest)
-            })], files);
+            configurations[configuration] = new SdkConfiguration([.. staged.Select(module => InConfiguration(configuration, module))], files, null);
         }
         finally
         {
@@ -125,10 +127,75 @@ internal sealed class SdkAssembly : IDisposable
     }
 
     /// <summary>
+    /// 빌드한 Editor 타깃(Modular, Editor 매크로 조합)을 그 구성의 Editor 변형으로 더한다(Docs/Design/RocksStrata 30.4절 1). 그 구성의 Game 변형이
+    /// 먼저 있어야 하고(도구·템플릿·라이선스는 Game 변형이 싣는다), 도구 모음·엔진 버전·엔진 입력 snapshot이 같아야 한다. companionBinaries는
+    /// 실행 파일 옆에 둘 선행 타깃 파일(ShaderCompileWorker)이다.
+    /// </summary>
+    public async Task AddEditorVariantAsync(string root, NativeConfiguration configuration, NativeToolchain configurationToolchain,
+        EngineVersion configurationEngine, SourceSnapshot configurationSource, string target, string output, IReadOnlyList<string> companionBinaries,
+        IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<MetadataModule> metadata, NativeBuildResult build, CancellationToken cancellationToken)
+    {
+        if (!configurations.TryGetValue(configuration, out SdkConfiguration? game))
+        {
+            throw new InvalidOperationException($"The {configuration} Editor variant needs the Game variant of that configuration first.");
+        }
+
+        if (game.Editor is not null)
+        {
+            throw new InvalidOperationException($"The SDK already has the {configuration} Editor variant.");
+        }
+
+        if (source != configurationSource)
+        {
+            throw new InvalidOperationException($"The engine sources or rules changed between the {firstConfiguration} SDK build and the " +
+                $"{configuration} Editor variant build; export the SDK again from an unchanged working copy.");
+        }
+
+        if (toolchain!.Platform != configurationToolchain.Platform || toolchain.AbiIdentity != configurationToolchain.AbiIdentity)
+        {
+            throw new InvalidOperationException($"The {configuration} Editor variant was built with another toolchain than the Game variant.");
+        }
+
+        if (engineVersion != configurationEngine)
+        {
+            throw new InvalidOperationException($"The {configuration} Editor variant has engine {configurationEngine}, the Game variant {engineVersion}.");
+        }
+
+        string configurationStage = stage + "-" + configuration.ToString().ToLowerInvariant() + "-editor";
+        Directory.CreateDirectory(configurationStage);
+        try
+        {
+            SdkEditorVariant staged = InstalledSdk.StageEditorVariant(root, configurationStage, target, output, companionBinaries, modules, metadata, build,
+                configurationToolchain.Platform, configuration);
+            string[] files = Merge(configuration, configurationStage, editorVariant: true);
+            configurations[configuration] = game with
+            {
+                Files = [.. game.Files, .. files],
+                Editor = staged with
+                {
+                    Executable = Target(configuration, staged.Executable),
+                    ModuleManifest = Target(configuration, staged.ModuleManifest),
+                    Modules = [.. staged.Modules.Select(module => InConfiguration(configuration, module))]
+                }
+            };
+        }
+        finally
+        {
+            if (Directory.Exists(configurationStage))
+            {
+                Directory.Delete(configurationStage, recursive: true);
+            }
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        await Task.CompletedTask;
+    }
+
+    /// <summary>
     /// 구성 stage의 파일을 SDK stage로 옮긴다. 구성마다 다른 파일은 <c>Configurations/&lt;구성&gt;/</c> 아래로 가고(돌려주는 목록), 한 벌 파일은 처음 본
     /// 구성의 것을 두고 다음 구성은 내용 해시가 같아야 한다.
     /// </summary>
-    internal string[] Merge(NativeConfiguration configuration, string configurationStage)
+    internal string[] Merge(NativeConfiguration configuration, string configurationStage, bool editorVariant = false)
     {
         foreach (string directory in Directory.GetDirectories(configurationStage, "*", SearchOption.AllDirectories))
         {
@@ -165,16 +232,23 @@ internal sealed class SdkAssembly : IDisposable
             File.Move(file, Path.Combine(stage, relative));
         }
 
-        sharedByConfiguration[configuration] = sharedFiles;
+        // 한 벌 파일 집합은 변형마다 따로 비교한다(Editor 변형은 Release 구성에 없다).
+        (editorVariant ? editorSharedByConfiguration : sharedByConfiguration)[configuration] = sharedFiles;
         return [.. own];
     }
 
     /// <summary>모든 구성이 같은 한 벌 파일 집합을 냈는지 본다(한 구성에만 있는 한 벌 파일은 오류다).</summary>
     internal void RequireSameSharedFiles()
     {
-        foreach ((NativeConfiguration configuration, HashSet<string> files) in sharedByConfiguration)
+        RequireSameSharedFiles(sharedByConfiguration);
+        RequireSameSharedFiles(editorSharedByConfiguration);
+    }
+
+    private static void RequireSameSharedFiles(SortedDictionary<NativeConfiguration, HashSet<string>> byConfiguration)
+    {
+        foreach ((NativeConfiguration configuration, HashSet<string> files) in byConfiguration)
         {
-            foreach ((NativeConfiguration other, HashSet<string> otherFiles) in sharedByConfiguration)
+            foreach ((NativeConfiguration other, HashSet<string> otherFiles) in byConfiguration)
             {
                 if (files.FirstOrDefault(file => !otherFiles.Contains(file)) is string only)
                 {
@@ -225,6 +299,14 @@ internal sealed class SdkAssembly : IDisposable
         PerConfigurationRoots.Any(root => relative == root || relative.StartsWith(root + "/", StringComparison.Ordinal))
             ? $"{ConfigurationsDirectory}/{configuration}/{relative}"
             : relative;
+
+    // stage 기준 모듈 선언의 구성마다 다른 경로(라이브러리·descriptor·명세)를 SDK 경로로 바꾼다.
+    private static SdkModule InConfiguration(NativeConfiguration configuration, SdkModule module) => module with
+    {
+        Libraries = [.. module.Libraries.Select(path => Target(configuration, path))],
+        Descriptor = module.Descriptor is null ? null : Target(configuration, module.Descriptor),
+        IdentityManifest = module.IdentityManifest is null ? null : Target(configuration, module.IdentityManifest)
+    };
 
     private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
 }

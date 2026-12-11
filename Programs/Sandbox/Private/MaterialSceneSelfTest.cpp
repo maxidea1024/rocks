@@ -154,44 +154,47 @@ constexpr bool IsClearCoatNormalMaterial(uint32 index) noexcept {
     return index == static_cast<uint32>(TestMaterial::ClearCoatBottomNormal) ||
            index == static_cast<uint32>(TestMaterial::ClearCoatNoBottomNormal);
 }
-constexpr const char* MaterialPaths[TestMaterialCount] = {
-    "/Game/Materials/M_UnlitConstant",
-    "/Game/Materials/M_UnlitTexture",
-    "/Game/Materials/M_Masked",
-    "/Game/Materials/M_TwoSided",
-    "/Game/Materials/M_Wpo",
-    "/Game/Materials/M_Pdo",
-    "/Game/Materials/M_SharedSampler",
-    "/Game/Materials/M_SharedSamplerClamp",
-    "/Game/Materials/M_LitConstant",
-    "/Game/Materials/M_Translucent",
-    "/Game/Materials/M_Additive",
-    "/Game/Materials/M_Modulate",
-    "/Game/Materials/M_AlphaComposite",
-    "/Game/Materials/M_Refraction2D",
-    "/Game/Materials/M_RefractionIor",
-    "/Game/Materials/M_LitOccluded",
-    "/Game/Materials/M_DecalBaseColor",
-    "/Game/Materials/M_DecalNormalRoughness",
-    "/Game/Materials/M_DecalEmissive",
-    "/Game/Materials/M_DecalOcclusion",
-    "/Game/Materials/M_MaskedCoverage",
-    "/Game/Materials/M_ClearCoat",
-    "/Game/Materials/M_Subsurface",
-    "/Game/Materials/M_TwoSidedFoliage",
-    "/Game/Materials/M_Cloth",
-    "/Game/Materials/M_ProfileSkinDefault",
-    "/Game/Materials/M_ProfileSkinCustom",
-    "/Game/Materials/M_ProfileNone",
-    "/Game/Materials/M_ProfileBelowThreshold",
-    "/Game/Materials/M_ProfileTranslucent",
-    "/Game/Materials/M_ProfileTransmission",
-    "/Game/Materials/M_ClearCoatBottomNormal",
-    "/Game/Materials/M_ClearCoatNoBottomNormal",
-    "/Game/Materials/M_NoiseLut"};
+
+// 칸 수는 아래 static_assert가 강제한다(병합 때 한 칸이 빠지면 컴파일이 실패한다).
+constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
+                                         "/Game/Materials/M_UnlitTexture",
+                                         "/Game/Materials/M_Masked",
+                                         "/Game/Materials/M_TwoSided",
+                                         "/Game/Materials/M_Wpo",
+                                         "/Game/Materials/M_Pdo",
+                                         "/Game/Materials/M_SharedSampler",
+                                         "/Game/Materials/M_SharedSamplerClamp",
+                                         "/Game/Materials/M_LitConstant",
+                                         "/Game/Materials/M_Translucent",
+                                         "/Game/Materials/M_Additive",
+                                         "/Game/Materials/M_Modulate",
+                                         "/Game/Materials/M_AlphaComposite",
+                                         "/Game/Materials/M_Refraction2D",
+                                         "/Game/Materials/M_RefractionIor",
+                                         "/Game/Materials/M_LitOccluded",
+                                         "/Game/Materials/M_DecalBaseColor",
+                                         "/Game/Materials/M_DecalNormalRoughness",
+                                         "/Game/Materials/M_DecalEmissive",
+                                         "/Game/Materials/M_DecalOcclusion",
+                                         "/Game/Materials/M_MaskedCoverage",
+                                         "/Game/Materials/M_ClearCoat",
+                                         "/Game/Materials/M_Subsurface",
+                                         "/Game/Materials/M_TwoSidedFoliage",
+                                         "/Game/Materials/M_Cloth",
+                                         "/Game/Materials/M_ProfileSkinDefault",
+                                         "/Game/Materials/M_ProfileSkinCustom",
+                                         "/Game/Materials/M_ProfileNone",
+                                         "/Game/Materials/M_ProfileBelowThreshold",
+                                         "/Game/Materials/M_ProfileTranslucent",
+                                         "/Game/Materials/M_ProfileTransmission",
+                                         "/Game/Materials/M_ClearCoatBottomNormal",
+                                         "/Game/Materials/M_ClearCoatNoBottomNormal",
+                                         "/Game/Materials/M_NoiseLut"};
+static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
+              "MaterialPaths has one path per test material");
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
-constexpr float ConstantEmissive[TestMaterialCount][3] = {
+constexpr float ConstantEmissive[][3] = {
     {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
@@ -201,6 +204,8 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
+              "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -3473,8 +3478,8 @@ void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexce
                 IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
                               inverse.TransformVector(direction), false, frontSign, t, u, v);
             const usize pixel = static_cast<usize>(y) * width + x;
-            out[pixel * 2] = hit ? u : NoiseSceneMissUv;
-            out[pixel * 2 + 1] = hit ? v : NoiseSceneMissUv;
+            out[pixel * NoiseSceneUvComponents] = hit ? u : NoiseSceneMissUv;
+            out[pixel * NoiseSceneUvComponents + 1] = hit ? v : NoiseSceneMissUv;
         }
     }
 }
@@ -3489,7 +3494,7 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
                    Array<render::RenderHandle>& removals, NoiseSceneReadback& out) noexcept {
     out.size = IntVec2(SceneSize, SceneSize);
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
-    if (!out.uv.TryResize(pixels * 2)) {
+    if (!out.uv.TryResize(pixels * NoiseSceneUvComponents)) {
         Check(false, "the noise LUT scene allocates its reference UVs");
         return;
     }
@@ -3533,16 +3538,20 @@ void RunNoiseScene(graphics::Device& device, Allocator& allocator,
                                                   render::BuiltinTexture::PerlinGradient3D};
         const Span<const uint8> tables[] = {render::PerlinGradient2DTexels(),
                                             render::PerlinGradient3DTexels()};
+        static_assert(sizeof(sources) / sizeof(sources[0]) == sizeof(tables) / sizeof(tables[0]),
+                      "one table per builtin noise texture");
         bool same = content.builtins != nullptr;
-        for (usize index = 0; same && index < 2; ++index) {
+        for (usize index = 0; same && index < sizeof(sources) / sizeof(sources[0]); ++index) {
             Array<uint8> bytes(allocator);
-            same = bytes.TryResize(tables[index].Size()) &&
-                   device.ReadTexture(content.builtins->Texture(sources[index]), 0, 0, bytes.View())
-                       .IsOk() &&
-                   memcmp(bytes.Data(), tables[index].Data(), tables[index].Size()) == 0;
+            const bool read =
+                bytes.TryResize(tables[index].Size()) &&
+                device.ReadTexture(content.builtins->Texture(sources[index]), 0, 0, bytes.View())
+                    .IsOk();
+            same = read && memcmp(bytes.Data(), tables[index].Data(), tables[index].Size()) == 0;
             if (!same) {
-                printf("    noise LUT scene: builtin noise texture %u differs from its table\n",
-                       static_cast<unsigned>(index));
+                printf("    noise LUT scene: builtin noise texture %u %s\n",
+                       static_cast<unsigned>(index),
+                       read ? "differs from its table" : "could not be read back");
             }
         }
 

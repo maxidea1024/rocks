@@ -387,6 +387,11 @@ public sealed record NativeModuleInput
     // include 디렉터리 밖의 forced include/생성 입력 등은 명시적으로 추가한다.
     public IReadOnlyList<string> AdditionalInputs { get; init; } = [];
 
+    // 이 모듈이 실행 중 엔진 폴더 기준으로 읽는 자료 폴더다(UE RuntimeDependencies). 저장소 루트 기준 상대 경로이고 '.'·'..' 조각이 없다
+    // (예: "Engine/Source/ThirdParty/IcuData" — ToolFontSet의 ICU 자료). 빌드 입력이 아니다(action key에 들지 않는다). 설치 SDK의 Editor
+    // 변형이 그 폴더를 SDK의 같은 상대 경로로 나른다(SDK 루트의 Engine이 엔진 폴더다 — Docs/Design/RocksStrata 30.4절 1).
+    public IReadOnlyList<string> RuntimeDependencies { get; init; } = [];
+
     // 이 모듈 소스에만 적용하는 최적화 재정의다. dependency로 전파하지 않는다.
     public CodeOptimization Optimization { get; init; } = CodeOptimization.Default;
 

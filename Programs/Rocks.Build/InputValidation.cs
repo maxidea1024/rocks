@@ -186,6 +186,15 @@ internal static class InputValidation
                 ValidateLinkName(module.Name, "Frameworks", framework);
             }
 
+            foreach (string directory in module.RuntimeDependencies)
+            {
+                if (!IsRepositoryRelative(directory))
+                {
+                    throw new ArgumentException($"Module {module.Name}: RuntimeDependencies must be repository-relative paths without '.' or '..' " +
+                        $"segments: {directory}");
+                }
+            }
+
             if (module.Frameworks.Count != 0 && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
                 throw new ArgumentException($"Module {module.Name}: Frameworks are Apple-only, but the toolchain targets " +
@@ -438,14 +447,17 @@ internal static class InputValidation
 
         foreach (string directory in package.RepositoryDirectories ?? [])
         {
-            if (directory.Length == 0 || Path.IsPathRooted(directory) ||
-                directory.Split('/', '\\').Any(part => part.Length == 0 || part == "." || part == ".."))
+            if (!IsRepositoryRelative(directory))
             {
                 throw new ArgumentException($"Module {module.Name}: IosPackage repository directory must be a relative path without " +
                     $"'.' or '..' segments: {directory}");
             }
         }
     }
+
+    // 저장소 루트 기준 상대 경로인가: 비어 있지 않고, 루트가 없고, 빈·'.'·'..' 조각이 없다.
+    private static bool IsRepositoryRelative(string path) =>
+        path.Length != 0 && !Path.IsPathRooted(path) && !path.Split('/', '\\').Any(part => part.Length == 0 || part == "." || part == "..");
 
     // ISPC 원본(NativeModuleInput.IspcSources — Docs/Design/BuildTargets 3.12절 BD46)은 .ispc 경로여야 한다. 같은 basename 둘은 생성 헤더
     // (<원본 이름>_ispc.h)가 겹치므로 거부한다(대소문자를 무시한다 — Windows·macOS 파일 시스템). Android 대상은 지원하지 않는다(쿠커는

@@ -1,5 +1,7 @@
 #include <Base/NumericLimits.h>
+#include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Atomics.h>
 #include <UiCore/PaintList.h>
 
 namespace rocks::ui {
@@ -15,6 +17,21 @@ constexpr usize NineSliceEdgeCount = NineSliceAxisCount + 1;
 // 하나가 atlas를 넘지 않게).
 constexpr float GlyphScaleSteps = 16;
 constexpr float MaxGlyphRasterScale = 8;
+
+constexpr LogCategory LogUiPaintList{"UiCore.PaintList"};
+
+// 외곽선 글리프 resolve 실패 누계다(프로세스 전체 — 여러 창이 다른 스레드에서 기록한다).
+platform::Atomic<uint64> glyphOutlineFailures{0};
+
+// 실패를 세고 프로세스 첫 실패만 남긴다(atlas가 계속 차면 프레임마다 쌓이지 않게 — 45.2절 6항).
+void ReportGlyphOutlineFailure(ErrorCode error) noexcept {
+    if (glyphOutlineFailures.FetchAdd<platform::MemoryOrder::Relaxed>(1) == 0) {
+        Log::Warning(LogUiPaintList,
+                     "A text outline glyph could not be rasterized and is skipped: {Error} "
+                     "(further outline glyph failures are counted but not logged)",
+                     ErrorCodeName(error));
+    }
+}
 
 } // namespace
 
@@ -103,7 +120,7 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
         bool placed = false;
         if (rasterScale > 0 && glyph.source.resolver != nullptr) {
             // 펜 위치를 창 픽셀에 맞추고 그 배율 래스터의 정수 bearing을 더한다(UE와 같다).
-            auto resolved = glyph.source.resolver->Resolve(glyph.source, rasterScale);
+            auto resolved = glyph.source.resolver->Resolve(glyph.source, rasterScale, {});
             if (resolved) {
                 const ResolvedGlyph& raster = resolved.Value();
                 if (raster.size.x <= 0 || raster.size.y <= 0) {
@@ -141,6 +158,131 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
     }
 
     return Result<void>::Success();
+}
+
+Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
+                                              Span<const PaintGlyph> glyphs,
+                                              const PaintGlyphOutline& outline, LinearColor color,
+                                              int32 layer, GlyphOutlineMissing missing) noexcept {
+    if (!color.IsFinite() || !(outline.size >= 0) || !math::IsFinite(outline.size) ||
+        (missing != GlyphOutlineMissing::Skip && missing != GlyphOutlineMissing::Fill)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const bool fillMissing = missing == GlyphOutlineMissing::Fill;
+    usize count = 0;
+    for (const PaintGlyph& glyph : glyphs) {
+        if (!glyph.position.IsFinite() || !glyph.size.IsFinite() || glyph.size.x < 0 ||
+            glyph.size.y < 0 || !glyph.source.penOffset.IsFinite()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        // 공백(채움 화소 없음)은 외곽선도 없다.
+        if (glyph.size.x > 0 && glyph.size.y > 0 &&
+            (glyph.source.resolver != nullptr || fillMissing)) {
+            ++count;
+        }
+    }
+
+    if (outline.size == 0 || color.a == 0 || count == 0) {
+        return Result<void>::Success();
+    }
+
+    if (count > MaxSize - boxes_.Size()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    auto reserved = boxes_.TryEnsureCapacity(boxes_.Size() + count);
+    if (!reserved) {
+        return reserved;
+    }
+
+    // 채움 재래스터와 같은 배율 규칙이다. 다만 배율 1도 resolve한다(외곽선 글리프는 셰이핑 때
+    // 만들어 두지 않는다). 등배율 축 정렬이 아니거나 상한을 넘으면 배율 1 래스터를 늘려 그린다.
+    const AffineTransform2D& render = geometry.render;
+    const bool snap = render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
+    float rasterScale = 0;
+    if (snap && math::Abs(render.m00 - render.m11) <= render.m00 * 1e-3f) {
+        const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
+        if (quantized > 0 && quantized <= MaxGlyphRasterScale) {
+            rasterScale = quantized;
+        }
+    }
+
+    // 외곽선 글리프가 없는 글리프를 채움 실루엣으로 그린다.
+    const auto fillInstead = [&](const PaintGlyph& glyph) noexcept -> Result<void> {
+        if (!fillMissing) {
+            return Result<void>::Success();
+        }
+
+        return TryAddGlyphRun(geometry, {&glyph, 1}, color, layer, false);
+    };
+    for (const PaintGlyph& glyph : glyphs) {
+        if (glyph.size.x == 0 || glyph.size.y == 0) {
+            continue;
+        }
+
+        if (glyph.source.resolver == nullptr) {
+            auto filled = fillInstead(glyph);
+            if (!filled) {
+                return filled;
+            }
+
+            continue;
+        }
+
+        auto resolved = glyph.source.resolver->Resolve(
+            glyph.source, rasterScale > 0 ? rasterScale : 1.0f, outline);
+        if (!resolved) {
+            ReportGlyphOutlineFailure(resolved.Error());
+            continue;
+        }
+
+        const ResolvedGlyph& raster = resolved.Value();
+        if (raster.size.x <= 0 || raster.size.y <= 0) {
+            auto filled = fillInstead(glyph);
+            if (!filled) {
+                return filled;
+            }
+
+            continue;
+        }
+
+        // 펜 위치를 기준으로 놓는다(외곽선 bearing이 외곽선만큼 바깥이라 채움과 맞는다).
+        const Vec2 pen = glyph.position + glyph.source.penOffset;
+        Vec2 position;
+        Vec2 size;
+        if (rasterScale > 0) {
+            const Vec2 window = render.Apply(pen);
+            position.x = pen.x + (math::Round(window.x) - window.x + raster.offset.x) / render.m00;
+            position.y = pen.y + (math::Round(window.y) - window.y + raster.offset.y) / render.m11;
+            size = {raster.size.x / render.m00, raster.size.y / render.m11};
+        } else {
+            position = pen + raster.offset;
+            size = raster.size;
+            if (snap) {
+                const Vec2 window = render.Apply(position);
+                position.x += (math::Round(window.x) - window.x) / render.m00;
+                position.y += (math::Round(window.y) - window.y) / render.m11;
+            }
+        }
+
+        const AffineTransform2D offset{1, 0, 0, 1, position.x, position.y};
+        PaintBox box{geometry.MakeChild(size, offset, {}, {}), color, layer};
+        box.resource = raster.resource;
+        box.uvStart = raster.uv.min;
+        box.uvEnd = raster.uv.max;
+        auto added = TryAddBox(box);
+        if (!added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+uint64 PaintList::GlyphOutlineFailures() noexcept {
+    return glyphOutlineFailures.Load<platform::MemoryOrder::Relaxed>();
 }
 
 namespace {
