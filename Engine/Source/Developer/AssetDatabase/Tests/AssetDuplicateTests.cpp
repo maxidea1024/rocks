@@ -457,6 +457,131 @@ TEST(AssetDuplicate_HookReplacesBulkInCopy) {
     CHECK(SameBytes(original.Value(), sources.pixels.View()));
 }
 
+// 사본 칸 쓰기(Docs/Design/Prefab/26-Pf7fDuplicate.ko.md 16.34.2절 D7): hook이 ReplaceFields로 준
+// 칸 값은 사본 파일에만 쓰이고 원본 메모리·파일은 그대로다(Write 뒤 Restore 한 번). null·두 번째
+// 호출은 InvalidArgument다. Write가 실패하면 복제가 실패하고 사본 파일·색인 항목이 없으며 Restore를
+// 부르지 않는다.
+namespace duplicate_fields_state {
+constexpr int32 CopiedValue = 4242;
+bool failWrite = false;
+int32 writes = 0;
+int32 restores = 0;
+ErrorCode nullFields = ErrorCode::None;
+ErrorCode secondFields = ErrorCode::None;
+} // namespace duplicate_fields_state
+
+// TestAsset::value를 사본 값으로 쓰고 되돌린다.
+class CopiedValueFields final : public AssetDuplicateFields {
+public:
+    Result<void> Write(ObjectRegistry& registry, const ObjectAccessContext& access,
+                       ObjectHandle asset) noexcept override {
+        using namespace duplicate_fields_state;
+        ++writes;
+        if (failWrite) {
+            return Result<void>::Failure(ErrorCode::Busy);
+        }
+
+        auto borrowed = registry.ResolveForWrite<TestAsset>(access, asset);
+        if (!borrowed) {
+            return Result<void>::Failure(borrowed.Error());
+        }
+
+        TestAsset* value = borrowed.Value().Get().Value();
+        previous_ = value->value;
+        value->value = CopiedValue;
+        return Result<void>::Success();
+    }
+
+    void Restore(ObjectRegistry& registry, const ObjectAccessContext& access,
+                 ObjectHandle asset) noexcept override {
+        ++duplicate_fields_state::restores;
+        auto borrowed = registry.ResolveForWrite<TestAsset>(access, asset);
+        if (borrowed) {
+            borrowed.Value().Get().Value()->value = previous_;
+        }
+    }
+
+private:
+    int32 previous_ = 0;
+};
+
+Result<void> CopyValueFields(const AssetTypeHookContext& context,
+                             AssetDuplicateSink& sink) noexcept {
+    using namespace duplicate_fields_state;
+    Allocator& allocator = context.registry.ObjectAllocator();
+    auto empty = sink.ReplaceFields(UniquePtr<AssetDuplicateFields>());
+    nullFields = empty ? ErrorCode::None : empty.Error();
+    auto first = UniquePtr<CopiedValueFields>::TryMake(allocator);
+    auto second = UniquePtr<CopiedValueFields>::TryMake(allocator);
+    if (!first || !second) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto given = sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(first.Value())));
+        !given) {
+        return given;
+    }
+
+    auto again = sink.ReplaceFields(UniquePtr<AssetDuplicateFields>(Move(second.Value())));
+    secondFields = again ? ErrorCode::None : again.Error();
+    return Result<void>::Success();
+}
+
+TEST(AssetDuplicate_ReplaceFieldsWritesCopyOnly) {
+    using namespace duplicate_fields_state;
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    DuplicateScene scene(env, sources, "duplicate-fields");
+    REQUIRE(scene.ready);
+    AssetService service(env.allocator, scene.layout, scene.Config(env));
+    REQUIRE(service.Initialize());
+    AssetTypeHooks hooks;
+    hooks.duplicate = &CopyValueFields;
+    auto registration = scene.hooks.Register(IdOf<TestAsset>(), hooks);
+    REQUIRE(registration);
+    String out(env.allocator);
+    REQUIRE(service.Info("/Game/Dir/Hero", AssetInfoOptions{}, out));
+    TestAsset* hero = Representative(service.Packages(), FixedId(HeroId));
+    REQUIRE(hero != nullptr);
+    const int32 heroValue = hero->value;
+    REQUIRE(heroValue != CopiedValue);
+    const Array<uint8> heroFile = Copy(env.allocator, scene.files.Bytes("Content/Dir/Hero.rasset"));
+    const EditorPackageInfo* heroInfo = service.Packages().Find(FixedId(HeroId));
+    REQUIRE(heroInfo != nullptr);
+    const uint64 heroGeneration = heroInfo->generation;
+    const bool heroDirty = heroInfo->dirty;
+    writes = 0;
+    restores = 0;
+
+    AssetDuplicateResult result(env.allocator);
+    REQUIRE(service.Duplicate(scene.lock, "/Game/Dir/Hero", "/Game/copies/Fields", result));
+    CHECK(nullFields == ErrorCode::InvalidArgument);
+    CHECK(secondFields == ErrorCode::InvalidArgument);
+    CHECK(writes == 1 && restores == 1);
+    CHECK(hero->value == heroValue);
+    CHECK(SameBytes(scene.files.Bytes("Content/Dir/Hero.rasset"), heroFile.View()));
+    // 칸 쓰기는 원본의 편집 세대·dirty를 바꾸지 않는다(AssetDuplicateFields 계약).
+    heroInfo = service.Packages().Find(FixedId(HeroId));
+    REQUIRE(heroInfo != nullptr);
+    CHECK(heroInfo->generation == heroGeneration && heroInfo->dirty == heroDirty);
+    REQUIRE(service.Info("/Game/copies/Fields", AssetInfoOptions{}, out));
+    TestAsset* copy = Representative(service.Packages(), result.id);
+    REQUIRE(copy != nullptr);
+    CHECK(copy->value == CopiedValue);
+    CHECK(Matches(env, scene, service.Index()));
+
+    failWrite = true;
+    AssetDuplicateResult failed(env.allocator);
+    CHECK(!service.Duplicate(scene.lock, "/Game/Dir/Hero", "/Game/copies/Unwritten", failed));
+    failWrite = false;
+    CHECK(writes == 2 && restores == 1);
+    CHECK(!scene.files.Has("Content/copies/Unwritten.rasset"));
+    CHECK(hero->value == heroValue);
+    CHECK(Matches(env, scene, service.Index()));
+}
+
 TEST(AssetDuplicate_ImportRecords) {
     const bool shapes[] = {true, false};
     for (bool owned : shapes) {

@@ -631,11 +631,13 @@ TEST(PrefabAsset_TagsListBodyTypes) {
     }
 }
 
-// 복제(11.4절): 본문 Soft 값이 원본 자신을 가리키면 사본에서는 사본 id다(다른 값은 그대로).
-// 원형에 선언 subobject(SubobjectActor)·더한 Component(콜백 NodeGuid — 복제가 원본 nodeInfo에서
-// 찾는다)·원형 안 이벤트 바인딩이 있어도 사본 본문에 그대로 남는다. 사본의 contentRevision·노드
-// 정보는 원본과 같고, contentRevision은 사본 본문을 자기 참조 표지로 바꿔 다시 인코딩한 해시와
-// 같다(다시 셀 필요 없이 맞다). 사본 색인 항목의 태그·의존 표는 원본과 같다.
+// 복제(11.4절·16.34절): 본문 Soft 값이 원본 자신을 가리키면 사본에서는 사본 id다(다른 값은
+// 그대로). 원형에 선언 subobject(SubobjectActor)·더한 Component(콜백 NodeGuid)·원형 안 이벤트
+// 바인딩이 있어도 사본 본문에 그대로 남는다. 사본 NodeGuid는 D1 파생 값이다: Object 노드는
+// PrefabDuplicatedNodeGuid(사본 id, 옛 값)이고 kind가 같으며, 선언 subobject는 새 소유자에서
+// 파생한다(ValidatePrefabNodeInfo). 사본 Actor entityGuid는 새 NodeGuid다. 사본 contentRevision은
+// 사본 본문을 자기 참조 표지로 바꿔 다시 인코딩한 해시다(원본과 다르다). 원본 메모리 칸은 그대로다.
+// 사본 색인 항목의 태그·의존 표는 원본과 같다.
 TEST(PrefabAsset_DuplicateRewritesSelfReference) {
     PrefabScene scene("prefab-duplicate");
     REQUIRE(scene.ready);
@@ -676,15 +678,41 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
     auto copyPath = ParseLogicalPath(scene.env.allocator, "/Game/Prefabs/CrateCopy");
     REQUIRE(copyPath);
     REQUIRE(scene.set->Duplicate(FixedId(PrefabId), copyPath.Value(), FixedId(CopyId), scene.lock));
+    original = scene.Asset();
+    REQUIRE(original != nullptr);
+    CHECK(original->contentRevision == revision);
+    REQUIRE(original->nodeInfo.Size() == nodes.Size());
+    for (usize index = 0; index < nodes.Size(); ++index) {
+        CHECK(original->nodeInfo[index].node == nodes[index].node);
+    }
+
     const PrefabAsset* copy = scene.Asset(CopyId);
     REQUIRE(copy != nullptr);
-    CHECK(copy->contentRevision == revision);
+    CHECK(!(copy->contentRevision == revision));
     REQUIRE(copy->nodeInfo.Size() == nodes.Size());
-    for (usize index = 0; index < nodes.Size(); ++index) {
-        CHECK(copy->nodeInfo[index].node == nodes[index].node);
-        CHECK(copy->nodeInfo[index].kind == nodes[index].kind);
-        CHECK(copy->nodeInfo[index].subobject == nodes[index].subobject);
+    // Object 노드는 D1 값으로 하나씩 있고, 선언 subobject 수는 같다.
+    usize copySubobjects = 0;
+    usize originalSubobjects = 0;
+    for (const PrefabNodeInfo& row : copy->nodeInfo) {
+        copySubobjects += row.kind == PrefabNodeKind::ClassSubobject ? 1 : 0;
     }
+
+    for (const PrefabNodeInfo& row : nodes) {
+        if (row.kind == PrefabNodeKind::ClassSubobject) {
+            ++originalSubobjects;
+            continue;
+        }
+
+        const Guid expected = PrefabDuplicatedNodeGuid(FixedId(CopyId), row.node);
+        usize found = 0;
+        for (const PrefabNodeInfo& made : copy->nodeInfo) {
+            found += made.node == expected && made.kind == row.kind ? 1 : 0;
+        }
+
+        CHECK(found == 1);
+    }
+
+    CHECK(copySubobjects == originalSubobjects);
 
     // 사본 색인 항목의 태그·의존 표는 원본과 같다.
     auto originalEntry = scene.project.index.FindById(FixedId(PrefabId));
@@ -707,6 +735,7 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
 
     auto body = scene.Body(CopyId);
     REQUIRE(body);
+    CHECK(ValidatePrefabNodeInfo(scene.env.allocator, body.Value(), copy->nodeInfo.View()));
     Committed committed(scene.env.allocator, scene.env.types);
     REQUIRE(CommitBody(scene.env.allocator, scene.env.types, *copy, body.Value(), committed));
     const ObjectAccessContext access = committed.registry.OwnerAccess();
@@ -714,10 +743,20 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
     bool kept = false;
     bool bound = false;
     bool subobjects = false;
-    OneGuid probe{{}, ProbeNode};
+    OneGuid probe{{}, PrefabDuplicatedNodeGuid(FixedId(CopyId), ProbeNode)};
     Array<ObjectHandle> handles(scene.env.allocator);
     for (const RootRef<Object>& held : committed.roots) {
         REQUIRE(handles.TryPushBack(held.Handle()));
+        // 사본 Actor entityGuid는 사본 nodeInfo의 Object NodeGuid다.
+        auto actor = committed.registry.Resolve<Actor>(access, held.Handle());
+        REQUIRE(actor);
+        const Guid entity = actor.Value().Get().Value()->GetEntityGuid();
+        bool listed = false;
+        for (const PrefabNodeInfo& row : copy->nodeInfo) {
+            listed = listed || (row.node == entity && row.kind == PrefabNodeKind::Object);
+        }
+
+        CHECK(listed);
         auto type = committed.registry.AcquireType(access, held.Handle());
         REQUIRE(type);
         if (type.Value().Schema().id == GeneratedType<SubobjectActor>::Id()) {
@@ -750,13 +789,14 @@ TEST(PrefabAsset_DuplicateRewritesSelfReference) {
     REQUIRE(EncodePrefabBody(scene.env.allocator, committed.registry, scene.env.types, access,
                              handles.View(), probe.Guids(), normalized, nullptr,
                              WorldBodySoftRewrite{FixedId(CopyId), PrefabSelfReference}));
-    CHECK(ComputePrefabContentRevision(normalized.bytes.View(), copy->nodeInfo.View()) == revision);
+    CHECK(ComputePrefabContentRevision(normalized.bytes.View(), copy->nodeInfo.View()) ==
+          copy->contentRevision);
 }
 
-// 복제는 contentRevision 불변식을 확인한다(11.4절): 자기 참조가 있는 원형의 본문이 저장된
+// 복제는 contentRevision 불변식을 확인한다(11.4절·16.34.2절 D6): 원형의 본문이 저장된
 // contentRevision으로 다시 인코딩되지 않으면(저장 뒤 클래스 배치·기본값·본문 형식이 바뀐 경우 —
-// 여기서는 메모리의 contentRevision을 바꿔 흉내 낸다) Unsupported이고 사본이 생기지 않는다. 자기
-// 참조가 없으면 본문을 다시 쓰지 않으므로 같은 상황에서도 복제되고 사본 본문은 원본 byte 그대로다.
+// 여기서는 메모리의 contentRevision을 바꿔 흉내 낸다) Unsupported이고 사본이 생기지 않는다. 복제는
+// 늘 본문을 다시 인코딩하므로 자기 참조가 없어도 같다.
 TEST(PrefabAsset_DuplicateChecksSavedRevision) {
     PrefabScene scene("prefab-duplicate-stale");
     REQUIRE(scene.ready);
@@ -784,21 +824,21 @@ TEST(PrefabAsset_DuplicateChecksSavedRevision) {
     CHECK(scene.set->Find(FixedId(CopyId)) == nullptr);
     CHECK(!scene.project.index.FindById(FixedId(CopyId)));
 
-    PrefabAsset* untouched = scene.MutableAsset(OtherPrefabId);
-    REQUIRE(untouched != nullptr);
-    untouched->contentRevision.bytes[0] ^= 1;
-    const ContentHash revision = untouched->contentRevision;
-    auto before = scene.Body(OtherPrefabId);
-    REQUIRE(before);
-    const Array<uint8> originalBody = Copy(scene.env.allocator, before.Value());
+    PrefabAsset* plainStale = scene.MutableAsset(OtherPrefabId);
+    REQUIRE(plainStale != nullptr);
+    plainStale->contentRevision.bytes[0] ^= 1;
+    auto plainRefused =
+        scene.set->Duplicate(FixedId(OtherPrefabId), copyPath.Value(), FixedId(CopyId), scene.lock);
+    REQUIRE(!plainRefused);
+    CHECK(plainRefused.Error() == ErrorCode::Unsupported);
+    CHECK(scene.set->Find(FixedId(CopyId)) == nullptr);
+    CHECK(!scene.project.index.FindById(FixedId(CopyId)));
+
+    // 저장한 값으로 돌리면 복제된다.
+    plainStale->contentRevision.bytes[0] ^= 1;
     REQUIRE(scene.set->Duplicate(FixedId(OtherPrefabId), copyPath.Value(), FixedId(CopyId),
                                  scene.lock));
-    const PrefabAsset* copy = scene.Asset(CopyId);
-    REQUIRE(copy != nullptr);
-    CHECK(copy->contentRevision == revision);
-    auto after = scene.Body(CopyId);
-    REQUIRE(after);
-    CHECK(SameBytes(after.Value(), originalBody.View()));
+    CHECK(scene.Asset(CopyId) != nullptr);
 }
 
 // 쿠킹 처리기는 PF8 전까지 거부한다: PrefabAsset 타입에 등록되고(표 조회가 이 처리기), Cook은

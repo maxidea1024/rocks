@@ -2539,6 +2539,20 @@ public:
         return nullptr;
     }
 
+    Result<void> ReplaceFields(UniquePtr<AssetDuplicateFields>&& fields) noexcept override {
+        if (fields.Get() == nullptr || fields_.Get() != nullptr) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        fields_ = rocks::Move(fields);
+        return Result<void>::Success();
+    }
+
+    // hook이 준 사본 칸 값이다(없으면 null).
+    AssetDuplicateFields* Fields() noexcept {
+        return fields_.Get();
+    }
+
 private:
     struct Pair {
         BulkDataRef original;
@@ -2552,6 +2566,36 @@ private:
     Array<EditorWarning> pending_;
     MemoryBulkSource memory_;
     Array<Pair> pairs_;
+    UniquePtr<AssetDuplicateFields> fields_;
+};
+
+// 복제 쓰기의 모든 출구에서 사본 칸 값을 되돌린다(Write가 성공한 뒤에만 — AssetDuplicateFields
+// 계약).
+class DuplicateFieldsRestore final {
+public:
+    DuplicateFieldsRestore(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept
+        : registry_(registry), access_(access) {
+    }
+
+    DuplicateFieldsRestore(const DuplicateFieldsRestore&) = delete;
+    DuplicateFieldsRestore& operator=(const DuplicateFieldsRestore&) = delete;
+
+    ~DuplicateFieldsRestore() {
+        if (fields_ != nullptr) {
+            fields_->Restore(registry_, access_, asset_);
+        }
+    }
+
+    void Arm(AssetDuplicateFields* fields, ObjectHandle asset) noexcept {
+        fields_ = fields;
+        asset_ = asset;
+    }
+
+private:
+    ObjectRegistry& registry_;
+    ObjectAccessContext access_;
+    AssetDuplicateFields* fields_ = nullptr;
+    ObjectHandle asset_{};
 };
 
 // 원본 재구성 hook의 sink다(12.14절 A5j2 — 원소 bulk 읽기, 자기 패키지 bulk 더하기).
@@ -2868,6 +2912,8 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
     DuplicateBulk duplicateBulk(allocator, info.store,
                                 duplicate != nullptr ? duplicate->id : AssetId{}, warnings,
                                 info.unresolved.Size() + 2);
+    // hook이 준 사본 칸 값은 writer 전에 쓰고 모든 출구에서 되돌린다(Prefab 16.34.2절 D7).
+    DuplicateFieldsRestore restoreFields(*registry_, Access());
     if (duplicate != nullptr && !duplicate->closeSource && config_.hooks != nullptr) {
         auto representative = registry_->FindChild(Access(), info.package, StringView());
         if (!representative) {
@@ -2892,6 +2938,16 @@ Result<void> EditorPackageSet::WriteAndReplace(EditorPackageInfo& info, SavePlan
         if (duplicateBulk.Replaced()) {
             write.bulkSource = &duplicateBulk;
             write.bulkReplacement = &duplicateBulk;
+        }
+
+        if (AssetDuplicateFields* fields = duplicateBulk.Fields(); fields != nullptr) {
+            if (auto written = fields->Write(*registry_, Access(), representative.Value());
+                !written) {
+                discard();
+                return fail(AssetDiagnosticCode::None, written.Error());
+            }
+
+            restoreFields.Arm(fields, representative.Value());
         }
     }
 

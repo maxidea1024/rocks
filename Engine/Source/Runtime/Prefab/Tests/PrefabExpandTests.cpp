@@ -1060,6 +1060,55 @@ TEST(PrefabResolve_FrameCollisionRejected) {
     CHECK(Resolve(scene, builder, out, passed));
 }
 
+// 추가 중첩 층을 거친 frame 겹침(15.23절 작은 빈틈, Docs/Design/Prefab/26-Pf7fDuplicate.ko.md
+// 16.34.2절 D9): 바깥 본문 Actor NodeGuid가 Derive(G, x)이고 중첩 집합이 같은 안쪽 prefab을 G로
+// 더하며 SoftEntityId를 담을 수 있는 노드 x에 값을 주면
+// Unsupported·PrefabDuplicateNodeGuid다(편집기는 붙여넣기 때 Entity를 새로 매겨 이 꼴을 만들지
+// 않으므로 해석 입력으로 만든다). 바깥 Actor NodeGuid가 다르면 같은 집합으로 성공한다.
+TEST(PrefabResolve_FrameCollisionThroughAddedNested) {
+    ExpandScene scene(39);
+    REQUIRE(scene.Ready());
+    const ObjectHandle inner = scene.Scored(BaseScore);
+    const Guid node = scene.NodeOf(inner);
+    const ObjectHandle innerRoots[] = {inner};
+    const ObjectHandle donor = scene.Scored(OuterScore);
+    auto record = scene.Record(donor);
+    REQUIRE(record);
+
+    auto resolveWith = [&](const Guid& outerNode, AssetDiagnostic& failure) {
+        SpawnParams params;
+        params.level = scene.sourceLevel;
+        params.entityGuid = outerNode;
+        auto outer = scene.source->SpawnActor<SaveActor>(params);
+        CHECK(outer);
+        const ObjectHandle outerRoots[] = {outer ? outer.Value() : ObjectHandle{}};
+        SetBuilder set(scene.allocator);
+        const uint32 address = set.Archetype(node);
+        (void)set.AddNested(AddedNestedOuter, InnerAsset);
+        set.ValueFrom(record.Value().View(), address, FieldOf<SaveActor>("score"));
+        set.Version(VersionOf<SaveActor>());
+        auto outerInput = scene.PlainInput(outerRoots, OuterAsset);
+        PrefabPlacement placement = scene.Nested(NestedFirst, InnerAsset);
+        placement.overrides = Move(set.set);
+        CHECK(outerInput->nested.TryPushBack(Move(placement)));
+        InputBuilder builder(scene, OuterAsset);
+        builder.Add(Move(outerInput));
+        builder.Add(scene.PlainInput(innerRoots, InnerAsset));
+        PrefabResolveOutput out(scene.allocator);
+        return Resolve(scene, builder, out, failure);
+    };
+
+    AssetDiagnostic failure;
+    auto rejected = resolveWith(DerivePrefabEntityId(AddedNestedOuter, node), failure);
+    REQUIRE(!rejected);
+    CHECK(rejected.Error() == ErrorCode::Unsupported);
+    CHECK(failure.code == AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+    CHECK(failure.asset == OuterAsset);
+
+    AssetDiagnostic passed;
+    CHECK(resolveWith(AddedNestedInner, passed));
+}
+
 // 층 원형의 기본값 변경은 펼친 원형 ChangedDefaults로 전파되고 Judged()는 다시 인코딩한 표의
 // 판정이라 비었다(15.17절).
 TEST(PrefabResolve_ChangedDefaultsPropagate) {

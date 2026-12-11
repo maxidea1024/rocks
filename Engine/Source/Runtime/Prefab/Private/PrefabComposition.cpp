@@ -217,4 +217,9 @@ bool HasPrefabComposition(const PrefabArchetypeInput& input) noexcept {
            !IsEmptyPrefabOverrideSet(input.overrides);
 }
 
+bool PrefabCrossReferenceLess(const PrefabCrossReference& left,
+                              const PrefabCrossReference& right) noexcept {
+    return CompareCrossReference(left, right) < 0;
+}
+
 } // namespace rocks
