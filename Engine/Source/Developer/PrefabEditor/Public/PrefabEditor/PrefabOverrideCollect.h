@@ -32,6 +32,11 @@ class PrefabExplicitOverrides;
 struct PrefabCollectCarried {
     const PrefabOverrideSet* set = nullptr;
     Span<const PrefabOverrideEntryRef> entries{};
+    // 이번 수집에서 빼는 추가 중첩 층의 NodeGuid G다(Docs/Design/Prefab 16.18절 — 세션의 층 빼기).
+    // 경로 머리가 G인 옛 원형 주소는 원형 부분 끝에 넣지 않고 사용자가 지운 대상으로 본다: 그
+    // 주소의 값·key와 그 아래 추가 노드는 Warning 뒤 버리고, payload 참조는 null과
+    // PrefabReferenceToRemovedNode 진단이다.
+    Span<const Guid> removedLayers{};
 };
 
 // 수집 입력이다(인스턴스 하나).
