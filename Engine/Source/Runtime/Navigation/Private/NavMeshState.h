@@ -4,6 +4,7 @@
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/Shapes.h>
 #include <Navigation/NavAreaTable.h>
+#include <Navigation/NavDroppedLink.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavigationAllocator.h>
 
@@ -22,9 +23,10 @@ static_assert(sizeof(dtPolyRef) == sizeof(NavPolyRef), "DT_POLYREF64 must reach 
 // 않는다), straight path 점은 통로 + 2개.
 struct NavMesh::State {
     State() noexcept
-        : bounds(NavigationAllocator()), corridor(NavigationAllocator()),
-          straightPoints(NavigationAllocator()), straightFlags(NavigationAllocator()),
-          straightRefs(NavigationAllocator()), unloadedTiles(NavigationAllocator()) {
+        : bounds(NavigationAllocator()), droppedLinks(NavigationAllocator()),
+          corridor(NavigationAllocator()), straightPoints(NavigationAllocator()),
+          straightFlags(NavigationAllocator()), straightRefs(NavigationAllocator()),
+          unloadedTiles(NavigationAllocator()) {
     }
 
     ~State() {
@@ -62,6 +64,10 @@ struct NavMesh::State {
     uint32 tilePoolSize = 0;
     uint32 tileCount = 0;
     uint64 version = 0;
+    // 지원 agent 번호다(link agent 마스크 bit — 6.3.1절 NV6a1).
+    uint32 agentIndex = 0;
+    // 전체 빌드가 저장하지 못한 off-mesh link다(6.2절 ND26 — NavMesh::DroppedLinks).
+    Array<NavDroppedLink> droppedLinks;
 
     Array<dtPolyRef> corridor;
     Array<float> straightPoints;

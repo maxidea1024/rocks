@@ -83,4 +83,12 @@ uint64 NavMesh::BuildSerial() const noexcept {
     return IsValid() ? state_->buildSerial : 0;
 }
 
+uint32 NavMesh::AgentIndex() const noexcept {
+    return IsValid() ? state_->agentIndex : 0;
+}
+
+Span<const NavDroppedLink> NavMesh::DroppedLinks() const noexcept {
+    return IsValid() ? state_->droppedLinks.View() : Span<const NavDroppedLink>();
+}
+
 } // namespace rocks

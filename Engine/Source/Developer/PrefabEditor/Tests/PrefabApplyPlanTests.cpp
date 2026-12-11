@@ -1,3 +1,4 @@
+#include <PrefabEditor/PrefabApplyLayers.h>
 #include <PrefabEditor/PrefabApplyPlan.h>
 #include <TestSupport/Test.h>
 #include <WorldTestFixtures/CommandFixture.generated.h>
@@ -607,6 +608,58 @@ TEST(PrefabApply_SoftEntityLinksAdded) {
     REQUIRE(ClosePrefabApplySelection(plan, Span<const PrefabOverrideEntryRef>(picked), closed));
     CHECK(closed.Size() == 2);
     CHECK(HasRef(closed.View(), Kind::Added, node));
+}
+
+// 고아 칸은 어느 층에도 없다(16.29.11절): 옮긴 고아 항목(Carried)은 고를 수 없고, 층 원형 칸은 고른
+// 항목이 쓰는 칸만이라 원형에 없는 HighNode 주소가 층 집합에 남지 않는다(병합 입력 계약).
+TEST(PrefabApplySplit_SkipsOrphanSlots) {
+    CollectScene scene(767);
+    REQUIRE(scene.ready);
+    const ObjectHandle low = AuthorAt(scene, LowNode);
+    const ObjectHandle high = AuthorAt(scene, HighNode);
+    const ObjectHandle both[] = {low, high};
+    auto wide = scene.Make(both);
+    REQUIRE(wide);
+    Array<ObjectHandle> wideNodes(scene.allocator);
+    auto spawned = scene.Spawn(wide, wideNodes);
+    REQUIRE(spawned);
+    for (const ObjectHandle node : wideNodes) {
+        REQUIRE(EditNode<PrefabOverrideActor>(*scene.target, node,
+                                              [](PrefabOverrideActor& value) noexcept {
+                                                  value.value = EditedValue;
+                                                  return true;
+                                              }));
+    }
+
+    PrefabOverrideSet edited(scene.allocator);
+    REQUIRE(scene.Collect(*wide, spawned.Value(), wideNodes.View(), edited));
+    const ObjectHandle one[] = {low};
+    auto narrow = scene.Make(one);
+    REQUIRE(narrow);
+    Array<ObjectHandle> nodes(scene.allocator);
+    auto id = Track(scene, narrow, nodes, SecondInstance, &edited);
+    REQUIRE(id);
+    PrefabApplyPlan plan(scene.allocator);
+    REQUIRE(PlanPrefabApply(*scene.prefabs, id.Value(), {}, plan, &scene.issues));
+    REQUIRE(plan.carried.Size() == 1);
+    bool orphanInSet = false;
+    for (usize index = 0; index < plan.set.archetypeNodes; ++index) {
+        orphanInSet = orphanInSet || plan.set.addresses[index].node == HighNode;
+    }
+
+    REQUIRE(orphanInSet);
+    Array<PrefabOverrideEntryRef> closed(scene.allocator);
+    REQUIRE(ClosePrefabApplySelection(plan, {}, closed));
+    const PrefabInstanceRecord* record = scene.prefabs->FindInstance(id.Value());
+    REQUIRE(record != nullptr);
+    PrefabApplyLayers layers(scene.allocator);
+    REQUIRE(SplitPrefabApplyLayers(scene.types, *record->archetype, plan, closed.View(), layers));
+    REQUIRE(layers.layers.Size() == 1);
+    const PrefabOverrideSet& body = layers.layers[0].set;
+    REQUIRE(body.archetypeNodes == 1);
+    CHECK(body.addresses[0].node == LowNode);
+    REQUIRE(body.values.Size() == 1);
+    CHECK(body.values[0].address == 1);
 }
 
 } // namespace rocks::prefab_override_test::apply_plan_file

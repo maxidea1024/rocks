@@ -88,7 +88,21 @@ usize ConvexHull2D(Array<Vec2d>& points, Array<Vec2d>& hull) noexcept {
 
 NavGeometry::NavGeometry() noexcept
     : vertices(NavigationAllocator()), indices(NavigationAllocator()),
-      modifiers(NavigationAllocator()), modifierPoints(NavigationAllocator()) {
+      modifiers(NavigationAllocator()), modifierPoints(NavigationAllocator()),
+      links(NavigationAllocator()) {
+}
+
+Result<void> NavGeometry::AddLink(const NavOffMeshLink& link) noexcept {
+    if (!navigation::IsFiniteVector(link.start) || !navigation::IsFiniteVector(link.end) ||
+        !math::IsFinite(link.radius) || link.radius < 0.0) {
+        return Fail(ErrorCode::InvalidArgument);
+    }
+
+    if (!links.TryPushBack(link)) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> NavGeometry::AddTriangle(const Vec3d& a, const Vec3d& b, const Vec3d& c) noexcept {

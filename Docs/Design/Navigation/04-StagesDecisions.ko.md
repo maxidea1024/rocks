@@ -440,3 +440,5 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 49(2026-12-11): NV5d 재확인 반영 — 레벨 떼기 때 다시 지어 생긴 쌓기 밖 tile을 지우고 미상주로, 데이터 없는 레벨 형상·`Rebuild` 전환·자리 상한 규칙 서술.
 - 개정 50(2026-12-11): NV6 상세(6장) — off-mesh link(ND24–ND29), 경로 관찰·무효화(ND30), 비동기 경로 찾기(ND31), sliced 질의는 NV7로(ND32), `RandomPointInNavigableRadius`(ND33), 단계 NV6a1–NV6d, 차이 34–39. 개정 이력 39·40 자리를 바로잡음
 - 개정 51(2026-12-11): NV6 상세 교차검증 반영 — 자리 키우기의 salt 보존과 질의 문맥 다시 init, link 투영을 다음 Tick으로 미루고 link 표에 둠, UE 비동기 서술 정정과 중단 표지·남은 질의 되돌리기, 조용히 빠지는 link Warning, `AppendTileBytes` 정규형, 관찰 첫 확인과 모든 `OnTick` 경로, 멈춤 자리를 변경 함수 단위로, 차이 36–39 고침
+- 개정 52(2026-12-11): NV6a1 구현(6.10절) — `NavOffMeshLink`·`NavGeometry::links`, 빌드 agent 번호, 저장되지 않은 link 보고(`NavDroppedLink`), 정규형 tile 정점, 레벨 데이터 off-mesh 검사
+- 개정 53(2026-12-11): NV6a1 리뷰 반영(6.10절) — 저장 안 된 link는 담은 tile 표시로 판정, off-mesh 다각형 정점 배치·이웃 없음 검사, 6.3.1절 link 고르기·빌더가 알리지 않는 것

@@ -8,6 +8,7 @@
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
 #include <Navigation/NavAreaModifier.h>
+#include <Navigation/NavOffMeshLink.h>
 
 namespace rocks {
 
@@ -27,6 +28,8 @@ struct ROCKS_NAVIGATION_API NavGeometry {
     Array<uint32> indices;
     Array<NavAreaModifier> modifiers;
     Array<Vec2d> modifierPoints;
+    // off-mesh link다(6.3.1절 NV6a1 — 더한 차례가 Detour 연결 차례다).
+    Array<NavOffMeshLink> links;
 
     // 꼭짓점 셋과 삼각형 하나를 더한다(꼭짓점은 나누지 않는다). 실패(OutOfMemory·Overflow —
     // 꼭짓점 수가 uint32를 넘음)면 배열은 그대로다.
@@ -35,6 +38,10 @@ struct ROCKS_NAVIGATION_API NavGeometry {
     usize TriangleCount() const noexcept {
         return indices.Size() / 3;
     }
+
+    // off-mesh link 하나를 더한다(6.3.1절 NV6a1). area 번호는 빌드가 area 표로 검사한다. 오류(배열
+    // 그대로): InvalidArgument(비유한 끝점, 비유한·음수 반경), OutOfMemory.
+    Result<void> AddLink(const NavOffMeshLink& link) noexcept;
 
     // 로컬 상자 localBox를 toWorld로 옮긴 modifier를 더한다(UE FAreaNavModifier(Box, LocalToWorld)
     // — SetBox). 회전 pitch·yaw·roll이 모두 90° 배수에서 1° 안이면 꼭짓점 8개의 월드 AABB(Box),

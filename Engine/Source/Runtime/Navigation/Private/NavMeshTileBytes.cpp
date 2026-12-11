@@ -2,6 +2,7 @@
 #include <Navigation/NavMeshTileBytes.h>
 
 #include "NavMeshState.h"
+#include "NavTileCanonical.h"
 
 #include <Core/Algorithms.h>
 #include <Core/Containers/Span.h>
@@ -40,10 +41,11 @@ bool Append(Array<uint8>& out, const void* bytes, usize size) noexcept {
     return out.TryAppend(Span<const uint8>(static_cast<const uint8*>(bytes), size)).IsOk();
 }
 
-// tile 하나를 쓴다: link 영역을 빼고 다각형 firstLink를 0으로 둔 데이터다(link는 addTile이 이웃
-// 순서·salt로 채운다 — Detour 데이터 배치는 dtNavMesh::addTile과 같다). 실패: CorruptData(배치가
-// tile 데이터 크기를 넘음), OutOfMemory.
-Result<void> AppendTile(const dtMeshTile& tile, Array<uint8>& out) noexcept {
+// tile 하나를 쓴다: link 영역을 빼고 다각형 firstLink를 0으로, off-mesh 정점을 연결 끝점으로 둔
+// 데이터다(link는 addTile이 이웃 순서·salt로 채우고 off-mesh 정점은 붙은 이웃에 맞춰 고쳐진다 —
+// 6.2절 ND28, Detour 데이터 배치는 dtNavMesh::addTile과 같다). 실패: CorruptData(배치가 tile 데이터
+// 크기를 넘음, 연결 색인이 범위 밖), OutOfMemory.
+Result<void> AppendTile(const dtMeshTile& tile, Array<float>& verts, Array<uint8>& out) noexcept {
     const dtMeshHeader& header = *tile.header;
     const usize headerSize = static_cast<usize>(dtAlign4(sizeof(dtMeshHeader)));
     const usize vertsSize = static_cast<usize>(dtAlign4(sizeof(float) * 3 * header.vertCount));
@@ -61,7 +63,14 @@ Result<void> AppendTile(const dtMeshTile& tile, Array<uint8>& out) noexcept {
         prefix[i] = static_cast<uint8>(size >> (8 * i));
     }
 
-    if (!Append(out, prefix, TileSizeBytes) || !Append(out, tile.data, headerSize + vertsSize)) {
+    if (const ErrorCode canonical = CanonicalTileVerts(tile, verts); canonical != ErrorCode::None) {
+        return Result<void>::Failure(canonical);
+    }
+
+    const usize vertBytes = verts.Size() * sizeof(float);
+    if (!Append(out, prefix, TileSizeBytes) || !Append(out, tile.data, headerSize) ||
+        !Append(out, verts.Data(), vertBytes) ||
+        !Append(out, tile.data + headerSize + vertBytes, vertsSize - vertBytes)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -108,8 +117,9 @@ Result<void> AppendTileBytes(const NavMesh& navMesh, Array<uint8>& out) noexcept
 
     algo::Sort(slots.View(), &SlotBefore);
     const usize before = out.Size();
+    Array<float> verts(NavigationAllocator());
     for (const TileSlot& entry : slots) {
-        if (Result<void> appended = AppendTile(*mesh.getTile(entry.slot), out); !appended) {
+        if (Result<void> appended = AppendTile(*mesh.getTile(entry.slot), verts, out); !appended) {
             (void)out.TryResize(before);
             return appended;
         }

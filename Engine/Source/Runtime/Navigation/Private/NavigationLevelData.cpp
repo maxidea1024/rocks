@@ -510,7 +510,8 @@ bool NavigationWorldSubsystem::AttachLevelAgent(ObjectHandle level, const NavLev
                                                                navigation::NavTilePoolHeadroom);
         Result<NavMesh> made = NavMeshBuilder::CreateForLevelData(
             data, agents_[agent].agent, agents_[agent].generation, areas_,
-            static_cast<uint32>(math::Min(wanted, navigation::NavMaxTiles)));
+            static_cast<uint32>(math::Min(wanted, navigation::NavMaxTiles)),
+            static_cast<uint32>(agent));
         if (!made) {
             Log::Warning(navigation::LogNavigation,
                          "Navmesh for the navigation data of level {Level} (agent {Agent}) could "
