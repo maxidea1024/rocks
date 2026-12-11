@@ -64,8 +64,9 @@ double DistortionDepthWeight(double sceneDepth, double pixelDepth, double depthB
     return DistortionSaturate((sceneDepth - pixelDepth) / math::Max(1.0, range) + bias);
 }
 
-bool StandardTranslucencySeparated(bool enabled, bool hasDistortion, uint32 sampleCount) noexcept {
-    return enabled && hasDistortion && sampleCount == 1;
+bool StandardTranslucencySeparated(bool enabled, bool separationAllowed, bool hasDistortion,
+                                   uint32 sampleCount) noexcept {
+    return enabled && separationAllowed && hasDistortion && sampleCount == 1;
 }
 
 void AccumulateSeparatedTranslucency(SeparatedTranslucency& accumulated, BlendMode mode,
