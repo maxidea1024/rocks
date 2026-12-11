@@ -3,7 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
-- 개정 184(2026-12-12): EI5h 설계(24장 28절 — 리터럴 사전 파일 `*.sparkdict.json`, 컴파일러 대조 S0433–S0435·S1121, 엔진 내보내기 도구 모듈, 하위 단계 h1–h3).
+- 개정 184(2026-12-12): EI5h 설계(24장 28절 — 리터럴 사전 파일 `*.sparkdict.json`, 컴파일러 대조 S0433·S0434·S1121, redirect는 진단 없는 자동 변환, 엔진 내보내기 도구 모듈, 하위 단계 h1a·h1b·h2·h3).
 - 개정 183(2026-12-12): EI5g5b 구현(23장 27.16절 — 원소·Set 원소·Map 키·값·Sparks struct 멤버 `InputAction` Guid 칸, Core XF10f). EI5g5 끝.
 - 개정 182(2026-12-12): EI5g5b 상세(23장 27.15절 — 원소·키·값·Sparks struct 멤버 `InputAction`은 Guid 칸, 칸마다 host 값 종류 기록, Core XF10f 형식 지움 Guid 칸).
 - 개정 181(2026-12-12): EI5g5a 구현(23장 27.14절 — `InputAction` 클래스 필드는 Guid 엔진 필드, `@edit`·`@save`·`@net` 수용, host 값 id 변환(`ScriptHostValueIds`·`HostValueToId`·`HostValueOfId`), ScriptInput 사전 공급, c2-D4 VM 전용 예외 걷음).
