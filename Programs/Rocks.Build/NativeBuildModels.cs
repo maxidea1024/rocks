@@ -317,6 +317,10 @@ public sealed record NativeModuleInput
 
     public NativeModuleKind Kind { get; init; } = NativeModuleKind.StaticLibrary;
 
+    // 실행 파일 이름(확장자 없이)이다. null이면 모듈 이름이다. 게임 템플릿의 실행 모듈(<게임>Launch)이 프로젝트 이름으로 실행 파일을 낸다(UE는
+    // 실행 파일 이름이 타깃 이름이다 — Docs/Design/RocksStrata STD127). 실행 파일 모듈에만 쓰고, 경로 구분자·'.'·'..' 없는 파일 이름이다.
+    public string? ExecutableName { get; init; }
+
     // Windows 실행 파일의 subsystem이다(WindowsSubsystem). 실행 파일에만 뜻이 있고 dependency로 전파하지 않는다.
     public WindowsSubsystem WindowsSubsystem { get; init; } = WindowsSubsystem.Console;
 

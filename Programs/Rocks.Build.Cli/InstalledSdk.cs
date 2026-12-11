@@ -658,7 +658,7 @@ public static class InstalledSdk
         // SDK 내용은 빌드마다 한 번만 해시한다. 끝 검사는 그때 기록한 (크기, 수정 시각)과 파일 목록을 다시 본다(Docs/Design/ProjectFiles.ko.md 10.3절).
         var verified = VerifyStamped(sdk, configuration, toolchain);
         var manifest = verified.Manifest;
-        SdkModule[] sdkModules = manifest.Configurations[configuration.ToString()].Modules;
+        SdkConfiguration sdkConfiguration = manifest.Configurations[configuration.ToString()];
         Directory.CreateDirectory(output);
         Directory.CreateDirectory(Path.Combine(output, "Generated"));
         var initialProject = GameInputSnapshot.Capture(project, output, sdk, []);
@@ -687,7 +687,7 @@ public static class InstalledSdk
                 "(Docs/Design/BuildTargets section 3.11).");
         }
 
-        GameLayout layout = GamePlanning.Layout(rules, projectDescriptor, availablePlugins, context, toolchain, configuration, sdk, sdkModules,
+        GameLayout layout = GamePlanning.Layout(rules, projectDescriptor, availablePlugins, context, toolchain, configuration, sdk, sdkConfiguration,
             createDirectories: true);
         string[] targets = layout.Targets;
         var plan = layout.Metadata;
@@ -717,12 +717,12 @@ public static class InstalledSdk
         if (options.TryGetValue(SingleFileCommand.Option, out string? files))
         {
             return await SingleFileCommand.RunAsync(GamePlanning.Request(toolchain, configuration, project, output, plan.Modules, targets, sdk, engineVersion,
-                BuildCommand.Jobs(options), rules.Target.Kind), files, project, cancellationToken, SingleFileCommand.GameTargets(project, sdk, rulesPath, rules.Target.Name,
-                projectDescriptor, availablePlugins, toolchain, configuration, sdkModules, engineVersion));
+                BuildCommand.Jobs(options), rules.Target.Kind, layout.Editor), files, project, cancellationToken, SingleFileCommand.GameTargets(project, sdk, rulesPath, rules.Target.Name,
+                projectDescriptor, availablePlugins, toolchain, configuration, sdkConfiguration, engineVersion));
         }
 
         var result = await new NativeBuildEngine().BuildAsync(GamePlanning.Request(toolchain, configuration, project, output, plan.Modules, targets, sdk,
-            engineVersion, BuildCommand.Jobs(options), rules.Target.Kind) with
+            engineVersion, BuildCommand.Jobs(options), rules.Target.Kind, layout.Editor) with
         {
             Unity = BuildCommand.Switch(options, BuildCommand.UnityOption),
             Pch = BuildCommand.Switch(options, BuildCommand.PchOption),
