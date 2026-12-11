@@ -1,7 +1,7 @@
 #pragma once
 
 #include <Core/Math/Vector4.h>
-#include <Core/Text/StringView.h>
+#include <Localization/Loc.h>
 
 // 디테일 격자 모양 값이다(Docs/Design/UiToolkit 35.3절 표 — UE 5.8 PropertyEditor·StarshipStyle).
 namespace rocks::ui {
@@ -37,15 +37,36 @@ inline constexpr float PropertyGridSearchBorder = 1.0f;
 // 포인트, 다른 글꼴 상수와 같은 단위: 화면에서는 약 10.7 px).
 inline constexpr float PropertyGridFontSize = 8.0f;
 
-// 문구다(UE 그대로).
-inline constexpr StringView PropertyGridAdvancedLabel = "Advanced";
-inline constexpr StringView PropertyGridShowAdvancedToolTip = "Show Advanced";
-inline constexpr StringView PropertyGridHideAdvancedToolTip = "Hide Advanced";
-inline constexpr StringView PropertyGridNoResults =
-    "All results have been filtered.\nTry changing your active filters above.";
-inline constexpr StringView PropertyGridMultipleValues = "Multiple Values";
-inline constexpr StringView PropertyGridAddElementToolTip = "Add Element";
-inline constexpr StringView PropertyGridClearElementsToolTip = "Remove All Elements";
-inline constexpr StringView PropertyGridIndexLabel = "Index";
+// 표시 문구다(UE 원문 그대로 — 창 언어를 따른다, Docs/Design/Localization 9.2c절 LZ2c3c2).
+inline constexpr TextLiteral PropertyGridAdvancedLabel =
+    Loc("ToolElements.PropertyGrid.Advanced", "Advanced");
+inline constexpr TextLiteral PropertyGridShowAdvancedToolTip =
+    Loc("ToolElements.PropertyGrid.ShowAdvanced", "Show Advanced");
+inline constexpr TextLiteral PropertyGridHideAdvancedToolTip =
+    Loc("ToolElements.PropertyGrid.HideAdvanced", "Hide Advanced");
+inline constexpr TextLiteral PropertyGridNoResults =
+    Loc("ToolElements.PropertyGrid.NoResults",
+        "All results have been filtered.\nTry changing your active filters above.");
+inline constexpr TextLiteral PropertyGridMultipleValues =
+    Loc("ToolElements.PropertyGrid.MultipleValues", "Multiple Values");
+inline constexpr TextLiteral PropertyGridAddElementToolTip =
+    Loc("ToolElements.PropertyGrid.AddElement", "Add Element");
+inline constexpr TextLiteral PropertyGridClearElementsToolTip =
+    Loc("ToolElements.PropertyGrid.ClearElements", "Remove All Elements");
+inline constexpr TextLiteral PropertyGridIndexLabel =
+    Loc("ToolElements.PropertyGrid.Index", "Index");
+// 컨테이너 머리의 원소 수다(UE SPropertyEditorArray "{0} Array element(s)" — Count는 원소 수).
+inline constexpr TextLiteral PropertyGridArrayCount =
+    Loc("ToolElements.PropertyGrid.ArrayCount",
+        "{Count, plural, one {# Array element} other {# Array elements}}",
+        {.note = "Count is the number of elements in an array property."});
+inline constexpr TextLiteral PropertyGridSetCount =
+    Loc("ToolElements.PropertyGrid.SetCount",
+        "{Count, plural, one {# Set element} other {# Set elements}}",
+        {.note = "Count is the number of elements in a set property."});
+inline constexpr TextLiteral PropertyGridMapCount =
+    Loc("ToolElements.PropertyGrid.MapCount",
+        "{Count, plural, one {# Map element} other {# Map elements}}",
+        {.note = "Count is the number of elements in a map property."});
 
 } // namespace rocks::ui

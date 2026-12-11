@@ -39,7 +39,7 @@ Result<void> PropertyGridAdvancedRow::Bind(PropertyGrid& grid, const PropertyGri
         auto stack = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
         auto arrow = SharedPtr<Frame>::TryMake(allocator, allocator);
         auto label =
-            MakeGridLabel(allocator, grid.Shaper(), PropertyGridAdvancedLabel, Typeface::Bold,
+            MakeGridLabel(allocator, grid.SharedShaper(), PropertyGridAdvancedLabel, Typeface::Bold,
                           ColorRef::FromTheme(ThemeSlot::ForegroundHeader));
         if (!stack || !arrow || !label) {
             return Result<void>::Failure(!stack   ? stack.Error()
@@ -88,8 +88,8 @@ Result<void> PropertyGridAdvancedRow::Bind(PropertyGrid& grid, const PropertyGri
     }
 
     auto tip = SetTextToolTip(*this, allocator, grid.SharedShaper(),
-                              Text::FromValue(expanded_ ? PropertyGridHideAdvancedToolTip
-                                                        : PropertyGridShowAdvancedToolTip));
+                              expanded_ ? PropertyGridHideAdvancedToolTip
+                                        : PropertyGridShowAdvancedToolTip);
     InvalidateLayout();
     return tip;
 }
@@ -157,7 +157,7 @@ AccessibleState PropertyGridAdvancedRow::GetAccessibleState() const noexcept {
 }
 
 Text PropertyGridAdvancedRow::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(PropertyGridAdvancedLabel);
+    return PropertyGridAdvancedLabel;
 }
 
 } // namespace rocks::ui

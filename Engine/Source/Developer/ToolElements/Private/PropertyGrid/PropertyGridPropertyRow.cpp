@@ -6,6 +6,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <ToolElements/ToolElementsLog.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -42,18 +43,28 @@ SplitterStyle GridSplitterStyle() noexcept {
             .hitSize = PropertyGridSplitterHitSize};
 }
 
-StringView ContainerNoun(PropertyGridContainerKind kind) noexcept {
+// 컨테이너 종류마다의 원소 수 서식이다(UE SPropertyEditorArray).
+TextLiteral ContainerCountFormat(PropertyGridContainerKind kind) noexcept {
     switch (kind) {
     case PropertyGridContainerKind::Set:
-        return "Set";
+        return PropertyGridSetCount;
     case PropertyGridContainerKind::Map:
-        return "Map";
+        return PropertyGridMapCount;
     case PropertyGridContainerKind::Array:
         break;
     }
 
-    return "Array";
+    return PropertyGridArrayCount;
 }
+
+// 배열 원소 메뉴 글자다(UE PropertyEditorModule 원소 메뉴).
+constexpr TextLiteral GridElementInsert = Loc("ToolElements.PropertyGrid.Insert", "Insert");
+constexpr TextLiteral GridElementDelete = Loc("ToolElements.PropertyGrid.Delete", "Delete");
+constexpr TextLiteral GridElementDuplicate =
+    Loc("ToolElements.PropertyGrid.Duplicate", "Duplicate");
+// 원소 이름의 대괄호는 번역하지 않는다.
+constexpr TextLiteral GridIndexOpen = Invariant("[");
+constexpr TextLiteral GridIndexClose = Invariant("]");
 
 // Group 행(값 칸 없음)의 값 칸 폭이다 — 내용 폭 그대로.
 constexpr PropertyGridValueWidth GroupValueWidth{};
@@ -129,7 +140,7 @@ MenuAnchor* PropertyGridPropertyRow::ElementMenu() const noexcept {
 
 Result<SharedPtr<Button>> PropertyGridPropertyRow::MakeIconButton(PropertyGrid& grid,
                                                                   VectorImageKey icon,
-                                                                  StringView toolTip) noexcept {
+                                                                  const Text& toolTip) noexcept {
     Allocator& allocator = grid.GridAllocator();
     auto button = SharedPtr<Button>::TryMake(allocator, allocator);
     auto image = SharedPtr<Frame>::TryMake(allocator, allocator);
@@ -152,8 +163,7 @@ Result<SharedPtr<Button>> PropertyGridPropertyRow::MakeIconButton(PropertyGrid& 
     }
 
     if (built) {
-        built = SetTextToolTip(*button.Value(), allocator, grid.SharedShaper(),
-                               Text::FromValue(toolTip));
+        built = SetTextToolTip(*button.Value(), allocator, grid.SharedShaper(), toolTip);
     }
 
     return built ? Result<SharedPtr<Button>>::Success(button.Value())
@@ -180,12 +190,13 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
 
         const ColorRef subdued = ColorRef::FromTheme(ThemeSlot::White25);
         auto stack = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
-        auto word = MakeGridLabel(allocator, grid.Shaper(), PropertyGridIndexLabel,
-                                  Typeface::Regular, subdued);
-        auto open = MakeGridLabel(allocator, grid.Shaper(), "[", Typeface::Regular, subdued);
-        auto number = MakeGridLabel(allocator, grid.Shaper(), index.View(), Typeface::Regular,
-                                    ColorRef::FromTheme(ThemeSlot::Foreground));
-        auto close = MakeGridLabel(allocator, grid.Shaper(), "]", Typeface::Regular, subdued);
+        const SharedPtr<TextShaper>& shaper = grid.SharedShaper();
+        auto word =
+            MakeGridLabel(allocator, shaper, PropertyGridIndexLabel, Typeface::Regular, subdued);
+        auto open = MakeGridLabel(allocator, shaper, GridIndexOpen, Typeface::Regular, subdued);
+        auto number = MakeGridLabel(allocator, shaper, Text::FromValue(index.View()),
+                                    Typeface::Regular, ColorRef::FromTheme(ThemeSlot::Foreground));
+        auto close = MakeGridLabel(allocator, shaper, GridIndexClose, Typeface::Regular, subdued);
         if (!stack || !word || !open || !number || !close) {
             return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
         }
@@ -210,8 +221,9 @@ PropertyGridPropertyRow::MakeName(PropertyGrid& grid, const PropertyGridItem& it
                      : Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
-    auto label = MakeGridLabel(allocator, grid.Shaper(), item.displayName, Typeface::Regular,
-                               ColorRef::FromTheme(ThemeSlot::Foreground));
+    // 속성 이름은 모델 글자다(격자 행 이름 현지화는 LZ2d 검토 — FromValue로 묶는다).
+    auto label = MakeGridLabel(allocator, grid.SharedShaper(), Text::FromValue(item.displayName),
+                               Typeface::Regular, ColorRef::FromTheme(ThemeSlot::Foreground));
     if (!label) {
         return Result<SharedPtr<Element>>::Failure(label.Error());
     }
@@ -226,19 +238,14 @@ Result<SharedPtr<Element>>
 PropertyGridPropertyRow::MakeArrayHeaderValue(PropertyGrid& grid,
                                               const PropertyGridItem& item) noexcept {
     Allocator& allocator = grid.GridAllocator();
-    StringBuilder<> text(allocator);
-    // "{n} Array element(s)" — 한 개면 element, 아니면 elements(UE SPropertyEditorArray).
-    auto written =
+    // "{n} Array element(s)" — 수의 plural 서식이다(UE SPropertyEditorArray). 값이 갈리면 Multiple
+    // Values다.
+    const Text text =
         item.undetermined
-            ? text.TryAppend(PropertyGridMultipleValues)
-            : text.TryAppendFormat("{} {} {}", item.arrayCount, ContainerNoun(item.containerKind),
-                                   item.arrayCount == 1 ? "element" : "elements");
-    if (!written) {
-        return Result<SharedPtr<Element>>::Failure(written.Error());
-    }
-
+            ? Text(PropertyGridMultipleValues)
+            : ContainerCountFormat(item.containerKind).Format({{"Count", item.arrayCount}});
     auto stack = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
-    auto count = MakeGridLabel(allocator, grid.Shaper(), text.View(), Typeface::Regular,
+    auto count = MakeGridLabel(allocator, grid.SharedShaper(), text, Typeface::Regular,
                                ColorRef::FromTheme(ThemeSlot::Foreground));
     if (!stack || !count) {
         return Result<SharedPtr<Element>>::Failure(!stack ? stack.Error() : count.Error());
@@ -328,7 +335,7 @@ PropertyGridPropertyRow::MakeElementMenu(PropertyGrid& grid,
                  const bool array = container == PropertyGridContainerKind::Array;
                  if (array) {
                      menu.AddEntry(
-                         Text::FromValue("Insert"),
+                         GridElementInsert,
                          {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
                               gridPointer->Source().OnArrayInsert(key);
                               RefreshStructure(*gridPointer);
@@ -337,15 +344,14 @@ PropertyGridPropertyRow::MakeElementMenu(PropertyGrid& grid,
                               [source, key]() noexcept { return source->CanArrayInsert(key); })});
                  }
 
-                 menu.AddEntry(
-                     Text::FromValue("Delete"),
-                     {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
-                          gridPointer->Source().OnArrayDelete(key);
-                          RefreshStructure(*gridPointer);
-                      })});
+                 menu.AddEntry(GridElementDelete, {.execute = Delegate<void()>::CreateLambda(
+                                                       [gridPointer, key]() noexcept {
+                                                           gridPointer->Source().OnArrayDelete(key);
+                                                           RefreshStructure(*gridPointer);
+                                                       })});
                  if (array) {
                      menu.AddEntry(
-                         Text::FromValue("Duplicate"),
+                         GridElementDuplicate,
                          {.execute = Delegate<void()>::CreateLambda([gridPointer, key]() noexcept {
                               gridPointer->Source().OnArrayDuplicate(key);
                               RefreshStructure(*gridPointer);
@@ -686,8 +692,9 @@ Result<void> PropertyGridPropertyRow::Bind(PropertyGrid& grid, const PropertyGri
         right.Value()->SetClipToBounds(true);
     }
 
-    if (built && name_ && node.matched && !grid.SearchWords().IsEmpty()) {
-        built = HighlightWords(*name_, grid.GridAllocator(), grid.SearchWords());
+    highlightName_ = name_ && node.matched && !grid.SearchWords().IsEmpty();
+    if (built) {
+        built = ApplyNameHighlight(FindUiHostServices());
     }
 
     if (!built) {
@@ -785,7 +792,32 @@ void PropertyGridPropertyRow::Unbind() noexcept {
     arrayAdd_.Reset();
     arrayClear_.Reset();
     elementMenu_.Reset();
+    highlightName_ = false;
     PropertyGridRow::Unbind();
+}
+
+Result<void> PropertyGridPropertyRow::ApplyNameHighlight(const UiHostServices* host) noexcept {
+    if (!highlightName_ || !name_ || !grid_) {
+        return Result<void>::Success();
+    }
+
+    // 묶인 이름은 보일 글자로 먼저 푼다(같은 글자면 셰이핑하지 않는다 — 레이블 자신의 훅도 같은
+    // 글자라 다시 셰이핑하지 않아 강조가 남는다).
+    if (host && host->TextContext().IsValid() && name_->IsTextBound()) {
+        if (auto refreshed = name_->RefreshText(host->TextContext()); !refreshed) {
+            return refreshed;
+        }
+    }
+
+    return HighlightWords(*name_, grid_->GridAllocator(), grid_->SearchWords());
+}
+
+void PropertyGridPropertyRow::ApplyTextContext(const UiHostServices& host) noexcept {
+    PropertyGridRow::ApplyTextContext(host);
+    if (auto highlighted = ApplyNameHighlight(&host); !highlighted) {
+        Log::Error(LogToolElements, "The property grid could not highlight a row name: {Error}",
+                   ErrorCodeName(highlighted.Error()));
+    }
 }
 
 void PropertyGridPropertyRow::ColumnsChanged() noexcept {
