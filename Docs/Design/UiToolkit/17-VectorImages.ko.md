@@ -65,6 +65,7 @@ UE 5.8 에디터의 아이콘은 거의 모두 SVG 벡터 이미지다(`FSlateVe
 | `Common/RocksLogo` | `Common/unreal-small`("AppIcon.Small", 24×24) | 제목 막대 앱 아이콘(Rocks 자체 마크) |
 | `Common/Play`·`Pause`·`Stop` | 같은 뜻 | 툴바 재생 |
 | `Common/Use`·`SelectInViewport` | `Common/use-circle`("Icons.Use")·`Common/SelectInViewport` | Inspector 참조 칸 Use Selected·찾아가기(RocksStrata 29장 ST6b3d 세부 4) |
+| `Common/BrowseContent` | `Common/BrowseContent`("Icons.BrowseContent") | Inspector 에셋 참조 칸 찾아가기(RocksStrata 29장 ST6b3d 세부 5) — 폴더와 돋보기 |
 
 ### 17.4 갤러리와 적용
 

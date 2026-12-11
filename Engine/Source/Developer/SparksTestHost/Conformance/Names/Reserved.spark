@@ -4,7 +4,7 @@ class Array : ScriptableComponent {
     var Changed: int;
 }
 
-struct Hit { }
+struct HitResult { }
 
 enum Mode { Tag, Server }
 

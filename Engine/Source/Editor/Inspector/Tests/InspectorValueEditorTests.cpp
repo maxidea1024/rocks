@@ -42,9 +42,9 @@ constexpr StringView ModeRow = "InspectorProbeComponent/Behavior/mode";
 constexpr StringView NoteRow = "InspectorProbeComponent/Inspector Probe Component/note";
 constexpr StringView TagRow = "InspectorProbeComponent/Inspector Probe Component/tag";
 constexpr StringView RangeRow = "InspectorProbeComponent/Behavior|Limits/range";
-// 기본 공장 수다(bool 1, 숫자 10, 글자 2, enum 1, 읽기 전용 4, InstancedStruct 1, ClassRef 1, 객체
-// 참조 2, struct 14 — 벡터 8·Rotator 2·Quat 2·색 2).
-constexpr usize DefaultEditorCount = 36;
+// 기본 공장 수다(bool 1, 숫자 10, 글자 2, enum 1, 읽기 전용 3, InstancedStruct 1, ClassRef 1, 객체
+// 참조 2, 에셋 참조 2, struct 14 — 벡터 8·Rotator 2·Quat 2·색 2).
+constexpr usize DefaultEditorCount = 37;
 
 Result<editor::InspectorValueCell> NoValue(const editor::InspectorValueArgs&) noexcept {
     return Result<editor::InspectorValueCell>::Success(editor::InspectorValueCell{});
@@ -329,6 +329,32 @@ TEST(InspectorValueEditors_NumberConversion) {
     FieldValue text(allocator);
     text.kind = ValueKind::Utf8String;
     CHECK(!editor::FieldNumber(text).HasValue());
+}
+
+// 값 칸 폭(UiToolkit 35.16절 — UE 값 위젯 GetDesiredWidth): 숫자 125·125, bool 0·0, enum
+// 125·400, 글자·Name 125·600, 공장 없는 struct 머리 0·130, 배열 머리는 격자 기본(비움)이다.
+TEST(InspectorValueEditors_ValueWidths) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    ValueSetup setup(fixture);
+    REQUIRE(setup.ready);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(setup.source.SetTargets(fixture.Targets(one)).IsOk());
+    const auto widthOf = [&](StringView row) noexcept {
+        const uint64 key = setup.source.FindKey(row);
+        CHECK(key != 0);
+        return Describe(setup.source, key).valueWidth;
+    };
+
+    CHECK(widthOf(SpeedRow) == ui::PropertyGridNumericValueWidth);
+    CHECK(widthOf(VerboseRow) == ui::PropertyGridBoolValueWidth);
+    CHECK(widthOf(ModeRow) == ui::PropertyGridComboValueWidth);
+    CHECK(widthOf(NoteRow) == ui::PropertyGridTextValueWidth);
+    CHECK(widthOf(TagRow) == ui::PropertyGridTextValueWidth);
+    CHECK(widthOf(RangeRow) == ui::PropertyGridStructHeaderValueWidth);
+    CHECK(!widthOf("InspectorProbeComponent/Behavior/values"));
 }
 
 } // namespace inspector_value_editor_tests_file

@@ -1822,6 +1822,30 @@ void PrimitiveComponent::DispatchPhysicsHit(World& world, const PhysicsContactHi
                   hit.normalImpulse, hit.hit);
 }
 
+void PrimitiveComponent::DispatchPhysicsContactChange(World& world,
+                                                      const PhysicsContactChange& change) noexcept {
+    // 앞선 이벤트가 받는 컴포넌트·Actor를 파괴했을 수 있다(hit와 같다).
+    const PhysicsContactHit& contact = change.contact;
+    if (!CanNotifyComponent(world, contact.myComponent, false) ||
+        !CanNotifyActor(world, contact.myActor, false)) {
+        return;
+    }
+
+    (void)world.With<PrimitiveComponent>(
+        contact.myComponent, [&](PrimitiveComponent& component) noexcept {
+            const EventContext context{world.Objects(), world.Access(), contact.myComponent};
+            if (change.began) {
+                component.componentContactBegan.Broadcast(
+                    context, PrimitiveRef(contact.myComponent), ActorRef(contact.otherActor),
+                    PrimitiveRef(contact.otherComponent), contact.hit);
+            } else {
+                component.componentContactEnded.Broadcast(
+                    context, PrimitiveRef(contact.myComponent), ActorRef(contact.otherActor),
+                    PrimitiveRef(contact.otherComponent));
+            }
+        });
+}
+
 Result<void> PrimitiveComponent::ApplyPhysicsTransform(const Vec3d& location,
                                                        const Quatd& rotation) noexcept {
     // body 결과를 컴포넌트에 되돌리지 않는 파생(per-poly — PhysicsModule 9.9.1절 PH9e2b2)이다.

@@ -84,6 +84,52 @@ Result<CommandResult> FieldHandle::SelectReferenced() const noexcept {
     return source_->SelectReferenced(key_);
 }
 
+Result<void> FieldHandle::AssetChoices(Array<InspectorAssetChoice>& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->AssetChoices(key_, out);
+}
+
+Result<AssetId> FieldHandle::SelectedAsset() const noexcept {
+    if (source_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->SelectedAsset(key_);
+}
+
+Result<void> FieldHandle::BrowseToAsset() const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->BrowseToAsset(key_);
+}
+
+bool FieldHandle::PicksAssets() const noexcept {
+    return source_ != nullptr && source_->PicksAssets(key_);
+}
+
+Result<AssetId> FieldHandle::AssetOfObject(ObjectHandle object,
+                                           bool& representative) const noexcept {
+    representative = false;
+    if (source_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->AssetOfObject(key_, object, representative);
+}
+
+Result<ObjectHandle> FieldHandle::OpenAssetObject(AssetId asset) const noexcept {
+    if (source_ == nullptr) {
+        return Result<ObjectHandle>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->OpenAssetObject(key_, asset);
+}
+
 bool FieldHandle::IsEditable() const noexcept {
     return source_ != nullptr && source_->CanWrite(key_);
 }

@@ -239,6 +239,8 @@ JoltPhysicsScene::JoltPhysicsScene(Allocator& allocator, JoltRuntimeLease&& runt
       wakeEventBodies_(allocator), wakeEvents_(allocator), transitionData_(allocator),
       transitionAwake_(allocator), pendingImpulses_(allocator), frameForces_(allocator),
       slept_(allocator), moved_(allocator), contactHits_(allocator), takenContactHits_(allocator),
+      contactPairs_(allocator), nextContactPairs_(allocator), contactTouches_(allocator),
+      contactChanges_(allocator), takenContactChanges_(allocator), contactBegins_(allocator),
       brokenNotices_(allocator), takenBrokenNotices_(allocator),
       minDeltaVelocityForHitEvents_(static_cast<double>(settings.minDeltaVelocityForHitEvents)),
       maxAngularVelocityDegrees_(static_cast<double>(settings.maxAngularVelocity)),
@@ -1987,6 +1989,8 @@ void JoltPhysicsScene::CollectContactHits() noexcept {
     }
 
     if (notices.IsEmpty()) {
+        // 통지가 없어도 장부의 끝을 판정한다(5.4.1절 PH10).
+        UpdateContactPairs(dropped != 0);
         return;
     }
 
@@ -2005,6 +2009,8 @@ void JoltPhysicsScene::CollectContactHits() noexcept {
         begin = end;
     }
 
+    // 쌍 장부는 통지를 가리키므로 비우기 전에 갱신한다.
+    UpdateContactPairs(dropped != 0);
     notices.Clear();
     if (lostContactHits_ != 0) {
         Log::Warning(LogPhysics,
@@ -2106,45 +2112,8 @@ void JoltPhysicsScene::EmitContactPair(Span<const ContactNotice> group) noexcept
             return;
         }
 
-        const float sign = receiverIsFirst ? -1.0f : 1.0f;
-        const BodyPart& me = PartOf(meSlot, receiverIsFirst ? chosen->part1 : chosen->part2);
-        const BodyPart& other = PartOf(otherSlot, receiverIsFirst ? chosen->part2 : chosen->part1);
         PhysicsContactHit hit;
-        hit.myComponent = me.component;
-        hit.myActor = me.actor;
-        hit.otherComponent = other.component;
-        hit.otherActor = other.actor;
-        hit.normalImpulse = chosen->probe ? Vec3d::Zero() : FromJoltLinearImpulse(sign * impulse);
-        hit.hit.location = FromJoltPosition(chosen->point, origin_);
-        hit.hit.impactPoint = hit.hit.location;
-        hit.hit.normal = FromJoltNormal(sign * chosen->normal);
-        hit.hit.impactNormal = hit.hit.normal;
-        hit.hit.penetrationDepth = math::Max(FromJoltLength(chosen->depth), 0.0);
-        hit.hit.blockingHit = true;
-        hit.hit.component = other.component;
-        hit.hit.actor = other.actor;
-        hit.hit.item = other.bodyIndex;
-        hit.hit.boneName = other.boneName;
-        hit.hit.myItem = me.bodyIndex;
-        hit.hit.myBoneName = me.boneName;
-        // 재질: hit는 상대 쪽, self는 my 쪽이다(UE NotifyHit — 7.1.32절 PH7b3).
-        {
-            // step 밖(게임 스레드)이라 잠그지 않고 읽는다(같은 우선순위 잠금 둘은 Jolt assert).
-            JPH::BodyLockRead meLock(system_.GetBodyLockInterfaceNoLock(), meSlot.body);
-            JPH::BodyLockRead otherLock(system_.GetBodyLockInterfaceNoLock(), otherSlot.body);
-            if (meLock.Succeeded() && otherLock.Succeeded()) {
-                const BodyMaterial& mine =
-                    PartMaterialAt(me, *meLock.GetBody().GetShape(),
-                                   receiverIsFirst ? chosen->subShape1 : chosen->subShape2);
-                const BodyMaterial& theirs =
-                    PartMaterialAt(other, *otherLock.GetBody().GetShape(),
-                                   receiverIsFirst ? chosen->subShape2 : chosen->subShape1);
-                hit.hit.physicalMaterial = theirs.source;
-                hit.hit.surfaceType = theirs.surfaceType;
-                hit.selfPhysicalMaterial = mine.source;
-                hit.selfSurfaceType = mine.surfaceType;
-            }
-        }
+        FillContactHit(meSlot, otherSlot, receiverIsFirst, *chosen, impulse, hit);
 
         if (!contactHits_.TryPushBack(hit)) {
             ++lostContactHits_;
@@ -2158,6 +2127,52 @@ void JoltPhysicsScene::EmitContactPair(Span<const ContactNotice> group) noexcept
     } else {
         emit(false);
         emit(true);
+    }
+
+    // 접촉 쌍 시작·끝(5.4.1절 PH10)이 쓸 컴포넌트 쌍이다.
+    RecordContactTouches(group, *slot1, *slot2, impulse);
+}
+
+void JoltPhysicsScene::FillContactHit(const BodySlot& meSlot, const BodySlot& otherSlot,
+                                      bool receiverIsFirst, const ContactNotice& notice,
+                                      const JPH::Vec3& impulse, PhysicsContactHit& hit) noexcept {
+    const float sign = receiverIsFirst ? -1.0f : 1.0f;
+    const BodyPart& me = PartOf(meSlot, receiverIsFirst ? notice.part1 : notice.part2);
+    const BodyPart& other = PartOf(otherSlot, receiverIsFirst ? notice.part2 : notice.part1);
+    hit.myComponent = me.component;
+    hit.myActor = me.actor;
+    hit.otherComponent = other.component;
+    hit.otherActor = other.actor;
+    hit.normalImpulse = notice.probe ? Vec3d::Zero() : FromJoltLinearImpulse(sign * impulse);
+    hit.hit.location = FromJoltPosition(notice.point, origin_);
+    hit.hit.impactPoint = hit.hit.location;
+    hit.hit.normal = FromJoltNormal(sign * notice.normal);
+    hit.hit.impactNormal = hit.hit.normal;
+    hit.hit.penetrationDepth = math::Max(FromJoltLength(notice.depth), 0.0);
+    hit.hit.blockingHit = true;
+    hit.hit.component = other.component;
+    hit.hit.actor = other.actor;
+    hit.hit.item = other.bodyIndex;
+    hit.hit.boneName = other.boneName;
+    hit.hit.myItem = me.bodyIndex;
+    hit.hit.myBoneName = me.boneName;
+    // 재질: hit는 상대 쪽, self는 my 쪽이다(UE NotifyHit — 7.1.32절 PH7b3).
+    {
+        // step 밖(게임 스레드)이라 잠그지 않고 읽는다(같은 우선순위 잠금 둘은 Jolt assert).
+        JPH::BodyLockRead meLock(system_.GetBodyLockInterfaceNoLock(), meSlot.body);
+        JPH::BodyLockRead otherLock(system_.GetBodyLockInterfaceNoLock(), otherSlot.body);
+        if (meLock.Succeeded() && otherLock.Succeeded()) {
+            const BodyMaterial& mine =
+                PartMaterialAt(me, *meLock.GetBody().GetShape(),
+                               receiverIsFirst ? notice.subShape1 : notice.subShape2);
+            const BodyMaterial& theirs =
+                PartMaterialAt(other, *otherLock.GetBody().GetShape(),
+                               receiverIsFirst ? notice.subShape2 : notice.subShape1);
+            hit.hit.physicalMaterial = theirs.source;
+            hit.hit.surfaceType = theirs.surfaceType;
+            hit.selfPhysicalMaterial = mine.source;
+            hit.selfSurfaceType = mine.surfaceType;
+        }
     }
 }
 

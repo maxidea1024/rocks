@@ -199,6 +199,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::anyAsset",
+      "id": "b492e63f7fb9468dad1bc43161f5264d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandShapeProbeComponent::anyKind",
       "id": "8ae8630ff0c544bc963a2b039b2b1408",
       "aliases": [],
@@ -213,8 +220,22 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::icon",
+      "id": "88ea23e0e62c47d09f5df5aa8ec5400d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::CommandShapeProbeComponent::kind",
       "id": "91ff7dda9c16475888aa9118fec72f84",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::kindAsset",
+      "id": "26582cd0316a47d1b8a42d7487b14738",
       "aliases": [],
       "retired": false
     },
@@ -264,6 +285,13 @@
       "kind": "field",
       "name": "rocks::world_fixture::CommandShapeProbeComponent::payloads",
       "id": "7678d7f5ebe148f5aa2a568a9748a07a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::CommandShapeProbeComponent::plainOnly",
+      "id": "c072cd32b91e4c6bb8e2b7755a22ed1e",
       "aliases": [],
       "retired": false
     },

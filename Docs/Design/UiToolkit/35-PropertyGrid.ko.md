@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -32,7 +32,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
   - 정체: `key`(uint64 — 뷰 안에서 유일, 소스 계약 — 중복이면 Refresh가 InvalidArgument와 Error 로그), `persistId`(StringView — 펼침 저장용 안정 이름, 경로 형식 "Category/Field/Sub").
   - 종류: `kind`(Category·Group·Property·AdvancedToggle·ArrayHeader·ArrayElement), `containerKind`(Array·Set·Map — 머리 문구·원소 행 모양, 35.15), `arrayIndex`, `fixedCount`(35.14), `depth`, `hasChildren`·`expanded`, `advanced`, `categoryColor`(Optional — 왼쪽 2px 띠).
   - 표시: `displayName`, `internalName`(검색·"Copy Internal Name"), `toolTip`, `valueText`(검색용 값 글자 — 컨테이너·자식 있는 구조체는 비움), `filterText`(사용자 정의 행 검색용).
-  - 상태: `enabled`, `editConditionToggle`(`Optional<CheckState>` — 꺼짐·켜짐·섞임, 35.12), `differsFromDefault`, `customResetVisible`(사용자 정의 되돌리기 — Show Only Modified 판정), `undetermined`(여러 대상 값이 다름 — 배열 머리는 "Multiple Values"), `readOnly`, `valueMinWidth`·`valueMaxWidth`(Optional — UE ValueContent 폭).
+  - 상태: `enabled`, `editConditionToggle`(`Optional<CheckState>` — 꺼짐·켜짐·섞임, 35.12), `differsFromDefault`, `customResetVisible`(사용자 정의 되돌리기 — Show Only Modified 판정), `undetermined`(여러 대상 값이 다름 — 배열 머리는 "Multiple Values"), `readOnly`, `valueWidth`(Optional `PropertyGridValueWidth` — UE ValueContent 최소·최대 폭, 35.16).
 - 공장(행이 가상화로 다시 쓰일 때 다시 만든다 — UE도 보일 때 OnGenerateRow): `MakeValueElement(item, allocator)`(필수), `MakeNameElement(item, allocator)`(선택 — 없으면 기본 이름 칸), `MakeWholeRowElement(item, allocator)`(선택 — 이름·값 대신 한 행 전체, UE WholeRowContent). 행을 반납할 때 그 안에 초점이 있으면 지운다(UE `ClearKeyboardFocusIfWithin`, `SDetailsViewBase.cpp` 180–183행). 값 바꿈·커밋은 값 부품 콜백이 호출자에게 바로 간다 — 격자는 값을 모른다.
 - 콜백: `OnResetToDefault(key)`, `OnEditConditionChanged(key, bool)`, `OnArrayAdd`·`OnArrayClear`·`OnArrayInsert`·`OnArrayDelete`·`OnArrayDuplicate(key)`·`CanArrayDuplicate(key)`, `OnCopy`·`OnPaste`·`CanPaste(key)`(클립보드가 맞지 않으면 비활성 — 동적), `OnCopyCategory`·`OnPasteCategory(key)`, `customMenuItems(key, MenuBuilder&)`, `OnExpansionChanged(key, bool)`(AdvancedToggle 항목이면 고급 펼침).
 - `HighlightItem(key)`: 조상을 펼치고 그 행으로 스크롤한 뒤 강조 테두리(35.3 `PropertyGridHighlight`)를 보인다(UE `HighlightProperty` — 검증 오류에서 그 속성으로 이동).
@@ -58,7 +58,7 @@ UE 경로 접두 `PE` = `Engine/Source/Editor/PropertyEditor/Private`, `SS` = `E
 | 복사·붙여넣기 맥박 | 0.5초 CubicInOut, Hover2 → 원래 색 | `PropertyEditorConstants.h` 14행, `SDetailSingleItemRow.cpp` 1015–1020행 |
 | 스크롤 막대 | 칸 폭 16(막대 8 가운데), 보이면 행 영역이 16 준다 — 트리 목록 막대(35.13) | `SDetailsView.cpp` 441–447·476–480행 |
 | 검색 줄 | 여백 6, 힌트 "Search" | `SDetailsView.cpp` 314–319행 |
-| 배열 값 칸 폭 | 170 고정 | `SPropertyEditorArray.cpp` 54–58행 |
+| 값 칸 폭 | 왼쪽 정렬, 종류별 최소·최대(배열 머리 170 고정, 기본 125) — 35.16 | `SDetailSingleItemRow.cpp` 424–429·586행, `SPropertyEditorArray.cpp` 54–58행 |
 
 - 범주 행: 행 어디든 왼쪽 누름·두 번 누름이면 펼침 토글(Shift는 넘김). 펼침 기본 켬, advanced만 가진 범주는 접힘(UE `DetailCategoryBuilderImpl.cpp` 1080행).
 - 속성 행: 들여쓰기 띠 → 펼침 화살표 → 편집 조건 체크 상자(있을 때, 왼쪽 2 — 없으면 Collapsed) → 이름 | 값 칸 | 오른쪽 열(되돌리기). 편집 조건이 꺼짐(Unchecked)이면 이름·값 모두 비활성이고 체크 상자만 활성(UE 436–453·548–557행). 섞임(Indeterminate — 여러 대상의 값이 갈림)이면 체크 상자는 미정 모양이고 이름·값은 편집 가능으로 보인다(35.12). `enabled=false`도 이름·값 흐림.
@@ -201,3 +201,43 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 
 - `containerKind`는 원소 행에도 쓴다(원본이 머리와 같은 값을 준다). Map 원소 이름은 원본 `displayName`(키 글자 — UE Map 원소 행은 키가 이름 칸)의 보통 이름 레이블이고, Array·Set 원소 이름은 "Index" "[" n "]" 그대로다.
 - Set·Map 원소 메뉴는 Delete만이다(Insert·Duplicate는 배열만 — 키가 원소 자리를 정한다, UE도 배열만). 시험: `ArrayElementMenuAndReadOnlyArrays`가 Map 원소 이름·Set·Map 메뉴 항목을 본다.
+
+### 35.16 값 칸 폭 — UE 규칙(개정 9 — 2026-12-11, 사용자 지적)
+
+- 근거: 사용자 지적 "디테일 패널(인스펙터) 값 칸이 너비를 꽉 채운다. 특히 색·글자 입력이 그렇다. UE 디테일 패널은 그렇지 않으니 UE 체계를 확인해 같게 하라". 행 값 칸 슬롯이 Fill이었고 `valueMinWidth`·`valueMaxWidth`는 슬롯 크기만 묶었다. 그래서 값 부품이 값 열 끝까지 늘었다.
+- UE 5.8 규칙(로컬 클론 release 5.8.4 `f45729c0b`, `Engine/Source/Editor/PropertyEditor` 아래):
+  - 값 칸 내용은 `SConstrainedBox`(MinWidth·MaxWidth)로 감싼다(`Private/SDetailSingleItemRow.cpp` 424–429행). 원하는 폭은 max(최소, 내용 폭)이다. 최대가 최소보다 클 때만 min(최대, ·)을 한다. 둘 다 0이면 내용 폭 그대로다(`Private/SConstrainedBox.cpp` 21–41행). 그래서 최소 = 최대(예 125·125)는 "적어도 125"이고 내용이 넓으면 더 넓다.
+  - 값 열 가로 상자 슬롯은 남는 폭을 받는다. 그 안 정렬은 `ValueWidget.HorizontalAlignment`이고 기본 `HAlign_Left`다(`Public/DetailWidgetRow.h` 113행, `Private/DetailPropertyRow.cpp` 1118행). 값은 원하는 폭으로 왼쪽에 붙는다. 열이 더 좁으면 열 폭으로 줄고 넘친 쪽은 잘린다(`SDetailSingleItemRow.cpp` 582–590행, Clipping OnDemand).
+  - 사용자 정의 행의 기본 폭은 125·125다(`Private/DetailWidgetRow.cpp` 6–7행). 사용자 정의가 없는 속성 행은 값 위젯 종류의 `GetDesiredWidth`를 쓴다(`DetailPropertyRow.cpp` 1159–1160행, `PropertyEditorHelpers.cpp` 150–358행).
+  - 필수 단추(배열 원소 메뉴 등)는 값 위젯과 같은 가로 상자의 Auto 칸(왼쪽 4)이다. 그래서 제한 폭 안에 든다(`DetailPropertyRow.cpp` 1125–1178·1199–1206행).
+- 종류별 폭(최소·최대, 이름 있는 상수 — ToolElements `PropertyGrid/PropertyGridValueWidth.h`):
+
+| 상수 | 최소·최대 | 쓰는 곳 | 출처 |
+|---|---|---|---|
+| `PropertyGridDefaultValueWidth` | 125·125 | 폭을 주지 않은 행(사용자 정의 행 기본) | `DetailWidgetRow.cpp` 6–7행 |
+| `PropertyGridNumericValueWidth` | 125·125 | 숫자 | `UserInterface/PropertyEditor/SPropertyEditorNumeric.h` 376–392행 |
+| `PropertyGridByteValueWidth` | 75·75 | 열거가 아닌 uint8 | 같은 곳 382–386행 |
+| `PropertyGridBitmaskValueWidth` | 125·400 | 비트 마스크 | 같은 곳 390행 |
+| `PropertyGridTextValueWidth` | 125·600 | 한 줄 글자·이름·읽기 전용 글자 | `SPropertyEditorText.cpp` 158–171행 |
+| `PropertyGridMultiLineTextValueWidth` | 250·600 | 여러 줄 글자 | 같은 곳 |
+| `PropertyGridComboValueWidth` | 125·400 | 열거·콤보 | `SPropertyEditorCombo.cpp` 12–16행 |
+| `PropertyGridBoolValueWidth` | 0·0(체크 상자 폭) | bool | `SPropertyEditorBool.cpp` 36–41행 |
+| `PropertyGridAssetValueWidth` | 250·350 | 자산·객체 참조 | `SPropertyEditorAsset.cpp` 935–938행 |
+| `PropertyGridClassValueWidth` | 200·400 | 클래스 참조 | `SPropertyEditorClass.cpp` 92–96행 |
+| `PropertyGridStructPickerValueWidth` | 125·400 | 구조체 형 고르기(InstancedStruct 형 콤보) | `SPropertyEditorStruct.cpp` 51–55행 |
+| `PropertyGridStructHeaderValueWidth` | 0·130 | 값이 없는 구조체 머리 | `SPropertyEditor.cpp` 26–40행 |
+| `PropertyGridContainerValueWidth` | 170·170 | 배열·Set·Map 머리 | `SPropertyEditorArray.cpp` 54–58행, `SPropertyEditorSet.cpp` 49–53행, `SPropertyEditorMap.cpp` 49–53행 |
+| `PropertyGridColorValueWidth` | 125·125 | 색 | `DetailCustomizations/Private/ColorStructCustomization.cpp` 116–143행(최소 125, 최대는 행 기본 125) |
+| `PropertyGridVectorValueWidth(n)` | 125n·125n | 성분 n개 벡터·회전·사원수 | `DetailCustomizations/Private/MathStructCustomizations.cpp` 149–150행, Transform 행 `ComponentTransformDetails.cpp` 506–507·570–571·629–630행(375) |
+
+- Rocks 구현:
+  - `PropertyGridValueWidth { float min; float max; }`와 위 상수를 둔다. `PropertyGridItem::valueMinWidth`·`valueMaxWidth`를 `Optional<PropertyGridValueWidth> valueWidth`로 바꾼다(하위호환 없음). 비우면 종류 기본이다: 배열 머리 `PropertyGridContainerValueWidth`, Group(값 칸 없음) 0·0, 그 밖 `PropertyGridDefaultValueWidth`.
+  - 행: 값 부품과 원소 메뉴를 담은 가로 쌓기를 `SizeBox`로 감싼다. 범위는 최소 min이고, 최대는 max > min이면 max, 아니면 무한이다(UE `SConstrainedBox`와 같은 규칙). 값 칸 Frame이 그것을 왼쪽(Start)에 둔다. 값 부품은 쌓기 안 Fill이라 제한 폭을 채운다(UE 값 위젯 칸과 같다). 열이 좁으면 열 폭으로 줄고 잘린다(지금 잘림 그대로).
+  - 원본은 값 부품 종류대로 폭을 준다.
+    - 갤러리 Details 견본: Transform 세 행 375, bool, 숫자, Mobility 콤보, Tint 색, 글자, Notes 여러 줄, 구조체 머리(Body Setup·Response) 0·130, 원소 글자.
+    - Project Settings: 글자·체크·콤보·숫자, 지도 고르기는 자산(UE 지도 자산 고르기), 원소 글자.
+    - Inspector(RocksStrata 29장): `Describe`가 행 값 형식으로 고른다. bool·숫자(uint8은 byte)·글자·이름·열거·클래스·객체 참조·InstancedStruct는 위 표를 쓴다. Text·Guid·Digest256 읽기 전용은 글자 폭이고 AssetId·Soft 참조는 에셋 칸 폭이다(RocksStrata 29장 ST6b3d3 — AssetId가 에셋 칸이 됐다). Vec2·IntVec2는 250, Vec3·IntVec3·Rotator는 375, Vec4·Quat는 500이다. Color·LinearColor는 125이고, 공장 없는 struct 머리는 0·130이다. Set 원소 키 글자는 글자 폭이다. Optional은 안쪽 형식 폭이다. 등록부에 사용자 struct 공장만 있는 형식은 기본 125·125다(UE 사용자 정의 행 기본과 같다). 공장이 폭을 직접 고르는 것은 후속이다(UE `ValueContent().MinDesiredWidth`).
+- 시험:
+  - `ToolElements_PropertyGridValueWidth`: 넓은 열에서 기본 행 값은 왼쪽 125 폭이다. 글자 행은 내용 따라 125–600 사이다. 최소 ≥ 최대면 최대를 무시한다. 좁은 열에서는 열 폭으로 준다. 배열 머리는 170이다.
+  - Inspector `Describe` 폭 표 시험이 있다.
+- 갤러리 확인: Editor Parts의 Details 견본과 Project Settings 스냅샷에서 값이 왼쪽에 붙고 열 끝까지 늘지 않는지 본다.

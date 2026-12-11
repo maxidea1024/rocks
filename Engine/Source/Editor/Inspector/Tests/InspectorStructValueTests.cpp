@@ -387,6 +387,34 @@ TEST(InspectorStructValues_ColorPickWritesOnce) {
     CHECK(NearColor(mixed.Value().color, LinearColor(0.0f, 1.0f, 0.0f, 0.5f)));
 }
 
+// struct 값 칸 폭(UiToolkit 35.16절 — UE FMathStructCustomization 125 × 성분 수, 색 125): Vec3d·
+// Rotator 375, IntVec2 250, Quatd 500, 색 125, 공장 없는 Transform 머리 0·130이다.
+TEST(InspectorStructValues_ValueWidths) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<InspectorMathProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    ValueSetup setup(fixture);
+    REQUIRE(setup.ready);
+    const ObjectHandle one[] = {probe};
+    REQUIRE(setup.source.SetTargets(fixture.Targets(one)).IsOk());
+    const auto widthOf = [&](StringView row) noexcept {
+        const uint64 key = setup.source.FindKey(row);
+        CHECK(key != 0);
+        return Describe(setup.source, key).valueWidth;
+    };
+
+    CHECK(widthOf(OffsetRow) == ui::PropertyGridVectorValueWidth(3));
+    CHECK(widthOf(CellRow) == ui::PropertyGridVectorValueWidth(2));
+    CHECK(widthOf(TurnRow) == ui::PropertyGridVectorValueWidth(3));
+    CHECK(widthOf(SpinRow) == ui::PropertyGridVectorValueWidth(4));
+    CHECK(widthOf(GlowRow) == ui::PropertyGridColorValueWidth);
+    CHECK(widthOf(TintRow) == ui::PropertyGridColorValueWidth);
+    CHECK(widthOf(PlaceRow) == ui::PropertyGridStructHeaderValueWidth);
+    // 벡터 성분 행은 숫자다.
+    CHECK(widthOf(OffsetXRow) == ui::PropertyGridNumericValueWidth);
+}
+
 } // namespace inspector_struct_value_tests_file
 
 #endif

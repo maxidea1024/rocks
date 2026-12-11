@@ -53,7 +53,7 @@
 32:26 type Rocks.ScriptableComponent
 33:13 decl local other@33:13
 33:21 Owner2 -> method Test:Main.Walker.Owner2
-33:33 type Rocks.SphereCollider
+33:33 type Rocks.SphereComponent
 34:13 names -> local names@30:13
 35:13 found -> local found@32:13
 36:13 other -> local other@33:13
