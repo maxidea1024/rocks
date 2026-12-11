@@ -25,6 +25,7 @@
 #include "DetourPathCorridor.h"
 #include "DetourProximityGrid.h"
 #include "DetourPathQueue.h"
+#include "DetourSharedBoundary.h" // ROCKS: Unreal Engine shared boundary (NV7a4)
 
 /// The maximum number of neighbors that a crowd agent can take into account
 /// for steering decisions.
@@ -276,6 +277,7 @@ class dtCrowd
 	bool m_keepOffmeshConnections;
 	bool m_earlyReachTest;
 	dtCrowdSingleAreaFilter m_raycastFilter;
+	dtSharedBoundary m_sharedBoundary; // ROCKS: Unreal Engine shared boundary (NV7a4)
 
 	void updateTopologyOptimization(dtCrowdAgent** agents, const int nagents, const float dt);
 	void updateMoveRequest(const float dt);
@@ -494,6 +496,9 @@ public:
 	/// Gets the crowd's proximity grid.
 	/// @return The crowd's proximity grid.
 	const dtProximityGrid* getGrid() const { return m_grid; }
+
+	/// ROCKS: The walls the agents share (Unreal Engine, Docs/Design/Navigation 7.6 NV7a4).
+	const dtSharedBoundary* getSharedBoundary() const { return &m_sharedBoundary; }
 
 	/// Gets the crowd's path request queue.
 	/// @return The crowd's path request queue.

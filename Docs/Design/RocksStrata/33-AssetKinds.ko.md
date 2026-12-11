@@ -100,7 +100,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | ST8d1 | `AssetKindRegistry`·`AssetCategory`·`ShellAssetKinds`, `AssetOpenRegistry` 제거, AssetBrowser 형식 칸·Filters 범주 메뉴 — 끝 | EditorTests, AssetBrowser CheckSelf, Strata self-test |
 | ST8d2 | 세부는 33.10절 단계 ST8d2a–ST8d2c | EditorTests, self-test 캡처 |
 | ST8d3 | 형식별 문맥 메뉴 사슬, Copy Reference(33.11절 — Reference Viewer 항목은 ST8d6) — 끝 | EditorTests `AssetKindRegistry_MenusFollowKindChain`·`AssetReferenceText_FormatsAndParses`, AssetBrowser CheckSelf |
-| ST8d4 | `AssetIndex` 폴더, New Folder, Add 단추·메뉴, 새 에셋 임시 항목(New Level 이전) | AssetDatabase 시험, CheckSelf |
+| ST8d4 | 세부는 33.12절 단계 ST8d4a–ST8d4c | AssetDatabase 시험, EditorTests, CheckSelf |
 | ST8d5 | `AssetPicker`, `ShellAssetBrowsing::OpenAssetPicker`, Inspector 에셋 칸 메뉴, Open Level 선택기 | 시험, self-test 캡처 |
 | ST8d6 | Reference Viewer 패널과 항목 메뉴 Reference Viewer...(Shift+Alt+R) | 시험, self-test 캡처 |
 
@@ -114,6 +114,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 4 | 2026-12-12 | ST8d2b 세부(33.10절 3·4·8): 공장은 내용과 놓기 함수(`AssetDetailsContent`)를 돌려준다, 셸 명령 셋 `Strata.AssetEditor`(Save Ctrl+S — UE FAssetEditorCommonCommands), 대체 여는 쪽은 종류가 있는 형식만 |
 | 5 | 2026-12-12 | ST8d2c 세부(33.10절 10): `ShellSaveContent`(UE Save Content 물음 — 고르기 칸 행, Save Selected·Don't Save·Cancel), `ShellExitPrompts`(레벨 물음 → Save Content 사슬, close guard·프로젝트 바꾸기), `ShellLevels::RequestExit` 없앰 |
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
+| 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 
 ### 33.9 구현 기록
 
@@ -190,3 +191,51 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - Asset Browser `AssetBrowserItemContextMenuName`은 그대로 두고 `AssetBrowserMenus.cpp`의 static_assert로 `AssetContextMenuBase`와 같음을 묶는다(공개 헤더가 EditorFramework를 보지 않는다).
    - 종류 메뉴를 고르는 조건(모두 에셋·공통 종류·이름·등록)은 `AssetBrowserView::SelectionKindMenu`다. 메뉴 이름을 못 구하거나 등록이 안 됐으면 Warning 뒤 기본 메뉴다.
    - Copy Reference 글은 보기 순서이고 줄 구분은 `\n`이다. 섞인 고르기에서는 폴더를 뺀다.
+
+### 33.12 ST8d4 세부(폴더·Add 메뉴·새 에셋, 개정 7)
+
+1. **확인한 사실**(UE 5.8):
+   - Add 단추와 빈 자리 메뉴는 "ContentBrowser.AddNewContextMenu"를 채운다(`SContentBrowser.cpp` 2997행). 툴팁은 "Create new content in {0}..."이고, 쓸 수 없는 경로면 "Cannot write to path {0}..."다(3132–3135행).
+   - 묶음 순서:
+     - "ContentBrowserNewFolder"(머리글 "Folder" — New Folder, 툴팁 "Create a new folder in {0}." / "Cannot create new folders in {0}.", `NewAssetOrClassContextMenu.cpp` 92–120행).
+     - "ContentBrowserGetContent"(Import to Current Folder).
+     - "ContentBrowserNewBasicAsset"("Create Basic Asset").
+     - "ContentBrowserNewAdvancedAsset"("Create Advanced Asset" — 범주 하위 메뉴, `NewAssetContextMenu.cpp` 312–373행).
+   - 새 폴더 기본 이름은 "NewFolder"다(`SContentBrowser.cpp` 5355행). 새 에셋 기본 이름은 `UFactory::GetDefaultNewAssetName`("New" + 클래스 이름)이다. 새 에셋은 임시 항목을 만들고 이름 편집이 끝나면 만든다(`ContentBrowserAssetDataSource.cpp` 4003–4043행 `OnBeginCreateAsset`).
+   - 빈 폴더는 에셋 등록부 경로 캐시(`IAssetRegistry::AddPath`)가 안다.
+2. **단계**:
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| ST8d4a | 색인 폴더 목록(에셋 시스템 7.1절 25 A2j)과 `EditorAssetSession::AddFolder` | EngineTests `AssetIndex_Folders*`, EditorTests |
+| ST8d4b | Asset Browser 폴더 합치기, New Folder, Add 단추·메뉴(`AssetBrowser.AddNewContextMenu`) | EditorTests 모델, CheckSelf·캡처 |
+| ST8d4c | `AssetCreator`·새 에셋 임시 항목, New Level을 이 길로 옮김 | EditorTests, CheckSelf |
+
+3. **ST8d4a — 색인 폴더**:
+   - 기록은 색인이 한다(에셋 시스템 7.1절 25). `AssetIndex::Folders(mount, out)`는 Content 아래 디렉터리 전부(패키지 없는 것 포함)를 비교 키 순으로 준다.
+   - `EditorAssetSession::AddFolder(StringView path)`는 논리 경로 폴더를 디스크에 만들고 색인에 기록한다(Revision이 오른다). 되돌리기 기록에는 넣지 않는다(UE 폴더 만들기도 undo가 없다).
+   - 오류:
+     - 경로 규칙 위반·마운트 뿌리·없는 마운트는 InvalidArgument다.
+     - 같은 이름의 디렉터리·파일이 있으면 AlreadyExists다.
+     - 디스크 오류는 그 오류다.
+4. **ST8d4b — Asset Browser**:
+   - 모델 `Rebuild`는 패키지 경로에서 나온 폴더에 색인 폴더를 더한다(같은 키는 하나). 빈 폴더 카드도 보인다.
+   - Add 단추(툴바 맨 앞, 아이콘 Add·글 "Add")는 메뉴 `AssetBrowser.AddNewContextMenu`를 연다. 빈 자리 메뉴 `AssetBrowser.AreaContextMenu`는 이 메뉴를 부모로 물려받고 History 묶음을 뒤에 둔다. 묶음 순서는 다음과 같다.
+     - `Folder`(머리글 "Folder" — New Folder).
+     - `GetContent`(Import to '{Folder}'...).
+     - `NewBasicAsset`(머리글 "Create Basic Asset" — Basic 범주 종류).
+     - `NewAdvancedAsset`(머리글 "Create Advanced Asset" — 범주 하위 메뉴, Basic 밖 범주).
+     - 만들 수 있는 종류가 없는 묶음은 빈다(머리글도 안 보인다 — 메뉴 등록부 규칙).
+   - New Folder:
+     - 지금 폴더(All이면 꺼짐) 안에 "NewFolder"(있으면 "NewFolder1"…)로 만들고, 그 카드를 고르고 이름 편집을 연다.
+     - 쓸 수 있는 곳은 임포트·New Level과 같은 `/Game` 아래다(`CanImportInto`). 아니면 꺼지고 툴팁이 이유다("Cannot create new folders in {Folder}."). Add 단추도 같은 규칙으로 툴팁만 바뀐다(단추는 늘 켜짐 — 메뉴 안 항목이 꺼진다).
+     - 폴더 카드 문맥 메뉴 Folder 묶음에도 New Folder(그 폴더 안)가 있다.
+   - 문구: `AssetBrowser.Add` "Add", `AssetBrowser.AddToolTip` "Create new content in {Folder}...", `AssetBrowser.AddCannotWrite` "Cannot write to path {Folder}...", `AssetBrowser.Menu.NewFolder` "New Folder", `AssetBrowser.Menu.NewFolderToolTip` "Create a new folder in {Folder}.", `AssetBrowser.Menu.NewFolderCannot` "Cannot create new folders in {Folder}.", 묶음 머리글 `AssetBrowser.Menu.FolderHeading` "Folder"·`AssetBrowser.Menu.CreateBasicHeading` "Create Basic Asset"·`AssetBrowser.Menu.CreateAdvancedHeading` "Create Advanced Asset".
+5. **ST8d4c — 새 에셋**:
+   - `AssetKindDesc::create`(`AssetCreator = Delegate<Result<AssetId>(const AssetCreateArgs&)>`, `AssetCreateArgs { StringView path; TypeId type; }` — 확정된 논리 경로)가 있는 종류만 Add 메뉴에 보인다. 실패 알림은 만드는 쪽이 한다.
+   - 고르면 지금 폴더에 임시 항목("New<도구 이름>" — 비었으면 뒤에 번호)을 넣고 이름 편집을 연다. Enter면 그 경로로 `create`를 부르고, 만든 에셋을 고르고 보이게 한다. Escape·초점 잃음이면 임시 항목을 버린다. 만들기가 실패하면 임시 항목을 버린다.
+   - 셸 `ShellLevels::RegisterKind`는 LevelAsset 종류에 `create`(=`EditorAssetSession::CreateLevel`, 되돌리기 기록 포함)를 단다. 폴더 메뉴의 New Level 항목과 `AssetBrowserActions::CreateLevel` 직접 경로를 지운다(Add 메뉴 Basic의 Level이 대신한다).
+6. **시험**:
+   - EngineTests(AssetDatabase) `AssetIndex_FoldersRecordEmptyDirectories`(빈 폴더·중첩·잘못된 이름은 빠짐), `AssetIndex_FoldersFollowRefreshPaths`(하위 트리·이동·지우기·RebuildMount·MarkRootLost), `AssetIndex_AddFolder`(디스크·기록·Revision·오류).
+   - EditorTests `EditorAssetSession_AddFolder`, `AssetBrowserModel_EmptyFolders`.
+   - AssetBrowser CheckSelf: Add 메뉴 묶음, New Folder → 이름 편집 → 확정, 새 레벨 임시 항목 Escape 버림·Enter 만듦·undo, Add 메뉴 캡처(`AssetBrowserAdd.ppm`).

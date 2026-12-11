@@ -624,6 +624,39 @@ TEST(EditorAssetSession_TrashFailures) {
           FileExists(report.trashFile.View()));
 }
 
+// 폴더 만들기(33.12절 3): 디스크에 만들고 색인 폴더 목록에 기록하며 Revision이 오른다. 이미 있으면
+// AlreadyExists, 규칙 위반은 InvalidArgument, 닫힌 세션은 InvalidArgument다.
+TEST(EditorAssetSession_AddFolder) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    SessionScene scene(env, "session-folders", "session-folders-engine");
+    REQUIRE(scene.Prepare(env, &sources));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+
+    const uint64 before = session.Revision();
+    REQUIRE(session.AddFolder("/Game/Props/NewFolder"));
+    CHECK(session.Revision() != before);
+    CHECK(DirectoryExists(scene.ContentPath("Props/NewFolder").View()));
+    Array<const AssetIndexFolder*> folders(env.allocator);
+    REQUIRE(session.Service().Index().Folders(AssetMount::Game, folders));
+    bool parent = false;
+    bool created = false;
+    for (const AssetIndexFolder* folder : folders) {
+        parent = parent || folder->path.View() == "/Game/Props";
+        created = created || folder->path.View() == "/Game/Props/NewFolder";
+    }
+
+    CHECK(parent && created);
+    CHECK(ErrorOf(session.AddFolder("/Game/Props/NewFolder")) == ErrorCode::AlreadyExists);
+    CHECK(ErrorOf(session.AddFolder("/Game/Bad Name")) == ErrorCode::InvalidArgument);
+    CHECK(ErrorOf(session.AddFolder("/Game")) == ErrorCode::InvalidArgument);
+    session.Close();
+    CHECK(ErrorOf(session.AddFolder("/Game/Later")) == ErrorCode::InvalidArgument);
+}
+
 } // namespace editor_asset_session_tests_file
 
 #endif

@@ -112,6 +112,11 @@ public:
     // 파일을 열 수 없다), 그 밖은 ParseLogicalPath와 같다.
     Result<LogicalPath> TryMakeLogicalPath(AssetMount mount, StringView contentRelative,
                                            LogicalPathFailure* failure = nullptr) const noexcept;
+    // mount의 Content 아래 디렉터리 상대 이름("Dir/Sub" — 열거 byte 그대로, 구분자 '/', 확장자
+    // 없음)을 폴더 논리 경로("/Game/Dir/Sub")로 바꾼다(7.1절 25 A2j). 규칙은 TryMakeLogicalPath와
+    // 같고 확장자만 보지 않는다(빈 이름은 InvalidArgument — Content 자신은 폴더가 아니다).
+    Result<LogicalPath> TryMakeFolderPath(AssetMount mount, StringView contentRelative,
+                                          LogicalPathFailure* failure = nullptr) const noexcept;
 
 private:
     Allocator* allocator_;

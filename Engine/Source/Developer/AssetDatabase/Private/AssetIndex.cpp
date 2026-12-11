@@ -324,12 +324,15 @@ void AssetIndexRefresh::Reset() noexcept {
     diagnosticOrder_.Clear();
     entries_.Clear();
     diagnostics_.Clear();
+    foundFolders_.Clear();
+    folders_.Clear();
+    hasFolders_ = false;
 }
 
 AssetIndex::AssetIndex(Allocator& allocator, const ProjectLayout& layout,
                        WorkerScheduler* scheduler) noexcept
     : allocator_(&allocator), layout_(&layout), scheduler_(scheduler), entries_(allocator),
-      byId_(allocator), byOwner_(allocator), diagnostics_(allocator) {
+      byId_(allocator), byOwner_(allocator), diagnostics_(allocator), folders_(allocator) {
 }
 
 // 패키지 파일 하나(Content 상대 이름 relative)를 부분 읽기해 found에 항목을, diagnostics에 그
@@ -624,6 +627,11 @@ void AssetIndex::CommitPublish(AssetIndexRefresh& plan) noexcept {
     byId_ = Move(plan.byId_);
     byOwner_ = Move(plan.byOwner_);
     diagnostics_ = Move(plan.diagnostics_);
+    if (plan.hasFolders_) {
+        folders_ = Move(plan.folders_);
+        plan.hasFolders_ = false;
+    }
+
     ++revision_;
     plan.ready_ = false;
 }
@@ -737,10 +745,12 @@ Result<bool> AssetIndex::IndexCached(platform::FileSystem& files, const AssetInd
 Result<void> AssetIndex::ScanTree(platform::FileSystem& files, const PackageReadOptions& editor,
                                   const AssetIndexCache* cache, AssetMount mount, StringView start,
                                   StringView renameTo, Array<AssetIndexEntry>& found,
-                                  Array<AssetIndexDiagnostic>& diagnostics) const noexcept {
+                                  Array<AssetIndexDiagnostic>& diagnostics,
+                                  Array<AssetIndexFolder>& folders) const noexcept {
     const usize firstEntry = found.Size();
     const usize firstDiagnostic = diagnostics.Size();
-    auto scanned = ScanTreeIn(files, editor, cache, mount, start, renameTo, found, diagnostics);
+    auto scanned =
+        ScanTreeIn(files, editor, cache, mount, start, renameTo, found, diagnostics, folders);
     StampMount(mount, found, firstEntry, diagnostics, firstDiagnostic);
     return scanned;
 }
@@ -749,7 +759,8 @@ Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageRe
                                     const AssetIndexCache* cache, AssetMount mount,
                                     StringView start, StringView renameTo,
                                     Array<AssetIndexEntry>& found,
-                                    Array<AssetIndexDiagnostic>& diagnostics) const noexcept {
+                                    Array<AssetIndexDiagnostic>& diagnostics,
+                                    Array<AssetIndexFolder>& folders) const noexcept {
     const StringView content = layout_->ContentDirectory(mount);
     // 이름 바꾸기(renameTo — 7.1절 17 A2e2): start 아래 이름을 renameTo 아래 이름으로 색인하고
     // 내용은 지금 이름(start 아래)에서 읽는다(이동 전에 준비한다). 이름 앞부분을 바꾼다.
@@ -843,6 +854,15 @@ Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageRe
 
         if (info.type != platform::FileType::Directory) {
             return Result<void>::Success();
+        }
+
+        if (auto renamed = named(start, mapped); !renamed) {
+            return renamed;
+        }
+
+        if (auto recorded = RecordFolder(mount, StringView(mapped.Data(), mapped.Size()), folders);
+            !recorded) {
+            return recorded;
         }
     }
 
@@ -953,6 +973,16 @@ Result<void> AssetIndex::ScanTreeIn(platform::FileSystem& files, const PackageRe
             }
 
             if (child.info.type == platform::FileType::Directory) {
+                if (auto renamed = named(relative.View(), mapped); !renamed) {
+                    return renamed;
+                }
+
+                if (auto recorded =
+                        RecordFolder(mount, StringView(mapped.Data(), mapped.Size()), folders);
+                    !recorded) {
+                    return recorded;
+                }
+
                 if (auto pushed = pending.TryPushBack(Move(relative)); !pushed) {
                     return pushed;
                 }
@@ -1079,10 +1109,12 @@ Result<void> AssetIndex::Rebuild(platform::FileSystem& files, const PackageReadO
     byId_.Clear();
     byOwner_.Clear();
     diagnostics_.Clear();
+    folders_.Clear();
     // 비운 것도 바뀜이다(실패하면 빈 채 남는다 — 화면이 다시 모아야 한다, Revision 계약).
     ++revision_;
     Array<AssetIndexEntry> found(*allocator_);
     Array<AssetIndexDiagnostic> diagnostics(*allocator_);
+    Array<AssetIndexFolder> folders(*allocator_);
     PackageReadOptions editor = options;
     editor.expectedKind = PackageKind::Editor;
     // 색인은 형식 판정만 한다(타입 축은 열기가 — 캐시 키에 타입 버전이 없다, 7.1절 16).
@@ -1094,7 +1126,7 @@ Result<void> AssetIndex::Rebuild(platform::FileSystem& files, const PackageReadO
         }
 
         if (auto scanned = ScanTree(files, editor, cache, mount, StringView(), StringView(), found,
-                                    diagnostics);
+                                    diagnostics, folders);
             !scanned) {
             return scanned;
         }
@@ -1124,6 +1156,10 @@ Result<void> AssetIndex::Rebuild(platform::FileSystem& files, const PackageReadO
         return planned;
     }
 
+    if (auto planned = PlanFolders({}, folders.View(), plan); !planned) {
+        return planned;
+    }
+
     CommitPublish(plan);
     return Result<void>::Success();
 }
@@ -1137,11 +1173,12 @@ Result<void> AssetIndex::RebuildMount(platform::FileSystem& files,
 
     Array<AssetIndexEntry> found(*allocator_);
     Array<AssetIndexDiagnostic> diagnostics(*allocator_);
+    Array<AssetIndexFolder> folders(*allocator_);
     PackageReadOptions editor = options;
     editor.expectedKind = PackageKind::Editor;
     editor.types = nullptr;
-    if (auto scanned =
-            ScanTree(files, editor, cache, mount, StringView(), StringView(), found, diagnostics);
+    if (auto scanned = ScanTree(files, editor, cache, mount, StringView(), StringView(), found,
+                                diagnostics, folders);
         !scanned) {
         return scanned;
     }
@@ -1179,6 +1216,19 @@ Result<void> AssetIndex::RebuildMount(platform::FileSystem& files,
 
     AssetIndexRefresh plan(*allocator_);
     if (auto planned = PlanPublish(entryPlaces.View(), diagnosticPlaces.View(), plan); !planned) {
+        return planned;
+    }
+
+    Array<const AssetIndexFolder*> kept(*allocator_);
+    for (const AssetIndexFolder& folder : folders_) {
+        if (folder.mount != mount) {
+            if (auto pushed = kept.TryPushBack(&folder); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (auto planned = PlanFolders(kept.View(), folders.View(), plan); !planned) {
         return planned;
     }
 
@@ -1270,6 +1320,27 @@ Result<void> AssetIndex::PrepareRefresh(platform::FileSystem& files, AssetMount 
                                  plan.fileDiagnostics_);
         !reread) {
         return reread;
+    }
+
+    // 파일이 있으면(항목이나 진단) 그 조상 디렉터리도 폴더다(검색과 같게 — 새 폴더에 저장한
+    // 패키지, 7.1절 25 3). 없어진 파일은 폴더를 바꾸지 않는다.
+    if (!plan.added_.IsEmpty() || !plan.fileDiagnostics_.IsEmpty()) {
+        if (auto recorded = RecordAncestorFolders(mount, fileName, plan.foundFolders_); !recorded) {
+            return recorded;
+        }
+
+        Array<const AssetIndexFolder*> kept(*allocator_);
+        if (auto reserved = kept.TryReserve(folders_.Size()); !reserved) {
+            return reserved;
+        }
+
+        for (const AssetIndexFolder& folder : folders_) {
+            (void)kept.TryPushBack(&folder);
+        }
+
+        if (auto planned = PlanFolders(kept.View(), plan.foundFolders_.View(), plan); !planned) {
+            return planned;
+        }
     }
 
     // 지금 색인의 다른 파일 항목·진단(같은 id·경로 진단 제외 — 게시가 다시 만든다)과 새 것을
@@ -1571,6 +1642,15 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
             continue;
         }
 
+        // 있는 파일(항목이나 진단)의 조상 디렉터리도 폴더다(한 파일 Refresh와 같다).
+        if (plan.added_.Size() != entriesBefore ||
+            plan.fileDiagnostics_.Size() != diagnosticsBefore) {
+            if (auto recorded = RecordAncestorFolders(paths.mount, name, plan.foundFolders_);
+                !recorded) {
+                return recorded;
+            }
+        }
+
         String display(*allocator_);
         if (auto assigned = AssignDisplayName(display, name); !assigned) {
             return assigned;
@@ -1593,7 +1673,7 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     refreshedDisplays.Finish();
     for (StringView root : roots) {
         if (auto scanned = ScanTree(files, editor, nullptr, paths.mount, root, StringView(),
-                                    plan.added_, plan.fileDiagnostics_);
+                                    plan.added_, plan.fileDiagnostics_, plan.foundFolders_);
             !scanned) {
             return scanned;
         }
@@ -1602,7 +1682,7 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
     // 이름 바꾸기: 지금 from의 내용을 to 이름으로 읽는다(이동 전 준비).
     for (const AssetIndexMove& move : paths.moves) {
         if (auto scanned = ScanTree(files, editor, nullptr, paths.mount, move.from, move.to,
-                                    plan.added_, plan.fileDiagnostics_);
+                                    plan.added_, plan.fileDiagnostics_, plan.foundFolders_);
             !scanned) {
             return scanned;
         }
@@ -1668,6 +1748,31 @@ Result<void> AssetIndex::PrepareRefreshPaths(platform::FileSystem& files,
         (void)diagnosticPlaces.TryPushBack(&diagnostic);
     }
 
+    // 폴더도 항목과 같은 규칙이다: 다시 검색한 하위 트리·이름 바꾸기·지운 이름 자신과 그 아래를
+    // 빼고 검색이 찾은 것을 더한다(7.1절 25 3).
+    Array<const AssetIndexFolder*> keptFolders(*allocator_);
+    for (const AssetIndexFolder& folder : folders_) {
+        if (folder.mount == paths.mount) {
+            auto key = CompareKey(folder.relative.View(), normalizes, scratch);
+            if (!key) {
+                return Result<void>::Failure(key.Error());
+            }
+
+            if (trees.Covers(key.Value()) || moved.Covers(key.Value())) {
+                continue;
+            }
+        }
+
+        if (auto pushed = keptFolders.TryPushBack(&folder); !pushed) {
+            return pushed;
+        }
+    }
+
+    // 폴더 표를 먼저 준비한다(게시 준비가 마지막이어야 실패한 준비가 확정 가능으로 남지 않는다).
+    if (auto planned = PlanFolders(keptFolders.View(), plan.foundFolders_.View(), plan); !planned) {
+        return planned;
+    }
+
     return PlanPublish(entryPlaces.View(), diagnosticPlaces.View(), plan);
 }
 
@@ -1710,7 +1815,231 @@ Result<void> AssetIndex::MarkRootLost(AssetMount mount) noexcept {
         return planned;
     }
 
+    // 그 마운트 폴더도 비운다.
+    Array<const AssetIndexFolder*> kept(*allocator_);
+    for (const AssetIndexFolder& folder : folders_) {
+        if (folder.mount != mount) {
+            if (auto pushed = kept.TryPushBack(&folder); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    if (auto planned = PlanFolders(kept.View(), {}, plan); !planned) {
+        return planned;
+    }
+
     CommitPublish(plan);
+    return Result<void>::Success();
+}
+
+Result<void> AssetIndex::RecordFolder(AssetMount mount, StringView relative,
+                                      Array<AssetIndexFolder>& folders) const noexcept {
+    auto path = layout_->TryMakeFolderPath(mount, relative);
+    if (!path) {
+        // 이름 규칙을 어긴 디렉터리는 폴더가 아니다(그 안 패키지가 InvalidPath로 진단된다).
+        return path.Error() == ErrorCode::OutOfMemory ? Result<void>::Failure(path.Error())
+                                                      : Result<void>::Success();
+    }
+
+    AssetIndexFolder folder(*allocator_);
+    folder.mount = mount;
+    if (auto assigned = folder.path.TryAssign(path.Value().Text()); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = folder.key.TryAssign(path.Value().Key()); !assigned) {
+        return assigned;
+    }
+
+    if (auto assigned = folder.relative.TryAssign(relative); !assigned) {
+        return assigned;
+    }
+
+    return folders.TryPushBack(Move(folder));
+}
+
+Result<void> AssetIndex::RecordAncestorFolders(AssetMount mount, StringView fileName,
+                                               Array<AssetIndexFolder>& folders) const noexcept {
+    for (usize at = 0; at < fileName.ByteCount(); ++at) {
+        if (fileName.Data()[at] != '/') {
+            continue;
+        }
+
+        if (auto recorded = RecordFolder(mount, fileName.SliceBytes(0, at), folders); !recorded) {
+            return recorded;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetIndex::PlanFolders(Span<const AssetIndexFolder* const> kept,
+                                     Span<const AssetIndexFolder> found,
+                                     AssetIndexRefresh& plan) const noexcept {
+    Array<AssetIndexFolder>& out = plan.folders_;
+    out.Clear();
+    if (auto reserved = out.TryReserve(kept.Size() + found.Size()); !reserved) {
+        return reserved;
+    }
+
+    const auto copy = [&](const AssetIndexFolder& folder) noexcept -> Result<void> {
+        AssetIndexFolder made(*allocator_);
+        made.mount = folder.mount;
+        if (auto assigned = made.path.TryAssign(folder.path.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = made.key.TryAssign(folder.key.View()); !assigned) {
+            return assigned;
+        }
+
+        if (auto assigned = made.relative.TryAssign(folder.relative.View()); !assigned) {
+            return assigned;
+        }
+
+        return out.TryPushBack(Move(made));
+    };
+    for (const AssetIndexFolder* folder : kept) {
+        if (auto copied = copy(*folder); !copied) {
+            return copied;
+        }
+    }
+
+    for (const AssetIndexFolder& folder : found) {
+        if (auto copied = copy(folder); !copied) {
+            return copied;
+        }
+    }
+
+    // 마운트 → 비교 키 순이다. 같은 키는 남긴 것(앞)이 이긴다 — 정렬 전 자리를 둘째 키로 쓴다.
+    Array<usize> order(*allocator_);
+    if (auto made = MakeOrder(order, out.Size()); !made) {
+        return made;
+    }
+
+    algo::Sort(order.View(), [&](usize left, usize right) noexcept {
+        if (out[left].mount != out[right].mount) {
+            return static_cast<uint8>(out[left].mount) < static_cast<uint8>(out[right].mount);
+        }
+
+        const int compared = StringView::CompareBytes(out[left].key.View(), out[right].key.View());
+        return compared != 0 ? compared < 0 : left < right;
+    });
+    Array<AssetIndexFolder> sorted(*allocator_);
+    if (auto reserved = sorted.TryReserve(out.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const usize at : order) {
+        if (!sorted.IsEmpty() && sorted[sorted.Size() - 1].mount == out[at].mount &&
+            sorted[sorted.Size() - 1].key.View() == out[at].key.View()) {
+            continue;
+        }
+
+        (void)sorted.TryPushBack(Move(out[at]));
+    }
+
+    out = Move(sorted);
+    plan.hasFolders_ = true;
+    return Result<void>::Success();
+}
+
+Result<void> AssetIndex::Folders(AssetMount mount,
+                                 Array<const AssetIndexFolder*>& out) const noexcept {
+    for (const AssetIndexFolder& folder : folders_) {
+        if (folder.mount == mount) {
+            if (auto pushed = out.TryPushBack(&folder); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetIndex::AddFolder(platform::FileSystem& files, StringView path) noexcept {
+    auto parsed = ParseLogicalPath(*allocator_, path);
+    if (!parsed) {
+        return Result<void>::Failure(parsed.Error());
+    }
+
+    const LogicalPath& folderPath = parsed.Value();
+    const AssetMount mount = folderPath.GetMount();
+    if (!layout_->HasMount(mount)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (const AssetIndexFolder& folder : folders_) {
+        if (folder.mount == mount && folder.key.View() == folderPath.Key()) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    // 조상부터 자기까지 Content 상대 이름("A", "A/B", ...)이다. 없는 디렉터리는 만들고, 기록이 없는
+    // 것은 새 기록이다. 자기 이름이 디스크에 이미 있으면 AlreadyExists다(파일이어도).
+    const StringView relative = folderPath.Relative();
+    const StringView content = layout_->ContentDirectory(mount);
+    Array<AssetIndexFolder> added(*allocator_);
+    for (usize end = 0; end <= relative.ByteCount(); ++end) {
+        if (end != relative.ByteCount() && relative.Data()[end] != '/') {
+            continue;
+        }
+
+        const StringView prefix = relative.SliceBytes(0, end);
+        StringBuilder<IndexPathBytes> full(*allocator_);
+        const StringView pieces[] = {content, "/", prefix};
+        if (auto built = AppendAll(full, pieces); !built) {
+            return built;
+        }
+
+        const bool self = end == relative.ByteCount();
+        const platform::FileStatus made =
+            files.MakeDirectory(full.View().Data(), full.View().ByteCount());
+        if (!made) {
+            if (made.code != platform::FileCode::AlreadyExists) {
+                return Result<void>::Failure(FileErrorCode(made));
+            }
+
+            if (self) {
+                return Result<void>::Failure(ErrorCode::AlreadyExists);
+            }
+
+            // 있는 조상은 디렉터리여야 한다(파일이면 그 아래를 만들 수 없다).
+            bool directory = false;
+            if (const platform::FileStatus exists =
+                    files.DirectoryExists(full.View().Data(), full.View().ByteCount(), directory);
+                !exists) {
+                return Result<void>::Failure(FileErrorCode(exists));
+            }
+
+            if (!directory) {
+                return Result<void>::Failure(ErrorCode::AlreadyExists);
+            }
+        }
+
+        if (auto recorded = RecordFolder(mount, prefix, added); !recorded) {
+            return recorded;
+        }
+    }
+
+    // 새 표를 준비해(할당은 여기서) 바꾼다. 이미 기록된 조상은 PlanFolders가 하나로 줄인다.
+    Array<const AssetIndexFolder*> kept(*allocator_);
+    if (auto reserved = kept.TryReserve(folders_.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (const AssetIndexFolder& folder : folders_) {
+        (void)kept.TryPushBack(&folder);
+    }
+
+    AssetIndexRefresh plan(*allocator_);
+    if (auto planned = PlanFolders(kept.View(), added.View(), plan); !planned) {
+        return planned;
+    }
+
+    folders_ = Move(plan.folders_);
+    ++revision_;
     return Result<void>::Success();
 }
 

@@ -73,7 +73,8 @@ Span<const uint8> Half(const Array<uint8>& bytes) noexcept {
 // index가 지금 파일 상태의 새 검색과 같은지다.
 bool MatchesRebuild(AssetEnv& env, WatchScene& scene, const AssetIndex& index) noexcept {
     AssetIndex fresh(env.allocator, scene.layout);
-    return fresh.Rebuild(scene.files, ReadOptions()) && SameIndex(fresh, index);
+    return fresh.Rebuild(scene.files, ReadOptions()) && SameIndex(fresh, index) &&
+           SameFolders(fresh, index);
 }
 
 const AssetIndexEntry* EntryOf(const AssetIndex& index, StringView fileName) noexcept {

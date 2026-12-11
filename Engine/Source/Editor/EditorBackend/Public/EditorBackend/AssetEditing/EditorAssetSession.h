@@ -213,6 +213,17 @@ public:
     //   if (session.CreateLevel("/Game/Maps/NewLevel", report)) { open(report.id); }
     Result<void> CreateLevel(StringView path, AssetOperationReport& report) noexcept;
 
+    // AddFolder: 논리 경로 폴더 path("/Game/Props/NewFolder")를 디스크에 만들고(없는 부모 포함)
+    // 색인 폴더 목록에 기록한다(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.12절 3 — UE AddPath,
+    // AssetIndex::AddFolder). 쓰기 구간 안에서 하고(쌓인 감시 변경을 먼저 반영한다) Revision이
+    // 오른다. 되돌리기 기록에는 넣지 않는다(UE 폴더 만들기도 undo가 없다). 오류: 열리지 않음
+    // InvalidArgument, BeginWrite의 오류, AssetIndex::AddFolder의 오류(규칙 위반 InvalidArgument·
+    // 이미 있음 AlreadyExists·디스크 오류).
+    //
+    // 사용 예:
+    //   if (auto added = session.AddFolder("/Game/Props/NewFolder"); !added) { /* 알림 */ }
+    Result<void> AddFolder(StringView path) noexcept;
+
     // 임포트를 할 수 있는지다(열렸고, `/Game`이 있고(엔진 전용 아님), 임포터 표가 있다 — 23장
     // STD51·STD52).
     bool CanImport() const noexcept {
