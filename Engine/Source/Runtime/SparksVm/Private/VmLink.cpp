@@ -372,8 +372,38 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         const BytecodeRef& entry = module.refs[ref];
         if (entry.kind == BytecodeRefKind::LanguageFunction) {
             const StringView name = module.String(entry.name);
+            // host 언어 함수(ScriptRuntime 22절 a-D3): host가 있으면 묶는다(거부는 링크 실패).
+            // host가 없으면 묶지 않는다(VM 단독 실행 — 부르면 ContractViolation, V5).
             if (detail::VmLibrary::Deferred(name)) {
-                continue; // 대기·host 언어 함수(LC6 — 부르면 ContractViolation, V5)
+                if (host == nullptr) {
+                    continue;
+                }
+
+                detail::VmSignature signature;
+                if (entry.arguments == NoBytecodeIndex ||
+                    !detail::VmParseSignature(module.String(entry.arguments), signature)) {
+                    return Reject(reason, module, ref, "invalid language function descriptor");
+                }
+
+                VmBindRequest request;
+                request.kind = entry.kind;
+                request.ref = ref;
+                request.name = name;
+                request.descriptor = module.String(entry.arguments);
+                why.Clear();
+                auto bound = host->Bind(request, why);
+                if (!bound) {
+                    if (bound.Error() == ErrorCode::OutOfMemory) {
+                        return Result<void>::Failure(ErrorCode::OutOfMemory);
+                    }
+
+                    return Reject(reason, module, ref,
+                                  why.IsEmpty() ? StringView("rejected by the host") : why.View());
+                }
+
+                out.hosts_[ref] = bound.Value();
+                out.languageIndex_[ref] = VmLinkedModule::HostLanguageIndex;
+                continue;
             }
 
             detail::VmLanguageBinding binding;
@@ -627,17 +657,26 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
 
             // CALLL의 창(이 frame의 할당 수부터 frame 끝)이 서술자의 피연산자·결과를 담아야 한다
             // (리뷰 A2 — 창 밖 레지스터를 읽거나 쓰지 않는다).
+            // host가 묶은 언어 함수는 서술자를 다시 읽어 본다(ScriptRuntime 22절 a-D3).
             if (op == Opcode::CallL) {
                 const uint32 index = out.languageIndex_[DecodeBx(word)];
-                if (index != NoBytecodeIndex) {
+                const BytecodeRef& called = module.refs[DecodeBx(word)];
+                const bool mutates = detail::VmLanguageMutates(module.String(called.name));
+                bool fits = true;
+                if (index == VmLinkedModule::HostLanguageIndex) {
+                    detail::VmSignature signature;
+                    fits = called.arguments != NoBytecodeIndex &&
+                           detail::VmParseSignature(module.String(called.arguments), signature) &&
+                           FitsWindow(signature, function, mutates);
+                } else if (index != NoBytecodeIndex) {
                     const auto& binding = *reinterpret_cast<const detail::VmLanguageBinding*>(
                         out.languages_.Data() + usize(index) * detail::VmLanguageWords);
-                    const bool mutates =
-                        detail::VmLanguageMutates(module.String(module.refs[DecodeBx(word)].name));
-                    if (!FitsWindow(binding.signature, function, mutates)) {
-                        return RejectWord(reason, module, function, address,
-                                          "the language call does not fit the call window");
-                    }
+                    fits = FitsWindow(binding.signature, function, mutates);
+                }
+
+                if (!fits) {
+                    return RejectWord(reason, module, function, address,
+                                      "the language call does not fit the call window");
                 }
             }
 

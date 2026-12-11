@@ -313,6 +313,35 @@ Result<VmBuffer*> VmExecution::NewString(StringView text) noexcept {
     return Result<VmBuffer*>::Success(allocation.buffer);
 }
 
+Result<VmBuffer*> VmExecution::NewTagSet(Span<const uint64> tags) noexcept {
+    // 정규형(ScriptRuntime 22절 a-D2): 비지 않고, 0이 없고, 오름차순·중복 없음.
+    if (tags.IsEmpty() || tags[0] == 0) {
+        return Result<VmBuffer*>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 1; index < tags.Size(); ++index) {
+        if (tags[index] <= tags[index - 1]) {
+            return Result<VmBuffer*>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    const Allocation allocation = Allocate(VmBufferKind::TagSet, tags.Size(), sizeof(uint64), 0);
+    if (allocation.error != ErrorCode::None) {
+        return Result<VmBuffer*>::Failure(allocation.error);
+    }
+
+    if (allocation.fault != VmFaultKind::None) {
+        return Result<VmBuffer*>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    // 원소는 Scalar 1 slot(컨테이너와 같은 머리 — 값 같음·크기 계산이 같은 길을 쓴다).
+    VmBuffer* buffer = allocation.buffer;
+    buffer->valueBank = static_cast<uint8>(BytecodeBank::Scalar);
+    buffer->valueSlots = 1;
+    platform::MemoryCopy(buffer->Bytes(), tags.Data(), tags.Size() * sizeof(uint64));
+    return Result<VmBuffer*>::Success(buffer);
+}
+
 Result<VmBuffer*> VmExecution::NewResult(uint64 code, uint8 valueBank,
                                          Span<const uint64> values) noexcept {
     constexpr usize MaxResultSlots = 31; // EXTRA의 5비트 slot 칸(TRY.B — OK와 같다)

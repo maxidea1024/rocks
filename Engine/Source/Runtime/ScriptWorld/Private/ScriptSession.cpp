@@ -115,6 +115,13 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
     }
 
     runtime_ = Move(created.Value());
+    // 태그 사전(18-EI5a 22절 a-D6)도 링크가 본다 — 모듈 등록 전이라 실패하지 않는다.
+    if (auto tagged = runtime_->SetTagDictionary(world.Tags()); !tagged) {
+        runtime_.Reset();
+        reason.Append("the tag dictionary of the World could not be set");
+        return tagged;
+    }
+
     // Actor 물리 이벤트는 링크가 보므로 모듈 등록보다 먼저 정의한다(15-EI3f 19.14절 f3e-D5).
     if (auto defined = DefineActorEvents(); !defined) {
         runtime_.Reset();
@@ -170,6 +177,12 @@ void ScriptSession::SetWorldCallbacks(World* world) noexcept {
 }
 
 Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noexcept {
+    // 링크된 Tag 값은 처음 사전의 번호다(18-EI5a 22절 a-D6 — 다른 사전의 World로는 가지 않는다).
+    if (auto tagged = runtime_->SetTagDictionary(world.Tags()); !tagged) {
+        reason.Append("the World uses another tag dictionary than the kept script runtime");
+        return tagged;
+    }
+
     if (auto bound = runtime_->BindRegistry(world.Objects(), world.Access()); !bound) {
         reason.Append("the kept script runtime could not bind the registry of World ");
         reason.Append(world.Name());
