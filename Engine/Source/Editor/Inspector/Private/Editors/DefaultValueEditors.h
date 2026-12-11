@@ -1,6 +1,6 @@
 #pragma once
 
-#include <Inspector/InspectorUserSettings.h>
+#include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorValueEditors.h>
 
 namespace rocks::editor {
@@ -28,10 +28,10 @@ Result<InspectorValueCell> MakeVectorValue(const InspectorValueArgs& args) noexc
 // 비율 행 배율 칸(원본이 부른다 — 구획 행 keepsRatio, 29장 ST6d2c2): x·y·z 숫자 멤버 struct의
 // TransformRowValue 배율 행(격자 폭, 잠금 버튼은 ScaleLock()으로 내주고 이름 칸에 둔다 — 원본
 // MakeNameExtension). 성분 쓰기는 벡터 칸과 같이 멤버로 가고 잠금은 원본이 대상마다 맞춘다. 잠금
-// 버튼은 settings를 바꾸고 다시 보이기가 settings를 따른다(null이면 잠금은 칸 안에서만 바뀐다).
-// 오류: x·y·z 멤버가 없으면 NotFound, 숫자가 아니면 TypeMismatch, 칸 만들기 오류.
+// 버튼은 preferences를 바꾸고 다시 보이기가 preferences를 따른다(null이면 잠금은 칸 안에서만
+// 바뀐다). 오류: x·y·z 멤버가 없으면 NotFound, 숫자가 아니면 TypeMismatch, 칸 만들기 오류.
 Result<InspectorValueCell> MakeScaleValue(const InspectorValueArgs& args,
-                                          InspectorUserSettings* settings) noexcept;
+                                          InspectorPreferences* preferences) noexcept;
 
 // Rotator·Rotatord: Roll·Pitch·Yaw 칸(벡터와 같은 규칙).
 Result<InspectorValueCell> MakeRotatorValue(const InspectorValueArgs& args) noexcept;

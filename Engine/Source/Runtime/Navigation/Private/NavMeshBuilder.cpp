@@ -2148,8 +2148,9 @@ Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSiz
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    if (tilePoolSize < state->tileCount || tilePoolSize == 0 ||
-        tilePoolSize > navigation::NavMaxTiles) {
+    // 키우기만 한다(6.4절 개정 57 — 옛 자리를 그대로 옮기므로 줄이면 새 navmesh 밖이다).
+    if (tilePoolSize < state->tilePoolSize || tilePoolSize < state->tileCount ||
+        tilePoolSize == 0 || tilePoolSize > navigation::NavMaxTiles) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -2162,10 +2163,19 @@ Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSiz
         return initialized;
     }
 
+    // 자리와 salt를 그대로 둔다(6.4절 NV6b — 관찰한 경로의 ref가 자리 키우기 뒤에도 같은 뜻).
+    // tile 있는 자리는 옛 ref(lastRef)로 붙이고, 빈 자리는 salt만 옮긴다(새 navmesh의 빈 자리
+    // salt는 1이라 그 자리에 붙는 새 tile이 죽은 ref를 되살릴 수 있다 — addTile은 빈 자리 salt를
+    // 그대로 쓴다).
     const dtNavMesh& old = *state->mesh;
     for (int slot = 0; slot < old.getMaxTiles(); ++slot) {
         const dtMeshTile* tile = old.getTile(slot);
         if (tile == nullptr || tile->header == nullptr) {
+            if (tile != nullptr) {
+                const_cast<dtMeshTile*>(static_cast<const dtNavMesh*>(fresh.mesh)->getTile(slot))
+                    ->salt = tile->salt;
+            }
+
             continue;
         }
 
@@ -2175,8 +2185,8 @@ Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSiz
         }
 
         memcpy(bytes, tile->data, static_cast<usize>(tile->dataSize));
-        if (dtStatusFailed(
-                fresh.mesh->addTile(bytes, tile->dataSize, DT_TILE_FREE_DATA, 0, nullptr))) {
+        if (dtStatusFailed(fresh.mesh->addTile(bytes, tile->dataSize, DT_TILE_FREE_DATA,
+                                               old.getTileRef(tile), nullptr))) {
             dtFree(bytes);
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }

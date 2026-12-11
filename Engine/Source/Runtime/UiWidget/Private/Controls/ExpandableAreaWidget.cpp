@@ -8,6 +8,7 @@ namespace rocks::ui {
 
 ExpandableAreaWidget::ExpandableAreaWidget(Allocator& allocator) noexcept
     : PanelWidget(allocator), changed_(allocator) {
+    InitDefaultClipping(WidgetClipping::ClipToBounds);
 }
 
 usize ExpandableAreaWidget::MaxChildren() const noexcept {

@@ -18,6 +18,7 @@ TypeId ShadowBoxWidget::SlotType() const noexcept {
 }
 
 ShadowBoxWidget::ShadowBoxWidget(Allocator& allocator) noexcept : ContentWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> ShadowBoxWidget::CreatePanel(Allocator& allocator) noexcept {
@@ -81,19 +82,19 @@ Result<void> ShadowBoxWidget::SetShape(ShadowShape shape) noexcept {
         }
     }
 
-    shape_ = static_cast<uint8>(shape);
+    shape_ = ToWidgetShadowShape(shape);
     return Result<void>::Success();
 }
 
 ShadowShape ShadowBoxWidget::GetShape() const noexcept {
-    return shape_ <= LastShadowShape ? static_cast<ShadowShape>(shape_) : ShadowShape::Box;
+    return ToElement(shape_);
 }
 
 void ShadowBoxWidget::ApplyProperties(Element& element) noexcept {
     auto& native = StaticElementCast<ShadowBox>(element);
-    // 손으로 고친 애셋 값은 요소 상태와 상관없이 같은 규칙으로 읽는다(45.6절 12항): 모르는 모양은
-    // Box, Content의 spread는 0(drop-shadow에는 spread가 없다). 둘 다 Warning으로 알린다.
-    const bool unknownShape = shape_ > LastShadowShape;
+    // 손으로 고친 애셋 값은 요소 상태와 상관없이 같은 규칙으로 읽는다(45.6절 12항): Content의
+    // spread는 0이다(drop-shadow에는 spread가 없다). Warning으로 알린다. 모르는 모양 값은
+    // 리플렉션이 쓰기·읽기에서 막는다(선언된 enumerator만 받는다 — 46.2절).
     const ShadowShape shape = GetShape();
     BoxShadow shadow = GetShadow();
     const bool contentSpread = shape == ShadowShape::Content && shadow.spread != 0;
@@ -113,7 +114,7 @@ void ShadowBoxWidget::ApplyProperties(Element& element) noexcept {
         shadowed = native.SetShadow(shadow);
     }
 
-    if (!unknownShape && !contentSpread && radius && shaped && shadowed) {
+    if (!contentSpread && radius && shaped && shadowed) {
         // 값이 바로잡히면 다음 잘못된 값을 다시 알린다.
         invalidWarned_ = false;
         return;
@@ -125,12 +126,11 @@ void ShadowBoxWidget::ApplyProperties(Element& element) noexcept {
 
     invalidWarned_ = true;
     Log::Warning(LogShadowWidget,
-                 "Shadow box widget has invalid values: shape {Shape} is read as {AppliedShape}, "
-                 "spread {Spread} is read as {AppliedSpread}; values that still fail keep the "
-                 "element's previous value (corner radius {Radius}, shape {ShapeError}, shadow "
-                 "{ShadowError})",
-                 shape_, shape == ShadowShape::Content ? StringView("Content") : StringView("Box"),
+                 "Shadow box widget has invalid values: spread {Spread} is read as {AppliedSpread} "
+                 "for the {Shape} shape; values that still fail keep the element's previous value "
+                 "(corner radius {Radius}, shape {ShapeError}, shadow {ShadowError})",
                  shadowSpread_, shadow.spread,
+                 shape == ShadowShape::Content ? StringView("Content") : StringView("Box"),
                  ErrorCodeName(radius ? ErrorCode::None : radius.Error()),
                  ErrorCodeName(shaped ? ErrorCode::None : shaped.Error()),
                  ErrorCodeName(shadowed ? ErrorCode::None : shadowed.Error()));

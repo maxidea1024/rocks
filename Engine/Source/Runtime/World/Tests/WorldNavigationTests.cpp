@@ -57,6 +57,19 @@ public:
         return Result<NavLocation>::Failure(ErrorCode::NotReady);
     }
 
+    NavPathWatchId WatchPath(const NavPath&, NavPathWatchDelegate,
+                             const NavPathQuery*) noexcept override {
+        return InvalidNavPathWatchId;
+    }
+
+    bool UnwatchPath(NavPathWatchId) noexcept override {
+        return false;
+    }
+
+    bool SetWatchedPathStart(NavPathWatchId, const Vec3d&) noexcept override {
+        return false;
+    }
+
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override {
         ++counts[static_cast<uint32>(change)];

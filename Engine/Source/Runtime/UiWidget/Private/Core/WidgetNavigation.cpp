@@ -59,8 +59,7 @@ WidgetNavigationRule* Widget::NavigationEntry(FocusDirection direction) noexcept
 
 NavigationBoundary Widget::GetNavigationRule(FocusDirection direction) const noexcept {
     const auto* entry = const_cast<Widget*>(this)->NavigationEntry(direction);
-    return entry ? NavigationBoundary{static_cast<NavigationRule>(entry->rule), entry->target}
-                 : NavigationBoundary{};
+    return entry ? NavigationBoundary{ToElement(entry->rule), entry->target} : NavigationBoundary{};
 }
 
 Result<void> Widget::SetNavigationRule(FocusDirection direction, NavigationRule rule,
@@ -78,7 +77,7 @@ Result<void> Widget::SetNavigationRule(FocusDirection direction, NavigationRule 
         }
     }
 
-    entry->rule = static_cast<uint8>(rule);
+    entry->rule = ToWidgetNavigationRuleKind(rule);
     entry->target = target;
     return Result<void>::Success();
 }
@@ -148,9 +147,8 @@ Result<void> Widget::ApplySemantics(ObjectRegistry& objects, Element& element) n
     }
 
     auto accessible = ApplyAccessibility(
-        element, accessibleText_, accessibleSummaryText_,
-        static_cast<AccessibleBehavior>(accessibleBehavior_),
-        static_cast<AccessibleBehavior>(accessibleSummaryBehavior_), childrenAccessible_);
+        element, accessibleText_, accessibleSummaryText_, ToElement(accessibleBehavior_),
+        ToElement(accessibleSummaryBehavior_), childrenAccessible_);
     if (!accessible) {
         return accessible;
     }

@@ -3,11 +3,12 @@
 namespace rocks::ui {
 
 Result<void> ValidateWidgetAnimationTrack(const WidgetAnimationTrack& track) noexcept {
-    if (track.channel >= WidgetAnimationChannelCount || track.curve.KeyCount() == 0) {
+    if (static_cast<uint8>(track.channel) >= WidgetAnimationChannelCount ||
+        track.curve.KeyCount() == 0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const bool material = IsMaterialChannel(static_cast<WidgetAnimationChannel>(track.channel));
+    const bool material = IsMaterialChannel(track.channel);
     if (material == track.parameter.IsNone()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

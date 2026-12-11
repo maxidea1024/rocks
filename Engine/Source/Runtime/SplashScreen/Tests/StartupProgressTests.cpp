@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Move.h>
 #include <Core/Text/String.h>
+#include <Localization/CodeTextId.h>
 #include <Localization/TextContext.h>
 #include <Platform/Memory.h>
 #include <Progress/ProgressHub.h>
@@ -258,12 +259,17 @@ TEST(StartupProgress_StepTimesAndMisuse) {
 }
 
 // 시험 5: 번역 문맥을 주면 문구를 그 언어로 풀고(원천이 사본을 쥔다), hub가 닫히면 끝남이다.
+// 기본 문구·단계 문구(Loc — Docs/Design/Localization 9.2d절 LZ2d1)도 그 언어다.
 TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
     Fixture fixture;
     REQUIRE(fixture.ready);
     constexpr TextId MessageId{0x1234, 0x5678};
     constexpr uint64 MessageRevision = 1;
-    const CatalogEntry entries[] = {{MessageId, MessageRevision, "ìì§"}};
+    const CatalogEntry entries[] = {{MessageId, MessageRevision, "ìì§"},
+                                    {CodeKeyTextId("SplashScreen.Loading"),
+                                     CodeTextSourceRevision("Loading\xE2\x80\xA6"), "불러오는 중"},
+                                    {CodeKeyTextId("SplashScreen.Step.HostServices"),
+                                     CodeTextSourceRevision("Starting services"), "서비스 시작"}};
     auto catalog = CatalogSnapshot::Create("ko", 1, Span<const CatalogEntry>(entries));
     REQUIRE(catalog);
     auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
@@ -280,7 +286,9 @@ TEST(StartupProgress_SourceUsesCatalogAndEndsWithTheHub) {
           ErrorCode::InvalidArgument);
     const SplashStatusSource source = made.Value();
     Poller poller{source, {}};
+    CHECK(poller.Next().Message() == StringView("불러오는 중"));
     startup.Value().Enter(StartupStep::HostServices);
+    CHECK(poller.Next().Message() == StringView("서비스 시작"));
     auto localized = Text::Localized(MessageId, MessageRevision, "Engine");
     REQUIRE(localized);
     {

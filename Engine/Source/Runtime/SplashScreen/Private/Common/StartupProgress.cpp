@@ -2,6 +2,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Move.h>
+#include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <Platform/Clock.h>
 #include <Platform/Memory.h>
@@ -18,19 +19,25 @@ constexpr LogCategory LogStartupProgress{"Startup"};
 
 constexpr double StartupNanosecondsPerSecond = 1'000'000'000.0;
 
-// 단계 이름과 단계 문구다(8.1절). 문구는 지역화 전 원문이다(Invariant).
+// 단계 이름과 단계 문구다(8.1절). 이름은 식별자(로그·보정 파일), 문구는 Loc이다.
 constexpr const char* StartupStepNames[StartupStepCount] = {
     "HostServices", "Engine", "Assets", "Shaders", "Content", "FirstFrame"};
-constexpr const char* StartupStepMessages[StartupStepCount] = {
-    "Starting services", "Starting the engine", "Loading assets",
-    "Loading shaders",   "Loading content",     "Showing the first frame"};
+constexpr TextLiteral StartupStepMessages[StartupStepCount] = {
+    Loc("SplashScreen.Step.HostServices", "Starting services"),
+    Loc("SplashScreen.Step.Engine", "Starting the engine"),
+    Loc("SplashScreen.Step.Assets", "Loading assets"),
+    Loc("SplashScreen.Step.Shaders", "Loading shaders"),
+    Loc("SplashScreen.Step.Content", "Loading content"),
+    Loc("SplashScreen.Step.FirstFrame", "Showing the first frame")};
 
 // 시작 작업 제목 형식이다(Text::Format — {App}은 앱 이름).
-constexpr StringView StartupTitlePattern = "Starting {App}";
+constexpr TextLiteral StartupTitlePattern =
+    Loc("SplashScreen.StartupTaskTitle", "Starting {App}",
+        {.note = "Title of the startup progress task. App is the application name."});
 constexpr StringView StartupTitleArgument = "App";
 
-// 첫 구간 문구가 나오기 전의 기본 문구다(7.2절).
-constexpr StringView StartupDefaultMessage = "Loading\xE2\x80\xA6";
+// 첫 구간 문구가 나오기 전의 기본 문구다(7.2절). 원천을 만들 때 그 문맥으로 한 번 푼다.
+constexpr TextLiteral StartupDefaultMessage = Loc("SplashScreen.Loading", "Loading\xE2\x80\xA6");
 
 uint64 StartupDefaultClock(void* context) noexcept {
     (void)context;
@@ -40,7 +47,7 @@ uint64 StartupDefaultClock(void* context) noexcept {
 // 스플래시 상태 원천의 문맥이다(7.1절). 시작 작업 id·자기 스냅샷·cursor·문맥 사본만 갖는다.
 struct StartupSourceContext {
     explicit StartupSourceContext(Allocator& memory) noexcept
-        : allocator(memory), snapshot(memory), resolved(memory) {
+        : allocator(memory), snapshot(memory), resolved(memory), defaultMessage(memory) {
     }
 
     Allocator& allocator;
@@ -49,6 +56,8 @@ struct StartupSourceContext {
     uint64 cursor = 0;
     TextContextSnapshot context;
     String resolved;
+    // 문맥으로 푼 기본 문구다(MakeSplashSource).
+    String defaultMessage;
     // 마지막으로 보고한 값이다.
     double fraction = 0.0;
     bool finished = false;
@@ -73,7 +82,7 @@ bool StartupPoll(void* context, SplashStatus& out) noexcept {
     auto& source = *static_cast<StartupSourceContext*>(context);
     double fraction = source.fraction;
     bool finished = source.finished;
-    StringView message = StartupDefaultMessage;
+    StringView message = source.defaultMessage.View();
     const ProgressTaskView* view = nullptr;
     if (!finished) {
         // 사건은 쓰지 않으므로 매번 "지금부터"로 당긴다(사건 사본을 만들지 않는다).
@@ -331,15 +340,11 @@ Result<StartupProgress> StartupProgress::Begin(Allocator& allocator,
             continue;
         }
 
-        Text message = Text::FromValue(StringView(StartupStepMessages[index]));
-
-        state.stepMessages[index] = Move(message);
+        state.stepMessages[index] = StartupStepMessages[index];
     }
 
-    Text pattern = Text::FromValue(StartupTitlePattern);
-
     const TextArgument arguments[] = {{StartupTitleArgument, *desc.appTitle}};
-    Text title = Text::Format(pattern, Span<const TextArgument>(arguments));
+    Text title = StartupTitlePattern.Format(Span<const TextArgument>(arguments));
 
     ProgressTaskDesc task;
     task.title = &title;
@@ -411,6 +416,13 @@ StartupProgress::MakeSplashSource(Allocator& allocator,
     auto* context = InitializeAt<StartupSourceContext>(memory.Value(), allocator);
     context->task = TaskId();
     context->context = textContext;
+    auto resolved = ResolveText(StartupDefaultMessage, textContext);
+    if (!resolved) {
+        StartupReleaseSource(context);
+        return Result<SplashStatusSource>::Failure(resolved.Error());
+    }
+
+    context->defaultMessage = Move(resolved.Value().value);
 
     SplashStatusSource source;
     source.poll = StartupPoll;

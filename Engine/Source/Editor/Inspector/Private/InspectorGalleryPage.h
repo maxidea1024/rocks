@@ -1,9 +1,10 @@
 #pragma once
 
 #include "InspectorGalleryScene.h"
+#include "InspectorPreferencesUse.h"
 
 #include <Core/Memory/SharedPtr.h>
-#include <Inspector/InspectorUserSettings.h>
+#include <Inspector/InspectorPreferences.h>
 #include <UiCore/Element.h>
 #include <UiFramework/Application/Platform.h>
 
@@ -34,11 +35,11 @@ class InspectorGalleryPage final : public ui::Element {
     ROCKS_UI_ELEMENT(InspectorGalleryPage, ui::Element)
 
 public:
-    // editors·layouts·settings는 이 쪽보다 오래 산다(Inspector 모듈).
+    // editors·layouts·preferences는 이 쪽보다 오래 산다(Inspector 모듈).
     InspectorGalleryPage(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
                          ui::Platform platform, const InspectorValueEditors& editors,
                          const InspectorClassLayouts& layouts,
-                         InspectorUserSettings& settings) noexcept;
+                         InspectorPreferences& preferences) noexcept;
     // 보기들의 문서 구독을 장면보다 먼저 푼다.
     ~InspectorGalleryPage() noexcept override;
 
@@ -48,6 +49,12 @@ public:
     // 장면을 세우고 부품을 만들어 한 객체를 보인다. 한 번만 부른다(AlreadyExists). 오류: 장면·부품
     // 오류, 할당 실패.
     Result<void> Initialize() noexcept;
+
+    // 사용자 설정을 셸 설정 문맥에 붙인다(31장 세부 12 — 이 내용이 부서질 때 놓는다). settings가
+    // null이면 설정의 자기 값을 쓴다. Initialize 앞에 부른다.
+    void AttachSettings(config::ConfigContext* settings) noexcept {
+        preferencesUse_.Attach(preferences_, settings);
+    }
 
     // 보기 대상을 앞에서 count개(1·2) 컴포넌트로 바꾼다(고르기도 맞춘다). 범위 밖은
     // InvalidArgument, 초기화 전은 NotReady다.
@@ -86,7 +93,8 @@ private:
     ui::Platform platform_;
     const InspectorValueEditors& editors_;
     const InspectorClassLayouts& layouts_;
-    InspectorUserSettings& settings_;
+    InspectorPreferences& preferences_;
+    InspectorPreferencesUse preferencesUse_;
     InspectorGalleryScene scene_;
     SharedPtr<ui::VerticalStack> root_;
     SharedPtr<ui::TextComboBox> choice_;

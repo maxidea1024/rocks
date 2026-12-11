@@ -1,5 +1,7 @@
 #pragma once
 #include <UiWidget/Core/WidgetSlot.h>
+#include <UiWidget/Core/WidgetHorizontalAlignment.h>
+#include <UiWidget/Core/WidgetVerticalAlignment.h>
 #include <UiCore/SlotPlacement.h>
 
 namespace rocks::ui {
@@ -24,7 +26,9 @@ protected:
 private:
     friend class PanelWidget;
     ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "horizontal") uint8 horizontal_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "vertical") uint8 vertical_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "horizontal")
+    WidgetHorizontalAlignment horizontal_ = WidgetHorizontalAlignment::Fill;
+    ROCKS_PROPERTY(ReadOnly, Name = "vertical")
+    WidgetVerticalAlignment vertical_ = WidgetVerticalAlignment::Fill;
 };
 } // namespace rocks::ui

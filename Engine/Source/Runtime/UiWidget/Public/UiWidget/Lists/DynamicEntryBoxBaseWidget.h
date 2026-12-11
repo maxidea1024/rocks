@@ -5,6 +5,8 @@
 
 namespace rocks::ui {
 
+// 엔트리 배치 방식이다(UE EDynamicBoxType — Docs/Design/UiToolkit 46.2절).
+ROCKS_ENUM(ScriptType)
 enum class DynamicBoxType : uint8 {
     Vertical,
     Horizontal,
@@ -41,7 +43,7 @@ protected:
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "spacingPattern") Array<Vec2> spacingPattern_;
     ROCKS_PROPERTY(ReadOnly, Name = "radialSettings") RadialBoxSettings radialSettings_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "boxType") uint8 boxType_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "boxType") DynamicBoxType boxType_ = DynamicBoxType::Vertical;
     ROCKS_PROPERTY(ReadOnly, Name = "entrySpacing") Vec2 entrySpacing_ {};
 };
 

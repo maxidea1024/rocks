@@ -5,6 +5,7 @@ namespace rocks::ui {
 
 RichTextBlockWidget::RichTextBlockWidget(Allocator& allocator) noexcept
     : styles_(allocator), allocator_(allocator), decorators_(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<void>

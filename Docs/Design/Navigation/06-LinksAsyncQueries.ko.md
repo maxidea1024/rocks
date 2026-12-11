@@ -118,13 +118,21 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - `NavPathWatchId WatchPath(const NavPath& path, Delegate<void(NavPathWatchId, NavPathEvent, const NavPathResult*)> onEvent, const NavPathQuery* repath = nullptr)`:
     - 통로·빌드 번호·agent를 복사한다. `repath`가 있으면 질의와 filter를 복사해 다시 찾기에 쓴다.
     - 결과 인자는 `Repathed`·`RepathFailed`일 때만 null이 아니다(호출 동안만 산다).
-    - 실패(0 — Warning): 경로 agent의 navmesh가 없거나, 할당 실패다.
+    - 실패(0 — Warning): 경로 agent의 navmesh가 없거나, 통로가 비었거나(실패한 `FindPath` 결과 — 그 관찰은 빌드 번호가 바뀌기 전에는 무효화되지 않는다, 개정 57), 할당 실패다.
     - 이미 죽은 경로는 다음 Tick에 `Invalidated`다(새 관찰은 첫 확인에서 판과 관계없이 본다).
-  - `bool UnwatchPath(NavPathWatchId id)` — 끝난 id는 false다.
+  - `bool UnwatchPath(NavPathWatchId id)` — 끝난 id는 false다(사건을 부르는 중이어도 — 그 Tick에 끝난 관찰 포함, 개정 57).
   - `bool SetWatchedPathStart(NavPathWatchId id, const Vec3d& start)` — 다시 찾기 질의의 시작점을 바꾼다(경로를 따라가는 쪽이 지금 위치를 넣는다). 다시 찾기 질의가 없는 관찰이면 false다.
 - 처리: `OnTick`의 모든 경로의 끝(이른 return 포함 — 전체 다시 짓기, 데이터 모드 대체, 색인 비활성, 고정 실패, 아직 짓지 않음)에서 관찰을 본 뒤 비동기 질의를 넘긴다.
-  - 사건을 먼저 모두 모으고 그 뒤 delegate를 부른다. 부르는 동안 `UnwatchPath`·`WatchPath`·동기 질의·`FindPathAsync`·`AbortFindPathAsync`를 불러도 된다. 끝낸 관찰의 남은 사건은 부르지 않는다. 새 관찰은 다음 Tick부터 본다.
+  - 죽은 관찰은 그 Tick에 늘 `Invalidated`를 알린다(상한과 관계없다 — UE `Invalidate`와 같다, 개정 57). 다시 찾기 질의가 없으면 관찰이 끝난다.
+  - 다시 찾기 질의가 있으면 다시 찾기 대기 줄 뒤에 넣는다(FIFO — UE `RepathRequests`). 대기 중에는 다시 무효화를 알리지 않는다.
+  - 다시 찾기는 대기 줄 앞에서부터 Tick마다 상한 `NavMaxRepathsPerTick`개까지다. 그 Tick에 무효화한 관찰도 상한 안이면 같은 Tick에 다시 찾으므로 `Invalidated` 뒤 `Repathed`·`RepathFailed`가 같은 Tick이다(UE도 `Invalidated` 방송 뒤 다시 찾기 결과를 알린다, 개정 56). 상한을 넘어 남은 관찰은 다음 Tick 앞자리다(그 Tick에 Warning 한 번). 시험은 공개 시험 접점(`NavTileJobTestHooks::maxRepathsPerTick` — 0이면 상수)으로 상한을 줄인다.
+  - 다시 찾기는 관찰의 agent navmesh에서 복사한 질의(filter 사본)로 한다. 부분 경로도 성공이라 `Repathed`다(UE `IsPartial`과 같다). `Repathed`는 새 통로·빌드 번호로 관찰을 잇는다. `RepathFailed`는 관찰을 끝낸다.
+  - 할당 실패로 사건을 잃지 않는다(개정 57): 사건·대기 줄 자리를 확인 전에 미리 잡고, 못 잡으면 이번 Tick 확인을 건너뛴다(Warning — 다음 Tick에 다시). 다시 찾기 결과·통로 사본 할당이 실패하면 그 관찰은 대기 줄에 남아 다음 Tick에 다시 찾는다(Warning).
+  - 사건을 먼저 모두 모으고(다시 찾기도 끝낸 뒤) delegate를 부른다. 부르는 동안 `UnwatchPath`·`WatchPath`·`SetWatchedPathStart`·동기 질의·`FindPathAsync`·`AbortFindPathAsync`를 불러도 된다. 끝낸 관찰의 남은 사건은 부르지 않는다. 새 관찰은 다음 Tick부터 본다. 그 Tick에 이미 다시 찾은 관찰의 `Invalidated` 안에서 부른 `SetWatchedPathStart`는 다음 다시 찾기부터다.
 - 레벨 붙이기·떼기는 Tick 밖에서 navmesh를 바꾼다. 관찰 확인은 다음 Tick이다.
+- 자리 키우기(`ResizeTilePool`)는 tile 있는 자리를 옛 tile ref(`lastRef`)로 같은 자리·salt에 붙이고, 빈 자리의 salt도 옛 값으로 옮긴다(개정 56 — 새 Detour navmesh의 빈 자리 salt는 1이라, 그 자리에 새 tile이 붙으면 그 전에 죽은 ref가 되살아날 수 있다). 자리는 키우기만 한다(지금 자리 수보다 작으면 InvalidArgument — 줄이면 옛 자리가 새 navmesh 밖이다, 개정 57).
+- EndPlay·Deinitialize가 delegate 안에서 오면 관찰을 표지로만 끝내고 목록은 부르기가 끝난 뒤 지운다.
+- 통로 생존은 `NavMesh::IsValidPolyRef`(Detour `isValidPolyRef`)로 본다.
 - EndPlay·Deinitialize는 관찰을 사건 없이 지운다(Debug 로그로 수).
 
 ## 6.5 비동기 경로 찾기(NV6c)
@@ -196,11 +204,15 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 다시 찾기 질의가 있으면 같은 Tick에 `Repathed`, 새 경로는 장애물을 돌아간다. 막히면 `RepathFailed`이고 관찰이 끝난다.
   - `SetWatchedPathStart`가 다시 찾기 시작점을 바꾼다.
   - 레벨 떼기, `Rebuild`(빌드 번호)도 무효화한다.
-  - 자리 키우기 뒤: 경로 밖 tile이면 사건이 없고, 경로 위 tile을 떼고 키우면 `Invalidated`다(salt 보존).
+  - 자리 키우기(NavMesh 수준): 키운 뒤에도 남은 tile의 ref는 살고, 뗀 tile의 ref는 죽은 채다. 그 자리에 같은 tile을 다시 붙여도 옛 ref는 죽은 채다(같은 자리, salt만 다르다).
   - navmesh가 바뀌지 않는 동안 올린 죽은 경로도 다음 Tick에 `Invalidated`다.
   - 전체 다시 짓기로 이른 return하는 Tick에도 관찰을 본다.
   - delegate 안에서 `UnwatchPath`·`WatchPath`를 불러도 된다.
-  - 상한을 넘으면 Warning 뒤 다음 Tick에 나머지다(상한은 시험 hook으로 줄인다).
+  - 상한을 넘으면 모두 그 Tick에 `Invalidated`이고 다시 찾기만 Warning 뒤 다음 Tick이다. 밀린 관찰이 다음 Tick에 새로 죽은 관찰보다 먼저다(FIFO). 대기 줄이 비면 Warning이 없다(상한은 시험 hook으로 줄인다).
+  - 부분 경로를 받는 다시 찾기는 막혀도 부분 경로로 `Repathed`다.
+  - 레벨 붙이기(World 수준): 경로 밖 레벨 붙이기가 자리를 키워도 사건이 없고, 경로 위 tile을 쌓아 덮으면 다음 Tick에 `Invalidated`다.
+  - agent 둘: 한 agent navmesh만 바뀌면 그 agent 관찰만 `Invalidated`다.
+  - 통로가 빈 경로와 자리 줄이기는 거부한다.
 - **NV6c**(전달 Tick을 단언하는 시험은 scheduler 없이, 또는 gate로 끝낸 수를 정한다):
   - 요청한 Tick에는 전달이 없고 다음 Tick 처음에 요청 차례로 전달한다. 결과가 동기 `FindPath`와 같다.
   - scheduler 있음: gate로 첫 질의 뒤 멈추면 다음 Tick에 하나만 전달되고 나머지는 되돌아가 그다음 Tick에 전달된다.
@@ -221,7 +233,7 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
 34. 끝점별 snap 높이와 가장 싼 area 붙이기가 없다(upstream Detour). link는 끝점 가까운 다각형에 반경 `snapRadius`, 높이 tile `walkableClimb`로 붙는다.
 35. segment link가 없다(UE `WITH_NAVMESH_SEGMENT_LINKS`). 자동 jump link 생성(`bGenerateNavLinks`)도 없다(1.1절).
 36. 떨어짐 투영은 막는 `WorldStatic` hit면 컴포넌트 종류를 보지 않고, 맞힌 높이로 월드 점을 내린다. UE는 `UStaticMeshComponent` hit만 세고, 깊이를 link 공간 Z에서 뺀다(회전·배율 있는 주인에서 결과가 다르다).
-37. 다시 찾기는 무효화와 같은 Tick이다. UE는 다음 navigation data Tick이다. 사건 이름: `Repathed` = UE `UpdatedDueToNavigationChanged`, `RepathFailed` = `RePathFailed`. 목표 이동 관찰(`GoalMoved`)은 CR39·CR31이다.
+37. 다시 찾기는 상한 안이면 무효화와 같은 Tick이다. UE는 다음 navigation data Tick이다. 다시 찾기를 미루는 agent 접점(UE `INavAgentInterface::ShouldPostponePathUpdates`)은 아직 없다(따라가는 쪽 — CR39·CR31). 사건 이름: `Repathed` = UE `UpdatedDueToNavigationChanged`, `RepathFailed` = `RePathFailed`. 목표 이동 관찰(`GoalMoved`)은 CR39·CR31이다.
 38. 조용히 빠지는 link를 알린다(ND26). 모르는 area는 기본 area로 짓는다. UE는 모두 조용하고, 모르는 area link는 area·flags 0이라 쓸 수 없다.
 39. `RightToLeft`는 이름 뜻대로 `right` → `left`다. UE 5.8은 처리기 교환 뒤 `REVERSED` 표지도 넣고, UE Detour가 그 표지로 통과 방향을 다시 바꾼다(겹친 결과를 따르지 않는다).
 
@@ -252,3 +264,13 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
   - 빌더 높이 제외(6.3.1절): `ConvertLinks`가 시작점 Recast 높이를 plan 높이 범위 ± (`maxStepHeight` + 2 × `ch`)와 견준다. 제외 사유는 tile 넘김과 같은 칸(`linkSkips`)에 둔다. subsystem link 경계 높이 여유는 agent마다 `maxStepHeight` + 2 × `cellHeight`의 가장 큰 값이다.
   - 물리 장면 없는 투영은 Warning 한 번(표 표지). 빌더가 tile owner 목록과 연결 수가 어긋난 것을 보면 Error 로그 뒤 그 tile 미연결 판정을 건너뛴다(내부 불일치).
   - 미룸: 편입 창 link 시험(`NavLevelAttach_ModifiersOnlyAdoptionNotices`의 link판), 대기 처리 O(n²)(정렬 병합), `ExportLevelData`의 대기 수가 link 대기·tile로 안 바꾼 dirty를 세지 않음, 리플렉션 편집이 `NotifyLinksChanged`를 거치는지(편집기 통지 길 — Strata 때 확인).
+- NV6b(개정 56):
+  - 공개 형식: `NavPathEvent`·`NavPathWatchId`(`World/Navigation/` — 0은 무효 id), `NavPathWatchDelegate`(`NavigationSystem.h`), `NavPath::corridor`·`agentIndex`·`navMeshBuildSerial`(`FindPath`가 string pulling 뒤 채운다), `NavMesh::IsValidPolyRef`, `NavigationWorldSubsystem::WatchedPathCount`.
+  - 관찰 목록(`Private/NavPathWatchList.h`)은 id 오름차순이다(id는 1부터 늘기만 한다 — 이분 탐색). 관찰마다 질의·filter 사본, 마지막으로 본 판·빌드 번호를 쥔다. 판과 빌드 번호가 그대로면 통로를 다시 보지 않는다.
+  - `OnTick`은 navmesh 갱신(`TickNavMeshes` — 이른 return은 이 함수 안)을 부른 뒤 늘 `CheckWatchedPaths`를 부른다.
+  - delegate를 부르는 동안의 `UnwatchPath`는 표지만 남기고, 부르기가 끝난 뒤 끝난·뗀 관찰을 지운다.
+  - 시험 장면 주의: 새 component는 먼저 원점에 등록되므로 같은 Tick에 원점 tile도 dirty다. 경로 밖 바뀜 시험은 미리 놓은 상자를 같은 tile 안에서 옮긴다.
+- NV6b 리뷰 반영(개정 57):
+  - 확인은 두 단계다: 죽은 관찰을 모두 `Invalidated`로 모으고 다시 찾기 관찰은 대기 줄(`NavPathWatchList::repathQueue`, `NavPathWatch::repathPending`)에 넣은 뒤, 줄 앞에서부터 상한까지 다시 찾는다. 사건 배열과 대기 줄은 확인 앞에 자리를 잡는다.
+  - `ResizeTilePool`은 지금 자리 수보다 작으면 InvalidArgument다(빈 자리 salt 복사가 새 navmesh 밖을 쓰지 않는다). Detour non-const `getTile`은 private라 const 판을 쓴다.
+  - 미룸: 비동기 tile job 거두기 뒤 같은 Tick 확인 시험(NV6c gate 시험과 같이), 바뀐 tile만 보는 확인(지금은 판이 바뀌면 관찰마다 통로 전체 — 관찰 수천·매 Tick 장애물이면 잰다), 자리 키우기의 `addTile(lastRef)` free list 훑기(O(빈 자리 × tile) — `NavMaxTiles`에서 잰다). 모든 `FindPath` 결과가 통로를 담는다(UE `PathCorridor`와 같다).

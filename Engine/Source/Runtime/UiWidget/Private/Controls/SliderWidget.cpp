@@ -49,7 +49,7 @@ Result<void> SliderWidget::SetStep(float step) noexcept {
 }
 
 void SliderWidget::SetVertical(bool vertical) noexcept {
-    vertical_ = vertical;
+    orientation_ = ToWidgetOrientation(vertical);
     if (auto live = CachedElement()) {
         StaticElementCast<Slider>(*live).SetVertical(vertical);
     }
@@ -185,7 +185,7 @@ Result<SharedPtr<Element>> SliderWidget::BuildElement(ObjectRegistry& objects) n
         BindLiveWidgetEvent(objects, Handle(), slider.Value().Get(), &SliderWidget::captureBegin_));
     slider.Value()->SetOnCaptureEnd(
         BindLiveWidgetEvent(objects, Handle(), slider.Value().Get(), &SliderWidget::captureEnd_));
-    slider.Value()->SetVertical(vertical_);
+    slider.Value()->SetVertical(IsVertical(orientation_));
     slider.Value()->SetSnapToStep(snapToStep_);
     slider.Value()->SetOnChanged(Delegate<void(float)>::CreateLambda(
         [&objects, owner = Handle(), native = slider.Value().Get()](float amount) noexcept {

@@ -6,6 +6,7 @@
 #include <Base/InitializerList.h>
 #include <Core/Text/NumberText.h>
 #include <HostConfig/HostSettings.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -33,7 +34,8 @@ constexpr char Usage[] =
     "[--no-cache] [--keep-input] [--progress=console|jsonl] [--no-progress] [--parent-control] "
     "<virtual path>:<entry>:<vertex|pixel|compute>...\n";
 // 진행 작업 제목이다(진행 보고 12장 — UE "Compiling Shaders" 알림 자리).
-constexpr StringView CompileTaskTitle = "Compiling shaders";
+constexpr TextLiteral CompileTaskTitle =
+    Loc("ShaderCompiler.Progress.Compiling", "Compiling shaders");
 // 경로 버퍼다.
 constexpr usize MaxCommandPathBytes = 4096;
 // 한 줄 출력 버퍼다(진단은 따로 나눠 쓴다).
@@ -512,7 +514,7 @@ private:
 
     // 최상위 진행 작업을 연다(hub가 켜져 있지 않으면 진행 없이 — 빈 handle).
     ProgressTaskHandle BeginTask() noexcept {
-        Text title = Text::FromValue(CompileTaskTitle);
+        Text title = CompileTaskTitle;
 
         ProgressTaskDesc desc;
         desc.title = &title;

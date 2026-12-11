@@ -1,6 +1,7 @@
 #pragma once
 
 #include <UiWidget/Core/UserWidget.h>
+#include <UiWorld/WidgetSpace.h>
 #include <UiFramework/Application/Application.h>
 #include <World/SceneComponent.h>
 
@@ -50,7 +51,7 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "widget") ObjectRef<UserWidget> widget_;
     ROCKS_PROPERTY(ReadOnly, Name = "drawSize") Vec2 drawSize_ { 500, 500 };
     ROCKS_PROPERTY(ReadOnly, Name = "pivot") Vec2 pivot_ { 0.5f, 0.5f };
-    ROCKS_PROPERTY(ReadOnly, Name = "screenSpace") bool screenSpace_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "space") WidgetSpace space_ = WidgetSpace::World;
     ROCKS_PROPERTY(ReadOnly, Name = "playerId") uint32 playerId_ = 0;
     ROCKS_NATIVE() Application window_;
     ROCKS_NATIVE() SharedPtr<Element> root_;

@@ -2,6 +2,10 @@
 
 #include <UiFramework/Lists/ListView.h>
 #include <UiWidget/Core/Widget.h>
+#include <UiWidget/Lists/WidgetScrollIntoViewAlignment.h>
+#include <UiWidget/Lists/WidgetSelectionMode.h>
+#include <UiWidget/Scrolling/WidgetScrollBarPlacement.h>
+#include <UiWidget/Scrolling/WidgetScrollBarVisibility.h>
 
 namespace rocks::ui {
 
@@ -70,16 +74,15 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "selectOnNavigation") bool selectOnNavigation_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "wheelMultiplier") float wheelMultiplier_ = 1;
     ROCKS_PROPERTY(ReadOnly, Name = "selectionMode")
-    uint8 selectionMode_ = static_cast<uint8>(ListSelectionMode::Single);
+    WidgetSelectionMode selectionMode_ = WidgetSelectionMode::Single;
     ROCKS_PROPERTY(ReadOnly, Name = "scrollAlignment")
-    uint8 scrollAlignment_ = static_cast<uint8>(ScrollIntoViewAlignment::Nearest);
+    WidgetScrollIntoViewAlignment scrollAlignment_ = WidgetScrollIntoViewAlignment::Nearest;
     ROCKS_PROPERTY(ReadOnly, Name = "showScrollbar") bool showScrollbar_ = true;
-    // ScrollBarVisibility 값이다(Auto·Always).
+    // 목록은 Auto·Always만 받는다.
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarVisibility")
-    uint8 scrollbarVisibility_ = static_cast<uint8>(ScrollBarVisibility::Auto);
-    // ScrollBarPlacement 값이다(Reserve·Overlay).
+    WidgetScrollBarVisibility scrollbarVisibility_ = WidgetScrollBarVisibility::Auto;
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPlacement")
-    uint8 scrollbarPlacement_ = static_cast<uint8>(ScrollBarPlacement::Reserve);
+    WidgetScrollBarPlacement scrollbarPlacement_ = WidgetScrollBarPlacement::Reserve;
     ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPadding")
     Vec4 scrollbarPadding_ = UniformMetricPadding(DefaultMetricValue(ScrollBarPaddingMetric));
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "itemClicked", Params = "key")

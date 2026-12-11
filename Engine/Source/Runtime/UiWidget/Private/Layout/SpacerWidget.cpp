@@ -4,6 +4,11 @@
 
 namespace rocks::ui {
 
+SpacerWidget::SpacerWidget() noexcept {
+    // UE USpacer 생성자처럼 자기 hit만 빠지고 자식은 없다(Docs/Design/UiToolkit 46.2절).
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
+}
+
 Result<SharedPtr<Element>> SpacerWidget::BuildElement(ObjectRegistry& objects) noexcept {
     auto& allocator = objects.ObjectAllocator();
     return MakeWidgetElement<SizeBox>(allocator);
@@ -30,7 +35,6 @@ void SpacerWidget::ApplyProperties(Element& element) noexcept {
     auto& native = StaticElementCast<SizeBox>(element);
     (void)native.SetWidthOverride(size_.x);
     (void)native.SetHeightOverride(size_.y);
-    native.SetVisibility(Visibility::HitTestInvisible);
 }
 
 } // namespace rocks::ui

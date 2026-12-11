@@ -10,6 +10,7 @@ TypeId SizeBoxWidget::SlotType() const noexcept {
 }
 
 SizeBoxWidget::SizeBoxWidget(Allocator& allocator) noexcept : ContentWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> SizeBoxWidget::CreatePanel(Allocator& allocator) noexcept {

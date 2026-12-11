@@ -87,6 +87,10 @@ uint32 NavMesh::AgentIndex() const noexcept {
     return IsValid() ? state_->agentIndex : 0;
 }
 
+bool NavMesh::IsValidPolyRef(NavPolyRef ref) const noexcept {
+    return IsValid() && state_->mesh->isValidPolyRef(static_cast<dtPolyRef>(ref));
+}
+
 Span<const NavDroppedLink> NavMesh::DroppedLinks() const noexcept {
     return IsValid() ? state_->droppedLinks.View() : Span<const NavDroppedLink>();
 }

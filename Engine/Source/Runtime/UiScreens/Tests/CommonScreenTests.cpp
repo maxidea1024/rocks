@@ -73,7 +73,7 @@ TEST(UiScreens_ReflectedStackRoutesOnlyActiveActionsAndUpdatesDeviceVisibility) 
     pad.connected = true;
     pad.buttons = 1u << static_cast<uint32>(input::GamepadButton::North);
     REQUIRE(router.Route(input::InputEvent::Gamepad(0, pad)));
-    CHECK(calls == 2 && hintView.Value()->GetVisibility() == Visibility::Visible);
+    CHECK(calls == 2 && hintView.Value()->GetVisibility() == Visibility::SelfHitTestInvisible);
     REQUIRE(router.Route(input::InputEvent::KeyDown(input::Key::A)));
     CHECK(hintView.Value()->GetVisibility() == Visibility::Collapsed);
     REQUIRE(stack->ClearScreens());

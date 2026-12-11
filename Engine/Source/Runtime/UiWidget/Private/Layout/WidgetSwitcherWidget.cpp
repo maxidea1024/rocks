@@ -12,6 +12,7 @@ TypeId WidgetSwitcherWidget::SlotType() const noexcept {
 
 WidgetSwitcherWidget::WidgetSwitcherWidget(Allocator& allocator) noexcept
     : PanelWidget(allocator), changed_(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> WidgetSwitcherWidget::CreatePanel(Allocator& allocator) noexcept {
