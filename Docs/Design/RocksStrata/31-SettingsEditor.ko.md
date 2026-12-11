@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 5(2026-12-11 — ST5g1·ST5g2·ST5g3a 구현, ST5g3 설계 보강, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 11(2026-12-11 — ST5g1–ST5g3c 구현, ST5g4 나눔, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
 
 ### 31.1 확인한 사실
 
@@ -160,6 +160,18 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
     - Strata는 사람 실행(Standard)에서 설정 부팅 뒤 `HostSettings::StartHotReload`를 부른다. 출시 규칙의 Unsupported는 Info "Settings hot reload is off (release rules)"다. 그 밖 오류는 HostSettings가 기록하고 실행은 계속한다(hot reload만 꺼진다). 사람 없는 실행(Sealed)은 켜지 않는다(파일 감시가 결정적 검사를 흔들지 않게).
     - 형식 등록부 `SettingsTypes`는 `TypeRegistry`와 `ModuleTypeRegistrations`를 가진다. 로더는 Load 중 `AttachTypeRegistrar`가 Fatal이므로 모듈 Startup이 아니라 세션을 만들 때(첫 설정 패널 열기) 붙인다. 떼기는 세션을 부순 뒤, 등록부 Shutdown 앞이다. 붙이기 report가 실패면 Error와 함께 세션을 만들지 않는다.
     - 세션 수명은 SettingsEditor 모듈의 `SettingsSessionHost`가 맡는다. `Acquire(PanelContext)`는 첫 호출에 형식 등록부를 붙이고 세션을 시작한 뒤 참조 수를 센다. `Release`가 0이 되면 세션 → 형식 등록부 순으로 내린다. `settings`·`modules`가 없으면 NotFound다(패널이 안내 글자를 보인다 — ST5g4). 모듈 Shutdown 때 남은 세션은 같은 순서로 내린다.
+12. **Inspector 사용자 설정(STD137, ST5g4a).** UE는 배율 잠금을 행을 만들 때 `GConfig`에서 읽고(`ComponentTransformDetails.cpp` 158행) 누를 때 바로 쓴다(781행 — `SelectionDetails.PreserveScaleRatio`, `GEditorPerProjectIni`). Rocks도 읽기·쓰기를 config로 한다.
+    - `InspectorUserSettings`는 `ROCKS_STRUCT(Settings(Branch="Editor", Section="Inspector"), DisplayName="Inspector")`다. 필드 `preserveScaleRatio`는 `Edit`·`UserConfig`·범주 "Transform"이다. Inspector 모듈 수명 클래스의 `static RegisterSettings`가 등록한다(HostSettings가 모듈 표 순서로 부른다). Inspector 모듈은 이것으로 처음 리플렉션 생성(`Inspector.rocksids.json`)을 갖는다.
+    - 값 접근은 공개 클래스 `InspectorPreferences`다. 모듈이 하나 쥐고 보기·원본은 `InspectorViewArgs::preferences`(옛 `settings`)로 받는다.
+      - `Values()`는 config가 붙었으면 config의 지금 값(`FindSettings` — Sync가 바꾸면 칸은 다음 다시 보이기에 따른다), 아니면 자기 값이다.
+      - `SetPreserveScaleRatio(bool)`는 config가 붙었으면 사용자 층 입력 `{"Inspector":{"preserveScaleRatio":<값>}}`을 `AddLayerText(User, UserChangeTag, "Editor", …)` → `Sync` → `SaveUserConfig`로 쓴다. 층 거부·Sync 실패는 Error와 함께 실패다(값은 그대로). 저장 실패는 Error와 함께 실패이고 Sync한 메모리 값은 남는다(다음 저장이 다시 쓴다 — 세부 10과 같다).
+      - config가 붙지 않았으면 자기 값만 바꾼다(시험·단독 갤러리 — 저장하지 않는 것이 계약이다).
+      - 설정 화면이 열려 있으면 이 Sync가 설정 세션에 바깥 변경으로 들어가 대리 값을 다시 읽는다(세부 7).
+    - 붙이기는 패널 수명이다. Inspector 탭·갤러리 쪽 내용을 만들 때 `PanelContext::settings`가 있으면 `Attach(settings, files)`, 내용이 부서질 때 `Release`다. 참조 수가 0이 되면 config의 마지막 값을 자기 값으로 옮기고 뗀다.
+      - 이유: Strata의 `HostSettings`는 셸 실행 함수의 지역이라 모듈 Shutdown(프로세스 끝 로더 종료)보다 먼저 사라진다. 모듈 수명으로 붙들면 매달린 포인터가 된다.
+      - 다른 config 문맥을 붙이려 하면 InvalidArgument와 Error다(셸 문맥은 하나다).
+      - config에 `InspectorUserSettings`가 등록되지 않았으면 NotFound와 Warning이다. 패널은 자기 값으로 계속한다.
+      - 파일 시스템은 `platform::PhysicalFileSystem()`이다(SettingsEditor 모듈과 같다).
 
 ### 31.5 시험
 
@@ -197,7 +209,10 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | ST5g3a | Core 보강(`SettingsTypeInfo::schema`·`ProjectDirectory`·`UserConfigDirectory` export), SettingsEditor 모듈 뼈대(빌드·Strata·EditorTests 등록), `SettingsSectionDesc`·카탈로그, 시험 설정 struct — 끝(75f58b9d6·d6b2b0b0c) | EditorTests(카탈로그), Foundation(`Config_GetSettingsTypes*`) |
 | ST5g3b | 대리 객체·설정 문서·층별 쓰기·되돌리기 hook·바깥 변경·세션, 원자 쓰기 Core 이동 — 끝(6f8fff81d·89b7804a5) | EditorTests(`SettingsSession_*` 9) |
 | ST5g3c | 형식 등록부(`SettingsTypes` — 로더 등록기)·세션 수명(`SettingsSessionHost`), `PanelContext` settings·modules, 셸 프레임 Sync(`ShellSettingsSync`), Strata hot reload — 세부 11, 끝(680113c2e) | EditorTests(`ShellSettingsSync_*`·`SettingsSessionHost_*`), Strata 빌드 |
-| ST5g4 | 패널 둘·Edit 메뉴·절 머리·재시작 알림, `InspectorUserSettings`를 Editor 설정으로(STD137), self-test·캡처 | self-test, snapshot |
+| ST5g4a | Inspector 사용자 설정을 Editor 설정으로(STD137 — 세부 12): `InspectorUserSettings` 설정 struct·모듈 `RegisterSettings`, `InspectorPreferences`(config 읽기·사용자 층 쓰기·패널 수명 붙이기) | EditorTests(`InspectorPreferences_*`·`InspectorScaleLock_*`) |
+| ST5g4b | 설정 보기(`SettingsView` — 범주 트리·절 머리 제목·Inspector 보기, defaults=세션), 패널 둘·Edit 메뉴 항목, 읽기 전용·"Settings type is not available" 안내, 패널 Undo·Redo, 프레임마다 세션 `Flush` | EditorTests, Strata 빌드 |
+| ST5g4c | 절 머리 저장 위치 글·Show in Explorer, Reset to Defaults 확인 대화상자, 쓰기 실패·가려진 쓰기 알림, 재시작 알림(STD136·`ShellRelaunch`) | EditorTests |
+| ST5g4d | self-test 검사(31.5)와 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm` 직접 확인 | self-test, snapshot |
 
 ### 31.8 개정 이력
 
@@ -213,3 +228,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 8 | 2026-12-11 | ST5g3b 구현 기록: `SettingsSession`(맨 위 멤버 compact JSON 비교 → `SettingsTarget` 쓰기, 실패·바깥 변경은 다시 읽기 대기 → `Flush`), `SettingsDocument`(늦게 만드는 대리 객체, `CheckEdit` 규칙), `SettingsTarget`(사용자 층·프로젝트 파일 Json5Edit), 시험 9 |
 | 9 | 2026-12-11 | ST5g3c 세부 11(셸 재료 settings·modules, 프레임 Sync와 오류 한 번 기록, Strata hot reload, 형식 등록부를 세션 만들 때 붙임, `SettingsSessionHost` 참조 수 수명) |
 | 10 | 2026-12-11 | ST5g3c 구현 기록: 시험 `ShellSettingsSync_*` 3(OnSynced 안 다시 부르기 Busy로 오류 기록·회복)·`SettingsSessionHost_*` 2(형식 없는 모듈 하나의 로더 — 빈 표는 로더가 거부) |
+| 11 | 2026-12-11 | 세부 12(Inspector 사용자 설정 — UE `GConfig` 읽기·바로 쓰기 확인, `InspectorPreferences` config 읽기·사용자 층 쓰기, 패널 수명 붙이기: HostSettings가 모듈 Shutdown보다 먼저 사라짐), ST5g4를 a–d로 나눔 |
