@@ -1,5 +1,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextId.h>
 #include <TestSupport/Test.h>
 #include <UiCore/CacheRoot.h>
 #include <UiCore/StyleRegistry.h>
@@ -14,6 +15,7 @@
 #include <UiFramework/Text/TextLabel.h>
 
 #include <UiFramework/Tests/RichTextTestSupport.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 
 // 차트 요소 시험이다(Docs/Design/UiToolkit 30.6절 UW4h3): 휠 확대(커서 고정), 끌기 이동과 한도
 // 당김(프레임 타이머), 범례(누름·Space), 자동 y 범위, hover 판독(오버레이만 다시 그림), 키보드(+·
@@ -188,7 +190,7 @@ TEST(ToolElements_XYChartEmptyAndKinds) {
     bool noData = false;
     for (usize i = 0; i < chart.Value()->ChildCount(); ++i) {
         const auto* label = ElementCast<TextLabel>(chart.Value()->ChildAt(i));
-        noData = noData || (label && label->GetText() == "No Data" &&
+        noData = noData || (label && label->GetText() == XYChartNoDataText.Source() &&
                             label->GetVisibility() != Visibility::Collapsed);
     }
 
@@ -210,6 +212,38 @@ TEST(ToolElements_XYChartEmptyAndKinds) {
         CHECK(lines);
         CHECK(mesh == (kind != ChartSeriesKind::Steps));
     }
+}
+
+// "No Data"는 창 언어를 따른다(Docs/Design/Localization 9.2c절 LZ2c3b): 언어를 바꾸면 같은 글자
+// 칸이 번역으로 다시 보인다.
+TEST(ToolElements_XYChartNoDataFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<RichTestShaper>::TryMake(allocator, allocator);
+    REQUIRE(shaper);
+    auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper.Value());
+    REQUIRE(chart && chart.Value()->Initialize({.title = "Empty"}));
+    Application app(allocator);
+    app.SetTextContextProvider(&provider);
+    app.SetRoot(chart.Value());
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ChartViewport, {}), 1));
+    const TextLabel* empty = nullptr;
+    for (usize i = 0; i < chart.Value()->ChildCount() && !empty; ++i) {
+        const auto* label = ElementCast<TextLabel>(chart.Value()->ChildAt(i));
+        empty = label && label->GetText() == XYChartNoDataText.Source() ? label : nullptr;
+    }
+
+    REQUIRE(empty);
+    const CatalogEntry entries[] = {{CodeKeyTextId(XYChartNoDataText.Key()),
+                                     CodeTextSourceRevision(XYChartNoDataText.Source()),
+                                     "Keine Daten"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    app.BeginFrame(FrameTime{});
+    REQUIRE(app.UpdatePaintCache(Geometry::Root(ChartViewport, {}), 1));
+    CHECK(empty->GetText() == "Keine Daten");
+    app.Shutdown();
 }
 
 // sparkline: 자료에 맞춰 줄이고, 접근성 요약은 마지막·최소·최대다.

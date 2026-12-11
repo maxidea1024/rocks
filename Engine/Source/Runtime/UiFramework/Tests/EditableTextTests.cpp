@@ -1,4 +1,6 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextId.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -16,6 +18,8 @@
 #include <UiFramework/Scrolling/ScrollBar.h>
 #include <UiFramework/Window/WindowChrome.h>
 #include <UiFramework/Window/WindowTitleBar.h>
+
+#include "TextContextTestSupport.h"
 
 // Element 층 편집 텍스트 시험이다(Docs/Design/UiToolkit 21.2절 — UE SEditableText). Widget·객체
 // 등록부 없이 Element가 글자·이력·사건을 스스로 드는지 본다: 사용자 편집만 onTextChanged, 프로그램
@@ -704,6 +708,36 @@ TEST(UiFramework_EditableTextBoxErrorPopupFollowsSetErrorWithoutStealingFocus) {
     // 지우면 닫히고 표지도 없어진다.
     REQUIRE(bench.box->SetError({}));
     CHECK(bench.box->ErrorMarker() == nullptr && bench.root->ChildCount() == 1);
+    bench.app.Shutdown();
+}
+
+// 내장 오류 팝업의 문구는 묶인 레이블이라 창 언어를 따른다(Docs/Design/Localization 9.2c절
+// LZ2c3b): 열린 채 언어를 바꾸면 같은 레이블이 번역 글자가 된다.
+TEST(UiFramework_EditableTextBoxErrorPopupFollowsTheHostLanguage) {
+    constexpr TextLiteral requiredError = Loc("Test.EditableTextBox.Required", "Required");
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    BoxBench bench(allocator);
+    REQUIRE(bench.Make(allocator, false) && bench.Place());
+    REQUIRE(bench.box->Initialize("abc", EditFontSize));
+    bench.app.SetTextContextProvider(&provider);
+    bench.app.SetRoot(bench.root);
+    REQUIRE(bench.Layout());
+    REQUIRE(bench.box->SetError(requiredError));
+    MenuAnchor* marker = bench.box->ErrorMarker();
+    REQUIRE(marker != nullptr && marker->IsOpen());
+    REQUIRE(bench.Layout());
+    CHECK(PopupText(*marker) == "Required");
+
+    const CatalogEntry entries[] = {{CodeKeyTextId(requiredError.Key()),
+                                     CodeTextSourceRevision(requiredError.Source()),
+                                     "Erforderlich"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    bench.app.BeginFrame(FrameTime{});
+    REQUIRE(bench.Layout());
+    CHECK(marker->IsOpen() && PopupText(*marker) == "Erforderlich");
     bench.app.Shutdown();
 }
 

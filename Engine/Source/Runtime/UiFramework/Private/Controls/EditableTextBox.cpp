@@ -9,6 +9,7 @@
 #include <UiFramework/Controls/ErrorReporter.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Scrolling/ScrollBar.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::ui {
 
@@ -167,14 +168,15 @@ Result<SharedPtr<TextLabel>> EditableTextBox::MakeLabel(const Text& text, ColorR
 
     const float size =
         editor_ && editor_->FontSize() > 0 ? editor_->FontSize() : DefaultMarkerFontSize;
-    auto shaped = shaper_->Shape(*label.Value(), text, size);
-    if (shaped) {
-        shaped = label.Value()->SetLayoutOptions(
+    // 묶어 둔다 — 오류 문구가 창의 언어를 따른다(Docs/Design/Localization 9.2c절 LZ2c3b).
+    auto bound = BindPlainLabel(*label.Value(), shaper_, text, size);
+    if (bound) {
+        bound = label.Value()->SetLayoutOptions(
             0, centered ? text::TextAlignment::Center : text::TextAlignment::Left, false);
     }
 
-    if (!shaped) {
-        return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
+    if (!bound) {
+        return Result<SharedPtr<TextLabel>>::Failure(bound.Error());
     }
 
     label.Value()->SetColor(color);
