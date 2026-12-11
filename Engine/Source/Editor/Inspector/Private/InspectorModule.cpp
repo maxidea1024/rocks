@@ -21,11 +21,28 @@ namespace {
 
 // 모듈 이름이다(패널 owner).
 constexpr StringView InspectorModuleName = "Inspector";
-constexpr LocalizedTextDesc InspectorName{"Strata.Inspector", "Panel.Inspector", "Inspector"};
-// 패널 ID다(29장 STD107 — UE Details 탭).
-constexpr StringView InspectorPanelId = "Inspector";
+
+// Inspector 탭 하나다(29장 STD107·ST6d3b — UE Details·Details 2–4 탭). id는 패널 ID이자 보기
+// 식별자(펼침·열 폭 저장 키 앞말)이고, 첫 탭만 처음 열린다(나머지는 Window 메뉴로 연다).
+struct InspectorTab {
+    StringView id;
+    LocalizedTextDesc name;
+    bool openOnRegister = false;
+};
+
+inline constexpr InspectorTab InspectorTabs[] = {
+    {.id = InspectorDefaultViewId,
+     .name = {"Strata.Inspector", "Panel.Inspector", "Inspector"},
+     .openOnRegister = true},
+    {.id = "Inspector2", .name = {"Strata.Inspector", "Panel.Inspector2", "Inspector 2"}},
+    {.id = "Inspector3", .name = {"Strata.Inspector", "Panel.Inspector3", "Inspector 3"}},
+    {.id = "Inspector4", .name = {"Strata.Inspector", "Panel.Inspector4", "Inspector 4"}},
+};
+inline constexpr usize InspectorTabCount = sizeof(InspectorTabs) / sizeof(InspectorTabs[0]);
+static_assert(InspectorTabCount == 4, "the module holds one view state per Inspector tab");
+
 // 기본 자리는 Outliner 아래다(UE 기본 배치 오른쪽 아래 — Outliner 패널 ID는 LevelEditor 상수와
-// 같다).
+// 같다). 닫힌 탭은 열 때 독 영역이 자리를 정한다.
 constexpr StringView OutlinerPanelId = "Outliner";
 constexpr float InspectorShare = 0.6f;
 
@@ -37,16 +54,30 @@ bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& cont
         return false;
     }
 
-    return panel->SelfCheck(context);
+    // 탭 넷이 등록되어 있다(나머지 탭은 셸 검사가 처음 닫혀 있는지 본다 — 29장 ST6d3b).
+    bool tabs = context.panels != nullptr;
+    for (const InspectorTab& tab : InspectorTabs) {
+        tabs = tabs && context.panels->IsRegistered(tab.id);
+    }
+
+    if (!tabs) {
+        Log::Error(LogInspector,
+                   "Shell self-test check failed: the Inspector registers {Count} tabs",
+                   InspectorTabCount);
+    }
+
+    return panel->SelfCheck(context) && tabs;
 }
 
 // Inspector 모듈 객체다(29장 STD107·STD112): 값 칸 등록부(기본 공장)·클래스 배치 등록부(Actor 기본
-// 배치 — ST6d 세부 3)를 갖고 InspectorModuleApi로 내놓으며 셸 Inspector 패널을
-// 등록한다. 내릴 때 패널을 먼저 닫고(토큰) 등록부를 비운다.
+// 배치 — ST6d 세부 3)를 갖고 InspectorModuleApi로 내놓으며 셸 Inspector 탭 넷(첫 탭만 열림 —
+// ST6d3b)을 등록한다. 내릴 때 패널을 먼저 닫고(토큰) 등록부를 비운다.
 class InspectorModule final : public InspectorModuleApi {
 public:
     InspectorModule() noexcept
-        : editors_(allocator_), layouts_(allocator_), viewState_(allocator_) {
+        : editors_(allocator_), layouts_(allocator_),
+          viewStates_{InspectorViewState(allocator_), InspectorViewState(allocator_),
+                      InspectorViewState(allocator_), InspectorViewState(allocator_)} {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -71,32 +102,43 @@ public:
             return registered;
         }
 
-        auto token = shell->Extensions().RegisterPanel(
-            {.panel = {.id = InspectorPanelId,
-                       .displayName = InspectorName,
-                       .owner = InspectorModuleName,
-                       .makeContent =
-                           PanelContentFactory::CreateRaw(this, &InspectorModule::MakePanel)},
-             .placement = {.relativeTo = OutlinerPanelId,
-                           .side = ui::DockSide::Bottom,
-                           .share = InspectorShare},
-             .lease = context.Lease(),
-             .selfCheck = PanelSelfCheck::CreateStatic(&CheckInspectorPanel)});
-        if (!token) {
-            Log::Error(LogInspector, "The Inspector panel could not be registered ({Error})",
-                       ErrorCodeName(token.Error()));
-            (void)editors_.UnregisterOwner(InspectorDefaultEditorsOwner);
-            (void)layouts_.UnregisterOwner(InspectorDefaultLayoutsOwner);
-            return Result<void>::Failure(token.Error());
+        for (usize index = 0; index < InspectorTabCount; ++index) {
+            const InspectorTab& tab = InspectorTabs[index];
+            auto token = shell->Extensions().RegisterPanel(
+                {.panel = {.id = tab.id,
+                           .displayName = tab.name,
+                           .owner = InspectorModuleName,
+                           .makeContent = PanelContentFactory::CreateLambda(
+                               [this, index](const PanelContext& panelContext) noexcept {
+                                   return MakePanel(panelContext, index);
+                               })},
+                 .placement = {.relativeTo = OutlinerPanelId,
+                               .side = ui::DockSide::Bottom,
+                               .share = InspectorShare},
+                 .lease = context.Lease(),
+                 .selfCheck = index == 0 ? PanelSelfCheck::CreateStatic(&CheckInspectorPanel)
+                                         : PanelSelfCheck{},
+                 .openOnRegister = tab.openOnRegister});
+            if (!token) {
+                Log::Error(LogInspector,
+                           "The Inspector panel {Panel} could not be registered ({Error})", tab.id,
+                           ErrorCodeName(token.Error()));
+                Shutdown();
+                return Result<void>::Failure(token.Error());
+            }
+
+            tokens_[index] = Move(token.Value());
         }
 
-        token_ = Move(token.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
         // 패널(값 칸 sync 위임 — 이 모듈 코드)을 먼저 닫는다.
-        token_.Reset();
+        for (ShellExtensionToken& token : tokens_) {
+            token.Reset();
+        }
+
         (void)editors_.UnregisterOwner(InspectorDefaultEditorsOwner);
         (void)layouts_.UnregisterOwner(InspectorDefaultLayoutsOwner);
     }
@@ -110,7 +152,8 @@ public:
     }
 
 private:
-    Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context) noexcept {
+    // tab번째 탭(InspectorTabs)의 패널 내용이다 — 그 탭의 보기 기억을 쓴다.
+    Result<SharedPtr<ui::Element>> MakePanel(const PanelContext& context, usize tab) noexcept {
         if (context.levels == nullptr || !context.shaper) {
             Log::Error(LogInspector,
                        "The Inspector panel needs the shell level session and text shaper");
@@ -123,7 +166,7 @@ private:
             context.allocator, context.allocator, *context.levels, context.shaper, platform,
             editors_, layouts_,
             InspectorAssetContext{.assets = context.assets, .browsing = context.assetBrowsing},
-            viewState_, settings_);
+            InspectorTabs[tab].id, viewStates_[tab], settings_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
         }
@@ -141,11 +184,11 @@ private:
     InspectorValueEditors editors_;
     // 클래스 배치 등록부다(29장 ST6d 세부 2·3 — 기본 배치는 Actor Transform).
     InspectorClassLayouts layouts_;
-    // Inspector 패널 보기의 설정·펼침 기억이다(패널을 닫았다 열어도 같다 — 29장 ST6c1 세부 8).
-    InspectorViewState viewState_;
-    // Inspector 사용자 설정이다(배율 잠금 — 보기마다가 아니라 하나, 29장 ST6d2c2).
+    // 탭마다의 보기 설정·펼침 기억이다(패널을 닫았다 열어도 같다 — 29장 ST6c1 세부 8·ST6d3b).
+    InspectorViewState viewStates_[InspectorTabCount];
+    // Inspector 사용자 설정이다(배율 잠금 — 탭마다가 아니라 하나, 29장 ST6d2c2).
     InspectorUserSettings settings_{};
-    ShellExtensionToken token_;
+    ShellExtensionToken tokens_[InspectorTabCount];
 };
 
 } // namespace

@@ -226,6 +226,10 @@ bool PanelRegistry::IsOpen(StringView id) const noexcept {
     return Find(id) != nullptr && area_.IsOpen(id);
 }
 
+bool PanelRegistry::IsRegistered(StringView id) const noexcept {
+    return Find(id) != nullptr;
+}
+
 void PanelRegistry::CloseOwner(StringView owner) noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
         if (entry->owner.View() != owner || !area_.IsOpen(entry->id.View())) {
