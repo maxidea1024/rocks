@@ -425,16 +425,20 @@ MakeAnimatedClip(rocks::Allocator& allocator, const rocks::Skeleton& skeleton,
     return rocks::SharedPtr<const rocks::AnimationClipShared>(rocks::Move(made.Value()));
 }
 
-// 설정 문맥(CVar 읽기 — 이 스레드에 묶인다)과 WorldIntegration CVar 등록이다.
+// 설정 문맥(CVar 읽기 — 이 스레드에 묶인다)과 WorldIntegration CVar 등록이다. 래그돌 물리 상태
+// 생성도 CVar를 읽으므로(physics.ragdoll.enabled) 래그돌 시험 rig도 갖는다.
 struct SettingsFixture {
     explicit SettingsFixture(Fixture& fixture) noexcept
-        : names(fixture.allocator),
-          objects(fixture.allocator, fixture.types, {0x534b4346ull, 1}, NamedRegistry(names)) {
+        : SettingsFixture(fixture.allocator, fixture.types) {
+    }
+
+    SettingsFixture(rocks::Allocator& allocator, rocks::TypeRegistry& types) noexcept
+        : names(allocator), objects(allocator, types, {0x534b4346ull, 1}, NamedRegistry(names)) {
         ready = names.Initialize(rocks::NamePoolConfig{}).IsOk();
         rocks::config::ConfigContextOptions options;
         options.releaseRules = false;
-        auto made = rocks::UniquePtr<rocks::config::ConfigContext>::TryMake(
-            fixture.allocator, fixture.allocator, objects, options);
+        auto made = rocks::UniquePtr<rocks::config::ConfigContext>::TryMake(allocator, allocator,
+                                                                            objects, options);
         ready = ready && made.IsOk();
         if (made) {
             context = rocks::Move(made.Value());

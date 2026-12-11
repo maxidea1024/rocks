@@ -1,0 +1,5 @@
+# World.Service<T>() (3.4, ScriptRuntime 19.3 f2-D6): T is a class listed in the package manifest
+# 'services' (S0411 otherwise); the WorldService constraint is the schema type parameter's.
+error S0411 Score.spark 11:16
+# Type rules only: flow rules and unused names (LC2d) are checked elsewhere.
+stage types

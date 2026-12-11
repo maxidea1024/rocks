@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Core/Containers/Span.h>
 #include <Core/Result.h>
 #include <EditorBackend/Commands/CommandTypes.h>
@@ -18,6 +19,33 @@ class InspectorSource;
 enum class InspectorValueState : uint8 {
     Single,
     Multiple
+};
+
+// Optional·InstancedStruct 행의 모양 상태다(Docs/Design/RocksStrata 29장 ST6b3c 세부 3·4 — UE
+// Optional 다중 선택 상태). Same은 모든 대상의 모양이 같음, Different는 대상마다 다름, Unreadable은
+// 읽지 못한 대상이 있음이다.
+enum class InspectorShapeState : uint8 {
+    Same,
+    Different,
+    Unreadable
+};
+
+// 행 모양이다(FieldHandle::Shape — 원본이 표를 지을 때 읽은 것). state가 Same일 때 Optional은
+// set(모든 대상이 set인지), InstancedStruct는 type(담긴 struct — 0이면 비어 있음)이 뜻이 있다.
+struct InspectorShape {
+    InspectorShapeState state = InspectorShapeState::Unreadable;
+    bool set = false;
+    TypeId type{};
+};
+
+// 형 고르기 후보 하나다(FieldHandle::StructChoices — InstancedStruct에 담을 struct, ClassChoices —
+// ClassRef 클래스, 29장 ST6b3c 세부 4·ST6b3d 세부 3). displayName은 타입 표시 이름이다.
+struct InspectorTypeChoice {
+    explicit InspectorTypeChoice(Allocator& allocator) noexcept : displayName(allocator) {
+    }
+
+    TypeId type{};
+    String displayName;
 };
 
 // struct 멤버 하나의 새 값이다(FieldHandle::SetMembers — member는 멤버 필드 도구 이름, value는
@@ -76,6 +104,47 @@ public:
     // 사용 예(배열 머리에 원소 하나 더하기):
     //   auto added = source.Handle(numbersKey).EditContainer(ContainerOp::Add);
     Result<CommandResult> EditContainer(ContainerOp op) const noexcept;
+
+    // Optional·InstancedStruct 행의 모양이다(29장 ST6b3c 세부 3·4 — 지을 때 읽은 것이고, 바뀌면
+    // 원본 StructureChanged가 켜져 다시 짓는다). 오류: 없는 행 NotFound, Optional·InstancedStruct
+    // 행이 아님 Unsupported.
+    Result<InspectorShape> Shape() const noexcept;
+
+    // Optional 행을 켜거나 끈다(18장 SetOptional — 제목 "Set Optional"·"Clear Optional"). 켜기는
+    // 모든 대상을 기본 값으로 set하고(UE "Set all to Value"), 끄기는 set인 대상만 unset으로 만든다.
+    // 모든 대상이 이미 unset인데 끄기면 명령 없이 성공이다. 모양이 바뀌면 원본 StructureChanged가
+    // 켜진다. 오류: 없는 행 NotFound, Optional 행이 아님 Unsupported, 읽기 전용·읽지 못함·명령 없음
+    // PermissionDenied, 끌기 중 Busy. 명령 거부·실패는 결과로 돌려준다(Warning은 Set과 같다).
+    //
+    // 사용 예("Set to Value" 단추):
+    //   auto set = handle.SetOptional(true);
+    Result<CommandResult> SetOptional(bool set) const noexcept;
+
+    // InstancedStruct 행의 형을 바꾼다(18장 SetInstancedType — 제목 "Set Struct"). type이 0이면
+    // 비우고, 아니면 모든 대상을 그 struct 기본 값으로 만든다(같은 형이어도 — UE InitializeAs와
+    // 같다). 모든 대상이 이미 비어 있는데 비우기면 명령 없이 성공이다. 모양이 바뀌면 원본
+    // StructureChanged가 켜진다. 오류: InstancedStruct 행이 아님 Unsupported, 나머지는
+    // SetOptional과 같다. 형 거부(미등록·담을 수 없음·Base 파생 아님)는 명령 결과다.
+    //
+    // 사용 예(형 콤보에서 고름):
+    //   auto set = handle.SetInstancedType(choices[index].type);
+    Result<CommandResult> SetInstancedType(TypeId type) const noexcept;
+
+    // InstancedStruct 행에 담을 수 있는 struct 후보를 표시 이름 순(같으면 TypeId 순)으로 out에
+    // 둔다(29장 ST6b3c 세부 4 — 등록된 struct 가운데 담을 수 있고 행 Base 자신이나 파생이고 필드
+    // 메타 AllowedTypes·ExcludedTypes를 지키는 것, EditorMetadata 2.6절). out은 먼저 비운다. 오류:
+    // 없는 행 NotFound, InstancedStruct 행이 아님 Unsupported, 형 목록·조회 오류, 할당 실패.
+    Result<void> StructChoices(Array<InspectorTypeChoice>& out) const noexcept;
+
+    // ClassRef 행(필드·원소·Map 값)에 고를 수 있는 클래스 후보를 StructChoices와 같은 순서로 out에
+    // 둔다(29장 ST6b3d 세부 3 — Base 파생, Abstract는 AllowAbstract일 때만, Deprecated·
+    // HiddenInPicker 아님, AllowedTypes·ExcludedTypes·MustImplement). 오류: ClassReference 행이
+    // 아님 Unsupported, 나머지는 StructChoices와 같다.
+    //
+    // 사용 예(클래스 콤보 후보):
+    //   Array<InspectorTypeChoice> choices(allocator);
+    //   if (auto listed = handle.ClassChoices(choices); !listed) { return listed; }
+    Result<void> ClassChoices(Array<InspectorTypeChoice>& out) const noexcept;
 
     // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
     bool IsEditable() const noexcept;

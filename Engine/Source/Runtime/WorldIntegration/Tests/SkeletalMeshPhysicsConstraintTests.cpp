@@ -51,6 +51,8 @@ constexpr double PushSpeed = 100.0;
 constexpr int PushFrames = 30;
 constexpr double ScaledLimitLow = 1.5;
 constexpr double ScaledLimitHigh = 2.5;
+// scale을 곱하지 않는 한계 판정의 아래 여유(배)다(위는 ScaledLimitLow).
+constexpr double UnscaledLimitLow = 0.5;
 // stiff 프로필의 선형 한계(cm)와 물리 끊김 문턱(아주 작음 — 매단 무게로 곧 끊긴다)이다.
 constexpr double StiffLinearLimit = 3.0;
 constexpr double TinyBreakThreshold = 1.0e-3;
@@ -473,6 +475,51 @@ TEST(SkeletalPhysics_ConstraintProfileLinearScale) {
     const double reach = rig.Read(arm).location.x - rest;
     CHECK(reach > StiffLinearLimit * ScaledLimitLow);
     CHECK(reach < StiffLinearLimit * ScaledLimitHigh);
+}
+
+// 9.9.11절: constraint scaleLinearLimits가 거짓이면 선형 한계에 scale을 곱하지 않는다 — scale 2
+// 메시에서 기본 값 선형 X 한계 3 cm(각 Locked)는 arm을 3 cm 근처에서 멈춘다(곱하면 6). 프로필을
+// 넣은 뒤(PushConstraintValues)·각 한계를 바꾼 뒤(SetAngularLimits)에도 곱하지 않는다(UE instance
+// 칸이라 프로필과 상관없다).
+TEST(SkeletalPhysics_ConstraintLinearScaleOff) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    SharedPtr<PhysicsAssetShared> physics = rig.MakeMutablePhysics();
+    REQUIRE(physics);
+    REQUIRE(AddStiffProfile(rig, *physics));
+    PhysicsAssetConstraint& joint = physics->constraints[0];
+    joint.defaults = joint.profiles[0].values;
+    joint.scaleLinearLimits = false;
+    const ObjectHandle mesh = rig.Spawn(
+        [](SkeletalMeshComponent& component) noexcept {
+            component.SetEnableGravity(false);
+            CHECK(component.SetRelativeScale(Vec3d(MeshScale, MeshScale, MeshScale)));
+        },
+        SharedPtr<const PhysicsAssetShared>(Move(physics)));
+    REQUIRE(!mesh.IsNull());
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    const double rest = rig.Read(arm).location.x;
+    auto reachAfterPush = [&](double speed) noexcept {
+        rig.Scene().SetBodyLinearVelocity(arm, Vec3d(speed, 0.0, 0.0), false);
+        rig.Frames(PushFrames);
+        return math::Abs(rig.Read(arm).location.x - rest);
+    };
+    auto unscaled = [](double reach) noexcept {
+        return reach > StiffLinearLimit * UnscaledLimitLow &&
+               reach < StiffLinearLimit * ScaledLimitLow;
+    };
+
+    CHECK(unscaled(reachAfterPush(PushSpeed)));
+
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        component.SetConstraintProfile(rig.assets.Intern("arm"), rig.assets.Intern("stiff"));
+    });
+    CHECK(unscaled(reachAfterPush(-PushSpeed)));
+
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetAngularLimits(rig.assets.Intern("arm"), 0.0f, 0.0f, 0.0f));
+    });
+    CHECK(unscaled(reachAfterPush(PushSpeed)));
 }
 
 // 장면이 끊으면 constraintBroken이 physics asset 번호와 함께 한 번 난다. 장면 constraint는 남는다

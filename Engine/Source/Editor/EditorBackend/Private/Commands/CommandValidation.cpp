@@ -101,6 +101,15 @@ void CloseScope(TransactionHistory& history, uint64 id) noexcept {
     }
 }
 
+EditWrite WrittenOf(Result<void> done) noexcept {
+    if (!done) {
+        return EditWrite{
+            .state = EditWriteState::NotWritten, .changed = false, .error = done.Error()};
+    }
+
+    return EditWrite{.state = EditWriteState::Written, .changed = true, .error = ErrorCode::None};
+}
+
 // 18.6절 5단계다.
 bool CheckTargets(const EditDocument& document, ObjectRegistry& registry,
                   const ObjectAccessContext& access, Span<const ObjectHandle> targets,

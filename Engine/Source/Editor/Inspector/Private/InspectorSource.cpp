@@ -1,5 +1,6 @@
 #include "InspectorSource.h"
 
+#include "Editors/DefaultValueEditors.h"
 #include "InspectorBuilder.h"
 #include "InspectorLog.h"
 
@@ -133,8 +134,9 @@ Result<void> InspectorSource::SetTargets(const InspectorTargets& targets) noexce
 
     if (base_.IsValid()) {
         TypeRegistry& types = Registry().Types();
-        InspectorBuilder builder(allocator_, types, table_,
-                                 InspectorCounter{.function = &CountElements, .user = this});
+        InspectorBuilder builder(
+            allocator_, types, table_,
+            InspectorQueries{.count = &CountElements, .shape = &QueryShape, .user = this});
         if (auto built = builder.Build(base_); !built) {
             Log::Warning(LogInspector, "The Inspector could not build the rows of {Type} ({Error})",
                          base_.Name(), ErrorCodeName(built.Error()));
@@ -235,12 +237,15 @@ Result<void> InspectorSource::AcceptTargets(const InspectorTargets& targets) noe
 
 void InspectorSource::ReadValues() noexcept {
     readRevision_ = document_ != nullptr ? document_->Revision() : 0;
-    // 머리 먼저: 원소 수가 지을 때와 다르면 표를 다시 지어야 한다(원소 행 읽기 실패는 알리지
-    // 않는다 — 다시 짓기가 고친다, 29장 ST6b3b 세부 3).
+    // 머리·모양 먼저: 원소 수나 Optional 모양이 지을 때와 다르면 표를 다시 지어야 한다(원소 행
+    // 읽기 실패는 알리지 않는다 — 다시 짓기가 고친다, 29장 ST6b3b 세부 3·ST6b3c 세부 3).
     structureChanged_ = false;
     for (InspectorNode& node : table_.nodes) {
         if (node.kind == InspectorNodeKind::Container) {
             ReadContainer(node);
+        } else if (node.kind == InspectorNodeKind::Optional ||
+                   node.kind == InspectorNodeKind::Instanced) {
+            ReadShapeNode(node);
         }
     }
 
@@ -250,7 +255,7 @@ void InspectorSource::ReadValues() noexcept {
     ErrorCode firstError = ErrorCode::None;
     uint32 failed = 0;
     for (InspectorNode& node : table_.nodes) {
-        if (node.kind != InspectorNodeKind::Value) {
+        if (!IsValueNode(node)) {
             continue;
         }
 
@@ -338,7 +343,7 @@ Result<InspectorValueState> InspectorSource::ReadField(uint64 key, FieldValue& o
         return Result<InspectorValueState>::Failure(ErrorCode::NotFound);
     }
 
-    if (node->kind != InspectorNodeKind::Value) {
+    if (!IsValueNode(*node)) {
         return Result<InspectorValueState>::Failure(ErrorCode::Unsupported);
     }
 
@@ -357,8 +362,8 @@ void InspectorSource::ReadOne(InspectorNode& node) noexcept {
 
 bool InspectorSource::CanWrite(uint64 key) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    return node != nullptr && node->kind == InspectorNodeKind::Value && commands_ != nullptr &&
-           !node->readOnly && !node->unreadable;
+    return node != nullptr && IsValueNode(*node) && commands_ != nullptr && !node->readOnly &&
+           !node->unreadable;
 }
 
 Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
@@ -367,7 +372,7 @@ Result<InspectorNode*> InspectorSource::WritableNode(uint64 key) noexcept {
         return Result<InspectorNode*>::Failure(ErrorCode::NotFound);
     }
 
-    if (node->kind != InspectorNodeKind::Value) {
+    if (!IsValueNode(*node)) {
         return Result<InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
@@ -538,7 +543,7 @@ Result<CommandResult> InspectorSource::CancelDrag(uint64 key) noexcept {
 
 uint64 InspectorSource::MemberKey(uint64 key, StringView member) const noexcept {
     const InspectorNode* node = table_.Find(key);
-    if (node == nullptr || node->kind != InspectorNodeKind::Struct) {
+    if (node == nullptr || !HasMemberNodes(*node)) {
         return 0;
     }
 
@@ -558,7 +563,7 @@ InspectorSource::WriteMembers(uint64 key, Span<const InspectorMemberValue> value
         return Result<CommandResult>::Failure(ErrorCode::NotFound);
     }
 
-    if (parent->kind != InspectorNodeKind::Struct) {
+    if (!HasMemberNodes(*parent)) {
         return Result<CommandResult>::Failure(ErrorCode::Unsupported);
     }
 
@@ -735,6 +740,8 @@ bool InspectorSource::Describe(uint64 key, ui::PropertyGridItem& out) const noex
     case InspectorNodeKind::Value:
     case InspectorNodeKind::Struct:
     case InspectorNodeKind::Key:
+    case InspectorNodeKind::Optional:
+    case InspectorNodeKind::Instanced:
         out.kind = node->element != InspectorNoElement ? ui::PropertyGridItemKind::ArrayElement
                                                        : ui::PropertyGridItemKind::Property;
         out.arrayIndex = node->element != InspectorNoElement ? node->element : 0;
@@ -798,7 +805,21 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
         return Result<SharedPtr<ui::Element>>::Success(label.Value());
     }
 
+    const FieldHandle handle(*this, item.key);
+    const InspectorValueArgs args{
+        .handle = handle, .item = item, .allocator = allocator, .ui = ui_};
     const InspectorValueFactory factory = editors_->Find(node->value);
+
+    // Optional 칸은 모양이 원본 몫이라 여기서 짓는다(안쪽 칸만 등록부 공장 — 29장 ST6b3c 세부 3).
+    if (node->kind == InspectorNodeKind::Optional) {
+        auto cell = MakeOptionalValue(args, node->shape, factory);
+        if (!cell) {
+            return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
+        }
+
+        return KeepCell(item.key, Move(cell.Value()));
+    }
+
     if (factory == nullptr) {
         if (node->kind == InspectorNodeKind::Struct) {
             return EmptyValue(allocator);
@@ -817,20 +838,22 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
         return EmptyValue(allocator);
     }
 
-    const FieldHandle handle(*this, item.key);
-    auto cell = factory(
-        InspectorValueArgs{.handle = handle, .item = item, .allocator = allocator, .ui = ui_});
+    auto cell = factory(args);
     if (!cell) {
         return Result<SharedPtr<ui::Element>>::Failure(cell.Error());
     }
 
+    return KeepCell(item.key, Move(cell.Value()));
+}
+
+Result<SharedPtr<ui::Element>> InspectorSource::KeepCell(uint64 key,
+                                                         InspectorValueCell&& cell) noexcept {
     // 다시 보일 칸을 기억한다(같은 행의 앞 칸은 격자가 버렸다 — 새 칸으로 바꾼다).
-    if (cell.Value().element && cell.Value().sync.IsBound()) {
-        LiveCell live{
-            .key = item.key, .element = cell.Value().element, .sync = Move(cell.Value().sync)};
+    if (cell.element && cell.sync.IsBound()) {
+        LiveCell live{.key = key, .element = cell.element, .sync = Move(cell.sync)};
         LiveCell* same = nullptr;
         for (LiveCell& existing : cells_) {
-            if (existing.key == item.key) {
+            if (existing.key == key) {
                 same = &existing;
                 break;
             }
@@ -843,7 +866,7 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
         }
     }
 
-    return Result<SharedPtr<ui::Element>>::Success(Move(cell.Value().element));
+    return Result<SharedPtr<ui::Element>>::Success(Move(cell.element));
 }
 
 usize InspectorSource::LiveCellCount() const noexcept {

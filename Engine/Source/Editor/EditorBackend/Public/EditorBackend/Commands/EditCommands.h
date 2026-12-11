@@ -71,6 +71,38 @@ public:
     CommandResult EditContainer(const CommandHeader& header, Span<const ObjectHandle> targets,
                                 PropertyPath path, ContainerOp op, StringView title = {}) noexcept;
 
+    // targets의 Optional 필드 path(끝 선택자 없음)를 켜거나 끈다(18.6절 명령 표, Docs/Design/
+    // RocksStrata 29장 ST6b3c 세부 2 — UE IPropertyHandleOptional::SetOptionalValue·
+    // ClearOptionalValue). set이면 모든 대상을 기본 값으로 set하고(이미 set인 대상도 — UE "Set all
+    // to Value"), 아니면 set인 대상만 unset으로 만든다. 단일 값 Optional은 기본 값(EditContainer
+    // 새 원소 규칙)을 present로 쓰고, Optional<값 struct>는 struct 기본 값을 만든다. 1–6단계의 필드
+    // 몫과 8단계를 본다. 거부: Optional 필드가 아니거나 끝 선택자가 있음 TypeMismatch, 기본 enum
+    // 값을 정하지 못함 InvalidValue. title은 자기 범위 제목이다(비면 "Set Optional"·"Clear
+    // Optional").
+    //
+    // 사용 예(Inspector "Set to Value" 단추):
+    //   const PathStep steps[] = {{MaybeCountId}};
+    //   auto result = commands.SetOptional(header, selected, PropertyPath{steps}, true);
+    CommandResult SetOptional(const CommandHeader& header, Span<const ObjectHandle> targets,
+                              PropertyPath path, bool set, StringView title = {}) noexcept;
+
+    // targets의 InstancedStruct 값 path(필드·struct 멤버·배열 원소 Index·Map 값 Key)를 struct
+    // type의 기본 값으로 바꾸거나(type이 0이면 비운다) 한다(18.6절 명령 표, 29장 ST6b3c 세부 2 —
+    // UE SInstancedStructPicker "Set Struct", InitializeAs). 같은 형이어도 기본 값으로 바꾸고,
+    // 비우기는 이미 빈 대상을 바꾸지 않는다. 1–6단계의 필드 몫(끝 선택자를 뗀 필드 경로로)과
+    // 8단계를 본다. 거부: 값이 InstancedStruct가 아님 TypeMismatch, type 미등록
+    // InvalidValue(NotFound), struct가 아님·담을 수 없음·Base 자신이나 파생이 아님
+    // InvalidValue(InvalidArgument), 원소 번호가 원소 수 이상·Map 키 없음
+    // InvalidValue(InvalidArgument·NotFound, 대상 색인). 위치 깊이 + struct 깊이가 MaxStructDepth를
+    // 넘으면 쓰기에서 Failed다. title은 자기 범위 제목이다(비면 "Set Struct").
+    //
+    // 사용 예(Inspector 형 콤보):
+    //   const PathStep steps[] = {{PayloadId}};
+    //   auto result = commands.SetInstancedType(header, selected, PropertyPath{steps},
+    //                                           GeneratedType<WeaponRow>::Id());
+    CommandResult SetInstancedType(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                   PropertyPath path, TypeId type, StringView title = {}) noexcept;
+
     // 기록부 Undo·Redo다(revision을 검사한다). 되돌릴 것이 없거나 적용이 실패하면 Failed(그
     // 오류)다. 첫 단계를 쓴 뒤의 실패(구조 단계를 되쓰지 못함 — 그 오류, 대상별 실패 — 첫 오류)도
     // Failed이고 outcome이 객체별 수를 알린다(18.9절 "쓴 뒤 실패").

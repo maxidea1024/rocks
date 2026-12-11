@@ -26,6 +26,7 @@ namespace rocks::test::skeletal_mesh_physics_load_tests_file {
 
 using asset_test::FixedId;
 using skinned_mesh_component_tests_file::EmptyActor;
+using skinned_mesh_component_tests_file::SettingsFixture;
 
 namespace {
 
@@ -182,6 +183,15 @@ struct SkinnedLoadRig {
         }
 
         ready = ready && source.Get() != nullptr;
+        // 설정 문맥은 형식 등록 뒤에 만든다(물리 상태 생성이 읽는 CVar).
+        if (ready) {
+            auto settingsMade = UniquePtr<SettingsFixture>::TryMake(allocator, allocator, types);
+            ready = settingsMade.IsOk() && settingsMade.Value()->ready;
+            if (settingsMade) {
+                settings = Move(settingsMade.Value());
+            }
+        }
+
         subsystemTypes[0] = ComponentAssetLoader::Type();
         subsystemTypes[1] = PhysicsWorldSubsystem::Type();
         subsystemTypes[2] = BodyMaterialResolverSubsystem::Type();
@@ -677,6 +687,8 @@ struct SkinnedLoadRig {
     asset_test::TestLoaderWorker worker;
     UniquePtr<AssetManager> manager;
     WorldSubsystemType subsystemTypes[LoadSubsystemCount];
+    // 물리 상태 생성이 읽는 CVar의 설정 문맥이다(World는 소멸자 본문에서 먼저 없앤다).
+    UniquePtr<SettingsFixture> settings;
     UniquePtr<World> world;
     bool ready = false;
 };

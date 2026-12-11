@@ -546,7 +546,18 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     }
 
     auto resolved = TryResolveCollision();
-    return resolved && resolved.Value().collisionEnabled != CollisionEnabled::NoCollision;
+    return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
+}
+
+void PrimitiveComponent::SetAlwaysCreatePhysicsState(bool always) noexcept {
+    if (alwaysCreatePhysicsState_ == always) {
+        return;
+    }
+
+    alwaysCreatePhysicsState_ = always;
+    // 등록 중이면 원함이 바뀐 물리 상태를 바로 맞춘다(UE는 다음 EnsurePhysicsStateCreated까지
+    // 그대로다 — 9.9.10절).
+    UpdateBodyCollision();
 }
 
 Result<void> PrimitiveComponent::CreateSystemState(SystemStateKind kind) noexcept {
@@ -670,20 +681,23 @@ void PrimitiveComponent::DispatchWakeEvents(bool awake) noexcept {
         }
     }
 
-    // 이 컴포넌트에 직접 weld된 자식에 전한다(UE DispatchWakeEvents — :3623-3637, 7.1.23절).
-    // handler가 계층을 바꿀 수 있어 하나씩 다시 읽는다.
+    // 이 컴포넌트의 루트 body에 직접 weld된 자식에 전한다(UE DispatchWakeEvents — :3623-3637,
+    // 7.1.23절: 자식 WeldParent == GetBodyInstance(None)). 뼈마다 body를 가진 파생은 루트 body에
+    // weld된 자식만이고 다른 뼈 body에 weld된 자식은 받지 않는다(PhysicsModule 9.9.7절). handler가
+    // 계층을 바꿀 수 있어 하나씩 다시 읽는다.
     if (!HasWorld()) {
         return;
     }
 
     const ObjectHandle self = Handle();
+    const PhysicsBodyHandle rootBody = RootPhysicsBody();
     for (usize index = 0; index < Children().Size(); ++index) {
-        (void)world.With<PrimitiveComponent>(Children()[index],
-                                             [&](PrimitiveComponent& child) noexcept {
-                                                 if (child.weldRoot_ == self) {
-                                                     child.DispatchWakeEvents(awake);
-                                                 }
-                                             });
+        (void)world.With<PrimitiveComponent>(
+            Children()[index], [&](PrimitiveComponent& child) noexcept {
+                if (child.weldRoot_ == self && !rootBody.IsNull() && child.weldBody_ == rootBody) {
+                    child.DispatchWakeEvents(awake);
+                }
+            });
     }
 }
 

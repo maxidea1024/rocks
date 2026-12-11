@@ -889,6 +889,10 @@ protected:
     // 자기 뼈 body면 그 장면 자세(위치·회전)와 생성 scale이다(UE GetUnrealWorldTransform +
     // Scale3D — 9.9.7절 PH9e8a). 자기 body가 아니거나 장면 읽기가 실패하면 기반 값이다.
     Transform WeldTargetWorldTransform(PhysicsBodyHandle body) const noexcept override;
+    // 자기 뼈 body면 그 body 실행 값이다(UE WeldParent BodyInstance — 9.9.7절 PH9e8b). 아니면
+    // null이다.
+    BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept override;
+    const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept override;
     // per-poly 모드(SkeletalMeshPerPolyPhysics.cpp — 9.9.1절 PH9e2b2)의 body 형상(쉬는 자세
     // deformable 삼각형 원소 하나, complex-as-simple — UE GetBodySetup), 삼각형 재질(슬롯 물리
     // 재질 — UE GetComplexPhysicalMaterials), 대체 재질(슬롯 0 — UE GetSimplePhysicalMaterial)이다.
@@ -937,7 +941,11 @@ private:
     // 장면 constraint 칸 index가 끊겼는지다(handle 없음은 거짓). 읽기 실패면 Warning 뒤 참(값을
     // 넣지 않게)이다.
     bool IsConstraintBroken(usize index) const noexcept;
-    // constraintValues_[index]를 장면 constraint에 넣는다(선형 한계 × constraintScale_ — handle이
+    // constraint index의 선형 한계에 곱할 scale이다(scaleLinearLimits면 constraintScale_, 아니면 1
+    // — PhysicsModule 9.9.11절).
+    double LinearLimitScale(usize index) const noexcept;
+
+    // constraintValues_[index]를 장면 constraint에 넣는다(선형 한계 × LinearLimitScale — handle이
     // 없거나 끊겼으면 무동작). 장면이 거부하면 Warning이다.
     void PushConstraintValues(usize index) noexcept;
     // constraintValues_[index]의 drive만 장면 constraint에 넣는다(handle이 없거나 끊겼으면

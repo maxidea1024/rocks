@@ -783,6 +783,18 @@ Result<void> CaptureVariant(EditorPackageSet& set, World& world, const PrefabSav
         return unsaveable();
     }
 
+    // variant는 원점을 담지 않는다 — 인스턴스를 옮겼으면 그 이동은 저장되지 않는다(root relative
+    // 편집은 override로 저장된다).
+    const Transform identity = Transform::Identity();
+    if (!(record->transform.rotation == identity.rotation) ||
+        !(record->transform.translation == identity.translation) ||
+        !(record->transform.scale == identity.scale)) {
+        Log::Warning(LogPrefabEditing,
+                     "Prefab {Prefab} variant instance {Instance} was moved; a variant stores no "
+                     "origin and the move is not saved",
+                     asset.value, record->instanceGuid);
+    }
+
     base = record->asset;
     PrefabPlacementCaptureInput capture;
     if (input.inputs.fill != nullptr) {

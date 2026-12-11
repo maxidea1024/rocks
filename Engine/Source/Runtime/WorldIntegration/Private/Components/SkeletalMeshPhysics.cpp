@@ -11,6 +11,8 @@
 #include <WorldIntegration/Components/SkeletalMeshComponent.h>
 #include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
+#include "../Physics/RagdollSettings.h"
+
 // SkeletalMeshComponent 래그돌 물리 상태의 생성·파괴·찾기다(Docs/Design/PhysicsModule 9.5절 PH9d1 —
 // UE SkeletalMeshComponentPhysics.cpp InitArticulated·TermArticulated·GetBodyInstance·
 // ForEachBodyBelow).
@@ -88,7 +90,7 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
     // UE ShouldCreatePhysicsState·InitArticulated 조건(9.5절 1): 장면, physics asset·메시 사본,
     // follower 아님(follower에는 body가 없다), override 재질 대기 아님, 충돌 켬. per-poly 모드는
     // physics asset과 원천 유무를 보지 않는다(9.9.1절 PH9e2b2 — 원천이 없으면 만들기가 Warning 뒤
-    // body 없이 둔다).
+    // body 없이 둔다). 충돌 켬은 alwaysCreatePhysicsState면 NoCollision도 받는다(9.9.10절).
     const bool needsPhysicsAsset = !EnablesPerPolyCollision();
     if (!HasWorld() || GetWorld().GetPhysicsScene() == nullptr ||
         (needsPhysicsAsset && GetPhysicsAsset() == nullptr) || LoadedSkinnedMesh() == nullptr ||
@@ -97,7 +99,7 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
     }
 
     auto resolved = TryResolveCollision();
-    return resolved && resolved.Value().collisionEnabled != CollisionEnabled::NoCollision;
+    return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
 }
 
 Result<void> SkeletalMeshComponent::CreateSystemState(SystemStateKind kind) noexcept {
@@ -202,14 +204,20 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
     auto ownerState = GetWorld().GetActorState(GetOwner());
     const bool ownerPlaying = ownerState && ownerState.Value() == ActorState::Playing;
     const bool hasOverrideMaterial = HasOverrideBodyMaterial();
+    // UE p.RagdollPhysics(9.9.9절): 거짓이면 루트 body만 장면 body로 만든다. 생성마다 한 번 읽는다.
+    const bool ragdollEnabled = ragdoll_settings::RagdollEnabledVar.Get();
     usize deferredConvexes = 0;
     for (usize index = 0; index < asset.bodies.Size(); ++index) {
         const PhysicsAssetBodyShared& body = asset.bodies[index];
         const int32 bone = BoneIndex(body.boneName);
+        // 래그돌을 끄면 루트가 아닌 body는 실행 값만 두고 장면 body를 만들지 않는다(UE는 InitBody
+        // 전에 건너뛰어 bSimulatePhysics 거짓·무게 0이다).
+        const bool skipped = !ragdollEnabled && static_cast<int32>(index) != root;
         // Static·Stationary 컴포넌트는 모두 Static body라 시뮬레이션 표지도 거짓이다.
         const bool simulate =
-            movable && SimulatesAtCreation(body.physicsType, resolved.Value().collisionEnabled,
-                                           componentSettings.simulatePhysics);
+            !skipped && movable &&
+            SimulatesAtCreation(body.physicsType, resolved.Value().collisionEnabled,
+                                componentSettings.simulatePhysics);
         // 뼈가 없는 body는 UE InitBody를 하지 않아 무게가 기본 0이다. 형상만 없는 body는
         // 무게·표지를 규칙대로 두고, 시뮬레이션 판정(IsBodySimulating)이 빈 handle을 거짓으로 본다.
         const float weight =
@@ -233,7 +241,7 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             ApplyComponentSettings(componentSettings, static_cast<int32>(index) == root, settings);
         }
 
-        if (bone >= 0 && !body.elements.IsEmpty()) {
+        if (bone >= 0 && !skipped && !body.elements.IsEmpty()) {
             auto boneWorld = BoneWorldTransform(static_cast<uint32>(bone));
             if (!boneWorld) {
                 DestroyArticulated();
@@ -326,7 +334,10 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             desc.parentFrame.translation =
                 constraint.parentFrame.translation * bodyScales_[static_cast<usize>(parent)];
             desc.limits = constraint.defaults.limits;
-            desc.limits.linearLimit *= constraintScale_;
+            if (constraint.scaleLinearLimits) {
+                desc.limits.linearLimit *= constraintScale_;
+            }
+
             desc.drives = constraint.defaults.drives;
             desc.breaking = constraint.defaults.breaking;
             desc.disableCollision = constraint.defaults.disableCollision;

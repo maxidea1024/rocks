@@ -226,9 +226,11 @@ constexpr double RecombineAbsoluteTolerance = 1.0 / 512.0;
 constexpr double RecombineRelativeTolerance = 0.005;
 constexpr uint32 MinimumRecombineVisiblePixels = 50;
 // 장면 I 반투명 profile 큐브(32.6.17절 RS9b2b3)다: GPU 두 view 차(Deferred − Forward+)와 CPU lobe
-// 차(이중 − 단일)를 대조하는 절대 허용이다(같은 셰이더·표면이라 공통 오차가 상쇄돼 half 반올림만
-// 남는다). CPU lobe 차가 이 허용보다 큰 안쪽 픽셀이 MinimumDualLobePixels 이상이어야 한다.
+// 차(이중 − 단일)를 대조하는 허용이다(같은 셰이더·표면이라 공통 오차가 상쇄돼 half 반올림만
+// 남는다 — 절대 1/512 + 두 값 가운데 큰 쪽 × half ULP 둘(2^-9)). CPU lobe 차가 절대 허용보다 큰
+// 안쪽 픽셀이 MinimumDualLobePixels 이상이어야 한다.
 constexpr double TranslucentLobeDeltaTolerance = 1.0 / 512.0;
+constexpr double TranslucentLobeDeltaRelativeTolerance = 1.0 / 512.0;
 
 // 세 값(x, y, z)의 단위 벡터다.
 Vec3d Normalized(const double* value) noexcept {
@@ -1333,8 +1335,19 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
                 // 픽셀이 있어야 한다(어두운 면은 lobe 차가 참조 허용보다 작다).
                 const Vec3d gpuDelta = actual[1] - actual[0];
                 const Vec3d cpuDelta = dual - single;
-                if (!Within(gpuDelta, cpuDelta, TranslucentLobeDeltaTolerance, 0.0) &&
-                    translucentDeltaMismatches++ < PrintedMismatches) {
+                bool deltaWithin = true;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    // 두 readback이 각각 half로 반올림되므로 허용은 큰 쪽 값의 half ULP 둘만큼
+                    // 커진다.
+                    const double magnitude =
+                        math::Max(math::Abs(actual[0][channel]), math::Abs(actual[1][channel]));
+                    deltaWithin =
+                        deltaWithin && math::Abs(gpuDelta[channel] - cpuDelta[channel]) <=
+                                           TranslucentLobeDeltaTolerance +
+                                               TranslucentLobeDeltaRelativeTolerance * magnitude;
+                }
+
+                if (!deltaWithin && translucentDeltaMismatches++ < PrintedMismatches) {
                     printf("    %s scene I translucent lobe delta (%d, %d) = (%.5f, %.5f, %.5f), "
                            "CPU (%.5f, %.5f, %.5f)\n",
                            label, x, y, gpuDelta.x, gpuDelta.y, gpuDelta.z, cpuDelta.x, cpuDelta.y,
@@ -1554,13 +1567,15 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
     }
 
     printf("    %s scene I scattering: recombine pass Deferred %u off %u Forward+ %u, order frame "
-           "%u (recombine passes %u, after lighting %u, before fog %u), profile %u, mismatches "
-           "lit %u recombined %u from lit %u, recombine visible %u, alpha off %u recombined %u\n",
+           "%u (recombine passes %u, after lighting %u, before atmosphere %u, atmosphere before "
+           "fog %u), profile %u, mismatches lit %u recombined %u from lit %u, recombine visible "
+           "%u, alpha off %u recombined %u\n",
            label, run.deferredRecombined ? 1u : 0u, run.scatterOffRecombined ? 1u : 0u,
            run.forwardRecombined ? 1u : 0u, run.passOrderPresent ? 1u : 0u, run.recombinePasses,
-           run.recombineAfterLighting ? 1u : 0u, run.fogAfterRecombine ? 1u : 0u,
-           scatterProfilePixels, scatterLitMismatches, scatterFinalMismatches, recombineMismatches,
-           recombineVisible, offAlphaPixels, finalAlphaPixels);
+           run.recombineAfterLighting ? 1u : 0u, run.atmosphereAfterRecombine ? 1u : 0u,
+           run.fogAfterAtmosphere ? 1u : 0u, scatterProfilePixels, scatterLitMismatches,
+           scatterFinalMismatches, recombineMismatches, recombineVisible, offAlphaPixels,
+           finalAlphaPixels);
     // 재합성 pass는 산란 켬 Deferred view에 profile 그리기가 있을 때만 붙는다(GBuffer D가 없는
     // 장치는 profile 그리기가 빠져 mask에 없다 — 32.6.14절).
     check(run.deferredRecombined == run.deferredCustomData,
@@ -1575,7 +1590,10 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
     if (run.deferredCustomData) {
         check(run.recombineAfterLighting,
               "scene I recombine pass directly follows the Deferred lighting pass");
-        check(run.fogAfterRecombine, "scene I height fog pass comes after the recombine pass");
+        check(run.atmosphereAfterRecombine,
+              "scene I sky atmosphere pass comes after the recombine pass");
+        check(run.fogAfterAtmosphere,
+              "scene I height fog pass comes after the sky atmosphere pass");
     }
 
     // 반투명 profile 큐브(32.6.17절 RS9b2b3)는 GBuffer D가 없는 장치도 본다.

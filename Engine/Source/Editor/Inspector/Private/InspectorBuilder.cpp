@@ -67,15 +67,16 @@ bool IsContainerField(const FieldSchema& field) noexcept {
            IsKeyedField(field);
 }
 
-// 마디로 보이는 필드인지다: 노출(Edit·DisplayOnly)된 단일 값·struct·배열·정적 배열·Set·Map 필드.
-// Event·노출 없음·Optional·InstancedStruct(ST6b3c)·Opaque는 아니다.
+// 마디로 보이는 필드인지다: 노출(Edit·DisplayOnly)된 단일 값·struct·배열·정적 배열·Set·Map·
+// Optional·InstancedStruct 필드. Event·노출 없음·Opaque는 아니다.
 bool IsShownField(const FieldSchema& field) noexcept {
     if (field.kind == FieldKind::Event || field.editor == nullptr ||
         field.editor->exposure == EditExposure::None) {
         return false;
     }
 
-    return field.value.kind == ValueKind::Struct || IsContainerField(field) ||
+    return field.value.kind == ValueKind::Struct || field.value.kind == ValueKind::Optional ||
+           field.value.kind == ValueKind::InstancedStruct || IsContainerField(field) ||
            HasValueKindProperty(field.value.kind, ValueKindProperty::WholeFieldValue);
 }
 
@@ -241,8 +242,8 @@ Result<void> MemberOrder(StructView view, Array<uint32>& order, Allocator& alloc
         order, allocator);
 }
 
-// 타입 표시 이름이다(편집 블록 DisplayName, 없으면 도구 이름의 기본 표시 이름 — EditorMetadata
-// 1.4절).
+} // namespace
+
 Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept {
     if (schema.editor != nullptr && schema.editor->displayName.Size() != 0) {
         return out.TryAssign(ViewOf(schema.editor->displayName));
@@ -251,8 +252,6 @@ Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept {
     return DefaultDisplayName(ViewOf(schema.toolName.Size() != 0 ? schema.toolName : schema.name),
                               out);
 }
-
-} // namespace
 
 // 범주에 놓일 필드 하나다: 필드, 그 struct view, 그 자리까지의 경로·상태(FlattenStruct로 올린
 // 멤버면 struct 단계를 지난다), 범주 경로.
@@ -664,9 +663,13 @@ Result<void> InspectorBuilder::AddField(const FieldSchema& field, StructView fie
         }
 
         const bool arrayField = IsContainerField(field);
-        const InspectorNodeKind kind = structField  ? InspectorNodeKind::Struct
-                                       : arrayField ? InspectorNodeKind::Container
-                                                    : InspectorNodeKind::Value;
+        const bool optionalField = field.value.kind == ValueKind::Optional;
+        const bool instancedField = field.value.kind == ValueKind::InstancedStruct;
+        const InspectorNodeKind kind = structField      ? InspectorNodeKind::Struct
+                                       : arrayField     ? InspectorNodeKind::Container
+                                       : optionalField  ? InspectorNodeKind::Optional
+                                       : instancedField ? InspectorNodeKind::Instanced
+                                                        : InspectorNodeKind::Value;
         auto added = AddNode(kind, parent, seed);
         if (!added) {
             done = Result<void>::Failure(added.Error());
@@ -676,6 +679,10 @@ Result<void> InspectorBuilder::AddField(const FieldSchema& field, StructView fie
                 done = AddMembers(fieldStruct, added.Value(), frame);
             } else if (done && arrayField) {
                 done = AddElements(field, fieldStruct, added.Value(), seed, frame);
+            } else if (done && optionalField) {
+                done = AddOptional(field, fieldStruct, added.Value(), frame);
+            } else if (done && instancedField) {
+                done = AddInstanced(added.Value(), frame);
             }
         }
     }
@@ -755,6 +762,51 @@ Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& fi
     return Result<void>::Success();
 }
 
+Result<void> InspectorBuilder::AddOptional(const FieldSchema& field, StructView innerStruct,
+                                           uint32 index, Frame& frame) noexcept {
+    // 행 값 형식은 안쪽 형식이다(모든 대상이 set이면 단일 값은 이 마디로 읽고 쓴다 — PathRead의
+    // present).
+    const bool structInner = field.element.kind == ValueKind::Struct;
+    InspectorShape shape;
+    if (queries_.shape != nullptr) {
+        TypeLease unused;
+        queries_.shape(queries_.user, table_.PathOf(table_.nodes[index]), ValueKind::Optional,
+                       structInner, shape, unused);
+    }
+
+    InspectorNode& node = table_.nodes[index];
+    node.value = field.element;
+    node.shape = shape;
+    if (!structInner || shape.state != InspectorShapeState::Same || !shape.set) {
+        return Result<void>::Success();
+    }
+
+    return AddMembers(innerStruct, index, frame);
+}
+
+Result<void> InspectorBuilder::AddInstanced(uint32 index, Frame& frame) noexcept {
+    // 모든 대상이 같은 형으로 차 있으면 담긴 struct 멤버가 자식이다(멤버 경로는 그 struct 필드
+    // 단계 — 리플렉션 B9j). 표가 그 lease를 쥐어 멤버 스키마를 지킨다.
+    InspectorShape shape;
+    TypeLease lease;
+    if (queries_.shape != nullptr) {
+        queries_.shape(queries_.user, table_.PathOf(table_.nodes[index]),
+                       ValueKind::InstancedStruct, false, shape, lease);
+    }
+
+    table_.nodes[index].shape = shape;
+    if (shape.state != InspectorShapeState::Same || !shape.set || !lease.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    const StructView view = lease.Struct();
+    if (auto kept = table_.leases.TryPushBack(Move(lease)); !kept) {
+        return kept;
+    }
+
+    return AddMembers(view, index, frame);
+}
+
 Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView elementStruct,
                                            uint32 container, uint64 seed, Frame& frame) noexcept {
     // 원소 수(Set·Map은 키도)는 정적 배열이면 고정, 아니면 원본에 묻는다(대상마다 다르면 원소 행
@@ -766,9 +818,9 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
     if (field.value.kind == ValueKind::StaticArray) {
         elements.count = field.maxElements;
         known = true;
-    } else if (counter_.function != nullptr) {
-        known = counter_.function(counter_.user, table_.PathOf(table_.nodes[container]), keyed,
-                                  elements);
+    } else if (queries_.count != nullptr) {
+        known =
+            queries_.count(queries_.user, table_.PathOf(table_.nodes[container]), keyed, elements);
     }
 
     // 원본은 Set·Map 키를 원소 수만큼 준다(아니면 계약 위반).
@@ -795,9 +847,11 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
     // Set 원소는 키뿐이라 Key 마디, Map 값·배열 원소는 값 종류대로다.
     const ValueType keyType = set ? field.element : field.key;
     const bool structElement = field.element.kind == ValueKind::Struct;
-    const InspectorNodeKind kind = set             ? InspectorNodeKind::Key
-                                   : structElement ? InspectorNodeKind::Struct
-                                                   : InspectorNodeKind::Value;
+    const bool instancedElement = field.element.kind == ValueKind::InstancedStruct;
+    const InspectorNodeKind kind = set                ? InspectorNodeKind::Key
+                                   : structElement    ? InspectorNodeKind::Struct
+                                   : instancedElement ? InspectorNodeKind::Instanced
+                                                      : InspectorNodeKind::Value;
     const uint32 last = frame.depth - 1;
     const PathStep saved = frame.steps[last];
     const uint32 savedKeys = frame.keyCount;
@@ -841,6 +895,8 @@ Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView 
 
         if (done && structElement) {
             done = AddMembers(elementStruct, added.Value(), frame);
+        } else if (done && instancedElement) {
+            done = AddInstanced(added.Value(), frame);
         }
     }
 

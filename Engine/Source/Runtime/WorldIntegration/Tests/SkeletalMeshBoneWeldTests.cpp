@@ -1,10 +1,16 @@
 // SkeletalMeshComponent 뼈 body weld 시험이다(Docs/Design/PhysicsModule 9.9.7절 PH9e8a): 시뮬레이션
 // 뼈 socket에 WeldTo하면 그 뼈 body에 합쳐짐(질량·ray hit — 뼈 이름 None), 풀기, 떨어지는 뼈를
 // 따라감, 자식 직접 이동의 다시 합치기, weldToKinematicParent면 kinematic 뼈에 합치고 mesh 이동을
-// 따라감, skeletal 물리 상태 파괴의 풀기(다시 만든 래그돌은 합치지 않음).
+// 따라감, skeletal 물리 상태 파괴·컴포넌트 파괴의 풀기(다시 만든 래그돌은 합치지 않음), 손자 weld
+// 옮기기, 운동 전환에도 weld 유지, weld 자식 body API를 뼈 body로(PH9e8b), 물리 handle·constraint
+// 컴포넌트가 weld 자식을 고르면 뼈 body(PH9e9 — 9.9.8절).
 #include "RagdollTestSupport.h"
 
 #include <World/Physics/HitResult.h>
+#include <World/Physics/PhysicsConstraintComponent.generated.h>
+#include <World/Physics/PhysicsConstraintComponent.h>
+#include <World/Physics/PhysicsHandleComponent.generated.h>
+#include <World/Physics/PhysicsHandleComponent.h>
 #include <World/Physics/QueryFilter.h>
 #include <World/Physics/WorldCollision.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -18,6 +24,7 @@ using ragdoll_test_support::BoneSpacing;
 using ragdoll_test_support::HandBody;
 using ragdoll_test_support::Near;
 using ragdoll_test_support::Ragdoll;
+using ragdoll_test_support::RootBody;
 using skinned_mesh_component_tests_file::EmptyActor;
 
 namespace {
@@ -33,6 +40,18 @@ constexpr double TraceReach = 1000.0;
 // 떨어지는 프레임 수와 떨어졌다고 볼 거리(cm)다.
 constexpr int FallFrames = 10;
 constexpr double FallDistance = 1.0;
+// 전달 시험의 arm 속도(cm/s)와 감쇠 값이다.
+constexpr double Speed = 50.0;
+constexpr float Damping = 0.5f;
+// 시뮬레이션 body가 잠드는 프레임 수와 전달 시험의 질량 scale이다. 잠듦은 Jolt 판정(문턱 아래
+// 속도로 기본 mTimeBeforeSleep 0.5초 = 60 Hz 30프레임)이라 여유를 둔 값이다.
+constexpr int SleepFrames = 45;
+constexpr float BoxMassScale = 2.0f;
+// handle이 끄는 프레임 수·허용 거리(cm)와 constraint가 붙잡는 프레임 수·허용 거리(cm)다.
+constexpr int PullFrames = 90;
+constexpr double PullTolerance = 3.0;
+constexpr int HoldFrames = 30;
+constexpr double HoldTolerance = 1.0;
 // 뼈 x 자리(cm)다(root 0 → arm → hand).
 constexpr double ArmX = BoneSpacing;
 constexpr double HandX = BoneSpacing * 2.0;
@@ -54,6 +73,46 @@ ObjectHandle SpawnLoose(Ragdoll& rig, bool gravity) noexcept {
         SharedPtr<const PhysicsAssetShared>(Move(physics)));
 }
 
+// constraint 없고 중력 없는 래그돌에서 root(Default)도 시뮬레이션한다(root·arm 시뮬레이션, hand
+// kinematic).
+ObjectHandle SpawnSimulatingRoot(Ragdoll& rig) noexcept {
+    SharedPtr<PhysicsAssetShared> physics =
+        rig.MakeMutablePhysics(BodyCollisionResponse::Enabled, false);
+    if (!physics) {
+        return {};
+    }
+
+    return rig.Spawn(
+        [](SkeletalMeshComponent& component) noexcept {
+            component.SetEnableGravity(false);
+            component.SetSimulatePhysics(true);
+        },
+        SharedPtr<const PhysicsAssetShared>(Move(physics)));
+}
+
+// 깨움 이벤트 시험이 세는 잠듦 수다(arm·root에 weld한 상자마다).
+struct WakeCounts {
+    static inline ObjectHandle armBox;
+    static inline ObjectHandle rootBox;
+    static inline int armSleeps = 0;
+    static inline int rootSleeps = 0;
+
+    static void Reset() noexcept {
+        armBox = {};
+        rootBox = {};
+        armSleeps = 0;
+        rootSleeps = 0;
+    }
+
+    static void OnSleep(WeakObjectRef<PrimitiveComponent> component) noexcept {
+        if (component.Handle() == armBox) {
+            ++armSleeps;
+        } else if (component.Handle() == rootBox) {
+            ++rootSleeps;
+        }
+    }
+};
+
 PhysicsBodyHandle BodyOf(Ragdoll& rig, ObjectHandle mesh, int32 body) noexcept {
     PhysicsBodyHandle handle;
     rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
@@ -63,9 +122,21 @@ PhysicsBodyHandle BodyOf(Ragdoll& rig, ObjectHandle mesh, int32 body) noexcept {
     return handle;
 }
 
+// 상자를 물리 충돌(PhysicsBody 물체)로 두고 location에 놓는다.
+bool ConfigureBox(BoxComponent& component, const Vec3d& location) noexcept {
+    return component.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf)).IsOk() &&
+           component.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics).IsOk() &&
+           component.SetCollisionObjectType(CollisionChannel::PhysicsBody).IsOk() &&
+           component.SetCollisionResponseToAllChannels(CollisionResponse::Block).IsOk() &&
+           component.SetWorldLocationAndRotation(location, component.WorldQuaternion()).IsOk();
+}
+
 // 다른 Actor에 상자(물리 충돌)를 (x, 0, BoxHeight)에 만들고 mesh socket에 WeldTo한다.
+// wakeEvents면 깨움 이벤트를 켜고 잠듦을 WakeCounts로 센다. simulate면 weld 전에 자기 시뮬레이션을
+// 켠다.
 ObjectHandle WeldBox(Ragdoll& rig, ObjectHandle mesh, double x, StringView socket,
-                     bool weldToKinematicParent = false) noexcept {
+                     bool weldToKinematicParent = false, bool wakeEvents = false,
+                     bool simulate = false) noexcept {
     World& world = *rig.fixture.world;
     auto actor = world.SpawnActor<EmptyActor>(SpawnParams{});
     if (!actor) {
@@ -79,15 +150,20 @@ ObjectHandle WeldBox(Ragdoll& rig, ObjectHandle mesh, double x, StringView socke
 
     const ObjectHandle box = added.Value();
     auto configured = world.With<BoxComponent>(box, [&](BoxComponent& component) noexcept {
-        if (!component.SetBoxExtent(Vec3d(BoxHalf, BoxHalf, BoxHalf)) ||
-            !component.SetCollisionEnabled(CollisionEnabled::QueryAndPhysics) ||
-            !component.SetCollisionObjectType(CollisionChannel::PhysicsBody) ||
-            !component.SetCollisionResponseToAllChannels(CollisionResponse::Block) ||
-            !component.SetWorldLocationAndRotation(Vec3d(x, 0.0, BoxHeight),
-                                                   component.WorldQuaternion())) {
+        if (!ConfigureBox(component, Vec3d(x, 0.0, BoxHeight))) {
             return false;
         }
 
+        if (wakeEvents) {
+            component.SetGenerateWakeEvents(true);
+            (void)component.componentSleep.TryAddLambda(
+                [](WeakObjectRef<PrimitiveComponent> slept) noexcept {
+                    WakeCounts::OnSleep(slept);
+                });
+        }
+
+        component.SetEnableGravity(false);
+        component.SetSimulatePhysics(simulate);
         component.WeldTo(mesh, socket, weldToKinematicParent);
         return true;
     });
@@ -242,6 +318,212 @@ TEST(SkeletalPhysics_BoneWeldToKinematicBone) {
     CHECK(Near(hit.impactPoint.z, BoxHeight + BoxHalf));
 }
 
+// weld 자식의 body API는 weld body(arm)에 한다(UE GetBodyInstance()의 WeldParent — PH9e8b): 질량은
+// arm body 질량이고 skeletal 합과 다르다. 속도는 arm에 하고 hand는 그대로다. 중력 끔은 arm만이고
+// skeletal 값(루트 body)은 그대로다. 감쇠는 arm 값이고, 깨움·깨어 있음은 arm 기준이다.
+TEST(SkeletalPhysics_BoneWeldForwardsApiToBone) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnLoose(rig, true);
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm");
+    REQUIRE(!box.IsNull());
+    REQUIRE(Welded(rig, box));
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    const PhysicsBodyHandle hand = BodyOf(rig, mesh, HandBody);
+
+    float boxMass = 0.0f;
+    float meshMass = 0.0f;
+    InspectBox(rig, box, [&](BoxComponent& component) noexcept { boxMass = component.GetMass(); });
+    rig.Inspect(mesh,
+                [&](SkeletalMeshComponent& component) noexcept { meshMass = component.GetMass(); });
+    CHECK(Near(boxMass, rig.Read(arm).mass));
+    CHECK(rig.Read(hand).mass > 0.0);
+    CHECK(meshMass > boxMass);
+
+    InspectBox(rig, box, [](BoxComponent& component) noexcept {
+        component.SetPhysicsLinearVelocity(Vec3d(0.0, Speed, 0.0));
+        CHECK(Near(component.GetPhysicsLinearVelocity().y, Speed));
+    });
+    CHECK(Near(rig.Read(arm).linearVelocity.y, Speed));
+    CHECK(NearLocation(rig.Read(hand).linearVelocity, Vec3d::Zero()));
+
+    InspectBox(rig, box, [](BoxComponent& component) noexcept {
+        component.SetPhysicsLinearVelocity(Vec3d::Zero());
+        component.SetEnableGravity(false);
+        CHECK(!component.IsGravityEnabled());
+        component.SetLinearDamping(Damping);
+        CHECK(component.GetLinearDamping() == Damping);
+        component.WakeRigidBody();
+        CHECK(component.RigidBodyIsAwake());
+    });
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.IsGravityEnabled());
+        CHECK(component.GetLinearDamping() != Damping);
+    });
+    const double armHeight = rig.Read(arm).location.z;
+    rig.Frames(FallFrames);
+    CHECK(Near(rig.Read(arm).location.z, armHeight));
+}
+
+// 상자에 weld된 손자는 상자가 뼈 body에 합쳐질 때 같이 뼈 body로 간다(WeldInto 자손 옮기기 —
+// UE Weld의 ShapeToBodiesMap 다시 weld).
+TEST(SkeletalPhysics_BoneWeldMovesNestedWelds) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnLoose(rig, false);
+    REQUIRE(!mesh.IsNull());
+    World& world = *rig.fixture.world;
+    auto actor = world.SpawnActor<EmptyActor>(SpawnParams{});
+    REQUIRE(actor);
+    auto boxAdded = world.AddComponent<BoxComponent>(actor.Value());
+    auto leafAdded = world.AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(boxAdded && leafAdded);
+    const ObjectHandle box = boxAdded.Value();
+    const ObjectHandle leaf = leafAdded.Value();
+    InspectBox(rig, box, [](BoxComponent& component) noexcept {
+        CHECK(ConfigureBox(component, Vec3d(ArmX, 0.0, BoxHeight)));
+        component.SetEnableGravity(false);
+        component.SetSimulatePhysics(true);
+    });
+    InspectBox(rig, leaf, [&](BoxComponent& component) noexcept {
+        CHECK(ConfigureBox(component, Vec3d(ArmX, 0.0, BoxHeight + Lift)));
+        component.WeldTo(box);
+    });
+    REQUIRE(Welded(rig, leaf));
+
+    InspectBox(rig, box, [&](BoxComponent& component) noexcept { component.WeldTo(mesh, "arm"); });
+    REQUIRE(Welded(rig, box));
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    InspectBox(rig, leaf, [&](BoxComponent& component) noexcept {
+        CHECK(component.WeldRoot() == mesh);
+        CHECK(component.PhysicsBody() == arm);
+    });
+    HitResult hit;
+    REQUIRE(TraceDown(rig, ArmX, 0.0, hit));
+    CHECK(hit.component == leaf);
+    CHECK(Near(hit.impactPoint.z, BoxHeight + Lift + BoxHalf));
+}
+
+// 뼈 body가 시뮬레이션에서 kinematic으로 바뀌어도 weld는 남는다(UE — 운동 전환은 형상을 두고
+// WeldParent를 바꾸지 않는다).
+TEST(SkeletalPhysics_BoneWeldSurvivesMotionSwitch) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnLoose(rig, false);
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm");
+    REQUIRE(!box.IsNull());
+    REQUIRE(Welded(rig, box));
+    rig.Inspect(mesh, [](SkeletalMeshComponent& component) noexcept {
+        component.SetAllBodiesSimulatePhysics(false);
+        CHECK(!component.IsBodySimulating(ArmBody));
+    });
+    rig.Frames(1);
+    CHECK(Welded(rig, box));
+    HitResult hit;
+    REQUIRE(TraceDown(rig, ArmX, 0.0, hit));
+    CHECK(hit.component == box);
+}
+
+// skeletal 컴포넌트를 지워도 weld 자식이 풀리고 자기 body를 만든다.
+TEST(SkeletalPhysics_BoneWeldReleasedOnDestroy) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnLoose(rig, false);
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm");
+    REQUIRE(!box.IsNull());
+    REQUIRE(Welded(rig, box));
+    REQUIRE(rig.fixture.world->DestroyComponent(mesh));
+    rig.Frames(1);
+    CHECK(!Welded(rig, box));
+    CHECK(HasOwnBody(rig, box));
+    // 부모 파괴 뒤 자리는 계층 규칙(고아 처리)이 정한다. 자기 body는 그 컴포넌트 자리에 있다.
+    PhysicsBodyHandle own;
+    InspectBox(rig, box, [&](BoxComponent& component) noexcept { own = component.PhysicsBody(); });
+    CHECK(NearLocation(rig.Read(own).location, BoxLocation(rig, box)));
+}
+
+// 깨움·잠듦 이벤트는 skeletal 루트 body에 weld된 자식만 받는다(UE DispatchWakeEvents — 자식
+// WeldParent == GetBodyInstance(None)). 루트 body에 weld된 상자는 body마다(root·arm) 받고, arm에
+// weld된 상자는 받지 않는다.
+TEST(SkeletalPhysics_BoneWeldWakeEventsFromRootBody) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnSimulatingRoot(rig);
+    REQUIRE(!mesh.IsNull());
+    WakeCounts::Reset();
+    WakeCounts::armBox = WeldBox(rig, mesh, ArmX, "arm", false, true);
+    WakeCounts::rootBox = WeldBox(rig, mesh, 0.0, "root", false, true);
+    REQUIRE(!WakeCounts::armBox.IsNull() && !WakeCounts::rootBox.IsNull());
+    REQUIRE(Welded(rig, WakeCounts::armBox) && Welded(rig, WakeCounts::rootBox));
+
+    rig.Frames(SleepFrames);
+    CHECK(WakeCounts::rootSleeps == 2);
+    CHECK(WakeCounts::armSleeps == 0);
+}
+
+// 전달한 재움·질량 setter는 weld body(arm)만 바꾼다(루트 body·hand는 그대로). 깨어 있음도 arm
+// 기준이다.
+TEST(SkeletalPhysics_BoneWeldForwardsSleepAndMass) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnSimulatingRoot(rig);
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm");
+    REQUIRE(!box.IsNull());
+    REQUIRE(Welded(rig, box));
+    rig.Frames(1);
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    const PhysicsBodyHandle root = BodyOf(rig, mesh, RootBody);
+    const double rootMass = rig.Read(root).mass;
+    const double armMass = rig.Read(arm).mass;
+
+    InspectBox(rig, box, [](BoxComponent& component) noexcept {
+        component.PutRigidBodyToSleep();
+        CHECK(!component.RigidBodyIsAwake());
+        component.SetMassScale(BoxMassScale);
+        CHECK(component.GetMassScale() == BoxMassScale);
+    });
+    CHECK(!rig.Read(arm).awake);
+    CHECK(rig.Read(root).awake);
+    CHECK(rig.Read(arm).mass > armMass);
+    CHECK(Near(rig.Read(root).mass, rootMass));
+    rig.Inspect(mesh, [&](SkeletalMeshComponent& component) noexcept {
+        const BodySettings* armSettings =
+            component.GetBodyInstanceSettings(rig.assets.Intern("arm"));
+        REQUIRE(armSettings != nullptr);
+        CHECK(armSettings->massScale == BoxMassScale);
+        CHECK(component.GetMassScale() != BoxMassScale);
+        CHECK(component.RigidBodyIsAwake());
+    });
+}
+
+// kinematic 뼈(hand)에 weld된 자식은 자기 simulatePhysics가 참이어도 시뮬레이션하지 않는다고
+// 읽히고(UE IsSimulatingPhysics — WeldParent 값) 깨어 있지 않다. 시뮬레이션 뼈(arm)에 weld된
+// 자식은 자기 값이 거짓이어도 시뮬레이션한다고 읽힌다.
+TEST(SkeletalPhysics_BoneWeldSimulatingFromWeldBody) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnLoose(rig, false);
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle handBox = WeldBox(rig, mesh, HandX, "hand", true, false, true);
+    const ObjectHandle armBox = WeldBox(rig, mesh, ArmX, "arm");
+    REQUIRE(!handBox.IsNull() && !armBox.IsNull());
+    REQUIRE(Welded(rig, handBox) && Welded(rig, armBox));
+    InspectBox(rig, handBox, [](BoxComponent& component) noexcept {
+        CHECK(component.GetBodySettings().simulatePhysics);
+        CHECK(!component.IsSimulatingPhysics());
+        component.WakeRigidBody();
+        CHECK(!component.RigidBodyIsAwake());
+    });
+    InspectBox(rig, armBox, [](BoxComponent& component) noexcept {
+        CHECK(!component.GetBodySettings().simulatePhysics);
+        CHECK(component.IsSimulatingPhysics());
+    });
+}
+
 // skeletal 물리 상태를 지우면(충돌 끔) 뼈 body를 지우기 전에 weld 자식을 풀고 자식은 자기 body를
 // 만든다. 다시 켜서 만든 래그돌은 자식을 합치지 않는다(UE skeletal ApplyWeldOnChildren 없음).
 TEST(SkeletalPhysics_BoneWeldReleasedWithPhysicsState) {
@@ -270,6 +552,56 @@ TEST(SkeletalPhysics_BoneWeldReleasedWithPhysicsState) {
     HitResult hit;
     REQUIRE(TraceDown(rig, ArmX, 0.0, hit));
     CHECK(hit.component == box);
+}
+
+// 9.9.8절: 물리 handle·constraint 컴포넌트가 arm에 weld된 상자를 고르면(뼈 이름 None) 그 weld
+// body, 곧 arm body를 잡고 묶는다(UE GetBodyInstance — WeldParent). handle로 상자를 끌어 올리면
+// arm이 따라 올라가고, 놓은 뒤 arm 원점을 월드에 묶으면 중력 아래에서도 arm이 머문다.
+TEST(SkeletalPhysics_BoneWeldHelpersTargetBoneBody) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle mesh = SpawnLoose(rig, true);
+    REQUIRE(!mesh.IsNull());
+    const ObjectHandle box = WeldBox(rig, mesh, ArmX, "arm");
+    REQUIRE(!box.IsNull());
+    REQUIRE(Welded(rig, box));
+    const PhysicsBodyHandle arm = BodyOf(rig, mesh, ArmBody);
+    ObjectHandle owner;
+    rig.Inspect(mesh,
+                [&](SkeletalMeshComponent& component) noexcept { owner = component.GetOwner(); });
+    REQUIRE(!owner.IsNull());
+    World& world = *rig.fixture.world;
+
+    auto handle = world.AddComponent<PhysicsHandleComponent>(owner);
+    REQUIRE(handle);
+    const Vec3d armStart = rig.Read(arm).location;
+    const Vec3d boxStart = BoxLocation(rig, box);
+    const Vec3d lift(0.0, 0.0, Lift);
+    CHECK(world.With<PhysicsHandleComponent>(
+        handle.Value(), [&](PhysicsHandleComponent& value) noexcept {
+            value.SetInterpolateTarget(false);
+            CHECK(value.GrabComponentAtLocation(box, Name(), boxStart));
+            CHECK(value.GetGrabbedComponent() == box);
+            CHECK(value.SetTargetLocation(boxStart + lift));
+        }));
+    rig.Frames(PullFrames);
+    CHECK((rig.Read(arm).location - (armStart + lift)).Length() < PullTolerance);
+    CHECK((BoxLocation(rig, box) - (boxStart + lift)).Length() < PullTolerance);
+    CHECK(Welded(rig, box));
+    CHECK(world.With<PhysicsHandleComponent>(
+        handle.Value(), [](PhysicsHandleComponent& value) noexcept { value.ReleaseComponent(); }));
+
+    auto constraint = world.AddComponent<PhysicsConstraintComponent>(owner);
+    REQUIRE(constraint);
+    const Vec3d armHeld = rig.Read(arm).location;
+    CHECK(world.With<PhysicsConstraintComponent>(
+        constraint.Value(), [&](PhysicsConstraintComponent& value) noexcept {
+            CHECK(value.SetWorldLocationAndRotation(armHeld, value.WorldQuaternion()));
+            value.SetConstrainedComponents(box, Name(), {}, Name());
+            CHECK(!value.ConstraintHandle().IsNull());
+        }));
+    rig.Frames(HoldFrames);
+    CHECK((rig.Read(arm).location - armHeld).Length() < HoldTolerance);
 }
 
 } // namespace rocks::test::skeletal_mesh_bone_weld_tests_file

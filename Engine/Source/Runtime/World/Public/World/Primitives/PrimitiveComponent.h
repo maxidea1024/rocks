@@ -403,6 +403,19 @@ public:
         Change(multiBodyOverlap_, multiBody);
     }
 
+    // 충돌 켬이 NoCollision이어도 물리 상태(body)를 만들지다(UE bAlwaysCreatePhysicsState —
+    // PhysicsModule 9.9.10절). 참이면 NoCollision 컴포넌트도 질의·시뮬레이션에 끼지 않는 body를
+    // 갖고, 충돌을 끄고 켤 때 body를 다시 만들지 않고 충돌 값만 바꾼다. 등록 중에 바꾸면 그
+    // 자리에서 물리 상태를 맞춘다(NoCollision이면 body를 만들거나 지운다).
+    //
+    // 사용 예:
+    //   trigger.SetAlwaysCreatePhysicsState(true);   // 충돌을 꺼 둔 동안에도 body 유지
+    bool AlwaysCreatesPhysicsState() const noexcept {
+        return alwaysCreatePhysicsState_;
+    }
+
+    void SetAlwaysCreatePhysicsState(bool always) noexcept;
+
     rocks::CanBeCharacterBase CanCharacterStepUpOn() const noexcept {
         return canCharacterStepUpOn_;
     }
@@ -617,10 +630,9 @@ public:
     // body가 있고 시뮬레이션하는지다(UE IsSimulatingPhysics — body가 있고 운동 종류가 Dynamic).
     // 이동 컴포넌트는 시뮬레이션하는 대상을 움직이지 않는다(Docs/Design/EngineRuntime 34.3절).
     // 여러 body를 가진 파생(SkeletalMeshComponent)은 루트 body 값으로 재정의한다(PhysicsModule
-    // 9.5절 PH9d2).
-    virtual bool IsSimulatingPhysics() const noexcept {
-        return !PhysicsBody().IsNull() && PhysicsBodyMotion() == BodyMotion::Dynamic;
-    }
+    // 9.5절 PH9d2). weld 자식은 weld body 값이다(UE GetBodyInstance()의 WeldParent — PhysicsModule
+    // 9.9.7절 PH9e8b, 뼈 body면 그 뼈 body).
+    virtual bool IsSimulatingPhysics() const noexcept;
 
     // 물리 시뮬레이션을 켜거나 끈다(UE SetSimulatePhysics — bodySettings.simulatePhysics,
     // PhysicsModule 2.3.1·7.1.5절). 켤 때 등록돼 있고 부모가 있으면 먼저 월드 transform을 유지하며
@@ -1178,6 +1190,10 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "multiBodyOverlap", Edit, Advanced, Category = "Collision",
                    Help = "Report overlaps per physics body instead of once per component.")
     bool multiBodyOverlap_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "alwaysCreatePhysicsState", Edit, Advanced,
+                   Category = "Collision",
+                   Help = "Create the physics state even when collision is disabled.")
+    bool alwaysCreatePhysicsState_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
                    Help = "Whether characters can step up onto the primitive.")
     rocks::CanBeCharacterBase canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Yes;
@@ -1235,9 +1251,16 @@ protected:
     // 판정에 쓴다.
     bool IsWaitingForBodyMaterial() const noexcept;
 
+    // 이 충돌 켬으로 물리 상태를 원하는지다(UE ShouldCreatePhysicsState의 충돌 조건 — 9.9.10절):
+    // NoCollision이 아니거나 alwaysCreatePhysicsState다. 자기 판정을 가진
+    // 파생(SkeletalMeshComponent)도 쓴다.
+    bool WantsBodyForCollision(CollisionEnabled enabled) const noexcept {
+        return enabled != CollisionEnabled::NoCollision || alwaysCreatePhysicsState_;
+    }
+
     // 물리 시스템 상태(2.3절): World에 장면이 있고 형상이 있으며 실효 충돌 켬이 NoCollision이
-    // 아니면 body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반 동작이다. 파생이 재정의하면
-    // 이것을 부른다.
+    // 아니면(또는 alwaysCreatePhysicsState) body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반
+    // 동작이다. 파생이 재정의하면 이것을 부른다.
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
@@ -1315,6 +1338,17 @@ protected:
     virtual Transform WeldTargetWorldTransform(PhysicsBodyHandle body) const noexcept {
         (void)body;
         return BodyWorldTransform();
+    }
+
+    // 이 컴포넌트가 가진 body의 실행 값이다(weld 자식 API가 weld body 값을 쓸 때 — UE WeldParent
+    // BodyInstance, PhysicsModule 9.9.7절 PH9e8b). 기본은 자기 body면 bodySettings, 아니면
+    // null이다. 뼈마다 body를 가진 파생(SkeletalMeshComponent)은 그 뼈 body 실행 값을 돌려준다.
+    virtual BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept {
+        return !body.IsNull() && body == bodyHandle_ ? &bodySettings_ : nullptr;
+    }
+
+    virtual const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept {
+        return !body.IsNull() && body == bodyHandle_ ? &bodySettings_ : nullptr;
     }
 
     // 내 body(뼈마다 body를 가진 파생이면 그 뼈 body들)에 weld된 자손을 모두 푼다(상태 파괴 — body
@@ -1451,6 +1485,14 @@ private:
     // body 운동 상태를 읽는다(body·장면이 없으면 거짓).
     bool ReadBodyKinematics(BodyKinematics& out) const noexcept;
 
+    // 컴포넌트 단위 body API가 쓰는 body와 그 실행 값이다(UE GetBodyInstance()). weld 자식이
+    // 전달하는 동안이면 그 weld body와 WeldBodySettings, 아니면 RootPhysicsBody·RootBodySettings다
+    // (PhysicsModule 9.9.7절 PH9e8b). ApiSimulating은 그 body가 시뮬레이션하는지다.
+    PhysicsBodyHandle ApiBody() const noexcept;
+    BodySettings* ApiSettings() noexcept;
+    const BodySettings* ApiSettings() const noexcept;
+    bool ApiSimulating() const noexcept;
+
     // 잘못된 물리 호출을 경고한다(UE WarnInvalidPhysicsOperations — 7.1.17절). checkBody가 거짓이면
     // Mobility만 본다(UE 속도 setter).
     void WarnInvalidPhysicsOperation(const char* action, bool checkBody) const noexcept;
@@ -1498,6 +1540,9 @@ private:
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).
     ROCKS_NATIVE() ObjectHandle weldRoot_;
     ROCKS_NATIVE() PhysicsBodyHandle weldBody_;
+    // weld 자식이 API를 전달하는 동안 루트 API가 쓸 weld body다(ForwardToWeldRoot가 호출 동안만
+    // 둔다 — PhysicsModule 9.9.7절 PH9e8b, 실행 상태).
+    ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;
     // ApplyPhysicsTransform 안이다(OnTransformUpdated가 body로 되돌려 보내지 않는다).
     ROCKS_NATIVE() bool applyingPhysicsResult_ = false;
     // navigation system이 따라간다(IsNavigationTracked — 실행 상태).
