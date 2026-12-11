@@ -1,6 +1,6 @@
 ## 32. 자동 저장 셸 연결(ST5h 상세 설계)
 
-ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 1(2026-12-11 — 설계).
+ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결을 정한다. 백엔드 `AutosaveService`(19장 19.7절, ST4e4)는 끝났지만 셸이 만들지도 부르지도 않는다. 이 장은 설정(주기 등), 셸 수명·프레임 Tick, 경고 알림, 시작 때 복구 창을 정한다. 상태: 개정 2(2026-12-11 — 설계, 참여자·정리는 레벨 세션이 맡음).
 
 ### 32.1 확인한 사실
 
@@ -50,10 +50,9 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - `AutosaveService` 보강: `Postpone(now)`(다음 마감 = now + 주기, 경고 표지 지움 — UE `ResetAutoSaveTimer`), `RequestNow()`(다음 Tick이 마감으로 본다 — 조작 미룸 없음, 바쁨 미룸은 그대로 — UE `ForceAutoSaveTimer`), `CarriedEntries(Array<const AutosaveEntry*>&)`(복구 창 목록).
 - EditorFramework 모듈: `RegisterSettings`가 `AutosaveSettings`를 등록한다(셸이 자동 저장을 소유한다).
 - 셸 `ShellAutosave`(`Shell/ShellAutosave.h/.cpp`).
-  - 재료: 에셋 세션 집합·layout·파일 시스템, 레벨 재료, 알림, 설정 문맥.
-  - 수명: `RunWindows`가 레벨 재료 뒤에 만든다. 창 집합이 부서지기 전에 창과 끊는다. 정상 끝(`windows.Run` 반환)에서 `Shutdown(true)`다. 비정상 끝(오류 반환)은 `Shutdown`을 부르지 않는다(표가 복구 켜짐으로 남는다 — 다음 실행이 묻는다).
-  - 참여자: 레벨 문서가 열리고 닫힐 때(레벨 세션 세대가 바뀐 Tick) 문서 `Autosave()`를 걸고 뗀다.
-  - closer: 셸 closer를 `ShellAutosave`로 바꾼다. 레벨 세션 closer에 맡긴 뒤 성공하면 `ForgetPackage`다. 레벨 저장 성공 뒤에도 `ForgetPackage`다(표를 바로 맞춘다 — Tick 정리 단계를 기다리지 않는다).
+  - 재료: 에셋 세션 집합·layout·파일 시스템, 레벨 세션(없을 수 있다 — 시험), 알림, 설정 문맥(없을 수 있다).
+  - 수명: `RunWindows`가 레벨 재료 뒤에 만든다. 창 집합이 부서지기 전에 창과 끊는다. 정상 끝(`windows.Run` 반환)에서 `Shutdown(true)`다. 비정상 끝(오류 반환)은 `Shutdown`을 부르지 않는다(표가 복구 켜짐으로 남는다 — 다음 실행이 묻는다). 어느 쪽이든 서비스를 부수기 전에 레벨 세션에서 뗀다(`SetAutosave(nullptr)`).
+  - 참여자·정리(개정 2): `EditorLevelSession::SetAutosave(AutosaveService*)`가 맡는다. 레벨 문서 수명을 아는 곳이 레벨 세션뿐이기 때문이다(관찰자 `OnLevelChanged`는 문서를 부순 뒤에 불린다 — 셸이 세대를 보고 떼면 그 사이 서비스가 부서진 문서를 가리킨다). 레벨 세션은 문서를 시작·등록한 뒤 `Autosave()`를 걸고, 문서를 부수기 전에 뗀다. 레벨 저장 성공 뒤와 패키지를 닫은 뒤(`Close`·`ClosePackage` — 레벨이든 다른 패키지든) `ForgetPackage`를 부른다(표를 바로 맞춘다 — Tick 정리 단계를 기다리지 않는다). `ForgetPackage` 오류는 Warning이다(서비스가 시작 전·Shutdown 뒤면 부르지 않는다). 셸 closer는 그대로 레벨 세션이다.
   - 설정: 시작 때 config의 `AutosaveSettings`를 읽어 `SetSettings`, 설정 Sync 알림(`OnSynced`)에 그 형식이 있으면 다시 읽는다. config 값이 없으면(형식 미등록) Warning과 기본값이다.
   - 알림: 경고·닫기(STD143). 쓰기 실패는 닫기 글 Fail이고 원인은 서비스 Warning 로그다.
 - 셸 `AutosaveRestoreWindow`(`Shell/AutosaveRestoreWindow.h/.cpp` — 모달 창 내용, 다시 빌드 창과 같은 틀).
@@ -65,7 +64,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 
 1. **설정 struct.** `AutosaveSettings` 필드는 `enabled`("Enable AutoSave"), `levels`("Save Maps" — UE 이름), `assets`("Save Content"), `intervalMinutes`("Frequency in Minutes"), `interactionDelaySeconds`("Interaction Delay in Seconds"), `warningSeconds`("Warning in seconds")다. 새 `ROCKS_PROPERTY`·`ROCKS_STRUCT`는 안정 ID를 등록한다(RMC2100). 서비스의 `intervalSeconds` 사용처는 `intervalMinutes * 60`으로 바꾼다(시험 포함 — 하위 호환 없음).
 2. **Postpone·RequestNow.** `Postpone(now)`: 켜졌으면 다음 마감 = now + 주기, 경고 표지·RequestNow 표지를 지운다. `RequestNow()`: 표지를 켠다. Tick은 표지가 켜져 있으면 마감 판정을 참으로 보고 조작 미룸을 건너뛴다(바쁨·참여자 미룸은 그대로 — 표지는 쓰기를 마친 Tick에서 지운다). Start 전·Shutdown 뒤는 아무것도 하지 않는다.
-3. **셸 Tick 순서**(frame update, 레벨 Tick 뒤): 참여자 맞추기 → `SetShellBusy` → 경고 알림(띄우기·글 고치기·마감 뒤 pending 글) → `Tick(now)` → 결과로 알림 닫기(Ran: 실패 수 > 0 Fail, 쓴 수 > 0 Success "Autosaved", 둘 다 0 "Already auto-saved."; Disabled: 알림이 있으면 미룸 글로 닫음). Tick 오류(NotReady 아님)는 Error 로그다.
+3. **셸 Tick 순서**(frame update): `SetShellBusy` → 경고 알림(띄우기·글 고치기·마감 뒤 pending 글) → `Tick(now)` → 결과로 알림 닫기(Ran: 실패 수 > 0 Fail, 쓴 수 > 0 Success "Autosaved", 둘 다 0 "Already auto-saved."; Disabled: 알림이 있으면 미룸 글로 닫음). Tick 오류(NotReady 아님)는 Error 로그다.
 4. **조작.** 전처리기는 모든 포인터 사건(이동·누름·뗌·휠)과 키 사건을 조작으로 센다. UE `FSlateApplication::SetLastUserInteractionTime`도 키 Down·Up, 마우스 누름·뗌·두 번 누름·휠, 합성이 아닌 마우스 이동, 창 활성화에서 부른다(`Runtime/Slate/Private/Framework/Application/SlateApplication.cpp` 4989–7147행).
 5. **복구 창 흐름.** 항목이 0이면 열지 않는다. 열린 동안 자동 저장은 바쁨이다(모달). Restore Selected 뒤 레벨이 있으면 STD145. `Restore`·`Discard`의 오류(OutOfMemory 등)는 Error 로그와 실패 메시지 창이다.
 6. **self-test.** 셸 self-test가 서비스 없는 실행임을 보고(STD141), 복구 창을 시험 항목(가짜 항목 둘 — 원래 파일 있음·새 에셋)으로 만들어 캡처 `AutosaveRestore.ppm`을 남긴 뒤 Skip으로 닫는다(서비스를 부르지 않는 보기 시험 모드). 경고 알림은 시각을 넘기는 EditorTests가 본다.
@@ -77,7 +76,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
   - `AutosaveService_*` 기존 시험을 분 단위로.
   - `ShellAutosave_WarningAndClose`: 시각을 넘겨 경고 알림이 뜨고 글이 줄고, Cancel이 미루고(Postponed 글), Save Now가 다음 Tick에 쓰고(Success 글), 실패는 Fail 글.
   - `ShellAutosave_SettingsFollowConfig`: 사용자 층 값 바꾸기 → Sync → 서비스 설정.
-  - `ShellAutosave_LevelParticipant`: 레벨 열기·닫기에 참여자가 걸리고 떨어짐, 저장 뒤 ForgetPackage.
+  - `EditorLevelSession_AutosaveParticipant`(개정 2 — 레벨 세션 시험): 레벨 열기·닫기에 참여자가 걸리고 떨어짐(닫은 뒤 Tick이 레벨 사본을 쓰지 않음), 저장 뒤·버리고 닫은 뒤 ForgetPackage, `SetAutosave(nullptr)`가 뗌.
   - `AutosaveRestoreWindow_RestoreAndDiscard`: 고른 항목 Restore·나머지 Discard, Skip은 모두 Discard, 실패는 남음.
 - Strata self-test: 세부 6, 캡처 직접 확인.
 
@@ -94,7 +93,7 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 단계 | 내용 | 시험 |
 |---|---|---|
 | ST5h1 | 백엔드: `AutosaveSettings` 설정 struct(분 단위)·`Postpone`·`RequestNow`·`CarriedEntries`, EditorFramework `RegisterSettings` — 끝(EditorBackend 안정 ID manifest 새로) | EditorTests(`AutosaveService_*` 12·`WorldDocument_AutosavesLevelCopies`), Strata self-test |
-| ST5h2 | 셸 `ShellAutosave`: 수명·Tick·조작·바쁨·설정 따르기·참여자·closer·경고 알림 | EditorTests(`ShellAutosave_*`), Strata 빌드 |
+| ST5h2 | 레벨 세션 `SetAutosave`(참여자·ForgetPackage), 셸 `ShellAutosave`: 수명·Tick·조작·바쁨·설정 따르기·경고 알림 | EditorTests(`ShellAutosave_*`·`EditorLevelSession_AutosaveParticipant`), Strata 빌드 |
 | ST5h3 | 복구 창 `AutosaveRestoreWindow`·첫 프레임 열기·레벨 열기 | EditorTests(`AutosaveRestoreWindow_*`) |
 | ST5h4 | self-test(세부 6)·캡처 확인 | Strata self-test |
 
@@ -103,3 +102,4 @@ ST5h(09장)의 기준이다. 31장 STD134가 미룬 자동 저장의 셸 연결�
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-11 | 설계: UE PackageAutoSaver·PackageRestore·LoadingSaving 설정 확인 사실, STD140–STD145, 구조·세부·시험·한계, 단계 ST5h1–ST5h4 |
+| 2 | 2026-12-11 | 참여자 걸기·떼기와 `ForgetPackage`를 `EditorLevelSession::SetAutosave`로 옮김(문서를 부순 뒤 불리는 관찰자로는 늦다), 셸 closer 감싸기 없앰, 레벨 참여자 시험을 레벨 세션 시험으로 |
