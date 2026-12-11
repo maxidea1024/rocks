@@ -514,7 +514,20 @@ TEST(ObjectRecord_RewriteReferencesNestedWeak) {
         REQUIRE(aged);
         CHECK(aged.Value().versionMismatches == 1);
         CHECK(aged.Value().changed == References);
+        // 바깥 Record 안 참조는 모두 그 버전 아래에서 바뀌었다(안쪽 WeakLink Record도 바깥에
+        // 싸였다).
+        CHECK(aged.Value().changedInMismatched == References);
         CHECK(rewritten.Value().versionMismatches == 0);
+        CHECK(rewritten.Value().changedInMismatched == 0);
+        // 버전이 다르지만 항등 표면 바꾼 자리가 없어 위험도 없다.
+        Array<uint8> agedSame(allocator);
+        REQUIRE(agedSame.TryAppend(older.View()));
+        auto agedIdentity = RewriteRecordReferences(
+            allocator, fixture.types, Span<uint8>(agedSame.Data(), agedSame.Size()),
+            [](uint32 wire, void*) noexcept { return Result<uint32>::Success(wire); }, nullptr);
+        REQUIRE(agedIdentity);
+        CHECK(agedIdentity.Value().versionMismatches == 1);
+        CHECK(agedIdentity.Value().changedInMismatched == 0);
 
         // map이 0을 돌려주면 null이 된다(다시 걸으면 map을 부르지 않는다).
         Array<uint8> cleared(allocator);
