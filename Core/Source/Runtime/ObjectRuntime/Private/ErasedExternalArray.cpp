@@ -553,6 +553,87 @@ Result<void> DecodeArray(const RuntimeExternalFieldOps& self, ConstructionContex
 
 // ---- 경로(생성 PathContainer·InsertArrayElement·RemoveArrayElement와 같은 규칙) ----
 
+// 고정 아래 준비한 새 원소를 index 자리에 넣어 게시한다(삽입·복제 공용 — 생성 PlaceArrayElement와
+// 같은 규칙). enum 원소는 value를 쓰고, struct 원소는 기본 값 자리를 filled(미리 만든 값 — null이면
+// 기본 값 그대로)와 무할당으로 맞바꾼다(맞바꾼 기본 값은 호출자가 게시 뒤 소멸한다).
+Result<void> PlaceElement(PathCursor& cursor, ErasedArray& array, usize index, int64 value,
+                          void* filled) noexcept {
+    const usize size = array.Size();
+    // 용량 안 삽입은 owner 확인 뒤 빈 칸에 기본 값을 만든다 — 그 생성이 실패할 수 없을 때만 쓴다
+    // (constructWith가 있는 런타임 struct는 할당·실패할 수 있으므로 새 버퍼 경로로 게시 전에
+    // 만든다).
+    const bool infallible = !array.IsStruct() || array.Inner()->constructWith == nullptr;
+    if (size < array.Capacity() && infallible) {
+        if (auto alive = cursor.CheckOwner(); !alive) {
+            return alive;
+        }
+
+        if (!array.InsertDefaultWithinCapacity(index)) {
+            platform::Fatal("path erased array insertion within capacity failed");
+        }
+
+        if (!array.IsStruct()) {
+            array.SetEnumAt(index, value);
+        } else if (filled != nullptr) {
+            array.Inner()->swap(array.StructAt(index), filled);
+        }
+
+        cursor.ReleasePin();
+        return Result<void>::Success();
+    }
+
+    // 용량이 모자라면 같은 allocator의 새 배열에 성장 규칙대로 예약하고 원소를 옮긴 뒤 게시한다
+    // (옛 버퍼는 고정을 푼 뒤 반환한다).
+    ErasedArray grown(array.GetAllocator());
+    if (array.IsStruct()) {
+        grown.SetStructElements(*array.Inner());
+    } else {
+        grown.SetEnumElements(array.EnumType());
+    }
+
+    const usize stride = array.IsStruct() ? array.Inner()->size : EnumElementBytes;
+    const usize capacity = size < array.Capacity()
+                               ? array.Capacity()
+                               : ArrayGrowthCapacity(array.Capacity(), size + 1, stride);
+    if (auto reserved = grown.Reserve(capacity); !reserved) {
+        return cursor.Fail(reserved.Error());
+    }
+
+    // 새 버퍼의 기본 값은 게시 전에 모두 만든다(실패하면 새 버퍼만 버리고 배열은 그대로다).
+    for (usize position = 0; position <= size; ++position) {
+        if (auto appended = grown.AppendDefault(); !appended) {
+            return cursor.Fail(appended.Error());
+        }
+    }
+
+    if (auto alive = cursor.CheckOwner(); !alive) {
+        return alive;
+    }
+
+    for (usize position = 0; position <= size; ++position) {
+        if (position == index) {
+            if (!array.IsStruct()) {
+                grown.SetEnumAt(position, value);
+            } else if (filled != nullptr) {
+                array.Inner()->swap(grown.StructAt(position), filled);
+            }
+
+            continue;
+        }
+
+        const usize from = position < index ? position : position - 1;
+        if (array.IsStruct()) {
+            array.Inner()->swap(grown.StructAt(position), array.StructAt(from));
+        } else {
+            grown.SetEnumAt(position, array.EnumAt(from));
+        }
+    }
+
+    array.Swap(grown);
+    cursor.ReleasePin();
+    return Result<void>::Success();
+}
+
 Result<void> InsertElement(PathCursor& cursor, ErasedArray& array) noexcept {
     const usize index = cursor.Frame().index;
     const usize size = array.Size();
@@ -583,66 +664,89 @@ Result<void> InsertElement(PathCursor& cursor, ErasedArray& array) noexcept {
         return pinned;
     }
 
-    if (size < array.Capacity()) {
-        if (auto alive = cursor.CheckOwner(); !alive) {
-            return alive;
-        }
+    return PlaceElement(cursor, array, index, value, nullptr);
+}
 
-        if (!array.InsertDefaultWithinCapacity(index)) {
-            platform::Fatal("path erased array insertion within capacity failed");
-        }
-
-        if (!array.IsStruct()) {
-            array.SetEnumAt(index, value);
-        }
-
-        cursor.ReleasePin();
-        return Result<void>::Success();
+// 런타임 struct 원소 사본 하나의 임시 저장소다(배열의 allocator — 소멸 때 값을 소멸하고 저장소를
+// 반환한다). 복제가 고정 아래 원본을 여기에 복사한 뒤 새 자리와 맞바꾼다.
+class ErasedArrayElementCopy {
+public:
+    explicit ErasedArrayElementCopy(Allocator& allocator) noexcept : allocator_(allocator) {
     }
 
-    // 용량이 모자라면 같은 allocator의 새 배열에 성장 규칙대로 예약하고 원소를 옮긴 뒤 게시한다
-    // (옛 버퍼는 고정을 푼 뒤 반환한다).
-    ErasedArray grown(array.GetAllocator());
-    if (array.IsStruct()) {
-        grown.SetStructElements(*array.Inner());
-    } else {
-        grown.SetEnumElements(array.EnumType());
-    }
-
-    const usize stride = array.IsStruct() ? array.Inner()->size : EnumElementBytes;
-    if (auto reserved = grown.Reserve(ArrayGrowthCapacity(array.Capacity(), size + 1, stride));
-        !reserved) {
-        return cursor.Fail(reserved.Error());
-    }
-
-    if (auto alive = cursor.CheckOwner(); !alive) {
-        return alive;
-    }
-
-    for (usize position = 0; position <= size; ++position) {
-        if (!grown.AppendDefault()) {
-            platform::Fatal("path erased array insertion into a reserved buffer failed");
+    ~ErasedArrayElementCopy() {
+        if (constructed_) {
+            ops_->destroy(storage_);
         }
 
-        if (position == index) {
-            if (!array.IsStruct()) {
-                grown.SetEnumAt(position, value);
-            }
-
-            continue;
-        }
-
-        const usize from = position < index ? position : position - 1;
-        if (array.IsStruct()) {
-            array.Inner()->swap(grown.StructAt(position), array.StructAt(from));
-        } else {
-            grown.SetEnumAt(position, array.EnumAt(from));
+        if (storage_ != nullptr) {
+            static_cast<void>(allocator_.Deallocate(storage_));
         }
     }
 
-    array.Swap(grown);
-    cursor.ReleasePin();
-    return Result<void>::Success();
+    ErasedArrayElementCopy(const ErasedArrayElementCopy&) = delete;
+    ErasedArrayElementCopy& operator=(const ErasedArrayElementCopy&) = delete;
+
+    // ops 형식의 기본 값을 만든 뒤 source를 깊게 복사한다.
+    Result<void> CopyFrom(const RuntimeValueOps& ops, const void* source) noexcept {
+        auto memory = allocator_.Allocate(ops.size, ops.alignment);
+        if (!memory) {
+            return Result<void>::Failure(memory.Error());
+        }
+
+        storage_ = memory.Value();
+        ops_ = &ops;
+        if (auto made = ConstructValue(ops, storage_, allocator_); !made) {
+            return made;
+        }
+
+        constructed_ = true;
+        return ops.copy(storage_, source, allocator_);
+    }
+
+    void* Value() noexcept {
+        return storage_;
+    }
+
+private:
+    Allocator& allocator_;
+    const RuntimeValueOps* ops_ = nullptr;
+    void* storage_ = nullptr;
+    bool constructed_ = false;
+};
+
+// 원소 복제다(리플렉션 27절 — 생성 DuplicateArrayElement와 같은 규칙): enum 원소는 값을, struct
+// 원소는 고정 아래 임시 저장소에 깊게 복사한 값을 바로 뒤 자리에 넣는다. 복사 함수가 없는 struct는
+// Unsupported(NotCopyable)다.
+Result<void> DuplicateElement(PathCursor& cursor, ErasedArray& array) noexcept {
+    const usize index = cursor.Frame().index;
+    const usize size = array.Size();
+    if (auto valid = cursor.CheckIndex(size); !valid) {
+        return valid;
+    }
+
+    if (auto fits = cursor.CheckLength(size + 1); !fits) {
+        return fits;
+    }
+
+    if (array.IsStruct() && array.Inner()->copy == nullptr) {
+        return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
+    }
+
+    if (auto pinned = cursor.Pin(); !pinned) {
+        return pinned;
+    }
+
+    if (!array.IsStruct()) {
+        return PlaceElement(cursor, array, index + 1, array.EnumAt(index), nullptr);
+    }
+
+    ErasedArrayElementCopy copy(array.GetAllocator());
+    if (auto copied = copy.CopyFrom(*array.Inner(), array.StructAt(index)); !copied) {
+        return cursor.Fail(copied.Error());
+    }
+
+    return PlaceElement(cursor, array, index + 1, 0, copy.Value());
 }
 
 Result<void> RemoveElement(PathCursor& cursor, ErasedArray& array) noexcept {
@@ -785,6 +889,8 @@ Result<void> PathEnterErasedArray(PathCursor& cursor, void* value) noexcept {
     switch (operation) {
     case PathOperation::Insert:
         return InsertElement(cursor, array);
+    case PathOperation::Duplicate:
+        return DuplicateElement(cursor, array);
     case PathOperation::Remove:
         return RemoveElement(cursor, array);
     case PathOperation::Read:

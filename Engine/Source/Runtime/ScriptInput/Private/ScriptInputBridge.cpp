@@ -134,7 +134,7 @@ bool ActionIdOf(void* context, uint64 index, Guid& out) noexcept {
 }
 
 // 액션 실효 id → 사전 번호다(사전에 없는 id는 거짓).
-bool ActionOfId(void* context, const Guid& id, uint64& index) noexcept {
+bool ActionOfId(void* context, const Guid& id, TypeId, uint64& index) noexcept {
     const input::ActionNameDictionary* actions = BridgeOf(context).Actions();
     if (actions == nullptr) {
         return false;
@@ -411,11 +411,11 @@ Result<void> ScriptInputBridge::Install(void* context, ScriptSession& session,
         }
     }
 
-    ScriptHostValueIds ids;
-    ids.toId = &ActionIdOf;
-    ids.fromId = &ActionOfId;
+    ScriptHostValueOps ops;
+    ops.toId = &ActionIdOf;
+    ops.fromId = &ActionOfId;
     if (auto registered = runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction,
-                                                        &IsKnownAction, &bridge, ids);
+                                                        &IsKnownAction, &bridge, ops);
         !registered) {
         reason.AppendFormat("the input action host value kind could not be registered ({})",
                             ErrorCodeName(registered.Error()));

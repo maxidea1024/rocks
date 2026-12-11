@@ -145,7 +145,9 @@ TEST(EditorCommands_RegisterRulesAndRelease) {
     REQUIRE(match.HasValue());
     CHECK(match.Value().command == FirstCommand);
 
-    // 토큰을 옮겨도 등록은 하나다. 놓으면 빠지고 관찰자가 듣는다.
+    // 토큰을 옮겨도 등록은 하나다. 놓으면 빠지고 관찰자가 듣는다. 덮어쓰기는 남는다(STD84).
+    const ui::CommandInfo& first = *set.Find(FirstCommand);
+    REQUIRE(commands.Bindings().SetChord(first, ui::CommandPrimarySlot, FirstOverride).IsOk());
     CommandSetToken moved = Move(token.Value());
     CHECK(!token.Value().IsActive());
     CHECK(moved.IsActive());
@@ -154,6 +156,8 @@ TEST(EditorCommands_RegisterRulesAndRelease) {
     CHECK(listener.calls == 2);
     CHECK(commands.FindSet("Test.Commands") == nullptr);
     CHECK(commands.SetCount() == 0);
+    CHECK(commands.Bindings().Chords(first).primary == FirstOverride);
+    CHECK(commands.Bindings().DiffersFromDefault(first));
 
     // 놓은 이름은 다시 쓸 수 있다.
     auto again = commands.RegisterSet("Test.Commands", set);
@@ -163,6 +167,62 @@ TEST(EditorCommands_RegisterRulesAndRelease) {
     commands.RemoveListener(listener);
     again.Value().Reset();
     CHECK(listener.calls == 3);
+}
+
+namespace {
+
+// 알림 안에서 자기와 다른 관찰자를 떼고 새 관찰자를 붙인다(26.5절 6 — 알림은 할당하지 않는다).
+struct DetachingListener final : EditorCommandsListener {
+    void OnCommandSetsChanged(EditorCommands& commands) noexcept override {
+        ++calls;
+        commands.RemoveListener(*this);
+        if (other != nullptr) {
+            commands.RemoveListener(*other);
+        }
+
+        if (added != nullptr) {
+            attached = commands.AddListener(*added).IsOk();
+        }
+    }
+
+    EditorCommandsListener* other = nullptr;
+    EditorCommandsListener* added = nullptr;
+    uint32 calls = 0;
+    bool attached = false;
+};
+
+} // namespace
+
+TEST(EditorCommands_ListenersDetachDuringNotification) {
+    SystemAllocator allocator;
+    EditorCommands commands(allocator);
+    ui::CommandSet set(allocator);
+    REQUIRE(DefineCommands(set));
+    DetachingListener detaching;
+    CountingListener removed;
+    CountingListener late;
+    CountingListener kept;
+    detaching.other = &removed;
+    detaching.added = &late;
+    REQUIRE(commands.AddListener(detaching).IsOk());
+    REQUIRE(commands.AddListener(removed).IsOk());
+    REQUIRE(commands.AddListener(kept).IsOk());
+
+    // 뗀 관찰자는 이번 알림을 받지 않고, 붙인 관찰자는 다음 알림부터 받는다.
+    auto token = commands.RegisterSet("Test.Commands", set);
+    REQUIRE(token.IsOk());
+    CHECK(detaching.calls == 1 && detaching.attached);
+    CHECK(removed.calls == 0);
+    CHECK(late.calls == 0);
+    CHECK(kept.calls == 1);
+    // 비운 칸은 알림 뒤에 지워져 다시 붙일 수 있다.
+    REQUIRE(commands.AddListener(removed).IsOk());
+    token.Value().Reset();
+    CHECK(detaching.calls == 1);
+    CHECK(removed.calls == 1 && late.calls == 1 && kept.calls == 2);
+    commands.RemoveListener(removed);
+    commands.RemoveListener(late);
+    commands.RemoveListener(kept);
 }
 
 TEST(EditorCommands_MenuFillContextCommandLists) {
@@ -185,10 +245,15 @@ TEST(EditorCommands_MenuFillContextCommandLists) {
     REQUIRE(context.AddCommands(first).IsOk());
     CHECK(CommandsErrorOf(context.AddCommands(first)) == ErrorCode::AlreadyExists);
     REQUIRE(context.AddCommands(shadow).IsOk());
-    // 넣은 순서로 정의가 있는 첫 목록이다.
+    // 매핑된 목록이 없으면 넣은 순서로 정의가 있는 첫 목록이다(항목은 꺼진 채 보인다).
     CHECK(context.FindCommands(FirstCommand) == &first);
     CHECK(context.FindCommands(Guid{TestCommandDomain, 9}) == &second);
     CHECK(context.FindCommands(Guid{TestCommandDomain, 99}) == nullptr);
+    // 동작이 매핑된 첫 목록이 앞선다(UE GetActionForCommand — 같은 셋 목록이 여럿인 막대 문맥).
+    REQUIRE(
+        shadow.Map(FirstCommand, {.execute = Delegate<void()>::CreateLambda([]() noexcept {})}));
+    CHECK(context.FindCommands(FirstCommand) == &shadow);
+    CHECK(context.FindCommands(SecondCommand) == &first);
 
     // 값으로 복사된다(하위 메뉴가 쓴다).
     const MenuFillContext copy = context;

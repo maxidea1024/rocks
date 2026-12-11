@@ -57,10 +57,14 @@ struct MenuSectionRecord {
         : name(allocator), insert(allocator), entries(allocator) {
     }
 
+    // 묶음을 만든 소유자다. 명시 AddSection이 AddEntry가 암묵으로 만든 묶음을 받으면 그 호출자로
+    // 바뀐다. 소유자가 놓였는데 남의 항목·채우기가 남으면 0(주인 없음)이 되고, 비면 지운다.
     uint64 owner = 0;
     String name;
     Text heading{};
     StoredInsert insert;
+    // AddSection·AddDynamicSection이 머리글·자리를 정했으면 true다(AddEntry가 만든 묶음은 false).
+    bool declared = false;
     MenuSectionFill fill{};
     // 동적 채우기를 더한 소유자다(0이면 없음).
     uint64 fillOwner = 0;

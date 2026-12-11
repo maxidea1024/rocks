@@ -634,6 +634,43 @@ PathRemoveElement(ObjectRegistry& registry, const ObjectAccessContext& access,
                   const PathTarget& target, PropertyPath path, FieldValue* removed = nullptr,
                   PropertyPathFailure* failure = nullptr) noexcept;
 
+// path 마지막 단계(index가 있어야 한다 — 없으면 InvalidArgument(IndexRequired))의 배열 원소를 깊게
+// 복사해 바로 뒤(index + 1)에 넣는다(리플렉션 27절 — UE FPropertyNode::DuplicateArrayEntry 대응).
+// 새 원소는 그 배열의 allocator로 만든 사본이다(String·Array 멤버까지 새 저장소 — 복사본을 고쳐도
+// 원본은 그대로다). 단일 값·struct·InstancedStruct 원소와 런타임 배열(Sparks struct·enum 원소)을
+// 받는다. 게시·통지·검증 hook·setter 규칙은 PathInsertElement와 같고, 실패하면 대상은 그대로다.
+//
+// ObjectRefArray 원소는 같은 대상을 한 번 더 넣는다(Registry가 간선을 늘린다 — UE도 Instanced가
+// 아닌 포인터는 그대로 복사한다).
+//
+// 오류: 원소가 없는 index(길이 이상)는 InvalidArgument(IndexOutOfRange), 정적 배열은
+// Unsupported(FixedLength), 유효 플래그 ReadOnly는 Unsupported(ReadOnly), 넣은 뒤 원소 수가
+// MaxElements를 넘으면 CapacityExceeded(TooManyElements), 복사할 수 없는 원소(강한 참조·Registry
+// 컨테이너를 담은 struct — StructRefArray 원소, 복사 함수가 없는 struct·InstancedStruct 내용)는
+// Unsupported(NotCopyable), 할당 실패는 OutOfMemory다.
+//
+// 사용 예(Inspector 원소 메뉴 Duplicate):
+//   const PathStep steps[] = {{SlotsId, 2, PathSelector::Index}};   // slots[2] -> slots[3]
+//   auto duplicated = PathDuplicateElement(registry, access, mesh, PropertyPath{steps});
+ROCKS_OBJECTRUNTIME_API Result<void>
+PathDuplicateElement(ObjectRegistry& registry, const ObjectAccessContext& access,
+                     const PathTarget& target, PropertyPath path,
+                     PropertyPathFailure* failure = nullptr) noexcept;
+
+// field(배열 필드)의 원소를 PathDuplicateElement로 복제할 수 있는지다(리플렉션 27절 — 편집기 메뉴·
+// 명령이 연산 전에 거른다). struct 원소는 강한 참조를 담지 않고(StructRefArray가 아니고) 복사
+// 함수가 있을 때 참, 그 밖의 Array 원소(ObjectRefArray 포함)는 참이다(InstancedStruct 원소는 담긴
+// struct에 복사 함수가 없으면 연산이 NotCopyable로 알린다). 배열 필드가 아니면 거짓이다. 할당하지
+// 않는다.
+//
+// 오류: struct 원소 타입 조회 오류(미등록 NotFound 등 — TypeRegistry::AcquireValueType).
+//
+// 사용 예:
+//   auto duplicable = PathElementDuplicable(registry.Types(), field);
+//   const bool menuEnabled = duplicable && duplicable.Value();
+ROCKS_OBJECTRUNTIME_API Result<bool> PathElementDuplicable(TypeRegistry& types,
+                                                           const FieldSchema& field) noexcept;
+
 // path(마지막 단계는 index·key 없는 Array·Map·Set 필드)의 원소·항목을 모두 지운다. Array<E>·Map·
 // Set은 용량까지 반환한다(원소와 저장소는 게시 뒤 반환). 오류는 PathCount와 같고 유효 플래그가
 // ReadOnly면 Unsupported(ReadOnly)다. 옛 값은 CU4가 연산 전 PathRead로 만든다.

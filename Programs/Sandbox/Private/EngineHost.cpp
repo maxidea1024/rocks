@@ -865,7 +865,7 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
     }
 
     SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase,
-                     options.showcaseTour);
+                     options.showcaseTour, options.sky);
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
@@ -2597,11 +2597,134 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
     return passed ? 0u : 1u;
 }
 
+// HDRI 하늘 검사(Renderer 28.10.2절 RS5h2)의 프레임 수(자동 노출이 맞춰지는 4초)·영역 반 폭
+// (pixel)과 기준이다. 기본 맵 카메라는 +X를 보고 해는 왼쪽 위(방위 −55.7°, 고도 47.9° — 화면 밖)다.
+// - 하늘: 화면 맨 위 가운데의 파랑이 빨강의 HdriSkyBlueRatio배 이상(맑은 하늘).
+// - 해 쪽: 지평선 위 왼쪽(해 쪽) 밝기가 오른쪽의 HdriSunSideRatio배 이상(돔 방향).
+// - 그림자: cube 오른쪽 앞 바닥(해 반대쪽 그림자)이 왼쪽 앞 바닥의 HdriShadowRatio배 이하(해
+//   directional 방향).
+constexpr uint32 HdriSkyFrames = 240;
+constexpr int32 HdriRegionRadius = 4;
+constexpr double HdriSkyBlueRatio = 1.3;
+constexpr double HdriSunSideRatio = 1.15;
+constexpr double HdriShadowRatio = 0.85;
+
+// capture 한 장의 정사각형 채널 평균이다.
+void HdriRegionChannels(const raster::RasterImage& image, double fx, double fy,
+                        double (&out)[3]) noexcept {
+    const int32 cx = static_cast<int32>(fx * image.width);
+    const int32 cy = static_cast<int32>(fy * image.height);
+    uint64 sums[3]{};
+    uint64 count = 0;
+    for (int32 y = cy - HdriRegionRadius; y <= cy + HdriRegionRadius; ++y) {
+        for (int32 x = cx - HdriRegionRadius; x <= cx + HdriRegionRadius; ++x) {
+            if (x < 0 || y < 0 || x >= static_cast<int32>(image.width) ||
+                y >= static_cast<int32>(image.height)) {
+                continue;
+            }
+
+            const usize pixel =
+                usize{static_cast<uint32>(y)} * image.width + static_cast<uint32>(x);
+            for (usize channel = 0; channel < 3; ++channel) {
+                sums[channel] += image.pixels[pixel * 4 + channel];
+            }
+
+            ++count;
+        }
+    }
+
+    for (usize channel = 0; channel < 3; ++channel) {
+        out[channel] =
+            count ? static_cast<double>(sums[channel]) / static_cast<double>(count) : 0.0;
+    }
+}
+
+double HdriRegionBrightness(const raster::RasterImage& image, double fx, double fy) noexcept {
+    double channels[3];
+    HdriRegionChannels(image, fx, fy, channels);
+    return (channels[0] + channels[1] + channels[2]) / 3.0;
+}
+
+// HDRI 하늘 검사다(28.10.2절): TestContent 쿠킹으로 D3D12 창 엔진을 기본 맵 `--sky hdri`로 자식
+// 실행해 capture하고, HDRI 하늘 로그 줄이 있고 Error 줄이 없는지, 하늘·해 쪽·그림자 기준을 본다.
+// 쿠킹이 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
+uint32 CheckHdriSky() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: HDRI sky (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+        return 2;
+    }
+
+    String capture(allocator);
+    if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../HdriSky.png")) {
+        printf("  [FAIL] engine host: HDRI sky (could not build the capture path)\n");
+        return 1;
+    }
+
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", HdriSkyFrames);
+    const platform::ProcessArgument arguments[] = {{"--engine", 8},
+                                                   {"--window", 8},
+                                                   {"--no-splash", 11},
+                                                   {"--frames", 8},
+                                                   {frames, framesText.ByteCount()},
+                                                   {"--graphics=d3d12", 16},
+                                                   {"--sky", 5},
+                                                   {"hdri", 4},
+                                                   {"--ignore-input", 14},
+                                                   {"--fixed-frame-delta", 19},
+                                                   {"--capture", 9},
+                                                   {capture.CStr(), capture.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    if (child.unsupported) {
+        printf("  [NOT RUN] engine host: HDRI sky (this platform cannot start processes)\n");
+        return 2;
+    }
+
+    raster::DecodeResult decoded(allocator);
+    const bool captured =
+        child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
+    const bool logged = child.stderrText.Contains(StringView("[Info][Sandbox.Sky] HDRI sky:"),
+                                                  StringComparison::CaseSensitive);
+    const bool clean =
+        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    if (!captured || !logged || !clean) {
+        printf("  [FAIL] engine host: HDRI sky run (exit %u, captured %d, sky log %d, no error "
+               "lines %d)\n%.*s\n",
+               child.code, captured ? 1 : 0, logged ? 1 : 0, clean ? 1 : 0,
+               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+        return 1;
+    }
+
+    const raster::RasterImage& image = decoded.image;
+    double zenith[3];
+    HdriRegionChannels(image, 0.5, 0.03, zenith);
+    const double sunSide = HdriRegionBrightness(image, 0.1, 0.12);
+    const double awaySide = HdriRegionBrightness(image, 0.9, 0.12);
+    const double shadow = HdriRegionBrightness(image, 0.62, 0.655);
+    const double lit = HdriRegionBrightness(image, 0.38, 0.655);
+    const bool blue = zenith[2] >= zenith[0] * HdriSkyBlueRatio;
+    const bool sunward = sunSide >= awaySide * HdriSunSideRatio;
+    const bool shadowed = shadow <= lit * HdriShadowRatio;
+    const bool passed = blue && sunward && shadowed;
+    printf("  [%s] engine host: HDRI sky shows a blue zenith (B %.1f, R %.1f, at least %.2f x), a "
+           "brighter sun side (%.1f vs %.1f, at least %.2f x) and the sun shadow to the right "
+           "(%.1f vs %.1f, at most %.2f x) (D3D12)\n",
+           passed ? "PASS" : "FAIL", zenith[2], zenith[0], HdriSkyBlueRatio, sunSide, awaySide,
+           HdriSunSideRatio, shadow, lit, HdriShadowRatio);
+    return passed ? 0u : 1u;
+}
+
 uint32 RunMaterialShowcaseSelfTest() noexcept {
     const uint32 tour = CheckMaterialShowcaseTour() + CheckMaterialShowcaseTourIntro();
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
-    return showcase == 1 || tunnel == 1 || tour != 0 ? 1u : showcase;
+    const uint32 hdri = CheckHdriSky();
+    return showcase == 1 || tunnel == 1 || hdri == 1 || tour != 0 ? 1u : showcase;
 }
 
 uint32 RunEngineHostSelfTest() noexcept {
@@ -2683,8 +2806,9 @@ uint32 RunEngineHostSelfTest() noexcept {
     const uint32 showcase = CheckMaterialShowcase();
     const uint32 tour = CheckMaterialShowcaseTour() + CheckMaterialShowcaseTourIntro();
     const uint32 tunnel = CheckMaterialShowcaseTunnelExposure();
-    return (showcase == 1 ? 1u : 0u) + (tunnel == 1 ? 1u : 0u) + tour + (passed ? 0u : 1u) +
-           (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
+    const uint32 hdri = CheckHdriSky();
+    return (showcase == 1 ? 1u : 0u) + (tunnel == 1 ? 1u : 0u) + (hdri == 1 ? 1u : 0u) + tour +
+           (passed ? 0u : 1u) + (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
            (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
            (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);
 }

@@ -2,6 +2,8 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Gameplay/Components/InputComponent.generated.h>
 #include <Gameplay/Components/InputComponent.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/Controller.h>
 #include <Gameplay/GameInstance.generated.h>

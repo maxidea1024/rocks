@@ -607,7 +607,7 @@ TEST(ScriptInput_ActionIds) {
     CHECK(host.HostValueOfId(ScriptHostValueKind::InputAction, Guid{0x51, 0x52}, "Probe").Error() ==
           ErrorCode::InvalidArgument);
     CHECK(logs.Contains("which its bridge does not know"));
-    CHECK(logs.Contains("is not known to host value kind"));
+    CHECK(logs.Contains("was not taken by host value kind"));
 }
 
 // 사전 없는 bridge는 리터럴을 쓰는 모듈을 묶지 못한다(원인 로그 — World 초기화 실패).

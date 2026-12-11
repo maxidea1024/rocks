@@ -73,10 +73,11 @@
 
 - 입력: Localization 폴더 목록(`<루트>/Content/Localization` — 엔진·프로젝트·플러그인, 앞이 먼저), 언어 폴더 태그 하나(`CultureTag` — 8.2절 폴더 고르기의 결과), 읽기 방식. 모든 루트의 원문 언어 폴더(`SourceCultureFolder` = `en`)를 먼저 읽어 키로 합친 뒤(플러그인·프로젝트 언어 파일이 다른 루트의 키를 번역할 수 있게), 모든 루트의 그 언어 폴더를 읽는다. 폴더 안은 `*.json5`(확장자 대소문자 구분)를 이름 순으로 읽는다. 하위 폴더(`Meta`·`Assets`)는 LZ5에서 읽는다. 폴더가 없는 루트는 그 몫이 빈 것이다(번역이 없는 플러그인은 정상). 폴더 이름은 정규화한 태그 그대로다(7.1절 — 다르게 적은 폴더는 찾지 않으므로 TextService(LZ3d)가 폴더를 열거할 때 알린다). 원문 언어 폴더를 언어 폴더로 넘기면 InvalidArgument다(원문 언어는 catalog가 없다 — 지역 변형 `en-US`는 따로 번역하는 언어 폴더다). 빈 루트 경로도 InvalidArgument다. 키는 코드 문구 키다(TextId = `CodeKeyTextId(키)` — 에셋·메타데이터 키는 LZ5).
 - 파일 머리: `format`은 1, `culture`는 폴더 태그와 정규화해 같고, `domain`은 파일 이름(`.json5` 뺀 것)과 같아야 한다. `texts`는 객체다. 다른 최상위 필드는 없다. 하나라도 어기거나, JSON5 문법 오류이거나, 같은 키가 두 번이거나(JSON5 파서가 오류로 본다 — 그래서 실행 중 읽기는 그 파일 전체를 거부한다. 7.9절 가져오기는 항목 둘만 거부한다), 파일이 `MaxTextCatalogFileBytes`(64 MiB)를 넘으면 그 파일 전체를 거부하고 Error 진단을 낸다. 목록을 만든 뒤 읽기 전에 사라진 파일은 Warning 진단이다.
-- 원문 항목: `source`(문자열, 필수)·`note`(문자열)·`args`(이름 → `"number"`·`"text"`)·`maxChars`(1 이상 정수)·`asset`·`field`(에셋 문맥 — LZ5). 다른 필드, 틀린 형식(`args` 값이 `number`·`text`가 아님, `maxChars`가 정수가 아님 등), 빈 키, 객체가 아닌 항목은 그 항목을 거부한다. 같은 키가 여러 원문 파일·루트에 있으면 원문이 같을 때만 하나로 합치고, 다르면 읽기 전체가 AlreadyExists다(4.3절 — 같은 TextId 다른 원문, Error 로그에 두 파일).
+- 원문 항목: `source`(문자열, 필수)·`note`(문자열)·`args`(이름 → `"number"`·`"text"`)·`maxChars`(1 이상 정수)·`asset`·`field`(에셋 문맥 — LZ5). 다른 필드, 틀린 형식(`args` 값이 `number`·`text`가 아님, `maxChars`가 정수가 아님 등), 빈 키, 객체가 아닌 항목, 서식 문법에 어긋난 `source`(5.2절), 원문 서식의 사용과 어긋난 `args` 선언(`text` 선언을 number·plural·selectordinal에, `number` 선언을 select에 씀 — 번역 탓으로 돌아가지 않게)은 그 항목을 거부한다. 같은 키가 여러 원문 파일·루트에 있으면 원문·`args` 선언(이름·형식 집합)·`maxChars`가 모두 같을 때만 하나로 합치고, 다르면 읽기 전체가 AlreadyExists다(4.3절 — 같은 TextId 다른 원문, Error 로그에 두 파일. 메모는 비교하지 않는다 — `text-check` 몫).
 - 언어 항목: `text`·`translatedFrom`·`state`·`accepted`(모두 문자열). `state`는 `new`·`translated`·`reviewed`·`needs-review`만이다. `text`가 없으면(보통 `state: new`) 항목이 없다 — 원문이 보이고 해석이 missing을 센다. 그 항목을 거부하는 경우: 원문 파일에 없는 키(`state: new`뿐인 항목도 — 원문 항목이 거부된 키는 그 원인을 적은 진단), 다른 필드, 문자열이 아닌 필드, 빈 키, 객체가 아닌 항목, 알 수 없는 state, `state: new`인데 `text`가 있음, `text`가 있는데 `translatedFrom`이 없음, 같은 키가 언어 파일 둘 이상(루트 사이 포함)에 있음(모두 거부).
 - 확정: `TextAcceptanceHash(text)`는 BLAKE3의 앞 8 hex(소문자)다. `accepted`가 이것과 같으면 확정 항목이고 revision은 `CodeTextSourceRevision(translatedFrom)`이다(원문이 그사이 바뀌었으면 해석이 stale로 원문을 보인다 — LD4). 다르거나 없으면 확정 전 항목이다. 읽기 방식 `Preview`(개발 빌드 미리보기 — 7.8절)는 확정 전 항목을 지금 원문의 revision으로 넣어 바로 보인다. `Accepted`(도구·쿠킹 입력)는 넣지 않고 Warning 진단을 낸다.
-- 결과: `CatalogSnapshot`(culture는 폴더 태그, revision은 TextCatalog의 프로세스 전역 계수에서 새로)과 진단 목록. 진단마다 severity·파일·행·열(파일 전체에 대한 진단은 0·0)·영어 메시지다. 순서는 원문 파일 읽기 → 언어 파일 읽기 → 키 판정(원문에 없는 키·언어 파일 사이 중복·확정 전)이다. 로그와 화면 알림은 부르는 쪽(TextService — LZ3d)이 한다. 진단은 `MaxTextCatalogDiagnostics`(1024)까지 담고 넘친 수를 따로 센다.
+- 항목 검사: 넣을 항목 가운데 지금 원문 기준인 것(확정 항목은 `translatedFrom`이 지금 원문과 같은 것, `Preview`의 확정 전 항목)은 7.9절 "실행 중 항목 검사"를 거친다. 오류가 하나라도 있으면 그 항목은 넣지 않는다(원문이 보인다). 발견마다 진단을 낸다(위치는 그 항목의 `text` 필드). 낡은 확정 항목은 어차피 원문이 보이므로 검사하지 않는다(낡음 보고는 `text-check`). 이 판단은 원문 언어 파일이 코드와 같다는 전제다(text-sync를 돌린 상태 — 7.4절이 CI에서 확인).
+- 결과: `CatalogSnapshot`(culture는 폴더 태그, revision은 TextCatalog의 프로세스 전역 계수에서 새로)과 진단 목록. 진단마다 severity·파일·행·열(파일 전체에 대한 진단은 0·0)·영어 메시지다. 순서는 원문 파일 읽기 → 언어 파일 읽기 → 키 판정(언어 항목 순 — 항목마다 항목 검사 진단 또는 원문에 없는 키·언어 파일 사이 중복·확정 전 진단)이다. 로그와 화면 알림은 부르는 쪽(TextService — LZ3d)이 한다. 진단은 `MaxTextCatalogDiagnostics`(1024)까지 담고 넘친 수를 따로 센다.
 - 오류: 빈 언어 태그·원문 언어 폴더 InvalidArgument, 출처가 다른 같은 키 AlreadyExists, 파일 읽기 실패(없음 제외) 그 오류, 항목 수가 `MaxCatalogEntries`를 넘거나 번역 byte 합이 `MaxCatalogBytes`를 넘음 CapacityExceeded. 항목·파일 거부는 오류가 아니라 진단이다(나머지는 읽는다).
 
 ### 7.3 text-sync
@@ -170,7 +171,7 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 - **미리보기에서 보이는 것**: `translatedFrom`이 지금 원문과 같은 번역, 그리고 손으로 고친 확정 전 번역(낡은 항목을 고친 경우 포함 — 고친 사람이 바로 봐야 하므로). 확정 전 항목은 키 보기(아래)에 "unaccepted"로 표시한다. 쿠킹·`--strict`는 확정 전 항목을 받지 않는다.
 - **검사**: 감시로 읽는 항목도 7.9절 항목 검사를 거친다. 검사에 실패한 항목은 원문을 보이고 Error를 남긴다(그 항목만). 파일 전체가 파싱되지 않으면 그 파일은 이전에 읽은 내용을 유지하고 Error와 화면 알림(파일·행)을 낸다. 처음 읽을 때부터 파싱되지 않으면 그 파일의 항목은 없는 것으로 보고(원문이 보임) 같은 Error와 알림을 낸다. 어느 경우든 화면이 비거나 조용히 원문으로 바뀌지 않는다.
 - 문구 위에 마우스를 두고 단축키(`Ctrl+Alt+K`, 개발 빌드만)를 누르면 그 문구의 키·영역·상태를 툴팁으로 보인다. 화면에서 본 문구가 어느 항목인지 찾는 데 쓴다(UE `-KEYS` 언어와 같은 목적).
-- 글자 수 한도를 넘은 번역과 레이아웃에서 잘린 문구는 개발 빌드에서 Warning으로 남긴다.
+- 레이아웃에서 잘린 문구는 개발 빌드에서 Warning으로 남긴다(글자 수 한도를 넘은 번역은 항목 검사가 거부한다 — 7.9절).
 
 ### 7.9 사람 오류 방어
 
@@ -197,6 +198,24 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 | 글자 수 한도 초과 | `maxChars` | 거부 |
 | 알 수 없는 키, 같은 키 두 번 | 키 대조 | 그 항목 거부(파일 안 중복은 둘 다 거부) |
 | 도구 소유 필드(원문 언어 파일 전체, 언어 파일의 키)를 고침 | 코드에서 다시 만든 값과 비교 | 손 편집은 `text-check` 오류, `text-sync`가 원래대로 되돌림 |
+
+**실행 중 항목 검사**(LZ3c2c — `TextCatalog/TranslatedTextCheck.h` `TranslatedTextChecker`). 위 표에서 항목 하나만 보고 정할 수 있는 것을 한 곳에서 한다. `ReadCultureCatalog`(7.2절)가 쓰고, 뒤에 `text-check`·가져오기·`text-accept`·쿠킹이 같은 것을 쓴다. 문자 체계 비율과 복수 범주는 LZ4에서 더한다.
+
+- 입력: 원문(서식 문구, `args` 선언, `maxChars` — 0은 한도 없음), 번역문, 언어 폴더 태그, 검수 끝(`state: reviewed`) 여부. 원문이 잘못된 UTF-8이거나 서식 문법에 어긋나거나 `args` 선언이 원문 서식의 사용과 어긋나면 InvalidArgument다(`ReadCultureCatalog`는 원문 항목을 읽을 때 이미 거부한다). view는 호출 동안만 빌린다.
+- 결과: 발견 목록. 발견마다 종류·수준(Error = 거부, Warning)·영어 메시지다. 검사기 하나를 여러 항목에 다시 쓴다(안쪽 목록을 재사용).
+- 규칙(검사 순서대로):
+  1. 잘못된 UTF-8, 빈 번역문(원문이 비어 있지 않을 때 — 빈 화면 대신 원문이 보이게 `text`를 지우라고 알린다): 거부. 뒤 검사는 하지 않는다.
+  2. 보이지 않는 문자: General_Category Cc(탭·줄바꿈 U+000A 제외 — CR도 거부), Cf, Zl, Zp와 Default_Ignorable_Code_Point(한글 채움 문자 U+3164 등 포함)를 거부한다. 허용 목록은 ZWNJ U+200C·ZWJ U+200D·LRM U+200E·RLM U+200F·ALM U+061C(아랍어)·CGJ U+034F(히브리어 등)·변이 선택자 U+FE00–FE0F·이체자 선택자 U+E0100–E01EF(일본어 IVS)·몽골 자형 선택자 U+180B–180F다(NBSP·NNBSP는 Zs라 걸리지 않는다). 메시지에 `U+XXXX`와 byte 위치를 적는다. 처음 하나만 알린다.
+  3. 서식 문법(5.2절): 어긋나면 거부(오류 이름과 byte 위치). 서식 구조가 필요한 규칙(4–8, 12)은 하지 않고 나머지(9–11)는 한다.
+  4. 인자 이름: 원문에 없는 이름마다 거부, 그다음 원문 인자가 번역문에 없으면 이름마다 경고.
+  5. 인자 형식: 기대 형식은 원문 `args` 선언이고, 선언이 없으면 원문 서식의 사용(5.3절 — Any는 제약 없음)이다. 번역문 사용이 Number(number·plural·selectordinal)인데 기대가 text이거나, Text(select)인데 기대가 number면 거부.
+  6. select selector: 번역문 select의 selector마다 원문의 같은 이름 select selector(여럿이면 합) ∪ {`other`}에 없으면 거부(원문에 그 이름의 select가 없으면 `other`만 된다).
+  7. 전각 괄호: 여는 글자 `｛`(U+FF5B)·`﹛`(U+FE5B)·`〔`(U+3014)·`〘`(U+3018)·`⦃`(U+2983)부터 짝 닫는 글자까지의 안쪽(겹치면 닫는 글자에 가장 가까운 여는 글자부터, 첫 `,`·`，` 앞, 앞뒤 공백 글자(규칙 10의 집합) 뺀 것)이 원문 인자 이름이고, 원문에 그 여는 글자가 없으면 거부("use ASCII braces").
+  8. josa: 번역문에 josa 자리가 있고 언어 태그의 언어가 `ko`가 아니면 경고.
+  9. 리치 텍스트 태그(UiToolkit 27장 문법 — `RichTextMarkup`): 원문과 번역문의 태그 종류(이름·자체 닫힘·속성 이름과 값 — 속성은 적힌 순) 집합이 같아야 한다. 개수는 보지 않는다(복수 case마다 같은 태그가 되풀이된다). 다르면 거부, 메시지에 처음 다른 태그 이름. 짝이 깨진 태그는 글자가 된다: 그 종류가 다른 자리에 남아 집합이 같아도, 태그를 벗긴 글자의 태그 모양(`<` 뒤 이름 글자나 `/`)이 원문보다 많으면 거부한다(원문에 없던 `<3` 같은 글자도 걸린다).
+  10. 앞뒤 공백: 앞과 뒤의 공백 글자(공백·탭·줄바꿈·NBSP·NNBSP·U+3000) 수가 원문과 다르면 경고.
+  11. 원문 복사: 공백 글자를 빼고 단순 case folding한 코드 포인트열이 원문과 같으면 경고("untranslated copy"). 검수 끝 항목과, 원문의 서식 밖 글자(태그를 벗기고 중괄호 깊이가 짝수인 자리)에 문자(L*)가 없는 항목(`{Count}`·`{A}/{B}` — 같을 수밖에 없다)은 내지 않는다.
+  12. 글자 수 한도: `maxChars`가 있고 번역문의 서식 밖 글자 수(`TextPatternOutline::LiteralChars` — `Loc`의 `maxChars`와 같은 셈, 선택 인자는 가장 긴 case)가 넘으면 거부.
 
 **옛 기준과 충돌.**
 

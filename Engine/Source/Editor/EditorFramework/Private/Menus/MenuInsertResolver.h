@@ -93,8 +93,34 @@ usize FindInsertIndex(const Array<T>& placed, const StoredInsert& insert) noexce
 
 // pending을 순서대로 placed에 놓는다. 대상이 아직 없는 것은 미뤘다가 다른 것을 놓은 뒤 다시 본다.
 // 끝까지 못 놓은 것은 Warning 뒤 끝에 둔다. pending은 비워진다.
+//
+// 이름이 있고 placed에 같은 이름이 있으면(부모 사슬의 아래 메뉴가 같은 이름 항목을 더함) 나중 것이
+// 앞 것을 대신한다(UE AssembleMenuSection "Children blocks override parent blocks"): 자리가
+// Default면 그 자리에서 바꾸고, 아니면 앞 것을 빼고 새 자리 규칙으로 놓는다.
 template <class T>
 Result<void> PlaceAll(Array<T>& placed, Array<T>& pending, StringView menu) noexcept {
+    for (usize index = pending.Size(); index-- > 0;) {
+        const StringView name = PlacedName(pending[index]);
+        if (name.IsEmpty()) {
+            continue;
+        }
+
+        for (usize old = 0; old < placed.Size(); ++old) {
+            if (PlacedName(placed[old]) != name) {
+                continue;
+            }
+
+            if (PlacedInsert(pending[index]).position == MenuInsertPosition::Default) {
+                placed[old] = Move(pending[index]);
+                (void)pending.TryRemoveAt(index);
+            } else {
+                (void)placed.TryRemoveAt(old);
+            }
+
+            break;
+        }
+    }
+
     while (!pending.IsEmpty()) {
         bool progressed = false;
         for (usize index = 0; index < pending.Size(); ++index) {

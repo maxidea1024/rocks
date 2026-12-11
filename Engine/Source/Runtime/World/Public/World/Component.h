@@ -103,6 +103,11 @@ public:
 
     Result<void> SetTickEnabled(bool enabled) noexcept;
 
+    // SetTickEnabled로 둔 값이다(UE IsComponentTickEnabled — World 밖에서도 기억한 값).
+    bool IsTickEnabled() const noexcept {
+        return tickEnabled_;
+    }
+
     // ---- 태그(Docs/Design/EngineRuntime 31.4절 — UE UActorComponent::ComponentTags) ----
 
     // tag가 들어 있는지다. None은 늘 거짓이다(UE ComponentHasTag).

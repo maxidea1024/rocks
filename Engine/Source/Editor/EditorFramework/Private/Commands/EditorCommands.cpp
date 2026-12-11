@@ -76,9 +76,10 @@ EditorCommands::~EditorCommands() noexcept {
     }
 
     if (!records_.IsEmpty()) {
-        Log::Warning(LogEditorFramework,
-                     "The command registry is ending with {Count} command sets still registered",
-                     records_.Size());
+        // 계약 위반이다(남은 토큰의 Reset이 사라진 등록부를 쓴다) — 크게 알린다.
+        Log::Error(LogEditorFramework,
+                   "The command registry is ending with {Count} command sets still registered",
+                   records_.Size());
     }
 }
 
@@ -141,15 +142,25 @@ Result<void> EditorCommands::AddListener(EditorCommandsListener& listener) noexc
 }
 
 void EditorCommands::RemoveListener(EditorCommandsListener& listener) noexcept {
-    if (const usize index = listeners_.Find(&listener); index != IndexNone) {
-        (void)listeners_.TryRemoveAt(index);
+    const usize index = listeners_.Find(&listener);
+    if (index == IndexNone) {
+        return;
     }
+
+    if (notifyDepth_ > 0) {
+        listeners_[index] = nullptr;
+        return;
+    }
+
+    (void)listeners_.TryRemoveAt(index);
 }
 
 void EditorCommands::Release(uint64 handle) noexcept {
     for (usize index = 0; index < records_.Size(); ++index) {
         if (records_[index].handle == handle) {
             bindings_.Unregister(*records_[index].set);
+            // 관찰자가 옛 표를 떼는 동안 셋 코드가 살아 있게 lease는 알림 뒤에 놓는다.
+            Record removed = Move(records_[index]);
             (void)records_.TryRemoveAt(index);
             NotifySetsChanged();
             return;
@@ -159,17 +170,22 @@ void EditorCommands::Release(uint64 handle) noexcept {
 
 template <class Call>
 void EditorCommands::NotifyListeners(const Call& call) noexcept {
-    // 알림 안에서 관찰자를 떼도 되게 사본으로 돈다.
-    Array<EditorCommandsListener*> listeners(allocator_);
-    if (!listeners.TryAppend(listeners_.View())) {
-        Log::Warning(LogEditorFramework,
-                     "The command registry observers could not be notified (out of memory)");
-        return;
+    // 할당하지 않고 번호로 돈다(할당 실패로 알림을 건너뛰면 놓인 셋을 가리키는 표가 남는다 —
+    // 26.5절 6). 알림 안에서 뗀 칸은 비워 두고, 붙인 관찰자는 이번 알림의 끝 번호 뒤에 있다.
+    const usize count = listeners_.Size();
+    ++notifyDepth_;
+    for (usize index = 0; index < count; ++index) {
+        if (EditorCommandsListener* listener = listeners_[index]) {
+            call(*listener);
+        }
     }
 
-    for (EditorCommandsListener* listener : listeners) {
-        if (listeners_.Contains(listener)) {
-            call(*listener);
+    --notifyDepth_;
+    if (notifyDepth_ == 0) {
+        for (usize index = listeners_.Size(); index > 0; --index) {
+            if (listeners_[index - 1] == nullptr) {
+                (void)listeners_.TryRemoveAt(index - 1);
+            }
         }
     }
 }

@@ -1,0 +1,1174 @@
+#include "../../AssetRuntime/Tests/LoaderTestSupport.h"
+
+#include <AssetRuntime/AssetManager.h>
+#include <AssetTestFixtures/EditableAssets.generated.h>
+#include <AssetTestFixtures/EditableAssets.h>
+#include <AssetTestFixtures/ScriptSoftAssets.generated.h>
+#include <AssetTestFixtures/ScriptSoftAssets.h>
+#include <Core/Error.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/StringBuilder.h>
+#include <Object/PathKey.h>
+#include <Object/PropertyPath.h>
+#include <ScriptAssets/ScriptAssetBridge.h>
+#include <ScriptRuntime/ScriptHost.h>
+#include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptRuntime/Tests/ScriptRuntimeTestSupport.h>
+#include <ScriptWorld/ScriptSession.h>
+#include <ScriptWorld/ScriptWorldModule.h>
+#include <ScriptWorld/ScriptWorldSubsystem.h>
+#include <ScriptWorld/Tests/ScriptWorldTestSupport.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/World.h>
+#include <stdio.h>
+
+// ScriptAssets bridge 시험이다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절 — EI4a1): 쿠킹한
+// 패키지 장면(AssetManager)에서 Sparks `want.Load()`의 성공(같은 에셋 두 번 로드의 같은 값), 없는
+// 에셋 `Error.NotFound`, 타입이 다른 에셋 `Error.LoadFailed`와 Warning, 결과를 꺼내기 전 요청
+// 해제의 관심 반환, 표시 회수(정지 frame이 쥔 값은 유지 — 놓으면 다음 회수와 프레임 끝 회수가
+// lease를 놓음), runtime 닫힘의 전부 해제, bind 거부(AssetManager 없음·에셋이 아닌 타입 인자)를
+// 본다. EI4a2a(29.7절): 에셋 타입 필드·배열 원소·Map 값·struct 멤버의 엔진 칸(소프트 참조)과 읽기,
+// 엔진 쓰기(상주 에셋만 — 없는·상주가 아닌·타입이 다른 에셋·경로·필수 자리의 빈 id 거부), 필드가
+// 쥔 값의 회수. EI4a2b(29.9절): 에셋 클래스를 객체 참조로 노출한 엔진 함수·필드의 링크 거부.
+using namespace rocks;
+using namespace rocks::test::script_runtime;
+using namespace rocks::test::script_world;
+namespace script_asset_bridge_tests_file {
+
+namespace {
+
+constexpr usize SchemaBytes = 2048;
+constexpr usize PathCapacity = 128;
+constexpr double Frame = 1.0 / 60.0;
+constexpr uint64 RegistryContextHigh = 0x5343524153ull;
+// Pump·Tick 한 쌍을 되풀이하는 상한이다(로드 완료는 몇 번의 Pump 안에 정해진다 — 시간 기다림이
+// 아니다).
+constexpr uint32 MaxSettleRounds = 16;
+
+// 장면 패키지 id다(asset_test::FixedId 하위 값 — 매니페스트는 오름차순).
+constexpr uint64 PackPackage = 1;
+constexpr uint64 EditablePackage = 2;
+constexpr uint64 MissingPackage = 99;
+
+constexpr StringView SchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "Actor", "id": @{Actor}, "kind": "object" },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
+{ "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
+{ "name": "ScriptPack", "id": @{ScriptPack}, "kind": "asset" },
+{ "name": "Fake", "id": @{ScriptSoftTarget}, "kind": "asset" }
+] })";
+
+// 에셋 클래스를 객체 참조로 노출한 엔진 멤버 시험의 schema다(ScriptSoftTarget을 object로 —
+// SchemaText의 Fake와 같은 타입이라 따로 둔다).
+constexpr StringView UserSchemaText =
+    R"({ "format": 1, "package": "Rocks", "module": "Fixture", "types": [
+{ "name": "Actor", "id": @{Actor}, "kind": "object" },
+{ "name": "Component", "id": @{Component}, "kind": "object" },
+{ "name": "ScriptableComponent", "id": @{ScriptableComponent}, "kind": "object", "base": "Component", "scriptExtensible": true },
+{ "name": "Error", "id": "53524553000000000000000000000001", "kind": "enum", "cases": [ "NotFound", "InvalidArgument", "LoadFailed", "SpawnFailed", "NotAuthority", "AlreadyTraveling", "ModuleUnloading", "Unsupported", "Busy", "Failed" ] },
+{ "name": "ScriptPack", "id": @{ScriptPack}, "kind": "asset" },
+{ "name": "Target", "id": @{ScriptSoftTarget}, "kind": "object", "fields": [
+  { "name": "Held", "id": @{ScriptSoftTarget.held}, "type": "ScriptPack?", "access": "readWrite" } ],
+  "functions": [
+  { "name": "Takes", "id": @{ScriptSoftTarget:Takes}, "parameters": [ { "name": "pack", "type": "ScriptPack?" } ], "returns": "bool" },
+  { "name": "Holds", "id": @{ScriptSoftTarget:Holds}, "parameters": [ { "name": "value", "type": "Soft<ScriptPack>?" } ], "returns": "bool" } ] }
+] })";
+
+// Loader는 Start에서 Want를 로드한다(로드 대기는 Start가 기다릴 수 있는 준비 대기다 — `on Tick()`은
+// 기다릴 수 없다). 시험은 component를 붙인 뒤 첫 Tick 전에 필드를 쓴다. Mode 0은 로드해 세기, 2는
+// 같은 에셋을 한 번 더 로드하기(에셋 값은 Sparks `==`로 비교할 수 없다 — 같은 값은 에셋 표 칸 수로
+// 본다), 3은 요청만 내고 그 결과를 기다리지 않기(곧 끝나는 Other 로드 하나를 기다린 뒤 Start가
+// 끝나 아직 진행 중인 요청 handle이 놓인다). Hold가 참인 동안은
+// 처음 결과를 지역에 쥔 채 로드를 되풀이해 정지해 있는다(`while`은 프레임 대기 문맥 전용이라 상한
+// 있는 `for` — 64번이면 시험보다 길다).
+constexpr StringView Program = R"(class Loader : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Other: Soft<ScriptPack>? = null;
+    var Mode: int = 0;
+    var Hold = false;
+    var Loaded: int = 0;
+    var Missing: int = 0;
+    var Failed: int = 0;
+    var Pending = false;
+
+    on Start() {
+        if (let target = Want) {
+            if (Mode == 3) {
+                let ticket = target.Load();
+                Pending = !ticket.IsDone;
+                if (let second = Other) {
+                    let absent = await second.Load();
+                    if (absent.Value == null) {
+                        Missing = Missing + 1;
+                    }
+                }
+
+                return;
+            }
+
+            let result = await target.Load();
+            if (result.Value != null) {
+                Loaded = Loaded + 1;
+                if (Mode == 2) {
+                    let again = await target.Load();
+                    if (again.Value != null) {
+                        Loaded = Loaded + 1;
+                    }
+                }
+
+                for (round in 0..<64) {
+                    if (!Hold) {
+                        break;
+                    }
+
+                    let more = await target.Load();
+                    if (more.Value == null) {
+                        Failed = Failed + round;
+                    }
+                }
+            } else if (result.Error == Error.NotFound) {
+                Missing = Missing + 1;
+            } else if (result.Error == Error.LoadFailed) {
+                Failed = Failed + 1;
+            }
+        }
+    }
+}
+)";
+
+constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Loader", "id": "00000000000000000000000000000d01", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Loader.Want", "id": "00000000000000000000000000000d11", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Loader.Mode", "id": "00000000000000000000000000000d14", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Loader.Hold", "id": "00000000000000000000000000000d15", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Loader.Loaded", "id": "00000000000000000000000000000d16", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Loader.Missing", "id": "00000000000000000000000000000d17", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Loader.Failed", "id": "00000000000000000000000000000d18", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Loader.Pending", "id": "00000000000000000000000000000d19", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Loader.Other", "id": "00000000000000000000000000000d1b", "aliases": [], "retired": false }
+] })json";
+
+// 에셋이 아닌 타입 인자의 로드다(bind 거부 — Fake는 에셋 schema로 적었지만 엔진 클래스는
+// rocks::Asset 파생이 아니다).
+constexpr StringView FakeProgram = R"(class Faker : ScriptableComponent {
+    var Want: Soft<Fake>? = null;
+    var Done = false;
+
+    on Start() {
+        if (let target = Want) {
+            let result = await target.Load();
+            Done = result.Value != null;
+        }
+    }
+}
+)";
+
+constexpr StringView FakeManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Faker", "id": "00000000000000000000000000000d02", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faker.Want", "id": "00000000000000000000000000000d21", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Faker.Done", "id": "00000000000000000000000000000d22", "aliases": [], "retired": false }
+] })json";
+
+// 에셋 타입 Sparks 필드·원소·Map 값·struct 멤버다(25장 29.7절 a2-D2). Start가 Want를 로드해 모든
+// 자리에 두고, Tick은 Drop이면 모두 비운 뒤 쥔 값 수를 Seen에 센다.
+constexpr StringView FieldProgram = R"(struct Bag {
+    var Item: ScriptPack?;
+    var Pool: Array<ScriptPack>;
+}
+
+class Keeper : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Got: ScriptPack? = null;
+    var List: Array<ScriptPack> = [];
+    var ByName: Map<string, ScriptPack> = [];
+    var Box = Bag(Item: null, Pool: []);
+    var Drop = false;
+    var Seen: int = 0;
+
+    on Start() {
+        if (let target = Want) {
+            let result = await target.Load();
+            if (let pack = result.Value) {
+                Got = pack;
+                List = [pack, pack];
+                var named: Map<string, ScriptPack> = [];
+                named["a"] = pack;
+                ByName = named;
+                Box = Bag(Item: pack, Pool: [pack]);
+            }
+        }
+    }
+
+    on Tick() {
+        if (Drop) {
+            Got = null;
+            List = [];
+            ByName = [];
+            Box = Bag(Item: null, Pool: []);
+        }
+
+        var held = List.Count + ByName.Count + Box.Pool.Count;
+        if (Got != null) {
+            held = held + 1;
+        }
+
+        if (Box.Item != null) {
+            held = held + 1;
+        }
+
+        Seen = held;
+    }
+}
+)";
+
+constexpr StringView FieldManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Bag", "id": "00000000000000000000000000000d04", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bag.Item", "id": "00000000000000000000000000000d41", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Bag.Pool", "id": "00000000000000000000000000000d42", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Keeper", "id": "00000000000000000000000000000d03", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Keeper.Got", "id": "00000000000000000000000000000d31", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Keeper.Want", "id": "00000000000000000000000000000d32", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Keeper.List", "id": "00000000000000000000000000000d33", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Keeper.ByName", "id": "00000000000000000000000000000d34", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Keeper.Box", "id": "00000000000000000000000000000d35", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Keeper.Drop", "id": "00000000000000000000000000000d36", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Keeper.Seen", "id": "00000000000000000000000000000d37", "aliases": [], "retired": false }
+] })json";
+
+// 에셋 클래스를 객체 참조로 노출한 엔진 함수·필드를 쓰는 모듈이다(a2b-D1 — 링크 거부). 모듈마다
+// 한 멤버만 쓴다(필드 선언은 ID manifest와 맞게 셋이 같다).
+constexpr StringView TakesProgram = R"(class User : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Other: Target? = null;
+    var Took = false;
+    var Found = false;
+    var Same = false;
+
+    on Start() {
+        if (let target = Want) {
+            let result = await target.Load();
+            if (let peer = Other) {
+                Took = peer.Takes(result.Value);
+            }
+        }
+    }
+}
+)";
+
+constexpr StringView HeldProgram = R"(class User : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Other: Target? = null;
+    var Took = false;
+    var Found = false;
+    var Same = false;
+
+    on Tick() {
+        if (let peer = Other) {
+            Found = peer.Held != null;
+        }
+    }
+}
+)";
+
+// 같은 에셋을 Soft로 받는 엔진 함수는 링크된다(a2b-D2 — 에셋을 엔진에 넘기는 길).
+constexpr StringView SoftProgram = R"(class User : ScriptableComponent {
+    var Want: Soft<ScriptPack>? = null;
+    var Other: Target? = null;
+    var Took = false;
+    var Found = false;
+    var Same = false;
+
+    on Tick() {
+        if (let peer = Other) {
+            Same = peer.Holds(Want);
+        }
+    }
+}
+)";
+
+constexpr StringView UserManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.User", "id": "00000000000000000000000000000d06", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Want", "id": "00000000000000000000000000000d61", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Other", "id": "00000000000000000000000000000d62", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Took", "id": "00000000000000000000000000000d63", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Found", "id": "00000000000000000000000000000d64", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.User.Same", "id": "00000000000000000000000000000d65", "aliases": [], "retired": false }
+] })json";
+
+// 에셋 값 Set 원소는 받지 않는다(a2-D6 — 같음 비교가 없다, 컴파일러가 먼저 거부한다).
+constexpr StringView KeyProgram = R"(class Sorter : ScriptableComponent {
+    var Packs: Set<ScriptPack> = [];
+}
+)";
+
+constexpr StringView KeyManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Sorter", "id": "00000000000000000000000000000d05", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Sorter.Packs", "id": "00000000000000000000000000000d51", "aliases": [], "retired": false }
+] })json";
+
+constexpr StringView PlainPackage = R"({ name: "Game", sparks: 1, profile: "full" })";
+
+constexpr TypeId LoaderType{0, 0xd01};
+constexpr Guid WantId{0, 0xd11};
+constexpr Guid ModeId{0, 0xd14};
+constexpr Guid HoldId{0, 0xd15};
+constexpr Guid LoadedId{0, 0xd16};
+constexpr Guid MissingId{0, 0xd17};
+constexpr Guid FailedId{0, 0xd18};
+constexpr Guid PendingId{0, 0xd19};
+constexpr Guid OtherId{0, 0xd1b};
+constexpr TypeId KeeperType{0, 0xd03};
+constexpr TypeId BagType{0, 0xd04};
+constexpr Guid GotId{0, 0xd31};
+constexpr Guid KeeperWantId{0, 0xd32};
+constexpr Guid ListId{0, 0xd33};
+constexpr Guid ByNameId{0, 0xd34};
+constexpr Guid BoxId{0, 0xd35};
+constexpr Guid DropId{0, 0xd36};
+constexpr Guid SeenId{0, 0xd37};
+constexpr Guid ItemId{0, 0xd41};
+constexpr Guid PoolId{0, 0xd42};
+// Keeper가 Want를 모두 둔 뒤의 Seen이다(Got 1·List 2·ByName 1·Box.Item 1·Box.Pool 1).
+constexpr int64 KeeperHoldsAll = 6;
+
+const WorldSubsystemType ScriptOnly[] = {ScriptWorldSubsystem::Type()};
+
+// 쿠킹 패키지 장면이다(InputActions InputAssetScene과 같은 방법): AssetEnv의 source Registry에
+// 패키지를 만들어 쿠킹 byte로 쓰고, 메모리 io·매니페스트로 AssetManager를 띄운다.
+class AssetScene {
+public:
+    explicit AssetScene(asset_test::AssetEnv& env) noexcept
+        : manifest(env.allocator), io(env.allocator), worker(env.allocator), env_(env),
+          packages_(env.allocator), ids_(env.allocator), files_(env.allocator) {
+    }
+
+    AssetScene(const AssetScene&) = delete;
+    AssetScene& operator=(const AssetScene&) = delete;
+
+    // id 패키지(쿠킹 종류)와 그 대표 에셋 T를 만든다.
+    template <class T>
+    bool AddAsset(uint64 id) noexcept {
+        ObjectRegistry& source = *env_.source;
+        auto made =
+            NewPackage(source, source.OwnerAccess(), asset_test::FixedId(id), PackageKind::Cooked);
+        if (!made) {
+            return false;
+        }
+
+        const ObjectHandle asset =
+            asset_test::Make<T>(source, TypeIdOf<T>(), made.Value().Handle(), "");
+        return !asset.IsNull() && packages_.TryPushBack(Move(made.Value())) && ids_.TryPushBack(id);
+    }
+
+    // 만든 패키지를 쿠킹 byte로 써서 매니페스트·io에 넣고 AssetManager를 띄운다.
+    bool Start() noexcept {
+        ObjectRegistry& source = *env_.source;
+        asset_test::FillManifestHeader(manifest);
+        for (usize index = 0; index < packages_.Size(); ++index) {
+            Array<uint8> file = asset_test::Write(env_.allocator, source, packages_[index].Handle(),
+                                                  asset_test::CookedOptions());
+            if (file.IsEmpty()) {
+                return false;
+            }
+
+            auto added = manifest.entries.TryEmplaceBack(env_.allocator);
+            if (!added ||
+                !asset_test::FillLoaderEntry(env_.allocator, *added.Value(), file, ids_[index]) ||
+                !files_.TryPushBack(Move(file))) {
+                return false;
+            }
+        }
+
+        for (usize index = 0; index < files_.Size(); ++index) {
+            StringBuilder<PathCapacity> path(env_.allocator);
+            if (!asset_test::LoaderPackagePath(path, Root, ids_[index],
+                                               manifest.entries[index].packageHash) ||
+                !io.Add(path.View(), files_[index].View())) {
+                return false;
+            }
+        }
+
+        if (!ValidateCookedManifest(manifest, env_.allocator)) {
+            return false;
+        }
+
+        config.loader.allocator = &env_.allocator;
+        config.loader.types = &env_.types;
+        config.loader.manifest = &manifest;
+        config.loader.cookedRoot = Root;
+        config.loader.runtimeProfile = "Windows";
+        config.loader.io = &io;
+        config.loader.worker = &worker;
+        config.registryContext = ContextId{RegistryContextHigh, 1};
+        config.registryOptions.names = &env_.names;
+        auto made = UniquePtr<AssetManager>::TryMake(env_.allocator, config);
+        if (!made) {
+            return false;
+        }
+
+        manager = Move(made.Value());
+        return manager->Initialize().IsOk();
+    }
+
+    // id 에셋의 상주 단위를 붙잡은 lease 수다(상주가 아니면 0). lease 소멸은 다음 Pump가 반영한다.
+    uint32 Leases(uint64 id) noexcept {
+        AssetManagerSnapshot snapshot(env_.allocator);
+        if (!manager->Describe(snapshot)) {
+            return NumericLimits<uint32>::Max();
+        }
+
+        for (const AssetManagerUnitInfo& info : snapshot.units) {
+            for (uint32 index = 0; index < info.assetCount; ++index) {
+                if (snapshot.unitAssets[info.firstAsset + index] == asset_test::FixedId(id)) {
+                    return info.leases;
+                }
+            }
+        }
+
+        return 0;
+    }
+
+    // 살아 있는 티켓 수다.
+    uint32 Tickets() noexcept {
+        AssetManagerSnapshot snapshot(env_.allocator);
+        return manager->Describe(snapshot) ? snapshot.liveTickets : NumericLimits<uint32>::Max();
+    }
+
+    static constexpr StringView Root = "cooked";
+
+    CookedManifest manifest;
+    asset_test::TestPackageIo io;
+    asset_test::TestLoaderWorker worker;
+    AssetManagerConfig config;
+
+private:
+    asset_test::AssetEnv& env_;
+    Array<RootRef<Package>> packages_;
+    Array<uint64> ids_;
+    Array<Array<uint8>> files_;
+
+public:
+    // 마지막 멤버라 가장 먼저 파괴된다(io·files_·매니페스트보다 먼저 — 로더가 그것을 본다).
+    UniquePtr<AssetManager> manager;
+};
+
+// 에셋 장면·컴파일·session·bridge와 World 한 벌이다. withManager가 거짓이면 bridge에
+// AssetManager를 주지 않는다. 소멸은 Shutdown → EndWorld → World 소멸 → session 닫기 → bridge →
+// AssetManager → 타입 순이다.
+struct Fixture {
+    explicit Fixture(StringView program = Program, StringView manifest = Manifest,
+                     bool withManager = true, StringView schemaText = SchemaText) noexcept
+        : scene(env), schema(env.allocator), compiled(env.allocator), session(env.allocator),
+          reason(env.allocator) {
+        prepared = Prepare(program, manifest, withManager, schemaText);
+    }
+
+    ~Fixture() {
+        Retire();
+        CHECK(session.Close().IsOk());
+        bridge.Reset();
+    }
+
+    bool Prepare(StringView program, StringView manifest, bool withManager,
+                 StringView schemaText) noexcept {
+        if (!env.Ready() || !RegisterScriptWorldTypes(env.modules)) {
+            return FailWith("register", "asset and ScriptWorld types");
+        }
+
+        if (!scene.AddAsset<asset_fixture::ScriptPack>(PackPackage) ||
+            !scene.AddAsset<asset_fixture::EditableAsset>(EditablePackage) || !scene.Start()) {
+            return FailWith("scene", "cooked packages");
+        }
+
+        auto made = UniquePtr<ScriptAssetBridge>::TryMake(
+            env.allocator, withManager ? scene.manager.Get() : nullptr);
+        if (!made) {
+            return FailWith("bridge", "allocation");
+        }
+
+        bridge = Move(made.Value());
+        if (!ExpandSchema(env.types, Span<const NamedTypeId>(), schemaText, schema)) {
+            return FailWith("schema", schema.View());
+        }
+
+        module = compiled.Build(schema.View(), program, "Main.spark", manifest, PlainPackage);
+        if (module == nullptr) {
+            return FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        if (!session.AddExtension(bridge->Extension())) {
+            return FailWith("extension", "ScriptAssets");
+        }
+
+        return session.AddModule(*module, reason) ? true : FailWith("module", reason.View());
+    }
+
+    UniquePtr<World> Make(uint64 context) noexcept {
+        WorldDesc desc;
+        desc.name = "Assets";
+        desc.context = {0x53415353ull, context};
+        desc.timeStep = {Frame, 0.25, 8};
+        desc.subsystems = ScriptOnly;
+        desc.kind = WorldKind::Game;
+        desc.outerSubsystems = {&FindSession, &session};
+        auto created = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
+        return created ? Move(created.Value()) : UniquePtr<World>();
+    }
+
+    bool Start() noexcept {
+        world = Make(1);
+        if (!world || !world->Initialize()) {
+            return FailWith("world", "Initialize");
+        }
+
+        return world->BeginPlay() ? true : FailWith("world", "BeginPlay");
+    }
+
+    void Retire() noexcept {
+        if (!world) {
+            return;
+        }
+
+        CHECK(world->Shutdown().IsOk());
+        if (session.BoundWorld() == world.Get()) {
+            CHECK(session.EndWorld(*world).IsOk());
+        }
+
+        world.Reset();
+    }
+
+    bool Tick() noexcept {
+        return world->Tick(Frame).IsOk() ? true : FailWith("tick", "failed");
+    }
+
+    bool Ticks(uint32 count) noexcept {
+        for (uint32 index = 0; index < count; ++index) {
+            if (!Tick()) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    bool Pump() noexcept {
+        return scene.manager->Pump() ? true : FailWith("pump", "failed");
+    }
+
+    bool Write(ObjectHandle object, Guid id, const FieldValue& value) noexcept {
+        const PathStep step{id};
+        auto written = PathWrite(world->Objects(), world->Access(), object,
+                                 PropertyPath{Span<const PathStep>(&step, 1)}, value);
+        return written ? true : FailWith("write", ErrorCodeName(written.Error()));
+    }
+
+    bool WriteInt(ObjectHandle object, Guid id, int64 number) noexcept {
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::Int64;
+        value.signedInteger = number;
+        return Write(object, id, value);
+    }
+
+    bool WriteSoft(ObjectHandle object, Guid id, uint64 package) noexcept {
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::SoftObjectReference;
+        value.guid = asset_test::FixedId(package).value;
+        return Write(object, id, value);
+    }
+
+    bool WriteBool(ObjectHandle object, Guid id, bool flag) noexcept {
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::Bool;
+        value.boolean = flag;
+        return Write(object, id, value);
+    }
+
+    // Loader component를 붙이고 Start 전에(다음 Tick 전) package 에셋·mode·hold를 쓴다. 실패하면
+    // null handle이다.
+    ObjectHandle AddLoader(uint64 package, int64 mode, bool hold) noexcept {
+        auto actor = world->SpawnActor<Actor>();
+        if (!actor) {
+            return ObjectHandle{};
+        }
+
+        auto loader = world->AddComponent(actor.Value(), LoaderType);
+        if (!loader) {
+            return ObjectHandle{};
+        }
+
+        return WriteSoft(loader.Value(), WantId, package) &&
+                       WriteInt(loader.Value(), ModeId, mode) &&
+                       WriteBool(loader.Value(), HoldId, hold)
+                   ? loader.Value()
+                   : ObjectHandle{};
+    }
+
+    // Keeper component를 붙인다(package가 0이 아니면 Start 전에 Want를 쓴다). 실패하면 null이다.
+    ObjectHandle AddKeeper(uint64 package) noexcept {
+        auto actor = world->SpawnActor<Actor>();
+        if (!actor) {
+            return ObjectHandle{};
+        }
+
+        auto keeper = world->AddComponent(actor.Value(), KeeperType);
+        if (!keeper) {
+            return ObjectHandle{};
+        }
+
+        return package == 0 || WriteSoft(keeper.Value(), KeeperWantId, package) ? keeper.Value()
+                                                                                : ObjectHandle{};
+    }
+
+    // 경로 값이 package 에셋의 경로 없는 소프트 참조인지다(0이면 빈 참조).
+    bool PathHolds(ObjectHandle object, const PropertyPath& path, uint64 package) noexcept {
+        FieldValue value(env.allocator);
+        if (auto read = PathRead(world->Objects(), world->Access(), object, path, value); !read) {
+            return FailWith("read", ErrorCodeName(read.Error()));
+        }
+
+        const Guid expected = package == 0 ? Guid{} : asset_test::FixedId(package).value;
+        if (value.kind != ValueKind::SoftObjectReference || value.guid != expected ||
+            value.string.ByteCount() != 0) {
+            return FailWith("asset", "differs");
+        }
+
+        return true;
+    }
+
+    bool StepsHold(ObjectHandle object, Span<const PathStep> steps, uint64 package) noexcept {
+        return PathHolds(object, PropertyPath{steps}, package);
+    }
+
+    // 경로에 package 에셋(0이면 빈 참조, path가 있으면 그 하위 경로)의 소프트 참조를 쓴다.
+    Result<void> PathWriteSoft(ObjectHandle object, const PropertyPath& path, uint64 package,
+                               StringView objectPath = StringView()) noexcept {
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::SoftObjectReference;
+        value.guid = package == 0 ? Guid{} : asset_test::FixedId(package).value;
+        if (auto assigned = value.string.TryAssign(objectPath); !assigned) {
+            return assigned;
+        }
+
+        return PathWrite(world->Objects(), world->Access(), object, path, value);
+    }
+
+    Result<void> StepsWriteSoft(ObjectHandle object, Span<const PathStep> steps, uint64 package,
+                                StringView objectPath = StringView()) noexcept {
+        return PathWriteSoft(object, PropertyPath{steps}, package, objectPath);
+    }
+
+    // id 에셋을 엔진 티켓으로 로드해 상주시킨다(Sparks 밖 — 엔진 쓰기 시험의 준비).
+    Result<LoadTicket> Preload(uint64 package) noexcept {
+        AssetRequest request;
+        request.id = asset_test::FixedId(package);
+        auto ticket = scene.manager->RequestAsset(request);
+        if (!ticket) {
+            return ticket;
+        }
+
+        for (uint32 round = 0; round < MaxSettleRounds; ++round) {
+            if (scene.manager->AcquireResidentLease(request.id)) {
+                return ticket;
+            }
+
+            if (!Pump()) {
+                return Result<LoadTicket>::Failure(ErrorCode::InvalidArgument);
+            }
+        }
+
+        return Result<LoadTicket>::Failure(ErrorCode::NotReady);
+    }
+
+    // 요청 handle이 모두 놓일 때까지(Start가 끝남) Pump·Tick 쌍을 되풀이한다.
+    bool SettleRequests() noexcept {
+        for (uint32 round = 0; round < MaxSettleRounds; ++round) {
+            if (bridge->RequestCount() == 0) {
+                return true;
+            }
+
+            if (!Pump() || !Tick()) {
+                return false;
+            }
+        }
+
+        return bridge->RequestCount() == 0 ? true : FailWith("settle", "requests stay");
+    }
+
+    Result<FieldValue> Read(ObjectHandle object, Guid id) noexcept {
+        FieldValue value(env.allocator);
+        const PathStep step{id};
+        if (auto read = PathRead(world->Objects(), world->Access(), object,
+                                 PropertyPath{Span<const PathStep>(&step, 1)}, value);
+            !read) {
+            return Result<FieldValue>::Failure(read.Error());
+        }
+
+        return Result<FieldValue>::Success(Move(value));
+    }
+
+    int64 ReadInt(ObjectHandle object, Guid id) noexcept {
+        auto read = Read(object, id);
+        return read ? read.Value().signedInteger : -1;
+    }
+
+    bool IntIs(ObjectHandle object, Guid id, int64 expected) noexcept {
+        const int64 actual = ReadInt(object, id);
+        if (actual != expected) {
+            char text[64];
+            snprintf(text, sizeof(text), "actual %lld", static_cast<long long>(actual));
+            return FailWith("int", StringView(text));
+        }
+
+        return true;
+    }
+
+    bool BoolIs(ObjectHandle object, Guid id, bool expected) noexcept {
+        auto read = Read(object, id);
+        if (!read) {
+            return FailWith("read", ErrorCodeName(read.Error()));
+        }
+
+        return read.Value().boolean == expected ? true : FailWith("bool", "differs");
+    }
+
+    // Pump·Tick 쌍을 counter가 expected가 될 때까지 되풀이한다(MaxSettleRounds 안).
+    bool Settle(ObjectHandle loader, Guid counter, int64 expected) noexcept {
+        for (uint32 round = 0; round < MaxSettleRounds; ++round) {
+            if (ReadInt(loader, counter) == expected) {
+                return true;
+            }
+
+            if (!Pump() || !Tick()) {
+                return false;
+            }
+        }
+
+        return IntIs(loader, counter, expected);
+    }
+
+    asset_test::AssetEnv env;
+    AssetScene scene;
+    StringBuilder<SchemaBytes> schema;
+    Compiled compiled;
+    const sparks::BytecodeModule* module = nullptr;
+    UniquePtr<ScriptAssetBridge> bridge;
+    ScriptSession session;
+    StringBuilder<256> reason;
+    UniquePtr<World> world;
+    bool prepared = false;
+};
+
+// string 키 하나의 Map 경로다(ScriptHostValueKindTests KeyPath와 같은 모양).
+struct NameKeyPath {
+    explicit NameKeyPath(Allocator& allocator) noexcept : wire(allocator) {
+    }
+
+    PropertyPath Of(Guid field, StringView name) noexcept {
+        PathKeyValue key;
+        key.kind = ValueKind::Utf8String;
+        key.text = name;
+        wire.Clear();
+        if (!AppendPathKey(key, wire)) {
+            platform::Fatal("test path key encoding failed");
+        }
+
+        step = PathStep{field, 0, PathSelector::Key};
+        keyStep = PathKey{key.kind, wire.View()};
+        return PropertyPath{Span<const PathStep>(&step, 1), Span<const PathKey>(&keyStep, 1)};
+    }
+
+    Array<uint8> wire;
+    PathStep step{};
+    PathKey keyStep{};
+};
+
+// fragment가 잡은 Warning 이상 기록에 있는지다. 없으면 잡은 기록을 찍는다(거부 사유가 바뀌었을 때
+// 원인을 보이게).
+bool LogHas(Logs& logs, StringView fragment) noexcept {
+    if (logs.Contains(fragment)) {
+        return true;
+    }
+
+    for (uint32 index = 0; index < CapturedWarnings.count; ++index) {
+        printf("  captured: %s\n", CapturedWarnings.messages[index]);
+    }
+
+    return false;
+}
+
+} // namespace
+
+// 로드 성공: 정지한 Start가 Pump 뒤 에셋 값을 받고, 에셋 표 칸 하나가 lease를 쥔다. 값을 쥔 정지
+// frame이 있는 동안 회수가 칸을 남기고, 놓은 뒤 회수가 칸과 lease를 놓는다.
+TEST(ScriptAssets_LoadKeepsAssetWhileHeld) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle loader = fixture.AddLoader(PackPackage, 0, true);
+    REQUIRE(!loader.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.bridge->RequestCount() == 1);
+    REQUIRE(fixture.Settle(loader, LoadedId, 1));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) >=
+          1); // 표 칸 lease(되풀이 로드의 티켓도 붙잡을 수 있다)
+
+    // 정지 frame의 지역이 값을 쥔다 — 회수가 남긴다.
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 1);
+
+    REQUIRE(fixture.WriteBool(loader, HoldId, false));
+    REQUIRE(fixture.SettleRequests());
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 0);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(fixture.scene.Tickets() == 0);
+    CHECK(fixture.IntIs(loader, FailedId, 0));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 같은 에셋을 두 번 로드하면 같은 값이다(에셋 표 칸 하나 — 같은 bit).
+TEST(ScriptAssets_SameAssetIsSameValue) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle loader = fixture.AddLoader(PackPackage, 2, false);
+    REQUIRE(!loader.IsNull());
+
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(loader, LoadedId, 2));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 없는 에셋은 `Error.NotFound`이고 타입이 다른 에셋은 `Error.LoadFailed`다(둘 다 Warning — 조용한
+// 대체 금지). 칸은 남지 않는다.
+TEST(ScriptAssets_FailedLoadsReportErrors) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle missing = fixture.AddLoader(MissingPackage, 0, false);
+    const ObjectHandle mismatched = fixture.AddLoader(EditablePackage, 0, false);
+    REQUIRE(!missing.IsNull());
+    REQUIRE(!mismatched.IsNull());
+
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(missing, MissingId, 1));
+    REQUIRE(fixture.Settle(mismatched, FailedId, 1));
+    CHECK(fixture.IntIs(missing, LoadedId, 0));
+    CHECK(fixture.IntIs(mismatched, LoadedId, 0));
+    CHECK(fixture.IntIs(mismatched, MissingId, 0));
+    CHECK(fixture.bridge->AssetCount() == 0);
+    REQUIRE(fixture.SettleRequests());
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(EditablePackage) == 0);
+    CHECK(fixture.scene.Tickets() == 0);
+    CHECK(logs.Contains("Sparks load of asset"));
+    CHECK(logs.Warnings() == 2);
+}
+
+// 결과를 꺼내기 전에 요청 handle이 놓이면(Start 끝 — 진행 중) 관심을 놓는다: 요청 칸·티켓이 남지
+// 않고, 늦게 온 취소 통지는 아무것도 하지 않는다. 기다린 Other 로드는 없는 에셋이다(Warning 하나).
+TEST(ScriptAssets_ReleasedRequestDropsInterest) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle loader = fixture.AddLoader(PackPackage, 3, false);
+    REQUIRE(!loader.IsNull());
+    REQUIRE(fixture.WriteSoft(loader, OtherId, MissingPackage));
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.BoolIs(loader, PendingId, true));
+    CHECK(fixture.IntIs(loader, MissingId, 1));
+    CHECK(fixture.bridge->RequestCount() == 0);
+    for (uint32 round = 0; round < MaxSettleRounds; ++round) {
+        REQUIRE(fixture.Pump());
+    }
+
+    CHECK(fixture.scene.Tickets() == 0);
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(fixture.bridge->AssetCount() == 0);
+    CHECK(logs.Warnings() == 1);
+}
+
+// 프레임 끝 통지가 ScriptAssetCollectInterval 프레임마다 회수한다(공개 Collect를 부르지 않는다).
+TEST(ScriptAssets_FrameEndCollects) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle loader = fixture.AddLoader(PackPackage, 0, false);
+    REQUIRE(!loader.IsNull());
+
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(loader, LoadedId, 1));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    REQUIRE(fixture.Ticks(ScriptAssetCollectInterval));
+    CHECK(fixture.bridge->AssetCount() == 0);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+}
+
+// runtime이 닫히면(World 끝 — session 닫기) 쥔 칸과 요청을 모두 놓는다.
+TEST(ScriptAssets_ClosingReleasesEverything) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle loader = fixture.AddLoader(PackPackage, 0, true);
+    REQUIRE(!loader.IsNull());
+
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(loader, LoadedId, 1));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    CHECK(fixture.bridge->RequestCount() == 1);
+
+    fixture.Retire();
+    REQUIRE(fixture.session.Close());
+    CHECK(fixture.bridge->AssetCount() == 0);
+    CHECK(fixture.bridge->RequestCount() == 0);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(fixture.scene.Tickets() == 0);
+}
+
+// AssetManager가 없으면 `Soft.Load`를 쓰는 모듈의 링크가 실패한다(원인 사유).
+TEST(ScriptAssets_LoadNeedsAssetManager) {
+    Logs logs;
+    Fixture fixture(Program, Manifest, false);
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    CHECK(!fixture.world->Initialize());
+    CHECK(fixture.session.BoundWorld() == nullptr);
+    CHECK(LogHas(logs, "no asset manager is given to the script asset bridge"));
+}
+
+// 타입 인자가 등록된 에셋 클래스가 아니면 bind가 거부한다.
+TEST(ScriptAssets_LoadRejectsNonAssetType) {
+    Logs logs;
+    Fixture fixture(FakeProgram, FakeManifest);
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    CHECK(!fixture.world->Initialize());
+    CHECK(LogHas(logs, "not a registered asset class"));
+}
+
+// EI4a2a 등록: 에셋 필드·배열 원소·Map 값·struct 멤버의 엔진 칸은 대상 ScriptPack의 소프트 참조다.
+// VM이 둔 값의 엔진 읽기는 그 에셋 id이고, 필드가 쥔 동안 회수가 칸을 남기며 비우면 놓는다.
+TEST(ScriptAssets_AssetFieldsReadAsAssetIds) {
+    Logs logs;
+    Fixture fixture(FieldProgram, FieldManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    {
+        auto lease = fixture.env.types.Acquire(KeeperType);
+        REQUIRE(lease);
+        const auto field = [&](Guid id) noexcept -> const FieldSchema* {
+            const usize index = lease.Value().FieldIndex(id);
+            return index == TypeLease::NoField ? nullptr : &lease.Value().Schema().fields[index];
+        };
+        const TypeId pack = TypeIdOf<asset_fixture::ScriptPack>();
+        REQUIRE(field(GotId) && field(ListId) && field(ByNameId));
+        CHECK(field(GotId)->value.kind == ValueKind::SoftObjectReference);
+        CHECK(field(GotId)->value.type == pack);
+        CHECK(field(ListId)->element.kind == ValueKind::SoftObjectReference);
+        CHECK(field(ListId)->element.type == pack);
+        CHECK(field(ByNameId)->element.kind == ValueKind::SoftObjectReference);
+        auto bag = fixture.env.types.AcquireValueType(BagType, TypeKind::Struct);
+        REQUIRE(bag);
+        const Span<const FieldSchema> members = bag.Value().Schema().fields;
+        REQUIRE(members.Size() == 2);
+        CHECK(members[0].value.kind == ValueKind::SoftObjectReference);
+        CHECK(members[0].value.type == pack);
+        CHECK(members[1].element.kind == ValueKind::SoftObjectReference);
+    }
+
+    const ObjectHandle keeper = fixture.AddKeeper(PackPackage);
+    REQUIRE(!keeper.IsNull());
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(keeper, SeenId, KeeperHoldsAll));
+    CHECK(fixture.bridge->AssetCount() == 1);
+
+    const PathStep got[] = {PathStep{GotId}};
+    const PathStep list1[] = {PathStep{ListId, 1, PathSelector::Index}};
+    const PathStep item[] = {PathStep{BoxId}, PathStep{ItemId}};
+    const PathStep pool0[] = {PathStep{BoxId}, PathStep{PoolId, 0, PathSelector::Index}};
+    NameKeyPath named(fixture.env.allocator);
+    CHECK(fixture.StepsHold(keeper, got, PackPackage));
+    CHECK(fixture.StepsHold(keeper, list1, PackPackage));
+    CHECK(fixture.PathHolds(keeper, named.Of(ByNameId, "a"), PackPackage));
+    CHECK(fixture.StepsHold(keeper, item, PackPackage));
+    CHECK(fixture.StepsHold(keeper, pool0, PackPackage));
+
+    // 필드가 쥔다 — 회수가 남긴다. 비우면 다음 회수가 칸과 lease를 놓는다.
+    REQUIRE(fixture.SettleRequests());
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 1);
+    REQUIRE(fixture.WriteBool(keeper, DropId, true));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(keeper, SeenId, 0));
+    CHECK(fixture.StepsHold(keeper, got, 0));
+    CHECK(fixture.StepsHold(keeper, item, 0));
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 0);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 엔진 쓰기는 상주 에셋을 받는다(a2-D4): 이미 에셋 표에 있으면 그 칸(같은 값), 없으면 상주 lease로
+// 새 칸이다. 엔진이 쓴 값은 필드에 있는 동안 회수가 남긴다. `T?` 자리의 빈 참조는 없음이다.
+TEST(ScriptAssets_EngineWritesResidentAssets) {
+    Logs logs;
+    Fixture fixture(FieldProgram, FieldManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle loader = fixture.AddKeeper(PackPackage);
+    const ObjectHandle other = fixture.AddKeeper(0);
+    REQUIRE(!loader.IsNull());
+    REQUIRE(!other.IsNull());
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(loader, SeenId, KeeperHoldsAll));
+    REQUIRE(fixture.SettleRequests());
+    CHECK(fixture.bridge->AssetCount() == 1);
+
+    // 이미 있는 칸: 같은 에셋은 같은 칸이다(칸 수 그대로).
+    const PathStep got[] = {PathStep{GotId}};
+    const PathStep item[] = {PathStep{BoxId}, PathStep{ItemId}};
+    const PathStep list0[] = {PathStep{ListId, 0, PathSelector::Index}};
+    REQUIRE(fixture.StepsWriteSoft(other, got, PackPackage));
+    REQUIRE(fixture.StepsWriteSoft(other, item, PackPackage));
+    REQUIRE(fixture.StepsWriteSoft(loader, list0, PackPackage));
+    CHECK(fixture.bridge->AssetCount() == 1);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(other, SeenId, 2));
+    CHECK(fixture.StepsHold(other, got, PackPackage));
+
+    // loader가 모두 비워도 other가 쥔다 — 회수가 남긴다.
+    REQUIRE(fixture.WriteBool(loader, DropId, true));
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 1);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) >= 1);
+
+    // `T?` 자리의 빈 참조는 없음이다. 모두 비우면 회수가 놓는다.
+    REQUIRE(fixture.StepsWriteSoft(other, got, 0));
+    REQUIRE(fixture.StepsWriteSoft(other, item, 0));
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(other, SeenId, 0));
+    REQUIRE(fixture.bridge->Collect());
+    CHECK(fixture.bridge->AssetCount() == 0);
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) == 0);
+
+    // 새 칸: Sparks 밖에서 상주시킨 에셋은 엔진 쓰기가 lease로 받는다(티켓을 놓아도 칸이 쥔다).
+    {
+        auto ticket = fixture.Preload(PackPackage);
+        REQUIRE(ticket);
+        REQUIRE(fixture.StepsWriteSoft(other, got, PackPackage));
+        CHECK(fixture.bridge->AssetCount() == 1);
+    }
+
+    REQUIRE(fixture.Pump());
+    CHECK(fixture.scene.Leases(PackPackage) >= 1);
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.IntIs(other, SeenId, 1));
+    CHECK(logs.Warnings() == 0);
+}
+
+// 엔진 쓰기 거부(a2-D4·D5): 상주가 아닌 에셋, 매니페스트에 없는 에셋, 타입이 다른 상주 에셋, 하위
+// 경로가 있는 참조, 필수 자리(배열 원소)의 빈 참조. 거부된 쓰기는 값을 바꾸지 않고 원인을 남긴다.
+TEST(ScriptAssets_EngineWriteRefusals) {
+    Logs logs;
+    Fixture fixture(FieldProgram, FieldManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle keeper = fixture.AddKeeper(0);
+    REQUIRE(!keeper.IsNull());
+    REQUIRE(fixture.Tick());
+
+    const PathStep got[] = {PathStep{GotId}};
+    const PathStep item[] = {PathStep{BoxId}, PathStep{ItemId}};
+    auto resident = fixture.StepsWriteSoft(keeper, got, PackPackage);
+    CHECK(!resident);
+    CHECK(LogHas(logs, "the asset is not resident; load it first"));
+    auto missing = fixture.StepsWriteSoft(keeper, item, MissingPackage);
+    CHECK(!missing);
+    CHECK(LogHas(logs, "the asset is not in the cooked manifest"));
+
+    {
+        auto ticket = fixture.Preload(EditablePackage);
+        REQUIRE(ticket);
+        auto mismatched = fixture.StepsWriteSoft(keeper, got, EditablePackage);
+        CHECK(!mismatched);
+        CHECK(LogHas(logs, "the asset is not of the value's type"));
+    }
+
+    auto pathed = fixture.StepsWriteSoft(keeper, got, PackPackage, "Inner");
+    CHECK(!pathed);
+    CHECK(fixture.bridge->AssetCount() == 0);
+    CHECK(fixture.StepsHold(keeper, got, 0));
+    CHECK(fixture.StepsHold(keeper, item, 0));
+
+    // 필수 자리: List를 채운 뒤 원소에 빈 참조를 쓰면 거부한다.
+    const ObjectHandle loader = fixture.AddKeeper(PackPackage);
+    REQUIRE(!loader.IsNull());
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.Settle(loader, SeenId, KeeperHoldsAll));
+    const PathStep list0[] = {PathStep{ListId, 0, PathSelector::Index}};
+    auto empty = fixture.StepsWriteSoft(loader, list0, 0);
+    CHECK(!empty);
+    CHECK(LogHas(logs, "is empty, but the Sparks value is not optional"));
+    CHECK(fixture.StepsHold(loader, list0, PackPackage));
+}
+
+// 에셋 클래스를 객체 참조로 받는 엔진 함수·필드를 쓰는 모듈은 링크가 거부한다(a2b-D1 — 사유에
+// Soft를 안내). 같은 에셋을 Soft로 받는 함수는 링크된다.
+TEST(ScriptAssets_AssetObjectReferenceMembersAreRejected) {
+    const StringView refused[] = {TakesProgram, HeldProgram};
+    for (const StringView program : refused) {
+        Logs logs;
+        Fixture fixture(program, UserManifest, true, UserSchemaText);
+        REQUIRE(fixture.prepared);
+        fixture.world = fixture.Make(1);
+        REQUIRE(fixture.world);
+        CHECK(!fixture.world->Initialize());
+        CHECK(LogHas(logs, "refers to an asset class by object reference"));
+    }
+
+    Logs logs;
+    Fixture fixture(SoftProgram, UserManifest, true, UserSchemaText);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    CHECK(logs.Warnings() == 0);
+}
+
+// 에셋 값 Set 원소는 컴파일러가 거부한다(a2-D6 — 같음 비교가 없다. runtime 등록 거부는 같은 규칙의
+// 방어다).
+TEST(ScriptAssets_AssetKeysAreRejected) {
+    asset_test::AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterScriptWorldTypes(env.modules));
+    StringBuilder<SchemaBytes> schema(env.allocator);
+    REQUIRE(ExpandSchema(env.types, Span<const NamedTypeId>(), SchemaText, schema));
+    Compiled compiled(env.allocator);
+    CHECK(compiled.Build(schema.View(), KeyProgram, "Main.spark", KeyManifest, PlainPackage) ==
+          nullptr);
+    CHECK(compiled.FirstDiagnostic().Contains("cannot be a set element"));
+}
+
+} // namespace script_asset_bridge_tests_file

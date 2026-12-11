@@ -229,8 +229,8 @@ public:
     void OnArrayInsert(uint64 key) noexcept override;
     void OnArrayDelete(uint64 key) noexcept override;
     void OnArrayDuplicate(uint64 key) noexcept override;
-    // 쓸 수 있는 배열 원소 행이고 원소 수가 상한 미만이다(Duplicate는 struct 원소가 아님 —
-    // ST6b3b4, Set·Map 원소는 거짓 — 격자도 메뉴에 두지 않는다).
+    // 쓸 수 있는 배열 원소 행이고 원소 수가 상한 미만이다(Duplicate는 PathElementDuplicable
+    // — ST6b3b4, Set·Map 원소는 거짓 — 격자도 메뉴에 두지 않는다).
     bool CanArrayDuplicate(uint64 key) const noexcept override;
     bool CanArrayInsert(uint64 key) const noexcept override;
 

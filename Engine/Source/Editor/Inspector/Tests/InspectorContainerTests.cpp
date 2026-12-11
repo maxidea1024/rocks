@@ -143,7 +143,8 @@ TEST(InspectorContainer_ArrayRowsAndOps) {
     CHECK(source.ChildCount(numbers) == 2u);
 }
 
-// struct 원소는 펼침 행(멤버가 자식 — 원소마다 키가 다르다)이고 Duplicate 메뉴는 꺼진다(ST6b3b4).
+// struct 원소는 펼침 행(멤버가 자식 — 원소마다 키가 다르다)이고 Duplicate 메뉴가 켜진다(ST6b3b4 —
+// 원소를 깊게 복사해 바로 뒤에 넣는다).
 // 정적 배열은 고정(단추·메뉴 없음 — 구조 op는 PermissionDenied), DisplayOnly 배열은 읽기 전용이다.
 TEST(InspectorContainer_StructAndFixedRows) {
     Fixture fixture;
@@ -173,7 +174,10 @@ TEST(InspectorContainer_StructAndFixedRows) {
     FieldValue read(fixture.allocator);
     CHECK(source.Handle(weight).Read(read).IsOk() && read.signedInteger == 1);
     CHECK(source.CanArrayInsert(entry));
-    CHECK(!source.CanArrayDuplicate(entry));
+    CHECK(source.CanArrayDuplicate(entry));
+    REQUIRE(source.Handle(entry).EditContainer(ContainerOp::Duplicate).IsOk());
+    RebuildIfChanged(source);
+    CHECK(source.ChildCount(entries) == 3u);
 
     const uint64 fixed = source.FindKey(FixedRow);
     REQUIRE(fixed != 0);

@@ -20,9 +20,6 @@ constexpr usize TestReasonInlineBytes = 256;
 // 시험 bank 번호다(Scalar 0 — FakeHost와 같은 배치).
 constexpr uint8 TestScalarBank = 0;
 
-// 로드 요청을 거부할 때 기억하는 이름이다(묶음이 없는 host 호출 — `Soft<T>.Load`).
-constexpr StringView TestLoadName = "Soft.Load";
-
 // UTF-8 이어지는 byte(10xxxxxx)의 판별 mask와 값이다.
 constexpr uint8 TestUtf8TrailMask = 0xC0;
 constexpr uint8 TestUtf8TrailBits = 0x80;
@@ -62,11 +59,6 @@ public:
     }
 
     void ReleaseHeld(uint64) noexcept override {
-    }
-
-    uint64 StartLoad(uint64, uint64) noexcept override {
-        static_cast<void>(Refuse(TestLoadName));
-        return 0; // 계약 위반 fault — 실행기가 NeedsEngine으로 바꾼다
     }
 
     LoadState WatchLoad(uint64, bool, uint64&, uint64&) noexcept override {

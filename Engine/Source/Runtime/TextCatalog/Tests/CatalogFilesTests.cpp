@@ -675,4 +675,207 @@ TEST(TextCatalog_AllocationFailuresAreReported) {
     CHECK(succeeded);
 }
 
+// 7.9절 항목 검사(LZ3c2c): 오류 항목은 넣지 않고 진단, 경고만이면 넣고, 낡은 확정 항목은 검사하지
+// 않는다.
+TEST(TextCatalog_ItemCheckRejectsAndWarns) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+
+    StringBuilder<2048> entries(allocator);
+    AppendAcceptedEntry(entries, "A.Ok", "{Count}개 파일을 지울까요?", "Delete {Count} files?");
+    AppendAcceptedEntry(entries, "A.Bad", "{Amount}개", "{Count} files");
+    AppendAcceptedEntry(entries, "A.Warn", "이름:", "Name: ");
+    // 낡은 확정 항목: 원문이 보이므로 검사하지 않는다(틀린 인자여도 진단 없음).
+    AppendAcceptedEntry(entries, "A.Stale", "{Amount}", "Old {Count}");
+    AppendAcceptedEntry(entries, "Hud.Ok", "확인됨", "OK");
+    // 확정 전 항목도 Preview에서 넣으므로 검사한다.
+    entries.Append("    \"A.Draft\": { text: \"<b>초안</>\", translatedFrom: \"Draft\", state: "
+                   "\"translated\" },\n");
+    REQUIRE(WritePair(folder, "Engine", "ko", "Check",
+                      "    \"A.Ok\": { source: \"Delete {Count} files?\", args: { Count: "
+                      "\"number\" } },\n"
+                      "    \"A.Bad\": { source: \"{Count} files\" },\n"
+                      "    \"A.Warn\": { source: \"Name: \" },\n"
+                      "    \"A.Stale\": { source: \"New {Count}\" },\n"
+                      "    \"Hud.Ok\": { source: \"OK\", maxChars: 2 },\n"
+                      "    \"A.Draft\": { source: \"Draft\" },\n",
+                      entries.View()));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Preview);
+    REQUIRE(read);
+    const TextCatalogReadResult& result = read.Value();
+    CHECK(result.catalog.EntryCount() == 3);
+    CHECK(result.errorCount == 3);
+    CHECK(result.diagnostics.Size() == 5);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "text 'A.Bad' uses argument 'Amount'") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Warning,
+                           "text 'A.Bad' does not use argument 'Count'") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Warning, "text 'A.Warn' has 0 leading") ==
+          1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "text 'Hud.Ok' has 3 characters") ==
+          1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "text 'A.Draft' has rich text tag") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "A.Stale") == 0);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Warning, "A.Stale") == 0);
+
+    // 위치는 그 항목의 text 필드다.
+    for (const TextCatalogDiagnostic& diagnostic : result.diagnostics) {
+        if (diagnostic.message.View().Contains("'A.Bad' uses", StringComparison::CaseSensitive)) {
+            CHECK(diagnostic.line == FirstEntryLine + 1);
+            CHECK(diagnostic.column == 22);
+        }
+    }
+
+    CHECK(ShowText(result.catalog, "A.Warn", "Name: ").value.View() == "이름:");
+    CHECK(ShowText(result.catalog, "A.Draft", "Draft").value.View() == "Draft");
+    CHECK(ShowText(result.catalog, "Hud.Ok", "OK").value.View() == "OK");
+}
+
+TEST(TextCatalog_RejectsSourcePatternErrors) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "A.Broken", "{Count", "{Count");
+    REQUIRE(WritePair(folder, "Engine", "ko", "Check",
+                      "    \"A.Broken\": { source: \"{Count\" },\n", entries.View()));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Preview);
+    REQUIRE(read);
+    const TextCatalogReadResult& result = read.Value();
+    CHECK(result.catalog.EntryCount() == 0);
+    CHECK(result.errorCount == 2);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "text 'A.Broken' has a source text pattern error (unclosed argument") ==
+          1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error, "has no usable source entry") == 1);
+}
+
+// 원문 args 선언(둘째 항목의 구간)·reviewed·언어 태그가 항목 검사에 닿는다.
+TEST(TextCatalog_ItemCheckUsesEntryContext) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    StringBuilder<2048> entries(allocator);
+    AppendAcceptedEntry(entries, "A.First", "{Count}개", "{Count} a");
+    AppendAcceptedEntry(entries, "A.Second", "{Name, plural, other {#}} 나", "{Name} b");
+    AppendAcceptedEntry(entries, "A.Copy", "open", "Open");
+    entries
+        .Append(
+            "    \"A.Review\": { text: \"Close\", translatedFrom: \"Close\", state: \"reviewed\", "
+            "accepted: \"")
+        .Append(TextAcceptanceHash("Close").View())
+        .Append("\" },\n");
+    REQUIRE(WritePair(folder, "Engine", "ko", "Check",
+                      "    \"A.First\": { source: \"{Count} a\", args: { Count: \"number\" } },\n"
+                      "    \"A.Second\": { source: \"{Name} b\", args: { Name: \"text\" } },\n"
+                      "    \"A.Copy\": { source: \"Open\" },\n"
+                      "    \"A.Review\": { source: \"Close\" },\n",
+                      entries.View()));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
+    REQUIRE(read);
+    const TextCatalogReadResult& result = read.Value();
+    CHECK(result.catalog.EntryCount() == 3);
+    CHECK(result.errorCount == 1);
+    CHECK(result.diagnostics.Size() == 2);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Error,
+                           "text 'A.Second' uses text argument 'Name' as a number") == 1);
+    CHECK(CountDiagnostics(result, TextCatalogSeverity::Warning, "text 'A.Copy' is the same") == 1);
+
+    // 언어 태그: ja 번역문의 josa는 경고다(넣는다).
+    StringBuilder<1024> japanese(allocator);
+    AppendAcceptedEntry(japanese, "A.Josa", "{Name, josa, 을}保存", "Save {Name}");
+    REQUIRE(WritePair(folder, "Engine", "ja", "Josa",
+                      "    \"A.Josa\": { source: \"Save {Name}\" },\n", japanese.View()));
+    auto ja = ReadCatalog(Span<const StringView>(roots), "ja", TextCatalogReadMode::Accepted);
+    REQUIRE(ja);
+    CHECK(ja.Value().catalog.EntryCount() == 1);
+    CHECK(CountDiagnostics(ja.Value(), TextCatalogSeverity::Warning, "text 'A.Josa' uses josa") ==
+          1);
+}
+
+// Accepted의 확정 전 항목은 넣지 않으므로 검사하지 않는다.
+TEST(TextCatalog_ItemCheckSkipsUnacceptedEntriesWhenAccepted) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WritePair(folder, "Engine", "ko", "Check", "    \"A.Draft\": { source: \"Draft\" },\n",
+                      "    \"A.Draft\": { text: \"<b>초안</>\", translatedFrom: \"Draft\", state: "
+                      "\"translated\" },\n"));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
+    REQUIRE(read);
+    CHECK(read.Value().errorCount == 0);
+    REQUIRE(read.Value().diagnostics.Size() == 1);
+    CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Warning, "is not accepted") == 1);
+}
+
+TEST(TextCatalog_RejectsSourceDeclarationConflicts) {
+    SystemAllocator allocator;
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    StringBuilder<1024> entries(allocator);
+    AppendAcceptedEntry(entries, "A.Conflict", "{Count}개", "{Count, plural, other {# files}}");
+    REQUIRE(WritePair(folder, "Engine", "ko", "Check",
+                      "    \"A.Conflict\": { source: \"{Count, plural, other {# files}}\", args: { "
+                      "Count: \"text\" } },\n",
+                      entries.View()));
+
+    const String engine = CatalogRootPath(folder, "Engine");
+    const StringView roots[] = {engine.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
+    REQUIRE(read);
+    CHECK(read.Value().catalog.EntryCount() == 0);
+    CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
+                           "text 'A.Conflict' declares argument 'Count' as \"text\"") == 1);
+    CHECK(CountDiagnostics(read.Value(), TextCatalogSeverity::Error,
+                           "has no usable source entry") == 1);
+}
+
+// 같은 원문이어도 args·maxChars가 다르면 합치지 않는다(조용히 한쪽을 버리지 않게).
+TEST(TextCatalog_MergeRequiresSameDeclarations) {
+    CatalogScratchDirectory folder;
+    REQUIRE(folder.created);
+    REQUIRE(WritePair(folder, "Engine", "ko", "Hud",
+                      "    \"Hud.Ok\": { source: \"OK\", maxChars: 2 },\n", ""));
+    REQUIRE(WritePair(folder, "Game", "ko", "Hud",
+                      "    \"Hud.Ok\": { source: \"OK\", maxChars: 4 },\n", ""));
+    const String engine = CatalogRootPath(folder, "Engine");
+    const String game = CatalogRootPath(folder, "Game");
+    const StringView roots[] = {engine.View(), game.View()};
+    auto read = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
+    REQUIRE(!read);
+    CHECK(read.Error() == ErrorCode::AlreadyExists);
+
+    REQUIRE(WritePair(
+        folder, "Game", "ko", "Hud",
+        "    \"Hud.Ok\": { source: \"OK\", maxChars: 2, args: { Count: \"number\" } },\n", ""));
+    auto args = ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted);
+    REQUIRE(!args);
+    CHECK(args.Error() == ErrorCode::AlreadyExists);
+
+    // args 순서만 다르면 같다.
+    REQUIRE(WritePair(folder, "Engine", "ko", "Hud",
+                      "    \"Hud.Ok\": { source: \"OK\", maxChars: 2, args: { A: \"text\", B: "
+                      "\"number\" } },\n",
+                      ""));
+    REQUIRE(WritePair(folder, "Game", "ko", "Hud",
+                      "    \"Hud.Ok\": { source: \"OK\", maxChars: 2, args: { B: \"number\", A: "
+                      "\"text\" } },\n",
+                      ""));
+    CHECK(ReadCatalog(Span<const StringView>(roots), "ko", TextCatalogReadMode::Accepted));
+}
+
 } // namespace catalog_files_tests_file

@@ -15,8 +15,8 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 | 단계 | 내용 | 모듈 |
 |---|---|---|
 | CR39a | 이동 쪽 경로 추종 접점(39.2절): `PathFollowingAgentComponent`, `NavMovementComponent`의 발 위치·충돌 원기둥·agent 크기·제동 거리·멈춤, `Actor::SimpleCollisionCylinder`·`ActorLocation`, `Pawn` 눈 높이·view 위치·nav agent 위치·목표 도착 값, `CharacterMovementComponent` 재정의·떨어짐·착지 알림, Pawn 이동 Tick 간선 — 구현 완료(2026-12-12) | World, Gameplay |
-| CR39b | `AiController` 핵심(39.3절): 파일 옮기기, focus 우선순위, control rotation 갱신, `BrainComponent` 기반과 논리 시작·멈춤, `StopMovement`·`IsFollowingAPath` | Gameplay |
-| CR39c | `PathFollowingComponent`(39.4절): 요청·결과·상태, 구간 따라가기, 도착 판정, 감속, 막힘 감지, 멈춤·재개, move focus, 목표 충돌 | Gameplay |
+| CR39b | `AiController` 핵심(39.3절): 파일 옮기기, focus 우선순위, control rotation 갱신(Core `Rotator::FromDirection`), `BrainComponent` 기반과 논리 시작·멈춤, `StopMovement`·`IsFollowingAPath`. `PathFollowingComponent` 골격을 당겨 온다(39.4절 형식·이동 연결·요청 id·`AbortMove`·`RequestMoveWithImmediateFinish`·`OnPathFinished`·`Reset`·Tick 켜고 끄기·move focus·이동 hook 둘·Tick 간선) — Possess·`StopMovement`를 시험하려면 필요하다 — 구현 완료(2026-12-12) | Core, Gameplay |
+| CR39c | `PathFollowingComponent`(39.4절) 나머지: `RequestMove`, 구간 따라가기, 도착 판정, 감속, 막힘 감지, 멈춤·재개, 목표 충돌(`actorHit` 구독 포함), AiController 이동 읽기·멈춤·재개 전달. `AiMoveRequest` 형식(39.5절)을 당겨 온다(`RequestMove`·`HasReached(request)` 인자). `RequestMove`의 다시 찾기 질의 인자와 관찰은 CR39d가 더한다. Component `IsTickEnabled()` 읽기를 더한다 — 구현 완료(2026-12-12) | Gameplay, World |
 | CR39d | `AiController` 이동 요청(39.5절): `AiMoveRequest`, `MoveTo`·`MoveToActor`·`MoveToLocation`, 경로 찾기 질의, 이전 경로 합치기, 경로 관찰(내비 바뀜 다시 찾기·목표 Actor 이동 다시 찾기·link 위 미룸) | Gameplay, World 접점 두 함수 |
 
 단계마다 스펙 반영 → 구현 → 리뷰어 1명 → 커밋·push다. 파일은 `Gameplay/Ai/` 폴더에 클래스당 하나다.
@@ -89,7 +89,7 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 **Tick.** 생성자에서 `tick`을 켠다(pause 중 Tick 없음 — UE 기본). `OnTick`은 닫고(`final`) 사용자 hook `OnControllerTick(ctx)` → `UpdateControlRotation(dt, true)` 순이다(UE `AIC:58` — Super Tick 뒤).
 
-**`UpdateControlRotation(dt, updatePawn)`**(virtual, `AIC:445–481`): Pawn이 없으면 아무것도. 새 값 = 지금 control rotation. focus 점이 있으면 (점 − `PawnViewLocation()`)의 회전(roll 0), 없고 `setControlRotationFromPawnOrientation`이면 Pawn Actor 회전. pitch가 0이 아니고 focus Actor가 Pawn이 아니면 pitch 0. `SetControlRotation(새 값)`. updatePawn이고 Pawn 회전이 새 값과 1e-3 안에서 같지 않으면 `Pawn::FaceRotation(새 값, dt)`.
+**`UpdateControlRotation(dt, updatePawn)`**(virtual, `AIC:445–481`): Pawn이 없으면 아무것도. 새 값 = 지금 control rotation. focus 점이 있으면 (점 − `PawnViewLocation()`)의 회전(Core 새 `Rotator::FromDirection` — UE `ToOrientationRotator`: yaw = atan2(y, x), pitch = atan2(z, √(x² + y²)), roll 0, 0 벡터는 0 회전), 없고 `setControlRotationFromPawnOrientation`이면 Pawn Actor 회전. pitch가 0이 아니고 focus Actor가 Pawn이 아니면 pitch 0. `SetControlRotation(새 값)`. updatePawn이고 Pawn 회전이 새 값과 1e-3 안에서 같지 않으면 `Pawn::FaceRotation(새 값, dt)`.
 
 **`SetControlRotation`**(Controller에서 virtual로, `AIC:426–443`): 비유한이면 Warning 뒤 무시(UE `logOrEnsureNanError`). 1e-3 안에서 같지 않을 때만 바꾸고, `skipRootComponentUpdate`가 거짓이고 Controller 뿌리가 있고 뿌리가 `absoluteRotation`이면 뿌리 월드 회전을 바꾼다(Controller는 기본 뿌리가 없다 — 20.8절).
 
@@ -97,7 +97,8 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 - `OnPossess(pawn)`: pawn이 파괴 대기면 아무것도 → `Controller::OnPossess` → Pawn이 없으면 끝 → `pathFollowing.Initialize()`(이동 컴포넌트 다시 찾기) → `wantsPlayerState`면 `state = Playing` → `startAiLogicOnPossess`이고 brain이 있으면 `brain.StartLogic()`.
 - `OnUnPossess()`: `Controller::OnUnPossess` → `pathFollowing.Cleanup()`(이동 연결 해제·초기화 — 진행 중 요청은 알림 없이 버린다, UE와 같다) → `stopAiLogicOnUnpossess`면 `CleanupBrainComponent()`(virtual — brain이 있으면 `Cleanup()`).
-- Pawn이 바뀌면(`OnPossessedPawnChanged` 자리 전에) `pathFollowing.OnNewPawn(pawn)`(UE Controller `OnNewPawn` 알림 — `PFC:659`).
+- Pawn이 바뀌면(`OnPossessedPawnChanged` 자리 전에) `pathFollowing.OnNewPawn(pawn)`(UE Controller `OnNewPawn` 알림 — `PFC:659`). Controller에 protected virtual `OnNewPawn(pawn)`(기본 없음)을 두고 `Possess`·`UnPossess`가 Pawn이 바뀌었을 때 `OnPossessedPawnChanged` 앞에 부른다(UE `Controller.cpp:349·403` `OnNewPawn.Broadcast`). `AiController` 재정의는 경로 추종에 전한다.
+- Controller `AddPawnTickDependency`·`RemovePawnTickDependency`는 protected virtual이다(UE와 같다). `AiController`는 기반 간선 뒤 이동 컴포넌트 → 경로 추종 간선을 더하고 뗀다.
 
 **이동 쪽 접점**: `StopMovement()`(Controller virtual, 기본 없음 — UE `AController::StopMovement`) 재정의 = `pathFollowing.AbortMove(this, MovementStop | ForcedScript)`(`AIC:817`). `IsFollowingAPath()` = 상태가 Idle이 아님(`AIC:962`). `MoveStatus()`·`HasPartialPath()`·`ImmediateMoveDestination()`(지금 구간 끝, 요청 없으면 0 — `AIC:972`)·`SetMoveBlockDetection(enable)`·`CurrentMoveRequestId()`·`PauseMove(id)`·`ResumeMove(id)`(id가 지금 요청과 같을 때만 — `AIC:797–815`, 멈춤은 속도 Reset).
 
@@ -107,7 +108,7 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 ### 39.4 PathFollowingComponent(CR39c)
 
-`Gameplay/Ai/PathFollowingComponent.h`(`PathFollowingAgentComponent`를 잇는다). 형식은 각자 파일이다.
+`Gameplay/Ai/PathFollowingComponent.h`(`PathFollowingAgentComponent`를 잇는다). 형식 파일은 `Ai/AiRequestId.h`, `Ai/PathFollowingTypes.h`(열거 다섯과 결과 표지 상수), `Ai/PathFollowingResult.h`(`PathFollowingResult`·`PathFollowingRequestResult`)다. 이벤트 인자인 `AiRequestId`·`PathFollowingResult`는 리플렉션 struct다.
 
 **형식**(UE `PathFollowingComponent.h` 33–210, `PFC:51–82`):
 
@@ -133,6 +134,10 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 기본 도착 반경 `DefaultAcceptanceRadius()` = agent 반경 × 0.1(이동 연결 때 — `PFC:705`). 요청 반경 −1(`AiMoveRequest::DefaultAcceptanceRadius`)은 이 값이다.
 
+설정 값(위 표의 앞 다섯 줄)은 편집 속성(`ROCKS_PROPERTY(Edit)`, Category `AI`)이다. 코드 쓰기는 검사하는 setter로 한다: `SetPreciseReachThreshold(radiusPct, halfHeightPct)`·`SetBlockDetection(distance, interval, samples)`(음수·비유한 `InvalidArgument`), `SetMoveToGoalOnLastSegment`·`SetMoveToGoalClampedToNavigation`, `SetPathPointAcceptanceRadius`·`SetNavLinkAcceptanceRadius`(음수·비유한 `InvalidArgument`). 표본 수는 `uint32`다(UE int32 음수 없음).
+
+**정밀 판정 시작 점.** 값은 셋이다: `Reset` 뒤 −1(UE `INDEX_NONE` — 구간마다 `HasReachedDestination`을 본다), 경로 점 수 이상의 값(점 하나 이하 — 보지 않는다, UE `MAX_int32`), 그 사이의 점 번호. `SetAcceptanceRadius`가 경로와 원래 목표가 있을 때 다시 계산한다(`PFC:341`). 읽기 `PreciseAcceptanceCheckStartIndex()`(시험·진단).
+
 **Tick.** 상태가 `Moving`일 때만 Tick을 켠다(UE `bTickComponentOnlyWhenMoving` — 상태를 바꾸는 한 곳 `SetStatus`가 켜고 끈다). Tick = `Moving`이면 `UpdatePathSegment()` → 여전히 `Moving`이면 `FollowPathSegment(dt)`(`PFC:675`).
 
 **이동 연결**(`PFC:642–673, 692–726, 1496–1519`):
@@ -146,8 +151,8 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 - `RequestMove(request, NavPath&& path, const NavPathQuery* repath)` → `AiRequestId`: 반경 = 요청 반경이 −1이면 기본 값. 경로 점이 2개 미만이거나 반경 < 0이면 `Invalid`. 이동 연결이 없으면 Warning·`Invalid`. 상태가 Idle이 아니면 `stopMovementOnFinish` 거짓으로 `OnPathFinished(Aborted, NewRequest)`(속도 유지). `stopMovementOnFinish` 참 → `Reset()` → 새 id → 경로를 넣고 관찰을 시작한다(39.5절) → 원래 목표 위치 = 목표 Actor 위치 또는 목표 위치 → filter 보관 → `OnPathUpdated()`(virtual hook) → 그 안에서 요청이 바뀌지 않았으면 반경·도착 표지·목표 Actor(`SetDestinationActor` — move offset = Pawn 목표면 `MoveGoalOffset`)·`SetAcceptanceRadius`·`UpdateDecelerationData` → `Moving` → `SetMoveSegment(DetermineStartingPathPoint(path))`. 같은 경로로 다시 요청하면 재개하는 UE 분기(`PFC:379`)는 없다(ERD124).
 - `AbortMove(instigator, flags, id = Current, velocityMode = Reset)`: Idle이 아니고 id가 맞으면 `stopMovementOnFinish = (Reset)` → `OnPathFinished(Aborted, flags & UserAbortFlagMask)`.
 - `RequestMoveWithImmediateFinish(code, velocityMode = Reset)`: `stopMovementOnFinish = (Reset)` → Idle이 아니면 `OnPathFinished(Aborted, NewRequest)` → 새 id → `OnPathFinished(code, None)` → id.
-- `PauseMove(id = Current, velocityMode = Reset)`(`PFC:495`): 이미 멈췄으면 아무것도. id가 맞으면 Reset이고 이동 권한이 있으면 `StopMovementKeepPathing` → 멈춘 위치·경로 판(`pathUpdateSerial` — UE path time stamp) 기억 → `Paused`(Tick 끔) → `UpdateMoveFocus`.
-- `ResumeMove(id = Current)`(`PFC:518`): id가 유효하고 맞을 때만. 멈춘 뒤 움직였는지 = 2D 이동 ≥ agent 반경이거나 Z 차 ≥ 반 높이 × 0.5(`PFC:558`). `IsOnPath()`면 `Moving`, 움직였거나 멈춘 뒤 경로가 바뀌었으면 `SetMoveSegment(DetermineStartingPathPoint)`, 아니면 `UpdateMoveFocus`. 경로 위가 아니면 `OnPathFinished(OffPath)`.
+- `PauseMove(id = Current, velocityMode = Reset)`(`PFC:495`): 이미 멈췄거나 Idle이면 아무것도(UE는 Idle도 Paused로 바꿔 요청 없는 Paused가 생긴다 — Rocks는 막는다). id가 맞으면 Reset이고 이동 권한이 있으면 `StopMovementKeepPathing` → 멈춘 위치·경로 판(`pathUpdateSerial` — UE path time stamp) 기억 → `Paused`(Tick 끔) → `UpdateMoveFocus`.
+- `ResumeMove(id = Current)`(`PFC:518`): Idle이 아니고 id가 유효하고 맞을 때만(UE는 Idle에서도 OffPath 끝 알림을 낸다 — Rocks는 막는다). 멈춘 뒤 움직였는지 = 2D 이동 ≥ agent 반경이거나 Z 차 ≥ 반 높이 × 0.5(`PFC:558`). `IsOnPath()`면 `Moving`, 움직였거나 멈춘 뒤 경로가 바뀌었으면 `SetMoveSegment(DetermineStartingPathPoint)`, 아니면 `UpdateMoveFocus`. 경로 위가 아니면 `OnPathFinished(OffPath)`.
 - `IsOnPath()`(`PFC:1536`): 직선 경로(통로 빈 — 39.5절)면 참, 아니면 `CurrentNavLocation()`의 다각형이 경로 통로에 있는지. 경로가 없으면 거짓.
 - `OnPathFinished(result)`(virtual, `PFC:578`): `lastMoveReachedGoal` = 성공이고 부분 경로 아님 → 끝난 id 기억 → `Reset()` → `UpdateMoveFocus()` → `ShouldStopMovementOnPathFinished()`(`stopMovementOnFinish`, 이동 연결·권한 있음, 가속 추종 아님)면 `StopMovementKeepPathing()` → `requestFinished(id, result)` 이벤트(UE `OnRequestFinished` — 초기화 뒤라 받는 쪽이 새 요청을 해도 된다).
 - `Reset()`(`PFC:801`): 구간·감속·막힘 표본·경로·관찰·목표 Actor·지금 목적지를 비우고, 반경 = 기본, 도착 표지 둘 참, 목표 충돌·link 걷기 거짓, 정밀 판정 시작 = 없음, 원래 목표 = 없음, id = Invalid, `Idle`.
@@ -164,17 +169,19 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 - `HasReachedInternal(goal, goalRadius, goalHalfHeight, agent, threshold, agentRadiusMul)`: 2D 거리 ≤ threshold + goalRadius + agent 반경 × mul이고 |Z 차| ≤ goalHalfHeight + agent 반 높이 × `minAgentHalfHeightPct`.
 - `HasReached(point, mode, radius = −1)`·`HasReached(actor, mode, radius, useNavAgentGoalLocation = true)`·`HasReached(request)`: 멈춘 agent의 이른 판정(UE 그대로 — Pawn 목표는 `MoveGoalReachTest` 값, ExactLocation·OverlapAgent면 목표 반경 0, agent 배수는 ExactLocation·OverlapGoal이면 0 아니면 `minAgentRadiusPct`).
-- `HasReachedDestination(loc)`: 목표 = 마지막 점. 부분 경로가 아니고 `moveToGoalOnLastSegment`면 지금 목적지(아직 없으면 목표 Actor의 도착 값). 반경 = `FinalAcceptanceRadius`, 목표 반경은 `reachTestIncludesGoalRadius`일 때, agent 배수는 `reachTestIncludesAgentRadius`면 `minAgentRadiusPct`.
+- `HasReachedDestination(loc)`: 목표 = 마지막 점. 부분 경로가 아니고 `moveToGoalOnLastSegment`면 지금 목적지(아직 없고 목표 Actor가 있으며 clamp가 꺼져 있으면 목표 Actor의 도착 값 — UE는 "목적지가 0 벡터"로 없음을 판정한다, Rocks는 `Optional`로 본다). 반경 = `FinalAcceptanceRadius`, 목표 반경은 `reachTestIncludesGoalRadius`일 때, agent 배수는 `reachTestIncludesAgentRadius`면 `minAgentRadiusPct`.
 - `HasReachedCurrentTarget(loc)`: (목적지 − 발)·방향 < 0이면 참, 아니면 구간 반경·agent 배수 0.05로 `HasReachedInternal`.
 - `FinalAcceptanceRadius(path, goal)`: 부분 경로면 max(요청 반경 − |경로 끝 − 원래 목표|, 기본 반경), 아니면 요청 반경. `FindPreciseAcceptanceRadiusTestsStartNodeIndex`: 끝에서부터 3D 길이를 더해 그 반경을 넘는 첫 점(못 넘으면 0, 점 하나 이하면 없음 — 판정 안 함).
 
 **막힘**(`PFC:1556–1634`): 게임 시간(`World` 누적 시간)이 마지막 표본 + 간격보다 크면 발 위치를 고리 배열에 넣는다. 표본이 꽉 차면 중심에서 모든 표본이 거리 이하일 때 막힘이다. `SetBlockDetection(distance, interval, samples)`(음수·비유한 `InvalidArgument`)·`SetBlockDetectionState(enable)`는 표본을 비운다.
 
-**focus·기타**: `UpdateMoveFocus()`(소유가 `AiController`일 때 — `Moving`이면 `SetFocalPoint(MoveFocus(allowStrafe), Move)`, `Idle`이면 `ClearFocus(Move)`), `MoveFocus(allowStrafe)`(strafe이고 목표 Actor가 있으면 그 위치, 아니면 목적지 + 방향 × 500). `actorHit`에서 상대가 목표 Actor면 목표 충돌(`PFC:1521`). `OnUnableToMove` → `AbortMove(MovementStop)`, `OnStartedFalling` → link 걷기 거짓. 읽기: `Status`·`AcceptanceRadius`·`DefaultAcceptanceRadius`·`MoveGoal`·`HasPartialPath`·`DidMoveReachGoal`(마지막이 목표 도달이고 Idle)·`CurrentRequestId`·`CurrentPathIndex`·`NextPathIndex`·`CurrentTargetLocation`·`CurrentDirection`·`CurrentMoveInput`·`IsDecelerating`·`HasStartedNavLinkMove`·`IsCurrentSegmentNavigationLink`·`Path`·`HasValidPath`·`HasDirectPath`·`CurrentNavLocation`(발이 1 cm 넘게 움직였을 때만 충돌 원기둥 반 크기로 다시 투영 — `PFC:1719`). 쓰기: `SetAcceptanceRadius`·`SetStopMovementOnFinish`·`SetPreciseReachThreshold`·`SetLastMoveAtGoal`(Idle일 때만). UE `GetRemainingPathCost`는 없다(Rocks `NavPath`에 점마다 비용이 없다).
+**focus·기타**: `UpdateMoveFocus()`(소유가 `AiController`일 때 — `Moving`이면 `SetFocalPoint(MoveFocus(allowStrafe), Move)`, `Idle`이면 `ClearFocus(Move)`), `MoveFocus(allowStrafe)`(strafe이고 목표 Actor가 있으면 그 위치, 아니면 목적지 + 방향 × 500). `actorHit`에서 상대가 목표 Actor면 목표 충돌(`PFC:1521`). `OnUnableToMove` → `AbortMove(MovementStop)`, `OnStartedFalling` → link 걷기 거짓. 읽기: `Status`·`AcceptanceRadius`·`DefaultAcceptanceRadius`·`MoveGoal`·`HasPartialPath`·`DidMoveReachGoal`(마지막이 목표 도달이고 Idle)·`CurrentRequestId`·`CurrentPathIndex`·`NextPathIndex`·`CurrentTargetLocation`·`CurrentDirection`·`CurrentMoveInput`·`IsDecelerating`·`HasStartedNavLinkMove`·`IsCurrentSegmentNavigationLink`·`Path`·`HasValidPath`·`HasDirectPath`·`CurrentNavLocation`(이동 소유 Pawn의 `NavAgentLocation()`이 1 cm 넘게 움직였을 때만 충돌 원기둥 반 크기(반경·반경·반 높이)로 다시 투영 — `PFC:1719`, UE `GetNavLocation`). 쓰기: `SetAcceptanceRadius`·`SetStopMovementOnFinish`·`SetPreciseReachThreshold`·`SetLastMoveAtGoal`(Idle일 때만). UE `GetRemainingPathCost`는 없다(Rocks `NavPath`에 점마다 비용이 없다). 그 밖의 읽기: 감속 구간 `DecelerationSegmentIndex()`·정밀 판정 시작 점(시험·진단), 설정 값 읽기. 이동 컴포넌트에 넘기기 직전 속도·입력을 고치는 `SetPostProcessMove(delegate)`(UE `PostProcessMove`). `actorHit` 구독은 Pawn이 바뀌거나 `Cleanup`·등록 해제 때 푼다(UE는 남긴다).
+
+**AiController 이동 전달**(UE `AIC:797–977`): `PauseMove(id = Current)`·`ResumeMove(id = Current)`(id가 지금 요청과 같으면 경로 추종에 넘기고 참), `HasPartialPath()`, `ImmediateMoveDestination()`(지금 목적지 — 이동 중이 아니면 비었다, UE는 0 벡터), `SetMoveBlockDetection(enable)`.
 
 ### 39.5 이동 요청과 경로 관찰(CR39d)
 
-**`AiMoveRequest`**(UE `FAIMoveRequest` — `AIT:167–232`): 목표는 `goalActor`(`WeakObjectRef<Actor>`) 또는 `goalLocation`(`Optional<Vec3d>`) 하나다(만든 쪽이 정한다 — 둘 다 없으면 무효). 표지 기본: `usePathfinding` 참, `allowPartialPath` 참, `requireNavigableEndLocation` 참, `projectGoalLocation` 참, `applyCostLimitFromHeuristic` 거짓(`costLimitFactor` 무한·`minimumCostLimit` 0), `startFromPreviousPath` 거짓, `reachTestIncludesAgentRadius`·`reachTestIncludesGoalRadius` 참, `canStrafe` 거짓, `acceptanceRadius` −1, `filter`(`Optional<NavQueryFilter>` — 없으면 Controller `defaultNavigationFilter`, 그것도 없으면 navmesh 기본).
+**`AiMoveRequest`**(UE `FAIMoveRequest` — `AIT:167–232`): 목표는 `goalActor`(`ObjectHandle` — 세대 handle이라 파괴되면 죽은 것으로 본다) 또는 `goalLocation`(`Optional<Vec3d>`) 하나다(만든 쪽이 정한다 — 둘 다 없으면 무효). 표지 기본: `usePathfinding` 참, `allowPartialPath` 참, `requireNavigableEndLocation` 참, `projectGoalLocation` 참, `applyCostLimitFromHeuristic` 거짓(`costLimitFactor` 무한·`minimumCostLimit` 0), `startFromPreviousPath` 거짓, `reachTestIncludesAgentRadius`·`reachTestIncludesGoalRadius` 참, `canStrafe` 거짓, `acceptanceRadius` −1, `filter`(`const NavQueryFilter*` — 빌린 포인터, 받는 함수가 끝날 때까지만 살아 있으면 되고 경로 추종은 사본을 둔다. null이면 Controller `defaultNavigationFilter`, 그것도 없으면 navmesh 기본).
 
 **`MoveToActor(goal, acceptanceRadius = −1, stopOnOverlap = true, usePathfinding = true, canStrafe = true, filter = 없음, allowPartialPath = true)`·`MoveToLocation(dest, acceptanceRadius = −1, stopOnOverlap = true, usePathfinding = true, projectDestination = false, canStrafe = true, filter = 없음, allowPartialPath = true)`**(`AIC:592–631`): 진행 중이면 `AbortMove(ForcedScript | NewRequest, Current, Keep)` → 요청을 채워 `MoveTo`. stopOnOverlap은 `reachTestIncludesAgentRadius`다.
 
@@ -222,5 +229,5 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 
 - **CR39a**: 발 위치(대상 bounds·capsule·중력 방향), 충돌 원기둥(capsule·상자·뿌리 충돌 꺼짐 → 전체), agent 크기 덮기 켬·끔, 제동 거리(고정·속도·캐릭터 감속 0), `StopMovementImmediately`가 경로 추종 `OnUnableToMove`를 부름·`StopMovementKeepPathing`은 부르지 않음·`stopMovementAbortPaths` 끔, 떨어짐 시작·착지 알림 한 번씩, 눈 높이·웅크림 눈 높이·view·nav agent 위치, Tick 간선(이동 컴포넌트가 Controller 뒤·Pawn 교체 때 옮김·이동 컴포넌트 없는 Pawn).
 - **CR39b**: focus 우선순위(높은 칸 우선·위치 칸에서 Actor 찾기 멈춤·Actor 파괴), control rotation(focus 점·Pawn 회전·pitch 0 규칙·Pawn이 목표면 pitch 유지), `FaceRotation` 부름, 절대 회전 뿌리 갱신·skip, 비유한 거부, Possess·UnPossess의 brain 시작·정리 표지 넷, `StopMovement`·`IsFollowingAPath`, Pawn 교체 때 경로 추종 이동 연결.
-- **CR39c**(평평한 바닥 navmesh와 Floating·Character Pawn): 요청 → 구간마다 도착 → 성공 이벤트·`DidMoveReachGoal`, 가속 추종의 감속 구간·입력 크기, 직접 속도 추종의 마지막 구간 force 표지, 부분 경로의 최종 반경, 정밀 판정 시작 점, 막힘(벽에 막힌 agent — 간격 표본 10개), 멈춤·재개(제자리·옮긴 뒤 다른 구간·경로 밖 OffPath), 새 요청이 옛 요청을 `NewRequest`로 끝냄(속도 유지), 즉시 끝내기, `AbortMove` id 불일치 무시, 목표 Actor 충돌 성공, Tick이 Moving일 때만 켜짐, move focus 설정·해제.
+- **CR39c**(Floating Pawn — 손으로 만든 경로, navmesh가 필요한 경로 위 판정은 평평한 바닥 navmesh): 요청 → 구간마다 도착 → 성공 이벤트·`DidMoveReachGoal`, 가속 추종의 감속 구간·입력 크기, 직접 속도 추종의 마지막 구간 force 표지, 부분 경로의 최종 반경, 정밀 판정 시작 점, 막힘(움직이지 못하는 agent — 간격 표본 10개), 멈춤·재개(제자리·옮긴 뒤 구간 다시 고르기·navmesh 밖 OffPath·id 불일치 무시), 새 요청이 옛 요청을 `NewRequest`로 끝냄(속도 유지), 즉시 끝내기, `AbortMove` id 불일치 무시, 목표 Actor 충돌 성공, Tick이 Moving일 때만 켜짐, move focus 설정·해제.
 - **CR39d**: `MoveToLocation`(투영 실패 Failed + Invalid 즉시 끝, 이미 도착 AlreadyAtGoal, 직선 이동), `MoveToActor`(마지막 구간 목표 추적, 목표 0.5초·100 cm 다시 찾기 — 99 cm는 안 함), 비용 상한 heuristic, 이전 경로 합치기(점·통로), tile 바뀜 다시 찾기(옛 점을 따르다 새 경로로 — 판 gate로 결정적), 다시 찾기 실패 → InvalidPath, link 걷기 중 다시 찾기 미룸, `moveCompleted` 이벤트·hook 순서, 끝 알림 안에서 새 `MoveTo`.

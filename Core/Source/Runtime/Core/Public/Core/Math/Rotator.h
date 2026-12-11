@@ -142,6 +142,17 @@ struct Rotator {
         return Vector3<T>(cosinePitch * cosineYaw, cosinePitch * sineYaw, sinePitch);
     }
 
+    // 방향을 바라보는 회전이다(UE TVector::ToOrientationRotator — Vector.h): yaw = atan2(y, x),
+    // pitch = atan2(z, √(x² + y²)), roll 0(도). 길이는 보지 않고 0 벡터는 0 회전이다. Vector()의
+    // 역이다(pitch ±90 밖·yaw 감기는 제외).
+    //   Rotator<double>::FromDirection(Vec3d(0.0, 1.0, 1.0)); // (45, 90, 0)
+    static Rotator FromDirection(const Vector3<T>& direction) noexcept {
+        const T yaw = math::RadiansToDegrees(math::Atan2(direction.y, direction.x));
+        const T horizontal = math::Sqrt(direction.x * direction.x + direction.y * direction.y);
+        const T pitch = math::RadiansToDegrees(math::Atan2(direction.z, horizontal));
+        return Rotator(pitch, yaw, static_cast<T>(0));
+    }
+
     // 단위 quaternion으로 변환한다. UE TRotator::Quaternion의 스칼라 식과 같다
     // (UnrealMath.cpp:518-535 double, :448-466 float). 각 성분을 Fmod 360으로 감고 반각의
     // sin·cos로

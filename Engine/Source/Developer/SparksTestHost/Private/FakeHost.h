@@ -79,8 +79,8 @@ public:
     bool IsAlive(uint64 handle) noexcept override;
     // 유지 자원을 멈춘다: `release #n` 기록, 그 객체는 죽은 것으로 둔다.
     void ReleaseHeld(uint64 handle) noexcept override;
-    // 로드: 요청은 `LoadRequest` 객체(기록 `load #n`), 끝은 `.run` `load` 지시가 Complete로 둔다.
-    uint64 StartLoad(uint64 assetLo, uint64 assetHi) noexcept override;
+    // 로드: 요청은 host 언어 함수 `Soft.Load<T>`가 만든 `LoadRequest` 객체(기록 `load #n`), 끝은
+    // `.run` `load` 지시가 Complete로 둔다.
     LoadState WatchLoad(uint64 request, bool take, uint64& value, uint64& error) noexcept override;
     // 멈추지 않은 유지 자원 수다(SparksRuntime 4절 G1 — CloseSession 뒤 0이어야 한다).
     uint32 HeldLive() const noexcept;
@@ -141,6 +141,8 @@ private:
     // 타입 이름 type의 기반 타입 이름이다(없으면 빈 글자 — 첫 기반만).
     StringView BaseOf(StringView type) const noexcept;
     uint64 NewObject(StringView type) noexcept;
+    // 로드 요청 객체를 만들고 기록한다(`Soft.Load` — 할당 실패면 0).
+    uint64 StartLoad(uint64 assetLo, uint64 assetHi) noexcept;
     // `Loc` 리터럴(결과 Text)을 만든다: 원문의 `{이름}`을 인자 값으로 바꾼 가짜 Text다(plural 같은
     // 서식은 바꾸지 않는다 — 해석은 엔진 현지화의 몫, 가짜는 값 전달만 보인다).
     VmFaultKind MakeText(VmHostCall& call, const FakeBinding& binding) noexcept;

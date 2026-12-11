@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SandboxSky.h"
+
 #include <Core/Math/Rotator.h>
 #include <Core/Math/Transform.h>
 #include <Object/AssetId.h>
@@ -18,9 +20,20 @@ namespace sandbox {
 rocks::Result<void> SpawnMesh(rocks::World& world, rocks::AssetId mesh, const rocks::Transform& at,
                               rocks::AssetId material = rocks::AssetId{}) noexcept;
 
-// 원점에 height fog·sky atmosphere·real-time capture sky light(Renderer 28.6절 RS5e·30.2절 RS7a2
-// — 컴포넌트 기본 값)를 둔다. 오류: 스폰·설정의 오류.
-rocks::Result<void> SpawnSkyEnvironment(rocks::World& world) noexcept;
+// 하늘 구성 sky를 둔다(`--sky` — Renderer 28.10.2절).
+// - Atmosphere: 원점에 height fog·sky atmosphere·real-time capture sky light(28.6절 RS5e·30.2절
+//   RS7a2 — 컴포넌트 기본 값)다. 해 directional은 호출자가 둔다.
+// - Hdri: HDRI 돔(SM_ShowcaseSphere 반경 1 km, M_SkyHdri, 그림자·충돌 끔), 지정 cube sky
+//   light(T_SkyHdriLight, 세기 HdriSkyScale), HDRI 해 방향 directional(기본 조도 10 lux)이다.
+//   에셋은 쿠킹 매니페스트의 로직 경로(`/Game/Sky/...` — TestContent 쿠킹)로 찾는다.
+// 오류: 스폰·설정의 오류, Hdri 에셋이나 AssetManager가 없으면 Error 로그와 NotFound(대기 하늘로
+// 바꾸지 않는다).
+rocks::Result<void> SpawnSkyEnvironment(rocks::World& world, SandboxSky sky) noexcept;
+
+// 하늘 구성이 해 directional을 스스로 두는지다(Hdri — HDRI의 해 방향).
+inline bool SkySpawnsSun(SandboxSky sky) noexcept {
+    return sky == SandboxSky::Hdri;
+}
 
 // 광원 액터 T(DirectionalLight·PointLight·SpotLight) 하나를 둔다(Renderer 24.3절 RS1b). 스폰
 // transform은 루트 상대 회전과 합쳐진다(world = RootRelative × Spawn — directional 액터 기본

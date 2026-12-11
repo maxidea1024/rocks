@@ -492,6 +492,26 @@ void ScriptHost::TruncateBindings(usize count) noexcept {
     }
 }
 
+// 에셋 클래스 대상 객체 참조 멤버의 거부 사유다(25장 29.9절 a2b-D1 — 에셋 값은 World Registry
+// 객체가 아니다).
+constexpr const char* AssetObjectReference =
+    "refers to an asset class by object reference; expose it as a soft reference (Soft<T>)";
+
+// type이 host 값 종류가 맡는 대상(에셋 클래스)의 객체 참조(강·약)인지다(a2b-D1).
+bool IsAssetObjectReference(const ScriptHost& host, const ValueType& type) noexcept {
+    return (type.kind == ValueKind::ObjectReference ||
+            type.kind == ValueKind::WeakObjectReference) &&
+           type.type != TypeId{} &&
+           host.HostValueKindOfType(type.type) != ScriptHostValueKind::None;
+}
+
+// 값·원소·키 중 에셋 클래스 대상 객체 참조가 있는지다(필드·매개변수 schema).
+template <class Schema>
+bool HoldsAssetObjectReference(const ScriptHost& host, const Schema& schema) noexcept {
+    return IsAssetObjectReference(host, schema.value) ||
+           IsAssetObjectReference(host, schema.element) || IsAssetObjectReference(host, schema.key);
+}
+
 Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& request,
                                                StringBuilderBase& reason) noexcept {
     using Out = Result<sparks::VmHostBinding>;
@@ -524,6 +544,15 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         const FunctionSchema& schema = function.Value().Schema();
         // Result 반환 함수는 결과가 `R<T>`다(12절 EI2f1 — `Result<void>`는 `R<void>`).
         const bool returnsResult = HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult);
+        if (HoldsAssetObjectReference(*this, schema.result)) {
+            return refuse(ErrorCode::Unsupported, AssetObjectReference);
+        }
+
+        for (const ParameterSchema& parameter : schema.parameters) {
+            if (HoldsAssetObjectReference(*this, parameter)) {
+                return refuse(ErrorCode::Unsupported, AssetObjectReference);
+            }
+        }
 
         // generic 함수(19.7절 f2c-D3): 타입 인자는 C++ 첫 ClassRef 매개변수로 넣으므로 서술자에
         // 없다. ID는 Type 참조처럼 등록된 타입이거나 이 runtime의 Sparks 클래스여야 한다(기반
@@ -679,6 +708,10 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         const FieldSchema& field = owner.Value().Schema().fields[index];
         exposure = field.flags;
+        if (HoldsAssetObjectReference(*this, field)) {
+            return refuse(ErrorCode::Unsupported, AssetObjectReference);
+        }
+
         // 컨테이너 필드는 Buf 1(`A<원소>`·`M<키,값>`·`S<원소>` — 12절 EI2f6a).
         if (IsContainerKind(field.value.kind)) {
             const bool map = field.value.kind == ValueKind::Map;
@@ -935,6 +968,11 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
                           "the struct member has no script value mapping yet (EI2f)");
         }
 
+        if (IsAssetObjectReference(*this, member->value) ||
+            IsAssetObjectReference(*this, member->element)) {
+            return refuse(ErrorCode::Unsupported, AssetObjectReference);
+        }
+
         // 중첩 엔진 struct 멤버는 `st`(컴파일러 AppendDescriptor와 같다). 태그 멤버는 `?<n>`·`zb1`
         // (LetterOf — 18장 22.5절 a2-D2).
         const bool nested = IsEngineStruct(member->value);
@@ -1002,6 +1040,12 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         if (!HasFlag(field.flags, FieldFlags::ScriptAssignable)) {
             return refuse(ErrorCode::InvalidArgument,
                           "the event is not exposed to scripts (ScriptAssignable)");
+        }
+
+        for (const ParameterSchema& parameter : field.eventParameters) {
+            if (HoldsAssetObjectReference(*this, parameter)) {
+                return refuse(ErrorCode::Unsupported, AssetObjectReference);
+            }
         }
 
         StringBuilder<DescriptorBytes> expected(*allocator_);
@@ -1717,9 +1761,18 @@ bool ScriptHost::SharesPendingBundle(ObjectHandle object, uint64 other) noexcept
     return !bundle.IsNull() && bundle == bundleQuery_(bundleContext_, peer);
 }
 
-void ScriptHost::ReleaseHeld(uint64) noexcept {
-    // 유지 자원 타입은 EI4 전에는 묶이지 않으므로 멈출 것이 없다(host 값도 유지 자원이 아니다 —
-    // c2-D2).
+void ScriptHost::ReleaseHeld(uint64 handle) noexcept {
+    // 유지 자원은 host 값 종류의 release가 멈춘다(25장 29.5절 a1-D4 — 로드 요청 등). 다른 값은
+    // 유지 자원이 아니다(c2-D2).
+    const ScriptHostValueKind kind = ScriptHostValueKindOf(handle);
+    if (kind == ScriptHostValueKind::None) {
+        return;
+    }
+
+    const HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
+    if (entry.ops.release != nullptr) {
+        entry.ops.release(entry.context, ScriptHostValueIndexOf(handle));
+    }
 }
 
 uint64 MakeScriptHostValue(ScriptHostValueKind kind, uint64 index) noexcept {
@@ -1741,13 +1794,19 @@ bool ScriptHost::IsHostValueAlive(uint64 value) const noexcept {
     return entry.query != nullptr && entry.query(entry.context, ScriptHostValueIndexOf(value));
 }
 
-uint64 ScriptHost::StartLoad(uint64, uint64) noexcept {
-    // 로드 요청은 EI4다 — 0은 계약 위반으로 VM이 알린다.
-    return 0;
-}
+sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64 request, bool take, uint64& value,
+                                                uint64& error) noexcept {
+    // 로드 요청은 host 값 종류의 watchLoad가 답한다(25장 29.5절 a1-D4).
+    const ScriptHostValueKind kind = ScriptHostValueKindOf(request);
+    if (kind == ScriptHostValueKind::None) {
+        return LoadState::NotRequest;
+    }
 
-sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64, bool, uint64&, uint64&) noexcept {
-    return LoadState::NotRequest;
+    const HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
+    return entry.ops.watchLoad != nullptr
+               ? entry.ops.watchLoad(entry.context, ScriptHostValueIndexOf(request), take, value,
+                                     error)
+               : LoadState::NotRequest;
 }
 
 sparks::VmFaultKind ScriptHost::GetContext(sparks::VmHostCall& call) noexcept {
@@ -2311,6 +2370,10 @@ Result<void> ScriptHost::BindComputed(const sparks::VmBindRequest& request, Bind
         return refuse(ErrorCode::InvalidArgument,
                       "the getter is not a const pure function without parameters that returns a "
                       "value");
+    }
+
+    if (HoldsAssetObjectReference(*this, get.result)) {
+        return refuse(ErrorCode::Unsupported, AssetObjectReference);
     }
 
     // 값 대응은 함수 결과와 같고 창(bank·slot 수)은 같은 형식의 필드 창이다(GETF·SETF 창).

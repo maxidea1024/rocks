@@ -174,7 +174,7 @@ Result<void> ScriptHost::AddLanguageEvent(const ScriptLanguageEvent& event) noex
 }
 
 Result<void> ScriptHost::AddHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
-                                          void* context, ScriptHostValueIds ids) noexcept {
+                                          void* context, ScriptHostValueOps ops) noexcept {
     const auto refuse = [&](ErrorCode error, const char* why) noexcept {
         Log::Error(LogScriptHostLiterals, "Sparks host value kind {Kind} was not added: {Reason}",
                    static_cast<uint32>(kind), why);
@@ -186,7 +186,7 @@ Result<void> ScriptHost::AddHostValueKind(ScriptHostValueKind kind, ScriptHostVa
         return refuse(ErrorCode::InvalidArgument, "the kind is out of range or the query is null");
     }
 
-    if ((ids.toId == nullptr) != (ids.fromId == nullptr)) {
+    if ((ops.toId == nullptr) != (ops.fromId == nullptr)) {
         return refuse(ErrorCode::InvalidArgument, "the engine id conversion needs both directions");
     }
 
@@ -197,8 +197,19 @@ Result<void> ScriptHost::AddHostValueKind(ScriptHostValueKind kind, ScriptHostVa
 
     entry.query = query;
     entry.context = context;
-    entry.ids = ids;
+    entry.ops = ops;
     return Result<void>::Success();
+}
+
+ScriptHostValueKind ScriptHost::HostValueKindOfType(TypeId type) const noexcept {
+    for (usize kind = 1; kind < static_cast<usize>(ScriptHostValueKind::Count); ++kind) {
+        const HostValueKindEntry& entry = hostValueKinds_[kind];
+        if (entry.ops.claimsType != nullptr && entry.ops.claimsType(entry.context, type)) {
+            return static_cast<ScriptHostValueKind>(kind);
+        }
+    }
+
+    return ScriptHostValueKind::None;
 }
 
 Result<void> ScriptHost::HostValueToId(ScriptHostValueKind kind, uint64 value, StringView member,
@@ -217,7 +228,7 @@ Result<void> ScriptHost::HostValueToId(ScriptHostValueKind kind, uint64 value, S
     }
 
     const HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
-    if (entry.ids.toId == nullptr) {
+    if (entry.ops.toId == nullptr) {
         Log::Error(LogScriptHostLiterals,
                    "Sparks value of {Member} has no engine id: host value kind {Kind} has no id "
                    "conversion (install its bridge)",
@@ -225,7 +236,7 @@ Result<void> ScriptHost::HostValueToId(ScriptHostValueKind kind, uint64 value, S
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    if (!entry.ids.toId(entry.context, ScriptHostValueIndexOf(value), out)) {
+    if (!entry.ops.toId(entry.context, ScriptHostValueIndexOf(value), out)) {
         Log::Error(LogScriptHostLiterals,
                    "Sparks value of {Member} is host value {Index} of kind {Kind}, which its "
                    "bridge does not know",
@@ -238,13 +249,22 @@ Result<void> ScriptHost::HostValueToId(ScriptHostValueKind kind, uint64 value, S
 }
 
 Result<uint64> ScriptHost::HostValueOfId(ScriptHostValueKind kind, const Guid& id,
-                                         StringView member) const noexcept {
+                                         StringView member, TypeId target,
+                                         bool required) const noexcept {
     if (id == Guid{}) {
+        // `T?`가 아닌 자리의 VM 값은 null이 아니다(25장 29.7절 a2-D5).
+        if (required) {
+            Log::Error(LogScriptHostLiterals,
+                       "Engine value for {Member} is empty, but the Sparks value is not optional",
+                       member);
+            return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+        }
+
         return Result<uint64>::Success(0);
     }
 
     const HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
-    if (entry.ids.fromId == nullptr) {
+    if (entry.ops.fromId == nullptr) {
         Log::Error(LogScriptHostLiterals,
                    "Engine id {Id} for {Member} cannot become a Sparks value: host value kind "
                    "{Kind} has no id conversion (install its bridge)",
@@ -253,10 +273,10 @@ Result<uint64> ScriptHost::HostValueOfId(ScriptHostValueKind kind, const Guid& i
     }
 
     uint64 index = 0;
-    if (!entry.ids.fromId(entry.context, id, index)) {
+    if (!entry.ops.fromId(entry.context, id, target, index)) {
         Log::Error(LogScriptHostLiterals,
-                   "Engine id {Id} for {Member} is not known to host value kind {Kind} (not in "
-                   "its dictionary)",
+                   "Engine id {Id} for {Member} was not taken by host value kind {Kind} (not in "
+                   "its dictionary, or refused by its bridge)",
                    id, member, static_cast<uint32>(kind));
         return Result<uint64>::Failure(ErrorCode::InvalidArgument);
     }

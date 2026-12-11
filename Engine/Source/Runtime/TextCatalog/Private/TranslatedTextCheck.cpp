@@ -1,0 +1,690 @@
+#include <TextCatalog/TranslatedTextCheck.h>
+
+#include <Core/Algorithms.h>
+#include <Core/Text/StringBuilder.h>
+#include <Core/Text/Unicode.h>
+
+namespace rocks {
+
+namespace {
+
+// 보이지 않는 문자 허용 목록이다(7.9절).
+constexpr char32_t CheckZeroWidthNonJoiner = 0x200C;
+constexpr char32_t CheckZeroWidthJoiner = 0x200D;
+constexpr char32_t CheckLeftToRightMark = 0x200E;
+constexpr char32_t CheckRightToLeftMark = 0x200F;
+constexpr char32_t CheckVariationSelectorFirst = 0xFE00;
+constexpr char32_t CheckVariationSelectorLast = 0xFE0F;
+constexpr char32_t CheckIdeographicVariationFirst = 0xE0100;
+constexpr char32_t CheckIdeographicVariationLast = 0xE01EF;
+constexpr char32_t CheckArabicLetterMark = 0x061C;
+constexpr char32_t CheckCombiningGraphemeJoiner = 0x034F;
+constexpr char32_t CheckMongolianSelectorFirst = 0x180B;
+constexpr char32_t CheckMongolianSelectorLast = 0x180F;
+
+// 앞뒤 공백과 원문 복사 비교에서 공백으로 보는 글자다.
+constexpr char32_t CheckNoBreakSpace = 0x00A0;
+constexpr char32_t CheckNarrowNoBreakSpace = 0x202F;
+constexpr char32_t CheckIdeographicSpace = 0x3000;
+
+// select에 늘 있어도 되는 selector다.
+constexpr StringView CheckOtherSelector = "other";
+
+// 번역문 josa를 받는 언어다.
+constexpr StringView CheckJosaLanguage = "ko";
+
+// 인자를 잘못 감싼 것으로 보는 전각·비슷한 괄호 짝이다(UTF-8): ｛｝ U+FF5B·U+FF5D, ﹛﹜ U+FE5B·
+// U+FE5C, 〔〕 U+3014·U+3015, 〘〙 U+3018·U+3019, ⦃⦄ U+2983·U+2984.
+struct CheckBracePair {
+    StringView open;
+    StringView close;
+};
+
+constexpr CheckBracePair CheckBracePairs[] = {
+    {"\xEF\xBD\x9B", "\xEF\xBD\x9D"}, {"\xEF\xB9\x9B", "\xEF\xB9\x9C"},
+    {"\xE3\x80\x94", "\xE3\x80\x95"}, {"\xE3\x80\x98", "\xE3\x80\x99"},
+    {"\xE2\xA6\x83", "\xE2\xA6\x84"},
+};
+
+// 괄호 안 인자 이름 뒤를 끊는 쉼표다(ASCII와 전각 ， U+FF0C).
+constexpr StringView CheckCommas[] = {",", "\xEF\xBC\x8C"};
+
+// 리치 텍스트 태그 모양의 시작이다('<' 뒤 이름 글자나 '/').
+constexpr char CheckTagOpen = '<';
+constexpr char CheckTagClose = '/';
+
+bool CheckIsInvisible(char32_t point) noexcept {
+    if (point == U'\t' || point == U'\n') {
+        return false;
+    }
+
+    if (point == CheckZeroWidthNonJoiner || point == CheckZeroWidthJoiner ||
+        point == CheckLeftToRightMark || point == CheckRightToLeftMark) {
+        return false;
+    }
+
+    if (point == CheckArabicLetterMark || point == CheckCombiningGraphemeJoiner) {
+        return false;
+    }
+
+    if ((point >= CheckVariationSelectorFirst && point <= CheckVariationSelectorLast) ||
+        (point >= CheckIdeographicVariationFirst && point <= CheckIdeographicVariationLast) ||
+        (point >= CheckMongolianSelectorFirst && point <= CheckMongolianSelectorLast)) {
+        return false;
+    }
+
+    switch (GetGeneralCategory(point)) {
+    case GeneralCategory::Cc:
+    case GeneralCategory::Cf:
+    case GeneralCategory::Zl:
+    case GeneralCategory::Zp:
+        return true;
+    default:
+        break;
+    }
+
+    return IsDefaultIgnorable(point);
+}
+
+bool CheckIsSpace(char32_t point) noexcept {
+    return point == U' ' || point == U'\t' || point == U'\n' || point == CheckNoBreakSpace ||
+           point == CheckNarrowNoBreakSpace || point == CheckIdeographicSpace;
+}
+
+// 앞의 공백 글자 수와 뒤의 공백 글자 수다(text는 유효한 UTF-8).
+struct CheckSpaceCounts {
+    usize leading = 0;
+    usize trailing = 0;
+};
+
+CheckSpaceCounts CheckCountSpaces(StringView text) noexcept {
+    CheckSpaceCounts counts;
+    bool leading = true;
+    for (const char32_t point : text.TryCodePoints().Value()) {
+        if (CheckIsSpace(point)) {
+            if (leading) {
+                ++counts.leading;
+            }
+
+            ++counts.trailing;
+        } else {
+            leading = false;
+            counts.trailing = 0;
+        }
+    }
+
+    return counts;
+}
+
+// 공백 글자를 빼고 단순 case folding한 코드 포인트열이 같은지다(둘 다 유효한 UTF-8).
+bool CheckIsSameIgnoringCaseAndSpace(StringView left, StringView right) noexcept {
+    const CodePointRange leftPoints = left.TryCodePoints().Value();
+    const CodePointRange rightPoints = right.TryCodePoints().Value();
+    auto leftAt = leftPoints.begin();
+    auto rightAt = rightPoints.begin();
+    while (true) {
+        while (leftAt != leftPoints.end() && CheckIsSpace(*leftAt)) {
+            ++leftAt;
+        }
+
+        while (rightAt != rightPoints.end() && CheckIsSpace(*rightAt)) {
+            ++rightAt;
+        }
+
+        const bool leftDone = leftAt == leftPoints.end();
+        const bool rightDone = rightAt == rightPoints.end();
+        if (leftDone || rightDone) {
+            return leftDone && rightDone;
+        }
+
+        if (SimpleCaseFold(*leftAt) != SimpleCaseFold(*rightAt)) {
+            return false;
+        }
+
+        ++leftAt;
+        ++rightAt;
+    }
+}
+
+// 앞뒤 공백 글자(CheckIsSpace)를 뗀다(text는 유효한 UTF-8).
+StringView CheckTrimSpaces(StringView text) noexcept {
+    const CodePointRange points = text.TryCodePoints().Value();
+    usize begin = text.ByteCount();
+    usize end = 0;
+    for (auto at = points.begin(); at != points.end(); ++at) {
+        if (CheckIsSpace(*at)) {
+            continue;
+        }
+
+        const usize position = usize(at.Position() - text.Data());
+        begin = begin < position ? begin : position;
+        auto next = at;
+        ++next;
+        end = next == points.end() ? text.ByteCount() : usize(next.Position() - text.Data());
+    }
+
+    return begin < end ? text.SliceBytes(begin, end - begin) : StringView();
+}
+
+// 리치 텍스트 태그 이름 글자다([A-Za-z0-9_.-] — RichTextMarkup.h 문법).
+bool CheckIsTagNameByte(char byte) noexcept {
+    return (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') ||
+           (byte >= '0' && byte <= '9') || byte == '_' || byte == '.' || byte == '-';
+}
+
+// 태그 모양('<' 뒤 이름 글자나 '/')의 수다. 짝이 깨져 글자로 남은 태그를 센다.
+usize CheckCountTagShapes(StringView plain) noexcept {
+    usize count = 0;
+    for (usize index = 0; index + 1 < plain.ByteCount(); ++index) {
+        const char next = plain.Data()[index + 1];
+        if (plain.Data()[index] == CheckTagOpen &&
+            (next == CheckTagClose || CheckIsTagNameByte(next))) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+// 서식 밖 글자(중괄호 깊이가 짝수인 자리 — 0은 문구, 2는 case 본문)에 문자(L*)가 있는지다.
+bool CheckHasLiteralLetter(StringView text) noexcept {
+    usize depth = 0;
+    for (const char32_t point : text.TryCodePoints().Value()) {
+        if (point == U'{') {
+            ++depth;
+        } else if (point == U'}') {
+            depth = depth == 0 ? 0 : depth - 1;
+        } else if (depth % 2 == 0) {
+            switch (GetGeneralCategory(point)) {
+            case GeneralCategory::Lu:
+            case GeneralCategory::Ll:
+            case GeneralCategory::Lt:
+            case GeneralCategory::Lm:
+            case GeneralCategory::Lo:
+                return true;
+            default:
+                break;
+            }
+        }
+    }
+
+    return false;
+}
+
+// 두 태그의 종류(이름·자체 닫힘·속성 이름과 값 — 적힌 순)를 비교한다.
+int CheckCompareTagKinds(const RichTextMarkup& leftMarkup, const RichTextMarkup::Tag& left,
+                         const RichTextMarkup& rightMarkup,
+                         const RichTextMarkup::Tag& right) noexcept {
+    if (const int names = StringView::CompareBytes(leftMarkup.Name(left), rightMarkup.Name(right));
+        names != 0) {
+        return names;
+    }
+
+    if (left.selfClosing != right.selfClosing) {
+        return left.selfClosing ? 1 : -1;
+    }
+
+    const usize shared =
+        left.attributeCount < right.attributeCount ? left.attributeCount : right.attributeCount;
+    for (usize index = 0; index < shared; ++index) {
+        if (const int names = StringView::CompareBytes(leftMarkup.AttributeName(left, index),
+                                                       rightMarkup.AttributeName(right, index));
+            names != 0) {
+            return names;
+        }
+
+        if (const int values = StringView::CompareBytes(leftMarkup.AttributeValue(left, index),
+                                                        rightMarkup.AttributeValue(right, index));
+            values != 0) {
+            return values;
+        }
+    }
+
+    if (left.attributeCount != right.attributeCount) {
+        return left.attributeCount < right.attributeCount ? -1 : 1;
+    }
+
+    return 0;
+}
+
+} // namespace
+
+TranslatedTextChecker::TranslatedTextChecker() noexcept
+    : findings_(TextAllocator()), sourceMarkup_(TextAllocator()), textMarkup_(TextAllocator()),
+      sourceTags_(TextAllocator()), textTags_(TextAllocator()) {
+}
+
+template <typename... Args>
+Result<void> TranslatedTextChecker::Add(TranslatedTextIssue issue, TextCatalogSeverity severity,
+                                        StringView format, const Args&... args) noexcept {
+    TranslatedTextFinding finding;
+    finding.issue = issue;
+    finding.severity = severity;
+    StringBuilder<256> message(TextAllocator());
+    if (auto formatted = message.TryAppendFormat(format, args...); !formatted) {
+        return formatted;
+    }
+
+    if (auto assigned = finding.message.TryAssign(message.View()); !assigned) {
+        return assigned;
+    }
+
+    if (auto pushed = findings_.TryPushBack(Move(finding)); !pushed) {
+        return pushed;
+    }
+
+    if (severity == TextCatalogSeverity::Error) {
+        ++errorCount_;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TranslatedTextChecker::Check(const TranslatedTextSource& source, StringView text,
+                                          const CultureTag& culture, bool reviewed) noexcept {
+    findings_.Clear();
+    errorCount_ = 0;
+    auto result = [&]() noexcept -> Result<void> {
+        if (!source.text.IsValidUtf8()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        auto sourceRead = sourceOutline_.Read(source.text);
+        if (!sourceRead) {
+            return Result<void>::Failure(sourceRead.Error());
+        }
+
+        if (sourceRead.Value().Failed() || !AreDeclarationsConsistent(source)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (const usize invalid = text.FindInvalidUtf8(); invalid != IndexNone) {
+            return Add(TranslatedTextIssue::InvalidUtf8, TextCatalogSeverity::Error,
+                       "is not valid UTF-8 (at byte {})", invalid);
+        }
+
+        if (text.IsEmpty() && !source.text.IsEmpty()) {
+            return Add(TranslatedTextIssue::EmptyText, TextCatalogSeverity::Error,
+                       "is empty (remove 'text' to show the source text)");
+        }
+
+        if (auto characters = CheckCharacters(text); !characters) {
+            return characters;
+        }
+
+        auto textRead = textOutline_.Read(text);
+        if (!textRead) {
+            return Result<void>::Failure(textRead.Error());
+        }
+
+        const TextPatternFailure failure = textRead.Value();
+        if (failure.Failed()) {
+            if (auto added = Add(TranslatedTextIssue::PatternSyntax, TextCatalogSeverity::Error,
+                                 "has a text pattern error ({} at byte {})",
+                                 TextPatternErrorName(failure.error), failure.offset);
+                !added) {
+                return added;
+            }
+        } else {
+            if (auto arguments = CheckArguments(source); !arguments) {
+                return arguments;
+            }
+
+            if (auto selectors = CheckSelectors(); !selectors) {
+                return selectors;
+            }
+
+            if (auto braces = CheckFullwidthBraces(source.text, text); !braces) {
+                return braces;
+            }
+
+            if (textOutline_.UsesJosa() && culture.Language() != CheckJosaLanguage) {
+                if (auto added =
+                        Add(TranslatedTextIssue::JosaOutsideKorean, TextCatalogSeverity::Warning,
+                            "uses josa, which only Korean (ko) text can use");
+                    !added) {
+                    return added;
+                }
+            }
+        }
+
+        if (auto rich = CheckRichText(source.text, text); !rich) {
+            return rich;
+        }
+
+        if (auto spaces = CheckWhitespace(source.text, text); !spaces) {
+            return spaces;
+        }
+
+        if (!reviewed && CheckHasLiteralLetter(sourceMarkup_.Plain()) &&
+            CheckIsSameIgnoringCaseAndSpace(source.text, text)) {
+            if (auto added =
+                    Add(TranslatedTextIssue::UntranslatedCopy, TextCatalogSeverity::Warning,
+                        "is the same as the source text (untranslated copy; set "
+                        "'state: reviewed' if that is intended)");
+                !added) {
+                return added;
+            }
+        }
+
+        if (!failure.Failed() && source.maxChars != 0 &&
+            textOutline_.LiteralChars() > source.maxChars) {
+            return Add(TranslatedTextIssue::TooLong, TextCatalogSeverity::Error,
+                       "has {} characters, over the limit of {} (maxChars)",
+                       textOutline_.LiteralChars(), source.maxChars);
+        }
+
+        return Result<void>::Success();
+    }();
+
+    if (!result) {
+        findings_.Clear();
+        errorCount_ = 0;
+    }
+
+    return result;
+}
+
+Result<void> TranslatedTextChecker::CheckCharacters(StringView text) noexcept {
+    const CodePointRange points = text.TryCodePoints().Value();
+    for (auto at = points.begin(); at != points.end(); ++at) {
+        if (CheckIsInvisible(*at)) {
+            return Add(TranslatedTextIssue::InvisibleCharacter, TextCatalogSeverity::Error,
+                       "has an invisible character U+{:04X} (at byte {})", uint32(*at),
+                       usize(at.Position() - text.Data()));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TranslatedTextChecker::CheckArguments(const TranslatedTextSource& source) noexcept {
+    for (const TextPatternOutline::Argument& argument : textOutline_.Arguments()) {
+        if (sourceOutline_.FindArgument(argument.name) == nullptr) {
+            if (auto added =
+                    Add(TranslatedTextIssue::UnknownArgument, TextCatalogSeverity::Error,
+                        "uses argument '{}' that the source text does not have", argument.name);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    for (const TextPatternOutline::Argument& argument : sourceOutline_.Arguments()) {
+        if (textOutline_.FindArgument(argument.name) == nullptr) {
+            if (auto added = Add(TranslatedTextIssue::MissingArgument, TextCatalogSeverity::Warning,
+                                 "does not use argument '{}' of the source text", argument.name);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    for (const TextPatternOutline::Argument& argument : textOutline_.Arguments()) {
+        const TextPatternOutline::Argument* original = sourceOutline_.FindArgument(argument.name);
+        if (original == nullptr) {
+            continue;
+        }
+
+        TextArgumentUse expected = original->use;
+        if (const TextArgumentDeclaration* declaration = FindDeclaration(source, argument.name);
+            declaration != nullptr) {
+            expected = declaration->kind == TextArgumentKind::Number ? TextArgumentUse::Number
+                                                                     : TextArgumentUse::Text;
+        }
+
+        if (argument.use == TextArgumentUse::Number && expected == TextArgumentUse::Text) {
+            if (auto added = Add(TranslatedTextIssue::ArgumentKind, TextCatalogSeverity::Error,
+                                 "uses text argument '{}' as a number (number, plural or "
+                                 "selectordinal)",
+                                 argument.name);
+                !added) {
+                return added;
+            }
+        } else if (argument.use == TextArgumentUse::Text && expected == TextArgumentUse::Number) {
+            if (auto added = Add(TranslatedTextIssue::ArgumentKind, TextCatalogSeverity::Error,
+                                 "uses number argument '{}' in a select", argument.name);
+                !added) {
+                return added;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+const TextArgumentDeclaration*
+TranslatedTextChecker::FindDeclaration(const TranslatedTextSource& source,
+                                       StringView name) noexcept {
+    for (const TextArgumentDeclaration& declaration : source.args) {
+        if (declaration.name == name) {
+            return &declaration;
+        }
+    }
+
+    return nullptr;
+}
+
+bool TranslatedTextChecker::AreDeclarationsConsistent(
+    const TranslatedTextSource& source) const noexcept {
+    for (const TextPatternOutline::Argument& argument : sourceOutline_.Arguments()) {
+        const TextArgumentDeclaration* declaration = FindDeclaration(source, argument.name);
+        if (declaration == nullptr) {
+            continue;
+        }
+
+        if ((declaration->kind == TextArgumentKind::Text &&
+             argument.use == TextArgumentUse::Number) ||
+            (declaration->kind == TextArgumentKind::Number &&
+             argument.use == TextArgumentUse::Text)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+Result<void> TranslatedTextChecker::CheckSelectors() noexcept {
+    for (const TextPatternOutline::Choice& choice : textOutline_.Choices()) {
+        if (choice.kind != TextPatternChoice::Select) {
+            continue;
+        }
+
+        for (const TextPatternOutline::Selector& selector : textOutline_.Selectors(choice)) {
+            if (selector.keyword == CheckOtherSelector) {
+                continue;
+            }
+
+            bool known = false;
+            for (const TextPatternOutline::Choice& original : sourceOutline_.Choices()) {
+                if (original.kind != TextPatternChoice::Select || original.name != choice.name) {
+                    continue;
+                }
+
+                for (const TextPatternOutline::Selector& candidate :
+                     sourceOutline_.Selectors(original)) {
+                    known = known || candidate.keyword == selector.keyword;
+                }
+            }
+
+            if (!known) {
+                if (auto added =
+                        Add(TranslatedTextIssue::UnknownSelector, TextCatalogSeverity::Error,
+                            "has select case '{}' for '{}' that the source text does not have "
+                            "(select cases are not translated)",
+                            selector.keyword, choice.name);
+                    !added) {
+                    return added;
+                }
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TranslatedTextChecker::CheckFullwidthBraces(StringView source,
+                                                         StringView text) noexcept {
+    for (const CheckBracePair& pair : CheckBracePairs) {
+        if (source.Contains(pair.open, StringComparison::CaseSensitive)) {
+            continue;
+        }
+
+        usize from = 0;
+        while (from < text.ByteCount()) {
+            const usize open = text.Find(pair.open, StringComparison::CaseSensitive,
+                                         StringSearchDirection::FromStart, from);
+            if (open == StringView::NotFound) {
+                break;
+            }
+
+            // 겹친 괄호는 닫는 글자 바로 앞의 여는 글자부터 본다.
+            usize opened = open;
+            const usize inner = open + pair.open.ByteCount();
+            const usize close = inner < text.ByteCount()
+                                    ? text.Find(pair.close, StringComparison::CaseSensitive,
+                                                StringSearchDirection::FromStart, inner)
+                                    : StringView::NotFound;
+            if (close == StringView::NotFound) {
+                break;
+            }
+
+            while (true) {
+                const usize next =
+                    text.Find(pair.open, StringComparison::CaseSensitive,
+                              StringSearchDirection::FromStart, opened + pair.open.ByteCount());
+                if (next == StringView::NotFound || next >= close) {
+                    break;
+                }
+
+                opened = next;
+            }
+
+            const usize start = opened + pair.open.ByteCount();
+            StringView name = text.SliceBytes(start, close - start);
+            for (const StringView comma : CheckCommas) {
+                if (const usize at = name.Find(comma, StringComparison::CaseSensitive);
+                    at != StringView::NotFound) {
+                    name = name.SliceBytes(0, at);
+                }
+            }
+
+            name = CheckTrimSpaces(name);
+            if (!name.IsEmpty() && sourceOutline_.FindArgument(name) != nullptr) {
+                if (auto added =
+                        Add(TranslatedTextIssue::FullwidthBraces, TextCatalogSeverity::Error,
+                            "writes argument '{}' in '{}{}' (use ASCII braces)", name, pair.open,
+                            pair.close);
+                    !added) {
+                    return added;
+                }
+            }
+
+            from = close + pair.close.ByteCount();
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TranslatedTextChecker::SortTagKinds(const RichTextMarkup& markup,
+                                                 Array<usize>& order) noexcept {
+    if (auto sized = order.TryResize(markup.Tags().Size()); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < order.Size(); ++index) {
+        order[index] = index;
+    }
+
+    const Span<const RichTextMarkup::Tag> tags = markup.Tags();
+    algo::Sort(order.View(), [&](usize left, usize right) noexcept {
+        return CheckCompareTagKinds(markup, tags[left], markup, tags[right]) < 0;
+    });
+
+    return Result<void>::Success();
+}
+
+Result<void> TranslatedTextChecker::CheckRichText(StringView source, StringView text) noexcept {
+    if (auto parsed = sourceMarkup_.Parse(source); !parsed) {
+        return parsed;
+    }
+
+    if (auto parsed = textMarkup_.Parse(text); !parsed) {
+        return parsed;
+    }
+
+    if (auto sorted = SortTagKinds(sourceMarkup_, sourceTags_); !sorted) {
+        return sorted;
+    }
+
+    if (auto sorted = SortTagKinds(textMarkup_, textTags_); !sorted) {
+        return sorted;
+    }
+
+    // 정렬한 두 목록을 종류 집합으로 맞춰 걷는다(같은 종류가 되풀이되면 건너뛴다).
+    const Span<const RichTextMarkup::Tag> sourceTags = sourceMarkup_.Tags();
+    const Span<const RichTextMarkup::Tag> textTags = textMarkup_.Tags();
+    usize left = 0;
+    usize right = 0;
+    while (left < sourceTags_.Size() || right < textTags_.Size()) {
+        int compared = 0;
+        if (left == sourceTags_.Size()) {
+            compared = 1;
+        } else if (right == textTags_.Size()) {
+            compared = -1;
+        } else {
+            compared = CheckCompareTagKinds(sourceMarkup_, sourceTags[sourceTags_[left]],
+                                            textMarkup_, textTags[textTags_[right]]);
+        }
+
+        if (compared < 0) {
+            return Add(TranslatedTextIssue::RichTextTags, TextCatalogSeverity::Error,
+                       "is missing or changes rich text tag <{}> of the source text",
+                       sourceMarkup_.Name(sourceTags[sourceTags_[left]]));
+        }
+
+        if (compared > 0) {
+            return Add(TranslatedTextIssue::RichTextTags, TextCatalogSeverity::Error,
+                       "has rich text tag <{}> that the source text does not have",
+                       textMarkup_.Name(textTags[textTags_[right]]));
+        }
+
+        const usize sourceKind = sourceTags_[left];
+        while (left < sourceTags_.Size() &&
+               CheckCompareTagKinds(sourceMarkup_, sourceTags[sourceTags_[left]], sourceMarkup_,
+                                    sourceTags[sourceKind]) == 0) {
+            ++left;
+        }
+
+        const usize textKind = textTags_[right];
+        while (right < textTags_.Size() &&
+               CheckCompareTagKinds(textMarkup_, textTags[textTags_[right]], textMarkup_,
+                                    textTags[textKind]) == 0) {
+            ++right;
+        }
+    }
+
+    // 같은 종류가 다른 자리에 남아 있어도 짝이 깨진 태그는 글자 모양으로 남는다.
+    if (CheckCountTagShapes(textMarkup_.Plain()) > CheckCountTagShapes(sourceMarkup_.Plain())) {
+        return Add(TranslatedTextIssue::RichTextTags, TextCatalogSeverity::Error,
+                   "has rich text markup that is not a complete tag (check the tag pairs)");
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> TranslatedTextChecker::CheckWhitespace(StringView source, StringView text) noexcept {
+    const CheckSpaceCounts original = CheckCountSpaces(source);
+    const CheckSpaceCounts translated = CheckCountSpaces(text);
+    if (original.leading == translated.leading && original.trailing == translated.trailing) {
+        return Result<void>::Success();
+    }
+
+    return Add(TranslatedTextIssue::Whitespace, TextCatalogSeverity::Warning,
+               "has {} leading and {} trailing whitespace characters, but the source text has {} "
+               "and {}",
+               translated.leading, translated.trailing, original.leading, original.trailing);
+}
+
+} // namespace rocks

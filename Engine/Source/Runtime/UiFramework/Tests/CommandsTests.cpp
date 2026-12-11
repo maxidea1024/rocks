@@ -124,7 +124,7 @@ TEST(UiFramework_CommandsLastInputUserFollowsKeyAndPress) {
 }
 
 // 명령 기반 보강(Docs/Design/UiToolkit 34.5절): 나열·범주, 칸 단위 지정과 기본값이면 덮어쓰기 지움,
-// 바뀜 알림, 문맥 범위 역조회, JSON5 왕복과 모르는 명령 건너뜀, 겹친 단축키 경고.
+// 바뀜 알림, 문맥 범위 역조회, JSON5 왕복과 모르는 명령 보존·늦은 등록 적용, 겹친 단축키 경고.
 TEST(UiFramework_BindingManagerSetsSlotsFindsChordsAndRoundTripsJson5) {
     SystemAllocator allocator;
     CommandSet level(allocator);
@@ -200,6 +200,28 @@ TEST(UiFramework_BindingManagerSetsSlotsFindsChordsAndRoundTripsJson5) {
                               "secondary: null }, ], }";
     REQUIRE(bindings.Deserialize(edited));
     CHECK(!bindings.DiffersFromDefault(play));
+    // 모르는 명령의 항목은 쥐고 있다가 저장에 함께 쓰고, 그 셋이 늦게 등록되면 적용된다(UE).
+    String kept(allocator);
+    REQUIRE(bindings.Serialize(kept));
+    CHECK(kept.View().Contains("00000000-0000-0009-0000-000000000009"));
+    CommandSet late(allocator);
+    constexpr Guid lateId{9, 9};
+    REQUIRE(late.Add(lateId, Invariant("Late"), Invariant("Registered after loading"), {}));
+    REQUIRE(bindings.Register(late));
+    const CommandInfo& lateCommand = *late.Find(lateId);
+    CHECK(bindings.Chords(lateCommand).primary == KeyChord{.key = input::Key::F9});
+    CHECK(bindings.DiffersFromDefault(lateCommand));
+    bindings.Unregister(late);
+    CHECK(bindings.Chords(lateCommand).primary == KeyChord{.key = input::Key::F9});
+    // 늦게 등록된 셋의 기본과 같은 항목은 등록 때 지운다(DiffersFromDefault = 항목 유무).
+    CommandSet sameDefault(allocator);
+    REQUIRE(sameDefault.Add(lateId, Invariant("Late"), Invariant("Default F9"),
+                            {{.key = input::Key::F9}, {}}));
+    REQUIRE(bindings.Register(sameDefault));
+    String pruned(allocator);
+    REQUIRE(bindings.Serialize(pruned));
+    CHECK(!pruned.View().Contains("00000000-0000-0009-0000-000000000009"));
+    bindings.Unregister(sameDefault);
     CHECK(bindings.Deserialize("{ version: 2, bindings: [] }").Error() == ErrorCode::Unsupported);
     CHECK(bindings.Deserialize("{ version: 1 }").Error() == ErrorCode::CorruptData);
     bindings.RemoveOnChanged(handle.Value());

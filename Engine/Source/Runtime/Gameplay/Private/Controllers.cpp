@@ -1,6 +1,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Gameplay/Components/PawnMovementComponent.generated.h>
 #include <Gameplay/Components/PawnMovementComponent.h>
+#include <Gameplay/Ai/AiController.generated.h>
+#include <Gameplay/Ai/AiController.h>
 #include <Gameplay/Controller.generated.h>
 #include <Gameplay/GameDirector.generated.h>
 #include <Gameplay/GameDirector.h>
@@ -101,6 +103,7 @@ Result<void> Controller::Possess(ObjectHandle pawn) noexcept {
     }
 
     if (pawn_ != previous) {
+        OnNewPawn(pawn_);
         OnPossessedPawnChanged(previous, pawn_);
     }
 
@@ -141,7 +144,7 @@ Result<void> Controller::OnPossess(ObjectHandle pawn) noexcept {
         (void)noted;
     }
 
-    controlRotation_ = RootRotation(world, pawn);
+    SetControlRotation(RootRotation(world, pawn));
     auto restarted = world.With<Pawn>(pawn, [](Pawn& value) noexcept { value.Restart(); });
     (void)restarted;
     return Result<void>::Success();
@@ -155,6 +158,7 @@ void Controller::UnPossess() noexcept {
     const ObjectHandle previous = pawn_;
     OnUnPossess();
     if (pawn_ != previous) {
+        OnNewPawn(pawn_);
         OnPossessedPawnChanged(previous, pawn_);
     }
 }
@@ -319,21 +323,6 @@ void Controller::OnFrameworkEndPlay(EndPlayReason) noexcept {
             }
         }
     }
-}
-
-// --- AiController ---
-
-AiController::AiController(Allocator& allocator) noexcept : Controller(allocator) {
-}
-
-AiController::~AiController() noexcept = default;
-
-Result<void> AiController::OnFrameworkPostAwake() noexcept {
-    return Controller::OnFrameworkPostAwake();
-}
-
-void AiController::OnFrameworkEndPlay(EndPlayReason reason) noexcept {
-    Controller::OnFrameworkEndPlay(reason);
 }
 
 // --- PlayerController ---
