@@ -494,6 +494,35 @@ public:
         return pipelineCreateCalls_;
     }
 
+    // 살아 있는(Retire되지 않은) 파이프라인 수다(교체·닫기가 옛 파이프라인을 모두 Retire했는지).
+    usize LivePipelines() const noexcept {
+        return pipelines_.Size();
+    }
+
+    // 그래픽 파이프라인의 첫 색 대상 형식(desc.colorFormats[0])이다. 모르는 handle(Retire된 것,
+    // compute 포함)은 Unknown이다.
+    graphics::PixelFormat PipelineColorFormat(graphics::PipelineHandle pipeline) const noexcept {
+        for (const PipelineFormat& entry : pipelineFormats_) {
+            if (entry.pipeline == pipeline) {
+                return entry.format;
+            }
+        }
+
+        return graphics::PixelFormat::Unknown;
+    }
+
+    // SetPipeline으로 묶은 그래픽 파이프라인의 색 대상 형식을 묶은 순서대로 준다(어느 pass가 어느
+    // 형식 파이프라인으로 그렸는지 보는 시험).
+    Span<const graphics::PixelFormat> BoundPipelineFormats() const noexcept {
+        return boundPipelineFormats_.View();
+    }
+
+    // CopyPassTarget 대상 텍스처의 형식을 복사한 순서대로 준다(pass 대상과 같은 형식으로 복사하는지
+    // 보는 시험).
+    Span<const graphics::PixelFormat> CopyPassTargetFormats() const noexcept {
+        return copyTargetFormats_.View();
+    }
+
 private:
     // 회수 대기 하나다: queue마다 마지막 사용 값과, 열린 기록이 그 queue였는지다.
     struct Retired {
@@ -711,6 +740,17 @@ private:
     uint64 nullTextureBindings_ = 0;
     // 파이프라인마다 선언한 그리기별 상수 byte 수다(SetDrawConstants 크기 검사).
     SlotArray<uint32> pipelines_;
+    // 그래픽 파이프라인마다 첫 색 대상 형식이다(PipelineColorFormat).
+    struct PipelineFormat {
+        graphics::PipelineHandle pipeline;
+        graphics::PixelFormat format = graphics::PixelFormat::Unknown;
+    };
+
+    Array<PipelineFormat> pipelineFormats_;
+    // SetPipeline으로 묶은 그래픽 파이프라인의 색 대상 형식 순서다(BoundPipelineFormats).
+    Array<graphics::PixelFormat> boundPipelineFormats_;
+    // CopyPassTarget 대상 텍스처의 형식 순서다(CopyPassTargetFormats).
+    Array<graphics::PixelFormat> copyTargetFormats_;
     // 묶인 파이프라인이다(stale·null이면 SetDrawConstants가 거부한다).
     graphics::PipelineHandle boundPipeline_;
     // 스왑체인마다 그리는 중인 프레임이 있으면 1이다(SwapChainPassDesc 규칙).

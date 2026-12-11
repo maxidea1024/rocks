@@ -66,7 +66,7 @@ Result<void> NoteNumber(uint32 value, void* user) noexcept {
     return Result<void>::Success();
 }
 
-void ClearSet(PrefabOverrideSet& set) noexcept {
+void ClearMergedSet(PrefabOverrideSet& set) noexcept {
     set.addresses.Clear();
     set.archetypeNodes = 0;
     set.values.Clear();
@@ -1162,12 +1162,12 @@ Result<void> MergePrefabOverrideSets(Allocator& allocator, TypeRegistry& types,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    ClearSet(out);
+    ClearMergedSet(out);
     Merger merger(allocator, types, layer, base, apply, out, issues);
     auto merged = merger.Run();
     if (!merged) {
         Log::Error(LogPrefabMerge, "Prefab merge failed: {Error}", ErrorCodeName(merged.Error()));
-        ClearSet(out);
+        ClearMergedSet(out);
     }
 
     return merged;
