@@ -87,7 +87,7 @@ bool PhysicsHandleComponent::Grab(ObjectHandle component, rocks::Name bone, cons
     }
 
     // UE GetBodyInstance(InBoneName): skeletal은 그 뼈 body, 다른 Primitive는 자기 body(weld면
-    // weld 루트 — UE WeldParent)다. body가 없으면 잡지 않는다(UE와 같다).
+    // weld body — 루트 body나 뼈 body, UE WeldParent)다. body가 없으면 잡지 않는다(UE와 같다).
     auto body =
         world.With<PrimitiveComponent>(component, [bone](PrimitiveComponent& value) noexcept {
             return value.GetBodyHandle(bone);
