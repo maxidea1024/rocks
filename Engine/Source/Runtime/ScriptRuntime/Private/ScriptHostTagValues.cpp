@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Core/Guid.h>
+#include <Core/Text/StringBuilder.h>
 #include <Object/FunctionCall.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/PathTarget.h>
@@ -36,6 +37,13 @@ TagValueKind TagValueOf(const ValueType& type) noexcept {
     }
 
     return type.type == TypeIdOf<tags::TagSet>() ? TagValueKind::TagSet : TagValueKind::None;
+}
+
+StringView MemberLabel(Guid field, Span<char> storage) noexcept {
+    FixedStringBuilder label{storage};
+    // 잘림 모드라 실패해도 앞부분은 남는다(로그 이름일 뿐이다).
+    static_cast<void>(label.TryAppendFormat("struct member {}", field));
+    return label.View();
 }
 
 } // namespace script_tags
@@ -142,8 +150,22 @@ Result<sparks::VmBuffer*> ScriptHost::TagSetOf(sparks::VmExecution& execution, S
                                                StringView member) noexcept {
     using Out = Result<sparks::VmBuffer*>;
     Array<uint64> numbers(*allocator_);
+    if (auto made = TagNumbersOf(ids, member, numbers); !made) {
+        return Out::Failure(made.Error());
+    }
+
+    if (numbers.IsEmpty()) {
+        return Out::Success(nullptr);
+    }
+
+    return execution.NewTagSet(numbers.View());
+}
+
+Result<void> ScriptHost::TagNumbersOf(Span<const Guid> ids, StringView member,
+                                      Array<uint64>& numbers) noexcept {
+    numbers.Clear();
     if (auto reserved = numbers.TryReserve(ids.Size()); !reserved) {
-        return Out::Failure(reserved.Error());
+        return reserved;
     }
 
     usize dropped = 0;
@@ -172,11 +194,9 @@ Result<sparks::VmBuffer*> ScriptHost::TagSetOf(sparks::VmExecution& execution, S
         }
     }
 
-    if (kept == 0) {
-        return Out::Success(nullptr);
-    }
-
-    return execution.NewTagSet(Span<const uint64>(numbers.Data(), kept));
+    // 끝 구간 제거는 실패하지 않는다(범위 안).
+    static_cast<void>(numbers.TryRemoveAt(kept, numbers.Size() - kept));
+    return Result<void>::Success();
 }
 
 bool ScriptHost::GuidOfTagSlots(const uint64* slots, StringView member, Guid& out) const noexcept {
@@ -322,6 +342,69 @@ Result<void> ScriptHost::WriteTagSetAt(const PathTarget& target, PathStep* steps
     }
 
     return Result<void>::Success();
+}
+
+Result<void> ScriptHost::ReadTagElement(const PathTarget& source, PropertyPath path,
+                                        uint64& slot) noexcept {
+    if (path.steps.Size() + 1 > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    PathStep steps[MaxPropertyPathSteps];
+    for (usize index = 0; index < path.steps.Size(); ++index) {
+        steps[index] = path.steps[index];
+    }
+
+    steps[path.steps.Size()] = PathStep{tagIdField_};
+    FieldValue value(*allocator_);
+    if (auto read = PathRead(
+            *registry_, access_, source,
+            PropertyPath{Span<const PathStep>(steps, path.steps.Size() + 1), path.keys}, value);
+        !read) {
+        return read;
+    }
+
+    const tags::TagId tag = value.kind == ValueKind::Guid
+                                ? tags::Resolve(*tags_, StoredTag(value.guid))
+                                : tags::TagId{};
+    if (!tag.IsValid()) {
+        // 원소 `Tag`에는 없음이 없다(22.5절 a2-D3 — Hidden enum 값과 같은 결정).
+        Log::Error(LogScriptHostTagValues,
+                   "An engine tag element holds the empty or unknown tag id {Id}; a Sparks Tag "
+                   "element cannot hold it",
+                   value.guid);
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    slot = NumberOfTag(tag);
+    return Result<void>::Success();
+}
+
+Result<void> ScriptHost::WriteTagElement(const PathTarget& target, PropertyPath path,
+                                         uint64 slot) noexcept {
+    const tags::TagId tag = TagIdOfNumber(*tags_, slot);
+    if (!tag.IsValid()) {
+        Log::Error(LogScriptHostTagValues,
+                   "Script Tag element is not a tag of the bound dictionary");
+        return Result<void>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    if (path.steps.Size() + 1 > MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    PathStep steps[MaxPropertyPathSteps];
+    for (usize index = 0; index < path.steps.Size(); ++index) {
+        steps[index] = path.steps[index];
+    }
+
+    steps[path.steps.Size()] = PathStep{tagIdField_};
+    FieldValue value(*allocator_);
+    value.kind = ValueKind::Guid;
+    value.guid = tags::FromTagId(*tags_, tag).id;
+    return PathWrite(*registry_, access_, target,
+                     PropertyPath{Span<const PathStep>(steps, path.steps.Size() + 1), path.keys},
+                     value);
 }
 
 sparks::VmFaultKind ScriptHost::GetTagField(sparks::VmHostCall& call, const Binding& binding,

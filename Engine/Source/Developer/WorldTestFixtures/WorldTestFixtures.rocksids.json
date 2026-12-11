@@ -1237,6 +1237,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::broken",
+      "id": "562a20ad41964aff945d086483a829ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::bundle",
+      "id": "7d1ad86962d445bc97070bb886571a4c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::byNumber",
+      "id": "4e6dca1c01a44d1d96111296683000c6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ScriptTagActor::marker",
       "id": "a3b5623ce8e44c269bfca86648999631",
       "aliases": [],
@@ -1258,6 +1279,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::sequence",
+      "id": "b04542e0a7cd41c49087eaa16a641439",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ScriptTagActor::stray",
       "id": "aa92500c0fe84879a16f97cdc429113a",
       "aliases": [],
@@ -1265,8 +1293,36 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagActor::strayBundle",
+      "id": "8c67e2f6f70e4da5860eaecffb61fbfd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::ScriptTagActor::traits",
       "id": "9d0ebad637f642d881ea3777bad8fc00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagBundle::count",
+      "id": "d63dd29501ef470ea6ae7fce5313c7e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagBundle::marker",
+      "id": "f0087489f3ca4c3aacd987171a9d86d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::ScriptTagBundle::traits",
+      "id": "b3cde2963e6c4e1fa8cbbbd68824e257",
       "aliases": [],
       "retired": false
     },
@@ -1771,6 +1827,13 @@
       "kind": "type",
       "name": "rocks::world_fixture::ScriptTagActor",
       "id": "31694254d79f4c0cbfb9465ca18b2c68",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::ScriptTagBundle",
+      "id": "6fa2e2f6a96548f680e71a297dd59f29",
       "aliases": [],
       "retired": false
     },

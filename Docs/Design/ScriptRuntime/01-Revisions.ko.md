@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 133(2026-12-11): EI5a2b 구현(18장 22.7절 — 엔진 struct 태그 멤버 배치·그림·쓰기, 컨테이너 원소 `Tag`, fixture ScriptTagBundle).
 - 개정 132(2026-12-11): EI5a2a 구현(18장 22.6절 — 메타 컴파일러 태그 표기, ScriptHost 엔진 태그 필드·인자·결과·계산 속성, 이벤트 태그 인자 거부, fixture ScriptTagActor).
 - 개정 131(2026-12-11): EI5a2 상세(18장 22.5절 — 엔진 `tags::Tag`는 `Tag?`·원소 `Tag`, `tags::TagSet`은 `TagSet`, 변환과 모르는 Guid 규칙, Sparks 필드 저장, 하위 단계 a2a·a2b·a2c). SL 15절·ReflectionExtensions·SparksBinding B4 대응 정정.
 - 개정 130(2026-12-11): EI5a1 구현(18장 22.4절 — VM host 언어 함수·`NewTagSet`, 공급자 표, Tag 내장, `SetTagDictionary`·ScriptSession 연결). capturable 표지는 SL 필드 초기값이 상수식이라 뺐다(22.2절 a-D3).
