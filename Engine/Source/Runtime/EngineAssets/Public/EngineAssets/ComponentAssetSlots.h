@@ -20,6 +20,13 @@ inline constexpr uint32 ComponentPhysicsAssetSlot = 3;
 inline constexpr uint32 ComponentMaterialSlotFirst = 16;
 inline constexpr uint32 ComponentMaterialSlotCount = 64;
 
+// SkeletalMeshComponent physics asset body override 물리 재질 slot 범위다(서로 다른 에셋 i → 시작 +
+// i — PhysicsModule 9.9.12절 PH9e13b). 에셋 수가 크기를 넘으면 넘는 override는 Warning 뒤 쓰지
+// 않는다.
+inline constexpr uint32 ComponentBodyOverrideSlotFirst =
+    ComponentMaterialSlotFirst + ComponentMaterialSlotCount;
+inline constexpr uint32 ComponentBodyOverrideSlotCount = 64;
+
 static_assert(ComponentMaterialSlotFirst > ComponentPhysicsAssetSlot,
               "material slots must not overlap the fixed component asset slots");
 
