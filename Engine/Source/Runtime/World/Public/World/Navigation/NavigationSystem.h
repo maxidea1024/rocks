@@ -76,6 +76,15 @@ public:
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept = 0;
 
+    // 원 안 임의 점을 navmesh에 투영한다(Docs/Design/Navigation 6.6절 NV6d — UE
+    // GetRandomPointInNavigableRadius). origin과 이어지지 않은 navmesh도 고른다. 오류는
+    // RandomReachablePointInRadius와 같고, 후보 배열 할당 실패는 OutOfMemory다.
+    // 예: auto point = navigation->RandomPointInNavigableRadius(spot, 500.0, random, agent);
+    virtual Result<NavLocation>
+    RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
+                                 const NavAgentProperties& agent = {},
+                                 const NavQueryFilter* filter = nullptr) noexcept = 0;
+
     // 경로를 관찰한다(Docs/Design/Navigation 6.4절 NV6b — UE FNavigationPath 관찰자·자동 다시
     // 찾기). 통로·agent·빌드 번호를 복사하고, repath가 있으면 질의와 filter를 복사해 죽었을 때 다시
     // 찾는다. 매 Tick 끝에 통로 생존을 보고 onEvent를 부른다(Invalidated 뒤 다시 찾기 결과). 새

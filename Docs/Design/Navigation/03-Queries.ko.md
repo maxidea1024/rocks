@@ -30,7 +30,7 @@
 
 ### 3.3 점 투영
 
-`ProjectPoint(point, extent = 기본) → Result<NavLocation>`(UE `ProjectPointToNavigation`): 범위 안 가장 가까운 poly 위 가장 가까운 점과 poly ref. 없으면 `NotFound`.
+`ProjectPoint(point, extent = 기본) → Result<NavLocation>`(UE `ProjectPointToNavigation`): 범위 안 가장 가까운 poly 위 가장 가까운 점과 poly ref. 없으면 `NotFound`. 그 점이 범위 상자(수직 보정 포함) 밖이면 `NotFound`다 — Detour BV 질의는 상자 밖 poly를 낼 수 있다(BV 질의 부정확 — UE 주석 "BVTree imprecision". 질의 상자를 tile header 경계로 자르는 것이 원인으로 보이나 재지 않았다)(UE `ProjectPointToNavMesh`의 마지막 확인과 같다, 개정 60). 경로 끝점·임의 점 origin 투영은 이 확인이 없다(UE `InitPathfinding`·`GetRandomReachablePointInRadius`와 같다).
 
 ### 3.4 raycast
 
