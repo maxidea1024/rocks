@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 21(2026-12-11 — ST6b3d1·ST6b3d2·ST6b3d3 끝, ST6b3d4 상세, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 22(2026-12-11 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -202,7 +202,8 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - `FieldHandle::AssetOfObject(object, representative)`: `PicksAssets` 행에서 object(null이면 null id)가 든 열린 패키지의 id다. representative는 그것이 대표 에셋(패키지 바로 아래 빈 이름 객체)인지다. 오류: 행 조건 아님 Unsupported(문맥 없음 NotReady), 죽은 handle은 기록부 오류(StaleHandle 등), 집합이 모르는 패키지 NotFound.
    - `FieldHandle::OpenAssetObject(asset)`: 집합으로 연다(이미 열렸으면 그대로 — `EditorPackageSet::Open`, 경고는 Inspector Warning 한 줄씩) 뒤 대표 에셋 handle이다(`FindChild(package, "")`). 대표 형이 행 조건(AssetChoices와 같은 기대 형식·필터)을 지키지 않으면 TypeMismatch(형을 모르면 NotFound)이고 연 패키지는 그대로 둔다. 연 패키지는 열린 채 둔다(쓴 참조가 가리킨다 — undo 뒤에도 남고 닫기는 집합 `Close` 규칙, 참조가 있으면 ReferencedBy를 따른다). 오류: 행 조건 아님 Unsupported·NotReady, 열기 오류.
    - 값 칸: `MakeObjectValue`가 `PicksAssets`면 에셋 칸 모양이다(후보 `AssetChoices`, Use Selected는 Asset Browser 선택, 찾아가기 `BrowseContent` — 툴팁은 ST6b3d3과 같다). 값 열쇠는 값 handle의 `AssetOfObject`(대표 객체가 아니면 고름 없음, 찾아가기는 켜짐)이고, 고르면 `OpenAssetObject` → `Set`(reference)이다. 열기 실패는 "could not open the asset for" Warning이고 쓰지 않는다. 기본 공장 수는 그대로 37이다. 공용 참조 칸 Traits의 Read·Write가 FieldHandle을 받고 Write는 Result다(실패하면 쓰지 않는다).
-   - 시험 fixture: AssetTestFixtures `EditableLinkAsset`(Asset — `ObjectRef<EditableAsset> target`(Edit), `WeakObjectRef<Asset> any`(Edit, NoClear)). 시험(EditorTests): 세션에 EditableAsset 둘(하나는 열지 않은 채)·EditableLinkAsset 하나, `AssetEditing` 문서를 대상으로: `PicksAssets`(에셋 문서 참, World 문서·문맥 없음 거짓), 후보(target은 EditableAsset만, any는 셋), 값 칸 고르기가 닫힌 패키지를 열고 대표 handle을 쓴다(Transaction 하나), 읽기·고름, 하위 객체·null, Use Selected·찾아가기, `OpenAssetObject` 형 거부·모르는 id.
+   - 시험 fixture: AssetTestFixtures `EditableLinkAsset`(Asset, 범주 "Links" — `ObjectRef<EditableAsset> target`(Edit), `WeakObjectRef<Asset> any`(Edit, NoClear)). 시험(EditorTests): 세션에 EditableAsset 둘(하나는 열지 않은 채)·EditableLinkAsset 하나, `AssetEditing` 문서를 대상으로: `PicksAssets`(에셋 문서 참, World 문서·문맥 없음 거짓), 후보(target은 EditableAsset만, any는 셋), 값 칸 고르기가 닫힌 패키지를 열고 대표 handle을 쓴다(Transaction 하나), 읽기·고름, 하위 객체·null, Use Selected·찾아가기, `OpenAssetObject` 형 거부·모르는 id.
+   - 구현 기록(ST6b3d4): 판정·열기는 `InspectorSourceAssets.cpp`(`InAssetRegistry` — 문서 기록부와 세션 집합 기록부가 같은 객체인지, 세션이 열리지 않았으면 에셋 행 모두 NotReady)다. `OpenAssetObject`는 색인 항목의 대표 형으로 먼저 거른다(맞지 않으면 열지 않는다 — 형을 모르면 형 조회 오류). 값 칸은 `Editors/AssetValueEditor.cpp`의 `AssetObjectTraits`(`MakeAssetObjectValue` — `MakeObjectValue`가 고른다)이고 공용 Traits는 Read·Write가 FieldHandle을 받고 Write가 Result다(`WriteVerb`). 시험 `InspectorAssetObject_Choices`·`_ValueCell`·`_UseSelectedAndBrowse`(EditorTests — 세션 + `AssetEditing` 문서), World 문서 객체 참조가 에셋을 고르지 않음은 `InspectorAssetRef_Choices`. 화면 확인은 ST6e(에셋 문서 Inspector는 에셋 편집기 단계에서 셸에 붙는다).
 
 ### 29.9 개정 이력
 
@@ -229,3 +230,4 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 19 | 2026-12-11 | ST6b3d3 상세(ST6b3d 세부 5항): 셸 `ShellAssetBrowsing`·`AssetBrowsingProvider`, Inspector 에셋 문맥, `AssetChoices`·`SelectedAsset`·`BrowseToAsset`, AssetId·Soft 칸, Asset Browser 쪽, 아이콘, 시험·self-test. ST6b3d4(에셋 객체 하드 참조) 나눔, 29.7절 한계 |
 | 20 | 2026-12-11 | ST6b3d3 구현 기록(ST6b3d 세부 5항): 셸 서비스·Asset Browser 연결(Show in Folder 단일 고름), 에셋 문맥 전달, `AssetTypeGate`·공용 형 필터, 공용 참조 칸 템플릿, 시험·self-test |
 | 21 | 2026-12-11 | ST6b3d4 상세(ST6b3d 세부 6항): `PicksAssets` 판정(문서 기록부), 에셋 후보·고르기 확장, `AssetOfObject`·`OpenAssetObject`, 객체 칸의 에셋 모양, Traits 확장, fixture `EditableLinkAsset`·시험. 29.7절 한계 문장 정리 |
+| 22 | 2026-12-11 | ST6b3d4 구현 기록(ST6b3d 세부 6항): 판정·열기 세부(열기 전 형 거름, 세션 닫힘 NotReady), `AssetObjectTraits`, fixture 범주, 시험 |

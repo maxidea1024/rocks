@@ -227,6 +227,30 @@ public:
     // Unsupported, 에셋 문맥 없음 NotReady, 보이기 오류(색인에 없음 NotFound 등).
     Result<void> BrowseToAsset() const noexcept;
 
+    // 객체 참조 행이 에셋을 고르는지다(29장 ST6b3d 세부 6 — 대상 문서가 에셋 문맥 세션의 편집
+    // 패키지 집합 기록부를 쓰는 에셋 문서). 참이면 AssetChoices·SelectedAsset·BrowseToAsset이 이
+    // 행을 받고 값 칸은 에셋 모양이다. 거짓이면 ObjectChoices(World 객체)다.
+    bool PicksAssets() const noexcept;
+
+    // PicksAssets 행에서 object가 든 열린 패키지의 에셋 id다(null object는 null id).
+    // representative는 object가 그 패키지의 대표 에셋인지다(하위 객체면 거짓). 오류: 행 조건 아님
+    // Unsupported, 문맥 없음 NotReady, 죽은 handle은 기록부 오류, 집합이 모르는 패키지 NotFound.
+    //
+    // 사용 예(값 칸 고름):
+    //   bool representative = false;
+    //   auto asset = handle.AssetOfObject(value.reference, representative);
+    Result<AssetId> AssetOfObject(ObjectHandle object, bool& representative) const noexcept;
+
+    // PicksAssets 행에 asset을 쓸 수 있게 그 패키지를 편집 패키지 집합으로 열고(이미 열렸으면
+    // 그대로, 열기 경고는 Warning) 대표 에셋 handle을 돌려준다(UE 에셋 고르기의 로드). 연 패키지는
+    // 열린 채 둔다. 오류: 대표 형이 행 조건(AssetChoices와 같다)을 지키지 않음 TypeMismatch(형을
+    // 모르면 NotFound), 행 조건 아님 Unsupported, 문맥 없음 NotReady, 열기 오류.
+    //
+    // 사용 예(콤보에서 에셋을 고름):
+    //   if (auto object = handle.OpenAssetObject(choice.asset)) { value.reference = object.Value();
+    //   }
+    Result<ObjectHandle> OpenAssetObject(AssetId asset) const noexcept;
+
     // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
     bool IsEditable() const noexcept;
 

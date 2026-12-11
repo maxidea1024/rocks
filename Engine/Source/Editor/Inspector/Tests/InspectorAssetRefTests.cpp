@@ -228,6 +228,11 @@ TEST(InspectorAssetRef_Choices) {
     CHECK(source.Handle(source.FindKey(KindRow)).AssetChoices(choices).Error() ==
           ErrorCode::Unsupported);
     CHECK(editor::FieldHandle().AssetChoices(choices).Error() == ErrorCode::NotFound);
+    // World 문서의 객체 참조는 에셋을 고르지 않는다(세부 6 — 문서 기록부가 다르다).
+    const editor::FieldHandle worldTarget =
+        source.Handle(source.FindKey("CommandShapeProbeComponent/Links/target"));
+    CHECK(worldTarget.IsValid() && !worldTarget.PicksAssets());
+    CHECK(worldTarget.AssetChoices(choices).Error() == ErrorCode::Unsupported);
 
     // 문맥이 없으면 NotReady다.
     source.SetAssetContext({});

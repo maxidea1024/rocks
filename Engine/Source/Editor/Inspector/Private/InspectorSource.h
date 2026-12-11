@@ -113,6 +113,10 @@ public:
     Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
     Result<AssetId> SelectedAsset(uint64 key) const noexcept;
     Result<void> BrowseToAsset(uint64 key) const noexcept;
+    bool PicksAssets(uint64 key) const noexcept;
+    Result<AssetId> AssetOfObject(uint64 key, ObjectHandle object,
+                                  bool& representative) const noexcept;
+    Result<ObjectHandle> OpenAssetObject(uint64 key, AssetId asset) const noexcept;
     Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
@@ -197,9 +201,11 @@ private:
     Result<const InspectorNode*> ReferenceNode(uint64 key) const noexcept;
     // 참조 행 node의 기대 형식 lease다(0이면 빈 lease).
     Result<TypeLease> ExpectedReference(const InspectorNode& node) const noexcept;
-    // 에셋 참조 행 마디다(AssetId·SoftObjectReference — 오류: 없는 키 NotFound, 다른 행
-    // Unsupported, 에셋 문맥 없음 NotReady).
+    // 에셋 참조 행 마디다(AssetId·SoftObjectReference, 에셋 문서의 객체 참조 — 오류: 없는 키
+    // NotFound, 다른 행 Unsupported, 에셋 문맥 없음 NotReady).
     Result<const InspectorNode*> AssetNode(uint64 key) const noexcept;
+    // 대상 문서가 에셋 문맥 세션의 편집 패키지 집합 기록부를 쓰는지다(에셋 문서 — 세부 6).
+    bool InAssetRegistry() const noexcept;
     // 모양 명령(SetOptional·SetInstancedType)을 받을 kind 마디다(오류: 없는 키 NotFound, 다른 종류
     // Unsupported, 읽기 전용·읽지 못함·명령 없음 PermissionDenied, 끌기 중 Busy).
     Result<InspectorNode*> ShapeCommandNode(uint64 key, InspectorNodeKind kind) noexcept;

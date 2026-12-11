@@ -60,6 +60,11 @@ Result<InspectorValueCell> MakeObjectValue(const InspectorValueArgs& args) noexc
 // Soft 값의 객체 경로가 비어 있지 않으면 고름 없음이다.
 Result<InspectorValueCell> MakeAssetValue(const InspectorValueArgs& args) noexcept;
 
+// 에셋 문서의 ObjectReference·WeakObjectReference(FieldHandle::PicksAssets): 에셋 칸 모양이고
+// 고르면 그 에셋을 열어 대표 객체 handle을 쓴다(UE SPropertyEditorAsset UObject 모양, 29장 ST6b3d
+// 세부 6). MakeObjectValue가 고른다(등록부 공장이 아니다).
+Result<InspectorValueCell> MakeAssetObjectValue(const InspectorValueArgs& args) noexcept;
+
 // Text·Guid·Digest256: 읽기 전용 글자(Text 편집은 현지화 키 문맥이 필요해 후속 — 29.7절).
 Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
 
