@@ -8,6 +8,7 @@
 #include <Core/Move.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
+#include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavTileJobTestHooks.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationSettings.generated.h>
@@ -31,8 +32,8 @@
 #include <World/World.h>
 #include <string.h>
 
-// crowd 관리자 시험이다(Docs/Design/Navigation 7.6절 NV7b2a·NV7b2b1 — 공개 접점과 subsystem으로).
-// 시험 agent는 받은 속도를 기록하고, moves면 그 속도로 위치를 옮긴다.
+// crowd 관리자 시험이다(Docs/Design/Navigation 7.6절 NV7b2a·NV7b2b1·NV7b2b2a — 공개 접점과
+// subsystem으로). 시험 agent는 받은 속도를 기록하고, moves면 그 속도로 위치를 옮긴다.
 using namespace rocks;
 namespace nav_crowd_manager_tests_file {
 
@@ -75,6 +76,10 @@ constexpr const char* FourSlotsLayer = R"({ "Navigation": { "crowd": { "maxAgent
 constexpr const char* CheckIntervalLayer =
     R"({ "Navigation": { "crowd": { "maxAgents": 3, "navmeshCheckInterval": 2 } } })";
 constexpr const char* DisabledLayer = R"({ "Navigation": { "crowd": { "enabled": false } } })";
+constexpr const char* ResolveCollisionsLayer =
+    R"({ "Navigation": { "crowd": { "resolveCollisions": true } } })";
+constexpr const char* NoResolveCollisionsLayer =
+    R"({ "Navigation": { "crowd": { "resolveCollisions": false } } })";
 // 사용자 패턴 둘이다(회피 설정 setter가 패턴 1을 가리킬 수 있다).
 constexpr const char* TwoPatternsLayer = R"({ "Navigation": { "crowd": { "samplingPatterns": [
     { "angles": [0, 1.5], "radii": [1, 0.5] }, { "angles": [0], "radii": [1] } ] } } })";
@@ -179,6 +184,11 @@ public:
         }
     }
 
+    void ApplyCrowdPosition(const Vec3d& position) noexcept override {
+        ++positions;
+        lastPosition = position;
+    }
+
     void OnCrowdMovingGoalUpdated(const Vec3d& updated) noexcept override {
         ++goalUpdates;
         lastGoal = updated;
@@ -228,6 +238,8 @@ public:
     bool tracksGoal = false;
     Vec3d goal = Vec3d::Zero();
     uint32 goalUpdates = 0;
+    uint32 positions = 0;
+    Vec3d lastPosition = Vec3d::Zero();
     Vec3d lastGoal = Vec3d::Zero();
     // 콜백 안 이동 요청 값과 결과다.
     const NavQueryFilter* requestFilter = nullptr;
@@ -509,6 +521,14 @@ void SwapInCallback(TestAgent& agent) noexcept {
     // Tick 끝까지 미룬다.
     CHECK(!agent.crowd->IsAgentValid(agent.otherId));
     agent.onPolyChanged = nullptr;
+}
+
+// 콜백 안에서 타일 자리를 키우고 other를 등록한다(한 번 — 7.6절 NV7b2b2a Tick 끝 넣기).
+void ResizeAndRegister(TestAgent& agent) noexcept {
+    agent.onApplied = nullptr;
+    NavMesh& navMesh = agent.navigation->AgentNavMesh(0);
+    CHECK(NavMeshBuilder::ResizeTilePool(navMesh, navMesh.TilePoolSize() * 2u));
+    agent.otherId = agent.crowd->RegisterAgent(*agent.other);
 }
 
 // 콜백 안 Rebuild는 Busy다(옛 navmesh를 Tick 도중 풀지 않는다).
@@ -1446,6 +1466,122 @@ TEST(NavCrowdManager_FilterSlotOfAgentRemovedInTick) {
     REQUIRE(TickTimes(fixture, 5));
     CHECK(PlaneSpeed(mover.lastVelocity) > StopSpeed);
     CHECK(log.Warnings() == 0u);
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 자리 키우기(빌드 번호 같음)는 다시 만들지 않고 다시 묶는다: 걷던 agent는 OnCrowdReset 없이 같은
+// 통로로 계속 걷고, Tick 전 목표 요청도 닿는다. 같은 프레임 Tick 밖 등록·요청은 바로 된다(7.6절
+// NV7b2b2a — 찾는 중 요청 되돌리기는 b2b 장면 시험).
+TEST(NavCrowdManager_TilePoolResizeRebinds) {
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent walker(At(-FarX));
+    walker.moves = true;
+    TestAgent queued(At(SpotA) + Vec3d(0.0, 300.0, 0.0));
+    queued.moves = true;
+    const NavCrowdAgentId walkerId = crowd->RegisterAgent(walker);
+    const NavCrowdAgentId queuedId = crowd->RegisterAgent(queued);
+    REQUIRE(fixture.Tick());
+    REQUIRE(walker.resets == 1u && queued.resets == 1u);
+    REQUIRE(crowd->SetAgentMoveTarget(walkerId, At(FarX)));
+    REQUIRE(TickTimes(fixture, 10));
+    REQUIRE(walker.lastVelocity.x > StopSpeed);
+    // Tick 전 요청(REQUESTING)은 다시 묶은 crowd가 다음 Tick에 찾는다.
+    const Vec3d queuedTarget = At(SpotC) + Vec3d(0.0, 300.0, 0.0);
+    REQUIRE(crowd->SetAgentMoveTarget(queuedId, queuedTarget));
+
+    NavMesh& navMesh = navigation->AgentNavMesh(0);
+    const uint64 serial = navMesh.BuildSerial();
+    REQUIRE(NavMeshBuilder::ResizeTilePool(navMesh, navMesh.TilePoolSize() * 2u));
+    REQUIRE(navMesh.BuildSerial() == serial);
+    TestAgent late(At(SpotB) - Vec3d(0.0, 300.0, 0.0));
+    late.moves = true;
+    const NavCrowdAgentId lateId = crowd->RegisterAgent(late);
+    CHECK(crowd->IsAgentValid(lateId));
+    CHECK(crowd->SetAgentMoveTarget(lateId, At(-FarX) - Vec3d(0.0, 300.0, 0.0)));
+
+    REQUIRE(fixture.Tick());
+    CHECK(walker.resets == 1u && queued.resets == 1u && late.resets == 0u);
+    CHECK(walker.lastVelocity.x > StopSpeed);
+    CHECK(TickUntilArrived(fixture, queued, queuedTarget));
+    CHECK(TickUntilArrived(fixture, walker, At(FarX)));
+    CHECK(late.location.x < SpotB);
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// Tick 콜백 안 자리 키우기와 같은 콜백의 등록: Tick 끝 넣기가 먼저 다시 묶어 그 agent를 넣는다(다음
+// Tick은 다시 묶은 crowd를 낡지 않았다고 본다 — 넣기를 빼면 영영 들어가지 않는다).
+TEST(NavCrowdManager_ResizeInCallbackRegisters) {
+    CrowdFixture fixture;
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent host(At(SpotA));
+    TestAgent late(At(SpotC));
+    late.moves = true;
+    host.crowd = crowd;
+    host.navigation = fixture.Navigation();
+    host.other = &late;
+    (void)crowd->RegisterAgent(host);
+    REQUIRE(fixture.Tick());
+    REQUIRE(host.resets == 1u);
+    host.onApplied = &ResizeAndRegister;
+    REQUIRE(fixture.Tick());
+    REQUIRE(host.onApplied == nullptr);
+    REQUIRE(host.otherId != InvalidNavCrowdAgentId);
+    CHECK(crowd->IsAgentValid(host.otherId));
+    REQUIRE(fixture.Tick());
+    CHECK(host.resets == 1u && late.resets == 0u && late.rejects == 0u);
+    CHECK(crowd->SetAgentMoveTarget(host.otherId, At(FarX)));
+    CHECK(TickUntilArrived(fixture, late, At(FarX)));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// 자리 키우기와 구조 설정 바뀜이 같은 프레임이면 다시 만들기가 이긴다(OnCrowdReset).
+TEST(NavCrowdManager_ResizeWithStructuralChangeRecreates) {
+    CrowdFixture fixture{StringView(ThreeSlotsLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent agent(At(SpotA));
+    const NavCrowdAgentId id = crowd->RegisterAgent(agent);
+    REQUIRE(fixture.Tick());
+    REQUIRE(agent.resets == 1u);
+    NavMesh& navMesh = navigation->AgentNavMesh(0);
+    REQUIRE(NavMeshBuilder::ResizeTilePool(navMesh, navMesh.TilePoolSize() * 2u));
+    REQUIRE(fixture.AddProjectLayer("Slots", StringView(FourSlotsLayer)));
+    REQUIRE(fixture.Tick());
+    CHECK(agent.resets == 2u);
+    CHECK(crowd->IsAgentValid(id));
+    REQUIRE(fixture.world->Shutdown());
+}
+
+// resolveCollisions면 겹친 둘이 ApplyCrowdPosition으로 벌어지고, 끄면 부르지 않는다.
+TEST(NavCrowdManager_ResolveCollisionsAppliesPosition) {
+    CrowdFixture fixture{StringView(ResolveCollisionsLayer)};
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.Start());
+    NavCrowd* crowd = fixture.Crowd();
+    REQUIRE(crowd != nullptr);
+    TestAgent left(At(SpotA));
+    TestAgent right(At(SpotA + 10.0));
+    (void)crowd->RegisterAgent(left);
+    (void)crowd->RegisterAgent(right);
+    REQUIRE(TickTimes(fixture, 3));
+    CHECK(left.positions == 3u && right.positions == 3u);
+    CHECK(PlaneDistance(left.lastPosition, right.lastPosition) >
+          PlaneDistance(left.location, right.location));
+
+    REQUIRE(fixture.AddProjectLayer("Resolve", StringView(NoResolveCollisionsLayer)));
+    REQUIRE(fixture.Tick());
+    CHECK(left.positions == 3u && right.positions == 3u);
     REQUIRE(fixture.world->Shutdown());
 }
 

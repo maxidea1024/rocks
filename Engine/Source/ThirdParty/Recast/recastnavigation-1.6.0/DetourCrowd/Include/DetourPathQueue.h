@@ -49,6 +49,7 @@ class dtPathQueue
 	PathQuery m_queue[MAX_QUEUE];
 	dtPathQueueRef m_nextHandle;
 	int m_maxPathSize;
+	int m_maxSearchNodeCount; ///< ROCKS: node count of the query, kept for rebind
 	int m_queueHead;
 	dtNavMeshQuery* m_navquery;
 	
@@ -76,6 +77,12 @@ public:
 	/// ROCKS: Drops the request so the queue no longer reads its filter; dtCrowd cancels a request it abandons
 	/// (Docs/Design/Navigation 7.6). An unknown or invalid reference is ignored.
 	void cancel(dtPathQueueRef ref);
+
+	/// ROCKS: Drops every request and points the search query at @p nav, a navmesh with the same polygon
+	/// references (a grown tile pool; Docs/Design/Navigation 7.6, NV7b2b2). Request handles keep counting so a
+	/// dropped reference never names a later request.
+	/// @return False if the query cannot be initialized for @p nav.
+	bool rebind(dtNavMesh* nav);
 	
 	inline const dtNavMeshQuery* getNavQuery() const { return m_navquery; }
 
