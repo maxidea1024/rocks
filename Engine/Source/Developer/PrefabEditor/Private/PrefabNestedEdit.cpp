@@ -623,6 +623,11 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
         }
 
         dropped[index] = 1;
+        // 만들어지지 않은 노드(옮긴 항목 — null handle)는 수집 옮기기가 버리며 Warning을 낸다.
+        if (record.added[index].handle.IsNull()) {
+            continue;
+        }
+
         PushPrefabEditIssue(dropIssues, AssetDiagnosticCode::PrefabAddedNodeParentMissing,
                             PrefabOverrideEntryKind::Added, PrefabOverrideBodyEntry,
                             record.added[index].node, PrefabIssueNoPath);

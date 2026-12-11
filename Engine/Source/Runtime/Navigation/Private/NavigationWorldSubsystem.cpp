@@ -2053,10 +2053,14 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
 
     // 이전 navmesh를 둔 agent는 이 빌드가 비운 대기·dirty 영역을 잃었으므로 활성 좌표를 모두 다시
     // 짓는다(지금 형상 — 전체 빌드가 담을 바뀜).
+    // 재시도 중 다시 모자라면 Warning을 되풀이하지 않는다(Build 실패 분기와 같다 — 재확인 L2).
     if (activeTiles_ && !RequeueKeptActiveTiles(replaced)) {
-        Log::Warning(navigation::LogNavigation,
-                     "Active navmesh tiles of a kept navmesh could not be queued (OutOfMemory); "
-                     "retrying the full build on the next tick");
+        if (!buildRetrying_) {
+            Log::Warning(navigation::LogNavigation,
+                         "Active navmesh tiles of a kept navmesh could not be queued "
+                         "(OutOfMemory); retrying the full build on the next tick");
+        }
+
         retry = true;
     }
 

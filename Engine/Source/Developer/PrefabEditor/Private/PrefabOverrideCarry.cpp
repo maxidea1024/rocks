@@ -300,8 +300,8 @@ Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
             continue;
         }
 
-        // 빼는 층 안 주소는 넣지 않는다(0 — 사용자가 지운 대상, 16.18절). 넣으면 경로 머리가
-        // 더는 없는 NestedInstance라 집합 검증이 실패한다.
+        // 빼는 층 안 주소는 넣지 않는다(0 — 사용자가 지운 대상, 16.18절). 집합 검증은 머리 G가
+        // 없는 주소를 받지만, 남기면 같은 G를 다시 더할 때 그 주소가 새 층과 겹쳐 거부된다.
         if (needed[index] == 0 || UnderRemovedLayer(old.addresses[index])) {
             continue;
         }
@@ -671,6 +671,17 @@ Result<void> PrefabCarry::Merge(PrefabOverrideSet& out, const PrefabCarryNodes& 
         addedMap_[index] = found != nullptr ? *found : 0;
         if (found != nullptr) {
             added_[index] = 0;
+        }
+
+        // 빼는 층 G 자신(옮긴 NestedInstance 항목)은 버린다 — 남기면 다음 집합의 층 목록이 spawn
+        // 원형과 어긋난다(16.22절). 사용자가 지운 대상이라 로그 없이 뺀다.
+        if (added_[index] != 0 && old.added[index].kind == PrefabAddedNodeKind::NestedInstance) {
+            const Guid node = OldNode(old.archetypeNodes + static_cast<uint32>(index) + 1);
+            for (const Guid& layer : carried_.removedLayers) {
+                if (node == layer) {
+                    addedDropped_[index] = 1;
+                }
+            }
         }
     }
 

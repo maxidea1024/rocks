@@ -25,6 +25,12 @@ public sealed record DescriptorOwner(ProjectDescriptor? Project, IReadOnlyList<P
     public string? EngineRoot { get; init; }
 
     /// <summary>
+    /// 엔진 타깃이 엔진 플러그인의 enabledByDefault를 따르는가다(타깃 규칙 AllowEnginePluginsEnabledByDefault — Docs/Design/BuildTargets 3.9절
+    /// 개정 42). 프로젝트 소유자는 쓰지 않는다(게임 빌드가 보는 플러그인은 지금 모두 프로젝트 플러그인이다).
+    /// </summary>
+    public bool AllowEnginePluginsEnabledByDefault { get; init; } = true;
+
+    /// <summary>
     /// 프로젝트와 그 타깃이다. 타깃 참조가 같은 이름의 프로젝트 참조를 이긴다(<see cref="TargetPluginReferences.Combine"/>).
     /// </summary>
     public static DescriptorOwner ForProject(ProjectDescriptor project, string targetName, IReadOnlyList<PluginReference> targetPlugins)
@@ -124,7 +130,8 @@ public sealed class DescriptorModuleSet
         }
 
         IReadOnlyList<PluginDescriptor> enabled = PluginCatalog.ResolveEnabled(owner.Plugins, owner.Referrer, available,
-            applyDefaults: target.Type != TargetType.Program, new PluginContext(target.Type, platform, configuration));
+            applyDefaults: target.Type != TargetType.Program && (project is not null || owner.AllowEnginePluginsEnabledByDefault),
+            new PluginContext(target.Type, platform, configuration));
         var enabledNames = enabled.Select(plugin => plugin.Name).ToHashSet(StringComparer.Ordinal);
         var result = new Dictionary<string, DescribedModule>(StringComparer.OrdinalIgnoreCase);
 

@@ -1,3 +1,5 @@
+#include <Core/Containers/HashMap.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
@@ -29,32 +31,49 @@ bool IsSessionInstance(Span<PrefabEditSession* const> sessions, PrefabInstanceId
     return false;
 }
 
-// asset 원형의 지금 해석 키다(공급 resolve — 키 메모가 바뀐 기준·중첩을 알아챈다, 15.13절).
-Result<ContentHash> CurrentKey(PrefabLevelPlacements& placements, AssetId asset,
+// record가 쓰는 asset 원형의 지금 해석 키다(공급 resolve — 키 메모가 바뀐 기준·중첩을 알아챈다,
+// 15.13절). 실패는 여기서 한 번 Error 로그다. 게임 형태 공급(상주 lease)은 편집 World 전파가 쓸 수
+// 없어 Unsupported다(lease 수명을 추적 항목이 따르지 않는다 — 편집기 공급은 lease를 주지 않는다).
+Result<ContentHash> CurrentKey(PrefabLevelPlacements& placements,
+                               const PrefabInstanceRecord& record, AssetId asset,
                                AssetDiagnostic* failure) noexcept {
     const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
     auto source = archetypes.resolve(asset, failure, archetypes.user);
     if (!source) {
+        Log::Error(
+            LogPrefabRebase,
+            "Prefab {Prefab} instance {Instance} could not be rebased: prefab {Source} could "
+            "not be resolved: {Error}",
+            record.asset.value, record.instanceGuid, asset.value, ErrorCodeName(source.Error()));
         return Result<ContentHash>::Failure(source.Error());
     }
 
     const PrefabArchetype* archetype = source.Value().archetype.Get();
     if (archetype == nullptr || archetype->Asset() != asset) {
         Log::Error(LogPrefabRebase,
-                   "Prefab {Prefab} was supplied no archetype or another asset's archetype while "
-                   "comparing revisions",
-                   asset.value);
+                   "Prefab {Prefab} instance {Instance} could not be rebased: prefab {Source} was "
+                   "supplied no archetype or another asset's archetype",
+                   record.asset.value, record.instanceGuid, asset.value);
         return Result<ContentHash>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (source.Value().lease.IsValid()) {
+        Log::Error(LogPrefabRebase,
+                   "Prefab {Prefab} instance {Instance} could not be rebased: the archetype supply "
+                   "of prefab {Source} is resident (leased)",
+                   record.asset.value, record.instanceGuid, asset.value);
+        return Result<ContentHash>::Failure(ErrorCode::Unsupported);
     }
 
     return Result<ContentHash>::Success(archetype->ResolvedRevision());
 }
 
 // 해석 키가 바뀌었는지다(P7-D1): 기준 키와 추적 항목 resolvedRevision, 지금 원형 층마다 그 prefab
-// 키와 층 재료 키. 층 원형은 만들지 않는다(펼치기라 비싸다 — 16.18절).
-Result<bool> KeysChanged(PrefabLevelPlacements& placements, const PrefabInstanceRecord& record,
-                         AssetDiagnostic* failure) noexcept {
-    auto base = CurrentKey(placements, record.asset, failure);
+// 키와 층 재료 키. 층 원형은 만들지 않는다(펼치기라 비싸다 — 16.18절). 해석 실패는 CurrentKey의
+// Error 로그와 그 오류다.
+Result<bool> Changed(PrefabLevelPlacements& placements, const PrefabInstanceRecord& record,
+                     AssetDiagnostic* failure) noexcept {
+    auto base = CurrentKey(placements, record, record.asset, failure);
     if (!base) {
         return Result<bool>::Failure(base.Error());
     }
@@ -64,7 +83,7 @@ Result<bool> KeysChanged(PrefabLevelPlacements& placements, const PrefabInstance
     }
 
     for (const PrefabLayeredNested& layer : record.archetype->LayeredNested()) {
-        auto key = CurrentKey(placements, layer.prefab, failure);
+        auto key = CurrentKey(placements, record, layer.prefab, failure);
         if (!key) {
             return Result<bool>::Failure(key.Error());
         }
@@ -76,19 +95,6 @@ Result<bool> KeysChanged(PrefabLevelPlacements& placements, const PrefabInstance
     }
 
     return Result<bool>::Success(false);
-}
-
-// 대상 하나의 키 비교다(같으면 거짓 — 해석 실패는 Error 로그와 그 오류).
-Result<bool> Changed(PrefabLevelPlacements& placements, const PrefabInstanceRecord& record,
-                     AssetDiagnostic* failure) noexcept {
-    auto changed = KeysChanged(placements, record, failure);
-    if (!changed) {
-        Log::Error(LogPrefabRebase,
-                   "Prefab {Prefab} instance {Instance} could not be rebased: {Error}",
-                   record.asset.value, record.instanceGuid, ErrorCodeName(changed.Error()));
-    }
-
-    return changed;
 }
 
 void ResetResult(PrefabRebaseResult& out, PrefabInstanceId instance) noexcept {
@@ -141,7 +147,20 @@ private:
 
 // 대상 하나의 다시 spawn 재료다.
 struct RebaseStaged {
-    explicit RebaseStaged(Allocator& allocator) noexcept : prepared(allocator), next(allocator) {
+    explicit RebaseStaged(Allocator& allocator) noexcept
+        : roots(allocator), prepared(allocator), next(allocator) {
+    }
+
+    // fill이 준 addedRoots를 가진 사본으로 바꾼다(일괄 전파는 다른 대상의 fill이 끝난 뒤에 쓴다 —
+    // fill의 Span은 그 호출 동안만 산다고 본다). 오류: 할당 실패.
+    Result<void> OwnRoots() noexcept {
+        roots.Clear();
+        if (auto copied = roots.TryAppend(capture.addedRoots); !copied) {
+            return copied;
+        }
+
+        capture.addedRoots = roots.View();
+        return Result<void>::Success();
     }
 
     PrefabRebaseResult* result = nullptr;
@@ -152,10 +171,15 @@ struct RebaseStaged {
     // 준비 때의 Level이다(추적 항목은 앞 인스턴스의 다시 spawn 뒤 다시 찾는다).
     ObjectHandle level;
     PrefabPlacementCaptureInput capture;
+    // capture.addedRoots가 가리키는 사본이다.
+    Array<ObjectHandle> roots;
     PrefabRespawnPrepared prepared;
     // 다음 기록과 다음 원형이다.
     PrefabPlacement next;
     SharedPtr<const PrefabArchetype> archetype;
+    // 다음 기록이 S이면(전파) S Capture 진단이 다음 상태의 진단이다. 되돌리기(다음 기록 = state)는
+    // 비운다.
+    bool nextIsCurrent = true;
 };
 
 // 편집 World·Editor 구성 검사와 Settle이다.
@@ -197,12 +221,12 @@ Result<void> StageRebase(PrefabLevelPlacements& placements, PrefabInstanceId ins
         return Result<void>::Failure(resolved.Error());
     }
 
-    // 게임 형태 공급(상주 lease)은 편집 World 전파가 쓸 수 없다(lease 수명을 추적 항목이 따르지
-    // 않는다 — 편집기 공급은 lease를 주지 않는다).
+    // 상주 lease 공급은 앞선 키 비교(CurrentKey)가 거부했지만, 그 뒤 공급이 바뀌어 lease가 오면
+    // lease를 버리고 spawn하지 않는다(16.23절).
     if (resolved.Value().source.lease.IsValid()) {
         Log::Error(LogPrefabRebase,
                    "Prefab {Prefab} instance {Instance} could not be rebased: the archetype supply "
-                   "is resident (leased)",
+                   "became resident (leased) after the key check",
                    staged.asset.value, instanceGuid);
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
@@ -212,18 +236,81 @@ Result<void> StageRebase(PrefabLevelPlacements& placements, PrefabInstanceId ins
     return Result<void>::Success();
 }
 
+// 잃은 레벨 인스턴스의 지금 기록 S를 배치 보관에 넣는다(16.22절 — 다음 저장이 배치를 지우지 않고
+// RetryFailedPrefabPlacements가 다시 펼친다). 세션 인스턴스는 세션을 다시 열면 되므로 넣지 않는다.
+void KeepLostInstance(PrefabLevelPlacements& placements, const RebaseStaged& staged) noexcept {
+    const PrefabPlacement& placement = staged.prepared.current.placement;
+    if (auto kept = placements.KeepPlacement(staged.level, placement); !kept) {
+        Log::Error(LogPrefabRebase,
+                   "Prefab {Prefab} lost instance {Instance} could not be kept as a failed "
+                   "placement ({Error}); saving the level drops it",
+                   staged.asset.value, placement.instanceGuid, ErrorCodeName(kept.Error()));
+        return;
+    }
+
+    Log::Warning(LogPrefabRebase,
+                 "Prefab {Prefab} lost instance {Instance} is kept as a failed placement; saving "
+                 "keeps its record and retrying the level's failed placements expands it again",
+                 staged.asset.value, placement.instanceGuid);
+}
+
+// group 가운데 주소 번호 handle을 다른 대상과 나누는 대상에 1을 둔다(같은 Actor를 두 fill이 줌 —
+// 16.22절). 오류: 할당 실패.
+Result<void> MarkSharedTargets(Span<RebaseStaged* const> group, Allocator& allocator,
+                               Array<uint8>& shared) noexcept {
+    if (auto sized = shared.TryResize(group.Size()); !sized) {
+        return sized;
+    }
+
+    HashMap<ObjectHandle, uint32> owners(allocator);
+    ErrorCode error = ErrorCode::None;
+    for (usize index = 0; index < group.Size(); ++index) {
+        shared[index] = 0;
+        group[index]->prepared.numbers.ForEach(
+            [&](const ObjectHandle& handle, const uint32&) noexcept {
+                if (error != ErrorCode::None) {
+                    return;
+                }
+
+                if (const uint32* owner = owners.Find(handle); owner != nullptr) {
+                    shared[*owner] = 1;
+                    shared[index] = 1;
+                    return;
+                }
+
+                if (auto inserted = owners.Insert(handle, static_cast<uint32>(index)); !inserted) {
+                    error = inserted.Error();
+                }
+            });
+    }
+
+    return error == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(error);
+}
+
 // 같은 Level의 준비된 대상들의 행을 본문 한 번 훑기로 모은 뒤 하나씩 다시 spawn한다. 추적 항목은
-// 훑기 전에 다시 찾는다(앞 Level 대상의 다시 spawn이 장부를 옮길 수 있다).
+// 훑기 전에 다시 찾는다(앞 Level 대상의 다시 spawn이 장부를 옮길 수 있다). 객체를 나누는 두 대상은
+// 그 둘만 InvalidArgument로 빼고 나머지를 전파한다(전파는 멈추지 않는다 — 3.7절).
 void RespawnRebaseGroup(PrefabLevelPlacements& placements, ObjectHandle level,
                         Span<RebaseStaged* const> group, const PrefabRebaseOptions& options,
                         RebaseFailures& failures) noexcept {
     PrefabWorld& prefabs = placements.Prefabs();
     World& world = prefabs.GetWorld();
     Allocator& allocator = prefabs.GetAllocator();
+    Array<RebaseStaged*> found(allocator);
     Array<RebaseStaged*> live(allocator);
     Array<PrefabRespawnPrepared*> instances(allocator);
     Array<ObjectHandle> excluded(allocator);
+    Array<uint8> shared(allocator);
     AssetDiagnostic diagnostic;
+    // 묶음 조립 실패는 아직 오류가 없는 모든 대상의 오류다(조용히 남기지 않는다).
+    auto failAll = [&](ErrorCode error) noexcept {
+        for (RebaseStaged* staged : group) {
+            if (staged->result->error == ErrorCode::None) {
+                failures.Note(*staged->result, error, diagnostic, staged->asset);
+            }
+        }
+    };
+
     for (RebaseStaged* staged : group) {
         staged->prepared.record = prefabs.FindInstance(staged->prepared.id);
         if (staged->prepared.record == nullptr) {
@@ -231,9 +318,32 @@ void RespawnRebaseGroup(PrefabLevelPlacements& placements, ObjectHandle level,
             continue;
         }
 
+        if (auto pushed = found.TryPushBack(staged); !pushed) {
+            failAll(pushed.Error());
+            return;
+        }
+    }
+
+    if (auto marked = MarkSharedTargets(found.View(), allocator, shared); !marked) {
+        failAll(marked.Error());
+        return;
+    }
+
+    for (usize index = 0; index < found.Size(); ++index) {
+        RebaseStaged* staged = found[index];
+        if (shared[index] != 0) {
+            Log::Error(LogPrefabRebase,
+                       "Prefab {Prefab} instance {Instance} shares an object with another instance "
+                       "of the same level; the same actor was given to two instances, so neither "
+                       "is rebased",
+                       staged->asset.value, staged->prepared.record->instanceGuid);
+            failures.Note(*staged->result, ErrorCode::InvalidArgument, diagnostic, staged->asset);
+            continue;
+        }
+
         if (!live.TryPushBack(staged) || !instances.TryPushBack(&staged->prepared) ||
             !excluded.TryAppend(staged->capture.addedRoots)) {
-            failures.Note(*staged->result, ErrorCode::OutOfMemory, diagnostic, staged->asset);
+            failAll(ErrorCode::OutOfMemory);
             return;
         }
     }
@@ -271,13 +381,20 @@ void RespawnRebaseGroup(PrefabLevelPlacements& placements, ObjectHandle level,
             PrefabSessionRespawnHooks(*staged.session, input);
         }
 
-        // 다음 상태는 S 그대로라 S Capture 진단이 그 진단이다.
+        // 전파의 다음 상태는 S 그대로라 S Capture 진단이 그 진단이다(되돌리기는 없음).
+        const Span<const PrefabOverrideIssue> nextIssues =
+            staged.nextIsCurrent ? staged.prepared.captureIssues.View()
+                                 : Span<const PrefabOverrideIssue>{};
         diagnostic = AssetDiagnostic{};
-        auto respawned = RespawnPrefabInstance(staged.prepared, rows, static_cast<uint32>(slot),
-                                               input, staged.archetype, staged.next,
-                                               staged.prepared.captureIssues.View(), &diagnostic);
+        auto respawned =
+            RespawnPrefabInstance(staged.prepared, rows, static_cast<uint32>(slot), input,
+                                  staged.archetype, staged.next, nextIssues, &diagnostic);
         if (!respawned) {
             failures.Note(result, respawned.Error(), diagnostic, staged.asset);
+            if (staged.session == nullptr && !result.current.IsValid()) {
+                KeepLostInstance(placements, staged);
+            }
+
             continue;
         }
 
@@ -328,6 +445,8 @@ Result<void> OrderRebaseLevels(World& world, Allocator& allocator,
     world.ForEachLevel([&](ObjectHandle level) noexcept {
         auto asset = world.GetLevelAsset(level);
         auto instance = world.GetLevelInstanceGuid(level);
+        // ForEachLevel이 준 Level은 이 World 레코드라 둘 다 실패하지 않는다(계약 밖이면 건너뛴다 —
+        // 그 Level의 레벨 인스턴스는 대상이 아니다).
         if (listed != ErrorCode::None || !asset || !instance) {
             return;
         }
@@ -461,6 +580,10 @@ Result<void> RebasePrefabInstance(PrefabPlacementSync& sync,
     // 지금 기록 S(저장 길과 같은 fill — 세션이 더한 Actor·명시 override·guids).
     Result<void> made = sync.FillCaptureInput(instance, *record, staged.capture);
     if (made) {
+        made = staged.OwnRoots();
+    }
+
+    if (made) {
         made = StageRebase(placements, instance, staged, &diagnostic);
     }
 
@@ -517,7 +640,12 @@ Result<void> RebasePrefabEditInstance(PrefabEditSession& session, PrefabLevelPla
     staged.variant = variant;
     staged.asset = record->asset;
     staged.capture = capture;
-    if (auto made = StageRebase(placements, instance, staged, &diagnostic); !made) {
+    Result<void> made = staged.OwnRoots();
+    if (made) {
+        made = StageRebase(placements, instance, staged, &diagnostic);
+    }
+
+    if (!made) {
         failures.Note(out, made.Error(), diagnostic, staged.asset);
         return failures.Outcome();
     }
@@ -576,14 +704,17 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
     };
 
     Array<RebaseTarget> targets(allocator);
+    // 넣은 대상의 id 열쇠다(slot과 generation — 세션 원소는 낡은 id일 수 있어 slot만 보면 같은
+    // slot의 살아 있는 id가 빠진다. 낡은 id는 대상으로 남아 결과가 StaleHandle이다).
+    HashSet<uint64> listedIds(allocator);
     auto add = [&](PrefabInstanceId id, PrefabEditSession* session, bool variant) noexcept {
-        for (const RebaseTarget& target : targets) {
-            if (target.id == id) {
-                return true;
-            }
+        const uint64 key = (uint64{id.generation} << 32) | uint64{id.slot};
+        if (listedIds.Contains(key)) {
+            return true;
         }
 
-        return targets.TryPushBack(RebaseTarget{id, session, variant}).IsOk();
+        return listedIds.Add(key).IsOk() &&
+               targets.TryPushBack(RebaseTarget{id, session, variant}).IsOk();
     };
 
     if (sync != nullptr) {
@@ -613,8 +744,9 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
             return refuse(ErrorCode::OutOfMemory);
         }
 
+        // 잃은 자리(무효 id — 잃을 때 Error 로그가 났다)는 대상이 아니다.
         for (const PrefabInstanceId nested : session->Nested()) {
-            if (!add(nested, session, false)) {
+            if (nested.IsValid() && !add(nested, session, false)) {
                 return refuse(ErrorCode::OutOfMemory);
             }
         }
@@ -674,6 +806,11 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
                 filled = sessionInputs.fill(*target.session, target.id, entry.capture,
                                             sessionInputs.user);
             }
+        }
+
+        // fill의 Span은 다음 대상의 fill이 덮을 수 있어 바로 복사한다.
+        if (filled) {
+            filled = entry.OwnRoots();
         }
 
         if (filled) {
@@ -749,7 +886,13 @@ RespawnPrefabPlacementInstance(PrefabPlacementSync& sync, Span<PrefabEditSession
     RebaseStaged staged(placements.Prefabs().GetAllocator());
     staged.result = &out;
     staged.asset = record->asset;
+    // 다음 기록은 state라 지금 S의 Capture 진단은 다음 상태의 진단이 아니다.
+    staged.nextIsCurrent = false;
     Result<void> made = sync.FillCaptureInput(instance, *record, staged.capture);
+    if (made) {
+        made = staged.OwnRoots();
+    }
+
     if (made) {
         made = PreparePrefabRespawn(placements, instance, staged.capture, false, staged.asset,
                                     staged.prepared, &diagnostic);
