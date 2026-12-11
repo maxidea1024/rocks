@@ -16,7 +16,9 @@ inline constexpr uint32 NavCrowdAllGroups = static_cast<uint32>(NumericLimits<in
 //
 // 수명: NavCrowd::RegisterAgent에 넘긴 객체는 UnregisterAgent까지 살아야 한다(UE와 같은 계약 —
 // 어기면 해제된 메모리를 읽는다). 알림은 crowd Tick 안(게임 스레드)에서 오고, 안에서 NavCrowd 이동
-// 요청을 불러도 된다(7.2절 ND45).
+// 요청을 불러도 된다(7.2절 ND45). 조회 함수(Crowd로 시작하는 const 함수) 안에서는 NavCrowd를
+// 바꾸지 않는다 — 등록·해제·UpdateAgentParams·UpdateAgentState는 Error 뒤 거부되고 subsystem
+// Rebuild는 Busy다.
 //
 // 사용 예:
 //   class Walker : public NavCrowdAgent {
@@ -107,12 +109,15 @@ public:
         (void)goal;
     }
 
-    // navmesh가 다시 지어져 crowd가 agent를 다시 넣었다(이동 요청은 사라졌다 — 다시 건다, ND39).
+    // crowd 상태가 바뀌어 이동 요청이 없다 — 이동 요청을 다시 건다(ND39). crowd를 만들며(다시
+    // 짓기·설정 바뀜·처음) agent를 넣었거나, navmesh가 사라져 crowd에서 빠졌을 때 온다(crowd Tick
+    // 처음).
     virtual void OnCrowdReset() noexcept {
     }
 
-    // crowd에 자리가 없어 계산에서 빠졌다(등록 때·다시 넣을 때 maxAgents 초과 — ND40, Warning도
-    // 남는다).
+    // crowd에 넣지 못해 계산에서 빠졌다(ND40 — 자리 없음(maxAgents 초과), 반경이 maxAgentRadius
+    // 초과, 비유한·음수 매개변수, 비유한 위치). Warning도 남는다. 다음에 crowd를 다시 만들 때까지
+    // 빠져 있다.
     virtual void OnCrowdRejected() noexcept {
     }
 };

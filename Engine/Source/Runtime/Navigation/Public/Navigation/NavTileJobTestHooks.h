@@ -19,6 +19,8 @@ namespace rocks::navigation {
 //   시험 gate). context를 넘긴다.
 // - onQueryStop: 비동기 경로 작업에 중단 표지를 켠 뒤 기다리기 전에 게임 스레드에서 부른다(gate를
 //   연다). context를 넘긴다.
+// - failCrowdCreation: None이 아니면 crowd 만들기 대신 이 오류다(7.6절 NV7b2a — 만들기 실패
+//   다시 시도 시험). 게임 스레드만 읽는다.
 struct NavTileJobTestHooks {
     void (*beforeBuild)(void* context) noexcept = nullptr;
     void* context = nullptr;
@@ -27,6 +29,7 @@ struct NavTileJobTestHooks {
     uint32 maxRepathsPerTick = 0;
     void (*beforeQuery)(void* context) noexcept = nullptr;
     void (*onQueryStop)(void* context) noexcept = nullptr;
+    ErrorCode failCrowdCreation = ErrorCode::None;
 };
 
 // 시험 접점을 건다(nullptr이면 끈다). 게임 스레드에서 부르고 다음 Submit부터 쓴다 — job은 낼 때

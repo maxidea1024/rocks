@@ -3,6 +3,7 @@
 
 #include "NavBoundsTiles.h"
 #include "NavBuildLimits.h"
+#include "NavCrowdManager.h"
 #include "NavDynamicState.h"
 #include "NavLevelDataState.h"
 #include "NavLinkTable.h"
@@ -1192,7 +1193,36 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
         }
     }
 
+    // crowd 관리자는 Game·Tryout World에서 crowd.enabled일 때 만들고 엔진 단계 CrowdUpdate에
+    // 단다(7.6절 NV7b2 — 자리가 이미 있으면 Initialize 실패). world_는 아직 없으므로 관리자는
+    // World를 직접 받는다.
+    crowd_.Reset();
+    const bool crowdEnabled = settings == nullptr || settings->crowd.enabled;
+    if (crowdEnabled && BuildsOnBeginPlay(world.Kind())) {
+        auto madeCrowd = navigation::NavCrowdManager::Create(*this, world);
+        if (!madeCrowd) {
+            return Result<void>::Failure(madeCrowd.Error());
+        }
+
+        if (auto staged = world.SetEngineStage(EngineStage::CrowdUpdate,
+                                               &navigation::NavCrowdManager::RunStage,
+                                               madeCrowd.Value().Get());
+            !staged) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation crowd needs the CrowdUpdate engine stage: {Error}",
+                         ErrorCodeName(staged.Error()));
+            return staged;
+        }
+
+        crowd_ = Move(madeCrowd.Value());
+    }
+
     if (auto plugged = world.SetNavigationSystem(this); !plugged) {
+        if (crowd_) {
+            world.ClearEngineStage(EngineStage::CrowdUpdate);
+            crowd_.Reset();
+        }
+
         return plugged;
     }
 
@@ -1247,6 +1277,9 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
 
     ClearWatchedPaths("EndPlay");
     ClearAsyncPaths("EndPlay");
+    if (crowd_) {
+        crowd_->EndPlay();
+    }
 
     if (!dynamic_) {
         return;
@@ -1293,6 +1326,12 @@ void NavigationWorldSubsystem::RequestFullRebuild(const char* reason, ErrorCode 
 void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     if (world_ != nullptr) {
         (void)world.SetNavigationSystem(nullptr);
+    }
+
+    // crowd는 navmesh보다 먼저 지운다(Detour crowd가 navmesh 포인터를 쥔다).
+    if (crowd_) {
+        world.ClearEngineStage(EngineStage::CrowdUpdate);
+        crowd_.Reset();
     }
 
     if (dynamic_) {
@@ -2145,6 +2184,13 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // crowd Tick 도중 옛 Detour navmesh를 풀지 않는다(7.6절 NV7b2 ND39).
+    if (crowd_ && crowd_->IsTicking()) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh rebuild rejected: called during the crowd tick; rebuild after it");
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     // 붙은 레벨 tile과 쌓기가 어긋나므로 다시 짓지 않는다(5.5절 — 다시 짓고 싶으면 레벨을 다시
     // 편입한다).
     if (levelData_ && !levelData_->levels.IsEmpty()) {
@@ -2385,6 +2431,10 @@ Result<NavLocation> NavigationWorldSubsystem::RandomPointInNavigableRadius(
     const Vec3d& origin, double radius, RandomStream& random, const NavAgentProperties& agent,
     const NavQueryFilter* filter) noexcept {
     return Selected(agent).RandomPointInNavigableRadius(origin, radius, random, filter);
+}
+
+NavCrowd* NavigationWorldSubsystem::Crowd() noexcept {
+    return crowd_.Get();
 }
 
 NavMesh* NavigationWorldSubsystem::CrowdQueryNavMesh(uint32 agentIndex) noexcept {
