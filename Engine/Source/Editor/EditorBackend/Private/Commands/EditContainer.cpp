@@ -1,5 +1,6 @@
 #include <EditorBackend/Commands/EditCommands.h>
 
+#include "CommandDefaults.h"
 #include "CommandValidation.h"
 
 #include <EditorBackend/Transactions/TransactionHistory.h>
@@ -70,66 +71,6 @@ bool IsKeyed(ValueKind kind) noexcept {
     return kind == ValueKind::Set || kind == ValueKind::Map;
 }
 
-// 새 enum 값이다: Flags enum은 0(UE 영 메모리), 아니면 값 0 열거자가 있으면 0, 없으면 첫 열거자다
-// (Rocks 경로 쓰기는 열거자가 아닌 값을 받지 않는다).
-Result<int64> DefaultEnumValue(TypeRegistry& types, TypeId type) noexcept {
-    auto lease = types.AcquireValueType(type, TypeKind::Enum);
-    if (!lease) {
-        return Result<int64>::Failure(lease.Error());
-    }
-
-    const EnumSchema& schema = lease.Value().Enum();
-    if ((schema.flags & static_cast<uint32>(EnumFlags::Flags)) != 0) {
-        return Result<int64>::Success(0);
-    }
-
-    for (const EnumeratorSchema& enumerator : schema.values) {
-        if (enumerator.value == 0) {
-            return Result<int64>::Success(0);
-        }
-    }
-
-    if (schema.values.IsEmpty()) {
-        return Result<int64>::Failure(ErrorCode::NotFound);
-    }
-
-    return Result<int64>::Success(schema.values[0].value);
-}
-
-// 새 단일 값 원소·Map 값이다(UE 영 값 — 0·false·빈 글자·Name None·null 참조·영 Guid, enum은
-// DefaultEnumValue). 참조의 기대 타입은 값이 아니므로 두지 않는다.
-Result<void> MakeDefaultValue(TypeRegistry& types, ValueType type, FieldValue& out) noexcept {
-    out.kind = type.kind;
-    if (type.kind != ValueKind::Enum) {
-        return Result<void>::Success();
-    }
-
-    auto value = DefaultEnumValue(types, type.type);
-    if (!value) {
-        return Result<void>::Failure(value.Error());
-    }
-
-    out.type = type.type;
-    out.signedInteger = value.Value();
-    return Result<void>::Success();
-}
-
-// 새 Set 원소·Map 키의 wire 정규형을 out 끝에 붙인다(영 키 — enum은 DefaultEnumValue).
-Result<void> AppendDefaultKey(TypeRegistry& types, ValueType type, Array<uint8>& out) noexcept {
-    PathKeyValue key;
-    key.kind = type.kind;
-    if (type.kind == ValueKind::Enum) {
-        auto value = DefaultEnumValue(types, type.type);
-        if (!value) {
-            return Result<void>::Failure(value.Error());
-        }
-
-        key.signedInteger = value.Value();
-    }
-
-    return AppendPathKey(key, out);
-}
-
 // 대상 하나의 쓰기 문맥이다(EditObjects 쓰기 함수 — 대상마다 부른다). container는 끝 선택자 없는
 // 컨테이너 경로, element는 원소 경로(Insert·Delete·Duplicate) 또는 새 키 경로(Set·Map Add)다.
 // fill은 새 원소·Map 값(struct 원소·값 struct Map이면 null)이다.
@@ -144,88 +85,67 @@ struct ContainerWrite {
     const FieldValue* fill;
 };
 
-EditWrite Written(Result<void> done) noexcept {
-    if (!done) {
-        return EditWrite{
-            .state = EditWriteState::NotWritten, .changed = false, .error = done.Error()};
-    }
-
-    return EditWrite{.state = EditWriteState::Written, .changed = true, .error = ErrorCode::None};
-}
-
-// container 끝 단계를 Index index로 바꾼 경로를 steps에 짓는다(steps는 MaxPropertyPathSteps 칸).
-PropertyPath IndexPath(PropertyPath container, uint32 index, PathStep* steps) noexcept {
-    const usize count = container.steps.Size();
-    for (usize step = 0; step < count; ++step) {
-        steps[step] = container.steps[step];
-    }
-
-    steps[count - 1].selector = PathSelector::Index;
-    steps[count - 1].index = index;
-    return PropertyPath{Span<const PathStep>(steps, count), container.keys};
-}
-
 EditWrite WriteArray(ContainerWrite& write, ObjectHandle object) noexcept {
     PathStep steps[MaxPropertyPathSteps];
     switch (write.op) {
     case ContainerOp::Add: {
         auto count = PathCount(write.registry, write.access, object, write.container);
         if (!count) {
-            return Written(Result<void>::Failure(count.Error()));
+            return WrittenOf(Result<void>::Failure(count.Error()));
         }
 
         const PropertyPath end =
             IndexPath(write.container, static_cast<uint32>(count.Value()), steps);
-        return Written(PathInsertElement(write.registry, write.access, object, end, write.fill));
+        return WrittenOf(PathInsertElement(write.registry, write.access, object, end, write.fill));
     }
     case ContainerOp::Clear:
-        return Written(PathClear(write.registry, write.access, object, write.container));
+        return WrittenOf(PathClear(write.registry, write.access, object, write.container));
     case ContainerOp::Insert:
-        return Written(
+        return WrittenOf(
             PathInsertElement(write.registry, write.access, object, write.element, write.fill));
     case ContainerOp::Delete:
-        return Written(PathRemoveElement(write.registry, write.access, object, write.element));
+        return WrittenOf(PathRemoveElement(write.registry, write.access, object, write.element));
     case ContainerOp::Duplicate: {
         FieldValue copy(write.allocator);
         if (auto read = PathRead(write.registry, write.access, object, write.element, copy);
             !read) {
-            return Written(Result<void>::Failure(read.Error()));
+            return WrittenOf(Result<void>::Failure(read.Error()));
         }
 
         const uint32 index = write.element.steps[write.element.steps.Size() - 1].index;
         const PropertyPath next = IndexPath(write.container, index + 1, steps);
-        return Written(PathInsertElement(write.registry, write.access, object, next, &copy));
+        return WrittenOf(PathInsertElement(write.registry, write.access, object, next, &copy));
     }
     }
 
-    return Written(Result<void>::Failure(ErrorCode::Unsupported));
+    return WrittenOf(Result<void>::Failure(ErrorCode::Unsupported));
 }
 
 EditWrite WriteKeyed(ContainerWrite& write, ObjectHandle object) noexcept {
     switch (write.op) {
     case ContainerOp::Add: {
         if (write.fill != nullptr) {
-            return Written(
+            return WrittenOf(
                 PathWrite(write.registry, write.access, object, write.element, *write.fill));
         }
 
         auto inserted = PathInsertKey(write.registry, write.access, object, write.element);
         if (!inserted) {
-            return Written(Result<void>::Failure(inserted.Error()));
+            return WrittenOf(Result<void>::Failure(inserted.Error()));
         }
 
-        return Written(Result<void>::Success());
+        return WrittenOf(Result<void>::Success());
     }
     case ContainerOp::Clear:
-        return Written(PathClear(write.registry, write.access, object, write.container));
+        return WrittenOf(PathClear(write.registry, write.access, object, write.container));
     case ContainerOp::Delete:
-        return Written(PathEraseKey(write.registry, write.access, object, write.element));
+        return WrittenOf(PathEraseKey(write.registry, write.access, object, write.element));
     case ContainerOp::Insert:
     case ContainerOp::Duplicate:
         break;
     }
 
-    return Written(Result<void>::Failure(ErrorCode::Unsupported));
+    return WrittenOf(Result<void>::Failure(ErrorCode::Unsupported));
 }
 
 EditWrite WriteContainer(void* user, ObjectHandle object, uint32 objectIndex) noexcept {
@@ -282,9 +202,7 @@ CommandResult EditCommands::EditContainer(const CommandHeader& header,
     // 필드 몫은 컨테이너 필드로 본다(원소 경로면 끝 선택자를 뗀다).
     PathStep containerSteps[MaxPropertyPathSteps];
     const PathStep last = path.steps[path.steps.Size() - 1];
-    const PropertyPath container = IndexPath(path, 0, containerSteps);
-    containerSteps[path.steps.Size() - 1].selector = PathSelector::None;
-    containerSteps[path.steps.Size() - 1].index = 0;
+    const PropertyPath container = FieldPath(path, containerSteps);
     if (!CheckField(*document, registry, access, allocator_, targets, container, result)) {
         return result;
     }
