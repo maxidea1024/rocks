@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 21 — PF7b 리뷰 반영, 16.27절. 개정 20 — PF7b 구현, 16.26절. 개정 19 — PF7b 상세 교차검증 반영, 16.25절. 개정 18 — PF7b 상세, 16.24절은 [16-Pf7bInPlace](16-Pf7bInPlace.ko.md)로 나눔. 개정 17 — PF7a2 재리뷰 반영, 16.23절. 개정 16 — PF7a2a·PF7a2b 리뷰 반영, 16.22절. 개정 15 — PF7a2b 구현, 16.21절. 개정 14 — PF7a2b 구현 전 확인, 16.20절. 개정 13 — PF7a2a 구현, 16.19절. 개정 12 — PF7a2 구현 전 확인, 16.18절. 개정 11 — PF7a1b 리뷰 반영, 16.17절. 개정 10 — PF7a1b 구현, 16.16절. 개정 9 — PF7a1b 구현 전 확인, 16.15절. 개정 8 — PF7a1a 재리뷰 반영, 16.14절. 개정 7 — PF7a1a 리뷰 반영, 16.14절. 개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 22 — PF7c 상세, 16.28절은 [17-Pf7cApply](17-Pf7cApply.ko.md). 개정 21 — PF7b 리뷰 반영, 16.27절. 개정 20 — PF7b 구현, 16.26절. 개정 19 — PF7b 상세 교차검증 반영, 16.25절. 개정 18 — PF7b 상세, 16.24절은 [16-Pf7bInPlace](16-Pf7bInPlace.ko.md)로 나눔. 개정 17 — PF7a2 재리뷰 반영, 16.23절. 개정 16 — PF7a2a·PF7a2b 리뷰 반영, 16.22절. 개정 15 — PF7a2b 구현, 16.21절. 개정 14 — PF7a2b 구현 전 확인, 16.20절. 개정 13 — PF7a2a 구현, 16.19절. 개정 12 — PF7a2 구현 전 확인, 16.18절. 개정 11 — PF7a1b 리뷰 반영, 16.17절. 개정 10 — PF7a1b 구현, 16.16절. 개정 9 — PF7a1b 구현 전 확인, 16.15절. 개정 8 — PF7a1a 재리뷰 반영, 16.14절. 개정 7 — PF7a1a 리뷰 반영, 16.14절. 개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -54,7 +54,7 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 - **P7-D4 적용하지 못한 항목은 수집이 옮긴다**(PF7a1): 추적 항목이 spawn 때 적용하지 못한 항목의 표(`unapplied`)를 쥐고, 수집이 그 항목과 거기에 매달린 항목을 옛 주소 그대로 다음 집합에 옮긴다. 상세는 16.6절.
 - **P7-D5 원형 저장 뒤 갱신은 편집기가 World마다 부른다**(PF7a2): Prefab 모듈은 열린 World 목록을 모르므로, ST 저장 명령이 `SavePrefab` 성공 뒤 열린 편집 World마다 `RebasePrefabWorldInstances`를 부른다(UE 커밋이 모든 World를 도는 것과 같은 범위). 그 World의 모든 추적 인스턴스(레벨 배치, prefab 세션의 중첩·variant)의 키를 다시 보고 다른 것만 다시 spawn한다. 저장한 세션의 World 자신도 돈다(그 세션 안 다른 중첩이 저장한 prefab을 품을 수 있다).
 - **P7-D6 undo는 ST가 묶는다**: 전파는 원형 저장 transaction의 일부다. 인스턴스마다 before(`PrefabInstanceEditState` — 옛 원형째)를 결과로 돌려주고, undo 묶음은 ST가 만든다.
-- **P7-D7 Apply to source**(PF7c): 인스턴스 집합을 원형 편집 세션(별도 편집 World에 연 `OpenPrefabAssetForEditing`)에 적용하고 → `SavePrefab` → 원 World `RebasePrefabWorldInstances` → 올린 항목의 명시 override 열쇠 정리다. `EditScope = "Instance"` 필드 항목은 올리지 않고 남긴다(3.7절, UE `SkipInstanceOnlyProperties`). 적용 대상 handle은 세션 노드 대응(본문 노드 표·중첩 인스턴스 `FindPrefabNode`)이고, 쓰기는 PF4 적용 부품(staged 부분 Record)이다. 추가 노드는 세션 노드가 되며 NodeGuid를 지킨다. 세부는 PF7c 상세에서 정한다.
+- **P7-D7 Apply to source**(PF7c — 16.28절이 길을 고쳤다: 적용 전용 편집 세션을 합친 입력으로 열어 저장): 인스턴스 집합을 원형 편집 세션(별도 편집 World에 연 `OpenPrefabAssetForEditing`)에 적용하고 → `SavePrefab` → 원 World `RebasePrefabWorldInstances` → 올린 항목의 명시 override 열쇠 정리다. `EditScope = "Instance"` 필드 항목은 올리지 않고 남긴다(3.7절, UE `SkipInstanceOnlyProperties`). 적용 대상 handle은 세션 노드 대응(본문 노드 표·중첩 인스턴스 `FindPrefabNode`)이고, 쓰기는 PF4 적용 부품(staged 부분 Record)이다. 추가 노드는 세션 노드가 되며 NodeGuid를 지킨다. 세부는 PF7c 상세에서 정한다.
 - **P7-D8 Make variant**(PF7d): 새 `PrefabAsset` V = {base = 인스턴스 prefab, overrides = 인스턴스 집합}을 저장하고, 배치를 V로 바꿔(남는 override는 `EditScope = "Instance"` 항목뿐) 다시 spawn한다. 추가 노드 NodeGuid가 V의 추가 노드 NodeGuid가 되므로 주소와 파생 Entity(`Derive(I, AddressEntity(경로, X))`)가 같다 — 레벨의 `SoftEntityId`·세이브 참조가 그대로 맞는다(P6-D3·P6-D4).
 - **P7-D9 Unpack**(PF7e): 인스턴스 Actor를 평범한 Level 본문 Actor로 바꾼다 — Actor `entityGuid`는 지금 파생 값 그대로 굳고(영속 Entity Guid), 추적 항목·장부 칸·생성 출처(인스턴스 출처 표지)를 풀고, Level 배치 원소를 지운다. 행(`expandedReferences`)은 다음 저장에서 평범한 참조가 된다. World에 출처 표지를 바꾸는 API가 필요하다 — PF7e 상세에서 정한다.
 - **P7-D10 마이그레이션의 선행은 클래스 migrate 등록 칸이다**(PF7g): ObjectRuntime `RuntimeTypeOps` 클래스 몫 + 생성기 연결(`static Migrate`) + graph 로드 기본 조회(패키지 로더·`LevelBody` 공용 — 레벨 패키지 3장이 "별도 단계"로 둔 것)를 PF7g0으로 둔다. 다른 계획이 맡지 않았고 3.7절 마이그레이션의 전제이기 때문이다. Core 변경이라 리플렉션·메타 세션에 공지한다. 그 뒤 3.7절 부분 Record 절차 그대로다. payload를 풀 때 payload 안 Soft 값 의존 수집(14.7절 한계)도 함께 한다.
@@ -69,7 +69,7 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 | PF7a1b | 고아·검토 항목 보존 2: 수집 옮기기·번호 다시 매기기, `RevertPrefabCarriedEntry`, 명시 열쇠 | PF7a1a |
 | PF7a2 | 재생성 전파(공용 다시 spawn 부품, `RebasePrefabInstance`·`RebasePrefabWorldInstances`) | PF7a1 |
 | PF7b | 제자리 갱신(같은 구조 판정, staged 다음 상태, 단위 차이 쓰기) | PF7a2, CU5 |
-| PF7c | Apply to source | PF7a2 |
+| PF7c | Apply to source(PF7c0–PF7c3 — 16.28.12절) | PF7a2 |
 | PF7d | Make variant | PF7a2 |
 | PF7e0 | ObjectRegistry 생성 출처 바꾸기 API(Core) | — |
 | PF7e | Unpack | PF7a2, PF7e0 |
