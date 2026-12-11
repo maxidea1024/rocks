@@ -542,14 +542,33 @@ Result<void> RewriteRecord(GuidRewrite& state, Span<const uint8> record, uint32 
 }
 
 // RewriteRecordReferences·RewriteUnitReferences의 상태다.
+// 바꿀 참조 자리 하나다(버퍼 안 위치와 새 번호 — 걷기가 모두 성공한 뒤에 쓴다).
+struct PendingReference {
+    usize offset = 0;
+    uint32 value = 0;
+};
+
 struct ReferenceRewrite {
+    ReferenceRewrite(Allocator& scratch_, TypeRegistry& types_, const uint8* base_,
+                     ReferenceNumberMap map_, void* user_) noexcept
+        : scratch(scratch_), types(types_), base(base_), map(map_), user(user_), pending(scratch_) {
+    }
+
     Allocator& scratch;
     TypeRegistry& types;
-    uint8* base;
+    const uint8* base;
     ReferenceNumberMap map;
     void* user;
     ReferenceRewriteResult result;
+    Array<PendingReference> pending;
 };
+
+// 모은 자리를 버퍼에 쓴다(걷기가 성공한 뒤 — 실패하면 버퍼는 그대로다).
+void CommitReferences(const ReferenceRewrite& state, Span<uint8> buffer) noexcept {
+    for (const PendingReference& slot : state.pending) {
+        StoreLittleEndian<uint32>(buffer.Data() + slot.offset, slot.value);
+    }
+}
 
 // 걷는 Record의 스키마다(객체 타입 lease 또는 struct view — 하나만 쓴다).
 struct WalkSchema {
@@ -576,7 +595,7 @@ ErrorCode WalkError(ErrorCode code) noexcept {
                : code;
 }
 
-// 쓰기 가능한 버퍼 안 U32 참조 자리 하나를 map 결과로 덮어쓴다(0은 null — map을 부르지 않는다).
+// 버퍼 안 U32 참조 자리 하나의 map 결과를 모은다(0은 null — map을 부르지 않는다).
 Result<void> RewriteReferenceSlot(ReferenceRewrite& state, Span<const uint8> slot) noexcept {
     if (slot.Size() != sizeof(uint32)) {
         return Result<void>::Failure(ErrorCode::CorruptData);
@@ -593,7 +612,12 @@ Result<void> RewriteReferenceSlot(ReferenceRewrite& state, Span<const uint8> slo
     }
 
     if (mapped.Value() != value) {
-        StoreLittleEndian<uint32>(state.base + (slot.Data() - state.base), mapped.Value());
+        const PendingReference pending{static_cast<usize>(slot.Data() - state.base),
+                                       mapped.Value()};
+        if (auto pushed = state.pending.TryPushBack(pending); !pushed) {
+            return pushed;
+        }
+
         ++state.result.changed;
     }
 
@@ -643,7 +667,10 @@ Result<void> RewriteInstancedReferences(ReferenceRewrite& state, Span<const uint
             return Result<void>::Success();
         }
 
-        return Result<void>::Failure(lease.Error());
+        // 헤더가 struct가 아닌 타입(클래스 등)이면 내용 byte가 손상이다(InstancedStruct는 struct만
+        // 담는다).
+        return Result<void>::Failure(
+            lease.Error() == ErrorCode::TypeMismatch ? ErrorCode::CorruptData : lease.Error());
     }
 
     return RewriteSchemaRecord(state, WalkSchema{nullptr, lease.Value().Struct()}, content, depth);
@@ -768,7 +795,8 @@ Result<void> RewriteArrayReferences(ReferenceRewrite& state, const FieldSchema& 
     return Result<void>::Success();
 }
 
-// Optional 필드 값이다(참조는 Optional 내부가 될 수 없다 — struct·InstancedStruct 내부만 내려간다).
+// Optional 필드 값이다(참조는 Optional 내부가 될 수 없다 — struct 내부만 내려간다. InstancedStruct
+// 내부도 지금 형질 표상 올 수 없지만 방어로 받는다).
 Result<void> RewriteOptionalReferences(ReferenceRewrite& state, const FieldSchema& field,
                                        StructView nested, Span<const uint8> payload,
                                        uint32 depth) noexcept {
@@ -830,7 +858,9 @@ Result<void> RewriteMapReferences(ReferenceRewrite& state, const FieldSchema& fi
     }
 
     auto expected = detail::FieldWireType(field.element.kind, Wire(WireType::U32));
-    if (!expected || expected.Value() != valueWire.Value()) {
+    auto expectedKey = detail::FieldWireType(field.key.kind, Wire(WireType::U32));
+    if (!expected || expected.Value() != valueWire.Value() || !expectedKey ||
+        expectedKey.Value() != keyWire.Value()) {
         return Result<void>::Failure(ErrorCode::TypeMismatch);
     }
 
@@ -937,7 +967,13 @@ Result<void> RewriteSchemaRecord(ReferenceRewrite& state, const WalkSchema& sche
         return Result<void>::Failure(opened.Error());
     }
 
+    // 옛 버전 Record는 지금 스키마로 걷는다 — 같은 필드 ID의 종류가 바뀌었을 수 있어 센다.
     const TypeSchema& owner = schema.Schema();
+    if (auto header = ReadRecordHeader(record);
+        header && header.Value().schemaVersion != owner.version) {
+        ++state.result.versionMismatches;
+    }
+
     RecordReader& reader = opened.Value();
     for (;;) {
         auto field = reader.Next();
@@ -1270,7 +1306,7 @@ Result<ReferenceRewriteResult> RewriteRecordReferences(Allocator& scratch, TypeR
         return Out::Failure(lease.Error());
     }
 
-    ReferenceRewrite state{scratch, types, record.Data(), map, user, {}};
+    ReferenceRewrite state(scratch, types, record.Data(), map, user);
     const WalkSchema schema = lease.Value().Kind() == TypeKind::Struct
                                   ? WalkSchema{nullptr, lease.Value().Struct()}
                                   : WalkSchema{&lease.Value(), StructView{}};
@@ -1278,6 +1314,7 @@ Result<ReferenceRewriteResult> RewriteRecordReferences(Allocator& scratch, TypeR
         return Out::Failure(rewritten.Error());
     }
 
+    CommitReferences(state, record);
     return Out::Success(state.result);
 }
 
@@ -1310,7 +1347,7 @@ Result<ReferenceRewriteResult> RewriteUnitReferences(Allocator& scratch, TypeReg
             continue;
         }
 
-        ReferenceRewrite state{scratch, types, payload.Data(), map, user, {}};
+        ReferenceRewrite state(scratch, types, payload.Data(), map, user);
         const Span<const uint8> bytes(payload.Data(), payload.Size());
         auto rewritten = slot == ReferenceUnitSlot::Whole
                              ? RewriteFieldReferences(state, field, nested, wireType, bytes, 0)
@@ -1319,6 +1356,7 @@ Result<ReferenceRewriteResult> RewriteUnitReferences(Allocator& scratch, TypeReg
             return Out::Failure(rewritten.Error());
         }
 
+        CommitReferences(state, payload);
         return Out::Success(state.result);
     }
 }
