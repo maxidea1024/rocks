@@ -18,8 +18,8 @@ namespace rocks::editor {
 namespace {
 
 // 잠금 단추 툴팁이다(UE "Locks the current selection into the Details panel" — 패널 이름만 바꿈).
-constexpr TextLiteral NameAreaLockTip =
-    Loc("Inspector.LockTip", "Locks the current selection into the Inspector");
+constexpr TextLiteral NameAreaLockToolTip =
+    Loc("Inspector.LockToolTip", "Locks the current selection into the Inspector");
 // 잠금 아이콘 크기다(UE PropertyWindow.Locked — 16).
 constexpr Vec2 NameAreaLockIconSize{16.0f, 16.0f};
 
@@ -80,7 +80,7 @@ Result<void> InspectorNameArea::Initialize() noexcept {
     }
 
     if (built) {
-        built = ui::SetTextToolTip(*lock.Value(), allocator_, shaper_, Text(NameAreaLockTip));
+        built = ui::SetTextToolTip(*lock.Value(), allocator_, shaper_, Text(NameAreaLockToolTip));
     }
 
     if (built) {

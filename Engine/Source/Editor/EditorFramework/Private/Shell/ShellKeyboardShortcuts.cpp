@@ -6,9 +6,17 @@
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 
 namespace rocks::editor {
+
+namespace {
+
+constexpr TextLiteral KeyboardShortcutsNameText =
+    Loc("Shell.Panel.KeyboardShortcuts.Name", "Keyboard Shortcuts");
+
+} // namespace
 
 Result<void> RegisterShellKeyboardShortcuts(PanelRegistry& panels, EditorCommands& commands,
                                             ShellKeyboardShortcuts& shortcuts) noexcept {
@@ -16,7 +24,7 @@ Result<void> RegisterShellKeyboardShortcuts(PanelRegistry& panels, EditorCommand
     ShellKeyboardShortcuts* holder = &shortcuts;
     PanelDesc desc{
         .id = KeyboardShortcutsPanelId,
-        .displayName = ShellTextDesc(ShellText::KeyboardShortcutsName),
+        .displayName = KeyboardShortcutsNameText,
         .owner = ShellModuleName,
         .makeContent = PanelContentFactory::CreateLambda(
             [source,

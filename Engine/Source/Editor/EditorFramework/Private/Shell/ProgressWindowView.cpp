@@ -1,11 +1,9 @@
 #include "ProgressWindowView.h"
 
-#include "../Text/ShellTexts.h"
-
 #include <EditorFramework/EditorFrameworkLog.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Localization/LocalizedTextDesc.h>
+#include <Localization/Loc.h>
 #include <UiCore/ColorRef.h>
 #include <UiCore/Styles/FontStyle.h>
 #include <UiFramework/Controls/Button.h>
@@ -23,8 +21,8 @@ namespace rocks::editor {
 namespace {
 
 // "{Percent}%" 서식이다(UE SSlowTaskWidget GetPercentageText — 백분율 기호 자리는 언어마다 다르다).
-constexpr LocalizedTextDesc ProgressPercentFormatText{ShellTextNamespace, "Progress.PercentFormat",
-                                                      "{Percent}%"};
+constexpr TextLiteral ProgressPercentFormatText =
+    Loc("Shell.Progress.PercentFormat", "{Percent}%", {.note = "Percent of a task done."});
 // 주 글·백분율 글자 크기다(UE NormalFont 14 — UE는 넘치면 9까지 줄이고, Rocks는 말줄임과 툴팁).
 constexpr float ProgressWindowMainFontSize = 14.0f;
 // UE SSlowTaskWidget 간격: 주 글과 백분율 사이 5, 주 글 아래 5, 보조 위 8 + 16, 보조 글 아래 4,
@@ -62,9 +60,9 @@ void SetBar(ui::ProgressBar& bar, bool marquee, float fraction) noexcept {
 } // namespace
 
 ProgressWindowView::ProgressWindowView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                                       const ProgressWindowStyle& style, StringView cancelText,
+                                       const ProgressWindowStyle& style, const Text& cancelText,
                                        CancelAction&& onCancel) noexcept
-    : allocator_(allocator), shaper_(Move(shaper)), style_(style), cancelText_(cancelText),
+    : allocator_(allocator), shaper_(Move(shaper)), style_(style), cancelText_(cancelText.Clone()),
       onCancel_(Move(onCancel)), items_(allocator) {
 }
 
@@ -99,15 +97,6 @@ Result<SharedPtr<ui::Element>> ProgressWindowView::Build() noexcept {
 
     if (!built) {
         return Result<SharedPtr<ui::Element>>::Failure(built.Error());
-    }
-
-    if (auto format = MakeLocalizedText(ProgressPercentFormatText); format) {
-        percentFormat_ = Move(format.Value());
-    } else {
-        Log::Warning(LogEditorFramework,
-                     "The progress percent format could not be made ({Error}); the progress "
-                     "window shows no percent",
-                     ErrorCodeName(format.Error()));
     }
 
     stack_ = stack.Value();
@@ -266,8 +255,7 @@ ProgressWindowView::MakeItem(const ProgressWindowItem& item) noexcept {
     secondarySlot.before = ProgressWindowSecondaryGap;
     built = column.Value()->TryAddSlot(secondary.Value(), secondarySlot);
     if (built && item.cancellable) {
-        auto label =
-            ui::MakeStyledLabel(allocator_, shaper_, Text::FromValue(cancelText_), ui::FontStyle{});
+        auto label = ui::MakeStyledLabel(allocator_, shaper_, cancelText_, ui::FontStyle{});
         auto cancel = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
         if (!label || !cancel) {
             return Result<ItemParts>::Failure(!label ? label.Error() : cancel.Error());
@@ -342,12 +330,12 @@ void ProgressWindowView::Refresh(ItemParts& parts, const ProgressWindowItem& ite
     BindItemText(*parts.message, shaper_, item.message, MainFont());
     SetBar(*parts.bar, item.marquee, item.fraction);
     // 정해진 비율만 백분율을 보인다(UE는 늘 보이지만 marquee에 0%는 틀린 값이다).
-    const bool showPercent = !item.marquee && percentFormat_.IsValid();
+    const bool showPercent = !item.marquee;
     parts.percent->SetVisibility(showPercent ? ui::Visibility::Visible : ui::Visibility::Collapsed);
     if (showPercent) {
         const int32 percent = static_cast<int32>(item.fraction * PercentScale);
-        BindItemText(*parts.percent, shaper_, Text::Format(percentFormat_, {{"Percent", percent}}),
-                     MainFont());
+        BindItemText(*parts.percent, shaper_,
+                     ProgressPercentFormatText.Format({{"Percent", percent}}), MainFont());
     }
 
     parts.secondary->SetVisibility(item.hasSecondary ? ui::Visibility::Visible

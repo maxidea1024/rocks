@@ -5,6 +5,7 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
@@ -37,8 +38,10 @@ constexpr StringView FirstId = "First";
 constexpr StringView SecondId = "Second";
 constexpr StringView ThirdId = "Third";
 constexpr StringView BrokenId = "Broken";
-constexpr StringView HintText = "No parts yet.";
-constexpr StringView FailedText = "The page could not be built.";
+constexpr TextLiteral HintText = Loc("ToolPartsGalleryTests.Hint", "No parts yet.");
+constexpr TextLiteral FailedText =
+    Loc("ToolPartsGalleryTests.Failed", "The page could not be built.");
+constexpr TextLiteral TestPageName = Loc("ToolPartsGalleryTests.Page", "Test Page");
 constexpr float GalleryTestGlyphAdvance = 7.0f;
 
 // 글자마다 같은 폭으로 자르는 시험 shaper다(고르기 머리 글자).
@@ -105,7 +108,7 @@ struct ListenCounter final : ShellGalleryListener {
 PanelLabelFactory MakeLabels(Allocator& allocator) noexcept {
     Allocator* labels = &allocator;
     return PanelLabelFactory::CreateLambda(
-        [labels](StringView, const ui::FontStyle&) noexcept -> Result<SharedPtr<ui::TextLabel>> {
+        [labels](const Text&, const ui::FontStyle&) noexcept -> Result<SharedPtr<ui::TextLabel>> {
             return SharedPtr<ui::TextLabel>::TryMake(*labels, *labels);
         });
 }
@@ -114,7 +117,7 @@ GalleryPageExtension MakePage(StringView id, PageCounters& counters) noexcept {
     PageCounters* target = &counters;
     return GalleryPageExtension{
         .id = id,
-        .displayName = {"Test.Gallery", "Gallery.Page", "Test Page"},
+        .displayName = TestPageName,
         .owner = "TestModule",
         .makeContent = PanelContentFactory::CreateLambda(
             [target](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
@@ -186,8 +189,13 @@ TEST(ToolPartsGallery_RegisterPages) {
     CHECK(extensions.RegisterGalleryPage(MakePage({}, first)).Error() ==
           ErrorCode::InvalidArgument);
     GalleryPageExtension unnamed = MakePage(FirstId, first);
-    unnamed.displayName = {};
-    CHECK(extensions.RegisterGalleryPage(Move(unnamed)).Error() == ErrorCode::InvalidArgument);
+    unnamed.displayName = Text();
+    auto unnamedRegistered = extensions.RegisterGalleryPage(Move(unnamed));
+    CHECK(!unnamedRegistered && unnamedRegistered.Error() == ErrorCode::InvalidArgument);
+    GalleryPageExtension blank = MakePage(FirstId, first);
+    blank.displayName = Text::FromValue("");
+    auto blankRegistered = extensions.RegisterGalleryPage(Move(blank));
+    CHECK(!blankRegistered && blankRegistered.Error() == ErrorCode::InvalidArgument);
     GalleryPageExtension empty = MakePage(FirstId, first);
     empty.makeContent = {};
     CHECK(extensions.RegisterGalleryPage(Move(empty)).Error() == ErrorCode::InvalidArgument);
@@ -199,9 +207,9 @@ TEST(ToolPartsGallery_RegisterPages) {
     CHECK(extensions.RegisterGalleryPage(MakePage(FirstId, first)).Error() ==
           ErrorCode::AlreadyExists);
     CHECK(extensions.GalleryPageCount() == 1 && extensions.GalleryPageIdAt(0) == FirstId);
-    const LocalizedTextDesc* name = extensions.GalleryPageNameAt(0);
-    CHECK(name != nullptr && name->key == "Gallery.Page");
-    CHECK(extensions.GalleryPageIdAt(1).IsEmpty() && extensions.GalleryPageNameAt(1) == nullptr);
+    const Text expectedName = TestPageName;
+    CHECK(extensions.GalleryPageNameAt(0).IsIdentical(expectedName));
+    CHECK(extensions.GalleryPageIdAt(1).IsEmpty() && extensions.GalleryPageNameAt(1).IsEmpty());
     // 쪽 ID는 패널 ID와 따로다(같은 id 패널이 있어도 쪽 등록은 된다 — 쪽끼리만 겹침 검사).
     CHECK(extensions.PanelCount() == 0);
 

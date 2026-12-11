@@ -20,11 +20,9 @@ constexpr StringView ActorRelativeTransformField = "relativeTransform";
 
 // 행 이름은 UE FComponentTransformDetails와 같다(Location·Rotation·Scale 순서).
 constexpr InspectorSectionRow ActorTransformRows[] = {
-    {.member = "translation", .name = {"Strata.Inspector", "Transform.Location", "Location"}},
-    {.member = "rotation", .name = {"Strata.Inspector", "Transform.Rotation", "Rotation"}},
-    {.member = "scale",
-     .name = {"Strata.Inspector", "Transform.Scale", "Scale"},
-     .keepsRatio = true},
+    {.member = "translation", .name = Loc("Inspector.Transform.Location", "Location")},
+    {.member = "rotation", .name = Loc("Inspector.Transform.Rotation", "Rotation")},
+    {.member = "scale", .name = Loc("Inspector.Transform.Scale", "Scale"), .keepsRatio = true},
 };
 
 Result<void> LayoutActorTransform(InspectorLayoutBuilder& layout) noexcept {

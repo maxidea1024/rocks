@@ -122,15 +122,16 @@ Result<void> InspectorSource::ResolveSections(const InspectorLayoutBuilder& layo
                 Log::Warning(LogInspector,
                              "The Inspector shows no {Row} row in the {Category} section: {Field} "
                              "has no member {Member}",
-                             row.name.source, recorded.category.View(), recorded.field.View(),
+                             row.name.Source(), recorded.category.View(), recorded.field.View(),
                              row.member.View());
                 continue;
             }
 
-            // 행 이름은 원문이다(행 표시 이름은 아직 글자 — 격자 행 이름 현지화 때 함께 바뀐다).
+            // 행 이름은 Loc 원문이다(행 표시 이름은 아직 글자 — 격자 행 이름 현지화 때 함께
+            // 바뀐다, Docs/Design/Localization LZ2d). 원문은 정적 저장소라 view가 남는다.
             if (auto pushed =
                     rows.TryPushBack(InspectorBuildSectionRow{.member = static_cast<uint32>(member),
-                                                              .name = row.name.source,
+                                                              .name = row.name.Source(),
                                                               .keepsRatio = row.keepsRatio});
                 !pushed) {
                 return pushed;

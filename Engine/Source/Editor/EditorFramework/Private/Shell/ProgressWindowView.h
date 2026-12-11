@@ -7,7 +7,7 @@
 #include <Core/Math/Vector4.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Result.h>
-#include <Localization/Text.h>
+#include <Localization/Loc.h>
 #include <UiCore/Styles/StyleBrush.h>
 
 namespace rocks::ui {
@@ -20,6 +20,10 @@ class VerticalStack;
 } // namespace rocks::ui
 
 namespace rocks::editor {
+
+// 진행 작업 Cancel 단추 글자다(상태 표시줄 펼침 목록·진행 창 — Docs/Design/RocksStrata 28장
+// STD100·STD102).
+inline constexpr TextLiteral ProgressCancelText = Loc("Shell.Progress.Cancel", "Cancel");
 
 // 진행 창 모양이다(Docs/Design/RocksStrata 28장 STD102 — UE SSlowTaskWidget, StrataStyle
 // Strata.ProgressWindow.* 값).
@@ -46,9 +50,9 @@ class ProgressWindowView {
 public:
     using CancelAction = Delegate<void(ProgressTaskId)>;
 
-    // cancelText는 단추 글자(셸 문자열 — 창보다 오래 산다)다.
+    // cancelText는 단추 글자다(복제해 쥐고 단추 레이블에 묶는다 — 그 창의 언어로 보인다).
     ProgressWindowView(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                       const ProgressWindowStyle& style, StringView cancelText,
+                       const ProgressWindowStyle& style, const Text& cancelText,
                        CancelAction&& onCancel) noexcept;
 
     ProgressWindowView(const ProgressWindowView&) = delete;
@@ -103,10 +107,8 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     ProgressWindowStyle style_;
-    StringView cancelText_;
+    Text cancelText_;
     CancelAction onCancel_;
-    // "{Percent}%" 서식이다(무효면 백분율을 접는다).
-    Text percentFormat_;
     SharedPtr<ui::Element> root_;
     SharedPtr<ui::VerticalStack> stack_;
     Array<ItemParts> items_;

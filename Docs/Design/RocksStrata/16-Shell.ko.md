@@ -114,14 +114,10 @@ ST3(09장)의 기준이다. 6장(실행 파일·타깃·부트)이 정한 틀을
 
 ### 16.13 셸 문자열·스타일(ST3c — SP-AP4·SO10)
 
-**문자열.** UE는 코드 문자열을 `NSLOCTEXT(Namespace, Key, Source)`로 선언하고, 번역 자리는 (namespace, key), 번역이 낡았는지는 원문 해시로 안다(`FTextLocalizationManager` — 번역 파일 `Content/Localization/<대상>/<culture>/<대상>.locres`). Rocks `Text::Localized`는 `TextId`(Guid)·`sourceRevision`·원문을 받으므로 같은 셋을 결정적으로 만든다.
-
-- 선언: `LocalizedTextDesc{textNamespace, key, source}`(Localization 모듈 `Localization/LocalizedTextDesc.h`). 원문은 영어다(영어 메시지 정책). namespace는 모듈·영역(`Strata.Shell`), key는 점으로 이은 영어 식별자(`Menu.File`)다.
-- `TextId = DeriveGuid("Rocks.Text.CodeKey.v1", [namespace, key])` — 원문을 넣지 않아 원문을 고쳐도 번역 자리가 같다. `sourceRevision` = `DeriveGuid("Rocks.Text.CodeSource.v1", [원문])`의 high(0이면 1) — 원문을 고치면 번역이 낡음(`staleTranslations`)으로 진단된다. 두 도메인 문자열·입력 형식을 바꾸면 새 `.vN`이다(WE-D18과 같은 규칙). key는 대소문자를 가린다(UE `FTextKey`와 같다). UE는 원문 해시로 CRC32를 쓰고 빈 namespace를 받는다 — Rocks는 64bit이고 빈 namespace를 거부한다. 에셋 Text의 ID(리플렉션 확장 20절 열린 문제)와는 도메인이 다르다.
-- `MakeLocalizedText(Allocator&, const LocalizedTextDesc&) → Result<Text>`. 빈 namespace·key는 `InvalidArgument`. 표 검사는 빌드 때 `static_assert(IsValidLocalizedTextTable(표))`(빈 칸·중복 키), 실행 때 `CheckLocalizedTextTable`(`AlreadyExists`·`InvalidArgument`)다. 모듈 사이 같은 키 검사는 원문 모으기 도구(SO10) 몫이다.
-- 표 배치: 모듈마다 `Private/Text/<영역>Texts.h`에 `inline constexpr LocalizedTextDesc` 상수와 표 배열을 둔다(셸은 `EditorFramework/Private/Text/ShellTexts.h`). 로그 문구는 지역화하지 않는다(UE와 같다 — 영어 그대로). 제품 이름 "Rocks Strata" 자체(창 제목)도 지역화하지 않는다.
-- 해석: UI 부품(메뉴·탭·레이블)은 `StringView`를 받으므로 화면을 만들 때 `ResolveLocalizedText(desc, context)`(Localization 공용 — 해석 문맥 `TextContextSnapshot`, 현지화 5.6절)로 풀어 넘긴다. 번역 언어 문맥에서 번역이 없거나 낡아 원문으로 보이면 namespace·key·사슬 첫 culture와 함께 Warning이다(원문 언어 문맥 `TextContextSnapshot::Source()`는 원문이 정상이라 알리지 않는다). 셸(`RunWindows`)이 문맥 하나를 쥐고, `ShellTexts`가 셸 문자열을 한 번 풀어 화면 수명 동안 쥔다(다시 풀면 `AlreadyExists` — 언어 바꾸기는 셸을 다시 만든다). 다른 모듈의 패널 이름은 `PanelDesc::displayName`(`LocalizedTextDesc` — 필수, 그 모듈의 namespace)으로 받고 `PanelRegistry`가 등록 때 셸 문맥(사본)으로 푼다.
-- **범위 밖(SO10 후속):** 번역 catalog 파일과 위치(`Engine/Content/Localization/Editor/<culture>/` — UE 배치와 같은 자리), culture 설정, 실행 중 언어 바꾸기(셸 다시 만들기), 원문 모으기(gather) 도구. 그 전까지 문맥은 원문 언어라 원문이 보인다(현지화 LZ3 `TextService`가 이 자리를 채운다).
+**문자열.** 셸과 기능 모듈의 화면 문구는 현지화 설계의 코드 문구 `Loc("키", "원문")`(Docs/Design/Localization 4장 — 키가 번역 자리, 원문 revision으로 낡은 번역을 안다)이고, 번역하지 않는 제품 이름("Rocks Strata" 창 제목)은 `Invariant`다. 원문은 영어이고 로그 문구는 지역화하지 않는다(UE와 같다). 키는 영역 이름으로 시작한다(셸 `Shell.Menu.File`, 기능 모듈 `AssetBrowser.Panel.Name`·`LevelEditor.Panel.Outliner`·`Inspector.Panel.Inspector`). 문구는 쓰는 파일의 `constexpr TextLiteral` 상수다(표·enum 없음).
+- 화면 부품은 `Text`를 받아 레이블에 묶고 그 창의 언어로 푼다(언어가 바뀌면 다시 푼다 — 현지화 9.2절). 패널 이름 `PanelDesc::displayName`(Text)은 탭 머리 레이블과 Window 메뉴 항목에 묶인다. 레이블 factory `PanelLabelFactory`는 `(const Text&, const FontStyle&)`이고 셸이 패널 셰이퍼로 `MakeStyledLabel`을 부른다.
+- 처음 설계(ST3c)의 `LocalizedTextDesc{namespace, key, source}`·`ShellTexts`(셸 문맥으로 한 번 풀어 화면 수명 동안 쥔 문자열)는 현지화 LZ2c2에서 지웠다(Docs/Design/Localization 9.2c절).
+- **범위 밖:** 번역 catalog 파일·culture 설정·실행 중 언어 바꾸기·원문 모으기 도구는 현지화 설계(LZ3–LZ6)가 맡는다.
 
 **스타일.** 도구 스타일 집합(`EditorStyle` — UE `FAppStyle`의 Starship 값)은 그대로 두고, Strata 전용 값은 자식 집합 `StrataStyle`(부모 `EditorStyle`)에 둔다(5.3절 표 61행). UE 에디터 모듈이 자기 `FSlateStyleSet`을 등록하는 것과 같다.
 

@@ -4,7 +4,6 @@
 
 #include <Core/Containers/Array.h>
 #include <Core/Diagnostics/Log.h>
-#include <Localization/LocalizedTextDesc.h>
 #include <UiCore/Brush.h>
 #include <UiFramework/Controls/TextComboBox.h>
 #include <UiFramework/Layout/Frame.h>
@@ -24,7 +23,7 @@ ui::Brush GalleryNoBrush() noexcept {
 
 ToolPartsGallery::ToolPartsGallery(Allocator& allocator, ShellExtensions& extensions,
                                    const PanelContext& context, const PanelLabelFactory& makeLabel,
-                                   Vec4 padding, StringView hint, StringView failed) noexcept
+                                   Vec4 padding, const Text& hint, const Text& failed) noexcept
     : Element(allocator), allocator_(allocator), extensions_(extensions),
       services_{.shaper = context.shaper,
                 .assets = context.assets,
@@ -36,8 +35,8 @@ ToolPartsGallery::ToolPartsGallery(Allocator& allocator, ShellExtensions& extens
                 .commands = context.commands,
                 .notifications = context.notifications,
                 .assetBrowsing = context.assetBrowsing},
-      texts_(context.texts), makeLabel_(makeLabel), padding_(padding), hintText_(hint),
-      failedText_(failed), current_(allocator) {
+      texts_(context.texts), makeLabel_(makeLabel), padding_(padding), hintText_(hint.Clone()),
+      failedText_(failed.Clone()), current_(allocator) {
 }
 
 ToolPartsGallery::~ToolPartsGallery() noexcept {
@@ -343,7 +342,7 @@ Result<void> ToolPartsGallery::ShowNoPages() noexcept {
     return Place(notice.Value(), false);
 }
 
-Result<SharedPtr<ui::Element>> ToolPartsGallery::MakeNotice(StringView text) noexcept {
+Result<SharedPtr<ui::Element>> ToolPartsGallery::MakeNotice(const Text& text) noexcept {
     auto label = makeLabel_.Execute(text, ui::FontStyle{});
     if (!label) {
         return Result<SharedPtr<ui::Element>>::Failure(label.Error());
@@ -366,16 +365,8 @@ Result<SharedPtr<ui::Element>> ToolPartsGallery::MakeNotice(StringView text) noe
 Text ToolPartsGallery::PageLabel(usize index) noexcept {
     const StringView id = choice_ ? choice_->OptionAt(index) : StringView();
     const usize page = FindPageIndex(id);
-    if (const LocalizedTextDesc* name = extensions_.GalleryPageNameAt(page)) {
-        auto text = MakeLocalizedText(*name);
-        if (text) {
-            return Move(text.Value());
-        }
-
-        Log::Warning(LogEditorFramework,
-                     "The gallery page '{Page}' name could not be made ({Error}); the choice shows "
-                     "its ID",
-                     id, ErrorCodeName(text.Error()));
+    if (page < extensions_.GalleryPageCount()) {
+        return extensions_.GalleryPageNameAt(page).Clone();
     }
 
     return Text::FromValue(id);
