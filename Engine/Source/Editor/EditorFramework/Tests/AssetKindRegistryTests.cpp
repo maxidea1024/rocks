@@ -228,6 +228,46 @@ TEST(AssetKindRegistry_FallbackOpensKindsWithoutOpener) {
     again.Value().Reset();
 }
 
+// 만들기(33.12절 5): 만드는 함수가 있는 종류만 CanCreate이고, Create는 인자를 넘기고 결과를
+// 그대로 돌려준다. 만드는 함수 없는 종류·모르는 타입은 NotFound다.
+TEST(AssetKindRegistry_CreateCallsTheCreatorOfTheKind) {
+    SystemAllocator allocator;
+    AssetKindRegistry registry(allocator);
+    struct CreateLog {
+        uint32 calls = 0;
+        TypeId type{};
+        bool path = false;
+    } log;
+    CreateLog* target = &log;
+    AssetKindDesc level = MakeKind(LevelType, "Level");
+    level.create =
+        editor::AssetCreator::CreateLambda([target](const editor::AssetCreateArgs& args) noexcept {
+            ++target->calls;
+            target->type = args.type;
+            target->path = args.path == "/Game/NewLevel";
+            return args.path.IsEmpty() ? Result<AssetId>::Failure(ErrorCode::InvalidArgument)
+                                       : Result<AssetId>::Success(FirstAsset);
+        });
+    auto made = registry.Register(Move(level));
+    auto plain = registry.Register(MakeKind(PrefabType, "Prefab"));
+    REQUIRE(made && plain);
+
+    CHECK(registry.CanCreate(LevelType));
+    CHECK(!registry.CanCreate(PrefabType));
+    CHECK(!registry.CanCreate(UnknownType));
+
+    auto created = registry.Create({.path = "/Game/NewLevel", .type = LevelType});
+    CHECK(created && created.Value() == FirstAsset);
+    CHECK(log.calls == 1 && log.type == LevelType && log.path);
+    auto failed = registry.Create({.path = "", .type = LevelType});
+    CHECK(!failed && failed.Error() == ErrorCode::InvalidArgument && log.calls == 2);
+
+    auto none = registry.Create({.path = "/Game/NewPrefab", .type = PrefabType});
+    CHECK(!none && none.Error() == ErrorCode::NotFound);
+    auto unknown = registry.Create({.path = "/Game/X", .type = UnknownType});
+    CHECK(!unknown && unknown.Error() == ErrorCode::NotFound && log.calls == 2);
+}
+
 TEST(AssetKindRegistry_FindWalksTheBaseTypes) {
     SystemAllocator allocator;
     TextureTypes textures(allocator);

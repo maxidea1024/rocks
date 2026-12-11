@@ -97,6 +97,16 @@ public:
         return fallback_.IsBound();
     }
 
+    // type으로 정확히 등록된 종류에 만드는 함수가 있는지다(33.12절 5 — 파생 타입은 물려받지
+    // 않는다).
+    bool CanCreate(TypeId type) const noexcept;
+    // args.type 종류의 만드는 함수를 부른다. 오류: 만드는 함수 없음 NotFound, 그 밖은 만드는 쪽
+    // 오류다(알림은 만드는 쪽이 했다).
+    //
+    // 사용 예:
+    //   auto made = kinds.Create({.path = "/Game/Maps/NewLevelAsset", .type = levelType});
+    Result<AssetId> Create(const AssetCreateArgs& args) noexcept;
+
     // type을 열 수 있는지다(찾은 종류에 여는 함수가 있거나, 종류가 있고 대체 여는 쪽이 있다).
     bool CanOpen(TypeId type) const noexcept;
     // type의 종류로 id를 연다(여는 함수가 없으면 대체 여는 쪽). 오류: 종류가 없거나 여는 함수도

@@ -56,9 +56,9 @@ public:
     Result<void> Initialize(const ui::CommandSet& generic, const ui::CommandSet& mainFrame,
                             const ui::BindingManager& bindings) noexcept;
 
-    // LevelAsset 종류(이름·아이콘·범주·열기)를 등록한다(셸 모듈 수명 등록부 — 토큰은 이 객체가 쥐고
-    // 소멸 때 푼다, 33장 STD148). 오류는 AssetKindRegistry::Register 오류다(이미 있으면
-    // AlreadyExists).
+    // LevelAsset 종류(이름·아이콘·범주·열기·만들기)를 등록한다(셸 모듈 수명 등록부 — 토큰은 이
+    // 객체가 쥐고 소멸 때 푼다, 33장 STD148·33.12절 5). 오류는 AssetKindRegistry::Register 오류다
+    // (이미 있으면 AlreadyExists).
     Result<void> RegisterKind(AssetKindRegistry& kinds) noexcept;
 
     // 명령 목록 둘을 app의 창 단위 명령으로 붙인다(주 메뉴 조립 때). 두 번 부르면
@@ -92,6 +92,9 @@ public:
     // 레벨을 연다(LevelAsset 여는 쪽 — 이미 그 레벨이면 성공). dirty 레벨이 열려 있으면 물음을
     // 열고 성공을 돌려준다(답에 따라 나중에 연다). 열기 실패는 오류 대화상자를 띄우고 그 오류다.
     Result<void> OpenLevel(AssetId id) noexcept;
+    // args.path에 빈 레벨을 만든다(LevelAsset 만드는 쪽 — 33.12절 5, 에셋 세션 CreateLevel:
+    // 되돌리기 Create 단계 하나). 실패는 오류 대화상자를 띄우고 그 오류다.
+    Result<AssetId> CreateLevel(const AssetCreateArgs& args) noexcept;
 
     // 열린 레벨을 저장한다(Save Current Level). 실패는 오류 대화상자를 띄우고 거짓이다.
     bool SaveLevel() noexcept;

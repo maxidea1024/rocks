@@ -20,7 +20,7 @@ inline constexpr StringView AssetBrowserNewAdvancedAssetSection = "NewAdvancedAs
 
 // Asset Browser 문맥 메뉴 묶음이다(AssetBrowserView::FillMenuSection이 채운다).
 enum class AssetBrowserMenuSection : uint8 {
-    // 항목 메뉴: 폴더 카드면 New Folder·New Level(그 폴더 안).
+    // 항목 메뉴: 폴더 카드면 New Folder(그 폴더 안).
     Folder,
     // 항목 메뉴: Rename·Duplicate·Delete.
     Edit,
@@ -34,9 +34,9 @@ enum class AssetBrowserMenuSection : uint8 {
     NewFolder,
     // Add 메뉴: Import to.
     GetContent,
-    // Add 메뉴: Basic 범주 새 에셋(ST8d4c까지는 New Level).
+    // Add 메뉴: Basic 범주 새 에셋(만드는 함수가 있는 종류 — 33.12절 5).
     NewBasicAsset,
-    // Add 메뉴: Basic 밖 범주 새 에셋(ST8d4c — 그때까지 비어 머리글도 보이지 않는다).
+    // Add 메뉴: Basic 밖 범주 새 에셋(범주 하위 메뉴 — 없으면 비어 머리글도 보이지 않는다).
     NewAdvancedAsset
 };
 

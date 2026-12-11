@@ -12,6 +12,7 @@
     {symbol: "ActionButtonStyleKey", name: "return", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "AppendUtf16", name: "text", reason: "baseline (LZ2d6): existing API before LP1; reclassify or move to Text when the API changes"},
     {symbol: "Application::SetAppStyle", name: "name", reason: "style, theme, font or icon name (identifier)"},
+    {symbol: "AssetCreateArgs", name: "path", reason: "path or URL, not translated"},
     {symbol: "AssetKindRegistry::MenuName", name: "out", reason: "output buffer for the menu registry name (identifier)"},
     {symbol: "AssetReferenceParts", name: "path", reason: "path or URL, not translated"},
     {symbol: "AssetReferenceParts", name: "toolName", reason: "asset reference syntax part (tool type name, UE export text), not translated"},

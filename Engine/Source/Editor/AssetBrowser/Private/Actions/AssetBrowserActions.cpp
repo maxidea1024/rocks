@@ -42,8 +42,6 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
         return "import";
     case AssetBrowserActionKind::Reimport:
         return "reimport";
-    case AssetBrowserActionKind::CreateLevel:
-        return "create a level";
     case AssetBrowserActionKind::CreateFolder:
         return "create a folder";
     }
@@ -329,44 +327,6 @@ Result<void> AssetBrowserActions::Duplicate(Span<const StringView> paths,
     }
 
     result_.renameFirst = paths.Size() == 1 && result_.select.Size() == 1;
-    Finish();
-    return Result<void>::Success();
-}
-
-Result<void> AssetBrowserActions::CreateLevel(StringView folder, DoneCallback&& onDone) noexcept {
-    if (auto begun = Begin(AssetBrowserActionKind::CreateLevel, rocks::Move(onDone)); !begun) {
-        return begun;
-    }
-
-    // 폴더 + 기본 이름이다(차 있으면 세션이 복제 이름 규칙으로 첫 빈 경로를 고른다).
-    String path(allocator_);
-    auto built = path.TryAppend(folder);
-    if (built) {
-        built = path.TryAppend("/");
-    }
-
-    if (built) {
-        built = path.TryAppend(AssetBrowserNewLevelName);
-    }
-
-    if (!built) {
-        Fail(built.Error(), folder);
-        return Result<void>::Success();
-    }
-
-    if (auto created = session_.CreateLevel(path.View(), report_); !created) {
-        Fail(created.Error(), path.View());
-        return Result<void>::Success();
-    }
-
-    result_.changed = true;
-    if (!AddSelect(report_.path.View())) {
-        Log::Warning(LogAssetBrowser, "The new level '{Path}' could not be selected",
-                     report_.path.View());
-    }
-
-    // 만든 레벨은 고르고 이름 편집을 시작한다(복제와 같다 — UE "New Level" 뒤 이름 짓기).
-    result_.renameFirst = result_.select.Size() == 1;
     Finish();
     return Result<void>::Success();
 }
