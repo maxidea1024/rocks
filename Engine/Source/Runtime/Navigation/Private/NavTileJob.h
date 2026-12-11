@@ -1,0 +1,31 @@
+#pragma once
+
+// worker tile job이다(Docs/Design/Navigation 4.10절 NV4b). job은 입력 전부(문맥 사본·형상)를
+// 소유하고 몸체는 NavMeshBuilder::BuildTile(context, coord, geometry)만 한다.
+#include <Base/Types.h>
+#include <Core/Error.h>
+#include <Navigation/NavGeometry.h>
+#include <Navigation/NavTileBuildContext.h>
+#include <Navigation/NavTileCoord.h>
+#include <Navigation/NavTileData.h>
+#include <Navigation/NavTileJobTestHooks.h>
+#include <Task/WorkerScheduler.h>
+
+namespace rocks::navigation {
+
+// 짓는 중 job 하나다. subsystem이 UniquePtr로 쥐고 task가 끝나기(terminal) 전에는 풀지 않는다.
+// 몸체(worker)는 data·error만 쓰고, 게임 스레드는 task가 끝난 뒤에만 읽는다(scheduler 완료 상태가
+// 순서를 맺는다).
+struct NavTileJob {
+    usize agent = 0;
+    NavTileCoord coord{};
+    NavTileBuildContext context;
+    NavGeometry geometry;
+    NavTileData data;
+    ErrorCode error = ErrorCode::None;
+    WorkerTaskHandle handle;
+    // 낼 때 잡은 시험 접점이다(없으면 nullptr — 몸체가 읽는다).
+    const NavTileJobTestHooks* hooks = nullptr;
+};
+
+} // namespace rocks::navigation

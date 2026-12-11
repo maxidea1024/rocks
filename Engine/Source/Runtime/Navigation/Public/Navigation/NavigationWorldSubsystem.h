@@ -8,11 +8,15 @@
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavCollectWarnings.h>
 #include <Navigation/NavMesh.h>
+#include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileCoord.h>
 #include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 
 namespace rocks {
+
+class NavTileBuildContext;
+class WorkerScheduler;
 
 namespace navigation {
 struct NavDynamicState;
@@ -33,7 +37,9 @@ struct NavDynamicState;
 //   쌓는다. Tick은 영역을 agent마다 대기 tile로 바꾸고 agent마다 앞에서 8개를 다시 지어 한 묶음으로
 //   commit한다(판 + 1). 색인·commit 실패는 다음 Tick 전체 다시 짓기다. 경계 volume 바뀜은
 //   고정 범위 안이면 tile로 다시 짓고, 넘으면 마지막 바뀜 0.5초 뒤 전체 다시 짓기다(4.10절
-//   NV4a3b).
+//   NV4a3b). World에 scheduler(GcScheduler)가 있으면 대기 tile을 worker job으로 짓고 다음 Tick에
+//   거둬 commit한다(4.10절 NV4b — 모든 agent 합 min(worker 수, maxSimultaneousTileJobs)개, seed에
+//   가까운 tile 먼저). 전체 다시 짓기·게임 끝·Deinitialize는 짓는 중 job을 기다려 버린다.
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
@@ -106,8 +112,30 @@ public:
         return tileRebuildCount_;
     }
 
-    // 다시 짓기를 기다리는 tile 수다(모든 agent 합 — Static이면 0).
+    // 다시 짓기를 기다리는 tile 수다(모든 agent 합 — Static이면 0, 짓는 중 job은 세지 않는다).
     usize PendingTileCount() const noexcept;
+
+    // worker에서 짓는 중인 tile job 수다(4.10절 NV4b — 모든 agent 합). 다 지었는지는
+    // PendingTileCount() + RunningTileJobCount() == 0이다.
+    usize RunningTileJobCount() const noexcept;
+
+    // agent의 coord가 대기 중인지다(짓는 중은 아님 — IsTileBuilding). agent가 범위 밖이면 거짓.
+    bool IsTilePending(usize agent, NavTileCoord coord) const noexcept;
+
+    // agent의 coord를 worker가 짓는 중인지다. agent가 범위 밖이면 거짓.
+    bool IsTileBuilding(usize agent, NavTileCoord coord) const noexcept;
+
+    // 짓는 중 job이 모두 끝나기를 기다린다(거두지 않는다 — 다음 Tick이 commit한다). 게임
+    // 스레드에서 부른다(시험·도구용 — 기다림은 job 길이).
+    void WaitForTileJobs() noexcept;
+
+    // 대기 tile 정렬 seed(월드 cm — UE player 위치)를 바꾼다(사본 — 빈 목록은 seed 없음, 경계 합
+    // 중심을 쓴다). 다음에 새 좌표가 대기에 들어올 때 정렬에 쓴다. Initialize·게임 끝에 비운다.
+    // Static이면 아무것도 하지 않는다. 실패: OutOfMemory(seed는 그대로).
+    //
+    // 사용 예(플레이어 위치를 매 프레임):
+    //   (void)navigation.SetNavigationSeedLocations(Span<const Vec3d>(&playerLocation, 1));
+    Result<void> SetNavigationSeedLocations(Span<const Vec3d> seeds) noexcept;
 
     // properties가 고르는 agent 번호다(SelectNavAgent — 모르는 이름·크기는 종류별로 한 번 Warning).
     usize SelectAgent(const NavAgentProperties& properties) noexcept;
@@ -145,8 +173,22 @@ private:
     void ScheduleBoundsRebuild(const char* reason) noexcept;
     // 큰 dirty 영역 Warning이다(설정 문턱 — Game·Tryout World).
     void WarnLargeArea(const Box<double>& bounds, uint8 flags, ObjectHandle source) const noexcept;
-    // agent마다 대기 tile을 앞에서 몇 개 다시 지어 commit한다.
+    // agent마다 대기 tile을 앞에서 몇 개 다시 지어 commit한다(짓는 중 좌표는 건너뛴다).
     void RebuildPendingTiles() noexcept;
+    // 끝난 worker job을 거둔다(agent마다 한 묶음 commit, 세대 검사 — 4.10절 NV4b).
+    void HarvestTileJobs() noexcept;
+    // 대기 tile을 worker job으로 낸다. 역압력 아닌 Submit 실패면 참이다(그 Tick은 동기 경로).
+    bool SubmitTileJobs(WorkerScheduler& scheduler) noexcept;
+    // 대기를 비우고 짓는 중 job을 회수하거나 기다려 버린다(UE DiscardCurrentBuildingTasks).
+    void DiscardTileJobs() noexcept;
+    // 새 좌표가 들어온 agent 대기열을 seed 거리·도착 차례로 정렬한다.
+    void SortPendingTiles() noexcept;
+    // agent의 문맥 사본(캐시)이다. 잡지 못하면 nullptr이다(Warning).
+    const NavTileBuildContext* TileContext(usize agent) noexcept;
+    // 문맥 사본 캐시를 버린다(전체 빌드·경계 바꾸기).
+    void ClearTileContexts() noexcept;
+    // Rebuild의 수집·빌드 몸체다(짓는 중 job을 버린 뒤).
+    Result<void> RebuildNavMeshes() noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
@@ -171,6 +213,8 @@ private:
     NavCollectWarnings collectWarnings_;
     // 큰 dirty 영역 Warning 문턱(cm — 0이면 끔, Editor World는 늘 0)이다.
     double dirtyAreaWarningSize_ = 0.0;
+    // worker tile job 동시 상한 설정이다(실제 상한은 worker 수와의 작은 값).
+    int32 maxTileJobs_ = NavDefaultMaxSimultaneousTileJobs;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
 };

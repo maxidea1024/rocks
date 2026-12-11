@@ -34,6 +34,8 @@ public:
         SetIndexBuffer,
         // value는 ResourceValue(단계, slot, 묶은 텍스처가 유효하면 1)다.
         SetTexture,
+        // value는 ResourceValue(단계, slot, 0)다. 범위 밖 호출은 넣지 않는다.
+        ClearTexture,
         // value는 ResourceValue(단계, slot, 준 값이 있으면 1 + 필터 번호, 지우면 0)다. 거부된
         // 호출은 넣지 않는다.
         SetSampler,
@@ -618,6 +620,7 @@ private:
                         uint64 offset) noexcept override;
     void SetTexture(graphics::ShaderStage stage, uint32 slot,
                     graphics::TextureHandle texture) noexcept override;
+    void ClearTexture(graphics::ShaderStage stage, uint32 slot) noexcept override;
     Result<void> SetSampler(graphics::ShaderStage stage, uint32 slot,
                             const graphics::SamplerDesc* sampler) noexcept override;
     void SetBufferView(uint32 slot, graphics::BufferViewHandle view) noexcept override;

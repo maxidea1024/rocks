@@ -531,6 +531,19 @@ void VulkanDevice::SetTexture(ShaderStage stage, uint32 binding, TextureHandle h
     }
 }
 
+void VulkanDevice::ClearTexture(ShaderStage stage, uint32 binding) noexcept {
+    platform::LockGuard lock(gate_);
+    const uint32 stageIndex = ConstantBufferStageIndex(stage);
+    if (!recording_ || stageIndex >= ConstantBufferStageCount || binding >= MaxResourceSlots) {
+        return;
+    }
+
+    // 기록 시작 때와 같은 빈 칸이다. 다음 그리기의 descriptor는 BoundTexture가 흰 텍스처로 풀어
+    // 다시 쓴다(세지 않는다 — 전이 없음).
+    boundTextures_[stageIndex][binding] = {};
+    descriptorsDirty_ = true;
+}
+
 Result<void> VulkanDevice::SetSampler(ShaderStage stage, uint32 slot,
                                       const SamplerDesc* sampler) noexcept {
     platform::LockGuard lock(gate_);
