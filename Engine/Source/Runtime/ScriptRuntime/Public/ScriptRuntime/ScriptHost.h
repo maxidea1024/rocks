@@ -286,8 +286,9 @@ public:
     Result<sparks::VmBuffer*> StructValueToVm(sparks::VmExecution& execution, TypeId type,
                                               const void* value) noexcept;
     // layout과 그 중첩 struct 멤버의 배치가 struct의 모든 멤버를 대응하는지다(배치 밖 멤버 — Name·
-    // 컨테이너·aggregate Optional 멤버 등 — 가 없으면 참, 12절 EI2f8c: 스크립트 struct 필드는 VM이
-    // 값을 쥐므로 배치 밖 멤버는 값이 사라진다).
+    // 컨테이너·엔진 struct 내부 Optional 멤버 등 — 가 없으면 참, 12절 EI2f8c: 스크립트 struct
+    // 필드는 VM이 값을 쥐므로 배치 밖 멤버는 값이 사라진다. 수학 Optional 멤버는 배치 안이다 —
+    // 23장 27.3절).
     bool LayoutCoversAllMembers(usize layout) noexcept;
     // 엔진 struct 값(target — 그 struct 값에서 시작한 경로 대상, 깊이 0)을 host 배치 layout의 VM
     // struct 버퍼로 만든다(스크립트 struct 필드의 객체 밖 준비 — 12절 EI2f8c). 읽기 실패는 그
@@ -1141,6 +1142,13 @@ private:
     // source의 경로 steps[0, count)에 있는 태그 저장 값을 읽고 쓴다(steps는 MaxPropertyPathSteps
     // 칸 — 뒤 두 칸을 멤버 단계로 쓴다).
     Result<Guid> ReadTagAt(const PathTarget& source, PathStep* steps, usize count) noexcept;
+    // source의 경로 steps[0, depth + 1)(수학 미러 값 struct 멤버)의 성분을 "경로 + 미러 잎"으로
+    // 읽고 쓴다(steps는 MaxPropertyPathSteps 칸 — 뒤 MaxLeafDepth 칸을 잎 단계로 쓴다, 좁은 미러는
+    // float로 쓴다 — 23장 27.3절).
+    Result<void> ReadMathAt(const PathTarget& source, PathStep* steps, usize depth,
+                            const script_math::MathMirror& mirror, double* values) noexcept;
+    Result<void> WriteMathAt(const PathTarget& target, PathStep* steps, usize depth,
+                             const script_math::MathMirror& mirror, const double* values) noexcept;
     Result<void> ReadTagSetAt(const PathTarget& source, PathStep* steps, usize count,
                               Array<Guid>& out) noexcept;
     Result<void> WriteTagAt(const PathTarget& target, PathStep* steps, usize count,

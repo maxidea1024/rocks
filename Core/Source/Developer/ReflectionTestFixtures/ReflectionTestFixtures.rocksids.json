@@ -4682,6 +4682,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptMarker::count",
+      "id": "765ae5de7bd545eaa370f29b7a9e1905",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptMarker::spot",
+      "id": "68dfa546226c4e44bbe95fe97515ba4f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ScriptPoint::alias",
       "id": "4e6b9a01af8846a7ba12613c19348df5",
       "aliases": [],
@@ -7829,6 +7843,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScriptLink",
       "id": "8bd770e09cdc4b5ab0f9f30636e6a86a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptMarker",
+      "id": "d29c8d139bfe459b8c51698a2e54957f",
       "aliases": [],
       "retired": false
     },
