@@ -105,12 +105,10 @@ constexpr double ShadowAtlasDepthMaxCode = 65535.0;
 // 경우 이름(출력)이다.
 constexpr const char* TransmissionCaseNames[TransmissionCaseCount] = {
     "directional", "spot", "point", "point axis", "steps"};
-// 두께 계단 경우 판 B의 이름(출력)과 판 사이 해독 광학 깊이 평균 차 하한, 판 B 축소가 해독 광학
-// 깊이를 이만큼 이상 바꾸는 픽셀 수 하한(32.7.7절)이다.
+// 두께 계단 경우 판 A·B의 이름(출력)과 판 사이 해독 광학 깊이 평균 차 하한(32.7.7절)이다.
 constexpr const char* TransmissionPlateAName = "steps plate A";
 constexpr const char* TransmissionPlateBName = "steps plate B";
 constexpr double MinimumStepOpticalDepthDifference = 0.5;
-constexpr double MinimumShrinkOpticalDepthChange = 0.2;
 
 rocks::Vec4d Row(const rocks::shader::ShaderFloat4& value) noexcept {
     return rocks::Vec4d(value.x, value.y, value.z, value.w);
@@ -921,25 +919,6 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                     if (view == SubsurfaceTransmissionScatterOff) {
                         opticalDepthSum += 0.5 * (decodedSmall + decodedLarge);
                         ++opticalDepthCount;
-                        if (plate == SubsurfaceTransmissionPlateB) {
-                            // 축소 없는 위치의 값과 비교한다(축소가 GPU 결과를 바꾸는가
-                            // — 32.7.7절).
-                            Validity unshrunkValidity;
-                            const EncodedRange unshrunk = LightOpticalDepth(
-                                scene, transmission.light.kind, transmission.lightData[view],
-                                shadows[view], viewDepth, translated, normal, translated,
-                                shaded.subsurfaceTransmissionParams.extinctionScale, normalScale,
-                                unshrunkValidity);
-                            const double unshrunkDecoded =
-                                (1.0 - unshrunk.low) *
-                                rocks::render::SubsurfaceMaxTransmissionProfileDistance;
-                            shrinkSensitive +=
-                                unshrunkValidity.valid &&
-                                        rocks::math::Abs(unshrunkDecoded - decodedLarge) >=
-                                            MinimumShrinkOpticalDepthChange
-                                    ? 1u
-                                    : 0u;
-                        }
                     }
 
                     tally.axisParallel += validity.axisParallel ? 1u : 0u;
@@ -962,6 +941,32 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                             inputs);
                         expected[end] = (split.diffuse + split.specular) * preExposure;
                         expectedAlpha[end] = ReferenceLuminance(split.diffuse) * preExposure;
+                    }
+
+                    // 판 B: 축소 없는 위치의 CPU 색(두 끝)이 둘 다 축소 기준 기대 범위(대조와 같은
+                    // 허용) 밖인 픽셀을 센다. 그런 픽셀에서 GPU가 기대와 맞으면 축소를 한
+                    // 것이다(32.7.7절 리뷰 반영 — 광학 깊이 차만으로는 색 허용에 묻힐 수 있다).
+                    if (view == SubsurfaceTransmissionScatterOff &&
+                        plate == SubsurfaceTransmissionPlateB) {
+                        Validity unshrunkValidity;
+                        const EncodedRange unshrunk = LightOpticalDepth(
+                            scene, transmission.light.kind, transmission.lightData[view],
+                            shadows[view], viewDepth, translated, normal, translated,
+                            shaded.subsurfaceTransmissionParams.extinctionScale, normalScale,
+                            unshrunkValidity);
+                        const double unshrunkEnds[2] = {unshrunk.low, unshrunk.high};
+                        bool separated = unshrunkValidity.valid;
+                        for (rocks::uint32 end = 0; separated && end < 2; ++end) {
+                            ReferenceLightShadow shadow;
+                            shadow.transmission = unshrunkEnds[end];
+                            const ReferenceLightSplit split = ReferenceLightContributionSplit(
+                                lit, pixel.position, normal, pixel.toCamera, transmission.light,
+                                shadow, inputs);
+                            separated = !WithinRange((split.diffuse + split.specular) * preExposure,
+                                                     expected[0], expected[1]);
+                        }
+
+                        shrinkSensitive += separated ? 1u : 0u;
                     }
 
                     ++tally.compared;
@@ -1024,10 +1029,12 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
             negativeMismatches);
         // 빠진 픽셀의 까닭(산란 끔 view — 첫 교차가 큐브 0–4, 판의 다른 면, 빗나감)이다.
         printf(
-            "    %s scene I %s transmission skipped by: cubes %u %u %u %u %u, plate side %u, miss "
-            "%u\n",
+            "    %s scene I %s transmission skipped by: cubes %u %u %u %u %u, plates %u %u, plate "
+            "side %u, miss %u\n",
             label, name, off.blockers[0], off.blockers[1], off.blockers[2], off.blockers[3],
-            off.blockers[4], off.blockers[BlockerPlateOtherFace], off.blockers[BlockerMiss]);
+            off.blockers[4], off.blockers[SubsurfaceTransmissionPlate],
+            off.blockers[SubsurfaceTransmissionPlateB], off.blockers[BlockerPlateOtherFace],
+            off.blockers[BlockerMiss]);
         if (off.compared > 0) {
             printf("    %s scene I %s transmission decoded optical depth %.4f-%.4f (band "
                    "%.4f-%.4f), %u px on a D16 rounding edge, CPU maximum %.5f (visible above "
@@ -1074,13 +1081,14 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
         const double difference =
             rocks::math::Abs(plateMeanOpticalDepth[1] - plateMeanOpticalDepth[0]);
         printf("    %s scene I %s: decoded optical depth plate A %.4f, plate B %.4f, %u plate B px "
-               "change by the shrink\n",
+               "whose unshrunk color falls outside the tolerance\n",
                label, caseName, plateMeanOpticalDepth[0], plateMeanOpticalDepth[1],
                shrinkSensitive);
         check(difference >= MinimumStepOpticalDepthDifference,
               "scene I transmission optical depth follows the plate thickness");
         check(shrinkSensitive >= MinimumTransmissionPixels,
-              "scene I transmission result depends on the shrunk receiver position");
+              "scene I transmission color separates the shrunk receiver position from the "
+              "unshrunk one");
     }
 }
 
