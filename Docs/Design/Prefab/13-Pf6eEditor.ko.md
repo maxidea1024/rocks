@@ -4,7 +4,7 @@
 
 15장(PF6 — [12-Pf6NestingVariant](12-Pf6NestingVariant.ko.md))의 계속이다. 15.8절(편집기 개요)을 구현 단위로 내리고, 다르면 이 절이 정본이다. 근거 코드는 2026-12-11 `feature/engine-runtime`(a2c8e3d55)이다. 개정 기록은 15.28절에 이어 쓴다.
 
-### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34, PF6e2a 리뷰 반영·PF6e2b 구현 개정 35, PF6e2b 리뷰 반영 개정 36)
+### 15.29 PF6e 상세(개정 27, 교차검증 반영 개정 28, PF6e1a 구현 개정 29·리뷰 반영 개정 30, PF6e1b 구현 개정 31, PF6e2 상세 개정 32, PF6e1b 리뷰 반영 개정 33, PF6e2a 구현 개정 34, PF6e2a 리뷰 반영·PF6e2b 구현 개정 35, PF6e2b 리뷰 반영 개정 36, PF6e3 상세 개정 37)
 
 #### 15.29.1 15.8절과 달라진 점
 
@@ -18,7 +18,7 @@
 |---|---|---|
 | PF6e1 | 저장: 입력 `PrefabSaveInput`, 중첩 인스턴스 수집(주소 번호 대응 출력), 본문 → 중첩 참조 행, 모양·순환·깊이·노드 수 검사(머리 걷기), shear 검사, 의존(Hard), `contentRevision` v2(정규화·복제 hook 포함), 칸 쓰기 | 15.29.3 끝 목록 |
 | PF6e2 | 열기: `OpenPrefabAssetForEditing`(중첩 추적 spawn 뒤 본문 원형 배치 + 행 채우기), variant 열기·저장 | 15.29.4 끝 목록 |
-| PF6e3 | 추가 중첩: 층 인스턴스 spawn(편집기 추적 spawn만 P6-D8 해제), 층 수집, 세션 | `PrefabEditing_AddedNestedCollected` 외(착수 때) |
+| PF6e3 | 추가 중첩: 층 원형 추적 spawn(편집기 추적 spawn만 P6-D8 해제), 층 수집, 세션 — 개정 37 15.29.15가 정본 | 15.29.15 목록 |
 
 #### 15.29.3 PF6e1 저장
 
@@ -142,6 +142,8 @@ struct PrefabEditOpenInput {
 - `PrefabEditing_OpenRejectsUnsupportedComposition`: NestedInstance 추가 노드가 있는 prefab 열기 `Unsupported`(PF6e3 전), `PlacePrefabArchetype`에 펼친 원형 `Unsupported`.
 
 #### 15.29.5 PF6e3 추가 중첩(개요 — 착수 때 세부)
+
+개정 37: 아래 개요의 "spawn이 층으로 함께 Stage"는 "편집기가 만든 층 원형을 평범한 추적 spawn"으로 바뀌었다(15.29.15절이 정본).
 
 - 편집기 추적 spawn은 NestedInstance 추가 노드를 받는다(P6-D8은 게임 spawn·레벨 배치 몫으로 남는다): spawn이 추가 중첩 G마다 그 펼친 원형을 원형 공급으로 얻어 층(접두 `[G]`)으로 함께 Stage하고 펼치기와 같은 층 plan으로 적용한다. 층 Entity는 적용이 `Derive(G, ·)`로 만들고 spawn이 instanceGuid로 한 번 더 유도한다(`Derive(I, Derive(G, X))` — 수집 되돌림 표가 그대로 원형 frame으로 되돌린다). 추적 항목은 층 표(원형·접두·노드 범위)를 지닌다.
 - 수집은 층째 주소 표 하나(주 원형 노드 → 층마다 `[G]` 접두 노드)로 번호를 매겨 payload 참조가 바로 그 표 번호다. 층 노드는 그 층 원형 값과 비교한다. 층 안 추가 노드·층 안 추가 중첩은 형식이 담지 못하므로(추가 노드 주소는 그 집합 층 — 15.3절) 수집 거부다.
@@ -322,3 +324,79 @@ PF6e2b 리뷰(필수 0·권장 2·사소 6) 반영:
   - S3: 세션 수명 주석에 variant 편집 인스턴스 Actor를 넣었다.
   - S4: variant 편집 인스턴스가 항등 transform이 아니면 저장이 Warning 로그를 낸다("variant stores no origin and the move is not saved" — variant는 원점을 담지 않는다, 저장은 계속).
   - S6: `PrefabEditing_PlaceRowFailures`에 weakList가 weak 배열이라는 주석.
+
+#### 15.29.15 PF6e3 상세(개정 37)
+
+15.29.5 개요를 바꾼다: 추가 중첩 G를 **spawn이** 층으로 쌓지 않고, 편집기가 **층 원형**(기준 원형 위에 G마다 그 펼친 원형을 접두 `[G]` 층으로 붙여 펼친 원형 하나)을 먼저 만들어 평범한 추적 spawn에 넘긴다. 층 원형은 "추가 중첩 뼈대만 가진 가상 variant"의 펼침이라 기존 펼치기(15.6절)가 그대로 만든다. 그러면 층 노드는 원형 노드(경로 `[G, …]`)가 되어 spawn의 대응·적용·다시 매기기, 수집, 되돌리기, 노드 조회, 명시 override가 지금 코드 그대로 층 노드를 다룬다. spawn에 층 Stage를 넣으면(개요안) spawn 묶음·`OverrideApply`·추적 항목·수집을 모두 여러 원형으로 넓혀야 해 얻는 것이 없다.
+
+**층 원형**(`Prefab/PrefabResolve.h`):
+
+```cpp
+// 층 원형 하나의 추가 중첩 층이다(overrides의 NestedInstance 추가 노드 순서).
+struct PrefabLayeredNested {
+    Guid node;          // 추가 노드 NodeGuid G(층 접두)
+    AssetId prefab{};   // 그 prefab
+    Transform transform; // 그 추가 노드 transform(층 경로 행 transform과 같다)
+};
+
+// base(펼친 기준 원형 — Editor) 위에 set의 NestedInstance 추가 노드마다 nested[i](그 prefab의 펼친
+// 원형, 같은 순서)를 접두 [G] 층으로 펼친 원형이다(Docs/Design/Prefab 15.29.15절).
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArchetype(
+    Allocator& allocator, TypeRegistry& types, NamePool* names,
+    const SharedPtr<const PrefabArchetype>& base, const PrefabOverrideSet& set,
+    Span<const SharedPtr<const PrefabArchetype>> nested, AssetDiagnostic* failure = nullptr) noexcept;
+```
+
+1. 계약(어기면 `InvalidArgument`와 Error 로그): base·nested 원소 null 아님, 모두 Editor 구성, set의 NestedInstance 수 = nested 수 ≥ 1, nested[i]의 `Asset()` = i번째 NestedInstance의 `prefab`, names 있음.
+2. 가상 뿌리 입력: `PrefabArchetypeInput{asset = DeriveGuid(PrefabLayeredDomain = "Rocks.Prefab.Layered.v1", GuidBytes(base 에셋)), base = base 에셋, overrides = 뼈대}`. 뼈대는 set의 NestedInstance 추가 노드만(주소 = 그 NodeGuid, 원형 노드 주소 0개 — `prefab`·`transform` 그대로) 담은 집합이다. 값·key·삭제·Object 항목은 넣지 않는다 — 그것은 spawn이 층 원형 위에 적용한다.
+3. 입력 `PrefabResolveInput{root = 가상 에셋, entries = [가상 뿌리, base, nested…]}` — base·nested는 캐시 원형 항목(키 = 그 원형 `ResolvedRevision()`)이라 펼치기가 그 아래로 내려가지 않는다. 같은 AssetId는 항목 하나(같은 prefab을 두 번 더해도, G의 prefab이 base와 같아도). 가상 뿌리 키는 결과가 쓰지 않는다(아래 4).
+4. `ResolvePrefabResolveInput(Editor)`의 결과를 **기준의 (Asset, ResolvedRevision)으로 다시 붙이고**(`detail::PrefabArchetypeAccess`) 층 표 `LayeredNested() → Span<const PrefabLayeredNested>`(평범한 원형은 빔)를 둔다. 그래서 추적 항목 `asset`·`resolvedRevision`이 기준 prefab의 값이다(variant 저장의 base, 중첩 수집의 `prefab`·`baseRevision`이 그대로 맞다). 층 원형은 캐시에 넣지 않는다(키가 내용을 다 담지 않는다 — 추적 항목만 쥔다).
+5. 결과 노드 = 기준 노드 → 층마다 G 원형 노드(경로 `[G] + 안쪽 경로`), `NodeEntity` = `Derive(G, X)` 꼴의 주소 Entity, 층 root 경로 행 transform = G의 `transform`, G 안 `SoftEntityId`는 펼치기 (c)가 `Derive(G, ·)`로 다시 매긴 값이다. 노드 수 초과·깊이(경로 길이 1 + G 높이 > `MaxPrefabNestingDepth`)는 펼치기 오류 그대로다. 순환은 nested[i]를 해석할 때 이미 걸린다(G의 사슬이 바깥 prefab을 품으면 G 해석이 순환이다).
+
+**spawn**(`PrefabSpawn.cpp`·`PrefabOverrideApply.cpp`): 집합의 NestedInstance 검사(P6-D8)를 바꾼다.
+
+- 원형이 층 원형이면: 추적 spawn·Editor 구성 `PrefabWorld`만 받고, 집합의 NestedInstance 추가 노드 목록(순서·NodeGuid·prefab·transform)이 `LayeredNested()`와 같아야 한다. 어기면 `InvalidArgument`·`PrefabOverridePathInvalid`와 Error 로그(`... layered archetype does not match the overrides' nested instances`). 층 원형에 overrides가 없으면(null) 같은 거부다.
+- 평범한 원형에 NestedInstance가 있으면 지금처럼 `Unsupported`(P6-D8).
+- `BuildOverridePlan`은 주 층 원형의 `LayeredNested()`에 있는 NestedInstance를 **원형 안 층**(`AddedNodePlan::layer = InlineLayer` — 객체를 만들지 않음, `added` 출력 null)으로 받고, 그 G는 주소 모호성 검사(경로 머리와 같은 NodeGuid)에서 뺀다(그 머리가 바로 그 층이다). `[G, …]` 주소는 지금처럼 주 층 `FindNode(경로, node)`로 풀린다. 펼치기의 층 묶음 길(`layers.Size() > 1`)은 그대로다.
+- 순서 차이(펼치기는 층 몫을 층에 적용한 뒤 `Derive(G, ·)` 다시 매기기, 층 원형 spawn은 모든 항목을 한 번에 적용한 뒤 `Derive(I, ·)`)는 층 몫 payload의 `SoftEntityId`가 집합 층 frame 값(`Derive(G, X)` — 수집이 늘 그렇게 쓴다, 아래)일 때 같은 결과다. 펼치기는 층 지역 값 X도 받지만 수집이 만들지 않는 값이라 층 원형 spawn은 그 값을 모르는 Entity로 본다(variant 열기 `clearUnmatchedEntities`는 비우고 진단한다).
+
+**수집**(`PrefabCollectInput::spawned` — `const PrefabOverrideSet*`, spawn에 준 집합 = 추적 항목 `overrides`):
+
+- 원형이 층 원형이면 spawned가 있어야 하고 그 NestedInstance 목록이 `LayeredNested()`와 같아야 한다(아니면 `InvalidArgument`). 수집은 그 NestedInstance 추가 노드를 spawned 순서로 **추가 노드 맨 앞**에 그대로 낸다(NodeGuid·prefab·transform — 객체가 없어 payload 참조·부모가 가리키지 않으므로 위치는 번호 안정만 정한다). 층 노드는 원형 노드라 값·삭제 항목이 경로 `[G, …]` 주소로 나오고, 참조 값은 층째 주소 표 번호, `SoftEntityId`는 원형 frame `Derive(G, X)`로 되돌린다(되돌림 표가 `NodeEntity`라 그대로다).
+- 평범한 원형에 spawned를 주면 NestedInstance가 없어야 한다(있으면 `InvalidArgument`). `CapturePrefabPlacement`는 늘 spawned = 추적 항목 `overrides`를 넘긴다.
+
+**추적 항목 소비자**(15.29.6 사소 — 층 원형에서 바뀌는 것):
+
+| 소비자 | 층 원형 인스턴스 |
+|---|---|
+| `FindPrefabNode`(Guid·주소) | 층 노드 = 원형 `FindNode([G, …], X)` — 그대로. G 자체(NestedInstance 추가 노드)는 `added` handle null → `NotFound` |
+| `RevertPrefabOverride` | 층 노드의 원형 값 = G 원형 값(층 원형 본문) — 그대로 |
+| `PrefabExplicitOverrides` | 주소 열쇠 `[G, …]` — 그대로 |
+| 수집·`CapturePrefabPlacement` | `spawned`(위) |
+| `SetPrefabInstanceTransform` | 층 root 앵커 frame에 G transform — 그대로 |
+| 레벨 복제 배치 다시 매기기(`PrefabPlacementRemap`) | 레벨 배치는 NestedInstance를 담지 않는다(P6-D8) — 해당 없음 |
+| `DuplicatePrefabPlacement` | 사본 spawn은 `SpawnPrefabPlacement`라 NestedInstance 집합을 `Unsupported`로 거부한다(Error 로그 그대로 — prefab 편집 World 안 복사는 ST) |
+| `FindAddedSubobject`·추적 항목 `added` | NestedInstance 자리 handle null(건너뜀) — 그대로 |
+| 저장 중첩 대상 표·shear | 층 노드 주소 `[N, G, …]`·Entity `Derive(N, Derive(G, X))`, 층 root frame — 그대로 |
+
+**열기**(`OpenPrefabAssetForEditing`): 15.29.4 2의 `Unsupported`를 없앤다. variant `overrides`나 `nested[i].overrides`에 NestedInstance가 있으면 기준(variant는 base, 중첩은 `nested[i].prefab`)과 NestedInstance마다 그 prefab의 원형을 `placements.Archetypes().resolve`로 얻어(공급 계약 — 원형 에셋 = 요청 에셋) `MakePrefabLayeredArchetype` → `SpawnPrefabArchetype`(추적, instanceGuid·transform·overrides·`clearUnmatchedEntities`는 지금 값)이다. 중첩 배치의 `baseRevision`이 지금 키와 다르면 `SpawnPrefabPlacement`와 같은 Warning(`PrefabPlacementRevisionChanged`)을 남긴다. NestedInstance가 없으면 지금 길 그대로다.
+
+**저장**: 바뀌는 것 없다 — 수집이 NestedInstance와 층 주소를 내고, 모양·걷기(NestedInstance 자식)·의존(Hard)·revision이 이미 그 칸을 다룬다.
+
+**나누기**:
+
+| 단계 | 내용 | 시험 |
+|---|---|---|
+| PF6e3a | 층 원형, spawn·`BuildOverridePlan` 원형 안 층, 수집 `spawned`, 열기 | 아래 |
+| PF6e3b | 세션 추가 중첩 더하기·빼기(다시 spawn + 본문 → 그 인스턴스 행 다시 잇기) | 착수 때 |
+
+PF6e3a 시험:
+
+- `PrefabLayered_ArchetypeShape`(Prefab): 기준 + 추가 중첩 둘(같은 prefab 두 번 — 경로로 갈림) → 노드 수·경로 머리·`NodeEntity`·경로 transform·`Asset()`/`ResolvedRevision()` = 기준·`LayeredNested()`, 계약 위반(수 다름·에셋 다름·Cooked 원형) `InvalidArgument`.
+- `PrefabLayered_SpawnMatchesExpansion`(Prefab): 층 몫 값·삭제·주 층 → 층 노드 `SoftEntityId`·강한 참조가 있는 variant 집합 S로, 층 원형 + S 추적 spawn과 그 variant의 게임 펼침(`GetPrefabArchetype`) spawn이 같은 노드 값·Entity·월드 행렬을 낸다.
+- `PrefabSpawn_LayeredArchetypeContract`(Prefab): 층 원형에 overrides 없음·NestedInstance 목록 다름·추적 아님·Cooked 구성 → `InvalidArgument`, 평범한 원형 + NestedInstance → `Unsupported`(그대로).
+- `PrefabEditing_VariantAddedNestedRoundTrip`: 손으로 만든 variant 집합(추가 중첩 G + 층 노드 값·층 노드 삭제 + 기준 노드 `SoftEntityId` → G Actor) 저장 → 열기 → 층 Actor Entity `Derive(V, Derive(G, X))`·값·G transform 월드 행렬·진단 없음 → 그대로 다시 저장하면 같은 칸 → 층 노드 값 하나 더 → 경로 `[G, …]` 값 항목, 다시 열면 두 값.
+- `PrefabEditing_NestedAddedNestedRoundTrip`: 바깥 본문 + 중첩 N(overrides에 추가 중첩 G) + 본문 → `[N, G, X]` 행·`SoftEntityId` → 열기 → 행 대상·Entity가 맞고 다시 저장하면 같은 칸.
+- `PrefabEditing_RevertLayerNode`: 층 노드 값을 G 원형 값으로 되돌리면 다음 저장에서 그 항목이 빠진다. `FindPrefabNode`가 층 노드를 찾고 G 자체는 `NotFound`.
+- `PrefabEditing_CollectLayeredContract`: 층 원형 인스턴스 수집에 spawned 없음·목록 다름, 평범한 원형에 NestedInstance spawned → `InvalidArgument`.
+- `PrefabEditing_OpenRejectsUnsupportedComposition`은 NestedInstance 몫을 빼고 `PlacePrefabArchetype` 펼친 원형 거부만 남긴다.
