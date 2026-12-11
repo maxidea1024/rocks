@@ -1,6 +1,6 @@
 ## 46. Widget 편집 메타 이관(CU1f-UI)
 
-- 상태: 개정 7(2026-12-11 — WM4 구현 기록 46.6절, TextLayout `clipText`를 기반 `clipping`으로 합침). 개정 6(2026-12-11 — WM3 범위에 SizeBox 재정의 토글 분리, WM3 구현 기록 46.6절). 개정 5(2026-12-11 — WM2 구현 기록 46.6절: Widget·UserWidget·slot 기반·Controls 지정자, Text 필드 `MultiLine` 허용, 리뷰 반영: ComboBox 기반 두 필드, CheckBox Help, ExpandableArea 머리 표지 노출 안 함). 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
+- 상태: 개정 8(2026-12-11 — WM5 구현 기록 46.6절, BackgroundBlur 반경 토글 분리). 개정 7(2026-12-11 — WM4 구현 기록 46.6절, TextLayout `clipText`를 기반 `clipping`으로 합침). 개정 6(2026-12-11 — WM3 범위에 SizeBox 재정의 토글 분리, WM3 구현 기록 46.6절). 개정 5(2026-12-11 — WM2 구현 기록 46.6절: Widget·UserWidget·slot 기반·Controls 지정자, Text 필드 `MultiLine` 허용, 리뷰 반영: ComboBox 기반 두 필드, CheckBox Help, ExpandableArea 머리 표지 노출 안 함). 개정 4(2026-12-11 — WM1 리뷰 반영: 글 상자·제목 줄 영역 자르기 Inherit, UserWidget·HardwareVisibility SelfHitTestInvisible, ApplyVisibility hook, Visible로 바뀌는 글·스로버·PostBufferUpdate 기록). 개정 3(2026-12-11 — WM1 구현 기록 46.6절, 이름 바뀐 필드 목록 정정, ScrollBox 배치 토글, DynamicEntryBox 자르기). 개정 2(2026-12-11 — 교차검증 반영: 적용 순서 기반 먼저, 기본값은 UE 생성자 값과 예외 표, 터치 방식 enum 따로, 방향·공간 bool도 enum, 가로·세로 정렬 enum 둘, 바이너리·쿠킹 재생성). 개정 1(2026-12-11 — 설계)
 - 관련: [편집 메타](../EditorMetadata/README.ko.md) 4.5절 이관(CU1f), [5장 이관 기록](../EditorMetadata/05-Migration/README.ko.md), 7.3절 (a) 노출·편집 위치, 21.5a절 Widget 층 형식.
 
 UiWidget·UiScreens·UiWorld의 `ROCKS_PROPERTY`에 편집 지정자를 붙인다. 이 세 모듈은 UI 세션 몫이다(2026-12-07 CU1f 분담). 근거 표(필드마다 UE 5.8 `UPROPERTY` 파일·행)는 EditorMetadata 5.34절부터 적는다. 필드 주석에는 근거를 적지 않는다(4.5절 원칙).
@@ -148,6 +148,7 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 | WM2 | 끝(2026-12-11, 리뷰 반영) |
 | WM3 | 끝(2026-12-11, 리뷰 반영) |
 | WM4 | 끝(2026-12-11, 리뷰 반영) |
+| WM5 | 끝(2026-12-11, 리뷰 반영) — CU1f-UI 끝 |
 
 **WM1(2026-12-11)**
 
@@ -210,3 +211,13 @@ EditorMetadata 5.1절 규칙을 그대로 쓴다. Widget에 따로 정할 것만
 5. 필드별 enum 거름 요구를 EditorMetadata 2장 마지막 표에 기록했다(ListView 막대 가시성 Auto·Always). 지정자가 생기기 전까지 Help와 setter 거부다.
 6. 확인: EngineTests 빌드(메타 컴파일), UiWidget 시험 87 통과.
 7. 리뷰 반영(Medium 1·Low 6): `wrapWidth`의 `EnableIf = "!autoWrapText"`를 뺐다 — 자동 줄바꿈이 켜져도 0이 아닌 너비는 상한이다(UE도 같다). 토글이 뒤에 보이던 선언 순서를 UE 순서로 옮겼다(방사 설정·줄바꿈 묶음·EditableText `text` 첫 칸). ScrollBox 배치에 `ShowIf = "showScrollbar"`, `entrySpacing`에 Radial 제외 조건, NavBar `ButtonWidgetType` 기록, `errorText` Help 보강. 하위 클래스별 메타 재정의 요구를 EditorMetadata 2.10절에 적었다.
+
+**WM5(2026-12-11)**
+
+1. 지정자: EditorMetadata [5.37절](../EditorMetadata/05-Migration/5.37-UiWidgetEffectsScreensWorld.ko.md) 표대로 Effects(BackgroundBlur·GlassSurface·OffscreenLayer·PostBufferUpdate와 `PostBufferEntry` 멤버·ShadowBox), Viewport 배경, WindowTitleBarArea, UiScreens(HardwareVisibility·Screen·`ScreenInputConfig` 멤버), UiWorld(WorldWidgetComponent)에 붙였다.
+2. BackgroundBlur: `blurRadius` -1(자동)을 토글 `overrideBlurRadius`(`InlineToggle`, 새 필드 ids 1)와 값(0–255, 기본 0)으로 나눴다. `SetBlurRadius`는 0–255만 받고 토글을 켜며, 새 `UseAutoBlurRadius`가 토글만 끈다. Element에는 토글이 꺼지면 `AutoBlurKernelSize`를 넘긴다. Widget `SetBlurRadius`를 부르는 곳과 BackgroundBlur를 담은 저장 에셋은 없었다.
+3. 조건: ShadowBox `cornerRadius`는 Box 모양일 때만.
+4. 노출 안 함: WidgetAsset 필드(Designer·바인딩 패널), WidgetAnimation·트랙(Sequencer 몫), Viewport 뷰 상태, ScreenTabList 장부 — 5.37절.
+5. 시험 `UiWidget_BackgroundBlurRadiusToggleSurvivesRebuild`: 자동 기본, 경계 0·255와 고정 값이 칠하기에 들어감, 범위 밖·-1은 값·토글을 그대로 두고 거부, 다시 만든 Element가 토글을 따름, 자동으로 되돌려도 값이 남고(`BlurRadius()`) 꺼진 토글에 값이 남은 채 다시 만들어도 자동, `SetBlurRadius(BlurRadius())`로 다시 켬.
+6. 리뷰 반영: ShadowBox `shadowSpread`에 Box 조건(Content는 spread를 거부한다)과 `shape` 맨 앞 선언, BackgroundBlur 읽기 함수 `BlurRadius`·`IsBlurRadiusOverridden`과 잘못된 에셋 값 Warning 한 번(조용한 대체 없앰), WorldWidgetComponent `playerId` 화면 공간 조건, GlassSurface 모양 우선순위 Help, WindowTitleBarArea UE DisplayName, 5.37절 "Rocks에 없는 UE 필드" 목록, EditorMetadata 2.10절 요구 둘(HardwareVisibility `hiddenMode` enum 거름, Screen `actionDomain` 선택 목록).
+7. 검증: EngineTests 빌드(메타 컴파일), UiWidget·UiScreens·UiWorld 통과, Strata 빌드와 `RocksStrata --self-test` 통과.

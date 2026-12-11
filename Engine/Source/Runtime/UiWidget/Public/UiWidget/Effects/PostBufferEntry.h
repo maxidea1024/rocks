@@ -8,8 +8,10 @@ namespace rocks::ui {
 ROCKS_STRUCT()
 struct PostBufferEntry {
     ROCKS_GENERATED_BODY()
-    ROCKS_PROPERTY() int32 channel = 0;
-    ROCKS_PROPERTY() float blurStrength = 0;
+    ROCKS_PROPERTY(Edit, Category = "Behavior", Min = 0, Max = 4) int32 channel = 0;
+    ROCKS_PROPERTY(Edit, Category = "Behavior", Min = 0,
+                   Help = "Blur applied while copying into the buffer; 0 copies without blurring.")
+    float blurStrength = 0;
 };
 
 } // namespace rocks::ui

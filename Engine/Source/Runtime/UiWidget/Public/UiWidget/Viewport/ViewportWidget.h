@@ -33,7 +33,9 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "background") LinearColor background_ { 0, 0, 0, 1 };
+    ROCKS_PROPERTY(Name = "background", Edit, Category = "Appearance",
+                   DisplayName = "Background Color")
+    LinearColor background_{0, 0, 0, 1};
     ROCKS_PROPERTY(ReadOnly, Name = "viewLocation") Vec3 viewLocation_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "viewRotation") Quat viewRotation_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "fieldOfView") float fieldOfView_ = 90;

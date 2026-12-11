@@ -27,10 +27,13 @@ private:
     // hiddenMode가 Hidden·Collapsed가 아니면 Collapsed다(한 번 Warning).
     Visibility HiddenVisibility() noexcept;
     void Unsubscribe() noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "deviceMask")
+    ROCKS_PROPERTY(ReadOnly, Name = "deviceMask", Edit, Category = "Visibility",
+                   DisplayName = "Visible Devices")
     WidgetInputDeviceMask deviceMask_ = AllWidgetInputDevices;
     // 장치가 mask 밖일 때 쓰는 값이다(Hidden 또는 Collapsed).
-    ROCKS_PROPERTY(ReadOnly, Name = "hiddenMode")
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "hiddenMode", Edit, Category = "Visibility", DisplayName = "Hidden Type",
+        Help = "Collapsed or Hidden; other values fall back to Collapsed with a warning.")
     WidgetVisibility hiddenMode_ = WidgetVisibility::Collapsed;
     ROCKS_NATIVE() SharedPtr<ScreenDeviceState> state_;
     ROCKS_NATIVE() DelegateHandle handle_ {};
