@@ -20,14 +20,34 @@ public:
 private:
     friend class StackPanelWidget;
     Result<void> Configure(const StackSlot& layout) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "rule") WidgetSizeRule rule_ = WidgetSizeRule::Auto;
-    ROCKS_PROPERTY(ReadOnly, Name = "weight") float weight_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "minSize") float minSize_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "maxSize") float maxSize_ = NumericLimits<float>::Max();
-    ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "alignment") WidgetAlignment alignment_ = WidgetAlignment::Fill;
-    ROCKS_PROPERTY(ReadOnly, Name = "mainAlignment")
+    ROCKS_PROPERTY(ReadOnly, Name = "rule", Edit, Category = "Layout", DisplayName = "Size Rule")
+    WidgetSizeRule rule_ = WidgetSizeRule::Auto;
+    ROCKS_PROPERTY(ReadOnly, Name = "weight", Edit, Category = "Layout",
+                   DisplayName = "Fill Weight", Min = 0, EnableIf = "rule != WidgetSizeRule::Auto")
+    float weight_ = 1;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "shrinkWeight", Edit, Category = "Layout", Advanced, Min = 0,
+        EnableIf = "rule == WidgetSizeRule::FillContent",
+        Help = "Share of the shortfall this slot gives up when Fill Content slots must shrink, "
+               "scaled by the slot's content size.")
+    float shrinkWeight_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "minSize", Edit, Category = "Layout", Advanced, Min = 0,
+                   Help = "Smallest size along the stack direction.")
+    float minSize_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "maxSize", Edit, Category = "Layout", Advanced, Min = 0,
+                   Help = "Largest size along the stack direction.")
+    float maxSize_ = NumericLimits<float>::Max();
+    ROCKS_PROPERTY(ReadOnly, Name = "padding", Edit, Category = "Layout", Min = 0,
+                   Help =
+                       "X and Y are space before and after along the stack direction; Z and W are "
+                       "space before and after across it.")
+    Vec4 padding_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "alignment", Edit, Category = "Layout",
+                   DisplayName = "Cross Alignment", Help = "Alignment across the stack direction.")
+    WidgetAlignment alignment_ = WidgetAlignment::Fill;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "mainAlignment", Edit, Category = "Layout", Advanced,
+        Help = "Alignment along the stack direction when the slot is larger than its content.")
     WidgetAlignment mainAlignment_ = WidgetAlignment::Fill;
-    ROCKS_PROPERTY(ReadOnly, Name = "shrinkWeight") float shrinkWeight_ = 1;
 };
 } // namespace rocks::ui

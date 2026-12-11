@@ -90,10 +90,14 @@ constexpr double DepthRampFar = 400.0;
 constexpr int32 OpacityRampFirstRow = 40;
 constexpr int32 OpacityRampEndRow = NonProfileRow;
 constexpr double OpacityRampMax = 0.2;
-// 분류 문턱이다: 1을 넘으면 passthrough 타일이 생기지 않는다(32.8.3절). 이 시험은 모든 산란 픽셀을
-// setup·분리형으로 대조하므로 passthrough를 끈다 — opacity 경사 띠의 낮은 opacity는 중심 CDF가
-// 1이라 기본 문턱 1에서 passthrough가 된다(측정). passthrough 경로는 장면 I 시험이 본다.
-constexpr float NoPassthroughSubpixelThreshold = 2.0f;
+// GPU 타일 목록으로 표시한 산란 extent 픽셀 종류다(32.8.4절): passthrough 타일은 Setup을 쓰지 않고
+// SubpassTwo에 setup 값과 알파 mask를 바로 쓴다. 분류 문턱은 기본 1(UE)이고, HalfRes 경사 장면의
+// opacity 띠는 낮은 opacity라 중심 CDF가 1이어서 passthrough 타일이 된다(측정 120 픽셀).
+// passthrough 대조 픽셀의 HalfRes 최소 수다(그 경로를 거쳐 재합성까지 가는 것을 본다).
+constexpr uint8 ScatterPixelOutsideTiles = 0;
+constexpr uint8 ScatterPixelNonPassthrough = 1;
+constexpr uint8 ScatterPixelPassthrough = 2;
+constexpr uint32 MinimumPassthroughPixels = 64;
 // 저장 base color(GBuffer C byte)다.
 constexpr uint8 StoredBaseColorBytes[3] = {204, 153, 102};
 // LerpFactor 척도 단언: 0.05 < LerpFactor < 0.95인 픽셀과 opacity 몫 < 1인 픽셀의 최소 수, 재합성이
@@ -336,14 +340,75 @@ double MaxChannelChange(const Vec4d& a, const Vec4d& b) noexcept {
 // GPU 결과 셋과 재합성 결과(장면 extent)다.
 struct ScatterResult {
     explicit ScatterResult(Allocator& allocator) noexcept
-        : setup(allocator), one(allocator), two(allocator), recombined(allocator) {
+        : setup(allocator), one(allocator), two(allocator), recombined(allocator),
+          kinds(allocator) {
     }
 
     Array<Vec4d> setup;
     Array<Vec4d> one;
     Array<Vec4d> two;
     Array<Vec4d> recombined;
+    // 산란 extent 픽셀의 GPU 타일 종류(ScatterPixel*)다.
+    Array<uint8> kinds;
 };
+
+// GPU 타일 목록(AllNonPassthrough·Passthrough)과 개수를 읽어 산란 extent 픽셀마다 종류를 표시한다.
+bool ReadTileKinds(ScatterRig& rig, render::RenderHandle listsHandle,
+                   render::RenderHandle countsHandle, IntVec2 tileDimension,
+                   const render::SubsurfaceViewport& viewport, Array<uint8>& out) noexcept {
+    const usize tileCount = static_cast<usize>(tileDimension.x) * tileDimension.y;
+    Array<uint32> lists(rig.allocator);
+    Array<uint32> counts(rig.allocator);
+    auto listsBuffer = rig.handles.Buffer(listsHandle);
+    auto countsBuffer = rig.handles.Buffer(countsHandle);
+    const usize pixels = static_cast<usize>(viewport.extent.x) * viewport.extent.y;
+    if (tileCount == 0 || !listsBuffer || !countsBuffer ||
+        !lists.TryResize(tileCount * render::SubsurfaceTileTypeCount) ||
+        !counts.TryResize(render::SubsurfaceTileTypeCount) || !out.TryResize(pixels) ||
+        !rig.device
+             .ReadBuffer(
+                 listsBuffer.Value(), 0,
+                 Span<uint8>(reinterpret_cast<uint8*>(lists.Data()), lists.Size() * sizeof(uint32)))
+             .IsOk() ||
+        !rig.device
+             .ReadBuffer(countsBuffer.Value(), 0,
+                         Span<uint8>(reinterpret_cast<uint8*>(counts.Data()),
+                                     counts.Size() * sizeof(uint32)))
+             .IsOk()) {
+        return false;
+    }
+
+    for (usize index = 0; index < pixels; ++index) {
+        out[index] = ScatterPixelOutsideTiles;
+    }
+
+    const uint32 types[2] = {render::SubsurfaceTileTypeAllNonPassthrough,
+                             render::SubsurfaceTileTypePassthrough};
+    const uint8 marks[2] = {ScatterPixelNonPassthrough, ScatterPixelPassthrough};
+    const int32 tileSize = static_cast<int32>(render::SubsurfaceTileSize);
+    for (uint32 type = 0; type < 2; ++type) {
+        if (counts[types[type]] > tileCount) {
+            return false;
+        }
+
+        for (uint32 entry = 0; entry < counts[types[type]]; ++entry) {
+            const uint32 packed = lists[types[type] * tileCount + entry];
+            const int32 tileX = static_cast<int32>(packed & render::SubsurfaceTileCoordMask);
+            const int32 tileY = static_cast<int32>((packed >> render::SubsurfaceTileCoordBits) &
+                                                   render::SubsurfaceTileCoordMask);
+            for (int32 local = 0; local < tileSize * tileSize; ++local) {
+                const int32 x = viewport.rectMin.x + tileX * tileSize + local % tileSize;
+                const int32 y = viewport.rectMin.y + tileY * tileSize + local / tileSize;
+                if (x < viewport.rectMin.x + viewport.rectSize.x &&
+                    y < viewport.rectMin.y + viewport.rectSize.y) {
+                    out[static_cast<usize>(y) * viewport.extent.x + x] = marks[type];
+                }
+            }
+        }
+    }
+
+    return true;
+}
 
 // 그래프 한 번의 재합성 선택이다: 모드(SubsurfaceRecombineMode*)와 Tint 0 atlas를 쓰는가.
 struct RecombineChoice {
@@ -384,6 +449,9 @@ bool RunScatterGraph(ScatterRig& rig, const ScatterScene& scene,
 
     ScatterCheck(ok, "the synthetic inputs are created");
     render::RenderHandle exported[4] = {};
+    render::RenderHandle tileExported[2] = {};
+    IntVec2 tileDimension;
+    render::SubsurfaceViewport tileViewport;
     uint32 tileFailures = 0;
     uint32 separableFailures = 0;
     uint32 recombineFailures = 0;
@@ -415,7 +483,7 @@ bool RunScatterGraph(ScatterRig& rig, const ScatterScene& scene,
         tiles.viewRectMin = IntVec2(0, 0);
         tiles.renderSize = size;
         tiles.halfRes = halfRes;
-        tiles.subpixelThreshold = NoPassthroughSubpixelThreshold;
+        tiles.subpixelThreshold = render::DefaultSubsurfaceSubpixelThreshold;
         tiles.sssScaleX = sssScaleX;
         tiles.bindings = &bindings;
         tiles.bindFailures = &tileFailures;
@@ -487,6 +555,22 @@ bool RunScatterGraph(ScatterRig& rig, const ScatterScene& scene,
             exported[index] = handle ? handle.Value() : render::RenderHandle{};
         }
 
+        // 타일 목록·개수(passthrough 타일 표시)다.
+        const render::GraphBuffer tileBuffers[2] = {
+            ok ? classified.Value().lists : render::GraphBuffer{},
+            ok ? classified.Value().counts : render::GraphBuffer{}};
+        for (uint32 index = 0; ok && index < 2; ++index) {
+            auto handle =
+                graph.ExportBuffer(tileBuffers[index], graphics::ResourceAccess::SrvCompute);
+            ok = handle.IsOk();
+            tileExported[index] = handle ? handle.Value() : render::RenderHandle{};
+        }
+
+        if (ok) {
+            tileDimension = classified.Value().tileDimension;
+            tileViewport = classified.Value().viewport;
+        }
+
         auto executed =
             ok ? graph.Execute() : Result<void>::Failure(rocks::ErrorCode::InvalidArgument);
         ScatterCheck(executed.IsOk(), "the subsurface scatter graph executes");
@@ -504,9 +588,15 @@ bool RunScatterGraph(ScatterRig& rig, const ScatterScene& scene,
     ok = ok && ReadHalfImage(rig, exported[0], scatterExtent, result.setup) &&
          ReadHalfImage(rig, exported[1], scatterExtent, result.one) &&
          ReadHalfImage(rig, exported[2], scatterExtent, result.two) &&
-         ReadHalfImage(rig, exported[3], size, result.recombined);
-    ScatterCheck(ok, "the subsurface scatter textures read back");
+         ReadHalfImage(rig, exported[3], size, result.recombined) &&
+         ReadTileKinds(rig, tileExported[0], tileExported[1], tileDimension, tileViewport,
+                       result.kinds);
+    ScatterCheck(ok, "the subsurface scatter textures and tile lists read back");
     for (const render::RenderHandle handle : exported) {
+        rig.Retire(handle);
+    }
+
+    for (const render::RenderHandle handle : tileExported) {
         rig.Retire(handle);
     }
 
@@ -705,6 +795,8 @@ void CheckScatter(ScatterRig& rig, const ScatterScene& scene,
     uint32 setupMismatches = 0;
     uint32 setupCompared = 0;
     uint32 outsideNonZero = 0;
+    uint32 passthroughCompared = 0;
+    uint32 passthroughMismatches = 0;
     uint32 stageMismatches[2] = {};
     uint32 stageCompared[2] = {};
     uint32 stageAmbiguous[2] = {};
@@ -719,6 +811,34 @@ void CheckScatter(ScatterRig& rig, const ScatterScene& scene,
                                           IsZero(result.two[index])
                                       ? 0u
                                       : 1u;
+                continue;
+            }
+
+            const uint8 kind = result.kinds[index];
+            if (kind == ScatterPixelPassthrough) {
+                // passthrough 타일: Setup·SubpassOne은 지운 0, SubpassTwo는 setup 값에 알파 mask
+                // 1이다 (분리형을 돌지 않는다 — 32.8.4절).
+                ++passthroughCompared;
+                const Vec4d expected(setup.x, setup.y, setup.z, 1.0);
+                const Vec4d& gpu = result.two[index];
+                if (!IsZero(result.setup[index]) || !IsZero(result.one[index]) ||
+                    !ColorNear(gpu, expected) || gpu.w != expected.w) {
+                    if (passthroughMismatches < 4) {
+                        printf("    %s subsurface scatter %s passthrough (%d, %d): GPU (%.4f %.4f "
+                               "%.4f %.3f) CPU (%.4f %.4f %.4f %.3f)\n",
+                               scatterBackend, label, x, y, gpu.x, gpu.y, gpu.z, gpu.w, expected.x,
+                               expected.y, expected.z, expected.w);
+                    }
+
+                    ++passthroughMismatches;
+                }
+
+                continue;
+            }
+
+            // 산란 픽셀은 늘 어느 타일에 든다.
+            if (kind != ScatterPixelNonPassthrough) {
+                ++setupMismatches;
                 continue;
             }
 
@@ -769,13 +889,16 @@ void CheckScatter(ScatterRig& rig, const ScatterScene& scene,
         }
     }
 
-    printf("    %s subsurface scatter %s: setup %u px (%u mismatches), horizontal %u compared "
-           "(%u ambiguous, %u mismatches), vertical %u compared (%u ambiguous, %u mismatches), "
-           "outside non-zero %u, changed beyond tolerance %u\n",
-           scatterBackend, label, setupCompared, setupMismatches, stageCompared[0],
-           stageAmbiguous[0], stageMismatches[0], stageCompared[1], stageAmbiguous[1],
-           stageMismatches[1], outsideNonZero, changed);
+    printf(
+        "    %s subsurface scatter %s: setup %u px (%u mismatches), passthrough %u px (%u "
+        "mismatches), horizontal %u compared (%u ambiguous, %u mismatches), vertical %u compared "
+        "(%u ambiguous, %u mismatches), outside non-zero %u, changed beyond tolerance %u\n",
+        scatterBackend, label, setupCompared, setupMismatches, passthroughCompared,
+        passthroughMismatches, stageCompared[0], stageAmbiguous[0], stageMismatches[0],
+        stageCompared[1], stageAmbiguous[1], stageMismatches[1], outsideNonZero, changed);
     ScatterCheck(setupCompared > 0 && setupMismatches == 0, "setup matches the CPU reference");
+    ScatterCheck(passthroughMismatches == 0,
+                 "passthrough tiles write the setup value with a mask alpha to SubpassTwo only");
     ScatterCheck(stageMismatches[0] == 0 && stageMismatches[1] == 0,
                  "the separable passes match the CPU reference");
     ScatterCheck(outsideNonZero == 0, "pixels without scattering stay zero");
@@ -783,6 +906,8 @@ void CheckScatter(ScatterRig& rig, const ScatterScene& scene,
     CheckZeroTintMatchesBypass(rig, scene, bindings, halfRes, sssScaleX, extent, result);
     if (halfRes) {
         ScatterCheck(changed > 0, "the HalfRes kernel changes pixels beyond the tolerance");
+        ScatterCheck(passthroughCompared >= MinimumPassthroughPixels,
+                     "the HalfRes low opacity band classifies passthrough tiles");
         return;
     }
 

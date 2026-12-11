@@ -9,7 +9,8 @@ namespace rocks::ui {
 ROCKS_STRUCT()
 struct WidgetNavigationRule {
     ROCKS_GENERATED_BODY()
-    ROCKS_PROPERTY() WidgetNavigationRuleKind rule = WidgetNavigationRuleKind::Escape;
-    ROCKS_PROPERTY() Guid target {};
+    ROCKS_PROPERTY(Edit, Category = "Navigation")
+    WidgetNavigationRuleKind rule = WidgetNavigationRuleKind::Escape;
+    ROCKS_PROPERTY(Edit, Category = "Navigation", DisplayName = "Widget To Focus") Guid target {};
 };
 } // namespace rocks::ui

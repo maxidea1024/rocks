@@ -1093,8 +1093,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
 
         if (kind == static_cast<usize>(ScriptContextKind::Count)) {
             return refuse(ErrorCode::Unsupported,
-                          "the context is not available yet (Session, Input and Time: EI5; "
-                          "Caller: networking)");
+                          "the context is not available yet (Session and Input: EI5; Caller: "
+                          "networking; Time has no context object)");
         }
 
         binding.context = static_cast<ScriptContextKind>(kind);

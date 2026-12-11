@@ -75,9 +75,11 @@ private:
     // 놓인 에셋 인스턴스를 위젯에서도 놓는다.
     void DropStaleDynamicMaterial(const Element* element) noexcept;
 
-    ROCKS_PROPERTY(Name = "imageSize") Vec2 imageSize_ {};
-    ROCKS_PROPERTY(Name = "tint") LinearColor tint_ { 1, 1, 1, 1 };
-    ROCKS_PROPERTY(Name = "resource") SoftObjectRef<Object> resource_;
+    ROCKS_PROPERTY(Name = "imageSize", Edit, Category = "Appearance", Min = 0) Vec2 imageSize_ {};
+    ROCKS_PROPERTY(Name = "tint", Edit, Category = "Appearance", DisplayName = "Color And Opacity")
+    LinearColor tint_{1, 1, 1, 1};
+    ROCKS_PROPERTY(Name = "resource", Edit, Category = "Appearance", DisplayName = "Image")
+    SoftObjectRef<Object> resource_;
     ROCKS_NATIVE() Brush brush_ {.mode = BrushMode::None };
     // dynamicAsset_ 키의 lease다(인스턴스가 칸 텍스처를 쓰는 동안 쥔다). materialBrush_ 앞에 둔다 —
     // 소멸 때 인스턴스가 lease보다 먼저 놓인다.

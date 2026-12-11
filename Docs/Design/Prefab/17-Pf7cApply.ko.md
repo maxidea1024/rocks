@@ -156,6 +156,8 @@ Apply로 I의 추가 노드 X가 P' 노드가 된다. 본문 층·variant면 주
 
 #### 16.28.9 안쪽 목표 적용 (PF7c3)
 
+구현 단위는 16.29.13절([20-Pf7c3Inner](20-Pf7c3Inner.ko.md))이 정한다: 목표는 Apply 한 번에 하나이고, 빼기는 `SubtractPrefabOverrideSet`이며, 같은 World Entity 대응표는 필요 없다(개정 118).
+
 항목마다 목표 원형 T를 고를 수 있다. 목표는 그 항목 노드를 품은 층 사슬의 원형이다: I의 prefab P, P가 variant면 기준 사슬의 각 prefab, 중첩 노드면 그 중첩 prefab N과 N 안쪽.
 
 - T에 올릴 S_T는 16.28.4절처럼 T의 주소 체계로 옮긴 항목이다(경로 머리를 T까지 벗긴다).
@@ -265,7 +267,7 @@ Result<PrefabApplyResult> ApplyPrefabInstance(const PrefabApplyInput& input, Ass
   - 행으로 담을 수 없는 자리(Map·Set 원소 안, attachParent — 14.8절)는 준비 단계에서 `CrossLayer`로 분류한다(올리지 않음). 열기·저장에서 늦게 실패하지 않는다.
   - 16.28.6절 교차 고침 문단과 16.28.11절 플래너 언급은 이것으로 바뀐다.
 - **R5 — 안쪽 목표**:
-  - 전파는 모든 저장이 끝난 뒤 원 World마다 `RebasePrefabWorldInstances`를 한 번 부른다(해석 키가 층마다 비교되므로 충분하다). 저장마다 전파하지 않는다. 명시 열쇠 정리는 그 뒤 I를 instanceGuid 열쇠(`FindInstanceByGuid`)로 다시 찾아 한다.
+  - 전파는 모든 저장이 끝난 뒤 원 World마다 `RebasePrefabWorldInstances`를 한 번 부른다(해석 키가 층마다 비교되므로 충분하다). 저장마다 전파하지 않는다. 명시 열쇠 정리는 그 뒤 I를 전파 결과 원소(`old == instance`)로 찾아 한다(개정 118 — 16.29.13절).
   - `CrossLayer`·`External` 분류는 목표 T 기준으로 다시 한다(T 밖 노드를 가리키는 참조).
   - 사이 층 빼기는 층마다 그 층 주소 체계로 옮긴 (주소, 단위)·key를 뺀다(예: P의 `O_{N1}`과 N1 prefab의 `nested[N2].overrides`). 시험 `PrefabApply_InnerTargetTwoLevels`.
   - 저장 순서·부분 성공 규칙(16.28.9절)은 그대로다. 전파는 부분 성공이어도 마지막에 한 번 한다.

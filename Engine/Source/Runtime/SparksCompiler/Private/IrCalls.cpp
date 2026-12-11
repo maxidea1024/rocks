@@ -118,6 +118,15 @@ uint32 IrBuilder::LowerMember(uint32 node) noexcept {
         return NoIrRegister; // 함수·이벤트(호출·await가 본다)
     }
 
+    // `Time.X`는 수신자 없는 언어 함수 호출이다(문맥 값을 만들지 않는다 — ScriptRuntime 22장
+    // e-D2, 받는 쪽은 검사기가 문맥 이름 `Time`으로 맞췄다).
+    if (entry.kind == SymbolKind::LanguageField && entry.owner != NoSymbol &&
+        entry.owner == checker_.binder_.timeType_) {
+        const uint32 result = NewValue(type);
+        Add(IrOp::Call, result, AddOperands(Span<const uint32>()), 0, symbol, node, IrCallDirect);
+        return result;
+    }
+
     const uint32 objectNode = tree_->Child(node, 0);
     const bool chained = (tree_->Node(node).flags & SyntaxFlags::NullConditional) != 0;
     const uint32 object = Lower(objectNode, NoType);

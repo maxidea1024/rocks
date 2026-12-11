@@ -79,7 +79,7 @@ CU1e2 구현 결정(UE `Core/Private/Math/UnitConversion.cpp`·`Public/Math/Unit
 
 | Rocks | UE 5.8 | 의미 |
 |---|---|---|
-| `MultiLine` | `MultiLine`(20회) | 여러 줄 입력(Shift+Enter 줄바꿈 — `SPropertyEditorText.cpp:94-118`). 문자열(`Utf8String`) 필드와 그 배열, 그리고 표시 문구 `Text` 필드(값 종류가 생기면 — [현지화](../Localization/README.ko.md) 6.4절)에만 |
+| `MultiLine` | `MultiLine`(20회) | 여러 줄 입력(Shift+Enter 줄바꿈 — `SPropertyEditorText.cpp:94-118`). 문자열(`Utf8String`) 필드와 표시 문구 `Text` 필드([현지화](../Localization/README.ko.md) 6.4절), 그 배열에만 |
 | `Options = "Function"` 또는 `"Type::Function"` | `GetOptions`(21회) | 값 후보 목록 콤보. 앞 형식은 같은 클래스(기반 포함)의 `ROCKS_FUNCTION(Pure)` 인자 없는 멤버 함수, 뒤 형식은 그 타입의 static `ROCKS_FUNCTION(Pure)`이다(UE도 `"Class.Function"` static을 받는다 — `PE/PropertyEditorUtils.cpp:49-58`). 반환은 `Array<String>` 또는 `Array<Name>`(UE `TArray<FString>`·`TArray<FName>` — 같은 파일 45-140행). EditorOnly 함수는 안 된다(EM-D12). String·Name 필드와 그 배열에만. struct 멤버는 static 형식만 쓴다(주인 객체가 없다). 여러 대상이면 후보의 교집합(UE와 같다) |
 
 UE `MaxLength`·`PasswordField`·`AllowedCharacters`·`PropertyValidator`·`GetKeyOptions`·`GetValueOptions`는 미룬다(2.10절).

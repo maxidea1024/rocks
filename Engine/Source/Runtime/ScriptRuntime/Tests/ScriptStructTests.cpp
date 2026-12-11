@@ -5,6 +5,7 @@
 #include <Object/FieldNotifications.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PathTarget.h>
 #include <Platform/Memory.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
@@ -18,6 +19,7 @@
 // VM 안에서 돌며, 대응 없는 멤버·서술자 불일치는 묶기에서 거부한다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
+using reflection_fixture::ScriptMarker;
 using reflection_fixture::ScriptPoint;
 using reflection_fixture::StructTarget;
 namespace script_struct_tests_file {
@@ -587,6 +589,74 @@ TEST(ScriptStruct_WritesReferenceStructs) {
 
         REQUIRE(registry.Shutdown(access));
         REQUIRE(runtime.UnregisterClasses());
+    }
+
+    REQUIRE(registration.Unregister());
+    REQUIRE(types.Shutdown());
+}
+
+// 수학 Optional 멤버를 담은 엔진 struct(23장 27.3절 EI5g1 — ScriptMarker): 배치가 모든 멤버를
+// 덮고([표지, 성분 3] + count), 엔진 값 → VM 버퍼(없음은 모든 slot 0, 있음은 [1, 성분])와 VM 버퍼 →
+// 엔진(있음은 Emplace 뒤 잎, 없음은 Reset, VM이 만들 수 없는 표지는 TypeMismatch)이 된다.
+TEST(ScriptStruct_OptionalMathMember) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    {
+        ObjectRegistry registry(allocator, types, {0x5354, 9});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        ScriptRuntime runtime(allocator, registry, access);
+        ScriptHost& host = runtime.Host();
+        sparks::VmExecution& execution = runtime.Session().Execution();
+        const TypeId type = TypeIdOf<ScriptMarker>();
+        auto layout = host.StructLayoutIndex(type);
+        REQUIRE(layout);
+        CHECK(host.LayoutCoversAllMembers(layout.Value()));
+        const auto bits = [](float value) noexcept {
+            return platform::BitCast<uint64>(static_cast<double>(value));
+        };
+
+        // 엔진 → VM.
+        ScriptMarker marker;
+        marker.count = 6;
+        auto absent = host.StructValueToVm(execution, type, &marker);
+        REQUIRE(absent);
+        const Span<const uint64> none = sparks::VmStructScalars(absent.Value());
+        REQUIRE(none.Size() == 5);
+        CHECK(none[0] == 0 && none[1] == 0 && none[2] == 0 && none[3] == 0);
+        CHECK(none[4] == 6);
+        marker.spot.Emplace(Vec3{1.5f, 2.5f, 3.5f});
+        auto present = host.StructValueToVm(execution, type, &marker);
+        REQUIRE(present);
+        const Span<const uint64> some = sparks::VmStructScalars(present.Value());
+        CHECK(some[0] == 1 && some[1] == bits(1.5f) && some[2] == bits(2.5f) &&
+              some[3] == bits(3.5f));
+
+        // VM → 엔진.
+        auto lease = types.AcquireValueType(type, TypeKind::Struct);
+        REQUIRE(lease);
+        ScriptMarker written;
+        const PathTarget target =
+            PathTarget::Value(lease.Value(), lease.Value().Struct(), &written, allocator);
+        REQUIRE(host.WriteStructValue(target, layout.Value(), *present.Value()));
+        CHECK(written.spot.HasValue() && written.spot.Value().y == 2.5f && written.count == 6);
+        REQUIRE(host.WriteStructValue(target, layout.Value(), *absent.Value()));
+        CHECK(!written.spot.HasValue());
+
+        // 표지 2, 0이 아닌 성분을 단 없음은 VM이 만들 수 없는 값이다.
+        uint64* raw = reinterpret_cast<uint64*>(absent.Value()->Bytes());
+        raw[0] = 2;
+        auto flag = host.WriteStructValue(target, layout.Value(), *absent.Value());
+        CHECK(!flag && flag.Error() == ErrorCode::TypeMismatch);
+        raw[0] = 0;
+        raw[2] = bits(1.0f);
+        auto stray = host.WriteStructValue(target, layout.Value(), *absent.Value());
+        CHECK(!stray && stray.Error() == ErrorCode::TypeMismatch);
+        CHECK(!written.spot.HasValue());
+        execution.Release(absent.Value());
+        execution.Release(present.Value());
+        REQUIRE(registry.Shutdown(access));
     }
 
     REQUIRE(registration.Unregister());

@@ -54,12 +54,9 @@ const char* LanguageStage(StringView name) noexcept {
         return "registered by the ScriptInput bridge";
     }
 
-    if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.") || name.StartsWith("Settings.")) {
+    if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.") || name.StartsWith("Settings.") ||
+        name.StartsWith("Time.")) {
         return "registered by the script session of ScriptWorld";
-    }
-
-    if (name.StartsWith("Time.")) {
-        return "EI5e";
     }
 
     return "EI5g"; // Assets·LoadRequest·Class

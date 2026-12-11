@@ -208,6 +208,9 @@ struct RendererSceneOutput {
     // 재합성 전 SceneColor다(32.6.13절 RS9b2b — 재합성 pass가 있는 view만, 알파 = 산란 휘도 ×
     // preExposure). 재합성이 있으면 sceneColor는 재합성 결과(새 텍스처)다.
     GraphTexture sceneColorBeforeSubsurface{};
+    // 재합성 pass가 쓴 모드다(32.8.5절 RS9b3c — 시험·진단): 산란 결과가 있으면 view 모드(FullRes·
+    // HalfRes), 없으면 Bypass다. 재합성 pass가 없는 view도 Bypass다.
+    SubsurfaceMode subsurfaceRecombineMode = SubsurfaceMode::Bypass;
     // 화면 공간 산란 타일 분류 결과(32.8.3절 RS9b3a — 산란 모드가 FullRes·HalfRes인 view만,
     // 시험·진단이 export해 읽는다)다: 타일 차원, 표지·목록·개수·간접 dispatch 인자(R32Uint)다.
     IntVec2 subsurfaceTileDimension{};
