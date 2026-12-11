@@ -1,6 +1,6 @@
 ## 34. 회전·변환 입력과 명령 단축키 표(UW4d2 — 9.1절)
 
-- 상태: 설계 개정 5(2026-12-11 — 개정 5: `TransformRowOptions::constrainScale`(RocksStrata 29장 ST6d2c2). 개정 2: 교차 검증 지적 20건 반영, 34.9. 개정 3: 35장 검증에 따라 TransformInputBox 행별 값 API·ResetToDefaultButton 자리 맞춤 모드·Relative/World·Mirror를 Strata ST6c로. 개정 4: UW4d2 구현 리뷰 30건 반영, 34.10). 이 장이 UW4d2의 기준이다(33장은 창 호스트 UiWindowHost — rocks-e8).
+- 상태: 설계 개정 6(2026-12-12 — 개정 6: 단축키 표 행 모양을 UE Details 범주·그룹으로(34.7 "행 모양" — 범주 띠·깊이 들여쓰기·묶음 접기, `SetBundleExpanded`). 개정 5: `TransformRowOptions::constrainScale`(RocksStrata 29장 ST6d2c2). 개정 2: 교차 검증 지적 20건 반영, 34.9. 개정 3: 35장 검증에 따라 TransformInputBox 행별 값 API·ResetToDefaultButton 자리 맞춤 모드·Relative/World·Mirror를 Strata ST6c로. 개정 4: UW4d2 구현 리뷰 30건 반영, 34.10). 이 장이 UW4d2의 기준이다(33장은 창 호스트 UiWindowHost — rocks-e8).
 - 목표: 디테일 패널(UW4d3)이 그대로 쓸 값 입력 조합 부품(회전 입력, 변환 입력, 기본값 되돌리기 버튼)과, 16.7이 "지금 가능"으로 적은 명령·단축키 표를 Element로 만든다. 갤러리 Editor Parts 탭에 행을 둔다. 숫자·벡터 입력과 컬러 피커는 이미 있다(UW4n·UW4p) — 이 단계는 그 위 조합이다.
 - 바탕(이미 있음): `SpinBox`·`NumericEntryBox`·`VectorInputBox`(성분 2–4, 툴팁 성분 이름·축 색 막대·성분 토글·단위·값 범위·슬라이더 범위·`ConstrainVector` — UW4n), `ColorPickerButton`·`ColorPicker`(UW4p), `InputKeySelector`(UW4b2), `CommandSet`·`BindingManager`·`CommandList`(UW7c), `HeaderRow`·`ListView`·`SearchBox`(UW4w), `ErrorHint`(UW4c), 아이콘 `Lock`·`Unlock`·`Close`. 없는 것: 회전 입력, 변환 입력, 기본값 되돌리기 버튼과 아이콘, chord 편집 칸, 명령 표와 그 기반(명령 나열·범주·역조회·바뀜 알림).
 
@@ -93,6 +93,14 @@
 ### 34.7 CommandBindingTable(ToolElements)
 
 - 열: 명령 이름(최소 폭 `BindingNameMinWidth` 500 — UE 402–449행), 주 chord·보조 chord(`ChordEditBox`, 사이 여백 `BindingChordGap` (1, 0, 9, 0)), `ResetToDefaultButton`(행이 기본과 다를 때). 범주 머리 행(펼침)과 bundle 머리 행, 정렬은 bundle → 이름.
+- 행 모양(개정 6 — UE 단축키 편집기는 바인딩 문맥마다 Details 범주(`EditCategory`), bundle마다 그룹(`AddGroup`)을 두고 명령을 그 아래 행으로 둔다 — `InputBindingEditorModule.cpp` 277–326행. 디테일 격자(35장 Inspector)와 같은 모양을 쓴다):
+  - 모든 행은 바탕과 아래 1 px 구분선(`Recessed`, `PropertyGridRowSeparator`)을 그리고 높이는 `PropertyGridRowMinHeight` 26 이상이다. 범주 머리는 `Header` 띠, 묶음 머리·명령 행은 깊이별 `Panel`(`PropertyGridDepthColor`)이고 마우스가 오르면 `Header`다(UE 디테일 행).
+  - 깊이: 범주 0, 묶음 없는 명령·묶음 머리 1, 묶음 안 명령 2. 행 앞은 [깊이 띠(`PropertyGridRowIndent` — 깊이 2부터 단계마다 "CommandBindingTable.BundleIndent" 폭, UE SDetailRowIndent)][펼침 칸(`PropertyGridExpanderWidth`, 앞 "PropertyGrid.ExpanderPadding")][이름(앞 범주는 "PropertyGrid.CategoryNamePadding", 나머지는 "PropertyGrid.NamePadding")]이다. 그래서 명령 이름은 범주 이름 아래로 들여 쓰이고, 묶음 안 명령은 한 단계 더 들어간다.
+  - 이름 칸 최소 폭은 `nameMinWidth`에서 깊이 띠 폭을 뺀 값이라 chord 열은 모든 행에서 같은 x다(UE 이름 열 경계).
+  - 범주 이름은 굵게·`ForegroundHeader`, 묶음 이름은 보통 글자다(UE 그룹 머리 STextBlock, 위아래 여백은 행 여백). 화살표는 `ExpanderArrow` 그림이고 누름은 머리 행 전체(단추)가 받는다.
+  - 묶음은 접고 펼 수 있고 처음에는 접혀 있다(UE `AddGroup` bStartExpanded=false). 검색 글자가 있으면 맞는 명령이 든 묶음은 펼쳐 보인다(UE 디테일 거르기). `SetBundleExpanded(category, bundle, expanded)` — 같음은 범주·묶음 Text 같음. 묶음 머리를 누르면 다음 프레임에 다시 짓는다(범주와 같다).
+  - 범주 띠 사이 간격은 두지 않는다(UE `FDetailsViewStyle` TopCategoryPadding 기본 0 — 구분선만).
+  - 여백 키(42.7절 UWS3a2를 이 개정으로 바꿈): "CommandBindingTable.RowPadding"은 묶음 머리·명령 행 안 여백(0, hairline, small, hairline), "CommandBindingTable.HeaderPadding"은 범주 띠 안 여백(0, hairline, small, hairline), "CommandBindingTable.BundleIndent"는 깊이 띠 한 단계 폭(xLarge 16 — UE 16)이다. 왼쪽 0은 펼침 칸 앞 여백이 PropertyGrid 키에서 오기 때문이다.
 - 이름 툴팁: UE 형식 그대로 `{설명}\n\nDefault Primary: "{주}"\nDefault Secondary: "{보조}"`(기본값이 없어도 두 줄 모두 — 빈 따옴표, UE 408–428행).
 - 정렬: 범주 → UE `FChordSort` — 기본 글자(묶음이 있으면 묶음 이름, 없으면 자기 이름)를 비교하고 같으면 이름을 비교한다(ASCII 대소문자 무시). 묶음 없는 명령은 묶음 사이에 이름 순서로 섞인다. 범주가 빈 명령의 머리 행은 "General"(`BindingDefaultCategoryLabel`)이다.
 - 검색 상자(UE 232–399행): 낱말은 이름·설명·chord 글자 부분 일치(낱말끼리 AND, ASCII 대소문자 무시 — 토큰 이름과 값도), 토큰 `keybind:"Ctrl+S"`(따옴표면 chord 정확 일치), `unbound`(바인딩 없음), `context:<범주>`(따옴표면 범주 정확 일치). 거른 뒤 빈 범주는 숨긴다.

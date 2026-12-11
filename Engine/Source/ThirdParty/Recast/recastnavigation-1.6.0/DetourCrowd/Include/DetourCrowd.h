@@ -373,6 +373,12 @@ public:
 	///  @param[in]		i	The slot index. An index out of range is ignored.
 	void releaseFilter(const int i);
 
+	/// ROCKS: Moves the crowd to @p nav, a navmesh with the same polygon references (a grown tile pool;
+	/// Docs/Design/Navigation 7.6, NV7b2b2). The crowd and path queue queries are initialized again, queued
+	/// searches are dropped and their agents wait for the queue again; corridors, boundaries and neighbours stay.
+	/// @return False if a query cannot be initialized for @p nav (the crowd must then be initialized again).
+	bool rebindNavMesh(dtNavMesh* nav);
+
 	/// ROCKS: Ends an off-mesh move in progress and resumes the agent: walking, or with @p repath placed back on the
 	/// navmesh and replanned at the next update (Unreal Engine).
 	/// @return False if the index is out of range.

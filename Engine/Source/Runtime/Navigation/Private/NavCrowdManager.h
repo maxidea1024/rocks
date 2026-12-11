@@ -157,6 +157,12 @@ private:
     const NavMesh::State* CurrentState() const noexcept;
     // crowd가 지금 Detour navmesh로 만든 것이면 그 crowd, 아니면 null이다.
     dtCrowd* UsableCrowd() const noexcept;
+    // 자리 키우기(빌드 번호 같음·Detour navmesh 바뀜)면 crowd를 새 navmesh에 다시 묶는다(7.6절
+    // NV7b2b2). 실패면 Warning 뒤 다음 Tick 다시 만들기다. 다시 묶었으면 참이다.
+    bool TryRebind() noexcept;
+    // Tick·조회 밖이면 다시 묶기를 해 본 뒤의 UsableCrowd다(등록·요청 — 자리 키우기는 subsystem
+    // Tick·레벨 붙이기에서 일어나 다음 crowd Tick까지 기다리지 않는다).
+    dtCrowd* LiveCrowd() noexcept;
     Record* Find(NavCrowdAgentId id) noexcept;
     const Record* Find(NavCrowdAgentId id) const noexcept;
     // 해제하지 않은 기록(미룬 등록 포함)에 agent가 있으면 참이다.
@@ -211,6 +217,8 @@ private:
     dtCrowd* crowd_ = nullptr;
     // crowd를 만든 Detour navmesh 판이다.
     uint64 crowdMeshSerial_ = 0;
+    // crowd를 만든 navmesh 빌드 번호다(같으면 자리 키우기 — 다각형 ref가 그대로다).
+    uint64 crowdBuildSerial_ = 0;
     // filter 칸 사본이다(dtCrowd 칸 번호와 같은 자리 — crowd가 포인터를 쥔다, 7.6절 NV7b2b1).
     NavDetourFilter filterSlots_[NavCrowdFilterSlotCount];
     // crowd를 만든 navmesh의 기본 filter 비용과 생성 heuristic 배율이다.

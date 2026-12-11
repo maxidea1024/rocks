@@ -85,7 +85,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 74);
+    REQUIRE(types.Size() == 77);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -159,7 +159,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         return type->name == StringView("HeightFogMsaaPixel") ||
                type->name == StringView("SkyAtmosphereMsaaPixel") ||
                type->name == StringView("DistortionApplyMsaaPixel") ||
-               type->name == StringView("SceneColorCopyMsaaPixel");
+               type->name == StringView("SceneColorCopyMsaaPixel") ||
+               type->name == StringView("TranslucencyComposeMsaaPixel");
     };
     // 장면 색 복사 PS(28.7절 RS5f): 파라미터 하나(자원), 1표본은 퍼뮤테이션 없음, MSAA 판은
     // MSAA_SAMPLE_COUNT 하나이고 픽셀 빈도라 요구 기능이 없다.
@@ -278,9 +279,9 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         // sky atmosphere LUT CS 다섯(28.5절 RS5d2, 먼 하늘빛 LUT 28.8절 RS5g)과 하늘 pass PS
         // 하나다.
         constexpr usize SkyAtmosphereTypeCount = 6;
-        // 후처리 사슬 CS 일곱(histogram·노출·CombineLUT·bloom 둘·TAA 둘)과 PS 셋(tone map·FXAA·
-        // spatial upscale)이다(29장 RS6a–d).
-        constexpr usize PostChainTypeCount = 10;
+        // 후처리 사슬 CS 여덟(histogram·노출·CombineLUT·bloom 둘·TAA 둘·TAA 뒤 AfterMotionBlur
+        // 합성 — 28.4.2절 RS5c3)과 PS 셋(tone map·FXAA·spatial upscale)이다(29장 RS6a–d).
+        constexpr usize PostChainTypeCount = 11;
         // sky light capture CS 넷(30.2절 RS7a1), 반사 capture face·복사 CS 둘(30.3절 RS7b)과 지정
         // cube 복사 CS 하나(RS7b5b)다.
         constexpr usize SkyLightCaptureTypeCount = 7;
@@ -289,15 +290,19 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
         constexpr usize DecalVertexTypeCount = 1;
         // 장면 색 복사 PS 하나(28.7절 RS5f)다.
         constexpr usize SceneColorCopyTypeCount = 1;
-        // 하늘·안개·굴절 적용 표본별 PS 셋과 장면 색 복사 MSAA 판 하나 × 표본 수 퍼뮤테이션
-        // 둘(31.9절 RS8b1·28.7절 RS5f — 기본 경로 Forward+)이다.
-        constexpr usize MsaaPassCombinationCount = 4 * 2;
+        // 분리 반투명 합성 PS 하나(28.4.2절 RS5c3)다.
+        constexpr usize TranslucencyComposeTypeCount = 1;
+        // 하늘·안개·굴절 적용 표본별 PS 셋, 장면 색 복사 MSAA 판 하나와 분리 반투명 합성 MSAA 판
+        // 하나 × 표본 수 퍼뮤테이션 둘(31.9절 RS8b1·28.7절 RS5f·28.4.2절 RS5c3 — 기본 경로
+        // Forward+)이다.
+        constexpr usize MsaaPassCombinationCount = 5 * 2;
         // 엔진 메시 타입 셋 + 그림자 엔진 메시 타입 둘.
-        REQUIRE(combinations.Size() ==
-                5 + expected.hzbPermutations + LightGridTypeCount + InstanceCullTypeCount +
-                    HeightFogTypeCount + DistortionApplyTypeCount + SkyAtmosphereTypeCount +
-                    PostChainTypeCount + SkyLightCaptureTypeCount + DecalVertexTypeCount +
-                    SceneColorCopyTypeCount + MsaaPassCombinationCount);
+        REQUIRE(combinations.Size() == 5 + expected.hzbPermutations + LightGridTypeCount +
+                                           InstanceCullTypeCount + HeightFogTypeCount +
+                                           DistortionApplyTypeCount + SkyAtmosphereTypeCount +
+                                           PostChainTypeCount + SkyLightCaptureTypeCount +
+                                           DecalVertexTypeCount + SceneColorCopyTypeCount +
+                                           TranslucencyComposeTypeCount + MsaaPassCombinationCount);
         usize hzbCombinations = 0;
         for (const shader::ShaderLibraryCombination& combination : combinations) {
             CHECK((combination.type->flags & shader::ShaderTypeMaterialShader) == 0);
@@ -315,6 +320,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
                        combination.type == FindType("DistortionApplyMsaaPixel") ||
                        combination.type == FindType("SceneColorCopyPixel") ||
                        combination.type == FindType("SceneColorCopyMsaaPixel") ||
+                       combination.type == FindType("TranslucencyComposePixel") ||
+                       combination.type == FindType("TranslucencyComposeMsaaPixel") ||
                        combination.type == FindType("PostTonemapPixel") ||
                        combination.type == FindType("PostFxaaPixel") ||
                        combination.type == FindType("PostUpscalePixel")) {
@@ -348,7 +355,8 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 }
 
 TEST(RendererShaders_SampleRatePassTypes) {
-    // 하늘·안개·굴절 적용 표본별 PS(Renderer 31.9절 RS8b1): 1표본 판과 같은 원문, 진입점
+    // 하늘·안개·굴절 적용·분리 반투명 합성(28.4.2절 RS5c3) 표본별 PS(Renderer 31.9절 RS8b1): 1표본
+    // 판과 같은 원문, 진입점
     // …MsaaPixel, 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase MSAA resolve와 같은 번호), 요구
     // 기능 sampleRateShading, 정점 입력 축 없음, 렌더 경로 Forward+만(Deferred는 1표본), 파라미터는
     // 1표본 판과 수가 같다.
@@ -359,7 +367,9 @@ TEST(RendererShaders_SampleRatePassTypes) {
     } pairs[] = {
         {"HeightFogMsaaPixel", "HeightFogPixel", render::HeightFogMsaaPixelType},
         {"SkyAtmosphereMsaaPixel", "SkyAtmospherePixel", render::SkyAtmosphereMsaaPixelType},
-        {"DistortionApplyMsaaPixel", "DistortionApplyPixel", render::DistortionApplyMsaaPixelType}};
+        {"DistortionApplyMsaaPixel", "DistortionApplyPixel", render::DistortionApplyMsaaPixelType},
+        {"TranslucencyComposeMsaaPixel", "TranslucencyComposePixel",
+         render::TranslucencyComposeMsaaPixelType}};
     for (const auto& pair : pairs) {
         const shader::ShaderTypeDesc* msaa = FindType(pair.msaa);
         const shader::ShaderTypeDesc* single = FindType(pair.single);
@@ -402,7 +412,7 @@ TEST(RendererShaders_SampleRatePassTypes) {
     REQUIRE(shader::EnumerateShaderLibraryCombinations(
         registry.Types(), registry.VertexInputTypes(), facts, shader::ShaderLibraryKind::Engine,
         false, without));
-    constexpr usize MsaaPassCombinationCount = 3 * 2;
+    constexpr usize MsaaPassCombinationCount = 4 * 2;
     CHECK(with.Size() == without.Size() + MsaaPassCombinationCount);
     for (const shader::ShaderLibraryCombination& combination : without) {
         CHECK(combination.type->requiredFeatures == 0);

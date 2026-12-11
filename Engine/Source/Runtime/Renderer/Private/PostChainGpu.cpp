@@ -10,6 +10,7 @@
 #include <Renderer/PostBloom.h>
 #include <Renderer/PostExposure.h>
 #include <Renderer/PostUpscale.h>
+#include <Renderer/RendererGpu.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/Upscaler.h>
 #include <Renderer/ViewResolution.h>
@@ -30,6 +31,7 @@ TraceScopeName PostTonemapPassName("Renderer.PostTonemap");
 TraceScopeName BloomDownsamplePassName("Renderer.BloomDownsample");
 TraceScopeName BloomBlurPassName("Renderer.BloomBlur");
 TraceScopeName PostFxaaPassName("Renderer.PostFxaa");
+TraceScopeName PostTranslucencyComposePassName("Renderer.PostTranslucencyCompose");
 // UE SharpenDiv6(sharpen ÷ 6)다.
 constexpr float PostSharpenDivisor = 6.0f;
 
@@ -504,6 +506,22 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
         return Result<void>::Failure(temporalMain.Error());
     }
 
+    uint32 composeEntry = 0;
+    auto compose =
+        OpenCompute(shaders, cache, PostTranslucencyComposeComputeType, PostComposeTargetName,
+                    sizeof(PostTranslucencyComposeConstants), composeEntry);
+    if (!compose) {
+        return Result<void>::Failure(compose.Error());
+    }
+
+    auto composeScene =
+        FindSlot(shaders, composeEntry, PostComposeSceneColorName, "PostTranslucencyCompose");
+    auto composeColor =
+        FindSlot(shaders, composeEntry, PostComposeTranslucencyName, "PostTranslucencyCompose");
+    if (!composeScene || !composeColor) {
+        return Result<void>::Failure(!composeScene ? composeScene.Error() : composeColor.Error());
+    }
+
     auto histogramScene = FindSlot(shaders, histogramEntry, PostSceneColorName, "PostHistogram");
     auto eyeHistogram = FindSlot(shaders, eyeEntry, EyeAdaptationHistogramName, "EyeAdaptation");
     auto eyePrevious = FindSlot(shaders, eyeEntry, EyeAdaptationPreviousName, "EyeAdaptation");
@@ -582,6 +600,9 @@ Result<void> OpenPostChain(ShaderSet& shaders, PipelineCache& cache,
     out.temporalMain.velocitySlot = mainVelocity.Value();
     out.temporalMain.historySlot = mainHistory.Value();
     out.temporalMain.exposureSlot = mainExposure.Value();
+    out.translucencyCompose = compose.Value();
+    out.translucencyComposeSceneSlot = composeScene.Value();
+    out.translucencyComposeColorSlot = composeColor.Value();
     out.ready = true;
     return Result<void>::Success();
 }
@@ -664,6 +685,61 @@ Result<PostChainOutputs> AddPostChainPasses(RenderGraph& graph, PipelineCache& c
         chain.sceneColorExtent = temporalSize;
         chain.viewRectMin = IntVec2(0, 0);
         chain.renderSize = temporalSize;
+        // AfterMotionBlur 합성(28.4.2절 RS5c3 — UE motion blur 자리, PostProcessing.cpp:1275–1290):
+        // history를 덮지 않게 새 텍스처에 쓰고 뒤 사슬은 그것을 읽는다.
+        if (!inputs.afterMotionBlurTranslucency.IsNull()) {
+            auto composed = CreatePostTexture(
+                graph, graphics::TextureDimension::Texture2D, static_cast<uint32>(temporalSize.x),
+                static_cast<uint32>(temporalSize.y), 1, RendererSceneColorFormat,
+                "SceneColorAfterMotionBlur");
+            if (!composed) {
+                return Result<PostChainOutputs>::Failure(composed.Error());
+            }
+
+            auto write = WriteView(graph, composed.Value());
+            if (!write) {
+                return Result<PostChainOutputs>::Failure(write.Error());
+            }
+
+            PostComputeDispatch<PostTranslucencyComposeConstants> dispatch;
+            dispatch.pipeline = opened.translucencyCompose;
+            dispatch.readSlots[0] = opened.translucencyComposeSceneSlot;
+            dispatch.readSlots[1] = opened.translucencyComposeColorSlot;
+            dispatch.reads[0] = history.Value();
+            dispatch.reads[1] = inputs.afterMotionBlurTranslucency;
+            dispatch.readCount = 2;
+            dispatch.target = write.Value();
+            dispatch.groups = GroupCountFor(
+                static_cast<uint32>(temporalSize.x), static_cast<uint32>(temporalSize.y),
+                PostTranslucencyComposeGroupSide, PostTranslucencyComposeGroupSide);
+            dispatch.what = "translucency composition";
+            dispatch.constants.sourceRect = {inputs.viewRectMin.x, inputs.viewRectMin.y,
+                                             inputs.renderSize.x, inputs.renderSize.y};
+            dispatch.constants.extents = {static_cast<float>(inputs.sceneColorExtent.x),
+                                          static_cast<float>(inputs.sceneColorExtent.y),
+                                          static_cast<float>(temporalSize.x),
+                                          static_cast<float>(temporalSize.y)};
+            GraphPassAccesses accesses(graph);
+            accesses.Texture(dispatch.reads[0], graphics::ResourceAccess::SrvCompute)
+                .Texture(dispatch.reads[1], graphics::ResourceAccess::SrvCompute)
+                .TextureView(dispatch.target, graphics::ResourceAccess::UavCompute);
+            auto added = graph.AddPass(PostTranslucencyComposePassName, GraphPassKind::Compute,
+                                       GraphPassFlags::None, accesses,
+                                       [dispatch](GraphPassContext& pass) noexcept {
+                                           ExecutePostCompute(pass, dispatch);
+                                       });
+            if (!added) {
+                return Result<PostChainOutputs>::Failure(added.Error());
+            }
+
+            outputs.translucencyComposed = composed.Value();
+            chain.sceneColor = composed.Value();
+        }
+    } else if (!inputs.afterMotionBlurTranslucency.IsNull()) {
+        // 렌더러는 TAA가 아닌 view의 AfterMotionBlur를 AfterDOF 합성 뒤에 합성한다(호출 계약 위반).
+        Log::Error(LogRenderer, "Renderer post chain got After Motion Blur translucency for a view "
+                                "without temporal AA; the view is not displayed");
+        return Result<PostChainOutputs>::Failure(ErrorCode::InvalidArgument);
     }
 
     // histogram(PC6): 수동 노출은 읽지 않으므로 빈 행 하나다.

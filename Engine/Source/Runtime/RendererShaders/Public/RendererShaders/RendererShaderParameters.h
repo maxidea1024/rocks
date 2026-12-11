@@ -703,6 +703,28 @@ struct alignas(16) DistortionApplyCompositeParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> translucentTransmittance;
 };
 
+// 분리 반투명 합성 PS 파라미터 구조체다(Renderer 28.4.2절 RS5c3 — 엔진 타입
+// TranslucencyComposePixel, UE ComposeSeparateTranslucency.usf MainPS). 모두 픽셀 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyCompose")
+struct alignas(16) TranslucencyComposeParameters {
+    // 합성 앞 장면 색(RGBA16Float)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorInput;
+    // 분리 색(rgb C, α 배경 가시도 a — clear (0, 0, 0, 1))이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> translucentColor;
+    // Modulate 투과(rgb T — clear 흰색)다. Modulate batch가 없으면 흰 1×1이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> translucentTransmittance;
+};
+
+// 분리 반투명 합성 PS의 MSAA 판 파라미터 구조체다(Renderer 28.4.2절 RS5c3 — 엔진 타입
+// TranslucencyComposeMsaaPixel). HLSL 이름은 1표본 판과 같고 셋 모두 같은 표본 번호로 Load한다(흰
+// 1×1 대체도 같은 표본 수다).
+ROCKS_SHADER_PARAMETERS(Name = "TranslucencyComposeMsaa")
+struct alignas(16) TranslucencyComposeMsaaParameters {
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> sceneColorInput;
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> translucentColor;
+    GraphTextureParameter<shader::ShaderTexture2DMS<>> translucentTransmittance;
+};
+
 // 화면 AO setup CS의 dispatch별 상수다(64 byte, Renderer 30.4절 RS7c1 — 셰이더는
 // AmbientOcclusionSetup.<멤버>). Renderer/AmbientOcclusion.h AmbientOcclusionSetupParameters로
 // 채운다.
@@ -892,6 +914,18 @@ struct alignas(16) PostUpscaleConstants {
     shader::ShaderInt4 area;
     // 입력 폭·높이(= render 크기), 출력 사각형 폭·높이다.
     shader::ShaderFloat4 sizes;
+};
+
+// TAA 뒤 AfterMotionBlur 합성 CS의 dispatch별 상수다(32 byte, Renderer 28.4.2절 RS5c3 — 셰이더는
+// PostTranslucencyCompose.<멤버>, UE ComposeSeparateTranslucency.usf의
+// ScreenPosToSeparateTranslucencyUV· SeparateTranslucencyUVMin·Max). 출력은 원점 사각형(장면 색
+// 입력과 같은 크기)이다.
+ROCKS_SHADER_PARAMETERS(Name = "PostTranslucencyCompose", RootConstants)
+struct alignas(16) PostTranslucencyComposeConstants {
+    // 분리 색의 render 사각형 min x·y와 크기 x·y(texel)다.
+    shader::ShaderInt4 sourceRect;
+    // 분리 색 텍스처 폭·높이, 출력 폭·높이다.
+    shader::ShaderFloat4 extents;
 };
 
 // TAA MainUpsampling CS의 dispatch별 상수다(128 byte, Renderer 29.9절 RS6d1 — 셰이더는

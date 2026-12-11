@@ -228,6 +228,39 @@ TEST(RendererSettings_TranslucencyStandardSeparatedRegisteredAndDefaultsOff) {
     CHECK(!render::TranslucencyStandardSeparatedSetting());
 }
 
+// 시험: render.translucency.separate(28.4.2절 RS5c3)는 등록되고 기본 1(UE
+// r.SeparateTranslucency)이며 0으로 끄고 범위 밖 값은 거부한다.
+TEST(RendererSettings_TranslucencySeparateRegisteredAndDefaultsOn) {
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(render::TranslucencySeparateSetting());
+    }
+
+    {
+        test::config::ConfigFixture settings(test::config::DevelopmentRules());
+        config::ConfigContext& context = settings.Context();
+        REQUIRE(render::RegisterRendererSettings(context));
+        REQUIRE(context.AddAssignment(config::ConfigLayer::Session, "test",
+                                      "render.translucency.separate", "0"));
+        REQUIRE(context.Sync());
+        REQUIRE(context.CompleteStartup());
+        CHECK(!render::TranslucencySeparateSetting());
+    }
+
+    test::config::ConfigFixture settings(test::config::DevelopmentRules());
+    config::ConfigContext& context = settings.Context();
+    REQUIRE(render::RegisterRendererSettings(context));
+    CHECK(!context.AddAssignment(config::ConfigLayer::Session, "test",
+                                 "render.translucency.separate", "2"));
+    REQUIRE(context.Sync());
+    REQUIRE(context.CompleteStartup());
+    CHECK(render::TranslucencySeparateSetting());
+}
+
 // 텍스처 품질 묶음(33.2절): 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼치고, 기본 등급 3의
 // 시작 값은 8이다(UE TextureQuality). 직접 준 값이 묶음보다 강하고, 범위 밖 값은 받지 않는다.
 TEST(RendererSettings_TextureQualityGroupSetsMaxAnisotropy) {

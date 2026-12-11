@@ -107,6 +107,14 @@ constinit CVar<int32> TranslucencyStandardSeparatedVar =
               "defaults to 0).")
         .Range(0, 1);
 
+constinit CVar<int32> TranslucencySeparateVar =
+    cvar::Var("render.translucency.separate", 1)
+        .Help("Render After DOF and After Motion Blur translucency into separate buffers that are "
+              "composited after refraction (After DOF) and after temporal AA (After Motion "
+              "Blur): 1 on, 0 off draws all translucency into the scene color in one sorted "
+              "pass (UE r.SeparateTranslucency, which defaults to 1).")
+        .Range(0, 1);
+
 constinit CVar<int32> SubsurfaceSamplingChannelVar =
     cvar::Var("render.subsurface.profile.sampling_channel",
               static_cast<int32>(SubsurfaceSamplingChannel::MaxMeanFreePath))
@@ -179,6 +187,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceFilterVar,
         renderer_settings_detail::SubsurfaceSamplingChannelVar,
         renderer_settings_detail::TranslucencyStandardSeparatedVar,
+        renderer_settings_detail::TranslucencySeparateVar,
         renderer_settings_detail::MaxAnisotropyVar, renderer_settings_detail::TextureQualityGroup,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
@@ -270,6 +279,10 @@ graphics::SamplerDesc MaterialSharedSamplerDesc(graphics::AddressMode address) n
 
 bool TranslucencyStandardSeparatedSetting() noexcept {
     return renderer_settings_detail::TranslucencyStandardSeparatedVar.Get() != 0;
+}
+
+bool TranslucencySeparateSetting() noexcept {
+    return renderer_settings_detail::TranslucencySeparateVar.Get() != 0;
 }
 
 uint32 GpuSceneMaxInstancesSetting() noexcept {

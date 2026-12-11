@@ -167,6 +167,14 @@ enum class TestMaterial : uint8 {
     SceneSupplyGBufferMisc,
     SceneSupplyGBufferDerived,
     SceneSupplyGBufferCustom,
+    // 분리 반투명 다섯(RS5c3 28.4.2절): 투명 블렌드 넷의 같은 값 AfterDOF 사본(장면 E 굴절 셋째 판·
+    // MSAA 장면만 쓴다)과 AfterMotionBlur(Unlit, emissive (0.1, 0.6, 0.3), opacity 0.5 — MSAA
+    // 장면만 쓴다)다.
+    TranslucentAfterDof,
+    AdditiveAfterDof,
+    ModulateAfterDof,
+    AlphaCompositeAfterDof,
+    TranslucentAfterMotionBlur,
     Count
 };
 
@@ -222,7 +230,12 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_SceneSupplyGBufferColor",
                                          "/Game/Materials/M_SceneSupplyGBufferMisc",
                                          "/Game/Materials/M_SceneSupplyGBufferDerived",
-                                         "/Game/Materials/M_SceneSupplyGBufferCustom"};
+                                         "/Game/Materials/M_SceneSupplyGBufferCustom",
+                                         "/Game/Materials/M_TranslucentAfterDof",
+                                         "/Game/Materials/M_AdditiveAfterDof",
+                                         "/Game/Materials/M_ModulateAfterDof",
+                                         "/Game/Materials/M_AlphaCompositeAfterDof",
+                                         "/Game/Materials/M_TranslucentAfterMotionBlur"};
 static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
               "MaterialPaths has one path per test material");
 
@@ -238,7 +251,9 @@ constexpr float ConstantEmissive[][3] = {
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {1.6f, 0.4f, 1.2f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.9f, 0.2f, 0.1f},    {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f}, {0.2f, 0.4f, 0.6f},
+    {0.1f, 0.6f, 0.3f}};
 static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
               "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
@@ -416,6 +431,33 @@ constexpr uint32 DistortionPlaneCount = sizeof(DistortionPlanes) / sizeof(Distor
 constexpr material::RefractionMethod DistortionMethods[DistortionPlaneCount] = {
     material::RefractionMethod::Offset2D, material::RefractionMethod::IndexOfRefraction};
 constexpr double DistortionData[DistortionPlaneCount][2] = {{0.5, -0.3}, {1.33, 0.0}};
+
+// 투명 블렌드 시험 머티리얼의 같은 값 AfterDOF 사본이다(28.4.2절 RS5c3 — 넷 밖은 그대로).
+constexpr TestMaterial AfterDofCopyOf(TestMaterial material) noexcept {
+    return material == TestMaterial::Translucent      ? TestMaterial::TranslucentAfterDof
+           : material == TestMaterial::Additive       ? TestMaterial::AdditiveAfterDof
+           : material == TestMaterial::Modulate       ? TestMaterial::ModulateAfterDof
+           : material == TestMaterial::AlphaComposite ? TestMaterial::AlphaCompositeAfterDof
+                                                      : material;
+}
+
+// 분리 반투명 pass 판정의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
+constexpr const char* TranslucentPassLabel = "Renderer.Translucent";
+constexpr const char* TranslucentAfterDofPassLabel = "Renderer.TranslucentAfterDOF";
+constexpr const char* TranslucentAfterDofModulatePassLabel = "Renderer.TranslucentAfterDOFModulate";
+constexpr const char* TranslucencyComposePassLabel = "Renderer.TranslucencyCompose";
+constexpr const char* PostTranslucencyComposePassLabel = "Renderer.PostTranslucencyCompose";
+
+// 그래프의 first번 pass부터 이름이 name인 pass 수다.
+uint32 CountGraphPasses(const render::RenderGraph& graph, uint32 first, const char* name) noexcept {
+    const StringView wanted(name);
+    uint32 count = 0;
+    for (uint32 index = first; index < graph.PassCount(); ++index) {
+        count += graph.PassName(render::GraphPass{index}) == wanted ? 1u : 0u;
+    }
+
+    return count;
+}
 
 // 장면 E 광원이다(world, 카메라는 (CameraX, 0, 0)에서 +X를 본다): directional(태양 각지름 0.5357°),
 // 역제곱 point(source 반경 5 cm), spot(25°), 지수 falloff point, lighting channel 1만인 point(채널
@@ -1240,9 +1282,14 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 44, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 49, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1568,7 +1615,8 @@ struct SceneRun {
           foggedDeferredLit(allocator), translucentLit(allocator),
           translucentDeferredLit(allocator), distortedLit(allocator),
           distortedDeferredLit(allocator), distortedUnseparatedLit(allocator),
-          distortedUnseparatedDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
+          distortedUnseparatedDeferredLit(allocator), distortedAfterDofLit(allocator),
+          distortedAfterDofDeferredLit(allocator), skyLit(allocator), skyDeferredLit(allocator),
           skyTransmittance(allocator), skyMultiScattering(allocator), skyViewLut(allocator),
           skyAerialPerspective(allocator), skyDistantLight(allocator), skyLightLit(allocator),
           skyLightDeferredLit(allocator), skyLightCube(allocator), skyLightIrradiance(allocator),
@@ -1630,6 +1678,13 @@ struct SceneRun {
     Array<uint8> distortedDeferredLit;
     Array<uint8> distortedUnseparatedLit;
     Array<uint8> distortedUnseparatedDeferredLit;
+    // 셋째 판(투명 plane을 AfterDOF 사본으로 바꾸고 분리 끔 — 28.4.2절 RS5c3)의 두 경로 장면 색과
+    // 그 그래프의 장면 E pass 판정이다: 셋째 판에 AfterDOF·AfterDOFModulate pass가 있고 Standard
+    // 투명 pass가 없는가, 둘째 판에 Standard 투명 pass가 있고 AfterDOFModulate pass가 없는가.
+    Array<uint8> distortedAfterDofLit;
+    Array<uint8> distortedAfterDofDeferredLit;
+    bool afterDofPasses = false;
+    bool unseparatedPasses = false;
     uint32 distortionBatches[2] = {};
     // 일곱째 프레임(장면 E에 sky atmosphere — 28.5절 RS5d2, 안개·투명·굴절 plane은 뺐다)의 두 경로
     // 장면 색, view 대기 값과 Forward view의 LUT 다섯(RGBA16Float — 먼 하늘빛 1×1은 28.8절
@@ -2282,10 +2337,21 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // 서수는 장면 이야기 순서라 이 판을 세지 않는다.
     render::RenderHandle exportedDistortedUnseparated[2];
     const uint64 distortionUnseparatedFrame = distortionFrame + 1;
+    // 여섯째 프레임 셋째 판(28.4.2절 RS5c3): 투명 plane 넷을 같은 id의 AfterDOF 사본 머티리얼로
+    // 바꾸고(materialAssignments) 분리 끔 view로 그린다. 대기 프레임이 그 id를 지우므로 되돌리지
+    // 않는다. 뒤 프레임 서수에 세지 않는다.
+    render::RenderHandle exportedDistortedAfterDof[2];
+    const uint64 distortionAfterDofFrame = distortionUnseparatedFrame + 1;
+    render::RenderMaterialAssignment afterDofAssignments[TranslucentPlaneCount];
+    for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
+        afterDofAssignments[index] = {
+            addsT[index].id, 0, MaterialIdOf(AfterDofCopyOf(TranslucentPlanes[index].material))};
+    }
+
     // 일곱째 프레임 장면 E(sky atmosphere — 28.5절)의 두 경로 장면 색과 Forward view LUT 넷이다.
     render::RenderHandle exportedSky[2];
     render::RenderHandle exportedSkyLuts[5];
-    const uint64 skyFrame = distortionUnseparatedFrame + 1;
+    const uint64 skyFrame = distortionAfterDofFrame + 1;
     // 여덟째(대기 + 안개)·아홉째(+ 투명 — 28.5절 RS5d3) 프레임 장면 E의 두 경로 장면 색이다.
     render::RenderHandle exportedSkyFogged[2];
     render::RenderHandle exportedSkyTranslucent[2];
@@ -2538,7 +2604,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         render::RendererFramePacket packetE;
         packetE.scene = idE;
         packetE.views = Span<const render::ViewDesc>(bothPaths, 2);
-        if (frame == distortionUnseparatedFrame) {
+        if (frame == distortionUnseparatedFrame || frame == distortionAfterDofFrame) {
             packetE.views = Span<const render::ViewDesc>(unseparatedPaths, 2);
         }
 
@@ -2606,6 +2672,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.changes.adds = addsT;
         } else if (frame == distortionFrame) {
             packetE.changes.adds = addsR;
+        } else if (frame == distortionAfterDofFrame) {
+            packetE.changes.materialAssignments = afterDofAssignments;
         } else if (frame == skyFrame) {
             packetE.changes.removes = removesSky;
             packetE.changes.fogChanged = true;
@@ -2709,7 +2777,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 exportedCaptureView = color ? color.Value() : render::RenderHandle{};
             }
 
-            // 장면 E(광원 장면 — 24.5절)도 같은 그래프에 그린다.
+            // 장면 E(광원 장면 — 24.5절)도 같은 그래프에 그린다. 장면 E pass는 이 번호부터다.
+            const uint32 sceneEFirstPass = graph.PassCount();
             ok = ok && renderer.ApplyFrame(packetE, frame).IsOk() &&
                  gpu.UploadScene(device, handles, idE).IsOk() &&
                  gpu.AddScenePasses(device, handles, graph, cache, idE, outputs, frameRetired)
@@ -2777,6 +2846,28 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     exportedDistortedUnseparated[path] =
                         distorted ? distorted.Value() : render::RenderHandle{};
                 }
+
+                out.unseparatedPasses =
+                    CountGraphPasses(graph, sceneEFirstPass, TranslucentPassLabel) > 0 &&
+                    CountGraphPasses(graph, sceneEFirstPass,
+                                     TranslucentAfterDofModulatePassLabel) == 0;
+            }
+
+            if (ok && frame == distortionAfterDofFrame) {
+                // 셋째 판(28.4.2절 RS5c3): AfterDOF 사본은 분리 설정과 상관없이 휘지 않는다.
+                for (uint32 path = 0; path < 2 && PacketViewCount(renderer) == 2; ++path) {
+                    auto distorted = graph.ExportTexture(outputs[3 + path].sceneColor);
+                    ok = ok && distorted.IsOk();
+                    exportedDistortedAfterDof[path] =
+                        distorted ? distorted.Value() : render::RenderHandle{};
+                }
+
+                out.afterDofPasses =
+                    CountGraphPasses(graph, sceneEFirstPass, TranslucentPassLabel) == 0 &&
+                    CountGraphPasses(graph, sceneEFirstPass, TranslucentAfterDofPassLabel) == 2 &&
+                    CountGraphPasses(graph, sceneEFirstPass,
+                                     TranslucentAfterDofModulatePassLabel) == 2 &&
+                    CountGraphPasses(graph, sceneEFirstPass, TranslucencyComposePassLabel) >= 2;
             }
 
             if (ok && frame == distortionFrame) {
@@ -3201,6 +3292,19 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         RetireHandle(device, handles, exportedDistortedUnseparated[path], removals);
     }
 
+    Array<uint8>* afterDofBytes[2] = {&out.distortedAfterDofLit, &out.distortedAfterDofDeferredLit};
+    for (uint32 path = 0; path < 2; ++path) {
+        auto texture = handles.Texture(exportedDistortedAfterDof[path]);
+        const bool read =
+            texture && afterDofBytes[path]->TryResize(pixels * 4 * sizeof(uint16)) &&
+            device.ReadTexture(texture.Value(), 0, 0, afterDofBytes[path]->View()).IsOk();
+        if (!read) {
+            afterDofBytes[path]->Clear();
+        }
+
+        RetireHandle(device, handles, exportedDistortedAfterDof[path], removals);
+    }
+
     // 대기 프레임 장면 색과 LUT 넷(28.5절)이다.
     Array<uint8>* skyBytes[2] = {&out.skyLit, &out.skyDeferredLit};
     for (uint32 path = 0; path < 2; ++path) {
@@ -3349,6 +3453,47 @@ constexpr uint64 MsaaSceneExportFrame = MsaaSceneSkyFrame + 1 + MsaaSceneTimedFr
 constexpr uint32 MsaaSceneMovingInstance = 1;
 constexpr double MsaaSceneCubeStep = 2.0;
 constexpr double MsaaSceneNanosecondsPerMillisecond = 1.0e6;
+// 분리 반투명 plane 수(AfterDOF 사본 넷 + AfterMotionBlur 하나 — 28.4.2절 RS5c3)와 AfterMotionBlur
+// plane이다: 카메라 앞 420 cm(움직이는 cube 350 cm 뒤, 벽 500 cm 앞), 한 변 100 cm, 중심 (y, z)
+// = (−30, −30)이라 왼쪽 아래 일부가 export 프레임 cube(y −64 cm) 뒤에 가린다.
+constexpr uint32 MsaaSceneSeparatedPlaneCount = TranslucentPlaneCount + 1;
+const Mat4d MsaaSceneAfterMotionBlurPlane =
+    Place(Vec3d(1.0, 1.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(420.0, -30.0, -30.0));
+
+// AfterMotionBlur plane의 CPU 기하(28.4.2절 RS5c3)다: 픽셀 중심 광선이 plane 앞면에 맞으면 그 점의
+// 장치 깊이(reversed-Z), 아니면 0이다(불투명 가림은 보지 않는다).
+void ReferenceAfterMotionBlurDepth(const render::RenderView& view, Array<float>& out) noexcept {
+    const usize pixels = static_cast<usize>(view.bufferSize.x) * view.bufferSize.y;
+    if (!out.TryResize(pixels)) {
+        out.Clear();
+        return;
+    }
+
+    const double frontSign = FrontSign();
+    const Mat4d inverse = (MsaaSceneAfterMotionBlurPlane * Mat4d::Translation(-view.cameraLocation))
+                              .TryInverse()
+                              .Value();
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < view.bufferSize.x; ++x) {
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            double t = 1e300;
+            double u = 0.0;
+            double v = 0.0;
+            float depth = 0.0f;
+            if (IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
+                              inverse.TransformVector(direction), false, frontSign, t, u, v)) {
+                const Vec3d hit = origin + direction * t;
+                const Vec4d clip =
+                    view.translatedWorldToClip.TransformVector4(Vec4d(hit.x, hit.y, hit.z, 1.0));
+                depth = static_cast<float>(clip.z / clip.w);
+            }
+
+            out[static_cast<usize>(y) * view.bufferSize.x + x] = depth;
+        }
+    }
+}
 
 // 장면 E를 렌더러 표본 수 samples로 그려 마지막 프레임을 읽는다(31.9절 RS8b3). view는 Forward+
 // 대조(AA 없음)·같은 카메라 Deferred·Forward+ TAA 셋이고 prepass를 켠다. 그림자 설정은 prepass 켬
@@ -3421,6 +3566,27 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
         {render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow, 1}}, SceneEAtmosphereLight()},
         {render::RenderLightId{SlotHandle{SceneESecondAtmosphereLightRow, 1}},
          SceneESecondAtmosphereLight()}};
+    // 대기 프레임에 더하는 분리 반투명 plane(28.4.2절 RS5c3)이다: 장면 E 투명 plane 자리의 AfterDOF
+    // 사본 넷과 일부가 움직이는 cube 뒤인 AfterMotionBlur plane 하나다.
+    render::RenderMaterialId sectionsSeparated[MsaaSceneSeparatedPlaneCount];
+    render::RenderInstanceAdd addsSeparated[MsaaSceneSeparatedPlaneCount];
+    for (uint32 index = 0; index < MsaaSceneSeparatedPlaneCount; ++index) {
+        const bool afterMotionBlur = index == TranslucentPlaneCount;
+        const Mat4d& localToWorld =
+            afterMotionBlur ? MsaaSceneAfterMotionBlurPlane : TranslucentPlanes[index].localToWorld;
+        sectionsSeparated[index] =
+            MaterialIdOf(afterMotionBlur ? TestMaterial::TranslucentAfterMotionBlur
+                                         : AfterDofCopyOf(TranslucentPlanes[index].material));
+        render::RenderInstanceDesc& instance = addsSeparated[index].desc;
+        addsSeparated[index].id = render::RenderInstanceId{SlotHandle{SceneECount + index, 1}};
+        instance.mesh = meshAdds[1].id;
+        instance.localToWorld = localToWorld;
+        instance.actorWorldPosition = localToWorld.GetTranslation();
+        instance.flags = render::RenderInstanceVisible;
+        instance.sectionMaterials =
+            Span<const render::RenderMaterialId>(&sectionsSeparated[index], 1);
+    }
+
     // Forward+ 대조 view는 jitter·화면 AO가 없다(RunScene view와 같다).
     render::ViewDesc views[MsaaSceneViewCount];
     render::ViewDesc& forward = views[MsaaSceneForwardView];
@@ -3467,6 +3633,7 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
             packet.changes.skyAtmosphereChanged = true;
             packet.changes.skyAtmosphere = SceneEAtmosphere();
             packet.changes.lightAdds = atmosphereLights;
+            packet.changes.adds = addsSeparated;
         }
 
         render::RenderGraphDesc graphDesc;
@@ -3510,6 +3677,10 @@ void RunMsaaScene(graphics::Device& device, Allocator& allocator,
                     graphics::PixelFormatCaps::DepthStencil | graphics::PixelFormatCaps::Sampled);
                 out.deviceSamples =
                     render::SelectMsaaSampleCount(device, gpu.SceneDepthFormat(), samples);
+                out.postComposePasses =
+                    CountGraphPasses(graph, 0, PostTranslucencyComposePassLabel);
+                ReferenceAfterMotionBlurDepth(renderer.Views()[MsaaSceneForwardView].view,
+                                              out.afterMotionBlurPlaneDepth);
                 ok = ExportMsaaSceneFrame(
                     graph, cache, engineShaders, unpack, outputs[MsaaSceneForwardView],
                     outputs[MsaaSceneTemporalView], out.size, exported, historyCopied);
@@ -6983,6 +7154,13 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
     const Array<uint8>* separatedAfter[2] = {&run.distortedLit, &run.distortedDeferredLit};
     const Array<uint8>* unseparatedAfter[2] = {&run.distortedUnseparatedLit,
                                                &run.distortedUnseparatedDeferredLit};
+    // 셋째 판(28.4.2절 RS5c3 — AfterDOF 사본, 분리 끔)은 분리 켬 기대와 같다.
+    const Array<uint8>* afterDofAfter[2] = {&run.distortedAfterDofLit,
+                                            &run.distortedAfterDofDeferredLit};
+    Check(
+        run.afterDofPasses && run.unseparatedPasses,
+        "AfterDOF materials draw in the AfterDOF passes and compose, Before DOF materials draw in "
+        "the standard translucent pass");
     const render::RenderView& view = run.litView;
     const double frontSign = FrontSign();
     const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
@@ -7029,7 +7207,8 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
     for (uint32 path = 0; path < 2; ++path) {
         const bool read = separatedAfter[path]->Size() == bytes &&
                           unseparatedAfter[path]->Size() == bytes &&
-                          fogged[path]->Size() == bytes && translucent[path]->Size() == bytes;
+                          afterDofAfter[path]->Size() == bytes && fogged[path]->Size() == bytes &&
+                          translucent[path]->Size() == bytes;
         Check(read, "the distorted scene E colors read back with and without separation");
         if (!read) {
             continue;
@@ -7041,6 +7220,7 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
             reinterpret_cast<const uint16*>(separatedAfter[path]->Data());
         const uint16* unseparatedColor =
             reinterpret_cast<const uint16*>(unseparatedAfter[path]->Data());
+        const uint16* afterDofColor = reinterpret_cast<const uint16*>(afterDofAfter[path]->Data());
         auto at = [](const uint16* image, int32 x, int32 y, uint32 channel) noexcept {
             x = ClampScenePixel(x);
             y = ClampScenePixel(y);
@@ -7053,6 +7233,9 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
         uint32 changed = 0;
         uint32 switched = 0;
         uint32 gpuSwitched = 0;
+        uint32 afterDofMismatches = 0;
+        uint32 afterDofSwitched = 0;
+        uint32 afterDofGpuSwitched = 0;
         uint32 movedBehindAlpha = 0;
         uint32 movedBehindTransmittance = 0;
         uint32 movedBehindColor = 0;
@@ -7157,6 +7340,8 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                 bool pixelChanged = false;
                 bool pixelSwitched = false;
                 bool pixelGpuSwitched = false;
+                bool pixelAfterDofMismatch = false;
+                bool pixelAfterDofGpuSwitched = false;
                 for (uint32 channel = 0; channel < 3; ++channel) {
                     hasTransmittance = hasTransmittance || math::Abs(transmittance[channel] - 1.0) >
                                                                SeparatedTermEpsilon;
@@ -7178,6 +7363,23 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                     pixelGpuSwitched =
                         pixelGpuSwitched || math::Abs(separatedActual - unseparatedActual) >
                                                 separatedTolerance + unseparatedTolerance;
+                    const double afterDofActual = at(afterDofColor, x, y, channel);
+                    pixelAfterDofGpuSwitched =
+                        pixelAfterDofGpuSwitched || math::Abs(afterDofActual - unseparatedActual) >
+                                                        separatedTolerance + unseparatedTolerance;
+                    if (!(math::Abs(afterDofActual - separatedExpected[channel]) <=
+                          separatedTolerance)) {
+                        if (afterDofMismatches == 0 && !pixelAfterDofMismatch) {
+                            printf("    %s distortion after DOF path %u pixel (%d, %d) plane %d "
+                                   "channel %u: %f, expected %f (texel %d, %d)\n",
+                                   label, path, x, y,
+                                   ray.plane == NoHit ? -1 : static_cast<int32>(ray.plane), channel,
+                                   afterDofActual, separatedExpected[channel], texelX, texelY);
+                        }
+
+                        pixelAfterDofMismatch = true;
+                    }
+
                     if (!(math::Abs(separatedActual - separatedExpected[channel]) <=
                           separatedTolerance)) {
                         if (separatedMismatches == 0 && !pixelSeparatedMismatch) {
@@ -7211,6 +7413,9 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                 changed += pixelChanged ? 1u : 0u;
                 switched += pixelSwitched && !pixelSeparatedMismatch ? 1u : 0u;
                 gpuSwitched += pixelGpuSwitched ? 1u : 0u;
+                afterDofMismatches += pixelAfterDofMismatch ? 1u : 0u;
+                afterDofSwitched += pixelSwitched && !pixelAfterDofMismatch ? 1u : 0u;
+                afterDofGpuSwitched += pixelAfterDofGpuSwitched ? 1u : 0u;
                 movedBehindAlpha += moved && separated.alpha < 1.0 - SeparatedTermEpsilon ? 1u : 0u;
                 movedBehindTransmittance += moved && hasTransmittance ? 1u : 0u;
                 movedBehindColor += moved && hasColor ? 1u : 0u;
@@ -7236,12 +7441,22 @@ void CheckDistortion(const char* label, const SceneRun& run, Allocator& allocato
                   movedBehindTransmittance >= TranslucentMinCoveredPixels &&
                   movedBehindColor >= TranslucentMinCoveredPixels,
               "refracted pixels cover separated alpha, transmittance and color");
-        printf("    %s distortion path %u: separated %u / unseparated %u mismatches, %u ambiguous, "
-               "%u changed, %u switched (GPU %u), refracted with a %u, T %u, C %u, covered %u %u, "
-               "texel boundary margin %.3f %.3f px\n",
-               label, path, separatedMismatches, unseparatedMismatches, ambiguous, changed,
-               switched, gpuSwitched, movedBehindAlpha, movedBehindTransmittance, movedBehindColor,
-               covered[0], covered[1], boundaryMargin[0], boundaryMargin[1]);
+        // AfterDOF 사본은 분리 설정과 상관없이 휘지 않는다(28.4.2절 RS5c3 — 켬 기대, 비공허
+        // (1)·(3); (2)는 위 a·T·C 개수와 같은 픽셀이다).
+        Check(afterDofMismatches == 0,
+              "After DOF translucency composes over the refracted scene like the separated "
+              "reference on both paths");
+        Check(afterDofSwitched >= DistortionMinChangedPixels &&
+                  afterDofGpuSwitched >= DistortionMinChangedPixels,
+              "After DOF translucency stays unbent with standard separation off");
+        printf(
+            "    %s distortion path %u: separated %u / unseparated %u / after DOF %u mismatches, "
+            "%u ambiguous, %u changed, %u switched (GPU %u, after DOF %u / %u), refracted with "
+            "a %u, T %u, C %u, covered %u %u, texel boundary margin %.3f %.3f px\n",
+            label, path, separatedMismatches, unseparatedMismatches, afterDofMismatches, ambiguous,
+            changed, switched, gpuSwitched, afterDofSwitched, afterDofGpuSwitched, movedBehindAlpha,
+            movedBehindTransmittance, movedBehindColor, covered[0], covered[1], boundaryMargin[0],
+            boundaryMargin[1]);
     }
 }
 

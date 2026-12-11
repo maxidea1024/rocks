@@ -1,6 +1,6 @@
 #pragma once
 
-#include <UiFramework/Text/RichText/RichTextMarkup.h>
+#include <Localization/RichTextMarkup.h>
 
 namespace rocks::ui {
 

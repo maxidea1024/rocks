@@ -4,11 +4,13 @@
 #include <Core/Optional.h>
 #include <Core/Text/String.h>
 
-namespace rocks::ui {
+namespace rocks {
 
 // 리치 텍스트 마크업 분석 결과다(Docs/Design/UiToolkit 27.2절 — UE FDefaultRichTextMarkupParser
 // 문법, 중첩·이름 있는 닫는 태그는 Rocks 추가). 문법만 본다: 태그를 벗긴 원문(Plain)과 태그 목록(연
-// 순서 — 부모가 자식보다 앞)이다. 데코레이터·스타일 판정과 인라인 객체 자리 넣기는 RichText가 한다.
+// 순서 — 부모가 자식보다 앞)이다. 데코레이터·스타일 판정과 인라인 객체 자리 넣기는 UiFramework의
+// RichText가 한다. Localization에 둔다(Docs/Design/Localization LD31): 번역문 태그 검사(7.9절)와
+// pseudo 변환(8.5절)이 UI 아래에서 같은 문법을 쓴다.
 //
 // 문법:
 //   - 범위 <Name a="v">내용</> 또는 </Name>, 자체 닫힘 <Name a="v"/>.
@@ -23,7 +25,7 @@ namespace rocks::ui {
 //   if (markup.Parse("Press <b>Save</> or <icon src=\"Common/Save\"/>")) {
 //       for (const RichTextMarkup::Tag& tag : markup.Tags()) { markup.Name(tag) ... }
 //   }
-class ROCKS_UIFRAMEWORK_API RichTextMarkup {
+class ROCKS_LOCALIZATION_API RichTextMarkup {
 public:
     // 부모 없음이다.
     static constexpr usize NoParent = MaxSize;
@@ -71,4 +73,4 @@ private:
     Array<Attribute> attributes_;
 };
 
-} // namespace rocks::ui
+} // namespace rocks
