@@ -56,6 +56,13 @@ rocks::render::RenderLightDesc SubsurfaceTransmissionLight(rocks::uint32 transmi
                                                            const rocks::Vec3d& plateWorldPosition,
                                                            bool transmission) noexcept;
 
+// cascade 전환 경우(32.7.8절)의 directional 광원 desc에 단 둘·전환 비율·그림자 거리를 넣는다: 판
+// 가운데 view 깊이 plateViewDepth(cm)가 0단 전환 구간 가운데에 오는 거리다(ComputeCsmCascades·
+// CsmSplitDistance 식 — nearPlane은 view 가까운 평면, settings는 렌더러 그림자 설정).
+void SetSubsurfaceTransmissionCascades(rocks::render::RenderLightDesc& desc, double plateViewDepth,
+                                       double nearPlane,
+                                       const rocks::render::ShadowSettings& settings) noexcept;
+
 // 투과 축소 위치(셰이더 SubsurfaceShrunkPosition의 CPU 짝 — view 공간 해법)가 UE 그대로의 화면 위치
 // 재구성(ScreenPosition에서 NS × view 법선을 빼고 역투영)과 같은지 본다(32.6.19절 리뷰 반영 — 기운
 // view, 비대칭·jitter 투영, 큰 NS, 비스듬한 법선). 장치와 무관한 CPU 시험이다.

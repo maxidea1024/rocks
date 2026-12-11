@@ -46,8 +46,16 @@ constexpr rocks::uint32 PointShadowFaceCount = 6;
 // 반영 — 두 쪽이 모두 "그림자 없음 → 광학 깊이 0"이나 표본 하한으로 떨어져도 통과하지 않게).
 // directional은 두께 1 cm가 광원 축 그대로라 약 2.2(측정), spot은 fade에 따라 낮아질 수 있어 하한을
 // 낮춘다, point는 두께 0.2 cm × 10에 제곱이 없어 약 1.9다.
-constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0, 1.0, 1.0};
-constexpr double MaximumDecodedOpticalDepth[TransmissionCaseCount] = {3.5, 3.5, 4.0, 4.0, 4.0};
+constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0, 1.0, 1.0, 1.5};
+constexpr double MaximumDecodedOpticalDepth[TransmissionCaseCount] = {3.5, 3.5, 4.0, 4.0, 4.0, 3.5};
+// cascade 전환 경우(32.7.8절)의 단 수·전환 비율이다(분포 지수는 광원 기본값).
+constexpr rocks::uint32 TransmissionCascadeCount = 2;
+constexpr float TransmissionCascadeTransitionFraction = 0.3f;
+// spot 경우의 해상도 fade(시험 설정 — fade 해상도 2048, 상한 1024라 늘 < 1)를 렌더러 식과 대조하는
+// 허용과, 공허하지 않은 범위다.
+constexpr double SpotFadeTolerance = 1.0e-5;
+constexpr double MinimumSpotFade = 0.05;
+constexpr double MaximumSpotFade = 0.95;
 // 쓴 깊이의 GPU 불확실성(D16 코드 단위)이다: 하한 D16RoundingAmbiguity, 그리고 그림자 pass가 보간한
 // 위치(카메라 상대 cm)의 하드웨어 상대 오차 HardwarePositionRelativeError를 코드 크기(깊이 범위 /
 // 65535)로 나눈 값 가운데 큰 쪽(상한 0.5 — 한 코드)이다. 쓴 깊이가 반올림 경계(코드 + 0.5)에서 이
@@ -76,26 +84,25 @@ constexpr float TransmissionLocalRadius = 400.0f;
 constexpr double TransmissionSpotInnerDegrees = 20.0;
 constexpr double TransmissionSpotOuterDegrees = 30.0;
 // 경우마다 판 두께(큐브 메시 local X 배율)다.
-constexpr double TransmissionPlateThickness[TransmissionCaseCount] = {0.01, 0.01, 0.002, 0.002,
-                                                                      0.01};
+constexpr double TransmissionPlateThickness[TransmissionCaseCount] = {0.01,  0.01, 0.002,
+                                                                      0.002, 0.01, 0.01};
 // 경우마다 판 변 배율과 자리(Place offset)·광원의 판 기준 위치(local 광원 — directional은 쓰지
 // 않는다)다.
-constexpr double TransmissionPlateExtent[TransmissionCaseCount] = {0.6, 1.0, 1.0, 1.0, 0.5};
-constexpr double TransmissionPlatePositions[TransmissionCaseCount][3] = {{400.0, 0.0, 0.0},
-                                                                         {400.0, 0.0, 0.0},
-                                                                         {400.0, 0.0, 0.0},
-                                                                         {150.0, 0.0, -120.0},
-                                                                         {400.0, -32.0, 0.0}};
+constexpr double TransmissionPlateExtent[TransmissionCaseCount] = {0.6, 1.0, 1.0, 1.0, 0.5, 0.6};
+constexpr double TransmissionPlatePositions[TransmissionCaseCount][3] = {
+    {400.0, 0.0, 0.0},    {400.0, 0.0, 0.0},   {400.0, 0.0, 0.0},
+    {150.0, 0.0, -120.0}, {400.0, -32.0, 0.0}, {400.0, 0.0, 0.0}};
 // 경우마다 광원 세기 배율이다. point 퇴화 축 경우는 광원이 판 바로 아래이고 카메라가 위에서
 // 비스듬히 봐 전방 산란 위상(ApproximateHG)과 감쇠 mask가 투과를 줄여, 대조 픽셀 모두 보임
 // 하한(8/255) 아래였다(측정). 두께 계단 경우는 판 B(2 cm, 해독 광학 깊이 약 3.5)의 투과가 배율
 // 32에서도 CPU 최대 0.025로 같은 하한 아래였다(측정 - 32.7.7절, 판 A는 1.37). 128은 약 세 배
 // 여유다.
 constexpr double TransmissionStepsLightScale = 128.0;
-constexpr double TransmissionLightScale[TransmissionCaseCount] = {1.0, 1.0, 1.0, 32.0,
-                                                                  TransmissionStepsLightScale};
+constexpr double TransmissionLightScale[TransmissionCaseCount] = {
+    1.0, 1.0, 1.0, 32.0, TransmissionStepsLightScale, 1.0};
 constexpr double TransmissionLightOffsets[TransmissionCaseCount][3] = {
-    {0.0, 0.0, 0.0}, {150.0, 0.0, 0.0}, {150.0, 0.0, 0.0}, {0.0, 0.0, -300.0}, {0.0, 0.0, 0.0}};
+    {0.0, 0.0, 0.0},    {150.0, 0.0, 0.0}, {150.0, 0.0, 0.0},
+    {0.0, 0.0, -300.0}, {0.0, 0.0, 0.0},   {0.0, 0.0, 0.0}};
 // point 퇴화 축 경우에 대체 축 갈래(|d.z| > 한계)를 타는 대조 픽셀 수 하한이다(공허한 통과 방지).
 constexpr rocks::uint32 MinimumAxisParallelPixels = 32;
 // 그림자 atlas 깊이의 최대 정수 값이다(RendererShadowAtlasFormat D16Unorm).
@@ -104,7 +111,7 @@ static_assert(rocks::render::RendererShadowAtlasFormat == rocks::graphics::Pixel
 constexpr double ShadowAtlasDepthMaxCode = 65535.0;
 // 경우 이름(출력)이다.
 constexpr const char* TransmissionCaseNames[TransmissionCaseCount] = {
-    "directional", "spot", "point", "point axis", "steps"};
+    "directional", "spot", "point", "point axis", "steps", "cascade blend"};
 // 두께 계단 경우 판 A·B의 이름(출력)과 판 사이 해독 광학 깊이 평균 차 하한(32.7.7절)이다.
 constexpr const char* TransmissionPlateAName = "steps plate A";
 constexpr const char* TransmissionPlateBName = "steps plate B";
@@ -727,6 +734,8 @@ struct ViewTally {
     rocks::uint32 ambiguous = 0;
     // point 대체 축 갈래(|d.z| > 한계)를 탄 대조 픽셀 수다.
     rocks::uint32 axisParallel = 0;
+    // 섞기 가중이 (0, 1) 안인(cascade 전환 구간) 대조 픽셀 수다.
+    rocks::uint32 blended = 0;
     // 대조 픽셀 CPU 투과 색의 채널 최대(보임 하한 진단 출력)다.
     double maximumExpected = 0.0;
     // 대조 픽셀 해독 광학 깊이의 최소·최대(진단 출력)다.
@@ -808,6 +817,38 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
             shadow.toClip = rocks::render::TranslatedWorldToShadowClip(setup, scene.cameraLocation);
             shadow.fromClip = shadow.toClip.TryInverse().Value();
             shadow.origin = setup.origin - scene.cameraLocation;
+        }
+    }
+
+    // cascade 전환 경우: Deferred view마다 단 둘이 모두 배치되었다(32.7.8절).
+    if (caseIndex == TransmissionCaseCascadeBlend) {
+        for (const LightShadowReference& reference : shadows) {
+            bool placed = reference.count == TransmissionCascadeCount;
+            for (rocks::uint32 index = 0; placed && index < reference.count; ++index) {
+                placed = reference.views[index].setup->placed;
+            }
+
+            check(placed, "scene I cascade blend light places both cascades");
+        }
+    }
+
+    // spot 경우: 광원 데이터의 해상도 fade가 렌더러 식(LocalLightScreenRadius × texel 배율 →
+    // ComputeLocalShadowResolution)과 같고 1보다 작다(32.7.8절 — CPU 부호화는 그 fade를 쓴다).
+    if (caseIndex == TransmissionCaseSpot) {
+        const double expectedFade =
+            rocks::render::ComputeLocalShadowResolution(
+                rocks::render::LocalLightScreenRadius(run.transmissionView, transmission.light) *
+                    run.shadowSettings.texelsPerPixelSpot,
+                transmission.light.shadowResolutionScale, run.shadowSettings)
+                .fadeAlpha;
+        for (rocks::uint32 view = 0; view < SubsurfaceTransmissionDeferredViews; ++view) {
+            const rocks::Array<rocks::shader::ShaderFloat4>& data = transmission.lightData[view];
+            const double fade = data.Size() > LightShadowSlot ? Row(data[LightShadowSlot]).z : -1.0;
+            printf("    %s scene I %s transmission shadow fade %.5f (expected %.5f)\n", label,
+                   caseName, fade, expectedFade);
+            check(rocks::math::Abs(fade - expectedFade) <= SpotFadeTolerance &&
+                      fade > MinimumSpotFade && fade < MaximumSpotFade,
+                  "scene I spot transmission uses the renderer's resolution fade below 1");
         }
     }
 
@@ -970,6 +1011,7 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                     }
 
                     ++tally.compared;
+                    tally.blended += validity.blend > 0.0 && validity.blend < 1.0 ? 1u : 0u;
                     tally.visible += MaxChannel(expected[0]) > TransmissionVisibleColor ? 1u : 0u;
                     tally.maximumExpected =
                         rocks::math::Max(tally.maximumExpected, MaxChannel(expected[0]));
@@ -1046,6 +1088,11 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                 printf("    %s scene I %s transmission: %u px on the axis-parallel fallback\n",
                        label, name, off.axisParallel);
             }
+
+            if (caseIndex == TransmissionCaseCascadeBlend) {
+                printf("    %s scene I %s transmission: %u px blend two cascades\n", label, name,
+                       off.blended);
+            }
         }
 
         check(forwardCompared >= MinimumTransmissionPixels,
@@ -1068,6 +1115,11 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
             if (caseIndex == TransmissionCasePointAxis) {
                 check(tally.axisParallel >= MinimumAxisParallelPixels,
                       "scene I point transmission exercises the axis-parallel fallback");
+            }
+
+            if (caseIndex == TransmissionCaseCascadeBlend) {
+                check(tally.blended >= MinimumTransmissionPixels,
+                      "scene I transmission blends two cascades in the transition band");
             }
         }
 
@@ -1160,12 +1212,30 @@ SubsurfaceTransmissionPlateRotation(rocks::uint32 transmissionCase) noexcept {
     }
 
     if (transmissionCase != TransmissionCaseDirectional &&
-        transmissionCase != TransmissionCaseSteps) {
+        transmissionCase != TransmissionCaseSteps &&
+        transmissionCase != TransmissionCaseCascadeBlend) {
         return rocks::Rotator<double>(0.0, 0.0, 0.0);
     }
 
     return rocks::math::ToOrientationRotator(rocks::Vec3d(
         TransmissionLightToward[0], TransmissionLightToward[1], TransmissionLightToward[2]));
+}
+
+void SetSubsurfaceTransmissionCascades(rocks::render::RenderLightDesc& desc, double plateViewDepth,
+                                       double nearPlane,
+                                       const rocks::render::ShadowSettings& settings) noexcept {
+    desc.dynamicShadowCascades = TransmissionCascadeCount;
+    desc.cascadeTransitionFraction = TransmissionCascadeTransitionFraction;
+    // 0단 전환 구간은 [S1, S1 + (S1 - near) f t]다. 판 가운데가 그 가운데면 S1 = near + (z - near)
+    // / (1 + f t / 2)이고, 단 둘의 S1은 near + (거리 - near) / (1 + e)다(CsmSplitDistance).
+    const double transition =
+        static_cast<double>(TransmissionCascadeTransitionFraction) *
+        rocks::math::Clamp(static_cast<double>(settings.csmTransitionScale), 0.0, 2.0);
+    const double firstSplit = nearPlane + (plateViewDepth - nearPlane) / (1.0 + 0.5 * transition);
+    const double exponent = static_cast<double>(desc.cascadeDistributionExponent);
+    const double distance = nearPlane + (firstSplit - nearPlane) * (1.0 + exponent);
+    desc.dynamicShadowDistance =
+        distance / rocks::math::Clamp(static_cast<double>(settings.distanceScale), 0.0, 2.0);
 }
 
 rocks::render::RenderLightDesc SubsurfaceTransmissionLight(rocks::uint32 transmissionCase,
@@ -1177,9 +1247,11 @@ rocks::render::RenderLightDesc SubsurfaceTransmissionLight(rocks::uint32 transmi
     const rocks::Vec3d color(TransmissionLightColor[0], TransmissionLightColor[1],
                              TransmissionLightColor[2]);
     const rocks::Vec3d up(0.0, 0.0, 1.0);
-    // 두께 계단 경우는 directional 경우와 같은 광원이다(32.7.7절).
+    // 두께 계단·cascade 전환 경우는 directional 경우와 같은 광원이다(32.7.7·32.7.8절 — cascade
+    // 설정은 SetSubsurfaceTransmissionCascades가 더한다).
     if (transmissionCase == TransmissionCaseDirectional ||
-        transmissionCase == TransmissionCaseSteps) {
+        transmissionCase == TransmissionCaseSteps ||
+        transmissionCase == TransmissionCaseCascadeBlend) {
         desc.kind = rocks::render::RenderLightKind::Directional;
         desc.direction = rocks::Vec3d(TransmissionLightToward[0], TransmissionLightToward[1],
                                       TransmissionLightToward[2])
