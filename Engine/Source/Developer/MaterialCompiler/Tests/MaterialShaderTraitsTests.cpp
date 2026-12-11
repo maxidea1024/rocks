@@ -92,6 +92,8 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     traits.decalWrites = MaterialDecalWriteNormal | MaterialDecalWriteAmbientOcclusion;
     traits.decalResponse = DecalResponse::NormalRoughness;
     traits.clearCoatBottomNormal = true;
+    traits.usedSceneTextures = 0x80000103u;
+    traits.usesDBufferLookup = true;
     String bent(env.allocator);
     REQUIRE(bent.TryAssign("BentNormal"));
     REQUIRE(traits.customOutputs.TryPushBack(Move(bent)));
@@ -134,13 +136,20 @@ TEST(MaterialShaderTraits_CanonicalBytes) {
     CHECK(read.decalWrites == traits.decalWrites);
     CHECK(read.decalResponse == traits.decalResponse);
     CHECK(fixed.clearCoatBottomNormal && read.clearCoatBottomNormal);
+    CHECK(fixed.usedSceneTextures == traits.usedSceneTextures);
+    CHECK(read.usedSceneTextures == traits.usedSceneTextures);
+    CHECK(fixed.usesDBufferLookup && read.usesDBufferLookup);
 
     // 버전(0번 byte)·domain(4번)·불 값(9번)·decal 쓰기(37번)·decal 응답(38번 — 버전 4)·ClearCoat
-    // 아래 법선(39번 — 버전 5, Renderer 32.4절 RS9a2)을 망가뜨리면 CorruptData, 잘린 바이트도 같다.
+    // 아래 법선(39번 — 버전 5, Renderer 32.4절 RS9a2)·DBuffer 조회(44번 — 버전 6, scene texture
+    // 집합 40–43번 뒤)를 망가뜨리면 CorruptData, 잘린 바이트도 같다.
     REQUIRE(bytes[37] == traits.decalWrites);
     REQUIRE(bytes[38] == static_cast<uint8>(traits.decalResponse));
     REQUIRE(bytes[39] == 1);
-    const usize corruptAt[] = {0, 4, 9, 37, 38, 39};
+    REQUIRE(bytes[40] == 0x03);
+    REQUIRE(bytes[43] == 0x80);
+    REQUIRE(bytes[44] == 1);
+    const usize corruptAt[] = {0, 4, 9, 37, 38, 39, 44};
     for (usize at : corruptAt) {
         Array<uint8> broken(env.allocator);
         REQUIRE(broken.TryAppend(bytes.View()));

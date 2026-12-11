@@ -38,7 +38,12 @@ constexpr Guid RanksId{0x584666, 0x13};
 constexpr Guid OffsetsId{0x584666, 0x14};
 constexpr Guid PacksId{0x584666, 0x15};
 constexpr Guid CaptionsId{0x584666, 0x16};
-constexpr usize FieldCount = 7;
+constexpr Guid LinksId{0x584666, 0x17};
+constexpr Guid MarksId{0x584666, 0x18};
+constexpr usize FieldCount = 9;
+// Guid 키·값 시험 값이다(31절 XF10f).
+constexpr Guid FromMark{0x71, 1};
+constexpr Guid ToMark{0x71, 2};
 // Localized Text 값의 문구 id·원문 판이다(28절 시험).
 constexpr Guid CaptionTextId{0x584666, 0x99};
 constexpr uint64 CaptionRevision = 3;
@@ -53,6 +58,7 @@ struct MapHost {
     struct Slot {
         explicit Slot(Allocator& allocator) noexcept
             : maps{detail::ErasedMap(allocator), detail::ErasedMap(allocator),
+                   detail::ErasedMap(allocator), detail::ErasedMap(allocator),
                    detail::ErasedMap(allocator), detail::ErasedMap(allocator),
                    detail::ErasedMap(allocator), detail::ErasedMap(allocator),
                    detail::ErasedMap(allocator)} {
@@ -100,7 +106,7 @@ Result<void> FillDefault(MapHost& host, usize index, detail::ErasedMap& map) noe
     map.SetShape(host.shapes[index]);
     map.Clear();
     if (index >= 4) {
-        return Result<void>::Success(); // Offsets·Packs·Captions는 비어 시작한다
+        return Result<void>::Success(); // Offsets·Packs·Captions·Links·Marks는 비어 시작한다
     }
 
     detail::ErasedSlot key = map.MakeSlot();
@@ -290,11 +296,14 @@ struct MapWorld {
         // Captions: Map<int32, Text>(Text 값 칸 — 28절 XF9b).
         host.shapes[6] = {
             false, {ValueKind::Int32, TypeId{}}, {ValueKind::Text, TypeId{}}, nullptr};
-        const Guid ids[FieldCount] = {TagsId,    ScoresId, LayersId,  RanksId,
-                                      OffsetsId, PacksId,  CaptionsId};
-        const char* names[FieldCount] = {"Tags",    "Scores", "Layers",  "Ranks",
-                                         "Offsets", "Packs",  "Captions"};
-        const usize lengths[FieldCount] = {4, 6, 6, 5, 7, 5, 8};
+        // Links: Map<Guid, Guid>, Marks: Set<Guid>(Guid 칸 — 31절 XF10f).
+        host.shapes[7] = {false, {ValueKind::Guid, TypeId{}}, {ValueKind::Guid, TypeId{}}, nullptr};
+        host.shapes[8] = {true, {ValueKind::Guid, TypeId{}}, {}, nullptr};
+        const Guid ids[FieldCount] = {TagsId,  ScoresId,   LayersId, RanksId, OffsetsId,
+                                      PacksId, CaptionsId, LinksId,  MarksId};
+        const char* names[FieldCount] = {"Tags",  "Scores",   "Layers", "Ranks", "Offsets",
+                                         "Packs", "Captions", "Links",  "Marks"};
+        const usize lengths[FieldCount] = {4, 6, 6, 5, 7, 5, 8, 5, 5};
         for (usize index = 0; index < FieldCount; ++index) {
             const detail::ErasedMapShape& shape = host.shapes[index];
             contexts[index] = MapField{&host, index};
@@ -402,6 +411,20 @@ PathKeyValue SoftKey(Guid asset, StringView path) noexcept {
     key.guid = asset;
     key.text = path;
     return key;
+}
+
+PathKeyValue GuidKey(Guid value) noexcept {
+    PathKeyValue key;
+    key.kind = ValueKind::Guid;
+    key.guid = value;
+    return key;
+}
+
+FieldValue GuidValue(Allocator& allocator, Guid value) noexcept {
+    FieldValue out(allocator);
+    out.kind = ValueKind::Guid;
+    out.guid = value;
+    return out;
 }
 
 PathKeyValue NumberKey(int32 value) noexcept {
@@ -614,6 +637,24 @@ TEST(ErasedExternalMap_SetAndMapFields) {
                       removed.text.IsIdentical(Text::FromValue("gone")));
                 CHECK(slot->maps[6].Count() == 2);
 
+                // Guid 키·값 Map과 Guid Set(31절 XF10f): 없는 키 쓰기, 읽기, 넣기·지우기.
+                REQUIRE(PathWrite(registry, access, handle, path.Make(LinksId, GuidKey(FromMark)),
+                                  GuidValue(allocator, ToMark), &previous));
+                CHECK(!previous.present);
+                REQUIRE(PathRead(registry, access, handle, path.Make(LinksId, GuidKey(FromMark)),
+                                 read));
+                CHECK(read.kind == ValueKind::Guid && read.guid == ToMark);
+                auto marked =
+                    PathInsertKey(registry, access, handle, path.Make(MarksId, GuidKey(FromMark)));
+                REQUIRE(marked);
+                CHECK(marked.Value());
+                REQUIRE(
+                    PathInsertKey(registry, access, handle, path.Make(MarksId, GuidKey(ToMark))));
+                REQUIRE(PathEraseKey(registry, access, handle,
+                                     path.Make(MarksId, GuidKey(FromMark)), &removed));
+                CHECK(slot->maps[8].Count() == 1);
+                CHECK(slot->maps[8].Set().begin()->guid == ToMark);
+
                 // 그래프 왕복(순서 보존).
                 auto bytes = SaveObjectGraph(allocator, registry, access, handle);
                 REQUIRE(bytes);
@@ -661,6 +702,13 @@ TEST(ErasedExternalMap_SetAndMapFields) {
                     REQUIRE(PathRead(registry, access, copy, path.Make(CaptionsId, NumberKey(3)),
                                      read));
                     CHECK(read.kind == ValueKind::Text && read.text.IsEmpty());
+                    // Guid 키·값과 원소가 그대로다.
+                    REQUIRE(PathRead(registry, access, copy, path.Make(LinksId, GuidKey(FromMark)),
+                                     read));
+                    CHECK(read.guid == ToMark);
+                    REQUIRE(PathReadKeys(registry, access, copy, Top(top, MarksId), keys));
+                    REQUIRE(keys.Size() == 1);
+                    CHECK(keys[0].kind == ValueKind::Guid && keys[0].guid == ToMark);
                 }
 
                 // 있는 struct 값 키의 InsertKey는 기본 값으로 바꾼다(자리 유지 — 결과 0).

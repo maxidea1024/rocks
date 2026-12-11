@@ -182,13 +182,30 @@ public:
     // handle의 Outer 사슬 끝(소속 패키지)이다. Outer가 없으면 handle 자신이다.
     Result<ObjectHandle> GetOutermost(const ObjectAccessContext&, ObjectHandle) const noexcept;
 
-    // handle의 생성 출처다(Object/ObjectOrigin.h — Docs/Design/Prefab 10.5절). 생성 때 정해져
-    // 바뀌지 않는다. 오류는 GetOuter와 같다.
+    // handle의 생성 출처다(Object/ObjectOrigin.h — Docs/Design/Prefab 10.5절). 생성 때 정하고
+    // SetOrigin만 바꾼다. 오류는 GetOuter와 같다.
     //
     // 사용 예:
     //   auto origin = registry.GetOrigin(access, component);
     //   if (origin && origin.Value() == ObjectOrigin::ClassSubobject) { /* 선언 subobject */ }
     Result<ObjectOrigin> GetOrigin(const ObjectAccessContext&, ObjectHandle) const noexcept;
+
+    // handle의 생성 출처를 origin으로 바꾼다(Docs/Design/Prefab 16.31절 — prefab Unpack이 인스턴스
+    // 객체를 평범한 객체로 바꿀 때와 그 undo). 지금 출처와 origin이 모두 Default·PrefabNode·
+    // InstanceAdded여야 한다. ClassSubobject는 클래스 구조가, Runtime은 저장 제외가 정하므로
+    // 바꾸지 않는다. 같은 출처면 아무것도 하지 않는다. 출처는 필드 값이 아니라서 변경 표지
+    // (MutationStamp)를 올리지 않고 알림도 없다. 붙잡힌 슬롯(ObjectSlotHold)은 바꾼 출처로
+    // 되살아난다.
+    //
+    // 순서와 오류: 접근(WrongThread·WrongContext) → 종료·재진입(ShuttingDown·Busy) → handle(생존만
+    // — 무효·다른 Registry·회수·공개 전 StaleHandle, 파괴 요청·cutoff white·Retired Destroyed) →
+    // 출처 쌍(InvalidArgument, Error 로그). 실패하면 아무것도 바뀌지 않는다.
+    //
+    // 사용 예:
+    //   if (auto changed = registry.SetOrigin(access, actor, ObjectOrigin::Default); !changed) {
+    //       return changed;
+    //   }
+    Result<void> SetOrigin(const ObjectAccessContext&, ObjectHandle, ObjectOrigin origin) noexcept;
 
     // handle의 이름을 out 뒤에 붙인다(Outer 없는 이름 없는 객체와 대표 자식은 빈 문자열). 잠금
     // 안에서 64 byte 스택 버퍼로 복사한 뒤 잠금 밖에서 out의 allocator로 붙이므로, 그 할당 콜백이

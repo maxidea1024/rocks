@@ -1257,11 +1257,15 @@ constexpr MaterialContextValue ContextValues[] = {
                  MaterialContextValueForm::Function, 1, MaterialContextFeature::Scene,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
                  MaterialDerivative::NotAware, {}, false),
-    // UE MaterialExpressionDBufferTextureLookup(Parameters, uv, index).
+    // UE MaterialExpressionDBufferTextureLookup(Parameters, uv, index). 공급하지 않으면 (0, 0, 0,
+    // 1)이다
+    // (UE는 DBuffer 없는 pass에서도 clear 값을 해독해 이 값을 낸다 —
+    // DBufferDecalShared.ush:441–505,
+    // 수신하지 않는 프리미티브도 같다 — MaterialTemplate.ush:3537).
     ContextValue("DBufferTextureLookup", "", MaterialPinType::Float4,
                  MaterialContextValueForm::Function, 2, MaterialContextFeature::Scene,
                  AllMaterialDomains, AllMaterialStages, MaterialCapabilityTier::Mobile,
-                 MaterialDerivative::NotAware, {}, false),
+                 MaterialDerivative::NotAware, {0.0f, 0.0f, 0.0f, 1.0f}, false),
     // UE GetDefaultPathTracingBufferTextureUV(Parameters, 0).
     ContextValue("PathTracingBufferDefaultUv", "", MaterialPinType::Float2,
                  MaterialContextValueForm::Function, 0, MaterialContextFeature::PathTracing,
