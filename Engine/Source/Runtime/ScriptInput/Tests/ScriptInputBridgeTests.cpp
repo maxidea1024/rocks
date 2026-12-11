@@ -39,7 +39,8 @@
 // World 서비스는 0 벡터), `InputAction?` 있음·없음, 다른 session install 거부를 본다. phase
 // 이벤트(24.8절 c3-D4 — EI5c3b)는 phase 다섯, instance마다 자기 플레이어만, PlayerController
 // 층·조종 Pawn 층·`EnableInput` 전후 일반 Actor, 스택 막기, 같은 instance의 handler·대기 한 묶음,
-// 연결·끊기 수(UnPossess 뒤 Possess·파괴)를 본다.
+// 연결·끊기 수(UnPossess 뒤 Possess·파괴)를 본다. `InputAction.Find`(24.11절 c4-D2 — EI5c4a)는
+// 있는 이름이 리터럴과 같고 모르는 이름·빈 문자열이 null이다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -124,6 +125,27 @@ class Listener : ScriptableComponent {
     }
 }
 
+// Finder는 Tick마다 이름으로 액션을 찾는다(있는 이름·모르는 이름·빈 문자열).
+class Finder : ScriptableComponent {
+    var Name: string = "Jump";
+    var Found = false;
+    var SameAsLiteral = false;
+    var FoundX: float = 9.0;
+    var Missing = false;
+    var Empty = false;
+
+    on Tick() {
+        if (let action = InputAction.Find(Name)) {
+            Found = true;
+            SameAsLiteral = action == Action("Jump") && action != Action("Fire");
+            FoundX = action.Value.X;
+        }
+        Missing = InputAction.Find("Crouch") == null;
+        let fallback = InputAction.Find("") ?? Action("Fire");
+        Empty = fallback == Action("Fire");
+    }
+}
+
 class Watcher : WorldService {
     var Jump: InputAction = Action("Jump");
     var X: float = 9.0;
@@ -158,6 +180,13 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Listener.Completed", "id": "00000000000000000000000000000c36", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.Cancelled", "id": "00000000000000000000000000000c37", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Listener.Awaited", "id": "00000000000000000000000000000c38", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Finder", "id": "00000000000000000000000000000c04", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.Name", "id": "00000000000000000000000000000c41", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.Found", "id": "00000000000000000000000000000c42", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.SameAsLiteral", "id": "00000000000000000000000000000c43", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.FoundX", "id": "00000000000000000000000000000c44", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.Missing", "id": "00000000000000000000000000000c45", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.Empty", "id": "00000000000000000000000000000c46", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Watcher", "id": "00000000000000000000000000000c02", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Watcher.Jump", "id": "00000000000000000000000000000c21", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Watcher.X", "id": "00000000000000000000000000000c22", "aliases": [], "retired": false },
@@ -166,6 +195,8 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 
 constexpr StringView Package =
     R"({ name: "Game", sparks: 1, profile: "full", services: ["Main.Watcher"] })";
+// 컴파일 거부 시험의 패키지다(service 없음).
+constexpr StringView PlainPackage = R"({ name: "Game", sparks: 1, profile: "full" })";
 
 constexpr TypeId ReaderType{0, 0xc01};
 constexpr Guid ReaderXId{0, 0xc14};
@@ -183,6 +214,12 @@ constexpr Guid ListenerOngoingId{0, 0xc35};
 constexpr Guid ListenerCompletedId{0, 0xc36};
 constexpr Guid ListenerCancelledId{0, 0xc37};
 constexpr Guid ListenerAwaitedId{0, 0xc38};
+constexpr TypeId FinderType{0, 0xc04};
+constexpr Guid FinderFoundId{0, 0xc42};
+constexpr Guid FinderSameAsLiteralId{0, 0xc43};
+constexpr Guid FinderFoundXId{0, 0xc44};
+constexpr Guid FinderMissingId{0, 0xc45};
+constexpr Guid FinderEmptyId{0, 0xc46};
 constexpr Guid WatcherXId{0, 0xc22};
 constexpr Guid WatcherReadsId{0, 0xc23};
 
@@ -282,6 +319,8 @@ struct Fixture {
     bool Start() noexcept {
         world = Make(1);
         if (!world || !world->Initialize()) {
+            for (uint32 i = 0; i < CapturedWarnings.count; ++i) {
+            }
             return FailWith("world", "Initialize");
         }
 
@@ -835,6 +874,46 @@ TEST(ScriptInput_PhaseBindingCounts) {
         fixture.world->With<PlayerController>(player, [](PlayerController& controller) noexcept {
             CHECK(controller.ActionBindings().BindingCount() == 0);
         }));
+    CHECK(logs.Warnings() == 0);
+}
+
+// `InputAction.Find`(c4-D2): 있는 이름은 리터럴과 같은 값이고 `Value`가 그 액션이다. 모르는 이름·빈
+// 문자열은 null이다. 묶기는 서술자 `s>?<x>`만 받고, 인자 형식이 틀리면 컴파일 오류다.
+TEST(ScriptInput_FindByName) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle player = fixture.SpawnPlayer();
+    REQUIRE(!player.IsNull());
+    REQUIRE(fixture.Inject(player));
+    auto finder = fixture.world->AddComponent(player, FinderType);
+    REQUIRE(finder);
+    REQUIRE(fixture.Ticks(2));
+    CHECK(fixture.BoolIs(finder.Value(), FinderFoundId, true));
+    CHECK(fixture.BoolIs(finder.Value(), FinderSameAsLiteralId, true));
+    CHECK(fixture.RealIs(finder.Value(), FinderFoundXId, JumpValue.x));
+    CHECK(fixture.BoolIs(finder.Value(), FinderMissingId, true));
+    CHECK(fixture.BoolIs(finder.Value(), FinderEmptyId, true));
+
+    sparks::VmBindRequest request;
+    request.kind = sparks::BytecodeRefKind::LanguageFunction;
+    request.name = "InputAction.Find";
+    request.descriptor = "s>x";
+    StringBuilder<256> reason(fixture.allocator);
+    auto wrong = fixture.session.Runtime()->Host().Bind(request, reason);
+    REQUIRE(!wrong);
+    CHECK(Mentions(reason.View(), "does not match the host signature 's>?<x>'"));
+    request.descriptor = "s>?<x>";
+    reason.Clear();
+    CHECK(fixture.session.Runtime()->Host().Bind(request, reason).IsOk());
+
+    Compiled bad(fixture.allocator);
+    const sparks::BytecodeModule* refused = bad.Build(
+        fixture.schema.View(), "fn Probe(): bool { return InputAction.Find(1) == null; }\n",
+        "Bad.spark", R"json({ "schema": 1, "entries": [] })json", PlainPackage);
+    CHECK(refused == nullptr);
+    CHECK(Mentions(bad.FirstDiagnostic(), "string"));
     CHECK(logs.Warnings() == 0);
 }
 
