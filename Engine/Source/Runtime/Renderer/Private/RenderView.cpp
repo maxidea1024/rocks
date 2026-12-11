@@ -164,6 +164,12 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceScale = math::Max(desc.subsurfaceScale, MinSubsurfaceScale);
     view.subsurfaceScattering = desc.renderPath == RenderPath::Deferred && desc.subsurfaceEnable &&
                                 view.subsurfaceScale > 0.0f;
+    // UE GetSubsurfaceModeForView: show flag가 꺼지면 Bypass, 아니면 r.SSS.HalfRes(32.8.3절).
+    view.subsurfaceMode = !desc.subsurfaceScatteringPass ? SubsurfaceMode::Bypass
+                          : desc.subsurfaceHalfRes       ? SubsurfaceMode::HalfRes
+                                                         : SubsurfaceMode::FullRes;
+    view.subsurfaceSubpixelThreshold =
+        math::Max(desc.subsurfaceSubpixelThreshold, MinSubsurfaceSubpixelThreshold);
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);

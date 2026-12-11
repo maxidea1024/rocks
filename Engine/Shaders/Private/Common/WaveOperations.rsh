@@ -11,6 +11,8 @@
 // - include 전에 GROUP_OPERATION_THREADS(그룹 스레드 수 1–1024 = numthreads 곱)를 정의한다.
 // - 그룹의 모든 스레드가 균일한 흐름에서 같은 순서로 부른다(함수 안에 barrier가 있다). 인자 groupIndex는
 //   SV_GroupIndex다.
+// - numthreads는 1차원으로 둔다. 2차원(예: 8×8)은 D3D12 WARP에서 웨이브가 연속한 SV_GroupIndex 구간이 아니라
+//   웨이브 경로 합이 틀렸다(Renderer 32.8.3절 RS9b3a 측정). 2차원 위치는 groupIndex에서 낸다.
 // - 이 파일이 groupshared uint GroupOperationScratch[2 × 스레드 수]를 선언한다(1024 스레드에서 8 KiB).
 // - 시험은 GROUP_OPERATION_FORCE_GROUPSHARED = 1로 웨이브 형식에서도 groupshared 경로를 고른다(정의하지
 //   않으면 0).

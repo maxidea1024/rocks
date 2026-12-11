@@ -26,6 +26,14 @@ namespace rocks::render {
 inline constexpr uint32 PerspectiveFrustumPlanes = 4;
 inline constexpr uint32 OrthographicFrustumPlanes = 5;
 
+// 화면 공간 산란 모드다(UE ESubsurfaceMode — Docs/Design/Renderer 32.8.3절 RS9b3a): Bypass는
+// setup·합성곱 없이 재합성만, FullRes·HalfRes는 그 해상도로 분리형 산란을 한다.
+enum class SubsurfaceMode : uint8 {
+    Bypass = 0,
+    FullRes = 1,
+    HalfRes = 2,
+};
+
 struct RenderView {
     ViewId id;
     ViewProjection projection = ViewProjection::Perspective;
@@ -72,6 +80,10 @@ struct RenderView {
     // GetSubsurfaceRadiusScale max(0, ·)).
     bool subsurfaceScattering = false;
     float subsurfaceScale = DefaultSubsurfaceScale;
+    // 산란 모드(UE GetSubsurfaceModeForView — 32.8.3절 RS9b3a)와 음수를 0으로 자른 passthrough
+    // 문턱이다. 산란 켬 view만 의미가 있다.
+    SubsurfaceMode subsurfaceMode = SubsurfaceMode::Bypass;
+    float subsurfaceSubpixelThreshold = DefaultSubsurfaceSubpixelThreshold;
     // TAA(29.9절 RS6d): TAA view인가, MainUpsampling인가, jitter(render 픽셀 — x 오른쪽·y 아래),
     // 표본 번호와 수열 길이다. TAA가 아니면 거짓·(0, 0)·0·1이다.
     bool temporalAA = false;

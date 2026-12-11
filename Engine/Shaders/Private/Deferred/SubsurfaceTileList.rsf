@@ -1,0 +1,111 @@
+// 화면 공간 산란 타일 목록 CS다(엔진 셰이더 타입 SubsurfaceTileListCompute — Docs/Design/Renderer 32.8.3절 RS9b3a, UE
+// PostProcessSubsurfaceTile.usf SSSTileClassificationBuildListsCS·SubsurfaceTileBuildIndirectDispatchArgsCS를 한 pass로).
+// 한 그룹(256 스레드)이 타일 표지 전체를 결정적 순서로 모은다: 블록(8×8 타일)은 행 우선, 블록 안은 Z-order(UE ZOrder2D)다.
+// 스레드마다 연속 블록 구간의 종류별 개수를 세고 group 배타 prefix 합으로 자리를 정해 목록 셋(Passthrough·AllNonPassthrough·
+// All — 원소 x | y << 12)을 쓴다. UE는 그룹마다 InterlockedAdd로 자리를 얻어 순서가 비결정적이다(결과 집합은 같다). 스레드
+// 0이 종류별 개수(5칸 — AFIS·Separable 0)와 간접 dispatch 인자 (개수, 1, 1)를 쓴다. CPU 짝은
+// Renderer/SubsurfaceTiles.h BuildSubsurfaceTileLists다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/SubsurfaceTileConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SubsurfaceTileParameters.rsh"
+#include "/Engine/Shared/SubsurfaceTileLayout.h"
+
+#define GROUP_OPERATION_THREADS 256
+#include "/Engine/Private/Common/WaveOperations.rsh"
+
+// 블록 안 번호의 타일 offset이다(UE ZOrder2D).
+uint2 SubsurfaceTileZOrder(uint index) {
+    uint2 coord = uint2(0u, 0u);
+    [unroll] for (uint bit = 0u; bit < SubsurfaceTileBlockSizeLog2; ++bit) {
+        coord.x |= ((index >> (2u * bit)) & 1u) << bit;
+        coord.y |= ((index >> (2u * bit + 1u)) & 1u) << bit;
+    }
+
+    return coord;
+}
+
+// 블록 b·안 번호 local의 표지다(타일 밖이면 0).
+uint SubsurfaceTileFlagAt(uint block, uint local, uint blocksX, out uint packed) {
+    const uint2 dimension = SubsurfaceTile.tileGrid.xy;
+    const uint2 tile = uint2(block % blocksX, block / blocksX) * SubsurfaceTileBlockSize + SubsurfaceTileZOrder(local);
+    packed = (tile.x & SubsurfaceTileCoordMask) | ((tile.y & SubsurfaceTileCoordMask) << SubsurfaceTileCoordBits);
+    if (any(tile >= dimension)) {
+        return 0u;
+    }
+
+    return tileFlagsInput[tile.y * dimension.x + tile.x];
+}
+
+[numthreads(GROUP_OPERATION_THREADS, 1, 1)]
+void SubsurfaceTileListCompute(uint groupIndex : SV_GroupIndex) {
+    const uint2 dimension = SubsurfaceTile.tileGrid.xy;
+    const uint tileCount = SubsurfaceTile.tileGrid.z;
+    const uint blocksX = (dimension.x + SubsurfaceTileBlockSize - 1u) / SubsurfaceTileBlockSize;
+    const uint blocksY = (dimension.y + SubsurfaceTileBlockSize - 1u) / SubsurfaceTileBlockSize;
+    const uint blockCount = blocksX * blocksY;
+    const uint perThread = (blockCount + GROUP_OPERATION_THREADS - 1u) / GROUP_OPERATION_THREADS;
+    const uint first = min(groupIndex * perThread, blockCount);
+    const uint last = min(first + perThread, blockCount);
+    const uint blockTiles = SubsurfaceTileBlockSize * SubsurfaceTileBlockSize;
+
+    // 1단계: 이 스레드 구간의 종류별 개수다.
+    uint passthroughCount = 0u;
+    uint otherCount = 0u;
+    for (uint block = first; block < last; ++block) {
+        for (uint local = 0u; local < blockTiles; ++local) {
+            uint packed = 0u;
+            const uint flags = SubsurfaceTileFlagAt(block, local, blocksX, packed);
+            if ((flags & SubsurfaceTileFlagScatter) != 0u) {
+                if ((flags & SubsurfaceTileFlagPassthrough) != 0u) {
+                    ++passthroughCount;
+                } else {
+                    ++otherCount;
+                }
+            }
+        }
+    }
+
+    // 그룹 연산은 모든 스레드가 균일한 흐름에서 부른다(barrier).
+    uint passthroughOffset = GroupPrefixSumUint(passthroughCount, groupIndex);
+    uint otherOffset = GroupPrefixSumUint(otherCount, groupIndex);
+    const uint passthroughTotal = GroupSumUint(passthroughCount, groupIndex);
+    const uint otherTotal = GroupSumUint(otherCount, groupIndex);
+    uint allOffset = passthroughOffset + otherOffset;
+
+    // 2단계: 같은 순서로 목록에 쓴다.
+    for (uint writeBlock = first; writeBlock < last; ++writeBlock) {
+        for (uint writeLocal = 0u; writeLocal < blockTiles; ++writeLocal) {
+            uint packed = 0u;
+            const uint flags = SubsurfaceTileFlagAt(writeBlock, writeLocal, blocksX, packed);
+            if ((flags & SubsurfaceTileFlagScatter) == 0u) {
+                continue;
+            }
+
+            if ((flags & SubsurfaceTileFlagPassthrough) != 0u) {
+                tileLists[SubsurfaceTileTypePassthrough * tileCount + passthroughOffset] = packed;
+                ++passthroughOffset;
+            } else {
+                tileLists[SubsurfaceTileTypeAllNonPassthrough * tileCount + otherOffset] = packed;
+                ++otherOffset;
+            }
+
+            tileLists[SubsurfaceTileTypeAll * tileCount + allOffset] = packed;
+            ++allOffset;
+        }
+    }
+
+    if (groupIndex == 0u) {
+        uint counts[SubsurfaceTileTypeCount];
+        counts[SubsurfaceTileTypeAfis] = 0u;
+        counts[SubsurfaceTileTypeSeparable] = 0u;
+        counts[SubsurfaceTileTypePassthrough] = passthroughTotal;
+        counts[SubsurfaceTileTypeAllNonPassthrough] = otherTotal;
+        counts[SubsurfaceTileTypeAll] = passthroughTotal + otherTotal;
+        [unroll] for (uint type = 0u; type < SubsurfaceTileTypeCount; ++type) {
+            tileCounts[type] = counts[type];
+            tileDispatch[type * SubsurfaceTileDispatchUints + 0u] = counts[type];
+            tileDispatch[type * SubsurfaceTileDispatchUints + 1u] = 1u;
+            tileDispatch[type * SubsurfaceTileDispatchUints + 2u] = 1u;
+        }
+    }
+}

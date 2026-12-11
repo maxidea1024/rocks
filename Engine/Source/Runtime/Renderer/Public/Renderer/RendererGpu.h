@@ -21,6 +21,7 @@
 #include <Renderer/DecalRendering.h>
 #include <Renderer/DeferredLightingGpu.h>
 #include <Renderer/SubsurfaceRecombineGpu.h>
+#include <Renderer/SubsurfaceTilesGpu.h>
 #include <Renderer/DistortionGpu.h>
 #include <Renderer/HeightFogGpu.h>
 #include <Renderer/SkyAtmosphereGpu.h>
@@ -206,6 +207,13 @@ struct RendererSceneOutput {
     // 재합성 전 SceneColor다(32.6.13절 RS9b2b — 재합성 pass가 있는 view만, 알파 = 산란 휘도 ×
     // preExposure). 재합성이 있으면 sceneColor는 재합성 결과(새 텍스처)다.
     GraphTexture sceneColorBeforeSubsurface{};
+    // 화면 공간 산란 타일 분류 결과(32.8.3절 RS9b3a — 산란 모드가 FullRes·HalfRes인 view만,
+    // 시험·진단이 export해 읽는다)다: 타일 차원, 표지·목록·개수·간접 dispatch 인자(R32Uint)다.
+    IntVec2 subsurfaceTileDimension{};
+    GraphBuffer subsurfaceTileFlags{};
+    GraphBuffer subsurfaceTileLists{};
+    GraphBuffer subsurfaceTileCounts{};
+    GraphBuffer subsurfaceTileDispatch{};
     // Forward+ view의 DBuffer A·B·C다(30.5절 RS7d3 — DBuffer decal이 없으면 비어 있다).
     GraphTexture dbufferA{};
     GraphTexture dbufferB{};
@@ -878,6 +886,12 @@ private:
     SubsurfaceRecombineShaders subsurfaceRecombine_;
     bool subsurfaceRecombineOpen_ = false;
     bool subsurfaceRecombineMissingReported_ = false;
+    // 화면 공간 산란 타일 분류 CS(32.8.3절 RS9b3a — Deferred와 같이 쿠킹)와 없음을 알렸는가(한 번),
+    // 묶기 실패 수다.
+    SubsurfaceTileShaders subsurfaceTiles_;
+    bool subsurfaceTilesOpen_ = false;
+    bool subsurfaceTilesMissingReported_ = false;
+    uint32 subsurfaceTileBindFailures_ = 0;
     // 화면 AO CS(30.4절 RS7c1 — Deferred와 같이 쿠킹, 없으면 열리지 않는다)와 없음을 알렸는가(한
     // 번), 무작위 기저 텍스처 CPU 데이터(64×64 RG8 — 시작 때 한 번 만들고 프레임마다 올린다)다.
     AmbientOcclusionShaders ambientOcclusion_;
