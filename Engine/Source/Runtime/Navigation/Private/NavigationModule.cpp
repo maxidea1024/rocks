@@ -7,19 +7,29 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
+#include <Config/ConfigContext.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavMeshGenerationSettings.h>
 #include <Navigation/Navigation.module.generated.h>
 #include <Navigation/NavigationAllocator.h>
 #include <Navigation/NavigationModule.h>
+#include <Navigation/NavigationSettings.generated.h>
+#include <Navigation/NavigationSettings.h>
 
 namespace rocks {
 
 namespace {
 
 // Navigation 모듈의 수명 객체다(Docs/Design/ModuleLoader 3.2절). Recast hook은 처음 지을 때 건다
-// (RecastRuntime — 모듈 시작 전에 짓는 시험·도구도 같은 hook을 쓴다).
-class NavigationModuleImplementation final : public DefaultModuleImplementation {};
+// (RecastRuntime — 모듈 시작 전에 짓는 시험·도구도 같은 hook을 쓴다). navigation 설정은
+// HostSettings가 설정 파일을 읽기 전에 모든 모듈의 RegisterSettings를 부를 때 등록한다(Navigation
+// 5.6절 NV5b2 — 실행 World와 쿠킹 지문 검사가 같은 프로젝트 설정을 읽는다).
+class NavigationModuleImplementation final : public DefaultModuleImplementation {
+public:
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<NavigationSettings>();
+    }
+};
 
 bool InRange(float value, float minimum, float maximum) noexcept {
     return math::IsFinite(value) && value >= minimum && value <= maximum;

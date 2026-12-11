@@ -420,6 +420,38 @@ struct alignas(16) SubsurfaceRecombineParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> gbufferC;
 };
 
+// 화면 공간 산란 타일 분류 CS 둘의 dispatch별 상수다(80 byte, Renderer 32.8.3절 RS9b3a — 셰이더는
+// SubsurfaceTile.<멤버>). Renderer SubsurfaceTilesGpu가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceTile", RootConstants)
+struct alignas(16) SubsurfaceTileConstants {
+    // 산란 viewport(min x·y, max x·y — 픽셀)다.
+    shader::ShaderInt4 outputRect;
+    // (1 ÷ 산란 extent x·y, 산란 extent x·y)다.
+    shader::ShaderFloat4 outputExtents;
+    // (1 ÷ 장면 extent x·y, 장면 view 사각형 끝 bilinear UV x·y)다.
+    shader::ShaderFloat4 sceneExtents;
+    // (SSSScaleX, passthrough 문턱, HalfRes 1·FullRes 0, 0)다.
+    shader::ShaderFloat4 controls;
+    // (타일 차원 x·y, 타일 수, 0)이다(멤버 이름은 GLSL 예약어를 피한다 — output 등).
+    shader::ShaderUint4 tileGrid;
+};
+
+// 화면 공간 산란 타일 분류 CS 둘의 자원이다(Renderer 32.8.3절 RS9b3a). mark는 깊이·GBuffer
+// B·D·profile atlas를 읽어 tileFlags에 쓰고, list는 tileFlagsInput을 읽어 tileLists(종류 × 타일
+// 수)· tileCounts(종류 5칸)·tileDispatch(종류마다 간접 dispatch 인자 x·y·z — R32Uint)에 쓴다.
+ROCKS_SHADER_PARAMETERS(Name = "SubsurfaceTileResources")
+struct alignas(16) SubsurfaceTileParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<float>> sceneDepth;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> gbufferD;
+    GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
+    GraphBufferSrvParameter<shader::ShaderBuffer<uint32>> tileFlagsInput;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileFlags;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileLists;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileCounts;
+    GraphBufferUavParameter<shader::ShaderRWBuffer<uint32, shader::ShaderImageR32ui>> tileDispatch;
+};
+
 // height fog pass 파라미터 구조체다(Renderer 28.2절 RS5a — 엔진 타입 HeightFogPixel). 깊이는 Load로
 // 읽는다.
 ROCKS_SHADER_PARAMETERS(Name = "HeightFog")

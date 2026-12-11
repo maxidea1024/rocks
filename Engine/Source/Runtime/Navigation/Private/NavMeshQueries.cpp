@@ -1,6 +1,7 @@
 // NavMesh 동기 질의(Docs/Design/Navigation 3장 — 경로 찾기, 점 투영, raycast, 임의 점, filter).
 #include <Navigation/NavMesh.h>
 
+#include "NavBoundsTiles.h"
 #include "NavCoordinates.h"
 #include "NavMeshState.h"
 #include "NavValidation.h"
@@ -11,6 +12,7 @@
 #include <string.h>
 
 #include <DetourCommon.h>
+#include <DetourNode.h>
 
 namespace rocks {
 
@@ -119,6 +121,115 @@ ResolveFilter(NavMesh::State& state, const NavQueryFilter* filter, const char* q
     return nullptr;
 }
 
+// Detour 바깥 변 쪽 번호(neis & 0xff — 0–7)마다 이웃 tile 좌표의 차이다(dtNavMesh
+// getNeighbourTilesAt과 같은 표).
+constexpr int32 NavSideCount = 8;
+constexpr int32 NavSideStepX[NavSideCount] = {1, 1, 0, -1, -1, -1, 0, 1};
+constexpr int32 NavSideStepY[NavSideCount] = {0, 1, 1, 1, 0, -1, -1, -1};
+// 바깥 변 neis의 쪽 번호 bit다.
+constexpr unsigned short NavSideMask = 0xff;
+
+// point(Recast — navmesh 원점 상대)가 든 tile이 미상주인지다(5.7절).
+bool PointTileUnloaded(const NavMesh::State& state, const float* point) noexcept {
+    if (state.unloadedTiles.IsEmpty()) {
+        return false;
+    }
+
+    int x = 0;
+    int y = 0;
+    state.mesh->calcTileLoc(point, &x, &y);
+    return state.unloadedTiles.Contains(
+        navigation::TileKeyOf(NavTileCoord{static_cast<int32>(x), static_cast<int32>(y)}));
+}
+
+// poly의 edge 변이 link 없는 바깥 변이고 그 너머 tile이 미상주인지다(5.7절).
+bool EdgeFacesUnloaded(const NavMesh::State& state, const dtMeshTile& tile, const dtPoly& poly,
+                       int edge) noexcept {
+    const unsigned short nei = poly.neis[edge];
+    if ((nei & DT_EXT_LINK) == 0) {
+        return false;
+    }
+
+    for (unsigned int link = poly.firstLink; link != DT_NULL_LINK; link = tile.links[link].next) {
+        if (tile.links[link].edge == static_cast<unsigned char>(edge)) {
+            return false;
+        }
+    }
+
+    const int32 side = static_cast<int32>(nei & NavSideMask);
+    if (side >= NavSideCount) {
+        return false;
+    }
+
+    const NavTileCoord beyond{static_cast<int32>(tile.header->x) + NavSideStepX[side],
+                              static_cast<int32>(tile.header->y) + NavSideStepY[side]};
+    return state.unloadedTiles.Contains(navigation::TileKeyOf(beyond));
+}
+
+// 방금 끝난 경로 검색이 닿은 node(열림·닫힘 — node pool 안만) 다각형 가운데 미상주 tile로 이어지는
+// 바깥 변이 있는지다(5.7절). node가 모자라 끝난 검색은 경계 근처 다각형이 열린 채 남을 수 있다.
+bool SearchTouchesUnloaded(const NavMesh::State& state) noexcept {
+    if (state.unloadedTiles.IsEmpty()) {
+        return false;
+    }
+
+    const dtNodePool* pool = state.query->getNodePool();
+    const int count = pool->getNodeCount();
+    for (int index = 1; index <= count; ++index) {
+        const dtNode* node = pool->getNodeAtIdx(static_cast<unsigned int>(index));
+        if (node == nullptr || (node->flags & (DT_NODE_OPEN | DT_NODE_CLOSED)) == 0) {
+            continue;
+        }
+
+        const dtMeshTile* tile = nullptr;
+        const dtPoly* poly = nullptr;
+        if (dtStatusFailed(state.mesh->getTileAndPolyByRef(node->id, &tile, &poly)) ||
+            poly->getType() != DT_POLYTYPE_GROUND) {
+            continue;
+        }
+
+        for (int edge = 0; edge < static_cast<int>(poly->vertCount); ++edge) {
+            if (EdgeFacesUnloaded(state, *tile, *poly, edge)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// from→to 선분이 ref 다각형을 나가는 변(Detour raycast와 같은 계산)이 미상주 tile로 이어지는지다.
+bool ExitFacesUnloaded(const NavMesh::State& state, dtPolyRef ref, const float* from,
+                       const float* to) noexcept {
+    if (state.unloadedTiles.IsEmpty()) {
+        return false;
+    }
+
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* poly = nullptr;
+    if (dtStatusFailed(state.mesh->getTileAndPolyByRef(ref, &tile, &poly)) ||
+        poly->getType() != DT_POLYTYPE_GROUND) {
+        return false;
+    }
+
+    float verts[DT_VERTS_PER_POLYGON * 3];
+    const int vertCount = static_cast<int>(poly->vertCount);
+    for (int i = 0; i < vertCount; ++i) {
+        dtVcopy(&verts[i * 3], &tile->verts[poly->verts[i] * 3]);
+    }
+
+    float tmin = 0.0f;
+    float tmax = 0.0f;
+    int segMin = -1;
+    int segMax = -1;
+    if (!dtIntersectSegmentPoly2D(from, to, verts, vertCount, tmin, tmax, segMin, segMax) ||
+        segMax < 0) {
+        return false;
+    }
+
+    return EdgeFacesUnloaded(state, *tile, *poly, segMax);
+}
+
 uint8 PathPointFlags(unsigned char detourFlags) noexcept {
     uint8 flags = 0;
     if ((detourFlags & DT_STRAIGHTPATH_START) != 0) {
@@ -193,9 +304,11 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
         return out;
     }
 
+    // 미상주 tile이면 찾지 못한 것(Fail)이고 다시 올리면 될 수 있다(5.7절).
     if (startRef == 0) {
-        out.result = NavQueryResult::Error;
         out.startNotNavigable = true;
+        out.needsStreaming = PointTileUnloaded(state, start);
+        out.result = out.needsStreaming ? NavQueryResult::Fail : NavQueryResult::Error;
         return out;
     }
 
@@ -212,6 +325,7 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     }
 
     if (endRef == 0) {
+        out.needsStreaming = PointTileUnloaded(state, end);
         if (query.requireNavigableEndLocation) {
             out.result = NavQueryResult::Fail;
             return out;
@@ -243,6 +357,11 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     out.outOfNodes = dtStatusDetail(status, DT_OUT_OF_NODES);
     out.truncated = dtStatusDetail(status, DT_BUFFER_TOO_SMALL);
     out.path.partial = out.partial;
+    // 부분 경로면 검색이 미상주 tile 경계에 막혔는지 본다(5.7절 — 실패·부분 경로일 때만 비용).
+    if (out.partial && !out.needsStreaming) {
+        out.needsStreaming = SearchTouchesUnloaded(state);
+    }
+
     if (out.partial && !query.allowPartialPaths) {
         out.result = NavQueryResult::Fail;
         return out;
@@ -394,6 +513,7 @@ NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
     if (containing.Best() == 0) {
         out.hit = true;
         out.hitLocation = start;
+        out.needsStreaming = PointTileUnloaded(state, from);
         return out;
     }
 
@@ -417,25 +537,32 @@ NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
         out.hitLocation = end;
     }
 
-    if (!dtStatusDetail(status, DT_BUFFER_TOO_SMALL)) {
+    const bool walkedAll = !dtStatusDetail(status, DT_BUFFER_TOO_SMALL);
+    if (walkedAll) {
         out.hitPoly =
             visited > 0 ? state.corridor[static_cast<usize>(visited - 1)] : containing.Best();
-        return out;
+    } else {
+        // 지난 다각형이 buffer에 다 담기지 않았으면 마지막 칸은 멈춘 다각형이 아니므로 멈춘 점을
+        // 품는 다각형을 다시 찾는다.
+        float stop[3];
+        navigation::ToRecastPoint(out.hitLocation, state.origin, stop);
+        NavContainingPolyQuery stopped(*state.query, stop, extent[1]);
+        status = state.query->queryPolygons(stop, extent, filter, &stopped);
+        if (dtStatusFailed(status)) {
+            DetourQueryFailed("Raycast stop search", status);
+            out.result = NavQueryResult::Error;
+            return out;
+        }
+
+        out.hitPoly = stopped.Best();
     }
 
-    // 지난 다각형이 buffer에 다 담기지 않았으면 마지막 칸은 멈춘 다각형이 아니므로 멈춘 점을 품는
-    // 다각형을 다시 찾는다.
-    float stop[3];
-    navigation::ToRecastPoint(out.hitLocation, state.origin, stop);
-    NavContainingPolyQuery stopped(*state.query, stop, extent[1]);
-    status = state.query->queryPolygons(stop, extent, filter, &stopped);
-    if (dtStatusFailed(status)) {
-        DetourQueryFailed("Raycast stop search", status);
-        out.result = NavQueryResult::Error;
-        return out;
+    // 막힌 변 너머가 미상주 tile인지 본다(5.7절). 다시 찾은 다각형은 변 위 점을 품는 이웃일 수 있어
+    // 나가는 변이 다르므로 보지 않는다.
+    if (out.hit && walkedAll && out.hitPoly != InvalidNavPolyRef) {
+        out.needsStreaming = ExitFacesUnloaded(state, out.hitPoly, from, to);
     }
 
-    out.hitPoly = stopped.Best();
     return out;
 }
 

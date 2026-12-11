@@ -38,6 +38,11 @@ inline constexpr float MaxSubsurfaceTransmittanceDistance = 1.0f;
 inline constexpr float DefaultSubsurfaceScale = 1.0f;
 inline constexpr float MinSubsurfaceScale = 0.0f;
 inline constexpr float MaxSubsurfaceScale = NumericLimits<float>::Max();
+// 산란 passthrough 문턱(중심 표본 CDF — UE r.SSS.Subpixel.Threshold 기본 1, max(0, ·))의 기본값과
+// 범위다(Renderer 32.8.3절 RS9b3a). 1을 넘으면 passthrough가 생기지 않는다.
+inline constexpr float DefaultSubsurfaceSubpixelThreshold = 1.0f;
+inline constexpr float MinSubsurfaceSubpixelThreshold = 0.0f;
+inline constexpr float MaxSubsurfaceSubpixelThreshold = NumericLimits<float>::Max();
 
 struct ViewDesc {
     ViewId id;
@@ -89,6 +94,14 @@ struct ViewDesc {
     // RS9b3 산란 반경을 키운다). 예: 산란을 끈 비교 view는 desc.subsurfaceEnable = false.
     bool subsurfaceEnable = true;
     float subsurfaceScale = DefaultSubsurfaceScale;
+    // 산란을 반해상도로 하는가(UE r.SSS.HalfRes — 32.8.3절 RS9b3a)와 passthrough 문턱(UE
+    // r.SSS.Subpixel.Threshold — 유한, 렌더러가 음수를 0으로 자른다)이다. 호스트가 설정
+    // render.subsurface.half_res·subpixel_threshold를 준다.
+    bool subsurfaceHalfRes = true;
+    float subsurfaceSubpixelThreshold = DefaultSubsurfaceSubpixelThreshold;
+    // 산란 후처리를 하는가(UE show flag SubsurfaceScattering)다. 거짓이면 산란 켬 view도 setup·
+    // 합성곱 없이 재합성만 한다(Bypass — 에디터 보기 메뉴·시험).
+    bool subsurfaceScatteringPass = true;
 };
 
 } // namespace rocks::render

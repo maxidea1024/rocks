@@ -24,6 +24,8 @@ constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePa
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
+constexpr char SubsurfaceTileMarkSource[] = "/Engine/Private/Deferred/SubsurfaceTileMark.rsf";
+constexpr char SubsurfaceTileListSource[] = "/Engine/Private/Deferred/SubsurfaceTileList.rsf";
 constexpr char AmbientOcclusionSetupSource[] =
     "/Engine/Private/AmbientOcclusion/AmbientOcclusionSetup.rsf";
 constexpr char AmbientOcclusionSource[] = "/Engine/Private/AmbientOcclusion/AmbientOcclusion.rsf";
@@ -363,6 +365,27 @@ constexpr shader::ShaderTypeDesc MakeSubsurfaceRecombinePixel() noexcept {
 }
 
 constexpr shader::ShaderTypeDesc SubsurfaceRecombinePixelDesc = MakeSubsurfaceRecombinePixel();
+
+// 화면 공간 산란 타일 분류 CS 둘이다(32.8.3절 RS9b3a — 렌더 경로 Deferred일 때만, 퍼뮤테이션 없음).
+constexpr shader::ShaderParameterLayout SubsurfaceTileLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SubsurfaceTileConstants>(),
+    shader::ShaderParameterLayoutOf<SubsurfaceTileParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSubsurfaceTileCompute(shader::ShaderTypeName name,
+                                                           StringView source,
+                                                           StringView entry) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, entry, shader::ShaderStageCompute, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = SubsurfaceTileLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SubsurfaceTileMarkComputeDesc = MakeSubsurfaceTileCompute(
+    SubsurfaceTileMarkComputeType, SubsurfaceTileMarkSource, "SubsurfaceTileMarkCompute");
+constexpr shader::ShaderTypeDesc SubsurfaceTileListComputeDesc = MakeSubsurfaceTileCompute(
+    SubsurfaceTileListComputeType, SubsurfaceTileListSource, "SubsurfaceTileListCompute");
 
 // 화면 AO CS 둘이다(30.4절 RS7c1 — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout AmbientOcclusionSetupLayouts[] = {
@@ -737,6 +760,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
                                                    &SubsurfaceRecombinePixelDesc,
+                                                   &SubsurfaceTileMarkComputeDesc,
+                                                   &SubsurfaceTileListComputeDesc,
                                                    &AmbientOcclusionSetupComputeDesc,
                                                    &AmbientOcclusionComputeDesc,
                                                    &GtaoCombinedComputeDesc,

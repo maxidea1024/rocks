@@ -287,6 +287,12 @@ sparks::VmFaultKind CallTagFunction(void* context, uint64 value,
 
 bool ScriptHost::BuiltinLiteral(StringView kind, ScriptLiteralBind& bind,
                                 ScriptLiteralMake& make) noexcept {
+    if (kind == "Text") {
+        bind = &ScriptHost::BindLocLiteral;
+        make = &ScriptHost::MakeLocLiteral;
+        return true;
+    }
+
     if (kind != "Tag") {
         return false;
     }
@@ -298,6 +304,12 @@ bool ScriptHost::BuiltinLiteral(StringView kind, ScriptLiteralBind& bind,
 
 bool ScriptHost::BuiltinLanguageFunction(StringView name, ScriptLanguageBind& bind,
                                          ScriptLanguageCall& call) noexcept {
+    if (name == "Text.Find") {
+        bind = &ScriptHost::BindTextFunction;
+        call = &ScriptHost::CallTextFunction;
+        return true;
+    }
+
     for (const TagFunctionShape& shape : TagFunctionShapes) {
         if (shape.name == name) {
             bind = &BindTagFunction;

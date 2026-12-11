@@ -84,8 +84,9 @@ usize NavigationWorldSubsystem::AttachedLevelCount() const noexcept {
 }
 
 bool NavigationWorldSubsystem::IsTileUnloaded(usize agent, NavTileCoord coord) const noexcept {
-    return levelData_ && agent < levelData_->agents.Size() &&
-           levelData_->agents[agent].unloaded.Contains(navigation::TileKeyOf(coord));
+    const NavMesh::State* state =
+        agent < navMeshes_.Size() ? NavMeshInternal::StateOf(navMeshes_[agent]) : nullptr;
+    return state != nullptr && state->unloadedTiles.Contains(navigation::TileKeyOf(coord));
 }
 
 Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
@@ -209,6 +210,13 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     const LevelAttach attached = data.IsEmpty() ? LevelAttach::Unusable : AttachLevel(level, data);
     // 걷는 영역이 없는 레벨은 붙일 것도 알릴 것도 없다(데이터 모드에도 들지 않는다).
     if (attached == LevelAttach::NoArea) {
+        if (!state.levelsWithoutArea.Add(level)) {
+            Log::Warning(navigation::LogNavigation,
+                         "Level {Level} has no walkable area but could not be recorded "
+                         "(OutOfMemory); the start build may warn about it",
+                         LevelAssetOf(*world_, level));
+        }
+
         return;
     }
 
@@ -253,6 +261,7 @@ void NavigationWorldSubsystem::OnLevelRemoving(ObjectHandle level) noexcept {
     }
 
     navigation::NavLevelDataState& state = *levelData_;
+    (void)state.levelsWithoutArea.Erase(level);
     for (usize i = 0; i < state.levelsWithoutData.Size(); ++i) {
         if (state.levelsWithoutData[i] == level) {
             (void)state.levelsWithoutData.TryRemoveAtSwap(i);
@@ -380,6 +389,35 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
 
     if (record.parts.IsEmpty()) {
         return LevelAttach::Unusable;
+    }
+
+    // 데이터에 없는 지원 agent는 그 레벨 영역에 navmesh가 없다(조용한 구멍을 두지 않는다). 데이터에
+    // 있었지만 버린 agent는 위에서 이미 알렸다.
+    for (usize agent = 0; agent < agents_.Size(); ++agent) {
+        bool inData = false;
+        for (const usize one : matched) {
+            inData = inData || one == agent;
+        }
+
+        if (inData) {
+            continue;
+        }
+
+        Result<void> named =
+            WithAgentName(*world_, agents_[agent].name, [&](StringView name) noexcept {
+                Log::Warning(navigation::LogNavigation,
+                             "Navigation data of level {Level} has no data for supported agent "
+                             "'{Agent}'; that agent has no navmesh in the level's area (rebuild "
+                             "and save the level's navigation data)",
+                             asset, name);
+            });
+        if (!named) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation data of level {Level} has no data for supported agent "
+                         "#{Agent}; that agent has no navmesh in the level's area (rebuild and "
+                         "save the level's navigation data)",
+                         asset, agent);
+        }
     }
 
     if (!state.levels.Insert(level, Move(record))) {
@@ -601,7 +639,7 @@ bool NavigationWorldSubsystem::AttachLevelAgent(ObjectHandle level, const NavLev
 
         (void)layers.TryPushBack(navigation::NavTileLayer{level, NavTileData()});
         (void)part.tiles.TryPushBack(key);
-        (void)agentState.unloaded.Erase(key);
+        (void)NavMeshInternal::MutableStateOf(navMesh)->unloadedTiles.Erase(key);
     }
 
     return true;
@@ -613,6 +651,8 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
     for (navigation::NavLevelAgentPart& part : record.parts) {
         navigation::NavAgentLevelState& agentState = levelData_->agents[part.agent];
         NavMesh& navMesh = navMeshes_[part.agent];
+        // 붙인 tile이 있었으므로 navmesh 상태가 있다(없으면 기록 실패로 알린다).
+        NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
         bool restoreFailed = false;
         for (const uint64 key : part.tiles) {
             Array<navigation::NavTileLayer>* layers = agentState.stacks.Find(key);
@@ -646,7 +686,7 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
                 }
 
                 (void)agentState.stacks.Erase(key);
-                if (!agentState.unloaded.Add(key)) {
+                if (state == nullptr || !state->unloadedTiles.Add(key)) {
                     restoreFailed = true;
                 }
 
@@ -658,7 +698,10 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
             if (!NavMeshBuilder::CommitTiles(navMesh, back)) {
                 (void)NavMeshBuilder::RemoveTile(navMesh, coord);
                 (void)agentState.stacks.Erase(key);
-                (void)agentState.unloaded.Add(key);
+                if (state != nullptr) {
+                    (void)state->unloadedTiles.Add(key);
+                }
+
                 restoreFailed = true;
                 continue;
             }
@@ -741,7 +784,8 @@ void NavigationWorldSubsystem::WarnPackageLevelsWithoutData() noexcept {
     World& world = *world_;
     world.ForEachLevel([&](ObjectHandle level) noexcept {
         Result<AssetId> asset = world.GetLevelAsset(level);
-        packaged = packaged || (asset && !asset.Value().IsNull());
+        packaged = packaged || (asset && !asset.Value().IsNull() &&
+                                !levelData_->levelsWithoutArea.Contains(level));
     });
     if (packaged) {
         Log::Warning(navigation::LogNavigation,
@@ -763,7 +807,12 @@ void NavigationWorldSubsystem::ResetLevelAgents(uint64 replaced, bool all) noexc
 
         navigation::NavAgentLevelState& agentState = levelData_->agents[i];
         agentState.stacks.Clear();
-        agentState.unloaded.Clear();
+        if (i < navMeshes_.Size()) {
+            if (NavMesh::State* state = NavMeshInternal::MutableStateOf(navMeshes_[i])) {
+                state->unloadedTiles.Clear();
+            }
+        }
+
         agentState.baseBounds.Clear();
         agentState.hasBase = false;
         agentState.captured = false;

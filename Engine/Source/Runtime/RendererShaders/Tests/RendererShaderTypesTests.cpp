@@ -85,7 +85,7 @@ uint32 Bit(ShadingModel model) noexcept {
 TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     const Span<const shader::ShaderTypeDesc* const> types = render::RendererShaderTypes();
     const Span<const shader::ShaderVertexInputType> inputs = render::RendererVertexInputTypes();
-    REQUIRE(types.Size() == 66);
+    REQUIRE(types.Size() == 68);
     REQUIRE(inputs.Size() == 1);
 
     // 정점 입력 id는 머티리얼 사용 대상 이름의 해시다(21.5절 — 변환 표가 없다).
@@ -133,9 +133,12 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
     CHECK(recombine->stage == shader::ShaderStagePixel && recombine->flags == 0);
     CHECK(recombine->parameterLayouts.Size() == 1);
     CHECK(recombine->permutation.dimensions.Size() == 0);
+    // 화면 AO CS 여섯과 산란 타일 분류 CS 둘(32.8.3절 RS9b3a)이다 — 모두 Deferred 전용 compute,
+    // 퍼뮤테이션 없음, 파라미터 셋(View·상수·자원)이다.
     const StringView ambientOcclusionTypes[] = {
         "AmbientOcclusionSetupCompute", "AmbientOcclusionCompute",   "GtaoCombinedCompute",
-        "GtaoSpatialFilterCompute",     "GtaoTemporalFilterCompute", "GtaoUpsampleCompute"};
+        "GtaoSpatialFilterCompute",     "GtaoTemporalFilterCompute", "GtaoUpsampleCompute",
+        "SubsurfaceTileMarkCompute",    "SubsurfaceTileListCompute"};
     const auto deferredOnly = [&](const shader::ShaderTypeDesc* type) noexcept {
         if (type == deferredLighting || type == recombine) {
             return true;
@@ -299,15 +302,15 @@ TEST(RendererShaders_RegistersTypesAndEnumeratesEngineTypes) {
 
         CHECK(hzbCombinations == expected.hzbPermutations);
         // 두 경로를 쿠킹하면 Deferred 조명 PS 퍼뮤테이션 둘(ClearCoat 아래 법선 — 32.4절 RS9a2),
-        // SubsurfaceProfile 재합성 PS 하나(32.6.13절 RS9b2b)와 화면 AO CS 여섯이 더해진다(정점
-        // 입력 축 없음).
+        // SubsurfaceProfile 재합성 PS 하나(32.6.13절 RS9b2b), 화면 AO CS 여섯과 산란 타일 분류 CS
+        // 둘(32.8.3절 RS9b3a)이 더해진다(정점 입력 축 없음).
         shader::ShaderFormatFacts bothPaths = facts;
         bothPaths.renderPaths = shader::AllShaderRenderPaths;
         Array<shader::ShaderLibraryCombination> withDeferred(manager_test::TestAllocator());
         REQUIRE(shader::EnumerateShaderLibraryCombinations(
             registry.Types(), registry.VertexInputTypes(), bothPaths,
             shader::ShaderLibraryKind::Engine, false, withDeferred));
-        constexpr usize DeferredOnlyTypeCount = 9;
+        constexpr usize DeferredOnlyTypeCount = 11;
         CHECK(withDeferred.Size() == combinations.Size() + DeferredOnlyTypeCount);
     }
 
