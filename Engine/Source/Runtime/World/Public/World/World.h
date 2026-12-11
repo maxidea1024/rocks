@@ -344,7 +344,9 @@ struct LevelPlacementHooks {
                             void* user) noexcept = nullptr;
     // 그 타입의 새 원소(그 hook의 순서)를 out 끝에 더한다. null이면 그 타입 원소를 그대로 둔다(게임
     // World). 그 타입이 아닌 원소·빈 원소를 더하면 SyncLevelPlacements가 InvalidArgument다.
-    // purpose는 SyncLevelPlacements가 받은 까닭 그대로다.
+    // purpose는 SyncLevelPlacements가 받은 까닭 그대로다. spawn이 펼치지 못한 원소는 원래 byte
+    // 그대로 다시 내거나 purpose Save를 거부해야 한다(Docs/Design/Prefab 16.6a절 — 편집기 열기는
+    // 배치 실패로 레벨을 읽기 전용으로 두지 않으므로 저장이 그 원소를 조용히 지우면 안 된다).
     Result<void> (*sync)(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
                          Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
     // 묶음을 풀 때까지 살아야 한다.

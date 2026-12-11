@@ -82,6 +82,35 @@ struct Log {
 };
 
 // 바닥 위에 떨어질 상자 하나를 두고 두 컴포넌트의 접촉 쌍 이벤트를 기록하는 World다.
+// World 외부 물리 관찰자가 받은 접촉 시작·끝 통지다(ScriptRuntime 15장 19.13절 f3d — 다른 종류는
+// 따로 센다).
+struct ExternalLog {
+    static inline Entry entries[MaxEntries];
+    static inline int count = 0;
+    static inline int others = 0;
+
+    static void Reset() noexcept {
+        count = 0;
+        others = 0;
+    }
+
+    static void Record(void*, const ExternalPhysicsNotice& notice) noexcept {
+        if (notice.kind != ExternalPhysicsNoticeKind::ContactBegin &&
+            notice.kind != ExternalPhysicsNoticeKind::ContactEnd) {
+            ++others;
+            return;
+        }
+
+        if (count < MaxEntries) {
+            entries[count] = {notice.kind == ExternalPhysicsNoticeKind::ContactBegin,
+                              notice.myComponent, notice.otherActor, notice.otherComponent,
+                              notice.hit};
+        }
+
+        ++count;
+    }
+};
+
 struct ContactWorld {
     ContactWorld(bool floorNotifies, bool boxNotifies) noexcept {
         Log::Reset();
@@ -201,6 +230,38 @@ TEST(PhysicsContactPair_BeginsAlternateSleepKeepsLiftEnds) {
     CHECK(ended.self == scene.box);
     CHECK(ended.otherComponent == scene.floor);
     CHECK(ended.otherActor == scene.Owner(scene.floor));
+}
+
+// World 외부 물리 관찰자(f3d): 접촉 시작·끝 이벤트마다 같은 쪽·상대·순서의 통지가 하나씩 나고,
+// 시작 통지는 그 hit를 값으로 갖는다(끝은 기본값). 알림을 켠 쪽만 받는다.
+TEST(PhysicsContactPair_ExternalObserverMirrorsContactEvents) {
+    ContactWorld scene(false, true);
+    REQUIRE(scene.started);
+    ExternalLog::Reset();
+    scene.fixture.world->SetExternalPhysicsObserver(&ExternalLog::Record, nullptr);
+    scene.StepUntilContact();
+    REQUIRE(scene.SettleAsleep());
+    REQUIRE(scene.fixture.world->With<BoxComponent>(scene.box, [](BoxComponent& shape) noexcept {
+        return shape.SetWorldLocationAndRotation(Vec3d(0.0, 0.0, LiftHeight), Quatd());
+    }));
+    scene.fixture.Step(1);
+    scene.fixture.world->SetExternalPhysicsObserver(nullptr, nullptr);
+    REQUIRE(Log::count >= 2);
+    REQUIRE(ExternalLog::count == Log::count);
+    for (int index = 0; index < Log::count && index < MaxEntries; ++index) {
+        const Entry& event = Log::entries[index];
+        const Entry& notice = ExternalLog::entries[index];
+        CHECK(notice.began == event.began);
+        CHECK(notice.self == event.self);
+        CHECK(notice.self == scene.box);
+        CHECK(notice.otherActor == event.otherActor);
+        CHECK(notice.otherComponent == scene.floor);
+        CHECK(notice.hit.blockingHit == event.began);
+        if (event.began) {
+            CHECK(notice.hit.component == event.hit.component);
+            CHECK(notice.hit.impactNormal.z == event.hit.impactNormal.z);
+        }
+    }
 }
 
 // 잠든 상자 아래 바닥을 파괴하면 상자에 끝이다(body 없어짐 — 파괴는 프레임 끝에 처리되므로 그

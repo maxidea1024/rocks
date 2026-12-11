@@ -16,6 +16,11 @@ class NavAreaTable;
 
 namespace navigation {
 
+// 넓힌 Convex 꼭짓점이 원래 꼭짓점에서 이 배수 × r보다 멀면 r·√2로 줄인다(UE GrowConvexHull).
+// 그래서 modifier 칠하기 범위는 원래 모양에서 어느 축으로든 최대 이 배수 × agent 반경까지
+// 나간다(원기둥·상자는 r) — tile 입력 범위·dirty tile 고르기의 여유(4.10절 NV4a3a 리뷰 M1).
+inline constexpr double NavGrowMiterFactor = 2.0;
+
 // 빌드 한 번에 쓰는 Recast 좌표 modifier다(Docs/Design/Navigation 2.6절 — agent 반경·cellHeight
 // 넓힘을 적용했다). bmin·bmax는 칠할 범위(원점 상대 Recast x·y·z)다: Box는 상자, Cylinder는 밑면
 // 중심 ± 반경과 밑면–위 높이, Convex는 넓힌 꼭짓점 x·z 범위와 hmin–hmax. Cylinder 밑면 중심은

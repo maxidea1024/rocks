@@ -50,19 +50,25 @@ uint32 VectorComponentCount(TypeId type) noexcept {
     return 0;
 }
 
-// 행 값 칸 폭이다(UiToolkit 35.16절 — UE 값 위젯 종류의 GetDesiredWidth). 비면 격자 기본(배열 머리
-// 170, 그 밖 125 — UE 사용자 정의 행 기본)이다. hasEditor는 그 값 형식의 공장이 있는지다(공장 없는
-// struct는 값 없는 머리 — UE SPropertyEditor struct 0·130).
+// 행 값 칸 폭이다(UiToolkit 35.16·35.17절 — UE 값 위젯 종류의 GetDesiredWidth). 비면 격자 기본(배열
+// 머리 170, 그 밖 125 — UE 사용자 정의 행 기본)이다. hasEditor는 그 값 형식의 공장이 있는지다(공장
+// 없는 struct는 값 없는 머리 — UE SPropertyEditor struct 0·130).
 Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
                                                   bool hasEditor) noexcept {
     switch (node.kind) {
     case InspectorNodeKind::Key:
         return ui::PropertyGridTextValueWidth;
     case InspectorNodeKind::Instanced:
-        return ui::PropertyGridStructPickerValueWidth;
+        return ui::PropertyGridInstancedStructValueWidth;
+    case InspectorNodeKind::Optional:
+        // 빈(또는 대상마다 다른) Optional은 UE SPropertyEditorOptional의 170이다(35.17절 3).
+        if (node.shape.state != InspectorShapeState::Same || !node.shape.set) {
+            return ui::PropertyGridContainerValueWidth;
+        }
+
+        break;
     case InspectorNodeKind::Value:
     case InspectorNodeKind::Struct:
-    case InspectorNodeKind::Optional:
         break;
     default:
         return {};
@@ -86,9 +92,10 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     case ValueKind::Utf8String:
     case ValueKind::Name:
     case ValueKind::Text:
-    case ValueKind::Guid:
     case ValueKind::Digest256:
         return ui::PropertyGridTextValueWidth;
+    case ValueKind::Guid:
+        return ui::PropertyGridGuidValueWidth;
     case ValueKind::Enum:
         return ui::PropertyGridComboValueWidth;
     case ValueKind::ClassReference:
@@ -99,7 +106,7 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     case ValueKind::SoftObjectReference:
         return ui::PropertyGridAssetValueWidth;
     case ValueKind::InstancedStruct:
-        return ui::PropertyGridStructPickerValueWidth;
+        return ui::PropertyGridInstancedStructValueWidth;
     case ValueKind::Struct:
         break;
     default:
@@ -116,8 +123,18 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     }
 
     // 사용자 struct 공장은 격자 기본 폭이다(공장이 폭을 고르는 것은 후속 — 35.16절).
-    return hasEditor ? Optional<ui::PropertyGridValueWidth>{}
-                     : Optional<ui::PropertyGridValueWidth>{ui::PropertyGridStructHeaderValueWidth};
+    if (hasEditor) {
+        return {};
+    }
+
+    // 배열·Map 원소인 struct는 UE SPropertyEditorArrayItem 130·500이다(35.17절 2 — Set 원소는 키
+    // 편집기라 머리 폭).
+    const bool setElement = node.field != nullptr && node.field->value.kind == ValueKind::Set;
+    if (node.element != InspectorNoElement && !setElement) {
+        return ui::PropertyGridArrayItemValueWidth;
+    }
+
+    return ui::PropertyGridStructHeaderValueWidth;
 }
 
 // 비어 있는 값 칸이다(struct 머리 — UE 구조체 머리 행은 값 칸이 비고 자식 행이 값이다).
