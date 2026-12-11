@@ -157,15 +157,22 @@ GlassShapeSample SampleGlassFieldShape(Vec2 local, const GlassShape& shape,
         return upper + (lower - upper) * fy;
     };
 
-    const float distance = sample(uv) * field.distanceScale;
-    if (box.distance > distance) {
-        return box;
-    }
-
+    // 기울기를 축 배율로 나눈 G로 거리 = f / |G|, 법선 = G / |G|다(43.10절 7).
+    const float value = sample(uv);
     const Vec2 gradient{sample({uv.x + texel.x, uv.y}) - sample({uv.x - texel.x, uv.y}),
                         sample({uv.x, uv.y + texel.y}) - sample({uv.x, uv.y - texel.y})};
     const float length = gradient.Length();
-    return {distance, length >= GlassMinNormalLength ? gradient / length : Vec2{}};
+    const Vec2 scale = field.distanceScale;
+    GlassShapeSample result;
+    if (length >= GlassMinNormalLength) {
+        const Vec2 scaled{gradient.x / length / scale.x, gradient.y / length / scale.y};
+        const float scaledLength = scaled.Length();
+        result = {value / scaledLength, scaled / scaledLength};
+    } else {
+        result = {value * math::Min(scale.x, scale.y), {}};
+    }
+
+    return box.distance > result.distance ? box : result;
 }
 
 GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, float smoothing,
@@ -176,14 +183,30 @@ GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, flo
         return merged;
     }
 
+    // 불투명도는 소속도 최댓값 규칙이다(43.10절 2): max(α m) / max m, 소속도가 없으면 가장 가까운
+    // 모양의 α.
+    float weighted = 0.0f;
+    float membership = 0.0f;
+    float nearestDistance = NumericLimits<float>::Max();
+    float nearestOpacity = 0.0f;
     for (usize i = 0; i < shapes.Size(); ++i) {
         const GlassShape& shape = shapes[i];
         const GlassShapeSample sample =
             IsGlassFieldShape(shape) ? SampleGlassFieldShape(local, shape, fieldPage)
                                      : SampleGlassShape(local - shape.rect.min, shape.rect.Size(),
                                                         shape.cornerRadius, smoothing);
+        const float member = GlassMembership(sample.distance, mergeDistance);
+        weighted = math::Max(weighted, shape.opacity * member);
+        membership = math::Max(membership, member);
+        if (i == 0 || sample.distance < nearestDistance) {
+            nearestDistance = sample.distance;
+            nearestOpacity = shape.opacity;
+        }
+
+        merged.opacity = membership > 0.0f ? weighted / membership : nearestOpacity;
         if (i == 0) {
-            merged = {sample.distance, sample.normal, shape.opacity};
+            merged.distance = sample.distance;
+            merged.normal = sample.normal;
             continue;
         }
 
@@ -198,7 +221,6 @@ GlassGroupSample SampleGlassGroup(Vec2 local, Span<const GlassShape> shapes, flo
         const float length = blended.Length();
         merged.distance = b + (a - b) * h - mergeDistance * h * (1.0f - h);
         merged.normal = length >= GlassMinNormalLength ? blended / length : merged.normal;
-        merged.opacity = shape.opacity + (merged.opacity - shape.opacity) * h;
     }
 
     return merged;
@@ -230,9 +252,14 @@ GlassShapeConstants MakeGlassShapeConstants(const GlassDraw& draw) noexcept {
                               shape.rect.max.y};
         constants.radii[i] = shape.cornerRadius;
         const bool field = IsGlassFieldShape(shape);
+        // 거리장 모양은 반경이 없어 반경 칸 xy에 축별 배율을 싣는다(43.10절 7).
+        if (field) {
+            constants.radii[i] = {shape.field.distanceScale.x, shape.field.distanceScale.y, 0.0f,
+                                  0.0f};
+        }
+
         constants.opacity[i] = {shape.opacity, field ? 1.0f : 0.0f,
-                                field ? shape.field.distanceScale : 0.0f,
-                                field ? shape.field.spreadPixels : 0.0f};
+                                field ? shape.field.spreadPixels : 0.0f, 0.0f};
         constants.fields[i] = {shape.field.uv.min.x, shape.field.uv.min.y, shape.field.uv.max.x,
                                shape.field.uv.max.y};
     }

@@ -44,7 +44,8 @@ struct PrefabInstanceEditState {
 
     // 그때 Capture한 배치 기록이다(세션 fill 그대로).
     PrefabPlacement placement;
-    // 그때 인스턴스 원형이다(추적 항목 archetype — 층 원형이면 그 재료째).
+    // 그때 인스턴스 원형이다(추적 항목 archetype — 층 원형이면 그 재료째). 이 상태가 사는 동안 그
+    // 원형들의 타입 lease도 산다(undo 기록 수명 — 클래스 다시 올리기 전에 기록을 비운다).
     SharedPtr<const PrefabArchetype> archetype;
 };
 
@@ -59,7 +60,12 @@ struct PrefabInstanceEditInput {
     // 세션 fill이다(세션이 더한 최상위 Actor·명시 override·guids — guids는 저장과 같은 세션 표여야
     // 한다. 비면 InvalidArgument). numbers는 무시한다(다시 spawn이 쓴다).
     PrefabPlacementCaptureInput capture;
-    // Capture·spawn·행 다시 잇기·빼기 진단을 끝에 붙인다(null이면 종류·코드마다 Warning 로그).
+    // 결과 상태의 진단을 끝에서 한 번 붙인다(null이면 종류·코드마다 Warning 로그). 상태 불변
+    // 실패·잃음은 붙이지 않는다. 다음 원형 spawn 성공이면 (더하기 Capture | 빼기 수집·빠진 노드)
+    // 진단
+    // + spawn 진단 + 다시 잇기 진단, 되돌렸으면 Capture 진단 + 되돌림 spawn 진단 + 다시 잇기
+    // 진단이다. 다시 spawn이 직접 내는 진단(다시 잇기·빠진 노드)은 entry
+    // PrefabOverrideBodyEntry·path PrefabIssueNoPath이고 대상은 node다.
     Array<PrefabOverrideIssue>* issues = nullptr;
     // 있으면 바꾸기 전 상태의 사본을 받는다(undo 입력 — 실패하면 정해지지 않는다).
     PrefabInstanceEditState* before = nullptr;
@@ -74,8 +80,10 @@ struct PrefabInstanceEditInput {
 // 호출자가 새 항목에서 다시 얻는다. 세션이 더했던 최상위 Actor는 이제 인스턴스 추가 노드라 다음
 // fill은 addedRoots에 넣지 않는다(세션 대응표에서 Forget한다).
 //
-// 절차: 입력 검사 → World::Settle → 세션 본문이 인스턴스 노드를 가리키는 자리 모으기(그래프 저장
-// 훑기 — attachParent·Map·Set 자리는 Warning 뒤 다시 잇지 않음) → 지금 상태 Capture → 인스턴스
+// 절차: 입력 검사 → World::Settle → 지금 상태 Capture → 세션 본문(인스턴스 Level의 Actor 가운데
+// 추적 인스턴스 Actor도 capture.addedRoots도 아닌 것과 그 Inner — 연 뒤 놓은 Actor 포함)이 인스턴스
+// 노드를 가리키는 자리 모으기(그래프 저장 훑기 — attachParent·Map·Set 등 단계 자리, 수집이 빼서
+// 주소가 없는 인스턴스 객체는 Warning 뒤 다시 잇지 않음) → 인스턴스
 // Actor와 addedRoots 파괴·Settle → state로 spawn(variant는 펼치기처럼 지운 노드를 가리키던
 // SoftEntityId를 비우고 진단) → 모은 자리를 살아 있는 인스턴스의 같은 주소 노드로 다시 쓰기(없으면
 // null과 PrefabReferenceToRemovedNode 진단, 쓰기 실패는 Error 로그와 PrefabOverridePathInvalid
@@ -85,8 +93,9 @@ struct PrefabInstanceEditInput {
 // 오류(failure 진단 — 상태 불변 실패는 World·세션 그대로):
 // - 상태 불변: placements null·instance가 세션 Variant()도 Nested() 원소도 아님·guids 빔
 //   InvalidArgument, 편집 World·Editor 구성 아님 Unsupported(Error 로그), Settle 오류(Tick·hook 안
-//   Busy 등), 추적 항목 없음 StaleHandle, state.archetype null·다른 에셋 InvalidArgument, 행 훑기
-//   오류(그래프 저장 한도 등), CapturePrefabPlacement의 오류.
+//   Busy 등), 추적 항목 없음 StaleHandle, state.archetype null·다른 에셋·Editor 구성 아님·층
+//   목록과 state.placement의 NestedInstance 불일치 InvalidArgument(Error 로그), 행 훑기 오류(그래프
+//   저장 한도 등), CapturePrefabPlacement의 오류.
 // - 파괴 뒤: spawn 오류(같은 열쇠·Entity AlreadyExists 등)는 바꾸기 전 상태로 되돌린 뒤 그 오류다
 //   (current = 되돌린 id). 파괴 뒤 Settle이나 되돌리기도 실패하면 인스턴스를 잃는다 — Error 로그
 //   (`... was lost while respawning`), 세션의 그 id는 무효, current 무효, 그 오류.
@@ -100,7 +109,8 @@ RespawnPrefabEditInstance(PrefabEditSession& session, const PrefabInstanceEditIn
 // NestedInstance(G, prefab, transform) 추가 노드, 다음 원형 = 지금 층 재료(LayeredBase()·층마다
 // 원형 — 평범한 원형이면 그 원형) 위에 새 G 원형(placements.Archetypes()로 공급)을 더한 층 원형이다
 // — 기준과 남은 층의 revision은 갈아타지 않는다. 그 뒤는 RespawnPrefabEditInstance와 같은 길이다.
-// 다음 저장의 수집이 NestedInstance를 추가 노드 앞으로 옮긴다(첫 저장만 순서가 바뀐다).
+// 다음 저장의 수집이 NestedInstance를 추가 노드 앞으로 옮긴다(첫 저장만 순서가 바뀐다). 순환 걷기의
+// 뿌리는 G 하나라 중첩 세션의 바깥 층 높이를 세지 않는다 — 깊이 초과는 저장이 잡는다.
 //
 // 오류: RespawnPrefabEditInstance의 오류와 상태 불변 오류 — prefab 0·set null InvalidArgument, G가
 // 인스턴스 안에서 겹침(원형 노드 NodeGuid·경로 머리(기준 중첩 instanceGuid 포함)·기존
@@ -117,13 +127,15 @@ AddPrefabAddedNested(PrefabEditSession& session, const PrefabInstanceEditInput& 
 // 원형(남은 층이 없으면 기준 원형), 다음 기록 = 다음 원형 노드마다 지금 인스턴스의 같은 주소
 // handle로 수집한 집합이다 — 수집 전에 아무것도 파괴하지 않고 G 층 노드(와 그 아래 객체)를 수집
 // removed로 넘겨, 그것을 가리키는 값은 null과 PrefabReferenceToRemovedNode 진단이 된다. G 층 노드를
-// 부모 사슬에 둔 추가 노드와 G 층 노드에 부착한 세션 Actor는 함께 빠지고 노드마다
-// PrefabAddedNodeParentMissing(Added) 진단이다. 명시 override 열쇠 [G, …]는 다음 원형에 노드가 없어
-// 묻지 않는다(표 정리는 호출자). G 노드를 가리키던 SoftEntityId는 값 그대로다(variant는 다시
-// spawn이 비우고 진단, 중첩은 매달린 값). 그 뒤는 RespawnPrefabEditInstance와 같은 길이다.
+// 부모 사슬에 둔 추가 노드, 세션이 G 층 원형 노드에 바로 더한 객체(뺀 하위 나무의 뿌리), G 층
+// 노드에 부착한 세션 Actor는 함께 빠지고 하나마다 PrefabAddedNodeParentMissing(Added) 진단이다.
+// 명시 override 열쇠 [G, …]는 다음 원형에 노드가 없어 묻지 않는다(표 정리는 호출자). G 노드를
+// 가리키던 SoftEntityId는 값 그대로다(variant는 다시 spawn이 비우고 진단, 중첩은 매달린 값). 그
+// 뒤는 RespawnPrefabEditInstance와 같은 길이다.
 //
 // 오류: RespawnPrefabEditInstance의 오류와 상태 불변 오류 — G가 지금 원형 LayeredNested()에 없음
-// NotFound, 다음 원형 노드가 지금 원형에 없음(층 재료 계약 위반) InvalidArgument(Error 로그),
+// NotFound, 다음 원형 노드가 지금 원형에 없음(층 재료 계약 위반)·추적 항목 추가 노드 handle 수가
+// 집합 added 수와 다름 InvalidArgument(Error 로그),
 // MakePrefabLayeredArchetype·CollectPrefabOverrides의 오류.
 ROCKS_PREFABEDITOR_API Result<PrefabInstanceId>
 RemovePrefabAddedNested(PrefabEditSession& session, const PrefabInstanceEditInput& input, Guid node,

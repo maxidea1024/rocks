@@ -102,19 +102,37 @@ struct RelinkRow {
 
 // 본문 훑기 hook이다: 바깥 대상 가운데 인스턴스 객체(주소 번호가 있는 handle)를 가리키는 자리를
 // 모으고 늘 Null을 돌려준다(byte는 버린다). SoftEntityId 값의 Entity도 모은다(R4 Warning).
+// 번호가 없지만 Outer 사슬에 인스턴스 Actor가 있는 대상(수집이 뺀 객체)은 Warning만
+// 낸다(15.29.22절).
 class RowWalkHooks final : public FieldCodecHooks {
 public:
-    RowWalkHooks(Allocator& allocator, const HashMap<ObjectHandle, uint32>& numbers,
-                 Span<const ObjectHandle> nodes, const Guid& attachParent, AssetId asset) noexcept
-        : rows_(allocator), steps_(allocator), entities_(allocator), numbers_(numbers),
-          nodes_(nodes), attachParent_(attachParent), asset_(asset) {
+    RowWalkHooks(Allocator& allocator, ObjectRegistry& objects, const ObjectAccessContext& access,
+                 const HashMap<ObjectHandle, uint32>& numbers,
+                 const HashSet<ObjectHandle>& instanceActors, Span<const ObjectHandle> nodes,
+                 const Guid& attachParent, AssetId asset) noexcept
+        : rows_(allocator), steps_(allocator), entities_(allocator), objects_(objects),
+          access_(access), numbers_(numbers), instanceActors_(instanceActors), nodes_(nodes),
+          attachParent_(attachParent), asset_(asset) {
     }
 
     Result<ExternalAdmission>
     AdmitExternalReference(const ExternalReferenceInfo& info) noexcept override {
         using Out = Result<ExternalAdmission>;
+        if (info.objectIndex >= nodes_.Size()) {
+            return Out::Success(ExternalAdmission::Null);
+        }
+
         const uint32* number = numbers_.Find(info.target);
-        if (number == nullptr || info.objectIndex >= nodes_.Size()) {
+        if (number == nullptr) {
+            if (InInstance(info.target)) {
+                Log::Warning(LogPrefabNestedEdit,
+                             "Prefab {Prefab} body node {Index} field {Field} references an "
+                             "instance object outside the instance record; the reference keeps "
+                             "its old handle after the instance respawns",
+                             asset_.value, info.objectIndex,
+                             info.path.IsEmpty() ? Guid{} : info.path[0].fieldId);
+            }
+
             return Out::Success(ExternalAdmission::Null);
         }
 
@@ -209,10 +227,32 @@ public:
     }
 
 private:
+    // target이나 그 Outer 사슬의 객체가 인스턴스 Actor인지다(Outer 사슬은 Registry가 유한하게
+    // 지킨다).
+    bool InInstance(ObjectHandle target) const noexcept {
+        for (ObjectHandle at = target; !at.IsNull();) {
+            if (instanceActors_.Contains(at)) {
+                return true;
+            }
+
+            auto outer = objects_.GetOuter(access_, at);
+            if (!outer) {
+                return false;
+            }
+
+            at = outer.Value();
+        }
+
+        return false;
+    }
+
     Array<RelinkRow> rows_;
     Array<PathStep> steps_;
     Array<Guid> entities_;
+    ObjectRegistry& objects_;
+    ObjectAccessContext access_;
     const HashMap<ObjectHandle, uint32>& numbers_;
+    const HashSet<ObjectHandle>& instanceActors_;
     Span<const ObjectHandle> nodes_;
     Guid attachParent_;
     AssetId asset_;
@@ -223,13 +263,40 @@ private:
     int64 reportedValue_ = 0;
 };
 
-// 세션 본문 노드(살아 있는 연 Actor와 그 Inner — DepthFirst)를 모은다.
-Result<void> CollectBodyNodes(World& world, Span<const ObjectHandle> actors,
+// 훑을 본문 노드를 모은다(15.29.22절 M1): level의 살아 있는 Actor 가운데 추적 인스턴스 Actor도
+// excluded(함께 파괴될 세션 Actor)도 아닌 것과 그 Inner(DepthFirst). 연 뒤 놓은 Actor도 든다.
+Result<void> CollectBodyNodes(World& world, PrefabWorld& prefabs, ObjectHandle level,
+                              Span<const ObjectHandle> excluded,
                               Array<ObjectHandle>& out) noexcept {
+    Allocator& allocator = prefabs.GetAllocator();
+    Array<ObjectHandle> actors(allocator);
+    bool listed = true;
+    world.ForEachActor(
+        [&](ObjectHandle actor) noexcept { listed = listed && actors.TryPushBack(actor); });
+
+    if (!listed) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
     ObjectRegistry& objects = world.Objects();
     const ObjectAccessContext access = world.Access();
     for (const ObjectHandle actor : actors) {
-        if (actor.IsNull() || world.IsPendingDestroy(actor)) {
+        if (actor.IsNull() || world.IsPendingDestroy(actor) ||
+            prefabs.InstanceOf(actor).IsValid()) {
+            continue;
+        }
+
+        auto owner = world.GetActorLevel(actor);
+        if (!owner || owner.Value() != level) {
+            continue;
+        }
+
+        bool skip = false;
+        for (const ObjectHandle other : excluded) {
+            skip = skip || other == actor;
+        }
+
+        if (skip) {
             continue;
         }
 
@@ -310,7 +377,8 @@ bool UnderLayer(Span<const Guid> path, const Guid& layer) noexcept {
 struct PrefabNestedEditAccess {
     // 입력 검사·Settle·지금 상태 Capture까지(모두 상태 불변)의 결과다.
     struct Prepared {
-        explicit Prepared(Allocator& allocator) noexcept : current(allocator), numbers(allocator) {
+        explicit Prepared(Allocator& allocator) noexcept
+            : current(allocator), numbers(allocator), captureIssues(allocator) {
         }
 
         PrefabLevelPlacements* placements = nullptr;
@@ -323,6 +391,8 @@ struct PrefabNestedEditAccess {
         PrefabInstanceEditState current;
         // S의 주소 번호 대응이다(인스턴스 객체 handle → S 주소 번호).
         HashMap<ObjectHandle, uint32> numbers;
+        // S Capture 진단이다(호출자 칸에는 끝에서만 붙인다 — 15.29.22절 R1).
+        Array<PrefabOverrideIssue> captureIssues;
     };
 
     static bool Contains(const PrefabEditSession& session, PrefabInstanceId id,
@@ -406,8 +476,9 @@ struct PrefabNestedEditAccess {
 
         PrefabPlacementCaptureInput capture = input.capture;
         capture.numbers = &out.numbers;
-        if (auto captured = CapturePrefabPlacement(prefabs, input.instance, capture,
-                                                   out.current.placement, input.issues, failure);
+        if (auto captured =
+                CapturePrefabPlacement(prefabs, input.instance, capture, out.current.placement,
+                                       &out.captureIssues, failure);
             !captured) {
             return fail(captured.Error());
         }
@@ -417,7 +488,8 @@ struct PrefabNestedEditAccess {
     }
 
     // 2–8. 행 훑기 → before → 파괴·Settle → spawn(실패면 되돌림) → 행 다시 잇기 → 세션 갱신.
-    // nextIssues는 다음 원형 spawn이 성공했을 때만 붙인다(빼기의 S1 진단).
+    // nextIssues는 다음 원형 spawn이 성공했을 때만 붙인다(더하기 Capture 진단, 빼기 수집·S1
+    // 진단). 되돌리면 S Capture 진단을 붙인다(15.29.22절 R1).
     static Result<PrefabInstanceId>
     Respawn(PrefabEditSession& session, const PrefabInstanceEditInput& input, Prepared& prepared,
             const SharedPtr<const PrefabArchetype>& next, const PrefabPlacement& placement,
@@ -482,8 +554,8 @@ void RelinkRows(World& world, PrefabWorld& prefabs, PrefabInstanceId live,
                        "target after the respawn: {Error}",
                        asset.value, address.node, ErrorCodeName(found.Error()));
             PushIssue(issues, AssetDiagnosticCode::PrefabOverridePathInvalid,
-                      PrefabOverrideEntryKind::CrossReference, static_cast<uint32>(index),
-                      address.node);
+                      PrefabOverrideEntryKind::CrossReference, PrefabOverrideBodyEntry,
+                      address.node, PrefabIssueNoPath);
             continue;
         }
 
@@ -504,14 +576,14 @@ void RelinkRows(World& world, PrefabWorld& prefabs, PrefabInstanceId live,
                        "rewritten after the respawn: {Error}",
                        asset.value, address.node, ErrorCodeName(written.Error()));
             PushIssue(issues, AssetDiagnosticCode::PrefabOverridePathInvalid,
-                      PrefabOverrideEntryKind::CrossReference, static_cast<uint32>(index),
-                      address.node);
+                      PrefabOverrideEntryKind::CrossReference, PrefabOverrideBodyEntry,
+                      address.node, PrefabIssueNoPath);
             continue;
         }
 
         if (removed) {
             PushIssue(issues, AssetDiagnosticCode::PrefabReferenceToRemovedNode,
-                      PrefabOverrideEntryKind::CrossReference, static_cast<uint32>(index),
+                      PrefabOverrideEntryKind::CrossReference, PrefabOverrideBodyEntry,
                       address.node, PrefabIssueNoPath);
         }
     }
@@ -533,13 +605,28 @@ Result<PrefabInstanceId> PrefabNestedEditAccess::Respawn(
     const ObjectHandle level = record.level;
     const Guid instanceGuid = record.instanceGuid;
 
-    // 3. 행 모으기 — 세션 본문을 그래프 저장으로 훑는다(byte는 버림).
+    // 3. 행 모으기 — 세션 본문(Level에서 모음)을 그래프 저장으로 훑는다(byte는 버림).
     Array<ObjectHandle> body(allocator);
-    if (auto collected = CollectBodyNodes(world, session.Actors(), body); !collected) {
+    if (auto collected = CollectBodyNodes(world, prefabs, level, input.capture.addedRoots, body);
+        !collected) {
         return EditFail(failure, collected.Error(), asset);
     }
 
-    RowWalkHooks hooks(allocator, prepared.numbers, body.View(), AttachParentField(), asset);
+    HashSet<ObjectHandle> instanceActors(allocator);
+    for (const ObjectHandle actor : record.actors) {
+        if (auto added = instanceActors.Add(actor); !added) {
+            return EditFail(failure, added.Error(), asset);
+        }
+    }
+
+    for (const ObjectHandle actor : input.capture.addedRoots) {
+        if (auto added = instanceActors.Add(actor); !added) {
+            return EditFail(failure, added.Error(), asset);
+        }
+    }
+
+    RowWalkHooks hooks(allocator, world.Objects(), world.Access(), prepared.numbers, instanceActors,
+                       body.View(), AttachParentField(), asset);
     if (!body.IsEmpty()) {
         ObjectGraphSaveOptions options;
         options.externals = GraphExternalPolicy::Admit;
@@ -650,10 +737,14 @@ Result<PrefabInstanceId> PrefabNestedEditAccess::Respawn(
     }
 
     if (destroyError != ErrorCode::None) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab {Prefab} edit instance {Instance} could not destroy all of its actors; "
+                   "some of them may remain in the world",
+                   asset.value, instanceGuid);
         return lose(destroyError);
     }
 
-    // 6. spawn(다음 원형) — 실패하면 바꾸기 전 상태로 되돌린다.
+    // 6. spawn(다음 원형) — 실패하면 바꾸기 전 상태로 되돌린다. 진단은 고른 결과의 것만 남긴다.
     Array<PrefabOverrideIssue> issues(allocator);
     ErrorCode spawnError = ErrorCode::None;
     PrefabInstanceId live;
@@ -661,16 +752,19 @@ Result<PrefabInstanceId> PrefabNestedEditAccess::Respawn(
         *failure = AssetDiagnostic{};
     }
 
+    Array<PrefabOverrideIssue> spawnIssues(allocator);
     auto spawned =
-        SpawnState(prefabs, next, placement, level, prepared.variant, input.issues, failure);
+        SpawnState(prefabs, next, placement, level, prepared.variant, &spawnIssues, failure);
     if (spawned) {
         live = spawned.Value();
         (void)issues.TryAppend(nextIssues);
+        (void)issues.TryAppend(spawnIssues.View());
     } else {
         spawnError = spawned.Error();
+        spawnIssues.Clear();
         AssetDiagnostic restoreFailure;
         auto restored = SpawnState(prefabs, prepared.current.archetype, prepared.current.placement,
-                                   level, prepared.variant, input.issues, &restoreFailure);
+                                   level, prepared.variant, &spawnIssues, &restoreFailure);
         if (!restored) {
             Log::Error(LogPrefabNestedEdit,
                        "Prefab {Prefab} edit instance {Instance} could not be restored after a "
@@ -680,6 +774,8 @@ Result<PrefabInstanceId> PrefabNestedEditAccess::Respawn(
         }
 
         live = restored.Value();
+        (void)issues.TryAppend(prepared.captureIssues.View());
+        (void)issues.TryAppend(spawnIssues.View());
     }
 
     // 7. 행 다시 잇기(성공이든 되돌림이든 살아 있는 인스턴스에).
@@ -831,6 +927,20 @@ Result<PrefabInstanceId> RespawnPrefabEditInstance(PrefabEditSession& session,
         return EditFail(failure, ErrorCode::InvalidArgument, asset);
     }
 
+    // spawn의 계약(Editor 구성, 층 목록과 집합 NestedInstance 일치)을 파괴 전에 본다(15.29.22절
+    // R3).
+    StringView reason;
+    if (state.archetype->Configuration() != ClassDefaultsConfiguration::Editor ||
+        !MatchPrefabLayeredNested(state.archetype->LayeredNested(), state.placement.overrides,
+                                  &reason)) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab {Prefab} respawn state for instance {Instance} does not match its "
+                   "archetype: {Reason}",
+                   asset.value, record.instanceGuid,
+                   reason.IsEmpty() ? StringView("not an editor archetype") : reason);
+        return EditFail(failure, ErrorCode::InvalidArgument, asset);
+    }
+
     return PrefabNestedEditAccess::Respawn(session, input, prepared, state.archetype,
                                            state.placement, {}, failure);
 }
@@ -955,8 +1065,9 @@ Result<PrefabInstanceId> AddPrefabAddedNested(PrefabEditSession& session,
         return EditFail(failure, made.Error(), asset);
     }
 
-    return PrefabNestedEditAccess::Respawn(session, input, prepared, made.Value(), next, {},
-                                           failure);
+    // P' = S + G라 S Capture 진단이 새 상태의 진단이다.
+    return PrefabNestedEditAccess::Respawn(session, input, prepared, made.Value(), next,
+                                           prepared.captureIssues.View(), failure);
 }
 
 Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
@@ -1049,6 +1160,16 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
         nodes[index] = record.nodes[found.Value()];
     }
 
+    // 추적 항목의 추가 노드 대응은 spawn 집합의 added와 평행하다(계약 — 다르면 파괴 전 거부).
+    const PrefabOverrideSet& spawnedSet = record.overrides;
+    if (record.added.Size() != spawnedSet.added.Size()) {
+        Log::Error(LogPrefabNestedEdit,
+                   "Prefab {Prefab} edited instance has {Count} added node handles for {Entries} "
+                   "added entries",
+                   asset.value, record.added.Size(), spawnedSet.added.Size());
+        return EditFail(failure, ErrorCode::InvalidArgument, asset);
+    }
+
     // G 층 노드와 그 아래 객체는 수집에서 뺀다(파괴하지 않는다 — removed).
     Array<ObjectHandle> removed(allocator);
     HashSet<ObjectHandle> layerHandles(allocator);
@@ -1068,9 +1189,39 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
         }
     }
 
-    // S1 — G 층 노드를 부모 사슬에 둔 추가 노드는 함께 빠진다(진단).
+    // S1 — 세션이 G 층 원형 노드에 바로 더한 객체(원형 노드도 추적 추가 노드도 아닌 Inner)도 함께
+    // 빠진다(뺀 하위 나무의 뿌리마다 진단 — 15.29.22절 R2).
     Array<PrefabOverrideIssue> dropIssues(allocator);
-    const PrefabOverrideSet& spawnedSet = record.overrides;
+    HashSet<ObjectHandle> known(allocator);
+    for (const ObjectHandle handle : record.nodes) {
+        if (auto marked = known.Add(handle); !marked) {
+            return EditFail(failure, marked.Error(), asset);
+        }
+    }
+
+    for (const PrefabSpawnedNode& spawnedNode : record.added) {
+        if (auto marked = known.Add(spawnedNode.handle); !marked) {
+            return EditFail(failure, marked.Error(), asset);
+        }
+    }
+
+    for (const ObjectHandle handle : removed) {
+        if (known.Contains(handle)) {
+            continue;
+        }
+
+        auto outer = world.Objects().GetOuter(world.Access(), handle);
+        if (!outer || !layerHandles.Contains(outer.Value())) {
+            continue;
+        }
+
+        auto guid = input.capture.guids.nodeGuid(handle, input.capture.guids.user);
+        PushIssue(dropIssues, AssetDiagnosticCode::PrefabAddedNodeParentMissing,
+                  PrefabOverrideEntryKind::Added, PrefabOverrideBodyEntry,
+                  guid ? guid.Value() : Guid{}, PrefabIssueNoPath);
+    }
+
+    // S1 — G 층 노드를 부모 사슬에 둔 추가 노드는 함께 빠진다(진단).
     const uint32 archetypeNodes = spawnedSet.archetypeNodes;
     Array<uint8> dropped(allocator);
     Array<PrefabSpawnedNode> added(allocator);
@@ -1078,7 +1229,7 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
         return EditFail(failure, ErrorCode::OutOfMemory, asset);
     }
 
-    for (usize index = 0; index < record.added.Size() && index < spawnedSet.added.Size(); ++index) {
+    for (usize index = 0; index < record.added.Size(); ++index) {
         const PrefabAddedNode& entry = spawnedSet.added[index];
         if (entry.kind == PrefabAddedNodeKind::NestedInstance) {
             // 뺄 G 자리만 버린다(남은 층은 spawned R이 낸다 — 자리는 null handle).
@@ -1106,8 +1257,8 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
 
         dropped[index] = 1;
         PushIssue(dropIssues, AssetDiagnosticCode::PrefabAddedNodeParentMissing,
-                  PrefabOverrideEntryKind::Added, static_cast<uint32>(index),
-                  record.added[index].node);
+                  PrefabOverrideEntryKind::Added, PrefabOverrideBodyEntry, record.added[index].node,
+                  PrefabIssueNoPath);
         if (auto appended = AppendWithInners(world, record.added[index].handle, removed);
             !appended) {
             return EditFail(failure, appended.Error(), asset);
@@ -1157,7 +1308,7 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
             auto guid = input.capture.guids.nodeGuid(roots[index], input.capture.guids.user);
             PushIssue(dropIssues, AssetDiagnosticCode::PrefabAddedNodeParentMissing,
                       PrefabOverrideEntryKind::Added, PrefabOverrideBodyEntry,
-                      guid ? guid.Value() : Guid{});
+                      guid ? guid.Value() : Guid{}, PrefabIssueNoPath);
         }
     }
 
@@ -1185,8 +1336,9 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
     collect.explicitOverrides = input.capture.explicitOverrides;
     collect.spawned = layers.IsEmpty() ? nullptr : &remaining;
     collect.removed = removed.View();
+    Array<PrefabOverrideIssue> nextIssues(allocator);
     if (auto collected = CollectPrefabOverrides(*prepared.prefabs, *next, collect,
-                                                placement.overrides, input.issues, failure);
+                                                placement.overrides, &nextIssues, failure);
         !collected) {
         Log::Error(LogPrefabNestedEdit,
                    "Prefab {Prefab} could not record the instance without nested instance "
@@ -1195,8 +1347,13 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
         return EditFail(failure, collected.Error(), asset);
     }
 
+    // 새 상태의 진단은 P' 수집 진단과 S1 진단이다(S Capture 진단은 되돌릴 때만).
+    if (!nextIssues.TryAppend(dropIssues.View())) {
+        return EditFail(failure, ErrorCode::OutOfMemory, asset);
+    }
+
     return PrefabNestedEditAccess::Respawn(session, input, prepared, next, placement,
-                                           dropIssues.View(), failure);
+                                           nextIssues.View(), failure);
 }
 
 } // namespace rocks

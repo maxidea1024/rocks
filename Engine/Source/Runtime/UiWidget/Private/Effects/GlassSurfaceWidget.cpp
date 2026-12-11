@@ -26,15 +26,16 @@ Result<void> GlassSurfaceWidget::SetShapeImage(StringView path) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 경로를 먼저 저장한다 — 실패하면 아무것도 바뀌지 않는다(43.10절 12).
+    auto stored = shapeImage_.TryAssign(path);
+    if (!stored) {
+        return stored;
+    }
+
     if (!shapeAsset_.asset.IsNull()) {
         if (auto cleared = shapeAsset_.TryAssign(AssetId{}, ""); !cleared) {
             return cleared;
         }
-    }
-
-    auto stored = shapeImage_.TryAssign(path);
-    if (!stored) {
-        return stored;
     }
 
     if (auto live = CachedElement()) {

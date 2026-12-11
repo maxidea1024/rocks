@@ -17,12 +17,13 @@
 // 행렬식 +1인 축 순환 A(j = (r.y, r.z, r.x))로만 바꾼다 — 극성·축성 벡터·quaternion 모두 같은 A이고
 // 부호 보정이 없다(2절). 크기는 Core UnitConversion 함수로만 바꾸며 물리량마다 길이 차원이 다르므로
 // 함수를 물리량별로 나눈다(7절 — 같은 Vec3d라도 위치·속도·힘·토크의 계수가 다르다). 크기 변환은
-// double에서 한 뒤 Jolt float로 한 번 반올림한다.
+// double에서 한 뒤 Jolt float로 한 번 반올림한다. 위치만 Jolt double 위치 build(`JPH::RVec3` =
+// double — PhysicsModule 10장)라 반올림 없이 double로 넘긴다.
 //
 // 사용 예:
-//   const JPH::RVec3 position = ToJoltPosition(component.WorldLocation(), regionOrigin);
+//   const JPH::RVec3 position = ToJoltPosition(component.WorldLocation());
 //   const JPH::Vec3 velocity = ToJoltLinearVelocity(Vec3d(0.0, 0.0, -980.0));   // (0, -9.8, 0) m/s
-//   const Vec3d back = FromJoltPosition(body.GetPosition(), regionOrigin);
+//   const Vec3d back = FromJoltPosition(body.GetPosition());
 //
 // 이 헤더는 Physics private이다(Jolt 타입이 공개 헤더로 나가지 않는다 — 10.3절).
 namespace rocks::physics {
@@ -43,16 +44,19 @@ inline Vec3d AxisFromJolt(JPH::Vec3Arg jolt) noexcept {
 
 // ---- 위치·길이(cm ↔ m) ----
 
-// 월드 위치(cm)를 지역 원점(cm) 기준 Jolt 위치(m)로 바꾼다. 원점은 double에서 먼저 뺀다(6절 —
-// 큰 월드에서 float 반올림 전에 크기를 줄인다).
-inline JPH::RVec3 ToJoltPosition(const Vec3d& worldCentimeters,
-                                 const Vec3d& originCentimeters) noexcept {
-    return AxisToJolt(math::CentimetersToMeters(worldCentimeters - originCentimeters));
+// 월드 위치(cm)를 Jolt 위치(m)로 바꾼다. Jolt double 위치 build라 지역 원점 없이 double 그대로다
+// (PhysicsModule 10장 — UE Chaos도 double 위치이고 물리 원점을 옮기지 않는다).
+inline JPH::RVec3 ToJoltPosition(const Vec3d& worldCentimeters) noexcept {
+    const Vec3d meters = math::CentimetersToMeters(worldCentimeters);
+    return JPH::RVec3(static_cast<JPH::Real>(meters.y), static_cast<JPH::Real>(meters.z),
+                      static_cast<JPH::Real>(meters.x));
 }
 
 // ToJoltPosition의 역이다(Jolt 위치 m → 월드 위치 cm).
-inline Vec3d FromJoltPosition(JPH::RVec3Arg meters, const Vec3d& originCentimeters) noexcept {
-    return math::MetersToCentimeters(AxisFromJolt(meters)) + originCentimeters;
+inline Vec3d FromJoltPosition(JPH::RVec3Arg meters) noexcept {
+    return math::MetersToCentimeters(Vec3d(static_cast<double>(meters.GetZ()),
+                                           static_cast<double>(meters.GetX()),
+                                           static_cast<double>(meters.GetY())));
 }
 
 // 원점이 없는 변위·상대 위치(cm → m — 질량 중심 오프셋·compound 자식 위치 등)다.

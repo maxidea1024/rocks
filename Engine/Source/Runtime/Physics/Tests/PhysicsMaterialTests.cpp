@@ -437,9 +437,11 @@ double BounceRatio(const BodyMaterial& floor, const BodyMaterial& ball) noexcept
             return -1.0;
         }
 
+        // 닿기 직전 속도는 가장 빠른 낙하 속도다(튀지 않는 구는 닿은 뒤 1e-7 cm/s 수준의 아래
+        // 속도가 남아 마지막 값으로 덮으면 비가 커진다 — double 위치 build에서 실제로 났다).
         const double vertical = scene.Read(dropped).linearVelocity.z;
         if (vertical < 0.0) {
-            falling = -vertical;
+            falling = math::Max(falling, -vertical);
         } else if (falling > 0.0) {
             return vertical / falling;
         }
