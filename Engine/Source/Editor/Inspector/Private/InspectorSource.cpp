@@ -1116,7 +1116,7 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeValueElement(const ui::Prope
     // 비율 행은 배율 칸이다(29장 ST6d2c2 — 잠금 버튼은 MakeNameExtension). x·y·z 숫자 struct가 아닌
     // 배치 실수는 알리고 등록부 칸으로 보인다.
     if (node->keepsRatio && node->kind == InspectorNodeKind::Struct) {
-        auto cell = MakeScaleValue(args, settings_);
+        auto cell = MakeScaleValue(args, preferences_);
         if (cell) {
             return KeepCell(item.key, Move(cell.Value()));
         }
@@ -1162,7 +1162,7 @@ Result<SharedPtr<ui::Element>> InspectorSource::MakeNameExtension(const ui::Prop
     // 격자는 값 칸을 먼저 만든다 — 같은 행의 배율 칸이 만든 잠금 버튼을 이름 뒤에 둔다(UE
     // FComponentTransformDetails의 자리).
     const InspectorNode* node = table_.Find(item.key);
-    if (node == nullptr || !node->keepsRatio || settings_ == nullptr) {
+    if (node == nullptr || !node->keepsRatio || preferences_ == nullptr) {
         return Result<SharedPtr<ui::Element>>::Success({});
     }
 

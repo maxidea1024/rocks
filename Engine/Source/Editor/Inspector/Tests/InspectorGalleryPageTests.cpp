@@ -19,7 +19,7 @@ namespace inspector_gallery_page_tests_file {
 
 using editor::InspectorClassLayouts;
 using editor::InspectorGalleryPage;
-using editor::InspectorUserSettings;
+using editor::InspectorPreferences;
 using editor::InspectorValueEditors;
 using editor::InspectorValueState;
 using inspector_test_fixture::InspectorTestShaper;
@@ -35,7 +35,7 @@ TEST(InspectorGallery_PageSwitchesTargets) {
     InspectorValueEditors editors(allocator);
     REQUIRE(editor::RegisterDefaultValueEditors(editors));
     InspectorClassLayouts layouts(allocator);
-    InspectorUserSettings settings{};
+    InspectorPreferences settings;
     auto shaper = SharedPtr<InspectorTestShaper>::TryMake(allocator, allocator);
     REQUIRE(shaper);
     auto made = SharedPtr<InspectorGalleryPage>::TryMake(

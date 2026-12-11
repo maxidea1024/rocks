@@ -86,9 +86,9 @@ InspectorGalleryPage::InspectorGalleryPage(Allocator& allocator, SharedPtr<ui::T
                                            ui::Platform platform,
                                            const InspectorValueEditors& editors,
                                            const InspectorClassLayouts& layouts,
-                                           InspectorUserSettings& settings) noexcept
+                                           InspectorPreferences& preferences) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), platform_(platform),
-      editors_(editors), layouts_(layouts), settings_(settings), scene_(allocator) {
+      editors_(editors), layouts_(layouts), preferences_(preferences), scene_(allocator) {
 }
 
 InspectorGalleryPage::~InspectorGalleryPage() noexcept {
@@ -156,7 +156,7 @@ Result<void> InspectorGalleryPage::Initialize() noexcept {
                                           .viewId = GalleryViewId,
                                           .state = nullptr,
                                           .layouts = &layouts_,
-                                          .settings = &settings_,
+                                          .preferences = &preferences_,
                                           .lockable = false});
     }
 
@@ -224,7 +224,7 @@ Result<void> InspectorGalleryPage::BuildSingles(ui::VerticalStack& column) noexc
         }
 
         auto ready = single.Value()->Initialize({.editors = &editors_,
-                                                 .settings = &settings_,
+                                                 .preferences = &preferences_,
                                                  .name = Move(name),
                                                  .namePlacement = spec.placement,
                                                  .showReset = spec.showReset});

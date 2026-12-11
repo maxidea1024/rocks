@@ -82,6 +82,10 @@ public:
     uint64 BuildSerial() const noexcept;
     // 지원 agent 번호다(NavMeshBuilder::Build·CreateForLevelData 인자 — link agent 마스크 bit).
     uint32 AgentIndex() const noexcept;
+
+    // ref가 지금 navmesh의 살아 있는 다각형인지다(Detour isValidPolyRef — tile을 바꾸면 그 tile
+    // ref가 죽는다, 6.4절 NV6b). navmesh가 없으면 거짓이다.
+    bool IsValidPolyRef(NavPolyRef ref) const noexcept;
     // 전체 빌드(NavMeshBuilder::Build)가 시작 tile에 저장하지 못한 off-mesh link다(6.2절 ND26 —
     // 부른 쪽이 Warning을 낸다). tile 다시 짓기의 것은 NavTileData::DroppedLinks다.
     Span<const NavDroppedLink> DroppedLinks() const noexcept;

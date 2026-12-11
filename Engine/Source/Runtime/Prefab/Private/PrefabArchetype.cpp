@@ -375,6 +375,11 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
             return contract("a path after path 0 is empty");
         }
 
+        // 경로 끝 중첩 prefab은 빈 경로만 없다(흡수 판정·모양 비교가 기댄다).
+        if (row.prefab.IsNull() != row.path.IsEmpty()) {
+            return contract("a path row's nested prefab does not match its path");
+        }
+
         for (const Guid& step : row.path) {
             if (step == Guid{}) {
                 return contract("a path holds an empty instance id");
@@ -520,7 +525,7 @@ Result<bool> SamePrefabArchetypeShape(Allocator& allocator, const PrefabArchetyp
         const PrefabArchetypePath& left = leftPaths[row];
         const PrefabArchetypePath& right = rightPaths[row];
         if (left.path.Size() != right.path.Size() ||
-            left.transforms.Size() != right.transforms.Size()) {
+            left.transforms.Size() != right.transforms.Size() || left.prefab != right.prefab) {
             return Result<bool>::Success(false);
         }
 

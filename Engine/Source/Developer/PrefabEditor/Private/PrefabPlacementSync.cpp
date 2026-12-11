@@ -85,6 +85,7 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
     collect.frameMismatches = input.frameMismatches;
     // 층 원형 인스턴스는 spawn에 준 집합의 NestedInstance를 그대로 다시 낸다(15.29.15절).
     collect.spawned = &record->overrides;
+    collect.absorbedNested = input.absorbedNested;
     // spawn이 적용하지 못한 고아·검토 항목을 다음 집합으로 옮긴다(16.6절 PF7a1).
     collect.carried.set = &record->overrides;
     collect.carried.entries = record->unapplied.View();

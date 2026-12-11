@@ -3,6 +3,7 @@
 #include "InspectorLog.h"
 #include "InspectorPanel.h"
 
+#include <Config/ConfigContext.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Module/ModuleEntry.h>
@@ -10,6 +11,8 @@
 #include <EditorShellApi/EditorShell.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorModuleApi.h>
+#include <Inspector/InspectorUserSettings.generated.h>
+#include <Inspector/InspectorUserSettings.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <Localization/Loc.h>
@@ -96,6 +99,12 @@ public:
         : editors_(allocator_), layouts_(allocator_),
           viewStates_{InspectorViewState(allocator_), InspectorViewState(allocator_),
                       InspectorViewState(allocator_), InspectorViewState(allocator_)} {
+    }
+
+    // Inspector 사용자 설정(Editor branch Inspector 절 — 31장 STD137)을 등록한다(HostSettings가
+    // 모듈 표 순서로 부른다).
+    static Result<void> RegisterSettings(config::ConfigContext& context) noexcept {
+        return context.RegisterSettings<InspectorUserSettings>();
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -204,11 +213,12 @@ private:
             context.allocator, context.allocator, *context.levels, context.shaper, platform,
             editors_, layouts_,
             InspectorAssetContext{.assets = context.assets, .browsing = context.assetBrowsing},
-            InspectorTabs[tab].id, viewStates_[tab], settings_);
+            InspectorTabs[tab].id, viewStates_[tab], preferences_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
         }
 
+        panel.Value()->AttachSettings(context.settings);
         if (auto ready = panel.Value()->Initialize(); !ready) {
             Log::Error(LogInspector, "The Inspector panel could not be built ({Error})",
                        ErrorCodeName(ready.Error()));
@@ -229,11 +239,12 @@ private:
                                     .writeClipboardText = &platform::WriteClipboardText};
         auto page = SharedPtr<InspectorGalleryPage>::TryMake(context.allocator, context.allocator,
                                                              context.shaper, platform, editors_,
-                                                             layouts_, settings_);
+                                                             layouts_, preferences_);
         if (!page) {
             return Result<SharedPtr<ui::Element>>::Failure(page.Error());
         }
 
+        page.Value()->AttachSettings(context.settings);
         if (auto ready = page.Value()->Initialize(); !ready) {
             return Result<SharedPtr<ui::Element>>::Failure(ready.Error());
         }
@@ -247,8 +258,8 @@ private:
     InspectorClassLayouts layouts_;
     // 탭마다의 보기 설정·펼침 기억이다(패널을 닫았다 열어도 같다 — 29장 ST6c1 세부 8·ST6d3b).
     InspectorViewState viewStates_[InspectorTabCount];
-    // Inspector 사용자 설정이다(배율 잠금 — 탭마다가 아니라 하나, 29장 ST6d2c2).
-    InspectorUserSettings settings_{};
+    // Inspector 사용자 설정이다(배율 잠금 — 탭마다가 아니라 하나, 29장 ST6d2c2·31장 세부 12).
+    InspectorPreferences preferences_;
     ShellExtensionToken tokens_[InspectorTabCount];
     ShellExtensionToken galleryToken_;
 };
