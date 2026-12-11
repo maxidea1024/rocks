@@ -16,8 +16,9 @@ struct NavTileJobTestHooks {
     ErrorCode failSubmit = ErrorCode::None;
 };
 
-// 시험 접점을 건다(nullptr이면 끈다 — hooks는 끌 때까지 살아 있어야 한다). 게임 스레드에서 job을
-// 내기 전·모든 job이 끝난 뒤에 부른다(worker는 Submit이 맺는 순서로 읽는다).
+// 시험 접점을 건다(nullptr이면 끈다). 게임 스레드에서 부르고 다음 Submit부터 쓴다 — job은 낼 때
+// 잡은 접점을 몸체에서 쓰므로(Submit이 순서를 맺는다) hooks는 그것으로 낸 job이 끝날 때까지 살아
+// 있어야 한다.
 // 예: NavTileJobTestHooks hooks{&Gate, &state}; SetTileJobHooksForTesting(&hooks); ...
 //     SetTileJobHooksForTesting(nullptr);
 ROCKS_NAVIGATION_API void SetTileJobHooksForTesting(const NavTileJobTestHooks* hooks) noexcept;

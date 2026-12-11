@@ -39,9 +39,12 @@ struct alignas(CacheLineSize) ObjectRegistry::MarkParticipant {
 // 한 slice(또는 Collect)의 병렬 표식이다(GC-S4, Docs/Design/GarbageCollectionScale.ko.md).
 // 참여자는 worker task W개와 소유 스레드다. 공유 풀은 512칸 블록 목록이고 잠금 하나(gate)로 지킨다
 // (설계의 "블록 풀 하나를 잠금으로 보호하는 단순한 방식"). 참여자는 지역 큐가 비면 소유 스레드 큐
-// (소유 스레드만)와 공유 풀에서 블록을 가져오고, 둘 다 비면 idle로 기다린다. 모든 참여자가 idle이고
-// 두 풀이 비면 끝이다(새 회색 객체는 idle이 아닌 참여자만 만들고, 수동 Trace 객체는 idle 전에
-// 넘긴다). 예산(객체 수·시간)이나 오류는 stop을 세워 모두 멈추고 남은 블록을 leftovers로 모은다.
+// (소유 스레드만)와 공유 풀에서 블록을 가져오고, 둘 다 비면 idle로 기다린다. 합류한 참여자가 모두
+// idle이고 두 풀이 비면 끝이다(새 회색 객체는 idle이 아닌 참여자만 만들고, 수동 Trace 객체는 idle
+// 전에 넘긴다). worker 참여자는 task가 시작할 때 합류한다 — 시작하지 못한 참여자(공유 scheduler의
+// 다른 작업이 worker를 쥠)는 일이 없으므로 기다리지 않고, 소유 스레드가 끝난 뒤 회수한다(설계
+// GC-S4 개정 17). 예산(객체 수·시간)이나 오류는 stop을 세워 모두 멈추고 남은 블록을 leftovers로
+// 모은다.
 struct ObjectRegistry::ParallelMark {
     ObjectRegistry* registry = nullptr;
     platform::Mutex gate;
@@ -54,6 +57,8 @@ struct ObjectRegistry::ParallelMark {
     uint32 poolBlocks = 0;
     uint32 idle = 0;
     uint32 participants = 0;
+    // 합류한 참여자 수다(소유 스레드 포함 — 끝 판정, 잠금 안에서만 읽고 쓴다).
+    uint32 joined = 1;
     bool done = false;
     // atomic: 멈춤 요청, 첫 오류(ErrorCode), 모든 참여자의 trace 수.
     uint32 stop = 0;
@@ -66,6 +71,18 @@ struct ObjectRegistry::ParallelMark {
 
     bool Stopped() const noexcept {
         return platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&stop) != 0;
+    }
+
+    // worker 참여자가 시작할 때 합류한다. 이미 끝났으면 거짓이다(합류하지 않고 바로 나온다 — 끝
+    // 판정은 합류한 참여자만 센다).
+    bool Join() noexcept {
+        platform::LockGuard lock(gate);
+        if (done) {
+            return false;
+        }
+
+        ++joined;
+        return true;
     }
 
     void RequestStop() noexcept {
@@ -416,7 +433,7 @@ struct ObjectRegistry::ParallelMark {
             platform::AtomicStore<platform::MemoryOrder::Relaxed>(&idle, idle + 1);
             // 모두 idle이고 두 풀이 비었다: 회색 객체가 더 생길 수 없다. worker가 소유 스레드 큐를
             // 남긴 채 idle이 되면(소유 스레드가 아직 깨어나 잠금을 다시 잡기 전) 끝이 아니다.
-            if (idle == participants && pool == nullptr && ownerPool == nullptr) {
+            if (idle == joined && pool == nullptr && ownerPool == nullptr) {
                 done = true;
                 changed.NotifyAll();
                 return false;
@@ -429,6 +446,10 @@ struct ObjectRegistry::ParallelMark {
 
     // 참여자 하나의 표식 루프다.
     void Run(MarkParticipant& self) noexcept {
+        if (!self.isOwner && !Join()) {
+            return;
+        }
+
         TraceVisitor visitor(&self, &ParallelMark::MarkBatchShared);
         for (;;) {
             uint32 index = 0;
@@ -588,7 +609,8 @@ uint32 ObjectRegistry::MarkParallel(Array<uint32>& work, usize& cursor, MarkStat
         }
 
         if (submitted != workers) {
-            // 제출하지 못한 참여자는 끝 판정 수에서 뺀다(이미 멈춤이 걸려 모두 곧 나온다).
+            // 제출하지 못한 참여자는 나눔 판단 수에서 뺀다(이미 멈춤이 걸려 모두 곧 나온다 — 끝
+            // 판정은 합류한 참여자만 센다).
             platform::LockGuard lock(shared.gate);
             shared.participants = submitted + 1;
             shared.changed.NotifyAll();
@@ -599,6 +621,13 @@ uint32 ObjectRegistry::MarkParallel(Array<uint32>& work, usize& cursor, MarkStat
     shared.Run(participants[0]);
     const uint64 drainStarted = platform::MonotonicNanoseconds();
     for (uint32 index = 0; index < submitted; ++index) {
+        // 시작하지 못한 참여자는 회수한다(일이 없다 — 공유 scheduler의 다른 작업을 기다리지
+        // 않는다).
+        auto revoked = tasks[index].TryRevoke();
+        if (revoked && revoked.Value()) {
+            continue;
+        }
+
         auto waited = tasks[index].Wait();
         if (!waited || waited.Value() != platform::WaitResult::Signaled) {
             // stack에 남은 표식 상태를 쓰는 worker를 버리고 복귀할 수 없다.

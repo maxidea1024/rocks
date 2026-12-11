@@ -384,9 +384,8 @@ bool TaskFinished(const WorkerTaskHandle& handle, WorkerTaskState& state) noexce
 
 // worker job 몸체다(4.10절 NV4b — 문맥 사본으로 짓고 결과를 job에 쓴다).
 void RunTileJob(navigation::NavTileJob& job) noexcept {
-    if (const navigation::NavTileJobTestHooks* hooks = navigation::TileJobHooksForTesting();
-        hooks != nullptr && hooks->beforeBuild != nullptr) {
-        hooks->beforeBuild(hooks->context);
+    if (job.hooks != nullptr && job.hooks->beforeBuild != nullptr) {
+        job.hooks->beforeBuild(job.hooks->context);
     }
 
     Result<NavTileData> built = NavMeshBuilder::BuildTile(job.context, job.coord, job.geometry);
@@ -1264,6 +1263,7 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
             job.agent = agent;
             job.coord = entry.coord;
             job.context = *context;
+            job.hooks = hooks;
             if (Result<void> collected =
                     CollectPendingTile(world, physics, areas_, state, navMesh, entry.coord, handles,
                                        collectWarnings_, job.geometry);
@@ -1375,13 +1375,13 @@ bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexce
                          state.submitStallTicks);
             state.submitStallWarned = true;
         }
-    } else if (submitted) {
-        if (state.submitStallWarned) {
-            Log::Info(navigation::LogNavigation, "Navmesh tile jobs are being submitted again");
-        }
-
+    } else {
+        // 이어진 굶음만 센다(대기가 비었거나 짓는 중 job이 있는 Tick은 0 — 리뷰 L5).
         state.submitStallTicks = 0;
-        state.submitStallWarned = false;
+        if (submitted && state.submitStallWarned) {
+            Log::Info(navigation::LogNavigation, "Navmesh tile jobs are being submitted again");
+            state.submitStallWarned = false;
+        }
     }
 
     return failed;
@@ -1497,11 +1497,24 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
     }
 
     // 짓는 중 job은 이 빌드가 덮으므로 기다려 버린다(4.10절 NV4b — UE DiscardCurrentBuildingTasks).
+    bool discarded = false;
     if (dynamic_) {
+        discarded = PendingTileCount() + RunningTileJobCount() > 0u;
         DiscardTileJobs();
         ClearTileContexts();
     }
 
+    // 버린 뒤 실패하면 버린 tile을 잃지 않게 다음 Tick에 전체 다시 짓는다(리뷰 L6 — Tick 경로는
+    // 이미 다시 시도 중이라 로그를 되풀이하지 않는다).
+    Result<void> rebuilt = RebuildNavMeshes();
+    if (!rebuilt && discarded && !fullRebuildRequested_) {
+        RequestFullRebuild("full rebuild after discarding pending tiles", rebuilt.Error());
+    }
+
+    return rebuilt;
+}
+
+Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
     World& world = *world_;
     Array<Box<double>> bounds(NavigationAllocator());
     if (auto collected = CollectNavBounds(world, bounds); !collected) {
