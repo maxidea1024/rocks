@@ -48,4 +48,4 @@
 | Metal MRT·layer 출력·깊이 clamp·HDR 능력 | 13.1절 | SH5 착수 때 Apple 능력 표 |
 | GLES 깊이 clamp 확장 | 13.1절 | 확장 목록 조사(P13 기기) |
 | `r.Mobile.ShadingPath` 등록 위치 | 3.1절(모바일) | 렌더러 범위 밖이라 조사 생략. 설정 읽기만 확인(`RC/Private/ReadOnlyCVARCache.cpp:53–69`) |
-| RN-TF1: 실행 중 텍스처 그룹 표(공유 샘플러가 프로젝트의 World 그룹 필터·MaxAniso를 따르게) | 33.2절 | 쿠킹이 World 그룹 샘플러를 실행 데이터로 내보내는 방식 결정(지금은 다섯 target profile 공통 Aniso·Point 상수) |
+| RN-TF1: 실행 중 텍스처 그룹 표(공유 샘플러가 프로젝트의 World 그룹 필터·MaxAniso를 따르게) | 33.2절(개정 232) | 쿠킹이 World 그룹 샘플러를 실행 데이터로 내보내는 방식 결정(지금은 다섯 target profile 공통 Aniso·Point 상수) |
