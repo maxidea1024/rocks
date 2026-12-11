@@ -193,8 +193,17 @@ World는 형식을 모르고 byte만 넘긴다.
   - `LevelLoader`가 본문과 함께 `navigationData`를 읽어 `LevelAdoptOptions::navigationData`로 넘긴다. 읽기는 sidecar 비동기 읽기이고, 푸는 함수는 `DecodeWorldBodyBytes`와 같은 것이다.
   - 손상되었으면 navigation 데이터만 버리고(Warning) 레벨 편입은 계속한다. navmesh가 없다고 레벨 자체를 막지 않는다.
 - 레벨을 `UnloadLevel`·`DestroyLevel`로 내리면 World가 `OnLevelRemoving`을 부른다(5.4절).
-- 단계: NV5b1은 필드·저장(내보내기·옮기기·사본 저장)·쿠킹 옮기기·로더다(로더 시험이 쿠킹한 레벨을 쓰므로 쿠킹 옮기기를 함께 한다). NV5b2는 쿠킹 지문 Warning이다(LevelAssetsEditor → Navigation 의존).
+- 단계: NV5b1은 필드·저장(내보내기·옮기기·사본 저장)·쿠킹 옮기기·로더다(로더 시험이 쿠킹한 레벨을 쓰므로 쿠킹 옮기기를 함께 한다). NV5b2는 쿠킹 지문 Warning과 `NavigationSettings` 모듈 등록이다(LevelAssetsEditor → Navigation 의존).
 - 쿠킹 옮기기(NV5b1): 에디터 byte를 읽어 풀고, 본문과 같은 조건(sidecar 출력이 있고 프로필 bulk codec이 Zstd)이면 Zstd로 압축해 sidecar 배치로 더한다. 읽기·풀기·압축·더하기 실패는 Warning을 내고 데이터 없이 쿠킹한다.
+- 쿠킹 지문 검사(NV5b2):
+  - Navigation 모듈 수명 객체가 `NavigationSettings`를 설정 문맥에 등록한다(모듈 `RegisterSettings` — Physics·Input과 같다). 지금까지는 등록하는 모듈이 없어 HostSettings로 부팅한 실행 World가 프로젝트 navigation 설정을 읽지 못하고 기본 agent만 썼다(빠진 등록을 고친다).
+  - Navigation 공개 함수 `NavSettingsFingerprints(const NavigationSettings* settings, NamePool& names, Array<NavAgentFingerprint>& out)`: agent마다 (이름 글자, 빌드 지문)을 쓴다. settings가 없거나 agent가 비면 기본 agent 하나(이름 없음)다(subsystem Initialize와 같다). area 표는 names로 만든다(지문은 area 이름 글자로 세므로 pool과 무관하다). 오류: area 표 거부(InvalidArgument), names 오류, OutOfMemory.
+  - LevelAssetsEditor `ConfigureLevelCookNavigation(LevelCookProcessor&, const config::ConfigContext* settings)`: 설정 문맥의 `NavigationSettings`로 지문 표를 처리기에 둔다. settings가 null이면 InvalidArgument, `NavigationSettings` 미등록이면 NotFound다(둘 다 Error 로그 — 물리 쿠킹 설정과 같다). 제품 쿠킹 처리기 등록(`ProductAssetSetup`)이 부른다.
+  - 쿠킹은 표가 있으면 옮길 byte를 `NavLevelData::Open`으로 열어 agent마다 본다. 열지 못하면 Warning("…navigation data is unusable ({Error}); it is dropped at runtime"), 표에 없는 이름이면 Warning("…agent '{Agent}' is not a supported agent of the project…"), 지문이 다르면 Warning("…was built with different navigation settings; rebuild…")이다. 경고는 실행 진단(`CookContext::warnings`)에도 넣는다. byte는 그대로 옮긴다(쿠킹은 다시 짓지 않는다 — 런타임이 버린다).
+  - 표가 없으면(처리기만 쓰는 시험·호스트) 검사하지 않고 레벨마다 Debug 로그를 남긴다.
+  - 지문 검사는 쿠킹 byte를 바꾸지 않으므로 cookKey에 넣지 않는다. 설정만 바뀌고 재사용된 레벨 쿠킹은 다시 검사하지 않는다(런타임 붙이기가 Warning으로 알린다).
+  - Navigation 공개 함수 `FindUnusableLevelAgents(Span<const uint8> data, Span<const NavAgentFingerprint> expected, Array<NavUnusableLevelAgent>& out)`: 데이터를 열어 런타임 붙이기가 버릴 agent(이름, 이유 NotFound·Unsupported)를 쓴다. 열기 오류는 그대로 돌려준다(데이터 전체가 버려진다). 쿠킹 Warning은 이 결과로 낸다(Navigation 형식 판독을 Navigation 밖에 두지 않는다).
+  - 시험: 지문 표·버릴 agent(같은 설정·포함하는 설정 없음, 다른 설정 Unsupported, 없는 이름 NotFound, 손상 오류 — Navigation). 쿠킹 Warning(형식 아닌 byte 하나)과 Configure 오류, navigation 읽기 실패의 로더 Warning(LevelAssetsEditor).
 - 로더 읽기(NV5b1): 본문 읽기와 같은 방식(sidecar는 `OpenStreamedBulk` 비동기 읽기, 패키지 안은 `BulkBytes`)으로 함께 읽고 본문 읽기와 함께 기다린다. 읽기·풀기(`DecodeWorldBodyBytes`, 상한 `MaxLevelBodyBytes`) 실패는 Warning을 내고 데이터 없이 편입한다.
 
 ## 5.7 미상주 tile 결과(NV5c)
@@ -334,3 +343,10 @@ World는 형식을 모르고 byte만 넘긴다.
   - 로더(`LevelLoader.cpp`): 본문 읽기 전에 navigation 읽기를 건다(sidecar는 비동기 읽기, 패키지 안은 `BulkBytes`). `Reading` 단계는 본문(sidecar면)과 navigation 읽기를 함께 기다린다. 패키지 안 본문이어도 navigation 읽기가 걸려 있으면 `Reading`으로 간다. 취소·종료·`Quiet`가 두 읽기를 모두 본다. 풀기는 `StartBody` 앞이고 `FinishAdopt`가 `LevelAdoptOptions::navigationData`로 넘긴 뒤 버퍼를 비운다.
   - 시험: `LevelEditing_SavesNavigationData`(새 byte·`NotReady`·OutOfMemory·system 없음은 옛 byte·사본 저장 되돌림과 사본 byte), `LevelLoader_PassesNavigationData`(sidecar Zstd·sidecar None·패키지 안 Zstd 프로필에서 편입이 같은 byte를 받음, 데이터 없는 레벨은 빈 byte). 시험 대역은 `LevelAssetsEditor/Tests/RecordingNavigation.h`다.
   - 남긴 것: 손상 navigation sidecar·풀기 실패의 Warning 경로 시험(본문 손상 시험과 같은 gate IO로 NV5b2에서 더한다).
+- NV5b2(개정 42):
+  - 쿠킹 지문 검사(5.6절) — `NavSettingsFingerprint.h`, `LevelCookProcessor::SetNavigationFingerprints`, `ConfigureLevelCookNavigation`(`ProductAssetSetup`이 물리 설정 뒤에 부른다). 쿠킹 사본: sidecar 밖 None 배치면 빌린 span을 사본으로 둔다(`bulk.Add`가 쓰기 끝까지 빌린다).
+  - Navigation 모듈 `RegisterSettings`(`NavigationSettings`).
+  - 리뷰 반영(개정 41): 영역 없음 표지 레벨은 `levelsWithoutArea`에 두어 BeginPlay 형상 빌드의 "No level navigation data is attached" Warning에서 뺀다(내릴 때 지운다). 붙이기는 데이터에 몫이 없는 지원 agent마다 Warning("…has no usable data for supported agent {Agent}…")을 낸다(그 agent navmesh는 그 레벨 자리가 빈다). 저장 Info 문구가 원인 둘(이 세션에서 짓지 않음, export 미지원)을 적는다.
+  - 레벨 복제 hook(`DuplicateLevel`)은 본문 bulk만 바꾸고 navigation bulk는 원본 byte를 그대로 복사한다(같은 원점·같은 tile — 사본을 옮기면 다시 지어 저장한다).
+  - 시험: `NavLevelAttach_FindsUnusableAgents`, `NavLevelAttach_WarnsMissingSupportedAgent`, `NavLevelAttach_ExportRoundTrip`(영역 없음 패키지 레벨만 있는 BeginPlay 무경고), `LevelLoader_PassesNavigationData`(쿠킹 codec·푼 수, 쿠킹 뒤 에디터 필드 되돌림), `LevelLoader_WaitsBothReadsAndCancels`(한 읽기만 끝나면 편입 없음, 둘 다 걸린 동안 취소), `LevelLoader_DropsUnusableNavigationData`(navigation 읽기 실패, 쿠킹 Warning), `LevelCook_ConfiguresNavigationFingerprints`. gate IO에 `CompleteFirst`·`FailFirst`를 더했다.
+  - 손상 sidecar byte로 navigation만 깨는 시험은 하지 않는다(블록 해시가 본문과 같은 블록을 덮어 레벨 전체가 `CorruptData`다). 풀기 실패 경로는 읽기 실패와 같은 Warning 갈래다.

@@ -77,7 +77,7 @@ struct NavAgentLevelState {
 struct NavLevelDataState {
     NavLevelDataState() noexcept
         : levels(NavigationAllocator()), agents(NavigationAllocator()),
-          levelsWithoutData(NavigationAllocator()) {
+          levelsWithoutData(NavigationAllocator()), levelsWithoutArea(NavigationAllocator()) {
     }
 
     // 데이터가 붙은 레벨이다(붙인 agent 몫이 하나도 없는 레벨은 넣지 않는다).
@@ -85,6 +85,8 @@ struct NavLevelDataState {
     Array<NavAgentLevelState> agents;
     // 쓸 데이터 없이 편입했고 아직 알리지 않은 레벨이다(5.2절 ND20 — 데이터가 붙으면 알린다).
     Array<ObjectHandle> levelsWithoutData;
+    // 걷는 영역 없음 표지 데이터로 편입한 레벨이다(시작 빌드의 패키지 레벨 Warning에서 뺀다).
+    HashSet<ObjectHandle> levelsWithoutArea;
 };
 
 } // namespace rocks::navigation

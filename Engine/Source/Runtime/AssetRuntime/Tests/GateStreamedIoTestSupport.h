@@ -89,6 +89,32 @@ public:
     void Close(StreamedBulkFile*) noexcept override {
     }
 
+    // 쌓인 읽기 가운데 맨 앞 하나만 내보낸다(두 읽기를 함께 기다리는지 볼 때 — 없으면 아무것도
+    // 하지 않는다).
+    void CompleteFirst() noexcept {
+        if (held.IsEmpty()) {
+            return;
+        }
+
+        const Held entry = held[0];
+        (void)held.TryRemoveAt(0);
+        Finish(entry);
+    }
+
+    // 쌓인 읽기 가운데 맨 앞 하나를 error로 끝낸다(한 읽기만 실패할 때 — 없으면 아무것도 하지
+    // 않는다).
+    void FailFirst(ErrorCode error) noexcept {
+        if (held.IsEmpty()) {
+            return;
+        }
+
+        StreamedBulkIoRead& read = *held[0].read;
+        (void)held.TryRemoveAt(0);
+        StreamedBulkIoResult result;
+        result.error = error;
+        read.complete(read, result);
+    }
+
     // 쌓인 읽기를 순서대로 내보낸다.
     void Complete() noexcept {
         while (!held.IsEmpty()) {

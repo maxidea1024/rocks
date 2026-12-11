@@ -24,6 +24,12 @@ Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& tabl
         return set;
     }
 
+    // 레벨 navigation 데이터는 프로젝트 navigation 설정과 지문을 대조해 런타임에 버려질 것을
+    // 알린다(Navigation 5.6절 NV5b2).
+    if (auto set = ConfigureLevelCookNavigation(processors.level, processors.settings); !set) {
+        return set;
+    }
+
     if (auto registered = RegisterTextureCookProcessors(&processors.texture, table); !registered) {
         return registered;
     }
