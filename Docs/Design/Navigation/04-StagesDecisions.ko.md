@@ -70,11 +70,12 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 
 13. 기본 area 값과 기본 장애물 area(Obstacle)는 고정이다(ND9). UE는 config로 기본 area 클래스 값도 바꾸고 `SetDefaultObstacleArea`로 장애물 area를 바꾼다. meta area(`NavAreaMeta_SwitchByAgent`)·area 지원 agent 마스크는 없다.
 14. filter의 모르는 area 이름은 질의 `Invalid`다(3.6절). UE는 그 항목을 건너뛴다.
-15. modifier 순서에서 같은 값은 수집 순서다(2.6절 — 원소 배열 순서). UE 정렬은 불안정하고 장애물 원소는 상자 → 캡슐 → convex → 구 순서로 만든다(`NavigationModifier.cpp:976–1033`).
+15. modifier 순서에서 같은 값은 수집 순서다(2.6절 — Actor 차례, Actor 안에서는 `NavModifierVolume` 먼저·컴포넌트 차례, 컴포넌트 안에서는 원소 배열 순서). UE 정렬은 불안정하고 장애물 원소는 상자 → 캡슐 → convex → 구 순서로 만든다(`NavigationModifier.cpp:976–1033`).
 16. 장애물 구 원소 modifier는 원소 center를 쓴다. UE `CreateAreaModifiers`는 구 center를 빠뜨린다(`NavigationModifier.cpp:1024–1029`).
 17. `NavModifierVolume`에 `bMaskFillCollisionUnderneathForNavmesh`·`NavMeshResolution`이 없고 area 없음(UE `AreaClass` None — modifier를 내지 않는다)을 나타낼 수 없다(빈 이름은 Null). `UNavModifierComponent`·modifier `bIncludeAgentHeight`·`bExpandTopByCellHeight`(위 넓힘은 UE 기본 `bUseExtraTopCellWhenMarkingAreas` 참으로 늘 한다)와 filter의 `MaxSearchNodes`·`bInstantiateForQuerier`·meta filter·backtracking은 필요해지면 더한다.
 18. 아래를 향한 원기둥 modifier(뒤집힌 캡슐·구 장애물, 거울 scale.z)는 원기둥이 실제로 있는 자리를 칠한다. UE는 원점을 밑면으로 두어 위쪽 공간을 칠한다.
 19. `GrowConvexHull`의 평행 판정은 교점 식의 분모 0이다. UE는 교점이 원점(0, 0)이면 평행으로 본다.
+20. 장애물 Convex 원소 modifier는 원소 center·rotation을 점에 적용한다(물리 body·삼각형 경로와 같다). UE `CreateAreaModifiers`는 `VertexData`에 컴포넌트 transform만 쓴다(`NavigationModifier.cpp:1003–1015`).
 
 ### 4.5 시험(NV1)
 
@@ -148,6 +149,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - `NavModifierVolume`(`Navigation` 모듈 Actor — UE `ANavModifierVolume`, `NS/Private/NavModifierVolume.cpp`): 선언 root `BoxComponent`(충돌 없음·`canEverAffectNavigation` 거짓·Static — `NavMeshBoundsVolume`과 같다), `area`(`Name` — 비면 Null, UE 기본 `UNavArea_Null`), `areaToReplace`(`Name` — 비면 없음). area가 Default이고 바꾸기가 없으면 modifier를 내지 않는다(UE). 모양은 상자 꼭짓점 8개(반 크기 · 컴포넌트 transform)의 Convex다 — UE brush는 convex 원소로 칠하므로 cell 중심이 안쪽인 cell만 칠한다(축 정렬 상자 판정보다 가장자리 한 cell 좁다). 배치 Actor라 stable ID를 등록한다.
 - 수집 `CollectNavGeometry(world, physics, areas, out)`: 형상 삼각형과 modifier를 함께 모은다. 빌드는 잘못된 modifier 하나로 전체를 거부하므로(모든 agent의 navmesh가 갱신되지 않는다) 수집이 빌드 검사 조건을 모두 먼저 거른다 — 모르는 area 이름·Null 바꾸기·모양 도우미 `InvalidArgument`(3점 미만 Convex·비유한 transform 등 — 도우미는 로그가 없다)는 Warning 뒤 그 modifier만 빼고, LowHeight 바꾸기는 Warning 뒤 뺀다(효과가 없다 — 2.6절). 파괴 요청된 Actor·컴포넌트는 빠진다.
 - 장애물 이동·volume 생김·바뀜은 통지가 없다(NV4 dirty 영역). 장애물 형상 크기 바뀜은 NV2 통지로 다시 짓는다.
+- NV3c 리뷰 반영: 설정 문맥 pool과 World pool이 다르면 project area 이름을 World pool에 문자열로 다시 넣는다(Warning은 남긴다 — World 쪽 Name이 project area를 찾는다). World pool이 없으면 Warning 뒤 이름 없는 표다(번호로 쓰는 기본 area·이름 없는 장애물·volume 기본값만 동작 — 실제 World는 registry pool을 준다). `ConfigContext::Names()`는 소유 스레드 검사(Fatal)를 한다. 쿠킹 convex 장애물의 표면 정점은 정렬해 같은 점을 지운 뒤 hull로 넘긴다. 기본 이름과 겹친 project area 하나로 project area 전부를 버리는 것은 설계대로 둔다(설정 검사·`Create` Warning이 항목 번호를 밝힌다). 수집 Warning(모르는 이름 등)에 대상 식별과 대상별 한 번 제한을 더하는 것은 NV4 증분 빌드에서 한다(재빌드 흐름이 바뀐다).
 - 구현 반영: 원소 하나의 modifier는 공개 `AppendBodyElementModifier(element, toWorld, physics, area, out)`(시험이 원소별로 본다 — `AppendBodyElementTriangles`와 짝)다. transform 합성은 UE `FTransform` 곱과 같은 `Transform3d::MultiplyDiscardShear`다. 등록되지 않은 volume 상자·장애물 Shape는 빠진다. subsystem `Areas()`가 표를 보인다. 설정 area가 표를 만들지 못하면(기본 이름 겹침 — 설정 검사 훅이 못 잡는 경우) Warning 뒤 기본 area만의 표다(설정 문맥은 검사를 통과한 값만 게시하므로 나머지 거부는 생기지 않는다). Deinitialize는 표를 비운다.
 
 ### 4.9 시험(NV3)
@@ -157,6 +159,7 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - NV3a 리뷰 반영 시험: X·Y 비대칭 modifier(Recast 축 부호), 두 층 높이 범위(위층만·아래층만), Cylinder·Convex agent 반경 넓힘, 같은 비용이면 나중 modifier, project area flag(4), Null 원기둥 구멍, modifier 있는 병렬 빌드 = 직렬, 거울 scale.z 원기둥. 위 넓힘 한 cell은 span 높이 양자화(ceil·float)로 경계가 흔들려 결정적 시험을 두지 않는다.
 - filter: 비싼 area를 돌아가는 경로(기본 filter) — 이동 비용 덮어쓰기 1이면 가로지른다. 제외 area는 지나지 않는다(다른 길 없으면 부분 경로). 진입 비용이 경로를 바꾼다. include·exclude flag. 모르는 area 이름·NaN 덮어쓰기는 `Invalid`. 투영·raycast·임의 점이 제외 area poly를 쓰지 않는다. 경로 비용: 한 area 경로는 corridor 거리 × 비용, 진입 비용이 더해진다(끝 구간에는 없다), 다각형 하나 경로는 진입 비용 없음, 부분 경로의 누적 비용. 기본 비용 1 미만 area(0.5 도로)에서 heuristic 배율이 적용되고 경로가 그 area를 탄다. 모르는 이름 Warning은 navmesh마다 한 번(로그 수는 시험하지 않는다). 구현 반영: A* 비용은 node(변 중점) 사이 거리라 시험은 꺾이는 점 길이 이상·1.3배 미만으로 본다. heuristic 시험은 가운데 구멍을 위·아래 같은 길이로 돌 수 있을 때 Road(0.5)를 칠한 쪽으로 도는지(양쪽 다)로 본다.
 - NV3b 리뷰 반영 시험: 다각형 하나 바닥의 같은 다각형 경로 비용(REQUIRE로 다각형 하나 보장)과 끝 poly 없는 corridor 하나 부분 경로 비용, 끝점이 진입 비용 area 안인 경로(진입 비용 한 번), 이름 없는 filter 항목 건너뜀, 같은 점 경로는 잘못된 filter도 `Success`, `NavFilterCosts` 단위(lowest 이력 — 덮어쓰기·제외 뒤에도 0.5, 제외 뒤 이동 비용 덮어쓰기가 제외를 품, 제외 항목 진입 비용 무시, 비용 next 없음·같은 area·다른 area, flag). 같은 다각형 경로는 두 점의 투영 polyRef가 같은지로 보장하고(작은 바닥도 다각형이 여럿일 수 있다), 끝 poly 없는 경로는 작은 질의 범위로 만든다. 끝점이 Gate 안인 경로는 같은 navmesh에서 진입 비용만 0으로 덮어쓴 경로와 비교한다(다른 형상은 corridor node 위치가 달라 비용이 어긋난다).
+- NV3c 리뷰 반영 시험: 컴포넌트 yaw 45° 상자 원소는 Convex, roll 90° 캡슐은 상자, 비균일 scale 구 반경은 × max(|sx|, |sy|), 거울 scale.z 캡슐 높이 범위, yaw 45° `NavModifierVolume`은 마름모 Convex(네 점), pool이 다를 때 World pool 이름으로 project area를 찾음, subsystem 끝까지 장애물 자리 poly area가 Obstacle이고 `dynamicObstacleArea` Road면 Road.
 - 수집·subsystem: 장애물 상자·구·캡슐 Shape가 Obstacle modifier를 낸다(형상 삼각형 없음), `dynamicObstacleArea` 프로젝트 area, 모르는 이름은 빠진다. `NavModifierVolume` 기본은 구멍, Default·바꾸기 없음은 modifier 없음, 바꾸기. 설정 area로 filter 이름 해석. 충돌 없음(NoCollision) 장애물 Shape도 modifier를 낸다. 설정 문맥 pool과 World pool이 다르면 Warning. Sandbox 등록은 그대로. 구현 반영: 원소 모양(90° 돌린 상자 AABB·center 있는 구·반경이 반높이로 줄어드는 캡슐·원기둥·Convex 네 점)과 비유한 크기 거부는 원소 단위로, 충돌 없음은 원소 `collisionEnabled` NoCollision으로 본다. volume은 Default로 되돌리는 바꾸기·모르는 바꾸기 이름·파괴 요청도 본다. 설정 area 시험은 Road volume을 제외한 filter가 다리를 건너지 못하는지(설정 → 표 → 수집 → 빌드 → filter 이름)로 본다. World pool이 없는 경우의 Warning은 시험하지 않는다(시험 World는 설정 문맥 pool을 준다).
 
 ### 4.10 개정 이력
@@ -173,3 +176,4 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 개정 10(2026-12-11): NV3b 구현 반영 — 가상 filter 측정(+4%), 경로 비용은 node(변 중점) 사이 거리, 잘못된 filter 결과 상태, `NavigationSystem` filter 인자 위치, `NavQueryFilter` 할당기 생성자, 시험 기대 정정.
 - 개정 11(2026-12-11): NV3c 구현 반영 — 원소 modifier 공개 함수, transform 합성, 등록 안 된 상자 제외, subsystem `Areas()`·표 실패 시 기본 area, 시험 범위.
 - 개정 12(2026-12-11): NV3b 리뷰 반영 — corridor 하나 경로 비용(UE `PostProcessPath` — 투영 점 사이, 부분 경로 포함), 이름 없는 filter 항목 건너뜀, 같은 점 경로는 filter 앞, lowest 0 주의·NV6 질의 filter 저장소·잘린 경로 비용 메모, 시험 보강.
+- 개정 13(2026-12-11): NV3c 리뷰 반영 — pool이 다를 때 project area 이름 다시 넣기, `ConfigContext::Names()` 소유 스레드 검사, 쿠킹 convex 중복 점 제거, 차이 20(Convex 원소 transform)·차이 15 순서 보강, 수집 Warning 대상 식별은 NV4, 시험 보강.

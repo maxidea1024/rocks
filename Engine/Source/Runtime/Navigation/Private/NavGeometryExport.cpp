@@ -5,6 +5,7 @@
 #include "NavigationLog.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
@@ -519,6 +520,19 @@ Result<void> AppendBodyElementModifier(const BodyShapeElement& element, const Tr
 
             return SkipModifier("the obstacle convex has no points", extracted.Error());
         }
+
+        // 표면은 삼각형마다 꼭짓점 셋이라 같은 점이 여러 번이다 — hull의 점 합치기 전에 지운다.
+        algo::Sort(points.View(), [](const Vec3d& a, const Vec3d& b) noexcept {
+            return a.x != b.x ? a.x < b.x : (a.y != b.y ? a.y < b.y : a.z < b.z);
+        });
+        usize unique = 0;
+        for (usize i = 0; i < points.Size(); ++i) {
+            if (unique == 0 || points[i] != points[unique - 1]) {
+                points[unique++] = points[i];
+            }
+        }
+
+        (void)points.TryResize(unique);
     }
 
     return ModifierAdded(out.AddConvexModifier(points.View(), toWorld, area),

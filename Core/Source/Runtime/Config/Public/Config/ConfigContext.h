@@ -342,10 +342,9 @@ public:
 
     // 설정 값의 Name이 쓰는 pool이다(문맥 ObjectRegistry의 pool — 없으면 null). 설정 Name 값을
     // 다른 객체의 Name과 비교하는 소비자가 같은 pool인지 확인할 때 쓴다(Name 같음은 pool domain을
-    // 포함한다 — 예: 내비게이션 area 이름, Docs/Design/Navigation 3.6절).
-    NamePool* Names() const noexcept {
-        return objects_->Names();
-    }
+    // 포함한다 — 예: 내비게이션 area 이름, Docs/Design/Navigation 3.6절). 소유 스레드가 아니면
+    // Fatal(FindSettings와 같다).
+    NamePool* Names() const noexcept;
 
     // 층 입력 하나(branch 파일 내용)를 검사하고 큐에 넣는다(값은 다음 Sync에 바뀐다). text는 JSON
     // 객체이고 줄 주석을 받는다. 최상위 키는 branch의 설정 struct 섹션이거나 `Settings`(콘솔 설정
