@@ -116,7 +116,10 @@ enum GlesFormatFlag : uint16 {
     // R8 저장소를 (0, 0, 0, R)로 읽는 A8 에뮬레이션이다(샘플 전용).
     GlesAlphaSwizzle = 1u << 5,
     // 정수 형식이다(블렌드·선형 필터 없음).
-    GlesInteger = 1u << 6
+    GlesInteger = 1u << 6,
+    // RGBA8·SRGB8_ALPHA8 저장소에 BGRA 바이트를 그대로 올리고 (B, G, R, A)로 읽는 BGRA 흉내다(샘플
+    // 전용, UE OpenGLTexture.cpp:609–616, Docs/Design/PixelFormat 8.6절).
+    GlesBgraSwizzle = 1u << 7
 };
 
 // 텍스처 형식 대응 하나다. 새 픽셀 형식(PixelFormat 확장)은 GlesFormats.cpp의 표에 행을 더한다.
@@ -144,8 +147,11 @@ struct GlesTextureFormat {
     }
 };
 
-// format의 대응이다. 표에 없는 형식(Unknown 포함)은 nullptr이다.
-const GlesTextureFormat* FindTextureFormat(PixelFormat format) noexcept;
+// 이 장치에서 format의 대응이다. 한 형식에 행이 여럿이면(BGRA8Unorm: 확장 행·swizzle 흉내 행)
+// features가 샘플 확장 조건을 채우는 첫 행이고, 채우는 행이 없으면 첫 행이다(능력은 None).
+// 표에 없는 형식(Unknown 포함)은 nullptr이다. 같은 장치에서는 늘 같은 행을 돌려준다.
+const GlesTextureFormat* FindTextureFormat(PixelFormat format,
+                                           const GlesFeatures& features) noexcept;
 
 // internalFormat이 ES 3.2 버퍼 텍스처(GL_TEXTURE_BUFFER) 내부 형식인지다(Table 8.18 가운데 Rocks
 // 형식이 쓰는 것, norm16 제외).

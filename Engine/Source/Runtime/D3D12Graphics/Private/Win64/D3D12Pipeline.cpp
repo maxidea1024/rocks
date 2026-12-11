@@ -269,6 +269,7 @@ Result<PipelineHandle> D3D12Device::CreatePipeline(const PipelineDesc& desc) noe
     record.drawConstantBytes = desc.drawConstantBytes;
     record.topology = TopologyOf(desc.topology);
     record.writesDepthStencil = PipelineWritesDepthStencil(desc);
+    record.sampleCount = desc.sampleCount;
     for (usize index = 0; index < desc.layout.streams.Size(); ++index) {
         record.strides[index] = desc.layout.streams[index].stride;
         record.streamMask |= 1u << index;

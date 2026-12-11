@@ -38,6 +38,14 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
+// DeferredLightingPixel의 퍼뮤테이션 id다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL 하나 — 32.4절 RS9a2):
+// 0은 끔, 이 값은 켬이다.
+inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
+// SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b, 원문
+// /Engine/Private/Deferred/SubsurfaceRecombine.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
+// 퍼뮤테이션 없음). VS는 엔진 FullscreenTriangleVertex, 파라미터는 SubsurfaceRecombine, 출력은 새
+// SceneColor(blend 없음)다.
+ROCKS_SHADER_TYPE_NAME(SubsurfaceRecombinePixelType, "SubsurfaceRecombinePixel");
 // 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
 // Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
 // setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget
@@ -47,10 +55,29 @@ ROCKS_SHADER_TYPE_NAME(AmbientOcclusionComputeType, "AmbientOcclusionCompute");
 inline constexpr char AmbientOcclusionSetupTargetName[] = "setupTarget";
 inline constexpr char AmbientOcclusionTargetName[] = "aoTarget";
 inline constexpr uint32 AmbientOcclusionGroupSide = 8;
+// Deferred GTAO CS 넷이다(30.4절 RS7c3, 원문
+// /Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf, 시간 필터는
+// GroundTruthOcclusionTemporal.rsf — 엔진 타입, 렌더 경로 Deferred일 때만, 퍼뮤테이션 없음).
+// Combined·공간 필터·upsample은 GroundTruthOcclusionConstants, 시간 필터(RS7c3b)는
+// GtaoTemporalConstants와 AmbientOcclusionParameters(쓰기 slot 0 aoTarget RGBA8Unorm)를 쓴다.
+// group은 Combined·시간 필터·upsample 8×8, 공간 필터 16×8이다.
+ROCKS_SHADER_TYPE_NAME(GtaoCombinedComputeType, "GtaoCombinedCompute");
+ROCKS_SHADER_TYPE_NAME(GtaoSpatialFilterComputeType, "GtaoSpatialFilterCompute");
+ROCKS_SHADER_TYPE_NAME(GtaoTemporalFilterComputeType, "GtaoTemporalFilterCompute");
+ROCKS_SHADER_TYPE_NAME(GtaoUpsampleComputeType, "GtaoUpsampleCompute");
+inline constexpr uint32 GtaoGroupSide = 8;
+inline constexpr uint32 GtaoFilterGroupWidth = 16;
+inline constexpr uint32 GtaoFilterGroupHeight = 8;
 // height fog pass PS다(28.2절 RS5a, 원문 /Engine/Private/Fog/HeightFogPass.rsf — 엔진 타입, 두 렌더
 // 경로). VS는 엔진 FullscreenTriangleVertex, 파라미터는 View·Fog·HeightFog, 출력은 SceneColor
 // (One·SrcAlpha 블렌드)다.
 ROCKS_SHADER_TYPE_NAME(HeightFogPixelType, "HeightFogPixel");
+// 표본별 판(31.9절 RS8b1 — MSAA Forward+ view): 하늘·안개·굴절 적용 PS가 같은 원문의 진입점
+// …MsaaPixel(SV_SampleIndex)이고 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase
+// MsaaSampleCountPermutation 번호), 요구 기능 sampleRateShading이다. 파라미터는 …MsaaParameters다.
+ROCKS_SHADER_TYPE_NAME(HeightFogMsaaPixelType, "HeightFogMsaaPixel");
+ROCKS_SHADER_TYPE_NAME(SkyAtmosphereMsaaPixelType, "SkyAtmosphereMsaaPixel");
+ROCKS_SHADER_TYPE_NAME(DistortionApplyMsaaPixelType, "DistortionApplyMsaaPixel");
 // 그림자 depth(26.6절 RS3b): 머티리얼 pass 타입(WPO·마스크 caster와 엔진 기본 머티리얼)과 엔진 메시
 // pass 타입(위치 전용 caster — VS·PS 모두 정점 입력 축)이다. 파라미터는 메시 pass 넷 +
 // ShadowDepth다.
@@ -66,6 +93,17 @@ ROCKS_SHADER_TYPE_NAME(DistortionPixelType, "DistortionPixel");
 // 굴절 적용 PS(28.4절, 원문 /Engine/Private/Distortion/DistortionApply.rsf — 엔진 타입, View ·
 // DistortionApply)다.
 ROCKS_SHADER_TYPE_NAME(DistortionApplyPixelType, "DistortionApplyPixel");
+// deferred decal(30.5절 개정 136, 원문 /Engine/Private/Decal/): VS는 엔진 타입(정점 입력 없음 —
+// unit cube, Decal 상수), PS 넷은 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축 없음,
+// ShaderTypeDomainSpecific)이다. 파라미터는 메시 pass 넷 + Decal이다. PS는 경로·stage마다 하나다:
+// DeferredDecalPixel(Deferred BeforeLighting), DBufferDecalPixel(Forward+ BeforeBasePass),
+// DeferredDecalEmissivePixel(Forward+ Emissive), DeferredDecalAmbientOcclusionPixel(Deferred AO).
+ROCKS_SHADER_TYPE_NAME(DeferredDecalVertexType, "DeferredDecalVertex");
+ROCKS_SHADER_TYPE_NAME(DeferredDecalPixelType, "DeferredDecalPixel");
+ROCKS_SHADER_TYPE_NAME(DBufferDecalPixelType, "DBufferDecalPixel");
+ROCKS_SHADER_TYPE_NAME(DeferredDecalEmissivePixelType, "DeferredDecalEmissivePixel");
+ROCKS_SHADER_TYPE_NAME(DeferredDecalAmbientOcclusionPixelType,
+                       "DeferredDecalAmbientOcclusionPixel");
 // 후처리 사슬(29장 RS6a, 원문 /Engine/Private/PostProcess/ — 엔진 타입, 퍼뮤테이션 없음):
 // histogram CS(PostHistogramConstants, 읽기 SceneColor, 쓰기 slot 0 HistogramTarget R32Float),
 // 노출 CS(EyeAdaptationConstants, 읽기 Histogram·PreviousExposure, 쓰기 slot 0 ExposureTarget
@@ -245,15 +283,45 @@ inline constexpr uint32 HzbFormatCount = 2;
 // VertexInputUsage "StaticMesh")과 같아 이름 해시가 곧 정점 입력 id다.
 ROCKS_SHADER_TYPE_NAME(StaticMeshVertexInputName, "StaticMesh");
 
-// 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
-// DefaultLit을 더한다(21.4절).
-inline constexpr uint32 RendererSupportedShadingModels =
-    (1u << static_cast<uint32>(ShadingModel::Unlit)) |
-    (1u << static_cast<uint32>(ShadingModel::DefaultLit));
+// shading model 하나의 집합 비트(1u << 번호 — 머티리얼 생성 정의 MATERIAL_SHADING_MODELS와 같은
+// 배치)다.
+constexpr uint32 ShadingModelBit(ShadingModel model) noexcept {
+    return 1u << static_cast<uint32>(model);
+}
 
-// 머티리얼 단위 지원 판정이다(21.4절): Surface, Opaque 또는 Masked, shading model이 0이 아니고
-// RendererSupportedShadingModels의 부분집합, 형식 등급 ≥ minimumTier. 엔진 기본 머티리얼도 이
-// 판정을 만족해야 한다(어기면 셰이더 라이브러리 단계의 Inconsistent).
+// GBuffer D(custom data)를 쓰는 shading model 집합이다(32.3절 RS9a1, 32.6.5절 RS9b1b3 — 셰이더 공용
+// 정의 Shared/ShadingModelDefinitions.h SHADINGMODEL_CUSTOM_DATA_MASK와 같다, Renderer가
+// static_assert로 대조).
+inline constexpr uint32 GBufferCustomDataShadingModels =
+    ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::ClearCoat) |
+    ShadingModelBit(ShadingModel::SubsurfaceProfile) |
+    ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth);
+// SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다).
+inline constexpr uint32 SubsurfaceShadowShadingModels =
+    ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::TwoSidedFoliage);
+// GBuffer D를 쓰는 GBuffer base pass의 색 타깃 수(SceneColor·A·B·C·D — MRT 5)다.
+inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
+
+// 렌더러가 지원하는 shading model 집합 비트(1u << ShadingModel)다. RS0은 Unlit만이고 RS1이
+// DefaultLit을, RS9a1(32.3절)이 GBuffer D 모델 넷(Subsurface·ClearCoat·TwoSidedFoliage·Cloth)을,
+// RS9b1b3(32.6.5절)이 SubsurfaceProfile을 더한다(21.4절).
+inline constexpr uint32 RendererSupportedShadingModels = ShadingModelBit(ShadingModel::Unlit) |
+                                                         ShadingModelBit(ShadingModel::DefaultLit) |
+                                                         GBufferCustomDataShadingModels;
+
+// GBuffer base pass 타입(GBufferVertex·GBufferPixel)을 이 형식에서 컴파일하는가의 형식
+// 조건이다(32.3절 RS9a1 — 결정 RN4): 머티리얼이 GBuffer D 모델을 가지면 형식의 색 타깃 상한이 5
+// 이상이어야 한다. 아니면 (GLES MRT 4) 그 머티리얼은 Forward+ view에서만 그린다 — 런타임 Deferred
+// view는 Error와 함께 뺀다.
+ROCKS_RENDERERSHADERS_API bool
+GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
+                      const shader::ShaderFormatFacts& format) noexcept;
+
+// 머티리얼 단위 지원 판정이다(21.4절): Surface는 Opaque·Masked·투명 블렌드이고 shading model이 0이
+// 아니며 RendererSupportedShadingModels의 부분집합, DeferredDecal은 블렌드·shading model과 무관
+// (30.5절 개정 133 — desc가 블렌드를 바꾸고 DefaultLit 고정), 둘 다 형식 등급 ≥ minimumTier. 메시
+// pass 타입은 이 판정에 더해 Surface 영역만 컴파일한다. 엔진 기본 머티리얼도 이 판정을 만족해야
+// 한다(어기면 셰이더 라이브러리 단계의 Inconsistent).
 ROCKS_RENDERERSHADERS_API bool
 RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                          const shader::ShaderFormatFacts& format) noexcept;
@@ -272,6 +340,19 @@ DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept
 // DepthPassPixel: 마스크 또는 PDO를 쓴다.
 ROCKS_RENDERERSHADERS_API bool
 DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+
+// decal PS 타입마다의 stage 판정이다(30.5절 개정 136 — DeferredDecal 영역이고 그 stage가 블렌드
+// desc에 있을 때: Renderer/DecalRendering.h ComputeDecalBlendDesc와 같은 규칙, 시험이 대조한다).
+// Deferred GBuffer: base color·법선(AlphaComposite 아님)·roughness·emissive 중 하나. DBuffer: 앞의
+// 표면 셋 중 하나. Emissive: emissive. AO: AO.
+ROCKS_RENDERERSHADERS_API bool
+DeferredDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+ROCKS_RENDERERSHADERS_API bool
+DBufferDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+ROCKS_RENDERERSHADERS_API bool
+DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
+ROCKS_RENDERERSHADERS_API bool
+DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept;
 
 // 그림자 depth를 머티리얼 셰이더로 그려야 하는가(Renderer 26.5절 — UE ShadowDepthRendering.cpp:
 // 2190–2193: 위치를 바꾸는 머티리얼(MaterialModifiesMeshPosition — WPO·PDO,

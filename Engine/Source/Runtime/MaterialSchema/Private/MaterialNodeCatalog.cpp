@@ -193,7 +193,7 @@ Result<void> ValidateDefinition(const MaterialNodeDefinition& definition) noexce
         for (usize index = 0; index < references.Size(); ++index) {
             if (!IsAssetReferenceField(schema, references[index].field) ||
                 static_cast<uint8>(references[index].role) >
-                    static_cast<uint8>(MaterialAssetReferenceRole::Aggregate)) {
+                    static_cast<uint8>(LastMaterialAssetReferenceRole)) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 

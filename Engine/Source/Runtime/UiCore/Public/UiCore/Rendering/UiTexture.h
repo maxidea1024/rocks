@@ -12,14 +12,16 @@ using UiTextureId = SlotHandle;
 inline constexpr UiTextureId NoUiTexture{};
 
 // UI 텍스처의 픽셀 형식이다. 글리프 cache 세 형식(Alpha R8·Color BGRA8 sRGB·거리장 RGBA8)과
-// 이미지·렌더 타깃(RGBA8 sRGB)을 덮는다. External은 렌더러 밖 주인이 만든 텍스처를 이은 것이고
-// (쿠킹 텍스처 에셋 — Docs/Design/UiToolkit 41.16절 5항) 형식·mip은 그 장치 텍스처가 정한다.
-// CreateTexture는 External을 받지 않는다.
+// 이미지·렌더 타깃(RGBA8 sRGB)을 덮는다. R16Float는 유리 임의 모양의 부호 거리장 페이지다(half
+// float 한 채널, Docs/Design/UiToolkit 43.8절 1 — 유리 셰이더만 읽고 sampling 뜻은 쓰지 않는다).
+// External은 렌더러 밖 주인이 만든 텍스처를 이은 것이고 (쿠킹 텍스처 에셋 — 41.16절 5항) 형식·
+// mip은 그 장치 텍스처가 정한다. CreateTexture는 External을 받지 않는다.
 enum class UiTextureFormat : uint8 {
     Rgba8Srgb,
     Bgra8Srgb,
     Rgba8,
     R8,
+    R16Float,
     External
 };
 
@@ -56,14 +58,18 @@ inline constexpr uint32 UiTextureBytesPerPixel(UiTextureFormat format) noexcept 
     switch (format) {
     case UiTextureFormat::R8:
         return 1u;
+    case UiTextureFormat::R16Float:
+        return 2u;
     case UiTextureFormat::External:
         return 0u;
     case UiTextureFormat::Rgba8Srgb:
     case UiTextureFormat::Bgra8Srgb:
     case UiTextureFormat::Rgba8:
-    default:
         return 4u;
     }
+
+    // 범위 밖 값은 형식이 아니다(byte 수 없음).
+    return 0u;
 }
 
 } // namespace rocks::ui

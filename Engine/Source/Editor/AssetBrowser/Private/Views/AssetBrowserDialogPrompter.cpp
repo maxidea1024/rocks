@@ -3,12 +3,15 @@
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserClipboard.h"
 
+#include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Dialogs/MessageDialog.h>
+#include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -71,6 +74,56 @@ constexpr TextLiteral DeleteActionText = Loc("AssetBrowser.Action.Delete", "dele
 constexpr TextLiteral UndoActionText = Loc("AssetBrowser.Action.Undo", "undo");
 constexpr TextLiteral RedoActionText = Loc("AssetBrowser.Action.Redo", "redo");
 constexpr TextLiteral MoveActionText = Loc("AssetBrowser.Action.Move", "move");
+constexpr TextLiteral ImportActionText = Loc("AssetBrowser.Action.Import", "import");
+constexpr TextLiteral ReimportActionText = Loc("AssetBrowser.Action.Reimport", "reimport");
+constexpr TextLiteral CreateLevelActionText =
+    Loc("AssetBrowser.Action.CreateLevel", "create a level at");
+constexpr TextLiteral ConflictTitleText =
+    Loc("AssetBrowser.ImportConflict.Title", "Asset Already Exists");
+constexpr TextLiteral ConflictMessageText =
+    Loc("AssetBrowser.ImportConflict.Message", "''{Name}'' already exists in ''{Folder}''.");
+constexpr TextLiteral ConflictSourceText =
+    Loc("AssetBrowser.ImportConflict.Source", "New file: {Source}");
+constexpr TextLiteral ConflictOverwriteText =
+    Loc("AssetBrowser.ImportConflict.OverwriteNote",
+        "The existing asset is updated in place. This cannot be undone.");
+constexpr TextLiteral ConflictReplaceText =
+    Loc("AssetBrowser.ImportConflict.ReplaceNote",
+        "The existing asset is moved to the trash. Undo restores it.");
+constexpr TextLiteral OverwriteButtonText =
+    Loc("AssetBrowser.ImportConflict.Overwrite", "Overwrite");
+constexpr TextLiteral ReplaceButtonText = Loc("AssetBrowser.ImportConflict.Replace", "Replace");
+constexpr TextLiteral KeepBothButtonText = Loc("AssetBrowser.ImportConflict.KeepBoth", "Keep Both");
+constexpr TextLiteral SkipButtonText = Loc("AssetBrowser.ImportConflict.Skip", "Skip");
+constexpr TextLiteral ApplyAllText =
+    Loc("AssetBrowser.ImportConflict.ApplyAll", "Apply to all remaining");
+constexpr TextLiteral ImportTitleText = Loc("AssetBrowser.ImportFailures.ImportTitle", "Import");
+constexpr TextLiteral ReimportTitleText =
+    Loc("AssetBrowser.ImportFailures.ReimportTitle", "Reimport");
+constexpr TextLiteral ImportFailedText =
+    Loc("AssetBrowser.ImportFailures.Import",
+        "{Count, plural, one {# file could not be imported:} other {# files could not be "
+        "imported:}}");
+constexpr TextLiteral ReimportFailedText =
+    Loc("AssetBrowser.ImportFailures.Reimport",
+        "{Count, plural, one {# asset could not be reimported:} other {# assets could not be "
+        "reimported:}}");
+constexpr TextLiteral FailureLineText = Loc("AssetBrowser.ImportFailures.Line", "{File}: {Reason}");
+constexpr TextLiteral NoImporterText =
+    Loc("AssetBrowser.ImportFailures.NoImporter", "no importer accepts this file type");
+constexpr TextLiteral InvalidNameReasonText =
+    Loc("AssetBrowser.ImportFailures.InvalidName", "the file name cannot become an asset name");
+constexpr TextLiteral UnsavedReasonText =
+    Loc("AssetBrowser.ImportFailures.Unsaved", "the asset is open with unsaved edits");
+constexpr TextLiteral LockedReasonText =
+    Loc("AssetBrowser.ImportFailures.Locked", "another process has locked the project");
+constexpr TextLiteral FailedReasonText = Loc("AssetBrowser.ImportFailures.Failed", "{Error}");
+constexpr TextLiteral FailedDiagnosticReasonText =
+    Loc("AssetBrowser.ImportFailures.FailedDiagnostic", "{Error}: {Diagnostic}");
+constexpr TextLiteral LeftInTrashReasonText =
+    Loc("AssetBrowser.ImportFailures.LeftInTrash",
+        "the import failed and the replaced asset stays in the trash at {Trash}");
+constexpr TextLiteral OkButtonText = Loc("AssetBrowser.ImportFailures.Ok", "OK");
 
 Text ActionText(AssetBrowserActionKind action) noexcept {
     switch (action) {
@@ -86,9 +139,53 @@ Text ActionText(AssetBrowserActionKind action) noexcept {
         return RedoActionText;
     case AssetBrowserActionKind::Move:
         return MoveActionText;
+    case AssetBrowserActionKind::Import:
+        return ImportActionText;
+    case AssetBrowserActionKind::Reimport:
+        return ReimportActionText;
+    case AssetBrowserActionKind::CreateLevel:
+        return CreateLevelActionText;
     }
 
     return MoveActionText;
+}
+
+// 경로의 마지막 구성 요소다(OS 경로 '/'·'\', 논리 경로 '/').
+StringView LastComponent(StringView path) noexcept {
+    usize at = path.ByteCount();
+    while (at > 0 && path.Data()[at - 1] != '/' && path.Data()[at - 1] != '\\') {
+        --at;
+    }
+
+    return path.SliceBytes(at, path.ByteCount() - at);
+}
+
+// 실패 줄의 사유 문구다(23장 STD56).
+Text ImportReasonText(const AssetBrowserImportFailure& failure) noexcept {
+    switch (failure.reason) {
+    case AssetBrowserImportFailureReason::NoImporter:
+        return NoImporterText;
+    case AssetBrowserImportFailureReason::InvalidName:
+        return InvalidNameReasonText;
+    case AssetBrowserImportFailureReason::UnsavedEdits:
+        return UnsavedReasonText;
+    case AssetBrowserImportFailureReason::Locked:
+        return LockedReasonText;
+    case AssetBrowserImportFailureReason::LeftInTrash:
+        return Text::Format(LeftInTrashReasonText,
+                            {{"Trash", Text::FromValue(failure.detail.View())}});
+    case AssetBrowserImportFailureReason::Failed:
+        break;
+    }
+
+    const Text error = Text::FromValue(ErrorCodeName(failure.error));
+    if (failure.diagnostic == AssetDiagnosticCode::None) {
+        return Text::Format(FailedReasonText, {{"Error", error.Clone()}});
+    }
+
+    return Text::Format(FailedDiagnosticReasonText,
+                        {{"Error", error.Clone()},
+                         {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.diagnostic))}});
 }
 
 // 실패 갈래별 문구다(22.5절 ST8a5b 6).
@@ -332,6 +429,215 @@ void AssetBrowserDialogPrompter::ConfirmDiscard(usize dirtyCount,
 void AssetBrowserDialogPrompter::ShowFailure(const AssetBrowserFailure& failure) noexcept {
     // 실패 알림은 답이 없다(로그 Warning은 동작이 남겼다).
     (void)ShowMessage(true, false, FailureTitleText, FailureText(failure));
+}
+
+Result<void>
+AssetBrowserDialogPrompter::ShowCustom(ui::CustomDialog::Args&& args,
+                                       ui::CustomDialog::ClosedCallback&& onClosed) noexcept {
+    auto dialog = SharedPtr<ui::CustomDialog>::TryMake(allocator_, allocator_, shaper_);
+    if (!dialog) {
+        return Result<void>::Failure(dialog.Error());
+    }
+
+    if (auto initialized = dialog.Value()->Initialize(rocks::Move(args)); !initialized) {
+        return initialized;
+    }
+
+    open_ = dialog.Value();
+    auto shown = open_->Show(from_, rocks::Move(onClosed));
+    if (!shown) {
+        open_.Reset();
+    }
+
+    return shown;
+}
+
+Result<SharedPtr<ui::Element>> AssetBrowserDialogPrompter::MakeImportConflictContent(
+    const AssetBrowserImportConflict& conflict) noexcept {
+    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!column) {
+        return Result<SharedPtr<ui::Element>>::Failure(column.Error());
+    }
+
+    const auto add = [&](const Text& text, float before) noexcept -> Result<void> {
+        auto label = ui::MakePlainLabel(allocator_, shaper_, text, ui::NormalFontSize);
+        if (!label) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        return column.Value()->TryAddSlot(label.Value(), {.before = before});
+    };
+
+    // 이름·폴더는 대상 논리 경로에서 푼다(풀 수 없으면 경로 그대로).
+    auto parsed = ParseLogicalPath(allocator_, conflict.path);
+    const StringView name = parsed ? parsed.Value().Name() : conflict.path;
+    const StringView folder = parsed ? parsed.Value().Directory() : StringView();
+    auto added = add(Text::Format(ConflictMessageText, {{"Name", Text::FromValue(name)},
+                                                        {"Folder", Text::FromValue(folder)}}),
+                     0);
+    if (added) {
+        added =
+            add(Text::Format(ConflictSourceText, {{"Source", Text::FromValue(conflict.source)}}),
+                ParagraphGap);
+    }
+
+    if (added) {
+        added = add(conflict.overwrite ? Text(ConflictOverwriteText) : Text(ConflictReplaceText),
+                    ParagraphGap);
+    }
+
+    return added ? Result<SharedPtr<ui::Element>>::Success(column.Value())
+                 : Result<SharedPtr<ui::Element>>::Failure(added.Error());
+}
+
+void AssetBrowserDialogPrompter::ResolveImportConflict(const AssetBrowserImportConflict& conflict,
+                                                       ImportConflictCallback&& onAnswer) noexcept {
+    CloseOpen();
+    overwrite_ = conflict.overwrite;
+    applyAll_.Reset();
+    auto content = MakeImportConflictContent(conflict);
+    Result<void> shown = !content         ? Result<void>::Failure(content.Error())
+                         : !EnsureToken() ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                          : Result<void>::Success();
+    // 남은 파일이 있을 때만 "Apply to all remaining"이 있다(23장 STD53).
+    if (shown && conflict.more) {
+        auto check = SharedPtr<ui::CheckBox>::TryMake(allocator_, allocator_);
+        auto label = ui::MakePlainLabel(allocator_, shaper_, ApplyAllText, ui::NormalFontSize);
+        shown = !check   ? Result<void>::Failure(check.Error())
+                : !label ? Result<void>::Failure(label.Error())
+                         : Result<void>::Success();
+        if (shown) {
+            label.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+            shown = check.Value()->TryAddChild(label.Value());
+        }
+
+        if (shown) {
+            applyAll_ = check.Value();
+        }
+    }
+
+    if (shown) {
+        ui::CustomDialogButton buttons[] = {
+            {.text = overwrite_ ? Text(OverwriteButtonText) : Text(ReplaceButtonText),
+             .role = ui::CustomDialogButtonRole::Confirm,
+             .primary = true},
+            {.text = KeepBothButtonText},
+            {.text = SkipButtonText},
+            {.text = CancelButtonText, .role = ui::CustomDialogButtonRole::Cancel}};
+        pendingImport_ = Move(onAnswer);
+        shown =
+            ShowCustom({.title = ConflictTitleText,
+                        .content = content.Value(),
+                        .buttons = buttons,
+                        .beforeButtons = applyAll_},
+                       ui::CustomDialog::ClosedCallback::CreateWeakLambda(
+                           token_, [this](int32 result) noexcept { HandleImportClosed(result); }));
+        if (!shown) {
+            onAnswer = Move(pendingImport_);
+        }
+    }
+
+    if (!shown) {
+        applyAll_.Reset();
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser could not ask about an existing asset ({Error}); the "
+                     "import is canceled",
+                     ErrorCodeName(shown.Error()));
+        (void)onAnswer.ExecuteIfBound(AssetBrowserImportAnswer{});
+    }
+}
+
+void AssetBrowserDialogPrompter::HandleImportClosed(int32 result) noexcept {
+    open_.Reset();
+    ImportConflictCallback answer = Move(pendingImport_);
+    // 단추 순서: [Overwrite|Replace][Keep Both][Skip][Cancel] — 그 밖(창 닫기)은 Cancel이다.
+    AssetBrowserImportAnswer chosen;
+    switch (result) {
+    case 0:
+        chosen.choice =
+            overwrite_ ? AssetBrowserImportChoice::Overwrite : AssetBrowserImportChoice::Replace;
+        break;
+    case 1:
+        chosen.choice = AssetBrowserImportChoice::KeepBoth;
+        break;
+    case 2:
+        chosen.choice = AssetBrowserImportChoice::Skip;
+        break;
+    default:
+        chosen.choice = AssetBrowserImportChoice::Cancel;
+        break;
+    }
+
+    chosen.applyToAll = applyAll_ && applyAll_->GetState() == ui::CheckState::Checked;
+    applyAll_.Reset();
+    (void)answer.ExecuteIfBound(chosen);
+}
+
+Result<SharedPtr<ui::Element>> AssetBrowserDialogPrompter::MakeImportFailureContent(
+    const AssetBrowserImportFailureList& list) noexcept {
+    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!column) {
+        return Result<SharedPtr<ui::Element>>::Failure(column.Error());
+    }
+
+    const auto add = [&](const Text& text, float before) noexcept -> Result<void> {
+        auto label = ui::MakePlainLabel(allocator_, shaper_, text, ui::NormalFontSize);
+        if (!label) {
+            return Result<void>::Failure(label.Error());
+        }
+
+        return column.Value()->TryAddSlot(label.Value(), {.before = before});
+    };
+
+    const int64 count = static_cast<int64>(list.failures.Size() + list.hidden);
+    const bool reimport = list.action == AssetBrowserActionKind::Reimport;
+    auto added =
+        add(Text::Format(reimport ? ReimportFailedText : ImportFailedText, {{"Count", count}}), 0);
+    for (const AssetBrowserImportFailure& failure : list.failures) {
+        if (added) {
+            added =
+                add(Text::Format(FailureLineText,
+                                 {{"File", Text::FromValue(LastComponent(failure.source.View()))},
+                                  {"Reason", ImportReasonText(failure)}}),
+                    0);
+        }
+    }
+
+    if (added && list.hidden != 0) {
+        added = add(Text::Format(DeleteMoreText, {{"Count", static_cast<int64>(list.hidden)}}), 0);
+    }
+
+    return added ? Result<SharedPtr<ui::Element>>::Success(column.Value())
+                 : Result<SharedPtr<ui::Element>>::Failure(added.Error());
+}
+
+void AssetBrowserDialogPrompter::ShowImportFailures(
+    const AssetBrowserImportFailureList& list) noexcept {
+    // 실패 알림은 답이 없다(줄마다 로그 Warning은 동작이 남겼다).
+    CloseOpen();
+    auto content = MakeImportFailureContent(list);
+    Result<void> shown = !content         ? Result<void>::Failure(content.Error())
+                         : !EnsureToken() ? Result<void>::Failure(ErrorCode::OutOfMemory)
+                                          : Result<void>::Success();
+    if (shown) {
+        ui::CustomDialogButton buttons[] = {
+            {.text = OkButtonText, .role = ui::CustomDialogButtonRole::Confirm, .primary = true}};
+        shown = ShowCustom({.title = list.action == AssetBrowserActionKind::Reimport
+                                         ? Text(ReimportTitleText)
+                                         : Text(ImportTitleText),
+                            .content = content.Value(),
+                            .buttons = buttons,
+                            .icon = ui::icons::Warning,
+                            .iconColor = ui::ThemeSlot::Error},
+                           ui::CustomDialog::ClosedCallback::CreateWeakLambda(
+                               token_, [this](int32) noexcept { open_.Reset(); }));
+    }
+
+    if (!shown) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser could not show the import failures ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
 }
 
 void AssetBrowserDialogPrompter::HandleMessageClosed(bool yes) noexcept {

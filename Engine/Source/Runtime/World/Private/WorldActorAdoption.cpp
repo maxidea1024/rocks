@@ -135,6 +135,27 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
         return discardAll(ErrorCode::InvalidArgument);
     }
 
+    // 앵커 frame: 비거나 Actor마다 하나, 항등이 아니면 유효한 성분 값이고 None 구간에는 둘 수
+    // 없다(쓸 곳 없는 frame을 조용히 버리지 않는다 — Docs/Design/Prefab 15.27절).
+    if (!options.rootFrames.IsEmpty()) {
+        if (options.rootFrames.Size() != actors.Size()) {
+            return discardAll(ErrorCode::InvalidArgument);
+        }
+
+        usize first = 0;
+        for (const ActorAdoptGroup& group : options.groups) {
+            for (usize index = first; index < first + group.actorCount; ++index) {
+                const ComponentAnchorFrame& frame = options.rootFrames[index];
+                if (!frame.identity && (group.transformMode == ActorAdoptTransform::None ||
+                                        !frame.components.IsValid())) {
+                    return discardAll(ErrorCode::InvalidArgument);
+                }
+            }
+
+            first += group.actorCount;
+        }
+    }
+
     ObjectAccessScope scope(Access());
     Array<ObjectHandle> handles(allocator_);
     if (auto reserved = handles.TryReserve(actors.Size()); !reserved) {
@@ -168,6 +189,7 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     // 레벨 인스턴스 Level이면 entityIds(레벨 지역 값)를 레벨 편입과 같은 식으로 유도한다(14.7절).
     batch.instanceGuid = levelRecord->instanceGuid;
     batch.groups = options.groups;
+    batch.rootFrames = options.rootFrames;
     batch.firstPosition = static_cast<uint32>(listSize);
     if (auto collected = CollectActorBatch(batch, handles.View()); !collected) {
         if (options.failureCause != nullptr && batch.bakeNotRepresentable) {
@@ -183,21 +205,31 @@ Result<ActorAdoption> World::AdoptActors(Span<RootRef<Object>> actors,
     usize anchorsInserted = 0;
     auto eraseAnchors = [&]() noexcept {
         for (usize index = 0; index < anchorsInserted; ++index) {
-            (void)componentAnchors_.Erase(
-                batch.components[batch.anchored[index].component].handle.slot);
+            EraseComponentAnchor(batch.components[batch.anchored[index].component].handle.slot);
         }
 
         anchorsInserted = 0;
     };
     for (const detail::BakedRoot& anchored : batch.anchored) {
         const ObjectHandle component = batch.components[anchored.component].handle;
-        if (auto inserted = componentAnchors_.InsertOrAssign(component.slot, anchored.relative);
-            !inserted) {
+        // 앵커를 먼저 세어 둔다 — frame 삽입이 실패해도 이 항목까지 지운다.
+        auto inserted = componentAnchors_.InsertOrAssign(component.slot, anchored.relative);
+        if (inserted) {
+            ++anchorsInserted;
+            if (anchored.frame != nullptr) {
+                auto framed =
+                    componentAnchorFrames_.InsertOrAssign(component.slot, *anchored.frame);
+                if (!framed) {
+                    eraseAnchors();
+                    return discardAll(framed.Error());
+                }
+            }
+        }
+
+        if (!inserted) {
             eraseAnchors();
             return discardAll(inserted.Error());
         }
-
-        ++anchorsInserted;
     }
 
     // --- Level 목록 끝에 붙인다(실패하면 붙인 것을 뗀다) ---
@@ -361,10 +393,16 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
                 continue;
             }
 
+            // 이 Actor의 앵커 frame이다(항등이면 null — 15.27절).
+            const ComponentAnchorFrame* frame =
+                batch.rootFrames.IsEmpty() || batch.rootFrames[index].identity
+                    ? nullptr
+                    : &batch.rootFrames[index];
             if (group.transformMode == ActorAdoptTransform::Anchor) {
                 detail::BakedRoot entry;
                 entry.component = *found;
                 entry.relative = group.transform;
+                entry.frame = frame;
                 if (auto pushed = batch.anchored.TryPushBack(entry); !pushed) {
                     return pushed;
                 }
@@ -378,7 +416,9 @@ Result<void> World::CollectActorGroups(detail::ActorBatch& batch) noexcept {
                 }
 
                 // 합성이 표현되지 않으면(shear — Transform.h) 변경 없이 실패한다(Prefab 3.10절).
-                auto baked = Transform::TryMultiply(relative.Value(), group.transform);
+                // 앵커 frame이 있으면 그 행렬을 사이에 넣는다(공용 판정 — 편집기 저장의 중첩
+                // shear 검사와 같은 함수, 15.27절·15.29.3절).
+                auto baked = BakeAnchoredRelative(relative.Value(), frame, group.transform);
                 if (!baked) {
                     batch.bakeNotRepresentable = true;
                     return Result<void>::Failure(ErrorCode::Unsupported);
@@ -547,7 +587,8 @@ Result<void> World::BindActorLedger(ActorLedgerRelease release, void* user) noex
         return Result<void>::Failure(ErrorCode::ShuttingDown);
     }
 
-    if (hookDepth_ != 0) {
+    // Subsystem Initialize 구간 자체는 된다(그 안의 더 깊은 hook은 Busy — 12.2.3절).
+    if (hookDepth_ != 0 && hookDepth_ != subsystemInitHookDepth_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 

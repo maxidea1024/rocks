@@ -1,3 +1,4 @@
+#include "MeshCookNuggetScene.h"
 #include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
 #include "../../../Runtime/MeshSource/Tests/MeshSourceTestSupport.h"
 
@@ -35,6 +36,8 @@
 // (미적중 → Put → 적중·verify·손상 적중 미적중), 너겟 머리 왕복·손상, 자동 화면 크기, 처리기 등록.
 using namespace rocks;
 namespace static_mesh_cook_tests_file {
+
+using rocks::test::mesh_cook_nugget_test::NuggetScene;
 
 using graphics::VertexFormat;
 using rocks::asset_database_test::TempProject;
@@ -416,59 +419,6 @@ usize CountWarnings(const CookOut& out, AssetDiagnosticCode code) noexcept {
     return count;
 }
 
-// 시험 캐시(임시 프로젝트의 Intermediate/AssetNuggets)다.
-struct NuggetScene {
-    NuggetScene(Allocator& sceneAllocator, const char* tag) noexcept
-        : allocator(sceneAllocator), project(tag), settings(sceneAllocator), root(sceneAllocator) {
-        ready = project.made &&
-                static_cast<bool>(settings.localPath.TryAssign(NuggetDefaultLocalPath)) &&
-                static_cast<bool>(ResolveNuggetLocalPath(settings, project.Root(), root)) &&
-                Reopen();
-    }
-
-    bool Reopen() noexcept {
-        cache.Reset();
-        auto made = UniquePtr<NuggetCache>::TryMake(allocator, allocator,
-                                                    platform::PhysicalFileSystem(), clock);
-        if (!made) {
-            return false;
-        }
-
-        cache = Move(made.Value());
-        return static_cast<bool>(cache->Open(settings, project.Root()));
-    }
-
-    // key 항목을 values로 바꿔 쓴다(지우고 새 캐시로 Put — 같은 키 다른 값의 적중).
-    bool Replace(const ContentHash& key, AssetId member, Array<NuggetValue>& values) noexcept {
-        char hex[ContentHash::HexBytes + 1];
-        key.ToHex(hex);
-        String path(allocator);
-        if (!path.TryAppend(root.View()) || !path.TryAppend("/") ||
-            !path.TryAppend(StringView(hex, 2)) || !path.TryAppend("/") ||
-            !path.TryAppend(StringView(hex, ContentHash::HexBytes)) || !path.TryAppend(".rnug") ||
-            !platform::PhysicalFileSystem().Delete(path.View().Data(), path.View().ByteCount()) ||
-            !Reopen()) {
-            return false;
-        }
-
-        NuggetCachePut put;
-        put.bucket = NuggetBucketMesh;
-        put.key = key;
-        put.values = values.View();
-        const AssetId members[1] = {member};
-        const NuggetCachePutResult stored = cache->PutScc(Span<const AssetId>(members), put);
-        return stored.status == NuggetStatus::Stored && Reopen();
-    }
-
-    Allocator& allocator;
-    TempProject project;
-    NuggetCacheSettings settings;
-    String root;
-    NuggetSystemClock clock;
-    UniquePtr<NuggetCache> cache;
-    bool ready = false;
-};
-
 } // namespace
 
 // 쿠킹 패키지: renderData LOD 하나(검증·index 통과, LOD 덩어리 bulk 4 KiB 정렬), EditorOnly(원본
@@ -780,6 +730,18 @@ TEST(StaticMeshCook_HelpersAndRegistration) {
     REQUIRE(scene.ready);
     CHECK(StaticMeshProfileHasDevice(scene.profile) &&
           StaticMeshColorFormat(scene.profile) == MeshColorFormat::Bgra8Unorm);
+    // 미리보기 OpenGL 장치도 쿠킹 메시를 그린다(Renderer 31.10절 RS8c2 — GLES에 BGRA 정점 형식이
+    // 없다).
+    {
+        TargetProfile preview(scene.allocator);
+        REQUIRE(preview.graphicsBackends.TryEmplaceBack(scene.allocator));
+        REQUIRE(preview.graphicsBackends[0].TryAssign("D3D12"));
+        CHECK(StaticMeshColorFormat(preview) == MeshColorFormat::Bgra8Unorm);
+        REQUIRE(preview.previewGraphicsBackends.TryEmplaceBack(scene.allocator));
+        REQUIRE(preview.previewGraphicsBackends[0].TryAssign("OpenGL"));
+        CHECK(StaticMeshColorFormat(preview) == MeshColorFormat::UByte4Unorm);
+    }
+
     DefaultCookProcessor fallback;
     CookProcessorTable table(scene.allocator, scene.types, fallback);
     StaticMeshCookProcessor processor;

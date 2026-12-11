@@ -302,11 +302,11 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
         }
 
         movedRanges |= next_[next_.Size() - 1].count != entry.count;
-        // 선·삼각형 기록은 점 풀을 가리켜 제자리 덮어쓰기(정점만 갱신)를 할 수 없다 — 다시
-        // 조립한다(Docs/Design/UiToolkit 30.2절, topology를 다시 만든다).
+        // 선·삼각형·유리 기록은 풀을 가리켜 제자리 덮어쓰기(정점만 갱신)를 할 수 없다 — 다시
+        // 조립한다(Docs/Design/UiToolkit 30.2절·43.5절 2, topology를 다시 만든다).
         const auto hasPoints = [](Span<const PaintBox> boxes) noexcept {
             for (const PaintBox& box : boxes) {
-                if (box.kind != PaintBoxKind::Box) {
+                if (box.kind != PaintBoxKind::Box || box.operation == PaintOperation::Glass) {
                     return true;
                 }
             }
@@ -336,11 +336,11 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
         for (usize i = 0; i < entries_.Size(); ++i) {
             Entry& entry = entries_[i];
             auto commands = list_.Boxes().Slice(entry.first, entry.count);
-            Span<const PaintPoint> points = list_.Points();
+            PaintRecordPools pools = list_.Pools();
             if (cursor < dirty.Size() && dirty[cursor] == i) {
                 const Entry& replacement = next_[cursor++];
                 commands = scratch_.Boxes().Slice(replacement.first, replacement.count);
-                points = scratch_.Points();
+                pools = scratch_.Pools();
                 entry.count = replacement.count;
                 entry.opacity = replacement.opacity;
                 entry.foreground = replacement.foreground;
@@ -348,8 +348,8 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
             }
 
             entry.first = assembled_.Boxes().Size();
-            // 선·삼각형 점은 조립 목록 풀로 옮긴다(상자 용량은 위에서 잡았다).
-            auto appended = assembled_.AppendBoxesWithPoints(commands, points);
+            // 선·삼각형 점·유리 값은 조립 목록 풀로 옮긴다(상자 용량은 위에서 잡았다).
+            auto appended = assembled_.AppendBoxesWithPools(commands, pools, 1.0f);
             if (!appended) {
                 return appended;
             }
@@ -388,6 +388,8 @@ Result<void> CacheRoot::Refresh(const Element& root, int32 layer) noexcept {
                     old.outlineWidth == updated.outlineWidth &&
                     old.outlineColor == updated.outlineColor && old.hasClip == updated.hasClip &&
                     old.emptyClip == updated.emptyClip &&
+                    old.blurStrength == updated.blurStrength &&
+                    old.blurKernel == updated.blurKernel &&
                     (!old.hasClip || old.clip == updated.clip);
                 old = updated;
                 changed = true;

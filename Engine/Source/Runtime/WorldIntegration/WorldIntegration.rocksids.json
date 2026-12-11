@@ -3,6 +3,69 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::LodSyncComponent::componentsToSync_",
+      "id": "617c39918faa4e699e8996d62d5cc828",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncComponent::customLodMapping_",
+      "id": "bcd62d579d82496ab5ebb399b2de8829",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncComponent::forcedLod_",
+      "id": "e2d64122bfe7458fab0a9f4fb204cdcf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncComponent::minLod_",
+      "id": "c965b7c560ed49f79be6cafe6c118144",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncComponent::numLods_",
+      "id": "f66842f92d5249bfaa409b631efc0632",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncMapping::component",
+      "id": "1ef69ff9c2cd4bbb8e08abb1d9a1257e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncMapping::mapping",
+      "id": "411db16a478a4184babdd4c2299ddbf2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncTarget::component",
+      "id": "8964ca4d29f54fa688e18f2f2c24dccc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LodSyncTarget::option",
+      "id": "94ca4bb6354548c284534ff9107aab00",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::MeshComponent::materialSlotsOverlayMaterial_",
       "id": "ead37360cc994d1f8d7d9003a5999f13",
       "aliases": [],
@@ -31,8 +94,71 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PhysicalAnimationComponent::skeletalMeshComponent_",
+      "id": "8691801e374845c9a4bace1b84d109a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PhysicalAnimationComponent::strengthMultiplier_",
+      "id": "3add21f1946049b5ae6401d1bf6e7600",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshActor::shouldDoAnimNotifies_",
       "id": "9586817e699644e38f8b672e0ee6f87e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::duration",
+      "id": "12461f5e152343ebb8a9cdb6a470a57c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::instanceId",
+      "id": "ac9e628d11c04359afc3919021238090",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::name",
+      "id": "07d6d23b2bc446c887d690c807d7a4cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::phase",
+      "id": "3db032e552a149f6a6bf1f3f355736aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::reachedEnd",
+      "id": "825087b49253408a9811ded3d90bd9da",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::time",
+      "id": "57369d9db4114c53aa642ae2eb0d0a11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshClipEvent::type",
+      "id": "dec30852720248bc90cf5f90db41308b",
       "aliases": [],
       "retired": false
     },
@@ -54,6 +180,20 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::animationToPlay_",
       "id": "0b8323c2978c4371be9fed9db942ce8e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::clipEvent",
+      "id": "6e602686e68b41648df16b62e3cd6c6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::constraintBroken",
+      "id": "c4263df2287e452ea5d8771df610320f",
       "aliases": [],
       "retired": false
     },
@@ -115,6 +255,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::initialLooping_",
+      "id": "43db74509bd34b348f88491a3dfef957",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::initialPlayRate_",
+      "id": "1ebb7655f34c4d0190b7f15af7331908",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::initialPlaying_",
+      "id": "d127ec16dc7d403bb78203c560bd7fa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::initialPosition_",
       "id": "462f88f7bc9649ac9a5504b7f096f93f",
       "aliases": [],
@@ -124,13 +285,6 @@
       "kind": "field",
       "name": "rocks::SkeletalMeshComponent::kinematicBonesUpdateType_",
       "id": "ce719489f0db4f90a4e518cb5798d486",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::SkeletalMeshComponent::looping_",
-      "id": "43db74509bd34b348f88491a3dfef957",
       "aliases": [],
       "retired": false
     },
@@ -150,22 +304,15 @@
     },
     {
       "kind": "field",
+      "name": "rocks::SkeletalMeshComponent::physicsTeleported",
+      "id": "7ca8f0903b8e4fb2b8e43fdaa75b2730",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::SkeletalMeshComponent::physicsTransformUpdateMode_",
       "id": "50ba2e1a6cb9491bb5a8a3f4c64c687e",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::SkeletalMeshComponent::playRate_",
-      "id": "1ebb7655f34c4d0190b7f15af7331908",
-      "aliases": [],
-      "retired": false
-    },
-    {
-      "kind": "field",
-      "name": "rocks::SkeletalMeshComponent::playing_",
-      "id": "d127ec16dc7d403bb78203c560bd7fa1",
       "aliases": [],
       "retired": false
     },
@@ -369,6 +516,13 @@
       "kind": "field",
       "name": "rocks::SkinnedMeshComponent::perBoneMotionBlur_",
       "id": "e40c52ffd69e429593c549a324450062",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::SkinnedMeshComponent::physicsAssetOverride_",
+      "id": "4584ca52fedb45a98483fd270d5a32fd",
       "aliases": [],
       "retired": false
     },
@@ -864,8 +1018,43 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ClipEventPhase",
+      "id": "a2395cfa9732483080884bfaeee601ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::KinematicBonesUpdateToPhysics",
       "id": "b11b94542d5d44e4afd5b02bb54825b0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LodSyncComponent",
+      "id": "532e1b177fef4049a46bc70af80bcc4e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LodSyncMapping",
+      "id": "e61d5d26a0d646a7aa5d5f1d267b9f50",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LodSyncOption",
+      "id": "d2f26f3943984f8eaa645957a558f70a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::LodSyncTarget",
+      "id": "833e51fdc6d74fc1bb294b4ffb59d51a",
       "aliases": [],
       "retired": false
     },
@@ -878,6 +1067,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PhysicalAnimationComponent",
+      "id": "cea8d71e0de44690872ef08da655656e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::PhysicsTransformUpdateMode",
       "id": "b72c7d90ac5742cfb851db78eb4aeb99",
       "aliases": [],
@@ -885,8 +1081,22 @@
     },
     {
       "kind": "type",
+      "name": "rocks::PoseableMeshComponent",
+      "id": "00a30b84b9c448959b260578f77a7f07",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::SkeletalMeshActor",
       "id": "e49cf3eac7bb43fe89ff12351ea2e118",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::SkeletalMeshClipEvent",
+      "id": "b2688b2758f74096b55f4d6df6309131",
       "aliases": [],
       "retired": false
     },

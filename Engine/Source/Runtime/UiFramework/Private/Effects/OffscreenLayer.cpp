@@ -198,7 +198,8 @@ Result<uint32> OffscreenLayer::FindEffectSlot(const MaterialBrush& brush,
         return found;
     }
 
-    // 이름이 없으면 Global Texture 파라미터가 하나뿐일 때 그것이다(UE 기본 이름 "Texture"를 대신한다).
+    // 이름이 없으면 Global Texture 파라미터가 하나뿐일 때 그것이다(UE 기본 이름 "Texture"를
+    // 대신한다).
     const auto parameters = brush.Instance().Parameters();
     uint32 found = 0;
     for (usize index = 0; index < parameters.Size(); ++index) {
@@ -279,7 +280,8 @@ void OffscreenLayer::ReleaseEffectSlot() noexcept {
 }
 
 void OffscreenLayer::ReportBindFailure() const noexcept {
-    if (bindReportedBrush_.Lock().Get() == effect_.Get() && bindReportedName_ == textureParameter_) {
+    if (bindReportedBrush_.Lock().Get() == effect_.Get() &&
+        bindReportedName_ == textureParameter_) {
         return;
     }
 
@@ -358,7 +360,7 @@ Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
             box.clip = bounds.Value();
         }
 
-        auto result = output.TryAppendRecorded({&box, 1}, contentCache_.List().Points());
+        auto result = output.TryAppendRecorded({&box, 1}, contentCache_.List().Pools());
         if (!result) {
             return result;
         }

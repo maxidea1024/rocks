@@ -5,7 +5,6 @@
 #include <Core/Math/Transform.h>
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
-#include <Prefab/PrefabAsset.h>
 #include <Prefab/PrefabOverride.h>
 #include <World/Level.h>
 
@@ -14,10 +13,14 @@
 // Actor는 저장하지 않는다(실행 중 생성 목록 — 12.2.1절).
 namespace rocks {
 
+class PrefabAsset;
+
 // 레벨 하나의 프리팹 배치 수 한도다(3.8절 — World Level 배치 기록 한도와 같다).
 inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 
-// 레벨에 놓은 추적 프리팹 인스턴스 하나다. World Level::Placements의 InstancedStruct 원소로
+// 레벨에 놓은 추적 프리팹 인스턴스 하나다(prefab 에셋의 본문 중첩 인스턴스 PrefabAsset::nested도
+// 같은 struct다 — 15.3절, instanceGuid = 중첩 NodeGuid, transform은 바깥 prefab 공간, overrides는
+// 중첩 prefab 기준). World Level::Placements의 InstancedStruct 원소로
 // 저장된다(World는 이 타입을 모른다 — Prefab 배치 hook이 읽는다). 저장 직전 동기화가 추적
 // 인스턴스 항목에서 만들고(편집기), 레벨 편입 뒤 spawn hook이 이 값으로 추적 spawn한다.
 //
@@ -26,8 +29,9 @@ inline constexpr uint32 MaxPrefabPlacementsPerLevel = MaxLevelPlacements;
 //   DerivePrefabEntityId(instanceGuid, NodeGuid) — 레벨 인스턴스 안이면 World가 한 번 더 유도한다).
 // - prefab: 원형 프리팹 에셋이다(Required가 아니다 — 지운 prefab이 레벨 저장 전체를 막지 않게,
 //   대상 없음은 의존 분류 경고·로드 때 배치 실패). 본문 Soft 값이라 레벨의 Hard 의존이 된다.
-// - baseRevision: 저장 때 인스턴스의 해석 키(PrefabInstanceRecord::resolvedRevision)다. PF7 전파
-//   전까지는 비교만 한다(다르면 지금 원형으로 spawn하고 Warning).
+// - baseRevision: 저장 때 인스턴스의 해석 키(PrefabInstanceRecord::resolvedRevision — Editor 구성
+//   값)다. PF7 전파 전까지는 비교만 한다(다르면 지금 원형으로 spawn하고 Warning). Cooked 구성
+//   spawn은 비교하지 않는다(구성이 키에 들어 늘 다르다 — 쿠킹 레벨의 갱신 판정은 PF8).
 // - transform: 인스턴스 원점(Level 루트 기준 — 1차 배치는 부착 부모가 없다)이다.
 // - overrides: 수집한 override 집합이다(PrefabOverrideSet 한도 — PrefabLimits.h).
 //

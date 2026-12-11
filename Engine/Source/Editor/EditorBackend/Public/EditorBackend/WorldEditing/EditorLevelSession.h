@@ -1,0 +1,171 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Text/String.h>
+#include <EditorBackend/AssetEditing/AssetPackageCloser.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocuments.h>
+#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorBackend/WorldEditing/WorldCommands.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <LevelAssetsEditor/LevelEditing.h>
+#include <World/World.h>
+
+// 편집 레벨 세션이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD60·STD61, UE UEditorEngine
+// 편집 World·FEditorFileUtils::LoadMap·SaveCurrentLevel). 열린 레벨 하나를 편집 World(WorldKind::
+// Editor)에 편입하고 그 World 문서(TrackLevels = 에셋 세션 집합)를 자기 문서 표에 등록해 편집
+// 명령(EditCommands·WorldCommands)과 함께 화면에 빌려 준다. 다른 레벨을 열면 앞 것을 닫는다.
+// 저장은 에셋 세션 쓰기 구간 안에서 한다. 에셋 세션이 열린 패키지를 지우기 전에 부르는 closer를
+// 겸한다(셸이 SetPackageCloser로 건다). 창 없는 객체라 EditorTests가 시험한다. 게임 스레드
+// 전용이다.
+//
+// 사용 예:
+//   EditorLevelSessionConfig config;
+//   config.assets = &assetSession;              // 열린 에셋 세션
+//   config.types = &typeSession.Types();        // World·LevelAssets 타입이 등록된 Registry
+//   EditorLevelSession levels(allocator, config);
+//   assetSession.SetPackageCloser(&levels);
+//   AssetDiagnostic failure;
+//   if (auto opened = levels.Open(levelId, &failure); !opened) { /* failure.code */ }
+//   CommandHeader header;
+//   header.document = levels.Document()->Id();
+//   header.expectedRevision = levels.Document()->Revision();
+//   (void)levels.StructureCommands().SpawnActor(header, lampType);
+//   (void)levels.Save(&failure);
+//
+// 수명: 설정의 에셋 세션·Registry는 이 세션보다 오래 산다. Document()·GetWorld()·Level()이 주는
+// 것은 다음 Open·Close(세대가 오름)까지 유효하다. 소멸자는 열린 레벨을 버리고 닫는다(dirty면
+// Warning — 물음은 셸이 미리 한다).
+namespace rocks::editor {
+
+class EditorAssetSession;
+
+// 편집 World의 문맥 id("EDLEVEL" 표지)와 진단 이름이다.
+inline constexpr ContextId EditorLevelWorldContext{0x45444C4556454C00ull, 1};
+inline constexpr StringView EditorLevelWorldName = "EditorLevel";
+
+struct EditorLevelSessionConfig {
+    // 필수 — 열린 에셋 세션(레벨 패키지 집합·쓰기 구간·색인)이다.
+    EditorAssetSession* assets = nullptr;
+    // 필수 — 편집 World의 타입 Registry다(에셋 세션과 같은 Registry — World·LevelAssets 등록).
+    TypeRegistry* types = nullptr;
+    // 편집 World 문맥이다(살아 있는 다른 World와 겹치지 않는다).
+    ContextId worldContext = EditorLevelWorldContext;
+    // 편집 World의 시간 단계다(기본값 — 편집 World는 viewport가 Tick한다, ST9b).
+    TimeStepPolicy timeStep{};
+};
+
+class ROCKS_EDITORBACKEND_API EditorLevelSession final : public AssetPackageCloser {
+public:
+    EditorLevelSession(Allocator& allocator, const EditorLevelSessionConfig& config) noexcept;
+    ~EditorLevelSession();
+
+    EditorLevelSession(const EditorLevelSession&) = delete;
+    EditorLevelSession& operator=(const EditorLevelSession&) = delete;
+
+    // id 레벨 패키지를 연다: 열린 레벨이 같은 id면 아무것도 하지 않고 성공이다. 다른 레벨이 열려
+    // 있으면 먼저 닫는다(dirty면 Busy — 물음은 셸 몫, Close(true) 뒤 다시 부른다). 편집 World
+    // 만들기 → OpenLevel(편입 — 읽기 전용이면 IsReadOnly) → WorldDocument + TrackLevels + Start →
+    // 문서 표 등록 → 세대 오름 → 관찰자 순이다. 실패하면 만든 것을 거꾸로 정리하고 이 호출이 연
+    // 패키지를 닫는다(열린 레벨 없음 — 세대·관찰자 그대로). 오류(진단은 failure): 설정에 에셋
+    // 세션·Registry가 없거나 에셋 세션이 열리지 않음 NotReady, 앞 레벨 닫기의 오류(Busy 등), World
+    // Initialize· OpenLevel(없는 id NotFound, 레벨 아님 TypeMismatch 등)·문서 시작·등록의 오류,
+    // 할당 실패.
+    Result<void> Open(AssetId id, AssetDiagnostic* failure = nullptr) noexcept;
+
+    // 열린 레벨을 닫는다(열리지 않았으면 성공): dirty인데 discard가 거짓이면 Busy. 문서 끌기 취소 →
+    // 문서 표 해제 → 문서 → World → 집합에서 레벨 패키지 닫기(저장하지 않은 편집은 버린다 — 닫기
+    // 실패는 Warning이고 패키지는 열린 채 남는다) → 세대 오름 → 관찰자 순이다.
+    Result<void> Close(bool discard = false) noexcept;
+
+    // 열린 레벨을 저장한다(에셋 세션 쓰기 구간 → WorldDocument::SaveLevel). 오류(진단은 failure):
+    // 열린 레벨 없음 NotReady, 쓰기 구간의 오류(다른 프로세스 잠금 Busy), SaveLevel의 오류.
+    Result<LevelSaveResult> Save(AssetDiagnostic* failure = nullptr) noexcept;
+
+    bool IsOpen() const noexcept {
+        return document_ != nullptr;
+    }
+
+    // 열린 레벨 패키지 id다(없으면 null).
+    AssetId LevelId() const noexcept {
+        return levelId_;
+    }
+
+    // 열린 레벨의 논리 경로를 out에 쓴다(색인 항목 — 이동·이름 바꾸기를 따라간다, 저장하지 않은 새
+    // 패키지는 집합의 경로). 열린 레벨이 없거나 찾을 수 없으면 거짓(out은 빈다).
+    bool LevelPath(String& out) const noexcept;
+
+    // 레벨 패키지가 dirty인지다(열린 레벨이 없으면 거짓).
+    bool IsDirty() const noexcept;
+
+    // 레벨 패키지가 읽기 전용인지다(새 스키마·건너뛴 객체 등 — LevelOpenResult::readOnly, 저장이
+    // 거부된다).
+    bool IsReadOnly() const noexcept;
+
+    // 마지막으로 연 결과다(건너뛴 객체·실패한 Actor 수 — 화면 경고).
+    const LevelOpenResult& OpenResult() const noexcept {
+        return openResult_;
+    }
+
+    // 편집 World·편입한 Level·World 문서다(열린 레벨이 없으면 null).
+    World* GetWorld() const noexcept {
+        return world_.Get();
+    }
+
+    ObjectHandle Level() const noexcept {
+        return openResult_.level;
+    }
+
+    WorldDocument* Document() const noexcept {
+        return document_.Get();
+    }
+
+    // 문서 표와 명령이다(열린 레벨이 없으면 명령은 문서를 찾지 못해 거부한다).
+    EditDocuments& Documents() noexcept {
+        return documents_;
+    }
+
+    EditCommands& Commands() noexcept {
+        return commands_;
+    }
+
+    WorldCommands& StructureCommands() noexcept {
+        return structure_;
+    }
+
+    // 열기·닫기마다 오르는 세대다(화면이 레벨을 다시 잡는 기준).
+    uint64 Generation() const noexcept {
+        return generation_;
+    }
+
+    // 관찰자를 더한다(이미 있으면 InvalidArgument, 할당 실패 OutOfMemory). RemoveListener까지 산다.
+    Result<void> AddListener(EditorLevelSessionListener& listener) noexcept;
+    void RemoveListener(EditorLevelSessionListener& listener) noexcept;
+
+    // AssetPackageCloser(STD61): id가 열린 레벨이면 dirty·discard 거짓은 Busy, 아니면 레벨을
+    // 닫는다(Close). 다른 id는 집합 상태로 닫는다(dirty·discard 거짓 Busy, 그 밖은 집합 Close의
+    // 오류). 성공하면 id는 집합에 없다.
+    Result<void> ClosePackage(AssetId id, bool discard) noexcept override;
+
+private:
+    // 열린 레벨을 정리한다(문서 끌기 취소·문서 표 해제·문서·World, 그다음 집합에서 레벨 패키지
+    // 닫기). 반환은 패키지 닫기 결과다(실패해도 나머지는 정리됐다 — 패키지만 열린 채 남는다).
+    Result<void> Teardown() noexcept;
+    void Notify() noexcept;
+
+    Allocator& allocator_;
+    EditorLevelSessionConfig config_;
+    EditDocuments documents_;
+    // 문서 표보다 먼저 부순다(멤버 역순).
+    EditCommands commands_;
+    WorldCommands structure_;
+    UniquePtr<World> world_;
+    UniquePtr<WorldDocument> document_;
+    AssetId levelId_{};
+    LevelOpenResult openResult_{};
+    Array<EditorLevelSessionListener*> listeners_;
+    uint64 generation_ = 0;
+};
+
+} // namespace rocks::editor

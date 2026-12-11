@@ -2,15 +2,23 @@
 
 #include "AssetBrowserActionKind.h"
 #include "AssetBrowserActionResult.h"
+#include "AssetBrowserImportItem.h"
 #include "AssetBrowserPrompter.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
 #include <EditorBackend/AssetEditing/AssetOperationGroup.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
 #include <Localization/Text.h>
 #include <Object/AssetId.h>
+
+namespace rocks {
+
+class AssetImporterTable;
+
+} // namespace rocks
 
 namespace rocks::editor {
 
@@ -20,11 +28,17 @@ class EditorAssetSession;
 
 // 삭제 확인 대화상자가 보이는 참조자 경로 수 상한이다(넘으면 "외 N개" — 22.5절 ST8a5b 4).
 inline constexpr usize AssetBrowserReferencerListLimit = 20;
+// 임포트 이름 정리 접두다(23장 STD52 — 정리한 첫 문자가 글자·숫자가 아니거나 예약 이름이면 앞에
+// 붙인다).
+inline constexpr StringView AssetBrowserImportNamePrefix = "Asset";
+// "New Level"이 만드는 레벨의 기본 이름이다(24장 STD68 — 차 있으면 NewLevel1…).
+inline constexpr StringView AssetBrowserNewLevelName = "NewLevel";
 
 // Asset Browser 조작 흐름이다(Docs/Design/RocksStrata 22.5절 ST8a5b 1 — 창 없는 클래스,
-// EditorTests가 시험한다): 세션 조작(이름 바꾸기·복제·삭제·되돌리기)을 부르고, 물음과 실패 알림은
-// AssetBrowserPrompter로 넘긴다. 여러 항목은 세션 묶음 하나 안에서 하나씩 하고 실패하면 거기서
-// 멈춘다(앞의 것은 남고 되돌리기 기록은 하나). 한 번에 동작 하나다(진행 중이면 Busy).
+// EditorTests가 시험한다): 세션 조작(이름 바꾸기·복제·삭제·되돌리기·임포트)을 부르고, 물음과 실패
+// 알림은 AssetBrowserPrompter로 넘긴다. 여러 항목은 세션 묶음 하나 안에서 하나씩 하고 실패하면
+// 거기서 멈춘다(앞의 것은 남고 되돌리기 기록은 하나). 임포트·재임포트만 실패한 파일을 목록에 모으고
+// 다음 파일로 간다(23장 23.4절 — 서로 독립한 파일). 한 번에 동작 하나다(진행 중이면 Busy).
 //
 // 사용 예(화면):
 //   StringView paths[] = {"/Game/Rock", "/Game/Tree"};
@@ -69,6 +83,11 @@ public:
     // paths(에셋)를 하나씩 복제한다. 결과 select는 사본들이고, 하나면 renameFirst다. 오류는
     // Rename과 같다.
     Result<void> Duplicate(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
+    // folder(`/Game` 아래 논리 폴더) 안에 빈 레벨을 만든다(Docs/Design/RocksStrata 24장 STD68 —
+    // 세션 CreateLevel(<folder>/NewLevel), 차 있으면 NewLevel1…). 결과 select는 만든 레벨이고
+    // renameFirst다(되돌리기는 Create 단계 하나). 오류는 Rename과 같다 — 세션 실패(`/Game` 밖
+    // InvalidArgument 포함)는 prompter로 알린다.
+    Result<void> CreateLevel(StringView folder, DoneCallback&& onDone) noexcept;
     // paths(에셋)를 지운다(22.5절 ST8a5b 4): 열린 dirty가 있으면 편집 버리기를 한 번 묻고, 고른 것
     // 밖 참조자 목록과 함께 삭제를 확인한 뒤, 참조자 먼저 순서로 하나씩 세션 Delete(peers = 고른
     // id)를 부른다. 오류는 Rename과 같다.
@@ -88,6 +107,39 @@ public:
     Result<void> Undo(DoneCallback&& onDone) noexcept;
     Result<void> Redo(DoneCallback&& onDone) noexcept;
 
+    // files(절대 OS 경로)를 targetFolder(`/Game` 아래 논리 폴더) 안에 임포트한다(23장 23.4절 세부
+    // 2–6): 처음에 파일마다 임포터·정리한 이름·같은 일괄 고유 이름을 정하고(기본 임포터 없음
+    // NoImporter, 이름을 만들 수 없음 InvalidName 줄), 세션 묶음 하나 안에서 하나씩 임포트한다.
+    // 대상에 색인 에셋이 있으면 prompter ResolveImportConflict로 묻고(applyToAll 답은 같은
+    // 갈래에만), 색인 밖 점유(별칭·디스크·새 패키지)면 묻지 않고 Keep Both다(Info). 세션이 열린
+    // dirty로 거부하면 편집 버리기를 한 번만 묻는다. 한 파일 실패는 줄로 모으고 다음 파일로 가며,
+    // 끝에 줄이 있으면 ShowImportFailures 한 번이다. 결과 select는 성공한 주 출력들이다.
+    //
+    // 사용 예(끌어 놓기):
+    //   StringView files[] = {"D:/Art/Rock.png", "D:/Art/Tree.png"};
+    //   (void)actions.Import(files, "/Game/Props", DoneCallback::CreateRaw(this, &View::OnDone));
+    //
+    // 오류(동작을 시작하지 못함)는 Rename과 같다. targetFolder가 `/Game` 아래가 아니거나 세션이
+    // 임포트를 못 하면(CanImport 거짓) 실패 알림(InvalidArgument)으로 끝난다.
+    Result<void> Import(Span<const StringView> files, StringView targetFolder,
+                        DoneCallback&& onDone) noexcept;
+    // paths(소유 기록 에셋)를 기록 원본으로 하나씩 다시 임포트한다(23.4절 세부 7 — 기록 없음,
+    // 편집 버리기 한 번, 실패 줄 모아 알림). 결과 select는 다시 임포트한 주 출력들이다. 오류는
+    // Rename과 같다.
+    Result<void> Reimport(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
+    // path를 file(절대 OS 경로 — 새 원본 전체)로 다시 임포트한다("Reimport with New File").
+    // 나머지는 Reimport와 같다.
+    Result<void> ReimportWithFile(StringView path, StringView file, DoneCallback&& onDone) noexcept;
+    // paths(OS 경로) 가운데 확장자 기본 임포터가 있는 파일 수다(23.5절 세부 5 — OS 끌기 놓을 곳
+    // 판정, STD54: 파일을 읽지 않고 번역기도 부르지 않는다). 확장자는 마지막 경로 성분의 마지막 점
+    // 뒤(Path::Extension)이고 대소문자를 가리지 않는다. 확장자 없는 경로(디렉터리 이름 포함)는
+    // 세지 않는다.
+    //
+    // 사용 예:
+    //   const usize count = AssetBrowserActions::CountImportableFiles(*importers, files->Paths());
+    static usize CountImportableFiles(const AssetImporterTable& importers,
+                                      Span<const String> paths) noexcept;
+
 private:
     // 수명 표지다(prompter 콜백이 약하게 쥔다).
     struct LifetimeToken {};
@@ -105,6 +157,37 @@ private:
     Result<void> CollectReplaySelect(bool undo) noexcept;
     void RunReplay() noexcept;
 
+    // 임포트 한 파일의 진행이다(다음 파일로 감·물음 답을 기다림·남은 파일 모두 건너뜀).
+    enum class ImportStep : uint8 {
+        Advance,
+        Wait,
+        Cancel
+    };
+
+    // file 하나의 계획 줄을 imports_에 더한다(못 하면 실패 줄 — 할당 실패만 오류).
+    Result<void> PlanImport(StringView file, StringView folder) noexcept;
+    void RunImports() noexcept;
+    // step대로 다음 파일로 가거나(Advance) 남은 파일을 모두 건너뛴다(Cancel — Info).
+    void AdvanceImports(ImportStep step) noexcept;
+    // 물음 답 뒤 step을 반영하고 RunImports를 잇는다(Wait면 아무것도 하지 않는다).
+    void ResumeImports(ImportStep step) noexcept;
+    ImportStep StartImport() noexcept;
+    ImportStep ApplyImport(AssetBrowserImportChoice choice) noexcept;
+    // 지금 파일을 target으로 임포트한다(성공하면 고르기·로그). 실패면 report_가 사유다.
+    Result<void> ImportAt(StringView target) noexcept;
+    // 세션 연산 실패를 다룬다: 열린 dirty 거부면 아직 묻지 않았을 때 버리기를 묻고(Wait — 예면
+    // 임포트는 choice로, 재임포트는 같은 경로로 다시), 아니면 실패 줄이다(Advance).
+    ImportStep HandleImportRefusal(ErrorCode error, StringView source,
+                                   AssetBrowserImportChoice choice) noexcept;
+    void AddImportFailure(StringView source, AssetBrowserImportFailureReason reason,
+                          ErrorCode error, AssetDiagnosticCode diagnostic,
+                          StringView detail = {}) noexcept;
+    // report_의 진단으로 사유를 가른 실패 줄이다(Locked·Failed).
+    void AddImportFailure(StringView source, ErrorCode error) noexcept;
+    void LogImportWarnings(StringView source) noexcept;
+    void FinishImports() noexcept;
+    void RunReimports() noexcept;
+
     Allocator& allocator_;
     EditorAssetSession& session_;
     AssetBrowserPrompter& prompter_;
@@ -116,6 +199,16 @@ private:
     Array<String> paths_;
     Array<AssetId> ids_;
     Array<String> referencers_;
+    Array<AssetBrowserImportItem> imports_;
+    Array<AssetBrowserImportFailure> importFailures_;
+    // 재임포트의 새 원본이다(비면 기록 원본).
+    String reimportFile_;
+    // applyToAll로 기억한 답과 그 갈래(Overwrite 갈래인지)다.
+    AssetBrowserImportChoice allChoice_ = AssetBrowserImportChoice::Skip;
+    bool allSet_ = false;
+    bool allOverwrite_ = false;
+    // 이 동작에서 편집 버리기를 이미 물었는지다(답은 mode_ — 예면 DiscardChanges).
+    bool discardAsked_ = false;
     AssetBrowserActionKind action_ = AssetBrowserActionKind::Rename;
     AssetDeleteMode mode_ = AssetDeleteMode::Normal;
     // 지울 것에 /Engine 에셋이 있는지다(삭제는 Force만 — 22.5절 ST8a5b 4).

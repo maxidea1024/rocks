@@ -256,24 +256,21 @@ Result<void> LowerThinFilm(LoweringContext& context) noexcept {
             return input ? Result<void>::Success() : Result<void>::Failure(input.Error());
         }
 
-        normal = input.Value();
-        if (context.Traits().tangentSpaceNormal) {
-            const IrValueId arguments[] = {normal};
-            auto world = context.ContextValue("TransformTangentVectorToWorld", arguments);
-            if (!world) {
-                return Result<void>::Failure(world.Error());
-            }
-
-            normal = world.Value();
+        // UE TransformNormalFromRequestedBasisToWorld(HT:11521–11531): tangent 공간이면
+        // TransformTangentNormalToWorld(정규화 포함), 아니면 정규화다.
+        Result<IrValueId> world = Result<IrValueId>::Success(NoIrValue);
+        if (context.TangentSpaceNormal()) {
+            const IrValueId arguments[] = {input.Value()};
+            world = context.ContextValue("TransformTangentNormalToWorld", arguments);
+        } else {
+            world = context.Unary(IrOp::Normalize, input.Value(), NumberRule::FloatOnly);
         }
 
-        // UE TransformNormalFromRequestedBasisToWorld는 정규화한다(HT:11521–11531).
-        auto normalized = context.Unary(IrOp::Normalize, normal, NumberRule::FloatOnly);
-        if (!normalized) {
-            return Result<void>::Failure(normalized.Error());
+        if (!world) {
+            return Result<void>::Failure(world.Error());
         }
 
-        normal = normalized.Value();
+        normal = world.Value();
     } else {
         auto vertex = context.ContextValue("VertexNormal");
         if (!vertex) {

@@ -29,6 +29,14 @@ struct MathMirror;
 
 } // namespace script_math
 
+// Sparks 문맥 이름의 종류다(ScriptRuntime 19.1절 f1-D1). 지금은 World뿐이다(Session·Input·Time은
+// EI5, Caller는 네트워크 단계). host의 Context 묶기가 참조 이름으로 종류를 찾고, 종류마다 문맥
+// 객체를 하나 둔다(ScriptHost::SetContext).
+enum class ScriptContextKind : uint8 {
+    World,
+    Count
+};
+
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
 // 묶이고 그 Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든
 // 함수는 Registry 소유 스레드에서만 부른다(SR-D11).
@@ -73,6 +81,9 @@ public:
     // Scalar 값 하나의 최대 slot 수다(수학 미러 Transform — Location 3·Rotation 4·Scale 3, 12절
     // EI2f4).
     static constexpr usize MaxValueSlots = 10;
+    // 감시(`on X.F.Changed`)할 수 있는 Scalar 값의 최대 slot 수다(Optional 수학 값 = 있음 1 + 미러
+    // — 18절 e1-D5, host 사본 칸 크기).
+    static constexpr usize MaxChangedSlots = 16;
 
     // Scalar 값 형식 value의 VM slot들이다(SlotsOf(type.kind)개 — 실수는 f64 비트, enum은 case
     // 번호, Soft는 [있음, AssetLo, AssetHi]). 대응하는 case가 없는 enum 값·객체 경로가 있는 Soft
@@ -85,6 +96,12 @@ public:
     // 엔진 struct type의 host 배치 번호다(처음이면 struct 스키마로 만든다 — 대응하는 멤버가 없으면
     // Unsupported, struct가 아니면 NotFound).
     Result<usize> StructLayoutIndex(TypeId type) noexcept;
+    // 엔진 struct 값(type — value는 그 C++ 값, 읽기만 한다)을 VM struct 버퍼로 만든다(15장 19.13절
+    // f3d — 물리 hook의 `HitResult` 인자). 호출자가 execution.Release로 놓는다. 실패: struct가
+    // 아니면 NotFound, 대응하는 멤버가 없으면 Unsupported, 읽기 오류는 그 오류, 할당 실패는
+    // OutOfMemory다.
+    Result<sparks::VmBuffer*> StructValueToVm(sparks::VmExecution& execution, TypeId type,
+                                              const void* value) noexcept;
     // layout과 그 중첩 struct 멤버의 배치가 struct의 모든 멤버를 대응하는지다(배치 밖 멤버 — Name·
     // 컨테이너·aggregate Optional 멤버 등 — 가 없으면 참, 12절 EI2f8c: 스크립트 struct 필드는 VM이
     // 값을 쥐므로 배치 밖 멤버는 값이 사라진다).
@@ -126,9 +143,17 @@ public:
     // 거부한다)와 expected 0(Object)은 거짓이다.
     bool IsOtherTypeObject(ObjectHandle object, TypeId expected) const noexcept;
 
-    // GetContext가 돌려줄 문맥 객체다(EI3가 ScriptableComponent를 준다). null이면 문맥이 없다
-    // (GetContext가 ContractViolation). 이 Registry의 handle이어야 한다(아니면 WrongContext).
-    Result<void> SetContext(ObjectHandle context) noexcept;
+    // 문맥 이름 kind(`World` 등)가 가리킬 객체를 둔다(19.1절 f1-D2 — ScriptWorld가 World마다 문맥
+    // 객체를 둔다). null이면 비운다: 그 문맥을 읽는 명령은 ContractViolation fault이고(원인 Error는
+    // 종류마다 한 번), 경로 원천(`on World.X`)은 연결이 없다. 이미 맺은 연결은 그대로다(다시 풀 때
+    // 바뀐다). 실패: 이 Registry의 handle이 아님 WrongContext, kind가 Count 이상 InvalidArgument.
+    //
+    // 사용 예:
+    //   (void)runtime.Host().SetContext(ScriptContextKind::World, worldContext);
+    Result<void> SetContext(ScriptContextKind kind, ObjectHandle context) noexcept;
+
+    // 문맥 이름 kind에 둔 객체다(없으면 null).
+    ObjectHandle Context(ScriptContextKind kind) const noexcept;
 
     // World의 파괴 지연 대상인지 묻는 함수다(SparksBinding B12 PendingDestroy — Registry로는 Alive,
     // FunctionReflection FD8). 할당하지 않고 사용자 코드를 부르지 않는 조회여야 한다. EI3가 World로
@@ -191,6 +216,14 @@ public:
         // — 발행마다 다시 찾지 않는다, 13장 d1b2 리뷰), 아니면 빈 lease.
         Array<TypeLease> structTypes;
         Array<usize> structLayouts;
+        // Changed 원천(18절 e1-D2)이면 참이다: target은 통지 대상(저장 필드 FieldId 또는 계산 속성
+        // getter FunctionId), reader는 값을 읽는 필드 묶음 번호(GETF id —
+        // VmSession::ReadHostField), bank·slots는 그 창 배치다. 그때 field·schema·ops는 비어 있다.
+        bool changed = false;
+        Guid target{};
+        uint64 reader = 0;
+        uint8 bank = 0;
+        uint8 slots = 0;
     };
 
     // 묶음 id(Bind 결과 — 1부터)의 엔진 Event다(없으면 nullptr).
@@ -226,15 +259,14 @@ public:
                        Array<uint64>& refs, Array<sparks::VmBuffer*>& buffers) noexcept;
 
     // Sparks 이벤트 `EMIT`의 인자 창(call — OnScriptEventEmitted의 창)을 발행 frame에 쓴다(13장
-    // 17.6절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
+    // 17.6–17.7절 d2d — 함수 인자와 같은 변환: ReadArgument, 수학 값은 ValuesFromSlots). frame은
     // parameters 배치로 construct된 칸이고 ops는 그 값 연산이다. event는 원인 로그의 이름이다.
-    // 결과: 담을 수 없는 값(float 범위 밖 성분 등)·창 모양 불일치는 원인 로그 뒤 ContractViolation,
-    // 할당 실패는 call.Fail(OutOfMemory) 뒤 None이다. 실패해도 frame은 construct된 상태라 호출자가
-    // destroy한다.
-    sparks::VmFaultKind EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
-                                             Span<const ParameterSchema> parameters,
-                                             Span<const RuntimeParameterOps> ops,
-                                             void* frame) noexcept;
+    // 실패(원인 로그 뒤): 엔진 값으로 담을 수 없는 값(float 범위 밖 성분 등)은 InvalidArgument,
+    // 창이 매개변수 목록과 맞지 않으면(남는 칸 — 손상) CorruptData, 할당 실패는 OutOfMemory다.
+    // 실패해도 frame은 construct된 상태라 호출자가 destroy한다.
+    Result<void> EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
+                                      Span<const ParameterSchema> parameters,
+                                      Span<const RuntimeParameterOps> ops, void* frame) noexcept;
 
     // 엔진 Event 연결 통지를 받을 곳이다(13장 d1-D3 — ScriptRuntime의 구독 표). 비어 있으면
     // 통지를 받기만 한다(구독 없음 — host만 쓰는 시험).
@@ -258,6 +290,20 @@ public:
     void SetEventEmitSink(EventEmitSink sink, void* context) noexcept {
         emitSink_ = sink;
         emitContext_ = context;
+    }
+
+    // VM 조각 끝 통지(OnFragmentEnded — 18절 e1b)를 받을 곳이다(ScriptRuntime의 Changed 칸 판정).
+    // null이면 아무것도 하지 않는다.
+    using FragmentEndSink = void (*)(void* context, bool suppressed) noexcept;
+    void SetFragmentEndSink(FragmentEndSink sink, void* context) noexcept {
+        fragmentSink_ = sink;
+        fragmentContext_ = context;
+    }
+
+    void OnFragmentEnded(bool suppressed) noexcept override {
+        if (fragmentSink_ != nullptr) {
+            fragmentSink_(fragmentContext_, suppressed);
+        }
     }
 
     Result<void> OnEventConnected(uint64 publisher, uint64 binding,
@@ -402,10 +448,16 @@ private:
         uint32 flags = 0;
         // 진단 로그의 표시 이름이다(모듈 문자열 — 모듈은 runtime보다 오래 산다).
         StringView name;
+        // Context: 문맥 종류(19.1절 f1-D1).
+        ScriptContextKind context = ScriptContextKind::World;
         // NativeFunction: 함수를 찾은 타입의 lease와 그 함수 schema·연산표.
         TypeLease functionOwner;
         const FunctionSchema* function = nullptr;
         const RuntimeFunctionOps* functionOps = nullptr;
+        // NativeFunction: generic 함수의 타입 인자 TypeId(첫 ClassRef 인자 — 0이면 generic 아님)와
+        // 결과 null 금지 표지(서술자 결과가 `x` — ScriptNonNull)다(19.7절 f2c-D3·D4).
+        TypeId typeArgument{};
+        bool nonNull = false;
         // Field: 값이 수학 미러면 그 표 항목이다(12절 EI2f4 — 잎 경로로 읽고 쓴다).
         const script_math::MathMirror* mirror = nullptr;
         // Field: 값이 엔진 struct면 그 host 배치 번호다(12절 EI2f5c — 아니면 Max). Optional 필드는
@@ -536,6 +588,11 @@ private:
         ScriptHost& host;
         uint64 viewer;
     };
+    // 감시 Field 참조(request.changed)의 Changed 원천을 묶는다(18절 e1-D2): out.id의 필드 묶음이
+    // 통지 대상이어야 한다(저장 필드는 fieldFlags의 Notify, 계산 속성은 getter Notify). 대상마다
+    // 원천 하나(처음 묶은 참조 이름이 정규 key)이고 out.changes·out.eventKey를 채운다.
+    Result<void> BindChanged(const sparks::VmBindRequest& request, uint32 fieldFlags,
+                             sparks::VmHostBinding& out, StringBuilderBase& reason) noexcept;
     // 계산 속성 Field 참조를 getter·setter FunctionId로 묶는다(12절 EI2f7 — 모양·형식·서술자 대조).
     Result<void> BindComputed(const sparks::VmBindRequest& request, Binding& binding,
                               sparks::VmHostBinding& out, StringBuilderBase& reason) noexcept;
@@ -705,7 +762,9 @@ private:
     Allocator* allocator_;
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
-    ObjectHandle context_{};
+    // 문맥 종류별 객체와, 비어 있음을 이미 알렸는지다(종류마다 Error 한 번).
+    ObjectHandle contexts_[static_cast<usize>(ScriptContextKind::Count)] = {};
+    bool contextMissingReported_[static_cast<usize>(ScriptContextKind::Count)] = {};
     PendingDestroyQuery pendingQuery_ = nullptr;
     void* pendingContext_ = nullptr;
     LifetimeBundleQuery bundleQuery_ = nullptr;
@@ -733,6 +792,8 @@ private:
     EventLinkSink eventSink_{};
     EventEmitSink emitSink_ = nullptr;
     void* emitContext_ = nullptr;
+    FragmentEndSink fragmentSink_ = nullptr;
+    void* fragmentContext_ = nullptr;
     // VM struct 값 쓰기의 중첩 수다(자기 참조 struct — 상자 원소마다 새 쓰기 — 의 C 스택 방어,
     // XF-D31: 엔진 값의 깊이는 Core 붙이기가 정확히 막는다).
     usize writeNesting_ = 0;

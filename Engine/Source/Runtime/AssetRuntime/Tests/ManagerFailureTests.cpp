@@ -10,9 +10,9 @@
 #include <string.h>
 
 // AssetManager 실패·경계 시험이다(Docs/Design/AssetSystem 11.7절 3·6·13): Discard Busy(열린
-// ConstructionContext)로 Closing에 머무름과 되살리기, 첫 Discard 뒤 Busy인 Discarding(퇴출된 id의
-// 새 로드·Discarding 단위로 생긴 늦은 간선 진단), 모든 할당 지점의 실패 뒤 일관성, 수명 위반
-// Fatal(살아 있는 lease·소유 스레드 밖 파괴·scope 소멸).
+// ConstructionContext)로 Closing에 머무름과 되살리기(티켓·상주 lease — 11.7절 16), 첫 Discard 뒤
+// Busy인 Discarding(퇴출된 id의 새 로드·Discarding 단위로 생긴 늦은 간선 진단), 모든 할당 지점의
+// 실패 뒤 일관성, 수명 위반 Fatal(살아 있는 lease·소유 스레드 밖 파괴·scope 소멸).
 using namespace rocks;
 
 namespace rocks::test {
@@ -64,6 +64,23 @@ bool AddListTo(ManagerRig& rig, ObjectHandle owner, ObjectHandle target) noexcep
     return registry.InsertReferenceAt(access, owner, list, list.Size(), target).IsOk();
 }
 
+// Discard 관찰자 안에서 방금 Discard한 에셋의 상주 lease를 얻어 본다(11.7절 16 — Discarding이 된
+// 단위는 지금 패키지가 없어 NotReady다).
+struct ResidentProbe {
+    AssetManager* manager = nullptr;
+    uint32 calls = 0;
+    ErrorCode error = ErrorCode::None;
+};
+
+void ProbeResident(Span<const AssetId> assets, void* user) noexcept {
+    ResidentProbe& probe = *static_cast<ResidentProbe*>(user);
+    ++probe.calls;
+    for (const AssetId asset : assets) {
+        auto lease = probe.manager->AcquireResidentLease(asset);
+        probe.error = lease ? ErrorCode::None : lease.Error();
+    }
+}
+
 } // namespace
 
 // Discard Busy(11.7절 3): 단위의 첫 패키지 Discard가 Busy면 아무것도 바뀌지 않아 Closing으로 남고
@@ -96,6 +113,69 @@ TEST(AssetManager_DiscardBusyKeepsClosing) {
     pending.Reset();
     REQUIRE(rig.Pump());
     CHECK(!rig.IsLoaded(1) && rig.UnitCount() == 0);
+}
+
+// 상주 lease(11.7절 16): 상주 에셋에 scope 없는 lease를 만들고(lease 계수 + 1), 상주가 아니면
+// 로드를 시작하지 않고 NotReady다. 매니페스트에 없는 id NotFound, 시작 전 InvalidArgument, Shutdown
+// 뒤 ShuttingDown. Closing(Discard Busy) 단위에서 얻으면 다음 Pump가 되살리고, 놓으면 다시
+// Closing을 거쳐 Discard된다.
+TEST(AssetManager_AcquireResidentLease) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ManagerRig rig(env);
+    rig.scene.Add(1);
+    rig.scene.Add(2);
+    REQUIRE(rig.Cook());
+    {
+        AssetManager idle(rig.config);
+        CHECK(idle.AcquireResidentLease(FixedId(1)).Error() == ErrorCode::InvalidArgument);
+    }
+
+    REQUIRE(rig.Start());
+    AssetManager& manager = *rig.manager;
+    CHECK(manager.AcquireResidentLease(FixedId(9)).Error() == ErrorCode::NotFound);
+    CHECK(manager.AcquireResidentLease(FixedId(2)).Error() == ErrorCode::NotReady);
+    REQUIRE(rig.Settle());
+    CHECK(!rig.IsLoaded(2));
+    CHECK(rig.UnitCount() == 0);
+
+    UniquePtr<ConstructionContext> pending;
+    {
+        LoadTicket ticket = rig.Request(1);
+        REQUIRE(rig.Settle());
+        auto lease = manager.AcquireResidentLease(FixedId(1));
+        REQUIRE(lease);
+        CHECK(lease.Value().Asset() == FixedId(1));
+        CHECK(lease.Value().Object() == rig.AssetObject(1));
+        CHECK(rig.UnitOf(1).info.leases == 1);
+        REQUIRE(HoldPending(rig, pending, rig.AssetObject(1)));
+    }
+
+    // 보유가 없어 Closing이다(Discard Busy). 그 사이 얻은 lease가 다음 Pump에서 되살린다.
+    REQUIRE(rig.Pump());
+    CHECK(rig.UnitOf(1).info.state == ResidentUnitState::Closing);
+    {
+        auto revived = manager.AcquireResidentLease(FixedId(1));
+        REQUIRE(revived);
+        REQUIRE(rig.Pump());
+        CHECK(rig.UnitOf(1).info.state == ResidentUnitState::Resident);
+        CHECK(rig.UnitOf(1).info.leases == 1);
+    }
+
+    // 관찰자 안(같은 Pump에 Discarding이 된 단위)에서는 NotReady다.
+    ResidentProbe probe;
+    probe.manager = &manager;
+    auto observer = manager.AddDiscardObserver(&ProbeResident, &probe);
+    REQUIRE(observer);
+    pending.Reset();
+    REQUIRE(rig.Pump());
+    REQUIRE(rig.Pump());
+    CHECK(!rig.IsLoaded(1) && rig.UnitCount() == 0);
+    CHECK(probe.calls == 1 && probe.error == ErrorCode::NotReady);
+    REQUIRE(manager.RemoveDiscardObserver(observer.Value()));
+    CHECK(manager.AcquireResidentLease(FixedId(1)).Error() == ErrorCode::NotReady);
+    REQUIRE(manager.Shutdown());
+    CHECK(manager.AcquireResidentLease(FixedId(1)).Error() == ErrorCode::ShuttingDown);
 }
 
 // Discarding(11.7절 3): 순환 단위 1 ↔ 2에서 1의 Discard는 성공하고 2가 Busy면 단위는 Discarding이고

@@ -16,6 +16,7 @@ struct PhaseLog {
     static constexpr usize Capacity = 16;
 
     OsFileDragPhase phases[Capacity] = {};
+    usize phasePaths[Capacity] = {};
     usize count = 0;
     usize paths = 0;
     bool accept = true;
@@ -25,6 +26,7 @@ struct PhaseLog {
             [this](OsFileDragPhase phase, IntVec2, Span<const String> dropped) noexcept {
                 if (count < Capacity) {
                     phases[count] = phase;
+                    phasePaths[count] = dropped.Size();
                 }
 
                 ++count;
@@ -35,6 +37,11 @@ struct PhaseLog {
 
     bool Is(usize index, OsFileDragPhase phase) const noexcept {
         return index < count && index < Capacity && phases[index] == phase;
+    }
+
+    // index번째 단계가 받은 경로 수다.
+    usize PathsAt(usize index) const noexcept {
+        return index < count && index < Capacity ? phasePaths[index] : 0;
     }
 };
 
@@ -111,6 +118,42 @@ TEST(PlatformWindow_OsFileDragSessionEndsOnceOnDrop) {
     CHECK(!session.BeginDrop(InsidePoint));
     CHECK(!session.Drop(InsidePoint, Span<const String>(paths, 1)));
     CHECK(log.count == 8 && log.Is(7, OsFileDragPhase::Leave));
+}
+
+TEST(PlatformWindow_OsFileDragSessionPassesEnterPaths) {
+    SystemAllocator allocator;
+    PhaseLog log;
+    OsFileDragSession session;
+    session.SetHandler(log.Handler());
+    String first(allocator);
+    String second(allocator);
+    REQUIRE(first.TryAssign("C:/Content/Rock.png"));
+    REQUIRE(second.TryAssign("C:/Content/Notes.txt"));
+    const String paths[] = {Move(first), Move(second)};
+    // Enter 경로는 처리기 Enter에 가고 Over에는 가지 않는다(36.10절 개정 4).
+    REQUIRE(session.Enter(true, true, InsidePoint, Span<const String>(paths, 2)));
+    CHECK(session.Over(true, InsidePoint));
+    CHECK(log.Is(0, OsFileDragPhase::Enter) && log.PathsAt(0) == 2 && log.PathsAt(1) == 0);
+    // 복사 허용이 사라졌다 돌아오면 다시 Enter에도 같은 경로를 넘긴다.
+    CHECK(!session.Over(false, InsidePoint));
+    CHECK(session.Over(true, InsidePoint));
+    CHECK(log.Is(2, OsFileDragPhase::Leave) && log.Is(3, OsFileDragPhase::Enter) &&
+          log.PathsAt(3) == 2);
+    // Leave 뒤 경로는 놓았다 — 경로 없는 Enter는 빈 경로다.
+    session.Leave();
+    REQUIRE(session.Enter(true, true, InsidePoint));
+    CHECK(log.Is(6, OsFileDragPhase::Enter) && log.PathsAt(6) == 0);
+    // Drop 뒤에도 놓는다(다음 세션의 다시 Enter에 옛 경로가 가지 않는다).
+    REQUIRE(session.Enter(true, true, InsidePoint, Span<const String>(paths, 1)));
+    REQUIRE(session.BeginDrop(InsidePoint));
+    CHECK(session.Drop(InsidePoint, Span<const String>(paths, 2)));
+    const usize dropped = log.count;
+    CHECK(log.Is(dropped - 1, OsFileDragPhase::Drop) && log.PathsAt(dropped - 1) == 2);
+    REQUIRE(session.Enter(true, true, InsidePoint));
+    CHECK(log.PathsAt(log.count - 1) == 0);
+    // 파일 목록이 아닌 원본은 경로를 쥐지 않는다.
+    CHECK(!session.Enter(false, true, InsidePoint, Span<const String>(paths, 2)));
+    CHECK(!session.Over(true, InsidePoint));
 }
 
 TEST(PlatformWindow_OsFileDragSessionReplacesHandlerAfterCallback) {

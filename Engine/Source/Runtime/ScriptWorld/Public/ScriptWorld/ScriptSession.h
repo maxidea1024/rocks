@@ -83,11 +83,18 @@ public:
         return modules_.Size();
     }
 
-private:
-    // Start 완료 관찰자다(user는 묶인 World).
+    // BindWorld가 runtime에 두는 World 관찰자다(user는 묶인 World). ScriptWorldSubsystem이 관찰자를
+    // 자기 것으로 바꿔 WorldService handle을 가로채고 그 밖의 handle을 이 함수로 넘긴다(15-EI3f
+    // 19.5절 f2b-D4).
+    //
+    // OnStartCompleted: 보류했던 Start의 완료를 World::CompleteExternalStart로 알린다(거부는 Error
+    // 로그 — bridge 버그나 다른 World의 handle).
     static void OnStartCompleted(void* user, ObjectHandle handle) noexcept;
-    // Tick 중지 관찰자다(EI3b2 D5 — user는 묶인 World, 외부 Tick 등록을 뺀다).
+    // OnTicksStopped: Tick 계열 fault·격리 객체의 외부 Tick 등록을 뺀다(EI3b2 D5 — 이미 파괴·
+    // 회수된 객체는 조용히 넘기고 그 밖의 거부는 Warning 로그).
     static void OnTicksStopped(void* user, ObjectHandle handle) noexcept;
+
+private:
     // 바깥 수명 진입 경계(World 진입 계수 — EI3b2 D2)와 PendingDestroy 조회(D4)다(user는 묶인
     // World).
     static void OnEntryBegin(void* user) noexcept;

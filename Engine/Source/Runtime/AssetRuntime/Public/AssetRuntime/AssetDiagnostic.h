@@ -241,14 +241,13 @@ enum class AssetDiagnosticCode : uint16 {
     UnresolvedEntityReference,
     // 레벨 저장 검증(Docs/Design/LevelPackage/06-World.ko.md 6.4절 — World LevelDiagnosticCode의
     // 같은 이름 값, 오류): 다른 Level·World 밖 객체를 Object 참조로 가리킨다(LD6), LevelScript 둘
-    // 이상·levelScript가 이 Level의 Actor가 아님(LD5), 배치 참조 행 무결성(Prefab D22),
-    // 비EditorOnly 객체의 부착 부모·root·강한 참조가 EditorOnly 클래스 객체다(쿠킹에서 사라진다),
-    // 펼친 프리팹 소속 객체를 weak로 가리킨다(배치 참조 행 PF5f 전 — Docs/Design/Prefab 14.7절).
-    // 편집기 저장과 쿠킹이 낸다(쿠킹 본문 로드 위반은 CorruptPackage).
+    // 이상·levelScript가 이 Level의 Actor가 아님(LD5), 비EditorOnly 객체의 부착 부모·root·강한
+    // 참조가 EditorOnly 클래스 객체다(쿠킹에서 사라진다), 펼친 프리팹 소속 객체를 행으로 담을 수
+    // 없는 자리(Map·Set 항목 안)의 weak로 가리킨다(Docs/Design/Prefab 14.8절). 편집기 저장과 쿠킹이
+    // 낸다(쿠킹 본문 로드 위반은 CorruptPackage).
     CrossLevelReference,
     DuplicateLevelScript,
     LevelScriptNotInLevel,
-    PlacementReferenceRowInvalid,
     EditorOnlyAttachment,
     EditorOnlyRoot,
     EditorOnlyStrongReference,
@@ -260,8 +259,9 @@ enum class AssetDiagnosticCode : uint16 {
     SoundGraphNoFinish,
     // 프리팹 원형(Docs/Design/Prefab 3.11·11.7절, 모두 오류): 노드 정보가 본문 NodeTable과 다르다,
     // NodeGuid가 0이거나 겹친다, 원형에 저장할 수 없는 노드(Transient·Deprecated 클래스·Level
-    // 파생·Actor가 아닌 root·Outer 있는 root)다, 원형 밖 World 참조(강한·weak·이벤트 바인딩
-    // 대상·SoftEntityId)다, 노드 수가 MaxPrefabNodes를 넘는다.
+    // 파생·Actor가 아닌 root·Outer 있는 root — 저장 입력의 variant·중첩 모양 위반도 이
+    // 코드, 15.12절)다, 원형 밖 World 참조(강한·weak·이벤트 바인딩 대상·SoftEntityId)다, 노드 수가
+    // MaxPrefabNodes를 넘는다(중첩 인스턴스 수가 MaxPrefabNestedInstances를 넘는 것도 이 코드).
     PrefabNodeTableMismatch,
     PrefabDuplicateNodeGuid,
     PrefabUnsaveableNode,
@@ -294,7 +294,16 @@ enum class AssetDiagnosticCode : uint16 {
     // 자동 저장 복구(19.9절 7, 오류): 원래 파일 상태가 자동 저장 때와 다르다(그 뒤 다른 경로로
     // 저장됨·지워짐·새 패키지가 저장됨 — StaleHandle). 항목을 남긴다(새 파일을 낡은 사본으로 덮지
     // 않는다).
-    StaleAutosave
+    StaleAutosave,
+    // 프리팹 variant·중첩(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.3절, 모두 오류):
+    // 기준·중첩 사슬이 자기에게 돌아온다(편집 InvalidArgument·로드 CorruptPackage), 기준 사슬
+    // 길이·중첩 깊이 한도 초과(CapacityExceeded), 기준·중첩 prefab이 없다(MissingDependency),
+    // 본문에서 중첩 노드로 가는 참조 행 한도 초과(CapacityExceeded).
+    PrefabCycle,
+    PrefabDepthExceeded,
+    PrefabMissingBase,
+    PrefabMissingNested,
+    PrefabCrossReferenceLimit
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

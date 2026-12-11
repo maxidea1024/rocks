@@ -770,8 +770,9 @@ TEST(PrefabAsset_ContentRevisionDeterministic) {
     REQUIRE(scene.Encode(roots, again) == ErrorCode::None);
     CHECK(base == ComputePrefabContentRevision(again.bytes.View(), again.nodeInfo.View()));
 
-    // 형식 고정(11.4절 byte열): 도메인 길이 u32 LE·byte, 본문 길이 u64 LE·byte, 노드 수 u32 LE,
-    // 노드마다 GuidBytes(node)·kind 1 byte·GuidBytes(subobject).
+    // 형식 고정(11.4절·15.3절 v2 byte열): 도메인 길이 u32 LE·byte, 본문 길이 u64 LE·byte, 노드 수
+    // u32 LE, 노드마다 GuidBytes(node)·kind 1 byte·GuidBytes(subobject), 빈 구성(base 0 16 byte, 빈
+    // override 집합 u32 0 일곱, nested 수 0, crossReferences 수 0).
     {
         auto little = [](ContentHasher& hasher, uint64 value, usize size) noexcept {
             uint8 bytes[sizeof(uint64)];
@@ -781,7 +782,7 @@ TEST(PrefabAsset_ContentRevisionDeterministic) {
 
             hasher.Update(Span<const uint8>(bytes, size));
         };
-        const StringView domain("Rocks.Prefab.Content.v1");
+        const StringView domain("Rocks.Prefab.Content.v2");
         ContentHasher hasher;
         little(hasher, domain.ByteCount(), sizeof(uint32));
         hasher.Update(
@@ -794,6 +795,12 @@ TEST(PrefabAsset_ContentRevisionDeterministic) {
             const uint8 kind = static_cast<uint8>(info.kind);
             hasher.Update(Span<const uint8>(&kind, 1));
             hasher.Update(GuidBytes(info.subobject).View());
+        }
+
+        hasher.Update(GuidBytes(Guid{}).View());
+        constexpr usize EmptyCompositionCounts = 7 + 2;
+        for (usize index = 0; index < EmptyCompositionCounts; ++index) {
+            little(hasher, 0, sizeof(uint32));
         }
 
         CHECK(base == hasher.Finish());
@@ -815,7 +822,7 @@ TEST(PrefabAsset_ContentRevisionDeterministic) {
         nodes[1].kind = PrefabNodeKind::ClassSubobject;
         nodes[1].subobject = Guid{0xCull, 0xDull};
         auto golden = ContentHash::ParseHex(
-            "a0b3a4a9da38a7aa5181c1c4144d91e009f6de8cd21a693e407900365f46131b");
+            "16fcb02fc364677e859457da759ce35cd932d0c21ded3a176d3daf17d84f3a2d");
         REQUIRE(golden);
         CHECK(ComputePrefabContentRevision(Span<const uint8>(body),
                                            Span<const PrefabNodeInfo>(nodes)) == golden.Value());

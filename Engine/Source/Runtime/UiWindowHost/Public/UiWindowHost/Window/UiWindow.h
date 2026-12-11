@@ -23,6 +23,7 @@
 namespace rocks::ui {
 
 class UiWindowModalService;
+class UiWindowSystemModalService;
 class UiWindowSet;
 
 // OS 창 하나와 그 UI 상태다(Docs/Design/UiToolkit 33.5절 — UE SWindow와 그 FGenericWindow 연결).
@@ -86,6 +87,9 @@ private:
     Application app_;
     InputAdapter adapter_;
     input::InputQueue queue_;
+    // 모달 프레임 동안 막힌 이 창의 창 상태 이벤트다(Docs/Design/UiToolkit 33.17절 — 다음 Step
+    // 갱신이 대기 입력보다 먼저 넣는다).
+    Array<input::InputEvent> held_;
     Array<uint8> consumed_;
     DrawBatch batch_;
     SurfaceRecorder surfaces_;
@@ -135,6 +139,8 @@ private:
     SharedPtr<NativeWindowAttention> attention_;
     // 이 창이 owner인 모달 창 서비스다(41.3절 — UiWindowSet::Add가 단다).
     SharedPtr<UiWindowModalService> modal_;
+    // 이 창이 owner인 시스템 모달 서비스다(RocksStrata 23장 STD59 — UiWindowSet::Add가 단다).
+    SharedPtr<UiWindowSystemModalService> systemModal_;
     // 모달에 막혀 입력을 정리했다(풀리면 기억한 초점을 되돌린다 — 41.3절).
     bool modalBlocked_ = false;
     WeakPtr<Element> focusBeforeModal_;

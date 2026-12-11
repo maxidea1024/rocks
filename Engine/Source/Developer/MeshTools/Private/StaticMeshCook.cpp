@@ -20,6 +20,7 @@
 #include <Physics/PhysicsShapeCook.h>
 #include <Platform/Memory.h>
 
+#include "CookPhysicsSettings.h"
 #include "MeshCookCommon.h"
 
 // 정적 메시 쿠킹 처리기다(Docs/Design/MeshAnimationAssets 5.5.2절 — MA2b2).
@@ -786,13 +787,10 @@ static_assert(StaticMeshNuggetMaxTriangleSlots == MaxCookedTriangleSlots,
               "the nugget slot limit must match the physics cooked slot limit");
 
 MeshColorFormat StaticMeshColorFormat(const TargetProfile& profile) noexcept {
-    for (const String& backend : profile.graphicsBackends) {
-        if (backend.View() == StringView("OpenGL")) {
-            return MeshColorFormat::UByte4Unorm;
-        }
-    }
-
-    return MeshColorFormat::Bgra8Unorm;
+    // 미리보기 OpenGL 장치도 쿠킹 메시를 그린다(GLES에 BGRA 정점 형식이 없다 — Renderer 31.10절
+    // RS8c2).
+    return TargetProfileServesBackend(profile, "OpenGL") ? MeshColorFormat::UByte4Unorm
+                                                         : MeshColorFormat::Bgra8Unorm;
 }
 
 bool StaticMeshProfileHasDevice(const TargetProfile& profile) noexcept {
@@ -1236,7 +1234,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
     // StaticMeshCookedTriangleWarningSetting).
     for (usize index = 0; index < convexInputs.Size(); ++index) {
         const auto setting = static_cast<uint32>(index);
-        if (!convexInputs[index].transform.IsValid()) {
+        if (ConvexBakeUsesIdentity(convexInputs[index].transform)) {
             if (auto warned =
                     mesh_cook::CookWarn(context, AssetDiagnosticCode::InvalidSetting, setting);
                 !warned) {
@@ -1411,8 +1409,7 @@ Result<void> StaticMeshCookProcessor::Cook(CookContext& context) const noexcept 
 void StaticMeshCookProcessor::WriteSettingsKey(NuggetKeyWriter& writer,
                                                const AssetIndexEntry& entry) const noexcept {
     (void)entry;
-    writer.WriteF32(physics_.collisionMarginFraction);
-    writer.WriteF32(physics_.collisionMarginMax);
+    cook_physics::WriteCookedShapeFormatKey(writer, physics_);
 }
 
 Result<void> StaticMeshCookProcessor::SetPhysicsSettings(const PhysicsSettings& settings) noexcept {
@@ -1426,23 +1423,13 @@ Result<void> StaticMeshCookProcessor::SetPhysicsSettings(const PhysicsSettings& 
 
 Result<void> ConfigureStaticMeshCookPhysics(StaticMeshCookProcessor& processor,
                                             const config::ConfigContext* settings) noexcept {
-    if (settings == nullptr) {
-        Log::Error(LogStaticMeshCook,
-                   "The host settings did not boot; static mesh physics shapes cannot be cooked "
-                   "with the project physics settings");
-        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    auto physics =
+        cook_physics::FindCookPhysicsSettings(settings, LogStaticMeshCook, "static mesh");
+    if (!physics) {
+        return Result<void>::Failure(physics.Error());
     }
 
-    const void* physics = settings->FindSettings(GeneratedType<PhysicsSettings>::Id());
-    if (physics == nullptr) {
-        Log::Error(LogStaticMeshCook,
-                   "The physics settings are not registered in the host settings; static mesh "
-                   "physics shapes cannot be cooked with the project physics settings");
-        return Result<void>::Failure(ErrorCode::NotFound);
-    }
-
-    if (auto set = processor.SetPhysicsSettings(*static_cast<const PhysicsSettings*>(physics));
-        !set) {
+    if (auto set = processor.SetPhysicsSettings(*physics.Value()); !set) {
         Log::Error(LogStaticMeshCook, "The project physics settings are invalid ({Error})",
                    ErrorCodeName(set.Error()));
         return set;

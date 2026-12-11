@@ -127,6 +127,10 @@ TEST(MaterialCook_TranslationKeyInvalidation) {
     MaterialTranslationTarget high;
     high.quality = MaterialQualityLevel::High;
     auto quality = KeyOf(env, keys, first.document, masked, {}, high);
+    // 프로젝트 셰이더 설정(Renderer 32.4절 RS9a2 — 키 layout 6)도 번역 대상 칸이다.
+    MaterialTranslationTarget bottomNormal;
+    bottomNormal.clearCoatBottomNormal = true;
+    auto setting = KeyOf(env, keys, first.document, masked, {}, bottomNormal);
     MaterialStaticParameterValue flag;
     flag.parameterId = StaticParameterId;
     flag.value = true;
@@ -138,10 +142,12 @@ TEST(MaterialCook_TranslationKeyInvalidation) {
     auto graph = KeyOf(env, keys, larger.document, masked);
     REQUIRE(opaque);
     REQUIRE(quality);
+    REQUIRE(setting);
     REQUIRE(statics);
     REQUIRE(graph);
     CHECK(!(opaque.Value() == key.Value()));
     CHECK(!(quality.Value() == key.Value()));
+    CHECK(!(setting.Value() == key.Value()));
     CHECK(!(statics.Value() == key.Value()));
     CHECK(!(graph.Value() == key.Value()));
 
@@ -425,9 +431,9 @@ TEST(MaterialCook_TranslationValueOriginsAndArtifact) {
     CHECK(!artifact.traits.IsEmpty());
 
     // 구조 검증: 표 크기 안이면 통과, 파라미터 표가 작으면 CorruptData다.
-    CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{ParameterSlot + 1, 0, 0}));
-    CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{ParameterSlot, 0, 0}).Error() ==
-          ErrorCode::CorruptData);
+    CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{ParameterSlot + 1, 0, 0, 0}));
+    CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{ParameterSlot, 0, 0, 0})
+              .Error() == ErrorCode::CorruptData);
 
     // 프로그램 밖 연산(Select)은 해석이 손상으로 본다(artifact 변환까지 가지 않는다).
     CHECK(ReadEdited(env, parts.View(), [](MaterialTranslationValue& probe) noexcept {
@@ -540,7 +546,7 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     CHECK(artifact.constants[1].kind == MaterialConstantSlotKind::DoubleOffset);
     CHECK(artifact.constants[2].instruction == 1);
 
-    const MaterialArtifactTables tables{DoubleParameterIndex + 1, MaterialTextureIndex + 1, 0};
+    const MaterialArtifactTables tables{DoubleParameterIndex + 1, MaterialTextureIndex + 1, 0, 0};
     CHECK(ValidateMaterialArtifact(artifact, tables));
     // 손상: Double 명령의 칸이 Value, TextureSize 아닌 명령이 Texture를 읽음, 텍스처 번호가 표 밖.
     artifact.constants[0].kind = MaterialConstantSlotKind::Value;
@@ -549,8 +555,8 @@ TEST(MaterialCook_ArtifactFromHandValue) {
     artifact.program[1].op = MaterialConstantOp::Abs;
     CHECK(ValidateMaterialArtifact(artifact, tables).Error() == ErrorCode::CorruptData);
     artifact.program[1].op = MaterialConstantOp::TextureSize;
-    CHECK(ValidateMaterialArtifact(
-              artifact, MaterialArtifactTables{DoubleParameterIndex + 1, MaterialTextureIndex, 0})
+    CHECK(ValidateMaterialArtifact(artifact, MaterialArtifactTables{DoubleParameterIndex + 1,
+                                                                    MaterialTextureIndex, 0, 0})
               .Error() == ErrorCode::CorruptData);
 
     // 파라미터 텍스처 slot인데 파라미터 번호가 없으면 InvalidArgument다.
@@ -578,6 +584,12 @@ TEST(MaterialCook_ArtifactFromHandValue) {
         const uint32 singleParameter[] = {0};
         MaterialArtifactLinks singleLinks;
         singleLinks.parameters = singleParameter;
+        // SubsurfaceProfile 단계는 단계마다 profile 번호 하나를 받는다.
+        const uint32 singleProfile[] = {0};
+        if (op == IrOp::SubsurfaceProfile) {
+            singleLinks.subsurfaceProfiles = singleProfile;
+        }
+
         MaterialArtifact converted(env.allocator);
         const bool expected = op == IrOp::Constant || IsMaterialConstantProgramOp(op);
         CHECK(MakeMaterialArtifact(single, env.names, singleLinks, converted).IsOk() == expected);

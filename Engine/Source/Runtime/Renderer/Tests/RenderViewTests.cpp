@@ -1,5 +1,7 @@
 #include "RendererTestMaterials.h"
 
+#include "../../../../Shaders/Shared/SubsurfaceProfileLayout.h"
+
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/MatrixFactory.h>
 #include <Core/Math/Matrix4.h>
@@ -419,10 +421,54 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(constants.invBufferSize.x == 1.0f / 200.0f && constants.invBufferSize.y == 1.0f / 400.0f);
     CHECK(constants.renderSize.x == 100.0f && constants.invRenderSize.y == 1.0f / 100.0f);
     CHECK(constants.stateFrameIndex == 9 && constants.frameIndexMod8 == 1);
+    // Subsurface 투과 기준 거리(32.3절 RS9a1): 기본 0.15 m, [0.05, 1]로 자르고 유한하지 않으면
+    // 거부한다.
+    CHECK(constants.subsurfaceTransmittanceDistance ==
+          render::DefaultSubsurfaceTransmittanceDistance);
+    desc.subsurfaceTransmittanceDistance = 0.4f;
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceTransmittanceDistance == 0.4f);
+    desc.subsurfaceTransmittanceDistance = 0.01f;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceTransmittanceDistance ==
+          render::MinSubsurfaceTransmittanceDistance);
+    desc.subsurfaceTransmittanceDistance = 3.0f;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceTransmittanceDistance ==
+          render::MaxSubsurfaceTransmittanceDistance);
+    desc.subsurfaceTransmittanceDistance = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
+    // subsurface view 표지(32.6.13절 RS9b2a·RS9b2b): Deferred view만 profile 이중 반사 lobe이고,
+    // 산란은 Deferred ∧ enable ∧ 배율 > 0이다(Forward+는 enable이어도 끔).
+    desc.subsurfaceTransmittanceDistance = render::DefaultSubsurfaceTransmittanceDistance;
+    desc.renderPath = render::RenderPath::ForwardPlus;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags == 0u);
+    desc.renderPath = render::RenderPath::Deferred;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags ==
+          (render::SubsurfaceViewDualSpecular | render::SubsurfaceViewScattering));
+    desc.subsurfaceEnable = false;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    render::FillViewConstants(render::MakeRenderView(desc).Value(), view, 9, constants);
+    CHECK(constants.subsurfaceViewFlags == render::SubsurfaceViewDualSpecular);
+    desc.subsurfaceEnable = true;
+    desc.subsurfaceScale = 0.0f;
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = -2.0f;
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == render::MinSubsurfaceScale);
+    CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = 4.0f;
+    // UE r.SSS.Scale처럼 1보다 큰 배율은 자르지 않는다(산란 반경을 키운다).
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == 4.0f);
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
+    desc.subsurfaceScale = NumericLimits<float>::Max() * 2.0f;
+    CHECK(render::ValidateViewDesc(desc) != nullptr);
 }
 
-// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight 여섯(26.6절·28장·30.2절),
-// 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은 이름 다른 선언은 실패다.
+// 시험 5d: 공유 slot 등록 — 빈 표에 View·Scene·ShadowDepth·Fog·SkyAtmosphere·SkyLight
+// 여섯(26.6절·28장·30.2절), 다시 부르면 같은 선언이라 그대로(재시작), Freeze 뒤 빈 표는 실패, 같은
+// 이름 다른 선언은 실패다.
 TEST(Renderer_SharedConstantSlotRegistration) {
     constexpr usize RendererSlotCount = 6;
     render::SharedConstantSlotTable table;

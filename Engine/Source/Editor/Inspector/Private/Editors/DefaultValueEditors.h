@@ -1,0 +1,71 @@
+#pragma once
+
+#include <Inspector/InspectorValueEditors.h>
+
+namespace rocks::editor {
+
+// 기본 값 칸 공장이다(Docs/Design/RocksStrata 29장 STD112 — RegisterDefaultValueEditors가
+// 등록한다). 대상 값이 다르면(item.undetermined) "Multiple Values" 모양이다(29.4절 3).
+
+// bool: 체크 상자(다르면 미정 상태 — UE SPropertyEditorBool).
+Result<InspectorValueCell> MakeBoolValue(const InspectorValueArgs& args) noexcept;
+
+// 정수 8종·실수 2종: 숫자 칸(끌기는 끌기 명령 하나 — UE SPropertyEditorNumeric).
+Result<InspectorValueCell> MakeNumericValue(const InspectorValueArgs& args) noexcept;
+
+// Utf8String·Name: 글자 상자(Enter·초점 잃음에 쓴다, 다르면 빈 글자 + 힌트 — UE
+// SPropertyEditorText).
+Result<InspectorValueCell> MakeTextBoxValue(const InspectorValueArgs& args) noexcept;
+
+// enum: 콤보(숨김 열거자 제외, 표시 이름 — UE SPropertyEditorCombo).
+Result<InspectorValueCell> MakeEnumValue(const InspectorValueArgs& args) noexcept;
+
+// 벡터(Vec2·Vec2d·Vec3·Vec3d·Vec4·Vec4d·IntVec2·IntVec3): 성분 칸(축 색 — 성분 확정은 그 멤버 Set,
+// 끌기는 그 멤버 끌기 — UE FMathStructCustomization, 29장 ST6b3a 세부 4).
+Result<InspectorValueCell> MakeVectorValue(const InspectorValueArgs& args) noexcept;
+
+// Rotator·Rotatord: Roll·Pitch·Yaw 칸(벡터와 같은 규칙).
+Result<InspectorValueCell> MakeRotatorValue(const InspectorValueArgs& args) noexcept;
+
+// Quat·Quatd: Euler 칸(확정은 새 quaternion 네 멤버 SetMembers, 끌기는 ST6d까지 끔).
+Result<InspectorValueCell> MakeQuatValue(const InspectorValueArgs& args) noexcept;
+
+// Color·LinearColor: 색 견본 + 선택기(닫힐 때 네 채널 SetMembers 한 번, 취소는 쓰지 않음 — UE
+// FColorStructCustomization).
+Result<InspectorValueCell> MakeColorValue(const InspectorValueArgs& args) noexcept;
+
+// Optional(원본이 부른다 — 모양이 원본 몫이라 등록부 밖): 모두 unset이면 "Set to Value" 단추,
+// 대상마다 다르면 "Multiple States" 콤보("Set all to Value"·"Set all to None"), 모두 set이면 안쪽
+// 칸(inner — 안쪽 형식 공장, 없으면 생략) 뒤 지우기 단추, 읽지 못하면 빈 칸이다(UE
+// SPropertyEditorOptional — 29장 ST6b3c 세부 3).
+Result<InspectorValueCell> MakeOptionalValue(const InspectorValueArgs& args,
+                                             const InspectorShape& shape,
+                                             InspectorValueFactory inner) noexcept;
+
+// InstancedStruct: 형 콤보("None" + 담을 수 있는 struct 후보 표시 이름 — 고르면 SetInstancedType,
+// 대상마다 형이 다르면 고름 없음 — UE SInstancedStructPicker, 29장 ST6b3c 세부 4).
+Result<InspectorValueCell> MakeInstancedStructValue(const InspectorValueArgs& args) noexcept;
+
+// ClassReference: 클래스 콤보("None"(NoClear면 없음) + 고를 수 있는 클래스 표시 이름 — 고르면 Set,
+// 대상마다 다르면 고름 없음 — UE SPropertyEditorClass, 29장 ST6b3d 세부 3).
+Result<InspectorValueCell> MakeClassValue(const InspectorValueArgs& args) noexcept;
+
+// ObjectReference·WeakObjectReference: 검색 콤보("None"(NoClear면 없음) + 레벨 객체 후보 — 펼칠
+// 때마다 다시 읽는다, 고르면 Set) 뒤 Use Selected·찾아가기 단추(UE SPropertyMenuActorPicker·
+// SPropertyEditorAsset Actor 모양, 29장 ST6b3d 세부 4).
+Result<InspectorValueCell> MakeObjectValue(const InspectorValueArgs& args) noexcept;
+
+// AssetId·SoftObjectReference: 객체 참조 칸과 같은 모양이다(후보는 에셋 색인, Use Selected는 Asset
+// Browser 선택, 찾아가기는 Asset Browser에서 보이기 — UE SPropertyEditorAsset, 29장 ST6b3d 세부 5).
+// Soft 값의 객체 경로가 비어 있지 않으면 고름 없음이다.
+Result<InspectorValueCell> MakeAssetValue(const InspectorValueArgs& args) noexcept;
+
+// 에셋 문서의 ObjectReference·WeakObjectReference(FieldHandle::PicksAssets): 에셋 칸 모양이고
+// 고르면 그 에셋을 열어 대표 객체 handle을 쓴다(UE SPropertyEditorAsset UObject 모양, 29장 ST6b3d
+// 세부 6). MakeObjectValue가 고른다(등록부 공장이 아니다).
+Result<InspectorValueCell> MakeAssetObjectValue(const InspectorValueArgs& args) noexcept;
+
+// Text·Guid·Digest256: 읽기 전용 글자(Text 편집은 현지화 키 문맥이 필요해 후속 — 29.7절).
+Result<InspectorValueCell> MakeReadOnlyValue(const InspectorValueArgs& args) noexcept;
+
+} // namespace rocks::editor

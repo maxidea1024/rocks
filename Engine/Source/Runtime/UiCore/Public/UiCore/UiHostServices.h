@@ -13,10 +13,14 @@
 #include <UiCore/WindowAttentionService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/StyleRegistry.h>
+#include <UiCore/SystemModalService.h>
 #include <UiCore/Styles/MetricStyles.h>
 #include <UiCore/TextInputService.h>
 
 namespace rocks::ui {
+
+// UI 에셋 해석기(UiFramework — Docs/Design/UiToolkit 41.16절 2항)다. UiCore는 포인터로만 든다.
+class UiAssetResolver;
 
 // 창 호스트가 UI에 주는 서비스 묶음이다(Docs/Design/UiToolkit 20.2절). Application마다 하나이고
 // Application이 루트(툴팁 임시 호스트 포함)에 단다. Element는 Element::FindUiHostServices로
@@ -59,9 +63,24 @@ public:
     // 모달 창 서비스다(41.3절 — 이 창이 owner인 모달 창을 연다).
     void SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept;
     const SharedPtr<ModalWindowService>& ModalWindows() const noexcept;
+    // 시스템 모달 서비스다(Docs/Design/RocksStrata 23장 STD59 — 이 창을 owner로 OS 모달 대화상자를
+    // 연다).
+    void SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
+    const SharedPtr<SystemModalService>& SystemModal() const noexcept;
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
+
+    // UI 에셋 해석기다(41.16절 2·4항 — Application::SetAssetResolver가 넣는다). 소유하지 않는다.
+    // 대상이 바뀌면 StyleRevision이 오른다(이미 붙은 Image가 다음 측정의 ApplyStyles에서 lease를
+    // 다시 얻는다). 없으면 null이다. Application만 부른다 — 붙은 수(해석기 소멸 Fatal 검사)는
+    // Application::SetAssetResolver가 센다. 직접 부르면 그 검사가 빠진다.
+    void SetAssetResolver(UiAssetResolver* resolver) noexcept;
+    UiAssetResolver* AssetResolver() const noexcept;
+    // 해석기 revision이다(41.16절 3항 — Application이 PrepareLayout 앞에서 넣는다). StyleRevision에
+    // 더해져 에셋이 Ready·Failed가 되면 전체를 다시 측정한다. 해석기를 바꾸면 0부터 다시 센다(합은
+    // 줄지 않는다).
+    void SetAssetRevision(uint64 revision) noexcept;
 
     // 스타일 등록부와 활성 앱 스타일 집합 이름이다(20.11절 — UE FAppStyle). 집합은 찾을 때마다
     // 이름으로 푼다(같은 이름으로 다시 등록한 집합을 본다). 바꾸면 StyleRevision이 오른다. 이름을
@@ -165,7 +184,10 @@ private:
     SharedPtr<LinkService> link_;
     SharedPtr<WindowAttentionService> attention_;
     SharedPtr<ModalWindowService> modalWindows_;
+    SharedPtr<SystemModalService> systemModal_;
     FrameTime time_{};
+    UiAssetResolver* assetResolver_ = nullptr;
+    uint64 assetRevision_ = 0;
     SharedPtr<StyleRegistry> registry_;
     String appStyle_;
     Array<Delegate<void()>> teardown_;

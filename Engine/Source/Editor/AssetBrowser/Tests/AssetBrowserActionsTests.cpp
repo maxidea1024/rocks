@@ -3,12 +3,19 @@
 #include "../Private/Actions/AssetBrowserActions.h"
 #include "../Private/Model/AssetBrowserModel.h"
 
+#include <AssetDatabase/AssetImporter.h>
 #include <AssetDatabase/LogicalPath.h>
+#include <Base/NumericLimits.h>
 #include <AssetTestFixtures/EditableAssets.generated.h>
 #include <AssetTestFixtures/EditableAssets.h>
+#include <Core/Text/NameComponent.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <LevelAssets/LevelAssetsModule.h>
 #include <Localization/TextContext.h>
 #include <TestSupport/Test.h>
+#include <World/World.h>
+
+#include <initializer_list>
 
 // Asset Browser 조작 흐름 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.5절 ST8a5b 10):
 // 디스크 임시 프로젝트(시험 원본 Base·Derived·Hero·Villain·Leaf — Hero가 Base·Derived를, Villain이
@@ -18,6 +25,10 @@
 // 번 묻기·아니오면 취소, 중간 실패에서 멈춤, undo·redo 고를 경로와 편집 버리기, 실패 갈래, 수명
 // 표지가 죽은 뒤 답한 콜백 무시를 본다. 임포트 단계(23장 23.3절 5): 되돌리기 문구는 만든 패키지
 // 이름("Undo Import 'Rock'"·여러 출력이면 개수), undo는 고를 것 없음, redo는 만든 패키지를 고른다.
+// 임포트 흐름(23장 23.4절 세부): 이름 정리·같은 일괄 고유 이름·임포터 없는 파일 실패 줄·묶음 하나,
+// 충돌 답마다(Overwrite·Replace·Keep Both·Skip·Cancel·applyToAll 갈래 규칙), Replace의 참조 거부·
+// 새 임포트 실패 시 되살림, 별칭 점유는 묻지 않고 Keep Both, 편집 버리기 한 번, 재임포트. OS 끌기
+// 받을 파일 수(23.5절 세부 5): 확장자 기본 임포터가 있는 경로 수.
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -28,6 +39,7 @@ using namespace rocks::asset_test;
 using namespace rocks::asset_database_test;
 using namespace rocks::editor_set_test;
 using namespace rocks::editor_session_test;
+using namespace rocks::import_test;
 using editor::AssetBrowserActionKind;
 using editor::AssetBrowserActionResult;
 using editor::AssetBrowserActions;
@@ -35,6 +47,11 @@ using editor::AssetBrowserDeleteChoice;
 using editor::AssetBrowserDeletePrompt;
 using editor::AssetBrowserFailure;
 using editor::AssetBrowserFailureKind;
+using editor::AssetBrowserImportAnswer;
+using editor::AssetBrowserImportChoice;
+using editor::AssetBrowserImportConflict;
+using editor::AssetBrowserImportFailureList;
+using editor::AssetBrowserImportFailureReason;
 using editor::AssetBrowserModel;
 using editor::AssetBrowserPrompter;
 using editor::AssetOperationReport;
@@ -46,7 +63,9 @@ namespace {
 class FakePrompter final : public AssetBrowserPrompter {
 public:
     explicit FakePrompter(Allocator& allocator) noexcept
-        : referencers(allocator), failures(allocator), failurePaths(allocator) {
+        : referencers(allocator), failures(allocator), failurePaths(allocator),
+          conflictAnswers(allocator), conflictPath(allocator), importReasons(allocator),
+          importSources(allocator), importDiagnostics(allocator) {
     }
 
     void ConfirmDelete(const AssetBrowserDeletePrompt& prompt,
@@ -94,6 +113,66 @@ public:
         (void)failurePaths.TryPushBack(Move(copy));
     }
 
+    void ResolveImportConflict(const AssetBrowserImportConflict& conflict,
+                               ImportConflictCallback&& onAnswer) noexcept override {
+        ++conflictAsked;
+        lastOverwrite = conflict.overwrite;
+        lastMore = conflict.more;
+        (void)conflictPath.TryAssign(conflict.path);
+        // 답이 다 떨어지면 Cancel이다.
+        const AssetBrowserImportAnswer answer = nextAnswer < conflictAnswers.Size()
+                                                    ? conflictAnswers[nextAnswer++]
+                                                    : AssetBrowserImportAnswer{};
+        if (defer) {
+            pendingConflict = Move(onAnswer);
+            pendingAnswer = answer;
+            return;
+        }
+
+        (void)onAnswer.ExecuteIfBound(answer);
+    }
+
+    // 미룬 충돌 답을 지금 준다(실제 대화상자처럼 나중에 콜백한다 — 한 번 쓰고 지운다).
+    bool ReleaseConflict() noexcept {
+        ImportConflictCallback callback = Move(pendingConflict);
+        return callback.ExecuteIfBound(pendingAnswer);
+    }
+
+    // 미룬 편집 버리기 답을 지금 준다(한 번 쓰고 지운다).
+    bool ReleaseDiscard() noexcept {
+        ConfirmCallback callback = Move(pendingDiscard);
+        return callback.ExecuteIfBound(discardAnswer);
+    }
+
+    void ShowImportFailures(const AssetBrowserImportFailureList& list) noexcept override {
+        ++importShown;
+        importHidden = list.hidden;
+        importReasons.Clear();
+        importSources.Clear();
+        importDiagnostics.Clear();
+        for (const editor::AssetBrowserImportFailure& failure : list.failures) {
+            (void)importReasons.TryPushBack(failure.reason);
+            (void)importDiagnostics.TryPushBack(failure.diagnostic);
+            String copy(importSources.GetAllocator());
+            (void)copy.TryAssign(failure.source.View());
+            (void)importSources.TryPushBack(Move(copy));
+        }
+    }
+
+    // 다음 충돌 답들을 정한다(앞에서부터 하나씩 쓴다).
+    void Answer(std::initializer_list<AssetBrowserImportAnswer> answers) noexcept {
+        conflictAnswers.Clear();
+        nextAnswer = 0;
+        for (const AssetBrowserImportAnswer& answer : answers) {
+            (void)conflictAnswers.TryPushBack(answer);
+        }
+    }
+
+    // 실패 줄 source 끝이 name인지다.
+    bool FailedFile(usize index, StringView name) const noexcept {
+        return index < importSources.Size() && importSources[index].View().EndsWith(name);
+    }
+
     AssetBrowserDeleteChoice deleteChoice = AssetBrowserDeleteChoice::Delete;
     bool discardAnswer = true;
     bool defer = false;
@@ -114,6 +193,19 @@ public:
     Array<String> failurePaths;
     DeleteCallback pendingDelete;
     ConfirmCallback pendingDiscard;
+    ImportConflictCallback pendingConflict;
+    AssetBrowserImportAnswer pendingAnswer;
+    Array<AssetBrowserImportAnswer> conflictAnswers;
+    usize nextAnswer = 0;
+    usize conflictAsked = 0;
+    bool lastOverwrite = false;
+    bool lastMore = false;
+    String conflictPath;
+    usize importShown = 0;
+    usize importHidden = 0;
+    Array<AssetBrowserImportFailureReason> importReasons;
+    Array<String> importSources;
+    Array<AssetDiagnosticCode> importDiagnostics;
 };
 
 // /Engine 삭제 시험 패키지 id다.
@@ -167,6 +259,41 @@ struct ActionsScene {
 
     Sources sources;
     SessionScene scene;
+    FakePrompter prompter;
+    AssetBrowserActions actions;
+    DoneProbe done;
+    bool ready = false;
+};
+
+// 시험 임포터 표로 연 장면과 흐름이다(withSources면 시험 원본 다섯도 둔다).
+struct ImportActionsScene {
+    ImportActionsScene(AssetEnv& env, const char* projectTag, const char* engineTag,
+                       bool withSources) noexcept
+        : sources(env.allocator), made(!withSources || MakeSources(env, sources)),
+          fixture(env, projectTag, engineTag, true, false, withSources ? &sources : nullptr),
+          prompter(env.allocator), actions(env.allocator, fixture.scene.session, prompter),
+          done(env.allocator) {
+        ready = made && fixture.ready;
+    }
+
+    // SourceArt/name에 text를 쓰고 그 절대 경로를 path에 둔다(path가 이미 있으면 그대로 — 앞서
+    // 만든 StringView 배열이 계속 가리키게).
+    bool Put(StringView name, StringView text, String& path) noexcept {
+        if (path.IsEmpty()) {
+            path = fixture.SourcePath(name);
+        }
+
+        return fixture.PutSource(name, text);
+    }
+
+    AssetId IdAt(StringView path) noexcept {
+        const AssetIndexEntry* entry = fixture.scene.Entry(path);
+        return entry == nullptr ? AssetId{} : entry->id;
+    }
+
+    Sources sources;
+    bool made;
+    editor_import_test::ImportSessionScene fixture;
     FakePrompter prompter;
     AssetBrowserActions actions;
     DoneProbe done;
@@ -234,6 +361,42 @@ TEST(AssetBrowserActions_Duplicate) {
     REQUIRE(fixture.actions.Redo(fixture.done.Callback()));
     CHECK(fixture.done.Selected(0, "/Game/Derived1") &&
           fixture.scene.Entry("/Game/Derived1") != nullptr);
+}
+
+// "New Level"(24장 STD68): <폴더>/NewLevel을 만들고 고른 뒤 이름 편집(renameFirst)이다. 차 있으면
+// NewLevel1이고, 되돌리기는 Create 단계 하나(undo는 만든 레벨을 지운다)다. `/Engine` 폴더는 세션이
+// 거부해 실패 알림(General)이고 아무것도 바뀌지 않는다.
+TEST(AssetBrowserActions_CreateLevel) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    ActionsScene fixture(env, "actions-create-level", "actions-create-level-engine");
+    REQUIRE(fixture.ready);
+    const editor::AssetOperationHistory& history = fixture.scene.session.History();
+
+    REQUIRE(fixture.actions.CreateLevel("/Game", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 1 && fixture.done.changed && fixture.done.renameFirst &&
+          fixture.done.select.Size() == 1 && fixture.done.Selected(0, "/Game/NewLevel"));
+    CHECK(fixture.scene.Entry("/Game/NewLevel") != nullptr);
+    CHECK(history.UndoCount() == 1);
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Create 'NewLevel'"));
+
+    REQUIRE(fixture.actions.CreateLevel("/Game", fixture.done.Callback()));
+    CHECK(fixture.done.renameFirst && fixture.done.Selected(0, "/Game/NewLevel1"));
+    CHECK(fixture.scene.Entry("/Game/NewLevel1") != nullptr);
+
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(fixture.done.changed && fixture.scene.Entry("/Game/NewLevel1") == nullptr &&
+          fixture.scene.Entry("/Game/NewLevel") != nullptr);
+
+    REQUIRE(fixture.actions.CreateLevel("/Engine", fixture.done.Callback()));
+    CHECK(fixture.done.calls == 4 && !fixture.done.changed && fixture.done.select.IsEmpty());
+    REQUIRE(fixture.prompter.failures.Size() == 1);
+    CHECK(fixture.prompter.failures[0] == AssetBrowserFailureKind::General);
+    CHECK(fixture.scene.Entry("/Engine/NewLevel") == nullptr);
+    CHECK(!fixture.actions.IsBusy());
 }
 
 TEST(AssetBrowserActions_DeleteFlow) {
@@ -500,6 +663,338 @@ TEST(AssetBrowserActions_ImportHistory) {
     REQUIRE(scene.session.Import(cliff.View(), "/Game/Cliff", report));
     CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
                   "Undo Import 2 Items"));
+}
+
+TEST(AssetBrowserActions_ImportNames) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportActionsScene fixture(env, "actions-import-names", "actions-import-names-engine", false);
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.fixture.scene;
+    FakePrompter& prompter = fixture.prompter;
+    const editor::AssetOperationHistory& history = scene.session.History();
+    REQUIRE(scene.MakeDirectory(scene.project.Root(), "/SourceArt/A") &&
+            scene.MakeDirectory(scene.project.Root(), "/SourceArt/B"));
+
+    // 공백은 '_', 글자·숫자가 아닌 첫 문자는 접두, 같은 일괄의 같은 이름은 Rock1, 64 byte로 자름,
+    // 기본 임포터 없는 파일은 실패 줄이다.
+    String spaced(env.allocator);
+    String first(env.allocator);
+    String second(env.allocator);
+    String hidden(env.allocator);
+    String longName(env.allocator);
+    String notes(env.allocator);
+    String longFile(env.allocator);
+    for (usize at = 0; at < 70; ++at) {
+        REQUIRE(longFile.TryAppend("a"));
+    }
+
+    REQUIRE(longFile.TryAppend(".trock"));
+    REQUIRE(fixture.Put("My Rock.trock", "value=1\n", spaced) &&
+            fixture.Put("A/Rock.trock", "value=2\n", first) &&
+            fixture.Put("B/Rock.trock", "value=3\n", second) &&
+            fixture.Put("_hidden.trock", "value=4\n", hidden) &&
+            fixture.Put(longFile.View(), "value=5\n", longName) &&
+            fixture.Put("notes.txt", "text\n", notes));
+    const StringView files[] = {spaced.View(), first.View(),  second.View(),
+                                notes.View(),  hidden.View(), longName.View()};
+    REQUIRE(fixture.actions.Import(files, "/Game", fixture.done.Callback()));
+    String expectedLong(env.allocator);
+    REQUIRE(expectedLong.TryAssign("/Game/"));
+    for (usize at = 0; at < MaxNameComponentBytes; ++at) {
+        REQUIRE(expectedLong.TryAppend("a"));
+    }
+
+    CHECK(fixture.done.calls == 1 && fixture.done.changed && fixture.done.select.Size() == 5);
+    CHECK(fixture.done.Selected(0, "/Game/My_Rock") && fixture.done.Selected(1, "/Game/Rock") &&
+          fixture.done.Selected(2, "/Game/Rock1") &&
+          fixture.done.Selected(3, "/Game/Asset_hidden") &&
+          fixture.done.Selected(4, expectedLong.View()));
+    CHECK(fixture.fixture.ValueOf(fixture.IdAt("/Game/Rock1")) == 3);
+    REQUIRE(prompter.importShown == 1 && prompter.importReasons.Size() == 1);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::NoImporter &&
+          prompter.FailedFile(0, "notes.txt") && prompter.importHidden == 0);
+    CHECK(prompter.conflictAsked == 0);
+
+    // 한 동작은 기록 하나다(undo 한 번에 모두 사라진다).
+    REQUIRE(history.UndoCount() == 1 && history.PeekUndo()->steps.Size() == 5);
+    CHECK(ShowsAs(AssetBrowserActions::HistoryLabel(env.allocator, history.PeekUndo(), true),
+                  "Undo Import 5 Items"));
+    REQUIRE(fixture.actions.Undo(fixture.done.Callback()));
+    CHECK(scene.Entry("/Game/My_Rock") == nullptr && scene.Entry("/Game/Rock1") == nullptr);
+
+    // `/Game` 밖은 동작 전체가 실패 알림이다.
+    REQUIRE(fixture.actions.Import(files, "/Engine", fixture.done.Callback()));
+    CHECK(!fixture.done.changed && prompter.failures.Size() == 1 &&
+          prompter.failures[0] == AssetBrowserFailureKind::General && prompter.importShown == 1);
+}
+
+TEST(AssetBrowserActions_ImportConflicts) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportActionsScene fixture(env, "actions-import-conflict", "actions-import-conflict-engine",
+                               true);
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.fixture.scene;
+    FakePrompter& prompter = fixture.prompter;
+    AssetBrowserActions& actions = fixture.actions;
+    const editor::AssetOperationHistory& history = scene.session.History();
+    String rock(env.allocator);
+    REQUIRE(fixture.Put("Rock.trock", "value=1\n", rock));
+    const StringView rockOnly[] = {rock.View()};
+    REQUIRE(actions.Import(rockOnly, "/Game", fixture.done.Callback()));
+    const AssetId rockId = fixture.IdAt("/Game/Rock");
+    REQUIRE(!rockId.IsNull() && history.UndoCount() == 1);
+
+    // Overwrite(같은 임포터의 소유 기록): 제자리 재임포트 — id 유지, 기록 없음.
+    REQUIRE(fixture.Put("Rock.trock", "value=5\n", rock));
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, false}});
+    REQUIRE(actions.Import(rockOnly, "/Game", fixture.done.Callback()));
+    CHECK(prompter.conflictAsked == 1 && prompter.lastOverwrite && !prompter.lastMore &&
+          prompter.conflictPath.View() == "/Game/Rock");
+    CHECK(fixture.IdAt("/Game/Rock") == rockId && fixture.fixture.ValueOf(rockId) == 5 &&
+          fixture.done.Selected(0, "/Game/Rock") && history.UndoCount() == 1);
+
+    // Skip은 아무것도 하지 않고 실패 줄도 없다. Keep Both는 Rock1이다.
+    prompter.Answer({{AssetBrowserImportChoice::Skip, false}});
+    REQUIRE(actions.Import(rockOnly, "/Game", fixture.done.Callback()));
+    CHECK(!fixture.done.changed && prompter.importShown == 0);
+    prompter.Answer({{AssetBrowserImportChoice::KeepBoth, false}});
+    REQUIRE(actions.Import(rockOnly, "/Game", fixture.done.Callback()));
+    CHECK(fixture.done.Selected(0, "/Game/Rock1") && fixture.IdAt("/Game/Rock") == rockId &&
+          history.UndoCount() == 2);
+
+    // Replace(소유 기록 아님): 옛 에셋은 휴지통으로, 같은 경로에 새로 — 기록 하나(삭제 + 임포트).
+    String leaf(env.allocator);
+    REQUIRE(fixture.Put("Leaf.trock", "value=7\n", leaf));
+    const AssetId oldLeaf = fixture.IdAt("/Game/Leaf");
+    const StringView leafOnly[] = {leaf.View()};
+    prompter.Answer({{AssetBrowserImportChoice::Replace, false}});
+    REQUIRE(actions.Import(leafOnly, "/Game", fixture.done.Callback()));
+    CHECK(!prompter.lastOverwrite);
+    const AssetId newLeaf = fixture.IdAt("/Game/Leaf");
+    CHECK(!newLeaf.IsNull() && !(newLeaf == oldLeaf) && fixture.fixture.ValueOf(newLeaf) == 7);
+    const editor::AssetOperationRecord* top = history.PeekUndo();
+    REQUIRE(top != nullptr && top->steps.Size() == 2);
+    CHECK(top->steps[0].kind == editor::AssetOperationKind::Delete &&
+          top->steps[1].kind == editor::AssetOperationKind::Import);
+    REQUIRE(actions.Undo(fixture.done.Callback()));
+    CHECK(fixture.IdAt("/Game/Leaf") == oldLeaf);
+    REQUIRE(actions.Redo(fixture.done.Callback()));
+    CHECK(fixture.IdAt("/Game/Leaf") == newLeaf);
+
+    // Replace가 참조로 거부되면(Hero가 Base를 참조) 새 임포트를 하지 않는다.
+    String base(env.allocator);
+    REQUIRE(fixture.Put("Base.trock", "value=1\n", base));
+    const AssetId oldBase = fixture.IdAt("/Game/Base");
+    const StringView baseOnly[] = {base.View()};
+    const usize records = history.UndoCount();
+    prompter.Answer({{AssetBrowserImportChoice::Replace, false}});
+    REQUIRE(actions.Import(baseOnly, "/Game", fixture.done.Callback()));
+    CHECK(fixture.IdAt("/Game/Base") == oldBase && history.UndoCount() == records);
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::Failed &&
+          prompter.importDiagnostics[0] == AssetDiagnosticCode::ReferencedBy);
+
+    // Replace의 새 임포트가 실패하면 옛 에셋이 되살아나고 삭제 단계가 기록에 남지 않는다.
+    String villain(env.allocator);
+    REQUIRE(fixture.Put("Villain.trock", "value=1\nopen=bogus\n", villain));
+    const AssetId oldVillain = fixture.IdAt("/Game/Villain");
+    const StringView villainOnly[] = {villain.View()};
+    prompter.Answer({{AssetBrowserImportChoice::Replace, false}});
+    REQUIRE(actions.Import(villainOnly, "/Game", fixture.done.Callback()));
+    CHECK(fixture.IdAt("/Game/Villain") == oldVillain && history.UndoCount() == records);
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::Failed &&
+          prompter.FailedFile(0, "Villain.trock"));
+
+    // Cancel은 지금 파일과 남은 파일을 건너뛴다(앞의 것은 남는다).
+    String fresh(env.allocator);
+    REQUIRE(fixture.Put("Fresh.trock", "value=1\n", fresh));
+    const StringView cancelFiles[] = {rock.View(), fresh.View()};
+    prompter.Answer({{AssetBrowserImportChoice::Cancel, false}});
+    REQUIRE(actions.Import(cancelFiles, "/Game", fixture.done.Callback()));
+    CHECK(prompter.lastMore && scene.Entry("/Game/Fresh") == nullptr && !fixture.done.changed);
+
+    // applyToAll Overwrite는 같은 갈래(Rock·Rock1 — 소유 기록)에만 쓰이고, 다른 갈래(Villain —
+    // Replace)는 다시 묻는다.
+    String rockOne(env.allocator);
+    REQUIRE(fixture.Put("Rock1.trock", "value=9\n", rockOne));
+    REQUIRE(fixture.Put("Villain.trock", "value=1\n", villain));
+    const StringView allFiles[] = {rock.View(), rockOne.View(), villain.View()};
+    const usize asked = prompter.conflictAsked;
+    prompter.Answer(
+        {{AssetBrowserImportChoice::Overwrite, true}, {AssetBrowserImportChoice::Skip, false}});
+    REQUIRE(actions.Import(allFiles, "/Game", fixture.done.Callback()));
+    CHECK(prompter.conflictAsked == asked + 2 && !prompter.lastOverwrite);
+    CHECK(fixture.fixture.ValueOf(fixture.IdAt("/Game/Rock1")) == 9 &&
+          fixture.IdAt("/Game/Villain") == oldVillain && fixture.done.select.Size() == 2);
+}
+
+TEST(AssetBrowserActions_ImportAliasAndDiscard) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportActionsScene fixture(env, "actions-import-discard", "actions-import-discard-engine",
+                               true);
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.fixture.scene;
+    EditorAssetSession& session = scene.session;
+    EditorPackageSet& set = session.Packages();
+    FakePrompter& prompter = fixture.prompter;
+    AssetBrowserActions& actions = fixture.actions;
+    AssetOperationReport report(env.allocator);
+
+    // 별칭 점유(옮긴 Leaf의 옛 경로)는 묻지 않고 Keep Both다.
+    REQUIRE(session.Move("/Game/Leaf", "/Game/Stone", report));
+    String leaf(env.allocator);
+    REQUIRE(fixture.Put("Leaf.trock", "value=1\n", leaf));
+    const StringView leafOnly[] = {leaf.View()};
+    REQUIRE(actions.Import(leafOnly, "/Game", fixture.done.Callback()));
+    CHECK(prompter.conflictAsked == 0 && fixture.done.Selected(0, "/Game/Leaf1"));
+
+    // Overwrite 대상 둘이 열린 dirty면 편집 버리기는 한 번만 묻는다.
+    String rock(env.allocator);
+    String rockOne(env.allocator);
+    REQUIRE(fixture.Put("Rock.trock", "value=1\n", rock));
+    REQUIRE(fixture.Put("Rock1.trock", "value=1\n", rockOne));
+    const StringView pair[] = {rock.View(), rockOne.View()};
+    REQUIRE(actions.Import(pair, "/Game", fixture.done.Callback()));
+    const AssetId rockId = fixture.IdAt("/Game/Rock");
+    const AssetId rockOneId = fixture.IdAt("/Game/Rock1");
+    REQUIRE(!rockId.IsNull() && !rockOneId.IsNull());
+    REQUIRE(set.Open(rockId) && set.MarkDirty(rockId) && set.Open(rockOneId) &&
+            set.MarkDirty(rockOneId));
+    REQUIRE(fixture.Put("Rock.trock", "value=4\n", rock));
+    REQUIRE(fixture.Put("Rock1.trock", "value=6\n", rockOne));
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, true}});
+    REQUIRE(actions.Import(pair, "/Game", fixture.done.Callback()));
+    CHECK(prompter.discardAsked == 1 && prompter.lastDirty == 1);
+    CHECK(fixture.fixture.ValueOf(rockId) == 4 && fixture.fixture.ValueOf(rockOneId) == 6);
+
+    // 아니오면 그 파일과 뒤의 dirty 파일 모두 UnsavedEdits 줄이다(다시 묻지 않는다).
+    REQUIRE(set.MarkDirty(rockId) && set.MarkDirty(rockOneId));
+    prompter.discardAnswer = false;
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, true}});
+    REQUIRE(actions.Import(pair, "/Game", fixture.done.Callback()));
+    CHECK(prompter.discardAsked == 2 && prompter.importReasons.Size() == 2);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::UnsavedEdits &&
+          prompter.importReasons[1] == AssetBrowserImportFailureReason::UnsavedEdits);
+    const EditorPackageInfo* info = set.Find(rockId);
+    CHECK(info != nullptr && info->dirty);
+
+    // 재임포트: 기록 원본으로, 새 파일로, 소유 기록이 아닌 에셋은 실패 줄, dirty면 한 번 묻기.
+    prompter.discardAnswer = true;
+    REQUIRE(fixture.Put("Rock.trock", "value=8\n", rock));
+    const StringView reimport[] = {"/Game/Rock", "/Game/Hero"};
+    REQUIRE(actions.Reimport(reimport, fixture.done.Callback()));
+    CHECK(prompter.discardAsked == 3 && fixture.done.Selected(0, "/Game/Rock") &&
+          fixture.fixture.ValueOf(rockId) == 8);
+    REQUIRE(prompter.importReasons.Size() == 1);
+    CHECK(prompter.importReasons[0] == AssetBrowserImportFailureReason::Failed &&
+          prompter.FailedFile(0, "/Game/Hero"));
+    String other(env.allocator);
+    REQUIRE(fixture.Put("Other.trock", "value=11\n", other));
+    REQUIRE(actions.ReimportWithFile("/Game/Rock", other.View(), fixture.done.Callback()));
+    CHECK(fixture.done.Selected(0, "/Game/Rock") && fixture.fixture.ValueOf(rockId) == 11 &&
+          fixture.IdAt("/Game/Rock") == rockId);
+}
+
+TEST(AssetBrowserActions_ImportDeferredAnswers) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportActionsScene fixture(env, "actions-import-deferred", "actions-import-deferred-engine",
+                               true);
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.fixture.scene;
+    EditorAssetSession& session = scene.session;
+    EditorPackageSet& set = session.Packages();
+    FakePrompter& prompter = fixture.prompter;
+    AssetBrowserActions& actions = fixture.actions;
+    const editor::AssetOperationHistory& history = session.History();
+
+    String rock(env.allocator);
+    String rockOne(env.allocator);
+    String fresh(env.allocator);
+    REQUIRE(fixture.Put("Rock.trock", "value=1\n", rock));
+    REQUIRE(fixture.Put("Rock1.trock", "value=1\n", rockOne));
+    const StringView pair[] = {rock.View(), rockOne.View()};
+    REQUIRE(actions.Import(pair, "/Game", fixture.done.Callback()));
+    const AssetId rockId = fixture.IdAt("/Game/Rock");
+    const AssetId rockOneId = fixture.IdAt("/Game/Rock1");
+    REQUIRE(!rockId.IsNull() && !rockOneId.IsNull());
+    const usize calls = fixture.done.calls;
+
+    // 실제 대화상자처럼 답이 나중에 온다: 기다리는 동안 동작은 Busy, 묶음은 열려 있고, done은
+    // 불리지 않는다. 답하면 다음 파일로 이어지고 applyToAll이 남은 충돌(Rock1)에 쓰인다.
+    prompter.defer = true;
+    REQUIRE(fixture.Put("Rock.trock", "value=4\n", rock));
+    REQUIRE(fixture.Put("Rock1.trock", "value=6\n", rockOne));
+    REQUIRE(fixture.Put("Fresh.trock", "value=2\n", fresh));
+    const StringView triple[] = {rock.View(), rockOne.View(), fresh.View()};
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, true}});
+    REQUIRE(actions.Import(triple, "/Game", fixture.done.Callback()));
+    CHECK(prompter.conflictAsked == 1 && prompter.lastMore && actions.IsBusy() &&
+          session.GroupDepth() == 1 && fixture.done.calls == calls);
+    REQUIRE(prompter.ReleaseConflict());
+    CHECK(prompter.conflictAsked == 1 && !actions.IsBusy() && session.GroupDepth() == 0 &&
+          fixture.done.calls == calls + 1);
+    CHECK(fixture.fixture.ValueOf(rockId) == 4 && fixture.fixture.ValueOf(rockOneId) == 6 &&
+          scene.Entry("/Game/Fresh") != nullptr && fixture.done.select.Size() == 3);
+
+    // 편집 버리기 답이 미뤄진 Overwrite: 기다리는 동안 Busy, 답하면 이어서 끝난다.
+    REQUIRE(set.Open(rockId) && set.MarkDirty(rockId));
+    REQUIRE(fixture.Put("Rock.trock", "value=7\n", rock));
+    const StringView rockOnly[] = {rock.View()};
+    const usize discards = prompter.discardAsked;
+    prompter.Answer({{AssetBrowserImportChoice::Overwrite, false}});
+    REQUIRE(actions.Import(rockOnly, "/Game", fixture.done.Callback()));
+    REQUIRE(prompter.ReleaseConflict());
+    CHECK(prompter.discardAsked == discards + 1 && actions.IsBusy() && session.GroupDepth() == 1 &&
+          fixture.done.calls == calls + 1);
+    REQUIRE(prompter.ReleaseDiscard());
+    CHECK(!actions.IsBusy() && session.GroupDepth() == 0 && fixture.done.calls == calls + 2 &&
+          fixture.fixture.ValueOf(rockId) == 7 && fixture.IdAt("/Game/Rock") == rockId);
+
+    // 재임포트의 편집 버리기 답이 미뤄진 경우: 묶음 없이 기다렸다가 이어진다.
+    REQUIRE(set.MarkDirty(rockId));
+    REQUIRE(fixture.Put("Rock.trock", "value=9\n", rock));
+    const usize records = history.UndoCount();
+    const StringView reimport[] = {"/Game/Rock"};
+    REQUIRE(actions.Reimport(reimport, fixture.done.Callback()));
+    CHECK(prompter.discardAsked == discards + 2 && actions.IsBusy() && session.GroupDepth() == 0 &&
+          fixture.done.calls == calls + 2);
+    REQUIRE(prompter.ReleaseDiscard());
+    CHECK(!actions.IsBusy() && fixture.done.calls == calls + 3 &&
+          fixture.fixture.ValueOf(rockId) == 9 && history.UndoCount() == records);
+}
+
+TEST(AssetBrowserActions_CountImportableFiles) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetImporterTable table(env.allocator, env.types);
+    TestImporter rock(TestImporterInfo());
+    auto token = table.Register(rock);
+    REQUIRE(token);
+    const auto count = [&](std::initializer_list<StringView> names) noexcept {
+        Array<String> paths(env.allocator);
+        for (const StringView name : names) {
+            String path(env.allocator);
+            if (!path.TryAssign(name) || !paths.TryPushBack(Move(path))) {
+                return NumericLimits<usize>::Max();
+            }
+        }
+
+        return AssetBrowserActions::CountImportableFiles(table, paths.View());
+    };
+
+    CHECK(count({}) == 0);
+    // 확장자는 대소문자를 가리지 않고, 두 구분자 모두 마지막 성분만 본다.
+    CHECK(count({"D:/Art/Rock.trock", "D:\\Art\\Stone.TROCK"}) == 2);
+    // 이름 안 점은 마지막 점만 본다. 모르는 확장자·확장자 없음·끝 점은 세지 않는다.
+    CHECK(count({"D:/Art/Rock.v2.trock", "D:/Art/Rock.trock.txt"}) == 1);
+    CHECK(count({"D:/Art/Rock", "D:/Art/Rock.", "D:/Art/Notes.txt"}) == 0);
+    // 디렉터리 이름은 확장자가 없다(점 있는 부모는 보지 않는다).
+    CHECK(count({"D:/Art.v2/Rocks", "D:/Art.trock/Rocks"}) == 0);
 }
 
 } // namespace asset_browser_actions_tests_file

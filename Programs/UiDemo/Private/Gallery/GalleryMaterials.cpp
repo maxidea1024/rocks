@@ -13,6 +13,12 @@
 #include <Material/Material.h>
 #include <Object/ObjectRegistry.h>
 #include <Platform/File.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <UiWorld/MakeUiMaterialDesc.h>
+#include <UiWorld/UiAssetBrushes.h>
+#include <WorldIntegration/Materials/MaterialRenderCache.h>
+#include <WorldIntegration/Textures/TextureRenderCache.h>
 
 namespace rocks::ui::gallery {
 
@@ -30,33 +36,47 @@ static_assert(sizeof(GalleryMaterialPaths) / sizeof(GalleryMaterialPaths[0]) ==
                   static_cast<usize>(GalleryMaterial::Count),
               "Every gallery material needs a content path");
 
+// 갤러리 에셋 brush 경로다(GalleryAsset 순 — 41.16절 10항).
+constexpr StringView GalleryAssetPaths[] = {
+    "/Game/Textures/T_UiSample", "/Game/Materials/M_UiProgress", "/Game/Textures/T_UiGlassDrop"};
+// 미리 상주시키는 텍스처다(StartAssetBrushes).
+constexpr GalleryAsset ResidentGalleryTextures[] = {GalleryAsset::SampleTexture,
+                                                    GalleryAsset::GlassDropTexture};
+static_assert(sizeof(GalleryAssetPaths) / sizeof(GalleryAssetPaths[0]) ==
+                  static_cast<usize>(GalleryAsset::Count),
+              "Every gallery asset needs a content path");
+
 constexpr char LoadReason[] = "UiDemoGalleryMaterials";
+// SettleAssets가 Tick을 되풀이하는 상한이다(미리 상주시킨 에셋은 Pump·업로드·통지 몇 걸음이면
+// 끝난다 — 41.16절 10항).
+constexpr uint32 MaxSettleTicks = 64;
+
+AssetId FindByPath(const CookedManifest& manifest, StringView path) noexcept {
+    for (const CookedManifestEntry& entry : manifest.entries) {
+        if (entry.pathHint.View() == path) {
+            return entry.asset;
+        }
+    }
+
+    return AssetId{};
+}
 
 } // namespace
 
 Result<void> MakeGalleryMaterialDesc(const Material& material, Array<UiTextureId>& textures,
                                      UiMaterialDesc& desc) noexcept {
+    // 참조 텍스처 칸은 모두 NoUiTexture다(이 경로는 쿠킹 텍스처를 잇지 않는다 — 에셋 brush는
+    // UiAssetBrushes가 잇는다, 41.16절 6항).
     textures.Clear();
-    if (auto reserved = textures.TryEnsureCapacity(material.referencedTextures.Size()); !reserved) {
-        return reserved;
+    if (auto sized = textures.TryResize(material.referencedTextures.Size()); !sized) {
+        return sized;
     }
 
-    for (usize index = 0; index < material.referencedTextures.Size(); ++index) {
-        (void)textures.TryPushBack(NoUiTexture);
-    }
-
-    desc = {};
-    desc.parameters = material.parameters.View();
-    desc.artifacts = material.artifacts.View();
-    desc.formatArtifacts = material.formatArtifacts.View();
-    desc.referencedTextureCount = static_cast<uint32>(material.referencedTextures.Size());
-    desc.parameterCollectionCount = static_cast<uint32>(material.parameterCollections.Size());
-    desc.textures = textures.View();
-    return Result<void>::Success();
+    return MakeUiMaterialDesc(material, textures.View(), desc);
 }
 
 GalleryMaterials::GalleryMaterials(Allocator& allocator) noexcept
-    : allocator_(allocator), leases_(allocator) {
+    : allocator_(allocator), leases_(allocator), notices_(allocator), settledWaits_(allocator) {
 }
 
 GalleryMaterials::~GalleryMaterials() noexcept {
@@ -65,6 +85,29 @@ GalleryMaterials::~GalleryMaterials() noexcept {
 
 void GalleryMaterials::Release() noexcept {
     loaded_ = false;
+    // 에셋 brush를 먼저 닫는다: 해석기(UI id) → 머티리얼 캐시 → 텍스처 캐시(handle Retire)이고,
+    // 캐시 lease는 엔진 종료 전에 놓는다(41.16절 7항). 객체는 엔진 Shutdown 뒤에 부순다 — 읽던
+    // 요청의 늦은 OnReady(Cancelled·ShuttingDown)가 캐시를 부른다(TextureRenderCache.h·
+    // MaterialRenderCache.h 수명 계약). 해석기에 붙은 Application이 남았으면 해석기 소멸이
+    // Fatal이다 (호스트가 먼저 뗀다).
+    settledWaits_.Clear();
+    if (assetBrushes_) {
+        assetBrushes_->Shutdown();
+    }
+
+    if (materialCache_) {
+        materialCache_->Shutdown();
+    }
+
+    if (textureCache_) {
+        textureCache_->Shutdown();
+    }
+
+    lane_ = nullptr;
+    for (AssetId& asset : assets_) {
+        asset = AssetId{};
+    }
+
     for (const Material*& material : materials_) {
         material = nullptr;
     }
@@ -79,8 +122,12 @@ void GalleryMaterials::Release() noexcept {
     leases_.Clear();
     if (engine_) {
         (void)engine_->Shutdown();
-        engine_.Reset();
     }
+
+    assetBrushes_.Reset();
+    materialCache_.Reset();
+    textureCache_.Reset();
+    engine_.Reset();
 
     host_.Reset();
     RestoreRunPhase();
@@ -121,7 +168,8 @@ bool GalleryMaterials::FindCookedRoot(StringView override, String& root) noexcep
 }
 
 Result<void> GalleryMaterials::Load(ModuleLoader& modules, StringView root,
-                                    UiRenderer& renderer) noexcept {
+                                    LaneUiRenderer& renderer, render::RenderLane& lane,
+                                    const graphics::Device& device) noexcept {
     auto fail = [this](StringView step, ErrorCode error) noexcept {
         Log::Error(LogUiDemo,
                    "Gallery UI materials could not load ({Step}: {Error}); re-cook "
@@ -244,6 +292,10 @@ Result<void> GalleryMaterials::Load(ModuleLoader& modules, StringView root,
         return fail("default material", set.Error());
     }
 
+    if (auto started = StartAssetBrushes(renderer, lane, device); !started) {
+        return fail("asset brushes", started.Error());
+    }
+
     loaded_ = true;
     return Result<void>::Success();
 }
@@ -298,6 +350,195 @@ const Material* GalleryMaterials::Find(GalleryMaterial which) const noexcept {
 
 NamePool* GalleryMaterials::Names() noexcept {
     return loaded_ ? &engine_->Names() : nullptr;
+}
+
+Result<void> GalleryMaterials::StartAssetBrushes(LaneUiRenderer& renderer, render::RenderLane& lane,
+                                                 const graphics::Device& device) noexcept {
+    EngineAssetsSubsystem* assets = engine_->GetSubsystem<EngineAssetsSubsystem>();
+    AssetManager& manager = assets->Manager();
+    const CookedManifest& manifest = assets->Manifest();
+    for (usize index = 0; index < static_cast<usize>(GalleryAsset::Count); ++index) {
+        assets_[index] = FindByPath(manifest, GalleryAssetPaths[index]);
+        if (assets_[index].IsNull()) {
+            Log::Error(LogUiDemo, "Gallery asset {Path} is not in the cook",
+                       GalleryAssetPaths[index]);
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+    }
+
+    // 텍스처를 미리 상주시킨다 — 캐시 요청이 상주 revive가 되어 IO를 시간으로 기다리지 않는다
+    // (41.16절 10항, 머티리얼 M_UiProgress는 위에서 이미 쥐었다).
+    for (const GalleryAsset texture : ResidentGalleryTextures) {
+        const uint32 index = static_cast<uint32>(texture);
+        AssetRequest request;
+        request.id = assets_[index];
+        request.expectedType = GeneratedType<Texture2D>::Id();
+        auto lease = manager.LoadBlocking(request, LoadReason);
+        if (!lease) {
+            Log::Error(LogUiDemo, "Gallery asset {Path} could not load", GalleryAssetPaths[index]);
+            return Result<void>::Failure(lease.Error());
+        }
+
+        if (auto kept = leases_.TryPushBack(Move(lease.Value())); !kept) {
+            return kept;
+        }
+    }
+
+    auto textures =
+        UniquePtr<TextureRenderCache>::TryMake(allocator_, allocator_, manager, lane, device);
+    if (!textures) {
+        return Result<void>::Failure(textures.Error());
+    }
+
+    textureCache_ = Move(textures.Value());
+    auto materials =
+        UniquePtr<MaterialRenderCache>::TryMake(allocator_, allocator_, manager, *textureCache_);
+    if (!materials) {
+        return Result<void>::Failure(materials.Error());
+    }
+
+    materialCache_ = Move(materials.Value());
+    auto brushes =
+        UniquePtr<UiAssetBrushes>::TryMake(allocator_, allocator_, manager.Registry().Types(),
+                                           manifest, *textureCache_, *materialCache_, renderer);
+    if (!brushes) {
+        return Result<void>::Failure(brushes.Error());
+    }
+
+    assetBrushes_ = Move(brushes.Value());
+    lane_ = &lane;
+    return Result<void>::Success();
+}
+
+UiAssetResolver* GalleryMaterials::AssetResolver() noexcept {
+    return loaded_ ? assetBrushes_.Get() : nullptr;
+}
+
+UiAssetKey GalleryMaterials::AssetKey(GalleryAsset which) const noexcept {
+    return loaded_ && which < GalleryAsset::Count
+               ? UiAssetKey{assets_[static_cast<uint32>(which)].value}
+               : UiAssetKey{};
+}
+
+bool GalleryMaterials::Tick(GalleryAssetWait wait) noexcept {
+    if (!loaded_ || !assetBrushes_ || lane_ == nullptr) {
+        return false;
+    }
+
+    // 41.16절 7·10항 순서다. 실패는 원인을 남기고 이번 걸음의 나머지를 계속한다(다음 Tick이 다시
+    // 본다).
+    AssetManager& manager = engine_->GetSubsystem<EngineAssetsSubsystem>()->Manager();
+    if (auto pumped = manager.Pump(); !pumped) {
+        Log::Error(LogUiDemo, "Gallery asset pump failed: {Error}", ErrorCodeName(pumped.Error()));
+    }
+
+    // 업로드 기다림은 결정적으로 끝내야 하는 SettleAssets만 한다. 배경 갱신은 기다리지 않는다 — UI
+    // 스레드가 매 걸음 렌더 lane과 직렬화되지 않게, 늦은 통지는 다음 걸음이 받는다.
+    if (wait == GalleryAssetWait::Uploads) {
+        auto marker = lane_->PostMarker();
+        auto reached =
+            marker ? lane_->WaitMarker(marker.Value()) : Result<void>::Failure(marker.Error());
+        if (!reached) {
+            Log::Error(LogUiDemo, "Gallery asset uploads could not be waited for: {Error}",
+                       ErrorCodeName(reached.Error()));
+        }
+    }
+
+    // UI lane 통지의 유일한 소비자다(다른 소비자를 두면 통지를 나눠 받을 길이 먼저 있어야 한다).
+    notices_.Clear();
+    if (auto taken = lane_->Notices().TakeAll(notices_); !taken) {
+        Log::Error(LogUiDemo, "Gallery render notices could not be taken: {Error}",
+                   ErrorCodeName(taken.Error()));
+    }
+
+    (void)textureCache_->HandleNotices(notices_.View());
+    (void)textureCache_->Update();
+    (void)materialCache_->Update();
+    const bool loading = assetBrushes_->Update();
+    RunSettledWaits();
+    return loading;
+}
+
+Result<void> GalleryMaterials::SettleAssets() noexcept {
+    if (!loaded_) {
+        return Result<void>::Success();
+    }
+
+    for (uint32 tick = 0; tick < MaxSettleTicks; ++tick) {
+        if (!Tick(GalleryAssetWait::Uploads)) {
+            return Result<void>::Success();
+        }
+    }
+
+    Log::Error(LogUiDemo, "Gallery asset brushes are still loading after {Ticks} ticks",
+               MaxSettleTicks);
+    return Result<void>::Failure(ErrorCode::NotReady);
+}
+
+Result<uint64> GalleryMaterials::WhenAssetSettled(UiAssetKey key, Delegate<void()>&& run) noexcept {
+    if (!loaded_ || !assetBrushes_) {
+        return Result<uint64>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!run.IsBound() || key.IsNull()) {
+        return Result<uint64>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    SettledWait wait;
+    wait.token = nextSettledToken_++;
+    wait.key = key;
+    wait.run = Move(run);
+    const uint64 token = wait.token;
+    if (auto added = settledWaits_.TryPushBack(Move(wait)); !added) {
+        return Result<uint64>::Failure(added.Error());
+    }
+
+    return Result<uint64>::Success(token);
+}
+
+void GalleryMaterials::CancelWhenAssetSettled(uint64 token) noexcept {
+    for (usize index = 0; index < settledWaits_.Size(); ++index) {
+        if (settledWaits_[index].token == token) {
+            (void)settledWaits_.TryRemoveAt(index);
+            return;
+        }
+    }
+}
+
+void GalleryMaterials::RunSettledWaits() noexcept {
+    if (settledWaits_.IsEmpty()) {
+        return;
+    }
+
+    // 준비된 것을 먼저 모두 떼어 낸 뒤 부른다(callback이 다시 등록·취소해도 순회가 깨지지 않고,
+    // 이번 걸음에 다시 등록한 것은 다음 Tick에 본다).
+    Array<Delegate<void()>> ready(allocator_);
+    usize index = 0;
+    while (index < settledWaits_.Size()) {
+        const UiAssetState state = assetBrushes_->Find(settledWaits_[index].key);
+        // lease 없는 키(NotFound — 아직 화면에 없음)는 기다린다.
+        const bool settled =
+            state.status == UiAssetStatus::Ready ||
+            (state.status == UiAssetStatus::Failed && state.error != ErrorCode::NotFound);
+        if (!settled) {
+            ++index;
+            continue;
+        }
+
+        if (auto kept = ready.TryPushBack(Move(settledWaits_[index].run)); !kept) {
+            // 이것부터는 남겨 두고 다음 Tick에 다시 본다(run은 옮겨지지 않았다). 이미 떼어 낸 것은
+            // 아래에서 부른다.
+            Log::Error(LogUiDemo, "Gallery asset callbacks could not be queued: {Error}",
+                       ErrorCodeName(kept.Error()));
+            break;
+        }
+
+        (void)settledWaits_.TryRemoveAt(index);
+    }
+
+    for (const Delegate<void()>& run : ready) {
+        run.Execute();
+    }
 }
 
 } // namespace rocks::ui::gallery

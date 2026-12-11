@@ -13,6 +13,7 @@
 #include <RenderBase/RenderHandle.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RenderMaterialDesc.h>
+#include <Renderer/RenderSubsurfaceProfileTable.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <ShaderCore/ShaderFormatFacts.h>
 
@@ -60,7 +61,10 @@ enum class RenderMaterialReason : uint8 {
     // 판정 문맥이 없다(장치를 열기 전).
     NoContext,
     // section에 머티리얼이 없다(section 판정만 — 머티리얼 표에는 없다).
-    NoMaterial
+    NoMaterial,
+    // section 머티리얼이 Surface 영역이 아니다(decal 머티리얼 등 — section 판정만, 30.5절 개정
+    // 133).
+    NotSurfaceDomain
 };
 
 // Skip·Wait 원인 이름이다(영어 — 로그).
@@ -81,6 +85,7 @@ enum class SectionMaterialChoice : uint8 {
 struct RenderMaterial;
 
 // section 머티리얼(own — 없거나 표에 없으면 nullptr)과 엔진 기본 머티리얼(없으면 nullptr)로 고른다.
+// own이 Surface 영역이 아니면 Skip처럼 본다(메시는 표면 머티리얼만 그린다 — 30.5절 개정 133).
 // own이 Draw면 Own, Wait면 Wait다. own이 없거나 Skip이면 기본 머티리얼이 Draw일 때 EngineDefault,
 // Wait일 때 Wait, 없거나 Skip이면 판정 문맥이 없을 때(hasContext 거짓 — 장치를 열기 전) Wait, 있을
 // 때 MissingDefault다.
@@ -112,7 +117,7 @@ struct RendererMaterialContext {
 // 살린다(RenderMaterialDesc 수명 규칙).
 struct RenderMaterial {
     explicit RenderMaterial(Allocator& allocator) noexcept
-        : textures(allocator), constants(allocator) {
+        : textures(allocator), subsurfaceProfiles(allocator), constants(allocator) {
     }
 
     Span<const material::MaterialParameterInfo> parameters;
@@ -122,6 +127,11 @@ struct RenderMaterial {
     uint32 parameterCollectionCount = 0;
     // Material::referencedTextures 순(복사본)이다.
     Array<RenderTextureRef> textures;
+    // artifact 주인 번호 공간 순 subsurface profile(복사본 — 살아 있는 profile마다 사용자 하나를
+    // 잡는다)과 검증 표 크기, override(null이면 없음 — 있으면 사용자 하나)다(32.6.5절).
+    Array<RenderSubsurfaceProfileId> subsurfaceProfiles;
+    uint32 subsurfaceProfileCount = 0;
+    RenderSubsurfaceProfileId subsurfaceProfileOverride;
     // 고른 artifact(formatArtifacts가 가리키는 artifacts 번호 — 판정 문맥이 없거나 없으면
     // nullptr)다.
     const material::MaterialArtifact* artifact = nullptr;
@@ -155,18 +165,28 @@ public:
     // 오류: 할당 실패(표는 그대로).
     Result<void> Reserve(Span<const RenderMaterialAdd> adds) noexcept;
 
+    // profile 표다(32.6.5절 — 렌더러가 생성 때 준다). 머티리얼이 가리키는 profile의 행을 상수
+    // 입력으로 쓰고 사용자 수를 잡는다. null이면 profile을 가리키는 머티리얼 추가·갱신이
+    // NotFound다. 머티리얼을 넣기 전에 정하고 바꾸지 않는다(잡은 사용자 수가 그 표에 있다).
+    void SetSubsurfaceProfiles(RenderSubsurfaceProfileTable* profiles) noexcept {
+        profiles_ = profiles;
+    }
+
     // 머티리얼을 넣고 판정한다. 오류: InvalidArgument(null id, RenderIdIndexLimit 이상 index,
-    // textures 수가 referencedTextureCount와 다름), AlreadyExists(같은 index가 살아 있음),
+    // textures 수가 referencedTextureCount와 다름, subsurfaceProfiles 수가 subsurfaceProfileCount와
+    // 다름), NotFound(살아 있지 않은 profile·override), AlreadyExists(같은 index가 살아 있음),
     // StaleHandle(그 index의 지난 generation 이하), 할당 실패(표는 그대로). 쿠킹 데이터 손상은
     // 오류가 아니라 자원 Failed(판정 Skip, Log Error 한 번)다.
     Result<void> Add(RenderMaterialId id, const RenderMaterialDesc& desc) noexcept;
 
-    // 파라미터·텍스처를 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id), InvalidArgument
-    // (textures 수가 referencedTextureCount와 다름), 할당 실패(머티리얼은 그대로).
+    // 파라미터·텍스처·profile을 바꾸고 다시 판정한다. 오류: StaleHandle(살아 있지 않은 id),
+    // InvalidArgument(textures 수가 referencedTextureCount와, subsurfaceProfiles 수가 추가 때의
+    // subsurfaceProfileCount와 다름), NotFound(살아 있지 않은 profile·override), 할당
+    // 실패(머티리얼은 그대로).
     Result<void> Update(const RenderMaterialUpdate& update) noexcept;
 
-    // 머티리얼을 지운다. 오류: StaleHandle(살아 있지 않은 id), Busy(section 사용자가 남음 —
-    // 남는다).
+    // 머티리얼을 지우고 잡은 profile 사용자를 놓는다. 오류: StaleHandle(살아 있지 않은 id),
+    // Busy(section 사용자가 남음 — 남는다).
     Result<void> Remove(RenderMaterialId id) noexcept;
 
     // 판정이 Wait인 머티리얼을 다시 판정한다(텍스처 Pending → Ready 등 — 렌더러가 프레임마다
@@ -231,8 +251,20 @@ private:
                     RenderMaterialReason reason) noexcept;
     Result<void> CopyTextures(RenderMaterial& material,
                               Span<const RenderTextureRef> textures) noexcept;
+    // profiles·override가 모두 살아 있는가다(빈 표·null override는 참, profile 표가 없으면 빈 것만
+    // 참).
+    bool ProfilesLive(Span<const RenderSubsurfaceProfileId> profiles,
+                      RenderSubsurfaceProfileId override) const noexcept;
+    // material의 profile 표·override를 바꾸고 사용자 수를 옮긴다(ProfilesLive 전제). 오류: 할당
+    // 실패(그대로).
+    Result<void> ReplaceProfiles(RenderMaterial& material,
+                                 Span<const RenderSubsurfaceProfileId> profiles,
+                                 RenderSubsurfaceProfileId override) noexcept;
 
     Allocator* allocator_;
+    RenderSubsurfaceProfileTable* profiles_ = nullptr;
+    // 상수 평가의 profile 행 입력이다(Evaluate 작업 공간).
+    Array<uint32> profileRows_;
     RendererMaterialContext context_;
     bool hasContext_ = false;
     Array<uint32> generations_;

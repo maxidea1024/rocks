@@ -5,6 +5,7 @@
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
+#include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiCore/Rendering/UiSceneExtract.h>
 #include <UiRender/LaneUiRenderer.h>
 #include <UiRender/UiLaneRenderer.h>
@@ -375,6 +376,20 @@ TEST(UiRender_LaneRendererValidatesTargetsAndTextures) {
                                   .usage = UiTextureUsage::RenderTarget},
                                  {})
                   .Error() == ErrorCode::InvalidArgument);
+        // 거리장 페이지 형식(R16Float)은 화소 2 byte다 — 2×2는 8 byte, 7 byte는 거부한다.
+        CHECK(UiTextureBytesPerPixel(UiTextureFormat::R16Float) == 2);
+        const uint8 field[8]{};
+        const UiTextureDesc fieldDesc{.width = 2,
+                                      .height = 2,
+                                      .format = UiTextureFormat::R16Float,
+                                      .usage = UiTextureUsage::Dynamic};
+        CHECK(renderer.CreateTexture(fieldDesc, Span<const uint8>(field, 7)).Error() ==
+              ErrorCode::InvalidArgument);
+        auto fieldTexture = renderer.CreateTexture(fieldDesc, field);
+        REQUIRE(fieldTexture);
+        CHECK(renderer.UpdateTexture(fieldTexture.Value(), field));
+        REQUIRE(bench.Settle());
+        renderer.ReleaseTexture(fieldTexture.Value());
         // 크기를 바꾼 렌더 타깃은 id가 그대로이고 새 렌더 handle을 쓴다(옛 handle은 Retire).
         auto target = renderer.CreateRenderTarget(4, 4, UiTextureSampling::Premultiplied);
         REQUIRE(target);
@@ -744,6 +759,15 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
         CHECK(
             owner.CreateTexture({.width = 2, .height = 2, .format = UiTextureFormat::External}, {})
                 .Error() == ErrorCode::InvalidArgument);
+        NullUiRenderer null(bench.allocator);
+        CHECK(null.CreateTexture({.width = 2, .height = 2, .format = UiTextureFormat::External}, {})
+                  .Error() == ErrorCode::InvalidArgument);
+
+        // 아직 잇지 않은 handle(Pending)은 NotReady다.
+        auto reserved = bench.lane.ReserveHandle(render::RenderResourceKind::Texture);
+        REQUIRE(reserved);
+        CHECK(owner.RegisterExternalTexture(reserved.Value(), 2, 2).Error() == ErrorCode::NotReady);
+        REQUIRE(bench.lane.Retire(reserved.Value()));
 
         {
             // 다른 렌더러(같은 lane)가 이은 id다. 설명은 External·Static·Image이고 논리 크기를
@@ -766,6 +790,30 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
             CHECK(user.ResizeRenderTarget(external.Value(), 4, 4).Error() ==
                   ErrorCode::InvalidArgument);
             CHECK(user.RequestCapture(external.Value()).Error() == ErrorCode::InvalidArgument);
+            CHECK(user.IsInitialUploadComplete(external.Value()).Error() ==
+                  ErrorCode::InvalidArgument);
+            {
+                // 오프스크린 대상으로도 쓰지 않는다(렌더 타깃이 아니다).
+                DrawBatch empty(bench.allocator);
+                UiDrawBuffer wrong(bench.allocator);
+                REQUIRE(wrong.AddOffscreen(external.Value(), 64, 32, {0, 0, 0, 1}, empty));
+                FrameArena wrongArena(bench.allocator);
+                CHECK(user.RecordWindows(wrongArena, wrong).Error() == ErrorCode::InvalidArgument);
+            }
+
+            // 머티리얼 칸은 바깥 handle과 논리 크기를 Live로 받고, 해제하면 Missing이 된다.
+            const UiTextureId slots[] = {external.Value()};
+            UiMaterialDesc materialDesc;
+            materialDesc.referencedTextureCount = 1;
+            materialDesc.textures = slots;
+            auto material = user.CreateMaterial(materialDesc);
+            REQUIRE(material);
+            REQUIRE(bench.Settle());
+            const UiMaterialRow* row = bench.laneRenderer.Materials().Find(material.Value());
+            REQUIRE(row != nullptr && row->textures.Size() == 1);
+            CHECK(row->textures[0].kind == UiMaterialTextureKind::Live);
+            CHECK(row->textures[0].handle == handle);
+            CHECK(row->textures[0].extent.x == 64 && row->textures[0].extent.y == 32);
 
             // 그리기 명령은 바깥 handle과 Image 샘플을 읽는다.
             DrawBatch batch(bench.allocator);
@@ -783,10 +831,12 @@ TEST(UiRender_LaneRendererRegistersExternalTextures) {
             CHECK(copied.textures[0].handle == handle);
             CHECK(copied.textures[0].sampling == UiTextureSampling::Image);
 
-            // 해제는 id만 치운다 — handle은 살아 있다.
+            // 해제는 id만 치운다 — handle은 살아 있다. 머티리얼 칸은 Missing이다.
             user.ReleaseTexture(external.Value());
             CHECK(user.HandleOf(external.Value()).IsNull());
             REQUIRE(bench.Settle());
+            CHECK(row->textures[0].kind == UiMaterialTextureKind::Missing);
+            user.ReleaseMaterial(material.Value());
             auto state = bench.lane.Handles().State(handle);
             REQUIRE(state);
             CHECK(state.Value() == render::RenderResourceState::Ready);

@@ -1,0 +1,473 @@
+#pragma once
+
+#include <Animation/Skeleton.generated.h>
+#include <Animation/Skeleton.h>
+#include <Config/ConfigContext.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/NamePool.h>
+#include <Core/Math/Rotator.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.generated.h>
+#include <Mesh/SkeletalMesh/SkeletalMesh.h>
+#include <Mesh/SkeletalMesh/SkinnedAsset.generated.h>
+#include <Meta/TypeSchema.h>
+#include <ObjectSerialization/ObjectGraph.h>
+#include <TestSupport/Test.h>
+#include <World/Actor.generated.h>
+#include <World/Component.generated.h>
+#include <World/Level.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/SceneComponent.generated.h>
+#include <World/World.h>
+#include <Animation/AnimationClip.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.generated.h>
+#include <WorldIntegration/Actors/SkeletalMeshActor.h>
+#include <WorldIntegration/Components/AnimationClipShared.h>
+#include <WorldIntegration/Components/AnimationMode.generated.h>
+#include <WorldIntegration/Components/ClipEventPhase.generated.h>
+#include <WorldIntegration/Components/KinematicBonesUpdateToPhysics.generated.h>
+#include <WorldIntegration/Components/LodSyncComponent.generated.h>
+#include <WorldIntegration/Components/LodSyncComponent.h>
+#include <WorldIntegration/Components/LodSyncMapping.generated.h>
+#include <WorldIntegration/Components/LodSyncOption.generated.h>
+#include <WorldIntegration/Components/LodSyncTarget.generated.h>
+#include <WorldIntegration/Components/MeshComponent.generated.h>
+#include <WorldIntegration/Components/PhysicsTransformUpdateMode.generated.h>
+#include <WorldIntegration/Components/PoseableMeshComponent.generated.h>
+#include <WorldIntegration/Components/PoseableMeshComponent.h>
+#include <WorldIntegration/Components/SkeletalMeshClipEvent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.generated.h>
+#include <WorldIntegration/Components/SkeletalMeshComponent.h>
+#include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
+#include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
+#include <WorldIntegration/Components/SkinnedMeshShared.h>
+#include <WorldIntegration/WorldIntegrationSettings.h>
+#include <WorldIntegration/WorldIntegrationTypes.h>
+#include <math.h>
+#include <string.h>
+
+// skinned 메시 컴포넌트 시험 공용 도구다(Docs/Design/EngineRuntime 38.14절): World·에셋 fixture,
+// 시험 메시·클립 공유 사본, 설정 문맥. SkinnedMesh·SkeletalMesh·PoseableMesh·LodSync 시험 파일이
+// 함께 쓴다.
+namespace rocks::test::skinned_mesh_component_tests_file {
+
+constexpr rocks::AssetId HeroAsset{rocks::Guid{0x4845524f00000000ull, 1}};
+constexpr rocks::AssetId VillainAsset{rocks::Guid{0x4845524f00000000ull, 2}};
+constexpr rocks::AssetId ClipAsset{rocks::Guid{0x434c495000000000ull, 1}};
+constexpr rocks::AssetId OtherClipAsset{rocks::Guid{0x434c495000000000ull, 2}};
+constexpr rocks::AssetId ThirdClipAsset{rocks::Guid{0x434c495000000000ull, 3}};
+constexpr rocks::AssetId SkeletonAsset{rocks::Guid{0x534b454c00000000ull, 1}};
+constexpr rocks::AssetId OtherSkeletonAsset{rocks::Guid{0x534b454c00000000ull, 2}};
+constexpr int32 TooManyLods = static_cast<int32>(rocks::SkeletalMeshMaxLods);
+
+template <typename T>
+ErrorCode ErrorOf(const Result<T>& result) noexcept {
+    return result ? ErrorCode::None : result.Error();
+}
+
+template <class T>
+T* Get(rocks::Borrow<T>& borrow) noexcept {
+    auto pointer = borrow.Get();
+    return pointer ? pointer.Value() : nullptr;
+}
+
+class EmptyActor final : public rocks::Actor {
+    ROCKS_NATIVE_TYPE(EmptyActor, rocks::Actor, 0x6b1d27e94c3a5f80ull, 0x2f9e4b7c1a6d3e58ull)
+
+public:
+    explicit EmptyActor(rocks::Allocator& allocator) noexcept : rocks::Actor(allocator) {
+    }
+};
+
+struct Fixture {
+    explicit Fixture(rocks::WorldKind kind = rocks::WorldKind::Game) noexcept
+        : types(allocator), modules(types, allocator) {
+        registered = rocks::RegisterWorldIntegrationTypes(modules).IsOk();
+        if (registered) {
+            auto token = rocks::RegisterNativeClass<EmptyActor>(types);
+            registered = token.IsOk();
+            if (token) {
+                emptyToken = token.Value();
+            }
+        }
+
+        rocks::WorldDesc desc;
+        desc.name = "Skinned";
+        desc.context = {0x534b494eull, 1};
+        desc.timeStep = {1.0 / 60.0, 0.25, 8};
+        desc.kind = kind;
+        auto created = rocks::UniquePtr<rocks::World>::TryMake(allocator, allocator, types, desc);
+        if (created) {
+            world = rocks::Move(created.Value());
+        }
+    }
+
+    ~Fixture() {
+        world.Reset();
+        if (registered) {
+            CHECK(types.Unregister(emptyToken).IsOk());
+        }
+
+        CHECK(modules.Unregister().IsOk());
+    }
+
+    // 새 Actor에 SkeletalMeshComponent를 더한다(level이 있으면 그 level에).
+    ObjectHandle AddPoseable() noexcept {
+        auto spawned = world->SpawnActor<EmptyActor>(rocks::SpawnParams{});
+        if (!spawned) {
+            return {};
+        }
+
+        auto added = world->AddComponent<rocks::PoseableMeshComponent>(spawned.Value());
+        return added ? added.Value() : ObjectHandle{};
+    }
+
+    ObjectHandle AddMesh(ObjectHandle level = {}) noexcept {
+        rocks::SpawnParams params;
+        params.level = level;
+        auto spawned = world->SpawnActor<EmptyActor>(params);
+        if (!spawned) {
+            return {};
+        }
+
+        auto added = world->AddComponent<SkeletalMeshComponent>(spawned.Value());
+        return added ? added.Value() : ObjectHandle{};
+    }
+
+    rocks::SystemAllocator allocator;
+    rocks::TypeRegistry types;
+    rocks::ModuleRegistration modules;
+    rocks::TypeRegistrationToken emptyToken{};
+    bool registered = false;
+    rocks::UniquePtr<rocks::World> world;
+};
+
+constexpr double Tolerance = 1.0e-6;
+// 시험 메시 상자 (10, 20, 50) 반 크기의 대각선 길이다.
+inline const double HalfDiagonal = sqrt(3000.0);
+constexpr rocks::AssetId OtherAsset{rocks::Guid{0x4f54484552000000ull, 2}};
+constexpr rocks::AssetId RedAsset{rocks::Guid{0x5245440000000000ull, 3}};
+
+inline bool Near(double value, double expected) noexcept {
+    return fabs(value - expected) <= Tolerance;
+}
+
+// Poseable 시험 허용 오차다(local은 float — 회전 합성의 반올림).
+constexpr double PoseTolerance = 1.0e-3;
+
+inline bool PoseClose(const rocks::Vec3d& value, double x, double y, double z) noexcept {
+    return fabs(value.x - x) < PoseTolerance && fabs(value.y - y) < PoseTolerance &&
+           fabs(value.z - z) < PoseTolerance;
+}
+
+inline bool NearPoint(const rocks::Vec3d& value, double x, double y, double z) noexcept {
+    return Near(value.x, x) && Near(value.y, y) && Near(value.z, z);
+}
+
+// 이름 pool을 쓰는 에셋 Registry 선택이다(본·소켓 원문 질의 — 38.6절).
+inline rocks::RegistryOptions NamedRegistry(rocks::NamePool& pool) noexcept {
+    rocks::RegistryOptions options;
+    options.names = &pool;
+    return options;
+}
+
+// 에셋 Registry의 SkeletalMesh(슬롯 둘)와 독립 Skeleton이다(38.5절 원본). 본은 root·arm, 소켓
+// grip(arm), 스켈레톤 커브는 morph 커브 Smile 하나와 머티리얼 커브 Tint 하나다. 메시 bounds는
+// 상자 (−10, −20, 0)–(10, 20, 100)이다(확장 없음 — 반지름은 UE CalculateExtendedBounds처럼 반
+// 대각선 √3000).
+struct SkinnedAssets {
+    explicit SkinnedAssets(Fixture& fixture) noexcept
+        : names(fixture.allocator),
+          registry(fixture.allocator, fixture.types, {0x534b4153ull, 1}, NamedRegistry(names)),
+          skeleton(fixture.allocator) {
+        ready = names.Initialize(rocks::NamePoolConfig{}).IsOk();
+        auto made = registry.NewObject<rocks::SkeletalMesh>(registry.OwnerAccess(),
+                                                            rocks::TypeIdOf<rocks::SkeletalMesh>());
+        ready = ready && made.IsOk();
+        if (made) {
+            handle = made.Value().Handle();
+            root = rocks::Move(made.Value());
+        }
+
+        auto borrowed = Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        ready = ready && mesh != nullptr && AddBone(*mesh, "root", -1, rocks::Vec3d::Zero()) &&
+                AddBone(*mesh, "arm", 0, rocks::Vec3d(10.0, 0.0, 0.0));
+        if (!ready) {
+            return;
+        }
+
+        rocks::BoneSocket grip;
+        grip.name = Intern("grip");
+        grip.boneName = Intern("arm");
+        grip.relativeLocation = rocks::Vec3d(1.0, 0.0, 0.0);
+        mesh->renderData.box =
+            rocks::Box<double>{rocks::Vec3d(-10.0, -20.0, 0.0), rocks::Vec3d(10.0, 20.0, 100.0)};
+        mesh->minLod.defaultValue = 1;
+        ready = mesh->sockets.TryPushBack(grip).IsOk() && AddCurve("Smile", true) &&
+                AddCurve("Tint", false);
+        for (int slot = 0; ready && slot < 2; ++slot) {
+            ready = registry.AddElement(registry.OwnerAccess(), handle, mesh->materialSlots).IsOk();
+        }
+    }
+
+    ~SkinnedAssets() noexcept {
+        root.Reset();
+        CHECK(registry.Shutdown(registry.OwnerAccess()));
+    }
+
+    rocks::Result<rocks::Borrow<rocks::SkeletalMesh>> Write() noexcept {
+        return registry.ResolveForWrite<rocks::SkeletalMesh>(registry.OwnerAccess(), handle);
+    }
+
+    rocks::Name Intern(rocks::StringView text) noexcept {
+        auto name = names.TryIntern(text);
+        return name ? name.Value() : rocks::Name{};
+    }
+
+    bool AddBone(rocks::SkeletalMesh& mesh, rocks::StringView text, int32 parent,
+                 const rocks::Vec3d& offset) noexcept {
+        rocks::BoneHierarchy* hierarchies[] = {&mesh.bones, &skeleton.bones};
+        for (rocks::BoneHierarchy* hierarchy : hierarchies) {
+            rocks::BoneInfo bone(skeleton.curves.GetAllocator());
+            bone.name = Intern(text);
+            bone.parentIndex = parent;
+            if (!hierarchy->bones.TryPushBack(rocks::Move(bone)) ||
+                !hierarchy->referencePose.TryPushBack(
+                    rocks::Transform(rocks::Quatd::Identity(), offset, rocks::Vec3d::One()))) {
+                return false;
+            }
+        }
+
+        return skeleton.retargetModes.TryPushBack(rocks::BoneTranslationRetarget::Animation).IsOk();
+    }
+
+    bool AddCurve(rocks::StringView text, bool morph) noexcept {
+        rocks::SkeletonCurveInfo curve(skeleton.curves.GetAllocator());
+        curve.name = Intern(text);
+        curve.isMorphTarget = morph;
+        curve.isMaterial = !morph;
+        return skeleton.curves.TryPushBack(rocks::Move(curve)).IsOk();
+    }
+
+    // 공유 사본을 읽는다(package는 null — 렌더 몫 bulk 없음).
+    rocks::SharedPtr<const rocks::SkinnedMeshShared> Read(rocks::Allocator& allocator) noexcept {
+        auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
+        if (!made) {
+            return {};
+        }
+
+        auto borrowed = Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (mesh == nullptr ||
+            !rocks::ReadSkinnedMeshShared(*mesh, skeleton, nullptr, &registry, *made.Value())) {
+            return {};
+        }
+
+        return rocks::SharedPtr<const rocks::SkinnedMeshShared>(rocks::Move(made.Value()));
+    }
+
+    // 렌더 몫을 붙인 공유 사본이다(시험용 — 쿠킹 bulk 대신 직접 채운다). LOD마다 bone map
+    // {root, arm}, morph target (LOD 번호 + 1)개(이름 m0, m1, …), noDataMask 비트 LOD는 데이터
+    // 없음, inverse bind는 항등이다. skeletonId는 메시 스켈레톤 id다(단일 클립 대조).
+    rocks::SharedPtr<const rocks::SkinnedMeshShared>
+    ReadWithLods(rocks::Allocator& allocator, uint32 lodCount, uint32 noDataMask = 0,
+                 rocks::AssetId skeletonId = {}, bool rootOnlyLastLod = false) noexcept {
+        auto made = rocks::SharedPtr<rocks::SkinnedMeshShared>::TryMake(allocator, allocator);
+        if (!made) {
+            return {};
+        }
+
+        auto borrowed = Write();
+        rocks::SkeletalMesh* mesh = borrowed ? Get(borrowed.Value()) : nullptr;
+        if (mesh == nullptr ||
+            !rocks::ReadSkinnedMeshShared(*mesh, skeleton, nullptr, &registry, *made.Value())) {
+            return {};
+        }
+
+        rocks::SkinnedMeshShared& shared = *made.Value();
+        shared.skeleton = skeletonId;
+        for (uint32 lod = 0; lod < lodCount; ++lod) {
+            rocks::SkinnedMeshLodInfo info(allocator);
+            const uint16 bones[] = {0, 1};
+            if (!info.boneMap.TryAppend(rocks::Span<const uint16>(bones, 2)) ||
+                !info.requiredBones.TryAppend(rocks::Span<const uint16>(
+                    bones, rootOnlyLastLod && lod + 1 == lodCount ? 1 : 2)) ||
+                !info.morphTargets.TryResize(lod + 1) || !info.morphDriven.TryResize(lod + 1)) {
+                return {};
+            }
+
+            const char* const targetNames[] = {"m0", "m1", "m2", "m3", "m4", "m5", "m6", "m7"};
+            for (uint32 target = 0; target <= lod && target < 8; ++target) {
+                info.morphTargets[target].name = Intern(targetNames[target]);
+            }
+
+            for (uint32 target = 0; target <= lod; ++target) {
+                info.morphDriven[target] = true;
+            }
+
+            info.hasData = ((noDataMask >> lod) & 1u) == 0;
+            if (!shared.lods.TryPushBack(rocks::Move(info))) {
+                return {};
+            }
+        }
+
+        const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        if (!shared.inverseBindMatrices.TryResize(2 * sizeof(identity))) {
+            return {};
+        }
+
+        memcpy(shared.inverseBindMatrices.Data(), identity, sizeof(identity));
+        memcpy(shared.inverseBindMatrices.Data() + sizeof(identity), identity, sizeof(identity));
+        return rocks::SharedPtr<const rocks::SkinnedMeshShared>(rocks::Move(made.Value()));
+    }
+
+    rocks::NamePool names;
+    rocks::ObjectRegistry registry;
+    rocks::Skeleton skeleton;
+    ObjectHandle handle{};
+    rocks::RootRef<rocks::SkeletalMesh> root;
+    bool ready = false;
+};
+
+// 본 둘(root·arm) 트랙 클립의 공유 사본이다(시험용 — 쿠킹 bulk 대신 직접 채운다, 성분마다 키
+// 하나 — 참조 pose와 같은 arm x = 10).
+inline rocks::SharedPtr<const rocks::AnimationClipShared> MakeClip(rocks::Allocator& allocator,
+                                                                   const rocks::Skeleton& skeleton,
+                                                                   rocks::AssetId skeletonId,
+                                                                   bool additive = false) noexcept {
+    auto made = rocks::SharedPtr<rocks::AnimationClipShared>::TryMake(allocator, allocator);
+    if (!made) {
+        return {};
+    }
+
+    rocks::AnimationClipShared& clip = *made.Value();
+    clip.skeleton = skeletonId;
+    clip.additive = additive;
+    clip.playLength = 1.0f;
+    if (!clip.skeletonReference.TryAppend(skeleton.bones.referencePose.View())) {
+        return {};
+    }
+
+    clip.playback.sampleCount = 1;
+    for (uint16 bone = 0; bone < 2; ++bone) {
+        rocks::ClipPlaybackTrack track(allocator);
+        if (!track.translation.TryPushBack(rocks::Vec3(bone == 0 ? 0.0f : 10.0f, 0.0f, 0.0f)) ||
+            !track.rotation.TryPushBack(rocks::Quat::Identity()) ||
+            !track.scale.TryPushBack(rocks::Vec3(1.0f, 1.0f, 1.0f)) ||
+            !clip.playback.trackToBone.TryPushBack(bone) ||
+            !clip.playback.tracks.TryPushBack(rocks::Move(track))) {
+            return {};
+        }
+    }
+
+    return rocks::SharedPtr<const rocks::AnimationClipShared>(rocks::Move(made.Value()));
+}
+
+// 움직이는 클립이다(길이 1초, 30 fps 표본 31개): arm 이동 x = 10 + 30 × 시간(root는 고정), 커브
+// m0 = 0.75(상수). stepName이 있으면 일반 이벤트 step(0.3초)·구간 이벤트 swing(0.5–0.7초)을 둔다.
+inline rocks::SharedPtr<const rocks::AnimationClipShared>
+MakeAnimatedClip(rocks::Allocator& allocator, const rocks::Skeleton& skeleton,
+                 rocks::Name curveName, rocks::Name stepName = {},
+                 rocks::Name swingName = {}) noexcept {
+    auto made = rocks::SharedPtr<rocks::AnimationClipShared>::TryMake(allocator, allocator);
+    if (!made) {
+        return {};
+    }
+
+    constexpr uint32 Samples = 31;
+    rocks::AnimationClipShared& clip = *made.Value();
+    clip.skeleton = SkeletonAsset;
+    clip.playLength = 1.0f;
+    clip.playback.sampleCount = Samples;
+    if (!clip.skeletonReference.TryAppend(skeleton.bones.referencePose.View())) {
+        return {};
+    }
+
+    for (uint16 bone = 0; bone < 2; ++bone) {
+        rocks::ClipPlaybackTrack track(allocator);
+        const uint32 keys = bone == 0 ? 1 : Samples;
+        for (uint32 key = 0; key < keys; ++key) {
+            const float x = bone == 0 ? 0.0f : 10.0f + static_cast<float>(key);
+            if (!track.translation.TryPushBack(rocks::Vec3(x, 0.0f, 0.0f))) {
+                return {};
+            }
+        }
+
+        if (!track.rotation.TryPushBack(rocks::Quat::Identity()) ||
+            !track.scale.TryPushBack(rocks::Vec3(1.0f, 1.0f, 1.0f)) ||
+            !clip.playback.trackToBone.TryPushBack(bone) ||
+            !clip.playback.tracks.TryPushBack(rocks::Move(track))) {
+            return {};
+        }
+    }
+
+    rocks::ClipCurve curve(allocator);
+    curve.name = curveName;
+    if (!curve.curve.TryAddKey(0.0f, 0.75f) ||
+        !clip.playback.curves.TryPushBack(rocks::Move(curve))) {
+        return {};
+    }
+
+    if (!stepName.IsNone()) {
+        rocks::ClipEvent step;
+        step.name = stepName;
+        step.time = 0.3f;
+        rocks::ClipEvent swing;
+        swing.name = swingName;
+        swing.time = 0.5f;
+        swing.duration = 0.2f;
+        if (!clip.events.TryPushBack(step) || !clip.events.TryPushBack(swing)) {
+            return {};
+        }
+    }
+
+    return rocks::SharedPtr<const rocks::AnimationClipShared>(rocks::Move(made.Value()));
+}
+
+// 설정 문맥(CVar 읽기 — 이 스레드에 묶인다)과 WorldIntegration CVar 등록이다. 래그돌 물리 상태
+// 생성도 CVar를 읽으므로(physics.ragdoll.enabled) 래그돌 시험 rig도 갖는다.
+struct SettingsFixture {
+    explicit SettingsFixture(Fixture& fixture) noexcept
+        : SettingsFixture(fixture.allocator, fixture.types) {
+    }
+
+    SettingsFixture(rocks::Allocator& allocator, rocks::TypeRegistry& types) noexcept
+        : names(allocator), objects(allocator, types, {0x534b4346ull, 1}, NamedRegistry(names)) {
+        ready = names.Initialize(rocks::NamePoolConfig{}).IsOk();
+        rocks::config::ConfigContextOptions options;
+        options.releaseRules = false;
+        auto made = rocks::UniquePtr<rocks::config::ConfigContext>::TryMake(allocator, allocator,
+                                                                            objects, options);
+        ready = ready && made.IsOk();
+        if (made) {
+            context = rocks::Move(made.Value());
+            ready = context->Initialize().IsOk() &&
+                    rocks::RegisterWorldIntegrationSettings(*context).IsOk() &&
+                    context->Sync().IsOk();
+        }
+    }
+
+    ~SettingsFixture() noexcept {
+        context.Reset();
+        CHECK(objects.Shutdown(objects.OwnerAccess()));
+    }
+
+    bool Assign(rocks::StringView target, rocks::StringView value) noexcept {
+        return context->AddAssignment(rocks::config::ConfigLayer::Session, "test", target, value)
+                   .IsOk() &&
+               context->Sync().IsOk();
+    }
+
+    rocks::NamePool names;
+    rocks::ObjectRegistry objects;
+    rocks::UniquePtr<rocks::config::ConfigContext> context;
+    bool ready = false;
+};
+
+inline bool SameMatrix(const rocks::SkinningMatrix& left,
+                       const rocks::SkinningMatrix& right) noexcept {
+    return memcmp(&left, &right, sizeof(left)) == 0;
+}
+
+} // namespace rocks::test::skinned_mesh_component_tests_file

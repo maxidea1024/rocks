@@ -1,369 +1,18 @@
-#include "../../AssetDatabase/Tests/AssetDatabaseTestSupport.h"
-#include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
-
-#include <AssetDatabase/AssetDatabaseLock.h>
-#include <Core/Memory/UniquePtr.h>
-#include <Core/Text/NamePool.h>
-#include <LevelAssets/LevelAsset.generated.h>
-#include <LevelAssets/LevelAsset.h>
-#include <LevelAssets/LevelAssetsModule.h>
-#include <LevelAssetsEditor/LevelAssetsEditor.h>
-#include <LevelAssetsEditor/LevelEditing.h>
-#include <Prefab/PrefabAsset.generated.h>
-#include <Prefab/PrefabLevelPlacements.h>
-#include <Prefab/PrefabModule.h>
-#include <Prefab/PrefabPlacement.generated.h>
-#include <PrefabEditor/PrefabAssetHooks.h>
-#include <PrefabEditor/PrefabEditing.h>
-#include <PrefabEditor/PrefabEditorArchetypes.h>
-#include <PrefabEditor/PrefabExplicitOverrides.h>
-#include <PrefabEditor/PrefabPlacementSync.h>
-#include <World/Actor.generated.h>
-#include <World/Level.generated.h>
-#include <World/SceneComponent.generated.h>
-#include <World/World.h>
-#include <WorldTestFixtures/SaveFixture.generated.h>
-#include <WorldTestFixtures/SubobjectFixture.generated.h>
-#include <WorldTestFixtures/WorldTestFixtures.module.generated.h>
+#include "PrefabPlacementTestScene.h"
 
 // 편집기 레벨 배치 시험이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2): 레벨에 놓은
 // 추적 프리팹 인스턴스는 저장 때 배치 기록(PrefabPlacement)으로 남고 펼친 Actor는 본문에 들지
 // 않는다. 다시 열면 같은 파생 Entity ID·앵커·override 값으로 펼친다. 부착 부모 인스턴스·펼친 노드
 // weak 참조는 저장 거부, revision이 바뀐 배치는 Warning 뒤 지금 원형으로, 원형 공급 실패 배치는
 // 건너뛴다(읽기 전용). 편집 undo 짝(Capture → 파괴 → Settle → SpawnPrefabPlacement)과 hook 소유
-// 규칙도 본다.
+// 규칙도 본다. 직접 배치 Actor의 weak가 펼친 노드를 가리키면 행으로 저장하고 열 때 되살린다(14.8절
+// PF5f2 — 담을 수 없는 자리는 거부).
 
 namespace rocks::prefab_placement_tests_file {
 
-using namespace editor_set_test;
-using world_fixture::SaveActor;
-using world_fixture::SaveComponent;
-using world_fixture::SubobjectActor;
-using world_fixture::SubobjectSceneComponent;
+using namespace prefab_placement_test;
 
 namespace {
-
-constexpr uint64 PrefabId = 5701;
-constexpr uint64 LevelId = 5702;
-constexpr uint64 MissingPrefabId = 5703;
-constexpr const char* PrefabPath = "/Game/Prefabs/Lamp";
-constexpr const char* LevelPath = "/Game/Maps/Placed";
-// 배치 인스턴스 Guid다(FirstInstance가 GuidLess 앞).
-constexpr Guid FirstInstance{0x504c4143ull, 1};
-constexpr Guid SecondInstance{0x504c4143ull, 2};
-constexpr Guid ThirdInstance{0x504c4143ull, 3};
-// 세션 표가 추가 노드에 주는 NodeGuid다.
-constexpr Guid SessionNode{0x53455353ull, 1};
-// 인스턴스에서 바꾼 part 값과 원형을 다시 저장할 때의 part 값이다.
-constexpr int32 ChangedSetting = 42;
-constexpr int32 RevisedSetting = 3;
-// 배치 원점(cm)이다.
-constexpr double FirstX = 100.0;
-constexpr double SecondY = 200.0;
-
-Transform At(double x, double y, double z) noexcept {
-    Transform at;
-    at.translation = Vec3d(x, y, z);
-    return at;
-}
-
-ErrorCode ErrorOf(const Result<void>& result) noexcept {
-    return result ? ErrorCode::None : result.Error();
-}
-
-// 배치 장면이다: Prefab·Level hook을 건 편집기 패키지 집합, 쓰기 잠금, 원형을 저장하는 저작 World와
-// 빈 레벨 패키지.
-struct PlacementScene {
-    explicit PlacementScene(const char* name) noexcept
-        : sources(env.allocator), root(name), project(env.allocator, root.Root()),
-          hooks(env.allocator, env.types), names(env.allocator) {
-        ready = env.Ready() && names.Initialize().IsOk() &&
-                RegisterWorldTypes(env.modules).IsOk() &&
-                RegisterLevelAssetsTypes(env.modules).IsOk() &&
-                RegisterPrefabTypes(env.modules).IsOk() &&
-                generated::WorldTestFixtures::RegisterModuleTypes(env.modules).IsOk() &&
-                MakeSources(env, sources) && root.made && project.ready && project.files.Ready() &&
-                project.files.AddFile("Base.rasset", sources.base.View()) && project.Rebuild();
-        if (!ready) {
-            return;
-        }
-
-        auto prefabHooks = RegisterPrefabAssetHooks(hooks);
-        auto levelHooks = RegisterLevelAssetHooks(hooks);
-        ready = prefabHooks.IsOk() && levelHooks.IsOk();
-        if (!ready) {
-            return;
-        }
-
-        prefabRegistration = Move(prefabHooks.Value());
-        levelRegistration = Move(levelHooks.Value());
-        EditorPackageSetConfig config = Config(env, project);
-        config.hooks = &hooks;
-        auto made = UniquePtr<EditorPackageSet>::TryMake(env.allocator, env.allocator, config);
-        if (!made) {
-            ready = false;
-            return;
-        }
-
-        set = Move(made.Value());
-        ready = set->Initialize().IsOk() && lock.Acquire(project.layout, 0).IsOk() && Author() &&
-                NewLevel();
-    }
-
-    ~PlacementScene() {
-        if (author.Get() != nullptr) {
-            CHECK(author->Shutdown());
-        }
-
-        author.Reset();
-        CHECK(names.Shutdown());
-    }
-
-    UniquePtr<World> MakeWorld(const char* name, uint64 salt) noexcept {
-        WorldDesc desc;
-        desc.name = name;
-        desc.kind = WorldKind::Editor;
-        desc.context = {0x504c4357ull, salt};
-        // 추가 노드 이름을 수집한다(이름 풀 필요 — 편집기 World와 같다).
-        desc.objects.names = &names;
-        desc.timeStep = {1.0 / 60.0, 0.25, 8};
-        auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
-        if (!made || !made.Value()->Initialize()) {
-            return UniquePtr<World>();
-        }
-
-        return Move(made.Value());
-    }
-
-    // SubobjectActor 하나를 root로 프리팹 패키지를 만든다.
-    bool Author() noexcept {
-        author = MakeWorld("PlacementAuthor", 1);
-        if (author.Get() == nullptr) {
-            return false;
-        }
-
-        auto level = author->CreateLevel("Author");
-        if (!level) {
-            return false;
-        }
-
-        SpawnParams params;
-        params.level = level.Value();
-        auto actor = author->SpawnActor<SubobjectActor>(params);
-        auto logical = ParseLogicalPath(env.allocator, PrefabPath);
-        if (!actor || !logical ||
-            !set->Create(logical.Value(), GeneratedType<PrefabAsset>::Id(), FixedId(PrefabId))) {
-            return false;
-        }
-
-        authored = actor.Value();
-        return SaveAuthored();
-    }
-
-    bool SaveAuthored() noexcept {
-        const ObjectHandle roots[] = {authored};
-        return SavePrefab(env.allocator, *set, lock, *author, roots, PrefabNodeGuids{},
-                          FixedId(PrefabId))
-            .IsOk();
-    }
-
-    bool NewLevel() noexcept {
-        auto logical = ParseLogicalPath(env.allocator, LevelPath);
-        return logical &&
-               NewLevelAsset(env.allocator, *set, env.types, logical.Value(), FixedId(LevelId))
-                   .IsOk();
-    }
-
-    // 레벨 패키지의 지금 본문 byte를 out에 복사한다.
-    bool Body(Array<uint8>& out) noexcept {
-        out.Clear();
-        auto package = set->Open(FixedId(LevelId));
-        const EditorPackageInfo* info = set->Find(FixedId(LevelId));
-        if (!package || info == nullptr || info->store == nullptr) {
-            return false;
-        }
-
-        auto representative =
-            set->Registry().FindChild(set->Access(), package.Value(), StringView());
-        const LevelAsset* asset =
-            representative ? Pointer<LevelAsset>(set->Registry(), representative.Value()) : nullptr;
-        if (asset == nullptr) {
-            return false;
-        }
-
-        auto bytes = info->store->ReadBulk(asset->body);
-        return bytes && out.TryAppend(bytes.Value());
-    }
-
-    AssetEnv env;
-    Sources sources;
-    TempProject root;
-    Project project;
-    AssetTypeHookTable hooks;
-    AssetTypeHookRegistration prefabRegistration;
-    AssetTypeHookRegistration levelRegistration;
-    UniquePtr<EditorPackageSet> set;
-    AssetDatabaseLock lock;
-    NamePool names;
-    UniquePtr<World> author;
-    ObjectHandle authored{};
-    bool ready = false;
-};
-
-// 저작 원형의 part 값을 바꾼다.
-bool SetPartSetting(World& world, ObjectHandle actor, int32 value) noexcept {
-    auto part = world.With<SubobjectActor>(
-        actor, [](SubobjectActor& owner) noexcept { return owner.Part(); });
-    if (!part) {
-        return false;
-    }
-
-    return world
-        .With<SubobjectSceneComponent>(part.Value(),
-                                       [value](SubobjectSceneComponent& scene) noexcept {
-                                           scene.setting = value;
-                                           return true;
-                                       })
-        .IsOk();
-}
-
-int32 PartSetting(World& world, ObjectHandle actor) noexcept {
-    auto part = world.With<SubobjectActor>(
-        actor, [](SubobjectActor& owner) noexcept { return owner.Part(); });
-    if (!part) {
-        return -1;
-    }
-
-    auto value = world.With<SubobjectSceneComponent>(
-        part.Value(), [](SubobjectSceneComponent& scene) noexcept { return scene.setting; });
-    return value ? value.Value() : -1;
-}
-
-Guid EntityOf(World& world, ObjectHandle actor) noexcept {
-    auto entity =
-        world.With<Actor>(actor, [](Actor& value) noexcept { return value.GetEntityGuid(); });
-    return entity ? entity.Value() : Guid{};
-}
-
-ObjectHandle RootOf(World& world, ObjectHandle actor) noexcept {
-    auto root =
-        world.With<Actor>(actor, [](Actor& value) noexcept { return value.RootComponent(); });
-    return root ? root.Value() : ObjectHandle{};
-}
-
-// 편집 World 하나와 그 prefab 상태다(배치 hook·편집기 sync).
-struct EditorSide {
-    explicit EditorSide(PlacementScene& owner) noexcept : scene(owner), cache(owner.env.allocator) {
-    }
-
-    ~EditorSide() {
-        sync.Reset();
-        placements.Reset();
-        prefabs.Reset();
-        if (world.Get() != nullptr && !shutDown) {
-            CHECK(world->Shutdown());
-        }
-    }
-
-    bool Start(uint64 salt, bool withSync = true) noexcept {
-        world = scene.MakeWorld("PlacementEditor", salt);
-        if (world.Get() == nullptr) {
-            return false;
-        }
-
-        PrefabWorldDesc desc;
-        desc.world = world.Get();
-        desc.cache = &cache;
-        desc.configuration = ClassDefaultsConfiguration::Editor;
-        auto made = PrefabWorld::Create(scene.env.allocator, desc);
-        if (!made) {
-            return false;
-        }
-
-        prefabs = Move(made.Value());
-        source.set = scene.set.Get();
-        source.cache = &cache;
-        source.types = &scene.env.types;
-        source.allocator = &scene.env.allocator;
-        auto bound = PrefabLevelPlacements::Create(scene.env.allocator, *prefabs,
-                                                   MakePrefabPlacementArchetypes(source));
-        if (!bound) {
-            return false;
-        }
-
-        placements = Move(bound.Value());
-        if (!withSync) {
-            return true;
-        }
-
-        auto synced = PrefabPlacementSync::Create(scene.env.allocator, *placements);
-        if (!synced) {
-            return false;
-        }
-
-        sync = Move(synced.Value());
-        return true;
-    }
-
-    Result<LevelOpenResult> Open() noexcept {
-        auto opened = OpenLevel(scene.env.allocator, *scene.set, *world, FixedId(LevelId));
-        if (opened) {
-            level = opened.Value().level;
-        }
-
-        return opened;
-    }
-
-    // asset 원형의 지금 revision이다.
-    ContentHash Revision(uint64 asset = PrefabId) noexcept {
-        const PrefabPlacementArchetypes archetypes = MakePrefabPlacementArchetypes(source);
-        auto archetype = archetypes.resolve(FixedId(asset), nullptr, archetypes.user);
-        CHECK(archetype);
-        return archetype ? archetype.Value()->ResolvedRevision() : ContentHash{};
-    }
-
-    // 배치 기록 하나를 만든다(지금 원형 revision).
-    bool Placement(Guid instance, uint64 asset, const Transform& at,
-                   PrefabPlacement& out) noexcept {
-        out.instanceGuid = instance;
-        out.transform = at;
-        out.baseRevision = asset == PrefabId ? Revision() : ContentHash{};
-        return out.prefab.TryAssign(FixedId(asset), StringView()).IsOk();
-    }
-
-    Result<PrefabInstanceId> Place(Guid instance, const Transform& at) noexcept {
-        PrefabPlacement placement(scene.env.allocator);
-        if (!Placement(instance, PrefabId, at, placement)) {
-            return Result<PrefabInstanceId>::Failure(ErrorCode::InvalidArgument);
-        }
-
-        return SpawnPrefabPlacement(*placements, level, placement);
-    }
-
-    Result<LevelSaveResult> Save(AssetDiagnostic* failure = nullptr) noexcept {
-        if (auto settled = world->Settle(); !settled) {
-            return Result<LevelSaveResult>::Failure(settled.Error());
-        }
-
-        return SaveLevel(scene.env.allocator, *scene.set, scene.lock, *world, level,
-                         FixedId(LevelId), failure);
-    }
-
-    ObjectHandle ActorOf(PrefabInstanceId id) noexcept {
-        const PrefabInstanceRecord* record = prefabs->FindInstance(id);
-        return record != nullptr && !record->actors.IsEmpty() ? record->actors[0] : ObjectHandle{};
-    }
-
-    PlacementScene& scene;
-    PrefabArchetypeCache cache;
-    UniquePtr<World> world;
-    UniquePtr<PrefabWorld> prefabs;
-    PrefabEditorArchetypes source;
-    UniquePtr<PrefabLevelPlacements> placements;
-    UniquePtr<PrefabPlacementSync> sync;
-    ObjectHandle level{};
-    bool shutDown = false;
-};
 
 // 시험 sync 몫이다(sync 몫 안 SetSync 결과·실패 주입).
 struct SyncProbe {
@@ -373,8 +22,8 @@ struct SyncProbe {
     ErrorCode fail = ErrorCode::None;
 };
 
-Result<void> ProbeSync(PrefabLevelPlacements& placements, ObjectHandle, Array<InstancedStruct<>>&,
-                       void* user) noexcept {
+Result<void> ProbeSync(PrefabLevelPlacements& placements, ObjectHandle, LevelPlacementSyncPurpose,
+                       Array<InstancedStruct<>>&, void* user) noexcept {
     SyncProbe& probe = *static_cast<SyncProbe*>(user);
     ++probe.calls;
     PrefabPlacementSyncHook again;
@@ -541,8 +190,9 @@ TEST(PrefabPlacement_LevelSaveRoundTrip) {
     }
 }
 
-// 부착 부모가 있는 추적 인스턴스는 배치 기록에 담을 수 없어 저장 실패다. 펼친 노드를 weak로
-// 가리키는 영속 객체도 배치 참조 행(PF5f) 전까지 저장 거부(ExpandedPrefabReference)다.
+// 부착 부모가 있는 추적 인스턴스는 배치 기록에 담을 수 없어 저장 실패다. 영속 SceneComponent의
+// 부착 부모가 펼친 노드면 행으로 담을 수 없어(부착 구조는 편입이 만든다 — Prefab 14.8절) 저장
+// 거부(ExpandedPrefabReference)다.
 TEST(PrefabPlacement_SaveRejectsAttachedInstanceAndExpandedWeakReference) {
     PlacementScene scene("prefab-placement-reject");
     REQUIRE(scene.ready);
@@ -568,7 +218,7 @@ TEST(PrefabPlacement_SaveRejectsAttachedInstanceAndExpandedWeakReference) {
     attached.instanceGuid = FirstInstance;
     attached.tracked = true;
     attached.attachParent = holderRoot;
-    auto spawned = SpawnPrefabArchetype(*side.prefabs, archetype.Value(), attached);
+    auto spawned = SpawnPrefabArchetype(*side.prefabs, archetype.Value().archetype, attached);
     REQUIRE(spawned);
     CHECK(side.Save().Error() == ErrorCode::InvalidArgument);
     PrefabPlacement captured(scene.env.allocator);
@@ -707,7 +357,7 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
                            *element.Get<PrefabPlacement>()));
     REQUIRE(placements.TryPushBack(Move(element)));
     REQUIRE(side.world->SetLevelPlacements(side.level, Move(placements)));
-    REQUIRE(side.world->SyncLevelPlacements(side.level));
+    REQUIRE(side.world->SyncLevelPlacements(side.level, LevelPlacementSyncPurpose::Save));
     CHECK(PlacementCount(*side.world, side.level) == 1);
 
     SyncProbe probe;
@@ -725,7 +375,7 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
         CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
     }
 
-    REQUIRE(side.world->SyncLevelPlacements(side.level));
+    REQUIRE(side.world->SyncLevelPlacements(side.level, LevelPlacementSyncPurpose::Save));
     CHECK(probe.calls == 1 && probe.setInside == ErrorCode::Busy &&
           probe.createInside == ErrorCode::Busy);
     // 아무것도 내지 않는 sync 몫이라 기록이 비었다.
@@ -739,7 +389,8 @@ TEST(PrefabPlacement_SyncOwnershipRules) {
         side.Placement(SecondInstance, PrefabId, At(0.0, 0.0, 0.0), *kept.Get<PrefabPlacement>()));
     REQUIRE(again.TryPushBack(Move(kept)));
     REQUIRE(side.world->SetLevelPlacements(side.level, Move(again)));
-    CHECK(side.world->SyncLevelPlacements(side.level).Error() == ErrorCode::InvalidArgument);
+    CHECK(side.world->SyncLevelPlacements(side.level, LevelPlacementSyncPurpose::Save).Error() ==
+          ErrorCode::InvalidArgument);
     CHECK(PlacementCount(*side.world, side.level) == 1);
     side.placements->ClearSync(&probe);
 
@@ -800,7 +451,7 @@ TEST(PrefabPlacement_SyncFillSessionInputs) {
     const Guid settingField = FieldOf<SubobjectSceneComponent>("setting");
     REQUIRE(settingField != Guid{});
     const PathStep steps[] = {{settingField}};
-    REQUIRE(explicitOverrides.Add(partNode, lease.Value(), steps));
+    REQUIRE(explicitOverrides.Add(PrefabNodeRef(partNode), lease.Value(), steps));
     REQUIRE(side.Save());
     CHECK(session.fills == 1 && session.lookups != 0);
 
@@ -855,7 +506,7 @@ TEST(PrefabPlacement_SyncAllOrNothing) {
     attached.instanceGuid = SecondInstance;
     attached.tracked = true;
     attached.attachParent = attachable.Value();
-    REQUIRE(SpawnPrefabArchetype(*side.prefabs, archetype.Value(), attached));
+    REQUIRE(SpawnPrefabArchetype(*side.prefabs, archetype.Value().archetype, attached));
     // 편집기 sync 자체: 앞 원소가 든 out에 앞 인스턴스를 기록한 뒤 두 번째가 실패해도 out은
     // 그대로다.
     Array<InstancedStruct<>> preview(scene.env.allocator);
@@ -863,7 +514,8 @@ TEST(PrefabPlacement_SyncAllOrNothing) {
     REQUIRE(earlier.Emplace<PrefabPlacement>(scene.env.types, scene.env.allocator));
     earlier.Get<PrefabPlacement>()->instanceGuid = ThirdInstance;
     REQUIRE(preview.TryPushBack(Move(earlier)));
-    CHECK(side.sync->Collect(side.level, preview).Error() == ErrorCode::InvalidArgument);
+    CHECK(side.sync->Collect(side.level, LevelPlacementSyncPurpose::Save, preview).Error() ==
+          ErrorCode::InvalidArgument);
     REQUIRE(preview.Size() == 1);
     CHECK(preview[0].Get<PrefabPlacement>()->instanceGuid == ThirdInstance);
     CHECK(side.Save().Error() == ErrorCode::InvalidArgument);
@@ -919,6 +571,107 @@ TEST(PrefabPlacement_SpawnOpensClosedPrefab) {
           ErrorCode::InvalidArgument);
     CHECK(failure.code == AssetDiagnosticCode::None &&
           failure.error == ErrorCode::InvalidArgument && failure.asset == FixedId(LevelId));
+}
+
+// 펼친 노드 참조 행 왕복(14.8절 PF5f2): 직접 배치 Actor의 probe가 펼친 Actor·그 part를 가리킨 채
+// 저장이 성공하고 저장 뒤 Level 행은 빈다(편집 값 그대로). 새 편집 World로 열면 고아 없이 새 펼친
+// 객체를 가리키고 행이 비며, 그대로 다시 저장한 본문이 같다. 배치 hook 없는 편집 World로 열면 배치
+// 실패 1·고아 2이고 두 자리가 null이다(본문 weak Record null·행 둘).
+TEST(PrefabPlacement_ExpandedReferencesRoundTrip) {
+    PlacementScene scene("prefab-placement-expanded-refs");
+    REQUIRE(scene.ready);
+    Array<uint8> once(scene.env.allocator);
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(12));
+        REQUIRE(side.Open());
+        auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+        REQUIRE(placed);
+        const ObjectHandle actor = side.ActorOf(placed.Value());
+        const ObjectHandle part = PartOf(*side.world, actor);
+        REQUIRE(!actor.IsNull() && !part.IsNull());
+        const ObjectHandle probe = SpawnProbe<SaveActor>(*side.world, side.level);
+        REQUIRE(!probe.IsNull());
+        REQUIRE(side.world->With<ExpandedReferenceProbe>(
+            probe, [&](ExpandedReferenceProbe& value) noexcept {
+                value.single = WeakObjectRef<Object>(actor);
+                value.link.target = WeakObjectRef<Object>(part);
+            }));
+        REQUIRE(side.Save());
+        CHECK(RowCount(*side.world, side.level) == 0);
+        const ProbeView kept = ReadProbe(*side.world, probe);
+        CHECK(kept.single == actor && kept.link == part);
+        REQUIRE(scene.Body(once));
+    }
+
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(13));
+        auto opened = side.Open();
+        REQUIRE(opened);
+        CHECK(opened.Value().failedPlacements == 0 && opened.Value().orphanedReferences == 0 &&
+              !opened.Value().readOnly);
+        const ObjectHandle actor = side.ActorOf(side.prefabs->FindInstanceByGuid(FirstInstance));
+        REQUIRE(!actor.IsNull());
+        const ObjectHandle probe = FindProbe(*side.world, side.level);
+        REQUIRE(!probe.IsNull());
+        const ProbeView restored = ReadProbe(*side.world, probe);
+        CHECK(restored.single == actor);
+        CHECK(restored.link == PartOf(*side.world, actor));
+        CHECK(RowCount(*side.world, side.level) == 0);
+        REQUIRE(side.Save());
+        Array<uint8> again(scene.env.allocator);
+        REQUIRE(scene.Body(again));
+        CHECK(SameBytes(once, again));
+    }
+
+    // 배치 hook이 없으면 배치를 펼치지 못해 행 둘이 고아다(본문의 weak는 null — 읽기 전용).
+    UniquePtr<World> bare = scene.MakeWorld("PlacementBare", 14);
+    REQUIRE(bare.Get() != nullptr);
+    auto opened = OpenLevel(scene.env.allocator, *scene.set, *bare, FixedId(LevelId));
+    REQUIRE(opened);
+    CHECK(opened.Value().failedPlacements == 1 && opened.Value().orphanedReferences == 2 &&
+          opened.Value().readOnly);
+    const ObjectHandle probe = FindProbe(*bare, opened.Value().level);
+    REQUIRE(!probe.IsNull());
+    const ProbeView empty = ReadProbe(*bare, probe);
+    CHECK(empty.single.IsNull() && empty.link.IsNull());
+    CHECK(bare->Shutdown());
+}
+
+// 담을 수 없는 자리(14.8절 PF5f2): probe의 Map 값이 펼친 Actor를 가리키면 경로로 다시 가리킬 수
+// 없어 저장 거부(ExpandedPrefabReference)이고 레벨 본문은 그대로다. 값을 지우면 저장된다.
+TEST(PrefabPlacement_SaveRejectsUnaddressableExpandedReference) {
+    PlacementScene scene("prefab-placement-unaddressable");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(15));
+    REQUIRE(side.Open());
+    auto placed = side.Place(FirstInstance, At(FirstX, 0.0, 0.0));
+    REQUIRE(placed);
+    const ObjectHandle actor = side.ActorOf(placed.Value());
+    REQUIRE(!actor.IsNull());
+    const ObjectHandle probe = SpawnProbe<SaveActor>(*side.world, side.level);
+    REQUIRE(!probe.IsNull());
+    REQUIRE(side.Save());
+    Array<uint8> before(scene.env.allocator);
+    REQUIRE(scene.Body(before));
+
+    auto keyed = side.world->With<ExpandedReferenceProbe>(
+        probe, [&](ExpandedReferenceProbe& value) noexcept {
+            return value.keyed.Insert(1, WeakObjectRef<Object>(actor)).IsOk();
+        });
+    REQUIRE(keyed && keyed.Value());
+    AssetDiagnostic failure;
+    CHECK(side.Save(&failure).Error() == ErrorCode::InvalidArgument);
+    CHECK(failure.code == AssetDiagnosticCode::ExpandedPrefabReference);
+    Array<uint8> after(scene.env.allocator);
+    REQUIRE(scene.Body(after));
+    CHECK(SameBytes(before, after));
+
+    REQUIRE(side.world->With<ExpandedReferenceProbe>(
+        probe, [](ExpandedReferenceProbe& value) noexcept { value.keyed.Clear(); }));
+    CHECK(side.Save());
 }
 
 } // namespace rocks::prefab_placement_tests_file

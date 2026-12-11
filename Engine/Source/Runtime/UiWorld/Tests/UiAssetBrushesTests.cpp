@@ -1,0 +1,813 @@
+#include <AssetRuntime/Tests/LoaderTestSupport.h>
+#include <RenderBase/Tests/RecordingDevice.h>
+
+#include <AssetRuntime/AssetManager.h>
+#include <AssetRuntime/Package.generated.h>
+#include <AssetRuntime/Package.h>
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Move.h>
+#include <Core/Text/StringBuilder.h>
+#include <Material/Material.generated.h>
+#include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
+#include <Material/MaterialInstance.generated.h>
+#include <Material/MaterialInstance.h>
+#include <Material/MaterialModule.h>
+#include <Meta/GeneratedType.h>
+#include <Object/ModuleRegistration.h>
+#include <Object/ObjectRegistry.h>
+#include <RenderBase/RenderLane.h>
+#include <TestSupport/Test.h>
+#include <Texture/Texture.generated.h>
+#include <Texture/Texture.h>
+#include <UiRender/LaneUiRenderer.h>
+#include <UiRender/UiLaneRenderer.h>
+#include <UiWorld/MakeUiMaterialDesc.h>
+#include <UiWorld/UiAssetBrushes.h>
+#include <WorldIntegration/Materials/MaterialRenderCache.h>
+#include <WorldIntegration/Textures/TextureRenderCache.h>
+
+// UI 에셋 해석기 시험이다(Docs/Design/UiToolkit 41.16절 AB3 — UiAssetBrushes). 쿠킹 Texture2D·
+// Material 패키지를 손으로 돌리는 로더 위의 AssetManager로 읽고, Inline 렌더 lane과 기록 장치에
+// 올린다(TextureRenderCacheTests와 같은 장면). 순서는 모두 시험이 정한다(Settle·lane 표지 대기 —
+// 시간에 기대지 않는다).
+using namespace rocks;
+using namespace rocks::asset_test;
+using rocks::render::testing::RecordingDevice;
+
+namespace ui_asset_brushes_tests_file {
+
+// 시험 텍스처(2D RGBA8 4×4, mip 셋 — mip 0 스트리밍, mip 1·2 꼬리 — TextureRenderCacheTests와
+// 같은 배치)다.
+constexpr uint32 Side = 4;
+constexpr uint32 MipCount = 3;
+constexpr uint32 ResidentTailMips = 2;
+constexpr uint32 Mip0Bytes = Side * Side * 4;
+// 꼬리: mip 1(2×2 = 16 byte) 오프셋 0, mip 2(1×1 = 4 byte) 오프셋 16.
+constexpr uint32 TailBytes = 20;
+constexpr uint64 TailMip2Offset = 16;
+// Update 돌기 상한이다(읽기·올리기·통지·머티리얼 칸이 몇 바퀴 안에 끝난다).
+constexpr uint32 MaxRounds = 16;
+
+// 거리장 텍스처(AssetSystem 12.18 TP8 — R16Float 한 mip, 그림 2×2·여백 1이라 4×4, 꼬리에 둔다)다.
+constexpr uint32 FieldSpread = 1;
+constexpr uint32 FieldContentSide = 2;
+constexpr uint32 FieldSide = FieldContentSide + 2 * FieldSpread;
+constexpr uint32 FieldBytes = FieldSide * FieldSide * 2;
+
+// 에셋 id다(매니페스트는 AssetId 오름차순 — 더하는 순서도 이 순서다).
+constexpr uint64 TextureA = 0x21;
+constexpr uint64 TextureCpu = 0x22;
+constexpr uint64 CubeAsset = 0x23;
+constexpr uint64 FieldTexture = 0x24;
+constexpr uint64 MaterialGood = 0x31;
+constexpr uint64 MaterialBad = 0x32;
+constexpr uint64 InstanceGood = 0x33;
+constexpr uint64 MissingAsset = 0x40;
+
+ui::UiAssetKey KeyOf(uint64 id) noexcept {
+    return ui::UiAssetKey{FixedId(id).value};
+}
+
+// 해석기 Warning을 센다(이 범위 동안 Log::*가 여기로 간다).
+struct BrushWarnings {
+    BrushWarnings() noexcept : logs(logAllocator, Config()), installed(logs) {
+        started = logs.Start().IsOk() && logs.AddSink(sink).IsOk();
+    }
+
+    static LogSystemConfig Config() noexcept {
+        LogSystemConfig config;
+        config.mode = LogMode::Manual;
+        config.globalMinimum = LogLevel::Warning;
+        return config;
+    }
+
+    uint32 Count() noexcept {
+        (void)logs.Pump();
+        return sink.brushes;
+    }
+
+    class Sink final : public RuntimeLogSink {
+    public:
+        Result<void> Write(const LogEvent& event) noexcept override {
+            if (event.level >= LogLevel::Warning && event.category == "UiWorld.AssetBrushes") {
+                ++brushes;
+            }
+
+            return Result<void>::Success();
+        }
+
+        uint32 brushes = 0;
+    };
+
+    Sink sink;
+    SystemAllocator logAllocator;
+    LogSystem logs;
+    LogInstallScope installed;
+    bool started = false;
+};
+
+// 만든 텍스처·머티리얼 객체다(머티리얼·인스턴스가 참조한다).
+struct TextureHandle {
+    uint64 id = 0;
+    ObjectHandle handle{};
+};
+
+// 쿠킹 장면·로더·AssetManager·렌더 lane·두 캐시·UI 렌더러·해석기다. 닫는 순서: 해석기 Shutdown →
+// 머티리얼 캐시 → 텍스처 캐시 → AssetManager → UI 렌더러 → lane.
+struct BrushRig {
+    BrushRig() noexcept
+        : types(allocator), modules(types, allocator), names(allocator), manifest(allocator),
+          files(allocator), paths(allocator), packages(allocator), handles(allocator),
+          mip0(allocator), tail(allocator), io(allocator), worker(allocator), device(allocator),
+          lane(allocator, device), uiLane(allocator) {
+        ready = RegisterTextureTypes(modules).IsOk() && RegisterMaterialTypes(modules).IsOk() &&
+                names.Initialize().IsOk();
+        RegistryOptions options;
+        options.names = &names;
+        options.policy.packageNativeType = NativeTypeKey<Package>();
+        options.policy.rejectWorldOnly = true;
+        constexpr uint64 SourceContextHigh = 0x5541424253524353ull;
+        auto made = UniquePtr<ObjectRegistry>::TryMake(allocator, allocator, types,
+                                                       ContextId{SourceContextHigh, 1}, options);
+        if (made) {
+            source = Move(made.Value());
+        }
+
+        for (uint32 index = 0; index < Mip0Bytes; ++index) {
+            ready = ready && mip0.TryPushBack(static_cast<uint8>(index)).IsOk();
+        }
+
+        for (uint32 index = 0; index < TailBytes; ++index) {
+            ready = ready && tail.TryPushBack(static_cast<uint8>(0x80 + index)).IsOk();
+        }
+
+        constexpr uint32 LimitSide = 16384;
+        constexpr uint32 LimitLayers = 2048;
+        graphics::DeviceCaps& caps = device.MutableCaps();
+        caps.limits.textureSize2D = LimitSide;
+        caps.limits.textureSize3D = LimitSide;
+        caps.limits.textureSizeCube = LimitSide;
+        caps.limits.textureArrayLayers = LimitLayers;
+        caps.features.textureCubeArray = true;
+        device.SetPixelFormatCaps(
+            graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Texture3D |
+            graphics::PixelFormatCaps::TextureCube | graphics::PixelFormatCaps::Filterable |
+            graphics::PixelFormatCaps::Mipmaps);
+        ready = ready && source.Get() != nullptr;
+    }
+
+    ~BrushRig() noexcept {
+        Close();
+        handles.Clear();
+        packages.Clear();
+        source.Reset();
+        CHECK(modules.Unregister());
+    }
+
+    // 패키지를 쿠킹 byte로 쓰고 매니페스트·IO에 더한다(패키지는 장면이 끝날 때까지 쥔다 — 다른
+    // 패키지가 그 객체를 가리킨다).
+    bool Publish(uint64 id, RootRef<Package>&& package, TestBulkSource* bulk) noexcept {
+        PackageWriteOptions options = CookedOptions();
+        options.bulkSource = bulk;
+        Array<uint8> file = Write(allocator, *source, package.Handle(), options);
+        if (file.IsEmpty()) {
+            return false;
+        }
+
+        auto added = manifest.entries.TryEmplaceBack(allocator);
+        if (!added || !FillLoaderEntry(allocator, *added.Value(), file, id)) {
+            return false;
+        }
+
+        StringBuilder<128> path(allocator);
+        String copy(allocator);
+        return LoaderPackagePath(path, root, id, added.Value()->packageHash) &&
+               copy.TryAssign(path.View()) && paths.TryPushBack(Move(copy)) &&
+               files.TryPushBack(Move(file)) && packages.TryPushBack(Move(package));
+    }
+
+    // 2D RGBA8 텍스처 패키지다(availability가 CPU면 올리지 않는다 — CpuPlaceholder).
+    bool AddTexture(uint64 id, TextureAvailability availability) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle texture =
+            Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
+        TestBulkSource bulk;
+        const BulkDataRef mipRef = bulk.Add(1, mip0.View());
+        const BulkDataRef tailRef = bulk.Add(2, tail.View());
+        const bool filled = WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
+            value.availability = availability;
+            TexturePlatformData& data = value.platformData;
+            data.dimension = TextureDimension::Texture2D;
+            data.pixelFormat =
+                static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::RGBA8Unorm));
+            data.sizeX = Side;
+            data.sizeY = Side;
+            data.sizeZ = 1;
+            data.numSlices = 1;
+            data.numMips = MipCount;
+            data.residentTailMips = ResidentTailMips;
+            data.tailBulk = tailRef;
+            const uint32 sides[MipCount] = {Side, Side / 2, Side / 4};
+            const uint64 offsets[MipCount] = {0, 0, TailMip2Offset};
+            for (uint32 level = 0; level < MipCount; ++level) {
+                TextureMipData mip;
+                mip.sizeX = sides[level];
+                mip.sizeY = sides[level];
+                mip.sizeZ = 1;
+                mip.byteSize = static_cast<uint64>(sides[level]) * sides[level] * 4;
+                mip.tailOffset = offsets[level];
+                mip.bulk = level == 0 ? mipRef : BulkDataRef{};
+                if (!data.mips.TryPushBack(mip)) {
+                    return false;
+                }
+            }
+
+            return true;
+        });
+        return filled && handles.TryPushBack({id, texture}).IsOk() &&
+               Publish(id, Move(package.Value()), &bulk);
+    }
+
+    // 거리장 텍스처 패키지다(R16Float 한 mip을 꼬리에 두고 거리장 메타를 채운다).
+    bool AddDistanceFieldTexture(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        Array<uint8> distances(allocator);
+        if (!distances.TryResize(FieldBytes)) {
+            return false;
+        }
+
+        const ObjectHandle texture =
+            Make<Texture2D>(registry, GeneratedType<Texture2D>::Id(), package.Value().Handle(), "");
+        TestBulkSource bulk;
+        const BulkDataRef tailRef = bulk.Add(3, distances.View());
+        const bool filled = WithBorrow<Texture2D>(registry, texture, [&](Texture2D& value) {
+            value.availability = TextureAvailability::GPU;
+            TexturePlatformData& data = value.platformData;
+            data.dimension = TextureDimension::Texture2D;
+            data.pixelFormat =
+                static_cast<uint8>(graphics::PixelFormatNumber(graphics::PixelFormat::R16Float));
+            data.sizeX = FieldSide;
+            data.sizeY = FieldSide;
+            data.sizeZ = 1;
+            data.numSlices = 1;
+            data.numMips = 1;
+            data.residentTailMips = 1;
+            data.tailBulk = tailRef;
+            data.distanceField = {.spread = FieldSpread,
+                                  .contentSizeX = FieldContentSide,
+                                  .contentSizeY = FieldContentSide};
+            TextureMipData mip;
+            mip.sizeX = FieldSide;
+            mip.sizeY = FieldSide;
+            mip.sizeZ = 1;
+            mip.byteSize = FieldBytes;
+            return data.mips.TryPushBack(mip).IsOk();
+        });
+        return filled && handles.TryPushBack({id, texture}).IsOk() &&
+               Publish(id, Move(package.Value()), &bulk);
+    }
+
+    // cube 텍스처 패키지다(매니페스트 타입만 본다 — 읽지 않는다).
+    bool AddCube(uint64 id) noexcept {
+        ObjectRegistry& registry = *source;
+        auto package =
+            NewPackage(registry, registry.OwnerAccess(), FixedId(id), PackageKind::Cooked);
+        if (!package) {
+            return false;
+        }
+
+        const ObjectHandle cube = Make<TextureCube>(registry, GeneratedType<TextureCube>::Id(),
+                                                    package.Value().Handle(), "");
+        return !cube.IsNull() && Publish(id, Move(package.Value()), nullptr);
+    }
+
+    ObjectHandle HandleOf(uint64 id) const noexcept {
+        for (const TextureHandle& made : handles) {
+            if (made.id == id) {
+                return made.handle;
+            }
+        }
+
+        return ObjectHandle{};
+    }
+
+    // texture를 참조 텍스처 하나로 가진 머티리얼 패키지다.
+    bool AddMaterial(uint64 id, uint64 texture) noexcept {
+        const ObjectHandle target = HandleOf(texture);
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (target.IsNull() || !package) {
+            return false;
+        }
+
+        const ObjectHandle material =
+            Make<Material>(registry, GeneratedType<Material>::Id(), package.Value().Handle(), "");
+        const bool linked = WithBorrow<Material>(registry, material, [&](Material& value) {
+            return registry.AddReference(access, material, value.referencedTextures, target).IsOk();
+        });
+        return linked && handles.TryPushBack({id, material}).IsOk() &&
+               Publish(id, Move(package.Value()), nullptr);
+    }
+
+    // parent 머티리얼의 인스턴스 패키지다(override 없음 — 부모 표 그대로).
+    bool AddInstance(uint64 id, uint64 parent) noexcept {
+        const ObjectHandle target = HandleOf(parent);
+        ObjectRegistry& registry = *source;
+        const ObjectAccessContext access = registry.OwnerAccess();
+        auto package = NewPackage(registry, access, FixedId(id), PackageKind::Cooked);
+        if (target.IsNull() || !package) {
+            return false;
+        }
+
+        const ObjectHandle instance = Make<MaterialInstance>(
+            registry, GeneratedType<MaterialInstance>::Id(), package.Value().Handle(), "");
+        const bool linked =
+            WithBorrow<MaterialInstance>(registry, instance, [&](MaterialInstance& value) {
+                return registry.SetReference(access, instance, value.parent, target).IsOk();
+            });
+        return linked && Publish(id, Move(package.Value()), nullptr);
+    }
+
+    // 매니페스트를 검증하고 AssetManager·lane·캐시·UI 렌더러·해석기를 시작한다.
+    bool Start() noexcept {
+        FillManifestHeader(manifest);
+        if (!ValidateCookedManifest(manifest, allocator)) {
+            return false;
+        }
+
+        for (usize index = 0; index < files.Size(); ++index) {
+            if (!io.Add(paths[index].View(), files[index].View())) {
+                return false;
+            }
+        }
+
+        constexpr uint64 ManagerContextHigh = 0x5541424d4752ull;
+        AssetManagerConfig config;
+        config.loader.allocator = &allocator;
+        config.loader.types = &types;
+        config.loader.manifest = &manifest;
+        config.loader.cookedRoot = root;
+        config.loader.runtimeProfile = "Windows";
+        config.loader.io = &io;
+        config.loader.worker = &worker;
+        config.registryContext = ContextId{ManagerContextHigh, 1};
+        config.registryOptions.names = &names;
+        auto made = UniquePtr<AssetManager>::TryMake(allocator, config);
+        if (!made) {
+            return false;
+        }
+
+        manager = Move(made.Value());
+        render::RenderLaneConfig laneConfig;
+        laneConfig.mode = render::RenderLaneMode::Inline;
+        laneConfig.hangTimeoutMs = 0;
+        if (!manager->Initialize() || !lane.Start(laneConfig)) {
+            return false;
+        }
+
+        laneStarted = true;
+        auto textureCache =
+            UniquePtr<TextureRenderCache>::TryMake(allocator, allocator, *manager, lane, device);
+        if (!textureCache) {
+            return false;
+        }
+
+        textures = Move(textureCache.Value());
+        auto materialCache =
+            UniquePtr<MaterialRenderCache>::TryMake(allocator, allocator, *manager, *textures);
+        auto renderer = UniquePtr<ui::LaneUiRenderer>::TryMake(allocator, allocator, lane, uiLane);
+        if (!materialCache || !renderer) {
+            return false;
+        }
+
+        materials = Move(materialCache.Value());
+        ui = Move(renderer.Value());
+        auto resolver = UniquePtr<ui::UiAssetBrushes>::TryMake(
+            allocator, allocator, types, manifest, *textures, *materials, *ui);
+        if (!resolver) {
+            return false;
+        }
+
+        brushes = Move(resolver.Value());
+        return true;
+    }
+
+    // 로더 IO·worker를 내보내며 Pump를 로더 단위가 없어질 때까지 되풀이한다(횟수 상한).
+    bool Settle() noexcept {
+        constexpr uint32 SettleRounds = 1000;
+        for (uint32 round = 0; round < SettleRounds; ++round) {
+            io.Complete();
+            worker.RunAll();
+            if (!manager->Pump()) {
+                return false;
+            }
+
+            AssetManagerSnapshot snapshot(allocator);
+            if (!manager->Describe(snapshot)) {
+                return false;
+            }
+
+            if (snapshot.loader.units.IsEmpty() && io.held.IsEmpty() && worker.pending.IsEmpty() &&
+                io.active == 0) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 호스트 한 프레임이다(41.16절 7항 순서). 아직 읽는 기록이 있으면 참이다.
+    bool Frame() noexcept {
+        if (!Settle()) {
+            return false;
+        }
+
+        auto marker = lane.PostMarker();
+        if (!marker || !lane.WaitMarker(marker.Value())) {
+            return false;
+        }
+
+        notices.Clear();
+        if (!lane.Notices().TakeAll(notices)) {
+            return false;
+        }
+
+        (void)textures->HandleNotices(notices.View());
+        (void)textures->Update();
+        (void)materials->Update();
+        return brushes->Update();
+    }
+
+    // 읽는 기록이 없어질 때까지 프레임을 돈다(상한 MaxRounds).
+    bool Run() noexcept {
+        for (uint32 round = 0; round < MaxRounds; ++round) {
+            if (!Frame()) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    // 닫는 순서(위 주석)다. 두 번째 호출은 무동작이다.
+    void Close() noexcept {
+        if (brushes) {
+            brushes->Shutdown();
+        }
+
+        if (materials) {
+            materials->Shutdown();
+        }
+
+        if (textures) {
+            textures->Shutdown();
+        }
+
+        if (manager) {
+            CHECK(manager->Shutdown());
+        }
+
+        brushes.Reset();
+        materials.Reset();
+        textures.Reset();
+        manager.Reset();
+        ui.Reset();
+        if (laneStarted) {
+            laneStarted = false;
+            CHECK(lane.Shutdown());
+            CHECK(lane.Handles().Count() == 0 && device.PendingRetireCount() == 0);
+        }
+    }
+
+    SystemAllocator allocator;
+    TypeRegistry types;
+    ModuleRegistration modules;
+    NamePool names;
+    UniquePtr<ObjectRegistry> source;
+    CookedManifest manifest;
+    Array<Array<uint8>> files;
+    Array<String> paths;
+    Array<RootRef<Package>> packages;
+    Array<TextureHandle> handles;
+    Array<uint8> mip0;
+    Array<uint8> tail;
+    StringView root = "cooked";
+    TestPackageIo io;
+    TestLoaderWorker worker;
+    UniquePtr<AssetManager> manager;
+    RecordingDevice device;
+    render::RenderLane lane;
+    bool laneStarted = false;
+    ui::UiLaneRenderer uiLane;
+    UniquePtr<TextureRenderCache> textures;
+    UniquePtr<MaterialRenderCache> materials;
+    UniquePtr<ui::LaneUiRenderer> ui;
+    UniquePtr<ui::UiAssetBrushes> brushes;
+    Array<render::RenderNotice> notices{allocator};
+    bool ready = false;
+};
+
+// 텍스처 에셋: Loading → Ready(UI id가 캐시 handle을 잇고 논리 크기), Revision이 오른다. 마지막
+// lease가 UI id와 캐시 사용을 놓는다.
+TEST(UiWorld_AssetBrushesTexture) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.Start());
+    auto lease = rig.brushes->Acquire(KeyOf(TextureA));
+    REQUIRE(lease);
+    CHECK(rig.brushes->Find(KeyOf(TextureA)).status == ui::UiAssetStatus::Loading);
+    const uint64 before = rig.brushes->Revision();
+    REQUIRE(rig.Run());
+
+    const ui::UiAssetState state = rig.brushes->Find(KeyOf(TextureA));
+    REQUIRE(state.status == ui::UiAssetStatus::Ready);
+    CHECK(state.kind == ui::UiAssetKind::Texture);
+    CHECK(state.size.x == static_cast<float>(Side) && state.size.y == static_cast<float>(Side));
+    TextureRenderInfo info;
+    REQUIRE(rig.textures->Find(FixedId(TextureA), info));
+    CHECK(rig.ui->HandleOf(state.texture) == info.handle);
+    CHECK(rig.brushes->Revision() > before);
+
+    // 텍스처에는 동적 머티리얼이 없다.
+    auto dynamic = rig.brushes->CreateDynamicMaterial(KeyOf(TextureA));
+    REQUIRE(!dynamic);
+    CHECK(dynamic.Error() == ErrorCode::InvalidArgument);
+
+    lease.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0);
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 0);
+    CHECK(rig.ui->HandleOf(state.texture).IsNull());
+}
+
+// 거리장 텍스처는 캐시 정보의 메타를 UI 상태로 옮긴다(크기는 여백을 더한 값, 43.8절 16). 보통
+// 텍스처의 메타는 비어 있다.
+TEST(UiWorld_AssetBrushesDistanceFieldTexture) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddDistanceFieldTexture(FieldTexture));
+    REQUIRE(rig.Start());
+    auto plain = rig.brushes->Acquire(KeyOf(TextureA));
+    auto field = rig.brushes->Acquire(KeyOf(FieldTexture));
+    REQUIRE(plain);
+    REQUIRE(field);
+    REQUIRE(rig.Run());
+
+    const ui::UiAssetState plainState = rig.brushes->Find(KeyOf(TextureA));
+    REQUIRE(plainState.status == ui::UiAssetStatus::Ready);
+    CHECK(!plainState.distanceField.IsDistanceField());
+    const ui::UiAssetState fieldState = rig.brushes->Find(KeyOf(FieldTexture));
+    REQUIRE(fieldState.status == ui::UiAssetStatus::Ready);
+    CHECK(fieldState.kind == ui::UiAssetKind::Texture);
+    const Vec2 fieldSize{static_cast<float>(FieldSide), static_cast<float>(FieldSide)};
+    const Vec2 contentSize{static_cast<float>(FieldContentSide),
+                           static_cast<float>(FieldContentSide)};
+    CHECK(fieldState.size == fieldSize);
+    CHECK(fieldState.distanceField.spread == FieldSpread);
+    CHECK(fieldState.distanceField.contentSize == contentSize);
+    TextureRenderInfo info;
+    REQUIRE(rig.textures->Find(FixedId(FieldTexture), info));
+    CHECK(info.format == graphics::PixelFormat::R16Float);
+    CHECK(info.distanceField.spread == FieldSpread);
+    CHECK(rig.ui->HandleOf(fieldState.texture) == info.handle);
+}
+
+// 머티리얼 에셋: 칸 텍스처 기록을 Image 키와 나누고, 칸이 모두 Ready일 때 Ready다. 동적 인스턴스를
+// 만든다. 머티리얼 lease를 놓아도 텍스처 lease가 있으면 텍스처 기록은 남는다.
+TEST(UiWorld_AssetBrushesMaterial) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
+    REQUIRE(rig.Start());
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    auto texture = rig.brushes->Acquire(KeyOf(TextureA));
+    REQUIRE(material && texture);
+    auto early = rig.brushes->CreateDynamicMaterial(KeyOf(MaterialGood));
+    REQUIRE(!early);
+    CHECK(early.Error() == ErrorCode::NotReady);
+    REQUIRE(rig.Run());
+
+    const ui::UiAssetState state = rig.brushes->Find(KeyOf(MaterialGood));
+    REQUIRE(state.status == ui::UiAssetStatus::Ready);
+    CHECK(state.kind == ui::UiAssetKind::Material);
+    CHECK(!state.material.IsNull());
+    CHECK(state.size.x == 0 && state.size.y == 0);
+    CHECK(rig.brushes->RecordCount() == 2);
+    CHECK(rig.ui->LiveMaterials() == 1);
+
+    auto dynamic = rig.brushes->CreateDynamicMaterial(KeyOf(MaterialGood));
+    REQUIRE(dynamic);
+    CHECK(dynamic.Value()->Textures().Size() == 1);
+    CHECK(dynamic.Value()->Textures()[0] == rig.brushes->Find(KeyOf(TextureA)).texture);
+    dynamic.Value().Reset();
+
+    material.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 1);
+    CHECK(rig.ui->LiveMaterials() == 0);
+    CHECK(rig.brushes->Find(KeyOf(TextureA)).status == ui::UiAssetStatus::Ready);
+    texture.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0);
+    CHECK(rig.materials->UsersOf(FixedId(MaterialGood)) == 0);
+}
+
+// 실패: 매니페스트에 없음 NotFound, cube InvalidArgument, CPU 텍스처 Unsupported, 실패한 칸
+// 텍스처의 머티리얼은 그 오류다. Warning은 키마다 한 번이다(공유 텍스처 기록도 한 번).
+TEST(UiWorld_AssetBrushesFailures) {
+    BrushWarnings warnings;
+    REQUIRE(warnings.started);
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureCpu, TextureAvailability::CPU));
+    REQUIRE(rig.AddCube(CubeAsset));
+    REQUIRE(rig.AddMaterial(MaterialBad, TextureCpu));
+    REQUIRE(rig.Start());
+    auto missing = rig.brushes->Acquire(KeyOf(MissingAsset));
+    auto cube = rig.brushes->Acquire(KeyOf(CubeAsset));
+    auto cpu = rig.brushes->Acquire(KeyOf(TextureCpu));
+    auto material = rig.brushes->Acquire(KeyOf(MaterialBad));
+    REQUIRE(missing && cube && cpu && material);
+    CHECK(rig.brushes->Find(KeyOf(MissingAsset)).error == ErrorCode::NotFound);
+    CHECK(rig.brushes->Find(KeyOf(CubeAsset)).error == ErrorCode::InvalidArgument);
+    REQUIRE(rig.Run());
+
+    const ui::UiAssetState cpuState = rig.brushes->Find(KeyOf(TextureCpu));
+    CHECK(cpuState.status == ui::UiAssetStatus::Failed);
+    CHECK(cpuState.error == ErrorCode::Unsupported);
+    const ui::UiAssetState materialState = rig.brushes->Find(KeyOf(MaterialBad));
+    CHECK(materialState.status == ui::UiAssetStatus::Failed);
+    CHECK(materialState.error == ErrorCode::Unsupported);
+    CHECK(warnings.Count() == 4);
+
+    // 다시 돌아도 다시 읽지 않고 알리지 않는다.
+    (void)rig.Frame();
+    CHECK(warnings.Count() == 4);
+    CHECK(rig.ui->LiveMaterials() == 0);
+
+    // lease 없는 키는 NotFound다.
+    CHECK(rig.brushes->Find(KeyOf(TextureA)).error == ErrorCode::NotFound);
+}
+
+// Shutdown: 표지를 먼저 놓아 남은 lease가 무동작이고, 상태는 Destroyed, 이후 Acquire도 Destroyed다.
+// 캐시 사용과 UI id를 놓는다.
+TEST(UiWorld_AssetBrushesShutdown) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
+    REQUIRE(rig.Start());
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    REQUIRE(material);
+    REQUIRE(rig.Run());
+    REQUIRE(rig.brushes->Find(KeyOf(MaterialGood)).status == ui::UiAssetStatus::Ready);
+
+    rig.brushes->Shutdown();
+    CHECK(rig.brushes->Find(KeyOf(MaterialGood)).error == ErrorCode::Destroyed);
+    CHECK(rig.brushes->RecordCount() == 0);
+    CHECK(rig.ui->LiveMaterials() == 0);
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 0);
+    CHECK(rig.materials->UsersOf(FixedId(MaterialGood)) == 0);
+    auto late = rig.brushes->Acquire(KeyOf(TextureA));
+    REQUIRE(!late);
+    CHECK(late.Error() == ErrorCode::Destroyed);
+    CHECK(!rig.brushes->Update());
+    material.Value().Release();
+}
+
+// 머티리얼만 lease: 칸 텍스처 기록은 의존 전용이다(Find는 NotFound). Revision은 Update 한 번에
+// 많아야 하나 오른다. Image가 나중에 그 텍스처를 lease하면 곧바로 Ready다. 머티리얼을 놓으면
+// 의존 기록까지 놓이고(UI id·캐시 사용 0) 텍스처 lease가 있으면 남는다.
+TEST(UiWorld_AssetBrushesMaterialOnlyLease) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
+    REQUIRE(rig.Start());
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    REQUIRE(material);
+    bool loading = true;
+    for (uint32 round = 0; round < MaxRounds && loading; ++round) {
+        const uint64 before = rig.brushes->Revision();
+        loading = rig.Frame();
+        CHECK(rig.brushes->Revision() - before <= 1);
+    }
+
+    REQUIRE(!loading);
+    REQUIRE(rig.brushes->Find(KeyOf(MaterialGood)).status == ui::UiAssetStatus::Ready);
+    CHECK(rig.brushes->RecordCount() == 2);
+    CHECK(rig.brushes->Find(KeyOf(TextureA)).error == ErrorCode::NotFound);
+    CHECK(rig.ui->LiveTextures() == 1);
+
+    // 의존 기록을 Image가 lease하면 곧바로 Ready다(다시 읽지 않는다).
+    auto texture = rig.brushes->Acquire(KeyOf(TextureA));
+    REQUIRE(texture);
+    const ui::UiAssetState shared = rig.brushes->Find(KeyOf(TextureA));
+    CHECK(shared.status == ui::UiAssetStatus::Ready);
+    texture.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 2);
+
+    // 머티리얼을 놓으면 의존 기록도 놓인다(UI id를 캐시 사용보다 먼저 — 시험은 결과를 본다).
+    material.Value().Release();
+    CHECK(rig.brushes->RecordCount() == 0);
+    CHECK(rig.ui->HandleOf(shared.texture).IsNull());
+    CHECK(rig.ui->LiveTextures() == 0);
+    CHECK(rig.ui->LiveMaterials() == 0);
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 0);
+    CHECK(rig.materials->UsersOf(FixedId(MaterialGood)) == 0);
+}
+
+// MaterialInstance 키도 머티리얼이다(매니페스트 타입 IsA MaterialBase — 부모 표를 그대로 쓴다).
+// 의존 기록이 남은 채 Shutdown하면 모두 놓인다.
+TEST(UiWorld_AssetBrushesMaterialInstance) {
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
+    REQUIRE(rig.AddInstance(InstanceGood, MaterialGood));
+    REQUIRE(rig.Start());
+    auto instance = rig.brushes->Acquire(KeyOf(InstanceGood));
+    REQUIRE(instance);
+    REQUIRE(rig.Run());
+
+    const ui::UiAssetState state = rig.brushes->Find(KeyOf(InstanceGood));
+    REQUIRE(state.status == ui::UiAssetStatus::Ready);
+    CHECK(state.kind == ui::UiAssetKind::Material);
+    auto dynamic = rig.brushes->CreateDynamicMaterial(KeyOf(InstanceGood));
+    REQUIRE(dynamic);
+    REQUIRE(dynamic.Value()->Textures().Size() == 1);
+    CHECK(!dynamic.Value()->Textures()[0].IsNull());
+    dynamic.Value().Reset();
+
+    rig.brushes->Shutdown();
+    CHECK(rig.brushes->RecordCount() == 0);
+    CHECK(rig.ui->LiveTextures() == 0);
+    CHECK(rig.ui->LiveMaterials() == 0);
+    CHECK(rig.textures->UsersOf(FixedId(TextureA)) == 0);
+    CHECK(rig.materials->UsersOf(FixedId(InstanceGood)) == 0);
+    instance.Value().Release();
+}
+
+// 캐시가 요청하지 못한 칸(텍스처 캐시가 닫힌 뒤 머티리얼을 풀었다)은 조용히 빈 칸으로 그리지 않고
+// 머티리얼을 그 오류로 Failed로 둔다(41.16절 6항).
+TEST(UiWorld_AssetBrushesRequestFailedSlot) {
+    BrushWarnings warnings;
+    REQUIRE(warnings.started);
+    BrushRig rig;
+    REQUIRE(rig.ready);
+    REQUIRE(rig.AddTexture(TextureA, TextureAvailability::GPU));
+    REQUIRE(rig.AddMaterial(MaterialGood, TextureA));
+    REQUIRE(rig.Start());
+    auto material = rig.brushes->Acquire(KeyOf(MaterialGood));
+    REQUIRE(material);
+    REQUIRE(rig.Settle());
+    rig.textures->Shutdown();
+    for (uint32 round = 0; round < MaxRounds; ++round) {
+        (void)rig.materials->Update();
+        if (!rig.brushes->Update()) {
+            break;
+        }
+    }
+
+    const ui::UiAssetState state = rig.brushes->Find(KeyOf(MaterialGood));
+    CHECK(state.status == ui::UiAssetStatus::Failed);
+    CHECK(state.error == ErrorCode::ShuttingDown);
+    CHECK(rig.ui->LiveMaterials() == 0);
+    CHECK(warnings.Count() == 1);
+    material.Value().Release();
+}
+
+// MakeUiMaterialDesc: 칸 수가 다르면 InvalidArgument, 같으면 필드를 옮긴다.
+TEST(UiWorld_MakeUiMaterialDescChecksSlots) {
+    render::RenderMaterialDesc source;
+    source.referencedTextureCount = 2;
+    source.parameterCollectionCount = 1;
+    const ui::UiTextureId one[] = {ui::NoUiTexture};
+    ui::UiMaterialDesc out;
+    auto wrong = ui::MakeUiMaterialDesc(source, Span<const ui::UiTextureId>(one), out);
+    REQUIRE(!wrong);
+    CHECK(wrong.Error() == ErrorCode::InvalidArgument);
+
+    const ui::UiTextureId two[] = {ui::NoUiTexture, ui::UiTextureId{3, 1}};
+    REQUIRE(ui::MakeUiMaterialDesc(source, Span<const ui::UiTextureId>(two), out));
+    CHECK(out.referencedTextureCount == 2 && out.parameterCollectionCount == 1);
+    CHECK(out.textures.Size() == 2 && out.textures[1] == two[1]);
+}
+
+} // namespace ui_asset_brushes_tests_file

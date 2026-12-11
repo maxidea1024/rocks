@@ -15,6 +15,7 @@
 #include <Gameplay/Pawn.h>
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
+#include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
@@ -496,7 +497,7 @@ Result<void> SpawnLight(World& world, const Vec3d& location,
 // 세기·색이다(UE 기본값 — directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°). 원점에
 // height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)와
 // real-time capture sky light(30.2절 RS7a2)를 둔다.
-Result<void> PopulateMain(World& world, void*) noexcept {
+Result<void> PopulateMain(World& world, void* context) noexcept {
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
         return Result<void>::Failure(start.Error());
@@ -552,7 +553,12 @@ Result<void> PopulateMain(World& world, void*) noexcept {
     Transform floor = Transform::Identity();
     floor.translation = Vec3d(MeshDistance, 0.0, FloorHeight);
     floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
-    if (auto spawned = SpawnMesh(world, SandboxCubeMesh, cube, SandboxLitMaterial); !spawned) {
+    const auto& game = *static_cast<const SandboxGame*>(context);
+    const AssetId preview = game.previewMesh;
+    if (auto spawned = SpawnMesh(world, preview.IsNull() ? SandboxCubeMesh : preview,
+                                 preview.IsNull() ? cube : game.previewPlacement,
+                                 preview.IsNull() ? SandboxLitMaterial : AssetId{});
+        !spawned) {
         return spawned;
     }
 
@@ -592,7 +598,8 @@ Result<void> PopulateMain(World& world, void*) noexcept {
 
 } // namespace
 
-SandboxGame::SandboxGame() noexcept {
+SandboxGame::SandboxGame(AssetId mesh, const Transform& placement) noexcept
+    : previewMesh(mesh), previewPlacement(placement) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();
@@ -600,10 +607,13 @@ SandboxGame::SandboxGame() noexcept {
     // 게임 월드 렌더 장면(Docs/Design/Renderer 23.7절 RS0b4d — 호스트가 연결을 붙이면 정적 메시를
     // 그린다).
     worldSubsystems[4] = rocks::RenderSceneSubsystem::Type();
+    // 내비게이션(Docs/Design/Navigation 4.6절 NV2e — BeginPlay에 NavMeshBoundsVolume 안을 짓는다).
+    worldSubsystems[5] = rocks::NavigationWorldSubsystem::Type();
     config.worldSubsystems = rocks::Span<const rocks::WorldSubsystemType>(worldSubsystems);
     config.defaultDirectorType = ObjectTypeIdOf<SandboxDirector>();
     config.defaultMap.name = "Main";
     config.defaultMap.populate = &PopulateMain;
+    config.defaultMap.populateContext = this;
 }
 
 Result<void> RegisterSandboxTypes(TypeRegistry& types) noexcept {

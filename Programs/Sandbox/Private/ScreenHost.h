@@ -91,7 +91,8 @@ bool ParseScreenCameraPath(StringView text, ScreenCameraPath& path) noexcept;
 Result<UniquePtr<graphics::Device>> CreateScreenDevice(Allocator& allocator, ScreenBackend backend,
                                                        bool validation) noexcept;
 
-// order(쿠킹 매니페스트의 graphicsBackends 순서 — ShaderSystem 16.1절 SSD48)로 만들 수 있는 첫
+// order(쿠킹 매니페스트의 graphicsBackends 순서 — ShaderSystem 16.1절 SSD48, 미리보기 backend는
+// 빠진다 — Renderer 31.10절 RS8c2)로 만들 수 있는 첫
 // 장치를 만든다. Metal 등 이 실행 파일이 만들지 않는 backend는 건너뛴다. 모두 실패하면 마지막 오류
 // (없으면 Unsupported)다.
 Result<UniquePtr<graphics::Device>> CreateScreenDeviceInOrder(Allocator& allocator,

@@ -15,15 +15,18 @@ public sealed class EditorFramework : EngineModuleRules
     // dependencies only (Docs/Design/ModuleLoader MD6).
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // Public: PanelRegistry names dock and label element types and localized text descriptions; StrataStyle names style sets.
-    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore"];
+    // Public: PanelRegistry names dock and label element types and localized text descriptions; StrataStyle names style sets. ObjectRuntime: the
+    // asset opener registry keys openers by type id and opens asset ids (Docs/Design/RocksStrata section 24 STD62). UiFramework: the menu
+    // registry entry descriptions carry menu actions and fills menu builders (section 25).
+    protected override string[] PublicDependencies => ["EditorShellApi", "ToolElements", "Localization", "UiCore", "ObjectRuntime", "UiFramework"];
 
     // EditorBackend, ProductAssetHooks and AssetRuntime: the shell opens the asset type session, product type hooks and the editor asset session
     // that panels read (section 22.4). ProductAssetImporters and TextureTools: the session's importer table and the single-source importer
-    // translator (section 23 STD50 and STD51).
+    // translator (section 23 STD50 and STD51). LevelAssets: the shell registers the level opener for the level asset type (section 24).
+    // Progress: the shell reads task progress snapshots for the status bar and failure notifications (section 28).
     protected override string[] PrivateDependencies =>
         [
-            "ToolFontSet", "UiWindowHost", "UiFramework", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
-            "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime",
+            "ToolFontSet", "UiWindowHost", "TextLayoutBackend", "RenderBase", "Graphics", "ModuleLoader", "AssetDatabase", "HostConfig",
+            "EditorBackend", "ProductAssetHooks", "ProductAssetImporters", "TextureTools", "AssetRuntime", "LevelAssets", "Progress",
         ];
 }

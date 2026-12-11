@@ -58,7 +58,7 @@
 | 네트워크 물리 | `UAsyncPhysicsInputComponent`·`UNetworkPhysicsComponent`·`UNetworkPhysicsSettingsComponent`(`RT/Engine/Public/Physics/`) | 3 | Chaos 비동기 물리·물리 복제 전용(`NetworkPhysicsComponent.h:11`이 `Physics/Experimental/PhysScene_Chaos.h`를 쓴다) | 네트워크 단계(EIP 17절)와 물리 문서 |
 | 음성 | `UVOIPTalker` | 1 | 온라인 음성 채팅 | 온라인 서비스 문서 |
 | 내비 그래프 | `UNavigationGraphNodeComponent`(`RT/NavigationSystem/Public/NavGraph/`) | 1 | navmesh가 아닌 일반 그래프 내비 데이터. 1차 내비(navmesh — EIP 19절) 밖 | 내비 문서가 그래프 데이터를 들일 때 |
-| 가상 지오메트리 | `ULandscapeNaniteComponent` | 1 | VirtualGeometry(EIP 13.2절) 선행 | 지형 문서 + VirtualGeometry |
+| 가상 지오메트리 | `ULandscapeNaniteComponent` | 1 | Polyte(EIP 13.2절) 선행 | 지형 문서 + Polyte |
 | 볼륨 표시 | `USparseVolumeTextureViewerComponent`(`RT/Renderer/Private/SparseVolumeTexture/`) | 1 | sparse volume texture 확인 도구 | `HeterogeneousVolumeComponent`(CM11)와 함께 |
 | 절차 식생 | `UProceduralFoliageComponent`(`RT/Foliage/Public/ProceduralFoliageComponent.h`) | 1 | UE에서 실험 기능이다 — 편집기 실험 설정 `bProceduralFoliage`로 켠다(`Engine/Source/Editor/UnrealEd/Classes/Settings/EditorExperimentalSettings.h:56–58`). 클래스 표지가 아니라 설정이라 헤더만으로는 보이지 않는다 | PCG·식생 문서(EIP 24.1절 PCG P2/P3·M7–M8) |
 
@@ -104,7 +104,7 @@
 | `UPhysicsSpringComponent` | `PhysicsSpringComponent` | CR16(ray·sweep 질의) | CM14a 구현(ER 36.3절) |
 | `UPhysicsThrusterComponent` | `PhysicsThrusterComponent` | CR16(힘) | CM14a 구현(ER 36.2절) |
 | `URadialForceComponent` | `RadialForceComponent` | CR16(overlap 질의·충격량) | CM14a 구현(ER 36.4절) |
-| `UPhysicalAnimationComponent` | `PhysicalAnimationComponent` | CR16·CR19, CM7 | CM14 |
+| `UPhysicalAnimationComponent` | `PhysicalAnimationComponent` | CR16·CR19, CM7, 물리 PH9 | CM14c 설계(ER 36.11절) |
 
 **AI·내비게이션**
 
@@ -174,7 +174,7 @@
 | CR27 | 이동 공통: sweep 이동과 겹침 해소, 바닥 찾기·step up·경사 한계, 이동 기반(움직이는 바닥) 추종, 물리 볼륨(UE `APhysicsVolume` — 물·중력·유체 마찰 영역, `VolumeShape`(CR17) 위 속성) | 일부 구현: sweep 이동·겹침 해소(물리 PH4a·PH4d), 미끄러짐 도우미·월드 중력(CM12 — ER 34장). 바닥 찾기·step up·경사·이동 기반·물리 볼륨은 CM13 | — | 이동 문서(없음), EIP 16절 캐릭터 이동 |
 | CR28 | 네트워크 이동 예측: 클라이언트 예측·서버 보정·이동 기록 재생 | 없음 | — | EIP 17절. 단독 실행은 막지 않는다 |
 | CR29 | 카메라 시스템: `CameraDirector`(gameplay·spectator·cutscene control layer 합성, view target·blend·modifier — UE `APlayerCameraManager` 대응), camera shake 패턴 에셋, 시네마틱 렌즈·필름백·초점(DOF) | ER [37장](../EngineRuntime/37-CameraSystem.ko.md) 설계, CR29a 구현(blend·modifier·시점 제한·fade·cut), CR29b·CR29c 남음 | EIP 20.5절 "CameraDirector는 gameplay·spectator·cutscene control layer를 합성한다" | EIP 20.5절(정본), 25·26절 |
-| CR30 | 내비게이션: navmesh 생성(Recast·Detour — EIP 19절), 영역·modifier·link, 경로 질의, crowd, invoker 기반 동적 생성 | 없음 | — | 내비 문서(없음), EIP 19절 |
+| CR30 | 내비게이션: navmesh 생성(Recast·Detour — EIP 19절), 영역·modifier·link, 경로 질의, crowd, invoker 기반 동적 생성 | 설계(단계 NV1–NV8), 코드 없음 | — | [내비게이션](../Navigation/README.ko.md), EIP 19절 |
 | CR31 | AI 런타임: behavior tree·blackboard 에셋과 실행기, perception 감각(시각·청각·피해), gameplay task, gameplay debugger, EQS(확장) | 없음 | — | AI 문서(없음), EIP 19절 "초기에는 Behavior Tree와 Blackboard, 시각·청각 perception, async path following" |
 | CR32 | world-space UI: Widget 층을 render target에 그리기, world hit test·포인터 입력 라우팅 | 설계 있음(코드 없음) | UiToolkit 5.9절 "월드 공간 Widget", 3절 `WorldIntegration` 행의 `UWidgetComponent` 대응 | [UI 툴킷](../UiToolkit/README.ko.md) 5.9절·UT6, EIP 21.4절 |
 | CR33 | 미디어 재생: 영상 디코드·텍스처 출력·오디오 동기 | 없음 | — | 미디어 문서(없음) |

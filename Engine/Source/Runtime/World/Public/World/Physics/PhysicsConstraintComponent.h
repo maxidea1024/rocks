@@ -8,11 +8,12 @@
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
 #include <Object/ObjectRefs.h>
-#include <World/Physics/AngularDriveMode.h>
-#include <World/Physics/ConstraintBreakSettings.h>
-#include <World/Physics/ConstraintDrives.h>
-#include <World/Physics/ConstraintLimits.h>
-#include <World/Physics/ConstraintMotion.h>
+#include <Collision/AngularDriveMode.h>
+#include <Collision/ConstraintBreakSettings.h>
+#include <Collision/ConstraintDrives.h>
+#include <Collision/ConstraintLimits.h>
+#include <Collision/ConstraintMotion.h>
+#include <World/Physics/PhysicsBodyHandle.h>
 #include <World/Physics/PhysicsConstraintHandle.h>
 #include <World/SceneComponent.h>
 
@@ -33,7 +34,8 @@ enum class ConstraintFrame : uint8 {
 // - 대상: constraintActor1·componentName1이 자식(body 1), constraintActor2·componentName2가
 // 부모(body
 //   2)다. Actor·이름이 둘 다 비면 그쪽은 월드다. Actor만 비면 소유 Actor, 이름이 비면 그 Actor의
-//   Primitive root다. SetConstrainedComponents가 대상을 직접 덮어쓴다.
+//   Primitive root다. SetConstrainedComponents가 대상을 직접 덮어쓴다. 대상이 skeletal 메시면
+//   constraintBone1·constraintBone2가 그 뼈의 body를 고른다(None이면 루트 body).
 // - frame: OnAwake(UE InitializeComponent — Spawn Transform 적용 뒤)에 자기 월드 위치·축을 각 body
 //   원점 공간(weld된 대상은 weld 루트 body)으로 옮겨 만든다. 부모 축은 angularRotationOffset만큼 더
 //   돈다.
@@ -50,7 +52,7 @@ enum class ConstraintFrame : uint8 {
 //       limits.swing1 = ConstraintMotion::Locked;
 //       limits.swing2 = ConstraintMotion::Locked;
 //       (void)value.SetConstraintLimits(limits);
-//       (void)value.SetConstrainedComponents(door, frame);          // door가 frame에 매달린다
+//       value.SetConstrainedComponents(door, Name(), frame, Name()); // door가 frame에 매달린다
 //   });
 //
 // 스레드: World의 게임 스레드 전용이다.
@@ -98,13 +100,36 @@ public:
         componentName2_ = name;
     }
 
-    // null이 아닌 쪽의 대상을 그 컴포넌트로 덮어쓰고 다시 묶는다(UE SetConstrainedComponents —
-    // componentName은 바꾸지 않는다, 36.8절 12항). null 쪽은 지금 대상을 그대로 쓴다. 스스로 끊음
-    // 표지를 지운다.
-    void SetConstrainedComponents(ObjectHandle component1, ObjectHandle component2) noexcept;
+    // 대상이 skeletal 메시일 때 묶을 뼈다(UE ConstraintBone1/2 — None이면 루트 body, 다른
+    // Primitive는 보지 않는다). setter는 다음 InitComponentConstraint부터 쓴다.
+    rocks::Name ConstraintBone1() const noexcept {
+        return constraintBone1_;
+    }
 
-    // 지금 해석한 대상이다(월드면 null — UE GetConstrainedComponents).
-    void GetConstrainedComponents(ObjectHandle& component1, ObjectHandle& component2) noexcept;
+    rocks::Name ConstraintBone2() const noexcept {
+        return constraintBone2_;
+    }
+
+    void SetConstraintBone1(rocks::Name bone) noexcept {
+        constraintBone1_ = bone;
+    }
+
+    void SetConstraintBone2(rocks::Name bone) noexcept {
+        constraintBone2_ = bone;
+    }
+
+    // null이 아닌 쪽의 대상을 그 컴포넌트·뼈로 덮어쓰고 다시 묶는다(UE SetConstrainedComponents —
+    // componentName은 바꾸지 않는다, 36.8절 12항). null 쪽은 대상·뼈를 그대로 쓴다. 스스로 끊음
+    // 표지를 지운다. 뼈 body가 없으면 Warning 뒤 묶지 않고 기다린다(36.8절 11항).
+    //
+    // 사용 예:
+    //   value.SetConstrainedComponents(ragdoll, handBone, {}, Name());   // 손을 월드에 묶는다
+    void SetConstrainedComponents(ObjectHandle component1, rocks::Name bone1,
+                                  ObjectHandle component2, rocks::Name bone2) noexcept;
+
+    // 지금 해석한 대상(월드면 null)과 저장된 뼈 이름이다(UE GetConstrainedComponents).
+    void GetConstrainedComponents(ObjectHandle& component1, rocks::Name& bone1,
+                                  ObjectHandle& component2, rocks::Name& bone2) noexcept;
 
     // --- 수명 ---
 
@@ -283,6 +308,7 @@ private:
     };
 
     ObjectHandle ResolveTarget(ConstraintFrame frame) noexcept;
+    PhysicsBodyHandle TargetBody(ObjectHandle target, uint32 slot) noexcept;
     bool UpdateConstraintFrames(ObjectHandle child, ObjectHandle parent) noexcept;
     void TryCreate() noexcept;
     void DestroyConstraint() noexcept;
@@ -304,6 +330,9 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "componentName1", Edit, Category = "Constraint",
                    Help = "Name of the child primitive component. Empty means the root.")
     rocks::Name componentName1_;
+    ROCKS_PROPERTY(ReadOnly, Name = "constraintBone1", Edit, Category = "Constraint",
+                   Help = "Bone of the child body on a skeletal mesh. Empty means the root body.")
+    rocks::Name constraintBone1_;
     ROCKS_PROPERTY(ReadOnly, Name = "constraintActor2", Edit, Category = "Constraint",
                    Help = "Actor of the parent body. Empty with an empty component name means the "
                           "world.")
@@ -311,6 +340,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "componentName2", Edit, Category = "Constraint",
                    Help = "Name of the parent primitive component. Empty means the root.")
     rocks::Name componentName2_;
+    ROCKS_PROPERTY(ReadOnly, Name = "constraintBone2", Edit, Category = "Constraint",
+                   Help = "Bone of the parent body on a skeletal mesh. Empty means the root "
+                          "body.")
+    rocks::Name constraintBone2_;
     ROCKS_PROPERTY(ReadOnly, Name = "constraintLimits", Edit, Category = "Constraint",
                    Help = "Linear and angular limits of the constraint.")
     ConstraintLimits constraintLimits_;
@@ -343,6 +376,8 @@ private:
     // 이름 비교용 문자열 할당자다.
     ROCKS_NATIVE() Allocator* allocator_ = nullptr;
     ROCKS_NATIVE() bool framesValid_ = false;
+    // 칸마다 뼈 body 없음 Warning을 냈다(InitComponentConstraint까지 한 번 — 36.7절).
+    ROCKS_NATIVE() bool boneWarned_[TargetCount] = { false, false };
     ROCKS_NATIVE() bool brokenLocal_ = false;
     // 물리 장면이 끊었다(UE ConstraintInstance.IsBroken — InitComponentConstraint가 지운다).
     ROCKS_NATIVE() bool physicsBroken_ = false;

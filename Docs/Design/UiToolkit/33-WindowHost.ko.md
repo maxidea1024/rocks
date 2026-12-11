@@ -1,6 +1,6 @@
 ## 33. 창 호스트(UiWindowHost — 19장 후속)
 
-- 상태: 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
+- 상태: 개정 10(2026-12-10 — 소멸 중인 창은 창 목록에 없음 33.18절 3, Rocks Strata ST5f6). 개정 9(2026-12-10 — 창 목록 33.18절, Rocks Strata ST5f5). 개정 8(2026-12-10 — 막는 작업의 모달 프레임 33.17절, Rocks Strata ST5f4). 개정 7(2026-12-10 — 프레임 갱신 hook 33.16절, Rocks Strata ST5f3). 개정 6(2026-12-09 — 주 창 제목 바꾸기·닫기 guard 33.15절, Rocks Strata ST9a2a). 개정 5(2026-12-08 — CJK 대체 글꼴 33.14절). 개정 4(2026-12-04 — WH1·WH2 구현 33.12절, http-web-image 병합 33.13절). 설계 개정 2(2026-12-02, rocks-e8 — 에디터 Rocks Strata 착수의 선행. UI 세션 rocks-51과 합의: 모듈 위치·범위·장 번호. 개정 2는 rocks-51 리뷰 10건 반영 — 33.11절).
 - 목표: `ui::Application`을 PlatformWindow 창에 붙이는 일(입력 전달, 텍스트 입력·커서·화면 색·링크·클립보드 서비스, 창 영역 지도, DPI, 여러 창 프레임 루프, UI 렌더 제출)을 한 모듈로 모은다. 지금 이 일은 UiDemo 데모 코드(`Demo*`·`DockWindows`)에만 있다(19장 "서비스 구현은 창 호스트가 한다 — UiDemo `DemoTextInput`"). Strata·Rocks Lens·게임(채팅 입력·IME)이 같은 것을 쓰므로 복사하지 않고 모듈로 뺀다.
 - 범위 밖: 게임 viewport 쪽 화면 layer(UiWorld), Widget 층 화면 스택(UiScreens), 장면 렌더(Strata EditorViewport — RocksStrata ST9b), 접근성 브리지(Element `AccessibleNode`·`AccessibleState` → OS UIA·NSAccessibility — PW8, 창 호스트 후속 단계), 창을 넘는 일반 끌어 놓기(33.5절 확장 지점).
 
@@ -107,6 +107,9 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 | 3 | WH2 구현 기록(33.12절): listener 확장 지점, `Standalone*` 이름, 공개 의존·LoadingPhase, WH3로 넘긴 항목 |
 | 4 | http-web-image 병합(33.13절): 백그라운드 갱신 hook, 창마다 OS 파일 드래그 처리기, 독 없는 독립 창(프로젝트 설정) |
 | 5 | CJK 대체 글꼴(33.14절): DroidSansFallback 시험 글꼴, 대체 typeface 교체, 박스 그리기·블록·전각 보조 typeface, ToolFontSet 시험, 갤러리 행 |
+| 6 | 창 제목 바꾸기·주 창 닫기 guard(33.15절 — Rocks Strata 24장 세부 9) |
+| 7 | 프레임 갱신 hook `SetFrameUpdate`(33.16절 — Rocks Strata 28장 ST5f3 진행 창) |
+| 8 | 막는 작업의 모달 프레임 `PumpModalFrame`(33.17절 — Rocks Strata 28장 ST5f4 UI 펌프) |
 
 ### 33.12 구현 기록(WH2)
 
@@ -141,3 +144,38 @@ UiDemo 편집 구간은 둘로 나눈다(rocks-51 합의): WH1 시작 ~ WH1 push
 4. **시험**: UiDemo `--self-test`가 글꼴 준비 직후 `ToolFontSet::Spec()`을 새 backend로 풀어 고른 face의 family와 glyph를 본다(`ToolFontSelfTest.cpp`, 실패 294 — 16.8절). `ToolFontSet` 단위 시험으로 두지 않는 까닭: 텍스트 라이브러리 초기화(ICU 데이터)는 프로세스에 한 번이고 시험 실행기의 다른 글꼴 시험이 자기 버퍼로 먼저 초기화한다 — 이 객체의 버퍼로 초기화하면 수명이 맞지 않는다. '中'·'汉'·'あ'·'ア'은 DroidSansFallback(glyph ≠ 0), '─'·'Ａ'는 보조 DroidSansFallback(Roboto에 있어도 구간이 이긴다), '한'은 NanumGothic, 'A'는 Roboto다.
 5. **갤러리**: Text 탭 Script 묶음에 "Chinese (DroidSansFallback)"·"Japanese kana (DroidSansFallback)"·"Box drawing, fullwidth (DroidSansFallback)" 행을 더한다. push 전에 `--snapshot` 화면을 직접 본다.
 6. **영향**: Rocks Strata(`EditorFramework`)도 `ToolFontSet`을 쓰므로 대체 글꼴이 그쪽에도 바뀐다 — push 뒤 공지한다.
+
+### 33.15 창 제목 바꾸기와 주 창 닫기 guard(개정 6)
+
+Rocks Strata가 열린 레벨 이름과 저장 상태를 창 제목에 보이고(`Rocks Strata - Main*`) 저장하지 않은 레벨이 있으면 창 닫기 전에 묻는다(RocksStrata 24장 STD67·세부 9).
+
+1. **`UiWindowSet::SetTitle(UiWindow& window, const Text& title)`**: 창이 쥔 제목을 바꾼다(복제). 직접 그린 테두리면 제목 막대 레이블을 `TitleFactory`로 새로 만들어 `WindowTitleBar::SetTitle`로 넣고, OS 제목은 다음 Step이 그 창의 언어로 풀어 넘긴다(풀린 revision을 지운다 — 같은 글자면 넘기지 않는 규칙은 그대로). 무효 Text면 막대 제목을 비우고 OS 제목은 건드리지 않는다. 오류: 이 집합의 창이 아님 NotFound, 레이블 만들기 오류(제목은 바뀐 채 — 막대만 옛 글자). UE `SWindow::SetTitle`.
+2. **`UiWindowSet::SetCloseGuard(Delegate<bool()> guard)`**: `Run`이 주 창 닫기 요청을 보면 guard를 부른다. 참이면 루프를 끝내고(지금과 같다), 거짓이면 닫기 요청을 지우고 계속 돈다 — guard가 물음을 열고 답에 따라 `RequestClose`를 다시 부른다. 비우면 묻지 않는다. guard는 그 Step 밖에서 불리므로 창을 더해도 된다(모달 물음). `Step`만 부르는 호스트는 스스로 본다. UE `SWindow::SetRequestDestroyWindowOverride`(MainFrame `FMainFrameHandler::CloseRootWindowOverride` → `CanCloseEditor`).
+3. **시험**: UiDemo 창 시험(가짜 창)에 제목 바꾸기(막대 레이블 글자·OS 제목이 다음 Step에 바뀜)와 guard(거짓이면 닫기 요청이 지워지고 Run이 계속, 참이면 끝남)를 더한다.
+
+### 33.16 프레임 갱신 hook(개정 7)
+
+Rocks Strata 진행 창(RocksStrata 28장 STD102 — ST5f3)은 hub 스냅샷을 보고 모달 창을 열고 닫는다. 스냅샷은 백그라운드 갱신(33.13절)이 당기지만 그 hook은 live resize·OS 파일 끌기의 바로 그리기(OS 모달 루프 안)에서도 불려 창을 더하거나 빼면 안 된다. 창 집합 변경이 안전한 한 지점을 따로 둔다.
+
+1. **`UiWindowSet::SetFrameUpdate(Delegate<void()> update)`**: `Step` 맨 앞, 백그라운드 갱신 바로 뒤에 한 번 부른다(OS 메시지 처리·미룬 Remove·창 갱신 전). 바로 그리기(`RenderNow`)에서는 부르지 않는다. 안에서 창을 더하거나(`Add`·`AddModalWindow`) 모달을 닫아도(`CloseModalWindow`) 된다 — 더한 창은 같은 Step에서 갱신되고, 닫은 모달은 같은 Step의 미룬 Remove가 뺀다. 잡은 대상은 집합보다 오래 산다. 비우면 부르지 않는다. UE는 `FSlateApplication::Tick` 앞 게임 스레드 Tick(`FEngineLoop::Tick` → 에디터 `Tick`)에서 창을 여닫는다 — Rocks는 창 집합이 루프를 쥐므로 hook으로 그 자리를 준다.
+2. **시험**: 모달 시험(가짜 창)에서 hook이 Step마다 한 번 불리고, 안에서 연 모달 창이 같은 Step에 더해져 내용 크기로 보이며, 안에서 닫은 모달이 같은 Step에 빠진다. OS 파일 끌기 시험에서 바로 그리기는 백그라운드 갱신만 부르고 프레임 갱신은 부르지 않는다.
+
+### 33.17 막는 작업의 모달 프레임(개정 8)
+
+UI 스레드에서 도는 막는 작업(레벨 저장처럼 UI 상태를 만지는 명령 — RocksStrata 28장 STD103)은 Step으로 돌아오지 않는다. 진행 hub의 UI 펌프(ProgressReporting 6.3절 — 진행 보고가 0.2초마다 UI 스레드에서 부른다)가 그 사이 진행 창을 그리고 Cancel을 받게 한다. UE는 `FSlowTask` → `FFeedbackContextEditor::ProgressReported` → `FSlateApplication::Get().Tick()`(모달 창이 있으면 그 창만 입력)이다.
+
+1. **`Result<bool> UiWindowSet::PumpModalFrame()`**: 모달 한 프레임을 돈다. 그린 창이 있으면 참이다.
+   - 아무 일도 하지 않고 거짓: 주 창이 없음, 모달 프레임 안(재진입), 바로 그리기 안(live resize·OS 파일 끌기의 `RenderNow`), 시스템 모달 task 중.
+   - 순서: 프레임 갱신 hook(33.16절 — 창을 여닫는 자리, 백그라운드 갱신은 부르지 않는다 — 부르는 쪽이 이미 상태를 당겼다) → 맨 위 모달이 없으면 거짓(입력을 막을 수 없어 그리지 않는다 — 막는 작업이 1초 안에 끝나면 화면을 건드리지 않는다) → `platform::PumpMessages` → 창마다: 맨 위 모달은 Step과 같이 갱신(입력·배치·그리기)하고 내용 크기 맞춤·보이기·닫기 요청을 처리한다. 다른 창(막힌 창)은 대기 입력만 가져와 사용자 입력은 버리고(누름이면 모달을 앞으로), 창 상태 이벤트(`FocusLost`·`PointerCaptureLost`·`MouseLeave`·`TextInputMethod`)는 그 창에 쥐어 두었다가 다음 Step 갱신 맨 앞에 넣는다 → 지역 버퍼로 한 번에 제출.
+   - 막힌 창은 배치·그리기를 하지 않는다(UE와 다르다): 막는 작업은 보통 그 창의 입력 처리 안(Step의 창 갱신 → 명령)에서 돌아 그 창의 입력 상태·대기 큐·소비 표시가 바깥 호출 중이다. 다시 갱신하면 바깥이 쥔 배열이 바뀐다. OS 합성기가 마지막 그림을 유지하고, 크기 바꿈은 작업 뒤 Step이 반영한다.
+   - 창 닫기·미룬 Remove·닫기 guard·listener 닫기 판정·시스템 모달 task는 돌지 않는다(다음 Step). 프레임 갱신 hook이 닫은 모달은 그 창을 건너뛴다.
+   - 오류: 모달 창 갱신·제출 오류는 그 오류(호출자가 Warning — 막는 작업은 계속된다).
+2. **시험**: 모달 시험(가짜 창)에서 모달이 없으면 거짓이고 주 창 입력이 남아 다음 Step에 간다. 모달이 있으면 모달 입력만 처리되고 주 창 누름은 버려진다(모달 프레임이 주 창 대기 입력을 비우고, 모달이 닫힌 뒤 Step에도 오지 않는다). 모달 단추 콜백 안에서 다시 부르면 거짓이다. 프레임 갱신 hook이 모달 프레임 안에서 연 모달이 그 프레임에 갱신된다. 주 창 단추 콜백(Step 안)에서 모달을 열고 모달 프레임을 돌아도 바깥 Step이 이어진다.
+
+### 33.18 창 목록(개정 9)
+
+Rocks Strata Element Tree(RocksStrata 28장 STD105 — ST5f5)가 셸 창 하나를 골라 Element 트리를 본다. 창 집합은 창을 slot으로 쥐고 주 창만 내보여 바깥에서 창을 셀 수 없었다.
+
+1. **`Result<void> UiWindowSet::CollectWindows(Array<UiWindow*>& out)`**: out을 비우고 집합의 창을 넣는다 — 주 창 먼저, 나머지는 집합 slot 순서(떠 있는 독 창·모달 창 포함, 닫기를 기다리는 창도 빠지기 전까지 든다). 포인터는 다음 창 빼기(Step의 미룬 Remove·`Remove`)까지만 유효하다 — 더 오래 쥐려면 다음에 다시 모은 목록과 주소로만 비교한다. 오류: 할당 실패(out은 그때까지 넣은 창). UE `FSlateApplication::GetTopLevelWindows`.
+2. **시험**: 모달 시험(가짜 창)에서 주 창과 모달 창이 주 창 먼저 들고, 모달을 닫은 Step 뒤에는 주 창만 남는다.
+3. **소멸 중인 창은 목록에 없다(개정 10, ST5f6).** 창 빼기(`RemoveAt` — `Remove`·미룬 Remove·집합 소멸)는 창을 slot에서 먼저 꺼내(slot 비움) 그 뒤에 부순다. 그래서 창 소멸 중(그 창 내용 Element 소멸자 — 예: Element Tree 본체가 강조를 지울 때) `CollectWindows`·`Primary`는 그 창을 내지 않는다(전에는 slot 안에서 부숴 소멸 중인 창이 목록에 들었다). 시험: 모달 창 내용 Element 소멸자가 `CollectWindows`를 불러 그 모달이 없고 주 창만 있음을 본다(모달을 닫은 Step).

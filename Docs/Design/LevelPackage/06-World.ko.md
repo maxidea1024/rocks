@@ -105,7 +105,6 @@ enum class LevelDiagnosticCode : uint16 {
     CrossLevelReference,          // LD6 — 다른 Level·World 밖 객체를 Object 참조(강한·weak)
     DuplicateLevelScript,         // LD5 — LevelScript 둘 이상
     LevelScriptNotInLevel,        // LD5 — levelScript가 이 Level의 Actor가 아님
-    PlacementReferenceRowInvalid, // Prefab D22 행 무결성(주체 없음·배치 없음)
     EditorOnlyAttachment,         // 비EditorOnly Component가 EditorOnly 부모에 붙음
     EditorOnlyRoot,               // EditorOnly Component가 비EditorOnly Actor의 root
     EditorOnlyStrongReference,    // 소유 배열 밖 강한 참조가 EditorOnly 클래스 객체를 가리킴
@@ -131,11 +130,10 @@ Result<void> ValidateLevelForSave(ObjectRegistry&, TypeRegistry&, const ObjectAc
 | LD5 LevelScript 0·1개, 이 Level 소속 | ○ | ○ | ○(`CorruptPackage` — 출시 빌드도 끄지 않는다) |
 | LD6 Object 참조가 소속 밖(`OtherLevel`·`OutsideWorld`) | ○ | ○ | — |
 | LD6 LevelScript의 다른 Level `SoftEntityId` | ○ | ○ | — |
-| Prefab D22 행 무결성 | ○ | ○ | — |
 | EditorOnly 부착·root·강한 참조 | ○ | ○ | — |
 
 - 참조를 보는 길은 graph 인코더의 외부 참조 hook이다(LP3w): 소속 객체(Level·`actors`·그 Outer 아래 — Cook이면 EditorOnly 클래스 부분 트리를 뺀 집합)를 노드로 `SaveObjectGraphSet(externals = Admit)`을 돌려 집합 밖 참조마다 `AdmitExternalReference`(대상·참조한 노드·필드 경로·weak·유효 플래그)로 판정한다. 인코더와 같은 필드 규칙(Transient·구성별 EditorOnly 필드 제외)으로 훑으므로 Include 발견과 어긋나지 않는다. 그래서 World는 ObjectSerialization에 비공개로 의존한다(byte는 버린다). 편집기 저장의 쿠킹 구성 훑기는 EditorOnly 소속 객체가 없으면 건너뛴다(EditorOnly 규칙의 대상이 없다). 큰 레벨 비용은 graph 참조만 저장 모드(`ObjectGraphSaveOptions::referencesOnly` — 02장 2.6절 LP3f: 참조를 담을 수 없는 필드는 encode하지 않고 출력 byte를 만들지 않는다)로 줄인다(LevelBench 1M 측정 — 02장 2.6절). ObjectRuntime 공용 방문기는 두지 않는다(검증은 참조의 집합만 보면 된다).
-- **펼친 프리팹 노드**: weak가 `ExpandedPrefab` 소속 객체를 가리키면 위반이 아니다 — 인코딩이 Record를 null로 쓰고 배치 참조 행을 만든다(Prefab D22·LD17, 6.11절). 강한 참조는 위반(`CrossLevelReference`)이다.
+- **펼친 프리팹 노드**: weak가 `ExpandedPrefab` 소속 객체를 가리키면 행으로 담을 수 있는 자리(필드·배열 원소 경로 — ReadOnly 자리 포함, 되살리기는 로드 복원 쓰기)에서는 위반이 아니다 — 인코딩이 Record를 null로 쓰고 펼친 노드 참조 행을 만든다(Prefab D22·LD17 — Prefab 14.8절, 6.11절). 담을 수 없는 자리(Map·Set 항목 안, SceneComponent `attachParent` — 부착 구조는 편입이 만든다)는 `ExpandedPrefabReference`다. 행은 편집기 저장 검증이 같은 훑기에서 함께 만든다. 강한 참조는 위반(`CrossLevelReference`)이다. 행 무결성 진단(`PlacementReferenceRowInvalid`)은 두지 않는다 — 행은 저장 때마다 다시 만들고, 로드 때 풀리지 않는 행은 고아(`PrefabPlacementReferenceOrphaned`)다.
 - **EditorOnly 강한 참조 예외**: 유효 EditorOnly 필드(`#if ROCKS_WITH_EDITOR_DATA` 필드 — Cooked에서 쓰이지 않는다)가 EditorOnly 객체를 가리키는 일은 정상이라 검사에서 뺀다. 선언 subobject는 대상이 EditorOnly 클래스면 MetaCompiler가 필드와 상관없이 이미 거부한다(RMC3002 — `SchemaValidator.cs:1805`). 그래서 UE 스프라이트 Component처럼 EditorOnly 필드에 EditorOnly 선언 subobject를 두는 일은 지금 없다 — 허용하려면 subobject 표 생성·instancing·쿠킹을 편집 데이터 조건부로 바꿔야 해서 Prefab 후속 항목으로 따로 정한다.
 - **LD6과 `SoftEntityId`**: 일반 객체의 다른 Level `SoftEntityId`는 허용한다(WE-D19 — `entityLevels`). LevelScript는 LD6 (가)가 다른 Level 참조를 `SoftEntityId`로도 거부한다(LevelScript.ko.md 431-436행 — 레벨 사이 연락은 World 이벤트). 이 검사는 `levelScript` 필드가 생기는 LevelScript 단계에서 넣는다. WorldEditing 7장이 약속한 LD6 개정은 "WP 셀 참조만 `SoftEntityId`로 허용, 다른 Level은 그대로 거부"로 LevelScript 담당에게 넘긴다.
 - 규칙의 정본은 각 문서다(LevelScript LD5·LD6·LD17, Prefab D22). 이 함수는 부르는 자리 하나다. 필드가 아직 없는 규칙(`levelScript`·배치 참조 행)은 그 필드가 생길 때 들어간다. LP3w는 LD6 Object 참조와 EditorOnly 규칙을 넣는다.
@@ -286,7 +284,7 @@ Result<void> RemapEntities(ObjectRegistry&, TypeRegistry&, const ObjectAccessCon
 
 ## 6.11 나머지 항목
 
-- **프리팹 배치 참조 행**(Prefab D22): 행은 저장 때 인코딩이 만든다 — 저장 Record의 weak가 `ExpandedPrefab` 소속을 가리키면 `LevelAssets` 인코딩의 weak Admit hook이 Record를 null로 쓰고 행(참조 주체 = 본문 노드, 필드 경로, 배치 `instanceGuid`, 노드 주소)을 만든다. 행의 참조 주체는 graph weak 값(`WeakObjectRef` — 노드 번호로 인코딩)이라 Strip이 주체를 빼면 인코딩이 null로 쓰고 쿠커가 그 행을 버린다. 메모리 행은 로드부터 배치 펼치기(PF5)까지만 있고 펼친 뒤 staged 경로 쓰기로 Record를 채우고 버린다. World는 실행 중 행을 관리하지 않는다(파괴마다 비용이 없고, Transaction 밖 영속 필드 변경도 없다). Prefab 3.6절·D22 문장을 이 형식으로 고친다(Prefab 담당과 함께, PF5 전).
+- **프리팹 배치 참조 행**(Prefab D22 — 정본은 Prefab 14.8절): 행은 저장 때 인코딩이 만든다 — 저장 Record의 weak가 `ExpandedPrefab` 소속을 가리키면 인코더는 그 자리를 0으로 쓰고(Include의 집합 밖 weak), 편집기 저장 검증(`ValidateLevelForSave(EditorSave, …, references)`)이 같은 훑기에서 행(참조 주체 = weak 값, 필드 경로, 대상 `SoftEntityId`, editorOnly)을 만들고 `EncodeLevelBody`가 그 행을 Level 필드 `expandedReferences`에 인코딩 동안만 맞바꿔 넣는다. 행의 참조 주체는 graph weak 값(`WeakObjectRef` — 노드 번호로 인코딩)이고 쿠킹 Strip이 뺀 주체·EditorOnly 행을 버린다. 메모리 행은 로드부터 배치 펼치기(PF5)까지만 있고 펼친 뒤 로드 복원 쓰기(`PathRestoreWeakReference` — ReadOnly 허용·setter·통지 없음)로 Record를 채우고 버린다. World는 실행 중 행을 관리하지 않는다(파괴마다 비용이 없다). Prefab 3.6절·D22 문장은 이 형식으로 고쳤다(Prefab 14.8절).
 - **Sparks 클래스 Actor**: World는 Sparks 클래스를 리플렉션 클래스와 같게 다룬다(`completeFieldLayout` 상속 — `ScriptClasses.cpp:664`, 클러스터·소속 규칙 같음). 스크립트 host 등록과 임시 Registry session은 EI3·LP8 몫이고 World에 더할 칸은 없다.
 - **편집 dirty**: 편집 Transaction의 대상 객체 → `GetActorLevel`(Component는 소유 Actor) → `GetLevelAsset` → 패키지 dirty. Strata ST9a가 `TransactionListener`로 한다. World가 줄 것은 `GetLevelAsset`뿐이다.
 

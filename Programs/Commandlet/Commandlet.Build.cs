@@ -51,9 +51,11 @@ public sealed class CommandletHost : ModuleRules
         // engine cook carries the engine mesh pass types and the material cook sees the material pass types.
         // Renderer joins the engine group like the Sandbox (Docs/Design/Renderer section 22.8); it registers shared constant slots only when the
         // host has an EngineShaderHost service, which the cooker does not.
+        // Navigation (with Recast) comes from the Sandbox world navigation system (Docs/Design/Navigation section 4.6 NV2e); it registers no
+        // shader types and builds navmeshes only in a game world.
         PublicDependencies = ["Core", "Launch", "TraceAnalysis", "Crypto", "Compression", "HostConfig", "AssetRuntime", "AssetCommandlets", "Animation",
-            "Texture", "UnrealExchange", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
-            "Engine", "Gameplay", "Physics", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
+            "Texture", "UnrealExchange", "UsdImporter", "GltfImporter", "NodeGraphTools", "ShaderCompiler", "TextureTools", "MeshTools", "AnimationTools", "Collision",
+            "Engine", "Gameplay", "Physics", "Navigation", "EngineAssets", "PlatformWindow", "RenderBase", "RenderGraph", "ShaderCore", "D3D12Graphics", "D3D11Graphics", "MetalGraphics",
             "VulkanGraphics", "OpenGLGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "AudioAssets", "AudioTools", "SoundGraph", "SoundGraphTools", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "LevelAssets", "LevelAssetsEditor", "Prefab", "PrefabEditor", "ProductAssetHooks", "ProductAssetImporters", "WorldIntegration", "Material", "MaterialCook",
             "SplashScreen", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer"]
     };

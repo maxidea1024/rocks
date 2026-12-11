@@ -20,7 +20,8 @@ public sealed class AssetBrowser : EngineModuleRules
     // EditorFramework: shell extensions, panel context and asset events. EditorBackend and AssetDatabase: the editor asset session and its index.
     // UiFramework, UiCore and ToolElements: the folder tree, asset views, rows and path bar. PlatformWindow: the search box clipboard.
     // ObjectRuntime and MetaSchema: asset type names. ModuleLoader: the start context. Localization: the panel text.
+    // DesktopDialogs: the OS file open dialog for Import and Reimport with New File.
     protected override string[] PrivateDependencies =>
         ["EditorFramework", "EditorShellApi", "EditorBackend", "AssetDatabase", "UiFramework", "UiCore", "ModuleLoader", "Localization",
-         "ToolElements", "PlatformWindow", "ObjectRuntime", "MetaSchema"];
+         "ToolElements", "PlatformWindow", "ObjectRuntime", "MetaSchema", "DesktopDialogs"];
 }

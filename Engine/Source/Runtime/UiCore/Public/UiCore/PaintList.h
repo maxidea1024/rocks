@@ -14,6 +14,7 @@
 #include <UiCore/LineStyle.h>
 #include <UiCore/PaintBoxKind.h>
 #include <UiCore/PaintPoint.h>
+#include <UiCore/PaintRecordPools.h>
 
 namespace rocks::ui {
 
@@ -22,7 +23,9 @@ enum class PaintOperation : uint8 {
     Draw,
     CopyBackdrop,
     BlurBackdrop,
-    BlurToBuffer
+    BlurToBuffer,
+    // Liquid glass다(Docs/Design/UiToolkit 43장 — 값은 유리 풀의 glassIndex).
+    Glass
 };
 
 // 선 기록 하나의 점 수 상한이다(Docs/Design/UiToolkit 30.2절 — 차트는 넘으면 마지막 점을 겹쳐
@@ -42,7 +45,9 @@ struct PaintBox {
     Vec2 uvStart{};
     Vec2 uvEnd{1, 1};
     PaintOperation operation = PaintOperation::Draw;
-    float blurRadius = 0;
+    // 흐림 세기(위젯 세기 × 알파)와 커널(위젯 blurRadius, 없으면 -1 — round(3 × 세기))이다
+    // (Docs/Design/UiToolkit 18.9절 3).
+    float blurStrength = 0;
     int32 blurKernel = -1;
     // 블러는 모서리 반경, 둥근 상자는 모서리 반경(왼쪽 위부터 시계 방향)이다.
     Vec4 cornerRadius{};
@@ -74,6 +79,8 @@ struct PaintBox {
     // premultiplied 보관 표면을 머티리얼로 합성할 때 정점 색도 premultiplied여야 효과 없는 합성과
     // 같은 값이다. 머티리얼 상자 전용이다(블러 상자의 인코딩 칸에 켜면 그 값도 곱한다).
     bool premultiplyVertexColor = false;
+    // 유리 기록(operation Glass)이 가리키는 PaintList 유리 풀 칸이다(43.5절 1).
+    uint32 glassIndex = 0;
     bool operator==(const PaintBox&) const noexcept = default;
 };
 
@@ -133,6 +140,32 @@ public:
     // 배수가 아니거나 유한하지 않거나 MaxPaintLinePoints를 넘으면 InvalidArgument다.
     Result<void> TryAddTriangles(const Geometry& geometry, Span<const Vec2> vertices,
                                  LinearColor color, int32 layer) noexcept;
+    // Liquid glass 하나를 기록한다(Docs/Design/UiToolkit 43장). 뒤에 그려진 화면을 흐리고
+    // 가장자리에서 굴절해 합성한다. 혼자인 유리(paint.group 0)는 geometry 사각형이 모양이고
+    // shape.rect· space를 여기서 채운다. 그룹 멤버는 그룹 공간의 shape.rect와 space를 주고, batch가
+    // 같은 그룹을 한 명령으로 합친다(43.7절). paint.opacity에 상속 불투명도(비활성이면 비활성 효과
+    // 배율도)를 곱한다. 스타일이 IsValidGlassStyle이 아니거나, 반경이 음수·유한하지 않거나,
+    // opacity· shape.opacity가 [0, 1] 밖이거나, 크기가 유한하지 않거나, 멤버의 rect·space가
+    // 유효하지 않으면 InvalidArgument이고 목록은 그대로다.
+    //
+    // shape.fieldImage가 있으면 그 벡터 이미지 덮임의 거리장이 모양이다(43.8절 4). 화소 크기는
+    // rect 크기 x 공간 render 두 열 길이를 반올림해 GlassFieldSizeStepPixels 배수로 올린 값
+    // (GlassFieldSizeStepPixels..MaxVectorImagePixels - 2 x spread)이고 spread는 합칠 거리에서
+    // 정한다(43.10절 8·9). 반경이 0이 아니면 InvalidArgument, resolver가 없거나
+    // 거리장을 만들지 않으면 Unsupported, 모르는 키는 NotFound, 풀기 실패는 그 오류이고 목록은
+    // 그대로다.
+    //
+    // shape.fieldTexture가 있으면 그 쿠킹 거리장 텍스처의 안쪽(여백 spread를 뺀 contentSize)을
+    // rect에 이은 것이 모양이다(43.8절 16 — resolver를 부르지 않는다). 반경이 0이 아니거나,
+    // contentSize·spread가 0 이하·유한하지 않으면 InvalidArgument다. fieldImage와 함께 주면
+    // InvalidArgument다(출처는 하나).
+    //
+    // 사용 예:
+    //   GlassPaint glass;
+    //   glass.shape.cornerRadius = {16, 16, 16, 16};
+    //   (void)list.TryAddGlass(geometry, glass, layer);
+    Result<void> TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
+                             int32 layer) noexcept;
 
     // 창 축에 평행한 clip만 지원한다. 회전된 clip은 Unsupported다.
     Result<void> PushClip(const Geometry& geometry) noexcept;
@@ -143,11 +176,15 @@ public:
     Span<const PaintBox> Boxes() const noexcept;
     // 선·삼각형 기록의 점 풀이다(PaintBox::pointOffset·pointCount가 가리킨다).
     Span<const PaintPoint> Points() const noexcept;
-    // 이미 잘린 목록을 현재 clip과 교차시켜 원래 그리기 순서대로 붙인다. 선·삼각형 기록이 있으면
-    // points는 그 기록을 만든 목록의 점 풀이다(점을 이 목록 풀로 옮기고 offset을 다시 맞춘다 —
-    // 범위를 벗어나면 InvalidArgument).
+    // 유리 기록의 값 풀이다(PaintBox::glassIndex가 가리킨다 — 43.5절 1).
+    Span<const GlassPaint> Glass() const noexcept;
+    // 이 목록의 점·유리 풀이다(TryAppendRecorded에 기록과 함께 넘긴다).
+    PaintRecordPools Pools() const noexcept;
+    // 이미 잘린 목록을 현재 clip과 교차시켜 원래 그리기 순서대로 붙인다. 선·삼각형·유리 기록이
+    // 있으면 pools는 그 기록을 만든 목록의 풀이다(점·유리 값을 이 목록 풀로 옮기고 위치를 다시
+    // 맞춘다 — 범위를 벗어나면 InvalidArgument). 유리 값의 opacity에는 지금 불투명도를 곱한다.
     Result<void> TryAppendRecorded(Span<const PaintBox> boxes,
-                                   Span<const PaintPoint> points = {}) noexcept;
+                                   const PaintRecordPools& pools = {}) noexcept;
 
     // 위젯이 스타일 색(ColorRef)을 풀 테마다(UW3b). nullptr이면 DefaultThemeColors()다. 목록은
     // 테마를 빌리므로 소유자(ui::Application)가 목록보다 오래 살아야 한다. Clear는 테마를 유지한다.
@@ -220,9 +257,13 @@ private:
         bool empty = false;
     };
 
-    // 기록을 그대로(불투명도·clip을 다시 입히지 않고) 붙이고 점을 옮긴다(CacheRoot 조립).
-    Result<void> AppendBoxesWithPoints(Span<const PaintBox> boxes,
-                                       Span<const PaintPoint> points) noexcept;
+    // 기록을 그대로(clip을 다시 입히지 않고) 붙이고 점·유리 값을 옮긴다(CacheRoot 조립은
+    // glassOpacity 1). 유리 값의 opacity에는 glassOpacity를 곱한다.
+    Result<void> AppendBoxesWithPools(Span<const PaintBox> boxes, const PaintRecordPools& pools,
+                                      float glassOpacity) noexcept;
+    // 거리장 모양(paint.shape.fieldImage)의 거리장 자리를 푼다(43.8절 4). paint의 rect·space는
+    // 채운 값이다.
+    Result<GlassShapeField> ResolveGlassField(const GlassPaint& paint) noexcept;
     // 선·삼각형 기록 하나를 점 풀과 함께 넣는다.
     Result<void> AddPointRecord(const Geometry& geometry, Span<const Vec2> points,
                                 Span<const LinearColor> colors, PaintBox&& record) noexcept;
@@ -230,6 +271,7 @@ private:
     Array<PaintBox> boxes_;
     Array<ClipState> clips_;
     Array<PaintPoint> points_;
+    Array<GlassPaint> glass_;
 };
 
 } // namespace rocks::ui

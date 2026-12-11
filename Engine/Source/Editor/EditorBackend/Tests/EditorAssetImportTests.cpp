@@ -20,7 +20,8 @@
 // 중 하나라도 dirty면 아무것도 닫지 않고 Busy, 버리기면 닫고 되며, 임포트 기록 없는 에셋은
 // 실패한다. ImportStatus는 원본 변경을 보인다. 거부될 재임포트·undo(원본 없음·참조 기록·peers 밖
 // 디스크·열린 참조자)는 버리기여도 아무것도 닫지 않고(개정 5), 묶음 안 삭제 + 임포트(Replace)는
-// 기록 하나로 되돌리고 다시 한다.
+// 기록 하나로 되돌리고 다시 한다. FindFreePath는 복제 규칙 후보 중 빈 경로(예약 키 제외),
+// RevertGroupStep은 묶음 대기 기록의 마지막 단계를 되돌리고 뺀다(23장 23.4절 세부 3·4).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -400,6 +401,54 @@ TEST(EditorAssetImport_GroupReplace) {
     restored = scene.Entry("/Game/Rock");
     CHECK(restored != nullptr && restored->id == fresh && fixture.ValueOf(fresh) == 2);
     CHECK(history.UndoCount() == 2 && history.RedoCount() == 0);
+}
+
+TEST(EditorAssetImport_FreePathAndRevert) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    ImportSessionScene fixture(env, "import-free", "import-free-engine");
+    REQUIRE(fixture.ready);
+    SessionScene& scene = fixture.scene;
+    EditorAssetSession& session = scene.session;
+    const AssetOperationHistory& history = session.History();
+    AssetOperationReport report(env.allocator);
+    String free(env.allocator);
+
+    // 비었으면 그 경로(정규화한 텍스트), 차 있으면 복제 규칙 다음 후보, 예약 키는 건너뛴다.
+    REQUIRE(session.FindFreePath("/game/Rock", {}, free, report));
+    CHECK(free.View() == "/Game/Rock");
+    REQUIRE(fixture.PutSource("Rock.trock", "value=1\n"));
+    const String source = fixture.SourcePath("Rock.trock");
+    REQUIRE(session.Import(source.View(), "/Game/Rock", report));
+    const AssetId old = report.id;
+    REQUIRE(session.FindFreePath("/Game/Rock", {}, free, report));
+    CHECK(free.View() == "/Game/Rock1");
+    const StringView reserved[] = {"game/rock1", "game/rock2"};
+    REQUIRE(session.FindFreePath("/Game/Rock", reserved, free, report));
+    CHECK(free.View() == "/Game/Rock3");
+    CHECK(ErrorOf(session.FindFreePath("/Game/Bad Name", {}, free, report)) ==
+              ErrorCode::InvalidArgument &&
+          report.diagnostic.code == AssetDiagnosticCode::InvalidPath && free.IsEmpty());
+
+    // 묶음 밖·빈 묶음은 되돌릴 단계가 없다.
+    CHECK(ErrorOf(session.RevertGroupStep(report)) == ErrorCode::NotReady);
+    {
+        auto group = session.BeginGroup();
+        REQUIRE(group);
+        CHECK(ErrorOf(session.RevertGroupStep(report)) == ErrorCode::NotFound);
+
+        // 묶음 안 삭제를 되돌리면 옛 에셋이 휴지통에서 돌아오고 단계가 빠진다(Replace 실패 복구).
+        REQUIRE(session.Delete("/Game/Rock", editor::AssetDeleteMode::Normal, report));
+        CHECK(report.recorded && scene.Entry("/Game/Rock") == nullptr);
+        REQUIRE(session.RevertGroupStep(report));
+        const AssetIndexEntry* restored = scene.Entry("/Game/Rock");
+        CHECK(restored != nullptr && restored->id == old);
+        CHECK(ErrorOf(session.RevertGroupStep(report)) == ErrorCode::NotFound);
+    }
+
+    // 단계가 남지 않은 묶음은 기록하지 않는다.
+    CHECK(history.UndoCount() == 1 &&
+          history.PeekUndo()->steps[0].kind == AssetOperationKind::Import);
 }
 
 } // namespace editor_asset_import_tests_file

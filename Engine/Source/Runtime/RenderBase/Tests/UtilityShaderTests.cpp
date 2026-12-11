@@ -146,6 +146,26 @@ TEST(RenderBase_UtilityShaderTypesRegistered) {
         CHECK(registry.Find(hash) != nullptr);
     }
 
+    // MSAA resolve·펼치기는 표본 수 2·4 퍼뮤테이션이고 도우미 번호가 희소 정수 번호와 같다(RS8a).
+    const uint64 msaaHashes[] = {MsaaResolveColorPixelType.hash, MsaaResolveDepthPixelType.hash,
+                                 MsaaResolveDepthVelocityPixelType.hash,
+                                 MsaaUnpackColorPixelType.hash, MsaaUnpackDepthPixelType.hash};
+    for (const uint64 hash : msaaHashes) {
+        const shader::ShaderTypeDesc* msaa = FindType(hash);
+        REQUIRE(msaa != nullptr && registry.Find(hash) != nullptr);
+        CHECK(msaa->stage == shader::ShaderStagePixel);
+        CHECK(DomainSize(*msaa) == MsaaShaderSampleCountCount);
+        const uint32 sampleCounts[] = {2, 4};
+        for (const uint32 samples : sampleCounts) {
+            CHECK(shader::ShaderPermutationValueId(msaa->permutation.dimensions[0],
+                                                   static_cast<int32>(samples))
+                      .Value() == MsaaSampleCountPermutation(samples));
+            CHECK(shader::ShaderPermutationDefineValue(msaa->permutation.dimensions[0],
+                                                       MsaaSampleCountPermutation(samples))
+                      .Value() == static_cast<int32>(samples));
+        }
+    }
+
     const shader::ShaderTypeDesc* mips = FindType(GenerateMipsComputeType.hash);
     const shader::ShaderTypeDesc* mipsPixel = FindType(GenerateMipsPixelType.hash);
     const shader::ShaderTypeDesc* clear = FindType(ClearWritableComputeType.hash);

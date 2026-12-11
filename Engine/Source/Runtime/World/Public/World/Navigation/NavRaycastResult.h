@@ -1,0 +1,19 @@
+#pragma once
+
+#include <Core/Math/Vector3.h>
+#include <World/Navigation/NavPolyRef.h>
+#include <World/Navigation/NavQueryResult.h>
+
+namespace rocks {
+
+// navmesh raycast 결과다(Docs/Design/Navigation 3.4절 — UE ARecastNavMesh::NavMeshRaycast).
+// result가 Success일 때 hit이 참이면 hitLocation이 막힌 곳(시작점이 navmesh 밖이면 시작점),
+// 거짓이면 끝점이다. hitPoly는 navmesh 위를 걸은 마지막 다각형이다(시작점이 navmesh 밖이면 없음).
+struct NavRaycastResult {
+    NavQueryResult result = NavQueryResult::Invalid;
+    bool hit = false;
+    Vec3d hitLocation{};
+    NavPolyRef hitPoly = InvalidNavPolyRef;
+};
+
+} // namespace rocks

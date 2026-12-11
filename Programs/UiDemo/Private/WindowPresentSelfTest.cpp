@@ -3,6 +3,8 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <PlatformWindow/Window.h>
+#include <UiCore/DrawBatch.h>
+#include <UiCore/PaintList.h>
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <UiRender/UiLaneRenderer.h>
@@ -32,10 +34,45 @@ constexpr uint64 WindowPresentCapture = 5ull << 60;
 // 검사 창의 client 크기다(픽셀).
 constexpr uint32 WindowPresentWidth = 32;
 constexpr uint32 WindowPresentHeight = 24;
+// 창 흐림 검사의 색 상자(왼쪽 반)·흐림 세기다.
+constexpr LinearColor BlurProbeColor{0.9f, 0.3f, 0.1f, 1.0f};
+constexpr float BlurProbeRadius = 4.0f;
+
+// 왼쪽 반 색 상자 위에 창 전체 BlurBackdrop 상자를 그리는 batch를 batch에 만들고 frame으로
+// 옮긴다(흐림 명령이 하나 이상 있어야 성공).
+bool BuildBlurBatch(DrawBatch& batch, Array<UiFrameTexture>& textures, UiFrameBatch& frame,
+                    uint32 width, uint32 height) noexcept {
+    PaintList list(textures.GetAllocator());
+    const Vec2 size{static_cast<float>(width), static_cast<float>(height)};
+    PaintBox color{Geometry::Root({size.x / 2, size.y}, {}), BlurProbeColor, 0};
+    PaintBox blur{Geometry::Root(size, {}), {1, 1, 1, 1}, 1};
+    blur.operation = PaintOperation::BlurBackdrop;
+    blur.blurStrength = BlurProbeRadius;
+    if (!list.TryAddBox(color) || !list.TryAddBox(blur) || !batch.Build(list)) {
+        return false;
+    }
+
+    bool blurs = false;
+    for (const DrawCommand& command : batch.Commands()) {
+        blurs |= command.operation == PaintOperation::BlurBackdrop;
+    }
+
+    if (!blurs || !textures.TryResize(batch.Commands().Size())) {
+        return false;
+    }
+
+    frame.vertices = batch.Vertices();
+    frame.indices = batch.Indices();
+    frame.commands = batch.Commands();
+    frame.textures = textures.View();
+    return true;
+}
 
 // 렌더 lane 프레임에서 창 pass의 스왑 체인 공유 규칙을 본다(Docs/Design/UiToolkit 18.4절 —
 // RenderBase 8절 "스왑체인 공유 설계"): UI만 그리는 그래프는 창마다 present 한 번, 그 스왑 체인의
 // 첫 pass가 Load면 그래프가 거부하고 present도 없다, Load인데 창 크기가 다르면 InvalidArgument다.
+// 창 pass 안 배경 흐림(CopyPassTarget — 스왑 체인 백버퍼에서 복사)이 실패하지 않는다(18.4절 pass
+// 안 캡처 규칙 4항).
 void CheckWindowPresentOnLane(render::RenderFrameContext& context,
                               detail::WindowPresentCheck& task) noexcept {
     UiLaneRenderer& ui = *task.ui;
@@ -85,6 +122,28 @@ void CheckWindowPresentOnLane(render::RenderFrameContext& context,
         auto added = ui.AddPasses(graph, context, resized, render::GraphLoadAction::Load);
         if (added || added.Error() != ErrorCode::InvalidArgument) {
             return finish("a Load window pass with a different size was not rejected");
+        }
+    }
+
+    {
+        // 스왑 체인 백버퍼를 배경으로 복사하는 흐림이 크기·형식 불일치 없이 그려진다.
+        DrawBatch batch(ui.GetAllocator());
+        Array<UiFrameTexture> textures(ui.GetAllocator());
+        UiFrameTarget blurred = target;
+        if (!BuildBlurBatch(batch, textures, blurred.batch, task.width, task.height)) {
+            return finish("the window blur batch could not be built");
+        }
+
+        const uint64 failures = ui.BackdropCopyFailures();
+        const uint64 presents = device.PresentCount();
+        render::RenderGraph graph(render::MakeRenderGraphDesc(context, pool));
+        auto added = ui.AddPasses(graph, context, blurred);
+        if (!added || !graph.Execute() || device.PresentCount() != presents + 1) {
+            return finish("a window frame with a backdrop blur did not present");
+        }
+
+        if (ui.BackdropCopyFailures() != failures) {
+            return finish("a window backdrop blur could not copy the swap chain back buffer");
         }
     }
 

@@ -1,0 +1,76 @@
+#include "RootRecord.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/EditorBackendLog.h>
+#include <Object/ObjectRegistry.h>
+#include <World/Actor.generated.h>
+#include <World/Actor.h>
+#include <World/World.h>
+
+namespace rocks::editor::detail {
+
+namespace {
+
+// 루트 기록이 다룰 수 있는 객체인지다(lifecycle Alive이고 파괴 대기가 아님).
+bool IsRootRecordLive(World& world, ObjectHandle handle) noexcept {
+    auto state = world.Objects().InspectLifecycle(world.Access(), handle);
+    return state && state.Value() == ObjectLifecycle::Alive && !world.IsPendingDestroy(handle);
+}
+
+} // namespace
+
+RootRecord::RootRecord(World& world, ObjectHandle actor, ObjectHandle before,
+                       ObjectHandle after) noexcept
+    : world_(world), actor_(actor), before_(before), after_(after) {
+}
+
+Result<void> RootRecord::CheckApply() const noexcept {
+    return world_.CheckSettle();
+}
+
+Result<void> RootRecord::Apply(bool toRedoSide) noexcept {
+    moved_ = 0;
+    // toRedoSide는 적용 뒤 기록이 쥘 쪽이다(undo면 참 — World는 전 루트로 간다).
+    const ObjectHandle target = toRedoSide ? before_ : after_;
+    if (!IsRootRecordLive(world_, actor_) ||
+        (!target.IsNull() && !IsRootRecordLive(world_, target))) {
+        Log::Warning(LogEditorBackend,
+                     "Actor #{Slot} or its recorded root component is not alive; its recorded "
+                     "root is skipped",
+                     actor_.slot);
+        return Result<void>::Success();
+    }
+
+    auto set = world_.With<Actor>(actor_, [target](Actor& actor) noexcept {
+        if (actor.RootComponent() == target) {
+            return Result<bool>::Success(false);
+        }
+
+        auto assigned = actor.SetRootComponent(target);
+        return assigned ? Result<bool>::Success(true) : Result<bool>::Failure(assigned.Error());
+    });
+    if (!set) {
+        return Result<void>::Failure(set.Error());
+    }
+
+    moved_ = set.Value() ? 1 : 0;
+    return Result<void>::Success();
+}
+
+usize RootRecord::AppendChanged(Array<ObjectHandle>&, Array<ObjectHandle>&) const noexcept {
+    return moved_;
+}
+
+bool RootRecord::Covers(ObjectHandle) const noexcept {
+    return false;
+}
+
+usize RootRecord::BoxCount() const noexcept {
+    return 1;
+}
+
+void RootRecord::VisitPackageAnchors(PackageAnchorVisitor& visitor) const noexcept {
+    visitor.Visit(actor_);
+}
+
+} // namespace rocks::editor::detail

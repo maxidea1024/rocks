@@ -324,6 +324,22 @@ public:
     Result<VmCallResult> RunLifecycleHook(uint32 instance, BytecodeHookKind kind, bool spawning,
                                           Span<const uint64> scalars) noexcept;
 
+    // host 물리 통로(TriggerEnter·TriggerExit·CollisionEnter·CollisionExit — ScriptRuntime 15장
+    // 19.9절 f3-D3)의 RunHook이다. publisher는 상대 객체 handle(재진입 판정 key — 0이면 상대가
+    // 없다)이고, refs·buffers는 this 뒤 인자다(Trigger: other·trigger, Collision: other와 Buf
+    // hit — hook 함수마다 선언한 수만큼만 앞에서 넘긴다). 사슬의 hook 함수마다 재진입 정책(형식
+    // 18)을 본다: 같은 (instance, 함수, publisher)의 정지 실행이 있으면 `@skipWhileBusy`는 그
+    // 함수를 건너뛰고(SkippedWhileBusy에 센다) `@restart`는 그 실행을 취소한 뒤 새로 돈다.
+    // 사용 예:
+    //   const uint64 refs[] = {otherHandle, triggerHandle};
+    //   auto entered = session.RunPhysicsHook(instance, BytecodeHookKind::TriggerEnter,
+    //                                         otherHandle, Span<const uint64>(refs, 2));
+    // 결과·실패는 RunHook과 같다. kind가 물리 hook이 아니면 InvalidArgument다.
+    Result<VmCallResult>
+    RunPhysicsHook(uint32 instance, BytecodeHookKind kind, uint64 publisher,
+                   Span<const uint64> refs,
+                   Span<VmBuffer* const> buffers = Span<VmBuffer* const>()) noexcept;
+
     // instance의 Start 실행 수다: 맨 아래 frame이 Start hook 함수인 정지 루트 실행(하위 실행
     // 제외)이다. 재개 뒤 다시 정지하면 같은 실행이고, 끝·fault·취소로 0이 된다(O(1)). host가
     // Start의 완료를 판정한다(ScriptRuntime 11장 14절 EI3b1b). 붙지 않은 instance는 0이다.
@@ -393,15 +409,52 @@ public:
     // 따로).
     static constexpr uint32 MaxNativeInboxItems = 262144;
 
+    // publisher(handle)를 듣는 이가 있는지다: 그 발행자의 연결(`on`)이나 끝나지 않은 이벤트
+    // 대기(`await`)가 하나라도 있으면 참이다(ScriptRuntime 13장 17.7절 — host가 듣는 이 없는
+    // 엔진 쪽 발행을 인자 변환·inbox 전에 거른다). O(1)이다. 색인을 다시 세다 할당이 실패한
+    // 뒤(reload 되돌리기)에는 늘 참이다(거르지 않을 뿐 — 전달은 그대로 맞다).
+    bool HasListeners(uint64 publisher) const noexcept {
+        return !listenersExact_ || listeners_.Find(publisher) != nullptr;
+    }
+
+    // 두 Buf 값이 같은지다(SL 5.3절 Changed 비교 — 문자열 byte, 컨테이너·struct·Result는 원소별, 둘
+    // 다 null이면 같다). host가 엔진 값 사본을 비교할 때 쓴다(ScriptRuntime 18절 e1-D5).
+    static bool ValuesSame(const VmBuffer* left, const VmBuffer* right) noexcept;
+
+    // publisher(handle)의 Changed를 지금 낼 수 있는지다(ScriptRuntime 18절 e1-D7): VM instance면
+    // 활성일 때만(쓰기의 Changed와 같은 규칙), 그 밖(엔진 객체)은 늘 참이다.
+    bool ChangedPublishable(uint64 publisher) const noexcept;
+
+    // host 필드 묶음 binding(GETF가 쓰는 VmHostBinding::id)으로 object의 값을 창에 읽는다
+    // (ScriptRuntime 18절 e1-D5 — host가 Changed 값 사본을 만들고 비교할 때, GETF와 같은 host
+    // 코드). 창은 그 묶음의 bank 배치다: Scalar는 scalars, Ref는 refs, Buf는 buffers(새 참조 —
+    // 호출자가 Execution().Release로 놓는다). buffers는 null로 시작한다. 실행 밖에서도
+    // 부른다(사용자 코드는 계산 속성 getter뿐). 실패: 닫힌 session·host 없음·host
+    // fault(InvalidArgument — 원인은 host 로그), 할당 실패(OutOfMemory — 만든 버퍼는 놓았다).
+    Result<void> ReadHostField(uint64 object, uint64 binding, Span<uint64> scalars,
+                               Span<uint64> refs, Span<VmBuffer*> buffers) noexcept;
+
     // host가 묶은 엔진 Event의 native 발행이다(ScriptRuntime 13장 d1-D5 — 구독 thunk가 부른다).
-    // 실행 중(조각이 부른 native 함수 안의 발행)이면 Emit의 실행 중 길과 같다(지금 조각 깊이 + 1,
-    // 같은 루트 — 전달은 바깥 진입). 실행 밖이면 inbox에 넣기만 하고 다음 OpenPhase가 이월 항목(새
-    // 루트·재검증)으로 전달한다 — 다른 진입은 inbox를 전달하지 않는다. 인자는 Emit과 같다(Buf는
-    // 빌려 준다). 실패: 닫힌 session은 InvalidArgument, 상한(inbox·연쇄)으로 버리면
-    // CapacityExceeded(DroppedNativeEvents가 센다 — 조각 fault 아님), 할당 실패. key 글자는 항목이
-    // 전달될 때까지 살아 있어야 한다(host 정규 key).
+    // 실행 중(조각이 부른 native 함수 안의 발행, host 조각 끝 hook 안)이면 Emit의 실행 중 길과
+    // 같다(지금 조각 깊이 + 1, 같은 루트 — 전달은 바깥 진입). 실행 밖이면 inbox에 넣기만 하고 다음
+    // OpenPhase가 이월 항목(새 루트·재검증)으로 전달한다 — 다른 진입은 inbox를 전달하지 않는다.
+    // 인자는 Emit과 같다(Buf는 빌려 준다). 실패: 닫힌 session은 InvalidArgument,
+    // 상한(inbox·연쇄)으로 버리면 CapacityExceeded(DroppedNativeEvents가 센다 — 조각 fault 아님),
+    // 할당 실패. key 글자는 항목이 전달될 때까지 살아 있어야 한다(host 정규 key).
     Result<void> PostNative(uint64 publisher, const VmEventKey& key, Span<const uint64> scalars,
                             Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
+
+    // 엔진 경로(host 필드 연산 prepare — Registry 경로 쓰기·편집·직렬화 적용)로 instance 필드를 곧
+    // 바꿀 것을 기록한다(ScriptRuntime 18절 e2-D1). SETF 기록과 같다: 판정 구간(조각 — 실행 밖이면
+    // 다음 Drain까지)에서 처음이면 지금 값을 시작 값으로 두고, 활성 instance이고 억제 문맥이 아니면
+    // Changed 자리를 확보한다. 판정은 실행 중이면 그 조각 끝, 실행 밖이면 다음 Drain 첫머리다(값이
+    // 같으면 자리 취소, 바뀌면 그 필드를 원천으로 쓰는 연결을 다시 푼다). key는 필드의 정규
+    // key({모듈 경로, `클래스.필드`} — 링크의 Field 참조 key와 같은 글자)이고 글자는 판정까지 살아
+    // 있어야 한다. bank·at·slots는 instance 저장소 위치다(FieldLocation). 큐·연쇄 상한이면
+    // Changed만 버리고 DroppedNativeEvents에 센다(e2-D3). 실패: 닫힌 session·붙지 않은
+    // instance·범위 밖 위치(InvalidArgument), 할당 실패(OutOfMemory — 기록 없음).
+    Result<void> NoteExternalWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
+                                   uint32 slots) noexcept;
 
     // 상한으로 버린 native 발행 수다(누적).
     uint64 DroppedNativeEvents() const noexcept {
@@ -741,6 +794,9 @@ private:
         uint64 publisher = 0;
         const VmLinkedModule* handlerModule = nullptr;
         uint32 handler = NoBytecodeIndex;
+        // 물리 hook으로 시작된 실행이면 그 hook 함수(재진입 판정 key는 publisher와 함께 — 형식 18).
+        const VmLinkedModule* hookModule = nullptr;
+        uint32 hookFunction = NoBytecodeIndex;
         bool live = false;
         bool start = false; // Start 실행(맨 아래 frame이 Start hook 함수인 루트 실행)
     };
@@ -776,8 +832,9 @@ private:
         VmEventKey key;
         uint64 connectionOrder = 0;
         uint64 afterSequence = 0;
-        uint64 binding = 0;   // Event: host가 묶은 엔진 Event의 묶음 id(0이면 Sparks 이벤트)
-        bool noticed = false; // Event: host 연결 통지를 냈고 해제 통지 전이다
+        uint64 binding = 0;     // Event: host가 묶은 엔진 Event의 묶음 id(0이면 Sparks 이벤트)
+        bool noticed = false;   // Event: host 연결 통지를 냈고 해제 통지 전이다
+        bool listening = false; // Event: 발행자 청취 수(listeners_)에 들어 있다
         uint32 child =
             NoBytecodeIndex;      // Child: 하위 정지 실행 번호(끝났거나 아직 정지 전이면 없음)
         uint64 loadValue = 0;     // Load: 결과 객체 handle
@@ -831,6 +888,9 @@ private:
     // 같은 발행자로 시작된 handler 실행이 정지해 있으면 그 번호(없으면 NoBytecodeIndex).
     uint32 FindBusy(uint32 instance, const VmLinkedModule* module, uint32 handler,
                     uint64 publisher) const noexcept;
+    // 같은 publisher로 시작된 물리 hook 함수 실행이 정지해 있으면 그 번호(없으면 NoBytecodeIndex).
+    uint32 FindBusyHook(uint32 instance, const VmLinkedModule* module, uint32 function,
+                        uint64 publisher) const noexcept;
     void ReleaseSuspended(Suspended& suspended) noexcept;
 
     // 연결 하나(SL 5.5절 — 연결 표의 항목)다.
@@ -844,7 +904,9 @@ private:
         bool active = true;
         uint64 order = 0; // 추가 순번(전달 순서)
         // host가 묶은 엔진 Event면 연결 당시 묶음 id(해제 통지에 쓴다 — 0이면 Sparks 이벤트).
+        // host Changed 원천(감시 엔진 필드 — 18절 e1-D3)도 같다.
         uint64 binding = 0;
+        bool changed = false; // `on X.F.Changed` 연결
     };
 
     // host 연결 통지 하나다(reload의 미룬 제거·이번 reload의 더하기 — d1-D3).
@@ -879,11 +941,10 @@ private:
         bool native = false; // host 엔진 Event 발행(스크립트 큐 상한에 세지 않는다 — d1-D5)
     };
 
-    // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다.
+    // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다. 엔진 경로 쓰기도 같다(18절 e2-D1).
     struct Write {
         uint32 instance = NoBytecodeIndex;
-        const VmLinkedModule* module = nullptr;
-        uint32 fieldRef = NoBytecodeIndex;
+        VmEventKey key; // 필드 정규 key(원천 다시 연결 대조 — e2-D2)
         uint32 bank = 0;
         uint32 at = 0; // instance 저장소 위치
         uint32 slots = 0;
@@ -902,8 +963,14 @@ private:
                         uint32 eventRef, uint32 depth, uint64 root, Span<const uint64> scalars,
                         Span<const uint64> refs, Span<VmBuffer* const> buffers, ErrorCode& error,
                         bool native = false) noexcept;
-    // 연결 하나가 없어졌음을 host에 알린다(host 이벤트만 — reload 중이면 확정까지 미룬다).
+    // 연결 하나가 없어졌음을 host에 알린다(host 이벤트만 — reload 중이면 확정까지 미룬다). 발행자
+    // 청취 수도 내린다.
     void NoteConnectionRemoved(const Connection& connection) noexcept;
+    // 발행자 청취 수(연결 + 이벤트 대기)를 올린다(할당 실패면 false) / 내린다 / 연결 표·대기에서
+    // 다시 센다(reload 되돌리기 — 할당 실패면 색인을 버리고 HasListeners가 늘 참).
+    bool AddListener(uint64 publisher) noexcept;
+    void DropListener(uint64 publisher) noexcept;
+    void RecountListeners() noexcept;
     // 발행자의 전달 전 native 항목 수를 하나 올린다(할당 실패면 false — 발행을 버린다) / 내린다.
     bool AddNativePending(uint64 publisher) noexcept;
     void DropNativePending(uint64 publisher) noexcept;
@@ -917,6 +984,10 @@ private:
     // 명령의 fault(Changed 자리의 BudgetExceeded·CascadeLimit), 할당 실패는 error.
     VmFaultKind NoteWrite(uint32 instance, const VmLinkedModule& module, uint32 fieldRef,
                           uint32 bank, uint32 at, uint32 slots, ErrorCode& error) noexcept;
+    // NoteWrite·NoteExternalWrite의 공통 기록이다. 반환은 Changed 자리의 상한 fault(자리는 없고
+    // 시작 값은 기록했다), 할당 실패는 error(기록 없음).
+    VmFaultKind RecordWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
+                            uint32 slots, ErrorCode& error) noexcept;
     // 조각 끝: Changed 자리 확정·취소, 원천 필드가 바뀐 연결 다시 풀기. 실패는 할당자 오류.
     Result<void> EndFragment() noexcept;
     // instance의 쓰기 기록을 지운다(시작 값을 놓고 확보한 Changed 자리를 취소 — Detach).
@@ -1004,6 +1075,9 @@ private:
     HashMap<uint64, uint32> byHandle_;
     // 발행·전달(LC6b).
     Array<Connection> connections_;
+    // 발행자별 청취 수(연결 + 끝나지 않은 이벤트 대기 — HasListeners)와 그 색인이 정확한지다.
+    HashMap<uint64, uint32> listeners_;
+    bool listenersExact_ = true;
     Array<Item> queue_;
     usize queueHead_ = 0;
     Array<uint64> itemValues_;
@@ -1018,6 +1092,8 @@ private:
     uint64 currentRoot_ = 0;
     uint32 deliveredInPhase_ = 0;
     bool suppressChanged_ = false; // 초기화·Awake·Enable·Disable·Destroy 문맥
+    // host 조각 끝 hook(OnFragmentEnded) 안이다 — PostNative가 실행 중 길을 탄다(18절 e1b).
+    bool fragmentHook_ = false;
     // async(LC6c).
     Array<Suspended> suspended_;
     Array<Wait> waits_;
@@ -1042,6 +1118,9 @@ private:
     uint64 currentPublisher_ = 0;
     const VmLinkedModule* currentHandlerModule_ = nullptr;
     uint32 currentHandler_ = NoBytecodeIndex;
+    // 실행 중인 물리 hook 조각의 hook 함수(정지 실행에 남긴다 — 발행자는 currentPublisher_).
+    const VmLinkedModule* currentHookModule_ = nullptr;
+    uint32 currentHookFunction_ = NoBytecodeIndex;
     uint64 skippedWhileBusy_ = 0;
     uint64 nextSerial_ = 1;
     // Gate G4 주입.
@@ -1120,11 +1199,13 @@ private:
         Spawning,
         Live
     };
+    // physics면 hook 함수마다 재진입 정책을 publisher key로 본다(RunPhysicsHook).
     Result<VmCallResult> RunHookImpl(uint32 instance, BytecodeHookKind kind,
                                      Span<const uint64> scalars, Span<const uint64> refs,
                                      Span<VmBuffer* const> buffers,
                                      const VmLinkedModule* onlyModule, uint32 onlyFunction,
-                                     HookSpawn spawn = HookSpawn::Infer) noexcept;
+                                     HookSpawn spawn = HookSpawn::Infer, bool physics = false,
+                                     uint64 publisher = 0) noexcept;
     // 정지 실행 항목이 살아날 때·놓일 때 instance의 정지·Start 실행 수를 맞춘다(Start 여부는
     // 항목의 start — 살리는 쪽이 정한다).
     void CountSuspended(Suspended& entry) noexcept;

@@ -128,6 +128,9 @@ struct PipelineRecord {
     bool compute = false;
     // 깊이·스텐실을 쓴다(읽기 전용 깊이 attachment에서 그리기를 거른다).
     bool writesDepthStencil = false;
+    // 표본 수(PipelineDesc::sampleCount)다. draw는 pass attachment 표본 수와 같아야 한다(다르면
+    // 무시 — IgnoredDraws).
+    uint32 sampleCount = 1;
 };
 
 // flip model 스왑체인이다. D3D11 runtime이 버퍼를 돌리므로 버퍼 0과 그 RTV만 쥔다.

@@ -3,6 +3,20 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 122(2026-12-11): EI3f f3d 구현(15장 19.13절 — 접촉 쌍 시작·끝 외부 통지, `StructValueToVm`, Collision hook 전달, CollisionExit의 기본 hit).
+- 개정 121(2026-12-11): EI3f f3c 구현(15장 19.12절 — World 외부 물리 관찰자, ScriptRuntime `RunPhysicsHook`, ScriptWorld 물리 batch, VM 인자 선언 수 맞춤, f3-D6 정정: 물리 접촉 시작·끝이 들어와 미전달 Warning 없음).
+- 개정 120(2026-12-11): EI3f f3b 구현(15장 19.11절 — 형식 18 물리 hook 재진입 정책, VM `RunPhysicsHook`의 함수별 정지 실행 판정, reload의 key 잇기, `.run` 물리 hook 동사).
+- 개정 119(2026-12-11): EI3f f3a 구현(15장 19.10절 — 물리 자리표시 이름 확정, `HitResult` Sparks 노출 `TraceFraction`).
+- 개정 118(2026-12-11): EI3f f3 결정(15장 19.9절 — 이름 확정 `PrimitiveComponent`·`SphereComponent`·`HitResult`, `HitResult` 노출, 형식 18 hook 재진입, World 외부 물리 통지·ScriptWorld 물리 batch, Collision은 물리 접촉 시작·끝 대기, 하위 단계 f3a–f3e). `ScriptPhysics` 모듈은 두지 않는다(11장).
+- 개정 117(2026-12-11): EI3f f2c 상세(15장 19.7절 — schema 내보내기의 generic·`ScriptNonNull`, VM 요청 `typeArgumentId`, host 묶기·호출, 엔진 `Service`, 시험)와 구현 기록(19.8절 — null 원인 Error는 호출마다, 링크 시점).
+- 개정 116(2026-12-11): EI3f f2b 상세·구현(15장 19.5·19.6절 — service 목록, 등록 검사, 만들기·관찰자·Start·Tick·끝, 시험).
+- 개정 115(2026-12-10): EI3f f2a 구현(15장 19.4절 — 형식 17 service 표지, 컴파일러 표지·`World.Service<T>()` S0411, services 검사를 타입 검사 앞으로).
+- 개정 114(2026-12-10): EI3f f1 구현(15장 19.2절 — host 문맥 종류·설정, ScriptWorldContext·GameStarted, 시험) · f2 결정(19.3절 — 형식 17 service 표지, WorldService 기반·수명·Tick, 제네릭 엔진 함수 규약과 `World.Service<T>()`).
+- 개정 113(2026-12-09): EI3f 설계(15장 19절 — 하위 단계 f1 World 문맥·이벤트, f2 WorldService, f3 물리 hook. Actor 순서는 이미 충족, LevelScript는 엔진 Level 자리가 없어 LevelScript 단계로) · f1 결정(19.1절).
+- 개정 112(2026-12-09): EI3e2 설계·구현(14장 18.5절 — 엔진 경로로 쓴 Sparks 필드의 VM 쓰기 기록, 필드 key 기록, 실행 밖 쓰기는 다음 Drain 판정, reload 앞 판정).
+- 개정 111(2026-12-09): EI3e1a 리뷰 반영·e1b 구현(14장 18.4절 — 수리 재구독의 놓침, dirty 목록, sweep 상한, VM 조각 끝 hook으로 조각 안 엔진 변경 판정, 억제 조각은 판정 미룸).
+- 개정 110(2026-12-09): EI3e 설계·e1a 구현(18.3절)(14장 18절 — e1a·e1b·e2로 나눔, native·계산 속성 Changed는 CN 구독과 host 값 사본 판정(CN-D21), reload Tick 재등록은 EI6으로).
+- 개정 109(2026-12-09): EI3d2d 리뷰 반영(13장 17.7절 — VM 발행자 청취 수 `HasListeners`로 듣는 이 없는 엔진 쪽 발행 거르기, C++ 구독 유무와 무관한 스크립트 결과, 창 소진 검사, 시험 보강).
 - 개정 108(2026-12-08): EI3d2d 설계·구현(13장 17.6절 — VM `EMIT` 훅의 C++ 구독자 동기 전달, 엔진 쪽 발행의 Sparks handler 전달, 정규 key 이름 저장소, `FrameArgumentsToVm`·`EventArgumentsFromVm`).
 - 개정 107(2026-12-08): EI3d2c2 리뷰 반영(13장 17.5절 — 손상 bytecode 거부, 발행 계수·reload 규칙, 종료 경로, 공용 ASCII 식별자 판정, 시험 보강).
 - 개정 106(2026-12-08): EI3d2c2 설계·구현(13장 17.4절 — 노출 형식 표, 클래스 레코드의 이벤트 항목·연산표, instance 지연 이벤트 블록·논리 파괴 Clear·발행 중 해제 지연, host thunk 해석 규칙).

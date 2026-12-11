@@ -535,6 +535,91 @@ Result<void> ScriptRuntime::FixedStep() noexcept {
     return session_.FixedStep();
 }
 
+Result<bool> ScriptRuntime::RunPhysicsHook(ObjectHandle target, ScriptPhysicsHook hook,
+                                           ObjectHandle other, ObjectHandle collider,
+                                           const void* hit, TypeId hitType) noexcept {
+    if (session_.Running()) {
+        return Result<bool>::Failure(ErrorCode::WrongContext);
+    }
+
+    const bool collision =
+        hook == ScriptPhysicsHook::CollisionEnter || hook == ScriptPhysicsHook::CollisionExit;
+    if (collision && hit == nullptr) {
+        return Result<bool>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto encoded = host_.ToVm(target);
+    auto encodedOther = host_.ToVm(other);
+    auto encodedCollider = host_.ToVm(collider);
+    if (!encoded || !encodedOther || !encodedCollider) {
+        return Result<bool>::Failure(ErrorCode::WrongContext);
+    }
+
+    const uint64 vm = encoded.Value();
+    const uint32 instance = session_.Find(vm);
+    const InstanceState* state = instances_.Find(vm);
+    if (instance == sparks::NoBytecodeIndex || state == nullptr || !state->enabled) {
+        return Result<bool>::Success(false);
+    }
+
+    if (host_.IsPendingDestroy(vm)) {
+        ++pendingHookSkips_;
+        return Result<bool>::Success(false);
+    }
+
+    // 죽은 상대·collider는 null이다(값 통지 뒤 batch 사이에 파괴됐을 수 있다 — 19.9절 f3-D5).
+    auto live = [&](uint64 value) noexcept {
+        return value != 0 && host_.IsAlive(value) ? value : uint64{0};
+    };
+    // Trigger: (other, collider), Collision: (other) + Buf (hit — 그 값의 struct 버퍼).
+    const uint64 refs[] = {live(encodedOther.Value()), live(encodedCollider.Value())};
+    sparks::BytecodeHookKind kind = sparks::BytecodeHookKind::TriggerEnter;
+    switch (hook) {
+    case ScriptPhysicsHook::TriggerEnter:
+        kind = sparks::BytecodeHookKind::TriggerEnter;
+        break;
+    case ScriptPhysicsHook::TriggerExit:
+        kind = sparks::BytecodeHookKind::TriggerExit;
+        break;
+    case ScriptPhysicsHook::CollisionEnter:
+        kind = sparks::BytecodeHookKind::CollisionEnter;
+        break;
+    case ScriptPhysicsHook::CollisionExit:
+        kind = sparks::BytecodeHookKind::CollisionExit;
+        break;
+    }
+
+    sparks::VmExecution& execution = session_.Execution();
+    sparks::VmBuffer* hitBuffer = nullptr;
+    if (collision) {
+        auto made = host_.StructValueToVm(execution, hitType, hit);
+        if (!made) {
+            return Result<bool>::Failure(made.Error());
+        }
+
+        hitBuffer = made.Value();
+    }
+
+    Result<sparks::VmCallResult> ran = Result<sparks::VmCallResult>::Failure(ErrorCode::None);
+    {
+        ScriptLifecycleEntry entry(*this);
+        ran = session_.RunPhysicsHook(instance, kind, refs[0],
+                                      Span<const uint64>(refs, collision ? 1 : 2),
+                                      collision ? Span<sparks::VmBuffer* const>(&hitBuffer, 1)
+                                                : Span<sparks::VmBuffer* const>());
+    }
+
+    if (hitBuffer != nullptr) {
+        execution.Release(hitBuffer); // VM은 쥘 때 따로 잡는다
+    }
+
+    if (!ran) {
+        return Result<bool>::Failure(ran.Error());
+    }
+
+    return Result<bool>::Success(true);
+}
+
 Result<void> ScriptRuntime::RunWantedStarts(bool paused) noexcept {
     if (session_.Running()) {
         return Result<void>::Failure(ErrorCode::WrongContext);

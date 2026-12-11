@@ -1,11 +1,10 @@
 #include "GallerySelfTest.h"
 
 #include "GallerySelfTestDensity.h"
+#include "GalleryMaterials.h"
 
 #include "DragDrop/GalleryDragOperation.h"
 #include "GameUi/GameUiMoreRows.h"
-#include "Outliner/OutlinerRow.h"
-#include "Outliner/OutlinerView.h"
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "RichText/GalleryRichTextSamples.h"
@@ -121,11 +120,6 @@ enum Failure : int {
     SpinDragFailed = 65,
     SpinExpressionFailed = 66,
     ComboRowHoverMissing = 67,
-    OutlinerHierarchyFailed = 190,
-    OutlinerFilterFailed = 191,
-    OutlinerVisibilityFailed = 192,
-    OutlinerMenuFailed = 193,
-    OutlinerRenameFailed = 204,
     RichTextBaselineFailed = 220,
     RichTextElementFailed = 221,
     RichTextIconFailed = 222,
@@ -162,7 +156,6 @@ enum Failure : int {
     ErrorTextFailed = 252,
     ActionButtonFailed = 253,
     ExpandableFailed = 254,
-    ExpanderFailed = 255,
     SuggestionFailed = 256,
     EditableComboFailed = 257,
     // 258–262는 툴바(32.5절)다.
@@ -189,7 +182,6 @@ enum Failure : int {
     SpectrumEdgeFailed = 280,
     OutputLogFailed = 281,
     TabCloseFailed = 282,
-    OutlinerHoverFailed = 283,
     OsFileDropFailed = 284,
     DropCandidateFailed = 285,
     WindowFlashFailed = 286,
@@ -200,6 +192,7 @@ enum Failure : int {
     NotificationsFailed = 291,
     DialogsFailed = 292,
     UiMaterialRowsFailed = 293,
+    AssetBrushRowsFailed = 294,
     WebImagesStateFailed = 295,
     DensityFailed = 296
 };
@@ -343,248 +336,6 @@ T* Ancestor(Element* node) noexcept {
     }
 
     return nullptr;
-}
-
-bool ExerciseRename(Application& app, const Geometry& viewport, StringView existing,
-                    StringView replacement, bool cancel = false) noexcept {
-    auto run = [&](input::Key key) noexcept {
-        auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
-        return handled && handled.Value() && app.UpdatePaintCache(viewport, 1);
-    };
-    if (!run(input::Key::F2)) {
-        return false;
-    }
-
-    auto focus = app.GetFocus(0);
-    auto* editor = ElementCast<EditableText>(focus.Get());
-    if (!editor || editor->SelectedText() != existing) {
-        return false;
-    }
-
-    for (char letter : replacement) {
-        if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
-            return false;
-        }
-    }
-
-    return editor->GetText() == replacement && run(cancel ? input::Key::Escape : input::Key::Enter);
-}
-
-uint64 OutlinerKey(OutlinerView& view, StringView label) noexcept {
-    for (const OutlinerItem& item : view.Model().Items()) {
-        if (item.label.View() == label) {
-            return item.id;
-        }
-    }
-
-    return OutlinerNoItem;
-}
-
-// 행 이름 칸 가운데다(단추가 아닌 자리 — 누르면 목록이 고른다).
-Optional<Vec2> OutlinerLabelPoint(const OutlinerView& view, uint64 key) noexcept {
-    OutlinerRow* row = view.RowFor(key);
-    return row ? Center(row->Label()) : Optional<Vec2>{};
-}
-
-bool PressOutlinerRow(Application& app, const OutlinerView& view, uint64 key,
-                      const Geometry& viewport,
-                      input::MouseButton button = input::MouseButton::Left) noexcept {
-    const auto point = OutlinerLabelPoint(view, key);
-    if (!point) {
-        return false;
-    }
-
-    PointerEvent event{PointerEventType::Down, *point};
-    event.button = button;
-    // 배달 실패(Result 오류)는 확인 실패다 — 처리 여부는 호출한 쪽이 결과로 본다(26.14절).
-    auto down = app.RoutePointer(event);
-    event.type = PointerEventType::Up;
-    auto up = app.RoutePointer(event);
-    return down && up && static_cast<bool>(app.UpdatePaintCache(viewport, 1));
-}
-
-// 문맥 메뉴(26.11절): World·액터·폴더 항목, 메뉴 Collapse All·Expand All.
-bool VerifyOutlinerMenus(Application& app, OutlinerView& view, const Geometry& viewport) noexcept {
-    MenuAnchor& menu = *view.ContextMenu();
-    const auto open = [&](uint64 key) noexcept -> Element* {
-        if (!PressOutlinerRow(app, view, key, viewport, input::MouseButton::Right) ||
-            !view.Tree()->IsSelected(key) || !menu.IsOpen()) {
-            return nullptr;
-        }
-
-        return menu.MenuContent();
-    };
-    const auto close = [&]() noexcept {
-        auto closed = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape));
-        return closed && closed.Value() && app.UpdatePaintCache(viewport, 1) && !menu.IsOpen();
-    };
-    const auto choose = [&](Element& content, StringView entry) noexcept {
-        const auto point = Center(FindLabel(content, entry));
-        return point && Click(app, *point) && app.UpdatePaintCache(viewport, 1) && !menu.IsOpen();
-    };
-
-    const uint64 world = view.Model().WorldId();
-    Element* worldMenu = open(world);
-    if (!worldMenu || !FindLabel(*worldMenu, "Create Folder") ||
-        !FindLabel(*worldMenu, "Collapse All") || FindLabel(*worldMenu, "Rename") || !close()) {
-        return false;
-    }
-
-    Element* actorMenu = open(OutlinerKey(view, "SkyLight"));
-    if (!actorMenu || !FindLabel(*actorMenu, "Rename") || !FindLabel(*actorMenu, "Delete") ||
-        !FindLabel(*actorMenu, "Hide") || FindLabel(*actorMenu, "Create Sub Folder") || !close()) {
-        return false;
-    }
-
-    Element* folderMenu = open(OutlinerKey(view, "Lighting"));
-    if (!folderMenu || !FindLabel(*folderMenu, "Create Sub Folder") ||
-        !choose(*folderMenu, "Collapse All") || view.Tree()->IsExpanded(world) ||
-        view.Tree()->RowCount() != 1) {
-        return false;
-    }
-
-    // 모두 접으면 World만 보인다 — World 메뉴로 다시 모두 펼친다.
-    worldMenu = open(world);
-    return worldMenu && choose(*worldMenu, "Expand All") &&
-           view.Tree()->IsExpanded(OutlinerKey(view, "Lighting"));
-}
-
-bool HasRowBackground(const CacheRoot& cache, const Element& row, LinearColor color) noexcept {
-    auto bounds = row.GetGeometry().WindowBounds();
-    if (!bounds) {
-        return false;
-    }
-
-    for (const PaintBox& box : cache.List().Boxes()) {
-        auto painted = box.geometry.WindowBounds();
-        if (painted && painted.Value().min == bounds.Value().min &&
-            painted.Value().max == bounds.Value().max && box.color == color) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-int VerifyOutliner(Application& app, DockManager& area, OutlinerView* view,
-                   const Geometry& viewport) noexcept {
-    if (!view || !area.ActivateTab(GalleryWindow::OutlinerTab) ||
-        !app.UpdatePaintCache(viewport, 1)) {
-        return OutlinerHierarchyFailed;
-    }
-
-    TreeView& tree = *view->Tree();
-    const uint64 world = view->Model().WorldId();
-    const uint64 geometry = OutlinerKey(*view, "Geometry");
-    const uint64 lighthouse = OutlinerKey(*view, "Lighthouse");
-    const uint64 cube = OutlinerKey(*view, "Cube");
-    // 처음은 모두 펼침·이름 순(폴더 먼저)이고 바닥 줄은 액터 수다(26.11절).
-    if (tree.RowCount() < 3 || tree.ItemAtRow(0).key != world || tree.ItemAtRow(1).depth != 1 ||
-        view->FooterText() != "11 actors" || !view->RowFor(lighthouse) || !view->RowFor(geometry)) {
-        return OutlinerHierarchyFailed;
-    }
-
-    OutlinerRow* hoveredRow = view->RowFor(lighthouse);
-    const Geometry& rowGeometry = hoveredRow->GetGeometry();
-    const Vec2 hoverPoint =
-        rowGeometry.render.Apply({rowGeometry.size.x - 10, rowGeometry.size.y * 0.5f});
-    if (!app.RoutePointer({PointerEventType::Move, hoverPoint})) {
-        return OutlinerHoverFailed;
-    }
-
-    auto hoverCache = app.UpdatePaintCache(viewport, 1);
-    LinearColor hoverColor = app.Theme().Get(ThemeSlot::Hover);
-    hoverColor.a *= GalleryHoveredRowOpacity;
-    if (!hoverCache || !HasRowBackground(*hoverCache.Value(), *hoveredRow, hoverColor) ||
-        !app.RoutePointer({PointerEventType::Move, {0, 0}})) {
-        return OutlinerHoverFailed;
-    }
-
-    hoverCache = app.UpdatePaintCache(viewport, 1);
-    if (!hoverCache || HasRowBackground(*hoverCache.Value(), *hoveredRow, hoverColor)) {
-        return OutlinerHoverFailed;
-    }
-
-    // 보이기 눈 누름은 선택을 바꾸지 않고 숨긴다(26.10·26.11절).
-    const bool selectedBefore = tree.IsSelected(lighthouse);
-    auto eye = Center(view->RowFor(lighthouse)->EyeButton());
-    if (!eye || !Click(app, *eye) || !app.UpdatePaintCache(viewport, 1) ||
-        tree.IsSelected(lighthouse) != selectedBefore || !view->Model().IsHidden(lighthouse) ||
-        !view->RowFor(lighthouse)) {
-        return OutlinerVisibilityFailed;
-    }
-
-    // 펼침 화살표 누름은 접기만 하고 선택은 바꾸지 않는다.
-    const bool folderSelectedBefore = tree.IsSelected(geometry);
-    auto arrow = view->RowFor(geometry)->ExpanderPoint();
-    if (!arrow || !Click(app, *arrow) || !app.UpdatePaintCache(viewport, 1) ||
-        tree.IsExpanded(geometry) || tree.IsSelected(geometry) != folderSelectedBefore ||
-        tree.FindIndex(lighthouse)) {
-        return OutlinerHierarchyFailed;
-    }
-
-    // 폴더를 고르고 키: 오른쪽 = 펼침 → 첫 자식(이름 순 Cube), 왼쪽 = 부모 → 접기.
-    const auto navigate = [&](input::Key key) noexcept {
-        auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
-        return handled && handled.Value() && app.UpdatePaintCache(viewport, 1);
-    };
-    if (!PressOutlinerRow(app, *view, geometry, viewport) || !tree.IsSelected(geometry) ||
-        !navigate(input::Key::Right) || !tree.IsExpanded(geometry) ||
-        !navigate(input::Key::Right) || !tree.IsSelected(cube) || !navigate(input::Key::Left) ||
-        !tree.IsSelected(geometry) || !navigate(input::Key::Left) || tree.IsExpanded(geometry)) {
-        return OutlinerHierarchyFailed;
-    }
-
-    // 검색: "light"를 넣고 Enter(늦춘 바뀜을 바로 알린다) — 맞는 액터 넷(DirectionalLight·
-    // SkyLight·PointLight·Lighthouse)과 조상만, 모두 펼친다.
-    SearchBox& search = *view->Search();
-    auto searchPoint = Center(search.Box());
-    if (!searchPoint || !Click(app, *searchPoint)) {
-        return OutlinerFilterFailed;
-    }
-
-    constexpr StringView query = "light";
-    for (char letter : query) {
-        if (!app.RouteKey(0, input::InputEvent::Text(static_cast<uint8>(letter)))) {
-            return OutlinerFilterFailed;
-        }
-    }
-
-    auto entered = app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter));
-    if (!entered || !entered.Value() || !app.UpdatePaintCache(viewport, 1) ||
-        view->FooterText() != "Showing 4 of 11 actors" || !tree.IsExpanded(geometry) ||
-        !tree.FindIndex(lighthouse) || tree.FindIndex(cube)) {
-        return OutlinerFilterFailed;
-    }
-
-    // 지우기(X): 바로 알리고 검색 전 펼침(접힌 Geometry)으로 돌아간다.
-    auto clear = Center(search.ClearButton());
-    if (!clear || !Click(app, *clear) || !app.UpdatePaintCache(viewport, 1) ||
-        !search.GetText().IsEmpty() || view->FooterText() != "11 actors" ||
-        tree.IsExpanded(geometry) || tree.FindIndex(lighthouse)) {
-        return OutlinerFilterFailed;
-    }
-
-    if (!VerifyOutlinerMenus(app, *view, viewport)) {
-        return OutlinerMenuFailed;
-    }
-
-    // F2 이름 편집: 폴더 Gameplay → Spawn(폴더 먼저·이름 순으로 Lighting 뒤에 놓인다).
-    const uint64 gameplay = OutlinerKey(*view, "Gameplay");
-    const uint64 lighting = OutlinerKey(*view, "Lighting");
-    if (!PressOutlinerRow(app, *view, gameplay, viewport) || !tree.IsSelected(gameplay) ||
-        !ExerciseRename(app, viewport, "Gameplay", "Spawn") ||
-        OutlinerKey(*view, "Spawn") != gameplay) {
-        return OutlinerRenameFailed;
-    }
-
-    auto spawnIndex = tree.FindIndex(gameplay);
-    auto lightingIndex = tree.FindIndex(lighting);
-    if (!spawnIndex || !lightingIndex || spawnIndex.Value() < lightingIndex.Value()) {
-        return OutlinerRenameFailed;
-    }
-
-    return 0;
 }
 
 // within 안에 초점 외곽선(투명 채움 + Primary 또는 흰 외곽선 둥근 상자)이 있는지 본다.
@@ -2853,13 +2604,51 @@ bool VerifyUiMaterialRows(Application& app, DockManager& area, const EffectsPage
            !sample->ticker->IsTicking();
 }
 
+// Asset Brush 묶음(Docs/Design/UiToolkit 41.16절 10항): Effects 탭을 띄워 배치하면 에셋 lease가
+// 생기고, SettleAssets 뒤 동적 줄 준비 callback이 GetDynamicMaterial로 Progress를 넣었다. 쿠킹이
+// 없으면 안내 글자다.
+bool VerifyAssetBrushRows(Application& app, DockManager& area, const EffectsPage& page,
+                          GalleryMaterials* materials, ManualClock& clock,
+                          const Geometry& viewport) noexcept {
+    const AssetBrushSample* sample = page.assets.Get();
+    const auto fail = [](StringView step) noexcept {
+        Log::Error(LogGallerySelfTest, "Asset Brush rows {Step} check failed", step);
+        return false;
+    };
+    const auto frame = [&app, &clock, &viewport]() noexcept {
+        clock.Advance(0);
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
+    };
+    if (!sample) {
+        return fail("sample");
+    }
+
+    if (materials == nullptr || sample->materials == nullptr) {
+        return sample->notice ? true : fail("notice");
+    }
+
+    if (!area.ActivateTab(GalleryWindow::EffectsTab) || !frame()) {
+        return fail("tab");
+    }
+
+    if (!materials->SettleAssets() || !frame()) {
+        return fail("settle");
+    }
+
+    if (!sample->dynamicApplied || sample->settledToken != 0) {
+        return fail("dynamic material");
+    }
+
+    return area.ActivateTab(GalleryWindow::WidgetsTab) && frame();
+}
+
 // 에디터 기본 부품(Docs/Design/UiToolkit 31.8절): 세그먼트(누름·다시 누름·→), 링크(올림 실선·Hand·
 // 누름), 오류 글자(펼침 0.15초 주입 시계·오류 아이콘 자리), 동작 버튼(콤보 메뉴), 펼침 영역(누름·
-// 애니메이션·Space), 트리 화살표(Shift 재귀·다시 펼침 — Outliner), 제안 상자(목록·↓·Escape), 편집
-// 콤보(이름 바꾸기 확인).
+// 애니메이션·Space), 제안 상자(목록·↓·Escape), 편집 콤보(이름 바꾸기 확인). 트리 화살표(Shift
+// 재귀)는 EngineTests EditorBasicsTests가 본다(견본 Outliner는 Rocks Strata ST9a5에서 지움).
 int VerifyEditorBasics(Application& app, DockManager& area, const WidgetsPage& page,
-                       OutlinerView* outliner, ManualClock& clock,
-                       const Geometry& viewport) noexcept {
+                       ManualClock& clock, const Geometry& viewport) noexcept {
     const EditorBasicsSamples& basics = page.editorBasics;
     const auto paint = [&app, &viewport]() noexcept {
         return static_cast<bool>(app.UpdatePaintCache(viewport, 1));
@@ -2890,7 +2679,7 @@ int VerifyEditorBasics(Application& app, DockManager& area, const WidgetsPage& p
                static_cast<bool>(app.RouteKey(0, input::InputEvent::KeyUp(pressed)));
     };
     if (!basics.segmented || !basics.hyperlink || !basics.errorText || !basics.actions[2] ||
-        !basics.expandable || !basics.suggestion || !basics.editableCombo || !outliner ||
+        !basics.expandable || !basics.suggestion || !basics.editableCombo ||
         !area.ActivateTab(GalleryWindow::WidgetsTab) || !paint()) {
         return SegmentedFailed;
     }
@@ -2976,38 +2765,12 @@ int VerifyEditorBasics(Application& app, DockManager& area, const WidgetsPage& p
         return EditableComboFailed;
     }
 
-    // 255: Outliner의 World 화살표 — Shift+누름은 World와 모든 자손을 접고, 다시 누르면 World만
-    // 펼친다.
-    if (!area.ActivateTab(GalleryWindow::OutlinerTab) || !paint()) {
-        return ExpanderFailed;
-    }
-
-    TreeView& tree = *outliner->Tree();
-    const uint64 world = outliner->Model().WorldId();
-    const uint64 lighting = OutlinerKey(*outliner, "Lighting");
-    OutlinerRow* worldRow = outliner->RowFor(world);
-    const Optional<Vec2> arrow = worldRow ? worldRow->ExpanderPoint() : Optional<Vec2>{};
-    if (!arrow || !tree.IsExpanded(world) || !tree.IsExpanded(lighting) ||
-        !app.RouteKey(0, input::InputEvent::KeyDown(input::Key::LeftShift)) || !press(*arrow) ||
-        !app.RouteKey(0, input::InputEvent::KeyUp(input::Key::LeftShift)) ||
-        tree.IsExpanded(world) || tree.IsExpanded(lighting) || !paint()) {
-        return ExpanderFailed;
-    }
-
-    worldRow = outliner->RowFor(world);
-    const Optional<Vec2> again = worldRow ? worldRow->ExpanderPoint() : Optional<Vec2>{};
-    if (!again || !press(*again) || !tree.IsExpanded(world) || tree.IsExpanded(lighting) ||
-        !tree.SetExpandedRecursive(world, true) || !paint()) {
-        return ExpanderFailed;
-    }
-
-    // 뒤 Widgets 시험(행 0 비활성)이 보는 자리로 스크롤을 되돌린다.
+    // 뒤 Widgets 시험(행 0 비활성)이 보는 자리로 스크롤을 되돌린다(257 검사의 끝).
     const SharedPtr<Element> firstToggle =
         page.grid ? page.grid->RowToggle(0) : SharedPtr<Element>{};
-    return area.ActivateTab(GalleryWindow::WidgetsTab) && paint() && firstToggle &&
-                   Reveal(app, *firstToggle, viewport) && paint()
+    return paint() && firstToggle && Reveal(app, *firstToggle, viewport) && paint()
                ? 0
-               : ExpanderFailed;
+               : EditableComboFailed;
 }
 
 int VerifyRichText(Allocator& allocator, Application& app, DockManager& area,
@@ -3296,8 +3059,8 @@ Result<void> AssignDroppedSample(String& out, StringView name) noexcept {
 
 } // namespace
 
-int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
-                  const SharedPtr<DockManager>& area) noexcept {
+int VerifyGallery(Allocator& allocator, GalleryWindow& gallery, const SharedPtr<DockManager>& area,
+                  GalleryMaterials* materials, VectorImageResolver& icons) noexcept {
     if (!VerifyProjectSettings(allocator, gallery)) {
         Log::Error(LogGallerySelfTest, "Project Settings verification failed");
         return ProjectSettingsFailed;
@@ -3312,6 +3075,16 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     ManualClock clock;
     Application app(allocator);
     app.SetClock(clock.Function());
+    // 실제 창처럼 벡터 이미지 resolver를 단다(유리 모양 이미지 행 — 43.8절 8).
+    app.SetVectorImageResolver(&icons);
+    // 실제 창처럼 에셋 해석기를 단다(41.16절 10항 — 없으면 에셋 줄이 해석기 없음 Warning을 남긴다).
+    if (materials != nullptr && !app.SetAssetResolver(materials->AssetResolver())) {
+        return LayoutFailed;
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        (void)app.SetAssetResolver(nullptr);
+    };
     // 실제 창처럼 Overlay(팝업 호스트)로 감싼다 — 오류 팝업·메뉴가 열린다(22.6절).
     auto host = SharedPtr<Overlay>::TryMake(allocator, allocator);
     if (!host || !host.Value()->TryAddChild(area)) {
@@ -3349,10 +3122,6 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     const MenuAnchor* marker = samples.error->ErrorMarker();
     if (!marker || marker->IsOpen()) {
         return ErrorPopupMissing;
-    }
-
-    if (int checked = VerifyOutliner(app, *area, gallery.Outliner(), viewport); checked != 0) {
-        return checked;
     }
 
     String droppedFiles[] = {String(allocator), String(allocator), String(allocator),
@@ -3434,8 +3203,7 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
         return checked;
     }
 
-    if (int checked = VerifyEditorBasics(app, *area, gallery.WidgetsSamples(), gallery.Outliner(),
-                                         clock, viewport);
+    if (int checked = VerifyEditorBasics(app, *area, gallery.WidgetsSamples(), clock, viewport);
         checked != 0) {
         return checked;
     }
@@ -3463,6 +3231,11 @@ int VerifyGallery(Allocator& allocator, GalleryWindow& gallery,
     if (!VerifyUiMaterialRows(app, *area, gallery.Effects(), clock, viewport)) {
         Log::Error(LogGallerySelfTest, "UI Material rows verification failed");
         return UiMaterialRowsFailed;
+    }
+
+    if (!VerifyAssetBrushRows(app, *area, gallery.Effects(), materials, clock, viewport)) {
+        Log::Error(LogGallerySelfTest, "Asset Brush rows verification failed");
+        return AssetBrushRowsFailed;
     }
 
     if (!VerifyWebImagesState(gallery.Context())) {

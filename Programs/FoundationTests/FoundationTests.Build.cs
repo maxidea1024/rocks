@@ -18,7 +18,7 @@ public abstract class TestsModule : ModuleRules
     protected enum TestLayer { Core, Foundation, Engine, Editor }
 
     // Tests of Editor group modules (Engine/Source/Editor), run by EditorTests only.
-    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser"];
+    private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector"];
 
     // Tests of runtime modules outside the Object family.
     private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress"];
@@ -33,15 +33,15 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] ObjectTestModules = ["MetaSchema", "ObjectRuntime", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Curves"];
 
     // Tests of engine layer modules (EngineTests only). Paths are Group/Module under Engine/Source.
-    private static readonly string[] EngineTestModules = ["Runtime/HttpRequest", "Runtime/HttpCache", "Runtime/RemoteImage", "Runtime/UiRemoteImage", "Runtime/RasterCodec", "Runtime/UiCore", "Runtime/UiFramework", "Developer/ToolElements", "Runtime/UiRender", "Runtime/UiWidget", "Runtime/UiScreens", "Runtime/UiWorld", "Runtime/Input", "Runtime/InputActions", "Runtime/CurveAssets", "Runtime/LevelAssets", "Runtime/Prefab", "Developer/PrefabEditor", "Developer/LevelAssetsEditor", "Developer/CurveAssetTools", "Developer/CurveAtlasTools", "Runtime/PlatformWindow", "Runtime/Collision", "Runtime/World", "Runtime/WorldIntegration", "Runtime/Physics", "Runtime/Engine", "Runtime/Gameplay", "Runtime/GraphicsTypes", "Runtime/Graphics", "Runtime/RenderBase", "Runtime/RenderGraph", "Runtime/RendererShaders", "Runtime/Renderer", "Runtime/AssetRuntime", "Runtime/EngineAssets", "Developer/AssetDatabase", "Developer/AssetCommandlets", "Developer/AssetNugget", "Developer/AssetCooker", "Developer/TargetProfiles", "Developer/AssetTools", "Runtime/Texture", "Developer/ImageCodec", "Developer/TextureTools", "Runtime/ShaderCore", "Developer/ShaderToolTable", "Developer/ShaderToolLoader", "Developer/ShaderCompilerCommon", "Developer/ShaderCompiler", "Developer/ShaderFormatVulkan", "Runtime/VulkanGraphics", "Runtime/SpatialIndex", "Runtime/MeshSource", "Runtime/Mesh", "Developer/MeshTools", "Runtime/Animation", "Developer/AnimationTools", "Runtime/AnimationRuntime", "Runtime/Material", "Runtime/MaterialSchema", "Developer/MaterialCompiler", "Developer/MaterialCook", "Runtime/MaterialRuntime", "Runtime/SparksVm", "Runtime/SparksCompiler", "Developer/SparksTestHost", "Developer/SparksTools", "Runtime/ScriptRuntime", "Runtime/ScriptWorld", "Runtime/Audio", "Runtime/AudioMiniaudio", "Runtime/EngineAudio", "Runtime/SoundGraph", "Developer/SoundGraphTools", "Developer/AudioTools", "Runtime/NodeGraph", "Developer/NodeGraphTools", "Runtime/TextLayout", "Runtime/TextLayoutBackend", "Runtime/SplashScreen", "Runtime/UiWindowHost", "Developer/DesktopDialogs"];
+    private static readonly string[] EngineTestModules = ["Runtime/HttpRequest", "Runtime/HttpCache", "Runtime/RemoteImage", "Runtime/UiRemoteImage", "Runtime/RasterCodec", "Runtime/UiCore", "Runtime/UiFramework", "Developer/ToolElements", "Runtime/UiRender", "Runtime/UiWidget", "Runtime/UiScreens", "Runtime/UiWorld", "Runtime/Input", "Runtime/InputActions", "Runtime/CurveAssets", "Runtime/LevelAssets", "Runtime/Prefab", "Developer/PrefabEditor", "Developer/LevelAssetsEditor", "Developer/CurveAssetTools", "Developer/CurveAtlasTools", "Runtime/PlatformWindow", "Runtime/Collision", "Runtime/PhysicsAssets", "Runtime/World", "Runtime/WorldIntegration", "Runtime/Physics", "Runtime/Navigation", "Runtime/Engine", "Runtime/Gameplay", "Runtime/GraphicsTypes", "Runtime/Graphics", "Runtime/RenderBase", "Runtime/RenderGraph", "Runtime/RendererShaders", "Runtime/Renderer", "Runtime/AssetRuntime", "Runtime/EngineAssets", "Developer/AssetDatabase", "Developer/AssetCommandlets", "Developer/AssetNugget", "Developer/AssetCooker", "Developer/TargetProfiles", "Developer/AssetTools", "Runtime/Texture", "Developer/ImageCodec", "Developer/TextureTools", "Runtime/ShaderCore", "Developer/ShaderToolTable", "Developer/ShaderToolLoader", "Developer/ShaderCompilerCommon", "Developer/ShaderCompiler", "Developer/ShaderFormatVulkan", "Runtime/VulkanGraphics", "Runtime/SpatialIndex", "Runtime/MeshSource", "Runtime/Mesh", "Developer/MeshTools", "Runtime/Animation", "Developer/AnimationTools", "Runtime/AnimationRuntime", "Runtime/Material", "Runtime/MaterialSchema", "Developer/MaterialCompiler", "Developer/MaterialCook", "Runtime/MaterialRuntime", "Runtime/SparksVm", "Runtime/SparksCompiler", "Developer/SparksTestHost", "Developer/SparksTools", "Runtime/ScriptRuntime", "Runtime/ScriptWorld", "Runtime/Audio", "Runtime/AudioMiniaudio", "Runtime/EngineAudio", "Runtime/SoundGraph", "Developer/SoundGraphTools", "Developer/AudioTools", "Runtime/NodeGraph", "Developer/NodeGraphTools", "Runtime/TextLayout", "Runtime/TextLayoutBackend", "Runtime/SplashScreen", "Runtime/UiWindowHost", "Developer/DesktopDialogs"];
 
     // Engine plugin modules whose tests EngineTests runs (Docs/Design/BuildTargets section 3.9 BD40), as "<plugin path under Engine/Plugins>/<module>".
     // The tests live in <plugin>/Source/<module>/Tests/ and include module Private headers as <Module/Private/...> through <plugin>/Source. The
     // EngineTests target enables these plugins (EngineTestsTarget.Plugins); EngineTests links their modules.
-    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange"];
+    private static readonly string[] PluginTestModules = ["Importers/UnrealExchange/UnrealExchange", "Importers/GltfImporter/GltfImporter", "Importers/UsdImporter/UsdImporter"];
 
     // Engine modules EngineTests links (only the top modules tests use; lower dependencies propagate).
-    private static readonly string[] EngineTestDependencies = ["HttpRequest", "HttpCache", "RasterCodec", "RemoteImage", "UiRemoteImage", "PlatformWindowTestFixtures", "UiCore", "UiFramework", "ToolElements", "UiRender", "UiWidget", "UiScreens", "UiWorld", "PlatformWindow", "Physics", "InputActions", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "Engine", "Gameplay", "WorldIntegration", "Graphics", "RenderBase", "RenderGraph", "RendererShaders", "Renderer", "ShaderCore", "ShaderToolLoader", "ShaderCompiler", "ShaderFormatVulkan", "VulkanGraphics", "SpatialIndex", "MeshSource", "MeshTools", "Animation", "AnimationTools", "AnimationRuntime", "Material", "MaterialSchema", "MaterialCompiler", "MaterialCook", "MaterialRuntime", "Texture", "ImageCodec", "TextureTools", "SparksTestHost", "SparksTools", "ScriptRuntime", "ScriptWorld", "EngineAssets", "AssetDatabase", "AssetCommandlets", "AssetNugget", "AssetCooker", "TargetProfiles", "Audio", "AudioOpus", "AudioMiniaudio", "EngineAudio", "SoundGraph", "SoundGraphTools", "AudioTools", "NodeGraph", "NodeGraphTools", "TextLayoutBackend", "SplashScreen", "UiWindowHost", "Prefab", "PrefabEditor", "DesktopDialogs"];
+    private static readonly string[] EngineTestDependencies = ["HttpRequest", "HttpCache", "RasterCodec", "RemoteImage", "UiRemoteImage", "PlatformWindowTestFixtures", "UiCore", "UiFramework", "ToolElements", "UiRender", "UiWidget", "UiScreens", "UiWorld", "PlatformWindow", "Physics", "Navigation", "InputActions", "CurveAssets", "CurveAssetTools", "CurveAtlas", "CurveAtlasTools", "Engine", "Gameplay", "WorldIntegration", "Graphics", "RenderBase", "RenderGraph", "RendererShaders", "Renderer", "ShaderCore", "ShaderToolLoader", "ShaderCompiler", "ShaderFormatVulkan", "VulkanGraphics", "SpatialIndex", "MeshSource", "MeshTools", "Animation", "AnimationTools", "AnimationRuntime", "Material", "MaterialSchema", "MaterialCompiler", "MaterialCook", "MaterialRuntime", "Texture", "ImageCodec", "TextureTools", "SparksTestHost", "SparksTools", "ScriptRuntime", "ScriptWorld", "EngineAssets", "AssetDatabase", "AssetCommandlets", "AssetNugget", "AssetCooker", "TargetProfiles", "Audio", "AudioOpus", "AudioMiniaudio", "EngineAudio", "SoundGraph", "SoundGraphTools", "AudioTools", "NodeGraph", "NodeGraphTools", "TextLayoutBackend", "SplashScreen", "UiWindowHost", "Prefab", "PrefabEditor", "DesktopDialogs"];
 
     // Libraries included by the EngineTests shader tool external library tests (Programs/FoundationTests/Engine), the MeshTools MikkTSpace reference
     // comparison test, the font library tests (Docs/Design/Font section 8.5, FT1), the Jolt physics link test (Docs/Design/PhysicsJoltAdapter.ko.md
@@ -61,6 +61,8 @@ public abstract class TestsModule : ModuleRules
     [
         "Programs/FoundationTests/Engine/ThirdPartyJoltTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsAdapterTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsArticulatedSceneTests.cpp",
+        "Engine/Source/Runtime/Physics/Tests/PhysicsBodyDisableSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsBodyValueSetterSceneTests.cpp",
         "Engine/Source/Runtime/Physics/Tests/PhysicsCompoundSceneTests.cpp",
@@ -178,6 +180,9 @@ public abstract class TestsModule : ModuleRules
         // Input asset tests (InputActions IA6a) cook input asset packages with the asset test scene support; the function binding tests
         // (IA7) bind to the reflected handlers of InputActionsTestFixtures.
         ["InputActions"] = ["AssetTestFixtures", "InputActionsTestFixtures", "ContentHashing"],
+        // The Inspector row tests show the world fixture components in an editor world document (Docs/Design/RocksStrata section 29.5); the asset reference
+        // tests pick editable fixture assets from an editor asset session (section 29.8, ST6b3d detail 5).
+        ["Inspector"] = ["WorldTestFixtures", "AssetTestFixtures", "Curves"],
         // MemoryFileSystem.h(AssetDatabase Tests — header only): the profile tests read layered JSON from memory.
         ["TargetProfiles"] = ["AssetDatabase"],
         ["Texture"] = ["ObjectSerialization"],
@@ -204,6 +209,9 @@ public abstract class TestsModule : ModuleRules
         ["MaterialCook"] = ["AssetTestFixtures", "MaterialCompiler", "ShaderCompiler", "RendererShaders", "ShaderCompilerCommon", "ObjectSerialization", "CurveAssets", "CurveAtlas", "Curves", "Texture", "NodeGraph", "Mesh", "MeshTools", "UiRender"],
         ["Mesh"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         ["MeshSource"] = ["AssetTestFixtures", "CoreTypeBindings", "Mesh"],
+        // The simple collision tests (moved from Mesh — PhysicsModule section 9.2 PH9a) store the shapes in a test asset fixture package; the
+        // fixture header includes MeshSource and the asset test support includes ContentHashing. The physics asset tests (PH9b) use the same.
+        ["PhysicsAssets"] = ["AssetTestFixtures", "MeshSource", "ContentHashing"],
         // The mesh type hook tests check the vertex input tag key and names (Docs/Design/MeshAnimationAssets section 5.6 MA8).
         // The static mesh cook physics tests (PhysicsModule 7.1.30 PH6e3b) compare cooked shapes with the Physics cook API, and the
         // project physics settings test (PH6e3c) reads them from a host settings context.
@@ -211,6 +219,8 @@ public abstract class TestsModule : ModuleRules
         // The lane transfer tests check the reflected fixture structs (Object references, weak references) against the schema rule.
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],
+        // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
+        ["Navigation"] = ["ConfigTestFixtures"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
@@ -261,6 +271,9 @@ public abstract class TestsModule : ModuleRules
         ["UiRender"] = ["MaterialRuntime"],
         // The widget event binding tests bind widget events to a reflected function of the reflection fixture (Docs/Design/UiToolkit section 21.5a).
         ["UiWidget"] = ["ReflectionTestFixtures"],
+        // The asset brush resolver tests load cooked texture and material packages through the AssetRuntime loader test rig (Docs/Design/
+        // UiToolkit section 41.16, AB3).
+        ["UiWorld"] = ["AssetTestFixtures"],
         ["UnrealExchange"] = ["Animation", "AssetTestFixtures", "CoreTypeBindings", "Curves", "Mesh", "MeshTools"],
         // The World collision tests build the profile table from a Config test fixture context (Docs/Design/CollisionData.ko.md CD2).
         ["World"] = ["ConfigTestFixtures", "ContentHashing", "ObjectSerialization", "Task", "WorldTestFixtures"],
@@ -282,6 +295,7 @@ public abstract class TestsModule : ModuleRules
         ["EngineAudio"] = ["AssetRuntime"],
         ["Gameplay"] = ["AssetRuntime"],
         ["InputActions"] = ["AssetRuntime"],
+        ["UiWorld"] = ["AssetRuntime"],
         ["WorldIntegration"] = ["AssetRuntime"],
         // VirtualMemoryTestAccess.h: the access overlap checker tests drive the virtual memory backend.
         ["Core"] = ["PlatformBase"]

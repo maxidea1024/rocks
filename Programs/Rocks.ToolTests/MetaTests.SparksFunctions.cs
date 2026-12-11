@@ -5,7 +5,7 @@ namespace Rocks.ToolTests;
 
 // meta 시험 중 Sparks binding schema의 함수(Docs/Design/SparksBinding.ko.md EI1b B11–B16) 시험이다: ScriptCallable 함수의 schema 항목(이름·
 // TryX → X·ScriptName·static·매개변수 표기·perSecond·반환·효과 정규화·pure·oneShot·deferred·선언 순서), descriptor schema 6의 노출 flag·scriptName,
-// 거부 사례마다 RMC2601–RMC2608.
+// generic 함수(첫 ClassRef<Base> → typeParameters)·ScriptNonNull(B14 개정 10), 거부 사례마다 RMC2601–RMC2608.
 internal static partial class MetaTests
 {
     // 노출 클래스 Thing의 함수 하나(members)를 둔 원본이다. Sound는 asset 대상(Soft<T>)이다.
@@ -66,6 +66,36 @@ internal static partial class MetaTests
             Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
         });
 
+        // generic 함수와 ScriptNonNull(B14 개정 10): 첫 ClassRef<Base>는 typeParameters가 되어 parameters에서 빠지고, 제약 대상 객체 참조 반환은
+        // T?(ScriptNonNull이면 T), 다른 반환은 그대로다. ScriptNonNull은 일반 객체 참조 반환의 ?도 뗀다.
+        suite.Add("Meta.SparksBindingGenericFunctions", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(SparksFunctionThing(
+                "ROCKS_FUNCTION(ScriptCallable, Pure, ScriptNonNull) rocks::WeakObjectRef<Thing> Service(rocks::ClassRef<Thing> type) const noexcept;\n" +
+                "ROCKS_FUNCTION(ScriptCallable) rocks::WeakObjectRef<Thing> Find(rocks::ClassRef<Thing> type, rocks::int32 depth) const noexcept;\n" +
+                "ROCKS_FUNCTION(ScriptCallable) rocks::int32 Count(rocks::ClassRef<Thing> type) const noexcept;\n" +
+                "ROCKS_FUNCTION(ScriptCallable, ScriptNonNull) rocks::WeakObjectRef<Thing> Owner() const noexcept;"));
+            using (JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(probe.BindingSchema)))
+            {
+                JsonElement[] functions = [.. BindingType(schema, "Thing").GetProperty("functions").EnumerateArray()];
+                string[] shapes = [.. functions.Select(function => Compact(string.Join(",", function.EnumerateObject().Where(property => property.Name != "id")
+                    .Select(property => property.Name + "=" + property.Value.GetRawText()))))];
+                const string Generic = "typeParameters=[{\"name\":\"T\",\"constraint\":\"Thing\"}]";
+                string[] expected =
+                [
+                    "name=\"Service\"," + Generic + ",returns=\"T\",pure=true",
+                    "name=\"Find\"," + Generic + ",parameters=[{\"name\":\"depth\",\"type\":\"int32\"}],returns=\"T?\"",
+                    "name=\"Count\"," + Generic + ",returns=\"int32\"",
+                    "name=\"Owner\",returns=\"Thing\""
+                ];
+                Verify.That(shapes.SequenceEqual(expected.Select(Compact)), "generic functions:\n" + string.Join("\n", shapes));
+            }
+
+            ProcessResult compiled = await probe.CompileGeneratedAsync();
+            Verify.Equal(0, compiled.ExitCode, "generated code compiles: " + compiled.StdOut + compiled.StdErr);
+        });
+
         // 부속 지정자·조합(RMC2603).
         AddRejectGroup(context, "Meta.SparksFunctionSpecifiers", [
             SparksFunctionThing("ROCKS_FUNCTION(ScriptName = \"Go\") void Act() noexcept;"),
@@ -79,7 +109,11 @@ internal static partial class MetaTests
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptEffects = \"fly\") void Act() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptEffects = \"io,,spawn\") void Act() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptPerSecond = \"speedy\") void Act(float speed) noexcept;"),
-            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptPerSecond = \"speed, speed\") void Act(float speed) noexcept;")],
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptPerSecond = \"speed, speed\") void Act(float speed) noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptNonNull) rocks::WeakObjectRef<Thing> Act() noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptNonNull) rocks::int32 Act() noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptNonNull) void Act() noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable, ScriptNonNull) rocks::Result<rocks::WeakObjectRef<Thing>> TryAct() noexcept;")],
             "RMC2603", "");
         // 표기할 수 없는 형식(RMC2601): perSecond가 속도 형식이 아님, Result<T?>, Sparks 대응이 없는 값.
         AddRejectGroup(context, "Meta.SparksFunctionTypes", [
@@ -87,7 +121,9 @@ internal static partial class MetaTests
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::WeakObjectRef<Thing>> TryAct() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::Optional<rocks::int32>> TryAct() noexcept;"),
             SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::Guid key) noexcept;"),
-            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Guid Act() noexcept;")],
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) rocks::Guid Act() noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::ClassRef<Plain> type) noexcept;"),
+            SparksFunctionThing("ROCKS_FUNCTION(ScriptCallable) void Act(rocks::int32 depth, rocks::ClassRef<Thing> type) noexcept;")],
             "RMC2601", "");
         // 노출하지 않은 대상(RMC2602): ObjectHandle(rocks::Object), 비노출 클래스·enum.
         AddRejectGroup(context, "Meta.SparksFunctionTargets", [

@@ -107,6 +107,7 @@ float2 UiMaterialViewportUvOf(MaterialInputs c) {
 
 #define MaterialPassTexCoord(c, a0) MaterialPassTexCoords[(uint)(a0)]
 #define MaterialPassTransformTangentVectorToWorld(c, a0) (a0)
+#define MaterialPassTransformTangentNormalToWorld(c, a0) normalize(a0)
 #define MaterialPassTransformWorldVectorToTangent(c, a0) (a0)
 
 // ---- USER_INTERFACE ----

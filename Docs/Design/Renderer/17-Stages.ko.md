@@ -34,7 +34,7 @@
 | RS6 | `PostChain` 1차: 노출·bloom·tone map·LUT, FXAA, spatial upscale(U0), TAA·TAAU(U1), `Upscaler` interface | RS0, 계획 12절 | 계획 12.3절 시퀀스(정지·회전·고속·resize·cut), cut 잔상 0 프레임, history reset 조건 시험 |
 | RS7 | G0 기준 조명: 반사 capture·sky light, SSAO·GTAO, decal(Deferred GBuffer decal F10·Forward+ DBuffer F8a), `StaticLighting::Baked` 표본·GBufferE | RS2·RS3, bake 스펙(계획 14.10절) | 계획 LT02(direct·indirect·mixed shadow 항 분리, 두 경로·backend 비교), 이중 가산 0(정적·동적 배율 시험) |
 | RS8 | Forward+ MSAA 1·2·4, resolve(계획 11.1절) | RS1·RS6 | MSAA × temporal 조합의 resolve 대조(깊이·velocity 전경 선택), alpha-to-coverage |
-| RS9 | 고급 shading model(GBufferD), rect light·IES·광원 함수 atlas | RS2·RS3, 머티리얼 MS8(SF3) | 계획 14.2절 고급 직접 조명 검증, 모델별 Deferred 인코딩·Forward 평가 대조 |
+| RS9 | 고급 shading model(GBufferD), rect light·IES·광원 함수 atlas — 설계 [32절](32-RS9Design/README.ko.md) | RS2·RS3, 머티리얼 MS8(SF3) | 계획 14.2절 고급 직접 조명 검증, 모델별 Deferred 인코딩·Forward 평가 대조 |
 | RS10 | screen-space: SSR·contact shadow, Forward+ 보조 출력, 간접광 합성(F12) | RS2·RS6 | 순환 graph 거부(음성 대조), 두 경로 screen-space 영상 대조 |
 | RS11 | GI·RT 연결점: `IndirectLightingInputs`, `RayScene` 자리, `RenderMode::PathTracing` 골격(누적·리셋·후처리 연결) | RS10, 각 방식 스펙 | 방식 없음 view와 방식 있는 view의 직접광 동일, PathTracing 리셋 조건 시험, 미지원 장치 `Unsupported` |
 | RS12 | skinned 메시: 정점 입력 타입, 현재·이전 pose(velocity), 두 경로·그림자·투명. 본 행렬은 LOD 통합 bone map 기준으로 `RGBA32Float` typed buffer에 현재·이전 pose를 쓴다(섹션 분할 없음 — RenderBase 결정 R18), morph 희소 목록 적용(compute 또는 CPU)(MeshAnimationAssets MR2) | RS3·RS6, 애니메이션 skinning(계획 15절), MeshAnimationAssets MA5 | 계획 15절 "Deferred·Forward·shadow·picking에서 동일 pose", CPU skinning 기준 결과 대조, 계획 12.1절 U1 skinned motion(velocity) 시험 |
@@ -42,4 +42,4 @@
 
 - 모든 GPU 시험은 검증 계층 오류 0(RenderBase 8절)과 렌더 lane·인라인 모드 결과 동일을 함께 요구한다.
 - 기준 영상은 계획 29.2절대로 장면 manifest·카메라 경로·seed·build hash를 고정한다. Vulkan·GLES가 CI에서 NOT RUN이면 로컬 결과를 기록한다(RenderBase 18.1절과 같다).
-- 볼륨 안개·구름·가상 그림자·VirtualGeometry·OIT·DOF·motion blur·HDR 출력은 별도 스펙이다.
+- 볼륨 안개·구름·가상 그림자·Polyte·OIT·DOF·motion blur·HDR 출력은 별도 스펙이다.

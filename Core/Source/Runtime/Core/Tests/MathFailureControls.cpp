@@ -35,6 +35,11 @@ int RunMathNegativeControl(uint32 operation) noexcept {
         return static_cast<int>(Quat::FromUnitAxisAngle(Vec3(0.0f, 0.0f, 2.0f), 1.0f).w);
     case 7:
         return static_cast<int>(math::Clamp(0.5, 1.0, 0.0));
+    case 8: {
+        // 부호 있는 정수 최솟값의 절댓값은 나타낼 수 없다(오버플로로 음수가 남으면 안 된다).
+        volatile int32 minimum = NumericLimits<int32>::Min();
+        return math::Abs(static_cast<int32>(minimum));
+    }
     default:
         return 2;
     }

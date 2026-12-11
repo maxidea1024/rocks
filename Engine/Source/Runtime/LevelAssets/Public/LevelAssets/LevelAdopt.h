@@ -11,7 +11,10 @@
 // ValidateLevelForSave(CookedLoad — 6.4절 LD5)를 돌린다. 편입 뒤(허가를 놓은 뒤) 배치 기록을
 // World::SpawnLevelPlacements로 펼치고 펼치지 못한 수를 LevelAdoption::failedPlacements에 둔다
 // (Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 — 배치 실패·그 오류는 편입 실패가 아니다: 오류면
-// Error 로그 뒤 배치 전부가 실패 수다).
+// Error 로그 뒤 배치 전부가 실패 수다). 이어서 펼친 노드 참조 행으로 weak 값을
+// World::ApplyLevelExpandedReferences(level, checks.cookedLoad)로 되살리고 고아 수를
+// LevelAdoption::orphanedReferences에 둔다(14.8절 — 고아·그 오류도 편입 실패가 아니다: 오류면 Error
+// 로그 뒤 남은 행 전부가 고아 수다).
 //
 // 스레드: World 소유 스레드(Game) 전용이다.
 //

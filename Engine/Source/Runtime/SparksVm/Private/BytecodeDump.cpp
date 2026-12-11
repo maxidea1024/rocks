@@ -141,6 +141,10 @@ public:
 
             AppendStableId(entry.id);
             AppendStableId(entry.baseId, " base ");
+            if ((entry.flags & BytecodeClassService) != 0) {
+                out_.Append(" service");
+            }
+
             out_.Append("\n");
             for (uint32 at = entry.firstField; at < entry.firstField + entry.fieldCount; ++at) {
                 const BytecodeTypeField& field = module_.classFields[at];
@@ -185,6 +189,11 @@ public:
 
                 if ((hook.tickFlags & BytecodeTickPrioritySet) != 0) {
                     out_.AppendFormat(" priority={}", hook.tickPriority);
+                }
+
+                if (hook.reentry != BytecodeReentry::None) {
+                    out_.Append(hook.reentry == BytecodeReentry::SkipWhileBusy ? " skipWhileBusy"
+                                                                               : " restart");
                 }
 
                 out_.Append("\n");

@@ -5,7 +5,6 @@
 #include "ColorsPage.h"
 #include "GalleryMaterials.h"
 #include "IconsPage.h"
-#include "Outliner/OutlinerPage.h"
 #include "OutputLog/OutputLogView.h"
 #include "ProjectSettings/ProjectSettingsView.h"
 #include "TextPage.h"
@@ -250,10 +249,6 @@ GalleryRichTextSamples& GalleryWindow::RichText() noexcept {
     return richText_;
 }
 
-OutlinerView* GalleryWindow::Outliner() const noexcept {
-    return outliner_.Get();
-}
-
 const TextInputSamples& GalleryWindow::TextInput() const noexcept {
     return widgets_.textInput;
 }
@@ -458,16 +453,6 @@ Result<SharedPtr<DockManager>> GalleryWindow::Create(Span<const WebImageSample> 
 
         editorParts_ = Move(editorParts.Value());
         result = AddTab(dock, EditorPartsTab, editorParts_.root);
-    }
-
-    if (result) {
-        auto outliner = BuildOutlinerPage(context_);
-        if (!outliner) {
-            return Fail("outliner page", outliner);
-        }
-
-        outliner_ = outliner.Value();
-        result = AddTab(dock, OutlinerTab, outliner_);
     }
 
     if (result) {

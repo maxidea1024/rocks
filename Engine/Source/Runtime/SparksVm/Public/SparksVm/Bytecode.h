@@ -213,7 +213,7 @@ enum class BytecodeHookKind : uint8 {
 
 ROCKS_SPARKSVM_API const char* BytecodeHookKindName(BytecodeHookKind kind) noexcept;
 
-// handler의 재진입 정책이다(SL 6.1절 — await가 있는 handler만 표시).
+// handler·물리 hook의 재진입 정책이다(SL 6.1절 — await가 있는 handler·물리 hook만 표시).
 enum class BytecodeReentry : uint8 {
     None,
     SkipWhileBusy,
@@ -241,7 +241,14 @@ struct BytecodeClass {
     // 기반의 TypeId다(형식 9 — ScriptRuntime 10절): 엔진 기반은 binding schema 타입 id, Sparks
     // 기반은 그 클래스의 TypeId(발급 대기면 0). 기반이 없으면 0이다.
     BytecodeStableId baseId{};
+    // 클래스 표지다(형식 17 — BytecodeClassService 등, ScriptRuntime 15장 19.3절 f2-D1).
+    uint32 flags = 0;
 };
+
+// CLASS 클래스 표지 비트다(형식 17). 패키지 manifest `services`가 가리킨 `WorldService` 파생
+// 클래스다 — host가 World마다 instance 하나를 만든다(ScriptRuntime 15장 19.3절).
+inline constexpr uint32 BytecodeClassService = 1;
+inline constexpr uint32 BytecodeClassFlagsMask = BytecodeClassService;
 
 // `@tick` Phase 값이다(형식 14 — 엔진 OnTick 단계와 같은 셋, `on Tick`만).
 enum class BytecodeTickPhase : uint8 {
@@ -269,6 +276,8 @@ struct BytecodeHook {
     BytecodeTickPhase tickPhase = BytecodeTickPhase::PrePhysics;
     double tickInterval = 0.0; // 초(유한한 0 이상)
     int32 tickPriority = 0;
+    // 재진입 정책(형식 18): Trigger·Collision hook이면서 await가 있는 함수만 None이 아니다.
+    BytecodeReentry reentry = BytecodeReentry::None;
 };
 
 struct BytecodeHandler {

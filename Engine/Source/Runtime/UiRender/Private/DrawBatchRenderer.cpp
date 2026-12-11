@@ -1,4 +1,5 @@
 #include <UiRender/DrawBatchRenderer.h>
+#include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/PipelineStatePresets.h>
 #include <UiRender/UiShaderTypes.h>
 #include <stddef.h>
@@ -14,12 +15,19 @@ enum class UiShader {
     Retained,
     Blur,
     RoundedBox,
-    Line
+    Line,
+    BlurResample,
+    BlurUpsample,
+    Glass
 };
 
-// 그리기별 상수 byte 수다(UiElements.rsf UiDrawConstants·UiBackdropBlur.rsf UiBlurConstants).
+// 그리기별 상수 byte 수다(UiElements.rsf UiDrawConstants·UiBackdropBlur.rsf UiBlurConstants·
+// UiBackdropBlurChain.rsf UiBlurPassConstants).
 constexpr uint32 UiDrawConstantBytes = 16;
-constexpr uint32 UiBlurConstantBytes = 32;
+constexpr uint32 UiBlurConstantBytes = 64;
+constexpr uint32 UiBlurPassConstantBytes = 64;
+// UiGlass.rsf UiGlassConstants다(GlassShading.h GlassShaderConstants).
+constexpr uint32 UiGlassConstantBytes = 112;
 // UiRoundedBox.rsf UiRoundedBoxConstants(화면·params·반경·외곽선 색)다.
 constexpr uint32 UiRoundedBoxConstantBytes = 64;
 // UiLines.rsf UiLineConstants(화면·params)다.
@@ -33,7 +41,10 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                                                 render::ShaderSet& shaders,
                                                 graphics::PixelFormat format,
                                                 UiShader shader) noexcept {
-    const bool textured = shader != UiShader::Solid;
+    // 흐림 합성은 위치·위젯 안 위치(색 칸)만 읽고, 사슬 pass는 정점 버퍼가 없다(전체화면 삼각형).
+    const bool chain = shader == UiShader::BlurResample || shader == UiShader::BlurUpsample;
+    const bool textured =
+        shader != UiShader::Solid && shader != UiShader::Blur && shader != UiShader::Glass;
     const graphics::VertexAttribute attributes[] = {
         {0, graphics::VertexFormat::Float2, 0, offsetof(DrawVertex, position)},
         {1, graphics::VertexFormat::Float4, 0, offsetof(DrawVertex, color)},
@@ -41,15 +52,21 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
     const graphics::VertexStream streams[] = {
         {sizeof(DrawVertex), graphics::VertexStepRate::Vertex}};
     graphics::PipelineDesc desc;
-    desc.layout = {Span<const graphics::VertexAttribute>(
-                       attributes, textured ? TexturedAttributeCount : SolidAttributeCount),
-                   streams};
-    desc.drawConstantBytes = shader == UiShader::Blur         ? UiBlurConstantBytes
+    if (!chain) {
+        desc.layout = {Span<const graphics::VertexAttribute>(
+                           attributes, textured ? TexturedAttributeCount : SolidAttributeCount),
+                       streams};
+    }
+
+    desc.drawConstantBytes = chain                            ? UiBlurPassConstantBytes
+                             : shader == UiShader::Blur       ? UiBlurConstantBytes
+                             : shader == UiShader::Glass      ? UiGlassConstantBytes
                              : shader == UiShader::RoundedBox ? UiRoundedBoxConstantBytes
                              : shader == UiShader::Line       ? UiLineConstantBytes
                                                               : UiDrawConstantBytes;
     desc.colorFormats[0] = format;
-    if (shader != UiShader::Blur) {
+    // 흐림 합성·사슬·유리는 블렌드 없이 쓴다(합성은 원본과 직접 lerp — 18.9절 4·43.4절).
+    if (shader != UiShader::Blur && shader != UiShader::Glass && !chain) {
         // 보관 표면은 premultiplied다(RGB에 알파가 이미 곱해져 있다).
         desc.blend[0] =
             shader == UiShader::Retained ? render::PremultipliedAlphaBlend() : render::AlphaBlend();
@@ -69,6 +86,14 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                                 desc);
     case UiShader::Line:
         return CreateUiPipeline(device, shaders, UiLineVertexType, UiLinePixelType, desc);
+    case UiShader::BlurResample:
+        return CreateUiPipeline(device, shaders, render::FullscreenTriangleVertexType,
+                                UiBlurResamplePixelType, desc);
+    case UiShader::BlurUpsample:
+        return CreateUiPipeline(device, shaders, render::FullscreenTriangleVertexType,
+                                UiBlurUpsamplePixelType, desc);
+    case UiShader::Glass:
+        return CreateUiPipeline(device, shaders, UiGlassVertexType, UiGlassPixelType, desc);
     case UiShader::Blur:
     default:
         return CreateUiPipeline(device, shaders, UiBlurVertexType, UiBlurPixelType, desc);
@@ -117,6 +142,24 @@ Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateBlurPipeline(graphics::Device& device, render::ShaderSet& shaders,
                                       graphics::PixelFormat format) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::Blur);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateGlassPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                       graphics::PixelFormat format) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::Glass);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateBlurResamplePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                              graphics::PixelFormat format) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::BlurResample);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateBlurUpsamplePipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                              graphics::PixelFormat format) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::BlurUpsample);
 }
 
 } // namespace rocks::ui

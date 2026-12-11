@@ -1,11 +1,15 @@
 #pragma once
 
 #include <AnimationRuntime/PoseSkeleton.h>
+#include <Collision/BodyMaterial.h>
 #include <Object/AssetId.h>
 #include <Core/Containers/Array.h>
 #include <EngineAssets/ComponentAssetLoader.h>
+#include <Mesh/SkeletalMesh/SkeletalMeshPerPolySource.h>
 #include <Mesh/SkeletalMesh/SkinnedMorphTarget.h>
 #include <World/SceneComponent.h>
+#include <WorldIntegration/Components/TriangleMeshDeferral.h>
+#include <WorldIntegration/Physics/PhysicsAssetShared.h>
 
 namespace rocks {
 
@@ -46,7 +50,7 @@ struct SkinnedMeshLodInfo {
 struct SkinnedMeshShared final : ComponentAssetShared {
     explicit SkinnedMeshShared(Allocator& allocator) noexcept
         : bones(allocator), renderSlotMaterials(allocator), morphCurves(allocator), lods(allocator),
-          inverseBindMatrices(allocator) {
+          inverseBindMatrices(allocator), slotBodyMaterials(allocator) {
     }
 
     // 렌더 몫이 있는지다(LOD가 하나 이상).
@@ -71,9 +75,26 @@ struct SkinnedMeshShared final : ComponentAssetShared {
     Array<uint8> inverseBindMatrices;
     // 만들 때마다 늘어나는 프로세스 단위 번호다(skinning 이력 키 — ERD109). 0은 쓰지 않는다.
     uint64 generation = 0;
+    // 메시 스켈레톤의 대표 에셋 id다(단일 클립 스켈레톤과 대조 — 38.10절 ERD110). 대표 에셋이
+    // 아니면 null이다.
+    AssetId skeleton;
     // 메시를 읽은 Registry의 이름 pool이다(없으면 null). 본·소켓 이름 원문 질의가 TryFind로 쓴다
     // (38.6절 — 그 pool이 사본보다 오래 산다).
     NamePool* names = nullptr;
+    // 메시 physics asset의 로드 사본이다(PhysicsModule 9.3·9.5절 — 메시 로드 통지가 같은 에셋
+    // 범위에서 읽는다). 메시에 없거나 읽지 못하면 null이다(읽기 실패는 Warning — 메시는 그대로
+    // 쓴다).
+    SharedPtr<const PhysicsAssetShared> physicsAsset;
+    // 메시 per-poly 충돌 칸(UE USkeletalMesh::bEnablePerPolyCollision)과 그 원천이다(PhysicsModule
+    // 9.9.1절). 칸이 참이고 LOD 0을 읽었으면 원천(삼각형 하나 이상)이 있고, 못 읽었으면 null이며
+    // 이유가 perPolyDeferral이다(칸이 거짓이면 None).
+    bool perPolyCollisionEnabled = false;
+    SharedPtr<const SkeletalMeshPerPolySource> perPolyCollision;
+    TriangleMeshDeferral perPolyDeferral = TriangleMeshDeferral::None;
+    // 슬롯 머티리얼마다 물리 재질 값이다(PhysicsModule 9.9.12절 PH9e13a — 뼈 body·per-poly body
+    // 대체 재질은 슬롯 0, per-poly 삼각형 재질은 그 슬롯, 정적 메시 슬롯 재질과 같은 규칙).
+    // registry가 없으면 비어 있다(그때 슬롯은 기본 재질).
+    Array<BodyMaterial> slotBodyMaterials;
 };
 
 // 메시·스켈레톤에서 공유 사본을 채운다(38.5절). package는 렌더 몫 bulk를 읽을 outermost

@@ -1,4 +1,6 @@
 #include <Object/PathKey.h>
+#include <Object/NameField.h>
+#include <Object/RuntimeTypeOps.h>
 #include <Object/SoftObjectRef.h>
 #include <Base/Endian.h>
 #include <Core/Text/Name.h>
@@ -331,6 +333,30 @@ Result<PathKeyValue> ReadPathKey(const PathKey& key) noexcept {
     }
 
     return Result<PathKeyValue>::Success(value);
+}
+
+Result<void> AppendValuePathKey(NamePool* names, Allocator& scratch, const FieldValue& value,
+                                Array<uint8>& out) noexcept {
+    // AppendPathKey는 kind가 고른 칸만 읽으므로 모든 칸을 옮긴다.
+    PathKeyValue key;
+    key.kind = value.kind;
+    key.boolean = value.boolean;
+    key.unsignedInteger = value.unsignedInteger;
+    key.signedInteger = value.signedInteger;
+    key.guid = value.guid;
+    key.digest = value.digest;
+    key.text = value.string.View();
+    if (value.kind != ValueKind::Name) {
+        return AppendPathKey(key, out);
+    }
+
+    auto display = AcquireNameFieldText(names, value.name, scratch);
+    if (!display) {
+        return Result<void>::Failure(display.Error());
+    }
+
+    key.text = display.Value().View();
+    return AppendPathKey(key, out);
 }
 
 } // namespace rocks

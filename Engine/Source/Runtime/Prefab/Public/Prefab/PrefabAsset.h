@@ -8,11 +8,17 @@
 #include <Core/Hash/ContentHash.h>
 #include <Object/ObjectRefArray.h>
 #include <Object/SoftObjectRef.h>
+#include <Prefab/PrefabOverride.h>
+#include <Prefab/PrefabPlacement.h>
+#include <World/LevelExpandedReference.h>
 #include <WorldBody/WorldBodyTypes.h>
 
 // 프리팹 패키지의 대표 에셋이다(Docs/Design/Prefab 3.6절·11.4절 — UE packed level actor·블루프린트
 // 컴포넌트 템플릿 대응). 원형의 Actor·Component는 패키지 export가 아니라 body(graph v2 byte —
-// 패키지 안 bulk)의 값이다. 모든 필드는 ReadOnly다(저장 단계만 쓴다).
+// 패키지 안 bulk)의 값이다. 모든 필드는 ReadOnly다(저장 단계만 쓴다). variant는 기준 prefab과
+// 차이(base·overrides), 중첩은 본문 밖 배치 기록(nested)과 본문에서 중첩 노드로 가는 참조
+// 행(crossReferences)이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.3절 — 모양 규칙은
+// ValidatePrefabComposition).
 //
 // 스레드: 에셋 객체 Registry의 소유 스레드 전용이다.
 namespace rocks {
@@ -24,7 +30,6 @@ enum class PrefabNodeKind : uint8 {
     Object = 0,
     // 선언 subobject(graph 노드 종류 1과 같다)다.
     ClassSubobject = 1
-    // 2 = 중첩 인스턴스(PF6)
 };
 
 // 원형 노드 하나의 정보다(body 노드 순서와 같은 순서 — ValidatePrefabNodeInfo가 대조한다).
@@ -38,6 +43,27 @@ struct PrefabNodeInfo {
     ROCKS_PROPERTY() PrefabNodeKind kind = PrefabNodeKind::Object;
     // ClassSubobject면 SubobjectGuid, 아니면 0이다.
     ROCKS_PROPERTY() Guid subobject;
+};
+
+// 본문 노드에서 중첩 노드로 가는 객체 참조 행 하나다(15.3절 P6-D7 — UE에는 없는 자리: 중첩 노드는
+// 본문에 없어 인코더가 그 자리를 null로 쓴다). 해석이 펼친 뒤 그 자리에 대상 노드를 넣는다.
+//
+// 필드:
+// - referrer: 참조 주체의 본문 노드 번호(0부터 — objectCount 미만)다.
+// - path: referrer 안 강한·weak 참조 자리의 경로다(1..MaxPropertyPathSteps(17) 단계 — 리플렉션
+//   속성은 리터럴만 받는다).
+// - target: 대상 노드다(instancePath 첫 원소가 nested의 NodeGuid, 길이 1..MaxPrefabNestingDepth).
+ROCKS_STRUCT()
+struct PrefabCrossReference {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabCrossReference(Allocator& allocator) noexcept
+        : path(allocator), target(allocator) {
+    }
+
+    ROCKS_PROPERTY() uint32 referrer = 0;
+    ROCKS_PROPERTY(MaxElements = 17) Array<LevelExpandedReferenceStep> path;
+    ROCKS_PROPERTY() PrefabNodeAddress target;
 };
 
 // 프리팹 패키지의 대표 에셋이다. 사용 예(해석 — PF2d):
@@ -54,7 +80,8 @@ public:
 #if ROCKS_WITH_EDITOR_DATA
           editorAssetReferences(allocator),
 #endif
-          softReferences(allocator) {
+          softReferences(allocator), base(allocator), overrides(allocator), nested(allocator),
+          crossReferences(allocator) {
     }
 
     // 원형 본문 — graph v2 byte(NodeTable 있음, BaseOuter 없음, 외부 참조 0). 패키지 안 bulk다
@@ -77,8 +104,91 @@ public:
     ROCKS_PROPERTY(ReadOnly) Array<SoftObjectRef<>> softReferences;
     // 본문 노드 수다(NodeTable과 다르면 해석이 CorruptData).
     ROCKS_PROPERTY(ReadOnly) uint32 objectCount = 0;
-    // 본문과 노드 정보의 해시다(ComputePrefabContentRevision — 11.4절 형식).
+    // 본문·노드 정보·variant·중첩의 해시다(ComputePrefabContentRevision — 15.3절 형식 v2).
     ROCKS_PROPERTY(ReadOnly) ContentHash contentRevision;
+    // 기준 prefab이다(variant면 대상, 아니면 null). Hard 의존이다.
+    ROCKS_PROPERTY(ReadOnly) SoftObjectRef<PrefabAsset> base;
+    // variant의 기준 대비 차이다(기준이 없으면 빈 집합). 추가 노드·추가 중첩 인스턴스는 여기에만
+    // 있다.
+    ROCKS_PROPERTY(ReadOnly) PrefabOverrideSet overrides;
+    // 본문에 둔 중첩 인스턴스다(instanceGuid = 중첩 NodeGuid — NodeGuid 순). variant는 비어 있다.
+    // MaxElements는 MaxPrefabNestedInstances와 같다(PrefabAsset_NestedMaxElementsMatchesLimit).
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 4096) Array<PrefabPlacement> nested;
+    // 본문 노드에서 중첩 노드로 가는 객체 참조 행이다((referrer, path) 순 — MaxElements는
+    // MaxPrefabCrossReferences와 같다).
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabCrossReference> crossReferences;
 };
+
+// asset의 variant·중첩 모양 규칙을 본다(15.3절 — 로드 뒤 해석과 저장 전). 본문 byte·nodeInfo 대조
+// (ValidatePrefabNodeInfo)와 참조 행 경로가 참조 자리에서 끝나는지(타입 스키마 — 펼치기)는 보지
+// 않는다. 어느 스레드에서나 부른다(asset만 읽는다 — 호출자가 asset 수명을 보장한다). allocator는
+// 정렬 임시 버퍼다. failure는 들어올 때 비운다.
+//
+// 규칙(검사 순서): 한도(nested 수 MaxPrefabNestedInstances 이하, crossReferences 수
+// MaxPrefabCrossReferences 이하) → base가 있으면 본문이 빔(objectCount 0, body 빈 참조, nodeInfo·
+// bodyTypes·bodySubobjects·nested·crossReferences 빔)이고 overrides가 ValidatePrefabOverrideSet을
+// 지남 → base가 없으면 overrides가 빈 집합이고 objectCount나 nested가 0이 아님(objectCount 0이면
+// 본문 칸 전부 빔 — body 빈 참조, nodeInfo·bodyTypes·bodySubobjects 빔) → nested(instanceGuid 0
+// 아님·NodeGuid 순·중복 없음·nodeInfo NodeGuid와 겹치지 않음, prefab 비지 않음, transform 유효,
+// overrides가 ValidatePrefabOverrideSet을 지남) → crossReferences(referrer < objectCount,
+// 경로 1..MaxPropertyPathSteps·필드 ID 0 없음·indexed 아닌 단계 index 0, 대상
+// instancePath 1..MaxPrefabNestingDepth·원소 0 없음·첫 원소가 nested NodeGuid, 대상 NodeGuid 0
+// 아님, (referrer, path) 순·중복 없음).
+//
+// 오류(failure 진단): nested 수 CapacityExceeded·PrefabNodeLimit, 참조 행 수 CapacityExceeded·
+// PrefabCrossReferenceLimit, nested NodeGuid 0·중복·nodeInfo와 겹침은 Caller InvalidArgument·
+// Loaded CorruptData와 PrefabDuplicateNodeGuid, override 집합 오류는 ValidatePrefabOverrideSet
+// 그대로, 그 밖의 모양 위반은 Caller InvalidArgument·PrefabUnsaveableNode, Loaded CorruptData·
+// CorruptPackage, 할당 실패 OutOfMemory(진단 None).
+//
+// 사용 예(해석 입력 복사 뒤):
+//   AssetDiagnostic failure;
+//   if (auto valid = ValidatePrefabComposition(allocator, asset, PrefabOverrideSource::Loaded,
+//                                              &failure);
+//       !valid) {
+//       return valid;
+//   }
+ROCKS_PREFAB_API Result<void>
+ValidatePrefabComposition(Allocator& allocator, const PrefabAsset& asset,
+                          PrefabOverrideSource source, AssetDiagnostic* failure = nullptr) noexcept;
+
+// 모양 규칙의 입력 view다(PrefabAsset 칸과 같은 뜻 — 저장이 패키지 객체를 바꾸기 전 새 칸을
+// 본다, Docs/Design/Prefab 15.29.3절). 가리키는 값이 살아 있는 동안 쓴다. overrides가 null이면 빈
+// 집합이다.
+struct PrefabCompositionShape {
+    // 기준 prefab이다(base.asset).
+    AssetId base{};
+    // base Soft 값이 비지 않았는지다(asset 없이 경로만 있으면 참 — 모양 위반).
+    bool baseSet = false;
+    const PrefabOverrideSet* overrides = nullptr;
+    Span<const PrefabPlacement> nested;
+    Span<const PrefabCrossReference> crossReferences;
+    uint32 objectCount = 0;
+    // body가 빈 참조인지다.
+    bool bodyEmpty = true;
+    Span<const PrefabNodeInfo> nodeInfo;
+    usize bodyTypes = 0;
+    usize bodySubobjects = 0;
+};
+
+// shape의 모양 규칙을 본다(위 PrefabAsset 판과 같은 규칙·오류 — 그 판이 이 판을 부른다).
+//
+// 사용 예(저장 — 새 칸):
+//   PrefabCompositionShape shape;
+//   shape.nested = placements.View();
+//   shape.objectCount = encoded.description.objectCount;
+//   ...
+//   auto valid = ValidatePrefabComposition(allocator, shape, PrefabOverrideSource::Caller,
+//   failure);
+ROCKS_PREFAB_API Result<void>
+ValidatePrefabComposition(Allocator& allocator, const PrefabCompositionShape& shape,
+                          PrefabOverrideSource source, AssetDiagnostic* failure = nullptr) noexcept;
+
+// asset이 구성 칸(base·nested·crossReferences·비지 않은 overrides)을 가지는지다 — 가지면 원형은
+// 펼쳐서 구한다(GetPrefabArchetypeById — Docs/Design/Prefab 15.26절), 없으면 본문만 해석한다.
+//
+// 사용 예:
+//   if (HasPrefabComposition(asset)) { /* 걷기·펼치기 */ }
+ROCKS_PREFAB_API bool HasPrefabComposition(const PrefabAsset& asset) noexcept;
 
 } // namespace rocks

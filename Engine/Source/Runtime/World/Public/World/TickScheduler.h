@@ -74,6 +74,10 @@ struct TickContext {
     uint64 frameIndex = 0;
     // Physics 단계에서 이번 실행의 고정 스텝 번호다. 다른 단계에서는 0이다.
     uint64 fixedStepIndex = 0;
+    // Physics 단계 고정 스텝마다의 실행에서 이번 프레임의 고정 스텝 수다(물리 kinematic 목표를
+    // 스텝에 나눈다 — PhysicsModule 9.4절 PMD34). 다른 단계와 Physics 단계 끝 엔진 자리에서는
+    // 0이다.
+    uint32 fixedStepCount = 0;
     bool paused = false;
     // 실행 중인 등록이다. 실행기가 대상이 사라진 것을 발견하면 이 handle로 등록을 해제할 수 있다.
     TickHandle handle;
@@ -95,6 +99,7 @@ struct TickPhaseFrame {
     double unscaledDeltaSeconds = 0.0;
     uint64 frameIndex = 0;
     uint64 fixedStepIndex = 0;
+    uint32 fixedStepCount = 0;
     bool paused = false;
 };
 

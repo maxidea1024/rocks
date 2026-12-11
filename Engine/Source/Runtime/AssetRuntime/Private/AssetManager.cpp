@@ -766,6 +766,35 @@ Result<AssetLease> AssetManager::DuplicateLease(const AssetLease& lease) noexcep
     return impl.MakeLease(impl.Slot(lease.slot_).package, ManagerNoIndex);
 }
 
+Result<AssetLease> AssetManager::AcquireResidentLease(AssetId asset) noexcept {
+    if (impl_ == nullptr) {
+        return Result<AssetLease>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Impl& impl = *impl_;
+    if (!impl.OnOwnerThread()) {
+        return Result<AssetLease>::Failure(ErrorCode::WrongThread);
+    }
+
+    if (impl.shutDown) {
+        return Result<AssetLease>::Failure(ErrorCode::ShuttingDown);
+    }
+
+    const CookedManifestEntry* entry = config_.loader.manifest->Find(asset);
+    if (entry == nullptr) {
+        return Result<AssetLease>::Failure(ErrorCode::NotFound);
+    }
+
+    // 지금 패키지는 Resident·Closing일 때만 있다(Discarding이면 없음 — 11.7절 16).
+    const auto index = static_cast<uint32>(entry - config_.loader.manifest->entries.Data());
+    const uint32 package = impl.entryPackage[index];
+    if (package == ManagerNoIndex) {
+        return Result<AssetLease>::Failure(ErrorCode::NotReady);
+    }
+
+    return impl.MakeLease(package, ManagerNoIndex);
+}
+
 Result<AssetDiscardObserverId> AssetManager::AddDiscardObserver(AssetDiscardObserver observer,
                                                                 void* user) noexcept {
     using Out = AssetDiscardObserverId;

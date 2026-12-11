@@ -32,7 +32,8 @@ TEST(UiFramework_BackdropEffectsPreservePaintOrderAndSeparateBatches) {
     REQUIRE(batch.Build(list));
     REQUIRE(batch.Commands().Size() == 4);
     CHECK(batch.Commands()[0].operation == PaintOperation::BlurBackdrop);
-    CHECK(batch.Vertices()[0].uv.x == 4);
+    CHECK(batch.Commands()[0].blurStrength == 4);
+    CHECK(batch.Commands()[0].blurKernel == -1);
     CHECK(batch.Commands()[1].operation == PaintOperation::CopyBackdrop);
     CHECK(batch.Commands()[1].resource == target);
     CHECK(batch.Commands()[2].resource.IsNull());
@@ -94,11 +95,11 @@ TEST(UiFramework_DeclarativeBlurBindsItsStrengthWithoutChangingLayout) {
     PaintList list(allocator);
     REQUIRE(root.Value()->RecordContent(list));
     REQUIRE(list.Boxes().Size() == 1);
-    CHECK(list.Boxes()[0].blurRadius == 2);
+    CHECK(list.Boxes()[0].blurStrength == 2);
     values.radius = 5;
     root.Value()->UpdateBoundAttributes();
     list.Clear();
     REQUIRE(root.Value()->RecordContent(list));
     REQUIRE(list.Boxes().Size() == 1);
-    CHECK(list.Boxes()[0].blurRadius == 5);
+    CHECK(list.Boxes()[0].blurStrength == 5);
 }

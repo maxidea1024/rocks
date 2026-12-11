@@ -71,7 +71,7 @@ Rocks 파일(가상 경로, `/Engine/` 생략)마다 역할이 대응하는 UE 5
 | `Shading/ClothShading.rsh`·`EyeShading.rsh` | — (`BRDF.ush`·고전 모델 함수에 흩어짐) |
 | `Shading/ThinTranslucentShading.rsh` | `ThinTranslucentCommon.ush` |
 | `Shading/SpecularProfile.rsh`·`BuildSpecularProfileAtlas.rsf` | `SpecularProfileCommon.ush`, `SpecularProfile.usf` |
-| `Subsurface/SubsurfaceProfiles.rsh`·`BuildSubsurfaceProfileAtlas.rsf` | `SubsurfaceProfileCommon.ush`, `BurleyNormalizedSSSCommon.ush` |
+| `Subsurface/SubsurfaceProfiles.rsh` | `SubsurfaceProfileCommon.ush`, `BurleyNormalizedSSSCommon.ush`(atlas 생성은 CPU — UE `SubsurfaceProfile.cpp`·`BurleyNormalizedSSS.cpp`, Renderer 32.6절) |
 | `Subsurface/ScreenSpaceSubsurface.rsf` | `PostProcessSubsurface.usf`, `PostProcessSubsurfaceCommon.ush`, `PostProcessSubsurfaceDiffuse.usf`·`.ush`, `PostProcessSubsurfaceTile.usf`, `SubsurfaceBurleyNormalized.ush`, `SeparableSSS.ush` |
 | `Water/SingleLayerWaterShading.rsh` | `SingleLayerWaterCommon.ush`, `SingleLayerWaterShading.ush` |
 | `Water/SingleLayerWaterComposite.rsf` | `SingleLayerWaterComposite.usf`, `SingleLayerWaterRefractionCulling.usf` |

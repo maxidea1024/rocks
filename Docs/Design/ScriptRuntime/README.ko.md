@@ -1,6 +1,6 @@
 # ScriptRuntime 설계(EI2)
 
-기준일: 2026-12-08 · 개정 108 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b·EI2f8d2a·EI2f8d2b 구현(f8e3e3·f9a–f9d·f10·EI2g까지 구현 — f11은 EI3e로, f2는 EI5로, f6c는 소비자가 생길 때), EI3 계획(14절)·EI3b2 설계(15절)·EI3c 확인·EI3d1 설계·EI3d1a 구현·EI3d1b 설계·EI3d1b 구현(16절), EI3d2 설계(17절)·d2a·d2b·d2c·d2d 구현(17.1–17.6절)
+기준일: 2026-12-11 · 개정 122 · 상태: EI2a–EI2e·EI2f1·EI2f3·EI2f4·EI2f5·EI2f6a·EI2f6b·EI2f7·EI2f8a·EI2f8a2·EI2f8b·EI2f8c·EI2f8c2·EI2f8d1a·EI2f8d1b·EI2f8d2a·EI2f8d2b 구현(f8e3e3·f9a–f9d·f10·EI2g까지 구현 — f11은 EI3e로, f2는 EI5로, f6c는 소비자가 생길 때), EI3 계획(14절)·EI3b2 설계(15절)·EI3c 확인·EI3d1 설계·EI3d1a 구현·EI3d1b 설계·EI3d1b 구현(16절), EI3d2 설계(17절)·d2a·d2b·d2c·d2d 구현(17.1–17.7절), EI3e 설계(18절)·e1a·e1b·e2 구현(18.3–18.6절), EI3f 설계(19절)·f1 구현(19.2절)·f2 설계(19.3절)·f2a 구현(19.4절)·f2b 구현(19.5·19.6절)·f2c 구현(19.7·19.8절)·f3 설계(19.9절)·f3a 구현(19.10절)·f3b 구현(19.11절)·f3c 구현(19.12절)·f3d 구현(19.13절)
 
 이 문서는 장별 파일로 나뉜다(절 번호는 그대로다 — 코드 주석의 "ScriptRuntime N절"은 아래 장에서 찾는다).
 
@@ -19,3 +19,5 @@
 - [EI3 World bridge — 하위 단계](11-EI3-Plan.ko.md)
 - [EI3b2 지연 적용·격리·종료](12-EI3b2.ko.md)
 - [EI3c·EI3d Delegate·이벤트 연결](13-EI3c-EI3d.ko.md)
+- [EI3e 엔진 변경 → VM Changed](14-EI3e.ko.md)
+- [EI3f 그 밖의 스크립트 수명 타입](15-EI3f.ko.md)

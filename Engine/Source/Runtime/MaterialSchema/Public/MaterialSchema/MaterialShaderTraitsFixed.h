@@ -19,6 +19,48 @@
 //   return traits.domain == MaterialDomain::Surface && traits.blendMode == BlendMode::Opaque;
 namespace rocks::material {
 
+// DeferredDecal 머티리얼이 쓰는 속성 비트다(Docs/Design/Renderer 30.5절 개정 133 — UE
+// FDecalBlendDesc의 bWrite* 다섯, 연결 출력에서 정한다). 렌더러가 stage·대상 모드·블렌드 상태를
+// 고른다.
+inline constexpr uint8 MaterialDecalWriteBaseColor = 1u << 0;
+inline constexpr uint8 MaterialDecalWriteNormal = 1u << 1;
+// roughness·specular·metallic 묶음이다(UE bWriteRoughnessSpecularMetallic).
+inline constexpr uint8 MaterialDecalWriteRoughness = 1u << 2;
+inline constexpr uint8 MaterialDecalWriteEmissive = 1u << 3;
+inline constexpr uint8 MaterialDecalWriteAmbientOcclusion = 1u << 4;
+inline constexpr uint8 MaterialDecalWriteMask = (1u << 5) - 1u;
+
+// DBuffer decal 응답 비트다(UE MATERIALDECALRESPONSEMASK — MaterialShared.cpp:2839–2855, 생성 원문
+// MATERIAL_DECAL_RESPONSE_*).
+inline constexpr uint8 MaterialDecalResponseColor = 1u << 0;
+inline constexpr uint8 MaterialDecalResponseNormal = 1u << 1;
+inline constexpr uint8 MaterialDecalResponseRoughness = 1u << 2;
+
+// DecalResponse 값의 응답 비트다(UE 표 그대로).
+inline constexpr uint8 MaterialDecalResponseMask(DecalResponse response) noexcept {
+    switch (response) {
+    case DecalResponse::None:
+        return 0;
+    case DecalResponse::ColorNormalRoughness:
+        return MaterialDecalResponseColor | MaterialDecalResponseNormal |
+               MaterialDecalResponseRoughness;
+    case DecalResponse::Color:
+        return MaterialDecalResponseColor;
+    case DecalResponse::ColorNormal:
+        return MaterialDecalResponseColor | MaterialDecalResponseNormal;
+    case DecalResponse::ColorRoughness:
+        return MaterialDecalResponseColor | MaterialDecalResponseRoughness;
+    case DecalResponse::Normal:
+        return MaterialDecalResponseNormal;
+    case DecalResponse::NormalRoughness:
+        return MaterialDecalResponseNormal | MaterialDecalResponseRoughness;
+    case DecalResponse::Roughness:
+        return MaterialDecalResponseRoughness;
+    }
+
+    return 0;
+}
+
 struct MaterialShaderTraitsFixed {
     MaterialDomain domain = MaterialDomain::Surface;
     BlendMode blendMode = BlendMode::Opaque;
@@ -40,6 +82,9 @@ struct MaterialShaderTraitsFixed {
     bool engineDefaultMaterial = false;
     MaterialQualityLevel quality = MaterialQualityLevel::None;
     MaterialSurfaceLayout surface{};
+    uint8 decalWrites = 0;
+    DecalResponse decalResponse = DecalResponse::None;
+    bool clearCoatBottomNormal = false;
 };
 
 } // namespace rocks::material

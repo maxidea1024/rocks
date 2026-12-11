@@ -76,11 +76,14 @@ ui::Application ── Paint ──► PaintList ──► DrawBatch
   - 표면 대상은 `ImportTexture`다. 장면 pass는 기록 함수를 부르고, 깊이는 장면 함수가 그래프에서 만든다.
   - 창 대상은 `SwapChainTarget(swapChain, windowLoad, clear)`다. UI만 그리면 Clear(clear 색은 창 바탕), 같은 그래프의 앞 pass(장면)가 그린 백버퍼 위면 Load다. present는 그래프가 그 스왑 체인의 마지막 pass 뒤에 한 번 낸다(Deferred는 그 pass 기록 끝, Immediate는 따로 낸 present 기록 — RenderBase 8절). 스왑 체인 크기가 대상 크기와 다르면(게임 lane의 크기 변경 작업이 실패했거나 아직 반영 전) Clear일 때만 기록 전에 lane에서 맞춘다. Load면 앞 pass가 이미 옛 크기로 그렸으므로 `InvalidArgument`로 거부한다(호출자가 장면 pass 전에 맞춘다). 그래도 실패하면 그 대상만 실패한다. 시험: UiDemo self-test(`VerifyWindowPresents`)가 숨은 창의 실제 스왑 체인(D3D11 WARP)으로 UI만 그린 그래프의 present 1회(`GraphStats::presents`·`Device::PresentCount`), 첫 pass Load 거부(present 없음), Load인데 크기가 다르면 `InvalidArgument`를 본다.
   - 명령이 텍스처 id를 가졌는데 handle이 없거나(모르는·해제된 id) 아직 Ready가 아니면 그 명령을 건너뛴다. 단색으로 그리지 않는다.
-  - pass 안의 명령 순회는 지금 `DrawBatchRenderer::Draw`(clip·둥근 상자·`CopyPassTarget` 흐림)를 그대로 쓴다.
+  - pass 안의 명령 순회는 지금 `DrawBatchRenderer::Draw`(clip·둥근 상자·`CopyPassTarget` 흐림)를 그대로 쓴다. 배경 흐림(`BlurBackdrop`·`BlurToBuffer`)은 18.9절대로 그 명령 지점에서 pass를 나누고 Dual Kawase 사슬을 그래프 pass로 넣는다.
 - pass 안 캡처의 세 규칙:
   - (1) 배경·post buffer 복사 대상은 그래프 밖 lane 소유 장치 텍스처로 두고 import하지 않는다. 같은 pass 안에서 CopyDest와 읽기가 함께 일어나 그래프가 거부하기 때문이다. post buffer 렌더 타깃은 게임 lane이 만든 `UiTextureId`의 handle이지만, 그 pass에서는 선언 없이 장치 handle로 쓴다.
   - (2) pipeline과 배경 텍스처는 `AddPasses`에서(기록 함수 밖에서) 준비한다. 병렬 기록 함수는 장치 생성을 부를 수 없다.
   - (3) 배경 텍스처는 (크기, 형식) 키 cache다(8칸). `CopyPassTarget`은 대상과 크기·형식이 같아야 한다. 칸을 바꿀 때 지금 그래프가 쓰는 칸은 건드리지 않는다(기록 중인 pass의 텍스처를 Retire하지 않는다). 한 대상 안에서 크기가 다른 흐림 대상이 8개를 넘으면 그 pass가 CapacityExceeded로 실패한다.
+  - (4) pass 안 `CopyPassTarget`이 실패하면(크기·형식 불일치 등) 그 흐림 그리기를 건너뛰되 조용히 넘기지 않는다(2026-12-09). 렌더러의 첫 실패만 그 pass의 실패 수와 첫 오류를 Error 한 줄로 남기고, 모든 실패를 `UiLaneRenderer::BackdropCopyFailures()`(원자 누계 — 병렬 기록 함수가 센다)로 센다(2026-12-11 리뷰 반영 — 크기·형식이 계속 어긋나면 프레임마다 흐림 수만큼 Error가 쌓였다). BlurToBuffer의 되돌림 복사 실패도 센다.
+    - 조사(2026-12-09): 11-25에 "실제 창에서 배경 흐림이 안 된다"로 남긴 항목은 지금 재현되지 않는다. UiDemo 창을 Effects 탭으로 띄워 PrintWindow로 찍으면 흐림이 스냅샷과 같다. 원인은 위 창 대상 규칙의 스왑 체인 크기 맞춤(11-27) 전 "UI 프레임 크기 ≠ 스왑 체인 크기"로 복사가 InvalidArgument였고, 그 실패가 조용히 건너뛰어져 보이지 않았던 것으로 본다(형식은 둘 다 RGBA8UnormSrgb).
+    - 시험: UiDemo self-test `VerifyWindowPresents`가 숨은 창의 실제 스왑 체인(D3D11 WARP)에 색 상자와 BlurBackdrop 상자를 그린 UI 그래프를 실행하고, present 1회와 `BackdropCopyFailures()`가 늘지 않음을 본다.
 - 정점·index: 1차는 대상마다 `graph` 버퍼 생성 + 업로드로 매 프레임 전체를 올린다. 지금의 바뀐 범위 갱신(대상별 지속 버퍼 + 바뀐 범위만 arena 복사)은 후속이다(UR3 예산 측정 때 판단).
 - 다른 처리기(Sandbox `ScreenRenderer`)도 같은 함수로 UI pass를 더한다.
 
@@ -168,9 +171,100 @@ UW6 구현 범위는 UiDemo까지였다. Sandbox 연결은 UT5에서 렌더 세�
 - **Render lane이 Element 트리를 직접 순회(UiRender에 `WidgetSurfaceHost` 유지)**: 버린다. Element는 게임 lane 소유이고 UE도 Render thread에서 위젯을 읽지 않는다.
 - **장면 렌더링을 UI 밖에 두고 텍스처만 참조(UE의 분리 방식 그대로)**: 기본 경로로는 버린다. Rocks는 lane 프레임 하나 안에서 장면 → 합성 순서를 지키는 편이 단순하다. 그래서 `UiSceneExtract`로 같은 프레임에 장면 pass를 싣는다. 다른 처리기가 장면을 그리는 경우는 `ViewportSource`가 그 렌더 타깃 id만 돌려주는 경로로 남긴다.
 - **프레임 전체를 그래프 하나로**: 버린다. `Execute`가 첫 실패에서 멈춰 창 하나의 실패가 모든 창을 멈춘다. 스왑 체인 pass가 각자 present하므로 묶는 이득도 없다.
-- **창 pass를 흐림 지점마다 나누기**: 버린다. 장치 `CopyPassTarget`이 pass 안 캡처를 계약으로 주고, 그래프 pass 안에서 그대로 쓸 수 있다.
+- **창 pass를 흐림 지점마다 나누기**: 처음에는 버렸다(장치 `CopyPassTarget`이 pass 안 캡처를 계약으로 주고, 그래프 pass 안에서 그대로 쓸 수 있다). 흐림 품질(18.9절)에는 다른 대상에 그리는 다단 사슬이 필요해 2026-12-09에 받아들였다. pass 안 캡처는 배경 복사에 그대로 쓴다.
 - **draw buffer 3개 순환(UE 그대로)**: 버린다. 복사한 뒤 바로 재사용할 수 있다(18.3절).
 - **한계.**
   - 장면 packet은 렌더 lane packet과 같은 검사(`LaneTransferable` + `CheckLaneTransfer`)를 받는다. 리플렉션하지 않은 struct 안의 게임 주소(raw 포인터 필드)는 렌더 lane packet과 마찬가지로 잡지 못한다(RenderBase 5.2절의 같은 한계).
   - 정점은 매 프레임 전체 업로드다(바뀐 범위 갱신은 후속).
   - 텍스처 영역 갱신은 UW2와 같이 전체 갱신이다(GX8 대기).
+
+### 18.9 배경 흐림 품질 — Dual Kawase(BQ1, 2026-12-09)
+
+**문제.** 지금 흐림은 pass 안 한 번의 5×5 표본이다(`UiBackdropBlur.rsf`). 표본 간격이 세기(또는 커널의 반)만큼의 픽셀이라, 세기가 크면 사이 픽셀을 건너뛰고 같은 무늬가 그 간격으로 겹쳐 보인다(사용자 보고: "깍두기가 두드러진다"). 둥근 모서리는 `discard`로 잘라 가장자리도 계단이다.
+
+**UE 5.8 기준.** `UI.SlatePostBlurUseDualKawaseFilter`(기본 1) 경로를 그대로 옮긴다.
+- 세기·다운샘플: `SBackgroundBlur::ComputeEffectiveKernelSize`·`OnPaint`(Slate/Private/Widgets/Layout/SBackgroundBlur.cpp)와 `AddSlatePostProcessBlurPass(FSlatePostProcessSimpleBlurPassInputs)`(SlateRHIRenderer/Private/SlatePostProcessor.cpp).
+- 사슬: `AddSlatePostProcessBlurPass(FSlatePostProcessBlurPassInputs)` → `AddSlatePostProcessDownsamplePass` → `GetSlateKawaseBlurInternalConfiguration`·`AddSlateKawaseBlur`(같은 파일).
+- 셰이더: `Resample2x2Main`·`Resample1Main`(DirectResample)·`OptimizedKawaseUpsampleMain`·`UpsampleMain`(Shaders/Private/SlatePostProcessPixelShader.usf).
+
+**1. pass 나누기.** `AddBatchPass`는 batch 명령을 흐림 명령(`BlurBackdrop`·`BlurToBuffer`) 지점에서 구간으로 나눈다.
+- 구간 k pass는 흐림 명령 앞까지 그리고, pass 끝에서 대상 전체를 lane 배경 텍스처로 `CopyPassTarget`한다(18.4절 pass 안 캡처 규칙 1–4 그대로).
+- 그 뒤에 흐림 사슬 pass들(아래 3)을 넣는다.
+- 다음 구간 pass는 같은 대상을 Load로 이어 그리고, 첫 명령이 그 흐림의 합성(아래 4)이다.
+- 첫 구간의 load·clear는 호출자 값(창 `windowLoad`, 표면 Clear, 장면 `TargetLoad`)이고, 나머지 구간은 Load다. 그래서 `AddBatchPass`는 미리 만든 접근 선언 대신 대상 서술(그래프 텍스처 또는 스왑 체인, load, clear)을 받아 pass마다 선언을 만든다.
+- 모든 구간 pass가 같은 정점·index 버퍼와 같은 읽기 선언(앞 표면 pass가 그린 타깃·머티리얼 텍스처)을 쓴다. 합성하는 구간은 사슬 결과 텍스처 읽기를 더한다.
+- 그래프는 선언 순서대로 실행한다(결정 R5). 배경 텍스처는 그래프 밖 자원이라 구간 k의 복사와 사슬 첫 pass의 읽기 사이 의존은 그래프가 모른다. 이 순서 보장에 기댄다.
+- 흐림 영역(아래 2)이 비면 그 명령은 나누지 않고 그리지 않는다.
+- `CopyBackdrop`(흐리지 않는 post buffer 복사)은 지금처럼 pass 안에서 복사한다.
+
+**2. 흐림 영역(UE InputRect).**
+- 흐림 명령 사각형(정점 넷, 변환 포함)의 축 정렬 경계를 대상과 교차하고 바깥 정수로 맞춘다(UE `GetRenderBoundingRect`).
+- clip은 영역에 넣지 않는다. 스크롤로 clip 경계가 움직여도 가장자리 결과가 같다(UE와 같다). clip은 합성 그리기의 scissor로만 쓴다.
+
+**3. 세기와 사슬.**
+- 명령은 세기 `blurStrength`(위젯 세기 × 알파)와 커널 `blurKernel`(위젯 `blurRadius`, 없으면 -1)을 가진다. 지금은 정점 uv로 넘기지만, `DrawCommand` 필드로 옮긴다(흐림 명령은 묶이지 않아 명령당 하나다).
+  - 명령 필드라서 세기·커널이 바뀐 갱신은 정점만 덮어쓰지 않고 batch를 다시 짓는다(`CacheRoot` 정점 갱신 호환 조건에 `blurRadius`·`blurKernel`을 더한다). 세기 애니메이션이 멈춘 값으로 남지 않게 한다.
+  - 세기 0은 UE처럼 σ 0.5다(위젯은 0이면 그리지 않는다). 음수·NaN은 계약 위반(InvalidArgument)이다.
+- 다운샘플 D(UE `ComputeEffectiveKernelSize`):
+  - kernel = `blurKernel` ≥ 0이면 그 값, 아니면 round(3 × 세기)이다.
+  - kernel > 9면 D = kernel ≥ 96 ? 4 : kernel ≥ 64 ? 3 : 2, 아니면 D = 1이다.
+  - σ = max(0.5, 세기) / D이다. `BlurToBuffer`는 커널이 없어 세기 규칙만 쓴다.
+- D > 1이면 명시 다운샘플 pass 하나다(출력 = ceil(영역 / D)).
+  - D = 2는 한 표본(bilinear가 2×2 평균 — UE DirectResample)이다.
+  - D = 3·4는 Resample2x2(네 표본, 간격 2/3·1 texel)다.
+- 그다음 `GetSlateKawaseBlurInternalConfiguration(σ)`의 구성이다.
+  - 다운샘플 단계마다 Resample2x2로 반씩 줄인다(간격 `DownsampleOffset`).
+  - 가장 작은 단계에서 같은 크기 pass를 `LowestLevelSteps`번 돈다(첫 pass는 단계가 0이면 `DownsampleOffset`, 그 밖은 `ResampleOffset`).
+  - 단계를 거꾸로 `OptimizedKawaseUpsample`로 저장한 크기까지 키운다.
+  - 식과 계수(σ 구간 ≤ .27·≤ .8·< 4/3·그 밖, `SIGMA_TO_LEVELS_LOG_BASE` 2.043, `GetSlateKawaseTwoFullResolutionPassesOffsets`·`GetSlateKawaseBlurUpsampleParameters`)는 UE 그대로 이름 있는 상수로 옮긴다.
+  - σ ≥ 0.5라 사슬은 pass가 적어도 하나다.
+- 사슬 첫 pass는 lane 배경 텍스처의 영역 부분을 읽는다. 표본 UV는 영역의 bilinear 경계(가장자리 texel 가운데)로 자른다(UE `UVViewportBilinearMin·Max`).
+- 나머지는 그래프 임시 텍스처(RenderTarget, lane 형식 `format_`, 이름 `UiBlur`)다.
+- 출력 픽셀 가운데는 입력 `영역 최소 + (p + 0.5) × 배율`에 대응한다(UE `ProportionalInputViewport` — 나누어떨어지지 않으면 마지막 행·열을 덧댄다).
+- 샘플러는 bilinear clamp다(배경·임시 텍스처 desc의 샘플러).
+
+**4. 합성(UE `UpsampleMain`).**
+- 흐림 명령의 정점(변환 포함)을 그대로 그린다.
+- 결과 텍스처가 덮는 화면 사각형은 `영역 최소 + D × 결과 크기`다(UE UnscaledRect 보정). 픽셀 셰이더는 화면 위치를 그 사각형의 UV로 바꿔 결과를 bilinear로 읽는다(UV는 bilinear 경계로 자른다).
+- 둥근 모서리는 1픽셀 폭 안티에일리어싱 coverage다(UE `GetRoundedBoxElementColorInternal`). 셰이더가 원본 배경 텍스처도 읽어 `lerp(원본, 흐림, coverage)`를 블렌드 없이 쓴다.
+  - 합성은 구간 pass의 첫 그리기라 그 픽셀의 대상 값이 배경 복사본과 같다. 그래서 반투명 오프스크린 대상에서도 정확하다.
+  - UE는 블렌드로 섞는다(창 대상만이라 결과가 같다).
+- `BlurToBuffer`는 합성 뒤 `CopyPassTarget(post buffer)`하고, 같은 정점을 되돌림 모드(모서리 반경 x < 0 → 원본만)로 다시 그린다. 지금과 같은 순서다.
+
+**5. 셰이더(`UiBackdropBlur.rsf`).**
+- `UiBlurVertex`: 합성 VS다(지금 그대로, uv 속성은 쓰지 않는다).
+- `UiBlurPixel`: 합성 PS다. 텍스처는 `UiBackdrop`(원본)·`UiBlurResult`(사슬 결과)다.
+- `UiBlurResamplePixel`: Resample2x2다. 간격 0이면 네 표본이 같아 DirectResample과 같다.
+- `UiBlurUpsamplePixel`: OptimizedKawaseUpsample이다.
+- 사슬 VS는 RenderBase `FullscreenTriangleVertex`(정점 버퍼 없음, 대상 전체)다. PS는 `SV_Position`만 받는다.
+- 사슬 상수(64 byte): 화면 위치 → 입력 UV 사상(xy 배율, zw 더함), 표본 간격·가중치(`ShaderParams`), 위쪽 표본 간격(`ShaderParams2`), UV 경계다.
+- 합성 상수(64 byte): 화면 변환, 모서리 반경, 결과 사각형(최소, 역크기), 결과 UV 경계다.
+- 엔진 셰이더 타입 집합이 바뀐다. 쿠킹 콘텐츠(UiDemo GalleryContent)를 다시 쿠킹하고, 타입 집합 변경을 peer에 공지한다(RenderBase 셰이더 타입 집합 불일치 `TypeSetMismatch`).
+
+**6. 시험.**
+- UiRender 단위 시험:
+  - 사슬 구성 함수가 σ 구간마다 UE 식 값(손으로 계산한 기대값)과 같다.
+  - 다운샘플 D 경계(kernel 9·10·63·64·95·96, `blurKernel` 지정)를 확인한다.
+  - pass 계획(단계 크기·간격·마지막 크기 = 입력 크기)이 맞다.
+- UiDemo self-test(D3D11 WARP 실제 GPU):
+  - 검정·흰색 경계 위에 흐림 상자를 그린다. 경계를 가로지르는 가로 줄의 밝기가 단조 증가이고, 이웃 픽셀 차이가 한 단계에 몰리지 않는다(계단이 없다).
+  - 흐림 상자 밖 픽셀은 원본 그대로다.
+  - 둥근 모서리 가장자리에 중간값 픽셀이 있다(안티에일리어싱).
+- 스냅샷: Effects 탭 흐림 행을 확대해 계단이 사라졌는지 직접 본다(사람 확인 아님). 기준 스냅샷은 갱신한다.
+
+**상태(2026-12-09).** BQ1 구현 끝.
+- 계획: `UiRender/BackdropBlurPlan.h`(UE 식·상수), 셰이더 `UiBackdropBlur.rsf`(합성)·`UiBackdropBlurChain.rsf`(사슬), `UiLaneRenderer::AddBatchPass` 구간 나누기·`AddBlurChain`.
+- 시험: `UiRender_KawaseConfigurationMatchesUe`·`UiRender_BackdropBlurStrengthFollowsUeKernelRule`·`UiRender_BackdropBlurPlanStagesRestoreInputSize`, UiDemo self-test `VerifyBlurQuality`(실패 130–138 — 경계 줄 단조·이웃 차이 ≤ 40·중간 톤 ≥ 10, 둥근 모서리 원본·섞임 픽셀).
+- 화면: Effects 탭 흐림 행을 스냅샷과 실제 창(PrintWindow)으로 확대해 보았다. 옛 줄무늬·겹친 무늬가 사라지고 둥근 모서리가 매끄럽다. 바뀐 스냅샷은 Effects 하나다.
+
+**7. 버린 대안.**
+- **pass 안에서 표본 수만 늘리기(가우스 2-pass 없이 큰 커널)**: 버린다. 세기 20이면 한 픽셀에 수천 표본이다. UE도 다단 사슬로 바꿨다.
+- **사슬 결과를 블렌드로 합성**: 버린다. 오프스크린 대상이 반투명이면 원본과 겹쳐 더해진다. 원본을 읽는 lerp는 블렌드 없이 정확하다.
+- **흐림 영역을 clip과 교차**: 버린다. 스크롤 중 가장자리 결과가 바뀐다(UE도 교차하지 않는다).
+
+**리뷰 반영(2026-12-11).** BQ1·창 흐림 조사를 리뷰어 하나가 봤다. UE 5.8 대조(경계값·resample 대체식·다운샘플·셰이더 식·표본 사상)는 일치했다.
+- 복사 실패 로그: 렌더러의 첫 실패만 Error다(18.4절 4).
+- 이름: `PaintBox::blurRadius`가 세기를 담아 위젯 `blurRadius`(커널)와 같은 단어가 두 뜻이었다. 3의 이름대로 `PaintBox::blurStrength`로 바꿨다(`blurKernel`은 그대로).
+- 시험 빈틈: 한 batch 안 흐림 여럿과 BlurToBuffer 되돌림을 GPU로 보지 않았다. `VerifyBlurQuality`에 두 검사를 더했다.
+  - 139: 둘째 흐림(세기 2)은 앞 흐림의 합성 결과를 읽는다. 둘째 상자 안 줄이 "앞 흐림만 그린 것"과 10 이내다. 원본 경계를 읽었다면 "둘째만 그린 것"과 같아진다. 두 기준이 24 이상 달라야 검사가 뜻을 가진다(141).
+  - 140: BlurToBuffer 뒤 대상은 원본으로 되돌아간다. 뒤 흐림은 원본을 읽어 "둘째만 그린 것"과 10 이내다.

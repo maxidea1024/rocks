@@ -1,0 +1,169 @@
+#include "InspectorPanel.h"
+
+#include "InspectorLog.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Selection/SelectionSet.h>
+#include <EditorBackend/Transactions/TransactionHistory.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <EditorBackend/WorldEditing/WorldCommands.h>
+#include <EditorBackend/WorldEditing/WorldDocument.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <Inspector/InspectorView.h>
+#include <World/Actor.generated.h>
+#include <World/World.h>
+
+// Inspector 패널 self-test다(Docs/Design/RocksStrata 29장 29.5절): 레벨 상태와 보기가 맞는지 보고,
+// self-test 프로젝트면 레벨을 만들어 열고 Actor 하나를 Spawn해 고른 뒤 Inspector가 그 Actor를
+// 보이고(Enabled 행), 값 칸 handle로 값을 바꾸면 Actor 값·Transaction 제목("Edit Enabled")이
+// 맞고, 캡처(Inspector.ppm)한 뒤 Undo로 돌아가 값 칸이 다시 읽는지, 선택을 비우면 대상 없음
+// 안내인지 확인하고 레벨을 닫는다(셸 self-test는 레벨 없는 상태를 다시 본다).
+namespace rocks::editor {
+
+namespace {
+
+// 만들 레벨 경로다(차 있으면 복제 이름 규칙의 첫 빈 경로).
+constexpr StringView SelfTestLevelPath = "/Game/Maps/InspectorSelfTest";
+// 바꿀 행이다(Actor의 Activation 범주 enabled — Edit bool).
+constexpr StringView EnabledRow = "Actor/Activation/enabled";
+constexpr StringView EnabledEditTitle = "Edit Enabled";
+// 캡처 파일 이름이다.
+constexpr StringView InspectorCaptureFileName = "Inspector.ppm";
+
+} // namespace
+
+bool InspectorPanel::SelfCheck(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogInspector, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+
+        return condition;
+    };
+    if (!expect(initialized_ && view_, "the Inspector panel is built")) {
+        return false;
+    }
+
+    view_->FlushPending();
+    const bool open = session_.IsOpen();
+    expect(open || (!view_->IsShowingGrid() && view_->TargetCount() == 0),
+           "the Inspector shows its empty text without a level");
+    if (open && session_.Document() != nullptr) {
+        expect(view_->TargetCount() == session_.Document()->Selection().Count(),
+               "the Inspector shows the level selection");
+    }
+
+    // 레벨 흐름은 콘텐츠를 만드므로 self-test 프로젝트에서만 한다(23장 STD58과 같다).
+    if (context.scratchProject) {
+        passed = CheckLevelFlow(context) && passed;
+    } else {
+        Log::Info(LogInspector, "The Inspector level checks are skipped on a user project");
+    }
+
+    return passed;
+}
+
+bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogInspector, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+
+        return condition;
+    };
+    if (!expect(assets_.assets != nullptr && !session_.IsOpen(),
+                "the Inspector level flow starts without a level and with an asset session")) {
+        return false;
+    }
+
+    AssetOperationReport report(allocator_);
+    AssetDiagnostic failure;
+    if (!expect(assets_.assets->CreateLevel(SelfTestLevelPath, report).IsOk(),
+                "the Inspector self-test level is created") ||
+        !expect(session_.Open(report.id, &failure).IsOk() && session_.Document() != nullptr,
+                "the Inspector self-test level opens")) {
+        return false;
+    }
+
+    expect(!view_->IsShowingGrid() && view_->TargetCount() == 0,
+           "the Inspector shows its empty text without a selection");
+    const auto header = [this]() noexcept {
+        WorldDocument& document = *session_.Document();
+        return CommandHeader{.requestId = ++requestId_,
+                             .document = document.Id(),
+                             .expectedRevision = document.Revision()};
+    };
+
+    // Actor 하나를 Spawn해 고른다(선택 통지 → 보기가 그 Actor를 보인다).
+    SpawnParams params;
+    params.level = session_.Level();
+    const CommandResult spawned =
+        session_.StructureCommands().SpawnActor(header(), ObjectTypeIdOf<Actor>(), params);
+    const ObjectHandle actor =
+        spawned.status == CommandStatus::Success ? spawned.created : ObjectHandle{};
+    const ObjectHandle chosen[] = {actor};
+    const bool selected =
+        expect(!actor.IsNull(), "the Inspector self-test actor is spawned") &&
+        expect(session_.Commands()
+                       .Select(header(), {.mode = SelectionMode::Replace, .handles = chosen})
+                       .status == CommandStatus::Success,
+               "the Inspector self-test actor is selected");
+    if (selected) {
+        view_->FlushPending();
+        expect(view_->TargetCount() == 1 && view_->IsShowingGrid(),
+               "the Inspector shows the selected actor");
+        FieldHandle enabled = view_->FindField(EnabledRow);
+        FieldValue value(allocator_);
+        const bool readable = expect(enabled.IsValid() && enabled.IsEditable(),
+                                     "the Inspector shows the editable Enabled row") &&
+                              expect(enabled.Read(value).IsOk() && value.boolean,
+                                     "the Enabled row reads the actor value");
+        if (readable) {
+            value.boolean = false;
+            auto set = enabled.Set(value);
+            TransactionHistory& history = session_.Document()->History();
+            expect(set.IsOk() && set.Value().IsSuccess(), "the Enabled row writes the value");
+            view_->FlushPending();
+            FieldValue written(allocator_);
+            expect(enabled.Read(written).IsOk() && !written.boolean,
+                   "the actor shows the written value");
+            expect(history.NextUndoTitle() == EnabledEditTitle,
+                   "the Inspector edit is one transaction titled Edit Enabled");
+            // 캡처는 프레임을 그린다 — 행과 값 칸이 생긴다(그 뒤 Undo가 칸을 다시 보인다).
+            const bool captured = context.capture.IsBound() &&
+                                  expect(context.capture.Execute(InspectorCaptureFileName),
+                                         "the Inspector panel is captured");
+            expect(session_.Commands().Undo(header()).status == CommandStatus::Success,
+                   "the Inspector edit is undone");
+            view_->FlushPending();
+            FieldValue restored(allocator_);
+            expect(enabled.Read(restored).IsOk() && restored.boolean,
+                   "the undo restores the actor value");
+            expect(!captured || view_->LiveCellCount() != 0,
+                   "the Inspector keeps its drawn value cells for the reread");
+        }
+
+        // 선택을 비우면 대상 없음 안내다.
+        expect(session_.Commands()
+                       .Select(header(), {.mode = SelectionMode::Replace, .handles = {}})
+                       .status == CommandStatus::Success,
+               "the Inspector self-test selection is cleared");
+        view_->FlushPending();
+        expect(view_->TargetCount() == 0 && !view_->IsShowingGrid(),
+               "the Inspector shows its empty text after the selection is cleared");
+    }
+
+    expect(session_.Close(true).IsOk(), "the Inspector self-test level closes");
+    expect(!view_->IsShowingGrid() && view_->TargetCount() == 0,
+           "the Inspector shows its empty text after the level closes");
+    return passed;
+}
+
+} // namespace rocks::editor

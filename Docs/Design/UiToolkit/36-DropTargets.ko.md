@@ -1,6 +1,6 @@
 ## 36. 드롭 후보 표시와 외부 파일 드래그(29장 후속)
 
-- 상태: 개정 3(2026-12-04 — DT1–DT3 설계, 36.10절). 개정 2까지(개정 1: 사용자 브랜치 feature/http-web-image의 `DropTargetCandidates.ko.md`를 장으로 옮김. 개정 2: 병합 검증 리뷰 반영 — 36.9절). 목표 계약이며 완료 판정은 36.6절 기준과 36.8절 구현 현황을 따른다.
+- 상태: 개정 4(2026-12-09 — Win64 OS 끌기 Enter 경로, 36.10절). 개정 3(2026-12-04 — DT1–DT3 설계, 36.10절). 개정 2까지(개정 1: 사용자 브랜치 feature/http-web-image의 `DropTargetCandidates.ko.md`를 장으로 옮김. 개정 2: 병합 검증 리뷰 반영 — 36.9절). 목표 계약이며 완료 판정은 36.6절 기준과 36.8절 구현 현황을 따른다.
 - 관계: 29장(끌어 놓기 — 내부 드래그 세션·라우팅·장식)의 후속이다. 창 호스트 쪽 연결은 33.13절이다.
 
 ### 36.1 목적과 범위
@@ -81,7 +81,7 @@ OLE 등록 실패 시 레거시 경로가 최종 파일 드롭을 받을 수 있
 | UE 5.8 | Rocks | 비고 |
 |---|---|---|
 | `SDropTarget`(EditorWidgets/Private/SDropTarget.cpp — 끄는 동안 받을 수 있는 대상 오버레이, 진입 시 판정) | `Element::CanAcceptDragCandidate`·`OnDropHintChanged` + `Application::RegisterDragCandidate`, `DropTargetStyle`·`PaintDropHint` | UE는 대상 위젯마다 오버레이를 그린다. Rocks는 등록된 대상만 세션 단위로 판정하고(36.4) 그리기는 대상이 한다(36.10) |
-| `FExternalDragOperation`(OS 파일 끌기) | `OsFileDragOperation`(UiCore, 드롭 때 경로) + `Application::BeginExternalDrag`·`UpdateExternalDrag`·`LeaveExternalDrag`·`DropExternalDrag` | UE와 같이 요소의 OnDragEnter·OnDragOver·OnDrop으로 보낸다(36.10 DT3) |
+| `FExternalDragOperation`(OS 파일 끌기) | `OsFileDragOperation`(UiCore, Win64는 Enter부터·Mac은 드롭 때 경로) + `Application::BeginExternalDrag`·`UpdateExternalDrag`·`LeaveExternalDrag`·`DropExternalDrag` | UE와 같이 요소의 OnDragEnter·OnDragOver·OnDrop으로 보낸다(36.10 DT3) |
 | `FWindowsDragDropTarget`(Windows OLE `IDropTarget`) | PlatformWindow `Win64FileDropTarget` + 공용 단계 규칙 `OsFileDragSession` | 36.9절 |
 
 ### 36.8 구현 현황과 남은 작업
@@ -95,7 +95,7 @@ OLE 등록 실패 시 레거시 경로가 최종 파일 드롭을 받을 수 있
 
 리뷰어 셋이 병합분을 규칙과 UE 원문으로 대조했다. 이 장 몫의 결정이다.
 
-- **OS 단계 규칙 `OsFileDragSession`**(PlatformWindow Private/Common — 플랫폼 무관, 모든 플랫폼에서 시험): 세션은 파일 형식이고 원본이 복사를 허용할 때만 활성이다. Enter가 활성이면 처리기에 Enter, Over에서 복사 허용이 사라지면 Leave를 한 번만 보내고(이동마다 보내지 않는다), 다시 생기면 Enter부터 다시 보낸다. Drop은 Over로 다시 판정한 뒤 경로를 읽어 Drop을 보내고 세션을 끝낸다 — 끝 신호는 세션마다 한 번이다(Drop 뒤 Leave를 보내지 않는다). 처리기 안에서 처리기를 바꾸거나 끄면 그 콜백이 끝난 뒤 적용한다(실행 중인 delegate를 파괴하지 않는다). 처리기 안에서 창을 파괴하는 것은 계약 위반이고 Fatal로 알린다.
+- **OS 단계 규칙 `OsFileDragSession`**(PlatformWindow Private/Common — 플랫폼 무관, 모든 플랫폼에서 시험): 세션은 파일 형식이고 원본이 복사를 허용할 때만 활성이다. Enter가 활성이면 처리기에 Enter, Over에서 복사 허용이 사라지면 Leave를 한 번만 보내고(이동마다 보내지 않는다), 다시 생기면 Enter부터 다시 보낸다. Drop은 Over로 다시 판정한 뒤 경로를 읽어 Drop을 보내고 세션을 끝낸다 — 끝 신호는 세션마다 한 번이다(Drop 뒤 Leave를 보내지 않는다). 처리기 안에서 처리기를 바꾸거나 끄면 그 콜백이 끝난 뒤 적용한다(실행 중인 delegate를 파괴하지 않는다). 처리기 안에서 창을 파괴하는 것은 계약 위반이고 Fatal로 알린다. Enter는 플랫폼이 읽은 경로를 받을 수 있다(개정 4 — Win64 OLE 대상은 DragEnter에서 CF_HDROP 이름을 읽는다, UE `FWindowsWindow::DragEnter`의 `DecipherOLEData`와 같다. 이름만 읽고 파일 내용은 읽지 않는다 — 36.5). 세션은 경로를 빌려 쥐고(호출자가 Leave·Drop까지 살려 둔다) Over의 다시 Enter에도 같은 경로를 넘긴다. Leave·Drop이면 놓는다. Mac은 아직 드롭 때만 준다.
 - **효과는 복사만**: Rocks의 OS 파일 드롭은 가져오기(원본을 바꾸지 않는다)라 원본이 COPY를 허용할 때만 받고 수정 키는 보지 않는다(Rocks 정함 — UE도 파일 가져오기는 복사다). MOVE·LINK는 에디터 임포트 설계(36.5절 미결)에서 정한다.
 - **경로 읽기는 하나**: OLE 대상과 `WM_DROPFILES`가 같은 변환 함수를 쓰고, 읽기·UTF-8 변환·빈 경로 실패마다 Warning을 남긴다(조용히 `DROPEFFECT_NONE`이 되지 않는다). `DragQueryFileW` 개수 조회 표지는 이름 있는 상수다.
 - **창 호스트**(33.13절 정정): 세션이 창에 들어오면(Enter) 후보를 두고 Leave·Drop에서 지운다 — 포인터가 대상 밖이어도 후보는 보인다(36.2.1). 처리기의 받아들임은 활성 표시와 OS 효과에만 쓴다. 바로 그리기는 후보·받아들임이 바뀌었거나 처리기가 요청했을 때만 한다.

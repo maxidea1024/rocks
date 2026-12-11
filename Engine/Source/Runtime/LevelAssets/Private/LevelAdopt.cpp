@@ -115,6 +115,23 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBo
         result.failedPlacements = static_cast<uint32>(count);
     }
 
+    // 펼친 노드 참조 행으로 weak 값을 되살린다(Prefab 14.8절 — 배치 펼치기 뒤). 고아·그 오류도 편입
+    // 실패가 아니다: 오류면 Error 로그 뒤 남은 행 전부를 고아로 센다.
+    auto applied = world.ApplyLevelExpandedReferences(result.level, checks.cookedLoad);
+    if (applied) {
+        result.orphanedReferences = applied.Value().orphaned;
+    } else {
+        usize count = 0;
+        (void)world.With<Level>(result.level, [&](Level& level) noexcept {
+            count = level.ExpandedReferences().Size();
+        });
+        Log::Error(LogLevelAdopt,
+                   "Level {Level} expanded prefab references could not be restored ({Count} "
+                   "references): {Error}",
+                   checks.level.value, count, applied.Error());
+        result.orphanedReferences = static_cast<uint32>(count);
+    }
+
     return Result<LevelAdoption>::Success(result);
 }
 

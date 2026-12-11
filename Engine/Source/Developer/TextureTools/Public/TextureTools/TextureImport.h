@@ -62,6 +62,21 @@ inline constexpr StringView TextureCubeFaceRoles[TextureCubeFaces] = {"px", "nx"
 inline constexpr StringView TextureSliceRolePrefix = "slice:";
 inline constexpr StringView TextureCubeRolePrefix = "cube:";
 
+// 표면 텍스처에 적용할 원본 샘플러 설정이다.
+struct SurfaceTextureSettings {
+    bool srgb = true;
+    TextureCompressionSettings compression = TextureCompressionSettings::Default;
+    TextureAddress addressX = TextureAddress::Wrap;
+    TextureAddress addressY = TextureAddress::Wrap;
+    TextureFilter filter = TextureFilter::Default;
+};
+
+// 현재 임포트의 보조 출력에 디코딩한 Texture2D를 저장한다. image의 바이트는 호출 동안 유효해야
+// 한다.
+ROCKS_TEXTURETOOLS_API Result<ObjectHandle>
+ImportSurfaceTexture(AssetImportContext& context, StringView key, const AssetImportSource& image,
+                     const SurfaceTextureSettings& settings) noexcept;
+
 // 텍스처 임포터 하나다(kind가 정보·구성 규칙을 정한다). 수명: 표 등록 토큰보다 오래 산다.
 class ROCKS_TEXTURETOOLS_API TextureImporter final : public AssetImporter {
 public:

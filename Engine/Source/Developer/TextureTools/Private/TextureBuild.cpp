@@ -3,6 +3,7 @@
 #include <DeterministicMath/DeterministicMath.h>
 #include <Platform/FloatingPointEnvironment.h>
 #include <Platform/Memory.h>
+#include <RasterCodec/RasterDistanceField.h>
 #include "TextureBuildSteps.h"
 #include "TextureUeMath.h"
 #include "TextureImportInternal.h"
@@ -189,13 +190,30 @@ struct SizePlan {
     uint32 topY = 0;
 };
 
-uint64 MaximumDimension(const TextureBuildSettings& settings) noexcept {
+// 출력 한 변 상한이다(MaxDimension2D와 텍스처 maxTextureSize 가운데 작은 값).
+uint64 OutputMaximumDimension(const TextureBuildSettings& settings) noexcept {
     uint64 maximum = MaxDimension2D;
     if (settings.maxTextureSize > 0 && static_cast<uint64>(settings.maxTextureSize) < maximum) {
         maximum = static_cast<uint64>(settings.maxTextureSize);
     }
 
     return maximum;
+}
+
+// 거리장 둘레 여백 둘의 texel 수다(거리장이 아니거나 spread가 상한을 넘으면 0 — 빌드가 거부한다).
+uint64 DistanceFieldMargin(const TextureBuildSettings& settings) noexcept {
+    return settings.distanceFieldSpread <= TextureDistanceFieldMaxSpread
+               ? uint64{settings.distanceFieldSpread} * 2
+               : 0;
+}
+
+// 최대 크기 축소가 맞출 처리 크기 상한이다. 거리장은 여백을 더한 출력이 출력 상한 안이도록
+// 여백만큼 줄인다(12.18 TP8 — 상한이 여백 이하인 설정은 빌드가 InvalidSetting으로 거부하고,
+// 여기서는 반복이 끝나도록 1로 둔다).
+uint64 MaximumDimension(const TextureBuildSettings& settings) noexcept {
+    const uint64 maximum = OutputMaximumDimension(settings);
+    const uint64 margin = DistanceFieldMargin(settings);
+    return maximum > margin ? maximum - margin : 1;
 }
 
 SourceMipUse SourceMipsFor(const TextureBuildSettings& settings, bool resized) noexcept {
@@ -277,6 +295,13 @@ SizePlan PlanSizes(const TextureBuildSettings& settings) noexcept {
             plan.fitX, plan.fitY, settings.downscale, settings.useNewMipFilter, plan.fitX,
             plan.fitY);
     }
+
+    // 거리장은 상위 mip 둘레에 spread texel 여백을 둔다(12.18 TP8): fit는 거리장 단계 뒤 크기(처리
+    // 크기 W·H + 2·spread)라 빌드의 사슬 대조(level 크기)와 형식 요청의 상위 mip 크기가 같은 값을
+    // 본다. 처리 크기는 위에서 MaximumDimension(출력 상한 − 여백)에 맞췄다.
+    const uint64 margin = DistanceFieldMargin(settings);
+    plan.fitX += static_cast<uint32>(margin);
+    plan.fitY += static_cast<uint32>(margin);
 
     uint32 longest = plan.fitX > plan.fitY ? plan.fitX : plan.fitY;
     longest = volume && plan.fitZ > longest ? plan.fitZ : longest;
@@ -521,6 +546,23 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
                     static_cast<uint64>(mipGen));
     }
 
+    // 거리장(12.18 TP8 — Rocks 확장): Texture2D만이다. mip은 없다(거리는 상위 mip texel 단위).
+    // 잘못된 spread·채널은 InvalidSetting이다(직접 고친 값 — 편집기는 Min·Max로 막는다).
+    const Texture2D* plane2D = dimension == TextureDimension::Texture2D
+                                   ? static_cast<const Texture2D*>(&texture)
+                                   : nullptr;
+    const bool distanceField = plane2D != nullptr && plane2D->distanceField;
+    if (distanceField) {
+        if (plane2D->distanceFieldSpread == 0 ||
+            plane2D->distanceFieldSpread > TextureDistanceFieldMaxSpread ||
+            plane2D->distanceFieldChannel > TextureDistanceFieldChannel::Blue) {
+            return Fail(result, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
+                        plane2D->distanceFieldSpread);
+        }
+
+        mipGen = TextureMipGenSettings::NoMipmaps;
+    }
+
     // alpha coverage(UE GetTextureBuildSettings TDD 1159–1170 — 두 칸이 모두 켜져야 한다). 잘못된
     // 임계값은 UE가 check로 멈추는 값이다(12.18 TP1).
     const bool alphaCoverage =
@@ -546,10 +588,14 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.sizeY = source.sizeY;
     out.numSlices = slices;
     out.sourceMips = source.numMips;
-    out.compression = texture.compressionSettings;
-    out.srgb = texture.srgb != 0;
+    // 거리장은 R16F(HalfFloat — 값을 자르지 않는다)이고 덮임은 데이터라 선형으로 읽는다.
+    out.compression =
+        distanceField ? TextureCompressionSettings::HalfFloat : texture.compressionSettings;
+    out.srgb = !distanceField && texture.srgb != 0;
     out.useLegacyGamma = texture.useLegacyGamma != 0;
-    out.encodingOverride = texture.sourceColorSettings.encodingOverride;
+    // 거리장 덮임은 저장 값 그대로다(sRGB 부호화 덮어쓰기도 쓰지 않는다 — 12.18 TP8).
+    out.encodingOverride =
+        distanceField ? TextureSourceEncoding::None : texture.sourceColorSettings.encodingOverride;
     out.flipGreenChannel = texture.flipGreenChannel != 0;
     out.powerOfTwoMode = texture.powerOfTwoMode;
     out.paddingColor = texture.paddingColor;
@@ -561,8 +607,9 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.mipGenSettings = mipGen;
     out.preserveBorder = texture.preserveBorder != 0;
     out.useNewMipFilter = texture.useNewMipFilter;
-    out.alphaCoverage = alphaCoverage;
-    if (alphaCoverage) {
+    // 거리장은 mip이 없어 alpha coverage가 효과가 없다 — 키를 정규화하려고 끈다.
+    out.alphaCoverage = alphaCoverage && !distanceField;
+    if (out.alphaCoverage) {
         out.alphaCoverageThresholds = Vec4{static_cast<float>(texture.alphaCoverageThresholds.x),
                                            static_cast<float>(texture.alphaCoverageThresholds.y),
                                            static_cast<float>(texture.alphaCoverageThresholds.z),
@@ -580,7 +627,7 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.chromaKey = texture.chromaKeyTexture;
     out.chromaKeyThreshold = texture.chromaKeyThreshold;
     out.chromaKeyColor = texture.chromaKeyColor;
-    out.normalizeNormals = texture.normalizeNormals != 0 &&
+    out.normalizeNormals = !distanceField && texture.normalizeNormals != 0 &&
                            texture.compressionSettings == TextureCompressionSettings::Normalmap;
     // 합은 int32 범위로 자른다(넘침 없이 — 편향은 사슬 길이로 다시 잘린다).
     const int64 bias = int64{texture.lodBias} + group.lodBias;
@@ -598,13 +645,20 @@ Result<void> ResolveTextureBuildSettings(const Texture& texture, TextureDimensio
     out.compressionQuality = texture.compressionQuality;
     // YCoCg 블록 스케일은 층 0 형식 설정 — 텍스처 자신의 칸이다(UE TDD 874·GetLayerFormatSettings,
     // 12.18 TP7).
-    out.applyYCoCgBlockScale = texture.compressionYCoCg != 0;
+    out.applyYCoCgBlockScale = !distanceField && texture.compressionYCoCg != 0;
+    if (distanceField) {
+        out.distanceFieldSpread = plane2D->distanceFieldSpread;
+        out.distanceFieldChannel = plane2D->distanceFieldChannel;
+    }
+
     out.lodGroup = texture.lodGroup;
     // 합성(12.18 TP4 — UE TDD 1332–1337·TextureDerivedDataTask 1374–1378): 참조 텍스처가 있고
     // 모드가 켜졌으면 텍스처 값이다. CPU에서 읽는 텍스처는 합성 데이터를 만들지 않는다. 참조 원본이
     // 없으면 처리기가 Disabled로 바꾸고 원본 기술을 채운다.
+    // 거리장은 합성하지 않는다(합성은 채널을 바꿔 거리 값을 망친다 — 12.18 TP8).
     if (!texture.compositeTexture.Handle().IsNull() &&
-        texture.compositeTextureMode != TextureCompositeMode::Disabled && !cpuAvailable) {
+        texture.compositeTextureMode != TextureCompositeMode::Disabled && !cpuAvailable &&
+        !distanceField) {
         out.compositeMode = texture.compositeTextureMode;
         out.compositePower = texture.compositePower;
     }
@@ -763,6 +817,22 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
                     static_cast<uint64>(settings.downscaleOptions));
     }
 
+    // 거리장(12.18 TP8)은 Texture2D·HalfFloat·NoMipmaps·선형(덮임은 데이터)이고 채널을 바꾸는
+    // 단계(합성·법선 정규화·YCoCg)와 함께 쓰지 않는다. 직접 채운 설정도 해석과 같은 규칙이다.
+    const bool distanceField = settings.distanceFieldSpread != 0;
+    if (distanceField &&
+        (settings.dimension != TextureDimension::Texture2D ||
+         settings.compression != TextureCompressionSettings::HalfFloat ||
+         settings.mipGenSettings != TextureMipGenSettings::NoMipmaps || settings.srgb ||
+         settings.encodingOverride == TextureSourceEncoding::sRGB ||
+         settings.distanceFieldSpread > TextureDistanceFieldMaxSpread ||
+         settings.distanceFieldChannel > TextureDistanceFieldChannel::Blue || compositing ||
+         settings.normalizeNormals || settings.applyYCoCgBlockScale ||
+         OutputMaximumDimension(settings) <= DistanceFieldMargin(settings))) {
+        return Fail(out, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
+                    settings.distanceFieldSpread);
+    }
+
     // PowerOfTwoMode 대상 크기(UE GetPowerOfTwoTargetTextureSize — 작업 byte를 먼저 판정한다).
     const uint32 depth = volume ? settings.numSlices : 1;
     const uint32 layers = volume ? 1 : settings.numSlices;
@@ -784,6 +854,19 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
                     sourcePixels.Size());
     }
 
+    // 거리장의 넓힌 격자(계획의 상위 mip)는 거리장 한 변 상한(출력 상한이 맞춰 두지만 계약으로 다시
+    // 본다)과 작업 byte 상한 안이어야 한다. 거리장 단계는 결과 Level에 덮임·거리 격자와 RasterCodec
+    // 작업 버퍼(화소당 16 byte)를 더 쓴다. 원래 처리 Level(16)·덮임과 거리(8)·RasterCodec(16)·결과
+    // Level(16)이 함께 사는 정점이 넓힌 격자 기준 화소당 56 byte 이하라 Level 넷 몫으로 판정한다.
+    constexpr uint32 DistanceFieldWorkingLevels = 4;
+    if (distanceField &&
+        (plan.fitX > raster::MaxDistanceFieldDimension ||
+         plan.fitY > raster::MaxDistanceFieldDimension ||
+         !WithinWorkingBytes(plan.fitX, plan.fitY, 1, DistanceFieldWorkingLevels))) {
+        return Fail(out, AssetDiagnosticCode::InvalidSource, ErrorCode::CapacityExceeded,
+                    uint64{plan.fitX} * plan.fitY);
+    }
+
     // 형식 선택 입력이 맞는지 먼저 본다(대상 backend의 보장 대체가 없으면 InvalidSetting — TD12).
     const TextureFormatRequest request = FormatRequest(settings, plan);
     const TextureFormatTarget target = FormatTarget(settings);
@@ -791,6 +874,13 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
     if (!SelectTextureFormat(request, target, false, choice)) {
         return Fail(out, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
                     settings.cookBackends);
+    }
+
+    // 거리장은 R16F만이다(12.18 TP8 6 — 로드 검증이 요구한다). 형식 대체가 다른 형식을 고르면
+    // 조용히 다른 형식으로 쿠킹하지 않고 실패한다.
+    if (distanceField && choice.pixelFormat != PixelFormat::R16Float) {
+        return Fail(out, AssetDiagnosticCode::InvalidSetting, ErrorCode::InvalidArgument,
+                    static_cast<uint64>(choice.pixelFormat));
     }
 
     // 1. 선형화(원본 byte는 mip 사슬 전체 — 12.18 TP5a, mip 0부터 차례로).
@@ -934,6 +1024,20 @@ static Result<void> BuildTextureBody(Allocator& allocator, const TextureBuildSet
 
     if (auto processed = processMip(level); !processed) {
         return Fail(out, AssetDiagnosticCode::None, processed.Error(), 0);
+    }
+
+    // 5a. 거리장(12.18 TP8 — 처리한 상위 mip을 넓힌 거리장 한 장으로 바꾼다, 사슬은 1). 경계가 없는
+    // 덮임(InvalidArgument)은 원본 내용의 문제라 InvalidSource다.
+    if (distanceField) {
+        if (auto built = texture_build_detail::build_distance_field::BuildDistanceFieldLevel(
+                allocator, level, settings.distanceFieldSpread, settings.distanceFieldChannel);
+            !built) {
+            return Fail(out,
+                        built.Error() == ErrorCode::InvalidArgument
+                            ? AssetDiagnosticCode::InvalidSource
+                            : AssetDiagnosticCode::None,
+                        built.Error(), settings.distanceFieldSpread);
+        }
     }
 
     const bool noMips = settings.mipGenSettings == TextureMipGenSettings::NoMipmaps;

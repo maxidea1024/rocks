@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <EditorBackend/Documents/DocumentId.h>
 #include <EditorBackend/Selection/SelectionTypes.h>
 #include <Object/EditObjects.h>
@@ -23,6 +24,22 @@ enum class CommandStatus : uint8 {
     Conflict,
     Rejected,
     Failed,
+};
+
+// 컨테이너 구조 변경 종류다(EditCommands::EditContainer — 18.6절 명령 표, Docs/Design/RocksStrata
+// 29장 ST6b3b 세부 2). Add·Clear는 컨테이너 필드 경로, Insert·Delete·Duplicate는 원소 경로를
+// 받는다. Insert·Duplicate는 배열만이다(UE도 Duplicate는 배열만).
+enum class ContainerOp : uint8 {
+    // 끝에 기본 원소(Set·Map은 기본 키 — 이미 있으면 거부)를 넣는다.
+    Add,
+    // 모든 원소를 지운다.
+    Clear,
+    // 그 원소 앞에 기본 원소를 넣는다.
+    Insert,
+    // 그 원소(Set·Map은 그 키)를 지운다.
+    Delete,
+    // 그 원소 값을 다음 자리에 복사해 넣는다.
+    Duplicate,
 };
 
 // Rejected의 이유다(18.6절 검증 순서 — 가장 앞의 하나만 알린다).
@@ -98,6 +115,14 @@ struct CommandResult {
         return status == CommandStatus::Success;
     }
 };
+
+// 상태·거부 이유의 영어 이름이다(로그·알림용 — 열거자 이름과 같다, 예 "Conflict", "WrongScope").
+// 범위 밖 값은 "Unknown"이다.
+//
+// 사용 예:
+//   Log::Warning(LogInspector, "The edit was rejected ({Issue})", CommandIssueName(result.issue));
+ROCKS_EDITORBACKEND_API StringView CommandStatusName(CommandStatus status) noexcept;
+ROCKS_EDITORBACKEND_API StringView CommandIssueName(CommandIssue issue) noexcept;
 
 // 출처를 코어 편집 출처로 바꾼다.
 constexpr EditOrigin ToEditOrigin(CommandOrigin origin) noexcept {

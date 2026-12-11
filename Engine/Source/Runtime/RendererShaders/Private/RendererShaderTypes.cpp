@@ -4,6 +4,7 @@
 #include <MaterialRuntime/MaterialFormatTier.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 #include <RenderBase/ShaderSet.h>
+#include <RenderBase/UtilityShaderTypes.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <ShaderCore/ShaderFormatTypes.h>
@@ -22,13 +23,24 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
 constexpr char AmbientOcclusionSetupSource[] =
     "/Engine/Private/AmbientOcclusion/AmbientOcclusionSetup.rsf";
 constexpr char AmbientOcclusionSource[] = "/Engine/Private/AmbientOcclusion/AmbientOcclusion.rsf";
+constexpr char GroundTruthOcclusionSource[] =
+    "/Engine/Private/AmbientOcclusion/GroundTruthOcclusion.rsf";
+constexpr char GroundTruthOcclusionTemporalSource[] =
+    "/Engine/Private/AmbientOcclusion/GroundTruthOcclusionTemporal.rsf";
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
+constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
+constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDecalGBuffer.rsf";
+constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
+constexpr char DeferredDecalEmissiveSource[] = "/Engine/Private/Decal/DeferredDecalEmissive.rsf";
+constexpr char DeferredDecalAmbientOcclusionSource[] =
+    "/Engine/Private/Decal/DeferredDecalAmbientOcclusion.rsf";
 constexpr char SkyAtmosphereLutsSource[] = "/Engine/Private/Sky/SkyAtmosphereLuts.rsf";
 constexpr char SkyLightCaptureSource[] = "/Engine/Private/Sky/SkyLightCapture.rsf";
 constexpr char SkyAtmospherePassSource[] = "/Engine/Private/Sky/SkyAtmospherePass.rsf";
@@ -96,6 +108,11 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
         return false;
     }
 
+    // 메시 pass 타입은 Surface 영역만 그린다(decal 영역은 decal 타입 — 30.5절 개정 133).
+    if (traits.domain != MaterialDomain::Surface) {
+        return false;
+    }
+
     // 엔진 기본 머티리얼은 pass 조건과 상관없이 모든 머티리얼 pass 타입을 컴파일한다(UE special
     // 머티리얼 — 21.4절, 쿠킹 완결 검사가 요구한다 — 투명 pass 타입도).
     return traits.engineDefaultMaterial || PassCondition(traits);
@@ -104,6 +121,20 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
 // 불투명·마스크 머티리얼만이다(base pass 타입 — 투명은 투명 pass 타입이 그린다, 28.3절).
 bool OpaquePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return !TranslucentPassNeeded(traits);
+}
+
+// GBuffer base pass 타입의 거르기다: 불투명 pass 조건에 더해 GBuffer D 모델 머티리얼은 MRT 5가 되는
+// 형식만 (32.3절 RS9a1 — GLES MRT 4는 Forward+ view에서만, 결정 RN4).
+bool GBufferPassShouldCompile(Span<const uint8> traitsBytes,
+                              shader::VertexInputTypeId vertexInputType, uint32 permutationId,
+                              const shader::ShaderFormatFacts& format) noexcept {
+    if (!MaterialPassShouldCompile<&OpaquePassNeeded>(traitsBytes, vertexInputType, permutationId,
+                                                      format)) {
+        return false;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) && GBufferPassFitsFormat(traits, format);
 }
 
 // 엔진 타입의 거르기: 정점 입력 StaticMesh만.
@@ -154,14 +185,14 @@ constexpr shader::ShaderTypeDesc ForwardOpaqueVertexDesc = MakeMaterialPass(
 constexpr shader::ShaderTypeDesc ForwardOpaquePixelDesc = MakeMaterialPass(
     ForwardOpaquePixelType, ForwardOpaqueSource, "ForwardOpaquePixel", shader::ShaderStagePixel,
     &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathForwardPlus);
-// GBuffer 거르기는 ForwardOpaque와 같다(지원 머티리얼 전부 — 모든 shading model이 두 경로를 가진다,
-// 14.2절).
-constexpr shader::ShaderTypeDesc GBufferVertexDesc = MakeMaterialPass(
-    GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
-    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathDeferred);
-constexpr shader::ShaderTypeDesc GBufferPixelDesc = MakeMaterialPass(
-    GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
-    &MaterialPassShouldCompile<&OpaquePassNeeded>, shader::ShaderRenderPathDeferred);
+// GBuffer 거르기는 ForwardOpaque에 형식 조건을 더한 것이다(지원 머티리얼 — 모든 shading model이 두
+// 경로를 가진다, 14.2절. 다만 GBuffer D 모델은 MRT 5가 되는 형식만 — 32.3절 RS9a1).
+constexpr shader::ShaderTypeDesc GBufferVertexDesc =
+    MakeMaterialPass(GBufferVertexType, GBufferSource, "GBufferVertex", shader::ShaderStageVertex,
+                     &GBufferPassShouldCompile, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc GBufferPixelDesc =
+    MakeMaterialPass(GBufferPixelType, GBufferSource, "GBufferPixel", shader::ShaderStagePixel,
+                     &GBufferPassShouldCompile, shader::ShaderRenderPathDeferred);
 constexpr shader::ShaderTypeDesc DepthPositionOnlyVertexDesc =
     MakeEngineMeshPass(DepthPositionOnlyVertexType, PositionOnlyDepthSource,
                        "DepthPositionOnlyVertex", shader::ShaderStageVertex);
@@ -300,16 +331,38 @@ constexpr shader::ShaderParameterLayout DeferredLightingLayouts[] = {
     shader::ShaderParameterLayoutOf<DeferredLightingParameters>(),
     shader::ShaderParameterLayoutOf<SkyLightConstants>()};
 
+// ClearCoat 아래 법선 차원이다(32.4절 RS9a2 — 엔진 라이브러리는 프로젝트 없이 쿠킹되므로 두 값을 다
+// 컴파일하고 렌더러가 프로젝트 설정으로 고른다).
+constexpr shader::ShaderPermutationDimension DeferredLightingDimensions[] = {
+    shader::ShaderPermutationDimension::Bool("CLEAR_COAT_BOTTOM_NORMAL")};
+
 constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
     shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
         DeferredLightingPixelType, DeferredLightingSource, "DeferredLightingPixel",
         shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
     desc.renderPaths = shader::ShaderRenderPathDeferred;
     desc.parameterLayouts = DeferredLightingLayouts;
+    desc.permutation.dimensions = DeferredLightingDimensions;
     return desc;
 }
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
+
+// SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로
+// Deferred일 때만).
+constexpr shader::ShaderParameterLayout SubsurfaceRecombineLayouts[] = {
+    shader::ShaderParameterLayoutOf<SubsurfaceRecombineParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeSubsurfaceRecombinePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SubsurfaceRecombinePixelType, SubsurfaceRecombineSource, "SubsurfaceRecombinePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = SubsurfaceRecombineLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SubsurfaceRecombinePixelDesc = MakeSubsurfaceRecombinePixel();
 
 // 화면 AO CS 둘이다(30.4절 RS7c1 — 정점 입력 축·퍼뮤테이션 없음, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout AmbientOcclusionSetupLayouts[] = {
@@ -337,6 +390,29 @@ constexpr shader::ShaderTypeDesc AmbientOcclusionSetupComputeDesc =
 constexpr shader::ShaderTypeDesc AmbientOcclusionComputeDesc =
     MakeAmbientOcclusionCompute(AmbientOcclusionComputeType, AmbientOcclusionSource,
                                 "AmbientOcclusionCompute", AmbientOcclusionPassLayouts);
+
+// Deferred GTAO CS 셋이다(30.4절 RS7c3 — 같은 원문·상수·자원).
+constexpr shader::ShaderParameterLayout GroundTruthOcclusionLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<GroundTruthOcclusionConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientOcclusionParameters>()};
+constexpr shader::ShaderTypeDesc GtaoCombinedComputeDesc =
+    MakeAmbientOcclusionCompute(GtaoCombinedComputeType, GroundTruthOcclusionSource,
+                                "GtaoCombinedCompute", GroundTruthOcclusionLayouts);
+constexpr shader::ShaderTypeDesc GtaoSpatialFilterComputeDesc =
+    MakeAmbientOcclusionCompute(GtaoSpatialFilterComputeType, GroundTruthOcclusionSource,
+                                "GtaoSpatialFilterCompute", GroundTruthOcclusionLayouts);
+constexpr shader::ShaderTypeDesc GtaoUpsampleComputeDesc =
+    MakeAmbientOcclusionCompute(GtaoUpsampleComputeType, GroundTruthOcclusionSource,
+                                "GtaoUpsampleCompute", GroundTruthOcclusionLayouts);
+// 시간 필터(RS7c3b)는 상수 묶음이 달라 원문을 나눈다.
+constexpr shader::ShaderParameterLayout GtaoTemporalLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<GtaoTemporalConstants>(),
+    shader::ShaderParameterLayoutOf<AmbientOcclusionParameters>()};
+constexpr shader::ShaderTypeDesc GtaoTemporalFilterComputeDesc =
+    MakeAmbientOcclusionCompute(GtaoTemporalFilterComputeType, GroundTruthOcclusionTemporalSource,
+                                "GtaoTemporalFilterCompute", GtaoTemporalLayouts);
 
 // height fog PS다(28.2절 RS5a — 정점 입력 축 없음, 두 렌더 경로).
 constexpr shader::ShaderParameterLayout HeightFogLayouts[] = {
@@ -398,6 +474,65 @@ constexpr shader::ShaderTypeDesc DistortionVertexDesc =
     MakeDistortionPass(DistortionVertexType, "DistortionVertex", shader::ShaderStageVertex);
 constexpr shader::ShaderTypeDesc DistortionPixelDesc =
     MakeDistortionPass(DistortionPixelType, "DistortionPixel", shader::ShaderStagePixel);
+
+// deferred decal(30.5절 개정 136): PS는 DeferredDecal 영역 전용 머티리얼 타입(정점 입력 축 없음),
+// 파라미터는 메시 pass 넷(머티리얼 공급이 GPU Scene 읽기를 include한다) + Decal이다.
+constexpr shader::ShaderParameterLayout DecalLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SceneConstants>(),
+    shader::ShaderParameterLayoutOf<MeshPassParameters>(),
+    shader::ShaderParameterLayoutOf<MeshDrawConstants>(),
+    shader::ShaderParameterLayoutOf<DecalConstants>()};
+
+constexpr shader::ShaderParameterLayout DecalVertexLayouts[] = {
+    shader::ShaderParameterLayoutOf<DecalConstants>()};
+
+// decal PS 거르기: 지원 DeferredDecal 머티리얼이고 그 stage가 desc에 있다(엔진 기본 머티리얼은 영역
+// 전용 표지로 빠진다).
+template <bool (*StageCondition)(const material::MaterialShaderTraitsFixed&)>
+bool DecalPassShouldCompile(Span<const uint8> traitsBytes, shader::VertexInputTypeId, uint32,
+                            const shader::ShaderFormatFacts& format) noexcept {
+    material::MaterialShaderTraitsFixed traits;
+    if (!ReadTraits(traitsBytes, traits) || !RendererSupportsMaterial(traits, format)) {
+        return false;
+    }
+
+    return StageCondition(traits);
+}
+
+constexpr shader::ShaderTypeDesc MakeDecalPixel(shader::ShaderTypeName name, StringView source,
+                                                shader::ShaderMaterialShouldCompileFunction filter,
+                                                uint32 renderPaths) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, name.name, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.flags = shader::ShaderTypeMaterialShader | shader::ShaderTypeDomainSpecific;
+    desc.materialShouldCompile = filter;
+    desc.renderPaths = renderPaths;
+    desc.parameterLayouts = DecalLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc MakeDecalVertex() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        DeferredDecalVertexType, DeferredDecalVertexSource, "DeferredDecalVertex",
+        shader::ShaderStageVertex, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = DecalVertexLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc DeferredDecalVertexDesc = MakeDecalVertex();
+constexpr shader::ShaderTypeDesc DeferredDecalPixelDesc = MakeDecalPixel(
+    DeferredDecalPixelType, DeferredDecalGBufferSource,
+    &DecalPassShouldCompile<&DeferredDecalPassNeeded>, shader::ShaderRenderPathDeferred);
+constexpr shader::ShaderTypeDesc DBufferDecalPixelDesc = MakeDecalPixel(
+    DBufferDecalPixelType, DBufferDecalSource, &DecalPassShouldCompile<&DBufferDecalPassNeeded>,
+    shader::ShaderRenderPathForwardPlus);
+constexpr shader::ShaderTypeDesc DeferredDecalEmissivePixelDesc = MakeDecalPixel(
+    DeferredDecalEmissivePixelType, DeferredDecalEmissiveSource,
+    &DecalPassShouldCompile<&DecalEmissivePassNeeded>, shader::ShaderRenderPathForwardPlus);
+constexpr shader::ShaderTypeDesc DeferredDecalAmbientOcclusionPixelDesc = MakeDecalPixel(
+    DeferredDecalAmbientOcclusionPixelType, DeferredDecalAmbientOcclusionSource,
+    &DecalPassShouldCompile<&DecalAmbientOcclusionPassNeeded>, shader::ShaderRenderPathDeferred);
 
 // 굴절 적용 PS(28.4절 — 정점 입력 축 없음, 두 렌더 경로)다.
 constexpr shader::ShaderParameterLayout DistortionApplyLayouts[] = {
@@ -488,6 +623,45 @@ constexpr shader::ShaderTypeDesc MakeSkyAtmospherePixel() noexcept {
 
 constexpr shader::ShaderTypeDesc SkyAtmospherePixelDesc = MakeSkyAtmospherePixel();
 
+// 표본별 판(31.9절 RS8b1 — 하늘·안개·굴절 적용, 정점 입력 축 없음, 두 렌더 경로)이다. 1표본 판과
+// 같은 원문이고 퍼뮤테이션 MSAA_SAMPLE_COUNT {4, 2}(RenderBase MSAA resolve와 같은 번호), 요구 기능
+// sampleRateShading(SV_SampleIndex — ShaderSystem 7.2절 7항), 렌더 경로 Forward+만(MSAA는 Forward+
+// 경로 — Deferred는 1표본으로 강제한다, 31.3절·UE도 같다)이다.
+constexpr shader::ShaderPermutationDimension MsaaSampleCountDimensions[] = {
+    shader::ShaderPermutationDimension::SparseInt("MSAA_SAMPLE_COUNT", MsaaShaderSampleCounts)};
+constexpr shader::ShaderParameterLayout HeightFogMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogConstants>(),
+    shader::ShaderParameterLayoutOf<HeightFogMsaaParameters>()};
+constexpr shader::ShaderParameterLayout SkyAtmospherePassMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmosphereConstants>(),
+    shader::ShaderParameterLayoutOf<SkyAtmospherePassMsaaParameters>()};
+constexpr shader::ShaderParameterLayout DistortionApplyMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<DistortionApplyMsaaParameters>()};
+
+constexpr shader::ShaderTypeDesc
+MakeMsaaPassPixel(shader::ShaderTypeName name, StringView source, StringView entry,
+                  Span<const shader::ShaderParameterLayout> layouts) noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        name, source, entry, shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = layouts;
+    desc.permutation.dimensions = MsaaSampleCountDimensions;
+    desc.requiredFeatures = shader::ShaderFeatureSampleRateShading;
+    desc.renderPaths = shader::ShaderRenderPathForwardPlus;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc HeightFogMsaaPixelDesc = MakeMsaaPassPixel(
+    HeightFogMsaaPixelType, HeightFogSource, "HeightFogMsaaPixel", HeightFogMsaaLayouts);
+constexpr shader::ShaderTypeDesc SkyAtmosphereMsaaPixelDesc =
+    MakeMsaaPassPixel(SkyAtmosphereMsaaPixelType, SkyAtmospherePassSource, "SkyAtmosphereMsaaPixel",
+                      SkyAtmospherePassMsaaLayouts);
+constexpr shader::ShaderTypeDesc DistortionApplyMsaaPixelDesc =
+    MakeMsaaPassPixel(DistortionApplyMsaaPixelType, DistortionApplySource,
+                      "DistortionApplyMsaaPixel", DistortionApplyMsaaLayouts);
+
 // 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
 constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
@@ -562,19 +736,32 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &SubsurfaceRecombinePixelDesc,
                                                    &AmbientOcclusionSetupComputeDesc,
                                                    &AmbientOcclusionComputeDesc,
+                                                   &GtaoCombinedComputeDesc,
+                                                   &GtaoSpatialFilterComputeDesc,
+                                                   &GtaoTemporalFilterComputeDesc,
+                                                   &GtaoUpsampleComputeDesc,
                                                    &HeightFogPixelDesc,
                                                    &TranslucentVertexDesc,
                                                    &TranslucentPixelDesc,
                                                    &DistortionVertexDesc,
                                                    &DistortionPixelDesc,
                                                    &DistortionApplyPixelDesc,
+                                                   &DeferredDecalVertexDesc,
+                                                   &DeferredDecalPixelDesc,
+                                                   &DBufferDecalPixelDesc,
+                                                   &DeferredDecalEmissivePixelDesc,
+                                                   &DeferredDecalAmbientOcclusionPixelDesc,
                                                    &SkyTransmittanceLutComputeDesc,
                                                    &SkyMultiScatteringLutComputeDesc,
                                                    &SkyViewLutComputeDesc,
                                                    &SkyAerialPerspectiveVolumeComputeDesc,
                                                    &SkyAtmospherePixelDesc,
+                                                   &HeightFogMsaaPixelDesc,
+                                                   &SkyAtmosphereMsaaPixelDesc,
+                                                   &DistortionApplyMsaaPixelDesc,
                                                    &SkyCaptureComputeDesc,
                                                    &SkyCubeDownsampleComputeDesc,
                                                    &SkyCubeFilterComputeDesc,
@@ -608,6 +795,14 @@ constexpr shader::ShaderVertexInputType VertexInputs[] = {shader::MakeMaterialVe
 
 bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
                               const shader::ShaderFormatFacts& format) noexcept {
+    const bool formatFits = static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
+                            static_cast<uint8>(traits.minimumTier);
+    // decal은 블렌드 모드를 desc가 바꾸고(UE FinalizeBlendDesc) shading model은 DefaultLit
+    // 고정이다(30.5절 개정 133).
+    if (traits.domain == MaterialDomain::DeferredDecal) {
+        return formatFits;
+    }
+
     if (traits.domain != MaterialDomain::Surface ||
         (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked &&
          !TranslucentPassNeeded(traits))) {
@@ -619,8 +814,7 @@ bool RendererSupportsMaterial(const material::MaterialShaderTraitsFixed& traits,
         return false;
     }
 
-    return static_cast<uint8>(material::MaterialCapabilityTierOf(format)) >=
-           static_cast<uint8>(traits.minimumTier);
+    return formatFits;
 }
 
 bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -628,8 +822,49 @@ bool TranslucentPassNeeded(const material::MaterialShaderTraitsFixed& traits) no
            traits.blendMode == BlendMode::Modulate || traits.blendMode == BlendMode::AlphaComposite;
 }
 
+namespace {
+
+bool IsDecal(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::DeferredDecal;
+}
+
+// base color·법선·roughness 중 하나를 쓴다(AlphaComposite는 법선을 버린다 — UE FinalizeBlendDesc).
+bool DecalWritesSurface(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    const bool normal = (traits.decalWrites & material::MaterialDecalWriteNormal) != 0 &&
+                        traits.blendMode != BlendMode::AlphaComposite;
+    return (traits.decalWrites &
+            (material::MaterialDecalWriteBaseColor | material::MaterialDecalWriteRoughness)) != 0 ||
+           normal;
+}
+
+} // namespace
+
+bool DeferredDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return IsDecal(traits) && (DecalWritesSurface(traits) ||
+                               (traits.decalWrites & material::MaterialDecalWriteEmissive) != 0);
+}
+
+bool DBufferDecalPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return IsDecal(traits) && DecalWritesSurface(traits);
+}
+
+bool DecalEmissivePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return IsDecal(traits) && (traits.decalWrites & material::MaterialDecalWriteEmissive) != 0;
+}
+
+bool DecalAmbientOcclusionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return IsDecal(traits) &&
+           (traits.decalWrites & material::MaterialDecalWriteAmbientOcclusion) != 0;
+}
+
 bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
     return TranslucentPassNeeded(traits) && traits.usesDistortion;
+}
+
+bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
+                           const shader::ShaderFormatFacts& format) noexcept {
+    return (traits.shadingModels & GBufferCustomDataShadingModels) == 0 ||
+           format.limits.renderTargets >= GBufferPassTargetsWithCustomData;
 }
 
 bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -658,12 +893,34 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
                set.FindMaterialEntry(bundleId, type.nameHash, vertexInputType).IsOk();
     };
 
+    // decal 영역은 경로마다 desc stage의 PS(정점 입력 축 없음)가 있어야 한다(30.5절 개정 136). 다른
+    // 영역은 메시 pass 타입이 없어 그릴 수 없다.
+    if (traits.domain == MaterialDomain::DeferredDecal) {
+        const auto decal = [&](const shader::ShaderTypeDesc& type, bool needed) noexcept {
+            return !needed || !shader::ShaderTypeAvailableInFormat(type, facts) ||
+                   set.FindMaterialEntry(bundleId, type.nameHash, shader::NoVertexInputType).IsOk();
+        };
+        const bool complete =
+            decal(DeferredDecalPixelDesc, DeferredDecalPassNeeded(traits)) &&
+            decal(DBufferDecalPixelDesc, DBufferDecalPassNeeded(traits)) &&
+            decal(DeferredDecalEmissivePixelDesc, DecalEmissivePassNeeded(traits)) &&
+            decal(DeferredDecalAmbientOcclusionPixelDesc, DecalAmbientOcclusionPassNeeded(traits));
+        return complete ? MaterialBundleState::Complete : MaterialBundleState::Incomplete;
+    }
+
+    if (traits.domain != MaterialDomain::Surface) {
+        return MaterialBundleState::Incomplete;
+    }
+
     const bool all = traits.engineDefaultMaterial;
     const bool translucent = TranslucentPassNeeded(traits);
+    // GBuffer pass는 거르기와 같은 형식 조건이다(GBuffer D 모델 + MRT 4 형식은 GBuffer pass가 없다
+    // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
+    const bool gbuffer = !translucent && GBufferPassFitsFormat(traits, facts);
     const bool complete =
         present(ForwardOpaqueVertexDesc, !translucent) &&
-        present(ForwardOpaquePixelDesc, !translucent) && present(GBufferVertexDesc, !translucent) &&
-        present(GBufferPixelDesc, !translucent) && present(TranslucentVertexDesc, translucent) &&
+        present(ForwardOpaquePixelDesc, !translucent) && present(GBufferVertexDesc, gbuffer) &&
+        present(GBufferPixelDesc, gbuffer) && present(TranslucentVertexDesc, translucent) &&
         present(TranslucentPixelDesc, translucent) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&
         present(DistortionPixelDesc, DistortionPassNeeded(traits)) &&

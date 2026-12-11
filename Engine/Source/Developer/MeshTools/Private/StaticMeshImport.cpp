@@ -194,8 +194,8 @@ Result<void> OpenReferences(AssetImportContext& context, const StaticMeshImportS
                             OpenedReferences& out) noexcept {
     for (usize index = 0; index < spec.slots.Size(); ++index) {
         const uint64 position = index * ReferencesPerSlot;
-        auto material =
-            OpenTyped(context, spec.slots[index].material, TypeIdOf<MaterialBase>(), position);
+        auto material = OpenTyped(context, spec.slots[index].material, TypeIdOf<MaterialBase>(),
+                                  position, spec.slots[index].materialOutput);
         if (!material) {
             return Result<void>::Failure(material.Error());
         }

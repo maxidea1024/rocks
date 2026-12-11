@@ -116,6 +116,7 @@ MS2b는 네 묶음으로 나눈다. 묶음마다 시험을 함께 넣고, 리뷰
   - TranslatedWorld ↔ World 위치는 IR이다: World = Double(A) − PreViewTranslation(자르지 않는 Double 뺄셈 — UE `WSSubtract` 직접 코드), TranslatedWorld = Float(World + PreViewTranslation)(UE `WSAddDemote`). 벡터는 그대로다.
   - TranslatedWorld ↔ PeriodicWorld 위치는 A ∓ `PeriodicWorldOrigin(tile)`(tile이 2의 거듭제곱 상수면 `PeriodicWorldOriginPow2` — UE `GetPeriodicWorldOrigin[_Pow2]`, `MaterialTemplate.ush:1031–1044`)이다. tile 크기는 `PeriodicWorldTileSize` 입력(연결 없으면 속성 32)을 Float3로 맞춘 값이다.
   - TranslatedWorld → FirstPerson은 `TransformToFirstPerson(A, saturate(alpha))`(alpha는 `FirstPersonInterpolationAlpha` 입력, 연결 없으면 1, Float1로 맞춤 — 이전 정점 문맥은 `TransformToPreviousFirstPerson`)이다.
+- **표면 노멀 입력(Renderer 30.5절 개정 136).** 표면 노드의 Normal·Tangent 핀은 변환 노드와 달리 문맥 함수 `TransformTangentNormalToWorld`(UE `TransformTangentNormalToWorld` — 결과 정규화, decal pass는 decal 법선 변환)로 바꾼다(tangent 공간일 때 — DeferredDecal은 늘, UE `IsTangentSpaceNormal`). world 공간이면 정규화만 한다(UE `TransformNormalFromRequestedBasisToWorld`).
 - **영역.** TranslatedWorld·World → Local은 Surface·Volume만이다("This transformation is only supported in the 'Surface' material domain." — V6, 표 값 영역으로도 걸린다).
 
 | 원본 → 대상 | 위치 | 벡터 |

@@ -14,6 +14,7 @@
 // <World/Private/WorldInternal.h>로 판정 함수를 직접 본다.
 namespace rocks {
 struct ActorAdoptGroup;
+struct ComponentAnchorFrame;
 } // namespace rocks
 
 namespace rocks::detail {
@@ -53,6 +54,8 @@ struct BatchComponent {
 struct BakedRoot {
     usize component = 0;
     Transform relative;
+    // 앵커 모드의 앵커 frame이다(ActorAdoptOptions::rootFrames 항목 — 항등이면 null).
+    const ComponentAnchorFrame* frame = nullptr;
 };
 
 // Actor 묶음 편입의 Actor 하나다. components의 [firstComponent, firstComponent + componentCount)가
@@ -96,6 +99,8 @@ struct ActorBatch {
     bool inspectMembership = false;
     Span<const Guid> entityIds;
     Span<const ActorAdoptGroup> groups;
+    // Actor마다 앵커 frame이다(ActorAdoptOptions::rootFrames — 비면 모두 항등).
+    Span<const ComponentAnchorFrame> rootFrames;
     // 구간의 구운 최상위 root다(CollectActorBatch가 계산하고 편입이 쓴다).
     Array<BakedRoot> baked;
     // 앵커를 둘 최상위 root다(relative 칸이 앵커 값 — ActorAdoptTransform::Anchor).

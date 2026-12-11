@@ -3,14 +3,17 @@
 #include "../Actions/AssetBrowserActions.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserDragOperation.h"
+#include "AssetBrowserScrollPanel.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Localization/Loc.h>
 #include <UiCore/DragEvent.h>
+#include <UiCore/OsFileDragOperation.h>
 #include <UiFramework/Lists/ListView.h>
 
 // Asset Browser 본체의 끌어 옮기기 부분이다(Docs/Design/RocksStrata 22.5절 ST8a5c 1·2·3): 자산 보기
-// 행 끌기 시작, 폴더 트리 행·폴더 카드의 놓을 곳 판정과 놓기.
+// 행 끌기 시작, 폴더 트리 행·폴더 카드·자산 판의 놓을 곳 판정과 놓기(OS 파일 끌기는 임포트 —
+// 23.5절 세부 5).
 namespace rocks::editor {
 
 namespace {
@@ -110,13 +113,24 @@ uint32 AssetBrowserView::DropFolderOfKey(uint64 key, bool& asset) const noexcept
 
 ui::DragOverReply AssetBrowserView::DragOverFolder(uint64 key,
                                                    const ui::DragEvent& event) noexcept {
+    bool asset = false;
+    const uint32 folder = DropFolderOfKey(key, asset);
+    if (const auto* files = ui::DragOperationCast<ui::OsFileDragOperation>(event.operation.Get())) {
+        // 에셋 위는 자산 판이 지금 폴더로 받는다(bubble). 폴더 행이 받으면 bubble이 여기서 멈춰
+        // 판은 Over·Leave를 받지 못하므로 판 강조를 지운다(UiToolkit 36.2.2 — 활성 강조는 하나).
+        if (asset) {
+            return ui::DragOverReply::Unhandled;
+        }
+
+        ResetAreaDropHints();
+        return DragFilesOver(folder, *files);
+    }
+
     auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get());
     if (!operation) {
         return ui::DragOverReply::Unhandled;
     }
 
-    bool asset = false;
-    const uint32 folder = DropFolderOfKey(key, asset);
     // 에셋 위는 놓을 곳이 아니다(목록으로 올라간다 — 판정 없음).
     if (asset) {
         operation->SetVerdict(ui::DragOverReply::Unhandled);
@@ -135,9 +149,17 @@ void AssetBrowserView::LeaveFolder(const ui::DragEvent& event) noexcept {
     if (auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get())) {
         operation->SetVerdict(ui::DragOverReply::Unhandled);
     }
+
+    LeaveArea(event);
 }
 
 bool AssetBrowserView::DropOnFolder(uint64 key, const ui::DragEvent& event) noexcept {
+    if (event.operation && event.operation->IsA<ui::OsFileDragOperation>()) {
+        bool asset = false;
+        const uint32 folder = DropFolderOfKey(key, asset);
+        return !asset && DropFiles(folder, event);
+    }
+
     auto* operation = ui::DragOperationCast<AssetBrowserDragOperation>(event.operation.Get());
     if (!operation || DragOverFolder(key, event) != ui::DragOverReply::Accept) {
         return false;
@@ -155,6 +177,32 @@ bool AssetBrowserView::DropOnFolder(uint64 key, const ui::DragEvent& event) noex
     }
 
     return true;
+}
+
+ui::DragOverReply AssetBrowserView::DragOverArea(const ui::DragEvent& event) noexcept {
+    const auto* files = ui::DragOperationCast<ui::OsFileDragOperation>(event.operation.Get());
+    return files ? DragFilesOver(CurrentFolder(), *files) : ui::DragOverReply::Unhandled;
+}
+
+void AssetBrowserView::LeaveArea(const ui::DragEvent& event) noexcept {
+    if (event.operation && event.operation->IsA<ui::OsFileDragOperation>()) {
+        ShowDropFooter(0);
+    }
+}
+
+bool AssetBrowserView::DropOnArea(const ui::DragEvent& event) noexcept {
+    return event.operation && event.operation->IsA<ui::OsFileDragOperation>() &&
+           DropFiles(CurrentFolder(), event);
+}
+
+void AssetBrowserView::ResetAreaDropHints() noexcept {
+    if (tilePanel_) {
+        tilePanel_->ResetDropHint();
+    }
+
+    if (listPanel_) {
+        listPanel_->ResetDropHint();
+    }
 }
 
 } // namespace rocks::editor

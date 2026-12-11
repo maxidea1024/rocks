@@ -15,6 +15,7 @@
 #include <Mesh/SkeletalMesh/SkinnedAsset.h>
 #include <Object/ObjectRefs.h>
 #include <Object/StructRefArray.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
 
 // 스킨 메시 에셋이다(Docs/Design/MeshAnimationAssets 6.3절·6.7.1절 3, UE USkeletalMesh).
 namespace rocks {
@@ -53,33 +54,47 @@ public:
 
     // 스켈레톤이다(Hard — 쿠킹 폐포에 들어간다. 쿠킹 결과는 메시 본만 쓰므로 Build 의존은 없다 —
     // 6.7.2절 3).
-    ROCKS_PROPERTY() ObjectRef<Skeleton> skeleton;
+    ROCKS_PROPERTY(DisplayOnly, Category = "Mesh") ObjectRef<Skeleton> skeleton;
     // 메시 본 계층이다(UE RefSkeleton).
     ROCKS_PROPERTY() BoneHierarchy bones;
+    // 뼈 body·constraint 에셋이다(UE PhysicsAsset — Hard, PhysicsModule 9.3절). 비면 컴포넌트가
+    // 뼈 물리 상태를 만들지 않는다. 컴포넌트 override가 있으면 그것이 앞선다.
+    ROCKS_PROPERTY(Edit, Category = "Physics") ObjectRef<PhysicsAsset> physicsAsset;
+    // per-poly 충돌 원천을 둘지다(UE bEnablePerPolyCollision — ContainsPhysicsTriMeshData). 참이면
+    // 로드 사본이 LOD 0 삼각형·영향을 읽고, per-poly 컴포넌트가 그것으로 물리 상태를 만든다
+    // (PhysicsModule 9.9.1절).
+    ROCKS_PROPERTY(Edit, Category = "Physics") bool enablePerPolyCollision = false;
 
     // ---- 에디터 데이터 ----
 #if ROCKS_WITH_EDITOR_DATA
     // 원본 LOD다(UE SourceModels·LODInfo는 쿠킹에 남지만 Rocks는 런타임 값을 쿠킹 LOD로 굽는다
     // — 6.7.1절 3).
-    ROCKS_PROPERTY(EditorOnly) Array<SkeletalMeshSourceLod> sourceLods;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "LODs", FixedSize)
+    Array<SkeletalMeshSourceLod> sourceLods;
     // 섹션 정보 표다((lod, section) 엄격 증가 — UE FSkeletalMeshLODModel::UserSectionsData, 정적
     // 메시와 같은 대체 규칙).
-    ROCKS_PROPERTY(EditorOnly) Array<MeshSectionInfoEntry> sectionInfo;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "LOD Settings", DisplayName = "Sections", FixedSize,
+                   ElementTitle = "LOD {lod} Section {section}")
+    Array<MeshSectionInfoEntry> sectionInfo;
     // 가상 기하 설정이다(UE NaniteSettings — 보존).
-    ROCKS_PROPERTY(EditorOnly) VirtualGeometrySettings virtualGeometry;
+    ROCKS_PROPERTY(EditorOnly, Edit, Category = "Nanite Settings", FlattenStruct)
+    VirtualGeometrySettings virtualGeometry;
 #endif
 
     // ---- 저장(쿠킹에도 남음) ----
     // 머티리얼 슬롯이다(UE FSkeletalMaterial과 같은 필드).
-    ROCKS_PROPERTY() StructRefArray<MeshMaterialSlot> materialSlots;
+    ROCKS_PROPERTY(Edit, Category = "Material Slots", ElementTitle = "slotName")
+    StructRefArray<MeshMaterialSlot> materialSlots;
     // 메시 전용 소켓이다(스켈레톤 소켓과 합쳐 쓴다 — UE USkeletalMesh::Sockets).
     ROCKS_PROPERTY() Array<BoneSocket> sockets;
-    ROCKS_PROPERTY() Array<SkinWeightProfileInfo> skinWeightProfiles;
+    ROCKS_PROPERTY(Edit, Category = "Skin Weights", FixedSize, NoReset)
+    Array<SkinWeightProfileInfo> skinWeightProfiles;
     // bounds 확장이다(cm — 확장 bounds는 SkeletalMeshExtendedBounds가 계산한다).
-    ROCKS_PROPERTY() Vec3d positiveBoundsExtension {};
-    ROCKS_PROPERTY() Vec3d negativeBoundsExtension {};
+    ROCKS_PROPERTY(Edit, Category = "Mesh") Vec3d positiveBoundsExtension {};
+    ROCKS_PROPERTY(Edit, Category = "Mesh") Vec3d negativeBoundsExtension {};
     // 최소 LOD다(쿠킹은 대상 프로파일 값 — UE MinLod).
-    ROCKS_PROPERTY() PerPlatformInt32 minLod;
+    ROCKS_PROPERTY(Edit, Category = "LOD Settings", DisplayName = "Minimum LOD")
+    PerPlatformInt32 minLod;
 
     // ---- 쿠킹 데이터(쿠킹 처리기가 채운다 — MA5b2) ----
     ROCKS_PROPERTY() SkeletalMeshRenderData renderData;

@@ -254,4 +254,29 @@
   - 엔진 쪽 발행은 C++ 구독이 없어도(블록 없음) VM에 넘긴다 — handler 연결 유무는 VM이 안다(VM 연결 표는 발행자별 색인이 없어 host가 미리 보지 않는다). 그래서 Sparks handler가 없는 발행도 inbox 항목 하나를 쓴다.
   - 문법 메모: 클래스는 자기 이벤트를 받지 않는다(`on this.X`는 엔진·확장 이벤트만). Sparks 클래스 이벤트의 handler는 그 클래스를 담은 필드 원천이다(`on Source.Rang(...)`).
   - 시험: `ScriptClassEvent_EmitReachesNativeFirst`(C++ 구독자·리플렉션 바인딩이 handler보다 먼저, int32·문자열·vec3·약한 참조 null/객체·Color, 구독 없는 이벤트의 frame 없음, float 범위 밖 Color fault·원인 로그, 파생 instance 발행, 다른 발행자 분리), `ScriptClassEvent_EngineBroadcastReachesHandlers`(블록 없는 엔진 쪽 발행 → OpenStage, C++ 먼저·handler는 다음 단계, EMIT의 C++ 구독자가 다시 발행하면 같은 진입이 전달). `ScriptClassEvent_HostOps`의 할당 비교는 inbox 저장소를 먼저 만든 뒤 잰다.
-- **다음:** EI3d2 리뷰 반영 뒤 EI3e(11장 14절 — 엔진 변경 → VM Changed).
+- **다음:** d2d 리뷰 반영(17.7절).
+
+### 17.7 d2d 리뷰 반영(개정 109)
+
+- **듣는 이 없는 엔진 쪽 발행을 거른다(M1):**
+  - VM이 발행자별 청취 수를 센다(`VmSession::listeners_` — 연결 수 + 끝나지 않은 이벤트 대기 수, `HasListeners(publisher)` O(1)).
+  - 연결은 더할 때 올리고 `NoteConnectionRemoved`(모든 제거 길이 부른다)가 내린다. 이벤트 대기는 `NewEventWait`가 올리고 `EndWaitNotice`(취소·완료·해제·종료)가 내린다.
+  - reload 되돌리기는 연결 표를 사본으로 되돌린 뒤 다시 센다. 그때 할당이 실패하면 색인을 버리고 `HasListeners`가 늘 참이다(거르지 않을 뿐 — 전달은 맞다).
+  - `PostToScript`는 인자 변환 전에 `HasListeners`로 거른다(실행 밖·실행 중 모두). 그래서 듣는 이 없는 발행은 할당·inbox 항목이 없고, 공용 inbox 상한을 빼앗지 않는다.
+  - 스크립트 `emit`의 큐 넣기는 그대로다(VM 규칙 — 이 단계에서 바꾸지 않는다).
+- **스크립트 결과는 C++ 구독 유무와 무관하다(R1):** EMIT 훅에서 엔진 값으로 담을 수 없는 인자(float 범위 밖 성분 등)는 C++ 전달만 건너뛰고 Error 로그를 남긴다. fault는 없고 Sparks handler 큐는 그대로다. 할당 실패는 실행 실패이고 창 불일치(R2)는 계약 위반이다.
+- **창 소진 검사(R2):** `EventArgumentsFromVm`은 끝에서 창(Scalar·Ref·Buf)을 다 읽었는지 본다. 남으면 `CorruptData`이고 훅은 ContractViolation이다. 결과형을 `Result<void>`로 바꿨다(InvalidArgument 담을 수 없음, CorruptData 창 불일치, OutOfMemory).
+- **작은 것:**
+  - 엔진 쪽 발행의 VM 인자 목록은 runtime의 작업 배열을 함께 쓴다(R4 — 변환과 PostNative 사이에 재진입이 없다).
+  - VmHost 훅 주석에 "register bank를 늘리는 VM 경로를 부르지 않는다"를 적었다.
+  - keyPath 주석에 모듈 표 수명 전제를 적었다.
+- **받지 않은 것:**
+  - R3(조회 캐시): 사슬 노출 이벤트 수만큼의 선형 비교이고 구독이 있을 때만 한다(작다).
+  - R5 중 훅 안 attach 재해시 시험: 훅은 BroadcastBlock 뒤 `state`를 쓰지 않는다(코드 규칙). 손상 창 음성 시험은 링크가 창을 대조하므로 만들 길이 bytecode 조작뿐이라 미룬다.
+- **시험:**
+  - 듣는 이 없는 발행자의 엔진 쪽 발행은 할당 0이다(`HasListeners` 참·거짓).
+  - 범위 밖 Color는 조각이 Returned이고 C++ 전달만 빠진다(원인 로그).
+  - 512 byte 넘는 frame(Transform 일곱)의 heap 길을 본다.
+  - EMIT 훅 안의 수명 통로 Destroy는 WrongContext이고, instance·블록이 남아 다음 발행이 전달된다.
+  - `ScriptClassEvent_HostOps`의 inbox warm-up은 뺐다.
+- **다음:** EI3e(14장 18절 — 엔진 변경 → VM Changed).

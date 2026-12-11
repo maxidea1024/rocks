@@ -40,6 +40,11 @@ struct ScriptFieldRecord {
     // 필드 이름(모듈 문자열 — 모듈은 등록보다 오래 산다)과 수학 미러 필드의 표 항목(12절 EI2f8a —
     // 아니면 null)이다.
     StringView name;
+    // 필드 정규 key({모듈 경로, `클래스.필드`} — 18절 e2-D2)다. 엔진 경로 쓰기를 VM 쓰기 기록에
+    // 넣을 때 쓴다(링크의 Field 참조 key와 같은 글자). 이름은 runtime key 저장소에 있다(Sparks
+    // struct 상자 멤버는 비어 있다).
+    StringView keyPath;
+    StringView keyName;
     const script_math::MathMirror* mirror = nullptr;
     // Optional 필드의 내부 형식이다(12절 EI2f8a2 — 수학 내부면 mirror가 그 표 항목). 배열·Set은
     // 원소, Map은 값 형식이다(12절 EI2f8d).
@@ -111,8 +116,10 @@ struct ScriptEventRecord {
     Guid id{};
     // 이벤트 이름과 매개변수 이름(모듈 문자열 — 모듈은 등록보다 오래 산다)이다.
     StringView name;
-    // VM 정규 key(17.6절 d2d): 경로는 선언 모듈 경로(모듈 문자열), 이름은 `선언클래스.이벤트`
-    // (runtime 수명 저장소 — PostNative 항목이 클래스 등록 해제 뒤에도 빌린다).
+    // VM 정규 key(17.6절 d2d): 경로는 선언 모듈 경로(모듈 문자열 — PostNative 항목이 빌린다,
+    // runtime의 모듈 표는 runtime 끝까지 지우지 않는다: reload가 모듈을 내리게 되면 이 글자도
+    // runtime 저장소로 옮긴다), 이름은 `선언클래스.이벤트`(runtime 수명 저장소 — 클래스 등록 해제
+    // 뒤에도 빌린다).
     StringView keyPath;
     StringView keyName;
     Array<ParameterSchema> parameters;
@@ -205,6 +212,11 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
 // 읽기)가 실패하기 전에 원인을 알린다(FlushFieldWrites가 부른다).
 void WarnUnstorableScriptField(ScriptRuntime& runtime, uint64 handle,
                                const ScriptClassRecord& record, const Guid& field) noexcept;
+
+// 정규 key 이름(`owner.member`)을 runtime key 저장소에서 찾거나 더한다(같은 글자는 하나 — 17.6절,
+// 18절 e2-D2). 등록 때만 부른다(선형 탐색). 실패는 할당 실패다.
+Result<StringView> InternScriptKeyName(ScriptRuntime& runtime, StringView owner,
+                                       StringView member) noexcept;
 
 } // namespace detail
 

@@ -1,35 +1,52 @@
 #include <Base/Compiler.h>
 #include <Material/Material.generated.h>
 #include <Material/Material.h>
+#include <Material/MaterialBase.generated.h>
 #include <Material/MaterialInstance.generated.h>
 #include <Material/MaterialInstance.h>
 #include <Material/MaterialReferenceTables.h>
-#include <MaterialCook/MaterialLayerResolve.h>
-#include <MaterialCook/MaterialStaticVariant.h>
 #include <Material/ParameterCollection.generated.h>
-#include <Texture/Texture.generated.h>
+#include <Material/SubsurfaceProfile.generated.h>
+#include <MaterialCook/MaterialLayerResolve.h>
 #include <MaterialCook/MaterialReferenceSync.h>
+#include <MaterialCook/MaterialStaticVariant.h>
+#include <Texture/Texture.generated.h>
 
-// 참조 동기화다(Docs/Design/MaterialSystem 12.8절 MS3c).
+// 참조 동기화다(Docs/Design/MaterialSystem 12.8절 MS3c, Renderer 32.6.5절 — subsurface profile 표).
 namespace rocks {
 
 namespace {
 
 using material::MaterialAssetReferenceRole;
 
-bool IsTextureRole(MaterialAssetReferenceRole role) noexcept {
-    return role == MaterialAssetReferenceRole::Texture ||
-           role == MaterialAssetReferenceRole::CurveAtlas;
+// Material 참조 표 종류다(표마다 번호 공간이 따로다).
+enum class ReferenceTable : uint8 {
+    Textures,
+    Collections,
+    SubsurfaceProfiles
+};
+
+// role이 table에 드는가.
+bool InTable(MaterialAssetReferenceRole role, ReferenceTable table) noexcept {
+    switch (table) {
+    case ReferenceTable::Textures:
+        return role == MaterialAssetReferenceRole::Texture ||
+               role == MaterialAssetReferenceRole::CurveAtlas;
+    case ReferenceTable::Collections:
+        return role == MaterialAssetReferenceRole::Collection;
+    case ReferenceTable::SubsurfaceProfiles:
+        return role == MaterialAssetReferenceRole::SubsurfaceProfile;
+    }
+
+    return false;
 }
 
-// sources에서 역할이 맞는 열린 참조의 handle을 out에 모은다((역할, AssetId) 순 — sources 순서, 같은
-// handle은 한 번).
-Result<void> HandlesOf(const MaterialCookSources& sources, bool textures,
+// sources에서 table에 드는 열린 참조의 handle을 out에 모은다((역할, AssetId) 순 — sources 순서,
+// 같은 handle은 한 번).
+Result<void> HandlesOf(const MaterialCookSources& sources, ReferenceTable table,
                        Array<ObjectHandle>& out) noexcept {
     for (const MaterialCookReference& reference : sources.References()) {
-        const bool wanted = textures ? IsTextureRole(reference.role)
-                                     : reference.role == MaterialAssetReferenceRole::Collection;
-        if (!wanted || reference.object.IsNull()) {
+        if (!InTable(reference.role, table) || reference.object.IsNull()) {
             continue;
         }
 
@@ -46,6 +63,20 @@ Result<void> HandlesOf(const MaterialCookSources& sources, bool textures,
     }
 
     return Result<void>::Success();
+}
+
+// sources의 세 표 handle이다.
+Result<void> HandlesOf(const MaterialCookSources& sources, MaterialReferenceTables& out) noexcept {
+    if (auto collected = HandlesOf(sources, ReferenceTable::Textures, out.textures); !collected) {
+        return collected;
+    }
+
+    if (auto collected = HandlesOf(sources, ReferenceTable::Collections, out.collections);
+        !collected) {
+        return collected;
+    }
+
+    return HandlesOf(sources, ReferenceTable::SubsurfaceProfiles, out.subsurfaceProfiles);
 }
 
 template <typename T>
@@ -81,21 +112,27 @@ bool ContainsAll(const ObjectRefArray<T>& field, const Array<ObjectHandle>& want
     return true;
 }
 
+// field가 wanted와 다르면 wanted로 바꾸고 changed를 켠다.
 template <typename T>
-Result<void> Replace(const MaterialCookGatherContext& context, ObjectHandle material,
-                     ObjectRefArray<T>& field, const Array<ObjectHandle>& wanted) noexcept {
-    if (auto cleared = context.registry->ClearReferences(context.access, material, field);
-        !cleared) {
+Result<void> SyncField(const MaterialCookGatherContext& context, ObjectHandle owner,
+                       ObjectRefArray<T>& field, const Array<ObjectHandle>& wanted,
+                       bool& changed) noexcept {
+    if (SameHandles(field, wanted)) {
+        return Result<void>::Success();
+    }
+
+    if (auto cleared = context.registry->ClearReferences(context.access, owner, field); !cleared) {
         return cleared;
     }
 
     for (ObjectHandle handle : wanted) {
-        if (auto added = context.registry->AddReference(context.access, material, field, handle);
+        if (auto added = context.registry->AddReference(context.access, owner, field, handle);
             !added) {
             return added;
         }
     }
 
+    changed = true;
     return Result<void>::Success();
 }
 
@@ -123,13 +160,8 @@ Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context, Ob
         }
     }
 
-    Array<ObjectHandle> textures(allocator);
-    Array<ObjectHandle> collections(allocator);
-    if (auto collected = HandlesOf(sources, true, textures); !collected) {
-        return collected;
-    }
-
-    if (auto collected = HandlesOf(sources, false, collections); !collected) {
+    MaterialReferenceTables wanted(allocator);
+    if (auto collected = HandlesOf(sources, wanted); !collected) {
         return collected;
     }
 
@@ -140,25 +172,20 @@ Result<void> SyncMaterialReferences(const MaterialCookGatherContext& context, Ob
     }
 
     Material& value = *pointer.Value();
-    if (!SameHandles(value.referencedTextures, textures)) {
-        if (auto replaced = Replace(context, material, value.referencedTextures, textures);
-            !replaced) {
-            return replaced;
-        }
-
-        changed = true;
+    if (auto synced =
+            SyncField(context, material, value.referencedTextures, wanted.textures, changed);
+        !synced) {
+        return synced;
     }
 
-    if (!SameHandles(value.parameterCollections, collections)) {
-        if (auto replaced = Replace(context, material, value.parameterCollections, collections);
-            !replaced) {
-            return replaced;
-        }
-
-        changed = true;
+    if (auto synced =
+            SyncField(context, material, value.parameterCollections, wanted.collections, changed);
+        !synced) {
+        return synced;
     }
 
-    return Result<void>::Success();
+    return SyncField(context, material, value.subsurfaceProfiles, wanted.subsurfaceProfiles,
+                     changed);
 #else
     (void)context;
     (void)material;
@@ -170,13 +197,8 @@ Result<bool> MaterialReferencesInSync(const MaterialCookGatherContext& context,
                                       ObjectHandle material, const MaterialCookSources& sources,
                                       AssetId& missing) noexcept {
     Allocator& allocator = context.registry->ObjectAllocator();
-    Array<ObjectHandle> textures(allocator);
-    Array<ObjectHandle> collections(allocator);
-    if (auto collected = HandlesOf(sources, true, textures); !collected) {
-        return Result<bool>::Failure(collected.Error());
-    }
-
-    if (auto collected = HandlesOf(sources, false, collections); !collected) {
+    MaterialReferenceTables wanted(allocator);
+    if (auto collected = HandlesOf(sources, wanted); !collected) {
         return Result<bool>::Failure(collected.Error());
     }
 
@@ -187,8 +209,9 @@ Result<bool> MaterialReferencesInSync(const MaterialCookGatherContext& context,
     }
 
     ObjectHandle absent{};
-    if (ContainsAll(pointer.Value()->referencedTextures, textures, absent) &&
-        ContainsAll(pointer.Value()->parameterCollections, collections, absent)) {
+    if (ContainsAll(pointer.Value()->referencedTextures, wanted.textures, absent) &&
+        ContainsAll(pointer.Value()->parameterCollections, wanted.collections, absent) &&
+        ContainsAll(pointer.Value()->subsurfaceProfiles, wanted.subsurfaceProfiles, absent)) {
         return Result<bool>::Success(true);
     }
 
@@ -215,21 +238,37 @@ bool HasHandle(Span<const ObjectHandle> list, ObjectHandle handle) noexcept {
     return false;
 }
 
+// table 종류의 표다(Tables는 MaterialReferenceTables — const 여부를 따른다).
+template <typename Tables>
+auto TableOf(Tables& tables, ReferenceTable table) noexcept -> decltype((tables.textures)) {
+    switch (table) {
+    case ReferenceTable::Textures:
+        return tables.textures;
+    case ReferenceTable::Collections:
+        return tables.collections;
+    case ReferenceTable::SubsurfaceProfiles:
+        break;
+    }
+
+    return tables.subsurfaceProfiles;
+}
+
+constexpr ReferenceTable AllTables[] = {ReferenceTable::Textures, ReferenceTable::Collections,
+                                        ReferenceTable::SubsurfaceProfiles};
+
 // sources의 참조 가운데 tables에 없는 첫 것의 AssetId다(없으면 null).
-AssetId FirstMissing(const MaterialCookSources& sources, Span<const ObjectHandle> textures,
-                     Span<const ObjectHandle> collections) noexcept {
+AssetId FirstMissing(const MaterialCookSources& sources,
+                     const MaterialReferenceTables& tables) noexcept {
     for (const MaterialCookReference& reference : sources.References()) {
         if (reference.object.IsNull()) {
             continue;
         }
 
-        if (IsTextureRole(reference.role) && !HasHandle(textures, reference.object)) {
-            return reference.asset;
-        }
-
-        if (reference.role == material::MaterialAssetReferenceRole::Collection &&
-            !HasHandle(collections, reference.object)) {
-            return reference.asset;
+        for (ReferenceTable table : AllTables) {
+            if (InTable(reference.role, table) &&
+                !HasHandle(TableOf(tables, table).View(), reference.object)) {
+                return reference.asset;
+            }
         }
     }
 
@@ -262,8 +301,7 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         layered = pointer.Value()->overridesLayerStack;
     }
 
-    Array<ObjectHandle> textures(allocator);
-    Array<ObjectHandle> collections(allocator);
+    MaterialReferenceTables wanted(allocator);
     // 유효 입력(레이어 스택·루트)은 한 번 푼다(덮지 않으면 표를 비운다).
     MaterialStaticVariantInputs inputs(allocator);
     if (layered) {
@@ -276,10 +314,9 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
 
     if (!inputs.layers.IsEmpty()) {
         // 조상 번호 공간(루트 표 ++ 부모까지의 레이어 표)이다.
-        Array<ObjectHandle> ancestorTextures(allocator);
-        Array<ObjectHandle> ancestorCollections(allocator);
-        if (auto tables = ResolveMaterialReferenceTables(registry, context.access, parent,
-                                                         ancestorTextures, ancestorCollections);
+        MaterialReferenceTables ancestor(allocator);
+        if (auto tables =
+                ResolveMaterialReferenceTables(registry, context.access, parent, ancestor);
             !tables) {
             return tables;
         }
@@ -314,27 +351,17 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
         }
 
         Array<ObjectHandle> all(allocator);
-        if (auto collected = HandlesOf(sources, true, all); !collected) {
-            return collected;
-        }
-
-        for (ObjectHandle handle : all) {
-            if (!HasHandle(ancestorTextures.View(), handle)) {
-                if (auto pushed = textures.TryPushBack(handle); !pushed) {
-                    return pushed;
-                }
+        for (ReferenceTable table : AllTables) {
+            all.Clear();
+            if (auto collected = HandlesOf(sources, table, all); !collected) {
+                return collected;
             }
-        }
 
-        all.Clear();
-        if (auto collected = HandlesOf(sources, false, all); !collected) {
-            return collected;
-        }
-
-        for (ObjectHandle handle : all) {
-            if (!HasHandle(ancestorCollections.View(), handle)) {
-                if (auto pushed = collections.TryPushBack(handle); !pushed) {
-                    return pushed;
+            for (ObjectHandle handle : all) {
+                if (!HasHandle(TableOf(ancestor, table).View(), handle)) {
+                    if (auto pushed = TableOf(wanted, table).TryPushBack(handle); !pushed) {
+                        return pushed;
+                    }
                 }
             }
         }
@@ -348,24 +375,19 @@ Result<void> SyncMaterialInstanceReferences(const MaterialCookGatherContext& con
     }
 
     MaterialInstance& value = *pointer.Value();
-    if (!SameHandles(value.layerTextures, textures)) {
-        if (auto replaced = Replace(context, instance, value.layerTextures, textures); !replaced) {
-            return replaced;
-        }
-
-        changed = true;
+    if (auto synced = SyncField(context, instance, value.layerTextures, wanted.textures, changed);
+        !synced) {
+        return synced;
     }
 
-    if (!SameHandles(value.layerCollections, collections)) {
-        if (auto replaced = Replace(context, instance, value.layerCollections, collections);
-            !replaced) {
-            return replaced;
-        }
-
-        changed = true;
+    if (auto synced =
+            SyncField(context, instance, value.layerCollections, wanted.collections, changed);
+        !synced) {
+        return synced;
     }
 
-    return Result<void>::Success();
+    return SyncField(context, instance, value.layerSubsurfaceProfiles, wanted.subsurfaceProfiles,
+                     changed);
 #else
     (void)context;
     (void)instance;
@@ -378,15 +400,14 @@ Result<bool> MaterialInstanceReferencesInSync(const MaterialCookGatherContext& c
                                               const MaterialCookSources& sources,
                                               AssetId& missing) noexcept {
     Allocator& allocator = context.registry->ObjectAllocator();
-    Array<ObjectHandle> textures(allocator);
-    Array<ObjectHandle> collections(allocator);
-    if (auto tables = ResolveMaterialReferenceTables(*context.registry, context.access, instance,
-                                                     textures, collections);
-        !tables) {
-        return Result<bool>::Failure(tables.Error());
+    MaterialReferenceTables tables(allocator);
+    if (auto resolved =
+            ResolveMaterialReferenceTables(*context.registry, context.access, instance, tables);
+        !resolved) {
+        return Result<bool>::Failure(resolved.Error());
     }
 
-    missing = FirstMissing(sources, textures.View(), collections.View());
+    missing = FirstMissing(sources, tables);
     return Result<bool>::Success(missing == AssetId{});
 }
 

@@ -69,6 +69,17 @@ struct RenderReflectionCaptureId {
     bool operator==(const RenderReflectionCaptureId&) const noexcept = default;
 };
 
+// 장면 decal id다(slot + generation — Docs/Design/Renderer 30.5절 RS7d, 광원과 같은 규칙).
+struct RenderDecalId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderDecalId&) const noexcept = default;
+};
+
 // 렌더 머티리얼 id다(렌더러의 머티리얼 표 — 장면들이 같이 쓴다, 23.4절).
 struct RenderMaterialId {
     SlotHandle slot;
@@ -78,6 +89,17 @@ struct RenderMaterialId {
     }
 
     bool operator==(const RenderMaterialId&) const noexcept = default;
+};
+
+// subsurface profile id다(렌더러의 profile 표 — 머티리얼처럼 장면들이 같이 쓴다, 32.6.5절).
+struct RenderSubsurfaceProfileId {
+    SlotHandle slot;
+
+    bool IsNull() const noexcept {
+        return slot.IsNull();
+    }
+
+    bool operator==(const RenderSubsurfaceProfileId&) const noexcept = default;
 };
 
 // view id다(ViewHistory 키 — 장면 id와 함께).

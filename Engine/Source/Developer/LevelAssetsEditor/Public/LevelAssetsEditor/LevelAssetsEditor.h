@@ -5,6 +5,7 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetTypeHooks.h>
 #include <LevelAssets/LevelBody.h>
+#include <World/EntityRemap.h>
 #include <WorldBodyEditor/WorldBodyReferences.h>
 
 // 레벨 패키지 편집기 도구다(Docs/Design/LevelPackage/02-PackageFormat.ko.md 2.4절,
@@ -31,6 +32,25 @@ inline constexpr StringView LevelBodyTypeTagKey = "Level.BodyType";
 //   if (!hooks) { return Result<void>::Failure(hooks.Error()); }
 ROCKS_LEVELASSETSEDITOR_API Result<AssetTypeHookRegistration>
 RegisterLevelAssetHooks(AssetTypeHookTable& table) noexcept;
+
+// 레벨 복제가 배치 원소 타입의 다시 매기기 hook을 찾는 타입별 확장 종류다(AssetTypeHooks::
+// extensionKind — Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절). 확장 값은
+// const EntityRemapPlacementHook*다.
+inline constexpr Guid LevelPlacementRemapExtension{0x4c504c52454d4150ull, 0x5046356701ull};
+
+// 배치 원소 타입 elementType의 다시 매기기 hook을 table에 등록한다(14.9절 — 레벨 복제 hook
+// DuplicateLevel이 Level 본문의 그 타입 원소마다 쓴다. 등록이 없는 타입의 원소가 든 레벨은 복제가
+// NotFound다). hook은 등록보다 오래 산다(상수로 둔다). 원소 타입 모듈의 편집기 쪽이 부른다
+// (PrefabEditor RegisterPrefabPlacementRemap).
+//
+// 사용 예:
+//   auto remap = RegisterLevelPlacementRemap(table, GeneratedType<PrefabPlacement>::Id(), hook);
+//
+// 오류: 0 elementType·hook 칸 null InvalidArgument, AssetTypeHookTable::Register의 오류(같은 타입
+// 두 번 AlreadyExists 등).
+ROCKS_LEVELASSETSEDITOR_API Result<AssetTypeHookRegistration>
+RegisterLevelPlacementRemap(AssetTypeHookTable& table, TypeId elementType,
+                            const EntityRemapPlacementHook& hook) noexcept;
 
 // 레벨 본문의 의존 분류 규칙이다(2.4절 표 — Docs/Design/Prefab 11.2절 WorldBodyEditor): 다른
 // 레벨(대표 타입 LevelAsset)은 Hard 대신 Soft로 둔다(EditorOnly 쓰임만이면 None). 자기 에셋 규칙은

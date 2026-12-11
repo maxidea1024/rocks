@@ -577,6 +577,34 @@ ExpressionValue TypeChecker::CallFunction(const CheckContext& context, uint32 no
         return result;
     }
 
+    // `World.Service<T>()`의 T는 컴파일 대상 패키지 manifest `services`의 class다(3.4절 —
+    // ScriptRuntime 15장 19.3절 f2-D6). 제약(WorldService 파생)은 위 schema 제약이 이미 봤다.
+    if (entry.kind == SymbolKind::EngineFunction && entry.owner != NoSymbol &&
+        entry.owner == binder_.world_ && entry.name == "Service" && typeArguments.Size() == 1 &&
+        typeArguments[0] != NoType) {
+        const uint32 service = SymbolOf(NonOptional(typeArguments[0]));
+        if (service == NoSymbol || compilation_.symbols_[service].kind != SymbolKind::Class ||
+            (compilation_.symbols_[service].flags & SymbolFlags::Service) == 0) {
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.Append("Type argument '");
+            AppendDisplayType(message, typeArguments[0]);
+            message.Append("' is not a registered service.");
+            if (binder_.Succeeded(message)) {
+                Report(context, DiagnosticCode::TypeArgumentRule, tree.Child(node, 0),
+                       message.View(),
+                       "World.Service finds the instance of a class listed in the package "
+                       "manifest 'services'.",
+                       "Add the class to 'services' in SparksPackage.json5.");
+            }
+
+            for (const uint32 argument : arguments) {
+                static_cast<void>(Check(context, tree.Child(argument, 1), UnresolvedType));
+            }
+
+            return result;
+        }
+    }
+
     // 대기 1개 이상(All·Race, 3.10절·6.1절 SD41).
     if ((entry.flags & SymbolFlags::Variadic) != 0) {
         if (arguments.IsEmpty()) {

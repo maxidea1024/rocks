@@ -32,6 +32,9 @@ struct VmBindRequest {
     StringView literal;        // Literal의 글자(`"Game.Door"`의 내용)
     StringView namedArguments; // Literal의 이름 지정 인자 표(`이름=bank글자;…`, 없으면 빈 글자)
     StringView typeArgument;   // 타입 인자를 단 호출의 첫 타입 인자 이름(`Find<Hp>` → `Hp`)
+    // 그 타입 인자 Type 참조의 ID다(BytecodeRef::id — Sparks 클래스는 manifest TypeId, 발급 대기는
+    // 0, ScriptRuntime 19.7절 f2c-D2). host가 generic 엔진 함수의 첫 ClassRef 인자로 넣는다.
+    BytecodeStableId typeArgumentId{};
     // 엔진 선언 참조의 선언 ID와 주인 TypeId(BytecodeRef::id·owner — 형식 8, Sparks 선언은 0).
     BytecodeStableId id{};
     BytecodeStableId owner{};
@@ -43,6 +46,10 @@ struct VmBindRequest {
     // written은 그 밖의 일반 쓰기다. host는 일반 쓰기 참조를 읽기 노출 선언에 묶지 않는다.
     bool written = false;
     bool initialized = false;
+    // 엔진 선언 Field 참조를 `on X.F.Changed`가 감시하는지다(handler 경로의 마지막 마디 — 링크가
+    // 정한다, ScriptRuntime 18절 e1-D1). host는 이때 Changed 원천을 묶어 changes·eventKey를
+    // 돌려준다(통지 대상이 아닌 필드는 거부).
+    bool changed = false;
 };
 
 // host가 돌려준 묶음이다. id는 host가 정하는 번호이고 VM은 해석하지 않는다. bank·slots는
@@ -70,8 +77,12 @@ struct VmHostBinding {
     uint16 structSlots[BytecodeBankCount] = {};
     // 엔진 Event 참조의 정규 key다(ScriptRuntime 13장 d1-D2 — name이 비지 않아야 한다). 글자는 host
     // 저장소에 있고 링크한 모듈·그 모듈이 낸 항목보다 오래 산다. VM은 그 참조의 대조 key를 이것으로
-    // 바꾼다(참조 이름만 다른 두 모듈의 같은 이벤트가 같은 key).
+    // 바꾼다(참조 이름만 다른 두 모듈의 같은 이벤트가 같은 key). 감시 Field 참조(changed 요청)도
+    // 같다 — Changed 항목의 대조 key다.
     VmEventKey eventKey;
+    // 감시 Field 참조의 host Changed 원천 번호다(0이 아님 — 엔진 Event 묶음 id와 같은 번호 공간,
+    // ScriptRuntime 18절 e1-D2). VM은 Changed 연결의 host 통지 묶음으로 쓴다.
+    uint64 changes = 0;
 };
 
 class VmLinkedModule;
@@ -255,9 +266,17 @@ public:
     // 구독자 동기 전달 — d2-D6). call의 창은 인자만이다: Scalar·Buf는 `EMIT` 창, Ref는 발행자(창
     // Ref 0번)를 뺀 나머지다. publisher는 발행자 Ref 값(0 아님)이고 key는 정규 key다. 결과는 native
     // 호출과 같다: fault면 그 조각의 fault, call.Fail이면 실행 실패다. 재진입 규칙도 native 호출과
-    // 같다(VM 실행 중 — 수명 통로·Call은 거부, PostNative는 실행 중 길).
+    // 같다(VM 실행 중 — 수명 통로·Call은 거부, PostNative는 실행 중 길). 돌아온 뒤 VM은 같은
+    // register 창으로 큐에 넣으므로, 이 안에서 register bank를 늘리는 VM 경로(Sparks 함수 실행)를
+    // 부르지 않는다 — 위 거부가 막는다.
     virtual VmFaultKind OnScriptEventEmitted(VmHostCall& call, uint64 publisher,
                                              const VmEventKey& key) noexcept;
+    // 실행 조각 하나가 끝났다(조각의 Changed 판정 앞 — ScriptRuntime 18절 e1b). host는 조각 동안
+    // 바뀌었을 수 있는 엔진 값을 판정해 VmSession::PostNative로 넣는다 — 이 안의 PostNative는 실행
+    // 중 길이다(지금 조각 깊이 + 1, 같은 루트, 같은 진입이 전달한다). suppressed면 Changed 억제
+    // 문맥(초기화·Awake·Enable·Disable·Destroy)의 조각이다. 사용자 Sparks 코드를 부르지 않는다
+    // (값 읽기의 계산 속성 getter만). 기본 구현은 아무것도 하지 않는다.
+    virtual void OnFragmentEnded(bool suppressed) noexcept;
 };
 
 // 링크된 모듈이다: 모듈과 host, 참조 번호별 묶음. 모듈과 host는 이 객체보다 오래 살아야 한다.

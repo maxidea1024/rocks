@@ -4,14 +4,19 @@
 
 namespace rocks::editor {
 
-// Asset Browser 동작 종류다(Docs/Design/RocksStrata 22.5절 ST8a5b — 오류 문구의 {Action}).
+// Asset Browser 동작 종류다(Docs/Design/RocksStrata 22.5절 ST8a5b — 오류 문구의 {Action}, Import·
+// Reimport는 23장 ST8c3, CreateLevel은 24장 ST9a2b).
 enum class AssetBrowserActionKind : uint8 {
     Rename,
     Duplicate,
     Delete,
     Undo,
     Redo,
-    Move
+    Move,
+    Import,
+    Reimport,
+    // 빈 레벨 만들기(24장 STD68 — "New Level").
+    CreateLevel
 };
 
 } // namespace rocks::editor

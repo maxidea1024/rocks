@@ -45,7 +45,6 @@ class NotificationList;
 
 namespace rocks::ui::gallery {
 
-class OutlinerView;
 class OutputLogView;
 class ProjectSettingsView;
 class WebImagesPage;
@@ -65,15 +64,13 @@ public:
     static constexpr StringView DragDropTab = "Drag & Drop";
     static constexpr StringView ChartsTab = "Charts";
     static constexpr StringView EditorPartsTab = "Editor Parts";
-    static constexpr StringView OutlinerTab = "Outliner";
     static constexpr StringView OutputLogTab = "Output Log";
     static constexpr StringView GameUiTab = "Game UI";
     // 프로젝트 설정 창의 제목이자 그 창 안 탭 이름이다(16.11절).
     static constexpr StringView ProjectSettingsTab = "Project Settings";
     static constexpr StringView TopLevelTabs[] = {
-        ColorsTab, TextTab,        WidgetsTab,  WebImagesTab, ListsTab,
-        LayoutTab, BehaviorTab,    EffectsTab,  IconsTab,     DragDropTab,
-        ChartsTab, EditorPartsTab, OutlinerTab, OutputLogTab, GameUiTab};
+        ColorsTab,  TextTab,  WidgetsTab,  WebImagesTab, ListsTab,       LayoutTab,    BehaviorTab,
+        EffectsTab, IconsTab, DragDropTab, ChartsTab,    EditorPartsTab, OutputLogTab, GameUiTab};
 
     // icons는 Icons 탭이 보일 SVG 아이콘 목록이다(없으면 빈 탭). colorThemes는 색 선택기의 테마
     // 저장소다(없으면 테마 막대 없음). materials는 Effects 탭 UI Material 묶음의
@@ -119,8 +116,6 @@ public:
         return webImages_.Get();
     }
 
-    // 견본 Outliner 본체다(26.14절 — self-test 접근자).
-    OutlinerView* Outliner() const noexcept;
     // Output Log 탭 견본이다(self-test 접근자).
     OutputLogView* OutputLog() const noexcept;
     // Text 탭 리치 텍스트 견본이다(Docs/Design/UiToolkit 27.13절 — self-test 접근자).
@@ -174,7 +169,6 @@ private:
     DragDropPage dragDrop_{};
     ChartsPage charts_{};
     EditorPartsPage editorParts_{};
-    SharedPtr<OutlinerView> outliner_;
     SharedPtr<RingLogSink> logSink_;
     SharedPtr<OutputLogView> outputLog_;
     SharedPtr<ProjectSettingsView> projectSettings_;

@@ -67,6 +67,42 @@ void MeshPassClipMask(MaterialInputs inputs) {
 #endif
 }
 
+#if MATERIAL_USE_ALPHA_TO_COVERAGE
+// masked coverage 표다(Renderer 31.10절 RS8c1, UE GetDerivativeCoverageFromMask —
+// MaterialTemplate.ush:4603–4614). C++ Renderer/MsaaResolve.h의 MaskedCoverageThresholds·
+// MaskedCoverageBits와 같은 값이다.
+static const uint MeshPassMaskedCoverageSteps = 8;
+static const float MeshPassMaskedCoverageThresholds[MeshPassMaskedCoverageSteps] = {
+    0.010, 0.125, 0.250, 0.375, 0.500, 0.625, 0.750, 0.875};
+static const uint MeshPassMaskedCoverageBits[MeshPassMaskedCoverageSteps] = {
+    0x08u, 0x18u, 0x19u, 0x39u, 0x3Du, 0x7Du, 0x7Fu, 0xFFu};
+// 1표본 view의 coverage다(UE DiscardMaterialWithPixelCoverage의 0xF).
+static const uint MeshPassFullCoverage = 0xFu;
+
+// alpha-to-coverage masked 머티리얼의 SV_Coverage다(UE DiscardMaterialWithPixelCoverage —
+// MaterialTemplate.ush:4618–4636). MSAA view(View msaaSampleCount > 1)는 mask를 (mask − clip) ÷
+// (1 − clip)로 고쳐 표의 bit를 고르고 0이면 버린다. 1표본이면 보통 clip 뒤 MeshPassFullCoverage다. View
+// 표본 수는 대상 표본 수와 같아야 한다(14장 계약 — 렌더러가 그리기 기록 때 대조한다).
+uint MeshPassMaskedCoverage(MaterialInputs inputs) {
+    const float mask = EvaluateMaterialOpacityMask(inputs);
+    if (msaaSampleCount > 1u) {
+        const float adjusted = (mask - MATERIAL_OPACITY_MASK_CLIP) / (1.0 - MATERIAL_OPACITY_MASK_CLIP);
+        uint coverage = 0u;
+        [unroll]
+        for (uint step = 0u; step < MeshPassMaskedCoverageSteps; ++step) {
+            coverage = adjusted > MeshPassMaskedCoverageThresholds[step] ? MeshPassMaskedCoverageBits[step]
+                                                                          : coverage;
+        }
+
+        clip((float)coverage - 0.5);
+        return coverage;
+    }
+
+    clip(mask - MATERIAL_OPACITY_MASK_CLIP);
+    return MeshPassFullCoverage;
+}
+#endif
+
 // PDO를 더한 장치 깊이를 내고 셰이딩 위치를 그 깊이의 점으로 옮긴다(UE
 // ApplyPixelDepthOffsetToMaterialParameters — MaterialTemplate.ush:4839–4910). 카메라에서 멀어지는 쪽으로만
 // 민다(원래 깊이로 clamp). prepass와 base pass가 같은 함수를 써야 Equal 깊이가 맞는다(14.1절). 방향 모드는

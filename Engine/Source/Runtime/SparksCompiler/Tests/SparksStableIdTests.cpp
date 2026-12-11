@@ -27,6 +27,7 @@ constexpr StringView EngineSchema =
   { "name": "Heft", "computed": true, "getter": "5a7e0000000000000000000000000302", "setter": "5a7e0000000000000000000000000303", "type": "float64", "access": "readWrite" },
   { "name": "Tally", "computed": true, "getter": "5a7e0000000000000000000000000304", "type": "int32", "access": "read" } ] },
 { "name": "World", "id": "5a7e0000000000000000000000000006", "kind": "object" },
+{ "name": "WorldService", "id": "5a7e0000000000000000000000000009", "kind": "object", "scriptExtensible": true },
 { "name": "Pack", "id": "5a7e0000000000000000000000000008", "kind": "asset" },
 { "name": "Usable", "id": "5a7e0000000000000000000000000007", "kind": "interface", "functions": [ { "name": "Use", "id": "5a7e0000000000000000000000000701" } ] }
 ] })";
@@ -67,9 +68,7 @@ public:
     bool Build(StringView program, StringView manifest = StringView(),
                StringView second = StringView()) noexcept {
         auto schema = sources.TryAdd("Schema/Engine.sparkbind.json", EngineSchema, diagnostics);
-        auto package =
-            sources.TryAdd("Game/SparksPackage.json5",
-                           R"({ name: "Game", sparks: 1, profile: "full" })", diagnostics);
+        auto package = sources.TryAdd("Game/SparksPackage.json5", packageText, diagnostics);
         auto main = sources.TryAdd("Game/Doors/Door.spark", program, diagnostics);
         if (!schema || !package || !main || !compilation.AddBindingSchema(schema.Value())) {
             return false;
@@ -130,6 +129,8 @@ public:
     SourceSet sources;
     DiagnosticList diagnostics;
     Compilation compilation;
+    // 패키지 manifest 글자다(Build 전에 바꿔 쓴다 — `services` 등).
+    StringView packageText = R"({ name: "Game", sparks: 1, profile: "full" })";
 };
 
 // 모든 이름 키를 담은 manifest다(필요하면 항목을 바꿔 쓴다).
@@ -604,6 +605,53 @@ class Part : ScriptableComponent {
     BytecodeModule rejectedBits(allocator);
     CHECK(ReadBytecodeFile(unknown.View(), rejectedBits, rejection).Error() ==
           ErrorCode::CorruptData);
+}
+
+// 형식 17(ScriptRuntime 15장 19.3절 f2-D1): manifest `services`의 class만 CLAS service 표지를
+// 싣고 파일 왕복이 같다. 덤프는 ` service`이고 verifier는 모르는 표지 비트를 거부한다.
+TEST(SparksStableIds_ServiceClassFlag) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        fixture.packageText =
+            R"({ name: "Game", sparks: 1, profile: "full", services: ["Doors.Door.Keeper"] })";
+        REQUIRE(fixture.Build("class Keeper : WorldService { }\n"
+                              "class Spare : WorldService { }\n"));
+        if (fixture.diagnostics.Count() != 0) {
+            fixture.Print();
+        }
+
+        REQUIRE(fixture.diagnostics.Count() == 0);
+        const BytecodeModule* module = fixture.compilation.ModuleBytecode(0);
+        REQUIRE(module);
+        REQUIRE(module->classes.Size() == 2);
+        CHECK(module->classes[0].flags == BytecodeClassService);
+        CHECK(module->classes[1].flags == 0);
+
+        Array<uint8> bytes(allocator);
+        REQUIRE(WriteBytecodeFile(*module, bytes));
+        BytecodeModule read(allocator);
+        BytecodeRejection rejection;
+        REQUIRE(ReadBytecodeFile(bytes.View(), read, rejection));
+        CHECK(read.classes[0].flags == BytecodeClassService);
+        CHECK(read.classes[1].flags == 0);
+
+        StringBuilder<4096> dump(allocator);
+        REQUIRE(AppendBytecodeDump(dump, read));
+        CHECK(dump.View().Contains(" service\n", StringComparison::CaseSensitive));
+        usize services = 0;
+        for (usize at = dump.View().Find(" service\n", StringComparison::CaseSensitive);
+             at != StringView::NotFound;
+             at = dump.View().Find(" service\n", StringComparison::CaseSensitive,
+                                   StringSearchDirection::FromStart, at + 1)) {
+            ++services;
+        }
+
+        CHECK(services == 1);
+
+        read.classes[1].flags = 2;
+        CHECK(VerifyBytecode(read).error == BytecodeLoadError::BadTable);
+    }
 }
 
 // 형식 10(ScriptRuntime 12절 EI2f7): 계산 속성 Field 참조는 필드 id 0, getter·setter FunctionId,

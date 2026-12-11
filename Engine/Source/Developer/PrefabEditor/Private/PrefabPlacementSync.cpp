@@ -18,6 +18,10 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
                                     const PrefabPlacementCaptureInput& input, PrefabPlacement& out,
                                     Array<PrefabOverrideIssue>* issues,
                                     AssetDiagnostic* failure) noexcept {
+    if (input.numbers != nullptr) {
+        input.numbers->Clear();
+    }
+
     if (!instance.IsValid()) {
         Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
                    "Prefab placement capture needs a tracked instance; an untracked spawn keeps no "
@@ -53,6 +57,9 @@ Result<void> CapturePrefabPlacement(PrefabWorld& prefabs, PrefabInstanceId insta
     collect.addedRoots = input.addedRoots;
     collect.guids = input.guids;
     collect.explicitOverrides = input.explicitOverrides;
+    collect.numbers = input.numbers;
+    // 층 원형 인스턴스는 spawn에 준 집합의 NestedInstance를 그대로 다시 낸다(15.29.15절).
+    collect.spawned = &record->overrides;
     return CollectPrefabOverrides(prefabs, *record->archetype, collect, out.overrides, issues,
                                   failure);
 }
@@ -121,12 +128,24 @@ Result<Guid> PrefabPlacementSync::Lookup(ObjectHandle node, void* user) noexcept
 }
 
 Result<void> PrefabPlacementSync::OnSync(PrefabLevelPlacements& placements, ObjectHandle level,
+                                         LevelPlacementSyncPurpose purpose,
                                          Array<InstancedStruct<>>& out, void* user) noexcept {
     (void)placements;
-    return static_cast<PrefabPlacementSync*>(user)->Collect(level, out);
+    return static_cast<PrefabPlacementSync*>(user)->Collect(level, purpose, out);
 }
 
-Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
+Result<void> PrefabPlacementSync::FillCaptureInput(PrefabInstanceId instance,
+                                                   const PrefabInstanceRecord& record,
+                                                   PrefabPlacementCaptureInput& input) noexcept {
+    input.guids = Guids();
+    if (inputs_.fill == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return inputs_.fill(instance, record, input, inputs_.user);
+}
+
+Result<void> PrefabPlacementSync::Collect(ObjectHandle level, LevelPlacementSyncPurpose purpose,
                                           Array<InstancedStruct<>>& out) noexcept {
     PrefabPlacementSync& self = *this;
     PrefabWorld& prefabs = placements_->Prefabs();
@@ -150,11 +169,8 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
         }
 
         PrefabPlacementCaptureInput input;
-        input.guids = self.Guids();
-        if (self.inputs_.fill != nullptr) {
-            if (auto filled = self.inputs_.fill(id, *record, input, self.inputs_.user); !filled) {
-                return filled;
-            }
+        if (auto filled = self.FillCaptureInput(id, *record, input); !filled) {
+            return filled;
         }
 
         InstancedStruct<> element;
@@ -162,10 +178,24 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
             return emplaced;
         }
 
-        if (auto captured =
-                CapturePrefabPlacement(prefabs, id, input, *element.Get<PrefabPlacement>());
-            !captured) {
+        PrefabPlacement& placement = *element.Get<PrefabPlacement>();
+        if (auto captured = CapturePrefabPlacement(prefabs, id, input, placement); !captured) {
             return captured;
+        }
+
+        // 레벨 에셋은 추가 중첩을 담지 않는다(P6-D8 — 편집 World 층 인스턴스는 세션 몫,
+        // Docs/Design/Prefab 15.29.15·15.29.19절). Tryout 복제는 같은 구성으로 다시 spawn하므로
+        // 받는다.
+        for (const PrefabAddedNode& node : placement.overrides.added) {
+            if (purpose == LevelPlacementSyncPurpose::Save &&
+                node.kind == PrefabAddedNodeKind::NestedInstance) {
+                Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
+                           "Prefab {Prefab} instance {Instance} adds a nested prefab instance, "
+                           "which a level placement cannot store; make a variant instead "
+                           "(PrefabOverridePathInvalid)",
+                           placement.prefab.asset.value, placement.instanceGuid);
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
         }
 
         if (auto pushed = made.TryPushBack(Move(element)); !pushed) {
@@ -184,6 +214,68 @@ Result<void> PrefabPlacementSync::Collect(ObjectHandle level,
     }
 
     return Result<void>::Success();
+}
+
+Result<PrefabInstanceId> DuplicatePrefabPlacement(PrefabPlacementSync& sync,
+                                                  PrefabInstanceId source, Guid instanceGuid,
+                                                  const Transform& transform,
+                                                  Array<PrefabOverrideIssue>* issues,
+                                                  AssetDiagnostic* failure) noexcept {
+    if (instanceGuid == Guid{}) {
+        Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
+                   "Prefab instance copy needs a non-empty instance guid; an empty guid cannot key "
+                   "a tracked instance");
+        return Result<PrefabInstanceId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 실패한 복사의 진단은 남기지 않는다(들어올 때 크기로 되돌린다 — 줄이기는 실패하지 않는다).
+    const usize issueMark = issues != nullptr ? issues->Size() : 0;
+    const auto fail = [&](ErrorCode error) noexcept {
+        if (issues != nullptr) {
+            (void)issues->TryResize(issueMark);
+        }
+
+        return Result<PrefabInstanceId>::Failure(error);
+    };
+
+    PrefabLevelPlacements& placements = sync.Placements();
+    PrefabWorld& prefabs = placements.Prefabs();
+    PrefabPlacementCaptureInput input;
+    // 추적 항목이 없으면(무효·낡은 id) 기본 입력으로 Capture가 그 오류를 낸다.
+    if (const PrefabInstanceRecord* sourceRecord = prefabs.FindInstance(source);
+        sourceRecord != nullptr) {
+        if (auto filled = sync.FillCaptureInput(source, *sourceRecord, input); !filled) {
+            return fail(filled.Error());
+        }
+    } else {
+        input.guids = sync.Guids();
+    }
+
+    PrefabPlacement captured(placements.GetAllocator());
+    if (auto made = CapturePrefabPlacement(prefabs, source, input, captured, issues, failure);
+        !made) {
+        return fail(made.Error());
+    }
+
+    // Capture가 성공했으면 source는 살아 있는 추적 인스턴스다(Level은 spawn 전에 읽어 둔다 —
+    // spawn이 인스턴스 표를 키우면 record 포인터가 낡는다).
+    const PrefabInstanceRecord* record = prefabs.FindInstance(source);
+    if (record == nullptr) {
+        Log::Error(prefab_placement_sync::LogPrefabPlacementSync,
+                   "Prefab instance copy lost its source instance after capture; fill or capture "
+                   "must not destroy the tracked instance");
+        return fail(ErrorCode::StaleHandle);
+    }
+
+    const ObjectHandle level = record->level;
+    captured.instanceGuid = instanceGuid;
+    captured.transform = transform;
+    auto spawned = SpawnPrefabPlacement(placements, level, captured, issues, failure);
+    if (!spawned) {
+        return fail(spawned.Error());
+    }
+
+    return spawned;
 }
 
 } // namespace rocks

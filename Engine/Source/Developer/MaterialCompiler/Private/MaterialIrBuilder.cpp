@@ -482,6 +482,7 @@ Result<IrValueId> IrBuilder::Intern(IrValue value) noexcept {
     // 정한 빈도에서 시작한다(6.9절).
     IrFrequency frequency = value.op == IrOp::Extern || value.op == IrOp::Parameter ||
                                     value.op == IrOp::CollectionValue ||
+                                    value.op == IrOp::SubsurfaceProfile ||
                                     value.op == IrOp::Texture || value.op == IrOp::Pending ||
                                     value.op == IrOp::CustomCall
                                 ? value.frequency
@@ -1345,6 +1346,16 @@ Result<IrValueId> IrBuilder::AttributesRef(uint32 record) noexcept {
     value.type = IrAttributesType();
     value.op = IrOp::AttributesRef;
     value.immediate[0] = record;
+    return Intern(value);
+}
+
+Result<IrValueId> IrBuilder::SubsurfaceProfile(Guid profile) noexcept {
+    IrValue value;
+    value.type = IrFloat(1);
+    value.op = IrOp::SubsurfaceProfile;
+    value.frequency = IrFrequency::Uniform;
+    value.immediate[0] = profile.high;
+    value.immediate[1] = profile.low;
     return Intern(value);
 }
 

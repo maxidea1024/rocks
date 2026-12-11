@@ -164,6 +164,7 @@ public sealed class DescriptorModuleSet
     public static string? ExclusionReason(ModuleDescriptor module, NativePlatform platform, NativeConfiguration configuration,
         TargetKind target) =>
         ModuleTypeRules.ExclusionReason(target, configuration, module.Type) ??
+        (module.RequiresEditorData && !target.HasEditorData ? "the module requires editor data" : null) ??
         (module.SupportsPlatform(platform) ? null : $"the module does not support {platform}");
 
     /// <summary>

@@ -1,0 +1,183 @@
+#pragma once
+
+#include <Base/NumericLimits.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
+#include <Core/Text/String.h>
+#include <Core/Text/StringView.h>
+#include <Inspector/FieldHandle.h>
+#include <Meta/PropertyPathSchema.h>
+#include <Meta/TypeSchema.h>
+#include <Object/EditCondition.h>
+#include <Object/TypeLease.h>
+
+namespace rocks::editor {
+
+// 마디 번호가 없음이다(루트의 부모).
+inline constexpr uint32 InspectorNoNode = NumericLimits<uint32>::Max();
+
+// 원본 하나가 짓는 마디 수 상한이다(Docs/Design/RocksStrata 29.4절 2 — 넘으면 자르고 Warning 한
+// 번).
+inline constexpr uint32 InspectorMaxNodes = 100000;
+
+// 원소 행이 아님이다(InspectorNode::element).
+inline constexpr uint32 InspectorNoElement = NumericLimits<uint32>::Max();
+
+// 컨테이너 하나가 보이는 원소 행 수 상한이다(29.4절 2 — 넘으면 남은 수 글자 행 하나).
+inline constexpr uint32 InspectorMaxElementRows = 1000;
+
+// 마디 종류다(Docs/Design/RocksStrata 29장 STD111). Category·Group은 범주 경로의 첫 마디·나머지
+// 마디, Value는 단일 값 필드·원소(FieldValue로 읽고 쓴다), Struct는 펼침 마디(멤버가 자식),
+// Container는 배열·정적 배열·Set·Map 머리(원소가 자식), More는 원소 행 상한 뒤 남은 원소 수 글자
+// 행, Key는 Set 원소(값 칸은 지을 때 읽은 키 글자 — 키 바꾸기는 29.7절 후속)다(29장 ST6b3b
+// 세부 3·4). Map 원소는 값 종류대로 Value·Struct다(경로 끝 단계가 키). Optional은 Optional 필드다
+// (값 형식은 안쪽 형식 — 모든 대상이 set이면 안쪽 단일 값은 이 마디가 값 행, 안쪽 값 struct는
+// 멤버가 자식, 29장 ST6b3c 세부 3). Instanced는 InstancedStruct 값(필드·배열 원소·Map 값)이다(값
+// 형식은 그 InstancedStruct 형식 — 모든 대상이 같은 형으로 차 있으면 담긴 struct 멤버가 자식, 세부
+// 4).
+enum class InspectorNodeKind : uint8 {
+    Category,
+    Group,
+    Value,
+    Struct,
+    Container,
+    More,
+    Key,
+    Optional,
+    Instanced
+};
+
+// 행 마디 하나다(Docs/Design/RocksStrata 29.3절 InspectorNode). 경로는 표의 단계 저장소 안
+// 범위(pathStart·pathCount — 기준 타입 기준 PropertyPath)이고, field·toolTip·internalName은 기준
+// 타입 lease가 지키는 스키마를 가리킨다(원본이 lease를 쥐는 동안 유효하다).
+struct InspectorNode {
+    explicit InspectorNode(Allocator& allocator) noexcept
+        : children(allocator), displayName(allocator), persistId(allocator), keyText(allocator),
+          valueText(allocator) {
+    }
+
+    uint64 key = 0;
+    uint32 parent = InspectorNoNode;
+    InspectorNodeKind kind = InspectorNodeKind::Value;
+    Array<uint32> children;
+    uint32 pathStart = 0;
+    uint32 pathCount = 0;
+    // 경로 키 범위다(표 keys 안 — Set·Map 원소와 그 아래 마디).
+    uint32 keyStart = 0;
+    uint32 keyCount = 0;
+    const FieldSchema* field = nullptr;
+    // 행 값 형식이다(필드는 field->value, 원소 행은 field->element — field는 컨테이너 필드).
+    ValueType value{};
+    // 원소 행의 번호다(아니면 InspectorNoElement).
+    uint32 element = InspectorNoElement;
+    // Container: 지을 때 본 원소 수(countKnown — 모든 대상이 같은 수였음), More: 남은 원소 수.
+    uint32 count = 0;
+    bool countKnown = false;
+    // Optional·Instanced 마디의 지을 때 모양이다(다시 읽기가 견준다 — 29장 ST6b3c 세부 3·4).
+    InspectorShape shape{};
+    String displayName;
+    String persistId;
+    // Key 마디(Set 원소)의 키 글자다(값 칸 — 지을 때 읽은 키).
+    String keyText;
+    StringView internalName{};
+    StringView toolTip{};
+    bool advanced = false;
+    bool readOnly = false;
+    // 인라인 토글 bool이다(29장 ST6c1 세부 5 — 토글 행이면 그 필드, 아니면 null). toggleWhenTrue는
+    // 그 bool이 참일 때 EnableIf 값이다(거짓일 때는 반대).
+    const FieldSchema* toggle = nullptr;
+    bool toggleWhenTrue = true;
+    // 읽기 상태다(InspectorSource::ReadValues가 채운다): 대상마다 값이 다름, 읽지 못한 대상이 있음.
+    bool undetermined = false;
+    bool unreadable = false;
+    // 편집 조건이다(ReadValues — 세부 4): 자기 EnableIf(없음·평가 실패는 True, 필드 마디만), 꺼짐은
+    // 자기 조건 False이거나 부모 마디 꺼짐.
+    EditConditionResult condition = EditConditionResult::True;
+    bool conditionOff = false;
+    // 검색용 값 글자다(ReadValues — 세부 7, 값 행이 아니거나 미정·읽기 실패면 빈 글자).
+    String valueText;
+    // 기본값이다(29장 ST6c2 세부 4): resettable은 저장 차이 단위 행(짓기 뒤 MarkResettable),
+    // differs는 대상 하나라도 노드 기준과 다름(ReadValues).
+    bool resettable = false;
+    bool differs = false;
+};
+
+// FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장
+// ST6b3c 세부 3). Instanced는 값 행이 아니다(통째 읽기·쓰기는 Unsupported — 형 콤보와 멤버 행).
+inline bool IsValueNode(const InspectorNode& node) noexcept {
+    if (node.kind == InspectorNodeKind::Value) {
+        return true;
+    }
+
+    return node.kind == InspectorNodeKind::Optional && node.value.kind != ValueKind::Struct &&
+           node.shape.state == InspectorShapeState::Same && node.shape.set;
+}
+
+// 멤버 행이 자식인 마디인지다(struct, 모든 대상이 set인 안쪽 값 struct Optional, 모든 대상이 같은
+// 형으로 찬 InstancedStruct).
+inline bool HasMemberNodes(const InspectorNode& node) noexcept {
+    if (node.kind == InspectorNodeKind::Struct) {
+        return true;
+    }
+
+    const bool same = node.shape.state == InspectorShapeState::Same && node.shape.set;
+    if (node.kind == InspectorNodeKind::Instanced) {
+        return same;
+    }
+
+    return node.kind == InspectorNodeKind::Optional && node.value.kind == ValueKind::Struct && same;
+}
+
+// 원본이 쥐는 마디 표다: 마디, 루트 마디 번호(표시 순서), 경로 단계·경로 키 저장소, 키 → 마디 번호.
+// 경로 키는 키마다 자기 wire 버퍼(keyWires — 바깥 배열이 자라도 안쪽 버퍼는 옮겨질 뿐 주소가
+// 그대로라 keys의 wire 뷰가 유효하다)와 마디별 PathKey 복사(keys)다(29장 ST6b3b 세부 4).
+// leases는 InstancedStruct에 담긴 struct lease다(그 멤버 마디의 field·이름이 가리키는 스키마를
+// 지킨다 — 마디보다 늦게 소멸하도록 먼저 둔다, 세부 4).
+struct InspectorTable {
+    explicit InspectorTable(Allocator& allocator) noexcept
+        : leases(allocator), nodes(allocator), roots(allocator), steps(allocator),
+          keyWires(allocator), keys(allocator), index(allocator) {
+    }
+
+    void Clear() noexcept {
+        nodes.Clear();
+        roots.Clear();
+        steps.Clear();
+        keys.Clear();
+        keyWires.Clear();
+        index.Clear();
+        leases.Clear();
+    }
+
+    // key의 마디다(없으면 null).
+    const InspectorNode* Find(uint64 key) const noexcept {
+        const uint32* found = index.Find(key);
+        return found != nullptr ? &nodes[*found] : nullptr;
+    }
+
+    InspectorNode* Find(uint64 key) noexcept {
+        const uint32* found = index.Find(key);
+        return found != nullptr ? &nodes[*found] : nullptr;
+    }
+
+    // node의 경로다(표가 바뀔 때까지 유효하다).
+    PropertyPath PathOf(const InspectorNode& node) const noexcept {
+        return PropertyPath{Span<const PathStep>(steps.Data() + node.pathStart, node.pathCount),
+                            Span<const PathKey>(keys.Data() + node.keyStart, node.keyCount)};
+    }
+
+    // node 경로의 마지막 키다(Set·Map 원소 — 키가 없으면 빈 키).
+    PathKey LastKey(const InspectorNode& node) const noexcept {
+        return node.keyCount != 0 ? keys[node.keyStart + node.keyCount - 1] : PathKey{};
+    }
+
+    Array<TypeLease> leases;
+    Array<InspectorNode> nodes;
+    Array<uint32> roots;
+    Array<PathStep> steps;
+    Array<Array<uint8>> keyWires;
+    Array<PathKey> keys;
+    HashMap<uint64, uint32> index;
+};
+
+} // namespace rocks::editor

@@ -1,0 +1,112 @@
+#include "RendererMaterialDraw.h"
+
+#include <Graphics/Device.h>
+#include <MaterialSchema/MaterialBindingNames.h>
+#include <RenderBase/ShaderSet.h>
+
+// 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
+namespace rocks::render {
+
+graphics::PipelineBindingNames MeshPassBindingNames() noexcept {
+    graphics::PipelineBindingNames names;
+    names.bufferViews[InstanceDataSlot] = "sceneResources_instanceData";
+    names.bufferViews[InstanceIndicesSlot] = "sceneResources_instanceIndices";
+    names.bufferViews[ForwardLightDataSlot] = "forwardLight_lightData";
+    names.bufferViews[ForwardLightGridSlot] = "forwardLight_lightGrid";
+    return names;
+}
+
+// 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
+bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept {
+    const StringView name = resource.name;
+    const StringView prefix = material::MaterialTexturePrefix;
+    const bool texture = name.ByteCount() >= prefix.ByteCount() &&
+                         StringView(name.Data(), prefix.ByteCount()) == prefix;
+    return texture || name == material::SharedWrapSamplerName ||
+           name == material::SharedClampSamplerName;
+}
+
+// 공유 샘플러 고정 desc다(23.5절 — Wrap·Clamp, 선형, 이방성 없음).
+graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = graphics::Filter::Trilinear;
+    desc.addressU = address;
+    desc.addressV = address;
+    desc.addressW = address;
+    desc.maxAnisotropy = 1;
+    return desc;
+}
+
+uint32 SlotOrNone(Result<uint32> slot) noexcept {
+    return slot ? slot.Value() : NoMaterialBindingSlot;
+}
+
+// 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는
+// 건너뛴다).
+bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept {
+    graphics::CommandContext& commands = pass.Commands();
+    static constexpr graphics::AddressMode WrapAddress = graphics::AddressMode::Wrap;
+    static constexpr graphics::AddressMode ClampAddress = graphics::AddressMode::Clamp;
+    const graphics::SamplerDesc wrap = SharedSamplerDesc(WrapAddress);
+    const graphics::SamplerDesc clamp = SharedSamplerDesc(ClampAddress);
+    for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
+        if (material.constantSlots[stage] != NoMaterialBindingSlot) {
+            commands.SetConstantBuffer(MaterialStages[stage], material.constantSlots[stage],
+                                       material.constants);
+        }
+
+        if (material.sharedWrapSlots[stage] != NoMaterialBindingSlot &&
+            !commands.SetSampler(MaterialStages[stage], material.sharedWrapSlots[stage], &wrap)) {
+            return false;
+        }
+
+        if (material.sharedClampSlots[stage] != NoMaterialBindingSlot &&
+            !commands.SetSampler(MaterialStages[stage], material.sharedClampSlots[stage], &clamp)) {
+            return false;
+        }
+    }
+
+    for (uint32 index = 0; index < material.textureCount; ++index) {
+        const MaterialTextureBinding& binding = material.textures[index];
+        commands.SetTexture(binding.stage, binding.slot, pass.Texture(binding.texture));
+    }
+
+    return true;
+}
+
+Result<GraphTexture> ImportTextureOnce(graphics::Device& device, const RenderHandleTable& handles,
+                                       RenderGraph& graph, Array<ImportedTexture>& imported,
+                                       RenderHandle handle) noexcept {
+    for (const ImportedTexture& entry : imported) {
+        if (entry.handle == handle) {
+            return Result<GraphTexture>::Success(entry.texture);
+        }
+    }
+
+    auto resource = handles.Texture(handle);
+    if (!resource) {
+        return Result<GraphTexture>::Failure(resource.Error());
+    }
+
+    GraphImportOptions options;
+    auto shape = device.GetTextureSubresources(resource.Value());
+    if (shape) {
+        options.mipLevels = shape.Value().mipLevels;
+        options.slices = shape.Value().slices;
+    } else if (shape.Error() != ErrorCode::Unsupported) {
+        return Result<GraphTexture>::Failure(shape.Error());
+    }
+
+    auto texture = graph.ImportTexture(handle, "MaterialTexture", options);
+    if (!texture) {
+        return texture;
+    }
+
+    if (auto pushed = imported.TryPushBack(ImportedTexture{handle, texture.Value()}); !pushed) {
+        return Result<GraphTexture>::Failure(pushed.Error());
+    }
+
+    return texture;
+}
+
+} // namespace rocks::render

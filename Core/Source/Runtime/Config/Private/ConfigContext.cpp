@@ -754,6 +754,15 @@ Result<void> ConfigContext::RegisterSettingsType(const detail::SettingsTypeOps& 
     return Result<void>::Success();
 }
 
+NamePool* ConfigContext::Names() const noexcept {
+    if (const ConfigState* state = state_.Get();
+        state != nullptr && platform::CurrentThreadId() != state->owner) {
+        platform::Fatal("ConfigContext used from a thread other than its owner");
+    }
+
+    return objects_->Names();
+}
+
 const void* ConfigContext::FindSettings(TypeId type) const noexcept {
     const ConfigState* state = state_.Get();
     if (state == nullptr) {

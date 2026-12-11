@@ -34,6 +34,12 @@ constexpr uint8 RefBank = 1;
 constexpr uint8 BufBank = 2;
 constexpr uint8 NoBank = NumericLimits<uint8>::Max();
 
+// 문맥 종류의 Sparks 이름이다(ScriptContextKind 순서 — 19.1절 f1-D1).
+constexpr StringView ContextNames[] = {"World"};
+static_assert(sizeof(ContextNames) / sizeof(ContextNames[0]) ==
+                  static_cast<usize>(ScriptContextKind::Count),
+              "ContextNames must name every ScriptContextKind");
+
 // 서술자 글자를 만드는 임시 버퍼 크기다(함수 시그니처 하나 — 넘치면 builder가 늘린다).
 constexpr usize DescriptorBytes = 128;
 
@@ -354,13 +360,24 @@ ObjectHandle ScriptHost::FromVm(uint64 value) const noexcept {
                         static_cast<uint32>(value & GenerationMask)};
 }
 
-Result<void> ScriptHost::SetContext(ObjectHandle context) noexcept {
+Result<void> ScriptHost::SetContext(ScriptContextKind kind, ObjectHandle context) noexcept {
+    const usize index = static_cast<usize>(kind);
+    if (index >= static_cast<usize>(ScriptContextKind::Count)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     if (!context.IsNull() && !registry_->OwnsHandle(context)) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    context_ = context;
+    contexts_[index] = context;
+    contextMissingReported_[index] = false;
     return Result<void>::Success();
+}
+
+ObjectHandle ScriptHost::Context(ScriptContextKind kind) const noexcept {
+    const usize index = static_cast<usize>(kind);
+    return index < static_cast<usize>(ScriptContextKind::Count) ? contexts_[index] : ObjectHandle{};
 }
 
 Result<void> ScriptHost::AddScriptClasses(const sparks::BytecodeModule& module) noexcept {
@@ -434,6 +451,35 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         // Result 반환 함수는 결과가 `R<T>`다(12절 EI2f1 — `Result<void>`는 `R<void>`).
         const bool returnsResult = HasFunctionFlag(schema.flags, FunctionFlags::ReturnsResult);
 
+        // generic 함수(19.7절 f2c-D3): 타입 인자는 C++ 첫 ClassRef 매개변수로 넣으므로 서술자에
+        // 없다. ID는 Type 참조처럼 등록된 타입이거나 이 runtime의 Sparks 클래스여야 한다(기반
+        // 대조는 호출의 SetArgument — Sparks 클래스는 링크 뒤에 등록된다).
+        usize firstParameter = 0;
+        if (!request.typeArgument.IsEmpty()) {
+            if (schema.parameters.Size() == 0 ||
+                schema.parameters[0].value.kind != ValueKind::ClassReference) {
+                return refuse(ErrorCode::InvalidArgument,
+                              "a type argument needs a ClassRef first parameter");
+            }
+
+            if (request.typeArgumentId.IsZero()) {
+                return refuse(ErrorCode::InvalidArgument, "the type argument has no stable ID");
+            }
+
+            const TypeId argument = GuidOf(request.typeArgumentId);
+            bool known = static_cast<bool>(types.Acquire(argument));
+            for (const Guid& script : scriptClasses_) {
+                known = known || script == argument;
+            }
+
+            if (!known) {
+                return refuse(ErrorCode::NotFound, "no class with the type argument's stable ID");
+            }
+
+            binding.typeArgument = argument;
+            firstParameter = 1;
+        }
+
         // 함수 schema 시그니처를 같은 문법으로 만들어 글자로 대조한다(수신자 `x` 먼저 — static은
         // 없음, SparksVm 6.1절).
         StringBuilder<DescriptorBytes> expected(*allocator_);
@@ -443,9 +489,9 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             expected.Append("x");
         }
 
-        for (const ParameterSchema& parameter : schema.parameters) {
+        for (usize index = firstParameter; index < schema.parameters.Size(); ++index) {
             const char* why = nullptr;
-            if (!AppendParameterLetter(parameter, first, expected, why)) {
+            if (!AppendParameterLetter(schema.parameters[index], first, expected, why)) {
                 return refuse(ErrorCode::Unsupported, why);
             }
 
@@ -457,6 +503,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         }
 
         expected.Append(returnsResult ? ">R<" : ">");
+        const usize resultAt = expected.View().ByteCount();
         if (returnsResult && (IsNullableKind(schema.result.value.kind) ||
                               schema.result.value.kind == ValueKind::Optional)) {
             // 성공 값이 null일 수 있는 Result는 Sparks에 없다(SparksBinding B14 — RMC2601).
@@ -487,10 +534,21 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             return Out::Failure(expected.Status().Error());
         }
 
+        // 객체 참조 결과는 `?<x>`와 null 금지 `x`(ScriptNonNull — SparksBinding B14 개정 10)를 모두
+        // 받는다(19.7절 f2c-D3).
         if (expected.View() != request.descriptor) {
-            reason.AppendFormat("'{}': descriptor '{}' differs from the engine signature '{}'",
-                                request.name, request.descriptor, expected.View());
-            return Out::Failure(ErrorCode::InvalidArgument);
+            const bool objectResult =
+                !returnsResult && (schema.result.value.kind == ValueKind::ObjectReference ||
+                                   schema.result.value.kind == ValueKind::WeakObjectReference);
+            binding.nonNull = objectResult && request.descriptor.ByteCount() == resultAt + 1 &&
+                              request.descriptor.StartsWith(expected.View().SliceBytes(0, resultAt),
+                                                            StringComparison::CaseSensitive) &&
+                              request.descriptor.EndsWith("x", StringComparison::CaseSensitive);
+            if (!binding.nonNull) {
+                reason.AppendFormat("'{}': descriptor '{}' differs from the engine signature '{}'",
+                                    request.name, request.descriptor, expected.View());
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
         }
 
         // 찾은 함수 표를 주인 lease와 함께 쥔다(부를 때마다 다시 찾지 않는다 — Binding 설명).
@@ -842,7 +900,7 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         const Guid fieldId = GuidOf(request.id);
         for (usize at = 0; at < eventBindings_.Size(); ++at) {
             const EventBinding& known = *eventBindings_[at];
-            if (known.field == fieldId) { // FieldId는 전역 유일 — owner가 파생 타입이어도 하나
+            if (!known.changed && known.field == fieldId) { // FieldId는 전역 유일 — 하나
                 out.id = at + 1;
                 out.eventKey = EventKeyOf(known);
                 return Out::Success(out);
@@ -899,6 +957,31 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         out.eventKey = EventKeyOf(*eventBindings_[eventBindings_.Size() - 1]);
         return Out::Success(out);
     }
+    case sparks::BytecodeRefKind::Context: {
+        // 문맥 이름(19.1절 f1-D1): 종류마다 Ref 1 slot이다. 아직 없는 종류는 그 단계와 함께
+        // 거부한다.
+        usize kind = 0;
+        while (kind < static_cast<usize>(ScriptContextKind::Count) &&
+               request.name != ContextNames[kind]) {
+            ++kind;
+        }
+
+        if (kind == static_cast<usize>(ScriptContextKind::Count)) {
+            return refuse(ErrorCode::Unsupported,
+                          "the context is not available yet (Session, Input and Time: EI5; "
+                          "Caller: networking)");
+        }
+
+        binding.context = static_cast<ScriptContextKind>(kind);
+        if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+
+        out.id = bindings_.Size() - 1;
+        out.bank = RefBank;
+        out.slots = 1;
+        return Out::Success(out);
+    }
     default:
         return refuse(ErrorCode::Unsupported,
                       "this reference kind is not bound by the host yet (EI2f, EI3, EI5)");
@@ -932,7 +1015,67 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
     }
 
     out.id = bindings_.Size() - 1;
+    if (request.changed && request.kind == sparks::BytecodeRefKind::Field) {
+        if (auto watched = BindChanged(request, exposure, out, reason); !watched) {
+            return Out::Failure(watched.Error());
+        }
+    }
+
     return Out::Success(out);
+}
+
+Result<void> ScriptHost::BindChanged(const sparks::VmBindRequest& request, uint32 fieldFlags,
+                                     sparks::VmHostBinding& out,
+                                     StringBuilderBase& reason) noexcept {
+    const Binding& field = bindings_[out.id];
+    const bool notify = field.computed ? HasFunctionFlag(field.flags, FunctionFlags::Notify)
+                                       : HasFlag(fieldFlags, FieldFlags::Notify);
+    if (!notify) {
+        reason.AppendFormat("'{}': the engine {} does not send change notifications (Notify), so "
+                            "its 'Changed' cannot be watched",
+                            request.name, field.computed ? "getter" : "field");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (out.bank == ScalarBank && out.slots > MaxChangedSlots) {
+        reason.AppendFormat("'{}': the value is too large to watch for 'Changed' ({} slots)",
+                            request.name, out.slots);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 대상마다 원천 하나다(파생 타입 이름으로 쓴 같은 필드도 같은 key — e1-D2).
+    for (usize at = 0; at < eventBindings_.Size(); ++at) {
+        const EventBinding& known = *eventBindings_[at];
+        if (known.changed && known.target == field.member) {
+            out.changes = at + 1;
+            out.eventKey = EventKeyOf(known);
+            return Result<void>::Success();
+        }
+    }
+
+    auto made = UniquePtr<EventBinding>::TryMake(*allocator_, *allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    EventBinding& source = *made.Value();
+    source.ownerId = field.owner;
+    source.changed = true;
+    source.target = field.member;
+    source.reader = out.id;
+    source.bank = out.bank;
+    source.slots = out.slots;
+    if (!source.name.TryAssign(request.name)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (auto pushed = eventBindings_.TryPushBack(Move(made.Value())); !pushed) {
+        return pushed;
+    }
+
+    out.changes = eventBindings_.Size();
+    out.eventKey = EventKeyOf(*eventBindings_[eventBindings_.Size() - 1]);
+    return Result<void>::Success();
 }
 
 const ScriptHost::EventBinding* ScriptHost::EventBindingOf(uint64 id) const noexcept {
@@ -963,11 +1106,23 @@ sparks::VmFaultKind ScriptHost::OnScriptEventEmitted(sparks::VmHostCall& call, u
     return emitSink_(emitContext_, call, publisher, key);
 }
 
-sparks::VmFaultKind ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
-                                                     Span<const ParameterSchema> parameters,
-                                                     Span<const RuntimeParameterOps> ops,
-                                                     void* frame) noexcept {
+Result<void> ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, StringView event,
+                                              Span<const ParameterSchema> parameters,
+                                              Span<const RuntimeParameterOps> ops,
+                                              void* frame) noexcept {
     auto* bytes = static_cast<unsigned char*>(frame);
+    // 담을 수 없는 값의 원인 로그다(할당 실패는 OutOfMemory — 로그 없음).
+    const auto unfit = [&](usize index) noexcept {
+        if (call.Error() == ErrorCode::OutOfMemory) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        Log::Error(LogScriptHost,
+                   "Sparks event '{Event}' argument {Index} has no engine value for C++ "
+                   "subscribers",
+                   event, index);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    };
     WindowCursor cursor;
     for (usize index = 0; index < parameters.Size(); ++index) {
         const ParameterSchema& parameter = parameters[index];
@@ -980,7 +1135,7 @@ sparks::VmFaultKind ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, S
                 call.Scalars().Size() - cursor.scalar < mirror->slots ||
                 !script_math::ValuesFromSlots(*mirror, call.Scalars().Data() + cursor.scalar,
                                               values)) {
-                return StopOf(call, event);
+                return unfit(index);
             }
 
             cursor.scalar += mirror->slots;
@@ -990,31 +1145,37 @@ sparks::VmFaultKind ScriptHost::EventArgumentsFromVm(sparks::VmHostCall& call, S
 
         // 노출 형식 표(17.4절)에 Optional·엔진 struct는 없다 — 등록이 막는다(안전장치).
         if (parameter.value.kind == ValueKind::Optional || IsEngineStruct(parameter.value)) {
-            return Reported(sparks::VmFaultKind::ContractViolation, event,
-                            "convert a script value");
+            return unfit(index);
         }
 
         FieldValue argument(*allocator_);
         if (!ReadArgument(call, parameter.value, cursor, argument)) {
-            return StopOf(call, event);
+            return unfit(index);
         }
 
         if (auto written = ops[index].write(*registry_, access_, slot, argument, *allocator_);
             !written) {
             if (written.Error() == ErrorCode::OutOfMemory) {
-                call.Fail(ErrorCode::OutOfMemory);
-                return sparks::VmFaultKind::None;
+                return written;
             }
 
             Log::Error(LogScriptHost,
                        "Sparks event '{Event}' could not store argument {Index} for C++ "
                        "subscribers ({Error})",
                        event, index, ErrorCodeName(written.Error()));
-            return sparks::VmFaultKind::ContractViolation;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
     }
 
-    return sparks::VmFaultKind::None;
+    // 창을 다 읽어야 한다(링크가 EMIT 창을 이벤트 서술자와 대조했다 — 남으면 손상, 17.7절).
+    if (cursor.scalar != call.Scalars().Size() || cursor.ref != call.Refs().Size() ||
+        cursor.buf != call.Buffers().Size()) {
+        Log::Error(LogScriptHost,
+                   "Sparks event '{Event}': the emit window does not match its parameters", event);
+        return Result<void>::Failure(ErrorCode::CorruptData);
+    }
+
+    return Result<void>::Success();
 }
 
 bool ScriptHost::AppendParameterLetter(const ParameterSchema& parameter, bool first,
@@ -1274,8 +1435,31 @@ sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64, bool, uint64&, uint64&) 
 }
 
 sparks::VmFaultKind ScriptHost::GetContext(sparks::VmHostCall& call) noexcept {
-    auto encoded = ToVm(context_);
-    if (context_.IsNull() || !encoded || call.Refs().Size() == 0) {
+    if (call.Binding() >= bindings_.Size() ||
+        bindings_[call.Binding()].kind != sparks::BytecodeRefKind::Context ||
+        call.Refs().Size() == 0) {
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    const usize index = static_cast<usize>(bindings_[call.Binding()].context);
+    const ObjectHandle context = contexts_[index];
+    if (context.IsNull()) {
+        // 묶이지 않은 runtime(World 없음)이다 — 종류마다 한 번 알린다(19.1절 f1-D2).
+        if (!contextMissingReported_[index]) {
+            contextMissingReported_[index] = true;
+            Log::Error(LogScriptHost,
+                       "The '{Context}' context is not set: the runtime is not bound to a World",
+                       ContextNames[index]);
+        }
+
+        return sparks::VmFaultKind::ContractViolation;
+    }
+
+    auto encoded = ToVm(context);
+    if (!encoded) {
+        Log::Error(LogScriptHost,
+                   "The '{Context}' context object cannot be passed to scripts: {Error}",
+                   ContextNames[index], StringView(ErrorCodeName(encoded.Error())));
         return sparks::VmFaultKind::ContractViolation;
     }
 
@@ -1547,7 +1731,21 @@ sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const
         return Fault(call, binding, "prepare the call", prepared.Error());
     }
 
-    for (usize index = 0; index < schema.parameters.Size(); ++index) {
+    // generic 함수는 타입 인자를 첫 ClassRef 인자로 넣고 창 인자는 둘째 매개변수부터다(19.7절
+    // f2c-D4).
+    usize firstParameter = 0;
+    if (binding.typeArgument != TypeId{}) {
+        FieldValue argument(*allocator_);
+        argument.kind = ValueKind::ClassReference;
+        argument.guid = binding.typeArgument;
+        if (auto set = invocation.SetArgument(*registry_, access_, 0, argument); !set) {
+            return Fault(call, binding, "set the type argument", set.Error());
+        }
+
+        firstParameter = 1;
+    }
+
+    for (usize index = firstParameter; index < schema.parameters.Size(); ++index) {
         // 수학 미러 인자는 C++ 형식별 변환으로 frame 칸에 넣는다(12절 EI2f4).
         if (const script_math::MathMirror* mirror = MirrorOf(schema.parameters[index].value)) {
             double values[MaxValueSlots] = {};
@@ -1719,6 +1917,18 @@ sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
     FieldValue result(*allocator_);
     if (auto read = invocation.ReadResult(result); !read) {
         return Fault(call, binding, "read the result", read.Error());
+    }
+
+    // null 금지 결과(ScriptNonNull)가 null이거나 이 호출에 보이지 않으면 계약 위반이다(19.7절
+    // f2c-D4 — 스크립트는 `T`로 받았다).
+    if (binding.nonNull) {
+        auto encoded = ToVm(result.reference);
+        if (encoded && (encoded.Value() == 0 || !Observable(encoded.Value()))) {
+            lastFault_ = ErrorCode::NotFound;
+            Log::Error(LogScriptHost, "'{Member}' returned null, but the script expects a value",
+                       binding.name);
+            return sparks::VmFaultKind::ContractViolation;
+        }
     }
 
     return Reported(WriteResult(call, schema.result.value, result), binding.name,

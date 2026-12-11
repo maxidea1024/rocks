@@ -3,7 +3,7 @@
   "id": "GLES31_ANDROID",
   "status": "supported",
   "backend": "OpenGL",
-  "processor": { "module": "ShaderFormatOpenGL", "version": 7 },
+  "processor": { "module": "ShaderFormatOpenGL", "version": 9 },
   "bindingConvention": 1,
   "tools": ["DirectXShaderCompiler", "SpirvTools", "SpirvCross"],
   "language": { "hlsl2021": false },
@@ -31,7 +31,7 @@
     "rootConstantBytes": 128,
     "uniformVectors": { "vertex": 256, "pixel": 224, "compute": 128 }
   },
-  "features": ["compute"],
+  "features": ["compute", "sampleRateShading"],
   "deviceRequirements": ["OPENGL_ES_3_2"],
   "platformClass": ["Mobile"],
   "capabilityTier": "Mobile",

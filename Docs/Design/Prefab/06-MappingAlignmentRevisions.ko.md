@@ -95,6 +95,52 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 3(2026-11-17): 사용자 결정 — D1–D21 모두 추천안으로 확정(4절 머리).
 - 개정 4(2026-11-19): [UI 툴킷](../UiToolkit/README.ko.md) 7.3절 (a) 편집 위치(`EditScope`) 규칙 반영 — 3.7절 Apply to source와 3.13절 Make variant는 `"Instance"` 필드 override를 옮기지 않는다, 3.11절에 편집 위치 위반 원인과 `PrefabEditScopeViolation`을 더했다. 편집 문맥은 저장 위치로 정한다(`PrefabAsset` = 원형, `PrefabPlacement` = 배치 인스턴스).
 - 개정 5(2026-11-20): [레벨 스크립트](../LevelScript.ko.md) 확정에 맞춰 D22(레벨에 저장하는 참조가 펼친 노드를 가리킬 때 — LD17)를 더하고 3.6절에 배치 노드 참조 표, 3.11절에 `PrefabPlacementReferenceOrphaned`와 `PrefabUnsaveableNode`의 LevelScript 원인, 1.3절에 LevelScript 비범위(prefab·Level Instance 불가, Level Instance 도입 때 재검토), 7절 Level 행을 고쳤다.
+- 개정 40(2026-12-10): PF6 구현 명세(15절 — 12-Pf6NestingVariant). 3.1·3.4·3.6·3.8·3.10절과 달라진 점은 15.10절(중첩 = 배치 기록, 주소 접기, 본문 행, 합성 앵커, 추가 중첩은 원형 저장물만, 분할은 PF8).
+- 개정 42(2026-12-10): PF6a 구현 반영(15.12절 — 헤더 구조, NestedInstance 추가 노드는 값·key·Object 부모 대상이 아님, `ValidatePrefabComposition` 진단, `HashPrefabOverrideSet`·`PrefabCompositionView` 해시 API).
+- 개정 50(2026-12-10): PF6c2 상세(15.20절 — PF6c2a 펼치기 뼈대·PF6c2b 추가 중첩 층·참조 행, `PrefabArchetypeLayer` asset = 펼친 prefab·path = 진단 노드 층 경로, `OverrideApply::IssueNodes`·`AddedSubobjects`, Finish 같은 경로 행 해시 검사, 임시 Registry 문맥 `PrefabExpandContextHigh`).
+- 개정 51(2026-12-10): PF6c2a 구현 반영(15.20절 — 집합 없는 spawn root Entity와 spawn 지우기 대응을 원형 `NodeEntity`로, 시험 목록).
+- 개정 60(2026-12-10): PF6d1 리뷰 반영(15.27절 — 복제 걷기 일 수 상한·Warning 한 번, 기준·중첩 가지 조회 오류 건너뜀, 걷기 한도·추가 노드 겹침 시험, 명시 override 남은 범위).
+- 개정 61(2026-12-10): PF6d2 구현 반영(15.27절 — World `ComponentAnchorFrame`·`rootFrames`·앵커 지우기 한 곳, 중첩 경로 frame 추적 spawn·구움, 편집 열기 경로 transform 거부 유지, 뗀 중첩 Actor 시험을 PF6d3으로).
+- 개정 62(2026-12-11): PF6d2 리뷰 반영(15.27절 — frame 판 `SetComponentAnchor`의 실패 검사를 frame 변경 전에, shear 아래 성분 값 정책 주석, frame 되돌리기·slot 재사용·묶음 spawn root frame 시험).
+- 개정 63(2026-12-11): PF6d3 상세·구현(15.27절 — 명시 override 열쇠 `PrefabNodeRef`(주소 Entity), 진단 `PrefabOverrideIssue::path`, 중첩 왕복·사본별 명시·뗀 중첩 root·주소 검사 시험, subsystem 중첩 배치 시험은 PF8로).
+- 개정 64(2026-12-11): PF6d3 리뷰 반영(15.27절 — 고아 진단 `PrefabIssueNoPath`, 경로 frame 공용 함수 `MakePrefabPathAnchorFrame`·편집기 떼기 절차, 수집 frame 불일치 Warning, EditScope 주소 계약, 레벨 인스턴스 도메인 합성 시험).
+- 개정 65(2026-12-11): PF6e 상세(15.29절 — 새 장 파일 13-Pf6eEditor: 저장 입력 `PrefabSaveInput`(추적 인스턴스 id), 중첩 대상 표·참조 행 판정, 가상 뿌리 걷기, shear 검사, Hard 의존, revision v2, variant 편집 원형 Entity frame, 열기 `OpenPrefabAssetForEditing`·행 채우기 공용, 추가 중첩 층 인스턴스(PF6e3 개요)).
+- 개정 66(2026-12-11): PF6e 상세 교차검증 반영(15.29절 — 머리 걷기 `CheckPrefabResolveChain`, Required 표 대상은 hook `Reject`, 중첩 대상 표는 수집 주소 번호 대응에서, variant 편집은 평범한 추적 spawn, 열기 강한 행 staged 쓰기, shear는 편입 구움 공용 함수, 다시 열기는 Settle 뒤, 시험 보강).
+- 개정 67(2026-12-11): PF6e1a 구현(15.29.7절 — `PrefabSaveInput`·중첩 수집 저장, `CheckPrefabResolveChain`(뿌리 머리 값), `ValidatePrefabComposition` view 판, 구성 대상 Hard 의존, revision v2·복제 hook v2, 편집 놓기 가드, 시험 일곱).
+- 개정 69(2026-12-11): PF6e1b 구현(15.29.9절 — `PrefabNestedTargets`·`crossReferences` 행, hook 거부 까닭과 사후 판정 순서, 다시 열 때의 Entity 집합, 추가 Actor root까지 보는 shear 검사, 복제 hook `TrustSoftEntities`, 시험 넷).
+- 개정 68(2026-12-11): PF6e1a 리뷰 반영(15.29.8절 — 뿌리를 지나는 순환만 InvalidArgument, 중첩별 수집 진단 로그, 무로그 실패 둘에 로그, 칸 쓰기 실패 시 bulk 떼기, 놓기 가드·다시 저장·깊이 경계·입력 모양 시험).
+- 개정 70(2026-12-11): PF6e2 상세(15.29.10절 — 행 쓰기 공용 부품 `RowWriter`, `PrefabPlaceReferences`, weak 행은 편입 전, `OpenPrefabAssetForEditing` 순서·실패 정리, variant 열기·저장, 세션 `SaveInput`, PF6e2a·b).
+- 개정 71(2026-12-11): PF6e1b 리뷰 반영(15.29.11절 — 본문 root가 중첩 노드면 `PrefabUnsaveableNode`, 추가 Actor 선언 subobject를 표에, Map·Set 거부 갈래 문서, `BakeAnchoredRelative` 주석, Entity 다시 매기기 계약, 시험 셋).
+- 개정 72(2026-12-11): PF6e2a 구현(15.29.12절 — `RowWriter::Prepare(rows)`·행마다 referrer, `SpawnChunk` references·`CheckPlaceRows`·`PlaceRowIssues`, weak는 `ObjectAccessScope` 안 편입 전, `FindPrefabNode` 추가 Actor 선언 subobject, `PrefabEditOpenAccess`·`Nested()`, 열기 실패 정리, 시험 다섯).
+- 개정 73(2026-12-11): PF6e2a 리뷰 반영·PF6e2b 구현(15.29.13절 — 열기 첫머리 편집 World·Editor 구성 검사, `FindPrefabNode`가 살아 있지 않은 추가 노드를 건너뜀·`EffectiveToolName`, 놓기 행 실패·열기 중간 실패·비편집 World 시험, variant 열기(`PrefabVariantEditGuid`·`clearUnmatchedEntities`)·저장(`CaptureVariant`)·세션 `Variant()`·`Base()`·`SaveInput`, variant 시험 다섯).
+- 개정 74(2026-12-11): PF6e2b 리뷰 반영(15.29.14절 — `clearUnmatchedEntities`가 추가 Actor·기준 중첩을 가리키는 값을 지우지 않는 시험, 지운 기준 노드 진단 단언·다시 저장, 빈 variant 왕복, 옮긴 variant 인스턴스 Warning, 열기 빈 overrides 판정 `IsEmptyPrefabOverrideSet`).
+- 개정 75(2026-12-11): PF6e3 상세(15.29.15절 — 추가 중첩은 편집기가 만든 층 원형 `MakePrefabLayeredArchetype`(뼈대 가상 variant 펼침, 기준 (Asset, 키)로 다시 붙임)을 평범한 추적 spawn, `BuildOverridePlan` 원형 안 층, 수집 `spawned`, 추적 항목 소비자 표, PF6e3a·b).
+- 개정 76(2026-12-11): PF6e3 상세 교차검증 반영(15.29.16절 — 펼치기 순서 정정, `SpawnPrefabPlacement` 층 원형(Editor 추적), 레벨 저장 NestedInstance 거부, 인스턴스 원형은 `record->archetype`·캐시 Insert·lease 거부, 진단 귀속, PF6e3b 전제, 세션 밖 인스턴스 Warning, 시험 보강).
+- 개정 77(2026-12-11): PF6e3a 구현(15.29.17절 — 층 원형 공용 부품은 런타임 `MakePlacementLayeredArchetype`, 목록 대조 `MatchPrefabLayeredNested`, 층 깊이 먼저 검사, lease 거부는 캐시 Insert 거부로 구조상 보장, `PlacePrefabArchetype` 층 원형 거부, 시험 이름).
+- 개정 78(2026-12-11): PF6e3b 상세(15.29.18절 — 세션 인스턴스 다시 spawn `RespawnPrefabEditInstance`(층 원형 미리 만들기·실패 되돌리기), `AddPrefabAddedNested`·`RemovePrefabAddedNested`(빼기는 다음 원형으로 수집), 본문 행 다시 잇기). 15.29.15절부터 [14-Pf6e3AddedNested](14-Pf6e3AddedNested.ko.md)로 나눔.
+- 개정 79(2026-12-11): PF6e3a 리뷰 반영(15.29.19절 — World `LevelPlacementSyncPurpose`·`SyncLevelPlacements(level, purpose)`로 Tryout 복제 전 sync는 추가 중첩을 받음, variant 열기 층 실패를 variant 귀속, 층 원형 주소 표 길이, 상주 lease + 추가 중첩 `Unsupported`, 14.7절 API 표기).
+- 개정 80(2026-12-11): PF6e3b 교차검증 반영(15.29.20절 — 필수 둘: 되돌린 뒤 행 다시 잇기, 저장 부품 대신 Admit hook 전용 행 훑기 / 권장 일곱: 층 재료(`LayeredBase`·`PrefabLayeredNested::archetype`)로 정확한 대응·기준 갈아타지 않음, 수집 `removed`로 파괴 없는 빼기, 행 모으기는 파괴 전, 세션 추가 Actor Entity Warning·`Forget`, variant `clearUnmatchedEntities`·`SpawnPrefabArchetype` 직접, Settle 실패 lost 처리, 상태 불변 범위·`current` / 사소 다섯).
+- 개정 81(2026-12-11): PF6e3b 구현(15.29.21절 — 입력 `set`, S 잡기를 행 훑기보다 먼저, 행 훑기 `writeNodeTable`, weak 행 `PathRestoreWeakReference`, 오류 대응, 시험 장면 공유 헤더, 시험 11개).
+- 개정 82(2026-12-11): PF6e3b 리뷰 반영(15.29.22절 — 훑을 본문은 Level에서 모음, 진단은 끝에 한 번, 세션이 G 층에 더한 객체 진단, state 파괴 전 검사, 번호 없는 인스턴스 대상 Warning, 수집 `removed` 겹침 계약).
+- 개정 83(2026-12-11): PF7 상세(16장 — [15-Pf7Propagation](15-Pf7Propagation.ko.md): UE 5.8 Level Instance 커밋 = 모든 World 강제 다시 로드 대조, 재생성 기본·제자리 최적화, 고아 보존(`unapplied`·수집 옮기기·`RevertPrefabCarriedEntry`), `RebasePrefabInstance`·`RebasePrefabEditInstance`·`RebasePrefabWorldInstances`, Apply·Make variant·Unpack 방향, 클래스 migrate 칸 PF7g0, 복제 NodeGuid PF7f).
+- 개정 84(2026-12-11): PF7 상세 교차검증 반영(16.9절 — 필수 다섯: 옮긴 항목 번호 다시 매기기, 편집 범위 검사 뒤 합침, 버전 충돌 옮긴 항목 버림, spawn 실패 배치 보존 PF7a0, 층 키 비교 / 권장 일곱 / 사소 다섯).
+- 개정 59(2026-12-10): PF6d 상세 교차검증 반영(15.27절 — World 앵커 frame(행렬)로 추적 spawn shear 실패 없앰, `removedActors_`·수집 주소 경로·겹침 검사를 PF6d1로, 복제 걷기 집합 접두·한도, 명시 override 주소 열쇠·진단 경로를 PF6d3로, 시험 보강).
+- 개정 58(2026-12-10): PF6c3 리뷰 반영(15.26절 — 기억한 실패를 돌려줄 때 로그 없음·진단 asset = 뿌리, 게임 공급 펼치기 시험), PF6d 상세(15.27절 — PF6d1 주소·Entity 유도 자리, PF6d2 앵커·구움 World root frame, PF6d3 수집 경로).
+- 개정 57(2026-12-10): PF6c3 조회 길(15.26절 — `GetPrefabArchetypeById`·`HasPrefabComposition`, 편집기 배치 공급·게임 lease 조회 전환, 펼치기 실패 뿌리 키 기억, 안쪽 원형 캐시, 시험 다섯·시험 장면 헤더 분리), 15.25절 재확인 뒤 남긴 범위.
+- 개정 56(2026-12-10): PF6c2b2 리뷰 반영(15.25절 — Cooked EditorOnly 행 건너뜀, PropertyPathFailure 분류, 게시 실패, 계약·시험 보강).
+- 개정 55(2026-12-10): PF6c2b2 상세(15.24절 — 행 분류·쓰기 시점·진단 종류 CrossReference).
+- 개정 54(2026-12-10): PF6c2b1 리뷰 반영(15.23절 — 시험 보강만).
+- 개정 53(2026-12-10): PF6c2b1 상세(15.22절 — PF6c2b를 c2b1 추가 중첩 층·c2b2 참조 행으로 나눔, G 다시 매기기 `deriveExpanded`, 층 수 단언).
+- 개정 52(2026-12-10): PF6c2a 리뷰 반영(15.21절 — 노드 한도에 선언 subobject, DeclaredSubobject 항목 Guid, 입력 모양 계약, PF6d 전 경로 transform 원형 spawn 거부).
+
+- 개정 49(2026-12-10): PF6c1 리뷰 반영(15.19절 — `FinishPrefabArchetype` 뒤 경로 빔·0 인스턴스·같은 경로 행 거부, `EncodePrefabNodes`의 `nodeEntities` 대조, 층 묶음 plan의 층 없는 NestedInstance 계약, spawn·레벨 배치에도 추가 노드 NodeGuid 겹침 거부, PF6c2 진단 층 번호 규칙).
+
+- 개정 48(2026-12-10): PF6c1 구현 반영(15.18절 — `RemapStagedEntities`·`clearUnmatched`, `Prefab/PrefabOverrideIssue.h`, 원형 주소 모델·`FinishPrefabArchetype`, `EncodePrefabNodes`(`EncodePrefabBody`는 공통 본체만 공유), 층 묶음 `BuildOverridePlan`·`ApplyStaged`·`AddedNodePlan::layer`, 공급·입력 Name pool).
+- 개정 47(2026-12-10): PF6c 상세 교차검증 반영(15.17절 — World `RemapStagedEntities`로 다시 매기기를 Commit 전 15.6절 순서로, frame 겹침은 N 다시 매기기·SoftEntityId 담을 수 있는 항목만, 주소 모호성·NodeEntity 유일 위반은 `PrefabDuplicateNodeGuid`, 추가 Object 선언 subobject 노드, weak 행은 Commit 뒤, 조회는 공급 borrow 밖 `GetPrefabArchetypeById`).
+- 개정 46(2026-12-10): PF6c 상세(15.16절 — 집합 나누기 대신 층 묶음 plan, 적용은 Commit 전·다시 매기기는 Commit 뒤 묶음 후위, 임시 Registry는 입력 Name pool, frame 겹침 검사, `EncodePrefabNodes`·`clearUnmatched`, 조회 길 `GetPrefabArchetype(sources)`, 단계 PF6c1–3).
+- 개정 45(2026-12-10): PF6b 구현 리뷰 반영(15.15절 — 메모 어긋남은 모두 조용히 버림·지역 사본, 공급별 메모 대조 `memoRevisionsMayChange`(게임 거짓), 성공은 뿌리 실패 로그 기록을 지움, visit 실패 asset 채움, 시험 둘 더함).
+- 개정 44(2026-12-10): PF6b 구현·리뷰 반영(15.14절 — 키 메모는 구성·의존별 판정 자료·contentRevision을 담고 쓸 때 대조, 2단계 contentRevision 대조와 한 번 다시 걷기, 공급 실패 분류, 로그 기록 (뿌리, 코드, related), PF6a 남은 권장 셋, 시험 일곱).
+- 개정 43(2026-12-10): PF6b 상세(15.13절 — 공급은 빌린 동안 visit, 머리 걷기 → 입력 모으기 두 단계, 키 메모·로그 기록은 캐시, 조회 길 변경은 PF6c).
 - 개정 7(2026-12-07): PF2 구현 명세(11절 — 08-Pf2ArchetypeData). 3.6·3.9·3.11절과 달라진 점은 11.9절(native 파생 저장, 본문 값 칸, ContentHash, PF2에 없는 칸).
 - 개정 6(2026-11-28): PF0 — 교차검증 2차 반영(치명 2·중요 8·사소 9).
   - 치명 C1: subobject 생성 규칙을 ObjectRuntime `ConstructionContext`로, prefab을 World 위 `Prefab` 모듈로, World는 staged 묶음 등록 키만(3.2·3.3절). C2: ERD37 엔진 Actor root 이전을 PF1 범위로(3.2절).

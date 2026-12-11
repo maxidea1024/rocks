@@ -23,13 +23,16 @@
 #include <World/ComponentValueChecks.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/WorldLog.h>
 #include <WorldIntegration/Components/MeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinCacheUsage.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.generated.h>
 #include <WorldIntegration/Components/SkinnedMeshComponent.h>
 #include <WorldIntegration/Components/VisibilityBasedPoseTick.generated.h>
 
+#include "MeshSlotBodyMaterial.h"
 #include "MeshSlotRenderMaterial.h"
+#include "SkinnedMeshPerPolySource.h"
 #include "SkinnedMeshSettings.h"
 
 namespace rocks {
@@ -57,6 +60,37 @@ Result<void> ReadSkinnedSlotMaterials(ObjectRegistry* registry, const SkeletalMe
         // 용량을 앞에서 잡았다.
         (void)out.renderSlotMaterials.TryPushBack(
             registry != nullptr ? MeshSlotRenderMaterialAsset(*registry, handle) : AssetId{});
+    }
+
+    return Result<void>::Success();
+}
+
+// 슬롯 머티리얼마다 물리 재질 값을 읽는다(PhysicsModule 9.9.12절 PH9e13a — 정적 메시 슬롯 재질과
+// 같은 공용 도우미). 못 쓰는 슬롯은 기본 재질과 Warning이다. 오류: 할당 실패.
+Result<void> ReadSkinnedSlotBodyMaterials(ObjectRegistry* registry, const SkeletalMesh& mesh,
+                                          SkinnedMeshShared& out) noexcept {
+    if (registry == nullptr) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = out.slotBodyMaterials.TryReserve(mesh.materialSlots.Size()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < mesh.materialSlots.Size(); ++index) {
+        BodyMaterial value;
+        if (const ErrorCode error = ReadMeshSlotBodyMaterial(
+                *registry, mesh.materialSlots[index].material.Handle(), value);
+            error != ErrorCode::None) {
+            Log::Warning(LogSkinnedMeshLoad,
+                         "Skinned mesh {Mesh} material slot {Slot} physical material is not used: "
+                         "{Error} ({Code})",
+                         mesh.Id(), static_cast<uint64>(index), ErrorCodeName(error),
+                         DiagPhysMaterialUnresolved);
+        }
+
+        // 용량을 앞에서 잡았다.
+        (void)out.slotBodyMaterials.TryPushBack(value);
     }
 
     return Result<void>::Success();
@@ -221,8 +255,18 @@ Result<void> ReadSkinnedMeshShared(const SkeletalMesh& mesh, const Skeleton& ske
         out.inverseBindMatrices.Clear();
     }
 
+    // per-poly 충돌 원천(PhysicsModule 9.9.1절 — 렌더 몫을 읽은 뒤, Release에서도)이다.
+    if (auto perPoly = ReadSkinnedPerPolySource(mesh, package, out); !perPoly) {
+        return perPoly;
+    }
+
+    if (auto slots = ReadSkinnedSlotBodyMaterials(registry, mesh, out); !slots) {
+        return slots;
+    }
+
     out.generation = platform::AtomicFetchAdd(&skinnedMeshSharedGenerations, uint64{1}) + 1;
     out.names = registry != nullptr ? registry->Names() : nullptr;
+    out.skeleton = skeleton.Id();
     return Result<void>::Success();
 }
 
@@ -282,7 +326,27 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
                                               packagePointer, &registry, *made.Value());
             !read) {
             error = read.Error();
+            return;
         }
+
+        // 메시 physics asset을 같은 범위에서 읽는다(PhysicsModule 9.5절 PH9d1 — hard 참조라
+        // 상주). 같은 physics asset 객체를 쓰는 다른 메시·override와 사본 하나를 나눈다(9.9.3절
+        // PH9e4c). 실패해도 메시는 쓴다(물리 상태만 없다).
+        const ObjectHandle physicsAsset = meshValue.Value()->physicsAsset.Handle();
+        if (physicsAsset.IsNull()) {
+            return;
+        }
+
+        auto physics = AcquirePhysicsAssetShared(*ready.loader, registry, access, physicsAsset,
+                                                 *ready.allocator);
+        if (!physics) {
+            Log::Warning(LogSkinnedMeshLoad,
+                         "Skinned mesh {Asset} physics asset is not used: {Error}", ready.asset,
+                         ErrorCodeName(physics.Error()));
+            return;
+        }
+
+        made.Value()->physicsAsset = Move(physics.Value());
     });
     if (!opened) {
         error = opened.Error();
@@ -304,11 +368,13 @@ ReadSharedSkinnedMesh(const ComponentAssetReady& ready) noexcept {
 
 SkinnedMeshComponent::SkinnedMeshComponent(Allocator& allocator) noexcept
     : MeshComponent(allocator), skinnedAsset_(allocator), skinCacheUsage_(allocator),
-      componentSpace_(allocator), boneVisibility_(allocator), skinningHistory_(allocator),
-      morphWeights_(allocator), followers_(allocator), leaderBoneMap_(allocator),
-      followerVisibility_(allocator) {
+      physicsAssetOverride_(allocator), componentSpace_(allocator), boneVisibility_(allocator),
+      skinningHistory_(allocator), morphWeights_(allocator), followers_(allocator),
+      leaderBoneMap_(allocator), followerVisibility_(allocator) {
     // UE SkinnedMeshComponent.cpp:480 CanCharacterStepUpOn = ECB_Owner.
     canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Owner;
+    // UE SkinnedMeshComponent.cpp:505 SetCanEverAffectNavigation(false).
+    canEverAffectNavigation_ = false;
     // UE TG_PrePhysics·bCanEverTick(SkinnedMeshComponent.cpp:463–537 — ERD107): LOD 갱신.
     TickSettings& tick = PrimaryTick();
     tick.tick = true;
@@ -337,6 +403,7 @@ SkinnedMeshComponent::SetSkinnedAsset(const SoftObjectRef<SkinnedAsset>& asset) 
         RequestMeshLoad();
     }
 
+    OnSkinnedAssetReferenceChanged();
     return Result<void>::Success();
 }
 
@@ -401,6 +468,8 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
     MarkRenderStateDirtyIfPresent();
     // 소켓에 붙은 자식이 새 참조 pose를 따른다(38.6절).
     NotifyChildSocketsChanged();
+    // 파생이 메시에 묶은 값(단일 클립 binding — 38.10절)을 다시 만든다.
+    OnSkinnedMeshChanged();
     if (auto recreated = RecreateSystemStateNow(SystemStateKind::Physics); !recreated) {
         Log::Warning(LogSkinnedMeshLoad,
                      "Skinned mesh {Asset} physics state was not recreated: {Error}",
@@ -411,6 +480,7 @@ Result<void> SkinnedMeshComponent::OnLoadedMeshChanged() noexcept {
 }
 
 Result<void> SkinnedMeshComponent::ResetPoseState() noexcept {
+    OnPoseStateReset();
     // 숨김은 사본을 놓아도 남는다(UE는 해제·재등록에 숨김을 버리지 않는다 — 다시 넣을 때 본 수가
     // 같으면 그대로 쓴다).
     componentSpace_.Clear();
@@ -443,6 +513,8 @@ Result<void> SkinnedMeshComponent::ResetPoseState() noexcept {
     for (uint32 bone = 0; !keepVisibility && bone < bones.RawBoneCount(); ++bone) {
         (void)boneVisibility_.TryPushBack(BoneVisibility::Visible);
     }
+
+    ++boneVisibilityVersion_;
 
     return Result<void>::Success();
 }
@@ -551,6 +623,10 @@ int32 SkinnedMeshComponent::DesiredSyncLod() const noexcept {
 
 void SkinnedMeshComponent::SetSyncLod(int32 lod) noexcept {
     forcedLodModel_ = ClampLodIndex(lod + 1, 0, NumLods());
+}
+
+void SkinnedMeshComponent::SetSyncStreamedLod(int32 lod) noexcept {
+    syncStreamedLodModel_ = ClampLodIndex(lod + 1, 0, NumLods());
 }
 
 float SkinnedMeshComponent::MaxMorphBlendWeight() noexcept {
@@ -665,14 +741,46 @@ void SkinnedMeshComponent::OnTick(const TickContext& context) noexcept {
         return;
     }
 
+    // pose 평가(파생 — 단일 클립)는 LOD 뒤·skinning 전이다(UE TickPose → RefreshBoneTransforms).
+    // 물리 섞기가 있으면 skinning은 end physics가 한다(PhysicsModule 9.5절 PH9d2).
+    OnPoseTick(context);
+    if (DefersSkinningRefresh()) {
+        return;
+    }
+
+    RefreshPendingSkinning(context.frameIndex);
+}
+
+void SkinnedMeshComponent::RefreshPendingSkinning(uint64 frame) noexcept {
     if (skinningRefreshes_ == 0) {
         return;
     }
 
     --skinningRefreshes_;
-    if (auto refreshed = RefreshSkinning(context.frameIndex); !refreshed) {
+    if (auto refreshed = RefreshSkinning(frame); !refreshed) {
         Log::Warning(LogSkinnedMeshLoad, "Skinned mesh {Asset} skinning was not refreshed: {Error}",
                      skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+    }
+}
+
+void SkinnedMeshComponent::RefreshFollowersFromLeader(uint64 frame) noexcept {
+    if (!HasWorld()) {
+        return;
+    }
+
+    // follower Tick과 같은 순서다(pose 복사 → bounds 무효 → skinning — OnTick follower 갈래).
+    for (const ObjectHandle follower : followers_) {
+        (void)GetWorld().With<SkinnedMeshComponent>(
+            follower, [&](SkinnedMeshComponent& component) noexcept {
+                component.CopyLeaderPose(*this);
+                component.skinningRefreshes_ = 0;
+                component.InvalidateBounds();
+                if (auto refreshed = component.RefreshSkinning(frame); !refreshed) {
+                    Log::Warning(LogSkinnedMeshLoad,
+                                 "Skinned mesh {Asset} skinning was not refreshed: {Error}",
+                                 component.skinnedAsset_.asset, ErrorCodeName(refreshed.Error()));
+                }
+            });
     }
 }
 
@@ -888,6 +996,7 @@ bool SkinnedMeshComponent::IsBoneHiddenByName(Name bone) const noexcept {
 }
 
 void SkinnedMeshComponent::RebuildBoneVisibility() noexcept {
+    ++boneVisibilityVersion_;
     // 부모 번호가 자식보다 작다(BoneHierarchy 불변식)라 한 번 훑으면 된다. 명시 숨김은 그대로,
     // 나머지는 부모가 Visible이면 Visible, 아니면 HiddenByParent다(UE :2124–2163).
     for (usize bone = 0; bone < boneVisibility_.Size(); ++bone) {
@@ -981,6 +1090,7 @@ Result<void> SkinnedMeshComponent::OnRegister() noexcept {
     }
 
     RequestMeshLoad();
+    RequestPhysicsAssetLoad();
     return Result<void>::Success();
 }
 
@@ -988,6 +1098,8 @@ void SkinnedMeshComponent::OnUnregister() noexcept {
     // follower는 사본을 놓기 전에 연결을 끊는다(사본 변경이 follower를 다시 맞추지 않게).
     ReleaseLeaderLinks();
     ReleaseMeshLoad();
+    ReleasePhysicsAssetLoad();
+    loadedPhysicsAsset_.Reset();
     ClearLoadedSkinnedMesh();
     MeshComponent::OnUnregister();
 }

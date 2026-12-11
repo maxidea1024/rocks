@@ -132,6 +132,14 @@ bool MissingEditorOnlyStep(const TypeLease& lease, Span<const Guid> path) noexce
 Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& types,
                                const PrefabOverrideSet& set, bool cooked, OverridePlan& out,
                                AssetDiagnosticCode& rejection) noexcept {
+    const OverridePlanLayer layer{&archetype, Guid{}};
+    return BuildOverridePlan(Span<const OverridePlanLayer>(&layer, 1), types, set, cooked, out,
+                             rejection);
+}
+
+Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistry& types,
+                               const PrefabOverrideSet& set, bool cooked, OverridePlan& out,
+                               AssetDiagnosticCode& rejection) noexcept {
     rejection = AssetDiagnosticCode::None;
     out.set = &set;
     out.nodes.Clear();
@@ -139,28 +147,134 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
     out.roots.Clear();
     out.rootGuids.Clear();
     out.added.Clear();
-    const Span<const PrefabNodeInfo> info = archetype.NodeInfo();
-    const Span<const uint32> roots = archetype.Roots();
-    out.archetypeCount = static_cast<uint32>(info.Size());
-    const usize rootCapacity = roots.Size() + set.added.Size();
+    out.layerStarts.Clear();
+
+    // 층 모양은 호출자(펼치기)의 계약이다 — 어기면 크게 실패한다.
+    auto contract = [](const char* what) noexcept {
+        Log::Error(LogPrefabOverride, "Prefab override plan layers are malformed: {What}",
+                   StringView(what));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    };
+
+    if (layers.IsEmpty() || layers[0].archetype == nullptr || !(layers[0].attach == Guid{})) {
+        return contract("the main layer is missing or attached");
+    }
+
+    // 층 l(≥ 1)의 attach는 이 집합의 NestedInstance 추가 노드 NodeGuid 하나다(층끼리 겹치지
+    // 않는다).
+    auto nestedAdded = [&](const Guid& guid) noexcept {
+        for (uint32 index = 0; index < set.added.Size(); ++index) {
+            if (set.added[index].kind == PrefabAddedNodeKind::NestedInstance &&
+                set.addresses[set.archetypeNodes + index].node == guid) {
+                return index;
+            }
+        }
+
+        return MissingNode;
+    };
+    for (usize layer = 1; layer < layers.Size(); ++layer) {
+        if (layers[layer].archetype == nullptr || layers[layer].attach == Guid{}) {
+            return contract("a nested layer has no archetype or attach");
+        }
+
+        if (nestedAdded(layers[layer].attach) == MissingNode) {
+            return contract("a nested layer attach is not a nested instance added node");
+        }
+
+        for (usize earlier = 1; earlier < layer; ++earlier) {
+            if (layers[earlier].attach == layers[layer].attach) {
+                return contract("two nested layers share an attach");
+            }
+        }
+    }
+
+    // 실효 노드 번호: 층 원형 노드를 층 순서로 이어 붙인다.
+    if (!out.layerStarts.TryReserve(layers.Size())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    uint32 total = 0;
+    usize rootCount = 0;
+    for (const OverridePlanLayer& layer : layers) {
+        (void)out.layerStarts.TryPushBack(total);
+        total += layer.archetype->NodeCount();
+        rootCount += layer.archetype->Roots().Size();
+    }
+
+    out.archetypeCount = total;
+    const usize rootCapacity = rootCount + set.added.Size();
     if (!out.nodes.TryReserve(set.archetypeNodes) || !out.roots.TryReserve(rootCapacity) ||
         !out.rootGuids.TryReserve(rootCapacity) || !out.added.TryReserve(set.added.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    for (uint32 index = 0; index < set.archetypeNodes; ++index) {
-        auto found = archetype.FindNode(set.addresses[index].node);
-        (void)out.nodes.TryPushBack(found ? found.Value() : MissingNode);
+    // 주소 모호성(15.17절): 추가 노드 NodeGuid가 주 층 빈 경로 NodeGuid나 주 층 경로 머리와 같으면
+    // 그 NodeGuid로 시작하는 주소가 어느 층인지 갈리지 않는다.
+    // 층 원형(15.29.15절)은 층 표의 G로 시작하는 경로가 그 층 노드라 머리 검사에서 뺀다.
+    const PrefabArchetype& main = *layers[0].archetype;
+    auto inlineLayer = [&](const Guid& guid) noexcept {
+        for (const PrefabLayeredNested& entry : main.LayeredNested()) {
+            if (entry.node == guid) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    for (uint32 index = 0; index < set.added.Size(); ++index) {
+        const Guid& guid = set.addresses[set.archetypeNodes + index].node;
+        bool ambiguous = static_cast<bool>(main.FindNode(guid));
+        const Span<const PrefabArchetypePath> paths = main.Paths();
+        const bool inlined =
+            set.added[index].kind == PrefabAddedNodeKind::NestedInstance && inlineLayer(guid);
+        for (usize row = 1; row < paths.Size() && !ambiguous && !inlined; ++row) {
+            ambiguous = paths[row].path[0] == guid;
+        }
+
+        if (ambiguous) {
+            Log::Error(
+                LogPrefabOverride,
+                "Prefab override added node {Index} uses node id {NodeHigh}:{NodeLow}, which "
+                "the overridden archetype already uses; addresses would be ambiguous",
+                index, guid.high, guid.low);
+            rejection = AssetDiagnosticCode::PrefabDuplicateNodeGuid;
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
     }
+
+    // 원형 노드 주소 → 실효 노드 번호(경로 첫 원소가 추가 중첩 층이면 그 층 안 주소).
+    for (uint32 index = 0; index < set.archetypeNodes; ++index) {
+        const PrefabNodeAddress& address = set.addresses[index];
+        Span<const Guid> path = address.instancePath.View();
+        usize layer = 0;
+        for (usize candidate = 1; candidate < layers.Size() && !path.IsEmpty(); ++candidate) {
+            if (layers[candidate].attach == path[0]) {
+                layer = candidate;
+            }
+        }
+
+        if (layer != 0) {
+            path = path.Mid(1);
+        }
+
+        auto found = layers[layer].archetype->FindNode(path, address.node);
+        (void)out.nodes.TryPushBack(found ? out.layerStarts[layer] + found.Value() : MissingNode);
+    }
+
+    // 실효 노드 node의 층과 층 안 번호다.
+    auto locate = [&](uint32 node, usize& layer, uint32& local) noexcept {
+        layer = 0;
+        while (layer + 1 < layers.Size() && out.layerStarts[layer + 1] <= node) {
+            ++layer;
+        }
+
+        local = node - out.layerStarts[layer];
+    };
 
     // 삭제 표지: 사라진 노드 삭제는 목적 달성이라 넘긴다. 선언 subobject는 소유 객체가 늘 만든다.
     if (!set.removed.IsEmpty()) {
-        if (!out.skip.TryReserve(info.Size())) {
+        if (!out.skip.TryResize(total)) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        for (usize index = 0; index < info.Size(); ++index) {
-            (void)out.skip.TryPushBack(0);
         }
 
         for (const uint32 address : set.removed) {
@@ -169,7 +283,10 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
                 continue;
             }
 
-            if (info[node].kind == PrefabNodeKind::ClassSubobject) {
+            usize layer = 0;
+            uint32 local = 0;
+            locate(node, layer, local);
+            if (layers[layer].archetype->NodeInfo()[local].kind == PrefabNodeKind::ClassSubobject) {
                 Log::Error(LogPrefabOverride,
                            "Prefab override removes declared subobject node {Address}; remove its "
                            "owner instead",
@@ -195,7 +312,33 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
     for (uint32 index = 0; index < set.added.Size(); ++index) {
         const PrefabAddedNode& node = set.added[index];
         AddedNodePlan plan;
-        if (node.kind == PrefabAddedNodeKind::Object) {
+        if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+            // 추가 중첩 인스턴스는 그 층이 노드다(펼치기). 층이 없으면 spawn 검사가 먼저 거부하는
+            // 경우다(P6-D8) — 여기 오면 계약 위반이다.
+            const Guid& guid = set.addresses[set.archetypeNodes + index].node;
+            for (usize layer = 1; layer < layers.Size(); ++layer) {
+                plan.layer = layers[layer].attach == guid ? static_cast<uint32>(layer) : plan.layer;
+            }
+
+            // 층을 넘긴 호출(펼치기)은 NestedInstance마다 층을 줘야 한다 — 빠지면 호출자 잘못이다.
+            if (plan.layer == MissingNode && layers.Size() > 1) {
+                return contract("a nested instance added node has no layer");
+            }
+
+            // 층 원형은 그 층을 이미 원형 노드로 펼쳐 두었다(spawn이 표와 집합을 맞췄다).
+            if (plan.layer == MissingNode && inlineLayer(guid)) {
+                plan.layer = InlineLayer;
+            }
+
+            if (plan.layer == MissingNode) {
+                Log::Error(LogPrefabOverride,
+                           "Prefab override added node {Index} is a nested prefab instance, which "
+                           "an instance cannot apply",
+                           index);
+                rejection = AssetDiagnosticCode::PrefabOverridePathInvalid;
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+        } else if (node.kind == PrefabAddedNodeKind::Object) {
             auto lease = types.Acquire(node.type);
             if (!lease && lease.Error() == ErrorCode::TypeMismatch) {
                 Log::Error(LogPrefabOverride,
@@ -264,12 +407,20 @@ Result<void> BuildOverridePlan(const PrefabArchetype& archetype, TypeRegistry& t
         (void)out.added.TryPushBack(Move(plan));
     }
 
-    // 실효 루트: 루트는 Outer가 그래프 밖이라 직접 표지로만 지워진다. 추가 루트는 그 뒤 주소
-    // 순이다.
-    for (const uint32 root : roots) {
-        if (out.skip.IsEmpty() || out.skip[root] == 0) {
-            (void)out.roots.TryPushBack(root);
-            (void)out.rootGuids.TryPushBack(info[root].node);
+    // 실효 루트: 루트는 Outer가 그래프 밖이라 직접 표지로만 지워진다. 층 순서대로 층 원형 루트,
+    // 그다음 추가 루트 주소 순이다.
+    for (usize layer = 0; layer < layers.Size(); ++layer) {
+        const PrefabArchetype& archetype = *layers[layer].archetype;
+        for (const uint32 root : archetype.Roots()) {
+            const uint32 node = out.layerStarts[layer] + root;
+            if (!out.skip.IsEmpty() && out.skip[node] != 0) {
+                continue;
+            }
+
+            const Guid entity = archetype.NodeEntity(root);
+            (void)out.roots.TryPushBack(node);
+            (void)out.rootGuids.TryPushBack(
+                layer == 0 ? entity : DerivePrefabEntityId(layers[layer].attach, entity));
         }
     }
 
@@ -299,8 +450,8 @@ OverrideApply::OverrideApply(Allocator& allocator, ObjectRegistry& registry,
       skippedFlags_(skippedFlags), cooked_(cooked),
       editorFlags_(cooked ? static_cast<uint32>(FieldFlags::EditorOnly) : 0u),
       requiredHooks_(requiredHooks), sink_(issues), local_(allocator), pending_(allocator),
-      added_(allocator), created_(allocator), effective_(allocator), suffixes_(allocator),
-      roots_(allocator), bodyReported_(allocator) {
+      added_(allocator), created_(allocator), effective_(allocator), addedSubobjects_(allocator),
+      issueNodes_(allocator), suffixes_(allocator), roots_(allocator), bodyReported_(allocator) {
     if (sink_ == nullptr) {
         sink_ = &local_;
     }
@@ -347,21 +498,60 @@ Result<void> OverrideApply::AddBodyIssue(usize node) noexcept {
     issue.kind = PrefabOverrideEntryKind::Removed;
     issue.entry = PrefabOverrideBodyEntry;
     issue.node = NodeGuid(node);
-    if (!sink_->TryPushBack(issue)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto pushed = PushIssue(issue, static_cast<uint32>(node)); !pushed) {
+        return pushed;
     }
 
     bodyReported_[node] = 1;
     return Result<void>::Success();
 }
 
-Result<void> OverrideApply::ReportBodyReferences(const WorldBodyStage& stage) noexcept {
-    // 원형 본문 노드 수 = 노드 정보 수다(원형 계약 — 다르면 호출자 잘못이다).
-    if (stage.NodeCount() != info_.Size()) {
+Span<const ObjectHandle> OverrideApply::AddedSubobjects(uint32 index) const noexcept {
+    if (index >= addedSubobjects_.Size()) {
+        return {};
+    }
+
+    const CreatedRange range = addedSubobjects_[index];
+    return created_.View().Slice(range.start, range.count);
+}
+
+uint32 OverrideApply::EffectiveOf(uint32 address) const noexcept {
+    const uint32 archetypeNodes = plan_.set->archetypeNodes;
+    if (address > archetypeNodes) {
+        return plan_.archetypeCount + (address - archetypeNodes - 1);
+    }
+
+    return plan_.nodes[address - 1];
+}
+
+Result<void> OverrideApply::PushIssue(const PrefabOverrideIssue& issue, uint32 node) noexcept {
+    PrefabOverrideIssue placed = issue;
+    // 원형 노드는 그 경로 번호, 추가 노드는 0(그 집합 층), 원형에 없는 주소는 PrefabIssueNoPath다.
+    // 번호 표가 없으면(펼치기) 0이다.
+    if (nodePaths_.IsEmpty()) {
+        placed.path = 0;
+    } else if (node == MissingNode) {
+        placed.path = PrefabIssueNoPath;
+    } else {
+        placed.path = node < nodePaths_.Size() ? nodePaths_[node] : 0;
+    }
+
+    if (!sink_->TryPushBack(placed) || !issueNodes_.TryPushBack(node)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> OverrideApply::ReportBodyReferences(const WorldBodyStage& stage,
+                                                 uint32 layer) noexcept {
+    // 층 본문 노드 수 = 그 층 원형 노드 수다(원형 계약 — 다르면 호출자 잘못이다).
+    if (layer >= plan_.layerStarts.Size() || stage.NodeCount() != plan_.LayerCount(layer)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    for (usize node = 0; node < info_.Size(); ++node) {
+    const uint32 start = plan_.layerStarts[layer];
+    for (usize node = 0; node < stage.NodeCount(); ++node) {
         auto summary = stage.NodeSummary(node);
         if (!summary) {
             return Result<void>::Failure(summary.Error());
@@ -371,12 +561,25 @@ Result<void> OverrideApply::ReportBodyReferences(const WorldBodyStage& stage) no
             continue;
         }
 
-        if (auto added = AddBodyIssue(node); !added) {
+        if (auto added = AddBodyIssue(start + node); !added) {
             return added;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> OverrideApply::ApplyStaged(ConstructionContext& transaction,
+                                        Span<const ObjectHandle> nodes) noexcept {
+    if (nodes.Size() != plan_.archetypeCount || info_.Size() != plan_.archetypeCount) {
+        Log::Error(LogPrefabOverride,
+                   "Prefab override apply was given {Nodes} staged nodes and {Info} node info "
+                   "entries for a plan of {Count} archetype nodes",
+                   nodes.Size(), info_.Size(), plan_.archetypeCount);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Run(transaction, nodes);
 }
 
 Result<void> OverrideApply::AfterApply(ConstructionContext& transaction,
@@ -555,8 +758,9 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
     const PrefabOverrideSet& set = *plan_.set;
     added_.Clear();
     created_.Clear();
+    addedSubobjects_.Clear();
     suffixes_.Clear();
-    if (!added_.TryResize(set.added.Size())) {
+    if (!added_.TryResize(set.added.Size()) || !addedSubobjects_.TryResize(set.added.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -565,8 +769,9 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
         const AddedNodePlan& plan = plan_.added[index];
         const EntryRef entry{PrefabOverrideEntryKind::Added, index};
         const uint32 address = set.archetypeNodes + index + 1;
-        // Cooked에서 걷어 낸 노드는 진단 없이 만들지 않는다(13.6.4절).
-        if (plan.stripped) {
+        // Cooked에서 걷어 낸 노드는 진단 없이 만들지 않는다(13.6.4절). 추가 중첩 인스턴스는 그
+        // 층이 노드다(객체가 없다 — 15.16절).
+        if (plan.stripped || node.kind == PrefabAddedNodeKind::NestedInstance) {
             continue;
         }
 
@@ -634,6 +839,8 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
         }
 
         // Required 검사 대상은 만든 객체 전부다(선언 subobject는 노드로 묶지 않아도 만들어졌다).
+        addedSubobjects_[index] = CreatedRange{static_cast<uint32>(created_.Size() + 1),
+                                               static_cast<uint32>(made.Value())};
         if (!created_.TryPushBack(created.Value()) ||
             !created_.TryAppend(Span<const ObjectHandle>(declared, made.Value()))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -787,8 +994,8 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
     issue.kind = entry.kind;
     issue.entry = entry.index;
     issue.node = plan_.set->addresses[address - 1].node;
-    if (!sink_->TryPushBack(issue)) {
-        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    if (auto pushed = PushIssue(issue, EffectiveOf(address)); !pushed) {
+        return pushed;
     }
 
     // Cooked는 고아·검토를 spawn 실패로 바꾼다(13.6.4절 — 진단은 붙인 뒤다). 고치기(이름 겹침)·

@@ -1,6 +1,6 @@
 ## 26. 에디터 견본 탭과 선행 부품(UW4w — 9.1절)
 
-- 수명: Outliner·Content Browser 견본 탭은 Rocks Strata ST8·ST9a에서 실제 패널로 옮긴 뒤 갤러리에서 지운다([Rocks Strata](../RocksStrata/12-OtherDocRevisions.ko.md) 12.2). 그때까지 일반 부품(분할 막대·열 머리·검색 상자 등)의 실사용 견본이다. Content Browser 견본은 Rocks Strata ST8a6(2026-12-08)에서 지웠다 — 실제 패널은 `Engine/Source/Editor/AssetBrowser`([Rocks Strata](../RocksStrata/22-AssetBrowser.ko.md) 22장). 26.12절과 그 self-test 서술은 기록으로 남긴다.
+- 수명: Outliner·Content Browser 견본 탭은 Rocks Strata ST8·ST9a에서 실제 패널로 옮긴 뒤 갤러리에서 지운다([Rocks Strata](../RocksStrata/12-OtherDocRevisions.ko.md) 12.2). 그때까지 일반 부품(분할 막대·열 머리·검색 상자 등)의 실사용 견본이다. Content Browser 견본은 Rocks Strata ST8a6(2026-12-08)에서 지웠다 — 실제 패널은 `Engine/Source/Editor/AssetBrowser`([Rocks Strata](../RocksStrata/22-AssetBrowser.ko.md) 22장). 26.12절과 그 self-test 서술은 기록으로 남긴다. Outliner 견본은 Rocks Strata ST9a5(2026-12-09)에서 지웠다 — 실제 패널은 `Engine/Source/Editor/LevelEditor`([Rocks Strata](../RocksStrata/24-LevelOutliner.ko.md) 24장). 26.11절과 그 self-test 서술(190–193·204·255·283)도 기록으로 남긴다.
 
 외부 작업(ChatGPT, 2026-11-30 — 커밋하지 않은 채 남김)이 갤러리에 Outliner·Content Browser 견본 탭, 오류 팝업 자동 열기 옵션, 스포이드 "Esc" 안내의 툴팁 이동, 창 작업 영역 가운데 배치를 더했다. 사용자는 실행해 보고 모두 정상 동작한다고 확인했고(2026-12-01), 리뷰(엔진 쪽 2건 + UiDemo 22건) 뒤 "리뷰 지적 다 반영하고 이어서 진행해"라고 정했다. 이 장은 그 반영의 설계다.
 
@@ -103,6 +103,8 @@
 - 시험: 오른쪽·왼쪽 네 경우·자식 없음·부모 이동·접힌 맨 위 항목의 왼쪽(그대로), Shift 하위 펼치기·접기, Alt 무시, 단추 누름은 선택 그대로·행 다른 자리는 고름, 배치 중 다시 채우기·ExpandAll 미룸, 펼침 알림·모두 펼치기 합집합.
 
 ### 26.11 견본 Outliner(UW4w10 — UE `SSceneOutliner` 액터 보기)
+
+> Rocks Strata ST9a5(2026-12-09)에서 지웠다 — 실제 패널은 `Engine/Source/Editor/LevelEditor`([Rocks Strata](../RocksStrata/24-LevelOutliner.ko.md) 24장). 아래는 기록이다. 확인은 옮겨 간다: 트리·검색·열·제자리 이름 편집·문맥 메뉴·끌어 붙이기는 EditorTests `Outliner*`와 Strata self-test(`OutlinerView::CheckLevelFlow` — 레벨 만들기부터 다시 열기까지), 펼침 화살표 Shift 재귀(255)는 EngineTests `EditorBasicsTests`, 행 hover 바탕(283)은 견본 행 전용 칠하기(갤러리 불투명도 상수)라 견본과 함께 은퇴했다. 견본 전용 이름 표(`SampleNames`)와 아이콘(`Icons/UiDemo/Outliner`)도 지웠다.
 
 - **구조**(UE `SSceneOutliner` 위에서 아래로): 위 줄 = 검색 상자(`SearchBox`, 힌트 "Search...") + 설정 버튼(⚙ `Common/Settings` — 메뉴: "Sort by Name" 체크·"Show Type Column" 체크), 열 머리(`HeaderRow` — [보이기 눈(고정 24, 글자 없음, 정렬·숨기기 불가)] [Item Label(채움, 정렬)] [Type(고정 120, 정렬, 숨기기)], 열 선택 메뉴 켬), `TreeView`(여러 선택), 바닥 줄. 바닥 줄 문구는 UE `ActorBrowsingMode.cpp` 354–383행 다섯 가지 그대로다: "N actors", "N actors (M selected)", "No matching actors (T total)", "Showing N of T actors (M selected)", "Showing N of T actors". 수는 액터만 센다(World·폴더 제외).
 - **견본 데이터**(Rocks 클래스 이름 — 엔진에 있는 액터 클래스만): World "Untitled" 아래 폴더 "Lighting"(DirectionalLight·SkyLight·HeightFog·PointLight), "Gameplay"(PlayerStart·DecalActor), "Geometry"(StaticMeshActor "Floor"·"Cube"·"Sphere"·"Lighthouse"), 빈 폴더 "Empty", World 바로 아래 StaticMeshActor "SM_Rock". 형식 열은 클래스 이름("Folder"·"World" 포함 — UE와 같다). 아이콘: 폴더·펼침·눈·설정은 엔진 공용(`Common/Folder`·`FolderOpen`·`CaretRight`·`CaretDown`·`Visible`·`Hidden`·`Settings`), 액터 종류는 데모 아이콘(26.13 D3 — `UiDemo/` 접두로 옮기는 것은 UW4w12).

@@ -1,0 +1,112 @@
+#pragma once
+
+#include <Core/Math/RandomStream.h>
+#include <Core/Math/Vector3.h>
+#include <Core/Memory/UniquePtr.h>
+#include <Core/Optional.h>
+#include <Core/Result.h>
+#include <Navigation/NavAgentSettings.h>
+#include <Navigation/NavAreaTable.h>
+#include <World/Navigation/NavLocation.h>
+#include <Navigation/NavMeshGenerationSettings.h>
+#include <World/Navigation/NavPathQuery.h>
+#include <World/Navigation/NavPathResult.h>
+#include <World/Navigation/NavQueryFilter.h>
+#include <World/Navigation/NavRaycastResult.h>
+
+namespace rocks {
+
+// 지은 navmesh다(Docs/Design/Navigation 3장·4.2절 — UE ARecastNavMesh의 navmesh 데이터와 질의).
+// NavMeshBuilder::Build가 만든다. Detour navmesh, 게임 스레드 질의 context(node pool
+// maxSearchNodes), 원점, 지을 때 쓴 설정 사본을 소유하는 이동 전용 객체다. 기본 생성·이동된 원본은
+// 빈 navmesh다 (IsValid 거짓 — 질의는 Error·NotReady와 Warning).
+//
+// 위치 인자·결과는 Rocks 월드 좌표(double, cm)다. 안에서는 원점 상대 float(Recast 좌표)로 바꾼다
+// (1.3절 — 원점에서 41 km 안이면 0.5 cm 간격).
+//
+// 스레드: 질의는 내부 질의 context를 고치므로 한 스레드(게임 스레드)에서만 부른다(비동기 질의는
+// NV6).
+//
+// filter(3.6절): 질의 filter 인자(경로는 NavPathQuery::filter)가 null이면 지을 때 area 표로 만든
+// 기본 filter다(area마다 기본 이동·진입 비용, Null 제외). 모르는 area 이름·비유한 덮어쓰기 값은
+// 경로·raycast Invalid, 투영·임의 점 InvalidArgument다(Warning은 navmesh마다 한 번).
+//
+// 사용 예:
+//   Result<NavMesh> built = NavMeshBuilder::Build(geometry, bounds, agent, generation, areas);
+//   if (!built) { ... }
+//   NavMesh navMesh = Move(built.Value());
+//   NavPathQuery query;
+//   query.start = from;
+//   query.end = to;
+//   NavPathResult path = navMesh.FindPath(query);
+//   if (path.result == NavQueryResult::Success) { /* path.path.points */ }
+class ROCKS_NAVIGATION_API NavMesh {
+public:
+    // 내부 상태다(Detour 형식을 숨긴다 — Private/NavMeshState.h).
+    struct State;
+
+    NavMesh() noexcept;
+    explicit NavMesh(UniquePtr<State> state) noexcept;
+    NavMesh(NavMesh&& other) noexcept;
+    NavMesh& operator=(NavMesh&& other) noexcept;
+    ~NavMesh();
+
+    NavMesh(const NavMesh&) = delete;
+    NavMesh& operator=(const NavMesh&) = delete;
+
+    bool IsValid() const noexcept;
+
+    // navmesh 원점(Rocks 월드 좌표)이다. Recast에는 이 점을 뺀 상대 좌표를 넘긴다. 빈 navmesh는
+    // 0이다.
+    Vec3d Origin() const noexcept;
+    // 지을 때 쓴 설정이다. 빈 navmesh는 기본값이다.
+    NavAgentSettings Agent() const noexcept;
+    NavMeshGenerationSettings Generation() const noexcept;
+    // 지을 때 쓴 area 표다(3.6절). 빈 navmesh는 기본 area만 있는 표다.
+    const NavAreaTable& Areas() const noexcept;
+    // 다각형의 area 번호·flag다(UE ARecastNavMesh::GetPolyAreaID·GetPolyFlags). 실패:
+    // InvalidArgument(이 navmesh의 다각형이 아닌 ref), NotReady(빈 navmesh).
+    Result<uint8> PolyArea(NavPolyRef poly) const noexcept;
+    Result<uint16> PolyFlags(NavPolyRef poly) const noexcept;
+    // 다각형이 있는 tile 수다.
+    uint32 TileCount() const noexcept;
+    // tile 자리 수다(4.10절 NV4a2 — 경계 격자 tile 수 × 2). 빈 navmesh는 0이다.
+    uint32 TilePoolSize() const noexcept;
+    // navmesh 판이다(지을 때 1 — NavMeshBuilder::CommitTiles 묶음마다 1 오른다). 빈 navmesh는
+    // 0이다.
+    uint64 Version() const noexcept;
+
+    // 경로를 찾는다(3.2절 — 시작·끝 투영, A*, string pulling). 결과 상태와 표지는 NavPathResult를
+    // 본다. 비유한 위치·음수 범위·음수(또는 NaN) 비용 상한·잘못된 filter는 Invalid다. 경로 비용은
+    // A* 누적 filter 비용이다(다각형 하나 경로는 직선 거리 × 그 area 이동 비용).
+    NavPathResult FindPath(const NavPathQuery& query) noexcept;
+
+    // 점을 범위 안 가장 가까운 다각형 위 가장 가까운 점에 투영한다(3.3절 — UE
+    // ProjectPointToNavigation). extent가 없으면 agent 기본 범위(높이에 수직 보정을 더한다).
+    // 실패: InvalidArgument(비유한 점·음수 범위), NotFound(범위 안에 다각형 없음), NotReady(빈
+    // navmesh).
+    Result<NavLocation> ProjectPoint(const Vec3d& point, const Optional<Vec3d>& extent = {},
+                                     const NavQueryFilter* filter = nullptr) noexcept;
+
+    // start에서 end로 navmesh 위를 걷는 raycast다(3.4절 — UE NavMeshRaycast). 시작점은 기본 범위
+    // 안에서 그 점을 수평으로 품는 다각형에 놓는다. 비유한 위치는 Invalid, 빈 navmesh는 Error다.
+    NavRaycastResult Raycast(const Vec3d& start, const Vec3d& end,
+                             const NavQueryFilter* filter = nullptr) noexcept;
+
+    // origin에서 이어진 다각형 가운데 반경 radius(cm) 원과 닿는 것을 면적 비례로 골라 그 안 임의
+    // 점을 돌려준다(3.5절 — UE GetRandomReachablePointInRadius). 점은 원 밖일 수 있다(고른 다각형이
+    // 원과 닿기만 하면 된다). random은 호출 동안만 쓴다(같은 상태면 같은 점). 실패:
+    // InvalidArgument(비유한 origin·음수·비유한 반경), NotFound(origin 투영 실패·Detour 실패),
+    // NotReady(빈 navmesh).
+    Result<NavLocation>
+    RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
+                                 const NavQueryFilter* filter = nullptr) noexcept;
+
+private:
+    // 모듈 안과 시험이 Detour 상태를 본다(Private/NavMeshState.h).
+    friend struct NavMeshInternal;
+
+    UniquePtr<State> state_;
+};
+
+} // namespace rocks

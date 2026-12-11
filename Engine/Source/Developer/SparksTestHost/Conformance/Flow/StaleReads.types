@@ -89,8 +89,8 @@
 194:17-194:18 Identifier Test:Main.Door
 194:21-194:28 Identifier Test:Main.Door
 198:9-198:10 Identifier Test:Main.Door
-202:9-202:10 Identifier Rocks.SphereCollider?
-202:20-202:38 Await float
+202:9-202:10 Identifier Rocks.SphereComponent?
+202:26-202:44 Await float
 207:13-207:18 Binary int
 207:13-207:14 Identifier int
 207:17-207:18 IntegerLiteral int

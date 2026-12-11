@@ -25,7 +25,7 @@ class Door : ScriptableComponent {
     on Destroy() {
     }
 
-    on TriggerEnter(other: Actor, trigger: Collider) {
+    on TriggerEnter(other: Actor, trigger: PrimitiveComponent) {
         _ = other;
         _ = trigger;
     }
@@ -33,7 +33,7 @@ class Door : ScriptableComponent {
     on TriggerExit(_: Actor) {
     }
 
-    on CollisionEnter(_: Actor, hit: Hit) {
+    on CollisionEnter(_: Actor, hit: HitResult) {
         _ = hit;
     }
 

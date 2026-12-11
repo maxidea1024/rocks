@@ -17,7 +17,7 @@
     - 새 런타임 모듈 `ScriptWorld`(World + ScriptRuntime 의존)에 `ScriptableComponent`, 스크립트 session 소유 객체, World별 단계 연결을 둔다.
     - ScriptRuntime은 World를 모르는 채로 둔다(ReflectionTestFixtures만으로 시험).
     - World는 Sparks를 모른다. World에 더하는 것은 엔진 단계 값(EI3a)과 일반 외부 instance 수명 통로(EI3b1)뿐이다.
-    - 기능 bridge 방침: World만 쓰는 bridge는 ScriptWorld에 둔다. 다른 모듈 의존을 더하는 bridge는 `Script<기능>` 모듈로 따로 둔다(물리 hook은 `ScriptPhysics`, EI4 에셋·Spawn, EI5 입력·Tag). ScriptWorld의 의존이 늘지 않게 하기 위해서다.
+    - 기능 bridge 방침: World만 쓰는 bridge는 ScriptWorld에 둔다. 다른 모듈 의존을 더하는 bridge는 `Script<기능>` 모듈로 따로 둔다(EI4 에셋·Spawn, EI5 입력·Tag — 물리 hook은 overlap·hit 발행 자리가 World 모듈이라 ScriptWorld에 둔다, 15장 19.9절). ScriptWorld의 의존이 늘지 않게 하기 위해서다.
   - **소유 계층(검토 필수 1):**
     - SL 9.1절과 종료 표(SD20)에 따르면 travel은 이전 World만 끝내고 session은 유지한다. CloseSession은 Tryout Stop·process 종료 때만 한다.
     - 그래서 ScriptRuntime·VmSession·모듈 적재·클래스 등록은 World 위에 있는 스크립트 session 소유 객체(`ScriptSession` — ScriptWorld)가 가진다. 이 객체는 게임 session 또는 Tryout session 계층이 소유한다.
@@ -34,8 +34,8 @@
     | EI3c Delegate C1–C4 | SE-C1–C4(Core `Delegate`·`MulticastDelegate`): 생존 판정을 밖에서 주는 회수 가능 대상(handle generation), `TryAdd`의 상한 compact, 단일 pass compact, `CompactDead`·`Stats`. compact는 할당하지 않는다. Core만 바꾸므로 a·b와 무관하다(순서상 d 앞). **끝(개정 96) — CU3 EV0·EV1b가 먼저 구현했다(13장 16절)** |
     | EI3d1 native 이벤트 연결 | SE-R2·W8. host가 Event 참조를 묶는다(`ScriptAssignable` 검사 — EI2g가 미룬 몫). `on Target.Died()`의 발행자는 엔진 객체다. 그 `Event<…>` 필드(`MulticastDelegate`)에 session 연결 항목을 C1 대상으로 넣는다. 엔진 `Broadcast`는 그 자리에서 C++ 구독자를 부르고, Sparks 몫은 `VmSession::Emit` 항목 하나로 기록한다(SL 5.4절 SD78 — 순회 밖이면 다음 단계로 이월·재검증). 연결 해제는 Detach·원천 변경·CloseSession이다. 확장·World·물리 이벤트 slot 표는 그 이벤트를 내는 엔진 기능이 생길 때 더한다 |
     | EI3d2 Sparks 이벤트의 엔진 노출 | Sparks 클래스의 `event`를 엔진 `FieldKind::Event`(`ScriptAssignable`)로 등록한다(ScriptClasses — 지금은 등록하지 않는다). 그러면 C++ 구독자가 연결할 수 있고, Sparks `emit` 항목이 C++ handler에도 전달된다(SL 5.4절 전달 순회). 객체 밖 Event 필드의 저장 형태는 ExternalFieldStorage의 미정 항목과 함께 정한다 |
-    | EI3e 엔진 변경 → VM Changed | SE-R7. EI2f11을 이 단계로 옮긴다(05장 표에 표시 — 따로 구현하지 않는다). 스크립트 객체의 엔진 경로 쓰기(Registry 통지)가 VM Changed 자리를 낸다(엔진 batch 하나가 조각 하나 — SL 5.3절). native 필드의 `on Target.Hp.Changed`는 변경 통지 구독(CN 구독 API — 대상 FieldId)으로 잇는다. 계산 속성 `Changed`(B35)는 getter가 읽는 통지 대상으로 구독한다 |
-    | EI3f 그 밖의 스크립트 수명 타입 | SE-W4 나머지: Actor 파생 Sparks 클래스의 Actor 순서, `WorldService`(스크립트 서비스), `LevelScript`(LevelScript LD8 순서), World 이벤트 proxy(`on World.X`), 물리 hook(`on TriggerEnter` 등 — EI3a의 물리 이벤트 batch 자리, `ScriptPhysics`). 수명 통로는 b1 것을 그대로 쓰고 타입별 순서만 더한다 |
+    | EI3e 엔진 변경 → VM Changed | SE-R7. EI2f11을 이 단계로 옮긴다(05장 표에 표시 — 따로 구현하지 않는다). 스크립트 객체의 엔진 경로 쓰기(Registry 통지)가 VM Changed 자리를 낸다(엔진 batch 하나가 조각 하나 — SL 5.3절). native 필드의 `on Target.Hp.Changed`는 변경 통지 구독(CN 구독 API — 대상 FieldId)으로 잇는다. 계산 속성 `Changed`(B35)는 getter가 읽는 통지 대상으로 구독한다. 세부는 18절(e1a·e1b·e2 — reload Tick 재등록은 EI6으로) |
+    | EI3f 그 밖의 스크립트 수명 타입(15장 19절) | SE-W4 나머지: Actor 파생 Sparks 클래스의 Actor 순서, `WorldService`(스크립트 서비스), `LevelScript`(LevelScript LD8 순서), World 이벤트 proxy(`on World.X`), 물리 hook(`on TriggerEnter` 등 — EI3a의 물리 이벤트 batch 자리, `ScriptPhysics`). 수명 통로는 b1 것을 그대로 쓰고 타입별 순서만 더한다 |
     | EI3g 공유 등록·추적 | 클래스 등록을 TypeRegistry 단위로 공유한다(04장 "알려진 한계"). 여러 Registry(travel 뒤 World·편집기·Tryout World)에 대해 handle의 Registry로 runtime을 찾는 dispatch와 runtime별 캡처를 둔다. travel 시나리오를 연다. Trace 채널 `script`(SE-B8)를 더한다. 편집기 핫 리로드(EI6) 앞에 둔다 |
 
   - **순서의 이유:**

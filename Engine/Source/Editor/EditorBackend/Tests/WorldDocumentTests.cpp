@@ -844,6 +844,10 @@ TEST(WorldDocument_UnrecordedEntryPoints) {
     REQUIRE(actor);
     auto parent = world.AddComponent<SceneComponent>(actor.Value());
     REQUIRE(parent);
+    // 루트가 있어야 더한 child가 루트가 되지 않아 지울 수 있다(17.11절 c3 개정 20).
+    REQUIRE(world.With<Actor>(actor.Value(), [&](Actor& value) noexcept {
+        return value.SetRootComponent(parent.Value());
+    }));
 
     uint64 seen = document.Revision();
     auto child = AddComponentRecorded<SceneComponent>(history, world, actor.Value());

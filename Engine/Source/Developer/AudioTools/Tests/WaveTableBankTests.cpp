@@ -506,8 +506,8 @@ TEST(WaveTableBank_InvalidSettings) {
     CHECK(scene.Rebuild().Error() == ErrorCode::InvalidArgument);
 }
 
-// tables bulk 왕복(두 비트 깊이·finalValue)과 손상(머리·길이·비트 깊이·NaN), LoadTables 재사용·
-// NotReady.
+// tables bulk 왕복(두 비트 깊이·finalValue)과 손상(머리·길이·비트 깊이·NaN·표본 0개), LoadTables
+// 재사용· NotReady.
 TEST(WaveTableBank_TablesBulk) {
     SystemAllocator allocator;
     WaveTableBankData data(allocator);
@@ -566,6 +566,16 @@ TEST(WaveTableBank_TablesBulk) {
     REQUIRE(longer.TryAppend(bytes.View()));
     REQUIRE(longer.TryPushBack(uint8{0}));
     CHECK(DecodeWaveTableBankTables(allocator, longer.View(),
+                                    audio::WaveTableSampleMode::FixedResolution, 0, true)
+              .Error() == ErrorCode::CorruptData);
+    // 표본 0개 표(빌드가 만들지 않는다 — f10c 리뷰).
+    WaveTableBankData emptyData(allocator);
+    audio::WaveTableData none(allocator);
+    REQUIRE(none.Assign(audio::WaveTableBitDepth::Float, Span<const float>(), 0.0f));
+    REQUIRE(emptyData.tables.TryPushBack(Move(none)));
+    Array<uint8> emptyBytes(allocator);
+    REQUIRE(EncodeWaveTableBankTables(emptyData, emptyBytes));
+    CHECK(DecodeWaveTableBankTables(allocator, emptyBytes.View(),
                                     audio::WaveTableSampleMode::FixedResolution, 0, true)
               .Error() == ErrorCode::CorruptData);
 

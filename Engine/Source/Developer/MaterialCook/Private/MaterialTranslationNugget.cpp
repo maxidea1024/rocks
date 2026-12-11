@@ -622,6 +622,12 @@ bool ProgramStep(const IrValue& step) noexcept {
         return step.type.scalar == material::IrScalar::Texture && step.operandCount == 0;
     }
 
+    // subsurface profile은 Float 스칼라 잎이다(즉시값은 asset id — Renderer 32.6.5절).
+    if (step.op == material::IrOp::SubsurfaceProfile) {
+        return step.type.scalar == material::IrScalar::Float && step.type.rows <= 1 &&
+               step.type.components == 1 && step.operandCount == 0;
+    }
+
     const bool leaf = step.op == material::IrOp::Constant || step.op == material::IrOp::Parameter;
     return (leaf || material::IsMaterialConstantProgramOp(step.op)) &&
            (!leaf || step.operandCount == 0) &&

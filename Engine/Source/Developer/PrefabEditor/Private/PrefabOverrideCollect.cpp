@@ -11,6 +11,7 @@
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabResolve.h>
 #include <Serialization/Archive.h>
 #include <Serialization/Record.h>
 #include <Platform/Fatal.h>
@@ -131,10 +132,18 @@ public:
 
     Result<void> Run(AssetDiagnosticCode& code) noexcept;
 
+    // 주소 번호 대응(handle → 주소 번호)이다 — Run 성공 뒤 수집 입력의 numbers로 옮긴다.
+    HashMap<ObjectHandle, uint32>& Numbers() noexcept {
+        return numbers_;
+    }
+
 private:
     Result<void> CheckNodes(AssetDiagnosticCode& code) noexcept;
     Result<void> CollectRemoved(AssetDiagnosticCode& code) noexcept;
     Result<void> BuildTables() noexcept;
+    // spawned의 NestedInstance 추가 노드를 그 상대 순서로 추가 노드 맨 앞에 그대로 낸다(층 원형 —
+    // Docs/Design/Prefab 15.29.15절, 객체가 없어 handle은 null·lease는 빈다).
+    Result<void> EmitNestedInstances() noexcept;
     // 추가 노드를 모아 주소 표·번호에 더한다(13.7.2절).
     Result<void> CollectAdded(AssetDiagnosticCode& code) noexcept;
     // handle을 추가 노드로 더한다. node가 0이면 NodeGuid를 정한다(선언 subobject는 파생 식, 그
@@ -149,6 +158,10 @@ private:
     Result<void> CheckRooted(AssetDiagnosticCode& code) noexcept;
     // 최상위 root(원형 기준)를 정하고 원형 최상위 root를 노드에 붙인 변경을 진단한다.
     Result<void> FindTopRoots() noexcept;
+    // 앵커 있는 원형 root(원형 노드 node)의 앵커 frame이 그 노드 경로 frame
+    // (MakePrefabPathAnchorFrame)과 다른지 보고 다르면 센다(15.27절 PF6d3 리뷰 반영 — 그 relative는
+    // 다른 공간 값이라 다시 spawn하면 다른 자리에 놓인다). 앵커가 없으면 아무것도 안 한다.
+    Result<void> CheckAnchorFrame(ObjectHandle root, usize node) noexcept;
     // 인스턴스 root component의 지금 부착 부모다.
     Result<ObjectHandle> InstanceParent(ObjectHandle root) noexcept;
     // 추가 노드 index의 Record를 만든다(Event 바인딩은 진단).
@@ -216,6 +229,9 @@ private:
     // 원형에서 붙어 있던 root 중 인스턴스에서 떼었고 앵커가 없는 것이다(배치를 기록하지 않는다 —
     // Docs/Design/Prefab 14.6절 PF5d3).
     HashSet<ObjectHandle> detachedRoots_;
+    // 앵커 frame이 경로 frame과 다른 원형 root 수와 처음 만난 노드다(CheckAnchorFrame).
+    usize frameMismatches_ = 0;
+    usize firstFrameMismatch_ = 0;
     RecordUnitIndex instanceIndex_;
     RecordUnitIndex bodyIndex_;
     RecordUnitIndex baseIndex_;
@@ -241,9 +257,9 @@ private:
     // 지금 노드가 기록을 시작한 값·key 항목 위치다.
     usize valuesStart_ = 0;
     usize keysStart_ = 0;
-    // 주소 표의 NodeGuid다(겹침 검사).
+    // 추가 노드와 겹치면 안 되는 NodeGuid다(빈 경로 원형 노드·경로 머리·추가 노드 — 15.17절).
     HashSet<Guid> nodeGuids_;
-    // 지운 원형 Actor 노드의 NodeGuid다(CheckNodes 뒤 — RemovedTargetCleared가 찾는다).
+    // 지운 원형 Actor 노드의 주소 Entity다(CheckNodes 뒤 — RemovedTargetCleared가 찾는다).
     HashSet<Guid> removedActors_;
     // 모으지 않는 객체(지운 원형 노드·저장 불가·파괴 요청·원형 노드 아래 선언 subobject — 자손도
     // 뺀다)다.
@@ -273,9 +289,44 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
         return checked;
     }
 
+    // 빼는 객체는 수집하지 않는 객체다 — 그것을 가리키는 참조는 null과 진단(15.29.20절).
+    for (const ObjectHandle removed : input_.removed) {
+        if (removed.IsNull()) {
+            continue;
+        }
+
+        if (auto kept = excluded_.Add(removed); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+    }
+
+    // 빼는 객체는 수집 대상과 겹치지 않아야 한다(호출자 계약 — 겹치면 수집하면서 null로 쓴다).
+    if (!input_.removed.IsEmpty()) {
+        bool overlaps = false;
+        for (const ObjectHandle node : input_.nodes) {
+            overlaps = overlaps || (!node.IsNull() && excluded_.Contains(node));
+        }
+
+        for (const PrefabSpawnedNode& added : input_.added) {
+            overlaps = overlaps || (!added.handle.IsNull() && excluded_.Contains(added.handle));
+        }
+
+        for (const ObjectHandle root : input_.addedRoots) {
+            overlaps = overlaps || (!root.IsNull() && excluded_.Contains(root));
+        }
+
+        if (overlaps) {
+            Log::Error(LogPrefabCollect,
+                       "Prefab collect removed objects overlap the collected nodes, added nodes or "
+                       "added roots");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
     for (usize node = 0; node < table_.Size(); ++node) {
+        // 원형 값의 SoftEntityId는 펼친 본문 frame(주소 Entity)이다(15.27절).
         if (alive_[node] == 0 && expected_[node].IsNativeA(NativeTypeKey<Actor>()) &&
-            !removedActors_.Add(archetype_.NodeInfo()[node].node)) {
+            !removedActors_.Add(archetype_.NodeEntity(static_cast<uint32>(node)))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -288,16 +339,25 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
         return built;
     }
 
-    // 주소 표: 원형 NodeGuid 전부(원형 순서 — 본문 참조 번호 = 주소 번호).
-    for (const PrefabNodeInfo& info : archetype_.NodeInfo()) {
+    // 주소 표: 원형 노드 전부(원형 순서 — 본문 참조 번호 = 주소 번호). 중첩 층 노드는 경로를
+    // 지닌다(같은 prefab을 두 번 중첩해도 주소가 갈린다 — 15.27절).
+    const Span<const PrefabNodeInfo> infos = archetype_.NodeInfo();
+    const Span<const uint32> nodePaths = archetype_.NodePaths();
+    const Span<const PrefabArchetypePath> paths = archetype_.Paths();
+    for (usize node = 0; node < infos.Size(); ++node) {
         PrefabNodeAddress address(allocator_);
-        address.node = info.node;
-        if (!out_.addresses.TryPushBack(Move(address))) {
+        address.node = infos[node].node;
+        if (!address.instancePath.TryAppend(paths[nodePaths[node]].path.View()) ||
+            !out_.addresses.TryPushBack(Move(address))) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
     out_.archetypeNodes = static_cast<uint32>(out_.addresses.Size());
+    if (auto layered = EmitNestedInstances(); !layered) {
+        return layered;
+    }
+
     if (auto added = CollectAdded(code); !added) {
         return added;
     }
@@ -321,6 +381,10 @@ Result<void> Collector::Run(AssetDiagnosticCode& code) noexcept {
     }
 
     for (usize index = 0; index < out_.added.Size(); ++index) {
+        if (out_.added[index].kind == PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
         if (auto recorded = CollectAddedRecord(index, code); !recorded) {
             return recorded;
         }
@@ -385,19 +449,34 @@ Result<void> Collector::CheckRooted(AssetDiagnosticCode& code) noexcept {
 
 Result<void> Collector::BuildTables() noexcept {
     const Span<const PrefabNodeInfo> info = archetype_.NodeInfo();
+    // 경로 머리(가장 바깥 중첩 인스턴스 Guid)도 추가 노드 NodeGuid와 겹치면 주소가 모호하다
+    // (적용의 15.17절 판정과 같다).
+    const Span<const PrefabArchetypePath> paths = archetype_.Paths();
+    for (usize row = 1; row < paths.Size(); ++row) {
+        if (auto kept = nodeGuids_.Add(paths[row].path[0]); !kept) {
+            return Result<void>::Failure(kept.Error());
+        }
+    }
+
     for (usize node = 0; node < table_.Size(); ++node) {
         const bool actor = expected_[node].IsNativeA(NativeTypeKey<Actor>());
-        // 지운 Actor 노드도 넣는다(파생 ID가 남은 값은 없지만 표는 원형 전체다).
+        // 지운 Actor 노드도 넣는다(파생 ID가 남은 값은 없지만 표는 원형 전체다). 파생 ID는
+        // 인스턴스와 주소 Entity로 만들고 원형 frame 값(주소 Entity)으로 되돌린다(15.27절 — 빈
+        // 경로면 NodeGuid).
         if (actor) {
-            auto added = entities_.InsertOrAssign(
-                DerivePrefabEntityId(input_.instanceGuid, info[node].node), info[node].node);
+            const Guid entity = archetype_.NodeEntity(static_cast<uint32>(node));
+            auto added =
+                entities_.InsertOrAssign(DerivePrefabEntityId(input_.instanceGuid, entity), entity);
             if (!added) {
                 return Result<void>::Failure(added.Error());
             }
         }
 
-        if (auto kept = nodeGuids_.Add(info[node].node); !kept) {
-            return Result<void>::Failure(kept.Error());
+        // 겹침 검사는 빈 경로 노드만 본다(중첩 층 NodeGuid와 같아도 주소가 갈린다 — 15.17절).
+        if (archetype_.NodePaths()[node] == 0) {
+            if (auto kept = nodeGuids_.Add(info[node].node); !kept) {
+                return Result<void>::Failure(kept.Error());
+            }
         }
 
         if (alive_[node] == 0) {
@@ -502,6 +581,10 @@ Result<void> Collector::FindTopRoots() noexcept {
                 if (auto reported = AddBodyIssue(rootNumber - 1); !reported) {
                     return reported;
                 }
+            } else if (parent.Value().IsNull()) {
+                if (auto checked = CheckAnchorFrame(root, rootNumber - 1); !checked) {
+                    return checked;
+                }
             }
 
             continue;
@@ -511,11 +594,59 @@ Result<void> Collector::FindTopRoots() noexcept {
             return Result<void>::Failure(added.Error());
         }
 
+        if (auto checked = CheckAnchorFrame(root, rootNumber - 1); !checked) {
+            return checked;
+        }
+
         if (!parent.Value().IsNull() && numbers_.Contains(parent.Value())) {
             if (auto reported = AddBodyIssue(rootNumber - 1); !reported) {
                 return reported;
             }
         }
+    }
+
+    // 조용히 넘기지 않는다: 값은 기록하되(앵커 공간 relative) 경로 frame과 다른 frame은 다시
+    // spawn한 자리를 바꾼다.
+    if (frameMismatches_ != 0) {
+        const Guid first = archetype_.NodeInfo()[firstFrameMismatch_].node;
+        Log::Warning(LogPrefabCollect,
+                     "Prefab collect: {Count} anchored roots have an anchor frame that differs "
+                     "from their nested path frame (first node {NodeHigh}:{NodeLow}); a respawn "
+                     "places them elsewhere. Set the frame with MakePrefabPathAnchorFrame",
+                     frameMismatches_, first.high, first.low);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Collector::CheckAnchorFrame(ObjectHandle root, usize node) noexcept {
+    auto frame = world_.GetComponentAnchorFrame(root);
+    if (!frame) {
+        if (frame.Error() == ErrorCode::NotFound) {
+            return Result<void>::Success();
+        }
+
+        return Result<void>::Failure(frame.Error());
+    }
+
+    // 원형은 해석·spawn이 같은 frame을 만들었다 — 만들 수 없으면 그 오류다.
+    auto expected = MakePrefabPathAnchorFrame(archetype_, archetype_.NodePaths()[node]);
+    if (!expected) {
+        return Result<void>::Failure(expected.Error());
+    }
+
+    // 같은 함수·같은 입력이면 같은 비트다(정확히 비교한다).
+    bool same = frame.Value().identity == expected.Value().identity;
+    for (usize index = 0; same && index < 16; ++index) {
+        same = frame.Value().matrix.m[index] == expected.Value().matrix.m[index];
+    }
+
+    if (!same) {
+        if (frameMismatches_ == 0) {
+            firstFrameMismatch_ = node;
+        }
+
+        ++frameMismatches_;
     }
 
     return Result<void>::Success();
@@ -556,6 +687,35 @@ Result<bool> Collector::IsLive(ObjectHandle handle, const TypeLease& lease) noex
     }
 
     return Result<bool>::Success(true);
+}
+
+Result<void> Collector::EmitNestedInstances() noexcept {
+    const PrefabOverrideSet* spawned = input_.spawned;
+    if (spawned == nullptr) {
+        return Result<void>::Success();
+    }
+
+    for (usize index = 0; index < spawned->added.Size(); ++index) {
+        const PrefabAddedNode& node = spawned->added[index];
+        if (node.kind != PrefabAddedNodeKind::NestedInstance) {
+            continue;
+        }
+
+        // G는 층 원형 경로 머리라 nodeGuids_에 이미 있다 — 다른 추가 노드가 쓰지 못하게 그대로
+        // 둔다.
+        PrefabNodeAddress address(allocator_);
+        address.node = spawned->addresses[spawned->archetypeNodes + index].node;
+        PrefabAddedNode copy(allocator_);
+        copy.kind = PrefabAddedNodeKind::NestedInstance;
+        copy.transform = node.transform;
+        if (!copy.prefab.TryAssign(node.prefab) || !nodeGuids_.Add(address.node) ||
+            !out_.addresses.TryPushBack(Move(address)) || !out_.added.TryPushBack(Move(copy)) ||
+            !addedHandles_.TryPushBack(ObjectHandle{}) || !addedLeases_.TryEmplaceBack()) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
@@ -642,8 +802,10 @@ Result<void> Collector::CollectAdded(AssetDiagnosticCode& code) noexcept {
         }
     }
 
+    // NestedInstance 자리(EmitNestedInstances)는 handle이 null이다.
     for (usize index = 0; index < addedHandles_.Size(); ++index) {
-        if (addedLeases_[index].IsNativeA(NativeTypeKey<Actor>()) &&
+        if (!addedHandles_[index].IsNull() &&
+            addedLeases_[index].IsNativeA(NativeTypeKey<Actor>()) &&
             !roots.TryPushBack(addedHandles_[index])) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
@@ -1214,6 +1376,7 @@ Result<void> Collector::AddBodyIssue(usize node, PrefabOverrideEntryKind kind,
     issue.kind = kind;
     issue.entry = PrefabOverrideBodyEntry;
     issue.node = archetype_.NodeInfo()[node].node;
+    issue.path = archetype_.NodePaths()[node];
     return issues_.TryPushBack(issue) ? Result<void>::Success()
                                       : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
@@ -1350,9 +1513,11 @@ Result<void> Collector::CollectNode(usize node, AssetDiagnosticCode& code) noexc
     explicitUnits_ = nullptr;
     explicitKeys_ = {};
     if (input_.explicitOverrides != nullptr) {
-        const Guid& guid = archetype_.NodeInfo()[node].node;
-        explicitUnits_ = input_.explicitOverrides->Units(guid);
-        explicitKeys_ = input_.explicitOverrides->Keys(guid);
+        // 주소로 찾는다(같은 prefab 두 사본은 경로가 달라 따로다 — 15.27절 PF6d3).
+        const PrefabNodeRef address(archetype_.Paths()[archetype_.NodePaths()[node]].path.View(),
+                                    archetype_.NodeInfo()[node].node);
+        explicitUnits_ = input_.explicitOverrides->Units(address);
+        explicitKeys_ = input_.explicitOverrides->Keys(address);
     }
 
     const usize explicitCount = explicitUnits_ != nullptr ? explicitUnits_->Count() : 0;
@@ -1904,6 +2069,12 @@ Result<void> Collector::ReportEditScope() noexcept {
     // 뒤 항목 위치다.
     auto report = [&](PrefabOverrideEntryKind kind, usize entry, uint32 address,
                       const Guid& field) noexcept -> Result<void> {
+        // 수집의 값·key 항목은 모두 원형 노드 주소다(AddValue·AddKey가 node_ + 1로 만든다 — 추가
+        // 노드 값은 added Record다). 어기면 계약 위반이다.
+        if (address == 0 || address > out_.archetypeNodes) {
+            platform::Fatal("Prefab collect: value or key entry address is not an archetype node");
+        }
+
         const FieldSchema* found = FindField(expected_[address - 1].Schema(), field);
         if (found == nullptr || found->editor == nullptr ||
             found->editor->scope != EditScope::Archetype) {
@@ -1915,6 +2086,7 @@ Result<void> Collector::ReportEditScope() noexcept {
         issue.kind = kind;
         issue.entry = static_cast<uint32>(entry);
         issue.node = archetype_.NodeInfo()[address - 1].node;
+        issue.path = archetype_.NodePaths()[address - 1];
         return issues_.TryPushBack(issue) ? Result<void>::Success()
                                           : Result<void>::Failure(ErrorCode::OutOfMemory);
     };
@@ -1960,8 +2132,16 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
     }
 
     ClearSet(out);
+    if (input.numbers != nullptr) {
+        input.numbers->Clear();
+    }
+
     auto fail = [&](ErrorCode error, AssetDiagnosticCode code) noexcept {
         ClearSet(out);
+        if (input.numbers != nullptr) {
+            input.numbers->Clear();
+        }
+
         if (failure != nullptr) {
             failure->code = error == ErrorCode::OutOfMemory ? AssetDiagnosticCode::None : code;
             failure->error = error;
@@ -1980,6 +2160,24 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         Log::Error(LogPrefabCollect,
                    "Prefab collect got {Nodes} node handles for {Expected} archetype nodes",
                    input.nodes.Size(), archetype.NodeInfo().Size());
+        return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+    }
+
+    // 층 원형은 spawn에 준 집합의 NestedInstance가 층 표와 같아야 한다(15.29.15절 — 평범한 원형은
+    // NestedInstance 없는 집합).
+    const Span<const PrefabLayeredNested> layered = archetype.LayeredNested();
+    if (!layered.IsEmpty() && input.spawned == nullptr) {
+        Log::Error(LogPrefabCollect,
+                   "Prefab collect of a layered archetype needs the overrides it was spawned with");
+        return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
+    }
+
+    if (StringView reason;
+        input.spawned != nullptr && !MatchPrefabLayeredNested(layered, *input.spawned, &reason)) {
+        Log::Error(LogPrefabCollect,
+                   "Prefab collect spawned overrides do not match the archetype's nested "
+                   "instances: {Reason}",
+                   reason);
         return fail(ErrorCode::InvalidArgument, AssetDiagnosticCode::None);
     }
 
@@ -2005,12 +2203,20 @@ Result<void> CollectPrefabOverrides(PrefabWorld& prefabs, const PrefabArchetype&
         if (auto ran = collector.Run(code); !ran) {
             return fail(ran.Error(), code);
         }
+
+        if (input.numbers != nullptr) {
+            *input.numbers = Move(collector.Numbers());
+        }
     }
 
     if (auto valid =
             ValidatePrefabOverrideSet(allocator, out, PrefabOverrideSource::Caller, failure);
         !valid) {
         ClearSet(out);
+        if (input.numbers != nullptr) {
+            input.numbers->Clear();
+        }
+
         return valid;
     }
 

@@ -8,6 +8,7 @@
 #include <Meta/Annotations.h>
 #include <Object/SoftObjectRef.h>
 #include <Core/Memory/SharedPtr.h>
+#include <PhysicsAssets/PhysicsAsset/PhysicsAsset.h>
 #include <WorldIntegration/Components/MeshComponent.h>
 #include <WorldIntegration/Components/SkinCacheUsage.h>
 #include <WorldIntegration/Components/SkinnedMeshShared.h>
@@ -83,8 +84,43 @@ public:
 
     // 메시 요청이 대기 중이면 거짓이다(17.4절 — 소유 Actor 시작을 미룬다).
     bool IsReadyToStart() const noexcept override {
-        return !IsMeshLoadPending() && MeshComponent::IsReadyToStart();
+        return !IsMeshLoadPending() && !IsPhysicsAssetLoadPending() &&
+               MeshComponent::IsReadyToStart();
     }
+
+    // --- physics asset(PhysicsModule 9.3·9.5절 — UE PhysicsAssetOverride) ---
+
+    // physics asset override다(null이면 메시의 physics asset을 쓴다).
+    const SoftObjectRef<PhysicsAsset>& PhysicsAssetOverride() const noexcept {
+        return physicsAssetOverride_;
+    }
+
+    // override를 바꾼다(UE SetPhysicsAsset). 같은 값이고 forceReInit이 거짓이면 무동작이다. 바뀌면
+    // 옛 요청·사본을 놓고 등록된 동안 새 에셋을 요청한다. 그다음 물리 상태를 다시 만든다(로드를
+    // 기다리는 동안은 물리 상태가 없다 — 값이 오면 다시 만든다). 오류: 잘못된 soft 참조 값, 할당
+    // 실패(값 유지).
+    //
+    // 사용 예:
+    //   SoftObjectRef<PhysicsAsset> ragdoll(allocator);
+    //   (void)ragdoll.TryAssign(ragdollAsset, {});
+    //   (void)mesh.SetPhysicsAsset(ragdoll);
+    Result<void> SetPhysicsAsset(const SoftObjectRef<PhysicsAsset>& asset,
+                                 bool forceReInit = false) noexcept;
+
+    // 물리 상태가 쓸 physics asset 사본이다(UE GetPhysicsAsset). override가 있으면 그 로드
+    // 사본(로드 전·실패면 nullptr — 메시 값으로 대신하지 않는다), 없으면 메시 사본의 값(없으면
+    // nullptr)이다. 사본은 다음 사본 교체까지 유효하다.
+    const PhysicsAssetShared* GetPhysicsAsset() const noexcept;
+
+    // override 로드 통지가 사본을 넣는다(시험도 부른다). 넣은 뒤 물리 상태를 다시 만든다. 오류:
+    // requested가 null이거나 지금 override(경로 없는 대표 에셋)와 다름, shared가 null
+    // (InvalidArgument — 값 유지).
+    Result<void> ApplyLoadedPhysicsAsset(AssetId requested,
+                                         SharedPtr<const PhysicsAssetShared> shared) noexcept;
+
+    // override 요청이 통지를 기다리는지다(IsReadyToStart가 본다). World 밖·등록 전·loader
+    // 없음이면 거짓이다.
+    bool IsPhysicsAssetLoadPending() const noexcept;
 
     // 로드 사본이 있으면 메시 슬롯 수, 없으면 0이다(UE GetNumMaterials).
     usize NumMaterials() const noexcept override;
@@ -172,6 +208,20 @@ public:
 
     int32 ForceRenderedSyncLod() const noexcept {
         return forcedLodModel_ - 1;
+    }
+
+    // 지금 그릴 수 있는 가장 좋은 LOD다(UE GetBestAvailableLOD — LOD streaming 전이라 렌더 몫이
+    // 있으면 0, 없으면 −1).
+    int32 BestAvailableSyncLod() const noexcept {
+        return NumLods() > 0 ? 0 : -1;
+    }
+
+    // LodSync가 streaming을 요청한 LOD다(UE SetForceStreamedLOD·GetForceStreamedLOD — 값만 두고
+    // LOD streaming 단계가 읽는다). clamp(lod + 1, 0, LOD 수)로 두며 −1이면 요청 없음이다.
+    void SetSyncStreamedLod(int32 lod) noexcept;
+
+    int32 SyncStreamedLod() const noexcept {
+        return syncStreamedLodModel_ - 1;
     }
 
     // --- skinning·morph(38.7절) ---
@@ -559,6 +609,72 @@ protected:
     // 거짓(CalcBounds가 계산한다).
     bool TryLocalBounds(ComponentBounds& local) const noexcept override;
 
+    // skinnedAsset 참조가 다른 값으로 바뀐 뒤(SetSkinnedAsset — 옛 사본을 놓고 새 요청 뒤) 부른다.
+    // 파생이 메시에 딸린 실행 상태를 비운다(SkeletalMeshComponent morph override·단일 노드 재시작 —
+    // UE SetSkeletalMesh). 기본은 무동작.
+    virtual void OnSkinnedAssetReferenceChanged() noexcept {
+    }
+
+    // Tick에서 LOD를 고른 뒤·skinning 전에 부른다(follower가 아닐 때만 — follower는 leader pose).
+    // 파생이 pose를 평가해 MutableComponentSpace에 쓴다(단일 클립 — 38.10절). 기본은 무동작.
+    virtual void OnPoseTick(const TickContext& context) noexcept {
+        (void)context;
+    }
+
+    // pose를 쓰는 쪽(OnPoseTick)이 쓴다. 길이는 메시 본 수다(사본이 없으면 빈 칸). 쓴 뒤
+    // MarkSkinningDirty·InvalidateBounds를 부른다.
+    Span<Transform3f> MutableComponentSpace() noexcept {
+        return componentSpace_.View();
+    }
+
+    // 자기 보이기 상태(숨김 배열)를 다시 계산할 때마다 늘어나는 세대다(필요 본 캐시 키 — 38.10절
+    // CM7e3).
+    uint32 BoneVisibilityVersion() const noexcept {
+        return boneVisibilityVersion_;
+    }
+
+    // leader pose를 걸거나 뗀 뒤 부른다(뗀 때는 자기 참조 pose로 돌아간 뒤). 파생이 자기 pose
+    // 상태를 다시 잡는다(PoseableMeshComponent local — UE AllocateTransformData). 기본은 무동작.
+    virtual void OnLeaderPoseChanged() noexcept {
+    }
+
+    // 참이면 Tick이 pose 평가 뒤 skinning을 하지 않고 대기로 둔다(UE PostAnimEvaluation이 물리
+    // 섞기 때 FinalizeBoneTransform을 미루는 것 — PhysicsModule 9.5절 PH9d2). 미룬 쪽이
+    // RefreshPendingSkinning으로 끝낸다. 기본은 거짓이다.
+    virtual bool DefersSkinningRefresh() const noexcept {
+        return false;
+    }
+
+    // 사본이 바뀌어 pose 상태를 참조 pose로 다시 잡기 직전에 부른다. 파생이 지난 pose에 묶은 값을
+    // 버린다(SkeletalMeshComponent 섞기 전 애니메이션 pose — PhysicsModule 9.5절 PH9d2). 기본은
+    // 무동작이다.
+    virtual void OnPoseStateReset() noexcept {
+    }
+
+    // 대기 중인 skinning이 있으면 frame으로 한 번 다시 쓴다(Tick과 같은 차례 셈). 실패는
+    // Warning이다.
+    void RefreshPendingSkinning(uint64 frame) noexcept;
+
+    // follower마다 이 컴포넌트의 지금 pose를 복사하고 bounds를 무효로 한 뒤 skinning을 frame으로
+    // 다시 쓴다(UE RefreshFollowerComponents — 9.5절 PH9d2 end physics 마무리). 이 컴포넌트를 다시
+    // 빌리지 않으므로 World 콜백 안에서 부를 수 있다. 사라진 follower는 건너뛴다.
+    void RefreshFollowersFromLeader(uint64 frame) noexcept;
+
+    // 로드 사본이 바뀐 뒤(넣기·지우기) 메시 교체 초기화 끝에 부른다. 파생이 메시에 묶은 값을 다시
+    // 만든다(SkeletalMeshComponent 단일 클립 binding — 38.10절). 기본은 무동작.
+    virtual void OnSkinnedMeshChanged() noexcept {
+    }
+
+    // physics asset override 참조·사본이 바뀌어 물리 상태를 다시 만들기 직전에 부른다(등록 전에도
+    // — SetPhysicsAsset·ApplyLoadedPhysicsAsset). 메시 사본 교체는 OnSkinnedMeshChanged다. 파생이
+    // physics asset에 묶은 요청을 맞춘다(SkeletalMeshComponent body override — PhysicsModule
+    // 9.9.12절 PH9e13b). 기본은 무동작.
+    virtual void OnPhysicsAssetChanged() noexcept {
+    }
+
+    // GetPhysicsAsset과 같은 사본의 공유 포인터다(바뀜 대조와 수명 — 9.9.12절 PH9e13b).
+    SharedPtr<const PhysicsAssetShared> PhysicsAssetSource() const noexcept;
+
     // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
     // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).
@@ -571,6 +687,12 @@ private:
     void RequestMeshLoad() noexcept;
     // 메시 요청을 놓는다(대기 해제·lease 놓기).
     void ReleaseMeshLoad() noexcept;
+    // physics asset override 로드(SkinnedMeshPhysicsAsset.cpp — 메시 로드와 같은 규칙)다.
+    static void OnPhysicsAssetReady(const ComponentAssetReady& ready) noexcept;
+    void RequestPhysicsAssetLoad() noexcept;
+    void ReleasePhysicsAssetLoad() noexcept;
+    // 등록된 동안 물리 상태를 다시 만든다(실패는 Warning).
+    void RecreatePhysicsForAsset() noexcept;
     // 사본이 바뀐 뒤 메시 교체 초기화를 한다(38.5절 — pose·숨김·bounds·렌더·소켓 자식·물리).
     // 오류: pose 상태 할당 실패(사본을 놓고 계속한다).
     Result<void> OnLoadedMeshChanged() noexcept;
@@ -720,9 +842,14 @@ private:
     bool ignoreLeaderPoseComponentLod_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "sortTriangles", Edit, Advanced, Category = "Lighting")
     bool sortTriangles_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "physicsAssetOverride", Edit, Category = "Physics",
+                   Help = "Physics asset used instead of the physics asset of the mesh.")
+    SoftObjectRef<PhysicsAsset> physicsAssetOverride_;
 
     // 로드 사본(공유 값 — 저장하지 않는다, ERD106).
     ROCKS_NATIVE() SharedPtr<const SkinnedMeshShared> loaded_;
+    // physics asset override의 로드 사본(공유 값 — 저장하지 않는다)이다.
+    ROCKS_NATIVE() SharedPtr<const PhysicsAssetShared> loadedPhysicsAsset_;
     // component 공간 본 변환(사본 본 수 — 38.6절)이다.
     ROCKS_NATIVE() Array<Transform3f> componentSpace_;
     // 메시 본 보이기 상태(사본 메시 본 수)다.
@@ -730,6 +857,8 @@ private:
     // 예측 LOD·렌더가 넣은 LOD(38.7절)다.
     ROCKS_NATIVE() int32 predictedLod_ = 0;
     ROCKS_NATIVE() int32 desiredLodFromRender_ = NoRenderLod;
+    // LodSync streaming 요청 LOD + 1(38.12절 — 0이면 요청 없음, UE ForceStreamedLodModel)이다.
+    ROCKS_NATIVE() int32 syncStreamedLodModel_ = 0;
     // skinning 행렬 이력과 마지막 갱신 frame·배치다.
     ROCKS_NATIVE() SkinningMatrixHistory skinningHistory_;
     ROCKS_NATIVE() uint64 skinningFrame_ = 0;
@@ -746,6 +875,7 @@ private:
     ROCKS_NATIVE() Array<BoneVisibility> followerVisibility_;
     ROCKS_NATIVE() bool followerShouldTickPose_ = false;
     ROCKS_NATIVE() bool followerHideWarned_ = false;
+    ROCKS_NATIVE() uint32 boneVisibilityVersion_ = 0;
 };
 
 } // namespace rocks

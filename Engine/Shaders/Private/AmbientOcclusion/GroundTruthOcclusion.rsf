@@ -1,0 +1,362 @@
+// Deferred GTAO CS 셋이다(엔진 셰이더 타입 GtaoCombinedCompute·GtaoSpatialFilterCompute·GtaoUpsampleCompute — Docs/Design/
+// Renderer 30.4절 RS7c3, UE PostProcessAmbientOcclusion.usf GTAOCombinedCS·GTAOSpatialFilterCS·GTAOUpsamplePS). 장면
+// 픽셀 pix의 UV는 (pix + 0.5) ÷ extent다. CPU 참조 Renderer/GroundTruthOcclusion.cpp가 같은 순서로 float 계산한다.
+//
+// Rocks 차이: UE 퍼뮤테이션(SHADER_QUALITY 5)은 상수 flags.x로 고른다(탭 수·시작 mip 표 — 같은 식). UE View 상수
+// (ScreenToViewSpace·BufferSizeAndInvSize)와 GTAOParams·ScreenSpaceAOParams는 pass 상수 하나(GroundTruthOcclusion)로
+// 다시 묶는다. 깊이·HZB는 정수 Load(UE point 샘플러 — RS7c1 규칙)다. 공간 필터는 장면 사각형 밖 이웃을 AO·깊이 0으로
+// 읽고(UE는 텍스처 밖만 0), upsample은 PS 대신 CS로 사각형으로 자른 texel을 같은 bilinear 가중(± 0.25 texel →
+// 0.75·0.25)으로 섞는다. HZB UV는 사각형 min UV를 뺀 뒤 배율을 곱한다(UE 더함 0 — HZB는 사각형 min에서 시작한다).
+// 출력은 RGBA8Unorm 저장 텍스처의 R이다(UE G8).
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Private/Math/MathConstants.rsh"
+#include "/Engine/Generated/RendererShaders/GroundTruthOcclusionConstants.rsh"
+#include "/Engine/Private/AmbientOcclusion/AmbientOcclusionCommon.rsh"
+
+// 셰이더 품질 수와 품질마다 탭 수·시작 mip(UE PAOS:702–727), 화면 반경 상한(픽셀)이다.
+#define GTAO_QUALITY_COUNT 5
+static const uint GtaoTapCounts[GTAO_QUALITY_COUNT] = {4u, 6u, 8u, 12u, 20u};
+static const float GtaoBiasMipLevels[GTAO_QUALITY_COUNT] = {2.0, 1.0, 0.0, 0.0, 0.0};
+static const float GtaoMaxPixelScreenRadius = 256.0;
+static const uint GtaoQualityMask = 7u;
+// 픽셀 UV에 더하는 texel 비율(UE QuarterOffset)과 방향마다 offset 걸음(UE 0.617)이다.
+static const float GtaoQuarterOffset = 0.125;
+static const float GtaoAngleOffsetStep = 0.617;
+// 무작위 y 뒤집기 기준(UE GetRandomVector 16384 − y)·IGN 계수·offset 배율(1 ÷ 4)과 mask다.
+static const uint GtaoRandomFlipY = 16384u;
+static const float GtaoNoiseScale = 52.9829189;
+static const float GtaoNoiseX = 0.06711056;
+static const float GtaoNoiseY = 0.00583715;
+static const float GtaoOffsetScale = 0.25;
+static const uint GtaoOffsetMask = 3u;
+// 길이 제곱·투영 법선 길이의 0 방지 값(UE 0.0001·0.000001)이다.
+static const float GtaoLengthEpsilon = 0.0001;
+static const float GtaoProjectedNormalEpsilon = 0.000001;
+// inner integral 배율(UE 0.25)이다.
+static const float GtaoIntegralScale = 0.25;
+// 공간 필터 device Z 가중 배율(UE SpatialFilterWeight)과 Power 배율(UE × 0.5)이다.
+static const float GtaoSpatialDepthWeight = 20000.0;
+static const float GtaoPowerScale = 0.5;
+// upsample 대각 표본 offset(입력 texel 비율 — UE 0.25)이다.
+static const float GtaoUpsampleOffset = 0.25;
+// rsqrtFast magic 상수와 acosFast 다항식 계수(UE FastMathThirdParty.ush:42–47·108–114)다.
+static const int GtaoRsqrtMagic = 0x5f3759df;
+static const float GtaoAcosCoefficient = -0.156583;
+// group 크기다: Combined·upsample 8×8, 공간 필터 16×8과 groupshared 20×12(창 −2..2 테두리 — UE LDS_WIDTH 20).
+#define GTAO_GROUP_SIDE 8
+#define GTAO_FILTER_GROUP_X 16
+#define GTAO_FILTER_GROUP_Y 8
+#define GTAO_FILTER_MIN (-2)
+#define GTAO_FILTER_MAX 2
+#define GTAO_FILTER_BORDER 2
+#define GTAO_FILTER_LDS_X (GTAO_FILTER_GROUP_X + 2 * GTAO_FILTER_BORDER)
+#define GTAO_FILTER_LDS_Y (GTAO_FILTER_GROUP_Y + 2 * GTAO_FILTER_BORDER)
+
+groupshared float GtaoFilterAo[GTAO_FILTER_LDS_X * GTAO_FILTER_LDS_Y];
+groupshared float GtaoFilterZ[GTAO_FILTER_LDS_X * GTAO_FILTER_LDS_Y];
+
+// UE rsqrtFast(bit 식)다.
+float GtaoRsqrtFast(float value) {
+    int bits = asint(value);
+    bits = GtaoRsqrtMagic - (bits >> 1);
+    return asfloat(bits);
+}
+
+// UE acosFast(다항식)다.
+float GtaoAcosFast(float value) {
+    const float x = abs(value);
+    float result = GtaoAcosCoefficient * x + HalfPi;
+    result *= sqrt(1.0 - x);
+    return value >= 0.0 ? result : Pi - result;
+}
+
+uint GtaoQuality() {
+    return min(GroundTruthOcclusion.flags.x & GtaoQualityMask, (uint)(GTAO_QUALITY_COUNT - 1));
+}
+
+// 장면 UV·view 깊이 → view 위치다(UE ScreenToViewPos — 원근).
+float3 GtaoScreenToView(float2 uv, float sceneDepth) {
+    const float4 s = GroundTruthOcclusion.screenToView;
+    const float projectedX = uv.x * s.x + s.z;
+    const float projectedY = uv.y * s.y + s.w;
+    return float3(projectedX * sceneDepth, projectedY * sceneDepth, sceneDepth);
+}
+
+// 장면 깊이 point 표본 device Z다(UE LookupDeviceZ).
+float GtaoDeviceZ(float2 uv) {
+    return sceneDepth.Load(int3(AoPointTexel(uv, AoDepthSize()), 0));
+}
+
+// 1 ÷ 장면 extent다.
+float2 GtaoInvBufferSize() {
+    return GroundTruthOcclusion.extentScale.xy;
+}
+
+// 깊이 법선이다(UE GetNormal 깊이 갈래).
+float3 GtaoDepthNormal(float2 uv, float3 viewPosMid) {
+    const float2 delta = GtaoInvBufferSize();
+    const float deviceZ = GtaoDeviceZ(uv);
+    const float left = GtaoDeviceZ(float2(uv.x - delta.x, uv.y));
+    const float top = GtaoDeviceZ(float2(uv.x, uv.y - delta.y));
+    const float right = GtaoDeviceZ(float2(uv.x + delta.x, uv.y));
+    const float bottom = GtaoDeviceZ(float2(uv.x, uv.y + delta.y));
+    const float ddx = AoTakeSmallerAbsDelta(left, deviceZ, right);
+    const float ddy = AoTakeSmallerAbsDelta(top, deviceZ, bottom);
+    const float zRight = AoConvertFromDeviceZ(deviceZ + ddx);
+    const float zDown = AoConvertFromDeviceZ(deviceZ + ddy);
+    const float3 rightVector = GtaoScreenToView(float2(uv.x + delta.x, uv.y), zRight) - viewPosMid;
+    const float3 downVector = GtaoScreenToView(float2(uv.x, uv.y + delta.y), zDown) - viewPosMid;
+    return normalize(cross(rightVector, downVector));
+}
+
+// UE SearchForLargestAngleDual_HZB 한 방향의 갱신이다.
+void GtaoUpdateHorizon(float3 sampleView, float3 viewPos, float3 viewDir, float attenFactor, inout float best) {
+    const float3 v = sampleView - viewPos;
+    const float lengthSquared = dot(v, v);
+    const float inverseLength = GtaoRsqrtFast(lengthSquared + GtaoLengthEpsilon);
+    const float falloff = saturate(lengthSquared * attenFactor);
+    if (falloff < 1.0) {
+        float angle = dot(v, viewDir) * inverseLength;
+        angle = lerp(angle, best, falloff);
+        best = angle > best ? angle : lerp(angle, best, GroundTruthOcclusion.rotation.w);
+    }
+}
+
+// horizon 탐색이다(UE SearchForLargestAngleDual_HZB — i = 1..탭 수, 늘 HZB).
+float2 GtaoSearchHorizon(float2 baseUv, float2 screenDir, float stepRadius, float initialOffset, float3 viewPos,
+                         float3 viewDir, float attenFactor) {
+    const uint quality = GtaoQuality();
+    const uint taps = GtaoTapCounts[quality];
+    const float biasMip = GtaoBiasMipLevels[quality];
+    const float2 hzbScale = GroundTruthOcclusion.extentScale.zw;
+    // HZB mip 0은 장면 사각형 min에서 시작한다(22.9.1절) — 사각형 min UV를 빼고 배율을 곱한다(Rocks 차이: UE GTAO는
+    // 더함 0이라 사각형 min이 0이 아닌 view에서 어긋난다, 30.4절 개정 126).
+    const float2 hzbOrigin = float2(GroundTruthOcclusion.rect.xy) * GroundTruthOcclusion.extentScale.xy;
+    float bestX = -1.0;
+    float bestY = -1.0;
+    for (uint i = 1u; i < taps + 1u; ++i) {
+        const float fi = (float)i;
+        const float scale = max(stepRadius * (fi + initialOffset), fi + 1.0);
+        float2 uvOffset = screenDir * scale;
+        uvOffset.y *= -1.0;
+        const float2 uvA = baseUv + uvOffset;
+        const float2 uvB = baseUv - uvOffset;
+        float mip = biasMip;
+        if (i == 2u) {
+            mip += 1.0;
+        }
+
+        if (i > 3u) {
+            mip += 2.0;
+        }
+
+        const float depthA = AoConvertFromDeviceZ(AoHzbDeviceZ((uvA - hzbOrigin) * hzbScale, mip));
+        const float depthB = AoConvertFromDeviceZ(AoHzbDeviceZ((uvB - hzbOrigin) * hzbScale, mip));
+        GtaoUpdateHorizon(GtaoScreenToView(uvA, depthA), viewPos, viewDir, attenFactor, bestX);
+        GtaoUpdateHorizon(GtaoScreenToView(uvB, depthB), viewPos, viewDir, attenFactor, bestY);
+    }
+
+    return float2(GtaoAcosFast(clamp(bestX, -1.0, 1.0)), GtaoAcosFast(clamp(bestY, -1.0, 1.0)));
+}
+
+// inner integral이다(UE ComputeInnerIntegral).
+float GtaoInnerIntegral(float2 angles, float2 screenDir, float3 viewDir, float3 normal) {
+    const float3 planeNormal = normalize(cross(float3(screenDir, 0.0), viewDir));
+    const float3 perpendicular = cross(viewDir, planeNormal);
+    const float3 projectedNormal = normal - planeNormal * dot(normal, planeNormal);
+    const float projectedLength = length(projectedNormal) + GtaoProjectedNormalEpsilon;
+    const float reciprocal = 1.0 / projectedLength;
+    const float cosAngle = dot(projectedNormal, perpendicular) * reciprocal;
+    const float gamma = GtaoAcosFast(cosAngle) - HalfPi;
+    const float cosGamma = dot(projectedNormal, viewDir) * reciprocal;
+    const float sinGamma = cosAngle * -2.0;
+    const float angleX = gamma + max(-angles.x - gamma, -HalfPi);
+    const float angleY = gamma + min(angles.y - gamma, HalfPi);
+    return projectedLength * GtaoIntegralScale *
+           ((angleX * sinGamma + cosGamma - cos((2.0 * angleX) - gamma)) +
+            (angleY * sinGamma + cosGamma - cos((2.0 * angleY) - gamma)));
+}
+
+// 무작위 방향(xy — 프레임 회전)과 걸음 offset(z)이다(UE GetRandomVector).
+float3 GtaoRandomVector(uint2 position) {
+    const uint flippedY = GtaoRandomFlipY - position.y;
+    const float noise =
+        frac(GtaoNoiseScale * frac((float)position.x * GtaoNoiseX + (float)flippedY * GtaoNoiseY));
+    const float textureX = cos(noise * Pi);
+    const float textureY = sin(noise * Pi);
+    const float scaleOffset = GtaoOffsetScale * (float)((flippedY - position.x) & GtaoOffsetMask);
+    const float temporalCos = GroundTruthOcclusion.rotation.x;
+    const float temporalSin = GroundTruthOcclusion.rotation.y;
+    float3 result;
+    result.x = textureX * temporalCos + textureY * -temporalSin;
+    result.y = textureX * temporalSin + textureY * temporalCos;
+    result.z = frac(scaleOffset + GroundTruthOcclusion.rotation.z);
+    return result;
+}
+
+// Combined 픽셀 하나다(UE GTAOCombinedPSandCS).
+float GtaoCombinedPixel(int2 pixel) {
+    const float2 inverse = GtaoInvBufferSize();
+    const float2 bufferUv = (float2(pixel) + 0.5) * inverse;
+    const float2 uv = bufferUv + inverse * GtaoQuarterOffset;
+    const float sceneDepthValue = AoConvertFromDeviceZ(GtaoDeviceZ(uv));
+    if (sceneDepthValue > GroundTruthOcclusion.fade.z) {
+        return 1.0;
+    }
+
+    const float3 viewPos = GtaoScreenToView(uv, sceneDepthValue);
+    const float3 normal = GtaoDepthNormal(uv, viewPos);
+    const float3 viewDir = normalize(-viewPos);
+    const float worldRadius = GroundTruthOcclusion.angles.w;
+    const float fovScale = GroundTruthOcclusion.adjust.z * GroundTruthOcclusion.fade.w;
+    const float taps = (float)GtaoTapCounts[GtaoQuality()];
+    const float worldRadiusAdjusted = worldRadius * fovScale;
+    const float pixelRadius = max(min(worldRadiusAdjusted / viewPos.z, GtaoMaxPixelScreenRadius), taps);
+    const float stepRadius = pixelRadius / (taps + 1.0);
+    const float attenFactor = 2.0 / (worldRadius * worldRadius);
+
+    const float3 random = GtaoRandomVector(uint2(pixel));
+    float2 screenDir = random.xy;
+    float offset = random.z;
+    float sum = 0.0;
+    const uint angleCount = (uint)GroundTruthOcclusion.angles.x;
+    const float sinDelta = GroundTruthOcclusion.angles.y;
+    const float cosDelta = GroundTruthOcclusion.angles.z;
+    for (uint angle = 0u; angle < angleCount; ++angle) {
+        const float2 horizons =
+            GtaoSearchHorizon(uv, screenDir * inverse, stepRadius, offset, viewPos, viewDir, attenFactor);
+        sum += GtaoInnerIntegral(horizons, screenDir, viewDir, normal);
+        const float2 previous = screenDir;
+        screenDir.x = previous.x * cosDelta + previous.y * -sinDelta;
+        screenDir.y = previous.x * sinDelta + previous.y * cosDelta;
+        offset = frac(offset + GtaoAngleOffsetStep);
+    }
+
+    float ao = sum / (float)angleCount;
+    ao *= 2.0 / Pi;
+    return lerp(ao, 1.0, saturate(sceneDepthValue * GroundTruthOcclusion.fade.x + GroundTruthOcclusion.fade.y));
+}
+
+bool GtaoInsideRect(int2 texel) {
+    const int4 rect = GroundTruthOcclusion.rect;
+    return all(texel >= rect.xy) && all(texel < rect.xy + rect.zw);
+}
+
+[numthreads(GTAO_GROUP_SIDE, GTAO_GROUP_SIDE, 1)]
+void GtaoCombinedCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = GroundTruthOcclusion.rect.xy + int2(id.xy);
+    if (!GtaoInsideRect(pixel)) {
+        return;
+    }
+
+    const float value = GtaoCombinedPixel(pixel);
+    aoTarget[pixel] = float4(value, value, value, value);
+}
+
+// 공간 필터 표본이다(장면 사각형 밖은 0 — Rocks 규칙).
+float GtaoFilterLoadAo(int2 texel) {
+    return GtaoInsideRect(texel) ? downsampledAo.Load(int3(texel, 0)).r : 0.0;
+}
+
+float GtaoFilterLoadZ(int2 texel) {
+    return GtaoInsideRect(texel) ? sceneDepth.Load(int3(texel, 0)) : 0.0;
+}
+
+// 양쪽 외삽 중 가까운 쪽의 깊이 기울기다(UE GTAOSpatialFilterCS X·Y Delta).
+float GtaoFilterDelta(float thisZ, float m2, float m1, float p1, float p2) {
+    const float c1 = abs((m1 + (m1 - m2)) - thisZ);
+    const float c2 = abs((p1 + (p1 - p2)) - thisZ);
+    return c1 < c2 ? m1 - m2 : p2 - p1;
+}
+
+[numthreads(GTAO_FILTER_GROUP_X, GTAO_FILTER_GROUP_Y, 1)]
+void GtaoSpatialFilterCompute(uint3 groupId : SV_GroupID, uint3 groupThread : SV_GroupThreadID) {
+    const int2 groupOrigin =
+        GroundTruthOcclusion.rect.xy + int2(groupId.xy) * int2(GTAO_FILTER_GROUP_X, GTAO_FILTER_GROUP_Y);
+    const int2 originM2 = groupOrigin - int2(GTAO_FILTER_BORDER, GTAO_FILTER_BORDER);
+    // 스레드마다 2 texel씩 읽는다(128 × 2 ≥ 20 × 12 — UE와 같다).
+    const uint first = (groupThread.y * GTAO_FILTER_GROUP_X + groupThread.x) * 2u;
+    if (first < (uint)(GTAO_FILTER_LDS_X * GTAO_FILTER_LDS_Y)) {
+        for (uint k = 0u; k < 2u; ++k) {
+            const uint index = first + k;
+            const int2 texel = originM2 + int2(index % GTAO_FILTER_LDS_X, index / GTAO_FILTER_LDS_X);
+            GtaoFilterAo[index] = GtaoFilterLoadAo(texel);
+            GtaoFilterZ[index] = GtaoFilterLoadZ(texel);
+        }
+    }
+
+    GroupMemoryBarrierWithGroupSync();
+    const int2 pixel = groupOrigin + int2(groupThread.xy);
+    if (!GtaoInsideRect(pixel)) {
+        return;
+    }
+
+    const int centre = (int(groupThread.y) + GTAO_FILTER_BORDER) * GTAO_FILTER_LDS_X + int(groupThread.x) +
+                       GTAO_FILTER_BORDER;
+    const float thisZ = GtaoFilterZ[centre];
+    const float zDiffX = GtaoFilterDelta(thisZ, GtaoFilterZ[centre - 2], GtaoFilterZ[centre - 1],
+                                         GtaoFilterZ[centre + 1], GtaoFilterZ[centre + 2]);
+    const float zDiffY =
+        GtaoFilterDelta(thisZ, GtaoFilterZ[centre - 2 * GTAO_FILTER_LDS_X], GtaoFilterZ[centre - GTAO_FILTER_LDS_X],
+                        GtaoFilterZ[centre + GTAO_FILTER_LDS_X], GtaoFilterZ[centre + 2 * GTAO_FILTER_LDS_X]);
+    float sumAo = 0.0;
+    float sumWeight = 0.0;
+    const float filterMin = (float)GTAO_FILTER_MIN;
+    float depthBase = thisZ + (zDiffX * filterMin) + (zDiffY * filterMin);
+    int lineBase = centre + GTAO_FILTER_MIN * GTAO_FILTER_LDS_X + GTAO_FILTER_MIN;
+    for (int y = GTAO_FILTER_MIN; y <= GTAO_FILTER_MAX; ++y) {
+        float planeZ = depthBase;
+        int location = lineBase;
+        for (int x = GTAO_FILTER_MIN; x <= GTAO_FILTER_MAX; ++x) {
+            const float sampleAo = GtaoFilterAo[location];
+            const float sampleZ = GtaoFilterZ[location];
+            const float weight = 1.0 - saturate(abs(planeZ - sampleZ) * GtaoSpatialDepthWeight);
+            sumAo += sampleAo * weight;
+            sumWeight += weight;
+            planeZ += zDiffX;
+            ++location;
+        }
+
+        depthBase += zDiffY;
+        lineBase += GTAO_FILTER_LDS_X;
+    }
+
+    sumAo /= sumWeight;
+    sumAo *= HalfPi;
+    const float power = GroundTruthOcclusion.adjust.x * GtaoPowerScale;
+    const float value = 1.0 - (1.0 - pow(abs(sumAo), power)) * GroundTruthOcclusion.adjust.y;
+    aoTarget[pixel] = float4(value, value, value, value);
+}
+
+// upsample 입력 texel이다(장면 사각형으로 자름).
+float GtaoUpsampleLoad(int2 texel) {
+    const int4 rect = GroundTruthOcclusion.rect;
+    return downsampledAo.Load(int3(clamp(texel, rect.xy, rect.xy + rect.zw - int2(1, 1)), 0)).r;
+}
+
+// ± 0.25 texel bilinear의 한 축 lerp다(음 방향 lerp(이웃, 가운데, 0.75), 양 방향 lerp(가운데, 이웃, 0.25)).
+float GtaoAxisLerp(float low, float high, int direction) {
+    return direction < 0 ? lerp(low, high, 1.0 - GtaoUpsampleOffset) : lerp(low, high, GtaoUpsampleOffset);
+}
+
+[numthreads(GTAO_GROUP_SIDE, GTAO_GROUP_SIDE, 1)]
+void GtaoUpsampleCompute(uint3 id : SV_DispatchThreadID) {
+    const int2 pixel = GroundTruthOcclusion.rect.xy + int2(id.xy);
+    if (!GtaoInsideRect(pixel)) {
+        return;
+    }
+
+    // 표본은 saturate해 [0, 1]이라 1에서 시작한 min이 UE min 넷과 같다.
+    float result = 1.0;
+    for (int sy = -1; sy <= 1; sy += 2) {
+        for (int sx = -1; sx <= 1; sx += 2) {
+            const int2 base = int2(sx < 0 ? pixel.x - 1 : pixel.x, sy < 0 ? pixel.y - 1 : pixel.y);
+            const float top = GtaoAxisLerp(GtaoUpsampleLoad(base), GtaoUpsampleLoad(base + int2(1, 0)), sx);
+            const float bottom =
+                GtaoAxisLerp(GtaoUpsampleLoad(base + int2(0, 1)), GtaoUpsampleLoad(base + int2(1, 1)), sx);
+            result = min(result, saturate(GtaoAxisLerp(top, bottom, sy)));
+        }
+    }
+
+    aoTarget[pixel] = float4(result, result, result, result);
+}

@@ -1,0 +1,296 @@
+#include "Editors/ValueEditorSupport.h"
+#include "InspectorLog.h"
+#include "InspectorSource.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <ObjectSerialization/ClassDefaults.h>
+#include <ReflectionText/TextCodecOptions.h>
+#include <ReflectionText/TextDiagnostics.h>
+
+// 기본값 다름·되돌리기와 단일 값 복사·붙여넣기다(Docs/Design/RocksStrata 29장 STD114·STD117·ST6c2
+// 세부 4–7 — UE FPropertyNode::GetDiffersFromDefault·ResetToDefault·SDetailSingleItemRow
+// 복사·붙여넣기).
+namespace rocks::editor {
+
+namespace {
+
+// 붙여넣기 범위 이름이다(UE SDetailSingleItemRow "Paste Property"와 같다).
+constexpr StringView InspectorPasteTitle = "Paste Property";
+
+// 값 글자 하나의 inline byte 수다(복사 글자 — 대부분의 단일 값이 들어간다).
+constexpr usize InspectorCopyInlineBytes = 128;
+
+// Warning에 붙이는 붙여넣기 글자 앞부분 byte 수다.
+constexpr usize InspectorPasteEchoBytes = 64;
+
+// 복사·붙여넣기를 받는 단일 값 종류다(세부 7 — 참조·Text·Digest 빼고).
+bool IsCopyableKind(ValueKind kind) noexcept {
+    switch (kind) {
+    case ValueKind::Bool:
+    case ValueKind::Enum:
+    case ValueKind::Utf8String:
+    case ValueKind::Name:
+    case ValueKind::Guid:
+    case ValueKind::AssetId:
+        return true;
+    default:
+        return IsNumericValueKind(kind);
+    }
+}
+
+} // namespace
+
+void InspectorSource::MarkResettable() noexcept {
+    TypeRegistry& types = Registry().Types();
+    for (InspectorNode& node : table_.nodes) {
+        node.resettable = false;
+        node.differs = false;
+        const bool kindOk =
+            node.kind == InspectorNodeKind::Value || node.kind == InspectorNodeKind::Struct ||
+            node.kind == InspectorNodeKind::Container || node.kind == InspectorNodeKind::Optional ||
+            node.kind == InspectorNodeKind::Instanced;
+        if (!kindOk || node.field == nullptr || node.element != InspectorNoElement) {
+            continue;
+        }
+
+        // 저장 차이 단위다: 선택자 없는 필드 단계이고 조상 필드가 모두 비Atomic 단일 struct다.
+        const PropertyPath path = table_.PathOf(node);
+        bool unit = true;
+        for (const PathStep& step : path.steps) {
+            unit = unit && step.selector == PathSelector::None;
+        }
+
+        for (uint32 parent = node.parent; unit && parent != InspectorNoNode;
+             parent = table_.nodes[parent].parent) {
+            const InspectorNode& owner = table_.nodes[parent];
+            if (owner.field == nullptr) {
+                continue;
+            }
+
+            if (owner.kind != InspectorNodeKind::Struct || owner.element != InspectorNoElement) {
+                unit = false;
+                break;
+            }
+
+            auto lease = types.AcquireValueType(owner.value.type, TypeKind::Struct);
+            unit = lease && !HasFlag(lease.Value().Schema().flags, TypeFlags::Atomic);
+        }
+
+        node.resettable = unit;
+    }
+}
+
+void InspectorSource::ReadDefaults() noexcept {
+    bool any = false;
+    for (InspectorNode& node : table_.nodes) {
+        node.differs = false;
+        any = any || node.resettable;
+    }
+
+    if (!any) {
+        return;
+    }
+
+    ObjectRegistry& registry = Registry();
+    const ObjectAccessContext& access = Access();
+    Array<PropertyPathBuffer> changed(allocator_);
+    ErrorCode firstError = ErrorCode::None;
+    uint32 failed = 0;
+    for (const ObjectHandle target : targets_) {
+        auto baseline = AcquireObjectBaseline(registry, access, target,
+                                              ClassDefaultsConfiguration::Editor, allocator_);
+        if (!baseline) {
+            firstError = firstError == ErrorCode::None ? baseline.Error() : firstError;
+            ++failed;
+            continue;
+        }
+
+        // 레코드 없는 타입은 되돌릴 기준이 없다(세부 4 — 다름 판정에서 빠진다).
+        if (!baseline.Value().baseline.present) {
+            continue;
+        }
+
+        if (auto found = FindChangedFields(registry, access, target, baseline.Value().baseline,
+                                           allocator_, changed);
+            !found) {
+            firstError = firstError == ErrorCode::None ? found.Error() : firstError;
+            ++failed;
+            continue;
+        }
+
+        for (InspectorNode& node : table_.nodes) {
+            if (node.resettable && !node.differs) {
+                node.differs = ChangedFieldsTouch(changed.View(), table_.PathOf(node));
+            }
+        }
+    }
+
+    if (failed != 0 && warnedDefaults_ != firstError) {
+        warnedDefaults_ = firstError;
+        Log::Warning(LogInspector,
+                     "The Inspector could not compare {Count} objects with their defaults "
+                     "({Error}); their rows show no reset",
+                     failed, ErrorCodeName(firstError));
+    }
+}
+
+void InspectorSource::OnResetToDefault(uint64 key) noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || !node->resettable) {
+        Log::Warning(LogInspector, "The Inspector row {Key} cannot be reset to its default", key);
+        return;
+    }
+
+    if (commands_ == nullptr || node->readOnly || node->unreadable || dragKey_ != 0) {
+        Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
+                     node->persistId.View(),
+                     ErrorCodeName(dragKey_ != 0 ? ErrorCode::Busy : ErrorCode::PermissionDenied));
+        return;
+    }
+
+    // 기준과 같은 행은 쓰지 않는다(화살표가 없는 행 — 격자 메뉴 경로).
+    if (!node->differs) {
+        return;
+    }
+
+    const CommandResult result =
+        commands_->ResetToDefault(Header(readRevision_, 0), targets_.View(), table_.PathOf(*node));
+    // 다시 읽기(AfterCommand)는 표를 다시 짓지 않아 node가 유효하다 — 원소 수·모양이 바뀌었으면
+    // 그 뒤에 짓는다(격자가 hook 뒤 Refresh한다).
+    AfterCommand(*node, result, "reset");
+    if (structureChanged_) {
+        if (auto rebuilt = Rebuild(); !rebuilt) {
+            Log::Warning(LogInspector, "The Inspector could not rebuild its rows ({Error})",
+                         ErrorCodeName(rebuilt.Error()));
+        }
+    }
+}
+
+const InspectorNode* InspectorSource::CopyNode(uint64 key) const noexcept {
+    const InspectorNode* node = table_.Find(key);
+    if (node == nullptr || !IsValueNode(*node) || !IsCopyableKind(node->value.kind)) {
+        return nullptr;
+    }
+
+    return node;
+}
+
+Result<void> InspectorSource::ScalarTypeOf(const InspectorNode& node, TypeLease& lease,
+                                           reflection_text::TextScalarType& out) const noexcept {
+    out.type = node.value;
+    out.enumSchema = nullptr;
+    if (node.value.kind == ValueKind::Enum) {
+        auto acquired = AcquireEnum(node.key);
+        if (!acquired) {
+            return Result<void>::Failure(acquired.Error());
+        }
+
+        lease = Move(acquired.Value());
+        out.enumSchema = &lease.Enum();
+    }
+
+    return Result<void>::Success();
+}
+
+bool InspectorSource::CanCopy(uint64 key) const noexcept {
+    const InspectorNode* node = CopyNode(key);
+    // 섞인 값·읽기 실패는 복사하지 않는다(UE는 값 글자 읽기가 Success일 때만 — 세부 1).
+    return node != nullptr && !node->undetermined && !node->unreadable &&
+           platform_.writeClipboardText != nullptr;
+}
+
+bool InspectorSource::CanPaste(uint64 key) const noexcept {
+    const InspectorNode* node = CopyNode(key);
+    return node != nullptr && CanWrite(key) && platform_.readClipboardText != nullptr;
+}
+
+void InspectorSource::OnCopy(uint64 key) noexcept {
+    if (!CanCopy(key)) {
+        Log::Warning(LogInspector, "The Inspector row {Key} cannot be copied", key);
+        return;
+    }
+
+    const InspectorNode& node = *CopyNode(key);
+    FieldValue value(allocator_);
+    auto read = ReadNode(node, value);
+    TypeLease lease;
+    reflection_text::TextScalarType type;
+    Result<void> written =
+        read ? ScalarTypeOf(node, lease, type) : Result<void>::Failure(read.Error());
+    reflection_text::TextCodecOptions options;
+    options.names = Registry().Names();
+    reflection_text::TextDiagnostics diagnostics(allocator_);
+    reflection_text::TextCodecContext context(Registry().Types(), options, diagnostics, allocator_);
+    StringBuilder<InspectorCopyInlineBytes> text(allocator_);
+    if (written) {
+        written = reflection_text::FormatTextScalar(context, type, value, text);
+    }
+
+    if (written) {
+        written = platform_.writeClipboardText(text.View());
+    }
+
+    if (!written) {
+        Log::Warning(LogInspector, "The Inspector could not copy {Field} ({Error})",
+                     node.persistId.View(), ErrorCodeName(written.Error()));
+    }
+}
+
+void InspectorSource::OnPaste(uint64 key) noexcept {
+    if (!CanPaste(key)) {
+        Log::Warning(LogInspector, "The Inspector row {Key} cannot be pasted into", key);
+        return;
+    }
+
+    const InspectorNode& node = *CopyNode(key);
+    String clipboard(allocator_);
+    if (auto read = platform_.readClipboardText(clipboard); !read) {
+        Log::Warning(LogInspector, "The Inspector could not read the clipboard ({Error})",
+                     ErrorCodeName(read.Error()));
+        return;
+    }
+
+    const StringView text = clipboard.View().TrimAscii();
+    TypeLease lease;
+    reflection_text::TextScalarType type;
+    if (auto typed = ScalarTypeOf(node, lease, type); !typed) {
+        Log::Warning(LogInspector, "The Inspector could not paste into {Field} ({Error})",
+                     node.persistId.View(), ErrorCodeName(typed.Error()));
+        return;
+    }
+
+    reflection_text::TextCodecOptions options;
+    options.names = Registry().Names();
+    reflection_text::TextDiagnostics diagnostics(allocator_);
+    reflection_text::TextCodecContext context(Registry().Types(), options, diagnostics, allocator_);
+    FieldValue value(allocator_);
+    auto parsed = reflection_text::ParseTextScalar(context, type, text,
+                                                   reflection_text::TextSource::Assignment(0),
+                                                   node.persistId.View(), value);
+    if (!parsed || !parsed.Value()) {
+        const StringView reason =
+            parsed && diagnostics.Count() != 0
+                ? reflection_text::TextDiagnosticCodeName(diagnostics.Get(0).code)
+                : ErrorCodeName(parsed ? ErrorCode::InvalidArgument : parsed.Error());
+        Log::Warning(
+            LogInspector, "The Inspector could not paste \"{Text}\" into {Field} ({Reason})",
+            text.LeftBytesAtCodePoint(InspectorPasteEchoBytes), node.persistId.View(), reason);
+        return;
+    }
+
+    if (dragKey_ != 0) {
+        Log::Warning(LogInspector, "The Inspector could not paste into {Field} ({Error})",
+                     node.persistId.View(), ErrorCodeName(ErrorCode::Busy));
+        return;
+    }
+
+    const CommandResult result =
+        commands_->SetProperty(Header(readRevision_, 0), targets_.View(), table_.PathOf(node),
+                               value, nullptr, InspectorPasteTitle);
+    AfterCommand(node, result, "paste into");
+}
+
+} // namespace rocks::editor

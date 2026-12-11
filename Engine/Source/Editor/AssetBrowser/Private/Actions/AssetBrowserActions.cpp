@@ -35,6 +35,12 @@ StringView ActionName(AssetBrowserActionKind action) noexcept {
         return "redo";
     case AssetBrowserActionKind::Move:
         return "move";
+    case AssetBrowserActionKind::Import:
+        return "import";
+    case AssetBrowserActionKind::Reimport:
+        return "reimport";
+    case AssetBrowserActionKind::CreateLevel:
+        return "create a level";
     }
 
     return "change";
@@ -53,6 +59,7 @@ constexpr TextLiteral MoveOperationText = Loc("AssetBrowser.Operation.Move", "Mo
 constexpr TextLiteral DuplicateOperationText = Loc("AssetBrowser.Operation.Duplicate", "Duplicate");
 constexpr TextLiteral DeleteOperationText = Loc("AssetBrowser.Operation.Delete", "Delete");
 constexpr TextLiteral ImportOperationText = Loc("AssetBrowser.Operation.Import", "Import");
+constexpr TextLiteral CreateOperationText = Loc("AssetBrowser.Operation.Create", "Create");
 
 // 같은 부모 폴더 안 이동이면 Rename이다(UE 이름 바꾸기와 같은 동작).
 Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcept {
@@ -63,6 +70,8 @@ Text OperationText(Allocator& allocator, const AssetOperationStep& step) noexcep
         return DeleteOperationText;
     case AssetOperationKind::Import:
         return ImportOperationText;
+    case AssetOperationKind::Create:
+        return CreateOperationText;
     case AssetOperationKind::Move:
         break;
     }
@@ -88,7 +97,8 @@ bool ContainsId(Span<const AssetId> ids, AssetId id) noexcept {
 AssetBrowserActions::AssetBrowserActions(Allocator& allocator, EditorAssetSession& session,
                                          AssetBrowserPrompter& prompter) noexcept
     : allocator_(allocator), session_(session), prompter_(prompter), report_(allocator),
-      result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator) {
+      result_(allocator), paths_(allocator), ids_(allocator), referencers_(allocator),
+      imports_(allocator), importFailures_(allocator), reimportFile_(allocator) {
 }
 
 AssetBrowserActions::~AssetBrowserActions() noexcept = default;
@@ -206,6 +216,12 @@ Result<void> AssetBrowserActions::Begin(AssetBrowserActionKind action,
     paths_.Clear();
     ids_.Clear();
     referencers_.Clear();
+    imports_.Clear();
+    importFailures_.Clear();
+    reimportFile_.Clear();
+    allSet_ = false;
+    allOverwrite_ = false;
+    discardAsked_ = false;
     report_.Clear();
     return Result<void>::Success();
 }
@@ -306,6 +322,44 @@ Result<void> AssetBrowserActions::Duplicate(Span<const StringView> paths,
     }
 
     result_.renameFirst = paths.Size() == 1 && result_.select.Size() == 1;
+    Finish();
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserActions::CreateLevel(StringView folder, DoneCallback&& onDone) noexcept {
+    if (auto begun = Begin(AssetBrowserActionKind::CreateLevel, rocks::Move(onDone)); !begun) {
+        return begun;
+    }
+
+    // 폴더 + 기본 이름이다(차 있으면 세션이 복제 이름 규칙으로 첫 빈 경로를 고른다).
+    String path(allocator_);
+    auto built = path.TryAppend(folder);
+    if (built) {
+        built = path.TryAppend("/");
+    }
+
+    if (built) {
+        built = path.TryAppend(AssetBrowserNewLevelName);
+    }
+
+    if (!built) {
+        Fail(built.Error(), folder);
+        return Result<void>::Success();
+    }
+
+    if (auto created = session_.CreateLevel(path.View(), report_); !created) {
+        Fail(created.Error(), path.View());
+        return Result<void>::Success();
+    }
+
+    result_.changed = true;
+    if (!AddSelect(report_.path.View())) {
+        Log::Warning(LogAssetBrowser, "The new level '{Path}' could not be selected",
+                     report_.path.View());
+    }
+
+    // 만든 레벨은 고르고 이름 편집을 시작한다(복제와 같다 — UE "New Level" 뒤 이름 짓기).
+    result_.renameFirst = result_.select.Size() == 1;
     Finish();
     return Result<void>::Success();
 }
@@ -647,7 +701,7 @@ Result<void> AssetBrowserActions::CollectReplaySelect(bool undo) noexcept {
 
     for (const AssetOperationStep& step : record->steps) {
         StringView path;
-        // 되돌린 복제·임포트는 고를 것이 없다(만든 패키지가 휴지통으로 갔다).
+        // 되돌린 복제·임포트·만들기는 고를 것이 없다(만든 패키지가 휴지통으로 갔다).
         if (undo && !CreatesPackage(step.kind)) {
             path = step.before.View();
         } else if (!undo && step.kind != AssetOperationKind::Delete) {

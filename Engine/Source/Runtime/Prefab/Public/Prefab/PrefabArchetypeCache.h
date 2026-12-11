@@ -6,6 +6,31 @@
 // 해석된 프리팹 원형 캐시와 조회 길이다(Docs/Design/Prefab/08-Pf2ArchetypeData.ko.md 11.5절 PF2d).
 namespace rocks {
 
+// 키 메모의 의존 하나다(그 prefab의 걷기 때 판정 자료 — 같은 걷기에서 다시 만나도 판정한다).
+// 높이는 그 prefab 아래 간선 깊이 증가(중첩 +1, 중첩 안 추가 중첩 +2) 합의 최댓값, 사슬 길이는
+// 그 prefab부터의 기준 간선 수, 노드 수는 펼침 노드 수 추정이다. contentRevision은 입력 모으기가
+// 복사한 지금 내용과 대조한다(어긋나면 메모가 낡았다).
+struct PrefabKeyMemoDependency {
+    AssetId asset{};
+    ContentHash key{};
+    ContentHash contentRevision{};
+    uint32 height = 0;
+    uint32 baseLength = 0;
+    uint32 nodes = 0;
+};
+
+// 기준·중첩 있는 prefab의 키 메모다(Docs/Design/Prefab 15.13절 — 걷기 사이에 키 재귀를 다시 하지
+// 않는다). 의존은 자기 포함 그 아래 모든 prefab이다(AssetId 정렬·중복 없음 — 더 넓을 수는 있다:
+// 메모에서 옮긴 prefab의 의존은 옮긴 메모 전체로 센다. 넓으면 Forget이 더 지울 뿐이다). 키는 구성의
+// 클래스 기본값 지문을 담으므로 구성이 다른 걷기는 메모를 쓰지 않는다.
+struct PrefabKeyMemo {
+    explicit PrefabKeyMemo(Allocator& allocator) noexcept : dependencies(allocator) {
+    }
+
+    ClassDefaultsConfiguration configuration = ClassDefaultsConfiguration::Editor;
+    Array<PrefabKeyMemoDependency> dependencies;
+};
+
 // 해석된 원형 캐시다(Game 스레드 — 만든 쪽이 소유한다). AssetId마다 항목 하나다: 같은 AssetId에
 // 다른 revision을 넣으면 옛 항목을 버린다(편집기에서 저장마다 옛 revision이 쌓이지 않는다). 항목은
 // 성공(원형) 또는 키를 구한 뒤의 실패(오류·진단 코드)다. 캐시 밖에서 SharedPtr을 쥔 쪽(진행 중
@@ -77,10 +102,29 @@ public:
     Result<void> RememberFailure(AssetId asset, const ContentHash& revision, ErrorCode error,
                                  AssetDiagnosticCode code) noexcept;
 
-    // asset 항목을 버린다(없으면 아무것도 하지 않는다).
+    // configuration으로 센 asset의 키 메모다(없거나 구성이 다르면 null — 다음 캐시 변경까지 쓴다).
+    const PrefabKeyMemo* FindKeyMemo(AssetId asset,
+                                     ClassDefaultsConfiguration configuration) const noexcept;
+
+    // asset의 키 메모를 넣는다(옛 메모를 바꾼다). 의존에 asset 자신이 있어야 한다. 오류: 자신이
+    // 의존에 없음 InvalidArgument, 할당 실패(메모 없이 계속해도 된다 — 메모는 최적화다).
+    Result<void> RememberKeyMemo(AssetId asset, PrefabKeyMemo&& memo) noexcept;
+
+    // (asset, code, related)의 키 전 실패를 처음 보는지다(처음이면 기록하고 참 — 호출자가 Error
+    // 로그를 남긴다, 이미 보았으면 거짓). 기록 할당이 실패하면 참이다(로그가 한 번 더 남는다).
+    bool NoteFirstFailure(AssetId asset, AssetDiagnosticCode code, AssetId related) noexcept;
+
+    // asset이 뿌리인 실패 로그 기록을 모두 버린다(걷기 성공 뒤 — 고친 뒤 다시 깨지면 다시 로그가
+    // 남는다). 없으면 아무것도 하지 않는다.
+    void ForgetFailureLog(AssetId asset) noexcept;
+
+    // asset 항목·asset의 키 메모·의존에 asset이 든 키 메모·asset이 뿌리거나 related인 실패 로그
+    // 기록을 버린다(없으면 아무것도 하지 않는다 — 없던 기준·중첩이 생겼다 다시 사라지면 다시
+    // 로그가 남는다).
     void Forget(AssetId asset) noexcept;
 
-    // 모든 항목을 버린다(타입 등록 해제 전 — 위 수명 조건).
+    // 모든 항목·키 메모·실패 로그 기록을 버린다(타입 등록 해제 전 — 위 수명 조건, 키 메모도 지금
+    // 등록의 지문으로 센 키다).
     void Clear() noexcept;
 
     usize Size() const noexcept {
@@ -95,15 +139,25 @@ private:
         AssetDiagnosticCode code = AssetDiagnosticCode::None;
     };
 
+    // 키 전 실패 로그 기록 하나다.
+    struct LoggedFailure {
+        AssetId asset{};
+        AssetDiagnosticCode code = AssetDiagnosticCode::None;
+        AssetId related{};
+    };
+
     Result<void> Put(AssetId asset, Entry&& entry) noexcept;
     static void OnDiscard(Span<const AssetId> assets, void* user) noexcept;
 
     HashMap<Guid, Entry> entries_;
+    HashMap<Guid, PrefabKeyMemo> memos_;
+    Array<LoggedFailure> loggedFailures_;
     AssetManager* manager_ = nullptr;
     AssetDiscardObserverId observer_{};
 };
 
-// asset(package의 대표 PrefabAsset, id)의 해석된 원형이다(PF3 spawn이 쓰는 조회 길 — Game 전용):
+// asset(package의 대표 PrefabAsset, id — 구성 칸 없는 평범한 prefab)의 해석된 원형이다(평범한
+// prefab의 조회 길 — Game 전용, 구성 칸이 있을 수 있으면 GetPrefabArchetypeById가 이것을 부른다):
 // resolvedRevision 키를 구하고 캐시를 본다. 적중하면 본문을 복사하지 않는다. 기억한 실패면 그
 // 오류다. 없으면 입력을 복사해 해석하고 결과를 넣는다(키를 구한 뒤의 해석 실패는 할당 실패 말고는
 // 기억한다 — 키 전 실패(미등록 타입·지문 실패)와 입력 복사 실패(지연 읽기)는 기억하지 않는다).
@@ -117,7 +171,9 @@ private:
 //                                       &diagnostic);
 //   if (!archetype) { return Fail(archetype.Error(), diagnostic); }
 //
-// 오류(failure 진단): ComputePrefabResolvedRevision의 오류, 기억한 실패(그 오류·진단 코드),
+// 오류(failure 진단): 구성 칸 있는 prefab은 계약 위반 InvalidArgument와 Error 로그(기억하지
+// 않는다 — Docs/Design/Prefab 15.26절), ComputePrefabResolvedRevision의 오류, 기억한 실패(그
+// 오류·진단 코드),
 // CopyPrefabArchetypeInput의 오류, ResolvePrefabArchetype의 오류, 원형을 넣는 할당 실패.
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 GetPrefabArchetype(PrefabArchetypeCache& cache, Allocator& allocator, TypeRegistry& types,

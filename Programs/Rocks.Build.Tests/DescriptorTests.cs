@@ -37,7 +37,7 @@ internal static class DescriptorTests
               "description": "예제",
               "modules": [
                 { "name": "MyGame", "type": "Runtime" },
-                { "name": "MyGameEditor", "type": "Editor", "loadingPhase": "PostDefault", "platforms": ["Windows", "MacOS"] }
+                { "name": "MyGameEditor", "type": "Editor", "loadingPhase": "PostDefault", "platforms": ["Windows", "MacOS"], "requiresEditorData": true }
               ],
               "plugins": [ { "name": "Water", "enabled": true }, { "name": "Debug", "enabled": false } ],
               "targetPlatforms": ["Windows", "Android"]
@@ -51,6 +51,12 @@ internal static class DescriptorTests
         Check(read.Modules[1].Type == ModuleType.Editor && read.Modules[1].LoadingPhase == LoadingPhase.PostDefault &&
               read.Modules[1].SupportsPlatform(NativePlatform.MacOS) &&
               !read.Modules[1].SupportsPlatform(NativePlatform.Android), "module platforms");
+        ModuleDescriptor importer = read.Modules[1] with { Type = ModuleType.Developer };
+        string? ImporterExclusion(TargetKind target) => DescriptorModuleSet.ExclusionReason(importer, NativePlatform.Windows, NativeConfiguration.Debug, target);
+        Check(!read.Modules[0].RequiresEditorData && importer.RequiresEditorData &&
+              ImporterExclusion(new(TargetType.Game)) == "the module requires editor data" &&
+              ImporterExclusion(new(TargetType.Program, WithEditorData: true)) is null &&
+              ImporterExclusion(new(TargetType.Editor)) is null, "enabled importer modules follow editor data availability");
         Check(read.Plugins.Count == 2 && !read.Plugins[1].Enabled, "project plugin references");
         Check(read.TargetPlatforms.SequenceEqual([NativePlatform.Windows, NativePlatform.Android]), "target platforms");
         Check(read.RootDirectory == Path.GetDirectoryName(Path.GetFullPath(project)), "project root directory");

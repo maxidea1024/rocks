@@ -66,14 +66,18 @@ Result<T> ClassifyGraphFailure(AssetDiagnostic* failure, ErrorCode error, AssetI
 // 객체·다른 AssetId는 InvalidArgument다.
 Result<void> CheckResolvedPackage(ConstructionContext& transaction, ObjectHandle handle,
                                   AssetId asset) noexcept {
+    // 월드가 동기 로드를 요청해도 참조 대상 패키지는 에셋 Registry의 문맥에서 읽는다.
+    ObjectAccessScope scope(transaction.Access());
     auto borrow = transaction.Registry().Resolve<Package>(transaction.Access(), handle);
     if (!borrow) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 방금 같은 스레드에서 Resolve한 Borrow라 Get은 실패하지 않는다.
     auto pointer = borrow.Value().Get();
-    ROCKS_ASSERT(pointer.IsOk());
+    if (!pointer) {
+        return Result<void>::Failure(pointer.Error());
+    }
+
     if (!(pointer.Value()->Id() == asset)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }

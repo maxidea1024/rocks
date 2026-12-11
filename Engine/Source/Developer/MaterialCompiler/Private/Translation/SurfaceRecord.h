@@ -86,10 +86,31 @@ enum class SurfaceField : uint8 {
     CustomData1 = 10,
     Opacity = 11,
     ShadingModel = 12,
-    AmbientOcclusion = 13
+    AmbientOcclusion = 13,
+    // subsurface profile 값(행 / 255 — SubsurfaceProfile·Eye 모델이 읽는다, Renderer 32.6.5절).
+    // 고전·Eye 기록에서 NoIrValue는 머티리얼 기본 profile이다(TranslateSurface가 필요할 때 채운다).
+    SubsurfaceProfile = 14
 };
 
-inline constexpr usize SurfaceFieldCount = 14;
+inline constexpr usize SurfaceFieldCount = 15;
+
+// 표면 노드의 연결된 핀 속성이다(UE FSubstrateMaterialInfo::AddPropertyConnected의 MP_* 가운데
+// decal desc가 읽는 것 — Renderer 30.5절 개정 133). DiffuseAlbedo는 UE MP_DiffuseColor, F0는
+// MP_SpecularColor다.
+enum class SurfaceProperty : uint8 {
+    BaseColor = 0,
+    Metallic = 1,
+    Specular = 2,
+    Roughness = 3,
+    Emissive = 4,
+    Normal = 5,
+    DiffuseAlbedo = 6,
+    F0 = 7
+};
+
+inline constexpr uint16 SurfacePropertyBit(SurfaceProperty property) noexcept {
+    return static_cast<uint16>(1u << static_cast<uint32>(property));
+}
 
 // UE Substrate 한도다(6.11절 LS1a): 연산 수 SUBSTRATE_MAX_OPERATOR_COUNT
 // (Shaders/Shared/SubstrateDefinitions.h:22), 겹친 연산 깊이 SUBSTRATE_TREE_MAX_DEPTH
@@ -113,7 +134,7 @@ struct SurfaceRecord {
     Guid node;
     IrValueId fields[SurfaceFieldCount] = {NoIrValue, NoIrValue, NoIrValue, NoIrValue, NoIrValue,
                                            NoIrValue, NoIrValue, NoIrValue, NoIrValue, NoIrValue,
-                                           NoIrValue, NoIrValue, NoIrValue, NoIrValue};
+                                           NoIrValue, NoIrValue, NoIrValue, NoIrValue, NoIrValue};
     // Decal·연산의 자식 표면 값(SurfaceRef)이다. Decal·Weight는 [0]만 쓴다. HorizontalMix는
     // (Background, Foreground), VerticalLayer는 (Top, Base), Add·Select는 (A, B)다.
     IrValueId children[2] = {NoIrValue, NoIrValue};
@@ -156,6 +177,9 @@ struct SurfaceRecord {
     // UE BSDF 기능 비트다(SurfaceFeature — 6.11절 LS-G3). 잎은 lowering이 연결로 정하고 연산은
     // 자식 합이다(Translator::AddSurface — UE CombineFlagForParameterBlending).
     uint16 features = 0;
+    // 연결된 핀 속성(SurfacePropertyBit)이다. 잎은 lowering이 연결로 정하고 연산·decal 변환은 자식
+    // 합이다(Translator::AddSurface — UE IsPropertyConnected의 트리 순회).
+    uint16 connected = 0;
     // 예산 루프의 BSDF 종류 비트다(SurfaceFlow 비트 — UE 검증 MaterialType MTV_*, 6.11절 LS-G3).
     // flow와 다른 곳: 입력으로 정하는 고전 preset은 Slab 하나(Unlit 하나에만 닿으면 Unlit — UE
     // MES:632–662)이고 연산 차단용 후보 비트를 담지 않는다. 0이면 AddSurface가 flow로 채운다.

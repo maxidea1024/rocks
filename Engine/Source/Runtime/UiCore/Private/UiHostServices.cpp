@@ -173,12 +173,44 @@ const SharedPtr<ModalWindowService>& UiHostServices::ModalWindows() const noexce
     return modalWindows_;
 }
 
+void UiHostServices::SetSystemModalService(SharedPtr<SystemModalService> service) noexcept {
+    systemModal_ = Move(service);
+}
+
+const SharedPtr<SystemModalService>& UiHostServices::SystemModal() const noexcept {
+    return systemModal_;
+}
+
 void UiHostServices::SetFrameTime(const FrameTime& time) noexcept {
     time_ = time;
 }
 
 const FrameTime& UiHostServices::Time() const noexcept {
     return time_;
+}
+
+void UiHostServices::SetAssetResolver(UiAssetResolver* resolver) noexcept {
+    if (assetResolver_ == resolver) {
+        return;
+    }
+
+    // 빠지는 해석기의 revision을 접어 넣어 합이 줄지 않게 한다.
+    styleChanges_ += 1 + assetRevision_;
+    assetRevision_ = 0;
+    assetResolver_ = resolver;
+}
+
+UiAssetResolver* UiHostServices::AssetResolver() const noexcept {
+    return assetResolver_;
+}
+
+void UiHostServices::SetAssetRevision(uint64 revision) noexcept {
+    // 해석기 revision은 줄지 않는다(UiAssetResolver 계약). 줄어든 값이 와도 합은 줄이지 않는다.
+    if (revision < assetRevision_) {
+        styleChanges_ += 1 + assetRevision_;
+    }
+
+    assetRevision_ = revision;
 }
 
 Result<void> UiHostServices::SetStyles(SharedPtr<StyleRegistry> registry,
@@ -202,7 +234,7 @@ uint64 UiHostServices::InputPathRevision() const noexcept {
 }
 
 uint64 UiHostServices::StyleRevision() const noexcept {
-    return styleChanges_ + (registry_ ? registry_->Revision() : 0);
+    return styleChanges_ + assetRevision_ + (registry_ ? registry_->Revision() : 0);
 }
 
 template <typename T>

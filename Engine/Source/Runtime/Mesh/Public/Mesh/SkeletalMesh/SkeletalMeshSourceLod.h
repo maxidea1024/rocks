@@ -45,20 +45,22 @@ struct SkeletalMeshSourceLod {
     ROCKS_PROPERTY() MeshSourceData source;
     ROCKS_PROPERTY() bool hasBakedSource = false;
     ROCKS_PROPERTY() MeshSourceData bakedSource;
-    ROCKS_PROPERTY() SkinnedMeshBuildSettings build;
-    ROCKS_PROPERTY() SkeletalMeshReductionSettings reduction;
+    ROCKS_PROPERTY(Edit, Category = "Build Settings") SkinnedMeshBuildSettings build;
+    ROCKS_PROPERTY(Edit, Category = "Reduction Settings") SkeletalMeshReductionSettings reduction;
     // LOD 화면 크기다(UE ScreenSize — 스킨 메시는 자동 계산이 없다).
-    ROCKS_PROPERTY() PerPlatformFloat screenSize;
+    ROCKS_PROPERTY(Edit, Category = "LOD Info") PerPlatformFloat screenSize;
     // LOD를 바꿀 때의 화면 크기 여유다(UE LODHysteresis).
-    ROCKS_PROPERTY() float lodHysteresis = 0.0f;
+    ROCKS_PROPERTY(Edit, Category = "LOD Info", DisplayName = "LOD Hysteresis")
+    float lodHysteresis = 0.0f;
     // 섹션 번호 → 머티리얼 슬롯 덮어쓰기다(SkeletalMeshNoMaterialRemap = 그대로 — UE
     // LODMaterialMap). 쿠킹이 섹션 materialIndex에 굽는다(6.7.1절 6).
     ROCKS_PROPERTY() Array<int32> lodMaterialMap;
     // 보존(축소 단계): 뺄 본·우선할 본과 우선 가중치(UE BonesToRemove·BonesToPrioritize·
     // WeightOfPrioritization).
-    ROCKS_PROPERTY() Array<Name> bonesToRemove;
-    ROCKS_PROPERTY() Array<Name> bonesToPrioritize;
-    ROCKS_PROPERTY() float weightOfPrioritization = DefaultWeightOfPrioritization;
+    ROCKS_PROPERTY(Edit, Category = "LOD Info") Array<Name> bonesToRemove;
+    ROCKS_PROPERTY(Edit, Category = "LOD Info") Array<Name> bonesToPrioritize;
+    ROCKS_PROPERTY(Edit, Category = "LOD Info", Min = 0)
+    float weightOfPrioritization = DefaultWeightOfPrioritization;
 };
 
 // lodIndex번 원본 LOD가 생성 LOD인지다(UE USkeletalMesh::IsReductionActive — SkeletalMesh.cpp:623):

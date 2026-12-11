@@ -6,7 +6,6 @@
 #include <EditorBackend/EditorBackendLog.h>
 #include <EditorBackend/Transactions/TransactionHistory.h>
 #include <EditorBackend/Transactions/TransactionToken.h>
-#include <Object/EditCondition.h>
 #include <Object/EditRanges.h>
 
 namespace rocks::editor {
@@ -27,19 +26,6 @@ CommandIssue AvailabilityIssue(ErrorCode error) noexcept {
         return CommandIssue::UndoBarrier;
     default:
         return CommandIssue::Busy;
-    }
-}
-
-// 대상 판정 오류(CanEditTargets가 대상을 풀지 못함)의 이유다.
-CommandIssue TargetErrorIssue(ErrorCode error) noexcept {
-    switch (error) {
-    case ErrorCode::Busy:
-        return CommandIssue::Busy;
-    case ErrorCode::StaleHandle:
-    case ErrorCode::Destroyed:
-        return CommandIssue::StaleTarget;
-    default:
-        return CommandIssue::NotEditable;
     }
 }
 
@@ -100,96 +86,6 @@ CommandIssue WriteCheckIssue(ErrorCode error, const PropertyPathFailure& failure
     default:
         return CommandIssue::InvalidValue;
     }
-}
-
-// 18.6절 6단계의 필드 몫이다(경로 마디마다 — 노출·ReadOnly·canEdit·편집 위치·EnableIf). 값은 보지
-// 않는다(끌기 시작은 값 없이 본다 — CheckValue).
-bool CheckField(const EditDocument& document, ObjectRegistry& registry,
-                const ObjectAccessContext& access, Allocator& allocator,
-                Span<const ObjectHandle> targets, PropertyPath path,
-                CommandResult& result) noexcept {
-    // 노출·ReadOnly는 대상마다 자기 스키마로 본다(파생 타입이 섞여도 같은 필드 ID는 같은 선언이다).
-    PathFieldChain first;
-    for (uint32 index = 0; index < targets.Size(); ++index) {
-        PathFieldChain chain;
-        if (auto resolved = ResolvePathFields(registry, access, targets[index], path, chain);
-            !resolved) {
-            Reject(result, CommandIssue::UnknownField, index, resolved.Error());
-            return false;
-        }
-
-        for (usize step = 0; step < chain.count; ++step) {
-            const FieldEditorMeta* meta = chain.fields[step]->editor;
-            const bool readOnly =
-                HasFlag(chain.effectiveFlags[step], FieldFlags::ReadOnly) && !chain.topSetter;
-            if (meta == nullptr || meta->exposure != EditExposure::Edit || readOnly) {
-                Reject(result, CommandIssue::NotEditable, index);
-                return false;
-            }
-        }
-
-        if (index == 0) {
-            first = Move(chain);
-        }
-    }
-
-    auto refused = CanEditTargets(registry, access, targets, path);
-    if (!refused) {
-        Reject(result, TargetErrorIssue(refused.Error()), NoTargetIndex, refused.Error());
-        return false;
-    }
-
-    if (refused.Value() != NoTargetIndex) {
-        Reject(result, CommandIssue::NotEditable, refused.Value());
-        return false;
-    }
-
-    for (uint32 index = 0; index < targets.Size(); ++index) {
-        const EditScope scope = document.TargetScope(targets[index]);
-        for (usize step = 0; step < first.count; ++step) {
-            const EditScope wanted = first.fields[step]->editor->scope;
-            if (wanted != EditScope::Any && wanted != scope) {
-                Reject(result, CommandIssue::WrongScope, index);
-                return false;
-            }
-        }
-    }
-
-    // EnableIf는 마디마다 모든 대상에 함께 평가한다. False만 거부한다(Indeterminate·평가 실패는
-    // 편집할 수 있다 — EditorMetadata 3.4절, UE EditConditionContext).
-    Array<EditConditionOwner> owners(allocator);
-    for (usize step = 0; step < first.count; ++step) {
-        const EditConditionProgram& program = first.fields[step]->editor->enableIf;
-        if (program.ops.IsEmpty()) {
-            continue;
-        }
-
-        const PropertyPath prefix{Span<const PathStep>(path.steps.Data(), step), path.keys};
-        owners.Clear();
-        if (auto reserved = owners.TryReserve(targets.Size()); !reserved) {
-            Fail(result, reserved.Error());
-            return false;
-        }
-
-        for (const ObjectHandle target : targets) {
-            (void)owners.TryPushBack(EditConditionOwner{PathTarget(target), prefix});
-        }
-
-        const EditConditionTarget condition{&registry,
-                                            &access,
-                                            &registry.Types(),
-                                            &allocator,
-                                            owners.View(),
-                                            first.owners[step],
-                                            first.fields[step]->id};
-        auto enabled = EvaluateEditCondition(condition, program);
-        if (enabled && enabled.Value() == EditConditionResult::False) {
-            Reject(result, CommandIssue::Disabled);
-            return false;
-        }
-    }
-
-    return true;
 }
 
 // 18.6절 6단계의 값 몫이다(대상마다 경로 쓰기 검사 — 형식·참조 대상, 그 뒤 잎 필드 범위). 사용자
@@ -415,8 +311,8 @@ CommandResult EditCommands::CancelTransaction(const CommandHeader& header) noexc
 
 CommandResult EditCommands::SetProperty(const CommandHeader& header,
                                         Span<const ObjectHandle> targets, PropertyPath path,
-                                        const FieldValue& value,
-                                        Array<FieldValue>* conflictValues) noexcept {
+                                        const FieldValue& value, Array<FieldValue>* conflictValues,
+                                        StringView title) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
     if (!CheckDocument(documents_, header, true, document, result)) {
@@ -469,7 +365,7 @@ CommandResult EditCommands::SetProperty(const CommandHeader& header,
         return result;
     }
 
-    auto begun = history.Begin(SetPropertyTitle);
+    auto begun = history.Begin(title.IsEmpty() ? SetPropertyTitle : title);
     if (!begun) {
         Fail(result, begun.Error());
         result.revision = document->Revision();
@@ -687,8 +583,8 @@ void EditCommands::RemoveDrag(const Drag* drag) noexcept {
 }
 
 CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
-                                             Span<const ObjectHandle> targets,
-                                             PropertyPath path) noexcept {
+                                             Span<const ObjectHandle> targets, PropertyPath path,
+                                             StringView title) noexcept {
     CommandResult result = StartResult(header);
     EditDocument* document = nullptr;
     if (!CheckDocument(documents_, header, true, document, result)) {
@@ -737,7 +633,7 @@ CommandResult EditCommands::BeginInteractive(const CommandHeader& header,
     }
 
     drag.item = EditItem{drag.Path(), EditChangeKind::Interactive};
-    auto token = history.BeginToken(SetPropertyTitle);
+    auto token = history.BeginToken(title.IsEmpty() ? SetPropertyTitle : title);
     if (!token) {
         Fail(result, token.Error());
         result.revision = document->Revision();

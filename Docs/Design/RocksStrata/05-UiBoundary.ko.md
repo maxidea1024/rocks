@@ -55,7 +55,7 @@ UE는 독(`Runtime/Slate`)과 색 선택기(`Runtime/AppFramework`)를 런타임
 
 | 부품 | 지금 위치 | 옮길 위치 |
 |---|---|---|
-| Outliner 견본 | `Programs/UiDemo/Private/Gallery/Outliner` | 실제 World에 연결해 `LevelEditor`(ST9a). 견본 자체는 그때 지운다 |
+| Outliner 견본 | `Programs/UiDemo/Private/Gallery/Outliner` | 실제 World에 연결해 `LevelEditor`(ST9a). 견본 자체는 그때 지운다(ST9a5에서 지움) |
 | Content Browser 견본 | `Programs/UiDemo/Private/Gallery/ContentBrowser` | 실제 색인에 연결해 `AssetBrowser`(ST8). 견본 자체는 그때 지운다(ST8a6에서 지움) |
 | 독 창·주 메뉴 구성 | `Programs/UiDemo/Private/DockWindows.cpp` 등 | 셸 부분은 `EditorFramework/Shell`의 바탕으로 삼는다(ST3). 갤러리용 독 견본은 UiDemo에 남는다 |
 | Strata 전용 스타일 추가분(패널 틀, Inspector 행 등 Editor 모듈 부품의 값) | 없음 | `EditorFramework/Style`. 도구 스타일 집합 위에 덧붙인다 |

@@ -191,7 +191,8 @@ public:
     using OsFileDropHandler = Delegate<void(IntVec2, Span<const String>)>;
     virtual Result<void> SetOsFileDropHandler(OsFileDropHandler&& handler) noexcept;
     // OS 파일 끌기 처리기다(36.9절 — Windows OLE 대상). 단계(Enter·Over·Leave·Drop), 클라이언트
-    // 픽셀 점, 경로(Drop에서만 — 콜백 동안 유효)로 부른다. Enter·Over의 반환값이 OS 드롭 허용
+    // 픽셀 점, 경로(Drop, 그리고 플랫폼이 읽으면 Enter — Win64는 Enter에서 이름을 읽는다, 36.10절
+    // 개정 4. 콜백 동안 유효)로 부른다. Enter·Over의 반환값이 OS 드롭 허용
     // 커서를, Drop의 반환값이 처리 성공 여부를 정한다. 세션은 원본이 파일 목록이고 복사를 허용할
     // 때만 시작되고 효과는 복사만이다. 끝 신호는 세션마다 한 번이다. 처리기 안에서 처리기를
     // 바꾸거나 비워도 된다(콜백 뒤 적용, 대상 해제는 다음 TakeEvents). 처리기 안에서 창을 부수면
@@ -395,6 +396,15 @@ public:
     // 지원하지 않는 플랫폼은 Unsupported, OS 실패는 없다(FlashWindowEx는 이전 상태를 돌려줄
     // 뿐이다).
     virtual Result<void> DrawAttention(WindowAttention request) noexcept;
+    // 창의 OS 입력(마우스·키보드·크기 조절·활성화)을 끄거나 켠다(UE FGenericWindow::Enable —
+    // OS 모달 대화상자 동안 다른 창을 막는다, Docs/Design/RocksStrata 23장 STD59). 꺼진 창도 그리기
+    // 메시지는 받는다. Win64는 EnableWindow다(이전 상태를 돌려줄 뿐 실패가 없다). 지원하지 않는
+    // 플랫폼은 Unsupported다.
+    //
+    // 사용 예:
+    //   (void)window.SetInputEnabled(false);   // 대화상자를 열기 전
+    //   (void)window.SetInputEnabled(true);    // 닫힌 뒤
+    virtual Result<void> SetInputEnabled(bool enabled) noexcept;
     // client 크기를 바꾼다(논리 픽셀 — WindowDesc와 같은 단위, 창 DPI로 올림, Docs/Design/UiToolkit
     // 41.3절 내용에 맞춘 모달 창). 크기 이벤트는 평소처럼 ConsumeResize로 온다. 0이면
     // InvalidArgument, OS 실패는 DependencyFailed, 지원하지 않는 플랫폼은 Unsupported다.

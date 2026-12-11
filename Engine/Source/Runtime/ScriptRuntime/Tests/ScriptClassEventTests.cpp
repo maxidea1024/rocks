@@ -448,11 +448,8 @@ TEST(ScriptClassEvent_HostOps) {
             const ObjectHandle chimeHandle = chime.Value().Handle();
             const ObjectHandle listenerHandle = listener.Value().Handle();
 
-            // 구독 없는 instance: 읽기·지우기·발행은 블록을 만들지 않는다(ED13). 엔진 쪽 발행은
-            // Sparks handler 쪽 inbox에도 넣으므로(17.6절) 한 번 발행·전달해 inbox 저장소를 먼저
-            // 만든다.
-            REQUIRE(BroadcastInt(rang, registry, bellHandle, 1));
-            REQUIRE(runtime.OpenStage());
+            // 구독 없는 instance: 읽기·지우기·발행은 블록을 만들지 않는다(ED13). 듣는 Sparks
+            // handler도 없어 inbox 항목도 없다(17.7절).
             const usize before = allocator.Stats().liveAllocations;
             CHECK(BindingCount(rang, registry, bellHandle) == 0);
             REQUIRE(BroadcastInt(rang, registry, bellHandle, 3));
@@ -834,11 +831,17 @@ constexpr StringView EmitProgram = R"(open class Ringer : Actor {
     event Named(text: string);
     event Moved(at: vec3, who: Actor?);
     event Tinted(tint: Color);
+    event Posed(a: Transform, b: Transform, c: Transform, d: Transform, e: Transform,
+                f: Transform, g: Transform);
 
     fn Ring(n: int32) { emit Rang(n); }
     fn Name() { emit Named("a text long enough to need its own allocation"); }
     fn Move(at: vec3, who: Actor?) { emit Moved(at, who); }
     fn Tint(r: float) { emit Tinted(Color(R: r, A: 1.0)); }
+    fn Pose() {
+        emit Posed(Transform(), Transform(), Transform(), Transform(), Transform(), Transform(),
+                   Transform());
+    }
 }
 
 class Pealer : Ringer {
@@ -860,6 +863,7 @@ constexpr Guid RingerRangId{0, 0x421};
 constexpr Guid RingerNamedId{0, 0x422};
 constexpr Guid RingerMovedId{0, 0x423};
 constexpr Guid RingerTintedId{0, 0x424};
+constexpr Guid RingerPosedId{0, 0x426};
 constexpr usize LongTextBytes = 45;      // "a text long enough to need its own allocation"
 constexpr double HugeComponent = 3.5e38; // float 범위 밖
 
@@ -871,6 +875,7 @@ constexpr StringView EmitManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Ringer.Named", "id": "00000000000000000000000000000422", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Ringer.Moved", "id": "00000000000000000000000000000423", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Ringer.Tinted", "id": "00000000000000000000000000000424", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Ringer.Posed", "id": "00000000000000000000000000000426", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Main.Hearer.Source", "id": "00000000000000000000000000000425", "aliases": [], "retired": false }
 ] })json";
 
@@ -886,7 +891,8 @@ struct Capture {
         Int,
         Text,
         Moved,
-        Tint
+        Tint,
+        Count
     };
 
     Kind kind = Kind::Int;
@@ -904,6 +910,9 @@ struct Capture {
     int32 totalSeen = -2;
     const RuntimeEventOps* relay = nullptr;
     int32 relayValue = 0;
+    // 있으면 첫 전달에서 발행자의 수명 통로 Destroy를 부르고 결과를 남긴다(EMIT 훅 안 — 거부).
+    const RuntimeExternalInstanceOps* destroy = nullptr;
+    ErrorCode destroyError = ErrorCode::None;
 
     static bool Alive(const void*, uint64) noexcept {
         return true;
@@ -934,6 +943,17 @@ struct Capture {
         case Kind::Tint:
             capture.red = reinterpret_cast<const LinearColor*>(first)->r;
             break;
+        case Kind::Count:
+            break;
+        }
+
+        if (capture.destroy != nullptr) {
+            const RuntimeExternalInstanceOps& instance = *capture.destroy;
+            capture.destroy = nullptr;
+            ExternalLifecycleCall call;
+            call.hook = ExternalLifecycleHook::Destroy;
+            auto destroyed = instance.lifecycle(instance, capture.publisher, call);
+            capture.destroyError = destroyed ? ErrorCode::None : destroyed.Error();
         }
 
         if (!capture.watched.IsNull()) {
@@ -1145,8 +1165,8 @@ TEST(ScriptClassEvent_EmitReachesNativeFirst) {
             CHECK(bench.Call(ringer, "Ringer.Move", spot, nobody) == sparks::VmOutcome::Returned);
             CHECK(move.delivered == 2 && move.who.IsNull());
 
-            // Color(float 성분): 범위 안은 전달, 범위 밖은 fault와 원인 로그(구독자는 불리지
-            // 않는다).
+            // Color(float 성분): 범위 안은 전달, 범위 밖은 C++ 전달만 건너뛰고 원인 로그(조각은
+            // 계속된다 — 결과가 C++ 구독 유무로 달라지지 않는다, 17.7절).
             Capture tint;
             tint.kind = Capture::Kind::Tint;
             tint.layout = tinted.frameLayout;
@@ -1157,8 +1177,28 @@ TEST(ScriptClassEvent_EmitReachesNativeFirst) {
             CHECK(bench.Call(ringer, "Ringer.Tint", half) == sparks::VmOutcome::Returned);
             CHECK(tint.delivered == 1 && tint.red == 0.5f);
             const uint64 huge[] = {FloatBits(HugeComponent)};
-            CHECK(bench.Call(ringer, "Ringer.Tint", huge) == sparks::VmOutcome::Faulted);
+            CHECK(bench.Call(ringer, "Ringer.Tint", huge) == sparks::VmOutcome::Returned);
             CHECK(tint.delivered == 1);
+
+            // 512 byte 넘는 frame(Transform 일곱)은 runtime allocator 길이다.
+            const RuntimeEventOps& posed = *EventOf(ringerLease.Value(), RingerPosedId);
+            CHECK(posed.frameSize > 512);
+            Capture pose;
+            pose.kind = Capture::Kind::Count;
+            pose.layout = posed.frameLayout;
+            pose.registry = &registry;
+            pose.publisher = ringer;
+            REQUIRE(posed.subscribe(posed, registry, bench.access, ringer, pose.Subscriber()));
+            CHECK(bench.Call(ringer, "Ringer.Pose", {}) == sparks::VmOutcome::Returned);
+            CHECK(pose.delivered == 1);
+
+            // EMIT 훅 안의 수명 통로는 거부된다(VM 실행 중 — WrongContext): instance·블록이
+            // 그대로라 다음 발행도 전달된다.
+            pose.destroy = &ringerLease.Value().Ops().externalInstance;
+            CHECK(bench.Call(ringer, "Ringer.Pose", {}) == sparks::VmOutcome::Returned);
+            CHECK(pose.delivered == 2 && pose.destroyError == ErrorCode::WrongContext);
+            CHECK(bench.Call(ringer, "Ringer.Pose", {}) == sparks::VmOutcome::Returned);
+            CHECK(pose.delivered == 3);
 
             // 듣는 이가 없는 기반 클래스 instance: 그 C++ 구독자만 불리고, 다른 발행자의 구독·
             // handler는 불리지 않는다.
@@ -1175,7 +1215,7 @@ TEST(ScriptClassEvent_EmitReachesNativeFirst) {
         }
 
         logs.Pump();
-        CHECK(CapturedScriptLogs.Contains("'Tinted' failed to convert a script value"));
+        CHECK(CapturedScriptLogs.Contains("'Ringer.Tinted' skipped its C++ subscribers"));
         REQUIRE(bench.Finish());
     }
 
@@ -1206,6 +1246,16 @@ TEST(ScriptClassEvent_EngineBroadcastReachesHandlers) {
             REQUIRE(!hearer.IsNull());
             REQUIRE(bench.Watch(hearer, ringer));
             ObjectRegistry& registry = bench.registry;
+
+            // 듣는 이(연결·대기)가 없는 발행자의 엔진 쪽 발행은 인자 변환·inbox 항목이 없다(할당
+            // 0 — 17.7절).
+            const ObjectHandle lonely = bench.Make(RingerType);
+            REQUIRE(!lonely.IsNull());
+            CHECK(!bench.runtime.Session().HasListeners(bench.Vm(lonely)));
+            CHECK(bench.runtime.Session().HasListeners(bench.Vm(ringer)));
+            const uint64 quiet = allocator.Stats().totalAllocations;
+            REQUIRE(BroadcastInt(rang, registry, lonely, 9));
+            CHECK(allocator.Stats().totalAllocations == quiet);
 
             // C++ 구독 없음(블록 없음)도 Sparks handler에는 간다.
             REQUIRE(BroadcastInt(rang, registry, ringer, 4));

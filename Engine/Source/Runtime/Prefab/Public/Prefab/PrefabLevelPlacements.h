@@ -9,6 +9,7 @@
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabPlacement.h>
 #include <Prefab/PrefabSpawn.h>
+#include <World/LevelPlacementSyncPurpose.h>
 
 // 레벨 배치 기록의 Prefab 몫이다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e2). World
 // Level의 PrefabPlacement 원소를 레벨 편입 뒤 추적 spawn하고(spawn hook), 저장 직전 동기화는
@@ -24,13 +25,22 @@
 // 스레드: World 소유 스레드(Game) 전용이다.
 namespace rocks {
 
-// 배치 원형 공급이다(PrefabWorld와 같은 구성의 해석된 원형 — 편집기 형태). 게임 형태 lease 공급은
-// PF5e3이 더한다.
+// 배치 하나의 원형 공급 결과다(14.7절 PF5e3).
+struct PrefabPlacementSource {
+    // PrefabWorld와 같은 구성의 해석된 원형이다.
+    SharedPtr<const PrefabArchetype> archetype;
+    // 게임 형태의 원형 상주 lease다(편집기 형태는 빈 값). 있으면 spawn이 장부에 사본을 쥐어 상주가
+    // 펼친 Actor 수명을 따른다 — lease.Asset()은 배치 에셋과 같아야 한다.
+    AssetLease lease;
+};
+
+// 배치 원형 공급이다. 편집기 형태는 PrefabEditor MakePrefabPlacementArchetypes, 게임 형태는
+// MakeResidentPrefabArchetypes다.
 struct PrefabPlacementArchetypes {
-    // asset 원형을 돌려준다(null 결과는 계약 위반 — spawn이 InvalidArgument로 센다). 오류는 그
+    // asset 원형을 돌려준다(null 원형은 계약 위반 — spawn이 InvalidArgument로 센다). 오류는 그
     // 배치의 실패이고 진단은 failure(null 가능)에 담는다.
-    Result<SharedPtr<const PrefabArchetype>> (*resolve)(AssetId asset, AssetDiagnostic* failure,
-                                                        void* user) noexcept = nullptr;
+    Result<PrefabPlacementSource> (*resolve)(AssetId asset, AssetDiagnostic* failure,
+                                             void* user) noexcept = nullptr;
     // resolve에 그대로 넘긴다. PrefabLevelPlacements보다 오래 산다.
     void* user = nullptr;
 };
@@ -38,10 +48,12 @@ struct PrefabPlacementArchetypes {
 class PrefabLevelPlacements;
 
 // 편집기가 더하는 배치 동기화 몫이다(Prefab은 override 수집을 모른다). level의 PrefabPlacement
-// 원소를 out 끝에 더한다(World 배치 sync hook 계약 — 다른 타입·빈 원소 금지).
+// 원소를 out 끝에 더한다(World 배치 sync hook 계약 — 다른 타입·빈 원소 금지). purpose는 World
+// sync가 받은 까닭 그대로다(레벨 저장·Tryout 복제 — 담을 수 있는 것이 다르다, 15.29.19절).
 struct PrefabPlacementSyncHook {
     Result<void> (*sync)(PrefabLevelPlacements& placements, ObjectHandle level,
-                         Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
+                         LevelPlacementSyncPurpose purpose, Array<InstancedStruct<>>& out,
+                         void* user) noexcept = nullptr;
     // sync에 그대로 넘긴다. ClearSync까지 살아 있다.
     void* user = nullptr;
 };
@@ -113,8 +125,8 @@ private:
 
     static Result<uint32> OnSpawn(World& world, ObjectHandle level, Span<const uint32> elements,
                                   void* user) noexcept;
-    static Result<void> OnSync(World& world, ObjectHandle level, Array<InstancedStruct<>>& out,
-                               void* user) noexcept;
+    static Result<void> OnSync(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
+                               Array<InstancedStruct<>>& out, void* user) noexcept;
 
     Allocator& allocator_;
     PrefabWorld* prefabs_ = nullptr;
@@ -127,22 +139,57 @@ private:
 };
 
 // 배치 하나를 level에 추적 spawn한다(spawn hook과 편집 undo 공용 — 같은 기록이면 같은 파생 Entity
-// ID·값이다). 원형을 placements.Archetypes()로 공급받아 SpawnPrefabArchetype(tracked, instanceGuid,
-// transform, level, 비지 않은 overrides)한다. 원형 revision이 baseRevision과 다르면 Warning
-// (PrefabPlacementRevisionChanged) 뒤 지금 원형으로 계속한다(revisionChanged는 spawn이 성공한
-// 배치만 센다). issues는 SpawnPrefabArchetype과 같고 failure는 들어올 때 비운 뒤 resolve·spawn의
-// 진단을 받는다(진단 없는 실패도 error·asset을 채운다).
-// 성공·실패는 Stats에 센다.
+// ID·값이다). 원형을 placements.Archetypes()로 공급받아 추적 spawn(tracked, instanceGuid,
+// transform, level, 비지 않은 overrides)한다: 공급 lease가 있으면 SpawnPrefab(lease — 장부가 사본을
+// 쥔다), 없으면 SpawnPrefabArchetype이다. Editor 구성이면 원형 revision이 baseRevision과 다를 때
+// Warning(PrefabPlacementRevisionChanged) 뒤 지금 원형으로 계속한다(revisionChanged는 spawn이
+// 성공한 배치만 센다). Cooked 구성은 비교하지 않는다(baseRevision은 Editor 구성 값 — 14.7절 PF5e3).
+// issues는 SpawnPrefabArchetype과 같고 failure는 들어올 때 비운 뒤 resolve·spawn의 진단을 받는다
+// (진단 없는 실패도 error·asset을 채운다). 성공·실패는 Stats에 센다. overrides에 NestedInstance
+// 추가 노드가 있고 Editor 구성이면 MakePlacementLayeredArchetype으로 층 원형을 만들어 그 원형으로
+// spawn한다(Docs/Design/Prefab 15.29.15절 — 편집 undo·배치 sync·복사·중첩 열기가 한 곳). Cooked
+// 구성은 spawn이 NestedInstance를 Unsupported로 거부한다(P6-D8).
 //
 // 사용 예(편집 undo — 삭제 전에 Capture한 기록으로 되살리기):
 //   auto restored = SpawnPrefabPlacement(placements, level, captured);
 //
-// 오류: 빈 instanceGuid·빈 prefab·resolve가 null 원형 InvalidArgument, resolve 오류 그대로,
-// SpawnPrefabArchetype의 오류(같은 열쇠의 추적 인스턴스 AlreadyExists, Level StaleHandle·Destroyed
-// 등), 추적 id가 무효(인스턴스 hook 구간 실패) InvalidArgument.
+// 오류: 빈 instanceGuid·빈 prefab·resolve가 null 원형 InvalidArgument, 공급 lease·원형의 에셋이
+// 배치 에셋과 다름 InvalidArgument(공급 계약 위반), resolve 오류 그대로, 층 원형 만들기 오류
+// (MakePlacementLayeredArchetype), SpawnPrefab·SpawnPrefabArchetype의 오류(같은 열쇠의 추적
+// 인스턴스 AlreadyExists, Level StaleHandle·Destroyed 등), 추적 id가 무효(인스턴스 hook 구간 실패)
+// InvalidArgument.
 ROCKS_PREFAB_API Result<PrefabInstanceId>
 SpawnPrefabPlacement(PrefabLevelPlacements& placements, ObjectHandle level,
                      const PrefabPlacement& placement, Array<PrefabOverrideIssue>* issues = nullptr,
                      AssetDiagnostic* failure = nullptr) noexcept;
+
+// 편집기 층 원형을 배치 공급으로 만든다(Docs/Design/Prefab 15.29.15절): set의 NestedInstance 추가
+// 노드마다 그 prefab 원형을 placements.Archetypes().resolve로 얻어(원형 에셋 = 요청 에셋) base 위에
+// MakePrefabLayeredArchetype한다(name pool은 World Registry의 것 — 편집기 공급과 같다). base는 그
+// 공급이 준 기준 원형이다. SpawnPrefabPlacement와 variant 편집 열기가 부른다.
+//
+// 사용 예(variant 열기):
+//   auto layered = MakePlacementLayeredArchetype(placements, base, copied.overrides, failure);
+//
+// 오류(failure 진단 — 층 prefab 공급 실패면 그 prefab): PrefabWorld가 Editor 구성이 아님
+// Unsupported, 층 prefab resolve 오류 그대로, 공급 원형이 null이거나 다른 에셋의 것
+// InvalidArgument(Error 로그), MakePrefabLayeredArchetype의 오류, 할당 실패.
+ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>> MakePlacementLayeredArchetype(
+    PrefabLevelPlacements& placements, const SharedPtr<const PrefabArchetype>& base,
+    const PrefabOverrideSet& set, AssetDiagnostic* failure = nullptr) noexcept;
+
+// 게임 형태 원형 공급이다(14.7절 PF5e3): resolve는 prefabs의 AssetManager에서 상주 lease를 얻고
+// (AcquireResidentLease — 레벨 편입 때 배치 prefab은 레벨의 Hard 의존이라 상주다) 그 원형을
+// GetLeasedPrefabArchetype으로 얻는다. prefabs는 결과 공급보다 오래 산다.
+//
+// 사용 예(게임 World — PrefabSubsystem이 묶는다):
+//   auto placements = PrefabLevelPlacements::Create(allocator, prefabs,
+//                                                   MakeResidentPrefabArchetypes(prefabs));
+//
+// resolve 오류(failure는 error·asset): 편집기 형태(AssetManager 없음) Unsupported, 상주가 아님
+// NotReady(Error 로그 PrefabPlacementNotResident), 매니페스트에 없음 NotFound,
+// AcquireResidentLease· GetLeasedPrefabArchetype의 오류.
+ROCKS_PREFAB_API PrefabPlacementArchetypes
+MakeResidentPrefabArchetypes(PrefabWorld& prefabs) noexcept;
 
 } // namespace rocks

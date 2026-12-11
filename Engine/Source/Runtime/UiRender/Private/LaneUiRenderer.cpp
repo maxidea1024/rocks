@@ -96,10 +96,17 @@ graphics::PixelFormat ToPixelFormat(UiTextureFormat format) noexcept {
         return graphics::PixelFormat::RGBA8Unorm;
     case UiTextureFormat::R8:
         return graphics::PixelFormat::R8Unorm;
+    case UiTextureFormat::R16Float:
+        return graphics::PixelFormat::R16Float;
+    case UiTextureFormat::External:
+        // 바깥 텍스처는 장치 텍스처를 만들지 않는다 — CreateTexture·ResizeRenderTarget 앞 검사로
+        // 여기 오지 않는다(41.16절 5항). 오면 형식 없음으로 장치 생성이 실패한다.
+        return graphics::PixelFormat::Unknown;
     case UiTextureFormat::Rgba8Srgb:
-    default:
         return graphics::PixelFormat::RGBA8UnormSrgb;
     }
+
+    return graphics::PixelFormat::Unknown;
 }
 
 usize PixelBytes(const UiTextureDesc& desc) noexcept {
@@ -461,6 +468,8 @@ Result<void> LaneUiRenderer::ResizeRenderTarget(UiTextureId texture, uint32 widt
 void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
     if (const TextureEntry* entry = textures_.Find(texture)) {
         const render::RenderHandle handle = entry->handle;
+        // 제거 뒤에는 entry를 읽지 않는다 — 형식을 먼저 받아 둔다.
+        const bool external = entry->desc.format == UiTextureFormat::External;
         (void)textures_.TryRemove(texture);
         // 이 텍스처를 쓰던 머티리얼의 보류 갱신을 먼저 보낸다 — 해제 직전에 칸을 비운 갱신
         // (OffscreenLayer 표면 해제 — SurfaceRecorder가 칸을 비운 뒤 ReleaseTexture를 부른다)이
@@ -470,7 +479,7 @@ void LaneUiRenderer::ReleaseTexture(UiTextureId texture) noexcept {
         // 그래도 그 텍스처를 쓰는 머티리얼은 칸이 해제(Missing)가 된다 — Retire보다 먼저 낸다.
         PostMaterialTextureUpdates(texture);
         // 바깥 텍스처는 id만 치운다 — handle은 주인이 Retire한다(41.16절 5항).
-        if (entry->desc.format == UiTextureFormat::External) {
+        if (external) {
             return;
         }
 
@@ -551,21 +560,29 @@ Result<UiTextureId> LaneUiRenderer::RegisterExternalTexture(render::RenderHandle
         return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // 렌더 lane이 아직 잇지 않은 handle(Pending)도 받는다 — 생성 작업이 같은 lane FIFO에서
-    // 그리기보다 먼저 간다.
+    // 장치 자원이 이어진(Ready) 텍스처만 받는다. 아직 잇지 않은 handle은 나중에 실패해도 그리기가
+    // 조용히 빠지므로 받지 않는다(주인 TextureRenderCache는 Ready 뒤에 등록한다).
     auto state = lane_.Handles().State(handle);
     if (!state) {
         return Result<UiTextureId>::Failure(state.Error());
     }
 
     switch (state.Value()) {
-    case render::RenderResourceState::Pending:
     case render::RenderResourceState::Ready:
         break;
+    case render::RenderResourceState::Pending:
+        return Result<UiTextureId>::Failure(ErrorCode::NotReady);
     case render::RenderResourceState::Failed:
         return Result<UiTextureId>::Failure(ErrorCode::InvalidArgument);
     default:
         return Result<UiTextureId>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 텍스처가 아닌 handle(버퍼·파이프라인)은 받지 않는다.
+    if (auto texture = lane_.Handles().Texture(handle); !texture) {
+        return Result<UiTextureId>::Failure(texture.Error() == ErrorCode::TypeMismatch
+                                                ? ErrorCode::InvalidArgument
+                                                : texture.Error());
     }
 
     UiTextureDesc desc;
@@ -583,11 +600,13 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
     auto indices = CopySpan(arena, batch.Indices());
     auto commands = CopySpan(arena, batch.Commands());
     auto textures = arena.TryNewArray<UiFrameTexture>(batch.Commands().Size());
-    if (!vertices || !indices || !commands || !textures) {
+    auto glass = CopySpan(arena, batch.Glass());
+    if (!vertices || !indices || !commands || !textures || !glass) {
         return Result<UiFrameBatch>::Failure(!vertices   ? vertices.Error()
                                              : !indices  ? indices.Error()
                                              : !commands ? commands.Error()
-                                                         : textures.Error());
+                                             : !textures ? textures.Error()
+                                                         : glass.Error());
     }
 
     for (usize index = 0; index < batch.Commands().Size(); ++index) {
@@ -600,6 +619,7 @@ Result<UiFrameBatch> LaneUiRenderer::CopyBatch(FrameArena& arena, const DrawBatc
     copy.vertices = vertices.Value();
     copy.indices = indices.Value();
     copy.commands = commands.Value();
+    copy.glass = glass.Value();
     copy.textures = Span<const UiFrameTexture>(textures.Value().Data(), textures.Value().Size());
     return Result<UiFrameBatch>::Success(copy);
 }

@@ -2,6 +2,7 @@
 #include "../../AssetDatabase/Tests/EditorPackageSetTestSupport.h"
 
 #include <AssetDatabase/AssetDatabaseLock.h>
+#include <ContentHashing/DeriveGuid.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAsset.h>
@@ -17,7 +18,8 @@
 // PF5e1): 저장(SaveLevel·SaveLevelCopy)이 안전 지점 뒤에 배치 sync hook을 부르고(실패하면 저장
 // 실패), 배치 원소(배열 원소 InstancedStruct) 안 Soft 값은 레벨의 Hard 의존이다.
 // 열기(AdoptLevelBody) 는 편입 뒤 spawn hook에 원소를 넘기고, 펼치지 못한 배치(hook 없음·hook
-// 오류)가 있으면 패키지를 읽기 전용으로 둔다(편입은 성공).
+// 오류)가 있으면 패키지를 읽기 전용으로 둔다(편입은 성공). 레벨 복제는 배치 원소 타입의 다시
+// 매기기 hook(RegisterLevelPlacementRemap — Prefab 14.9절)이 있어야 한다.
 
 namespace rocks::level_placement_editing_tests_file {
 
@@ -27,7 +29,11 @@ using world_fixture::SavePlacement;
 namespace {
 
 constexpr uint64 MainId = 5462;
+constexpr uint64 CopyId = 5463;
+constexpr uint64 MissingCopyId = 5464;
 constexpr int32 SyncedValue = 5;
+// sync가 내는 배치 원소의 인스턴스 Guid다.
+constexpr Guid PlacedInstance{0x91ace0000000000ull, 0x5};
 
 UniquePtr<World> MakeEditorWorld(AssetEnv& env, uint64 salt) noexcept {
     WorldDesc desc;
@@ -58,7 +64,8 @@ struct PlacementHooks {
 };
 
 // Base를 가리키는 SavePlacement 하나를 낸다.
-Result<void> SyncOne(World&, ObjectHandle, Array<InstancedStruct<>>& out, void* user) noexcept {
+Result<void> SyncOne(World&, ObjectHandle, LevelPlacementSyncPurpose, Array<InstancedStruct<>>& out,
+                     void* user) noexcept {
     PlacementHooks& hooks = *static_cast<PlacementHooks*>(user);
     ++hooks.syncCalls;
     if (hooks.syncError != ErrorCode::None) {
@@ -72,6 +79,7 @@ Result<void> SyncOne(World&, ObjectHandle, Array<InstancedStruct<>>& out, void* 
 
     SavePlacement* value = element.Get<SavePlacement>();
     value->value = SyncedValue;
+    value->instance = PlacedInstance;
     if (auto assigned = value->asset.TryAssign(FixedId(BaseId), ""); !assigned) {
         return assigned;
     }
@@ -113,6 +121,56 @@ int32 FirstValue(World& world, ObjectHandle level) noexcept {
     });
     return read ? read.Value() : -1;
 }
+
+// level의 첫 배치 원소 인스턴스 Guid다(없으면 빈 Guid).
+Guid FirstInstance(World& world, ObjectHandle level) noexcept {
+    auto read = world.With<Level>(level, [](Level& value) noexcept {
+        if (value.Placements().IsEmpty()) {
+            return Guid{};
+        }
+
+        const SavePlacement* placement = value.Placements()[0].Get<SavePlacement>();
+        return placement != nullptr ? placement->instance : Guid{};
+    });
+    return read ? read.Value() : Guid{};
+}
+
+// 복제 배치 hook이 원형 조회로 찾은 대표 객체 수다(시험 전용 전역 — 한 시험 안에서만 쓴다).
+uint32 foundAssets = 0;
+
+Result<Guid> PlacementInstance(const InstancedStruct<>& element) noexcept {
+    const SavePlacement* placement = element.Get<SavePlacement>();
+    if (placement == nullptr) {
+        return Result<Guid>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Result<Guid>::Success(placement->instance);
+}
+
+// 원소의 Soft 대상(Base — 레벨의 Hard 의존)을 원본 집합에서 찾는다.
+Result<void> PlacementDerive(const EntityRemapAssets* assets, const InstancedStruct<>& element,
+                             Guid, Array<EntityRemap>&) noexcept {
+    if (assets == nullptr || assets->find == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto found = assets->find(assets->user, element.Get<SavePlacement>()->asset.asset);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    foundAssets += found.Value().IsNull() ? 0 : 1;
+    return Result<void>::Success();
+}
+
+Result<void> PlacementApply(Allocator&, InstancedStruct<>& element, Guid fresh,
+                            Span<const EntityRemap>) noexcept {
+    element.Get<SavePlacement>()->instance = fresh;
+    return Result<void>::Success();
+}
+
+constexpr EntityRemapPlacementHook PlacementRemap{&PlacementInstance, &PlacementDerive,
+                                                  &PlacementApply};
 
 } // namespace
 
@@ -229,6 +287,84 @@ TEST(LevelPlacementEditing_SaveSyncsAndOpenExpands) {
         CHECK(FirstValue(*world, main.Value().level) == SyncedValue);
         REQUIRE(world->Shutdown());
     }
+}
+
+// 레벨 복제(Prefab 14.9절): 배치 원소 타입의 다시 매기기 hook이 없으면 복제가 NotFound이고 사본이
+// 없다. hook을 등록하면 사본 원소의 인스턴스 Guid가 DeriveGuid(DuplicatedPlacementDomain, 사본 id,
+// 옛 값)이고, hook derive는 원소의 Soft 대상(레벨의 Hard 의존)을 원본 집합에서 찾는다. 등록 인자
+// 오류는 InvalidArgument다.
+TEST(LevelPlacementEditing_DuplicateNeedsPlacementRemap) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    REQUIRE(RegisterWorldTypes(env.modules));
+    REQUIRE(RegisterLevelAssetsTypes(env.modules));
+    REQUIRE(generated::WorldTestFixtures::RegisterModuleTypes(env.modules));
+    Sources sources(env.allocator);
+    REQUIRE(MakeSources(env, sources));
+    TempProject root("level-placement-duplicate");
+    REQUIRE(root.made);
+    Project project(env.allocator, root.Root());
+    REQUIRE(project.ready && project.files.Ready());
+    REQUIRE(project.files.AddFile("Base.rasset", sources.base.View()));
+    REQUIRE(project.Rebuild());
+    AssetTypeHookTable hooks(env.allocator, env.types);
+    auto registration = RegisterLevelAssetHooks(hooks);
+    REQUIRE(registration);
+    EditorPackageSetConfig config = Config(env, project);
+    config.hooks = &hooks;
+    EditorPackageSet set(env.allocator, config);
+    REQUIRE(set.Initialize());
+    AssetDatabaseLock lock;
+    REQUIRE(lock.Acquire(project.layout, 0));
+    auto mainPath = ParseLogicalPath(env.allocator, "/Game/Maps/Main");
+    auto copyPath = ParseLogicalPath(env.allocator, "/Game/Maps/MainCopy");
+    auto missingPath = ParseLogicalPath(env.allocator, "/Game/Maps/MainMissing");
+    REQUIRE(mainPath && copyPath && missingPath);
+    REQUIRE(NewLevelAsset(env.allocator, set, env.types, mainPath.Value(), FixedId(MainId)));
+    {
+        UniquePtr<World> world = MakeEditorWorld(env, 5);
+        REQUIRE(world.Get() != nullptr);
+        PlacementHooks state(env);
+        REQUIRE(Bind(*world, state, true));
+        auto main = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+        REQUIRE(main);
+        REQUIRE(SaveLevel(env.allocator, set, lock, *world, main.Value().level, FixedId(MainId)));
+        REQUIRE(world->Shutdown());
+    }
+
+    // hook 없는 배치 원소 타입: 복제 실패, 사본 없음.
+    REQUIRE(set.Open(FixedId(MainId)));
+    CHECK(
+        set.Duplicate(FixedId(MainId), missingPath.Value(), FixedId(MissingCopyId), lock).Error() ==
+        ErrorCode::NotFound);
+    CHECK(set.Find(FixedId(MissingCopyId)) == nullptr);
+
+    CHECK(RegisterLevelPlacementRemap(hooks, TypeId{}, PlacementRemap).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(RegisterLevelPlacementRemap(hooks, GeneratedType<SavePlacement>::Id(),
+                                      EntityRemapPlacementHook{})
+              .Error() == ErrorCode::InvalidArgument);
+    auto remap =
+        RegisterLevelPlacementRemap(hooks, GeneratedType<SavePlacement>::Id(), PlacementRemap);
+    REQUIRE(remap);
+    CHECK(RegisterLevelPlacementRemap(hooks, GeneratedType<SavePlacement>::Id(), PlacementRemap)
+              .Error() == ErrorCode::AlreadyExists);
+    foundAssets = 0;
+    REQUIRE(set.Duplicate(FixedId(MainId), copyPath.Value(), FixedId(CopyId), lock));
+    CHECK(foundAssets == 1);
+
+    UniquePtr<World> world = MakeEditorWorld(env, 6);
+    REQUIRE(world.Get() != nullptr);
+    PlacementHooks state(env);
+    REQUIRE(Bind(*world, state, false));
+    auto original = OpenLevel(env.allocator, set, *world, FixedId(MainId));
+    auto copy = OpenLevel(env.allocator, set, *world, FixedId(CopyId));
+    REQUIRE(original && copy);
+    CHECK(FirstInstance(*world, original.Value().level) == PlacedInstance);
+    CHECK(FirstInstance(*world, copy.Value().level) ==
+          DeriveGuid(World::DuplicatedPlacementDomain, FixedId(CopyId).value, PlacedInstance));
+    CHECK(FirstValue(*world, copy.Value().level) == SyncedValue);
+    REQUIRE(world->Shutdown());
 }
 
 } // namespace rocks::level_placement_editing_tests_file

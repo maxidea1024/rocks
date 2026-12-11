@@ -96,6 +96,7 @@ bool SameManifest(const CookedManifest& left, const CookedManifest& right) noexc
                           Span<const uint8>(right.cookSettings.bytes, 32)) &&
                 SameBytes(Span<const uint8>(left.engineContentSettings.bytes, 32),
                           Span<const uint8>(right.engineContentSettings.bytes, 32)) &&
+                left.shaderSettings == right.shaderSettings &&
                 left.cookerVersion == right.cookerVersion &&
                 left.cookedBy.majorVersion == right.cookedBy.majorVersion &&
                 left.cookedBy.minorVersion == right.cookedBy.minorVersion &&
@@ -110,7 +111,8 @@ bool SameManifest(const CookedManifest& left, const CookedManifest& right) noexc
     for (usize index = 0; same && index < left.backends.Size(); ++index) {
         const CookedManifestBackend& a = left.backends[index];
         const CookedManifestBackend& b = right.backends[index];
-        same = a.name.View() == b.name.View() && a.formats.Size() == b.formats.Size();
+        same = a.name.View() == b.name.View() && a.preview == b.preview &&
+               a.formats.Size() == b.formats.Size();
         for (usize format = 0; same && format < a.formats.Size(); ++format) {
             same = a.formats[format].View() == b.formats[format].View();
         }
@@ -236,6 +238,10 @@ constexpr uint64 Head = CookedManifestNoEntry;
 const Violation Violations[] = {
     {"empty profile", [](CookedManifest& m) { m.profileId.Clear(); }, F::ProfileId, Head, NoId,
      NoId},
+    // 정의 밖 셰이더 설정 bit(v8 — Renderer 32.4절 RS9a2)다.
+    {"unknown shader setting",
+     [](CookedManifest& m) { m.shaderSettings = CookedManifestShaderSettingsMask + 1; },
+     F::ShaderSettings, Head, NoId, NoId},
     {"long profile",
      [](CookedManifest& m) {
          m.profileId.Clear();
@@ -405,6 +411,9 @@ const Violation Violations[] = {
      NoId},
     {"duplicate backend", [](CookedManifest& m) { SetBackendName(m, 2, "D3D12"); }, F::Backend, 2,
      NoId, NoId},
+    // 미리보기 backend는 출시 backend 뒤에만 온다(v7, Renderer 31.10절 RS8c2).
+    {"shipped backend after preview", [](CookedManifest& m) { m.backends[1].preview = true; },
+     F::Backend, 2, NoId, NoId},
     {"backend without formats", [](CookedManifest& m) { m.backends[1].formats.Clear(); },
      F::FormatCount, 1, NoId, NoId},
     {"too many formats",
@@ -497,6 +506,36 @@ TEST(CookedManifest_RoundTrip) {
     CHECK(read.Value().Backends()[0].formats[1].View() == "D3D12_SM5" &&
           read.Value().Backends().Data() == read.Value().backends.Data() &&
           read.Value().Artifacts().Data() == read.Value().artifacts.Data());
+    // 미리보기 backend(v7 flags — Renderer 31.10절 RS8c2)도 왕복한다(마지막 backend).
+    {
+        CookedManifest preview(allocator);
+        REQUIRE(MakeBase(preview));
+        preview.backends[2].preview = true;
+        Array<uint8> previewBytes(allocator);
+        REQUIRE(WriteCookedManifest(allocator, preview, previewBytes));
+        CHECK(SameBytes(previewBytes.View(), EncodeManifest(allocator, preview).View()));
+        auto previewRead = ReadCookedManifest(allocator, previewBytes.View());
+        REQUIRE(previewRead);
+        CHECK(SameManifest(previewRead.Value(), preview) &&
+              !previewRead.Value().Backends()[1].preview &&
+              previewRead.Value().Backends()[2].preview);
+    }
+
+    // 셰이더 설정 비트(v8 — Renderer 32.4절 RS9a2)도 왕복한다.
+    {
+        CookedManifest settings(allocator);
+        REQUIRE(MakeBase(settings));
+        settings.shaderSettings = CookedManifestShaderSettingClearCoatBottomNormal;
+        Array<uint8> settingsBytes(allocator);
+        REQUIRE(WriteCookedManifest(allocator, settings, settingsBytes));
+        CHECK(SameBytes(settingsBytes.View(), EncodeManifest(allocator, settings).View()));
+        auto settingsRead = ReadCookedManifest(allocator, settingsBytes.View());
+        REQUIRE(settingsRead);
+        CHECK(settingsRead.Value().shaderSettings ==
+              CookedManifestShaderSettingClearCoatBottomNormal);
+        CHECK(manifest.shaderSettings == 0 && read.Value().shaderSettings == 0);
+    }
+
     CHECK(read.Value().Find(FixedId(11)) == &read.Value().entries[1]);
     CHECK(read.Value().Find(FixedId(10)) == &read.Value().entries[0]);
     CHECK(read.Value().Find(FixedId(12)) == &read.Value().entries[2]);
@@ -813,8 +852,19 @@ TEST(CookedManifest_StructureTampering) {
                      raw.artifactCount = 3;
                  }),
                  F::File, Head));
+    // v7 backend flags: 미리보기 bit 밖은 손상이다(그 backend 번호).
+    const uint8 badFlags[] = {2, 0x81, 0xFF};
+    for (uint8 flags : badFlags) {
+        CHECK(expect(withRaw([&](ManifestRaw& raw) {
+                         raw.overrideBackendFlags = true;
+                         raw.flagsBackend = 1;
+                         raw.backendFlags = flags;
+                     }),
+                     F::Backend, 1));
+    }
+
     {
-        // 표가 빈 매니페스트: backend 1개(남은 byte는 artifact 개수 칸 4뿐 — 12 미만)와, 형식
+        // 표가 빈 매니페스트: backend 1개(남은 byte는 artifact 개수 칸 4뿐 — 13 미만)와, 형식
         // 하나인 backend의 형식 개수 2(남은 13 byte — 8 × 2 미만)는 개수 칸이다.
         CookedManifest bare(allocator);
         FillManifestHeader(bare);
@@ -871,10 +921,11 @@ TEST(CookedManifest_StructureTampering) {
     CookedManifest empty(allocator);
     FillManifestHeader(empty);
     const Array<uint8> emptyBytes = EncodeManifest(allocator, empty);
-    constexpr usize HeaderFieldCount = 8;
+    constexpr usize HeaderFieldCount = 9;
     const CookedManifestField headerFields[HeaderFieldCount] = {
-        F::ProfileId,     F::ProfileSettings, F::CookSettings, F::EngineContentSettings,
-        F::CookerVersion, F::EngineVersion,   F::BackendCount, F::ArtifactCount};
+        F::ProfileId,      F::ProfileSettings, F::CookSettings,  F::EngineContentSettings,
+        F::ShaderSettings, F::CookerVersion,   F::EngineVersion, F::BackendCount,
+        F::ArtifactCount};
     bool seen[HeaderFieldCount] = {};
     for (usize length = 16; length < emptyBytes.Size(); ++length) {
         Array<uint8> cut = Copy(allocator, emptyBytes.View().Slice(0, length));
@@ -1160,7 +1211,7 @@ TEST(CookedManifest_ProfileAndMergeChecks) {
           failure.section == static_cast<uint32>(F::ProfileId));
     CHECK(!CheckCookedManifestProfile(existing, "windows"));
 
-    for (uint32 change = 0; change < 6; ++change) {
+    for (uint32 change = 0; change < 7; ++change) {
         CookedManifest incoming(allocator);
         FillManifestHeader(incoming);
         CookedManifestField expected = F::File;
@@ -1183,6 +1234,9 @@ TEST(CookedManifest_ProfileAndMergeChecks) {
         } else if (change == 5) {
             incoming.engineContentSettings.bytes[7] ^= 1;
             expected = F::EngineContentSettings;
+        } else if (change == 6) {
+            incoming.shaderSettings = CookedManifestShaderSettingClearCoatBottomNormal;
+            expected = F::ShaderSettings;
         }
 
         AssetDiagnostic merge;
@@ -1725,7 +1779,7 @@ TEST(CookedManifest_TableTruncation) {
     constexpr usize VulkanFormats = 2;
     constexpr usize FormatBytes = LengthBytes + 10;
     const Range backendRanges[] = {
-        {F::Backend, LengthBytes + 6, 1},
+        {F::Backend, LengthBytes + 6 + sizeof(uint8), 1},
         {F::FormatCount, CountBytes + VulkanFormats * LengthBytes, 1},
         {F::ShaderFormat, VulkanFormats * FormatBytes - VulkanFormats * LengthBytes, 1},
         {F::ArtifactCount, CountBytes, Head},

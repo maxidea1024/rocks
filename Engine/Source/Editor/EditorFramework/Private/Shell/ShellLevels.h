@@ -1,0 +1,161 @@
+#pragma once
+
+#include "ShellAssets.h"
+
+#include <EditorFramework/Shell/AssetOpenRegistry.h>
+
+#include <Core/Delegate.h>
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Text/String.h>
+#include <EditorBackend/WorldEditing/EditorLevelSession.h>
+#include <Localization/Text.h>
+#include <UiFramework/Application/Commands.h>
+
+namespace rocks::ui {
+
+class Application;
+class CustomDialog;
+class Element;
+class MenuBuilder;
+class MessageDialog;
+class TextShaper;
+class UiWindow;
+class UiWindowSet;
+
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+// 창 제목의 제품 이름이다(번역하지 않는다 — 레벨이 열리면 " - <이름>"이 붙는다).
+inline constexpr StringView ShellProductTitle = "Rocks Strata";
+
+// 셸의 레벨 재료다(Docs/Design/RocksStrata 24.5절 세부 9 — ST9a2): 편집 레벨 세션을 소유하고 에셋
+// 세션 closer로 건다. LevelAsset 여는 쪽, 창 제목(`Rocks Strata - <이름>`·dirty면 `*`), 저장 물음
+// (Save·Don't Save·Cancel), 주 창 닫기 guard, Save Current Level·Undo·Redo 명령 매핑(셸 셋
+// Strata.MainFrame·Strata.Generic 정의 — Docs/Design/RocksStrata 26장 STD88, 창 단위 명령이라
+// 초점 경로가 먼저 받는다)을 맡는다. UE 대응: 레벨 편집기 FileHelpers
+// SaveCurrentLevel·PromptForCheckoutAndSave와 FMainFrameHandler::CanCloseEditor.
+//
+// RunWindows가 셸 에셋 재료 뒤, 패널 등록부·창 집합 전에 만든다(패널이 세션을 빌린다 — 나중에
+// 부서진다). UI 스레드 전용이다.
+//
+// 수명: assets·texts·opener 등록부는 이 객체보다 오래 산다. 소멸은 열린 대화상자 닫기 → 여는 쪽
+// 등록 해제 → 창 명령 떼기 → 레벨 닫기(버리기) → closer 떼기 순서다.
+class ShellLevels {
+public:
+    ShellLevels(Allocator& allocator, ShellAssets& assets,
+                SharedPtr<ui::TextShaper> shaper) noexcept;
+    ~ShellLevels() noexcept;
+
+    ShellLevels(const ShellLevels&) = delete;
+    ShellLevels& operator=(const ShellLevels&) = delete;
+
+    // 명령 목록을 만든다: mainFrame 셋의 Save Current Level, generic 셋의 Undo·Redo를 이 레벨에
+    // 매핑한다(26장 STD88 — 단축키는 bindings의 지금 값). 셋·bindings는 이 객체보다 오래 산다.
+    // 오류는 매핑·할당 오류다(두 번 부르면 AlreadyExists).
+    Result<void> Initialize(const ui::CommandSet& generic, const ui::CommandSet& mainFrame,
+                            const ui::BindingManager& bindings) noexcept;
+
+    // LevelAsset 여는 쪽을 등록한다(셸 모듈 수명 등록부 — 토큰은 이 객체가 쥐고 소멸 때 푼다).
+    // 오류는 AssetOpenRegistry::Register 오류다(이미 있으면 AlreadyExists).
+    Result<void> RegisterOpener(AssetOpenRegistry& openers) noexcept;
+
+    // 명령 목록 둘을 app의 창 단위 명령으로 붙인다(주 메뉴 조립 때). 두 번 부르면
+    // AlreadyExists, 그 밖은 Application 오류다.
+    Result<void> AttachCommands(ui::Application& app) noexcept;
+
+    // 제목을 맞출 창 집합·주 창과 대화상자를 띄울 부품(주 창 트리 안)을 준다. 모두 이 객체보다
+    // 먼저 부서질 수 있다 — 창 집합이 부서지기 전에 DetachWindow를 부른다.
+    void AttachWindow(ui::UiWindowSet& windows, ui::UiWindow& primary,
+                      const SharedPtr<ui::Element>& anchor) noexcept;
+    void DetachWindow() noexcept;
+
+    // 프레임마다(창 집합 background update) 창 제목을 맞춘다(바뀔 때만 SetTitle).
+    void Tick() noexcept;
+
+    // 주 창 close guard다(UiWindowSet::SetCloseGuard): 레벨이 없거나 깨끗하거나 이미 확인했으면
+    // 참이다. 아니면 저장 물음을 열고 거짓이다 — Save 성공·Don't Save면 확인 표지를 켜고 주 창
+    // 닫기를 다시 요청한다.
+    bool RequestExit() noexcept;
+
+    // 레벨을 연다(LevelAsset 여는 쪽 — 이미 그 레벨이면 성공). dirty 레벨이 열려 있으면 물음을
+    // 열고 성공을 돌려준다(답에 따라 나중에 연다). 열기 실패는 오류 대화상자를 띄우고 그 오류다.
+    Result<void> OpenLevel(AssetId id) noexcept;
+
+    // 열린 레벨을 저장한다(Save Current Level). 실패는 오류 대화상자를 띄우고 거짓이다.
+    bool SaveLevel() noexcept;
+    void Undo() noexcept;
+    void Redo() noexcept;
+
+    // 메뉴 켜짐 규칙이다(24.5절 세부 9).
+    bool CanSave() const noexcept;
+    bool CanUndo() const noexcept;
+    bool CanRedo() const noexcept;
+
+    // Edit 메뉴의 Undo·Redo 항목을 더한다(메뉴를 열 때마다 — 글은 기록부 다음 제목을 따르고 동작·
+    // 단축키는 Generic 명령에서 받는다, 26장 STD89).
+    void AddEditEntries(ui::MenuBuilder& menu) const noexcept;
+
+    // 창 단위 명령 목록이다(메뉴 명령 항목 문맥 — Initialize 전이면 null).
+    const ui::CommandList* MainFrameCommands() const noexcept {
+        return mainFrameCommands_.Get();
+    }
+
+    const ui::CommandList* GenericCommands() const noexcept {
+        return genericCommands_.Get();
+    }
+
+    // 저장 물음이 열려 있는지다.
+    bool IsPrompting() const noexcept;
+
+    // 마지막으로 맞춘 창 제목이다(self-test).
+    StringView AppliedTitle() const noexcept {
+        return title_.View();
+    }
+
+    EditorLevelSession& Session() noexcept {
+        return session_;
+    }
+
+private:
+    // 물음 답 뒤에 할 일이다(레벨 열기·나가기).
+    using Continuation = Delegate<void()>;
+
+    // dirty 레벨이면 물음을 열고 Save 성공·Don't Save 뒤 next를 부른다(Cancel·닫기는 부르지
+    // 않는다). 깨끗하면 바로 부른다. 물음이 이미 열려 있으면 Info를 남기고 무시한다.
+    void ConfirmDiscard(Continuation&& next) noexcept;
+    void HandlePromptClosed(int32 result) noexcept;
+    // 오류 대화상자를 띄운다(띄우지 못하면 Warning — 원인은 호출자가 이미 Error로 남겼다).
+    void ShowError(const Text& message) noexcept;
+    // 지금 창 제목이다.
+    Result<void> BuildTitle(String& out) const noexcept;
+    // 열린 레벨의 짧은 이름(경로 마지막 칸)이다. 없으면 빈 문자열이다.
+    Result<void> LevelName(String& out) const noexcept;
+    // Undo·Redo 공용 실행이다.
+    void Step(bool undo) noexcept;
+
+    Allocator& allocator_;
+    ShellAssets& assets_;
+    SharedPtr<ui::TextShaper> shaper_;
+    EditorLevelSession session_;
+    SharedPtr<ui::CommandList> mainFrameCommands_;
+    SharedPtr<ui::CommandList> genericCommands_;
+    WeakPtr<ui::Application*> app_;
+    AssetOpenToken opener_;
+    ui::UiWindowSet* windows_ = nullptr;
+    ui::UiWindow* primary_ = nullptr;
+    SharedPtr<ui::Element> anchor_;
+    SharedPtr<ui::CustomDialog> prompt_;
+    SharedPtr<ui::MessageDialog> message_;
+    Continuation pending_;
+    // 지금 창 제목과 그것을 만든 상태(세대·dirty)다.
+    String title_;
+    uint64 titleGeneration_ = 0;
+    bool titled_ = false;
+    bool titleDirty_ = false;
+    // 저장 물음에서 나가기를 확인했다(Save 성공·Don't Save).
+    bool exitConfirmed_ = false;
+    uint64 requestId_ = 0;
+};
+
+} // namespace rocks::editor

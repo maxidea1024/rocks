@@ -8,7 +8,9 @@
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <Prefab/PrefabAsset.generated.h>
+#include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLimits.h>
+#include <Prefab/PrefabResolve.h>
 #include <Prefab/PrefabSpawn.h>
 #include <World/Actor.generated.h>
 #include <World/EntityRemap.h>
@@ -17,6 +19,7 @@
 #include <WorldBody/WorldBody.h>
 
 #include "PrefabOverrideApply.h"
+#include "PrefabRowWrite.h"
 
 // 프리팹 실행 중 생성이다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.4·12.5절 PF3c). 한 묶음(인스턴스
 // 여럿 — 일괄 spawn이 노드 합 한도로 나눈 단위)은 transaction 하나로 만들고 Commit 한 번에 공개한
@@ -69,8 +72,25 @@ void ClearFailure(AssetDiagnostic* failure) noexcept {
 struct InstanceRemap {
     Guid instance;
     prefab_override_apply::OverrideApply* apply = nullptr;
+    const PrefabArchetype* archetype = nullptr;
     Span<const ObjectHandle> nodes;
 };
+
+// 경로 표에 항등이 아닌 transform이 있는지다(성분 비교 — 저장한 항등 값은 정확히 항등이다).
+bool PrefabPathsHoldTransforms(const PrefabArchetype& archetype) noexcept {
+    const Transform identity = Transform::Identity();
+    for (const PrefabArchetypePath& row : archetype.Paths()) {
+        for (const Transform& transform : row.transforms) {
+            if (!(transform.rotation == identity.rotation) ||
+                !(transform.translation == identity.translation) ||
+                !(transform.scale == identity.scale)) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
 
 // RemapEntities의 새 값 콜백이다.
 Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
@@ -78,13 +98,16 @@ Result<Guid> IssueInstanceEntity(void* user, Guid old) noexcept {
         DerivePrefabEntityId(static_cast<const InstanceRemap*>(user)->instance, old));
 }
 
-// 삭제 노드의 NodeGuid → 빈 Guid(그 SoftEntityId 값을 지운다)다.
-Result<void> AddRemovedEntities(void* user, Span<const EntityRemap>,
-                                Array<EntityRemap>& out) noexcept {
+// 만들지 않은 노드의 주소 Entity → 빈 Guid(그 SoftEntityId 값을 지운다)다. 원형 노드는 원형
+// NodeEntity(펼친 원형의 중첩 노드는 경로로 감싼 값 — 15.16절), 추가 노드는 그 NodeGuid다.
+Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
+    const usize archetypeCount = remap.archetype->NodeCount();
     for (usize node = 0; node < remap.nodes.Size(); ++node) {
-        if (remap.nodes[node].IsNull() &&
-            !out.TryPushBack(EntityRemap{remap.apply->NodeGuid(node), Guid{}})) {
+        const Guid entity = node < archetypeCount
+                                ? remap.archetype->NodeEntity(static_cast<uint32>(node))
+                                : remap.apply->NodeGuid(node);
+        if (remap.nodes[node].IsNull() && !out.TryPushBack(EntityRemap{entity, Guid{}})) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
@@ -96,6 +119,150 @@ Result<void> AddRemovedEntities(void* user, Span<const EntityRemap>,
 Result<void> ReportClearedEntity(void* user, usize node, ObjectHandle, Guid) noexcept {
     const auto& remap = *static_cast<const InstanceRemap*>(user);
     return remap.apply->AddBodyIssue(node);
+}
+
+// record의 추가 Object 노드 G마다 그 클래스 선언 subobject id로 PrefabSubobjectNodeGuid(G, id)가
+// node인 것을 찾는다(15.29.11절). 찾으면 known이고 handle은 G 아래 소유 필드 실효 이름(도구 이름,
+// 없으면 C++ 이름 — 수집·graph와 같은 판정)의 자식이다(없으면 null). G가 만들어지지 않았거나 더
+// 살아 있지 않으면(파괴 대기·회수 — 타입을 얻지 못함) 건너뛴다: 그 아래 노드는 지운 노드처럼
+// 모르는 NodeGuid(NotFound)이고 다른 추가 노드 조회를 막지 않는다.
+Result<ObjectHandle> FindAddedSubobject(World& world, const PrefabInstanceRecord& record,
+                                        const Guid& node, bool& known) noexcept {
+    ObjectRegistry& objects = world.Objects();
+    for (usize index = 0; index < record.added.Size(); ++index) {
+        const ObjectHandle owner = record.added[index].handle;
+        if (owner.IsNull() || index >= record.overrides.added.Size() ||
+            record.overrides.added[index].kind != PrefabAddedNodeKind::Object) {
+            continue;
+        }
+
+        auto type = objects.AcquireType(world.Access(), owner);
+        if (!type) {
+            continue;
+        }
+
+        const TypeSchema& schema = type.Value().Schema();
+        for (const SubobjectSchema& declared : schema.subobjects) {
+            if (!(PrefabSubobjectNodeGuid(record.added[index].node, declared.id) == node)) {
+                continue;
+            }
+
+            known = true;
+            for (const FieldSchema& field : schema.fields) {
+                if (!(field.id == declared.id)) {
+                    continue;
+                }
+
+                const Span<const char> name = EffectiveToolName(field);
+                auto child =
+                    objects.FindChild(world.Access(), owner, StringView(name.Data(), name.Size()));
+                if (!child) {
+                    return child.Error() == ErrorCode::NotFound
+                               ? Result<ObjectHandle>::Success(ObjectHandle{})
+                               : Result<ObjectHandle>::Failure(child.Error());
+                }
+
+                return child;
+            }
+
+            return Result<ObjectHandle>::Success(ObjectHandle{});
+        }
+    }
+
+    return Result<ObjectHandle>::Success(ObjectHandle{});
+}
+
+// 편집 열기 행 채우기 입력 계약이다(15.29.10절 — 행이 없으면 늘 성공).
+Result<void> CheckPlaceRows(Span<const PrefabCrossReference> rows,
+                            const PrefabPlaceReferences* references, usize nodeCount,
+                            AssetId asset) noexcept {
+    if (rows.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (references->resolve == nullptr) {
+        Log::Error(LogPrefabSpawn, "Prefab {Prefab} open has reference rows but no target resolver",
+                   asset.value);
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        const PrefabCrossReference& row = rows[index];
+        if (row.referrer >= nodeCount || row.path.IsEmpty() ||
+            row.path.Size() > MaxPropertyPathSteps) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} open reference row {Row} does not fit the body (referrer "
+                       "{Referrer} of {Nodes} nodes, {Steps} path steps)",
+                       asset.value, index, row.referrer, nodeCount, row.path.Size());
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 편집 열기 행 진단을 받는 곳이다(받을 곳이 없으면 끝날 때 종류·코드마다 Warning 로그).
+struct PlaceRowIssues {
+    PlaceRowIssues(Allocator& allocator, const PrefabPlaceReferences* references,
+                   Span<const PrefabNodeInfo> nodeInfo, AssetId asset) noexcept
+        : references(references), nodeInfo(nodeInfo), asset(asset), local(allocator) {
+    }
+
+    PlaceRowIssues(const PlaceRowIssues&) = delete;
+    PlaceRowIssues& operator=(const PlaceRowIssues&) = delete;
+
+    ~PlaceRowIssues() {
+        if (!local.IsEmpty()) {
+            LogPrefabOverrideIssues(asset, local.View());
+        }
+    }
+
+    static Result<void> Add(void* user, AssetDiagnosticCode code, usize row) noexcept {
+        auto& self = *static_cast<PlaceRowIssues*>(user);
+        PrefabOverrideIssue issue;
+        issue.code = code;
+        issue.kind = PrefabOverrideEntryKind::CrossReference;
+        issue.entry = static_cast<uint32>(row);
+        issue.node = self.nodeInfo[self.references->rows[row].referrer].node;
+        Array<PrefabOverrideIssue>& out =
+            self.references->issues != nullptr ? *self.references->issues : self.local;
+        if (!out.TryPushBack(issue)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        return Result<void>::Success();
+    }
+
+    const PrefabPlaceReferences* references = nullptr;
+    Span<const PrefabNodeInfo> nodeInfo;
+    AssetId asset{};
+    Array<PrefabOverrideIssue> local;
+};
+
+// 편집 열기 행의 대상 찾기·분류·강한 자리 쓰기다(Stage 뒤·Commit 전 — nodes는 본문 staged 노드).
+Result<void> WritePlaceRows(prefab_row_write::RowWriter& writer,
+                            const PrefabPlaceReferences& references, World& world,
+                            ConstructionContext& transaction,
+                            Span<const ObjectHandle> nodes) noexcept {
+    const Span<const PrefabCrossReference> rows = references.rows;
+    if (auto prepared = writer.Prepare(rows); !prepared) {
+        return prepared;
+    }
+
+    for (usize index = 0; index < rows.Size(); ++index) {
+        auto target = references.resolve(rows[index].target, references.user);
+        if (!target) {
+            return Result<void>::Failure(target.Error());
+        }
+
+        if (auto classified = writer.Classify(transaction, world.Objects(), world.Access(), index,
+                                              nodes[rows[index].referrer], target.Value());
+            !classified) {
+            return classified;
+        }
+    }
+
+    return writer.WriteStrong(world.Objects(), world.Access(), transaction);
 }
 
 } // namespace
@@ -130,6 +297,37 @@ Guid PrefabInstanceKey(const Guid& levelInstanceGuid, const Guid& instanceGuid) 
     return levelInstanceGuid == Guid{}
                ? instanceGuid
                : DeriveGuid(World::LevelInstanceEntityDomain, levelInstanceGuid, instanceGuid);
+}
+
+Guid DerivePrefabAddressEntity(Span<const Guid> path, const Guid& node) noexcept {
+    Guid entity = node;
+    for (usize index = path.Size(); index > 0; --index) {
+        entity = DerivePrefabEntityId(path[index - 1], entity);
+    }
+
+    return entity;
+}
+
+Result<ComponentAnchorFrame> MakePrefabPathAnchorFrame(const PrefabArchetype& archetype,
+                                                       uint32 path) noexcept {
+    const Span<const PrefabArchetypePath> paths = archetype.Paths();
+    if (path >= paths.Size()) {
+        return Result<ComponentAnchorFrame>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 경로 transforms의 마지막 원소가 가장 안쪽이다(먼저 적용).
+    const Span<const Transform> transforms = paths[path].transforms.View();
+    const usize depth = transforms.Size();
+    if (depth > MaxPrefabNestingDepth) {
+        return Result<ComponentAnchorFrame>::Failure(ErrorCode::CorruptData);
+    }
+
+    Transform chain[MaxPrefabNestingDepth];
+    for (usize step = 0; step < depth; ++step) {
+        chain[step] = transforms[depth - 1 - step];
+    }
+
+    return MakeComponentAnchorFrame(Span<const Transform>(chain, depth));
 }
 
 Guid DerivePrefabEntityId(const Guid& instance, const Guid& node) noexcept {
@@ -181,8 +379,8 @@ struct PrefabSpawnAccess {
                                    const AssetLease* lease, Span<const SpawnPrefabParams> params,
                                    Span<PrefabSpawnResult> results, Span<ObjectHandle> nodesOut,
                                    Array<PrefabSpawnedNode>* addedOut, bool failGroupIsError,
-                                   bool placed, usize& chunkDone,
-                                   AssetDiagnostic* failure) noexcept {
+                                   bool placed, usize& chunkDone, AssetDiagnostic* failure,
+                                   const PrefabPlaceReferences* references = nullptr) noexcept {
         chunkDone = 0;
         // spawn 중(hook 안 포함) PrefabWorld 소멸을 막는다(소멸자가 깊이를 본다).
         struct SpawningScope {
@@ -205,6 +403,45 @@ struct PrefabSpawnAccess {
         const usize rootCount = rootNodes.Size();
         if (rootCount == 0 || rootCount > NumericLimits<uint32>::Max()) {
             return SpawnFail<void>(failure, ErrorCode::CorruptData, asset);
+        }
+
+        // 중첩 transform은 root마다 앵커 frame(추적)·구움(추적 않음)으로 적용한다(15.27절 PF6d2).
+        // 편집 놓기는 펼친(경로 행이 둘 이상인) 원형을 받지 않는다 — 항등 중첩이어도 본문처럼
+        // 놓으면 저장이 중첩을 본문으로 굳힌다(편집 열기는 중첩을 추적 인스턴스로 연다
+        // — 15.29.3절).
+        const bool pathTransforms = PrefabPathsHoldTransforms(archetype);
+        if (placed && archetype.Paths().Size() > 1) {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab {Prefab} expands nested prefabs; open composed prefabs with "
+                       "OpenPrefabAssetForEditing",
+                       asset.value);
+            return SpawnFail<void>(failure, ErrorCode::Unsupported, asset);
+        }
+
+        // 편집 열기 행 채우기(15.29.10절)의 입력 계약이다(placed 하나만 — 해석 전에 본다).
+        const Span<const PrefabCrossReference> placeRows =
+            placed && references != nullptr ? references->rows : Span<const PrefabCrossReference>{};
+        if (auto checked = CheckPlaceRows(placeRows, references, nodeInfo.Size(), asset);
+            !checked) {
+            return SpawnFail<void>(failure, checked.Error(), asset);
+        }
+
+        // 경로 행마다의 앵커 frame이다(편집기 root 떼기와 같은 함수 — MakePrefabPathAnchorFrame).
+        Array<ComponentAnchorFrame> pathFrames(allocator);
+        if (pathTransforms) {
+            const usize rows = archetype.Paths().Size();
+            if (!pathFrames.TryReserve(rows)) {
+                return SpawnFail<void>(failure, ErrorCode::OutOfMemory, asset);
+            }
+
+            for (usize row = 0; row < rows; ++row) {
+                auto frame = MakePrefabPathAnchorFrame(archetype, static_cast<uint32>(row));
+                if (!frame) {
+                    return SpawnFail<void>(failure, frame.Error(), asset);
+                }
+
+                (void)pathFrames.TryPushBack(frame.Value());
+            }
         }
 
         // 묶음 노드 수(원형 노드 + 추가 노드 — 13.6.3절)는 MaxPrefabInstanceNodes 이하다.
@@ -266,13 +503,14 @@ struct PrefabSpawnAccess {
         }
 
         // 인스턴스 루트(실효 노드 번호 — 집합이 있으면 그 대응의 실효 루트, 13.6.2·13.6.3절)와
-        // 묶음 안 시작 위치다. root k의 NodeGuid는 rootGuidOf다.
+        // 묶음 안 시작 위치다. root k의 주소 Entity(파생 전 값 — 펼친 원형은 경로로 감싼 값,
+        // 15.16절)는 rootGuidOf다.
         auto rootsOf = [&](usize instance) noexcept -> Span<const uint32> {
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->roots.View() : rootNodes;
         };
         auto rootGuidOf = [&](usize instance, usize k) noexcept -> Guid {
             return planOf[instance] != 0 ? plans[planOf[instance] - 1]->rootGuids[k]
-                                         : nodeInfo[rootNodes[k]].node;
+                                         : archetype.NodeEntity(rootNodes[k]);
         };
         Array<usize> rootStart(allocator);
         if (!rootStart.TryReserve(count + 1)) {
@@ -412,6 +650,10 @@ struct PrefabSpawnAccess {
                 }
             }
         } issueLog{applies, asset};
+        // 편집 열기 행 쓰기(15.29.10절 — 편집기 구성이라 Cooked 규칙은 꺼 둔다).
+        PlaceRowIssues rowIssues(allocator, references, nodeInfo, asset);
+        prefab_row_write::RowWriter rowWriter(allocator, false, asset, failure,
+                                              &PlaceRowIssues::Add, &rowIssues);
         prefab_override_apply::OverrideApply* current = nullptr;
         auto failBody = [&](ErrorCode error) noexcept {
             Release(prefabs, slot.Value(), 0);
@@ -438,6 +680,8 @@ struct PrefabSpawnAccess {
                 }
 
                 current = apply.Value().Get();
+                // 진단 경로 번호는 원형 경로 표에서 정한다(15.27절 PF6d3).
+                current->SetNodePaths(archetype.NodePaths());
                 (void)applies.TryPushBack(Move(apply.Value()));
                 applyOf[instance] = static_cast<uint32>(applies.Size());
                 load.afterApply = &prefab_override_apply::OverrideApply::AfterApply;
@@ -466,6 +710,15 @@ struct PrefabSpawnAccess {
                 if (auto reported = current->ReportBodyReferences(*stage.Value()); !reported) {
                     (void)transaction.Fail(reported.Error());
                     return failBody(reported.Error());
+                }
+            }
+
+            if (!placeRows.IsEmpty()) {
+                if (auto written =
+                        WritePlaceRows(rowWriter, *references, world, transaction, nodes);
+                    !written) {
+                    (void)transaction.Fail(written.Error());
+                    return failBody(written.Error());
                 }
             }
 
@@ -506,6 +759,14 @@ struct PrefabSpawnAccess {
             }
         }
 
+        // 편집 열기 weak 행은 게시된 객체에 쓴다(편입 전 — 실패하면 장부 밖에서 버린다).
+        if (!placeRows.IsEmpty()) {
+            ObjectAccessScope scope(world.Access());
+            if (auto restored = rowWriter.RestoreWeak(world.Objects(), world.Access()); !restored) {
+                return discard(restored.Error());
+            }
+        }
+
         // 다시 매기기: 원형이 SoftEntityId를 담을 수 있거나 집합에 값·key 항목이 있으면(payload 안
         // 값을 미리 모른다) 인스턴스마다 한다. 삭제가 있으면 삭제 노드 값을 지운다(13.6.2절).
         Array<EntityRemap> issued(allocator);
@@ -531,12 +792,14 @@ struct PrefabSpawnAccess {
                 remap.nodes =
                     apply != nullptr ? apply->EffectiveNodes() : stages[instance]->Nodes();
                 remap.apply = apply;
+                remap.archetype = &archetype;
                 EntityRemapCallbacks callbacks;
                 callbacks.issue = &IssueInstanceEntity;
                 callbacks.user = &remap;
                 if (apply != nullptr) {
                     callbacks.deriveExpanded = &AddRemovedEntities;
                     callbacks.cleared = &ReportClearedEntity;
+                    callbacks.clearUnmatched = params[instance].clearUnmatchedEntities;
                 }
 
                 ObjectAccessScope scope(world.Access());
@@ -560,6 +823,24 @@ struct PrefabSpawnAccess {
         if (addedOut != nullptr && !applies.IsEmpty() &&
             !addedOut->TryReserve(addedOut->Size() + applies[0]->AddedNodes().Size())) {
             return discard(ErrorCode::OutOfMemory);
+        }
+
+        // 실효 루트마다 앵커 frame이다(묶음 root 순서 — 원형 노드는 그 노드 경로 행의 frame, 추가
+        // 노드는 항등, 15.27절). 경로 transform이 없으면 비운다(편입이 지금 byte 그대로).
+        Array<ComponentAnchorFrame> rootFrames(allocator);
+        if (pathTransforms) {
+            if (!rootFrames.TryReserve(totalRoots)) {
+                return discard(ErrorCode::OutOfMemory);
+            }
+
+            const Span<const uint32> nodePaths = archetype.NodePaths();
+            for (usize instance = 0; instance < count; ++instance) {
+                for (const uint32 node : rootsOf(instance)) {
+                    (void)rootFrames.TryPushBack(node < nodeInfo.Size()
+                                                     ? pathFrames[nodePaths[node]]
+                                                     : ComponentAnchorFrame{});
+                }
+            }
         }
 
         // 추적 항목(14.5절)도 편입 전에 만들어 표에 넣는다 — 편입 뒤에는 실패할 곳이 없고, 구간
@@ -640,6 +921,9 @@ struct PrefabSpawnAccess {
             options.list = placed ? ActorAdoptList::Placed : ActorAdoptList::Spawned;
             options.entityIds = entityIds.View().Slice(first, instanceRoots);
             options.groups = Span<const ActorAdoptGroup>(&group, 1);
+            if (!rootFrames.IsEmpty()) {
+                options.rootFrames = rootFrames.View().Slice(first, instanceRoots);
+            }
             uint8 groupFailed = 0;
             const Span<RootRef<Object>> actors = held.View().Slice(first, instanceRoots);
             auto adopted = world.AdoptActors(actors, options, Span<uint8>(&groupFailed, 1));
@@ -798,9 +1082,35 @@ struct PrefabSpawnAccess {
     // 인자 검사·instanceGuid 발급을 마친 결과 자리를 만든다.
     // overrides 집합마다 검증을 한 번 한다(13.6절 1 — 같은 포인터는 앞 인스턴스가 봤다: seen).
     // failure는 검증 진단을 받는다.
+    // 층 원형(layered 비지 않음 — Docs/Design/Prefab 15.29.15절)은 추적 spawn만 받고 집합의
+    // NestedInstance 추가 노드 목록(순서·NodeGuid·prefab·transform)이 층 표와 같아야 한다.
     static Result<void> CheckOverrides(Allocator& allocator, const SpawnPrefabParams& param,
-                                       HashSet<uptr>& seen, AssetDiagnostic* failure) noexcept {
+                                       Span<const PrefabLayeredNested> layered, HashSet<uptr>& seen,
+                                       AssetDiagnostic* failure) noexcept {
         const PrefabOverrideSet* set = param.overrides;
+        // instanceGuid를 spawn이 발급할 자리면 아직 0이다(로그에 그 뜻을 적는다).
+        auto layeredMismatch = [&](StringView what) noexcept {
+            Log::Error(LogPrefabSpawn,
+                       "Prefab instance {Instance} (zero when the spawn issues the id) layered "
+                       "archetype does not match the overrides' nested instances: {What}",
+                       param.instanceGuid, what);
+            if (failure != nullptr) {
+                failure->code = AssetDiagnosticCode::PrefabOverridePathInvalid;
+                failure->error = ErrorCode::InvalidArgument;
+            }
+
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        };
+        if (!layered.IsEmpty()) {
+            if (set == nullptr) {
+                return layeredMismatch("the spawn has no overrides");
+            }
+
+            if (!param.tracked) {
+                return layeredMismatch("the spawn is not tracked");
+            }
+        }
+
         if (set == nullptr) {
             return Result<void>::Success();
         }
@@ -820,12 +1130,39 @@ struct PrefabSpawnAccess {
             return valid;
         }
 
+        // 층 원형: 집합 NestedInstance 목록이 층 표와 같아야 한다.
+        if (!layered.IsEmpty()) {
+            StringView reason;
+            if (!MatchPrefabLayeredNested(layered, *set, &reason)) {
+                return layeredMismatch(reason);
+            }
+
+            return Result<void>::Success();
+        }
+
+        // 추가 중첩 인스턴스는 prefab 에셋의 집합에만 있다(P6-D8 — 인스턴스·배치 집합은 거부).
+        for (const PrefabAddedNode& node : set->added) {
+            if (node.kind == PrefabAddedNodeKind::NestedInstance) {
+                Log::Error(LogPrefabSpawn,
+                           "Prefab instance {Instance} overrides add a nested prefab instance, "
+                           "which only a prefab asset can hold; make a variant instead",
+                           param.instanceGuid);
+                if (failure != nullptr) {
+                    failure->code = AssetDiagnosticCode::PrefabOverridePathInvalid;
+                    failure->error = ErrorCode::Unsupported;
+                }
+
+                return Result<void>::Failure(ErrorCode::Unsupported);
+            }
+        }
+
         return Result<void>::Success();
     }
 
+    // layered는 원형 LayeredNested()다(lease 길은 캐시 원형이라 늘 빈다).
     static Result<void> PrepareResults(Allocator& allocator, Span<const SpawnPrefabParams> params,
-                                       Array<PrefabSpawnResult>& out,
-                                       AssetDiagnostic* failure) noexcept {
+                                       Array<PrefabSpawnResult>& out, AssetDiagnostic* failure,
+                                       Span<const PrefabLayeredNested> layered = {}) noexcept {
         out.Clear();
         if (!out.TryReserve(params.Size())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -839,7 +1176,8 @@ struct PrefabSpawnAccess {
                 return checked;
             }
 
-            if (auto checked = CheckOverrides(allocator, param, seenSets, failure); !checked) {
+            if (auto checked = CheckOverrides(allocator, param, layered, seenSets, failure);
+                !checked) {
                 return checked;
             }
 
@@ -877,7 +1215,10 @@ struct PrefabSpawnAccess {
         return Result<void>::Success();
     }
 
-    // lease의 원형을 캐시에서 얻는다(대표 에셋이 PrefabAsset이어야 한다).
+    // lease의 원형을 조회 길에서 얻는다(대표 에셋이 PrefabAsset이어야 한다). lease 검사만 lease
+    // borrow 안에서 하고, 원형은 borrow 밖에서 GetPrefabArchetypeById로 구한다(구성 칸 있는
+    // prefab의 걷기·펼치기가 공급 borrow를 다시 연다 — 15.26절). 호출자가 lease를 쥐므로 게임
+    // 공급의 상주 lease는 성공한다.
     static Result<SharedPtr<const PrefabArchetype>>
     ArchetypeOf(PrefabWorld& prefabs, const AssetLease& lease, AssetDiagnostic* failure) noexcept {
         using Out = SharedPtr<const PrefabArchetype>;
@@ -886,39 +1227,29 @@ struct PrefabSpawnAccess {
             return SpawnFail<Out>(failure, ErrorCode::Unsupported, lease.Asset());
         }
 
-        Result<Out> found = Result<Out>::Failure(ErrorCode::StaleHandle);
+        Result<void> checked = Result<void>::Failure(ErrorCode::StaleHandle);
         auto opened = assets->With(lease, [&](ObjectHandle object) noexcept {
             ObjectRegistry& registry = assets->Registry();
             const ObjectAccessContext access = registry.OwnerAccess();
             auto prefab = registry.Resolve<PrefabAsset>(access, object);
             if (!prefab) {
-                found = SpawnFail<Out>(failure, prefab.Error(), lease.Asset());
+                checked = Result<void>::Failure(prefab.Error());
                 return;
             }
 
-            auto package = registry.Resolve<Package>(access, lease.Package());
-            if (!package) {
-                found = SpawnFail<Out>(failure, package.Error(), lease.Asset());
-                return;
-            }
-
-            auto prefabValue = prefab.Value().Get();
-            auto packageValue = package.Value().Get();
-            if (!prefabValue || !packageValue) {
-                found = SpawnFail<Out>(failure, ErrorCode::StaleHandle, lease.Asset());
-                return;
-            }
-
-            found = GetPrefabArchetype(prefabs.Cache(), prefabs.allocator_,
-                                       prefabs.GetWorld().Objects().Types(),
-                                       prefabs.Configuration(), *packageValue.Value(),
-                                       *prefabValue.Value(), lease.Asset(), failure);
+            checked = Result<void>::Success();
         });
         if (!opened) {
             return SpawnFail<Out>(failure, opened.Error(), lease.Asset());
         }
 
-        return found;
+        if (!checked) {
+            return SpawnFail<Out>(failure, checked.Error(), lease.Asset());
+        }
+
+        return GetPrefabArchetypeById(prefabs.Cache(), MakeResidentPrefabResolveSources(prefabs),
+                                      prefabs.allocator_, prefabs.GetWorld().Objects().Types(),
+                                      prefabs.Configuration(), lease.Asset(), failure);
     }
 
     // 원형 구성이 PrefabWorld 구성과 같은지다(판정이 구성에 묶인다 — 12.3절).
@@ -1275,6 +1606,16 @@ Result<void> SetPrefabInstanceTransform(PrefabWorld& prefabs, PrefabInstanceId i
 
 Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
                                     const Guid& node) noexcept {
+    return FindPrefabNode(prefabs, instance, Span<const Guid>(), node);
+}
+
+Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
+                                    const PrefabNodeAddress& address) noexcept {
+    return FindPrefabNode(prefabs, instance, address.instancePath.View(), address.node);
+}
+
+Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId instance,
+                                    Span<const Guid> path, const Guid& node) noexcept {
     using Out = Result<ObjectHandle>;
     if (!instance.IsValid()) {
         Log::Error(LogPrefabSpawn,
@@ -1288,20 +1629,31 @@ Result<ObjectHandle> FindPrefabNode(const PrefabWorld& prefabs, PrefabInstanceId
         return Out::Failure(ErrorCode::StaleHandle);
     }
 
-    // 원형 노드는 원형 노드 표로, 추가 노드는 added의 NodeGuid로 찾는다.
+    // 원형 노드는 원형 주소(경로, NodeGuid)로, 추가 노드(빈 경로만)는 added의 NodeGuid로 찾는다.
     ObjectHandle handle;
     bool known = false;
-    if (auto index = record->archetype->FindNode(node)) {
+    if (auto index = record->archetype->FindNode(path, node)) {
         known = true;
         handle =
             index.Value() < record->nodes.Size() ? record->nodes[index.Value()] : ObjectHandle{};
-    } else {
+    } else if (path.IsEmpty()) {
         for (const PrefabSpawnedNode& added : record->added) {
             if (added.node == node) {
                 known = true;
                 handle = added.handle;
                 break;
             }
+        }
+
+        // 추가 Object 노드의 선언 subobject(집합 항목이 없는 것 — 펼치기 노드
+        // PrefabSubobjectNodeGuid(G, id), Docs/Design/Prefab 15.29.11절)다.
+        if (!known) {
+            auto found = FindAddedSubobject(prefabs.GetWorld(), *record, node, known);
+            if (!found) {
+                return Out::Failure(found.Error());
+            }
+
+            handle = found.Value();
         }
     }
 
@@ -1358,6 +1710,24 @@ Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs, const AssetLease& le
     }
 
     return Out::Success(Move(results[0]));
+}
+
+Result<SharedPtr<const PrefabArchetype>>
+GetLeasedPrefabArchetype(PrefabWorld& prefabs, const AssetLease& lease,
+                         AssetDiagnostic* failure) noexcept {
+    using Out = Result<SharedPtr<const PrefabArchetype>>;
+    ClearFailure(failure);
+    auto archetype = PrefabSpawnAccess::ArchetypeOf(prefabs, lease, failure);
+    if (!archetype) {
+        return archetype;
+    }
+
+    if (auto same = PrefabSpawnAccess::CheckConfiguration(prefabs, *archetype.Value(), failure);
+        !same) {
+        return Out::Failure(same.Error());
+    }
+
+    return archetype;
 }
 
 Result<void> SpawnPrefabBatch(PrefabWorld& prefabs, const AssetLease& lease,
@@ -1422,8 +1792,8 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
     Array<PrefabSpawnResult> results(prefabs.GetAllocator());
     const Span<const SpawnPrefabParams> one(&params, 1);
     AssetDiagnostic checked;
-    if (auto prepared =
-            PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results, &checked);
+    if (auto prepared = PrefabSpawnAccess::PrepareResults(results.GetAllocator(), one, results,
+                                                          &checked, value.LayeredNested());
         !prepared) {
         return SpawnFail<PrefabSpawnResult>(failure, prepared.Error(), value.Asset(), checked.code);
     }
@@ -1441,7 +1811,8 @@ SpawnPrefabArchetype(PrefabWorld& prefabs, const SharedPtr<const PrefabArchetype
 Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
                                                const SharedPtr<const PrefabArchetype>& archetype,
                                                ObjectHandle level, Span<ObjectHandle> nodes,
-                                               AssetDiagnostic* failure) noexcept {
+                                               AssetDiagnostic* failure,
+                                               const PrefabPlaceReferences* references) noexcept {
     using Out = Result<PrefabSpawnResult>;
     ClearFailure(failure);
     if (!archetype) {
@@ -1464,6 +1835,15 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
         return Out::Failure(same.Error());
     }
 
+    // 층 원형은 추적 spawn만 받는다(15.29.15절 — 편집 열기는 override가 없다).
+    if (!value.LayeredNested().IsEmpty()) {
+        Log::Error(LogPrefabSpawn,
+                   "Prefab {Prefab} layered archetype can only be spawned as a tracked instance",
+                   value.Asset().value);
+        return SpawnFail<PrefabSpawnResult>(failure, ErrorCode::InvalidArgument, value.Asset(),
+                                            AssetDiagnosticCode::PrefabOverridePathInvalid);
+    }
+
     // 편집 열기는 인스턴스 Guid가 없다(Entity ID = 저장 값 entityGuid).
     SpawnPrefabParams params;
     params.level = level;
@@ -1474,8 +1854,9 @@ Result<PrefabSpawnResult> PlacePrefabArchetype(PrefabWorld& prefabs,
 
     usize done = 0;
     const Span<const SpawnPrefabParams> one(&params, 1);
-    if (auto made = PrefabSpawnAccess::SpawnChunk(prefabs, archetype, nullptr, one, results.View(),
-                                                  nodes, nullptr, true, true, done, failure);
+    if (auto made =
+            PrefabSpawnAccess::SpawnChunk(prefabs, archetype, nullptr, one, results.View(), nodes,
+                                          nullptr, true, true, done, failure, references);
         !made) {
         return Out::Failure(made.Error());
     }

@@ -12,6 +12,9 @@ struct LevelStripResult {
     uint32 removedActors = 0;
     // 남은 Actor의 components에서 뺀 EditorOnly 클래스 Component 수다.
     uint32 removedComponents = 0;
+    // Level expandedReferences에서 뺀 행 수다(editorOnly 행, referrer가 null·죽음이거나 EditorOnly
+    // 클래스 객체 자신·그 아래인 행 — Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절).
+    uint32 removedReferences = 0;
 };
 
 // 편입하지 않은 level에서 EditorOnly 클래스(ROCKS_CLASS(EditorOnly) — 클래스 플래그 하나, LP-W5)
@@ -19,11 +22,13 @@ struct LevelStripResult {
 // AActor::IsEditorOnly로 쿠킹에서 빼는 것과 같은 몫). Level actors에서 EditorOnly Actor를, 남은
 // Actor의 components에서 EditorOnly Component를 순서를 지키며 뺀다(뺀 자리에 null 원소를 남기지
 // 않는다). 소유 배열 밖에서 강한 참조로 가리키지 않으면 뺀 객체는 Cooked 인코딩(Include 발견)이
-// 찾지 않고, 그것을 가리키던 weak는 graph 규칙대로 null이 된다. 배열을 고치기 전에 쿠킹 저장 검증
-// (ValidateLevelForSave(Cook) — World/LevelSaveChecks.h)을 돌려 소유 배열 밖 강한 참조·EditorOnly
-// root·EditorOnly 부모·LD6 위반이 있으면 found에 담고 거부한다. 쿠커는 따로 검증하지 않고 이 결과를
-// 진단으로 낸다(검증은 한 번 — 06장 6.2절). 버릴 임시 Registry(쿠커·복제 hook·Tryout 복제
-// 사본)에서만 부른다.
+// 찾지 않고, 그것을 가리키던 weak는 graph 규칙대로 null이 된다. 펼친 노드 참조 행(Level
+// expandedReferences — Prefab 14.8절)도 순서를 지키며 고친다: editorOnly 행과 referrer가
+// null·죽음이거나 EditorOnly 클래스 객체 자신·그 Outer 아래(뺀 Actor·Component 아래 포함)인 행을
+// 뺀다. 배열을 고치기 전에 쿠킹 저장 검증 (ValidateLevelForSave(Cook) — World/LevelSaveChecks.h)을
+// 돌려 소유 배열 밖 강한 참조·EditorOnly root·EditorOnly 부모·LD6 위반이 있으면 found에 담고
+// 거부한다. 쿠커는 따로 검증하지 않고 이 결과를 진단으로 낸다(검증은 한 번 — 06장 6.2절). 버릴 임시
+// Registry(쿠커·복제 hook·Tryout 복제 사본)에서만 부른다.
 //
 // 오류: level이 Level이 아니면 TypeMismatch, 편입한 Level(World 장부에 있음)이면 InvalidArgument,
 // 쿠킹 검증 위반이면 InvalidArgument(found에 위반 — 비어 있지 않다), 검증·객체 접근 오류는 그 오류.

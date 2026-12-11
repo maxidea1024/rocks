@@ -3,10 +3,12 @@
 #include <Collision/BodySettings.h>
 #include <Collision/CollisionProfileTable.h>
 #include <Collision/CollisionTypes.h>
+#include <Core/Text/Name.h>
 #include <Core/Text/String.h>
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
 #include <World/Lights/LightingChannels.h>
+#include <World/Navigation/NavElementChange.h>
 #include <World/Physics/BodyForce.h>
 #include <World/Physics/BodyGeometry.h>
 #include <Collision/BodyMaterial.h>
@@ -56,7 +58,8 @@ public:
 
     explicit PrimitiveComponent(Allocator& allocator) noexcept
         : SceneComponent(allocator), componentHit(allocator), componentOverlapBegan(allocator),
-          componentOverlapEnded(allocator), componentWake(allocator), componentSleep(allocator),
+          componentOverlapEnded(allocator), componentContactBegan(allocator),
+          componentContactEnded(allocator), componentWake(allocator), componentSleep(allocator),
           componentPhysicsStateChanged(allocator), collisionProfileName_(allocator),
           bodySettings_(allocator), moveIgnoreActors_(allocator), moveIgnoreComponents_(allocator),
           overlappingComponents_(allocator) {
@@ -390,6 +393,30 @@ public:
         Change(generateOverlapEvents_, generate);
     }
 
+    // overlap 결과를 physics asset body마다 낼지다(UE bMultiBodyOverlap — PhysicsModule 9.4절).
+    // body 여럿을 가진 컴포넌트(SkeletalMeshComponent 래그돌)에만 뜻이 있다. 물리 상태를 만들 때
+    // 읽으므로 바꾼 값은 다음 물리 상태부터 쓴다.
+    bool MultiBodyOverlap() const noexcept {
+        return multiBodyOverlap_;
+    }
+
+    void SetMultiBodyOverlap(bool multiBody) noexcept {
+        Change(multiBodyOverlap_, multiBody);
+    }
+
+    // 충돌 켬이 NoCollision이어도 물리 상태(body)를 만들지다(UE bAlwaysCreatePhysicsState —
+    // PhysicsModule 9.9.10절). 참이면 NoCollision 컴포넌트도 질의·시뮬레이션에 끼지 않는 body를
+    // 갖고, 충돌을 끄고 켤 때 body를 다시 만들지 않고 충돌 값만 바꾼다. 등록 중에 바꾸면 그
+    // 자리에서 물리 상태를 맞춘다(NoCollision이면 body를 만들거나 지운다).
+    //
+    // 사용 예:
+    //   trigger.SetAlwaysCreatePhysicsState(true);   // 충돌을 꺼 둔 동안에도 body 유지
+    bool AlwaysCreatesPhysicsState() const noexcept {
+        return alwaysCreatePhysicsState_;
+    }
+
+    void SetAlwaysCreatePhysicsState(bool always) noexcept;
+
     rocks::CanBeCharacterBase CanCharacterStepUpOn() const noexcept {
         return canCharacterStepUpOn_;
     }
@@ -401,6 +428,61 @@ public:
     // Docs/Design/EngineRuntime 35.2절): canCharacterStepUpOn이 Owner가 아니면 그 값, Owner면 소유
     // Actor의 CanBeBaseForCharacter(소유가 없으면 거짓).
     bool CanCharacterStepUp(ObjectHandle pawn) const noexcept;
+
+    // 내비게이션 형상에 관여할 수 있는지다(UE bCanEverAffectNavigation — Docs/Design/Navigation
+    // 4.6절 NV2a). 기본: Primitive 거짓, Shape·Mesh 참, Skinned 거짓.
+    bool CanEverAffectNavigation() const noexcept {
+        return canEverAffectNavigation_;
+    }
+
+    // 렌더와 무관하므로 렌더 상태를 건드리지 않는다. 바뀌면 navigation system에 DataChanged를
+    // 알린다(UE SetCanEverAffectNavigation → UpdateNavigationData).
+    void SetCanEverAffectNavigation(bool affect) noexcept {
+        if (canEverAffectNavigation_ != affect) {
+            canEverAffectNavigation_ = affect;
+            NotifyNavigationDataChanged();
+        }
+    }
+
+    // navigation system이 이 Primitive에 붙인 표지다(2.5절 NV4 — UE bNavigationRelevant의 등록 뒤
+    // 값). 0이면 따라가지 않고, 0이 아니면 이동마다 NavElementChange::Moved를 받는다. 값의 뜻은
+    // navigation system이 정한다(Rocks Navigation은 요소 종류 — 해제·값 바뀜 때 이전 종류를 본다).
+    // navigation system만 정한다(OnNavigationElementChanged 안). 등록을 풀면 World가 0으로 둔다.
+    // 저장하지 않는다. 표지는 등록 때 정해지므로 navigation system은 Primitive 등록 전(World
+    // Initialize — subsystem)에 꽂는다. 뒤에 꽂거나 빼면 이미 등록된 Primitive의 표지는 맞지 않는다
+    // (NV4a3 색인 채우기가 다시 맞춘다).
+    //
+    // 사용 예:
+    //   primitive.SetNavigationTrackTag(static_cast<uint8>(kind)); // 0이면 따라가지 않음
+    uint8 NavigationTrackTag() const noexcept {
+        return navigationTrackTag_;
+    }
+
+    bool IsNavigationTracked() const noexcept {
+        return navigationTrackTag_ != 0;
+    }
+
+    void SetNavigationTrackTag(uint8 tag) noexcept {
+        navigationTrackTag_ = tag;
+    }
+
+    // 수집 결과를 바꿀 수 있는 값이 바뀌었음을 navigation system에 알린다(2.5절 NV4
+    // NavElementChange::DataChanged — 형상 크기·메시 읽기 끝·충돌 설정 등). 관여 여부와 관계없이
+    // 보낸다(받는 쪽이 관여를 다시 본다). 등록 전이거나 navigation system이 없으면 아무것도 하지
+    // 않는다. 파생·소유 Actor가 자기 navigation 값(NavModifierVolume area 등)을 바꿀 때 부른다.
+    void NotifyNavigationDataChanged() noexcept;
+
+    // navmesh 수집 대상인지다(UE IsNavigationRelevant — PrimitiveComponent.cpp:3672–3687):
+    // canEverAffectNavigation이 참이고, 실효 충돌에 질의가 있고, Pawn 또는 Vehicle 응답이
+    // Block이다. World 장부 밖이면 거짓이다.
+    virtual bool IsNavigationRelevant() const noexcept;
+
+    // 형상 대신 area modifier를 내는 동적 장애물인지다(ShapeComponent::IsDynamicObstacle —
+    // navigation system이 형상과 장애물을 다른 dirty 표지로 나눈다, Navigation 2.5절). 기본은
+    // 거짓이다.
+    virtual bool IsNavigationObstacle() const noexcept {
+        return false;
+    }
 
     // 실효 충돌 profile 이름이다(저장 값이 비면 클래스 기본 — 24.3.4절).
     StringView CollisionProfileName() const noexcept;
@@ -480,6 +562,19 @@ public:
     // sweep이 line trace로 바뀐다(UE ComponentSweepMultiByChannel).
     virtual bool IsZeroExtent() const noexcept;
 
+    // 컴포넌트 질의(ComponentTraceAll·ComponentOverlapAll·ComponentOverlapAllByChannel)를 body마다
+    // 나눠 하는지와 그 body 목록이다(UE GetAllPhysicsObjects — Docs/Design/PhysicsModule 9.9.2절).
+    // 참이면 질의가 out의 body마다 body 실제 형상 자리로 하고(null 칸은 건너뜀), 거짓이면 자기
+    // body(weld면 루트 body의 내 부분) 하나로 한다. 기본은 거짓이다. out은 컴포넌트 상태가 바뀌기
+    // 전까지만 유효하다.
+    //
+    // 사용 예(뼈 body가 여럿인 파생):
+    //   bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept override {
+    //       out = boneBodies_.View();
+    //       return true;
+    //   }
+    virtual bool QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept;
+
     // 물리 body handle이다. World에 물리 장면이 있고 형상과 충돌이 있으면 등록 때 생기고 등록 해제
     // 때 없어진다(없으면 IsNull). weld된 컴포넌트는 자기 body가 없다(PhysicsBody가 루트 body).
     PhysicsBodyHandle BodyHandle() const noexcept {
@@ -509,6 +604,18 @@ public:
     // weld면 루트 body, 아니면 자기 body다(UE GetBodyInstance() 기본 bGetWelded).
     PhysicsBodyHandle PhysicsBody() const noexcept {
         return IsWelded() ? weldBody_ : bodyHandle_;
+    }
+
+    // 뼈 이름의 body handle이다(UE GetBodyInstance(BoneName) — PhysicsModule 9.5절 8). 기본은
+    // 이름과 상관없이 PhysicsBody()다(UE UPrimitiveComponent는 BoneName을 보지 않는다). 여러 body를
+    // 가진 파생(SkeletalMeshComponent)은 None이면 루트 body, 아니면 그 뼈의 body(없으면 빈
+    // handle)다. handle 컴포넌트·constraint 컴포넌트가 뼈를 고를 때 쓴다.
+    //
+    // 사용 예:
+    //   const PhysicsBodyHandle body = target.GetBodyHandle(handName);   // 래그돌 손 body
+    virtual PhysicsBodyHandle GetBodyHandle(Name bone) const noexcept {
+        (void)bone;
+        return PhysicsBody();
     }
 
     // parent의 socket에 붙어 있지 않으면 월드 transform을 유지하며 붙이고 weld한다(UE WeldTo).
@@ -541,28 +648,31 @@ public:
 
     // body가 있고 시뮬레이션하는지다(UE IsSimulatingPhysics — body가 있고 운동 종류가 Dynamic).
     // 이동 컴포넌트는 시뮬레이션하는 대상을 움직이지 않는다(Docs/Design/EngineRuntime 34.3절).
-    bool IsSimulatingPhysics() const noexcept {
-        return !PhysicsBody().IsNull() && PhysicsBodyMotion() == BodyMotion::Dynamic;
-    }
+    // 여러 body를 가진 파생(SkeletalMeshComponent)은 루트 body 값으로 재정의한다(PhysicsModule
+    // 9.5절 PH9d2). weld 자식은 weld body 값이다(UE GetBodyInstance()의 WeldParent — PhysicsModule
+    // 9.9.7절 PH9e8b, 뼈 body면 그 뼈 body).
+    virtual bool IsSimulatingPhysics() const noexcept;
 
     // 물리 시뮬레이션을 켜거나 끈다(UE SetSimulatePhysics — bodySettings.simulatePhysics,
     // PhysicsModule 2.3.1·7.1.5절). 켤 때 등록돼 있고 부모가 있으면 먼저 월드 transform을 유지하며
     // 뗀다(시뮬레이션하는 컴포넌트는 부착될 수 없다). body가 있으면 다시 만들지 않고 Kinematic ↔
     // Dynamic으로 바꾼다: 끄면 그 자리에서 속도 0, 켜면 startAwake일 때 깨운다. Movable이 아니면
-    // 값만 바꾸고 Warning SimulateOnStaticBody다(Static body 그대로).
+    // 값만 바꾸고 Warning SimulateOnStaticBody다(Static body 그대로). SkeletalMeshComponent는
+    // 떼지 않고 뼈 body를 바꾸도록 재정의한다(PhysicsModule 9.5절 PH9d2).
     //
     // 사용 예:
     //   ball.SetSimulatePhysics(true);   // 다음 고정 스텝부터 떨어진다
-    void SetSimulatePhysics(bool simulate) noexcept;
+    virtual void SetSimulatePhysics(bool simulate) noexcept;
 
     // 시뮬레이션 접촉 hit를 받을지 바꾼다(UE SetNotifyRigidBodyCollision —
     // bodySettings.notifyRigidBodyCollision, PhysicsModule 5.4절·7.1.12절). 켜면 이 컴포넌트의
     // body가 닿는 스텝마다(solver 충격량이 있거나 probe 접촉) 소유 Actor의 OnHit가 불린다. body가
-    // 있으면 다음 step부터 적용된다.
+    // 있으면 다음 step부터 적용된다. 여러 body를 가진 파생(SkeletalMeshComponent)은 모든 body
+    // 값을 바꾼다(PhysicsModule 9.5절 PH9d3b).
     //
     // 사용 예:
     //   ball.SetNotifyRigidBodyCollision(true);   // 바닥에 닿으면 Actor::OnHit
-    void SetNotifyRigidBodyCollision(bool notify) noexcept;
+    virtual void SetNotifyRigidBodyCollision(bool notify) noexcept;
 
     // --- 힘·충격량·속도(PhysicsModule 2.6절·7.1.17절 — UE PrimitiveComponentPhysics.cpp) ---
     //
@@ -593,9 +703,10 @@ public:
     void AddVelocityChangeImpulseAtLocation(const Vec3d& velocityChange,
                                             const Vec3d& location) noexcept;
     // origin에서 radius(cm) 안의 이 body를 바깥으로 민다(질량 중심 기준, 거리 < radius). strength는
-    // 충격량 크기(kg·cm/s, velocityChange면 cm/s)다. ignoreRadialImpulse면 무시한다.
-    void AddRadialImpulse(const Vec3d& origin, double radius, double strength,
-                          RadialFalloff falloff, bool velocityChange = false) noexcept;
+    // 충격량 크기(kg·cm/s, velocityChange면 cm/s)다. ignoreRadialImpulse면 무시한다. 여러 body를
+    // 가진 파생(SkeletalMeshComponent)은 모든 body에 질량 비례로 나눠 준다(PhysicsModule 9.5절 8).
+    virtual void AddRadialImpulse(const Vec3d& origin, double radius, double strength,
+                                  RadialFalloff falloff, bool velocityChange = false) noexcept;
     // 질량 중심에 힘(kg·cm/s²)을 준다. accelerationChange면 값이 가속도(cm/s²)다.
     void AddForce(const Vec3d& force, bool accelerationChange = false) noexcept;
     // location(월드 cm)에 힘을 준다.
@@ -603,9 +714,10 @@ public:
     // body 공간 location·힘을 준다(body 원점 transform으로 월드로 바꾼다).
     void AddForceAtLocationLocal(const Vec3d& force, const Vec3d& location) noexcept;
     // origin에서 radius 안(거리 <= radius)의 이 body를 바깥으로 미는 힘이다. strength는 힘
-    // 크기(kg·cm/s², accelerationChange면 cm/s²)다. ignoreRadialForce면 무시한다.
-    void AddRadialForce(const Vec3d& origin, double radius, double strength, RadialFalloff falloff,
-                        bool accelerationChange = false) noexcept;
+    // 크기(kg·cm/s², accelerationChange면 cm/s²)다. ignoreRadialForce면 무시한다. 여러 body를 가진
+    // 파생은 AddRadialImpulse와 같이 질량 비례로 나눠 준다.
+    virtual void AddRadialForce(const Vec3d& origin, double radius, double strength,
+                                RadialFalloff falloff, bool accelerationChange = false) noexcept;
     // 토크(kg·cm²/s² — rad 기준, 월드 축)를 준다. accelerationChange면 각가속도(rad/s²)다.
     void AddTorqueInRadians(const Vec3d& torque, bool accelerationChange = false) noexcept;
     // 토크를 도 기준으로 준다.
@@ -632,6 +744,9 @@ public:
     //
     // setter는 bodySettings(영속)를 바꾸고 body가 있으면 바로 넣는다(없으면 값만 — 다음 body가
     // 쓴다). 비유한 값·음수 감쇠·음수 각속도 상한은 값을 바꾸지 않고 Warning InvalidBodyValue다.
+    // 여러 body를 가진 파생(SkeletalMeshComponent)은 루트 body 값을 바꾸고 읽는다(UE
+    // GetBodyInstance() — PhysicsModule 9.5절 8). 루트 body가 없으면 setter는 아무것도 하지 않고
+    // getter는 0·거짓이다.
     //
     // 사용 예:
     //   crate.SetMassOverrideInKg(2.0f);        // 2 kg(다음 스텝부터 그 질량)
@@ -639,8 +754,8 @@ public:
     //   crate.SetEnableGravity(false);
 
     // 질량(kg)이다(UE 규칙 — 7.1.15절). body가 없거나 Static이면 0이다. 시뮬레이션하지 않으면
-    // 경고한다(UE GetMass).
-    float GetMass() const noexcept;
+    // 경고한다(UE GetMass). SkeletalMeshComponent는 모든 body 질량의 합이다.
+    virtual float GetMass() const noexcept;
     // overrideMass면 질량을 massInKg로 둔다(아니면 형상 질량 규칙으로 돌아간다 — UE
     // SetMassOverrideInKg). 질량·관성을 다시 계산하고 깨우지 않는다.
     void SetMassOverrideInKg(float massInKg, bool overrideMass = true) noexcept;
@@ -666,9 +781,10 @@ public:
     float GetPhysicsMaxAngularVelocityInDegrees() const noexcept;
     float GetPhysicsMaxAngularVelocityInRadians() const noexcept;
 
-    // 중력을 켜거나 끈다(켜면 Dynamic body를 깨운다 — UE SetEnableGravity).
-    void SetEnableGravity(bool enable) noexcept;
-    bool IsGravityEnabled() const noexcept;
+    // 중력을 켜거나 끈다(켜면 Dynamic body를 깨운다 — UE SetEnableGravity). SkeletalMeshComponent는
+    // 컴포넌트 값을 바꾸고 모든 body에 (값 && 에셋 body 중력)을 넣으며, 읽기는 컴포넌트 값이다.
+    virtual void SetEnableGravity(bool enable) noexcept;
+    virtual bool IsGravityEnabled() const noexcept;
 
     // 선형·각 감쇠(1/s — 음수 거부)다.
     void SetLinearDamping(float damping) noexcept;
@@ -701,19 +817,40 @@ public:
     bool RigidBodyIsAwake() const noexcept;
 
     // 깨움·잠듦 이벤트(componentWake·componentSleep)를 낼지다(UE bGenerateWakeEvents — 영속, 기본
-    // 거짓, 발행 때 본다).
+    // 거짓, 발행 때 본다). 값은 RootBodySettings()다(보통 컴포넌트는 자기 값, skeletal은 루트 body
+    // 실행 값 — UE ShouldDispatchWakeEvents(NAME_None), PhysicsModule 9.5절 PH9d3b). 그 값이
+    // 없으면 setter는 무동작이고 getter는 거짓이다.
     void SetGenerateWakeEvents(bool generate) noexcept {
-        bodySettings_.generateWakeEvents = generate;
+        if (BodySettings* settings = RootBodySettings(); settings != nullptr) {
+            settings->generateWakeEvents = generate;
+        }
     }
 
     bool GetGenerateWakeEvents() const noexcept {
-        return bodySettings_.generateWakeEvents;
+        const BodySettings* settings = RootBodySettings();
+        return settings != nullptr && settings->generateWakeEvents;
     }
 
     // 깨움(awake)·잠듦 이벤트를 발행한다(UE DispatchWakeEvents — Physics의 PhysicsResults만 부른다,
-    // 7.1.19절). generateWakeEvents가 거짓이거나 파괴 대기면 자기 발행은 하지 않는다. 그다음 이
-    // 컴포넌트에 직접 weld된 자식에 재귀로 전한다(7.1.23절).
+    // 7.1.19절). GetGenerateWakeEvents()가 거짓이거나 파괴 대기면 자기 발행은 하지 않는다. 그다음
+    // 이 컴포넌트에 직접 weld된 자식에 재귀로 전한다(7.1.23절). skeletal은 body마다 전이 하나씩
+    // 불린다(UE 5.8 OnSyncBodies — 뼈 이름 없음).
     void DispatchWakeEvents(bool awake) noexcept;
+
+    // end physics 콜백이다(PhysicsScene::SetEndPhysicsCallback으로 등록한 컴포넌트만 — UE
+    // TG_EndPhysics 컴포넌트 tick, PhysicsModule 9.4절). 이번 프레임의 결과 반영·깨움·hit가 끝난
+    // 뒤이고 PostPhysics Tick보다 먼저다. 기본은 무동작이다.
+    virtual void OnEndPhysics() noexcept {
+    }
+
+    // 미룬 kinematic 갱신을 반영하라는 hook이다(PhysicsScene::MarkDeferredKinematicUpdate로
+    // 표시한 컴포넌트만 — UE UpdateKinematicsOnDeferredSkelMeshes, PhysicsModule 9.9.6절).
+    // World가 Physics 단계에 들어갈 때(pause 중 제외)와 고정 스텝마다 PhysicsSimulate 앞에서
+    // 표시 순서대로 부른다. teleport·needsSkinning은 합친 표시 값이다. 기본은 무동작이다.
+    virtual void OnDeferredKinematicUpdate(TeleportMode teleport, bool needsSkinning) noexcept {
+        (void)teleport;
+        (void)needsSkinning;
+    }
 
     // 방사 충격량·힘을 무시하는지다(UE bIgnoreRadialImpulse·bIgnoreRadialForce — 영속, 기본 거짓).
     bool GetIgnoreRadialImpulse() const noexcept {
@@ -874,6 +1011,28 @@ public:
           WeakObjectRef<PrimitiveComponent>>
         componentOverlapEnded;
 
+    // 접촉 쌍 시작·끝 이벤트다(Rocks 확장 — Docs/Design/PhysicsModule 5.4.1절). 이 컴포넌트의
+    // notifyRigidBodyCollision 부분이 다른 컴포넌트와 닿기 시작하면 한 번, 떨어지면(또는 body
+    // 파괴·충돌 끔) 한 번이다. 접촉이 이어지는 동안과 잠든 동안은 다시 나지 않는다(componentHit는
+    // 스텝마다 난다). 시작 hit는 쌍 첫 접촉이다(componentHit와 같은 값 규칙). 결과 반영에서 깨움
+    // 이벤트 뒤·hit 앞에 낸다.
+    //
+    // 사용 예:
+    //   (void)crate.componentContactBegan.TryAddLambda(
+    //       [](WeakObjectRef<PrimitiveComponent> self, WeakObjectRef<Actor> otherActor,
+    //          WeakObjectRef<PrimitiveComponent> otherComponent, const HitResult& hit) noexcept {
+    //           ...   // 처음 닿음
+    //       });
+    ROCKS_PROPERTY(Category = "Collision",
+                   Params = "contactComponent,otherActor,otherComponent,hit")
+    Event<WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
+          WeakObjectRef<PrimitiveComponent>, const HitResult&>
+        componentContactBegan;
+    ROCKS_PROPERTY(Category = "Collision", Params = "contactComponent,otherActor,otherComponent")
+    Event<WeakObjectRef<PrimitiveComponent>, WeakObjectRef<Actor>,
+          WeakObjectRef<PrimitiveComponent>>
+        componentContactEnded;
+
     // 깨움·잠듦 이벤트다(UE OnComponentWake·OnComponentSleep — 7.1.19절, generateWakeEvents일
     // 때만, 결과 반영 때 컴포넌트 자세 반영 뒤). 뼈 이름 인자는 skeletal(CM7) 때 더한다.
     ROCKS_PROPERTY(Category = "Collision", Params = "wakingComponent")
@@ -890,6 +1049,11 @@ public:
     // 파괴 대기면 하지 않는다. 소유 Actor의 OnHit(myComponent, otherActor, otherComponent,
     // selfMoved 참, normalImpulse, hit)다.
     static void DispatchPhysicsHit(World& world, const PhysicsContactHit& hit) noexcept;
+
+    // 접촉 쌍 시작·끝 하나를 발행한다(PhysicsModule 5.4.1절 — Physics의 PhysicsResults만 부른다).
+    // change.contact.myComponent나 그 소유 Actor가 사라졌거나 파괴 대기면 하지 않는다.
+    static void DispatchPhysicsContactChange(World& world,
+                                             const PhysicsContactChange& change) noexcept;
 
     // 실효 충돌 값이다(CollisionData 5절 ResolveCollision — World의 profile 표, 이름은
     // CollisionProfileName). profileName은 World 표가 살아 있는 동안 유효하다. 오류: World 장부 밖
@@ -1069,9 +1233,20 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "generateOverlapEvents", Edit, Category = "Collision",
                    Help = "Generate overlap events with other primitives.")
     bool generateOverlapEvents_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "multiBodyOverlap", Edit, Advanced, Category = "Collision",
+                   Help = "Report overlaps per physics body instead of once per component.")
+    bool multiBodyOverlap_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "alwaysCreatePhysicsState", Edit, Advanced,
+                   Category = "Collision",
+                   Help = "Create the physics state even when collision is disabled.")
+    bool alwaysCreatePhysicsState_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
                    Help = "Whether characters can step up onto the primitive.")
     rocks::CanBeCharacterBase canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Yes;
+    ROCKS_PROPERTY(ReadOnly, Name = "canEverAffectNavigation", Edit, Advanced,
+                   Category = "Navigation",
+                   Help = "Whether the primitive can ever affect navigation mesh generation.")
+    bool canEverAffectNavigation_ = false;
 
 protected:
     // SetCollisionProfileName이 성공한 뒤 부른다(파생이 profile에 딸린 자기 상태를 고친다 — UE
@@ -1117,9 +1292,21 @@ protected:
     // Warning SystemStateRecreateFailed). 만들면 루트로서 자손을 합친다(UE ApplyWeldOnChildren).
     void CreateDeferredBody() noexcept;
 
+    // override 재질을 처음 기다리는지다(받은 값이 없고 요청이 대기 중 — 이때는 body를 만들지
+    // 않는다, 7.1.31절). 자기 body를 직접 만드는 파생(SkeletalMeshComponent 래그돌 — 9.5절)이
+    // 판정에 쓴다.
+    bool IsWaitingForBodyMaterial() const noexcept;
+
+    // 이 충돌 켬으로 물리 상태를 원하는지다(UE ShouldCreatePhysicsState의 충돌 조건 — 9.9.10절):
+    // NoCollision이 아니거나 alwaysCreatePhysicsState다. 자기 판정을 가진
+    // 파생(SkeletalMeshComponent)도 쓴다.
+    bool WantsBodyForCollision(CollisionEnabled enabled) const noexcept {
+        return enabled != CollisionEnabled::NoCollision || alwaysCreatePhysicsState_;
+    }
+
     // 물리 시스템 상태(2.3절): World에 장면이 있고 형상이 있으며 실효 충돌 켬이 NoCollision이
-    // 아니면 body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반 동작이다. 파생이 재정의하면
-    // 이것을 부른다.
+    // 아니면(또는 alwaysCreatePhysicsState) body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반
+    // 동작이다. 파생이 재정의하면 이것을 부른다.
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
@@ -1152,6 +1339,128 @@ protected:
     // 7.1.11절).
     void UpdateBodyGeometry() noexcept;
 
+    // bodySettings.simulatePhysics 값만 바꾼다(떼기·body 변경 없음 — SetSimulatePhysics를
+    // 재정의하는 파생이 쓴다, PhysicsModule 9.5절 PH9d2).
+    void SetSimulatePhysicsValue(bool simulate) noexcept;
+
+    // bodySettings.enableGravity 값만 바꾼다(body 변경 없음 — SetEnableGravity를 재정의하는 파생이
+    // 쓴다, PhysicsModule 9.5절 PH9d3a).
+    void SetEnableGravityValue(bool enable) noexcept;
+
+    // bodySettings.notifyRigidBodyCollision 값만 바꾼다(body 변경 없음 —
+    // SetNotifyRigidBodyCollision을 재정의하는 파생이 쓴다, PhysicsModule 9.5절 PH9d3b).
+    void SetNotifyRigidBodyCollisionValue(bool notify) noexcept;
+
+    // 충돌 값이 바뀌었고 NoCollision 경계도 weld도 아닐 때 body 필터를 장면에 넣는다(UE
+    // OnComponentCollisionSettingsChanged → UpdatePhysicsFilterData — 2.3.1절). 기본은 자기 body다.
+    // 여러 body를 가진 파생은 모든 body를 바꾼다(PhysicsModule 9.5절 PH9d3b).
+    virtual void PushBodyCollision() noexcept;
+
+    // RefreshBodyMaterial이 실효 재질을 정해 자기 body에 넣은 뒤 부른다(override 설정·로드·해제가
+    // 모두 지난다). 기본은 무동작이다. 여러 body를 가진 파생이 모든 body 재질을 바꾼다(UE
+    // USkeletalMeshComponent::SetPhysMaterialOverride → UpdatePhysicalMaterials — 9.5절 PH9d3b).
+    virtual void OnBodyMaterialRefreshed() noexcept {
+    }
+
+    // RefreshBodyContactMaterial이 실효 재질이 바뀌어 값을 고친 뒤(자기 body에 보내기 전) 부른다
+    // (머티리얼 슬롯 변경 — 7.1.32절 PH7b1b). 기본은 무동작이다. 여러 body를 가진 파생이 실효
+    // 재질을 따르는 body에 접촉 값을 넣는다(SkeletalMeshComponent — PhysicsModule 9.9.12절
+    // PH9e13a).
+    virtual void OnBodyContactMaterialRefreshed() noexcept {
+    }
+
+    // weld 루트 찾기(WeldToImplementation)가 이 컴포넌트에서 멈추는지다(UE GetRootWelded의
+    // GetBodyInstance(socket) 판정 — PhysicsModule 9.5절 PH9d3c). socket은 아래 컴포넌트가 이
+    // 컴포넌트에 붙은 socket이다. 멈추면 boneBody에 socket 자리 body(없으면 빈 handle)를,
+    // boneSimulating에 그 body가 시뮬레이션 중인지(UE IsSimulatingPhysics(bone))를 쓰고, 찾기는
+    // weld하지 않는다. 기본은 거짓이다(자기 body가 없거나 weld면 지나친다). 뼈마다 body를 가진
+    // 파생(SkeletalMeshComponent)이 재정의한다.
+    virtual bool StopsWeldRootSearch(StringView socket, PhysicsBodyHandle& boneBody,
+                                     bool& boneSimulating) const noexcept {
+        (void)socket;
+        (void)boneBody;
+        (void)boneSimulating;
+        return false;
+    }
+
+    // weld 상대 transform을 잴 루트 body의 월드 transform이다(UE FBodyInstance::Weld의
+    // GetUnrealWorldTransform + Scale3D — PhysicsModule 9.9.7절 PH9e8a). body는 이 컴포넌트에서
+    // 찾은 weld body(StopsWeldRootSearch의 boneBody 또는 자기 body)다. 기본은 컴포넌트
+    // transform(BodyWorldTransform)이다. 뼈마다 body를 가진 파생(SkeletalMeshComponent)은 그 뼈
+    // body의 장면 자세와 생성 scale을 돌려준다.
+    virtual Transform WeldTargetWorldTransform(PhysicsBodyHandle body) const noexcept {
+        (void)body;
+        return BodyWorldTransform();
+    }
+
+    // 이 컴포넌트가 가진 body의 실행 값이다(weld 자식 API가 weld body 값을 쓸 때 — UE WeldParent
+    // BodyInstance, PhysicsModule 9.9.7절 PH9e8b). 기본은 자기 body면 bodySettings, 아니면
+    // null이다. 뼈마다 body를 가진 파생(SkeletalMeshComponent)은 그 뼈 body 실행 값을 돌려준다.
+    virtual BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept {
+        return !body.IsNull() && body == bodyHandle_ ? &bodySettings_ : nullptr;
+    }
+
+    virtual const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept {
+        return !body.IsNull() && body == bodyHandle_ ? &bodySettings_ : nullptr;
+    }
+
+    // 내 body(뼈마다 body를 가진 파생이면 그 뼈 body들)에 weld된 자손을 모두 푼다(상태 파괴 — body
+    // 없는 중간 컴포넌트를 거친 자손 포함). 풀린 자손은 자기 body를 다시 만든다. skeletal은 래그돌
+    // body를 지우기 전에 부른다(UE UnWeldChildren → TermArticulated — 9.9.7절).
+    void UnWeldFromThis() noexcept;
+
+    // 이 컴포넌트가 부모 쪽 루트 body에 weld해도 되는지다(PhysicsModule 9.9.1절 PH9e2b2).
+    // WeldToImplementation(자동 weld·WeldTo·부착 weld가 모두 지난다)이 weld 조건(시뮬레이션·충돌
+    // 켬)을 확인한 뒤 루트를 찾기 전에 부른다. 거짓이면 weld하지 않고 자기 body로 남는다(거부
+    // 진단은 재정의가 남긴다). 기본은 참이다. per-poly SkeletalMeshComponent가 재정의한다.
+    virtual bool AllowsWeldToParent() noexcept {
+        return true;
+    }
+
+    // 자기 body와 컴포넌트 transform이 서로 따르는지다(PhysicsModule 9.9.1절 PH9e2b2). 거짓이면
+    // OnTransformUpdated가 자기 body를 옮기지 않고(UE SkipPhysicsUpdate — 파생이 따로 옮긴다),
+    // ApplyPhysicsTransform이 body 결과를 컴포넌트에 쓰지 않는다(UE SyncComponentToRBPhysics의
+    // GetBodyInstance가 null). 기본은 참이다. per-poly SkeletalMeshComponent가 재정의한다.
+    virtual bool CouplesTransformWithBody() const noexcept {
+        return true;
+    }
+
+    // 잘못된 body 값을 경고한다(InvalidBodyValue — 7.1.18절).
+    void WarnInvalidBodyValue(const char* property) const noexcept;
+
+    // 결과 반영(ApplyPhysicsTransform)이나 skipPhysicsMove 이동 안인지다. 참이면 transform 변경을
+    // body로 되돌려 보내지 않는다(UE EUpdateTransformFlags::SkipPhysicsUpdate).
+    bool IsApplyingPhysicsResult() const noexcept {
+        return applyingPhysicsResult_;
+    }
+
+    // 지금 MoveComponent가 옮기는 중이면 그 teleport 방식, 밖이면 None이다(7.1.10절 — 자손의
+    // transform hook에서도 같다).
+    static TeleportMode CurrentMoveTeleport() noexcept;
+
+    // MoveComponent가 참을 돌려줄 때(움직임 없는 이동의 참 포함 — UE MoveComponentImpl 반환 값)
+    // 끝에서 부른다. teleport는 그 이동의 방식이다. 기본은 무동작이다(SkeletalMeshComponent
+    // 순간이동 통지 — PhysicsModule 9.5절 10).
+    virtual void OnMoveCompleted(TeleportMode teleport) noexcept {
+        (void)teleport;
+    }
+
+    // 컴포넌트 단위 body API(힘·속도·깨움·질량·body 값 setter·getter)가 쓰는 body와 그 값이다(UE
+    // GetBodyInstance() — PhysicsModule 9.5절 8). weld 전달은 이 앞에서 한다. 기본은 자기 body와
+    // 영속 bodySettings다. 여러 body를 가진 파생은 루트 body와 그 실행 값을 돌려주고, body가 없으면
+    // 빈 handle·null이다(null이면 setter는 무동작, getter는 0·거짓).
+    virtual PhysicsBodyHandle RootPhysicsBody() const noexcept {
+        return bodyHandle_;
+    }
+
+    virtual BodySettings* RootBodySettings() noexcept {
+        return &bodySettings_;
+    }
+
+    virtual const BodySettings* RootBodySettings() const noexcept {
+        return &bodySettings_;
+    }
+
 private:
     // 재질 값을 실효 값으로 두고 body가 있으면 장면에 반영한다(weld면 루트 body의 이 부분).
     void ApplyBodyMaterial(const BodyMaterial& material) noexcept;
@@ -1181,8 +1490,6 @@ private:
     void ApplyWeldOnChildren() noexcept;
     // weld됐거나 autoWeld인 자식을 따라 내려가며 targets 끝에 더한다(UE GetWeldedBodies(…, true)).
     void CollectWeldTargets(Array<ObjectHandle>& targets) noexcept;
-    // 내 body에 weld된 자손을 모두 푼다(상태 파괴 — body 없는 중간 컴포넌트를 거친 자손 포함).
-    void UnWeldFromThis() noexcept;
     // 자기 body를 다시 만들어도 되는지다(등록·물리 상태 있음, 파괴 대기·World 정리 아님).
     bool CanRecreateBody() const noexcept;
     // weld가 아니고 body가 없으면 자기 body를 만든다(실패는 Warning WeldFailed).
@@ -1231,8 +1538,13 @@ private:
     // body 운동 상태를 읽는다(body·장면이 없으면 거짓).
     bool ReadBodyKinematics(BodyKinematics& out) const noexcept;
 
-    // 잘못된 body 값을 경고한다(InvalidBodyValue — 7.1.18절).
-    void WarnInvalidBodyValue(const char* property) const noexcept;
+    // 컴포넌트 단위 body API가 쓰는 body와 그 실행 값이다(UE GetBodyInstance()). weld 자식이
+    // 전달하는 동안이면 그 weld body와 WeldBodySettings, 아니면 RootPhysicsBody·RootBodySettings다
+    // (PhysicsModule 9.9.7절 PH9e8b). ApiSimulating은 그 body가 시뮬레이션하는지다.
+    PhysicsBodyHandle ApiBody() const noexcept;
+    BodySettings* ApiSettings() noexcept;
+    const BodySettings* ApiSettings() const noexcept;
+    bool ApiSimulating() const noexcept;
 
     // 잘못된 물리 호출을 경고한다(UE WarnInvalidPhysicsOperations — 7.1.17절). checkBody가 거짓이면
     // Mobility만 본다(UE 속도 setter).
@@ -1241,6 +1553,9 @@ private:
     // 충돌 값이 바뀐 뒤 부른다(2.3.1절): NoCollision 경계를 넘으면 body를 그 자리에서 만들거나
     // 지우고 (RecreateSystemStateNow), 아니면 body 필터만 바꾼다.
     void UpdateBodyCollision() noexcept;
+    // navigation system에 바뀜을 보낸다(2.5절 NV4 — Registered·Unregistered는 등록 표지가 서기
+    // 전·내려간 뒤에도 보낸다. Moved는 navigationTracked일 때만).
+    void SendNavigationElementChange(NavElementChange change) noexcept;
 
     // 실효 값을 편집해 바뀌면 "Custom"으로 옮긴다(위 네 setter의 공통 경로).
     template <class Edit>
@@ -1278,8 +1593,13 @@ private:
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).
     ROCKS_NATIVE() ObjectHandle weldRoot_;
     ROCKS_NATIVE() PhysicsBodyHandle weldBody_;
+    // weld 자식이 API를 전달하는 동안 루트 API가 쓸 weld body다(ForwardToWeldRoot가 호출 동안만
+    // 둔다 — PhysicsModule 9.9.7절 PH9e8b, 실행 상태).
+    ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;
     // ApplyPhysicsTransform 안이다(OnTransformUpdated가 body로 되돌려 보내지 않는다).
     ROCKS_NATIVE() bool applyingPhysicsResult_ = false;
+    // navigation system 표지다(NavigationTrackTag — 실행 상태).
+    ROCKS_NATIVE() uint8 navigationTrackTag_ = 0;
     // 이동 sweep 무시 목록이다(UE MoveIgnoreActors·MoveIgnoreComponents — Transient).
     ROCKS_NATIVE() Array<ObjectHandle> moveIgnoreActors_;
     ROCKS_NATIVE() Array<ObjectHandle> moveIgnoreComponents_;

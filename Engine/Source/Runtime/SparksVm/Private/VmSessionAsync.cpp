@@ -65,6 +65,12 @@ uint32 VmSession::WaitRoot(uint32 index) const noexcept {
 }
 
 void VmSession::EndWaitNotice(Wait& wait) noexcept {
+    // 더 받지 않는 대기는 발행자 청취 수에서 뺀다(HasListeners — 13장 17.7절).
+    if (wait.listening) {
+        wait.listening = false;
+        DropListener(wait.publisher);
+    }
+
     // reload 확정 전에도 바로 알린다: 대기는 reload 되돌리기가 복원하지 않는다(연결과 다르다).
     if (!wait.noticed) {
         return;
@@ -276,10 +282,17 @@ uint64 VmSession::NewEventWait(uint64 publisher, const VmEventKey& key, uint64 b
         return 0;
     }
 
-    // 엔진 Event 대기는 연결과 같은 host 구독을 쓴다(d1b1): 통지가 실패(할당)하면 대기를
-    // 돌려놓고 실패한다.
+    // 발행자 청취 수에 넣는다(HasListeners — 13장 17.7절). 엔진 Event 대기는 연결과 같은 host
+    // 구독을 쓴다(d1b1): 통지가 실패(할당)하면 대기를 돌려놓고 실패한다.
+    if (!AddListener(publisher)) {
+        FreeWaitTree(index);
+        error = ErrorCode::OutOfMemory;
+        return 0;
+    }
+
     if (binding != 0 && host_ != nullptr) {
         if (auto noticed = host_->OnEventConnected(publisher, binding, key); !noticed) {
+            DropListener(publisher);
             FreeWaitTree(index);
             error = noticed.Error();
             return 0;
@@ -290,6 +303,7 @@ uint64 VmSession::NewEventWait(uint64 publisher, const VmEventKey& key, uint64 b
     wait.publisher = publisher;
     wait.key = key;
     wait.binding = binding;
+    wait.listening = true;
     wait.noticed = binding != 0 && host_ != nullptr;
     wait.connectionOrder = nextOrder_++;
     wait.afterSequence = itemSequence_;
@@ -471,6 +485,8 @@ VmFaultKind VmSession::Suspend(uint64 wait, uint32 resultRegister, uint32 result
     entry.publisher = currentPublisher_;
     entry.handlerModule = currentHandlerModule_;
     entry.handler = currentHandler_;
+    entry.hookModule = currentHookModule_;
+    entry.hookFunction = currentHookFunction_;
     entry.order = waits_[index].order;
     entry.random = execution_.random_;
     // 재개 중인 하위 실행이 다시 정지하면 부모 묶음의 하위 대기를 이 자리로 잇는다.
@@ -588,6 +604,8 @@ VmFaultKind VmSession::SuspendChild(usize boundary, uint64 wait, uint32 resultRe
     entry.publisher = 0; // 하위 실행은 handler 실행이 아니다(재진입 판정 밖)
     entry.handlerModule = nullptr;
     entry.handler = NoBytecodeIndex;
+    entry.hookModule = nullptr;
+    entry.hookFunction = NoBytecodeIndex;
     entry.order = waits_[index].order;
     entry.random = execution_.random_;
     entry.childWait = handle;
@@ -807,6 +825,19 @@ uint32 VmSession::FindBusy(uint32 instance, const VmLinkedModule* module, uint32
     return NoBytecodeIndex;
 }
 
+uint32 VmSession::FindBusyHook(uint32 instance, const VmLinkedModule* module, uint32 function,
+                               uint64 publisher) const noexcept {
+    for (uint32 at = 0; at < suspended_.Size(); ++at) {
+        const Suspended& entry = suspended_[at];
+        if (entry.live && entry.instance == instance && entry.hookModule == module &&
+            entry.hookFunction == function && entry.publisher == publisher) {
+            return at;
+        }
+    }
+
+    return NoBytecodeIndex;
+}
+
 void VmSession::CompleteWait(uint32 index) noexcept {
     // done을 위로 전파한다: All은 자식이 모두, Race는 첫 자식이 끝나면 끝나고 Race는 나머지(와 그
     // 하위 묶음)를 취소한다(같은 처리 시점의 여럿은 인자 순 — 호출 순서가 그 순서다).
@@ -972,6 +1003,8 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     currentPublisher_ = entry.publisher;
     currentHandlerModule_ = entry.handlerModule;
     currentHandler_ = entry.handler;
+    currentHookModule_ = entry.hookModule;
+    currentHookFunction_ = entry.hookFunction;
     currentChildWait_ = childWait;
     const bool start = entry.start; // 재개한 Start 실행이 다시 정지하면 같은 실행이다
     entry.frames.Empty();
@@ -1001,6 +1034,8 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     currentPublisher_ = outerPublisher;
     currentHandlerModule_ = nullptr;
     currentHandler_ = NoBytecodeIndex;
+    currentHookModule_ = nullptr;
+    currentHookFunction_ = NoBytecodeIndex;
     currentChildWait_ = 0;
     SettleWaits(continued);
     if (!continued) {

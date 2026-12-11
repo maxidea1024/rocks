@@ -1,0 +1,26 @@
+// SubsurfaceProfile 재합성 pass PS다(엔진 셰이더 타입 SubsurfaceRecombinePixel — Docs/Design/Renderer 32.6.13절
+// RS9b2b, UE PostProcessSubsurface.usf SubsurfaceRecombinePS의 Bypass 갈래 NO_SCATTERING: LerpFactor 0). FullscreenTriangleVertex와
+// 짝이고 렌더 타깃은 새 SceneColor 하나(blend 없음, view 사각형만 — 밖은 clear 값)다. 픽셀마다:
+//   - SubsurfaceProfile이 아닌 픽셀은 입력 그대로(알파 포함)다.
+//   - profile 픽셀: L = Luminance(rgb), DF = L > 0 ? saturate(a / L) : 0(UE는 0/0의 saturate — D3D NaN → 0과 같게
+//     명시), 출력 = (rgb × DF × 저장 base color + rgb × (1 − DF), 0)이다. 조명 pass가 base color 1로 조명하고 a에
+//     확산 몫 휘도를 썼으므로 확산 몫만 저장 base color를 곱한다(UE ReconstructLighting — DiffuseFactor).
+// Tint·SSS 표본은 Bypass에서 읽지 않는다(RS9b3이 표본 pass와 함께 더한다).
+
+#include "/Engine/Generated/RendererShaders/SubsurfaceRecombineParameters.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+#include "/Engine/Private/Color/ColorSpaces.rsh"
+
+float4 SubsurfaceRecombinePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int3 pixel = int3(int2(svPosition.xy), 0);
+    const float4 color = sceneColorInput.Load(pixel);
+    if (DecodeGBufferShadingModel(gbufferB.Load(pixel).w) != ShadingModelSubsurfaceProfile) {
+        return color;
+    }
+
+    const float luminance = Luminance(color.rgb);
+    const float diffuseFactor = luminance > 0.0 ? saturate(color.a / luminance) : 0.0;
+    const float3 storedBaseColor = gbufferC.Load(pixel).rgb;
+    return float4(color.rgb * diffuseFactor * storedBaseColor + color.rgb * (1.0 - diffuseFactor), 0.0);
+}

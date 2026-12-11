@@ -388,7 +388,7 @@ UE `TriggerBase.cpp:12`, `TriggerActors.cpp:20–180`.
 | `VisibilityId`·`bLightAttachmentsAsGroup`·`bExcludeFromLightAttachmentGroup` | 미리 계산한 가시성·광원 그룹(RS 단계) |
 | 내비게이션(`bCanEverAffectNavigation`·`bHasCustomNavigableGeometry`·`bFillCollisionUnderneathForNavmesh`·Shape `bUseSystemDefaultObstacleAreaClass`·`AreaClass`) | 내비게이션 체계. `dynamicObstacle`만 데이터로 둔다 |
 | `AlwaysLoadOnClient`·`AlwaysLoadOnServer`·`bIsEditorOnly`·`bSelectable` | 쿠킹 규칙(CR5)·편집기 |
-| `bReplicatePhysicsToAutonomousProxy`·`bApplyImpulseOnDamage`·`bMultiBodyOverlap`·`bAlwaysCreatePhysicsState` | 물리·네트워크 |
+| `bReplicatePhysicsToAutonomousProxy`·`bApplyImpulseOnDamage` | 물리·네트워크(`bMultiBodyOverlap`·`bAlwaysCreatePhysicsState`는 물리 PH9c·PH9e11에서 들였다) |
 | Shape `ShapeBodySetup`·`bUseArchetypeBodySetup`·`GetCollisionShape`·`CalcBoundingCylinder` | 물리 body(CR16) |
 | Trigger Actor 편집기 sprite·`bCollideWhenPlacing`·Spawn 충돌 처리·`SetCanBeDamaged(false)` | 편집기·물리 질의(CR16)·피해 체계 |
 | `bAffectIndirectLightingWhileHidden`·`bCastDistanceFieldIndirectShadow`·`bLightAsIfStatic`·`OcclusionBoundsSlack`·`bStaticWhenNotMoveable` | 해당 렌더 기능(RS 단계) |

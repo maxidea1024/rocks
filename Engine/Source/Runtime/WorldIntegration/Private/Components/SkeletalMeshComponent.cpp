@@ -19,8 +19,21 @@
 namespace rocks {
 
 SkeletalMeshComponent::SkeletalMeshComponent(Allocator& allocator) noexcept
-    : SkinnedMeshComponent(allocator), animationToPlay_(allocator), morphOverrideNames_(allocator),
-      morphOverrideValues_(allocator) {
+    : SkinnedMeshComponent(allocator), clipEvent(allocator), physicsTeleported(allocator),
+      constraintBroken(allocator), animationToPlay_(allocator), currentClip_(allocator),
+      clipBinding_(allocator), clipBindingReport_(allocator), clipLocal_(allocator),
+      clipRequired_(allocator), clipExcludedBones_(allocator), clipEventHits_(allocator),
+      clipEventQueue_(allocator), clipEventTracker_(allocator), clipEventDispatch_(allocator),
+      clipEventEndDispatch_(allocator), clipAllBones_(allocator), clipCurveValues_(allocator),
+      clipCurves_(allocator), morphOverrideNames_(allocator), morphOverrideValues_(allocator),
+      bodies_(allocator), bodyBones_(allocator), bodyWeights_(allocator),
+      bodySimulating_(allocator), bodyScales_(allocator), bodyInstanceSettings_(allocator),
+      bodySceneMaterials_(allocator), bodyOverrideAssets_(allocator),
+      bodyOverrideValues_(allocator), bodyOverrideStates_(allocator),
+      bodyOverrideIndices_(allocator), constraints_(allocator), constraintValues_(allocator),
+      boneBodies_(allocator), animationPose_(allocator), blendLocal_(allocator),
+      blendWorld_(allocator), blendWorldReady_(allocator), perPolyBones_(allocator),
+      perPolyMatrices_(allocator), perPolyVertices_(allocator) {
     // UE SkeletalMeshComponent.cpp:449 SetGenerateOverlapEvents(false).
     generateOverlapEvents_ = false;
 }
@@ -47,12 +60,12 @@ Result<void> SkeletalMeshComponent::SetInitialPosition(float seconds) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> SkeletalMeshComponent::SetPlayRate(float rate) noexcept {
+Result<void> SkeletalMeshComponent::SetInitialPlayRate(float rate) noexcept {
     if (!math::IsFinite(rate)) {
         return component_checks::Invalid();
     }
 
-    Change(playRate_, rate);
+    Change(initialPlayRate_, rate);
     return Result<void>::Success();
 }
 
@@ -167,12 +180,39 @@ void SkeletalMeshComponent::RefreshMorphTargets() noexcept {
 
     float maxWeight = 0.0f;
     bool hasMaxWeight = false;
+    // 커브 갈래(38.10절 CM7e2 — UE RefreshMorphTargets의 anim instance 커브): morph 커브인 target에
+    // 같은 이름 커브 값. 그 위에 override를 덮는다.
+    const Span<const bool> driven =
+        shared->lods[static_cast<usize>(lod < 0 ? 0 : lod)].morphDriven.View();
+    auto applyCurves = [&](const CurveSet& curves) noexcept {
+        if (curves.Size() == 0 || driven.Size() != targets.Size()) {
+            return;
+        }
+
+        if (!hasMaxWeight) {
+            maxWeight = MaxMorphBlendWeight();
+            hasMaxWeight = true;
+        }
+
+        ComputeMorphTargetWeights(curves, targets, driven, maxWeight, weights);
+    };
+    // follower는 자기 커브 대신 leader 커브다(자기 pose를 평가하지 않는다).
+    const ObjectHandle leader = LeaderPoseComponent();
+    if (leader.IsNull()) {
+        applyCurves(clipCurves_);
+    }
+
     // follower는 leader override가 먼저다(UE UpdateFollowerComponent :2486–2515). leader가
     // SkeletalMeshComponent가 아니면 그 갈래가 없다(UE Cast 실패와 같다).
-    const ObjectHandle leader = LeaderPoseComponent();
     if (!leader.IsNull() && HasWorld()) {
         (void)GetWorld().With<SkeletalMeshComponent>(
             leader, [&](SkeletalMeshComponent& component) noexcept {
+                // UE bPropagateCurvesToFollowers: leader 커브를 follower morph에 쓴다(38.10절
+                // CM7e3 — follower는 자기 pose를 평가하지 않아 자기 커브가 없다).
+                if (component.propagateCurvesToFollowers_) {
+                    applyCurves(component.clipCurves_);
+                }
+
                 ApplyMorphOverrides(component.morphOverrideNames_.View(),
                                     component.morphOverrideValues_.View(), targets, weights,
                                     maxWeight, hasMaxWeight);
@@ -184,6 +224,15 @@ void SkeletalMeshComponent::RefreshMorphTargets() noexcept {
 }
 
 void SkeletalMeshComponent::OnTick(const TickContext& context) noexcept {
+    // end physics 등록은 Tick 앞에서 다시 평가한다(UE TickComponent →
+    // UpdateEndPhysicsTickRegisteredState — 9.5절 6). skinning 미룸 판정이 이 값을 본다.
+    UpdateEndPhysicsRegistration();
+    // 지난 프레임 end physics가 돌지 않았으면(pause·등록 해제) 미룬 마무리를 여기서 끝낸다.
+    if (poseFinalizeDeferred_) {
+        FinalizeDeferredPose();
+    }
+
+    poseFinalizeDeferred_ = endPhysicsRegistered_ && ShouldBlendPhysicsBones();
     SkinnedMeshComponent::OnTick(context);
     RefreshMorphTargets();
 }

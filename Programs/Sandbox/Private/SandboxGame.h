@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Gameplay/GameInstanceClient.h>
+#include <Object/AssetId.h>
 #include <World/World.h>
 
 namespace sandbox {
@@ -13,10 +14,11 @@ namespace sandbox {
 // scene(AudioWorldSubsystem — 키 1–3 오디오 확인, Docs/Design/AudioSystem 3.35.11절)이 있다.
 struct SandboxGame {
     // 게임 World Subsystem 수(PhysicsWorldSubsystem·AudioWorldSubsystem·ComponentAssetLoader·
-    // BodyMaterialResolverSubsystem — 물리 재질 override 해석)다.
-    static constexpr rocks::usize WorldSubsystemCount = 5;
+    // BodyMaterialResolverSubsystem — 물리 재질 override 해석·RenderSceneSubsystem·
+    // NavigationWorldSubsystem)다.
+    static constexpr rocks::usize WorldSubsystemCount = 6;
 
-    SandboxGame() noexcept;
+    explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {}) noexcept;
 
     // config.worldSubsystems가 자기 멤버를 가리키므로 복사하지 않는다.
     SandboxGame(const SandboxGame&) = delete;
@@ -25,6 +27,8 @@ struct SandboxGame {
     // config.worldSubsystems가 가리키는 목록이다(config와 같은 수명).
     rocks::WorldSubsystemType worldSubsystems[WorldSubsystemCount];
     rocks::GameInstanceConfig config;
+    rocks::AssetId previewMesh;
+    rocks::Transform previewPlacement;
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).

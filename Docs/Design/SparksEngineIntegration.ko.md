@@ -76,7 +76,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-G2 | Tag 사전과 `TagSet` | 없음 | Core·Engine 공개 헤더에 없다 | EI5 | SL 3.5절 |
 | SE-G3 | 지역화 `Text`와 catalog, `Loc` 리터럴의 컴파일 시 대조용 catalog 사전 | 일부 | `Localization/Text.h`·`Catalog.h`는 있다. 컴파일러용 사전 내보내기는 없다 | EI5 | SL 3.5절 |
 | SE-G4 | CVar 사전 내보내기와 스크립트 읽기 | 일부 | `Config` 모듈에 CVar 구현은 있다. 스크립트 노출은 함수 리플렉션 뒤(CVR8) | EI5 | CVarSystem 14.5절, SL 10.4절 |
-| SE-G5 | 물리 이벤트·`Collider`·`Hit`·질의 | 일부 | `Physics`·`Collision` 모듈은 있다(PH2 — body 수명·step·Kinematic). 공개 헤더는 설정·`PhysicsWorldSubsystem`뿐이고 스크립트가 쓸 충돌 이벤트·`Hit`·질의 API는 없다 | EI5 | SL 10.4절, LevelScript 4절 |
+| SE-G5 | 물리 이벤트·`PrimitiveComponent`·`HitResult`·질의 | 일부 | `Physics`·`Collision` 모듈은 있다(PH2 — body 수명·step·Kinematic). 공개 헤더는 설정·`PhysicsWorldSubsystem`뿐이고 스크립트가 쓸 충돌 이벤트·`Hit`·질의 API는 없다 | EI5 | SL 10.4절, LevelScript 4절 |
 | SE-G6 | UI `WidgetController`·WidgetAsset schema | 설계만 | UiToolkit | EI5 | SL 10.4절 |
 | SE-G7 | 유지 자원을 돌려주는 API(오디오 반복·입력 context·시퀀서 등) | 설계만 | 오디오는 [오디오 시스템](AudioSystem/03-Design/03.17-Sparks.ko.md) 3.17절이 정했다: `StartLoop`의 `LoopHandle?` null은 재생 자리를 얻지 못함, 서버·`--no-sound`는 `Ignored` 상태의 유효 핸들, 스키마에 `World.Audio.Play2D` 추가(AU3b). 입력 context·시퀀서는 해당 모듈이 없다 | EI5 | SL 7.1절 |
 | SE-G8 | 네트워크 복제·RPC | 없음 | 네트워크 모듈이 없다 | EI7 | SL 14절 |

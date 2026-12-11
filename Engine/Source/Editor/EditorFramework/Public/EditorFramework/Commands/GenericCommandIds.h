@@ -1,0 +1,30 @@
+#pragma once
+
+#include <Base/Guid.h>
+#include <Core/Text/StringView.h>
+
+namespace rocks::editor {
+
+// 셸 명령 셋 이름이다(Docs/Design/RocksStrata 26장 STD85 — UE GenericCommands·MainFrame). 셸 모듈이
+// 시작할 때 등록한다. 패널은 같은 명령이면 Generic 정의를 자기 범위 명령 목록에 매핑한다.
+inline constexpr StringView GenericCommandSetName = "Strata.Generic";
+inline constexpr StringView MainFrameCommandSetName = "Strata.MainFrame";
+
+// 명령 id 영역이다(STD86 — GUID 앞 절반, "STRAGENR"·"STRAMAIN"). 사용자 단축키 파일이 id로
+// 가리키므로 바꾸지 않는다.
+inline constexpr uint64 GenericCommandDomain = 0x5354524147454E52ull;
+inline constexpr uint64 MainFrameCommandDomain = 0x535452414D41494Eull;
+
+// Strata.Generic 명령이다(UE FGenericCommands).
+inline constexpr Guid GenericUndoCommand{GenericCommandDomain, 1};
+inline constexpr Guid GenericRedoCommand{GenericCommandDomain, 2};
+inline constexpr Guid GenericRenameCommand{GenericCommandDomain, 3};
+inline constexpr Guid GenericDeleteCommand{GenericCommandDomain, 4};
+inline constexpr Guid GenericDuplicateCommand{GenericCommandDomain, 5};
+
+// Strata.MainFrame 명령이다(UE FMainFrameCommands).
+inline constexpr Guid MainFrameSaveLevelCommand{MainFrameCommandDomain, 1};
+// Element Tree 패널을 연다(UE FMainFrameCommands::OpenWidgetReflector — RocksStrata 28장 STD105).
+inline constexpr Guid MainFrameOpenElementTreeCommand{MainFrameCommandDomain, 2};
+
+} // namespace rocks::editor

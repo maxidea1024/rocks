@@ -7,10 +7,12 @@
 #include <Base/InitializerList.h>
 #include <Platform/Memory.h>
 
-// AU10f10c WaveTable bank 원본 임포터 시험이다(Docs/Design/AudioSystem 3.57.47절 f10c): 등록(기본
-// 확장자 없음 — SoundClip 옆), 16비트 WAV(s/32768)·float WAV(줄이지 않음), 표본률·경로·curve File,
-// 채널 고르기·감기(재임포트), 재임포트가 사용자 설정을 지킴, 여러 entry·사이 기본 entry, 역할 오류,
-// frame 0·유한하지 않은 표본, 실패하면 bank 그대로, 임포트 뒤 RebuildTables 표.
+// AU10f10c WaveTable bank 원본 임포터 시험이다(Docs/Design/AudioSystem 3.57.47절 f10c — 리뷰 반영
+// 개정 167): 등록(기본 확장자 없음 — SoundClip 옆), 16비트 WAV(s/32768)·float WAV(줄이지 않음),
+// 모든 채널 planar·채널 수·표본률·curve File, 채널 고르기·감기(재임포트 없이 RebuildTables), 채널
+// 수 손상, 재임포트가 사용자 설정을 지킴, 여러 entry(byte 순 역할)·사이 기본 entry, 역할 오류·원본
+// 0개, frame 0·유한하지 않은 표본, 실패하면 bank 그대로, 모르는 chunk 경고, 임포트 뒤 RebuildTables
+// 표.
 using namespace rocks;
 namespace wave_table_bank_importer_tests_file {
 
@@ -49,9 +51,10 @@ void Pcm16Wav(sound_import_test::Bytes& file, uint32 channels, uint32 rate,
     sound_import_test::BuildWav(file, spec, samples.View());
 }
 
-// interleaved float WAV다.
+// interleaved float WAV다(unknownChunk면 모르는 chunk 하나를 더한다).
 void FloatWav(sound_import_test::Bytes& file, uint32 channels, uint32 rate,
-              Span<const float> interleaved, Allocator& allocator) noexcept {
+              Span<const float> interleaved, Allocator& allocator,
+              bool unknownChunk = false) noexcept {
     sound_import_test::Bytes samples(allocator);
     for (const float value : interleaved) {
         uint32 raw = 0;
@@ -64,6 +67,7 @@ void FloatWav(sound_import_test::Bytes& file, uint32 channels, uint32 rate,
     spec.bitsPerSample = BankFloatWavBits;
     spec.channels = channels;
     spec.sampleRate = rate;
+    spec.unknownChunk = unknownChunk;
     sound_import_test::BuildWav(file, spec, samples.View());
 }
 
@@ -101,6 +105,39 @@ Result<Span<const uint8>> ReadImportedBulk(void* context, const BulkDataRef& ref
     return Result<Span<const uint8>>::Success(fake.bulks[ref.bulkId - 1].View());
 }
 
+// bank 표를 원본 그대로 만들게 둔다(FixedSampleRate — 원본과 같은 표본률이면 표본 수 같음, Float,
+// normalize 끔).
+void PlainTables(WaveTableBank& bank) noexcept {
+    bank.sampleMode = WaveTableBankSampleMode::FixedSampleRate;
+    for (usize index = 0; index < bank.entries.Size(); ++index) {
+        bank.entries[index].bitDepth = WaveTableEntryBitDepth::Float;
+        bank.entries[index].file.normalize = false;
+    }
+}
+
+// RebuildTables 뒤 entry 0 표가 expected와 같은지다.
+bool RebuildsTo(WaveTableBank& bank, FakeBankImportContext& context,
+                sound_import_test::SoundEnv& env, Span<const float> expected) noexcept {
+    if (!bank.RebuildTables(env.allocator, env.objects, context.Access(), &ReadImportedBulk,
+                            &context) ||
+        !bank.Data()) {
+        return false;
+    }
+
+    const audio::WaveTableView table = bank.Data()->Table(0);
+    if (table.count != expected.Size()) {
+        return false;
+    }
+
+    for (uint32 index = 0; index < table.count; ++index) {
+        if (table.Sample(index) != expected[index]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 } // namespace
 
 // 등록: SoundClip 임포터와 같은 표에 오른다(기본 확장자가 없어 wav의 기본은 SoundClip). null
@@ -122,14 +159,16 @@ TEST(WaveTableBankImport_RegistersBesideSoundClip) {
           ErrorCode::InvalidArgument);
 }
 
-// 16비트 stereo WAV: 새 entry는 curve File·bitDepth 기본이고 channelIndex 0 채널(s/32768)·표본률·
-// 경로를 쓴다. 재임포트는 channelIndex(1, 3 = 감김)를 따르고 curve·처리 설정을 지킨다.
+// 16비트 stereo WAV: 새 entry는 curve File·bitDepth 기본이고 두 채널을 planar(s/32768)로, 채널 수·
+// 표본률과 함께 쓴다. channelIndex(0, 1, 3 = 감김)는 재임포트 없이 RebuildTables 표에 바로
+// 반영된다. 채널 수가 bulk와 맞지 않거나 0이면 CorruptData다. 재임포트는 curve·처리 설정을 지킨다.
 TEST(WaveTableBankImport_Pcm16Channels) {
     sound_import_test::SoundEnv env;
     REQUIRE(env.ready);
     const int32 interleaved[] = {16384, -32768, -4096, 4096, 0, 32767};
     sound_import_test::Bytes file(env.allocator);
-    Pcm16Wav(file, 2, BankTestRate, Span<const int32>(interleaved), env.allocator);
+    Pcm16Wav(file, 2, DefaultWaveTableBankSampleRate, Span<const int32>(interleaved),
+             env.allocator);
     const AssetImportSource sources[] = {{"entry:0", "saw.wav", file.View()}};
     BankImportRun run(env, Span<const AssetImportSource>(sources));
     REQUIRE(run.result);
@@ -139,35 +178,42 @@ TEST(WaveTableBankImport_Pcm16Channels) {
     WaveTableBankEntry& entry = bank->entries[0];
     CHECK(entry.curve == WaveTableEntryCurve::File);
     CHECK(entry.bitDepth == WaveTableEntryBitDepth::Pcm16);
-    CHECK(entry.file.sourceSampleRate == BankTestRate);
-    CHECK(entry.file.sourcePath.View() == "saw.wav");
-    CHECK(entry.file.source.rawBytes == 3 * 4);
+    CHECK(entry.file.sourceChannels == 2);
+    CHECK(entry.file.sourceSampleRate == DefaultWaveTableBankSampleRate);
+    CHECK(entry.file.source.rawBytes == 2 * 3 * 4);
     const float left[] = {0.5f, -4096.0f * BankPcm16Scale, 0.0f};
-    CHECK(SameBankSamples(run.context.bulk, Span<const float>(left)));
+    const float right[] = {-1.0f, 4096.0f * BankPcm16Scale, 32767.0f * BankPcm16Scale};
+    const float planar[] = {left[0], left[1], left[2], right[0], right[1], right[2]};
+    CHECK(SameBankSamples(run.context.bulk, Span<const float>(planar)));
     CHECK(run.context.warnings.Size() == 0);
 
-    entry.curve = WaveTableEntryCurve::Sin;
+    PlainTables(*bank);
+    CHECK(RebuildsTo(*bank, run.context, env, Span<const float>(left)));
     entry.file.channelIndex = 1;
-    entry.file.normalize = false;
+    CHECK(RebuildsTo(*bank, run.context, env, Span<const float>(right)));
+    entry.file.channelIndex = 3;
+    CHECK(RebuildsTo(*bank, run.context, env, Span<const float>(right)));
+    for (const uint32 channels : {0u, 4u}) {
+        entry.file.sourceChannels = channels;
+        CHECK(bank->RebuildTables(env.allocator, env.objects, run.context.Access(),
+                                  &ReadImportedBulk, &run.context)
+                  .Error() == ErrorCode::CorruptData);
+    }
+
+    entry.curve = WaveTableEntryCurve::Sin;
     entry.file.top = 0.25f;
     BankImportRun again(env, Span<const AssetImportSource>(sources), run.context.output);
     REQUIRE(again.result);
-    const float right[] = {-1.0f, 4096.0f * BankPcm16Scale, 32767.0f * BankPcm16Scale};
-    CHECK(SameBankSamples(again.context.bulk, Span<const float>(right)));
+    CHECK(SameBankSamples(again.context.bulk, Span<const float>(planar)));
     CHECK(bank->entries.Size() == 1);
     CHECK(entry.curve == WaveTableEntryCurve::Sin);
     CHECK(!entry.file.normalize);
     CHECK(entry.file.top == 0.25f);
-    CHECK(entry.file.channelIndex == 1);
-
-    entry.file.channelIndex = 3;
-    BankImportRun wrapped(env, Span<const AssetImportSource>(sources), run.context.output);
-    REQUIRE(wrapped.result);
-    CHECK(SameBankSamples(wrapped.context.bulk, Span<const float>(right)));
+    CHECK(entry.file.channelIndex == 3);
+    CHECK(entry.file.sourceChannels == 2);
 }
 
-// float WAV는 값 그대로다(줄이지 않음). 임포트한 원본으로 RebuildTables가 만든 표(FixedSampleRate·
-// 원본과 같은 표본률·Float·normalize 끔)는 원본과 같다.
+// float WAV는 값 그대로다(줄이지 않음). 임포트한 원본으로 RebuildTables가 만든 표는 원본과 같다.
 TEST(WaveTableBankImport_FloatExactAndRebuild) {
     sound_import_test::SoundEnv env;
     REQUIRE(env.ready);
@@ -180,21 +226,14 @@ TEST(WaveTableBankImport_FloatExactAndRebuild) {
     CHECK(SameBankSamples(run.context.bulk, Span<const float>(samples)));
     WaveTableBank* bank = run.context.Imported();
     REQUIRE(bank != nullptr);
-    bank->sampleMode = WaveTableBankSampleMode::FixedSampleRate;
-    bank->entries[0].bitDepth = WaveTableEntryBitDepth::Float;
-    bank->entries[0].file.normalize = false;
-    REQUIRE(bank->RebuildTables(env.allocator, env.objects, run.context.Access(), &ReadImportedBulk,
-                                &run.context));
-    REQUIRE(bank->Data());
-    const audio::WaveTableView table = bank->Data()->Table(0);
-    REQUIRE(table.count == 4);
-    for (uint32 index = 0; index < 4; ++index) {
-        CHECK(table.Sample(index) == samples[index]);
-    }
+    CHECK(bank->entries[0].file.sourceChannels == 1);
+    PlainTables(*bank);
+    CHECK(RebuildsTo(*bank, run.context, env, Span<const float>(samples)));
 }
 
-// 여러 entry: entry:0·entry:2는 세 entry(가운데는 기본 Linear·원본 없음)다. 역할 규칙 밖(숫자
-// 아님·앞 0·256·빈 색인)은 출력을 만들기 전에 InvalidImportOption·InvalidArgument다.
+// 여러 entry: 역할은 byte 순(entry:10이 entry:2 앞)이어도 색인으로 쓴다 — 11 entry, 사이는 기본
+// Linear·원본 없음. 역할 규칙 밖(숫자 아님·앞 0·256·빈 색인)과 원본 0개는 출력을 만들기 전에
+// InvalidImportOption·InvalidArgument다.
 TEST(WaveTableBankImport_EntriesAndRoles) {
     sound_import_test::SoundEnv env;
     REQUIRE(env.ready);
@@ -204,18 +243,20 @@ TEST(WaveTableBankImport_EntriesAndRoles) {
     sound_import_test::Bytes secondFile(env.allocator);
     FloatWav(firstFile, 1, BankTestRate, Span<const float>(first), env.allocator);
     FloatWav(secondFile, 1, BankTestRate, Span<const float>(second), env.allocator);
-    const AssetImportSource sources[] = {{"entry:0", "a.wav", firstFile.View()},
+    const AssetImportSource sources[] = {{"entry:10", "a.wav", firstFile.View()},
                                          {"entry:2", "b.wav", secondFile.View()}};
     BankImportRun run(env, Span<const AssetImportSource>(sources));
     REQUIRE(run.result);
     WaveTableBank* bank = run.context.Imported();
     REQUIRE(bank != nullptr);
-    REQUIRE(bank->entries.Size() == 3);
-    CHECK(bank->entries[0].curve == WaveTableEntryCurve::File);
-    CHECK(bank->entries[1].curve == WaveTableEntryCurve::Linear);
-    CHECK(bank->entries[1].file.source.rawBytes == 0);
+    REQUIRE(bank->entries.Size() == 11);
+    CHECK(bank->entries[10].curve == WaveTableEntryCurve::File);
     CHECK(bank->entries[2].curve == WaveTableEntryCurve::File);
-    CHECK(bank->entries[2].file.sourcePath.View() == "b.wav");
+    CHECK(bank->entries[10].file.source.bulkId == 1);
+    CHECK(bank->entries[2].file.source.bulkId == 2);
+    CHECK(bank->entries[1].curve == WaveTableEntryCurve::Linear);
+    CHECK(bank->entries[1].file.source.IsEmpty());
+    CHECK(bank->entries[1].file.sourceChannels == 1);
     REQUIRE(run.context.bulks.Size() == 2);
     CHECK(SameBankSamples(run.context.bulks[0], Span<const float>(first)));
     CHECK(SameBankSamples(run.context.bulks[1], Span<const float>(second)));
@@ -228,10 +269,14 @@ TEST(WaveTableBankImport_EntriesAndRoles) {
         CHECK(rejected.context.failCode == AssetDiagnosticCode::InvalidImportOption);
         CHECK(rejected.context.output.IsNull());
     }
+
+    BankImportRun none(env, Span<const AssetImportSource>());
+    CHECK(none.result.Error() == ErrorCode::InvalidArgument);
+    CHECK(none.context.failCode == AssetDiagnosticCode::InvalidImportOption);
 }
 
 // 원본 오류: frame 0은 InvalidSource, NaN 표본은 InvalidSource·CorruptData(디코더가 막는다)다.
-// 재임포트가 실패하면 bank는 그대로다(앞 원본·경로·entry 수).
+// 재임포트가 실패하면 bank는 그대로다(앞 원본·entry 수). 모르는 chunk는 경고다.
 TEST(WaveTableBankImport_SourceErrorsKeepBank) {
     sound_import_test::SoundEnv env;
     REQUIRE(env.ready);
@@ -244,10 +289,12 @@ TEST(WaveTableBankImport_SourceErrorsKeepBank) {
 
     const float good[] = {0.5f, -0.5f};
     sound_import_test::Bytes goodFile(env.allocator);
-    FloatWav(goodFile, 1, BankTestRate, Span<const float>(good), env.allocator);
+    FloatWav(goodFile, 1, BankTestRate, Span<const float>(good), env.allocator, true);
     const AssetImportSource goodSource[] = {{"entry:0", "good.wav", goodFile.View()}};
     BankImportRun run(env, Span<const AssetImportSource>(goodSource));
     REQUIRE(run.result);
+    REQUIRE(run.context.warnings.Size() == 1);
+    CHECK(run.context.warnings[0].code == AssetDiagnosticCode::IgnoredSourceChunks);
     WaveTableBank* bank = run.context.Imported();
     REQUIRE(bank != nullptr);
     const BulkDataRef before = bank->entries[0].file.source;
@@ -265,7 +312,7 @@ TEST(WaveTableBankImport_SourceErrorsKeepBank) {
     CHECK(failed.context.bulks.Size() == 0);
     CHECK(bank->entries.Size() == 1);
     CHECK(bank->entries[0].file.source.bulkId == before.bulkId);
-    CHECK(bank->entries[0].file.sourcePath.View() == "good.wav");
+    CHECK(bank->entries[0].file.source.rawBytes == before.rawBytes);
 }
 
 } // namespace wave_table_bank_importer_tests_file

@@ -16,10 +16,10 @@
 | MRT3 GBufferC | `RGBA8UnormSrgb` | RGB base color, A 머티리얼 AO | `:366–367, 464–467, 499–502` | 항상 |
 | MRT4(아래 번호 규칙) GBufferD | `RGBA8Unorm` | shading model 전용 값(clear coat 등) | `:373, 536–541` | 고급 shading model 사용 profile(RS9) |
 | MRT4–5(아래 번호 규칙) GBufferE | `RGBA8Unorm` | 정적 그림자 mask(Mixed 광원 4채널) | `:375–379, 517–524`, 조건 `EN/Private/ShaderCompiler/ShaderGenerationUtil.cpp:2307` | `StaticLighting::Baked` + shadow mask profile(RS7) |
-| 깊이 | `D32FloatS8Uint` | reversed-Z 깊이 + 스텐실(shading model 분류·decal 수신·광원 채널) | `PF_DepthStencil`(PixelFormat 10절) | 항상 |
+| 깊이 | `D32FloatS8Uint`(없으면 `D24UnormS8Uint` — 30.5절 RS7d0) | reversed-Z 깊이 + 스텐실(decal 수신 bit 7 — RS7d0, shading model 분류·광원 채널은 그 기능 때) | `PF_DepthStencil`(PixelFormat 10절) | 항상 |
 | velocity | `RG16Float`(별도 텍스처, MRT 아님) | 현재 표본 → 이전 위치, 출력 정규화(계획 12.2절) | `PF_G16R16`, OpenGL은 `R16G16_UINT`(`R/VelocityRendering.cpp:786–799`) | 이동 물체가 있을 때 |
 
-- **D·E 번호.** D와 E는 켜진 것만 MRT4부터 차례로 붙는다(D만 → D=4, E만 → E=4, 둘 다 → D=4·E=5). GBuffer profile은 {기본, +D, +E, +D+E} 넷이다. UE 기본 layout은 D를 늘 4에, E를 5에 둔다(`RC/Private/GBufferInfo.cpp:369–379`). Rocks는 고급 shading model이 없는 장면에서 D를 만들지 않으려고 나눈다.
+- **D·E 번호.** D와 E는 켜진 것만 MRT4부터 차례로 붙는다(D만 → D=4, E만 → E=4, 둘 다 → D=4·E=5). GBuffer profile은 {기본, +D, +E, +D+E} 넷이다. UE 기본 layout은 D를 늘 4에, E를 5에 둔다(`RC/Private/GBufferInfo.cpp:369–379`). Rocks는 고급 shading model이 없는 프레임에서 D를 만들지 않으려고 나눈다. D는 퍼뮤테이션 차원이 아니다(개정 159 — 32.3절): D를 쓰는 머티리얼만 PS가 MRT4를 쓰고(근거는 쿠킹된 PS `renderTargetMask`), 나머지는 같은 PS에 파이프라인의 D write mask 0이다(타깃별 mask가 없는 장치와 GLES는 D `Unsupported` — 결정 RN4). 조명 pass는 D가 없으면 빈 1×1을 묶는다(custom 모델 픽셀이 없으므로 읽지 않는다).
 - **GBufferF(UE).** UE deferred는 tangent·이방성용 GBufferF를 데이터 기반 layout 밖에서 따로 만든다(`R/SceneTextures.cpp:791–799`). Rocks는 이방성(14.1절 `tangent`·`anisotropy`)을 후속으로 두므로 1차 layout에 넣지 않는다.
 - **MRT 수.** 기본은 4개(MRT0–3)다. D·E를 쓰는 profile은 5–6개이므로 형식 정의 `renderTargets` ≥ 8인 형식에서만 켠다(13절, 결정 RN3·RN4). UE 모바일 deferred도 기본 4개다(`RC/Private/GBufferInfo.cpp:556–584`).
 - **velocity를 MRT에 넣지 않는다.** UE 기본도 velocity를 depth pass에서 쓴다(`r.VelocityOutputPass` 0, `R/VelocityRendering.cpp:30–36`). Rocks도 F4에서 이동 물체만 velocity를 쓰고, 정지 물체의 카메라 이동분은 소비자가 깊이와 이전 view 행렬로 계산한다. UE가 정지 물체 velocity를 같은 방식으로 다루는지는 확인하지 못했다(**미확인**).

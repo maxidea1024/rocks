@@ -1,0 +1,356 @@
+#include "Editors/ValueEditorSupport.h"
+#include "InspectorLog.h"
+#include "InspectorSource.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/StringBuilder.h>
+#include <EditorBackend/Commands/EditCommands.h>
+#include <EditorBackend/Documents/EditDocument.h>
+#include <Object/PropertyPath.h>
+#include <Object/ValueText.h>
+#include <ToolElements/PropertyGrid/PropertyGridItem.h>
+#include <UiFramework/Numeric/NumericUnitFormat.h>
+
+// 편집 조건·숨김·검색 글자·펼침 기억이다(Docs/Design/RocksStrata 29장 ST6c1 세부 3–8).
+namespace rocks::editor {
+
+namespace {
+
+// 인라인 토글 Transaction 제목 앞뒤다(UE "Set {0} edit condition state " — 끝 공백은 뺐다).
+constexpr StringView ToggleTitlePrefix = "Set ";
+constexpr StringView ToggleTitleSuffix = " edit condition state";
+
+// 검색 값 글자 버퍼의 안쪽 크기다(넘으면 할당한다).
+constexpr usize ValueTextInlineBytes = 64;
+
+// 필드 도구 이름 글자다(조건 평가 로그용).
+StringView ToolNameOf(const FieldSchema& field) noexcept {
+    const Span<const char> name = EffectiveToolName(field);
+    return StringView(name.Data(), name.Size());
+}
+
+// 필드 마디인지다(편집 조건을 가진 자리 — 원소 행·범주·남은 수·Set 키 행이 아님).
+bool IsFieldNode(const InspectorNode& node) noexcept {
+    if (node.field == nullptr || node.element != InspectorNoElement || node.pathCount == 0) {
+        return false;
+    }
+
+    switch (node.kind) {
+    case InspectorNodeKind::Value:
+    case InspectorNodeKind::Struct:
+    case InspectorNodeKind::Container:
+    case InspectorNodeKind::Optional:
+    case InspectorNodeKind::Instanced:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// 숫자 종류가 정수인지다.
+bool IsIntegerValueKind(ValueKind kind) noexcept {
+    return IsNumericValueKind(kind) && kind != ValueKind::Float32 && kind != ValueKind::Float64;
+}
+
+} // namespace
+
+bool InspectorSource::QueryShown(void* user, const FieldSchema& field,
+                                 PropertyPath ownerPath) noexcept {
+    return static_cast<InspectorSource*>(user)->FieldShown(field, ownerPath);
+}
+
+bool InspectorSource::FieldShown(const FieldSchema& field, PropertyPath ownerPath) noexcept {
+    const FieldEditorMeta& meta = *field.editor;
+    // 편집 위치는 명령 6단계와 같은 판정이다(STD115 — 하나라도 맞지 않으면 숨김).
+    if (document_ != nullptr) {
+        for (const ObjectHandle target : targets_) {
+            if (!AllowsEditScope(meta.scope, document_->TargetScope(target))) {
+                return false;
+            }
+        }
+    }
+
+    if (meta.showIf.ops.IsEmpty()) {
+        return true;
+    }
+
+    // 모든 대상이 False일 때만 숨긴다(Indeterminate·평가 실패는 보임 — 평가 실패 로그는
+    // EvaluateEditCondition이 낸다).
+    auto shown = EvaluateCondition(field, meta.showIf, ownerPath, ToolNameOf(field));
+    const bool hidden = shown && shown.Value() == EditConditionResult::False;
+    const ShowCheck check{.field = &field,
+                          .stepStart = static_cast<uint32>(showSteps_.Size()),
+                          .stepCount = static_cast<uint32>(ownerPath.steps.Size()),
+                          .keyStart = static_cast<uint32>(showKeys_.Size()),
+                          .keyCount = static_cast<uint32>(ownerPath.keys.Size()),
+                          .hidden = hidden};
+    auto remembered = showSteps_.TryAppend(ownerPath.steps);
+    if (remembered) {
+        remembered = showKeys_.TryAppend(ownerPath.keys);
+    }
+
+    if (remembered) {
+        remembered = showChecks_.TryPushBack(check);
+    }
+
+    if (!remembered) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not remember the ShowIf of {Field} ({Error}); the row "
+                     "is not rebuilt when the condition changes",
+                     ToolNameOf(field), ErrorCodeName(remembered.Error()));
+    }
+
+    return !hidden;
+}
+
+Result<EditConditionResult>
+InspectorSource::EvaluateCondition(const FieldSchema& field, const EditConditionProgram& program,
+                                   PropertyPath ownerPath, StringView diagnostic) const noexcept {
+    Array<EditConditionOwner> owners(allocator_);
+    if (auto reserved = owners.TryReserve(targets_.Size()); !reserved) {
+        return Result<EditConditionResult>::Failure(reserved.Error());
+    }
+
+    for (const ObjectHandle target : targets_) {
+        (void)owners.TryPushBack(EditConditionOwner{PathTarget(target), ownerPath});
+    }
+
+    ObjectRegistry& registry = Registry();
+    const EditConditionTarget condition{.registry = &registry,
+                                        .access = &Access(),
+                                        .types = &registry.Types(),
+                                        .allocator = &allocator_,
+                                        .owners = owners.View(),
+                                        .ownerType = BaseType(),
+                                        .field = field.id,
+                                        .fieldPath = diagnostic};
+    return EvaluateEditCondition(condition, program);
+}
+
+PropertyPath InspectorSource::ShowOwnerPath(const ShowCheck& check) const noexcept {
+    return PropertyPath{Span<const PathStep>(showSteps_.Data() + check.stepStart, check.stepCount),
+                        Span<const PathKey>(showKeys_.Data() + check.keyStart, check.keyCount)};
+}
+
+PropertyPath InspectorSource::OwnerPathOf(const InspectorNode& node) const noexcept {
+    const PropertyPath path = table_.PathOf(node);
+    const usize steps = path.steps.Size() - 1;
+    // 끝 단계가 Key 선택자면 그 키는 주인 경로에 들지 않는다(필드 마디는 선택자가 없다).
+    const usize keys = path.steps[steps].selector == PathSelector::Key && !path.keys.IsEmpty()
+                           ? path.keys.Size() - 1
+                           : path.keys.Size();
+    return PropertyPath{Span<const PathStep>(path.steps.Data(), steps),
+                        Span<const PathKey>(path.keys.Data(), keys)};
+}
+
+void InspectorSource::ReadConditions() noexcept {
+    if (targets_.IsEmpty()) {
+        return;
+    }
+
+    // ShowIf 결과가 지을 때와 다르면 행이 생기거나 사라진다 — 다시 짓는다(STD113).
+    for (const ShowCheck& check : showChecks_) {
+        auto shown = EvaluateCondition(*check.field, check.field->editor->showIf,
+                                       ShowOwnerPath(check), ToolNameOf(*check.field));
+        const bool hidden = shown && shown.Value() == EditConditionResult::False;
+        if (hidden != check.hidden) {
+            structureChanged_ = true;
+        }
+    }
+
+    // 부모가 앞 번호라(마디는 부모 다음에 만든다) 한 번 훑기로 꺼짐이 아래로 이어진다.
+    for (InspectorNode& node : table_.nodes) {
+        node.condition = EditConditionResult::True;
+        if (IsFieldNode(node) && node.field->editor != nullptr &&
+            !node.field->editor->enableIf.ops.IsEmpty()) {
+            // 평가 실패는 켜짐이다(EditorMetadata 3.4절 — 로그는 평가 함수가 낸다).
+            auto evaluated = EvaluateCondition(*node.field, node.field->editor->enableIf,
+                                               OwnerPathOf(node), node.persistId.View());
+            if (evaluated) {
+                node.condition = evaluated.Value();
+            }
+        }
+
+        const bool parentOff =
+            node.parent != InspectorNoNode && table_.nodes[node.parent].conditionOff;
+        node.conditionOff = parentOff || node.condition == EditConditionResult::False;
+    }
+}
+
+void InspectorSource::FormatValueText(InspectorNode& node, const FieldValue& value) noexcept {
+    Result<void> written = Result<void>::Success();
+    const ui::NumericUnitOptions units = FieldUnitOptions(node.field);
+    const bool withUnits = units.underlying != ui::NumericUnit::Unspecified;
+    if (IsNumericValueKind(value.kind) && (withUnits || !IsIntegerValueKind(value.kind))) {
+        // 숫자 칸과 같은 글자다(형식·단위 — 세부 7).
+        const ui::NumericFormatOptions format{.kind = NumericKindOf(value.kind)};
+        written = ui::FormatNumberWithUnit(FieldNumber(value).ValueOr(0.0), format, units,
+                                           node.valueText);
+    } else if (value.kind == ValueKind::Bool || IsIntegerValueKind(value.kind) ||
+               value.kind == ValueKind::Guid || value.kind == ValueKind::AssetId) {
+        PathKeyValue scalar;
+        scalar.kind = value.kind;
+        scalar.boolean = value.boolean;
+        scalar.signedInteger = value.signedInteger;
+        scalar.unsignedInteger = value.unsignedInteger;
+        scalar.guid = value.guid;
+        StringBuilder<ValueTextInlineBytes> text(allocator_);
+        written = AppendScalarText(ValueType{value.kind, {}}, nullptr, scalar, text);
+        if (written) {
+            written = node.valueText.TryAssign(text.View());
+        }
+    } else if (value.kind == ValueKind::Utf8String) {
+        written = node.valueText.TryAssign(value.string.View());
+    } else if (value.kind == ValueKind::Name) {
+        written = NameText(node.key, value.name, node.valueText);
+    } else if (value.kind == ValueKind::Enum) {
+        // 콤보에 보이는 열거자 표시 이름이다(UE는 내부 이름 — 보이는 글자로 찾게 한다).
+        auto lease = AcquireEnum(node.key);
+        if (!lease) {
+            written = Result<void>::Failure(lease.Error());
+        } else {
+            InspectorEnumOptions options(allocator_);
+            written = BuildEnumOptions(lease.Value().Enum(), options);
+            for (usize index = 0; written && index < options.values.Size(); ++index) {
+                if (options.values[index] == value.signedInteger) {
+                    written = node.valueText.TryAssign(options.views[index]);
+                    break;
+                }
+            }
+        }
+    }
+
+    if (!written) {
+        node.valueText.Clear();
+        Log::Warning(LogInspector,
+                     "The Inspector could not make the search text of {Field} ({Error}); search "
+                     "does not match its value",
+                     node.persistId.View(), ErrorCodeName(written.Error()));
+    }
+}
+
+void InspectorSource::OnEditConditionChanged(uint64 key, bool enabled) noexcept {
+    InspectorNode* node = table_.Find(key);
+    if (node == nullptr || node->toggle == nullptr) {
+        Log::Warning(LogInspector, "The Inspector row has no edit condition toggle");
+        return;
+    }
+
+    if (commands_ == nullptr || node->readOnly) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not toggle the edit condition of {Field} (read-only)",
+                     node->persistId.View());
+        return;
+    }
+
+    if (dragKey_ != 0) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not toggle the edit condition of {Field} while dragging",
+                     node->persistId.View());
+        return;
+    }
+
+    // 식이 enabled가 되는 bool 값이다(세부 5 — 뒤집힌 식 "!B"도 맞다).
+    const bool wanted = enabled == node->toggleWhenTrue;
+    const PropertyPath owner = OwnerPathOf(*node);
+    if (owner.steps.Size() + 1 > MaxPropertyPathSteps) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not toggle the edit condition of {Field} (path too deep)",
+                     node->persistId.View());
+        return;
+    }
+
+    PathStep steps[MaxPropertyPathSteps];
+    for (usize index = 0; index < owner.steps.Size(); ++index) {
+        steps[index] = owner.steps[index];
+    }
+
+    steps[owner.steps.Size()] = PathStep{.fieldId = node->toggle->id};
+    const PropertyPath path{Span<const PathStep>(steps, owner.steps.Size() + 1), owner.keys};
+
+    // 모든 대상이 이미 그 값이면 쓰지 않는다(빈 undo를 쌓지 않는다 — Set과 같다).
+    bool same = true;
+    FieldValue current(allocator_);
+    for (const ObjectHandle target : targets_) {
+        auto read = PathRead(Registry(), Access(), target, path, current);
+        if (!read || current.kind != ValueKind::Bool || current.boolean != wanted) {
+            same = false;
+            break;
+        }
+    }
+
+    if (same) {
+        return;
+    }
+
+    FieldValue value(allocator_);
+    value.kind = ValueKind::Bool;
+    value.boolean = wanted;
+    String title(allocator_);
+    auto titled = title.TryAssign(ToggleTitlePrefix);
+    if (titled) {
+        titled = title.TryAppend(node->displayName.View());
+    }
+
+    if (titled) {
+        titled = title.TryAppend(ToggleTitleSuffix);
+    }
+
+    if (!titled) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not toggle the edit condition of {Field} ({Error})",
+                     node->persistId.View(), ErrorCodeName(titled.Error()));
+        return;
+    }
+
+    const CommandResult result = commands_->SetProperty(Header(readRevision_, 0), targets_.View(),
+                                                        path, value, nullptr, title.View());
+    AfterCommand(*node, result, "toggle the edit condition of");
+}
+
+Result<void> InspectorSource::ExpansionKey(const ui::PropertyGridItem& item, bool advanced,
+                                           String& out) const noexcept {
+    if (auto assigned = out.TryAssign(item.persistId); !assigned) {
+        return assigned;
+    }
+
+    return advanced ? out.TryAppend(InspectorAdvancedExpansionSuffix) : Result<void>::Success();
+}
+
+void InspectorSource::OnExpansionChanged(const ui::PropertyGridItem& item, bool advanced,
+                                         bool expanded) noexcept {
+    if (state_ == nullptr || item.persistId.IsEmpty()) {
+        return;
+    }
+
+    String key(allocator_);
+    auto remembered = ExpansionKey(item, advanced, key);
+    if (remembered) {
+        remembered = state_->SetExpansion(key.View(), expanded);
+    }
+
+    if (!remembered) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not remember the expansion of {Row} ({Error})",
+                     item.persistId, ErrorCodeName(remembered.Error()));
+    }
+}
+
+bool InspectorSource::InitialExpansion(const ui::PropertyGridItem& item, bool advanced,
+                                       bool defaultExpanded) const noexcept {
+    if (state_ == nullptr || item.persistId.IsEmpty()) {
+        return defaultExpanded;
+    }
+
+    String key(allocator_);
+    if (auto made = ExpansionKey(item, advanced, key); !made) {
+        Log::Warning(LogInspector,
+                     "The Inspector could not restore the expansion of {Row} ({Error})",
+                     item.persistId, ErrorCodeName(made.Error()));
+        return defaultExpanded;
+    }
+
+    return state_->Expansion(key.View()).ValueOr(defaultExpanded);
+}
+
+} // namespace rocks::editor

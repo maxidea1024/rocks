@@ -805,6 +805,24 @@ Result<usize> RewriteRecordGuids(Allocator& scratch, Span<uint8> record, TypeId 
     return Result<usize>::Success(state.changed);
 }
 
+Result<usize> RewriteWireValueGuids(Allocator& scratch, uint32 wireType, Span<uint8> payload,
+                                    TypeId structType, Guid field,
+                                    Result<Guid> (*map)(Guid value, void* user) noexcept,
+                                    void* user) noexcept {
+    if (map == nullptr || structType == TypeId{} || field == Guid{}) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    GuidRewrite state{scratch, payload.Data(), structType, field, map, user};
+    if (auto rewritten =
+            RewriteValue(state, wireType, Span<const uint8>(payload.Data(), payload.Size()), 0);
+        !rewritten) {
+        return Result<usize>::Failure(rewritten.Error());
+    }
+
+    return Result<usize>::Success(state.changed);
+}
+
 Result<void> ReadRecordEventBindings(Allocator& scratch, uint32 wireType, Span<const uint8> payload,
                                      Array<RecordEventBinding>& out) noexcept {
     out.Clear();

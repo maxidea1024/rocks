@@ -629,10 +629,12 @@ TEST(Spline_ReflectionAndSaveRoundTrip) {
         CHECK(HasFlag(schema.flags, TypeFlags::WorldOnly));
         CHECK(!HasFlag(schema.flags, TypeFlags::Abstract));
         CHECK(schema.baseType == ObjectTypeIdOf<PrimitiveComponent>());
-        // PrimitiveComponent 66(물리 볼륨 — 35.14절, bodySettings 포함 — CD2, Component
+        // PrimitiveComponent 71(물리 볼륨 — 35.14절, bodySettings 포함 — CD2, Component
         // tickSettings — A5c, 태그 — ER 31.4절, 물리 이벤트 — PH4e·PH5d,
-        // returnMaterialOnMove·traceComplexOnMove — PH7b3) + 스플라인 10.
-        CHECK(schema.fields.Size() == 76);
+        // returnMaterialOnMove·traceComplexOnMove — PH7b3, multiBodyOverlap — PH9c,
+        // canEverAffectNavigation — NV2a, alwaysCreatePhysicsState — 9.9.10절, 접촉 쌍 이벤트 —
+        // PH10) + 스플라인 10.
+        CHECK(schema.fields.Size() == 81);
     }
 
     World& world = *fixture.world;

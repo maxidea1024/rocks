@@ -124,9 +124,23 @@ ClipBinding::ClipBinding(Allocator& allocator) noexcept
 Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleton,
                               const ClipPlayback& playback, Name retargetSource, ClipBinding& out,
                               ClipBindingReport& report) noexcept {
+    // 스켈레톤 객체의 본 수와 기준 pose 길이는 로드 검증이 맞춘다. 다르면 거부한다.
+    if (skeleton.bones.bones.Size() != skeleton.bones.referencePose.Size()) {
+        report.warnings.Clear();
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return BuildClipBinding(bones, skeleton.bones.referencePose.View(),
+                            skeleton.retargetSources.View(), playback, retargetSource, out, report);
+}
+
+Result<void> BuildClipBinding(const PoseSkeleton& bones, Span<const Transform> skeletonReference,
+                              Span<const NamedReferencePose> retargetSources,
+                              const ClipPlayback& playback, Name retargetSource, ClipBinding& out,
+                              ClipBindingReport& report) noexcept {
     report.warnings.Clear();
-    const usize skeletonCount = skeleton.bones.bones.Size();
-    if (skeletonCount != bones.SkeletonBoneCount() ||
+    const usize skeletonCount = skeletonReference.Size();
+    if (skeletonCount == 0 || skeletonCount != bones.SkeletonBoneCount() ||
         playback.trackToBone.Size() != playback.tracks.Size()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
@@ -138,10 +152,10 @@ Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleto
     }
 
     // 리타깃 원본 pose(UE USkeleton::GetRefLocalPoses(RetargetSource)).
-    Span<const Transform> sourcePose = skeleton.bones.referencePose.View();
+    Span<const Transform> sourcePose = skeletonReference;
     if (!retargetSource.IsNone()) {
         bool found = false;
-        for (const NamedReferencePose& named : skeleton.retargetSources) {
+        for (const NamedReferencePose& named : retargetSources) {
             if (named.name == retargetSource) {
                 sourcePose = named.pose.View();
                 found = true;
@@ -214,8 +228,8 @@ Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleto
     }
 
     built.boneCount_ = bones.BoneCount();
-    // 스켈레톤 본은 1개 이상이다(PoseSkeleton이 빈 스켈레톤을 거부하고 본 수를 위에서 대조했다).
-    const Transform& root = skeleton.bones.referencePose[0];
+    // 스켈레톤 본은 1개 이상이다(위에서 빈 기준 pose를 거부했다).
+    const Transform& root = skeletonReference[0];
     built.rootReference_ = root.RoundToTransform3f();
     built.rootToComponent_ = InverseLikeUe(root).RoundToTransform3f();
     out = Move(built);

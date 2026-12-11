@@ -1,6 +1,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
 
 #include "ClassicSurface.h"
 #include "CustomOutputTable.h"
@@ -20,9 +21,9 @@ namespace {
 // 칸마다의 Surface 진입점 결과 slot이다(SurfaceField 순서 — 생성 원문이 칸 이름으로 바꾼다).
 // opacity는 Opacity 진입점과 다른 slot이다(SSS 칸 — 6.11절).
 constexpr StringView SurfaceSlotNames[SurfaceFieldCount] = {
-    "BaseColor",   "Metallic",       "Specular",     "Roughness",       "Anisotropy",
-    "Emissive",    "Normal",         "Tangent",      "SubsurfaceColor", "CustomData0",
-    "CustomData1", "SurfaceOpacity", "ShadingModel", "AmbientOcclusion"};
+    "BaseColor",   "Metallic",       "Specular",     "Roughness",        "Anisotropy",
+    "Emissive",    "Normal",         "Tangent",      "SubsurfaceColor",  "CustomData0",
+    "CustomData1", "SurfaceOpacity", "ShadingModel", "AmbientOcclusion", "SubsurfaceProfile"};
 
 // saturate하는 칸이다(UE MaterialTemplate 고전 속성 — MT:3778–4146).
 bool SaturatedField(SurfaceField field) noexcept {
@@ -65,6 +66,10 @@ bool UsageFitsDomain(const SurfaceRecord& record, MaterialDomain domain) noexcep
 }
 
 constexpr uint32 UnlitShadingModelBit = 1u << static_cast<uint32>(rocks::ShadingModel::Unlit);
+// subsurface profile 칸을 읽는 shading model이다(Renderer 32.6.5절 — UE bSupportDefaultSSSProfile).
+constexpr uint32 ProfileShadingModelBits =
+    (1u << static_cast<uint32>(rocks::ShadingModel::SubsurfaceProfile)) |
+    (1u << static_cast<uint32>(rocks::ShadingModel::Eye));
 
 bool IsSurfaceTranslucent(BlendMode mode) noexcept {
     return mode != BlendMode::Opaque && mode != BlendMode::Masked;
@@ -86,6 +91,7 @@ Result<IrValueId> Translator::AddSurface(const SurfaceRecord& record) noexcept {
 
         // 기능·예산 종류는 자식 합이고 Weight는 아래로 전한다(6.11절 LS-G3).
         counted.features = static_cast<uint16>(counted.features | inner->features);
+        counted.connected = static_cast<uint16>(counted.connected | inner->connected);
         counted.budgetFlow = static_cast<uint16>(counted.budgetFlow | inner->budgetFlow);
         counted.weightBelow =
             counted.weightBelow || inner->weightBelow ||
@@ -253,6 +259,55 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
                           : StringView("Unknown surface material simplification status."));
     }
 
+    // DeferredDecal이 쓰는 속성이다(Renderer 30.5절 개정 133 — UE ComputeDecalBlendDesc Substrate
+    // 갈래, DRC:104–131: 표면 트리의 연결 속성과 출력 노드 AO 핀).
+    if (input_.traits.domain == MaterialDomain::DeferredDecal) {
+        const SurfaceRecord* root = FindSurface(budgetRoot);
+        const uint16 connected = root != nullptr ? root->connected : uint16{0};
+        const auto has = [connected](SurfaceProperty property) noexcept {
+            return (connected & SurfacePropertyBit(property)) != 0;
+        };
+        const bool albedoOrF0 = has(SurfaceProperty::DiffuseAlbedo) || has(SurfaceProperty::F0);
+        bool occlusion = false;
+        if (input_.traits.useMaterialAttributes) {
+            const MaterialAttributeDefinition* definition = FindAttributeByName("AmbientOcclusion");
+            for (const AttributeEntry& entry : attributeOutputs_) {
+                occlusion = occlusion || (definition != nullptr && entry.id == definition->id);
+            }
+        } else {
+            auto aoConnected = context.IsConnected("AmbientOcclusion");
+            if (!aoConnected) {
+                return Result<void>::Failure(aoConnected.Error());
+            }
+
+            occlusion = aoConnected.Value();
+        }
+
+        uint32 writes = 0;
+        if (has(SurfaceProperty::BaseColor) || albedoOrF0) {
+            writes |= MaterialDecalWriteBaseColor;
+        }
+
+        if (has(SurfaceProperty::Normal)) {
+            writes |= MaterialDecalWriteNormal;
+        }
+
+        if (albedoOrF0 || has(SurfaceProperty::Metallic) || has(SurfaceProperty::Specular) ||
+            has(SurfaceProperty::Roughness)) {
+            writes |= MaterialDecalWriteRoughness;
+        }
+
+        if (has(SurfaceProperty::Emissive)) {
+            writes |= MaterialDecalWriteEmissive;
+        }
+
+        if (occlusion) {
+            writes |= MaterialDecalWriteAmbientOcclusion;
+        }
+
+        out_.decalWrites = static_cast<uint8>(writes);
+    }
+
     // 추가 칸은 custom 출력이 쓴다(6.11절 MS2d3).
     exportedSurface_ = exported;
 
@@ -331,6 +386,28 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
         }
     }
 
+    // shading model 집합(UE ShadingModelsFromCompilation): static으로 닿는 상수의 합집합이다.
+    auto reached = ReachableShadingModels(builder_, exported.Field(SurfaceField::ShadingModel));
+    if (!reached) {
+        return Result<void>::Failure(reached.Error());
+    }
+
+    shadingModels_ = reached.Value();
+
+    // profile을 읽는 모델에 닿는데 profile 칸이 없으면(속성이 빈 고전·Eye) 머티리얼 기본
+    // profile이다(UE bSupportDefaultSSSProfile). 닿지 않으면 칸을 내지 않는다(읽는 모델이 없는
+    // 상수를 만들지 않는다).
+    if ((shadingModels_ & ProfileShadingModelBits) == 0) {
+        exported.Field(SurfaceField::SubsurfaceProfile) = NoIrValue;
+    } else if (exported.Field(SurfaceField::SubsurfaceProfile) == NoIrValue) {
+        auto profile = builder_.SubsurfaceProfile(Guid{});
+        if (!profile) {
+            return Result<void>::Failure(profile.Error());
+        }
+
+        exported.Field(SurfaceField::SubsurfaceProfile) = profile.Value();
+    }
+
     for (usize index = 0; index < SurfaceFieldCount; ++index) {
         const IrValueId value = exported.fields[index];
         if (value == NoIrValue) {
@@ -375,14 +452,6 @@ Result<void> Translator::TranslateSurface(LoweringContext& context) noexcept {
             return added;
         }
     }
-
-    // shading model 집합(UE ShadingModelsFromCompilation): static으로 닿는 상수의 합집합이다.
-    auto reached = ReachableShadingModels(builder_, exported.Field(SurfaceField::ShadingModel));
-    if (!reached) {
-        return Result<void>::Failure(reached.Error());
-    }
-
-    shadingModels_ = reached.Value();
 
     // AO는 lit shading model만 쓴다(UE Material.cpp:7929–7930 — Unlit 하나면 비활성, V5).
     if (shadingModels_ == UnlitShadingModelBit) {

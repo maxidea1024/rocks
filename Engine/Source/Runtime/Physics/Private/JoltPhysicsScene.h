@@ -103,6 +103,8 @@ public:
                           const ResolvedCollision& collision) noexcept override;
     Result<void> SetBodyGeometry(PhysicsBodyHandle body,
                                  Span<const BodyShapeElement> geometry) noexcept override;
+    Result<void> ReplaceDeformableVertices(PhysicsBodyHandle body,
+                                           Span<const Vec3d> vertices) noexcept override;
     Result<void> WeldBody(PhysicsBodyHandle root, const BodyWeldDesc& child) noexcept override;
     void UnweldBody(PhysicsBodyHandle root, ObjectHandle child) noexcept override;
     Result<PhysicsConstraintHandle>
@@ -122,6 +124,19 @@ public:
     Result<void> SetConstraintBreak(PhysicsConstraintHandle constraint,
                                     const ConstraintBreakSettings& breaking) noexcept override;
     Result<PhysicsBodyHandle> CreateAnchorBody(const Transform& worldTransform) noexcept override;
+    Result<void> DisableBodyPairCollision(PhysicsBodyHandle first,
+                                          PhysicsBodyHandle second) noexcept override;
+    void EnableBodyPairCollision(PhysicsBodyHandle first,
+                                 PhysicsBodyHandle second) noexcept override;
+    Result<void> SetEndPhysicsCallback(ObjectHandle component, bool enabled) noexcept override;
+    void SetFixedStepLoop(bool inside) noexcept override {
+        inFixedStepLoop_ = inside;
+    }
+    Result<void> MarkDeferredKinematicUpdate(ObjectHandle component, TeleportMode teleport,
+                                             bool needsSkinning) noexcept override;
+    void ClearDeferredKinematicUpdate(ObjectHandle component) noexcept override;
+    bool HasDeferredKinematicUpdate(ObjectHandle component) const noexcept override;
+    Span<const DeferredKinematicUpdate> TakeDeferredKinematicUpdates() noexcept override;
     void SetBodyNotifyContacts(PhysicsBodyHandle body, bool notify) noexcept override;
     void SetBodyMaterial(PhysicsBodyHandle body, ObjectHandle part,
                          const BodyMaterial& material) noexcept override;
@@ -139,6 +154,8 @@ public:
     void UpdateBodySettings(PhysicsBodyHandle body, const BodySettings& settings,
                             BodySettingsChange change) noexcept override;
     void SetBodyAwake(PhysicsBodyHandle body, bool awake) noexcept override;
+    Result<void> SetBodyPhysicsDisabled(PhysicsBodyHandle body, bool disabled) noexcept override;
+    Result<bool> IsBodyPhysicsDisabled(PhysicsBodyHandle body) const noexcept override;
     double DefaultMaxAngularVelocityDegrees() const noexcept override {
         return maxAngularVelocityDegrees_;
     }
@@ -168,9 +185,16 @@ public:
     // 프레임의 고정 스텝이 끝났다(PhysicsResults — 7.1.17절): 프레임 힘을 지운다.
     void EndFrame() noexcept;
 
-    // 한 step(seconds초, collision step 1)을 진행한다. 오류: seconds가 양의 유한값이 아님
+    // 한 step(seconds초, collision step 1)을 진행한다. remainingFrameSteps는 이 step을 포함해 이번
+    // 프레임에 남은 고정 스텝 수다(PMD34 — Kinematic 목표까지 남은 이동의 1/remaining을 이 step에
+    // 준다, 1이면 목표에 닿는다 — 3.3절). 0은 1로 본다. 오류: seconds가 양의 유한값이 아님
     // (InvalidArgument), Jolt 용량 초과(CapacityExceeded — step은 진행했고 경고 로그를 남긴다).
-    Result<void> Step(float seconds) noexcept;
+    Result<void> Step(float seconds, uint32 remainingFrameSteps = 1) noexcept;
+
+    // end physics 콜백에 등록한 컴포넌트다(등록 순서 — PhysicsResults가 복사해 돈다).
+    Span<const ObjectHandle> EndPhysicsComponents() const noexcept {
+        return endPhysics_.View();
+    }
 
     JPH::PhysicsSystem& System() noexcept {
         return system_;
@@ -200,6 +224,11 @@ public:
     // PhysicsResults가 부른다). 돌려준 Span은 다음 호출까지 유효하다(발행 중 hook이 장면을 바꿔도
     // 그대로다).
     Span<const PhysicsContactHit> TakeContactHits() noexcept;
+
+    // 지난 꺼냄 뒤 step들이 쌓은 접촉 쌍 시작·끝을 스텝 순서대로(스텝 안은 끝 → 시작, 각각 쌍 키
+    // 순) 꺼낸다(5.4.1절 PH10 — PhysicsResults가 깨움 이벤트 뒤·hit 앞에 부른다). 돌려준 Span은
+    // 다음 호출까지 유효하다.
+    Span<const PhysicsContactChange> TakeContactChanges() noexcept;
 
     // 지난 꺼냄 뒤 step들이 끊은 constraint 통지를 스텝 순서·칸 번호 순으로 꺼낸다(8.5절 —
     // PhysicsResults가 자세 반영 전에 부른다). 돌려준 Span은 다음 호출까지 유효하다(통지 안에서
@@ -236,7 +265,11 @@ private:
         Motion,
         // 부분 물리 재질이 바뀜(7.1.31절 PH7a1 — 밀도, 깨우지 않고 질량을 늘 다시 계산, 진단
         // 없음).
-        Material
+        Material,
+        // deformable 원소의 정점이 바뀜(9.9.1절 PH9e2b1 — UE UpdateTriMeshVertices: 깨우지 않고
+        // 질량·질량 중심을 다시 계산하지 않고 자유도 구속·constraint frame을 다시 잡지 않으며 진단
+        // 없음).
+        Deform
     };
 
     // body 칸이다. 세대 0은 쓰지 않는다(PhysicsBodyHandle의 "없음").
@@ -252,6 +285,9 @@ private:
         uint32 generation = 1;
         BodyMotion motion = BodyMotion::Static;
         bool live = false;
+        // SetBodyPhysicsDisabled로 껐는지다(9.9.5절 PH9e6a — 참이면 broadphase 밖이라 Jolt
+        // ActivateBody를 부르면 안 된다).
+        bool physicsDisabled = false;
         // 응답 묶음 표 색인이다(object 층 bit 11–31 — 7.1.6절).
         uint32 responseSet = 0;
         // 형상을 다시 만들 때 쓰는 값이다(7.1.5절): scale 전 형상 원소, 지금 형상에 구운 월드
@@ -265,6 +301,9 @@ private:
         // 부분 표(7.1.22절)다: geometry는 부분 순서로 이은 원소, parts[0]은 루트 자신이다.
         Array<BodyPart> parts;
         bool updateMassOnShapeChange = true;
+        // 루트 deformable 원소의 처음 원천이다(정점 교체 뒤에도 남는다 — SetBodyGeometry가 같은
+        // 원천을 다시 넣는지 판정, 9.9.1절 PH9e2b1). 없으면 null이다.
+        SharedPtr<TriangleMeshData> deformableOrigin;
         // 질량 계산 입력이다(형상을 바꿀 때 UE 질량 규칙으로 다시 계산 — 7.1.15절).
         BodyMassValues mass;
         // 지금 질량 속성이다(운동 종류 전환 때 자유도와 함께 다시 넣는다 — 7.1.16절).
@@ -291,6 +330,8 @@ private:
         // kinematicTargets_에 이미 있는지다(중복 방지 — hasTarget과 따로: teleport가 목표를 지워도
         // 목록에는 남는다).
         bool queuedTarget = false;
+        // 목표를 프레임의 남은 고정 스텝에 나누는지다(고정 스텝 루프 밖에서 준 목표 — PMD34).
+        bool targetSplits = true;
         // 다음 step에 더할 충격량 몫(7.1.17절 — Jolt 단위 속도 변화)이다. queuedImpulse면
         // pendingImpulses_에 있다(거짓이면 목록에 남은 칸이라도 건너뛴다).
         bool queuedImpulse = false;
@@ -667,6 +708,12 @@ private:
     const ConstraintSlot* FindConstraint(PhysicsConstraintHandle constraint) const noexcept;
     // 칸 값으로 Jolt 구속을 만들어 장면에 넣는다(두 body가 살아 있어야 한다).
     void AttachJoint(ConstraintSlot& slot) noexcept;
+    // 칸의 Jolt 구속이 돌아야 하는지다: 끊기지 않았고 두 body가 모두 물리 켜짐이다(9.9.5절
+    // PH9e6a — UE EnableParticle은 두 particle이 켜지고 끊기지 않은 joint만 다시 켠다).
+    bool JointRuns(const ConstraintSlot& slot) const noexcept;
+    // body를 쓰는 붙은 Jolt 구속의 켜짐을 JointRuns로 맞춘다(물리 끔·켬 뒤). wakePartners면 구속
+    // 상대 body(Static·물리 끈 body 빼고)를 깨운다(끌 때 — Chaos island 깨움).
+    void SyncBodyJoints(PhysicsBodyHandle body, bool wakePartners) noexcept;
     // Jolt 구속을 장면에서 뗀다(칸 값은 둔다).
     void DetachJoint(ConstraintSlot& slot) noexcept;
     // 지울 body를 쓰는 constraint를 떼고 충돌 끔 쌍을 뺀다(8.3절 — 칸 재사용 body에 남지 않게).
@@ -677,6 +724,12 @@ private:
     Result<void> AddIgnorePair(ConstraintSlot& slot) noexcept;
     void RemoveIgnorePair(ConstraintSlot& slot) noexcept;
     bool IsIgnoredPair(uint32 first, uint32 second) const noexcept;
+    // 공용 무시 표의 쌍 세기를 하나 늘리거나 줄인다(constraint 몫과 API 몫이 같이 센다 — 8.4절,
+    // 9.4절). 0 → 1·1 → 0에서 두 body의 GroupFilter를 켜고 끈다.
+    Result<void> AddIgnoreCount(uint32 first, uint32 second) noexcept;
+    void RemoveIgnoreCount(uint32 first, uint32 second) noexcept;
+    // 지울 body의 API 몫 쌍을 모두 뺀다(9.4절).
+    void RemoveApiIgnorePairs(uint32 bodyIndex) noexcept;
     // body 칸의 충돌 끔 group을 켜거나 끈다.
     void SetIgnoreGroup(uint32 bodyIndex, bool enabled) noexcept;
     // 칸 한계를 Jolt 구속에 넣는다(만든 뒤 바꿀 때).
@@ -697,16 +750,19 @@ private:
     void UpdateSlerpVelocityTargets() noexcept;
 
     // 루트 형상 값·scale로 형상을 다시 만들어 바꾸고 깨운다(7.1.5절 — weld 부분은 그대로 둔다).
-    // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. 오류: 형상 없음·비유한
-    // 값(InvalidArgument), 할당 실패.
+    // 실패하면 이전 형상을 둔다. geometry가 slot.geometry 자신이어도 된다. deformableReport는
+    // deformable 원소 다시 만들기의 진단이다(새 원천이면 Warn — 9.9.1절 PH9e2b1). 오류: 형상 없음·
+    // 비유한 값(InvalidArgument), 할당 실패.
     Result<void> ReplaceShape(BodySlot& slot, Span<const BodyShapeElement> geometry,
-                              const Vec3d& scale) noexcept;
+                              const Vec3d& scale, TriangleMeshReport deformableReport) noexcept;
 
     // 원소 값·부분 표·scale로 형상을 만들어 칸에 넣는다(성공해야 바꾼다 — 7.1.22절). change가
-    // 깨움·질량 규칙을 고른다. 오류: MakeBodyShape와 같다.
-    Result<void> ApplyShape(BodySlot& slot, Array<BodyShapeElement>&& values,
-                            Array<BodyPart>&& parts, const Vec3d& scale,
-                            ShapeChange change) noexcept;
+    // 깨움·질량 규칙을 고른다. deformableReport는 deformable 원소의 진단이다(처음 보는 원천만
+    // Warn, 나머지는 Quiet — 9.9.1절 PH9e2b1). 오류: MakeBodyShape와 같다.
+    Result<void>
+    ApplyShape(BodySlot& slot, Array<BodyShapeElement>&& values, Array<BodyPart>&& parts,
+               const Vec3d& scale, ShapeChange change,
+               TriangleMeshReport deformableReport = TriangleMeshReport::Quiet) noexcept;
 
     // 칸의 부분 표에서 skip 부분을 뺀 원소 값·부분 표 사본을 values·parts 끝에 만든다(범위를 다시
     // 매긴다). replaceRoot가 null이 아니면 루트 원소를 그것으로 바꾼다. 오류: 할당 실패.
@@ -717,8 +773,9 @@ private:
     // body user data(칸 번호·세대)의 칸을 결과 목록에 한 번만 넣는다(살아 있는 Dynamic만).
     void MarkMoved(JPH::uint64 userData) noexcept;
 
-    // step 직전 Kinematic 목표 적용과 목표 없는 Kinematic 정지(3.3절)다.
-    void ApplyKinematicTargets(float seconds) noexcept;
+    // step 직전 Kinematic 목표 적용과 목표 없는 Kinematic 정지(3.3절)다. 목표까지 남은 이동의
+    // 1/remainingFrameSteps를 이 step에 준다(PMD34).
+    void ApplyKinematicTargets(float seconds, uint32 remainingFrameSteps) noexcept;
 
     // 충격량 몫(Jolt 속도 변화)을 칸에 쌓아 다음 step에 더하게 한다(7.1.17절). 대기 목록에 넣지
     // 못하면 그 자리에서 더한다(할당 실패 한정). motion은 body 잠금 아래의 운동 속성이다.
@@ -753,8 +810,53 @@ private:
     // step 직후 이번 step의 접촉을 정렬·합쳐 hit 목록에 더한다(7.1.12절).
     void CollectContactHits() noexcept;
 
-    // 같은 body 쌍의 접촉 묶음 하나를 hit로 바꾼다(알림 표지가 있는 쪽마다 하나).
+    // 같은 body 쌍의 접촉 묶음 하나를 hit로 바꾼다(알림 표지가 있는 쪽마다 하나). 접촉 쌍
+    // 장부(5.4.1절)에 줄 컴포넌트 쌍도 모은다.
     void EmitContactPair(Span<const ContactNotice> group) noexcept;
+
+    // 받는 쪽(receiverIsFirst면 body 1) 기준으로 통지 하나의 hit 값을 채운다(7.1.12절 규칙 —
+    // impulse는 body 2가 받은 쌍 충격량, probe면 0).
+    void FillContactHit(const BodySlot& meSlot, const BodySlot& otherSlot, bool receiverIsFirst,
+                        const ContactNotice& notice, const JPH::Vec3& impulse,
+                        PhysicsContactHit& hit) noexcept;
+
+    // 접촉 쌍 장부(JoltPhysicsSceneContactPairs.cpp — 5.4.1절 PH10)다. ContactPairEntry는 장부
+    // 칸(키는 컴포넌트 handle 둘, 작은 쪽이 A — body·부분은 마지막 접촉 값, notify는 시작을 받은
+    // 쪽)이고 ContactPairTouch는 이번 step 통지에서 만든 쌍(첫 통지·쌍 충격량·A가 body 1인지·시작
+    // 조건·통지 순서)이다.
+    struct ContactPairEntry {
+        ObjectHandle componentA;
+        ObjectHandle componentB;
+        ObjectHandle actorA;
+        ObjectHandle actorB;
+        PhysicsBodyHandle bodyA;
+        PhysicsBodyHandle bodyB;
+        uint32 partA = 0;
+        uint32 partB = 0;
+        bool notifyA = false;
+        bool notifyB = false;
+    };
+
+    struct ContactPairTouch {
+        ContactPairEntry entry;
+        const ContactNotice* notice = nullptr;
+        JPH::Vec3 impulse = JPH::Vec3::sZero();
+        bool aIsFirst = false;
+        bool starts = false;
+        usize order = 0;
+    };
+
+    // body 쌍 묶음의 통지에서 컴포넌트 쌍을 모은다(같은 컴포넌트끼리·양쪽 알림 없음은 뺀다).
+    void RecordContactTouches(Span<const ContactNotice> group, const BodySlot& slot1,
+                              const BodySlot& slot2, const JPH::Vec3& impulse) noexcept;
+    // 이번 step 쌍과 장부를 병합해 시작·끝을 쌓는다(noticesLost면 끝 판정을 하지 않는다).
+    void UpdateContactPairs(bool noticesLost) noexcept;
+    // 통지가 없는 장부 칸이 끝났는지다(5.4.1절 끝 조건).
+    bool ContactPairEnded(const ContactPairEntry& entry) const noexcept;
+    // 부분이 그 컴포넌트로 남아 있고 접촉에 끼는지다(충돌 켬 physics·probe, body 물리 켬).
+    bool PartStillTouches(const BodySlot& slot, uint32 part, ObjectHandle component) const noexcept;
+    // 쌍의 끝을 시작을 받은 쪽마다 쌓는다.
+    void PushContactEnded(const ContactPairEntry& entry) noexcept;
 
     // hit 문턱이 있으면 step 직전 활성 Dynamic body의 선속도를 칸에 찍는다(7.1.12절).
     void RecordStepStartVelocities() noexcept;
@@ -780,11 +882,16 @@ private:
     IgnorePairFilter ignoreFilter_{*this};
     Array<uint64> ignoreKeys_;
     Array<uint32> ignoreCounts_;
+    // API 몫 충돌 끔 쌍(DisableBodyPairCollision — 칸 번호 쌍 키, 정렬)이다(9.4절).
+    Array<uint64> apiIgnoreKeys_;
+    // end physics 콜백 등록 컴포넌트(등록 순서)다(9.4절).
+    Array<ObjectHandle> endPhysics_;
+    // 미룬 kinematic 갱신 표시(표시 순서)와 꺼낸 표시다(9.9.6절 — 꺼낸 span은 다음 Take까지).
+    Array<DeferredKinematicUpdate> deferredKinematics_;
+    Array<DeferredKinematicUpdate> takenKinematics_;
     JPH::PhysicsSystem system_;
     uint64 steps_ = 0;
     uint64 floatingPointCorrections_ = 0;
-    // 지역 원점(cm — 큰 월드 PhysicsRegion은 계획 16.5절 PC07 뒤, 지금은 월드 원점).
-    Vec3d origin_ = Vec3d::Zero();
     Array<BodySlot> slots_;
     Array<uint32> freeSlots_;
     // constraint 칸과 빈 칸 목록이다(8.2절).
@@ -814,6 +921,16 @@ private:
     // 쌓는 접촉 hit 목록과 꺼내 준 목록이다(TakeContactHits가 두 버퍼를 바꿔 쥔다 — 용량 재사용).
     Array<PhysicsContactHit> contactHits_;
     Array<PhysicsContactHit> takenContactHits_;
+    // 접촉 쌍 장부(쌍 키 순)와 병합 임시, 이번 step 쌍, 쌓는 시작·끝과 꺼내 준 목록, 이번 step
+    // 시작(끝 뒤에 붙인다)이다(5.4.1절 PH10).
+    Array<ContactPairEntry> contactPairs_;
+    Array<ContactPairEntry> nextContactPairs_;
+    Array<ContactPairTouch> contactTouches_;
+    Array<PhysicsContactChange> contactChanges_;
+    Array<PhysicsContactChange> takenContactChanges_;
+    Array<PhysicsContactChange> contactBegins_;
+    // 이번 step에 할당 실패로 모으지 못한 접촉 쌍·시작·끝 수다(step마다 Warning 한 번).
+    uint64 lostContactChanges_ = 0;
     // 쌓는 끊김 통지와 꺼내 준 목록이다(TakeBrokenConstraints가 두 버퍼를 바꿔 쥔다).
     Array<ConstraintBrokenNotice> brokenNotices_;
     Array<ConstraintBrokenNotice> takenBrokenNotices_;
@@ -845,6 +962,8 @@ private:
     // 질의 All이 모으는 임시 목록이다(재사용 — 질의는 게임 thread에서 하나씩).
     mutable Array<QueryHitRecord> queryHits_;
     bool simulates_ = false;
+    // World 고정 스텝 루프 안인지다(SetFixedStepLoop — Kinematic 목표 나눔 3.3절).
+    bool inFixedStepLoop_ = false;
     // Step의 Update·Kinematic 목표 적용 중이다(AssertNotStepping).
     bool stepping_ = false;
 };

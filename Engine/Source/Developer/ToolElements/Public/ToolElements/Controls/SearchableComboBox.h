@@ -35,6 +35,9 @@ public:
         // 0이면 NormalFontSize다.
         float fontSize = 0;
         Delegate<void(int32, SelectionCause)> onSelectionChanged{};
+        // 펼치기 직전에 부른다(목록을 짓기 전 — 여기서 SetOptions로 항목을 다시 둘 수 있다, UE
+        // 메뉴가 펼칠 때 목록을 짓는 것과 같다). 캡처한 대상은 콤보보다 오래 산다.
+        Delegate<void()> onOpening{};
     };
 
     SearchableComboBox(Allocator& allocator, SharedPtr<TextShaper> shaper,
@@ -43,7 +46,18 @@ public:
     // 콤보와 항목을 만든다. 한 번만 부른다(AlreadyExists). 글꼴 크기가 음수·비유한이거나 선택이
     // 범위 밖이면 InvalidArgument, shaper가 없으면 NotReady다.
     Result<void> Construct(Args&& args) noexcept;
+    // 항목을 options(복사)로 바꾸고 selected를 고름으로 둔다(사건 없음 — ComboBox::Refresh, 열린
+    // 목록은 닫는다). onOpening 안에서 부르면 이번에 펼칠 목록이 새 항목이다. 오류: Construct 전
+    // NotReady, selected가 범위 밖 InvalidArgument, 복사 실패 그 오류 — 실패하면 항목이 바뀌지
+    // 않는다.
+    //
+    // 사용 예:
+    //   const StringView names[] = {"None", "Door", "Lamp"};
+    //   auto set = combo->SetOptions(names, 1);
+    Result<void> SetOptions(Span<const StringView> options, int32 selected) noexcept;
     ComboBox* Combo() const noexcept;
+    usize OptionCount() const noexcept;
+    StringView OptionAt(usize index) const noexcept;
     // 펼친 동안의 검색 상자다(닫혀 있으면 nullptr — 시험).
     SearchBox* Search() const noexcept;
     StringView FilterText() const noexcept;
@@ -55,6 +69,8 @@ private:
     Result<SharedPtr<Element>> MakeOption(usize index) noexcept;
     Result<SharedPtr<Element>> MakeHeader() noexcept;
     void ApplyFilter(StringView text) noexcept;
+    // options를 복사한 새 목록이다.
+    Result<Array<String>> CopyOptions(Span<const StringView> options) noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
@@ -62,6 +78,7 @@ private:
     Array<String> options_;
     String filter_;
     float fontSize_ = 0;
+    Delegate<void()> opening_;
     SharedPtr<ComboBox> combo_;
     WeakPtr<SearchBox> search_;
 };

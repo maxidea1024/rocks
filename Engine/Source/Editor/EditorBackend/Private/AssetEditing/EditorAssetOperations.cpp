@@ -3,23 +3,16 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
+#include <EditorBackend/AssetEditing/DuplicateNameSequence.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorBackend/EditorBackendLog.h>
+#include <LevelAssetsEditor/LevelAssetsEditor.h>
 
 // 에디터 에셋 세션의 조작 넷(이름 바꾸기·이동·삭제·복제)이다(Docs/Design/RocksStrata/
 // 22-AssetBrowser.ko.md 22.3절 STD48). 순서: 쓰기 구간 → 열린 패키지 처리 → 서비스 → 구간 닫기.
 namespace rocks::editor {
 
 namespace {
-
-// 복제 이름 끝 숫자의 상한이다(넘는 자리는 이 값으로 본다 — 시도 상한을 더해도 넘치지 않는다).
-constexpr uint64 MaxDuplicateSuffix = 1000000000000000000ull;
-// uint64 10진 자릿수 상한이다.
-constexpr usize MaxSuffixDigits = 20;
-
-bool IsDigit(char c) noexcept {
-    return c >= '0' && c <= '9';
-}
 
 // text를 논리 경로로 푼다. 규칙 위반은 report 진단 InvalidPath다.
 Result<LogicalPath> ParsePath(Allocator& allocator, StringView text,
@@ -46,77 +39,21 @@ Result<void> ChildPath(String& out, StringView directory, StringView name) noexc
     return out.TryAppend(name);
 }
 
-// UE CreateUniqueAssetName의 후보 생성이다: 원래 이름부터, 끝 숫자를 떼어 그 수부터 올리며 자릿수를
-// 0으로 채운다. 숫자만인 이름은 `_`를 붙여 2부터다.
-class DuplicateNames {
-public:
-    explicit DuplicateNames(StringView name) noexcept : name_(name), trimmed_(name) {
-        const usize bytes = name.ByteCount();
-        usize digits = 0;
-        while (digits < bytes && IsDigit(name.Data()[bytes - 1 - digits])) {
-            ++digits;
-        }
-
-        if (bytes != 0 && digits == bytes) {
-            allDigits_ = true;
-            suffix_ = 2;
-            return;
-        }
-
-        if (digits != 0) {
-            trimmed_ = name.SliceBytes(0, bytes - digits);
-            width_ = digits;
-            for (usize at = bytes - digits; at < bytes; ++at) {
-                const uint64 digit = static_cast<uint64>(name.Data()[at] - '0');
-                suffix_ = suffix_ > (MaxDuplicateSuffix - digit) / 10 ? MaxDuplicateSuffix
-                                                                      : suffix_ * 10 + digit;
-            }
-        }
+// 패키지를 만든 단계 종류의 로그 이름이다(CreatesPackage인 종류).
+StringView CreatedKindName(AssetOperationKind kind) noexcept {
+    switch (kind) {
+    case AssetOperationKind::Import:
+        return "import";
+    case AssetOperationKind::Create:
+        return "create";
+    case AssetOperationKind::Duplicate:
+    case AssetOperationKind::Move:
+    case AssetOperationKind::Delete:
+        break;
     }
 
-    // 다음 후보 이름을 out에 쓴다.
-    Result<void> Next(String& out) noexcept {
-        out.Clear();
-        const uint64 suffix = suffix_++;
-        if (suffix < 1) {
-            return out.TryAssign(name_);
-        }
-
-        if (auto assigned = out.TryAssign(trimmed_); !assigned) {
-            return assigned;
-        }
-
-        if (allDigits_) {
-            if (auto underscore = out.TryAppend("_"); !underscore) {
-                return underscore;
-            }
-        }
-
-        char digits[MaxSuffixDigits] = {};
-        usize count = 0;
-        uint64 rest = suffix;
-        do {
-            digits[MaxSuffixDigits - 1 - count] = static_cast<char>('0' + rest % 10);
-            rest /= 10;
-            ++count;
-        } while (rest != 0);
-
-        for (usize pad = count; pad < width_; ++pad) {
-            if (auto zero = out.TryAppend("0"); !zero) {
-                return zero;
-            }
-        }
-
-        return out.TryAppend(StringView(digits + MaxSuffixDigits - count, count));
-    }
-
-private:
-    StringView name_;
-    StringView trimmed_;
-    uint64 suffix_ = 0;
-    usize width_ = 0;
-    bool allDigits_ = false;
-};
+    return "duplicate";
+}
 
 } // namespace
 
@@ -618,6 +555,58 @@ Result<bool> EditorAssetSession::IsPathFree(const LogicalPath& candidate) noexce
     return Result<bool>::Failure(FileErrorCode(status));
 }
 
+Result<void> EditorAssetSession::FindFreePath(StringView path, Span<const StringView> reserved,
+                                              String& out, AssetOperationReport& report) noexcept {
+    report.Clear();
+    out.Clear();
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto from = ParsePath(*allocator_, path, report);
+    if (!from) {
+        return Result<void>::Failure(from.Error());
+    }
+
+    DuplicateNameSequence names(from.Value().Name());
+    String name(*allocator_);
+    String text(*allocator_);
+    for (uint32 attempt = 0; attempt < MaxDuplicateNameAttempts; ++attempt) {
+        if (auto next = names.Next(name); !next) {
+            return next;
+        }
+
+        if (auto joined = ChildPath(text, from.Value().Directory(), name.View()); !joined) {
+            return joined;
+        }
+
+        auto candidate = ParsePath(*allocator_, text.View(), report);
+        if (!candidate) {
+            return Result<void>::Failure(candidate.Error());
+        }
+
+        bool taken = false;
+        for (const StringView key : reserved) {
+            taken = taken || key == candidate.Value().Key();
+        }
+
+        if (taken) {
+            continue;
+        }
+
+        auto free = IsPathFree(candidate.Value());
+        if (!free) {
+            return Result<void>::Failure(free.Error());
+        }
+
+        if (free.Value()) {
+            return out.TryAssign(candidate.Value().Text());
+        }
+    }
+
+    return Result<void>::Failure(ErrorCode::AlreadyExists);
+}
+
 Result<void> EditorAssetSession::DuplicateCore(StringView source,
                                                AssetOperationReport& report) noexcept {
     report.Clear();
@@ -656,7 +645,7 @@ Result<void> EditorAssetSession::DuplicateCore(StringView source,
         (void)before.TryPushBack(Packages().At(at).id);
     }
 
-    DuplicateNames names(from.Value().Name());
+    DuplicateNameSequence names(from.Value().Name());
     String name(*allocator_);
     String text(*allocator_);
     AssetDuplicateResult result(*allocator_);
@@ -720,6 +709,106 @@ Result<void> EditorAssetSession::DuplicateCore(StringView source,
     return Result<void>::Success();
 }
 
+Result<void> EditorAssetSession::CreateLevel(StringView path,
+                                             AssetOperationReport& report) noexcept {
+    report.Clear();
+    if (!open_ || types_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto target = ParsePath(*allocator_, path, report);
+    if (!target) {
+        return Result<void>::Failure(target.Error());
+    }
+
+    if (target.Value().GetMount() != AssetMount::Game) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto scope = BeginWrite();
+    if (!scope) {
+        return Result<void>::Failure(scope.Error());
+    }
+
+    DuplicateNameSequence names(target.Value().Name());
+    String name(*allocator_);
+    String text(*allocator_);
+    for (uint32 attempt = 0; attempt < MaxDuplicateNameAttempts; ++attempt) {
+        if (auto next = names.Next(name); !next) {
+            return next;
+        }
+
+        if (auto joined = ChildPath(text, target.Value().Directory(), name.View()); !joined) {
+            return joined;
+        }
+
+        auto candidate = ParsePath(*allocator_, text.View(), report);
+        if (!candidate) {
+            return Result<void>::Failure(candidate.Error());
+        }
+
+        auto free = IsPathFree(candidate.Value());
+        if (!free) {
+            return Result<void>::Failure(free.Error());
+        }
+
+        if (!free.Value()) {
+            continue;
+        }
+
+        report.diagnostic = AssetDiagnostic{};
+        auto made = NewLevelAsset(*allocator_, Packages(), *types_, candidate.Value(), AssetId{},
+                                  &report.diagnostic);
+        // 검사와 만들기 사이에 생긴 점유(외부 변경)는 다음 후보로 다시 한다.
+        if (!made && made.Error() == ErrorCode::AlreadyExists &&
+            report.diagnostic.code == AssetDiagnosticCode::DuplicatePath) {
+            continue;
+        }
+
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        auto owner = Packages().FindPathOwner(candidate.Value(), AssetId{});
+        if (!owner || owner.Value().IsNull()) {
+            Log::Error(LogEditorBackend, "The new level '{Path}' was created but cannot be found",
+                       candidate.Value().Text());
+            return Result<void>::Failure(owner ? ErrorCode::NotFound : owner.Error());
+        }
+
+        const AssetId id = owner.Value();
+        if (auto saved = Packages().Save(id, scope.Value().Lock(), EditorSaveOptions{},
+                                         &report.warnings, &report.diagnostic);
+            !saved) {
+            // 저장하지 않은 새 패키지는 닫는 것으로 끝난다(파일이 없다).
+            if (auto closed = Packages().Close(id); !closed) {
+                Log::Warning(LogEditorBackend,
+                             "The unsaved new level '{Path}' could not be closed ({Error})",
+                             candidate.Value().Text(), ErrorCodeName(closed.Error()));
+            }
+
+            return saved;
+        }
+
+        // 만든 레벨은 열린 채 두지 않는다(여는 쪽이 OpenLevel로 연다 — 복제 사본과 같다).
+        if (auto closed = Packages().Close(id); !closed) {
+            Log::Warning(LogEditorBackend,
+                         "The new level '{Path}' could not be closed ({Error}); it stays open",
+                         candidate.Value().Text(), ErrorCodeName(closed.Error()));
+        }
+
+        report.id = id;
+        if (auto assigned = report.path.TryAssign(candidate.Value().Text()); !assigned) {
+            return assigned;
+        }
+
+        Record(AssetOperationKind::Create, report.path.View(), false, report);
+        return Result<void>::Success();
+    }
+
+    return Result<void>::Failure(ErrorCode::AlreadyExists);
+}
+
 void EditorAssetSession::Record(AssetOperationKind kind, StringView before, bool force,
                                 AssetOperationReport& report) noexcept {
     // 되살릴 파일이 없는 삭제(저장하지 않은 새 패키지 등)는 되돌릴 수 없다(22.6절 계약).
@@ -771,6 +860,32 @@ Result<AssetOperationGroup> EditorAssetSession::BeginGroup() noexcept {
 
     ++groupDepth_;
     return Result<AssetOperationGroup>::Success(AssetOperationGroup(*this, generation_));
+}
+
+Result<void> EditorAssetSession::RevertGroupStep(AssetOperationReport& report) noexcept {
+    report.Clear();
+    if (!open_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (groupDepth_ == 0) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (pending_.steps.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    // 실패하면 단계는 대기 기록에 그대로 남는다(묶음이 끝나면 기록된다 — 사용자가 undo로 다시 할 수
+    // 있다).
+    AssetOperationStep& step = pending_.steps[pending_.steps.Size() - 1];
+    if (auto reverted = UndoStep(step, AssetDeleteMode::Normal, {}, report); !reverted) {
+        return reverted;
+    }
+
+    (void)pending_.steps.TryPopBack();
+    pending_.applied = pending_.steps.Size();
+    return Result<void>::Success();
 }
 
 void EditorAssetSession::EndGroup(uint64 generation) noexcept {
@@ -899,7 +1014,8 @@ Result<void> EditorAssetSession::UndoStep(AssetOperationStep& step, AssetDeleteM
 
         return MoveCore(step.after.View(), step.before.View(), report);
     case AssetOperationKind::Duplicate:
-    case AssetOperationKind::Import: {
+    case AssetOperationKind::Import:
+    case AssetOperationKind::Create: {
         if (auto checked = CheckStepId(step.after.View(), step.id, report); !checked) {
             return checked;
         }
@@ -935,7 +1051,8 @@ Result<void> EditorAssetSession::RedoStep(AssetOperationStep& step, AssetDeleteM
 
         return MoveCore(step.before.View(), step.after.View(), report);
     case AssetOperationKind::Duplicate:
-    case AssetOperationKind::Import: {
+    case AssetOperationKind::Import:
+    case AssetOperationKind::Create: {
         auto restored = RestoreStep(step.trashFile.View(), step.after.View(), report);
         if (restored) {
             step.trashFile.Clear();
@@ -1108,9 +1225,7 @@ Result<void> EditorAssetSession::Undo(AssetOperationReport& report, AssetDeleteM
         if (CreatesPackage(step.kind) && step.trashFile.IsEmpty()) {
             Log::Warning(LogEditorBackend,
                          "The {Kind} '{Path}' was undone without a trash file; it cannot be redone",
-                         step.kind == AssetOperationKind::Import ? StringView("import")
-                                                                 : StringView("duplicate"),
-                         report.path.View());
+                         CreatedKindName(step.kind), report.path.View());
             history_.RemoveStep(*record, index);
         }
     }

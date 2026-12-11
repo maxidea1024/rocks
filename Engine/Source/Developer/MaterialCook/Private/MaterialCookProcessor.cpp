@@ -34,6 +34,7 @@
 #include <MaterialCook/MaterialTranslationKey.h>
 #include <MaterialCook/MaterialTranslationNugget.h>
 #include <MaterialSchema/MaterialArtifact.generated.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialSchemaModule.h>
 #include <ShaderCore/ShaderType.h>
 
@@ -167,8 +168,7 @@ public:
           assetId_(context.entry != nullptr ? context.entry->id : AssetId{}), graphAsset_(assetId_),
           sources_(*context.allocator), values_(*context.allocator), targets_(*context.allocator),
           artifactRecords_(*context.allocator), seen_(*context.allocator),
-          statics_(*context.allocator), textureTable_(*context.allocator),
-          collectionTable_(*context.allocator) {
+          statics_(*context.allocator), tables_(*context.allocator) {
     }
 
     // static 변형 인스턴스의 실행으로 바꾼다(12.9절 MS6b 8항 — 그래프·참조·선언 사용 대상은 루트
@@ -263,11 +263,11 @@ public:
                             ErrorCode::InvalidArgument, missing);
         }
 
-        // artifact 텍스처·컬렉션 번호 공간이다(Material은 자기 표, 변형은 루트 표 ++ 사슬 레이어
-        // 표).
-        if (auto tables = ResolveMaterialReferenceTables(*context_.registry, context_.access,
-                                                         variant_ != nullptr ? instance_ : asset,
-                                                         textureTable_, collectionTable_);
+        // artifact 텍스처·컬렉션·profile 번호 공간이다(Material은 자기 표, 변형은 루트 표 ++ 사슬
+        // 레이어 표).
+        if (auto tables =
+                ResolveMaterialReferenceTables(*context_.registry, context_.access,
+                                               variant_ != nullptr ? instance_ : asset, tables_);
             !tables) {
             return CookFail(context_, AssetDiagnosticCode::None, tables.Error());
         }
@@ -326,7 +326,7 @@ public:
         }
 
         const auto textureIndex = [&](Guid asset) noexcept {
-            return ReferenceIndex(textureTable_, asset, true);
+            return ReferenceIndex(tables_.textures, asset, LinkTable::Textures);
         };
         if (auto emitted = table.Emit(*context_.registry->Names(), textureIndex, parameters);
             !emitted) {
@@ -853,16 +853,35 @@ private:
         return Result<void>::Success();
     }
 
-    // 모은 참조의 AssetId → Material 참조 필드 번호다(텍스처는 Texture·CurveAtlas 역할,
-    // 컬렉션은 Collection 역할 — 없으면 NoMaterialReference).
+    // 참조 번호 공간 종류다.
+    enum class LinkTable : uint8 {
+        Textures,
+        Collections,
+        SubsurfaceProfiles
+    };
+
+    // role이 table의 참조인가(텍스처는 Texture·CurveAtlas, 컬렉션은 Collection, profile은
+    // SubsurfaceProfile 역할).
+    static bool InLinkTable(material::MaterialAssetReferenceRole role, LinkTable table) noexcept {
+        switch (table) {
+        case LinkTable::Textures:
+            return role == material::MaterialAssetReferenceRole::Texture ||
+                   role == material::MaterialAssetReferenceRole::CurveAtlas;
+        case LinkTable::Collections:
+            return role == material::MaterialAssetReferenceRole::Collection;
+        case LinkTable::SubsurfaceProfiles:
+            return role == material::MaterialAssetReferenceRole::SubsurfaceProfile;
+        }
+
+        return false;
+    }
+
+    // 모은 참조의 AssetId → Material 참조 필드 번호다(table 역할 — 없으면 NoMaterialReference).
     template <class Field>
-    uint32 ReferenceIndex(const Field& field, Guid asset, bool texture) const noexcept {
+    uint32 ReferenceIndex(const Field& field, Guid asset, LinkTable table) const noexcept {
         for (const MaterialCookReference& reference : sources_.References()) {
-            const bool role =
-                texture ? (reference.role == material::MaterialAssetReferenceRole::Texture ||
-                           reference.role == material::MaterialAssetReferenceRole::CurveAtlas)
-                        : reference.role == material::MaterialAssetReferenceRole::Collection;
-            if (!role || !(reference.asset.value == asset) || reference.object.IsNull()) {
+            if (!InLinkTable(reference.role, table) || !(reference.asset.value == asset) ||
+                reference.object.IsNull()) {
                 continue;
             }
 
@@ -919,7 +938,8 @@ private:
                 textureAsset = table.DefaultTexture(parameter);
             }
 
-            const uint32 texture = ReferenceIndex(textureTable_, textureAsset, true);
+            const uint32 texture =
+                ReferenceIndex(tables_.textures, textureAsset, LinkTable::Textures);
             if (texture == material::NoMaterialReference) {
                 Log::Error(LogMaterialCook,
                            "Material {Asset}: texture {Texture} of slot {Slot} is not in the "
@@ -938,7 +958,8 @@ private:
         }
 
         for (const material::IrCollection& collection : value.collections) {
-            const uint32 index = ReferenceIndex(collectionTable_, collection.asset, false);
+            const uint32 index =
+                ReferenceIndex(tables_.collections, collection.asset, LinkTable::Collections);
             if (index == material::NoMaterialReference) {
                 Log::Error(LogMaterialCook,
                            "Material {Asset}: parameter collection {Collection} is not in the "
@@ -952,11 +973,49 @@ private:
             }
         }
 
+        // SubsurfaceProfile 단계마다 주인 profile 번호다(Renderer 32.6.5절). null(머티리얼 기본)은
+        // 단계 순 첫 profile, 그것도 없으면 기본 행이다.
+        Array<uint32> profileLinks(allocator_);
+        Guid defaultProfile{};
+        for (const material::IrValue& step : value.steps) {
+            const Guid profile{step.immediate[0], step.immediate[1]};
+            if (step.op == material::IrOp::SubsurfaceProfile && !(profile == Guid{})) {
+                defaultProfile = profile;
+                break;
+            }
+        }
+
+        for (const material::IrValue& step : value.steps) {
+            if (step.op != material::IrOp::SubsurfaceProfile) {
+                continue;
+            }
+
+            Guid profile{step.immediate[0], step.immediate[1]};
+            profile = profile == Guid{} ? defaultProfile : profile;
+            uint32 index = static_cast<uint32>(material::DefaultSubsurfaceProfileReference);
+            if (!(profile == Guid{})) {
+                index = ReferenceIndex(tables_.subsurfaceProfiles, profile,
+                                       LinkTable::SubsurfaceProfiles);
+                if (index == material::NoMaterialReference) {
+                    Log::Error(LogMaterialCook,
+                               "Material {Asset}: subsurface profile {Profile} is not in the "
+                               "material's subsurface profiles",
+                               assetId_, AssetId{profile});
+                    return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+                }
+            }
+
+            if (auto pushed = profileLinks.TryPushBack(index); !pushed) {
+                return Result<uint32>::Failure(pushed.Error());
+            }
+        }
+
         MaterialArtifactLinks links;
         links.parameters = parameterLinks.View();
         links.textures = textureLinks.View();
         links.textureParameters = textureParameterLinks.View();
         links.collections = collectionLinks.View();
+        links.subsurfaceProfiles = profileLinks.View();
         material::MaterialArtifact artifact(artifacts.GetAllocator());
         if (auto made = MakeMaterialArtifact(value, *context_.registry->Names(), links, artifact);
             !made) {
@@ -1062,8 +1121,7 @@ private:
     ObjectHandle instance_{};
     Array<material::MaterialStaticParameterValue> statics_;
     // artifact 번호 공간이다(Gather가 채운다).
-    Array<ObjectHandle> textureTable_;
-    Array<ObjectHandle> collectionTable_;
+    MaterialReferenceTables tables_;
 };
 #endif
 
@@ -1180,12 +1238,14 @@ Result<void> MaterialCookProcessor::BuildBundles(CookContext& context,
 #if ROCKS_WITH_EDITOR_DATA
 namespace {
 
-// 3. 대상: 품질은 프로필 품질 목록(16절 MAS4)이 생길 때까지 [None], 형식은 backend 순 각 backend의
-// 형식 순이다. 형식이 없으면(전용 서버) 번역하지 않는다.
+// 3. 대상: 품질은 프로필 품질 목록(16절 MAS4)이 생길 때까지 [None], 형식은 backend 순(출시 뒤
+// 미리보기 — Renderer 31.10절 RS8c2) 각 backend의 형식 순이다. 형식이 없으면(전용 서버) 번역하지
+// 않는다.
 Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFormatFacts> formats,
                                MaterialCookRun& run) noexcept {
     const TargetProfile& profile = *context.profile;
-    for (const String& backend : profile.graphicsBackends) {
+    for (usize index = 0; index < ShaderCookBackendCount(profile); ++index) {
+        const String& backend = ShaderCookBackendAt(profile, index);
         const ShaderFormatList* list = profile.shaderFormats.Find(backend);
         if (list == nullptr) {
             Log::Error(LogMaterialCook,
@@ -1203,10 +1263,11 @@ Result<void> AddProfileTargets(CookContext& context, Span<const shader::ShaderFo
                 return CookFail(context, AssetDiagnosticCode::None, ErrorCode::InvalidArgument);
             }
 
-            if (auto added = run.AddTarget(
-                    format.View(),
-                    MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *facts));
-                !added) {
+            material::MaterialTranslationTarget target =
+                MakeMaterialTranslationTarget(material::MaterialQualityLevel::None, *facts);
+            // 프로젝트 셰이더 설정이다(Renderer 32.4절 RS9a2 — 편집기 재빌드도 이 함수를 지난다).
+            target.clearCoatBottomNormal = profile.shaderSettings.clearCoatBottomNormal;
+            if (auto added = run.AddTarget(format.View(), target); !added) {
                 return CookFail(context, AssetDiagnosticCode::None, added.Error());
             }
         }

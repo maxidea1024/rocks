@@ -106,6 +106,14 @@ TEST(RenderGraph_CullsUnusedChainsAndKeepsOutputs) {
     CHECK(!graph.IsCulled(GraphPass{3}));
     CHECK(!graph.IsCulled(GraphPass{4}));
     CHECK(graph.IsCulled(GraphPass{5}));
+    // pass 이름은 제거된 pass도 선언 순서로 남는다(진단 — 렌더러 pass 순서 대조).
+    CHECK(graph.PassCount() == 6);
+    for (uint32 index = 0; index < 6; ++index) {
+        CHECK(graph.PassName(GraphPass{index}) == StringView(PassNames[index].Name()));
+    }
+
+    CHECK(graph.PassName(GraphPass{6}).IsEmpty());
+    CHECK(graph.PassName(GraphPass{}).IsEmpty());
     const uint32 executed[] = {2, 3, 4};
     CHECK(passLog.Equals(Span<const uint32>(executed)));
     CHECK(graph.Stats().culledPasses == 3);
@@ -245,6 +253,61 @@ TEST(RenderGraph_TransitionsMatchTheExpectedSequence) {
     CHECK(bench.device.ValidationErrorCount() == 0);
     CHECK(bench.device.TextureAccess(bench.DeviceTexture(external)) == ResourceAccess::SrvGraphics);
     const uint32 executed[] = {0, 1, 2, 3, 4, 5, 6};
+    CHECK(passLog.Equals(Span<const uint32>(executed)));
+}
+
+// (b) 복사 읽기는 셰이더 읽기와 pass 사이에서 합치지 않는다(RenderBase 개정 77 — Vulkan은 두
+// layout이 달라 합친 상태를 셰이더 읽기가 다시 좁힌다). 복사 읽기끼리는 합친다.
+TEST(RenderGraph_CopyReadsDoNotMergeWithShaderReads) {
+    GraphBench bench;
+    passLog.Reset();
+    RenderGraphDesc desc = bench.Next();
+    desc.splitTransitions = false;
+    RenderGraph graph(desc);
+    auto scene = graph.CreateTexture(TargetDesc(), "SceneColor");
+    auto copyA = graph.CreateTexture(TargetDesc(), "CopyA");
+    auto copyB = graph.CreateTexture(TargetDesc(), "CopyB");
+    REQUIRE(scene && copyA && copyB);
+    const uint32 sceneIndex = scene.Value().index;
+
+    GraphPassAccesses a0(graph);
+    a0.RenderTarget(scene.Value());
+    REQUIRE(
+        graph.AddPass(PassNames[0], GraphPassKind::Raster, GraphPassFlags::None, a0, Logged(0)));
+    GraphPassAccesses a1(graph);
+    a1.Texture(scene.Value(), ResourceAccess::SrvCompute);
+    REQUIRE(graph.AddPass(PassNames[1], GraphPassKind::Compute, GraphPassFlags::HasSideEffects, a1,
+                          Logged(1)));
+    const GraphTexture copies[] = {copyA.Value(), copyB.Value()};
+    for (uint32 index = 0; index < 2; ++index) {
+        GraphPassAccesses copy(graph);
+        copy.Texture(scene.Value(), ResourceAccess::CopySource)
+            .Texture(copies[index], ResourceAccess::CopyDestination);
+        const uint32 id = 2 + index;
+        REQUIRE(graph.AddPass(PassNames[id], GraphPassKind::Copy, GraphPassFlags::HasSideEffects,
+                              copy, [id](GraphPassContext&) noexcept { passLog.Add(id); }));
+    }
+
+    REQUIRE(graph.Execute());
+    uint32 sceneTransitions = 0;
+    bool separate = false;
+    for (const GraphTransitionRecord& record : graph.Transitions()) {
+        if (record.resource != sceneIndex) {
+            continue;
+        }
+
+        ++sceneTransitions;
+        CHECK(!(graphics::HasAnyAccess(record.after, ResourceAccess::CopySource) &&
+                graphics::HasAnyAccess(record.after, graphics::SrvAccessMask)));
+        separate = separate || SameRecord(record, 2, sceneIndex, ResourceAccess::SrvCompute,
+                                          ResourceAccess::CopySource, false);
+    }
+
+    // RenderTarget → SrvCompute(pass 1), SrvCompute → CopySource(pass 2, pass 3은 합친다)다.
+    CHECK(sceneTransitions == 3);
+    CHECK(separate);
+    CHECK(bench.device.ValidationErrorCount() == 0);
+    const uint32 executed[] = {0, 1, 2, 3};
     CHECK(passLog.Equals(Span<const uint32>(executed)));
 }
 

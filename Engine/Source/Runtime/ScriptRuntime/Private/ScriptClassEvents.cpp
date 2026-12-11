@@ -600,19 +600,24 @@ struct ScriptEventOps {
     }
 
     // frame 인자를 VM 값으로 바꿔 Sparks handler로 넘긴다(17.6절 — PostNative: 실행 밖이면 inbox,
-    // 실행 중이면 지금 진입이 전달한다). C++ 구독자가 발행자를 논리 파괴했으면(instance가 떨어짐)
-    // 넘기지 않는다. 넘기지 못하면 Warning 로그다(VM이 상한 버림을 센다).
+    // 실행 중이면 지금 진입이 전달한다). 듣는 이(연결·이벤트 대기)가 없는 발행자이거나 C++
+    // 구독자가 발행자를 논리 파괴했으면(instance가 떨어짐) 넘기지 않는다(17.7절 — 인자 변환·inbox
+    // 항목 없음). 넘기지 못하면 Warning 로그다(VM이 상한 버림을 센다).
     static void PostToScript(ScriptRuntime& runtime, const ScriptEventRecord& event,
                              ObjectHandle publisher, const void* frame) noexcept {
         auto vm = runtime.host_.ToVm(publisher);
-        if (!vm || runtime.instances_.Find(vm.Value()) == nullptr) {
+        if (!vm || !runtime.session_.HasListeners(vm.Value()) ||
+            runtime.instances_.Find(vm.Value()) == nullptr) {
             return;
         }
 
         sparks::VmExecution& execution = runtime.session_.Execution();
-        Array<uint64> scalars(*runtime.allocator_);
-        Array<uint64> refs(*runtime.allocator_);
-        Array<sparks::VmBuffer*> buffers(*runtime.allocator_);
+        Array<uint64>& scalars = runtime.eventScalars_;
+        Array<uint64>& refs = runtime.eventRefs_;
+        Array<sparks::VmBuffer*>& buffers = runtime.eventBuffers_;
+        scalars.Clear();
+        refs.Clear();
+        buffers.Clear();
         Result<void> posted = runtime.host_.FrameArgumentsToVm(
             event.parameters.View(), event.parameterOps.View(), Span<const TypeLease>(),
             Span<const usize>(), frame, execution, scalars, refs, buffers);
@@ -633,6 +638,8 @@ struct ScriptEventOps {
         for (sparks::VmBuffer* buffer : buffers) {
             execution.Release(buffer);
         }
+
+        buffers.Clear();
     }
 
     // 엔진 쪽 발행이다(d2-D6b): C++ 구독자(블록이 있으면) 뒤에 Sparks handler로 넘긴다(17.6절).
@@ -697,9 +704,22 @@ struct ScriptEventOps {
         }
 
         ConstructFrame(*event, frame, allocator);
-        const sparks::VmFaultKind fault = runtime.host_.EventArgumentsFromVm(
+        // 엔진 값으로 담을 수 없는 인자(InvalidArgument)는 C++ 전달만 건너뛴다 — 조각의 결과가 C++
+        // 구독 유무로 달라지지 않게 fault를 내지 않는다(Sparks handler 큐는 그대로, 17.7절 R1). 창
+        // 불일치(손상)는 계약 위반, 할당 실패는 실행 실패다.
+        sparks::VmFaultKind fault = sparks::VmFaultKind::None;
+        auto filled = runtime.host_.EventArgumentsFromVm(
             call, event->name, event->parameters.View(), event->parameterOps.View(), frame);
-        if (fault == sparks::VmFaultKind::None && call.Error() == ErrorCode::None) {
+        if (!filled && filled.Error() == ErrorCode::OutOfMemory) {
+            call.Fail(ErrorCode::OutOfMemory);
+        } else if (!filled && filled.Error() == ErrorCode::CorruptData) {
+            fault = sparks::VmFaultKind::ContractViolation;
+        } else if (!filled) {
+            Log::Error(LogScriptEvent,
+                       "Sparks event '{Class}.{Event}' skipped its C++ subscribers: an argument "
+                       "has no engine value",
+                       event->owner->name.View(), event->name);
+        } else {
             ScriptHost& host = runtime.host_;
             auto sent = BroadcastBlock(
                 block, event->chainIndex,
@@ -764,6 +784,11 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
                                Span<const RuntimeEventOps> baseEvents,
                                StringBuilderBase& reason) noexcept {
     return ScriptEventOps::Build(record, bytecode, entry, baseEvents, reason);
+}
+
+Result<StringView> InternScriptKeyName(ScriptRuntime& runtime, StringView owner,
+                                       StringView member) noexcept {
+    return ScriptEventOps::InternKeyName(runtime, owner, member);
 }
 
 } // namespace detail

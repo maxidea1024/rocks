@@ -15,6 +15,7 @@
 #include <MaterialCook/MaterialEditorShaderSetRebuilder.h>
 #include <MaterialCook/MaterialInstanceCookProcessor.h>
 #include <MaterialCook/MaterialShaderBundleTable.h>
+#include <MeshTools/PhysicsAssetCook.h>
 #include <MeshTools/SkeletalMeshCook.h>
 #include <MeshTools/StaticMeshCook.h>
 #include <PrefabEditor/PrefabCook.h>
@@ -47,6 +48,8 @@ struct ProductCookProcessors {
     TextureCookProcessor texture;
     StaticMeshCookProcessor staticMesh;
     SkeletalMeshCookProcessor skeletalMesh;
+    // physics asset 쿠킹 hull(PhysicsModule 9.9.3절 PH9e4 — 정적 메시와 같은 프로젝트 물리 설정).
+    PhysicsAssetCookProcessor physicsAsset;
     AnimationClipCookProcessor animationClip;
     SoundClipCookProcessor soundClip;
     SoundGraphCookProcessor soundGraph;
@@ -70,10 +73,11 @@ struct ProductCookProcessors {
 };
 
 // state(ProductCookProcessors*)의 처리기를 table에 차례로 등록한다(머티리얼은 형식 정의를 읽고
-// 셰이더 묶음 표를 원천에 건다, 정적 메시는 settings의 PhysicsSettings를 받는다 — PhysicsModule
-// 7.1.30절 PH6e3c). 오류: null state InvalidArgument, ConfigureStaticMeshCookPhysics의
-// 오류(settings null InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument —
-// Error 로그), 형식 정의 읽기 오류, 원천이 다른 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
+// 셰이더 묶음 표를 원천에 건다, 정적 메시·physics asset은 settings의 PhysicsSettings를 받는다 —
+// PhysicsModule 7.1.30절 PH6e3c·9.9.3절 PH9e4). 오류: null state InvalidArgument,
+// ConfigureStaticMeshCookPhysics·ConfigurePhysicsAssetCookPhysics의 오류(settings null
+// InvalidArgument·PhysicsSettings 미등록 NotFound·검증 거부 InvalidArgument — Error 로그), 형식
+// 정의 읽기 오류, 원천이 다른 명령에 걸려 있음 Busy, 처음 실패한 등록의 오류.
 Result<void> RegisterProductCookProcessors(void* state, CookProcessorTable& table) noexcept;
 
 } // namespace rocks

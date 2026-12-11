@@ -7,6 +7,7 @@
 #include <MaterialCompiler/MaterialSourceWriter.h>
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <MaterialSchema/MaterialContextValue.h>
+#include <MaterialSchema/MaterialShaderTraitsFixed.h>
 #include <Platform/Memory.h>
 
 #include "../Translation/CustomOutputTable.h"
@@ -2099,6 +2100,7 @@ Result<void> SourceWriter::Surface() noexcept {
         {IrEntry::Surface, "CustomData1", "s.customData1"},
         {IrEntry::Surface, "ShadingModel", "s.shadingModel"},
         {IrEntry::Surface, "AmbientOcclusion", "s.ambientOcclusion"},
+        {IrEntry::Surface, "SubsurfaceProfile", "s.subsurfaceProfile"},
         {IrEntry::Surface, "SurfaceOpacity", "s.opacity"},
         {IrEntry::Opacity, "Opacity", "s.opacity"},
         {IrEntry::OpacityMask, "OpacityMask", "s.opacityMask"},
@@ -2339,6 +2341,16 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // tangent 공간 노멀인가(UE MATERIAL_TANGENTSPACENORMAL — MaterialShared.cpp
+    // FMaterialResource::IsTangentSpaceNormal, traits만 본다)다. 노멀 계열 custom 출력은 원값이라
+    // 엔진 원문이 이 정의로 world로 바꾼다(ClearCoat 아래 법선 — Renderer 32.4절 RS9a2).
+    // "DeferredDecal은 늘 tangent 공간" 규칙은 Normal 입력 변환(번역기
+    // FHLSLMaterialTranslator::IsTangentSpaceNormal — LoweringContext)에만 있다.
+    if (auto defined = Flag("MATERIAL_TANGENT_SPACE_NORMAL", traits_.tangentSpaceNormal);
+        !defined) {
+        return defined;
+    }
+
     if (auto defined = Flag("MATERIAL_USES_WPO", usesOffset); !defined) {
         return defined;
     }
@@ -2356,6 +2368,43 @@ Result<void> SourceWriter::Run() noexcept {
     if (auto defined = Flag("MATERIAL_USES_OPACITY_MASK", traits_.blendMode == BlendMode::Masked);
         !defined) {
         return defined;
+    }
+
+    // masked coverage다(Renderer 31.10절 RS8c1 — UE IsUsingAlphaToCoverage: Surface·Masked,
+    // masked면 모든 픽셀을 쓰지 않음은 늘 참).
+    const bool alphaToCoverage = traits_.alphaToCoverage &&
+                                 traits_.domain == MaterialDomain::Surface &&
+                                 traits_.blendMode == BlendMode::Masked;
+    if (auto defined = Flag("MATERIAL_USE_ALPHA_TO_COVERAGE", alphaToCoverage); !defined) {
+        return defined;
+    }
+
+    // decal이 쓰는 속성과 Surface의 DBuffer 응답이다(Renderer 30.5절 개정 133 — traits와 같은 값:
+    // 쓰는 영역 밖은 0).
+    const uint8 decalWrites =
+        traits_.domain == MaterialDomain::DeferredDecal ? module_.DecalWrites() : uint8{0};
+    const uint8 decalResponse = traits_.domain == MaterialDomain::Surface
+                                    ? MaterialDecalResponseMask(traits_.decalResponse)
+                                    : uint8{0};
+    const struct {
+        StringView name;
+        bool value;
+    } decalFlags[] = {
+        {"MATERIAL_DECAL_WRITE_BASE_COLOR", (decalWrites & MaterialDecalWriteBaseColor) != 0},
+        {"MATERIAL_DECAL_WRITE_NORMAL", (decalWrites & MaterialDecalWriteNormal) != 0},
+        {"MATERIAL_DECAL_WRITE_ROUGHNESS", (decalWrites & MaterialDecalWriteRoughness) != 0},
+        {"MATERIAL_DECAL_WRITE_EMISSIVE", (decalWrites & MaterialDecalWriteEmissive) != 0},
+        {"MATERIAL_DECAL_WRITE_AMBIENT_OCCLUSION",
+         (decalWrites & MaterialDecalWriteAmbientOcclusion) != 0},
+        {"MATERIAL_DECAL_RESPONSE_COLOR", (decalResponse & MaterialDecalResponseColor) != 0},
+        {"MATERIAL_DECAL_RESPONSE_NORMAL", (decalResponse & MaterialDecalResponseNormal) != 0},
+        {"MATERIAL_DECAL_RESPONSE_ROUGHNESS",
+         (decalResponse & MaterialDecalResponseRoughness) != 0},
+    };
+    for (const auto& flag : decalFlags) {
+        if (auto defined = Flag(flag.name, flag.value); !defined) {
+            return defined;
+        }
     }
 
     // 내보낸 shading model 집합이다(6.11절 MS2d1 — 표면이 없으면 DefaultLit). 하나뿐이면 그 번호를
@@ -2542,7 +2591,8 @@ Result<void> SourceWriter::Run() noexcept {
     // 대표 노멀이다(6.11절 MS2d1 — pass가 먼저 불러 c.pixelNormal을 채운다). 접선 공간 노멀이면
     // 양면 머티리얼의 뒷면에서 뒤집는다(UE MaterialTemplate.ush:4378–4381 — WorldNormal ×
     // TwoSidedSign. 접선→월드 변환이 선형이라 변환 전에 곱해도 같다, Renderer 21.9절 MSR21).
-    if (traits_.tangentSpaceNormal) {
+    // UE IsTangentSpaceNormal — DeferredDecal은 늘 tangent 공간이다(HT:4353).
+    if (traits_.tangentSpaceNormal || traits_.domain == MaterialDomain::DeferredDecal) {
         if (auto normal =
                 ScalarFunction("float3 EvaluateMaterialNormalUnsigned(in MaterialInputs c)",
                                IrEntry::Normal, "Normal", "float3(0.0, 0.0, 1.0)");

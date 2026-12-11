@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/UniquePtr.h>
+#include <Platform/Atomics.h>
 #include <Platform/Sync.h>
 #include <RenderBase/RenderLane.h>
 #include <RenderGraph/GraphPassAccesses.h>
@@ -79,7 +80,10 @@ public:
     struct Stats {
         uint64 graphsExecuted = 0;
         uint64 targetsFailed = 0;
+        // 기록한 UI pass 수다(흐림 지점에서 나눈 구간 pass를 하나씩 센다 — 18.9절 1).
         uint64 passesRecorded = 0;
+        // 넣은 배경 흐림 Dual Kawase 사슬 수다(흐림 명령 하나에 하나 — 18.9절 3).
+        uint64 blurChains = 0;
         uint64 commandsSkipped = 0;
         // 머티리얼 명령을 미리 풀 때 고른 결과의 수다(41.11절 b3b 12항): 자기·대체 머티리얼, tint
         // 단색, 기다림. 기록 중 clip이 비거나 샘플러 묶기가 실패해 그리지 않은 명령도 든다(그린
@@ -203,6 +207,11 @@ public:
     const Stats& Statistics() const noexcept;
     // 머티리얼 진단 수다(Statistics와 같이 렌더 lane에서, 또는 lane이 쉴 때 — 캡처 기다림 뒤).
     UiMaterialDiagnostics MaterialDiagnostics() const noexcept;
+    // pass 안 배경 복사(CopyPassTarget)가 실패해 건너뛴 흐림 그리기의 누계다(Docs/Design/UiToolkit
+    // 18.4절 pass 안 캡처 규칙 4항 — 렌더러의 첫 실패만 Error 한 줄을 남기고 뒤는 이 수로만 센다
+    // — 크기·형식이 계속 어긋나면 프레임마다 로그가 쌓이지 않게). 병렬 기록 함수가 세므로
+    // 원자 값이고 어느 스레드에서나 읽는다. 0이 아니면 흐림 대상과 pass 대상의 크기·형식이 달랐다.
+    uint64 BackdropCopyFailures() const noexcept;
 
 private:
     struct Pipelines;
@@ -229,9 +238,18 @@ private:
         Array<uint8> rgba;
     };
 
+    // batch pass의 대상이다: 그래프 텍스처 또는 스왑 체인, 첫 pass의 load·clear(흐림 지점 뒤 구간
+    // pass는 Load — Docs/Design/UiToolkit 18.9절 1).
+    struct BatchTarget {
+        render::GraphTexture texture{};
+        graphics::SwapChainHandle swapChain{};
+        render::GraphLoadAction load = render::GraphLoadAction::Clear;
+        graphics::ClearColor clear{};
+    };
+
     Result<void> AddBatchPass(render::RenderGraph& graph, render::RenderLaneContext& context,
                               const UiFrameBatch& batch, uint32 width, uint32 height,
-                              UiMaterialTargetKind targetKind, render::GraphPassAccesses& accesses,
+                              UiMaterialTargetKind targetKind, const BatchTarget& target,
                               Span<const render::RenderHandle> producedTargets,
                               Span<const render::GraphTexture> producedTextures,
                               TraceScopeName& name) noexcept;
@@ -293,6 +311,8 @@ private:
     Array<SurfaceResult> results_;
     Array<CaptureResult> captures_;
     Stats stats_;
+    // BackdropCopyFailures 누계다(기록 함수가 주소로 받아 센다).
+    platform::Atomic<uint64> backdropCopyFailures_{0};
     UiMaterialTable materials_;
     // 머티리얼 판정 문맥이다(materialContextSet_ 거짓이면 표에 문맥을 주지 않았다 — 첫 AddPasses가
     // 정한다). 품질은 문맥이 없어도 여기 둔다.

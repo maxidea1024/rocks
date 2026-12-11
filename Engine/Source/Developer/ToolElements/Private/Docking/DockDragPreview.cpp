@@ -22,7 +22,7 @@ Result<void> PaintPreviewPart(const Element& element, Vec2 offset, PaintList& sc
         }
 
         // 선·삼각형 기록은 scratch 점 풀을 가리키므로 점과 함께 옮긴다.
-        auto added = output.TryAppendRecorded({&box, 1}, scratch.Points());
+        auto added = output.TryAppendRecorded({&box, 1}, scratch.Pools());
         if (!added) {
             return added;
         }

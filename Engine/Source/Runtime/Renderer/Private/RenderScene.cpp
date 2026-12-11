@@ -33,7 +33,7 @@ RenderScene::RenderScene(Allocator& allocator, RenderSceneId id) noexcept
       negativeDeterminant_(allocator), dirtyFrame_(allocator), transformFrame_(allocator),
       teleportFrame_(allocator), rows_(allocator), dirtyRows_(allocator), removedRows_(allocator),
       movedThisFrame_(allocator), movedLastFrame_(allocator), lights_(allocator),
-      captures_(allocator) {
+      captures_(allocator), decals_(allocator) {
 }
 
 Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
@@ -42,6 +42,10 @@ Result<void> RenderScene::Reserve(const SceneChangeList& changes) noexcept {
     }
 
     if (auto reserved = captures_.Reserve(changes); !reserved) {
+        return reserved;
+    }
+
+    if (auto reserved = decals_.Reserve(changes); !reserved) {
         return reserved;
     }
 
@@ -444,7 +448,12 @@ void RenderScene::RebuildDrawItems(uint32 row, const RenderMaterialTable& materi
         const RenderMaterialId own = sections.materials[section];
         const RenderMaterial* ownMaterial = own.IsNull() ? nullptr : materials.Find(own);
         SectionState state;
-        if (ownMaterial != nullptr) {
+        if (ownMaterial != nullptr && ownMaterial->traits.domain != MaterialDomain::Surface) {
+            // decal 등 표면이 아닌 머티리얼은 메시가 그릴 수 없다(대체 로그의 원인 — 30.5절 개정
+            // 133).
+            state.verdict = RenderMaterialVerdict::Skip;
+            state.reason = RenderMaterialReason::NotSurfaceDomain;
+        } else if (ownMaterial != nullptr) {
             state.verdict = ownMaterial->verdict;
             state.reason = ownMaterial->reason;
         }

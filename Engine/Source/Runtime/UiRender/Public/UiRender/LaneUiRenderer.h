@@ -96,12 +96,15 @@ public:
     // 남이 만든 렌더 텍스처를 UI 텍스처 id로 잇는다(Docs/Design/UiToolkit 41.16절 5항 — UE
     // FSlateUTextureResource처럼 픽셀을 복사하지 않는다. 형식·mip·sRGB·swizzle은 장치 텍스처와 그
     // view가 정한다). desc는 형식 External·용도 Static·샘플 Image이고, width·height는 논리 크기다.
-    // handle은 이 렌더러와 같은 RenderLane의 2D 텍스처여야 한다. ReleaseTexture·소멸자는 id만
-    // 치우고(그 id를 쓰는 머티리얼 칸은 해제가 된다) handle을 Retire하지 않는다 — 주인은 handle을
-    // Retire하기 전에 id를 놓는다(이미 넘긴 프레임은 lane 규칙대로 GPU 완료 뒤 회수된다).
-    // UpdateTexture·ResizeRenderTarget·RequestCapture는 External을 InvalidArgument로 거부한다.
-    // 오류: null handle·크기 0·생성이 실패한 handle은 InvalidArgument, Retire됐거나 표에 없는
-    // handle은 StaleHandle(표 조회 오류는 그 오류), 할당 실패는 그 오류.
+    // handle은 이 렌더러와 같은 RenderLane의 장치 자원이 이어진(Ready) 텍스처다. 2D인지는 호출자가
+    // 본다(UiAssetBrushes가 Texture2D만 넘긴다). ReleaseTexture·소멸자는 id만 치우고(그 id를 쓰는
+    // 머티리얼 칸은 해제가 된다) handle을 Retire하지 않는다 — 주인은 handle을 Retire하기 전에 id를
+    // 놓는다(이미 넘긴 프레임은 lane 규칙대로 GPU 완료 뒤 회수된다). UpdateTexture·
+    // ResizeRenderTarget·RequestCapture·IsInitialUploadComplete는 External을 InvalidArgument로
+    // 거부한다.
+    // 오류: null handle·크기 0·생성이 실패한 handle·텍스처가 아닌 handle은 InvalidArgument, 아직
+    // 잇지 않은 handle(Pending)은 NotReady, Retire됐거나 표에 없는 handle은 StaleHandle(표 조회
+    // 오류는 그 오류), 할당 실패는 그 오류.
     //
     // 사용 예(텍스처 에셋 — UiWorld UiAssetBrushes):
     //   auto id = renderer.RegisterExternalTexture(info.handle, width, height);

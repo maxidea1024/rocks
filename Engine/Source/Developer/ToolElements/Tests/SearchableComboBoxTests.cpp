@@ -157,4 +157,49 @@ TEST(ToolElements_SearchableComboBoxMouseOpenFocusesSearchAndMatchesWords) {
     app.SetRoot({});
 }
 
+// 펼치기 직전 onOpening에서 SetOptions로 항목을 바꾸면 이번 목록이 새 항목이다(사건 없음). 범위 밖
+// 고름은 InvalidArgument이고 항목은 그대로다.
+TEST(ToolElements_SearchableComboBoxOpeningRefreshesOptions) {
+    SystemAllocator allocator;
+    auto shaper = SharedPtr<test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+    auto root = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && root);
+    auto made =
+        SharedPtr<SearchableComboBox>::TryMake(allocator, allocator, shaper.Value(), Platform{});
+    REQUIRE(made);
+    SearchableComboBox& combo = *made.Value();
+    const StringView first[] = {"None", "Door"};
+    const StringView second[] = {"None", "Door", "Lamp"};
+    int32 openings = 0;
+    int32 changes = 0;
+    REQUIRE(
+        combo.Construct({.options = first,
+                         .selected = 1,
+                         .onSelectionChanged = Delegate<void(int32, SelectionCause)>::CreateLambda(
+                             [&changes](int32, SelectionCause) noexcept { ++changes; }),
+                         .onOpening = Delegate<void()>::CreateLambda([&]() noexcept {
+                             ++openings;
+                             CHECK(combo.SetOptions(second, 1).IsOk());
+                         })}));
+    REQUIRE(root.Value()->TryAddChild(made.Value()));
+    Application app(allocator);
+    app.SetRoot(root.Value());
+    const auto area = Geometry::Root({300, 300}, {});
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(combo.OptionCount() == 2u);
+    ComboBox& list = *combo.Combo();
+    REQUIRE(list.OpenFocused(0));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    CHECK(openings == 1 && combo.OptionCount() == 3u && combo.OptionAt(2) == "Lamp");
+    CHECK(list.IsOptionVisible(2) && list.SelectedIndex() == 1 && changes == 0);
+    // "lamp"로 걸러 Enter면 새 항목(2)을 고른다.
+    REQUIRE(TypeComboSearch(app, "lamp"));
+    REQUIRE(app.UpdatePaintCache(area, 1));
+    REQUIRE(app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
+    CHECK(changes == 1 && list.SelectedIndex() == 2);
+    CHECK(combo.SetOptions(first, 2).Error() == ErrorCode::InvalidArgument);
+    CHECK(combo.OptionCount() == 3u);
+    app.SetRoot({});
+}
+
 } // namespace rocks::ui

@@ -366,18 +366,20 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
 
     // 배치 기록을 펼친 인스턴스에서 다시 만든다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 —
     // 저장이 World에서 바꾸는 유일한 값이다. 실패하면 저장 실패).
-    if (auto synced = world.SyncLevelPlacements(level); !synced) {
+    if (auto synced = world.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save); !synced) {
         Log::Error(LogLevelEditing, "Level {Level} placements could not be synchronized: {Error}",
                    asset.value, ErrorCodeName(synced.Error()));
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, synced.Error(), asset);
     }
 
-    // 2. 레벨 저장 검증(6.4절 — 쿠킹이 막힐 것을 저장 때 먼저 알린다).
+    // 2. 레벨 저장 검증(6.4절 — 쿠킹이 막힐 것을 저장 때 먼저 알린다). 펼친 노드 참조 행도 함께
+    // 만든다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.8절 — Level에 남은 행은 쓰지 않는다).
+    Array<LevelExpandedReference> expandedReferences(allocator);
     {
         Array<LevelDiagnostic> found(allocator);
         auto checked =
             ValidateLevelForSave(world.Objects(), world.Objects().Types(), world.Access(), level,
-                                 LevelCheckPoint::EditorSave, found);
+                                 LevelCheckPoint::EditorSave, found, &expandedReferences);
         if (!checked) {
             if (checked.Error() != ErrorCode::InvalidArgument || found.IsEmpty()) {
                 Log::Error(LogLevelEditing, "Level {Level} save check failed: {Error}", asset.value,
@@ -399,8 +401,9 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
 
     // 3·4. 본문(Editor 구성).
     LevelBodyEncodeResult& encoded = out.encoded;
-    if (auto made = EncodeLevelBody(allocator, world.Objects(), world.Objects().Types(),
-                                    world.Access(), level, LevelSaveConfig::Editor, encoded);
+    if (auto made =
+            EncodeLevelBody(allocator, world.Objects(), world.Objects().Types(), world.Access(),
+                            level, LevelSaveConfig::Editor, encoded, {}, &expandedReferences);
         !made) {
         return LevelEditFail<Out>(failure, AssetDiagnosticCode::None, made.Error(), asset);
     }
@@ -503,7 +506,7 @@ Result<void> PrepareLevelSave(Allocator& allocator, EditorPackageSet& set, World
 } // namespace
 
 Result<LevelSaveResult> SaveLevel(Allocator& allocator, EditorPackageSet& set,
-                                  AssetDatabaseLock& lock, World& world, ObjectHandle level,
+                                  const AssetDatabaseLock& lock, World& world, ObjectHandle level,
                                   AssetId asset, AssetDiagnostic* failure) noexcept {
     using Out = LevelSaveResult;
     PreparedLevelSave prepared(allocator);
@@ -667,6 +670,7 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     result.droppedEntries = adopted.Value().droppedEntries;
     result.failedActors = adopted.Value().failedActors;
     result.failedPlacements = adopted.Value().failedPlacements;
+    result.orphanedReferences = adopted.Value().orphanedReferences;
     // 열린 내용이 파일과 같지 않으면 읽기 전용이다(6.6절 LP-W9 — 저장이 그것을 조용히 지우지 않게.
     // 펼치지 못한 배치는 저장 직전 동기화가 지운다 — Prefab 14.7절).
     result.readOnly = stage.Value()->ReadOnly() || result.skippedObjects != 0 ||
@@ -685,6 +689,51 @@ Result<LevelOpenResult> OpenLevel(Allocator& allocator, EditorPackageSet& set, W
     }
 
     return Result<Out>::Success(result);
+}
+
+Result<void> SyncLevelsForTryout(World& edit) noexcept {
+    if (edit.Kind() != WorldKind::Editor) {
+        Log::Error(LogLevelEditing,
+                   "Tryout placement sync needs an editor world; world kind {Kind} has no editor "
+                   "placement records to carry",
+                   static_cast<uint32>(edit.Kind()));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 파괴 대기 Actor·Level이 남은 채로 sync하지 않는다(저장 길의 안전 지점과 같다 — 여기서는
+    // 거부하지 않고 정리한다. Tryout 시작은 편집기가 부르는 한 번의 동작이다).
+    if (!edit.IsSettled()) {
+        if (auto settled = edit.Settle(); !settled) {
+            Log::Error(LogLevelEditing,
+                       "Editor world could not settle pending work before tryout placement sync: "
+                       "{Error}",
+                       ErrorCodeName(settled.Error()));
+            return settled;
+        }
+    }
+
+    // sync가 Level 목록을 바꾸지 않지만 순회 중 hook이 무엇을 요청해도 안전하게 handle을 먼저
+    // 모은다.
+    Array<ObjectHandle> levels(edit.Objects().ObjectAllocator());
+    bool listed = true;
+    edit.ForEachLevel(
+        [&](ObjectHandle level) noexcept { listed = listed && levels.TryPushBack(level).IsOk(); });
+    if (!listed) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const ObjectHandle level : levels) {
+        if (auto synced = edit.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout);
+            !synced) {
+            auto asset = edit.GetLevelAsset(level);
+            Log::Error(LogLevelEditing,
+                       "Level {Level} placements could not be synchronized for tryout: {Error}",
+                       asset ? asset.Value().value : Guid{}, ErrorCodeName(synced.Error()));
+            return synced;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 } // namespace rocks

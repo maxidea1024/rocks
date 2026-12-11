@@ -20,6 +20,8 @@ constexpr uint8 VmLinkBufBank = static_cast<uint8>(BytecodeBank::Buf);
 // 참조 쓰기 표지 비트다(ScriptRuntime 10장 g-D6 — 일반 쓰기·생성 쓰기).
 constexpr uint8 OrdinaryWrite = 1;
 constexpr uint8 InitializedWrite = 2;
+// Changed handler가 감시하는 Field 참조다(경로 마지막 마디 — ScriptRuntime 18절 e1-D1).
+constexpr uint8 WatchedField = 4;
 
 // 생성 쓰기 묶음의 종류다(NEWC 뒤는 객체 필드 SETF, NEWS 뒤는 struct 멤버 SETSF만 잇는다 — 결과
 // 레지스터의 bank가 다르다).
@@ -346,6 +348,18 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         }
     }
 
+    // `on X.F.Changed`의 감시 필드 참조를 표시한다(host가 Changed 원천으로 묶는다 — e1-D1).
+    // verifier가 경로 범위·참조 번호를 봤다.
+    for (const BytecodeHandler& handler : module.handlers) {
+        if (handler.eventRef == NoBytecodeIndex && handler.pathCount > 0 &&
+            module.String(handler.event) == "Changed") {
+            const uint32 watched = module.handlerPaths[handler.firstPath + handler.pathCount - 1];
+            if (watched < count && module.refs[watched].kind == BytecodeRefKind::Field) {
+                writes[watched] |= WatchedField;
+            }
+        }
+    }
+
     bool imports = false;
 
     for (usize ref = 0; ref < count; ++ref) {
@@ -488,6 +502,9 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         request.setter = entry.setter;
         request.written = (writes[ref] & OrdinaryWrite) != 0;
         request.initialized = (writes[ref] & InitializedWrite) != 0;
+        // 엔진 선언(정규 key 경로가 빈 것)만 host Changed 원천이다 — Sparks 필드의 Changed는 VM이
+        // 쓰기에서 낸다(SL 5.3절).
+        request.changed = (writes[ref] & WatchedField) != 0 && out.keys_[ref].path.IsEmpty();
         if (entry.kind == BytecodeRefKind::Literal) {
             request.literal = TextOf(module, entry.detail);
             request.namedArguments = TextOf(module, entry.arguments);
@@ -496,6 +513,7 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
             if (entry.kind == BytecodeRefKind::NativeFunction && entry.detail != NoBytecodeIndex &&
                 entry.detail < count) {
                 request.typeArgument = module.String(module.refs[entry.detail].name);
+                request.typeArgumentId = module.refs[entry.detail].id;
             }
         }
 
@@ -527,6 +545,14 @@ Result<void> LinkModule(const BytecodeModule& module, VmHost* host, VmLinkedModu
         if (entry.kind == BytecodeRefKind::Event) {
             if (binding.id == 0 || binding.eventKey.name.IsEmpty()) {
                 return Reject(reason, module, ref, "the host returned an invalid event binding");
+            }
+
+            out.keys_[ref] = binding.eventKey;
+        }
+
+        if (request.changed) {
+            if (binding.changes == 0 || binding.eventKey.name.IsEmpty()) {
+                return Reject(reason, module, ref, "the host returned an invalid change binding");
             }
 
             out.keys_[ref] = binding.eventKey;
@@ -656,6 +682,9 @@ void VmHost::OnEventDisconnected(uint64, uint64) noexcept {
 
 VmFaultKind VmHost::OnScriptEventEmitted(VmHostCall&, uint64, const VmEventKey&) noexcept {
     return VmFaultKind::None;
+}
+
+void VmHost::OnFragmentEnded(bool) noexcept {
 }
 
 uint64 VmHost::ComponentDraftHandle(uint32) noexcept {

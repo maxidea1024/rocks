@@ -258,9 +258,11 @@ TextureImporter::TextureImporter(TextureImportKind kind) noexcept : kind_(kind) 
     info_.variableSourcesOnly = IsVariableOnly(kind);
 }
 
-Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
+static Result<void> ImportSources(AssetImportContext& context,
+                                  Span<const AssetImportSource> sources, TextureImportKind kind,
+                                  TypeId type, StringView key, const void* options,
+                                  ObjectHandle& output) noexcept {
     Allocator& allocator = context.Registry().ObjectAllocator();
-    const Span<const AssetImportSource> sources = context.Sources();
     const auto invalid = [&context](uint64 detail) noexcept {
         return context.Fail(AssetDiagnosticCode::InvalidImportOption, ErrorCode::InvalidArgument,
                             detail);
@@ -271,12 +273,12 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
     TextureCubeLayout layout = TextureCubeLayout::None;
     uint32 tileX = 0;
     uint32 tileY = 0;
-    if (const void* options = context.Options(); options != nullptr) {
-        if (kind_ == TextureImportKind::CubeFile) {
+    if (options != nullptr) {
+        if (kind == TextureImportKind::CubeFile) {
             const auto& cube = *static_cast<const TextureCubeFileOptions*>(options);
             layout = cube.cubeLayout;
             infill = cube.pngInfill;
-        } else if (kind_ == TextureImportKind::VolumeFile) {
+        } else if (kind == TextureImportKind::VolumeFile) {
             const auto& volume = *static_cast<const TextureVolumeFileOptions*>(options);
             tileX = volume.volumeTileX;
             tileY = volume.volumeTileY;
@@ -296,8 +298,8 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
         return sized;
     }
 
-    if (kind_ == TextureImportKind::Array || kind_ == TextureImportKind::Volume ||
-        kind_ == TextureImportKind::CubeArray) {
+    if (kind == TextureImportKind::Array || kind == TextureImportKind::Volume ||
+        kind == TextureImportKind::CubeArray) {
         Array<bool> filled(allocator);
         if (auto sized = filled.TryResize(sources.Size()); !sized) {
             return sized;
@@ -308,14 +310,14 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
         }
 
         // CubeArray는 cube마다 면 6개가 있어야 한다.
-        if (kind_ == TextureImportKind::CubeArray && sources.Size() % TextureCubeFaces != 0) {
+        if (kind == TextureImportKind::CubeArray && sources.Size() % TextureCubeFaces != 0) {
             return invalid(sources.Size());
         }
 
         for (usize index = 0; index < sources.Size(); ++index) {
             const StringView role = sources[index].role;
             uint32 slot = 0;
-            if (kind_ == TextureImportKind::CubeArray) {
+            if (kind == TextureImportKind::CubeArray) {
                 const StringView rest =
                     role.SliceBytes(TextureCubeRolePrefix.ByteCount(),
                                     role.ByteCount() - TextureCubeRolePrefix.ByteCount());
@@ -400,7 +402,7 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
         return decoded[slot].result.image.dimension;
     };
     TextureDimension expected = TextureDimension::Texture2D;
-    switch (kind_) {
+    switch (kind) {
     case TextureImportKind::CubeFile:
         expected = layout == TextureCubeLayout::None ? TextureDimension::TextureCube
                                                      : TextureDimension::Texture2D;
@@ -421,8 +423,8 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
     for (usize slot = 0; slot < decoded.Size(); ++slot) {
         if (dimensionOf(slot) != expected) {
             // 한 파일은 결과 차원 값, 여러 원본은 원본 번호다.
-            return invalid(IsMultiSource(kind_) ? decoded[slot].source
-                                                : static_cast<uint64>(dimensionOf(slot)));
+            return invalid(IsMultiSource(kind) ? decoded[slot].source
+                                               : static_cast<uint64>(dimensionOf(slot)));
         }
     }
 
@@ -476,9 +478,8 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
         composed.allTgaColorMapped8 = composed.allTgaColorMapped8 && one.tgaColorMapped8;
     }
 
-    if (IsMultiSource(kind_)) {
-        const bool square =
-            kind_ == TextureImportKind::Cube || kind_ == TextureImportKind::CubeArray;
+    if (IsMultiSource(kind)) {
+        const bool square = kind == TextureImportKind::Cube || kind == TextureImportKind::CubeArray;
         usize total = 0;
         for (const DecodedSource& one : decoded) {
             const image::DecodedImage& image = one.result.image;
@@ -504,7 +505,7 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
         composed.sizeX = first.width;
         composed.sizeY = first.height;
         composed.numSlices = static_cast<uint32>(decoded.Size());
-    } else if (kind_ == TextureImportKind::CubeFile && layout != TextureCubeLayout::None) {
+    } else if (kind == TextureImportKind::CubeFile && layout != TextureCubeLayout::None) {
         uint32 face = 0;
         auto extracted = texture_import::ExtractCubeLayout(first, layout, composed.pixels, face);
         if (!extracted) {
@@ -518,7 +519,7 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
         composed.sizeX = face;
         composed.sizeY = face;
         composed.numSlices = TextureCubeFaces;
-    } else if (kind_ == TextureImportKind::VolumeFile && tileX != 0) {
+    } else if (kind == TextureImportKind::VolumeFile && tileX != 0) {
         uint32 slices = 0;
         auto extracted = texture_import::ExtractVolumeTiles(
             first, tileX, tileY, image::ImageDecodeLimits::DefaultMaxSlices, composed.pixels,
@@ -566,12 +567,13 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
     }
 
     // 원본 저장.
-    auto made = context.Output({}, info_.outputType);
+    auto made = context.Output(key, type);
     if (!made) {
         return Result<void>::Failure(made.Error());
     }
 
     const ObjectHandle main = made.Value();
+    output = main;
     const uint32 sizeX = composed.sizeX;
     const uint32 sizeY = composed.sizeY;
     const uint32 numSlices = composed.numSlices;
@@ -605,7 +607,7 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
         texture.mipGenSettings = TextureMipGenSettings::LeaveExistingMips;
     }
 
-    const bool isTexture2D = kind_ == TextureImportKind::Texture2D;
+    const bool isTexture2D = kind == TextureImportKind::Texture2D;
     if (context.IsReimport()) {
         ApplyReimportRule(texture, composed, isTexture2D);
     } else {
@@ -613,6 +615,40 @@ Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
     }
 
     return Result<void>::Success();
+}
+
+Result<void> TextureImporter::Import(AssetImportContext& context) noexcept {
+    ObjectHandle output;
+    return ImportSources(context, context.Sources(), kind_, info_.outputType, {}, context.Options(),
+                         output);
+}
+
+Result<ObjectHandle> ImportSurfaceTexture(AssetImportContext& context, StringView key,
+                                          const AssetImportSource& image,
+                                          const SurfaceTextureSettings& settings) noexcept {
+    using Out = Result<ObjectHandle>;
+    ObjectHandle output;
+    TextureImportOptions options;
+    options.pngInfill = TextureImportPngInfill::Never;
+    if (auto imported = ImportSources(context, {&image, 1}, TextureImportKind::Texture2D,
+                                      TypeIdOf<Texture2D>(), key, &options, output);
+        !imported) {
+        return Out::Failure(imported.Error());
+    }
+    auto texture = context.Registry().ResolveForWrite<Texture2D>(context.Access(), output);
+    if (!texture) {
+        return Out::Failure(texture.Error());
+    }
+    auto value = texture.Value().Get();
+    if (!value) {
+        return Out::Failure(value.Error());
+    }
+    value.Value()->srgb = settings.srgb;
+    value.Value()->compressionSettings = settings.compression;
+    value.Value()->addressX = settings.addressX;
+    value.Value()->addressY = settings.addressY;
+    value.Value()->filter = settings.filter;
+    return Out::Success(output);
 }
 
 TextureImporterSet::TextureImporterSet() noexcept

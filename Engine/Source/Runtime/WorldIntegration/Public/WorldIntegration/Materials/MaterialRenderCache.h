@@ -9,6 +9,7 @@
 #include <Core/Result.h>
 #include <MaterialSchema/MaterialParameterInfo.h>
 #include <Object/AssetId.h>
+#include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Materials/MaterialRenderInfo.h>
 #include <WorldIntegration/Textures/TextureRenderCache.h>
 
@@ -26,6 +27,9 @@ namespace rocks {
 //   고친다(쿠킹이 같은 텍스처를 한 자리로 합치므로 루트 자리를 바꾸면 다른 parameter·상수 샘플까지
 //   바뀐다). override 텍스처의 차원이 루트 기본 텍스처와 다르면 Error 로그 후 그 parameter만 루트
 //   텍스처다(UE ValidateTextureOverrides).
+// - subsurface profile 표(artifact 주인 번호 공간)와 override를 풀어 칸마다 에셋 id와 값을 복사한다
+//   (profile은 머티리얼의 Hard 참조라 lease와 함께 로드되어 있다 — Renderer 32.6.12절). 칸이
+//   null이거나 풀리지 않으면 Failed다(렌더러는 살아 있는 profile만 받는다).
 // - 참조 텍스처마다 TextureRenderCache 사용자를 잡고, 모든 텍스처가 handle을 갖거나 끝난
 //   상태(Failed·CpuPlaceholder — handle 없으면 null 참조)가 되면 Ready다.
 //
@@ -86,14 +90,19 @@ private:
     // 기술 저장소다(항목이 옮겨져도 desc가 가리키는 칸의 주소가 그대로다).
     struct Storage {
         explicit Storage(Allocator& allocator) noexcept
-            : parameters(allocator), textureAssets(allocator), textures(allocator) {
+            : parameters(allocator), textureAssets(allocator), textureErrors(allocator),
+              textures(allocator), profiles(allocator) {
         }
 
         Array<material::MaterialParameterInfo> parameters;
         // 텍스처 표 칸마다 텍스처 에셋이다(null이면 텍스처 없음 — TextureRenderCache 사용자는
         // null이 아닌 칸마다 하나).
         Array<AssetId> textureAssets;
+        // 칸마다 텍스처 요청 오류다(MaterialRenderInfo::textureErrors).
+        Array<ErrorCode> textureErrors;
         Array<render::RenderTextureRef> textures;
+        // subsurface profile 칸·override다(MaterialRenderInfo::subsurfaceProfileAssets).
+        MaterialProfileTable profiles;
         render::RenderMaterialDesc desc;
     };
 

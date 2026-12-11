@@ -30,8 +30,8 @@ struct PendingBankEntry {
     }
 
     uint32 index = 0;
+    uint32 channels = 0;
     uint32 sampleRate = 0;
-    StringView path{};
     Array<uint8> raw;
 };
 
@@ -72,10 +72,9 @@ void WriteBankSample(uint8* out, float value) noexcept {
     out[3] = static_cast<uint8>(raw >> BankImportShift3);
 }
 
-// 원본 하나를 풀어 channelIndex 채널(파일 순서, 채널 수로 감음)을 pending.raw에 쓴다.
+// 원본 하나를 풀어 모든 채널(파일 순서)을 planar로 pending.raw에 쓴다(채널 고르기는 표 만들기).
 Result<void> DecodeBankEntry(AssetImportContext& context, const AssetImportSource& source,
-                             uint32 channelIndex, Allocator& allocator,
-                             PendingBankEntry& pending) noexcept {
+                             Allocator& allocator, PendingBankEntry& pending) noexcept {
     audio_import::SourceKind kind = audio_import::SourceKind::Unknown;
     audio::DecodedSourceAudio decoded(allocator);
     if (auto decodedSource = audio_import::DecodeImportSource(context, source, decoded, kind);
@@ -94,19 +93,23 @@ Result<void> DecodeBankEntry(AssetImportContext& context, const AssetImportSourc
     }
 
     const uint32 frames = static_cast<uint32>(frames64);
-    if (!pending.raw.TryResize(static_cast<usize>(frames) * BankImportSampleBytes)) {
+    const usize channelBytes = static_cast<usize>(frames) * BankImportSampleBytes;
+    if (!pending.raw.TryResize(channelBytes * channels)) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
-    const float* samples = decoded.Channel(channelIndex % channels);
     // 유한하지 않은 float 표본은 디코더가 이미 막았다(InvalidSource·CorruptData).
-    for (uint32 frame = 0; frame < frames; ++frame) {
-        WriteBankSample(pending.raw.Data() + static_cast<usize>(frame) * BankImportSampleBytes,
-                        samples[frame]);
+    for (uint32 channel = 0; channel < channels; ++channel) {
+        const float* samples = decoded.Channel(channel);
+        uint8* out = pending.raw.Data() + channel * channelBytes;
+        for (uint32 frame = 0; frame < frames; ++frame) {
+            WriteBankSample(out + static_cast<usize>(frame) * BankImportSampleBytes,
+                            samples[frame]);
+        }
     }
 
+    pending.channels = channels;
     pending.sampleRate = decoded.SampleRate();
-    pending.path = source.path;
     if (decoded.PrimingUnknown()) {
         if (auto warned = context.Warn(AssetDiagnosticCode::SourcePrimingUnknown,
                                        static_cast<uint64>(decoded.Codec()));
@@ -120,24 +123,6 @@ Result<void> DecodeBankEntry(AssetImportContext& context, const AssetImportSourc
     }
 
     return Result<void>::Success();
-}
-
-// bank의 index entry의 channelIndex다(아직 없는 entry는 기본 0).
-Result<uint32> EntryChannelIndex(AssetImportContext& context, ObjectHandle bank,
-                                 uint32 index) noexcept {
-    auto borrowed = context.Registry().Resolve<WaveTableBank>(context.Access(), bank);
-    if (!borrowed) {
-        return Result<uint32>::Failure(borrowed.Error());
-    }
-
-    auto value = borrowed.Value().Get();
-    if (!value) {
-        return Result<uint32>::Failure(value.Error());
-    }
-
-    const WaveTableBank& target = *value.Value();
-    return Result<uint32>::Success(
-        index < target.entries.Size() ? target.entries[index].file.channelIndex : 0u);
 }
 
 } // namespace
@@ -171,12 +156,6 @@ Result<void> WaveTableBankImporter::Import(AssetImportContext& context) noexcept
         }
     }
 
-    auto made = context.Output({}, info_.outputType);
-    if (!made) {
-        return Result<void>::Failure(made.Error());
-    }
-
-    const ObjectHandle main = made.Value();
     // 모두 먼저 푼다 — 하나라도 실패하면 bank를 건드리지 않는다.
     Array<PendingBankEntry> pending(allocator);
     if (!pending.TryReserve(sources.Size())) {
@@ -184,21 +163,20 @@ Result<void> WaveTableBankImporter::Import(AssetImportContext& context) noexcept
     }
 
     for (usize at = 0; at < sources.Size(); ++at) {
-        auto channelIndex = EntryChannelIndex(context, main, indices[at]);
-        if (!channelIndex) {
-            return Result<void>::Failure(channelIndex.Error());
-        }
-
         (void)pending.TryPushBack(PendingBankEntry(allocator));
         PendingBankEntry& entry = pending[pending.Size() - 1];
         entry.index = indices[at];
-        if (auto decoded =
-                DecodeBankEntry(context, sources[at], channelIndex.Value(), allocator, entry);
-            !decoded) {
+        if (auto decoded = DecodeBankEntry(context, sources[at], allocator, entry); !decoded) {
             return decoded;
         }
     }
 
+    auto made = context.Output({}, info_.outputType);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    const ObjectHandle main = made.Value();
     Array<BulkDataRef> bulks(allocator);
     if (!bulks.TryReserve(pending.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
@@ -240,11 +218,8 @@ Result<void> WaveTableBankImporter::Import(AssetImportContext& context) noexcept
             target.curve = WaveTableEntryCurve::File;
         }
 
-        if (auto path = target.file.sourcePath.TryAssign(entry.path); !path) {
-            return path;
-        }
-
         target.file.source = bulks[at];
+        target.file.sourceChannels = entry.channels;
         target.file.sourceSampleRate = entry.sampleRate;
     }
 

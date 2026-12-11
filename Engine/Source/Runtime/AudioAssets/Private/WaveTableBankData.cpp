@@ -124,7 +124,8 @@ Result<WaveTableBankRef> DecodeWaveTableBankTables(Allocator& allocator, Span<co
         const auto bitDepth = static_cast<audio::WaveTableBitDepth>(depth);
         const uint32 samples = LoadLittleEndian<uint32>(head + TableCountOffset);
         const float finalValue = LoadFloat(head + TableFinalOffset);
-        if (samples > audio::MaxWaveTableEntrySamples ||
+        // 표본 0개 표는 빌드가 만들지 않는다(f10c 리뷰 — 손상으로 본다).
+        if (samples == 0 || samples > audio::MaxWaveTableEntrySamples ||
             !platform::PlatformMath::IsFinite(finalValue)) {
             return Made::Failure(ErrorCode::CorruptData);
         }

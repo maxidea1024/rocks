@@ -198,6 +198,12 @@ struct TypeEditorMeta {
     Span<const char> prioritizeCategories{};
     // TypeEditFlags다.
     uint32 flags = 0;
+    // 이 타입이 선언한(상속하지 않은) 필드 가운데 편집 블록이 있는 필드의 ID를 선언 순서로 둔
+    // 목록이다(EditorMetadata 1.1절 — 표시 순서 2.2절). 필드 표(TypeSchema::fields)는 안정 ID
+    // 순이라 선언 순서를 여기 싣는다. 기반 클래스 목록을 잇지 않는다 — 소비처(Inspector)가 기반부터
+    // 각 타입의 목록을 잇는다. 비면 순서 정보가 없다(소비처는 필드 표 순서를 쓴다). 등록 검사: 모든
+    // ID가 그 타입 필드 표에 있고 중복이 없다.
+    Span<const Guid> fieldOrder{};
 };
 
 // enum 편집 메타다(EditorMetadata 2.8절). enumeratorHelp는 비었거나 EnumSchema::values와 같은 수·

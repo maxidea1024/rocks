@@ -1,4 +1,5 @@
 #include <MaterialCompiler/MaterialSourceWriter.h>
+#include <MaterialCompiler/MaterialShaderTraitsBuilder.h>
 #include <MaterialSchema/MaterialContextValue.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.generated.h>
 #include <MaterialSchema/Nodes/MaterialAttributes/ShadingModelProperties.h>
@@ -126,6 +127,51 @@ TEST(MaterialSurface_ClassicPreset) {
     CHECK(HasText(source.text.View(), "    s.customData0 = 0.75;\n"));
 }
 
+// ClearCoat 아래 법선 설정(Renderer 32.4절 RS9a2): ClearCoat를 내는 번역만 번역 대상 칸을 읽고(번역
+// 키·결과 공유), 그 값을 생성 정의 CLEAR_COAT_BOTTOM_NORMAL·번역 결과·traits로 낸다. ClearCoat가
+// 없는 번역은 칸을 읽지 않고 정의도 내지 않는다(엔진 셰이더 기본 0).
+TEST(MaterialSurface_ClearCoatBottomNormalSetting) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const MaterialTargetFieldMask field = ToMask(MaterialTargetField::ClearCoatBottomNormal);
+    for (uint32 setting = 0; setting < 2; ++setting) {
+        MaterialTranslationTarget target;
+        target.clearCoatBottomNormal = setting == 1;
+        {
+            GraphFixture fixture(env);
+            const Guid preset = AddPreset(fixture, ShadingModelPreset::ClearCoat);
+            fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+            MaterialTranslation out(env.allocator);
+            REQUIRE(Translate(fixture, Traits(), out, target));
+            REQUIRE(out.succeeded);
+            CHECK((out.consultedTarget & field) != 0);
+            CHECK(out.clearCoatBottomNormal == target.clearCoatBottomNormal);
+            MaterialGeneratedSource source(env.allocator);
+            REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(), TestAssetId,
+                                        MainGraphId, source));
+            CHECK(HasText(source.text.View(),
+                          setting == 1 ? StringView("#define CLEAR_COAT_BOTTOM_NORMAL 1\n")
+                                       : StringView("#define CLEAR_COAT_BOTTOM_NORMAL 0\n")));
+            MaterialShaderTraits traits(env.allocator);
+            REQUIRE(MakeMaterialShaderTraits(out, Traits(), MaterialQualityLevel::None, traits));
+            CHECK(traits.clearCoatBottomNormal == target.clearCoatBottomNormal);
+        }
+
+        GraphFixture fixture(env);
+        const Guid preset = AddPreset(fixture, ShadingModelPreset::DefaultLit);
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        MaterialGeneratedSource source(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out, target));
+        REQUIRE(out.succeeded);
+        CHECK((out.consultedTarget & field) == 0);
+        CHECK(!out.clearCoatBottomNormal);
+        REQUIRE(WriteMaterialSource(env.allocator, out.module, Traits(), TestAssetId, MainGraphId,
+                                    source));
+        CHECK(!HasText(source.text.View(), "CLEAR_COAT_BOTTOM_NORMAL"));
+    }
+}
+
 // 연결된 Normal은 tangent 공간이면 world로 바꿔 정규화한 대표 노멀이고, Surface normal 칸도 같은
 // 값이다.
 TEST(MaterialSurface_RepresentativeNormal) {
@@ -143,11 +189,35 @@ TEST(MaterialSurface_RepresentativeNormal) {
     REQUIRE(normal != nullptr);
     REQUIRE(field != nullptr);
     CHECK(normal->value == field->value);
-    const IrValue& normalized = ValueOf(out, normal->value);
-    CHECK(normalized.op == IrOp::Normalize);
-    const IrValue& world = ValueOf(out, normalized.operands[0]);
+    // tangent 공간 노멀은 UE TransformTangentNormalToWorld(정규화 포함) 하나다(Renderer 30.5절 개정
+    // 136 — decal pass가 decal 법선 변환으로 공급한다).
+    const IrValue& world = ValueOf(out, normal->value);
     CHECK(world.op == IrOp::Extern);
-    CHECK(world.immediate[0] == ContextIndex("TransformTangentVectorToWorld"));
+    CHECK(world.immediate[0] == ContextIndex("TransformTangentNormalToWorld"));
+
+    // world 공간 노멀은 정규화다. DeferredDecal은 tangentSpaceNormal이 거짓이어도 tangent
+    // 공간이다(UE IsTangentSpaceNormal).
+    MaterialTraitsDesc worldSpace = Traits();
+    worldSpace.tangentSpaceNormal = false;
+    MaterialTranslation worldOut(env.allocator);
+    REQUIRE(Translate(fixture, worldSpace, worldOut));
+    REQUIRE(worldOut.succeeded);
+    const IrResult* worldNormal = FindEntry(worldOut, IrEntry::Normal, "Normal");
+    REQUIRE(worldNormal != nullptr);
+    CHECK(ValueOf(worldOut, worldNormal->value).op == IrOp::Normalize);
+    MaterialTraitsDesc decal = Traits(BlendMode::Translucent, MaterialDomain::DeferredDecal);
+    decal.tangentSpaceNormal = false;
+    GraphFixture decalFixture(env);
+    const Guid decalPreset = AddPreset(decalFixture, ShadingModelPreset::DefaultLit);
+    decalFixture.Connect(AddVarying(decalFixture, 0.5f), "Result", decalPreset, "Normal");
+    decalFixture.Connect(decalPreset, "Result", OutputNodeId, "Surface");
+    MaterialTranslation decalOut(env.allocator);
+    REQUIRE(Translate(decalFixture, decal, decalOut));
+    REQUIRE(decalOut.succeeded);
+    const IrResult* decalNormal = FindEntry(decalOut, IrEntry::Normal, "Normal");
+    REQUIRE(decalNormal != nullptr);
+    CHECK(ValueOf(decalOut, decalNormal->value).immediate[0] ==
+          ContextIndex("TransformTangentNormalToWorld"));
 }
 
 // 대표 노멀 경로에 PixelNormal이 닿으면 UE 문구의 순환 오류다. 다른 칸에서 읽는 것은 된다.
@@ -334,21 +404,56 @@ TEST(MaterialSurface_UnsupportedShadingModel) {
     CHECK(HasMessage(out, "Shading model is not supported: PreintegratedSkin"));
 }
 
-// 선행 없는 것: 값이 있는 subsurfaceProfile 속성, Toon 노드, Unlit 색 투과는 그 노드의 늦은
-// 진단이다.
+// 고전 subsurface profile(Renderer 32.6.5절): SubsurfaceProfile 모델은 노드 profile, 비었으면
+// 머티리얼 기본(null asset id — UE bSupportDefaultSSSProfile)이고, profile을 읽지 않는 모델은
+// profile 칸을 내지 않는다.
+TEST(MaterialSurface_ClassicSubsurfaceProfile) {
+    TranslatorEnv env;
+    REQUIRE(env.ready);
+    const Guid asset{0x50524f46ull, 1};
+    const ShadingModelPreset presets[] = {ShadingModelPreset::SubsurfaceProfile,
+                                          ShadingModelPreset::SubsurfaceProfile,
+                                          ShadingModelPreset::DefaultLit};
+    const Guid profiles[] = {asset, Guid{}, asset};
+    for (usize index = 0; index < 3; ++index) {
+        GraphFixture fixture(env);
+        SurfaceFromShadingModelProperties properties;
+        properties.shadingModelOverride = presets[index];
+        properties.subsurfaceProfile.assetId = AssetId{profiles[index]};
+        const Guid preset = fixture.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+        fixture.Connect(preset, "Result", OutputNodeId, "Surface");
+        MaterialTranslation out(env.allocator);
+        REQUIRE(Translate(fixture, Traits(), out));
+        REQUIRE(out.succeeded);
+        const IrResult* result = FindEntry(out, IrEntry::Surface, "SubsurfaceProfile");
+        if (presets[index] == ShadingModelPreset::DefaultLit) {
+            CHECK(result == nullptr);
+            continue;
+        }
+
+        REQUIRE(result != nullptr);
+        const IrValue& value = ValueOf(out, result->value);
+        CHECK(value.op == IrOp::SubsurfaceProfile);
+        CHECK(value.immediate[0] == profiles[index].high);
+        CHECK(value.immediate[1] == profiles[index].low);
+    }
+
+    // 생성 원문은 profile 칸을 SurfaceAttributes에 쓴다.
+    GraphFixture written(env);
+    SurfaceFromShadingModelProperties properties;
+    properties.shadingModelOverride = ShadingModelPreset::SubsurfaceProfile;
+    const Guid preset = written.Add("Material.SurfaceFromShadingModel", env.Save(properties));
+    written.Connect(preset, "Result", OutputNodeId, "Surface");
+    MaterialTranslation out(env.allocator);
+    MaterialGeneratedSource source(env.allocator);
+    REQUIRE(Generate(written, Traits(), out, source));
+    CHECK(HasText(source.text.View(), "s.subsurfaceProfile = "));
+}
+
+// 선행 없는 것: Toon 노드, Unlit 색 투과는 그 노드의 늦은 진단이다.
 TEST(MaterialSurface_PrerequisiteMissing) {
     TranslatorEnv env;
     REQUIRE(env.ready);
-    GraphFixture profile(env);
-    SurfaceFromShadingModelProperties properties;
-    properties.shadingModelOverride = ShadingModelPreset::SubsurfaceProfile;
-    properties.subsurfaceProfile.assetId = AssetId{Guid{0x50524f46ull, 1}};
-    const Guid preset = profile.Add("Material.SurfaceFromShadingModel", env.Save(properties));
-    profile.Connect(preset, "Result", OutputNodeId, "Surface");
-    MaterialTranslation profiled(env.allocator);
-    REQUIRE(Translate(profile, Traits(), profiled));
-    CHECK(HasOnlyErrorAt(profiled, MaterialDiagnosticCode::PrerequisiteMissing, preset));
-
     GraphFixture toon(env);
     const Guid node = toon.Add("Material.SurfaceToon");
     toon.Connect(node, "Result", OutputNodeId, "Surface");

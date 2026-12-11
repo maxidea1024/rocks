@@ -15,6 +15,7 @@
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <PlatformWindow/Window.h>
+#include <Progress/ProgressHub.h>
 #include <SplashScreen/SplashScreen.h>
 #include <UiWindowHost/Rendering/StandaloneShaderHost.h>
 
@@ -52,7 +53,7 @@ constexpr int FeatureLoadFailed = 25;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
-constexpr rocks::StringView StrataFeatureModules[] = {"AssetBrowser"};
+constexpr rocks::StringView StrataFeatureModules[] = {"AssetBrowser", "LevelEditor", "Inspector"};
 
 // 위치 인자(`--`로 시작하지 않는 것)다 — 프로젝트 폴더 또는 `.rocksproject`(22장 STD43). 없으면 빈
 // 값, 둘 이상이면 Error와 실패다.
@@ -111,6 +112,35 @@ SelectGraphicsBackend(rocks::Span<const rocks::StringView> arguments) noexcept {
 
     return rocks::Result<rocks::graphics::Backend>::Success(DefaultGraphicsBackend);
 }
+
+// 호스트 범위 진행 중계다(Docs/Design/RocksStrata 28장 STD98, ProgressReporting 7.1절). 켜지
+// 못하면 Warning이고 끄지 않는다.
+class StrataProgressHub {
+public:
+    explicit StrataProgressHub(rocks::Allocator& allocator) noexcept {
+        auto started = rocks::ProgressHub::Get().Initialize(allocator, {});
+        if (!started) {
+            rocks::Log::Warning(rocks::editor::LogRocksStrata,
+                                "The progress hub could not start ({Error}); progress is not shown",
+                                rocks::ErrorCodeName(started.Error()));
+            return;
+        }
+
+        running_ = true;
+    }
+
+    ~StrataProgressHub() noexcept {
+        if (running_) {
+            rocks::ProgressHub::Get().Shutdown();
+        }
+    }
+
+    StrataProgressHub(const StrataProgressHub&) = delete;
+    StrataProgressHub& operator=(const StrataProgressHub&) = delete;
+
+private:
+    bool running_ = false;
+};
 
 bool CanHideSplash(void* splash) noexcept {
     return static_cast<rocks::splash::SplashScreen*>(splash)->CanHide();
@@ -270,6 +300,9 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
 
         args.projectDirectory = projectDirectory.View();
     }
+    // 진행 중계를 켠다(Docs/Design/RocksStrata 28장 STD98 — 시작 화면보다 먼저 켜고 셸이 끝난 뒤
+    // 끈다). 켜지 못해도 시작은 계속한다(진행만 보이지 않는다).
+    StrataProgressHub progressHub(context.DefaultAllocator());
     // 시작 화면은 부트 맨 앞에 띄우고 셸이 주 창 첫 프레임 뒤 닫는다(16.14절). 셸까지 가지 못하고
     // 끝나면 소멸자가 닫는다.
     rocks::Optional<rocks::splash::SplashScreen> splash =

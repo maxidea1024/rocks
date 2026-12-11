@@ -272,8 +272,8 @@ TEST(WorldReflection_TypesAreWorldOnlyReflectedClasses) {
         // Actor 이벤트 필드 셋(actorHit·actorOverlapBegan·actorOverlapEnded — PhysicsModule
         // 7.1.14절)이 더해졌다(파생은 상속 필드를 함께 센다).
         // Level: actors·name + 실행 중 생성 목록 spawnedActors(Transient — Prefab 12.2.1절) + 배치
-        // 기록 placements(Prefab 14.7절).
-        {ObjectTypeIdOf<Level>(), TypeId{}, 4},
+        // 기록 placements(Prefab 14.7절) + 펼친 노드 참조 행 expandedReferences(Prefab 14.8절).
+        {ObjectTypeIdOf<Level>(), TypeId{}, 5},
         {ObjectTypeIdOf<Actor>(), TypeId{}, 9 + ActorEditorFields},
         {ObjectTypeIdOf<Component>(), TypeId{}, 3},
         // SceneComponent: relativeTransform + CM0b 부착·절대·Mobility·가시성 8개(23.3절) + 상속

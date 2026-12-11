@@ -1,5 +1,6 @@
 #pragma once
 
+#include <Base/NumericLimits.h>
 #include <Core/Assert.h>
 #include <Core/Traits.h>
 #include <Platform/PlatformMath.h>
@@ -14,9 +15,24 @@ namespace rocks::math {
 // Rotator는 도(degree, UE Rotator.h:24), 삼각함수·축-각 quaternion·두 벡터 사이 각은 라디안(UE
 // GenericPlatformMath.h:521-522, Quat.h:912-921). 함수 이름이나 주석에 단위를 적는다.
 // 허용 오차가 필요한 함수는 오차를 호출자가 명시한다. 모든 검사에 쓰는 전역 epsilon은 없다.
-// float/double 외 타입은 지원하지 않는다.
+// 부동소수 함수는 float/double만 받는다. Min·Max·Clamp·Square는 정수(bool 제외)도, Abs·Sign은
+// 부호 있는 정수도 받는다(UE TGenericPlatformMath·FMath 템플릿과 같다 —
+// Docs/Design/CoreDetailedSpec G01). 인자 타입이 섞이면 추론되지 않으므로 Max<uint32>(a, 1)처럼
+// 타입을 정한다.
 template <typename T>
 inline constexpr bool IsFloatingPointV = IsSameV<T, float> || IsSameV<T, double>;
+
+// 비교·선택 함수가 받는 정수다(bool은 값 비교 의미가 없어 뺀다).
+template <typename T>
+inline constexpr bool IsScalarIntegerV = IsIntegralV<T> && !IsSameV<T, bool>;
+
+template <typename T>
+inline constexpr bool IsScalarV = IsFloatingPointV<T> || IsScalarIntegerV<T>;
+
+// 부호가 있는 scalar다(Abs·Sign).
+template <typename T>
+inline constexpr bool IsSignedScalarV =
+    IsFloatingPointV<T> || (IsScalarIntegerV<T> && IsSignedV<T>);
 
 template <typename T>
     requires IsFloatingPointV<T>
@@ -55,10 +71,16 @@ constexpr bool IsFinite(T value) noexcept {
     return platform::PlatformMath::IsFinite(value);
 }
 
+// 정수의 최솟값(NumericLimits<T>::Min())은 양수로 나타낼 수 없어 계약 위반(Fatal)이다.
 template <typename T>
-    requires IsFloatingPointV<T>
+    requires IsSignedScalarV<T>
 constexpr T Abs(T value) noexcept {
-    return platform::PlatformMath::Abs(value);
+    if constexpr (IsFloatingPointV<T>) {
+        return platform::PlatformMath::Abs(value);
+    } else {
+        ROCKS_ASSERT(value != NumericLimits<T>::Min());
+        return value < static_cast<T>(0) ? static_cast<T>(-value) : value;
+    }
 }
 
 template <typename T>
@@ -69,20 +91,29 @@ constexpr T CopySign(T magnitude, T sign) noexcept {
 
 // (a < b) ? a : b. NaN이 섞이면 b를 반환하므로 NaN 검사를 대신하지 않는다.
 template <typename T>
-    requires IsFloatingPointV<T>
+    requires IsScalarV<T>
 constexpr T Min(T a, T b) noexcept {
-    return platform::PlatformMath::Min(a, b);
+    if constexpr (IsFloatingPointV<T>) {
+        return platform::PlatformMath::Min(a, b);
+    } else {
+        return a < b ? a : b;
+    }
 }
 
+// (a > b) ? a : b. NaN이 섞이면 b를 반환한다.
 template <typename T>
-    requires IsFloatingPointV<T>
+    requires IsScalarV<T>
 constexpr T Max(T a, T b) noexcept {
-    return platform::PlatformMath::Max(a, b);
+    if constexpr (IsFloatingPointV<T>) {
+        return platform::PlatformMath::Max(a, b);
+    } else {
+        return b < a ? a : b;
+    }
 }
 
 // minimum <= maximum이 전제다(위반은 Fatal). value가 NaN이면 NaN을 그대로 반환한다.
 template <typename T>
-    requires IsFloatingPointV<T>
+    requires IsScalarV<T>
 constexpr T Clamp(T value, T minimum, T maximum) noexcept {
     ROCKS_ASSERT(minimum <= maximum);
     if (value < minimum) {
@@ -94,15 +125,16 @@ constexpr T Clamp(T value, T minimum, T maximum) noexcept {
     return value;
 }
 
+// 정수 오버플로는 호출자 몫이다(UE와 같다).
 template <typename T>
-    requires IsFloatingPointV<T>
+    requires IsScalarV<T>
 constexpr T Square(T value) noexcept {
     return value * value;
 }
 
 // -1, 0, +1을 반환한다. ±0은 +0, NaN은 NaN이다.
 template <typename T>
-    requires IsFloatingPointV<T>
+    requires IsSignedScalarV<T>
 constexpr T Sign(T value) noexcept {
     if (value > static_cast<T>(0)) {
         return static_cast<T>(1);
@@ -110,7 +142,11 @@ constexpr T Sign(T value) noexcept {
     if (value < static_cast<T>(0)) {
         return static_cast<T>(-1);
     }
-    return IsNaN(value) ? value : static_cast<T>(0);
+    if constexpr (IsFloatingPointV<T>) {
+        return IsNaN(value) ? value : static_cast<T>(0);
+    } else {
+        return static_cast<T>(0);
+    }
 }
 
 // t=0이면 정확히 a, t=1이면 정확히 b를 반환한다. 그 밖에는 a + (b - a) * t이며 [0,1] 밖은

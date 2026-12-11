@@ -1,6 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Core/Result.h>
+#include <MaterialSchema/SubsurfaceProfileSettings.h>
+#include <Object/AssetId.h>
 #include <RenderData/RenderMaterialDesc.h>
 
 // 머티리얼 렌더 캐시 항목의 상태·표시 값이다(Docs/Design/Renderer 23.7절 RS0b4b —
@@ -27,6 +30,25 @@ struct MaterialRenderInfo {
     MaterialRenderState state = MaterialRenderState::Loading;
     ErrorCode error = ErrorCode::None;
     const render::RenderMaterialDesc* desc = nullptr;
+    // desc.textures 칸마다 텍스처 에셋 id다(null이면 텍스처 없음 — 요청 실패 칸 포함). desc와 같은
+    // 수명이다(Ready일 때만). UI 에셋 brush가 칸마다 자기 텍스처 기록을 잇는 데 쓴다(Docs/Design/
+    // UiToolkit 41.16절 6항).
+    Span<const AssetId> textureAssets;
+    // textureAssets 칸마다 텍스처 요청 오류다(None이면 요청함 또는 원래 없는 칸). 요청이 실패한
+    // 칸은 textureAssets가 null이고 여기 오류가 있다 — 장면은 그 텍스처 없이 그리고, UI 에셋
+    // brush는 그 머티리얼을 Failed로 둔다(41.16절 6항). 수명은 textureAssets와 같다.
+    Span<const ErrorCode> textureErrors;
+    // artifact 주인 번호 공간 순 subsurface profile 에셋과 그 값이다(ResolveMaterialReferenceTables
+    // subsurfaceProfiles — Docs/Design/Renderer 32.6.12절). 렌더러 profile id는 장면 연결이 매긴다
+    // (RenderSceneConnection): desc는 subsurfaceProfileCount만 채우고 subsurfaceProfiles는 비워
+    // 두므로, profile이 있는 머티리얼의 desc를 그대로 렌더러에 넘기면 InvalidArgument(수 불일치)다
+    // — id를 채운 복사본을 넘긴다. 수명은 textureAssets와 같다.
+    Span<const AssetId> subsurfaceProfileAssets;
+    Span<const material::SubsurfaceProfileSettings> subsurfaceProfileSettings;
+    // 인스턴스 profile override다(ResolveMaterialSubsurfaceProfileOverride — null이면 없음).
+    // subsurfaceProfileOverrideSettings는 override가 있을 때만 가리킨다.
+    AssetId subsurfaceProfileOverride;
+    const material::SubsurfaceProfileSettings* subsurfaceProfileOverrideSettings = nullptr;
 };
 
 } // namespace rocks

@@ -1,6 +1,6 @@
-struct SphereCollider { }
+struct SphereComponent { }
 
-fn G(c: SphereCollider) { _ = c; }
+fn G(c: SphereComponent) { _ = c; }
 
 class D : ScriptableComponent {
     var Owner: int;

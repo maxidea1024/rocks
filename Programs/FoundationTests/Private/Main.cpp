@@ -355,7 +355,7 @@ static int RunTestRunner(int argc, const char* const* argv) {
                        control[22] <= '7' && control[23] == '\0') {
                 return test::RunFileNegativeControl(static_cast<uint32>(control[22] - '0'));
             } else if (strncmp(control, "math-invalid-", 13) == 0 && control[13] >= '0' &&
-                       control[13] <= '7' && control[14] == '\0') {
+                       control[13] <= '8' && control[14] == '\0') {
                 return test::RunMathNegativeControl(static_cast<uint32>(control[13] - '0'));
             } else if (strcmp(control, "optional-empty-value") == 0) {
                 return test::RunOptionalEmptyValueControl();

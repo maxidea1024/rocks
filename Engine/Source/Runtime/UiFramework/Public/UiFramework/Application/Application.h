@@ -10,10 +10,12 @@
 #include <UiCore/HitGrid.h>
 #include <UiCore/LinkService.h>
 #include <UiCore/ModalWindowService.h>
+#include <UiCore/SystemModalService.h>
 #include <UiCore/ScreenColorService.h>
 #include <UiCore/WindowAttentionService.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Application/AccessibleNode.h>
+#include <UiFramework/Application/InputPreview.h>
 #include <UiCore/FocusCause.h>
 #include <UiCore/NavigationConfig.h>
 #include <UiCore/StyleRegistry.h>
@@ -26,6 +28,7 @@ namespace rocks::ui {
 inline constexpr uint32 ExternalDragPointerId = NumericLimits<uint32>::Max() - 1;
 
 class NotificationList;
+class UiAssetResolver;
 
 // BuildWindowRegionMap의 작업량이다(Docs/Design/UiToolkit 19.5절 — 선형 상한 시험·진단용).
 struct WindowRegionMapStats {
@@ -124,6 +127,9 @@ public:
     // 모달 창 서비스를 단다(Docs/Design/UiToolkit 41.3절 — 빈 포인터면 뗀다). OpenModalWindow·
     // CloseModalWindow가 쓴다.
     Result<void> SetModalWindowService(SharedPtr<ModalWindowService> service) noexcept;
+    // 시스템 모달 서비스를 단다(Docs/Design/RocksStrata 23장 STD59 — 빈 포인터면 뗀다). 요소가
+    // FindUiHostServices()->SystemModal()로 OS 모달 대화상자를 맡긴다.
+    Result<void> SetSystemModalService(SharedPtr<SystemModalService> service) noexcept;
     // 이 창의 알림 목록이다(Docs/Design/UiToolkit 41.2절 — UE FSlateNotificationManager). 앱이 창
     // 루트 Overlay 맨 위에 둔 목록을 약하게 단다(빈 포인터면 뗀다). NotificationList::Find가 쓴다.
     void SetNotificationList(const SharedPtr<NotificationList>& list) noexcept;
@@ -143,6 +149,17 @@ public:
     // atlas를 비워 Revision이 바뀌면 다음 그리기 갱신이 테마 revision을 올려 캐시를 모두 다시
     // 만든다.
     void SetVectorImageResolver(VectorImageResolver* resolver) noexcept;
+
+    // UI 에셋 해석기를 단다(Docs/Design/UiToolkit 41.16절 4항 — Image::SetAssetBrush가 lease를
+    // 얻는다). 소유하지 않는다. 대상이 바뀌면 스타일 revision이 올라 이미 붙은 Image가 다음
+    // 측정에서 다시 얻는다. 해석기 Revision이 바뀌면 다음 PrepareLayout 앞에서 전체를 다시
+    // 측정한다(3항). 호스트는 해석기를 부수기 전에 null로 뗀다. 오류: 호스트 묶음 할당 실패
+    // OutOfMemory.
+    //
+    // 사용 예:
+    //   (void)app.SetAssetResolver(&assetBrushes);   // 종료: app.SetAssetResolver(nullptr)
+    Result<void> SetAssetResolver(UiAssetResolver* resolver) noexcept;
+    UiAssetResolver* GetAssetResolver() const noexcept;
 
     // 변경된 배치를 반영하고 목록을 새로 기록한다. 지역 CachePanel의 기록은 재사용한다.
     Result<void> BuildPaintList(const Geometry& geometry, float layoutScale,
@@ -164,6 +181,14 @@ public:
     // 더하면 AlreadyExists다. 목록 소유자가 사라지기 전에 RemoveWindowCommands로 뗀다.
     Result<void> AddWindowCommands(const SharedPtr<CommandList>& commands) noexcept;
     void RemoveWindowCommands(const CommandList& commands) noexcept;
+    // 마지막으로 키를 보냈거나 포인터를 누른 사용자다(처음엔 0 — UE
+    // FSlateApplication::GetUserIndexForKeyboard). 명령 동작(CommandAction)은 사용자 인자를 받지
+    // 않으므로, 초점·편집 상자를 열 사용자가 필요한 동작이 이것을 읽는다(키 명령이면 그 키의
+    // 사용자, 메뉴 클릭이면 누른 사용자 — Docs/Design/RocksStrata 26장 STD88).
+    uint32 LastInputUser() const noexcept {
+        return lastInputUser_;
+    }
+
     bool IsControlDown(uint32 userId) const noexcept;
     bool IsShiftDown(uint32 userId) const noexcept;
     bool IsAltDown(uint32 userId) const noexcept;
@@ -318,6 +343,43 @@ public:
     using PressObserver = Delegate<bool(const PointerEvent&, Element*)>;
     Result<uint64> AddPressObserver(PressObserver&& observer) noexcept;
     void RemovePressObserver(uint64 id) noexcept;
+
+    // 입력 전처리기다(Docs/Design/UiToolkit 44.2절 — UE
+    // FSlateApplication::RegisterInputPreProcessor). RoutePointer(Within)·RouteKey(Within)가
+    // 끌기·hover·명령·포커스 경로보다 먼저 등록 순서로 부르고, 하나라도 true를 돌려주면 그 사건을
+    // 소비한다(라우팅은 처리됨을 돌려주고 아무 상태도 바꾸지 않는다). 알림 중 붙이기는 Busy, 떼기는
+    // 그 사건부터 부르지 않는다. 알림 중 다시 들어온 라우팅은 전처리기를 부르지 않는다. 오류: 빈
+    // delegate InvalidArgument, 할당 실패.
+    //
+    // 사용 예(요소 고르기 — 누름을 삼키고 맞은 요소를 고른다):
+    //   auto id = app.AddInputPreprocessor(Application::InputPreprocessor::CreateLambda(
+    //       [&app, this](const InputPreview& input) noexcept {
+    //           if (!input.pointer || input.pointer->type != PointerEventType::Down) {
+    //               return false;
+    //           }
+    //           Pick(app.HitTest(input.pointer->position));
+    //           return true;
+    //       }));
+    //   ...
+    //   app.RemoveInputPreprocessor(id.Value());
+    using InputPreprocessor = Delegate<bool(const InputPreview&)>;
+    Result<uint64> AddInputPreprocessor(InputPreprocessor&& preprocessor) noexcept;
+    void RemoveInputPreprocessor(uint64 id) noexcept;
+
+    // 진단 강조다(Docs/Design/UiToolkit 44.3절 — UE 반사기 VisualizePickAsRectangles). target의 창
+    // geometry에 테두리 한 겹(DebugHighlightThickness, 테마 Select 색)을 내용 위에 그린다(입력
+    // 없음). target을 anchor로 한 닫히지 않는 팝업 층이고, 그리기 전에 target이 사라졌거나 루트
+    // 아래가 아니면 지운다. 같은 target이면 아무 일도 없고, 빈 target은 지우기다. 오류: target이 이
+    // 앱 루트 아래가 아님 NotFound, 팝업 붙이기·할당 오류(강조 없음).
+    //
+    // 사용 예:
+    //   (void)app.SetDebugHighlight(WeakPtr<Element>(picked));
+    //   ...
+    //   app.ClearDebugHighlight();
+    Result<void> SetDebugHighlight(const WeakPtr<Element>& target) noexcept;
+    void ClearDebugHighlight() noexcept;
+    // 강조 중인 요소다(없거나 사라졌으면 빈 포인터).
+    SharedPtr<Element> DebugHighlightTarget() const noexcept;
 
     // 창 포커스 상실 등으로 포인터 입력이 중단되면 모든 capture를 해제한다.
     void CancelAllPointers() noexcept;
@@ -734,6 +796,23 @@ private:
     Array<PressObserverEntry> pressObservers_;
     uint64 nextPressObserver_ = 1;
     bool notifyingPress_ = false;
+    struct InputPreprocessorEntry {
+        uint64 id;
+        InputPreprocessor preprocessor;
+        bool removed;
+    };
+    // 사건을 전처리기들에 보인다. 하나라도 소비하면 true다(알림 중 재진입은 false).
+    bool PreviewInput(const InputPreview& input) noexcept;
+    Array<InputPreprocessorEntry> inputPreprocessors_;
+    uint64 nextInputPreprocessor_ = 1;
+    bool previewingInput_ = false;
+    // 진단 강조 층·대상이다(44.3절). 층이 없으면 강조가 없다.
+    SharedPtr<Element> debugHighlightLayer_;
+    WeakPtr<Element> debugHighlightTarget_;
+    // 배치 전에 강조 대상을 본다(사라졌거나 루트에서 떨어졌거나 층이 닫혔으면 지운다).
+    void PruneDebugHighlight() noexcept;
+    // 배치 뒤·그리기 전에 대상 geometry가 앞 그리기와 다르면 층을 다시 그린다.
+    void RepaintMovedDebugHighlight() noexcept;
     SharedPtr<CommandList> globalCommands_;
     Array<SharedPtr<CommandList>> windowCommands_;
     Array<UserNavigation> navigationConfigs_;
@@ -741,6 +820,7 @@ private:
     Result<KeyChord> UpdateChord(uint32 userId, const input::InputEvent& event) noexcept;
     bool ProcessCommands(const Element* scope, KeyChord chord, bool repeat) const noexcept;
     uint64 focusVersion_ = 0;
+    uint32 lastInputUser_ = 0;
     bool cancelling_ = false;
     bool focusChanging_ = false;
     Array<DeferredFocusRelease> deferredFocus_;

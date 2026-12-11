@@ -2,6 +2,8 @@
 
 #include "ScreenHost.h"
 
+#include <Base/Guid.h>
+#include <Core/Math/Transform.h>
 #include <Core/Containers/Span.h>
 #include <Core/Memory/Allocator.h>
 #include <Core/Text/StringView.h>
@@ -17,6 +19,9 @@ struct EngineHostOptions {
     // 창을 열고 키보드·마우스·게임패드 입력을 첫 LocalPlayer로 넘긴다(Docs/Design/EngineRuntime
     // 21.5절). 실제 시간 delta로 돈다.
     bool window = false;
+    // 카메라 앞에 자기 재질 슬롯으로 표시할 쿠킹된 정적 메시다.
+    rocks::Guid previewMesh{};
+    rocks::Transform previewPlacement{rocks::Quatd::Identity(), {400, 0, 0}, rocks::Vec3d::One()};
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
     const char* configPath = nullptr;

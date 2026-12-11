@@ -95,7 +95,7 @@ uint32 GetActorLedgerEntry(ObjectHandle actor) const noexcept;  // 없으면 0
 
 - 통지는 칸이 0이 아닌 Actor의 **레코드를 지울 때** 한 번이다(정리 단계 — 파괴 요청 때가 아니다. Spawn 실패 정리·구간 실패 파괴·World Shutdown의 전체 파괴 포함). Component는 소유 Actor와 함께 죽으므로 세지 않는다(3.9절).
 - 통지 안에서는 World 구조를 바꾸지 않는다(계수만 — AssetLease 반납은 된다). 칸은 Record가 성공한 뒤에 쓰므로 Record 실패의 되돌리기(`ForgetActorBatch`)는 통지하지 않는다(그때 칸이 0이다).
-- 묶기는 Game 스레드, hook 밖이다(hook 안 `Busy`, 종료 이후 `ShuttingDown`, null 함수 `InvalidArgument`). 풀기(void)는 hook 안·Shutdown 뒤(WorldSubsystem `Deinitialize`는 Shutdown의 HookScope 안이다)에도 되고, 통지 콜백 안에서만 부르지 않는다(호출자 계약).
+- 묶기는 Game 스레드, hook 밖이다(hook 안 `Busy`, 종료 이후 `ShuttingDown`, null 함수 `InvalidArgument`). 예외로 WorldSubsystem `Initialize` 구간(그 HookScope 깊이)에서는 된다 — Subsystem이 PrefabWorld를 쥐는 자리다(11-Pf5Placement 14.7절 PF5e3). 그 안의 더 깊은 hook은 Busy다. 풀기(void)는 hook 안·Shutdown 뒤(WorldSubsystem `Deinitialize`는 Shutdown의 HookScope 안이다)에도 되고, 통지 콜백 안에서만 부르지 않는다(호출자 계약).
 - 이름은 게임플레이 태그(`WorldTags`)와 겹치지 않게 "장부 칸(ledger entry)"이라 한다.
 
 ### 12.3 WorldBody·Core 보강(PF3b)

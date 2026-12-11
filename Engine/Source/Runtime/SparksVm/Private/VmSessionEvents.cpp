@@ -216,7 +216,52 @@ void VmSession::DiscardQueued(Item& item) noexcept {
     item.publisher = 0;
 }
 
+bool VmSession::AddListener(uint64 publisher) noexcept {
+    auto slot = listeners_.FindOrAdd(publisher, uint32{0});
+    if (!slot) {
+        return false;
+    }
+
+    ++*slot.Value().value;
+    return true;
+}
+
+void VmSession::DropListener(uint64 publisher) noexcept {
+    uint32* count = listeners_.Find(publisher);
+    if (count == nullptr) {
+        if (listenersExact_) {
+            platform::Fatal("Sparks listener count underflow");
+        }
+
+        return; // 색인을 버린 뒤다(HasListeners가 늘 참)
+    }
+
+    if (--*count == 0) {
+        static_cast<void>(listeners_.Erase(publisher));
+    }
+}
+
+void VmSession::RecountListeners() noexcept {
+    listeners_.Clear();
+    listenersExact_ = true;
+    bool counted = true;
+    for (const Connection& connection : connections_) {
+        counted = counted && AddListener(connection.publisher);
+    }
+
+    for (const Wait& wait : waits_) {
+        counted = counted && (!wait.listening || AddListener(wait.publisher));
+    }
+
+    if (!counted) {
+        // 할당 실패: 색인을 버린다 — HasListeners가 늘 참이라 host가 거르지 않을 뿐이다.
+        listeners_.Clear();
+        listenersExact_ = false;
+    }
+}
+
 void VmSession::NoteConnectionRemoved(const Connection& connection) noexcept {
+    DropListener(connection.publisher);
     if (connection.binding == 0 || host_ == nullptr) {
         return;
     }
@@ -252,6 +297,44 @@ VmFaultKind VmSession::EnqueueFromScript(const VmLinkedModule& module, uint32 ev
 
 VmFaultKind VmSession::NoteWrite(uint32 instance, const VmLinkedModule& module, uint32 fieldRef,
                                  uint32 bank, uint32 at, uint32 slots, ErrorCode& error) noexcept {
+    return RecordWrite(instance, module.keys_[fieldRef], bank, at, slots, error);
+}
+
+Result<void> VmSession::NoteExternalWrite(uint32 instance, const VmEventKey& key, uint32 bank,
+                                          uint32 at, uint32 slots) noexcept {
+    if (closed_ || instance >= instances_.Size() || !instances_[instance].attached) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Instance& entry = instances_[instance];
+    const usize size = bank == VmEventScalarBank ? entry.scalars.Size()
+                       : bank == VmEventRefBank  ? entry.refs.Size()
+                       : bank == VmEventBufBank  ? entry.buffers.Size()
+                                                 : 0;
+    const uint32 count = bank == VmEventBufBank ? 1 : slots;
+    if (count == 0 || at > size || count > size - at) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 실행 밖이면 새 루트다(RecordWrite가 지금 루트를 쓰므로 판정 구간 밖에 두지 않는다).
+    const uint64 outerRoot = currentRoot_;
+    ErrorCode error = ErrorCode::None;
+    const VmFaultKind fault = RecordWrite(instance, key, bank, at, count, error);
+    if (!execution_.running_) {
+        currentRoot_ = outerRoot;
+    }
+
+    if (error != ErrorCode::None) {
+        return Result<void>::Failure(error);
+    }
+
+    // 엔진발 쓰기의 상한 fault는 낼 명령이 없다: Changed만 버리고 센다(e2-D3).
+    droppedNativeEvents_ += fault != VmFaultKind::None ? 1 : 0;
+    return Result<void>::Success();
+}
+
+VmFaultKind VmSession::RecordWrite(uint32 instance, const VmEventKey& key, uint32 bank, uint32 at,
+                                   uint32 slots, ErrorCode& error) noexcept {
     for (const Write& write : writes_) {
         if (write.instance == instance && write.bank == bank && write.at == at) {
             return VmFaultKind::None; // 조각에서 처음 쓴 것만(시작 값)
@@ -259,21 +342,23 @@ VmFaultKind VmSession::NoteWrite(uint32 instance, const VmLinkedModule& module, 
     }
 
     Write write;
+    VmFaultKind fault = VmFaultKind::None;
     // Changed 자리를 첫 쓰기에서 확보한다(SL 5.3절 — 순서는 첫 쓰기 시점, 큐 상한·연쇄 상한은 이
     // 쓰기의 fault). 활성 instance이고 억제 문맥(초기화·Awake·Enable·Disable·Destroy)이 아닐 때만.
+    // 상한 fault여도 시작 값은 기록한다(원천 다시 연결은 상한과 상관없다 — 18절 e2-D3; SETF는
+    // fault로 조각이 끝나고 기록은 그 끝에서 판정된다).
     if (!suppressChanged_ && instances_[instance].enabled) {
         const uint64 root = currentRoot_ == 0 ? nextRoot_++ : currentRoot_;
         currentRoot_ = root;
-        const VmFaultKind fault =
-            Enqueue(instances_[instance].handle, module.keys_[fieldRef], &module, NoBytecodeIndex,
-                    currentDepth_ + 1, root, Span<const uint64>(), Span<const uint64>(),
-                    Span<VmBuffer* const>(), error);
-        if (fault != VmFaultKind::None || error != ErrorCode::None) {
+        fault = Enqueue(instances_[instance].handle, key, nullptr, NoBytecodeIndex,
+                        currentDepth_ + 1, root, Span<const uint64>(), Span<const uint64>(),
+                        Span<VmBuffer* const>(), error);
+        if (error != ErrorCode::None) {
             return fault;
         }
 
-        write.reserved = true;
-        write.item = queue_.Size() - 1;
+        write.reserved = fault == VmFaultKind::None;
+        write.item = write.reserved ? queue_.Size() - 1 : 0;
     }
 
     // 자리를 확보했으면 시작 값 기록 실패는 할당 오류다(자리를 취소한다).
@@ -287,8 +372,7 @@ VmFaultKind VmSession::NoteWrite(uint32 instance, const VmLinkedModule& module, 
     };
     Instance& entry = instances_[instance];
     write.instance = instance;
-    write.module = &module;
-    write.fieldRef = fieldRef;
+    write.key = key;
     write.bank = bank;
     write.at = at;
     write.slots = slots;
@@ -317,7 +401,7 @@ VmFaultKind VmSession::NoteWrite(uint32 instance, const VmLinkedModule& module, 
         return unreserve();
     }
 
-    return VmFaultKind::None;
+    return fault;
 }
 
 void VmSession::DropWrites(uint32 instance) noexcept {
@@ -401,6 +485,13 @@ Result<void> VmSession::Reconnect(uint32 instance, const VmEventKey& field, uint
 }
 
 Result<void> VmSession::EndFragment() noexcept {
+    // host가 조각 동안 바뀐 엔진 값을 판정해 넣는다(18절 e1b — 그 안의 PostNative는 실행 중 길).
+    if (host_ != nullptr && !closed_ && !fragmentHook_) {
+        fragmentHook_ = true;
+        host_->OnFragmentEnded(suppressChanged_);
+        fragmentHook_ = false;
+    }
+
     // Changed: 시작 값과 끝 값이 다르면 항목을 넣는다(억제 문맥이 아니면). 원천 필드가 바뀐 연결은
     // 다시 푼다.
     Result<void> status = Result<void>::Success();
@@ -446,7 +537,7 @@ Result<void> VmSession::EndFragment() noexcept {
             const Write& write = writes_[index];
             if (write.changed && write.instance < instances_.Size() &&
                 instances_[write.instance].attached && instances_[write.instance].enabled) {
-                status = Reconnect(write.instance, write.module->keys_[write.fieldRef], phase);
+                status = Reconnect(write.instance, write.key, phase);
             }
         }
     }
@@ -628,8 +719,12 @@ Result<void> VmSession::Connect(uint32 instance, const VmLinkedModule* only, uin
             }
 
             // 새 발행자를 끝에 더한다(이 instance의 연결 수는 한 번 세고 더할 때마다 올린다).
-            // host가 묶은 엔진 Event면 더할 때 host에 알린다(d1-D3).
-            const uint64 binding = changed ? 0 : module.hosts_[handler.eventRef].id;
+            // host가 묶은 엔진 Event면 더할 때 host에 알린다(d1-D3). 감시 엔진 필드의 Changed는
+            // host Changed 원천이다(Sparks 필드는 0 — 18절 e1-D3).
+            const uint64 binding =
+                changed
+                    ? module.hosts_[bytecode.handlerPaths[handler.firstPath + sourceCount]].changes
+                    : module.hosts_[handler.eventRef].id;
             uint32 mine = 0;
             for (const Connection& other : connections_) {
                 mine += other.subscriber == instance ? 1 : 0;
@@ -666,18 +761,22 @@ Result<void> VmSession::Connect(uint32 instance, const VmLinkedModule* only, uin
                 connection.handler = index;
                 connection.fromArray = fromArray;
                 connection.binding = binding;
+                connection.changed = changed;
                 // 용량을 먼저 확보하고 통지가 성공한 뒤 넣는다(통지 짝 — d1-D3).
-                if (!connections_.TryEnsureCapacity(connections_.Size() + 1)) {
+                if (!connections_.TryEnsureCapacity(connections_.Size() + 1) ||
+                    !AddListener(publisher)) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
 
                 if (binding != 0 && host_ != nullptr) {
                     if (deferEventRemovals_ &&
                         !reloadAdds_.TryEnsureCapacity(reloadAdds_.Size() + 1)) {
+                        DropListener(publisher);
                         return Result<void>::Failure(ErrorCode::OutOfMemory);
                     }
 
                     if (auto noticed = host_->OnEventConnected(publisher, binding, key); !noticed) {
+                        DropListener(publisher);
                         return noticed;
                     }
 
@@ -707,7 +806,9 @@ void VmSession::Disconnect(uint32 instance) noexcept {
     usize kept = 0;
     for (usize at = 0; at < connections_.Size(); ++at) {
         const Connection connection = connections_[at];
-        const bool keepPublished = connection.binding != 0;
+        // host Changed 연결은 발행자와 함께 지운다(인자 없는 Changed의 늦은 전달은 뜻이 없다 —
+        // 18절 e1-D3).
+        const bool keepPublished = connection.binding != 0 && !connection.changed;
         if (connection.subscriber != instance &&
             (connection.publisher != handle || keepPublished)) {
             connections_[kept++] = connection;
@@ -1004,6 +1105,45 @@ Result<void> VmSession::OpenPhase() noexcept {
     return drained;
 }
 
+bool VmSession::ValuesSame(const VmBuffer* left, const VmBuffer* right) noexcept {
+    return VmValuesEqual(left, right);
+}
+
+bool VmSession::ChangedPublishable(uint64 publisher) const noexcept {
+    const uint32 instance = Find(publisher);
+    return instance == NoBytecodeIndex || instances_[instance].enabled;
+}
+
+Result<void> VmSession::ReadHostField(uint64 object, uint64 binding, Span<uint64> scalars,
+                                      Span<uint64> refs, Span<VmBuffer*> buffers) noexcept {
+    for (VmBuffer*& buffer : buffers) {
+        buffer = nullptr;
+    }
+
+    if (closed_ || host_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    VmHostCall call;
+    call.binding_ = binding;
+    call.scalars_ = scalars;
+    call.refs_ = refs;
+    call.buffers_ = buffers;
+    call.execution_ = &execution_;
+    const VmFaultKind fault = host_->GetField(call, object);
+    if (fault == VmFaultKind::None && call.Error() == ErrorCode::None) {
+        return Result<void>::Success();
+    }
+
+    for (VmBuffer*& buffer : buffers) {
+        execution_.Release(buffer);
+        buffer = nullptr;
+    }
+
+    return Result<void>::Failure(call.Error() != ErrorCode::None ? call.Error()
+                                                                 : ErrorCode::InvalidArgument);
+}
+
 Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
                                    Span<const uint64> scalars, Span<const uint64> refs,
                                    Span<VmBuffer* const> buffers) noexcept {
@@ -1011,8 +1151,9 @@ Result<void> VmSession::PostNative(uint64 publisher, const VmEventKey& key,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    if (execution_.running_) {
-        // 조각이 부른 native 함수 안의 발행: 그 조각 깊이 + 1(전달은 바깥 진입). 상한·연쇄 거부는
+    if (execution_.running_ || fragmentHook_) {
+        // 조각이 부른 native 함수 안의 발행(또는 조각 끝 hook — 18절 e1b): 그 조각 깊이 + 1(전달은
+        // 바깥 진입). 상한·연쇄 거부는
         // 엔진발이라 fault가 아니라 버린 수다.
         if (nativeQueued_ >= MaxNativeInboxItems) {
             ++droppedNativeEvents_;

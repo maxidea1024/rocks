@@ -35,8 +35,9 @@ Result<void> ReadDroppedFilePaths(HDROP drop, Allocator& allocator, Array<String
 
 // Windows OLE 파일 드롭 대상이다(UE FWindowsDragDropTarget 대응). OLE가 참조를 쥔 동안 창보다 오래
 // 살 수 있어 참조 계수로 수명을 관리한다(창은 Detach 뒤 Release). 단계 판정은 OsFileDragSession이
-// 하고 이 객체는 원본 형식(CF_HDROP)·허용 효과(DROPEFFECT_COPY)·좌표·경로만 바꿔 넘긴다. 효과는
-// 복사만이다(36.9절 — 수정 키는 보지 않는다).
+// 하고 이 객체는 원본 형식(CF_HDROP)·허용 효과(DROPEFFECT_COPY)·좌표·경로만 바꿔 넘긴다. 경로는
+// DragEnter에서 이름만 읽어 세션에 빌려 주고(UE DecipherOLEData — 36.10절 개정 4) Drop에서 다시
+// 읽는다. 효과는 복사만이다(36.9절 — 수정 키는 보지 않는다).
 class Win64FileDropTarget final : public IDropTarget {
 public:
     Win64FileDropTarget(Allocator& allocator, Win64FileDropHost& host) noexcept;
@@ -60,6 +61,8 @@ private:
 
     Allocator& allocator_;
     Win64FileDropHost* host_;
+    // DragEnter에서 읽은 경로다(세션이 빌려 쥔다 — Leave·Drop 뒤 비운다).
+    Array<String> enterPaths_;
     ULONG references_ = 1;
 };
 

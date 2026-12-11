@@ -6,6 +6,7 @@
 #include <Graphics/Device.h>
 #include <Platform/Atomics.h>
 #include <RenderBase/ComputeDispatch.h>
+#include <Renderer/GroundTruthOcclusion.h>
 #include <Renderer/RendererLog.h>
 #include <RendererShaders/RendererShaderParameters.h>
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
@@ -18,15 +19,51 @@ namespace {
 
 TraceScopeName AmbientOcclusionSetupPassName("Renderer.AmbientOcclusionSetup");
 TraceScopeName AmbientOcclusionPassName("Renderer.AmbientOcclusion");
+TraceScopeName GtaoCombinedPassName("Renderer.GtaoCombined");
+TraceScopeName GtaoSpatialFilterPassName("Renderer.GtaoSpatialFilter");
+TraceScopeName GtaoUpsamplePassName("Renderer.GtaoUpsample");
+TraceScopeName GtaoTemporalFilterPassName("Renderer.GtaoTemporalFilter");
 // CS 번호(AmbientOcclusionShaders 배열 순)다.
 constexpr uint32 SetupIndex = 0;
 constexpr uint32 PassIndex = 1;
+constexpr uint32 GtaoCombinedIndex = 2;
+constexpr uint32 GtaoSpatialFilterIndex = 3;
+constexpr uint32 GtaoUpsampleIndex = 4;
+constexpr uint32 GtaoTemporalFilterIndex = 5;
+constexpr uint32 GtaoPassCount = AmbientOcclusionShaders::Count - GtaoCombinedIndex;
 constexpr shader::ShaderTypeName AmbientOcclusionTypes[AmbientOcclusionShaders::Count] = {
-    AmbientOcclusionSetupComputeType, AmbientOcclusionComputeType};
+    AmbientOcclusionSetupComputeType, AmbientOcclusionComputeType, GtaoCombinedComputeType,
+    GtaoSpatialFilterComputeType,     GtaoUpsampleComputeType,     GtaoTemporalFilterComputeType};
 constexpr const char* AmbientOcclusionTargets[AmbientOcclusionShaders::Count] = {
-    AmbientOcclusionSetupTargetName, AmbientOcclusionTargetName};
+    AmbientOcclusionSetupTargetName, AmbientOcclusionTargetName, AmbientOcclusionTargetName,
+    AmbientOcclusionTargetName,      AmbientOcclusionTargetName, AmbientOcclusionTargetName};
 constexpr uint32 AmbientOcclusionConstantBytes[AmbientOcclusionShaders::Count] = {
-    sizeof(AmbientOcclusionSetupConstants), sizeof(AmbientOcclusionPassConstants)};
+    sizeof(AmbientOcclusionSetupConstants), sizeof(AmbientOcclusionPassConstants),
+    sizeof(GroundTruthOcclusionConstants),  sizeof(GroundTruthOcclusionConstants),
+    sizeof(GroundTruthOcclusionConstants),  sizeof(GtaoTemporalConstants)};
+// 로그의 pass 이름이다(AmbientOcclusionShaders 배열 순).
+constexpr const char* AmbientOcclusionPassLabels[AmbientOcclusionShaders::Count] = {
+    "setup",         "step",
+    "GTAO combined", "GTAO spatial filter",
+    "GTAO upsample", "GTAO temporal filter"};
+
+TraceScopeName& AmbientOcclusionTraceName(uint32 index) noexcept {
+    switch (index) {
+    case SetupIndex:
+        return AmbientOcclusionSetupPassName;
+    case GtaoCombinedIndex:
+        return GtaoCombinedPassName;
+    case GtaoSpatialFilterIndex:
+        return GtaoSpatialFilterPassName;
+    case GtaoUpsampleIndex:
+        return GtaoUpsamplePassName;
+    case GtaoTemporalFilterIndex:
+        return GtaoTemporalFilterPassName;
+    default:
+        return AmbientOcclusionPassName;
+    }
+}
+
 // pass 상수 flags.x bit 묶음이다(셰이더 AmbientOcclusion.rsf와 같다 — 30.4절 개정 121).
 constexpr uint32 FlagQualityMask = 7u;
 constexpr uint32 FlagSetupAsInput = 1u << 3;
@@ -54,7 +91,10 @@ struct AmbientOcclusionRecord {
     ComputeGroupCount groups;
     AmbientOcclusionSetupConstants setup{};
     AmbientOcclusionPassConstants pass{};
-    bool setupPass = false;
+    GroundTruthOcclusionConstants gtao{};
+    GtaoTemporalConstants temporal{};
+    // CS 번호(SetupIndex 등)다.
+    uint32 index = PassIndex;
     // 렌더러의 묶기 실패 수(AmbientOcclusionInputs::bindFailures)다.
     uint32* failures = nullptr;
 };
@@ -65,10 +105,23 @@ void ExecuteAmbientOcclusion(GraphPassContext& pass,
                              const AmbientOcclusionRecord& record) noexcept {
     graphics::CommandContext& commands = pass.Commands();
     commands.SetPipeline(record.pipeline);
-    const bool constants =
-        (record.setupPass ? commands.SetDrawConstants(graphics::DrawConstantBytes(record.setup))
-                          : commands.SetDrawConstants(graphics::DrawConstantBytes(record.pass)))
-            .IsOk();
+    Result<void> set = Result<void>::Success();
+    switch (record.index) {
+    case SetupIndex:
+        set = commands.SetDrawConstants(graphics::DrawConstantBytes(record.setup));
+        break;
+    case PassIndex:
+        set = commands.SetDrawConstants(graphics::DrawConstantBytes(record.pass));
+        break;
+    case GtaoTemporalFilterIndex:
+        set = commands.SetDrawConstants(graphics::DrawConstantBytes(record.temporal));
+        break;
+    default:
+        set = commands.SetDrawConstants(graphics::DrawConstantBytes(record.gtao));
+        break;
+    }
+
+    const bool constants = set.IsOk();
     const bool bound = record.bindings.Apply(commands, record.slotMap) &&
                        pass.SetParameters(*record.resourceMap, record.parameters) && constants;
     if (!bound) {
@@ -77,7 +130,7 @@ void ExecuteAmbientOcclusion(GraphPassContext& pass,
                        "Renderer ambient occlusion {Pass} could not bind its constants or "
                        "resources; this frame's screen AO is undefined and later frames draw "
                        "without screen AO",
-                       record.setupPass ? "setup" : "step");
+                       AmbientOcclusionPassLabels[record.index]);
         }
 
         return;
@@ -118,7 +171,7 @@ Result<graphics::PipelineHandle> AmbientOcclusionPipeline(PipelineCache& cache, 
     if (!pipeline) {
         Log::Error(LogRenderer,
                    "Renderer ambient occlusion {Pass} pipeline could not be created: {Error}",
-                   index == SetupIndex ? "setup" : "step", ErrorCodeName(pipeline.Error()));
+                   AmbientOcclusionPassLabels[index], ErrorCodeName(pipeline.Error()));
     }
 
     return pipeline;
@@ -131,6 +184,17 @@ Result<GraphTexture> CreateStorageTexture(RenderGraph& graph, IntVec2 extent,
     desc.height = static_cast<uint32>(extent.y);
     desc.format = format;
     desc.usage = graphics::TextureUsage::Storage;
+    return graph.CreateTexture(desc, name);
+}
+
+// 최종 화면 AO다(AO decal stage가 색 대상으로 붙인다 — 30.5절 RS7d4).
+Result<GraphTexture> CreateScreenTexture(RenderGraph& graph, IntVec2 extent,
+                                         const char* name) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = static_cast<uint32>(extent.x);
+    desc.height = static_cast<uint32>(extent.y);
+    desc.format = RendererScreenAmbientOcclusionFormat;
+    desc.usage = graphics::TextureUsage::Storage | graphics::TextureUsage::RenderTarget;
     return graph.CreateTexture(desc, name);
 }
 
@@ -166,8 +230,7 @@ Result<void> AddAmbientOcclusionPass(RenderGraph& graph, const AmbientOcclusionS
     record.parameters = parameters;
     record.pipeline = pipeline;
     auto added = graph.AddPass(
-        index == SetupIndex ? AmbientOcclusionSetupPassName : AmbientOcclusionPassName,
-        GraphPassKind::Compute, GraphPassFlags::None, accesses,
+        AmbientOcclusionTraceName(index), GraphPassKind::Compute, GraphPassFlags::None, accesses,
         [record](GraphPassContext& pass) noexcept { ExecuteAmbientOcclusion(pass, record); });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
 }
@@ -212,6 +275,45 @@ AmbientOcclusionPassConstants ToShader(const AmbientOcclusionPassParameters& par
     return constants;
 }
 
+GroundTruthOcclusionConstants ToShader(const GtaoParameters& parameters) noexcept {
+    GroundTruthOcclusionConstants constants;
+    constants.rotation = {parameters.temporalCos, parameters.temporalSin, parameters.temporalOffset,
+                          parameters.thickness};
+    constants.angles = {parameters.angles, parameters.sinDeltaAngle, parameters.cosDeltaAngle,
+                        parameters.falloffEnd};
+    constants.screenToView = {parameters.screenToView.x, parameters.screenToView.y,
+                              parameters.screenToView.z, parameters.screenToView.w};
+    constants.fade = {parameters.fadeMul, parameters.fadeAdd, parameters.fadeDistance,
+                      parameters.invTanHalfFov};
+    constants.extentScale = {parameters.invBufferSize.x, parameters.invBufferSize.y,
+                             parameters.hzbScale.x, parameters.hzbScale.y};
+    constants.adjust = {parameters.power, parameters.intensity, parameters.bufferHeight, 0.0f};
+    constants.rect = {parameters.rectMin.x, parameters.rectMin.y, parameters.rectSize.x,
+                      parameters.rectSize.y};
+    constants.flags = {parameters.shaderQuality, 0u, 0u, 0u};
+    return constants;
+}
+
+GtaoTemporalConstants ToShader(const GtaoTemporalParameters& parameters) noexcept {
+    GtaoTemporalConstants constants;
+    for (int32 row = 0; row < 4; ++row) {
+        for (int32 column = 0; column < 4; ++column) {
+            constants.clipToPrevClip.m[row][column] = parameters.clipToPrevClip[row][column];
+        }
+    }
+
+    constants.rect = {parameters.rectMin.x, parameters.rectMin.y, parameters.rectSize.x,
+                      parameters.rectSize.y};
+    constants.prevScaleBias = {parameters.prevScaleBias.x, parameters.prevScaleBias.y,
+                               parameters.prevScaleBias.z, parameters.prevScaleBias.w};
+    constants.extents = {parameters.invBufferSize.x, parameters.invBufferSize.y,
+                         static_cast<float>(parameters.historySize.x),
+                         static_cast<float>(parameters.historySize.y)};
+    constants.control = {parameters.velocityMissing ? GtaoTemporalFlagNoVelocity : 0u,
+                         platform::BitCast<uint32>(parameters.blendWeight), 0u, 0u};
+    return constants;
+}
+
 // step·final의 dispatch 그룹이다(절대 짝수 좌표에 맞춘 사각형을 덮는다 — quad blur).
 ComputeGroupCount PassGroups(const AmbientOcclusionPassParameters& parameters) noexcept {
     const int32 minX = parameters.rectMin.x & ~1;
@@ -220,6 +322,123 @@ ComputeGroupCount PassGroups(const AmbientOcclusionPassParameters& parameters) n
     const int32 maxY = (parameters.rectMin.y + parameters.rectSize.y + 1) & ~1;
     return GroupCountFor(static_cast<uint32>(maxX - minX), static_cast<uint32>(maxY - minY),
                          AmbientOcclusionGroupSide, AmbientOcclusionGroupSide);
+}
+
+// GTAO pass 사슬이다(UE AddPostProcessingGTAOAllPasses — Combined → 공간 필터 → 시간 필터 →
+// upsample, 30.4절 RS7c3a·RS7c3b). 넷 다 장면 extent RGBA8Unorm에 사각형만 쓴다.
+Result<AmbientOcclusionOutputs> AddGtaoPasses(RenderGraph& graph, PipelineCache& cache,
+                                              ShaderSet& shaders,
+                                              const AmbientOcclusionShaders& opened,
+                                              const AmbientOcclusionInputs& inputs) noexcept {
+    graphics::PipelineHandle pipelines[GtaoPassCount];
+    for (uint32 stage = 0; stage < GtaoPassCount; ++stage) {
+        auto pipeline = AmbientOcclusionPipeline(cache, shaders, opened, GtaoCombinedIndex + stage);
+        if (!pipeline) {
+            return Result<AmbientOcclusionOutputs>::Failure(pipeline.Error());
+        }
+
+        pipelines[stage] = pipeline.Value();
+    }
+
+    const AmbientOcclusionPlan& plan = inputs.plan;
+    const GtaoParameters values = ComputeGtaoParameters(
+        *inputs.post, inputs.view, plan.config.shaderQuality, plan.scene.extent, inputs.frameIndex);
+    const GroundTruthOcclusionConstants constants = ToShader(values);
+    // 이력이 없으면 흰 1×1과 그 viewport다(UE WhiteDummy).
+    const bool hasHistory = !inputs.gtaoHistory.IsNull();
+    const GtaoTemporalParameters temporalValues =
+        ComputeGtaoTemporalParameters(values, inputs.clipToPrevClip, inputs.velocity.IsNull(),
+                                      hasHistory ? inputs.gtaoHistoryExtent : IntVec2(1, 1),
+                                      hasHistory ? inputs.gtaoHistoryRectMin : IntVec2(0, 0),
+                                      hasHistory ? inputs.gtaoHistoryRectSize : IntVec2(1, 1));
+    const GtaoTemporalConstants temporalConstants = ToShader(temporalValues);
+    const GraphTexture historyBound = hasHistory ? inputs.gtaoHistory : inputs.white;
+    const GraphTexture velocityBound = inputs.velocity.IsNull() ? inputs.white : inputs.velocity;
+    const uint32 width = static_cast<uint32>(values.rectSize.x);
+    const uint32 height = static_cast<uint32>(values.rectSize.y);
+    // pass 하나다(input은 앞 AO — Combined는 비워 흰 자리를 묶는다).
+    const auto addGtao = [&](uint32 index, GraphTexture input, ComputeGroupCount groups,
+                             const char* name) noexcept -> Result<GraphTexture> {
+        auto texture = index == GtaoUpsampleIndex
+                           ? CreateScreenTexture(graph, plan.scene.extent, name)
+                           : CreateStorageTexture(graph, plan.scene.extent,
+                                                  graphics::PixelFormat::RGBA8Unorm, name);
+        AmbientOcclusionParameters* parameters =
+            graph.AllocateParameters<AmbientOcclusionParameters>();
+        if (!texture || parameters == nullptr) {
+            return Result<GraphTexture>::Failure(!texture ? texture.Error()
+                                                          : ErrorCode::OutOfMemory);
+        }
+
+        const GraphTexture inputBound = input.IsNull() ? inputs.white : input;
+        parameters->sceneDepth.texture = inputs.depth;
+        parameters->gbufferA.texture = inputs.white;
+        parameters->hzb.texture = inputs.hzbFurthest;
+        parameters->setupInput.texture = inputs.white;
+        parameters->normalsInput.texture = inputs.white;
+        parameters->downsampledAo.texture = inputBound;
+        parameters->randomNormals.texture = inputs.randomNormals;
+        parameters->sceneVelocity.texture = velocityBound;
+        parameters->history.texture = historyBound;
+        ReadSet reads;
+        reads.Add(inputs.depth);
+        reads.Add(inputs.white);
+        reads.Add(inputs.hzbFurthest);
+        reads.Add(inputBound);
+        reads.Add(inputs.randomNormals);
+        reads.Add(velocityBound);
+        reads.Add(historyBound);
+        AmbientOcclusionRecord record(*inputs.bindings);
+        record.failures = inputs.bindFailures;
+        record.index = index;
+        record.gtao = constants;
+        record.temporal = temporalConstants;
+        record.groups = groups;
+        if (auto added =
+                AddAmbientOcclusionPass(graph, opened, index, pipelines[index - GtaoCombinedIndex],
+                                        reads, texture.Value(), parameters, record);
+            !added) {
+            return Result<GraphTexture>::Failure(added.Error());
+        }
+
+        return texture;
+    };
+
+    AmbientOcclusionOutputs outputs;
+    auto combined =
+        addGtao(GtaoCombinedIndex, GraphTexture{},
+                GroupCountFor(width, height, GtaoGroupSide, GtaoGroupSide), "GtaoCombined");
+    if (!combined) {
+        return Result<AmbientOcclusionOutputs>::Failure(combined.Error());
+    }
+
+    auto filtered =
+        addGtao(GtaoSpatialFilterIndex, combined.Value(),
+                GroupCountFor(width, height, GtaoFilterGroupWidth, GtaoFilterGroupHeight),
+                "GtaoSpatialFilter");
+    if (!filtered) {
+        return Result<AmbientOcclusionOutputs>::Failure(filtered.Error());
+    }
+
+    auto temporal =
+        addGtao(GtaoTemporalFilterIndex, filtered.Value(),
+                GroupCountFor(width, height, GtaoGroupSide, GtaoGroupSide), "GtaoTemporalFilter");
+    if (!temporal) {
+        return Result<AmbientOcclusionOutputs>::Failure(temporal.Error());
+    }
+
+    auto screen = addGtao(GtaoUpsampleIndex, temporal.Value(),
+                          GroupCountFor(width, height, GtaoGroupSide, GtaoGroupSide),
+                          "ScreenAmbientOcclusion");
+    if (!screen) {
+        return Result<AmbientOcclusionOutputs>::Failure(screen.Error());
+    }
+
+    outputs.gtaoCombined = combined.Value();
+    outputs.gtaoFiltered = filtered.Value();
+    outputs.gtaoTemporal = temporal.Value();
+    outputs.screen = screen.Value();
+    return Result<AmbientOcclusionOutputs>::Success(outputs);
 }
 
 } // namespace
@@ -329,7 +548,9 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
                           const AmbientOcclusionInputs& inputs) noexcept {
     const AmbientOcclusionPlan& plan = inputs.plan;
     // 깊이 재구성 법선(Forward+)은 1 level final만이고 GBuffer A가 없어도 된다(30.4절 RS7c2).
-    const bool normalsInvalid = plan.normalFromDepth
+    // GTAO는 깊이 법선이라 GBuffer A를 읽지 않는다(RS7c3).
+    const bool normalsInvalid = plan.gtao ? false
+                                : plan.normalFromDepth
                                     ? plan.config.levels != AmbientOcclusionForwardMaxLevels
                                     : inputs.gbufferA.IsNull();
     if (inputs.bindings == nullptr || inputs.post == nullptr || inputs.bindFailures == nullptr ||
@@ -340,6 +561,10 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
                                 "settings, failure counter, plan levels, depth, HZB, GBuffer A or "
                                 "fallback textures); no AO is drawn");
         return Result<AmbientOcclusionOutputs>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (plan.gtao) {
+        return AddGtaoPasses(graph, cache, shaders, opened, inputs);
     }
 
     auto setupPipeline = AmbientOcclusionPipeline(cache, shaders, opened, SetupIndex);
@@ -371,7 +596,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         reads.Add(inputs.gbufferA);
         AmbientOcclusionRecord record(*inputs.bindings);
         record.failures = inputs.bindFailures;
-        record.setupPass = true;
+        record.index = SetupIndex;
         const AmbientOcclusionSetupParameters values =
             ComputeAmbientOcclusionSetupParameters(post, input, output, plan.scene);
         record.setup = ToShader(values);
@@ -392,9 +617,12 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
     const auto addPass = [&](const AmbientOcclusionViewport& viewport, GraphTexture setupInput,
                              GraphTexture normals, GraphTexture downsampled,
                              const AmbientOcclusionViewport* downsampledViewport, bool setupAsInput,
-                             const char* name) noexcept -> Result<GraphTexture> {
-        auto texture =
-            CreateStorageTexture(graph, viewport.extent, graphics::PixelFormat::RGBA8Unorm, name);
+                             bool screenOutput, const char* name) noexcept -> Result<GraphTexture> {
+        // final(screenOutput)은 화면 AO다 — AO decal 대상이라 RenderTarget도 된다(30.5절 RS7d4,
+        // 개정 148: 주소 비교 대신 명시 인자). step은 setup viewport의 Storage다.
+        auto texture = screenOutput ? CreateScreenTexture(graph, viewport.extent, name)
+                                    : CreateStorageTexture(graph, viewport.extent,
+                                                           graphics::PixelFormat::RGBA8Unorm, name);
         AmbientOcclusionParameters* parameters =
             graph.AllocateParameters<AmbientOcclusionParameters>();
         if (!texture || parameters == nullptr) {
@@ -449,7 +677,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
             }
 
             auto step = addPass(plan.setup[1], outputs.setup[1], outputs.setup[1], GraphTexture{},
-                                nullptr, true, "AmbientOcclusionStep2");
+                                nullptr, true, false, "AmbientOcclusionStep2");
             if (!step) {
                 return Result<AmbientOcclusionOutputs>::Failure(step.Error());
             }
@@ -458,7 +686,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
         }
 
         auto step = addPass(plan.setup[0], outputs.setup[0], outputs.setup[0], outputs.step[1],
-                            plan.config.levels >= 3 ? &plan.setup[1] : nullptr, true,
+                            plan.config.levels >= 3 ? &plan.setup[1] : nullptr, true, false,
                             "AmbientOcclusionStep1");
         if (!step) {
             return Result<AmbientOcclusionOutputs>::Failure(step.Error());
@@ -468,7 +696,7 @@ AddAmbientOcclusionPasses(RenderGraph& graph, PipelineCache& cache, ShaderSet& s
     }
 
     auto final = addPass(plan.scene, GraphTexture{}, outputs.setup[0], outputs.step[0],
-                         plan.config.levels >= 2 ? &plan.setup[0] : nullptr, false,
+                         plan.config.levels >= 2 ? &plan.setup[0] : nullptr, false, true,
                          "ScreenAmbientOcclusion");
     if (!final) {
         return Result<AmbientOcclusionOutputs>::Failure(final.Error());

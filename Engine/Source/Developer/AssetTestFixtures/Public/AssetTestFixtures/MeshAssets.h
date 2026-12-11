@@ -4,7 +4,7 @@
 #include <AssetRuntime/Package.h>
 #include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
-#include <Mesh/SimpleCollision.h>
+#include <PhysicsAssets/SimpleCollision.h>
 #include <MeshSource/MeshSourceData.h>
 
 // 원본 메시 시험 에셋이다(Docs/Design/MeshAnimationAssets 12절). MeshSource 시험이

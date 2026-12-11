@@ -84,6 +84,7 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     features.depthClamp = true;
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
+    features.sampleRateShading = true;
     features.independentBlend = true;
     features.vertexViewportLayerOutput =
         options3Known && options3.VPAndRTArrayIndexFromAnyShaderFeedingRasterizer;

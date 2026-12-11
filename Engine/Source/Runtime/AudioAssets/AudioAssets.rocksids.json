@@ -2530,10 +2530,17 @@
     },
     {
       "kind": "field",
+      "name": "rocks::WaveTableFileSource::sourceChannels",
+      "id": "16a680811b3f429c87777e1402a57b27",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::WaveTableFileSource::sourcePath",
       "id": "c3a8c845658e40ad85ea9c139a133b50",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",

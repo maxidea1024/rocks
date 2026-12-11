@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "name": "Cgltf",
+  "version": "1.15",
+  "upstreamDirectory": "cgltf-1.15",
+  "globalState": false,
+  "source": {
+    "url": "https://github.com/jkuhlmann/cgltf/archive/bbeb5b0b070ddacddac6852fb72143eb68454937.tar.gz",
+    "sha256": "98b987d9a6b0443a830af5bcc019eb2e75d8f2d79988e0aec02db5c849c43ee4",
+    "verification": "GitHub archive of the v1.15 tag at commit bbeb5b0b070ddacddac6852fb72143eb68454937, downloaded on 2026-12-09. Imported cgltf.h and LICENSE unchanged."
+  },
+  "licenses": [
+    {
+      "spdx": "MIT",
+      "upstreamExpression": "MIT license in LICENSE",
+      "file": "cgltf-1.15/LICENSE",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "translationUnits": [
+    "Cgltf.c"
+  ],
+  "includeDirectories": [
+    "cgltf-1.15"
+  ],
+  "defines": [],
+  "platformDefines": {},
+  "consumerDefines": [],
+  "adapterHeaders": [
+    "cgltf-1.15/cgltf.h"
+  ],
+  "files": {
+    "cgltf.h": "e378a21c084bf1f288bb799de827bb26906efb024255f1ecf1705ea13f11c6ec",
+    "LICENSE": "f619925f80ef862497aaf8e8155ef218fa6a2190055129523ca3df9119a9ba95"
+  },
+  "pragmaDirectives": [],
+  "notes": [
+    "The consumer must provide allocation callbacks and resolve external buffers from recorded import sources. The file I/O API must not be used by the importer.",
+    "Cgltf.c wraps the default file opener and C string copies to compile on the Windows CRT without suppressing warnings; copy semantics are preserved. The importer must never use the default file reader."
+  ]
+}

@@ -519,6 +519,41 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::cornerRadius_",
+      "id": "62c47cb93b0643819fed7c31cc905e2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::fallbackTint_",
+      "id": "9018e9096bad449e8d494477e16e6c26",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::lowQuality_",
+      "id": "5763001d5de94f16824d8e5f77fba994",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::shapeAsset_",
+      "id": "0500a10e43cd4aa5a11ae928f45402a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::GlassSurfaceWidget::shapeImage_",
+      "id": "a5e16aa018fb4076b4aca2f4ec5910ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::GridPanelWidget::columnFill_",
       "id": "bb0f12afe21e493a8c3ffe18a20a7c84",
       "aliases": [],
@@ -598,6 +633,13 @@
       "kind": "field",
       "name": "rocks::ui::ImageWidget::imageSize_",
       "id": "7991631aa31c4d71877f01a4a5aa140f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ImageWidget::resource_",
+      "id": "a04abe9ee68e49bfb7a2989fd787c3fa",
       "aliases": [],
       "retired": false
     },
@@ -3077,6 +3119,34 @@
       "kind": "type",
       "name": "rocks::ui::ExpandableAreaWidget",
       "id": "6f45a2cc3d614a51944175460ae1919f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::GlassGroupWidget",
+      "id": "065e679e97f34f17a8b632742d5c5a2c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::GlassGroupWidgetSlot",
+      "id": "16fa708301f54de68292da7323d2b25d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::GlassSurfaceWidget",
+      "id": "a685befa704244fda6cded653419fedd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::GlassSurfaceWidgetSlot",
+      "id": "2218f6bd775c4bf187b527cd0a47a971",
       "aliases": [],
       "retired": false
     },

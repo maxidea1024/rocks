@@ -3,6 +3,9 @@
 #include "AssetBrowserDeleteChoice.h"
 #include "AssetBrowserDeletePrompt.h"
 #include "AssetBrowserFailure.h"
+#include "AssetBrowserImportAnswer.h"
+#include "AssetBrowserImportConflict.h"
+#include "AssetBrowserImportFailureList.h"
 
 #include <Core/Delegate.h>
 
@@ -18,6 +21,7 @@ class AssetBrowserPrompter {
 public:
     using DeleteCallback = Delegate<void(AssetBrowserDeleteChoice)>;
     using ConfirmCallback = Delegate<void(bool)>;
+    using ImportConflictCallback = Delegate<void(AssetBrowserImportAnswer)>;
 
     virtual ~AssetBrowserPrompter() noexcept = default;
 
@@ -28,6 +32,12 @@ public:
     virtual void ConfirmDiscard(usize dirtyCount, ConfirmCallback&& onAnswer) noexcept = 0;
     // 실패를 알린다(답 없음 — 로그 Warning은 동작이 남긴다).
     virtual void ShowFailure(const AssetBrowserFailure& failure) noexcept = 0;
+    // 임포트 대상에 색인 에셋이 있을 때 어떻게 할지 묻는다(23장 STD53 — 창이 닫히면 Cancel).
+    virtual void ResolveImportConflict(const AssetBrowserImportConflict& conflict,
+                                       ImportConflictCallback&& onAnswer) noexcept = 0;
+    // 임포트·재임포트 실패 줄들을 한 번에 알린다(23장 STD56 — 답 없음, 줄마다 로그 Warning은
+    // 동작이 남긴다).
+    virtual void ShowImportFailures(const AssetBrowserImportFailureList& list) noexcept = 0;
 };
 
 } // namespace rocks::editor

@@ -163,6 +163,10 @@ const MaterialTraitsDesc& LoweringContext::Traits() const noexcept {
     return translator_.Input().traits;
 }
 
+bool LoweringContext::TangentSpaceNormal() const noexcept {
+    return Traits().tangentSpaceNormal || Traits().domain == MaterialDomain::DeferredDecal;
+}
+
 const MaterialTranslationTarget& LoweringContext::Target(MaterialTargetField field) noexcept {
     return translator_.Target(field);
 }
@@ -281,7 +285,7 @@ LoweringContext::AttributeDefault(const MaterialAttributeDefinition& definition)
     }
 
     if (name == StringView("Normal") || name == StringView("Tangent")) {
-        if (!Traits().tangentSpaceNormal) {
+        if (!TangentSpaceNormal()) {
             return ContextValue(name == StringView("Normal") ? StringView("VertexNormal")
                                                              : StringView("VertexTangent"));
         }

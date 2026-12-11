@@ -465,6 +465,8 @@ HitResult JoltPhysicsScene::MakeLineHit(const Vec3d& start, const Vec3d& end,
     const BodyPart& part = PartOf(slots_[record.slot], record.part);
     hit.component = part.component;
     hit.actor = part.actor;
+    hit.item = part.bodyIndex;
+    hit.boneName = part.boneName;
     hit.elementIndex = HitElementIndex(record);
     if (record.fraction <= 0.0f) {
         // 시작점이 볼록 형상 안이다(mTreatConvexAsSolid — UE line trace의 시작 겹침: 점 = 시작,
@@ -476,9 +478,9 @@ HitResult JoltPhysicsScene::MakeLineHit(const Vec3d& start, const Vec3d& end,
         return hit;
     }
 
-    const JPH::RRayCast ray(ToJoltPosition(start, origin_), ToJoltDisplacement(delta));
+    const JPH::RRayCast ray(ToJoltPosition(start), ToJoltDisplacement(delta));
     const JPH::RVec3 point = ray.GetPointOnRay(record.fraction);
-    hit.impactPoint = FromJoltPosition(point, origin_);
+    hit.impactPoint = FromJoltPosition(point);
     JPH::BodyLockRead lock(system_.GetBodyLockInterface(), record.body);
     if (lock.Succeeded()) {
         hit.impactNormal =
@@ -504,7 +506,7 @@ Result<bool> JoltPhysicsScene::TraceLine(const Vec3d& start, const Vec3d& end,
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const JPH::RRayCast ray(ToJoltPosition(start, origin_), ToJoltDisplacement(end - start));
+    const JPH::RRayCast ray(ToJoltPosition(start), ToJoltDisplacement(end - start));
     // 볼록 형상 안에서 시작하면 fraction 0 hit다(시작 겹침 — 4.6절). 삼각형 뒷면은 모으고 수집기가
     // 단면 메시만 거른다(7.1.29절 PH6d2).
     JPH::RayCastSettings settings;
@@ -623,8 +625,10 @@ HitResult JoltPhysicsScene::MakeShapeHit(const Vec3d& start, const Vec3d& end,
     const BodyPart& part = PartOf(slots_[record.slot], record.part);
     hit.component = part.component;
     hit.actor = part.actor;
+    hit.item = part.bodyIndex;
+    hit.boneName = part.boneName;
     hit.elementIndex = HitElementIndex(record);
-    hit.impactPoint = FromJoltPosition(record.contact, origin_);
+    hit.impactPoint = FromJoltPosition(record.contact);
     // 형상을 밀어낼 방향(쓸고 간 형상 쪽 법선)이다 — Jolt penetration axis는 맞은 body를 밀어낼
     // 방향이다.
     const float axisLength = record.axis.Length();
@@ -802,7 +806,7 @@ Result<bool> JoltPhysicsScene::TraceJoltShape(
     }
 
     // 좌표는 시작점을 기준 offset으로 둔다(접촉점은 그 offset 기준 — Jolt CastShape·CollideShape).
-    const JPH::RVec3 base = ToJoltPosition(start, origin_);
+    const JPH::RVec3 base = ToJoltPosition(start);
     const JPH::RMat44 transform =
         JPH::RMat44::sRotationTranslation(ToJoltRotation(rotation), base) * local;
     const JPH::Vec3 scale = JPH::Vec3::sReplicate(1.0f);
@@ -1019,7 +1023,7 @@ Result<bool> JoltPhysicsScene::CollectOverlap(const JPH::Shape& joltShape, const
                                               const QueryFilter& filter, const QueryParams& params,
                                               OverlapMode mode,
                                               const QueryExclusion& exclusion) const noexcept {
-    const JPH::RVec3 base = ToJoltPosition(position, origin_);
+    const JPH::RVec3 base = ToJoltPosition(position);
     const JPH::RMat44 transform =
         JPH::RMat44::sRotationTranslation(ToJoltRotation(rotation), base) * local;
     QueryLayerFilter layerFilter(responseSets_, filter, params, RuleOf(mode));
@@ -1068,12 +1072,33 @@ Result<bool> JoltPhysicsScene::FlushOverlaps(Array<OverlapResult>& all) const no
         return Result<bool>::Failure(reserved.Error());
     }
 
+    // articulated body(9.4절)는 multiBodyOverlap이면 (컴포넌트, body 번호)마다, 아니면 컴포넌트마다
+    // 하나다(다른 칸의 같은 컴포넌트를 처음 나온 자리에 합친다). Rocks 결정이다: UE FOverlapKey는
+    // PhysicsObject를 키에 넣어 body마다 결과를 내고 컴포넌트 overlap 층이 합친다(9.8절).
+    const usize firstNew = all.Size();
     for (usize index = 0; index < kept; ++index) {
         const BodyPart& part = PartOf(slots_[queryHits_[index].slot], queryHits_[index].part);
         OverlapResult overlap;
         overlap.component = part.component;
         overlap.actor = part.actor;
+        overlap.item = part.multiBodyOverlap ? part.bodyIndex : NoBodyIndex;
         overlap.blockingHit = queryHits_[index].reportBlocking;
+        if (part.bodyIndex != NoBodyIndex) {
+            OverlapResult* merged = nullptr;
+            for (usize earlier = firstNew; earlier < all.Size(); ++earlier) {
+                if (all[earlier].component == overlap.component &&
+                    all[earlier].item == overlap.item) {
+                    merged = &all[earlier];
+                    break;
+                }
+            }
+
+            if (merged != nullptr) {
+                merged->blockingHit = merged->blockingHit || overlap.blockingHit;
+                continue;
+            }
+        }
+
         (void)all.TryPushBack(overlap);
     }
 
@@ -1185,7 +1210,7 @@ bool JoltPhysicsScene::ComputePenetration(PhysicsBodyHandle body, const Collisio
     }
 
     auto found = WithJoltQueryShape(shape, [&](const JPH::Shape& joltShape) noexcept {
-        const JPH::RVec3 base = ToJoltPosition(position, origin_);
+        const JPH::RVec3 base = ToJoltPosition(position);
         const JPH::RMat44 transform =
             JPH::RMat44::sRotationTranslation(ToJoltRotation(unit.Value()), base);
         // 닿기만 한 형상(깊이 0)도 겹침이다(분리 거리 0 — overlap 질의와 같다). 삼각형 뒷면도

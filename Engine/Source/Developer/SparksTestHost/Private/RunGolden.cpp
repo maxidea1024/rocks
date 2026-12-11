@@ -2410,8 +2410,24 @@ Result<void> RunScriptCase(Allocator& allocator, const CaseInput& input,
                             return bad("cannot read the hook arguments");
                         }
 
-                        auto hooked = session.RunHook(instance, static_cast<BytecodeHookKind>(kind),
-                                                      arguments.View(), refArguments.View());
+                        // 물리 hook은 host 물리 통로(RunPhysicsHook — 형식 18 재진입)로 돌린다:
+                        // 첫 Ref 인자(상대)가 재진입 판정의 발행자다.
+                        const BytecodeHookKind hookKind = static_cast<BytecodeHookKind>(kind);
+                        const bool physics = hookKind == BytecodeHookKind::TriggerEnter ||
+                                             hookKind == BytecodeHookKind::TriggerExit ||
+                                             hookKind == BytecodeHookKind::CollisionEnter ||
+                                             hookKind == BytecodeHookKind::CollisionExit;
+                        if (physics && !arguments.IsEmpty()) {
+                            return bad("physics hooks take object arguments only");
+                        }
+
+                        auto hooked = physics
+                                          ? session.RunPhysicsHook(
+                                                instance, hookKind,
+                                                refArguments.IsEmpty() ? 0 : refArguments[0],
+                                                refArguments.View())
+                                          : session.RunHook(instance, hookKind, arguments.View(),
+                                                            refArguments.View());
                         if (!hooked) {
                             if (hooked.Error() != ErrorCode::InvalidArgument) {
                                 return Result<void>::Failure(hooked.Error());

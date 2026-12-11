@@ -12,7 +12,8 @@
 namespace rocks {
 
 // 병합 결과다. meta의 목록 view는 같은 객체의 저장소를 가리키므로 결과를 옮기거나 복사하지 않는다
-// (이동·복사 금지). 표시 문자열(displayName·category·help)은 own의 view를 그대로 빌린다.
+// (이동·복사 금지). 표시 문자열(displayName·category·help)과 선언 순서 목록(fieldOrder)은 own의
+// view를 그대로 빌린다.
 struct MergedTypeCategories {
     MergedTypeCategories() noexcept = default;
     MergedTypeCategories(const MergedTypeCategories&) = delete;

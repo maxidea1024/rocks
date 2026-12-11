@@ -2885,7 +2885,6 @@
       "source": "",
       "prerequisite": "",
       "propertyPrerequisites": [
-        "MPQ-SubsurfaceProfile",
         "MPQ-SpecularProfile"
       ]
     },
@@ -2931,9 +2930,7 @@
       "supply": "",
       "source": "",
       "prerequisite": "",
-      "propertyPrerequisites": [
-        "MPQ-SubsurfaceProfile"
-      ]
+      "propertyPrerequisites": []
     },
     {
       "unrealClass": "UMaterialExpressionSubstrateSingleLayerWaterBSDF",
@@ -3021,9 +3018,7 @@
       "supply": "",
       "source": "",
       "prerequisite": "",
-      "propertyPrerequisites": [
-        "MPQ-SubsurfaceProfile"
-      ]
+      "propertyPrerequisites": []
     },
     {
       "unrealClass": "UMaterialExpressionSubstrateConvertMaterialAttributes",
@@ -3034,9 +3029,7 @@
       "supply": "",
       "source": "",
       "prerequisite": "",
-      "propertyPrerequisites": [
-        "MPQ-SubsurfaceProfile"
-      ]
+      "propertyPrerequisites": []
     },
     {
       "unrealClass": "UMaterialExpressionSubstrateLightFunction",

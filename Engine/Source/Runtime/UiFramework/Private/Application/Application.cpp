@@ -3,6 +3,7 @@
 #include <Platform/Clock.h>
 #include <Platform/Fatal.h>
 #include <UiCore/TimeUnits.h>
+#include <UiFramework/Assets/UiAssetResolver.h>
 
 namespace rocks::ui {
 
@@ -28,9 +29,9 @@ Application::Application(Allocator& allocator) noexcept
       drags_(allocator), allocator_(allocator), cache_(allocator), hitGrid_(allocator),
       timers_(allocator), toolTips_(allocator), hover_(allocator), captures_(allocator),
       pointerButtons_(allocator), focus_(allocator), modifiers_(allocator),
-      commandScopes_(allocator), pressObservers_(allocator), windowCommands_(allocator),
-      navigationConfigs_(allocator), appStyleName_(allocator), deferredFocus_(allocator),
-      deferredCaptures_(allocator) {
+      commandScopes_(allocator), pressObservers_(allocator), inputPreprocessors_(allocator),
+      windowCommands_(allocator), navigationConfigs_(allocator), appStyleName_(allocator),
+      deferredFocus_(allocator), deferredCaptures_(allocator) {
     cache_.SetTheme(&theme_);
 }
 
@@ -59,6 +60,34 @@ void Application::SetVectorImageResolver(VectorImageResolver* resolver) noexcept
     // 지역 캐시(CachePanel)는 테마 revision이 바뀌어야 다시 기록한다.
     ++themeRevision_;
     cache_.SetTheme(&theme_, themeRevision_);
+}
+
+Result<void> Application::SetAssetResolver(UiAssetResolver* resolver) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    UiAssetResolver* previous = host->AssetResolver();
+    if (previous == resolver) {
+        return Result<void>::Success();
+    }
+
+    // 붙은 Application 수를 센다 — 수가 남은 채 해석기가 부서지면 Fatal이다(41.16절 4항).
+    if (previous) {
+        --previous->attachedHosts_;
+    }
+
+    if (resolver) {
+        ++resolver->attachedHosts_;
+    }
+
+    host->SetAssetResolver(resolver);
+    return Result<void>::Success();
+}
+
+UiAssetResolver* Application::GetAssetResolver() const noexcept {
+    return host_ ? host_->AssetResolver() : nullptr;
 }
 
 void Application::SyncVectorRevision() noexcept {
@@ -95,6 +124,8 @@ Application::~Application() noexcept {
         // 요소가 묶음을 붙잡아 이 Application보다 오래 살 수 있다 — 소유자를 뗀다.
         host_->SetOwner(nullptr, nullptr);
         (void)host_->DiscardFrameActions();
+        // 해석기를 뗀다(붙은 수를 내린다 — 이 Application이 해석기보다 먼저 사라지는 보통 순서).
+        (void)SetAssetResolver(nullptr);
         // 공급자 delegate가 잡은 호스트 객체보다 Element가 오래 살 수 있다.
         host_->SetPopupWorkArea({});
         host_->SetTextInputService({});
@@ -327,6 +358,14 @@ void InvalidateSubtreeLayout(Element& element) noexcept {
 } // namespace
 
 void Application::SyncStyleRevision() noexcept {
+    // 에셋이 Ready·Failed가 되면 크기가 바뀌므로 해석기 revision을 스타일 revision에 더한다
+    // (Docs/Design/UiToolkit 41.16절 3항 — 드문 일이라 전체 다시 측정으로 충분하다).
+    if (host_) {
+        if (const UiAssetResolver* assets = host_->AssetResolver()) {
+            host_->SetAssetRevision(assets->Revision());
+        }
+    }
+
     const uint64 revision = host_ ? host_->StyleRevision() : 0;
     if (revision == styleRevision_) {
         return;
@@ -441,6 +480,16 @@ Result<void> Application::SetModalWindowService(SharedPtr<ModalWindowService> se
     }
 
     host->SetModalWindowService(Move(service));
+    return Result<void>::Success();
+}
+
+Result<void> Application::SetSystemModalService(SharedPtr<SystemModalService> service) noexcept {
+    UiHostServices* host = EnsureHostServices();
+    if (!host) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    host->SetSystemModalService(Move(service));
     return Result<void>::Success();
 }
 
@@ -765,6 +814,7 @@ Result<void> Application::BuildPaintList(const Geometry& geometry, float layoutS
     }
 
     SyncVectorRevision();
+    RepaintMovedDebugHighlight();
     list.Clear();
     list.SetTheme(&theme_, themeRevision_);
     list.SetVectorImageResolver(vectorImages_);
@@ -798,6 +848,7 @@ Result<const CacheRoot*> Application::UpdateArrangedPaintCache() noexcept {
     }
 
     SyncVectorRevision();
+    RepaintMovedDebugHighlight();
     cache_.SetFrameTime(frameTime_);
     auto updated = cache_.Update(*root_, 0);
     if (updated) {
@@ -814,6 +865,8 @@ Result<const CacheRoot*> Application::UpdateArrangedPaintCache() noexcept {
 }
 
 Result<void> Application::PrepareLayout(const Geometry& geometry, float layoutScale) noexcept {
+    // 사라진 진단 강조는 배치 전에 뗀다(44.3절 — 떼면 배치가 바뀐다).
+    PruneDebugHighlight();
     // 암묵 시작 호스트면 여기서 프레임을 연다(20.3절). 이 배치가 그 프레임을 닫는다.
     EnsureFrame();
     frameBegun_ = false;
@@ -1289,6 +1342,11 @@ Result<bool> Application::RouteKeyWithin(uint32 userId, const input::InputEvent&
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 수정키·툴팁·명령 상태도 바꾸지 않는다).
+    if (PreviewInput(InputPreview{.pointer = nullptr, .key = &event, .user = userId})) {
+        return Result<bool>::Success(true);
+    }
+
     // 끌기 중 Escape는 다른 키 처리보다 먼저 끌기를 취소하고 소비한다(UE SlateApplication.cpp
     // 4992행).
     if (event.type == input::InputEventType::KeyDown && event.key == input::Key::Escape &&
@@ -1327,6 +1385,10 @@ Result<bool> Application::RouteKeyEvent(const KeyEvent& key,
     const uint32 userId = key.user;
     const input::InputEvent& event = key.input;
     const bool down = event.type == input::InputEventType::KeyDown;
+    if (down) {
+        lastInputUser_ = userId;
+    }
+
     SharedPtr<Element> target = GetFocus(userId);
     if (!target || !IsFocusablePath(target.Get())) {
         if (target) {
@@ -1426,10 +1488,19 @@ Result<bool> Application::RoutePointerWithin(const PointerEvent& routed,
     PointerEvent event = routed;
     event.hasDelta = false;
     event.delta = {};
+    if (event.type == PointerEventType::Down) {
+        lastInputUser_ = event.userId;
+    }
+
     EnsureFrame();
     TrackPointerButtons(event);
     if (cancelling_) {
         return Result<bool>::Failure(ErrorCode::Busy);
+    }
+
+    // 입력 전처리기가 먼저 본다(44.2절 — 소비하면 아무 상태도 바꾸지 않는다).
+    if (PreviewInput(InputPreview{.pointer = &event, .key = nullptr, .user = event.userId})) {
+        return Result<bool>::Success(true);
     }
 
     SharedPtr<Element> root = scope ? scope : root_;

@@ -40,6 +40,8 @@ StringView RoleName(MaterialAssetReferenceRole role) noexcept {
         return "Collection";
     case MaterialAssetReferenceRole::Aggregate:
         return "Aggregate";
+    case MaterialAssetReferenceRole::SubsurfaceProfile:
+        return "SubsurfaceProfile";
     }
 
     return "Unknown";
@@ -66,6 +68,8 @@ void WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
     writer.WriteU32(static_cast<uint32>(target.surfaceStorage));
     writer.WriteU32(target.surfaceBytesPerPixel);
     writer.WriteU32(target.surfaceClosuresPerPixel);
+    // 프로젝트 셰이더 설정(Renderer 32.4절 RS9a2 — 키 layout 6).
+    writer.WriteBool(target.clearCoatBottomNormal);
 }
 
 namespace {
@@ -638,6 +642,8 @@ Result<ContentHash> ComputeMaterialTranslationKey(const MaterialTranslationKeyDe
             break;
         }
         case MaterialAssetReferenceRole::Texture:
+        // profile은 역할·AssetId만이다(번역은 asset id만 쓴다 — Renderer 32.6.5절).
+        case MaterialAssetReferenceRole::SubsurfaceProfile:
             break;
         }
     }

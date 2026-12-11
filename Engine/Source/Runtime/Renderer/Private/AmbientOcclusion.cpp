@@ -4,6 +4,8 @@
 #include <Platform/PlatformMath.h>
 #include <Renderer/RenderView.h>
 
+#include "AmbientOcclusionSampling.h"
+
 // 화면 AO 계획·상수·CPU 참조다(Docs/Design/Renderer 30.4절 RS7c). 픽셀 식은 GPU 셰이더
 // /Engine/Private/AmbientOcclusion/AmbientOcclusionCommon.rsh와 같은 순서로 float 계산한다.
 namespace rocks::render {
@@ -36,79 +38,6 @@ int32 AoDivideRoundUp(int32 value, int32 divisor) noexcept {
     return (value + divisor - 1) / divisor;
 }
 
-float AoSaturate(float value) noexcept {
-    // NaN은 0이다(HLSL saturate와 같다).
-    return value > 0.0f ? (value < 1.0f ? value : 1.0f) : 0.0f;
-}
-
-float LerpHlsl(float a, float b, float t) noexcept {
-    return a + t * (b - a);
-}
-
-float Dot3(const float (&a)[3], const float (&b)[3]) noexcept {
-    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-}
-
-float FetchImage(const AmbientOcclusionImage& image, int32 x, int32 y, uint32 channel) noexcept {
-    const usize index =
-        (static_cast<usize>(y) * static_cast<usize>(image.size.x) + static_cast<usize>(x)) *
-            image.channels +
-        channel;
-    return image.texels[index];
-}
-
-int32 ClampTexel(int32 texel, int32 size) noexcept {
-    return texel < 0 ? 0 : (texel >= size ? size - 1 : texel);
-}
-
-// 한 축 point 표본 texel(clamp)이다. 경계에 가까우면 uncertain을 세운다. 정확히 정수인 좌표(2:1
-// 축소의 dyadic 값처럼 반올림 없는 식 — GPU add·mul도 정확 반올림이라 같은 값)와 경계 양쪽이
-// clamp로 같은 texel이 되는 좌표는 확실하다.
-int32 PointCoordinate(float uv, int32 size, bool& uncertain) noexcept {
-    const float coordinate = uv * static_cast<float>(size);
-    const float floored = platform::PlatformMath::Floor(coordinate);
-    const float fraction = coordinate - floored;
-    const int32 texel = static_cast<int32>(floored);
-    const bool nearLower = fraction != 0.0f && fraction < AmbientOcclusionTieTolerance;
-    const bool nearUpper = fraction > 1.0f - AmbientOcclusionTieTolerance;
-    if (nearLower || nearUpper) {
-        const int32 lower = nearLower ? texel - 1 : texel;
-        if (ClampTexel(lower, size) != ClampTexel(lower + 1, size)) {
-            uncertain = true;
-        }
-    }
-
-    return ClampTexel(texel, size);
-}
-
-IntVec2 PointTexel(Vec2 uv, IntVec2 size, bool& uncertain) noexcept {
-    return IntVec2(PointCoordinate(uv.x, size.x, uncertain),
-                   PointCoordinate(uv.y, size.y, uncertain));
-}
-
-// point·clamp 표본(채널 하나)이다.
-float SamplePoint(const AmbientOcclusionImage& image, Vec2 uv, uint32 channel,
-                  bool& uncertain) noexcept {
-    const IntVec2 texel = PointTexel(uv, image.size, uncertain);
-    return FetchImage(image, texel.x, texel.y, channel);
-}
-
-// HZB point 표본(mip은 가까운 정수 — UE SF_Point)이다.
-float SampleHzb(Span<const AmbientOcclusionImage> hzb, Vec2 uv, float lod,
-                bool& uncertain) noexcept {
-    const float shifted = lod + 0.5f;
-    const int32 count = static_cast<int32>(hzb.Size());
-    for (int32 boundary = 1; boundary < count; ++boundary) {
-        if (math::Abs(shifted - static_cast<float>(boundary)) < AmbientOcclusionTieTolerance) {
-            uncertain = true;
-        }
-    }
-
-    int32 level = static_cast<int32>(platform::PlatformMath::Floor(shifted));
-    level = level < 0 ? 0 : (level >= count ? count - 1 : level);
-    return SamplePoint(hzb[static_cast<usize>(level)], uv, 0, uncertain);
-}
-
 // 법선(world) → view 법선(정규화)이다.
 void ViewNormal(const AmbientOcclusionReferenceInputs& inputs, const float (&world)[3],
                 float (&out)[3]) noexcept {
@@ -118,7 +47,7 @@ void ViewNormal(const AmbientOcclusionReferenceInputs& inputs, const float (&wor
                       world[2] * inputs.translatedWorldToView[2][column];
     }
 
-    const float inverse = 1.0f / platform::PlatformMath::Sqrt(Dot3(out, out));
+    const float inverse = 1.0f / platform::PlatformMath::Sqrt(detail::Dot3(out, out));
     for (float& value : out) {
         value *= inverse;
     }
@@ -141,12 +70,13 @@ Vec2 WedgeWithNormal(const AmbientOcclusionReferenceInputs& inputs,
     for (int32 side = 0; side < 2; ++side) {
         const Vec2 hzbUv(positions[side].x * parameters.hzbScale.x + parameters.hzbBias.x,
                          positions[side].y * parameters.hzbScale.y + parameters.hzbBias.y);
-        const float deviceZ = SampleHzb(inputs.hzb, hzbUv, mipLevel, uncertain);
+        const float deviceZ = detail::SampleHzb(inputs.hzb, hzbUv, mipLevel, uncertain);
         const float depth = ConvertFromDeviceZ(deviceZ, inputs.invDeviceZToWorldZ);
         const float delta[3] = {(positions[side].x * depth - viewPosition[0]) * invFovFix[0],
                                 (positions[side].y * depth - viewPosition[1]) * invFovFix[1],
                                 (depth - viewPosition[2]) * invFovFix[2]};
-        result[side] = AoSaturate(Dot3(delta, scaledNormal) / Dot3(delta, delta));
+        result[side] =
+            detail::HlslSaturate(detail::Dot3(delta, scaledNormal) / detail::Dot3(delta, delta));
     }
 
     return Vec2(result[0], result[1]);
@@ -171,17 +101,18 @@ float UpsampleContribution(const AmbientOcclusionPassParameters& parameters,
         Vec2 sample(uv.x + offset.x * inverse.x, uv.y + offset.y * inverse.y);
         sample.x = sample.x < uvMin.x ? uvMin.x : (sample.x > uvMax.x ? uvMax.x : sample.x);
         sample.y = sample.y < uvMin.y ? uvMin.y : (sample.y > uvMax.y ? uvMax.y : sample.y);
-        const float ao = SamplePoint(images.downsampledAo, sample, 0, uncertain);
-        const IntVec2 normalTexel = PointTexel(sample, images.normals.size, uncertain);
-        const float sampleDepth = FetchImage(images.normals, normalTexel.x, normalTexel.y, 3) *
-                                  AmbientOcclusionDepthScale;
-        float weight = AoSaturate(1.0f - math::Abs(sampleDepth - sceneDepth) *
-                                             AmbientOcclusionUpsampleDepthTweak);
+        const float ao = detail::SamplePoint(images.downsampledAo, sample, 0, uncertain);
+        const IntVec2 normalTexel = detail::PointTexel(sample, images.normals.size, uncertain);
+        const float sampleDepth =
+            detail::FetchImage(images.normals, normalTexel.x, normalTexel.y, 3) *
+            AmbientOcclusionDepthScale;
+        float weight = detail::HlslSaturate(1.0f - math::Abs(sampleDepth - sceneDepth) *
+                                                       AmbientOcclusionUpsampleDepthTweak);
         const float normal[3] = {
-            FetchImage(images.normals, normalTexel.x, normalTexel.y, 0) * 2.0f - 1.0f,
-            FetchImage(images.normals, normalTexel.x, normalTexel.y, 1) * 2.0f - 1.0f,
-            FetchImage(images.normals, normalTexel.x, normalTexel.y, 2) * 2.0f - 1.0f};
-        weight *= AoSaturate(Dot3(normal, centerNormal));
+            detail::FetchImage(images.normals, normalTexel.x, normalTexel.y, 0) * 2.0f - 1.0f,
+            detail::FetchImage(images.normals, normalTexel.x, normalTexel.y, 1) * 2.0f - 1.0f,
+            detail::FetchImage(images.normals, normalTexel.x, normalTexel.y, 2) * 2.0f - 1.0f};
+        weight *= detail::HlslSaturate(detail::Dot3(normal, centerNormal));
         accumulated += ao * weight;
         weightSum += weight;
     }
@@ -209,23 +140,25 @@ CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
     float sceneDepth = 0.0f;
     float worldNormal[3] = {};
     if (parameters.setupAsInput) {
-        sceneDepth = SamplePoint(images.setup, uv, 3, uncertain) * AmbientOcclusionDepthScale;
+        sceneDepth =
+            detail::SamplePoint(images.setup, uv, 3, uncertain) * AmbientOcclusionDepthScale;
         const Vec2 wrapped(uv.x - platform::PlatformMath::Floor(uv.x),
                            uv.y - platform::PlatformMath::Floor(uv.y));
-        const IntVec2 texel = PointTexel(wrapped, images.setup.size, uncertain);
+        const IntVec2 texel = detail::PointTexel(wrapped, images.setup.size, uncertain);
         for (uint32 axis = 0; axis < 3; ++axis) {
-            worldNormal[axis] = FetchImage(images.setup, texel.x, texel.y, axis) * 2.0f - 1.0f;
+            worldNormal[axis] =
+                detail::FetchImage(images.setup, texel.x, texel.y, axis) * 2.0f - 1.0f;
         }
     } else {
-        sceneDepth = ConvertFromDeviceZ(SamplePoint(inputs.sceneDepth, uv, 0, uncertain),
+        sceneDepth = ConvertFromDeviceZ(detail::SamplePoint(inputs.sceneDepth, uv, 0, uncertain),
                                         inputs.invDeviceZToWorldZ);
         if (parameters.normalFromDepth) {
             ReconstructAmbientOcclusionNormal(inputs, pixel, worldNormal);
         } else {
-            const IntVec2 texel = PointTexel(uv, inputs.gbufferA.size, uncertain);
+            const IntVec2 texel = detail::PointTexel(uv, inputs.gbufferA.size, uncertain);
             for (uint32 axis = 0; axis < 3; ++axis) {
                 worldNormal[axis] =
-                    FetchImage(inputs.gbufferA, texel.x, texel.y, axis) * 2.0f - 1.0f;
+                    detail::FetchImage(inputs.gbufferA, texel.x, texel.y, axis) * 2.0f - 1.0f;
             }
         }
     }
@@ -234,7 +167,7 @@ CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
     ViewNormal(inputs, worldNormal, viewNormal);
     float viewPosition[3] = {screenPos.x * sceneDepth, screenPos.y * sceneDepth, sceneDepth};
     const float radius =
-        parameters.radius * LerpHlsl(sceneDepth, 1.0f, parameters.scaleRadiusInWorldSpace);
+        parameters.radius * detail::LerpHlsl(sceneDepth, 1.0f, parameters.scaleRadiusInWorldSpace);
     const float biasScale = parameters.bias * sceneDepth * parameters.scaleToFullRes;
     for (int32 axis = 0; axis < 3; ++axis) {
         viewPosition[axis] += biasScale * (viewNormal[axis] * fovFix[axis]);
@@ -259,15 +192,17 @@ CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
     }
 
     const Vec2 randomVec(
-        (FetchImage(inputs.random, randomTexel[0], randomTexel[1], 0) * 2.0f - 1.0f) * radius,
-        (FetchImage(inputs.random, randomTexel[0], randomTexel[1], 1) * 2.0f - 1.0f) * radius);
+        (detail::FetchImage(inputs.random, randomTexel[0], randomTexel[1], 0) * 2.0f - 1.0f) *
+            radius,
+        (detail::FetchImage(inputs.random, randomTexel[0], randomTexel[1], 1) * 2.0f - 1.0f) *
+            radius);
     const float inverseZ = 1.0f / viewPosition[2];
     const Vec2 fovFixXY(fovFix[0] * inverseZ, fovFix[1] * inverseZ);
     const float randomBase[4] = {randomVec.x * fovFixXY.x, randomVec.y * fovFixXY.y,
                                  -randomVec.y * fovFixXY.x, randomVec.x * fovFixXY.y};
     const Vec2 screenSpacePos(viewPosition[0] / viewPosition[2], viewPosition[1] / viewPosition[2]);
-    const float normalScale =
-        AmbientOcclusionNormalScale * LerpHlsl(sceneDepth, AmbientOcclusionWorldSpaceNormalDepth,
+    const float normalScale = AmbientOcclusionNormalScale *
+                              detail::LerpHlsl(sceneDepth, AmbientOcclusionWorldSpaceNormalDepth,
                                                parameters.scaleRadiusInWorldSpace);
     const float scaledNormal[3] = {viewNormal[0] * normalScale, viewNormal[1] * normalScale,
                                    viewNormal[2] * normalScale};
@@ -294,7 +229,7 @@ CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
             const float target[3] = {accumulator[0] > wedge.x ? accumulator[0] : wedge.x,
                                      accumulator[1] > wedge.y ? accumulator[1] : wedge.y, 1.0f};
             for (int32 axis = 0; axis < 3; ++axis) {
-                accumulator[axis] = LerpHlsl(accumulator[axis], target[axis], 1.0f);
+                accumulator[axis] = detail::LerpHlsl(accumulator[axis], target[axis], 1.0f);
             }
         }
 
@@ -310,29 +245,24 @@ CenterPixel ComputeCenterPixel(const AmbientOcclusionReferenceInputs& inputs,
     if (parameters.upsample) {
         const float filtered =
             UpsampleContribution(parameters, images, sceneDepth, uv, worldNormal, uncertain);
-        ao = LerpHlsl(ao, filtered, parameters.lerpFactor);
+        ao = detail::LerpHlsl(ao, filtered, parameters.lerpFactor);
     }
 
     if (!parameters.setupAsInput) {
-        ao = LerpHlsl(ao, 1.0f, AoSaturate(sceneDepth * parameters.fadeMul + parameters.fadeAdd));
+        ao = detail::LerpHlsl(
+            ao, 1.0f, detail::HlslSaturate(sceneDepth * parameters.fadeMul + parameters.fadeAdd));
         ao = 1.0f - (1.0f - platform::PlatformMath::Pow(math::Abs(ao), parameters.power)) *
                         parameters.intensity;
     }
 
     float blurNormal[3] = {viewNormal[0], viewNormal[1], viewNormal[2]};
-    const float blurInverse = 1.0f / platform::PlatformMath::Sqrt(Dot3(blurNormal, blurNormal));
+    const float blurInverse =
+        1.0f / platform::PlatformMath::Sqrt(detail::Dot3(blurNormal, blurNormal));
     result.value[0] = ao;
     result.value[1] = sceneDepth;
     result.value[2] = blurNormal[0] * blurInverse;
     result.value[3] = blurNormal[1] * blurInverse;
     return result;
-}
-
-// UE TakeSmallerAbsDelta다.
-float TakeSmallerAbsDelta(float left, float mid, float right) noexcept {
-    const float a = mid - left;
-    const float b = right - mid;
-    return math::Abs(a) < math::Abs(b) ? a : b;
 }
 
 // UE SvPositionToTranslatedWorld다(View 상수로 — 30.4절 RS7c2).
@@ -430,12 +360,12 @@ void ReconstructAmbientOcclusionNormal(const AmbientOcclusionReferenceInputs& in
                                        float (&out)[3]) noexcept {
     const IntVec2 size = inputs.sceneDepth.size;
     const auto depthAt = [&](int32 dx, int32 dy) noexcept {
-        return FetchImage(inputs.sceneDepth, ClampTexel(pixel.x + dx, size.x),
-                          ClampTexel(pixel.y + dy, size.y), 0);
+        return detail::FetchImage(inputs.sceneDepth, detail::ClampTexel(pixel.x + dx, size.x),
+                                  detail::ClampTexel(pixel.y + dy, size.y), 0);
     };
     const float deviceZ = depthAt(0, 0);
-    const float ddx = TakeSmallerAbsDelta(depthAt(-1, 0), deviceZ, depthAt(1, 0));
-    const float ddy = TakeSmallerAbsDelta(depthAt(0, -1), deviceZ, depthAt(0, 1));
+    const float ddx = detail::TakeSmallerAbsDelta(depthAt(-1, 0), deviceZ, depthAt(1, 0));
+    const float ddy = detail::TakeSmallerAbsDelta(depthAt(0, -1), deviceZ, depthAt(0, 1));
     const float svX = static_cast<float>(pixel.x) + 0.5f;
     const float svY = static_cast<float>(pixel.y) + 0.5f;
     float mid[3] = {};
@@ -480,6 +410,13 @@ bool PlanAmbientOcclusion(const PostSettings& post, IntVec2 bufferSize, IntVec2 
     out.scene.extent = bufferSize;
     out.scene.rectMin = viewRectMin;
     out.scene.rectMax = IntVec2(viewRectMin.x + renderSize.x, viewRectMin.y + renderSize.y);
+    if (path == RenderPath::Deferred &&
+        post.ambientOcclusionMethod == AmbientOcclusionMethod::Gtao) {
+        // UE GetGTAOPassType(PAO:291–315) — GTAO 사슬은 setup이 없다(30.4절 RS7c3).
+        out.gtao = true;
+        return true;
+    }
+
     constexpr int32 SetupDivisor = 2;
     if (out.config.levels >= 2) {
         out.setup[0] = DownscaleAmbientOcclusionViewport(out.scene, SetupDivisor);
@@ -673,21 +610,24 @@ bool ComputeAmbientOcclusionSetupReference(const AmbientOcclusionReferenceInputs
                         tapUv.y < parameters.bufferUvMax.y ? tapUv.y : parameters.bufferUvMax.y;
                 }
 
-                const IntVec2 normalTexel = PointTexel(tapUv, inputs.gbufferA.size, unsure);
+                const IntVec2 normalTexel = detail::PointTexel(tapUv, inputs.gbufferA.size, unsure);
                 float normal[3] = {};
                 for (uint32 axis = 0; axis < 3; ++axis) {
                     normal[axis] =
-                        FetchImage(inputs.gbufferA, normalTexel.x, normalTexel.y, axis) * 2.0f -
+                        detail::FetchImage(inputs.gbufferA, normalTexel.x, normalTexel.y, axis) *
+                            2.0f -
                         1.0f;
                 }
 
-                const float inverse = 1.0f / platform::PlatformMath::Sqrt(Dot3(normal, normal));
+                const float inverse =
+                    1.0f / platform::PlatformMath::Sqrt(detail::Dot3(normal, normal));
                 for (uint32 axis = 0; axis < 3; ++axis) {
                     samples[tap][axis] = normal[axis] * inverse * 0.5f + 0.5f;
                 }
 
-                samples[tap][3] = ConvertFromDeviceZ(
-                    SamplePoint(inputs.sceneDepth, tapUv, 0, unsure), inputs.invDeviceZToWorldZ);
+                samples[tap][3] =
+                    ConvertFromDeviceZ(detail::SamplePoint(inputs.sceneDepth, tapUv, 0, unsure),
+                                       inputs.invDeviceZToWorldZ);
             }
 
             const float maxA = samples[0][3] > samples[1][3] ? samples[0][3] : samples[1][3];
@@ -696,8 +636,8 @@ bool ComputeAmbientOcclusionSetupReference(const AmbientOcclusionReferenceInputs
             float average[4] = {AmbientOcclusionWeightEpsilon, AmbientOcclusionWeightEpsilon,
                                 AmbientOcclusionWeightEpsilon, AmbientOcclusionWeightEpsilon};
             for (uint32 tap = 0; tap < 4; ++tap) {
-                const float weight = AoSaturate(1.0f - math::Abs(samples[tap][3] - maxZ) *
-                                                           parameters.thresholdInverse);
+                const float weight = detail::HlslSaturate(1.0f - math::Abs(samples[tap][3] - maxZ) *
+                                                                     parameters.thresholdInverse);
                 average[0] += samples[tap][0] * weight;
                 average[1] += samples[tap][1] * weight;
                 average[2] += samples[tap][2] * weight;
@@ -778,10 +718,12 @@ bool ComputeAmbientOcclusionPassReference(const AmbientOcclusionReferenceInputs&
                         ReconstructNormal(pixB[2], pixB[3], normalB);
                         ReconstructNormal(pixC[2], pixC[3], normalC);
                         float weightA = 1.0f;
-                        float weightB = AoSaturate(platform::PlatformMath::Pow(
-                            AoSaturate(Dot3(normalA, normalB)), AmbientOcclusionQuadNormalPower));
-                        float weightC = AoSaturate(platform::PlatformMath::Pow(
-                            AoSaturate(Dot3(normalA, normalC)), AmbientOcclusionQuadNormalPower));
+                        float weightB = detail::HlslSaturate(platform::PlatformMath::Pow(
+                            detail::HlslSaturate(detail::Dot3(normalA, normalB)),
+                            AmbientOcclusionQuadNormalPower));
+                        float weightC = detail::HlslSaturate(platform::PlatformMath::Pow(
+                            detail::HlslSaturate(detail::Dot3(normalA, normalC)),
+                            AmbientOcclusionQuadNormalPower));
                         const float inverse = 1.0f / (weightA + weightB + weightC);
                         weightA *= inverse;
                         weightB *= inverse;
@@ -791,7 +733,8 @@ bool ComputeAmbientOcclusionPassReference(const AmbientOcclusionReferenceInputs&
                     }
 
                     if (parameters.depthBounds) {
-                        const float deviceZ = FetchImage(inputs.sceneDepth, pixel.x, pixel.y, 0);
+                        const float deviceZ =
+                            detail::FetchImage(inputs.sceneDepth, pixel.x, pixel.y, 0);
                         if (math::Abs(deviceZ - parameters.depthFar) <=
                             AmbientOcclusionDepthBoundsTieTolerance) {
                             unsure = true;

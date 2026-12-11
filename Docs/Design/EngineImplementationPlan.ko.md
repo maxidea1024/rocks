@@ -2,7 +2,7 @@
 
 STL 비사용 Core · Object와 점진 GC · 단일 UI 툴킷 에디터 · GPU-driven 렌더러
 
-**설계 기준일 2026.11.25 · 개정 1.20 · 상태: 구현 제안 / 성능 미측정**
+**설계 기준일 2026.12.10 · 개정 1.21 · 상태: 구현 제안 / 성능 미측정**
 
 **추가 요구 반영:** Deferred·Forward 정식 지원, 업스케일링, 태깅·컴포넌트·프리팹, Unreal 참고 체계 확대, 컷씬 제작 핵심화, Blueprint 제외·자체 언어 채택, 하이엔드 포스트이펙트 전체 기능군, UBT 계열 자체 빌드 도구·분산 빌드·반복 개발 최적화, 정식 헤드리스 모드, 필수 노드 기반 머티리얼 에디터.
 
@@ -42,6 +42,8 @@ STL 비사용 Core · Object와 점진 GC · 단일 UI 툴킷 에디터 · GPU-d
 
 **1.20 Jolt 확인과 반입:** 사용자 결정(2026-11-25)으로 Jolt 스펙 확정과 라이브러리 반입을 계획 순서와 무관하게 앞당긴다. 물리 모듈·어댑터 구현은 M4 순서 그대로다. [물리 어댑터 경계](PhysicsJoltAdapter.ko.md) 개정 3이 Jolt v5.7.0 소스로 검증 항목 J1–J21과 UE 소스로 U1·U3을 확인했고, 라이브러리 반입(JL1, 같은 문서 10절)의 판·범위·빌드 설정을 정했다. 16.1·16.4절을 개정한다.
 
+**1.21 기능 이름:** 사용자 결정(2026-12-10)으로 Nanite 대응 이름을 VirtualGeometry에서 **Polyte**로, Lumen 대응 동적 GI 방식 이름을 DynamicGI에서 **Radia**로 바꾼다(동적 GI 축 None·VoxelConeTracing·Radia·RayTraced). 동적 GI 축 자체의 이름(`DynamicGiMethod`)은 그대로다. VoxelConeTracing은 간접광만 구하는 SVOGI가 아니라 같은 voxel 구조로 조명 전체(간접 diffuse·specular, AO, 하늘·태양 차폐)를 다루는 SVOTI 형태로 설계한다(범위는 방식 스펙에서 공개 자료 조사로 확정). 메시 설정 타입 `VirtualGeometrySettings`(코드·메시 에셋 문서)는 Polyte 구현 단계에서 `PolyteSettings`로 바꾼다.
+
 ## 1. 목표와 실행 전략
 
 **최우선 첫 작업은 Core 공통 라이브러리와 오브젝트 시스템이다.** 기반의 정확성·수명·검증 체계를 먼저 완성한 뒤 에셋 임포트·에디터 편집·쿠킹·독립 실행 게임의 첫 제품 목표로 확장한다. UE5급 기능 범위는 장기 목표로 유지하되, 가상화 지오메트리와 동적 전역 조명은 기본 제작 과정이 검증된 이후 독립적인 연구 단계로 확장한다.
@@ -55,7 +57,7 @@ STL 비사용 Core · Object와 점진 GC · 단일 UI 툴킷 에디터 · GPU-d
 | P2 · 고급 제작 | GPU-driven, 월드 스트리밍, 전문 편집기, 대규모 콘텐츠 | 장시간 이동·편집·네트워크 부하에서 품질·예산 충족 |
 | P3 · 연구 | Nanite/Lumen 유사 기능, 가상 그림자·텍스처, 파괴·고급 캐릭터 | 기준 경로 대비 화질·성능·제작 비용의 개선 입증 |
 
-‘UE5급’은 API 호환이나 기능·성능 동등성을 보장하는 표현으로 사용하지 않는다. 각 기능은 지원 대상, 콘텐츠 제한, 대체 경로, 수치 기준을 별도로 정의한다. Nanite와 Lumen이라는 명칭은 공개 기술을 설명하기 위한 비교 기준이며, 자체 구현의 내부 명칭은 VirtualGeometry와 DynamicGI로 통일한다.
+‘UE5급’은 API 호환이나 기능·성능 동등성을 보장하는 표현으로 사용하지 않는다. 각 기능은 지원 대상, 콘텐츠 제한, 대체 경로, 수치 기준을 별도로 정의한다. Nanite와 Lumen이라는 명칭은 공개 기술을 설명하기 위한 비교 기준이며, 자체 구현의 내부 명칭은 Polyte와 Radia로 통일한다.
 
 **구현 순서:** Core 최소 기능 → 최소 메타 스키마와 객체 → 정확한 정지형 GC → 비동기 패키지 → 기본 렌더러와 편집기 → 실제 게임 → 병렬·점진화 → 고급 렌더링. 직렬 기준 구현을 유지하여 최적화 결과와 항상 대조한다.
 
@@ -813,7 +815,7 @@ AssetId는 위치와 독립된 128-bit GUID로 부여한다. source asset, impor
 
 runtime reference graph와 cook build-dependency graph를 분리한다. 단순 AssetId 참조는 상대 cooked payload의 완료를 자동 선행 조건으로 만들지 않는다. 실제 산출물 의존이 순환하면 지원 가능한 SCC를 하나의 cook 단위로 축약하고, 정렬된 구성원 source/settings/schema·내부 edge ID·외부 component의 확정 digest로 key를 계산한다. 구성원 output은 component key+local output ID에서 파생하며 서로의 cooked hash를 재귀 정의하지 않는다. 지원하지 않는 순환 변환은 cycle 경로와 함께 거부한다. A↔B·3-node cycle 및 외부 변경 fixture에서 clean/incremental/local/remote 결과를 대조한다.
 
-Importer는 glTF·텍스처·WAV/압축 오디오를 우선하고, FBX와 고급 DCC 연동은 plugin으로 확장한다. 임포트는 별도 worker process에서 수행하여 실패와 긴 컴파일을 격리한다(장시간 실행되는 에디터와 함께 구현한다. 그 전의 명령행 임포트는 원자적 저장으로 기존 에셋을 보존한다 — AssetSystem 17절). StaticMesh cook은 conventional LOD·meshlet·VirtualGeometry page·collision·nav source·GI proxy를 독립 산출물로 생성한다. 하나의 렌더링 메시를 모든 시스템의 직접 입력으로 재사용하지 않는다. 엔진 시험용 UE 콘텐츠는 UE 에디터 플러그인이 추출한 교환 묶음으로 가져온다([Unreal 교환 형식](UnrealExchange/README.ko.md), 2026-11-20).
+Importer는 glTF·텍스처·WAV/압축 오디오를 우선하고, FBX와 고급 DCC 연동은 plugin으로 확장한다. 임포트는 별도 worker process에서 수행하여 실패와 긴 컴파일을 격리한다(장시간 실행되는 에디터와 함께 구현한다. 그 전의 명령행 임포트는 원자적 저장으로 기존 에셋을 보존한다 — AssetSystem 17절). StaticMesh cook은 conventional LOD·meshlet·Polyte page·collision·nav source·GI proxy를 독립 산출물로 생성한다. 하나의 렌더링 메시를 모든 시스템의 직접 입력으로 재사용하지 않는다. 엔진 시험용 UE 콘텐츠는 UE 에디터 플러그인이 추출한 교환 묶음으로 가져온다([Unreal 교환 형식](UnrealExchange/README.ko.md), 2026-11-20).
 
 ### 9.2 로딩 상태와 취소
 
@@ -1112,7 +1114,7 @@ struct ViewDesc {
 | AA | TAA·temporal upscaling, 필요 시 spatial AA | TAA·temporal upscaling 및 MSAA 1/2/4x. 초기 MSAA 기준 4x |
 | screen-space 효과 | GBuffer normal/roughness 활용 | 필요한 depth/normal/roughness 보조 출력 선언 |
 | 반투명 | 공유 Forward transparent pass | 동일 transparent pass |
-| VirtualGeometry | visibility 기반 shading 또는 fallback mesh | 단계별 direct shade 통합, 미지원 조합은 cooked conventional LOD |
+| Polyte | visibility 기반 shading 또는 fallback mesh | 단계별 direct shade 통합, 미지원 조합은 cooked conventional LOD |
 | 경로 전환 | View별 PSO·resource layout·history 재구성 | 동일. 기존 history 무조건 재사용 금지 |
 
 양 경로에서 필수 지원하는 공통 표면 모델은 opaque, masked, unlit, metallic/roughness PBR, normal map, emissive, two-sided, skinning, instancing이다. clear-coat·skin/SSS·cloth·eye·foliage·thin transmission은 M6–M8의 고급 공통 재질 범위다. strand hair·임의 layered closure는 P3이며 지원 profile과 별도 gate를 갖는다. 기능별 지원표를 editor와 cooker가 조회한다. 지원하지 않는 기능은 경고와 명시적인 fallback 또는 cook 오류로 처리하며, 검은 표면으로 처리하지 않는다.
@@ -1263,7 +1265,7 @@ dynamic resolution은 지연된 GPU timestamp의 이동 평균, hysteresis, 변�
 
 native 고해상도 기준 영상과 비교하여 SSIM/이미지 차이, edge flicker, trail 지속 시간, disocclusion 회복, 모션 벡터 오류를 기록한다. 하나의 SSIM 값으로 품질을 승인하지 않는다. target GPU별 upscaler 시간, 전체 GPU 시간, peak VRAM, frame latency를 측정한다. 초기 목표는 정적 장면 SSIM 0.97 이상, camera cut 후 과거 history 잔상 0 frame이며 다른 동작 시퀀스의 허용치는 M4에서 기준 영상을 검토하여 고정한다. 수치는 모두 미측정 제안이다.
 
-## 13. GPU Scene·Static Mesh·VirtualGeometry
+## 13. GPU Scene·Static Mesh·Polyte
 
 ### 13.1 GPU-driven 기준 경로
 
@@ -1283,9 +1285,9 @@ indirect buffer overflow와 page request overflow는 counter와 제한을 가진
 
 meshlet 도입만으로 가상화 지오메트리가 완성되었다고 판정하지 않는다. 누락 page에서도 watertight한 인접 경계, 보수적 bounds, LOD crack 방지, parent-child 동시 표시 방지, page table update atomicity, 압축 해제 비용, material binning까지 완료해야 한다. root와 최소 fallback은 항상 resident로 유지한다. draw에 사용한 page는 fence 완료 전 eviction하지 않는다.
 
-첫 지원은 rigid opaque/masked StaticMesh이며 skinned mesh·복잡한 displacement·반투명은 conventional 경로로 유지한다. Deferred visibility resolve를 먼저 완료하더라도 Forward에서 동일 asset의 conventional LOD가 반드시 동작해야 한다. Forward용 VirtualGeometry는 material evaluation을 shared IR에서 생성하고 직접 shading 또는 resolve 비용을 별도 검증한 후 지원표를 확대한다. 기능 제한과 fallback을 editor asset inspector에 표시한다.
+첫 지원은 rigid opaque/masked StaticMesh이며 skinned mesh·복잡한 displacement·반투명은 conventional 경로로 유지한다. Deferred visibility resolve를 먼저 완료하더라도 Forward에서 동일 asset의 conventional LOD가 반드시 동작해야 한다. Forward용 Polyte는 material evaluation을 shared IR에서 생성하고 직접 shading 또는 resolve 비용을 별도 검증한 후 지원표를 확대한다. 기능 제한과 fallback을 editor asset inspector에 표시한다.
 
-## 14. 조명·DynamicGI·재질·후처리
+## 14. 조명·Radia·재질·후처리
 
 ### 14.1 Material과 shader
 
@@ -1303,7 +1305,7 @@ M6–M8 고급 직접 조명 범위에는 Rect/area emitter, source radius/lengt
 
 고정 물리 카메라에서 source 크기·거리·광량·IES 방향을 바꾸어 조도·specular highlight·soft shadow를 검증한다. unsupported 조합은 명시 근사/fallback으로 보고하며 point/spot만으로 고급 직접 조명 완료를 판정하지 않는다.
 
-### 14.3 GI 선택 구조와 Lumen 유사 DynamicGI
+### 14.3 GI 선택 구조와 Lumen 유사 Radia
 
 GI는 **정적 조명**과 **동적 GI** 두 축으로 고른다(2026-11-16 사용자 결정). 렌더 경로(11.1절)와는 독립 축이며, path tracing은 GI 방식이 아니라 별도 렌더 모드다. UE 5.8도 정적 조명 허용(`r.AllowStaticLighting`)·동적 GI 방식(`EDynamicGlobalIlluminationMethod`, `Runtime/Engine/Classes/Engine/EngineTypes.h:452–468`)·path tracing(`r.PathTracing`, `Runtime/Engine/Classes/Engine/RendererSettings.h:695`)을 따로 둔다.
 
@@ -1314,8 +1316,8 @@ enum class StaticLighting : uint8 {
 };
 enum class DynamicGiMethod : uint8 {
     None,
-    VoxelConeTracing,   // SVOGI 계열
-    DynamicGI,          // Lumen 유사, 아래 G0–G4
+    VoxelConeTracing,   // SVOTI 형태(total illumination)
+    Radia,              // Lumen 유사, 아래 G0–G4
     RayTraced           // 하드웨어 ray tracing 전용 GI
 };
 enum class RenderMode : uint8 {
@@ -1328,24 +1330,24 @@ enum class RenderMode : uint8 {
 |---|---|---|---|
 | 정적: Baked | 라이트맵·베이크 irradiance 프로브·reflection capture(14.10절) | 없음(모든 backend) | 낮은 GPU 비용의 정식 품질 profile. 이동 객체는 프로브로 받는다 |
 | 동적: VoxelConeTracing | 장면을 sparse voxel(또는 clipmap)로 만들고 cone trace로 diffuse·glossy 간접광을 구한다. 공개 기법 Crassin 외 2011(S97)을 바탕으로 한 자체 설계다 | compute, 3D 텍스처 또는 storage 버퍼 | UE 5.8에는 대응 방식이 없다. voxel 해상도·갱신 예산·누광을 profile로 고정한다 |
-| 동적: DynamicGI | Lumen 유사 단계안 G0–G4(아래) | G2까지 compute, G3 이후 SDF 또는 하드웨어 RT 선택 | 하드웨어 RT가 있으면 trace를 가속받지만 방식 자체는 소프트웨어 trace로도 성립한다 |
-| 동적: RayTraced | 하드웨어 ray tracing 전용 GI(RayScene(14.4절)·denoiser 공유) | 하드웨어 RT | DynamicGI의 하위 옵션이 아닌 독립 방식이다(2026-11-16 사용자 결정) |
+| 동적: Radia | Lumen 유사 단계안 G0–G4(아래) | G2까지 compute, G3 이후 SDF 또는 하드웨어 RT 선택 | 하드웨어 RT가 있으면 trace를 가속받지만 방식 자체는 소프트웨어 trace로도 성립한다 |
+| 동적: RayTraced | 하드웨어 ray tracing 전용 GI(RayScene(14.4절)·denoiser 공유) | 하드웨어 RT | Radia의 하위 옵션이 아닌 독립 방식이다(2026-11-16 사용자 결정) |
 | 렌더 모드: PathTracing | 래스터 경로 전체를 대신하는 reference·영상 출력 renderer | 하드웨어 RT 또는 compute fallback | GI 목록에 넣지 않는다. 25절 영상 출력·26.3절 CinematicOffline profile이 쓴다 |
 
 조합 규칙:
 - 정적 조명과 동적 GI는 함께 켤 수 있다. 같은 광원의 같은 항을 라이트맵·프로브·동적 GI에서 이중 가산하지 않는다. 동적 GI가 켜진 view에서 baked 간접광을 어떻게 쓰는지(무시·움직이지 않는 객체만 사용·혼합)는 방식별로 정하고 지원표에 적는다. UE는 Lumen이 켜지면 precomputed lighting을 쓰지 않는다.
-- 동적 GI 방식은 view마다 하나다. 요구 capability가 없으면 profile이 정한 순서로 낮춘다(예: RayTraced → DynamicGI → VoxelConeTracing → None). 낮춘 결과는 resolved profile에 기록한다(26.3절).
+- 동적 GI 방식은 view마다 하나다. 요구 capability가 없으면 profile이 정한 순서로 낮춘다(예: RayTraced → Radia → VoxelConeTracing → None). 낮춘 결과는 resolved profile에 기록한다(26.3절).
 - 모든 방식은 Forward+와 Deferred가 같은 GI 결과를 조명 입력으로 소비한다.
 - 반사 방식은 GI와 같은 두 축을 따르는 별도 선택이다(UE `EReflectionMethod`, `EngineTypes.h:472`). 세부는 각 방식의 단계에서 정한다.
-- 목록에 없는 방식(screen-space GI 단독, runtime probe GI 등)은 위 enum에 값을 더하는 방식으로 늘린다. screen-space GI는 DynamicGI G1의 구성 요소로 둔다.
+- 목록에 없는 방식(screen-space GI 단독, runtime probe GI 등)은 위 enum에 값을 더하는 방식으로 늘린다. screen-space GI는 Radia G1의 구성 요소로 둔다.
 
-#### DynamicGI 단계안
+#### Radia 단계안
 
 Lumen의 공개 문서는 screen trace, software/hardware ray tracing, surface cache와 시간 분산 갱신의 결합을 설명한다. 아래 구성은 이를 참고한 자체 단계안이다. [S8](https://dev.epicgames.com/documentation/en-us/unreal-engine/lumen-technical-details-in-unreal-engine)
 
 1. **G0:** baked/probe IBL + SSAO + reflection probe. 두 렌더 경로의 안정적인 기준 조명.
 2. **G1:** screen-space GI/reflection과 temporal denoiser, 화면 밖 probe fallback. screen trace만으로 완전한 GI를 선언하지 않음.
-3. **G2:** diffuse probe/radiance cache, world-space coverage와 update budget, moving light invalidation. 첫 DynamicGI 실용 단계.
+3. **G2:** diffuse probe/radiance cache, world-space coverage와 update budget, moving light invalidation. 첫 Radia 실용 단계.
 4. **G3:** static SDF/clipmap 또는 하드웨어 BVH trace, surface card/cache, hit lighting의 통합. 두 backend 중 하나부터 실증.
 5. **G4:** multi-bounce 근사, specular roughness별 trace, 대규모 월드 streaming, dynamic/skinned representation 확장.
 
@@ -1477,13 +1479,13 @@ MAT2의 MT06은 Material Function·기본 instance에 적용하고 layer fixture
 
 ### 14.10 필수 라이트맵 베이킹과 범용 프로브 조명
 
-라이트맵 베이킹과 이동 객체용 프로브 조명은 범용 제품의 필수 기능이다. 고급 DynamicGI의 대체 경로이자 낮은 GPU 비용의 정식 품질 profile로 제공한다. M3에 bake/runtime artifact 계약, M4에 CPU 기준 baker·lightmap 적용·기본 probe 샘플링, M5/M6에 adaptive volume·scenario blend·규모/제작 도구를 확장한다. GPU baker는 성능 선택이며 CPU baker의 실행·headless 재현성을 선행한다.
+라이트맵 베이킹과 이동 객체용 프로브 조명은 범용 제품의 필수 기능이다. 고급 Radia의 대체 경로이자 낮은 GPU 비용의 정식 품질 profile로 제공한다. M3에 bake/runtime artifact 계약, M4에 CPU 기준 baker·lightmap 적용·기본 probe 샘플링, M5/M6에 adaptive volume·scenario blend·규모/제작 도구를 확장한다. GPU baker는 성능 선택이며 CPU baker의 실행·headless 재현성을 선행한다.
 
 BakeScene은 geometry revision·light/material/sky 값·UV/chart·transform·sampling seed·settings의 immutable snapshot이다. lightmap UV 생성/검사·overlap/padding·texel density·atlas packing·방향성/비방향성 출력·dilation·denoise·압축을 제공한다. progressive preview와 최종 품질을 구분하고 재베이크 영향 dependency·중단/재개·분산 job·결과 checksum·atomic publish를 지원한다. bake 결과는 에셋 너겟과 별도 versioned lighting asset/manifest로 저장하며 원본 scene 변경으로 stale가 되면 명시 표시한다.
 
 M3에 BakeMaterialProfile을 Material IR의 CPU 소비 target으로 정의한다. M4 기본 PBR·opacity/mask·emissive·normal/UV·static switch·material function 부분집합은 CPU evaluator 또는 명시 surface 표현으로 변환한다. texture의 offline sampling·색공간·footprint와 instance/time 입력을 BakeScene revision에 고정한다. derivative·view-dependent·Custom HLSL 등은 정확/근사/proxy/미지원 상태를 선언하고 승인된 bake proxy가 없으면 node 위치를 포함한 오류로 종료한다. 묵시 불투명/평균색 대입으로 성공시키지 않는다. CPU-only bake는 GPU raster/readback에 의존하지 않는다. LT01/LT06에 UV 변환·masked/emissive texture·함수·static switch를 추가하여 GPU 없는 전체 bake와 stale 결과 차단을 검증한다. M8 RayMaterialProfile이 이 초기 CPU 계약을 대체하지 않는다.
 
-Static/Baked light의 direct+indirect, Mixed light의 baked indirect/선택 shadow mask+runtime direct, Realtime light의 runtime contribution을 구분한다. 동일 광원의 같은 항을 lightmap·probe·DynamicGI에서 이중 가산하지 않는다. shadow-mask channel 한도·overflow fallback·movable receiver/caster 정책을 profile에 정의한다. 정적으로 baked된 mesh를 이동/변형하면 invalidation 또는 probe fallback을 적용하며 이전 lightmap을 정상 상태로 유지하지 않는다. reflection capture는 diffuse probe와 별도 specular 데이터다.
+Static/Baked light의 direct+indirect, Mixed light의 baked indirect/선택 shadow mask+runtime direct, Realtime light의 runtime contribution을 구분한다. 동일 광원의 같은 항을 lightmap·probe·Radia에서 이중 가산하지 않는다. shadow-mask channel 한도·overflow fallback·movable receiver/caster 정책을 profile에 정의한다. 정적으로 baked된 mesh를 이동/변형하면 invalidation 또는 probe fallback을 적용하며 이전 lightmap을 정상 상태로 유지하지 않는다. reflection capture는 diffuse probe와 별도 specular 데이터다.
 
 프로브의 ‘동적’ 의미는 세 수준으로 구분한다. 첫 필수 단계는 bake된 irradiance를 움직이는 entity가 위치/normal에 따라 보간하여 사용하는 기능이다. 다음은 시간대·조명 상태별 baked scenario를 런타임에서 선택/혼합하는 기능이다. light/geometry 변경에 맞춰 irradiance 자체를 새로 계산하는 runtime probe GI는 별도 update budget·invalidation·history 계약의 고급 확장이다. Unity APV 문서의 baked lighting을 이용한 runtime 변화와 실제 GI 재계산을 혼동하지 않는다. [S74](https://docs.unity3d.com/6000.0/Documentation/Manual/urp/probevolumes-understand-changing-lighting-at-runtime.html)
 
@@ -1720,6 +1722,8 @@ queue 용량 1/2, consumer 지연, stop storm, graph 교체, device loss, voice 
 예측 가능한 재생 준비 요청과 sample deadline 실패 결과는 AAA10(33.6절)을 적용한다. AudioRT는 준비를 기다리지 않고 승인된 무음/이전 결과/fallback 정책을 사용한다.
 
 ## 19. Navigation과 AI
+
+상세 설계: [내비게이션](Navigation/README.ko.md)(CR30 — upstream Recast·Detour 1.6.0, 단계 NV1–NV8).
 
 Recast cook과 Detour query를 adapter로 사용한다. nav build 입력은 렌더링 LOD가 아닌 명시 nav geometry다. agent radius·height·slope·step profile마다 tile key를 분리한다. tiled streaming, off-mesh link, area cost, dynamic obstacle 갱신을 단계적으로 지원한다. [S12](https://github.com/recastnavigation/recastnavigation)
 
@@ -2308,7 +2312,7 @@ MSAA resolve에서 color·depth·normal·motion의 edge 의미를 보존한다. 
 | M3/M4 | exposure·tone map·LUT·bloom·vignette·grain·FXAA/TAA·기본 AO/SSR, PostProcessVolume | 두 경로와 컷씬 keyframe, 기준 영상·순서·색 관리 |
 | M5/M6 | local exposure·cinematic DOF·object motion blur·lens flare/distortion·HDR·custom material·날씨/아트 preset | upscale·MSAA·자막/UI·카메라 cut·출력 resize matrix |
 | M7/M8 | convolution/anamorphic/halation·고급 렌즈·volumetric·water composite·고급 temporal denoiser | high-end 시퀀스·HDR reference·GPU/VRAM budget |
-| M9 | DynamicGI/RT 신호 합성·고급 reconstruction adapter·offline 영화 profile 안정화 | 실내외 noise/ghosting·capture 재현성·전체 catalog regression |
+| M9 | Radia/RT 신호 합성·고급 reconstruction adapter·offline 영화 profile 안정화 | 실내외 noise/ghosting·capture 재현성·전체 catalog regression |
 
 색 chart·강한 역광·neon·가는 머리카락/철망·다층 반투명·근접 전경 DOF·빠른 skeletal motion·수중·빗방울·야간·camera cut의 기준 장면을 유지한다. motion blur는 velocity와 shutter에 대한 단위 테스트를 수행하고 DOF는 known depth의 CoC와 focus plane을 비교한다. HDR은 PQ/scRGB conversion 수학 테스트와 실제 HDR display의 시각 검토를 각각 수행한다.
 
@@ -2318,7 +2322,7 @@ runtime과 offline capture에서 NaN/Inf·잘린 highlight·밴딩·temporal tra
 
 동일 stage의 효과는 dependency DAG → stage → priority → stable EffectId 순서로 결정하며 같은 priority의 순서를 플랫폼에 맡기지 않는다. temporal 이력은 매 frame 바뀌는 모든 값의 revision이 아니라 history 의미·buffer layout을 바꾸는 compatibility key로 무효화한다. 연속 exposure·volume weight 변경으로 history를 매번 초기화하지 않는다.
 
-EffectSupport는 RenderPath·MSAA·upscaler·output/HDR·capture/AOV·required source buffer를 표현한다. 실행 시 선택된 정확한 algorithm과 fallback을 report한다. DynamicGI·water·cloud 등 원신호가 미구현인 조합은 전체 효과 지원 완료로 집계하지 않는다.
+EffectSupport는 RenderPath·MSAA·upscaler·output/HDR·capture/AOV·required source buffer를 표현한다. 실행 시 선택된 정확한 algorithm과 fallback을 report한다. Radia·water·cloud 등 원신호가 미구현인 조합은 전체 효과 지원 완료로 집계하지 않는다.
 
 ## 27. 자체 빌드 도구·분산 빌드·반복 개발 최적화
 
@@ -2682,8 +2686,8 @@ line coverage는 누락 후보 탐색 수단이며 안정성 증명이 아니다
 | M5 · 13–16개월 | M4 | replication/subobject·travel·nested prefab·능력 기초·script debugger/async·FSR·UI binding/animation·Material layer MAT3·adaptive probe/scenario·고급 post | B3/B5/B6/B8·I0–I6, GC 병렬/점진 최적화·agent 장애·headless server |
 | M6 · 17–20개월 | M5 | 컷씬/capture·EXR/AOV·HDR/post·DLSS/XeSS·ability/feature·UI 전문 Designer·Material MAT3·기본 고급 재질 | B7·UI/headless GPU 회귀·script reload·feature teardown·link profile |
 | M7 · 21–24개월 | M6 | World Partition·HLOD·대량 AI·rig/retarget·terrain·PCG·audio graph, GPU-driven 정식화 | B4, long traversal·teleport·producer 경험·SoA budget |
-| M8 · 25–36개월 | M7 | VirtualGeometry·virtual shadow/texture 연구, advanced lens/post·denoiser | page fault fallback·crack·memory·두 경로 호환, 효과 catalog 중간 승인 |
-| M9 · 37–48개월 | M8 및 GI 사전 연구 | DynamicGI 고도화·reflection/RT·high-end post catalog·품질/출시 안정화 | B9, 전체 기능 traceability, production sample·장시간 QA |
+| M8 · 25–36개월 | M7 | Polyte·virtual shadow/texture 연구, advanced lens/post·denoiser | page fault fallback·crack·memory·두 경로 호환, 효과 catalog 중간 승인 |
+| M9 · 37–48개월 | M8 및 GI 사전 연구 | Radia 고도화·reflection/RT·high-end post catalog·품질/출시 안정화 | B9, 전체 기능 traceability, production sample·장시간 QA |
 
 M8/M9의 고급 기능은 M3부터 별도 prototype scene으로 타당성을 평가하되 main branch 제품 gate에 조기에 결합하지 않는다. 연구 실패 시 conventional mesh·probe/기본 GI·표준 shadow를 유지하여 제작 가능한 제품을 보존한다. 해당 연구 기능은 미완료로 표시하고 일정·인력을 재산정한다.
 
@@ -2818,7 +2822,7 @@ RHI·UI 툴킷·언어·전문 빌드 도구의 본격 구현은 Foundation Gate
 | Deferred·Forward·RHI/RG·shader·GPU Scene | 두 경로 정식·공통 IR·typed pass/queue/fence·capability | 필수 M3부터 전체 회귀 |
 | 필수 머티리얼 에디터·instance/function/layer | node graph·live preview·typed IR·진단·비동기 compile·에셋 너겟·cook | 필수 MAT0–MAT2 M3/M4, MAT3 M5/M6; 14.5–14.9 MT gate |
 | 고급 surface·transparency·capture | skin/SSS·clear coat·cloth·eye·foliage·water·planar/scene capture | 필수 M6–M8, layered closure 별도 연구 |
-| VirtualGeometry·GI·VSM·VT·RT | 대체 경로·page/representation·memory·capture 지원표 | 필수 장기 M8–M9 연구 gate |
+| Polyte·GI·VSM·VT·RT | 대체 경로·page/representation·memory·capture 지원표 | 필수 장기 M8–M9 연구 gate |
 | 전체 post·upscale·HDR | 26절 catalog·두 경로·FSR/DLSS/XeSS·volume/shot·history | 필수 M4–M9 |
 | Skeletal·animation·rig·retarget·morph | blend/montage/sync/socket·IK/warp·pose search·skin/velocity | 필수 M4–M8, 고급 cloth/groom P3 |
 | Physics·collision·query·nav | Jolt 단일 버전(개정 1.12)·좌표·단위 adapter 경계·channel/material·constraint·character·async query·tile snapshot. Chaos 고유 기능은 참고 | 필수 M4–M7(M4 전 PJG gate); 파괴/softbody/vehicle 개별 P3 |
@@ -3058,8 +3062,8 @@ UE 5.8.4의 GC 구조도 대조하였다. 상세는 [GC 대규모 처리 보강 
 사용자 결정(2026-11-16)을 반영하였다.
 
 - 렌더 경로는 Forward+·Deferred 둘이며 고전 Forward는 두지 않는다. 저사양·모바일도 Forward+다(11.1절).
-- GI는 정적 조명(None·Baked)과 동적 GI(None·VoxelConeTracing·DynamicGI·RayTraced) 두 축으로 고르고 조합 규칙을 정하였다(14.3절).
-- RT GI는 DynamicGI의 하위 옵션이 아닌 독립 방식이다.
+- GI는 정적 조명(None·Baked)과 동적 GI(None·VoxelConeTracing·Radia·RayTraced) 두 축으로 고르고 조합 규칙을 정하였다(14.3절).
+- RT GI는 Radia의 하위 옵션이 아닌 독립 방식이다.
 - path tracing은 GI 방식이 아니라 별도 렌더 모드다(14.3·14.4절).
 
 UE 5.8.4의 셰이딩 경로·GI·반사·path tracing 설정 구조와 모바일 Forward의 클러스터 조명을 대조하였다. 렌더 기반 층은 [렌더 기반](RenderBase/README.ko.md)에 둔다. 개정 범위는 표지·11.1·14.3·14.4·33.16·34절(S97)이다. 본 개정은 문서 계약의 변경이며 구현·실행 검증 결과가 아니다.
@@ -3221,4 +3225,4 @@ UE보다 엄격하게 정한 곳은 둘 이상 LevelScript의 저장·cooked 로
 | S94 | [The Book of Verse](https://verselang.github.io/book/) | failure context·구조적 동시성·persistable 호환성 검사 |
 | S95 | [Epic · The road to UE6 (2026-06-17)](https://www.unrealengine.com/news/the-road-to-ue-6) | Verse 전환·Blueprint deprecate 계획. 원문 접근 거부로 재게재 인용 확인 |
 | S96 | [Microsoft · Language Server Protocol](https://microsoft.github.io/language-server-protocol/) | Sparks 언어 서버·VS Code 확장 |
-| S97 | Crassin, Neyret, Sainz, Green, Eisemann · Interactive Indirect Illumination Using Voxel Cone Tracing, Computer Graphics Forum 30(7), 2011 ([doi:10.1111/j.1467-8659.2011.02063.x](https://doi.org/10.1111/j.1467-8659.2011.02063.x), 링크 미조회) | VoxelConeTracing(SVOGI 계열) 동적 GI의 공개 기법 |
+| S97 | Crassin, Neyret, Sainz, Green, Eisemann · Interactive Indirect Illumination Using Voxel Cone Tracing, Computer Graphics Forum 30(7), 2011 ([doi:10.1111/j.1467-8659.2011.02063.x](https://doi.org/10.1111/j.1467-8659.2011.02063.x), 링크 미조회) | VoxelConeTracing(SVOTI 형태(total illumination)) 동적 GI의 공개 기법 |

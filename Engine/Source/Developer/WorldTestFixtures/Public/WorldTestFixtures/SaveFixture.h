@@ -45,16 +45,19 @@ public:
 
 // 레벨 배치 기록 원소 fixture다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.7절 PF5e1 —
 // Level::placements의 InstancedStruct 원소). Soft 값은 레벨의 Hard 의존으로 잡혀야 하고 value는
-// 왕복 확인용이다.
+// 왕복 확인용이다. instance·target은 Entity ID 다시 매기기의 배치 hook 시험용이다(14.9절 — 인스턴스
+// Guid와 원소 안 리플렉션 SoftEntityId).
 ROCKS_STRUCT()
 struct SavePlacement {
     ROCKS_GENERATED_BODY()
 
-    explicit SavePlacement(Allocator& allocator) noexcept : asset(allocator) {
+    explicit SavePlacement(Allocator& allocator) noexcept : asset(allocator), target(allocator) {
     }
 
     ROCKS_PROPERTY() SoftObjectRef<> asset;
     ROCKS_PROPERTY() int32 value = 0;
+    ROCKS_PROPERTY() Guid instance;
+    ROCKS_PROPERTY() SoftEntityId target;
 };
 
 // weak 참조를 담은 배치 원소 fixture다(World::SetLevelPlacements가 거부한다 — 14.7절).

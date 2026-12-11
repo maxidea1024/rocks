@@ -15,6 +15,7 @@
 #include "GameHud.h"
 #include "LineSelfTest.h"
 #include "ToolFontSelfTest.h"
+#include "AssetBrushSelfTest.h"
 #include "UiMaterialSelfTest.h"
 #include "RemoteImageSelfTest.h"
 #include "SurfaceSelfTest.h"
@@ -379,7 +380,8 @@ int Run(launch::ApplicationContext& context) noexcept {
     // 갤러리 UI 머티리얼이다(렌더러보다 짧고 갤러리 창보다 길다 — 41.15절 개정 22 4항).
     gallery::GalleryMaterials galleryMaterials(allocator);
     if (galleryCook) {
-        if (auto loaded = galleryMaterials.Load(context.Modules(), galleryRoot.View(), renderer);
+        if (auto loaded = galleryMaterials.Load(context.Modules(), galleryRoot.View(), renderer,
+                                                lane, *created.Value());
             !loaded && selfTest) {
             return GalleryCookExitCode;
         }
@@ -407,6 +409,13 @@ int Run(launch::ApplicationContext& context) noexcept {
         if (materialChecked != 0) {
             return materialChecked;
         }
+
+        // 에셋 brush(Docs/Design/UiToolkit 41.16절 10항)다. 쿠킹이 없으면 해석기 없음 경로를 본다.
+        if (const int assetChecked =
+                VerifyAssetBrushes(allocator, renderer, galleryMaterials, logSystem);
+            assetChecked != 0) {
+            return assetChecked;
+        }
     }
 
     if (surfaceTest || selfTest) {
@@ -418,6 +427,22 @@ int Run(launch::ApplicationContext& context) noexcept {
         if (const int presentChecked = VerifyWindowPresents(allocator, renderer, lane);
             presentChecked != 0) {
             return presentChecked;
+        }
+
+        if (const int blurChecked = VerifyBlurQuality(allocator, renderer); blurChecked != 0) {
+            return blurChecked;
+        }
+
+        if (const int glassChecked = VerifyGlassQuality(allocator, renderer); glassChecked != 0) {
+            return glassChecked;
+        }
+
+        if (const int groupChecked = VerifyGlassGroup(allocator, renderer); groupChecked != 0) {
+            return groupChecked;
+        }
+
+        if (const int fieldChecked = VerifyGlassField(allocator, renderer); fieldChecked != 0) {
+            return fieldChecked;
         }
 
         const int checked = VerifyWidgetSurfaces(allocator, renderer, lane);
@@ -555,7 +580,9 @@ int Run(launch::ApplicationContext& context) noexcept {
         if (snapshot) {
             constexpr StringView tab[] = {gallery::GalleryWindow::WebImagesTab};
             return gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font, tab,
-                                           GalleryWidth, snapshotHeight)
+                                           GalleryWidth, snapshotHeight, {},
+                                           galleryMaterials.IsLoaded() ? &galleryMaterials
+                                                                       : nullptr)
                        ? 0
                        : 7;
         }
@@ -569,7 +596,9 @@ int Run(launch::ApplicationContext& context) noexcept {
                                     "density itself)");
         }
 
-        return SelfTestExitCode(gallery::VerifyGallery(allocator, gallery, area.Value()));
+        return SelfTestExitCode(gallery::VerifyGallery(
+            allocator, gallery, area.Value(),
+            galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr, icons));
     }
 
     if (snapshot) {
@@ -586,9 +615,10 @@ int Run(launch::ApplicationContext& context) noexcept {
             gallery.Context().density = *density;
         }
 
-        if (auto captured = gallery::CaptureGallery(allocator, renderer, area.Value(), icons, font,
-                                                    gallery::GalleryWindow::TopLevelTabs,
-                                                    GalleryWidth, snapshotHeight, densityStyles);
+        if (auto captured = gallery::CaptureGallery(
+                allocator, renderer, area.Value(), icons, font,
+                gallery::GalleryWindow::TopLevelTabs, GalleryWidth, snapshotHeight, densityStyles,
+                galleryMaterials.IsLoaded() ? &galleryMaterials : nullptr);
             !captured) {
             Log::Error(LogUiDemo, "The gallery snapshot failed: {Error}",
                        ErrorCodeName(captured.Error()));
@@ -764,9 +794,25 @@ int Run(launch::ApplicationContext& context) noexcept {
         windows.SetFontText(&font);
         windows.SetWindowImages(windowIcons.Images(), eyeDropperCursor.Images(),
                                 EyeDropperCursorHotspot);
-        // 원격 이미지 완료를 유휴 중에도 반영한다(Docs/Design/UiToolkit 33.13절).
-        windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda(
-            [&gallery]() noexcept { return gallery.PumpRemoteImages(); }));
+        // 에셋 brush 해석기를 모든 창에 단다(Docs/Design/UiToolkit 41.16절 10항 — 쿠킹이 없으면
+        // null). 해석기는 이 블록 밖에서 살지만 계약대로 블록을 나갈 때 뗀다.
+        if (auto attached = windows.SetAssetResolver(galleryMaterials.AssetResolver()); !attached) {
+            Log::Error(LogUiDemo, "The gallery asset resolver could not be attached: {Error}",
+                       ErrorCodeName(attached.Error()));
+            return 9;
+        }
+
+        ROCKS_ON_SCOPE_EXIT {
+            (void)windows.SetAssetResolver(nullptr);
+        };
+        // 원격 이미지 완료와 에셋 brush 읽기를 유휴 중에도 반영한다(33.13절·41.16절 10항 — 읽는
+        // 것이 남았으면 대기를 줄인다).
+        windows.SetBackgroundUpdate(
+            Delegate<bool()>::CreateLambda([&gallery, &galleryMaterials]() noexcept {
+                const bool images = gallery.PumpRemoteImages();
+                const bool assets = galleryMaterials.Tick(gallery::GalleryAssetWait::None);
+                return images || assets;
+            }));
         // 프로젝트 설정은 독 연결 없는 독립 창이다(33.13절).
         DemoProjectSettingsWindow projectSettings(allocator, windows, gallery);
         // 아래 처리기는 projectSettings를 잡는다 — projectSettings보다 먼저 뗀다(gallery는 이 블록

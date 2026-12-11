@@ -14,6 +14,7 @@
 #include <UiCore/Styles/MenuStyle.h>
 #include <UiCore/Styles/ProgressBarStyle.h>
 #include <UiCore/Styles/DropTargetStyle.h>
+#include <UiCore/Styles/GlassStyle.h>
 #include <UiCore/Styles/EditableTextBoxStyle.h>
 #include <UiCore/Styles/ExpandableAreaStyle.h>
 #include <UiCore/Styles/ActionButtonStyle.h>
@@ -128,6 +129,8 @@ public:
     const ColorPickerStyle* FindValue(StringView name, const ColorPickerStyle*) const noexcept;
     Result<void> SetValue(StringView name, const ChartStyle& value) noexcept;
     const ChartStyle* FindValue(StringView name, const ChartStyle*) const noexcept;
+    Result<void> SetValue(StringView name, const GlassStyle& value) noexcept;
+    const GlassStyle* FindValue(StringView name, const GlassStyle*) const noexcept;
     const SpinBoxStyle* FindValue(StringView name, const SpinBoxStyle*) const noexcept;
     Result<void> SetValue(StringView name, const HeaderRowStyle& value) noexcept;
     const HeaderRowStyle* FindValue(StringView name, const HeaderRowStyle*) const noexcept;
@@ -191,6 +194,7 @@ private:
     Array<Entry<SpinBoxStyle>> spinBoxes_;
     Array<Entry<ColorPickerStyle>> colorPickers_;
     Array<Entry<ChartStyle>> charts_;
+    Array<Entry<GlassStyle>> glasses_;
     Array<Entry<HeaderRowStyle>> headerRows_;
     Array<Entry<SplitterStyle>> splitters_;
     Array<Entry<TableRowStyle>> tableRows_;

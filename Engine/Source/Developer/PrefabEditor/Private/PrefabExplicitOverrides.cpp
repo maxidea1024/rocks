@@ -3,7 +3,9 @@
 #include <Object/NameField.h>
 #include <Object/ObjectAccessContext.h>
 #include <Platform/Fatal.h>
+#include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabOverride.h>
+#include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabExplicitOverrides.h>
 #include <World/Actor.generated.h>
 
@@ -186,8 +188,27 @@ Result<void> BuildExplicitRows(NamePool* names, Allocator& allocator, const Arra
 
 } // namespace
 
+PrefabNodeRef::PrefabNodeRef(const PrefabNodeAddress& address) noexcept
+    : instancePath(address.instancePath.View()), node(address.node) {
+}
+
 PrefabExplicitOverrides::PrefabExplicitOverrides(Allocator& allocator) noexcept
     : allocator_(&allocator), nodes_(allocator) {
+}
+
+bool PrefabExplicitOverrides::KeyOf(PrefabNodeRef node, Guid& key) noexcept {
+    if (node.node == Guid{} || node.instancePath.Size() > MaxPrefabNestingDepth) {
+        return false;
+    }
+
+    for (const Guid& step : node.instancePath) {
+        if (step == Guid{}) {
+            return false;
+        }
+    }
+
+    key = DerivePrefabAddressEntity(node.instancePath, node.node);
+    return true;
 }
 
 Result<PrefabExplicitNode*> PrefabExplicitOverrides::Acquire(const Guid& node) noexcept {
@@ -209,9 +230,10 @@ void PrefabExplicitOverrides::Trim(const Guid& node) noexcept {
     }
 }
 
-Result<void> PrefabExplicitOverrides::Add(const Guid& node, const TypeLease& lease,
+Result<void> PrefabExplicitOverrides::Add(PrefabNodeRef address, const TypeLease& lease,
                                           Span<const PathStep> path) noexcept {
-    if (node == Guid{}) {
+    Guid node;
+    if (!KeyOf(address, node)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -257,9 +279,10 @@ Result<void> PrefabExplicitOverrides::Add(const Guid& node, const TypeLease& lea
     return Result<void>::Success();
 }
 
-Result<void> PrefabExplicitOverrides::Remove(const Guid& node, const TypeLease& lease,
+Result<void> PrefabExplicitOverrides::Remove(PrefabNodeRef address, const TypeLease& lease,
                                              Span<const PathStep> path) noexcept {
-    PrefabExplicitNode* entry = nodes_.Find(node);
+    Guid node;
+    PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
     if (entry == nullptr) {
         return Result<void>::Success();
     }
@@ -269,15 +292,16 @@ Result<void> PrefabExplicitOverrides::Remove(const Guid& node, const TypeLease& 
     return removed;
 }
 
-Result<void> PrefabExplicitOverrides::AddKey(const Guid& node, const TypeLease& lease,
+Result<void> PrefabExplicitOverrides::AddKey(PrefabNodeRef node, const TypeLease& lease,
                                              const Guid& field, const PathKey& key) noexcept {
     return AddKeys(node, lease, field, Span<const PathKey>(&key, 1));
 }
 
-Result<void> PrefabExplicitOverrides::AddKeys(const Guid& node, const TypeLease& lease,
+Result<void> PrefabExplicitOverrides::AddKeys(PrefabNodeRef address, const TypeLease& lease,
                                               const Guid& field,
                                               Span<const PathKey> keys) noexcept {
-    if (node == Guid{}) {
+    Guid node;
+    if (!KeyOf(address, node)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -379,9 +403,10 @@ Result<void> PrefabExplicitOverrides::AddKeys(const Guid& node, const TypeLease&
     return Result<void>::Success();
 }
 
-void PrefabExplicitOverrides::RemoveKey(const Guid& node, const Guid& field,
+void PrefabExplicitOverrides::RemoveKey(PrefabNodeRef address, const Guid& field,
                                         const PathKey& key) noexcept {
-    PrefabExplicitNode* entry = nodes_.Find(node);
+    Guid node;
+    PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
     if (entry == nullptr) {
         return;
     }
@@ -395,21 +420,26 @@ void PrefabExplicitOverrides::RemoveKey(const Guid& node, const Guid& field,
     }
 }
 
-void PrefabExplicitOverrides::Forget(const Guid& node) noexcept {
-    (void)nodes_.Erase(node);
+void PrefabExplicitOverrides::Forget(PrefabNodeRef address) noexcept {
+    Guid node;
+    if (KeyOf(address, node)) {
+        (void)nodes_.Erase(node);
+    }
 }
 
-const OverrideSet* PrefabExplicitOverrides::Units(const Guid& node) const noexcept {
-    const PrefabExplicitNode* entry = nodes_.Find(node);
+const OverrideSet* PrefabExplicitOverrides::Units(PrefabNodeRef address) const noexcept {
+    Guid node;
+    const PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
     return entry != nullptr && !entry->units.IsEmpty() ? &entry->units : nullptr;
 }
 
-Span<const PrefabExplicitKey> PrefabExplicitOverrides::Keys(const Guid& node) const noexcept {
-    const PrefabExplicitNode* entry = nodes_.Find(node);
+Span<const PrefabExplicitKey> PrefabExplicitOverrides::Keys(PrefabNodeRef address) const noexcept {
+    Guid node;
+    const PrefabExplicitNode* entry = KeyOf(address, node) ? nodes_.Find(node) : nullptr;
     return entry != nullptr ? entry->keys.View() : Span<const PrefabExplicitKey>();
 }
 
-Result<void> RecordPrefabKeyChanges(PrefabExplicitOverrides& explicitOverrides, const Guid& node,
+Result<void> RecordPrefabKeyChanges(PrefabExplicitOverrides& explicitOverrides, PrefabNodeRef node,
                                     ObjectRegistry& registry, const ObjectAccessContext& access,
                                     ObjectHandle object, PropertyPath unit,
                                     DetachedValue& before) noexcept {

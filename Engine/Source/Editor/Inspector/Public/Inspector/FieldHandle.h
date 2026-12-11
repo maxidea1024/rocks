@@ -1,0 +1,307 @@
+#pragma once
+
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Core/Result.h>
+#include <EditorBackend/Commands/CommandTypes.h>
+#include <Meta/TypeSchema.h>
+#include <Core/Text/Name.h>
+#include <Core/Text/String.h>
+#include <Object/AssetId.h>
+#include <Object/RuntimeTypeOps.h>
+#include <Object/TypeLease.h>
+
+namespace rocks::editor {
+
+class InspectorSource;
+
+// 여러 대상 값 읽기의 결과다(Docs/Design/RocksStrata 29.4절 3 — UE FPropertyAccess). Single이면
+// 모든 대상의 값이 같고, Multiple이면 대상마다 값이 다르다(값 칸은 "Multiple Values" 모양).
+enum class InspectorValueState : uint8 {
+    Single,
+    Multiple
+};
+
+// Optional·InstancedStruct 행의 모양 상태다(Docs/Design/RocksStrata 29장 ST6b3c 세부 3·4 — UE
+// Optional 다중 선택 상태). Same은 모든 대상의 모양이 같음, Different는 대상마다 다름, Unreadable은
+// 읽지 못한 대상이 있음이다.
+enum class InspectorShapeState : uint8 {
+    Same,
+    Different,
+    Unreadable
+};
+
+// 행 모양이다(FieldHandle::Shape — 원본이 표를 지을 때 읽은 것). state가 Same일 때 Optional은
+// set(모든 대상이 set인지), InstancedStruct는 type(담긴 struct — 0이면 비어 있음)이 뜻이 있다.
+struct InspectorShape {
+    InspectorShapeState state = InspectorShapeState::Unreadable;
+    bool set = false;
+    TypeId type{};
+};
+
+// 형 고르기 후보 하나다(FieldHandle::StructChoices — InstancedStruct에 담을 struct, ClassChoices —
+// ClassRef 클래스, 29장 ST6b3c 세부 4·ST6b3d 세부 3). displayName은 타입 표시 이름이다.
+struct InspectorTypeChoice {
+    explicit InspectorTypeChoice(Allocator& allocator) noexcept : displayName(allocator) {
+    }
+
+    TypeId type{};
+    String displayName;
+};
+
+// 객체 참조 후보 상한이다(FieldHandle::ObjectChoices — 넘으면 앞 이만큼만 두고 Warning 한 번,
+// 29장 ST6b3d 세부 4. 가상 목록은 후속).
+inline constexpr usize InspectorMaxObjectChoices = 4096;
+
+// 객체 참조 후보 하나다(FieldHandle::ObjectChoices — 29장 ST6b3d 세부 4). displayName은 Actor면
+// label(비면 타입 표시 이름), Component면 "{Actor 표시 이름}.{Component 타입 표시 이름}"이다.
+struct InspectorObjectChoice {
+    explicit InspectorObjectChoice(Allocator& allocator) noexcept : displayName(allocator) {
+    }
+
+    ObjectHandle object{};
+    String displayName;
+};
+
+// 에셋 참조 후보 상한이다(FieldHandle::AssetChoices — 넘으면 앞 이만큼만 두고 Warning 한 번,
+// 29장 ST6b3d 세부 5. 가상 목록은 후속).
+inline constexpr usize InspectorMaxAssetChoices = 4096;
+
+// 에셋 참조 후보 하나다(FieldHandle::AssetChoices — 29장 ST6b3d 세부 5). displayName은 논리 경로의
+// 마지막 구성 요소(UE 에셋 고르기 목록의 에셋 이름), path는 논리 경로("/Game/Dir/Name")다.
+struct InspectorAssetChoice {
+    explicit InspectorAssetChoice(Allocator& allocator) noexcept
+        : displayName(allocator), path(allocator) {
+    }
+
+    AssetId asset{};
+    String displayName;
+    String path;
+};
+
+// struct 멤버 하나의 새 값이다(FieldHandle::SetMembers — member는 멤버 필드 도구 이름, value는
+// 호출 동안 산다).
+struct InspectorMemberValue {
+    StringView member{};
+    const FieldValue* value = nullptr;
+};
+
+// Inspector 행 하나의 값 연결이다(Docs/Design/RocksStrata 29장 STD109 — UE IPropertyHandle). 원본과
+// 행 키만 쥐고, 부를 때마다 원본이 지금 마디를 다시 찾는다(원본이 다시 지어 행이 없어졌으면
+// NotFound). 값 칸 공장·사용자 정의는 이것만으로 값을 읽고 쓴다. 원본보다 오래 쓰지 않는다(값
+// 칸은 원본이 만든 격자 행 안에 산다). 컨테이너·되돌리기는 ST6b3·ST6c2가 더한다.
+//
+// 쓰기는 편집 명령으로만 간다(STD110): Set은 SetProperty 하나(Transaction 제목 "Edit {Name}" — UE와
+// 같다), 끌기는 BeginDrag → UpdateDrag… → CommitDrag(undo 하나) 또는 CancelDrag(시작 값으로
+// 되돌림). 결과가 Success가 아니면 원본이 Warning을 내고(Conflict면 다시 읽는다) 명령 결과를
+// 그대로 돌려준다. 성공한 쓰기 뒤 원본은 값을 다시 읽는다.
+//
+// 사용 예:
+//   FieldValue value(allocator);
+//   auto read = handle.Read(value);
+//   if (read && read.Value() == InspectorValueState::Multiple) { /* "Multiple Values" */ }
+//   value.float32 = 3.0f;
+//   auto set = handle.Set(value);                                   // 확정
+//   if (set && !set.Value().IsSuccess()) { /* 원본이 이미 Warning을 냈다 */ }
+//   if (handle.BeginDrag()) { (void)handle.UpdateDrag(v1); (void)handle.CommitDrag(v2); }
+class ROCKS_INSPECTOR_API FieldHandle {
+public:
+    FieldHandle() noexcept = default;
+    FieldHandle(InspectorSource& source, uint64 key) noexcept : source_(&source), key_(key) {
+    }
+
+    // 원본에 이 키의 필드 행(단일 값·struct)이 있는지다.
+    bool IsValid() const noexcept;
+
+    uint64 Key() const noexcept {
+        return key_;
+    }
+
+    // 잎 필드 스키마다(없는 행·범주 행은 null). 원본이 다시 지을 때까지 유효하다.
+    const FieldSchema* Field() const noexcept;
+
+    // 행 값 형식이다(필드 행은 필드 값 형식, 배열 원소 행은 원소 형식 — 29장 ST6b3b 세부 3. 값 칸
+    // 공장은 이것으로 고르고 읽는다). 없는 행·범주 행은 Opaque다. Field()는 원소 행에서도 컨테이너
+    // 필드다(메타 — 범위·단위·노출).
+    ValueType Type() const noexcept;
+
+    // 컨테이너 구조를 바꾼다(18장 EditContainer — 29장 ST6b3b 세부 3). 컨테이너 머리 행 handle은
+    // Add·Clear, 원소 행 handle은 Insert·Delete·Duplicate다(제목은 명령 기본 — "Add Element" 등).
+    // 원소 수가 바뀌면 원본 StructureChanged가 켜진다(격자 hook이면 원본이 바로 다시 짓는다).
+    // 오류: 없는 행 NotFound, 컨테이너·원소 행이 아니거나 op가 그 행에 맞지 않음 Unsupported,
+    // 읽기 전용·명령 없음·정적 배열 PermissionDenied, 끌기 중 Busy. 명령 거부·실패는 결과로
+    // 돌려준다(Warning은 Set과 같다).
+    //
+    // 사용 예(배열 머리에 원소 하나 더하기):
+    //   auto added = source.Handle(numbersKey).EditContainer(ContainerOp::Add);
+    Result<CommandResult> EditContainer(ContainerOp op) const noexcept;
+
+    // Optional·InstancedStruct 행의 모양이다(29장 ST6b3c 세부 3·4 — 지을 때 읽은 것이고, 바뀌면
+    // 원본 StructureChanged가 켜져 다시 짓는다). 오류: 없는 행 NotFound, Optional·InstancedStruct
+    // 행이 아님 Unsupported.
+    Result<InspectorShape> Shape() const noexcept;
+
+    // Optional 행을 켜거나 끈다(18장 SetOptional — 제목 "Set Optional"·"Clear Optional"). 켜기는
+    // 모든 대상을 기본 값으로 set하고(UE "Set all to Value"), 끄기는 set인 대상만 unset으로 만든다.
+    // 모든 대상이 이미 unset인데 끄기면 명령 없이 성공이다. 모양이 바뀌면 원본 StructureChanged가
+    // 켜진다. 오류: 없는 행 NotFound, Optional 행이 아님 Unsupported, 읽기 전용·읽지 못함·명령 없음
+    // PermissionDenied, 끌기 중 Busy. 명령 거부·실패는 결과로 돌려준다(Warning은 Set과 같다).
+    //
+    // 사용 예("Set to Value" 단추):
+    //   auto set = handle.SetOptional(true);
+    Result<CommandResult> SetOptional(bool set) const noexcept;
+
+    // InstancedStruct 행의 형을 바꾼다(18장 SetInstancedType — 제목 "Set Struct"). type이 0이면
+    // 비우고, 아니면 모든 대상을 그 struct 기본 값으로 만든다(같은 형이어도 — UE InitializeAs와
+    // 같다). 모든 대상이 이미 비어 있는데 비우기면 명령 없이 성공이다. 모양이 바뀌면 원본
+    // StructureChanged가 켜진다. 오류: InstancedStruct 행이 아님 Unsupported, 나머지는
+    // SetOptional과 같다. 형 거부(미등록·담을 수 없음·Base 파생 아님)는 명령 결과다.
+    //
+    // 사용 예(형 콤보에서 고름):
+    //   auto set = handle.SetInstancedType(choices[index].type);
+    Result<CommandResult> SetInstancedType(TypeId type) const noexcept;
+
+    // InstancedStruct 행에 담을 수 있는 struct 후보를 표시 이름 순(같으면 TypeId 순)으로 out에
+    // 둔다(29장 ST6b3c 세부 4 — 등록된 struct 가운데 담을 수 있고 행 Base 자신이나 파생이고 필드
+    // 메타 AllowedTypes·ExcludedTypes를 지키는 것, EditorMetadata 2.6절). out은 먼저 비운다. 오류:
+    // 없는 행 NotFound, InstancedStruct 행이 아님 Unsupported, 형 목록·조회 오류, 할당 실패.
+    Result<void> StructChoices(Array<InspectorTypeChoice>& out) const noexcept;
+
+    // ClassRef 행(필드·원소·Map 값)에 고를 수 있는 클래스 후보를 StructChoices와 같은 순서로 out에
+    // 둔다(29장 ST6b3d 세부 3 — Base 파생, Abstract는 AllowAbstract일 때만, Deprecated·
+    // HiddenInPicker 아님, AllowedTypes·ExcludedTypes·MustImplement). 오류: ClassReference 행이
+    // 아님 Unsupported, 나머지는 StructChoices와 같다.
+    //
+    // 사용 예(클래스 콤보 후보):
+    //   Array<InspectorTypeChoice> choices(allocator);
+    //   if (auto listed = handle.ClassChoices(choices); !listed) { return listed; }
+    Result<void> ClassChoices(Array<InspectorTypeChoice>& out) const noexcept;
+
+    // 객체 참조 행(ObjectReference·WeakObjectReference — 필드·원소·Map 값)에 고를 수 있는 객체를
+    // 표시 이름 byte 순(같으면 handle 순)으로 out에 둔다(29장 ST6b3d 세부 4 — World 문서의 파괴
+    // 대기 아닌 Actor·Component 가운데 행 기대 형식을 만족하고 AllowedTypes·ExcludedTypes·
+    // MustImplement를 지키는 것). World 문서가 아니면 빈 목록이다. InspectorMaxObjectChoices를
+    // 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류: 없는 행 NotFound, 객체 참조
+    // 행이 아님 Unsupported, 형 조회 오류, 할당 실패.
+    //
+    // 사용 예(참조 콤보 후보):
+    //   Array<InspectorObjectChoice> choices(allocator);
+    //   if (auto listed = handle.ObjectChoices(choices); !listed) { return listed; }
+    Result<void> ObjectChoices(Array<InspectorObjectChoice>& out) const noexcept;
+
+    // 문서 선택(선택 순서)에서 처음 ObjectChoices 조건을 만족하는 객체다(UE "Use Selected").
+    // 오류: 맞는 선택이 없으면 NotFound, 나머지는 ObjectChoices와 같다.
+    //
+    // 사용 예(Use Selected 단추):
+    //   if (auto picked = handle.SelectedObject()) { value.reference = picked.Value(); }
+    Result<ObjectHandle> SelectedObject() const noexcept;
+
+    // 행이 가리키는 객체 하나로 문서 선택을 바꾼다(18장 Select Replace — UE "Select Actor in the
+    // viewport", 카메라는 옮기지 않는다). Inspector가 선택을 따르면 원본이 다시 지어질 수 있으므로
+    // 부른 뒤 이 행의 다른 상태를 믿지 않는다. 오류: 없는 행 NotFound, 객체 참조 행이 아님
+    // Unsupported, 대상마다 값이 다르거나 null·읽기 실패 NotFound, 편집 명령 없음 NotReady. 명령
+    // 거부는 결과로 돌려준다(Warning).
+    Result<CommandResult> SelectReferenced() const noexcept;
+
+    // 에셋 참조 행(AssetId·SoftObjectReference — 필드·원소·Map 값)에 고를 수 있는 에셋을 표시 이름
+    // byte 순(같으면 경로 순)으로 out에 둔다(29장 ST6b3d 세부 5 — 에셋 색인 항목 가운데 대표 타입이
+    // 원본 형 등록부에 있고 Soft 기대 형식(그 형·파생, interface면 구현)과 AllowedTypes·
+    // ExcludedTypes·MustImplement를 지키는 것, AssetId는 필터만). InspectorMaxAssetChoices를
+    // 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류: 없는 행 NotFound, 에셋 참조
+    // 행이 아님 Unsupported, 에셋 문맥 없음 NotReady, 형 조회 오류, 할당 실패.
+    //
+    // 사용 예(에셋 콤보 후보):
+    //   Array<InspectorAssetChoice> choices(allocator);
+    //   if (auto listed = handle.AssetChoices(choices); !listed) { return listed; }
+    Result<void> AssetChoices(Array<InspectorAssetChoice>& out) const noexcept;
+
+    // 에셋 브라우저 선택(보기 순서)에서 처음 AssetChoices 조건을 만족하는 에셋이다(UE "Use
+    // Selected"). 오류: 맞는 것이 없으면 NotFound, 나머지는 AssetChoices와 같다.
+    //
+    // 사용 예(Use Selected 단추):
+    //   if (auto picked = handle.SelectedAsset()) { value.guid = picked.Value().value; }
+    Result<AssetId> SelectedAsset() const noexcept;
+
+    // 행 값 에셋을 에셋 브라우저에서 보이게 한다(UE OnBrowse — SyncBrowserToObjects, 브라우저
+    // 패널을 연다). 오류: 대상마다 값이 다르거나 비었거나 읽기 실패 NotFound, 에셋 참조 행이 아님
+    // Unsupported, 에셋 문맥 없음 NotReady, 보이기 오류(색인에 없음 NotFound 등).
+    Result<void> BrowseToAsset() const noexcept;
+
+    // 객체 참조 행이 에셋을 고르는지다(29장 ST6b3d 세부 6 — 대상 문서가 에셋 문맥 세션의 편집
+    // 패키지 집합 기록부를 쓰는 에셋 문서). 참이면 AssetChoices·SelectedAsset·BrowseToAsset이 이
+    // 행을 받고 값 칸은 에셋 모양이다. 거짓이면 ObjectChoices(World 객체)다.
+    bool PicksAssets() const noexcept;
+
+    // PicksAssets 행에서 object가 든 열린 패키지의 에셋 id다(null object는 null id).
+    // representative는 object가 그 패키지의 대표 에셋인지다(하위 객체면 거짓). 오류: 행 조건 아님
+    // Unsupported, 문맥 없음 NotReady, 죽은 handle은 기록부 오류, 집합이 모르는 패키지 NotFound.
+    //
+    // 사용 예(값 칸 고름):
+    //   bool representative = false;
+    //   auto asset = handle.AssetOfObject(value.reference, representative);
+    Result<AssetId> AssetOfObject(ObjectHandle object, bool& representative) const noexcept;
+
+    // PicksAssets 행에 asset을 쓸 수 있게 그 패키지를 편집 패키지 집합으로 열고(이미 열렸으면
+    // 그대로, 열기 경고는 Warning) 대표 에셋 handle을 돌려준다(UE 에셋 고르기의 로드). 연 패키지는
+    // 열린 채 둔다. 오류: 대표 형이 행 조건(AssetChoices와 같다)을 지키지 않음 TypeMismatch(형을
+    // 모르면 NotFound), 행 조건 아님 Unsupported, 문맥 없음 NotReady, 열기 오류.
+    //
+    // 사용 예(콤보에서 에셋을 고름):
+    //   if (auto object = handle.OpenAssetObject(choice.asset)) { value.reference = object.Value();
+    //   }
+    Result<ObjectHandle> OpenAssetObject(AssetId asset) const noexcept;
+
+    // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
+    bool IsEditable() const noexcept;
+
+    // 모든 대상의 값을 읽는다. 성공하면 out은 첫 대상의 값이고(out의 allocator로 복사) 결과는 같음
+    // 여부다. 오류: 없는 행 NotFound, 값이 아닌 행(범주·struct) Unsupported, 대상 하나라도 읽지
+    // 못하면 그 경로 읽기 오류(PathRead — out은 그대로).
+    Result<InspectorValueState> Read(FieldValue& out) const noexcept;
+
+    // value를 모든 대상에 쓴다(SetProperty — Transaction 하나). 오류(명령을 부르지 않음): 없는 행
+    // NotFound, 값이 아닌 행 Unsupported, 읽기 전용 행(DisplayOnly·ReadOnly·읽기 실패·원본에 편집
+    // 명령 없음) PermissionDenied, 원본에 진행 중인 끌기 Busy, 할당 실패. 명령 거부·충돌·실패는
+    // 성공 결과 안의 CommandResult다.
+    Result<CommandResult> Set(const FieldValue& value) const noexcept;
+
+    // 이 행의 끌기를 시작한다(BeginInteractive). 오류는 Set과 같다(다른 행·같은 행 끌기가 이미
+    // 있으면 Busy).
+    Result<CommandResult> BeginDrag() const noexcept;
+
+    // 끌기 중 값·마지막 값·취소다. 이 행의 끌기가 없으면 WrongContext다. CommitDrag가 Failed면
+    // 끌기가 남는다(다시 Commit하거나 Cancel한다 — EditCommands와 같다).
+    Result<CommandResult> UpdateDrag(const FieldValue& value) const noexcept;
+    Result<CommandResult> CommitDrag(const FieldValue& value) const noexcept;
+    Result<CommandResult> CancelDrag() const noexcept;
+
+    // 이 행의 끌기가 진행 중인지다.
+    bool IsDragging() const noexcept;
+
+    // struct 행의 멤버 행 handle이다(member는 멤버 필드 도구 이름 — 예: "x"). 없는 행·struct가
+    // 아닌 행·없는 멤버면 IsValid가 거짓인 handle이다(29장 ST6b3a 세부 2).
+    FieldHandle Child(StringView member) const noexcept;
+
+    // struct 행 하나의 여러 멤버를 Transaction 하나("Edit {Name}" — 이 행 이름)로 쓴다(ST6b3a 세부
+    // 3). 모든 대상이 이미 그 값인 멤버는 건너뛰고, 모두 같으면 명령 없이 성공이다. 멤버 쓰기가
+    // Success가 아니면 Transaction을 취소하고 그 결과를 돌려준다. 오류: struct가 아닌 행
+    // Unsupported, 없는 멤버 NotFound, 나머지는 Set과 같다.
+    Result<CommandResult> SetMembers(Span<const InspectorMemberValue> values) const noexcept;
+
+    // 값 칸이 쓰는 대상 Registry 도움이다(29.4절 4).
+    // enum 필드의 enum 스키마 lease다(Enum()으로 읽는다 — 쥐는 동안 스키마가 산다). 오류: 없는 행
+    // NotFound, enum 필드가 아님 TypeMismatch, 조회 오류.
+    Result<TypeLease> AcquireEnum() const noexcept;
+    // text를 대상 Registry 이름 pool의 Name으로 만든다(intern). 오류: 없는 행 NotFound, pool 없음
+    // Unsupported, intern 오류.
+    Result<Name> MakeName(StringView text) const noexcept;
+    // name의 원문을 out에 쓴다. 오류: 없는 행 NotFound, pool 없음 Unsupported, Acquire 오류(다른
+    // pool 토큰 StaleHandle), 할당 실패.
+    Result<void> NameText(Name name, String& out) const noexcept;
+
+private:
+    InspectorSource* source_ = nullptr;
+    uint64 key_ = 0;
+};
+
+} // namespace rocks::editor

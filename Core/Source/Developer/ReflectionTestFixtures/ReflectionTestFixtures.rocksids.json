@@ -5550,6 +5550,55 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::count",
+      "id": "fb5b2f71c1e040c78025bd3b6a8fb518",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::links",
+      "id": "9075274576344499b950de6ab3498c9d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::locked",
+      "id": "2af1dba204a940c998822705358419df",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::lockedId",
+      "id": "a9a5748a7ec54b5f9025617397706090",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::lockedIds",
+      "id": "0f0e167903324d998c9baa18d4b8a3bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::watched",
+      "id": "3f95679e42f74fe38371cc514f3441fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder::watchedId",
+      "id": "deac74d41fde41f28cac1865f75eaddd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::WeakTarget::value",
       "id": "864278577d0346c4a92bb11add12acb4",
       "aliases": [],
@@ -5734,6 +5783,13 @@
       "kind": "function",
       "name": "rocks::reflection_fixture::ComputedTarget::Impure",
       "id": "b38fd97dad26435682aaf296353e431f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ComputedTarget::Rank",
+      "id": "66f2c184cca949628790269653af3648",
       "aliases": [],
       "retired": false
     },
@@ -7976,6 +8032,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::WeakOther",
       "id": "991480cbb2fc4a178670a85a070f11ac",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::WeakRestoreHolder",
+      "id": "46c0834350ce4563b15fc617e05b4f40",
       "aliases": [],
       "retired": false
     },

@@ -516,6 +516,10 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
 
         if (row.schemaVersion > current) {
             if (!editor) {
+                Log::Error(LogWorldBody,
+                           "{Label} type {Type} was saved at schema version {Saved} but this build "
+                           "has version {Current}; a cooked body cannot open a newer schema",
+                           options.label, row.type, row.schemaVersion, current);
                 return unsupported(AssetDiagnosticCode::UnsupportedVersion);
             }
 
@@ -533,6 +537,10 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
 
         if (fingerprint.Value() != row.classDefaults) {
             if (!editor) {
+                Log::Error(LogWorldBody,
+                           "{Label} type {Type} class defaults differ from the ones the body was "
+                           "cooked with; recook the body",
+                           options.label, row.type);
                 return unsupported(AssetDiagnosticCode::UnsupportedVersion);
             }
 
@@ -564,6 +572,10 @@ Result<void> CheckWorldBodyTables(Allocator& allocator, TypeRegistry& types,
 
         if (fingerprint.Value() != row.defaults) {
             if (!editor) {
+                Log::Error(LogWorldBody,
+                           "{Label} type {Type} subobject defaults differ from the ones the body "
+                           "was cooked with; recook the body",
+                           options.label, row.owner);
                 return unsupported(AssetDiagnosticCode::UnsupportedVersion);
             }
 

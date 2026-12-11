@@ -19,7 +19,7 @@ constexpr float MaxGlyphRasterScale = 8;
 } // namespace
 
 PaintList::PaintList(Allocator& allocator) noexcept
-    : boxes_(allocator), clips_(allocator), points_(allocator) {
+    : boxes_(allocator), clips_(allocator), points_(allocator), glass_(allocator) {
 }
 
 Result<void> PaintList::TryAddBox(const PaintBox& box) noexcept {
@@ -477,6 +477,177 @@ Span<const PaintPoint> PaintList::Points() const noexcept {
     return points_.View();
 }
 
+Span<const GlassPaint> PaintList::Glass() const noexcept {
+    return glass_.View();
+}
+
+PaintRecordPools PaintList::Pools() const noexcept {
+    return {points_.View(), glass_.View()};
+}
+
+namespace {
+
+// 거리장 모양은 반경을 쓰지 않는다(43.8절 4 — 0이 아니면 무시하지 않고 거부한다).
+bool HasGlassCornerRadius(const GlassShape& shape) noexcept {
+    const Vec4 radius = shape.cornerRadius;
+    return radius.x != 0 || radius.y != 0 || radius.z != 0 || radius.w != 0;
+}
+
+// 쿠킹 거리장 텍스처 모양의 거리장 자리를 만든다(43.8절 16). 오류: 반경·크기·여백이 잘못되면
+// InvalidArgument.
+Result<GlassShapeField> TextureGlassField(const GlassShape& shape) noexcept {
+    using ResultType = Result<GlassShapeField>;
+    if (HasGlassCornerRadius(shape)) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 쿠킹 거리장은 (content + 2·spread) 크기이고 그림은 둘레 spread를 뺀 안쪽이다(43.8절 16).
+    const GlassFieldTexture& texture = shape.fieldTexture;
+    const Vec2 content = texture.contentSize;
+    const float spread = texture.spreadPixels;
+    if (!content.IsFinite() || content.x <= 0 || content.y <= 0 || !math::IsFinite(spread) ||
+        spread <= 0) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Vec2 size = shape.rect.Size();
+    const Vec2 total = content + Vec2{2 * spread, 2 * spread};
+    GlassShapeField field;
+    field.resource = texture.texture;
+    field.uv = {{spread / total.x, spread / total.y},
+                {(spread + content.x) / total.x, (spread + content.y) / total.y}};
+    // 늘린 rect는 축마다 배율이 다르다(43.10절 7).
+    field.distanceScale = {size.x / content.x, size.y / content.y};
+    field.spreadPixels = spread;
+    if (!field.distanceScale.IsFinite()) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return ResultType::Success(field);
+}
+
+} // namespace
+
+Result<void> PaintList::TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
+                                    int32 layer) noexcept {
+    const Vec4 radius = paint.shape.cornerRadius;
+    const auto unit = [](float value) noexcept {
+        return math::IsFinite(value) && value >= 0 && value <= 1;
+    };
+    if (!IsValidGlassStyle(paint.style) || !radius.IsFinite() || radius.x < 0 || radius.y < 0 ||
+        radius.z < 0 || radius.w < 0 || !unit(paint.opacity) || !unit(paint.shape.opacity) ||
+        !geometry.size.IsFinite() || geometry.size.x < 0 || geometry.size.y < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 그룹 멤버는 그룹 공간의 사각형과 공간을 준다(43.7절 2). 혼자면 자기 geometry가 공간이다.
+    const AffineTransform2D& space = paint.space.render;
+    const bool spaceFinite = math::IsFinite(space.m00) && math::IsFinite(space.m01) &&
+                             math::IsFinite(space.m10) && math::IsFinite(space.m11) &&
+                             math::IsFinite(space.tx) && math::IsFinite(space.ty);
+    if (paint.group != NoGlassGroup &&
+        (!paint.shape.rect.IsValid() || !paint.space.size.IsFinite() || !spaceFinite)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (glass_.Size() >= NumericLimits<uint32>::Max()) {
+        return Result<void>::Failure(ErrorCode::Overflow);
+    }
+
+    GlassPaint recorded = paint;
+    if (paint.group == NoGlassGroup) {
+        recorded.shape.rect = {{0, 0}, geometry.size};
+        recorded.space = geometry;
+    }
+
+    // 거리장 출처는 하나다(43.8절 16 — 둘이면 어느 것을 쓸지 뜻이 둘이다).
+    const bool imageShape = !paint.shape.fieldImage.IsNull();
+    const bool textureShape = !paint.shape.fieldTexture.texture.IsNull();
+    if (imageShape && textureShape) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    recorded.shape.field = {};
+    if (imageShape || textureShape) {
+        auto field = imageShape ? ResolveGlassField(recorded) : TextureGlassField(recorded.shape);
+        if (!field) {
+            return Result<void>::Failure(field.Error());
+        }
+
+        recorded.shape.field = field.Value();
+    }
+
+    recorded.opacity *= disabled_ && !disabledExempt_ ? opacity_ * DisabledEffectOpacity : opacity_;
+    const usize index = glass_.Size();
+    auto pushed = glass_.TryPushBack(recorded);
+    if (!pushed) {
+        return pushed;
+    }
+
+    PaintBox box{geometry, {1, 1, 1, 1}, layer};
+    box.operation = PaintOperation::Glass;
+    box.cornerRadius = radius;
+    box.glassIndex = static_cast<uint32>(index);
+    auto added = TryAddBox(box);
+    if (!added) {
+        (void)glass_.TryResize(index);
+    }
+
+    return added;
+}
+
+Result<GlassShapeField> PaintList::ResolveGlassField(const GlassPaint& paint) noexcept {
+    using ResultType = Result<GlassShapeField>;
+    const GlassShape& shape = paint.shape;
+    if (HasGlassCornerRadius(shape)) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (vectorImages_ == nullptr) {
+        return ResultType::Failure(ErrorCode::Unsupported);
+    }
+
+    // 그린 화소 크기는 벡터 brush와 같다(rect 크기 x 공간 render 두 열 길이, 반올림). 아래에서
+    // 단위로 올린다.
+    const AffineTransform2D& render = paint.space.render;
+    const float scaleX = math::Sqrt(render.m00 * render.m00 + render.m10 * render.m10);
+    const float scaleY = math::Sqrt(render.m01 * render.m01 + render.m11 * render.m11);
+    const Vec2 size = shape.rect.Size();
+    const float drawnWidth = size.x * scaleX;
+    const float drawnHeight = size.y * scaleY;
+    const float reach = paint.style.mergeDistance * math::Max(scaleX, scaleY);
+    if (!math::IsFinite(drawnWidth) || !math::IsFinite(drawnHeight) || !math::IsFinite(reach)) {
+        return ResultType::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 안쪽 거리는 그림 전체에서 정확하고, 띠는 바깥(합칠 거리·안티에일리어싱)만 담는다(43.10절 9).
+    const uint32 spread = static_cast<uint32>(
+        math::Clamp(math::Ceil(reach) + static_cast<float>(GlassFieldSpreadMarginPixels),
+                    static_cast<float>(MinGlassFieldSpreadPixels),
+                    static_cast<float>(MaxGlassFieldSpreadPixels)));
+    // 화소 크기는 GlassFieldSizeStepPixels 배수로 올린다(43.10절 8 — 크기 애니메이션이 프레임마다
+    // 거리장을 새로 만들지 않게).
+    const float limit = static_cast<float>(MaxVectorImagePixels - 2 * spread);
+    const float step = static_cast<float>(GlassFieldSizeStepPixels);
+    const auto quantize = [&](float drawn) noexcept {
+        return math::Clamp(math::Ceil(math::Round(drawn) / step) * step, step, limit);
+    };
+    const float width = quantize(drawnWidth);
+    const float height = quantize(drawnHeight);
+    auto resolved = vectorImages_->ResolveDistanceField(
+        shape.fieldImage, static_cast<uint32>(width), static_cast<uint32>(height), spread);
+    if (!resolved) {
+        return ResultType::Failure(resolved.Error());
+    }
+
+    GlassShapeField field;
+    field.resource = resolved.Value().resource;
+    field.uv = resolved.Value().uv;
+    field.distanceScale = {size.x / width, size.y / height};
+    field.spreadPixels = static_cast<float>(resolved.Value().spreadPixels);
+    return ResultType::Success(field);
+}
+
 Result<void> PaintList::AddPointRecord(const Geometry& geometry, Span<const Vec2> points,
                                        Span<const LinearColor> colors, PaintBox&& record) noexcept {
     if (points_.Size() > NumericLimits<uint32>::Max() - points.Size()) {
@@ -559,8 +730,10 @@ Result<void> PaintList::TryAddTriangles(const Geometry& geometry, Span<const Vec
     return AddPointRecord(geometry, vertices, {}, Move(record));
 }
 
-Result<void> PaintList::AppendBoxesWithPoints(Span<const PaintBox> boxes,
-                                              Span<const PaintPoint> points) noexcept {
+Result<void> PaintList::AppendBoxesWithPools(Span<const PaintBox> boxes,
+                                             const PaintRecordPools& pools,
+                                             float glassOpacity) noexcept {
+    const Span<const PaintPoint> points = pools.points;
     auto reserved = boxes_.TryEnsureCapacity(boxes_.Size() + boxes.Size());
     if (!reserved) {
         return reserved;
@@ -582,6 +755,23 @@ Result<void> PaintList::AppendBoxesWithPoints(Span<const PaintBox> boxes,
             box.pointOffset = static_cast<uint32>(offset);
         }
 
+        if (box.operation == PaintOperation::Glass) {
+            if (box.glassIndex >= pools.glass.Size() ||
+                glass_.Size() >= NumericLimits<uint32>::Max()) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            GlassPaint glass = pools.glass[box.glassIndex];
+            glass.opacity *= glassOpacity;
+            const usize index = glass_.Size();
+            auto copied = glass_.TryPushBack(glass);
+            if (!copied) {
+                return copied;
+            }
+
+            box.glassIndex = static_cast<uint32>(index);
+        }
+
         (void)boxes_.TryPushBack(box);
     }
 
@@ -596,12 +786,13 @@ void PaintList::Clear() noexcept {
     boxes_.Clear();
     clips_.Clear();
     points_.Clear();
+    glass_.Clear();
 }
 
 Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
-                                          Span<const PaintPoint> points) noexcept {
+                                          const PaintRecordPools& pools) noexcept {
     if (clips_.IsEmpty() && opacity_ == 1) {
-        return AppendBoxesWithPoints(boxes, points);
+        return AppendBoxesWithPools(boxes, pools, 1.0f);
     }
 
     if (boxes.Size() > MaxSize - boxes_.Size()) {
@@ -621,7 +812,7 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
         }
 
         if (clips_.IsEmpty()) {
-            auto appended = AppendBoxesWithPoints({&box, 1}, points);
+            auto appended = AppendBoxesWithPools({&box, 1}, pools, opacity_);
             if (!appended) {
                 return appended;
             }
@@ -642,7 +833,7 @@ Result<void> PaintList::TryAppendRecorded(Span<const PaintBox> boxes,
         box.hasClip = true;
         box.emptyClip = box.emptyClip || clip.empty || box.clip.min.x >= box.clip.max.x ||
                         box.clip.min.y >= box.clip.max.y;
-        auto appended = AppendBoxesWithPoints({&box, 1}, points);
+        auto appended = AppendBoxesWithPools({&box, 1}, pools, opacity_);
         if (!appended) {
             return appended;
         }

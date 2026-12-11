@@ -1002,25 +1002,30 @@ Result<EntityRef> World::MakeEntityRef(Allocator& allocator, ObjectHandle target
     return Result<EntityRef>::Success(Move(ref));
 }
 
+ObjectHandle World::FindLevelEntity(Guid entity, ObjectHandle level) const noexcept {
+    const LevelRecord* record = FindLevelRecord(level);
+    if (entity == Guid{} || record == nullptr) {
+        return ObjectHandle{};
+    }
+
+    const Guid local = record->instanceGuid == Guid{}
+                           ? entity
+                           : DeriveGuid(LevelInstanceEntityDomain, record->instanceGuid, entity);
+    const ObjectHandle* found = entityIndex_.Find(local);
+    if (found == nullptr) {
+        return ObjectHandle{};
+    }
+
+    const ActorRecord* actor = FindActorRecord(*found);
+    return actor != nullptr && actor->level == level ? *found : ObjectHandle{};
+}
+
 ObjectHandle World::Resolve(const EntityRef& ref, ObjectHandle referrerLevel) noexcept {
     if (ref.entity == Guid{}) {
         return ObjectHandle{};
     }
 
-    ObjectHandle actor;
-    if (const LevelRecord* level = FindLevelRecord(referrerLevel); level != nullptr) {
-        const Guid local =
-            level->instanceGuid == Guid{}
-                ? ref.entity
-                : DeriveGuid(LevelInstanceEntityDomain, level->instanceGuid, ref.entity);
-        if (const ObjectHandle* found = entityIndex_.Find(local)) {
-            const ActorRecord* record = FindActorRecord(*found);
-            if (record != nullptr && record->level == referrerLevel) {
-                actor = *found;
-            }
-        }
-    }
-
+    ObjectHandle actor = FindLevelEntity(ref.entity, referrerLevel);
     if (actor.IsNull()) {
         actor = FindActorByEntityId(ref.entity);
         if (actor.IsNull()) {
@@ -1028,10 +1033,13 @@ ObjectHandle World::Resolve(const EntityRef& ref, ObjectHandle referrerLevel) no
         }
     }
 
+    return DescendEntityPath(actor, ref.subPath.View());
+}
+
+ObjectHandle World::DescendEntityPath(ObjectHandle actor, StringView path) noexcept {
     // subPath를 이름마다 내려간다.
     ObjectAccessScope scope(Access());
     ObjectHandle current = actor;
-    const StringView path = ref.subPath.View();
     usize start = 0;
     while (start < path.ByteCount()) {
         usize end = start;

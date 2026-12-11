@@ -98,6 +98,12 @@ public:
         return failedPlacements_;
     }
 
+    // 되살리지 못해 null로 둔 펼친 노드 참조 행 수다(LevelAdoption::orphanedReferences —
+    // Docs/Design/Prefab 14.8절, 고아는 로드 실패가 아니다).
+    uint32 OrphanedReferences() const noexcept {
+        return orphanedReferences_;
+    }
+
     // 모르는 타입이라 건너뛴 객체 수다(2.5절 LP9 — 0이 아니면 패키징에서 모듈이 빠진 것이다).
     uint32 SkippedObjects() const noexcept {
         return skippedObjects_;
@@ -111,6 +117,7 @@ private:
     uint32 actors_ = 0;
     uint32 failedActors_ = 0;
     uint32 failedPlacements_ = 0;
+    uint32 orphanedReferences_ = 0;
     uint32 skippedObjects_ = 0;
 };
 
@@ -159,6 +166,8 @@ struct LevelLoaderStats {
     uint64 outsideSoftReferences = 0;
     // 편입한 레벨에서 펼치지 못한 배치 기록 원소 누적 수다(Prefab 14.7절).
     uint64 failedPlacements = 0;
+    // 편입한 레벨에서 되살리지 못한 펼친 노드 참조 행 누적 수다(Prefab 14.8절).
+    uint64 orphanedReferences = 0;
     // 아직 끝나지 않은 요청 수(취소했지만 비동기 일이 남은 것 포함)다.
     uint32 live = 0;
 };

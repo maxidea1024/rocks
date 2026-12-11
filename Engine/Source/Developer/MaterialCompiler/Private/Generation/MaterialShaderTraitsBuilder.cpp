@@ -79,6 +79,12 @@ Result<void> MakeMaterialShaderTraits(const MaterialTranslation& translation,
 
     out.minimumTier = module.RequiredTier();
     out.engineDefaultMaterial = desc.engineDefaultMaterial;
+    // decal 칸은 쓰는 영역에서만 값이 있다(8.3절 버전 4 — Renderer 30.5절 개정 133).
+    out.decalWrites =
+        desc.domain == MaterialDomain::DeferredDecal ? translation.decalWrites : uint8{0};
+    out.decalResponse =
+        desc.domain == MaterialDomain::Surface ? desc.decalResponse : DecalResponse::None;
+    out.clearCoatBottomNormal = translation.clearCoatBottomNormal;
     // 품질 칸을 읽지 않은 번역은 수준마다 같은 결과다(8.3절 — 셰이더 집합 id 공유).
     out.quality = (translation.consultedTarget & ToMask(MaterialTargetField::Quality)) != 0
                       ? quality

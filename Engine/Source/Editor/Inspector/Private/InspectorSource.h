@@ -1,0 +1,352 @@
+#pragma once
+
+#include "InspectorNode.h"
+
+#include <Core/Containers/HashSet.h>
+#include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorAssetContext.h>
+#include <Inspector/InspectorTargets.h>
+#include <Inspector/InspectorValueEditors.h>
+#include <Inspector/InspectorViewState.h>
+#include <Object/ObjectRegistry.h>
+#include <Object/TypeLease.h>
+#include <ReflectionText/TextValue.h>
+#include <ToolElements/PropertyGrid/PropertyGridSource.h>
+#include <UiFramework/Application/Platform.h>
+
+namespace rocks::editor {
+
+struct InspectorElements;
+
+// 리플렉션 격자 원본이다(Docs/Design/RocksStrata 29장 STD108·STD118 — UE SDetailsView의 원본 몫과
+// IPropertyRowGenerator). 대상(InspectorTargets)을 받아 기준 타입(대상 타입들의 가장 깊은 공통
+// 조상 — UE FObjectPropertyNode::SetBestBaseClass)의 노출 필드로 마디 표를 짓고(InspectorBuilder),
+// 마디마다 모든 대상의 값을 읽어 같음·다름·읽기 실패를 둔다. Element 없이 쓸 수 있다(헤드리스 —
+// 시험이 창 없이 행·읽기·쓰기를 본다). 쓰기는 편집 명령으로만 간다(STD110 — 끌기는 한 번에
+// 하나). 값 칸은 등록부 공장이 만들고(MakeValueElement) 다시 읽기 뒤 SyncCells로 다시 보인다
+// (통지 연결은 InspectorView). 소유 스레드(문서 스레드) 전용이고, 대상 문서·편집 명령보다 오래 살지
+// 않는다.
+//
+// 사용 예:
+//   InspectorSource source(allocator);
+//   const ObjectHandle selected[] = {component};
+//   if (auto set = source.SetTargets({.document = &document, .objects = selected}); set) {
+//       for (uint32 index = 0; index < source.RootCount(); ++index) { ... }
+//   }
+class InspectorSource final : public ui::PropertyGridSource {
+public:
+    explicit InspectorSource(Allocator& allocator) noexcept;
+    ~InspectorSource() override;
+
+    InspectorSource(const InspectorSource&) = delete;
+    InspectorSource& operator=(const InspectorSource&) = delete;
+
+    // 대상을 바꾸고 표를 다시 지은 뒤 값을 읽는다(29.4절 1). 문서가 담지 않거나 타입을 얻지 못하는
+    // handle은 빼고 Warning, InspectorMaxTargets를 넘는 대상은 버리고 Warning 한 번이다. 남은
+    // 대상이 없으면 빈 원본이다. 마디가 InspectorMaxNodes에 이르면 자르고 Warning이다. 오류: 기준
+    // 타입 조회·표 짓기 오류(원본은 빈 원본이 된다), 할당 실패.
+    Result<void> SetTargets(const InspectorTargets& targets) noexcept;
+
+    // 대상과 표를 비운다(빈 Inspector).
+    void ClearTargets() noexcept;
+
+    // 값 마디마다 모든 대상의 값을 다시 읽어 다름·읽기 실패를 고친다(표는 그대로 — STD113의 값
+    // 몫). 읽기 실패는 한 번 읽기에 Warning 한 줄(첫 행·행 수 — 같은 첫 행·오류는 한 번만)이다.
+    void ReadValues() noexcept;
+
+    // 공장이 만든 살아 있는 값 칸을 다시 보인다(STD113 — ReadValues 뒤). focus는 초점 잎
+    // 요소(없으면 null)다. 그 요소를 담은 칸과 끌기 중인 행의 칸은 건너뛴다(사용자가 편집 중인
+    // 글자를 덮지 않는다 — UE와 같다). 격자가 버린 칸은 목록에서 뺀다. 실패한 칸은 다시 보이기 한
+    // 번에 Warning 한 줄(첫 행·칸 수)이다.
+    void SyncCells(const ui::Element* focus) noexcept;
+
+    // 다시 보일 수 있는 값 칸 수다(격자가 아직 쥔 칸 — 시험).
+    usize LiveCellCount() const noexcept;
+
+    // 대상 중 문서가 더는 담지 않는 것(지워진 대상)이 있는지다(29.4절 1).
+    bool HasMissingTargets() const noexcept;
+
+    // 지워진 대상을 빼고 표를 다시 짓는다(남은 대상이 없으면 빈 원본 — 29.4절 1). 오류는
+    // SetTargets와 같다.
+    Result<void> DropMissingTargets() noexcept;
+
+    // 마지막 ReadValues가 지을 때와 다른 컨테이너 원소 수(또는 같음·다름)를 보았는지다(29장 ST6b3b
+    // 세부 3 — 표를 다시 지어야 한다, STD113). Rebuild·SetTargets가 끈다.
+    bool StructureChanged() const noexcept {
+        return structureChanged_;
+    }
+
+    // 같은 대상으로 표를 다시 짓는다(원소 수가 바뀐 뒤 — 펼침은 키가 같아 이어진다). 오류는
+    // SetTargets와 같다.
+    Result<void> Rebuild() noexcept;
+
+    Span<const ObjectHandle> Targets() const noexcept {
+        return targets_.View();
+    }
+
+    // 대상 문서다(대상이 없으면 null).
+    EditDocument* Document() const noexcept {
+        return document_;
+    }
+
+    // 기준 타입이다(대상이 없으면 빈 lease — HasBaseType 거짓).
+    bool HasBaseType() const noexcept;
+    TypeId BaseType() const noexcept;
+
+    // persistId가 같은 마디의 키다(없으면 0 — 시험·펼침 복원).
+    uint64 FindKey(StringView persistId) const noexcept;
+
+    // key 행의 값 연결이다(없는 키도 handle은 만든다 — IsValid가 거짓).
+    FieldHandle Handle(uint64 key) noexcept {
+        return FieldHandle(*this, key);
+    }
+
+    // FieldHandle의 몫이다(29장 STD109·STD110 — 오류·결과 규칙은 FieldHandle 주석).
+    const FieldSchema* FieldOf(uint64 key) const noexcept;
+    ValueType TypeOf(uint64 key) const noexcept;
+    Result<CommandResult> EditContainer(uint64 key, ContainerOp op) noexcept;
+    Result<InspectorShape> ShapeOf(uint64 key) const noexcept;
+    Result<CommandResult> SetOptional(uint64 key, bool set) noexcept;
+    Result<CommandResult> SetInstancedType(uint64 key, TypeId type) noexcept;
+    Result<void> StructChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
+    Result<void> ClassChoices(uint64 key, Array<InspectorTypeChoice>& out) const noexcept;
+    Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
+    Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
+    Result<CommandResult> SelectReferenced(uint64 key) noexcept;
+    Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
+    Result<AssetId> SelectedAsset(uint64 key) const noexcept;
+    Result<void> BrowseToAsset(uint64 key) const noexcept;
+    bool PicksAssets(uint64 key) const noexcept;
+    Result<AssetId> AssetOfObject(uint64 key, ObjectHandle object,
+                                  bool& representative) const noexcept;
+    Result<ObjectHandle> OpenAssetObject(uint64 key, AssetId asset) const noexcept;
+    Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
+    bool CanWrite(uint64 key) const noexcept;
+    Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
+    Result<CommandResult> BeginDrag(uint64 key) noexcept;
+    Result<CommandResult> StepDrag(uint64 key, const FieldValue& value, bool commit) noexcept;
+    Result<CommandResult> CancelDrag(uint64 key) noexcept;
+    // struct 행 key의 자식 중 필드 도구 이름이 member인 행의 키다(없으면 0 — ST6b3a 세부 2).
+    uint64 MemberKey(uint64 key, StringView member) const noexcept;
+    Result<CommandResult> WriteMembers(uint64 key,
+                                       Span<const InspectorMemberValue> values) noexcept;
+
+    Result<TypeLease> AcquireEnum(uint64 key) const noexcept;
+    Result<Name> MakeName(uint64 key, StringView text) const noexcept;
+    Result<void> NameText(uint64 key, Name name, String& out) const noexcept;
+
+    // 값 칸 공장 등록부와 UI 문맥이다(29장 STD112 — 보기가 준다, null이면 MakeValueElement가
+    // NotReady). 등록부는 원본보다 오래 산다.
+    void SetValueEditors(const InspectorValueEditors* editors, InspectorUiContext context) noexcept;
+
+    // 에셋 참조 행의 에셋 문맥이다(29장 ST6b3d 세부 5 — 보기가 준다, 비면 에셋 후보·고르기가
+    // NotReady). 문맥의 세션·브라우저 연결은 원본보다 오래 산다.
+    void SetAssetContext(InspectorAssetContext context) noexcept {
+        assets_ = context;
+    }
+
+    // 보기 기억이다(29장 ST6c1 세부 8 — 보기가 준다, null이면 펼침을 기억하지 않고 격자 기본을
+    // 쓴다). 상태는 원본보다 오래 산다.
+    void SetViewState(InspectorViewState* state) noexcept {
+        state_ = state;
+    }
+
+    // 진행 중인 끌기의 행 키다(없으면 0).
+    uint64 DragKey() const noexcept {
+        return dragKey_;
+    }
+
+    // 마지막으로 값을 읽은 문서 revision이다(명령 header의 expectedRevision — 29.4절 5).
+    uint64 ReadRevision() const noexcept {
+        return readRevision_;
+    }
+
+    // PropertyGridSource다(29.4절 — 범주 → 묶음 → 값·struct 마디).
+    uint32 RootCount() const noexcept override;
+    uint64 RootKey(uint32 index) const noexcept override;
+    uint32 ChildCount(uint64 parent) const noexcept override;
+    uint64 ChildKey(uint64 parent, uint32 index) const noexcept override;
+    bool Describe(uint64 key, ui::PropertyGridItem& out) const noexcept override;
+    // 값 칸은 등록부 공장이 만든다(struct 행은 struct 공장, 없으면 빈 칸 — 29장 STD112). 오류:
+    // 등록부 없음 NotReady, 없는 키 NotFound, 범주·묶음 행 Unsupported, 공장 오류.
+    Result<SharedPtr<ui::Element>> MakeValueElement(const ui::PropertyGridItem& item,
+                                                    Allocator& allocator) noexcept override;
+    // 배열 머리 단추·원소 메뉴다(29장 ST6b3b 세부 3 — EditContainer 뒤 원소 수가 바뀌었으면 바로
+    // 다시 짓는다, 격자가 hook 뒤 Refresh한다). 실패는 Warning이다.
+    void OnArrayAdd(uint64 key) noexcept override;
+    void OnArrayClear(uint64 key) noexcept override;
+    void OnArrayInsert(uint64 key) noexcept override;
+    void OnArrayDelete(uint64 key) noexcept override;
+    void OnArrayDuplicate(uint64 key) noexcept override;
+    // 쓸 수 있는 배열 원소 행이고 원소 수가 상한 미만이다(Duplicate는 struct 원소가 아님 —
+    // ST6b3b4, Set·Map 원소는 거짓 — 격자도 메뉴에 두지 않는다).
+    bool CanArrayDuplicate(uint64 key) const noexcept override;
+    bool CanArrayInsert(uint64 key) const noexcept override;
+
+    // 인라인 토글 누름이다(29장 ST6c1 세부 5): 식이 enabled가 되는 bool 값을 모든 대상에 쓴다(이미
+    // 그 값이면 쓰지 않는다). 토글 행이 아니거나 쓸 수 없으면·명령 결과가 Success가 아니면 Warning.
+    void OnEditConditionChanged(uint64 key, bool enabled) noexcept override;
+    // 펼침 기억이다(세부 8 — 보기 상태가 없으면 기억하지 않고 기본 펼침).
+    void OnExpansionChanged(const ui::PropertyGridItem& item, bool advanced,
+                            bool expanded) noexcept override;
+    bool InitialExpansion(const ui::PropertyGridItem& item, bool advanced,
+                          bool defaultExpanded) const noexcept override;
+    // 되돌리기 화살표다(29장 ST6c2 세부 5): 되돌릴 수 있고 쓸 수 있으며 다른 행이면 모든 대상에
+    // ResetToDefault다(바뀐 원소 수는 바로 다시 짓는다). 그 밖·명령 결과가 Success가 아니면
+    // Warning.
+    void OnResetToDefault(uint64 key) noexcept override;
+    // 단일 값 복사·붙여넣기다(세부 7 — ReflectionText 단일 값 표기, 클립보드는 SetPlatform).
+    void OnCopy(uint64 key) noexcept override;
+    void OnPaste(uint64 key) noexcept override;
+    bool CanCopy(uint64 key) const noexcept override;
+    bool CanPaste(uint64 key) const noexcept override;
+
+    // 복사·붙여넣기 클립보드다(보기가 준다 — 시험은 가짜 클립보드).
+    void SetPlatform(ui::Platform platform) noexcept {
+        platform_ = platform;
+    }
+
+private:
+    // ShowIf 판정 하나의 기억이다(세부 3·4 — 주인 경로는 showSteps_·showKeys_ 안 범위, 키 wire는 표
+    // keyWires를 빌린다 — 다음 짓기까지 유효).
+    struct ShowCheck {
+        const FieldSchema* field = nullptr;
+        uint32 stepStart = 0;
+        uint32 stepCount = 0;
+        uint32 keyStart = 0;
+        uint32 keyCount = 0;
+        bool hidden = false;
+    };
+
+    // 보임 질의다(세부 3 — user는 원본, 짓는 동안 ShowIf 판정을 기억한다).
+    static bool QueryShown(void* user, const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    bool FieldShown(const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    // program을 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가 EnableIf면 켜짐,
+    // ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
+    Result<EditConditionResult> EvaluateCondition(const FieldSchema& field,
+                                                  const EditConditionProgram& program,
+                                                  PropertyPath ownerPath,
+                                                  StringView diagnostic) const noexcept;
+    // ShowIf를 다시 판정하고(바뀌면 구조 바뀜) 마디마다 EnableIf·꺼짐을 고친다(세부 4).
+    void ReadConditions() noexcept;
+    // ShowIf 판정 check의 주인 경로다.
+    PropertyPath ShowOwnerPath(const ShowCheck& check) const noexcept;
+    // 필드 마디 경로에서 필드 단계를 뗀 주인 경로다(필드 마디 — 끝 단계가 선택자 없는 필드).
+    PropertyPath OwnerPathOf(const InspectorNode& node) const noexcept;
+    // 값 행의 검색 글자를 고친다(세부 7 — value는 첫 대상 값).
+    void FormatValueText(InspectorNode& node, const FieldValue& value) noexcept;
+    // 되돌릴 수 있는 행을 정한다(29장 ST6c2 세부 4 — 짓기 뒤 한 번, 조상 struct의 Atomic을 본다).
+    void MarkResettable() noexcept;
+    // 대상마다 노드 기준과 견줘 되돌릴 수 있는 마디의 differs를 고친다(세부 4 — ReadValues 끝).
+    void ReadDefaults() noexcept;
+    // 복사·붙여넣기를 받는 단일 값 행이다(세부 7 — 아니면 null).
+    const InspectorNode* CopyNode(uint64 key) const noexcept;
+    // 단일 값 행 node의 텍스트 형식이다(enum은 lease가 지킨다).
+    Result<void> ScalarTypeOf(const InspectorNode& node, TypeLease& lease,
+                              reflection_text::TextScalarType& out) const noexcept;
+    // 펼침 기억 키(persistId, 고급이면 끝 InspectorAdvancedExpansionSuffix)다.
+    Result<void> ExpansionKey(const ui::PropertyGridItem& item, bool advanced,
+                              String& out) const noexcept;
+
+    // 컨테이너 path의 대상별 원소 수(keyed면 Set·Map 키 — wire와 첫 대상의 값)를 읽는다(모든
+    // 대상의 수·키 byte가 같으면 same, 첫 대상 것은 out). 오류는 첫 실패 대상의 PathCount·
+    // PathReadKeys·키 wire 오류다.
+    Result<void> ReadElements(PropertyPath path, bool keyed, InspectorElements& out,
+                              bool& same) const noexcept;
+    // InspectorCounter 질의다(user는 원본 — 같은 수·키만 답한다).
+    static bool CountElements(void* user, PropertyPath path, bool keyed,
+                              InspectorElements& out) noexcept;
+    // 머리 마디의 원소 수(Set·Map은 키도)를 다시 읽어 다름·읽기 실패·구조 바뀜을 고친다.
+    void ReadContainer(InspectorNode& node) noexcept;
+    // path 값의 대상별 모양을 읽는다(29장 ST6b3c 세부 3·4 — kind는 Optional·InstancedStruct).
+    // 읽지 못한 대상이 있으면 out.state가 Unreadable이고 error가 첫 오류다.
+    void ReadShape(PropertyPath path, ValueKind kind, bool structInner, InspectorShape& out,
+                   TypeLease& lease, ErrorCode& error) const noexcept;
+    // InspectorQueries 모양 질의다(user는 원본).
+    static void QueryShape(void* user, PropertyPath path, ValueKind kind, bool structInner,
+                           InspectorShape& out, TypeLease& lease) noexcept;
+    // Optional·Instanced 마디의 모양을 다시 읽어 읽기 실패·구조 바뀜을 고친다.
+    void ReadShapeNode(InspectorNode& node) noexcept;
+    // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
+    Result<void> TypeChoices(uint64 key, ValueKind kind,
+                             Array<InspectorTypeChoice>& out) const noexcept;
+    // 객체 참조 행 마디다(오류: 없는 키 NotFound, 객체 참조 행이 아님 Unsupported).
+    Result<const InspectorNode*> ReferenceNode(uint64 key) const noexcept;
+    // 참조 행 node의 기대 형식 lease다(0이면 빈 lease).
+    Result<TypeLease> ExpectedReference(const InspectorNode& node) const noexcept;
+    // 에셋 참조 행 마디다(AssetId·SoftObjectReference, 에셋 문서의 객체 참조 — 오류: 없는 키
+    // NotFound, 다른 행 Unsupported, 에셋 문맥 없음 NotReady).
+    Result<const InspectorNode*> AssetNode(uint64 key) const noexcept;
+    // 대상 문서가 에셋 문맥 세션의 편집 패키지 집합 기록부를 쓰는지다(에셋 문서 — 세부 6).
+    bool InAssetRegistry() const noexcept;
+    // 모양 명령(SetOptional·SetInstancedType)을 받을 kind 마디다(오류: 없는 키 NotFound, 다른 종류
+    // Unsupported, 읽기 전용·읽지 못함·명령 없음 PermissionDenied, 끌기 중 Busy).
+    Result<InspectorNode*> ShapeCommandNode(uint64 key, InspectorNodeKind kind) noexcept;
+    // 공장이 만든 칸을 다시 보일 칸으로 기억하고 그 Element를 돌려준다.
+    Result<SharedPtr<ui::Element>> KeepCell(uint64 key, InspectorValueCell&& cell) noexcept;
+    // key 원소 행의 머리 마디다(원소 행이 아니면 null).
+    const InspectorNode* ContainerOf(const InspectorNode& node) const noexcept;
+    // 원소 행 key에 원소를 하나 더 넣을 수 있는지다(배열 Insert·Duplicate).
+    bool CanGrow(uint64 key) const noexcept;
+    // 격자 hook 공용 몫이다(EditContainer → 바뀌었으면 Rebuild).
+    void ContainerHook(uint64 key, ContainerOp op) noexcept;
+    ObjectRegistry& Registry() const noexcept;
+    const ObjectAccessContext& Access() const noexcept;
+    Result<void> AcceptTargets(const InspectorTargets& targets) noexcept;
+    // 마디 하나를 대상마다 읽는다(첫 값은 out). 실패한 대상이 있으면 그 오류다.
+    Result<InspectorValueState> ReadNode(const InspectorNode& node, FieldValue& out) const noexcept;
+    void WarnReadFailure(const InspectorNode& node, ErrorCode error, uint32 rows) noexcept;
+    // 마디 하나만 다시 읽는다(끌기 중 갱신).
+    void ReadOne(InspectorNode& node) noexcept;
+    // 쓸 수 있는 값 마디다(오류는 FieldHandle::Set 주석).
+    Result<InspectorNode*> WritableNode(uint64 key) noexcept;
+    CommandHeader Header(uint64 expectedRevision, uint64 transactionId) noexcept;
+    // "Edit {Name}"이다(UE FPropertyValueImpl — 행 표시 이름).
+    Result<void> EditTitle(const InspectorNode& node, String& out) const noexcept;
+    // 명령 결과를 알리고(Success 말고는 Warning) 값을 다시 읽는다(29.4절 5).
+    void AfterCommand(const InspectorNode& node, const CommandResult& result,
+                      StringView action) noexcept;
+    // 진행 중인 끌기를 취소한다(대상을 바꾸거나 원본이 사라질 때 — Warning).
+    void AbandonDrag() noexcept;
+    // 멤버 쓰기 Transaction을 취소한다(멤버 쓰기가 Success가 아닐 때 — 실패는 Warning).
+    void CancelMembers(const InspectorNode& node, uint64 transactionId) noexcept;
+
+    // 다시 보일 값 칸이다(격자가 쥔다 — 약한 참조).
+    struct LiveCell {
+        uint64 key = 0;
+        WeakPtr<ui::Element> element;
+        InspectorValueSync sync;
+    };
+
+    Allocator& allocator_;
+    EditDocument* document_ = nullptr;
+    EditCommands* commands_ = nullptr;
+    uint64 readRevision_ = 0;
+    uint64 requestId_ = 0;
+    // 마지막 ReadValues가 원소 수 바뀜을 보았다(StructureChanged).
+    bool structureChanged_ = false;
+    // 진행 중인 끌기의 행 키와 명령 끌기 번호다(없으면 0).
+    uint64 dragKey_ = 0;
+    uint64 dragTransaction_ = 0;
+    const InspectorValueEditors* editors_ = nullptr;
+    InspectorUiContext ui_{};
+    InspectorAssetContext assets_{};
+    // 공장이 없다고 알린 값 종류다(종류마다 Warning 한 번).
+    HashSet<uint32> warnedKinds_;
+    Array<ObjectHandle> targets_;
+    TypeLease base_;
+    InspectorTable table_;
+    // 읽기 실패 Warning을 한 번만 내려고 기억한 (첫 실패 행 키, 오류) 짝의 해시다.
+    HashSet<uint64> warnedReads_;
+    Array<LiveCell> cells_;
+    // 마지막 짓기의 ShowIf 판정이다(세부 3).
+    Array<ShowCheck> showChecks_;
+    Array<PathStep> showSteps_;
+    Array<PathKey> showKeys_;
+    InspectorViewState* state_ = nullptr;
+    ui::Platform platform_{};
+    // 기준 비교 실패 Warning을 한 번만 내려고 기억한 오류다(대상을 바꾸면 지운다).
+    ErrorCode warnedDefaults_ = ErrorCode::None;
+};
+
+} // namespace rocks::editor

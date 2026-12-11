@@ -116,8 +116,10 @@ void RadialForceComponent::Apply(Push push) noexcept {
         params.ignoreActors = owner;
     }
 
-    // OverlapAll은 컴포넌트마다 하나만 돌려준다(UE AffectedComponents.AddUnique).
+    // 컴포넌트마다 한 번만 민다(UE AffectedComponents.AddUnique). multiBodyOverlap 컴포넌트는
+    // OverlapAll이 body(item)마다 결과를 낸다(PhysicsModule 9.4절).
     Array<OverlapResult> overlaps(objectTypesToAffect_.GetAllocator());
+    Array<ObjectHandle> affected(objectTypesToAffect_.GetAllocator());
     auto found = OverlapAll(world, origin, Quatd::Identity(), CollisionShape::Sphere(radius),
                             QueryFilter::ByObjectTypes(objectTypes), params, overlaps);
     if (!found) {
@@ -128,6 +130,17 @@ void RadialForceComponent::Apply(Push push) noexcept {
     const double strength =
         static_cast<double>(push == Push::Force ? forceStrength_ : impulseStrength_);
     for (const OverlapResult& overlap : overlaps) {
+        if (affected.Contains(overlap.component)) {
+            continue;
+        }
+
+        if (auto added = affected.TryPushBack(overlap.component); !added) {
+            Log::Warning(LogWorld,
+                         "Radial force component stopped early: tracking affected components "
+                         "failed to allocate");
+            return;
+        }
+
         bool forwardToMovement = false;
         auto applied = world.With<PrimitiveComponent>(
             overlap.component, [&](PrimitiveComponent& primitive) noexcept {

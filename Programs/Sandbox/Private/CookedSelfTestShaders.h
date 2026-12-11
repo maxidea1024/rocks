@@ -27,6 +27,11 @@ namespace sandbox {
 // 매니페스트가 없으면 false다.
 bool FindTestContentCook(rocks::String& root) noexcept;
 
+// ClearCoat 아래 법선 시험 콘텐츠 쿠킹 루트(<엔진>/../Programs/Sandbox/TestContentClearCoatNormal/
+// Saved/Cooked/<실행 프로파일> — 프로젝트 셰이더 설정 clearCoatBottomNormal 켬, Renderer 32.4절
+// RS9a2)를 root에 둔다. 매니페스트가 없으면 false다.
+bool FindClearCoatNormalCook(rocks::String& root) noexcept;
+
 class CookedSelfTestShaders {
 public:
     // 엔진 쿠킹 루트의 호스트다. 처음 부르면 준비한다(로더 스레드).
@@ -35,6 +40,10 @@ public:
     // 시험 콘텐츠 쿠킹 루트(FindTestContentCook)의 호스트다(엔진·Project 라이브러리 — Renderer
     // 23.5절 RS0b3 self-test 4부). 처음 부르면 준비한다.
     static CookedSelfTestShaders& TestContent() noexcept;
+
+    // ClearCoat 아래 법선 시험 콘텐츠 쿠킹 루트(FindClearCoatNormalCook)의 호스트다(Renderer
+    // 32.4절 RS9a2). 처음 부르면 준비한다.
+    static CookedSelfTestShaders& ClearCoatNormalContent() noexcept;
 
     CookedSelfTestShaders(const CookedSelfTestShaders&) = delete;
     CookedSelfTestShaders& operator=(const CookedSelfTestShaders&) = delete;
@@ -52,14 +61,21 @@ public:
         return host_;
     }
 
-    // 쿠킹에 backend의 형식이 있는가(Windows 엔진 쿠킹에는 OpenGL이 없다 — GLES31_PC는 쿠킹하지
-    // 않는다). 준비되지 않았으면 false다.
+    // 쿠킹에 backend의 형식이 있는가(출시·미리보기 backend — Windows 엔진 쿠킹에는 OpenGL이 없고,
+    // 시험 콘텐츠 쿠킹은 OpenGL을 미리보기 backend로 둔다, Renderer 31.10절 RS8c2). 준비되지
+    // 않았으면 false다.
     bool Cooks(rocks::graphics::Backend backend) const noexcept;
+
+    // 출시 backend 표(순서와 backend마다 형식 목록)가 other와 같은가(시험 콘텐츠 프로필의
+    // shaderFormats 복사본이 엔진 Windows 프로필과 어긋나지 않았는지 — Renderer 31.10절 RS8c2).
+    // 둘 중 하나라도 준비되지 않았으면 false다.
+    bool SameShippingBackends(const CookedSelfTestShaders& other) const noexcept;
 
 private:
     explicit CookedSelfTestShaders(rocks::Allocator& allocator) noexcept;
-    // root가 비었으면 엔진 쿠킹 루트를 쓴다.
-    void Prepare(bool testContent) noexcept;
+    // project가 null이면 엔진 쿠킹 루트, 아니면 엔진 디렉터리 기준 프로젝트의 쿠킹 루트(project는
+    // "Programs/Sandbox/<폴더>" — 이유 문구에도 쓴다)를 쓴다.
+    void Prepare(const char* project) noexcept;
 
     // 이유 버퍼 byte 수다.
     static constexpr rocks::usize ReasonBytes = 512;

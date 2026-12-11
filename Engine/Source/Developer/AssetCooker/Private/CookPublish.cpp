@@ -193,6 +193,7 @@ Result<void> CopyBackends(Span<const CookedManifestBackend> source,
 
     for (const CookedManifestBackend& backend : source) {
         CookedManifestBackend copy(allocator);
+        copy.preview = backend.preview;
         if (auto assigned = copy.name.TryAssign(backend.name.View()); !assigned) {
             return assigned;
         }
@@ -959,6 +960,7 @@ Result<void> CookPublisher::Finish(const CookedManifest* merge,
     manifest.profileSettings = config_.profileSettings;
     manifest.cookSettings = config_.cookSettings;
     manifest.engineContentSettings = config_.engineContentSettings;
+    manifest.shaderSettings = config_.shaderSettings;
     manifest.cookerVersion = config_.cookerVersion;
     manifest.cookedBy = config_.cookedBy;
     if (auto copied = CopyBackends(config_.backends, manifest.backends, *allocator_); !copied) {

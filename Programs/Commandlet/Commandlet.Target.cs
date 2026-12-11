@@ -16,7 +16,7 @@ public sealed class CommandletTarget : TargetRules
 
     // Engine plugins linked into the commandlet (Docs/Design/BuildTargets section 3.9): UnrealExchange (the asset-import-unreal command,
     // Docs/Design/UnrealExchange section 10.5).
-    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true)];
+    public override IReadOnlyList<PluginReference> Plugins => [new("UnrealExchange", true), new("GltfImporter", true), new("UsdImporter", true)];
 
     public override bool CheckPublicHeaders => true;
 

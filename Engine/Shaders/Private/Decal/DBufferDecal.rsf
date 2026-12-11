@@ -1,0 +1,12 @@
+// Forward+ DBuffer decal PS다(머티리얼 셰이더 타입 DBufferDecalPixel — Docs/Design/Renderer 30.5절 개정 136,
+// UE FDeferredDecalPS의 BeforeBasePass stage). DBuffer A·B·C에 블렌드하고 base pass가 적용한다.
+
+#define RENDER_PATH_DEFERRED 0
+#define RENDER_PATH_FORWARD_PLUS 1
+#include "/Engine/Shared/DecalDefinitions.h"
+#define DECAL_RENDERSTAGE DECAL_RENDERSTAGE_BEFOREBASEPASS
+#include "/Engine/Private/Decal/DecalCommon.rsh"
+
+DecalPixelOutput DBufferDecalPixel(float4 svPosition : SV_Position) {
+    return DecalPixelMain(svPosition);
+}

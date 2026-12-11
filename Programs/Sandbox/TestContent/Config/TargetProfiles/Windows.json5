@@ -1,0 +1,13 @@
+// Sandbox test content: cook OpenGL ES (GLES31_PC) as a development preview backend so the
+// material scenes also run on the Windows OpenGL ES devices (Docs/Design/Renderer 31.10 RS8c2).
+// shaderFormats replaces the engine map as a whole, so the shipping backends repeat the engine
+// Windows profile (the Sandbox material scene checks that they match the engine cook).
+{
+  "previewGraphicsBackends": ["OpenGL"],
+  "shaderFormats": {
+    "D3D12": {"formats": ["D3D12_SM6"]},
+    "D3D11": {"formats": ["D3D11_SM5"]},
+    "Vulkan": {"formats": ["VULKAN_SM5"]},
+    "OpenGL": {"formats": ["GLES31_PC"]}
+  }
+}

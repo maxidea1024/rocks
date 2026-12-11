@@ -60,6 +60,14 @@ struct LevelGraphTestAccess {
         });
     }
 
+    // Level 펼친 노드 참조 행을 검사 없이 rows로 바꾼다(되살리기·Strip 시험 — Docs/Design/Prefab/
+    // 11-Pf5Placement.ko.md 14.8절. 행 배열은 rows의 allocator째 옮긴다).
+    static Result<void> SetExpandedReferences(World& world, ObjectHandle level,
+                                              Array<LevelExpandedReference>&& rows) noexcept {
+        return world.With<Level>(
+            level, [&](Level& value) noexcept { value.expandedReferences_ = Move(rows); });
+    }
+
     // 상대 Transform을 검사 없이 정한다.
     static Result<void> SetRelative(World& world, ObjectHandle component,
                                     const Transform& relative) noexcept {

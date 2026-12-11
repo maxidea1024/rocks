@@ -55,6 +55,10 @@ struct EditorShellArgs {
     StringView projectDirectory{};
 };
 
+class AssetOpenRegistry;
+class EditorCommands;
+class EditorNotifications;
+class MenuRegistry;
 class ShellExtensions;
 
 // Rocks Strata 셸의 공개 interface다(Docs/Design/RocksStrata 16.2절 — UE IMainFrameModule 대응). 셸
@@ -78,6 +82,28 @@ public:
     // EditorFramework/Shell/ShellExtensions.h, 그 모듈에 의존하는 기능 모듈만 쓴다). 셸 모듈이 살아
     // 있는 동안 유효하다.
     virtual ShellExtensions& Extensions() noexcept = 0;
+
+    // 대표 에셋 타입마다 여는 함수를 두는 등록부다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md
+    // STD62 — 정의는 EditorFramework/Shell/AssetOpenRegistry.h). Asset Browser 두 번 누르기가 쓴다.
+    // 셸 모듈이 살아 있는 동안 유효하다.
+    virtual AssetOpenRegistry& AssetOpeners() noexcept = 0;
+
+    // 이름 붙은 메뉴 등록부다(Docs/Design/RocksStrata/25-MenuRegistry.ko.md — 정의는
+    // EditorFramework/Menus/MenuRegistry.h). 기능 모듈이 Startup에서 소유자 토큰으로 셸 주 메뉴
+    // (`Shell.MainMenu.*`)·문맥 메뉴에 항목을 더하고 Shutdown에서 토큰을 놓는다. 셸 모듈이 살아
+    // 있는 동안 유효하다.
+    virtual MenuRegistry& Menus() noexcept = 0;
+
+    // 에디터 명령 등록부다(Docs/Design/RocksStrata/26-EditorCommands.ko.md — 정의는
+    // EditorFramework/Commands/EditorCommands.h). 기능 모듈이 Startup에서 명령 셋을 올리고(셸 셋
+    // `Strata.Generic`·`Strata.MainFrame`은 이미 있다) 그 바인딩 관리자로 명령 목록을 만든다. 셸
+    // 모듈이 살아 있는 동안 유효하다.
+    virtual EditorCommands& Commands() noexcept = 0;
+
+    // 셸 알림 서비스다(Docs/Design/RocksStrata/27-NotificationsDialogs.ko.md STD93 — 정의는
+    // EditorFramework/Notifications/EditorNotifications.h). 셸 주 창 오른쪽 아래에 알림을 띄운다
+    // (셸 창이 없으면 NotReady). 셸 모듈이 살아 있는 동안 유효하다.
+    virtual EditorNotifications& Notifications() noexcept = 0;
 };
 
 } // namespace rocks::editor

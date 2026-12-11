@@ -44,6 +44,8 @@ struct StaticMeshImportSlot {
     AssetId material{};
     AssetId overlayMaterial{};
     MeshUvDensity uvDensity;
+    // 같은 임포트에서 만든 보조 머티리얼. material id와 함께 지정할 수 없다.
+    ObjectHandle materialOutput{};
 };
 
 // 소켓 하나다(MeshSocket 필드 — createdAtImport 기본값은 참이다: 임포터가 만든 소켓이다. MeshSocket

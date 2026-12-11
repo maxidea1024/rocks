@@ -206,7 +206,7 @@ TEST(UiFramework_PaintLinesAppendRecordedMovesPoints) {
     const LinearColor colors[] = {{1, 0, 0, 1}, {0, 1, 0, 1}, {0, 0, 1, 1}};
     REQUIRE(source.TryAddLines(LineGeometry(), line, {.pointColors = colors}, 0));
     REQUIRE(bench.list.PushClip(Geometry::Root({50, 50}, {})));
-    REQUIRE(bench.list.TryAppendRecorded(source.Boxes(), source.Points()));
+    REQUIRE(bench.list.TryAppendRecorded(source.Boxes(), source.Pools()));
     bench.list.PopClip();
     REQUIRE(bench.list.Boxes().Size() == 2);
     const PaintBox& moved = bench.list.Boxes()[1];

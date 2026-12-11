@@ -404,6 +404,17 @@ public:
     //   if (copy) { renderPacket.lease = Move(copy.Value()); }
     Result<AssetLease> DuplicateLease(const AssetLease& lease) noexcept;
 
+    // 이미 상주(Resident·Closing)인 asset에 scope 없는 lease를 만든다(11.7절 16 — 로드를 시작하지
+    // 않는다). 상주가 보장된 대상(레벨 lease의 Hard 의존 등)을 티켓 없이 쥘 때 쓴다. Closing
+    // 단위에서 얻으면 다음 Pump가 단위를 되살린다. Game 스레드. 오류: 시작 전 InvalidArgument,
+    // WrongThread, Shutdown 뒤 ShuttingDown, 매니페스트에 없음 NotFound, 상주가 아님 NotReady,
+    // 할당 실패.
+    //
+    // 사용 예(레벨 배치 펼치기 — prefab은 레벨의 Hard 의존이라 상주다):
+    //   auto lease = manager.AcquireResidentLease(prefab);
+    //   if (!lease) { return lease.Error(); }
+    Result<AssetLease> AcquireResidentLease(AssetId asset) noexcept;
+
     // 대상이 준비되면 run을, 실패하면 fail을 Pump에서 정확히 한 번 부른다(11.7절 9).
     // 오류: Fail 정책이고 상주가 아니면 NotReady(run·fail 모두 부르지 않는다), Revoke된 scope
     // ScopeClosed, 보류 큐 상한 CapacityExceeded, RequestAsset의 오류, 빈 함수 InvalidArgument.

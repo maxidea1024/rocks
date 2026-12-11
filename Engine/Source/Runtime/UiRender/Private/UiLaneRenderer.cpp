@@ -1,11 +1,15 @@
 #include <UiRender/UiLaneRenderer.h>
 #include <Base/InitializerList.h>
 #include <Core/Diagnostics/Log.h>
+#include <Graphics/ConstantBuffer.h>
 #include <RenderBase/EngineShaderHost.h>
+#include <RenderBase/FullscreenPass.h>
 #include <RenderBase/ShaderSet.h>
 #include <RenderGraph/GraphPassAccesses.h>
 #include <TraceCapture/TraceCpuScope.h>
+#include <UiRender/BackdropBlurPlan.h>
 #include <UiRender/DrawBatchRenderer.h>
+#include <UiRender/GlassShading.h>
 #include <UiRender/UiScenePassContext.h>
 #include <UiRender/UiShaderTypes.h>
 
@@ -24,9 +28,15 @@ TraceScopeName UiSurfacePassName("UiSurface");
 TraceScopeName UiTargetPassName("UiTarget");
 TraceScopeName UiSceneClearName("UiSceneClear");
 TraceScopeName UiScenePassName("UiSceneBatch");
+TraceScopeName UiBlurPassName("UiBlur");
 
 bool IsBackdropOperation(PaintOperation operation) noexcept {
     return operation == PaintOperation::BlurBackdrop || operation == PaintOperation::BlurToBuffer;
+}
+
+// 구간 경계가 되는 명령이다(흐림·유리 — 18.9절 1·43.5절 3).
+bool IsSplitOperation(PaintOperation operation) noexcept {
+    return IsBackdropOperation(operation) || operation == PaintOperation::Glass;
 }
 
 graphics::ClearColor ToClear(LinearColor color) noexcept {
@@ -46,10 +56,208 @@ struct ScreenTransform {
     float offsetY;
 };
 
+// UiBackdropBlur.rsf UiBlurConstants다(18.9절 4).
 struct BlurConstants {
     ScreenTransform screen;
     Vec4 radii;
+    // xy = 결과가 덮는 화면 사각형 최소, zw = 1 / 그 크기다.
+    Vec4 resultRect;
+    // 결과 UV의 bilinear 경계다.
+    Vec4 resultBounds;
 };
+
+// UiBackdropBlurChain.rsf UiBlurPassConstants다(18.9절 3).
+struct BlurPassConstants {
+    Vec4 map;
+    Vec4 params;
+    Vec4 params2;
+    Vec4 uvBounds;
+};
+
+// 흐림 영역이다(대상 픽셀, [left, right) x [top, bottom)).
+struct BlurRegion {
+    uint32 left = 0;
+    uint32 top = 0;
+    uint32 right = 0;
+    uint32 bottom = 0;
+};
+
+// 흐림·유리 명령 하나의 나누기 지점이다(18.9절 1·43.5절 3). result는 사슬 마지막 pass의 출력이고,
+// chain이 아니면(흐림 0인 유리) 사슬 없이 원본 배경을 결과 자리에 묶는다.
+struct BlurSplit {
+    usize command = 0;
+    bool chain = true;
+    BlurRegion region{};
+    BackdropBlurPlan plan{};
+    render::GraphTexture result{};
+    Vec4 resultRect{};
+    Vec4 resultBounds{};
+    float downsample = 1.0f;
+};
+
+// 구간 pass가 합성하는 흐림·유리다(구간 첫 명령 — valid가 아니면 합성 없음). chain이 아니면 결과는
+// 원본 배경이다.
+struct BlurComposite {
+    bool valid = false;
+    bool chain = true;
+    render::GraphTexture result{};
+    Vec4 resultRect{};
+    Vec4 resultBounds{};
+    float downsample = 1.0f;
+};
+
+// 사슬 pass 파이프라인과 입력 slot이다.
+struct BlurChainPipelines {
+    graphics::PipelineHandle resample{};
+    graphics::PipelineHandle upsample{};
+    uint32 sourceSlot = graphics::MaxResourceSlots;
+};
+
+// 1x1 R16Float 유리 거리장 더미의 byte 수다(half 하나).
+constexpr usize GlassFieldDummyBytes = 2;
+
+// 흐림 배경·사슬 텍스처의 샘플러다(UE SF_Bilinear clamp — 18.9절 3).
+graphics::SamplerDesc BlurSampler() noexcept {
+    graphics::SamplerDesc sampler;
+    sampler.filter = graphics::Filter::Bilinear;
+    sampler.addressU = graphics::AddressMode::Clamp;
+    sampler.addressV = graphics::AddressMode::Clamp;
+    return sampler;
+}
+
+// 명령 clip을 대상과 교차한 scissor 사각형이다(비면 false — 기록 함수와 같은 반올림).
+bool ClipRect(const DrawCommand& command, Vec2 size, float& left, float& top, float& right,
+              float& bottom) noexcept {
+    left = 0;
+    top = 0;
+    right = size.x;
+    bottom = size.y;
+    if (command.hasClip) {
+        left = math::Clamp(math::Floor(command.clip.min.x), 0.0f, size.x);
+        top = math::Clamp(math::Floor(command.clip.min.y), 0.0f, size.y);
+        right = math::Clamp(math::Ceil(command.clip.max.x), 0.0f, size.x);
+        bottom = math::Clamp(math::Ceil(command.clip.max.y), 0.0f, size.y);
+    }
+
+    return right > left && bottom > top;
+}
+
+// 흐림 명령 사각형(정점, 변환 포함)의 축 정렬 경계를 대상과 교차한 바깥 정수 영역이다(18.9절 2 —
+// UE GetRenderBoundingRect). clip은 넣지 않는다. 비거나 index가 범위 밖이면 false다.
+bool FindBlurRegion(const UiFrameBatch& batch, const DrawCommand& command, Vec2 size,
+                    BlurRegion& region) noexcept {
+    if (command.indexCount == 0 ||
+        static_cast<usize>(command.firstIndex) + command.indexCount > batch.indices.Size()) {
+        return false;
+    }
+
+    Vec2 lower{size.x, size.y};
+    Vec2 upper{0.0f, 0.0f};
+    for (uint32 index = command.firstIndex; index < command.firstIndex + command.indexCount;
+         ++index) {
+        const uint32 vertex = batch.indices[index];
+        if (vertex >= batch.vertices.Size()) {
+            return false;
+        }
+
+        const Vec2 position = batch.vertices[vertex].position;
+        lower = {math::Min(lower.x, position.x), math::Min(lower.y, position.y)};
+        upper = {math::Max(upper.x, position.x), math::Max(upper.y, position.y)};
+    }
+
+    const float left = math::Clamp(math::Floor(lower.x), 0.0f, size.x);
+    const float top = math::Clamp(math::Floor(lower.y), 0.0f, size.y);
+    const float right = math::Clamp(math::Ceil(upper.x), 0.0f, size.x);
+    const float bottom = math::Clamp(math::Ceil(upper.y), 0.0f, size.y);
+    if (right <= left || bottom <= top) {
+        return false;
+    }
+
+    region = {static_cast<uint32>(left), static_cast<uint32>(top), static_cast<uint32>(right),
+              static_cast<uint32>(bottom)};
+    return true;
+}
+
+// 흐림 영역 하나의 Dual Kawase 사슬 pass를 넣고 마지막 출력 텍스처를 돌려준다(18.9절 3). 첫 pass는
+// lane 배경 텍스처(그래프 밖 — 앞 구간 pass가 복사했다)의 영역을 읽고, 나머지는 앞 pass의 그래프
+// 임시 텍스처를 읽는다. 출력 픽셀 p는 입력 origin + (p + 0.5) × inputScale에 대응한다.
+Result<render::GraphTexture> AddBlurChain(render::RenderGraph& graph,
+                                          const BlurChainPipelines& pipelines,
+                                          const BackdropBlurPlan& plan, const BlurRegion& region,
+                                          graphics::TextureHandle backdrop, uint32 width,
+                                          uint32 height, graphics::PixelFormat format) noexcept {
+    render::GraphTexture previous{};
+    uint32 inputWidth = width;
+    uint32 inputHeight = height;
+    for (uint32 index = 0; index < plan.passCount; ++index) {
+        const BackdropBlurPass& step = plan.passes[index];
+        graphics::TextureDesc desc;
+        desc.width = step.width;
+        desc.height = step.height;
+        desc.format = format;
+        desc.usage = graphics::TextureUsage::RenderTarget;
+        desc.sampler = BlurSampler();
+        auto output = graph.CreateTexture(desc, "UiBlur");
+        if (!output) {
+            return Result<render::GraphTexture>::Failure(output.Error());
+        }
+
+        const bool first = index == 0;
+        const Vec2 inverse{1.0f / static_cast<float>(inputWidth),
+                           1.0f / static_cast<float>(inputHeight)};
+        const Vec2 origin =
+            first ? Vec2{static_cast<float>(region.left), static_cast<float>(region.top)} : Vec2{};
+        const Vec2 end =
+            first ? Vec2{static_cast<float>(region.right), static_cast<float>(region.bottom)}
+                  : Vec2{static_cast<float>(inputWidth), static_cast<float>(inputHeight)};
+        BlurPassConstants constants{};
+        constants.map = {step.inputScale * inverse.x, step.inputScale * inverse.y,
+                         origin.x * inverse.x, origin.y * inverse.y};
+        // 가장자리 texel 가운데까지만 읽는다(UE UVViewportBilinearMin·Max).
+        constants.uvBounds = {(origin.x + 0.5f) * inverse.x, (origin.y + 0.5f) * inverse.y,
+                              (end.x - 0.5f) * inverse.x, (end.y - 0.5f) * inverse.y};
+        if (step.kind == BackdropBlurPassKind::Resample) {
+            constants.params = {step.sampleOffset * inverse.x, step.sampleOffset * inverse.y, 0, 0};
+        } else {
+            const KawaseUpsampleParameters& up = plan.configuration.upsample;
+            constants.params = {inverse.x, inverse.y, up.nearWeight, up.farWeight};
+            constants.params2 = {up.sideOffsets.x, up.sideOffsets.y, up.nearOffset, up.farOffset};
+        }
+
+        render::GraphPassAccesses accesses(graph);
+        accesses.RenderTarget(output.Value(), render::GraphLoadAction::DontCare);
+        if (!first) {
+            accesses.Texture(previous, graphics::ResourceAccess::SrvGraphics);
+        }
+
+        const graphics::PipelineHandle pipeline =
+            step.kind == BackdropBlurPassKind::Resample ? pipelines.resample : pipelines.upsample;
+        auto added = graph.AddPass(
+            UiBlurPassName, render::GraphPassKind::Raster, render::GraphPassFlags::None, accesses,
+            [constants, pipeline, slot = pipelines.sourceSlot, previous, backdrop, first,
+             outputWidth = step.width,
+             outputHeight = step.height](render::GraphPassContext& pass) noexcept {
+                graphics::CommandContext& commands = pass.Commands();
+                commands.SetViewport({0, 0, static_cast<float>(outputWidth),
+                                      static_cast<float>(outputHeight), 0, 1});
+                commands.SetScissor({0, 0, outputWidth, outputHeight});
+                commands.SetPipeline(pipeline);
+                (void)commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
+                commands.SetTexture(graphics::ShaderStage::Pixel, slot,
+                                    first ? backdrop : pass.Texture(previous));
+                render::DrawFullscreenTriangle(commands);
+            });
+        if (!added) {
+            return Result<render::GraphTexture>::Failure(added.Error());
+        }
+
+        previous = output.Value();
+        inputWidth = step.width;
+        inputHeight = step.height;
+    }
+
+    return Result<render::GraphTexture>::Success(previous);
+}
 
 struct RoundedBoxConstants {
     ScreenTransform screen;
@@ -74,8 +282,23 @@ struct UiLaneRenderer::Pipelines {
     graphics::PipelineHandle rounded{};
     graphics::PipelineHandle line{};
     graphics::PipelineHandle blur{};
+    graphics::PipelineHandle blurResample{};
+    graphics::PipelineHandle blurUpsample{};
+    graphics::PipelineHandle glass{};
     uint32 textureSlot = graphics::MaxResourceSlots;
     uint32 backdropSlot = graphics::MaxResourceSlots;
+    // 흐림 합성이 읽는 사슬 결과, 사슬 pass가 읽는 입력 slot이다(18.9절).
+    uint32 blurResultSlot = graphics::MaxResourceSlots;
+    uint32 blurSourceSlot = graphics::MaxResourceSlots;
+    // 유리 모양 배열 상수 버퍼 slot이다(43.7절 4).
+    uint32 glassShapesSlot = graphics::MaxConstantBufferSlots;
+    // 유리가 읽는 원본 배경·사슬 결과 slot이다. slot은 backend 위치라 Vulkan에서는 상수 버퍼
+    // UiGlassShapes 뒤로 밀려 흐림 합성 slot과 다르다(43.8절 15).
+    uint32 glassBackdropSlot = graphics::MaxResourceSlots;
+    uint32 glassResultSlot = graphics::MaxResourceSlots;
+    // 유리 거리장 페이지 slot과 거리장 모양이 없는 유리가 묶는 1x1 R16Float 더미다(43.8절 6).
+    uint32 glassFieldSlot = graphics::MaxResourceSlots;
+    graphics::TextureHandle glassFieldDummy{};
 
     struct Backdrop {
         graphics::TextureHandle texture{};
@@ -102,11 +325,17 @@ struct UiLaneRenderer::Pipelines {
 
     void Retire(graphics::Device& device) noexcept {
         for (graphics::PipelineHandle* pipeline :
-             {&solid, &image, &mask, &retained, &rounded, &line, &blur}) {
+             {&solid, &image, &mask, &retained, &rounded, &line, &blur, &blurResample,
+              &blurUpsample, &glass}) {
             if (!pipeline->IsNull()) {
                 device.Retire(*pipeline);
                 *pipeline = {};
             }
+        }
+
+        if (!glassFieldDummy.IsNull()) {
+            device.Retire(glassFieldDummy);
+            glassFieldDummy = {};
         }
 
         for (Backdrop& backdrop : backdrops) {
@@ -190,7 +419,8 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
          {Swap{&current.solid, &next.solid}, Swap{&current.image, &next.image},
           Swap{&current.mask, &next.mask}, Swap{&current.retained, &next.retained},
           Swap{&current.rounded, &next.rounded}, Swap{&current.line, &next.line},
-          Swap{&current.blur, &next.blur}}) {
+          Swap{&current.blur, &next.blur}, Swap{&current.blurResample, &next.blurResample},
+          Swap{&current.blurUpsample, &next.blurUpsample}, Swap{&current.glass, &next.glass}}) {
         if (!old->IsNull()) {
             device.Retire(*old);
         }
@@ -201,6 +431,18 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
 
     current.textureSlot = next.textureSlot;
     current.backdropSlot = next.backdropSlot;
+    current.blurResultSlot = next.blurResultSlot;
+    current.blurSourceSlot = next.blurSourceSlot;
+    current.glassShapesSlot = next.glassShapesSlot;
+    current.glassBackdropSlot = next.glassBackdropSlot;
+    current.glassResultSlot = next.glassResultSlot;
+    current.glassFieldSlot = next.glassFieldSlot;
+    // 거리장 더미는 셰이더와 무관해 옛 것을 그대로 쓰고 새로 만든 것을 놓는다.
+    if (!next.glassFieldDummy.IsNull()) {
+        device.Retire(next.glassFieldDummy);
+        next.glassFieldDummy = {};
+    }
+
     // 머티리얼 파이프라인도 다시 만든다(41.11절 10항 — 실패로 기억한 키도 지운다).
     RetireMaterialPipelines(device);
     // 옛 파이프라인을 Retire한 뒤에 옛 집합의 lease를 놓는다(그 뒤 CollectRetired가 파괴한다).
@@ -290,7 +532,10 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
         {&pipelines.retained, &DrawBatchRenderer::CreateRetainedPipeline},
         {&pipelines.rounded, &DrawBatchRenderer::CreateRoundedBoxPipeline},
         {&pipelines.line, &DrawBatchRenderer::CreateLinePipeline},
-        {&pipelines.blur, &DrawBatchRenderer::CreateBlurPipeline}};
+        {&pipelines.blur, &DrawBatchRenderer::CreateBlurPipeline},
+        {&pipelines.blurResample, &DrawBatchRenderer::CreateBlurResamplePipeline},
+        {&pipelines.blurUpsample, &DrawBatchRenderer::CreateBlurUpsamplePipeline},
+        {&pipelines.glass, &DrawBatchRenderer::CreateGlassPipeline}};
     for (const Creation& creation : creations) {
         auto created = creation.create(device, shaders, format);
         if (!created) {
@@ -306,19 +551,58 @@ Result<void> UiLaneRenderer::BuildPipelines(graphics::Device& device, render::Sh
     auto mask = UiPixelTextureSlot(shaders, UiMaskPixelType, UiTextureName);
     auto retained = UiPixelTextureSlot(shaders, UiRetainedPixelType, UiTextureName);
     auto blur = UiPixelTextureSlot(shaders, UiBlurPixelType, UiBackdropName);
-    if (!image || !mask || !retained || !blur) {
-        return fail(!image      ? image.Error()
-                    : !mask     ? mask.Error()
-                    : !retained ? retained.Error()
-                                : blur.Error());
+    auto blurResult = UiPixelTextureSlot(shaders, UiBlurPixelType, UiBlurResultName);
+    auto resampleSource = UiPixelTextureSlot(shaders, UiBlurResamplePixelType, UiBlurSourceName);
+    auto upsampleSource = UiPixelTextureSlot(shaders, UiBlurUpsamplePixelType, UiBlurSourceName);
+    auto glassBackdrop = UiPixelTextureSlot(shaders, UiGlassPixelType, UiBackdropName);
+    auto glassResult = UiPixelTextureSlot(shaders, UiGlassPixelType, UiBlurResultName);
+    for (const Result<uint32>* slot :
+         {&image, &mask, &retained, &blur, &blurResult, &resampleSource, &upsampleSource,
+          &glassBackdrop, &glassResult}) {
+        if (!*slot) {
+            return fail(slot->Error());
+        }
     }
 
-    if (mask.Value() != image.Value() || retained.Value() != image.Value()) {
+    // 사슬 두 셰이더는 입력 하나(UiBlurSource)를 같은 slot에 선언해야 한다(같은 묶기 코드를 쓴다).
+    // 유리는 자기 slot을 따로 묶는다 — 상수 버퍼가 있어 Vulkan에서 텍스처 binding이 밀린다(43.8절
+    // 15).
+    if (mask.Value() != image.Value() || retained.Value() != image.Value() ||
+        upsampleSource.Value() != resampleSource.Value()) {
         return fail(ErrorCode::InvalidArgument);
     }
 
     pipelines.textureSlot = image.Value();
     pipelines.backdropSlot = blur.Value();
+    pipelines.blurResultSlot = blurResult.Value();
+    pipelines.blurSourceSlot = resampleSource.Value();
+    pipelines.glassBackdropSlot = glassBackdrop.Value();
+    pipelines.glassResultSlot = glassResult.Value();
+    auto glassShapes = UiPixelConstantBufferSlot(shaders, UiGlassPixelType, UiGlassShapesName);
+    if (!glassShapes) {
+        return fail(glassShapes.Error());
+    }
+
+    pipelines.glassShapesSlot = glassShapes.Value();
+    auto glassField = UiPixelTextureSlot(shaders, UiGlassPixelType, UiGlassFieldName);
+    if (!glassField) {
+        return fail(glassField.Error());
+    }
+
+    pipelines.glassFieldSlot = glassField.Value();
+    // 거리장 모양이 없는 유리도 slot에 실제 텍스처를 묶는다(null handle은 흰 텍스처로 대신 묶이며
+    // 장치가 센다). 값 0은 거리 0이지만 어느 모양도 읽지 않는다.
+    graphics::TextureDesc dummy;
+    dummy.width = 1;
+    dummy.height = 1;
+    dummy.format = graphics::PixelFormat::R16Float;
+    const uint8 zero[GlassFieldDummyBytes]{};
+    auto created = device.CreateTexture(dummy, Span<const uint8>(zero, GlassFieldDummyBytes));
+    if (!created) {
+        return fail(created.Error());
+    }
+
+    pipelines.glassFieldDummy = created.Value();
     return Result<void>::Success();
 }
 
@@ -591,6 +875,7 @@ UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 h
     desc.height = height;
     desc.format = format_;
     desc.usage = graphics::TextureUsage::RenderTarget;
+    desc.sampler = BlurSampler();
     auto created = device.CreateTexture(desc, {});
     if (!created) {
         return Result<graphics::TextureHandle>::Failure(created.Error());
@@ -609,8 +894,8 @@ UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 h
 
 Result<void> UiLaneRenderer::AddBatchPass(
     render::RenderGraph& graph, render::RenderLaneContext& context, const UiFrameBatch& batch,
-    uint32 width, uint32 height, UiMaterialTargetKind targetKind,
-    render::GraphPassAccesses& accesses, Span<const render::RenderHandle> producedTargets,
+    uint32 width, uint32 height, UiMaterialTargetKind targetKind, const BatchTarget& target,
+    Span<const render::RenderHandle> producedTargets,
     Span<const render::GraphTexture> producedTextures, TraceScopeName& name) noexcept {
     graphics::Device& device = context.Device();
     const bool draws = !batch.indices.IsEmpty() && !batch.vertices.IsEmpty();
@@ -638,9 +923,6 @@ Result<void> UiLaneRenderer::AddBatchPass(
         if (auto uploaded = graph.UploadBuffer(indices, AsBytes(batch.indices)); !uploaded) {
             return uploaded;
         }
-
-        accesses.Buffer(vertices, graphics::ResourceAccess::VertexOrIndex)
-            .Buffer(indices, graphics::ResourceAccess::VertexOrIndex);
     }
 
     // 머티리얼 명령의 묶기 값(파이프라인·상수·장치 텍스처)을 기록 전에 푼다(41.11절 8항).
@@ -653,51 +935,36 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
     // 같은 그래프의 표면 pass가 그린 타깃을 읽으면 읽기 접근을 선언한다(전이). 그 밖의 텍스처
     // (정적 이미지·post buffer)는 그래프 밖 자원이다(18.4절 pass 안 캡처 규칙). 머티리얼 텍스처도
-    // 같다.
-    const auto declareRead = [&](render::RenderHandle handle) noexcept {
-        for (usize produced = 0; produced < producedTargets.Size(); ++produced) {
-            if (!handle.IsNull() && producedTargets[produced] == handle) {
-                accesses.Texture(producedTextures[produced], graphics::ResourceAccess::SrvGraphics);
+    // 같다. 흐림 지점에서 나눈 구간 pass(18.9절 1)는 모두 같은 버퍼·읽기를 선언한다.
+    const auto declareReads = [&](render::GraphPassAccesses& accesses) noexcept {
+        if (draws) {
+            accesses.Buffer(vertices, graphics::ResourceAccess::VertexOrIndex)
+                .Buffer(indices, graphics::ResourceAccess::VertexOrIndex);
+        }
+
+        const auto declareRead = [&](render::RenderHandle handle) noexcept {
+            for (usize produced = 0; produced < producedTargets.Size(); ++produced) {
+                if (!handle.IsNull() && producedTargets[produced] == handle) {
+                    accesses.Texture(producedTextures[produced],
+                                     graphics::ResourceAccess::SrvGraphics);
+                }
+            }
+        };
+        for (usize command = 0; command < batch.commands.Size(); ++command) {
+            declareRead(command < batch.textures.Size() ? batch.textures[command].handle
+                                                        : render::RenderHandle{});
+            const detail::UiMaterialBinding* material =
+                command < materials.Size() ? materials[command] : nullptr;
+            if (material != nullptr) {
+                for (uint32 texture = 0; texture < material->textureCount; ++texture) {
+                    declareRead(material->textures[texture].handle);
+                }
             }
         }
     };
 
-    bool backdrop = false;
-    for (usize command = 0; command < batch.commands.Size(); ++command) {
-        backdrop |= IsBackdropOperation(batch.commands[command].operation);
-        declareRead(command < batch.textures.Size() ? batch.textures[command].handle
-                                                    : render::RenderHandle{});
-        const detail::UiMaterialBinding* material =
-            command < materials.Size() ? materials[command] : nullptr;
-        if (material != nullptr) {
-            for (uint32 texture = 0; texture < material->textureCount; ++texture) {
-                declareRead(material->textures[texture].handle);
-            }
-        }
-    }
-
-    graphics::TextureHandle backdropTexture{};
-    if (backdrop) {
-        auto prepared = PrepareBackdrop(device, width, height);
-        if (!prepared) {
-            return Result<void>::Failure(prepared.Error());
-        }
-
-        backdropTexture = prepared.Value();
-    }
-
-    if (accesses.Error() != ErrorCode::None) {
-        return Result<void>::Failure(accesses.Error());
-    }
-
     // 명령이 읽는 텍스처의 장치 handle은 기록 전에 푼다(병렬 기록 함수는 handle 표를 보지 않는다).
     // Ready가 아닌 텍스처(생성 중·실패)를 읽는 명령은 건너뛴다.
-    const Pipelines& pipelines = *pipelines_;
-    const ScreenTransform transform{2.0f / static_cast<float>(width),
-                                    -2.0f / static_cast<float>(height), -1.0f, 1.0f};
-    const Vec4 screen{transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY};
-    const UiMaterialTime materialTime = materialTime_;
-    const Vec2 size{static_cast<float>(width), static_cast<float>(height)};
     render::RenderHandleTable& handles = context.Handles();
     Span<graphics::TextureHandle> resolved;
     if (!batch.commands.IsEmpty()) {
@@ -722,161 +989,407 @@ Result<void> UiLaneRenderer::AddBatchPass(
         }
     }
 
-    ++stats_.passesRecorded;
-    auto added = graph.AddPass(
-        name, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects, accesses,
-        [batch, vertices, indices, resolved, materials, backdropTexture, transform, screen,
-         materialTime, width, height, size, draws,
-         &pipelines](render::GraphPassContext& pass) noexcept {
-            if (!draws) {
-                return;
-            }
-
-            graphics::CommandContext& commands = pass.Commands();
-            commands.SetViewport({0, 0, size.x, size.y, 0, 1});
-            commands.SetPipeline(pipelines.solid);
-            (void)commands.SetDrawConstants(graphics::DrawConstantBytes(transform));
-            const graphics::VertexBufferBinding binding[] = {{pass.Buffer(vertices), 0}};
-            commands.SetVertexBuffers(0, binding);
-            commands.SetIndexBuffer(pass.Buffer(indices), graphics::IndexFormat::UInt32);
-            graphics::PipelineHandle current = pipelines.solid;
-            // 공유 샘플러 묶기에 실패해 그리지 못한 머티리얼 명령 수다(pass 끝에 한 번 로그).
-            uint32 materialBindFailures = 0;
-            for (usize index = 0; index < batch.commands.Size(); ++index) {
-                const DrawCommand& command = batch.commands[index];
-                // 머티리얼 명령은 미리 푼 값으로 그린다(41.11절 b3b). 기다림·풀지 못한 명령은
-                // 그리지 않고, tint는 텍스처 없는 일반 명령으로 그린다(8항 — 정점 색이 brush tint).
-                const detail::UiMaterialBinding* material = nullptr;
-                if (!command.material.IsNull()) {
-                    material = index < materials.Size() ? materials[index] : nullptr;
-                    if (material == nullptr || material->choice == UiMaterialChoice::Wait ||
-                        command.operation != PaintOperation::Draw) {
-                        continue;
-                    }
-                }
-
-                const bool drawsMaterial =
-                    material != nullptr && material->choice != UiMaterialChoice::Tint;
-                // 텍스처 id가 있는 명령은 텍스처로 그린다. 모르는·해제된 id(빈 handle)나 아직
-                // 준비되지 않은 텍스처는 그 명령을 건너뛴다(단색으로 그리지 않는다 — 18.4절).
-                const bool textured = command.material.IsNull() && !command.resource.IsNull();
-                const graphics::TextureHandle texture = resolved[index];
-                // 텍스처가 준비되지 않은 명령은 그리지 않는다(빈 텍스처를 묶지 않는다).
-                if (textured && texture.IsNull()) {
-                    continue;
-                }
-
-                float left = 0;
-                float top = 0;
-                float right = size.x;
-                float bottom = size.y;
-                if (command.hasClip) {
-                    left = math::Clamp(math::Floor(command.clip.min.x), 0.0f, size.x);
-                    top = math::Clamp(math::Floor(command.clip.min.y), 0.0f, size.y);
-                    right = math::Clamp(math::Ceil(command.clip.max.x), 0.0f, size.x);
-                    bottom = math::Clamp(math::Ceil(command.clip.max.y), 0.0f, size.y);
-                }
-
-                if (right <= left || bottom <= top) {
-                    continue;
-                }
-
-                commands.SetScissor({static_cast<uint32>(left), static_cast<uint32>(top),
-                                     static_cast<uint32>(right - left),
-                                     static_cast<uint32>(bottom - top)});
-                if (drawsMaterial) {
-                    if (current != material->pipeline) {
-                        commands.SetPipeline(material->pipeline);
-                        current = material->pipeline;
-                    }
-
-                    if (!detail::RecordUiMaterialDraw(
-                            commands, *material,
-                            MakeUiMaterialConstants(screen, width, height, materialTime, command),
-                            command.indexCount, command.firstIndex)) {
-                        ++materialBindFailures;
-                    }
-
-                    continue;
-                }
-
-                if (command.operation == PaintOperation::CopyBackdrop ||
-                    IsBackdropOperation(command.operation)) {
-                    if ((command.operation == PaintOperation::CopyBackdrop ||
-                         command.operation == PaintOperation::BlurToBuffer) &&
-                        texture.IsNull()) {
-                        continue;
-                    }
-
-                    // 복사 대상 텍스처를 읽기 slot에서 내린다(흰 텍스처를 묶는다).
-                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot, {});
-                    auto copied = commands.CopyPassTarget(
-                        command.operation == PaintOperation::CopyBackdrop ? texture
-                                                                          : backdropTexture);
-                    if (!copied || command.operation == PaintOperation::CopyBackdrop) {
-                        continue;
-                    }
-                }
-
-                const graphics::PipelineHandle next =
-                    IsBackdropOperation(command.operation) ? pipelines.blur
-                    : command.roundedBox                   ? pipelines.rounded
-                    : command.line                         ? pipelines.line
-                    : textured ? pipelines.ForSampling(batch.textures[index].sampling)
-                               : pipelines.solid;
-                if (current != next) {
-                    commands.SetPipeline(next);
-                    current = next;
-                }
-
-                if (command.roundedBox) {
-                    const RoundedBoxConstants rounded{
-                        transform,
-                        {0.0f, command.outlineWidth, command.roundedSize.x, command.roundedSize.y},
-                        command.cornerRadius,
-                        command.outlineColor};
-                    (void)commands.SetDrawConstants(graphics::DrawConstantBytes(rounded));
-                } else if (command.line) {
-                    const LineConstants line{transform, {command.insideFilterU, 0, 0, 0}};
-                    (void)commands.SetDrawConstants(graphics::DrawConstantBytes(line));
-                } else if (command.operation == PaintOperation::Draw) {
-                    // 다른 크기의 상수(흐림·둥근 상자) 뒤에는 화면 변환만 다시 넣는다.
-                    (void)commands.SetDrawConstants(graphics::DrawConstantBytes(transform));
-                }
-
-                if (IsBackdropOperation(command.operation)) {
-                    const BlurConstants blur{transform, command.cornerRadius};
-                    (void)commands.SetDrawConstants(graphics::DrawConstantBytes(blur));
-                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot,
-                                        backdropTexture);
-                } else if (textured) {
-                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.textureSlot,
-                                        texture);
-                }
-
-                commands.DrawIndexed(command.indexCount, 1, command.firstIndex);
-                if (command.operation == PaintOperation::BlurToBuffer) {
-                    // 같은 pass에서 필터 결과를 복사한 뒤 바꾼 픽셀만 원본으로 되돌린다. 뒤에
-                    // 그리는 위젯과 다음 후처리 항목은 처음 화면에서 출발한다.
-                    (void)commands.CopyPassTarget(texture);
-                    const BlurConstants restore{transform, {-1, -1, -1, -1}};
-                    (void)commands.SetDrawConstants(graphics::DrawConstantBytes(restore));
-                    commands.DrawIndexed(command.indexCount, 1, command.firstIndex);
-                }
-            }
-
-            if (materialBindFailures != 0) {
-                Log::Error(LogUiLane,
-                           "{Count} UI material draws were skipped: their shared samplers could "
-                           "not be bound",
-                           materialBindFailures);
-            }
-        });
-    if (!added) {
-        return Result<void>::Failure(added.Error());
+    // 흐림·유리 명령 지점을 찾는다(18.9절 1·2, 43.5절 3). 영역·clip이 비거나 post buffer가 준비되지
+    // 않은 흐림은 나누지 않고 그리지 않는다.
+    const Vec2 size{static_cast<float>(width), static_cast<float>(height)};
+    usize blurCount = 0;
+    for (const DrawCommand& command : batch.commands) {
+        blurCount += IsSplitOperation(command.operation) ? 1 : 0;
     }
 
-    return Result<void>::Success();
+    Span<BlurSplit> splits;
+    usize splitCount = 0;
+    if (blurCount != 0) {
+        auto allocated = graph.Arena().TryNewArray<BlurSplit>(blurCount);
+        if (!allocated) {
+            return Result<void>::Failure(allocated.Error());
+        }
+
+        splits = allocated.Value();
+    }
+
+    for (usize index = 0; index < batch.commands.Size() && draws; ++index) {
+        const DrawCommand& command = batch.commands[index];
+        if (!IsSplitOperation(command.operation) ||
+            (command.operation == PaintOperation::BlurToBuffer && resolved[index].IsNull())) {
+            continue;
+        }
+
+        // 거리장 페이지가 준비되지 않은 유리는 그리지 않으므로 구간도 나누지 않는다(43.10절 5).
+        const bool glass = command.operation == PaintOperation::Glass;
+        if (glass && !command.resource.IsNull() && resolved[index].IsNull()) {
+            continue;
+        }
+
+        // 유리 값은 batch 배열에 있다(DrawBatch가 보장 — 어긋난 packet은 계약 위반).
+        if (glass && command.glassIndex >= batch.glass.Size()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        float left = 0;
+        float top = 0;
+        float right = 0;
+        float bottom = 0;
+        BlurRegion region;
+        if (!ClipRect(command, size, left, top, right, bottom) ||
+            !FindBlurRegion(batch, command, size, region)) {
+            continue;
+        }
+
+        // 흐림 0인 유리는 사슬 없이 원본 배경을 읽는다(결과 사각형 = 대상 전체, D = 1).
+        const float strength =
+            glass ? batch.glass[command.glassIndex].style.blurStrength : command.blurStrength;
+        if (glass && strength == 0.0f) {
+            BlurSplit& split = splits[splitCount++];
+            split.command = index;
+            split.chain = false;
+            split.region = region;
+            split.resultRect = {0.0f, 0.0f, 1.0f / size.x, 1.0f / size.y};
+            split.downsample = 1.0f;
+            continue;
+        }
+
+        auto plan = PlanBackdropBlur(region.right - region.left, region.bottom - region.top,
+                                     strength, glass ? AutoBackdropBlurKernel : command.blurKernel);
+        if (!plan) {
+            return Result<void>::Failure(plan.Error());
+        }
+
+        BlurSplit& split = splits[splitCount++];
+        split.command = index;
+        split.region = region;
+        split.plan = plan.Value();
+        // 결과가 덮는 화면 사각형은 영역 최소 + downsample × 결과 크기다(UE UnscaledRect).
+        const float scale = static_cast<float>(split.plan.strength.downsample);
+        const float resultWidth = static_cast<float>(split.plan.resultWidth);
+        const float resultHeight = static_cast<float>(split.plan.resultHeight);
+        split.resultRect = {static_cast<float>(region.left), static_cast<float>(region.top),
+                            1.0f / (scale * resultWidth), 1.0f / (scale * resultHeight)};
+        split.resultBounds = {0.5f / resultWidth, 0.5f / resultHeight, 1.0f - 0.5f / resultWidth,
+                              1.0f - 0.5f / resultHeight};
+        split.downsample = scale;
+    }
+
+    graphics::TextureHandle backdropTexture{};
+    if (splitCount != 0) {
+        auto prepared = PrepareBackdrop(device, width, height);
+        if (!prepared) {
+            return Result<void>::Failure(prepared.Error());
+        }
+
+        backdropTexture = prepared.Value();
+    }
+
+    const Pipelines& pipelines = *pipelines_;
+    const ScreenTransform transform{2.0f / static_cast<float>(width),
+                                    -2.0f / static_cast<float>(height), -1.0f, 1.0f};
+    const Vec4 screen{transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY};
+    const UiMaterialTime materialTime = materialTime_;
+
+    // 구간 [begin, end) pass 하나를 넣는다. composite가 있으면 첫 명령(흐림)을 사슬 결과로
+    // 합성하고, copyAtEnd면 pass 끝에 대상을 배경 텍스처로 복사한다(다음 사슬의 입력).
+    const auto addSegment = [&](usize begin, usize end, render::GraphLoadAction load,
+                                bool copyAtEnd, const BlurSplit* split) noexcept -> Result<void> {
+        render::GraphPassAccesses accesses(graph);
+        if (!target.swapChain.IsNull()) {
+            accesses.SwapChainTarget(target.swapChain, load, target.clear);
+        } else {
+            accesses.RenderTarget(target.texture, load, target.clear);
+        }
+
+        declareReads(accesses);
+        BlurComposite blur{};
+        if (split != nullptr) {
+            blur = {true,
+                    split->chain,
+                    split->result,
+                    split->resultRect,
+                    split->resultBounds,
+                    split->downsample};
+            if (split->chain) {
+                accesses.Texture(split->result, graphics::ResourceAccess::SrvGraphics);
+            }
+        }
+
+        if (accesses.Error() != ErrorCode::None) {
+            return Result<void>::Failure(accesses.Error());
+        }
+
+        ++stats_.passesRecorded;
+        auto added = graph.AddPass(
+            name, render::GraphPassKind::Raster, render::GraphPassFlags::HasSideEffects, accesses,
+            [batch, vertices, indices, resolved, materials, backdropTexture, transform, screen,
+             materialTime, width, height, size, draws, begin, end, copyAtEnd, blur, &pipelines,
+             copyFailures = &backdropCopyFailures_](render::GraphPassContext& pass) noexcept {
+                if (!draws) {
+                    return;
+                }
+
+                graphics::CommandContext& commands = pass.Commands();
+                commands.SetViewport({0, 0, size.x, size.y, 0, 1});
+                commands.SetPipeline(pipelines.solid);
+                (void)commands.SetDrawConstants(graphics::DrawConstantBytes(transform));
+                const graphics::VertexBufferBinding binding[] = {{pass.Buffer(vertices), 0}};
+                commands.SetVertexBuffers(0, binding);
+                commands.SetIndexBuffer(pass.Buffer(indices), graphics::IndexFormat::UInt32);
+                graphics::PipelineHandle current = pipelines.solid;
+                // 공유 샘플러 묶기에 실패해 그리지 못한 머티리얼 명령 수다(pass 끝에 한 번 로그).
+                uint32 materialBindFailures = 0;
+                // pass 대상 복사(CopyPassTarget)에 실패한 수와 첫 오류다(pass 끝에 한 번 로그 —
+                // 18.4절 pass 안 캡처 규칙 4항).
+                uint32 backdropCopyFailures = 0;
+                ErrorCode backdropCopyError = ErrorCode::None;
+                // 모양 상수 버퍼를 묶지 못해 그리지 않은 유리 수와 첫 오류다(pass 끝에 한 번 로그).
+                uint32 glassShapeFailures = 0;
+                ErrorCode glassShapeError = ErrorCode::None;
+                const auto copyFailed = [&](ErrorCode error) noexcept {
+                    if (backdropCopyFailures++ == 0) {
+                        backdropCopyError = error;
+                    }
+                };
+                // 배경 텍스처를 복사 대상으로 쓰기 전에 그것을 묶었을 수 있는 읽기 slot에서 모두
+                // 내린다(흰 텍스처를 묶는다). 세기 0 유리는 결과 slot에도 배경을 묶는다(43.8절 15).
+                const auto unbindBackdrop = [&]() noexcept {
+                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot, {});
+                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassBackdropSlot,
+                                        {});
+                    commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassResultSlot,
+                                        {});
+                };
+                for (usize index = begin; index < end; ++index) {
+                    const DrawCommand& command = batch.commands[index];
+                    // 흐림·유리는 구간 첫 명령의 합성만 그린다(18.9절 1). 그 밖의 흐림·유리(빈
+                    // 영역·준비 안 된 post buffer)는 나누지 않은 명령이라 그리지 않는다.
+                    if (IsSplitOperation(command.operation) && (index != begin || !blur.valid)) {
+                        continue;
+                    }
+
+                    // 머티리얼 명령은 미리 푼 값으로 그린다(41.11절 b3b). 기다림·풀지 못한 명령은
+                    // 그리지 않고, tint는 텍스처 없는 일반 명령으로 그린다(8항 — 정점 색이 brush
+                    // tint).
+                    const detail::UiMaterialBinding* material = nullptr;
+                    if (!command.material.IsNull()) {
+                        material = index < materials.Size() ? materials[index] : nullptr;
+                        if (material == nullptr || material->choice == UiMaterialChoice::Wait ||
+                            command.operation != PaintOperation::Draw) {
+                            continue;
+                        }
+                    }
+
+                    const bool drawsMaterial =
+                        material != nullptr && material->choice != UiMaterialChoice::Tint;
+                    // 텍스처 id가 있는 명령은 텍스처로 그린다. 모르는·해제된 id(빈 handle)나 아직
+                    // 준비되지 않은 텍스처는 그 명령을 건너뛴다(단색으로 그리지 않는다 — 18.4절).
+                    const bool textured = command.material.IsNull() && !command.resource.IsNull();
+                    const graphics::TextureHandle texture = resolved[index];
+                    // 텍스처가 준비되지 않은 명령은 그리지 않는다(빈 텍스처를 묶지 않는다).
+                    if (textured && texture.IsNull()) {
+                        continue;
+                    }
+
+                    float left = 0;
+                    float top = 0;
+                    float right = 0;
+                    float bottom = 0;
+                    if (!ClipRect(command, size, left, top, right, bottom)) {
+                        continue;
+                    }
+
+                    commands.SetScissor({static_cast<uint32>(left), static_cast<uint32>(top),
+                                         static_cast<uint32>(right - left),
+                                         static_cast<uint32>(bottom - top)});
+                    if (drawsMaterial) {
+                        if (current != material->pipeline) {
+                            commands.SetPipeline(material->pipeline);
+                            current = material->pipeline;
+                        }
+
+                        if (!detail::RecordUiMaterialDraw(
+                                commands, *material,
+                                MakeUiMaterialConstants(screen, width, height, materialTime,
+                                                        command),
+                                command.indexCount, command.firstIndex)) {
+                            ++materialBindFailures;
+                        }
+
+                        continue;
+                    }
+
+                    if (command.operation == PaintOperation::CopyBackdrop) {
+                        unbindBackdrop();
+                        if (auto copied = commands.CopyPassTarget(texture); !copied) {
+                            copyFailed(copied.Error());
+                        }
+
+                        continue;
+                    }
+
+                    const bool backdrop = IsBackdropOperation(command.operation);
+                    const bool glass = command.operation == PaintOperation::Glass;
+                    const graphics::PipelineHandle next =
+                        glass                ? pipelines.glass
+                        : backdrop           ? pipelines.blur
+                        : command.roundedBox ? pipelines.rounded
+                        : command.line       ? pipelines.line
+                        : textured           ? pipelines.ForSampling(batch.textures[index].sampling)
+                                             : pipelines.solid;
+                    if (current != next) {
+                        commands.SetPipeline(next);
+                        current = next;
+                    }
+
+                    if (command.roundedBox) {
+                        const RoundedBoxConstants rounded{transform,
+                                                          {0.0f, command.outlineWidth,
+                                                           command.roundedSize.x,
+                                                           command.roundedSize.y},
+                                                          command.cornerRadius,
+                                                          command.outlineColor};
+                        (void)commands.SetDrawConstants(graphics::DrawConstantBytes(rounded));
+                    } else if (command.line) {
+                        const LineConstants line{transform, {command.insideFilterU, 0, 0, 0}};
+                        (void)commands.SetDrawConstants(graphics::DrawConstantBytes(line));
+                    } else if (command.operation == PaintOperation::Draw) {
+                        // 다른 크기의 상수(흐림·둥근 상자) 뒤에는 화면 변환만 다시 넣는다.
+                        (void)commands.SetDrawConstants(graphics::DrawConstantBytes(transform));
+                    }
+
+                    if (glass) {
+                        // 사슬 결과(흐림 0이면 원본)와 원본 배경을 함께 읽는다(43.5절 3·4).
+                        const GlassDraw& draw = batch.glass[command.glassIndex];
+                        const GlassShapeConstants shapes = MakeGlassShapeConstants(draw);
+                        auto bound = commands.SetConstantData(
+                            graphics::ShaderStage::Pixel, pipelines.glassShapesSlot,
+                            graphics::ConstantBufferBytes(shapes));
+                        if (!bound) {
+                            // 실패한 묶음은 앞 유리의 모양을 남길 수 있어 그리지 않는다.
+                            if (glassShapeFailures++ == 0) {
+                                glassShapeError = bound.Error();
+                            }
+
+                            continue;
+                        }
+
+                        const GlassShaderConstants constants = MakeGlassShaderConstants(
+                            screen, blur.resultRect, blur.downsample, draw);
+                        (void)commands.SetDrawConstants(graphics::DrawConstantBytes(constants));
+                        commands.SetTexture(graphics::ShaderStage::Pixel,
+                                            pipelines.glassBackdropSlot, backdropTexture);
+                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassResultSlot,
+                                            blur.chain ? pass.Texture(blur.result)
+                                                       : backdropTexture);
+                        // 거리장 페이지는 명령 resource로 풀었다(준비 안 된 페이지는 위에서
+                        // 건너뛰었다 — 43.8절 5).
+                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.glassFieldSlot,
+                                            textured ? texture : pipelines.glassFieldDummy);
+                    } else if (backdrop) {
+                        // 사슬 결과와 원본 배경(이 pass 대상의 복사본)을 함께 읽는다(18.9절 4).
+                        const BlurConstants composite{transform, command.cornerRadius,
+                                                      blur.resultRect, blur.resultBounds};
+                        (void)commands.SetDrawConstants(graphics::DrawConstantBytes(composite));
+                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.backdropSlot,
+                                            backdropTexture);
+                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.blurResultSlot,
+                                            pass.Texture(blur.result));
+                    } else if (textured) {
+                        commands.SetTexture(graphics::ShaderStage::Pixel, pipelines.textureSlot,
+                                            texture);
+                    }
+
+                    commands.DrawIndexed(command.indexCount, 1, command.firstIndex);
+                    if (command.operation == PaintOperation::BlurToBuffer) {
+                        // 같은 pass에서 흐림 결과를 복사한 뒤 바꾼 픽셀만 원본으로 되돌린다. 뒤에
+                        // 그리는 위젯과 다음 후처리 항목은 처음 화면에서 출발한다.
+                        if (auto restored = commands.CopyPassTarget(texture); !restored) {
+                            copyFailed(restored.Error());
+                        }
+
+                        const BlurConstants restore{
+                            transform, {-1, -1, -1, -1}, blur.resultRect, blur.resultBounds};
+                        (void)commands.SetDrawConstants(graphics::DrawConstantBytes(restore));
+                        commands.DrawIndexed(command.indexCount, 1, command.firstIndex);
+                    }
+                }
+
+                if (copyAtEnd) {
+                    // 다음 흐림 사슬의 입력이다(18.9절 1). 배경 텍스처를 읽기 slot에서 내린다.
+                    unbindBackdrop();
+                    if (auto copied = commands.CopyPassTarget(backdropTexture); !copied) {
+                        copyFailed(copied.Error());
+                    }
+                }
+
+                if (materialBindFailures != 0) {
+                    Log::Error(LogUiLane,
+                               "{Count} UI material draws were skipped: their shared samplers "
+                               "could not be bound",
+                               materialBindFailures);
+                }
+
+                if (glassShapeFailures != 0) {
+                    Log::Error(LogUiLane,
+                               "{Count} UI glass draws were skipped: their shape constants could "
+                               "not be bound ({Error})",
+                               glassShapeFailures, ErrorCodeName(glassShapeError));
+                }
+
+                // 처음 실패만 Error로 남긴다(크기·형식이 계속 어긋나면 프레임마다 흐림 수만큼
+                // 쌓인다 — 뒤 실패는 BackdropCopyFailures 수로 센다).
+                if (backdropCopyFailures != 0 &&
+                    copyFailures->FetchAdd<platform::MemoryOrder::Relaxed>(backdropCopyFailures) ==
+                        0) {
+                    Log::Error(
+                        LogUiLane,
+                        "{Count} UI backdrop copies failed in a {Width}x{Height} pass ({Error}); "
+                        "their blur draws show stale content (the blur target must match the "
+                        "pass target size and format). Later failures are only counted",
+                        backdropCopyFailures, width, height, ErrorCodeName(backdropCopyError));
+                }
+            });
+        if (!added) {
+            return Result<void>::Failure(added.Error());
+        }
+
+        return Result<void>::Success();
+    };
+
+    // 구간 pass와 사슬 pass를 선언 순서대로 넣는다(그래프는 선언 순서로 실행 — 결정 R5). 첫 구간만
+    // 호출자의 load·clear를 쓰고, 나머지 구간은 앞 구간이 그린 대상에 이어 그린다.
+    const BlurChainPipelines chain{pipelines.blurResample, pipelines.blurUpsample,
+                                   pipelines.blurSourceSlot};
+    usize begin = 0;
+    const BlurSplit* previous = nullptr;
+    for (usize index = 0; index < splitCount; ++index) {
+        BlurSplit& split = splits[index];
+        if (auto added = addSegment(begin, split.command,
+                                    index == 0 ? target.load : render::GraphLoadAction::Load, true,
+                                    previous);
+            !added) {
+            return added;
+        }
+
+        if (split.chain) {
+            auto result = AddBlurChain(graph, chain, split.plan, split.region, backdropTexture,
+                                       width, height, format_);
+            if (!result) {
+                return Result<void>::Failure(result.Error());
+            }
+
+            split.result = result.Value();
+            ++stats_.blurChains;
+        }
+
+        begin = split.command;
+        previous = &split;
+    }
+
+    return addSegment(begin, batch.commands.Size(),
+                      splitCount == 0 ? target.load : render::GraphLoadAction::Load, false,
+                      previous);
+}
+
+uint64 UiLaneRenderer::BackdropCopyFailures() const noexcept {
+    return backdropCopyFailures_.Load<platform::MemoryOrder::Relaxed>();
 }
 
 Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
@@ -930,10 +1443,10 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         const auto earlierTextures =
             producedTextures.Value().Slice(0, producedCount - (imported ? 0 : 1));
         if (pass.kind == UiSurfacePassKind::Retained) {
-            render::GraphPassAccesses accesses(graph);
-            accesses.RenderTarget(texture, render::GraphLoadAction::Clear, ToClear(pass.clear));
+            const BatchTarget surface{
+                texture, {}, render::GraphLoadAction::Clear, ToClear(pass.clear)};
             if (auto added = AddBatchPass(graph, context, pass.content, pass.width, pass.height,
-                                          UiMaterialTargetKind::Offscreen, accesses, earlier,
+                                          UiMaterialTargetKind::Offscreen, surface, earlier,
                                           earlierTextures, UiSurfacePassName);
                 !added) {
                 return added;
@@ -963,7 +1476,8 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         }
     }
 
-    render::GraphPassAccesses accesses(graph);
+    BatchTarget batchTarget{};
+    batchTarget.clear = ToClear(target.clear);
     if (!target.window.IsNull()) {
         WindowSurface* window = FindWindow(target.window);
         if (!window) {
@@ -986,21 +1500,22 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
             }
         }
 
-        accesses.SwapChainTarget(window->swapChain, windowLoad, ToClear(target.clear));
+        batchTarget.swapChain = window->swapChain;
+        batchTarget.load = windowLoad;
     } else {
         auto made = graph.ImportTexture(target.renderTarget, "UiOffscreen");
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
 
-        accesses.RenderTarget(made.Value(), render::GraphLoadAction::Clear, ToClear(target.clear));
+        batchTarget.texture = made.Value();
     }
 
     // 창은 UE 블렌드 식, 오프스크린 대상(캡처·끌기 미리보기)은 premultiplied 합성 식이다(10항).
     const UiMaterialTargetKind targetKind =
         target.window.IsNull() ? UiMaterialTargetKind::Offscreen : UiMaterialTargetKind::Window;
     return AddBatchPass(graph, context, target.batch, target.width, target.height, targetKind,
-                        accesses, producedTargets.Value().Slice(0, producedCount),
+                        batchTarget, producedTargets.Value().Slice(0, producedCount),
                         producedTextures.Value().Slice(0, producedCount), UiTargetPassName);
 }
 
@@ -1010,11 +1525,10 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    render::GraphPassAccesses accesses(scene.Graph());
-    accesses.RenderTarget(scene.Target(), scene.TargetLoad(), ToClear(scene.Clear()));
+    const BatchTarget target{scene.Target(), {}, scene.TargetLoad(), ToClear(scene.Clear())};
     // 장면 대상은 premultiplied 합성 표면이 아니라 창 식이다(41.11절 b3b 5항).
     auto added = AddBatchPass(scene.Graph(), scene.Lane(), batch, scene.Width(), scene.Height(),
-                              UiMaterialTargetKind::Window, accesses, {}, {}, UiScenePassName);
+                              UiMaterialTargetKind::Window, target, {}, {}, UiScenePassName);
     if (added) {
         scene.MarkTargetWritten();
     }

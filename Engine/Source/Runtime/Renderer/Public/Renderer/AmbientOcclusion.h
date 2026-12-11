@@ -149,11 +149,15 @@ struct AmbientOcclusionPlan {
     // final이 법선을 깊이에서 재구성하는가(Forward+ — GBuffer가 없다, UE
     // ReconstructNormalFromDepthBuffer)다.
     bool normalFromDepth = false;
+    // GTAO로 그리는가다(Deferred ∧ ambientOcclusionMethod Gtao — UE GetGTAOPassType, 30.4절 RS7c3).
+    // 참이면 setup 사각형은 비고 level 수는 켜짐 판단에만 쓴다.
+    bool gtao = false;
 };
 
 // 계획을 세운다. 꺼짐(IsAmbientOcclusionEnabled 거짓)이거나 크기가 0이면 거짓이다. path가
 // ForwardPlus면 level은 min(칸 < 0이면 1, 1)이고(UE forward — 셰이더 품질은 같은 식) 법선은
-// 깊이에서 재구성한다(30.4절 RS7c2).
+// 깊이에서 재구성한다(30.4절 RS7c2). Deferred이고 ambientOcclusionMethod가 Gtao면 gtao다(Forward+는
+// GTAO가 없다 — RS7c3).
 ROCKS_RENDERER_API bool PlanAmbientOcclusion(const PostSettings& post, IntVec2 bufferSize,
                                              IntVec2 viewRectMin, IntVec2 renderSize,
                                              RenderPath path, AmbientOcclusionPlan& out) noexcept;

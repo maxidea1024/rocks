@@ -4,8 +4,8 @@
 #include <Core/Math/MathUtility.h>
 #include <World/Component.generated.h>
 #include <World/ComponentValueChecks.h>
-#include <World/Physics/ConstraintDrives.h>
-#include <World/Physics/ConstraintLimits.h>
+#include <Collision/ConstraintDrives.h>
+#include <Collision/ConstraintLimits.h>
 #include <World/Physics/ConstraintState.h>
 #include <World/Physics/PhysicsConstraintDesc.h>
 #include <World/Physics/PhysicsHandleComponent.generated.h>
@@ -60,17 +60,18 @@ PhysicsHandleComponent::PhysicsHandleComponent(Allocator& allocator) noexcept
 
 // --- 잡기·놓기 ---
 
-bool PhysicsHandleComponent::GrabComponentAtLocation(ObjectHandle component,
+bool PhysicsHandleComponent::GrabComponentAtLocation(ObjectHandle component, rocks::Name bone,
                                                      const Vec3d& location) noexcept {
-    return Grab(component, location, Rotator<double>(), false);
+    return Grab(component, bone, location, Rotator<double>(), false);
 }
 
 bool PhysicsHandleComponent::GrabComponentAtLocationWithRotation(
-    ObjectHandle component, const Vec3d& location, const Rotator<double>& rotation) noexcept {
-    return Grab(component, location, rotation, true);
+    ObjectHandle component, rocks::Name bone, const Vec3d& location,
+    const Rotator<double>& rotation) noexcept {
+    return Grab(component, bone, location, rotation, true);
 }
 
-bool PhysicsHandleComponent::Grab(ObjectHandle component, const Vec3d& location,
+bool PhysicsHandleComponent::Grab(ObjectHandle component, rocks::Name bone, const Vec3d& location,
                                   const Rotator<double>& rotation,
                                   bool constrainRotation) noexcept {
     // UE GrabComponentImp(PhysicsHandleComponent.cpp:85–147).
@@ -85,9 +86,12 @@ bool PhysicsHandleComponent::Grab(ObjectHandle component, const Vec3d& location,
         return false;
     }
 
-    // weld된 body는 weld 루트를 잡는다(UE WeldParent). body가 없으면 잡지 않는다(UE와 같다).
-    auto body = world.With<PrimitiveComponent>(
-        component, [](PrimitiveComponent& value) noexcept { return value.PhysicsBody(); });
+    // UE GetBodyInstance(InBoneName): skeletal은 그 뼈 body, 다른 Primitive는 자기 body(weld면
+    // weld body — 루트 body나 뼈 body, UE WeldParent)다. body가 없으면 잡지 않는다(UE와 같다).
+    auto body =
+        world.With<PrimitiveComponent>(component, [bone](PrimitiveComponent& value) noexcept {
+            return value.GetBodyHandle(bone);
+        });
     if (!body || body.Value().IsNull()) {
         return false;
     }
@@ -135,6 +139,7 @@ bool PhysicsHandleComponent::Grab(ObjectHandle component, const Vec3d& location,
     targetTransform_ = currentTransform_ = previousTransform_ = grab;
     constraintLocal_ = local;
     grabbedComponent_ = WeakObjectRef<PrimitiveComponent>(component);
+    grabbedBone_ = bone;
     grabbedBody_ = body.Value();
     anchorBody_ = anchor.Value();
     constraint_ = created.Value();
@@ -201,10 +206,16 @@ void PhysicsHandleComponent::ReleaseComponent() noexcept {
         scene->DestroyConstraint(constraint_);
     }
 
+    // 뼈를 잡았으면 잡은 그 body를 깨운다(UE는 루트 body만 — 36.10절 차이 4항). 다시 만들어진
+    // body의 옛 handle은 장면이 무시한다.
     if (HasWorld() && !grabbedComponent_.Handle().IsNull()) {
-        (void)GetWorld().With<PrimitiveComponent>(
-            grabbedComponent_.Handle(),
-            [](PrimitiveComponent& value) noexcept { value.WakeRigidBody(); });
+        if (grabbedBone_.IsNone()) {
+            (void)GetWorld().With<PrimitiveComponent>(
+                grabbedComponent_.Handle(),
+                [](PrimitiveComponent& value) noexcept { value.WakeRigidBody(); });
+        } else if (scene != nullptr) {
+            scene->SetBodyAwake(grabbedBody_, true);
+        }
     }
 
     if (scene != nullptr && !anchorBody_.IsNull()) {
@@ -215,6 +226,7 @@ void PhysicsHandleComponent::ReleaseComponent() noexcept {
     anchorBody_ = {};
     grabbedBody_ = {};
     grabbedComponent_ = {};
+    grabbedBone_ = {};
     rotationConstrained_ = false;
 }
 

@@ -202,6 +202,8 @@ Result<void> AppendConfigField(StringBuilderBase& out, const CookConfigFailure& 
                                    failure.item);
     case CookConfigField::GraphicsBackends:
         return out.TryAppendFormat("invalid graphicsBackends[{}]", failure.index);
+    case CookConfigField::PreviewGraphicsBackends:
+        return out.TryAppendFormat("invalid previewGraphicsBackends[{}]", failure.index);
     case CookConfigField::ShaderFormats:
         // index는 backend 번호다(목록에 없는 키만 Map 순서 번호 — 10.3.1절 판정 순서).
         return out.TryAppendFormat("invalid shaderFormats (entry {})", failure.index);

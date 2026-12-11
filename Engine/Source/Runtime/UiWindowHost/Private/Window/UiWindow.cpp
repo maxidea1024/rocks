@@ -9,7 +9,7 @@ namespace rocks::ui {
 UiWindow::UiWindow(Allocator& allocator, UiRenderer& renderer, UniquePtr<platform::Window> window,
                    const SharedPtr<Element>& content) noexcept
     : renderer_(renderer), window_(Move(window)), content_(content), app_(allocator),
-      adapter_(app_), queue_(allocator), consumed_(allocator), batch_(allocator),
+      adapter_(app_), queue_(allocator), held_(allocator), consumed_(allocator), batch_(allocator),
       surfaces_(allocator, renderer), shownTitle_(allocator) {
     app_.SetRoot(content_);
     // 팝업(메뉴·툴팁·콤보)은 그 앵커가 놓인 모니터의 작업 영역 안에만 놓인다(UW7d). UI 좌표는

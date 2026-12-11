@@ -20,11 +20,17 @@
 // 구조체로 낸 것)을 그 계획대로 고쳐 쓴다. 바꾼 뒤 버퍼 이름이 남으면(통째 읽기) false다.
 namespace rocks::shader {
 
-// SPIR-V (set, binding) 자원의 GLES binding이다(storage block·image·typed buffer).
+// SPIR-V (set, binding) 자원의 GLES binding이다(storage block·image·typed buffer). name은 ESSL
+// 변수 이름이다: typed buffer는 결합 sampler와 같은 `<단계>s<순번>`이고(VS·PS가 함께 읽는 버퍼가
+// 단계마다 다른 유닛의 같은 이름 uniform이 되지 않게 — 16.1절 SSD102), 빈 이름은 바꾸지 않는다.
 struct GlesResourceBinding {
+    explicit GlesResourceBinding(Allocator& allocator) noexcept : name(allocator) {
+    }
+
     uint32 set = 0;
     uint32 binding = 0;
     uint32 glBinding = 0;
+    String name;
 };
 
 // (텍스처, 샘플러) 결합 하나의 이름과 텍스처 유닛이다.
@@ -65,15 +71,19 @@ struct GlesUniformBuffer {
 
 struct GlesPlan {
     explicit GlesPlan(Allocator& allocator) noexcept
-        : buffers(allocator), bindings(allocator), samplers(allocator), header(allocator) {
+        : buffers(allocator), bindings(allocator), samplers(allocator), queries(allocator),
+          header(allocator) {
     }
 
     Array<GlesUniformBuffer> buffers;
     Array<GlesResourceBinding> bindings;
+    // 텍스처 순번 순 결합이다. sampler가 빈 항목은 샘플러 없이 Load만 쓰는 텍스처(SPIRV-Cross dummy
+    // 샘플러와 결합)다. 값 2 샘플러 표의 결합 항목과 순서가 같다.
     Array<GlesCombinedSampler> samplers;
-    // 샘플러 없이 Load만 쓰는 텍스처가 있다(결합 항목의 sampler가 비었다 — SPIRV-Cross dummy
-    // 샘플러).
-    bool dummySampler = false;
+    // sampler와 짝지은 텍스처를 sampler 없이도 읽을 때(GetDimensions·Load — SPIRV-Cross dummy
+    // 샘플러 결합)의 이름(`<결합 이름>q`)과 같은 유닛이다(16.1절 SSD101). 값 2에는 들지 않는다.
+    // SPIRV-Cross가 그 결합을 만들지 않으면 쓰이지 않는다.
+    Array<GlesCombinedSampler> queries;
     // 값 2 byte다.
     Array<uint8> header;
 };

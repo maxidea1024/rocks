@@ -68,6 +68,18 @@ Result<void> Character::OnAwake() noexcept {
     return Pawn::OnAwake();
 }
 
+void Character::UpdateNavigationRelevance() noexcept {
+    if (capsuleComponent.Handle().IsNull() || !HasWorld()) {
+        return;
+    }
+
+    const bool affect = CanAffectNavigationGeneration();
+    (void)GetWorld().With<CapsuleComponent>(capsuleComponent.Handle(),
+                                            [affect](CapsuleComponent& capsule) noexcept {
+                                                capsule.SetCanEverAffectNavigation(affect);
+                                            });
+}
+
 Result<void> Character::SetJumpMaxHoldTime(double seconds) noexcept {
     if (!math::IsFinite(seconds) || seconds < 0.0) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);

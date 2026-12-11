@@ -14,6 +14,7 @@ class ClipBinding;
 class PoseSkeleton;
 class Skeleton;
 struct ClipPlayback;
+struct NamedReferencePose;
 
 // 쿠킹 클립 playback을 연결 bones에 묶은 값을 out에 만든다(Docs/Design/AnimationRuntime 5.1절).
 //
@@ -42,6 +43,15 @@ struct ClipPlayback;
 // 실패하면 out은 그대로다.
 ROCKS_ANIMATIONRUNTIME_API Result<void>
 BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleton, const ClipPlayback& playback,
+                 Name retargetSource, ClipBinding& out, ClipBindingReport& report) noexcept;
+
+// 위와 같되 스켈레톤 객체 대신 그 기준 pose(skeletonReference — Skeleton::bones.referencePose)와
+// 리타깃 원본 pose 목록(retargetSources — Skeleton::retargetSources 전부 또는 필요한 것만)을
+// 받는다. 스켈레톤 객체를 쥐지 않는 소비자(컴포넌트의 클립 공유 사본 — EngineRuntime 38.10절)가
+// 쓴다. 스켈레톤 본 수는 skeletonReference 길이다. 경고·오류·out 규칙은 위와 같다.
+ROCKS_ANIMATIONRUNTIME_API Result<void>
+BuildClipBinding(const PoseSkeleton& bones, Span<const Transform> skeletonReference,
+                 Span<const NamedReferencePose> retargetSources, const ClipPlayback& playback,
                  Name retargetSource, ClipBinding& out, ClipBindingReport& report) noexcept;
 
 // 쿠킹 클립 하나와 연결(PoseSkeleton) 하나의 묶음이다(Docs/Design/AnimationRuntime 5.1절, UE 트랙
@@ -95,7 +105,9 @@ public:
     }
 
 private:
-    friend Result<void> BuildClipBinding(const PoseSkeleton& bones, const Skeleton& skeleton,
+    friend Result<void> BuildClipBinding(const PoseSkeleton& bones,
+                                         Span<const Transform> skeletonReference,
+                                         Span<const NamedReferencePose> retargetSources,
                                          const ClipPlayback& playback, Name retargetSource,
                                          ClipBinding& out, ClipBindingReport& report) noexcept;
 

@@ -85,8 +85,11 @@ Result<bool> DefaultMaterialComplete(Allocator& allocator,
 
     bool complete = true;
     for (const shader::ShaderTypeDesc* type : shaderTypes.Types()) {
+        // 영역 전용 타입(decal 등)은 엔진 기본(Surface) 머티리얼이 컴파일하지
+        // 않는다(Renderer 30.5절 개정 136).
         if ((type->flags & shader::ShaderTypeMaterialShader) == 0 ||
             (type->flags & shader::ShaderTypeDevelopmentOnly) != 0 ||
+            (type->flags & shader::ShaderTypeDomainSpecific) != 0 ||
             !shader::ShaderTypeAvailableInFormat(*type, facts)) {
             continue;
         }
@@ -536,8 +539,9 @@ Result<void> MaterialShaderBundles::Collect(const CookArtifactRequest& request,
         counter.Begin(package->asset);
         pending.Clear();
         uint32 formatIndex = 0;
-        for (const String& backend : profile.graphicsBackends) {
-            const ShaderFormatList* list = profile.shaderFormats.Find(backend);
+        for (usize backend = 0; backend < ShaderCookBackendCount(profile); ++backend) {
+            const ShaderFormatList* list =
+                profile.shaderFormats.Find(ShaderCookBackendAt(profile, backend));
             if (list == nullptr) {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }

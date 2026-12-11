@@ -5,6 +5,7 @@
 #include <GraphicsTypes/PixelFormat.h>
 #include <Platform/Memory.h>
 #include <Platform/PlatformMath.h>
+#include <Renderer/GroundTruthOcclusion.h>
 #include <Renderer/RendererGpu.h>
 #include <stdio.h>
 
@@ -20,6 +21,17 @@ constexpr float PassByteTolerance = 2.0f;
 constexpr rocks::uint32 MinMaterialOccludedPixels = 32;
 // 비공허 하한이다: final 사각형에서 가려진(AO < 0.95) 픽셀과 AO로 어두워진 장면 색 픽셀 수.
 constexpr float OccludedThreshold = 0.95f;
+// GTAO(30.4절 RS7c3a)는 기본 세기 0.5와 Power 0.5배로 큐브 장면 가림이 부드럽다(AO < 0.95가 수십
+// 픽셀). 평평한 벽도 Combined가 2/π보다 조금 낮아 화면 AO가 약 0.98–0.99(252–254)이므로 그 아래를
+// 센다(개정 126 — AO < 1은 가리지 않은 벽도 세어 공허했다). 시간 필터(RS7c3b)가 생긴 뒤로 GTAO
+// 프레임은 흰 이력에서 프레임마다 blend 0.1씩 수렴해(UE 그대로) 처음 몇 프레임의 AO가 거의 1이므로
+// 가려짐·어두워짐 하한을 두지 않고 수만 출력한다(GTAO 식은 단계 대조가, 조명의 화면 AO 소비는 SSAO
+// 프레임이 본다).
+constexpr float GtaoOccludedThreshold = 0.98f;
+// GTAO Combined의 허용 불일치 비율(대조 texel ÷ 100)이다. 무작위 방향은 IGN frac이 GPU mad·sin·cos
+// 반올림 차이를 키워(약 1e-3 rad) 먼 탭의 HZB texel이 바뀔 수 있다 — 그 픽셀은 불확실 표지로 다
+// 잡을 수 없다(개정 126). 수는 늘 출력한다.
+constexpr rocks::uint32 GtaoCombinedMismatchDivisor = 100;
 constexpr rocks::uint32 MinOccludedPixels = 64;
 constexpr rocks::uint32 MinDarkenedPixels = 32;
 // 어두워짐 판정(채널 하나라도 기준의 99% 미만)과 밝아지지 않음 허용(half 반올림)이다.
@@ -193,6 +205,106 @@ void DecodeGBufferNormal(const rocks::Array<rocks::uint8>& gbufferA, rocks::usiz
     }
 }
 
+// GTAO 단계 대조다(30.4절 RS7c3a — Combined는 깊이·HZB에서, 공간 필터는 GPU Combined에서,
+// upsample은 GPU 공간 필터 출력에서 CPU 참조를 세운다). 모두 맞으면 참이다.
+bool CompareGtaoStages(const char* label, const AmbientOcclusionFrameReadback& frame,
+                       const AmbientOcclusionFrameReadback* history,
+                       const rocks::render::AmbientOcclusionReferenceInputs& inputs,
+                       const rocks::render::AmbientOcclusionViewInputs& viewInputs,
+                       const rocks::Array<float>& gpuScreen, rocks::Allocator& allocator,
+                       AmbientOcclusionCheck check) noexcept {
+    using namespace rocks;
+    const render::AmbientOcclusionPlan& plan = frame.plan;
+    const IntVec2 extent = plan.scene.extent;
+    const usize pixels = TexelCount(extent);
+    Array<float> gpuCombined(allocator);
+    Array<float> gpuFiltered(allocator);
+    Array<float> gpuTemporal(allocator);
+    Array<float> historyAo(allocator);
+    Array<Vec2> velocity(allocator);
+    Array<float> expected(allocator);
+    Array<uint8> uncertain(allocator);
+    // 이력: 직전 GTAO 프레임의 시간 필터 출력, 없으면 흰 1×1(UE WhiteDummy)이다.
+    const bool hasHistory = history != nullptr;
+    const bool historyRead = hasHistory ? history->gtaoTemporal.Size() ==
+                                                  static_cast<usize>(history->plan.scene.extent.x) *
+                                                      history->plan.scene.extent.y * 4 &&
+                                              UnpackRed(history->gtaoTemporal, historyAo)
+                                        : historyAo.TryResize(1).IsOk();
+    if (!hasHistory && historyRead) {
+        historyAo[0] = 1.0f;
+    }
+
+    // velocity(RG16Float — 없으면 비어 있다)다.
+    bool velocityRead = frame.velocity.IsEmpty() || frame.velocity.Size() == pixels * 4;
+    if (velocityRead && !frame.velocity.IsEmpty()) {
+        velocityRead = velocity.TryResize(pixels).IsOk();
+        for (usize index = 0; index < pixels && velocityRead; ++index) {
+            velocity[index] =
+                Vec2(HalfAt(frame.velocity, index * 2), HalfAt(frame.velocity, index * 2 + 1));
+        }
+    }
+
+    const bool prepared =
+        frame.gtaoCombined.Size() == pixels * 4 && frame.gtaoFiltered.Size() == pixels * 4 &&
+        frame.gtaoTemporal.Size() == pixels * 4 && UnpackRed(frame.gtaoCombined, gpuCombined) &&
+        UnpackRed(frame.gtaoFiltered, gpuFiltered) && UnpackRed(frame.gtaoTemporal, gpuTemporal) &&
+        historyRead && velocityRead && expected.TryResize(pixels) && uncertain.TryResize(pixels);
+    check(prepared, "the GTAO stage readbacks unpack");
+    if (!prepared) {
+        return false;
+    }
+
+    const render::GtaoParameters parameters = render::ComputeGtaoParameters(
+        frame.view.post, viewInputs, plan.config.shaderQuality, extent, frame.view.frameIndex);
+    bool matched = true;
+    const auto compare = [&](const char* stage, bool computed, const Array<float>& actual,
+                             uint32 allowedDivisor) noexcept {
+        check(computed, "the GTAO stage reference computes");
+        if (!computed) {
+            matched = false;
+            return;
+        }
+
+        const StageResult result =
+            ComparePass(plan.scene, expected.View(), uncertain.View(), actual);
+        Report(label, stage, result);
+        const uint32 allowed = allowedDivisor == 0 ? 0u : result.compared / allowedDivisor;
+        matched = matched && result.mismatches <= allowed && result.compared > pixels / 2;
+    };
+    // 공간 필터·upsample은 GPU 앞 단계 출력을 입력으로 받아 불일치를 허용하지 않는다.
+    compare("GTAO combined",
+            render::ComputeGtaoCombinedReference(inputs, parameters, extent, expected.View(),
+                                                 uncertain.View()),
+            gpuCombined, GtaoCombinedMismatchDivisor);
+    compare("GTAO spatial filter",
+            render::ComputeGtaoSpatialFilterReference(inputs, parameters, gpuCombined.View(),
+                                                      Span<const uint8>(), extent, expected.View(),
+                                                      uncertain.View()),
+            gpuFiltered, 0);
+    // 시간 필터(30.4절 RS7c3b — 이력 extent·사각형은 직전 프레임 view, 없으면 흰 1×1)다.
+    const render::GtaoTemporalParameters temporal = render::ComputeGtaoTemporalParameters(
+        parameters, frame.clipToPrevClip, frame.velocity.IsEmpty(),
+        hasHistory ? history->plan.scene.extent : IntVec2(1, 1),
+        hasHistory ? history->view.viewRectMin : IntVec2(0, 0),
+        hasHistory ? history->view.renderSize : IntVec2(1, 1));
+    render::GtaoTemporalReferenceInputs temporalInputs;
+    temporalInputs.input = gpuFiltered.View();
+    temporalInputs.sceneDepth = Span<const float>(inputs.sceneDepth.texels, pixels);
+    temporalInputs.velocity = velocity.View();
+    temporalInputs.history = historyAo.View();
+    compare(hasHistory ? "GTAO temporal filter (history)" : "GTAO temporal filter (white history)",
+            render::ComputeGtaoTemporalReference(temporal, temporalInputs, extent, expected.View(),
+                                                 uncertain.View()),
+            gpuTemporal, 0);
+    compare("GTAO upsample",
+            render::ComputeGtaoUpsampleReference(parameters, gpuTemporal.View(),
+                                                 Span<const uint8>(), extent, expected.View(),
+                                                 uncertain.View()),
+            gpuScreen, 0);
+    return matched;
+}
+
 } // namespace
 
 bool ReadAmbientOcclusionHzb(rocks::graphics::Device& device,
@@ -237,6 +349,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
                                 const rocks::Array<rocks::uint8>& baselineColor,
                                 bool materialOcclusion,
                                 const rocks::Array<rocks::uint8>* materialMask,
+                                const AmbientOcclusionFrameReadback* gtaoHistory,
                                 rocks::Allocator& allocator, AmbientOcclusionCheck check) noexcept {
     using namespace rocks;
     check(frame.present, "the ambient occlusion frame reads back its stages and scene color");
@@ -282,6 +395,28 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
     check(sized, "the ambient occlusion readbacks have the planned extents");
     if (!sized) {
         return;
+    }
+
+    // decal 수신 스텐실(30.5절 RS7d0): 장면 E 인스턴스는 모두 decal을 받으므로 base pass가 그린
+    // 픽셀(깊이 > 0)만 수신 bit이고 나머지 bit와 하늘(깊이 0 — 지운 값)은 0이다.
+    {
+        uint32 stencilMismatches = 0;
+        const bool stencilSized = frame.stencil.Size() == scenePixels;
+        for (usize pixel = 0; pixel < scenePixels && stencilSized; ++pixel) {
+            float deviceZ = 0.0f;
+            platform::MemoryCopy(&deviceZ, frame.depth.Data() + pixel * sizeof(float),
+                                 sizeof(float));
+            const uint8 expected = deviceZ > 0.0f ? render::RendererStencilReceiveDecal : 0u;
+            stencilMismatches += frame.stencil[pixel] != expected ? 1u : 0u;
+        }
+
+        if (stencilMismatches != 0) {
+            printf("    %s scene stencil: %u of %zu texels differ from the decal receive bit\n",
+                   label, stencilMismatches, scenePixels);
+        }
+
+        check(stencilSized && stencilMismatches == 0,
+              "the base pass writes the decal receive stencil bit wherever it draws");
     }
 
     // CPU 참조 입력(GPU가 읽은 값 그대로)이다.
@@ -372,99 +507,110 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
         return;
     }
 
-    const auto setupImage = [&](int32 level) noexcept {
-        return render::AmbientOcclusionImage{gpuSetup[level].Data(), plan.setup[level].extent, 4};
-    };
-    const auto stepImage = [&](int32 level) noexcept {
-        return render::AmbientOcclusionImage{gpuStep[level].Data(), plan.setup[level].extent, 1};
-    };
-    bool allMatch = true;
-    // setup: [0]은 장면 → ½, [1]은 ½ 사각형 → ¼(둘 다 장면 텍스처를 읽는다 — UE Setup2).
-    for (int32 level = 0; level < 2 && levels >= level + 2; ++level) {
-        const render::AmbientOcclusionViewport& output = plan.setup[level];
-        const render::AmbientOcclusionViewport& input = level == 0 ? plan.scene : plan.setup[0];
-        const usize texels = TexelCount(output.extent);
-        const render::AmbientOcclusionSetupParameters parameters =
-            render::ComputeAmbientOcclusionSetupParameters(view.post, input, output, plan.scene);
-        const bool computed =
-            setupExpected.TryResize(texels) && uncertain.TryResize(texels) &&
-            render::ComputeAmbientOcclusionSetupReference(inputs, parameters, output.extent,
-                                                          setupExpected.View(), uncertain.View());
-        check(computed, "the ambient occlusion setup reference computes");
-        if (!computed) {
-            return;
+    if (plan.gtao) {
+        // GTAO(30.4절 RS7c3a)는 setup·step이 없다.
+        check(CompareGtaoStages(label, frame, gtaoHistory, inputs, viewInputs, gpuScreen, allocator,
+                                check),
+              "the GTAO passes match the CPU reference");
+    } else {
+        const auto setupImage = [&](int32 level) noexcept {
+            return render::AmbientOcclusionImage{gpuSetup[level].Data(), plan.setup[level].extent,
+                                                 4};
+        };
+        const auto stepImage = [&](int32 level) noexcept {
+            return render::AmbientOcclusionImage{gpuStep[level].Data(), plan.setup[level].extent,
+                                                 1};
+        };
+        bool allMatch = true;
+        // setup: [0]은 장면 → ½, [1]은 ½ 사각형 → ¼(둘 다 장면 텍스처를 읽는다 — UE Setup2).
+        for (int32 level = 0; level < 2 && levels >= level + 2; ++level) {
+            const render::AmbientOcclusionViewport& output = plan.setup[level];
+            const render::AmbientOcclusionViewport& input = level == 0 ? plan.scene : plan.setup[0];
+            const usize texels = TexelCount(output.extent);
+            const render::AmbientOcclusionSetupParameters parameters =
+                render::ComputeAmbientOcclusionSetupParameters(view.post, input, output,
+                                                               plan.scene);
+            const bool computed =
+                setupExpected.TryResize(texels) && uncertain.TryResize(texels) &&
+                render::ComputeAmbientOcclusionSetupReference(
+                    inputs, parameters, output.extent, setupExpected.View(), uncertain.View());
+            check(computed, "the ambient occlusion setup reference computes");
+            if (!computed) {
+                return;
+            }
+
+            const StageResult result =
+                CompareSetup(output, setupExpected.View(), uncertain.View(), gpuSetup[level]);
+            Report(label, level == 0 ? "setup 1" : "setup 2", result);
+            allMatch = allMatch && result.mismatches == 0 && result.compared > texels / 2;
         }
 
-        const StageResult result =
-            CompareSetup(output, setupExpected.View(), uncertain.View(), gpuSetup[level]);
-        Report(label, level == 0 ? "setup 1" : "setup 2", result);
-        allMatch = allMatch && result.mismatches == 0 && result.compared > texels / 2;
-    }
+        check(allMatch, "the ambient occlusion setup passes match the CPU reference");
+        // step: 낮은 level부터(step 2는 upsample 없음, step 1은 step 2를 upsample)다.
+        allMatch = true;
+        for (int32 level = 1; level >= 0; --level) {
+            if (levels < level + 2) {
+                continue;
+            }
 
-    check(allMatch, "the ambient occlusion setup passes match the CPU reference");
-    // step: 낮은 level부터(step 2는 upsample 없음, step 1은 step 2를 upsample)다.
-    allMatch = true;
-    for (int32 level = 1; level >= 0; --level) {
-        if (levels < level + 2) {
-            continue;
+            const render::AmbientOcclusionViewport& viewport = plan.setup[level];
+            const bool upsample = level == 0 && levels >= 3;
+            const usize texels = TexelCount(viewport.extent);
+            const render::AmbientOcclusionPassParameters parameters =
+                render::ComputeAmbientOcclusionPassParameters(
+                    view.post, viewInputs, quality, viewport, plan.scene,
+                    upsample ? &plan.setup[1] : nullptr, true, false, false);
+            render::AmbientOcclusionPassImages images;
+            images.setup = setupImage(level);
+            images.normals = setupImage(level);
+            if (upsample) {
+                images.downsampledAo = stepImage(1);
+            }
+
+            const bool computed = passExpected.TryResize(texels) && uncertain.TryResize(texels) &&
+                                  render::ComputeAmbientOcclusionPassReference(
+                                      inputs, parameters, images, viewport.extent,
+                                      passExpected.View(), uncertain.View());
+            check(computed, "the ambient occlusion step reference computes");
+            if (!computed) {
+                return;
+            }
+
+            const StageResult result =
+                ComparePass(viewport, passExpected.View(), uncertain.View(), gpuStep[level]);
+            Report(label, level == 0 ? "step 1" : "step 2", result);
+            allMatch = allMatch && result.mismatches == 0 && result.compared > texels / 2;
         }
 
-        const render::AmbientOcclusionViewport& viewport = plan.setup[level];
-        const bool upsample = level == 0 && levels >= 3;
-        const usize texels = TexelCount(viewport.extent);
-        const render::AmbientOcclusionPassParameters parameters =
+        check(allMatch, "the ambient occlusion step passes match the CPU reference");
+        // final(장면 사각형 — level 2·3은 step 1을 upsample, level 1은 깊이 경계 시험)이다.
+        const bool upsample = levels >= 2;
+        const render::AmbientOcclusionPassParameters finalParameters =
             render::ComputeAmbientOcclusionPassParameters(
-                view.post, viewInputs, quality, viewport, plan.scene,
-                upsample ? &plan.setup[1] : nullptr, true, false, false);
-        render::AmbientOcclusionPassImages images;
-        images.setup = setupImage(level);
-        images.normals = setupImage(level);
+                view.post, viewInputs, quality, plan.scene, plan.scene,
+                upsample ? &plan.setup[0] : nullptr, false, plan.depthBounds, plan.normalFromDepth);
+        render::AmbientOcclusionPassImages finalImages;
         if (upsample) {
-            images.downsampledAo = stepImage(1);
+            finalImages.normals = setupImage(0);
+            finalImages.downsampledAo = stepImage(0);
         }
 
         const bool computed =
-            passExpected.TryResize(texels) && uncertain.TryResize(texels) &&
-            render::ComputeAmbientOcclusionPassReference(
-                inputs, parameters, images, viewport.extent, passExpected.View(), uncertain.View());
-        check(computed, "the ambient occlusion step reference computes");
+            passExpected.TryResize(scenePixels) && uncertain.TryResize(scenePixels) &&
+            render::ComputeAmbientOcclusionPassReference(inputs, finalParameters, finalImages,
+                                                         sceneExtent, passExpected.View(),
+                                                         uncertain.View());
+        check(computed, "the ambient occlusion final reference computes");
         if (!computed) {
             return;
         }
 
-        const StageResult result =
-            ComparePass(viewport, passExpected.View(), uncertain.View(), gpuStep[level]);
-        Report(label, level == 0 ? "step 1" : "step 2", result);
-        allMatch = allMatch && result.mismatches == 0 && result.compared > texels / 2;
+        const StageResult finalResult =
+            ComparePass(plan.scene, passExpected.View(), uncertain.View(), gpuScreen);
+        Report(label, "final", finalResult);
+        check(finalResult.mismatches == 0 && finalResult.compared > scenePixels / 2,
+              "the screen ambient occlusion matches the CPU reference");
     }
-
-    check(allMatch, "the ambient occlusion step passes match the CPU reference");
-    // final(장면 사각형 — level 2·3은 step 1을 upsample, level 1은 깊이 경계 시험)이다.
-    const bool upsample = levels >= 2;
-    const render::AmbientOcclusionPassParameters finalParameters =
-        render::ComputeAmbientOcclusionPassParameters(
-            view.post, viewInputs, quality, plan.scene, plan.scene,
-            upsample ? &plan.setup[0] : nullptr, false, plan.depthBounds, plan.normalFromDepth);
-    render::AmbientOcclusionPassImages finalImages;
-    if (upsample) {
-        finalImages.normals = setupImage(0);
-        finalImages.downsampledAo = stepImage(0);
-    }
-
-    const bool computed = passExpected.TryResize(scenePixels) && uncertain.TryResize(scenePixels) &&
-                          render::ComputeAmbientOcclusionPassReference(
-                              inputs, finalParameters, finalImages, sceneExtent,
-                              passExpected.View(), uncertain.View());
-    check(computed, "the ambient occlusion final reference computes");
-    if (!computed) {
-        return;
-    }
-
-    const StageResult finalResult =
-        ComparePass(plan.scene, passExpected.View(), uncertain.View(), gpuScreen);
-    Report(label, "final", finalResult);
-    check(finalResult.mismatches == 0 && finalResult.compared > scenePixels / 2,
-          "the screen ambient occlusion matches the CPU reference");
 
     // 소비: AO 1인 픽셀은 AO를 끈 기준 색과 bit 단위로 같고, 가려진 픽셀은 밝아지지 않으며 sky
     // light를 받는 가려진 픽셀은 어두워진다(UE Deferred sky diffuse min(GBuffer AO, 화면 AO)·반사
@@ -497,7 +643,10 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
                 continue;
             }
 
-            occluded += static_cast<float>(ao) / 255.0f < OccludedThreshold ? 1u : 0u;
+            occluded += static_cast<float>(ao) / 255.0f <
+                                (plan.gtao ? GtaoOccludedThreshold : OccludedThreshold)
+                            ? 1u
+                            : 0u;
             bool darker = false;
             bool lighter = false;
             for (usize channel = 0; channel < 3; ++channel) {
@@ -518,7 +667,7 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
     // 머티리얼 AO 프레임은 가려진 픽셀 대부분이 min 대조로 빠지므로 가려짐 하한을 두지 않고, 남은
     // 픽셀의 어두워짐 하한만 요구한다(30.4절 개정 121).
     const bool occludedEnough = materialOcclusion || occluded >= MinOccludedPixels;
-    if (unchangedMismatches != 0 || brighter != 0 || !occludedEnough ||
+    if (plan.gtao || unchangedMismatches != 0 || brighter != 0 || !occludedEnough ||
         darkened < MinDarkenedPixels || !materialEnough) {
         printf("    %s AO (levels %d): unoccluded changed %u, brighter %u, occluded %u, darkened "
                "%u, material occluded %u\n",
@@ -535,7 +684,8 @@ void CheckAmbientOcclusionFrame(const char* label, const AmbientOcclusionFrameRe
               : "the material occlusion frame has enough pixels where min(GBuffer AO, screen "
                 "AO) is the material AO");
     check(brighter == 0, "screen ambient occlusion never brightens the scene color");
-    check(occludedEnough && darkened >= MinDarkenedPixels,
+    // GTAO 프레임은 흰 이력에서 막 수렴을 시작해 하한을 두지 않는다(위 GtaoOccludedThreshold 주석).
+    check(plan.gtao || (occludedEnough && darkened >= MinDarkenedPixels),
           "screen ambient occlusion occludes and darkens enough sky lit pixels");
 }
 

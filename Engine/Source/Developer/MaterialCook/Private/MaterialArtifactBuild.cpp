@@ -1,5 +1,6 @@
 #include <MaterialCompiler/MaterialIrOp.h>
 #include <MaterialCook/MaterialArtifactBuild.h>
+#include <MaterialSchema/MaterialConstantProgram.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialShaderTraits.h>
 
@@ -180,6 +181,9 @@ bool ConstantOpOf(IrOp op, MaterialConstantOp& out) noexcept {
     case IrOp::Convert:
         out = MaterialConstantOp::Convert;
         return true;
+    case IrOp::SubsurfaceProfile:
+        out = MaterialConstantOp::SubsurfaceProfile;
+        return true;
     default:
         return false;
     }
@@ -216,6 +220,15 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
         links.textures.Size() != value.textures.Size() ||
         links.textureParameters.Size() != value.textures.Size() ||
         links.collections.Size() != value.collections.Size()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    usize profileSteps = 0;
+    for (const material::IrValue& step : value.steps) {
+        profileSteps += step.op == IrOp::SubsurfaceProfile ? 1 : 0;
+    }
+
+    if (links.subsurfaceProfiles.Size() != profileSteps) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -282,6 +295,7 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
         }
     }
 
+    usize profileStep = 0;
     for (const material::IrValue& step : value.steps) {
         material::MaterialConstantInstruction instruction;
         if (!ConstantOpOf(step.op, instruction.op) ||
@@ -297,6 +311,17 @@ Result<void> MakeMaterialArtifact(const MaterialTranslationValue& value, NamePoo
 
         for (usize index = 0; index < material::MaterialConstantImmediates; ++index) {
             instruction.immediates[index] = step.immediate[index];
+        }
+
+        // SubsurfaceProfile의 asset id는 artifact 주인 profile 번호가 된다(Renderer 32.6.5절).
+        if (step.op == IrOp::SubsurfaceProfile) {
+            for (usize index = 0; index < material::MaterialConstantImmediates; ++index) {
+                instruction.immediates[index] = 0;
+            }
+
+            instruction.immediates[material::MaterialConstantTableImmediate] =
+                links.subsurfaceProfiles[profileStep];
+            ++profileStep;
         }
 
         // Parameter·Texture의 즉시값 [3]은 artifact 파라미터·텍스처 slot 번호 그대로다(값의 표와

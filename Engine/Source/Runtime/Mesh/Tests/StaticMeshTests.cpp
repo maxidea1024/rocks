@@ -1,5 +1,6 @@
 #include <AssetRuntime/Tests/AssetTestSupport.h>
 #include <Mesh/Common/MeshReductionSettings.h>
+#include <Mesh/MeshBuildSettings.h>
 #include <Mesh/StaticMesh/StaticMesh.generated.h>
 #include <Mesh/StaticMesh/StaticMesh.h>
 #include <Mesh/StaticMesh/StaticMeshValidation.h>
@@ -164,6 +165,7 @@ TEST(StaticMesh_PackageRoundTripResaveIdentical) {
     for (PackageKind kind : kinds) {
         asset_test::AssetEnv env;
         REQUIRE(env.Ready());
+        REQUIRE(RegisterMeshTypes(env.modules));
         ObjectRegistry& registry = *env.source;
         auto package =
             NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(0x7a0), kind);
@@ -297,6 +299,7 @@ TEST(StaticMesh_PackageRoundTripResaveIdentical) {
 TEST(StaticMesh_ValidateReportsCollisionAndRenderFailures) {
     asset_test::AssetEnv env;
     REQUIRE(env.Ready());
+    REQUIRE(RegisterMeshTypes(env.modules));
     ObjectRegistry& registry = *env.source;
     auto package = NewPackage(registry, registry.OwnerAccess(), asset_test::FixedId(0x7a1),
                               PackageKind::Cooked);

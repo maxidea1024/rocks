@@ -21,6 +21,9 @@ inline constexpr uint32 FontAtlasPadding = 1;
 // 나누고 남은 조각의 최소 변(화소)이다. 더 좁은 조각은 버린다(UE MinSlotDim).
 inline constexpr uint32 MinAtlasSlotDimension = 2;
 
+// 화소 byte 수의 상한이다(RGBA 32bit float 한 화소).
+inline constexpr uint32 MaxFontAtlasBytesPerPixel = 16;
+
 struct AtlasRect {
     uint32 x = 0;
     uint32 y = 0;
@@ -37,7 +40,12 @@ public:
     static Result<UniquePtr<FontAtlasPage>>
     TryCreate(Allocator& allocator, uint32 width, uint32 height, FontAtlasContent content) noexcept;
 
-    // width × height 화소(내용 종류의 byte 수, 첫 행이 위)를 넣을 칸을 찾아 복사한다. 칸은 여백을
+    // 화소 byte 수를 직접 주는 판이다(글꼴 밖 atlas — 예: UI 벡터 atlas의 R16Float 거리장 페이지는
+    // 2). bytesPerPixel이 0이거나 MaxFontAtlasBytesPerPixel을 넘으면 InvalidArgument다.
+    static Result<UniquePtr<FontAtlasPage>> TryCreate(Allocator& allocator, uint32 width,
+                                                      uint32 height, uint32 bytesPerPixel) noexcept;
+
+    // width × height 화소(페이지 화소 byte 수, 첫 행이 위)를 넣을 칸을 찾아 복사한다. 칸은 여백을
     // 포함한 사각형이다(UE와 같이 크기 0도 여백만 있는 칸을 받는다). 자리가 없으면 false, 화소
     // 수가 맞지 않으면 InvalidArgument, 할당 실패는 OutOfMemory(페이지는 그대로)다.
     Result<bool> Add(uint32 width, uint32 height, Span<const uint8> pixels,
@@ -58,16 +66,15 @@ public:
         return height_;
     }
 
-    FontAtlasContent Content() const noexcept {
-        return content_;
+    uint32 BytesPerPixel() const noexcept {
+        return bytesPerPixel_;
     }
 
     Span<const uint8> Pixels() const noexcept {
         return pixels_.View();
     }
 
-    FontAtlasPage(Allocator& allocator, uint32 width, uint32 height,
-                  FontAtlasContent content) noexcept;
+    FontAtlasPage(Allocator& allocator, uint32 width, uint32 height, uint32 bytesPerPixel) noexcept;
 
 private:
     struct FreeSlot {
@@ -82,7 +89,7 @@ private:
 
     uint32 width_;
     uint32 height_;
-    FontAtlasContent content_;
+    uint32 bytesPerPixel_;
     Array<uint8> pixels_;
     // 빈 칸 목록을 너비의 CeilLogTwo 구간마다 둔다(뒤가 최근 — UE LinkHead 순서).
     Array<Array<FreeSlot>> freeSlots_;

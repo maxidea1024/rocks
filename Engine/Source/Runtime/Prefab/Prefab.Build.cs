@@ -15,10 +15,12 @@ public sealed class Prefab : EngineModuleRules
     protected override UnityMode Unity => UnityMode.On;
 
     // ObjectRuntime for the reflected classes and references, ObjectSerialization for the graph limits and the NodeTable read, AssetRuntime
-    // for the Asset base, BulkDataRef and the asset diagnostics, World for the Actor node rules, WorldBody for the shared body tables and
-    // encoding.
-    protected override string[] PublicDependencies => ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World", "WorldBody"];
+    // for the Asset base, BulkDataRef and the asset diagnostics, World for the Actor node rules and the reference row steps, WorldBody for
+    // the shared body tables and encoding, ContentHashing for the override set hash input (HashPrefabOverrideSet takes a ContentHasher —
+    // PF6 section 15.3) besides the subobject node GUID derivation and the content revision hash.
+    protected override string[] PublicDependencies =>
+        ["Core", "ObjectRuntime", "ObjectSerialization", "AssetRuntime", "World", "WorldBody", "ContentHashing"];
 
-    // ContentHashing for the subobject node GUID derivation and the content revision hash.
-    protected override string[] PrivateDependencies => ["ContentHashing"];
+    // EngineAssets for the game world PrefabSubsystem that binds the engine AssetManager (PF5e3, like LevelLoader).
+    protected override string[] PrivateDependencies => ["EngineAssets"];
 }

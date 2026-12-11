@@ -53,17 +53,25 @@ ROCKS_STRUCT()
 struct TextureSourceColorSettings {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Color Management")
     TextureSourceEncoding encodingOverride = TextureSourceEncoding::None;
-    ROCKS_PROPERTY() TextureColorSpace colorSpace = TextureColorSpace::None;
-    ROCKS_PROPERTY() Vec2d redChromaticityCoordinate { 0.0, 0.0 };
-    ROCKS_PROPERTY()
-    Vec2d greenChromaticityCoordinate{0.0, 0.0};
-    ROCKS_PROPERTY()
-    Vec2d blueChromaticityCoordinate{0.0, 0.0};
-    ROCKS_PROPERTY()
-    Vec2d whiteChromaticityCoordinate{0.0, 0.0};
-    ROCKS_PROPERTY()
+    ROCKS_PROPERTY(Edit, Category = "Color Management")
+    TextureColorSpace colorSpace = TextureColorSpace::None;
+    ROCKS_PROPERTY(Edit, Category = "Color Management",
+                   ShowIf = "colorSpace == TextureColorSpace::Custom")
+    Vec2d redChromaticityCoordinate = Vec2d{0.0, 0.0};
+    ROCKS_PROPERTY(Edit, Category = "Color Management",
+                   ShowIf = "colorSpace == TextureColorSpace::Custom")
+    Vec2d greenChromaticityCoordinate = Vec2d{0.0, 0.0};
+    ROCKS_PROPERTY(Edit, Category = "Color Management",
+                   ShowIf = "colorSpace == TextureColorSpace::Custom")
+    Vec2d blueChromaticityCoordinate = Vec2d{0.0, 0.0};
+    ROCKS_PROPERTY(Edit, Category = "Color Management",
+                   ShowIf = "colorSpace == TextureColorSpace::Custom")
+    Vec2d whiteChromaticityCoordinate = Vec2d{0.0, 0.0};
+    ROCKS_PROPERTY(
+        Edit, Category = "Color Management",
+        EnableIf = "colorSpace != TextureColorSpace::None && colorSpace != TextureColorSpace::sRGB")
     TextureChromaticAdaptationMethod chromaticAdaptationMethod =
         TextureChromaticAdaptationMethod::Bradford;
 };
@@ -140,6 +148,19 @@ struct TextureStreamingMeta {
     ROCKS_PROPERTY() uint32 numOptionalMips = 0;
 };
 
+// 거리장 텍스처의 메타다(Rocks 확장 — AssetSystem 12.18 TP8). spread가 0이면 거리장이 아니다.
+// 거리장이면 플랫폼 데이터는 R16F 한 mip이고 크기는 (contentSizeX + 2·spread)×(contentSizeY +
+// 2·spread)다. 값은 texel 단위 부호 거리(안쪽 음수)이고, 원래 그림은 둘레 spread texel을 뺀 안쪽
+// contentSizeX×contentSizeY다. 예: UI 유리 모양은 안쪽 uv를 모양 rect에 잇고 여백까지 표본한다.
+ROCKS_STRUCT()
+struct TextureDistanceFieldMeta {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() uint32 spread = 0;
+    ROCKS_PROPERTY() uint32 contentSizeX = 0;
+    ROCKS_PROPERTY() uint32 contentSizeY = 0;
+};
+
 // 쿠킹 데이터다(UE FTexturePlatformData 대응 — 12.1절). 쿠킹 처리기(A5j)가 채우고 에디터
 // 패키지에서는 기본값이라 차이 저장이 생략한다. PixelFormat은 GraphicsTypes PixelFormat 번호다(저장
 // 형식 — 번호를 바꾸지 않는다, 12.8절). 검증 hook은 PixelFormat이 0(아직 없음)이거나 알려진 비압축
@@ -171,6 +192,8 @@ struct TexturePlatformData {
     ROCKS_PROPERTY() uint32 residentTailMips = 0;
     ROCKS_PROPERTY() TextureSamplerSettings sampler;
     ROCKS_PROPERTY() TextureStreamingMeta streaming;
+    // 거리장 메타다(12.18 TP8 — 거리장이 아니면 모두 0).
+    ROCKS_PROPERTY() TextureDistanceFieldMeta distanceField;
 };
 
 } // namespace rocks

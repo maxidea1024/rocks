@@ -4,6 +4,7 @@
 #include <Collision/CollisionProfileTable.h>
 #include <Config/CVarDefinition.h>
 #include <Base/Guid.h>
+#include <World/LevelPlacementSyncPurpose.h>
 #include <Core/Containers/HashMap.h>
 #include <Core/Math/Transform.h>
 #include <Core/Text/String.h>
@@ -16,6 +17,7 @@
 #include <World/Component.h>
 #include <World/EntityRef.h>
 #include <World/Level.h>
+#include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Subsystem.h>
 
 namespace rocks::config {
@@ -30,6 +32,7 @@ class ConstructionContext;
 class ObjectSlotHold;
 class WorldCreationPermit;
 class PhysicsScene;
+class NavigationSystem;
 class BodyMaterialResolver;
 class RenderLightScene;
 class World;
@@ -198,6 +201,48 @@ struct SpawnParams {
     }
 };
 
+// 앵커 frame이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.27절 PF6d2 — 중첩 prefab 경로
+// transform의 합성). 앵커를 가진 component의 월드 행렬 = 상대 × matrix × 앵커 × 부모 frame이다.
+// matrix는 행렬 곱이라 비균일 scale 아래 회전의 shear도 그대로 정확하고, components는 같은 사슬의
+// 성분별 합성(UE FTransform::Multiply — shear를 버린다)이라 WorldScale3D·WorldQuaternion 같은 성분
+// 값이 쓴다. 그래서 shear가 있는 frame 아래의 WorldScale3D·WorldQuaternion은 월드 행렬을 분해한
+// 값이 아니다 — 행렬을 쓰는 쪽(렌더)과 성분을 쓰는 쪽(물리·오디오 등)이 shear만큼 다를 수 있고,
+// 이는 부모 사슬의 성분별 합성과 같은 정책이다(UE와 같다). MakeComponentAnchorFrame으로 만든다(두
+// 값이 같은 사슬에서 온다). 기본값은 항등이다.
+struct ComponentAnchorFrame {
+    Mat4d matrix;
+    Transform components;
+    // 사슬이 비었거나 모두 항등이었다(World는 항목을 두지 않는다).
+    bool identity = true;
+};
+
+// chain(먼저 적용하는 것부터 — 중첩 prefab이면 가장 안쪽 경로 transform부터)의 앵커 frame이다.
+// 순수 함수라 어느 스레드에서나 부른다.
+//
+// 사용 예(경로 [N1, N2]의 frame — N2가 안쪽):
+//   const Transform chain[] = {n2Transform, n1Transform};
+//   auto frame = MakeComponentAnchorFrame(chain);
+//
+// 오류: 무효 Transform(비유한·단위가 아닌 rotation) InvalidArgument.
+ROCKS_WORLD_API Result<ComponentAnchorFrame>
+MakeComponentAnchorFrame(Span<const Transform> chain) noexcept;
+
+// 편입 구움(ActorAdoptTransform::Bake)의 합성이다: frame이 null이거나 항등이면
+// TryMultiply(relative, transform), 아니면 TryFromMatrix(M(relative) × frame.matrix ×
+// M(transform)). 편입과 편집기 저장의 중첩 root shear 검사(Docs/Design/Prefab 15.29.3절)가 같은
+// 판정을 쓴다. 순수 함수라 어느 스레드에서나 부른다. 항등 frame을 곱셈 길로 보내는 것은 판정을
+// 바꾸지 않는다(둘 다 행렬 곱을 분해한다 — 반올림만 다를 수 있다). 실패 코드는 늘 Unsupported로
+// 모은다(분해의 다른 코드를 넘기지 않는다).
+//
+// 사용 예(앵커 둔 root를 앵커 값으로 구울 수 있는지):
+//   auto frame = world.GetComponentAnchorFrame(root);
+//   auto baked = BakeAnchoredRelative(relative, &frame.Value(), anchor);
+//
+// 오류: 합성이 Transform으로 표현되지 않음(shear·비유한) Unsupported.
+ROCKS_WORLD_API Result<Transform> BakeAnchoredRelative(const Transform& relative,
+                                                       const ComponentAnchorFrame* frame,
+                                                       const Transform& transform) noexcept;
+
 // Actor 묶음 편입(World::AdoptActors)의 구간 하나다 — 묶음 Actor의 연속 구간이고 prefab 인스턴스
 // 하나에 해당한다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2절). hook은 구간 단위로 원자적이다.
 // 편입 구간의 transform을 최상위 root(부착 부모가 묶음 안에 없는 Actor root)에 쓰는 방식이다
@@ -205,11 +250,13 @@ struct SpawnParams {
 enum class ActorAdoptTransform : uint8 {
     // 쓰지 않는다(원형 relative 그대로).
     None,
-    // relative에 굽는다: relative = TryMultiply(relative, transform)(12.6절 — UE Child * Parent).
-    // shear면 편입이 Unsupported다.
+    // relative에 굽는다: relative = TryMultiply(relative, transform)(12.6절 — UE Child * Parent),
+    // Actor frame(ActorAdoptOptions::rootFrames)이 있으면 TryFromMatrix(M(relative) × frame.matrix
+    // × M(transform))이다. shear면 편입이 Unsupported다.
     Bake,
     // relative는 그대로 두고 앵커 = transform을 둔다(World::SetComponentAnchor와 같은 앵커 —
-    // 월드 행렬 = 상대 × 앵커 × 부모 frame, shear 실패 없음).
+    // 월드 행렬 = 상대 × frame × 앵커 × 부모 frame, shear 실패 없음). Actor frame이 있으면 앵커
+    // frame으로 둔다.
     Anchor
 };
 
@@ -262,6 +309,12 @@ struct ActorAdoptOptions {
     Span<const Guid> entityIds;
     // 구간들이다(actorCount 합 = Actor 수).
     Span<const ActorAdoptGroup> groups;
+    // 선택 — Actor마다(묶음 순서) 앵커 frame이다(Docs/Design/Prefab 15.27절 PF6d2 — 중첩 prefab
+    // 경로 합성). 비면 모두 항등, 아니면 길이 = Actor 수(다르면 InvalidArgument). 그 Actor의
+    // 최상위 root(부착 부모가 묶음 안에 없는 root)에만 쓰고 구간 transformMode가 Anchor면 앵커
+    // frame, Bake면 구움에 넣는다. None 구간에 항등이 아닌 frame이 있으면 InvalidArgument다(쓸 곳이
+    // 없는 frame을 조용히 버리지 않는다).
+    Span<const ComponentAnchorFrame> rootFrames;
     // 선택 — 주면 들어올 때 None으로 비우고, 실패에 세부 원인이 있으면 적는다.
     ActorAdoptFailure* failureCause = nullptr;
 };
@@ -291,8 +344,9 @@ struct LevelPlacementHooks {
                             void* user) noexcept = nullptr;
     // 그 타입의 새 원소(그 hook의 순서)를 out 끝에 더한다. null이면 그 타입 원소를 그대로 둔다(게임
     // World). 그 타입이 아닌 원소·빈 원소를 더하면 SyncLevelPlacements가 InvalidArgument다.
-    Result<void> (*sync)(World& world, ObjectHandle level, Array<InstancedStruct<>>& out,
-                         void* user) noexcept = nullptr;
+    // purpose는 SyncLevelPlacements가 받은 까닭 그대로다.
+    Result<void> (*sync)(World& world, ObjectHandle level, LevelPlacementSyncPurpose purpose,
+                         Array<InstancedStruct<>>& out, void* user) noexcept = nullptr;
     // 묶음을 풀 때까지 살아야 한다.
     void* user = nullptr;
 };
@@ -488,6 +542,18 @@ public:
         return physicsScene_;
     }
 
+    // 이 World의 내비게이션 접점이다(Docs/Design/Navigation 4.6절 NV2a — UE
+    // UWorld::GetNavigationSystem). Navigation 모듈의 NavigationWorldSubsystem이 꽂고, 없으면
+    // nullptr이다(내비게이션 없는 World).
+    NavigationSystem* GetNavigationSystem() const noexcept {
+        return navigationSystem_;
+    }
+
+    // 내비게이션 접점을 꽂거나(system) 뗀다(nullptr). 규칙은 SetPhysicsScene과 같다: Initialized·
+    // TearingDown에서만 받고 다른 상태는 InvalidArgument, 다른 접점이 꽂혀 있으면 AlreadyExists다.
+    // 접점은 뗄 때까지 살아 있어야 한다.
+    Result<void> SetNavigationSystem(NavigationSystem* system) noexcept;
+
     // 중력 Z(cm/s²)다(UE UWorld::GetGravityZ — Docs/Design/EngineRuntime 34.2절 ERD82): 물리 장면이
     // 있으면 그 설정 값(시뮬레이션 body와 같다), 없으면 DefaultGravityZ(−980). World 설정
     // override는 아직 없다. 물리 볼륨의 중력(PhysicsVolume::GravityZ)도 이 값이다(UE와 같다).
@@ -511,6 +577,14 @@ public:
     // bAllowSubstepping, PhysicsModule 7.1.17절) 정할 때 쓴다.
     bool InFixedSteps() const noexcept {
         return inFixedSteps_;
+    }
+
+    // Tick 안이고 이번 프레임의 Physics 고정 스텝 루프가 아직 끝나지 않았는지다(Tick 시작부터
+    // 루프 끝까지 참, Tick 밖은 거짓). 미룬 kinematic 갱신이 이번 프레임에 아직 반영될 구간이라,
+    // skeletal이 부모에서 전해진 이동을 미뤄도 되는지 볼 때 쓴다(PhysicsModule 9.9.6절 — UE
+    // PropagateFromParent deferral은 PrePhysics·StartPhysics tick 중만).
+    bool FramePhysicsPending() const noexcept {
+        return inTick_ && !framePhysicsDone_;
     }
 
     // 물리 장면 접점을 꽂거나(scene) 뗀다(nullptr). PhysicsWorldSubsystem만 부른다. World가
@@ -761,6 +835,11 @@ public:
     // 이름을 쓴다 — WE-D18).
     static constexpr StringView DuplicatedEntityDomain = "Rocks.World.DuplicatedEntity.v1";
 
+    // 레벨 에셋 복제의 배치 인스턴스 Guid 다시 발급 도메인이다(Docs/Design/Prefab/
+    // 11-Pf5Placement.ko.md 14.9절 — DeriveGuid(DuplicatedPlacementDomain, 새 AssetId, 옛 값),
+    // Entity ID와 다른 공간). 형식을 바꾸면 새 판 이름을 쓴다.
+    static constexpr StringView DuplicatedPlacementDomain = "Rocks.World.DuplicatedPlacement.v1";
+
     // EntityRef subPath의 이름 구분자와 Actor 아래 경로의 최대 깊이다(MakeEntityRef — 더 깊으면
     // InvalidArgument).
     static constexpr StringView EntityRefPathSeparator = ".";
@@ -867,6 +946,24 @@ public:
 
     // 엔진 단계 자리를 비운다(비어 있어도 성공).
     void ClearEngineStage(EngineStage stage) noexcept;
+
+    // 외부 물리 관찰자를 둔다(ScriptRuntime 15장 19.9절 f3-D4 — 하나, null이면 끈다). World는
+    // 스크립트를 모른다: 컴포넌트 overlap 시작·끝과 hit 이벤트를 발행한 바로 뒤, 그 이벤트와 같은
+    // 조건으로 쌍의 양쪽마다 ExternalPhysicsNotice를 넘긴다. 관찰자는 값을 복사만 한다(그 자리에서
+    // 스크립트를 부르지 않는다).
+    //   world.SetExternalPhysicsObserver(&OnPhysicsNotice, this);   // Initialize
+    //   world.SetExternalPhysicsObserver(nullptr, nullptr);         // Deinitialize
+    void SetExternalPhysicsObserver(ExternalPhysicsObserver observer, void* context) noexcept {
+        physicsObserver_ = observer;
+        physicsObserverContext_ = context;
+    }
+
+    // 관찰자가 있으면 notice를 넘긴다(물리 이벤트 발행 자리 — PrimitiveComponent).
+    void NotifyExternalPhysics(const ExternalPhysicsNotice& notice) noexcept {
+        if (physicsObserver_ != nullptr) {
+            physicsObserver_(physicsObserverContext_, notice);
+        }
+    }
 
     // --- 진단(Docs/Design/EngineRuntime 22.1절) ---
 
@@ -1036,8 +1133,11 @@ public:
     // 사용 예(Prefab 모듈의 원형별 장부):
     //   if (auto bound = world.BindActorLedger(&PrefabWorld::OnRelease, this); !bound) { ... }
     //
-    // 오류: 종료 이후 ShuttingDown, hook 안 Busy, null release InvalidArgument, 이미 묶임
-    // AlreadyExists.
+    // WorldSubsystem Initialize 구간(그 hook 깊이)에서는 묶을 수 있다(Subsystem이 장부 주인을
+    // 쥔다).
+    //
+    // 오류: 종료 이후 ShuttingDown, hook 안 Busy(Subsystem Initialize 구간 자체는 제외 — 그 안의 더
+    // 깊은 hook은 Busy), null release InvalidArgument, 이미 묶임 AlreadyExists.
     Result<void> BindActorLedger(ActorLedgerRelease release, void* user) noexcept;
 
     // 장부를 푼다: 모든 레코드의 두 칸을 0으로 하고(통지 없음) 묶음을 지운다. 묶지 않았으면
@@ -1067,6 +1167,27 @@ public:
     // Mobility 위반(시작한 게임 World의 Static·Stationary — 이동과 같다) InvalidArgument, 할당
     // 실패 OutOfMemory(바뀌지 않음).
     Result<void> SetComponentAnchor(ObjectHandle component, const Transform& anchor) noexcept;
+
+    // component에 앵커 anchor와 앵커 frame frame을 함께 둔다(Docs/Design/Prefab 15.27절 PF6d2 —
+    // 월드 행렬 = 상대 × frame.matrix × 앵커 × 부모 frame). 항등 frame이면 frame을 지운다. 앵커만
+    // 바꾸는 SetComponentAnchor(s)는 frame을 그대로 두고, ClearComponentAnchor·AttachTo·부모 있는
+    // Detach는 frame도 지운다. 편집기가 원형에서 붙어 있던 중첩 prefab root를 인스턴스에서 뗄 때
+    // 그 노드 경로 frame(Prefab MakePrefabPathAnchorFrame — 붙어 있던 root는 앵커가 없어 읽을
+    // frame이 없다)을 두는 길이다. Game 스레드에서 부른다.
+    //
+    // 사용 예(frame = 그 노드 경로 frame):
+    //   if (auto anchored = world.SetComponentAnchor(root, instance, frame); !anchored) {
+    //       return anchored;
+    //   }
+    //
+    // 오류: frame 계약 위반(identity인데 값이 항등 아님은 검사하지 않는다 —
+    // MakeComponentAnchorFrame 으로 만든다)과 그 밖은 SetComponentAnchor와 같다.
+    Result<void> SetComponentAnchor(ObjectHandle component, const Transform& anchor,
+                                    const ComponentAnchorFrame& frame) noexcept;
+
+    // component의 앵커 frame이다(앵커는 있는데 frame이 없으면 항등). 오류: 앵커 없음·레코드 없음
+    // NotFound.
+    Result<ComponentAnchorFrame> GetComponentAnchorFrame(ObjectHandle component) const noexcept;
 
     // components 모두에 같은 앵커 anchor를 둔다(추적 프리팹 인스턴스 배치 이동 — Docs/Design/
     // Prefab 14.6절). 먼저 모두 검사하고(레코드·파괴 대기·SceneComponent·Mobility) 표를 바꾼 뒤
@@ -1178,8 +1299,27 @@ public:
     // 오류: 배치 hook 안 Busy, 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패.
     Result<uint32> SpawnLevelPlacements(ObjectHandle level) noexcept;
 
+    // level의 펼친 노드 참조 행(Level expandedReferences — Docs/Design/Prefab/11-Pf5Placement.ko.md
+    // 14.8절)으로 weak 값을 되살리고 행을 비운다(레벨 편입·배치 펼치기 뒤 — LevelAssets
+    // AdoptLevelBody가 부른다). 행마다 Resolve(대상, level)이 객체를 찾으면 referrer의 경로 자리에
+    // PathRestoreWeakReference로 쓴다(ReadOnly 허용·setter·변경 통지 없음 — 로드 fixup). 대상이
+    // 없으면 (배치 override로 지운 노드·원형에서 사라진 노드·펼치지 못한 배치) 그 자리를 null로
+    // 두고 고아로 센다: 로그 PrefabPlacementReferenceOrphaned — 편집 Warning, cooked면 Error(쿠킹이
+    // 일관성을 보장해야 한다). referrer가 null이거나 경로가 잘못됐거나 쓰기가 실패하면(스키마가
+    // 바뀐 경로 등) Error 로그 뒤 고아로 센다. 고아는 이 함수의 오류가 아니다.
+    //
+    // 오류: 이 World의 Level이 아님 StaleHandle, 파괴 대기 Destroyed, 할당 실패 OutOfMemory. 오류면
+    // 행은 Level에 그대로 남는다(그때까지 되살린 자리는 쓴 채다).
+    //
+    // 사용 예:
+    //   auto applied = world.ApplyLevelExpandedReferences(level, cookedLoad);
+    //   if (applied) { orphaned = applied.Value().orphaned; }
+    Result<LevelExpandedReferenceResult> ApplyLevelExpandedReferences(ObjectHandle level,
+                                                                      bool cooked) noexcept;
+
     // level의 배치 기록을 다시 만든다(레벨 저장 직전 — LevelAssetsEditor SaveLevel·SaveLevelCopy가
-    // 부른다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
+    // purpose Save로, Tryout 복제 직전 SyncLevelsForTryout이 Tryout으로 부른다 — hook에 그대로
+    // 넘긴다). sync가 묶인 타입은 hook이 낸 새 원소로, 나머지 타입(sync 없음·hook 없음·빈 원소)은
     // 앞 원소 그대로 두고 타입 TypeId 순(같은 타입 안은 hook 순서·앞 순서)으로 이어
     // SetLevelPlacements한다. sync가 묶인 타입이 하나도 없으면 아무것도 하지 않는다.
     //
@@ -1189,7 +1329,8 @@ public:
     // Level을 파괴 요청한 경우 포함), hook 오류는 그 오류, hook이 다른 타입·빈 원소를 냄
     // InvalidArgument(Error 로그 — 계약 위반), 원소 수 한도 CapacityExceeded, 할당 실패. 실패하면
     // 배치 기록은 그대로다.
-    Result<void> SyncLevelPlacements(ObjectHandle level) noexcept;
+    Result<void> SyncLevelPlacements(ObjectHandle level,
+                                     LevelPlacementSyncPurpose purpose) noexcept;
 
     // 이 World에 레코드가 있는 Level인지다(파괴 대기 포함).
     bool HasLevel(ObjectHandle level) const noexcept;
@@ -1510,8 +1651,15 @@ private:
 
     // component 앵커다(없으면 null — SceneComponent 월드 행렬 계산이 anchored_일 때 부른다).
     const Transform* FindComponentAnchor(ObjectHandle component) const noexcept;
+    // component 앵커 frame이다(없으면 null — 항등).
+    const ComponentAnchorFrame* FindComponentAnchorFrame(ObjectHandle component) const noexcept;
+    // 앵커 항목과 frame 항목을 지운다(할당하지 않는다).
+    void EraseComponentAnchor(uint32 slot) noexcept;
     // 앵커 대상의 레코드 검사다(레코드 없음 InvalidArgument, 파괴 대기 Destroyed).
     Result<void> CheckComponentAnchorRecord(ObjectHandle component) const noexcept;
+    // 앵커를 둘 수 있는 대상인지다 — 레코드 검사에 SceneComponent·Mobility(이동과 같은 검사)를
+    // 더한다(SceneComponent 아님 InvalidArgument).
+    Result<void> CheckComponentAnchorTarget(ObjectHandle component) noexcept;
 
     // World가 만든 Component의 레코드다(componentRecords_). Component 객체가 World API 밖에서
     // 파괴되면 객체를 읽을 수 없으므로 정리에 필요한 것을 World 쪽에 둔다.
@@ -1607,6 +1755,12 @@ private:
     Result<ObjectHandle> CreateLevelInternal(StringView name, bool persistent) noexcept;
     LevelRecord* FindLevelRecord(ObjectHandle level) noexcept;
     const LevelRecord* FindLevelRecord(ObjectHandle level) const noexcept;
+    // level 안의 저장 값 entity Actor다(레벨 인스턴스면 인스턴스 Guid로 결합한 ID — 그 Level의
+    // Actor가 아니면 null). Resolve의 첫 단계이고 펼친 노드 참조 행 되살리기는 이것만 쓴다(행은
+    // 정의상 같은 Level이다 — Prefab 14.8절).
+    ObjectHandle FindLevelEntity(Guid entity, ObjectHandle level) const noexcept;
+    // actor 아래로 path(subPath — '.'로 이은 이름)를 이름마다 내려간 객체다(없으면 null).
+    ObjectHandle DescendEntityPath(ObjectHandle actor, StringView path) noexcept;
     // 배치 기록 API의 Level 검사다(모름 StaleHandle, 파괴 대기 Destroyed —
     // WorldLevelPlacements.cpp).
     Result<void> CheckPlacementLevel(ObjectHandle level) const noexcept;
@@ -1975,6 +2129,9 @@ private:
                                ObjectHandle newParent) noexcept;
     Result<void> RunEngineStage(EngineStage stage, TickPhase phase,
                                 const TickPhaseFrame& frame) noexcept;
+    // 물리 장면의 미룬 kinematic 갱신을 꺼내 컴포넌트마다 반영시킨다(UE StartFrame의
+    // UpdateKinematicsOnDeferredSkelMeshes — PhysicsModule 9.9.6절).
+    void FlushDeferredKinematicUpdates() noexcept;
     static void CloseOuterSubsystems(World& world) noexcept;
     // Spawn 인자 Transform을 root에 쓴다(FinishSpawning — UE MultiplyWithRoot).
     Result<void> ApplySpawnTransform(ObjectHandle actor) noexcept;
@@ -2084,6 +2241,9 @@ private:
     // Component 앵커다(슬롯 번호 → 앵커 Transform — SetComponentAnchor, Docs/Design/Prefab 14.6절).
     // 앵커를 가진 Component만 항목이 있고, Component 레코드를 뺄 때 같이 뺀다.
     HashMap<uint32, Transform> componentAnchors_;
+    // Component 앵커 frame이다(슬롯 번호 → 항등이 아닌 frame — Docs/Design/Prefab 15.27절 PF6d2).
+    // componentAnchors_에 항목이 있는 Component만 가지며 앵커와 함께 지운다.
+    HashMap<uint32, ComponentAnchorFrame> componentAnchorFrames_;
     // AddComponent 이름의 Actor별 타입별 다음 번호다(Actor 슬롯 번호 → 타입마다 한 칸 — Prefab
     // 10.7절). AddComponent를 쓴 Actor만 항목을 가진다(1M Actor 기록이 칸을 따로 지지 않게).
     // Actor 기록을 뺄 때 같이 뺀다. 타입 수가 작아 칸 찾기는 선형 탐색이다.
@@ -2099,17 +2259,25 @@ private:
     config::ConfigContext* settings_ = nullptr;
     // 물리 장면 접점이다(빌림 — PhysicsWorldSubsystem이 소유).
     PhysicsScene* physicsScene_ = nullptr;
+    // 내비게이션 접점이다(빌림 — NavigationWorldSubsystem이 소유).
+    NavigationSystem* navigationSystem_ = nullptr;
     // body 물리 재질 해석 접점이다(빌림 — BodyMaterialResolverSubsystem이 소유).
     BodyMaterialResolver* bodyMaterialResolver_ = nullptr;
     // 광원 렌더 장면 접점이다(빌림 — RenderSceneSubsystem이 소유).
     RenderLightScene* renderLightScene_ = nullptr;
     // Physics 단계의 고정 스텝 루프 안이다(InFixedSteps).
     bool inFixedSteps_ = false;
+    // 이번 Tick의 Physics 고정 스텝 루프가 끝났다(FramePhysicsPending).
+    bool framePhysicsDone_ = false;
     cvar::CVarScopeId cvarScope_{};
     CollisionProfileTable collisionProfiles_;
     StepPlan lastStep_;
     WorldState state_ = WorldState::Created;
     uint32 hookDepth_ = 0;
+    // Subsystem Initialize 구간의 hook 깊이다(그 밖이면 0 — BindActorLedger가 이 깊이를 허용한다).
+    // 예외는 Initialize만을 위한 것이다: 실패 되돌림의 Deinitialize도 같은 깊이에서 돌지만 장부를
+    // 묶지 않는다(풀기만 한다 — UnbindActorLedger는 hook 안에서도 된다).
+    uint32 subsystemInitHookDepth_ = 0;
     bool inTick_ = false;
     bool gcPending_ = false;
     bool destroyedDuringCycle_ = false;
@@ -2156,6 +2324,9 @@ private:
     Array<TickPoint> tickDeclarationStack_{allocator_};
     EngineStageSlot engineStages_[EngineStageCount];
     uint32 engineStageFailures_ = 0;
+    // 외부 물리 관찰자와 그 context다(SetExternalPhysicsObserver).
+    ExternalPhysicsObserver physicsObserver_ = nullptr;
+    void* physicsObserverContext_ = nullptr;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
     // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).

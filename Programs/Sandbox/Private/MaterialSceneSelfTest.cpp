@@ -2,6 +2,11 @@
 
 #include "ForwardLightingReference.h"
 #include "MaterialSceneAmbientOcclusion.h"
+#include "MaterialSceneCoverage.h"
+#include "MaterialSceneDecals.h"
+#include "MaterialSceneMsaa.h"
+#include "MaterialSceneShadingModels.h"
+#include "MaterialSceneTransmission.h"
 
 #include "CookedSelfTestShaders.h"
 #include "SandboxGame.h"
@@ -37,8 +42,10 @@
 #include <Material/Material.generated.h>
 #include <Material/EngineMaterialIds.h>
 #include <Material/Material.h>
+#include <Material/MaterialReferenceTables.h>
 #include <Meta/GeneratedType.h>
 #include <Object/ObjectRegistry.h>
+#include <Platform/Clock.h>
 #include <RenderBase/BuiltinResources.h>
 #include <RenderBase/CookedTexture.h>
 #include <RenderBase/EngineShaderHost.h>
@@ -49,12 +56,15 @@
 #include <RenderGraph/GraphResourcePool.h>
 #include <RenderGraph/RenderGraph.h>
 #include <Renderer/GBufferEncoding.h>
+#include <Renderer/MsaaResolve.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/RendererGpu.h>
 #include <Renderer/ShadowSetup.h>
+#include <RendererShaders/RendererShaderTypes.h>
 #include <Task/WorkerScheduler.h>
 #include <Texture/Texture.generated.h>
 #include <Texture/Texture.h>
+#include <WorldIntegration/Materials/MaterialProfileTable.h>
 #include <WorldIntegration/Textures/PlatformTextureSource.h>
 #include <stdio.h>
 #include <string.h>
@@ -101,33 +111,83 @@ enum class TestMaterial : uint8 {
     // 화면 AO 소비 대조(RS7c1 30.4절 개정 121 — DefaultLit, AO 0.5·specular 0·metallic 0, 끝의 두
     // 프레임만 장면 E 벽에 쓴다).
     LitOccluded,
+    // deferred decal 셋(RS7d2b 30.5절 — 끝의 decal 프레임만 장면 E 벽에 쓴다).
+    DecalBaseColor,
+    DecalNormalRoughness,
+    DecalEmissive,
+    // AO decal(RS7d4 30.5절 — 끝의 AO decal 프레임만 장면 E 벽에 쓴다).
+    DecalOcclusion,
+    // masked coverage(RS8c1 31.10절 — Unlit, alpha to coverage, mask = U, 장면 F만 쓴다).
+    MaskedCoverage,
+    // GBuffer D 모델 넷(RS9a1 32.3절 — 불투명 단면, 장면 G만 쓴다).
+    ClearCoat,
+    Subsurface,
+    TwoSidedFoliage,
+    Cloth,
+    // subsurface profile 넷(RS9b1b4b 32.6.12절 — 장면 I만 쓴다): profile A(SP_SkinDefault),
+    // profile B(SP_SkinCustom), profile 없음, opacity 0.05인 profile A(문턱 이하).
+    ProfileSkinDefault,
+    ProfileSkinCustom,
+    ProfileNone,
+    ProfileBelowThreshold,
+    // opacity 1 반투명 profile A(RS9b2b3 32.6.17절 — 장면 I만 쓴다).
+    ProfileTranslucent,
+    // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
+    // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
+    ClearCoatBottomNormal,
+    ClearCoatNoBottomNormal,
     Count
 };
 
 constexpr uint32 TestMaterialCount = static_cast<uint32>(TestMaterial::Count);
-constexpr const char* MaterialPaths[TestMaterialCount] = {"/Game/Materials/M_UnlitConstant",
-                                                          "/Game/Materials/M_UnlitTexture",
-                                                          "/Game/Materials/M_Masked",
-                                                          "/Game/Materials/M_TwoSided",
-                                                          "/Game/Materials/M_Wpo",
-                                                          "/Game/Materials/M_Pdo",
-                                                          "/Game/Materials/M_SharedSampler",
-                                                          "/Game/Materials/M_SharedSamplerClamp",
-                                                          "/Game/Materials/M_LitConstant",
-                                                          "/Game/Materials/M_Translucent",
-                                                          "/Game/Materials/M_Additive",
-                                                          "/Game/Materials/M_Modulate",
-                                                          "/Game/Materials/M_AlphaComposite",
-                                                          "/Game/Materials/M_Refraction2D",
-                                                          "/Game/Materials/M_RefractionIor",
-                                                          "/Game/Materials/M_LitOccluded"};
+// 쿠킹 콘텐츠마다 읽는 시험 머티리얼 범위다(TestContent는 처음부터, ClearCoat 아래 법선 콘텐츠는
+// 끝의 둘).
+constexpr uint32 TestContentMaterialEnd = static_cast<uint32>(TestMaterial::ClearCoatBottomNormal);
+constexpr uint32 ClearCoatNormalMaterialBegin = TestContentMaterialEnd;
+constexpr const char* MaterialPaths[TestMaterialCount] = {
+    "/Game/Materials/M_UnlitConstant",
+    "/Game/Materials/M_UnlitTexture",
+    "/Game/Materials/M_Masked",
+    "/Game/Materials/M_TwoSided",
+    "/Game/Materials/M_Wpo",
+    "/Game/Materials/M_Pdo",
+    "/Game/Materials/M_SharedSampler",
+    "/Game/Materials/M_SharedSamplerClamp",
+    "/Game/Materials/M_LitConstant",
+    "/Game/Materials/M_Translucent",
+    "/Game/Materials/M_Additive",
+    "/Game/Materials/M_Modulate",
+    "/Game/Materials/M_AlphaComposite",
+    "/Game/Materials/M_Refraction2D",
+    "/Game/Materials/M_RefractionIor",
+    "/Game/Materials/M_LitOccluded",
+    "/Game/Materials/M_DecalBaseColor",
+    "/Game/Materials/M_DecalNormalRoughness",
+    "/Game/Materials/M_DecalEmissive",
+    "/Game/Materials/M_DecalOcclusion",
+    "/Game/Materials/M_MaskedCoverage",
+    "/Game/Materials/M_ClearCoat",
+    "/Game/Materials/M_Subsurface",
+    "/Game/Materials/M_TwoSidedFoliage",
+    "/Game/Materials/M_Cloth",
+    "/Game/Materials/M_ProfileSkinDefault",
+    "/Game/Materials/M_ProfileSkinCustom",
+    "/Game/Materials/M_ProfileNone",
+    "/Game/Materials/M_ProfileBelowThreshold",
+    "/Game/Materials/M_ProfileTranslucent",
+    "/Game/Materials/M_ClearCoatBottomNormal",
+    "/Game/Materials/M_ClearCoatNoBottomNormal"};
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
 constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
-    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f}};
+    {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}};
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -135,6 +195,9 @@ constexpr double LitBaseColor[3] = {0.8, 0.5, 0.3};
 constexpr double LitMetallic = 0.25;
 constexpr double LitRoughness = 0.45;
 constexpr double LitSpecular = 0.5;
+// DefaultLit 표면 GBuffer 왕복의 ClearCoat 아래 법선 설정이다(DefaultLit은 D를 쓰지 않아 설정과
+// 무관하다 — 32.4절 RS9a2, EncodeGBuffer·DecodeGBuffer는 설정을 늘 받는다).
+constexpr bool DefaultLitBottomNormal = false;
 
 // M_Wpo의 world position offset(cm)이다.
 constexpr double WpoOffsetZ = 20.0;
@@ -499,6 +562,19 @@ struct PixelReference {
     double cameraDistance = 0.0;
 };
 
+// 픽셀 (x, y) 중심을 지나는 광선이다(카메라 상대 translated world — near 평면의 점과 그 너머 방향).
+void PixelCenterRay(const render::RenderView& view, int32 x, int32 y, Vec3d& origin,
+                    Vec3d& direction) noexcept {
+    const double ndcX = (x + 0.5) / view.renderSize.x * 2.0 - 1.0;
+    const double ndcY = 1.0 - (y + 0.5) / view.renderSize.y * 2.0;
+    const Vec4d nearClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
+    const Vec4d midClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
+    const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w, nearClip.z / nearClip.w);
+    const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w, midClip.z / midClip.w);
+    origin = view.viewToTranslatedWorld.TransformPoint(nearView);
+    direction = view.viewToTranslatedWorld.TransformVector(midView - nearView);
+}
+
 // unlitTexture는 M_UnlitTexture가 묶은 텍스처의 사분면 색이다(교체 전 체커, 교체 뒤 CheckerAlt).
 void ReferenceScene(const render::RenderView& view, Span<const SceneInstance> instances,
                     const float (&unlitTexture)[4][3], Array<PixelReference>& out) noexcept {
@@ -509,16 +585,9 @@ void ReferenceScene(const render::RenderView& view, Span<const SceneInstance> in
         for (int32 x = 0; x < width; ++x) {
             PixelReference& pixel = out[static_cast<usize>(y) * width + x];
             pixel = PixelReference{};
-            const double ndcX = (x + 0.5) / view.renderSize.x * 2.0 - 1.0;
-            const double ndcY = 1.0 - (y + 0.5) / view.renderSize.y * 2.0;
-            const Vec4d nearClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 1.0, 1.0));
-            const Vec4d midClip = view.clipToView.TransformVector4(Vec4d(ndcX, ndcY, 0.5, 1.0));
-            const Vec3d nearView(nearClip.x / nearClip.w, nearClip.y / nearClip.w,
-                                 nearClip.z / nearClip.w);
-            const Vec3d midView(midClip.x / midClip.w, midClip.y / midClip.w,
-                                midClip.z / midClip.w);
-            const Vec3d origin = view.viewToTranslatedWorld.TransformPoint(nearView);
-            const Vec3d direction = view.viewToTranslatedWorld.TransformVector(midView - nearView);
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
             Hit best;
             for (usize index = 0; index < instances.Size(); ++index) {
                 const SceneInstance& instance = instances[index];
@@ -741,8 +810,19 @@ int8 SnormByte(double value) noexcept {
     return static_cast<int8>(math::Round(clamped * 127.0));
 }
 
+// 면 법선(local)의 tangent다: X 축을 면에 투영한다(면이 X 축에 가까우면 Y 축). 면 안 모든 정점이
+// 같은 값이라 보간해도 그대로이고, 큐브·평면 면에서는 축 벡터라 Byte4Snorm에 정확히 들어간다 —
+// CPU 참조가 tangent 공간 머티리얼 법선(ClearCoat 아래 법선, 32.4절 RS9a2)을 같은 기저로 world로
+// 바꾼다.
+Vec3d FaceTangent(const Vec3d& normal) noexcept {
+    constexpr double AxisLimit = 0.9;
+    const Vec3d axis =
+        math::Abs(normal.x) < AxisLimit ? Vec3d(1.0, 0.0, 0.0) : Vec3d(0.0, 1.0, 0.0);
+    return (axis - normal * Dot(axis, normal)).NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+}
+
 // 머티리얼 pass용 메시다(21.5절 location 표): 위치·UV는 내장 정점 버퍼(stride 36, offset 0·12),
-// tangent·법선은 따로 만든 Byte4Snorm 버퍼(면 법선, tangent는 면 위 한 축 — w = 1), 색은 없다(공용
+// tangent·법선은 따로 만든 Byte4Snorm 버퍼(면 법선, tangent는 FaceTangent — w = 1), 색은 없다(공용
 // 기본 stream 흰색).
 struct MaterialMesh {
     render::RenderHandle vertices;
@@ -771,7 +851,7 @@ Result<void> MakeMaterialMesh(graphics::Device& device, render::RenderHandleTabl
         const Vec3d e1 = PositionOf(data.vertices[data.indices[index + 1]]) - a;
         const Vec3d e2 = PositionOf(data.vertices[data.indices[index + 2]]) - a;
         const Vec3d normal = (Cross(e1, e2) * frontSign).NormalizedOr(Vec3d(0.0, 0.0, 1.0));
-        const Vec3d tangent = e1.NormalizedOr(Vec3d(1.0, 0.0, 0.0));
+        const Vec3d tangent = FaceTangent(normal);
         for (usize corner = 0; corner < 3; ++corner) {
             uint8* bytes = basis.Data() + static_cast<usize>(data.indices[index + corner]) * 8;
             const int8 values[8] = {
@@ -853,7 +933,8 @@ Result<render::RenderHandle> UploadTexture(graphics::Device& device,
     auto upload =
         render::PrepareCookedTexture(allocator, converted.source, device, handle.Value(), &issue);
     if (!upload) {
-        printf("    texture upload rejected: %s\n", render::CookedTextureIssueName(issue));
+        printf("    texture upload rejected: %s (%s)\n", render::CookedTextureIssueName(issue),
+               graphics::PixelFormatName(converted.source.format));
         AbandonHandle(handles, handle.Value());
         return Result<render::RenderHandle>::Failure(upload.Error());
     }
@@ -890,6 +971,16 @@ void RetireHandle(graphics::Device& device, render::RenderHandleTable& handles,
 // 장면 실행
 // ---------------------------------------------------------------------------------------------
 
+// 시험 머티리얼 하나의 profile 칸을 담는 고정 배열 크기다(지금 시험 머티리얼은 칸이 많아야 하나 —
+// 이 크기를 넘는 머티리얼은 로드 실패로 알린다).
+constexpr uint32 MaxTestMaterialProfiles = 4;
+
+// 쿠킹 콘텐츠에서 읽은 subsurface profile 하나다(에셋 id와 설정 값 복사).
+struct LoadedProfile {
+    AssetId asset;
+    material::SubsurfaceProfileSettings settings;
+};
+
 // 읽어 들인 머티리얼과 텍스처다(엔진 에셋 런타임 — lease가 상주를 붙잡는다).
 struct LoadedContent {
     explicit LoadedContent(Allocator& allocator) noexcept
@@ -908,10 +999,28 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
-                                           Array<render::RenderTextureRef>(allocator)} {
-        static_assert(TestMaterialCount == 16, "LoadedContent initializes one array per material");
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator)},
+          profiles(allocator), profileAdds(allocator) {
+        static_assert(TestMaterialCount == 32, "LoadedContent initializes one array per material");
     }
 
+    // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
     const Material* materials[TestMaterialCount] = {};
     // 엔진 기본 머티리얼(EngineDefaultSurfaceMaterialId — /Engine 마운트, 모든 쿠킹에 든다)이다.
     const Material* engineDefault = nullptr;
@@ -919,6 +1028,20 @@ struct LoadedContent {
     Array<render::RenderTextureRef> textureRefs[TestMaterialCount];
     // 교체 텍스처(T_MaterialCheckerAlt)다 — 둘째 장면 packet이 M_UnlitTexture에 넣는다.
     render::RenderTextureRef swapTexture;
+    // 머티리얼들이 쓰는 subsurface profile이다(Renderer 32.6.12절 — 에셋마다 하나, 머티리얼 순으로
+    // 처음 나온 차례, 렌더러 id는 SlotHandle{위치, 1}). 월드 경로(MaterialRenderCache)와 같은
+    // 규칙으로 푼다(ResolveMaterialReferenceTables·BuildMaterialProfileTable).
+    Array<LoadedProfile> profiles;
+    // 장면 packet마다 머티리얼 추가와 함께 싣는 profile 추가다(settings는 profiles를 가리킨다 —
+    // profiles를 다 채운 뒤 만든다). profile 머티리얼은 같은 packet까지 그 profile이 추가되어야
+    // 받아들여진다.
+    Array<render::RenderSubsurfaceProfileAdd> profileAdds;
+    // 머티리얼의 artifact 주인 번호 공간 순 profile id와 수다(FillMaterialAdds가 desc에 준다).
+    render::RenderSubsurfaceProfileId profileIds[TestMaterialCount][MaxTestMaterialProfiles] = {};
+    uint32 profileCounts[TestMaterialCount] = {};
+    // 프로젝트 쿠킹 매니페스트의 ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — 렌더러
+    // RendererGpuDesc에 그대로 넘긴다).
+    bool clearCoatBottomNormal = false;
 };
 
 material::MaterialTextureExtent TextureExtentOf(void* user,
@@ -943,10 +1066,73 @@ render::RenderMaterialId MaterialIdOf(TestMaterial material) noexcept {
 // 엔진 기본 머티리얼의 렌더 id다(시험 머티리얼 다음 index).
 constexpr render::RenderMaterialId EngineDefaultMaterialId{SlotHandle{TestMaterialCount, 1}};
 
-// 화면 AO 프레임 수다(30.4절 RS7c1·개정 121): 품질 50의 level 3·1, 품질 100(level 3·셰이더 품질 4),
-// 품질 10(level 1·셰이더 품질 1), 벽을 M_LitOccluded로 바꾸고 광원을 뺀 장면의 기본 설정(level 2 —
-// min·곱 구별).
-constexpr uint32 AmbientOcclusionFrameCount = 5;
+// TestContent의 subsurface profile 수다(SP_SkinDefault·SP_SkinCustom — 장면 I).
+constexpr usize TestContentProfileCount = 2;
+
+// LoadedContent::profiles 위치의 렌더러 profile id다.
+render::RenderSubsurfaceProfileId ProfileIdAt(usize position) noexcept {
+    return render::RenderSubsurfaceProfileId{SlotHandle{static_cast<uint32>(position), 1}};
+}
+
+// 머티리얼 object(시험 머티리얼 index)의 profile 표를 월드 경로와 같은 규칙으로 풀어
+// content.profiles(에셋마다 하나)와 그 머티리얼의 profile id에 넣는다(Renderer 32.6.12절). 실패는
+// 원인을 찍고 거짓이다(풀기 실패, override — 시험 머티리얼은 Material이라 없다, 칸 수 상한, 할당).
+// 에셋 Registry 접근 범위 안에서 부른다.
+bool LoadMaterialProfiles(ObjectRegistry& registry, const ObjectAccessContext& access,
+                          ObjectHandle object, Allocator& allocator, uint32 index,
+                          LoadedContent& content) noexcept {
+    MaterialReferenceTables tables(allocator);
+    MaterialProfileTable table(allocator);
+    if (auto resolved = ResolveMaterialReferenceTables(registry, access, object, tables);
+        !resolved) {
+        printf("    material %s reference tables failed to resolve (%s)\n", MaterialPaths[index],
+               ErrorCodeName(resolved.Error()));
+        return false;
+    }
+
+    if (auto built = BuildMaterialProfileTable(registry, access, tables.subsurfaceProfiles.View(),
+                                               object, table);
+        !built) {
+        printf("    material %s profile table failed to build (%s)\n", MaterialPaths[index],
+               ErrorCodeName(built.Error()));
+        return false;
+    }
+
+    if (!table.overrideProfile.IsNull() || table.assets.Size() > MaxTestMaterialProfiles) {
+        printf("    material %s has %zu profile slots (override %s) - the test host takes at most "
+               "%u and no override\n",
+               MaterialPaths[index], table.assets.Size(),
+               table.overrideProfile.IsNull() ? "none" : "set", MaxTestMaterialProfiles);
+        return false;
+    }
+
+    for (usize slot = 0; slot < table.assets.Size(); ++slot) {
+        usize position = 0;
+        while (position < content.profiles.Size() &&
+               content.profiles[position].asset != table.assets[slot]) {
+            ++position;
+        }
+
+        if (position == content.profiles.Size() && !content.profiles.TryPushBack(LoadedProfile{
+                                                       table.assets[slot], table.settings[slot]})) {
+            printf("    material %s profile list could not grow\n", MaterialPaths[index]);
+            return false;
+        }
+
+        content.profileIds[index][slot] = ProfileIdAt(position);
+    }
+
+    content.profileCounts[index] = static_cast<uint32>(table.assets.Size());
+    return true;
+}
+
+// 화면 AO 프레임 수다(30.4절 RS7c1·개정 121·RS7c3): 품질 50의 level 3·1, 품질 100(level 3·셰이더
+// 품질 4), 품질 10(level 1·셰이더 품질 1), 기본 설정 + GTAO 두 프레임(Deferred만 — Forward+ view는
+// GTAO 요청을 보지 않고 SSAO다. 첫째는 앞이 SSAO라 흰 이력, 둘째는 첫째 시간 필터 출력이 이력 —
+// RS7c3b), 벽을 M_LitOccluded로 바꾸고 광원을 뺀 장면의 기본 설정(level 2 — min·곱 구별).
+constexpr uint32 AmbientOcclusionFrameCount = 7;
+constexpr uint32 AmbientOcclusionGtaoFrame = 4;
+constexpr uint32 AmbientOcclusionGtaoHistoryFrame = 5;
 constexpr uint32 AmbientOcclusionOccludedFrame = AmbientOcclusionFrameCount - 1;
 constexpr float AmbientOcclusionHighQuality = 100.0f;
 constexpr float AmbientOcclusionLowQuality = 10.0f;
@@ -1129,14 +1315,20 @@ struct SceneRun {
           ambientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator)},
           ambientOcclusionBaseline(allocator), ambientOcclusionOccludedBaseline(allocator),
           forwardAmbientOcclusion{
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
+              AmbientOcclusionFrameReadback(allocator), AmbientOcclusionFrameReadback(allocator),
               AmbientOcclusionFrameReadback(allocator)},
           forwardAmbientOcclusionBaseline(allocator),
-          forwardAmbientOcclusionOccludedBaseline(allocator) {
+          forwardAmbientOcclusionOccludedBaseline(allocator), decalBaseline(allocator),
+          decals(allocator), forwardDecalBaseline(allocator), forwardDecals(allocator),
+          ambientOcclusionDecalBaseline(allocator), ambientOcclusionDecals(allocator),
+          forwardAmbientOcclusionDecalBaseline(allocator), forwardAmbientOcclusionDecals(allocator),
+          captureDecalBaseline(allocator), captureDecals(allocator) {
     }
 
     render::RenderView view;
@@ -1149,7 +1341,7 @@ struct SceneRun {
     Array<uint8> litColor;
     render::RenderView litView;
     // 같은 프레임의 Deferred view(25.5절 RS2c — 같은 카메라, 같은 packet)다: 장면 D·E 장면 색, 장면
-    // E 두 경로의 깊이(D32Float)와 Deferred GBufferA(RGB10A2Unorm).
+    // E 두 경로의 깊이(D32FloatS8Uint의 깊이 plane — float)와 Deferred GBufferA(RGB10A2Unorm).
     Array<uint8> deferredColor;
     Array<uint8> deferredLitColor;
     Array<uint8> litDepth;
@@ -1186,6 +1378,8 @@ struct SceneRun {
     Array<uint8> skyLightDeferredLit;
     Array<uint8> skyLightCube;
     Array<uint8> skyLightIrradiance;
+    // 렌더러가 고른 PreintegratedGF 형식(같은 규칙 — 30.2절, RG16Unorm 능력)이다.
+    graphics::PixelFormat preintegratedGfFormat = graphics::PixelFormat::RG16Unorm;
     // 반사 capture 프레임(30.3절 RS7b2): 장면 B view(capture 위치 = 카메라)의 장면 색·view와 장면
     // cube array의 capture slot 0 mip 0 여섯 면(RGBA16Float), cube 크기, capture job이 있었는가다.
     // 장면 E sky light 프레임의 반사 capture 둘(30.3절 RS7b3 — 셰이딩 순서 desc·slot)과 cube array
@@ -1228,6 +1422,10 @@ struct SceneRun {
     uint32 cascadeCount[2] = {};
     // 작은 atlas(강등 경로) 실행인가다.
     bool smallShadowAtlas = false;
+    // DBuffer decal 허용(render.dbuffer — 30.5절 개정 148)이다. prepass 끔 실행은 끈다: Forward+
+    // view가 prepass 없이 그리는 경로를 그대로 보고, 끔이면 base color·법선 decal을 그리지 않음을
+    // 본다(켬이면 Forward+ view는 늘 prepass다).
+    bool dbufferDecals = true;
     // 화면 AO 프레임(30.4절 RS7c1 — 장면 E Deferred view, AmbientOcclusionFrameCount)과 AO를 끈
     // 기준 프레임의 Deferred 장면 색 둘(앞 넷의 기준, M_LitOccluded 프레임의 기준)이다.
     AmbientOcclusionFrameReadback ambientOcclusion[AmbientOcclusionFrameCount];
@@ -1237,11 +1435,28 @@ struct SceneRun {
     AmbientOcclusionFrameReadback forwardAmbientOcclusion[AmbientOcclusionFrameCount];
     Array<uint8> forwardAmbientOcclusionBaseline;
     Array<uint8> forwardAmbientOcclusionOccludedBaseline;
+    // decal 기준 프레임과 decal 프레임(30.5절 RS7d2b — 장면 E Deferred view, RS7d3b — Forward+
+    // view)이다.
+    DecalFrameReadback decalBaseline;
+    DecalFrameReadback decals;
+    DecalFrameReadback forwardDecalBaseline;
+    DecalFrameReadback forwardDecals;
+    // AO 기준 프레임과 AO decal 프레임(30.5절 RS7d4 — 두 view)이다.
+    DecalFrameReadback ambientOcclusionDecalBaseline;
+    DecalFrameReadback ambientOcclusionDecals;
+    DecalFrameReadback forwardAmbientOcclusionDecalBaseline;
+    DecalFrameReadback forwardAmbientOcclusionDecals;
+    // capture decal 두 프레임(30.5절 RS7d5 — decal 없이·decal과 함께 다시 찍은 sphere capture)이다.
+    CaptureDecalReadback captureDecalBaseline;
+    CaptureDecalReadback captureDecals;
     bool ok = false;
 };
 
-// AO 프레임 export 자리(30.4절 RS7c1)다.
-constexpr uint32 AmbientOcclusionExportCount = 9;
+// AO 프레임 export 자리(30.4절 RS7c1·RS7c3)다. velocity는 GTAO 시간 필터가 있는 출력만 낸다. 시간
+// 필터 출력은 렌더러가 이력으로 export하므로 자리 11은 비워 두고 RendererGpu::LatestGtaoHistory로
+// 읽는다.
+constexpr uint32 AmbientOcclusionExportCount = 13;
+constexpr uint32 AmbientOcclusionVelocityExport = 12;
 
 // 장면 E view 출력의 AO 단계를 export한다(없는 level·Forward+의 GBuffer는 null 그대로).
 bool ExportAmbientOcclusion(
@@ -1256,7 +1471,11 @@ bool ExportAmbientOcclusion(
         output.ambientOcclusionSetup[1],
         output.ambientOcclusionStep[0],
         output.ambientOcclusionStep[1],
-        output.gbufferC};
+        output.gbufferC,
+        output.ambientOcclusionGtaoCombined,
+        output.ambientOcclusionGtaoFiltered,
+        render::GraphTexture{},
+        output.ambientOcclusionGtaoTemporal.IsNull() ? render::GraphTexture{} : output.velocity};
     for (uint32 index = 0; index < AmbientOcclusionExportCount; ++index) {
         if (textures[index].IsNull()) {
             continue;
@@ -1294,8 +1513,15 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
         return;
     }
 
-    // Forward+는 GBuffer가 없다(깊이 재구성 법선).
+    // Forward+는 GBuffer가 없다(깊이 재구성 법선). GTAO 단계는 gtao 계획만이다.
     const usize gbufferPixels = out.plan.normalFromDepth ? 0 : pixels;
+    const usize gtaoPixels = out.plan.gtao ? pixels : 0;
+    // velocity는 historyReset view에 없다(export도 null).
+    const usize velocityPixels =
+        out.plan.gtao && !exported[AmbientOcclusionVelocityExport].IsNull() ? pixels : 0;
+    // 시간 필터 출력은 렌더러 이력 handle이다(export 자리는 비어 있다).
+    const render::RenderHandle temporalHandle =
+        out.plan.gtao ? gpu.LatestGtaoHistory(scene, view.id) : render::RenderHandle{};
     struct Read {
         Array<uint8>* bytes;
         usize size;
@@ -1315,7 +1541,11 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
         {&out.setup[1], setupBytes(1) * 4 * sizeof(uint16)},
         {&out.step[0], setupBytes(0) * 4},
         {&out.step[1], setupBytes(1) * 4},
-        {&out.gbufferC, gbufferPixels * 4}};
+        {&out.gbufferC, gbufferPixels * 4},
+        {&out.gtaoCombined, gtaoPixels * 4},
+        {&out.gtaoFiltered, gtaoPixels * 4},
+        {&out.gtaoTemporal, 0},
+        {&out.velocity, velocityPixels * 2 * sizeof(uint16)}};
     for (uint32 index = 0; index < AmbientOcclusionExportCount && out.present; ++index) {
         if (reads[index].size == 0) {
             out.present = exported[index].IsNull();
@@ -1327,6 +1557,27 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
                       device.ReadTexture(texture.Value(), 0, 0, reads[index].bytes->View()).IsOk();
     }
 
+    // 스텐실 plane(plane 1 — 30.5절 RS7d0)이다. 위 깊이 readback은 float 깊이
+    // plane(D32FloatS8Uint)을 전제하므로 다른 형식(D24 대체)이면 해석이 틀려 실패로 알린다.
+    if (out.present && gpu.SceneDepthFormat() != graphics::PixelFormat::D32FloatS8Uint) {
+        printf("    ambient occlusion depth readback needs D32FloatS8Uint scene depth (got %s)\n",
+               graphics::PixelFormatName(gpu.SceneDepthFormat()));
+        out.present = false;
+    }
+
+    if (out.present) {
+        auto depthTexture = handles.Texture(exported[1]);
+        out.present = depthTexture && out.stencil.TryResize(pixels) &&
+                      device.ReadTexture(depthTexture.Value(), 0, 1, out.stencil.View()).IsOk();
+    }
+
+    if (out.present && out.plan.gtao) {
+        auto temporal = handles.Texture(temporalHandle);
+        out.present = !temporalHandle.IsNull() && temporal &&
+                      out.gtaoTemporal.TryResize(gtaoPixels * 4) &&
+                      device.ReadTexture(temporal.Value(), 0, 0, out.gtaoTemporal.View()).IsOk();
+    }
+
     const render::RendererHzbHandles hzb = gpu.LatestHzb(scene, view.id);
     auto furthest = handles.Texture(hzb.furthest);
     out.hzbSize = hzb.size;
@@ -1336,6 +1587,40 @@ void ReadAmbientOcclusion(graphics::Device& device, render::RenderHandleTable& h
     if (!out.present) {
         printf("    ambient occlusion frame readback failed (levels %d)\n", out.plan.config.levels);
     }
+}
+
+// capture decal 프레임의 다시 찍은 capture(이번 프레임 job 하나 — 장면 E sphere)의 mip 0 여섯 면을
+// 읽는다(30.5절 RS7d5). 장면 E가 마지막 ApplyFrame이라 ReflectionCaptures()가 그 장면 값이다.
+void ReadCaptureDecalFrame(graphics::Device& device, render::RenderHandleTable& handles,
+                           const render::RendererGpu& gpu, const render::Renderer& renderer,
+                           render::RenderSceneId scene, CaptureDecalReadback& out) noexcept {
+    out.present = false;
+    const render::ReflectionCaptureFrame& frame = renderer.ReflectionCaptures();
+    const render::RendererGpu::ReflectionCaptureHandles captures =
+        gpu.LatestReflectionCaptures(scene);
+    auto cubeArray = handles.Texture(captures.cubeArray);
+    if (frame.jobs.Size() != 1 || !cubeArray || captures.size == 0 ||
+        frame.jobs[0].slot >= captures.cubes) {
+        printf("    capture decal frame: %u capture jobs, cube array %s, %u cubes\n",
+               static_cast<uint32>(frame.jobs.Size()), cubeArray ? "present" : "missing",
+               captures.cubes);
+        return;
+    }
+
+    const usize faceBytes = usize{captures.size} * captures.size * 4 * sizeof(uint16);
+    const usize cubeBytes = faceBytes * render::CubeFaceCount;
+    Array<uint8> all(out.faces.GetAllocator());
+    if (!all.TryResize(cubeBytes * captures.cubes) ||
+        !device.ReadTexture(cubeArray.Value(), 0, 0, all.View()).IsOk() ||
+        !out.faces.TryResize(cubeBytes)) {
+        printf("    capture decal frame: cube array readback failed\n");
+        return;
+    }
+
+    memcpy(out.faces.Data(), all.Data() + cubeBytes * frame.jobs[0].slot, cubeBytes);
+    out.size = captures.size;
+    out.position = frame.jobs[0].capturePosition;
+    out.present = true;
 }
 
 // 장면 E 그림자 프레임을 읽어 확인한다(RS3d 26.8절): 모든 그림자 view가 놓이고(작은 atlas 실행은
@@ -1464,11 +1749,64 @@ void ReadLitShadows(const render::Renderer& renderer, SceneRun& out) noexcept {
 // CheckerAlt로 바꾼다(같은 그래프에 먼저 기록한 장면 D는 옛 머티리얼 GPU 자원으로 그려져야 한다 —
 // 23.5절 개정 33 자원 놓기 지연). 둘째 프레임 장면 D의 깊이·장면 색과 셋째 프레임(교체 뒤) 장면
 // 색을 읽는다.
+// 읽은 시험 머티리얼과 엔진 기본 머티리얼(마지막)의 추가 목록이다(content의 쿠킹 데이터를
+// 빌린다). 읽지 않은 머티리얼(다른 쿠킹 콘텐츠의 것)은 건너뛰고 채운 수를 돌려준다.
+uint32 FillMaterialAdds(const LoadedContent& content,
+                        render::RenderMaterialAdd (&adds)[TestMaterialCount + 1]) noexcept {
+    uint32 count = 0;
+    for (uint32 index = 0; index <= TestMaterialCount; ++index) {
+        const bool engineDefault = index == TestMaterialCount;
+        if (!engineDefault && content.materials[index] == nullptr) {
+            continue;
+        }
+
+        const Material& material =
+            engineDefault ? *content.engineDefault : *content.materials[index];
+        render::RenderMaterialAdd& add = adds[count++];
+        add.id = engineDefault ? EngineDefaultMaterialId
+                               : MaterialIdOf(static_cast<TestMaterial>(index));
+        render::RenderMaterialDesc& materialDesc = add.desc;
+        materialDesc.parameters = material.parameters.View();
+        materialDesc.artifacts = material.artifacts.View();
+        materialDesc.formatArtifacts = material.formatArtifacts.View();
+        materialDesc.referencedTextureCount =
+            static_cast<uint32>(material.referencedTextures.Size());
+        materialDesc.parameterCollectionCount =
+            static_cast<uint32>(material.parameterCollections.Size());
+        materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
+                                              : content.textureRefs[index].View();
+        const uint32 profileCount = engineDefault ? 0u : content.profileCounts[index];
+        materialDesc.subsurfaceProfileCount = profileCount;
+        materialDesc.subsurfaceProfiles =
+            engineDefault ? Span<const render::RenderSubsurfaceProfileId>{}
+                          : Span<const render::RenderSubsurfaceProfileId>(content.profileIds[index],
+                                                                          profileCount);
+    }
+
+    return count;
+}
+
+// 장면 E 인스턴스 추가 목록이다(모두 보이고 그림자를 드리운다). meshAdds는 cube·plane 순이다.
+void FillSceneEAdds(const render::RenderMeshAdd (&meshAdds)[2],
+                    render::RenderMaterialId (&sections)[SceneECount],
+                    render::RenderInstanceAdd (&adds)[SceneECount]) noexcept {
+    for (uint32 index = 0; index < SceneECount; ++index) {
+        sections[index] = MaterialIdOf(SceneE[index].material);
+        render::RenderInstanceDesc& instance = adds[index].desc;
+        adds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        instance.mesh = meshAdds[SceneE[index].shape == Shape::Cube ? 0 : 1].id;
+        instance.localToWorld = SceneE[index].localToWorld;
+        instance.actorWorldPosition = SceneE[index].localToWorld.GetTranslation();
+        instance.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        instance.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
+    }
+}
+
 void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHandleTable& handles,
               render::ShaderSet& engineShaders, render::ShaderSet& projectShaders,
               const render::SharedConstantSlotTable& slots, LoadedContent& content,
               const MaterialMesh& cube, const MaterialMesh& plane, bool depthPrepass,
-              Array<render::RenderHandle>& removals, SceneRun& out) noexcept {
+              bool dbufferDecals, Array<render::RenderHandle>& removals, SceneRun& out) noexcept {
     render::GraphResourcePool pool(allocator, device);
     FrameArena arena(allocator);
     render::PipelineCache cache(allocator, device);
@@ -1486,6 +1824,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     }
 
     out.smallShadowAtlas = !depthPrepass;
+    out.dbufferDecals = dbufferDecals;
     desc.shadows.atlasMaxSize = depthPrepass ? TestShadowAtlasSize : TestShadowSmallAtlasSize;
     desc.shadows.texelsPerPixelPoint *= TestShadowTexelsPerPixelScale;
     desc.shadows.texelsPerPixelSpot *= TestShadowTexelsPerPixelScale;
@@ -1494,7 +1833,9 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
     render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
     gpuDesc.depthPrepass = depthPrepass;
+    gpuDesc.dbufferDecals = out.dbufferDecals;
     render::RendererGpu gpu(allocator, renderer, gpuDesc);
     const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
                         gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
@@ -1514,24 +1855,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
 
     // 시험 머티리얼과 엔진 기본 머티리얼(마지막)이다.
     render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
-    for (uint32 index = 0; index <= TestMaterialCount; ++index) {
-        const bool engineDefault = index == TestMaterialCount;
-        const Material& material =
-            engineDefault ? *content.engineDefault : *content.materials[index];
-        materialAdds[index].id = engineDefault ? EngineDefaultMaterialId
-                                               : MaterialIdOf(static_cast<TestMaterial>(index));
-        render::RenderMaterialDesc& materialDesc = materialAdds[index].desc;
-        materialDesc.parameters = material.parameters.View();
-        materialDesc.artifacts = material.artifacts.View();
-        materialDesc.formatArtifacts = material.formatArtifacts.View();
-        materialDesc.referencedTextureCount =
-            static_cast<uint32>(material.referencedTextures.Size());
-        materialDesc.parameterCollectionCount =
-            static_cast<uint32>(material.parameterCollections.Size());
-        materialDesc.textures = engineDefault ? Span<const render::RenderTextureRef>{}
-                                              : content.textureRefs[index].View();
-    }
-
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
     const render::RenderMeshAdd meshAdds[] = {
         {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
         {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
@@ -1556,16 +1880,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     addB.desc.sectionMaterials = Span<const render::RenderMaterialId>(&sectionB, 1);
     render::RenderMaterialId sectionsE[SceneECount];
     render::RenderInstanceAdd addsE[SceneECount];
-    for (uint32 index = 0; index < SceneECount; ++index) {
-        sectionsE[index] = MaterialIdOf(SceneE[index].material);
-        render::RenderInstanceDesc& instance = addsE[index].desc;
-        addsE[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
-        instance.mesh = meshAdds[SceneE[index].shape == Shape::Cube ? 0 : 1].id;
-        instance.localToWorld = SceneE[index].localToWorld;
-        instance.actorWorldPosition = SceneE[index].localToWorld.GetTranslation();
-        instance.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
-        instance.sectionMaterials = Span<const render::RenderMaterialId>(&sectionsE[index], 1);
-    }
+    FillSceneEAdds(meshAdds, sectionsE, addsE);
 
     // 투명 plane(28.3절 RS5b — 다섯째 프레임에 장면 E에 더한다, 그림자를 드리우지 않는다)이다.
     render::RenderMaterialId sectionsT[TranslucentPlaneCount];
@@ -1644,8 +1959,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const render::RenderSceneId idE{3, 3, 0};
     const Material& updated = *content.materials[static_cast<uint32>(TestMaterial::UnlitTexture)];
     const render::RenderMaterialUpdate update{
-        MaterialIdOf(TestMaterial::UnlitTexture), updated.parameters.View(),
-        Span<const render::RenderTextureRef>(&content.swapTexture, 1)};
+        MaterialIdOf(TestMaterial::UnlitTexture),
+        updated.parameters.View(),
+        Span<const render::RenderTextureRef>(&content.swapTexture, 1),
+        {},
+        {}};
     render::RenderHandle exportedDepth;
     render::RenderHandle exportedColor;
     render::RenderHandle exportedSwapped;
@@ -1703,15 +2021,30 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // GPU로 복사한다(30.3절 RS7b4). 끝의 readback은 커진 배열이라 slot 0 방향 대조가 복사를
     // 검증한다.
     const uint64 reflectionCaptureGrowFrame = reflectionCaptureFrame + 1;
-    // 끝의 네 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질 50의
-    // level 3·1, 품질 100, 품질 10. Forward+는 늘 1 level — RS7c2). 장면은 그대로라 앞 프레임(AO
-    // 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤 프레임은 장면 E 벽을 M_LitOccluded로
-    // 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을 그리고, 마지막 프레임은 기본
-    // 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
+    // 끝의 여섯 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질
+    // 50의 level 3·1, 품질 100, 품질 10, 기본 설정 + GTAO 두 프레임(RS7c3 — 같은 카메라라 둘째가
+    // 첫째 시간 필터 출력을 이력으로 읽는다). Forward+는 늘 1 level SSAO — RS7c2). 장면은 그대로라
+    // 앞 프레임(AO 끔)의 장면 색이 경로마다 소비 대조 기준이다. 그 뒤 프레임은 장면 E 벽을
+    // M_LitOccluded로 바꾸고 광원 다섯을 빼(sky와 emissive만) AO 없이 기준을 그리고, 마지막
+    // 프레임은 기본 설정(level 2) AO로 min(GBuffer AO, 화면 AO)를 본다.
     const uint64 occludedBaselineFrame = reflectionCaptureGrowFrame + AmbientOcclusionFrameCount;
     const uint64 ambientOcclusionFrames[AmbientOcclusionFrameCount] = {
         reflectionCaptureGrowFrame + 1, reflectionCaptureGrowFrame + 2,
-        reflectionCaptureGrowFrame + 3, reflectionCaptureGrowFrame + 4, occludedBaselineFrame + 1};
+        reflectionCaptureGrowFrame + 3, reflectionCaptureGrowFrame + 4,
+        reflectionCaptureGrowFrame + 5, reflectionCaptureGrowFrame + 6,
+        occludedBaselineFrame + 1};
+    // 끝의 두 프레임(30.5절 RS7d2b): 투명 plane 넷을 빼고 수신 끔 cube를 더한 기준(AO 끔), 그다음
+    // 프레임은 벽에 decal 셋을 더한다(카메라·광원은 그대로라 decal 밖은 bit 단위로 같다).
+    const uint64 decalBaselineFrame = ambientOcclusionFrames[AmbientOcclusionOccludedFrame] + 1;
+    const uint64 decalFrame = decalBaselineFrame + 1;
+    // 그 뒤 두 프레임(30.5절 RS7d4): decal 셋 그대로 화면 AO를 켠 기준, 그다음 프레임은 AO decal을
+    // 더한다(AO만 쓰는 decal이라 GBuffer·AO 입력이 같다).
+    const uint64 ambientOcclusionDecalBaselineFrame = decalFrame + 1;
+    const uint64 ambientOcclusionDecalFrame = ambientOcclusionDecalBaselineFrame + 1;
+    // 끝의 두 프레임(30.5절 RS7d5): decal 넷을 빼고 장면 E sphere capture를 다시 찍은 기준, 그다음
+    // 프레임은 decal 넷을 다시 넣고 같은 capture를 다시 찍는다(capture face view의 decal).
+    const uint64 captureDecalBaselineFrame = ambientOcclusionDecalFrame + 1;
+    const uint64 captureDecalFrame = captureDecalBaselineFrame + 1;
     render::ViewDesc ambientOcclusionPaths[AmbientOcclusionFrameCount][2];
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         ambientOcclusionPaths[index][0] = view;
@@ -1726,6 +2059,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         post.ambientOcclusionQuality = index == 2   ? AmbientOcclusionHighQuality
                                        : index == 3 ? AmbientOcclusionLowQuality
                                                     : post.ambientOcclusionQuality;
+        post.ambientOcclusionMethod =
+            index == AmbientOcclusionGtaoFrame || index == AmbientOcclusionGtaoHistoryFrame
+                ? render::AmbientOcclusionMethod::Gtao
+                : render::AmbientOcclusionMethod::Ssao;
         ambientOcclusionPaths[index][0].post = post;
     }
 
@@ -1771,8 +2108,97 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     const uint64 nullBindingsBefore = device.NullTextureBindings();
     render::RenderSkyLightDesc sceneENearSky = sceneESkyLight;
     sceneENearSky.skyDistanceThreshold = SkyLightNearThreshold;
-    for (uint64 frame = FirstFrame; frame <= ambientOcclusionFrames[AmbientOcclusionOccludedFrame];
-         ++frame) {
+    // decal 프레임 입력이다: 투명 plane 넷 제거, 수신 끔 cube(LitConstant), decal 셋.
+    render::RenderInstanceId decalRemoves[TranslucentPlaneCount];
+    for (uint32 index = 0; index < TranslucentPlaneCount; ++index) {
+        decalRemoves[index] = readdsSkyLight[index].id;
+    }
+
+    const render::RenderMaterialId receiveOffMaterial = MaterialIdOf(TestMaterial::LitConstant);
+    render::RenderInstanceAdd receiveOffAdd;
+    receiveOffAdd.id = render::RenderInstanceId{
+        SlotHandle{SceneECount + TranslucentPlaneCount + DistortionPlaneCount, 1}};
+    receiveOffAdd.desc.mesh = meshAdds[0].id;
+    receiveOffAdd.desc.localToWorld = DecalReceiveOffCube();
+    receiveOffAdd.desc.actorWorldPosition = receiveOffAdd.desc.localToWorld.GetTranslation();
+    receiveOffAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceNoDecals;
+    receiveOffAdd.desc.sectionMaterials =
+        Span<const render::RenderMaterialId>(&receiveOffMaterial, 1);
+    const Span<const DecalTestSpec> decalSpecs = DecalTestSpecs();
+    render::RenderDecalAdd decalAdds[DecalTestSpecCount];
+    Check(decalSpecs.Size() == DecalTestSpecCount, "the decal test specs match the decal count");
+    for (uint32 index = 0; index < decalSpecs.Size() && index < DecalTestSpecCount; ++index) {
+        decalAdds[index].id = render::RenderDecalId{SlotHandle{index, 1}};
+        decalAdds[index].desc.decalToWorld = decalSpecs[index].decalToWorld;
+        decalAdds[index].desc.material = MaterialIdOf(
+            decalSpecs[index].kind == DecalTestKind::BaseColor ? TestMaterial::DecalBaseColor
+            : decalSpecs[index].kind == DecalTestKind::NormalRoughness
+                ? TestMaterial::DecalNormalRoughness
+                : TestMaterial::DecalEmissive);
+        // 화면 크기 fade를 끈다(fade alpha 1 — 대조 식이 단순하다).
+        decalAdds[index].desc.fadeScreenSize = 0.0;
+    }
+
+    // decal 두 프레임의 view는 pre-exposure가 1이 아니다(emissive 식의 pre-exposure 곱을 본다).
+    render::ViewDesc decalPaths[] = {bothPaths[0], bothPaths[1]};
+    for (render::ViewDesc& decalView : decalPaths) {
+        decalView.preExposure = DecalTestPreExposure;
+    }
+
+    // AO decal 두 프레임의 view는 decal view에 기본 설정 화면 AO(SSAO — TAA 끔이라 무작위 offset이
+    // 프레임마다 같다)를 켠다.
+    render::ViewDesc ambientOcclusionDecalPaths[] = {decalPaths[0], decalPaths[1]};
+    for (uint32 index = 0; index < 2; ++index) {
+        ambientOcclusionDecalPaths[index].post =
+            ambientOcclusionPaths[AmbientOcclusionOccludedFrame][index].post;
+    }
+
+    render::RenderDecalAdd ambientOcclusionDecalAdd;
+    ambientOcclusionDecalAdd.id = render::RenderDecalId{SlotHandle{DecalTestSpecCount, 1}};
+    ambientOcclusionDecalAdd.desc.decalToWorld = AmbientOcclusionDecalBox();
+    ambientOcclusionDecalAdd.desc.material = MaterialIdOf(TestMaterial::DecalOcclusion);
+    ambientOcclusionDecalAdd.desc.fadeScreenSize = 0.0;
+    // decal 기준 프레임은 AO 시험이 뺀 광원 다섯을 다시 넣고(30.5절 개정 148 — 표 규칙상
+    // generation을 올린다), base color·법선 decal 위 시험 광원 둘을 더한다(개정 149 — decal 신호가
+    // 경로 허용의 두 배를 넘는다).
+    render::RenderLightAdd decalLightAdds[SceneELightCount + DecalTestLightCount];
+    for (uint32 index = 0; index < SceneELightCount; ++index) {
+        decalLightAdds[index] = lightsE[index];
+        decalLightAdds[index].id = render::RenderLightId{SlotHandle{index, 2}};
+    }
+
+    for (uint32 index = 0; index < DecalTestLightCount; ++index) {
+        decalLightAdds[SceneELightCount + index] = {
+            render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow + 1 + index, 1}},
+            DecalTestLight(DecalTestLightKinds[index])};
+    }
+
+    // AO decal 기준 프레임에 AO 상자 안 수신 끔 cube 둘째를 더한다(개정 148 — AO stage 스텐실).
+    render::RenderInstanceAdd ambientOcclusionReceiveOffAdd = receiveOffAdd;
+    ambientOcclusionReceiveOffAdd.id = render::RenderInstanceId{
+        SlotHandle{SceneECount + TranslucentPlaneCount + DistortionPlaneCount + 1, 1}};
+    ambientOcclusionReceiveOffAdd.desc.localToWorld = AmbientOcclusionReceiveOffCube();
+    ambientOcclusionReceiveOffAdd.desc.actorWorldPosition =
+        ambientOcclusionReceiveOffAdd.desc.localToWorld.GetTranslation();
+    // capture decal 두 프레임 입력이다: decal 넷 제거·generation 2로 다시 추가, sphere capture
+    // 갱신(같은 desc — 판이 올라 그 프레임에 다시 찍는다).
+    render::RenderDecalId captureDecalRemoves[DecalTestSpecCount + 1];
+    render::RenderDecalAdd captureDecalAdds[DecalTestSpecCount + 1];
+    for (uint32 index = 0; index < DecalTestSpecCount; ++index) {
+        captureDecalAdds[index] = decalAdds[index];
+    }
+
+    captureDecalAdds[DecalTestSpecCount] = ambientOcclusionDecalAdd;
+    for (uint32 index = 0; index <= DecalTestSpecCount; ++index) {
+        captureDecalRemoves[index] = captureDecalAdds[index].id;
+        captureDecalAdds[index].id =
+            render::RenderDecalId{SlotHandle{captureDecalAdds[index].id.slot.index, 2}};
+    }
+
+    const render::RenderReflectionCaptureUpdate captureDecalUpdate{sceneECaptureAdds[0].id,
+                                                                   sceneECaptureAdds[0].desc};
+
+    for (uint64 frame = FirstFrame; frame <= captureDecalFrame; ++frame) {
         uint32 aoIndex = AmbientOcclusionFrameCount;
         for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
             aoIndex = frame == ambientOcclusionFrames[index] ? index : aoIndex;
@@ -1781,6 +2207,21 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         // AO 프레임 export(장면 색·깊이·GBufferA·화면 AO·setup 둘·step 둘)다.
         render::RenderHandle exportedAo[AmbientOcclusionExportCount] = {};
         render::RenderHandle exportedForwardAo[AmbientOcclusionExportCount] = {};
+        render::RenderHandle exportedDecal[DecalExportCount] = {};
+        render::RenderHandle exportedForwardDecal[DecalExportCount] = {};
+        DecalFrameReadback* decalReadback =
+            frame == decalBaselineFrame                   ? &out.decalBaseline
+            : frame == decalFrame                         ? &out.decals
+            : frame == ambientOcclusionDecalBaselineFrame ? &out.ambientOcclusionDecalBaseline
+            : frame == ambientOcclusionDecalFrame         ? &out.ambientOcclusionDecals
+                                                          : nullptr;
+        DecalFrameReadback* forwardDecalReadback =
+            frame == decalBaselineFrame ? &out.forwardDecalBaseline
+            : frame == decalFrame       ? &out.forwardDecals
+            : frame == ambientOcclusionDecalBaselineFrame
+                ? &out.forwardAmbientOcclusionDecalBaseline
+            : frame == ambientOcclusionDecalFrame ? &out.forwardAmbientOcclusionDecals
+                                                  : nullptr;
         render::RendererFramePacket packetD;
         packetD.scene = idD;
         packetD.views = Span<const render::ViewDesc>(bothPaths, 2);
@@ -1794,11 +2235,19 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
             packetE.views = Span<const render::ViewDesc>(ambientOcclusionPaths[aoIndex], 2);
         }
 
+        if (decalReadback != nullptr) {
+            packetE.views = frame >= ambientOcclusionDecalBaselineFrame
+                                ? Span<const render::ViewDesc>(ambientOcclusionDecalPaths, 2)
+                                : Span<const render::ViewDesc>(decalPaths, 2);
+        }
+
         if (frame == FirstFrame) {
             packetE.changes.adds = addsE;
             packetE.changes.lightAdds = lightsE;
-            packetD.changes.materialAdds = materialAdds;
+            packetD.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
             packetD.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packetD.changes.subsurfaceProfileAdds = content.profileAdds.View();
             packetD.changes.meshAdds = meshAdds;
             packetD.changes.adds = addsD;
             packetB.changes.adds = Span<const render::RenderInstanceAdd>(&addB, 1);
@@ -1810,6 +2259,27 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         } else if (frame == reflectionCaptureGrowFrame) {
             packetB.changes.reflectionCaptureAdds =
                 Span<const render::RenderReflectionCaptureAdd>(&secondCaptureAdd, 1);
+        } else if (frame == decalBaselineFrame) {
+            packetE.changes.removes = decalRemoves;
+            packetE.changes.adds = Span<const render::RenderInstanceAdd>(&receiveOffAdd, 1);
+            packetE.changes.lightAdds = decalLightAdds;
+        } else if (frame == decalFrame) {
+            packetE.changes.decalAdds = decalAdds;
+        } else if (frame == ambientOcclusionDecalBaselineFrame) {
+            packetE.changes.adds =
+                Span<const render::RenderInstanceAdd>(&ambientOcclusionReceiveOffAdd, 1);
+        } else if (frame == captureDecalBaselineFrame || frame == captureDecalFrame) {
+            if (frame == captureDecalBaselineFrame) {
+                packetE.changes.decalRemoves = captureDecalRemoves;
+            } else {
+                packetE.changes.decalAdds = captureDecalAdds;
+            }
+
+            packetE.changes.reflectionCaptureUpdates =
+                Span<const render::RenderReflectionCaptureUpdate>(&captureDecalUpdate, 1);
+        } else if (frame == ambientOcclusionDecalFrame) {
+            packetE.changes.decalAdds =
+                Span<const render::RenderDecalAdd>(&ambientOcclusionDecalAdd, 1);
         } else if (frame == occludedBaselineFrame) {
             packetE.changes.materialAssignments =
                 Span<const render::RenderMaterialAssignment>(&occludedWall, 1);
@@ -2092,11 +2562,29 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                 ok = PacketViewCount(renderer) == 2;
                 if (ok) {
                     out.ambientOcclusion[aoIndex].view = renderer.Views()[1].view;
+                    out.ambientOcclusion[aoIndex].clipToPrevClip =
+                        renderer.Views()[1].clipToPrevClip;
                     out.forwardAmbientOcclusion[aoIndex].view = renderer.Views()[0].view;
-                    // prepass 없는 Forward+ view는 화면 AO가 없다(30.4절 RS7c2).
-                    out.forwardAmbientOcclusion[aoIndex].screenExpected = depthPrepass;
+                    // prepass 없는 Forward+ view는 화면 AO가 없다(30.4절 RS7c2). DBuffer 허용이면
+                    // Forward+ view는 늘 prepass다(30.5절 개정 148).
+                    out.forwardAmbientOcclusion[aoIndex].screenExpected =
+                        depthPrepass || dbufferDecals;
                     ok = ExportAmbientOcclusion(graph, outputs[4], exportedAo) &&
                          ExportAmbientOcclusion(graph, outputs[3], exportedForwardAo);
+                }
+            }
+
+            if (ok && decalReadback != nullptr) {
+                ok = PacketViewCount(renderer) == 2;
+                if (ok) {
+                    decalReadback->view = renderer.Views()[1].view;
+                    forwardDecalReadback->view = renderer.Views()[0].view;
+                    // 화면 AO는 AO decal 두 프레임의 Deferred view만 읽는다(다른 decal 프레임은
+                    // AO가 꺼져 1×1 흰 텍스처다).
+                    const bool aoDecalFrame = frame == ambientOcclusionDecalBaselineFrame ||
+                                              frame == ambientOcclusionDecalFrame;
+                    ok = ExportDecalFrame(graph, outputs[4], aoDecalFrame, exportedDecal) &&
+                         ExportDecalFrame(graph, outputs[3], false, exportedForwardDecal);
                 }
             }
 
@@ -2140,6 +2628,46 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         }
 
         Check(device.WaitIdle().IsOk(), "the device finishes the frame");
+        if (ok && frame == ambientOcclusionDecalFrame) {
+            // 장면 E 반사 capture array 전체 mip(30.3절 RS7b3)이다. capture decal 프레임(RS7d5)이
+            // sphere capture를 다시 찍기 전에 읽는다(sky light 프레임에 찍은 값 그대로 — 그 뒤
+            // 바뀐 장면은 capture를 다시 찍지 않는다).
+            const render::RendererGpu::ReflectionCaptureHandles captures =
+                gpu.LatestReflectionCaptures(idE);
+            auto cubeArray = handles.Texture(captures.cubeArray);
+            out.sceneECaptureCubes = captures.cubes;
+            out.sceneECaptureSize = captures.size;
+            bool read = cubeArray && captures.size != 0 && captures.cubes != 0;
+            usize total = 0;
+            for (uint32 mip = 0; read && mip < render::SkyLightCubeMipCount(captures.size); ++mip) {
+                total += usize{captures.cubes} * render::CubeFaceCount * (captures.size >> mip) *
+                         (captures.size >> mip) * 4 * sizeof(uint16);
+            }
+
+            read = read && out.sceneECaptureArray.TryResize(total);
+            usize offset = 0;
+            for (uint32 mip = 0; read && mip < render::SkyLightCubeMipCount(captures.size); ++mip) {
+                const usize bytes = usize{captures.cubes} * render::CubeFaceCount *
+                                    (captures.size >> mip) * (captures.size >> mip) * 4 *
+                                    sizeof(uint16);
+                read = device
+                           .ReadTexture(cubeArray.Value(), mip, 0,
+                                        Span<uint8>(out.sceneECaptureArray.Data() + offset, bytes))
+                           .IsOk();
+                offset += bytes;
+            }
+
+            if (!read) {
+                out.sceneECaptureArray.Clear();
+            }
+        }
+
+        if (ok && (frame == captureDecalBaselineFrame || frame == captureDecalFrame)) {
+            ReadCaptureDecalFrame(device, handles, gpu, renderer, idE,
+                                  frame == captureDecalFrame ? out.captureDecals
+                                                             : out.captureDecalBaseline);
+        }
+
         if (ok && frame == skyNearFrame) {
             // 문턱을 줄여 찍은 sky cube의 mip 0이다(되돌리는 다음 프레임이 놓기 전에 읽는다).
             const render::RendererGpu::SkyLightHandles nearHandles = gpu.LatestSkyLight(idE);
@@ -2159,6 +2687,19 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                                  out.ambientOcclusion[aoIndex]);
             ReadAmbientOcclusion(device, handles, gpu, idE, exportedForwardAo,
                                  out.forwardAmbientOcclusion[aoIndex]);
+        }
+
+        if (ok && decalReadback != nullptr) {
+            ReadDecalFrame(device, handles, gpu, exportedDecal, *decalReadback);
+            ReadDecalFrame(device, handles, gpu, exportedForwardDecal, *forwardDecalReadback);
+        }
+
+        for (const render::RenderHandle handle : exportedDecal) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : exportedForwardDecal) {
+            RetireHandle(device, handles, handle, removals);
         }
 
         for (const render::RenderHandle handle : exportedAo) {
@@ -2220,7 +2761,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
           "the sky light scene draws its translucent planes on both paths");
     Check(device.NullTextureBindings() == nullBindingsBefore,
           "the material scene binds no fallback texture (every pass declares what it reads)");
-    // 둘째 프레임 장면 D의 깊이(D32Float)·장면 색(RGBA16Float)과 셋째 프레임 장면 색을 읽는다.
+    // 둘째 프레임 장면 D의 깊이(깊이 plane float)·장면 색(RGBA16Float)과 셋째 프레임 장면 색을
+    // 읽는다.
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     auto depthTexture = handles.Texture(exportedDepth);
     auto colorTexture = handles.Texture(exportedColor);
@@ -2413,40 +2955,16 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         RetireHandle(device, handles, exportedCaptureView, removals);
     }
 
-    // 장면 E 반사 capture array 전체 mip(30.3절 RS7b3)이다.
-    {
-        const render::RendererGpu::ReflectionCaptureHandles captures =
-            gpu.LatestReflectionCaptures(idE);
-        auto cubeArray = handles.Texture(captures.cubeArray);
-        out.sceneECaptureCubes = captures.cubes;
-        out.sceneECaptureSize = captures.size;
-        bool read = cubeArray && captures.size != 0 && captures.cubes != 0;
-        usize total = 0;
-        for (uint32 mip = 0; read && mip < render::SkyLightCubeMipCount(captures.size); ++mip) {
-            total += usize{captures.cubes} * render::CubeFaceCount * (captures.size >> mip) *
-                     (captures.size >> mip) * 4 * sizeof(uint16);
-        }
-
-        read = read && out.sceneECaptureArray.TryResize(total);
-        usize offset = 0;
-        for (uint32 mip = 0; read && mip < render::SkyLightCubeMipCount(captures.size); ++mip) {
-            const usize bytes = usize{captures.cubes} * render::CubeFaceCount *
-                                (captures.size >> mip) * (captures.size >> mip) * 4 *
-                                sizeof(uint16);
-            read = device
-                       .ReadTexture(cubeArray.Value(), mip, 0,
-                                    Span<uint8>(out.sceneECaptureArray.Data() + offset, bytes))
-                       .IsOk();
-            offset += bytes;
-        }
-
-        if (!read) {
-            out.sceneECaptureArray.Clear();
-        }
-    }
-
     const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(idE);
     out.skyLightCubeSize = skyHandles.size;
+    // 렌더러의 선택 함수를 거치지 않고 UE 규칙(SystemTextures.cpp:539–543)으로 따로 정한다 — 선택이
+    // 틀리면 CPU 참조 표의 양자화가 달라 장면 E 대조가 어긋난다.
+    out.preintegratedGfFormat =
+        graphics::HasPixelFormatCaps(device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm),
+                                     graphics::PixelFormatCaps::Sampled |
+                                         graphics::PixelFormatCaps::Filterable)
+            ? graphics::PixelFormat::RG16Unorm
+            : graphics::PixelFormat::RG8Unorm;
     auto skyCube = handles.Texture(skyHandles.cube);
     auto skyIrradiance = handles.Texture(skyHandles.irradiance);
     bool skyRead = skyCube && skyIrradiance && skyHandles.size != 0;
@@ -2475,6 +2993,1451 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     if (!skyRead) {
         out.skyLightCube.Clear();
         out.skyLightIrradiance.Clear();
+    }
+
+    close();
+}
+
+// 장면 E MSAA 실행(31.9절 RS8b3)의 프레임이다: 1에 장면을 더하고 2–4는 조명만(시간을 잰다), 5에
+// 안개·대기·대기 광원을 더하고 6–8은 안개·대기(시간을 잰다), 9에 결과를 export한다. 잰 프레임은
+// 장면·안개를 더한 프레임 바로 뒤 MsaaSceneTimedFrames개다.
+constexpr uint32 MsaaSceneTimedFrames = 3;
+constexpr uint64 MsaaSceneSkyFrame = FirstFrame + 1 + MsaaSceneTimedFrames;
+constexpr uint64 MsaaSceneExportFrame = MsaaSceneSkyFrame + 1 + MsaaSceneTimedFrames;
+// 프레임마다 world y로 움직이는 기운 cube(장면 E 둘째 인스턴스)와 그 거리(cm)다(velocity·TAA 이력).
+constexpr uint32 MsaaSceneMovingInstance = 1;
+constexpr double MsaaSceneCubeStep = 2.0;
+constexpr double MsaaSceneNanosecondsPerMillisecond = 1.0e6;
+
+// 장면 E를 렌더러 표본 수 samples로 그려 마지막 프레임을 읽는다(31.9절 RS8b3). view는 Forward+
+// 대조(AA 없음)·같은 카메라 Deferred·Forward+ TAA 셋이고 prepass를 켠다. 그림자 설정은 prepass 켬
+// 실행(RunScene)과 같다.
+void RunMsaaScene(graphics::Device& device, Allocator& allocator,
+                  render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                  render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
+                  LoadedContent& content, const MaterialMesh& cube, const MaterialMesh& plane,
+                  uint32 samples, Array<render::RenderHandle>& removals,
+                  MsaaSceneReadback& out) noexcept {
+    out.requestedSamples = samples;
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::MsaaResolveShaders unpack;
+    const bool unpackOpen = samples == 1 || render::OpenMsaaResolve(engineShaders, unpack).IsOk();
+    Check(unpackOpen, "the MSAA unpack shaders open for the MSAA scene run");
+    if (!unpackOpen) {
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.texelsPerPixelPoint *= TestShadowTexelsPerPixelScale;
+    desc.shadows.texelsPerPixelSpot *= TestShadowTexelsPerPixelScale;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.depthPrepass = true;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the MSAA scene renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdds[] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(plane, true)}};
+    render::RenderMaterialId sectionsE[SceneECount];
+    render::RenderInstanceAdd addsE[SceneECount];
+    FillSceneEAdds(meshAdds, sectionsE, addsE);
+    render::RenderLightAdd lightsE[SceneELightCount];
+    for (uint32 index = 0; index < SceneELightCount; ++index) {
+        lightsE[index] = {render::RenderLightId{SlotHandle{index, 1}}, SceneELight(index)};
+    }
+
+    const render::RenderLightAdd atmosphereLight{
+        render::RenderLightId{SlotHandle{SceneEAtmosphereLightRow, 1}}, SceneEAtmosphereLight()};
+    // Forward+ 대조 view는 jitter·화면 AO가 없다(RunScene view와 같다).
+    render::ViewDesc views[MsaaSceneViewCount];
+    render::ViewDesc& forward = views[MsaaSceneForwardView];
+    forward.id = render::ViewId{SlotHandle{MsaaSceneForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[MsaaSceneDeferredView] = forward;
+    views[MsaaSceneDeferredView].id = render::ViewId{SlotHandle{MsaaSceneDeferredView, 1}};
+    views[MsaaSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    views[MsaaSceneTemporalView] = forward;
+    views[MsaaSceneTemporalView].id = render::ViewId{SlotHandle{MsaaSceneTemporalView, 1}};
+    views[MsaaSceneTemporalView].post.antiAliasing = render::AntiAliasingMethod::TemporalAA;
+    const render::RenderSceneId sceneId{3, 3, 0};
+    double timedNanoseconds[2] = {};
+    for (uint64 frame = FirstFrame; frame <= MsaaSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = sceneId;
+        packet.views = Span<const render::ViewDesc>(views, MsaaSceneViewCount);
+        render::RenderInstanceTransform moved;
+        moved.id = addsE[MsaaSceneMovingInstance].id;
+        moved.localToWorld =
+            SceneE[MsaaSceneMovingInstance].localToWorld *
+            Mat4d::Translation(
+                Vec3d(0.0, MsaaSceneCubeStep * static_cast<double>(frame - FirstFrame), 0.0));
+        moved.actorWorldPosition = moved.localToWorld.GetTranslation();
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = addsE;
+            packet.changes.lightAdds = lightsE;
+        } else {
+            packet.changes.transforms = Span<const render::RenderInstanceTransform>(&moved, 1);
+        }
+
+        if (frame == MsaaSceneSkyFrame) {
+            packet.changes.fogChanged = true;
+            packet.changes.fog = SceneEFog();
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&atmosphereLight, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[MsaaSceneExportCount] = {};
+        bool ok = true;
+        uint64 started = 0;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, sceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, sceneId, outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == MsaaSceneViewCount;
+            Check(ok, "the MSAA scene applies, uploads and adds the scene passes of three views");
+            if (!ok) {
+                printf("    msaa scene %ux frame %llu: graph '%.*s'\n", samples,
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            bool* historyCopied = nullptr;
+            if (ok && frame == MsaaSceneExportFrame) {
+                const render::RendererSceneOutput& deferred = outputs[MsaaSceneDeferredView];
+                out.forwardSamples = outputs[MsaaSceneForwardView].sampleCount;
+                out.deferredSamples = deferred.sampleCount;
+                out.temporalSamples = outputs[MsaaSceneTemporalView].sampleCount;
+                out.deferredWithoutMsaa = deferred.sceneColorMsaa.IsNull() &&
+                                          deferred.depthMsaa.IsNull() &&
+                                          deferred.velocityMsaa.IsNull();
+                out.temporalFromHistory = !renderer.Views()[MsaaSceneTemporalView].historyReset;
+                out.floatDepth = gpu.SceneDepthFormat() == graphics::PixelFormat::D32FloatS8Uint;
+                out.deviceFloatDepth = graphics::HasPixelFormatCaps(
+                    device.GetPixelFormatCaps(graphics::PixelFormat::D32FloatS8Uint),
+                    graphics::PixelFormatCaps::DepthStencil | graphics::PixelFormatCaps::Sampled);
+                out.deviceSamples =
+                    render::SelectMsaaSampleCount(device, gpu.SceneDepthFormat(), samples);
+                ok = ExportMsaaSceneFrame(
+                    graph, cache, engineShaders, unpack, outputs[MsaaSceneForwardView],
+                    outputs[MsaaSceneTemporalView], out.size, exported, historyCopied);
+                Check(ok, "the MSAA scene outputs export");
+            }
+
+            started = platform::MonotonicNanoseconds();
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the MSAA scene graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+            if (ok && historyCopied != nullptr) {
+                ok = *historyCopied;
+                Check(ok, "the MSAA scene TAA history copies");
+            }
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the MSAA scene frame");
+        const double elapsed = static_cast<double>(platform::MonotonicNanoseconds() - started);
+        if (frame > FirstFrame && frame < MsaaSceneSkyFrame) {
+            timedNanoseconds[0] += elapsed;
+        } else if (frame > MsaaSceneSkyFrame && frame < MsaaSceneExportFrame) {
+            timedNanoseconds[1] += elapsed;
+        }
+
+        if (ok && frame == MsaaSceneExportFrame) {
+            ReadMsaaSceneFrame(device, handles, exported, out);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    out.litFrameMs =
+        timedNanoseconds[0] / MsaaSceneTimedFrames / MsaaSceneNanosecondsPerMillisecond;
+    out.skyFogFrameMs =
+        timedNanoseconds[1] / MsaaSceneTimedFrames / MsaaSceneNanosecondsPerMillisecond;
+    close();
+}
+
+// 장면 F(31.10절 RS8c1)다: M_MaskedCoverage plane 하나가 view 전체를 덮는다. Rotator(90, 0, 0)이면
+// local X(U)가 world +Z라 U는 화면 행을 따라 바뀌고 한 행 안에서 일정하다. 카메라 앞 300 cm, 배율
+// 8(한 변 800 cm), z −60 cm에 두어 view 안 U가 약 0.20…0.95다(clip 0.3333과 4x 마지막 경계 U ≈
+// 0.9167이 view 안, plane 가장자리는 view 밖).
+const SceneInstance CoveragePlane{
+    Shape::Plane, TestMaterial::MaskedCoverage,
+    Place(Vec3d(8.0, 8.0, 1.0), Rotator<double>(90.0, 0.0, 0.0), Vec3d(300.0, 0.0, -60.0))};
+// 장면 F는 둘째 프레임을 읽는다(첫 프레임이 장면을 더한다).
+constexpr uint64 CoverageSceneExportFrame = FirstFrame + 1;
+
+// 픽셀 중심 광선이 장면 F plane에 맞은 곳의 U다(맞지 않으면 CoverageSceneMissU).
+void ReferenceCoverageU(const render::RenderView& view, Array<double>& out) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const Mat4d inverse = (CoveragePlane.localToWorld * toCameraRelative).TryInverse().Value();
+    const int32 width = view.bufferSize.x;
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            double t = 1e300;
+            double u = 0.0;
+            double v = 0.0;
+            const bool hit =
+                IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
+                              inverse.TransformVector(direction), false, frontSign, t, u, v);
+            out[static_cast<usize>(y) * width + x] = hit ? u : CoverageSceneMissU;
+        }
+    }
+}
+
+// 장면 F를 렌더러 표본 수 samples로 그려 마지막 프레임을 읽는다(31.10절 RS8c1). view는 Forward+(AA
+// 없음)와 같은 카메라 Deferred 둘이고 prepass를 켠다. 광원·그림자가 없다(Unlit).
+void RunCoverageScene(graphics::Device& device, Allocator& allocator,
+                      render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                      render::ShaderSet& projectShaders,
+                      const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                      const MaterialMesh& plane, uint32 samples,
+                      Array<render::RenderHandle>& removals, CoverageSceneReadback& out) noexcept {
+    out.requestedSamples = samples;
+    out.size = IntVec2(SceneSize, SceneSize);
+    render::MsaaResolveShaders unpack;
+    const bool unpackOpen = samples == 1 || render::OpenMsaaResolve(engineShaders, unpack).IsOk();
+    Check(unpackOpen, "the MSAA unpack shaders open for the coverage scene run");
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    if (!unpackOpen || !out.u.TryResize(pixels)) {
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.depthPrepass = true;
+    gpuDesc.msaaSampleCount = samples;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the coverage scene renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    const render::RenderMaterialId section = MaterialIdOf(CoveragePlane.material);
+    render::RenderInstanceAdd instanceAdd;
+    instanceAdd.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instanceAdd.desc.mesh = meshAdd.id;
+    instanceAdd.desc.localToWorld = CoveragePlane.localToWorld;
+    instanceAdd.desc.actorWorldPosition = CoveragePlane.localToWorld.GetTranslation();
+    // plane이 그림자를 드리우고 directional이 그림자를 만든다(Unlit이라 색은 바뀌지 않는다): 그림자
+    // pass가 view 0 View 블록을 먼저 채우는 경로(RendererGpu viewZeroCommitted)를 MSAA view 0이
+    // 읽게 한다.
+    instanceAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+    instanceAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&section, 1);
+    const render::RenderLightAdd shadowLight{render::RenderLightId{SlotHandle{0, 1}},
+                                             SceneELight(0)};
+    render::ViewDesc views[CoverageSceneViewCount];
+    render::ViewDesc& forward = views[CoverageSceneForwardView];
+    forward.id = render::ViewId{SlotHandle{CoverageSceneForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[CoverageSceneDeferredView] = forward;
+    views[CoverageSceneDeferredView].id = render::ViewId{SlotHandle{CoverageSceneDeferredView, 1}};
+    views[CoverageSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    const render::RenderSceneId sceneId{4, 4, 0};
+    for (uint64 frame = FirstFrame; frame <= CoverageSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = sceneId;
+        packet.views = Span<const render::ViewDesc>(views, CoverageSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instanceAdd, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&shadowLight, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[CoverageSceneExportCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, sceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, sceneId, outputs, frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == CoverageSceneViewCount;
+            Check(ok, "the coverage scene applies, uploads and adds the scene passes of two views");
+            if (!ok) {
+                printf("    coverage scene %ux frame %llu: graph '%.*s'\n", samples,
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            if (ok && frame == CoverageSceneExportFrame) {
+                out.forwardSamples = outputs[CoverageSceneForwardView].sampleCount;
+                out.deferredSamples = outputs[CoverageSceneDeferredView].sampleCount;
+                out.floatDepth = gpu.SceneDepthFormat() == graphics::PixelFormat::D32FloatS8Uint;
+                out.deviceFloatDepth = graphics::HasPixelFormatCaps(
+                    device.GetPixelFormatCaps(graphics::PixelFormat::D32FloatS8Uint),
+                    graphics::PixelFormatCaps::DepthStencil | graphics::PixelFormatCaps::Sampled);
+                out.deviceSamples =
+                    render::SelectMsaaSampleCount(device, gpu.SceneDepthFormat(), samples);
+                for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
+                    out.shadowPlaced = out.shadowPlaced || setup.placed;
+                }
+
+                ReferenceCoverageU(renderer.Views()[CoverageSceneForwardView].view, out.u);
+                ok = ExportCoverageSceneFrame(
+                    graph, cache, engineShaders, unpack, outputs[CoverageSceneForwardView],
+                    outputs[CoverageSceneDeferredView], out.size, exported);
+                Check(ok, "the coverage scene outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the coverage scene graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the coverage scene frame");
+        if (ok && frame == CoverageSceneExportFrame) {
+            ReadCoverageSceneFrame(device, handles, exported, out);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// ---------------------------------------------------------------------------------------------
+// 장면 G(32.3절 RS9a1 — shading model)
+// ---------------------------------------------------------------------------------------------
+
+// 장면 G 큐브다(카메라 +X를 본다): GBuffer D 모델 넷은 400 cm 앞 2 × 2, DefaultLit은 그 뒤
+// 가운데다. 기울여 면 셋이 보이고 스치는 각 면이 생긴다. 순서는 ShadingModelCube* 번호다.
+constexpr double ShadingModelCubeScale = 0.8;
+const SceneInstance ShadingModelCubes[ShadingModelCubeCount] = {
+    {Shape::Cube, TestMaterial::ClearCoat,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(25.0, 35.0, 15.0), Vec3d(400.0, -110.0, 70.0))},
+    {Shape::Cube, TestMaterial::Subsurface,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(-20.0, -30.0, 10.0), Vec3d(400.0, 110.0, 70.0))},
+    {Shape::Cube, TestMaterial::TwoSidedFoliage,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(15.0, -40.0, -20.0), Vec3d(400.0, -110.0, -70.0))},
+    {Shape::Cube, TestMaterial::Cloth,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(-25.0, 25.0, -10.0), Vec3d(400.0, 110.0, -70.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(20.0, 45.0, 0.0), Vec3d(650.0, 0.0, 0.0))}};
+// DefaultLit만 보는 Deferred view(32.3절 (d))의 카메라 y와 그 앞 큐브다(장면 G 큐브는 그 view 밖).
+constexpr double ShadingModelLoneViewY = 5000.0;
+const SceneInstance ShadingModelLoneCube{
+    Shape::Cube, TestMaterial::LitConstant,
+    Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+          Rotator<double>(20.0, 45.0, 0.0), Vec3d(400.0, ShadingModelLoneViewY, 0.0))};
+constexpr uint32 ShadingModelInstanceCount = ShadingModelCubeCount + 1;
+// 장면 H 큐브다(32.4절 RS9a2b2 — 순서는 ClearCoatNormalCube*): 아래 법선 출력 큐브는 장면 G
+// ClearCoat 큐브 자리·회전, 출력 없는 큐브는 장면 G Subsurface 큐브 자리·회전이다.
+const SceneInstance ClearCoatNormalCubes[ClearCoatNormalCubeCount] = {
+    {Shape::Cube, TestMaterial::ClearCoatBottomNormal,
+     ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
+    {Shape::Cube, TestMaterial::ClearCoatNoBottomNormal,
+     ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+// 장면 I 큐브다(32.6.12절 RS9b1b4b — 순서는 SubsurfaceProfileCube*): 장면 G D 모델 넷의 자리·회전.
+// 단 B 큐브(SP_SkinCustom)는 -X 면 법선이 카메라와 point 광원의 half vector가 되게 돌려(32.6.13절
+// RS9b2a) 그 면에 반사 하이라이트가 생긴다 — 이중 lobe와 단일 lobe의 차가 보이는 자리다.
+constexpr Rotator<double> SubsurfaceProfileHighlightRotation(0.0, 21.6, 0.0);
+// 반투명 profile 큐브(32.6.17절 RS9b2b3)도 장면 G DefaultLit 큐브 자리에서 -X 면 법선이 그 면
+// 중심의 카메라·point 광원 half vector가 되게 돈다(기본 profile lobe 차가 하이라이트에서만 보인다).
+constexpr Rotator<double> SubsurfaceTranslucentHighlightRotation(-7.6, 4.4, 0.0);
+const SceneInstance SubsurfaceProfileCubes[SubsurfaceProfileCubeCount] = {
+    {Shape::Cube, TestMaterial::ProfileSkinDefault, ShadingModelCubes[0].localToWorld},
+    {Shape::Cube, TestMaterial::ProfileSkinCustom,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           SubsurfaceProfileHighlightRotation, Vec3d(400.0, 110.0, 70.0))},
+    {Shape::Cube, TestMaterial::ProfileNone, ShadingModelCubes[2].localToWorld},
+    {Shape::Cube, TestMaterial::ProfileBelowThreshold, ShadingModelCubes[3].localToWorld},
+    {Shape::Cube, TestMaterial::ProfileTranslucent,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           SubsurfaceTranslucentHighlightRotation, Vec3d(650.0, 0.0, 0.0))}};
+// 장면 I 투과 프레임의 얇은 profile 판(32.6.19절 RS9b2c1 — 큐브 다섯 뒤 instance)이다.
+const SceneInstance SubsurfaceTransmissionPlateInstance{
+    Shape::Cube, TestMaterial::ProfileSkinDefault,
+    Place(Vec3d(SubsurfaceTransmissionPlateScale[0], SubsurfaceTransmissionPlateScale[1],
+                SubsurfaceTransmissionPlateScale[2]),
+          SubsurfaceTransmissionPlateRotation(),
+          Vec3d(SubsurfaceTransmissionPlatePosition[0], SubsurfaceTransmissionPlatePosition[1],
+                SubsurfaceTransmissionPlatePosition[2]))};
+static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
+              "the transmission plate fits the scene G instance table");
+
+// 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
+// 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
+render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows) noexcept {
+    render::RenderLightDesc desc;
+    desc.castShadows = shadows;
+    if (index == ShadingModelLightDirectional) {
+        desc.kind = render::RenderLightKind::Directional;
+        desc.direction = Vec3d(1.0, 0.35, 0.45).TryNormalize().Value();
+        desc.tangent =
+            (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
+                .TryNormalize()
+                .Value();
+        desc.color = Vec3d(2.0, 1.9, 1.7);
+    } else {
+        desc.position = Vec3d(CameraX + 40.0, -80.0, 140.0);
+        desc.attenuationRadius = 2000.0;
+        desc.sourceRadius = 3.0f;
+        desc.color = Vec3d(180000.0, 170000.0, 160000.0);
+    }
+
+    return desc;
+}
+
+// 장면 G view 순서다: Forward+, 같은 카메라 Deferred, DefaultLit만 보는 Deferred.
+constexpr uint32 ShadingModelForwardView = 0;
+constexpr uint32 ShadingModelDeferredView = 1;
+constexpr uint32 ShadingModelLoneView = 2;
+constexpr uint32 ShadingModelViewCount = 3;
+// 장면 G 프레임이다: 더함 → 직접광(그림자 없음) → 그림자 켬 → 그림자 프레임 → 광원 빼고 sky light
+// → 간접광 프레임.
+constexpr uint64 ShadingModelDirectFrame = FirstFrame + 1;
+constexpr uint64 ShadingModelShadowFrame = FirstFrame + 2;
+constexpr uint64 ShadingModelShadowedFrame = FirstFrame + 3;
+constexpr uint64 ShadingModelSkyFrame = FirstFrame + 4;
+constexpr uint64 ShadingModelIndirectFrame = FirstFrame + 5;
+// 장면 I만: 투과 프레임(32.6.19절 RS9b2c1)이다 — sky light를 끄고 얇은 profile 판과 투과
+// directional을 더하고, 다음 프레임에 읽고, 그다음 프레임에 같은 광원의 투과를 끄고 읽는다.
+constexpr uint64 ShadingModelTransmissionSetupFrame = FirstFrame + 6;
+constexpr uint64 ShadingModelTransmissionFrame = FirstFrame + 7;
+constexpr uint64 ShadingModelTransmissionOffFrame = FirstFrame + 8;
+// 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
+// 재합성 자리, 픽셀은 대조하지 않는다).
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 9;
+// 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
+constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
+// pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
+constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
+constexpr const char* SubsurfaceRecombinePassLabel = "Renderer.SubsurfaceRecombine";
+constexpr const char* SkyAtmospherePassLabel = "Renderer.SkyAtmosphere";
+constexpr const char* HeightFogPassLabel = "Renderer.HeightFog";
+
+// 픽셀 중심 광선의 CPU 기하다(32.3절 — 큐브 × 8 + local 면 번호, world 위치·법선, 카메라 쪽,
+// 뒷면이면 directional 쪽으로 큐브를 지나는 거리). instances는 큐브(id 순)다.
+void ReferenceShadingModelPixels(const render::RenderView& view,
+                                 Span<const SceneInstance> instances, const Vec3d& towardLight,
+                                 Array<ShadingModelPixel>& out) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    Mat4d inverses[ShadingModelInstanceCount];
+    if (instances.Size() > ShadingModelInstanceCount) {
+        Check(false, "scene G CPU geometry instances fit the instance table");
+        return;
+    }
+
+    for (usize index = 0; index < instances.Size(); ++index) {
+        inverses[index] = (instances[index].localToWorld * toCameraRelative).TryInverse().Value();
+    }
+
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < view.bufferSize.x; ++x) {
+            ShadingModelPixel& pixel = out[static_cast<usize>(y) * view.bufferSize.x + x];
+            pixel = ShadingModelPixel{};
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            double bestT = 1e300;
+            Vec3d bestLocal;
+            for (usize index = 0; index < instances.Size(); ++index) {
+                double u = 0.0;
+                double v = 0.0;
+                Vec3d localNormal;
+                if (IntersectMesh(instances[index].shape, inverses[index].TransformPoint(origin),
+                                  inverses[index].TransformVector(direction), false, frontSign,
+                                  bestT, u, v, &localNormal)) {
+                    pixel.id = static_cast<uint32>(index) * 8;
+                    bestLocal = localNormal.TryNormalize().Value();
+                    pixel.normal = instances[index]
+                                       .localToWorld.TransformVector(localNormal)
+                                       .TryNormalize()
+                                       .Value();
+                }
+            }
+
+            if (pixel.id == ShadingModelSceneMiss) {
+                continue;
+            }
+
+            // local 면 번호(주축 × 2 + 부호)다 — 기운 큐브의 면을 가른다.
+            const double ax = math::Abs(bestLocal.x);
+            const double ay = math::Abs(bestLocal.y);
+            const double az = math::Abs(bestLocal.z);
+            const uint32 axis = ax >= ay && ax >= az ? 0u : (ay >= az ? 1u : 2u);
+            pixel.id += axis * 2 + (bestLocal[axis] > 0.0 ? 1u : 0u);
+            pixel.tangent = instances[pixel.id / 8]
+                                .localToWorld.TransformVector(FaceTangent(bestLocal))
+                                .TryNormalize()
+                                .Value();
+            const Vec3d translated = origin + direction * bestT;
+            pixel.position = translated + view.cameraLocation;
+            pixel.toCamera = (direction * -1.0).TryNormalize().Value();
+            if (Dot(pixel.normal, towardLight) < 0.0) {
+                // 뒷면: 광원 쪽으로 큐브 안을 지나 나가는 면까지의 거리다(양면 교차).
+                const usize cube = pixel.id / 8;
+                const Vec3d start = translated + towardLight * 0.01;
+                double exitT = 1e300;
+                double u = 0.0;
+                double v = 0.0;
+                if (IntersectMesh(instances[cube].shape, inverses[cube].TransformPoint(start),
+                                  inverses[cube].TransformVector(towardLight), true, frontSign,
+                                  exitT, u, v)) {
+                    pixel.thickness = exitT;
+                }
+            }
+        }
+    }
+}
+
+// 렌더러 출력 가운데 view id의 것이다(없으면 null).
+const render::RendererSceneOutput* FindOutput(const Array<render::RendererSceneOutput>& outputs,
+                                              render::ViewId id) noexcept {
+    for (const render::RendererSceneOutput& output : outputs) {
+        if (output.view == id) {
+            return &output;
+        }
+    }
+
+    return nullptr;
+}
+
+// export한 텍스처 하나를 읽는다(handle이 null이면 비운다). 실패하면 거짓이다.
+bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
+                  render::RenderHandle handle, usize bytes, Array<uint8>& out) noexcept {
+    if (handle.IsNull()) {
+        out.Clear();
+        return true;
+    }
+
+    auto texture = handles.Texture(handle);
+    const bool ok = texture && out.TryResize(bytes) &&
+                    device.ReadTexture(texture.Value(), 0, 0, out.View()).IsOk();
+    if (!ok) {
+        out.Clear();
+    }
+
+    return ok;
+}
+
+// 장면 G export 자리다.
+constexpr uint32 ShadingModelExportForward = 0;
+constexpr uint32 ShadingModelExportDeferred = 1;
+constexpr uint32 ShadingModelExportGBufferA = 2;
+constexpr uint32 ShadingModelExportGBufferB = 3;
+constexpr uint32 ShadingModelExportGBufferC = 4;
+constexpr uint32 ShadingModelExportGBufferD = 5;
+// 장면 I 산란 켬 Deferred view의 재합성 전·뒤 장면 색이다(Deferred 자리는 산란 끔 view).
+constexpr uint32 ShadingModelExportScatterLit = 6;
+constexpr uint32 ShadingModelExportScatterFinal = 7;
+constexpr uint32 ShadingModelExportCount = 8;
+
+// pass 순서 프레임 graph의 재합성 자리(32.6.13절 RS9b2b)를 읽는다: 재합성 pass 수, 바로 앞 pass가
+// Deferred 조명인가, 그 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가다.
+void ReadRecombinePassOrder(const render::RenderGraph& graph,
+                            ShadingModelSceneReadback& out) noexcept {
+    const StringView lighting(DeferredLightingPassLabel);
+    const StringView recombine(SubsurfaceRecombinePassLabel);
+    const StringView atmosphere(SkyAtmospherePassLabel);
+    const StringView fog(HeightFogPassLabel);
+    out.passOrderPresent = true;
+    bool recombineSeen = false;
+    for (uint32 index = 0; index < graph.PassCount(); ++index) {
+        const StringView name = graph.PassName(render::GraphPass{index});
+        if (name == recombine) {
+            ++out.recombinePasses;
+            recombineSeen = true;
+            out.recombineAfterLighting =
+                index > 0 && graph.PassName(render::GraphPass{index - 1}) == lighting;
+        } else if (name == atmosphere && recombineSeen) {
+            out.atmosphereAfterRecombine = true;
+        } else if (name == fog && out.atmosphereAfterRecombine) {
+            out.fogAfterAtmosphere = true;
+        }
+    }
+}
+
+// 장면 G를 그려 세 프레임(직접광·그림자·간접광)을 읽는다(32.3절 RS9a1). view는 Forward+·같은 카메라
+// Deferred·(loneView면) DefaultLit만 보는 Deferred이고 prepass를 켠다. 화면 AO·AA는 끈다. cubes는
+// 대조 큐브(id 순 — 장면 G는 ShadingModelCubes, ClearCoat 아래 법선 콘텐츠는
+// ClearCoatNormalCubes)다. shadowFrames가 거짓이면 그림자 두 프레임(켬·읽기)을 건너뛴다(장면 H는
+// 그림자를 대조하지 않는다 — 프레임 번호는 단조 증가만 요구한다). 장면 I(out.kind)는 셋째 view
+// 자리에 산란 끔 Deferred view(같은 카메라)를 두고, 켬 view의 재합성 전·뒤 장면 색을 더 읽고, 끝에
+// height fog를 켠 pass 순서 프레임을 더한다(32.6.13절 RS9b2b).
+void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
+                          render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                          render::ShaderSet& projectShaders,
+                          const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                          const MaterialMesh& cube, Span<const SceneInstance> cubes, bool loneView,
+                          bool shadowFrames, Array<render::RenderHandle>& removals,
+                          ShadingModelSceneReadback& out) noexcept {
+    const uint32 instanceCount = static_cast<uint32>(cubes.Size()) + (loneView ? 1u : 0u);
+    // 장면 I는 셋째 view 자리에 산란 끔 Deferred view를 둔다(32.6.13절 RS9b2b).
+    const bool profileScene = out.kind == ShadingModelSceneKind::SubsurfaceProfile;
+    const bool thirdView = loneView || profileScene;
+    const uint32 viewCount = thirdView ? ShadingModelViewCount : ShadingModelLoneView;
+    const uint64 lastFrame = profileScene ? ShadingModelPassOrderFrame : ShadingModelIndirectFrame;
+    if (instanceCount > ShadingModelInstanceCount) {
+        Check(false, "scene G cube list fits the instance table");
+        return;
+    }
+
+    out.size = IntVec2(SceneSize, SceneSize);
+    out.deferredCustomData = projectShaders.Library().Facts().limits.renderTargets >=
+                             render::GBufferPassTargetsWithCustomData;
+    out.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
+        out.lights[index] = ShadingModelLight(index, false);
+    }
+
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    if (!out.pixels.TryResize(pixels)) {
+        Check(false, "scene G CPU geometry allocates");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    // 월드가 없는 화면은 설정을 읽지 않으므로 표본 채널을 직접 준다(32.6.12절 — 장면 I atlas 기준).
+    renderer.SetSubsurfaceSamplingChannel(SubsurfaceProfileSceneChannel);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene G renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(cube, false)};
+    render::RenderMaterialId sections[ShadingModelInstanceCount];
+    render::RenderInstanceAdd instanceAdds[ShadingModelInstanceCount];
+    for (uint32 index = 0; index < instanceCount; ++index) {
+        const SceneInstance& instance = index < cubes.Size() ? cubes[index] : ShadingModelLoneCube;
+        sections[index] = MaterialIdOf(instance.material);
+        instanceAdds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        render::RenderInstanceDesc& instanceDesc = instanceAdds[index].desc;
+        instanceDesc.mesh = meshAdd.id;
+        instanceDesc.localToWorld = instance.localToWorld;
+        instanceDesc.actorWorldPosition = instance.localToWorld.GetTranslation();
+        instanceDesc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        instanceDesc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
+    }
+
+    render::RenderLightAdd lightAdds[ShadingModelLightCount];
+    render::RenderLightUpdate lightUpdates[ShadingModelLightCount];
+    render::RenderLightId lightIds[ShadingModelLightCount];
+    for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
+        lightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
+        lightAdds[index] = render::RenderLightAdd{lightIds[index], out.lights[index]};
+        lightUpdates[index] =
+            render::RenderLightUpdate{lightIds[index], ShadingModelLight(index, true)};
+    }
+
+    // 장면 I 투과 프레임(32.6.19절 RS9b2c1)의 판 instance(큐브 뒤 번호)와 투과 directional(앞
+    // 광원들 뒤 번호 — sky 프레임이 앞 광원을 뺐다)이다.
+    const uint32 plateIndex = static_cast<uint32>(cubes.Size());
+    render::RenderInstanceAdd plateAdd;
+    render::RenderMaterialId plateSection =
+        MaterialIdOf(SubsurfaceTransmissionPlateInstance.material);
+    if (profileScene) {
+        plateAdd.id = render::RenderInstanceId{SlotHandle{plateIndex, 1}};
+        plateAdd.desc.mesh = meshAdd.id;
+        plateAdd.desc.localToWorld = SubsurfaceTransmissionPlateInstance.localToWorld;
+        plateAdd.desc.actorWorldPosition =
+            SubsurfaceTransmissionPlateInstance.localToWorld.GetTranslation();
+        plateAdd.desc.flags = render::RenderInstanceVisible | render::RenderInstanceCastShadow;
+        plateAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&plateSection, 1);
+        out.transmissionLight = SubsurfaceTransmissionLight(true);
+        for (uint32 index = 0; index < cubes.Size(); ++index) {
+            out.transmissionInstances[index] = cubes[index].localToWorld;
+        }
+
+        out.transmissionInstances[SubsurfaceTransmissionPlate] =
+            SubsurfaceTransmissionPlateInstance.localToWorld;
+    }
+
+    const render::RenderLightId transmissionLightId{SlotHandle{ShadingModelLightCount, 1}};
+    const render::RenderLightAdd transmissionLightAdd{transmissionLightId, out.transmissionLight};
+    const render::RenderLightUpdate transmissionLightOff{transmissionLightId,
+                                                         SubsurfaceTransmissionLight(false)};
+
+    render::RenderSkyLightDesc sky = SceneESkyLight();
+    out.skyColor = sky.color;
+    render::ViewDesc views[ShadingModelViewCount];
+    render::ViewDesc& forward = views[ShadingModelForwardView];
+    forward.id = render::ViewId{SlotHandle{ShadingModelForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[ShadingModelDeferredView] = forward;
+    views[ShadingModelDeferredView].id = render::ViewId{SlotHandle{ShadingModelDeferredView, 1}};
+    views[ShadingModelDeferredView].renderPath = render::RenderPath::Deferred;
+    views[ShadingModelLoneView] = views[ShadingModelDeferredView];
+    views[ShadingModelLoneView].id = render::ViewId{SlotHandle{ShadingModelLoneView, 1}};
+    views[ShadingModelLoneView].cameraLocation = Vec3d(CameraX, ShadingModelLoneViewY, 0.0);
+    if (profileScene) {
+        views[SubsurfaceScatterOffView] = views[ShadingModelDeferredView];
+        views[SubsurfaceScatterOffView].id =
+            render::ViewId{SlotHandle{SubsurfaceScatterOffView, 1}};
+        views[SubsurfaceScatterOffView].subsurfaceEnable = false;
+    }
+
+    const render::RenderSceneId sceneId{5, 5, 0};
+    // sky capture(30.2절 — 간접광 대조의 SH·cube)와 EnvBRDF 표 형식(장면 E와 같은 UE 규칙)을
+    // 읽는다.
+    bool skyCaptureRead = false;
+    const auto readSkyCapture = [&]() noexcept {
+        skyCaptureRead = true;
+        const render::RendererGpu::SkyLightHandles skyHandles = gpu.LatestSkyLight(sceneId);
+        out.skyCubeSize = skyHandles.size;
+        out.preintegratedGfFormat =
+            graphics::HasPixelFormatCaps(
+                device.GetPixelFormatCaps(graphics::PixelFormat::RG16Unorm),
+                graphics::PixelFormatCaps::Sampled | graphics::PixelFormatCaps::Filterable)
+                ? graphics::PixelFormat::RG16Unorm
+                : graphics::PixelFormat::RG8Unorm;
+        auto skyCube = handles.Texture(skyHandles.cube);
+        auto skyIrradiance = handles.Texture(skyHandles.irradiance);
+        bool skyRead = out.present && skyCube && skyIrradiance && skyHandles.size != 0;
+        usize skyCubeBytes = 0;
+        for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size);
+             ++mip) {
+            skyCubeBytes += usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
+                            (skyHandles.size >> mip) * 4 * sizeof(uint16);
+        }
+
+        skyRead =
+            skyRead && out.skyCube.TryResize(skyCubeBytes) &&
+            out.skyIrradiance.TryResize(render::SkyIrradianceElementCount * 4 * sizeof(float));
+        usize skyOffset = 0;
+        for (uint32 mip = 0; skyRead && mip < render::SkyLightCubeMipCount(skyHandles.size);
+             ++mip) {
+            const usize bytes = usize{render::CubeFaceCount} * (skyHandles.size >> mip) *
+                                (skyHandles.size >> mip) * 4 * sizeof(uint16);
+            skyRead = device
+                          .ReadTexture(skyCube.Value(), mip, 0,
+                                       Span<uint8>(out.skyCube.Data() + skyOffset, bytes))
+                          .IsOk();
+            skyOffset += bytes;
+        }
+
+        skyRead = skyRead &&
+                  device.ReadTexture(skyIrradiance.Value(), 0, 0, out.skyIrradiance.View()).IsOk();
+        Check(!out.present || skyRead, "scene G sky light capture reads back");
+        if (!skyRead) {
+            out.skyCube.Clear();
+            out.skyIrradiance.Clear();
+        }
+    };
+
+    out.present = true;
+    for (uint64 frame = FirstFrame; frame <= lastFrame; ++frame) {
+        if (!shadowFrames &&
+            (frame == ShadingModelShadowFrame || frame == ShadingModelShadowedFrame)) {
+            continue;
+        }
+
+        render::RendererFramePacket packet;
+        packet.scene = sceneId;
+        packet.views = Span<const render::ViewDesc>(views, viewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds =
+                Span<const render::RenderInstanceAdd>(instanceAdds, instanceCount);
+            packet.changes.lightAdds = lightAdds;
+        } else if (frame == ShadingModelShadowFrame) {
+            packet.changes.lightUpdates = lightUpdates;
+        } else if (frame == ShadingModelSkyFrame) {
+            packet.changes.lightRemoves = lightIds;
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = sky;
+        } else if (frame == ShadingModelTransmissionSetupFrame) {
+            packet.changes.skyLightChanged = true;
+            packet.changes.skyLight = render::RenderSkyLightDesc{};
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateAdd, 1);
+            packet.changes.lightAdds = Span<const render::RenderLightAdd>(&transmissionLightAdd, 1);
+        } else if (frame == ShadingModelTransmissionOffFrame) {
+            packet.changes.lightUpdates =
+                Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
+        } else if (frame == ShadingModelPassOrderFrame) {
+            packet.changes.fogChanged = true;
+            packet.changes.fog = SceneEFog();
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[ShadingModelExportCount] = {};
+        const bool transmissionFrame =
+            frame == ShadingModelTransmissionFrame || frame == ShadingModelTransmissionOffFrame;
+        const bool exportFrame = frame == ShadingModelDirectFrame ||
+                                 frame == ShadingModelShadowedFrame ||
+                                 frame == ShadingModelIndirectFrame || transmissionFrame;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, sceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, sceneId, outputs, frameRetired)
+                     .IsOk();
+            const render::RendererSceneOutput* forwardOutput =
+                FindOutput(outputs, views[ShadingModelForwardView].id);
+            const render::RendererSceneOutput* deferredOutput =
+                FindOutput(outputs, views[ShadingModelDeferredView].id);
+            const render::RendererSceneOutput* loneOutput =
+                thirdView ? FindOutput(outputs, views[ShadingModelLoneView].id) : nullptr;
+            ok = ok && forwardOutput != nullptr && deferredOutput != nullptr &&
+                 (!thirdView || loneOutput != nullptr);
+            if (ok && frame == ShadingModelPassOrderFrame) {
+                ReadRecombinePassOrder(graph, out);
+            }
+            Check(ok, "scene G applies, uploads and adds the scene passes of every view");
+            if (!ok) {
+                printf("    scene G frame %llu: graph '%.*s'\n",
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            if (ok && exportFrame) {
+                render::GraphTexture textures[ShadingModelExportCount] = {
+                    forwardOutput->sceneColor, deferredOutput->sceneColor, {}, {}, {}, {}, {}, {}};
+                // 장면 I: Deferred 자리는 산란 끔 view, 켬 view는 재합성 전·뒤 둘이다.
+                if (profileScene) {
+                    textures[ShadingModelExportDeferred] = loneOutput->sceneColor;
+                    textures[ShadingModelExportScatterLit] =
+                        deferredOutput->sceneColorBeforeSubsurface;
+                    textures[ShadingModelExportScatterFinal] = deferredOutput->sceneColor;
+                }
+
+                if (frame == ShadingModelDirectFrame) {
+                    out.view = renderer.Views()[ShadingModelForwardView].view;
+                    ReferenceShadingModelPixels(out.view, cubes,
+                                                out.lights[ShadingModelLightDirectional].direction,
+                                                out.pixels);
+                    out.deferredHasCustomData = !deferredOutput->gbufferD.IsNull();
+                    out.defaultLitViewHasCustomData =
+                        loneView && loneOutput != nullptr && !loneOutput->gbufferD.IsNull();
+                    out.deferredRecombined = !deferredOutput->sceneColorBeforeSubsurface.IsNull();
+                    out.forwardRecombined = !forwardOutput->sceneColorBeforeSubsurface.IsNull();
+                    out.scatterOffRecombined =
+                        profileScene && !loneOutput->sceneColorBeforeSubsurface.IsNull();
+                    textures[ShadingModelExportGBufferD] = deferredOutput->gbufferD;
+                } else if (frame == ShadingModelShadowedFrame) {
+                    for (const render::ShadowViewSetup& setup : renderer.Shadows().views) {
+                        out.directionalShadowPlaced =
+                            out.directionalShadowPlaced ||
+                            (setup.placed && setup.kind == render::ShadowViewKind::Cascade);
+                    }
+                } else if (transmissionFrame) {
+                    // 투과 켬 프레임(32.6.19절): 판까지 넣은 CPU 기하, 셰이더가 읽는 광원
+                    // 데이터(산란 끔·켬 Deferred view), 그림자 view 설정을 복사한다.
+                    if (frame == ShadingModelTransmissionFrame) {
+                        SceneInstance instances[SubsurfaceTransmissionInstanceCount];
+                        for (uint32 index = 0; index < cubes.Size(); ++index) {
+                            instances[index] = cubes[index];
+                        }
+
+                        instances[SubsurfaceTransmissionPlate] =
+                            SubsurfaceTransmissionPlateInstance;
+                        out.transmissionView = renderer.Views()[ShadingModelDeferredView].view;
+                        out.transmissionViewIndex[SubsurfaceTransmissionScatterOff] =
+                            SubsurfaceScatterOffView;
+                        out.transmissionViewIndex[SubsurfaceTransmissionScatterOn] =
+                            ShadingModelDeferredView;
+                        bool copied = out.transmissionPixels.TryResize(pixels).IsOk();
+                        if (copied) {
+                            ReferenceShadingModelPixels(
+                                out.transmissionView,
+                                Span<const SceneInstance>(instances,
+                                                          SubsurfaceTransmissionInstanceCount),
+                                out.transmissionLight.direction, out.transmissionPixels);
+                        }
+
+                        for (uint32 view = 0; copied && view < SubsurfaceTransmissionDeferredViews;
+                             ++view) {
+                            const auto& data = renderer.Views()[out.transmissionViewIndex[view]]
+                                                   .lightGrid.forwardLightData;
+                            copied = out.transmissionLightData[view].TryResize(data.Size()).IsOk();
+                            for (usize index = 0; copied && index < data.Size(); ++index) {
+                                out.transmissionLightData[view][index] = data[index];
+                            }
+                        }
+
+                        const auto& shadowViews = renderer.Shadows().views;
+                        copied =
+                            copied && out.transmissionShadowViews.TryResize(shadowViews.Size());
+                        for (usize index = 0; copied && index < shadowViews.Size(); ++index) {
+                            out.transmissionShadowViews[index] = shadowViews[index];
+                        }
+
+                        Check(copied, "scene I transmission CPU data copies");
+                        ok = ok && copied;
+                    }
+                } else {
+                    textures[ShadingModelExportGBufferA] = deferredOutput->gbufferA;
+                    textures[ShadingModelExportGBufferB] = deferredOutput->gbufferB;
+                    textures[ShadingModelExportGBufferC] = deferredOutput->gbufferC;
+                    textures[ShadingModelExportGBufferD] = deferredOutput->gbufferD;
+                }
+
+                for (uint32 index = 0; ok && index < ShadingModelExportCount; ++index) {
+                    if (textures[index].IsNull()) {
+                        continue;
+                    }
+
+                    auto handle = graph.ExportTexture(textures[index]);
+                    ok = handle.IsOk();
+                    exported[index] = handle ? handle.Value() : render::RenderHandle{};
+                }
+
+                Check(ok, "scene G outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene G graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene G frame");
+        if (ok && exportFrame) {
+            const usize colorBytes = pixels * 4 * sizeof(uint16);
+            const usize targetBytes = pixels * 4;
+            bool read = true;
+            if (frame == ShadingModelDirectFrame) {
+                read = ReadExported(device, handles, exported[ShadingModelExportForward],
+                                    colorBytes, out.directForward) &&
+                       ReadExported(device, handles, exported[ShadingModelExportDeferred],
+                                    colorBytes, out.directDeferred) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferD],
+                                    targetBytes, out.gbufferD) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterLit],
+                                    colorBytes, out.directScatterLit) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterFinal],
+                                    colorBytes, out.directScatterFinal);
+            } else if (frame == ShadingModelShadowedFrame) {
+                read = ReadExported(device, handles, exported[ShadingModelExportForward],
+                                    colorBytes, out.shadowedForward) &&
+                       ReadExported(device, handles, exported[ShadingModelExportDeferred],
+                                    colorBytes, out.shadowedDeferred);
+            } else if (transmissionFrame) {
+                Array<uint8>* targets = frame == ShadingModelTransmissionFrame
+                                            ? out.transmissionOn
+                                            : out.transmissionOff;
+                read = ReadExported(device, handles, exported[ShadingModelExportForward],
+                                    colorBytes, targets[TransmissionTargetForward]) &&
+                       ReadExported(device, handles, exported[ShadingModelExportDeferred],
+                                    colorBytes, targets[TransmissionTargetDeferred]) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterLit],
+                                    colorBytes, targets[TransmissionTargetScatterLit]) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterFinal],
+                                    colorBytes, targets[TransmissionTargetScatterFinal]);
+                out.transmissionPresent =
+                    read && (frame == ShadingModelTransmissionFrame || out.transmissionPresent);
+            } else {
+                read = ReadExported(device, handles, exported[ShadingModelExportForward],
+                                    colorBytes, out.indirectForward) &&
+                       ReadExported(device, handles, exported[ShadingModelExportDeferred],
+                                    colorBytes, out.indirectDeferred) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferA],
+                                    targetBytes, out.indirectGbufferA) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferB],
+                                    targetBytes, out.indirectGbufferB) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferC],
+                                    targetBytes, out.indirectGbufferC) &&
+                       ReadExported(device, handles, exported[ShadingModelExportGBufferD],
+                                    targetBytes, out.indirectGbufferD) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterLit],
+                                    colorBytes, out.indirectScatterLit) &&
+                       ReadExported(device, handles, exported[ShadingModelExportScatterFinal],
+                                    colorBytes, out.indirectScatterFinal);
+            }
+
+            Check(read, "scene G frame textures read back");
+            out.present = out.present && read;
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            out.present = false;
+            break;
+        }
+
+        // 장면 I 투과 프레임은 sky light를 끄므로 sky capture는 간접광 프레임 직후에 읽는다.
+        if (frame == ShadingModelIndirectFrame) {
+            readSkyCapture();
+        }
+    }
+
+    if (!skyCaptureRead) {
+        readSkyCapture();
+    }
+
+    // 장면 I: 렌더러 profile 표 상태(A·B 행, 행 수)와 atlas readback이다(32.6.12절 — 기대값은 행
+    // 번호를 가정하지 않고 이 표 상태로 만든다). profile 변경은 첫 프레임에만 실으므로 마지막
+    // 프레임 뒤의 표는 그 프레임 atlas가 반영한 표와 같다.
+    if (out.kind == ShadingModelSceneKind::SubsurfaceProfile) {
+        const render::RenderSubsurfaceProfileTable& table = renderer.SubsurfaceProfiles();
+        const TestMaterial profileMaterials[SubsurfaceProfileSceneProfiles] = {
+            TestMaterial::ProfileSkinDefault, TestMaterial::ProfileSkinCustom};
+        bool live = true;
+        for (uint32 index = 0; index < SubsurfaceProfileSceneProfiles; ++index) {
+            const uint32 material = static_cast<uint32>(profileMaterials[index]);
+            const render::RenderSubsurfaceProfileId id = content.profileIds[material][0];
+            live = live && content.profileCounts[material] == 1 && table.Contains(id) &&
+                   id.slot.index < content.profiles.Size();
+            if (live) {
+                out.subsurfaceProfileRows[index] = table.RowOf(id);
+                out.subsurfaceProfiles[index] = content.profiles[id.slot.index].settings;
+            }
+        }
+
+        out.subsurfaceTableRows = table.RowCount();
+        Check(live, "scene I profiles are live in the renderer profile table");
+        const render::RendererGpu::SubsurfaceAtlasHandles atlas =
+            gpu.LatestSubsurfaceProfileAtlas(sceneId);
+        auto atlasTexture = handles.Texture(atlas.texture);
+        const usize atlasBytes =
+            usize{atlas.height} * render::SubsurfaceAtlasRowValues * sizeof(uint16);
+        const bool atlasRead =
+            out.present && live && atlasTexture && atlas.height != 0 &&
+            out.subsurfaceAtlas.TryResize(atlasBytes) &&
+            device.ReadTexture(atlasTexture.Value(), 0, 0, out.subsurfaceAtlas.View()).IsOk();
+        Check(atlasRead, "scene I subsurface profile atlas reads back");
+        if (atlasRead) {
+            out.subsurfaceAtlasHeight = atlas.height;
+            out.subsurfaceAtlasFormat = atlas.format;
+        } else {
+            out.subsurfaceAtlas.Clear();
+        }
+    }
+
+    close();
+}
+
+// 겹침 실행(32.3절 (f))이다: depth prepass 끔(Deferred base pass가 깊이를 쓰므로 가려진 그리기가
+// 먼저 오면 그 GBuffer를 덮어쓴다), Deferred view 하나, 그림자 없는 장면 G 광원. 두 쌍 모두 앞이
+// DefaultLit이고 뒤가 D 모델이다. 묶음은 메시 번호 순이라(InstanceBatches — 메시, 컬, 머티리얼)
+// 쌍 0은 D 모델(메시 0)을 먼저, 쌍 1은 DefaultLit(메시 0)을 먼저 그린다. 셋째 프레임에서 D 모델
+// 큐브를 빼고 넷째 프레임을 읽는다.
+constexpr uint32 OverlapPairCount = 2;
+const SceneInstance OverlapFronts[OverlapPairCount] = {
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(15.0, 30.0, 0.0), Vec3d(300.0, -90.0, 0.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(0.5, 0.5, 0.5), Rotator<double>(-15.0, -30.0, 0.0), Vec3d(300.0, 90.0, 0.0))}};
+const SceneInstance OverlapBacks[OverlapPairCount] = {
+    {Shape::Cube, TestMaterial::Subsurface,
+     Place(Vec3d(0.8, 0.8, 0.8), Rotator<double>(10.0, 20.0, 0.0), Vec3d(450.0, -90.0, 0.0))},
+    {Shape::Cube, TestMaterial::ClearCoat,
+     Place(Vec3d(0.8, 0.8, 0.8), Rotator<double>(-10.0, -20.0, 0.0), Vec3d(450.0, 90.0, 0.0))}};
+constexpr uint64 OverlapWithFrame = FirstFrame + 1;
+constexpr uint64 OverlapRemoveFrame = FirstFrame + 2;
+constexpr uint64 OverlapWithoutFrame = FirstFrame + 3;
+
+// 픽셀마다 DefaultLit 앞 큐브가 뒤 D 모델 큐브를 가린 쌍 번호다(경계 1 픽셀은 뺀다).
+void ReferenceOverlapWinners(const render::RenderView& view, Array<uint32>& out) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const int32 width = view.bufferSize.x;
+    const int32 height = view.bufferSize.y;
+    Array<uint32>& winners = out;
+    for (int32 y = 0; y < height; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            uint32 winner = ShadingModelSceneMiss;
+            for (uint32 pair = 0; pair < OverlapPairCount; ++pair) {
+                const Mat4d front =
+                    (OverlapFronts[pair].localToWorld * toCameraRelative).TryInverse().Value();
+                const Mat4d back =
+                    (OverlapBacks[pair].localToWorld * toCameraRelative).TryInverse().Value();
+                double frontT = 1e300;
+                double backT = 1e300;
+                double u = 0.0;
+                double v = 0.0;
+                const bool frontHit =
+                    IntersectMesh(Shape::Cube, front.TransformPoint(origin),
+                                  front.TransformVector(direction), false, frontSign, frontT, u, v);
+                const bool backHit =
+                    IntersectMesh(Shape::Cube, back.TransformPoint(origin),
+                                  back.TransformVector(direction), false, frontSign, backT, u, v);
+                if (frontHit && backHit && frontT < backT) {
+                    winner = pair;
+                }
+            }
+
+            winners[static_cast<usize>(y) * width + x] = winner;
+        }
+    }
+
+    // 경계(이웃 8 픽셀이 다른 쌍) 픽셀을 뺀다 — 둘째 목록에 표지를 모은 뒤 지운다.
+    for (int32 y = 0; y < height; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            const usize pixel = static_cast<usize>(y) * width + x;
+            const uint32 winner = winners[pixel] & ~0x8000'0000u;
+            if (winner == (ShadingModelSceneMiss & ~0x8000'0000u)) {
+                continue;
+            }
+
+            bool interior = x > 0 && y > 0 && x + 1 < width && y + 1 < height;
+            for (int32 dy = -1; interior && dy <= 1; ++dy) {
+                for (int32 dx = -1; interior && dx <= 1; ++dx) {
+                    const uint32 neighbor =
+                        winners[static_cast<usize>(y + dy) * width + x + dx] & ~0x8000'0000u;
+                    interior = neighbor == winner;
+                }
+            }
+
+            if (!interior) {
+                winners[pixel] |= 0x8000'0000u;
+            }
+        }
+    }
+
+    for (uint32& winner : winners) {
+        if ((winner & 0x8000'0000u) != 0) {
+            winner = ShadingModelSceneMiss;
+        }
+    }
+}
+
+void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
+                            render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                            render::ShaderSet& projectShaders,
+                            const render::SharedConstantSlotTable& slots, LoadedContent& content,
+                            const MaterialMesh& cube, Array<render::RenderHandle>& removals,
+                            ShadingModelOverlapReadback& out) noexcept {
+    out.deferredCustomData = projectShaders.Library().Facts().limits.renderTargets >=
+                             render::GBufferPassTargetsWithCustomData;
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    if (!out.winners.TryResize(pixels)) {
+        Check(false, "scene G overlap CPU reference allocates");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.depthPrepass = false;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the scene G overlap renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    // 같은 큐브 메시를 두 번호로 더한다(묶음 순서 — 메시 0이 먼저).
+    const render::RenderMeshAdd meshAdds[2] = {
+        {render::RenderMeshId{SlotHandle{0, 1}}, MeshDescOf(cube, false)},
+        {render::RenderMeshId{SlotHandle{1, 1}}, MeshDescOf(cube, false)}};
+    constexpr uint32 InstanceCount = OverlapPairCount * 2;
+    render::RenderMaterialId sections[InstanceCount];
+    render::RenderInstanceAdd instanceAdds[InstanceCount];
+    render::RenderInstanceId backIds[OverlapPairCount];
+    for (uint32 index = 0; index < InstanceCount; ++index) {
+        const uint32 pair = index / 2;
+        const bool back = (index % 2) == 1;
+        const SceneInstance& instance = back ? OverlapBacks[pair] : OverlapFronts[pair];
+        // 쌍 0: 뒤 D 모델이 메시 0(먼저), 쌍 1: 앞 DefaultLit이 메시 0(먼저).
+        const uint32 mesh = pair == 0 ? (back ? 0u : 1u) : (back ? 1u : 0u);
+        sections[index] = MaterialIdOf(instance.material);
+        instanceAdds[index].id = render::RenderInstanceId{SlotHandle{index, 1}};
+        render::RenderInstanceDesc& instanceDesc = instanceAdds[index].desc;
+        instanceDesc.mesh = meshAdds[mesh].id;
+        instanceDesc.localToWorld = instance.localToWorld;
+        instanceDesc.actorWorldPosition = instance.localToWorld.GetTranslation();
+        instanceDesc.flags = render::RenderInstanceVisible;
+        instanceDesc.sectionMaterials = Span<const render::RenderMaterialId>(&sections[index], 1);
+        if (back) {
+            backIds[pair] = instanceAdds[index].id;
+        }
+    }
+
+    render::RenderLightAdd lightAdds[ShadingModelLightCount];
+    for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
+        lightAdds[index] = render::RenderLightAdd{render::RenderLightId{SlotHandle{index, 1}},
+                                                  ShadingModelLight(index, false)};
+    }
+
+    render::ViewDesc view;
+    view.id = render::ViewId{SlotHandle{0, 1}};
+    view.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    view.renderSize = IntVec2(SceneSize, SceneSize);
+    view.bufferSize = view.renderSize;
+    view.renderPath = render::RenderPath::Deferred;
+    view.post.antiAliasing = render::AntiAliasingMethod::None;
+    view.post.ambientOcclusionIntensity = 0.0f;
+    const render::RenderSceneId sceneId{6, 6, 0};
+    out.present = true;
+    for (uint64 frame = FirstFrame; frame <= OverlapWithoutFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = sceneId;
+        packet.views = Span<const render::ViewDesc>(&view, 1);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = meshAdds;
+            packet.changes.adds = instanceAdds;
+            packet.changes.lightAdds = lightAdds;
+        } else if (frame == OverlapRemoveFrame) {
+            packet.changes.removes = backIds;
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported{};
+        const bool exportFrame = frame == OverlapWithFrame || frame == OverlapWithoutFrame;
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, sceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, sceneId, outputs, frameRetired)
+                     .IsOk() &&
+                 FindOutput(outputs, view.id) != nullptr;
+            Check(ok, "scene G overlap applies, uploads and adds the scene passes");
+            if (ok && exportFrame) {
+                const render::RendererSceneOutput& output = *FindOutput(outputs, view.id);
+                if (frame == OverlapWithFrame) {
+                    out.overlapHasCustomData = !output.gbufferD.IsNull();
+                    ReferenceOverlapWinners(renderer.Views()[0].view, out.winners);
+                } else {
+                    out.removedHasCustomData = !output.gbufferD.IsNull();
+                }
+
+                auto handle = graph.ExportTexture(output.sceneColor);
+                ok = handle.IsOk();
+                exported = handle ? handle.Value() : render::RenderHandle{};
+                Check(ok, "scene G overlap scene color exports");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the scene G overlap graph executes");
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the scene G overlap frame");
+        if (ok && exportFrame) {
+            const bool read = ReadExported(device, handles, exported, pixels * 4 * sizeof(uint16),
+                                           frame == OverlapWithFrame ? out.withCustomData
+                                                                     : out.withoutCustomData);
+            Check(read, "scene G overlap scene color reads back");
+            out.present = out.present && read;
+        }
+
+        RetireHandle(device, handles, exported, removals);
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            out.present = false;
+            break;
+        }
     }
 
     close();
@@ -2853,8 +4816,8 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
             encoded.metallic = static_cast<float>(surface.metallic);
             encoded.specular = static_cast<float>(surface.specular);
             encoded.roughness = static_cast<float>(surface.roughness);
-            const render::GBufferSurface stored =
-                render::DecodeGBuffer(render::EncodeGBuffer(encoded));
+            const render::GBufferSurface stored = render::DecodeGBuffer(
+                render::EncodeGBuffer(encoded, DefaultLitBottomNormal), DefaultLitBottomNormal);
             ReferenceSurface quantized = surface;
             quantized.baseColor = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
             quantized.metallic = stored.metallic;
@@ -3002,7 +4965,7 @@ void CheckLitScene(const char* label, const SceneRun& run, Allocator& allocator)
             }
 
             const render::GBufferTexels texels{gbufferA[pixel], {}, {}};
-            const Vec3 decoded = render::DecodeGBuffer(texels).normal;
+            const Vec3 decoded = render::DecodeGBuffer(texels, DefaultLitBottomNormal).normal;
             const double cosine =
                 math::Clamp(decoded.x * normals[pixel].x + decoded.y * normals[pixel].y +
                                 decoded.z * normals[pixel].z,
@@ -3898,10 +5861,9 @@ void CheckSkyAtmosphere(const char* label, const SceneRun& run, Allocator& alloc
 }
 
 // sky light 대조 허용(상대·절대 — half 장면 색, 하드웨어 trilinear subtexel, Deferred GBuffer
-// 양자화)과 cube 면 경계·면 선택 동점에서 뺄 texel 폭이다.
+// 양자화)과 cube 면 선택 동점에서 뺄 폭이다.
 constexpr double SkyLightRelativeTolerance = 4.0e-3;
 constexpr double SkyLightAbsoluteTolerance = 2.0e-3;
-constexpr double SkyLightFaceEdgeTexels = 1.5;
 constexpr double SkyLightFaceTieWidth = 1.0e-3;
 // sky 기여가 눈에 띄어야 하는 픽셀 비율과 그 기준(공허한 통과 방지 — sky 항 > 장면 색 1%), specular
 // 항만으로 허용의 두 배를 넘어야 하는 픽셀 비율(cube·off-specular·EnvBRDF 오류가 허용 안에 숨지
@@ -3937,23 +5899,13 @@ constexpr double SkyLightMinimumSpecularRatio = 0.1;
 constexpr double SkyLightDielectricF0Scale = 0.08;
 constexpr double SkyLightF90Scale = 50.0;
 
-// cube(array) readback(mip마다 면 faces개 × size² × RGBA16Float, 층 = cube × 6 + face)의 trilinear
-// RGBA 표본이다(cube firstFace ÷ 6 — 면 안쪽만, 면 경계·면 선택 동점 가까이면 valid가 거짓).
-Vec4d SampleCubeArray(Span<const uint8> bytes, uint32 size, uint32 faces, uint32 firstFace,
-                      const Vec3d& direction, double lod, bool& valid) noexcept {
-    const uint32 mipCount = render::SkyLightCubeMipCount(size);
-    const double clamped = lod < 0.0 ? 0.0 : (lod > mipCount - 1 ? mipCount - 1 : lod);
-    const uint32 low = static_cast<uint32>(platform::PlatformMath::Floor(clamped));
-    const uint32 high = low + 1 < mipCount ? low + 1 : low;
-    const double fraction = clamped - low;
+// 방향의 cube 면(0–5 — +X −X +Y −Y +Z −Z)과 면 좌표 [−1, 1](셰이더 cube 표본과 같은 축 규칙),
+// 가장 큰 성분과 둘째 성분이다.
+void CubeFaceCoordinates(const Vec3d& direction, uint32& face, double& u, double& v, double& major,
+                         double& second) noexcept {
     const double ax = math::Abs(direction.x);
     const double ay = math::Abs(direction.y);
     const double az = math::Abs(direction.z);
-    uint32 face = 0;
-    double u = 0.0;
-    double v = 0.0;
-    double major = 0.0;
-    double second = 0.0;
     if (ax >= ay && ax >= az) {
         face = direction.x >= 0.0 ? 0u : 1u;
         u = (face == 0 ? -direction.z : direction.z) / ax;
@@ -3973,13 +5925,48 @@ Vec4d SampleCubeArray(Span<const uint8> bytes, uint32 size, uint32 faces, uint32
         major = az;
         second = ax > ay ? ax : ay;
     }
+}
 
+// CubeFaceCoordinates의 역이다(면 평면 위 점 — 정규화 전 방향).
+Vec3d CubeFaceDirection(uint32 face, double u, double v) noexcept {
+    switch (face) {
+    case 0:
+        return Vec3d(1.0, -v, -u);
+    case 1:
+        return Vec3d(-1.0, -v, u);
+    case 2:
+        return Vec3d(u, 1.0, v);
+    case 3:
+        return Vec3d(u, -1.0, -v);
+    case 4:
+        return Vec3d(u, -v, 1.0);
+    default:
+        return Vec3d(-u, -v, -1.0);
+    }
+}
+
+// cube(array) readback(mip마다 면 faces개 × size² × RGBA16Float, 층 = cube × 6 + face)의 trilinear
+// RGBA 표본이다(cube firstFace ÷ 6). 장치 cube 표본처럼 면 경계를 넘는 bilinear 발자국은 이웃 면의
+// 경계 texel을 읽는다(D3D·Vulkan·ES는 늘, 데스크톱 GL은 GL_TEXTURE_CUBE_MAP_SEAMLESS). 세 면이
+// 만나는 모서리(장치마다 섞는 방법이 다르다)와 면 선택 동점 가까이면 valid가 거짓이다.
+Vec4d SampleCubeArray(Span<const uint8> bytes, uint32 size, uint32 faces, uint32 firstFace,
+                      const Vec3d& direction, double lod, bool& valid) noexcept {
+    const uint32 mipCount = render::SkyLightCubeMipCount(size);
+    const double clamped = lod < 0.0 ? 0.0 : (lod > mipCount - 1 ? mipCount - 1 : lod);
+    const uint32 low = static_cast<uint32>(platform::PlatformMath::Floor(clamped));
+    const uint32 high = low + 1 < mipCount ? low + 1 : low;
+    const double fraction = clamped - low;
+    uint32 face = 0;
+    double u = 0.0;
+    double v = 0.0;
+    double major = 0.0;
+    double second = 0.0;
+    CubeFaceCoordinates(direction, face, u, v, major, second);
     if (major - second < SkyLightFaceTieWidth * major) {
         valid = false;
         return Vec4d();
     }
 
-    face += firstFace;
     const uint32 mips[2] = {low, high};
     Vec4d values[2];
     usize offset = 0;
@@ -3991,31 +5978,52 @@ Vec4d SampleCubeArray(Span<const uint8> bytes, uint32 size, uint32 faces, uint32
 
     for (uint32 index = 0; index < 2; ++index) {
         const uint32 s = size >> mips[index];
+        const int32 last = static_cast<int32>(s) - 1;
         const double px = (u * 0.5 + 0.5) * s - 0.5;
         const double py = (v * 0.5 + 0.5) * s - 0.5;
-        if (s > 1 && (px < SkyLightFaceEdgeTexels - 1.0 || py < SkyLightFaceEdgeTexels - 1.0 ||
-                      px > s - SkyLightFaceEdgeTexels || py > s - SkyLightFaceEdgeTexels)) {
-            valid = false;
-            return Vec4d();
-        }
-
         const int32 x0 = static_cast<int32>(platform::PlatformMath::Floor(px));
         const int32 y0 = static_cast<int32>(platform::PlatformMath::Floor(py));
         const double fx = px - x0;
         const double fy = py - y0;
-        const auto texel = [&](int32 x, int32 y) noexcept {
-            const int32 cx =
-                x < 0 ? 0 : (x >= static_cast<int32>(s) ? static_cast<int32>(s) - 1 : x);
-            const int32 cy =
-                y < 0 ? 0 : (y >= static_cast<int32>(s) ? static_cast<int32>(s) - 1 : y);
+        const auto read = [&](uint32 texelFace, int32 x, int32 y) noexcept {
             const usize base =
-                offsets[mips[index]] + ((usize{face} * s + cy) * s + cx) * 4 * sizeof(uint16);
+                offsets[mips[index]] +
+                ((usize{firstFace + texelFace} * s + y) * s + x) * 4 * sizeof(uint16);
             uint16 halves[4];
             platform::MemoryCopy(halves, bytes.Data() + base, sizeof(halves));
             return Vec4d(platform::PlatformMath::HalfToFloat(halves[0]),
                          platform::PlatformMath::HalfToFloat(halves[1]),
                          platform::PlatformMath::HalfToFloat(halves[2]),
                          platform::PlatformMath::HalfToFloat(halves[3]));
+        };
+        const auto texel = [&](int32 x, int32 y) noexcept {
+            const bool outX = x < 0 || x > last;
+            const bool outY = y < 0 || y > last;
+            if (!outX && !outY) {
+                return read(face, x, y);
+            }
+
+            if (outX && outY) {
+                valid = false;
+                return Vec4d();
+            }
+
+            // 면 밖 texel 중심을 면 평면에서 방향으로 바꿔 이웃 면에 투영하면 그 면 경계 texel 안에
+            // 떨어진다(경계를 따라 어긋남 < 반 texel).
+            uint32 neighbor = 0;
+            double nu = 0.0;
+            double nv = 0.0;
+            double nMajor = 0.0;
+            double nSecond = 0.0;
+            CubeFaceCoordinates(
+                CubeFaceDirection(face, (x + 0.5) * 2.0 / s - 1.0, (y + 0.5) * 2.0 / s - 1.0),
+                neighbor, nu, nv, nMajor, nSecond);
+            const auto index1 = [&](double coordinate) noexcept {
+                const int32 t =
+                    static_cast<int32>(platform::PlatformMath::Floor((coordinate * 0.5 + 0.5) * s));
+                return t < 0 ? 0 : (t > last ? last : t);
+            };
+            return read(neighbor, index1(nu), index1(nv));
         };
         const Vec4d top = texel(x0, y0) * (1.0 - fx) + texel(x0 + 1, y0) * fx;
         const Vec4d bottom = texel(x0, y0 + 1) * (1.0 - fx) + texel(x0 + 1, y0 + 1) * fx;
@@ -4039,13 +6047,20 @@ Vec3d Multiply(const Vec3d& left, const Vec3d& right) noexcept {
 }
 
 // UE EnvBRDFApprox(Lazarov)·AOMultiBounce·GetOffSpecularPeakReflectionDir의 CPU 짝이다.
-Vec3d SkyEnvBrdfApprox(const Vec3d& f0, double roughness, double noV) noexcept {
+// EnvBRDFApprox의 F0 배율 a와 F90 배율 b다.
+void SkyEnvBrdfApproxScaleBias(double roughness, double noV, double& a, double& b) noexcept {
     const double r[4] = {roughness * -1.0 + 1.0, roughness * -0.0275 + 0.0425,
                          roughness * -0.572 + 1.04, roughness * 0.022 - 0.04};
     const double exponent = platform::PlatformMath::Pow(2.0, -9.28 * noV);
     const double a004 = (r[0] * r[0] < exponent ? r[0] * r[0] : exponent) * r[0] + r[1];
-    const double a = -1.04 * a004 + r[2];
-    const double b = 1.04 * a004 + r[3];
+    a = -1.04 * a004 + r[2];
+    b = 1.04 * a004 + r[3];
+}
+
+Vec3d SkyEnvBrdfApprox(const Vec3d& f0, double roughness, double noV) noexcept {
+    double a = 0.0;
+    double b = 0.0;
+    SkyEnvBrdfApproxScaleBias(roughness, noV, a, b);
     const double f90 = math::Clamp(SkyLightF90Scale * f0.y, 0.0, 1.0);
     return f0 * a + Vec3d(f90, f90, f90) * b;
 }
@@ -4061,8 +6076,11 @@ Vec3d SkyAoMultiBounce(const Vec3d& color, double ao) noexcept {
     return Vec3d(channel(color.x), channel(color.y), channel(color.z));
 }
 
-// PreintegratedGF(unorm16 표 — 셰이더와 같은 Load bilinear clamp)의 EnvBRDF다.
-Vec3d SkyEnvBrdf(Span<const uint16> table, const Vec3d& f0, double roughness, double noV) noexcept {
+// PreintegratedGF(RG16Unorm·RG8Unorm 표 byte — 셰이더와 같은 Load bilinear clamp)의 F0 배율 a와
+// F90 배율 b다.
+void SkyEnvBrdfScaleBias(Span<const uint8> table, graphics::PixelFormat format, double roughness,
+                         double noV, double& a, double& b) noexcept {
+    const bool wide = format == graphics::PixelFormat::RG16Unorm;
     const double px = noV * render::PreintegratedGfWidth - 0.5;
     const double py = roughness * render::PreintegratedGfHeight - 0.5;
     const int32 x0 = static_cast<int32>(platform::PlatformMath::Floor(px));
@@ -4078,9 +6096,15 @@ Vec3d SkyEnvBrdf(Span<const uint16> table, const Vec3d& f0, double roughness, do
                                : (y >= static_cast<int32>(render::PreintegratedGfHeight)
                                       ? static_cast<int32>(render::PreintegratedGfHeight) - 1
                                       : y);
-        return table[(usize{static_cast<uint32>(cy)} * render::PreintegratedGfWidth + cx) * 2 +
-                     channel] /
-               65535.0;
+        const usize element =
+            (usize{static_cast<uint32>(cy)} * render::PreintegratedGfWidth + cx) * 2 + channel;
+        if (!wide) {
+            return table[element] / 255.0;
+        }
+
+        uint16 value = 0;
+        platform::MemoryCopy(&value, table.Data() + element * sizeof(value), sizeof(value));
+        return value / 65535.0;
     };
     double ab[2];
     for (uint32 channel = 0; channel < 2; ++channel) {
@@ -4090,8 +6114,18 @@ Vec3d SkyEnvBrdf(Span<const uint16> table, const Vec3d& f0, double roughness, do
         ab[channel] = top * (1.0 - fy) + bottom * fy;
     }
 
+    a = ab[0];
+    b = ab[1];
+}
+
+// PreintegratedGF의 EnvBRDF다(F90 = saturate(50 F0.g)).
+Vec3d SkyEnvBrdf(Span<const uint8> table, graphics::PixelFormat format, const Vec3d& f0,
+                 double roughness, double noV) noexcept {
+    double a = 0.0;
+    double b = 0.0;
+    SkyEnvBrdfScaleBias(table, format, roughness, noV, a, b);
     const double f90 = math::Clamp(SkyLightF90Scale * f0.y, 0.0, 1.0);
-    return f0 * ab[0] + Vec3d(f90, f90, f90) * ab[1];
+    return f0 * a + Vec3d(f90, f90, f90) * b;
 }
 
 // sky light 프레임 대조(30.2절 RS7a2): 두 경로마다 lit 픽셀 = 둘째 프레임 색 + preExposure × CPU
@@ -4361,9 +6395,10 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
         packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
     }
 
-    Array<uint16> gf(allocator);
-    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight * 2) ||
-        !render::BuildPreintegratedGf(gf.View())) {
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(run.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(run.preintegratedGfFormat, gf.View())) {
         Check(false, "the PreintegratedGF table builds");
         return;
     }
@@ -4507,8 +6542,9 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
                     encoded.metallic = static_cast<float>(metallic);
                     encoded.specular = static_cast<float>(specular);
                     encoded.roughness = static_cast<float>(roughness);
-                    const render::GBufferSurface stored =
-                        render::DecodeGBuffer(render::EncodeGBuffer(encoded));
+                    const render::GBufferSurface stored = render::DecodeGBuffer(
+                        render::EncodeGBuffer(encoded, DefaultLitBottomNormal),
+                        DefaultLitBottomNormal);
                     normal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
                     base = Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
                     metallic = stored.metallic;
@@ -4556,7 +6592,9 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
                     const Vec3d composite = compositeOf(positions[pixel], reflection, roughness,
                                                         occlusion, Multiply(cube, skyColor), valid);
                     captureVisible[path] += significant(composite, skyOnly) ? 1u : 0u;
-                    specularTerm = Multiply(composite, SkyEnvBrdf(gf.View(), f0, roughness, noV));
+                    specularTerm =
+                        Multiply(composite, SkyEnvBrdf(gf.View(), run.preintegratedGfFormat, f0,
+                                                       roughness, noV));
                     term = Multiply(Multiply(sh, skyColor), diffuseColor) * ao + specularTerm;
                 }
 
@@ -4631,6 +6669,503 @@ void CheckSkyLight(const char* label, const SceneRun& run, Allocator& allocator)
     }
 }
 
+// 장면 G 간접광 단독 대조(32.3절 (g))의 값이다: ClearCoat 위층 F0(UE 0.04)과 remap 상수(셰이더
+// SkyLighting.rsh와 같다), 큐브마다 대조 픽셀 하한, TwoSidedFoliage 뒷면 SH 항·ClearCoat 위층 반사
+// 항이 허용의 두 배를 넘어야 하는 픽셀 수 하한(공허한 통과 방지)이다.
+constexpr double IndirectClearCoatF0 = 0.04;
+constexpr double IndirectClearCoatMetalSpecular = 0.9;
+constexpr double IndirectClearCoatAbsorptionFalloff = 0.85;
+constexpr double IndirectClearCoatAbsorptionSquareBlend = -0.78;
+constexpr double IndirectClearCoatRefractionRoughnessScale = 1.25;
+constexpr uint32 IndirectMinimumCubePixels = 100;
+constexpr uint32 IndirectMinimumVisiblePixels = 20;
+
+// 간접광 CPU 항이다(셰이더 ForwardSkyLighting·DeferredSkyLighting과 같은 식 — 반사 capture 없음:
+// 합성 = 시작 알파 × sky 반사). back·top은 TwoSidedFoliage 뒷면 SH 항과 ClearCoat 위층 반사 항,
+// diffuse는 total의 확산 몫(셰이더 LightingSplit diffuse — 산란 휘도의 sky 몫)이다.
+struct IndirectTerms {
+    Vec3d total;
+    Vec3d diffuse;
+    Vec3d back;
+    Vec3d top;
+    bool valid = true;
+};
+
+IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
+                                       const Vec4d (&packed)[render::SkyIrradianceElementCount],
+                                       Span<const uint8> gf, const ReferenceSurface& surface,
+                                       const Vec3d& normal, const Vec3d& v, double gbufferAo,
+                                       bool deferred) noexcept {
+    IndirectTerms terms;
+    const double cubeMaxMip =
+        static_cast<double>(render::SkyLightCubeMipCount(run.skyCubeSize) - 1);
+    const double metallic = math::Clamp(surface.metallic, 0.0, 1.0);
+    const double specular = math::Clamp(surface.specular, 0.0, 1.0);
+    const double roughness = math::Clamp(surface.roughness, 0.0, 1.0);
+    const double noV = math::Clamp(Dot(normal, v), 0.0, 1.0);
+    const bool clearCoat = surface.shadingModel == ShadingModel::ClearCoat;
+    // 확산·반사 색(셰이더 SkyLightingSurfaceColors — ClearCoat는 UE
+    // RemapClearCoatDiffuseAndSpecularColor).
+    Vec3d diffuseColor = surface.baseColor * (1.0 - metallic);
+    const double dielectric = SkyLightDielectricF0Scale * specular;
+    Vec3d specularColor =
+        Vec3d(dielectric, dielectric, dielectric) * (1.0 - metallic) + surface.baseColor * metallic;
+    if (clearCoat) {
+        const double coat = surface.customData0;
+        const double refractionScale =
+            ((noV * 0.5 + 0.5) * noV - 1.0) *
+                math::Clamp(IndirectClearCoatRefractionRoughnessScale -
+                                IndirectClearCoatRefractionRoughnessScale * roughness,
+                            0.0, 1.0) +
+            1.0;
+        const Vec3d absorptionColor = surface.baseColor * (1.0 / IndirectClearCoatMetalSpecular);
+        const auto absorb = [&](double c) noexcept {
+            return c * ((noV - 1.0) * IndirectClearCoatAbsorptionFalloff *
+                            (1.0 - (c + (c * c - c) * IndirectClearCoatAbsorptionSquareBlend)) +
+                        1.0);
+        };
+        const Vec3d absorption(absorb(absorptionColor.x), absorb(absorptionColor.y),
+                               absorb(absorptionColor.z));
+        const double fresnelWeight = platform::PlatformMath::Pow(1.0 - noV, 5.0);
+        const double fresnel = fresnelWeight + (1.0 - fresnelWeight) * IndirectClearCoatF0;
+        const double attenuation = 1.0 + (1.0 - fresnel - 1.0) * coat;
+        const Vec3d attenuated = surface.baseColor * attenuation;
+        const Vec3d refracted = absorption * (IndirectClearCoatMetalSpecular * refractionScale);
+        const Vec3d base = attenuated + (refracted - attenuated) * (metallic * coat);
+        diffuseColor = base - base * metallic;
+        const double remapped = specular + (refractionScale - specular) * coat;
+        const double remappedF0 = SkyLightDielectricF0Scale * remapped;
+        specularColor =
+            Vec3d(remappedF0, remappedF0, remappedF0) * (1.0 - metallic) + base * metallic;
+    }
+
+    // 산란 켬 Deferred view의 profile 픽셀은 F0 뒤 base color 1이다(32.6.13절 RS9b2b — 호출자가
+    // GBuffer 모델이 profile일 때만 켠다).
+    if (surface.subsurfaceScatterAlbedo &&
+        surface.shadingModel == ShadingModel::SubsurfaceProfile) {
+        diffuseColor = Vec3d(1.0, 1.0, 1.0) * (1.0 - metallic);
+    }
+
+    // 모델별 확산 색 덧셈(셰이더 SkyLightingIndirectDiffuseColor)과 TwoSidedFoliage 뒷면 SH다.
+    if (surface.shadingModel == ShadingModel::Subsurface) {
+        diffuseColor = diffuseColor + surface.subsurfaceColor;
+    } else if (surface.shadingModel == ShadingModel::Cloth) {
+        diffuseColor = diffuseColor + surface.subsurfaceColor * surface.customData0;
+    }
+
+    if (surface.shadingModel == ShadingModel::TwoSidedFoliage) {
+        terms.back = Multiply(Multiply(render::SkyShDiffuse(packed, normal * -1.0), run.skyColor),
+                              surface.subsurfaceColor);
+    }
+
+    // ClearCoat 아래 법선(32.4절 RS9a2 — 설정이 켜진 ClearCoat)이 SH 확산 방향과 바닥층 반사 방향을
+    // 정한다(셰이더 SkyLightingBottomNormal). 위층 반사·NoV·specular occlusion은 위 법선이다.
+    const bool bottomNormal = clearCoat && surface.clearCoatBottomNormalEnabled;
+    const Vec3d bottomDirection = bottomNormal ? surface.clearCoatBottomNormal : normal;
+    const Vec3d sh = render::SkyShDiffuse(packed, bottomDirection);
+    // 재질 AO는 1이다(AOMultiBounce(·, 1) = 1). Deferred 확산은 min(GBuffer AO, 화면 AO 1)이다.
+    const double diffuseScale = deferred ? math::Min(gbufferAo, 1.0) : 1.0;
+    const Vec3d diffuse =
+        (Multiply(Multiply(sh, run.skyColor), diffuseColor) + terms.back) * diffuseScale;
+    const Vec3d mirror = normal * (2.0 * Dot(v, normal)) - v;
+    const Vec3d bottomMirror = bottomDirection * (2.0 * Dot(v, bottomDirection)) - v;
+    const auto sample = [&](const Vec3d& direction, double sampleRoughness) noexcept {
+        return Multiply(
+            SampleSkyCube(run.skyCube.View(), run.skyCubeSize, direction,
+                          render::ReflectionCaptureMipFromRoughness(sampleRoughness, cubeMaxMip),
+                          terms.valid),
+            run.skyColor);
+    };
+    // 바닥층 반사 방향이다: Forward+ 두 층은 아래 법선의 거울 방향(꺼졌으면 위 법선과 같다),
+    // Deferred는 off-specular 방향이고 아래 법선이 켜지면 그 거울 방향(off-specular 없음)이다.
+    Vec3d reflection = clearCoat ? bottomMirror : mirror;
+    double occlusion = 1.0;
+    if (deferred) {
+        const double a = roughness * roughness;
+        reflection = bottomNormal
+                         ? bottomMirror
+                         : normal + (mirror - normal) * ((1.0 - a) * (math::Sqrt(1.0 - a) + a));
+        occlusion = math::Clamp(
+            platform::PlatformMath::Pow(noV + gbufferAo, roughness * roughness) - 1.0 + gbufferAo,
+            0.0, 1.0);
+    }
+
+    const Vec3d bottom = sample(reflection, roughness) * occlusion;
+    const auto scaleBias = [&](double sampleRoughness, double& a, double& b) noexcept {
+        if (deferred) {
+            SkyEnvBrdfScaleBias(gf, run.preintegratedGfFormat, sampleRoughness, noV, a, b);
+        } else {
+            SkyEnvBrdfApproxScaleBias(sampleRoughness, noV, a, b);
+        }
+    };
+    double a = 0.0;
+    double b = 0.0;
+    scaleBias(roughness, a, b);
+    const double f90 = math::Clamp(SkyLightF90Scale * specularColor.y, 0.0, 1.0);
+    Vec3d specularTerm;
+    if (clearCoat) {
+        const double coat = surface.customData0;
+        const double coatRoughness = surface.customData1;
+        double coatA = 0.0;
+        double coatB = 0.0;
+        scaleBias(coatRoughness, coatA, coatB);
+        const double coatF90 = math::Clamp(SkyLightF90Scale * IndirectClearCoatF0, 0.0, 1.0);
+        const double fresnel = (IndirectClearCoatF0 * coatA + coatF90 * coatB) * coat;
+        terms.top = sample(mirror, coatRoughness) * (fresnel * occlusion);
+        const double bottomF90 = f90 * (1.0 - coat);
+        specularTerm =
+            Multiply(bottom, specularColor * a + Vec3d(bottomF90, bottomF90, bottomF90) * b) *
+                (1.0 - fresnel) +
+            terms.top;
+    } else {
+        specularTerm = Multiply(bottom, specularColor * a + Vec3d(f90, f90, f90) * b);
+    }
+
+    terms.diffuse = diffuse;
+    terms.total = diffuse + specularTerm;
+    return terms;
+}
+
+// 장면 G 간접광 단독 대조(32.3절 (g)): 광원 없이 sky light만 둔 프레임에서 두 경로 색이 CPU sky
+// 항과 같다(모델별 확산 색, TwoSidedFoliage 뒷면 SH, ClearCoat 색 remap과 두 층). Forward+는
+// 머티리얼 표면, Deferred는 읽은 GBuffer A·B·C·D를 해독한 표면이다. 반사 capture는 두지 않는다 —
+// 합성은 모델과 무관한 같은 함수이고 30.3절 RS7b3 대조가 본다.
+void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadback& run,
+                               Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const bool targets =
+        !run.deferredCustomData || (run.indirectGbufferA.Size() == pixelCount * 4 &&
+                                    run.indirectGbufferB.Size() == pixelCount * 4 &&
+                                    run.indirectGbufferC.Size() == pixelCount * 4 &&
+                                    run.indirectGbufferD.Size() == pixelCount * 4);
+    // 장면 I 산란 켬 view 대조는 GBuffer D가 있는 장치만이다(없으면 profile 그리기가 빠져 재합성이
+    // 없다 — 32.6.14절).
+    const bool scatterScene =
+        run.kind == ShadingModelSceneKind::SubsurfaceProfile && run.deferredCustomData;
+    const bool scatterTargets =
+        !scatterScene || (run.indirectScatterLit.Size() == pixelCount * 8 &&
+                          run.indirectScatterFinal.Size() == pixelCount * 8);
+    const bool ready =
+        run.present && run.pixels.Size() == pixelCount &&
+        run.indirectForward.Size() == pixelCount * 8 &&
+        run.indirectDeferred.Size() == pixelCount * 8 && targets && scatterTargets &&
+        !run.skyCube.IsEmpty() &&
+        run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
+    const char* sceneName = ShadingModelSceneName(run);
+    const bool clearCoatNormal = run.kind == ShadingModelSceneKind::ClearCoatNormal;
+    if (!ready) {
+        printf("    %s %s indirect frame, its GBuffer or the sky capture did not read back\n",
+               label, sceneName);
+    }
+
+    Check(ready, "the shading model scene indirect frame, its GBuffer and the sky capture read "
+                 "back");
+    if (!ready) {
+        return;
+    }
+
+    Vec4d packed[render::SkyIrradianceElementCount];
+    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+        float values[4];
+        platform::MemoryCopy(values, run.skyIrradiance.Data() + index * sizeof(values),
+                             sizeof(values));
+        packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(run.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(run.preintegratedGfFormat, gf.View())) {
+        Check(false, "the PreintegratedGF table builds");
+        return;
+    }
+
+    const double preExposure = run.view.preExposure;
+    uint32 compared[2][ShadingModelCubeCount] = {};
+    uint32 mismatches[2] = {};
+    uint32 backVisible[2] = {};
+    uint32 topVisible[2] = {};
+    uint32 bottomVisible[2] = {};
+    uint32 scatterCompared = 0;
+    uint32 scatterProfilePixels = 0;
+    uint32 scatterUnlit = 0;
+    uint32 scatterRecombineVisible = 0;
+    uint32 scatterLitMismatches = 0;
+    uint32 scatterFinalMismatches = 0;
+    const int32 width = run.size.x;
+    for (int32 y = 1; y + 1 < run.size.y; ++y) {
+        for (int32 x = 1; x + 1 < width; ++x) {
+            const usize index = static_cast<usize>(y) * width + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            if (pixel.id == ShadingModelSceneMiss) {
+                continue;
+            }
+
+            bool interior = true;
+            for (int32 dy = -1; dy <= 1; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && run.pixels[index + dy * width + dx].id == pixel.id;
+                }
+            }
+
+            if (!interior) {
+                continue;
+            }
+
+            const uint32 cube = pixel.id / 8;
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            const bool dModel = ShadingModelCubeUsesGBufferD(run, cube);
+            // 반투명 큐브(장면 I RS9b2b3)는 Deferred view에서도 forward 조명이다(GBuffer 없음 —
+            // 머티리얼 표면과 Forward+ sky 식).
+            const bool translucent = ShadingModelCubeTranslucent(run, cube);
+            for (uint32 path = 0; path < 2; ++path) {
+                if (path == 1 && !run.deferredCustomData && dModel) {
+                    continue;
+                }
+
+                const bool gbufferPath = path == 1 && !translucent;
+                ReferenceSurface shaded = surface;
+                Vec3d normal = pixel.normal;
+                double gbufferAo = 1.0;
+                uint32 storedModel = 0;
+                if (gbufferPath) {
+                    render::GBufferTexels texels;
+                    platform::MemoryCopy(&texels.a, run.indirectGbufferA.Data() + index * 4, 4);
+                    platform::MemoryCopy(texels.b, run.indirectGbufferB.Data() + index * 4, 4);
+                    platform::MemoryCopy(texels.c, run.indirectGbufferC.Data() + index * 4, 4);
+                    if (!run.indirectGbufferD.IsEmpty()) {
+                        platform::MemoryCopy(texels.d, run.indirectGbufferD.Data() + index * 4, 4);
+                    }
+
+                    const render::GBufferSurface stored =
+                        render::DecodeGBuffer(texels, run.clearCoatBottomNormal);
+                    normal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
+                    shaded.clearCoatBottomNormal =
+                        Vec3d(stored.clearCoatBottomNormal.x, stored.clearCoatBottomNormal.y,
+                              stored.clearCoatBottomNormal.z);
+                    shaded.baseColor =
+                        Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
+                    shaded.metallic = stored.metallic;
+                    shaded.specular = stored.specular;
+                    shaded.roughness = stored.roughness;
+                    shaded.subsurfaceColor =
+                        Vec3d(stored.subsurfaceColor.x, stored.subsurfaceColor.y,
+                              stored.subsurfaceColor.z);
+                    shaded.opacity = stored.opacity;
+                    shaded.customData0 = stored.customData0;
+                    shaded.customData1 = stored.customData1;
+                    gbufferAo = stored.ambientOcclusion;
+                    storedModel = stored.shadingModel;
+                }
+
+                // 장면 I 산란 켬 Deferred view(32.6.13절 RS9b2b): 같은 GBuffer 표면으로 profile
+                // 픽셀은 base color 1 sky 조명·알파 = 확산 휘도 × preExposure, 재합성 뒤는 CPU
+                // Bypass 재구성(저장 base color)·알파 0이다.
+                if (gbufferPath && scatterScene) {
+                    ReferenceSurface lit = shaded;
+                    lit.subsurfaceScatterAlbedo =
+                        storedModel == static_cast<uint32>(ShadingModel::SubsurfaceProfile);
+                    const IndirectTerms litTerms = ShadingModelIndirectTerm(
+                        run, packed, gf.View(), lit, normal, pixel.toCamera, gbufferAo, true);
+                    if (litTerms.valid) {
+                        const Vec3d litExpected = (litTerms.total + surface.emissive) * preExposure;
+                        const double alphaExpected =
+                            lit.subsurfaceScatterAlbedo
+                                ? ReferenceLuminance(litTerms.diffuse) * preExposure
+                                : 0.0;
+                        const Vec3d finalExpected =
+                            lit.subsurfaceScatterAlbedo
+                                ? ReferenceSubsurfaceRecombine(litExpected, alphaExpected,
+                                                               shaded.baseColor)
+                                : litExpected;
+                        double litColor[4] = {};
+                        double finalColor[4] = {};
+                        for (uint32 channel = 0; channel < 4; ++channel) {
+                            uint16 half = 0;
+                            platform::MemoryCopy(
+                                &half, run.indirectScatterLit.Data() + (index * 4 + channel) * 2,
+                                2);
+                            litColor[channel] = platform::PlatformMath::HalfToFloat(half);
+                            platform::MemoryCopy(
+                                &half, run.indirectScatterFinal.Data() + (index * 4 + channel) * 2,
+                                2);
+                            finalColor[channel] = platform::PlatformMath::HalfToFloat(half);
+                        }
+
+                        const auto withinSky = [](double actual, double expected) noexcept {
+                            return math::Abs(actual - expected) <=
+                                   SkyLightAbsoluteTolerance +
+                                       SkyLightRelativeTolerance * math::Abs(expected);
+                        };
+                        bool litSame = withinSky(litColor[3], alphaExpected);
+                        bool finalSame = finalColor[3] == 0.0;
+                        for (uint32 channel = 0; channel < 3; ++channel) {
+                            litSame = litSame && withinSky(litColor[channel], litExpected[channel]);
+                            finalSame =
+                                finalSame && withinSky(finalColor[channel], finalExpected[channel]);
+                        }
+
+                        ++scatterCompared;
+                        if (lit.subsurfaceScatterAlbedo) {
+                            ++scatterProfilePixels;
+                            scatterUnlit += litColor[3] > 0.0 ? 0u : 1u;
+                            bool recombineVisible = false;
+                            for (uint32 channel = 0; channel < 3; ++channel) {
+                                recombineVisible =
+                                    recombineVisible ||
+                                    !withinSky(finalExpected[channel], litExpected[channel]);
+                            }
+
+                            scatterRecombineVisible += recombineVisible ? 1u : 0u;
+                        }
+
+                        if (!litSame && scatterLitMismatches++ < 3) {
+                            printf("    %s %s indirect scattering lit (%d, %d) cube %u = (%.5f, "
+                                   "%.5f, %.5f, %.5f), CPU (%.5f, %.5f, %.5f, %.5f)\n",
+                                   label, sceneName, x, y, cube, litColor[0], litColor[1],
+                                   litColor[2], litColor[3], litExpected.x, litExpected.y,
+                                   litExpected.z, alphaExpected);
+                        }
+
+                        if (!finalSame && scatterFinalMismatches++ < 3) {
+                            printf("    %s %s indirect scattering recombined (%d, %d) cube %u = "
+                                   "(%.5f, %.5f, %.5f, %.5f), CPU (%.5f, %.5f, %.5f, 0)\n",
+                                   label, sceneName, x, y, cube, finalColor[0], finalColor[1],
+                                   finalColor[2], finalColor[3], finalExpected.x, finalExpected.y,
+                                   finalExpected.z);
+                        }
+                    }
+                }
+
+                const IndirectTerms terms = ShadingModelIndirectTerm(
+                    run, packed, gf.View(), shaded, normal, pixel.toCamera, gbufferAo, gbufferPath);
+                if (!terms.valid) {
+                    continue;
+                }
+
+                const Array<uint8>& color = path == 0 ? run.indirectForward : run.indirectDeferred;
+                bool same = true;
+                double channels[3] = {};
+                const Vec3d expected = (terms.total + surface.emissive) * preExposure;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    uint16 half = 0;
+                    platform::MemoryCopy(&half, color.Data() + (index * 4 + channel) * 2, 2);
+                    channels[channel] = platform::PlatformMath::HalfToFloat(half);
+                    same = same && math::Abs(channels[channel] - expected[channel]) <=
+                                       SkyLightAbsoluteTolerance +
+                                           SkyLightRelativeTolerance * math::Abs(expected[channel]);
+                }
+                const Vec3d actual{channels[0], channels[1], channels[2]};
+
+                ++compared[path][cube];
+                backVisible[path] +=
+                    LargestChannel(terms.back) * preExposure > 2.0 * SkyLightAbsoluteTolerance ? 1u
+                                                                                               : 0u;
+                topVisible[path] +=
+                    LargestChannel(terms.top) * preExposure > 2.0 * SkyLightAbsoluteTolerance ? 1u
+                                                                                              : 0u;
+                // 장면 H 출력 큐브: 아래 법선을 끈 같은 표면과 간접광이 허용 두 배보다 다른가
+                // (아래 법선이 SH 방향·바닥층 반사를 바꾸는가)다. 근거는 Forward+ 수다 — Deferred
+                // 끔 표면은 바닥층 반사가 off-specular 방향이라 off-specular 제거 차이도 섞인다.
+                if (clearCoatNormal && cube == ClearCoatNormalCubeOutput) {
+                    ReferenceSurface off = shaded;
+                    off.clearCoatBottomNormalEnabled = false;
+                    const IndirectTerms offTerms = ShadingModelIndirectTerm(
+                        run, packed, gf.View(), off, normal, pixel.toCamera, gbufferAo, path == 1);
+                    bottomVisible[path] +=
+                        offTerms.valid &&
+                                LargestChannel(Vec3d(math::Abs(terms.total.x - offTerms.total.x),
+                                                     math::Abs(terms.total.y - offTerms.total.y),
+                                                     math::Abs(terms.total.z - offTerms.total.z))) *
+                                        preExposure >
+                                    2.0 * SkyLightAbsoluteTolerance
+                            ? 1u
+                            : 0u;
+                }
+
+                if (!same && mismatches[path]++ < 3) {
+                    printf("    %s %s indirect %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU "
+                           "(%.5f, %.5f, %.5f)\n",
+                           label, sceneName, path == 0 ? "Forward+" : "Deferred", x, y, cube,
+                           actual.x, actual.y, actual.z, expected.x, expected.y, expected.z);
+                }
+            }
+        }
+    }
+
+    const uint32 cubeCount = ShadingModelSceneCubeCount(run);
+    for (uint32 path = 0; path < 2; ++path) {
+        const bool deferredDrawn = path == 0 || run.deferredCustomData;
+        printf("    %s %s indirect %s: compared %u %u %u %u %u, back SH %u, coat top %u, bottom "
+               "normal %u, mismatches %u\n",
+               label, sceneName, path == 0 ? "Forward+" : "Deferred", compared[path][0],
+               compared[path][1], compared[path][2], compared[path][3], compared[path][4],
+               backVisible[path], topVisible[path], bottomVisible[path], mismatches[path]);
+        bool covered = true;
+        for (uint32 cube = 0; cube < cubeCount; ++cube) {
+            if (!ShadingModelCubeUsesGBufferD(run, cube) || deferredDrawn) {
+                covered = covered && compared[path][cube] >= IndirectMinimumCubePixels;
+            }
+        }
+
+        if (run.kind == ShadingModelSceneKind::SubsurfaceProfile) {
+            Check(covered, "scene I indirect frame compares every cube");
+            Check(mismatches[path] == 0,
+                  path == 0 ? "scene I Forward+ sky lighting matches the DefaultLit CPU reference"
+                            : "scene I Deferred view without scattering matches the DefaultLit "
+                              "sky CPU reference");
+            continue;
+        }
+
+        if (clearCoatNormal) {
+            Check(covered, "scene H indirect frame compares both cubes");
+            Check(mismatches[path] == 0,
+                  path == 0 ? "scene H Forward+ sky lighting matches the CPU with the bottom normal"
+                            : "scene H Deferred sky lighting matches the CPU with the decoded "
+                              "bottom normal");
+            if (deferredDrawn) {
+                Check(topVisible[path] >= IndirectMinimumVisiblePixels,
+                      "scene H clear coat top-layer reflection is large enough to be checked");
+                Check(bottomVisible[path] >= IndirectMinimumVisiblePixels,
+                      "scene H bottom normal visibly changes the sky lighting");
+            }
+
+            continue;
+        }
+
+        Check(covered, "scene G indirect frame compares every cube");
+        Check(mismatches[path] == 0,
+              path == 0 ? "scene G Forward+ sky lighting matches the CPU per shading model"
+                        : "scene G Deferred sky lighting matches the CPU per shading model");
+        if (deferredDrawn) {
+            Check(backVisible[path] >= IndirectMinimumVisiblePixels,
+                  "scene G TwoSidedFoliage back-face sky SH is large enough to be checked");
+            Check(topVisible[path] >= IndirectMinimumVisiblePixels,
+                  "scene G clear coat top-layer reflection is large enough to be checked");
+        }
+    }
+
+    // 장면 I 산란 켬 view(32.6.13절 RS9b2b)다. 공허한 통과 방지: profile 픽셀은 모두 알파 > 0(sky
+    // 확산이 늘 있다)이고, 재합성이 결과를 허용보다 크게 바꾸는 픽셀이 있어야 한다.
+    if (scatterScene) {
+        printf("    %s %s indirect scattering: compared %u, profile %u, unlit %u, recombine "
+               "visible %u, mismatches lit %u recombined %u\n",
+               label, sceneName, scatterCompared, scatterProfilePixels, scatterUnlit,
+               scatterRecombineVisible, scatterLitMismatches, scatterFinalMismatches);
+        Check(scatterProfilePixels >= IndirectMinimumCubePixels,
+              "scene I scattering view compares the profile pixels of the indirect frame");
+        Check(scatterLitMismatches == 0,
+              "scene I scattering view lighting pass matches the base color 1 sky CPU reference "
+              "and its scatter luminance alpha");
+        Check(scatterFinalMismatches == 0, "scene I scattering view recombined sky lighting "
+                                           "matches the CPU Bypass reconstruction with alpha 0");
+        Check(scatterUnlit == 0, "scene I profile pixels all carry scatter luminance under the "
+                                 "sky light");
+        Check(scatterRecombineVisible >= IndirectMinimumVisiblePixels,
+              "scene I recombine visibly changes the sky lit profile pixels");
+    }
+}
+
 void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) noexcept {
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     Array<PixelReference> reference(allocator);
@@ -4661,21 +7196,37 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     snprintf(forwardLabel, sizeof(forwardLabel), "%s Forward+", label);
     for (uint32 index = 0; index < AmbientOcclusionFrameCount; ++index) {
         const bool occluded = index == AmbientOcclusionOccludedFrame;
+        // GTAO 둘째 프레임의 이력은 첫째 프레임 시간 필터 출력이다(30.4절 RS7c3b).
+        const AmbientOcclusionFrameReadback* gtaoHistory =
+            index == AmbientOcclusionGtaoHistoryFrame
+                ? &run.ambientOcclusion[AmbientOcclusionGtaoFrame]
+                : nullptr;
         CheckAmbientOcclusionFrame(label, run.ambientOcclusion[index],
                                    occluded ? run.ambientOcclusionOccludedBaseline
                                             : run.ambientOcclusionBaseline,
-                                   occluded, nullptr, allocator, &Check);
+                                   occluded, nullptr, gtaoHistory, allocator, &Check);
         // Forward+(30.4절 RS7c2): 머티리얼 AO는 같은 카메라 Deferred 프레임의 GBuffer C에서 읽는다.
         CheckAmbientOcclusionFrame(forwardLabel, run.forwardAmbientOcclusion[index],
                                    occluded ? run.forwardAmbientOcclusionOccludedBaseline
                                             : run.forwardAmbientOcclusionBaseline,
-                                   occluded, &run.ambientOcclusion[index].gbufferC, allocator,
-                                   &Check);
+                                   occluded, &run.ambientOcclusion[index].gbufferC, nullptr,
+                                   allocator, &Check);
     }
 
     // 두 경로 대조(level 1 프레임 — 품질 50, 셰이더 품질 2)다.
     CheckAmbientOcclusionPaths(label, run.ambientOcclusion[1], run.forwardAmbientOcclusion[1],
                                allocator, &Check);
+    // Deferred GBuffer decal(30.5절 RS7d2b)과 Forward+ DBuffer·Emissive decal(RS7d3b)이다.
+    CheckDecalFrames(label, run.decalBaseline, run.decals, &Check);
+    CheckForwardDecalFrames(label, run.forwardDecalBaseline, run.forwardDecals, run.decalBaseline,
+                            run.decals, run.dbufferDecals, &Check);
+    // Deferred AO decal(RS7d4)이다.
+    CheckAmbientOcclusionDecalFrames(
+        label, run.ambientOcclusionDecalBaseline, run.ambientOcclusionDecals,
+        run.forwardAmbientOcclusionDecalBaseline, run.forwardAmbientOcclusionDecals, &Check);
+    // capture face view decal(RS7d5)이다.
+    CheckCaptureDecalFrames(label, run.captureDecalBaseline, run.captureDecals, run.dbufferDecals,
+                            &Check);
 
     // 장면 D(Unlit 머티리얼 전부 — 마스크·양면·WPO·PDO 포함)는 Deferred로도 같은 색이다(GBuffer
     // pass가 emissive를 쓰고 조명 pass가 B = Unlit·깊이 0 픽셀을 건너뛴다 — 25.5절 RS2c).
@@ -4770,28 +7321,43 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
           "pixel depth offset pushes the depth 10 cm away from the camera");
 }
 
-} // namespace
+// 머티리얼 장면 콘텐츠다(32.4절 RS9a2b2): 시험 콘텐츠(TestContent — 텍스처, 장면 D–G)와 ClearCoat
+// 아래 법선 콘텐츠(TestContentClearCoatNormal — 셰이더 설정이 달라 따로 쿠킹한다, 장면 H)다.
+enum class SceneContent : uint8 {
+    TestContent,
+    ClearCoatNormal
+};
 
-uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Allocator& allocator,
-                              ModuleLoader& modules) noexcept {
-    failures = 0;
-    backendName = name;
-    CookedSelfTestShaders& cooked = CookedSelfTestShaders::TestContent();
+// 콘텐츠 하나의 쿠킹을 열어 그 장면들을 그리고 대조한다. 실패는 failures에 더하고 콘텐츠마다 결과
+// 한 줄을 출력한다. 쿠킹이 없거나 backend 형식이 없으면 [NOT RUN]과 원인을 출력한다.
+void RunContentChecks(const char* name, graphics::Device& device, Allocator& allocator,
+                      ModuleLoader& modules, SceneContent kind) noexcept {
+    const bool testContent = kind == SceneContent::TestContent;
+    const char* contentName = testContent ? "material scene" : "clear coat normal scene";
+    const uint32 failuresBefore = failures;
+    CookedSelfTestShaders& cooked = testContent ? CookedSelfTestShaders::TestContent()
+                                                : CookedSelfTestShaders::ClearCoatNormalContent();
     if (!cooked.IsReady()) {
-        printf("  [NOT RUN] %s material scene: %s\n", name, cooked.Reason());
-        return 0;
+        printf("  [NOT RUN] %s %s: %s\n", name, contentName, cooked.Reason());
+        return;
     }
 
     if (!cooked.Cooks(device.Info().backend)) {
-        printf("  [NOT RUN] %s material scene: the test content cook has no shader format for this "
-               "backend\n",
-               name);
-        return 0;
+        printf("  [NOT RUN] %s %s: the cook has no shader format for this backend\n", name,
+               contentName);
+        return;
+    }
+
+    // 시험 콘텐츠 프로필의 shaderFormats는 Replace라 출시 backend를 복사해 둔다(Renderer 31.10절
+    // RS8c2) — 엔진 쿠킹의 Windows 프로필 표와 같아야 한다.
+    if (CookedSelfTestShaders& engineCook = CookedSelfTestShaders::Get(); engineCook.IsReady()) {
+        Check(cooked.SameShippingBackends(engineCook),
+              "the test content cook ships the engine profile backends and formats");
     }
 
     String root(allocator);
     String assignment(allocator);
-    const bool found = FindTestContentCook(root) &&
+    const bool found = (testContent ? FindTestContentCook(root) : FindClearCoatNormalCook(root)) &&
                        assignment.TryAppend("--set=asset.cooked_root=").IsOk() &&
                        assignment.TryAppend(root.View()).IsOk();
     HostSettings host(allocator);
@@ -4809,7 +7375,7 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                             host.CompleteStartup().IsOk();
     Check(configured, "the test content cooked root setting is accepted");
     if (!configured) {
-        return failures;
+        return;
     }
 
     const uint64 validationBefore = device.ValidationErrorCount();
@@ -4850,14 +7416,17 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
             };
 
             // 시험 텍스처 셋(고정 id — TestContent 임포트: 체커, 마스크, 교체 체커)을 올린다.
+            // ClearCoat 아래 법선 콘텐츠는 텍스처가 없다.
             const AssetId textureIds[] = {
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0001").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0002").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value()};
             constexpr usize SwapTextureIndex = 2;
             bool loaded = leases.TryEnsureCapacity(TestMaterialCount + 4).IsOk();
-            for (const AssetId id : textureIds) {
-                const AssetLease* lease = load(id, GeneratedType<Texture>::Id());
+            const usize textureCount = testContent ? sizeof(textureIds) / sizeof(textureIds[0]) : 0;
+            for (usize textureIndex = 0; textureIndex < textureCount; ++textureIndex) {
+                const AssetLease* lease =
+                    load(textureIds[textureIndex], GeneratedType<Texture>::Id());
                 loaded = loaded && lease != nullptr;
                 if (lease == nullptr) {
                     continue;
@@ -4890,9 +7459,14 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 });
             }
 
-            // 시험 머티리얼 일곱을 경로로 찾아 읽는다.
+            // 콘텐츠의 시험 머티리얼을 경로로 찾아 읽는다(TestMaterial 범위 — 다른 콘텐츠의
+            // 머티리얼은 null로 남고 FillMaterialAdds가 건너뛴다).
             const CookedManifest& manifest = assets->Manifest();
-            for (uint32 index = 0; index < TestMaterialCount; ++index) {
+            content.clearCoatBottomNormal =
+                (manifest.shaderSettings & CookedManifestShaderSettingClearCoatBottomNormal) != 0;
+            const uint32 materialBegin = testContent ? 0u : ClearCoatNormalMaterialBegin;
+            const uint32 materialEnd = testContent ? TestContentMaterialEnd : TestMaterialCount;
+            for (uint32 index = materialBegin; index < materialEnd; ++index) {
                 AssetId id{};
                 for (const CookedManifestEntry& entry : manifest.entries) {
                     if (entry.pathHint.View() == StringView(MaterialPaths[index])) {
@@ -4908,13 +7482,19 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                     continue;
                 }
 
+                bool profilesLoaded = false;
                 (void)manager.With(*lease, [&](ObjectHandle object) noexcept {
                     ObjectRegistry& registry = manager.Registry();
-                    auto resolved = registry.Resolve<Material>(registry.OwnerAccess(), object);
+                    const ObjectAccessContext access = registry.OwnerAccess();
+                    auto resolved = registry.Resolve<Material>(access, object);
                     auto value = resolved ? resolved.Value().Get()
                                           : Result<Material*>::Failure(resolved.Error());
                     content.materials[index] = value ? value.Value() : nullptr;
+                    profilesLoaded =
+                        content.materials[index] != nullptr &&
+                        LoadMaterialProfiles(registry, access, object, allocator, index, content);
                 });
+                loaded = loaded && profilesLoaded;
                 const Material* material = content.materials[index];
                 loaded = loaded && material != nullptr;
                 // referencedTextures 순 텍스처 handle이다(올린 텍스처 객체로 찾는다).
@@ -4932,8 +7512,17 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 }
             }
 
-            loaded = loaded && content.textures.Size() == SwapTextureIndex + 1;
-            if (loaded) {
+            // profile 추가는 profiles를 다 채운 뒤 만든다(settings가 그 원소를 가리킨다).
+            for (usize profile = 0; loaded && profile < content.profiles.Size(); ++profile) {
+                render::RenderSubsurfaceProfileAdd add;
+                add.id = ProfileIdAt(profile);
+                add.desc.settings = &content.profiles[profile].settings;
+                loaded = content.profileAdds.TryPushBack(add).IsOk();
+            }
+
+            loaded = loaded && (!testContent || content.profiles.Size() == TestContentProfileCount);
+            loaded = loaded && (!testContent || content.textures.Size() == SwapTextureIndex + 1);
+            if (loaded && testContent) {
                 content.swapTexture =
                     render::RenderTextureRef{content.textures[SwapTextureIndex].handle.slot};
             }
@@ -4963,33 +7552,137 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
                 MakeMaterialMesh(device, handles, allocator, render::BuiltinMesh::Plane, plane)
                     .IsOk();
             Check(!loaded || meshes, "the material scene meshes are created");
-            if (meshes) {
+            if (meshes && testContent) {
+                // 실행 셋(30.5절 개정 149): prepass 켬, prepass 끔 + DBuffer 켬(Forward+ view는
+                // prepass 강제 — Deferred만 base pass가 깊이를 쓴다), prepass·DBuffer 끔(Forward+도
+                // base pass가 깊이를 쓰고 DBuffer decal을 그리지 않는다)이다.
+                struct RunCase {
+                    const char* label;
+                    bool depthPrepass;
+                    bool dbufferDecals;
+                };
+                const RunCase cases[] = {{"depth prepass", true, true},
+                                         {"forced Forward+ prepass", false, true},
+                                         {"no depth prepass", false, false}};
                 SceneRun withPrepass(allocator);
+                SceneRun forcedPrepass(allocator);
                 SceneRun withoutPrepass(allocator);
-                RunScene(device, allocator, handles, *resources.Shaders(),
-                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
-                         cube, plane, true, removals, withPrepass);
-                RunScene(device, allocator, handles, *resources.Shaders(),
-                         *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
-                         cube, plane, false, removals, withoutPrepass);
-                if (withPrepass.ok) {
-                    CheckScene("depth prepass", withPrepass, allocator);
+                SceneRun* runs[] = {&withPrepass, &forcedPrepass, &withoutPrepass};
+                for (usize index = 0; index < sizeof(runs) / sizeof(runs[0]); ++index) {
+                    RunScene(device, allocator, handles, *resources.Shaders(),
+                             *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                             content, cube, plane, cases[index].depthPrepass,
+                             cases[index].dbufferDecals, removals, *runs[index]);
+                    if (runs[index]->ok) {
+                        CheckScene(cases[index].label, *runs[index], allocator);
+                    }
                 }
 
-                if (withoutPrepass.ok) {
-                    CheckScene("no depth prepass", withoutPrepass, allocator);
-                }
+                // 나머지 두 실행의 깊이·장면 색은 prepass 켬 실행과 bit 단위로 같다(실패하면 어느
+                // 실행인지 출력한다).
+                for (usize index = 1; index < sizeof(runs) / sizeof(runs[0]); ++index) {
+                    const SceneRun& other = *runs[index];
+                    if (!withPrepass.ok || !other.ok) {
+                        continue;
+                    }
 
-                if (withPrepass.ok && withoutPrepass.ok) {
-                    Check(withPrepass.depth.Size() == withoutPrepass.depth.Size() &&
-                              memcmp(withPrepass.depth.Data(), withoutPrepass.depth.Data(),
-                                     withPrepass.depth.Size()) == 0,
+                    const bool sameDepth = withPrepass.depth.Size() == other.depth.Size() &&
+                                           memcmp(withPrepass.depth.Data(), other.depth.Data(),
+                                                  withPrepass.depth.Size()) == 0;
+                    const bool sameColor = withPrepass.color.Size() == other.color.Size() &&
+                                           memcmp(withPrepass.color.Data(), other.color.Data(),
+                                                  withPrepass.color.Size()) == 0;
+                    if (!sameDepth || !sameColor) {
+                        printf("    %s run differs from the depth prepass run (depth %s, color "
+                               "%s)\n",
+                               cases[index].label, sameDepth ? "same" : "differs",
+                               sameColor ? "same" : "differs");
+                    }
+
+                    Check(sameDepth,
                           "the depth is bit identical with and without the depth prepass");
-                    Check(withPrepass.color.Size() == withoutPrepass.color.Size() &&
-                              memcmp(withPrepass.color.Data(), withoutPrepass.color.Data(),
-                                     withPrepass.color.Size()) == 0,
+                    Check(sameColor,
                           "the scene color is identical with and without the depth prepass");
                 }
+            }
+
+            // 장면 E를 렌더러 표본 수 1과 4로 그린 두 실행을 대조한다(31.9절 RS8b3).
+            if (meshes && testContent) {
+                MsaaSceneReadback msaaSingle(allocator);
+                MsaaSceneReadback msaaRun(allocator);
+                const uint32 msaaSamples[] = {1, MsaaSceneSampleCount};
+                MsaaSceneReadback* msaaReads[] = {&msaaSingle, &msaaRun};
+                for (usize index = 0; index < 2; ++index) {
+                    RunMsaaScene(device, allocator, handles, *resources.Shaders(),
+                                 *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                                 content, cube, plane, msaaSamples[index], removals,
+                                 *msaaReads[index]);
+                }
+
+                CheckMsaaScene(name, msaaSingle, msaaRun, &Check);
+            }
+
+            // 장면 F(masked coverage)를 렌더러 표본 수 1·2·4로 그려 대조한다(31.10절 RS8c1).
+            if (meshes && testContent) {
+                CoverageSceneReadback coverageRuns[CoverageSceneRunCount] = {
+                    CoverageSceneReadback(allocator), CoverageSceneReadback(allocator),
+                    CoverageSceneReadback(allocator)};
+                for (uint32 index = 0; index < CoverageSceneRunCount; ++index) {
+                    RunCoverageScene(
+                        device, allocator, handles, *resources.Shaders(),
+                        *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(), content,
+                        plane, CoverageSceneSampleCounts[index], removals, coverageRuns[index]);
+                }
+
+                CheckCoverageScene(name, coverageRuns, &Check);
+            }
+
+            // 장면 G(shading model — GBuffer D 모델 넷)를 그려 대조한다(32.3절 RS9a1).
+            if (meshes && testContent) {
+                CheckShadingModelReferenceGolden(&Check);
+                CheckSubsurfaceShrunkPositionGolden(&Check);
+                ShadingModelSceneReadback shadingRun(allocator);
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), true, true,
+                    removals, shadingRun);
+                CheckShadingModelScene(name, shadingRun, allocator, &Check);
+                CheckShadingModelIndirect(name, shadingRun, allocator);
+                ShadingModelOverlapReadback overlapRun(allocator);
+                RunShadingModelOverlap(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube, removals, overlapRun);
+                CheckShadingModelOverlap(name, overlapRun, &Check);
+            }
+
+            // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절
+            // RS9b1b4b).
+            if (meshes && testContent) {
+                ShadingModelSceneReadback profileRun(allocator);
+                profileRun.kind = ShadingModelSceneKind::SubsurfaceProfile;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(SubsurfaceProfileCubes, SubsurfaceProfileCubeCount),
+                    false, false, removals, profileRun);
+                CheckSubsurfaceProfileScene(name, profileRun, &Check);
+                CheckShadingModelIndirect(name, profileRun, allocator);
+                CheckSubsurfaceTransmission(name, profileRun, &Check);
+            }
+
+            // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절
+            // RS9a2b2).
+            if (meshes && !testContent) {
+                ShadingModelSceneReadback normalRun(allocator);
+                normalRun.kind = ShadingModelSceneKind::ClearCoatNormal;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ClearCoatNormalCubes, ClearCoatNormalCubeCount),
+                    false, false, removals, normalRun);
+                CheckClearCoatNormalScene(name, normalRun, &Check);
+                CheckShadingModelIndirect(name, normalRun, allocator);
             }
 
             const render::RenderHandle meshHandles[] = {cube.vertices,  cube.basis,  cube.indices,
@@ -5015,8 +7708,18 @@ uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Alloca
 
     Check(device.ValidationErrorCount() == validationBefore,
           "no validation errors from the material scene");
-    printf("  [%s] %s material scene: cooked test materials draw and match the CPU reference\n",
-           failures == 0 ? "PASS" : "FAIL", name);
+    printf("  [%s] %s %s: cooked test materials draw and match the CPU reference\n",
+           failures == failuresBefore ? "PASS" : "FAIL", name, contentName);
+}
+
+} // namespace
+
+uint32 RunMaterialSceneChecks(const char* name, graphics::Device& device, Allocator& allocator,
+                              ModuleLoader& modules) noexcept {
+    failures = 0;
+    backendName = name;
+    RunContentChecks(name, device, allocator, modules, SceneContent::TestContent);
+    RunContentChecks(name, device, allocator, modules, SceneContent::ClearCoatNormal);
     return failures;
 }
 

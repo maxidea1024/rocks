@@ -434,7 +434,7 @@ bool VmSession::Uses(const VmLinkedModule* link) const noexcept {
             continue;
         }
 
-        if (entry.handlerModule == link) {
+        if (entry.handlerModule == link || entry.hookModule == link) {
             return true;
         }
 
@@ -750,9 +750,16 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
     const bool injectRollback = injectRollback_;
     injectRollback_ = false;
     const usize pairs = plan.entries_.Size();
-    // 조각 밖 경계에는 쓰기 기록이 없다(저장소 위치를 바꾸므로 남아 있으면 적용하지 않는다).
-    if (closed_ || execution_.running_ || pairs == 0 || !writes_.IsEmpty()) {
+    if (closed_ || execution_.running_ || pairs == 0) {
         return Outcome::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 실행 밖에 남은 쓰기 기록(엔진 경로 쓰기 — ScriptRuntime 18절 e2-D5)은 저장소 위치를 바꾸기
+    // 전에 판정한다.
+    if (!writes_.IsEmpty()) {
+        if (auto ended = EndFragment(); !ended) {
+            return Outcome::Failure(ended.Error());
+        }
     }
 
     // 쌍 번호다(old가 묶음의 옛 revision이 아니면 pairs).
@@ -1524,6 +1531,7 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
         reloadAdds_.Clear();
         connections_.Clear();
         static_cast<void>(connections_.TryAppend(savedConnections.View()));
+        RecountListeners(); // 이번 reload가 내리고 올린 청취 수를 사본 기준으로 되돌린다
         droppedConnections_ = dropped;
         nextOrder_ = order;
         for (usize pair = 0; pair < pairs; ++pair) {
@@ -1639,6 +1647,17 @@ Result<VmReloadReport> VmSession::ApplyReload(VmReloadPlan& plan) noexcept {
             entry.handler = plan.entries_[pair].handlerMap[entry.handler];
             entry.handlerModule =
                 entry.handler == NoBytecodeIndex ? nullptr : plan.entries_[pair].fresh;
+        }
+
+        // 물리 hook 실행의 key 함수는 이름으로 잇는다(지워졌으면 key를 놓는다 — 형식 18).
+        const usize hookPair = entry.live ? pairOf(entry.hookModule) : pairs;
+        if (hookPair < pairs) {
+            const BytecodeModule& before = plan.entries_[hookPair].old->Module();
+            entry.hookFunction =
+                VmFindFunction(plan.entries_[hookPair].fresh->Module(),
+                               before.String(before.functions[entry.hookFunction].name));
+            entry.hookModule =
+                entry.hookFunction == NoBytecodeIndex ? nullptr : plan.entries_[hookPair].fresh;
         }
     }
 

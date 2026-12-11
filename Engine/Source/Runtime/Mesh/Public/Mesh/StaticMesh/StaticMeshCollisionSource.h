@@ -4,7 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Result.h>
-#include <Mesh/SimpleCollision.h>
+#include <PhysicsAssets/SimpleCollision.h>
 #include <Mesh/StaticMesh/StaticMeshRenderLod.h>
 
 // 정적 메시 충돌 원천 함수다(Docs/Design/PhysicsModule 7.1.30절 PH6e3b). 실행 중 로드(물리 원소)와
@@ -35,8 +35,16 @@ inline CollisionComplexity ResolveCollisionComplexity(CollisionComplexity comple
 ROCKS_MESH_API bool StaticMeshUsesComplexTriangles(CollisionComplexity complexity,
                                                    const SimpleCollision& collision) noexcept;
 
+// convex 원소 transform을 굽기에 쓰지 못해 단위 transform으로 굽는지다(유효하지 않은 transform —
+// UE GetCookInfoConvex). BakeConvexPoints와 쿠킹 너겟 적중 경고(점을 굽지 않는 경로)가 같은 판정을
+// 쓴다(PhysicsModule 9.9.3절 PH9e4b).
+//
+// 사용 예:
+//   if (ConvexBakeUsesIdentity(convex.transform)) { /* InvalidSetting 경고 */ }
+ROCKS_MESH_API bool ConvexBakeUsesIdentity(const Transform& transform) noexcept;
+
 // convex 원소 점(원소 공간)에 원소 transform을 적용해 메시 공간 점으로 굽는다(UE GetCookInfoConvex
-// — BodySetup.cpp:285-296). transform이 유효하지 않으면 UE처럼 단위 transform이고 identityUsed가
+// — BodySetup.cpp:285-296). ConvexBakeUsesIdentity면 UE처럼 단위 transform이고 identityUsed가
 // 참이다(호출자가 Warning을 남긴다). out을 비우고 채운다. 오류: 할당 실패.
 ROCKS_MESH_API Result<void> BakeConvexPoints(const CollisionConvex& convex,
                                              const ConvexGeometry& geometry, Array<Vec3d>& out,

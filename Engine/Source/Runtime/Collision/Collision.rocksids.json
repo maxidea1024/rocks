@@ -458,6 +458,286 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ConstraintBreakSettings::angularBreakable",
+      "id": "73e0d1b5812b4a79ac7116ebbe294c46",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintBreakSettings::angularThreshold",
+      "id": "a2fc7beca5fb4ea1abf3cca6ef9d6da4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintBreakSettings::linearBreakable",
+      "id": "fc5d11b27cb94bd0aa7ae1ed87b1be34",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintBreakSettings::linearThreshold",
+      "id": "cabbe9bd997b404f8c2ab170063e4956",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::damping",
+      "id": "cc76c228c49d46eb81979a33f762e4e9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::maxForce",
+      "id": "2cedc3971dd3408086b6f286988fe6ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::positionDrive",
+      "id": "13629855f48a4fcb9dc56412df22f6fd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::stiffness",
+      "id": "21ed2cb3f8df44f5863036890edb8297",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrive::velocityDrive",
+      "id": "1babe87eb6454bf5b5f0f804bf2628fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::angularAccelerationMode",
+      "id": "75c2a0afdac94ec2ac9614a73076ec22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::angularMode",
+      "id": "9917edd0917941bbb1af623af6150074",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::angularVelocityTarget",
+      "id": "8167bacf327e42e1a11ec28904339a55",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::linearAccelerationMode",
+      "id": "14885a68ef3b49738536e04a6bcb0c43",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::linearX",
+      "id": "efd3e46af3724f75837e042979512722",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::linearY",
+      "id": "e043496c24a043db86c51697716ff2d3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::linearZ",
+      "id": "5ebd2cf4e0b645ecb48cd9a2c68c78bf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::orientationTarget",
+      "id": "c7c7d61bf80347c2832a35a5502de213",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::positionTarget",
+      "id": "71a7fa45df374cca9e30320d38fc98cf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::slerp",
+      "id": "8d995f3bf1304850ae4c75de21d1b12a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::solverValues",
+      "id": "522cc1923fed41fea4a57781e6456446",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::swing",
+      "id": "61033538e9ed48e3b88147cc6adb9d19",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::twist",
+      "id": "1a9643d5f3e5469da456b0943dbb6c22",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintDrives::velocityTarget",
+      "id": "574e37916c934c7298b15d5f8c96f74d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearLimit",
+      "id": "11432595650c407c9db14d7af3058e8c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearSoft",
+      "id": "e73ec937912047029a63b3e5f423b92f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearX",
+      "id": "07795368396e42ac815bf9b93092f70e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearY",
+      "id": "f634426df05641d4a23cccd1e232a5a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::linearZ",
+      "id": "83af204a517841f799ef896d69db1003",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swing1",
+      "id": "97e2e0f670d1422d90828080821b34a1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swing1LimitDegrees",
+      "id": "32a4f838246a40c89b9a4279a75755a3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swing2",
+      "id": "ee4b2aa4f7c44f3e8ac6621b7408f128",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swing2LimitDegrees",
+      "id": "4bd4c177d9f14a84908f81ffb0bf8915",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::swingSoft",
+      "id": "c29d74f3af0a43178d9d00c07448bed8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::twist",
+      "id": "8926a63d1b004bedaddce42c6a083964",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::twistLimitDegrees",
+      "id": "127e5347069f4793be0644fad0f9c9e8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintLimits::twistSoft",
+      "id": "4c06728d848d4267b19c28569c1c4ecd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintSoftLimit::damping",
+      "id": "2a592f2cc316475cb812d2bd1a8f788b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintSoftLimit::restitution",
+      "id": "e65e3b47d4974a41acbcab2cb5c19409",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintSoftLimit::soft",
+      "id": "db585379e0c241e88b2f3cd1c66e8b52",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ConstraintSoftLimit::stiffness",
+      "id": "f126f4fbbef74225b9338346948b159d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CookedShapeFormat::axisMapping",
       "id": "b9fdc80d3ec24dd5a42a972f29af5271",
       "aliases": [],
@@ -542,6 +822,13 @@
     },
     {
       "kind": "type",
+      "name": "rocks::AngularDriveMode",
+      "id": "10b7d99ecd84418eb7e80f77cfc6baa1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::BodyCollisionDefaults",
       "id": "158db9d8f9414602ad1ac71f3de01dca",
       "aliases": [],
@@ -621,6 +908,48 @@
       "kind": "type",
       "name": "rocks::CombineMode",
       "id": "c0477cc5793d4c83a18f0f6395d978b8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintBreakSettings",
+      "id": "98457816e6594cc3a430eac4367a188e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintDrive",
+      "id": "3b3e16ff0bd64d99a132d31423b307d7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintDrives",
+      "id": "cb303dd8e3d547448d07874b657ae151",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintLimits",
+      "id": "e5058592957a4d59ae1c9cb3c7aab27a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintMotion",
+      "id": "8bc19dad4dc94c1aa7c35e0216f2ebc6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ConstraintSoftLimit",
+      "id": "82d5032c973e47628c0044068ad382df",
       "aliases": [],
       "retired": false
     },

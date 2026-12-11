@@ -10,6 +10,9 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/RenderScene.h>
 #include <Base/InitializerList.h>
+#include <Renderer/DecalRendering.h>
+#include <Renderer/RenderDecalTable.h>
+#include <Renderer/RenderView.h>
 #include <Renderer/Renderer.h>
 #include <Task/WorkerScheduler.h>
 #include <TestSupport/Test.h>
@@ -199,8 +202,8 @@ TEST(RenderMaterial_ApplyOrderRebindThenRemove) {
 TEST(RenderMaterial_VerdictsAndSectionStates) {
     Bench bench;
     REQUIRE(bench.ready);
-    renderer_test::TestMaterialOptions subsurface;
-    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
+    renderer_test::TestMaterialOptions hair;
+    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::Hair);
     renderer_test::TestMaterialOptions collection;
     collection.usesCollection = true;
     renderer_test::TestMaterialOptions corrupt;
@@ -210,7 +213,7 @@ TEST(RenderMaterial_VerdictsAndSectionStates) {
     renderer_test::TestMaterialOptions textured;
     textured.usesTexture = true;
     renderer_test::TestMaterial unlit(bench.allocator, {});
-    renderer_test::TestMaterial lit(bench.allocator, subsurface);
+    renderer_test::TestMaterial lit(bench.allocator, hair);
     renderer_test::TestMaterial collected(bench.allocator, collection);
     renderer_test::TestMaterial broken(bench.allocator, corrupt);
     renderer_test::TestMaterial missing(bench.allocator, otherFormat);
@@ -299,9 +302,9 @@ TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterial unlit(bench.allocator, {});
-    renderer_test::TestMaterialOptions subsurface;
-    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
-    renderer_test::TestMaterial lit(bench.allocator, subsurface);
+    renderer_test::TestMaterialOptions hair;
+    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::Hair);
+    renderer_test::TestMaterial lit(bench.allocator, hair);
     REQUIRE(bench.AddMaterial(Material(0), unlit));
     REQUIRE(bench.AddMaterial(Material(1), lit));
     const RenderMaterialId sections[] = {Material(0), Material(1)};
@@ -500,8 +503,9 @@ TEST(RenderMaterial_ConstantsEvaluatedOnRenderLane) {
     material::MaterialConstantWorkspace workspace(bench.allocator);
     REQUIRE(workspace.Prepare(unlit.artifacts[0].program.Size()));
     float expected[4] = {};
-    REQUIRE(material::EvaluateMaterialConstants(unlit.artifacts[0], {unlit.parameters.View(), {}},
-                                                workspace, Span<float>(expected, 4)));
+    REQUIRE(material::EvaluateMaterialConstants(unlit.artifacts[0],
+                                                {unlit.parameters.View(), {}, {}, 0}, workspace,
+                                                Span<float>(expected, 4)));
     for (usize index = 0; index < 4; ++index) {
         CHECK(material->constants[index] == expected[index]);
     }
@@ -592,8 +596,143 @@ TEST(RenderMaterial_ChooseSectionMaterial) {
     CHECK(ChooseSectionMaterial(nullptr, nullptr, true) == SectionMaterialChoice::MissingDefault);
     CHECK(ChooseSectionMaterial(&skip, &skip, true) == SectionMaterialChoice::MissingDefault);
     CHECK(ChooseSectionMaterial(nullptr, nullptr, false) == SectionMaterialChoice::Wait);
+    // 표면이 아닌 머티리얼(decal)은 Draw여도 메시가 그리지 않고 대체한다(30.5절 개정 133).
+    render::RenderMaterial decal(allocator);
+    decal.verdict = RenderMaterialVerdict::Draw;
+    decal.traits.domain = MaterialDomain::DeferredDecal;
+    CHECK(ChooseSectionMaterial(&decal, &draw, true) == SectionMaterialChoice::EngineDefault);
+    CHECK(ChooseSectionMaterial(&decal, nullptr, true) == SectionMaterialChoice::MissingDefault);
+    CHECK(StringView(render::RenderMaterialReasonName(
+              render::RenderMaterialReason::NotSurfaceDomain)) == StringView("NotSurfaceDomain"));
     CHECK(StringView(render::SectionMaterialChoiceName(SectionMaterialChoice::MissingDefault)) ==
           StringView("MissingDefault"));
+}
+
+// decal 머티리얼을 쓴 메시 section은 엔진 기본 머티리얼로 그리고 원인은 NotSurfaceDomain이다(30.5절
+// 개정 133 — decal 영역 묶음은 아직 Incomplete지만 원인은 영역이 먼저다).
+TEST(RenderMaterial_DecalMaterialOnMeshSubstitutes) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions decalOptions;
+    decalOptions.domain = MaterialDomain::DeferredDecal;
+    decalOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterial decal(bench.allocator, decalOptions);
+    renderer_test::TestMaterial fallback(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), decal));
+    REQUIRE(bench.AddMaterial(Material(1), fallback));
+    REQUIRE(bench.materials.SetEngineDefault(Material(1)));
+    const RenderMaterialId sections[] = {Material(0), Material(0)};
+    const RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(sections)}};
+    REQUIRE(bench.Add(adds));
+    CHECK(bench.scene.SectionStates(0)[0].reason == RenderMaterialReason::NotSurfaceDomain);
+    CHECK(bench.scene.SectionStates(0)[0].choice == render::SectionMaterialChoice::EngineDefault);
+    uint32 baseItems = 0;
+    for (const DrawItemKey& item : bench.scene.DrawItems(0)) {
+        CHECK(item.material.IsNull() || item.material == Material(1));
+        baseItems += item.pass == MeshPass::BasePass ? 1u : 0u;
+    }
+
+    CHECK(baseItems == 2);
+}
+
+// view decal 목록(30.5절 RS7d2): 보이는 decal만, 머티리얼 원인(없음·영역·그릴 수 없음)과 행렬
+// 원인으로 빼고, stage 정렬(sortOrder → 법선 먼저)과 대상 모드 구간을 나눈다.
+TEST(RenderMaterial_ViewDecalList) {
+    Bench bench;
+    REQUIRE(bench.ready);
+    renderer_test::TestMaterialOptions colorOptions;
+    colorOptions.domain = MaterialDomain::DeferredDecal;
+    colorOptions.blendMode = BlendMode::Translucent;
+    colorOptions.decalWrites = material::MaterialDecalWriteBaseColor;
+    renderer_test::TestMaterialOptions normalOptions = colorOptions;
+    normalOptions.decalWrites = material::MaterialDecalWriteNormal;
+    renderer_test::TestMaterialOptions brokenOptions = colorOptions;
+    brokenOptions.corrupt = true;
+    renderer_test::TestMaterial colorDecal(bench.allocator, colorOptions);
+    renderer_test::TestMaterial surface(bench.allocator, {});
+    renderer_test::TestMaterial broken(bench.allocator, brokenOptions);
+    renderer_test::TestMaterial normalDecal(bench.allocator, normalOptions);
+    REQUIRE(bench.AddMaterial(Material(0), colorDecal));
+    REQUIRE(bench.AddMaterial(Material(1), surface));
+    REQUIRE(bench.AddMaterial(Material(2), broken));
+    REQUIRE(bench.AddMaterial(Material(3), normalDecal));
+    REQUIRE(bench.materials.Find(Material(0))->verdict == RenderMaterialVerdict::Draw);
+    REQUIRE(bench.materials.Find(Material(3))->verdict == RenderMaterialVerdict::Draw);
+    REQUIRE(bench.materials.Find(Material(2))->verdict == RenderMaterialVerdict::Skip);
+
+    // 카메라는 원점에서 +X를 본다. decal은 전방 1000cm, 하나는 카메라 뒤, 하나는 축 scale 0.
+    const auto at = [](double x, double scale) noexcept {
+        return Mat4d::FromRows(Vec4d(scale, 0.0, 0.0, 0.0), Vec4d(0.0, 100.0, 0.0, 0.0),
+                               Vec4d(0.0, 0.0, 100.0, 0.0), Vec4d(x, 0.0, 0.0, 1.0));
+    };
+    const struct {
+        double x;
+        double scale;
+        uint32 material;
+        int32 sortOrder;
+        bool hasMaterial;
+    } specs[] = {
+        {1000.0, 50.0, 0, 1, true},  // 0: 그린다(sortOrder 1)
+        {1000.0, 50.0, 0, 0, true},  // 1: 그린다(sortOrder 0)
+        {1000.0, 50.0, 1, 0, true},  // 2: Surface 머티리얼
+        {1000.0, 50.0, 2, 0, true},  // 3: 그릴 수 없는 머티리얼
+        {1000.0, 50.0, 0, 0, false}, // 4: 머티리얼 없음
+        {-1000.0, 50.0, 0, 0, true}, // 5: 카메라 뒤 — 목록 밖
+        {1000.0, 0.0, 0, 0, true},   // 6: 축 scale 0 — 행렬
+        {1000.0, 50.0, 3, 1, true},  // 7: 법선 decal(sortOrder 1 — 법선 먼저)
+    };
+    render::RenderDecalAdd adds[8];
+    for (uint32 index = 0; index < 8; ++index) {
+        adds[index].id = render::RenderDecalId{SlotHandle{index, 1}};
+        adds[index].desc.decalToWorld = at(specs[index].x, specs[index].scale);
+        adds[index].desc.material =
+            specs[index].hasMaterial ? Material(specs[index].material) : RenderMaterialId{};
+        adds[index].desc.sortOrder = specs[index].sortOrder;
+        adds[index].desc.fadeScreenSize = 0.0;
+    }
+
+    render::RenderDecalTable decals(bench.allocator);
+    SceneChangeList changes;
+    changes.decalAdds = adds;
+    REQUIRE(decals.Reserve(changes));
+    decals.Apply(changes);
+    render::ViewDesc viewDesc;
+    viewDesc.id = render::ViewId{SlotHandle{0, 1}};
+    viewDesc.renderSize = IntVec2(1920, 1080);
+    viewDesc.bufferSize = IntVec2(1920, 1080);
+    viewDesc.renderPath = render::RenderPath::Deferred;
+    auto view = render::MakeRenderView(viewDesc);
+    REQUIRE(view);
+    Array<render::ViewDecal> list(bench.allocator);
+    Array<render::DecalSkip> skipped(bench.allocator);
+    REQUIRE(render::BuildViewDecals(decals, bench.materials, view.Value(), false, list, skipped));
+    REQUIRE(list.Size() == 3);
+    CHECK(list[0].id.slot.index == 0 && list[1].id.slot.index == 1 && list[2].id.slot.index == 7);
+    CHECK(list[2].desc.writeNormal && !list[0].desc.writeNormal);
+    REQUIRE(skipped.Size() == 4);
+    CHECK(skipped[0].reason == render::DecalSkipReason::NotDecalMaterial);
+    CHECK(skipped[1].reason == render::DecalSkipReason::MaterialNotDrawable);
+    CHECK(skipped[2].reason == render::DecalSkipReason::MissingMaterial);
+    CHECK(skipped[3].reason == render::DecalSkipReason::DegenerateTransform);
+    CHECK(StringView(render::DecalSkipReasonName(skipped[3].reason)) ==
+          StringView("DegenerateTransform"));
+
+    // BeforeLighting 정렬: sortOrder 0인 1, 그다음 sortOrder 1에서 법선 decal 7이 0보다 먼저다.
+    Array<uint32> order(bench.allocator);
+    REQUIRE(render::SortStageDecals(list.View(), render::DecalRenderStage::BeforeLighting, order));
+    REQUIRE(order.Size() == 3);
+    CHECK(order[0] == 1 && order[1] == 2 && order[2] == 0);
+    // 대상 모드: 1은 NoNormal, 7은 GBuffer, 0은 NoNormal — 구간 셋이다.
+    CHECK(render::DecalBatchEnd(list.View(), order.View(), render::DecalRenderStage::BeforeLighting,
+                                0) == 1);
+    CHECK(render::DecalBatchEnd(list.View(), order.View(), render::DecalRenderStage::BeforeLighting,
+                                1) == 2);
+    CHECK(render::DecalBatchEnd(list.View(), order.View(), render::DecalRenderStage::BeforeLighting,
+                                2) == 3);
+    // AO를 쓰지 않으니 AO stage는 비었다.
+    REQUIRE(
+        render::SortStageDecals(list.View(), render::DecalRenderStage::AmbientOcclusion, order));
+    CHECK(order.IsEmpty());
 }
 
 // 시험 12: 엔진 기본 머티리얼 — 머티리얼 없음·Skip section의 항목이 기본 머티리얼 id를 쓰고, 정하기
@@ -602,9 +741,9 @@ TEST(RenderMaterial_ChooseSectionMaterial) {
 TEST(RenderMaterial_EngineDefaultSubstitutes) {
     Bench bench;
     REQUIRE(bench.ready);
-    renderer_test::TestMaterialOptions subsurface;
-    subsurface.shadingModels = 1u << static_cast<uint32>(ShadingModel::Subsurface);
-    renderer_test::TestMaterial unsupported(bench.allocator, subsurface);
+    renderer_test::TestMaterialOptions hair;
+    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::Hair);
+    renderer_test::TestMaterial unsupported(bench.allocator, hair);
     renderer_test::TestMaterial fallback(bench.allocator, {});
     renderer_test::TestMaterial other(bench.allocator, {});
     REQUIRE(bench.AddMaterial(Material(0), unsupported));
@@ -731,6 +870,50 @@ TEST(RenderMaterial_EngineDefaultFollowsContextAndVerdicts) {
     removal.removes = removes;
     REQUIRE(bench.Apply(removal));
     CHECK(bench.scene.MissingDefaultSections() == 0);
+}
+
+// 시험: decal 수신(30.5절 RS7d0)은 base pass 묶음만 나눈다 — RenderInstanceNoDecals 인스턴스는
+// receivesDecals 거짓 묶음이고 위치 depth 묶음은 나누지 않는다. flag 갱신은 draw item을 다시 만들지
+// 않아도 다음 묶기에 보인다.
+TEST(RenderMaterial_BasePassBatchesSplitByDecalReceive) {
+    Bench bench;
+    renderer_test::TestMaterial unlit(bench.allocator, {});
+    REQUIRE(bench.AddMaterial(Material(0), unlit));
+    const RenderMaterialId both[] = {Material(0), Material(0)};
+    RenderInstanceAdd adds[] = {{Instance(0), InstanceWith(both)},
+                                {Instance(1), InstanceWith(both)}};
+    adds[1].desc.flags |= render::RenderInstanceNoDecals;
+    REQUIRE(bench.Add(adds));
+
+    const auto count = [](const Array<render::InstanceBatch>& batches, bool receives) noexcept {
+        uint32 found = 0;
+        for (const render::InstanceBatch& batch : batches) {
+            found += batch.receivesDecals == receives ? 1u : 0u;
+        }
+
+        return found;
+    };
+    // section 둘 × 수신 둘이다(묶음마다 인스턴스 하나).
+    Array<render::InstanceBatch> base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(base.Size() == 4);
+    CHECK(count(base, true) == 2 && count(base, false) == 2);
+    for (const render::InstanceBatch& batch : base) {
+        CHECK(batch.count == 1);
+    }
+
+    // 위치 depth는 수신과 무관하게 section마다 둘을 묶는다.
+    Array<render::InstanceBatch> depth = bench.Batches(MeshPass::PositionDepth);
+    REQUIRE(depth.Size() == 2);
+    CHECK(depth[0].count == 2 && depth[1].count == 2 && count(depth, true) == 2);
+
+    // 수신을 다시 켜면 base pass도 section마다 하나로 합쳐진다.
+    const render::RenderInstanceFlagsUpdate update{Instance(1), render::RenderInstanceVisible};
+    SceneChangeList changes;
+    changes.flagUpdates = Span<const render::RenderInstanceFlagsUpdate>(&update, 1);
+    REQUIRE(bench.Apply(changes));
+    base = bench.Batches(MeshPass::BasePass);
+    REQUIRE(base.Size() == 2);
+    CHECK(base[0].count == 2 && base[1].count == 2 && count(base, true) == 2);
 }
 
 } // namespace render_material_tests_file

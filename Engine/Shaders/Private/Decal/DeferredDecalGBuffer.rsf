@@ -1,0 +1,13 @@
+// Deferred GBuffer decal PS다(머티리얼 셰이더 타입 DeferredDecalPixel — Docs/Design/Renderer 30.5절 개정 136,
+// UE FDeferredDecalPS의 BeforeLighting stage). SceneColor(emissive)·GBuffer A·B·C(법선을 쓰지 않으면
+// SceneColor·B·C)에 블렌드한다.
+
+#define RENDER_PATH_DEFERRED 1
+#define RENDER_PATH_FORWARD_PLUS 0
+#include "/Engine/Shared/DecalDefinitions.h"
+#define DECAL_RENDERSTAGE DECAL_RENDERSTAGE_BEFORELIGHTING
+#include "/Engine/Private/Decal/DecalCommon.rsh"
+
+DecalPixelOutput DeferredDecalPixel(float4 svPosition : SV_Position) {
+    return DecalPixelMain(svPosition);
+}

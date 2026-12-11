@@ -1975,6 +1975,8 @@ Result<void> Translator::Run() noexcept {
     out_.userSceneTextures.Clear();
     out_.customOutputs.Clear();
     out_.virtualTextureOutputMask = 0;
+    out_.decalWrites = 0;
+    out_.clearCoatBottomNormal = false;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
@@ -2124,6 +2126,20 @@ Result<void> Translator::Run() noexcept {
 
     out_.shadingModels = shadingModels_;
     out_.module.SetShadingModels(shadingModels_);
+    out_.module.SetDecalWrites(out_.decalWrites);
+    // ClearCoat 아래 법선 설정이다(Renderer 32.4절 RS9a2 — UE CLEAR_COAT_BOTTOM_NORMAL은 모든
+    // 셰이더 키에 들어가지만, Rocks는 ClearCoat를 내는 번역만 설정을 읽어 다른 머티리얼이 갈리지
+    // 않는다). 엔진 셰이더 기본은 0이다(Shading/ClearCoatBottomNormal.rsh).
+    if ((shadingModels_ & (1u << static_cast<uint32>(ShadingModel::ClearCoat))) != 0) {
+        out_.clearCoatBottomNormal =
+            Target(MaterialTargetField::ClearCoatBottomNormal).clearCoatBottomNormal;
+        if (auto added = defines_.TryPushBack(
+                IrDefine{"CLEAR_COAT_BOTTOM_NORMAL", out_.clearCoatBottomNormal ? 1u : 0u});
+            !added) {
+            return added;
+        }
+    }
+
     if (auto defined = out_.module.AddDefines(defines_.View()); !defined) {
         return defined;
     }

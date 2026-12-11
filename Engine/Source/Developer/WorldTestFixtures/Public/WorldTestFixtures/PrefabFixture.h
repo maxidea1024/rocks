@@ -1,9 +1,16 @@
 #pragma once
 
 #include <Base/Compiler.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/OrderedMap.h>
+#include <Core/Optional.h>
 #include <Meta/Annotations.h>
 #include <Object/Event.h>
+#include <Object/InstancedStruct.h>
+#include <Object/ObjectRefArray.h>
+#include <Object/ObjectRefs.h>
 #include <Object/SoftObjectRef.h>
+#include <Object/StructRefArray.h>
 #include <World/Actor.h>
 #include <World/Component.h>
 
@@ -110,6 +117,95 @@ public:
 
     // 참이면 OnAwake가 실패한다(원형에 저장해 spawn한 Actor가 실패하게 한다).
     ROCKS_PROPERTY() bool failAwake = false;
+};
+
+// PrefabLifecycleComponent의 hook 호출 수다(모든 인스턴스 합).
+struct PrefabLifecycleCounts {
+    uint32 registered = 0;
+    uint32 awake = 0;
+    uint32 enabled = 0;
+    uint32 started = 0;
+    uint32 ticked = 0;
+};
+
+// 생명 hook을 세는 Component다(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절 PF5g2 — 편집
+// World에서 연 레벨의 배치 펼치기가 등록만 하고 게임 hook을 부르지 않는지). Tick을 켜 둔다(게임
+// World라면 OnTick이 불린다). 계수는 시험 스레드 전용 전역이다(PrefabFixture.cpp).
+ROCKS_CLASS()
+class PrefabLifecycleComponent final : public Component {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit PrefabLifecycleComponent(Allocator& allocator) noexcept : Component(allocator) {
+        PrimaryTick().tick = true;
+    }
+
+    // 지금까지의 호출 수다(ResetCounts로 비운다).
+    ROCKS_WORLDTESTFIXTURES_API static PrefabLifecycleCounts Counts() noexcept;
+    ROCKS_WORLDTESTFIXTURES_API static void ResetCounts() noexcept;
+
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnAwake() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API void OnEnable() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API void OnStart() noexcept override;
+    ROCKS_WORLDTESTFIXTURES_API void OnTick(const TickContext& context) noexcept override;
+
+protected:
+    ROCKS_WORLDTESTFIXTURES_API Result<void> OnRegister() noexcept override;
+};
+
+// 참조 행의 struct 자리다(struct 멤버 slot·StructRefArray 원소 slots — 15.25절).
+ROCKS_STRUCT()
+struct PrefabLinkSlot {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY() ObjectRef<Actor> target;
+    ROCKS_PROPERTY() WeakObjectRef<Object> weak;
+};
+
+// Registry 컨테이너를 담은 struct다(여러 단계 경로의 ObjectRefArray 원소 — 15.25절).
+ROCKS_STRUCT()
+struct PrefabLinkGroup {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabLinkGroup(Allocator& allocator) noexcept : members(allocator) {
+    }
+
+    ROCKS_PROPERTY() ObjectRefArray<Actor> members;
+};
+
+// 중첩 노드로 가는 참조 행(crossReferences) 시험
+// 대상이다(Docs/Design/Prefab/12-Pf6NestingVariant.ko.md 15.24·15.25절 PF6c2b2): 행이 채우는 자리
+// (강한 단일 strong·typed·slot.target·slots[i].target, 강한 배열 원소 crew·typedCrew·
+// group.members, weak 단일 weak·typedWeak·slot.weak·slots[i].weak, weak 배열 원소 weakList)와 타입
+// 진단을 내는 끝(plain·maybe·keyed·payload 안), Cooked가 건너뛰는 EditorOnly 자리(editorWeak)다.
+// typed·typedCrew·typedWeak는 대상 타입이 다르면 타입 진단을 본다.
+ROCKS_CLASS()
+class PrefabLinkActor final : public Actor {
+    ROCKS_GENERATED_BODY()
+
+public:
+    explicit PrefabLinkActor(Allocator& allocator) noexcept
+        : Actor(allocator), crew(allocator), weakList(allocator), slots(allocator),
+          group(allocator), typedCrew(allocator), keyed(allocator) {
+    }
+
+    ROCKS_PROPERTY() ObjectRef<Actor> strong;
+    ROCKS_PROPERTY() ObjectRef<PrefabCacheActor> typed;
+    ROCKS_PROPERTY() ObjectRefArray<Actor> crew;
+    ROCKS_PROPERTY() WeakObjectRef<Object> weak;
+    ROCKS_PROPERTY() Array<WeakObjectRef<Object>> weakList;
+    ROCKS_PROPERTY() int32 plain = 0;
+    ROCKS_PROPERTY() PrefabLinkSlot slot;
+    ROCKS_PROPERTY() StructRefArray<PrefabLinkSlot> slots;
+    ROCKS_PROPERTY() PrefabLinkGroup group;
+    ROCKS_PROPERTY() ObjectRefArray<PrefabCacheActor> typedCrew;
+    ROCKS_PROPERTY() WeakObjectRef<PrefabCacheActor> typedWeak;
+    ROCKS_PROPERTY() Optional<int32> maybe;
+    ROCKS_PROPERTY() OrderedMap<int32, WeakObjectRef<Object>> keyed;
+    ROCKS_PROPERTY() InstancedStruct<> payload;
+#if ROCKS_WITH_EDITOR_DATA
+    ROCKS_PROPERTY(EditorOnly) WeakObjectRef<Object> editorWeak;
+#endif
 };
 
 } // namespace rocks::world_fixture

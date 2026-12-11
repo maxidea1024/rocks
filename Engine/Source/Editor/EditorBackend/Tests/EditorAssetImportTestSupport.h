@@ -41,10 +41,12 @@ inline Result<bool> TranslateStone(void* state, Allocator& allocator,
     return Result<bool>::Success(true);
 }
 
-// 시험 임포터 표로 연 세션 장면이다(표·임포터·등록은 세션보다 오래 산다 — 멤버 순서).
+// 시험 임포터 표로 연 세션 장면이다(표·임포터·등록은 세션보다 오래 산다 — 멤버 순서). sources가
+// 있으면 시험 원본 다섯(Base·Derived·Hero·Villain·Leaf)도 둔다(sources는 장면보다 오래 산다).
 struct ImportSessionScene {
     ImportSessionScene(AssetEnv& env, const char* projectTag, const char* engineTag,
-                       bool withTable = true, bool withTranslator = false) noexcept
+                       bool withTable = true, bool withTranslator = false,
+                       const Sources* sources = nullptr) noexcept
         : allocator(env.allocator), importers(env.allocator, env.types),
           importer(TestImporterInfo()), scene(env, projectTag, engineTag) {
         auto registered = importers.Register(importer);
@@ -61,7 +63,7 @@ struct ImportSessionScene {
             config.importTranslator = {&TranslateStone, &translations};
         }
 
-        ready = registered && scene.Prepare(env, nullptr) &&
+        ready = registered && scene.Prepare(env, sources) &&
                 scene.MakeDirectory(scene.project.Root(), "/SourceArt") &&
                 static_cast<bool>(scene.session.Open(config));
     }

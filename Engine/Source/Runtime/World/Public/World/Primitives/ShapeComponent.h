@@ -3,6 +3,7 @@
 #include <Core/Math/Color.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/VolumeShape.h>
+#include <Core/Text/Name.h>
 #include <Meta/Annotations.h>
 #include <World/Primitives/PrimitiveTypes.h>
 #include <World/Primitives/PrimitiveComponent.h>
@@ -27,7 +28,15 @@ public:
 
     explicit ShapeComponent(Allocator& allocator) noexcept : PrimitiveComponent(allocator) {
         castDynamicShadow_ = false;
+        canEverAffectNavigation_ = true;
         InitializeHiddenInGame(true);
+    }
+
+    // 동적 장애물이면 충돌과 관계없이 관여다(UE UShapeComponent::IsNavigationRelevant —
+    // ShapeComponent.cpp:183–189, canEverAffectNavigation이 먼저다).
+    bool IsNavigationRelevant() const noexcept override {
+        return (dynamicObstacle_ && CanEverAffectNavigation()) ||
+               PrimitiveComponent::IsNavigationRelevant();
     }
 
     StringView DefaultCollisionProfileName() const noexcept override {
@@ -54,13 +63,36 @@ public:
     // 오류: 음수·비유한.
     Result<void> SetLineThickness(float thickness) noexcept;
 
-    // 내비게이션 동적 장애물인지다(UE bDynamicObstacle — 영역 클래스는 내비게이션 체계 때).
+    // 내비게이션 동적 장애물인지다(UE bDynamicObstacle). 참이면 형상 대신 area modifier를 낸다
+    // (Docs/Design/Navigation 4.8절 NV3c — 원소마다 상자·원기둥·Convex).
     bool IsDynamicObstacle() const noexcept {
         return dynamicObstacle_;
     }
 
+    bool IsNavigationObstacle() const noexcept override {
+        return dynamicObstacle_;
+    }
+
+    // 렌더와 무관하다. 바뀌면 navigation system에 DataChanged를 알린다(Navigation 2.5절).
     void SetDynamicObstacle(bool obstacle) noexcept {
-        Change(dynamicObstacle_, obstacle);
+        if (dynamicObstacle_ != obstacle) {
+            dynamicObstacle_ = obstacle;
+            NotifyNavigationDataChanged();
+        }
+    }
+
+    // 동적 장애물이 칠할 area 이름이다(navigation area 표 — 비면 기본 장애물 area "Obstacle". UE
+    // bUseSystemDefaultObstacleAreaClass·AreaClassOverride를 하나로). 모르는 이름이면 수집이
+    // Warning 뒤 이 컴포넌트의 modifier를 뺀다.
+    Name DynamicObstacleArea() const noexcept {
+        return dynamicObstacleArea_;
+    }
+
+    void SetDynamicObstacleArea(Name area) noexcept {
+        if (!(dynamicObstacleArea_ == area)) {
+            dynamicObstacleArea_ = area;
+            NotifyNavigationDataChanged();
+        }
     }
 
     // 월드에 놓인 영역 형상이다(Docs/Design/EngineRuntime 28.3절): 중심 WorldLocation, 회전
@@ -89,6 +121,9 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "dynamicObstacle", Edit, Category = "Navigation",
                    Help = "Treat the shape as a dynamic obstacle for navigation.")
     bool dynamicObstacle_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "dynamicObstacleArea", Edit, Category = "Navigation",
+                   Help = "Navigation area painted by the dynamic obstacle; empty uses Obstacle.")
+    Name dynamicObstacleArea_;
 };
 
 } // namespace rocks

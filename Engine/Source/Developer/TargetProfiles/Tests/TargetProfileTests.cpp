@@ -195,6 +195,31 @@ TEST(TargetProfile_ShaderChecks) {
          TargetProfileField::ShaderFormats, 0},
         {"{\"graphicsBackends\": [], \"shaderFormats\": {\"D3D12\": {\"formats\": [\"A\"]}}}",
          TargetProfileField::ShaderFormats, 0},
+        // 미리보기 backend(Renderer 31.10절 RS8c2): 셰이더 없는 프로필, 어휘 밖, 중복, 출시와 겹침,
+        // 두 목록 합 상한, 형식 목록 없음(이어 센 번호 1), 전역 형식 중복(이어 센 번호 1).
+        {"{\"previewGraphicsBackends\": [\"OpenGL\"], \"shaderFormats\": {}}",
+         TargetProfileField::PreviewGraphicsBackends, 0},
+        {"{\"graphicsBackends\": [\"D3D12\"], \"previewGraphicsBackends\": [\"GL\"], "
+         "\"shaderFormats\": {\"D3D12\": {\"formats\": [\"A\"]}}}",
+         TargetProfileField::PreviewGraphicsBackends, 0},
+        {"{\"graphicsBackends\": [\"D3D12\"], \"previewGraphicsBackends\": [\"OpenGL\", "
+         "\"OpenGL\"], \"shaderFormats\": {\"D3D12\": {\"formats\": [\"A\"]}, "
+         "\"OpenGL\": {\"formats\": [\"B\"]}}}",
+         TargetProfileField::PreviewGraphicsBackends, 1},
+        {"{\"graphicsBackends\": [\"D3D12\"], \"previewGraphicsBackends\": [\"D3D12\"], "
+         "\"shaderFormats\": {\"D3D12\": {\"formats\": [\"A\"]}}}",
+         TargetProfileField::PreviewGraphicsBackends, 0},
+        {"{\"graphicsBackends\": [\"D3D12\", \"D3D11\", \"Vulkan\", \"Metal\", \"OpenGL\"], "
+         "\"previewGraphicsBackends\": [\"OpenGL\", \"OpenGL\", \"OpenGL\", \"OpenGL\"], "
+         "\"shaderFormats\": {}}",
+         TargetProfileField::PreviewGraphicsBackends, 3},
+        {"{\"graphicsBackends\": [\"D3D12\"], \"previewGraphicsBackends\": [\"OpenGL\"], "
+         "\"shaderFormats\": {\"D3D12\": {\"formats\": [\"A\"]}}}",
+         TargetProfileField::ShaderFormats, 1},
+        {"{\"graphicsBackends\": [\"D3D12\"], \"previewGraphicsBackends\": [\"OpenGL\"], "
+         "\"shaderFormats\": {\"D3D12\": {\"formats\": [\"A\"]}, "
+         "\"OpenGL\": {\"formats\": [\"A\"]}}}",
+         TargetProfileField::ShaderFormats, 1},
     };
     for (const Case& item : rejects) {
         REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", item.text));
@@ -213,6 +238,9 @@ TEST(TargetProfile_ShaderChecks) {
         "\"shaderFormats\": {\"D3D12\": {\"formats\": [\"A\"]}, \"D3D11\": {\"formats\": [\"B\"]}, "
         "\"Vulkan\": {\"formats\": [\"C\"]}, \"Metal\": {\"formats\": [\"D\"]}, "
         "\"OpenGL\": {\"formats\": [\"E_0\"]}}}",
+        "{\"graphicsBackends\": [\"D3D12\"], \"previewGraphicsBackends\": [\"OpenGL\"], "
+        "\"shaderFormats\": {\"D3D12\": {\"formats\": [\"A\"]}, "
+        "\"OpenGL\": {\"formats\": [\"GLES31_PC\"]}}}",
     };
     for (const char* text : accepted) {
         REQUIRE(scene.Write("Engine/TargetProfiles/Windows.json5", text));
@@ -297,6 +325,43 @@ TEST(TargetProfile_AudioCookFields) {
     TargetProfile profile(scene.allocator);
     TargetProfileFailure failure;
     CHECK(scene.Read("Windows", profile, failure));
+}
+
+// 프로젝트 셰이더 설정(Docs/Design/Renderer 32.4절 RS9a2): 기본은 UE 기본(끔), 프로젝트 파일이 칸
+// 하나만 덮으면 나머지는 엔진 값이다(struct 병합). 매니페스트 비트는 켬일 때만 bit 0이다.
+TEST(TargetProfile_ShaderSettings) {
+    ProfileScene scene;
+    REQUIRE(scene.Ready());
+    REQUIRE(
+        scene.Write("Engine/TargetProfiles/Windows.json5", "{\"materialShaderJobWarning\": 7}"));
+    {
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure, false));
+        CHECK(!profile.shaderSettings.clearCoatBottomNormal);
+        CHECK(CookedManifestShaderSettingsOf(profile) == 0);
+    }
+
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"shaderSettings\": {\"clearCoatBottomNormal\": true}}"));
+    {
+        TargetProfile profile(scene.allocator);
+        TargetProfileFailure failure;
+        REQUIRE(scene.Read("Windows", profile, failure));
+        CHECK(profile.shaderSettings.clearCoatBottomNormal);
+        CHECK(profile.materialShaderJobWarning == 7);
+        CHECK(CookedManifestShaderSettingsOf(profile) ==
+              CookedManifestShaderSettingClearCoatBottomNormal);
+    }
+
+    // 모르는 칸은 대입 진단이다(오타가 조용히 끔이 되지 않는다).
+    REQUIRE(scene.Write("Project/TargetProfiles/Windows.json5",
+                        "{\"shaderSettings\": {\"clearCoatNormal\": true}}"));
+    TargetProfile profile(scene.allocator);
+    TargetProfileFailure failure;
+    auto read = scene.Read("Windows", profile, failure);
+    CHECK(!read && read.Error() == ErrorCode::InvalidArgument &&
+          failure.file == TargetProfileFile::ProjectProfile);
 }
 
 // 설정 JSON 층 도우미: 없는 파일(existed false·성공), 크기 상한(File·CapacityExceeded), JSON
@@ -486,6 +551,23 @@ TEST(TargetProfile_ManifestBackends) {
     TargetProfile shaderless(allocator);
     REQUIRE(MakeCookedManifestBackends(allocator, shaderless, out));
     CHECK(out.IsEmpty());
+
+    // 미리보기 backend는 출시 backend 뒤에 preview 표시로 온다(Renderer 31.10절 RS8c2).
+    REQUIRE(profile.previewGraphicsBackends.TryEmplaceBack(allocator));
+    REQUIRE(profile.previewGraphicsBackends[0].TryAssign("OpenGL"));
+    REQUIRE(addFormats("OpenGL", "GLES31_PC", StringView()));
+    REQUIRE(MakeCookedManifestBackends(allocator, profile, out));
+    REQUIRE(out.Size() == 3);
+    CHECK(!out[0].preview && !out[1].preview && out[2].preview && out[2].name.View() == "OpenGL" &&
+          out[2].formats[0].View() == "GLES31_PC");
+    CHECK(ShaderCookBackendCount(profile) == 3 &&
+          ShaderCookBackendAt(profile, 1).View() == "D3D12" &&
+          ShaderCookBackendAt(profile, 2).View() == "OpenGL");
+    CHECK(TargetProfileServesBackend(profile, "OpenGL") &&
+          TargetProfileServesBackend(profile, "Vulkan") &&
+          !TargetProfileServesBackend(profile, "Metal"));
+    profile.previewGraphicsBackends.Clear();
+    CHECK(!TargetProfileServesBackend(profile, "OpenGL"));
 
     REQUIRE(profile.graphicsBackends.TryEmplaceBack(allocator));
     REQUIRE(profile.graphicsBackends[2].TryAssign("Metal"));

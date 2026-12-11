@@ -35,6 +35,8 @@ struct Counters {
     uint32 made = 0;
     uint32 checked = 0;
     bool checkPasses = true;
+    // 마지막 검사가 받은 문맥의 scratchProject다.
+    bool scratch = false;
 };
 
 PanelLabelFactory MakeLabels(Allocator& allocator) noexcept {
@@ -68,10 +70,12 @@ PanelExtension MakeExtension(StringView id, StringView relativeTo, Counters& cou
                   .makeContent = MakeContent(counters)},
         .placement = {.relativeTo = relativeTo, .side = ui::DockSide::Center},
         .lease = {},
-        .selfCheck = PanelSelfCheck::CreateLambda([target](ui::Element&) noexcept {
-            ++target->checked;
-            return target->checkPasses;
-        })};
+        .selfCheck = PanelSelfCheck::CreateLambda(
+            [target](ui::Element&, const editor::PanelSelfCheckContext& context) noexcept {
+                ++target->checked;
+                target->scratch = context.scratchProject;
+                return target->checkPasses;
+            })};
 }
 
 // 셸 패널 하나(Log)를 연 등록부 장면이다.
@@ -141,11 +145,12 @@ TEST(ShellExtensions_AttachAndRelease) {
     CHECK(area.IsActive(BrowserId) && !area.IsActive(LogId));
     CHECK(browser.made >= 1 && panels.Content(BrowserId));
 
-    // self-test 검사: 자리와 내용, selfCheck 결과.
-    CHECK(extensions.RunSelfChecks(area));
-    CHECK(browser.checked == 1);
+    // self-test 검사: 자리와 내용, selfCheck 결과, 문맥 전달.
+    CHECK(extensions.RunSelfChecks(area, {.scratchProject = true}));
+    CHECK(browser.checked == 1 && browser.scratch);
     browser.checkPasses = false;
-    CHECK(!extensions.RunSelfChecks(area));
+    CHECK(!extensions.RunSelfChecks(area, {}));
+    CHECK(!browser.scratch);
     browser.checkPasses = true;
 
     // 토큰을 놓으면 닫고 등록부·확장 목록에서 뺀다. 남은 spawner로 다시 열어도 내용 함수를
@@ -184,7 +189,7 @@ TEST(ShellExtensions_AttachFailures) {
     CHECK(panels.Count() == 2 && panels.IsOpen(LoneId));
     CHECK(clash.made == 0);
     // 빠진 확장이 있으면 self-test는 실패다(셸 패널 Log 내용에 확장 검사를 부르지 않는다).
-    CHECK(!extensions.RunSelfChecks(scene.Area()));
+    CHECK(!extensions.RunSelfChecks(scene.Area(), {}));
     CHECK(clash.checked == 0 && lone.checked == 1);
 
     // 빠진 확장의 토큰을 놓아도 같은 id의 셸 패널은 그대로다.

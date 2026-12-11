@@ -11,6 +11,7 @@
 #include <World/Component.generated.h>
 #include <World/Physics/HitResult.generated.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Navigation/NavigationSystem.h>
 #include <World/Physics/BodyCreateDesc.h>
 #include <World/Physics/BodyMaterialResolver.h>
 #include <World/Physics/PhysicsScene.h>
@@ -289,6 +290,24 @@ void BroadcastActorOverlap(World& world, ObjectHandle actor, ObjectHandle other,
     });
 }
 
+// 외부 물리 관찰자에 쌍의 한쪽을 넘긴다(ScriptRuntime 15장 19.9절 f3-D4 — 컴포넌트 이벤트 바로
+// 뒤, 같은 조건).
+void NotifyExternal(World& world, ExternalPhysicsNoticeKind kind, ObjectHandle actor,
+                    ObjectHandle myComponent, ObjectHandle otherActor, ObjectHandle otherComponent,
+                    const HitResult* hit = nullptr) noexcept {
+    ExternalPhysicsNotice notice;
+    notice.kind = kind;
+    notice.actor = actor;
+    notice.myComponent = myComponent;
+    notice.otherActor = otherActor;
+    notice.otherComponent = otherComponent;
+    if (hit != nullptr) {
+        notice.hit = *hit;
+    }
+
+    world.NotifyExternalPhysics(notice);
+}
+
 // hit 한쪽을 알린다(UE AActor::InternalDispatchBlockingHit — Actor.cpp:3525-3551,
 // DispatchPhysicsCollisionHit — 7.1.14절): Actor가 알림을 받을 수 있으면 OnHit, 그 뒤에도 받을 수
 // 있으면 actorHit, 컴포넌트가 아직 살아 있으면 componentHit다(hook이 자기를 파괴하면 이어지는
@@ -316,6 +335,8 @@ void NotifyHitSide(World& world, ObjectHandle actor, ObjectHandle myComponent,
                                                  PrimitiveRef(myComponent), ActorRef(otherActor),
                                                  PrimitiveRef(otherComponent), normalImpulse, hit);
             });
+        NotifyExternal(world, ExternalPhysicsNoticeKind::Hit, actor, myComponent, otherActor,
+                       otherComponent, &hit);
     }
 }
 
@@ -502,6 +523,11 @@ bool PrimitiveComponent::IsZeroExtent() const noexcept {
     return false;
 }
 
+bool PrimitiveComponent::QueryBodies(Span<const PhysicsBodyHandle>& out) const noexcept {
+    out = {};
+    return false;
+}
+
 Transform PrimitiveComponent::BodyWorldTransform() const noexcept {
     // 행렬 분해(TryWorldTransform)는 0 scale·shear에서 실패하고 반사 부호를 x축으로 옮긴다. UE처럼
     // 월드 위치·회전·scale을 따로 쓴다(shear·0 scale·반사에서도 값이 있다 — UE
@@ -529,7 +555,7 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     // override 재질을 처음 기다리는 동안은 body를 만들지 않는다(PhysicsModule 7.1.31절 PH7a2 —
     // 메시 형상처럼, 다음 우선순위 재질로 시뮬레이션하지 않는다). 값이 오면
     // ApplyOverrideBodyMaterial이 만든다.
-    if (!hasOverrideMaterial_ && OverrideRequestPending()) {
+    if (IsWaitingForBodyMaterial()) {
         return false;
     }
 
@@ -540,7 +566,18 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     }
 
     auto resolved = TryResolveCollision();
-    return resolved && resolved.Value().collisionEnabled != CollisionEnabled::NoCollision;
+    return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
+}
+
+void PrimitiveComponent::SetAlwaysCreatePhysicsState(bool always) noexcept {
+    if (alwaysCreatePhysicsState_ == always) {
+        return;
+    }
+
+    alwaysCreatePhysicsState_ = always;
+    // 등록 중이면 원함이 바뀐 물리 상태를 바로 맞춘다(UE는 다음 EnsurePhysicsStateCreated까지
+    // 그대로다 — 9.9.10절).
+    UpdateBodyCollision();
 }
 
 Result<void> PrimitiveComponent::CreateSystemState(SystemStateKind kind) noexcept {
@@ -589,6 +626,7 @@ Result<void> PrimitiveComponent::CreateOwnBody() noexcept {
     desc.collision = resolved.Value();
     desc.settings = &bodySettings_;
     desc.material = bodyMaterial_;
+    desc.multiBodyOverlap = multiBodyOverlap_;
     sceneMaterial_ = bodyMaterial_;
     Array<BodyMaterial> triangleMaterials(overlappingComponents_.GetAllocator());
     if (auto built = BuildTriangleMaterials(triangleMaterials); !built) {
@@ -652,8 +690,9 @@ void PrimitiveComponent::OnSystemStateChanged(SystemStateKind kind, bool created
 
 void PrimitiveComponent::DispatchWakeEvents(bool awake) noexcept {
     World& world = GetWorld();
-    // UE ShouldDispatchWakeEvents — 발행 때의 bGenerateWakeEvents(PrimitiveComponent.cpp:3652).
-    if (bodySettings_.generateWakeEvents && CanNotifyComponent(world, Handle(), false)) {
+    // UE ShouldDispatchWakeEvents — 발행 때 GetBodyInstance()의 bGenerateWakeEvents
+    // (PrimitiveComponent.cpp:3652, skeletal은 루트 body 값 — PhysicsModule 9.5절 PH9d3b).
+    if (GetGenerateWakeEvents() && CanNotifyComponent(world, Handle(), false)) {
         const EventContext context{world.Objects(), world.Access(), Handle()};
         if (awake) {
             componentWake.Broadcast(context, PrimitiveRef(Handle()));
@@ -662,21 +701,40 @@ void PrimitiveComponent::DispatchWakeEvents(bool awake) noexcept {
         }
     }
 
-    // 이 컴포넌트에 직접 weld된 자식에 전한다(UE DispatchWakeEvents — :3623-3637, 7.1.23절).
-    // handler가 계층을 바꿀 수 있어 하나씩 다시 읽는다.
+    // 이 컴포넌트의 루트 body에 직접 weld된 자식에 전한다(UE DispatchWakeEvents — :3623-3637,
+    // 7.1.23절: 자식 WeldParent == GetBodyInstance(None)). 뼈마다 body를 가진 파생은 루트 body에
+    // weld된 자식만이고 다른 뼈 body에 weld된 자식은 받지 않는다(PhysicsModule 9.9.7절). handler가
+    // 계층을 바꿀 수 있어 하나씩 다시 읽는다.
     if (!HasWorld()) {
         return;
     }
 
     const ObjectHandle self = Handle();
+    const PhysicsBodyHandle rootBody = RootPhysicsBody();
     for (usize index = 0; index < Children().Size(); ++index) {
-        (void)world.With<PrimitiveComponent>(Children()[index],
-                                             [&](PrimitiveComponent& child) noexcept {
-                                                 if (child.weldRoot_ == self) {
-                                                     child.DispatchWakeEvents(awake);
-                                                 }
-                                             });
+        (void)world.With<PrimitiveComponent>(
+            Children()[index], [&](PrimitiveComponent& child) noexcept {
+                if (child.weldRoot_ == self && !rootBody.IsNull() && child.weldBody_ == rootBody) {
+                    child.DispatchWakeEvents(awake);
+                }
+            });
     }
+}
+
+void PrimitiveComponent::SetSimulatePhysicsValue(bool simulate) noexcept {
+    bodySettings_.simulatePhysics = simulate;
+}
+
+void PrimitiveComponent::SetNotifyRigidBodyCollisionValue(bool notify) noexcept {
+    bodySettings_.notifyRigidBodyCollision = notify;
+}
+
+void PrimitiveComponent::SetEnableGravityValue(bool enable) noexcept {
+    bodySettings_.enableGravity = enable;
+}
+
+TeleportMode PrimitiveComponent::CurrentMoveTeleport() noexcept {
+    return t_moveTeleport;
 }
 
 void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
@@ -724,14 +782,15 @@ void PrimitiveComponent::SetSimulatePhysics(bool simulate) noexcept {
 bool PrimitiveComponent::ComputePenetration(MtdResult& out, const CollisionShape& shape,
                                             const Vec3d& position,
                                             const Quatd& rotation) const noexcept {
-    // UE: body가 없으면 거짓이다.
-    if (bodyHandle_.IsNull() || !HasWorld()) {
+    // UE: 컴포넌트 body(GetBodyInstance — 9.5절 8의 루트 body 경로)가 없으면 거짓이다. per-poly
+    // skeletal은 루트 body가 없어 거짓이다(9.9.1절 PH9e2b2).
+    const PhysicsBodyHandle body = RootPhysicsBody();
+    if (body.IsNull() || !HasWorld()) {
         return false;
     }
 
     const PhysicsScene* scene = GetWorld().GetPhysicsScene();
-    return scene != nullptr &&
-           scene->ComputePenetration(bodyHandle_, shape, position, rotation, out);
+    return scene != nullptr && scene->ComputePenetration(body, shape, position, rotation, out);
 }
 
 CollisionShape PrimitiveComponent::GetCollisionShape(double inflation) const noexcept {
@@ -788,6 +847,7 @@ void PrimitiveComponent::RefreshBodyContactMaterial() noexcept {
     }
 
     bodyMaterial_ = effective;
+    OnBodyContactMaterialRefreshed();
     const PhysicsBodyHandle body = PhysicsBody();
     if (body.IsNull() || !HasWorld()) {
         return;
@@ -834,6 +894,7 @@ void PrimitiveComponent::CreateDeferredBody() noexcept {
 void PrimitiveComponent::RefreshBodyMaterial() noexcept {
     ApplyBodyMaterial(hasOverrideMaterial_ ? overrideMaterial_ : FallbackBodyMaterial());
     PushTriangleMaterials();
+    OnBodyMaterialRefreshed();
 }
 
 Result<void> PrimitiveComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const noexcept {
@@ -929,6 +990,10 @@ bool PrimitiveComponent::IsBodyMaterialPending() const noexcept {
     return IsRegistered() && OverrideRequestPending();
 }
 
+bool PrimitiveComponent::IsWaitingForBodyMaterial() const noexcept {
+    return !hasOverrideMaterial_ && OverrideRequestPending();
+}
+
 bool PrimitiveComponent::OverrideRequestPending() const noexcept {
     if (!HasWorld() || bodySettings_.physMaterialOverride.IsNull()) {
         return false;
@@ -1004,17 +1069,29 @@ void PrimitiveComponent::UpdateBodyCollision() noexcept {
     } else if (IsWelded()) {
         // weld 부분의 충돌 켬을 바꾼다(UE UpdatePhysicsFilterData → WeldParent — 7.1.23절).
         ReweldToRoot();
-    } else if (!bodyHandle_.IsNull()) {
-        PhysicsScene* scene = GetWorld().GetPhysicsScene();
-        auto resolved = TryResolveCollision();
-        if (scene != nullptr && resolved) {
-            scene->SetBodyCollision(bodyHandle_, resolved.Value());
-        }
+    } else {
+        PushBodyCollision();
     }
 
     // 응답·켬이 바뀌면 겹침이 달라진다(UE OnComponentCollisionSettingsChanged —
     // PrimitiveComponentPhysics.cpp:1434-1447, PhysicsModule 7.1.11절).
     UpdateOverlaps();
+    // 관여가 바뀔 수 있다(UE는 관여가 뒤집힐 때만 UpdateComponentData —
+    // PrimitiveComponentPhysics.cpp: 1449-1454. Rocks는 바뀔 때마다 알리고 받는 쪽이 관여를 다시
+    // 본다 — Navigation 2.5절).
+    NotifyNavigationDataChanged();
+}
+
+void PrimitiveComponent::PushBodyCollision() noexcept {
+    if (bodyHandle_.IsNull()) {
+        return;
+    }
+
+    PhysicsScene* scene = GetWorld().GetPhysicsScene();
+    auto resolved = TryResolveCollision();
+    if (scene != nullptr && resolved) {
+        scene->SetBodyCollision(bodyHandle_, resolved.Value());
+    }
 }
 
 void PrimitiveComponent::UpdateBodyGeometry() noexcept {
@@ -1022,6 +1099,7 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     if (IsWelded()) {
         ReweldToRoot();
         UpdateOverlaps();
+        NotifyNavigationDataChanged();
         return;
     }
 
@@ -1044,6 +1122,45 @@ void PrimitiveComponent::UpdateBodyGeometry() noexcept {
     // 형상 크기가 바뀌면 겹침이 달라진다(UE SetBoxExtent·SetSphereRadius·SetCapsuleSize의
     // bUpdateOverlaps 기본 참 — 7.1.11절).
     UpdateOverlaps();
+    NotifyNavigationDataChanged();
+}
+
+bool PrimitiveComponent::IsNavigationRelevant() const noexcept {
+    if (!canEverAffectNavigation_) {
+        return false;
+    }
+
+    Result<ResolvedCollision> resolved = TryResolveCollision();
+    if (!resolved) {
+        return false;
+    }
+
+    const ResolvedCollision& collision = resolved.Value();
+    return CollisionEnabledHasQuery(collision.collisionEnabled) &&
+           (collision.responses.Get(CollisionChannel::Pawn) == CollisionResponse::Block ||
+            collision.responses.Get(CollisionChannel::Vehicle) == CollisionResponse::Block);
+}
+
+void PrimitiveComponent::NotifyNavigationDataChanged() noexcept {
+    SendNavigationElementChange(NavElementChange::DataChanged);
+}
+
+void PrimitiveComponent::SendNavigationElementChange(NavElementChange change) noexcept {
+    // 등록 전(레벨 채우기 중 값 설정)은 아직 수집 대상이 아니다. Registered·Unregistered는 등록
+    // 표지가 서기 전(OnRegister 끝)·내려간 뒤(OnUnregister 처음)에 온다.
+    const bool lifetime =
+        change == NavElementChange::Registered || change == NavElementChange::Unregistered;
+    if (!HasWorld() || (!lifetime && !IsRegistered())) {
+        return;
+    }
+
+    if (change == NavElementChange::Moved && navigationTrackTag_ == 0) {
+        return;
+    }
+
+    if (NavigationSystem* navigation = GetWorld().GetNavigationSystem(); navigation != nullptr) {
+        navigation->OnNavigationElementChanged(*this, change);
+    }
 }
 
 void PrimitiveComponent::OnStart() noexcept {
@@ -1093,6 +1210,7 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
     const double minMovementSquared = sweep ? minSweepDistance * minSweepDistance : 0.0;
     if (deltaSizeSquared <= minMovementSquared) {
         if (SameMoveRotation(unit.Value(), initialRotation)) {
+            OnMoveCompleted(options.teleport);
             return Result<bool>::Success(true);
         }
 
@@ -1236,6 +1354,10 @@ Result<bool> PrimitiveComponent::MoveComponent(const Vec3d& delta, const Quatd& 
         *outHit = blocking;
     }
 
+    if (moved) {
+        OnMoveCompleted(options.teleport);
+    }
+
     return Result<bool>::Success(moved);
 }
 
@@ -1326,8 +1448,7 @@ void PrimitiveComponent::UpdatePhysicsVolume(bool notify) noexcept {
     }
 
     if (anyPotentialOverlap && resolved) {
-        // UE ComponentOverlapMultiByChannel(채널 = 자기 object type, 응답 기본 — 자기 응답 묶음은
-        // 보지 않는다).
+        // UE ComponentOverlapMultiByChannel(채널 = 자기 object type, 응답 = 자기 응답 묶음).
         const ObjectHandle owner = GetOwner();
         QueryParams params;
         params.ignoreBlocks = true;
@@ -1550,6 +1671,7 @@ void PrimitiveComponent::BeginComponentOverlap(const PendingOverlap& overlap) no
     componentOverlapBegan.Broadcast({world.Objects(), world.Access(), self}, PrimitiveRef(self),
                                     ActorRef(otherActor), PrimitiveRef(other), overlap.fromSweep,
                                     overlap.hit);
+    NotifyExternal(world, ExternalPhysicsNoticeKind::OverlapBegin, owner, self, otherActor, other);
     // 상대에게는 sweep이면 뒤집은 hit(이 쪽이 움직였다), 아니면 같은 hit다(UE).
     HitResult otherHit = overlap.hit;
     if (overlap.fromSweep) {
@@ -1564,6 +1686,8 @@ void PrimitiveComponent::BeginComponentOverlap(const PendingOverlap& overlap) no
                                                    PrimitiveRef(other), ActorRef(owner),
                                                    PrimitiveRef(self), overlap.fromSweep, otherHit);
         });
+        NotifyExternal(world, ExternalPhysicsNoticeKind::OverlapBegin, otherActor, other, owner,
+                       self);
     }
 
     if (newActorPair) {
@@ -1603,6 +1727,8 @@ void PrimitiveComponent::EndComponentOverlap(ObjectHandle other) noexcept {
     if (CanNotifyComponent(world, self, destroying)) {
         componentOverlapEnded.Broadcast({world.Objects(), world.Access(), self}, PrimitiveRef(self),
                                         ActorRef(otherOwner), PrimitiveRef(other));
+        NotifyExternal(world, ExternalPhysicsNoticeKind::OverlapEnd, owner, self, otherOwner,
+                       other);
     }
 
     if (CanNotifyComponent(world, other, false)) {
@@ -1611,6 +1737,8 @@ void PrimitiveComponent::EndComponentOverlap(ObjectHandle other) noexcept {
                                                    PrimitiveRef(other), ActorRef(owner),
                                                    PrimitiveRef(self));
         });
+        NotifyExternal(world, ExternalPhysicsNoticeKind::OverlapEnd, otherOwner, other, owner,
+                       self);
     }
 
     if (owner == otherOwner || IsOverlappingActor(world, owner, otherOwner)) {
@@ -1721,8 +1849,42 @@ void PrimitiveComponent::DispatchPhysicsHit(World& world, const PhysicsContactHi
                   hit.normalImpulse, hit.hit);
 }
 
+void PrimitiveComponent::DispatchPhysicsContactChange(World& world,
+                                                      const PhysicsContactChange& change) noexcept {
+    // 앞선 이벤트가 받는 컴포넌트·Actor를 파괴했을 수 있다(hit와 같다).
+    const PhysicsContactHit& contact = change.contact;
+    if (!CanNotifyComponent(world, contact.myComponent, false) ||
+        !CanNotifyActor(world, contact.myActor, false)) {
+        return;
+    }
+
+    (void)world.With<PrimitiveComponent>(
+        contact.myComponent, [&](PrimitiveComponent& component) noexcept {
+            const EventContext context{world.Objects(), world.Access(), contact.myComponent};
+            if (change.began) {
+                component.componentContactBegan.Broadcast(
+                    context, PrimitiveRef(contact.myComponent), ActorRef(contact.otherActor),
+                    PrimitiveRef(contact.otherComponent), contact.hit);
+            } else {
+                component.componentContactEnded.Broadcast(
+                    context, PrimitiveRef(contact.myComponent), ActorRef(contact.otherActor),
+                    PrimitiveRef(contact.otherComponent));
+            }
+        });
+    NotifyExternal(world,
+                   change.began ? ExternalPhysicsNoticeKind::ContactBegin
+                                : ExternalPhysicsNoticeKind::ContactEnd,
+                   contact.myActor, contact.myComponent, contact.otherActor, contact.otherComponent,
+                   change.began ? &contact.hit : nullptr);
+}
+
 Result<void> PrimitiveComponent::ApplyPhysicsTransform(const Vec3d& location,
                                                        const Quatd& rotation) noexcept {
+    // body 결과를 컴포넌트에 되돌리지 않는 파생(per-poly — PhysicsModule 9.9.1절 PH9e2b2)이다.
+    if (!CouplesTransformWithBody()) {
+        return Result<void>::Success();
+    }
+
     // overlap은 옮기기를 끝내고 표지를 되돌린 뒤 갱신한다: hook이 이 컴포넌트를 옮기면 body도
     // 따라가야 한다(UE MOVECOMP_SkipPhysicsMove는 인자라 hook에 새지 않는다 — 7.1.11절).
     const bool previousDeferred = overlapUpdateDeferred_;
@@ -1742,6 +1904,13 @@ Result<void> PrimitiveComponent::ApplyPhysicsTransform(const Vec3d& location,
 
 void PrimitiveComponent::OnTransformUpdated() noexcept {
     SceneComponent::OnTransformUpdated();
+    // 따라가는 Primitive만 알린다(UE SceneComponent PropagateTransformUpdate의 bNavigationRelevant
+    // && bRegistered 거르기 — SceneComponent.cpp:1037-1041, 움직이는 비관여 Primitive는 bool 읽기
+    // 하나). weld·body 없음과 관계없이 월드 transform이 바뀌었다.
+    if (navigationTrackTag_ != 0) {
+        SendNavigationElementChange(NavElementChange::Moved);
+    }
+
     // weld면 직접 바뀐 변경만 루트에 다시 합친다(UE OnUpdateTransform의 PropagateFromParent·
     // SetWeldedBodyTransform — 7.1.23절). 부모에서 전해진 변경은 루트 body가 이미 옮긴다.
     if (IsWelded()) {
@@ -1752,7 +1921,8 @@ void PrimitiveComponent::OnTransformUpdated() noexcept {
         return;
     }
 
-    if (bodyHandle_.IsNull() || applyingPhysicsResult_) {
+    // 파생이 따로 옮기는 body(per-poly — PhysicsModule 9.9.1절 PH9e2b2)는 옮기지 않는다.
+    if (bodyHandle_.IsNull() || applyingPhysicsResult_ || !CouplesTransformWithBody()) {
         return;
     }
 
@@ -1785,10 +1955,17 @@ Result<void> PrimitiveComponent::OnRegister() noexcept {
     // override 재질을 요청한다(7.1.31절 PH7a2 — 값은 나중 통지가 넣는다, 그 전 body는 다음
     // 우선순위 재질).
     RequestOverrideMaterial();
+    // UE UPrimitiveComponent::OnRegister → FNavigationSystem::OnComponentRegistered
+    // (PrimitiveComponent.cpp:670-688). 관여는 받는 쪽이 본다(Navigation 2.5절).
+    SendNavigationElementChange(NavElementChange::Registered);
     return Result<void>::Success();
 }
 
 void PrimitiveComponent::OnUnregister() noexcept {
+    // UE UPrimitiveComponent::OnUnregister → OnComponentUnregistered(PrimitiveComponent.cpp:
+    // 740-749). 받는 쪽이 표지를 끄지 않았어도 등록이 풀리면 끈다.
+    SendNavigationElementChange(NavElementChange::Unregistered);
+    navigationTrackTag_ = 0;
     ReleaseOverrideMaterial();
     hasOverrideMaterial_ = false;
     overrideMaterial_ = BodyMaterial{};

@@ -1,0 +1,258 @@
+#pragma once
+
+#include "OutlinerActions.h"
+#include "OutlinerModel.h"
+
+#include <Core/Memory/SharedPtr.h>
+#include <Core/Optional.h>
+#include <EditorBackend/Documents/DocumentListener.h>
+#include <EditorBackend/Selection/SelectionListener.h>
+#include <EditorBackend/WorldEditing/EditorLevelSessionListener.h>
+#include <EditorFramework/DragDrop/EditorDropHint.h>
+#include <UiCore/Element.h>
+#include <UiFramework/Controls/TextCommitReason.h>
+#include <UiFramework/Lists/ColumnSortMode.h>
+
+namespace rocks::ui {
+class CommandList;
+class HeaderRow;
+class MenuAnchor;
+class MenuBuilder;
+class SearchBox;
+class TextLabel;
+class TextShaper;
+class TreeView;
+class UiTimer;
+class VerticalStack;
+struct Platform;
+} // namespace rocks::ui
+
+namespace rocks::editor {
+
+class EditDocument;
+class EditorAssetSession;
+class EditorCommands;
+class EditorLevelSession;
+class MenuRegistry;
+class OutlinerRow;
+class OutlinerRowSource;
+struct PanelSelfCheckContext;
+enum class OutlinerMenuSection : uint8;
+
+// 열 머리의 열 번호다(STD63 — Item Label, Type. 보이기 눈은 viewport 뒤).
+inline constexpr usize OutlinerLabelColumn = 0;
+inline constexpr usize OutlinerTypeColumn = 1;
+
+// Outliner 본체다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md STD63·STD64·세부 11 — 견본
+// OutlinerView 이전, UE SSceneOutliner Actor 보기). 위 줄(검색 상자), 열 머리(Item Label·Type),
+// 트리, 바닥 줄(Actor 수·고른 수)을 세로로 두고, 열린 레벨이 없으면 안내 글 "No level is open"만
+// 보인다. 레벨 세션 관찰(레벨 바뀜)과 레벨 문서 revision 관찰에서 다시 만들기를 한 번 미뤄 다음
+// 프레임 타이머에서 모델을 다시 만든다(같은 프레임 여러 변경을 합친다 — 화면 트리에 붙지 않았으면
+// 바로 한다). 키가 안정이라 펼침·스크롤은 트리가 이어 간다.
+//
+// 편집(세부 11 화면): 트리 선택은 문서 선택 집합과 맞춘다(사용자가 바꾸면 Select, 집합이 바뀌면
+// 트리를 맞춘다). 이름 바꾸기(Rename 명령·다시 누름)·지우기(Delete 명령)·끌어 부모 바꾸기(행에
+// 놓기 Attach, 트리 빈 자리 Detach)·문맥 메뉴 Undo·Redo는 OutlinerActions와 레벨 세션 명령으로
+// 한다. Rename·Delete는 셸 Generic 셋을 매핑한 범위 명령 목록이다(26장 STD88 — 키 누름은
+// OnKeyEvent가 목록에 Process, 사용자 재지정이 먹는다). 문맥 메뉴는 메뉴 등록부의
+// `LevelEditor.Outliner.ContextMenu`를 이 본체(문맥 객체)와 범위 목록(명령 항목)으로 채운다
+// (25장 STD82, 26장 STD89 — 동적 묶음은 FillMenuSection).
+//
+// 수명: session은 이 본체보다 오래 산다(셸이 독 영역보다 먼저 만든다 — PanelContext::levels).
+// 소멸자가 구독을 푼다. UI 스레드 전용이다.
+class OutlinerView final : public ui::Element,
+                           private EditorLevelSessionListener,
+                           private DocumentListener,
+                           private SelectionListener {
+    ROCKS_UI_ELEMENT(OutlinerView, ui::Element)
+
+public:
+    // 메뉴 채우기 문맥 객체 형식 표지다(MenuFillContext::Find<OutlinerView>).
+    static constexpr StringView MenuContextName = "OutlinerView";
+
+    // assets는 STD70 self-test가 레벨을 만들 때만 쓴다(없어도 된다 — 그때 그 검사가 실패한다).
+    OutlinerView(Allocator& allocator, EditorLevelSession& session,
+                 SharedPtr<ui::TextShaper> shaper, EditorAssetSession* assets = nullptr) noexcept;
+    ~OutlinerView() noexcept override;
+
+    // 부품을 만들고 세션·문서를 구독한 뒤 첫 모델을 만든다. 오류: 할당 실패, 빈 shaper
+    // InvalidArgument, 두 번 부르면 AlreadyExists(모델 만들기 실패는 Warning — 빈 트리로 남고 다음
+    // 변경에 다시 한다).
+    Result<void> Initialize() noexcept;
+
+    // 문맥 메뉴를 채울 메뉴 등록부다(셸 PanelContext::menus — 이 부품보다 오래 산다). null이면 문맥
+    // 메뉴가 열리지 않는다(Warning).
+    void SetMenus(MenuRegistry* menus) noexcept {
+        menus_ = menus;
+    }
+
+    // 범위 명령 목록을 만들 셸 명령 등록부다(셸 PanelContext::commands — 이 부품보다 오래 산다,
+    // Initialize 전에 준다). null이거나 Generic 셋이 없으면 Initialize가 Warning 뒤 목록 없이
+    // 간다(Rename·Delete 키와 명령 항목이 빠진다).
+    void SetCommands(EditorCommands* commands) noexcept {
+        shellCommands_ = commands;
+    }
+
+    // 범위 명령 목록이다(없을 수 있다 — self-test·문맥 메뉴).
+    const ui::CommandList* Commands() const noexcept {
+        return commands_.Get();
+    }
+
+    // 문맥 메뉴 동적 묶음 하나를 채운다(등록부가 부른다 — 25장 STD82). 기록 제목과 범위 목록의
+    // 단축키를 따른다.
+    void FillMenuSection(OutlinerMenuSection section, ui::MenuBuilder& menu) noexcept;
+
+    // 셸 self-test 검사다(24.5절 세부 7). 실패한 검사마다 Error 로그다. 레벨이 없으면 안내 글만
+    // 보이는지, 있으면 모델 뿌리가 모두 트리에 있는지·바닥 줄 수가 맞는지·트리 선택이 문서 선택과
+    // 같은지 본다.
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
+
+    const OutlinerModel& Model() const noexcept {
+        return model_;
+    }
+
+    ui::TreeView* Tree() const noexcept;
+    ui::HeaderRow* Header() const noexcept;
+    ui::SearchBox* Search() const noexcept;
+    ui::MenuAnchor* ContextMenu() const noexcept;
+    const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
+        return shaper_;
+    }
+
+    // 검색 상자·이름 편집 상자의 클립보드다(플랫폼 창 모듈).
+    static ui::Platform ClipboardPlatform() noexcept;
+
+    // 지금 바닥 줄의 수다(self-test — 거르기에 든 Actor·고른 수).
+    OutlinerActorCounts FooterCounts() const noexcept {
+        return footerCounts_;
+    }
+
+    uint32 FooterSelected() const noexcept {
+        return footerSelected_;
+    }
+
+    // 미룬 다시 만들기를 지금 한다(self-test·시험 — 없으면 아무것도 하지 않는다).
+    void FlushRebuild() noexcept;
+
+    // 이름 편집 검사다(행 InlineEditableText — 거부면 error에 문구, 24.5절 세부 11).
+    bool ValidateName(StringView text, Text& error) noexcept;
+    // 이름 편집 확정이다(행 — Rename 명령, 취소는 무시).
+    void CommitRename(uint64 key, StringView text, ui::TextCommitReason reason) noexcept;
+    // 고른 행 하나의 이름 편집을 연다(Rename 명령은 deferred — 다음 프레임). 하나가 아니면
+    // 무시다.
+    void BeginRename(uint32 user, bool deferred) noexcept;
+    // 트리에서 고른 Actor들을 지운다(Delete 명령).
+    void DeleteSelection() noexcept;
+
+    // 행 놓기 판정·놓기다(행이 부른다 — 판정 글은 끌기 장식).
+    ui::DragOverReply DragOverRow(uint64 key, const ui::DragEvent& event) noexcept;
+    bool DropOnRow(uint64 key, const ui::DragEvent& event) noexcept;
+    // 행·빈 자리에서 끌기가 나갔다(장식 판정을 지운다).
+    void LeaveDropTarget(const ui::DragEvent& event) noexcept;
+
+    Vec2 ComputeDesiredSize(float scale) const noexcept override;
+    Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
+    Result<void> OnPaintOverlay(ui::PaintList& list, int32 layer) const noexcept override;
+    void ApplyStyles(const ui::UiHostServices& host) noexcept override;
+    ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
+    ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
+    // 트리 빈 자리 놓기(떼기 — 행이 받지 않은 끌기가 올라온다).
+    ui::DragOverReply OnDragOver(const ui::DragEvent& event) noexcept override;
+    void OnDragLeave(const ui::DragEvent& event) noexcept override;
+    bool OnDrop(const ui::DragEvent& event) noexcept override;
+
+private:
+    void OnLevelChanged(EditorLevelSession& session) noexcept override;
+    void OnRevisionChanged(const EditDocument& document, uint64 revision) noexcept override;
+    void OnSelectionChanged(const SelectionSet& selection,
+                            const SelectionEvent& event) noexcept override;
+
+    Result<void> BuildTopBar() noexcept;
+    Result<void> BuildHeader() noexcept;
+    Result<void> BuildTree() noexcept;
+    // 지금 레벨 문서(revision·선택)를 구독한다(앞 문서는 이미 닫혔다 — 풀지 않고 잊는다).
+    void WatchDocument() noexcept;
+    // 프레임 타이머를 건다(이미 있으면 그대로). 화면 트리에 붙지 않았으면 NotReady다.
+    Result<void> StartFrameWork() noexcept;
+    void RunFrameWork() noexcept;
+    void ScheduleRebuild(bool levelChanged) noexcept;
+    void Rebuild() noexcept;
+    void ApplyFilter(StringView query) noexcept;
+    void ApplySort(usize column, ui::ColumnSortMode mode) noexcept;
+    void UpdateFooter() noexcept;
+    void ShowLevel(bool open) noexcept;
+
+    // 레벨 세션의 명령 대상이다(열린 레벨이 없으면 IsValid 거짓).
+    OutlinerEditTarget Target() const noexcept;
+    // 트리에서 고른 Actor들이다(선택 순서). 할당 실패면 거짓(Warning).
+    bool SelectedActors(Array<ObjectHandle>& out) const noexcept;
+    // 문서 선택 중 트리에 보이는 항목의 키다. 할당 실패면 거짓(Warning).
+    bool DocumentSelectionKeys(Array<uint64>& out) const noexcept;
+    void OnTreeSelectionChanged() noexcept;
+    // 트리 선택을 문서 선택에 맞춘다(되부름 막는 표지 안에서).
+    void SyncTreeSelection() noexcept;
+    void RevealKey(uint64 key) noexcept;
+    OutlinerRow* RowFor(uint64 key) const noexcept;
+    uint64 RowKeyAt(Vec2 window) const noexcept;
+
+    ui::PointerReply BeginActorDrag(uint64 key, const ui::PointerEvent& event) noexcept;
+    bool IsOverTree(const ui::DragEvent& event) const noexcept;
+    ui::DragOverReply DragOverArea(const ui::DragEvent& event) noexcept;
+
+    // 범위 명령 목록을 만들어 Rename·Delete를 매핑한다(Initialize — 26.5절 4).
+    Result<void> BuildCommands() noexcept;
+    // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
+    uint32 CommandUser() const noexcept;
+    Result<void> OpenContextMenu(Vec2 local, uint32 user) noexcept;
+    Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    bool CanStep(bool undo) const noexcept;
+    void Step(bool undo) noexcept;
+
+    // STD70 레벨 흐름 self-test다(self-test 프로젝트에서만 — OutlinerViewSelfTest.cpp).
+    bool CheckLevelFlow() noexcept;
+    // 문맥 메뉴 등록부 검사다(25장 25.6절 — OutlinerViewMenuSelfTest.cpp).
+    bool CheckContextMenu() noexcept;
+
+    Allocator& allocator_;
+    EditorLevelSession& session_;
+    EditorAssetSession* assets_ = nullptr;
+    SharedPtr<ui::TextShaper> shaper_;
+    OutlinerModel model_;
+    SharedPtr<OutlinerRowSource> source_;
+    SharedPtr<ui::VerticalStack> stack_;
+    SharedPtr<ui::SearchBox> search_;
+    SharedPtr<ui::HeaderRow> header_;
+    SharedPtr<ui::TreeView> tree_;
+    SharedPtr<ui::TextLabel> footer_;
+    SharedPtr<ui::TextLabel> empty_;
+    SharedPtr<ui::MenuAnchor> contextMenu_;
+    MenuRegistry* menus_ = nullptr;
+    EditorCommands* shellCommands_ = nullptr;
+    SharedPtr<ui::CommandList> commands_;
+    // 트리 빈 자리 놓기 표시다(행 위로 가면 지운다 — 활성 강조는 하나).
+    EditorDropHint areaHint_;
+    // 구독 중인 레벨 문서다(레벨이 없으면 null).
+    EditDocument* document_ = nullptr;
+    // 거르기 전 펼침 상태다(검색을 지우면 되돌린다).
+    Array<uint64> expandedBeforeFilter_;
+    // 미룬 일(다시 만들기·보이기·이름 편집 열기)의 프레임 타이머다(할 일이 없으면 놓는다).
+    SharedPtr<ui::UiTimer> frameTimer_;
+    // 다음 프레임에 보이게 할 항목·이름 편집을 열 항목이다.
+    Optional<uint64> pendingReveal_;
+    Optional<uint64> pendingRename_;
+    uint32 pendingRenameUser_ = 0;
+    uint32 pendingRenameFrames_ = 0;
+    uint64 requestId_ = 0;
+    OutlinerActorCounts footerCounts_{};
+    uint32 footerSelected_ = 0;
+    bool rebuildPending_ = false;
+    // 미룬 다시 만들기에 레벨 바뀜이 들었는지다(그러면 모두 펼친다 — UE 처음 펼침).
+    bool levelChangedPending_ = false;
+    // 트리 선택을 문서에 맞추는 중이다(트리 선택 알림을 Select로 되돌려 보내지 않는다).
+    bool syncingSelection_ = false;
+    bool watchingSelection_ = false;
+    bool listening_ = false;
+    bool initialized_ = false;
+};
+
+} // namespace rocks::editor

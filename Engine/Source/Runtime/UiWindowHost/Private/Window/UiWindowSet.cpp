@@ -2,6 +2,7 @@
 #include <UiWindowHost/WindowHostLog.h>
 
 #include "UiWindowModalService.h"
+#include "UiWindowSystemModalService.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -37,7 +38,8 @@ UiWindowSet::UiWindowSet(Allocator& allocator, UiRenderer& renderer,
                          TitleFactory&& makeTitle) noexcept
     : allocator_(allocator), renderer_(renderer), commands_(commands), icons_(icons),
       makeTitle_(Move(makeTitle)), windows_(allocator), listeners_(allocator), frame_(allocator),
-      closed_(allocator), modals_(allocator), filtered_(allocator) {
+      closed_(allocator), modals_(allocator), systemModalTasks_(allocator),
+      systemModalDisabled_(allocator), pumpQueue_(allocator), filtered_(allocator) {
     materialOrigin_ = ReadMaterialClock();
 }
 
@@ -94,6 +96,25 @@ void UiWindowSet::SetTextContextProvider(TextContextProvider* provider) noexcept
     }
 }
 
+Result<void> UiWindowSet::SetAssetResolver(UiAssetResolver* resolver) noexcept {
+    assetResolver_ = resolver;
+    ErrorCode first = ErrorCode::None;
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (handle.IsNull()) {
+            continue;
+        }
+
+        // 한 창이 실패해도 나머지 창에는 단다(첫 오류를 돌려준다).
+        if (auto attached = windows_[handle]->App().SetAssetResolver(resolver);
+            !attached && first == ErrorCode::None) {
+            first = attached.Error();
+        }
+    }
+
+    return first == ErrorCode::None ? Result<void>::Success() : Result<void>::Failure(first);
+}
+
 Result<void> UiWindowSet::SetStyleRegistry(const SharedPtr<StyleRegistry>& styles) noexcept {
     if (!windows_.IsEmpty()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -124,6 +145,58 @@ void UiWindowSet::RemoveListener(UiWindowSetListener& listener) noexcept {
 
 UiWindow* UiWindowSet::Primary() noexcept {
     return primary_.IsNull() ? nullptr : windows_[primary_].Get();
+}
+
+Result<void> UiWindowSet::CollectWindows(Array<UiWindow*>& out) noexcept {
+    out.Clear();
+    if (UiWindow* primary = Primary()) {
+        if (auto added = out.TryPushBack(primary); !added) {
+            return added;
+        }
+    }
+
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (handle.IsNull() || handle == primary_) {
+            continue;
+        }
+
+        if (auto added = out.TryPushBack(windows_[handle].Get()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> UiWindowSet::SetTitle(UiWindow& window, const Text& title) noexcept {
+    const UniquePtr<UiWindow>* found = windows_.Find(window.slot_);
+    if (found == nullptr || found->Get() != &window) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    window.title_ = title.Clone();
+    // 다음 Step이 새 제목을 풀어 OS에 넘긴다(같은 글자면 넘기지 않는 규칙은 SyncTitle 그대로).
+    window.titleRevision_ = NotAppliedTextRevision;
+    if (!window.chrome_ || !window.chrome_->TitleBar()) {
+        return Result<void>::Success();
+    }
+
+    SharedPtr<TextLabel> label;
+    if (window.title_.IsValid()) {
+        auto made = MakeTitle(window.title_, DefaultWindowStyle().title.font);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        label = Move(made.Value());
+    }
+
+    return window.chrome_->TitleBar()->SetTitle(Move(label));
+}
+
+void UiWindowSet::SetCloseGuard(Delegate<bool()>&& guard) noexcept {
+    closeGuard_ = Move(guard);
 }
 
 Result<SharedPtr<TextLabel>> UiWindowSet::MakeTitle(const Text& text,
@@ -321,13 +394,26 @@ Result<UiWindow*> UiWindowSet::AddWindow(UniquePtr<platform::Window> window,
 
     host.surface_ = surface.Value();
     // 창 테두리를 끄는 동안 호스트 루프가 멈추므로 창이 이 콜백으로 그 창만 다시 그리게 한다.
-    host.window_->SetLiveResizeHandler(platform::Window::LiveResizeHandler::CreateLambda(
-        [this, source = &host]() noexcept { RenderNow(*source); }));
+    // 시스템 모달 task 동안은 그리지 않는다(입력을 끌 수 없는 플랫폼의 재진입 — STD59).
+    host.window_->SetLiveResizeHandler(
+        platform::Window::LiveResizeHandler::CreateLambda([this, source = &host]() noexcept {
+            if (!systemModal_) {
+                RenderNow(*source);
+            }
+        }));
     if (auto attached = AttachOsFileDrag(host); !attached) {
         return Result<UiWindow*>::Failure(attached.Error());
     }
 
     if (auto attached = AttachModalService(host); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
+
+    if (auto attached = AttachSystemModalService(host); !attached) {
+        return Result<UiWindow*>::Failure(attached.Error());
+    }
+
+    if (auto attached = host.App().SetAssetResolver(assetResolver_); !attached) {
         return Result<UiWindow*>::Failure(attached.Error());
     }
 
@@ -385,8 +471,18 @@ void UiWindowSet::RemoveAt(SlotHandle slot) noexcept {
         window.modal_->Detach();
     }
 
+    if (window.systemModal_) {
+        window.systemModal_->Detach();
+    }
+
     OnWindowRemovedForModal(slot);
-    (void)windows_.TryRemove(slot);
+    // slot을 먼저 비우고 창은 그 뒤에 부순다(33.18절 3 — 창 소멸 중 내용 Element가 창 목록을 모아도
+    // 소멸 중인 창이 들지 않는다).
+    auto taken = windows_.TryTake(slot);
+    if (!taken) {
+        Log::Error(LogUiWindowHost, "A window could not be taken out of the window set ({Error})",
+                   ErrorCodeName(taken.Error()));
+    }
 }
 
 void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
@@ -396,6 +492,12 @@ void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
 }
 
 Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept {
+    // 모달 프레임 동안 쥐어 둔 창 상태 이벤트가 먼저다(33.17절 — 그 뒤에 온 입력보다 앞선다).
+    for (const input::InputEvent& held : host.held_) {
+        (void)host.queue_.Push(held);
+    }
+
+    host.held_.Clear();
     // OS 메시지는 Step 앞 PumpMessages가 창마다 나눴다. 이 창의 몫만 가져온다(19.2절).
     host.window_->TakeEvents(host.queue_);
     // 모달이 열린 동안 다른 창은 사용자 입력을 받지 않는다(41.3절 — UE
@@ -672,6 +774,12 @@ void UiWindowSet::RenderNow(UiWindow& window) noexcept {
         return;
     }
 
+    // 이 안에서 진행 보고가 모달 프레임을 부르면 아무 일도 하지 않는다(33.17절 — OS 모달 루프 안).
+    const bool outerImmediate = immediateRendering_;
+    immediateRendering_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        immediateRendering_ = outerImmediate;
+    };
     // modal 루프 동안에도 비동기 작업 완료를 반영한다(33.13절 — 원격 이미지가 멈추지 않게).
     if (backgroundUpdate_.IsBound()) {
         backgroundPending_ = backgroundUpdate_.Execute();
@@ -702,6 +810,10 @@ void UiWindowSet::RenderNow(UiWindow& window) noexcept {
 
 void UiWindowSet::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
     backgroundUpdate_ = Move(update);
+}
+
+void UiWindowSet::SetFrameUpdate(Delegate<void()>&& update) noexcept {
+    frameUpdate_ = Move(update);
 }
 
 void UiWindowSet::SetOsFileDragEnabled(bool enabled) noexcept {
@@ -757,6 +869,11 @@ uint64 RootVisualRevision(const Application& app) noexcept {
 
 bool UiWindowSet::HandleOsFileDrag(UiWindow& window, platform::OsFileDragPhase phase,
                                    IntVec2 position, Span<const String> paths) noexcept {
+    // 시스템 모달 task 동안은 받지 않는다(STD59 — 대화상자 루프 안 재진입).
+    if (systemModal_) {
+        return false;
+    }
+
     const Vec2 point{static_cast<float>(position.x), static_cast<float>(position.y)};
     Application& app = window.app_;
     const bool sessionBefore = app.IsExternalDragging();
@@ -861,6 +978,11 @@ uint32 UiWindowSet::IdleWaitMilliseconds() const noexcept {
     // 마감이 없으면 상한까지만 기다린다(창 밖 상태 변화를 늦게나마 본다). 올림해서 마감 전에 깨지
     // 않게 한다.
     const double milliseconds = math::Ceil(wait * MillisecondsPerSecond);
+    // task 안에서 맡긴 시스템 모달 task는 기다리지 않고 다음 Step에 돈다.
+    if (!systemModalTasks_.IsEmpty()) {
+        return 0;
+    }
+
     const uint32 cap = backgroundPending_ ? BackgroundUpdateMilliseconds : MaxIdleWaitMilliseconds;
     return milliseconds >= cap ? cap : static_cast<uint32>(milliseconds);
 }
@@ -872,6 +994,8 @@ Result<bool> UiWindowSet::Step() noexcept {
 
     // 비동기 작업의 완료를 이번 바퀴에 반영한다(33.13절 — 남은 작업이 있으면 Run이 짧게 기다린다).
     backgroundPending_ = backgroundUpdate_.IsBound() && backgroundUpdate_.Execute();
+    // 창 집합을 바꿔도 되는 자리다(33.16절 — 아직 창을 돌지 않는다).
+    frameUpdate_.ExecuteIfBound();
     bool painted = false;
     // 앞 Step이 오류로 끝났으면 쌓인 대상이 남아 있다(지금은 없을 수 있는 창의 batch를 가리킨다).
     frame_.Clear();
@@ -915,23 +1039,7 @@ Result<bool> UiWindowSet::Step() noexcept {
         // 모달 창: 내용에 맞춘 크기를 첫 배치 뒤 정하고(다음 차례에 새 크기로 그린 뒤 보인다), 닫기
         // 요청은 요청 콜백으로 바꾼다(41.3절).
         if (const usize modal = FindModalIndex(handle); modal < modals_.Size()) {
-            ModalEntry& entry = modals_[modal];
-            if (entry.closing || window.removePending_) {
-                continue;
-            }
-
-            if (!entry.sized) {
-                FitModal(entry, window);
-            } else if (entry.showPending) {
-                entry.showPending = false;
-                window.window_->ShowAndActivate();
-            }
-
-            if (window.window_->IsCloseRequested()) {
-                window.window_->ClearCloseRequest();
-                HandleModalCloseRequest(modal);
-            }
-
+            SettleModal(modal, window);
             continue;
         }
 
@@ -973,6 +1081,8 @@ Result<bool> UiWindowSet::Step() noexcept {
         RemoveAt(handle);
     }
 
+    // OS 모달 대화상자는 이번 프레임을 낸 뒤 연다(STD59).
+    RunSystemModalTasks();
     return Result<bool>::Success(painted);
 }
 
@@ -1033,7 +1143,16 @@ Result<void> UiWindowSet::Run() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    while (!primary->window_->IsCloseRequested()) {
+    while (true) {
+        // 주 창 닫기 요청은 guard가 막을 수 있다(33.15절 2 — 거짓이면 요청을 지우고 계속 돈다).
+        if (primary->window_->IsCloseRequested()) {
+            if (!closeGuard_.IsBound() || closeGuard_.Execute()) {
+                break;
+            }
+
+            primary->window_->ClearCloseRequest();
+        }
+
         auto stepped = Step();
         if (!stepped) {
             return Result<void>::Failure(stepped.Error());

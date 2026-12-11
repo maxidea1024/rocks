@@ -1,6 +1,12 @@
 #include <Renderer/GBufferEncoding.h>
 
 #include <Core/Math/Color.h>
+#include <Core/Math/MathUtility.h>
+#include <Platform/PlatformMath.h>
+#include <RendererShaders/RendererShaderTypes.h>
+#include <Shared/ShadingModelDefinitions.h>
+
+#include "HlslMathReference.h"
 
 // GBuffer 인코딩·해독의 CPU 쪽이다(Docs/Design/Renderer 25.3절 — 셰이더 GBufferEncoding.rsh와 같은
 // 식).
@@ -34,9 +40,175 @@ uint8 EncodeShadingModel(uint32 shadingModel) noexcept {
     return static_cast<uint8>(shadingModel & GBufferShadingModelMask);
 }
 
+uint8 QuantizeByte(float value) noexcept {
+    return static_cast<uint8>(QuantizeUnorm(value, 255));
+}
+
+// UE EncodeSubsurfaceColor(√saturate)다. 음수·NaN은 0이다.
+float EncodeSubsurfaceChannel(float value) noexcept {
+    if (!(value > 0.0f)) {
+        return 0.0f;
+    }
+
+    return static_cast<float>(
+        platform::PlatformMath::Sqrt(static_cast<double>(value >= 1.0f ? 1.0f : value)));
+}
+
+// ClearCoat 아래 법선 인코딩 배율·중심(UE 0.25·128/255)과 해독 배율·중심(UE 4·512/255)이다(셰이더
+// ClearCoatBottomNormal.rsh와 같다).
+constexpr float ClearCoatBottomNormalEncodeScale = 0.25f;
+constexpr float ClearCoatBottomNormalEncodeBias = 128.0f / 255.0f;
+constexpr float ClearCoatBottomNormalDecodeScale = 4.0f;
+constexpr float ClearCoatBottomNormalDecodeBias = 512.0f / 255.0f;
+
+// ClearCoat 바닥층 roughness 상한이다(셰이더 SurfaceShading.rsh ClearCoatMaxBottomRoughness, UE
+// 254/255).
+constexpr float ClearCoatMaxBottomRoughness = 254.0f / 255.0f;
+
+static_assert(SubsurfaceProfileOpacityThreshold == SUBSURFACE_PROFILE_OPACITY_EPS,
+              "the C++ profile opacity threshold must match the shader definition");
+
+// 셰이더 UnitVectorEncoding.rsh 팔면체 사상과 같은 식이다.
+struct Octahedral {
+    float x = 0.0f;
+    float y = 0.0f;
+};
+
+float SignNotZero(float value) noexcept {
+    return value >= 0.0f ? 1.0f : -1.0f;
+}
+
+Octahedral OctahedralWrap(const Octahedral& p) noexcept {
+    return {(1.0f - math::Abs(p.y)) * SignNotZero(p.x), (1.0f - math::Abs(p.x)) * SignNotZero(p.y)};
+}
+
+Octahedral EncodeOctahedral(const Vec3& n) noexcept {
+    const float inverse = 1.0f / (math::Abs(n.x) + math::Abs(n.y) + math::Abs(n.z));
+    const Octahedral p{n.x * inverse, n.y * inverse};
+    return n.z >= 0.0f ? p : OctahedralWrap(p);
+}
+
+Vec3 DecodeOctahedral(const Octahedral& e) noexcept {
+    Vec3 n(e.x, e.y, 1.0f - math::Abs(e.x) - math::Abs(e.y));
+    if (n.z < 0.0f) {
+        const Octahedral wrapped = OctahedralWrap({n.x, n.y});
+        n.x = wrapped.x;
+        n.y = wrapped.y;
+    }
+
+    return n.NormalizedOr(Vec3(0.0f, 0.0f, 0.0f));
+}
+
+void EncodeCustomData(const GBufferSurface& surface, bool clearCoatBottomNormal,
+                      uint8 (&d)[4]) noexcept {
+    const ShadingModel model = static_cast<ShadingModel>(surface.shadingModel);
+    if (model == ShadingModel::Subsurface || model == ShadingModel::TwoSidedFoliage ||
+        model == ShadingModel::Cloth) {
+        d[0] = QuantizeByte(EncodeSubsurfaceChannel(surface.subsurfaceColor.x));
+        d[1] = QuantizeByte(EncodeSubsurfaceChannel(surface.subsurfaceColor.y));
+        d[2] = QuantizeByte(EncodeSubsurfaceChannel(surface.subsurfaceColor.z));
+        d[3] = QuantizeByte(model == ShadingModel::Cloth ? surface.customData0 : surface.opacity);
+    } else if (model == ShadingModel::SubsurfaceProfile) {
+        // UE EncodeSubsurfaceProfile — (profile, 0, 0), a = opacity.
+        d[0] = QuantizeByte(surface.subsurfaceProfile);
+        d[3] = QuantizeByte(surface.opacity);
+    } else if (model == ShadingModel::ClearCoat) {
+        d[0] = QuantizeByte(surface.customData0);
+        d[1] = QuantizeByte(surface.customData1);
+        // 아래 법선(z·a)은 설정이 켜졌을 때만이다(UE r.ClearCoatNormal 기본 0 — 0으로 둔다).
+        if (clearCoatBottomNormal) {
+            const ClearCoatBottomNormalCode code =
+                EncodeClearCoatBottomNormal(surface.clearCoatBottomNormal, surface.normal);
+            d[2] = QuantizeByte(code.z);
+            d[3] = QuantizeByte(code.a);
+        }
+    }
+}
+
+void DecodeCustomData(const uint8 (&d)[4], bool clearCoatBottomNormal,
+                      GBufferSurface& surface) noexcept {
+    const ShadingModel model = static_cast<ShadingModel>(surface.shadingModel);
+    const auto channel = [&d](usize index) noexcept {
+        return static_cast<float>(d[index]) / GBufferByteMax;
+    };
+    if (model == ShadingModel::Subsurface || model == ShadingModel::TwoSidedFoliage ||
+        model == ShadingModel::Cloth) {
+        // UE ExtractSubsurfaceColor(제곱)다.
+        surface.subsurfaceColor =
+            Vec3(channel(0) * channel(0), channel(1) * channel(1), channel(2) * channel(2));
+        if (model == ShadingModel::Cloth) {
+            surface.customData0 = channel(3);
+        } else {
+            surface.opacity = channel(3);
+        }
+    } else if (model == ShadingModel::SubsurfaceProfile) {
+        surface.subsurfaceProfile = channel(0);
+        surface.opacity = channel(3);
+    } else if (model == ShadingModel::ClearCoat) {
+        surface.customData0 = channel(0);
+        surface.customData1 = channel(1);
+        if (clearCoatBottomNormal) {
+            surface.clearCoatBottomNormal =
+                DecodeClearCoatBottomNormal({channel(3), channel(2)}, surface.normal);
+        }
+    }
+}
+
 } // namespace
 
-GBufferTexels EncodeGBuffer(const GBufferSurface& surface) noexcept {
+ClearCoatBottomNormalCode EncodeClearCoatBottomNormal(const Vec3& bottomNormal,
+                                                      const Vec3& topNormal) noexcept {
+    const Octahedral bottom = EncodeOctahedral(bottomNormal);
+    const Octahedral top = EncodeOctahedral(topNormal);
+    ClearCoatBottomNormalCode code;
+    code.a =
+        (bottom.x - top.x) * ClearCoatBottomNormalEncodeScale + ClearCoatBottomNormalEncodeBias;
+    code.z =
+        (bottom.y - top.y) * ClearCoatBottomNormalEncodeScale + ClearCoatBottomNormalEncodeBias;
+    return code;
+}
+
+Vec3 DecodeClearCoatBottomNormal(const ClearCoatBottomNormalCode& code,
+                                 const Vec3& topNormal) noexcept {
+    const Octahedral top = EncodeOctahedral(topNormal);
+    return DecodeOctahedral(
+        {code.a * ClearCoatBottomNormalDecodeScale - ClearCoatBottomNormalDecodeBias + top.x,
+         code.z * ClearCoatBottomNormalDecodeScale - ClearCoatBottomNormalDecodeBias + top.y});
+}
+
+bool ShadingModelUsesGBufferD(uint32 shadingModel) noexcept {
+    return shadingModel < MaxShadingModelCount &&
+           (GBufferCustomDataShadingModels & (1u << shadingModel)) != 0;
+}
+
+GBufferSurface ApplyShadingModelSurfaceRules(GBufferSurface surface) noexcept {
+    const ShadingModel model = static_cast<ShadingModel>(surface.shadingModel);
+    if (model == ShadingModel::ClearCoat) {
+        surface.customData0 = detail::HlslSaturate(surface.customData0);
+        surface.customData1 = detail::HlslSaturate(surface.customData1);
+        surface.roughness = detail::HlslClamp(surface.roughness, 0.0f, ClearCoatMaxBottomRoughness);
+    } else if (model == ShadingModel::Cloth) {
+        surface.customData0 = detail::HlslSaturate(surface.customData0);
+    }
+
+    if (ShadingModelUsesGBufferD(surface.shadingModel)) {
+        surface.subsurfaceColor = Vec3(detail::HlslSaturate(surface.subsurfaceColor.x),
+                                       detail::HlslSaturate(surface.subsurfaceColor.y),
+                                       detail::HlslSaturate(surface.subsurfaceColor.z));
+        surface.opacity = detail::HlslSaturate(surface.opacity);
+    }
+
+    if (model == ShadingModel::SubsurfaceProfile) {
+        surface.subsurfaceProfile = detail::HlslSaturate(surface.subsurfaceProfile);
+        if (!(surface.opacity > SubsurfaceProfileOpacityThreshold)) {
+            surface.shadingModel = static_cast<uint32>(ShadingModel::DefaultLit);
+        }
+    }
+
+    return surface;
+}
+
+GBufferTexels EncodeGBuffer(const GBufferSurface& surface, bool clearCoatBottomNormal) noexcept {
     GBufferTexels texels;
     if (surface.shadingModel == static_cast<uint32>(ShadingModel::Unlit)) {
         // UE SetGBufferForUnlit — B.a = Unlit 번호(0), 나머지 0.
@@ -65,16 +237,18 @@ GBufferTexels EncodeGBuffer(const GBufferSurface& surface) noexcept {
     texels.c[1] = color.g;
     texels.c[2] = color.b;
     texels.c[3] = color.a;
+    EncodeCustomData(surface, clearCoatBottomNormal, texels.d);
     return texels;
 }
 
-GBufferSurface DecodeGBuffer(const GBufferTexels& texels) noexcept {
+GBufferSurface DecodeGBuffer(const GBufferTexels& texels, bool clearCoatBottomNormal) noexcept {
     GBufferSurface surface;
     const Vec3 encoded(
         DequantizeUnorm(texels.a & GBufferNormalMax, GBufferNormalMax),
         DequantizeUnorm((texels.a >> GBufferGreenShift) & GBufferNormalMax, GBufferNormalMax),
         DequantizeUnorm((texels.a >> GBufferBlueShift) & GBufferNormalMax, GBufferNormalMax));
     surface.normal = (encoded * 2.0f - Vec3(1.0f, 1.0f, 1.0f)).NormalizedOr(Vec3(0.0f, 0.0f, 0.0f));
+    surface.clearCoatBottomNormal = surface.normal;
     surface.perObjectData = DequantizeUnorm(texels.a >> GBufferAlphaShift, GBufferAlphaMax);
     surface.metallic = static_cast<float>(texels.b[0]) / GBufferByteMax;
     surface.specular = static_cast<float>(texels.b[1]) / GBufferByteMax;
@@ -84,6 +258,11 @@ GBufferSurface DecodeGBuffer(const GBufferTexels& texels) noexcept {
         LinearColor::FromSRGB(Color(texels.c[0], texels.c[1], texels.c[2], texels.c[3]));
     surface.baseColor = Vec3(color.r, color.g, color.b);
     surface.ambientOcclusion = color.a;
+    // D는 D 모델만 읽는다(UE HasCustomGBufferData ? D : 0 — 셰이더 DecodeGBuffer와 같다).
+    if (ShadingModelUsesGBufferD(surface.shadingModel)) {
+        DecodeCustomData(texels.d, clearCoatBottomNormal, surface);
+    }
+
     return surface;
 }
 

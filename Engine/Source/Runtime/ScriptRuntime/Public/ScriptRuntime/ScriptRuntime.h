@@ -20,6 +20,18 @@ class ScriptEventLinks;
 
 struct ScriptLifecycleEntry;
 
+// 등록한 WorldService 클래스 하나다(Docs/Design/ScriptRuntime/15-EI3f.ko.md 19.5절 f2b-D1 —
+// ScriptRuntime::ServiceClasses가 채운다). name은 모듈 문자열이라 runtime이 그 모듈을 쥔 동안
+// 유효하다.
+struct ScriptServiceClass {
+    TypeId type{};
+    StringView name;
+    // 기반 사슬을 모은 수명 hook 비트(ExternalLifecycleHookBit)다.
+    uint32 lifecycleHooks = 0;
+    // 클래스에 `@tick` 인자가 있는지다(service는 아직 받지 않는다 — f2b-D2).
+    bool tickDefaults = false;
+};
+
 // Sparks 실행의 한 묶음이다(Docs/Design/ScriptRuntime/README.ko.md SR-D2·4절 EI2b·10절 EI2d2): host
 // (ScriptHost), 링크한 모듈들, VM session, 등록한 Sparks 클래스 타입을 가진다. ObjectRegistry
 // 하나에 묶이고 Registry 소유 스레드에서만 쓴다. 편집기 World와 Tryout World는 이 묶음을 공유하지
@@ -42,6 +54,14 @@ struct ScriptLifecycleEntry;
 //   runtime.FlushFieldWrites();                          // VM 진입이 끝난 뒤(VM 실행 밖)
 //   (void)registry.Shutdown(access);
 //   (void)runtime.UnregisterClasses();
+// 물리 hook 종류다(SL 5.1절 — 15장 19.9절 f3-D5).
+enum class ScriptPhysicsHook : uint8 {
+    TriggerEnter,
+    TriggerExit,
+    CollisionEnter,
+    CollisionExit
+};
+
 class ROCKS_SCRIPTRUNTIME_API ScriptRuntime final {
 public:
     ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
@@ -97,6 +117,16 @@ public:
     usize ClassCount() const noexcept {
         return classes_.Size();
     }
+
+    // 등록한 service 클래스(패키지 manifest `services` — 형식 17 BytecodeClassService)를 runtime
+    // 모듈 순 → 모듈 안 클래스 순으로 out 끝에 더한다(15-EI3f 19.5절 f2b-D1). 등록하지 못한
+    // 클래스(등록이 실패한 모듈 — 그 실패는 등록 결과가 이미 알렸다)는 없다. 실패: 할당
+    // OutOfMemory(더한 항목은 남는다).
+    //
+    // 사용 예(ScriptWorldSubsystem):
+    //   Array<ScriptServiceClass> services(allocator);
+    //   if (auto listed = runtime.ServiceClasses(services); !listed) { return listed; }
+    Result<void> ServiceClasses(Array<ScriptServiceClass>& out) const noexcept;
 
     // handle 객체의 `$init`을 돌린다(SR-D10 — NeedsInit 클래스의 새 spawn에서만, EI3가 OnConstruct
     // 앞에서 부른다). 로드한 객체에는 부르지 않는다(값은 attach 뒤 decode가 채운다). 캡처한
@@ -161,6 +191,25 @@ public:
     // 재개로 정지 실행이 모두 끝난 Start를 끝난 것으로 두고 관찰자에 알린다(VM 재개 진입 뒤에
     // 부른다). VM 실행 중이면 할 일이 없다.
     void SettleStarts() noexcept;
+
+    // 물리 hook 진입이다(15장 19.9절 f3-D5 — 물리 이벤트 batch, SL 5.4절 PostPhysics 첫머리).
+    // target(Sparks 클래스 객체)의 instance에 hook을 부른다: Trigger는 (other, collider),
+    // Collision은 (other, hit)다 — hit는 hitType(엔진 struct `HitResult`) 값 주소이고 Collision만
+    // 쓴다(VM struct 버퍼로 바꿔 넘기고 놓는다). 재진입 판정의 발행자는 other다(VM
+    // RunPhysicsHook). 죽은 other·collider는 null로 넘긴다. batch는 OpenStage로 단계를 연 뒤
+    // 통지마다 부른다.
+    //   (void)runtime.OpenStage();
+    //   auto ran = runtime.RunPhysicsHook(actor, ScriptPhysicsHook::TriggerEnter, other, box);
+    //   auto hit = runtime.RunPhysicsHook(actor, ScriptPhysicsHook::CollisionEnter, other, box,
+    //                                     &notice.hit, TypeIdOf<HitResult>());
+    // 결과: 부르지 않았으면 거짓이다 — Sparks instance가 아님·뗀 뒤·꺼짐(Enable 전·Disable 뒤 —
+    // handler 연결이 꺼지는 것과 같다, SL 5.5절)·파괴 대기(PendingDestroyHookSkips에 센다). hook
+    // fault는 handler fault처럼 기록만 한다(VM — 참). 실패: VM 실행 중 WrongContext, 다른
+    // Registry의 handle WrongContext, Collision인데 hit가 없으면 InvalidArgument, hit 변환 실패는
+    // 그 오류(ScriptHost::StructValueToVm), VM 오류는 그 오류.
+    Result<bool> RunPhysicsHook(ObjectHandle target, ScriptPhysicsHook hook, ObjectHandle other,
+                                ObjectHandle collider, const void* hit = nullptr,
+                                TypeId hitType = TypeId{}) noexcept;
 
     // 엔진이 보류 중인(통로가 Pending을 돌려준) Start가 끝났을 때 불릴 콜백이다(끝남·fault
     // 격리·다시 돌린 Start의 즉시 끝). 바깥 진입이 끝날 때 VM 실행 밖에서 handle마다 한 번 부른다 —
@@ -232,6 +281,9 @@ public:
     usize EngineEventSubscriptions() const noexcept;
     // 그중 수리 대기(엔진 항목 없음 — 다음 스크립트 단계 경계에 다시 구독하거나 정리) 칸 수다.
     uint32 EngineEventRepairs() const noexcept;
+    // 그중 엔진 값 Changed 감시 칸 수다(18절 e1-D4 — (발행자, 감시 필드)마다 하나, 칸마다 값 사본을
+    // 쥔다 — CN-D21 비용 진단).
+    uint32 EngineWatchSlots() const noexcept;
     // 전달하지 못하고 버린 엔진 Event 발행 수다(누적 — 인자 변환 실패와 VM 상한·inbox 옮기기
     // 실패, 13장 d1-D5).
     uint64 DroppedEngineEvents() const noexcept;
@@ -299,6 +351,8 @@ private:
     static void EventLinkDisconnected(void* context, uint64 publisher, uint64 binding) noexcept;
     // 스크립트 단계의 VM 진입 앞에서 구독 수리를 한다(13장 d1-D4).
     void BeginEventStage() noexcept;
+    // VM 조각 끝이다: 조각 동안 바뀐 엔진 값의 Changed를 판정한다(18절 e1b).
+    static void FragmentEnded(void* context, bool suppressed) noexcept;
     // 레코드 대조(SR-D13 — 11절): handle의 스크립트 필드가 레코드와 다른지(필드 원인 로그)와,
     // 등록 끝의 탐침 객체 대조(다르면 reason과 InvalidArgument).
     Result<bool> DiffersFromDefaults(const detail::ScriptClassRecord& record,
@@ -325,6 +379,11 @@ private:
     // Sparks 클래스 이벤트의 VM 정규 key 이름(`선언클래스.이벤트` — 같은 글자는 하나)이다(13장
     // 17.6절 d2d — PostNative 항목이 전달까지 빌리므로 runtime 수명).
     Array<UniquePtr<String>> eventKeys_;
+    // 엔진 쪽 발행의 VM 인자 작업 목록이다(17.7절 — 변환과 PostNative 사이에 재진입이 없어 함께
+    // 쓴다, 발행마다 할당하지 않는다).
+    Array<uint64> eventScalars_;
+    Array<uint64> eventRefs_;
+    Array<sparks::VmBuffer*> eventBuffers_;
     // 바뀐 필드가 있는 instance(VM Ref 값 — attach가 자리를 잡는다), Flush가 꺼낸 묶음, 통지 중인
     // 한 instance의 필드 목록(Flush가 instance 목록과 바꿔 쓴다), Flush 중인지.
     Array<uint64> dirty_;

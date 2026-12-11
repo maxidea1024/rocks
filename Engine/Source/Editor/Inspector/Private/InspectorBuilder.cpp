@@ -1,0 +1,1244 @@
+#include "InspectorBuilder.h"
+
+#include "InspectorLog.h"
+
+#include <initializer_list>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Hash/TypeHash.h>
+#include <Core/Text/StringBuilder.h>
+#include <Meta/EditorMetadata.h>
+#include <Object/EditorCategories.h>
+#include <Object/EditorDisplayText.h>
+#include <Object/PathKey.h>
+#include <Object/RuntimeTypeOps.h>
+#include <Object/ValueText.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 키 씨앗 표지다(범주 경로와 필드 경로가 같은 해시 입력에서 겹치지 않게 — 29.4절 2).
+constexpr uint64 CategoryKeyTag = 0x43415447ull;
+constexpr uint64 FieldKeyTag = 0x4649454cull;
+// 범주 경로 마디 구분자(UiToolkit 7.3 (d))·범주 목록 구분자(EditorMetadata 2.9절)·persistId
+// 구분자다.
+constexpr StringView CategorySeparator = "|";
+constexpr char CategoryListSeparator = ';';
+constexpr StringView PersistSeparator = "/";
+// 원소 행 상한 뒤 남은 원소 수 행(More)의 키 씨앗 표지·persistId 끝 마디·표시 이름 끝이다
+// (29.4절 2 — "{Count} more elements").
+constexpr uint64 MoreKeyTag = 0x4d4f5245ull;
+constexpr StringView MorePersistName = "more";
+constexpr StringView MoreElementsSuffix = " more elements";
+
+StringView ViewOf(Span<const char> text) noexcept {
+    return StringView(text.Data(), text.Size());
+}
+
+Span<const char> SpanOf(StringView text) noexcept {
+    return Span<const char>(text.Data(), text.ByteCount());
+}
+
+// out을 parts를 차례로 이은 글자로 바꾼다(parts는 out을 가리키지 않는다).
+Result<void> AssignJoined(String& out, std::initializer_list<StringView> parts) noexcept {
+    out.Clear();
+    for (const StringView part : parts) {
+        if (auto appended = out.TryAppend(part); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// Map 키 글자의 빈 값 표기다(null ClassRef·Soft 참조 키, None Name 키 — UE "None").
+constexpr StringView NoneKeyText = "None";
+
+// Set·Map 필드인지다(원소가 키로 놓인다 — 29장 ST6b3b 세부 4).
+bool IsKeyedField(const FieldSchema& field) noexcept {
+    return field.value.kind == ValueKind::Set || field.value.kind == ValueKind::Map;
+}
+
+// 배열·정적 배열·Set·Map 필드인지다(Container 마디 — 29장 ST6b3b 세부 3·4).
+bool IsContainerField(const FieldSchema& field) noexcept {
+    return field.value.kind == ValueKind::Array || field.value.kind == ValueKind::StaticArray ||
+           IsKeyedField(field);
+}
+
+// 마디로 보이는 필드인지다: 노출(Edit·DisplayOnly)된 단일 값·struct·배열·정적 배열·Set·Map·
+// Optional·InstancedStruct 필드. Event·노출 없음·Opaque는 아니다.
+bool IsShownField(const FieldSchema& field) noexcept {
+    if (field.kind == FieldKind::Event || field.editor == nullptr ||
+        field.editor->exposure == EditExposure::None) {
+        return false;
+    }
+
+    // 인라인 토글 bool은 자기 행이 없다(짝 필드 행의 체크 상자 — EditorMetadata 3.5절).
+    if (HasFlag(field.editor->flags, FieldEditFlags::InlineToggle)) {
+        return false;
+    }
+
+    return field.value.kind == ValueKind::Struct || field.value.kind == ValueKind::Optional ||
+           field.value.kind == ValueKind::InstancedStruct || IsContainerField(field) ||
+           HasValueKindProperty(field.value.kind, ValueKindProperty::WholeFieldValue);
+}
+
+// bool 연산만 쓰는 편집 조건 식을 그 bool 필드 값 toggle로 계산한다(29장 ST6c1 세부 5). 다른
+// 연산이 있거나 표가 깨졌으면 값 없음이다.
+Optional<bool> EvaluateToggleProgram(Span<const EditConditionOp> ops, bool toggle) noexcept {
+    bool stack[MaxEditConditionOps];
+    usize depth = 0;
+    for (const EditConditionOp& op : ops) {
+        if (depth >= MaxEditConditionOps) {
+            return {};
+        }
+
+        switch (op.code) {
+        case EditConditionOpCode::LoadField:
+            stack[depth++] = toggle;
+            break;
+        case EditConditionOpCode::PushBool:
+            stack[depth++] = op.boolean;
+            break;
+        case EditConditionOpCode::Not:
+            if (depth < 1) {
+                return {};
+            }
+
+            stack[depth - 1] = !stack[depth - 1];
+            break;
+        case EditConditionOpCode::Equal:
+        case EditConditionOpCode::NotEqual:
+        case EditConditionOpCode::And:
+        case EditConditionOpCode::Or: {
+            if (depth < 2) {
+                return {};
+            }
+
+            const bool right = stack[--depth];
+            const bool left = stack[depth - 1];
+            switch (op.code) {
+            case EditConditionOpCode::Equal:
+                stack[depth - 1] = left == right;
+                break;
+            case EditConditionOpCode::NotEqual:
+                stack[depth - 1] = left != right;
+                break;
+            case EditConditionOpCode::And:
+                stack[depth - 1] = left && right;
+                break;
+            default:
+                stack[depth - 1] = left || right;
+                break;
+            }
+
+            break;
+        }
+        default:
+            return {};
+        }
+    }
+
+    if (depth != 1) {
+        return {};
+    }
+
+    return stack[0];
+}
+
+// field의 EnableIf가 owner의 인라인 토글 bool 하나만 읽는 bool 식이면 그 bool 필드다(29장 ST6c1
+// 세부 5 — UE GetSingleBoolProperty). whenTrue는 그 bool이 참일 때 식 값이다. NoInlineToggle,
+// 다른 필드·함수·숫자 연산, 그 bool에 따라 바뀌지 않는 식은 토글이 아니다(null).
+const FieldSchema* InlineToggleOf(const FieldSchema& field, const TypeSchema& owner,
+                                  bool& whenTrue) noexcept {
+    const FieldEditorMeta& meta = *field.editor;
+    if (HasFlag(meta.flags, FieldEditFlags::NoInlineToggle) || meta.enableIf.ops.IsEmpty()) {
+        return nullptr;
+    }
+
+    Guid toggleId{};
+    for (const EditConditionOp& op : meta.enableIf.ops) {
+        if (op.code != EditConditionOpCode::LoadField) {
+            continue;
+        }
+
+        if (toggleId == Guid{}) {
+            toggleId = op.field;
+        } else if (toggleId != op.field) {
+            return nullptr;
+        }
+    }
+
+    if (toggleId == Guid{}) {
+        return nullptr;
+    }
+
+    const FieldSchema* toggle = nullptr;
+    for (const FieldSchema& candidate : owner.fields) {
+        if (candidate.id == toggleId) {
+            toggle = &candidate;
+            break;
+        }
+    }
+
+    if (toggle == nullptr || toggle->editor == nullptr || toggle->value.kind != ValueKind::Bool ||
+        !HasFlag(toggle->editor->flags, FieldEditFlags::InlineToggle)) {
+        return nullptr;
+    }
+
+    const Optional<bool> on = EvaluateToggleProgram(meta.enableIf.ops, true);
+    const Optional<bool> off = EvaluateToggleProgram(meta.enableIf.ops, false);
+    if (!on || !off || on.Value() == off.Value()) {
+        return nullptr;
+    }
+
+    whenTrue = on.Value();
+    return toggle;
+}
+
+// 원소 행 표시 이름·persistId 끝 마디다(번호 — UE FItemPropertyNode FText::AsNumber).
+Result<void> AppendIndex(String& out, uint32 index) noexcept {
+    char digits[16];
+    usize count = 0;
+    do {
+        digits[count++] = static_cast<char>('0' + index % 10);
+        index /= 10;
+    } while (index != 0);
+
+    while (count > 0) {
+        if (auto appended = out.TryAppend(StringView(&digits[--count], 1)); !appended) {
+            return appended;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// 범주 경로의 첫 마디다.
+StringView TopCategory(StringView path) noexcept {
+    StringView left;
+    StringView right;
+    if (path.Split(CategorySeparator, left, right, StringComparison::CaseSensitive)) {
+        return left;
+    }
+
+    return path;
+}
+
+// order(항목 번호 — 선언 순서)를 DisplayAfter로 다시 놓는다(EditorMetadata 2장 DisplayAfter — 같은
+// 목록 안 대상 뒤, 같은 대상을 고른 항목끼리는 선언 순서). 대상이 목록에 없으면 제자리다. 서로를
+// 가리키는 고리는 남은 순서대로 끝에 둔다.
+template <class FieldAt>
+Result<void> ApplyDisplayAfter(Array<uint32>& order, const FieldAt& fieldAt,
+                               Allocator& allocator) noexcept {
+    auto inOrder = [&](Guid id) noexcept {
+        for (const uint32 item : order) {
+            if (fieldAt(item).id == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+
+    Array<uint32> placed(allocator);
+    Array<uint32> later(allocator);
+    for (const uint32 item : order) {
+        const Guid target = fieldAt(item).editor->displayAfter;
+        auto pushed = target != Guid{} && inOrder(target) ? later.TryPushBack(item)
+                                                          : placed.TryPushBack(item);
+        if (!pushed) {
+            return pushed;
+        }
+    }
+
+    while (!later.IsEmpty()) {
+        bool progressed = false;
+        for (usize index = 0; index < later.Size();) {
+            const Guid target = fieldAt(later[index]).editor->displayAfter;
+            usize position = 0;
+            bool found = false;
+            for (usize at = 0; at < placed.Size(); ++at) {
+                if (fieldAt(placed[at]).id == target) {
+                    position = at + 1;
+                    found = true;
+                    break;
+                }
+            }
+
+            if (!found) {
+                ++index;
+                continue;
+            }
+
+            // 같은 대상을 먼저 고른 항목 뒤에 둔다.
+            while (position < placed.Size() &&
+                   fieldAt(placed[position]).editor->displayAfter == target) {
+                ++position;
+            }
+
+            if (auto inserted = placed.TryInsert(later[index], position); !inserted) {
+                return inserted;
+            }
+
+            (void)later.TryRemoveAt(index);
+            progressed = true;
+        }
+
+        if (!progressed) {
+            if (auto appended = placed.TryAppend(later.View()); !appended) {
+                return appended;
+            }
+
+            break;
+        }
+    }
+
+    order = Move(placed);
+    return Result<void>::Success();
+}
+
+// 필드 표(fieldCount개)의 표시 순서를 order에 둔다(EditorMetadata 2.2절): metas(기반부터의 타입
+// 편집 블록 — null 허용)의 선언 순서 목록을 차례로, 그 뒤 어느 목록에도 없는 필드(순서 정보 없는
+// 타입 — 수동 등록·실행 중 발급자)를 필드 표 순서로. find는 필드 ID → 필드 번호(없으면
+// IndexNone)다.
+template <class Find>
+Result<void> FieldDisplayOrder(usize fieldCount, Span<const TypeEditorMeta* const> metas,
+                               const Find& find, Array<uint32>& order,
+                               Allocator& allocator) noexcept {
+    order.Clear();
+    Array<uint8> placed(allocator);
+    if (auto sized = placed.TryResize(fieldCount); !sized) {
+        return sized;
+    }
+
+    for (usize index = 0; index < fieldCount; ++index) {
+        placed[index] = 0;
+    }
+
+    for (const TypeEditorMeta* meta : metas) {
+        if (meta == nullptr) {
+            continue;
+        }
+
+        for (const Guid id : meta->fieldOrder) {
+            const usize index = find(id);
+            if (index == IndexNone || placed[index] != 0) {
+                continue;
+            }
+
+            placed[index] = 1;
+            if (auto pushed = order.TryPushBack(static_cast<uint32>(index)); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    for (usize index = 0; index < fieldCount; ++index) {
+        if (placed[index] == 0) {
+            if (auto pushed = order.TryPushBack(static_cast<uint32>(index)); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+// struct view 멤버의 표시 순서다(struct 편집 블록의 선언 순서 목록).
+Result<void> MemberOrder(StructView view, Array<uint32>& order, Allocator& allocator) noexcept {
+    const TypeSchema& schema = view.Schema();
+    const TypeEditorMeta* metas[] = {schema.editor};
+    return FieldDisplayOrder(
+        schema.fields.Size(), Span<const TypeEditorMeta* const>(metas, 1),
+        [&](Guid id) noexcept {
+            const usize index = view.FieldIndex(id);
+            return index == StructView::NoField ? IndexNone : index;
+        },
+        order, allocator);
+}
+
+} // namespace
+
+Result<void> TypeDisplayName(const TypeSchema& schema, String& out) noexcept {
+    if (schema.editor != nullptr && schema.editor->displayName.Size() != 0) {
+        return out.TryAssign(ViewOf(schema.editor->displayName));
+    }
+
+    return DefaultDisplayName(ViewOf(schema.toolName.Size() != 0 ? schema.toolName : schema.name),
+                              out);
+}
+
+// 범주에 놓일 필드 하나다: 필드, 그 struct view, 그 자리까지의 경로·상태(FlattenStruct로 올린
+// 멤버면 struct 단계를 지난다), 범주 경로.
+struct InspectorBuilder::Entry {
+    const FieldSchema* field = nullptr;
+    // field를 가진 타입이다(기준 클래스, FlattenStruct로 올린 멤버면 그 struct).
+    const TypeSchema* owner = nullptr;
+    StructView fieldStruct{};
+    Frame frame{};
+    String category;
+};
+
+Result<void> InspectorBuilder::Build(const TypeLease& base) noexcept {
+    table_.Clear();
+    truncated_ = false;
+    auto built = BuildTable(base);
+    ancestors_.Clear();
+    if (!built) {
+        table_.Clear();
+    }
+
+    return built;
+}
+
+Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
+    if (auto collected = CollectAncestors(base); !collected) {
+        return collected;
+    }
+
+    const TypeSchema& schema = base.Schema();
+    typeMeta_ = schema.editor;
+    typeHash_ = Hash<Guid>{}(base.Id());
+    typeTool_ = ViewOf(schema.toolName.Size() != 0 ? schema.toolName : schema.name);
+
+    Array<uint32> order(allocator_);
+    if (auto ordered = ClassOrder(base, order); !ordered) {
+        return ordered;
+    }
+
+    Array<Entry> entries(allocator_);
+    String category(allocator_);
+    for (const uint32 index : order) {
+        const FieldSchema& field = schema.fields[index];
+        Frame frame;
+        if (!Shown(field, frame)) {
+            continue;
+        }
+
+        if (auto named = CategoryOf(field, category); !named) {
+            return named;
+        }
+
+        const RuntimeFieldOps* ops = base.FieldOps(index);
+        frame.topSetter = ops != nullptr && ops->setter != nullptr;
+        if (auto collected = CollectEntry(field, schema, base.FieldStruct(index), frame,
+                                          category.View(), entries);
+            !collected) {
+            return collected;
+        }
+    }
+
+    // 범주 순서: PrioritizeCategories 목록 순서(필드가 있는 범주만), 그 뒤 처음 나온 순서.
+    Array<StringView> tops(allocator_);
+    auto addTop = [&](StringView top) noexcept {
+        for (const StringView known : tops) {
+            if (known == top) {
+                return Result<void>::Success();
+            }
+        }
+
+        return tops.TryPushBack(top);
+    };
+
+    if (typeMeta_ != nullptr) {
+        const StringView list = ViewOf(typeMeta_->prioritizeCategories);
+        usize start = 0;
+        while (start < list.ByteCount()) {
+            usize end = start;
+            while (end < list.ByteCount() && list.Data()[end] != CategoryListSeparator) {
+                ++end;
+            }
+
+            const StringView item = list.SliceBytes(start, end - start);
+            for (const Entry& entry : entries) {
+                if (TopCategory(entry.category.View()) == item) {
+                    if (auto added = addTop(item); !added) {
+                        return added;
+                    }
+
+                    break;
+                }
+            }
+
+            start = end + 1;
+        }
+    }
+
+    for (const Entry& entry : entries) {
+        if (auto added = addTop(TopCategory(entry.category.View())); !added) {
+            return added;
+        }
+    }
+
+    for (const StringView top : tops) {
+        if (auto added = AddCategoryFields(top, entries.View()); !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::CollectAncestors(const TypeLease& base) noexcept {
+    ancestors_.Clear();
+    auto first = base.Clone();
+    if (!first) {
+        return Result<void>::Failure(first.Error());
+    }
+
+    if (auto pushed = ancestors_.TryPushBack(Move(first.Value())); !pushed) {
+        return pushed;
+    }
+
+    while (ancestors_.Last().Schema().baseType != TypeId{}) {
+        auto parent = types_.Acquire(ancestors_.Last().Schema().baseType);
+        if (!parent) {
+            return Result<void>::Failure(parent.Error());
+        }
+
+        if (auto pushed = ancestors_.TryPushBack(Move(parent.Value())); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::CategoryOf(const FieldSchema& field, String& out) noexcept {
+    const StringView text = FieldCategoryText(field);
+    if (!text.IsEmpty()) {
+        return out.TryAssign(text);
+    }
+
+    // 범주가 없으면 선언한 타입(그 필드를 가진 가장 먼 조상)의 표시 이름이다.
+    const TypeLease* declaring = &ancestors_[0];
+    for (usize index = 1; index < ancestors_.Size(); ++index) {
+        if (ancestors_[index].FieldIndex(field.id) == TypeLease::NoField) {
+            break;
+        }
+
+        declaring = &ancestors_[index];
+    }
+
+    return TypeDisplayName(declaring->Schema(), out);
+}
+
+Result<void> InspectorBuilder::ClassOrder(const TypeLease& base,
+                                          Array<uint32>& order) const noexcept {
+    // 기반부터 각 타입의 선언 순서 목록을 잇는다(ancestors_는 기준 타입부터 위로).
+    Array<const TypeEditorMeta*> metas(allocator_);
+    for (usize index = ancestors_.Size(); index-- > 0;) {
+        if (auto pushed = metas.TryPushBack(ancestors_[index].Schema().editor); !pushed) {
+            return pushed;
+        }
+    }
+
+    return FieldDisplayOrder(
+        base.Schema().fields.Size(), Span<const TypeEditorMeta* const>(metas.Data(), metas.Size()),
+        [&](Guid id) noexcept {
+            const usize index = base.FieldIndex(id);
+            return index == TypeLease::NoField ? IndexNone : index;
+        },
+        order, allocator_);
+}
+
+bool InspectorBuilder::Shown(const FieldSchema& field, const Frame& frame) const noexcept {
+    if (!IsShownField(field)) {
+        return false;
+    }
+
+    if (queries_.shown == nullptr) {
+        return true;
+    }
+
+    const PropertyPath owner{Span<const PathStep>(frame.steps, frame.depth),
+                             Span<const PathKey>(frame.keys, frame.keyCount)};
+    return queries_.shown(queries_.user, field, owner);
+}
+
+Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const TypeSchema& owner,
+                                            StructView fieldStruct, Frame frame,
+                                            StringView category, Array<Entry>& entries) noexcept {
+    const bool flatten = field.value.kind == ValueKind::Struct &&
+                         HasFlag(field.editor->flags, FieldEditFlags::FlattenStruct);
+    if (!flatten) {
+        if (CategoryHidden(category)) {
+            return Result<void>::Success();
+        }
+
+        Entry entry{.field = &field,
+                    .owner = &owner,
+                    .fieldStruct = fieldStruct,
+                    .frame = frame,
+                    .category = String(allocator_)};
+        if (auto named = entry.category.TryAssign(category); !named) {
+            return named;
+        }
+
+        return entries.TryPushBack(Move(entry));
+    }
+
+    // FlattenStruct(UE ShowOnlyInnerProperties): 멤버를 범주 자리로 올린다. 멤버는 자기 범주에,
+    // 범주가 없거나 struct 표시 이름이면 바깥 필드 범주에 보인다(EditorMetadata 2.2절).
+    if (fieldStruct.IsEmpty() || frame.depth >= MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    frame.steps[frame.depth] = PathStep{.fieldId = field.id};
+    frame.tools[frame.depth] = ViewOf(EffectiveToolName(field));
+    ++frame.depth;
+    frame.displayOnly = frame.displayOnly || field.editor->exposure == EditExposure::DisplayOnly;
+    frame.flagReadOnly = frame.flagReadOnly || HasFlag(field.flags, FieldFlags::ReadOnly);
+    String structName(allocator_);
+    if (auto named = TypeDisplayName(fieldStruct.Schema(), structName); !named) {
+        return named;
+    }
+
+    Array<uint32> order(allocator_);
+    if (auto ordered = MemberOrder(fieldStruct, order, allocator_); !ordered) {
+        return ordered;
+    }
+
+    const TypeSchema& schema = fieldStruct.Schema();
+    for (const uint32 index : order) {
+        const FieldSchema& member = schema.fields[index];
+        if (!Shown(member, frame)) {
+            continue;
+        }
+
+        const StringView own = FieldCategoryText(member);
+        const StringView memberCategory =
+            own.IsEmpty() || own == structName.View() ? category : own;
+        if (auto collected = CollectEntry(member, schema, fieldStruct.FieldStruct(index), frame,
+                                          memberCategory, entries);
+            !collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+bool InspectorBuilder::CategoryHidden(StringView category) const noexcept {
+    if (typeMeta_ == nullptr) {
+        return false;
+    }
+
+    // 가장 긴 경로부터 올라가며 처음 걸리는 목록이 정한다(보임 목록은 숨긴 상위 범주 아래를 다시
+    // 보인다 — EditorMetadata 2.9절).
+    StringView current = category;
+    while (true) {
+        if (CategoryListContains(typeMeta_->showCategories, SpanOf(current))) {
+            return false;
+        }
+
+        if (CategoryListContains(typeMeta_->hideCategories, SpanOf(current))) {
+            return true;
+        }
+
+        StringView left;
+        StringView right;
+        if (!current.Split(CategorySeparator, left, right, StringComparison::CaseSensitive,
+                           StringSearchDirection::FromEnd)) {
+            return false;
+        }
+
+        current = left;
+    }
+}
+
+Result<void> InspectorBuilder::AddCategoryFields(StringView top,
+                                                 Span<const Entry> entries) noexcept {
+    Array<uint32> order(allocator_);
+    for (uint32 index = 0; index < entries.Size(); ++index) {
+        if (TopCategory(entries[index].category.View()) == top) {
+            if (auto pushed = order.TryPushBack(index); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    auto fieldAt = [&](uint32 item) noexcept -> const FieldSchema& { return *entries[item].field; };
+
+    if (auto ordered = ApplyDisplayAfter(order, fieldAt, allocator_); !ordered) {
+        return ordered;
+    }
+
+    const uint64 seed = HashCombine(HashCombine(typeHash_, CategoryKeyTag), HashStringBytes(top));
+    auto category = AddNode(InspectorNodeKind::Category, InspectorNoNode, seed);
+    if (!category || category.Value() == InspectorNoNode) {
+        return category ? Result<void>::Success() : Result<void>::Failure(category.Error());
+    }
+
+    {
+        InspectorNode& node = table_.nodes[category.Value()];
+        if (auto named = node.displayName.TryAssign(top); !named) {
+            return named;
+        }
+
+        if (auto persisted = AssignJoined(node.persistId, {typeTool_, PersistSeparator, top});
+            !persisted) {
+            return persisted;
+        }
+    }
+
+    for (const uint32 item : order) {
+        const Entry& entry = entries[item];
+        auto parent = FindOrAddGroups(category.Value(), entry.category.View());
+        if (!parent) {
+            return Result<void>::Failure(parent.Error());
+        }
+
+        if (parent.Value() == InspectorNoNode) {
+            return Result<void>::Success();
+        }
+
+        Frame frame = entry.frame;
+        frame.category = entry.category.View();
+        if (auto added = AddField(*entry.field, *entry.owner, entry.fieldStruct, parent.Value(),
+                                  frame, true);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<uint32> InspectorBuilder::FindOrAddGroups(uint32 category, StringView path) noexcept {
+    StringView head;
+    StringView rest;
+    if (!path.Split(CategorySeparator, head, rest, StringComparison::CaseSensitive)) {
+        return Result<uint32>::Success(category);
+    }
+
+    uint32 current = category;
+    usize consumed = head.ByteCount();
+    while (true) {
+        StringView segment;
+        StringView next;
+        const bool more =
+            rest.Split(CategorySeparator, segment, next, StringComparison::CaseSensitive);
+        if (!more) {
+            segment = rest;
+        }
+
+        consumed += CategorySeparator.ByteCount() + segment.ByteCount();
+        const StringView prefix = path.SliceBytes(0, consumed);
+        uint32 found = InspectorNoNode;
+        for (const uint32 child : table_.nodes[current].children) {
+            const InspectorNode& node = table_.nodes[child];
+            if (node.kind == InspectorNodeKind::Group && node.displayName.View() == segment) {
+                found = child;
+                break;
+            }
+        }
+
+        if (found == InspectorNoNode) {
+            const uint64 seed =
+                HashCombine(HashCombine(typeHash_, CategoryKeyTag), HashStringBytes(prefix));
+            auto added = AddNode(InspectorNodeKind::Group, current, seed);
+            if (!added || added.Value() == InspectorNoNode) {
+                return added;
+            }
+
+            found = added.Value();
+            InspectorNode& node = table_.nodes[found];
+            if (auto named = node.displayName.TryAssign(segment); !named) {
+                return Result<uint32>::Failure(named.Error());
+            }
+
+            if (auto persisted =
+                    AssignJoined(node.persistId, {typeTool_, PersistSeparator, prefix});
+                !persisted) {
+                return Result<uint32>::Failure(persisted.Error());
+            }
+        }
+
+        current = found;
+        if (!more) {
+            return Result<uint32>::Success(current);
+        }
+
+        rest = next;
+    }
+}
+
+Result<void> InspectorBuilder::AddField(const FieldSchema& field, const TypeSchema& owner,
+                                        StructView fieldStruct, uint32 parent, Frame& frame,
+                                        bool topLevel) noexcept {
+    if (frame.depth >= MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const FieldEditorMeta& meta = *field.editor;
+    const bool savedDisplayOnly = frame.displayOnly;
+    const bool savedReadOnly = frame.flagReadOnly;
+    frame.steps[frame.depth] = PathStep{.fieldId = field.id};
+    frame.tools[frame.depth] = ViewOf(EffectiveToolName(field));
+    ++frame.depth;
+    frame.displayOnly = frame.displayOnly || meta.exposure == EditExposure::DisplayOnly;
+    frame.flagReadOnly = frame.flagReadOnly || HasFlag(field.flags, FieldFlags::ReadOnly);
+
+    Result<void> done = Result<void>::Success();
+    const bool structField = field.value.kind == ValueKind::Struct;
+    if (structField && HasFlag(meta.flags, FieldEditFlags::FlattenStruct)) {
+        // struct 안의 FlattenStruct(UE ShowOnlyInnerProperties): 바깥 마디 없이 멤버를 이 자리에
+        // 둔다(경로는 struct를 지난다). 범주 자리의 FlattenStruct는 CollectEntry가 먼저 펼친다.
+        done = AddMembers(fieldStruct, parent, frame);
+    } else {
+        // 원소 안 멤버는 원소 번호도 씨앗에 넣는다(원소마다 키가 정해진다 — 다시 지어도 같다).
+        uint64 seed = HashCombine(typeHash_, FieldKeyTag);
+        for (uint32 step = 0; step < frame.depth; ++step) {
+            seed = HashCombine(seed, Hash<Guid>{}(frame.steps[step].fieldId));
+            if (frame.steps[step].selector != PathSelector::None) {
+                seed = HashCombine(seed, static_cast<uint64>(frame.elements[step]));
+            }
+        }
+
+        const bool arrayField = IsContainerField(field);
+        const bool optionalField = field.value.kind == ValueKind::Optional;
+        const bool instancedField = field.value.kind == ValueKind::InstancedStruct;
+        const InspectorNodeKind kind = structField      ? InspectorNodeKind::Struct
+                                       : arrayField     ? InspectorNodeKind::Container
+                                       : optionalField  ? InspectorNodeKind::Optional
+                                       : instancedField ? InspectorNodeKind::Instanced
+                                                        : InspectorNodeKind::Value;
+        auto added = AddNode(kind, parent, seed);
+        if (!added) {
+            done = Result<void>::Failure(added.Error());
+        } else if (added.Value() != InspectorNoNode) {
+            done = FillFieldNode(added.Value(), field, owner, frame, topLevel);
+            if (done && structField) {
+                done = AddMembers(fieldStruct, added.Value(), frame);
+            } else if (done && arrayField) {
+                done = AddElements(field, fieldStruct, added.Value(), seed, frame);
+            } else if (done && optionalField) {
+                done = AddOptional(field, fieldStruct, added.Value(), frame);
+            } else if (done && instancedField) {
+                done = AddInstanced(added.Value(), frame);
+            }
+        }
+    }
+
+    --frame.depth;
+    frame.displayOnly = savedDisplayOnly;
+    frame.flagReadOnly = savedReadOnly;
+    return done;
+}
+
+Result<void> InspectorBuilder::StorePath(InspectorNode& node, const Frame& frame) noexcept {
+    const auto pathStart = static_cast<uint32>(table_.steps.Size());
+    const auto keyStart = static_cast<uint32>(table_.keys.Size());
+    if (auto stored = table_.steps.TryAppend(Span<const PathStep>(frame.steps, frame.depth));
+        !stored) {
+        return stored;
+    }
+
+    if (auto stored = table_.keys.TryAppend(Span<const PathKey>(frame.keys, frame.keyCount));
+        !stored) {
+        return stored;
+    }
+
+    node.pathStart = pathStart;
+    node.pathCount = frame.depth;
+    node.keyStart = keyStart;
+    node.keyCount = frame.keyCount;
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::FillFieldNode(uint32 index, const FieldSchema& field,
+                                             const TypeSchema& owner, const Frame& frame,
+                                             bool topLevel) noexcept {
+    InspectorNode& node = table_.nodes[index];
+    if (auto stored = StorePath(node, frame); !stored) {
+        return stored;
+    }
+
+    node.field = &field;
+    node.toggle = InlineToggleOf(field, owner, node.toggleWhenTrue);
+    node.value = field.value;
+    node.internalName = ViewOf(EffectiveToolName(field));
+    node.toolTip = FieldHelpText(field);
+    node.advanced = topLevel && HasFlag(field.editor->flags, FieldEditFlags::Advanced);
+    node.readOnly = frame.displayOnly || (frame.flagReadOnly && !frame.topSetter);
+    if (auto named = FieldDisplayName(field, node.displayName); !named) {
+        return named;
+    }
+
+    // persistId는 "타입 도구 이름/범주 경로/필드/멤버…"다(29.4절 2).
+    if (auto persisted =
+            AssignJoined(node.persistId, {typeTool_, PersistSeparator, frame.category});
+        !persisted) {
+        return persisted;
+    }
+
+    for (uint32 step = 0; step < frame.depth; ++step) {
+        if (auto separated = node.persistId.TryAppend(PersistSeparator); !separated) {
+            return separated;
+        }
+
+        if (auto appended = node.persistId.TryAppend(frame.tools[step]); !appended) {
+            return appended;
+        }
+
+        // 원소 안 멤버는 원소 번호 마디가 따른다(".../entries/1/weight" — 원소 행과 같은 모양,
+        // Set·Map은 삽입 순번).
+        if (frame.steps[step].selector != PathSelector::None && step + 1 < frame.depth) {
+            if (auto separated = node.persistId.TryAppend(PersistSeparator); !separated) {
+                return separated;
+            }
+
+            if (auto appended = AppendIndex(node.persistId, frame.elements[step]); !appended) {
+                return appended;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> InspectorBuilder::AddOptional(const FieldSchema& field, StructView innerStruct,
+                                           uint32 index, Frame& frame) noexcept {
+    // 행 값 형식은 안쪽 형식이다(모든 대상이 set이면 단일 값은 이 마디로 읽고 쓴다 — PathRead의
+    // present).
+    const bool structInner = field.element.kind == ValueKind::Struct;
+    InspectorShape shape;
+    if (queries_.shape != nullptr) {
+        TypeLease unused;
+        queries_.shape(queries_.user, table_.PathOf(table_.nodes[index]), ValueKind::Optional,
+                       structInner, shape, unused);
+    }
+
+    InspectorNode& node = table_.nodes[index];
+    node.value = field.element;
+    node.shape = shape;
+    if (!structInner || shape.state != InspectorShapeState::Same || !shape.set) {
+        return Result<void>::Success();
+    }
+
+    return AddMembers(innerStruct, index, frame);
+}
+
+Result<void> InspectorBuilder::AddInstanced(uint32 index, Frame& frame) noexcept {
+    // 모든 대상이 같은 형으로 차 있으면 담긴 struct 멤버가 자식이다(멤버 경로는 그 struct 필드
+    // 단계 — 리플렉션 B9j). 표가 그 lease를 쥐어 멤버 스키마를 지킨다.
+    InspectorShape shape;
+    TypeLease lease;
+    if (queries_.shape != nullptr) {
+        queries_.shape(queries_.user, table_.PathOf(table_.nodes[index]),
+                       ValueKind::InstancedStruct, false, shape, lease);
+    }
+
+    table_.nodes[index].shape = shape;
+    if (shape.state != InspectorShapeState::Same || !shape.set || !lease.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    const StructView view = lease.Struct();
+    if (auto kept = table_.leases.TryPushBack(Move(lease)); !kept) {
+        return kept;
+    }
+
+    return AddMembers(view, index, frame);
+}
+
+Result<void> InspectorBuilder::AddElements(const FieldSchema& field, StructView elementStruct,
+                                           uint32 container, uint64 seed, Frame& frame) noexcept {
+    // 원소 수(Set·Map은 키도)는 정적 배열이면 고정, 아니면 원본에 묻는다(대상마다 다르면 원소 행
+    // 없음 — 29장 ST6b3b 세부 3·4).
+    const bool keyed = IsKeyedField(field);
+    const bool set = field.value.kind == ValueKind::Set;
+    InspectorElements elements(allocator_);
+    bool known = false;
+    if (field.value.kind == ValueKind::StaticArray) {
+        elements.count = field.maxElements;
+        known = true;
+    } else if (queries_.count != nullptr) {
+        known =
+            queries_.count(queries_.user, table_.PathOf(table_.nodes[container]), keyed, elements);
+    }
+
+    // 원본은 Set·Map 키를 원소 수만큼 준다(아니면 계약 위반).
+    if (known && keyed && elements.wires.Size() != elements.count) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const uint32 count = known ? elements.count : 0;
+    table_.nodes[container].countKnown = known;
+    table_.nodes[container].count = count;
+    if (!known) {
+        return Result<void>::Success();
+    }
+
+    const uint32 shown = count < InspectorMaxElementRows ? count : InspectorMaxElementRows;
+    // 보일 원소의 키를 표로 옮긴다(키마다 자기 버퍼라 옮겨도 wire 주소가 그대로다).
+    const auto wireBase = static_cast<uint32>(table_.keyWires.Size());
+    for (uint32 index = 0; keyed && index < shown; ++index) {
+        if (auto moved = table_.keyWires.TryPushBack(Move(elements.wires[index])); !moved) {
+            return moved;
+        }
+    }
+
+    // Set 원소는 키뿐이라 Key 마디, Map 값·배열 원소는 값 종류대로다.
+    const ValueType keyType = set ? field.element : field.key;
+    const bool structElement = field.element.kind == ValueKind::Struct;
+    const bool instancedElement = field.element.kind == ValueKind::InstancedStruct;
+    const InspectorNodeKind kind = set                ? InspectorNodeKind::Key
+                                   : structElement    ? InspectorNodeKind::Struct
+                                   : instancedElement ? InspectorNodeKind::Instanced
+                                                      : InspectorNodeKind::Value;
+    const uint32 last = frame.depth - 1;
+    const PathStep saved = frame.steps[last];
+    const uint32 savedKeys = frame.keyCount;
+    if (keyed && savedKeys >= MaxPropertyPathSteps) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    Result<void> done = Result<void>::Success();
+    for (uint32 index = 0; index < shown && done; ++index) {
+        frame.elements[last] = index;
+        if (keyed) {
+            frame.steps[last] =
+                PathStep{.fieldId = field.id, .index = savedKeys, .selector = PathSelector::Key};
+            frame.keys[savedKeys] =
+                PathKey{.kind = keyType.kind, .wire = table_.keyWires[wireBase + index].View()};
+            frame.keyCount = savedKeys + 1;
+        } else {
+            frame.steps[last] =
+                PathStep{.fieldId = field.id, .index = index, .selector = PathSelector::Index};
+        }
+
+        auto added = AddNode(kind, container, HashCombine(seed, static_cast<uint64>(index)));
+        if (!added) {
+            done = Result<void>::Failure(added.Error());
+            break;
+        }
+
+        if (added.Value() == InspectorNoNode) {
+            break;
+        }
+
+        done = FillElementNode(added.Value(), container, index, frame);
+        // Map 원소 이름은 키 글자다(UE Map 원소 행은 키가 이름 칸). Set 원소는 번호 이름이고 값
+        // 칸이 키 글자다.
+        if (done && keyed) {
+            InspectorNode& node = table_.nodes[added.Value()];
+            String& text = set ? node.keyText : node.displayName;
+            text.Clear();
+            done = KeyText(keyType, frame.keys[savedKeys], text);
+        }
+
+        if (done && structElement) {
+            done = AddMembers(elementStruct, added.Value(), frame);
+        } else if (done && instancedElement) {
+            done = AddInstanced(added.Value(), frame);
+        }
+    }
+
+    frame.steps[last] = saved;
+    frame.keyCount = savedKeys;
+    if (!done || count <= shown) {
+        return done;
+    }
+
+    auto added = AddNode(InspectorNodeKind::More, container, HashCombine(seed, MoreKeyTag));
+    if (!added || added.Value() == InspectorNoNode) {
+        return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+    }
+
+    // "{Count} more elements"(읽기 전용 — 경로는 머리 것).
+    const InspectorNode& head = table_.nodes[container];
+    InspectorNode& more = table_.nodes[added.Value()];
+    more.pathStart = head.pathStart;
+    more.pathCount = head.pathCount;
+    more.keyStart = head.keyStart;
+    more.keyCount = head.keyCount;
+    more.field = head.field;
+    more.value = head.field->element;
+    more.count = count - shown;
+    more.readOnly = true;
+    if (auto named = AppendIndex(more.displayName, more.count); !named) {
+        return named;
+    }
+
+    if (auto named = more.displayName.TryAppend(MoreElementsSuffix); !named) {
+        return named;
+    }
+
+    return AssignJoined(more.persistId, {head.persistId.View(), PersistSeparator, MorePersistName});
+}
+
+Result<void> InspectorBuilder::FillElementNode(uint32 index, uint32 container, uint32 element,
+                                               const Frame& frame) noexcept {
+    // 원소 행의 메타(노출·범위·도움말)는 컨테이너 필드 것이다(UE 배열 원소와 같다).
+    const InspectorNode& head = table_.nodes[container];
+    InspectorNode& node = table_.nodes[index];
+    if (auto stored = StorePath(node, frame); !stored) {
+        return stored;
+    }
+
+    node.field = head.field;
+    node.value = head.field->element;
+    node.element = element;
+    node.internalName = head.internalName;
+    node.toolTip = head.toolTip;
+    node.readOnly = head.readOnly;
+    if (auto named = AppendIndex(node.displayName, element); !named) {
+        return named;
+    }
+
+    if (auto persisted = AssignJoined(node.persistId, {head.persistId.View(), PersistSeparator});
+        !persisted) {
+        return persisted;
+    }
+
+    return AppendIndex(node.persistId, element);
+}
+
+Result<void> InspectorBuilder::KeyText(ValueType keyType, const PathKey& key,
+                                       String& out) noexcept {
+    auto read = ReadPathKey(key);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    const PathKeyValue& value = read.Value();
+    StringBuilder<> text(allocator_);
+    Result<void> written = Result<void>::Success();
+    switch (keyType.kind) {
+    case ValueKind::ClassReference: {
+        if (value.guid == Guid{}) {
+            return out.TryAssign(NoneKeyText);
+        }
+
+        auto type = types_.Acquire(value.guid);
+        if (!type) {
+            return Result<void>::Failure(type.Error());
+        }
+
+        return TypeDisplayName(type.Value().Schema(), out);
+    }
+    case ValueKind::SoftObjectReference:
+        return out.TryAssign(value.text.IsEmpty() ? NoneKeyText : value.text);
+    case ValueKind::Name:
+        // None은 빈 표시 문자열로 저장된다(PathKey.h) — 이름 칸은 UE처럼 "None"이다.
+        return out.TryAssign(value.text.IsEmpty() ? NoneKeyText : value.text);
+    case ValueKind::Enum: {
+        auto lease = types_.AcquireValueType(keyType.type, TypeKind::Enum);
+        if (!lease) {
+            return Result<void>::Failure(lease.Error());
+        }
+
+        written = AppendScalarText(keyType, &lease.Value().Enum(), value, text);
+        if (!written && written.Error() == ErrorCode::Unsupported) {
+            // 이름 있는 열거자가 아닌 값(옛 데이터)은 정수로 보이고 알린다.
+            Log::Warning(LogInspector,
+                         "The Inspector shows a set or map key of {Enum} as the number {Value}; no "
+                         "enumerator has that value",
+                         lease.Value().Name(), value.signedInteger);
+            StringBuilder<> number(allocator_);
+            if (auto formatted = number.TryAppendFormat("{}", value.signedInteger); !formatted) {
+                return formatted;
+            }
+
+            return out.TryAssign(number.View());
+        }
+
+        break;
+    }
+    default:
+        written = AppendScalarText(keyType, nullptr, value, text);
+        break;
+    }
+
+    if (!written) {
+        return written;
+    }
+
+    return out.TryAssign(text.View());
+}
+
+Result<void> InspectorBuilder::AddMembers(StructView view, uint32 parent, Frame& frame) noexcept {
+    // struct 필드는 등록이 struct를 의존으로 붙잡으므로 view가 늘 있다(없으면 스키마 계약 위반).
+    if (view.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const TypeSchema& schema = view.Schema();
+    Array<uint32> all(allocator_);
+    if (auto ordered = MemberOrder(view, all, allocator_); !ordered) {
+        return ordered;
+    }
+
+    Array<uint32> order(allocator_);
+    for (const uint32 index : all) {
+        if (Shown(schema.fields[index], frame)) {
+            if (auto pushed = order.TryPushBack(index); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    auto fieldAt = [&](uint32 item) noexcept -> const FieldSchema& { return schema.fields[item]; };
+
+    if (auto ordered = ApplyDisplayAfter(order, fieldAt, allocator_); !ordered) {
+        return ordered;
+    }
+
+    for (const uint32 item : order) {
+        if (auto added =
+                AddField(schema.fields[item], schema, view.FieldStruct(item), parent, frame, false);
+            !added) {
+            return added;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<uint32> InspectorBuilder::AddNode(InspectorNodeKind kind, uint32 parent,
+                                         uint64 seed) noexcept {
+    if (table_.nodes.Size() >= InspectorMaxNodes) {
+        truncated_ = true;
+        return Result<uint32>::Success(InspectorNoNode);
+    }
+
+    const uint32 index = static_cast<uint32>(table_.nodes.Size());
+    InspectorNode node(allocator_);
+    node.key = UniqueKey(seed);
+    node.kind = kind;
+    node.parent = parent;
+    const uint64 key = node.key;
+    if (auto pushed = table_.nodes.TryPushBack(Move(node)); !pushed) {
+        return Result<uint32>::Failure(pushed.Error());
+    }
+
+    if (auto indexed = table_.index.Insert(key, index); !indexed) {
+        return Result<uint32>::Failure(indexed.Error());
+    }
+
+    auto linked = parent == InspectorNoNode ? table_.roots.TryPushBack(index)
+                                            : table_.nodes[parent].children.TryPushBack(index);
+    if (!linked) {
+        return Result<uint32>::Failure(linked.Error());
+    }
+
+    return Result<uint32>::Success(index);
+}
+
+uint64 InspectorBuilder::UniqueKey(uint64 seed) const noexcept {
+    // 격자 키 규칙(0 아님, 고급 펼침 비트 없음 — PropertyGrid)에 맞추고, 드물게 겹치면 같은
+    // 씨앗에서 정해진 다음 값으로 옮긴다(다시 지어도 같은 순서면 같은 키다).
+    uint64 key = MixHash(seed) & ~ui::PropertyGridAdvancedKeyBit;
+    while (key == 0 || table_.index.Contains(key)) {
+        key = MixHash(key + 1) & ~ui::PropertyGridAdvancedKeyBit;
+    }
+
+    return key;
+}
+
+} // namespace rocks::editor

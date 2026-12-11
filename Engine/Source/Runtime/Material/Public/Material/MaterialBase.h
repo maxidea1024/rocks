@@ -4,8 +4,10 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/Allocator.h>
 #include <Material/MaterialLightBakeSettings.h>
+#include <Material/SubsurfaceProfile.h>
 #include <MaterialSchema/MaterialAssetReference.h>
 #include <MaterialSchema/MaterialTextureSamplingScale.h>
+#include <Object/ObjectRefs.h>
 
 // 그리기에 쓸 수 있는 머티리얼 에셋의 공통 기반이다(Docs/Design/MaterialSystem 4.2·4.6·19.11절, UE
 // UMaterialInterface). 머티리얼과 인스턴스가 함께 가지는 필드를 둔다.
@@ -32,8 +34,12 @@ public:
 
     // 번역이 노드 속성에서 모은 profile 목록이다(UE
     // SubsurfaceProfiles·SpecularProfiles·ToonProfiles).
-    // TODO(MPQ-SubsurfaceProfile): subsurface profile 에셋이 생기면 대상 클래스를 검사한다.
-    ROCKS_PROPERTY() Array<material::MaterialAssetReference> subsurfaceProfiles;
+    //
+    // subsurfaceProfiles는 Material만 채운다(Hard — (역할, AssetId) 순, 같은 것은 한 번 —
+    // SyncMaterialReferences, Renderer 32.6.5절). artifact의 profile 상수 번호가 이 표를 본다
+    // (ResolveMaterialReferenceTables). 인스턴스는 비워 두고 레이어 override가 더한 profile은
+    // MaterialInstance::layerSubsurfaceProfiles에 둔다.
+    ROCKS_PROPERTY() ObjectRefArray<SubsurfaceProfile> subsurfaceProfiles;
     // TODO(MPQ-SpecularProfile): specular profile 에셋이 생기면 대상 클래스를 검사한다.
     ROCKS_PROPERTY() Array<material::MaterialAssetReference> specularProfiles;
     // TODO(MPQ-ToonShading): toon profile 에셋과 Toon shading model이 생기면 쓴다.

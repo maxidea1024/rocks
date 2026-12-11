@@ -105,6 +105,8 @@ private:
 struct FormatSlot {
     StringView backend;
     StringView formatId;
+    // 프로필 previewGraphicsBackends의 backend다(Renderer 31.10절 RS8c2).
+    bool preview = false;
     // 이 호스트가 생산 호스트 규칙에 없어 컴파일하지 않는 형식이다(UnsupportedCapability).
     bool skipped = false;
 };
@@ -139,7 +141,7 @@ bool CopyPath(StringView view, char (&out)[StagePathBytes]) noexcept {
 
 // 형식 정의 대조(SSD10 알림 (a) — 위반 하나를 이유 문구로)다. 통과하면 null이다.
 const char* FormatViolation(const ShaderFormatStatus& loaded, const ShaderFormatSnapshot& snapshot,
-                            StringView backend, StringView formatId) noexcept {
+                            StringView backend, StringView formatId, bool preview) noexcept {
     if (!loaded) {
         return "the format definition could not be read";
     }
@@ -152,8 +154,16 @@ const char* FormatViolation(const ShaderFormatStatus& loaded, const ShaderFormat
         return "the format definition backend differs from the profile backend";
     }
 
-    if (formatId == StringView(PreviewFormatId)) {
-        return "GLES31_PC is a development preview format and is never cooked";
+    // 미리보기 형식은 미리보기 backend 아래에서만, 미리보기 backend에는 미리보기 형식만 받는다
+    // (ShaderSystem 12.3절 개정 79 — 출시 backend 목록에 섞이지 않게).
+    const bool previewFormat = formatId == StringView(PreviewFormatId);
+    if (previewFormat && !preview) {
+        return "GLES31_PC is a development preview format and is cooked only under "
+               "previewGraphicsBackends";
+    }
+
+    if (!previewFormat && preview) {
+        return "a preview graphics backend takes only the development preview format GLES31_PC";
     }
 
     return nullptr;
@@ -226,7 +236,8 @@ public:
     }
 
 private:
-    // 1. 형식 목록(graphicsBackends 순서, backend마다 shaderFormats 순서)이다.
+    // 1. 형식 목록(graphicsBackends 순서 뒤 previewGraphicsBackends 순서, backend마다
+    // shaderFormats 순서)이다.
     Result<void> ListFormats() noexcept {
         if (auto made = MakeCookedManifestBackends(allocator_, *request_.profile, backends_);
             !made) {
@@ -235,7 +246,8 @@ private:
 
         for (const CookedManifestBackend& backend : backends_) {
             for (const String& format : backend.formats) {
-                if (!slots_.TryPushBack(FormatSlot{backend.name.View(), format.View()})) {
+                if (!slots_.TryPushBack(
+                        FormatSlot{backend.name.View(), format.View(), backend.preview})) {
                     return Result<void>::Failure(ErrorCode::OutOfMemory);
                 }
             }
@@ -273,8 +285,8 @@ private:
 
             const ShaderFormatStatus loaded =
                 LoadShaderFormatSnapshot(formats_, slot.formatId, *created.Value());
-            if (const char* reason =
-                    FormatViolation(loaded, *created.Value(), slot.backend, slot.formatId)) {
+            if (const char* reason = FormatViolation(loaded, *created.Value(), slot.backend,
+                                                     slot.formatId, slot.preview)) {
                 Log::Error(LogShaderLibraryCook,
                            "Shader format {Format} of backend {Backend} in profile {Profile}: "
                            "{Reason} ({Code} {Path})",

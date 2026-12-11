@@ -35,17 +35,19 @@ bool OsFileDragSession::IsActive() const noexcept {
     return active_;
 }
 
-bool OsFileDragSession::Enter(bool files, bool copyAllowed, IntVec2 point) noexcept {
+bool OsFileDragSession::Enter(bool files, bool copyAllowed, IntVec2 point,
+                              Span<const String> paths) noexcept {
     // 앞 세션이 끝 신호 없이 남았으면 먼저 끝낸다(OS가 Leave를 빠뜨린 경우).
     Leave();
     files_ = files;
+    paths_ = files ? paths : Span<const String>{};
     copyAllowed_ = copyAllowed;
     if (!files_ || !copyAllowed || !handler_.IsBound()) {
         return false;
     }
 
     active_ = true;
-    return Dispatch(OsFileDragPhase::Enter, point, {});
+    return Dispatch(OsFileDragPhase::Enter, point, paths_);
 }
 
 bool OsFileDragSession::Over(bool copyAllowed, IntVec2 point) noexcept {
@@ -66,7 +68,7 @@ bool OsFileDragSession::Over(bool copyAllowed, IntVec2 point) noexcept {
 
     if (!active_) {
         active_ = true;
-        (void)Dispatch(OsFileDragPhase::Enter, point, {});
+        (void)Dispatch(OsFileDragPhase::Enter, point, paths_);
         if (!active_) {
             return false;
         }
@@ -77,6 +79,7 @@ bool OsFileDragSession::Over(bool copyAllowed, IntVec2 point) noexcept {
 
 void OsFileDragSession::Leave() noexcept {
     files_ = false;
+    paths_ = {};
     if (!active_) {
         return;
     }
@@ -96,6 +99,7 @@ bool OsFileDragSession::BeginDrop(IntVec2 point) noexcept {
 
 bool OsFileDragSession::Drop(IntVec2 point, Span<const String> paths) noexcept {
     files_ = false;
+    paths_ = {};
     if (!active_) {
         return false;
     }

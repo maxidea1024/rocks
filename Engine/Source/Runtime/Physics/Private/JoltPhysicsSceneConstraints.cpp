@@ -9,6 +9,7 @@
 
 #include <Base/InitializerList.h>
 #include <Base/NumericLimits.h>
+#include <Collision/ConstraintValidation.h>
 #include <Core/Assert.h>
 #include <Core/Math/MathUtility.h>
 #include <World/Physics/BodyCreateDesc.h>
@@ -30,24 +31,17 @@ constexpr double ConstraintMinLinearLimit = 0.1;
 // UE 각 한계 하한(rad — CH/Private/Chaos/PBDJointConstraints.cpp:452–470)이다. hard면 Locked,
 // soft면 이 값으로 올린다.
 constexpr double ConstraintMinAngularLimitRadians = 0.01;
-// UE 각 한계 범위 상한(도 — FConeConstraint·FTwistConstraint ClampMax)이다.
-constexpr double ConstraintMaxAngularLimitDegrees = 180.0;
 // Chaos soft 선형 한계 배율이다(PC/Private/ChaosConstraintSettings.cpp:13–24).
 constexpr double SoftLinearStiffnessScale = 1.5;
 constexpr double SoftLinearDampingScale = 1.2;
 // Chaos soft 각 한계 배율이다(같은 파일 — 가속도 방식 1/s²·1/s).
 constexpr double SoftAngularStiffnessScale = 100000.0;
 constexpr double SoftAngularDampingScale = 1000.0;
-// frame 회전 정규화 허용 오차다(Transform::IsValid 기본과 같다).
-constexpr double ConstraintFrameRotationTolerance = 1.0e-4;
-// frame scale이 1로 보이는 허용 오차다.
-constexpr double ConstraintFrameScaleTolerance = 1.0e-6;
-// 값 상한이다: Chaos 배율(최대 ×1.5)·cm → m를 거쳐 Jolt float에 넣어도 유한하게 남는다.
-constexpr double ConstraintMaxValue = 1.0e30;
-// 한계 restitution을 적용하는 접근 속도 문턱이다(UE Chaos_Joint_LinearVelocityThresholdToApplyRestitution
-// 0.01 cm/s·Chaos_Joint_AngularVelocityThresholdToApplyRestitution 0.01 rad/s —
+// 한계 restitution을 적용하는 접근 속도 문턱이다(UE
+// Chaos_Joint_LinearVelocityThresholdToApplyRestitution 0.01
+// cm/s·Chaos_Joint_AngularVelocityThresholdToApplyRestitution 0.01 rad/s —
 // CH/Private/Chaos/Joint/JointConstraintsCVars.cpp:22–25).
-constexpr double LinearRestitutionVelocityThreshold = 0.01; // cm/s
+constexpr double LinearRestitutionVelocityThreshold = 0.01;  // cm/s
 constexpr double AngularRestitutionVelocityThreshold = 0.01; // rad/s
 // UE는 Limited 선형 축이 이 수 이상이면 반지름 한계(원기둥·구)다(8.1절 — Jolt 반경 한계 mask, 8.4절
 // PH8e2).
@@ -67,52 +61,6 @@ constexpr int JointAxes = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis:
 constexpr int JointTwistAxis = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::RotationX);
 constexpr int JointSwing2Axis = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::RotationY);
 constexpr int JointSwing1Axis = static_cast<int>(JPH::SixDOFConstraintSettings::EAxis::RotationZ);
-
-// 0 이상이고 Jolt float로 넘쳐도(배율 포함) 무한이 되지 않는 값이다.
-bool IsNonNegativeFinite(double value) noexcept {
-    return math::IsFinite(value) && value >= 0.0 && value <= ConstraintMaxValue;
-}
-
-bool IsValidBreak(const ConstraintBreakSettings& breaking) noexcept {
-    return IsNonNegativeFinite(breaking.linearThreshold) &&
-           IsNonNegativeFinite(breaking.angularThreshold);
-}
-
-bool IsValidMotion(ConstraintMotion motion) noexcept {
-    return motion == ConstraintMotion::Free || motion == ConstraintMotion::Limited ||
-           motion == ConstraintMotion::Locked;
-}
-
-bool IsValidSoftLimit(const ConstraintSoftLimit& soft) noexcept {
-    return IsNonNegativeFinite(soft.stiffness) && IsNonNegativeFinite(soft.damping) &&
-           IsNonNegativeFinite(soft.restitution) && soft.restitution <= 1.0;
-}
-
-bool IsValidAngle(double degrees) noexcept {
-    return IsNonNegativeFinite(degrees) && degrees <= ConstraintMaxAngularLimitDegrees;
-}
-
-bool AreValidLimits(const ConstraintLimits& limits) noexcept {
-    return IsValidMotion(limits.linearX) && IsValidMotion(limits.linearY) &&
-           IsValidMotion(limits.linearZ) && IsNonNegativeFinite(limits.linearLimit) &&
-           IsValidSoftLimit(limits.linearSoft) && IsValidMotion(limits.swing1) &&
-           IsValidMotion(limits.swing2) && IsValidMotion(limits.twist) &&
-           IsValidAngle(limits.swing1LimitDegrees) && IsValidAngle(limits.swing2LimitDegrees) &&
-           IsValidAngle(limits.twistLimitDegrees) && IsValidSoftLimit(limits.swingSoft) &&
-           IsValidSoftLimit(limits.twistSoft);
-}
-
-// frame은 위치·회전만 쓴다. scale은 호출자가 위치·한계에 곱해 넘기므로 1이어야 한다(8.2절 — 곱하지
-// 않은 scale을 조용히 버리지 않는다).
-bool IsValidFrame(const Transform& frame) noexcept {
-    return frame.translation.IsFinite() && frame.rotation.IsFinite() &&
-           frame.rotation.IsNormalized(ConstraintFrameRotationTolerance) &&
-           frame.scale.IsFinite() &&
-           frame.scale.Equals(Vec3d::One(), ConstraintFrameScaleTolerance) &&
-           math::Abs(frame.translation.x) <= ConstraintMaxValue &&
-           math::Abs(frame.translation.y) <= ConstraintMaxValue &&
-           math::Abs(frame.translation.z) <= ConstraintMaxValue;
-}
 
 // soft인데 stiffness·damping이 모두 0이면 Free다(UE ConstraintTypes.cpp:72–75 — 평균 질량을 곱해
 // 보지만 질량은 양수라 같은 뜻). 강등이 Locked 승격보다 앞선다(:16–30).
@@ -289,32 +237,6 @@ void SetJointRestitution(JPH::SixDOFConstraint& joint, const JointLimits& limits
 }
 
 // ---- drive(8.4절 PH8c) ----
-
-bool IsValidDrive(const ConstraintDrive& drive) noexcept {
-    return IsNonNegativeFinite(drive.stiffness) && IsNonNegativeFinite(drive.damping) &&
-           IsNonNegativeFinite(drive.maxForce);
-}
-
-bool IsBoundedValue(double value) noexcept {
-    return math::IsFinite(value) && math::Abs(value) <= ConstraintMaxValue;
-}
-
-bool IsBoundedVector(const Vec3d& value) noexcept {
-    return IsBoundedValue(value.x) && IsBoundedValue(value.y) && IsBoundedValue(value.z);
-}
-
-bool AreValidDrives(const ConstraintDrives& drives) noexcept {
-    const bool mode = drives.angularMode == AngularDriveMode::Slerp ||
-                      drives.angularMode == AngularDriveMode::TwistAndSwing;
-    return mode && IsBoundedVector(drives.positionTarget) &&
-           IsBoundedVector(drives.velocityTarget) && IsValidDrive(drives.linearX) &&
-           IsValidDrive(drives.linearY) && IsValidDrive(drives.linearZ) &&
-           IsValidDrive(drives.twist) && IsValidDrive(drives.swing) && IsValidDrive(drives.slerp) &&
-           IsBoundedValue(drives.orientationTarget.pitch) &&
-           IsBoundedValue(drives.orientationTarget.yaw) &&
-           IsBoundedValue(drives.orientationTarget.roll) &&
-           IsBoundedVector(drives.angularVelocityTarget);
-}
 
 // UE는 stiffness를 위치 drive에서만, damping을 속도 drive에서만
 // 쓴다(PBDJointConstraintUtilities.cpp :482–515). 위치만 → Position(damping 0), 속도만 →
@@ -502,9 +424,9 @@ JoltPhysicsScene::CreateConstraint(const PhysicsConstraintDesc& desc) noexcept {
         parentFrame = frame;
     }
 
-    if (child.IsNull() || child == parent || !IsValidFrame(childFrame) ||
-        !IsValidFrame(parentFrame) || !AreValidLimits(desc.limits) ||
-        !AreValidDrives(desc.drives) || !IsValidBreak(desc.breaking)) {
+    if (child.IsNull() || child == parent || !IsValidConstraintFrame(childFrame) ||
+        !IsValidConstraintFrame(parentFrame) || !IsValidConstraintLimits(desc.limits) ||
+        !IsValidConstraintDrives(desc.drives) || !IsValidConstraintBreakSettings(desc.breaking)) {
         return Result<PhysicsConstraintHandle>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -560,20 +482,23 @@ JoltPhysicsScene::CreateConstraint(const PhysicsConstraintDesc& desc) noexcept {
 
     // 생성은 두 body를 깨우고, 둘 다 잠든 Dynamic body였을 때만 다시 재운다(UE
     // ConstraintInstance.cpp:631–663 — AreAllSleeping은 월드·Static·Kinematic에 거짓이라 그 상대와
-    // 묶인 body는 깨어난다). 그래서 둘 다 잠든 Dynamic이면 그대로 두고 아니면 깨운다.
+    // 묶인 body는 깨어난다). 그래서 둘 다 잠든 Dynamic이면 그대로 두고 아니면 깨운다. 물리 끈
+    // body는 broadphase 밖이라 깨우지 않는다(9.9.5절).
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
     const BodySlot& childSlot = slots_[child.index];
     const BodySlot* parentSlot = parent.IsNull() ? nullptr : &slots_[parent.index];
+    // 물리 끈 Dynamic은 깨어 있다고 본다(ReadKinematics와 같다 — 9.9.5절).
     const auto sleepingDynamic = [&](const BodySlot* body) noexcept {
-        return body != nullptr && body->motion == BodyMotion::Dynamic &&
+        return body != nullptr && body->motion == BodyMotion::Dynamic && !body->physicsDisabled &&
                !bodies.IsActive(body->body);
     };
     if (!sleepingDynamic(&childSlot) || !sleepingDynamic(parentSlot)) {
-        if (childSlot.motion != BodyMotion::Static) {
+        if (childSlot.motion != BodyMotion::Static && !childSlot.physicsDisabled) {
             bodies.ActivateBody(childSlot.body);
         }
 
-        if (parentSlot != nullptr && parentSlot->motion != BodyMotion::Static) {
+        if (parentSlot != nullptr && parentSlot->motion != BodyMotion::Static &&
+            !parentSlot->physicsDisabled) {
             bodies.ActivateBody(parentSlot->body);
         }
     }
@@ -609,7 +534,7 @@ Result<void> JoltPhysicsScene::SetConstraintLimits(PhysicsConstraintHandle const
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    if (!AreValidLimits(limits)) {
+    if (!IsValidConstraintLimits(limits)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -633,7 +558,7 @@ Result<void> JoltPhysicsScene::SetConstraintDrives(PhysicsConstraintHandle const
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    if (!AreValidDrives(drives)) {
+    if (!IsValidConstraintDrives(drives)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -657,7 +582,7 @@ JoltPhysicsScene::SetConstraintBreak(PhysicsConstraintHandle constraint,
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    if (!IsValidBreak(breaking)) {
+    if (!IsValidConstraintBreakSettings(breaking)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -696,7 +621,7 @@ Result<void> JoltPhysicsScene::SetConstraintFrames(PhysicsConstraintHandle const
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
-    if (!IsValidFrame(childFrame) || !IsValidFrame(parentFrame)) {
+    if (!IsValidConstraintFrame(childFrame) || !IsValidConstraintFrame(parentFrame)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -802,7 +727,7 @@ void JoltPhysicsScene::AttachJoint(ConstraintSlot& slot) noexcept {
         settings.mPosition1 =
             JPH::RVec3(ToJoltDisplacement(slot.parentFrame.translation) - parent->constraintCenter);
     } else {
-        settings.mPosition1 = ToJoltPosition(slot.parentFrame.translation, origin_);
+        settings.mPosition1 = ToJoltPosition(slot.parentFrame.translation);
     }
 
     settings.mAxisX1 = AxisToJolt(slot.parentFrame.rotation.GetAxisX()).Normalized();
@@ -832,6 +757,45 @@ void JoltPhysicsScene::AttachJoint(ConstraintSlot& slot) noexcept {
     SetJointRestitution(*slot.joint, limits);
     system_.AddConstraint(created);
     ApplyJointMotors(slot);
+    // 물리 끈 body에 붙은 구속은 꺼진 채 둔다(다시 켜면 SyncBodyJoints — 9.9.5절).
+    if (!JointRuns(slot)) {
+        slot.joint->SetEnabled(false);
+    }
+}
+
+bool JoltPhysicsScene::JointRuns(const ConstraintSlot& slot) const noexcept {
+    if (slot.broken || slots_[slot.child.index].physicsDisabled) {
+        return false;
+    }
+
+    return slot.parent.IsNull() || !slots_[slot.parent.index].physicsDisabled;
+}
+
+void JoltPhysicsScene::SyncBodyJoints(PhysicsBodyHandle body, bool wakePartners) noexcept {
+    if (slots_[body.index].constraints == 0) {
+        return;
+    }
+
+    JPH::BodyInterface& bodies = system_.GetBodyInterface();
+    for (ConstraintSlot& slot : constraints_) {
+        if (!slot.live || slot.joint == nullptr || (slot.child != body && slot.parent != body)) {
+            continue;
+        }
+
+        // Jolt 구속은 켜짐만 바꾼다(칸 값·충돌 끔 쌍·SLERP 표지는 둔다 — 꺼진 구속은 활성이 아니라
+        // MarkSolvingConstraints가 풀지 않는다).
+        slot.joint->SetEnabled(JointRuns(slot));
+        const PhysicsBodyHandle partner = slot.child == body ? slot.parent : slot.child;
+        if (!wakePartners || partner.IsNull()) {
+            continue;
+        }
+
+        // 상대 body를 깨운다(Chaos island 깨움 — 잠든 상대가 풀린 구속에 매달린 채 남지 않게).
+        const BodySlot& other = slots_[partner.index];
+        if (other.motion != BodyMotion::Static && !other.physicsDisabled) {
+            bodies.ActivateBody(other.body);
+        }
+    }
 }
 
 void JoltPhysicsScene::DetachJoint(ConstraintSlot& slot) noexcept {
@@ -864,6 +828,9 @@ void JoltPhysicsScene::DetachBodyConstraints(uint32 bodyIndex) noexcept {
         DetachJoint(slot);
         RemoveIgnorePair(slot);
     }
+
+    // API 몫 쌍도 뺀다(칸이 다시 쓰여도 다음 body가 무시 쌍을 물려받지 않게 — 9.4절).
+    RemoveApiIgnorePairs(bodyIndex);
 }
 
 void JoltPhysicsScene::SyncConstraintCenters(uint32 bodyIndex) noexcept {
@@ -899,13 +866,8 @@ bool JoltPhysicsScene::IsIgnoredPair(uint32 first, uint32 second) const noexcept
     return at < ignoreKeys_.Size() && ignoreKeys_[at] == key;
 }
 
-Result<void> JoltPhysicsScene::AddIgnorePair(ConstraintSlot& slot) noexcept {
-    // 월드 고정은 상대 body가 없어 뜻이 없다.
-    if (slot.ignoring || slot.parent.IsNull()) {
-        return Result<void>::Success();
-    }
-
-    const uint64 key = IgnorePairKey(slot.child.index, slot.parent.index);
+Result<void> JoltPhysicsScene::AddIgnoreCount(uint32 first, uint32 second) noexcept {
+    const uint64 key = IgnorePairKey(first, second);
     const usize at = LowerBound(ignoreKeys_, key);
     if (at < ignoreKeys_.Size() && ignoreKeys_[at] == key) {
         ++ignoreCounts_[at];
@@ -922,10 +884,39 @@ Result<void> JoltPhysicsScene::AddIgnorePair(ConstraintSlot& slot) noexcept {
         (void)ignoreCounts_.TryInsert(1u, at);
     }
 
-    for (const uint32 index : {slot.child.index, slot.parent.index}) {
+    for (const uint32 index : {first, second}) {
         if (slots_[index].ignorePairs++ == 0) {
             SetIgnoreGroup(index, true);
         }
+    }
+
+    return Result<void>::Success();
+}
+
+void JoltPhysicsScene::RemoveIgnoreCount(uint32 first, uint32 second) noexcept {
+    const uint64 key = IgnorePairKey(first, second);
+    const usize at = LowerBound(ignoreKeys_, key);
+    ROCKS_ASSERT(at < ignoreKeys_.Size() && ignoreKeys_[at] == key);
+    if (--ignoreCounts_[at] == 0) {
+        (void)ignoreKeys_.TryRemoveAt(at);
+        (void)ignoreCounts_.TryRemoveAt(at);
+    }
+
+    for (const uint32 index : {first, second}) {
+        if (--slots_[index].ignorePairs == 0) {
+            SetIgnoreGroup(index, false);
+        }
+    }
+}
+
+Result<void> JoltPhysicsScene::AddIgnorePair(ConstraintSlot& slot) noexcept {
+    // 월드 고정은 상대 body가 없어 뜻이 없다.
+    if (slot.ignoring || slot.parent.IsNull()) {
+        return Result<void>::Success();
+    }
+
+    if (auto added = AddIgnoreCount(slot.child.index, slot.parent.index); !added) {
+        return added;
     }
 
     slot.ignoring = true;
@@ -937,21 +928,72 @@ void JoltPhysicsScene::RemoveIgnorePair(ConstraintSlot& slot) noexcept {
         return;
     }
 
-    const uint64 key = IgnorePairKey(slot.child.index, slot.parent.index);
-    const usize at = LowerBound(ignoreKeys_, key);
-    ROCKS_ASSERT(at < ignoreKeys_.Size() && ignoreKeys_[at] == key);
-    if (--ignoreCounts_[at] == 0) {
-        (void)ignoreKeys_.TryRemoveAt(at);
-        (void)ignoreCounts_.TryRemoveAt(at);
-    }
-
-    for (const uint32 index : {slot.child.index, slot.parent.index}) {
-        if (--slots_[index].ignorePairs == 0) {
-            SetIgnoreGroup(index, false);
-        }
-    }
-
+    RemoveIgnoreCount(slot.child.index, slot.parent.index);
     slot.ignoring = false;
+}
+
+Result<void> JoltPhysicsScene::DisableBodyPairCollision(PhysicsBodyHandle first,
+                                                        PhysicsBodyHandle second) noexcept {
+    AssertNotStepping();
+    if (FindSlot(first) == nullptr || FindSlot(second) == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (first.index == second.index) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 이미 끈 쌍은 무동작이다(API 몫은 쌍마다 하나 — 9.4절).
+    const uint64 key = IgnorePairKey(first.index, second.index);
+    const usize at = LowerBound(apiIgnoreKeys_, key);
+    if (at < apiIgnoreKeys_.Size() && apiIgnoreKeys_[at] == key) {
+        return Result<void>::Success();
+    }
+
+    if (auto reserved = apiIgnoreKeys_.TryReserve(apiIgnoreKeys_.Size() + 1); !reserved) {
+        return reserved;
+    }
+
+    if (auto added = AddIgnoreCount(first.index, second.index); !added) {
+        return added;
+    }
+
+    (void)apiIgnoreKeys_.TryInsert(key, at);
+    return Result<void>::Success();
+}
+
+void JoltPhysicsScene::EnableBodyPairCollision(PhysicsBodyHandle first,
+                                               PhysicsBodyHandle second) noexcept {
+    AssertNotStepping();
+    if (FindSlot(first) == nullptr || FindSlot(second) == nullptr) {
+        return;
+    }
+
+    const uint64 key = IgnorePairKey(first.index, second.index);
+    const usize at = LowerBound(apiIgnoreKeys_, key);
+    if (at >= apiIgnoreKeys_.Size() || apiIgnoreKeys_[at] != key) {
+        return;
+    }
+
+    (void)apiIgnoreKeys_.TryRemoveAt(at);
+    RemoveIgnoreCount(first.index, second.index);
+}
+
+void JoltPhysicsScene::RemoveApiIgnorePairs(uint32 bodyIndex) noexcept {
+    usize kept = 0;
+    for (usize at = 0; at < apiIgnoreKeys_.Size(); ++at) {
+        const uint64 key = apiIgnoreKeys_[at];
+        const uint32 low = static_cast<uint32>(key >> 32u);
+        const uint32 high = static_cast<uint32>(key);
+        if (low == bodyIndex || high == bodyIndex) {
+            RemoveIgnoreCount(low, high);
+            continue;
+        }
+
+        apiIgnoreKeys_[kept++] = key;
+    }
+
+    (void)apiIgnoreKeys_.TryResize(kept);
 }
 
 void JoltPhysicsScene::SetIgnoreGroup(uint32 bodyIndex, bool enabled) noexcept {

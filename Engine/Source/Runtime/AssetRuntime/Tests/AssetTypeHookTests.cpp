@@ -267,6 +267,51 @@ TEST(AssetTypeHooks_RegistrationLifetime) {
 // sink(7.1절 13·15): 태그는 PackageTags 규칙으로 검사하고(빈 키·긴 키·잘못된 UTF-8 InvalidArgument)
 // 같은 (키, 값)을 합치며 Write는 정렬된 Tags byte(비면 빈 byte)다. 의존은 null id를 거부하고
 // AssetId 순·유일이다. 모든 할당 지점의 실패는 그 오류다.
+// 타입별 확장(Docs/Design/Prefab/11-Pf5Placement.ko.md 14.9절): (타입, 종류)로 찾고 base 사슬은
+// 보지 않는다. 같은 타입의 hook 항목과 공존하고 hook 조회에 섞이지 않는다. 확장과 종류 중 하나만,
+// 확장 항목에 hook 칸 InvalidArgument, 같은 (타입, 종류) AlreadyExists, 해제 뒤 null이다.
+TEST(AssetTypeHooks_FindExtensionByTypeAndKind) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    AssetTypeHookTable table(env.allocator, env.types);
+    const TypeId base = IdOf<BaseGameAsset>();
+    const TypeId derived = IdOf<DerivedGameAsset>();
+    constexpr Guid Kind{0xe7e7e7e700000000ull, 1};
+    constexpr Guid OtherKind{0xe7e7e7e700000000ull, 2};
+    static constexpr uint32 Payload = 7;
+
+    AssetTypeHooks extension;
+    extension.extension = &Payload;
+    extension.extensionKind = Kind;
+    auto registered = table.Register(base, extension);
+    REQUIRE(registered);
+    auto hooks = table.Register(base, {&BaseTags, nullptr, nullptr});
+    REQUIRE(hooks);
+    CHECK(table.FindExtension(base, Kind) == &Payload);
+    CHECK(table.FindExtension(base, OtherKind) == nullptr);
+    CHECK(table.FindExtension(base, Guid{}) == nullptr);
+    CHECK(table.FindExtension(derived, Kind) == nullptr);
+    CHECK(table.Register(base, extension).Error() == ErrorCode::AlreadyExists);
+
+    AssetTypeHooks kindOnly;
+    kindOnly.extensionKind = OtherKind;
+    CHECK(table.Register(base, kindOnly).Error() == ErrorCode::InvalidArgument);
+    AssetTypeHooks valueOnly;
+    valueOnly.extension = &Payload;
+    CHECK(table.Register(base, valueOnly).Error() == ErrorCode::InvalidArgument);
+    AssetTypeHooks mixed = extension;
+    mixed.extensionKind = OtherKind;
+    mixed.tags = &BaseTags;
+    CHECK(table.Register(base, mixed).Error() == ErrorCode::InvalidArgument);
+
+    // hook 항목 해제는 확장 항목을 남긴다.
+    hooks.Value().Release();
+    CHECK(table.FindExtension(base, Kind) == &Payload);
+    registered.Value().Release();
+    CHECK(table.FindExtension(base, Kind) == nullptr);
+    CHECK(table.Count() == 0);
+}
+
 TEST(AssetTypeHooks_Sinks) {
     SystemAllocator allocator;
     AssetTagSink sink(allocator);

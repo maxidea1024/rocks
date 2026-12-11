@@ -8,8 +8,40 @@ namespace {
 // 시험이 건 hook과 상태다.
 PrefabHookActor::AwakeHook awakeHook = nullptr;
 void* awakeUser = nullptr;
+// PrefabLifecycleComponent 계수다.
+PrefabLifecycleCounts lifecycleCounts;
 
 } // namespace
+
+PrefabLifecycleCounts PrefabLifecycleComponent::Counts() noexcept {
+    return lifecycleCounts;
+}
+
+void PrefabLifecycleComponent::ResetCounts() noexcept {
+    lifecycleCounts = PrefabLifecycleCounts{};
+}
+
+Result<void> PrefabLifecycleComponent::OnRegister() noexcept {
+    ++lifecycleCounts.registered;
+    return Result<void>::Success();
+}
+
+Result<void> PrefabLifecycleComponent::OnAwake() noexcept {
+    ++lifecycleCounts.awake;
+    return Result<void>::Success();
+}
+
+void PrefabLifecycleComponent::OnEnable() noexcept {
+    ++lifecycleCounts.enabled;
+}
+
+void PrefabLifecycleComponent::OnStart() noexcept {
+    ++lifecycleCounts.started;
+}
+
+void PrefabLifecycleComponent::OnTick(const TickContext&) noexcept {
+    ++lifecycleCounts.ticked;
+}
 
 void PrefabHookActor::SetAwakeHook(AwakeHook hook, void* user) noexcept {
     awakeHook = hook;

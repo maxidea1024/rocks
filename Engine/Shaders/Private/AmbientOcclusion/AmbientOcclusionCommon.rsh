@@ -81,3 +81,15 @@ float3 AoReconstructNormalFromDepth(int2 pixel) {
 float AoSceneDepth(float2 uv) {
     return AoConvertFromDeviceZ(sceneDepth.Load(int3(AoPointTexel(uv, AoDepthSize()), 0)));
 }
+
+// HZB point 표본 device Z다(uv는 HZB UV, mip은 가까운 정수 — UE SF_Point, 마지막 mip으로 자름).
+float AoHzbDeviceZ(float2 uv, float mipLevel) {
+    uint width = 0u;
+    uint height = 0u;
+    hzb.GetDimensions(width, height);
+    // HZB mip 수다(HzbMipCountFor — max(floor(log2(max(x, y))), 1)).
+    const int mipCount = max((int)firstbithigh(max(width, height)), 1);
+    const int level = clamp((int)floor(mipLevel + 0.5), 0, mipCount - 1);
+    const int2 size = max(int2(width, height) >> level, int2(1, 1));
+    return hzb.Load(int3(AoPointTexel(uv, size), level));
+}

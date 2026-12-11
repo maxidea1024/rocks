@@ -49,6 +49,9 @@ public enum LoadingPhase { EarliestPossible, PostConfigInit, PreDefault, Default
 public sealed record ModuleDescriptor(string Name, ModuleType Type, LoadingPhase LoadingPhase,
     IReadOnlyList<NativePlatform>? Platforms)
 {
+    /// <summary>원본 에셋처럼 에디터 전용 데이터에 접근하는 모듈인지다.</summary>
+    public bool RequiresEditorData { get; init; }
+
     /// <summary>platform에서 이 모듈을 쓰는지다.</summary>
     public bool SupportsPlatform(NativePlatform platform) => Platforms is null || Platforms.Contains(platform);
 }
@@ -470,7 +473,7 @@ public static class DescriptorReader
         foreach (JsonElement module in modules.EnumerateArray())
         {
             RequireKind(path, module, JsonValueKind.Object, "modules[]");
-            RequireKeys(path, module, "module", ["name", "type", "loadingPhase", "platforms"]);
+            RequireKeys(path, module, "module", ["name", "type", "loadingPhase", "platforms", "requiresEditorData"]);
             string name = RequiredIdentifier(path, module, "name");
             // 대소문자만 다른 모듈은 대소문자를 구분하지 않는 파일 시스템에서 같은 폴더가 된다.
             if (!names.Add(name))
@@ -485,7 +488,7 @@ public static class DescriptorReader
             IReadOnlyList<NativePlatform>? platforms = module.TryGetProperty("platforms", out JsonElement value)
                 ? ReadEnumValues<NativePlatform>(path, value, $"modules '{name}' platforms")
                 : null;
-            result.Add(new(name, type, phase, platforms));
+            result.Add(new(name, type, phase, platforms) { RequiresEditorData = OptionalBool(path, module, "requiresEditorData") ?? false });
         }
 
         return result;

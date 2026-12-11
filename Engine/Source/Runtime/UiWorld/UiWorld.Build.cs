@@ -8,5 +8,7 @@ public sealed class UiWorld : EngineModuleRules
 {
     protected override string ModuleName => "UiWorld";
 
-    protected override string[] PublicDependencies => ["World", "UiWidget", "UiRender"];
+    // WorldIntegration: the texture and material render caches UiAssetBrushes resolves asset brushes through
+    // (Docs/Design/UiToolkit section 41.16, AB3).
+    protected override string[] PublicDependencies => ["World", "UiWidget", "UiRender", "WorldIntegration"];
 }

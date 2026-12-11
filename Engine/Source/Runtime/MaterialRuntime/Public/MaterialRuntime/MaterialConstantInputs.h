@@ -15,6 +15,14 @@ struct MaterialConstantInputs {
     // artifact 텍스처 slot마다 크기다(slot 순, 수가 slot 수와 같아야 한다 — 텍스처가 없는 slot은
     // {0, 0, 0}을 넣는다).
     Span<const MaterialTextureExtent> textures;
+    // artifact 주인 profile 번호(MaterialReferenceTables::subsurfaceProfiles 순)마다 렌더러 profile
+    // 표 행이다 (Renderer 32.6.5절 — override가 있으면 모든 칸이 override 행). SubsurfaceProfile
+    // 명령의 번호가 이 표 밖이면 평가 실패다(profile을 주지 않는 쪽 — UI 머티리얼 표 — 가 이 연산을
+    // 만나면 크게 실패한다).
+    Span<const uint32> subsurfaceProfileRows;
+    // 머티리얼에 profile이 없을 때(DefaultSubsurfaceProfileReference)의 행이다(override 행 또는 0 —
+    // 기본 skin).
+    uint32 defaultSubsurfaceProfileRow = 0;
 };
 
 } // namespace rocks::material

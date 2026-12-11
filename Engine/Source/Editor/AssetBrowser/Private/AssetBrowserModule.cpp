@@ -1,4 +1,5 @@
 #include "AssetBrowserLog.h"
+#include "Views/AssetBrowserMenus.h"
 #include "Views/AssetBrowserView.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
@@ -35,6 +36,14 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
         return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
     }
 
+    // 에셋 두 번 누르기는 셸 여는 쪽 등록부로 간다(24.5절 세부 9).
+    panel.Value()->SetOpeners(context.openers);
+    // 문맥 메뉴는 셸 메뉴 등록부로 채운다(25장 STD82).
+    panel.Value()->SetMenus(context.menus);
+    panel.Value()->SetCommands(context.commands);
+    // Inspector의 Use Selected·찾아가기가 이 보기를 쓴다(29장 ST6b3d 세부 5).
+    panel.Value()->SetBrowsing(context.assetBrowsing);
+
     if (auto ready = panel.Value()->Initialize(); !ready) {
         Log::Error(LogAssetBrowser, "The Asset Browser panel could not be built ({Error})",
                    ErrorCodeName(ready.Error()));
@@ -44,14 +53,14 @@ Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context
     return Result<SharedPtr<ui::Element>>::Success(panel.Value());
 }
 
-bool CheckAssetBrowserPanel(ui::Element& content) noexcept {
+bool CheckAssetBrowserPanel(ui::Element& content, const PanelSelfCheckContext& context) noexcept {
     if (&content.GetType() != &AssetBrowserView::StaticType()) {
         Log::Error(LogAssetBrowser, "Shell self-test check failed: the Asset Browser content is an "
                                     "AssetBrowserView");
         return false;
     }
 
-    return ui::StaticElementCast<AssetBrowserView>(content).SelfCheck();
+    return ui::StaticElementCast<AssetBrowserView>(content).SelfCheck(context);
 }
 
 class AssetBrowserModule final : public ModuleImplementation {
@@ -78,16 +87,28 @@ public:
             return Result<void>::Failure(token.Error());
         }
 
+        auto menus = RegisterAssetBrowserMenus(shell->Menus(), context.Lease());
+        if (!menus) {
+            Log::Error(LogAssetBrowser,
+                       "The Asset Browser context menus could not be registered ({Error})",
+                       ErrorCodeName(menus.Error()));
+            token.Value().Reset();
+            return Result<void>::Failure(menus.Error());
+        }
+
         token_ = Move(token.Value());
+        menus_ = Move(menus.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
+        menus_.Reset();
         token_.Reset();
     }
 
 private:
     ShellExtensionToken token_;
+    MenuOwnerToken menus_;
 };
 
 } // namespace

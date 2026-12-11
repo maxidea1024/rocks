@@ -18,7 +18,13 @@ class TypeRegistry;
 
 namespace rocks::editor {
 
+class AssetOpenRegistry;
 class EditorAssetSession;
+class EditorCommands;
+class EditorNotifications;
+class EditorLevelSession;
+class MenuRegistry;
+class ShellAssetBrowsing;
 class ShellAssetEvents;
 
 // 패널 내용 함수가 받는 셸 재료다(Docs/Design/RocksStrata 22.2절 STD46). 탭을 열 때마다 셸이
@@ -38,6 +44,23 @@ struct PanelContext {
     // 셸 타입 세션의 형식 등록부다(에셋 형식 이름 — 22.5절 ST8a4 4, assets가 있으면 있다). 패널보다
     // 오래 산다.
     TypeRegistry* types = nullptr;
+    // 에셋 여는 쪽 등록부다(Asset Browser 두 번 누르기 — 24.5절 세부 9, 셸 모듈 수명). 패널보다
+    // 오래 산다. 없을 수 있다.
+    AssetOpenRegistry* openers = nullptr;
+    // 셸 편집 레벨 세션이다(Outliner 등 — 24.5절 세부 9, assets가 있으면 있다). 패널보다 오래 산다.
+    EditorLevelSession* levels = nullptr;
+    // 셸 메뉴 등록부다(문맥 메뉴 채우기 — 25장 STD82, 셸 모듈 수명). 패널보다 오래 산다. 없을 수
+    // 있다.
+    MenuRegistry* menus = nullptr;
+    // 셸 명령 등록부다(패널 범위 명령 목록의 Generic 정의·바인딩 — 26장 STD88, 셸 모듈 수명).
+    // 패널보다 오래 산다. 없을 수 있다(그때 패널은 Warning 뒤 명령 키·명령 항목 없이 돈다).
+    EditorCommands* commands = nullptr;
+    // 셸 알림 서비스다(27장 STD93 — 셸 모듈 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험
+    // 패널).
+    EditorNotifications* notifications = nullptr;
+    // 셸 에셋 브라우저 연결이다(29장 ST6b3d 세부 5 — Asset Browser가 걸고 Inspector가 선택을
+    // 읽는다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
+    ShellAssetBrowsing* assetBrowsing = nullptr;
 };
 
 } // namespace rocks::editor

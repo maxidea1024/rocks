@@ -15,7 +15,7 @@ Result<void> JsonPathBuilder::SetKey(NamePool* names, Allocator& allocator,
                                      const FieldValue& key) noexcept {
     ClearSelector();
     Array<uint8> wire(allocator);
-    if (auto made = AppendValueKeyWire(names, allocator, key, wire); !made) {
+    if (auto made = AppendValuePathKey(names, allocator, key, wire); !made) {
         return made;
     }
 

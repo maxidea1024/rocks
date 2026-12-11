@@ -46,11 +46,23 @@ struct DeferredLightingRecord {
 } // namespace
 
 Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
-                                  const SharedConstantSlotTable& slots,
+                                  const SharedConstantSlotTable& slots, bool clearCoatBottomNormal,
                                   DeferredLightingShaders& out) noexcept {
-    auto pixel = shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType);
+    // Deferred를 쿠킹하지 않은 집합은 기본 퍼뮤테이션도 없다(NotFound — 로그 없음).
+    if (auto present = shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType);
+        !present) {
+        return Result<void>::Failure(present.Error());
+    }
+
+    const uint32 permutation = clearCoatBottomNormal ? DeferredLightingClearCoatBottomNormal : 0u;
+    auto pixel =
+        shaders.FindEntry(DeferredLightingPixelType.hash, shader::NoVertexInputType, permutation);
     if (!pixel) {
-        return Result<void>::Failure(pixel.Error());
+        Log::Error(LogRenderer,
+                   "Renderer deferred lighting needs the DeferredLightingPixel permutation "
+                   "CLEAR_COAT_BOTTOM_NORMAL={Value} in the engine shader set: {Error}",
+                   permutation, ErrorCodeName(pixel.Error()));
+        return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
     auto vertex = shaders.FindEntry(FullscreenTriangleVertexType.hash, shader::NoVertexInputType);
@@ -127,6 +139,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     parameters->gbufferA.texture = inputs.gbufferA;
     parameters->gbufferB.texture = inputs.gbufferB;
     parameters->gbufferC.texture = inputs.gbufferC;
+    parameters->gbufferD.texture = inputs.gbufferD;
     parameters->screenAmbientOcclusion.texture = inputs.screenAmbientOcclusion;
     parameters->forwardLight.lightData.view = inputs.lightData;
     parameters->forwardLight.lightGrid.view = inputs.lightGrid;
@@ -141,6 +154,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
     // Forward+ 화면 AO 칸은 읽지 않는다(Deferred는 screenAmbientOcclusion — 이미 읽는 자원을
     // 묶는다).
     parameters->forwardLight.indirectOcclusion.texture = inputs.screenAmbientOcclusion;
+    parameters->forwardLight.subsurfaceProfileAtlas.texture = inputs.subsurfaceProfileAtlas;
 
     GraphColorTarget color;
     color.texture = inputs.sceneColor;
@@ -151,6 +165,7 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.gbufferA, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferB, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.gbufferC, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.gbufferD, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.screenAmbientOcclusion, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightData, graphics::ResourceAccess::SrvGraphics)
         .BufferView(inputs.lightGrid, graphics::ResourceAccess::SrvGraphics)
@@ -158,7 +173,8 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
         .Texture(inputs.skyLightCube, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.skyIrradiance, graphics::ResourceAccess::SrvGraphics)
         .Texture(inputs.reflectionCubeArray, graphics::ResourceAccess::SrvGraphics)
-        .Texture(inputs.preintegratedGf, graphics::ResourceAccess::SrvGraphics);
+        .Texture(inputs.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
+        .Texture(inputs.subsurfaceProfileAtlas, graphics::ResourceAccess::SrvGraphics);
 
     DeferredLightingRecord record{
         *inputs.bindings,
@@ -195,6 +211,26 @@ Result<void> AddDeferredLightingPass(RenderGraph& graph, PipelineCache& cache, S
             DrawFullscreenTriangle(commands);
         });
     return added ? Result<void>::Success() : Result<void>::Failure(added.Error());
+}
+
+Result<GraphTexture> CreateGBufferDEmptyTexture(RenderGraph& graph) noexcept {
+    graphics::TextureDesc desc;
+    desc.width = 1;
+    desc.height = 1;
+    desc.format = RendererGBufferDFormat;
+    desc.usage = graphics::TextureUsage::Sampled;
+    auto texture = graph.CreateTexture(desc, "GBufferDEmpty");
+    if (!texture) {
+        return texture;
+    }
+
+    const uint8 zero[4] = {0, 0, 0, 0};
+    if (auto uploaded = graph.UploadTexture(texture.Value(), 0, Span<const uint8>(zero, 4));
+        !uploaded) {
+        return Result<GraphTexture>::Failure(uploaded.Error());
+    }
+
+    return texture;
 }
 
 } // namespace rocks::render

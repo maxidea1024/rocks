@@ -42,6 +42,26 @@ TEST(MathUtility_ClampLerpSignContracts) {
     CHECK(!math::IsNearlyEqual(1.0f, NaNF, 1.0f));
 }
 
+TEST(MathUtility_IntegerMinMaxClampAbsSign) {
+    // 정수도 받는다(UE TGenericPlatformMath 템플릿과 같다 — CoreDetailedSpec G01).
+    static_assert(math::Min(3, -2) == -2 && math::Max(3, -2) == 3);
+    static_assert(math::Max<uint32>(1, 0u) == 1u && math::Min<uint64>(7, 9) == 7u);
+    static_assert(math::Clamp(15, 0, 10) == 10 && math::Clamp(-4, 0, 10) == 0);
+    static_assert(math::Clamp<uint8>(200, 10, 100) == 100);
+    static_assert(math::Abs(-7) == 7 && math::Abs(int64{-9000000000}) == 9000000000);
+    static_assert(math::Sign(-5) == -1 && math::Sign(0) == 0 && math::Sign(int16{12}) == 1);
+    static_assert(math::Square(-12) == 144);
+    CHECK(math::Abs(NumericLimits<int32>::Min() + 1) == NumericLimits<int32>::Max());
+    CHECK(math::Max(NumericLimits<int64>::Min(), NumericLimits<int64>::Max()) ==
+          NumericLimits<int64>::Max());
+    // bool과 부호 없는 Abs·Sign은 받지 않는다.
+    static_assert(!math::IsScalarV<bool>);
+    static_assert(!math::IsSignedScalarV<uint32> && math::IsSignedScalarV<int8>);
+    // 부동소수는 그대로 PlatformMath 규칙이다(NaN이면 b).
+    CHECK(math::Max(NaNF, 1.0f) == 1.0f);
+    CHECK(math::IsNaN(math::Max(1.0f, NaNF)));
+}
+
 TEST(MathUtility_UnwindRadiansRange) {
     const double inputs[] = {0.0,
                              3.5,

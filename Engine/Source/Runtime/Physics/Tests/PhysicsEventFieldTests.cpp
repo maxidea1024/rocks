@@ -24,11 +24,12 @@ constexpr double OverlappingChildOffset = 5.0;
 constexpr int MaxFallSteps = 90;
 constexpr int MaxEntries = 32;
 constexpr double NormalTolerance = 1.0e-6;
-// HitResult의 리플렉션 값 칸 수다(component·actor는 NATIVE, physicalMaterial·surfaceType은 PH7b3).
-constexpr usize HitResultReflectedFields = 15;
+// HitResult의 리플렉션 값 칸 수다(component·actor는 NATIVE, physicalMaterial·surfaceType은 PH7b3,
+// item·boneName·myItem·myBoneName은 PH9c).
+constexpr usize HitResultReflectedFields = 19;
 // PrimitiveComponent의 이벤트 필드 수다(hit·overlap 셋 — PH4e, 깨움·잠듦·물리 상태 셋 — PH5d,
-// SceneComponent physicsVolumeChanged — EngineRuntime 35.14절).
-constexpr usize PrimitiveComponentEvents = 7;
+// SceneComponent physicsVolumeChanged — EngineRuntime 35.14절, 접촉 쌍 시작·끝 둘 — PH10).
+constexpr usize PrimitiveComponentEvents = 9;
 
 // 기록 종류다.
 enum class EntryKind : uint8 {
@@ -40,7 +41,11 @@ enum class EntryKind : uint8 {
     ActorEnded,
     ComponentHit,
     ComponentBegan,
-    ComponentEnded
+    ComponentEnded,
+    // World 외부 물리 관찰자 통지(ScriptRuntime 15장 19.9절 f3-D4 — 발행자는 myComponent).
+    ExternalBegan,
+    ExternalEnded,
+    ExternalHit
 };
 
 // 기록 하나다: 발행자(Actor hook·Actor 이벤트는 Actor, 컴포넌트 이벤트는 컴포넌트)와 인자.
@@ -262,6 +267,21 @@ struct EventWorld {
 
 } // namespace
 
+// 외부 물리 관찰자다: 통지를 기록에 넣는다(myComponent가 발행자).
+void RecordExternal(void*, const ExternalPhysicsNotice& notice) noexcept {
+    const EntryKind kind =
+        notice.kind == ExternalPhysicsNoticeKind::OverlapBegin ? EntryKind::ExternalBegan
+        : notice.kind == ExternalPhysicsNoticeKind::OverlapEnd ? EntryKind::ExternalEnded
+                                                               : EntryKind::ExternalHit;
+    Log::Add({kind,
+              notice.myComponent,
+              notice.otherActor,
+              notice.otherComponent,
+              false,
+              {},
+              notice.hit});
+}
+
 // 막는 sweep hit: 한쪽마다 OnHit → actorHit → componentHit, 자기 쪽 → 상대 쪽(뒤집은 법선)이다.
 // sweep hit의 충격량은 0이다(UE InternalDispatchBlockingHit).
 TEST(PhysicsEventField_SweepHitOrderAndArguments) {
@@ -367,6 +387,68 @@ TEST(PhysicsEventField_SweepOverlapOrderAndSweepResult) {
     CHECK(Near(entries[1].hit.impactNormal.x, -entries[0].hit.impactNormal.x, NormalTolerance));
     CHECK(entries[4].otherActor == triggerActor);
     CHECK(entries[7].otherComponent == mover);
+}
+
+// World 외부 물리 관찰자(f3-D4): 컴포넌트 overlap 시작·끝 이벤트 바로 뒤에 같은 쪽 통지가 쌍의
+// 양쪽마다 한 번씩 나고(자기 → 상대), 막는 hit는 componentHit 바로 뒤에 값 복사한 hit와 함께 난다.
+// 관찰자를 끄면 통지가 없다.
+TEST(PhysicsEventField_ExternalObserverFollowsComponentEvents) {
+    EventWorld scene;
+    REQUIRE(scene.started);
+    World& world = *scene.fixture.world;
+    const ObjectHandle mover = scene.Box(0.0, false);
+    const ObjectHandle trigger = scene.Box(TriggerX, true);
+    REQUIRE(!mover.IsNull() && !trigger.IsNull());
+    scene.fixture.Step(1);
+    const ObjectHandle moverActor = scene.Owner(mover);
+    const ObjectHandle triggerActor = scene.Owner(trigger);
+    world.SetExternalPhysicsObserver(&RecordExternal, nullptr);
+    Log::Reset();
+
+    REQUIRE(scene.Sweep(mover, Vec3d(MoveDistance + TriggerX, 0.0, 0.0)));
+    REQUIRE(Log::count == 16);
+    CHECK(EventWorld::Is(0, EntryKind::ComponentBegan, mover));
+    CHECK(EventWorld::Is(1, EntryKind::ExternalBegan, mover));
+    CHECK(EventWorld::Is(2, EntryKind::ComponentBegan, trigger));
+    CHECK(EventWorld::Is(3, EntryKind::ExternalBegan, trigger));
+    CHECK(EventWorld::Is(8, EntryKind::ComponentEnded, mover));
+    CHECK(EventWorld::Is(9, EntryKind::ExternalEnded, mover));
+    CHECK(EventWorld::Is(10, EntryKind::ComponentEnded, trigger));
+    CHECK(EventWorld::Is(11, EntryKind::ExternalEnded, trigger));
+    const Entry* entries = Log::entries;
+    CHECK(entries[1].otherActor == triggerActor);
+    CHECK(entries[1].otherComponent == trigger);
+    CHECK(entries[3].otherActor == moverActor);
+    CHECK(entries[3].otherComponent == mover);
+    CHECK(entries[9].otherComponent == trigger);
+    CHECK(entries[11].otherActor == moverActor);
+
+    // 막는 hit: 쪽마다 componentHit 바로 뒤.
+    const ObjectHandle wall = scene.Box(MoveDistance + TriggerX + WallX, false);
+    REQUIRE(!wall.IsNull());
+    scene.fixture.Step(1);
+    const ObjectHandle wallActor = scene.Owner(wall);
+    Log::Reset();
+    REQUIRE(scene.Sweep(mover, Vec3d(MoveDistance, 0.0, 0.0)));
+    REQUIRE(Log::count == 8);
+    CHECK(EventWorld::Is(2, EntryKind::ComponentHit, mover));
+    CHECK(EventWorld::Is(3, EntryKind::ExternalHit, mover));
+    CHECK(EventWorld::Is(6, EntryKind::ComponentHit, wall));
+    CHECK(EventWorld::Is(7, EntryKind::ExternalHit, wall));
+    CHECK(entries[3].otherActor == wallActor);
+    CHECK(entries[3].hit.blockingHit);
+    CHECK(entries[3].hit.component == wall);
+    CHECK(Near(entries[7].hit.impactNormal.x, entries[6].hit.impactNormal.x, NormalTolerance));
+
+    // 끄면 통지가 없다.
+    world.SetExternalPhysicsObserver(nullptr, nullptr);
+    Log::Reset();
+    REQUIRE(scene.Sweep(mover, Vec3d(-MoveDistance - TriggerX, 0.0, 0.0)));
+    for (int index = 0; index < Log::count && index < MaxEntries; ++index) {
+        CHECK(Log::entries[index].kind != EntryKind::ExternalBegan);
+        CHECK(Log::entries[index].kind != EntryKind::ExternalEnded);
+        CHECK(Log::entries[index].kind != EntryKind::ExternalHit);
+    }
 }
 
 // sweep 없이 자리에 놓아 겹치면 fromSweep 거짓, sweepResult는 상대 컴포넌트·Actor만 채운 hit이고

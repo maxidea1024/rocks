@@ -5,19 +5,21 @@
 #include "AssetBrowserAssetRow.h"
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserDragOperation.h"
+#include "AssetBrowserImportDialog.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <Localization/Loc.h>
+#include <EditorFramework/Commands/CommandMenuItems.h>
+#include <EditorFramework/Commands/EditorCommands.h>
+#include <EditorFramework/Commands/GenericCommandIds.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/KeyEvent.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Controls/SearchBox.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Lists/TileView.h>
-#include <UiFramework/Menus/MenuBuilder.h>
-#include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // Asset Browser 본체의 조작 부분이다(Docs/Design/RocksStrata 22.5절 ST8a5b 2·3·4·5·7·8): 단축키,
@@ -26,12 +28,6 @@ namespace rocks::editor {
 
 namespace {
 
-constexpr TextLiteral RenameMenuText = Loc("AssetBrowser.Menu.Rename", "Rename");
-constexpr TextLiteral DuplicateMenuText = Loc("AssetBrowser.Menu.Duplicate", "Duplicate");
-constexpr TextLiteral DeleteMenuText = Loc("AssetBrowser.Menu.Delete", "Delete");
-constexpr TextLiteral ShowInFolderMenuText =
-    Loc("AssetBrowser.Menu.ShowInFolder", "Show in Folder");
-constexpr TextLiteral CopyPathMenuText = Loc("AssetBrowser.Menu.CopyPath", "Copy Path");
 // 배치되지 않은 본체를 self-test가 배치할 크기다(행이 생기게).
 constexpr Vec2 SelfTestArrangeSize{960, 640};
 
@@ -41,10 +37,6 @@ void WarnStart(const Result<void>& started, StringView action) noexcept {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not start to {Action} ({Error})",
                      action, ErrorCodeName(started.Error()));
     }
-}
-
-Delegate<bool()> Enabled(bool enabled) noexcept {
-    return Delegate<bool()>::CreateLambda([enabled]() noexcept { return enabled; });
 }
 
 } // namespace
@@ -59,9 +51,14 @@ Result<void> AssetBrowserView::BuildActions() noexcept {
 
     auto actions = SharedPtr<AssetBrowserActions>::TryMake(allocator_, allocator_, session_,
                                                            *prompter.Value());
-    if (!actions) {
-        return Result<void>::Failure(actions.Error());
+    auto dialog = SharedPtr<AssetBrowserImportDialog>::TryMake(
+        allocator_, allocator_, session_.Importers(), types_, texts_);
+    if (!actions || !dialog) {
+        return Result<void>::Failure(!actions ? actions.Error() : dialog.Error());
     }
+
+    dialog.Value()->SetOnPicked(AssetBrowserImportDialog::PickedCallback::CreateRaw(
+        this, &AssetBrowserView::OnFilesPicked));
 
     menu.Value()->SetMenuFactory(
         ui::MenuAnchor::MenuFactory::CreateRaw(this, &AssetBrowserView::MakeContextMenu));
@@ -72,6 +69,7 @@ Result<void> AssetBrowserView::BuildActions() noexcept {
     contextMenu_ = menu.Value();
     prompter_ = prompter.Value();
     actions_ = actions.Value();
+    importDialog_ = dialog.Value();
     // 자산 보기 행 끌기다(22.5절 ST8a5c 1 — 두 보기 모두).
     ui::ListView* views[] = {tiles_.Get(), list_.Get()};
     for (ui::ListView* view : views) {
@@ -103,6 +101,13 @@ AssetBrowserMenuState AssetBrowserView::MenuState() const noexcept {
 
     // 폴더 삭제·복제는 ST8a에 없다(STD48). 마운트 뿌리 카드는 이름을 바꾸지 않는다.
     AssetBrowserMenuState state{.rename = false, .duplicate = assets, .remove = assets};
+    // 재임포트는 고른 에셋이 모두 소유 기록일 때다(23.5절 세부 4 — 색인 요약).
+    state.reimport = assets && session_.CanImport();
+    for (usize at = 0; state.reimport && at < keys.Size(); ++at) {
+        state.reimport = IsImportOwned(PathOfKey(keys[at]));
+    }
+
+    state.reimportWithFile = state.reimport && keys.Size() == 1;
     if (keys.Size() == 1) {
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(keys[0]);
         state.rename = !entry.folder || model_.Folder(entry.index)->parent != AssetBrowserNoFolder;
@@ -397,6 +402,8 @@ void AssetBrowserView::ShowInFolder(uint64 key) noexcept {
         RefreshAssets(false);
     }
 
+    // 찾아간 항목만 고른다(UE SyncToItems — 같은 폴더에 남은 이전 선택을 지운다).
+    view->ClearSelection();
     if (auto selected = view->SetItemSelection(key, true); !selected) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not select item {Key} ({Error})",
                      key, ErrorCodeName(selected.Error()));
@@ -419,104 +426,87 @@ void AssetBrowserView::CopyPath(uint64 key) noexcept {
     }
 }
 
-Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
-    auto context = ui::MenuContext::ForElement(allocator_, *this, shaper_, *contextMenu_);
-    if (!context) {
-        return Result<SharedPtr<ui::Element>>::Failure(context.Error());
-    }
-
-    AssetBrowserView* self = this;
-    const uint32 user = menuUser_;
-    const uint64 key = menuKey_;
-    const bool idle = actions_ && !actions_->IsBusy();
-    ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
-    menu.BeginSection();
-    if (key == 0) {
-        // 빈 자리: 되돌리기 두 항목이다(대상 기록 이름 — 22.5절 ST8a5b 5).
-        const AssetOperationHistory& history = session_.History();
-        menu.AddEntry(
-            AssetBrowserActions::HistoryLabel(allocator_, history.PeekUndo(), true),
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->UndoChange(); }),
-             .canExecute = Enabled(idle && history.CanUndo())},
-            ui::KeyChord{.key = input::Key::Z, .control = true});
-        menu.AddEntry(
-            AssetBrowserActions::HistoryLabel(allocator_, history.PeekRedo(), false),
-            {.execute = Delegate<void()>::CreateLambda([self]() noexcept { self->RedoChange(); }),
-             .canExecute = Enabled(idle && history.CanRedo())},
-            ui::KeyChord{.key = input::Key::Y, .control = true});
-    } else {
-        const AssetBrowserMenuState state = MenuState();
-        menu.AddEntry(RenameMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->BeginRename(user); }),
-                       .canExecute = Enabled(state.rename)},
-                      ui::KeyChord{.key = input::Key::F2});
-        menu.AddEntry(DuplicateMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->DuplicateSelection(user); }),
-                       .canExecute = Enabled(state.duplicate)},
-                      ui::KeyChord{.key = input::Key::D, .control = true});
-        menu.AddEntry(DeleteMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self]() noexcept { self->DeleteSelection(); }),
-                       .canExecute = Enabled(state.remove)},
-                      ui::KeyChord{.key = input::Key::Delete});
-        menu.AddSeparator();
-        menu.AddEntry(ShowInFolderMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, key]() noexcept { self->ShowInFolder(key); })});
-        menu.AddEntry(CopyPathMenuText, {.execute = Delegate<void()>::CreateLambda(
-                                             [self, key]() noexcept { self->CopyPath(key); })});
-    }
-
-    auto panel = menu.MakePanel();
-    return panel ? Result<SharedPtr<ui::Element>>::Success(panel.Value())
-                 : Result<SharedPtr<ui::Element>>::Failure(panel.Error());
-}
-
 Result<void> AssetBrowserView::OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept {
     menuKey_ = key;
     menuUser_ = user;
     return contextMenu_->OpenAt(local, user, ui::FocusCause::Pointer);
 }
 
-ui::KeyReply AssetBrowserView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
-    if (key.input.type != input::InputEventType::KeyDown) {
-        return Element::OnKeyEvent(key);
+Result<void> AssetBrowserView::BuildCommands() noexcept {
+    const ui::CommandSet* generic =
+        shellCommands_ != nullptr ? shellCommands_->FindSet(GenericCommandSetName) : nullptr;
+    if (generic == nullptr) {
+        // 목록 없이 간다 — 편집 키가 빠지고 메뉴 단축키 표시가 빈다(26.5절 4).
+        Log::Warning(LogAssetBrowser, "The Asset Browser has no Generic command set; its edit "
+                                      "shortcuts are unavailable");
+        return Result<void>::Success();
     }
 
-    // 명령 키는 Ctrl·Cmd 둘 다 받는다(UiToolkit 22.7a절). 편집 중인 글자 상자가 먼저 받는다.
-    const bool command = key.chord.control || key.chord.super;
-    switch (key.input.key) {
-    case input::Key::F2:
-        BeginRename(key.user);
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, *generic,
+                                                    shellCommands_->Bindings());
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    // Rename·Duplicate·Delete는 메뉴와 같은 뷰 상태로 켜진다. Undo·Redo는 동작 객체가 있으면 늘
+    // 켜진다 — 에셋 기록이 비어도 키를 먹어 레벨 기록부(창 목록)로 넘기지 않는다(26.5절 4).
+    AssetBrowserView* self = this;
+    struct Mapping {
+        Guid id;
+        ui::CommandAction action;
+    };
+    Mapping mappings[] = {
+        {.id = GenericRenameCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->BeginRename(self->CommandUser()); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->MenuState().rename; })}},
+        {.id = GenericDuplicateCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->DuplicateSelection(self->CommandUser()); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->MenuState().duplicate; })}},
+        {.id = GenericDeleteCommand,
+         .action = {.execute = Delegate<void()>::CreateLambda(
+                        [self]() noexcept { self->DeleteSelection(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return self->MenuState().remove; })}},
+        {.id = GenericUndoCommand,
+         .action = {.execute =
+                        Delegate<void()>::CreateLambda([self]() noexcept { self->UndoChange(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return static_cast<bool>(self->actions_); })}},
+        {.id = GenericRedoCommand,
+         .action = {.execute =
+                        Delegate<void()>::CreateLambda([self]() noexcept { self->RedoChange(); }),
+                    .canExecute = Delegate<bool()>::CreateLambda(
+                        [self]() noexcept { return static_cast<bool>(self->actions_); })}}};
+    for (Mapping& mapping : mappings) {
+        if (auto mapped = list.Value()->Map(mapping.id, Move(mapping.action)); !mapped) {
+            return mapped;
+        }
+    }
+
+    commands_ = Move(list.Value());
+    return Result<void>::Success();
+}
+
+uint32 AssetBrowserView::CommandUser() const noexcept {
+    const ui::Application* application = ui::Application::Find(*this);
+    return application != nullptr ? application->LastInputUser() : 0;
+}
+
+ui::KeyChord AssetBrowserView::ShortcutOf(Guid id) const noexcept {
+    return commands_ ? CommandShortcut(*commands_, id) : ui::KeyChord{};
+}
+
+ui::KeyReply AssetBrowserView::OnKeyEvent(const ui::KeyEvent& key) noexcept {
+    // 범위 목록에 묻는다 — 바인딩이 키를 정하고(Mac Cmd도 Process가 받는다), 켜지지 않은 명령은
+    // 키를 위로 넘긴다. 편집 중인 글자 상자가 먼저 받는다(UE SAssetView::OnKeyDown
+    // ProcessCommandBindings, 26장 STD88).
+    if (key.input.type == input::InputEventType::KeyDown && commands_ &&
+        commands_->Process(key.chord, key.input.repeat)) {
         return ui::KeyReply::Handled();
-    case input::Key::Delete:
-        DeleteSelection();
-        return ui::KeyReply::Handled();
-    case input::Key::D:
-        if (command) {
-            DuplicateSelection(key.user);
-            return ui::KeyReply::Handled();
-        }
-
-        break;
-    case input::Key::Z:
-        if (command) {
-            key.chord.shift ? RedoChange() : UndoChange();
-            return ui::KeyReply::Handled();
-        }
-
-        break;
-    case input::Key::Y:
-        if (command) {
-            RedoChange();
-            return ui::KeyReply::Handled();
-        }
-
-        break;
-    default:
-        break;
     }
 
     return Element::OnKeyEvent(key);
@@ -642,7 +632,11 @@ bool AssetBrowserView::CheckActions() noexcept {
                "leaving a folder clears the drag verdict");
     }
 
-    BeginRename(0);
+    // 바인딩의 지금 Rename chord를 범위 목록에 Process한다(26장 STD88 — 재지정이 먹는 경로).
+    expect(commands_ && commands_->Process(ShortcutOf(GenericRenameCommand), false),
+           "the Rename chord runs the Asset Browser Rename command");
+    expect(ShortcutOf(GenericDeleteCommand).key == input::Key::Delete,
+           "the Asset Browser menu shows the Delete binding");
     const ui::Geometry placed = GetGeometry();
     const ui::Geometry geometry =
         placed.size.x > 0 && placed.size.y > 0

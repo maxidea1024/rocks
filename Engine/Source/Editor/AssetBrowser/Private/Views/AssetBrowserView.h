@@ -1,12 +1,17 @@
 #pragma once
 
 #include "../Model/AssetBrowserModel.h"
+#include "AssetBrowserFileDialogPurpose.h"
 
+#include <Base/Guid.h>
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <EditorFramework/Shell/AssetBrowsingProvider.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/TextContext.h>
 #include <UiCore/Element.h>
+#include <UiCore/KeyChord.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
 
@@ -20,9 +25,12 @@ namespace rocks::ui {
 
 class Breadcrumb;
 class Button;
+class CommandList;
 class HeaderRow;
 class ListView;
 class MenuAnchor;
+class MenuBuilder;
+class OsFileDragOperation;
 class ScrollView;
 class SearchBox;
 class Splitter;
@@ -41,8 +49,14 @@ class AssetBrowserAssetRow;
 class AssetBrowserAssetSource;
 class AssetBrowserDialogPrompter;
 class AssetBrowserFolderSource;
+class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
+class AssetOpenRegistry;
 class EditorAssetSession;
+class EditorCommands;
+class MenuRegistry;
+enum class AssetBrowserMenuSection : uint8;
+class ShellAssetBrowsing;
 class ShellAssetEvents;
 struct AssetBrowserActionResult;
 
@@ -55,10 +69,14 @@ inline constexpr usize AssetBrowserPathColumn = 2;
 inline constexpr uint32 AssetBrowserRevealMaxArranges = 3;
 
 // 항목 문맥 메뉴 항목의 켜짐이다(22.5절 ST8a5b 8 — 메뉴와 self-test가 같이 본다).
+// reimport·reimportWithFile은 23.5절 세부 4(고른 것이 모두 /Game 소유 기록 에셋 — 하나만이면 새
+// 파일로도).
 struct AssetBrowserMenuState {
     bool rename = false;
     bool duplicate = false;
     bool remove = false;
+    bool reimport = false;
+    bool reimportWithFile = false;
 };
 
 // Asset Browser 본체다(Docs/Design/RocksStrata 22.5절 ST8a4 — 견본 BrowserView를 옮김, UE
@@ -70,15 +88,65 @@ struct AssetBrowserMenuState {
 //
 // 수명: session·events·types는 이 본체보다 오래 산다(셸이 독 영역·등록부·창 집합보다 먼저 만든다
 // — PanelContext). 소멸자가 구독을 푼다. UI 스레드 전용이다.
-class AssetBrowserView final : public ui::Element {
+class AssetBrowserView final : public ui::Element, public AssetBrowsingProvider {
     ROCKS_UI_ELEMENT(AssetBrowserView, ui::Element)
 
 public:
+    // 메뉴 채우기 문맥 객체 형식 표지다(MenuFillContext::Find<AssetBrowserView>).
+    static constexpr StringView MenuContextName = "AssetBrowserView";
+
     // texts는 문구를 푸는 셸 문맥이다(사본을 쥔다 — 경로 막대처럼 글자를 받는 부품용).
     AssetBrowserView(Allocator& allocator, EditorAssetSession& session, ShellAssetEvents& events,
                      TypeRegistry* types, SharedPtr<ui::TextShaper> shaper,
                      const TextContextSnapshot& texts) noexcept;
     ~AssetBrowserView() noexcept override;
+
+    // 에셋 두 번 누르기가 쓰는 여는 쪽 등록부다(24.5절 세부 9 — 셸 PanelContext::openers, 이
+    // 부품보다 오래 산다). null이면 에셋 두 번 누르기가 Info만 남긴다.
+    void SetOpeners(AssetOpenRegistry* openers) noexcept {
+        openers_ = openers;
+    }
+
+    // 문맥 메뉴를 채울 메뉴 등록부다(셸 PanelContext::menus — 이 부품보다 오래 산다). null이면 문맥
+    // 메뉴가 열리지 않는다(Warning).
+    void SetMenus(MenuRegistry* menus) noexcept {
+        menus_ = menus;
+    }
+
+    // 범위 명령 목록을 만들 셸 명령 등록부다(셸 PanelContext::commands — 이 부품보다 오래 산다,
+    // Initialize 전에 준다). null이거나 Generic 셋이 없으면 Initialize가 Warning 뒤 목록 없이
+    // 간다(Rename·Duplicate·Delete·Undo·Redo 키가 빠지고 메뉴 단축키 표시가 빈다 — 26장 STD88).
+    void SetCommands(EditorCommands* commands) noexcept {
+        shellCommands_ = commands;
+    }
+
+    // 셸 에셋 브라우저 연결에 이 보기를 건다(29장 ST6b3d 세부 5 — 셸 PanelContext::assetBrowsing,
+    // 이 부품보다 오래 산다, 소멸자가 뗀다). null이면 걸지 않는다. 이미 다른 보기가 걸려 있으면
+    // Warning 뒤 걸지 않는다.
+    void SetBrowsing(ShellAssetBrowsing* browsing) noexcept;
+
+    // AssetBrowsingProvider다(29장 ST6b3d 세부 5): 고른 에셋(폴더 빼고 보기 순서)과 에셋 보이기
+    // (색인 id → 경로 → 목록 키 → Show in Folder, 목록에 없으면 모델을 다시 만든 뒤 한 번 더).
+    Result<void> SelectedAssets(Array<AssetId>& out) noexcept override;
+    Result<void> ShowAsset(AssetId asset) noexcept override;
+
+    // 범위 명령 목록이다(없을 수 있다 — self-test·메뉴 단축키 표시).
+    const ui::CommandList* Commands() const noexcept {
+        return commands_.Get();
+    }
+
+    // 문맥 메뉴 묶음 하나를 채운다(등록부 동적 묶음이 부른다 — 25장 STD82). 메뉴를 연 항목·
+    // 사용자·지금 고른 것·기록을 따른다.
+    void FillMenuSection(AssetBrowserMenuSection section, ui::MenuBuilder& menu) noexcept;
+
+    // 에셋 하나를 그 타입의 여는 쪽으로 연다(두 번 누르기 — 24.5절 세부 9). 여는 쪽이 없으면 Info
+    // "No editor is registered for '<타입>'"이고, 여는 쪽의 실패는 여는 쪽이 알린다(Info로 남긴다).
+    void OpenAsset(uint32 item) noexcept;
+    // key(폴더 카드 — 0이면 지금 폴더) 안에 빈 레벨을 만들고 고른 뒤 이름 편집을 시작한다("New
+    // Level" — 24장 STD68). 켜짐은 임포트와 같다(CanImportInto). 켜지지 않았으면 아무것도 하지
+    // 않는다.
+    bool CanCreateLevelAt(uint64 key) const noexcept;
+    void CreateLevelAt(uint64 key, uint32 user) noexcept;
 
     // 부품을 만들고 알림을 구독한 뒤 첫 모델을 만들어 처음 폴더(프로젝트 /Game, 엔진 전용
     // /Engine)로 간다. 오류: 할당 실패, 빈 shaper InvalidArgument, 두 번 부르면 AlreadyExists(모델
@@ -86,8 +154,9 @@ public:
     Result<void> Initialize() noexcept;
 
     // 셸 self-test 검사다(22.4절 8·22.5절 ST8a4 12). 실패한 검사마다 Error 로그다. 처음 상태를
-    // 적어 두고 끝에 되돌린다.
-    bool SelfCheck() noexcept;
+    // 적어 두고 끝에 되돌린다(Show Engine Content는 켜고 검사한 뒤 되돌린다). context의
+    // scratchProject면 /Game 임포트 검사도 한다(23장 23.5절 세부 6 — 아니면 Info로 건너뜀).
+    bool SelfCheck(const PanelSelfCheckContext& context) noexcept;
 
     const AssetBrowserModel& Model() const noexcept {
         return model_;
@@ -165,15 +234,31 @@ public:
     void CommitRename(uint64 key, StringView name, ui::TextCommitReason reason) noexcept;
     // 지금 고른 것에 대한 항목 문맥 메뉴 켜짐이다.
     AssetBrowserMenuState MenuState() const noexcept;
+
+    // 임포트다(Docs/Design/RocksStrata 23.5절 세부 2–4). Import 단추·빈 자리 메뉴는 지금 폴더가
+    // `/Game` 마운트 아래이고 세션이 임포트할 수 있고 동작·대화상자가 쉬고 있을 때만 켜진다.
+    // OpenImportDialog·ReimportSelectionWithNewFile은 파일 열기 대화상자를 시스템 모달 task로
+    // 맡긴다(창 호스트가 이번 프레임 뒤에 연다 — STD59). 켜지지 않았으면 아무것도 하지 않는다.
+    bool CanImportHere() const noexcept;
+    void OpenImportDialog() noexcept;
+    void ReimportSelection() noexcept;
+    void ReimportSelectionWithNewFile() noexcept;
     // 끌어 옮기기 놓을 곳 판정이다(22.5절 ST8a5c 2 — 폴더 트리 행·폴더 카드가 부른다, key는 그
     // 행의 목록 부품 키). Asset Browser 끌기가 아니거나 에셋 위면 Unhandled, 옮길 수 없으면
     // Reject(All·자기 자신·자기 아래·지금 부모·다른 마운트, 동작 진행 중), 아니면 Accept다. 판정을
-    // 끌기 장식에도 보인다.
+    // 끌기 장식에도 보인다. OS 파일 끌기는 그 폴더로의 임포트 판정이다(23.5절 세부 5 — 에셋 위면
+    // Unhandled로 자산 판에 넘기고, 폴더면 자산 판 강조를 지운 뒤 DragFilesOver).
     ui::DragOverReply DragOverFolder(uint64 key, const ui::DragEvent& event) noexcept;
-    // 끌기가 놓을 곳 행을 나갔다(장식 판정을 지운다 — 다음 행 OnDragOver가 다시 정한다).
+    // 끌기가 놓을 곳 행을 나갔다(장식 판정·바닥줄 놓기 문구를 지운다 — 다음 OnDragOver가 다시
+    // 정한다).
     void LeaveFolder(const ui::DragEvent& event) noexcept;
-    // key 폴더에 놓는다(판정이 Accept면 MoveTo를 시작하고 참). 처리하지 않으면 거짓이다.
+    // key 폴더에 놓는다(판정이 Accept면 MoveTo·Import를 시작하고 참). 처리하지 않으면 거짓이다.
     bool DropOnFolder(uint64 key, const ui::DragEvent& event) noexcept;
+    // 자산 판(빈 자리·에셋 카드에서 올라온 것)의 놓을 곳이다(23.5절 세부 5): OS 파일 끌기만 지금
+    // 폴더로의 임포트로 판정·처리하고, 다른 끌기는 Unhandled·거짓이다.
+    ui::DragOverReply DragOverArea(const ui::DragEvent& event) noexcept;
+    void LeaveArea(const ui::DragEvent& event) noexcept;
+    bool DropOnArea(const ui::DragEvent& event) noexcept;
 
     ui::KeyReply OnKeyEvent(const ui::KeyEvent& key) noexcept override;
     ui::PointerReply OnPointerEvent(const ui::PointerEvent& event) noexcept override;
@@ -182,6 +267,13 @@ public:
 
 private:
     Result<void> BuildActions() noexcept;
+    // 범위 명령 목록을 만들어 Generic Rename·Duplicate·Delete·Undo·Redo를 매핑한다(Initialize —
+    // 26.5절 4).
+    Result<void> BuildCommands() noexcept;
+    // 명령을 부른 사용자다(Application::LastInputUser — 화면 트리 밖이면 0).
+    uint32 CommandUser() const noexcept;
+    // 범위 목록 바인딩의 표시 단축키다(목록이 없으면 빈 chord — STD89).
+    ui::KeyChord ShortcutOf(Guid id) const noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
     Result<void> OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept;
     AssetBrowserAssetRow* AssetRowFor(uint64 key) const noexcept;
@@ -210,8 +302,41 @@ private:
     void ShowInFolder(uint64 key) noexcept;
     void CopyPath(uint64 key) noexcept;
     bool CheckActions() noexcept;
+    // 문맥 메뉴 등록부 검사다(25장 25.6절 — 묶음 순서).
+    bool CheckContextMenus() noexcept;
+    // 셸 에셋 브라우저 연결 검사다(29장 ST6b3d 세부 5): 셸 서비스로 찾아가면 그 에셋이 골라지고
+    // SelectedAssets가 그 id를 돌려준다.
+    bool CheckBrowsing() noexcept;
+    // self-test 임포트 검사다(23.5절 세부 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 원본 TGA,
+    // OS 끌기 판정·놓기, undo·redo·reimport.
+    bool CheckImport() noexcept;
+    // self-test New Level 검사다(24.5절 세부 9 — self-test 프로젝트의 /Game을 바꾼다): 켜짐,
+    // 만들기· 이름 편집 표지, 레벨 형식 여는 쪽, undo.
+    bool CheckNewLevel() noexcept;
 
     Result<void> BuildToolbar() noexcept;
+    Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
+    // 지금 폴더가 임포트 대상이면 그 논리 경로, 아니면 빈 값이다.
+    StringView ImportFolderPath() const noexcept;
+    // folderPath(논리 경로)로 지금 임포트를 시작할 수 있는지다(`/Game` 아래, 세션 CanImport,
+    // 동작·대화상자 쉼).
+    bool CanImportInto(StringView folderPath) const noexcept;
+    // OS 파일 끌기를 folder로의 임포트로 판정한다(23.5절 세부 5): 임포트할 수 있고 받을 파일이
+    // 있으면(경로를 아직 모르면 파일 수 조건 없이) Accept, 아니면 Reject다. 바닥줄 놓기 문구도
+    // 맞춘다.
+    ui::DragOverReply DragFilesOver(uint32 folder, const ui::OsFileDragOperation& files) noexcept;
+    // OS 파일을 folder에 놓는다(다시 판정해 Accept면 놓은 파일 전부로 Import를 시작하고 참).
+    bool DropFiles(uint32 folder, const ui::DragEvent& event) noexcept;
+    // 바닥줄을 "Import N files"로 바꾼다(0이면 원래 문구 — 같은 값이면 하지 않는다).
+    void ShowDropFooter(usize count) noexcept;
+    // 두 자산 판의 놓을 곳 표시를 지운다(폴더 카드·트리 폴더 행이 받았다).
+    void ResetAreaDropHints() noexcept;
+    // path가 `/Game` 에셋이고 색인 요약상 소유 기록인지다.
+    bool IsImportOwned(StringView path) const noexcept;
+    void RequestFileDialog(AssetBrowserFileDialogPurpose purpose, StringView target) noexcept;
+    void OnFilesPicked(AssetBrowserFileDialogPurpose purpose, StringView target,
+                       const Result<bool>& chosen, Span<const String> files) noexcept;
+    void ShowDialogFailure(AssetBrowserFileDialogPurpose purpose, ErrorCode error) noexcept;
     Result<void> BuildSources() noexcept;
     Result<void> BuildAssetPanel() noexcept;
     Result<SharedPtr<ui::Button>> MakeIconButton(ui::VectorImageKey icon) noexcept;
@@ -240,6 +365,8 @@ private:
     EditorAssetSession& session_;
     ShellAssetEvents& events_;
     TypeRegistry* types_ = nullptr;
+    AssetOpenRegistry* openers_ = nullptr;
+    ShellAssetBrowsing* browsing_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     TextContextSnapshot texts_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(Initialize가 texts_로 푼다).
@@ -253,6 +380,7 @@ private:
     SharedPtr<AssetBrowserAssetSource> tileSource_;
     SharedPtr<AssetBrowserAssetSource> listSource_;
     SharedPtr<ui::VerticalStack> stack_;
+    SharedPtr<ui::Button> import_;
     SharedPtr<ui::Button> back_;
     SharedPtr<ui::Button> forward_;
     SharedPtr<ui::Breadcrumb> path_;
@@ -269,8 +397,13 @@ private:
     SharedPtr<ui::ListView> list_;
     SharedPtr<ui::TextLabel> footer_;
     SharedPtr<ui::MenuAnchor> contextMenu_;
+    MenuRegistry* menus_ = nullptr;
+    EditorCommands* shellCommands_ = nullptr;
+    SharedPtr<ui::CommandList> commands_;
     SharedPtr<AssetBrowserDialogPrompter> prompter_;
     SharedPtr<AssetBrowserActions> actions_;
+    // 파일 열기 대화상자다(시스템 모달 task가 약하게 잡는다).
+    SharedPtr<AssetBrowserImportDialog> importDialog_;
     // 문맥 메뉴를 연 항목 키(빈 자리 0)와 사용자다.
     uint64 menuKey_ = 0;
     uint32 menuUser_ = 0;
@@ -304,6 +437,8 @@ private:
     // 바닥 줄이 말한 수다(self-test).
     usize footerCount_ = 0;
     usize footerSelected_ = 0;
+    // 바닥줄이 말하는 OS 끌기 받을 파일 수다(0이면 원래 문구).
+    usize footerDrop_ = 0;
     uint64 subscription_ = 0;
     bool initialized_ = false;
 };

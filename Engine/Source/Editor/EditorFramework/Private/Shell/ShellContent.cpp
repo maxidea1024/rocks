@@ -4,22 +4,29 @@
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Localization/TextContext.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiCore/Styles/MenuStyle.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
-#include <UiFramework/Menus/MenuContext.h>
+#include <UiFramework/Notifications/NotificationList.h>
 
 namespace rocks::editor {
 
 namespace {
 
-// 셸이 쓰는 모듈 이름(패널 소유자)이다.
-constexpr StringView ShellModuleName = "EditorFramework";
+// 루트 Overlay 층이다(셸 내용 위에 알림 목록 — 27장 STD92).
+constexpr int32 ShellContentLayer = 0;
+constexpr int32 ShellNotificationLayer = 1;
 // 기본 배치에서 아래 Output Log가 차지하는 높이 비율이다.
 constexpr float ShellLogPanelShare = 0.3f;
+// 진행 펼침 목록의 작업 사이 간격이다(UE SStatusBarProgressArea 목록 줄 사이 여백).
+constexpr float StatusBarProgressListRowSpacing = 8.0f;
 
 // StrataStyle 값을 찾는다(부모 EditorStyle까지). 없으면 계약 위반이라 Error와 NotFound다.
 template <typename T>
@@ -34,32 +41,33 @@ Result<T> FindShellStyle(const ShellResources& resources, StringView key) noexce
     return Result<T>::Success(*found);
 }
 
-// text 레이블을 만들어 여백 Frame에 담는다. labelOut을 주면 레이블을 돌려준다(self-test 표본 영역).
-Result<SharedPtr<ui::Frame>>
-MakeFramedLabel(Allocator& allocator, const PanelLabelFactory& makeLabel, StringView text,
-                const ui::Brush& brush, Vec4 padding,
-                SharedPtr<ui::TextLabel>* labelOut = nullptr) noexcept {
-    auto label = makeLabel.Execute(text, ui::FontStyle{});
-    if (!label) {
-        return Result<SharedPtr<ui::Frame>>::Failure(label.Error());
-    }
-
-    if (labelOut != nullptr) {
-        *labelOut = label.Value();
-    }
-
+// content를 여백 Frame에 담는다.
+Result<SharedPtr<ui::Frame>> MakeFrame(Allocator& allocator, SharedPtr<ui::Element> content,
+                                       const ui::Brush& brush, Vec4 padding) noexcept {
     auto frame = SharedPtr<ui::Frame>::TryMake(allocator, allocator);
     if (!frame) {
         return frame;
     }
 
     if (auto built = frame.Value()->Construct(
-            {.content = label.Value(), .brush = brush, .padding = padding});
+            {.content = Move(content), .brush = brush, .padding = padding});
         !built) {
         return Result<SharedPtr<ui::Frame>>::Failure(built.Error());
     }
 
     return frame;
+}
+
+// text 레이블을 만들어 여백 Frame에 담는다.
+Result<SharedPtr<ui::Frame>> MakeFramedLabel(Allocator& allocator,
+                                             const PanelLabelFactory& makeLabel, StringView text,
+                                             const ui::Brush& brush, Vec4 padding) noexcept {
+    auto label = makeLabel.Execute(text, ui::FontStyle{});
+    if (!label) {
+        return Result<SharedPtr<ui::Frame>>::Failure(label.Error());
+    }
+
+    return MakeFrame(allocator, label.Value(), brush, padding);
 }
 
 ui::Brush NoBrush() noexcept {
@@ -113,7 +121,8 @@ PanelContentFactory OutputLogPanel(ShellOutputLog& log) noexcept {
 } // namespace
 
 Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFactory& makeLabel,
-                                       const ShellResources& resources) noexcept {
+                                       const ShellResources& resources,
+                                       SharedPtr<ui::TextShaper> shaper) noexcept {
     ShellContent content;
     auto area = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
     if (!area) {
@@ -127,11 +136,87 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(ErrorCode::NotFound);
     }
 
-    auto status = MakeFramedLabel(allocator, makeLabel, resources.texts.Get(ShellText::StatusReady),
-                                  NoBrush(), statusPadding.Value(), &content.statusText);
+    auto progressWidth = FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressWidth);
+    auto progressBarHeight =
+        FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressBarHeight);
+    auto progressSpacing =
+        FindShellStyle<float>(resources, StrataStyleKeys::StatusBarProgressSpacing);
+    if (!progressWidth || !progressBarHeight || !progressSpacing) {
+        return Result<ShellContent>::Failure(ErrorCode::NotFound);
+    }
+
+    // 상태 표시줄 한 줄: 왼쪽 상태 글, 오른쪽 진행 영역(28장 STD100 — 보일 작업이 없으면 접힌다).
+    auto statusLabel =
+        makeLabel.Execute(resources.texts.Get(ShellText::StatusReady), ui::FontStyle{});
+    if (!statusLabel) {
+        return Result<ShellContent>::Failure(statusLabel.Error());
+    }
+
+    // 펼침 목록은 메뉴 패널 모양을 따른다(UE 진행 펼침 목록도 메뉴 바탕 — 28.5절 4).
+    auto windowBackground =
+        FindShellStyle<ui::StyleBrush>(resources, StrataStyleKeys::ProgressWindowBackground);
+    auto windowWidth = FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowWidth);
+    auto windowPadding = FindShellStyle<Vec4>(resources, StrataStyleKeys::ProgressWindowPadding);
+    auto windowMainBar =
+        FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowMainBarHeight);
+    auto windowSecondaryBar =
+        FindShellStyle<float>(resources, StrataStyleKeys::ProgressWindowSecondaryBarHeight);
+    if (!windowBackground || !windowWidth || !windowPadding || !windowMainBar ||
+        !windowSecondaryBar) {
+        return Result<ShellContent>::Failure(ErrorCode::NotFound);
+    }
+
+    content.progressWindowStyle =
+        ProgressWindowStyle{.background = windowBackground.Value(),
+                            .padding = windowPadding.Value(),
+                            .width = windowWidth.Value(),
+                            .mainBarHeight = windowMainBar.Value(),
+                            .secondaryBarHeight = windowSecondaryBar.Value()};
+    auto menuStyle = FindShellStyle<ui::MenuStyle>(resources, ui::MenuStyleName);
+    if (!menuStyle) {
+        return Result<ShellContent>::Failure(menuStyle.Error());
+    }
+
+    auto progress = SharedPtr<StatusBarProgressArea>::TryMake(allocator, allocator, shaper);
+    if (!progress) {
+        return Result<ShellContent>::Failure(progress.Error());
+    }
+
+    const StatusBarProgressListStyle listStyle{.background = menuStyle.Value().background,
+                                               .padding = menuStyle.Value().panelPadding,
+                                               .width = progressWidth.Value(),
+                                               .barHeight = progressBarHeight.Value(),
+                                               .rowSpacing = StatusBarProgressListRowSpacing};
+    if (auto built =
+            progress.Value()->Build({.width = progressWidth.Value(),
+                                     .barHeight = progressBarHeight.Value(),
+                                     .spacing = progressSpacing.Value()},
+                                    listStyle, resources.texts.Get(ShellText::ProgressCancel));
+        !built) {
+        return Result<ShellContent>::Failure(built.Error());
+    }
+
+    auto statusRow = SharedPtr<ui::HorizontalStack>::TryMake(allocator, allocator);
+    if (!statusRow) {
+        return Result<ShellContent>::Failure(statusRow.Error());
+    }
+
+    Result<void> rowAdded = statusRow.Value()->TryAddSlot(statusLabel.Value(), ui::Fill(1));
+    if (rowAdded) {
+        rowAdded = statusRow.Value()->TryAddSlot(progress.Value()->Root(), ui::Auto);
+    }
+
+    if (!rowAdded) {
+        return Result<ShellContent>::Failure(rowAdded.Error());
+    }
+
+    auto status = MakeFrame(allocator, statusRow.Value(), NoBrush(), statusPadding.Value());
     if (!status) {
         return Result<ShellContent>::Failure(status.Error());
     }
+
+    content.statusText = statusLabel.Value();
+    content.progress = progress.Value();
 
     // 테마를 따르는 바탕이다(테마가 바뀌면 다시 풀린다).
     if (auto styled = status.Value()->SetStyleBrush(statusBrush.Value()); !styled) {
@@ -152,9 +237,30 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(added.Error());
     }
 
+    // 알림 목록은 맨 위에 겹친다(27장 STD92 — 목록 자신은 입력을 받지 않는다).
+    const ui::Platform clipboard{.readClipboardText = &platform::ReadClipboardText,
+                                 .writeClipboardText = &platform::WriteClipboardText};
+    auto notifications =
+        SharedPtr<ui::NotificationList>::TryMake(allocator, allocator, Move(shaper), clipboard);
+    auto overlay = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    if (!notifications || !overlay) {
+        return Result<ShellContent>::Failure(!notifications ? notifications.Error()
+                                                            : overlay.Error());
+    }
+
+    added = overlay.Value()->TryAddSlot(stack.Value(), ShellContentLayer);
+    if (added) {
+        added = overlay.Value()->TryAddSlot(notifications.Value(), ShellNotificationLayer);
+    }
+
+    if (!added) {
+        return Result<ShellContent>::Failure(added.Error());
+    }
+
     content.area = area.Value();
     content.statusBar = status.Value();
-    content.root = stack.Value();
+    content.notifications = notifications.Value();
+    content.root = overlay.Value();
     return Result<ShellContent>::Success(Move(content));
 }
 
@@ -207,144 +313,6 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
     }
 
     return placed;
-}
-
-Result<SharedPtr<ui::MenuBar>> BuildShellMenu(Allocator& allocator, ui::Application& app,
-                                              platform::Window& window, PanelRegistry& panels,
-                                              ShellLayout& layout,
-                                              const PanelLabelFactory& makeLabel,
-                                              const ShellTexts& texts) noexcept {
-    const PanelLabelFactory* labels = &makeLabel;
-    auto context = SharedPtr<ui::MenuContext>::TryMake(
-        allocator, allocator, app,
-        // 셸 레이블 factory는 아직 StringView를 받는다(Docs/Design/Localization 9.2b절 LZ2b3 —
-        // LZ2c에서 Text). 넘기는 셸 문구는 셸 문맥으로 이미 푼 FromValue라 원문 문맥으로 풀어도
-        // 같은 글자다.
-        ui::MenuLabelFactory::CreateLambda(
-            [labels](const Text& text,
-                     const ui::FontStyle& font) noexcept -> Result<SharedPtr<ui::TextLabel>> {
-                auto resolved = ResolveText(text, TextContextSnapshot::Source());
-                if (!resolved) {
-                    Log::Error(LogEditorFramework, "Shell menu text could not be resolved: {Error}",
-                               ErrorCodeName(resolved.Error()));
-                    return Result<SharedPtr<ui::TextLabel>>::Failure(resolved.Error());
-                }
-
-                return labels->Execute(resolved.Value().value.View(), font);
-            }));
-    if (!context) {
-        return Result<SharedPtr<ui::MenuBar>>::Failure(context.Error());
-    }
-
-    auto bar = SharedPtr<ui::MenuBar>::TryMake(allocator, allocator, context.Value());
-    if (!bar) {
-        return bar;
-    }
-
-    platform::Window* owner = &window;
-    PanelRegistry* registry = &panels;
-    ShellLayout* layouts = &layout;
-    const ShellTexts* strings = &texts;
-    auto added = bar.Value()->AddMenu(
-        Text::FromValue(texts.Get(ShellText::MenuFile)),
-        ui::MenuFill::CreateLambda([owner,
-                                    strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-            menu.AddEntry(Text::FromValue(strings->Get(ShellText::FileExit)),
-                          {.execute = Delegate<void()>::CreateLambda(
-                               [owner]() noexcept { owner->RequestClose(); }),
-                           .toolTip = Text::FromValue(strings->Get(ShellText::FileExitToolTip))},
-                          {.key = input::Key::F4, .alt = true});
-            return Result<void>::Success();
-        }));
-    if (added) {
-        // Transaction 연결(ST4) 전이라 비활성이다.
-        added = bar.Value()->AddMenu(
-            Text::FromValue(texts.Get(ShellText::MenuEdit)),
-            ui::MenuFill::CreateLambda([strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                const auto disabled = []() noexcept {
-                    return Delegate<bool()>::CreateLambda([]() noexcept { return false; });
-                };
-                menu.AddEntry(Text::FromValue(strings->Get(ShellText::EditUndo)),
-                              {.canExecute = disabled()});
-                menu.AddEntry(Text::FromValue(strings->Get(ShellText::EditRedo)),
-                              {.canExecute = disabled()});
-                return Result<void>::Success();
-            }));
-    }
-
-    if (added) {
-        added = bar.Value()->AddMenu(
-            Text::FromValue(texts.Get(ShellText::MenuWindow)),
-            ui::MenuFill::CreateLambda([registry, layouts,
-                                        strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                // 패널 목록이다(열려 있으면 체크 표시 — UE Window 메뉴처럼 누르면 열고 앞으로).
-                for (usize index = 0; index < registry->Count(); ++index) {
-                    const StringView id = registry->IdAt(index);
-                    menu.AddEntry(
-                        Text::FromValue(registry->DisplayNameAt(index)),
-                        {.execute = Delegate<void()>::CreateLambda([registry, id]() noexcept {
-                             if (auto opened = registry->Open(id); !opened) {
-                                 Log::Warning(LogEditorFramework,
-                                              "Panel '{Panel}' could not be opened ({Error})", id,
-                                              ErrorCodeName(opened.Error()));
-                             }
-                         }),
-                         .isChecked = Delegate<bool()>::CreateLambda(
-                             [registry, id]() noexcept { return registry->IsOpen(id); }),
-                         .check = ui::MenuCheckKind::Check});
-                }
-
-                // 배치 저장·되돌리기다(20.4절 4 — 실패는 Warning, 실행을 멈추지 않는다).
-                menu.AddSeparator();
-                menu.AddEntry(
-                    Text::FromValue(strings->Get(ShellText::WindowSaveLayout)),
-                    {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {
-                         if (auto saved = layouts->Save(); !saved) {
-                             Log::Warning(LogEditorFramework,
-                                          "The panel layout could not be saved ({Error})",
-                                          ErrorCodeName(saved.Error()));
-                         }
-                     }),
-                     .canExecute = Delegate<bool()>::CreateLambda(
-                         [layouts]() noexcept { return layouts->CanSave(); }),
-                     .toolTip = Text::FromValue(strings->Get(ShellText::WindowSaveLayoutToolTip))});
-                menu.AddEntry(Text::FromValue(strings->Get(ShellText::WindowResetLayout)),
-                              {.execute = Delegate<void()>::CreateLambda([layouts]() noexcept {
-                                   if (auto reset = layouts->Reset(); !reset) {
-                                       Log::Warning(LogEditorFramework,
-                                                    "The panel layout could not be reset ({Error})",
-                                                    ErrorCodeName(reset.Error()));
-                                   }
-                               }),
-                               .canExecute = Delegate<bool()>::CreateLambda(
-                                   [layouts]() noexcept { return layouts->HasDefault(); }),
-                               .toolTip = Text::FromValue(
-                                   strings->Get(ShellText::WindowResetLayoutToolTip))});
-                return Result<void>::Success();
-            }));
-    }
-
-    if (added) {
-        added = bar.Value()->AddMenu(
-            Text::FromValue(texts.Get(ShellText::MenuHelp)),
-            ui::MenuFill::CreateLambda([strings](ui::MenuBuilder& menu) noexcept -> Result<void> {
-                menu.AddEntry(Text::FromValue(strings->Get(ShellText::HelpAbout)),
-                              {.execute = Delegate<void()>::CreateLambda([]() noexcept {
-                                   Log::Info(LogEditorFramework, "Rocks Strata (editor shell)");
-                               })});
-                return Result<void>::Success();
-            }));
-    }
-
-    if (added) {
-        added = bar.Value()->RegisterAccelerators();
-    }
-
-    if (!added) {
-        return Result<SharedPtr<ui::MenuBar>>::Failure(added.Error());
-    }
-
-    return bar;
 }
 
 } // namespace rocks::editor

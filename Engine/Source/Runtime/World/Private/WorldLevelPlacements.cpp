@@ -294,7 +294,8 @@ Result<uint32> World::SpawnLevelPlacements(ObjectHandle level) noexcept {
     return Result<uint32>::Success(static_cast<uint32>(failed));
 }
 
-Result<void> World::SyncLevelPlacements(ObjectHandle level) noexcept {
+Result<void> World::SyncLevelPlacements(ObjectHandle level,
+                                        LevelPlacementSyncPurpose purpose) noexcept {
     if (placementHookDepth_ != 0) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
@@ -373,7 +374,8 @@ Result<void> World::SyncLevelPlacements(ObjectHandle level) noexcept {
                 }
 
                 const usize before = out.Size();
-                if (auto synced = hook->hooks.sync(*this, level, out, hook->hooks.user); !synced) {
+                if (auto synced = hook->hooks.sync(*this, level, purpose, out, hook->hooks.user);
+                    !synced) {
                     return synced;
                 }
 
