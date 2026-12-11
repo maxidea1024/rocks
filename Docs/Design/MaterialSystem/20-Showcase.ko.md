@@ -274,5 +274,5 @@ SC6b에서 새 노드를 실제 월드 화면에 올리며 찾았다. 전시에�
 | Circuit | copper | UV 24 × 12 | 4 | 0.174 |
 
 - **빼는 것.** 마스크 전시물(Perforated·Chainlink)은 opacity mask를 평균으로 바꾸면 덮는 면적이 달라진다. 그래서 거르지 않는다(Chainlink는 alpha to coverage로 가장자리를 부드럽게 한다). 주기가 수십 cm 이상인 Noise 무늬(Marble·Wood·Sand·Onyx·Damascus)와 화면에 큰 무늬(Plasma·Swirl·Portal·Pulse Rings), Custom 노드(Mandelbrot)도 뺀다.
-- **주의.** UV u 이음매에서는 미분이 튀어 1 pixel 폭 줄이 평균 색이 된다. 극 쪽은 u가 몰려 무늬가 먼저 평균이 된다(그 자리는 원래 앨리어싱이 가장 심하다). 바닥의 비스듬한 깜빡임은 텍스처 이방성 배율 문제라 렌더 과제다(품질별 이방성, 공유 샘플러를 World 그룹 이방성으로 — 렌더 RS5f2 뒤).
+- **주의.** UV u 이음매에서는 미분이 튀어 1 pixel 폭 줄이 평균 색이 된다. 극 쪽은 u가 몰려 무늬가 먼저 평균이 된다(그 자리는 원래 앨리어싱이 가장 심하다). 바닥의 비스듬한 깜빡임은 텍스처 이방성 배율 문제라 렌더가 맡았다. 렌더 AN1·AN2(90020ee3b, f00f6ea2f)가 품질별 이방성(기본 8배)과 공유 샘플러의 전역 이방성을 넣은 뒤 화면에서 깜빡임이 사라졌다.
 - **확인.** 오버뷰 연속 프레임(1200·1201) 차이 이미지를 고치기 전후로 비교한다. 가까운 투어 capture에서 무늬가 그대로인지 본다. `--showcase-self-test`가 통과해야 한다(색 표본 Leaf Veins·Blueprint·Scales는 평균 쪽으로 가도 색 비율이 유지된다).
