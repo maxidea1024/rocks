@@ -87,6 +87,10 @@ public:
         uint64 passesRecorded = 0;
         // 넣은 배경 흐림 Dual Kawase 사슬 수다(흐림 명령 하나에 하나 — 18.9절 3).
         uint64 blurChains = 0;
+        // 넣은 표면 흐림 pass 수다(모양 그림자 마스크 — 45.6절 5항).
+        uint64 surfaceBlurs = 0;
+        // 원본 표면을 그래프에 들이지 못해(타깃 생성 중) 건너뛴 표면 흐림 pass 수다.
+        uint64 surfaceBlursSkipped = 0;
         uint64 commandsSkipped = 0;
         // 머티리얼 명령을 미리 풀 때 고른 결과의 수다(41.11절 b3b 12항): 자기·대체 머티리얼, tint
         // 단색, 기다림. 기록 중 clip이 비거나 샘플러 묶기가 실패해 그리지 않은 명령도 든다(그린
@@ -264,6 +268,12 @@ private:
                               Span<const render::RenderHandle> producedTargets,
                               Span<const render::GraphTexture> producedTextures,
                               TraceScopeName& name) noexcept;
+    // 표면 흐림 pass(45.6절 5항)를 넣는다: 같은 대상의 앞 pass가 그린 source를 사슬로 흐려
+    // target(같은 크기)에 쓴다. source가 이 그래프에 없으면(앞 표면이 건너뜀) 건너뛴다.
+    Result<void> AddSurfaceBlurPass(render::RenderGraph& graph, const UiFramePass& pass,
+                                    render::GraphTexture target,
+                                    Span<const render::RenderHandle> producedTargets,
+                                    Span<const render::GraphTexture> producedTextures) noexcept;
     Result<graphics::TextureHandle> PrepareBackdrop(graphics::Device& device, uint32 width,
                                                     uint32 height) noexcept;
     WindowSurface* FindWindow(UiWindowSurfaceId id) noexcept;

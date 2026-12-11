@@ -24,6 +24,10 @@ const char* ModuleLoadCodeName(ModuleLoadCode code) noexcept {
         return "WrongThread";
     case ModuleLoadCode::ShuttingDown:
         return "ShuttingDown";
+    case ModuleLoadCode::InvalidState:
+        return "InvalidState";
+    case ModuleLoadCode::NotSupported:
+        return "NotSupported";
     }
 
     return "Unknown";

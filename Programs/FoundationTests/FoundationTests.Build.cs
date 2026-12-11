@@ -21,7 +21,7 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector"];
 
     // Tests of runtime modules outside the Object family.
-    private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress"];
+    private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress", "Projects"];
 
     // Tests of Core layer development tool modules (Core/Source/Developer) (included in every test executable).
     private static readonly string[] DeveloperTestModules = ["CompressionTraining", "TraceAnalysis"];
@@ -391,10 +391,10 @@ public abstract class TestsModule : ModuleRules
             ? $"{support}/Private/Asan/Enabled.cpp" : $"{support}/Private/Asan/Disabled.cpp"));
         string[] dependencies = Layer switch
         {
-            TestLayer.Core => ["Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules],
-            TestLayer.Foundation => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules],
-            TestLayer.Editor => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules, .. EditorTestModules],
-            _ => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules,
+            TestLayer.Core => ["Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules],
+            TestLayer.Foundation => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules],
+            TestLayer.Editor => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules, .. EditorTestModules],
+            _ => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules,
                 .. EngineTestDependencies, .. (PluginTests ? PluginTestModules.Select(PluginModuleName).ToArray() : Array.Empty<string>())]
         };
 

@@ -38,6 +38,8 @@ using detail::WriteReportText;
 
 // manifest 단계 이름이다(report.stage).
 constexpr StringView ManifestStage = "Manifest";
+// 프로젝트 manifest 붙이기의 상태 검사 단계 이름이다(TryAttachManifest).
+constexpr StringView AttachStage = "Attach";
 
 // Windows 절대 경로(드라이브 "X:\\"·"X:/", UNC "\\\\server")나 POSIX 절대 경로("/…")인지다
 // (DynamicLibrary::Open과 같은 규칙).
@@ -384,6 +386,160 @@ bool ModuleLoader::FindHostSymbol(const char* symbol, void*& address,
     return false;
 }
 
+bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& report) noexcept {
+    report = ModuleLoadReport{};
+    auto refuse = [&](ModuleLoadCode code, StringView stage, StringView message) noexcept {
+        report.code = code;
+        WriteReportText(report, report.stage, stage);
+        WriteReportText(report, report.message, message, manifestPath);
+        return false;
+    };
+
+    // requested는 manifest 파일 이름이다(TryCreateFromManifest와 같다).
+    usize separator = IndexNone;
+    for (usize index = 0; index < manifestPath.ByteCount(); ++index) {
+        if (manifestPath.Data()[index] == '/' || manifestPath.Data()[index] == '\\') {
+            separator = index;
+        }
+    }
+
+    WriteReportName(report, report.requested,
+                    separator == IndexNone ? manifestPath
+                                           : StringView(manifestPath.Data() + separator + 1,
+                                                        manifestPath.ByteCount() - separator - 1));
+    if (!OnLoaderThread()) {
+        return refuse(ModuleLoadCode::WrongThread, AttachStage,
+                      "Project manifest {} must be attached on the module loader thread");
+    }
+
+    if (!manifest_) {
+        return refuse(ModuleLoadCode::NotSupported, AttachStage,
+                      "Project manifest {} cannot be attached: this module loader was not created "
+                      "from a module manifest");
+    }
+
+    if (attached_) {
+        return refuse(ModuleLoadCode::InvalidState, AttachStage,
+                      "Project manifest {} cannot be attached: a project manifest is already "
+                      "attached");
+    }
+
+    // 기록을 다시 만들므로 시작했던 모듈·lease·돈 단계가 없어야 한다(기록 주소가 바뀐다).
+    bool used = nextPhase_ != LoadingPhase::EarliestPossible || loadDepth_ != 0 ||
+                shutdownInProgress_ || processShutdown_ || engineUsers_ != 0;
+    for (const Record& record : records_) {
+        used = used || record.state != ModuleState::NotLoaded || record.startOrder != 0 ||
+               AtomicLoad<MemoryOrder::Acquire>(&record.leases) != 0;
+    }
+
+    if (used) {
+        return refuse(ModuleLoadCode::InvalidState, AttachStage,
+                      "Project manifest {} cannot be attached after modules were started or "
+                      "leased");
+    }
+
+    if (!IsAbsolutePath(manifestPath) || separator == IndexNone) {
+        return refuse(ModuleLoadCode::Incompatible, ManifestStage,
+                      "Project manifest path {} is not an absolute file path");
+    }
+
+    Allocator& allocator = *allocator_;
+    Array<char> text(allocator);
+    bool outOfMemory = false;
+    const platform::FileStatus read = ReadWholeFile(manifestPath, text, outOfMemory);
+    if (!read) {
+        report.nativeError = read.nativeError;
+        report.error = outOfMemory ? ErrorCode::OutOfMemory : ErrorCode::None;
+        return refuse(outOfMemory || read.code != platform::FileCode::NotFound
+                          ? ModuleLoadCode::Incompatible
+                          : ModuleLoadCode::NotFound,
+                      ManifestStage,
+                      outOfMemory ? StringView("Out of memory while reading the project manifest {}")
+                                  : StringView("Project manifest {} cannot be read"));
+    }
+
+    const StringView directory(manifestPath.Data(), separator == 0 ? 1 : separator);
+    const detail::ModuleManifestText manifest{StringView(text.Data(), text.Size()), directory,
+                                              StringView()};
+    auto made = UniquePtr<detail::ModuleManifestData>::TryMake(allocator, allocator);
+    if (!made) {
+        report.error = ErrorCode::OutOfMemory;
+        return refuse(ModuleLoadCode::Incompatible, ManifestStage,
+                      "Out of memory while reading the project manifest {}");
+    }
+
+    // 붙인 행만 연다. 실패하면 PrepareModuleBinaries가 연 것을 닫는다.
+    detail::ModuleManifestData& data = *made.Value();
+    if (!detail::ParseModuleManifests(Span<const detail::ModuleManifestText>(&manifest, 1), data,
+                                      report, manifest_.Get()) ||
+        !detail::PrepareModuleBinaries(data, report)) {
+        return false;
+    }
+
+    // 합친 표를 만든다. 기록·의존 배열도 먼저 잡아 두어 아래 Initialize가 할당하지 않는다.
+    const detail::ModuleManifestData& base = *manifest_;
+    const usize total = base.rows.Size() + data.rows.Size();
+    usize dependencyTotal = 0;
+    for (const ModuleTableRow& row : base.rows) {
+        dependencyTotal += row.dependencyCount;
+    }
+
+    for (const ModuleTableRow& row : data.rows) {
+        dependencyTotal += row.dependencyCount;
+    }
+
+    auto clearCombined = [this]() noexcept {
+        combinedRows_.Clear();
+        combinedEntries_.Clear();
+    };
+    if (!combinedRows_.TryReserve(total) || !combinedEntries_.TryReserve(total) ||
+        !records_.TryReserve(total) || !dependencies_.TryReserve(dependencyTotal)) {
+        clearCombined();
+        report.error = ErrorCode::OutOfMemory;
+        return refuse(ModuleLoadCode::Incompatible, AttachStage,
+                      "Out of memory while attaching the project manifest {}");
+    }
+
+    const detail::ModuleManifestData* parts[] = {&base, &data};
+    for (const detail::ModuleManifestData* part : parts) {
+        for (usize index = 0; index < part->rows.Size(); ++index) {
+            if (!combinedRows_.TryPushBack(part->rows[index]) ||
+                !combinedEntries_.TryPushBack(part->entries[index])) {
+                platform::Fatal("ModuleLoader reserved combined row push failed");
+            }
+        }
+    }
+
+    records_.Clear();
+    dependencies_.Clear();
+    auto initialized = Initialize(
+        ModuleTable(combinedRows_.Data(), combinedRows_.Size()),
+        Span<const ModuleEntry* const>(combinedEntries_.Data(), combinedEntries_.Size()));
+    if (!initialized) {
+        // 표를 붙이기 전으로 되돌린다(잡아 둔 용량 안이라 할당하지 않는다).
+        records_.Clear();
+        dependencies_.Clear();
+        clearCombined();
+        if (!Initialize(ModuleTable(base.rows.Data(), base.rows.Size()),
+                        Span<const ModuleEntry* const>(base.entries.Data(), base.entries.Size()))) {
+            platform::Fatal("ModuleLoader could not restore its module table after a failed "
+                            "attach");
+        }
+
+        report.error = initialized.Error();
+        return refuse(ModuleLoadCode::Incompatible, AttachStage,
+                      "Project manifest {} does not form a valid module table with the "
+                      "executable manifest");
+    }
+
+    attached_ = Move(made.Value());
+    return true;
+}
+
+usize ModuleLoader::AttachedModuleCount() const noexcept {
+    return attached_ ? attached_->rows.Size() : 0;
+}
+
 const ModuleEntry& ModuleLoader::EntryAt(usize index) const noexcept {
     if (index >= records_.Size()) {
         platform::Fatal("ModuleLoader::EntryAt index out of range");
@@ -393,7 +549,8 @@ const ModuleEntry& ModuleLoader::EntryAt(usize index) const noexcept {
 }
 
 ModuleLoader::ModuleLoader(CreateTag, Allocator& allocator, ModuleTable table) noexcept
-    : Changed(allocator), allocator_(&allocator), services_(allocator), records_(allocator),
+    : Changed(allocator), allocator_(&allocator), combinedRows_(allocator),
+      combinedEntries_(allocator), services_(allocator), records_(allocator),
       dependencies_(allocator), loaderThread_(platform::CurrentThreadId()) {
     (void)table;
 }
@@ -528,6 +685,8 @@ ModuleLoader::~ModuleLoader() noexcept {
     // manifest 로더는 모든 수명 객체를 파괴한 뒤에 공유 라이브러리를 적재 역순으로 닫는다(3.7절).
     // 구독이 남아 있으면 바인딩 함수표가 닫을 라이브러리 안에 있을 수 있으므로 먼저 비운다.
     Changed.Clear();
+    // 붙인 프로젝트 라이브러리가 엔진 라이브러리에 의존하므로 먼저 닫는다.
+    attached_.Reset();
     manifest_.Reset();
 }
 

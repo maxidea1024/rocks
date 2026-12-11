@@ -2,6 +2,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Application/Commands.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
@@ -19,19 +20,23 @@ inline constexpr float ChordHintFontSize = 9.0f; // 같은 곳 Regular 9
 inline constexpr float ChordConflictWrapWidth =
     200.0f; // SChordEditBox.cpp OnGetContentForConflictPopup
 inline constexpr LinearColor ChordOverrideColor{0.0f, 0.7f, 0.0f, 0.75f};
-inline constexpr StringView ChordTypeHint = "Type a new binding";
-inline constexpr StringView ChordUnboundText = "Unbound";
-inline constexpr StringView ChordOverrideLabel = "Override";
+// 칸 문구다(Docs/Design/Localization 9.2c절 LZ2c3a): 바인딩 없는 칸의 안내, 접근 글자, 충돌
+// 팝업 단추.
+inline constexpr TextLiteral ChordTypeHint =
+    Loc("ToolElements.ChordEditBox.TypeHint", "Type a new binding");
+inline constexpr TextLiteral ChordUnboundText = Loc("ToolElements.ChordEditBox.Unbound", "Unbound");
+inline constexpr TextLiteral ChordOverrideLabel =
+    Loc("ToolElements.ChordEditBox.Override", "Override");
 
 // 단축키 칸이다(Docs/Design/UiToolkit 34.6절 — UE SChordEditBox). 누르면 편집 상태가 되어 다음 키
 // 조합을 받는다(누르는 동안 보조 키를 그대로 보인다). 받은 조합이 다른 명령에 이미 있으면 확정하지
-// 않고 칸 아래 팝업을 초점과 함께 연다 — 경고 글자 "{chord} is already bound to {label}"와
+// 않고 칸 아래 팝업을 초점과 함께 연다 — 경고 글자 "{Chord} is already bound to {Command}"와
 // "Override" 버튼. Override는 다른 명령에서 같은 chord가 든 칸만 비우고 이 칸에 지정한다(한 번에 —
 // BindingManager::Reassign). 팝업이 그냥 닫히면(Escape·바깥 누름) 바꾸지 않는다. 같은 명령의 다른
 // 칸에 든 chord면 팝업 없이 그 칸을 비우고 이 칸으로 옮긴다. 충돌이 없으면 누르는 즉시 확정한다.
 // 받는 키는 키보드뿐이고(마우스·패드 거부) Escape도 지정할 수 있다(UE와 같다 — 취소는 초점 잃음·
 // 바깥 누름). 오른쪽 지우기 버튼은 편집 중이 아니고 바인딩이 있을 때만 보인다(없으면 Hidden — 자리
-// 유지). 힌트("Type a new binding", 편집 중 기본값이 있으면 "Default: {chord}")는 불투명도 0.25·
+// 유지). 힌트("Type a new binding", 편집 중 기본값이 있으면 "Default: {Chord}")는 불투명도 0.25·
 // 크기 9이고 바인딩 없는 칸에도 보인다. 글자색은 테마 전경이다. 접근 이름은 chord 글자(없으면
 // "Unbound")다.
 //
@@ -89,10 +94,11 @@ private:
     // 받은 chord를 확정하거나 충돌 팝업을 연다.
     void Accept(KeyChord chord) noexcept;
     Result<void> Assign(KeyChord chord) noexcept;
-    void ShowText(StringView text, bool hint) noexcept;
+    void ShowText(const Text& text, bool hint) noexcept;
     Result<SharedPtr<Element>> MakeConflictPanel() noexcept;
-    // 칸 글자를 다시 만든다(Refresh 본체 — 실패는 Refresh가 로그로 남긴다).
-    Result<void> BuildText(String& text, bool& hint) const noexcept;
+    // 칸 글자를 다시 만든다(Refresh 본체 — 실패는 Refresh가 로그로 남긴다). keys는 chord·누르는
+    // 키 글자(힌트면 비거나 기본값 chord), shown은 보일 문구다(실패하면 비어 빈 칸으로 보인다).
+    Result<void> BuildText(String& keys, Text& shown, bool& hint) const noexcept;
 
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;

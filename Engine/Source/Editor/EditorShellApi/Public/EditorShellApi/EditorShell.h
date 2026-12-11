@@ -21,6 +21,10 @@ namespace rocks::editor {
 // 못할 때와 셸이 세션을 열지 못할 때 같은 값을 쓴다).
 inline constexpr int32 ShellProjectOpenFailedExitCode = 12;
 
+// 프로젝트 게임 모듈을 적재하지 못한 채 사람 없는 실행(self-test·snapshot)을 끝내는 종료 코드다
+// (Docs/Design/RocksStrata 30장 STD124 — 사람이 보는 실행은 다시 빌드 창을 띄운다).
+inline constexpr int32 ShellProjectModulesIncompatibleExitCode = 13;
+
 // 셸 실행 인자다(Docs/Design/RocksStrata 16.2·16.5절). 호스트가 채운다. splash 콜백은 시작 화면이
 // 없으면 비어 있다(self-test·snapshot): canHideSplash가 참을 돌려줄 때(최소 표시 시간 — 16.3절)
 // hideSplash로 닫는다.

@@ -40,7 +40,10 @@ enum class UiTextureSampling : uint8 {
     // R을 덮임률로 읽어 정점 색 알파에 곱한다(회색조 글리프).
     Mask,
     // 알파를 미리 곱한 색이다(투명 바탕에 그린 보관 표면).
-    Premultiplied
+    Premultiplied,
+    // A만 덮임률로 읽어 정점 색 알파에 곱한다(정점 rgb 그대로 — 모양 그림자 마스크, Docs/Design/
+    // UiToolkit 45.6절 6항).
+    AlphaMask
 };
 
 struct UiTextureDesc {

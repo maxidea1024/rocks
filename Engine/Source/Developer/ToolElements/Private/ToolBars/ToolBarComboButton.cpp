@@ -14,8 +14,7 @@
 namespace rocks::ui {
 
 ToolBarComboButton::ToolBarComboButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
-    : MenuAnchor(allocator), allocator_(allocator), shaper_(Move(shaper)),
-      accessibleName_(allocator) {
+    : MenuAnchor(allocator), allocator_(allocator), shaper_(Move(shaper)) {
 }
 
 Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
@@ -63,7 +62,7 @@ Result<void> ToolBarComboButton::Initialize(InitArgs&& args) noexcept {
     auto built =
         row.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, arrow ? 2u : 1u)});
     if (built) {
-        built = accessibleName_.TryAssign(args.accessibleName);
+        accessibleName_ = Move(args.accessibleName);
     }
 
     // 스타일·여백은 Construct 뒤에 준다(MenuAnchor::Construct가 버튼 값을 다시 정한다).
@@ -154,7 +153,7 @@ AccessibleState ToolBarComboButton::GetAccessibleState() const noexcept {
 
 Text ToolBarComboButton::DefaultAccessibleText() const noexcept {
     if (!accessibleName_.IsEmpty()) {
-        return Text::FromValue(accessibleName_.View());
+        return accessibleName_.Clone();
     }
 
     if (!block_) {

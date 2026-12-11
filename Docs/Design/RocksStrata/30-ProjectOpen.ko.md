@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 5(2026-12-11 — ST7a1·ST7a2 완료, ST7b1 착수).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 6(2026-12-11 — ST7a1·ST7a2·ST7b1 구현).
 
 ### 30.1 확인한 사실
 
@@ -251,3 +251,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 3 | 2026-12-11 | ST7a1 구현 확인을 반영했다. 엔진 SDK 타깃은 enabledByDefault 엔진 플러그인을 켜지 않는다(빌드 타깃 개정 42). SDK가 나르는 모듈 규칙에서 원시 compile 인자는 받는다. 실행 중 자료(`RuntimeDependencies`)와 Editor 모듈 라이선스를 나른다. Editor 변형은 Debug·Development만이다. ST7a2 Modular 확장 빌드 세부(`PrebuiltShared`·`ModularBase`, 호스트 이름은 `TargetName`)와 공유 환경 검사 결과를 적었다. 한계에 SDK 엔진 전용 실행의 저장 폴더를 더했다 |
 | 4 | 2026-12-11 | ST7a2b 착수 확인을 반영했다. 게임 빌드·IDE 빌드·clean은 규칙을 읽기 전에 타깃 이름으로 출력 폴더를 정하므로, Editor 출력만 타깃 이름과 무관하게 두지 않는다. STD121을 고쳐 Editor 타깃 이름을 `<프로젝트>Editor`(UE 관례)로 정하고 출력은 보통 규칙을 따른다. 빌드 CLI `--editor`는 필요 없어 뺐다(다시 빌드는 `--target <프로젝트>Editor`). IDE 계획의 구성 거르기를 적었다. 템플릿 실행 파일 이름이 실행 모듈 이름(`…Launch`)으로 바뀌지 않게 `ExecutableName`을 더했다(STD127). 확장 빌드의 실행 모듈·플러그인 모듈 거부는 대상에서 닿는 모듈만 본다 |
 | 5 | 2026-12-11 | ST7a2 완료와 ST7b1 착수 확인을 반영했다. 템플릿 Editor 빌드는 에디터 표기 검사(RMC3401)를 받으므로 템플릿 필드에 `Edit`을 둔다. `Projects` 모듈을 ST7b1에서 만들고 `ResolveProjectArgument`·`FindProjectFrom`을 HostConfig에서 옮긴다(Launch 부트 폐포를 가볍게). 붙이기의 `order`·호스트 행·`targetPlugins`·빈 `plugins` 규칙과 report 코드 `InvalidState`·`NotSupported`, Launch 단계 `Launch.Project`·`projectOpenFailureExitCode`·manifest 경로·실패 처리(unattended 13), 인자 둘 이상의 코드 12 통합을 적었다 |
+| 6 | 2026-12-11 | ST7b1 구현 확인을 반영했다. 붙이기 해석은 `ParseModuleManifests`에 기존 표(base)를 주는 같은 경로다(머리 값·최대 `order`를 기존 표가 기억한다). 로더는 합친 표(기존 행 + 붙인 행)로 기록을 다시 만들고 `AttachedModuleCount()`로 붙인 행 수를 알린다. 붙이기는 한 번이고 단계를 돈 뒤·Load 중·엔진 묶음 사용 중도 `InvalidState`다. `ProjectDescriptor`는 모듈 기본 할당자를 쓰고(공개 인자 없음) 실패 이유를 `ErrorText()`로 준다(모양 위반은 `CorruptData`, 1 MiB 넘음은 `CapacityExceeded`, 이름 중복은 대소문자 무시 — C#과 같다). `ProjectInfo`에 `manifestPath`·`attachedModules`를 더했다. 종료 코드 13은 EditorShellApi `ShellProjectModulesIncompatibleExitCode`다. Strata는 `HostSettings`를 만들지 않으므로 "HostSettings 프로젝트 층"은 Strata가 설정 문맥을 가질 때 `Project()`로 잇는다(지금은 잇는 곳이 없다) |

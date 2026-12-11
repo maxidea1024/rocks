@@ -48,34 +48,34 @@ constexpr int ShaderHostFailed = 20;
 constexpr int ShellLoadFailed = 21;
 constexpr int ShellMissing = 22;
 constexpr int GraphicsBackendFailed = 23;
-constexpr int ArgumentsInvalid = 24;
 constexpr int FeatureLoadFailed = 25;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
 constexpr rocks::StringView StrataFeatureModules[] = {"AssetBrowser", "LevelEditor", "Inspector"};
 
-// 위치 인자(`--`로 시작하지 않는 것)다 — 프로젝트 폴더 또는 `.rocksproject`(22장 STD43). 없으면 빈
-// 값, 둘 이상이면 Error와 실패다.
-rocks::Result<rocks::StringView>
-FindProjectArgument(rocks::Span<const rocks::StringView> arguments) noexcept {
-    rocks::StringView found;
-    for (const rocks::StringView argument : arguments) {
-        if (argument.StartsWith("--")) {
-            continue;
-        }
-
-        if (!found.IsEmpty()) {
-            rocks::Log::Error(rocks::editor::LogRocksStrata,
-                              "Only one project argument is accepted: '{First}' and '{Second}'",
-                              found, argument);
-            return rocks::Result<rocks::StringView>::Failure(rocks::ErrorCode::InvalidArgument);
-        }
-
-        found = argument;
+// 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
+// RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 표의 마지막 AttachedModuleCount()개다.
+void ReportProjectModules(const rocks::launch::ProjectInfo& project,
+                          rocks::ModuleLoader& modules) noexcept {
+    if (project.modules != rocks::launch::ProjectModulesState::Attached) {
+        return;
     }
 
-    return rocks::Result<rocks::StringView>::Success(found);
+    const rocks::ModuleTable table = modules.Table();
+    for (rocks::usize index = table.Size() - modules.AttachedModuleCount(); index < table.Size();
+         ++index) {
+        const rocks::StringView name(table[index].name);
+        if (modules.IsStarted(name)) {
+            rocks::Log::Info(rocks::editor::LogRocksStrata, "Project {Project} module {Module} started",
+                             project.name, name);
+        } else {
+            rocks::Log::Warning(rocks::editor::LogRocksStrata,
+                                "Project {Project} module {Module} did not start with the engine "
+                                "modules (loading phase or on-request module)",
+                                project.name, name);
+        }
+    }
 }
 
 bool HasArgument(rocks::Span<const rocks::StringView> arguments,
@@ -279,27 +279,22 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     args.selfTest = HasArgument(arguments, SelfTestArgument);
     args.snapshot = HasArgument(arguments, SnapshotArgument);
     args.frameStats = HasArgument(arguments, FrameStatsArgument);
-    // 프로젝트 위치 인자를 폴더로 푼다(22.4절 1). 풀지 못하면 엔진 전용으로 넘어가지 않는다.
-    auto projectArgument = FindProjectArgument(arguments);
-    if (!projectArgument) {
-        return ArgumentsInvalid;
+    // 프로젝트는 Launch가 풀었다(30.4절 6 — 위치 인자·기술자·게임 모듈 붙이기). 풀지 못한 인자는
+    // Launch가 Error와 ShellProjectOpenFailedExitCode로 이미 끝냈다.
+    const rocks::launch::ProjectInfo& project = context.Project();
+    args.projectDirectory = project.directory;
+    // 게임 모듈을 붙이지 못했다(Launch가 Warning을 남겼다). 사람이 보는 실행은 다시 빌드 창(ST7d)이
+    // 생길 때까지 엔진 전용으로 계속하고, 사람 없는 실행은 끝낸다(STD124).
+    if (project.modules == rocks::launch::ProjectModulesState::Failed &&
+        (args.selfTest || args.snapshot)) {
+        rocks::Log::Error(rocks::editor::LogRocksStrata,
+                          "The game modules of project {Project} could not be loaded ({Code}): "
+                          "{Message}; rebuild the project's Editor target",
+                          project.name, rocks::ModuleLoadCodeName(project.report.code),
+                          rocks::StringView(project.report.message));
+        return rocks::editor::ShellProjectModulesIncompatibleExitCode;
     }
 
-    rocks::String projectDirectory(context.DefaultAllocator());
-    if (!projectArgument.Value().IsEmpty()) {
-        rocks::String projectName(context.DefaultAllocator());
-        if (auto resolved = rocks::ResolveProjectArgument(projectArgument.Value(), projectDirectory,
-                                                          projectName);
-            !resolved) {
-            rocks::Log::Error(rocks::editor::LogRocksStrata,
-                              "The project '{Project}' could not be opened ({Error}); give a "
-                              "folder that holds a .rocksproject file or the file itself",
-                              projectArgument.Value(), rocks::ErrorCodeName(resolved.Error()));
-            return rocks::editor::ShellProjectOpenFailedExitCode;
-        }
-
-        args.projectDirectory = projectDirectory.View();
-    }
     // 진행 중계를 켠다(Docs/Design/RocksStrata 28장 STD98 — 시작 화면보다 먼저 켜고 셸이 끝난 뒤
     // 끈다). 켜지 못해도 시작은 계속한다(진행만 보이지 않는다).
     StrataProgressHub progressHub(context.DefaultAllocator());
@@ -341,6 +336,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     if (!shaderHost.IsStarted()) {
         return ShaderHostFailed;
     }
+
+    ReportProjectModules(project, context.Modules());
 
     const rocks::StringView backendModule =
         rocks::graphics::BackendModuleName(args.graphicsBackend);
@@ -397,7 +394,9 @@ const rocks::launch::ApplicationDescription& Describe() noexcept {
         .kind = rocks::launch::ApplicationKind::EngineHost,
         .settings = {.toolLogging = rocks::launch::ToolLogging::Stderr},
         .configure = &Configure,
-        .run = &Run};
+        .run = &Run,
+        .opensProject = true,
+        .projectOpenFailureExitCode = rocks::editor::ShellProjectOpenFailedExitCode};
     return description;
 }
 
