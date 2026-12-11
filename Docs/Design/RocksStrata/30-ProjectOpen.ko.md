@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 7(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3 구현).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 8(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3 구현, ST7b2 세부).
 
 ### 30.1 확인한 사실
 
@@ -137,14 +137,30 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
      - 빌드 정보 TU·모듈 표 TU는 만들지 않는다(실행 파일이 없다 — 빌드 정보는 SDK Core 공유 라이브러리의 것을 쓴다).
      - manifest는 확장 쓰기다. 경로는 `<출력>/bin/<TargetName 파일 이름>`, 머리는 `ModularBase` 값 그대로(재사용·새 GUID 없음)다. 행은 대상에서 닿는 진입점 모듈 중 `PrebuiltShared`가 아닌 것을 모듈 표 순서로 놓고 `FirstOrder`부터 번호를 매긴다. 의존에는 SDK 모듈 이름이 그대로 들어간다(로더가 합친 표에서 찾는다). 호스트 행은 없다. 최상위 `targetPlugins`를 싣는다.
      - macOS는 SDK 공유 라이브러리를 install name(`@rpath/<파일>`)으로 링크한다. 로더가 의존을 먼저 적재하므로 dyld가 이미 적재한 이미지로 맞춘다(3.15절과 같다). SDK 폴더 rpath는 넣지 않는다(프로젝트·SDK 위치가 서로 독립이어야 한다).
-5. **플러그인 해석 C++(ST7b2 — STD123).**
-   - `Projects` 모듈 API:
-     - `ProjectDescriptor::TryRead(path)`. ST7b1은 붙이기 판단에 필요한 `modules` 이름 목록만 읽는다(나머지 키는 보지 않는다). 모든 키의 엄격한 읽기는 ST7b2다.
-     - `PluginCatalog::TryDiscover(engineRoots, projectRoot)`: 플러그인 폴더의 `.rocksplugin`을 훑는다. 기술자 탐색은 MD12의 "manifest를 훑지 않는다"와 다른 일이다.
-     - `ResolveEnabledPlugins(context{targetKind, platform, configuration}, targetPlugins, project, catalog) → Result<EnabledPluginSet>`
-   - 값 검사·조건 의미는 [빌드 타깃](../BuildTargets/03-Design/03.06-PluginConditions.ko.md) 3.6절과 같다. 오류 문구는 같은 사실을 영어로 낸다.
-   - 대조는 Launch가 붙이기 전에 한다. 다르면 report `Incompatible`(단계 `"Plugins"`, 문구에 "빌드에만 있음"·"기술자에만 있음" 이름)이다.
-   - 같은 fixture 표(`Programs/Rocks.Build.Tests` 데이터 폴더의 기술자 묶음과 기대 집합)를 C# 시험과 C++ 시험이 함께 읽는다.
+5. **플러그인 해석 C++(ST7b2 — STD123).** 하위 단계는 넷이다.
+   - ST7b2a(이동): 엔진 폴더 찾기 `FindEngineDirectory`·`SetEngineDirectoryOverride`를 HostConfig에서 Projects(`Projects/EngineDirectory.h`)로 옮긴다. Launch가 엔진 플러그인 폴더(`<엔진>/Plugins`)를 찾아야 하는데 Launch는 HostConfig에 의존하지 않는다(부트 폐포를 가볍게 — 개정 5와 같은 이유). HostConfig는 이미 Projects에 의존한다. 쓰는 곳은 include만 바꾼다.
+   - ST7b2b(기술자 읽기): C# `DescriptorReader`와 같은 키·값 규칙이다.
+     - 값(`Projects/DescriptorValues.h`): `DescriptorTargetType { Game, Editor, Client, Server, Program }`, `DescriptorPlatform { Windows, MacOS, Android, IOS }`, `DescriptorConfiguration { Debug, Development, Release }`, `DescriptorModuleType { Runtime, Developer, Editor, ServerOnly, ClientOnly }`, `DescriptorLoadingPhase`(C#과 같은 일곱). 철자는 C# enum 이름 그대로이고 대소문자를 구분한다. 값 목록(조건·플랫폼)은 bit 집합과 "적었는가" 표시다. 빈 목록·중복·모르는 값은 오류다.
+     - `ProjectDescriptor::TryRead(path)`: 키 `fileVersion`(=1)·`engineVersion`("주.부", 앞자리 0 없음, 각 0–65535)·`engineAssociation`(빈 값 오류)·`description`·`modules`·`plugins`(조건 칸 포함)·`targetPlatforms`(생략은 모두). 모르는 키는 오류다. 참조의 `platforms`는 `targetPlatforms` 안이어야 한다. 이름은 파일 이름(확장자 `.rocksproject`, 식별자 `^[A-Za-z][A-Za-z0-9_]{0,63}$`)이다. ST7b1의 모듈 이름 규칙도 이 식별자 규칙으로 맞춘다(지금은 길이·첫 글자가 C#과 다르다).
+     - `PluginDescriptor::TryRead(path)`: 키 `fileVersion`·`version`(1 이상)·`versionName`·`friendlyName`(필수, 빈 값 오류)·`description`·`category`·`enabledByDefault`·`modules`·`plugins`(의존 — `{ name, enabled: true }`만, 조건 키 오류)·`platforms`. 파일 이름이 폴더 이름과 같아야 한다.
+     - 모듈 항목: `name`·`type`(필수)·`loadingPhase`(기본 `Default`)·`platforms`·`requiresEditorData`(기본 거짓). 이름 중복은 대소문자 무시다.
+     - JSON은 엄격하다(주석·끝 쉼표·중복 키 오류, 1 MiB, 깊이 16). 정수는 JSON 정수만 받는다.
+     - 실패 이유는 `ErrorText()`(영어, 경로 포함)다. 모양 위반은 `CorruptData`, 1 MiB 넘음은 `CapacityExceeded`, 없음은 `NotFound`다.
+   - ST7b2c(카탈로그·해석·fixture):
+     - `PluginCatalog::TryDiscover(Span<const StringView> engineRoots, StringView projectRoot)`: C# `PluginCatalog.Discover`와 같다. `<이름>/<이름>.rocksplugin`을 찾으면 그 아래는 더 찾지 않고, `bin`·`obj`·`out`·`.git`·링크 폴더는 건너뛰며, 없는 뿌리는 건너뛴다. 같은 이름(대소문자 무시)이 둘이면 오류다. 결과는 이름 순이고 항목마다 출처(`Engine`·`Project`)를 싣는다. 기술자 탐색은 MD12의 "manifest를 훑지 않는다"와 다른 일이다.
+     - `EnabledPluginSet::TryResolve(context, targetPlugins, project, catalog)`: 문맥은 `{ targetType, platform, configuration }`이다. 의미는 C# `DescriptorOwner.ForProject` + `PluginCatalog.ResolveEnabled`와 같다. 프로젝트 `targetPlatforms`에 이번 플랫폼이 없으면 오류다. 타깃 참조가 같은 이름의 프로젝트 참조를 이긴다. 기본 활성은 Program이 아닐 때만이다. 미지원 플랫폼은 기본 활성일 때만 조용히 빠진다. 결과는 의존 순서(의존하는 플러그인이 뒤)다. 오류 문구는 C#과 같은 영어 문장이다(fixture가 문구 일부를 함께 단언한다).
+     - 결과마다 `HasIncludedModules(i)`: 이번 문맥에 들어가는 모듈이 있는가다. 모듈 type 규칙(BuildTargets 3.1절 `ModuleTypeRules`), `requiresEditorData`(Editor 타깃만), 모듈 `platforms`로 정한다. 프로젝트 manifest `plugins`(엔진·프로젝트 항목)는 이 집합이다(30.4절 3·4).
+     - `EnabledPluginSet::DescribeDifference(built)`: 모듈 있는 플러그인 집합과 빌드 목록(built)이 같으면 빈 문구다. 다르면 "Project plugins differ from the build (only in the build: A, B; only in the descriptors: C); rebuild the project"다.
+     - C# 정정: 게임 Editor planning이 `targetPlugins`에 조건을 평가한 값(`Enabled && Matches(Editor, 플랫폼, 구성)`)을 싣는다. manifest는 한 (타깃, 플랫폼, 구성)의 빌드이고 C++은 `{ name, enabled }`만 읽기 때문이다. 지금은 조건을 버리고 `Enabled`를 그대로 싣는다.
+     - fixture: `Programs/Rocks.Build.Tests/Data/PluginResolution/`. 뿌리의 `Engine/Plugins/…`는 모든 경우가 함께 쓰는 엔진 플러그인이다. `Projects/<경우>/<경우>.rocksproject`와 그 `Plugins/…`가 경우별 프로젝트다. `Cases.json`은 `{ "cases": [{ "name", "project", "targetPlugins": [{ name, enabled }], "context": { "target", "platform", "configuration" }, "enabled": [의존 순서], "built": [이름 순] } 또는 "error": "문구 일부" }] }`이다. 기술자를 펼치지 않고 그 자리에서 읽는다. C# 시험(묶음 `descriptors`)은 저장소 뿌리에서, C++ 시험은 작업 폴더(저장소 뿌리 — `ShaderFormatDirectory`와 같은 관례)에서 찾고, 없으면 실패다.
+   - ST7b2d(로더 검사 고리·Launch 대조):
+     - 로더는 기술자를 모른다. `TryAttachManifest(path, report, ProjectManifestPluginCheck* check = nullptr)`가 프로젝트 manifest를 해석한 뒤, 라이브러리를 열기 전에 check에 `ProjectManifestPlugins{ plugins, targetPluginNames, targetPluginEnabled }`를 넘긴다(manifest 순서). check가 거부하면 report는 `Incompatible`·단계 `"Plugins"`·check의 문구이고 표는 그대로다.
+     - `ModuleLoader::ManifestPluginCount()`·`ManifestPluginName(i)`: 실행 파일 manifest `plugins`의 이름이다(manifest 로더가 아니면 0).
+     - Launch 문맥은 Editor, 호스트 플랫폼(`Windows`·`MacOS`), 빌드 구성(Debug·Development·Release — Asan·Coverage는 Debug)이다.
+     - `Launch.Project`: 기술자를 읽고, 엔진 플러그인 뿌리 `<FindEngineDirectory>/Plugins`와 `<프로젝트>/Plugins`로 카탈로그를 만든다. 실패는 Error와 `projectOpenFailureExitCode`(12)다. 기술자 `modules`가 비면 타깃 참조 없이 해석한다(실패는 12). 모듈 있는 프로젝트 플러그인이 있으면 manifest가 필요하고, 없으면 `NoCodeModules`다.
+     - 붙이기: check가 manifest의 `targetPlugins`로 다시 해석하고 manifest `plugins` 이름과 `DescribeDifference`로 대조한다. 해석 실패도 같은 거부다(문구는 해석 오류).
+     - `NoCodeModules`: 모듈 있는 엔진 플러그인이 실행 파일 manifest `plugins`에 모두 있어야 한다. 빠지면 `Failed`(report `Incompatible`·단계 `"Plugins"`, "only in the descriptors" 문구)이고 붙이기 실패와 같이 처리한다(Warning, Strata unattended 13). 실행 파일에만 있는 엔진 플러그인은 대조하지 않는다(30.7절).
+   - 값 검사·조건 의미는 [빌드 타깃](../BuildTargets/03-Design/03.06-PluginConditions.ko.md) 3.6절과 같다.
 6. **프로젝트 문맥(ST7b1).** `launch::ApplicationContext::Project()`는 `ProjectInfo{directory, name, modules}`를 돌려준다. `modules`의 상태는 넷이다.
    - `None`: 프로젝트 없음
    - `Attached`: 붙임
@@ -198,9 +214,12 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
   - 되돌리기: 붙이기 중 라이브러리 실패 뒤 표·열린 라이브러리가 붙이기 전과 같음
   - 설정 등록이 붙인 행까지 돈다
 - `Projects`(C++):
-  - 기술자 읽기 음성
-  - 활성 조건 fixture 표 공유(C#과 같은 기대 집합)
-  - 대조 report 문구(양쪽 이름)
+  - 기술자 읽기 양성(모든 키)·음성(키·값·식별자·버전·조건·`targetPlatforms` 밖·의존 조건 키·폴더 이름)
+  - 카탈로그(중첩 안 찾기·건너뛰는 폴더·이름 겹침·출처)
+  - 활성 조건 fixture 표 공유(C#과 같은 기대 집합·오류 문구 일부)
+  - 대조 문구(양쪽 이름)
+- 로더: 검사 고리 거부가 `Incompatible`·`"Plugins"`이고 표가 그대로, check에 넘긴 목록, `ManifestPluginName`
+- 완료 확인(EdGame): 기술자에서 Water를 끄고 다시 빌드하지 않으면 SDK Strata `--self-test`가 코드 13과 "only in the build: Water"다. 되돌리면 통과다.
 - 셸(EditorTests):
   - `RecentProjects` 읽기·쓰기·상한·없는 경로 표시·모르는 키 Warning
   - Projects 패널 행·열기 명령이 띄울 명령줄(실제 띄우기는 가짜 launcher)
@@ -248,7 +267,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | ST7a2 | 게임 Editor 타깃(STD121·STD127): 템플릿 분리, `<게임>Editor.Target.cs`, planning Editor 조합·Modular 고정·공유 환경 검사, 출력 폴더·프로젝트 manifest(`targetPlugins`) | 템플릿 프로젝트의 Editor 타깃이 빌드되어 프로젝트 manifest와 게임 모듈 라이브러리가 생긴다 |
 | ST7a3 | 프로젝트 플러그인 Modular: `<Project>/Plugins` 모듈을 플러그인 binaries 폴더로, 프로젝트 manifest `plugins`의 `root` | 플러그인 하나 있는 시험 프로젝트의 manifest가 엔진·프로젝트 플러그인을 가리킨다 |
 | ST7b1 | Launch 프로젝트(STD120): `opensProject`, `TryAttachManifest`(되돌리기 포함), `ApplicationContext::Project()`, HostSettings 프로젝트 층, Strata `Main.cpp` 인자 풀이 이동 | SDK Strata가 템플릿 프로젝트를 열어 게임 타입이 등록되고 닫힌다 |
-| ST7b2 | `Projects` 모듈(STD123): 기술자 읽기, 플러그인 해석, 목록 대조, C#·C++ fixture 공유 | 기술자를 고치고 다시 빌드하지 않은 프로젝트가 `Incompatible`(단계 `"Plugins"`)이다 |
+| ST7b2 | `Projects` 모듈(STD123): a 엔진 폴더 찾기 이동, b 기술자 읽기, c 카탈로그·해석·fixture 공유, d 로더 검사 고리·Launch 대조 | 기술자를 고치고 다시 빌드하지 않은 프로젝트가 `Incompatible`(단계 `"Plugins"`)이다 |
 | ST7c | 최근 목록·Projects 패널·File 메뉴·다시 띄우기(STD125·STD126) | 엔진 전용 시작에서 최근 프로젝트를 골라 그 프로젝트로 다시 뜬다 |
 | ST7d | 다시 빌드 창·`ProjectRebuild`(빌드 CLI `game --target <프로젝트>Editor`)·unattended 종료 코드(STD124) | manifest를 지운 프로젝트에서 다시 빌드 → 다시 띄우기로 열린다. self-test는 코드 13 |
 | ST7e | 콘텐츠·설정 확인과 self-test 게임 타입(30.4절 9) | 09장 ST7 완료 기준 셋 |
@@ -266,3 +285,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 5 | 2026-12-11 | ST7a2 완료와 ST7b1 착수 확인을 반영했다. 템플릿 Editor 빌드는 에디터 표기 검사(RMC3401)를 받으므로 템플릿 필드에 `Edit`을 둔다. `Projects` 모듈을 ST7b1에서 만들고 `ResolveProjectArgument`·`FindProjectFrom`을 HostConfig에서 옮긴다(Launch 부트 폐포를 가볍게). 붙이기의 `order`·호스트 행·`targetPlugins`·빈 `plugins` 규칙과 report 코드 `InvalidState`·`NotSupported`, Launch 단계 `Launch.Project`·`projectOpenFailureExitCode`·manifest 경로·실패 처리(unattended 13), 인자 둘 이상의 코드 12 통합을 적었다 |
 | 6 | 2026-12-11 | ST7b1 구현 확인을 반영했다. 붙이기 해석은 `ParseModuleManifests`에 기존 표(base)를 주는 같은 경로다(머리 값·최대 `order`를 기존 표가 기억한다). 로더는 합친 표(기존 행 + 붙인 행)로 기록을 다시 만들고 `AttachedModuleCount()`로 붙인 행 수를 알린다. 붙이기는 한 번이고 단계를 돈 뒤·Load 중·엔진 묶음 사용 중도 `InvalidState`다. `ProjectDescriptor`는 모듈 기본 할당자를 쓰고(공개 인자 없음) 실패 이유를 `ErrorText()`로 준다(모양 위반은 `CorruptData`, 1 MiB 넘음은 `CapacityExceeded`, 이름 중복은 대소문자 무시 — C#과 같다). `ProjectInfo`에 `manifestPath`·`attachedModules`를 더했다. 종료 코드 13은 EditorShellApi `ShellProjectModulesIncompatibleExitCode`다. Strata는 `HostSettings`를 만들지 않으므로 "HostSettings 프로젝트 층"은 Strata가 설정 문맥을 가질 때 `Project()`로 잇는다(지금은 잇는 곳이 없다) |
 | 7 | 2026-12-11 | ST7a3 착수 확인을 반영했다. 게임 빌드는 SDK 엔진 플러그인 기술자를 보지 않았고 SDK manifest에 엔진 플러그인 목록이 없었다. Editor 변형 항목에 `Plugins`를 싣고(SDK `ManifestVersion` 17), Editor 타깃 planning이 SDK `Engine/Plugins` 기술자를 미리 빌드한 플러그인으로 함께 풀어 엔진 항목을 정한다. 확장 빌드는 프로젝트 플러그인 모듈을 받아 플러그인 binaries 폴더와 플러그인 manifest로 내고, `ModularBase.EnginePlugins`를 더한다. 프로젝트 manifest `plugins` 항목은 `{ name, manifest, root }`이고, 붙이기는 `Engine` 항목을 실행 파일 manifest 목록과 대조만 하고 `Project` 항목의 플러그인 manifest를 읽는다. Game 타깃은 엔진 플러그인을 보지 않는다(한계) |
+| 8 | 2026-12-11 | ST7b2 착수 확인을 반영했다. Launch는 HostConfig에 의존하지 않으므로 엔진 폴더 찾기를 Projects로 옮긴다(ST7b2a). 기술자 값 enum·모든 키 읽기·식별자 규칙 정렬(ST7b2b), 카탈로그·`EnabledPluginSet`·모듈 있는 플러그인 집합·대조 문구·저장소 안 fixture 폴더(ST7b2c), 로더 검사 고리 `ProjectManifestPluginCheck`·실행 파일 manifest 플러그인 이름·Launch 흐름(`NoCodeModules`의 엔진 플러그인 대조 포함, ST7b2d)을 정했다. 게임 Editor planning이 조건을 버리고 `targetPlugins`를 싣던 것을 평가값으로 고친다 |
