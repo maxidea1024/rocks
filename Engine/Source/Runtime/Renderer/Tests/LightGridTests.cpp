@@ -210,9 +210,18 @@ TEST(LightGrid_PackForwardLightData) {
     CHECK(data[4].w == 2.0f);
     CHECK(data[5].x == 0.5f && data[5].y == 0.25f && data[5].z == 0.0f && data[5].w == 0.0f);
     // 그림자 표지(30.4절 개정 121 — 그림자 없는 광원만 Deferred 직접광에 화면 AO)다.
-    desc.castShadows = true;
+    // 투과 표지(32.6.19절)는 그림자 광원에서만 켠다.
+    desc.transmission = true;
     render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
-    CHECK(data[5].z == 1.0f && data[5].w == 0.0f);
+    CHECK(data[5].z == 0.0f);
+    desc.castShadows = true;
+    desc.transmission = false;
+    render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
+    CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows) && data[5].w == 0.0f);
+    desc.transmission = true;
+    render::PackForwardLightData(desc, Vec3d(1000.0, 0.0, 0.0), data);
+    CHECK(data[5].z == static_cast<float>(render::ForwardLightFlagShadows |
+                                          render::ForwardLightFlagTransmission));
 
     RenderLightDesc sun;
     sun.kind = RenderLightKind::Directional;

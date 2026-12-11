@@ -866,7 +866,8 @@ material::SubsurfaceProfileSettings SubsurfaceProfileSceneSettings(uint32 profil
     return settings;
 }
 
-// 장면 I 큐브의 profile 행이다(A·문턱 큐브는 profile A 행, B는 B 행 — 렌더러 표 상태, 없음은 행 0).
+} // namespace
+
 uint32 SubsurfaceProfileCubeRow(const ShadingModelSceneReadback& run, uint32 cube) noexcept {
     switch (cube) {
     case SubsurfaceProfileCubeSkinDefault:
@@ -880,27 +881,35 @@ uint32 SubsurfaceProfileCubeRow(const ShadingModelSceneReadback& run, uint32 cub
     }
 }
 
-// atlas readback 행 row의 열 5(이중 반사 — Shared/SubsurfaceProfileLayout.h
-// SubsurfaceDualSpecularColumn) xyz를 셰이더처럼 해독한 값이다(Unorm16은 값 / 65535, Float16은
-// half). 행이 atlas 높이 밖이면 행 0이다(셰이더 SubsurfaceProfileRow).
-Vec3d SubsurfaceProfileDualSpecularOf(const ShadingModelSceneReadback& run, uint32 row) noexcept {
+Vec4d SubsurfaceProfileAtlasTexel(const ShadingModelSceneReadback& run, uint32 row,
+                                  uint32 column) noexcept {
     const usize rowValues = render::SubsurfaceAtlasRowValues;
     const uint32 clampedRow = row < run.subsurfaceAtlasHeight ? row : 0u;
-    const usize first = clampedRow * rowValues + SubsurfaceAtlasDualSpecularColumn * 4;
-    if (run.subsurfaceAtlas.Size() < (first + 3) * sizeof(uint16)) {
-        return Vec3d();
+    const usize first = clampedRow * rowValues + usize{column} * 4;
+    if (run.subsurfaceAtlas.Size() < (first + 4) * sizeof(uint16)) {
+        return Vec4d();
     }
 
     const bool unorm = run.subsurfaceAtlasFormat == graphics::PixelFormat::RGBA16Unorm;
-    double values[3] = {};
-    for (usize channel = 0; channel < 3; ++channel) {
+    double values[4] = {};
+    for (usize channel = 0; channel < 4; ++channel) {
         uint16 value = 0;
         platform::MemoryCopy(
             &value, run.subsurfaceAtlas.Data() + (first + channel) * sizeof(uint16), sizeof(value));
         values[channel] = unorm ? value / ProfileAtlasUnormScale : Float16{value}.ToFloat();
     }
 
-    return Vec3d(values[0], values[1], values[2]);
+    return Vec4d(values[0], values[1], values[2], values[3]);
+}
+
+namespace {
+
+// atlas readback 행 row의 열 5(이중 반사 — Shared/SubsurfaceProfileLayout.h
+// SubsurfaceDualSpecularColumn) xyz다.
+Vec3d SubsurfaceProfileDualSpecularOf(const ShadingModelSceneReadback& run, uint32 row) noexcept {
+    const Vec4d texel = SubsurfaceProfileAtlasTexel(
+        run, row, static_cast<uint32>(SubsurfaceAtlasDualSpecularColumn));
+    return Vec3d(texel.x, texel.y, texel.z);
 }
 
 // 이중 반사 값을 단일 lobe와 같게(두 lobe 배율 1 — 열 값 × 최대 거칠기 2, mix 0) 바꾼 표면이다
@@ -915,6 +924,19 @@ ReferenceSurface SingleLobeSurface(const ReferenceSurface& surface) noexcept {
 }
 
 } // namespace
+
+Vec3d ShadingModelColorAt(const Array<uint8>& bytes, usize pixel) noexcept {
+    return ColorAt(bytes, pixel);
+}
+
+double ShadingModelAlphaAt(const Array<uint8>& bytes, usize pixel) noexcept {
+    return HalfAt(bytes, pixel, 3);
+}
+
+ReferenceSurface ShadingModelQuantizedSurface(const ReferenceSurface& surface, const Vec3d& normal,
+                                              Vec3d& quantizedNormal, double& gbufferAo) noexcept {
+    return QuantizedSurface(surface, normal, quantizedNormal, gbufferAo);
+}
 
 ReferenceSurface ShadingModelCubeSurface(uint32 cube) noexcept {
     ReferenceSurface surface;

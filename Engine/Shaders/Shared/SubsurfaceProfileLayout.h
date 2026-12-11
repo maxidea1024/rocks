@@ -77,6 +77,43 @@ ROCKS_SUBSURFACE_FLOAT SubsurfaceDualSpecularMinRoughness = 0.02f;
 ROCKS_SUBSURFACE_UINT SubsurfaceViewDualSpecular = 1;
 ROCKS_SUBSURFACE_UINT SubsurfaceViewScattering = 2;
 
+// 투과 광학 깊이다(32.6.19절 RS9b2c1 — UE TransmissionThickness.ush CalculateOpticalDepth·
+// CalculateEncodedOpticalDepth): 법선 축소 배율(UE NormalScale × 0.5 — 위치 축소와 광학 깊이에 같이
+// 쓴다), 광학 깊이 clamp 범위와 그 뒤에 더하는 값, Poisson 표본 수(UE PoissonMethod 4 — 원판 표
+// 15–30)다. 표본 반경은 그림자 atlas texel 하나(UE ShadowBufferSize.w)다.
+ROCKS_SUBSURFACE_FLOAT SubsurfaceTransmissionNormalScaleFactor = 0.5f;
+ROCKS_SUBSURFACE_FLOAT SubsurfaceOpticalDepthMin = 0.15f;
+ROCKS_SUBSURFACE_FLOAT SubsurfaceOpticalDepthMax = 5.0f;
+ROCKS_SUBSURFACE_FLOAT SubsurfaceOpticalDepthOffset = 0.25f;
+ROCKS_SUBSURFACE_UINT SubsurfaceTransmissionSampleCount = 16;
+
+// 투과 Poisson 원판(UE PoissonDisk[15..30] — 순서도 같다)이다.
+#if defined(ROCKS_SHADER_MODEL_MAJOR)
+#define ROCKS_SUBSURFACE_POINT(x, y) float2(x, y)
+static const float2 SubsurfaceTransmissionPoissonDisk[] = {
+#else
+#define ROCKS_SUBSURFACE_POINT(x, y) {x, y}
+inline constexpr float SubsurfaceTransmissionPoissonDisk[SubsurfaceTransmissionSampleCount][2] = {
+#endif
+    ROCKS_SUBSURFACE_POINT(0.4036454f, -0.793536f),
+    ROCKS_SUBSURFACE_POINT(0.3826454f, -0.2730118f),
+    ROCKS_SUBSURFACE_POINT(-0.04124885f, -0.5971786f),
+    ROCKS_SUBSURFACE_POINT(-0.3709261f, -0.9179904f),
+    ROCKS_SUBSURFACE_POINT(-0.3795351f, -0.3353493f),
+    ROCKS_SUBSURFACE_POINT(-0.3154466f, 0.1069074f),
+    ROCKS_SUBSURFACE_POINT(-0.7671808f, -0.6143452f),
+    ROCKS_SUBSURFACE_POINT(-0.4865215f, 0.6395131f),
+    ROCKS_SUBSURFACE_POINT(0.2359872f, 0.1510548f),
+    ROCKS_SUBSURFACE_POINT(0.03092861f, 0.7309022f),
+    ROCKS_SUBSURFACE_POINT(-0.82846f, -0.1055831f),
+    ROCKS_SUBSURFACE_POINT(-0.8732378f, 0.3034171f),
+    ROCKS_SUBSURFACE_POINT(0.9268684f, -0.116035f),
+    ROCKS_SUBSURFACE_POINT(0.6980102f, 0.3764873f),
+    ROCKS_SUBSURFACE_POINT(0.8239923f, -0.515003f),
+    ROCKS_SUBSURFACE_POINT(0.5084407f, 0.7533528f),
+};
+#undef ROCKS_SUBSURFACE_POINT
+
 ROCKS_SHADER_STATIC_ASSERT(SubsurfaceKernel1Column ==
                                SubsurfaceKernel0Column + SubsurfaceKernel0Size,
                            "subsurface kernel 1 must follow kernel 0");
