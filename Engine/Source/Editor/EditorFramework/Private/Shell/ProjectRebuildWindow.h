@@ -44,9 +44,11 @@ public:
     // 내용 글의 줄바꿈 폭이다(UE 대화상자 본문 폭과 비슷하게).
     static constexpr float WrapWidth = 560.0f;
 
-    // input의 실행 파일 경로로 SDK 빌드 도구를 찾는다(없으면 Rebuild가 꺼지고 Info 한 줄).
+    // executablePath(이 실행 파일)로 SDK 빌드 도구를 찾는다(없으면 Rebuild가 꺼지고 Info 한 줄).
+    // 빌드가 성공하면 같은 실행 파일을 launchArguments로 다시 띄운다.
     ProjectRebuildWindow(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
-                         const ShellProjectRebuild& input) noexcept;
+                         const ShellProjectRebuild& input, StringView executablePath,
+                         Span<const StringView> launchArguments) noexcept;
     ~ProjectRebuildWindow() noexcept override;
 
     ProjectRebuildWindow(const ProjectRebuildWindow&) = delete;
@@ -123,6 +125,9 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     ShellProjectRebuild input_;
+    // 다시 띄울 이 실행 파일과 원래 인자다(EditorShellArgs — 셸 수명 동안 산다).
+    StringView executablePath_;
+    Span<const StringView> launchArguments_;
     SdkBuildTool tool_;
     bool toolAvailable_ = false;
     PlatformProjectBuildProcess process_;

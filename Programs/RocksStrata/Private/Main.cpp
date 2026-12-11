@@ -290,6 +290,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // Launch가 Error와 ShellProjectOpenFailedExitCode로 이미 끝냈다.
     const rocks::launch::ProjectInfo& project = context.Project();
     args.projectDirectory = project.directory;
+    args.projectName = project.name;
+    // 다시 띄우기(다시 빌드 뒤·다른 프로젝트로)가 쓰는 이 실행 파일과 원래 인자다(30.4절 7·8).
+    args.executablePath = rocks::ProcessCommandLine::Get().ExecutablePath();
+    args.launchArguments = arguments;
     // 게임 모듈을 붙이지 못했다(Launch가 Warning을 남겼다). 사람이 보는 실행은 셸이 다시 빌드 창을
     // 띄우고(30.4절 7 ST7d3), 사람 없는 실행은 끝낸다(STD124). 플러그인 대조 실패(단계 "Plugins")의
     // 문구는 이미 다시 빌드를 안내하므로 안내를 덧붙이지 않는다.
@@ -321,8 +325,6 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             .reason = rocks::StringView(project.report.message),
             .expectedModules = project.expectedModules,
             .configuration = StrataBuildConfiguration,
-            .executablePath = rocks::ProcessCommandLine::Get().ExecutablePath(),
-            .arguments = arguments,
         };
     }
 

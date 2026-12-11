@@ -5194,10 +5194,20 @@ struct ScriptClassOps {
         FieldTypes classify{runtime.host_, types,     bytecode,     record.id, reason,
                             "class",       className, StringView(), &skipped};
 
-        // 이 클래스의 스크립트 필드(유지 자원은 VM 전용 — 싣지 않는다).
+        // 이 클래스의 스크립트 필드(유지 자원·InputAction은 VM 전용 — 싣지 않는다).
         for (uint32 at = entry.firstField; at < entry.firstField + entry.fieldCount; ++at) {
             const sparks::BytecodeTypeField& field = bytecode.classFields[at];
-            if ((field.flags & sparks::BytecodeFieldHeld) != 0) {
+            // InputAction 필드(20장 24.5절 c2-D4)는 엔진 노출 attribute를 받지 않는다(조용히
+            // 저장·편집에서 빠지지 않게 거부).
+            if (ScriptHost::IsInputActionClassField(bytecode, field) &&
+                (field.attributes & (sparks::BytecodeFieldEdit | sparks::BytecodeFieldSave |
+                                     sparks::BytecodeFieldNet)) != 0) {
+                return refuse(ErrorCode::Unsupported,
+                              "InputAction fields stay in the script; engine exposure arrives in "
+                              "EI5g");
+            }
+
+            if (ScriptHost::IsVmOnlyClassField(bytecode, field)) {
                 continue;
             }
 

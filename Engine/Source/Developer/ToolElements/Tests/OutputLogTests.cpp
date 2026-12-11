@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogEvent.h>
+#include <Localization/CodeTextId.h>
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -13,6 +14,7 @@
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Tests/BasicsBench.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // Output Log 시험이다(Docs/Design/UiToolkit 37.5절): 줄 나눔(빈 줄·CR·CRLF·탭)·글자, 수준별 색,
@@ -420,6 +422,33 @@ TEST(ToolElements_OutputLogUsesAppStyleAndRemeasuresRows) {
     big.text.font.size = OutputLogFontSize * 2;
     bench.log->SetStyle(big);
     CHECK(bench.log->GetStyle() == big && bench.log->RowHeight() > before);
+}
+
+// 고정 문구는 창 언어를 따른다(Docs/Design/Localization 9.2c절 LZ2c3c1): Filters 단추 글자는 같은
+// 레이블이 번역 글자가 되고, 명령 입력 힌트는 Loc 상수 Text다.
+TEST(ToolElements_OutputLogFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    OutputLogBench bench;
+    bench.bench.app.SetTextContextProvider(&provider);
+    REQUIRE(bench.Make());
+    const Element* found = bench.log->FiltersButton();
+    const TextLabel* label = nullptr;
+    while (found && !label) {
+        label = ElementCast<TextLabel>(found);
+        found = found->ChildCount() > 0 ? found->ChildAt(found->ChildCount() - 1) : nullptr;
+    }
+
+    REQUIRE(label && label->GetText() == "Filters");
+    REQUIRE(bench.log->Input());
+    CHECK(bench.log->Input()->Box()->Editor().HintText().IsIdentical(OutputLogCommandHint));
+
+    const CatalogEntry entries[] = {{CodeKeyTextId("ToolElements.OutputLog.Filters"),
+                                     CodeTextSourceRevision("Filters"), "Filtern"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    REQUIRE(bench.bench.Frame());
+    CHECK(label->GetText() == "Filtern");
 }
 
 } // namespace rocks::ui

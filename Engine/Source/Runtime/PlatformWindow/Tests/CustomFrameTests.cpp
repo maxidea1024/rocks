@@ -2,6 +2,8 @@
 #include <PlatformWindow/Window.h>
 #include <TestSupport/Test.h>
 
+#include <initializer_list>
+
 namespace rocks::platform {
 
 namespace {
@@ -87,6 +89,45 @@ TEST(PlatformWindow_CustomFrameHitZones) {
     // 빈 지도는 전부 Client이고 가장자리만 남는다.
     CHECK(frame.HitZone({200, y}) == WindowZone::Client);
     CHECK(frame.HitZone({200, 0}) == WindowZone::TopBorder);
+}
+
+// 모달이 입력을 막은 창(지도 inputBlocked)은 직접 그린 창·OS 테두리 창 모두 모든 점이 Client다
+// (Docs/Design/UiToolkit 41.7절 9항 — 제목 끌기·크기 조절·창 단추가 시작되지 않는다).
+TEST(PlatformWindow_BlockedRegionMapAnswersClientEverywhere) {
+    // 직접 그린 테두리가 없는 플랫폼은 지도를 읽지 않는다.
+    if (!Window::SupportsFrame(WindowFrame::Custom)) {
+        return;
+    }
+
+    SystemAllocator allocator;
+    auto custom = CreateCustom(allocator, true);
+    auto system = Window::Create(
+        allocator,
+        {.title = "SystemFrame", .width = FrameWidth, .height = FrameHeight, .visible = false});
+    REQUIRE(custom && system);
+    input::WindowRegionMap blocked = TestRegionMap();
+    blocked.inputBlocked = true;
+    const int32 right = static_cast<int32>(FrameWidth) - 1;
+    const int32 y = 2 * CustomFrameResizeBorder + 5;
+    const IntVec2 points[] = {{0, 0},
+                              {200, 0},
+                              {0, 150},
+                              {200, y},
+                              {right - 20, y},
+                              {right - ButtonWidth - 10, y},
+                              {2 * CustomFrameResizeBorder + 5, y},
+                              {200, 150}};
+    for (Window* window : {custom.Value().Get(), system.Value().Get()}) {
+        window->PublishRegionMap(blocked);
+        for (const IntVec2& point : points) {
+            CHECK(window->HitZone(point) == WindowZone::Client);
+        }
+
+        // 막힘이 풀리면 제목은 다시 끌기 영역이다.
+        window->PublishRegionMap(TestRegionMap());
+        CHECK(window->HitZone({200, y}) == WindowZone::Caption);
+        window->PublishRegionMap({});
+    }
 }
 
 TEST(PlatformWindow_CustomFrameFixedSizeHasNoEdgesOrMaximize) {

@@ -84,20 +84,46 @@ bool NavigationWorldSubsystem::LevelDataAttached() const noexcept {
     return levelData_ && !levelData_->levels.IsEmpty();
 }
 
+void NavigationWorldSubsystem::OnLevelAdopted(ObjectHandle level) noexcept {
+    // 편입 창을 닫는다(5.5절 NV5d — 그 뒤 BeginPlay·게임 갱신의 바뀜은 실행 중 바뀜이다).
+    if (dynamic_) {
+        (void)dynamic_->adoptingLevels.Erase(level);
+    }
+}
+
+bool NavigationWorldSubsystem::DataModeCaptured(usize agent) const noexcept {
+    return levelData_ && agent < levelData_->agents.Size() && levelData_->agents[agent].captured;
+}
+
+bool NavigationWorldSubsystem::AnyAgentCaptured() const noexcept {
+    for (usize agent = 0; levelData_ && agent < levelData_->agents.Size(); ++agent) {
+        if (levelData_->agents[agent].captured) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool NavigationWorldSubsystem::LevelHasData(ObjectHandle level) const noexcept {
+    return levelData_ && levelData_->levels.Find(level) != nullptr;
+}
+
 bool NavigationWorldSubsystem::TileLive(usize agent, NavTileCoord coord) const noexcept {
-    if (!levelData_ || agent >= levelData_->agents.Size() || !levelData_->agents[agent].captured) {
+    if (!DataModeCaptured(agent)) {
         return true;
     }
 
-    const navigation::NavAgentLevelState& agentState = levelData_->agents[agent];
-    if (agentState.stacks.Find(navigation::TileKeyOf(coord)) != nullptr) {
+    if (levelData_->agents[agent].stacks.Find(navigation::TileKeyOf(coord)) != nullptr) {
         return true;
     }
 
+    // 경계는 base와 붙은 레벨 상자의 합이다(RefreshLevelBounds). 저장 때 tile이 없던(빈) 좌표도
+    // 그 안이면 다시 짓는다(리뷰 M-2 — 막던 modifier를 치우면 바닥이 생긴다).
     const NavMesh::State* state =
         agent < navMeshes_.Size() ? NavMeshInternal::StateOf(navMeshes_[agent]) : nullptr;
-    return agentState.hasBase && state != nullptr &&
-           navigation::InBoundsTiles(agentState.baseBounds.View(), state->origin,
+    return state != nullptr &&
+           navigation::InBoundsTiles(state->bounds.View(), state->origin,
                                      static_cast<double>(state->plan.tileWidth), coord);
 }
 
@@ -213,12 +239,13 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
         return;
     }
 
-    // 편입 창(5.5절 NV5d): 이 레벨 Actor(배치 펼침 포함)의 등록 통지는 다음 Tick까지 편입 통지다.
+    // 편입 창(5.5절 NV5d): 이 레벨 Actor(배치 펼침 포함)의 통지는 OnLevelAdopted(없으면 다음
+    // Tick)까지 편입 통지다.
     if (dynamic_ && runtimeGeneration_ == NavRuntimeGeneration::DynamicModifiersOnly &&
         !dynamic_->adoptingLevels.Add(level)) {
         Log::Warning(navigation::LogNavigation,
-                     "Adopted level {Level} could not be recorded (OutOfMemory); its navigation "
-                     "elements are treated as runtime changes",
+                     "Adopted level {Level} could not be recorded (OutOfMemory); its modifiers "
+                     "rebuild its data tiles and its geometry is left out of rebuilt tiles",
                      LevelAssetOf(*world_, level));
     }
 
@@ -766,7 +793,49 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
                          "Navmesh bounds of agent {Agent} could not shrink after level {Level} "
                          "was removed ({Error})",
                          part.agent, asset, ErrorCodeName(bounded.Error()));
+            continue;
         }
+
+        DropTilesLeftOutside(part);
+    }
+}
+
+void NavigationWorldSubsystem::DropTilesLeftOutside(
+    const navigation::NavLevelAgentPart& part) noexcept {
+    // 저장 때 빈 좌표를 다시 지어 생긴 tile은 쌓기 밖이다(5.5절 NV5d 재확인 M-A). 뗀 레벨 상자
+    // 안에서 쌓기에도 줄어든 경계에도 없는 좌표의 tile은 지우고 미상주로 둔다.
+    NavMesh& navMesh = navMeshes_[part.agent];
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return;
+    }
+
+    const navigation::NavAgentLevelState& agentState = levelData_->agents[part.agent];
+    const double width = static_cast<double>(state->plan.tileWidth);
+    usize failed = 0;
+    for (const Box<double>& box : part.boxes) {
+        const navigation::NavBoundsTiles range = navigation::TilesOf(box, state->origin, width);
+        for (double y = range.firstY; y <= range.lastY; y += 1.0) {
+            for (double x = range.firstX; x <= range.lastX; x += 1.0) {
+                const NavTileCoord coord{static_cast<int32>(x), static_cast<int32>(y)};
+                const uint64 key = navigation::TileKeyOf(coord);
+                if (!HasTileAt(navMesh, coord) || agentState.stacks.Find(key) != nullptr ||
+                    navigation::InBoundsTiles(state->bounds.View(), state->origin, width, coord)) {
+                    continue;
+                }
+
+                if (!NavMeshBuilder::RemoveTile(navMesh, coord) || !state->unloadedTiles.Add(key)) {
+                    ++failed;
+                }
+            }
+        }
+    }
+
+    if (failed != 0) {
+        Log::Warning(navigation::LogNavigation,
+                     "{Count} rebuilt navmesh tiles of agent {Agent} outside the remaining level "
+                     "bounds could not be removed or recorded as unloaded",
+                     failed, part.agent);
     }
 }
 
