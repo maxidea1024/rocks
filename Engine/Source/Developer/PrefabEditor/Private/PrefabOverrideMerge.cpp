@@ -1207,7 +1207,7 @@ Result<void> CanonicalizeMergeInputs(const PrefabArchetype& layer, const PrefabO
                                      MergeCanonicalInputs& out) noexcept {
     out.first = &first;
     out.second = &second;
-    if (layer.Aliases().IsEmpty()) {
+    if (!layer.HasAddressAliases()) {
         return Result<void>::Success();
     }
 

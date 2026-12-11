@@ -173,6 +173,7 @@ Result<RenderView> MakeRenderView(const ViewDesc& desc,
     view.subsurfaceSampleSet = math::Min(desc.subsurfaceSampleSet, MaxSubsurfaceSampleSet);
     view.subsurfaceBilinearFilter = desc.subsurfaceBilinearFilter;
     view.translucencyStandardSeparated = desc.translucencyStandardSeparated;
+    view.translucencySeparate = desc.translucencySeparate;
     view.cameraLocation = desc.cameraLocation;
     view.translatedWorldToView = translatedWorldToView;
     const double width = static_cast<double>(desc.renderSize.x);

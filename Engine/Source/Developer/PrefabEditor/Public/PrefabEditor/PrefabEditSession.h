@@ -79,15 +79,22 @@ public:
         return aliases_.View();
     }
 
+    // 접두 별칭이다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12절): 열 때 저장물
+    // pathAliases를 복사하고 세션 한 층 풀기가 끝에 덧붙인다(정렬하지 않는다). SaveInput이 저장에
+    // 넘긴다.
+    Span<const PrefabPathAlias> PathAliases() const noexcept {
+        return pathAliases_.View();
+    }
+
     // variant의 기준 prefab이다(variant가 아니면 0).
     AssetId Base() const noexcept {
         return base_;
     }
 
     // 이 세션의 저장 입력이다(15.29.10절): roots = Actors(), guids = Guids(), prefabs, nested =
-    // Nested(), variant = Variant(), aliases = Aliases(). inputs는 빈다(세션에서 더한 최상위
-    // Actor·명시 override는 호출자가 채운다). 돌려준 값은 세션과 prefabs를 가리키므로 그보다 오래
-    // 쓰지 않는다.
+    // Nested(), variant = Variant(), aliases = Aliases(), pathAliases = PathAliases(). inputs는
+    // 빈다(세션에서 더한 최상위 Actor·명시 override는 호출자가 채운다). 돌려준 값은 세션과
+    // prefabs를 가리키므로 그보다 오래 쓰지 않는다.
     //
     // 사용 예:
     //   auto saved = SavePrefab(allocator, set, lock, world, session.SaveInput(prefabs),
@@ -131,6 +138,7 @@ private:
     HashMap<ObjectHandle, Guid> nodes_;
     Array<PrefabInstanceId> nested_;
     Array<PrefabNodeAlias> aliases_;
+    Array<PrefabPathAlias> pathAliases_;
     PrefabInstanceId variant_;
     AssetId base_{};
 };

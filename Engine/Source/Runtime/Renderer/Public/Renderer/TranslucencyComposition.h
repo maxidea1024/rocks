@@ -1,0 +1,40 @@
+#pragma once
+
+#include <Base/Types.h>
+#include <MaterialSchema/MaterialTraitEnums.h>
+#include <RenderData/PostSettings.h>
+
+// 반투명 묶음과 분리 반투명 합성 자리의 판정이다(Docs/Design/Renderer 28.4.2절 RS5c3 — UE
+// ShouldDrawInTranslucentBasePass·IsSeparateTranslucencyEnabled·PostProcessing의 합성 자리).
+// 렌더러가 투명 batch를 나누고 AfterMotionBlur 합성 자리를 고를 때 쓰고, 단위 시험이 UE 규칙을
+// 대조한다.
+//
+// 예:
+//   const render::TranslucencyBucket bucket =
+//       render::TranslucencyBucketOf(material.traits.translucencyPass, view.translucencySeparate);
+//   if (bucket == render::TranslucencyBucket::AfterDepthOfField) { /* 분리 버퍼에 그린다 */ }
+namespace rocks::render {
+
+// 투명 batch를 그리는 묶음이다(UE ETranslucencyPass의 Standard·AfterDOF·AfterMotionBlur — Modulate
+// 판은 같은 묶음 안에서 블렌드 모드로 고른다).
+enum class TranslucencyBucket : uint8 {
+    // 장면색(또는 28.4.1절 분리 색)에 바로 그린다. 분리가 허용되지 않으면 모든 반투명이 여기다(UE
+    // TPT_AllTranslucency).
+    Standard = 0,
+    // AfterDOF 분리 색·투과에 그려 굴절 뒤에 합성한다.
+    AfterDepthOfField = 1,
+    // AfterMotionBlur 분리 색에 그려 TAA 뒤(또는 AfterDOF 합성 바로 뒤)에 합성한다.
+    AfterMotionBlur = 2
+};
+
+// 머티리얼 pass와 view의 분리 허용(설정 ∧ capture face view 아님)으로 묶음을 정한다. 허용이
+// 아니면 늘 Standard다(UE bAllowTranslucencyAfterDOF 거짓 → AllTranslucency).
+ROCKS_RENDERER_API TranslucencyBucket TranslucencyBucketOf(material::TranslucencyPass pass,
+                                                           bool separateAllowed) noexcept;
+
+// AfterMotionBlur 분리 색을 후처리 사슬의 TAA 바로 뒤에서 합성하는지다(1표본 TAA view만 — 그 밖은
+// AfterDOF 합성 바로 뒤, 28.4.2절). sampleCount는 view 표본 수다.
+ROCKS_RENDERER_API bool AfterMotionBlurComposedInPost(uint32 sampleCount,
+                                                      AntiAliasingMethod antiAliasing) noexcept;
+
+} // namespace rocks::render

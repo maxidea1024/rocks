@@ -395,3 +395,77 @@ B10을 코드로 옮길 때 정한 것이다.
 - **시험**(되돌리기 열, b2a에서 넘긴 셋):
   - 되돌리기: RoundTrip(byte 왕복·redo), ReunpackRemaining(J 완전 풀기 뒤 거부, J 되돌린 뒤 성공 — J id 바뀜), RejectsRemainingGone, BodyAnchorFailureKeepsTracked, RejectsDrift(본문 Component·J 앵커·J Actor 파괴), RejectsInPlaceUpdate, RemainingPropagates(저장·다시 열기 뒤 J 전파), TwoRemainingOneMoved(J 둘 가운데 하나만 id 바뀜), AdoptedOriginBack(넘겨받은 객체 출처 InstanceAdded → PrefabNode), NestedOneLevel(한 층 풀기 안의 한 층 풀기를 안쪽부터 되돌림)
   - b2a에서 넘긴 것: RejectsTypeVersionMismatch(사슬 타입 버전 다름 — `PrefabOverrideNeedsReview`), Rejects 안 보관 배치와 J 열쇠 겹침(`KeepPlacement`), ValueToAuthoredAddedActor(I 집합 SoftEntityId가 O 추가 Actor를 가리킴 — 저장·다시 열기 뒤에도 같은 Actor)
+
+#### 16.33.12 PF7e3c 구현 전 확인 — 접두 별칭과 세션 한 층 풀기
+
+O6을 코드로 옮길 때 정한 것이다. 접두 별칭 자체(형식·해석·펼치기·저장·표지)와 세션 한 층 풀기는 서로 독립으로 시험할 수 있어 둘로 나눈다.
+
+- **PF7e3c1 — 접두 별칭**
+  - **에셋 형식**: `PrefabPathAlias { Array<Guid> from; Guid to; }`를 `PrefabAsset::pathAliases`(ReadOnly, `MaxElements` = `MaxPrefabPathAliases` = 4096)에 둔다. O6은 to를 `Array<Guid>`로 적었지만 길이가 늘 1이라 `Guid` 하나로 줄인다. 펼친 원형에서만 층 접두가 붙어 길어진다.
+    - 규칙: from 길이 2..`MaxPrefabNestingDepth`, 원소에 빈 Guid 없음, to는 빈 값이 아님, from 경로 사전 순(`ComparePrefabAliasPath`)으로 정렬되고 겹치지 않음.
+    - to는 그 prefab의 중첩 배치 instanceGuid여야 한다(펼치기가 중첩 목록과 대조한다 — 어긋나면 CorruptData·CorruptPackage). 노드 별칭과 달리 본문 없는 prefab도 가질 수 있다(중첩만 담은 prefab의 중첩을 한 층 풀 수 있다).
+    - variant는 갖지 않는다(노드 별칭과 같다 — variant 세션의 중첩 한 층 풀기는 PF7e3c2가 거부한다).
+  - **원형**: `PrefabArchetypePathAlias { Array<Guid> from; Array<Guid> to; }` 목록(`PathAliases()`)과 색인(from 경로 열쇠 → 행, 같은 열쇠 사슬)을 둔다.
+    - to 경로 행이 원형에 없으면(층 집합이 그 중첩을 지움) 버린다. 옛 주소는 고아가 된다(지운 노드 주소와 같은 결과). 16.33.13절이 사슬 규칙으로 고쳤다(to가 남은 별칭 from 앞부분이어도 남긴다).
+    - 같은 from이 다른 to로 가면 계약 위반이다(InvalidArgument·Error 로그 — 노드 별칭과 같다).
+  - **해석**: `FindNode(path, X)`는 정상 색인 → 노드 별칭 → 접두 별칭 순이다. 접두 별칭은 path 앞부분과 같은 from 가운데 가장 긴 것을 to로 바꾸고 처음으로 돌아간다.
+    - 할당하지 않는다(경로 버퍼는 `MaxPrefabNestingDepth` 길이 지역 배열). 바꿀 때마다 경로가 1 이상 줄어 많아야 경로 길이만큼 돈다.
+    - 정상 노드가 먼저라 옛 주소와 같은 주소의 정상 노드가 있으면 그 노드가 답이다.
+  - **펼치기**: 층 원형의 접두 별칭을 층 접두 S로 올린다((S ++ from, S ++ to) — `AppendPrefabLayerAliasParts` 옆). 올린 from이 경로 한도를 넘으면 버린다. 이 prefab 자신의 별칭은 S = []이다.
+  - **해시**: `PrefabComposition`에 칸을 더하고, 별칭이 있을 때만 노드 별칭 칸 뒤에 넣는다. 별칭 없는 prefab의 revision은 그대로다.
+  - **복사·저장**: 노드 별칭이 지나는 길을 모두 따른다. 해석 입력 복사(`CopyPrefabArchetypeInput`), 에셋 hook 복사, 세션 열기 복사, 저장 입력 `PrefabSaveInput::pathAliases`가 그 길이다.
+    - 저장은 to가 이번 중첩 배치에 없는 별칭을 버린다(M'을 지움 — 노드 별칭과 같은 규칙). 16.33.13절이 사슬 규칙으로 고쳤다.
+    - 정렬·중복 검사와 한도 검사도 한다.
+  - **정규화**: `CanonicalizePrefabOverrideSet`과 교차 행·한 층 풀기 층 나누기는 `FindNode`와 `NodeAddress`를 쓰므로 그대로 따른다.
+  - **명시 표지(`ApplyAliases`)**: 표지 열쇠에서 주소를 되찾을 수 없으므로 원형 쪽에서 늘어놓는다. 원형 노드마다 그 주소로 풀리는 옛 주소를 모두 만든다. 경로 앞부분이 어떤 접두 별칭의 to이면 그 부분을 from으로 바꾼 주소이고, 이를 되풀이로 넓힌다(경로가 길어지므로 한도에서 멈춘다). 그 옛 열쇠의 표지를 `NodeKey(k)`로 옮긴다.
+    - 노드 별칭 from 주소도 같은 방식으로 넓힌다(M'을 뒤에 완전히 푼 경우).
+    - 이 넓히기는 Runtime 공개 부품(`VisitPrefabAliasSources`)으로 둔다. 세션 완전 풀기(PF7e3c2)도 함께 쓴다.
+  - **시험**:
+    - 원형 해석: 직접, 두 번 이은 별칭, 접두를 바꾼 뒤 노드 별칭, 정상 노드가 가림, 한도
+    - 손상 거부: 짧은 from, 빈 Guid, 정렬, to 없음, variant
+    - 펼치기 올리기: Q가 P를 중첩할 때 [Q_P, N, M] 주소
+    - 레벨 배치 override: 옛 주소 값이 저장·다시 열기 뒤 M' 노드에 적용되고, 수집 뒤 정규 주소가 됨
+    - 해시: 별칭 없으면 그대로
+    - 저장: to를 지우면 별칭을 버림
+    - `ApplyAliases` 옮기기와 정규화
+- **PF7e3c2 — 세션 한 층 풀기**: O6의 나머지다. `UnpackPrefabSessionNested`에 `PrefabUnpackOptions::mode`를 더하고(기본 Outermost — 레벨과 같다) 다음을 한다.
+  - N 층 나누기는 PF7e3b2a 부품을 함께 쓴다(`UnpackLayerBuilder`·`UnpackLayerExtractor`). J = M'이다: instanceGuid `DeriveGuid(PrefabUnpackedNestedDomain, N, M)`, 틀 `Frame_P(N) ++ F_M`이다. M'을 세션 PrefabWorld에서 `SplitInstance`로 나누고 세션 `nested_`의 N 자리를 M'들로 바꾼다.
+  - N 본문 층 노드와 N 집합 추가 Actor는 PF7e2처럼 P 본문이 된다(새 NodeGuid, 노드 별칭).
+  - **별칭**:
+    - 직속 층 M마다 [N, M] → M'을 만든다.
+    - N 자산의 접두 별칭 (from_k → to_k)은 [N] ++ from_k → M'(to_k)로 합성한다. to_k는 N의 직속 중첩이라 늘 이번 M' 가운데 하나다.
+    - N 자산의 노드 별칭은 PF7e2와 같다.
+    - 세션 완전 풀기(`Completely`)도 N 자산의 접두 별칭을 버리지 않는다. N 원형 노드마다 `VisitPrefabAliasSources`로 넓힌 옛 주소를 [N]을 붙여 노드 별칭으로 더한다.
+  - **undo**: 세션 상태에 `PrefabSplitState`, 만든 M' 자리, 더한 접두·노드 별칭 수를 더한다. 되돌리기는 별칭을 빼고 `UnsplitInstance`로 N을 다시 넣은 뒤 PF7e2와 같다. J 확인은 16.33.10절과 같다.
+  - 시험은 16.33.4절 PF7e3c 목록이다.
+
+#### 16.33.13 PF7e3c1 구현 — 접두 별칭
+
+- **자료**:
+  - `PrefabAsset::pathAliases`(`PrefabPathAlias { Array<Guid> from; Guid to; }`)다. 한도는 `MaxPrefabPathAliases = 4096`이다.
+  - 원형은 `PrefabArchetypePathAlias { Array<Guid> from; Array<Guid> to; }`(`PathAliases()`)다. 색인은 셋이다: from 경로 열쇠 사슬, to 경로 열쇠 사슬(`FirstPathAliasTo`·`NextPathAliasTo`), from 머리 집합이다.
+  - from 머리 집합 덕분에 빗나간 `FindPathAlias`는 해시 한 번으로 끝난다.
+  - `HasAddressAliases()`는 노드 별칭이나 접두 별칭이 하나라도 있으면 참이다.
+- **사슬 규칙(16.33.12절 고침)**: to가 지금 중첩 배치여야 한다는 규칙은 사슬을 끊는다.
+  - 예: N을 한 층 풀어 [N, M] → M'을 저장한 뒤 M'을 완전히 풀면, 저장이 이 별칭을 버린다. 그러면 남은 옛 주소 ([N, M] ++ p, X)가 고아가 된다.
+  - 그래서 사슬이 이어지는 별칭은 남긴다.
+  - **형식**: to가 중첩 배치인지는 보지 않는다(`CheckPrefabAssetPathAliases`에서 `nested` 인자를 뺐다).
+  - **원형 마무리**: to가 경로 행이거나, 남은 노드 별칭 from 경로의 앞부분이거나, 남긴 다른 접두 별칭 from의 앞부분이면 남긴다. 더 남길 것이 없을 때까지 되풀이한다. 나머지는 버린다(층 집합이 대상 중첩을 지움).
+  - 같은 from이 다른 to로 가면 InvalidArgument·PrefabDuplicateNodeGuid다(올린 층 별칭과 자기 별칭이 겹칠 때).
+  - **평범한 해석**: 접두 별칭을 싣는다. 중첩이 없어도 노드 별칭으로 이어질 수 있다.
+  - **저장**: to가 이번 중첩 배치이거나, 남는 노드 별칭의 from 머리이거나, 남긴 다른 접두 별칭의 from 머리이면 남긴다(되풀이). from 머리가 이번 중첩 배치인 별칭은 Warning 로그와 함께 버린다. 그 주소는 다시 놓인 중첩의 주소이고, 남기면 그 안 고아 주소가 다른 노드로 풀린다.
+- **정규화 입구**: 노드 별칭만 보고 건너뛰던 다섯 곳이 `HasAddressAliases()`를 본다. 접두 별칭만 있는 원형(본문 없는 N을 한 층 풂)도 정규화·충돌 검사를 한다.
+  - 다섯 곳: `CanonicalizePrefabOverrideSet`, spawn 한 노드 충돌, Apply plan, 수집 carry, 병합 입력.
+- **명시 표지(`ApplyAliases`)**:
+  - 경로 행마다 한 번 넓힌다(노드는 행을 공유한다).
+  - 넓힌 옛 주소는 정방향 `FindNode`가 같은 노드로 풀 때만 옮긴다. 정상 노드가 가리거나 더 긴 from이 먼저 맞으면 그 주소는 다른 노드의 주소다.
+  - `VisitPrefabAliasSources`는 앞부분 길이마다 to 색인으로 찾는다. 별칭 목록을 훑지 않는다.
+- **해시·빈 판정**: 본문 revision의 구성 판정(`composed`)과 `IsEmptyPrefabAsset`이 접두 별칭(과 노드 별칭)을 본다. 중첩 없이 접두 별칭만 남은 prefab도 해시 칸이 들어간다.
+- **계약 위반**: 원형 마무리의 "to가 from보다 짧음" 위반은 원형 전체를 거부한다. 올리기는 양쪽에 같은 접두를 붙이고 asset 별칭은 형식 검사가 from 2 이상·to 1을 보장하므로, 오면 펼치기의 잘못이다.
+- **리뷰 반영**: 노드 별칭만 보던 정규화 입구, 사슬을 끊던 저장·형식 규칙, 정방향 확인과 행마다 넓히기·to 색인, 다시 놓인 중첩 머리 별칭 버리기, 구성 판정·빈 판정, 빗나간 찾기 머리 집합을 반영했다.
+- **PF7e3c2로 넘김**:
+  - 세션 한 층 풀기의 undo가 `pathAliases_`를 되돌린다.
+  - M'을 뒤에 완전히 풀어 노드 별칭으로 이어지는 저장 흐름 시험은 세션 풀기 흐름으로 한다.
+- **시험**:
+  - Runtime 열둘: 해석, 두 번 이음·노드 별칭, 층 올리기, 넓히기, 형식 거부, 해시, spawn 적용, 사슬 남기기, 가장 긴 from, 같은 from 다른 to, 정규화·충돌, spawn 충돌.
+  - PrefabEditor 넷: 저장 사슬 남기기·다시 놓인 머리 버리기·세션 복사, 저장 거부, 표지 옮기기, 정방향 확인.

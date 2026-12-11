@@ -41,6 +41,7 @@ constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionA
 constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
 constexpr char SceneColorCopySource[] = "/Engine/Private/Translucency/SceneColorCopy.rsf";
+constexpr char TranslucencyComposeSource[] = "/Engine/Private/Translucency/TranslucencyCompose.rsf";
 constexpr char DeferredDecalVertexSource[] = "/Engine/Private/Decal/DeferredDecalVertex.rsf";
 constexpr char DeferredDecalGBufferSource[] = "/Engine/Private/Decal/DeferredDecalGBuffer.rsf";
 constexpr char DBufferDecalSource[] = "/Engine/Private/Decal/DBufferDecal.rsf";
@@ -59,6 +60,8 @@ constexpr char BloomBlurSource[] = "/Engine/Private/PostProcess/BloomBlur.rsf";
 constexpr char PostFxaaSource[] = "/Engine/Private/PostProcess/PostFxaa.rsf";
 constexpr char PostUpscaleSource[] = "/Engine/Private/PostProcess/PostUpscale.rsf";
 constexpr char PostTemporalAASource[] = "/Engine/Private/PostProcess/PostTemporalAA.rsf";
+constexpr char PostTranslucencyComposeSource[] =
+    "/Engine/Private/PostProcess/PostTranslucencyCompose.rsf";
 constexpr char ShadowDepthMaterialSource[] = "/Engine/Private/Shadow/ShadowDepthMaterial.rsf";
 constexpr char ShadowDepthPositionOnlySource[] =
     "/Engine/Private/Shadow/ShadowDepthPositionOnly.rsf";
@@ -761,6 +764,26 @@ constexpr shader::ShaderTypeDesc DistortionApplyMsaaPixelDesc =
     MakeMsaaPassPixel(DistortionApplyMsaaPixelType, DistortionApplySource,
                       "DistortionApplyMsaaPixel", DistortionApplyMsaaLayouts);
 
+// 분리 반투명 합성 PS(28.4.2절 RS5c3 — 정점 입력 축 없음, 두 렌더 경로)와 표본별
+// 판(Forward+만)이다.
+constexpr shader::ShaderParameterLayout TranslucencyComposeLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyComposeParameters>()};
+constexpr shader::ShaderParameterLayout TranslucencyComposeMsaaLayouts[] = {
+    shader::ShaderParameterLayoutOf<TranslucencyComposeMsaaParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeTranslucencyComposePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        TranslucencyComposePixelType, TranslucencyComposeSource, "TranslucencyComposePixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = TranslucencyComposeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc TranslucencyComposePixelDesc = MakeTranslucencyComposePixel();
+constexpr shader::ShaderTypeDesc TranslucencyComposeMsaaPixelDesc =
+    MakeMsaaPassPixel(TranslucencyComposeMsaaPixelType, TranslucencyComposeSource,
+                      "TranslucencyComposeMsaaPixel", TranslucencyComposeMsaaLayouts);
+
 // 후처리 사슬(29장 RS6a — 퍼뮤테이션 없음, 모든 형식)이다.
 constexpr shader::ShaderParameterLayout PostHistogramLayouts[] = {
     shader::ShaderParameterLayoutOf<PostHistogramConstants>()};
@@ -780,6 +803,8 @@ constexpr shader::ShaderParameterLayout PostUpscaleLayouts[] = {
     shader::ShaderParameterLayoutOf<PostUpscaleConstants>()};
 constexpr shader::ShaderParameterLayout PostTemporalAALayouts[] = {
     shader::ShaderParameterLayoutOf<PostTemporalAAConstants>()};
+constexpr shader::ShaderParameterLayout PostTranslucencyComposeLayouts[] = {
+    shader::ShaderParameterLayoutOf<PostTranslucencyComposeConstants>()};
 
 constexpr shader::ShaderTypeDesc
 MakePostChainType(shader::ShaderTypeName name, StringView source, StringView entry, uint32 stage,
@@ -819,6 +844,9 @@ constexpr shader::ShaderTypeDesc PostFxaaPixelDesc = MakePostChainType(
 constexpr shader::ShaderTypeDesc PostUpscalePixelDesc =
     MakePostChainType(PostUpscalePixelType, PostUpscaleSource, "PostUpscalePixel",
                       shader::ShaderStagePixel, PostUpscaleLayouts);
+constexpr shader::ShaderTypeDesc PostTranslucencyComposeComputeDesc = MakePostChainType(
+    PostTranslucencyComposeComputeType, PostTranslucencyComposeSource,
+    "PostTranslucencyComposeCompute", shader::ShaderStageCompute, PostTranslucencyComposeLayouts);
 
 constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &DepthPassPixelDesc,
@@ -869,6 +897,8 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &HeightFogMsaaPixelDesc,
                                                    &SkyAtmosphereMsaaPixelDesc,
                                                    &DistortionApplyMsaaPixelDesc,
+                                                   &TranslucencyComposePixelDesc,
+                                                   &TranslucencyComposeMsaaPixelDesc,
                                                    &SkyCaptureComputeDesc,
                                                    &SkyCubeDownsampleComputeDesc,
                                                    &SkyCubeFilterComputeDesc,
@@ -886,6 +916,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &PostUpscalePixelDesc,
                                                    &PostTemporalAAUpsampleComputeDesc,
                                                    &PostTemporalAAMainComputeDesc,
+                                                   &PostTranslucencyComposeComputeDesc,
                                                    &ShadowDepthVertexDesc,
                                                    &ShadowDepthPixelDesc,
                                                    &ShadowDepthPositionOnlyVertexDesc,

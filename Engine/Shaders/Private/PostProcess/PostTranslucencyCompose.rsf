@@ -1,0 +1,29 @@
+// TAA 뒤 AfterMotionBlur 분리 반투명 합성이다(엔진 셰이더 타입 PostTranslucencyComposeCompute —
+// Docs/Design/Renderer 28.4.2절 RS5c3, UE PostProcessing.cpp의 motion blur 자리 FTranslucencyComposition
+// ComposeToNewSceneColor와 ComposeSeparateTranslucency.usf MainPS). 출력 픽셀(원점 사각형)마다 장면 색 S를
+// Load하고, 픽셀 중심을 분리 색 render 사각형 UV로 옮겨 사각형 안쪽 bilinear 경계로 자른 표본 (C, a)를
+// 읽어 rgb = S.rgb·a + C, α = S.a·a를 ComposeTarget에 쓴다(AfterMotionBlur는 Modulate 투과가 없다 —
+// UE 흰 대체와 같다). TAA가 출력 크기로 올렸으면 bilinear가 render 크기 분리 색을 올린다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/PostTranslucencyComposeConstants.rsh"
+#include "/Engine/Private/PostProcess/PostCommon.rsh"
+
+Texture2D<float4> SceneColorInput;
+Texture2D<float4> TranslucencyColor;
+ROCKS_IMAGE_FORMAT(rgba16f) RWTexture2D<float4> ComposeTarget;
+
+[numthreads(8, 8, 1)]
+void PostTranslucencyComposeCompute(uint3 id : SV_DispatchThreadID) {
+    const float2 outputSize = PostTranslucencyCompose.extents.zw;
+    if (any(float2(id.xy) >= outputSize)) {
+        return;
+    }
+
+    const float2 sourceExtent = PostTranslucencyCompose.extents.xy;
+    const float2 rectMin = float2(PostTranslucencyCompose.sourceRect.xy);
+    const float2 rectSize = float2(PostTranslucencyCompose.sourceRect.zw);
+    const float2 uv = (rectMin + (float2(id.xy) + 0.5) / outputSize * rectSize) / sourceExtent;
+    const float4 colorAlpha = PostSampleRect(TranslucencyColor, sourceExtent, rectMin, rectMin + rectSize, uv);
+    const float4 scene = SceneColorInput.Load(int3(id.xy, 0));
+    ComposeTarget[id.xy] = float4(scene.rgb * colorAlpha.a + colorAlpha.rgb, scene.a * colorAlpha.a);
+}

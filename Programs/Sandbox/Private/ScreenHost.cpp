@@ -788,6 +788,8 @@ bool ScreenHost::SceneViewOf(void* user, World& world, render::ViewDesc& out) no
     out.subsurfaceBilinearFilter = render::SubsurfaceBilinearFilterSetting();
     // 굴절 view의 분리 반투명은 설정 render.translucency.standard_separated다(28.4.1절 RS5c2).
     out.translucencyStandardSeparated = render::TranslucencyStandardSeparatedSetting();
+    // AfterDOF·AfterMotionBlur 분리 반투명은 설정 render.translucency.separate다(28.4.2절 RS5c3).
+    out.translucencySeparate = render::TranslucencySeparateSetting();
     host.ApplyPostProcessVolumes(world, out);
     return true;
 }

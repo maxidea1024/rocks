@@ -117,6 +117,8 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
     Array<PrefabCrossReference> crossReferences(allocator);
     // 주소 별칭 사본이다(revision의 별칭 칸 — Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절).
     Array<PrefabNodeAlias> aliases(allocator);
+    // 접두 별칭 사본이다(revision의 접두 별칭 칸 — 24-Pf7e3OneLevel 16.33.12절).
+    Array<PrefabPathAlias> pathAliases(allocator);
     {
         auto asset = registry.Resolve<PrefabAsset>(context.access, context.object);
         if (!asset) {
@@ -139,7 +141,8 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                       CopyPrefabOverrideSet(prefab.overrides, overrides) &&
                       nested.TryReserve(prefab.nested.Size()) &&
                       crossReferences.TryReserve(prefab.crossReferences.Size()) &&
-                      aliases.TryReserve(prefab.aliases.Size());
+                      aliases.TryReserve(prefab.aliases.Size()) &&
+                      pathAliases.TryReserve(prefab.pathAliases.Size());
         for (usize index = 0; copied && index < prefab.nested.Size(); ++index) {
             PrefabPlacement placement(allocator);
             copied = GeneratedType<PrefabPlacement>::CopyValue(placement, prefab.nested[index],
@@ -161,13 +164,21 @@ Result<void> DuplicatePrefab(const AssetTypeHookContext& context,
                      aliases.TryPushBack(Move(alias));
         }
 
+        for (usize index = 0; copied && index < prefab.pathAliases.Size(); ++index) {
+            PrefabPathAlias alias(allocator);
+            copied = GeneratedType<PrefabPathAlias>::CopyValue(alias, prefab.pathAliases[index],
+                                                               allocator) &&
+                     pathAliases.TryPushBack(Move(alias));
+        }
+
         if (!copied) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
     }
 
-    const PrefabCompositionView composition{base, &overrides, nested.View(), crossReferences.View(),
-                                            aliases.View()};
+    const PrefabCompositionView composition{base,           &overrides,
+                                            nested.View(),  crossReferences.View(),
+                                            aliases.View(), pathAliases.View()};
 
     // 저장 전 빈 프리팹은 본문이 없다 — 바꿀 것이 없다.
     if (info.IsEmpty()) {

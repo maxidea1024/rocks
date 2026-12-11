@@ -71,6 +71,7 @@ struct PrefabSaveFields {
     Span<const PrefabPlacement> nested;
     Span<const PrefabCrossReference> crossReferences;
     Span<const PrefabNodeAlias> aliases;
+    Span<const PrefabPathAlias> pathAliases;
 };
 
 // source의 깊은 사본을 out 끝에 붙인다(리플렉션 값 복사). 오류: 할당 실패.
@@ -109,6 +110,7 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     Array<PrefabPlacement> nested(allocator);
     Array<PrefabCrossReference> crossReferences(allocator);
     Array<PrefabNodeAlias> aliases(allocator);
+    Array<PrefabPathAlias> pathAliases(allocator);
     if (fields.encoded != nullptr &&
         (!nodeInfo.TryAppend(fields.encoded->nodeInfo.View()) ||
          !types.TryAppend(fields.encoded->description.types.View()) ||
@@ -118,7 +120,8 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
 
     if (!soft.TryReserve(fields.soft.Size()) || !nested.TryReserve(fields.nested.Size()) ||
         !crossReferences.TryReserve(fields.crossReferences.Size()) ||
-        !aliases.TryReserve(fields.aliases.Size())) {
+        !aliases.TryReserve(fields.aliases.Size()) ||
+        !pathAliases.TryReserve(fields.pathAliases.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
@@ -159,6 +162,12 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
         }
     }
 
+    for (const PrefabPathAlias& alias : fields.pathAliases) {
+        if (auto copied = AppendCopy(alias, pathAliases); !copied) {
+            return copied;
+        }
+    }
+
     // 참조 배열은 옛 원소를 받아 두고 바꾼다 — 실패하면 옛 원소로 되돌린다(값 필드는 아직 그대로라
     // 객체가 옛 본문과 새 의존 표를 함께 갖지 않게 — EditorPackageSet WriteSaveFields 계약).
     Array<ObjectHandle> oldHard(allocator);
@@ -191,6 +200,7 @@ Result<void> WritePrefabSaveFields(ObjectRegistry& registry, const ObjectAccessC
     prefab.nested = Move(nested);
     prefab.crossReferences = Move(crossReferences);
     prefab.aliases = Move(aliases);
+    prefab.pathAliases = Move(pathAliases);
     return Result<void>::Success();
 }
 
@@ -1052,6 +1062,154 @@ Result<void> BuildSaveAliases(Span<const PrefabNodeAlias> aliases,
     return Result<void>::Success();
 }
 
+// 저장할 접두 별칭을 out에 만든다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md 16.33.12·16.33.13절
+// 저장): aliases(세션 별칭 — 덧붙이기 순)를 from 순으로 정렬하고 같은 from·같은 to는 하나로 줄인다.
+// from 머리가 이번 중첩 배치이면 버린다(그 주소는 살아 있는 중첩의 주소다 — Warning 로그). 그다음
+// 사슬이 이어지는 별칭만 남긴다: to가 이번 중첩 배치 placements이거나, 남는 노드 별칭 nodeAliases의
+// from 머리이거나, 남긴 다른 접두 별칭의 from 머리다(M'을 뒤에 완전히 풀었으면 노드 별칭으로, 한 층
+// 풀었으면 다음 접두 별칭으로 이어진다). 이어지지 않는 별칭은 버린다(M'을 지움 — 옛 주소는 고아가
+// 맞다).
+// 오류(Error 로그): variant 저장에 별칭, from 길이가 2..MaxPrefabNestingDepth가 아님·원소 0·to 0,
+// 같은 from에 다른 to InvalidArgument, 별칭 수가 MaxPrefabPathAliases보다 많음 CapacityExceeded,
+// 할당 실패.
+Result<void> BuildSavePathAliases(Span<const PrefabPathAlias> aliases,
+                                  Span<const PrefabPlacement> placements,
+                                  Span<const PrefabNodeAlias> nodeAliases, bool variant,
+                                  AssetId asset, Array<PrefabPathAlias>& out,
+                                  AssetDiagnostic* failure) noexcept {
+    out.Clear();
+    if (aliases.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    auto refuse = [&](const char* reason) noexcept {
+        Log::Error(LogPrefabEditing, "Prefab {Prefab} save got invalid path aliases: {Reason}",
+                   asset.value, StringView(reason));
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::InvalidArgument,
+                                    asset);
+    };
+    auto outOfMemory = [&]() noexcept {
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                    asset);
+    };
+    if (variant) {
+        return refuse("a variant cannot hold path aliases");
+    }
+
+    Allocator& allocator = out.GetAllocator();
+    HashSet<Guid> nested(allocator);
+    Array<PrefabPathAlias> sorted(allocator);
+    if (!nested.Reserve(placements.Size()) || !sorted.TryReserve(aliases.Size())) {
+        return outOfMemory();
+    }
+
+    for (const PrefabPlacement& placement : placements) {
+        (void)nested.Add(placement.instanceGuid);
+    }
+
+    for (const PrefabPathAlias& alias : aliases) {
+        if (alias.from.Size() < 2 || alias.from.Size() > MaxPrefabNestingDepth) {
+            return refuse("a path alias source is shorter than 2 or too deep");
+        }
+
+        for (const Guid& step : alias.from) {
+            if (step == Guid{}) {
+                return refuse("a path alias source holds an empty instance id");
+            }
+        }
+
+        if (alias.to == Guid{}) {
+            return refuse("a path alias has an empty target");
+        }
+
+        if (nested.Contains(alias.from[0])) {
+            Log::Warning(LogPrefabEditing,
+                         "Prefab {Prefab} save drops a path alias whose source starts at nested "
+                         "instance {Instance}, which is placed again",
+                         asset.value, alias.from[0]);
+            continue;
+        }
+
+        if (auto copied = AppendCopy(alias, sorted); !copied) {
+            return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, copied.Error(), asset);
+        }
+    }
+
+    algo::Sort(sorted.View(), &PrefabPathAliasLess);
+    usize unique = 0;
+    for (usize index = 0; index < sorted.Size(); ++index) {
+        if (unique != 0 && !PrefabPathAliasLess(sorted[unique - 1], sorted[index])) {
+            if (!(sorted[unique - 1].to == sorted[index].to)) {
+                return refuse("one path alias source has two targets");
+            }
+
+            continue;
+        }
+
+        if (unique != index) {
+            sorted[unique] = Move(sorted[index]);
+        }
+
+        ++unique;
+    }
+
+    while (sorted.Size() > unique) {
+        (void)sorted.TryPopBack();
+    }
+
+    // 이어지는 머리다: 중첩 배치, 노드 별칭 from 머리, 남긴 접두 별칭 from 머리(남길 것이 없을
+    // 때까지 돈다 — 바퀴마다 하나 이상 남기므로 많아야 별칭 수만큼).
+    HashSet<Guid> reach(allocator);
+    Array<uint8> kept(allocator);
+    if (!reach.Reserve(placements.Size() + nodeAliases.Size() + sorted.Size()) ||
+        !kept.TryResize(sorted.Size())) {
+        return outOfMemory();
+    }
+
+    for (const PrefabPlacement& placement : placements) {
+        (void)reach.Add(placement.instanceGuid);
+    }
+
+    for (const PrefabNodeAlias& alias : nodeAliases) {
+        if (!alias.from.instancePath.IsEmpty()) {
+            (void)reach.Add(alias.from.instancePath[0]);
+        }
+    }
+
+    usize count = 0;
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (usize index = 0; index < sorted.Size(); ++index) {
+            if (kept[index] == 0 && reach.Contains(sorted[index].to)) {
+                kept[index] = 1;
+                ++count;
+                changed = true;
+                (void)reach.Add(sorted[index].from[0]);
+            }
+        }
+    }
+
+    if (count > MaxPrefabPathAliases) {
+        Log::Error(LogPrefabEditing,
+                   "Prefab {Prefab} save has {Count} path aliases, more than the limit {Limit}",
+                   asset.value, count, MaxPrefabPathAliases);
+        return PrefabEditFail<void>(failure, AssetDiagnosticCode::None, ErrorCode::CapacityExceeded,
+                                    asset);
+    }
+
+    if (!out.TryReserve(count)) {
+        return outOfMemory();
+    }
+
+    for (usize index = 0; index < sorted.Size(); ++index) {
+        if (kept[index] != 0) {
+            (void)out.TryPushBack(Move(sorted[index]));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& set,
                                         AssetDatabaseLock& lock, World& world,
                                         const PrefabSaveInput& input, AssetId asset,
@@ -1251,9 +1409,18 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         return Result<Out>::Failure(built.Error());
     }
 
+    // 접두 별칭(24-Pf7e3OneLevel 16.33.12절 저장 — 세션 한 층 풀기가 준다).
+    Array<PrefabPathAlias> pathAliases(allocator);
+    if (auto built = BuildSavePathAliases(input.pathAliases, placements.View(), aliases.View(),
+                                          isVariant, asset, pathAliases, failure);
+        !built) {
+        return Result<Out>::Failure(built.Error());
+    }
+
     // 순환·깊이·노드 수(15.29.3절 7 — 머리 걷기, 패키지 그대로).
-    const PrefabCompositionView composition{base, overrides, placements.View(),
-                                            encoded.crossReferences.View(), aliases.View()};
+    const PrefabCompositionView composition{
+        base,           overrides,         placements.View(), encoded.crossReferences.View(),
+        aliases.View(), pathAliases.View()};
     if (!placements.IsEmpty() || isVariant) {
         // 편집기 공급 묶음이 캐시 칸을 요구해 두는 빈 캐시다(머리 걷기는 with만 부르고 자기 지역
         // 캐시를 쓴다 — 여기 남는 메모는 없다).
@@ -1361,6 +1528,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     fields.nested = placements.View();
     fields.crossReferences = encoded.crossReferences.View();
     fields.aliases = aliases.View();
+    fields.pathAliases = pathAliases.View();
     if (auto written = set.WriteSaveFields(asset, &WritePrefabSaveFields, &fields); !written) {
         // 칸을 바꾸지 못했으면 둔 본문 bulk도 뗀다(패키지 그대로).
         if (hasBody) {

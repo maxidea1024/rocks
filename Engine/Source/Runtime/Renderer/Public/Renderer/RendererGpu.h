@@ -29,6 +29,7 @@
 #include <Renderer/SkyAtmosphereGpu.h>
 #include <Renderer/SkyLightGpu.h>
 #include <Renderer/SubsurfaceProfileAtlasCache.h>
+#include <Renderer/TranslucencyComposeGpu.h>
 #include <Renderer/DrawItemKey.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/InstanceCullingGpu.h>
@@ -260,6 +261,14 @@ struct RendererSceneOutput {
     // SceneColorCopyFormat 장면 extent)이다. 복사 pass가 있는 view(픽셀 문맥 Scene 투명
     // 머티리얼을 그리는 view)만 있고 나머지는 비어 있다.
     GraphTexture sceneColorCopy{};
+    // 분리 반투명(28.4.2절 RS5c3 — 시험·진단이 export해 읽는다, 그 묶음이 없는 view는 비어
+    // 있다): AfterDOF 분리 색·Modulate 투과(Modulate batch가 없으면 비어 있다), AfterMotionBlur
+    // 분리 색(view 표본 수 — MSAA view는 AddMsaaUnpackPass로 읽는다), AfterMotionBlur를 장면 색
+    // 단계에서 합성했으면 그 합성 앞 장면 색(TAA view는 후처리가 합성해 비어 있다)이다.
+    GraphTexture translucencyAfterDofColor{};
+    GraphTexture translucencyAfterDofModulate{};
+    GraphTexture translucencyAfterMotionBlurColor{};
+    GraphTexture sceneColorBeforeAfterMotionBlur{};
     // 후처리 사슬 결과(29장 RS6a — 장면 색이 없는 view는 비어 있다): 표시 대상에 썼는가(displayed),
     // 표시 대상이 없을 때의 표시 색(RendererDisplayFormat, view bufferSize — 사각형 밖은 clear),
     // 시험·진단용 histogram(행 수)·노출(1×1)·LUT다.
@@ -272,6 +281,8 @@ struct RendererSceneOutput {
     GraphTexture postBloom{};
     // TAA 출력(새 history — 29.9절, TAA가 아니면 null)이다.
     GraphTexture postTemporalHistory{};
+    // TAA 뒤 AfterMotionBlur 합성 결과(28.4.2절 RS5c3 — 1표본 TAA view에 그 묶음이 있을 때만)다.
+    GraphTexture postTranslucencyComposed{};
     // view MSAA 표본 수와 MSAA 원본(31.9절 RS8b2 — 2 이상인 view만, 시험·진단은 AddMsaaUnpackPass로
     // 읽는다)이다. depth·velocity·sceneColor는 늘 1표본(MSAA view는 resolve 결과)이다. MSAA view의
     // resolve된 depth는 스텐실이 0이다(decal 수신 bit는 depthMsaa에만 — resolve가 스텐실을 옮기지
@@ -983,6 +994,8 @@ private:
     DistortionShaders distortion_;
     // 반투명 scene 공급의 장면 색 복사(28.7절 RS5f)다.
     SceneColorCopyShaders sceneColorCopy_;
+    // 분리 반투명 합성(28.4.2절 RS5c3)이다.
+    TranslucencyComposeShaders translucencyCompose_;
     // scene을 읽는 decal 머티리얼을 알렸는가(28.7절 RS5f — decal은 scene 공급 밖, Warning 한 번)다.
     bool decalSceneReadsReported_ = false;
     // OpenGL backend에서 투명 pass가 깊이 attachment와 같은 텍스처를 표본함을 알렸는가(28.7절 RS5f

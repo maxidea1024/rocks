@@ -171,7 +171,7 @@ Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
     // PrefabAliasCollision으로 진단한 주소)의 항목은 옮기지 않는다(정규화가 Error 로그를 남긴다).
     Array<uint8> collided(allocator_);
     set_ = carried_.set;
-    if (!archetype_.Aliases().IsEmpty()) {
+    if (archetype_.HasAddressAliases()) {
         if (auto made = CanonicalizePrefabOverrideSet(archetype_, *carried_.set, canonical_,
                                                       nullptr, &collided);
             !made) {
