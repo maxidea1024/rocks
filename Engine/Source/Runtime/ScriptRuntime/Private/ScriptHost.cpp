@@ -157,7 +157,7 @@ bool IsEngineStruct(const ValueType& type) noexcept {
            script_tags::TagValueOf(type) == script_tags::TagValueKind::None;
 }
 
-// 태그 저장 값 형식인지다(18장 22.5절 — Optional 내부·컨테이너 원소로는 a2b까지 받지 않는다).
+// 태그 저장 값 형식인지다(18장 22.5절 — Optional 내부로는 받지 않는다, 컨테이너 원소는 Tag만).
 bool IsTagValue(const ValueType& type) noexcept {
     return script_tags::TagValueOf(type) != script_tags::TagValueKind::None;
 }
@@ -195,8 +195,14 @@ const char* ElementLetter(const ValueType& type) noexcept {
     case ValueKind::Set:
         return nullptr;
     default:
-        // 태그 원소는 EI5a2b다(18장 22.5절 a2-D7).
-        return IsTagValue(type) ? nullptr : LetterOf(type);
+        // Tag 원소는 `n`(없음이 없다), TagSet 원소는 중첩 컨테이너라 대응이 없다(18장 22.5절
+        // a2-D1·a2-D2).
+        if (const script_tags::TagValueKind tag = script_tags::TagValueOf(type);
+            tag != script_tags::TagValueKind::None) {
+            return tag == script_tags::TagValueKind::Tag ? "n" : nullptr;
+        }
+
+        return LetterOf(type);
     }
 }
 
@@ -654,6 +660,13 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
                               "Soft reference");
             }
 
+            if (IsTagValue(field.element)) {
+                const char* why = nullptr;
+                if (auto prepared = PrepareTagValues(why); !prepared) {
+                    return refuse(prepared.Error(), why);
+                }
+            }
+
             if (IsEngineStruct(field.element)) {
                 auto layout = StructLayoutIndex(field.element.type);
                 if (!layout) {
@@ -887,9 +900,9 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
                           "the struct member has no script value mapping yet (EI2f)");
         }
 
-        // 중첩 엔진 struct 멤버는 `st`(컴파일러 AppendDescriptor와 같다).
-        const bool nested = member->value.kind == ValueKind::Struct &&
-                            script_math::FindMathMirror(member->value.type) == nullptr;
+        // 중첩 엔진 struct 멤버는 `st`(컴파일러 AppendDescriptor와 같다). 태그 멤버는 `?<n>`·`zb1`
+        // (LetterOf — 18장 22.5절 a2-D2).
+        const bool nested = IsEngineStruct(member->value);
         const char* letter = nested ? "st" : LetterOf(member->value);
         StringBuilder<DescriptorBytes> expected(*allocator_);
         if (member->value.kind == ValueKind::Optional) {

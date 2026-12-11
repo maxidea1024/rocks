@@ -305,7 +305,8 @@ internal static class GameProjectFiles
         IReadOnlyDictionary<string, (string Directory, string Name)> definitions = TargetDefinitions.FromFiles(ruleFiles, targets);
         IReadOnlyList<PluginDescriptor> plugins = PluginCatalog.Discover([Path.Combine(project, "Plugins")]);
         (TargetRules Target, NativeConfiguration Configuration)[] work =
-            [.. targets.SelectMany(target => configurations.Select(configuration => (target, configuration)))];
+            [.. targets.SelectMany(target => configurations.Where(configuration => GamePlanning.Builds(target, configuration,
+                manifest.Configurations[configuration.ToString()])).Select(configuration => (target, configuration)))];
         var plans = new IdeTargetPlan[work.Length];
         var executables = new string?[work.Length];
         Parallel.For(0, work.Length, index =>
@@ -315,9 +316,9 @@ internal static class GameProjectFiles
             var context = new BuildContext(project, output, toolchain.Platform, toolchain.Architecture, configuration, sdk);
             LoadedRules rules = RuleLoader.Load(rulesPath, target.Name, context);
             GameLayout layout = GamePlanning.Layout(rules, descriptor, plugins, context, toolchain, configuration, sdk,
-                manifest.Configurations[configuration.ToString()].Modules, createDirectories: false);
+                manifest.Configurations[configuration.ToString()], createDirectories: false);
             IdePlan plan = IdePlanner.Plan(GamePlanning.Request(toolchain, configuration, project, output, layout.Metadata.Modules, layout.Targets, sdk,
-                engineVersion, 1, rules.Target.Kind));
+                engineVersion, 1, rules.Target.Kind, layout.Editor));
             (string directory, string definitionName) = definitions[target.Name];
             plans[index] = new(target.Name, directory, target.Type.ToString(), configuration.ToString(), plan, definitionName);
             string? primary = plan.ModuleOutputs.GetValueOrDefault(rules.Target.Modules[0]);

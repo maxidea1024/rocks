@@ -3,6 +3,7 @@
 #include <Core/Math/Vector4.h>
 #include <UiCore/Brush.h>
 #include <UiCore/ColorRef.h>
+#include <UiCore/Styles/BoxShadow.h>
 
 namespace rocks::ui {
 
@@ -23,6 +24,9 @@ struct ROCKS_UICORE_API StyleBrush {
     Vec4 margin{};
     // 채움 색 알파에 곱한다(UE Panel.CopyWithNewOpacity(0.8)처럼 테마 색의 반투명 변형).
     float opacity = 1.0f;
+    // 상자 그림자다(Docs/Design/UiToolkit 45.3절 5항 — 기본 투명 = 없음). 색은 테마로 푼다.
+    // opacity는 그림자에 곱하지 않는다(채움만 반투명한 패널도 그림자는 그대로다).
+    BoxShadow shadow{};
 
     // 그리지 않는 brush다(UE FSlateNoResource).
     static StyleBrush None() noexcept;

@@ -25,11 +25,20 @@ void ScriptTagActor::Fill() noexcept {
     unknown.id = UnknownTagId;
     const tags::Tag values[] = {TagNamed("Item.Coin"), TagNamed("Item.Key"), TagNamed("Item.Coin"),
                                 unknown, tags::Tag{}};
+    strayBundle.marker.id = UnknownTagId;
+    strayBundle.traits.tags.Clear();
+    broken.Clear();
     for (const tags::Tag& value : values) {
-        if (!mixed.tags.TryPushBack(value)) {
+        if (!mixed.tags.TryPushBack(value) || !strayBundle.traits.tags.TryPushBack(value)) {
             return;
         }
     }
+
+    if (!broken.TryPushBack(TagNamed("Item.Key"))) {
+        return;
+    }
+
+    static_cast<void>(broken.TryPushBack(tags::Tag{}));
 }
 
 tags::Tag ScriptTagActor::Echo(const tags::Tag& tag) const noexcept {

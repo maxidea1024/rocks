@@ -72,7 +72,7 @@ internal static class SingleFileCommand
     /// <summary>게임에서 같은 구성으로 그 소스를 컴파일하는 다른 게임 타깃 이름이다(엔진과 같은 안내, 실패할 때만 부른다).</summary>
     internal static Func<string, IReadOnlyList<string>> GameTargets(string project, string sdk, string rulesPath, string current,
         Descriptors.ProjectDescriptor descriptor, IReadOnlyList<Descriptors.PluginDescriptor> plugins, NativeToolchain toolchain,
-        NativeConfiguration configuration, IReadOnlyList<SdkModule> sdkModules, EngineVersion engineVersion) => source =>
+        NativeConfiguration configuration, SdkConfiguration sdkConfiguration, EngineVersion engineVersion) => source =>
     {
         var found = new List<string>();
         var listing = new BuildContext(project, GameProjectLayout.DefaultOutput(project, current, configuration), toolchain.Platform, toolchain.Architecture,
@@ -89,9 +89,9 @@ internal static class SingleFileCommand
                 string output = GameProjectLayout.DefaultOutput(project, target.Name, configuration);
                 var context = new BuildContext(project, output, toolchain.Platform, toolchain.Architecture, configuration, sdk);
                 LoadedRules rules = RuleLoader.Load(rulesPath, target.Name, context);
-                GameLayout layout = GamePlanning.Layout(rules, descriptor, plugins, context, toolchain, configuration, sdk, sdkModules, createDirectories: false);
+                GameLayout layout = GamePlanning.Layout(rules, descriptor, plugins, context, toolchain, configuration, sdk, sdkConfiguration, createDirectories: false);
                 IdePlan plan = IdePlanner.Plan(GamePlanning.Request(toolchain, configuration, project, output, layout.Metadata.Modules, layout.Targets, sdk,
-                    engineVersion, 1, rules.Target.Kind));
+                    engineVersion, 1, rules.Target.Kind, layout.Editor));
                 if (plan.Compiles.Any(compile => string.Equals(Path.GetFullPath(compile.Source), source,
                     OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal)))
                 {

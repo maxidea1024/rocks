@@ -374,6 +374,26 @@ public:
         return tags_;
     }
 
+    // ---- 엔진 태그 값 변환(18장 22.5절 a2-D3 — 사전이 묶여 있어야 한다, member는 로그 이름) ----
+    // 엔진 → VM `Tag?`: 빈 Guid는 없음, 사전에 없는 Guid도 없음이고 member 이름으로 Warning을
+    // 남긴다. slots는 TagSlots개(있음 표지·이름 번호)다.
+    void TagSlotsOf(Guid id, StringView member, uint64* slots) const noexcept;
+    // 엔진 → VM `Tag`(없음이 없다): 저장 id의 이름 번호다. 빈·사전에 없는 id는 0이다(로그 없음 —
+    // 호출자가 계약 위반을 알린다).
+    uint64 TagNumberOf(Guid id) const noexcept;
+    // 엔진 → VM `TagSet`: 빈·모르는 id를 빼고(뺀 수를 Warning으로) 정렬·중복 제거한 버퍼다(비면
+    // null). 할당 실패는 OutOfMemory다.
+    Result<sparks::VmBuffer*> TagSetOf(sparks::VmExecution& execution, Span<const Guid> ids,
+                                       StringView member) noexcept;
+    // TagSetOf의 번호 목록이다(빈·모르는 id를 뺀 정렬·중복 제거 번호 — out을 바꾼다).
+    Result<void> TagNumbersOf(Span<const Guid> ids, StringView member, Array<uint64>& out) noexcept;
+    // VM → 엔진 `Tag?`: 없음은 빈 Guid다. 번호가 이 사전 밖이면 거짓이다(계약 위반 — 원인 로그).
+    bool GuidOfTagSlots(const uint64* slots, StringView member, Guid& out) const noexcept;
+    // VM → 엔진 `TagSet`: 명시 태그 번호 순 저장 id다. 버퍼 종류·번호가 맞지 않으면
+    // InvalidArgument(원인 로그), 할당 실패는 OutOfMemory다.
+    Result<void> GuidsOfTagSet(const sparks::VmBuffer* buffer, StringView member,
+                               Array<Guid>& out) noexcept;
+
     // 정의한 host 이벤트 수다.
     usize HostEventCount() const noexcept {
         return hostEvents_.Size();
@@ -568,6 +588,9 @@ public:
         uint8 slots = 0;
         uint16 offset = 0;
         const BoxedMember* box = nullptr;
+        // Sparks struct의 `Tag` 멤버(Scalar 1 — 이름 번호, 없음이 없다 — 18장 22.5절 a2-D5)다.
+        // 엔진 struct의 tags::Tag 멤버는 `?<n>`(Scalar 2)이라 거짓이다.
+        bool plainTag = false;
     };
 
     // Sparks struct type(런타임 struct — 12절 EI2f8e3d)의 host 배치를 TYPE 배치로 더하고 번호를
@@ -676,7 +699,9 @@ private:
         String,
         Struct,
         // Sparks struct 상자 멤버(imageBoxes_ 번호 — 12절 EI2f8e3e2).
-        Box
+        Box,
+        // 엔진 TagSet 멤버(imageSlots_ 번호 — [수, 명시 태그 번호…], 18장 22.5절 EI5a2b).
+        TagSet
     };
 
     // 그림이 쥔 상자 멤버 값이다(멤버를 분리한 상자와 그 변환).
@@ -949,19 +974,8 @@ private:
     // 태그 값을 쓰는 묶음의 준비다: 사전과 저장 struct 멤버 FieldId(Tag::id·TagSet::tags)를
     // 확인한다. 실패는 why(사유)와 오류다(사전 없음 WrongContext, 타입 미등록 NotFound).
     Result<void> PrepareTagValues(const char*& why) noexcept;
-    // 엔진 → VM `Tag?`: 빈 Guid는 없음, 사전에 없는 Guid도 없음이고 member 이름으로 Warning을
-    // 남긴다. slots는 TagSlots개(있음 표지·이름 번호)다.
-    void TagSlotsOf(Guid id, StringView member, uint64* slots) const noexcept;
-    // 엔진 → VM `TagSet`: 빈·모르는 id를 빼고(뺀 수를 Warning으로) 정렬·중복 제거한 버퍼다(비면
-    // null). 할당 실패는 OutOfMemory다.
-    Result<sparks::VmBuffer*> TagSetOf(sparks::VmExecution& execution, Span<const Guid> ids,
-                                       StringView member) noexcept;
-    // VM → 엔진 `Tag?`: 없음은 빈 Guid다. 번호가 이 사전 밖이면 거짓이다(계약 위반 — 원인 로그).
-    bool GuidOfTagSlots(const uint64* slots, StringView member, Guid& out) const noexcept;
-    // VM → 엔진 `TagSet`: 명시 태그 번호 순 저장 id다. 버퍼 종류·번호가 맞지 않으면
-    // InvalidArgument(원인 로그), 할당 실패는 OutOfMemory다.
-    Result<void> GuidsOfTagSet(const sparks::VmBuffer* buffer, StringView member,
-                               Array<Guid>& out) noexcept;
+    // struct 태그 멤버 값을 옮기기 전의 PrepareTagValues다(실패는 원인 Error 로그).
+    Result<void> EnsureTagValues() noexcept;
     // source의 경로 steps[0, count)에 있는 태그 저장 값을 읽고 쓴다(steps는 MaxPropertyPathSteps
     // 칸 — 뒤 두 칸을 멤버 단계로 쓴다).
     Result<Guid> ReadTagAt(const PathTarget& source, PathStep* steps, usize count) noexcept;
@@ -971,6 +985,10 @@ private:
                             Guid id) noexcept;
     Result<void> WriteTagSetAt(const PathTarget& target, PathStep* steps, usize count,
                                Span<const Guid> ids) noexcept;
+    // 컨테이너 원소 `Tag`(Scalar 1 — 이름 번호, 없음이 없다)를 path(원소 단계·Map 키)에서 읽고
+    // 쓴다. 빈·모르는 저장 id와 사전 밖 번호는 계약 위반이다(원인 로그 — TypeMismatch).
+    Result<void> ReadTagElement(const PathTarget& source, PropertyPath path, uint64& slot) noexcept;
+    Result<void> WriteTagElement(const PathTarget& target, PropertyPath path, uint64 slot) noexcept;
     // 태그 값 필드 읽기·쓰기(GETF·SETF — 쓰기는 상자 하나에 쓴 뒤 setter 한 번 또는 자리 교환,
     // 수학 미러와 같은 CommitAggregate)다.
     sparks::VmFaultKind GetTagField(sparks::VmHostCall& call, const Binding& binding,

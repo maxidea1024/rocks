@@ -2,17 +2,29 @@
 // SlateShaderCommon.ush 69–119행 GetRoundedBoxElementColorInternal과 같은 식). 채움색은 정점 색,
 // 외곽선은 상자 안쪽에 그린다. 출력은 straight 알파다(SrcAlpha 블렌드 — UE와 같다).
 //
-// 그리기 상수: screen(화면 변환), params = (0, 외곽선 두께, 상자 로컬 크기 x, y),
-// radii = 모서리 반경(왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래), outline = 외곽선 색(linear).
+// 그림자 모드(45.3절 3항 — params.x = σ > 0)는 둥근 사각형 Gaussian 덮임을 해석식으로 구해 정점
+// 색 알파에 곱한다(Evan Wallace "Fast Rounded Rectangle Shadows" — x는 erf로 정확히, y는 ±3σ를
+// 4점으로 적분). 원래 상자 안은 덮임을 빼 그리지 않는다(CSS box-shadow).
+//
+// 그리기 상수: screen(화면 변환), params = (σ 또는 0, 외곽선 두께, 상자 로컬 크기 x, y),
+// radii = 모서리 반경(왼쪽 위·오른쪽 위·오른쪽 아래·왼쪽 아래), outline = 외곽선 색(linear) 또는
+// 그림자 (offset.x, offset.y, spread, 0), shadowSource = 그림자 원래 상자 반경.
 
 struct UiRoundedBoxConstants {
     float4 screen;
     float4 params;
     float4 radii;
     float4 outline;
+    float4 shadowSource;
 };
 
 ROCKS_ROOT_CONSTANTS(UiRoundedBoxConstants, Draw);
+
+// 그림자 y 적분 표본 수와 적분 범위(σ 배수)다.
+static const uint RoundedShadowSamples = 4;
+static const float RoundedShadowExtent = 3.0;
+static const float RoundedShadowSqrtHalf = 0.70710678;
+static const float RoundedShadowInvSqrtTwoPi = 0.39894228;
 
 struct UiRoundedBoxInput {
     float2 position : ATTRIBUTE0;
@@ -41,16 +53,99 @@ float RoundedBoxDistance(float2 position, float2 center, float radius, float ins
     return (p.x <= 0.0 || p.y <= 0.0) ? max(p.x - radius, p.y - radius) : length(p) - radius;
 }
 
+// 중심 기준 점 offset이 든 사분면의 반경이다(x = 왼쪽 위, y = 오른쪽 위, z = 오른쪽 아래,
+// w = 왼쪽 아래).
+float QuadrantRadius(float4 radii, float2 offset) {
+    const float2 quadrant = step(offset, float2(0.0, 0.0));
+    const float top = lerp(radii.y, radii.x, quadrant.x);
+    const float bottom = lerp(radii.z, radii.w, quadrant.x);
+    return lerp(bottom, top, quadrant.y);
+}
+
+// erf 근사다(Abramowitz·Stegun 7.1.27 — 최대 오차 5e-4).
+float2 ShadowErf(float2 x) {
+    const float2 s = sign(x);
+    const float2 a = abs(x);
+    float2 t = 1.0 + (0.278393 + (0.230389 + 0.078108 * (a * a)) * a) * a;
+    t *= t;
+    return s - s / (t * t);
+}
+
+float ShadowGaussian(float x, float sigma) {
+    return exp(-(x * x) / (2.0 * sigma * sigma)) * (RoundedShadowInvSqrtTwoPi / sigma);
+}
+
+// 높이 y(중심 기준)에서 x 방향 덮임이다(그 높이의 둥근 사각형 가로 구간을 erf로 적분). corners는
+// 그 높이의 왼쪽·오른쪽 모서리 반경이다(반경이 서로 다른 상자 — 원식은 반경 하나다).
+float ShadowCoverageX(float x, float y, float sigma, float2 corners, float2 halfSize) {
+    const float2 delta = min(halfSize.y - corners - abs(y), 0.0);
+    const float2 curved = halfSize.x - corners + sqrt(max(0.0, corners * corners - delta * delta));
+    const float2 integral =
+        0.5 + 0.5 * ShadowErf((x + float2(-curved.y, curved.x)) * (RoundedShadowSqrtHalf / sigma));
+    return integral.y - integral.x;
+}
+
+// 중심 기준 높이 y의 왼쪽·오른쪽 모서리 반경이다(위 반쪽은 왼쪽 위·오른쪽 위, 아래 반쪽은 왼쪽
+// 아래·오른쪽 아래). 반경은 상자 짧은 변의 절반을 넘지 않는다.
+float2 ShadowRowCorners(float4 radii, float y, float2 halfSize) {
+    const float2 corners = y <= 0.0 ? radii.xy : radii.wz;
+    return min(corners, min(halfSize.x, halfSize.y));
+}
+
+// 중심 기준 점 p에서 halfSize·radii 둥근 사각형을 σ로 흐린 덮임이다. y 적분 표본마다 그 높이의
+// 모서리 반경을 쓴다.
+float RoundedBoxShadow(float2 p, float2 halfSize, float sigma, float4 radii) {
+    const float low = p.y - halfSize.y;
+    const float high = p.y + halfSize.y;
+    const float start = clamp(-RoundedShadowExtent * sigma, low, high);
+    const float end = clamp(RoundedShadowExtent * sigma, low, high);
+    const float stepSize = (end - start) / RoundedShadowSamples;
+    float y = start + stepSize * 0.5;
+    float value = 0.0;
+    [unroll] for (uint i = 0; i < RoundedShadowSamples; ++i) {
+        const float row = p.y - y;
+        const float2 corners = ShadowRowCorners(radii, row, halfSize);
+        value += ShadowCoverageX(p.x, row, sigma, corners, halfSize) * ShadowGaussian(y, sigma) *
+                 stepSize;
+        y += stepSize;
+    }
+
+    return value;
+}
+
+float4 RoundedShadowPixel(UiRoundedBoxOutput input) {
+    const float sigma = Draw.params.x;
+    const float2 size = Draw.params.zw;
+    const float2 halfBox = size * 0.5;
+    const float2 p = size * input.uv - halfBox;
+    const float shadow = RoundedBoxShadow(p, halfBox, sigma, Draw.radii);
+
+    // 원래 상자: 그림자 상자를 offset만큼 거꾸로 옮기고 spread만큼 줄인 상자다. 덮임은 brush 채움과
+    // 같은 거리·반경(자르지 않음)·경계라 반투명 brush 가장자리와 어긋나지 않는다.
+    const float2 offset = Draw.outline.xy;
+    const float spread = Draw.outline.z;
+    const float2 sourceHalf = max(halfBox - spread, 0.0);
+    const float2 sourceP = p + offset;
+    const float sourceRadius = QuadrantRadius(Draw.shadowSource, sourceP);
+    const float sourceDistance =
+        RoundedBoxDistance(sourceP + sourceHalf, sourceHalf, sourceRadius, 0.0);
+    const float inside = smoothstep(0.5, -0.5, sourceDistance);
+
+    float4 color = input.color;
+    color.a *= saturate(shadow) * (1.0 - inside);
+    return color;
+}
+
 float4 UiRoundedBoxPixel(UiRoundedBoxOutput input) : SV_Target0 {
+    if (Draw.params.x > 0.0) {
+        return RoundedShadowPixel(input);
+    }
+
     const float2 size = Draw.params.zw;
     const float thickness = Draw.params.y;
     const float2 position = size * input.uv;
     const float2 center = size * 0.5;
-    // UV 사분면으로 반경을 고른다(x = 왼쪽 위, y = 오른쪽 위, z = 오른쪽 아래, w = 왼쪽 아래).
-    const float2 quadrant = step(input.uv, float2(0.5, 0.5));
-    const float top = lerp(Draw.radii.y, Draw.radii.x, quadrant.x);
-    const float bottom = lerp(Draw.radii.z, Draw.radii.w, quadrant.x);
-    const float radius = lerp(bottom, top, quadrant.y);
+    const float radius = QuadrantRadius(Draw.radii, input.uv - 0.5);
     const float outer = RoundedBoxDistance(position, center, radius, 0.0);
     const float inner = RoundedBoxDistance(position, center, max(radius - thickness, 0.0), thickness);
     const float borderCoverage = smoothstep(1.0, -1.0, outer);

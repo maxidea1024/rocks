@@ -1,6 +1,9 @@
 #pragma once
 
+#include <Core/Containers/Span.h>
 #include <Base/Types.h>
+#include <Core/Guid.h>
+#include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 
 // 엔진 태그 저장 값(tags::Tag·tags::TagSet)의 VM 대응 판정이다(Docs/Design/ScriptRuntime/
@@ -19,5 +22,12 @@ inline constexpr usize TagSlots = 2;
 
 // 값 형식이 태그 저장 값 struct면 그 종류, 아니면 None이다.
 TagValueKind TagValueOf(const ValueType& type) noexcept;
+
+// 로그 이름 칸의 byte 수다(MemberLabel — "struct member " + Guid 표기 32자).
+inline constexpr usize MemberLabelBytes = 64;
+
+// 엔진 struct 멤버(이름 대신 FieldId)의 로그 이름이다("struct member <FieldId>"). storage에 쓰고 그
+// 글자를 돌려준다(storage보다 오래 쓰지 않는다).
+StringView MemberLabel(Guid field, Span<char> storage) noexcept;
 
 } // namespace rocks::script_tags

@@ -68,6 +68,13 @@ void SetSubsurfaceTransmissionCascades(rocks::render::RenderLightDesc& desc, dou
 // view, 비대칭·jitter 투영, 큰 NS, 비스듬한 법선). 장치와 무관한 CPU 시험이다.
 void CheckSubsurfaceShrunkPositionGolden(ShadingModelSceneCheck check) noexcept;
 
+// point 투과 표본(셰이더 PointLightOpticalDepth의 CPU 짝)이 UE 식 그대로(TransmissionThickness.ush
+// CalculateEncodedOpticalDepth 점광원판·CalcCubemapVectorAndFaceIndex — 표본 → 광원 방향으로 읽는
+// 거울 cube)와 같은지 본다(32.7.9절): 표본 방향 = −SamplePos, 표본마다 면(하드웨어 주축 — 동점
+// 제외), 중심 면, 중심 면 수신 깊이. 면 경계·세 면 모서리 둘레 방향이다. 장치와 무관한 CPU
+// 시험이다.
+void CheckPointCrossFaceGolden(ShadingModelSceneCheck check) noexcept;
+
 // 투과 프레임을 대조한다(장면 I만 — 다른 장면은 아무것도 하지 않는다).
 void CheckSubsurfaceTransmission(const char* label, const ShadingModelSceneReadback& run,
                                  ShadingModelSceneCheck check) noexcept;
