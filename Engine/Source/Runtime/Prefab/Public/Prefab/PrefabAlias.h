@@ -20,6 +20,36 @@ namespace rocks {
 ROCKS_PREFAB_API bool PrefabNodeAliasLess(const PrefabNodeAlias& left,
                                           const PrefabNodeAlias& right) noexcept;
 
+// left가 right보다 앞인지다(PrefabAsset::pathAliases 정렬 — from 경로 사전 순(GuidLess)). to는
+// 보지 않는다(같은 from은 하나다). 어느 스레드에서나 부른다.
+//
+// 사용 예:
+//   algo::Sort(pathAliases.View(), &PrefabPathAliasLess);
+ROCKS_PREFAB_API bool PrefabPathAliasLess(const PrefabPathAlias& left,
+                                          const PrefabPathAlias& right) noexcept;
+
+// VisitPrefabAliasSources가 옛 경로마다 부르는 함수다(oldPath는 부르는 동안만 산다). 오류를
+// 돌려주면 넓히기를 멈추고 그 오류를 돌려준다.
+using PrefabAliasSourceVisitor = Result<void> (*)(Span<const Guid> oldPath, void* user) noexcept;
+
+// archetype의 경로 path로 풀리는 옛 경로를 모두 visit에 넘긴다(path 자신은 빼고 — Docs/Design/
+// Prefab/24-Pf7e3OneLevel.ko.md 16.33.12절 명시 표지): path 앞부분이 접두 별칭 대상 경로이면 그
+// 부분을 from으로 바꾼 경로이고, 그 경로를 다시 넓힌다(바꿀 때마다 길어져 MaxPrefabNestingDepth를
+// 넘는 경로는 만들지 않는다). 같은 옛 경로가 두 번 올 수 있다. 접두 별칭이 없으면 부르지 않는다.
+// 앞부분 길이마다 대상 색인(PrefabArchetype::FirstPathAliasTo)으로 찾는다. 넓힌 옛 경로가 정방향
+// 해석(FindNode)에서 같은 노드로 풀리는지는 보지 않는다(정상 노드가 가리거나 더 긴 별칭이 먼저 맞을
+// 수 있다 — 쓰는 쪽이 FindNode로 확인한다).
+// 어느 스레드에서나 부른다(archetype을 읽기만 한다).
+//
+// 사용 예(표지 옮기기 — 경로 행마다 옛 경로를 모은다):
+//   auto visited = VisitPrefabAliasSources(archetype, row.path.View(), &CollectOldPath, &table);
+//
+// 오류: visit의 오류.
+ROCKS_PREFAB_API Result<void> VisitPrefabAliasSources(const PrefabArchetype& archetype,
+                                                      Span<const Guid> path,
+                                                      PrefabAliasSourceVisitor visit,
+                                                      void* user) noexcept;
+
 // 두 인스턴스 경로(Guid 사슬)가 원소마다 같은지 본다(별칭 from 대조 — 원형 색인·펼치기 교차 행·
 // 세션 풀기가 함께 쓴다). 어느 스레드에서나 부른다.
 ROCKS_PREFAB_API bool SamePrefabInstancePath(Span<const Guid> left,

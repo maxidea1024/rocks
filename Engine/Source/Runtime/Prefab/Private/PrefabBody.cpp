@@ -1227,6 +1227,7 @@ ComputePrefabNormalizedRevision(Allocator& allocator, ObjectRegistry& objects, T
     const bool composed =
         !composition.base.IsNull() || !composition.nested.IsEmpty() ||
         !composition.crossReferences.IsEmpty() || !composition.aliases.IsEmpty() ||
+        !composition.pathAliases.IsEmpty() ||
         (composition.overrides != nullptr && !IsEmptyPrefabOverrideSet(*composition.overrides));
     if (!composed) {
         result.contentRevision =

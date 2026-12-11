@@ -3,6 +3,7 @@
 #include <Object/NameField.h>
 #include <Object/ObjectAccessContext.h>
 #include <Platform/Fatal.h>
+#include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabOverride.h>
@@ -14,6 +15,24 @@
 namespace rocks {
 
 namespace {
+
+// 접두 별칭 옛 경로 모으기 문맥이다(ApplyAliases — 옛 경로를 flat에 이어 붙이고 시작 칸을
+// starts에).
+struct ExplicitAliasPaths {
+    Array<Guid>* flat = nullptr;
+    Array<uint32>* starts = nullptr;
+};
+
+// VisitPrefabAliasSources 방문 함수다(옛 경로를 모은다).
+Result<void> CollectExplicitAliasPath(Span<const Guid> oldPath, void* user) noexcept {
+    auto& paths = *static_cast<ExplicitAliasPaths*>(user);
+    if (!paths.starts->TryPushBack(static_cast<uint32>(paths.flat->Size())) ||
+        !paths.flat->TryAppend(oldPath)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
 
 // 명시 override가 될 수 없는 필드 플래그다(spawn이 정하는 복제 제외 — P4-D10, Transient — override
 // 단위가 아니다).
@@ -444,20 +463,124 @@ Result<void> PrefabExplicitOverrides::ApplyAliases(const PrefabArchetype& archet
         return Result<void>::Success();
     }
 
-    for (const PrefabArchetypeAlias& alias : archetype.Aliases()) {
-        const Guid from =
-            DerivePrefabAddressEntity(alias.from.instancePath.View(), alias.from.node);
-        const Guid to = archetype.NodeKey(alias.node);
-        if (from == to || nodes_.Find(from) == nullptr) {
-            continue;
+    Allocator& allocator = *allocator_;
+    Array<Guid> flat(allocator);
+    Array<uint32> starts(allocator);
+    ExplicitAliasPaths paths{&flat, &starts};
+    // 모은 옛 경로 [first, last)를 node로 옮긴다(starts는 끝 칸 하나를 더 가진다).
+    auto moveCollected = [&](usize first, usize last, uint32 node) noexcept -> Result<void> {
+        for (usize at = first; at < last; ++at) {
+            const Span<const Guid> old(flat.Data() + starts[at], starts[at + 1] - starts[at]);
+            if (auto moved = MoveIfResolves(archetype, old, node); !moved) {
+                return moved;
+            }
         }
 
-        if (auto moved = MoveEntry(from, to); !moved) {
+        return Result<void>::Success();
+    };
+    for (const PrefabArchetypeAlias& alias : archetype.Aliases()) {
+        if (auto moved = MoveIfMarked(
+                DerivePrefabAddressEntity(alias.from.instancePath.View(), alias.from.node),
+                archetype.NodeKey(alias.node));
+            !moved) {
+            return moved;
+        }
+
+        // 노드 별칭 from 경로로 풀리는 더 옛 경로(접두 별칭 — M'을 뒤에 완전히 풂).
+        flat.Clear();
+        starts.Clear();
+        if (auto visited = VisitPrefabAliasSources(archetype, alias.from.instancePath.View(),
+                                                   &CollectExplicitAliasPath, &paths);
+            !visited) {
+            return visited;
+        }
+
+        const usize count = starts.Size();
+        if (!starts.TryPushBack(static_cast<uint32>(flat.Size()))) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        // 노드 별칭 from 주소는 그 노드로 풀리므로 넓힌 옛 주소의 node도 from 노드다.
+        for (usize at = 0; at < count; ++at) {
+            const Span<const Guid> old(flat.Data() + starts[at], starts[at + 1] - starts[at]);
+            const Guid key = DerivePrefabAddressEntity(old, alias.from.node);
+            if (nodes_.Find(key) == nullptr) {
+                continue;
+            }
+
+            auto found = archetype.FindNode(old, alias.from.node);
+            if (found && found.Value() == alias.node) {
+                if (auto moved = MoveIfMarked(key, archetype.NodeKey(alias.node)); !moved) {
+                    return moved;
+                }
+            }
+        }
+    }
+
+    if (archetype.PathAliases().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 경로 행마다 옛 경로를 한 번만 넓힌다(노드는 행을 공유한다).
+    const Span<const PrefabArchetypePath> rows = archetype.Paths();
+    Array<uint32> rowFirst(allocator);
+    flat.Clear();
+    starts.Clear();
+    if (!rowFirst.TryReserve(rows.Size() + 1)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const PrefabArchetypePath& row : rows) {
+        (void)rowFirst.TryPushBack(static_cast<uint32>(starts.Size()));
+        if (auto visited = VisitPrefabAliasSources(archetype, row.path.View(),
+                                                   &CollectExplicitAliasPath, &paths);
+            !visited) {
+            return visited;
+        }
+    }
+
+    (void)rowFirst.TryPushBack(static_cast<uint32>(starts.Size()));
+    if (starts.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (!starts.TryPushBack(static_cast<uint32>(flat.Size()))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (uint32 node = 0; node < archetype.NodeCount(); ++node) {
+        const uint32 row = archetype.NodePaths()[node];
+        if (auto moved = moveCollected(rowFirst[row], rowFirst[row + 1], node); !moved) {
             return moved;
         }
     }
 
     return Result<void>::Success();
+}
+
+Result<void> PrefabExplicitOverrides::MoveIfMarked(const Guid& from, const Guid& to) noexcept {
+    if (from == to || nodes_.Find(from) == nullptr) {
+        return Result<void>::Success();
+    }
+
+    return MoveEntry(from, to);
+}
+
+Result<void> PrefabExplicitOverrides::MoveIfResolves(const PrefabArchetype& archetype,
+                                                     Span<const Guid> oldPath,
+                                                     uint32 node) noexcept {
+    const Guid nodeGuid = archetype.NodeInfo()[node].node;
+    const Guid key = DerivePrefabAddressEntity(oldPath, nodeGuid);
+    if (nodes_.Find(key) == nullptr) {
+        return Result<void>::Success();
+    }
+
+    auto found = archetype.FindNode(oldPath, nodeGuid);
+    if (!found || found.Value() != node) {
+        return Result<void>::Success();
+    }
+
+    return MoveIfMarked(key, archetype.NodeKey(node));
 }
 
 Result<void> PrefabExplicitOverrides::MoveEntry(const Guid& from, const Guid& to) noexcept {

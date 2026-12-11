@@ -1,0 +1,49 @@
+// 분리 반투명 합성 PS다(엔진 셰이더 타입 TranslucencyComposePixel·TranslucencyComposeMsaaPixel —
+// Docs/Design/Renderer 28.4.2절 RS5c3, UE ComposeSeparateTranslucency.usf MainPS의 같은 크기 판).
+// FullscreenTriangleVertex와 짝이고 대상은 새 장면 색(RGBA16Float, view 사각형 — 블렌드 없음)이다.
+// rgb = S.rgb·a·T + C, α = S.a·a·평균(T)이다. S는 합성 앞 장면 색, (C, a)는 분리 색, T는 Modulate
+// 투과(없으면 흰 1×1 — 텍스처 크기로 자른 좌표로 같은 식을 읽는다)다.
+// MSAA 판(퍼뮤테이션 MSAA_SAMPLE_COUNT 2·4)은 표본별 PS(SV_SampleIndex)이고 셋 모두 같은 표본을
+// Load한다(UE는 분리 버퍼를 resolve한 뒤 합성한다 — 28.4.2절 UE와 다름).
+
+// 투과 rgb 평균의 채널 가중(UE GreyScaleModulateColorBackgroundVisibility)이다.
+#define TRANSLUCENCY_COMPOSE_GREY_WEIGHT (1.0 / 3.0)
+
+float4 TranslucencyComposeShade(float4 scene, float4 colorAlpha, float3 transmittance) {
+    const float grey = dot(transmittance, float3(TRANSLUCENCY_COMPOSE_GREY_WEIGHT,
+                                                 TRANSLUCENCY_COMPOSE_GREY_WEIGHT,
+                                                 TRANSLUCENCY_COMPOSE_GREY_WEIGHT));
+    return float4(scene.rgb * colorAlpha.a * transmittance + colorAlpha.rgb,
+                  scene.a * colorAlpha.a * grey);
+}
+
+#if defined(MSAA_SAMPLE_COUNT)
+#include "/Engine/Generated/RendererShaders/TranslucencyComposeMsaaParameters.rsh"
+
+float4 TranslucencyComposeMsaaPixel(float4 svPosition : SV_Position,
+                                    uint sampleIndex : SV_SampleIndex) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    uint width;
+    uint height;
+    uint samples;
+    translucentTransmittance.GetDimensions(width, height, samples);
+    const int2 transmittanceTexel = min(pixel, int2(width, height) - 1);
+    const int index = int(sampleIndex);
+    return TranslucencyComposeShade(sceneColorInput.Load(pixel, index),
+                                    translucentColor.Load(pixel, index),
+                                    translucentTransmittance.Load(transmittanceTexel, index).rgb);
+}
+#else
+#include "/Engine/Generated/RendererShaders/TranslucencyComposeParameters.rsh"
+
+float4 TranslucencyComposePixel(float4 svPosition : SV_Position) : SV_Target0 {
+    const int2 pixel = int2(svPosition.xy);
+    uint width;
+    uint height;
+    translucentTransmittance.GetDimensions(width, height);
+    const int2 transmittanceTexel = min(pixel, int2(width, height) - 1);
+    return TranslucencyComposeShade(sceneColorInput.Load(int3(pixel, 0)),
+                                    translucentColor.Load(int3(pixel, 0)),
+                                    translucentTransmittance.Load(int3(transmittanceTexel, 0)).rgb);
+}
+#endif

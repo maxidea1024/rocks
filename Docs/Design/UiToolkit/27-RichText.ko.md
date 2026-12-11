@@ -9,7 +9,7 @@
 | UE | Rocks | 비고 |
 |---|---|---|
 | `SRichTextBlock` | `RichText`(UiFramework Element, 컨테이너) | 읽기 전용 |
-| `FDefaultRichTextMarkupParser` | `ParseRichTextMarkup` | 27.2 |
+| `FDefaultRichTextMarkupParser` | `RichTextMarkup`(Localization) | 27.2 |
 | `FRichTextLayoutMarshaller` + 텍스트 스타일 집합 | `RichTextStyleSet` | 27.3 |
 | `ITextDecorator` | `RichTextDecorator` | 27.4 |
 | `FSlateHyperlinkRun`·`FHyperlinkStyle`·`SRichTextHyperlink` | 링크 데코레이터 `<a>`, 링크 초점 자식 | 27.7 |
@@ -36,9 +36,9 @@ UE와 다르게 정한 것(개선이거나 Rocks 규칙):
   - 속성 앞 구분은 공백 한 칸 이상(공백·탭 — UE는 정확히 공백 한 칸), `=` 주위 공백 없음, 값은 큰따옴표만(`"…"`). 작은따옴표·따옴표 없는 값은 태그 실패(지금 UiWidget 파서가 받던 작은따옴표는 없앤다).
   - 이스케이프: 본문과 속성 값에서 `&quot;` `&lt;` `&gt;` `&amp;`(UE 네 가지). 그 밖의 `&…;`는 글자 그대로다.
 - 중첩: 열린 범위 안에 범위·자체 닫힘을 둔다. `</>`는 가장 안쪽을 닫는다. `</Name>`은 가장 안쪽이 그 이름일 때만 닫고, 아니면 그 닫는 태그는 글자 그대로다(`<b><i>x</b></i>` — `</b>`는 글자, `</i>`가 `i`를 닫고, 끝까지 닫히지 않은 `b`는 아래 규칙).
-- 잘못된 마크업은 글자 그대로 둔다(UE와 같다): `>` 없는 `<`, 문법이 틀린 태그(`<b x>`, `<b x='1'>`, `<b x="1"y="2">`), 짝 없는 닫는 태그, 끝까지 닫히지 않은 여는 태그. 마지막 경우를 위해 파서는 두 번 처리한다: 1차로 태그 짝을 맞추고(닫히지 않은 여는 태그를 글자로 표시), 2차로 원문·run을 만든다(이미 입힌 스타일을 되돌리지 않는다). 파서(`RichTextMarkup` — 공개)는 문법만 본다: 결과는 태그를 벗긴 원문과 태그 목록(원문 byte 구간·부모·이름·속성 — 연 순서)이다. 데코레이터·스타일 판정과 객체 자리(U+FFFC) 넣기는 `RichText`가 한다. UiWidget의 지금 파서는 지운다(공용 하나).
+- 잘못된 마크업은 글자 그대로 둔다(UE와 같다): `>` 없는 `<`, 문법이 틀린 태그(`<b x>`, `<b x='1'>`, `<b x="1"y="2">`), 짝 없는 닫는 태그, 끝까지 닫히지 않은 여는 태그. 마지막 경우를 위해 파서는 두 번 처리한다: 1차로 태그 짝을 맞추고(닫히지 않은 여는 태그를 글자로 표시), 2차로 태그를 벗긴 원문과 태그 목록을 만든다. 파서(`RichTextMarkup` — 공개, Localization 모듈 `Localization/RichTextMarkup.h`: 번역문 태그 검사와 pseudo 변환이 UI 아래에서 같은 문법을 쓰므로 거기 둔다 — Docs/Design/Localization LD31)는 문법만 본다: 결과는 태그를 벗긴 원문과 태그 목록(원문 byte 구간·부모·이름·속성 — 연 순서)이다. 데코레이터·스타일 판정과 객체 자리(U+FFFC) 넣기는 `RichText`가 한다. UiWidget의 지금 파서는 지운다(공용 하나).
 - 범위는 줄을 넘어도 된다(UE는 줄마다 따로 분석해 줄을 넘지 못한다).
-- 결과(`RichTextMarkup`): 태그를 벗긴 원문 UTF-8(`plain` — 인라인 객체 자리는 U+FFFC 하나), 원문 byte 구간별 스타일 run, 링크 구간, 인라인 객체 목록(원문 byte 위치 — 원문에 원래 있던 U+FFFC는 객체가 아니라 그냥 글자다). 원문 byte 위치가 셰이핑·선택·복사의 좌표다.
+- `RichText`의 결과(파서 결과를 받아 만든다): 태그를 벗긴 원문 UTF-8(`plain` — 인라인 객체 자리는 U+FFFC 하나), 원문 byte 구간별 스타일 run, 링크 구간, 인라인 객체 목록(원문 byte 위치 — 원문에 원래 있던 U+FFFC는 객체가 아니라 그냥 글자다). 원문 byte 위치가 셰이핑·선택·복사의 좌표다.
 - 입력은 `Text`(지역화)다. 마크업은 번역 뒤 원문에서 분석한다(번역자가 태그를 옮긴다 — UE와 같다). 해석은 `Element::ResolveDisplayText`(그 창의 언어 — 언어가 바뀌면 `ApplyTextContext`에서 다시 풀어 글자가 바뀌었을 때만 다시 분석한다, Localization 9.2b절).
 
 ### 27.3 스타일
@@ -141,7 +141,7 @@ URL 열기는 UI 전용이 아니다(게임의 상점 페이지·콘솔 명령·
 
 ### 27.12 파일
 
-- UiFramework `Public/UiFramework/Text/RichText/`: `RichText.h`, `RichTextRunStyle.h`, `RichTextStyleSet.h`, `RichTextDecorator.h`, `RichTextDecoration.h`, `RichTextObjectKind.h`, `RichTextTagView.h`, `RichTextLink.h`, `RichTextMarkup.h`, `RichTextIconDecorator.h`, `RichTextLinkDecorator.h`. `Private/Text/RichText/`에 같은 이름 cpp와 `RichTextLinkTarget.h/.cpp`(초점 자식 — 앱이 쓰지 않는 형식이라 Private), `RichTextLinks.cpp`(`RichText`의 링크 판정·입력·그리기 — 본체 파일을 나눈다).
+- UiFramework `Public/UiFramework/Text/RichText/`: `RichText.h`, `RichTextRunStyle.h`, `RichTextStyleSet.h`, `RichTextDecorator.h`, `RichTextDecoration.h`, `RichTextObjectKind.h`, `RichTextTagView.h`, `RichTextLink.h`, `RichTextIconDecorator.h`, `RichTextLinkDecorator.h`. `Private/Text/RichText/`에 같은 이름 cpp와 `RichTextLinkTarget.h/.cpp`(초점 자식 — 앱이 쓰지 않는 형식이라 Private), `RichTextLinks.cpp`(`RichText`의 링크 판정·입력·그리기 — 본체 파일을 나눈다). 마크업 파서 `RichTextMarkup`(헤더·cpp·시험)은 Localization 모듈에 있다(LZ3c2b).
 - UiFramework `Text/TextShapeRun.h`·`ParagraphShapeOptions.h`, TextLayout `ShapeParagraphRuns`(`TextLayout/TextParagraphShaper.h`).
 - Core `Core/Text/UrlPolicy.h`·`UrlVerdict.h`(+ `Private/Text/UrlPolicy.cpp`), `Core/App/OpenUrl.h`(+ `Private/App/OpenUrl.cpp`), 시험 `Core/Tests/UrlPolicyTests.cpp`. PlatformBase `Platform/LaunchUrl.h`(+ `Private/Win64/LaunchUrl.cpp`, `Private/Posix/LaunchUrl.cpp`). UiCore `LinkService.h`. UiDemo `DemoLinkService.h/.cpp`.
 

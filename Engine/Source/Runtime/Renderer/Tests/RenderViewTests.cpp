@@ -745,6 +745,68 @@ TEST(Renderer_VelocityBatchesHoldMovingRowsOnly) {
     CHECK(renderer.Views()[0].velocityBatches.IsEmpty());
 }
 
+// 간추리기 네 목록(위치 depth·머티리얼 depth·base·velocity)은 InstanceIndices에서 잇닿고 투명
+// 묶음은 그 뒤다(28.4.2절 RS5c3 구현에서 고침 — velocity가 투명 뒤에 붙으면 RendererGpu가 view
+// 항목 범위가 끊겼다고 view를 그리지 않았다). 움직이는 불투명 행과 투명 행이 같이 있는 view다.
+TEST(Renderer_VelocityBatchesPrecedeTranslucentBatches) {
+    SystemAllocator allocator;
+    WorkerScheduler scheduler(allocator);
+    Renderer renderer(allocator, {&scheduler, render::DefaultFrameSlots});
+    renderer_test::TestMaterialContext context;
+    renderer.SetMaterialContext(&context.context);
+    renderer_test::TestMaterial opaque(allocator, {});
+    renderer_test::TestMaterialOptions translucentOptions;
+    translucentOptions.blendMode = BlendMode::Translucent;
+    renderer_test::TestMaterial translucent(allocator, translucentOptions);
+    REQUIRE(opaque.ready && translucent.ready);
+    const render::RenderMaterialId translucentId{SlotHandle{1, 1}};
+    const render::RenderMaterialAdd materialAdds[] = {
+        {renderer_test::DrawMaterialId, opaque.Desc()}, {translucentId, translucent.Desc()}};
+    TestMesh mesh;
+    const RenderMeshAdd meshAdd{RenderMeshId{SlotHandle{0, 1}}, mesh.desc};
+    render::RenderInstanceDesc translucentDesc =
+        InstanceAt(Mat4d::Translation(Vec3d(400.0, 0.0, 0.0)));
+    translucentDesc.sectionMaterials = Span<const render::RenderMaterialId>(&translucentId, 1);
+    const RenderInstanceAdd adds[] = {{RenderInstanceId{SlotHandle{0, 1}},
+                                       InstanceAt(Mat4d::Translation(Vec3d(500.0, 0.0, 0.0)))},
+                                      {RenderInstanceId{SlotHandle{1, 1}}, translucentDesc}};
+    ViewDesc view = PerspectiveView();
+    RendererFramePacket packet;
+    packet.scene = Scene;
+    packet.views = Span<const ViewDesc>(&view, 1);
+    packet.changes.materialAdds = materialAdds;
+    packet.changes.meshAdds = Span<const RenderMeshAdd>(&meshAdd, 1);
+    packet.changes.adds = adds;
+    REQUIRE(renderer.ApplyFrame(packet, 1));
+
+    const Vec3d movedTo(500.0, 1.0, 0.0);
+    const render::RenderInstanceTransform moves[] = {
+        {adds[0].id, Mat4d::Translation(movedTo), movedTo, false}};
+    packet.changes = render::SceneChangeList{};
+    packet.changes.transforms = moves;
+    REQUIRE(renderer.ApplyFrame(packet, 2));
+    const render::RenderViewResult& result = renderer.Views()[0];
+    REQUIRE(!result.velocityBatches.IsEmpty());
+    REQUIRE(!result.translucentBatches.IsEmpty());
+    const Array<render::InstanceBatch>* culled[] = {&result.batches, &result.materialDepthBatches,
+                                                    &result.baseBatches, &result.velocityBatches};
+    uint32 begin = ~0u;
+    uint32 end = 0;
+    uint32 covered = 0;
+    for (const Array<render::InstanceBatch>* list : culled) {
+        for (const render::InstanceBatch& batch : *list) {
+            begin = batch.offset < begin ? batch.offset : begin;
+            end = batch.offset + batch.count > end ? batch.offset + batch.count : end;
+            covered += batch.count;
+        }
+    }
+
+    CHECK(covered == end - begin);
+    for (const render::InstanceBatch& batch : result.translucentBatches) {
+        CHECK(batch.offset >= end);
+    }
+}
+
 // 시험 9(22.9절, 개정 29 리뷰): velocity 묶음의 경계. 성분 차가 정확히 1e-4인 이동은 빼고(UE
 // FMatrix::Equals와 같은 엄격한 >), 회전만 바뀐 행은 든다. GPU 행이 없는(용량 초과로 대기 중인)
 // 행은 움직여도 넣지 않는다. cut 다음 프레임은 이어짐이 다시 시작돼 움직인 행을 넣는다.

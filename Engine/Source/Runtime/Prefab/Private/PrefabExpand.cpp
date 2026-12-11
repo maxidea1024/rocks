@@ -251,7 +251,7 @@ public:
           roots_(allocator), finalCleared_(allocator),
           rows_(allocator, configuration != ClassDefaultsConfiguration::Editor, input.asset,
                 failure, &PrefabExpander::OnRowIssue, this),
-          rowIssues_(allocator), issues_(allocator), aliases_(allocator) {
+          rowIssues_(allocator), issues_(allocator), aliases_(allocator), pathAliases_(allocator) {
     }
 
     Result<SharedPtr<const PrefabArchetype>> Run() noexcept;
@@ -345,6 +345,8 @@ private:
     Array<PrefabArchetypeIssue> issues_;
     // 펼친 별칭(from → 펼친 대상 주소)이다.
     Array<PrefabArchetypePartAlias> aliases_;
+    // 펼친 접두 별칭(from → 펼친 대상 경로)이다(24-Pf7e3OneLevel 16.33.12절).
+    Array<PrefabArchetypePartPathAlias> pathAliases_;
     bool layerChangedDefaults_ = false;
 };
 
@@ -469,6 +471,7 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     // 층 집합이 지운 대상의 별칭은 Finish가 버린다.
     parts.aliases = Move(aliases_);
     parts.aliasTargetsRequired = false;
+    parts.pathAliases = Move(pathAliases_);
     parts.layerChangedDefaults = layerChangedDefaults_;
     if (!parts.layered.TryAppend(input_.layered.View())) {
         return ExpandFail<Out>(failure_, ErrorCode::OutOfMemory, Asset());
@@ -566,6 +569,14 @@ Result<void> PrefabExpander::BuildLayers() noexcept {
     if (auto checked =
             CheckPrefabAssetAliases(Asset(), input_.aliases.View(), input_.objectCount != 0,
                                     !input_.base.IsNull(), failure_);
+        !checked) {
+        return checked;
+    }
+
+    // 접두 별칭 형식(24-Pf7e3OneLevel 16.33.12·16.33.13절 — 사슬이 끊긴 별칭은 원형 마무리가
+    // 버린다).
+    if (auto checked = CheckPrefabAssetPathAliases(Asset(), input_.pathAliases.View(),
+                                                   !input_.base.IsNull(), failure_);
         !checked) {
         return checked;
     }
@@ -691,12 +702,25 @@ Result<void> PrefabExpander::BuildPaths() noexcept {
 
 Result<void> PrefabExpander::BuildAliases() noexcept {
     // 층마다 층 원형의 펼친 별칭을 층 접두로 올린다(16.32.6절 펼친 원형 — 본문 층은 asset 별칭).
+    // 접두 별칭도 같다(16.33.12절). 이 입력 자신의 접두 별칭은 본문 층 원형에 없으므로(평범한
+    // 원형은 중첩이 없다) 따로 더한다.
     for (const ExpandLayer& layer : layers_) {
         if (auto appended =
                 AppendPrefabLayerAliasParts(*layer.archetype, layer.prefix.View(), aliases_);
             !appended) {
             return Fail(appended.Error());
         }
+
+        if (auto appended = AppendPrefabLayerPathAliasParts(*layer.archetype, layer.prefix.View(),
+                                                            pathAliases_);
+            !appended) {
+            return Fail(appended.Error());
+        }
+    }
+
+    if (auto appended = AppendPrefabAssetPathAliasParts(input_.pathAliases.View(), pathAliases_);
+        !appended) {
+        return Fail(appended.Error());
     }
 
     return Result<void>::Success();

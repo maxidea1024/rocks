@@ -1,8 +1,9 @@
-// Renderer RS5b self-test material (Docs/Design/Renderer 28.3): Unlit, AlphaComposite, one-sided, emissive = constant (0.2, 0.4, 0.6), opacity = constant 0.6.
+// Renderer RS5b self-test material (Docs/Design/Renderer 28.3): Unlit, AlphaComposite, one-sided, emissive = constant (0.2, 0.4, 0.6), opacity = constant 0.6. Translucency pass Before DOF (Standard path, Docs/Design/Renderer 28.4.2).
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
   "properties": {
+    "traits.translucency.pass": "BeforeDepthOfField",
     "traits.blendMode": "AlphaComposite",
     "usage.vertexInputs": "StaticMesh"
   },

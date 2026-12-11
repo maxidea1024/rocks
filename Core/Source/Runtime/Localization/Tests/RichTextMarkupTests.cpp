@@ -1,13 +1,14 @@
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/RichTextMarkup.h>
 #include <TestSupport/Test.h>
-#include <UiFramework/Text/RichText/RichTextMarkup.h>
 
 // 리치 텍스트 마크업 시험이다(Docs/Design/UiToolkit 27.2절 UW4r3): 범위·자체 닫힘·</>·</Name>·중첩,
 // 이스케이프, 잘못된 마크업은 글자 그대로, 줄을 넘는 범위.
 
-namespace rocks::ui {
+using namespace rocks;
+namespace rich_text_markup_tests_file {
 
-TEST(UiFramework_RichTextMarkupParsesRangesSelfClosingAndNesting) {
+TEST(RichTextMarkup_ParsesRangesSelfClosingAndNesting) {
     SystemAllocator allocator;
     RichTextMarkup markup(allocator);
     REQUIRE(markup.Parse("a<b>x<i k=\"v\">y</>z</b><icon src=\"S\" size=\"16\"/>\nw"));
@@ -26,7 +27,7 @@ TEST(UiFramework_RichTextMarkupParsesRangesSelfClosingAndNesting) {
     CHECK(markup.Plain() == "one\ntwo" && markup.Tags()[0].end == 7);
 }
 
-TEST(UiFramework_RichTextMarkupUnescapesBodyAndAttributes) {
+TEST(RichTextMarkup_UnescapesBodyAndAttributes) {
     SystemAllocator allocator;
     RichTextMarkup markup(allocator);
     REQUIRE(markup.Parse("&lt;tag&gt; &amp; &quot; &nbsp; <a href=\"x&amp;y&quot;\">z</>"));
@@ -34,7 +35,7 @@ TEST(UiFramework_RichTextMarkupUnescapesBodyAndAttributes) {
     CHECK(markup.FindAttribute(markup.Tags()[0], "href") == Optional<StringView>("x&y\""));
 }
 
-TEST(UiFramework_RichTextMarkupKeepsMalformedTagsAsText) {
+TEST(RichTextMarkup_KeepsMalformedTagsAsText) {
     SystemAllocator allocator;
     RichTextMarkup markup(allocator);
     // > 없는 <, 속성 문법 오류(값 없음·작은따옴표·속성 사이 공백 없음), 짝 없는 닫음.
@@ -65,4 +66,4 @@ TEST(UiFramework_RichTextMarkupKeepsMalformedTagsAsText) {
     CHECK(markup.Plain() == "w");
 }
 
-} // namespace rocks::ui
+} // namespace rich_text_markup_tests_file

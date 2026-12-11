@@ -23,12 +23,23 @@ struct PrefabArchetypePartAlias {
     PrefabNodeAddress to;
 };
 
+// 원형 부품의 접두 별칭 하나다(from → 대상 경로 to — Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+// 16.33.12절). Finish가 to를 경로 행 번호로 바꾼다(없으면 버린다).
+struct PrefabArchetypePartPathAlias {
+    explicit PrefabArchetypePartPathAlias(Allocator& allocator) noexcept
+        : from(allocator), to(allocator) {
+    }
+
+    Array<Guid> from;
+    Array<Guid> to;
+};
+
 // 원형을 이룰 부품이다(앞 단계가 판정을 끝낸 값 — FinishPrefabArchetype이 옮겨 갖는다).
 struct PrefabArchetypeParts {
     explicit PrefabArchetypeParts(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
           judged(allocator), nodePaths(allocator), paths(allocator), issues(allocator),
-          layered(allocator), aliases(allocator) {
+          layered(allocator), aliases(allocator), pathAliases(allocator) {
     }
 
     AssetId asset{};
@@ -57,6 +68,9 @@ struct PrefabArchetypeParts {
     // 저장은 대상 있는 별칭만 쓴다). 거짓이면 대상 없는 별칭을 버린다(펼친 원형 — 층 집합이 대상을
     // 지운 경우).
     bool aliasTargetsRequired = false;
+    // 접두 별칭이다(from은 2..MaxPrefabNestingDepth, to는 from보다 짧음 — 호출자가 거른다). 대상
+    // 경로 행이 없으면 버린다.
+    Array<PrefabArchetypePartPathAlias> pathAliases;
     // 펼친 층 원형 하나라도 기본값 지문이 달랐는지다(15.17절).
     bool layerChangedDefaults = false;
 };
@@ -72,7 +86,10 @@ struct PrefabArchetypeParts {
 // CorruptData·PrefabNodeTableMismatch와 Error 로그, 한 주소 Entity의 별칭이 다른 노드로
 // 풀림 InvalidArgument·PrefabDuplicateNodeGuid와 Error 로그(같은 대상이면 함께 둔다 — 합성 주소,
 // 같은 from·같은 대상은 하나로 둔다), 미등록 타입 NotFound, 할당 실패.
-// 정상 노드와 같은 주소의 별칭(가려진 별칭)은 표에 넣지 않는다(16.32.6절).
+// 정상 노드와 같은 주소의 별칭(가려진 별칭)은 표에 넣지 않는다(16.32.6절). 접두 별칭은 대상 경로
+// 행이 없으면 버리고, from이 2..MaxPrefabNestingDepth가 아니거나 대상이 from보다 짧지 않으면 계약
+// 위반 InvalidArgument, 같은 from이 다른 대상으로 가면 InvalidArgument·PrefabDuplicateNodeGuid와
+// Error 로그다(같은 대상이면 하나로 둔다 — 16.33.12절).
 // 시험이 직접 부르므로 내보낸다(공개 헤더에는 없다).
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 FinishPrefabArchetype(Allocator& allocator, TypeRegistry& types, PrefabArchetypeParts&& parts,
@@ -96,5 +113,25 @@ Result<void> AppendPrefabAssetAliasParts(Span<const PrefabNodeAlias> aliases,
 // 길면 버린다(풀기 전에는 그 깊이 주소를 만들 수 없었다). 오류: 할당 실패.
 Result<void> AppendPrefabLayerAliasParts(const PrefabArchetype& layer, Span<const Guid> prefix,
                                          Array<PrefabArchetypePartAlias>& out) noexcept;
+
+// 패키지에서 읽은 asset 접두 별칭 aliases의 형식을 본다(Docs/Design/Prefab/24-Pf7e3OneLevel.ko.md
+// 16.33.12·16.33.13절): 수 MaxPrefabPathAliases 이하, from 길이 2..MaxPrefabNestingDepth이고 원소
+// 0 없음, to 0 아님, from 경로 사전 순 정렬·같은 from 하나, variant에 별칭 없음. to가 지금 중첩
+// 배치인지는 보지 않는다(대상 중첩을 뒤에 풀었으면 노드 별칭·다음 접두 별칭으로 이어진다 — 사슬이
+// 끊긴 별칭은 원형 마무리가 버린다).
+//
+// 오류(failure 진단 — asset): 위반 CorruptData·CorruptPackage와 Error 로그.
+Result<void> CheckPrefabAssetPathAliases(AssetId asset, Span<const PrefabPathAlias> aliases,
+                                         bool variant, AssetDiagnostic* failure) noexcept;
+
+// asset 접두 별칭 aliases를 부품 별칭(대상 = [to])으로 out 끝에 더한다. 오류: 할당 실패.
+Result<void> AppendPrefabAssetPathAliasParts(Span<const PrefabPathAlias> aliases,
+                                             Array<PrefabArchetypePartPathAlias>& out) noexcept;
+
+// 층 원형 layer의 펼친 접두 별칭을 접두 prefix로 올려 out 끝에 더한다(16.33.12절): from은 prefix
+// ++ from, 대상은 prefix ++ to다. 올린 from이 MaxPrefabNestingDepth보다 길면 버린다.
+// 오류: 할당 실패.
+Result<void> AppendPrefabLayerPathAliasParts(const PrefabArchetype& layer, Span<const Guid> prefix,
+                                             Array<PrefabArchetypePartPathAlias>& out) noexcept;
 
 } // namespace rocks

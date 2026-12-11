@@ -427,13 +427,43 @@ SlotHandle DockManager::FindPlaceSibling(usize index) const noexcept {
 
     for (usize other = 0; other < tabs_.Size(); ++other) {
         const Tab& candidate = tabs_[other];
+        // 옮겨진 탭은 따라가지 않는다(UE는 닫힌 탭이 원래 묶음에 남는다 — 지금 트리로 본다).
         if (other != index && !candidate.stack.IsNull() && candidate.placeSide == tab.placeSide &&
-            candidate.placeAnchor.View() == tab.placeAnchor.View()) {
+            candidate.placeAnchor.View() == tab.placeAnchor.View() && IsAtPlace(candidate)) {
             return candidate.stack;
         }
     }
 
     return {};
+}
+
+bool DockManager::IsAtPlace(const Tab& tab) const noexcept {
+    const usize anchor = FindTab(tab.placeAnchor.View());
+    if (anchor == MaxSize || tabs_[anchor].stack.IsNull() || tab.placeSide == DockSide::Center) {
+        return false;
+    }
+
+    // 탭 묶음에서 올라가며 다른 가지 안에 기준 탭 묶음이 든 첫 분할을 찾는다. 그 분할 방향과 탭
+    // 쪽 가지 순서가 side와 맞으면 그 자리다(자리 안에서 더 나뉜 묶음도 든다).
+    const bool horizontal = tab.placeSide == DockSide::Left || tab.placeSide == DockSide::Right;
+    const bool first = tab.placeSide == DockSide::Left || tab.placeSide == DockSide::Top;
+    for (auto branch = tab.stack; !nodes_[branch].parent.IsNull(); branch = nodes_[branch].parent) {
+        const Node& split = nodes_[nodes_[branch].parent];
+        const bool branchFirst = split.first == branch;
+        const auto other = branchFirst ? split.second : split.first;
+        bool holdsAnchor = false;
+        for (auto node = tabs_[anchor].stack; !node.IsNull() && !holdsAnchor;
+             node = nodes_[node].parent) {
+            holdsAnchor = node == other;
+        }
+
+        if (holdsAnchor) {
+            return split.kind == (horizontal ? Kind::Horizontal : Kind::Vertical) &&
+                   branchFirst == first;
+        }
+    }
+
+    return false;
 }
 
 void DockManager::RememberPlace(usize index, SlotHandle stack) noexcept {

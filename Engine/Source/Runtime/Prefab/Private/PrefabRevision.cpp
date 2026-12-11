@@ -33,6 +33,8 @@ constexpr uint8 AliasSection = 1;
 // contentRevision 중첩 배치 틀 칸 표지다(틀 있는 중첩 배치가 있을 때만 쓴다 — Docs/Design/Prefab/
 // 24-Pf7e3OneLevel.ko.md 16.33.2절 O2).
 constexpr uint8 EntityFrameSection = 2;
+// 접두 별칭 칸 표지다(24-Pf7e3OneLevel 16.33.12절 — 별칭이 있을 때만 틀 칸 뒤에 둔다).
+constexpr uint8 PathAliasSection = 3;
 
 void UpdateByte(ContentHasher& hasher, uint8 value) noexcept {
     hasher.Update(Span<const uint8>(&value, 1));
@@ -242,6 +244,15 @@ Result<ContentHash> ComputeContentRevision(NamePool* names, Span<const uint8> bo
 
             UpdateLittle<sizeof(uint32)>(hasher, static_cast<uint32>(index));
             UpdateGuids(hasher, nested.entityFrame.View());
+        }
+    }
+
+    if (!composition.pathAliases.IsEmpty()) {
+        UpdateByte(hasher, PathAliasSection);
+        UpdateLittle<sizeof(uint32)>(hasher, composition.pathAliases.Size());
+        for (const PrefabPathAlias& alias : composition.pathAliases) {
+            UpdateGuids(hasher, alias.from.View());
+            UpdateGuid(hasher, alias.to);
         }
     }
 

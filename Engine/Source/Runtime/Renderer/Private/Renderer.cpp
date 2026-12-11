@@ -893,6 +893,21 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
 
         skipped += appended.Value();
     }
+
+    // velocity는 간추리기 네 목록의 마지막이다(RendererGpu가 view 항목 범위를 네 목록이 잇닿는
+    // 것으로 본다 — 투명·굴절 묶음보다 먼저 붙인다, 28.4.2절 RS5c3 구현에서 고침).
+    if (!result.historyReset) {
+        auto velocity = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
+                                              MeshPass::Velocity, maxInstanceIndices_, *allocator_,
+                                              instanceIndices_, result.velocityBatches, true,
+                                              &instanceCandidates_, InstanceCandidateFinalGroup);
+        if (!velocity) {
+            return Result<void>::Failure(velocity.Error());
+        }
+
+        skipped += velocity.Value();
+    }
+
     // 투명(28.3절)은 view마다 뒤 → 앞이다.
     auto translucent =
         AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(), MeshPass::Translucent,
@@ -913,17 +928,6 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += distortion.Value();
-    if (!result.historyReset) {
-        auto velocity = AppendInstanceBatches(scene, gpuScene, result.visibleRows.View(),
-                                              MeshPass::Velocity, maxInstanceIndices_, *allocator_,
-                                              instanceIndices_, result.velocityBatches, true,
-                                              &instanceCandidates_, InstanceCandidateFinalGroup);
-        if (!velocity) {
-            return Result<void>::Failure(velocity.Error());
-        }
-
-        skipped += velocity.Value();
-    }
     return Result<void>::Success();
 }
 
