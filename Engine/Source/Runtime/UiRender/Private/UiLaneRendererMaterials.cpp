@@ -226,8 +226,8 @@ void UiLaneRenderer::PrepareMaterialFrame(render::RenderLaneContext& context) no
 
 Result<Span<const detail::UiMaterialBinding*>>
 UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& device,
-                                 const UiFrameBatch& batch,
-                                 UiMaterialTargetKind targetKind) noexcept {
+                                 const UiFrameBatch& batch, UiMaterialTargetKind targetKind,
+                                 graphics::PixelFormat format) noexcept {
     using ResultType = Result<Span<const detail::UiMaterialBinding*>>;
     bool any = false;
     for (const DrawCommand& command : batch.commands) {
@@ -270,7 +270,7 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
         }
 
         if (binding == nullptr) {
-            auto made = ResolveMaterial(graph, device, command, targetKind);
+            auto made = ResolveMaterial(graph, device, command, targetKind, format);
             if (!made) {
                 return ResultType::Failure(made.Error());
             }
@@ -307,8 +307,8 @@ UiLaneRenderer::ResolveMaterials(render::RenderGraph& graph, graphics::Device& d
 
 Result<const detail::UiMaterialBinding*>
 UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& device,
-                                const DrawCommand& command,
-                                UiMaterialTargetKind targetKind) noexcept {
+                                const DrawCommand& command, UiMaterialTargetKind targetKind,
+                                graphics::PixelFormat format) noexcept {
     using ResultType = Result<const detail::UiMaterialBinding*>;
     auto made = graph.Arena().TryNew<detail::UiMaterialBinding>();
     if (!made) {
@@ -329,8 +329,9 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
     const UiMaterialRow& row = useOwn ? *own : *fallback;
     detail::UiMaterialGpuState* state = PrepareMaterialState(device, id, row);
     detail::UiMaterialPipeline* pipeline =
-        state != nullptr ? PrepareMaterialPipeline(device, row, command.roundedBox, targetKind)
-                         : nullptr;
+        state != nullptr
+            ? PrepareMaterialPipeline(device, row, command.roundedBox, targetKind, format)
+            : nullptr;
     if (state == nullptr || pipeline == nullptr) {
         // 원인은 만들기 쪽이 그 revision·키마다 한 번 Error로 남겼다.
         binding.choice = UiMaterialChoice::Tint;
@@ -518,11 +519,12 @@ UiLaneRenderer::PrepareMaterialState(graphics::Device& device, UiMaterialId id,
 
 detail::UiMaterialPipeline*
 UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMaterialRow& row,
-                                        bool roundedBox, UiMaterialTargetKind targetKind) noexcept {
+                                        bool roundedBox, UiMaterialTargetKind targetKind,
+                                        graphics::PixelFormat format) noexcept {
     detail::UiMaterialGpuCache& cache = *materialGpu_;
     const detail::UiMaterialPipelineKey key{
         row.bundleId, roundedBox ? UiMaterialShape::RoundedBox : UiMaterialShape::Default,
-        row.state.blendMode, targetKind, format_};
+        row.state.blendMode, targetKind, format};
     for (detail::UiMaterialPipeline& entry : cache.pipelines) {
         if (entry.key == key) {
             return entry.failed ? nullptr : &entry;
@@ -622,7 +624,7 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
     graphics::PipelineDesc desc;
     desc.layout = {Span<const graphics::VertexAttribute>(attributes), streams};
     desc.drawConstantBytes = UiMaterialConstantBytes;
-    desc.colorFormats[0] = format_;
+    desc.colorFormats[0] = key.format;
     desc.blend[0] = UiMaterialBlend(key.blend, key.target);
     desc.vertexShader = vs.Value();
     desc.pixelShader = ps.Value();

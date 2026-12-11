@@ -23,11 +23,20 @@
 namespace rocks::render::testing {
 
 struct RegistryShaderSet {
+    // 항목의 바인딩 layout을 채우는 hook이다(이름으로 slot을 찾는 쪽의 시험 — 예: UI 렌더러가
+    // 텍스처 이름으로 slot을 고른다). 빈 layout에 자원을 더하고, false면 라이브러리 만들기가
+    // 실패한다. null이면 단계만 적은 빈 layout이다.
+    using LayoutFill = bool (*)(const shader::ShaderTypeDesc& type,
+                                shader::ShaderBindingLayout& layout) noexcept;
+
     RegistryShaderSet(Allocator& allocator, graphics::Device& device,
-                      const shader::ShaderTypeRegistry& registry) noexcept
+                      const shader::ShaderTypeRegistry& registry,
+                      LayoutFill fill = nullptr) noexcept
         : set(Desc(allocator, device, registry)) {
         Array<uint8> bytes(allocator);
-        ready = BuildLibrary(allocator, registry, bytes) && set.OpenCooked(Move(bytes));
+        ready = BuildLibrary(allocator, registry, bytes, shader::ShaderLibraryKind::Engine, 0,
+                             false, fill) &&
+                set.OpenCooked(Move(bytes));
     }
 
     // 등록부의 모든 조합을 담은 라이브러리 byte를 out에 만든다(집합을 여러 개 여는 시험 — 교체).
@@ -37,7 +46,8 @@ struct RegistryShaderSet {
     static bool BuildLibrary(Allocator& allocator, const shader::ShaderTypeRegistry& registry,
                              Array<uint8>& out,
                              shader::ShaderLibraryKind kind = shader::ShaderLibraryKind::Engine,
-                             uint64 materialBundle = 0, bool wrongTypeSet = false) noexcept {
+                             uint64 materialBundle = 0, bool wrongTypeSet = false,
+                             LayoutFill fill = nullptr) noexcept {
         shader::ShaderLibraryBuildDesc build;
         build.kind = materialBundle != 0 ? shader::ShaderLibraryKind::Engine : kind;
         if (!shader::SetShaderFormatFactsId(build.facts, "D3D12_SM6")) {
@@ -67,6 +77,10 @@ struct RegistryShaderSet {
             (void)layouts.TryPushBack(Array<uint8>(allocator));
             shader::ShaderBindingLayout binding(allocator);
             binding.stage = combination.type->stage;
+            if (fill != nullptr && !fill(*combination.type, binding)) {
+                return false;
+            }
+
             if (!shader::EncodeShaderBindingLayout(binding, layouts[layouts.Size() - 1])) {
                 return false;
             }
