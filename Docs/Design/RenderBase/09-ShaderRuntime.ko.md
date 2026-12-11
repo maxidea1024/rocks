@@ -292,6 +292,18 @@
        - EngineTests 기록 장치 호출 기록
        - RenderGraph 기록 목록 재생
        - Sandbox `--self-test`: 같은 기록 안에서 텍스처를 묶고 그린 뒤 비우고 다시 그리면 흰 값을 읽고, `NullTextureBindings` 변화가 0이어야 한다.
+     - **구현(2026-12-11, UI 세션).**
+       - 파일:
+         - Graphics `Device.h` `CommandContext::ClearTexture`
+         - D3D11 `D3D11Frame.cpp`, D3D12 `D3D12Frame.cpp`, Vulkan `VulkanCommands.cpp`(기록 중일 때만, `descriptorsDirty_`), GLES `GlesDeviceFrame.cpp`, Metal `MetalFrame.mm`(같은 모양, 미빌드)
+         - RenderGraph `GraphCommandList`(Op `ClearTexture` 기록·재생)
+         - 시험용 `RecordingDevice`(Op `ClearTexture`)
+       - Vulkan: 비운 칸은 `BoundTexture`가 흰 텍스처로 풀어 다음 그리기의 descriptor에 다시 쓴다. 묶지 않은 slot과 같은 길이다.
+       - 시험:
+         - EngineTests `RenderBase_ClearTextureRecordsWithoutNullBinding`(기록·범위 밖 무시·계수 0, null 묶기 대조)
+         - `RenderGraph_ParallelRecordingMatchesSerialCalls`(pass마다 그린 뒤 비우기 — 직렬과 같은 호출 열, `ClearTexture` 수 = Raster pass 수)
+         - Sandbox `--self-test` `RunMultiTextureChecks` 4단계(Albedo를 비우고 다시 그리면 0열이 흰색, 계수 변화 0): D3D12·D3D12 WARP·D3D11·D3D11 WARP·OpenGL ES·GL core 위 ES·Vulkan·lavapipe 모두 0 failures, 검증 오류 0.
+       - 쓰는 곳: UiRender `RecordUiMaterialDraw`가 그린 뒤 머티리얼·noise 텍스처 slot을 비운다.
 3. **샘플러 값(결정 R12).**
    - 자기 샘플러 slot(`XSampler`): `SetSampler`로 준 값이 있으면 그것, 없으면 그리기 때 같은 단계 텍스처 `X` slot에 묶인 텍스처의 desc 샘플러다(지금 규칙).
    - 공유 샘플러 slot(`SharedWrapSampler`·`SharedClampSampler`, 셰이더 시스템 7.2절 9항): 준 값만 쓴다. 없으면 그리기를 무시하고 `IgnoredDraws`를 올린다(상수 버퍼·버퍼 view와 같은 규칙).

@@ -7,6 +7,7 @@
 #include <Config/ConfigContext.h>
 #include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
+#include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
@@ -24,6 +25,7 @@
 #include <Physics/PhysicsSettings.h>
 #include <World/Primitives/PrimitiveComponent.generated.h>
 #include <World/Primitives/PrimitiveComponent.h>
+#include <Task/WorkerScheduler.h>
 #include <string.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::NavigationWorldSubsystem)
@@ -46,6 +48,10 @@ constexpr usize NavMaxSyncTileRebuildsPerTick = 8;
 // 경계 바뀜 한 번에 agent 하나가 tile로 다시 짓는 좌표 수 상한이다(넘으면 지연 전체 다시 짓기 —
 // 4.10절 NV4a3b 리뷰 M1, 동기 4 Tick 분).
 constexpr usize NavMaxBoundsTileRebuilds = 32;
+
+// Submit 역압력(scheduler 동시 작업 한도)이 짓는 중 job 없이 이만큼 이어지면 Warning이다(4.10절
+// NV4b 교차검증 L4 — 1초).
+constexpr uint32 NavSubmitStallWarningTicks = 60;
 // 고정 범위를 넘은 경계 바뀜의 전체 다시 짓기 지연(초)이다(4.10절 NV4a3b — 편집기 끌기 동안 한
 // 번만, 마지막 경계 바뀜부터 센다).
 constexpr double NavBoundsRebuildDelay = 0.5;
@@ -236,39 +242,38 @@ bool CoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
     return a.y != b.y ? a.y < b.y : a.x < b.x;
 }
 
-// 대기 tile 하나를 다시 짓는다: 입력 범위 → 색인 질의(handle 순) → 수집 → tile 짓기. 고정 형상이
+// 대기 tile 하나의 형상을 geometry에 모은다: 입력 범위 → 색인 질의(handle 순) → 수집. 고정 형상이
 // 있으면(DynamicModifiersOnly) 고정 색인도 질의해 handle 순으로 합치고, 따라가는 색인에 없는
-// handle은 고정 삼각형을 쓴다.
-Result<NavTileData> BuildPendingTile(World& world, const PhysicsSettings& physics,
-                                     const NavAreaTable& areas,
-                                     const navigation::NavDynamicState& state,
-                                     const NavMesh& navMesh, NavTileCoord coord,
-                                     Array<ObjectHandle>& handles,
-                                     NavCollectWarnings& warnings) noexcept {
+// handle은 고정 삼각형을 쓴다. 게임 스레드에서 부른다(worker job은 모은 형상을 소유한다 — 4.10절
+// NV4b).
+Result<void> CollectPendingTile(World& world, const PhysicsSettings& physics,
+                                const NavAreaTable& areas, const navigation::NavDynamicState& state,
+                                const NavMesh& navMesh, NavTileCoord coord,
+                                Array<ObjectHandle>& handles, NavCollectWarnings& warnings,
+                                NavGeometry& geometry) noexcept {
     Result<Box<double>> range = NavMeshBuilder::TileInputBounds(navMesh, coord);
     if (!range) {
-        return Result<NavTileData>::Failure(range.Error());
+        return Result<void>::Failure(range.Error());
     }
 
     handles.Clear();
     if (Result<void> found = state.index.Query(range.Value(), handles); !found) {
-        return Result<NavTileData>::Failure(found.Error());
+        return Result<void>::Failure(found.Error());
     }
 
-    NavGeometry geometry;
     if (!state.frozenIndex.IsActive()) {
         if (Result<void> collected =
                 CollectNavElements(world, physics, areas, handles.View(), geometry, &warnings);
             !collected) {
-            return Result<NavTileData>::Failure(collected.Error());
+            return Result<void>::Failure(collected.Error());
         }
 
-        return NavMeshBuilder::BuildTile(navMesh, coord, geometry);
+        return Result<void>::Success();
     }
 
     const usize live = handles.Size();
     if (Result<void> found = state.frozenIndex.Query(range.Value(), handles); !found) {
-        return Result<NavTileData>::Failure(found.Error());
+        return Result<void>::Failure(found.Error());
     }
 
     if (handles.Size() > live && live > 0) {
@@ -288,7 +293,7 @@ Result<NavTileData> BuildPendingTile(World& world, const PhysicsSettings& physic
                     CollectNavElements(world, physics, areas, Span<const ObjectHandle>(&handle, 1),
                                        geometry, &warnings);
                 !collected) {
-                return Result<NavTileData>::Failure(collected.Error());
+                return Result<void>::Failure(collected.Error());
             }
 
             continue;
@@ -303,12 +308,93 @@ Result<NavTileData> BuildPendingTile(World& world, const PhysicsSettings& physic
             if (Result<void> added = geometry.AddTriangle(
                     vertices[indices[t]], vertices[indices[t + 1]], vertices[indices[t + 2]]);
                 !added) {
-                return Result<NavTileData>::Failure(added.Error());
+                return Result<void>::Failure(added.Error());
             }
         }
     }
 
+    return Result<void>::Success();
+}
+
+// 대기 tile 하나를 게임 스레드에서 다시 짓는다(동기 경로 — 모으기 → tile 짓기).
+Result<NavTileData> BuildPendingTile(World& world, const PhysicsSettings& physics,
+                                     const NavAreaTable& areas,
+                                     const navigation::NavDynamicState& state,
+                                     const NavMesh& navMesh, NavTileCoord coord,
+                                     Array<ObjectHandle>& handles,
+                                     NavCollectWarnings& warnings) noexcept {
+    NavGeometry geometry;
+    if (Result<void> collected = CollectPendingTile(world, physics, areas, state, navMesh, coord,
+                                                    handles, warnings, geometry);
+        !collected) {
+        return Result<NavTileData>::Failure(collected.Error());
+    }
+
     return NavMeshBuilder::BuildTile(navMesh, coord, geometry);
+}
+
+// 입력 오류로 다시 짓지 못한 tile Warning이다(그 tile은 이전 것).
+void WarnTileSkipped(NavTileCoord coord, usize agent, ErrorCode error) noexcept {
+    Log::Warning(navigation::LogNavigation,
+                 "Navmesh tile ({X}, {Y}) of supported agent {Index} was not rebuilt: {Error}; "
+                 "keeping the previous tile",
+                 coord.x, coord.y, agent, ErrorCodeName(error));
+}
+
+// 할당 실패로 다음 Tick에 다시 짓는 tile Warning이다.
+void WarnTileOutOfMemory(NavTileCoord coord, usize agent) noexcept {
+    Log::Warning(navigation::LogNavigation,
+                 "Navmesh tile ({X}, {Y}) of supported agent {Index} ran out of memory; retrying "
+                 "on the next tick",
+                 coord.x, coord.y, agent);
+}
+
+// 좌표를 대기에 다시 넣는다(이미 있으면 그대로 — 새로 넣으면 다음 정렬 대상). 할당 실패면 거짓.
+bool RequeueTile(navigation::NavPendingTiles& pending, NavTileCoord coord) noexcept {
+    const uint64 key = navigation::PendingTileKey(coord);
+    if (pending.queued.Contains(key)) {
+        return true;
+    }
+
+    if (!pending.queued.Add(key)) {
+        return false;
+    }
+
+    if (!pending.queue.TryPushBack(navigation::NavPendingTile{coord, pending.nextSequence++})) {
+        (void)pending.queued.Erase(key);
+        return false;
+    }
+
+    pending.needsSort = true;
+    return true;
+}
+
+// task가 끝났는지(terminal)다. 상태를 읽지 못하면(빈 handle) 끝난 것으로 본다.
+bool TaskFinished(const WorkerTaskHandle& handle, WorkerTaskState& state) noexcept {
+    Result<WorkerTaskStatus> status = handle.Status();
+    if (!status) {
+        state = WorkerTaskState::Cancelled;
+        return true;
+    }
+
+    state = status.Value().state;
+    return state == WorkerTaskState::Succeeded || state == WorkerTaskState::Failed ||
+           state == WorkerTaskState::Cancelled;
+}
+
+// worker job 몸체다(4.10절 NV4b — 문맥 사본으로 짓고 결과를 job에 쓴다).
+void RunTileJob(navigation::NavTileJob& job) noexcept {
+    if (const navigation::NavTileJobTestHooks* hooks = navigation::TileJobHooksForTesting();
+        hooks != nullptr && hooks->beforeBuild != nullptr) {
+        hooks->beforeBuild(hooks->context);
+    }
+
+    Result<NavTileData> built = NavMeshBuilder::BuildTile(job.context, job.coord, job.geometry);
+    if (built) {
+        job.data = Move(built.Value());
+    } else {
+        job.error = built.Error();
+    }
 }
 
 // BeginPlay에서 짓는 World 종류다.
@@ -441,8 +527,7 @@ Result<void> FillIndex(World& world, NavRuntimeGeneration generation,
                        const NavGeometry& geometry) noexcept {
     state.dirtyAreas.Clear();
     for (navigation::NavPendingTiles& pending : state.pending) {
-        pending.queue.Clear();
-        pending.queued.Clear();
+        pending.Clear();
     }
 
     state.boundsChanged = false;
@@ -526,6 +611,45 @@ usize NavigationWorldSubsystem::PendingTileCount() const noexcept {
     return count;
 }
 
+usize NavigationWorldSubsystem::RunningTileJobCount() const noexcept {
+    return dynamic_ ? dynamic_->jobs.Size() : 0;
+}
+
+bool NavigationWorldSubsystem::IsTilePending(usize agent, NavTileCoord coord) const noexcept {
+    return dynamic_ && agent < dynamic_->pending.Size() &&
+           dynamic_->pending[agent].queued.Contains(navigation::PendingTileKey(coord));
+}
+
+bool NavigationWorldSubsystem::IsTileBuilding(usize agent, NavTileCoord coord) const noexcept {
+    return dynamic_ && agent < dynamic_->pending.Size() &&
+           dynamic_->pending[agent].building.Contains(navigation::PendingTileKey(coord));
+}
+
+void NavigationWorldSubsystem::WaitForTileJobs() noexcept {
+    if (!dynamic_) {
+        return;
+    }
+
+    for (const UniquePtr<navigation::NavTileJob>& job : dynamic_->jobs) {
+        (void)job->handle.Wait();
+    }
+}
+
+Result<void>
+NavigationWorldSubsystem::SetNavigationSeedLocations(Span<const Vec3d> seeds) noexcept {
+    if (!dynamic_) {
+        return Result<void>::Success();
+    }
+
+    Array<Vec3d> copy(NavigationAllocator());
+    if (!copy.TryAppend(seeds)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    dynamic_->seeds = Move(copy);
+    return Result<void>::Success();
+}
+
 NavigationWorldSubsystem::~NavigationWorldSubsystem() = default;
 
 WorldSubsystemType NavigationWorldSubsystem::Type() noexcept {
@@ -576,6 +700,8 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
     dirtyAreaWarningSize_ = settings != nullptr && BuildsOnBeginPlay(world.Kind())
                                 ? settings->dirtyAreaWarningSizeThreshold
                                 : 0.0;
+    maxTileJobs_ =
+        settings != nullptr ? settings->maxSimultaneousTileJobs : NavDefaultMaxSimultaneousTileJobs;
 
     if (agents_.IsEmpty()) {
         if (auto added = agents_.TryPushBack(NavAgentConfig{}); !added) {
@@ -642,15 +768,13 @@ void NavigationWorldSubsystem::OnWorldEndPlay(World&) noexcept {
         return;
     }
 
+    // 짓는 중 job은 기다려 버리고(4.10절 NV4b) seed도 비운다.
+    DiscardTileJobs();
     navigation::NavDynamicState& state = *dynamic_;
     state.index.Deactivate();
     state.frozenIndex.Deactivate();
     state.dirtyAreas.Clear();
-    for (navigation::NavPendingTiles& pending : state.pending) {
-        pending.queue.Clear();
-        pending.queued.Clear();
-    }
-
+    state.seeds.Clear();
     state.boundsChanged = false;
     state.boundsRebuildScheduled = false;
 }
@@ -674,6 +798,10 @@ void NavigationWorldSubsystem::RequestFullRebuild(const char* reason, ErrorCode 
 void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     if (world_ != nullptr) {
         (void)world.SetNavigationSystem(nullptr);
+    }
+
+    if (dynamic_) {
+        DiscardTileJobs();
     }
 
     navMeshes_.Clear();
@@ -716,9 +844,20 @@ void NavigationWorldSubsystem::OnTick(World&, const TickContext& context) noexce
         return;
     }
 
+    // 끝난 job을 먼저 거둔다(같은 Tick에 낸 job이 끝났는지는 worker 속도에 달려 비결정적이다 —
+    // 4.10절 NV4b). commit 실패는 다음 Tick 전체 다시 짓기다.
+    HarvestTileJobs();
+    if (fullRebuildRequested_) {
+        return;
+    }
+
     QueueDirtyTiles();
     if (!fullRebuildRequested_) {
-        RebuildPendingTiles();
+        SortPendingTiles();
+        WorkerScheduler* scheduler = world_->GcScheduler();
+        if (scheduler == nullptr || SubmitTileJobs(*scheduler)) {
+            RebuildPendingTiles();
+        }
     }
 
     dynamic_->index.Maintain();
@@ -753,8 +892,7 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
         navigation::NavPendingTiles& pending = state.pending[agent];
         const NavMesh& navMesh = navMeshes_[agent];
         if (!navMesh.IsValid()) {
-            pending.queue.Clear();
-            pending.queued.Clear();
+            pending.Clear();
             continue;
         }
 
@@ -793,7 +931,7 @@ void NavigationWorldSubsystem::QueueDirtyTiles() noexcept {
                 continue;
             }
 
-            if (!pending.queued.Add(key) || !pending.queue.TryPushBack(coords[i])) {
+            if (!RequeueTile(pending, coords[i])) {
                 RequestFullRebuild("pending tiles", ErrorCode::OutOfMemory);
                 state.dirtyAreas.Clear();
                 return;
@@ -863,6 +1001,8 @@ bool NavigationWorldSubsystem::ApplyBoundsChange(Array<NavTileCoord>& tiles,
     }
 
     // 검사를 지났으면 바꾸기는 할당 실패뿐이다(그때는 다음 Tick 전체 다시 짓기가 모두를 덮는다).
+    // 문맥 사본은 새 경계로 다시 잡는다(짓는 중 job은 이전 사본 — 4.10절 NV4b 교차검증 L1).
+    ClearTileContexts();
     for (NavMesh& navMesh : navMeshes_) {
         if (Result<void> updated = NavMeshBuilder::UpdateBounds(navMesh, bounds.View()); !updated) {
             return fail(updated.Error());
@@ -918,47 +1058,46 @@ void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
         }
 
         if (!navMesh.IsValid()) {
-            pending.queue.Clear();
-            pending.queued.Clear();
+            pending.Clear();
             continue;
         }
 
-        // 앞에서 상한만큼 짓는다. 할당 실패는 그 좌표부터 남기고 다음 Tick에 다시 한다. 입력 오류는
-        // 그 좌표를 버린다(그 tile은 이전 것).
+        // 앞에서 짓는 중이 아닌 좌표를 상한만큼 짓는다. 짓는 중 좌표는 남긴다(늦게 끝난 job이 새
+        // 결과를 옛 결과로 덮지 않게 — 4.10절 NV4b 교차검증 M1). 할당 실패는 그 좌표부터 남기고
+        // 다음 Tick에 다시 한다. 입력 오류는 그 좌표를 버린다(그 tile은 이전 것).
         built.Clear();
-        const usize limit = math::Min(pending.queue.Size(), NavMaxSyncTileRebuildsPerTick);
-        usize consumed = 0;
-        for (; consumed < limit; ++consumed) {
-            const NavTileCoord coord = pending.queue[consumed];
-            Result<NavTileData> tile = BuildPendingTile(world, physics, areas_, state, navMesh,
-                                                        coord, handles, collectWarnings_);
-            if (!tile && tile.Error() != ErrorCode::OutOfMemory) {
-                Log::Warning(navigation::LogNavigation,
-                             "Navmesh tile ({X}, {Y}) of supported agent {Index} was not "
-                             "rebuilt: {Error}; keeping the previous tile",
-                             coord.x, coord.y, agent, ErrorCodeName(tile.Error()));
+        usize kept = 0;
+        usize attempted = 0;
+        bool stopped = false;
+        for (usize i = 0; i < pending.queue.Size(); ++i) {
+            const navigation::NavPendingTile entry = pending.queue[i];
+            const uint64 key = navigation::PendingTileKey(entry.coord);
+            if (stopped || attempted == NavMaxSyncTileRebuildsPerTick ||
+                pending.building.Contains(key)) {
+                pending.queue[kept++] = entry;
                 continue;
             }
 
-            if (!tile || !built.TryPushBack(Move(tile.Value()))) {
-                Log::Warning(navigation::LogNavigation,
-                             "Navmesh tile ({X}, {Y}) of supported agent {Index} ran out of "
-                             "memory; retrying on the next tick",
-                             coord.x, coord.y, agent);
-                break;
+            ++attempted;
+            Result<NavTileData> tile = BuildPendingTile(world, physics, areas_, state, navMesh,
+                                                        entry.coord, handles, collectWarnings_);
+            if (tile && built.TryPushBack(Move(tile.Value()))) {
+                (void)pending.queued.Erase(key);
+                continue;
             }
+
+            if (!tile && tile.Error() != ErrorCode::OutOfMemory) {
+                WarnTileSkipped(entry.coord, agent, tile.Error());
+                (void)pending.queued.Erase(key);
+                continue;
+            }
+
+            WarnTileOutOfMemory(entry.coord, agent);
+            stopped = true;
+            pending.queue[kept++] = entry;
         }
 
-        for (usize i = 0; i < consumed; ++i) {
-            (void)pending.queued.Erase(navigation::PendingTileKey(pending.queue[i]));
-        }
-
-        const usize remaining = pending.queue.Size() - consumed;
-        for (usize i = 0; i < remaining; ++i) {
-            pending.queue[i] = pending.queue[consumed + i];
-        }
-
-        (void)pending.queue.TryResize(remaining);
+        (void)pending.queue.TryResize(kept);
         if (built.IsEmpty()) {
             continue;
         }
@@ -974,9 +1113,393 @@ void NavigationWorldSubsystem::RebuildPendingTiles() noexcept {
     }
 }
 
+void NavigationWorldSubsystem::HarvestTileJobs() noexcept {
+    navigation::NavDynamicState& state = *dynamic_;
+    if (state.jobs.IsEmpty()) {
+        return;
+    }
+
+    // agent마다 끝난 job을 낸 차례로 한 묶음 commit한다.
+    Array<NavTileData> built(NavigationAllocator());
+    for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
+        navigation::NavPendingTiles& pending = state.pending[agent];
+        NavMesh& navMesh = navMeshes_[agent];
+        built.Clear();
+        for (UniquePtr<navigation::NavTileJob>& slot : state.jobs) {
+            navigation::NavTileJob* job = slot.Get();
+            WorkerTaskState taskState = WorkerTaskState::Pending;
+            if (job == nullptr || job->agent != agent || !TaskFinished(job->handle, taskState)) {
+                continue;
+            }
+
+            (void)pending.building.Erase(navigation::PendingTileKey(job->coord));
+            bool requeue = false;
+            if (taskState != WorkerTaskState::Succeeded) {
+                // body 없이 끝남(scheduler Cancel 정지 등) — 다시 낸다.
+                Log::Warning(navigation::LogNavigation,
+                             "Navmesh tile ({X}, {Y}) job of supported agent {Index} ended without "
+                             "a result; queueing it again",
+                             job->coord.x, job->coord.y, agent);
+                requeue = true;
+            } else if (job->error == ErrorCode::OutOfMemory) {
+                WarnTileOutOfMemory(job->coord, agent);
+                requeue = true;
+            } else if (job->error != ErrorCode::None) {
+                WarnTileSkipped(job->coord, agent, job->error);
+            } else if (job->data.BuildSerial() != navMesh.BuildSerial()) {
+                // 세대 검사: 낸 뒤 다시 지은 navmesh다(그 빌드가 이 좌표를 담았다).
+            } else if (!built.TryPushBack(Move(job->data))) {
+                WarnTileOutOfMemory(job->coord, agent);
+                requeue = true;
+            }
+
+            if (requeue && navMesh.IsValid() && !RequeueTile(pending, job->coord)) {
+                RequestFullRebuild("pending tiles", ErrorCode::OutOfMemory);
+            }
+
+            slot.Reset();
+        }
+
+        if (built.IsEmpty()) {
+            continue;
+        }
+
+        const usize count = built.Size();
+        if (Result<void> committed = NavMeshBuilder::CommitTiles(navMesh, built.View());
+            !committed) {
+            RequestFullRebuild("tile commit", committed.Error());
+            continue;
+        }
+
+        tileRebuildCount_ += count;
+    }
+
+    // 거둔 자리를 낸 차례를 지키며 지운다.
+    usize kept = 0;
+    for (usize i = 0; i < state.jobs.Size(); ++i) {
+        if (state.jobs[i].Get() != nullptr) {
+            if (kept != i) {
+                state.jobs[kept] = Move(state.jobs[i]);
+            }
+
+            ++kept;
+        }
+    }
+
+    (void)state.jobs.TryResize(kept);
+}
+
+bool NavigationWorldSubsystem::SubmitTileJobs(WorkerScheduler& scheduler) noexcept {
+    navigation::NavDynamicState& state = *dynamic_;
+    const usize agents = navMeshes_.Size();
+    if (agents == 0) {
+        return false;
+    }
+
+    // 모든 agent 합 상한이다(scheduler는 GC 표식·레벨 검증과 같은 것 — 4.10절 NV4b 교차검증 M2).
+    const uint32 workers = scheduler.Stats().workerCount;
+    const usize limit =
+        math::Min(static_cast<usize>(workers > 0 ? workers : 1u), static_cast<usize>(maxTileJobs_));
+    World& world = *world_;
+    const PhysicsSettings defaultPhysics;
+    const PhysicsSettings& physics = PhysicsOf(world, defaultPhysics);
+    const navigation::NavTileJobTestHooks* hooks = navigation::TileJobHooksForTesting();
+    Array<ObjectHandle> handles(NavigationAllocator());
+    Array<NavTileData> empties(NavigationAllocator());
+    bool backpressure = false;
+    bool failed = false;
+    bool submitted = false;
+    const usize first = state.nextAgent % agents;
+    state.nextAgent = (first + 1) % agents;
+    for (usize step = 0; step < agents && !backpressure && !failed; ++step) {
+        const usize agent = (first + step) % agents;
+        navigation::NavPendingTiles& pending = state.pending[agent];
+        NavMesh& navMesh = navMeshes_[agent];
+        if (pending.queue.IsEmpty()) {
+            continue;
+        }
+
+        if (!navMesh.IsValid()) {
+            pending.Clear();
+            continue;
+        }
+
+        // 앞에서부터 짓는 중이 아닌 좌표를 빈 칸만큼 낸다. 형상이 없는 좌표는 job 없이 여기서
+        // 짓는다(UE HasDataToBuild 거짓 — 칸을 쓰지 않는다, 동기 상한만큼).
+        const NavTileBuildContext* context = nullptr;
+        empties.Clear();
+        usize kept = 0;
+        usize emptyCount = 0;
+        bool stop = false;
+        for (usize i = 0; i < pending.queue.Size(); ++i) {
+            const navigation::NavPendingTile entry = pending.queue[i];
+            const uint64 key = navigation::PendingTileKey(entry.coord);
+            if (stop || pending.building.Contains(key)) {
+                pending.queue[kept++] = entry;
+                continue;
+            }
+
+            if (state.jobs.Size() >= limit || emptyCount == NavMaxSyncTileRebuildsPerTick) {
+                stop = true;
+                pending.queue[kept++] = entry;
+                continue;
+            }
+
+            if (context == nullptr) {
+                context = TileContext(agent);
+            }
+
+            auto made = UniquePtr<navigation::NavTileJob>::TryMake(NavigationAllocator());
+            if (context == nullptr || !made) {
+                if (context != nullptr) {
+                    WarnTileOutOfMemory(entry.coord, agent);
+                }
+
+                stop = true;
+                pending.queue[kept++] = entry;
+                continue;
+            }
+
+            navigation::NavTileJob& job = *made.Value();
+            job.agent = agent;
+            job.coord = entry.coord;
+            job.context = *context;
+            if (Result<void> collected =
+                    CollectPendingTile(world, physics, areas_, state, navMesh, entry.coord, handles,
+                                       collectWarnings_, job.geometry);
+                !collected) {
+                if (collected.Error() == ErrorCode::OutOfMemory) {
+                    WarnTileOutOfMemory(entry.coord, agent);
+                    stop = true;
+                    pending.queue[kept++] = entry;
+                } else {
+                    WarnTileSkipped(entry.coord, agent, collected.Error());
+                    (void)pending.queued.Erase(key);
+                }
+
+                continue;
+            }
+
+            if (job.geometry.indices.IsEmpty()) {
+                ++emptyCount;
+                Result<NavTileData> tile =
+                    NavMeshBuilder::BuildTile(navMesh, entry.coord, job.geometry);
+                if (tile && empties.TryPushBack(Move(tile.Value()))) {
+                    (void)pending.queued.Erase(key);
+                } else if (!tile && tile.Error() != ErrorCode::OutOfMemory) {
+                    WarnTileSkipped(entry.coord, agent, tile.Error());
+                    (void)pending.queued.Erase(key);
+                } else {
+                    WarnTileOutOfMemory(entry.coord, agent);
+                    stop = true;
+                    pending.queue[kept++] = entry;
+                }
+
+                continue;
+            }
+
+            // 낸 뒤에는 job을 잃으면 안 되므로 자리를 먼저 잡는다.
+            if (!state.jobs.TryReserve(state.jobs.Size() + 1) || !pending.building.Add(key)) {
+                WarnTileOutOfMemory(entry.coord, agent);
+                stop = true;
+                pending.queue[kept++] = entry;
+                continue;
+            }
+
+            ErrorCode error = hooks != nullptr ? hooks->failSubmit : ErrorCode::None;
+            if (error == ErrorCode::None) {
+                navigation::NavTileJob* raw = made.Value().Get();
+                auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+                    NavigationAllocator(),
+                    [raw](WorkerTaskContext&) noexcept { RunTileJob(*raw); });
+                if (!body) {
+                    error = body.Error();
+                } else if (auto task = scheduler.Submit(Move(body.Value())); task) {
+                    job.handle = Move(task.Value());
+                } else {
+                    error = task.Error();
+                }
+            }
+
+            if (error != ErrorCode::None) {
+                (void)pending.building.Erase(key);
+                pending.queue[kept++] = entry;
+                stop = true;
+                if (error == ErrorCode::CapacityExceeded) {
+                    backpressure = true;
+                } else if (error == ErrorCode::OutOfMemory) {
+                    WarnTileOutOfMemory(entry.coord, agent);
+                } else {
+                    if (!state.submitFailureWarned) {
+                        Log::Warning(navigation::LogNavigation,
+                                     "Navmesh tile job could not be submitted ({Error}); "
+                                     "rebuilding pending tiles on the game thread",
+                                     ErrorCodeName(error));
+                        state.submitFailureWarned = true;
+                    }
+
+                    failed = true;
+                }
+
+                continue;
+            }
+
+            state.submitFailureWarned = false;
+            submitted = true;
+            (void)state.jobs.TryPushBack(Move(made.Value()));
+            (void)pending.queued.Erase(key);
+        }
+
+        (void)pending.queue.TryResize(kept);
+        if (empties.IsEmpty()) {
+            continue;
+        }
+
+        const usize count = empties.Size();
+        if (Result<void> committed = NavMeshBuilder::CommitTiles(navMesh, empties.View());
+            !committed) {
+            RequestFullRebuild("tile commit", committed.Error());
+            continue;
+        }
+
+        tileRebuildCount_ += count;
+    }
+
+    // 다른 사용자가 scheduler를 오래 채우면 그 굶음을 알린다(교차검증 L4).
+    if (backpressure && state.jobs.IsEmpty()) {
+        ++state.submitStallTicks;
+        if (state.submitStallTicks >= NavSubmitStallWarningTicks && !state.submitStallWarned) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh tile jobs cannot be submitted: the worker scheduler has been "
+                         "full for {Ticks} ticks with no navmesh job running",
+                         state.submitStallTicks);
+            state.submitStallWarned = true;
+        }
+    } else if (submitted) {
+        if (state.submitStallWarned) {
+            Log::Info(navigation::LogNavigation, "Navmesh tile jobs are being submitted again");
+        }
+
+        state.submitStallTicks = 0;
+        state.submitStallWarned = false;
+    }
+
+    return failed;
+}
+
+void NavigationWorldSubsystem::DiscardTileJobs() noexcept {
+    navigation::NavDynamicState& state = *dynamic_;
+    for (navigation::NavPendingTiles& pending : state.pending) {
+        pending.Clear();
+        pending.building.Clear();
+    }
+
+    // 시작 전 job은 회수하고 실행 중 job은 끝나기를 기다린다(UE EnsureCompletion — job 하나 길이).
+    for (UniquePtr<navigation::NavTileJob>& job : state.jobs) {
+        Result<bool> revoked = job->handle.TryRevoke();
+        if (!revoked || !revoked.Value()) {
+            (void)job->handle.Wait();
+        }
+    }
+
+    state.jobs.Clear();
+}
+
+void NavigationWorldSubsystem::SortPendingTiles() noexcept {
+    navigation::NavDynamicState& state = *dynamic_;
+    struct SortKey {
+        double distance;
+        uint64 sequence;
+        NavTileCoord coord;
+    };
+
+    Array<SortKey> keys(NavigationAllocator());
+    for (usize agent = 0; agent < state.pending.Size(); ++agent) {
+        navigation::NavPendingTiles& pending = state.pending[agent];
+        if (!pending.needsSort) {
+            continue;
+        }
+
+        pending.needsSort = false;
+        if (pending.queue.Size() < 2 || !navMeshes_[agent].IsValid()) {
+            continue;
+        }
+
+        const NavTileBuildContext* context = TileContext(agent);
+        if (context == nullptr) {
+            continue;
+        }
+
+        keys.Clear();
+        if (!keys.TryReserve(pending.queue.Size())) {
+            Log::Warning(navigation::LogNavigation,
+                         "Pending navmesh tiles of supported agent {Index} could not be sorted "
+                         "(OutOfMemory); keeping their arrival order",
+                         agent);
+            continue;
+        }
+
+        // seed가 없으면 경계 합 중심이다(UE TotalNavBounds 중심).
+        const Vec3d center = context->BoundsCenter();
+        const Span<const Vec3d> seeds =
+            state.seeds.IsEmpty() ? Span<const Vec3d>(&center, 1) : state.seeds.View();
+        for (const navigation::NavPendingTile& entry : pending.queue) {
+            const Vec3d tile = context->TileCenter(entry.coord);
+            double nearest = 0.0;
+            for (usize s = 0; s < seeds.Size(); ++s) {
+                const double dx = tile.x - seeds[s].x;
+                const double dy = tile.y - seeds[s].y;
+                const double distance = dx * dx + dy * dy;
+                nearest = s == 0 ? distance : math::Min(nearest, distance);
+            }
+
+            (void)keys.TryPushBack(SortKey{nearest, entry.sequence, entry.coord});
+        }
+
+        algo::Sort(keys.View(), [](const SortKey& a, const SortKey& b) noexcept {
+            return a.distance != b.distance ? a.distance < b.distance : a.sequence < b.sequence;
+        });
+        for (usize i = 0; i < keys.Size(); ++i) {
+            pending.queue[i] = navigation::NavPendingTile{keys[i].coord, keys[i].sequence};
+        }
+    }
+}
+
+const NavTileBuildContext* NavigationWorldSubsystem::TileContext(usize agent) noexcept {
+    navigation::NavPendingTiles& pending = dynamic_->pending[agent];
+    const NavMesh& navMesh = navMeshes_[agent];
+    if (pending.context.IsValid() && pending.context.BuildSerial() == navMesh.BuildSerial()) {
+        return &pending.context;
+    }
+
+    Result<NavTileBuildContext> captured = NavMeshBuilder::CaptureTileContext(navMesh);
+    if (!captured) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh build context of supported agent {Index} could not be captured "
+                     "({Error}); retrying on the next tick",
+                     agent, ErrorCodeName(captured.Error()));
+        return nullptr;
+    }
+
+    pending.context = Move(captured.Value());
+    return &pending.context;
+}
+
+void NavigationWorldSubsystem::ClearTileContexts() noexcept {
+    for (navigation::NavPendingTiles& pending : dynamic_->pending) {
+        pending.context = NavTileBuildContext();
+    }
+}
+
 Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
     if (world_ == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // 짓는 중 job은 이 빌드가 덮으므로 기다려 버린다(4.10절 NV4b — UE DiscardCurrentBuildingTasks).
+    if (dynamic_) {
+        DiscardTileJobs();
+        ClearTileContexts();
     }
 
     World& world = *world_;
