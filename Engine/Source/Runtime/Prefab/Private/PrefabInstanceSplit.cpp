@@ -260,9 +260,14 @@ Result<PrefabSplitState> PrefabWorld::SplitInstance(PrefabInstanceId id,
     return Out::Success(Move(state));
 }
 
-Result<PrefabInstanceId> PrefabWorld::UnsplitInstance(PrefabSplitState& state) noexcept {
-    using Out = Result<PrefabInstanceId>;
-    UniquePtr<PrefabInstanceRecord>& original = state.original.record;
+Result<void> PrefabWorld::CheckUnsplitInstance(const PrefabSplitState& state) const noexcept {
+    return CheckUnsplit(state, nullptr, nullptr);
+}
+
+Result<void> PrefabWorld::CheckUnsplit(const PrefabSplitState& state, Array<uint32>* partUsages,
+                                       usize* retagCount) const noexcept {
+    using Out = Result<void>;
+    const UniquePtr<PrefabInstanceRecord>& original = state.original.record;
     if (original.Get() == nullptr || original->actors.IsEmpty() ||
         original->liveActors != original->actors.Size()) {
         Log::Error(LogPrefabInstanceSplit,
@@ -316,13 +321,7 @@ Result<PrefabInstanceId> PrefabWorld::UnsplitInstance(PrefabSplitState& state) n
         }
     }
 
-    // J 원형 사용 자리는 여기서 한 번 정해 두고 되돌리기·확정 둘 다 쓴다.
-    Array<uint32> partUsages(allocator_);
-    if (!partUsages.TryReserve(state.parts.Size())) {
-        return Out::Failure(ErrorCode::OutOfMemory);
-    }
-
-    usize retagCount = 0;
+    usize actors = 0;
     for (const PrefabInstanceId part : state.parts) {
         const PrefabInstanceRecord* next = FindInstance(part);
         if (next == nullptr) {
@@ -345,13 +344,38 @@ Result<PrefabInstanceId> PrefabWorld::UnsplitInstance(PrefabSplitState& state) n
             }
         }
 
-        (void)partUsages.TryPushBack(*nextUsage);
-        retagCount += next->actors.Size();
+        if (partUsages != nullptr) {
+            (void)partUsages->TryPushBack(*nextUsage);
+        }
+
+        actors += next->actors.Size();
     }
 
     if (seen.Count() != original->actors.Size()) {
         return contract("the remaining instances and body actors do not cover the instance");
     }
+
+    if (retagCount != nullptr) {
+        *retagCount = actors;
+    }
+
+    return Out::Success();
+}
+
+Result<PrefabInstanceId> PrefabWorld::UnsplitInstance(PrefabSplitState& state) noexcept {
+    using Out = Result<PrefabInstanceId>;
+    // J 원형 사용 자리는 검사에서 한 번 정해 두고 되돌리기·확정 둘 다 쓴다.
+    Array<uint32> partUsages(allocator_);
+    if (!partUsages.TryReserve(state.parts.Size())) {
+        return Out::Failure(ErrorCode::OutOfMemory);
+    }
+
+    usize retagCount = 0;
+    if (auto checked = CheckUnsplit(state, &partUsages, &retagCount); !checked) {
+        return Out::Failure(checked.Error());
+    }
+
+    UniquePtr<PrefabInstanceRecord>& original = state.original.record;
 
     // --- 용량: 원래 항목 자리·색인·장부 칸 목록 ---
     if (instances_.Size() >= NumericLimits<uint32>::Max() - 1) {

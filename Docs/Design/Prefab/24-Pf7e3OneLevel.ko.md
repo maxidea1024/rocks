@@ -350,3 +350,48 @@ O5를 코드로 옮길 때 정할 것을 적는다(교차검증 반영 — 필�
 - **시험하지 못한 길**:
   - "짝 없는 선언 subobject는 Outer가 넘겨받은 추가 노드일 때만" 규칙(B5)은 선언 subobject를 가진 Component fixture가 없어 시험이 없다. 코드 길만 있다.
   - 사슬 타입 버전 다름(NeedsReview), 보관 배치(`CollectFailed`)와 J 열쇠 겹침, I 집합 SoftEntityId가 O 추가 Actor를 가리키는 경우(표의 O 추가 행)는 PF7e3b2b 시험과 함께 더한다.
+
+#### 16.33.10 PF7e3b2b 구현 전 확인 — 나눈 상태 Restore
+
+B10을 코드로 옮길 때 정한 것이다.
+
+- **J 확인 값**(B9): `PrefabUnpackState::remainingChecks`에 J마다 `PrefabUnpackRemainingCheck { key, resolvedRevision, archetype(SharedPtr — 포인터 재사용을 막는다), overrides(HashPrefabOverrideSet) }`를 둔다. 나누기 직후 J 항목에서 채운다. World Name pool이 없으면 계약 위반 InvalidArgument다(편집 World는 늘 있다).
+- **J id 다시 찾기**: J id는 J 자신의 풀기·되돌리기나 전파 다시 spawn으로 바뀐다. 그래서 Restore는 `split.parts`의 옛 id 대신 확인 값의 열쇠로 지금 id를 찾아(`FindInstanceByGuid`) 그 칸을 고친 뒤 확인한다. 편집기가 J id를 고쳐 둘 필요가 없다. 찾지 못하면 상태 어긋남이다.
+- **J 루트 앵커 frame**: `PrefabUnpackReanchor`에 건 frame(`frame`)을 더한다. 되돌리기 1단계가 실패하면 이미 되쓴 칸을 건 앵커·frame으로 되돌리기 때문이다.
+- **확인**(아무것도 바꾸기 전):
+  - PF7e1 확인을 본문 쪽으로 쓴다. 출처 표는 그대로이고, 목록 끝 순서와 부분 트리는 `split.bodyActors`를 기준으로 본다.
+  - J마다: 열쇠로 찾은 항목이 있고, 원형 포인터·`resolvedRevision`·overrides 해시가 확인 값과 같다.
+  - 다시 건 루트마다: 지금 앵커가 건 앵커와 bit가 같다.
+  - J Actor가 나눌 때와 같은지는 `PrefabWorld::CheckUnsplitInstance`(`UnsplitInstance`의 검사만 하고 아무것도 바꾸지 않음)가 확인 단계에서 본다. 그래서 2단계 `UnsplitInstance`는 할당·World 바꾸기 오류로만 실패한다(16.33.11절).
+- **적용**: B10 순서다(J 앵커 옛 값 → `UnsplitInstance` → 출처 → 본문 앵커).
+  - 1단계 실패: 되쓴 칸을 건 값으로 되돌리고 그 오류를 돌려준다.
+  - 2단계 실패: J 앵커를 모두 건 값으로 되돌리고 그 오류를 돌려준다. 두 경우 모두 state는 그대로다.
+  - 4단계 실패: 다시 나누지 않는다. 나머지 칸을 되쓰고 Error 로그를 남긴다. 추적된 채 `out.restored`가 그 id이고 state는 빈다. 첫 오류를 돌려준다.
+  - 그 뒤 같은 인스턴스 전파(`RebasePrefabInstance`)는 PF7e1과 같다.
+- **시험**:
+  - 되돌리기 byte 왕복(풀기 전 = 되돌린 뒤, 풀기 뒤 = 다시 하기 뒤)과 J 다시 풀기(J를 완전히 풀고 되돌린 뒤 I 되돌리기 — J id가 바뀜)
+  - 저장·다시 열기 뒤 J 전파(Leaf를 다시 저장하면 J가 새 원형을 받음)
+  - Restore 거부: J 파괴, J override 바뀜(다시 spawn 뒤 — 16.33.11절 시험 공백), 전파 in-place 갱신(원형 포인터·revision 바뀜), J 루트 앵커 바뀜, 본문 어긋남
+  - 4단계 실패 갈래(변경 관찰자가 본문 앵커 되쓰기를 막음 — PF7e1 시험 장치를 쓴다)
+  - b2a에서 넘긴 시험: 사슬 타입 버전 다름, 보관 배치와 J 열쇠 겹침, I 집합 SoftEntityId가 O 추가 Actor를 가리킴
+
+#### 16.33.11 PF7e3b2b 구현 — 나눈 상태 Restore
+
+16.33.10절을 코드로 옮기며 정한 것과 리뷰 반영이다.
+
+- **확인 순서**: J 확인(`CheckSplitRestore`) → 본문 확인(PF7e1 `CheckPrefabUnpackRestore`) → `split.parts` 고치기와 `CheckUnsplitInstance`(`CommitSplitParts`) 순서다.
+  - J 확인이 먼저인 까닭: J 원형 갱신이 넘겨받은 객체를 없앤 경우에 본문 확인의 "an unpacked object is gone" 대신 그 원인을 말한다.
+  - 확인 단계는 state를 바꾸지 않는다. J마다 찾은 지금 id를 지역 배열에 모았다가 확인이 다 끝난 뒤 `split.parts`와 바꾼다. `CheckUnsplitInstance`가 실패하면 옛 id로 되돌린다.
+- **Prefab `CheckUnsplitInstance`**: `UnsplitInstance` 검사부(원래 항목, 같은 열쇠 없음, 본문 Actor 생존·장부 밖, J 생존·`liveActors`·장부 칸, J ∪ 본문 = 원래 Actor)를 바꾸지 않는 공개 함수로 뗐다. `UnsplitInstance`도 같은 본체(`CheckUnsplit`)를 쓴다.
+  - 고친 까닭: 전에는 1단계에서 J 루트 앵커를 (T_I, A 경로 frame)으로 되쓴 뒤 `UnsplitInstance`가 계약 검사로 거부할 수 있었다. 그 되돌림마저 실패하면 J 루트가 틀린 앵커·frame으로 남았다(월드 행렬은 같지만, 뒤의 `MoveInstance(J)`가 frame에 T_L을 한 번 더 넣는다).
+- **다시 건 앵커 확인**: 앵커 bit와 frame(`identity`·행렬·성분)이 둘 다 건 값과 같아야 한다. 실패 되돌림이 건 frame을 쓰므로 거부 기준도 같게 했다.
+- **적용 실패 갈래**:
+  - 1단계(J 루트 `SetComponentAnchor`) 실패는 편집 World에서는 frame 표 할당 실패뿐이다. Mobility 검사는 게임 초기화 뒤에만 막는다(UE `CheckStaticMobilityAndWarn`). 그래서 시험 장치가 없다.
+  - 3단계(출처) 실패는 PF7e1과 같이 Error 로그 뒤 계속하고, 돌려주는 오류에 넣지 않는다. 출처 쓰기는 생존 객체 표 쓰기라 확인을 지난 뒤에는 실패하지 않는다.
+  - 4단계(본문 앵커) 실패는 다시 나누지 않는다(16.33.10절). 시험: 첫 본문 앵커 되쓰기의 relative 변경 통지 관찰자가 다음 본문 Component에 앵커를 건다. 장면은 본문 SubobjectActor 둘(`OneLevelScene::secondBody`)이다.
+- **overrides 해시 갈래**: 추적 항목 `overrides`는 spawn 때만 쓴다. 저장·수집·제자리 전파는 바꾸지 않는다(제자리 전파는 원형 포인터가 바뀌어 앞 검사가 잡는다). 같은 원형·revision으로 다른 overrides를 다시 spawn하는 공개 길은 지금 없다. 전파는 키가 같으면 하지 않는다. 그래서 이 갈래는 방어 검사이고 시험이 없다. 같은 키 다시 spawn(예: 편집기 "인스턴스 다시 불러오기"가 키 비교 없이 다시 spawn하게 바뀜)이 생기면 그때 시험을 더한다.
+- **편집기 처리(PF7e3c 몫)**: J 원형이 바뀌어(원형 저장 뒤 전파 제자리 갱신) 되돌리기가 거부되면 그 undo 기록은 다시 쓸 수 없다. 편집기는 그 기록을 버리고 사용자에게 알린다. 거부는 안전한 쪽을 고른 것이다: J 제자리 갱신이 노드를 더하거나 빼면 원래 항목의 handle 표가 낡는다. PF7e1 떼기 상태는 되돌린 뒤 전파로 맞추므로 다르다.
+- **시험 데이터**: `PrefabUnpackOneLevelTests.cpp`가 커져 공용 장면·도우미를 `PrefabUnpackOneLevelTestScene.h`로 옮겼다. 되돌리기 시험은 `PrefabUnpackOneLevelRestoreTests.cpp`에 있다.
+- **시험**(되돌리기 열, b2a에서 넘긴 셋):
+  - 되돌리기: RoundTrip(byte 왕복·redo), ReunpackRemaining(J 완전 풀기 뒤 거부, J 되돌린 뒤 성공 — J id 바뀜), RejectsRemainingGone, BodyAnchorFailureKeepsTracked, RejectsDrift(본문 Component·J 앵커·J Actor 파괴), RejectsInPlaceUpdate, RemainingPropagates(저장·다시 열기 뒤 J 전파), TwoRemainingOneMoved(J 둘 가운데 하나만 id 바뀜), AdoptedOriginBack(넘겨받은 객체 출처 InstanceAdded → PrefabNode), NestedOneLevel(한 층 풀기 안의 한 층 풀기를 안쪽부터 되돌림)
+  - b2a에서 넘긴 것: RejectsTypeVersionMismatch(사슬 타입 버전 다름 — `PrefabOverrideNeedsReview`), Rejects 안 보관 배치와 J 열쇠 겹침(`KeepPlacement`), ValueToAuthoredAddedActor(I 집합 SoftEntityId가 O 추가 Actor를 가리킴 — 저장·다시 열기 뒤에도 같은 Actor)
