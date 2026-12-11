@@ -26,7 +26,7 @@ Vec2 WorldWidgetComponent::Pivot() const noexcept {
 }
 
 bool WorldWidgetComponent::IsScreenSpace() const noexcept {
-    return screenSpace_;
+    return space_ == WidgetSpace::Screen;
 }
 
 Application& WorldWidgetComponent::WindowApplication() noexcept {
@@ -86,12 +86,12 @@ void WorldWidgetComponent::DetachLayer() noexcept {
 }
 
 void WorldWidgetComponent::SetScreenSpace(bool enabled, uint32 playerId) noexcept {
-    if (screenSpace_ != enabled || playerId_ != playerId) {
+    if (IsScreenSpace() != enabled || playerId_ != playerId) {
         DetachLayer();
         window_.SetRoot({});
-        screenSpace_ = enabled;
+        space_ = enabled ? WidgetSpace::Screen : WidgetSpace::World;
         playerId_ = playerId;
-        if (!screenSpace_ && root_) {
+        if (!enabled && root_) {
             window_.SetRoot(root_);
         }
     }
@@ -122,7 +122,7 @@ Result<void> WorldWidgetComponent::EnsureRoot() noexcept {
     }
 
     root_ = Move(built.Value());
-    if (!screenSpace_) {
+    if (!IsScreenSpace()) {
         window_.SetRoot(root_);
     }
 
@@ -130,7 +130,7 @@ Result<void> WorldWidgetComponent::EnsureRoot() noexcept {
 }
 
 Result<void> WorldWidgetComponent::PrepareWindow() noexcept {
-    if (screenSpace_) {
+    if (IsScreenSpace()) {
         return Result<void>::Failure(ErrorCode::WrongContext);
     }
 
@@ -244,7 +244,7 @@ Result<bool> WorldWidgetComponent::RouteVirtualKey(uint32 userId,
 Result<bool> WorldWidgetComponent::ProjectToPlayer(uint32 playerId, const Mat4d& viewProjection,
                                                    Vec2 viewportSize,
                                                    const SharedPtr<AnchorCanvas>& layer) noexcept {
-    if (!screenSpace_ || !layer || !viewportSize.IsFinite() || viewportSize.x <= 0 ||
+    if (!IsScreenSpace() || !layer || !viewportSize.IsFinite() || viewportSize.x <= 0 ||
         viewportSize.y <= 0) {
         return Result<bool>::Failure(ErrorCode::InvalidArgument);
     }

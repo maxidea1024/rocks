@@ -123,7 +123,7 @@ PF7c2c의 세부(결과 칸·undo 재료·Entity 고치기 부품)는 PF7c2b 뒤
 | PF7c2c1 | `ApplyPrefabInstance` 줄기: 입력 검사, 열린 편집기 거부, plan 다시 모아 대조, 고르기 닫기·층 나누기, 적용 전용 World 열기·저장·닫기, 원 World 전파, 명시 열쇠 정리 |
 | PF7c2c2 | 중첩 층으로 간 추가 노드의 같은 World SoftEntityId 고치기(살아 있는 값 다시 매기기 부품 — 16.28.7절) |
 
-PF7c2c2의 부품 모양은 PF7c2c1 뒤 구현 전 확인에서 정한다. 그때까지 중첩 층으로 간 추가 노드의 Entity 변화는 전파의 흡수 진단(`PrefabAddedNodeAddressChanged` — 16.29.8절)으로만 드러난다.
+PF7c2c2는 아래 "PF7c2c2 구현 전 확인(개정 117)"에서 정했다. 살아 있는 값 다시 매기기 부품은 이 단계에 필요 없다(Actor가 안쪽 경로로 가는 일은 PF7c3의 몫이다).
 
 - **파일**: PrefabEditor `PrefabApply.h`·`PrefabApply.cpp`.
 - **입력·결과**:
@@ -224,7 +224,7 @@ PF7c2c2의 부품 모양은 PF7c2c1 뒤 구현 전 확인에서 정한다. 그�
   - 리뷰로 더한 시험:
     - `PrefabApply_SessionInstance`: sync 없이 세션 중첩 인스턴스 I에서 올린다(전파 대상이 세션 원소).
     - `PrefabApply_UndoMaterial`: `previousRevision`이 옛 contentRevision이고, `rebase.before`면 I 원소 before가 차며, `current`가 그 원소의 current다.
-    - `PrefabApply_NestedAddedAddressChanged`: 중첩 층으로 간 추가 노드의 Entity 변화가 지금은 전파 진단 `PrefabAddedNodeAddressChanged`로 드러난다(PF7c2c2 회귀 기준). 그 노드의 옛 명시 표지가 지워진다.
+    - `PrefabApply_NestedAddedKeepsSoftReference`(개정 117에서 이름·내용을 바꿈 — 옛 `PrefabApply_NestedAddedAddressChanged`): 중첩 층으로 간 추가 Component를 레벨 Actor의 SoftEntityId가 가리키면, 전파 뒤에도 다시 spawn한 그 Component로 풀린다. 전파 진단은 `PrefabAddedNodeAbsorbed`이고 `PrefabAddedNodeAddressChanged`는 없다. 그 노드의 옛 명시 표지가 지워진다.
     - `PrefabApply_SelectionErrorKeepsState`: 닫힘이 비올림 항목을 끌어오면 그 오류이고 P·I가 그대로다.
     - `PrefabApply_VariantNothingOrChanged`: variant P에서 올릴 것 없음과 plan 불일치.
     - `InputRejected`에 다른 World sync, null 세션, 편집 World 아님, Name pool 다름, 표지 객체 다름을 넣는다. `PlanMismatchRejected`에 plan 뒤 I 삭제(`StaleHandle`)를 넣는다. `ExplicitMarksCleared`에 고르지 않은 key 표지가 남는지를 넣는다.
@@ -239,4 +239,21 @@ PF7c2c2의 부품 모양은 PF7c2c1 뒤 구현 전 확인에서 정한다. 그�
   - 시험 장면: P = 본문 keeper(+ CommandProbeComponent)·doomed + 저장 중첩 Pair N(holder에 SaveComponent). 원 World에 I(층 G = Duo 선택)와 I2, 적용 World 하나. 시험은 `PrefabApplyTests.cpp` 스물여덟이다.
   - 입력 검사의 Name pool 다름 분기는 시험이 없다. 같은 Registry를 쓰는 시험 World 둘과 패키지 집합에 서로 다른 pool을 주기 어렵다. 검사 코드와 Error 로그만 있다.
   - 리뷰 반영(중요 1·사소 5): 잃은 인스턴스 보관은 S', 다음 상태 진단은 S' Capture, 흡수하지 않음 원인 Error 로그, 경로 행 prefab 계약 검사, 헤더 계약(addedRoots·fill 표지 객체), 저장 실패 뒤 다시 읽기 실패 Error 로그. 시험: `PrefabApply_NestedAbsorbKeepsLayerNodes`, 흡수 시험에 prefab 다름·`before` 확인, Runtime 경로 행 prefab·모양 비교·계약 위반.
+
+##### PF7c2c2 구현 전 확인(개정 117)
+
+16.28.7절은 중첩 층으로 간 추가 노드 X의 노드 Entity가 `Derive(I, X)`에서 `Derive(I, AddressEntity([N_i], X))`로 바뀐다고 보았다. 그래서 같은 World SoftEntityId를 대응표로 고치는 부품을 두려 했다. 확인 결과 이 단계(본문·중첩 층·variant Apply)에서는 고칠 값이 생기지 않는다.
+
+- **근거 1 — 중첩 층 추가 노드는 Actor가 아니다**: 층 표지는 부모의 층을 따른다. 최상위 추가 노드(부모 0 — 추가 Actor는 늘 최상위다)는 본문 층이다(`PlanPrefabApply` 층 표 — 16.29.10절). 그래서 중첩 층으로 가는 추가 노드는 늘 부모가 있는 Component·subobject다.
+- **근거 2 — Actor 흡수는 Entity가 그대로다**: 부모 0인 추가 노드의 흡수 후보는 주 층 빈 경로 root뿐이다(`absorbCandidate`). 그 주소 Entity는 NodeGuid 자신이라 `absorbKeepsEntity`가 늘 참이다.
+- **근거 3 — SoftEntityId는 Actor Entity와 이름 경로다**: `World::MakeEntityRef`는 Outer를 올라가 Actor를 찾고, 그 Actor Entity와 그 아래 이름 경로(subPath)를 담는다. `World::Resolve`는 Entity로 Actor만 찾고 이름으로 내려간다. 그래서 Component X를 가리키는 값은 (소유 Actor Entity, X 이름)이다. 소유 Actor는 원형 노드라 Entity가 그대로이고, X 이름은 P' 추가 항목(`name`)에 그대로 올라간다. 다른 Level·세이브 데이터의 참조도 같은 이유로 그대로 맞는다.
+  - 주의(리뷰 반영 — UE도 같은 한계): 이름이 그대로라는 가정은 형제 이름이 겹칠 때 깨진다. 다른 인스턴스 I2가 같은 소유 Actor 아래 같은 이름의 자기 추가 Component를 가졌으면, P'의 X가 그 이름을 먼저 차지한다. 그러면 I2 쪽 이름은 `_n`으로 바뀌고 `PrefabNodeNameConflict`가 난다. I2의 (소유 Actor, 이름) 참조는 X로 풀린다. 원형이 같은 이름 노드를 새로 가질 때의 일반 한계라 고치지 않는다(진단이 드러낸다).
+- **결정**: 이 단계는 살아 있는 값 다시 매기기 부품을 만들지 않는다. 비Actor 노드의 Entity는 어느 SoftEntityId도 풀 수 없는 값이다. 추가 Actor가 안쪽 경로로 가는 경우(안쪽 목표 T에 최상위 추가 Actor를 올림 — 16.28.9절)만 Actor Entity가 바뀐다. 그 대응표(`EntityRemap`)와 같은 World 고치기는 PF7c3이 맡는다.
+- **Runtime 진단 고침**: 흡수가 Entity를 바꾸더라도 흡수한 노드가 Actor일 때만 `PrefabAddedNodeAddressChanged`를 낸다. 비Actor 흡수는 `PrefabAddedNodeAbsorbed`만이다(지금은 거짓 경고였다). 지우기 대응 `X → 0`은 그대로 둔다(풀 수 없는 값을 남기지 않는 규칙 — 무해하다).
+- **쿡(PF8)**: 16.29.2절 R6의 "중첩 층 흡수(Entity가 바뀜)는 쿡 오류"는 Actor Entity가 바뀌는 흡수에만 적용한다. 비Actor 중첩 흡수는 `PrefabAddedNodeAbsorbed` Warning뿐이다.
+- **정리**: `PrefabApplyPlan::layers` 주석("`PrefabAddedNodeAddressChanged`를 미리 보일 자리")을 고친다. AS 4.6절 표의 `PrefabAddedNodeAddressChanged` 설명을 "Actor 노드 Entity가 바뀜"으로 고친다.
+- **시험**:
+  - PrefabEditor `PrefabApply_NestedAddedKeepsSoftReference`(위 목록).
+  - Runtime `PrefabResolve_NestedPathAbsorbChangesEntity`: 중첩 경로 Component 흡수는 `PrefabAddedNodeAddressChanged`를 내지 않는다(단언을 뒤집는다). 옛 Entity X 값이 비는 단언은 그대로다.
+
 - **교차검증 반영**(리뷰 치명 1·중요 2·사소 9): 저장 행 거르기(치명), 놓기의 지운 노드 SoftEntityId 비우기·빈 본문 놓기(중요), NestedInstance 거부 코드·skippedFlags 차이·null referrer는 resolve 전·`added` 순서·대응표 null·variant 층 하나·병합 먼저·V의 G 겹침 없음·본문 칸 계약·주석 정리·순환 시험(사소).

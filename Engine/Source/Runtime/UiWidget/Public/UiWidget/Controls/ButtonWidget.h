@@ -3,6 +3,9 @@
 #include <Core/Delegate.h>
 #include <UiCore/Styles/GameWidgetStyles.h>
 #include <UiFramework/Controls/Button.h>
+#include <UiWidget/Controls/WidgetButtonClickMethod.h>
+#include <UiWidget/Controls/WidgetButtonPressMethod.h>
+#include <UiWidget/Controls/WidgetButtonTouchMethod.h>
 #include <UiWidget/Core/ContentWidget.h>
 
 namespace rocks::ui {
@@ -46,12 +49,20 @@ protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "focusable") bool focusable_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "clickMethod") uint8 clickMethod_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "touchMethod") uint8 touchMethod_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "pressMethod") uint8 pressMethod_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "backgroundColor") LinearColor backgroundColor_ { 1, 1, 1, 1 };
-    ROCKS_PROPERTY(ReadOnly, Name = "padding") Vec4 padding_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "focusable", Edit, Category = "Interaction",
+                   DisplayName = "Is Focusable")
+    bool focusable_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "clickMethod", Edit, Category = "Interaction", Advanced)
+    WidgetButtonClickMethod clickMethod_ = WidgetButtonClickMethod::DownAndUp;
+    ROCKS_PROPERTY(ReadOnly, Name = "touchMethod", Edit, Category = "Interaction", Advanced)
+    WidgetButtonTouchMethod touchMethod_ = WidgetButtonTouchMethod::DownAndUp;
+    ROCKS_PROPERTY(ReadOnly, Name = "pressMethod", Edit, Category = "Interaction", Advanced)
+    WidgetButtonPressMethod pressMethod_ = WidgetButtonPressMethod::DownAndUp;
+    ROCKS_PROPERTY(ReadOnly, Name = "backgroundColor", Edit, Category = "Appearance")
+    LinearColor backgroundColor_{1, 1, 1, 1};
+    ROCKS_PROPERTY(ReadOnly, Name = "padding", Edit, Category = "Appearance",
+                   Help = "Space between the button border and its content.")
+    Vec4 padding_{};
     ROCKS_NATIVE() ButtonStyle style_ = GameButtonStyle();
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "clicked") Event<> clicked_;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "pressed") Event<> pressed_;

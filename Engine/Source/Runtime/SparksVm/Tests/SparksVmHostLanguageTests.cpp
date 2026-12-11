@@ -7,7 +7,8 @@
 // host 언어 함수 시험이다(Docs/Design/ScriptRuntime/18-EI5a.ko.md 22절 a-D2·a-D3): 링크가
 // `Deferred` 표의 언어 함수를 host에 묶고(이름·서술자 전달, 거부 사유), 창 부족을 거부하며,
 // `CALLL`이 `CallNative`로 간다(값을 바꾸는 메서드는 수신자 창 0번으로 돌려받는다). host가 없으면
-// 묶지 않고 부르면 ContractViolation이다. `NewTagSet`은 정규형만 받는다.
+// 묶지 않고 부르면 ContractViolation이다. `NewTagSet`은 정규형만 받는다. 언어 함수 묶기 요청은 첫
+// 타입 인자(보조 번호의 Type 참조)의 안정 ID를 싣는다(21-EI5d 25.12절 d5-D1).
 using namespace rocks;
 using namespace rocks::sparks;
 namespace sparks_vm_host_language_tests_file {
@@ -18,6 +19,7 @@ namespace {
 
 constexpr uint64 FindBinding = 3;
 constexpr uint64 AddBinding = 4;
+constexpr uint64 SettingsBinding = 5;
 constexpr uint64 FoundTag = 7;
 constexpr usize MaxMergedTags = 8;
 
@@ -29,6 +31,20 @@ public:
                                StringBuilderBase& reason) noexcept override {
         const bool find = request.name == "Tag.Find" && request.descriptor == "s>?<n>";
         const bool add = request.name == "TagSet.Add" && request.descriptor == "zb1,n>void";
+        // 타입 인자의 Type 참조는 그대로 묶는다(이름만 본다 — 배치 없음).
+        if (request.kind == BytecodeRefKind::Type && request.name == "Rules") {
+            return Result<VmHostBinding>::Success(VmHostBinding());
+        }
+
+        if (request.kind == BytecodeRefKind::LanguageFunction &&
+            request.name.StartsWith("Settings.Get")) {
+            typeArgument = request.typeArgument;
+            typeArgumentId = request.typeArgumentId;
+            VmHostBinding binding;
+            binding.id = SettingsBinding;
+            return Result<VmHostBinding>::Success(binding);
+        }
+
         if (request.kind == BytecodeRefKind::LanguageFunction && (find || add)) {
             VmHostBinding binding;
             binding.id = find ? FindBinding : AddBinding;
@@ -126,6 +142,9 @@ public:
 
     uint32 binds = 0;
     uint32 calls = 0;
+    // 마지막 `Settings.Get` 묶기 요청의 타입 인자다.
+    StringView typeArgument;
+    BytecodeStableId typeArgumentId;
 };
 
 uint32 LanguageRef(Assembler& assembler, StringView name, StringView descriptor) noexcept {
@@ -397,6 +416,54 @@ TEST(SparksVmHostLanguage_NewTextAndRelease) {
         CHECK(execution.NewText(5).Error() == ErrorCode::WrongContext);
     }
     CHECK(ledger.count == 4);
+}
+
+// 언어 함수의 타입 인자: 보조 번호가 Type 참조면 그 이름·안정 ID를 싣고(Sparks 타입은 TYPE 표의
+// ID), 없으면 비운다.
+TEST(SparksVmHostLanguage_PassesTypeArgumentId) {
+    SystemAllocator allocator;
+    {
+        LanguageHost host;
+        Assembler assembler(allocator);
+        const uint32 type = assembler.Ref(BytecodeRefKind::Type, "Rules");
+        assembler.module.refs[type].id = BytecodeStableId{0, 0x77};
+        const uint32 get =
+            assembler.Ref(BytecodeRefKind::LanguageFunction, "Settings.Get<Rules>", type);
+        assembler.module.refs[get].arguments = assembler.String(">st");
+        REQUIRE(assembler.Verified());
+        const VmLinkedModule& linked = assembler.Linked(&host);
+        CHECK(linked.HostBinding(get).id == SettingsBinding);
+        CHECK(host.typeArgument == "Rules");
+        CHECK(host.typeArgumentId.high == 0);
+        CHECK(host.typeArgumentId.low == 0x77);
+    }
+
+    {
+        LanguageHost host;
+        Assembler assembler(allocator);
+        const StringView cases[] = {"Low", "High"};
+        const uint32 type = assembler.EnumRef("Mode", cases);
+        assembler.module.types[assembler.module.refs[type].detail].id = BytecodeStableId{0, 0x78};
+        const uint32 get =
+            assembler.Ref(BytecodeRefKind::LanguageFunction, "Settings.Get<Mode>", type);
+        assembler.module.refs[get].arguments = assembler.String(">e");
+        REQUIRE(assembler.Verified());
+        const VmLinkedModule& linked = assembler.Linked(&host);
+        CHECK(linked.HostBinding(get).id == SettingsBinding);
+        CHECK(host.typeArgument == "Mode");
+        CHECK(host.typeArgumentId.low == 0x78);
+    }
+
+    {
+        LanguageHost host;
+        Assembler assembler(allocator);
+        const uint32 get = LanguageRef(assembler, "Settings.Get", ">st");
+        REQUIRE(assembler.Verified());
+        const VmLinkedModule& linked = assembler.Linked(&host);
+        CHECK(linked.HostBinding(get).id == SettingsBinding);
+        CHECK(host.typeArgument.IsEmpty());
+        CHECK(host.typeArgumentId.IsZero());
+    }
 }
 
 } // namespace sparks_vm_host_language_tests_file

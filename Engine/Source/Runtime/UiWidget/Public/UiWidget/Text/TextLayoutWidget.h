@@ -2,6 +2,8 @@
 
 #include <UiFramework/Text/TextLabel.h>
 #include <UiWidget/Core/Widget.h>
+#include <UiWidget/Text/WidgetTextJustify.h>
+#include <UiWidget/Text/WidgetTextWrapPolicy.h>
 
 namespace rocks::ui {
 
@@ -44,8 +46,6 @@ public:
     Result<void> SetTextOutline(const FontOutline& outline) noexcept;
     FontOutline TextOutline() const noexcept;
     void SetTextDecoration(bool underline, bool strikeThrough) noexcept;
-    // 한 줄 본문이나 고정 높이 상자에서 위젯 바깥으로 넘치는 글자를 자른다.
-    void SetClipText(bool enabled) noexcept;
 
 protected:
     // 편집 컨트롤처럼 루트가 글자 요소를 감싸는 경우 내부 레이블을 반환한다.
@@ -57,27 +57,53 @@ private:
                            text::TextWrapPolicy policy) noexcept;
 
     Result<void> SetParagraph(const text::ParagraphMetrics& metrics) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "minDesiredWidth") float minDesiredWidth_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "margin") Vec4 margin_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "lineHeightPercentage") float lineHeightPercentage_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "applyLineHeightToBottomLine")
+    ROCKS_PROPERTY(ReadOnly, Name = "minDesiredWidth", Edit, Category = "Appearance", Min = 0)
+    float minDesiredWidth_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "margin", Edit, Category = "Appearance", Advanced, Min = 0)
+    Vec4 margin_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "lineHeightPercentage", Edit, Category = "Appearance", Advanced,
+                   Min = 0, ExclusiveMin)
+    float lineHeightPercentage_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "applyLineHeightToBottomLine", Edit, Category = "Appearance",
+                   Advanced)
     bool applyLineHeightToBottomLine_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowOffset") Vec2 shadowOffset_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "shadowColor") LinearColor shadowColor_ { 0, 0, 0, 0 };
-    ROCKS_PROPERTY(ReadOnly, Name = "outlineSize") float outlineSize_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "outlineColor") LinearColor outlineColor_ { 0, 0, 0, 1 };
-    ROCKS_PROPERTY(ReadOnly, Name = "outlineMitered") bool outlineMitered_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "outlineSeparateFillAlpha")
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowOffset", Edit, Category = "Appearance")
+    Vec2 shadowOffset_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "shadowColor", Edit, Category = "Appearance")
+    LinearColor shadowColor_{0, 0, 0, 0};
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineSize", Edit, Category = "Appearance|Outline", Min = 0)
+    float outlineSize_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineColor", Edit, Category = "Appearance|Outline",
+                   EnableIf = "outlineSize > 0")
+    LinearColor outlineColor_{0, 0, 0, 1};
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineMitered", Edit, Category = "Appearance|Outline",
+                   DisplayName = "Mitered Corners", EnableIf = "outlineSize > 0")
+    bool outlineMitered_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineSeparateFillAlpha", Edit,
+                   Category = "Appearance|Outline", DisplayName = "Separate Fill Alpha",
+                   EnableIf = "outlineSize > 0")
     bool outlineSeparateFillAlpha_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "outlineApplyToDropShadows")
+    ROCKS_PROPERTY(ReadOnly, Name = "outlineApplyToDropShadows", Edit,
+                   Category = "Appearance|Outline", DisplayName = "Apply Outline To Drop Shadows",
+                   EnableIf = "outlineSize > 0")
     bool outlineApplyToDropShadows_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "underline") bool underline_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "strikeThrough") bool strikeThrough_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "clipText") bool clipText_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "wrapWidth") float wrapWidth_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "justification") uint8 justification_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "wrapPolicy") uint8 wrapPolicy_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "autoWrapText") bool autoWrapText_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "underline", Edit, Category = "Appearance")
+    bool underline_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "strikeThrough", Edit, Category = "Appearance")
+    bool strikeThrough_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "justification", Edit, Category = "Appearance")
+    WidgetTextJustify justification_ = WidgetTextJustify::Left;
+    ROCKS_PROPERTY(ReadOnly, Name = "wrapPolicy", Edit, Category = "Wrapping", Advanced,
+                   DisplayName = "Wrapping Policy")
+    WidgetTextWrapPolicy wrapPolicy_ = WidgetTextWrapPolicy::WordOrCluster;
+    ROCKS_PROPERTY(ReadOnly, Name = "autoWrapText", Edit, Category = "Wrapping")
+    bool autoWrapText_ = false;
+    // 자동 줄바꿈이 켜져 있어도 0이 아니면 상한으로 남는다(UE CalculateWrappingWidth와 같다).
+    ROCKS_PROPERTY(ReadOnly, Name = "wrapWidth", Edit, Category = "Wrapping",
+                   DisplayName = "Wrap Text At", Min = 0,
+                   Help = "Wraps lines at this width; 0 means no fixed width. With Auto Wrap Text "
+                          "on, the smaller of this and the available width wins.")
+    float wrapWidth_ = 0;
 };
 
 } // namespace rocks::ui

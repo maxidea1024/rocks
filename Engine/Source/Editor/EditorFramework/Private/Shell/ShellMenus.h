@@ -1,6 +1,7 @@
 #pragma once
 
 #include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
 
 #include <Core/Text/StringView.h>
 
@@ -17,23 +18,6 @@ class ShellLayout;
 class ShellLevels;
 class ShellProjectSwitch;
 
-// 셸 주 메뉴 이름이다(Docs/Design/RocksStrata 25장 STD81 — UE MainFrame.MainMenu.*). 기능 모듈이
-// 이 이름으로 묶음·항목을 더한다.
-inline constexpr StringView ShellMainMenuName = "Shell.MainMenu";
-inline constexpr StringView ShellFileMenuName = "Shell.MainMenu.File";
-inline constexpr StringView ShellEditMenuName = "Shell.MainMenu.Edit";
-inline constexpr StringView ShellWindowMenuName = "Shell.MainMenu.Window";
-inline constexpr StringView ShellHelpMenuName = "Shell.MainMenu.Help";
-// File › Recent Projects 하위 메뉴다(30.4절 8 ST7c3).
-inline constexpr StringView ShellRecentProjectsMenuName = "Shell.MainMenu.File.RecentProjects";
-// 셸 묶음 이름이다(자리 대상).
-inline constexpr StringView ShellFileProjectSection = "FileProject";
-inline constexpr StringView ShellFileLevelSection = "FileLevel";
-inline constexpr StringView ShellExitSection = "Exit";
-inline constexpr StringView ShellEditHistorySection = "EditHistory";
-inline constexpr StringView ShellWindowPanelsSection = "WindowPanels";
-inline constexpr StringView ShellWindowLayoutSection = "WindowLayout";
-inline constexpr StringView ShellHelpAboutSection = "HelpAbout";
 // 셸 항목 이름이다(막대 메뉴 항목은 하위 메뉴 이름의 끝 이름).
 inline constexpr StringView ShellExitEntry = "Exit";
 inline constexpr StringView ShellSaveLevelEntry = "SaveCurrentLevel";

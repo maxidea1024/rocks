@@ -2,6 +2,7 @@
 
 #include <Core/Delegate.h>
 #include <UiWidget/Core/Widget.h>
+#include <UiWidget/Core/WidgetOrientation.h>
 
 namespace rocks::ui {
 
@@ -27,7 +28,8 @@ protected:
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "offset") float offset_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "thumbSize") float thumbSize_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "horizontal") bool horizontal_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "orientation", Edit, Category = "Behavior")
+    WidgetOrientation orientation_ = WidgetOrientation::Vertical;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "scrolled", Params = "offset")
     Event<float> scrolled_;
 };

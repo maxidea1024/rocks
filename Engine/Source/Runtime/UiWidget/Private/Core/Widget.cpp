@@ -32,27 +32,24 @@ Result<SharedPtr<Element>> Widget::TakeElement(ObjectRegistry& objects) noexcept
     auto built = BuildElement(objects);
     if (built) {
         cached_ = WeakPtr<Element>(built.Value());
+        // 기반 값을 먼저 넣고 하위 클래스 값을 뒤에 넣는다(UE UWidget::SynchronizeProperties 순서 —
+        // Docs/Design/UiToolkit 46.2절 2항). 실행 환경에 따라 가시성을 고르는 위젯은
+        // ApplyVisibility를 재정의한다.
         built.Value()->SetEnabled(enabled_);
-        ApplyProperties(*built.Value());
-        if (visibility_ <= static_cast<uint8>(Visibility::SelfHitTestInvisible)) {
-            built.Value()->SetVisibility(static_cast<Visibility>(visibility_));
-        }
-
-        if (clipToBounds_ <= 1) {
-            built.Value()->SetClipToBounds(clipToBounds_ != 0);
-        }
-
+        ApplyVisibility(*built.Value());
+        built.Value()->SetClipToBounds(ToElement(clipping_));
         (void)built.Value()->SetRenderOpacity(renderOpacity_);
         auto affine = transform_.ToAffine();
         if (affine && affine.Value() != AffineTransform2D{}) {
             (void)built.Value()->SetRenderTransform(affine.Value(), renderPivot_);
         }
 
-        if (cursorOverride_ <= static_cast<uint8>(input::LastMouseCursor)) {
-            built.Value()->SetCursorOverride(static_cast<input::MouseCursor>(cursorOverride_));
+        if (overrideCursor_) {
+            built.Value()->SetCursorOverride(ToElement(cursor_));
         }
 
         built.Value()->SetForceVolatile(forceVolatile_);
+        ApplyProperties(*built.Value());
         auto semantics = ApplySemantics(objects, *built.Value());
         if (!semantics) {
             ReleaseElements();
@@ -101,14 +98,14 @@ Result<void> Widget::SetVisibility(Visibility visibility) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const auto next = static_cast<uint8>(visibility);
+    const WidgetVisibility next = ToWidgetVisibility(visibility);
     if (next == visibility_) {
         return Result<void>::Success();
     }
 
     visibility_ = next;
     if (auto live = CachedElement()) {
-        live->SetVisibility(visibility);
+        ApplyVisibility(*live);
     }
 
     LogNotifyFailure(NotifyChanged<&Widget::visibility_>(), "visibility");
@@ -120,9 +117,7 @@ Visibility Widget::GetVisibility() const noexcept {
         return live->GetVisibility();
     }
 
-    return visibility_ <= static_cast<uint8>(Visibility::SelfHitTestInvisible)
-               ? static_cast<Visibility>(visibility_)
-               : Visibility::Visible;
+    return ToElement(visibility_);
 }
 
 void Widget::SetForceVolatile(bool enabled) noexcept {
@@ -143,7 +138,7 @@ bool Widget::IsForceVolatile() const noexcept {
 }
 
 void Widget::SetClipToBounds(bool enabled) noexcept {
-    clipToBounds_ = enabled ? 1 : 0;
+    clipping_ = ToWidgetClipping(enabled);
     if (auto live = CachedElement()) {
         live->SetClipToBounds(enabled);
     }

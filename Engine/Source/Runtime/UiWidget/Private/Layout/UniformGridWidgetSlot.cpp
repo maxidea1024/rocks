@@ -12,11 +12,11 @@ IntVec2 UniformGridWidgetSlot::Layout() const noexcept {
 }
 
 StackAlignment UniformGridWidgetSlot::HorizontalAlignment() const noexcept {
-    return static_cast<StackAlignment>(horizontal_);
+    return ToElement(horizontal_);
 }
 
 StackAlignment UniformGridWidgetSlot::VerticalAlignment() const noexcept {
-    return static_cast<StackAlignment>(vertical_);
+    return ToElement(vertical_);
 }
 
 Result<void> UniformGridWidgetSlot::UpdateLayout(ObjectRegistry& objects, const IntVec2& layout,
@@ -48,8 +48,8 @@ Result<void> UniformGridWidgetSlot::Configure(const IntVec2& layout, StackAlignm
 
     x_ = layout.x;
     y_ = layout.y;
-    horizontal_ = static_cast<uint8>(horizontal);
-    vertical_ = static_cast<uint8>(vertical);
+    horizontal_ = ToWidgetHorizontalAlignment(horizontal);
+    vertical_ = ToWidgetVerticalAlignment(vertical);
     return Result<void>::Success();
 }
 

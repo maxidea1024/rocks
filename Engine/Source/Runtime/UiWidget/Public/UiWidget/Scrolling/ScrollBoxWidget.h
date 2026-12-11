@@ -3,6 +3,10 @@
 #include <UiWidget/Core/PanelWidget.h>
 #include <UiCore/StackLayout.h>
 #include <UiFramework/Scrolling/ScrollView.h>
+#include <UiWidget/Core/WidgetOrientation.h>
+#include <UiWidget/Scrolling/WidgetConsumeMouseWheel.h>
+#include <UiWidget/Scrolling/WidgetScrollBarPlacement.h>
+#include <UiWidget/Scrolling/WidgetScrollBarVisibility.h>
 
 namespace rocks::ui {
 
@@ -63,28 +67,54 @@ private:
     friend class ScrollBoxWidgetSlot;
     Result<void> ApplySlotSize(Element& panel, Element& child, StackSizeRule rule,
                                float weight) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "horizontal") bool horizontal_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "wheelPolicy") uint8 wheelPolicy_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "wheelMultiplier") float wheelMultiplier_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarThickness") float thickness_ = 6;
-    ROCKS_PROPERTY(ReadOnly, Name = "showScrollbar") bool showBar_ = true;
-    // ScrollBarVisibility 값이다.
-    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarVisibility") uint8 visibility_ = 0;
-    // ScrollBarPlacement 값 + 1이다(0은 정하지 않음 — 정책 기본).
-    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPlacement") uint8 placement_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "touchScrolling") bool touchScrolling_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "rightDragScrolling") bool rightDrag_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "orientation", Edit, Category = "Scroll")
+    WidgetOrientation orientation_ = WidgetOrientation::Vertical;
+    ROCKS_PROPERTY(ReadOnly, Name = "wheelPolicy", Edit, Category = "Scroll",
+                   DisplayName = "Consume Mouse Wheel")
+    WidgetConsumeMouseWheel wheelPolicy_ = WidgetConsumeMouseWheel::WhenScrolling;
+    ROCKS_PROPERTY(ReadOnly, Name = "wheelMultiplier", Edit, Category = "Scroll",
+                   DisplayName = "Wheel Scroll Multiplier", Min = 0)
+    float wheelMultiplier_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarThickness", Edit, Category = "Scroll", Min = 0,
+                   EnableIf = "showScrollbar")
+    float thickness_ = 6;
+    ROCKS_PROPERTY(ReadOnly, Name = "showScrollbar", Edit, Category = "Scroll",
+                   DisplayName = "Show Scroll Bar")
+    bool showBar_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarVisibility", Edit, Category = "Scroll",
+                   DisplayName = "Scroll Bar Visibility", EnableIf = "showScrollbar")
+    WidgetScrollBarVisibility visibility_ = WidgetScrollBarVisibility::Auto;
+    // 꺼져 있으면 placement_를 쓰지 않고 스크롤 정책 기본 배치를 따른다.
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideScrollbarPlacement", Edit, Category = "Scroll",
+                   InlineToggle)
+    bool overridePlacement_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPlacement", Edit, Category = "Scroll",
+                   EnableIf = "overrideScrollbarPlacement", ShowIf = "showScrollbar")
+    WidgetScrollBarPlacement placement_ = WidgetScrollBarPlacement::Reserve;
+    ROCKS_PROPERTY(ReadOnly, Name = "touchScrolling", Edit, Category = "Scroll",
+                   DisplayName = "Enable Touch Scrolling")
+    bool touchScrolling_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "rightDragScrolling", Edit, Category = "Scroll",
+                   DisplayName = "Allow Right Click Drag Scrolling")
+    bool rightDrag_ = false;
     // UE UScrollBox ScrollbarPadding 기본 2(ScrollBox.cpp 23행)다 — 키 "ScrollBar.Padding" 기본과
     // 같게 둔다(위젯은 저작 값이라 늘 명시로 넣는다).
-    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPadding")
+    ROCKS_PROPERTY(ReadOnly, Name = "scrollbarPadding", Edit, Category = "Scroll", Min = 0,
+                   EnableIf = "showScrollbar")
     Vec4 barPadding_ = UniformMetricPadding(DefaultMetricValue(ScrollBarPaddingMetric));
-    ROCKS_PROPERTY(ReadOnly, Name = "alwaysShowTrack") bool alwaysShowTrack_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "backPadScrolling") bool padBefore_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "frontPadScrolling") bool padAfter_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "alwaysShowTrack", Edit, Category = "Scroll",
+                   DisplayName = "Always Show Scrollbar Track", EnableIf = "showScrollbar")
+    bool alwaysShowTrack_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "backPadScrolling", Edit, Category = "Scroll")
+    bool padBefore_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "frontPadScrolling", Edit, Category = "Scroll")
+    bool padAfter_ = false;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "userScrolled", Params = "offset")
     Event<float> scrolled_;
     ROCKS_NATIVE() bool endRequested_ = false;
-    ROCKS_PROPERTY(Name = "initialOffset") float initialOffset_ = 0;
+    ROCKS_PROPERTY(Name = "initialOffset", Edit, Category = "Scroll", Min = 0,
+                   Help = "Scroll position when the box is first shown.")
+    float initialOffset_ = 0;
 };
 
 } // namespace rocks::ui

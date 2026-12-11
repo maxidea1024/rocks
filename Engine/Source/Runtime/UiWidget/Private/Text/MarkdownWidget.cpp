@@ -4,6 +4,7 @@
 namespace rocks::ui {
 
 MarkdownWidget::MarkdownWidget(Allocator& allocator) noexcept : allocator_(allocator) {
+    InitDefaultClipping(WidgetClipping::ClipToBounds);
 }
 
 Result<SharedPtr<Element>> MarkdownWidget::BuildElement(ObjectRegistry& objects) noexcept {

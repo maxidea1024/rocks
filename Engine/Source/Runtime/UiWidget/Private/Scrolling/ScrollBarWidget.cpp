@@ -30,7 +30,7 @@ float ScrollBarWidget::ThumbSize() const noexcept {
 }
 
 void ScrollBarWidget::SetHorizontal(bool horizontal) noexcept {
-    horizontal_ = horizontal;
+    orientation_ = ToWidgetOrientation(!horizontal);
     if (auto live = CachedElement()) {
         StaticElementCast<ScrollBar>(*live).SetHorizontal(horizontal);
     }
@@ -53,7 +53,7 @@ Result<SharedPtr<Element>> ScrollBarWidget::BuildElement(ObjectRegistry& objects
         return Result<SharedPtr<Element>>::Failure(initialized.Error());
     }
 
-    bar.SetHorizontal(horizontal_);
+    bar.SetHorizontal(!IsVertical(orientation_));
     bar.SetOnScrolled(Delegate<void(float)>::CreateLambda(
         [&objects, owner = Handle(), native = &bar](float value) noexcept {
             auto widget = objects.ResolveForWrite<ScrollBarWidget>(objects.OwnerAccess(), owner);

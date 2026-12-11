@@ -12,13 +12,13 @@ Result<void> StackWidgetSlot::Configure(const StackSlot& layout) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    rule_ = static_cast<uint8>(layout.rule);
+    rule_ = ToWidgetSizeRule(layout.rule);
     weight_ = layout.weight;
     minSize_ = layout.minSize;
     maxSize_ = layout.maxSize;
     padding_ = {layout.before, layout.after, layout.crossBefore, layout.crossAfter};
-    alignment_ = static_cast<uint8>(layout.alignment);
-    mainAlignment_ = static_cast<uint8>(layout.mainAlignment);
+    alignment_ = ToWidgetAlignment(layout.alignment);
+    mainAlignment_ = ToWidgetAlignment(layout.mainAlignment);
     shrinkWeight_ = layout.shrinkWeight;
     return Result<void>::Success();
 }
@@ -62,7 +62,7 @@ Result<void> StackWidgetSlot::SetLayout(ObjectRegistry& objects, const StackSlot
 
 StackSlot StackWidgetSlot::Layout() const noexcept {
     StackSlot layout;
-    layout.rule = static_cast<StackSizeRule>(rule_);
+    layout.rule = ToElement(rule_);
     layout.weight = weight_;
     layout.minSize = minSize_;
     layout.maxSize = maxSize_;
@@ -70,8 +70,8 @@ StackSlot StackWidgetSlot::Layout() const noexcept {
     layout.after = padding_.y;
     layout.crossBefore = padding_.z;
     layout.crossAfter = padding_.w;
-    layout.alignment = static_cast<StackAlignment>(alignment_);
-    layout.mainAlignment = static_cast<StackAlignment>(mainAlignment_);
+    layout.alignment = ToElement(alignment_);
+    layout.mainAlignment = ToElement(mainAlignment_);
     layout.shrinkWeight = shrinkWeight_;
     return layout;
 }

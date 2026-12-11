@@ -429,7 +429,7 @@ sparks::VmFaultKind ScriptHost::MakeLocLiteral(void* context, uint64 value,
                                            : sparks::VmFaultKind::ContractViolation;
 }
 
-Result<uint64> ScriptHost::BindTextFunction(void*, StringView name, StringView descriptor,
+Result<uint64> ScriptHost::BindTextFunction(void*, StringView name, StringView descriptor, TypeId,
                                             StringBuilderBase& reason) noexcept {
     if (name != "Text.Find" || descriptor != TextFindDescriptor) {
         reason.AppendFormat("unknown Text function shape '{}'", descriptor);

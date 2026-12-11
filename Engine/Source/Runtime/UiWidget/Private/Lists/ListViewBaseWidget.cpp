@@ -16,6 +16,7 @@ bool IsListScrollBarVisibility(ScrollBarVisibility visibility) noexcept {
 
 ListViewBaseWidget::ListViewBaseWidget(Allocator& allocator) noexcept
     : itemClicked_(allocator), selectionChanged_(allocator), itemScrolled_(allocator) {
+    InitDefaultClipping(WidgetClipping::ClipToBounds);
 }
 
 Result<void> ListViewBaseWidget::SetSource(const SharedRef<TableRowSource>& source) noexcept {
@@ -68,18 +69,18 @@ Result<SharedPtr<Element>> ListViewBaseWidget::BuildElement(ObjectRegistry& obje
 
 void ListViewBaseWidget::ApplyProperties(Element& element) noexcept {
     auto& view = StaticElementCast<ListView>(element);
-    view.SetSelectionMode(static_cast<ListSelectionMode>(selectionMode_));
-    view.SetScrollIntoViewAlignment(static_cast<ScrollIntoViewAlignment>(scrollAlignment_));
+    view.SetSelectionMode(ToElement(selectionMode_));
+    view.SetScrollIntoViewAlignment(ToElement(scrollAlignment_));
     view.SetPointerScrolling(pointerScrolling_);
     view.SetSelectOnNavigation(selectOnNavigation_);
     (void)view.SetWheelMultiplier(wheelMultiplier_);
     view.SetShowScrollbar(showScrollbar_);
     // 손상된 에셋의 범위 밖 값은 기본으로 두되 원인을 남긴다(조용히 넘기지 않는다).
-    const auto visibility = static_cast<ScrollBarVisibility>(scrollbarVisibility_);
+    const auto visibility = ToElement(scrollbarVisibility_);
     if (!IsListScrollBarVisibility(visibility)) {
         Log::Warning(LogListViewWidget,
                      "List scroll bar visibility value {Value} is not Auto or Always; using Auto",
-                     scrollbarVisibility_);
+                     static_cast<uint8>(scrollbarVisibility_));
         // Auto는 목록이 늘 받는 정책이다(실패하지 않는다).
         (void)view.SetScrollBarVisibility(ScrollBarVisibility::Auto);
     } else if (auto set = view.SetScrollBarVisibility(visibility); !set) {
@@ -87,14 +88,7 @@ void ListViewBaseWidget::ApplyProperties(Element& element) noexcept {
                      ErrorCodeName(set.Error()));
     }
 
-    if (scrollbarPlacement_ > static_cast<uint8>(ScrollBarPlacement::Overlay)) {
-        Log::Warning(LogListViewWidget,
-                     "List scroll bar placement value {Value} is out of range; using Reserve",
-                     scrollbarPlacement_);
-        view.SetScrollBarPlacement(ScrollBarPlacement::Reserve);
-    } else {
-        view.SetScrollBarPlacement(static_cast<ScrollBarPlacement>(scrollbarPlacement_));
-    }
+    view.SetScrollBarPlacement(ToElement(scrollbarPlacement_));
 
     if (auto padded = view.SetScrollbarPadding(scrollbarPadding_); !padded) {
         Log::Warning(LogListViewWidget, "The list scroll bar padding could not apply: {Error}",
@@ -118,7 +112,7 @@ Result<void> ListViewBaseWidget::SetScrollBarVisibility(ScrollBarVisibility visi
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    scrollbarVisibility_ = static_cast<uint8>(visibility);
+    scrollbarVisibility_ = ToWidgetScrollBarVisibility(visibility);
     if (auto live = CachedElement()) {
         return StaticElementCast<ListView>(*live).SetScrollBarVisibility(visibility);
     }
@@ -127,18 +121,18 @@ Result<void> ListViewBaseWidget::SetScrollBarVisibility(ScrollBarVisibility visi
 }
 
 ScrollBarVisibility ListViewBaseWidget::GetScrollBarVisibility() const noexcept {
-    return static_cast<ScrollBarVisibility>(scrollbarVisibility_);
+    return ToElement(scrollbarVisibility_);
 }
 
 void ListViewBaseWidget::SetScrollBarPlacement(ScrollBarPlacement placement) noexcept {
-    scrollbarPlacement_ = static_cast<uint8>(placement);
+    scrollbarPlacement_ = ToWidgetScrollBarPlacement(placement);
     if (auto live = CachedElement()) {
         StaticElementCast<ListView>(*live).SetScrollBarPlacement(placement);
     }
 }
 
 ScrollBarPlacement ListViewBaseWidget::GetScrollBarPlacement() const noexcept {
-    return static_cast<ScrollBarPlacement>(scrollbarPlacement_);
+    return ToElement(scrollbarPlacement_);
 }
 
 Result<void> ListViewBaseWidget::SetScrollbarPadding(Vec4 padding) noexcept {
@@ -243,14 +237,14 @@ Event<uint64>& ListViewBaseWidget::OnItemScrolledIntoView() noexcept {
 }
 
 void ListViewBaseWidget::SetSelectionMode(ListSelectionMode mode) noexcept {
-    selectionMode_ = static_cast<uint8>(mode);
+    selectionMode_ = ToWidgetSelectionMode(mode);
     if (auto live = CachedElement()) {
         StaticElementCast<ListView>(*live).SetSelectionMode(mode);
     }
 }
 
 void ListViewBaseWidget::SetScrollIntoViewAlignment(ScrollIntoViewAlignment align) noexcept {
-    scrollAlignment_ = static_cast<uint8>(align);
+    scrollAlignment_ = ToWidgetScrollIntoViewAlignment(align);
     if (auto live = CachedElement()) {
         StaticElementCast<ListView>(*live).SetScrollIntoViewAlignment(align);
     }

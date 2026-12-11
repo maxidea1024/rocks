@@ -48,8 +48,7 @@ Result<void> AlignedWidgetSlot::SetLayout(ObjectRegistry& objects,
 }
 
 SlotPlacement AlignedWidgetSlot::Layout() const noexcept {
-    return {padding_, static_cast<StackAlignment>(horizontal_),
-            static_cast<StackAlignment>(vertical_)};
+    return {padding_, ToElement(horizontal_), ToElement(vertical_)};
 }
 
 Result<void> AlignedWidgetSlot::SetLayout(const SlotPlacement& layout) noexcept {
@@ -58,8 +57,8 @@ Result<void> AlignedWidgetSlot::SetLayout(const SlotPlacement& layout) noexcept 
     }
 
     padding_ = layout.padding;
-    horizontal_ = static_cast<uint8>(layout.horizontal);
-    vertical_ = static_cast<uint8>(layout.vertical);
+    horizontal_ = ToWidgetHorizontalAlignment(layout.horizontal);
+    vertical_ = ToWidgetVerticalAlignment(layout.vertical);
     return Result<void>::Success();
 }
 

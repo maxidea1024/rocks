@@ -11,7 +11,6 @@ constexpr float PatternFullTurnDegrees = 360;
 
 EntryPatternPanel::EntryPatternPanel(Allocator& allocator, bool radial) noexcept
     : Element(allocator), radial_(radial), pattern_(allocator) {
-    SetClipToBounds(true);
 }
 
 void EntryPatternPanel::SetSpacing(Vec2 spacing) noexcept {

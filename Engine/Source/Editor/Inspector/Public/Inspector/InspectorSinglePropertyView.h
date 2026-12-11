@@ -6,6 +6,7 @@
 #include <Core/Text/String.h>
 #include <EditorBackend/Documents/DocumentListener.h>
 #include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorEditGate.h>
 #include <Inspector/InspectorPreferences.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Localization/Text.h>
@@ -40,13 +41,15 @@ enum class InspectorPropertyNamePlacement : uint8 {
 // InspectorSinglePropertyView::Initialize 인자다(UE FSinglePropertyParams). editors는 보기보다
 // 오래 산다(모듈 등록부). preferences는 사용자 설정이다(배율 잠금 — null이면 없음, 있으면 보기보다
 // 오래 산다). name은 이름 덮어쓰기다(비면 행 표시 이름). showReset이면 값 뒤에 기본값 되돌리기
-// 화살표를 둔다(값이 기본과 다를 때만 보인다).
+// 화살표를 둔다(값이 기본과 다를 때만 보인다). editGate는 행 편집 상태 hook이다(31장 세부 14 c1 —
+// null이면 필드 메타·편집 명령만, 있으면 보기보다 오래 산다).
 struct InspectorSinglePropertyArgs {
     const InspectorValueEditors* editors = nullptr;
     InspectorPreferences* preferences = nullptr;
     Text name{};
     InspectorPropertyNamePlacement namePlacement = InspectorPropertyNamePlacement::Left;
     bool showReset = true;
+    InspectorEditGate* editGate = nullptr;
 };
 
 // 단일 속성 보기의 대상이다. document·commands는 대상 문서와 그 편집 명령(InspectorTargets와

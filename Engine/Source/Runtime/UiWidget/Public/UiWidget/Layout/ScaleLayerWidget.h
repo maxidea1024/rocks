@@ -2,6 +2,8 @@
 
 #include <UiWidget/Core/ContentWidget.h>
 #include <UiFramework/Layout/FitBox.h>
+#include <UiWidget/Layout/WidgetFitDirection.h>
+#include <UiWidget/Layout/WidgetFitMode.h>
 
 namespace rocks::ui {
 
@@ -23,10 +25,20 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "fitMode") uint8 fitMode_ = 2;
-    ROCKS_PROPERTY(ReadOnly, Name = "fitDirection") uint8 fitDirection_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "userScale") float userScale_ = 1;
-    ROCKS_PROPERTY(Name = "alignment") Vec2 alignment_ { 0.5f, 0.5f };
+    ROCKS_PROPERTY(ReadOnly, Name = "fitMode", Edit, Category = "Stretching",
+                   DisplayName = "Stretch")
+    WidgetFitMode fitMode_ = WidgetFitMode::Fit;
+    ROCKS_PROPERTY(ReadOnly, Name = "fitDirection", Edit, Category = "Stretching",
+                   DisplayName = "Stretch Direction")
+    WidgetFitDirection fitDirection_ = WidgetFitDirection::Both;
+    ROCKS_PROPERTY(ReadOnly, Name = "userScale", Edit, Category = "Stretching",
+                   DisplayName = "User Specified Scale", Min = 0,
+                   EnableIf = "fitMode == WidgetFitMode::User")
+    float userScale_ = 1;
+    ROCKS_PROPERTY(
+        Name = "alignment", Edit, Category = "Stretching", Min = 0, Max = 1,
+        Help = "Where the content sits in the space left after scaling: 0 is the start, 1 the end.")
+    Vec2 alignment_{0.5f, 0.5f};
 };
 
 } // namespace rocks::ui

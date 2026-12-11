@@ -16,7 +16,23 @@ bool Widget::IsRendered() const noexcept {
 
 bool Widget::ClipsToBounds() const noexcept {
     auto live = CachedElement();
-    return live ? live->ClipsToBounds() : clipToBounds_ == 1;
+    return live ? live->ClipsToBounds() : ToElement(clipping_);
+}
+
+void Widget::InitDefaultVisibility(WidgetVisibility visibility) noexcept {
+    visibility_ = visibility;
+}
+
+Visibility Widget::AssignedVisibility() const noexcept {
+    return ToElement(visibility_);
+}
+
+void Widget::ApplyVisibility(Element& element) noexcept {
+    element.SetVisibility(ToElement(visibility_));
+}
+
+void Widget::InitDefaultClipping(WidgetClipping clipping) noexcept {
+    clipping_ = clipping;
 }
 
 float Widget::GetRenderOpacity() const noexcept {
@@ -119,7 +135,8 @@ Result<void> Widget::SetCursor(input::MouseCursor cursor) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    cursorOverride_ = static_cast<uint8>(cursor);
+    overrideCursor_ = true;
+    cursor_ = ToWidgetMouseCursor(cursor);
     if (auto live = CachedElement()) {
         live->SetCursorOverride(cursor);
     }
@@ -128,7 +145,7 @@ Result<void> Widget::SetCursor(input::MouseCursor cursor) noexcept {
 }
 
 void Widget::ResetCursor() noexcept {
-    cursorOverride_ = NoCursorOverride;
+    overrideCursor_ = false;
     if (auto live = CachedElement()) {
         live->ResetCursorOverride();
     }

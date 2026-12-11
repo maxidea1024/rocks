@@ -2,6 +2,11 @@
 
 namespace rocks::ui {
 
+ScreenContainerWidget::ScreenContainerWidget() noexcept {
+    // 화면만 담는 틀이라 UE 패널처럼 자기 hit만 빠진다(Docs/Design/UiToolkit 46.2절).
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
+}
+
 Result<void> ScreenContainerWidget::BindPlayer(uint32 user) noexcept {
     if (auto view = CachedElement(); view && (!bound_ || user_ != user)) {
         return Result<void>::Failure(ErrorCode::Busy);

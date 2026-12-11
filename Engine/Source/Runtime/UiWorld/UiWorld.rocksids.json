@@ -27,12 +27,26 @@
       "name": "rocks::ui::WorldWidgetComponent::screenSpace_",
       "id": "293ce938328e4cd282b8f7db7cc7ab2a",
       "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::WorldWidgetComponent::space_",
+      "id": "602bb7fe0c62485f80a4f21059ea034b",
+      "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
       "name": "rocks::ui::WorldWidgetComponent::widget_",
       "id": "e9c23321986c449fa18ebe4152b774ab",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetSpace",
+      "id": "c08f18a3800449b5b7b8cbeba3c18ed2",
       "aliases": [],
       "retired": false
     },

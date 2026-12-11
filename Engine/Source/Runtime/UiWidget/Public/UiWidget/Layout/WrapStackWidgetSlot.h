@@ -24,9 +24,15 @@ private:
     friend class WrapStackWidget;
     Result<void> Configure(const WrapSlot& layout) noexcept;
 
-    ROCKS_PROPERTY(ReadOnly, Name = "forceNewLine") bool forceNewLine_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "fillEmptySpace") bool fillEmptySpace_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "fillLineWhenSizeLessThan") float fillLineWhenSizeLessThan_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "forceNewLine", Edit, Category = "Layout")
+    bool forceNewLine_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "fillEmptySpace", Edit, Category = "Layout")
+    bool fillEmptySpace_ = false;
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "fillLineWhenSizeLessThan", Edit, Category = "Layout",
+        DisplayName = "Fill Span When Less Than", Min = 0,
+        Help = "Fill the whole line when the available width drops below this; 0 never fills.")
+    float fillLineWhenSizeLessThan_ = 0;
 };
 
 } // namespace rocks::ui

@@ -25,10 +25,10 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "padLeft") bool left_ = true;
-    ROCKS_PROPERTY(Name = "padTop") bool top_ = true;
-    ROCKS_PROPERTY(Name = "padRight") bool right_ = true;
-    ROCKS_PROPERTY(Name = "padBottom") bool bottom_ = true;
+    ROCKS_PROPERTY(Name = "padLeft", Edit, Category = "Safe Zone") bool left_ = true;
+    ROCKS_PROPERTY(Name = "padRight", Edit, Category = "Safe Zone") bool right_ = true;
+    ROCKS_PROPERTY(Name = "padTop", Edit, Category = "Safe Zone") bool top_ = true;
+    ROCKS_PROPERTY(Name = "padBottom", Edit, Category = "Safe Zone") bool bottom_ = true;
     friend class SafeZoneWidgetSlot;
     Result<void> UpdateSafety(ObjectHandle slot, bool titleSafe, Vec4 scale) noexcept;
     ROCKS_NATIVE() Vec4 titleInsets_ {};

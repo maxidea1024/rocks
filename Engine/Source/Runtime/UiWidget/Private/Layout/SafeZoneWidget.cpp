@@ -63,6 +63,7 @@ TypeId SafeZoneWidget::SlotType() const noexcept {
 }
 
 SafeZoneWidget::SafeZoneWidget(Allocator& allocator) noexcept : ContentWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> SafeZoneWidget::CreatePanel(Allocator& allocator) noexcept {

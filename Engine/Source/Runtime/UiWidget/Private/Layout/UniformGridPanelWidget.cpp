@@ -7,6 +7,7 @@ namespace rocks::ui {
 
 UniformGridPanelWidget::UniformGridPanelWidget(Allocator& allocator) noexcept
     : PanelWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<void> UniformGridPanelWidget::SetCellPadding(Vec4 value) noexcept {

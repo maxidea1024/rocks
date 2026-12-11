@@ -1485,12 +1485,19 @@
       "name": "rocks::ui::ScrollBarWidget::horizontal_",
       "id": "0e5cc3aa84a34642b3b12e88e9ce2ebf",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::ui::ScrollBarWidget::offset_",
       "id": "93da4f2632804d0596a9d532b0a16bd2",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScrollBarWidget::orientation_",
+      "id": "943e0939f7c040cfae61d7dce3dc8586",
       "aliases": [],
       "retired": false
     },
@@ -1534,12 +1541,26 @@
       "name": "rocks::ui::ScrollBoxWidget::horizontal_",
       "id": "b43a3ba4ecff45dfa3333ea4a8ee0012",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
       "name": "rocks::ui::ScrollBoxWidget::initialOffset_",
       "id": "201fcf8013f74976a5b8d964e001c209",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScrollBoxWidget::orientation_",
+      "id": "fcb51acd11e24a8a825666fd483c9155",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ScrollBoxWidget::overridePlacement_",
+      "id": "ea08285a249c467c9303722164e3d922",
       "aliases": [],
       "retired": false
     },
@@ -1706,6 +1727,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::SizeBoxWidget::overrideHeight_",
+      "id": "67f95f6af2754988b8e0977c1eb42c8a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::SizeBoxWidget::overrideWidth_",
+      "id": "de6f6fc6e38f41c69ef5ff2302e56ab4",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::SizeBoxWidget::widthOverride_",
       "id": "009b47357c224fdea8c6f94fb75b9074",
       "aliases": [],
@@ -1790,6 +1825,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::SliderWidget::orientation_",
+      "id": "609843f9449b4722ab25353ea999b65b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::SliderWidget::requiresControllerLock_",
       "id": "538aec1ce598423ca25126938bd20881",
       "aliases": [],
@@ -1821,7 +1863,7 @@
       "name": "rocks::ui::SliderWidget::vertical_",
       "id": "4922592222d141c9a1388b4ba1ddf6bc",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -2046,10 +2088,17 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::StackBoxWidget::orientation_",
+      "id": "9ad8072ca1bf440388f60b4360e90a11",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::StackBoxWidget::vertical_",
       "id": "cc3de4d46fca4681a07bbd508b1c9814",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -2154,7 +2203,7 @@
       "name": "rocks::ui::TextLayoutWidget::clipText_",
       "id": "b43ae69522ac4d03875f2b97022c8cb9",
       "aliases": [],
-      "retired": false
+      "retired": true
     },
     {
       "kind": "field",
@@ -2609,12 +2658,26 @@
       "name": "rocks::ui::Widget::clipToBounds_",
       "id": "d519f60dc8c649fc9f1968b530a701a3",
       "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Widget::clipping_",
+      "id": "30085cc3c4a04c2698a49945a573a364",
+      "aliases": [],
       "retired": false
     },
     {
       "kind": "field",
       "name": "rocks::ui::Widget::cursorOverride_",
       "id": "040ff1c660eb4421a1ef1982a2803291",
+      "aliases": [],
+      "retired": true
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Widget::cursor_",
+      "id": "1c160d1172554c8ea12174f169e18a36",
       "aliases": [],
       "retired": false
     },
@@ -2671,6 +2734,13 @@
       "kind": "field",
       "name": "rocks::ui::Widget::navUp_",
       "id": "0b7f5e0aec024f4cb12cddf44fe3f9e1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::Widget::overrideCursor_",
+      "id": "5164ec50bfed4903b0d9fcc3dc43e7ee",
       "aliases": [],
       "retired": false
     },
@@ -3154,6 +3224,13 @@
       "kind": "type",
       "name": "rocks::ui::ContentWidget",
       "id": "c1765edd8a2d4fa9a6d0efe9ff719ba0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::DynamicBoxType",
+      "id": "8cae68b91d7945218f8b3ff95657ed23",
       "aliases": [],
       "retired": false
     },
@@ -3648,8 +3725,29 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetAccessibleBehavior",
+      "id": "be1c399e1f4b4626806f2e5226b83494",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAlignment",
+      "id": "f597e5cca7a04041afd1c0e32c986b23",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetAnimation",
       "id": "aa782c3a47ea42d19eb255cd82785de6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetAnimationChannel",
+      "id": "8af0d947e5d242578340816e35e2c34a",
       "aliases": [],
       "retired": false
     },
@@ -3676,8 +3774,43 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetButtonClickMethod",
+      "id": "6cb73dc039ab4977af5206b02268effd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetButtonPressMethod",
+      "id": "10c32e6c644040df882dfb9c9003bc70",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetButtonTouchMethod",
+      "id": "c15ffed7c960480292f853fe77e274f1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetCheckState",
       "id": "08e3cfa686204d42acae489117c570fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetClipping",
+      "id": "27127410fc664177b6ed0bc06fc525aa",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetConsumeMouseWheel",
+      "id": "b985f129a91b470e8c6e130db17892ef",
       "aliases": [],
       "retired": false
     },
@@ -3690,8 +3823,71 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetFitDirection",
+      "id": "07cb633a9e1249dbbc022e431266232d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetFitMode",
+      "id": "f3e44905e12b4672870711a7df8d9cf8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetHorizontalAlignment",
+      "id": "1786e8db063b48f2806b650e82743c9e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetMenuPlacement",
+      "id": "bd711d0bf17e4e17a2b5cd61ed328bff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetMouseCursor",
+      "id": "a978af9a6796462cbb682100beabeacd",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetNavigationRule",
       "id": "b09495a635214bc389692b81d4133c6f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetNavigationRuleKind",
+      "id": "6267e10aecc943c7a928bf382e72a7e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetOrientation",
+      "id": "ae776cedd77542d3b580184a4b3bef78",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetProgressDirection",
+      "id": "1b89db6fddf849478f4236411ef15af8",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetProgressFillStyle",
+      "id": "4b8d7c8675ab4173b259794115f3c20a",
       "aliases": [],
       "retired": false
     },
@@ -3704,8 +3900,50 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetScrollBarPlacement",
+      "id": "111158b015f9453ea7ec573aa65babed",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetScrollBarVisibility",
+      "id": "be21c12e7cbf47aa8e78b728b0bfcaa0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetScrollIntoViewAlignment",
+      "id": "6fa9188fd29f48719aa8ba6d4af6626c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetSelectionCause",
       "id": "b3e39375b3a1482886967e81c40c2208",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetSelectionMode",
+      "id": "2ad25e670bd9444493efb9cca1efee5a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetShadowShape",
+      "id": "2342821856b24167b4fd929ea9f9408f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetSizeRule",
+      "id": "4c65520645354659aa37684ad8a1fc2f",
       "aliases": [],
       "retired": false
     },
@@ -3746,6 +3984,20 @@
     },
     {
       "kind": "type",
+      "name": "rocks::ui::WidgetTextJustify",
+      "id": "50fa91edc03246e38bfd3edb1bd5865d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetTextWrapPolicy",
+      "id": "6facc408213f4b19ae9085b217c8fe09",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
       "name": "rocks::ui::WidgetTransform",
       "id": "61762e9e92c34038906fb466b902a8ac",
       "aliases": [],
@@ -3755,6 +4007,20 @@
       "kind": "type",
       "name": "rocks::ui::WidgetTree",
       "id": "3eda7d5189cb435b9972e901acdd912f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetVerticalAlignment",
+      "id": "46cf089972dd4695ba4e3adad23de0c3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetVisibility",
+      "id": "c53da5d97e7a42bca33eb0cf8c0152b1",
       "aliases": [],
       "retired": false
     },

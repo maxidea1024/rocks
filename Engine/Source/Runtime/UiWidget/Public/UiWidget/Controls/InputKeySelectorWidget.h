@@ -31,8 +31,12 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "control") bool control_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "alt") bool alt_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "super") bool super_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "allowModifiers") bool allowModifiers_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "allowGamepad") bool allowGamepad_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "allowModifiers", Edit, Category = "Key Selection",
+                   DisplayName = "Allow Modifier Keys")
+    bool allowModifiers_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "allowGamepad", Edit, Category = "Key Selection",
+                   DisplayName = "Allow Gamepad Keys")
+    bool allowGamepad_ = false;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "keySelected", Params = "chord")
     Event<const InputChordValue&> selected_;
 };

@@ -156,6 +156,8 @@ Apply로 I의 추가 노드 X가 P' 노드가 된다. 본문 층·variant면 주
 
 #### 16.28.9 안쪽 목표 적용 (PF7c3)
 
+구현 단위는 16.29.13절([20-Pf7c3Inner](20-Pf7c3Inner.ko.md))이 정한다: 목표는 Apply 한 번에 하나이고, 빼기는 `SubtractPrefabOverrideSet`이며, 같은 World Entity 대응표는 필요 없다(개정 118).
+
 항목마다 목표 원형 T를 고를 수 있다. 목표는 그 항목 노드를 품은 층 사슬의 원형이다: I의 prefab P, P가 variant면 기준 사슬의 각 prefab, 중첩 노드면 그 중첩 prefab N과 N 안쪽.
 
 - T에 올릴 S_T는 16.28.4절처럼 T의 주소 체계로 옮긴 항목이다(경로 머리를 T까지 벗긴다).
@@ -265,13 +267,13 @@ Result<PrefabApplyResult> ApplyPrefabInstance(const PrefabApplyInput& input, Ass
   - 행으로 담을 수 없는 자리(Map·Set 원소 안, attachParent — 14.8절)는 준비 단계에서 `CrossLayer`로 분류한다(올리지 않음). 열기·저장에서 늦게 실패하지 않는다.
   - 16.28.6절 교차 고침 문단과 16.28.11절 플래너 언급은 이것으로 바뀐다.
 - **R5 — 안쪽 목표**:
-  - 전파는 모든 저장이 끝난 뒤 원 World마다 `RebasePrefabWorldInstances`를 한 번 부른다(해석 키가 층마다 비교되므로 충분하다). 저장마다 전파하지 않는다. 명시 열쇠 정리는 그 뒤 I를 instanceGuid 열쇠(`FindInstanceByGuid`)로 다시 찾아 한다.
+  - 전파는 모든 저장이 끝난 뒤 원 World마다 `RebasePrefabWorldInstances`를 한 번 부른다(해석 키가 층마다 비교되므로 충분하다). 저장마다 전파하지 않는다. 명시 열쇠 정리는 그 뒤 I를 전파 결과 원소(`old == instance`)로 찾아 한다(개정 118 — 16.29.13절).
   - `CrossLayer`·`External` 분류는 목표 T 기준으로 다시 한다(T 밖 노드를 가리키는 참조).
   - 사이 층 빼기는 층마다 그 층 주소 체계로 옮긴 (주소, 단위)·key를 뺀다(예: P의 `O_{N1}`과 N1 prefab의 `nested[N2].overrides`). 시험 `PrefabApply_InnerTargetTwoLevels`.
   - 저장 순서·부분 성공 규칙(16.28.9절)은 그대로다. 전파는 부분 성공이어도 마지막에 한 번 한다.
 - **R6 — Cooked 흡수**: 16.28.7절의 "같은 쿡이면 흡수할 일이 없다"는 틀렸다. Apply 뒤 다시 저장하지 않은 레벨은 추가 X를 그대로 지니고 쿡에 들어간다. 규칙:
   - 쿡 실행에서도 같은 흡수 규칙이다(본문 층은 Entity가 같아 무해하다).
-  - 쿡(PF8)은 흡수가 일어나는 배치를 Warning(`PrefabAddedNodeAbsorbed`)으로 알린다. 중첩 층 흡수(Entity가 바뀜)는 쿡 오류다 — 실행 중 다른 Level·세이브 참조가 깨지기 때문이다. 해결은 그 레벨을 편집기에서 다시 저장하는 것이다.
+  - 쿡(PF8)은 흡수가 일어나는 배치를 Warning(`PrefabAddedNodeAbsorbed`)으로 알린다. Actor Entity가 바뀌는 흡수는 쿡 오류다 — 실행 중 다른 Level·세이브 참조가 깨지기 때문이다(개정 117 — 비Actor 중첩 흡수는 참조가 바뀌지 않아 Warning뿐이다. 19-Pf7c2Apply.ko.md PF7c2c2). 해결은 그 레벨을 편집기에서 다시 저장하는 것이다.
   - Apply 결과는 영향받는 원 World 밖 레벨을 알 수 없으므로, 편집기(ST)가 "이 prefab을 쓰는 레벨 다시 저장" 안내를 낸다.
 
 #### 16.29.3 사소
@@ -387,7 +389,7 @@ Result<PrefabApplyResult> ApplyPrefabInstance(const PrefabApplyInput& input, Ass
 - **흡수 후보의 Entity**: 계획은 후보마다 `absorbKeepsEntity`를 정한다. 후보가 주 층에 있고 그 주소 Entity가 추가 노드 Entity(NodeGuid)와 같으면 참이다. 즉 주 층 빈 경로 노드일 때다.
   - 참이면 16.29.6절대로다. 지우기 대응에서 빠지고, 옛 값이 원형 노드로 그대로 풀린다.
   - 거짓이면(중첩 경로·층) 흡수해도 옛 Entity `X`가 원형 노드로 풀리지 않는다. 지우기 대응은 만들지 않은 노드처럼 `X → 0`을 넣는다. 매달린 값을 남기지 않는다.
-  - 거짓인 흡수는 `PrefabAddedNodeAbsorbed`와 함께 `PrefabAddedNodeAddressChanged`를 낸다. 같은 World 값 고치기는 편집기 Apply(PF7c2)가 전파 전에 한다(16.28.7절).
+  - 거짓인 흡수는 `PrefabAddedNodeAbsorbed`와 함께 `PrefabAddedNodeAddressChanged`를 낸다. 같은 World 값 고치기는 편집기 Apply(PF7c2)가 전파 전에 한다(16.28.7절). 개정 117: Actor 흡수일 때만 `PrefabAddedNodeAddressChanged`를 낸다. 비Actor 노드 Entity는 SoftEntityId가 풀 수 없어 고칠 값이 없다(19-Pf7c2Apply.ko.md PF7c2c2).
   - 중첩 층 흡수의 쿡 거부는 PF8이다(AS 4.6절 표).
 - **고아의 Entity**: 참인 후보가 고아면 그 Entity를 가리키던 참조는 이제 다른 노드(같은 주소의 원형 노드)로 풀린다. 적용이 Warning 로그를 남긴다. 진단은 `PrefabOverrideOrphaned` 그대로다.
 - **Required**: 흡수한 원형 노드도 추가 노드 Required 검사(`CheckStagedRequired`) 대상에 넣는다. 추가 Record를 그 노드에 적용했기 때문이다.

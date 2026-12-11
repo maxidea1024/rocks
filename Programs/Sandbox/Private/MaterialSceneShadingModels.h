@@ -203,6 +203,8 @@ struct SubsurfaceTileReadback {
     bool separablePresent = false;
     // 그 프레임 Deferred view의 산란 배율(ViewDesc::subsurfaceScale)이다.
     float subsurfaceScale = 1.0f;
+    // 렌더러가 그 프레임 재합성에 쓴 모드(32.8.5절 RS9b3c)다.
+    rocks::render::SubsurfaceMode recombineMode = rocks::render::SubsurfaceMode::Bypass;
     rocks::uint32 frameIndexMod8 = 0;
     rocks::uint32 sampleSet = 0;
     bool bilinear = true;

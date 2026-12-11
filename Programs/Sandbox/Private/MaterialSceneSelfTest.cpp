@@ -4557,6 +4557,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                     tiles.halfRes = tileSlot == SubsurfaceTileFrameHalfRes;
                     tiles.threshold = views[ShadingModelDeferredView].subsurfaceSubpixelThreshold;
                     tiles.subsurfaceScale = views[ShadingModelDeferredView].subsurfaceScale;
+                    tiles.recombineMode = deferredOutput->subsurfaceRecombineMode;
                     tiles.tileDimension = deferredOutput->subsurfaceTileDimension;
                     Check(ok, "scene I subsurface tile buffers exist and export");
                     // setup·분리형 입력 깊이와 결과 셋이다(32.8.4절 RS9b3b).

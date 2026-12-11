@@ -5,6 +5,7 @@
 namespace rocks::ui {
 
 AnchorCanvasWidget::AnchorCanvasWidget(Allocator& allocator) noexcept : PanelWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 TypeId AnchorCanvasWidget::SlotType() const noexcept {

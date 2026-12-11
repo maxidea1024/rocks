@@ -23,13 +23,22 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "pieceSize") Vec2 pieceSize_ { 8, 8 };
-    ROCKS_PROPERTY(Name = "pieceTint") LinearColor pieceTint_ { 1, 1, 1, 1 };
+    ROCKS_PROPERTY(Name = "pieceSize", Edit, Category = "Appearance", Help = "Size of each piece.")
+    Vec2 pieceSize_{8, 8};
+    ROCKS_PROPERTY(Name = "pieceTint", Edit, Category = "Appearance",
+                   Help = "Tint applied to each piece.")
+    LinearColor pieceTint_{1, 1, 1, 1};
     ROCKS_NATIVE() Brush brush_ {};
-    ROCKS_PROPERTY(Name = "radius") float radius_ = 16;
-    ROCKS_PROPERTY(Name = "period") float period_ = 0.75f;
-    ROCKS_PROPERTY(ReadOnly, Name = "pieceCount") uint32 pieceCount_ = 8;
-    ROCKS_PROPERTY(Name = "animating") bool animating_ = true;
+    ROCKS_PROPERTY(Name = "radius", Edit, Category = "Appearance", Min = 0) float radius_ = 16;
+    ROCKS_PROPERTY(Name = "period", Edit, Category = "Appearance", Min = 0, ExclusiveMin,
+                   Units = "Seconds")
+    float period_ = 0.75f;
+    ROCKS_PROPERTY(ReadOnly, Name = "pieceCount", Edit, Category = "Appearance",
+                   DisplayName = "Number Of Pieces", Min = 1, Max = 25)
+    uint32 pieceCount_ = 8;
+    ROCKS_PROPERTY(Name = "animating", Edit, Category = "Appearance",
+                   Help = "Animates the pieces. When off, they are drawn still.")
+    bool animating_ = true;
 };
 
 } // namespace rocks::ui
