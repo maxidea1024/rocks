@@ -15,7 +15,7 @@ class UiWindow;
 namespace rocks::editor {
 
 class EditorNotifications;
-class ShellLevels;
+class ShellExitPrompts;
 
 // 다른 프로젝트로 바꿀 때 알림이 보이는 시간(초)이다(사용자 파일 실패 알림과 같다).
 inline constexpr float ProjectSwitchFailureExpire = 6.0f;
@@ -26,17 +26,17 @@ inline constexpr float ProjectSwitchFailureExpire = 6.0f;
 // 저장을 취소하면 띄운 프로세스가 없다.
 //
 // 사용 예(셸):
-//   ShellProjectSwitch projects(allocator, levels, notifications, args.executablePath,
+//   ShellProjectSwitch projects(allocator, exits, notifications, args.executablePath,
 //                               args.launchArguments, current.View());
 //   projects.AttachWindow(*windows.Primary());
 //   projects.SwitchTo("D:/Games/Scene/Scene.rocksproject");
 //
-// 수명: levels·notifications·문자열·인자 목록은 이 객체보다 오래 산다. 주 창은 DetachWindow까지
-// 산다. UI 스레드 전용이다.
+// 수명: exits(저장 물음 사슬)·notifications·문자열·인자 목록은 이 객체보다 오래 산다. 주 창은
+// DetachWindow까지 산다. UI 스레드 전용이다.
 class ShellProjectSwitch {
 public:
     // currentDescriptor는 지금 연 프로젝트의 절대 기술자 경로다(엔진 전용이면 빈 값).
-    ShellProjectSwitch(Allocator& allocator, ShellLevels& levels,
+    ShellProjectSwitch(Allocator& allocator, ShellExitPrompts& exits,
                        EditorNotifications& notifications, StringView executablePath,
                        Span<const StringView> launchArguments,
                        StringView currentDescriptor) noexcept;
@@ -93,7 +93,7 @@ private:
     void Notify(const TextLiteral& text, StringView path) noexcept;
 
     Allocator& allocator_;
-    ShellLevels& levels_;
+    ShellExitPrompts& exits_;
     EditorNotifications& notifications_;
     StringView executablePath_;
     Span<const StringView> launchArguments_;

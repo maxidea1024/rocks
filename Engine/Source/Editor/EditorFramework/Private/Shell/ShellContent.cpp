@@ -311,11 +311,16 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
 
     // 독 영역 칸은 독 영역 위에 서랍 층을 겹친다(서랍 아래 끝 = 상태 표시줄 위 끝 — STD158).
     auto areaLayer = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
-    if (!areaLayer) {
-        return Result<ShellContent>::Failure(areaLayer.Error());
+    // 독 영역 위 주 툴바 줄 자리다(20.11절 STD164 — UE 툴바는 탭이 아닌 고정 줄).
+    auto toolBar = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    if (!areaLayer || !toolBar) {
+        return Result<ShellContent>::Failure(!areaLayer ? areaLayer.Error() : toolBar.Error());
     }
 
-    auto added = areaLayer.Value()->TryAddSlot(area.Value(), ShellAreaLayer);
+    auto added = stack.Value()->TryAddSlot(toolBar.Value(), ui::Auto);
+    if (added) {
+        added = areaLayer.Value()->TryAddSlot(area.Value(), ShellAreaLayer);
+    }
     if (added) {
         added = drawers.Value()->Attach(areaLayer.Value(), ShellDrawerLayer);
     }
@@ -352,6 +357,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
         return Result<ShellContent>::Failure(added.Error());
     }
 
+    content.toolBar = toolBar.Value();
     content.area = area.Value();
     content.drawers = drawers.Value();
     content.statusBar = status.Value();

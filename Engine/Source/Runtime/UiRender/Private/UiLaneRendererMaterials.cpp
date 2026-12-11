@@ -29,7 +29,8 @@ constexpr uint32 WhiteTextureSize = 1;
 // UiMaterial.rsf UiMaterialInput 정점 attribute 수다(위치·색·uv·material).
 constexpr uint32 UiMaterialAttributeCount = 4;
 
-// 공유 샘플러 고정 desc다(Renderer SharedSamplerDesc와 같다 — Wrap·Clamp, 선형, 이방성 없음).
+// UI 머티리얼 공유 샘플러 고정 desc다(Wrap·Clamp, 선형, 명시 이방성 1 — 2D라 장치 기본 이방성을
+// 쓰지 않는다, Docs/Design/Renderer 33.2절).
 graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept {
     graphics::SamplerDesc desc;
     desc.filter = graphics::Filter::Trilinear;

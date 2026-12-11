@@ -1,6 +1,6 @@
 #include "D3D11DeviceImpl.h"
-#include <Core/Assert.h>
 
+#include <Core/Assert.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Memory.h>
 
@@ -842,7 +842,8 @@ Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noe
 
 Result<ID3D11SamplerState*> D3D11Device::SamplerFor(const SamplerDesc& requested) noexcept {
     // 0(장치 기본)·비이방성 배율을 풀어 캐시 키로 쓴다(Renderer 33.2절 — 0과 명시 N이 같은 객체).
-    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
+    const SamplerDesc desc = ResolveSamplerDesc(
+        requested, ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy));
     ROCKS_ASSERT(desc.maxAnisotropy >= MinMaxAnisotropy);
     for (uint32 index = 0; index < samplerCount_; ++index) {
         if (samplers_[index].desc == desc) {

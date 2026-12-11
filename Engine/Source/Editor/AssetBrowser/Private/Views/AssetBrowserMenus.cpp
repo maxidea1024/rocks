@@ -3,8 +3,13 @@
 #include "AssetBrowserView.h"
 
 #include <AssetBrowser/AssetBrowserIds.h>
+#include <EditorFramework/Shell/AssetKindMenuNames.h>
 
 namespace rocks::editor {
+
+// 항목 메뉴는 형식별 종류 메뉴 사슬의 끝이다(33.11절 2 — 종류 메뉴가 이것을 부모로 물려받는다).
+static_assert(AssetBrowserItemContextMenuName == AssetContextMenuBase,
+              "the item context menu is the base of the asset kind menus");
 
 Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
                                                  ModuleLease lease) noexcept {

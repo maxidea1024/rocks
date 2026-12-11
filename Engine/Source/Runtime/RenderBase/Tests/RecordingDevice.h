@@ -426,8 +426,13 @@ public:
     StringView LastError() const noexcept override;
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
+    // 기록 중이면 Busy다(실제 장치와 같은 계약). 값은 한도 16으로 자른다.
     Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
     uint32 DefaultMaxAnisotropy() const noexcept override;
+
+    // (stage, slot)에 마지막으로 성공한 SetSampler의 desc다(null로 지웠거나 준 적 없으면 기본
+    // desc). 넘긴 값을 그대로 보관해 묶음이 desc를 바꾸지 않는지 본다. 범위 밖은 기본 desc다.
+    graphics::SamplerDesc SamplerDescAt(graphics::ShaderStage stage, uint32 slot) const noexcept;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
     uint64 PresentCount() const noexcept override;
@@ -791,6 +796,9 @@ private:
     uint64 nullTextureBindings_ = 0;
     // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 한도 16).
     uint32 defaultMaxAnisotropy_ = graphics::DefaultDeviceMaxAnisotropy;
+    // SetSampler로 준 값이다(SamplerDescAt).
+    graphics::SamplerDesc samplers_[graphics::ConstantBufferStageCount]
+                                   [graphics::MaxResourceSlots] = {};
     // 파이프라인마다 선언한 그리기별 상수 byte 수다(SetDrawConstants 크기 검사).
     SlotArray<uint32> pipelines_;
     // 그래픽 파이프라인마다 첫 색 대상 형식이다(PipelineColorFormat).

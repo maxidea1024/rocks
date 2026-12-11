@@ -251,21 +251,6 @@ void ShellLevels::Tick() noexcept {
     title_ = Move(title);
 }
 
-bool ShellLevels::RequestExit() noexcept {
-    if (exitConfirmed_ || !session_.IsOpen() || !session_.IsDirty()) {
-        return true;
-    }
-
-    ShellLevels* self = this;
-    ConfirmDiscard(Continuation::CreateLambda([self]() noexcept {
-        self->exitConfirmed_ = true;
-        if (self->primary_ != nullptr) {
-            self->primary_->NativeWindow().RequestClose();
-        }
-    }));
-    return false;
-}
-
 Result<void> ShellLevels::OpenLevel(AssetId id) noexcept {
     if (session_.IsOpen() && session_.LevelId() == id) {
         return Result<void>::Success();

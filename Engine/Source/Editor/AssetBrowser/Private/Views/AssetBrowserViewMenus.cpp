@@ -26,6 +26,11 @@ constexpr TextLiteral DeleteMenuText = ui::CommonText::Delete;
 constexpr TextLiteral ShowInFolderMenuText =
     Loc("AssetBrowser.Menu.ShowInFolder", "Show in Folder");
 constexpr TextLiteral CopyPathMenuText = Loc("AssetBrowser.Menu.CopyPath", "Copy Path");
+constexpr TextLiteral CopyReferenceMenuText =
+    Loc("AssetBrowser.Menu.CopyReference", "Copy Reference");
+constexpr TextLiteral CopyReferenceToolTipText =
+    Loc("AssetBrowser.Menu.CopyReferenceToolTip",
+        "Copies reference paths for the selected assets to the clipboard.");
 constexpr TextLiteral ImportToMenuText =
     Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
 constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
@@ -74,9 +79,12 @@ Result<SharedPtr<ui::Element>> AssetBrowserView::MakeContextMenu() noexcept {
         return Result<SharedPtr<ui::Element>>::Failure(context.Error());
     }
 
-    // 빈 자리면 빈 자리 메뉴, 항목이면 항목 메뉴다(25장 STD82).
-    const StringView name =
-        menuKey_ == 0 ? AssetBrowserAreaContextMenuName : AssetBrowserItemContextMenuName;
+    // 빈 자리면 빈 자리 메뉴, 항목이면 항목 메뉴다(25장 STD82). 고른 것이 모두 에셋이고 공통
+    // 종류가 있으면 그 종류 메뉴다(33.11절 3 — 항목 메뉴를 부모로 물려받는다).
+    String kindMenu(allocator_);
+    const StringView name = menuKey_ == 0                 ? AssetBrowserAreaContextMenuName
+                            : SelectionKindMenu(kindMenu) ? kindMenu.View()
+                                                          : AssetBrowserItemContextMenuName;
     ui::MenuBuilder menu(context.Value(), contextMenu_.Get());
     MenuFillContext fill;
     Result<void> filled = fill.Add(*this);
@@ -176,6 +184,15 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
                            [self, key]() noexcept { self->ShowInFolder(key); })});
         menu.AddEntry(CopyPathMenuText, {.execute = Delegate<void()>::CreateLambda(
                                              [self, key]() noexcept { self->CopyPath(key); })});
+        // 고른 에셋마다 참조 글 한 줄이다(33.11절 4 — 폴더만 고르면 꺼진다).
+        {
+            String references(allocator_);
+            menu.AddEntry(CopyReferenceMenuText,
+                          {.execute = Delegate<void()>::CreateLambda(
+                               [self]() noexcept { self->CopyReferences(); }),
+                           .canExecute = AssetMenuEnabled(SelectionReferenceText(references)),
+                           .toolTip = CopyReferenceToolTipText});
+        }
         break;
     }
 }

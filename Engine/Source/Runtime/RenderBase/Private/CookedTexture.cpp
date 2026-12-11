@@ -11,10 +11,6 @@ namespace {
 
 inline constexpr LogCategory LogCookedTexture{"RenderBase.CookedTexture"};
 
-// 이방성 배율의 범위다(GraphicsTypes IsValidSamplerDesc와 같다).
-constexpr uint32 MinAnisotropy = 1;
-constexpr uint32 MaxAnisotropy = 16;
-
 template <class T>
 Result<T> Reject(CookedTextureIssue* out, CookedTextureIssue issue, ErrorCode code) noexcept {
     if (out != nullptr) {
@@ -162,18 +158,14 @@ Result<graphics::TextureDesc> CheckCookedTexture(const CookedTextureSource& sour
         return Corrupt(issue, CookedTextureIssue::ResidentTail);
     }
 
-    // 샘플러: 쿠킹 값 그대로, 이방성 0은 전역 값.
+    // 샘플러: 쿠킹 값 그대로다. 이방성 0은 장치 기본 이방성이라 그대로 넘긴다(Renderer 33.2절 —
+    // 장치가 풀고, 기본값이 바뀌면 다시 푼다). 16보다 큰 값은 16으로 자른다.
     desc.sampler = source.sampler;
-    if (desc.sampler.maxAnisotropy == 0) {
-        desc.sampler.maxAnisotropy = CookedTextureDefaultMaxAnisotropy;
+    if (desc.sampler.maxAnisotropy > graphics::MaxMaxAnisotropy) {
+        desc.sampler.maxAnisotropy = graphics::MaxMaxAnisotropy;
     }
 
-    if (desc.sampler.maxAnisotropy > MaxAnisotropy) {
-        desc.sampler.maxAnisotropy = MaxAnisotropy;
-    }
-
-    if (desc.sampler.maxAnisotropy < MinAnisotropy || !graphics::IsValidSamplerDesc(desc.sampler) ||
-        desc.sampler.comparison) {
+    if (!graphics::IsValidSamplerDesc(desc.sampler) || desc.sampler.comparison) {
         return Corrupt(issue, CookedTextureIssue::InvalidSampler);
     }
 

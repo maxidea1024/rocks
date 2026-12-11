@@ -1110,7 +1110,8 @@ Result<void> GlesDevice::SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept 
     }
 
     const uint32 value = ClampDeviceMaxAnisotropy(maxAnisotropy, caps_.limits.samplerAnisotropy);
-    if (value == defaultMaxAnisotropy_) {
+    if (value == ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy)) {
+        defaultMaxAnisotropy_ = value;
         return Result<void>::Success();
     }
 
@@ -1384,7 +1385,8 @@ GLuint GlesDevice::CreateColorFramebuffer(GLuint texture, GLenum target) noexcep
 
 GLuint GlesDevice::CreateSampler(const SamplerDesc& requested, bool filterable) noexcept {
     // 0(장치 기본)·비이방성 배율을 푼다(Renderer 33.2절).
-    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
+    const SamplerDesc desc = ResolveSamplerDesc(
+        requested, ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy));
     GLuint sampler = 0;
     gl_.GenSamplers(1, &sampler);
     // 선형 필터를 받지 않는 형식(정수·깊이·필터 확장 없는 32-bit float)에 선형 필터를 걸면 ES에서

@@ -15,6 +15,7 @@
 #include "Shell/ShellFileNotices.h"
 #include "Shell/ShellDrawers.h"
 #include "Shell/ShellElementTree.h"
+#include "Shell/ShellExitPrompts.h"
 #include "Shell/ShellKeyboardShortcuts.h"
 #include "Shell/ShellLayout.h"
 #include "Shell/ShellLevels.h"
@@ -23,7 +24,9 @@
 #include "Shell/ShellProgress.h"
 #include "Shell/ShellProjectSwitch.h"
 #include "Shell/ShellSelfTest.h"
+#include "Shell/ShellSaveContent.h"
 #include "Shell/ShellSelfTestProject.h"
+#include "Shell/ShellToolBar.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
@@ -345,6 +348,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         kinds.SetTypes(nullptr);
     };
+    // 종류 문맥 메뉴 사슬이다(33.11절 2 — 메뉴 등록부는 셸 모듈 수명이라 이 함수보다 오래 산다).
+    kinds.AttachMenus(&menus);
+    ROCKS_ON_SCOPE_EXIT {
+        kinds.AttachMenus(nullptr);
+    };
     // 셸 에셋 편집 세션이다(33장 STD151 — 레벨 세션의 문서 표를 쓰므로 레벨 재료 뒤에 만들어 먼저
     // 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session());
@@ -380,7 +388,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
 
     RecentProjects recent(allocator);
     const bool recentLoaded = !headless && LoadRecentProjects(allocator, recent);
-    ShellProjectSwitch projectSwitch(allocator, levels, notifications, args.executablePath,
+    // 나가기·프로젝트 바꾸기 저장 물음이다(33.10절 10 ST8d2c — 레벨 물음 다음 Save Content). 에셋
+    // 편집이 시작되지 않았으면 에셋 패키지를 묻지 않는다(열린 에셋 문서가 없다).
+    ShellSaveContent saveContent(allocator, assetEditing, shaper.Value());
+    ShellExitPrompts exits(levels, assetEditing.IsStarted() ? &saveContent : nullptr);
+    ShellProjectSwitch projectSwitch(allocator, exits, notifications, args.executablePath,
                                      args.launchArguments, currentDescriptor.View());
 
     auto content = BuildShellContent(allocator, makeLabel, resources, shaper.Value());
@@ -576,9 +588,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
-    // 주 창 닫기는 저장 물음을 거친다(UE FMainFrameHandler::CanCloseEditor).
+    // 주 창 닫기는 저장 물음 사슬(레벨 → Save Content)을 거친다(UE
+    // FMainFrameHandler::CanCloseEditor).
+    ShellExitPrompts* shellExits = &exits;
     windows.SetCloseGuard(Delegate<bool()>::CreateLambda(
-        [shellLevels]() noexcept { return shellLevels->RequestExit(); }));
+        [shellExits]() noexcept { return shellExits->RequestExit(); }));
     // 창 집합이 부서지기 전에 레벨 재료가 창을 놓는다(제목·대화상자 대상).
     ROCKS_ON_SCOPE_EXIT {
         levels.DetachWindow();
@@ -684,6 +698,12 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
+    saveContent.AttachWindow(content.Value().root);
+    exits.AttachWindow(*primary.Value());
+    ROCKS_ON_SCOPE_EXIT {
+        exits.DetachWindow();
+        saveContent.DetachWindow();
+    };
     projectSwitch.AttachWindow(*primary.Value());
     restoreWindow.Attach(*content.Value().root);
     ROCKS_ON_SCOPE_EXIT {
@@ -778,6 +798,20 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
+    // 주 툴바다(20.11절 STD164 — 독 영역 위 고정 줄, 등록부 메뉴 Shell.MainToolBar·Settings). 창
+    // 집합보다 나중에 만들어 먼저 부순다(다시 짓기 예약이 주 창 Application을 쓴다).
+    ShellToolBar toolBar(allocator, menus, levels, assetBrowsing, shaper.Value());
+    Result<void> toolBarReady = toolBar.Register();
+    if (toolBarReady) {
+        toolBarReady = toolBar.Build(primary.Value()->App(), content.Value().toolBar);
+    }
+
+    if (!toolBarReady) {
+        Log::Error(LogEditorFramework, "The main tool bar could not be built ({Error})",
+                   ErrorCodeName(toolBarReady.Error()));
+        return ExitCode(ShellExit::WindowFailed);
+    }
+
     // 상태 표시줄 서랍이다(20.10절 STD163 — Output Log는 셸 서랍, Content Drawer는 Asset Browser
     // 확장 서랍). 확장 등록부가 끊기(Detach) 전에 만들어 나중에 부순다 — 부술 때 서랍 내용(모듈
     // 코드)·에셋 찾아가기 대체·창 명령을 놓는다.
@@ -828,7 +862,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
                                 elementTree, recent, projectSwitch, projectsWindow, args.settings,
                                 autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
-                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers);
+                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr, drawers,
+                                toolBar, exits, assetEditing.IsStarted() ? &saveContent : nullptr);
     }
 
     if (args.snapshot) {

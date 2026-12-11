@@ -74,11 +74,6 @@ public:
     // 프레임마다(창 집합 background update) 창 제목을 맞춘다(바뀔 때만 SetTitle).
     void Tick() noexcept;
 
-    // 주 창 close guard다(UiWindowSet::SetCloseGuard): 레벨이 없거나 깨끗하거나 이미 확인했으면
-    // 참이다. 아니면 저장 물음을 열고 거짓이다 — Save 성공·Don't Save면 확인 표지를 켜고 주 창
-    // 닫기를 다시 요청한다.
-    bool RequestExit() noexcept;
-
     // 물음 답 뒤에 할 일이다(레벨 열기·나가기·다른 프로젝트로 다시 띄우기).
     using Continuation = Delegate<void()>;
 
@@ -115,6 +110,12 @@ public:
     // 창 단위 명령 목록이다(메뉴 명령 항목 문맥 — Initialize 전이면 null).
     const ui::CommandList* MainFrameCommands() const noexcept {
         return mainFrameCommands_.Get();
+    }
+
+    // 창 단위 명령 목록의 공유 참조다(주 툴바 — ToolBarBuilder가 목록을 공유 소유한다, 20.11절
+    // STD165). Initialize 전이면 null이다.
+    SharedPtr<const ui::CommandList> MainFrameCommandList() const noexcept {
+        return mainFrameCommands_;
     }
 
     const ui::CommandList* GenericCommands() const noexcept {

@@ -37,7 +37,8 @@ enum AnisotropyImage : rocks::uint32 {
     AnisotropyEnd,          // 기본 16 뒤 다시 1
     AnisotropyExplicitLow,  // 명시 1 SetSampler
     AnisotropyExplicitHigh, // 명시 16 SetSampler
-    AnisotropyZeroDesc,     // 0 desc SetSampler(기본 16)
+    AnisotropyZeroDescLow,  // 0 desc SetSampler(기본 1 — 캐시 칸을 여기서 만든다)
+    AnisotropyZeroDesc,     // 0 desc SetSampler(기본 16 — 같은 칸을 다시 푼다)
     AnisotropyViewLow,      // view, 기본 1
     AnisotropyViewHigh,     // view, 기본 16
     AnisotropyImageCount
@@ -202,6 +203,8 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
         run.Check(device.SetDefaultMaxAnisotropy(AnisotropyHigh).IsOk() &&
                       device.DefaultMaxAnisotropy() == 1,
                   "the default max anisotropy clamps to 1 without device anisotropy");
+        run.Check(device.SetDefaultMaxAnisotropy(previous).IsOk(),
+                  "the previous default max anisotropy is restored");
         printf("  %s anisotropy: skipped (device limit %u), default clamps to 1, %u failure%s\n",
                name, limit, run.failures, run.failures == 1 ? "" : "s");
         return run.failures;
@@ -267,6 +270,8 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
               "the floor draws with default 1");
     run.Check(bench.Render(texture.Value(), &explicitLow, image(AnisotropyExplicitLow)),
               "the floor draws with an explicit 1 sampler");
+    run.Check(bench.Render(texture.Value(), &zero, image(AnisotropyZeroDescLow)),
+              "the floor draws with a maxAnisotropy 0 SetSampler value at default 1");
     if (view) {
         run.Check(bench.Render(view.Value(), nullptr, image(AnisotropyViewLow)),
                   "the floor view draws with default 1");
@@ -320,6 +325,11 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
     run.Check(
         SameAnisotropyImage(image(AnisotropyZeroDesc).Data(), image(AnisotropyExplicitHigh).Data()),
         "a maxAnisotropy 0 SetSampler value matches an explicit 16 sampler");
+    // 기본 1에서 만든 SetSampler 캐시 칸이 기본 16으로 다시 풀린다(OpenGL ES는 그 칸의 샘플러
+    // 객체 배율을 다시 준다).
+    run.Check(SameAnisotropyImage(image(AnisotropyZeroDescLow).Data(),
+                                  image(AnisotropyExplicitLow).Data()),
+              "a maxAnisotropy 0 SetSampler value matches an explicit 1 sampler at default 1");
     if (view) {
         const uint32 viewDifferences = CountAnisotropyDifferences(image(AnisotropyViewLow).Data(),
                                                                   image(AnisotropyViewHigh).Data());

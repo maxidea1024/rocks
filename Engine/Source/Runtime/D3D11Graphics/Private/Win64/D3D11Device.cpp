@@ -1,6 +1,7 @@
 #include "D3D11Caps.h"
 #include "D3D11DeviceImpl.h"
 
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <DxgiGraphics/DxgiAdapter.h>
 #include <GraphicsTypes/CookSampling.h>
@@ -442,40 +443,47 @@ uint64 D3D11Device::NullTextureBindings() const noexcept {
 }
 
 Result<void> D3D11Device::SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept {
+    auto owner = ownership_.Check();
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
     platform::LockGuard lock(gate_);
     if (recording_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
     const uint32 value = ClampDeviceMaxAnisotropy(maxAnisotropy, caps_.limits.samplerAnisotropy);
-    if (value == defaultMaxAnisotropy_) {
+    const uint32 previous =
+        ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy);
+    if (value == previous) {
+        defaultMaxAnisotropy_ = value;
         return Result<void>::Success();
     }
 
-    // 0으로 만든 이방성 텍스처·view의 샘플러를 다시 푼다(UE RefreshSamplerStates). 옛 샘플러는
-    // 캐시에 남아 이미 기록한 명령이 그대로 유효하다.
+    // 0으로 만든 이방성 텍스처·view의 샘플러를 다시 푼다(UE RefreshSamplerStates). 먼저 새 값의
+    // 샘플러를 모두 찾거나 만들고, 하나라도 실패하면 값을 되돌려 어떤 기록도 바꾸지 않는다(그사이
+    // 만든 칸은 캐시에 남아도 해가 없다). 옛 샘플러도 캐시에 남아 이미 기록한 명령이 그대로
+    // 유효하다.
     defaultMaxAnisotropy_ = value;
-    uint32 kept = 0;
-    for (TextureRecord& record : textures_) {
+    for (const TextureRecord& record : textures_) {
         if (!UsesDefaultMaxAnisotropy(record.requestedSampler)) {
             continue;
         }
 
-        auto sampler = SamplerFor(record.requestedSampler);
-        if (!sampler) {
-            ++kept;
-            continue;
+        if (auto sampler = SamplerFor(record.requestedSampler); !sampler) {
+            defaultMaxAnisotropy_ = previous;
+            return Result<void>::Failure(sampler.Error());
         }
-
-        record.sampler = sampler.Value();
     }
 
-    if (kept != 0) {
-        Log::Warning(LogGraphicsD3D11,
-                     "Default max anisotropy {Value}: {Count} textures keep their previous sampler "
-                     "because the sampler cache is full",
-                     value, kept);
-        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    for (TextureRecord& record : textures_) {
+        if (UsesDefaultMaxAnisotropy(record.requestedSampler)) {
+            // 위에서 모두 찾았으므로 캐시 적중이다.
+            auto sampler = SamplerFor(record.requestedSampler);
+            ROCKS_ASSERT(sampler.IsOk());
+            record.sampler = sampler.Value();
+        }
     }
 
     return Result<void>::Success();

@@ -1,0 +1,304 @@
+#include "ShellToolBar.h"
+
+#include "ShellLevels.h"
+
+#include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
+#include <ToolElements/ToolBars/ToolBar.h>
+#include <ToolElements/ToolBars/ToolBarBuilder.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/Overlay.h>
+
+#include <initializer_list>
+
+namespace rocks::editor {
+
+namespace {
+
+// 주 툴바 글자다(Docs/Design/RocksStrata 20.11절 STD166).
+constexpr TextLiteral ToolBarBrowseLevelText = Loc("Shell.ToolBar.BrowseLevel", "Browse Level");
+constexpr TextLiteral ToolBarBrowseLevelToolTip =
+    Loc("Shell.ToolBar.BrowseLevelToolTip", "Shows the open level in the Asset Browser.");
+constexpr TextLiteral ToolBarPlayText = Loc("Shell.ToolBar.Play", "Play");
+constexpr TextLiteral ToolBarPlayToolTip =
+    Loc("Shell.ToolBar.PlayToolTip",
+        "Play in Editor is not available yet. It arrives with the level viewport.");
+constexpr TextLiteral ToolBarSettingsText = Loc("Shell.ToolBar.Settings", "Settings");
+constexpr TextLiteral ToolBarSettingsToolTip =
+    Loc("Shell.ToolBar.SettingsToolTip", "Project and Editor settings");
+
+// 셸 항목 이름이다(자리 대상).
+constexpr StringView ToolBarSaveEntry = "SaveCurrentLevel";
+constexpr StringView ToolBarBrowseEntry = "BrowseLevel";
+constexpr StringView ToolBarPlayEntry = "Play";
+constexpr StringView ToolBarSettingsEntry = "LevelToolbarQuickSettings";
+
+} // namespace
+
+ShellToolBar::ShellToolBar(Allocator& allocator, MenuRegistry& registry, ShellLevels& levels,
+                           ShellAssetBrowsing& assetBrowsing,
+                           SharedPtr<ui::TextShaper> shaper) noexcept
+    : allocator_(allocator), registry_(registry), levels_(levels), assetBrowsing_(assetBrowsing),
+      shaper_(Move(shaper)) {
+}
+
+ShellToolBar::~ShellToolBar() noexcept {
+    if (listening_) {
+        registry_.RemoveListener(*this);
+    }
+}
+
+Result<void> ShellToolBar::Register() noexcept {
+    if (owner_.IsActive()) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto owner = registry_.CreateOwner("EditorFramework.ToolBar");
+    if (!owner) {
+        return Result<void>::Failure(owner.Error());
+    }
+
+    owner_ = Move(owner.Value());
+    auto registered = RegisterEntries();
+    if (!registered) {
+        owner_.Reset();
+    }
+
+    return registered;
+}
+
+Result<void> ShellToolBar::RegisterEntries() noexcept {
+    auto added = registry_.RegisterMenu(owner_, ShellMainToolBarName, {.kind = MenuKind::ToolBar});
+    if (added) {
+        added =
+            registry_.RegisterMenu(owner_, ShellSettingsToolBarName, {.kind = MenuKind::ToolBar});
+    }
+
+    if (added) {
+        added = registry_.RegisterMenu(owner_, ShellToolBarSettingsMenuName);
+    }
+
+    // 왼쪽 묶음 셋이다(UE 모드·에셋·재생 툴바 순 — 빈 Content 묶음은 그려지지 않는다).
+    for (const StringView section :
+         {ShellToolBarFileSection, ShellToolBarContentSection, ShellToolBarPlaySection}) {
+        if (added) {
+            added = registry_.AddSection(
+                owner_, ShellMainToolBarName,
+                {.name = section, .insert = {.position = MenuInsertPosition::Default}});
+        }
+    }
+
+    if (added) {
+        added = registry_.AddSection(owner_, ShellSettingsToolBarName,
+                                     {.name = ShellToolBarSettingsSection});
+    }
+
+    if (added) {
+        added = registry_.AddSection(owner_, ShellToolBarSettingsMenuName,
+                                     {.name = ShellToolBarSettingsMenuSection});
+    }
+
+    // File: Save Current Level(글·툴팁·켜짐·단축키는 Strata.MainFrame 명령)과 Browse Level이다.
+    if (added) {
+        added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarFileSection,
+                                   {.kind = MenuEntryKind::Command,
+                                    .name = ToolBarSaveEntry,
+                                    .action = {.icon = ui::icons::Save},
+                                    .command = MainFrameSaveLevelCommand});
+    }
+
+    if (added) {
+        added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarFileSection,
+                                   {.kind = MenuEntryKind::Action,
+                                    .name = ToolBarBrowseEntry,
+                                    .label = ToolBarBrowseLevelText,
+                                    .action = {.execute = Delegate<void()>::CreateLambda(
+                                                   [this]() noexcept { BrowseLevel(); }),
+                                               .canExecute = Delegate<bool()>::CreateLambda(
+                                                   [this]() noexcept { return HasLevel(); }),
+                                               .icon = ui::icons::BrowseContent,
+                                               .toolTip = ToolBarBrowseLevelToolTip}});
+    }
+
+    // Play 자리다(재생 기능이 생기면 그 모듈이 진짜 항목을 넣고 이 항목을 뺀다 — 그 전에는 꺼진
+    // 단추와 툴팁이 이유를 보인다).
+    if (added) {
+        added = registry_.AddEntry(
+            owner_, ShellMainToolBarName, ShellToolBarPlaySection,
+            {.kind = MenuEntryKind::Action,
+             .name = ToolBarPlayEntry,
+             .label = ToolBarPlayText,
+             .action = {.execute = Delegate<void()>::CreateLambda([]() noexcept {
+                            Log::Warning(LogEditorFramework,
+                                         "Play in Editor is not available yet; the Play button "
+                                         "stays disabled");
+                        }),
+                        .canExecute =
+                            Delegate<bool()>::CreateLambda([]() noexcept { return false; }),
+                        .icon = ui::icons::Play,
+                        .toolTip = ToolBarPlayToolTip}});
+    }
+
+    // 오른쪽 Settings 콤보다(UE LevelToolbarQuickSettings — 메뉴 항목은 설정 화면 모듈이 더한다).
+    if (added) {
+        added = registry_.AddEntry(
+            owner_, ShellSettingsToolBarName, ShellToolBarSettingsSection,
+            {.kind = MenuEntryKind::SubMenu,
+             .name = ToolBarSettingsEntry,
+             .label = ToolBarSettingsText,
+             .action = {.icon = ui::icons::Settings, .toolTip = ToolBarSettingsToolTip},
+             .subMenu = ShellToolBarSettingsMenuName});
+    }
+
+    return added;
+}
+
+Result<void> ShellToolBar::Build(ui::Application& app,
+                                 const SharedPtr<ui::Overlay>& host) noexcept {
+    if (host_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    if (!host || !levels_.MainFrameCommandList()) {
+        return Result<void>::Failure(!host ? ErrorCode::InvalidArgument : ErrorCode::NotReady);
+    }
+
+    if (fill_.CommandListCount() == 0) {
+        if (auto commands = fill_.AddCommands(*levels_.MainFrameCommandList()); !commands) {
+            return commands;
+        }
+    }
+
+    auto row = MakeRow();
+    Result<void> ready = row ? host->TryAddChild(row.Value()) : Result<void>::Failure(row.Error());
+    if (ready) {
+        ready = registry_.AddListener(*this);
+    }
+
+    if (!ready) {
+        if (row) {
+            (void)host->RemoveChild(*row.Value());
+        }
+
+        row_.Reset();
+        main_.Reset();
+        settings_.Reset();
+        return ready;
+    }
+
+    listening_ = true;
+    app_ = &app;
+    host_ = host;
+    return Result<void>::Success();
+}
+
+void ShellToolBar::OnMenusChanged(MenuRegistry&, uint64) noexcept {
+    if (!host_ || rebuild_) {
+        return;
+    }
+
+    // 툴바를 바꾸는 일은 다음 프레임이다(알림은 등록 호출 안 — 툴바 단추 동작 안일 수도 있다).
+    auto timer = app_->StartFrameTimer(
+        host_, Delegate<void(double)>::CreateLambda([this](double) noexcept { Rebuild(); }));
+    if (!timer) {
+        Log::Error(LogEditorFramework,
+                   "The main tool bar rebuild could not be scheduled ({Error}); the old tool bar "
+                   "stays",
+                   ErrorCodeName(timer.Error()));
+        return;
+    }
+
+    rebuild_ = Move(timer.Value());
+}
+
+Result<SharedPtr<ui::ToolBar>> ShellToolBar::MakeToolBar(StringView menu,
+                                                         bool showLabels) noexcept {
+    ui::ToolBarBuilder builder(allocator_, shaper_, levels_.MainFrameCommandList(),
+                               ui::ToolBarKind::Slim);
+    builder.SetLabelVisibility(showLabels);
+    if (auto filled = registry_.FillToolBar(menu, builder, fill_); !filled) {
+        return Result<SharedPtr<ui::ToolBar>>::Failure(filled.Error());
+    }
+
+    return builder.MakeToolBar();
+}
+
+Result<SharedPtr<ui::Element>> ShellToolBar::MakeRow() noexcept {
+    // 왼쪽은 아이콘만(UE File·Play 단추), 오른쪽은 글자도 보인다(UE Settings 콤보).
+    auto main = MakeToolBar(ShellMainToolBarName, false);
+    if (!main) {
+        return Result<SharedPtr<ui::Element>>::Failure(main.Error());
+    }
+
+    auto settings = MakeToolBar(ShellSettingsToolBarName, true);
+    if (!settings) {
+        return Result<SharedPtr<ui::Element>>::Failure(settings.Error());
+    }
+
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    if (!row) {
+        return Result<SharedPtr<ui::Element>>::Failure(row.Error());
+    }
+
+    // 왼쪽 툴바가 남는 폭을 채워 넘치면 넘침 메뉴로 보낸다(두 툴바 사이 = UE 사용자 툴바 자리).
+    auto added = row.Value()->TryAddSlot(main.Value(), ui::Fill(1));
+    if (added) {
+        added = row.Value()->TryAddSlot(settings.Value(), ui::Auto);
+    }
+
+    if (!added) {
+        return Result<SharedPtr<ui::Element>>::Failure(added.Error());
+    }
+
+    main_ = Move(main.Value());
+    settings_ = Move(settings.Value());
+    row_ = row.Value();
+    return Result<SharedPtr<ui::Element>>::Success(Move(row.Value()));
+}
+
+void ShellToolBar::Rebuild() noexcept {
+    // 예약은 한 번이다(콜백 안에서 놓아도 된다 — UiTimer 계약).
+    rebuild_.Reset();
+    SharedPtr<ui::Element> previous = row_;
+    auto row = MakeRow();
+    if (!row) {
+        Log::Error(LogEditorFramework,
+                   "The main tool bar could not be rebuilt ({Error}); the old tool bar stays",
+                   ErrorCodeName(row.Error()));
+        return;
+    }
+
+    if (previous) {
+        (void)host_->RemoveChild(*previous);
+    }
+
+    if (auto added = host_->TryAddChild(row.Value()); !added) {
+        Log::Error(LogEditorFramework, "The rebuilt main tool bar could not be placed ({Error})",
+                   ErrorCodeName(added.Error()));
+    }
+}
+
+void ShellToolBar::BrowseLevel() noexcept {
+    if (!HasLevel()) {
+        return;
+    }
+
+    if (auto shown = assetBrowsing_.ShowAsset(levels_.Session().LevelId()); !shown) {
+        Log::Warning(LogEditorFramework,
+                     "The open level could not be shown in the Asset Browser ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+bool ShellToolBar::HasLevel() const noexcept {
+    return levels_.Session().IsOpen();
+}
+
+} // namespace rocks::editor

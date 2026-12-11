@@ -906,8 +906,10 @@ public:
     //   if (device.DefaultMaxAnisotropy() != wanted) {
     //   (void)device.SetDefaultMaxAnisotropy(wanted); }
     //
-    // 실패: 기록이 열린 동안 Busy(값은 그대로), 샘플러 캐시가 가득 차 다시 풀지 못하면
-    // CapacityExceeded(값은 바뀌고 그 텍스처는 옛 샘플러를 쓴다 — 로그를 남긴다).
+    // 실패하면 값과 모든 샘플러가 그대로다: 소유 스레드가 아님(DeviceOwnership 오류), 기록이 열린
+    // 동안 Busy(다른 lane이 기록 중이면 정상이다 — 다음 기록 사이에 다시 부른다), 새 값의
+    // 샘플러를 만들지 못함(샘플러 캐시가 가득 참 CapacityExceeded, 그 밖의 API 오류는 그
+    // 오류).
     virtual Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept = 0;
     virtual uint32 DefaultMaxAnisotropy() const noexcept = 0;
 
