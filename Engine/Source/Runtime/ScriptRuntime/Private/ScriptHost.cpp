@@ -1,6 +1,7 @@
 #include <ScriptRuntime/ScriptHost.h>
 
 #include "ScriptMath.h"
+#include "ScriptTagValues.h"
 
 #include <Base/NumericLimits.h>
 #include <Core/Diagnostics/Log.h>
@@ -95,6 +96,12 @@ const char* LetterOfKind(ValueKind kind) noexcept {
 // 엔진 값 형식의 VM 서술자 글자다(수학 미러 struct는 미러 표 — 12절 EI2f4, 그 밖의 struct는
 // 대응이 없다).
 const char* LetterOf(const ValueType& type) noexcept {
+    // 태그 저장 값은 언어 값이다(최상위 Tag는 `Tag?`, TagSet은 버퍼 — 18장 22.5절 a2-D2).
+    if (const script_tags::TagValueKind tag = script_tags::TagValueOf(type);
+        tag != script_tags::TagValueKind::None) {
+        return tag == script_tags::TagValueKind::Tag ? "?<n>" : "zb1";
+    }
+
     if (type.kind == ValueKind::Struct) {
         // 수학 미러가 아닌 엔진 struct는 struct 버퍼(`st` — Buf 1, 12절 EI2f5c·d).
         const script_math::MathMirror* mirror = script_math::FindMathMirror(type.type);
@@ -107,6 +114,11 @@ const char* LetterOf(const ValueType& type) noexcept {
 // Scalar 값 형식의 slot 수다(Soft는 있음·AssetLo·AssetHi — 12절 EI2f3, 수학 미러는 성분 수 —
 // EI2f4, 그 밖은 1).
 usize SlotsOf(const ValueType& type) noexcept {
+    if (const script_tags::TagValueKind tag = script_tags::TagValueOf(type);
+        tag != script_tags::TagValueKind::None) {
+        return tag == script_tags::TagValueKind::Tag ? script_tags::TagSlots : 1;
+    }
+
     if (type.kind == ValueKind::Struct) {
         const script_math::MathMirror* mirror = script_math::FindMathMirror(type.type);
         return mirror == nullptr ? 1 : mirror->slots;
@@ -129,6 +141,10 @@ uint8 BankOf(const ValueType& type) noexcept {
     case ValueKind::Utf8String:
         return BufBank;
     case ValueKind::Struct:
+        if (script_tags::TagValueOf(type) == script_tags::TagValueKind::Tag) {
+            return ScalarBank;
+        }
+
         return script_math::FindMathMirror(type.type) == nullptr ? BufBank : ScalarBank;
     default:
         return LetterOf(type) == nullptr ? NoBank : ScalarBank;
@@ -137,7 +153,13 @@ uint8 BankOf(const ValueType& type) noexcept {
 
 // 수학 미러가 아닌 엔진 struct 값 형식인지다(12절 EI2f5).
 bool IsEngineStruct(const ValueType& type) noexcept {
-    return type.kind == ValueKind::Struct && script_math::FindMathMirror(type.type) == nullptr;
+    return type.kind == ValueKind::Struct && script_math::FindMathMirror(type.type) == nullptr &&
+           script_tags::TagValueOf(type) == script_tags::TagValueKind::None;
+}
+
+// 태그 저장 값 형식인지다(18장 22.5절 — Optional 내부·컨테이너 원소로는 a2b까지 받지 않는다).
+bool IsTagValue(const ValueType& type) noexcept {
+    return script_tags::TagValueOf(type) != script_tags::TagValueKind::None;
 }
 
 // Optional 내부가 Buf(문자열·엔진 struct — null이 없음)인지다(12절 EI2f5e).
@@ -150,7 +172,7 @@ bool IsOptionalInner(const ValueType& element) noexcept {
     return element.kind != ValueKind::ObjectReference &&
            element.kind != ValueKind::WeakObjectReference &&
            element.kind != ValueKind::SoftObjectReference && element.kind != ValueKind::Optional &&
-           LetterOf(element) != nullptr;
+           !IsTagValue(element) && LetterOf(element) != nullptr;
 }
 
 // 컨테이너 필드 종류인지다(12절 EI2f6).
@@ -173,7 +195,8 @@ const char* ElementLetter(const ValueType& type) noexcept {
     case ValueKind::Set:
         return nullptr;
     default:
-        return LetterOf(type);
+        // 태그 원소는 EI5a2b다(18장 22.5절 a2-D7).
+        return IsTagValue(type) ? nullptr : LetterOf(type);
     }
 }
 
@@ -512,6 +535,19 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             return refuse(ErrorCode::Unsupported, "the struct result has no script layout");
         }
 
+        // 태그 결과는 사전이 있어야 하고 Result 안에는 둘 수 없다(18장 22.5절 a2-D1·a2-D4).
+        if (IsTagValue(schema.result.value)) {
+            if (returnsResult) {
+                return refuse(ErrorCode::Unsupported,
+                              "a Result of a tag value is not exposed to scripts");
+            }
+
+            const char* why = nullptr;
+            if (auto prepared = PrepareTagValues(why); !prepared) {
+                return refuse(prepared.Error(), why);
+            }
+        }
+
         expected.Append(returnsResult ? ">R<" : ">");
         const usize resultAt = expected.View().ByteCount();
         if (returnsResult && (IsNullableKind(schema.result.value.kind) ||
@@ -715,6 +751,31 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             break;
         }
 
+        // 태그 저장 값 필드는 `?<n>`(Scalar 2)·`zb1`(Buf 1)이다(18장 22.5절 a2-D2).
+        if (IsTagValue(field.value)) {
+            const char* why = nullptr;
+            if (auto prepared = PrepareTagValues(why); !prepared) {
+                return refuse(prepared.Error(), why);
+            }
+
+            const char* expected =
+                script_tags::TagValueOf(field.value) == script_tags::TagValueKind::Tag ? ">?<n>"
+                                                                                       : ">zb1";
+            if (request.descriptor != StringView(expected)) {
+                reason.AppendFormat("'{}': descriptor '{}' differs from the engine field '{}'",
+                                    request.name, request.descriptor, StringView(expected));
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            binding.owner = GuidOf(request.owner);
+            binding.member = GuidOf(request.id);
+            binding.value = field.value;
+            binding.tagValue = static_cast<uint8>(script_tags::TagValueOf(field.value));
+            out.bank = BankOf(field.value);
+            out.slots = static_cast<uint8>(SlotsOf(field.value));
+            break;
+        }
+
         // 엔진 struct 필드는 Buf 1 slot(`st` — struct 버퍼)이고 host 배치로 읽고 쓴다(12절 EI2f5c).
         if (field.value.kind == ValueKind::Struct &&
             script_math::FindMathMirror(field.value.type) == nullptr) {
@@ -899,6 +960,11 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         // 인자 형식 표는 함수 매개변수와 같다(13장 d1b2).
         for (const ParameterSchema& parameter : field.eventParameters) {
             const char* why = nullptr;
+            // 엔진 이벤트의 태그 인자는 소비자가 생길 때 연다(18장 22.5절 — frame 변환이 없다).
+            if (IsTagValue(parameter.value)) {
+                return refuse(ErrorCode::Unsupported, "tag event arguments are not supported yet");
+            }
+
             if (!AppendParameterLetter(parameter, false, expected, why)) {
                 return refuse(ErrorCode::Unsupported, why);
             }
@@ -1354,6 +1420,10 @@ bool ScriptHost::AppendParameterLetter(const ParameterSchema& parameter, bool fi
         return false;
     }
 
+    if (IsTagValue(parameter.value) && !PrepareTagValues(why)) {
+        return false;
+    }
+
     if (IsEngineStruct(parameter.value)) {
         auto layout = StructLayoutIndex(parameter.value.type);
         if (!layout) {
@@ -1643,6 +1713,10 @@ sparks::VmFaultKind ScriptHost::GetField(sparks::VmHostCall& call, uint64 object
         return GetOptionalField(call, binding, FromVm(object));
     }
 
+    if (binding.tagValue != 0) {
+        return GetTagField(call, binding, FromVm(object));
+    }
+
     if (binding.structLayout != NumericLimits<uint32>::Max()) {
         auto made = StructFieldBuffer(call, binding, FromVm(object));
         if (!made) {
@@ -1789,6 +1863,10 @@ sparks::VmFaultKind ScriptHost::WriteField(sparks::VmHostCall& call, const Bindi
 
     if (binding.mirror != nullptr) {
         return WriteMathField(call, binding, target);
+    }
+
+    if (binding.tagValue != 0) {
+        return WriteTagField(call, binding, target);
     }
 
     if (binding.structLayout != NumericLimits<uint32>::Max()) {
@@ -1941,6 +2019,17 @@ sparks::VmFaultKind ScriptHost::InvokeFromWindow(sparks::VmHostCall& call, const
             continue;
         }
 
+        // 태그 저장 값 인자는 칸에 경로로 쓴다(18장 22.5절 a2-D3).
+        if (IsTagValue(schema.parameters[index].value)) {
+            const sparks::VmFaultKind fault =
+                SetTagArgument(call, binding, invocation, index, cursor);
+            if (fault != sparks::VmFaultKind::None || call.Error() != ErrorCode::None) {
+                return fault;
+            }
+
+            continue;
+        }
+
         // 엔진 struct 인자는 칸(Prepare가 기본값으로 만든 struct)에 멤버를 경로로 쓴다(12절
         // EI2f5d).
         if (IsEngineStruct(schema.parameters[index].value)) {
@@ -2033,6 +2122,10 @@ sparks::VmFaultKind ScriptHost::WriteFunctionResult(sparks::VmHostCall& call,
 
     if (schema.result.value.kind == ValueKind::Opaque) {
         return sparks::VmFaultKind::None;
+    }
+
+    if (IsTagValue(schema.result.value)) {
+        return WriteTagResult(call, binding, invocation);
     }
 
     if (IsEngineStruct(schema.result.value)) {
@@ -2156,6 +2249,13 @@ Result<void> ScriptHost::BindComputed(const sparks::VmBindRequest& request, Bind
         if (letter == nullptr) {
             return refuse(ErrorCode::Unsupported,
                           "the computed property type has no script value mapping");
+        }
+
+        if (IsTagValue(value)) {
+            const char* why = nullptr;
+            if (auto prepared = PrepareTagValues(why); !prepared) {
+                return refuse(prepared.Error(), why);
+            }
         }
 
         if (IsEngineStruct(value) && !StructLayoutIndex(value.type)) {
@@ -2707,6 +2807,12 @@ sparks::VmFaultKind ScriptHost::WriteZero(sparks::VmHostCall& call,
 
         return call.PutBuffer(0, made.Value()) ? sparks::VmFaultKind::None
                                                : sparks::VmFaultKind::ContractViolation;
+    }
+
+    // 빈 TagSet은 null 버퍼다(Tag의 0 값 — 없음 — 은 아래 Scalar 0이다).
+    if (script_tags::TagValueOf(type) == script_tags::TagValueKind::TagSet) {
+        return call.PutBuffer(0, nullptr) ? sparks::VmFaultKind::None
+                                          : sparks::VmFaultKind::ContractViolation;
     }
 
     if (type.kind == ValueKind::Struct) {
