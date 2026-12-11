@@ -37,6 +37,33 @@ enum class ScriptContextKind : uint8 {
     Count
 };
 
+// host 정의 이벤트 인자의 종류다(Docs/Design/ScriptRuntime/15-EI3f.ko.md 19.14절 f3e-D1): 객체는
+// Ref(서술자 `x` — 죽은 객체는 null로 넘긴다), 엔진 struct 값은 Buf(`st`)다.
+enum class ScriptHostEventArgument : uint8 {
+    Object,
+    Struct
+};
+
+// host 정의 이벤트의 인자 하나다. type은 객체면 그 클래스(기록용), struct면 엔진 struct TypeId다.
+struct ScriptHostEventParameter {
+    ScriptHostEventArgument kind = ScriptHostEventArgument::Object;
+    TypeId type{};
+};
+
+// C++ Event 필드 없이 host가 정의하는 엔진 이벤트다(15장 19.14절 f3e-D1 — 엔진 Actor 물리 이벤트
+// `TriggerEntered` 등). 링크는 엔진 Event 참조의 (주인, 안정 ID)가 같으면 reflection 필드 대신 이
+// 정의로 묶는다. owner는 이벤트를 선언한 엔진 클래스, id는 schema `events`의 ID, name은 로그용
+// 이름, parameters는 인자다(struct 인자는 하나까지).
+//   const ScriptHostEventParameter trigger[] = {{ScriptHostEventArgument::Object, actorType},
+//                                               {ScriptHostEventArgument::Object, primitiveType}};
+//   auto made = runtime.DefineHostEvent({actorType, triggerEnteredId, "TriggerEntered", trigger});
+struct ScriptHostEventDesc {
+    TypeId owner{};
+    Guid id{};
+    StringView name;
+    Span<const ScriptHostEventParameter> parameters;
+};
+
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
 // 묶이고 그 Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든
 // 함수는 Registry 소유 스레드에서만 부른다(SR-D11).
@@ -224,10 +251,34 @@ public:
         uint64 reader = 0;
         uint8 bank = 0;
         uint8 slots = 0;
+        // host 정의 이벤트(15장 19.14절 f3e-D1)면 정의 번호 + 1이다: 그때 field는 정의 ID이고
+        // schema·ops는 비어 있다(C++ 구독이 없다 — 연결은 VM 발행자별 표에만 있다).
+        uint32 hosted = 0;
     };
 
     // 묶음 id(Bind 결과 — 1부터)의 엔진 Event다(없으면 nullptr).
     const EventBinding* EventBindingOf(uint64 id) const noexcept;
+
+    // host 정의 이벤트의 상한이다(정의 수·정의 하나의 인자 수 — 15장 19.14절 f3e-D1).
+    static constexpr usize MaxHostEvents = 64;
+    static constexpr usize MaxHostEventParameters = 8;
+
+    // host 정의 이벤트를 더하고 정의 번호(0부터)를 돌려준다(f3e-D1 —
+    // ScriptRuntime::DefineHostEvent가 모듈 링크 전에 부른다). 실패(원인 Error 로그): 주인·ID가 0,
+    // 같은 ID의 정의, 인자 상한 초과, struct 인자 둘 이상, script 배치가 없는 struct 인자는
+    // InvalidArgument, 정의 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
+    Result<uint32> DefineHostEvent(const ScriptHostEventDesc& desc) noexcept;
+
+    // 정의한 host 이벤트 수다.
+    usize HostEventCount() const noexcept {
+        return hostEvents_.Size();
+    }
+
+    // 정의 번호 event의 인자다(범위 밖이면 빈 목록).
+    Span<const ScriptHostEventParameter> HostEventParameters(uint32 event) const noexcept;
+
+    // 정의 번호 event를 묶은 엔진 Event다(어느 모듈도 묶지 않았거나 범위 밖이면 nullptr).
+    const EventBinding* HostEventBinding(uint32 event) const noexcept;
 
     // 엔진 Event의 VM 정규 key다(빈 경로, 묶음 이름 — 글자는 binding 수명).
     static sparks::VmEventKey EventKeyOf(const EventBinding& binding) noexcept {
@@ -591,6 +642,10 @@ private:
     // 감시 Field 참조(request.changed)의 Changed 원천을 묶는다(18절 e1-D2): out.id의 필드 묶음이
     // 통지 대상이어야 한다(저장 필드는 fieldFlags의 Notify, 계산 속성은 getter Notify). 대상마다
     // 원천 하나(처음 묶은 참조 이름이 정규 key)이고 out.changes·out.eventKey를 채운다.
+    // 엔진 Event 참조를 host 정의 이벤트 event(번호)로 묶는다(15장 19.14절 f3e-D1 — 서술자 대조,
+    // 같은 정의는 묶음 하나).
+    Result<sparks::VmHostBinding> BindHostEvent(const sparks::VmBindRequest& request, usize event,
+                                                StringBuilderBase& reason) noexcept;
     Result<void> BindChanged(const sparks::VmBindRequest& request, uint32 fieldFlags,
                              sparks::VmHostBinding& out, StringBuilderBase& reason) noexcept;
     // 계산 속성 Field 참조를 getter·setter FunctionId로 묶는다(12절 EI2f7 — 모양·형식·서술자 대조).
@@ -789,6 +844,18 @@ private:
     Array<ImageBox> imageBoxes_;
     // 묶은 엔진 Event(13장 d1-D2 — id = 번호 + 1)와 연결 통지를 받을 곳이다.
     Array<UniquePtr<EventBinding>> eventBindings_;
+    // host 정의 이벤트(15장 19.14절 f3e-D1)다. binding은 묶은 엔진 Event id(0이면 아직 없음)다.
+    struct HostEvent {
+        explicit HostEvent(Allocator& allocator) noexcept : name(allocator), parameters(allocator) {
+        }
+
+        TypeId owner{};
+        Guid id{};
+        String name;
+        Array<ScriptHostEventParameter> parameters;
+        uint64 binding = 0;
+    };
+    Array<HostEvent> hostEvents_;
     EventLinkSink eventSink_{};
     EventEmitSink emitSink_ = nullptr;
     void* emitContext_ = nullptr;

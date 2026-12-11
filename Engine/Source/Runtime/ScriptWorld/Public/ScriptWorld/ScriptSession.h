@@ -6,6 +6,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Core/TypeKey.h>
 #include <ScriptRuntime/ScriptRuntime.h>
+#include <ScriptWorld/ActorPhysicsEvents.h>
 
 namespace rocks {
 
@@ -83,6 +84,12 @@ public:
         return modules_.Size();
     }
 
+    // hook 종류에 대응하는 엔진 Actor 물리 이벤트의 host 정의 번호다(15-EI3f 19.14절 f3e-D5 —
+    // BindWorld가 정의한다, ScriptRuntime::EmitHostEvent에 넘긴다). 묶이지 않았으면 의미가 없다.
+    uint32 ActorPhysicsEvent(ScriptPhysicsHook hook) const noexcept {
+        return actorEvents_[static_cast<uint32>(hook)];
+    }
+
     // BindWorld가 runtime에 두는 World 관찰자다(user는 묶인 World). ScriptWorldSubsystem이 관찰자를
     // 자기 것으로 바꿔 WorldService handle을 가로채고 그 밖의 handle을 이 함수로 넘긴다(15-EI3f
     // 19.5절 f2b-D4).
@@ -106,8 +113,12 @@ private:
 
     Allocator* allocator_;
     Array<const sparks::BytecodeModule*> modules_;
+    // Actor 물리 이벤트 넷을 runtime에 정의한다(모듈 등록 전 — f3e-D5).
+    Result<void> DefineActorEvents() noexcept;
+
     UniquePtr<ScriptRuntime> runtime_;
     World* world_ = nullptr;
+    uint32 actorEvents_[actor_physics_events::Count] = {};
 };
 
 } // namespace rocks

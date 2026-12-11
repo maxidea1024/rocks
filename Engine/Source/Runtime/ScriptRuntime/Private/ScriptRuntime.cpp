@@ -132,6 +132,18 @@ uint64 ScriptRuntime::DroppedEngineEvents() const noexcept {
            (eventLinks_ == nullptr ? 0 : eventLinks_->DroppedDeliveries());
 }
 
+Result<uint32> ScriptRuntime::DefineHostEvent(const ScriptHostEventDesc& desc) noexcept {
+    // 링크가 정의를 본다: 이미 링크한 모듈의 참조는 다시 묶지 않는다(19.14절 f3e-D1).
+    if (!modules_.IsEmpty()) {
+        Log::Error(LogScriptRuntime,
+                   "Sparks host event '{Event}' must be defined before any module is added",
+                   desc.name);
+        return Result<uint32>::Failure(ErrorCode::WrongContext);
+    }
+
+    return host_.DefineHostEvent(desc);
+}
+
 Result<const sparks::VmLinkedModule*> ScriptRuntime::AddModule(const sparks::BytecodeModule& module,
                                                                StringBuilderBase& reason) noexcept {
     using Out = Result<const sparks::VmLinkedModule*>;

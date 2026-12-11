@@ -336,7 +336,7 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       scriptClasses_(allocator), mathLeaves_(allocator), structLayouts_(allocator),
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
       imageChildren_(allocator), imageStrings_(allocator), imageBoxes_(allocator),
-      eventBindings_(allocator) {
+      eventBindings_(allocator), hostEvents_(allocator) {
 }
 
 Result<uint64> ScriptHost::ToVm(ObjectHandle handle) const noexcept {
@@ -854,6 +854,15 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
             return refuse(ErrorCode::InvalidArgument, "the engine event has no stable ID");
         }
 
+        // host 정의 이벤트(15장 19.14절 f3e-D1)는 reflection 필드보다 먼저 본다.
+        const TypeId hostOwner = GuidOf(request.owner);
+        const Guid hostId = GuidOf(request.id);
+        for (usize at = 0; at < hostEvents_.Size(); ++at) {
+            if (hostEvents_[at].owner == hostOwner && hostEvents_[at].id == hostId) {
+                return BindHostEvent(request, at, reason);
+            }
+        }
+
         auto owner = types.Acquire(GuidOf(request.owner));
         if (!owner) {
             return refuse(owner.Error(), "no engine class with the owner stable ID");
@@ -1078,18 +1087,152 @@ Result<void> ScriptHost::BindChanged(const sparks::VmBindRequest& request, uint3
     return Result<void>::Success();
 }
 
+Result<sparks::VmHostBinding> ScriptHost::BindHostEvent(const sparks::VmBindRequest& request,
+                                                        usize event,
+                                                        StringBuilderBase& reason) noexcept {
+    using Out = Result<sparks::VmHostBinding>;
+    HostEvent& defined = hostEvents_[event];
+    StringBuilder<DescriptorBytes> expected(*allocator_);
+    expected.Append("x");
+    for (const ScriptHostEventParameter& parameter : defined.parameters) {
+        expected.Append(parameter.kind == ScriptHostEventArgument::Object ? ",x" : ",st");
+    }
+
+    expected.Append(">void"); // 엔진 Event와 같은 모양(발행자 `x`, 결과 없음)
+    if (expected.HasFailed()) {
+        return Out::Failure(expected.Status().Error());
+    }
+
+    if (expected.View() != request.descriptor) {
+        reason.AppendFormat("'{}': descriptor '{}' differs from the host event '{}'", request.name,
+                            request.descriptor, expected.View());
+        return Out::Failure(ErrorCode::InvalidArgument);
+    }
+
+    sparks::VmHostBinding out;
+    if (defined.binding == 0) {
+        auto made = UniquePtr<EventBinding>::TryMake(*allocator_, *allocator_);
+        if (!made) {
+            return Out::Failure(made.Error());
+        }
+
+        EventBinding& binding = *made.Value();
+        binding.ownerId = defined.owner;
+        binding.field = defined.id;
+        binding.hosted = static_cast<uint32>(event + 1);
+        if (!binding.name.TryAssign(request.name)) {
+            return Out::Failure(ErrorCode::OutOfMemory);
+        }
+
+        if (auto pushed = eventBindings_.TryPushBack(Move(made.Value())); !pushed) {
+            return Out::Failure(pushed.Error());
+        }
+
+        defined.binding = eventBindings_.Size();
+    }
+
+    out.id = defined.binding;
+    out.eventKey = EventKeyOf(*eventBindings_[defined.binding - 1]);
+    return Out::Success(out);
+}
+
+Result<uint32> ScriptHost::DefineHostEvent(const ScriptHostEventDesc& desc) noexcept {
+    const auto refuse = [&](const char* why) noexcept {
+        Log::Error(LogScriptHost, "Sparks host event '{Event}' was not defined: {Reason}",
+                   desc.name, why);
+        return Result<uint32>::Failure(ErrorCode::InvalidArgument);
+    };
+
+    if (desc.owner == TypeId{} || desc.id == Guid{}) {
+        return refuse("the owner type or the stable ID is zero");
+    }
+
+    for (const HostEvent& known : hostEvents_) {
+        if (known.id == desc.id) {
+            return refuse("another host event already has this stable ID");
+        }
+    }
+
+    if (desc.parameters.Size() > MaxHostEventParameters) {
+        return refuse("it has more parameters than a host event allows");
+    }
+
+    usize structs = 0;
+    for (const ScriptHostEventParameter& parameter : desc.parameters) {
+        if (parameter.kind != ScriptHostEventArgument::Struct) {
+            continue;
+        }
+
+        ++structs;
+        if (!StructLayoutIndex(parameter.type)) {
+            return refuse("a struct parameter has no script layout");
+        }
+    }
+
+    if (structs > 1) {
+        return refuse("a host event takes at most one struct parameter");
+    }
+
+    if (hostEvents_.Size() >= MaxHostEvents) {
+        Log::Error(LogScriptHost,
+                   "Sparks host event '{Event}' was not defined: the runtime already has {Count} "
+                   "host events",
+                   desc.name, hostEvents_.Size());
+        return Result<uint32>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    HostEvent made(*allocator_);
+    made.owner = desc.owner;
+    made.id = desc.id;
+    if (!made.name.TryAssign(desc.name)) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const ScriptHostEventParameter& parameter : desc.parameters) {
+        if (!made.parameters.TryPushBack(parameter)) {
+            return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    if (auto pushed = hostEvents_.TryPushBack(Move(made)); !pushed) {
+        return Result<uint32>::Failure(pushed.Error());
+    }
+
+    return Result<uint32>::Success(static_cast<uint32>(hostEvents_.Size() - 1));
+}
+
+Span<const ScriptHostEventParameter> ScriptHost::HostEventParameters(uint32 event) const noexcept {
+    return event < hostEvents_.Size() ? hostEvents_[event].parameters.View()
+                                      : Span<const ScriptHostEventParameter>();
+}
+
+const ScriptHost::EventBinding* ScriptHost::HostEventBinding(uint32 event) const noexcept {
+    return event < hostEvents_.Size() ? EventBindingOf(hostEvents_[event].binding) : nullptr;
+}
+
 const ScriptHost::EventBinding* ScriptHost::EventBindingOf(uint64 id) const noexcept {
     return id == 0 || id > eventBindings_.Size() ? nullptr : eventBindings_[id - 1].Get();
 }
 
 Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 binding,
                                           const sparks::VmEventKey&) noexcept {
+    // host 정의 이벤트는 C++ 구독이 없다(연결은 VM 발행자별 표에만 — 19.14절 f3e-D2).
+    if (const EventBinding* event = EventBindingOf(binding);
+        event != nullptr && event->hosted != 0) {
+        return Result<void>::Success();
+    }
+
     return eventSink_.connected == nullptr
                ? Result<void>::Success()
                : eventSink_.connected(eventSink_.context, publisher, binding);
 }
 
 void ScriptHost::OnEventDisconnected(uint64 publisher, uint64 binding) noexcept {
+    if (const EventBinding* event = EventBindingOf(binding);
+        event != nullptr && event->hosted != 0) {
+        return;
+    }
+
     if (eventSink_.disconnected != nullptr) {
         eventSink_.disconnected(eventSink_.context, publisher, binding);
     }
