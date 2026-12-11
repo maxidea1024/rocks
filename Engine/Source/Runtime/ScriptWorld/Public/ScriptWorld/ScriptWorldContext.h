@@ -1,9 +1,12 @@
 #pragma once
 
+#include <Core/Containers/Array.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/Event.h>
 #include <Object/Object.h>
 #include <Object/ObjectRefArray.h>
+#include <Object/ObjectRefs.h>
 #include <ScriptWorld/WorldService.h>
 
 namespace rocks {
@@ -29,16 +32,33 @@ class ROCKS_SCRIPTWORLD_API ScriptWorldContext : public Object {
 
 public:
     explicit ScriptWorldContext(Allocator& allocator) noexcept
-        : gameStarted(allocator), services(allocator) {
+        : gameStarted(allocator), services(allocator), serviceTypes(allocator) {
     }
 
     // World BeginPlay(Actor OnStart 앞)에 한 번 발행한다. 실행 밖 발행이라 Sparks handler는 다음
     // 스크립트 단계(ScriptInput)에 받는다.
     ROCKS_PROPERTY(ScriptAssignable) Event<> gameStarted;
 
-    // 이 World의 WorldService instance다(manifest `services` 순 — ScriptWorldSubsystem이 만들고
-    // 끝낼 때 비운다, 19.5절 f2b-D3·D7). 게임 코드는 바꾸지 않는다.
+    // 이 World의 WorldService instance다(만든 순 — runtime 모듈 순 → 모듈 안 클래스 순,
+    // ScriptWorldSubsystem이 만들고 끝낼 때 비운다, 19.5절 f2b-D3·D7). 게임 코드는 바꾸지 않는다.
     ROCKS_PROPERTY(Transient, ReadOnly) ObjectRefArray<WorldService> services;
+
+    // 이 World의 WorldService instance 중 클래스가 정확히 type인 것이다(19.7절 f2c-D5 — 기반
+    // 클래스로 찾지 않는다). 없으면 null이다. 만드는 동안(Awake·Enable)에는 앞서 만든 service만
+    // 보인다.
+    //
+    // 사용 예(Sparks — 스크립트는 null 아님으로 받는다, ScriptNonNull):
+    //   class Score : WorldService { var Total: int = 0; }
+    //   class Coin : Actor {
+    //       fn Collect() { World.Service<Score>().Total = World.Service<Score>().Total + 1; }
+    //   }
+    // 찾지 못하면 host가 호출을 계약 위반으로 멈춘다(원인 Error 로그).
+    ROCKS_FUNCTION(ScriptCallable, Pure, ScriptNonNull)
+    WeakObjectRef<WorldService> Service(ClassRef<WorldService> type) const noexcept;
+
+    // services와 같은 순서의 instance 클래스 TypeId다(리플렉션 밖 — 문맥 객체는 Registry를 모르므로
+    // ScriptWorldSubsystem이 services와 함께 채우고 비운다). 게임 코드는 바꾸지 않는다.
+    ROCKS_NATIVE() Array<TypeId> serviceTypes;
 };
 
 } // namespace rocks
