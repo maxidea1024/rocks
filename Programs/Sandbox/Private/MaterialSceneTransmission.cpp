@@ -46,11 +46,18 @@ constexpr rocks::uint32 PointShadowFaceCount = 6;
 // 반영 — 두 쪽이 모두 "그림자 없음 → 광학 깊이 0"이나 표본 하한으로 떨어져도 통과하지 않게).
 // directional은 두께 1 cm가 광원 축 그대로라 약 2.2(측정), spot은 fade에 따라 낮아질 수 있어 하한을
 // 낮춘다, point는 두께 0.2 cm × 10에 제곱이 없어 약 1.9다.
-constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0};
-constexpr double MaximumDecodedOpticalDepth[TransmissionCaseCount] = {3.5, 3.5, 4.0};
-// 쓴 깊이가 D16 반올림 경계(코드 + 0.5)에서 이 코드 수 안이면 GPU float 계산이 어느 쪽으로든
-// 반올림할 수 있다고 본다(위치 float 오차는 코드의 1/1000보다 작다 — 여유 10배).
-constexpr double D16RoundingAmbiguity = 0.01;
+constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0, 1.0};
+constexpr double MaximumDecodedOpticalDepth[TransmissionCaseCount] = {3.5, 3.5, 4.0, 4.0};
+// 쓴 깊이의 GPU 불확실성(D16 코드 단위)이다: 하한 D16RoundingAmbiguity, 그리고 그림자 pass가 보간한
+// 위치(카메라 상대 cm)의 하드웨어 상대 오차 HardwarePositionRelativeError를 코드 크기(깊이 범위 /
+// 65535)로 나눈 값 가운데 큰 쪽(상한 0.5 — 한 코드)이다. 쓴 깊이가 반올림 경계(코드 + 0.5)에서 이
+// 안이면 GPU가 어느 쪽으로든 반올림할 수 있다고 본다. point 면은 깊이 범위가 약 400 cm라 한 코드가
+// 약 0.006 cm로, 300 cm 위치의 float 보간 정밀도와 같은 크기다(측정 — 고정 0.05 코드면 point 퇴화
+// 축 경우의 대조 픽셀 2.5%가 D3D12·D3D11·Vulkan 하드웨어에서 한 코드 어긋났다, WARP는 0. 한 코드는
+// 광학 깊이 0.06, 투과 약 6%다). directional은 한 코드가 약 0.15 cm라 하한에 머문다.
+constexpr double D16RoundingAmbiguity = 0.05;
+constexpr double HardwarePositionRelativeError = 1.0 / 131072.0;
+constexpr double MaximumRoundingAmbiguity = 0.5;
 // 축소 위치 golden(리뷰 반영)이다: 비대칭·jitter 원근 투영 값, 큰 NS(cm), 허용(cm).
 constexpr double ShrinkGoldenP00 = 1.3;
 constexpr double ShrinkGoldenP11 = 2.1;
@@ -61,23 +68,35 @@ constexpr double ShrinkGoldenNormalScale = 3.0;
 constexpr double ShrinkGoldenTolerance = 1.0e-9;
 // 공허한 통과 방지: 축소가 위치를 이만큼(cm) 이상 옮긴다(가로 이동은 NS × Vn / P라 NS보다 작다).
 constexpr double ShrinkGoldenMinimumMove = 1.0;
-// 투과 광원(32.6.19절·32.7절)이다: directional 광원 쪽과 색, local 광원의 판 거리(+X)·감쇠 반경,
-// spot 원뿔 안·밖 반각(도).
+// 투과 광원(32.6.19절·32.7절)이다: directional 광원 쪽과 색, local 광원 감쇠 반경, spot 원뿔 안·밖
+// 반각(도). local 광원 자리는 TransmissionLightOffsets다.
 constexpr double TransmissionLightToward[3] = {1.0, 0.15, 0.5};
 constexpr double TransmissionLightColor[3] = {6.0, 5.6, 5.0};
-constexpr double TransmissionLocalDistance = 150.0;
 constexpr float TransmissionLocalRadius = 400.0f;
 constexpr double TransmissionSpotInnerDegrees = 20.0;
 constexpr double TransmissionSpotOuterDegrees = 30.0;
 // 경우마다 판 두께(큐브 메시 local X 배율)다.
-constexpr double TransmissionPlateThickness[TransmissionCaseCount] = {0.01, 0.01, 0.002};
+constexpr double TransmissionPlateThickness[TransmissionCaseCount] = {0.01, 0.01, 0.002, 0.002};
+// 경우마다 판 변 배율과 자리(Place offset)·광원의 판 기준 위치(local 광원 — directional은 쓰지
+// 않는다)다.
+constexpr double TransmissionPlateExtent[TransmissionCaseCount] = {0.6, 1.0, 1.0, 1.0};
+constexpr double TransmissionPlatePositions[TransmissionCaseCount][3] = {
+    {400.0, 0.0, 0.0}, {400.0, 0.0, 0.0}, {400.0, 0.0, 0.0}, {150.0, 0.0, -120.0}};
+// 경우마다 광원 세기 배율이다. point 퇴화 축 경우는 광원이 판 바로 아래이고 카메라가 위에서
+// 비스듬히 봐 전방 산란 위상(ApproximateHG)과 감쇠 mask가 투과를 줄여, 대조 픽셀 모두 보임
+// 하한(8/255) 아래였다(측정).
+constexpr double TransmissionLightScale[TransmissionCaseCount] = {1.0, 1.0, 1.0, 32.0};
+constexpr double TransmissionLightOffsets[TransmissionCaseCount][3] = {
+    {0.0, 0.0, 0.0}, {150.0, 0.0, 0.0}, {150.0, 0.0, 0.0}, {0.0, 0.0, -300.0}};
+// point 퇴화 축 경우에 대체 축 갈래(|d.z| > 한계)를 타는 대조 픽셀 수 하한이다(공허한 통과 방지).
+constexpr rocks::uint32 MinimumAxisParallelPixels = 32;
 // 그림자 atlas 깊이의 최대 정수 값이다(RendererShadowAtlasFormat D16Unorm).
 static_assert(rocks::render::RendererShadowAtlasFormat == rocks::graphics::PixelFormat::D16Unorm,
               "the stored depth reproduction quantizes to the D16 shadow atlas");
 constexpr double ShadowAtlasDepthMaxCode = 65535.0;
 // 경우 이름(출력)이다.
 constexpr const char* TransmissionCaseNames[TransmissionCaseCount] = {"directional", "spot",
-                                                                      "point"};
+                                                                      "point", "point axis"};
 
 rocks::Vec4d Row(const rocks::shader::ShaderFloat4& value) noexcept {
     return rocks::Vec4d(value.x, value.y, value.z, value.w);
@@ -180,6 +199,8 @@ struct Validity {
     // 고른 단과 다음 단 섞기 가중(진단 출력 — directional)이다.
     rocks::uint32 cascade = 0;
     double blend = 0.0;
+    // point 표본 → 광원 방향이 Z축과 거의 평행해 대체 축 갈래를 탔는가(32.7.6절)다.
+    bool axisParallel = false;
 };
 
 // translated world 광선의 첫 교차다. 판의 광원 쪽 면(local +X)이면 그 점과 world 법선을 주고,
@@ -233,7 +254,8 @@ struct ShadowViewReference {
 // 광원 쪽 첫 면의 선형 깊이 + 상수 bias + slope × slope bias). texel 중심 광선은 cascade면 직교
 // 깊이 축, local이면 광원에서 나간다. 첫 면이 판의 광원 쪽 면이 아니면 거짓이다.
 bool WrittenDepth(const TransmissionScene& scene, const ShadowViewReference& view, rocks::int32 x,
-                  rocks::int32 y, double& written, rocks::uint32& blocker) noexcept {
+                  rocks::int32 y, double& written, double& uncertainty,
+                  rocks::uint32& blocker) noexcept {
     const rocks::Vec4d mapping = Row(view.data[ShadowMappingRow]);
     const double atlas = view.data[ShadowExtraRow].x;
     const double u = (x + 0.5) / atlas;
@@ -264,34 +286,48 @@ bool WrittenDepth(const TransmissionScene& scene, const ShadowViewReference& vie
                   NoL
             : maxSlope,
         0.0, maxSlope);
-    written = rocks::math::Clamp(depth + setup.depthBias + slope * setup.slopeBias, 0.0, 1.0);
+    // point 면은 저장 깊이에 bias가 없다(UE — 투영 때 수신 쪽, 32.7.6절).
+    const bool pointFace = setup.kind == rocks::render::ShadowViewKind::PointFace;
+    written = pointFace
+                  ? rocks::math::Clamp(depth, 0.0, 1.0)
+                  : rocks::math::Clamp(depth + setup.depthBias + slope * setup.slopeBias, 0.0, 1.0);
+    const double span = setup.kind == rocks::render::ShadowViewKind::Cascade
+                            ? 2.0 * setup.depthRange
+                            : setup.farZ - setup.nearZ;
+    const double codeCm = span / ShadowAtlasDepthMaxCode;
+    uncertainty = rocks::math::Clamp(point.Length() * HardwarePositionRelativeError / codeCm,
+                                     D16RoundingAmbiguity, MaximumRoundingAmbiguity);
     return true;
 }
 
-// 표본 texel (x, y)의 저장 깊이 범위다(D16 — 쓴 깊이가 반올림 경계 D16RoundingAmbiguity 코드 안이면
-// 두 값). ±TransmissionNeighborTexels 이웃까지 판의 광원 쪽 면이어야 한다.
+// 표본 texel (x, y)의 저장 깊이 범위다(D16 — 쓴 깊이가 반올림 경계에서 GPU 불확실성 안이면 두 값).
+// ±TransmissionNeighborTexels 이웃까지 판의 광원 쪽 면이어야 한다.
 bool StoredDepthRange(const TransmissionScene& scene, const ShadowViewReference& view,
                       rocks::int32 x, rocks::int32 y, double& low, double& high,
                       Validity& validity) noexcept {
     double written = 1.0;
+    double uncertainty = D16RoundingAmbiguity;
     for (rocks::int32 dy = -TransmissionNeighborTexels; dy <= TransmissionNeighborTexels; ++dy) {
         for (rocks::int32 dx = -TransmissionNeighborTexels; dx <= TransmissionNeighborTexels;
              ++dx) {
             double neighbor = 0.0;
-            if (!WrittenDepth(scene, view, x + dx, y + dy, neighbor, validity.blocker)) {
+            double neighborUncertainty = 0.0;
+            if (!WrittenDepth(scene, view, x + dx, y + dy, neighbor, neighborUncertainty,
+                              validity.blocker)) {
                 validity.valid = false;
                 return false;
             }
 
             if (dx == 0 && dy == 0) {
                 written = neighbor;
+                uncertainty = neighborUncertainty;
             }
         }
     }
 
     const double code = written * ShadowAtlasDepthMaxCode;
     const double lower = rocks::math::Floor(code);
-    const bool ambiguous = rocks::math::Abs(code - lower - 0.5) < D16RoundingAmbiguity;
+    const bool ambiguous = rocks::math::Abs(code - lower - 0.5) < uncertainty;
     const double nearest = rocks::math::Floor(code + 0.5);
     low = (ambiguous ? lower : nearest) / ShadowAtlasDepthMaxCode;
     high = (ambiguous ? lower + 1.0 : nearest) / ShadowAtlasDepthMaxCode;
@@ -386,10 +422,18 @@ EncodedRange PointOpticalDepth(const TransmissionScene& scene, const ShadowViewR
     const rocks::Vec3d toLight = lightPosition - position;
     const double distance = toLight.Length();
     const ShadowViewReference& center = views[PointShadowFace(toLight * -1.0)];
-    if (!(distance * invRadius < 1.0) || !(distance > 0.0) ||
-        !(center.data[ShadowParametersRow].w > 0.0f)) {
+    if (!(distance * invRadius < 1.0)) {
+        // UE처럼 반경 밖은 od 1이다(부호화 0.8 — 32.7.6절).
+        const double outside = 1.0 - 1.0 / rocks::render::SubsurfaceMaxTransmissionProfileDistance;
+        return EncodedRange{outside, outside};
+    }
+
+    if (!(distance > 0.0) || !(center.data[ShadowParametersRow].w > 0.0f)) {
         return EncodedRange{};
     }
+
+    validity.axisParallel =
+        rocks::math::Abs(toLight.z / distance) > rocks::render::SubsurfacePointAxisParallelLimit;
 
     const rocks::Vec3d d = toLight / distance;
     const rocks::Vec3d biased = position - normal * normalScale;
@@ -415,6 +459,11 @@ EncodedRange PointOpticalDepth(const TransmissionScene& scene, const ShadowViewR
         const rocks::Vec3d direction =
             (d + side * (disk[0] * invResolution) + up * (disk[1] * invResolution)) * -1.0;
         const ShadowViewReference& view = views[PointShadowFace(direction)];
+        // 배치되지 않은 면의 표본은 od 0이다(셰이더와 같다 — 32.7.6절).
+        if (!(view.data[ShadowParametersRow].w > 0.0f)) {
+            continue;
+        }
+
         const rocks::Mat4d toClip = rocks::Mat4d::FromRows(Row(view.data[0]), Row(view.data[1]),
                                                            Row(view.data[2]), Row(view.data[3]));
         const rocks::Vec4d clip =
@@ -654,6 +703,8 @@ struct ViewTally {
     rocks::uint32 outOfBand = 0;
     // D16 반올림 경계에 걸려 두 끝이 다른 대조 픽셀 수다(진단 출력).
     rocks::uint32 ambiguous = 0;
+    // point 대체 축 갈래(|d.z| > 한계)를 탄 대조 픽셀 수다.
+    rocks::uint32 axisParallel = 0;
     // 대조 픽셀 해독 광학 깊이의 최소·최대(진단 출력)다.
     double minimumOpticalDepth = 1e300;
     double maximumOpticalDepth = -1e300;
@@ -819,6 +870,7 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                 }
 
                 tally.ambiguous += encoded.low != encoded.high ? 1u : 0u;
+                tally.axisParallel += validity.axisParallel ? 1u : 0u;
                 tally.minimumOpticalDepth =
                     rocks::math::Min(tally.minimumOpticalDepth, decodedSmall);
                 tally.maximumOpticalDepth =
@@ -905,6 +957,10 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                label, name, off.minimumOpticalDepth, off.maximumOpticalDepth,
                MinimumDecodedOpticalDepth[caseIndex], MaximumDecodedOpticalDepth[caseIndex],
                off.ambiguous);
+        if (caseIndex == TransmissionCasePointAxis) {
+            printf("    %s scene I %s transmission: %u px on the axis-parallel fallback\n", label,
+                   name, off.axisParallel);
+        }
     }
 
     check(forwardCompared >= MinimumTransmissionPixels,
@@ -922,6 +978,10 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
               "scene I Deferred transmission matches the CPU optical depth reference");
         check(tally.outOfBand == 0,
               "scene I transmission optical depth of the plate stays in the expected band");
+        if (caseIndex == TransmissionCasePointAxis) {
+            check(tally.axisParallel >= MinimumAxisParallelPixels,
+                  "scene I point transmission exercises the axis-parallel fallback");
+        }
     }
 
     check(recombine.mismatches == 0,
@@ -969,6 +1029,19 @@ void CheckSubsurfaceShrunkPositionGolden(ShadingModelSceneCheck check) noexcept 
           "the shrunk transmission position matches UE's screen-position reconstruction");
 }
 
+double SubsurfaceTransmissionPlateExtent(rocks::uint32 transmissionCase) noexcept {
+    return TransmissionPlateExtent[transmissionCase < TransmissionCaseCount
+                                       ? transmissionCase
+                                       : TransmissionCaseDirectional];
+}
+
+rocks::Vec3d SubsurfaceTransmissionPlatePosition(rocks::uint32 transmissionCase) noexcept {
+    const double* position = TransmissionPlatePositions[transmissionCase < TransmissionCaseCount
+                                                            ? transmissionCase
+                                                            : TransmissionCaseDirectional];
+    return rocks::Vec3d(position[0], position[1], position[2]);
+}
+
 double SubsurfaceTransmissionPlateThickness(rocks::uint32 transmissionCase) noexcept {
     return TransmissionPlateThickness[transmissionCase < TransmissionCaseCount
                                           ? transmissionCase
@@ -977,6 +1050,11 @@ double SubsurfaceTransmissionPlateThickness(rocks::uint32 transmissionCase) noex
 
 rocks::Rotator<double>
 SubsurfaceTransmissionPlateRotation(rocks::uint32 transmissionCase) noexcept {
+    if (transmissionCase == TransmissionCasePointAxis) {
+        // local +X(두께 축)가 −Z다(윗면이 카메라, 아랫면이 광원 쪽).
+        return rocks::math::ToOrientationRotator(rocks::Vec3d(0.0, 0.0, -1.0));
+    }
+
     if (transmissionCase != TransmissionCaseDirectional) {
         return rocks::Rotator<double>(0.0, 0.0, 0.0);
     }
@@ -1005,14 +1083,23 @@ rocks::render::RenderLightDesc SubsurfaceTransmissionLight(rocks::uint32 transmi
         return desc;
     }
 
-    // 광원은 판 +X 쪽이다(direction은 광원 쪽 — spot 축은 −X).
+    // 광원은 판 +X 쪽(point 퇴화 축은 −Z 쪽)이다(direction은 광원 쪽 — spot 축은 −X).
+    const double* offset =
+        TransmissionLightOffsets[transmissionCase < TransmissionCaseCount ? transmissionCase
+                                                                          : TransmissionCasePoint];
+    const rocks::Vec3d toLight(offset[0], offset[1], offset[2]);
+    const double distance = toLight.Length();
     desc.kind = transmissionCase == TransmissionCaseSpot ? rocks::render::RenderLightKind::Spot
                                                          : rocks::render::RenderLightKind::Point;
-    desc.position = plateWorldPosition + rocks::Vec3d(TransmissionLocalDistance, 0.0, 0.0);
-    desc.direction = rocks::Vec3d(1.0, 0.0, 0.0);
-    desc.tangent = up;
+    desc.position = plateWorldPosition + toLight;
+    desc.direction = toLight / distance;
+    desc.tangent = rocks::math::Abs(desc.direction.z) > 0.5 ? rocks::Vec3d(1.0, 0.0, 0.0) : up;
     desc.attenuationRadius = TransmissionLocalRadius;
-    desc.color = color * (TransmissionLocalDistance * TransmissionLocalDistance + 1.0);
+    desc.color =
+        color *
+        ((distance * distance + 1.0) *
+         TransmissionLightScale[transmissionCase < TransmissionCaseCount ? transmissionCase
+                                                                         : TransmissionCasePoint]);
     if (transmissionCase == TransmissionCaseSpot) {
         const double cosInner =
             rocks::math::Cos(rocks::math::DegreesToRadians(TransmissionSpotInnerDegrees));
@@ -1020,12 +1107,6 @@ rocks::render::RenderLightDesc SubsurfaceTransmissionLight(rocks::uint32 transmi
             rocks::math::Cos(rocks::math::DegreesToRadians(TransmissionSpotOuterDegrees));
         desc.cosOuterCone = static_cast<float>(cosOuter);
         desc.invCosConeDifference = static_cast<float>(1.0 / (cosInner - cosOuter));
-    } else {
-        // UE point 광학 깊이는 수신 깊이에 bias를 더하지 않는데(TransmissionThickness.ush DepthBias
-        // 0) 저장 깊이에는 local bias(cm로 약 1536 / 안쪽 해상도 — 수 cm)가 들어가, 0.2 cm 판
-        // 두께가 모두 먹혀 표본 광학 깊이가 하한(0.4)에 걸렸다(측정 — UE 식 그대로의 결과). 사용자
-        // bias를 0으로 둔다(32.7.3절).
-        desc.shadowBias = 0.0f;
     }
 
     return desc;

@@ -820,14 +820,17 @@ float ShadowViewOpticalDepth(uint base, ForwardLight light, ForwardProfileTransm
 // point 광원의 부호화 광학 깊이다(UE CalculateEncodedOpticalDepth 점광원판 — TransmissionThickness.ush:171–223,
 // 32.7절 RS9b2c2). 편향 위치(광원 상대 − N × NS)의 중심 면 축 거리 × invRadius가 수신 깊이이고, 표본 5개
 // (DiscSamples5 × 1/면 해상도 — 칸 7 x)는 방향마다 면을 다시 골라 저장 깊이를 point Load해 축 거리 × invRadius로
-// 되돌린다. 소광 = ExtinctionScale × 10 / invRadius, NoL = saturate(−L·N), 제곱·fade 없음. 반경 밖·배치되지 않은
-// 면은 1(od 0)이다.
+// 되돌린다. 소광 = ExtinctionScale × 10 / invRadius, NoL = saturate(−L·N), 제곱·fade 없음. 반경 밖은 UE처럼 od
+// 1(TransmissionThickness.ush:177 — 광원 mask가 0이라 결과는 같다), 중심 면이 배치되지 않았으면 1(od 0 — 그림자
+// 없음), 다시 고른 표본 면이 배치되지 않았으면 그 표본은 od 0이다(32.7.6절 — int(NaN) Load를 막는다).
 float PointLightOpticalDepth(ForwardLight light, float3 P, float3 N, ForwardProfileTransmission transmission) {
     const float3 toLight = light.position - P;
     const float distance = length(toLight);
     float encoded = 1.0;
     const uint centerBase = light.shadowFirst + PointShadowFace(-toLight) * ShadowViewFloat4Count;
-    if (distance * light.invRadius < 1.0 && distance > 0.0 && DIRECT_LIGHTING_LIGHT_DATA[centerBase + 6u].w > 0.0) {
+    if (!(distance * light.invRadius < 1.0)) {
+        encoded = 1.0 - 1.0 / SubsurfaceMaxTransmissionProfileDistance;
+    } else if (distance > 0.0 && DIRECT_LIGHTING_LIGHT_DATA[centerBase + 6u].w > 0.0) {
         const float3 d = toLight / distance;
         const float3 biased = light.position - toLight - N * transmission.normalScale;
         const float4x4 centerToClip =
@@ -853,6 +856,10 @@ float PointLightOpticalDepth(ForwardLight light, float3 P, float3 N, ForwardProf
                          DIRECT_LIGHTING_LIGHT_DATA[base + 2u], DIRECT_LIGHTING_LIGHT_DATA[base + 3u]);
             const float4 clip = mul(float4(light.position + direction, 1.0), toClip);
             const float4 parameters = DIRECT_LIGHTING_LIGHT_DATA[base + 6u];
+            if (!(parameters.w > 0.0)) {
+                continue;
+            }
+
             const float4 mapping = DIRECT_LIGHTING_LIGHT_DATA[base + 4u];
             const float4 bounds = DIRECT_LIGHTING_LIGHT_DATA[base + 5u];
             const float4 extra = DIRECT_LIGHTING_LIGHT_DATA[base + 8u];
@@ -887,7 +894,18 @@ float2 ShadowViewPcfVisibility(uint base, float3 P, ForwardLight light, float No
     const float4 clip = mul(float4(P, 1.0), toClip);
     // 저장 깊이와 같은 선형 깊이다(directional은 근평면 pancaking과 같게 0 아래는 0 — SSS는 자르지 않는다).
     const float unclampedDepth = parameters.x > 0.5 ? clip.z : (clip.w - parameters.y) * parameters.z;
-    const float linearDepth = parameters.x > 0.5 ? max(clip.z, 0.0) : unclampedDepth;
+    float linearDepth = parameters.x > 0.5 ? max(clip.z, 0.0) : unclampedDepth;
+    const float4 faceBias = DIRECT_LIGHTING_LIGHT_DATA[base + 7u];
+    if (parameters.x < 0.5 && faceBias.w > 0.5) {
+        // point 면은 bias를 수신 쪽에 건다(UE CubemapHardwarePCF — 32.7.6절): reversed-Z 장치 깊이에
+        // B / w(B = depth bias + (1 − NoL) × slope bias)를 더한 것은 거리 w' = w × C / (C + B)다
+        // (C = near × far / (far − near)).
+        const float nearZ = parameters.y;
+        const float farZ = nearZ + 1.0 / parameters.z;
+        const float c = nearZ * farZ * parameters.z;
+        const float bias = faceBias.y + (1.0 - NoL) * faceBias.z;
+        linearDepth = (clip.w * c / (c + bias) - nearZ) * parameters.z;
+    }
     if (!(clip.w > 0.0)) {
         return float2(1.0, 1.0);
     }

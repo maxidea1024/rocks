@@ -40,6 +40,7 @@ Result<void> TransformRowValue::Initialize(TransformRow row,
     }
 
     row_ = row;
+    constrainScale_ = options.constrainScale;
     SharedPtr<Element> input;
     if (row == TransformRow::Rotation) {
         auto rotator =
@@ -176,7 +177,7 @@ void TransformRowValue::WireVector() noexcept {
             dragging_ = false;
             dragEnd_.ExecuteIfBound(component, value);
         }));
-    if (row_ != TransformRow::Scale) {
+    if (row_ != TransformRow::Scale || !constrainScale_) {
         return;
     }
 

@@ -70,6 +70,10 @@ constexpr char FailureFolder[] = "out/MaterialCorpusFailures";
 // 노드 모음에 들어가야 하는 최소 노드 수다(측정 192(2026-11-28)에서 작은 여유를 뺀 회귀 하한
 // — 7.8절).
 constexpr usize MaterialCompileCorpusMinimumNodes = 185;
+// noise 시스템 텍스처 선언을 빼는 시험 pass 정의와 LUT 손 모음 이름, 그 판이 낼 #error 문구다.
+constexpr char OmitNoiseTexturesDefine[] = "MATERIAL_TEST_OMIT_NOISE_TEXTURES";
+constexpr StringView NoiseHandMaterial = "Noise";
+constexpr StringView NoiseTexturesErrorText = "supplies the view without them";
 // 형식마다 진단을 찍는 실패 job 수다.
 constexpr usize FailureReportLimit = 8;
 // sink 하나가 받는 출력 수 상한이다(Operator 연산 전부를 받는다).
@@ -746,7 +750,8 @@ bool BuildCustom(GraphFixture& fixture, StringView, Guid&, bool&, const void*) n
     return true;
 }
 
-// Noise ALU 함수 셋 × quality 1–4, Double 위치(입력 없음 — 절대 world 위치), VectorNoise 다섯이다.
+// Noise ALU 함수 셋 × quality 1–4, LUT 함수 셋(타일링 둘 — 6.13절 MS2f3), Double 위치(입력 없음 —
+// 절대 world 위치), VectorNoise 다섯이다.
 bool BuildNoise(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSink,
                 const void*) noexcept {
     TranslatorEnv& env = fixture.env;
@@ -760,6 +765,19 @@ bool BuildNoise(GraphFixture& fixture, StringView code, Guid& sink, bool& hasSin
             properties.noiseFunction = function;
             properties.quality = quality;
             properties.tiling = quality == 2;
+            const Guid noise = fixture.Add("Material.Noise", env.Save(properties));
+            fixture.Connect(probes.Add(3), "Result", noise, "Position");
+            (void)outputs.Add(fixture, noise, "Result", MaterialPinType::Float1);
+        }
+    }
+
+    const NoiseFunction textures[] = {NoiseFunction::SimplexTex, NoiseFunction::GradientTex,
+                                      NoiseFunction::GradientTex3D};
+    for (NoiseFunction function : textures) {
+        for (bool tiling : {false, true}) {
+            NoiseProperties properties;
+            properties.noiseFunction = function;
+            properties.tiling = tiling;
             const Guid noise = fixture.Add("Material.Noise", env.Save(properties));
             fixture.Connect(probes.Add(3), "Result", noise, "Position");
             (void)outputs.Add(fixture, noise, "Result", MaterialPinType::Float1);
@@ -951,12 +969,17 @@ enum class SupplyPermutation : uint8 {
     // 공급 표지 없음(UE 기본값 경로 — 경고 허용).
     None = 0,
     // 공급 표지 전부(경고는 오류).
-    All = 1
+    All = 1,
+    // 공급 표지 전부에서 noise 시스템 텍스처만 뺀 판이다(LUT 머티리얼은 #error로 실패해야 한다 —
+    // 6.13절 MS2f3, view만 공급하는 pass).
+    AllWithoutNoiseTextures = 2
 };
 
 StringView PermutationName(SupplyPermutation permutation) noexcept {
     return permutation == SupplyPermutation::All ? StringView("supply-all")
-                                                 : StringView("supply-none");
+           : permutation == SupplyPermutation::AllWithoutNoiseTextures
+               ? StringView("supply-all-without-noise-textures")
+               : StringView("supply-none");
 }
 
 // 실패 원문 폴더 경로다(작업 디렉터리 기준 — 넘치면 false).
@@ -1177,6 +1200,15 @@ TEST(MaterialShaders_CompileCorpus) {
         REQUIRE(supplyAll.TryPushBack(shader::ShaderDefine{define.View(), "1"}));
     }
 
+    // view만 공급하는 pass 흉내(noise 시스템 텍스처 선언 없음)다.
+    Array<shader::ShaderDefine> supplyWithoutNoise(env.allocator);
+    for (const shader::ShaderDefine& define : supplyAll) {
+        REQUIRE(supplyWithoutNoise.TryPushBack(define));
+    }
+
+    REQUIRE(supplyWithoutNoise.TryPushBack(
+        shader::ShaderDefine{StringView(OmitNoiseTexturesDefine), "1"}));
+
     // 컴파일이다(워커·도구 저장소가 없으면 SKIP).
     char worker[manager_test::ManagerPathBytes];
     if (!manager_test::WorkerExecutable(worker)) {
@@ -1230,11 +1262,17 @@ TEST(MaterialShaders_CompileCorpus) {
         REQUIRE(formatBegins.TryPushBack(jobs.Size()));
         for (usize index = 0; index < corpus.materials.Size(); ++index) {
             const CorpusMaterial& material = *corpus.materials[index];
-            for (SupplyPermutation permutation :
-                 {SupplyPermutation::None, SupplyPermutation::All}) {
-                const bool all = permutation == SupplyPermutation::All;
+            for (SupplyPermutation permutation : {SupplyPermutation::None, SupplyPermutation::All,
+                                                  SupplyPermutation::AllWithoutNoiseTextures}) {
+                const bool omitted = permutation == SupplyPermutation::AllWithoutNoiseTextures;
+                // 텍스처를 뺀 판은 LUT 손 모음의 픽셀 엔트리만이다.
+                if (omitted && material.name.View() != NoiseHandMaterial) {
+                    continue;
+                }
+
+                const bool all = permutation != SupplyPermutation::None;
                 for (bool vertex : {false, true}) {
-                    if (vertex && !material.vertex) {
+                    if (vertex && (!material.vertex || omitted)) {
                         continue;
                     }
 
@@ -1243,7 +1281,9 @@ TEST(MaterialShaders_CompileCorpus) {
                     job.entryPath = StringView(PassEntry);
                     job.entryPoint = vertex ? StringView(VertexEntry) : StringView(PixelEntry);
                     job.stage = vertex ? shader::ShaderStageVertex : shader::ShaderStagePixel;
-                    job.defines = all ? supplyAll.View() : Span<const shader::ShaderDefine>();
+                    job.defines = omitted ? supplyWithoutNoise.View()
+                                  : all   ? supplyAll.View()
+                                          : Span<const shader::ShaderDefine>();
                     job.options = shader::DefaultShaderCompileOptions(snapshot->definition);
                     // 공급 없음은 머티리얼 job 정책대로 경고를 오류로 하지 않는다(MD15 0 기본값의
                     // 상수 접기 — 7.8절 판정). 공급 전부는 기본(경고는 오류 — 생성기 경고를
@@ -1293,10 +1333,32 @@ TEST(MaterialShaders_CompileCorpus) {
         usize compiled = 0;
         usize skipped = 0;
         usize warned = 0;
+        usize refused = 0;
         const char* reason = "";
         usize reported = 0;
         for (usize index = begin; index < end; ++index) {
             const shader::ShaderCompileJobResult& result = results[index];
+            if (permutations[index] == SupplyPermutation::AllWithoutNoiseTextures &&
+                !IsHostUnsupported(result)) {
+                // view만 공급하는 pass에서 LUT 머티리얼은 #error로 실패해야 한다(조용히 0이
+                // 아니다).
+                const StringView diagnostics(result.diagnostics.Data(),
+                                             result.diagnostics.ByteCount());
+                const bool rejected =
+                    result.status != shader::ShaderCompileStatus::Success &&
+                    diagnostics.Contains(NoiseTexturesErrorText, StringComparison::CaseSensitive);
+                if (!rejected) {
+                    fprintf(stderr, "%.*s Noise without noise textures: %s\n%.*s\n",
+                            static_cast<int>(id.ByteCount()), id.Data(),
+                            shader::ShaderCompileStatusName(result.status),
+                            static_cast<int>(diagnostics.ByteCount()), diagnostics.Data());
+                }
+
+                CHECK(rejected);
+                ++refused;
+                continue;
+            }
+
             if (result.status == shader::ShaderCompileStatus::Success) {
                 ++compiled;
                 // 경고는 진단으로 남는다(공급 없음 — 캐시 적중 job은 비어 있다).
@@ -1331,7 +1393,9 @@ TEST(MaterialShaders_CompileCorpus) {
             CHECK(result.status == shader::ShaderCompileStatus::Success);
         }
 
-        if (skipped == end - begin) {
+        // 텍스처를 뺀 판은 전처리 #error라 만들 수 없는 형식에서도 먼저 거부된다(SKIP 판정에서
+        // 뺀다).
+        if (skipped != 0 && skipped + refused == end - begin) {
             printf("[SKIP] MaterialShaders_CompileCorpus %.*s: this host cannot build the format "
                    "(%s)\n",
                    static_cast<int>(id.ByteCount()), id.Data(), reason);
@@ -1354,8 +1418,10 @@ TEST(MaterialShaders_CompileCorpus) {
         }
 
         CHECK(skipped == 0);
-        printf("  MaterialShaders_CompileCorpus %.*s: %zu jobs compiled, %zu with warnings\n",
-               static_cast<int>(id.ByteCount()), id.Data(), compiled, warned);
+        CHECK(refused == 1);
+        printf("  MaterialShaders_CompileCorpus %.*s: %zu jobs compiled, %zu with warnings, %zu "
+               "refused as expected\n",
+               static_cast<int>(id.ByteCount()), id.Data(), compiled, warned, refused);
     }
 }
 

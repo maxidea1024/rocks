@@ -2379,6 +2379,23 @@ Result<void> SourceWriter::Run() noexcept {
         return defined;
     }
 
+    // 결과에서 닿는 Noise 호출이 LUT 함수를 쓰는가다(6.13절 MS2f3 — view만 공급하고 noise 시스템
+    // 텍스처가 없는 pass를 MaterialCommon.rsh가 #error로 막는다). reached_는 CheckSupported가
+    // 채웠다.
+    bool noiseTextures = false;
+    const Span<const IrValue> values = module_.Values();
+    for (usize index = 0; index < values.Size(); ++index) {
+        const IrValue& value = values[index];
+        noiseTextures =
+            noiseTextures || (reached_[index] && value.op == IrOp::Library &&
+                              value.immediate[0] == static_cast<uint64>(IrLibraryFunction::Noise) &&
+                              IrLibraryNoiseReadsTextures(value.immediate[1]));
+    }
+
+    if (auto defined = Flag("MATERIAL_USES_NOISE_TEXTURES", noiseTextures); !defined) {
+        return defined;
+    }
+
     // decal이 쓰는 속성과 Surface의 DBuffer 응답이다(Renderer 30.5절 개정 133 — traits와 같은 값:
     // 쓰는 영역 밖은 0).
     const uint8 decalWrites =

@@ -1006,8 +1006,12 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
                           code == AssetDiagnosticCode::PrefabOverrideNeedsReview ||
                           code == AssetDiagnosticCode::PrefabAddedNodeParentMissing;
     // 같은 묶음이 적용하지 못한 항목 표다(16.6절 — 수집이 옮긴다). 자손 추가 노드·검토 노드의
-    // 자손은 저마다 진단을 받으므로 같은 항목이 두 번 올 수 있다(표는 집합).
-    if (rejected) {
+    // 자손은 저마다 진단을 받으므로 같은 항목이 두 번 올 수 있다(표는 집합). 노드를 만든 추가
+    // 항목의 Record 실패(사라진 필드·형식 불일치)는 넣지 않는다 — 노드가 있어 수집이 그 노드를
+    // 다시 찍으므로 옮길 항목이 아니다(실패한 멤버는 잃는다, 16.13절 결정).
+    const bool createdAdded = entry.kind == PrefabOverrideEntryKind::Added &&
+                              entry.index < added_.Size() && !added_[entry.index].IsNull();
+    if (rejected && !createdAdded) {
         const PrefabOverrideEntryRef ref{entry.kind, entry.index};
         usize at = unapplied_.Size();
         while (at > 0 && ref < unapplied_[at - 1]) {

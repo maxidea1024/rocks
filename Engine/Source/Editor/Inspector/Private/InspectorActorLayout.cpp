@@ -22,7 +22,9 @@ constexpr StringView ActorRelativeTransformField = "relativeTransform";
 constexpr InspectorSectionRow ActorTransformRows[] = {
     {.member = "translation", .name = {"Strata.Inspector", "Transform.Location", "Location"}},
     {.member = "rotation", .name = {"Strata.Inspector", "Transform.Rotation", "Rotation"}},
-    {.member = "scale", .name = {"Strata.Inspector", "Transform.Scale", "Scale"}},
+    {.member = "scale",
+     .name = {"Strata.Inspector", "Transform.Scale", "Scale"},
+     .keepsRatio = true},
 };
 
 Result<void> LayoutActorTransform(InspectorLayoutBuilder& layout) noexcept {

@@ -1,5 +1,4 @@
 #include <MaterialCompiler/MaterialIrLibrary.h>
-#include <MaterialSchema/MaterialPrerequisite.h>
 #include <MaterialSchema/Nodes/Noise/NoiseNodeEnums.h>
 #include <Platform/Memory.h>
 
@@ -8,7 +7,9 @@
 #include "PositionTransforms.h"
 
 // Noise·VectorNoise lowering이다(Docs/Design/MaterialSystem 6.13절 MS2f3). 결과는 IR Library 호출
-// 하나다 (생성 원문 MaterialExpressionNoise·MaterialExpressionVectorNoise — MaterialNoise.rsh).
+// 하나다 (생성 원문 MaterialExpressionNoise·MaterialExpressionVectorNoise — MaterialNoise.rsh). LUT
+// 함수(SimplexTex·GradientTex·GradientTex3D)도 같은 호출이고, noise 시스템 텍스처는 pass 공급이
+// 낸다(생성 정의 MATERIAL_USES_NOISE_TEXTURES — 7.3절).
 namespace rocks::material::detail {
 
 namespace {
@@ -81,6 +82,10 @@ Result<IrValueId> NoisePosition(LoweringContext& context, int64 origin, bool wid
 
 // Noise다(UE MaterialExpressionNoise.cpp:109–134, HLSLMaterialTranslator.cpp:11968–12016).
 Result<void> LowerNoise(LoweringContext& context) noexcept {
+    static_assert(static_cast<uint64>(NoiseFunction::SimplexTex) == 0 &&
+                      static_cast<uint64>(NoiseFunction::GradientTex3D) ==
+                          IrLibraryNoiseLastTextureFunction,
+                  "Noise LUT functions must be the leading function numbers");
     int64 origin = 0;
     float scale = NoiseDefaultScale;
     int64 quality = NoiseDefaultQuality;
@@ -116,20 +121,6 @@ Result<void> LowerNoise(LoweringContext& context) noexcept {
     take(context.ReadInteger("repeatSize", repeatSize, repeatSize));
     if (!failure || !readable) {
         return failure;
-    }
-
-    if (function == static_cast<int64>(NoiseFunction::SimplexTex) ||
-        function == static_cast<int64>(NoiseFunction::GradientTex) ||
-        function == static_cast<int64>(NoiseFunction::GradientTex3D)) {
-        // TODO(MPQ-NoiseTexture): 렌더러 noise 시스템 텍스처가 생기면 LUT 함수를 번역한다.
-        auto pending = context.Builder().Pending(
-            IrFloat(1), IrPendingKind::PrerequisiteMissing,
-            static_cast<uint8>(MaterialPrerequisite::NoiseTexture), context.Node().id);
-        if (!pending) {
-            return Result<void>::Failure(pending.Error());
-        }
-
-        return context.Output("Result", pending.Value());
     }
 
     auto position = NoisePosition(context, origin, true);

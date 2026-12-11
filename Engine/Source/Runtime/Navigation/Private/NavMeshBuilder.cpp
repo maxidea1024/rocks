@@ -1419,30 +1419,37 @@ Result<void> NavMeshBuilder::BoundsChangedTiles(const NavMesh& navMesh,
         return listed;
     }
 
-    // 바뀐 상자(한쪽 목록에만 있음)와 남은 상자(두 목록 모두)의 넓힌 거르기 상자다.
+    // 바뀐 상자(한쪽 목록에만 있음)와 새 경계의 넓힌 거르기 상자다(이전 경계의 것은
+    // plan.filterBounds).
     Array<float> changed(NavigationAllocator());
-    Array<float> kept(NavigationAllocator());
+    Array<float> nextFilters(NavigationAllocator());
     const usize filterFloats =
         (previousBounds.Size() + bounds.Size()) * navigation::NavFilterBoxFloats;
-    if (!changed.TryReserve(filterFloats) || !kept.TryReserve(filterFloats) ||
+    if (!changed.TryReserve(filterFloats) ||
+        !nextFilters.TryReserve(bounds.Size() * navigation::NavFilterBoxFloats) ||
         !out.TryReserve(out.Size() + previous.Size() + next.Size())) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
     const double filterMargin = FilterMargin(plan);
     for (const Box<double>& box : previousBounds) {
-        AppendFilterBox(box, TilesOf(box, origin, tileWidth), origin, filterMargin,
-                        ContainsBox(bounds, box) ? kept : changed);
-    }
-
-    for (const Box<double>& box : bounds) {
-        if (!ContainsBox(previousBounds, box)) {
+        if (!ContainsBox(bounds, box)) {
             AppendFilterBox(box, TilesOf(box, origin, tileWidth), origin, filterMargin, changed);
         }
     }
 
+    for (const Box<double>& box : bounds) {
+        const NavBoundsTiles range = TilesOf(box, origin, tileWidth);
+        AppendFilterBox(box, range, origin, filterMargin, nextFilters);
+        if (!ContainsBox(previousBounds, box)) {
+            AppendFilterBox(box, range, origin, filterMargin, changed);
+        }
+    }
+
     // 두 tile 목록((y, x) 순)을 함께 걷는다. 한쪽에만 있으면 새로 짓거나 지우고, 둘 다 있으면
-    // 거르기 결과가 달라질 수 있을 때만 다시 짓는다.
+    // 거르기 결과가 달라질 수 있을 때만 다시 짓는다: 바뀐 상자가 닿고, 이전·새 경계 모두에서 그
+    // 범위 전체를 덮는 상자가 있지는 않을 때다(덮으면 거르기가 앞뒤 모두 아무것도 지우지 않는다 —
+    // 경계 하나를 옮기거나 키울 때 안쪽 tile, 재확인 L1).
     usize i = 0;
     usize j = 0;
     while (i < previous.Size() || j < next.Size()) {
@@ -1456,7 +1463,9 @@ Result<void> NavMeshBuilder::BoundsChangedTiles(const NavMesh& navMesh,
             float bmin[3];
             float bmax[3];
             TileRecastBounds(tile.tx, tile.ty, plan, bmin, bmax);
-            rebuild = !AnyFilterCovers(kept, bmin, bmax) && AnyFilterTouches(changed, bmin, bmax);
+            rebuild = AnyFilterTouches(changed, bmin, bmax) &&
+                      !(AnyFilterCovers(plan.filterBounds, bmin, bmax) &&
+                        AnyFilterCovers(nextFilters, bmin, bmax));
         }
 
         if (rebuild) {
