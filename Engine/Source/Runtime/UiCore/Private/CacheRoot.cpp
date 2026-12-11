@@ -42,6 +42,17 @@ void CacheRoot::SetFrameTime(const FrameTime& time) noexcept {
     assembled_.SetFrameTime(time);
 }
 
+void CacheRoot::SetRecordSpace(const AffineTransform2D& space) noexcept {
+    if (list_.RecordSpace() == space) {
+        return;
+    }
+
+    list_.SetRecordSpace(space);
+    scratch_.SetRecordSpace(space);
+    assembled_.SetRecordSpace(space);
+    Reset();
+}
+
 const PaintList& CacheRoot::List() const noexcept {
     return list_;
 }

@@ -673,6 +673,31 @@ Result<void> PrefabCarry::Merge(PrefabOverrideSet& out, const PrefabCarryNodes& 
             added_[index] = 0;
         }
 
+        // 지금 원형에 같은 주소의 노드가 있으면(Apply로 원형에 들어간 NodeGuid인데 타입·Outer가
+        // 달라 흡수하지 못한 고아 — Docs/Design/Prefab 16.29.8절) 둘이 한 주소를 쓸 수 없다. 옮기지
+        // 않고 크게 알린다(자손은 부모가 없어 함께 빠진다).
+        if (added_[index] != 0) {
+            const uint32 oldAddress = old.archetypeNodes + static_cast<uint32>(index) + 1;
+            auto clash = FindArchetypeNode(old.addresses[oldAddress - 1]);
+            if (!clash) {
+                return Result<void>::Failure(clash.Error());
+            }
+
+            if (clash.Value() != 0) {
+                Log::Error(LogPrefabCarry,
+                           "Prefab {Prefab} instance {Instance} drops carried added node {Node}; "
+                           "the archetype now has a different node with the same id",
+                           archetype_.Asset().value, instanceGuid_, OldNode(oldAddress));
+                addedDropped_[index] = 1;
+                if (auto added = AddIssue(issues, AssetDiagnosticCode::PrefabDuplicateNodeGuid,
+                                          PrefabOverrideEntryKind::Added, PrefabOverrideBodyEntry,
+                                          oldAddress, clash.Value());
+                    !added) {
+                    return added;
+                }
+            }
+        }
+
         // 빼는 층 G 자신(옮긴 NestedInstance 항목)은 버린다 — 남기면 다음 집합의 층 목록이 spawn
         // 원형과 어긋난다(16.22절). 사용자가 지운 대상이라 로그 없이 뺀다.
         if (added_[index] != 0 && old.added[index].kind == PrefabAddedNodeKind::NestedInstance) {

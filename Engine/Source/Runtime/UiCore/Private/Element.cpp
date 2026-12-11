@@ -522,7 +522,10 @@ Result<void> Element::PaintSubtree(PaintList& list, int32 layer, int32& highest,
         return Result<void>::Success();
     }
 
-    if (!cache && !inheritedVolatile) {
+    // 지역 캐시는 창 좌표(항등 기록 공간) 목록에서만 쓴다. 보관 표면 공간 기록(45.7절 SH-F2)은
+    // 자식을 직접 기록한다: 한 지역 캐시가 창과 표면 공간을 오가며 매 프레임 다시 만들어지지
+    // 않게(Content 그림자는 자식을 창과 마스크에 둘 다 그린다).
+    if (!cache && !inheritedVolatile && list.recordSpace_ == AffineTransform2D{}) {
         if (auto* local = LocalPaintCache()) {
             // 지역 캐시도 바깥 테마·전경색으로 기록한다(달라지면 Update가 전체를 다시 만든다).
             if (&local->scratch_.Theme() != &list.Theme() ||

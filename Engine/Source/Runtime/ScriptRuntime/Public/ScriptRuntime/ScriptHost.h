@@ -719,10 +719,12 @@ private:
         uint32 firstChild = 0;
     };
 
-    // 그림의 Buf 자식이다: null, 문자열(imageStrings_ 번호), 중첩 struct(images_ 번호).
+    // 그림의 Buf 자식이다: null, 문자열(imageStrings_ 번호), 중첩 struct(images_ 번호), Text
+    // (imageTexts_ 번호 — 19장 23.12절).
     enum class ImageChildKind : uint8 {
         Null,
         String,
+        Text,
         Struct,
         // Sparks struct 상자 멤버(imageBoxes_ 번호 — 12절 EI2f8e3e2).
         Box,
@@ -742,8 +744,9 @@ private:
     };
 
     static constexpr uint32 NoImage = NumericLimits<uint32>::Max();
-    // 그림 배열 수다(images_·imageSlots_·imageChildren_·imageStrings_·imageBoxes_ — ImageSizes).
-    static constexpr usize ImageArrays = 5;
+    // 그림 배열 수다(images_·imageSlots_·imageChildren_·imageStrings_·imageBoxes_·imageTexts_ —
+    // ImageSizes).
+    static constexpr usize ImageArrays = 6;
 
     // 필드 쓰기 방식 표지다(FieldWriteKind — 생성 setter·읽기 getter가 있는지).
     static constexpr uint8 SetterField = 1;
@@ -1077,6 +1080,8 @@ private:
     Array<uint64> imageSlots_;
     Array<ImageChild> imageChildren_;
     Array<String> imageStrings_;
+    // 그림의 Text 멤버 값이다(보일 글자가 있는 것만 — 빈 Text는 null 자식).
+    Array<Text> imageTexts_;
     Array<ImageBox> imageBoxes_;
     // 묶은 엔진 Event(13장 d1-D2 — id = 번호 + 1)와 연결 통지를 받을 곳이다.
     Array<UniquePtr<EventBinding>> eventBindings_;
