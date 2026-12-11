@@ -41,7 +41,13 @@ struct PaintBox {
     int32 layer = 0;
     bool hasClip = false;
     bool emptyClip = false;
+    // clip 경계 상자다(scissor). clipZoneCount가 0이 아니면 축 정렬이 아닌 clip이고, 이 상자는
+    // zone 목록이 겹친 영역의 경계 상자다.
     Box2<float> clip{};
+    // stencil clip zone 목록이다(Docs/Design/UiToolkit 45.7절 SH-F4). 기록한 PaintList zone 풀의
+    // [clipZoneFirst, clipZoneFirst + clipZoneCount)이고, 0개면 clip 상자(scissor)만 쓴다.
+    uint32 clipZoneFirst = 0;
+    uint32 clipZoneCount = 0;
     SlotHandle resource{};
     Vec2 uvStart{};
     Vec2 uvEnd{1, 1};
@@ -144,8 +150,10 @@ public:
     AffineTransform2D SpacedTransform(const AffineTransform2D& transform) const noexcept;
 
     // 할당에 실패하면 기존 목록을 유지한다. box.geometry에 기록 공간을 곱한다. box에 직접 넣은
-    // clip(hasClip — 창 좌표 사각형)도 공간으로 옮기고, 공간이 축 정렬이 아니면 Unsupported다(목록
-    // clip이 있으면 그것으로 바뀐다).
+    // clip(hasClip — 창 좌표 사각형)도 공간으로 옮긴다. 목록 clip이 있으면 사각형 clip은 목록
+    // clip과 교차한다(목록 clip 밖으로 넓힐 수 없다). 공간이 축 정렬이 아니면 옮긴 clip은 zone
+    // 하나이고(45.7절 SH-F4 1항), 목록 clip 목록 뒤에 붙는다(목록 clip이 scissor면 [그 사각형,
+    // 직접 clip]). box의 clipZoneFirst·Count는 무시한다.
     Result<void> TryAddBox(const PaintBox& box) noexcept;
 
     // 글리프 왼쪽 위를 창 픽셀에 맞춘다. 축 정렬 변환의 배율이 1이 아니고 글리프에 원본(source)이
@@ -244,10 +252,23 @@ public:
     Result<void> TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
                              int32 layer) noexcept;
 
-    // 기록 공간 축에 평행한 clip만 지원한다(기록 공간을 곱한 뒤 판정한다). 회전된 clip은
-    // Unsupported다.
+    // geometry 사각형으로 자른다. 기록 공간을 곱한 뒤 네 꼭짓점이 축 정렬(ClipAxisTolerancePixels
+    // 안)이면 scissor 사각형이고 부모와 교차한다. 축 정렬이 아니면 stencil zone
+    // 목록이다(Docs/Design/ UiToolkit 45.7절 SH-F4 — UE
+    // FSlateClippingManager::CreateClippingState): 부모가 scissor면 [부모 사각형, 새 zone], 부모가
+    // zone 목록이면 그 뒤에 새 사각형을 붙인다(축 정렬이어도 붙인다). zone 상태의 경계 상자는
+    // 마지막 zone 경계 상자와 부모 경계의 교집합이다. 크기가 음수·유한하지 않으면 InvalidArgument,
+    // zone이 MaxClipZones를 넘으면 Overflow이고 clip은 쌓이지 않는다.
+    //
+    // 사용 예(회전한 패널 안의 자식을 패널 경계로 자른다):
+    //   if (auto clipped = list.PushClip(geometry); clipped) {
+    //       (void)PaintChildren(list, layer);
+    //       list.PopClip();
+    //   }
     Result<void> PushClip(const Geometry& geometry) noexcept;
     void PopClip() noexcept;
+    // stencil clip zone 풀이다(PaintBox::clipZoneFirst·clipZoneCount가 가리킨다).
+    Span<const ClipZone> ClipZones() const noexcept;
 
     // 현재 그리는 위젯과 조상의 누적 불투명도다. 사용자 정의 효과의 강도 계산에도 쓴다.
     float InheritedOpacity() const noexcept;
@@ -256,11 +277,15 @@ public:
     Span<const PaintPoint> Points() const noexcept;
     // 유리 기록의 값 풀이다(PaintBox::glassIndex가 가리킨다 — 43.5절 1).
     Span<const GlassPaint> Glass() const noexcept;
-    // 이 목록의 점·유리 풀이다(TryAppendRecorded에 기록과 함께 넘긴다).
+    // 이 목록의 점·유리·zone 풀이다(TryAppendRecorded에 기록과 함께 넘긴다).
     PaintRecordPools Pools() const noexcept;
     // 이미 잘린 목록을 현재 clip과 교차시켜 원래 그리기 순서대로 붙인다. 선·삼각형·유리 기록이
     // 있으면 pools는 그 기록을 만든 목록의 풀이다(점·유리 값을 이 목록 풀로 옮기고 위치를 다시
     // 맞춘다 — 범위를 벗어나면 InvalidArgument). 유리 값의 opacity에는 지금 불투명도를 곱한다.
+    // stencil clip 기록의 zone은 pools.clipZones에서 이 목록 풀로 옮긴다. 현재 clip이 zone 목록이면
+    // 그 목록 뒤에 기록의 zone을 붙인다(합쳐 MaxClipZones를 넘으면 Overflow). boxes·pools가 이
+    // 목록의 배열을 가리키면 InvalidArgument다(붙이는 동안 재할당될 수 있다). 실패하면 목록은
+    // 부르기 전 그대로다(앞 기록만 붙은 채 남지 않는다).
     // 기록 공간을 곱하지 않는다: boxes는 이 목록과 같은 기록 공간에서 기록한 것이어야 한다.
     Result<void> TryAppendRecorded(Span<const PaintBox> boxes,
                                    const PaintRecordPools& pools = {}) noexcept;
@@ -332,15 +357,41 @@ private:
     LinearColor foreground_{1, 1, 1, 1};
     bool disabled_ = false;
     bool disabledExempt_ = false;
+    // clip 상태 하나다. zoneCount가 0이면 scissor 사각형(bounds)이고, 아니면 zones_의 [zoneFirst,
+    // zoneFirst + zoneCount) 목록과 그 경계 상자(bounds)다(45.7절 SH-F4 1항).
     struct ClipState {
         Box2<float> bounds;
         bool empty = false;
+        uint32 zoneFirst = 0;
+        uint32 zoneCount = 0;
     };
 
-    // 기록을 그대로(clip을 다시 입히지 않고) 붙이고 점·유리 값을 옮긴다(CacheRoot 조립은
-    // glassOpacity 1). 유리 값의 opacity에는 glassOpacity를 곱한다.
+    // 기록을 그대로(clip을 다시 입히지 않고) 붙이고 점·유리·zone 값을 옮긴다(CacheRoot 조립은
+    // glassOpacity 1). 유리 값의 opacity에는 glassOpacity를 곱한다. zonesInPlace면 기록의 zone
+    // 범위가 이미 이 목록 풀을 가리킨다(옮기지 않는다).
     Result<void> AppendBoxesWithPools(Span<const PaintBox> boxes, const PaintRecordPools& pools,
-                                      float glassOpacity) noexcept;
+                                      float glassOpacity, bool zonesInPlace = false) noexcept;
+    // zones_ 끝에 [zones_[ownFirst, ownFirst + ownCount)..., extra...] 목록을 만들고 그 범위를
+    // 돌려준다. 앞 목록이 이미 풀 끝에 있으면 extra만 붙인다. 합이 MaxClipZones를 넘으면
+    // Overflow다. extra는 이 목록 풀 밖의 값이어야 한다.
+    Result<void> AppendZoneList(uint32 ownFirst, uint32 ownCount, Span<const ClipZone> extra,
+                                uint32& first, uint32& count) noexcept;
+    // 부모(지금 clip 상태 — 없으면 nullptr) 아래에 zone 하나를 더한 stencil clip 상태다.
+    Result<ClipState> MakeZoneState(const ClipState* parent, const ClipZone& zone) noexcept;
+    // CacheRoot가 기록해 둔 clip 상태를 zone 값과 함께 다시 쌓는다(dirty 재기록).
+    Result<void> PushRecordedClip(const ClipState& state, Span<const ClipZone> zones) noexcept;
+    // 기록 배열들의 크기다. 여러 기록을 붙이다 실패하면 Rewind로 부르기 전 크기로 되돌린다.
+    struct RecordMark {
+        usize boxes = 0;
+        usize points = 0;
+        usize glass = 0;
+        usize zones = 0;
+    };
+
+    RecordMark Mark() const noexcept;
+    void Rewind(const RecordMark& mark) noexcept;
+    // TryAppendRecorded의 몸체다(실패 되돌림은 부르는 쪽이 한다).
+    Result<void> AppendRecorded(Span<const PaintBox> boxes, const PaintRecordPools& pools) noexcept;
     // 거리장 모양(paint.shape.fieldImage)의 거리장 자리를 푼다(43.8절 4). paint의 rect·space는
     // 채운 값이다.
     Result<GlassShapeField> ResolveGlassField(const GlassPaint& paint) noexcept;
@@ -349,8 +400,8 @@ private:
     const Geometry& Spaced(const Geometry& geometry, Geometry& spaced) const noexcept;
 
     // 공개 기록 함수의 몸체다. geometry는 이미 기록 공간 좌표다(서로 부를 때 두 번 곱하지
-    // 않는다).
-    Result<void> RecordBox(const PaintBox& box) noexcept;
+    // 않는다). RecordBox의 directZone은 축 정렬이 아닌 직접 clip이다(TryAddBox).
+    Result<void> RecordBox(const PaintBox& box, const ClipZone* directZone = nullptr) noexcept;
     Result<void> RecordGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                 LinearColor color, int32 layer, bool useGlyphColor) noexcept;
     Result<void> RecordGlyphOutlineRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
@@ -379,6 +430,7 @@ private:
 
     Array<PaintBox> boxes_;
     Array<ClipState> clips_;
+    Array<ClipZone> zones_;
     Array<PaintPoint> points_;
     Array<GlassPaint> glass_;
 };
