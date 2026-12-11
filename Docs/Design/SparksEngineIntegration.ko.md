@@ -1,6 +1,6 @@
 # Sparks 엔진 연동 요구 목록
 
-기준일: 2026-12-08 · 개정 11 · 상태 확인 기준 커밋: `06ac327ba`(feature/engine-runtime)
+기준일: 2026-12-11 · 개정 12 · 상태 확인 기준 커밋: `06ac327ba`(feature/engine-runtime)
 
 이 문서는 [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL)를 엔진에 붙일 때 엔진·도구 쪽에 있어야 하는 것을 모아 둔 목록이다. Sparks는 엔진 요소와 무관한 **언어 코어**를 먼저 구현하고(SL 18.2절 LC0–LC9), 엔진 쪽이 준비되는 대로 **연동 단계**를 하나씩 더한다(3절 EI1–EI9). 언어 코어 LC0–LC7과 LC9는 이 목록의 어느 항목도 기다리지 않는다. LC8(CLI·언어 서버)만 표준 입출력 API(2.6절 SE-B7)를 기다린다. LC9(AOT)는 미루므로(SL SD77) LC8 다음은 이 목록의 항목이 갖춰진 연동 단계다.
 
@@ -54,7 +54,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 | SE-W3 | 파괴·활성 전환 bridge 큐 계약, 격리 bridge 계약, 프레임 끝 정리 반복 상한 | 없음(문서) | EngineRuntime 7절에 아직 없다 | EI3 | EngineRuntime 7.4절, SL SD25·8.3절 |
 | SE-W4 | `ScriptableComponent`, `WorldService` 호스트(World마다 하나인 subsystem), `LevelScript` 타입 | 없음 | World 공개 헤더에 없다 | EI3 | SL 3.4절, LevelScript |
 | SE-W5 | 시작 뒤 Tick 설정 변경(reload 때 `TickSettings` 재등록) | 일부 | `Actor::SetTickEnabled`는 있다. 설정은 `OnStart` 때 한 번 등록한다 | EI6 | SL 12.4절 |
-| SE-W6 | UI 시계(`Clock.UI`) | 일부 | `Core/Time/GameClock.h`에 pause·배율과 무관한 `UnscaledTimeSeconds()`는 있다. 별도 UI 시계 타입은 없다 | EI5 | SL 6.1절 |
+| SE-W6 | UI 시계(`Clock.UI`) | 있음 | UI 시계는 World `GameClock`의 unscaled 시간이다(`UnscaledTimeSeconds()` — pause·배율 무관, ScriptRuntime 22장 26.2절 e-D5). 별도 타입은 두지 않는다 | EI5 | SL 6.1절 |
 | SE-W7 | 스트리밍 셀, `Teleport`의 prefetch, data layer, 셀 사이 영속 Actor 참조(SoftEntityId) | 없음 | World 공개 헤더에 없다 | EI4 | 전체 계획 10절, SL 7.6절 |
 | SE-W8 | 이벤트 slot 표: 이벤트 필드가 없는 확장 이벤트·native `Changed`·World 이벤트·Actor 물리 이벤트를 발행자 객체에 지연 할당해 저장 | 일부 | 표 자체와 native `Changed` 몫은 있다([변경 통지](ChangeNotification.ko.md) CN-D4 — CN1a, 객체별 지연 구독 상태). 확장·World·물리 이벤트 칸은 EI3 | EI3 | SL 5.5절 |
 
@@ -131,5 +131,6 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 - 개정 7(2026-11-26): EI1a 구현 — SE-R3·R4를 일부로(타입·필드·enum 지정자와 schema 생성, 함수·이벤트는 EI1b·EI1c).
 - 개정 8(2026-11-26): CU2 FR1 구현으로 SE-R1을 있음으로, EI1b(함수 노출 지정자·schema `functions`)를 SE-R3에 적었다.
 - 개정 10(2026-12-04): EI2(ScriptRuntime EI2a–EI2d3) 끝을 반영 — SE-O3에 host 등록, SE-R3에 파괴 지연 건너뛰기 host API, SE-R8에 bytecode의 ID(형식 8·9), EI2 행에 남은 것(EI2f·EI2g·공유 등록 — EI3·EI6).
+- 개정 12(2026-12-11): SE-W6을 있음으로 — UI 시계는 World `GameClock`의 unscaled 시간으로 정했다(ScriptRuntime 22장 26.2절 e-D5).
 - 개정 11(2026-12-08): EI3c 확인 — SE-C1–C4를 있음으로(EV0·EV1b가 먼저 구현). SE-C2의 상한 문구를 구현 규칙(항목 수 ≥ 2L + 8에서 정리)으로 고쳤다 — 생존을 밖에서 판정하면 죽은 수는 훑지 않고 알 수 없으므로 상한은 항목 수에 건다.
 - 개정 9(2026-12-01): 상태 재확인(`9be53d77e`) — EI1b·EI1c·CU5(CN1a–CN4) 끝을 반영해 SE-R3·R4의 함수·이벤트·`changed`를 있음으로, SE-R7·W8을 일부로(native `Changed` 있음, 계산 속성은 EI1d·확장 이벤트 칸은 EI3), SE-A3을 일부로(Prefab PF1 있음, PF2·PF3 없음). 머리말 개정 번호를 기록과 맞췄다.
