@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 11 — PF7a1b 리뷰 반영, 16.17절. 개정 10 — PF7a1b 구현, 16.16절. 개정 9 — PF7a1b 구현 전 확인, 16.15절. 개정 8 — PF7a1a 재리뷰 반영, 16.14절. 개정 7 — PF7a1a 리뷰 반영, 16.14절. 개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 13 — PF7a2a 구현, 16.19절. 개정 12 — PF7a2 구현 전 확인, 16.18절. 개정 11 — PF7a1b 리뷰 반영, 16.17절. 개정 10 — PF7a1b 구현, 16.16절. 개정 9 — PF7a1b 구현 전 확인, 16.15절. 개정 8 — PF7a1a 재리뷰 반영, 16.14절. 개정 7 — PF7a1a 리뷰 반영, 16.14절. 개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -349,3 +349,53 @@ PF7a1b:
   - 되풀이에서 Record 안 참조의 재작성: 추가 노드 Record는 이벤트 바인딩을 기록하지 않는다(P4-D11). 참조를 담은 추가 노드는 Actor뿐인데, Actor가 옮겨지는 경우는 옛 버전(검토)이나 등록 해제 타입뿐이다. 둘 다 바뀌는 번호가 있으면 wire 판정으로 버린다. 그래서 fixture에 참조 필드를 가진 컴포넌트가 생기기 전까지는 코드 검토로 본다(매 번 원본 사본에서 다시 쓴다).
   - 옮긴 선언 subobject의 부모가 평소 추가 Object인 경우와 후보가 여럿인 상속 필드: fixture에 선언 subobject를 가진 추가 타입·상속 필드 타입 행 조합이 없다.
   - 층 빼기 Warning 경로: PF7a2가 이 경로를 옮기기로 바꾸며 시험한다(16.7절).
+
+### 16.18 PF7a2 구현 전 확인(개정 12)
+
+16.7절을 코드에 옮기며 정한 세부다.
+
+- **나누기**: PF7a2a는 공용 다시 spawn 부품, 배치 해석 함수, 레벨 인스턴스 하나의 `RebasePrefabInstance`, 층 빼기 옮기기다. PF7a2b는 `RebasePrefabEditInstance`·`PrefabSessionInputs`·`RebasePrefabWorldInstances`(Level마다 한 번 훑기·결정적 순서)와 레벨 인스턴스 되돌리기 함수(before로 다시 spawn — P7-D6 undo 입력을 쓸 길)다.
+- **해석 길은 Prefab 공개 함수다**: 16.7절 2의 "Private 함수"는 모듈 경계(Prefab ↔ PrefabEditor) 때문에 둘 수 없다. `ResolvePrefabPlacement(placements, placement, failure)` → `PrefabPlacementResolved{source, layered}`를 `PrefabLevelPlacements.h`에 둔다. 공급 resolve, 공급 계약 검사(null·다른 에셋 원형·lease), 집합에 NestedInstance가 있는 Editor 구성이면 상주 lease 거부와 `MakePlacementLayeredArchetype`까지다. `SpawnPrefabPlacement`가 이것을 부르며 오류·로그는 그대로다. Stats는 `SpawnPrefabPlacement`만 센다.
+- **키를 먼저 싸게 본다**: 층 원형은 펼치기라 비싸다. 그래서 먼저 키만 본다 — 공급 `resolve(record.asset)`의 `ResolvedRevision()`과 추적 항목 `resolvedRevision`, 지금 원형 `LayeredNested()` 층마다 `resolve(layer.prefab)` 키와 `layer.archetype->ResolvedRevision()`이다. 모두 같으면 끝(`rebased = false`). 다르면 S를 Capture한 뒤 S로 `ResolvePrefabPlacement`해 다음 원형을 만든다(S의 NestedInstance 목록은 층 표와 같다 — 수집 `spawned` 계약).
+- **공용 부품**(PrefabEditor Private `PrefabInstanceRespawn.h/.cpp`, 코드 이동이라 동작 불변 — PF6e3b 시험이 그대로 지난다):
+  - `PreparePrefabRespawn(placements, id, capture, variant, out, failure)`: 편집 World·Editor 구성 검사 → Settle → 추적 항목 → S Capture(numbers·진단). 세션 소속 검사는 부르는 쪽 몫이다.
+  - `WalkPrefabRespawnRows(prefabs, level, instances, excluded, asset, rows, failure)`: 본문 훑기 한 번으로 인스턴스 여럿의 행을 모은다. 행은 인스턴스 자리 번호(slot)와 주소 번호를 지닌다. PF7a2a는 하나로, PF7a2b의 Level마다 한 번 훑기는 여럿으로 부른다.
+  - `RespawnPrefabInstance(prepared, rows, slot, input, next, placement, nextIssues, failure)`: before 사본 → 파괴·Settle → spawn(실패면 되돌림) → 자기 slot 행 다시 잇기 → R4 Warning → 갱신 콜백 → 진단 붙이기. 입력 `PrefabRespawnInput`은 로그 주체 asset, addedRoots, guids, issues·before·current, 갱신 콜백(`replace(old, next)`·`forget(handle)`·user — 세션은 채우고 레벨 인스턴스는 비운다)이다.
+- **`RebasePrefabInstance` 세부**:
+  - 반환은 `Result<void>`다. `out`은 들어올 때 비우고(old = current = instance), 실패에도 old·current·error를 채운다.
+  - 세션 인스턴스 판정은 넘긴 세션들의 `Variant()`·`Nested()` 원소 대조다.
+  - 다음 기록은 S 그대로이고 `baseRevision`만 기준 원형 새 키다.
+  - `sync.FillCaptureInput`의 fill이 준 Actor(addedRoots)는 파괴되고 인스턴스 추가 노드가 된다. 옛 handle은 무효다(호출자 표 갱신은 ST).
+  - 진단은 `options.issues`면 `out.issues`, 아니면 Warning 로그다. `options.before`면 `out.before`에 S와 옛 원형을 담는다.
+  - 공급 lease가 있으면(게임 형태 공급) `Unsupported`다. 편집 World 공급은 lease를 주지 않는다.
+  - 해석·키 판정 실패는 인스턴스를 그대로 두고 Error 로그 `Prefab {Prefab} instance {Instance} could not be rebased: {Error}`다.
+- **층 빼기는 옮긴다**: `PrefabCollectCarried::removedLayers`(`Span<const Guid>`)를 둔다. 경로 머리가 이 G인 옛 원형 주소는 원형 부분 끝에 넣지 않고 0으로 둔다. 그러면 16.15절 "사용자가 지운 대상" 규칙으로 그 주소의 값·key와 그 아래 추가 노드가 Warning 뒤 버려지고, payload 참조는 null과 `PrefabReferenceToRemovedNode`다. `RemovePrefabAddedNested`는 `{&record.overrides, record.unapplied, {G}}`를 넘기고 잃는 수 Warning을 없앤다.
+- **시험**:
+  - PF7a2a(`PrefabRebaseTests.cpp` — SaveScene 한 World): `PrefabRebase_NonOverriddenFollowsNewBase`, `PrefabRebase_OverriddenKept`, `PrefabRebase_SameRevisionNoop`, `PrefabRebase_StructuralChangeRecreatesWithSameIds`, `PrefabRebase_NestedChangeRebasesOuter`, `PrefabRebase_LayerOnlyChangeRebases`(레벨 층 인스턴스), `PrefabRebase_SpawnFailureRestores`(Entity 충돌 → 되돌림·`AlreadyExists`·값 그대로), `PrefabRebase_ResolveFailureLeavesInstance`(공급 `NotFound` — 편집기 패키지 집합에 지우기가 없어 공급을 감싼다), `PrefabRebase_OrphanAfterRebase`, `PrefabRebase_RejectsSessionInstance`(상태 불변 오류 셋), `PrefabRebase_BeforeState`.
+  - PF7a2a(`PrefabNestedEditTests.cpp`): `PrefabEditing_RemoveNestedCarriesOutsideLayer` — 층 밖 고아는 옮기고 층 안 고아는 버린다.
+  - PF7a2b: `PrefabRebase_FailureKeepsOthers`, `PrefabRebase_SessionInstances`, 세션 층 키 비교, `PrefabRebase_BodyWalkOncePerLevel`, `PrefabRebase_SessionFillKeepsAddedRoots`, `PrefabRebase_OrderIndependentOfLevelCreation`, 레벨 인스턴스 되돌리기.
+
+### 16.19 PF7a2a 구현 기록(개정 13)
+
+16.18절대로 구현했다. 코드에서 정한 세부와 시험이다.
+
+- **파일**:
+  - Prefab `PrefabLevelPlacements.h`: `PrefabPlacementResolved{source, layered, Spawned()}`·`ResolvePrefabPlacement`. `SpawnPrefabPlacement`는 이것을 부른 뒤 revision 비교·Stats·spawn만 한다.
+  - PrefabEditor Private `PrefabInstanceRespawn.h/.cpp`: `PrefabEditFail`·`PushPrefabEditIssue`·`CopyPrefabEditPlacement`(PF6e3b 내부 도우미를 옮김), `PrefabRespawnPrepared`·`PreparePrefabRespawn`, `PrefabRespawnRow`·`PrefabRespawnRows`·`WalkPrefabRespawnRows`, `PrefabRespawnInput`·`RespawnPrefabInstance`.
+  - `PrefabNestedEdit.cpp`는 세션 몫(소속 검사·`Replace`·갱신 콜백 `OnReplace`·`OnForget`)과 더하기·빼기 계획만 남는다.
+  - 공개 `PrefabEditor/PrefabRebase.h`: `PrefabRebaseOptions`·`PrefabRebaseResult`·`RebasePrefabInstance`. 구현은 `PrefabRebase.cpp`다.
+  - 수집 `PrefabCollectCarried::removedLayers`와 옮기기 `PrefabCarry::UnderRemovedLayer`.
+- **정한 세부**:
+  - 행 훑기 hook은 인스턴스마다 주소 번호 표를 차례로 찾아 처음 찾은 slot을 행에 적는다. 다시 잇기는 자기 slot 행만 쓴다.
+  - `PrefabRespawnInput::forget`이 null이면 옛 handle 목록을 모으지 않는다(레벨 인스턴스).
+  - 잃음·되돌림 로그 문구는 PF6e3b 그대로다(`edit instance ... was lost while respawning`). 레벨 인스턴스도 같은 문구를 쓴다.
+  - 전파의 `nextIssues`는 S Capture 진단이다(다음 기록이 S 그대로라 그 진단이 다음 상태의 것이다).
+  - 키 비교는 `CurrentKey`(공급 resolve 뒤 원형 null·다른 에셋이면 `InvalidArgument`)를 기준과 층마다 부른다. 층 재료가 null이면 바뀐 것으로 본다.
+  - 준비(`PreparePrefabRespawn`)가 Settle과 추적 항목 찾기를 다시 한다. fill이 World를 바꿨어도 지금 상태로 Capture한다.
+  - 시험 `PrefabRebase_BeforeState`는 `PrefabRebase_OverriddenKept`에 합쳤다(before 원형·기록·값 항목 수).
+- **시험**(모두 통과 — Prefab 320, World 399, Level 130, 새 시험 두 번 더 돌림):
+  - `PrefabRebaseTests.cpp` 열: `PrefabRebase_NonOverriddenFollowsNewBase`, `PrefabRebase_OverriddenKept`, `PrefabRebase_SameRevisionNoop`, `PrefabRebase_StructuralChangeRecreatesWithSameIds`(파생 Entity·본문 strong·weak·SoftEntityId), `PrefabRebase_NestedChangeRebasesOuter`, `PrefabRebase_LayerOnlyChangeRebases`(기준 키 그대로, 다시 보면 같은 키), `PrefabRebase_SpawnFailureRestores`(`AlreadyExists`·되돌린 id·옛 키·값), `PrefabRebase_ResolveFailureLeavesInstance`(감싼 공급 `NotFound`), `PrefabRebase_OrphanAfterRebase`(Orphaned 진단·`unapplied`·sync 기록), `PrefabRebase_RejectsSessionInstance`(`InvalidArgument`·`StaleHandle`·Tryout World `Unsupported`).
+  - `PrefabNestedEditTests.cpp`: `PrefabEditing_RemoveNestedCarriesOutsideLayer` — 열 때 고아 둘(층 밖 target·층 안 extra), 빼면 target만 남고 "drops a carried entry" Warning 하나, 다음 기록·다시 저장한 V에 G 층 주소가 없다.
+- 시험이 다루지 못한 것:
+  - 레벨 인스턴스의 잃음(파괴·Settle·되돌림 실패): 결정적으로 만들 길이 없다. 공용 부품은 PF6e3b와 같은 코드다.
+  - 게임 형태 공급 lease 거부: 편집 World에 상주 lease 공급을 묶는 시험 장면이 없다.
