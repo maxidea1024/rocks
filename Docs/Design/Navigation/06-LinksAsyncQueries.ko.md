@@ -122,13 +122,15 @@ NV6은 off-mesh link(UE `ANavLinkProxy`·`UNavLinkComponent`·`FNavigationLink`)
     - 이미 죽은 경로는 다음 Tick에 `Invalidated`다(새 관찰은 첫 확인에서 판과 관계없이 본다).
   - `bool UnwatchPath(NavPathWatchId id)` — 끝난 id는 false다(사건을 부르는 중이어도 — 그 Tick에 끝난 관찰 포함, 개정 57).
   - `bool SetWatchedPathStart(NavPathWatchId id, const Vec3d& start)` — 다시 찾기 질의의 시작점을 바꾼다(경로를 따라가는 쪽이 지금 위치를 넣는다). 다시 찾기 질의가 없는 관찰이면 false다.
+  - `bool SetWatchedPathEnd(NavPathWatchId id, const Vec3d& end)` — 다시 찾기 질의의 끝점을 바꾼다(움직이는 목표 Actor를 따르는 쪽이 넣는다 — UE 다시 찾기의 끝점 갱신 `NavigationData.cpp:82–89`, 개정 77·[엔진 런타임](../EngineRuntime/39-AiController.ko.md) 39.5절). 규칙은 `SetWatchedPathStart`와 같다.
+  - `Result<double> HeuristicScale(const NavAgentProperties& agent)` — 고른 agent의 `heuristicScale`(2.2절)이다. 경로 비용 상한을 heuristic으로 정하는 쪽이 쓴다(UE `ComputeCostLimitFromHeuristic`의 filter 배율 — Rocks 배율은 navmesh 설정이다). navmesh가 없으면 `NotReady`(Warning).
 - 처리: `OnTick`의 모든 경로의 끝(이른 return 포함 — 전체 다시 짓기, 데이터 모드 대체, 색인 비활성, 고정 실패, 아직 짓지 않음)에서 관찰을 본 뒤 비동기 질의를 넘긴다.
   - 죽은 관찰은 그 Tick에 늘 `Invalidated`를 알린다(상한과 관계없다 — UE `Invalidate`와 같다, 개정 57). 다시 찾기 질의가 없으면 관찰이 끝난다.
   - 다시 찾기 질의가 있으면 다시 찾기 대기 줄 뒤에 넣는다(FIFO — UE `RepathRequests`). 대기 중에는 다시 무효화를 알리지 않는다.
   - 다시 찾기는 대기 줄 앞에서부터 Tick마다 상한 `NavMaxRepathsPerTick`개까지다. 그 Tick에 무효화한 관찰도 상한 안이면 같은 Tick에 다시 찾으므로 `Invalidated` 뒤 `Repathed`·`RepathFailed`가 같은 Tick이다(UE도 `Invalidated` 방송 뒤 다시 찾기 결과를 알린다, 개정 56). 상한을 넘어 남은 관찰은 다음 Tick 앞자리다(그 Tick에 Warning 한 번). 시험은 공개 시험 접점(`NavTileJobTestHooks::maxRepathsPerTick` — 0이면 상수)으로 상한을 줄인다.
   - 다시 찾기는 관찰의 agent navmesh에서 복사한 질의(filter 사본)로 한다. 부분 경로도 성공이라 `Repathed`다(UE `IsPartial`과 같다). `Repathed`는 새 통로·빌드 번호로 관찰을 잇는다. `RepathFailed`는 관찰을 끝낸다.
   - 할당 실패로 사건을 잃지 않는다(개정 57): 사건·대기 줄 자리를 확인 전에 미리 잡고, 못 잡으면 이번 Tick 확인을 건너뛴다(Warning — 다음 Tick에 다시). 다시 찾기 결과·통로 사본 할당이 실패하면 그 관찰은 대기 줄에 남아 다음 Tick에 다시 찾는다(Warning).
-  - 사건을 먼저 모두 모으고(다시 찾기도 끝낸 뒤) delegate를 부른다. 부르는 동안 `UnwatchPath`·`WatchPath`·`SetWatchedPathStart`·동기 질의·`FindPathAsync`·`AbortFindPathAsync`를 불러도 된다. 끝낸 관찰의 남은 사건은 부르지 않는다. 새 관찰은 다음 Tick부터 본다. 그 Tick에 이미 다시 찾은 관찰의 `Invalidated` 안에서 부른 `SetWatchedPathStart`는 다음 다시 찾기부터다.
+  - 사건을 먼저 모두 모으고(다시 찾기도 끝낸 뒤) delegate를 부른다. 부르는 동안 `UnwatchPath`·`WatchPath`·`SetWatchedPathStart`·`SetWatchedPathEnd`·동기 질의·`FindPathAsync`·`AbortFindPathAsync`를 불러도 된다. 끝낸 관찰의 남은 사건은 부르지 않는다. 새 관찰은 다음 Tick부터 본다. 그 Tick에 이미 다시 찾은 관찰의 `Invalidated` 안에서 부른 `SetWatchedPathStart`는 다음 다시 찾기부터다.
 - 레벨 붙이기·떼기는 Tick 밖에서 navmesh를 바꾼다. 관찰 확인은 다음 Tick이다.
 - 자리 키우기(`ResizeTilePool`)는 tile 있는 자리를 옛 tile ref(`lastRef`)로 같은 자리·salt에 붙이고, 빈 자리의 salt도 옛 값으로 옮긴다(개정 56 — 새 Detour navmesh의 빈 자리 salt는 1이라, 그 자리에 새 tile이 붙으면 그 전에 죽은 ref가 되살아날 수 있다). 자리는 키우기만 한다(지금 자리 수보다 작으면 InvalidArgument — 줄이면 옛 자리가 새 navmesh 밖이다, 개정 57).
 - EndPlay·Deinitialize가 delegate 안에서 오면 관찰을 표지로만 끝내고 목록은 부르기가 끝난 뒤 지운다.
