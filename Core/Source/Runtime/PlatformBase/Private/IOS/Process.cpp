@@ -67,4 +67,10 @@ ProcessRunResult RunProcess(const ProcessStartInfo& info,
     return result;
 }
 
+FileStatus LaunchDetachedProcess(const ProcessStartInfo& info, DetachedProcess& launched) noexcept {
+    launched = DetachedProcess{};
+    const FileStatus status = detail::ValidateDetachedStartInfo(info);
+    return status ? FileStatus{FileCode::Unsupported, 0} : status;
+}
+
 } // namespace rocks::platform

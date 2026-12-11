@@ -6,6 +6,10 @@
 
 namespace rocks {
 
+// check가 거부한 붙이기와 플러그인 대조 실패의 report 단계 이름이다(ModuleLoadReport::stage — 그
+// 문구가 이미 다시 빌드를 안내하므로 호스트는 안내를 덧붙이지 않는다, 30.4절 7 ST7d3).
+inline constexpr StringView ProjectManifestPluginsStage = "Plugins";
+
 // 프로젝트 manifest를 붙이기 전에 그 플러그인 목록을 대조하는 쪽이다(Docs/Design/RocksStrata 30.4절
 // 5 ST7b2d). 로더는 플러그인 기술자를 모르므로, 기술자를 읽어 켤 플러그인을 푸는 쪽(Launch)이 이
 // interface를 구현해 ModuleLoader::TryAttachManifest에 넘긴다.

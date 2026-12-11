@@ -263,6 +263,38 @@ struct [[nodiscard]] ProcessRunResult {
 ROCKS_PLATFORMBASE_API ProcessRunResult RunProcess(const ProcessStartInfo& info,
                                                    const ProcessRunOptions& options) noexcept;
 
+// LaunchDetachedProcess가 띄운 자식이다.
+struct DetachedProcess {
+    // 자식의 OS 프로세스 ID다(실패하면 0).
+    uint32 processId = 0;
+    // 자식이 부모의 job에 남았는가다(Windows — 부모가 breakaway를 허용하지 않는 job 안에 있다).
+    // 그 job의 주인이 job을 닫으면 자식도 끝난다. 부르는 쪽이 알릴 일이다. macOS는 늘 false다.
+    bool boundToParentJob = false;
+};
+
+// 부모 수명에 묶이지 않은 자식을 시작하고 바로 놓는다(UE FPlatformProcess::CreateProc의
+// bLaunchDetached, Docs/Design/PlatformLayer.ko.md 분리 실행). Process와 달리 부모가 끝나거나 Close해도
+// 자식은 계속 돈다. 종료 코드는 볼 수 없다(필요하면 WaitForProcessExit). 표준 스트림 셋은 모두 Null이어야
+// 하고 mergeErrorIntoOutput은 false여야 한다(아니면 InvalidArgument). 그 밖의 입력 규칙·오류는
+// Process::Start와 같다.
+// - Windows: DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP, 물려주는 handle 없음. 부모가 job 안이면 그
+//   job이 breakaway를 허용할 때 CREATE_BREAKAWAY_FROM_JOB으로 나간다. 허용하지 않으면 job 안에서
+//   시작하고 boundToParentJob을 켠다.
+// - macOS: posix_spawn + POSIX_SPAWN_SETSID(새 세션). 회수하지 않으므로 부모가 오래 살면 끝난 자식이
+//   zombie로 남는다(띄운 뒤 곧 끝나는 부모 — 다시 띄우기 — 용도).
+// - Android·iOS: Unsupported.
+//
+// 사용 예(자기 실행 파일을 같은 인자로 다시 띄우기):
+//   platform::ProcessStartInfo info;
+//   info.executable = path;
+//   info.executableBytes = pathBytes;
+//   info.output = platform::ProcessStreamMode::Null;
+//   info.error = platform::ProcessStreamMode::Null;
+//   platform::DetachedProcess launched;
+//   if (auto started = platform::LaunchDetachedProcess(info, launched); !started) { ... }
+ROCKS_PLATFORMBASE_API FileStatus LaunchDetachedProcess(const ProcessStartInfo& info,
+                                                        DetachedProcess& launched) noexcept;
+
 // 현재 프로세스의 OS 프로세스 ID다.
 ROCKS_PLATFORMBASE_API uint32 CurrentProcessId() noexcept;
 

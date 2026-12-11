@@ -16,6 +16,7 @@
 #include <Core/Text/StringBuilder.h>
 #include <Launch/Application.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <ModuleLoader/ProjectManifestPluginCheck.h>
 #include <Platform/Atomics.h>
 #include <Platform/CrashReporting.h>
 #include <Platform/Fatal.h>
@@ -25,7 +26,9 @@
 #include <Platform/ProcessEntry.h>
 #include <Projects/EnabledPluginSet.h>
 #include <Projects/EngineDirectory.h>
+#include <Projects/ModuleDescriptor.h>
 #include <Projects/PluginCatalog.h>
+#include <Projects/PluginDescriptor.h>
 #include <Projects/PluginReference.h>
 #include <Projects/PluginResolveContext.h>
 #include <Projects/ProjectDescriptor.h>
@@ -59,8 +62,8 @@ constexpr StringView ProjectBuildConfiguration = ROCKS_BUILD_DEBUG         ? "de
                                                                            : "release";
 constexpr StringView ProjectEditorTargetSuffix = "editor";
 
-// 연 프로젝트의 플러그인 해석 문맥이다(Docs/Design/RocksStrata 30.4절 5 ST7b2d): Editor 타깃, 호스트
-// 플랫폼, 이 빌드의 구성(Asan·Coverage는 ROCKS_BUILD_DEBUG라 Debug). Editor 타깃 이름은
+// 연 프로젝트의 플러그인 해석 문맥이다(Docs/Design/RocksStrata 30.4절 5 ST7b2d): Editor 타깃,
+// 호스트 플랫폼, 이 빌드의 구성(Asan·Coverage는 ROCKS_BUILD_DEBUG라 Debug). Editor 타깃 이름은
 // `<프로젝트>Editor`다(STD121).
 constexpr PluginResolveContext ProjectPluginContext{
     .targetType = DescriptorTargetType::Editor,
@@ -72,8 +75,6 @@ constexpr StringView ProjectEditorTargetName = "Editor";
 // 엔진·프로젝트 플러그인 폴더 이름과 엔진 폴더 경로 칸이다.
 constexpr StringView PluginsFolder = "/Plugins";
 constexpr usize EngineDirectoryBytes = 4096;
-// 플러그인 대조 실패의 report 단계 이름이다(ModuleLoader::TryAttachManifest의 check 거부와 같다).
-constexpr StringView PluginsStage = "Plugins";
 
 // 붙일 프로젝트 manifest의 플러그인을 기술자로 다시 풀어 대조한다(30.4절 5 ST7b2d). manifest
 // targetPlugins는 빌드가 조건을 평가한 값이므로 조건 없는 참조다. 해석 실패면 그 문구, 모듈 있는 켠
@@ -203,8 +204,8 @@ public:
                       char** narrow, bool embedded, ModuleLoader* preloaded,
                       const char* manifestName) noexcept
         : description_(description), argc_(argc), wide_(wide), narrow_(narrow), embedded_(embedded),
-          settings_(description.settings), projectDirectory_(allocator_),
-          projectName_(allocator_), projectManifest_(allocator_), projectTarget_(allocator_),
+          settings_(description.settings), projectDirectory_(allocator_), projectName_(allocator_),
+          projectManifest_(allocator_), projectTarget_(allocator_), projectExpected_(allocator_),
           preloaded_(preloaded), manifestName_(manifestName) {
     }
 
@@ -297,6 +298,9 @@ private:
     PluginCatalog projectPlugins_;
     String projectTarget_;
     EnabledPluginSet projectEnabled_;
+    // 이 프로젝트 Editor 빌드가 만들 게임 모듈 이름이다(ProjectInfo::expectedModules — 기술자·켠
+    // 플러그인 기술자를 가리킨다).
+    Array<StringView> projectExpected_;
     char projectPluginReason_[EnabledPluginSet::ErrorTextBytes] = {};
     // 범용 할당자(DefaultAllocatorKind::Binned)다. 설정을 적용한 뒤에 만든다(없으면 allocator_가
     // 범용 할당자다).
@@ -654,33 +658,58 @@ bool ApplicationRunner::StartProject(ApplicationRunner& runner) noexcept {
         return false;
     }
 
-    // 기술자에 모듈이 있으면 manifest가 필요하다(대조는 붙이기의 check). 없으면 타깃 참조 없이 풀고,
-    // 모듈 있는 프로젝트 플러그인이 있으면 역시 manifest가 필요하다. 아니면 NoCodeModules다.
-    bool needsManifest = descriptor.ModuleCount() != 0;
-    if (!needsManifest) {
-        EnabledPluginSet& enabled = runner.projectEnabled_;
-        if (auto resolved = enabled.TryResolve(ProjectPluginContext, runner.projectTarget_.View(),
-                                               Span<const PluginReference>(), descriptor,
-                                               runner.projectPlugins_);
-            !resolved) {
-            Log::Error(LogLaunch, "The project '{Project}' could not be opened: {Reason}",
-                       argument, enabled.ErrorText());
-            return false;
+    // 기술자에 모듈이 있으면 manifest가 필요하다(대조는 붙이기의 check). 켠 플러그인은 늘 타깃 참조
+    // 없이 푼다: 모듈 없는 프로젝트는 그것으로 manifest 필요 여부(모듈 있는 프로젝트 플러그인)와
+    // 엔진 플러그인 대조를 하고, 다시 빌드 창은 그것으로 빌드가 만들 게임 모듈 목록을 보인다(30.4절
+    // 7 ST7d3). 기술자에 모듈이 있으면 해석 실패는 목록을 기술자 modules로 줄일 뿐이다(붙이기의
+    // check가 manifest targetPlugins로 다시 풀어 같은 이유로 거부한다).
+    const bool descriptorModules = descriptor.ModuleCount() != 0;
+    bool needsManifest = descriptorModules;
+    EnabledPluginSet& enabled = runner.projectEnabled_;
+    const Result<void> resolved =
+        enabled.TryResolve(ProjectPluginContext, runner.projectTarget_.View(),
+                           Span<const PluginReference>(), descriptor, runner.projectPlugins_);
+    if (!resolved && !descriptorModules) {
+        Log::Error(LogLaunch, "The project '{Project}' could not be opened: {Reason}", argument,
+                   enabled.ErrorText());
+        return false;
+    }
+
+    Array<StringView>& expected = runner.projectExpected_;
+    expected.Clear();
+    bool stored = true;
+    for (usize index = 0; index < descriptor.ModuleCount(); ++index) {
+        const ModuleDescriptor& module = descriptor.Module(index);
+        if (EnabledPluginSet::IncludesModule(module, ProjectPluginContext)) {
+            stored = stored && expected.TryPushBack(module.name);
+        }
+    }
+
+    for (usize index = 0; resolved && index < enabled.Count(); ++index) {
+        if (runner.projectPlugins_.OriginAt(enabled.CatalogIndex(index)) != PluginOrigin::Project) {
+            continue;
         }
 
-        for (usize index = 0; index < enabled.Count(); ++index) {
-            needsManifest = needsManifest ||
-                            (enabled.HasIncludedModules(index) &&
-                             runner.projectPlugins_.OriginAt(enabled.CatalogIndex(index)) ==
-                                 PluginOrigin::Project);
+        needsManifest = needsManifest || enabled.HasIncludedModules(index);
+        const PluginDescriptor& plugin = enabled.At(index);
+        for (usize module = 0; module < plugin.ModuleCount(); ++module) {
+            if (EnabledPluginSet::IncludesModule(plugin.Module(module), ProjectPluginContext)) {
+                stored = stored && expected.TryPushBack(plugin.Module(module).name);
+            }
         }
+    }
+
+    if (!stored) {
+        Log::Error(LogLaunch, "Out of memory while opening the project '{Project}'", argument);
+        return false;
     }
 
     runner.project_.directory = runner.projectDirectory_.View();
     runner.project_.name = runner.projectName_.View();
+    runner.project_.expectedModules = Span<const StringView>(expected.Data(), expected.Size());
     runner.projectHasModules_ = needsManifest;
-    runner.project_.modules = runner.projectHasModules_ ? ProjectModulesState::None
-                                                        : ProjectModulesState::NoCodeModules;
+    runner.project_.modules =
+        runner.projectHasModules_ ? ProjectModulesState::None : ProjectModulesState::NoCodeModules;
     return true;
 }
 
@@ -688,6 +717,7 @@ void ApplicationRunner::StopProject(ApplicationRunner& runner) noexcept {
     runner.project_ = ProjectInfo{};
     runner.projectHasModules_ = false;
     runner.projectTarget_.Clear();
+    runner.projectExpected_.Clear();
 }
 
 void ApplicationRunner::FailProjectModules(const ModuleLoadReport& report) noexcept {
@@ -716,7 +746,7 @@ void ApplicationRunner::CheckEnginePlugins(const ModuleLoader& loader) noexcept 
         ModuleLoadReport report;
         report.code = ModuleLoadCode::Incompatible;
         report.error = ErrorCode::OutOfMemory;
-        SetReportText(report, report.stage, PluginsStage);
+        SetReportText(report, report.stage, ProjectManifestPluginsStage);
         SetReportText(report, report.message, "Out of memory while checking the project plugins");
         FailProjectModules(report);
         return;
@@ -736,7 +766,7 @@ void ApplicationRunner::CheckEnginePlugins(const ModuleLoader& loader) noexcept 
 
     ModuleLoadReport report;
     report.code = ModuleLoadCode::Incompatible;
-    SetReportText(report, report.stage, PluginsStage);
+    SetReportText(report, report.stage, ProjectManifestPluginsStage);
     SetReportText(report, report.message, difference);
     FailProjectModules(report);
 }

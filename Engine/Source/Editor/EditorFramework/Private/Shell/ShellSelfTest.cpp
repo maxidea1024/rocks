@@ -1,5 +1,7 @@
 #include "ShellSelfTest.h"
 
+#include <cstdio>
+
 #include "../ElementTree/ElementTreeSource.h"
 #include "../ElementTree/ElementTreeView.h"
 #include "ShellCommandSets.h"
@@ -9,6 +11,7 @@
 #include "ShellKeyboardShortcuts.h"
 #include "ShellLevels.h"
 #include "ShellMenus.h"
+#include "ProjectRebuildWindow.h"
 #include "ShellPixelChecks.h"
 #include "ShellProgress.h"
 #include "StatusBarProgressArea.h"
@@ -26,7 +29,9 @@
 #include <Localization/Loc.h>
 #include <Progress/ProgressHub.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
+#include <ToolElements/Dialogs/CustomDialog.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Notifications/NotificationItem.h>
@@ -69,6 +74,10 @@ constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm"
 constexpr StringView ProgressWindowFileName = "ProgressWindow.ppm";
 constexpr StringView ElementTreeFileName = "ElementTree.ppm";
 constexpr StringView ElementTreePickFileName = "ElementTreePick.ppm";
+constexpr StringView ProjectRebuildWindowFileName = "ProjectRebuildWindow.ppm";
+// 다시 빌드 창 검사의 가짜 모듈 수(목록 규칙의 상한을 넘게)와 제목 줄 표본 높이(창 픽셀)다.
+constexpr usize ProjectRebuildSelfTestModules = 22;
+constexpr uint32 TitleBarSampleRows = 28;
 // Keyboard Shortcuts 검사의 시험 셋 이름·명령이다(26.6절 — "STRATEST" 영역, 파일에 남지 않는다).
 constexpr StringView ShortcutsSelfTestSetName = "Strata.SelfTest";
 constexpr uint64 ShortcutsSelfTestDomain = 0x5354524154455354ull;
@@ -932,6 +941,80 @@ void CheckProgressWindow(Allocator& allocator, ui::UiWindowSet& windows,
            "a cancelled blocking task shows no failure notification");
 }
 
+// 다시 빌드 창 검사다(30장 30.4절 7 ST7d3): 가짜 report·모듈 22개·SDK 밖 실행 파일 경로(빌드 도구
+// 없음)로 창을 한 번 띄워 목록(15줄과 "and 7 more")과 단추(Rebuild 꺼짐, Open Without Game
+// Modules·Quit 켬, Cancel 숨김)를 그리고, 제목 줄 픽셀 표본을 본 뒤 Open Without Game Modules로
+// 닫는다(상태 표시줄은 건드리지 않는다 — 글을 주지 않음). 진짜 빌드·다시 띄우기는 완료 확인이 본다.
+void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
+                               const ShellContent& content, const SharedPtr<ui::TextShaper>& shaper,
+                               const auto& expect) noexcept {
+    char names[ProjectRebuildSelfTestModules][32];
+    StringView modules[ProjectRebuildSelfTestModules];
+    for (usize index = 0; index < ProjectRebuildSelfTestModules; ++index) {
+        const int count = snprintf(names[index], sizeof(names[index]), "SelfTestModule%02u",
+                                   static_cast<unsigned>(index));
+        modules[index] = StringView(names[index], count > 0 ? static_cast<usize>(count) : 0);
+    }
+
+    const ShellProjectRebuild input{
+        .failed = true,
+        .projectDirectory = "SelfTest/NoProject",
+        .projectName = "SelfTestGame",
+        .reason = "Self-test report: the project manifest was not found",
+        .expectedModules = Span<const StringView>(modules),
+        .configuration = "Development",
+        .executablePath = "SelfTest/NoSdk/RocksStrata.exe",
+        .arguments = {},
+    };
+    ProjectRebuildWindow window(allocator, shaper, input);
+    expect(!window.ToolAvailable(), "the rebuild tool is off outside an installed SDK");
+    window.Attach(*content.root, *windows.Primary(), nullptr);
+    expect(window.Open().IsOk(), "the project rebuild window opens");
+    (void)DrawShellFrames(windows);
+    ui::CustomDialog* dialog = window.Dialog();
+    ui::UiWindow* modal = dialog != nullptr ? windows.FindModalWindow(dialog->ModalId()) : nullptr;
+    expect(modal != nullptr && windows.ActiveModalWindow() == modal,
+           "the project rebuild window is the active modal window");
+    expect(window.ModuleLineCount() == ProjectRebuildPrompt::ModuleListShownWhenOver &&
+               window.HasMoreModulesLine(),
+           "the project rebuild window lists 15 modules and the rest as a count");
+    const ProjectRebuildButtons buttons = window.Buttons();
+    expect(!buttons.rebuild.enabled && buttons.openWithout.enabled && buttons.quit.enabled &&
+               !buttons.cancel.visible,
+           "the project rebuild window offers Open Without Game Modules and Quit only");
+    if (dialog != nullptr) {
+        const ui::Button* rebuild = dialog->ButtonAt(ProjectRebuildWindow::RebuildButton);
+        const ui::Button* cancel = dialog->ButtonAt(ProjectRebuildWindow::CancelButton);
+        expect(rebuild != nullptr && !rebuild->IsEnabled() && cancel != nullptr &&
+                   cancel->GetVisibility() == ui::Visibility::Collapsed,
+               "the project rebuild window buttons follow the prompt state");
+    }
+
+    ShellImage image(allocator);
+    if (modal != nullptr && Capture(windows, *modal, image)) {
+        const PixelRect title{.left = 0,
+                              .top = 0,
+                              .right = image.width,
+                              .bottom = image.height < TitleBarSampleRows ? image.height
+                                                                          : TitleBarSampleRows};
+        expect(HasMarksOnOwnBackground(image.View(), title),
+               "the project rebuild window title bar is drawn");
+        const PixelRect body{
+            .left = 0, .top = title.bottom, .right = image.width, .bottom = image.height};
+        expect(HasMarksOnOwnBackground(image.View(), body),
+               "the project rebuild window body is drawn");
+        expect(WriteCapture(allocator, image, ProjectRebuildWindowFileName),
+               "the project rebuild window capture is written");
+    } else {
+        expect(false, "the project rebuild window is captured");
+    }
+
+    window.Dismiss();
+    (void)DrawShellFrames(windows);
+    expect(windows.ActiveModalWindow() == nullptr && window.ExitCode() == 0,
+           "Open Without Game Modules closes the project rebuild window");
+}
+
 // UI 펌프 검사다(28장 28.6절 ST5f4). 셸이 hub UI 펌프로 등록돼 있고, UI 스레드가 Step으로 돌아오지
 // 않는 막는 작업을 흉내 내어(진행 보고 간격 대신 펌프를 직접 부른다 — 시계 없음) 지연 0인 Blocking
 // 작업 동안 펌프만으로 진행 창이 열려 보이고, Cancel이 token에 닿아 다음 펌프에 꺼지며, 작업이
@@ -1034,7 +1117,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        ShellLevels& levels, EditorCommands& commands,
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
                        ShellFileNotices& fileNotices, ShellProgress& progress,
-                       const ShellElementTree& elementTree, bool scratchProject) noexcept {
+                       const ShellElementTree& elementTree, bool scratchProject,
+                       const SharedPtr<ui::TextShaper>& shaper) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -1075,6 +1159,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckProgressList(allocator, windows, primary, content, progress, expect);
     CheckProgressWindow(allocator, windows, content, progress, expect);
     CheckUiPump(windows, progress, expect);
+    CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·
     // 물음 흐름은 ST9a5 self-test가 본다.
     expect(!levels.Session().IsOpen(), "no level is open at start");
