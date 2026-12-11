@@ -2,6 +2,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/PaintList.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Text/TextLabel.h>
 
 // 글자 외곽선 시험이다(Docs/Design/UiToolkit 45.2절 TX-OL). 글리프는 폭 10, 높이 8 상자이고 펜은
@@ -226,6 +227,87 @@ TEST(UiFramework_TextLabelOutlinePhasesSpanAllLines) {
 
     CHECK(outlines == 2);
     CHECK(lastOutline < firstFill);
+}
+
+// 외곽선 여백이 그림자를 덮으면 그림자 offset을 바꿔도 크기는 같다. 그래도 그림자 자리가
+// 바뀌었으니 다시 그린다(창 cache가 옛 그림자를 쓰지 않게).
+TEST(UiFramework_TextLabelOutlineShadowOffsetRepaints) {
+    SystemAllocator allocator;
+    OutlineGlyphs resolver;
+    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(label);
+    ShapeTwo(*label.Value(), resolver);
+    REQUIRE(label.Value()->SetOutline({.size = 4}));
+    REQUIRE(label.Value()->SetParagraphStyle({}, {1, 1}, {0, 0, 0, 1}));
+    Application app(allocator);
+    app.SetRoot(label.Value());
+    const Geometry viewport = Geometry::Root({100, 40}, {});
+    REQUIRE(app.UpdatePaintCache(viewport, 1));
+    auto cache = app.UpdatePaintCache(viewport, 1);
+    REQUIRE(cache);
+    CHECK(cache.Value()->LastUpdate().paintCalls == 0);
+
+    const Vec2 before = label.Value()->Layout().DesiredSize();
+    REQUIRE(label.Value()->SetParagraphStyle({}, {2, 2}, {0, 0, 0, 1}));
+    CHECK((label.Value()->Layout().DesiredSize() == before));
+    cache = app.UpdatePaintCache(viewport, 1);
+    REQUIRE(cache);
+    CHECK(cache.Value()->LastUpdate().paintCalls > 0);
+}
+
+// 말줄임도 외곽선 여백 안에서 자르고(배치와 같은 여백), 표지도 외곽선 단계에서 채움보다 먼저
+// 외곽선을 그린다(45.2절 4·7항).
+TEST(UiFramework_TextLabelOutlineElisionKeepsMarginAndPhases) {
+    constexpr usize Letters = 10;
+    constexpr uint32 MarkerFillResource = 55;
+    constexpr uint32 MarkerGlyphIndex = 30;
+    SystemAllocator allocator;
+    OutlineGlyphs resolver;
+    auto marker = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+    REQUIRE(marker);
+    const text::TextCluster dot[] = {{.byteEnd = 3, .advance = OutlineGlyphWidth}};
+    LabelGlyph dots[] = {OutlineGlyph(resolver, 0, MarkerGlyphIndex)};
+    dots[0].glyph.resource = {MarkerFillResource, 1};
+    REQUIRE(marker.Value()->SetShapedText("\xE2\x80\xA6", dot, dots, OutlineLineHeight, false));
+
+    TextLabel label(allocator);
+    text::TextCluster clusters[Letters];
+    LabelGlyph glyphs[Letters];
+    for (usize i = 0; i < Letters; ++i) {
+        clusters[i] = {.byteEnd = i + 1, .advance = OutlineGlyphWidth};
+        glyphs[i] = OutlineGlyph(resolver, i);
+    }
+
+    label.SetEllipsisMarker(marker.Value());
+    label.SetOverflow(TextOverflow::End);
+    REQUIRE(label.SetShapedText("abcdefghij", clusters, glyphs, OutlineLineHeight, false));
+    REQUIRE(label.SetOutline({.size = 2}));
+    // 폭 50에서 여백 2를 양쪽에서 빼면 46이다: 표지(10)를 두고 글자 셋(30)만 남는다(여백을
+    // 모르면 넷).
+    REQUIRE(label.Arrange(Geometry::Root({50, 40}, {})));
+    PaintList paint(allocator);
+    REQUIRE(label.OnPaint(paint, 0));
+
+    usize letterFills = 0;
+    usize markerOutline = paint.Boxes().Size();
+    usize firstFill = paint.Boxes().Size();
+    for (usize i = 0; i < paint.Boxes().Size(); ++i) {
+        const PaintBox& box = paint.Boxes()[i];
+        if (box.resource.index == OutlineResource + MarkerGlyphIndex) {
+            markerOutline = i;
+        } else if (IsFillBox(box)) {
+            if (i < firstFill) {
+                firstFill = i;
+            }
+
+            if (box.resource.index != MarkerFillResource) {
+                ++letterFills;
+            }
+        }
+    }
+
+    CHECK(letterFills == 3);
+    CHECK(markerOutline < firstFill);
 }
 
 } // namespace rocks::ui

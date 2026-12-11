@@ -85,6 +85,51 @@ TEST(UiWidget_TextShaperFailurePreservesPublishedText) {
     CHECK(native.GetText().IsEmpty());
 }
 
+// 위젯 외곽선은 지정 색만 받는다(테마 색은 속성으로 저장할 수 없다). 살아 있는 요소에는 바로
+// 넣고, 다시 만든 요소에도 같은 값이 간다(Docs/Design/UiToolkit 45.2절 10항).
+TEST(UiWidget_TextOutlineRejectsThemeColorsAndReachesTheElement) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration modules(types, allocator);
+    REQUIRE(RegisterWidgetTypes(modules));
+    ObjectRegistry objects(allocator, types, {0x554957, 4122});
+    const auto access = objects.OwnerAccess();
+    ObjectAccessScope scope(access);
+    auto root = objects.NewObject<WidgetTree>(access, GeneratedType<WidgetTree>::Id());
+    REQUIRE(root);
+    auto tree = objects.ResolveForWrite<WidgetTree>(access, root.Value().Handle());
+    REQUIRE(tree);
+    auto* widgets = tree.Value().Get().Value();
+    auto handle = widgets->ConstructWidget(objects, GeneratedType<TextLabelWidget>::Id(), "Score");
+    REQUIRE(handle);
+    auto widget = objects.ResolveForWrite<TextLabelWidget>(access, handle.Value().Handle());
+    REQUIRE(widget);
+    auto* label = widget.Value().Get().Value();
+    auto shaper = SharedPtr<TestTextShaper>::TryMake(allocator);
+    REQUIRE(shaper);
+    widgets->SetTextShaper(shaper.Value());
+    Text text = Text::FromValue("A");
+    REQUIRE(text.IsValid() && label->SetText(text));
+
+    const FontOutline themed{.size = 2, .color = ColorRef::FromTheme(ThemeSlot::White)};
+    CHECK(label->SetTextOutline(themed).Error() == ErrorCode::InvalidArgument);
+    CHECK(label->SetTextOutline({.size = -1}).Error() == ErrorCode::InvalidArgument);
+    CHECK(label->TextOutline().size == 0);
+
+    const FontOutline before{.size = 1, .mitered = true};
+    REQUIRE(label->SetTextOutline(before));
+    auto element = label->TakeElement(objects);
+    REQUIRE(element);
+    auto& native = StaticElementCast<TextLabel>(*element.Value());
+    CHECK(native.GetOutline() == before);
+
+    const FontOutline after{
+        .size = 3, .applyToDropShadows = true, .color = ColorRef::Specified({1, 0, 0, 1})};
+    REQUIRE(label->SetTextOutline(after));
+    CHECK(native.GetOutline() == after);
+    CHECK(label->TextOutline() == after);
+}
+
 TEST(UiWidget_AutoWrapReflowsClustersAtTheAllottedWidth) {
     SystemAllocator allocator;
     TextLabel label(allocator);

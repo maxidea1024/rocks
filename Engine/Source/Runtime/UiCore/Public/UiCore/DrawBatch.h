@@ -43,6 +43,12 @@ struct DrawCommand {
     Vec2 roundedSize{};
     float outlineWidth = 0.0f;
     LinearColor outlineColor{0, 0, 0, 0};
+    // 상자 그림자 명령이다(Docs/Design/UiToolkit 45.3절 4항 — shadowSigma > 0, PaintBox와 같은
+    // 뜻). 값이 같은 그림자만 묶는다.
+    float shadowSigma = 0.0f;
+    Vec2 shadowOffset{};
+    float shadowSpread = 0.0f;
+    Vec4 shadowSourceRadius{};
     // 안티에일리어싱 선 명령이다(30.2절 — 선 픽셀 셰이더, 안쪽 필터 경계가 같은 선만 묶는다).
     bool line = false;
     float insideFilterU = 0.0f;

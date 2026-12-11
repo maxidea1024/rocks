@@ -1,6 +1,6 @@
 # Rocks 내비게이션(Navigation) 상세 설계
 
-기준일: 2026-12-11, 개정 33(NV4c 리뷰 반영 — 개정 이력은 4.11절).
+기준일: 2026-12-11, 개정 38(NV5a1 리뷰 반영, 개정 37 NV5a1 구현 — 개정 이력은 4.11절).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR30(내비게이션)의 상세 설계다. CR30은 AI·내비 컴포넌트 묶음 CM16의 첫 선행이다(나머지 선행은 AI 컨트롤러 CR39, AI 런타임 CR31). 구조와 기본값은 UE 5.8.4 `NavigationSystem` 모듈(`UNavigationSystemV1`·`ARecastNavMesh`)을 따르고, navmesh 생성·질의는 Recast·Detour를 쓴다([전체 구현 계획](../EngineImplementationPlan.ko.md) 19절).
 
@@ -17,3 +17,4 @@
 | [2. 생성](02-Generation.ko.md) | agent·생성 설정(UE 기본값), Recast 설정 사상, tile 빌드, 수집 입력, 동적 갱신 |
 | [3. 질의](03-Queries.ko.md) | 경로·투영·raycast·임의 점, 결과 상태, query context, area·filter |
 | [4. 단계·결정](04-StagesDecisions.ko.md) | 단계 NV1–NV8, NV1–NV3 구현 세부, 시험, 결정 ND1–, UE와 다른 점, 개정 이력 |
+| [5. 레벨 navigation 데이터](05-LevelNavigationData.ko.md) | NV5 — 레벨 패키지 tile 저장·붙이기·떼기, 지문, 재배치, 미상주 tile, 결정 ND14–ND23 |

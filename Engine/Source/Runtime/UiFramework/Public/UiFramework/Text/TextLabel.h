@@ -110,9 +110,10 @@ public:
                                    LinearColor shadowColor) noexcept;
     // 글자 외곽선이다(UE FSlateFontInfo::OutlineSettings — Docs/Design/UiToolkit 45.2절). 그림자 →
     // 외곽선 → 채움 순으로 그리고, 외곽선 두께만큼 문단 네 변에 여백을 둔다(줄 높이는 그대로).
-    // 글꼴 지정으로 셰이핑하는 길(BindText·RefreshText·FontText::SetText(FontStyle))은 셰이핑 뒤
-    // 그 지정의 외곽선을 넣으므로, 직접 부르는 것은 SetShapedText로 넣은 글자에만 남는다. 두께가
-    // 0–MaxFontOutlineSize 밖·비유한이거나 색이 무효면 InvalidArgument다.
+    // 외곽선은 레이블 값이고 셰이핑(SetShapedText·FontText::SetText)은 건드리지 않는다. 묶인
+    // 레이블(BindText)은 그 FontStyle의 외곽선을 넣고, 여기서 바꾸면 쥔 FontStyle도 바꿔 언어
+    // 전환(RefreshText) 뒤에도 남는다. 두께가 0–MaxFontOutlineSize 밖·비유한이거나 색이 무효면
+    // InvalidArgument다.
     //
     // 사용 예:
     //   (void)label->SetOutline({.size = 2, .color = ColorRef::Specified({0, 0, 0, 1})});
@@ -182,7 +183,10 @@ public:
     // 된다: 트리 밖 레이블은 owner가 그리기 전에 RefreshText를 불러야 하고, 안 부른 채 OnPaint가
     // 불리면 Fatal이다. SetShapedText(그래서 TextShaper::Shape)가 성공하면 묶음이 풀린다. shaper는
     // 레이블이 쥔다.
-    // 오류: 빈 text·null shaper·유한하지 않거나 0 이하인 style.size InvalidArgument. 해석
+    // 오류: 빈 text·null shaper·유한하지 않거나 0 이하인 style.size·무효 style.outline
+    // InvalidArgument. 셰이핑 뒤 외곽선을 넣다 다시 배치가 실패하면(할당) Error 로그와 그
+    // 오류이고, 새 글자·묶음은 남되 외곽선은 이전 값이다(쥔 FontStyle은 새 값이라 다음
+    // RefreshText가 다시 넣는다). 해석
     // 실패(한도 초과)는 Error 로그와 그 오류이고 레이블은 원문 패턴(Text::SourcePattern —
     // `{Count}`가 보인다)을 보이며 묶음은 남는다(다음 문맥 바뀜에 다시 푼다). 셰이핑 오류(또는
     // 보일 패턴이 없는 해석 실패)는 Error 로그와 그 오류이고 레이블은 이전 묶음과 이전 글자를

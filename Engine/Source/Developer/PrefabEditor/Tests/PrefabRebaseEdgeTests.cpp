@@ -19,6 +19,8 @@ constexpr Guid AddedRootNode{0x524f4f54ull, 1};
 constexpr uint64 LayerFailureSalt = 81;
 // 보관 시험 World salt다.
 constexpr uint64 KeepSalt = 82;
+// 보관 추가 중첩 거부 시험 World salt다.
+constexpr uint64 KeptNestedSalt = 83;
 // 보관 시험 배치 X다.
 constexpr double KeptX = 250.0;
 
@@ -270,6 +272,15 @@ TEST(PrefabRebase_ScratchFillPerInstance) {
     CHECK(ScoreOf(other, inNested.Value()) == SessionScore);
     CHECK(ScoreOf(other, inVariant.Value()) == OtherSessionScore);
     CHECK(!FindPrefabNode(opened, two.outer.Nested()[0], variantNode.Value()));
+    // 두 fill Actor 모두 자기 인스턴스의 다시 spawn이 파괴했다(복사가 없으면 앞 대상의 Actor가
+    // 본문에 남고 뒤 대상의 Actor가 두 번 잡힌다).
+    const ObjectHandle fillActors[] = {fill.nestedActor, fill.variantActor};
+    for (const ObjectHandle actor : fillActors) {
+        CHECK(!other.HasActor(actor) || other.IsPendingDestroy(actor));
+    }
+
+    CHECK(inNested.Value() != fill.nestedActor);
+    CHECK(inVariant.Value() != fill.variantActor);
 }
 
 // 세션 단일 전파(RebasePrefabEditInstance)는 세션 Variant()를 새 id로 바꾸고 before(옛 원형·V
@@ -478,12 +489,58 @@ TEST(PrefabPlacement_KeepLostPlacement) {
     CHECK(copy->prefab.asset == FixedId(PrefabId));
     CHECK(copy->transform.translation == Vec3d(KeptX, 0.0, 0.0));
 
+    // 저장 sync는 보관 기록을 추적 기록과 instanceGuid 순으로 섞어 낸다(저장이 배치를 지우지
+    // 않는다).
+    Array<InstancedStruct<>> saved(scene.env.allocator);
+    REQUIRE(side.sync->Collect(side.level, LevelPlacementSyncPurpose::Save, saved));
+    usize keptFound = 0;
+    for (usize index = 0; index < saved.Size(); ++index) {
+        const PrefabPlacement* element = saved[index].Get<PrefabPlacement>();
+        REQUIRE(element != nullptr);
+        keptFound += element->instanceGuid == SecondInstance ? 1 : 0;
+        if (index > 0) {
+            CHECK(!GuidLess(element->instanceGuid,
+                            saved[index - 1].Get<PrefabPlacement>()->instanceGuid));
+        }
+    }
+
+    CHECK(keptFound == 1);
+
     auto retried = RetryFailedPrefabPlacements(*side.placements, side.level);
     REQUIRE(retried);
     CHECK(retried.Value() == 0);
     CHECK(side.placements->FailedCount(side.level) == 0);
     CHECK(side.prefabs->InstanceCount() == instances + 1);
     CHECK(side.prefabs->FindInstanceByGuid(SecondInstance).IsValid());
+}
+
+// 보관한 잃은 기록이 추가 중첩(NestedInstance)을 품으면 저장 sync가 거부하고(살아 있는 인스턴스와
+// 같은 규칙 — P6-D8) Tryout 복제는 받는다.
+TEST(PrefabPlacement_KeptNestedRejectedOnSave) {
+    PlacementScene scene("prefab-placement-kept-nested");
+    REQUIRE(scene.ready);
+    EditorSide side(scene);
+    REQUIRE(side.Start(KeptNestedSalt));
+    REQUIRE(side.Open());
+    PrefabPlacement placement(scene.env.allocator);
+    REQUIRE(side.Placement(SecondInstance, PrefabId, At(KeptX, 0.0, 0.0), placement));
+    PrefabAddedNode nested(scene.env.allocator);
+    nested.kind = PrefabAddedNodeKind::NestedInstance;
+    REQUIRE(placement.overrides.added.TryPushBack(Move(nested)));
+    REQUIRE(side.placements->KeepPlacement(side.level, placement));
+
+    Array<InstancedStruct<>> saved(scene.env.allocator);
+    CHECK(side.sync->Collect(side.level, LevelPlacementSyncPurpose::Save, saved).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(saved.Size() == 0);
+    Array<InstancedStruct<>> tryout(scene.env.allocator);
+    REQUIRE(side.sync->Collect(side.level, LevelPlacementSyncPurpose::Tryout, tryout));
+    usize keptFound = 0;
+    for (const InstancedStruct<>& element : tryout) {
+        keptFound += element.Get<PrefabPlacement>()->instanceGuid == SecondInstance ? 1 : 0;
+    }
+
+    CHECK(keptFound == 1);
 }
 
 } // namespace rocks::prefab_placement_test::rebase_edge_file

@@ -827,7 +827,7 @@ void NavigationWorldSubsystem::UpdateInvokers() noexcept {
     }
 }
 
-bool NavigationWorldSubsystem::RequeueKeptActiveTiles(uint64 replaced) noexcept {
+bool NavigationWorldSubsystem::RequeueKeptTiles(uint64 replaced) noexcept {
     Array<NavTileCoord> coords(NavigationAllocator());
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
         navigation::NavPendingTiles& pending = dynamic_->pending[agent];
@@ -836,13 +836,20 @@ bool NavigationWorldSubsystem::RequeueKeptActiveTiles(uint64 replaced) noexcept 
         }
 
         coords.Clear();
-        for (const uint64 key : pending.active) {
-            if (!coords.TryPushBack(navigation::PendingTileCoord(key))) {
-                return false;
+        if (activeTiles_) {
+            for (const uint64 key : pending.active) {
+                if (!coords.TryPushBack(navigation::PendingTileCoord(key))) {
+                    return false;
+                }
             }
+
+            algo::Sort(coords.View(), &CoordBefore);
+        } else if (Result<void> listed =
+                       NavMeshBuilder::AppendBoundsTiles(navMeshes_[agent], coords);
+                   !listed) {
+            return false;
         }
 
-        algo::Sort(coords.View(), &CoordBefore);
         for (const NavTileCoord coord : coords) {
             if (!RequeueTile(pending, coord)) {
                 return false;
@@ -2051,12 +2058,16 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
         }
     }
 
-    // 이전 navmesh를 둔 agent는 이 빌드가 비운 대기·dirty 영역을 잃었으므로 활성 좌표를 모두 다시
-    // 짓는다(지금 형상 — 전체 빌드가 담을 바뀜).
-    if (activeTiles_ && !RequeueKeptActiveTiles(replaced)) {
-        Log::Warning(navigation::LogNavigation,
-                     "Active navmesh tiles of a kept navmesh could not be queued (OutOfMemory); "
-                     "retrying the full build on the next tick");
+    // 이전 navmesh를 둔 agent는 이 빌드가 비운 대기·dirty 영역을 잃었으므로 그 navmesh의 좌표(활성
+    // 모드는 활성 좌표)를 모두 다시 짓는다(지금 형상 — 전체 빌드가 담을 바뀜, 5.2절 ND23).
+    // 재시도 중 다시 모자라면 Warning을 되풀이하지 않는다(Build 실패 분기와 같다 — 재확인 L2).
+    if (dynamic_ && !RequeueKeptTiles(replaced)) {
+        if (!buildRetrying_) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh tiles of a kept navmesh could not be queued (OutOfMemory); "
+                         "retrying the full build on the next tick");
+        }
+
         retry = true;
     }
 

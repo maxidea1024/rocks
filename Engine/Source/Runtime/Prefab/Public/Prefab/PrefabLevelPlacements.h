@@ -140,7 +140,9 @@ public:
     // 편집 길이 잃은 추적 인스턴스의 배치 기록 placement를 level 보관에 넣는다(Docs/Design/Prefab
     // 16.22절 — PrefabEditor 전파·되돌리기의 다시 spawn이 실패해 인스턴스를 잃은 경우): 펼치지 못한
     // 배치와 같이 저장 sync가 그 기록을 내고 RetryFailedPrefabPlacements가 다시 펼친다(저장이
-    // 배치를 조용히 지우지 않는다). 사본은 이 서비스 allocator로 만든다.
+    // 배치를 조용히 지우지 않는다). 사본은 이 서비스 allocator로 만든다. 빈 instanceGuid도
+    // 받는다(펼치지 못한 배치와 같이 다시 시도가 InvalidArgument로 보관에 남긴다). 저장 sync는
+    // 보관 기록의 추가 중첩(NestedInstance)도 거부한다(16.23절).
     //
     // 사용 예:
     //   if (auto kept = placements.KeepPlacement(level, placement); !kept) { ... }

@@ -221,7 +221,16 @@ Result<void> StageRebase(PrefabLevelPlacements& placements, PrefabInstanceId ins
         return Result<void>::Failure(resolved.Error());
     }
 
-    // 상주 lease 공급은 앞선 키 비교(CurrentKey)가 이미 거부했다.
+    // 상주 lease 공급은 앞선 키 비교(CurrentKey)가 거부했지만, 그 뒤 공급이 바뀌어 lease가 오면
+    // lease를 버리고 spawn하지 않는다(16.23절).
+    if (resolved.Value().source.lease.IsValid()) {
+        Log::Error(LogPrefabRebase,
+                   "Prefab {Prefab} instance {Instance} could not be rebased: the archetype supply "
+                   "became resident (leased) after the key check",
+                   staged.asset.value, instanceGuid);
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     staged.next.baseRevision = resolved.Value().source.archetype->ResolvedRevision();
     staged.archetype = resolved.Value().Spawned();
     return Result<void>::Success();
@@ -695,14 +704,16 @@ Result<void> RebasePrefabWorldInstances(PrefabLevelPlacements& placements,
     };
 
     Array<RebaseTarget> targets(allocator);
-    // 넣은 대상의 slot이다(살아 있는 추적 항목끼리는 slot이 다르다).
-    HashSet<uint32> listedSlots(allocator);
+    // 넣은 대상의 id 열쇠다(slot과 generation — 세션 원소는 낡은 id일 수 있어 slot만 보면 같은
+    // slot의 살아 있는 id가 빠진다. 낡은 id는 대상으로 남아 결과가 StaleHandle이다).
+    HashSet<uint64> listedIds(allocator);
     auto add = [&](PrefabInstanceId id, PrefabEditSession* session, bool variant) noexcept {
-        if (listedSlots.Contains(id.slot)) {
+        const uint64 key = (uint64{id.generation} << 32) | uint64{id.slot};
+        if (listedIds.Contains(key)) {
             return true;
         }
 
-        return listedSlots.Add(id.slot).IsOk() &&
+        return listedIds.Add(key).IsOk() &&
                targets.TryPushBack(RebaseTarget{id, session, variant}).IsOk();
     };
 

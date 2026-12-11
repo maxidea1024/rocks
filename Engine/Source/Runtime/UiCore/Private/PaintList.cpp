@@ -17,6 +17,26 @@ constexpr usize NineSliceEdgeCount = NineSliceAxisCount + 1;
 // 하나가 atlas를 넘지 않게).
 constexpr float GlyphScaleSteps = 16;
 constexpr float MaxGlyphRasterScale = 8;
+// 두 축 배율을 같다고 보는 허용 오차(배율 대비)다.
+constexpr float GlyphUniformScaleTolerance = 1e-3f;
+
+// 회전·기울임 없는 변환이다(글리프를 창 픽셀에 맞출 수 있다).
+bool IsGlyphSnapTransform(const AffineTransform2D& render) noexcept {
+    return render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
+}
+
+// 글리프를 다시 래스터할 배율이다. 0이면 배율 1 래스터를 그대로(배율이 1이 아니면 늘려) 그린다.
+// 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가 cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
+// 채움 run과 외곽선 run이 함께 쓴다(규칙이 다르면 외곽선 고리가 채움과 어긋난다 — 45.2절 6항).
+float GlyphRasterScale(const AffineTransform2D& render) noexcept {
+    if (!IsGlyphSnapTransform(render) ||
+        math::Abs(render.m00 - render.m11) > render.m00 * GlyphUniformScaleTolerance) {
+        return 0;
+    }
+
+    const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
+    return quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale ? quantized : 0;
+}
 
 constexpr LogCategory LogUiPaintList{"UiCore.PaintList"};
 
@@ -97,17 +117,8 @@ Result<void> PaintList::TryAddGlyphRun(const Geometry& geometry, Span<const Pain
     // 축 정렬 변환(회전·기울임 없음)이면 글리프 왼쪽 위를 창 픽셀에 맞춘다(UE 글자 픽셀 맞춤).
     // 가운데 정렬 등으로 0.5 px에 놓인 글리프는 두 픽셀에 걸쳐 보간되어 뿌옇게 보인다.
     const AffineTransform2D& render = geometry.render;
-    const bool snap = render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
-    // 다시 래스터할 배율이다(0이면 늘려 그린다). 두 축 배율이 같을 때만 쓰고, 애니메이션 확대가
-    // cache를 끝없이 늘리지 않게 1/16 단위로 맞춘다.
-    float rasterScale = 0;
-    if (snap && math::Abs(render.m00 - render.m11) <= render.m00 * 1e-3f) {
-        const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
-        if (quantized > 0 && quantized != 1 && quantized <= MaxGlyphRasterScale) {
-            rasterScale = quantized;
-        }
-    }
-
+    const bool snap = IsGlyphSnapTransform(render);
+    const float rasterScale = GlyphRasterScale(render);
     for (const PaintGlyph& glyph : glyphs) {
         if (glyph.size.x == 0 || glyph.size.y == 0) {
             continue;
@@ -197,17 +208,11 @@ Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
         return reserved;
     }
 
-    // 채움 재래스터와 같은 배율 규칙이다. 다만 배율 1도 resolve한다(외곽선 글리프는 셰이핑 때
-    // 만들어 두지 않는다). 등배율 축 정렬이 아니거나 상한을 넘으면 배율 1 래스터를 늘려 그린다.
+    // 채움 run과 같은 배율 규칙이다. 다시 래스터하지 않는 경우(배율 1 포함)도 외곽선 글리프는
+    // 셰이핑 때 만들어 두지 않으므로 배율 1로 resolve해 채움처럼 놓는다.
     const AffineTransform2D& render = geometry.render;
-    const bool snap = render.m01 == 0 && render.m10 == 0 && render.m00 > 0 && render.m11 > 0;
-    float rasterScale = 0;
-    if (snap && math::Abs(render.m00 - render.m11) <= render.m00 * 1e-3f) {
-        const float quantized = math::Round(render.m00 * GlyphScaleSteps) / GlyphScaleSteps;
-        if (quantized > 0 && quantized <= MaxGlyphRasterScale) {
-            rasterScale = quantized;
-        }
-    }
+    const bool snap = IsGlyphSnapTransform(render);
+    const float rasterScale = GlyphRasterScale(render);
 
     // 외곽선 글리프가 없는 글리프를 채움 실루엣으로 그린다.
     const auto fillInstead = [&](const PaintGlyph& glyph) noexcept -> Result<void> {
@@ -234,7 +239,13 @@ Result<void> PaintList::TryAddGlyphOutlineRun(const Geometry& geometry,
         auto resolved = glyph.source.resolver->Resolve(
             glyph.source, rasterScale > 0 ? rasterScale : 1.0f, outline);
         if (!resolved) {
+            // 실패는 세고, 외곽선 그림자(Fill)는 실루엣으로라도 그려 그림자가 빠지지 않게 한다.
             ReportGlyphOutlineFailure(resolved.Error());
+            auto filled = fillInstead(glyph);
+            if (!filled) {
+                return filled;
+            }
+
             continue;
         }
 
@@ -365,7 +376,105 @@ Result<void> PaintList::TryAddGradient(const Geometry& geometry, Span<const Grad
 
 Result<void> PaintList::TryAddBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
                                     int32 layer) noexcept {
-    return TryAddBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
+    // 벡터 brush는 resolver가 없으면 아무것도 그리지 않으므로(창·GPU 없는 기록) 그림자만 남기지
+    // 않는다.
+    const bool unresolvedVector = brush.mode == BrushMode::Image && !brush.vectorImage.IsNull() &&
+                                  brush.material.IsNull() && vectorImages_ == nullptr;
+    if (!brush.shadow.IsVisible() || brush.mode == BrushMode::None || unresolvedVector) {
+        return TryAddBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
+    }
+
+    // 그림자는 brush 앞이다. brush 기록이 실패하면 그림자도 걷어 목록을 그대로 둔다.
+    if (!brush.IsValid() || !color.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Vec4 radii{};
+    if (brush.mode == BrushMode::RoundedBox) {
+        const float half = geometry.size.y * 0.5f;
+        radii = brush.outline.rounding == BrushRounding::HalfHeight ? Vec4{half, half, half, half}
+                                                                    : brush.outline.cornerRadii;
+    }
+
+    // 그림자 색은 brush tint와 무관하고, 부르는 쪽 색의 알파(위젯 색·불투명도)만 받는다.
+    PaintBoxShadow shadow = brush.shadow;
+    shadow.color.a *= color.a;
+    const usize before = boxes_.Size();
+    auto shadowed = TryAddBoxShadow(geometry, radii, shadow, layer);
+    if (!shadowed) {
+        return shadowed;
+    }
+
+    auto added = TryAddBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
+    if (!added) {
+        (void)boxes_.TryResize(before);
+    }
+
+    return added;
+}
+
+namespace {
+
+// 그림자 상자 모서리 반경이다(CSS Backgrounds 3 "spread radius" — 각진 모서리는 각진 채로,
+// 작은 반경은 spread보다 덜 키워 둥근 상자가 갑자기 커지지 않게).
+float SpreadCornerRadius(float radius, float spread) noexcept {
+    if (spread < 0) {
+        return math::Max(0.0f, radius + spread);
+    }
+
+    if (radius == 0) {
+        return 0.0f;
+    }
+
+    if (radius >= spread) {
+        return radius + spread;
+    }
+
+    const float ratio = radius / spread - 1;
+    return radius + spread * (1 + ratio * ratio * ratio);
+}
+
+} // namespace
+
+Result<void> PaintList::TryAddBoxShadow(const Geometry& geometry, Vec4 radii,
+                                        const PaintBoxShadow& shadow, int32 layer) noexcept {
+    const Vec2 size = geometry.size;
+    if (!shadow.IsValid() || !radii.IsFinite() || radii.x < 0 || radii.y < 0 || radii.z < 0 ||
+        radii.w < 0 || !size.IsFinite() || size.x < 0 || size.y < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const float spread = shadow.spread;
+    const Vec2 shadowSize{size.x + 2 * spread, size.y + 2 * spread};
+    if (!shadow.IsVisible() || !(shadowSize.x > 0) || !(shadowSize.y > 0)) {
+        return Result<void>::Success();
+    }
+
+    // 그리는 사각형은 그림자 상자를 사방 ceil(3σ) 넓힌 것이고, UV는 그림자 상자 기준이다(0..1
+    // 밖까지 — 셰이더가 그림자 상자 로컬 좌표 = 크기 × UV로 쓴다).
+    const float sigma = shadow.Sigma();
+    const float pad = math::Ceil(BoxShadowSigmaExtent * sigma);
+    const Vec2 origin{shadow.offset.x - spread - pad, shadow.offset.y - spread - pad};
+    const Vec2 extent{shadowSize.x + 2 * pad, shadowSize.y + 2 * pad};
+    if (!origin.IsFinite() || !extent.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PaintBox box;
+    box.layer = layer;
+    box.color = shadow.color;
+    box.geometry = geometry.MakeChild(extent, {1, 0, 0, 1, origin.x, origin.y}, {}, {});
+    box.roundedBox = true;
+    box.roundedSize = shadowSize;
+    box.cornerRadius = {SpreadCornerRadius(radii.x, spread), SpreadCornerRadius(radii.y, spread),
+                        SpreadCornerRadius(radii.z, spread), SpreadCornerRadius(radii.w, spread)};
+    box.uvStart = {-pad / shadowSize.x, -pad / shadowSize.y};
+    box.uvEnd = {1 + pad / shadowSize.x, 1 + pad / shadowSize.y};
+    box.shadowSigma = sigma;
+    box.shadowOffset = shadow.offset;
+    box.shadowSpread = spread;
+    box.shadowSourceRadius = radii;
+    return TryAddBox(box);
 }
 
 Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush& brush,

@@ -1,8 +1,8 @@
 ## 45. 글자 외곽선과 범용 그림자(TX-OL·SH)
 
-- 상태: 개정 2(2026-12-11 — 교차검증 반영: UE 사실 정정, 외곽선 소유는 레이블 하나, 여백 올림·miter, 그리기 단계를 구간 전체에 걸쳐, 여백 공용 함수, 리치 텍스트 run 외곽선 거부, 그림자 원래 반경·CSS spread 반경, 조각 그리기 그림자 없음). 개정 1(2026-12-11 — 설계).
+- 상태: 개정 3(2026-12-11 — 45.6절 SH-SHAPE 상세 설계와 그 교차검증 반영: 내용을 대신하지 않는 표면, 마스크·흐린 결과 두 표면, layout 배율·해상도 상한, 이동만 한 프레임은 다시 캡처 안 함. 개정 2 — 교차검증 반영: UE 사실 정정, 외곽선 소유는 레이블 하나, 여백 올림·miter, 그리기 단계를 구간 전체에 걸쳐, 여백 공용 함수, 리치 텍스트 run 외곽선 거부, 그림자 원래 반경·CSS spread 반경, 조각 그리기 그림자 없음). 개정 1(2026-12-11 — 설계).
 - 요청: 사용자 2026-12-11 — "글자에 드랍쉐도우, 아웃라인 적용 가능 여부", "전체 ui 요소에 범용적으로 드랍쉐도우 적용 가능 여부" 확인 뒤 "스펙부터 쓰고 순서대로 진행해".
-- 순서: TX-OL 글자 외곽선 → SH-BOX 상자 그림자 → SH-SHAPE 모양 그림자(시작 때 45.6절에 상세를 더한다). 단계마다 리뷰어 하나.
+- 순서: TX-OL 글자 외곽선 → SH-BOX 상자 그림자 → SH-SHAPE 모양 그림자(45.6절) → SH-W 위젯. 단계마다 리뷰어 하나.
 
 ### 45.1 확인한 사실
 
@@ -143,12 +143,14 @@
    - 상속 불투명도는 색 알파에 곱한다.
 3. **셰이더**(`UiRoundedBox.rsf` 그림자 모드)
    - `params.x` = σ > 0이면 그림자 모드다.
-   - 덮임은 둥근 사각형 Gaussian의 해석식이다. x는 erf로 정확히 구하고 y는 ±3σ를 4점으로 적분한다(Evan Wallace "Fast Rounded Rectangle Shadows"). 모서리 반경은 화소가 있는 사분면의 값을 쓴다.
+   - 덮임은 둥근 사각형 Gaussian의 해석식이다. x는 erf로 정확히 구하고 y는 ±3σ를 4점으로 적분한다(Evan Wallace "Fast Rounded Rectangle Shadows").
+     - 원식은 반경이 하나다. 여기서는 y 표본마다 그 높이의 왼쪽·오른쪽 반경(위 반쪽은 왼쪽 위·오른쪽 위, 아래 반쪽은 왼쪽 아래·오른쪽 아래)으로 가로 구간을 구해, 네 반경이 다른 상자도 다룬다. y 4점 적분은 근사다(blur가 상자 높이만큼 크면 모서리 모양이 조금 무디다).
+     - 그림자 반경은 그림자 상자 짧은 변의 절반을 넘지 않게 자른다(CSS와 같다). brush 채움은 UE처럼 반경을 자르지 않는다. 그래서 반경이 짧은 변의 절반보다 큰 brush(세로로 긴 알약 등)는 그림자 모서리가 brush 모서리와 조금 다르다.
    - blur 0은 σ = `MinBoxShadowSigma`(0.25 로컬 단위)로 그린다. 그러면 가장자리만 부드러운 단단한 그림자가 된다.
    - 원래 상자 안에는 그림자를 그리지 않는다(CSS와 같다). 반투명 패널·유리 아래에 그림자가 비치지 않게 하려는 것이다.
      - 원래 반경은 그림자 반경에서 되살릴 수 없다. 음수 spread로 0에 잘리면 원래 r을 모른다. 그래서 상수에 float4 하나(`shadowSource` = 원래 반경)를 더한다(64 → 80 byte).
      - 그림자 모드에서는 `outline` 상수 자리에 (offset.x, offset.y, spread, 0)을 싣는다.
-     - 셰이더는 원래 상자(그림자 상자 로컬에서 offset만큼 거꾸로 옮기고 spread만큼 줄인 상자, 원래 반경)의 덮임을 구해 (1 − 덮임)을 곱한다.
+     - 셰이더는 원래 상자(그림자 상자 로컬에서 offset만큼 거꾸로 옮기고 spread만큼 줄인 상자, 원래 반경)의 덮임을 구해 (1 − 덮임)을 곱한다. 덮임은 brush 채움과 같은 거리 함수(`RoundedBoxDistance`)·자르지 않은 반경·같은 경계 폭이라, 반투명 brush 가장자리와 어긋나지 않는다. 가장자리 화소에서 brush AA와 (1 − 덮임)이 겹쳐 생기는 옅은 줄은 브라우저와 같은 정도로 둔다.
    - 출력은 straight 알파다(지금과 같다).
    - 다른 둥근 길은 `params.x` = 0을 그대로 둔다. 머티리얼 둥근 상자(`UiMaterialPass`·`UiMaterial.rsf`)와 Checkerboard가 그렇다. 그림자 상자는 머티리얼·텍스처가 없는 단색 상자다.
 4. **기록 값과 batch**
@@ -156,13 +158,14 @@
    - `DrawBatch`의 둥근 상자 합치기(`sameRoundedBox`)와 `CacheRoot`의 정점만 갱신하는 비교에 새 필드를 더한다.
 5. **`Brush`·`StyleBrush`의 `shadow`**
    - brush 전체를 그리는 `TryAddBrush`만 그림자를 먼저 그린다.
+   - brush 기록이 실패하면 먼저 넣은 그림자도 걷는다. 벡터 brush는 resolver가 없으면(창·GPU 없는 기록) brush가 아무것도 그리지 않으므로 그림자도 넣지 않는다.
    - 조각 그리기 `TryAddBrushRegion`은 그림자를 그리지 않는다. `TryAddBrush`가 조각 그리기를 부르므로, 거기서도 그리면 두 번 그려진다. 진행 막대 채움처럼 조각만 그리는 곳에 전체 그림자가 나오는 것도 막는다.
    - 모양: 둥근 상자·알약은 그 반경, 다른 모드는 반경 0인 사각형이다. 이미지 brush의 투명 부분을 따르는 그림자는 SH-SHAPE 몫이다.
 6. **`ShadowBox` 요소**(UiFramework `Effects/ShadowBox.h`)
    - 자식 하나를 둔다. Args는 `content`, `shadow: BoxShadow`, `cornerRadius: Vec4`, `common`이다.
    - 자기 사각형으로 그림자를 그리고 자식을 그린다. 아무 요소나 감싸면 그림자가 생긴다. 이것이 범용 경로다.
    - 원하는 크기는 자식과 같다. 그림자는 배치에 영향이 없다(CSS와 같다).
-   - 그림자는 자기 경계 밖으로 나간다. 자기 경계로는 자르지 않지만, 자르는 부모 안에서는 잘린다.
+   - 그림자는 자기 경계 밖으로 나간다. 자기 경계로는 자르지 않지만, 자르는 부모 안에서는 잘린다. 요소 경계 크기의 보관 표면(`OffscreenLayer`) 안에서도 그 표면 경계에서 잘리므로, 그림자 범위만큼 여백을 두고 감싼다(SH-SHAPE 표면 여백과 같은 문제다).
    - 모양 종류 `ShadowShape{Box, Content}`를 두고, SH-BOX는 Box만 구현한다. Content는 SH-SHAPE에서 구현하며, 그 전에는 쓰면 InvalidArgument다.
 7. **테마**
    - 높이 단계 상수를 `CoreStyles`에 둔다. 색은 지정 검정에 알파만 다르다.
@@ -190,15 +193,16 @@
   - DPI 배율
   - 보관 갱신 비용(자식이 바뀔 때만 다시 흐림)
   - 입력·배치는 실제 자식이 그대로 받음(41.14절과 같다)
-- 상세는 SH-SHAPE 시작 때 45.6절에 쓴다.
+- 상세는 45.6절이다.
 
 ### 45.5 단계와 상태
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| TX-OL | 45.2절 글자 외곽선 | 구현(2026-12-11) — 아래 기록, 리뷰 반영 전 |
-| SH-BOX | 45.3절 상자 그림자 | 대기 |
-| SH-SHAPE | 45.4절 모양 그림자(설계 → 구현) | 대기 |
+| TX-OL | 45.2절 글자 외곽선 | 완료(2026-12-11, 92dc034b5) — 리뷰 반영 아래 기록 |
+| SH-BOX | 45.3절 상자 그림자 | 완료(2026-12-11) — 리뷰 반영 아래 기록 |
+| SH-SHAPE | 45.6절 모양 그림자 | 설계 개정 3(2026-12-11, 교차검증 반영) — 구현 대기 |
+| SH-W | 45.6절 12항 `ShadowBoxWidget`(UiWidget) | 대기 |
 
 TX-OL 구현 기록(2026-12-11):
 - UiCore
@@ -216,3 +220,168 @@ TX-OL 구현 기록(2026-12-11):
   - UiFramework: `TextLabelOutlineTests` 넷.
   - UiDemo self-test: `TextOutlineSelfTest`. 실제 FontText로 배율 1·2에서 외곽선 상자가 채움 상자보다 먼저, 더 크게 그려지는지 본다.
 - 갤러리 Text 탭 행 넷: Outline, mitered, hollow, with shadow. 스냅샷으로 직접 확인했다.
+
+TX-OL 리뷰 반영(2026-12-11, 리뷰어 하나):
+1. 외곽선 여백이 그림자를 덮으면 그림자 offset만 바꿀 때 여백이 같아 다시 그리지 않았다. 이제 offset이 바뀌면 다시 그린다.
+2. 채움 run과 외곽선 run의 배율 규칙이 달랐다. 1/16 단위로 맞춘 배율이 1이면(0.98 등) 채움은 늘려 그리고 외곽선은 창 원래 크기로 그려 고리가 어긋났다. 규칙을 `GlyphRasterScale` 하나로 묶고 허용 오차를 이름 있는 상수로 했다.
+3. 외곽선 그림자(Fill)에서 resolve가 실패하면 그 글리프 그림자가 빠졌다. 이제 실패를 센 뒤 채움 실루엣으로 그린다.
+4. `FontText::Resolve`는 외곽선 지원 여부를 셰이핑 때 cache에 든 배율 1 채움 칸에서 먼저 본다. 미지원 글리프를 외곽선 키로 래스터해 atlas 칸을 쓰고 버리지 않게 하려는 것이다.
+5. `FontOutline` 색 주석과 `TextLabel::SetOutline` 주석을 개정 2에 맞췄다.
+6. `FontStyle::SameShaping`을 두었다(UE `IsIdenticalToForCaching`). BindText 다시 셰이핑 판정이 이것을 쓴다.
+7. BindText 실패 계약에 셰이핑 뒤 외곽선 재배치 실패의 상태를 적었다. 새 글자·묶음은 남고 외곽선은 이전 값이며, 다음 RefreshText가 다시 넣는다.
+- 더한 시험
+  - UiCore: 배율 0.98·1.03 일치, Fill 실패 실루엣.
+  - UiFramework: 그림자 offset 다시 그리기, 말줄임 여백·표지 외곽선 단계, 묶인 레이블 외곽선(다시 셰이핑 없음·언어 전환 유지·복사·무효 거부).
+  - UiWidget: `SetTextOutline` 테마 색 거부·요소 반영.
+  - UiDemo self-test: ShapeRuns run·기본 글꼴 외곽선 Unsupported.
+- FontText 단위 시험은 UiWindowHost가 TextLayoutBackend에 의존하지 않아 두지 않는다. 실제 글꼴 경로(외곽선 키가 다른 cache 칸인지)는 self-test가 본다.
+
+SH-BOX 구현 기록(2026-12-11):
+- UiCore
+  - `Styles/BoxShadow.h`: `BoxShadow`·`PaintBoxShadow`, `MinBoxShadowSigma`(0.25)·`BoxShadowBlurPerSigma`(2)·`BoxShadowSigmaExtent`(3).
+  - `PaintList::TryAddBoxShadow`, `TryAddBrush`가 brush 그림자를 먼저 그린다(실패하면 기록을 되돌린다).
+  - `PaintBox`·`DrawCommand`의 `shadowSigma`·`shadowOffset`·`shadowSpread`·`shadowSourceRadius`, `sameRoundedBox`·`CacheRoot` 비교.
+  - `Brush.shadow`·`StyleBrush.shadow`(`StyleBrush` 불투명도는 그림자에 곱하지 않는다 — 상속 불투명도는 `TryAddBox`가 곱한다).
+  - `CoreStyles`의 `ShadowElevationLow`·`Medium`·`High`.
+- UiRender
+  - `UiRoundedBoxConstants.h`: 상수 구조체(80 byte)와 `MakeUiRoundedBoxConstants`. `UiLaneRenderer`·`DrawBatchRenderer`가 함께 쓴다.
+  - `UiRoundedBox.rsf` 그림자 모드. 채움 길의 사분면 선택은 `QuadrantRadius(radii, uv − 0.5)`로 옮겼다(`step(uv, 0.5)`와 같은 값).
+- UiFramework: `Effects/ShadowBox.h`(`ShadowShape{Box, Content}` — Content는 InvalidArgument).
+- 시험
+  - UiCore `BoxShadowTests` 다섯: 그림자 상자·넓힌 사각형·UV·반경·상수 값, CSS spread 반경식, 건너뜀·오류, brush 그림자 순서(조각 그리기 제외), 그림자 값이 다르면 명령을 나눔.
+  - UiRender `UiRoundedBoxConstantsTests`: 채움·그림자 상수 배치.
+  - UiFramework `ShadowBoxTests` 둘.
+  - UiDemo self-test `BoxShadowSelfTest`(실패 종료 코드 298): 96 × 72 타깃에 원래 상자 (24, 12, 48, 24)·offset (0, 6)·blur 8을 그려 한 열을 읽는다. 원래 상자 안은 바탕과 같고(knockout), 그림자 상자 안 → 가장자리 → 바깥 → 3σ 밖 순으로 어두움이 줄어야 한다. 실측 어두움(0..255)은 안 0, 덮임 103, 가장자리 44, 바깥 7, 3σ 밖 0이다.
+- 갤러리 Effects 탭 행 셋(`Gallery/ShadowRows.cpp`): "Box Shadow"(높이 셋), "Box Shadow (spread, glow)"(spread 3 테두리, 테마 강조색 glow, brush 그림자), "Box Shadow (translucent panel)"(반투명 판 아래 띠가 어두워지지 않음). 스냅샷으로 직접 확인했다.
+- 셰이더 상수 모양이 바뀌어 GalleryContent를 다시 쿠킹했다. 낡은 쿠킹은 그림자를 단색 상자로 그려 self-test 298로 실패한다(셰이더 타입 집합은 그대로다).
+
+SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮음 여섯):
+1. 반경이 서로 다른 상자에서 화소 사분면의 반경 하나를 y 적분 표본 전부에 썼다. 이제 표본마다 그 높이의 왼쪽·오른쪽 반경을 쓴다(45.3절 3항).
+2. 원래 상자 비우기의 거리 함수가 brush 채움과 달라 모서리에서 반 화소쯤 어긋났다. 이제 brush와 같은 `RoundedBoxDistance`·자르지 않은 반경을 쓴다.
+3. 반경이 짧은 변의 절반보다 큰 brush는 그림자 모서리가 다르다. brush는 UE처럼 자르지 않으므로 그대로 두고 45.3절 3항에 적었다.
+4. 벡터 brush에 resolver가 없으면 brush 없이 그림자만 남았다. 이제 그림자도 넣지 않는다.
+5. 보관 표면 안에서 그림자가 잘리는 것을 `ShadowBox` 주석과 45.3절 6항에 적었다.
+6. 시험을 더했다.
+   - UiCore `UiCore_BrushShadowRollsBackWithTheBrush`: resolver 실패 시 그림자 되돌림, resolver 없는 벡터 brush.
+   - UiFramework `UiFramework_ShadowBoxRepaintsOnlyWhenItsValuesChange`: 같은 값은 다시 그리지 않음, offset·반경만 바꿔도 그리기 캐시 명령 상수가 새 값.
+   - UiDemo self-test 두 번째 견본: offset (0, 10)·spread −4·blur 4. 원래 상자와 겹친 곳 0, 원래 상자 아래 126, 3σ 밖 0.
+- 확인: UiCore 87·UiFramework 573·UiRender 54·UiWidget 79·UiWindowHost 26 통과, GalleryContent 다시 쿠킹 뒤 self-test 통과, Effects 스냅샷 직접 확인.
+
+### 45.6 SH-SHAPE 모양 그림자 상세 설계
+
+#### 확인한 사실
+
+- 보관 표면은 `SurfaceRecorder`가 만든다(`SurfaceRecorder.cpp` `Update`).
+  - 크기는 요소 로컬 크기의 올림이고, 배율(DPI)을 넣지 않는다.
+  - `RecordContent`는 요소 render 변환의 역을 곱해 요소 로컬 단위로 기록한다(`OffscreenLayer.cpp` `RecordContent`). 그래서 배율 2 창에서도 표면은 로컬 크기다.
+  - `NeedsCapture`가 거짓이고 크기가 같으면 다시 캡처하지 않는다.
+- `OffscreenLayer::NeedsCapture`는 `requested_ || frame % phaseCount_ == phase_`다. 기본(phaseCount 1)은 매 프레임 캡처한다(UE RetainerBox 위상).
+- `CacheRoot::Revision`은 기록이 실제로 달라질 때만 오른다(`CacheRoot.cpp` 427행).
+- 표면 pass는 `UiDrawBuffer`의 `UiSurfacePass`(Retained·Scene)이다. `UiLaneRenderer`·`LaneUiRenderer`·`NullUiRenderer`가 쌓인 순서대로 그린다.
+- 배경 흐림(BQ1)의 Dual Kawase 사슬 `AddBlurChain`(`UiLaneRenderer.cpp`)은 원본 텍스처와 영역을 받는다. 원본이 창 배경일 필요는 없다. 계획은 `PlanBackdropBlur`(세기·커널 → 명시 다운샘플·사슬 σ, UE `SBackgroundBlur`)다.
+- 텍스처 읽기 방식 `UiTextureSampling`은 Image·Mask(R 덮임률)·Premultiplied 셋이다. 보관 표면은 premultiplied라 알파가 곧 모양 덮임이다. 이 알파만 쓰는 셰이더는 아직 없다.
+
+#### 결정(개정 3 — 설계 교차검증 반영, "(검증 n)"으로 적는다)
+
+1. **모양과 값**(`ShadowShape::Content` — UE에 없다, CSS `filter: drop-shadow`)
+   - 자식이 그린 알파(글자·아이콘·이미지·임의 조합)를 그림자 모양으로 쓴다. offset·blur(σ = blur / 2)·color는 Box와 같은 뜻이다.
+   - spread는 drop-shadow에 없다. Content에서 spread ≠ 0은 InvalidArgument다(`SetShadow`, `SetShape`, `Construct` 모두 — 조용히 무시하지 않는다).
+   - 원래 모양 안을 비우지 않는다(CSS drop-shadow와 같다). 반투명 자식 아래로 그림자가 비친다. 비우기가 필요하면 Box를 쓴다. API 주석에 적는다.
+2. **내용을 대신하지 않는 표면**(검증 1)
+   - `WidgetSurface`에 `bool ReplacesContent() const`(기본 참)를 더한다. 참인 표면(`OffscreenLayer`)은 자손이 그 표면을 통해서만 보인다. 그래서 `Discover`가 자손의 감싸는 표면(enclosing)으로 잡는다.
+   - `ShadowBox`(Content)는 거짓이다. 자식은 창에 직접 그려지고, 표면은 그림자 마스크일 뿐이다. `Discover`는 거짓인 표면을 자손의 enclosing으로 잡지 않는다. 그래서 그림자 카드 안의 유리·배경 흐림(post buffer), viewport(장면), 안쪽 `OffscreenLayer`는 지금처럼 창 수준 표면으로 남는다.
+   - 마스크 기록은 그 자손 상자들을 창에서 쓰는 텍스처째 복사한다. 자손 표면 pass가 먼저 쌓이므로(후위 순회) 순서가 맞다. 마스크에 쓰이는 것은 알파뿐이다.
+   - 마스크 기록 안의 배경 흐림 명령은 마스크 pass의 바탕(투명)을 흐린다. 그 상자의 알파 모양은 그대로라 그림자 모양에는 영향이 없다.
+3. **마스크 표면 사각형·배율·읽기 방식**
+   - 표면 사각형은 로컬 (−pad, −pad)부터 크기 + 2 pad다. pad = ceil(3σ)라 흐림이 표면 경계에 닿지 않는다.
+   - 배율은 요소 **layout** 변환의 축 길이(DPI·배치 배율)를 1/16 단위로 맞춘 값이다(검증 6). render 변환(팝업 확대 애니메이션 등)은 넣지 않는다. 애니메이션 동안 타깃을 매 프레임 다시 만들지 않으려는 것이다. 그래서 단단한 그림자(blur 0)도 배율 2 창에서 뭉개지지 않는다.
+   - 해상도 상한(검증 6):
+     - 흐림이 크면 마스크를 줄인다. 마스크 화소 σ(σ × 배율)가 `ShadowMaskSigmaPixels`(8)를 넘으면, 배율을 그만큼 낮춰 마스크 화소 σ를 8로 둔다(어차피 흐려 보이지 않는다).
+     - 긴 변은 `MaxShadowMaskPixels`(4096)를 넘지 않게 배율을 더 낮춘다.
+   - `WidgetSurface`에 가상 함수 셋을 더한다. 기본값이면 지금 동작과 같다.
+     - `Box2<float> SurfaceBounds() const`: 표면의 로컬 사각형이다. 기본 {0, 크기}.
+     - `float SurfaceScale() const`: 기본 1이다.
+     - `UiTextureSampling SurfaceSampling() const`: 기본 Premultiplied다(검증 4). `ShadowBox`는 AlphaMask다.
+   - `SurfaceRecorder`는 이 사각형·배율로 타깃 크기(ceil(사각형 크기 × 배율))를, 읽기 방식으로 타깃을 정한다. `RecordContent`는 요소가 사각형 최소만큼 옮기고 배율을 곱해 기록한다.
+   - `EnclosingCaptures`의 크기 판정(SurfaceRecorder.cpp:195)은 `ReplacesContent` 표면에만 쓰인다(2항). 그 판정도 `SurfaceBounds`·`SurfaceScale`로 바꾼다.
+4. **다시 캡처**(검증 5)
+   - 요소는 자식 전용 `CacheRoot`(mutable)와, 마지막으로 캡처한 로컬 기록(상자 목록)을 쥔다.
+   - `NeedsCapture` 순서:
+     1. 캐시를 갱신한다. 실패(할당 등)하면 참을 돌려 `RecordContent`가 같은 오류를 내게 한다(bool로 오류를 올릴 수 없다).
+     2. Revision이 마지막 캡처 때와 같고 σ·사각형·배율·물려받은 상태(아래)도 같으면 거짓이다.
+     3. Revision이 달라도, 로컬 좌표로 바꾼 기록이 마지막 캡처 기록과 같으면(요소가 이동·스크롤만 함) 거짓이다. 새 Revision만 기록한다. 그래서 스크롤 프레임마다 흐림 사슬을 돌지 않는다.
+   - 마지막 캡처 Revision·기록은 `RecordContent`가 성공한 뒤에만 바꾼다. `NeedsCapture`는 한 프레임에 여러 번 불릴 수 있다.
+   - 물려받은 전경색·비활성: `OnPaint`가 그 프레임의 값(`PaintList`의 물려받은 전경색·`IsDisabledEffect`)을 mutable로 기록한다. 캐시 갱신에 그 값을 넘긴다. 값이 바뀌면 다시 캡처한다. 그래서 비활성 카드의 그림자도 창 글자처럼 옅다. `OffscreenLayer`의 같은 문제는 13항 후속이다.
+   - 그림자 색·offset만 바뀌면 다시 캡처하지 않는다. 둘은 창 그리기 값이다.
+   - 매 프레임 다시 그리는(volatile) 자식은 매 프레임 다시 흐린다(비용은 마스크 크기 비례 — 3항 상한).
+5. **흐림 pass**(검증 2·3)
+   - 표면은 둘이다: 마스크와 흐린 결과. 제자리 흐림은 하지 않는다.
+   - `UiDrawBuffer::AddBlurPass(source, target, width, height, sigma)`와 `UiSurfacePassKind::Blur`를 더한다. source는 같은 묶음(아직 닫지 않은 pass)에 앞서 쌓인 Retained pass의 타깃이어야 한다. 아니면 InvalidArgument다(계약 위반). target은 source와 같은 크기다.
+   - pass 종류는 셋이 된다. 종류를 이분법(Retained가 아니면 장면)으로 가르는 곳을 모두 switch로 바꾼다:
+     - `UiDrawBuffer.cpp`, `UiFrameTypes.h`(`UiFramePass`에 source·sigma 칸), `LaneUiRenderer.cpp:687`, `UiLaneRenderer.cpp:1438–1470`(Blur pass가 장면 Clear pass가 되지 않게), `NullUiRenderer`, `RenderContractTests`.
+   - 렌더러(`UiLaneRenderer`)
+     - `AddBlurChain`의 원본을 {그래프 텍스처 | 외부 handle}로 일반화한다. 그래프 텍스처면 첫 pass가 `Texture(source, SrvGraphics)`를 선언한다. 마스크는 Retained pass가 RenderTarget으로 쓴 그래프 텍스처라, 선언이 있어야 RT → SRV 전이가 들어간다.
+     - 사슬 중간 텍스처와 blur pipeline은 보관 타깃 형식(Rgba8Srgb)으로 만든다. 창 형식(`format_`) 사슬과 따로 둔다. 보관 pass pipeline 묶음과 같은 방식이다.
+     - 마지막에 한 표본 Resample pass로 사슬 결과(다운샘플 크기)를 target(마스크 크기)에 쓴다. target은 `ImportTexture`로 들여와 RenderTarget으로 선언한다.
+   - sigma는 마스크 화소 단위(σ × 3항 배율)이다. 계획은 `PlanBackdropBlur(width, height, sigma, AutoBackdropBlurKernel)`로, 배경 흐림과 같은 사슬이다.
+   - 마스크 화소 σ가 사슬 하한(0.27) 이하이면 흐림 pass와 결과 표면이 없다. 요소가 받는 표면은 마스크다(blur 0 = 단단한 그림자).
+   - 오류: 크기 0, 빈 타깃, source = target, 유한하지 않거나 음수 sigma는 InvalidArgument다. 흐림 계획 실패는 Record 실패로 올린다(조용한 대체 금지). recorder 호출자가 `DiscardPending`한다.
+6. **알파 마스크 읽기**(검증 4)
+   - `UiTextureSampling::AlphaMask`를 더한다. 셰이더 `UiAlphaMaskPixel`은 (정점 rgb, 정점 a × 텍스처 a)를 낸다.
+   - `ForSampling`(UiLaneRenderer.cpp:308–317)의 `default`를 지운다. 읽기 방식을 빠뜨리면 컴파일 경고·오류가 나게 해, Image로 조용히 넘어가지 않게 한다. pipeline 묶음 교체 목록, 생성 표, `Retire` 목록에 새 pipeline을 더한다. `DrawBatchRenderer`의 셰이더 표도 같다.
+   - 엔진 셰이더 타입 집합이 하나 늘어난다. GalleryContent를 다시 쿠킹하고 peer에 공지한다(18.9절 5와 같다).
+7. **그리기**(`OnPaint`, Content)
+   - 표면이 있으면 먼저 `PaintBox`를 하나 기록한다.
+     - geometry: 로컬 (사각형 최소 + offset), 사각형 크기.
+     - resource: 요소가 받은 표면(흐린 결과, 흐림이 없으면 마스크).
+     - color: 테마로 푼 그림자 색. 상속 불투명도는 `TryAddBox`가 곱한다.
+   - 화소 맞춤(검증 9): render 변환이 축 정렬(회전·기울임 없음)이면 그 상자의 창 좌표 원점을 정수 화소로 맞춘다. 마스크 화소와 창 화소가 1:1이면(배율이 같으면) 단단한 그림자 가장자리가 쌍선형 표본으로 반 화소 흐려지지 않는다.
+   - 그다음 자식을 평소대로 그린다. 자식은 마스크와 창에 두 번 그려진다. 그래서 자식 화질·입력·배치는 그대로다. 마스크는 바뀔 때만 다시 그린다(4항).
+   - 표면이 없으면(첫 프레임·recorder 없는 기록) 그림자 없이 자식만 그린다. `OffscreenLayer`의 null 표면과 같은 계약이다.
+   - 그림자는 자기 경계 밖으로 나간다. 자르는 부모 안에서는 잘린다(Box와 같다).
+8. **모양 바꾸기**(검증 7)
+   - Box에서는 `GetWidgetSurface()`가 null이다. Box 그림자는 표면 항목이 아니다.
+   - Box ↔ Content 전환은 `InvalidatePaintPlan`이다. recorder는 Paint plan revision이 바뀔 때만 `Discover`한다(SurfaceRecorder.cpp `Record`).
+   - `SetManagedSurface`는 handle이 바뀌면 `InvalidatePaintPlan`을 부른다(`OffscreenLayer`와 같다).
+   - σ가 바뀌어 사각형·흐림 여부가 바뀌면 recorder가 다음 `Update`에서 타깃 크기를 바꾸거나 결과 표면을 만들고 돌려준다.
+9. **회전한 요소 안의 자르는 자식**(검증 8): `RecordContent`가 회전·자르기 조합을 만나면(`OffscreenLayer::RecordContent`와 같은 Unsupported 조건) 마스크를 비워 그림자를 생략한다. 원인 Warning을 요소당 한 번 남긴다. recorder 전체를 실패시키지 않는다. 회전 자르기 지원은 보관 표면 공통 후속이다(13항).
+10. **중첩·수명**
+    - 바깥 `OffscreenLayer` 안의 Content 그림자: 안쪽 표면부터 pass가 쌓인다. 바깥 기록은 그림자 상자를 `resource`째 복사한다. 바깥 표면 경계에서 잘리는 것은 45.3절 6항과 같다.
+    - 두 표면은 recorder가 만들고 돌려준다. 요소가 트리에서 떨어지거나 Box로 바뀌면 다음 Record가 돌려준다.
+11. **시험**
+    - UiCore
+      - `UiDrawBuffer::AddBlurPass` 검증: 크기 0, 빈 타깃, source = target, 음수·NaN sigma, 앞에 source Retained pass 없음.
+      - `SurfaceRecorder`(가짜 표면)
+        - 사각형·배율로 정한 타깃 크기, 읽기 방식.
+        - Retained 뒤 Blur 순서. 작은 σ면 Blur·결과 표면이 없다.
+        - `NeedsCapture` 거짓이면 pass가 없다.
+        - `ReplacesContent` 거짓 표면 아래의 post buffer·장면·보관 표면은 창 수준이다(enclosing이 아님 — 장면 pass가 매 프레임 쌓이고, 안쪽 보관 표면 갱신이 창 다시 그리기 신호를 낸다).
+        - 모양 전환(Paint plan 무효) 뒤 Discover.
+      - `NullUiRenderer`가 Blur pass를 센다.
+    - UiRender(`LaneUiRendererTests` 방식)
+      - Blur pass가 사슬과 결과 쓰기 pass를 넣고, 마스크 읽기를 SRV로 선언한다.
+      - Blur pass가 장면 Clear pass로 처리되지 않는다.
+      - 창 형식이 BGRA여도 사슬은 보관 형식이다.
+      - AlphaMask 표면 명령이 알파 마스크 pipeline을 쓴다.
+    - UiFramework `ShadowBox`(Content)
+      - `GetWidgetSurface`(Box면 null), `ReplacesContent` 거짓, `SurfaceBounds`(−pad..크기+pad), `SurfaceScale`(layout 배율 1/16 단위, render 확대 애니메이션 무시, 흐림·크기 상한).
+      - `RecordContent`가 자식을 pad만큼 옮겨 배율로 기록한다.
+      - spread ≠ 0 거부.
+      - `OnPaint`가 표면 상자를 자식보다 먼저 그리고, 축 정렬이면 원점이 정수 화소다.
+      - `NeedsCapture`:
+        - 색·offset 변경, 이동만 한 프레임, 같은 프레임 두 번째 호출이면 거짓이다.
+        - blur·자식 변경, 비활성 전환이면 참이다.
+      - 회전 + 자르는 자식은 그림자 생략과 Warning 한 번이다.
+      - 유리·viewport·안쪽 OffscreenLayer를 품은 Content 그림자: 그 표면이 창 수준으로 그대로 동작한다.
+    - UiDemo self-test: 실제 GPU로 둥근 판과 글자를 Content 그림자로 그린다.
+      - 모양 밖 offset 쪽은 어둡고 멀어질수록 옅어지며, 3σ 밖은 바탕이다.
+      - blur 0은 마스크 모양 그대로다(모서리 밖 바탕, 가장자리 화소 정렬).
+      - 배율 2 대상에서도 같은 판정이다.
+    - 갤러리 Effects 탭 "Shape Shadow" 행: 글자, SVG 아이콘, 겹친 조합(원 + 막대).
+12. **Widget 층(SH-W)**: UMG 대응이 없으므로 `ShadowBoxWidget`(UiWidget, 자식 하나 패널)을 Rocks 위젯으로 둔다.
+    - 속성: shadow 값(offset·blur·spread·color), cornerRadius, shape. 새 `ROCKS_PROPERTY`는 `ids add --field`로 등록한다.
+    - `ApplyProperties`가 요소에 넣는다. 잘못된 조합(Content + spread)은 요소 오류를 Warning으로 남기고 값은 이전 값이다.
+13. **후속(이 단계 밖, 보관 표면 공통)**
+    - `OffscreenLayer`도 `SurfaceScale`로 DPI 배율을 반영한다. 지금은 배율 2 창에서 보관 내용이 반 해상도다. 가상 함수는 이 단계에서 두므로 레이어가 배율만 돌려주면 된다.
+    - `OffscreenLayer` 내용 기록에 물려받은 전경색·비활성을 넘긴다(4항과 같은 문제).
+    - 보관 표면 안 회전 자르기 지원(9항).

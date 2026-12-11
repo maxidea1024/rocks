@@ -806,7 +806,8 @@ float ShadowViewOpticalDepth(uint base, ForwardLight light, ForwardProfileTransm
     const float2 ndc = clip.xy / clip.w;
     const float2 uv = float2(ndc.x * mapping.x + mapping.y, ndc.y * mapping.z + mapping.w);
     float sum = 0.0;
-    for (uint index = 0u; index < SubsurfaceTransmissionSampleCount; ++index) {
+    // 펼치지 않는다(FXC 컴파일 시간 — 32.7.9절).
+    [loop] for (uint index = 0u; index < SubsurfaceTransmissionSampleCount; ++index) {
         const float2 sampleUv = clamp(uv + SubsurfaceTransmissionPoissonDisk[index] * extra.y, bounds.xy, bounds.zw);
         const int2 texel = int2(sampleUv * extra.x);
         const float stored = DIRECT_LIGHTING_SHADOW_ATLAS.Load(int3(texel, 0));
@@ -846,7 +847,8 @@ float PointLightOpticalDepth(ForwardLight light, float3 P, float3 N, ForwardProf
             transmission.params.extinctionScale * SubsurfacePointExtinctionScale / light.invRadius;
         const float NoL = saturate(dot(-d, N));
         float sum = 0.0;
-        for (uint index = 0u; index < SubsurfacePointTransmissionSampleCount; ++index) {
+        // 펼치지 않는다(FXC 컴파일 시간 — 32.7.9절).
+        [loop] for (uint index = 0u; index < SubsurfacePointTransmissionSampleCount; ++index) {
             const float2 offset = SubsurfacePointTransmissionDisk[index] * invResolution;
             // UE 방향(표본 → 광원 쪽)의 반대 — Rocks 면은 광원 → 표본 방향으로 고른다(32.6.13절).
             const float3 direction = -(d + side * offset.x + up * offset.y);
@@ -942,17 +944,16 @@ float2 ShadowViewPcfVisibility(uint base, float3 P, ForwardLight light, float No
 // 대신 부호화 광학 깊이(ShadowViewOpticalDepth)다(UE — 같은 pass의 bHasSubsurfaceTransmission 갈래).
 float2 ShadowViewVisibility(uint base, float3 P, ForwardLight light, float NoL, float subsurfaceDensity,
                             ForwardProfileTransmission transmission, bool opticalDepth) {
-    // 한 변수로 돌려준다(FXC는 갈래마다 다른 return을 초기화되지 않은 값으로 본다 — X4000).
-    float2 visibility;
+    // PCF 호출 자리는 하나다(FXC가 호출마다 펼친다 — 컴파일 시간, 32.7.9절 측정). 투과면 SSS 갈래를 끄고 y를
+    // 광학 깊이로 바꾼다. 한 변수로 돌려준다(FXC는 갈래마다 다른 return을 초기화되지 않은 값으로 본다 — X4000).
 #if DIRECT_LIGHTING_TRANSMISSION
+    float2 visibility =
+        ShadowViewPcfVisibility(base, P, light, NoL, opticalDepth ? ShadowNoSubsurfaceDensity : subsurfaceDensity);
     if (opticalDepth) {
-        visibility = float2(ShadowViewPcfVisibility(base, P, light, NoL, ShadowNoSubsurfaceDensity).x,
-                            ShadowViewOpticalDepth(base, light, transmission));
-    } else {
-        visibility = ShadowViewPcfVisibility(base, P, light, NoL, subsurfaceDensity);
+        visibility.y = ShadowViewOpticalDepth(base, light, transmission);
     }
 #else
-    visibility = ShadowViewPcfVisibility(base, P, light, NoL, subsurfaceDensity);
+    float2 visibility = ShadowViewPcfVisibility(base, P, light, NoL, subsurfaceDensity);
 #endif
     return visibility;
 }
@@ -969,31 +970,7 @@ float2 ForwardLightShadow(ForwardLight light, float3 P, float3 N, float viewDept
     }
 
     float2 shadow = float2(1.0, 1.0);
-    if (light.kind == ForwardLightKindDirectional) {
-        uint cascade = light.shadowCount;
-        for (uint index = 0u; index < light.shadowCount; ++index) {
-            const float4 split = DIRECT_LIGHTING_LIGHT_DATA[light.shadowFirst + index * ShadowViewFloat4Count + 7u];
-            if (cascade == light.shadowCount && viewDepth < split.y) {
-                cascade = index;
-            }
-        }
-
-        if (cascade == light.shadowCount) {
-            return float2(1.0, 1.0);
-        }
-
-        const uint view = light.shadowFirst + cascade * ShadowViewFloat4Count;
-        const float4 split = DIRECT_LIGHTING_LIGHT_DATA[view + 7u];
-        shadow = ShadowViewVisibility(view, P, light, NoL, subsurfaceDensity, transmission, opticalDepth);
-        const float blend = split.w > 0.0 ? saturate((viewDepth - split.z) / split.w) : 0.0;
-        if (blend > 0.0) {
-            const float2 next = cascade + 1u < light.shadowCount
-                                    ? ShadowViewVisibility(view + ShadowViewFloat4Count, P, light, NoL, subsurfaceDensity,
-                                                           transmission, opticalDepth)
-                                    : float2(1.0, 1.0);
-            shadow = lerp(shadow, next, blend);
-        }
-    } else if (light.kind == ForwardLightKindPoint) {
+    if (light.kind == ForwardLightKindPoint) {
         const uint face = PointShadowFace(P - light.position);
         shadow.x = ShadowViewPcfVisibility(light.shadowFirst + face * ShadowViewFloat4Count, P, light, NoL,
                                         ShadowNoSubsurfaceDensity).x;
@@ -1004,8 +981,42 @@ float2 ForwardLightShadow(ForwardLight light, float3 P, float3 N, float viewDept
             shadow.y = PointLightOpticalDepth(light, P, N, transmission);
         }
 #endif
-    } else {
-        shadow = ShadowViewVisibility(light.shadowFirst, P, light, NoL, subsurfaceDensity, transmission, opticalDepth);
+        return shadow;
+    }
+
+    // spot은 view 하나, directional은 view 깊이로 고른 단과 전환 구간이면 다음 단이다. 둘 다 한 호출 자리에서
+    // 읽는다(FXC가 호출 자리마다 PCF·광학 깊이 표본을 펼친다 — 컴파일 시간, 32.7.9절).
+    uint view = light.shadowFirst;
+    uint views = 1u;
+    float blend = 0.0;
+    if (light.kind == ForwardLightKindDirectional) {
+        uint cascade = light.shadowCount;
+        for (uint index = 0u; index < light.shadowCount; ++index) {
+            const float4 split = DIRECT_LIGHTING_LIGHT_DATA[light.shadowFirst + index * ShadowViewFloat4Count + 7u];
+            if (cascade == light.shadowCount && viewDepth < split.y) {
+                cascade = index;
+            }
+        }
+
+        if (cascade == light.shadowCount) {
+            return shadow;
+        }
+
+        view = light.shadowFirst + cascade * ShadowViewFloat4Count;
+        const float4 split = DIRECT_LIGHTING_LIGHT_DATA[view + 7u];
+        blend = split.w > 0.0 ? saturate((viewDepth - split.z) / split.w) : 0.0;
+        // 마지막 단의 전환은 1(그림자 없음)과 섞는다.
+        views = blend > 0.0 && cascade + 1u < light.shadowCount ? 2u : 1u;
+    }
+
+    [loop] for (uint step = 0u; step < views; ++step) {
+        const float2 value = ShadowViewVisibility(view + step * ShadowViewFloat4Count, P, light, NoL,
+                                                  subsurfaceDensity, transmission, opticalDepth);
+        shadow = step == 0u ? value : lerp(shadow, value, blend);
+    }
+
+    if (views == 1u && blend > 0.0) {
+        shadow = lerp(shadow, float2(1.0, 1.0), blend);
     }
 
     return shadow;
@@ -1157,42 +1168,37 @@ LightingSplit EvaluateDirectLighting(DirectLightingSurface surface) {
     const float viewDepth = mul(float4(P, 1.0), translatedWorldToView).z;
     const SubsurfaceProfileLobes profileLobes = ForwardSubsurfaceProfileLobes(shading);
     const ForwardProfileTransmission profileTransmission = ForwardSubsurfaceProfileTransmission(shading, P, N);
+    // directional 전부, 그다음 셀의 local(넘친 셀은 가시 local 전체 — 8.1절 보수 대체)을 한 반복·한 호출 자리에서
+    // 평가한다(FXC가 호출 자리마다 광원 평가 전체를 펼친다 — 컴파일 시간, 32.7.9절). 순서는 전과 같다.
     const uint directionalCount = forwardLightCounts.x;
-    for (uint index = 0u; index < directionalCount; ++index) {
-        AccumulateLightingSplit(lighting, ForwardLightContribution(LoadForwardLight(index), shading, P, N, V,
-                                                                   viewDepth, surface.ambientOcclusion,
-                                                                   surface.gbufferAmbientOcclusion, profileLobes,
-                                                                   profileTransmission));
-    }
-
     const uint localCount = forwardLightCounts.y;
+    uint localIterations = 0u;
+    uint listBase = 0u;
+    bool overflow = false;
     if (localCount > 0u) {
         const uint cell = ForwardLightGridCell(surface.svPosition, viewDepth);
         const uint cellCount = lightGridSize.x * lightGridSize.y * lightGridSize.z;
         const uint start = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints];
         const uint packed = DIRECT_LIGHTING_LIGHT_GRID[cell * ForwardLightGridHeaderUints + 1u];
-        if ((packed & ForwardLightGridOverflowBit) != 0u) {
-            // 넘친 셀은 가시 local 전체다(8.1절 보수 대체).
-            for (uint local = 0u; local < localCount; ++local) {
-                const ForwardLight light = LoadForwardLight(directionalCount + local);
-                AccumulateLightingSplit(lighting, ForwardLightContribution(light, shading, P, N, V, viewDepth,
-                                                                           surface.ambientOcclusion,
-                                                                           surface.gbufferAmbientOcclusion,
-                                                                           profileLobes, profileTransmission));
-            }
-        } else {
-            // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — Renderer 30.3절 RS7b3).
-            const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
-            const uint listBase = headerCells * ForwardLightGridHeaderUints + start;
-            for (uint entry = 0u; entry < packed; ++entry) {
-                const uint local = DIRECT_LIGHTING_LIGHT_GRID[listBase + entry];
-                const ForwardLight light = LoadForwardLight(directionalCount + local);
-                AccumulateLightingSplit(lighting, ForwardLightContribution(light, shading, P, N, V, viewDepth,
-                                                                           surface.ambientOcclusion,
-                                                                           surface.gbufferAmbientOcclusion,
-                                                                           profileLobes, profileTransmission));
-            }
+        overflow = (packed & ForwardLightGridOverflowBit) != 0u;
+        localIterations = overflow ? localCount : packed;
+        // 목록은 머리 전체 뒤다(반사 capture가 있으면 머리가 두 벌 — Renderer 30.3절 RS7b3).
+        const uint headerCells = cellCount * (reflectionCaptureParameters.y > 0u ? 2u : 1u);
+        listBase = headerCells * ForwardLightGridHeaderUints + start;
+    }
+
+    const uint lightIterations = directionalCount + localIterations;
+    [loop] for (uint item = 0u; item < lightIterations; ++item) {
+        uint lightIndex = item;
+        if (item >= directionalCount) {
+            const uint entry = item - directionalCount;
+            lightIndex = directionalCount + (overflow ? entry : DIRECT_LIGHTING_LIGHT_GRID[listBase + entry]);
         }
+
+        AccumulateLightingSplit(lighting, ForwardLightContribution(LoadForwardLight(lightIndex), shading, P, N, V,
+                                                                   viewDepth, surface.ambientOcclusion,
+                                                                   surface.gbufferAmbientOcclusion, profileLobes,
+                                                                   profileTransmission));
     }
 
     return lighting;
