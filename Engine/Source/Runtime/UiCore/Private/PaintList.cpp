@@ -376,7 +376,105 @@ Result<void> PaintList::TryAddGradient(const Geometry& geometry, Span<const Grad
 
 Result<void> PaintList::TryAddBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
                                     int32 layer) noexcept {
-    return TryAddBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
+    // 벡터 brush는 resolver가 없으면 아무것도 그리지 않으므로(창·GPU 없는 기록) 그림자만 남기지
+    // 않는다.
+    const bool unresolvedVector = brush.mode == BrushMode::Image && !brush.vectorImage.IsNull() &&
+                                  brush.material.IsNull() && vectorImages_ == nullptr;
+    if (!brush.shadow.IsVisible() || brush.mode == BrushMode::None || unresolvedVector) {
+        return TryAddBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
+    }
+
+    // 그림자는 brush 앞이다. brush 기록이 실패하면 그림자도 걷어 목록을 그대로 둔다.
+    if (!brush.IsValid() || !color.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    Vec4 radii{};
+    if (brush.mode == BrushMode::RoundedBox) {
+        const float half = geometry.size.y * 0.5f;
+        radii = brush.outline.rounding == BrushRounding::HalfHeight ? Vec4{half, half, half, half}
+                                                                    : brush.outline.cornerRadii;
+    }
+
+    // 그림자 색은 brush tint와 무관하고, 부르는 쪽 색의 알파(위젯 색·불투명도)만 받는다.
+    PaintBoxShadow shadow = brush.shadow;
+    shadow.color.a *= color.a;
+    const usize before = boxes_.Size();
+    auto shadowed = TryAddBoxShadow(geometry, radii, shadow, layer);
+    if (!shadowed) {
+        return shadowed;
+    }
+
+    auto added = TryAddBrushRegion(geometry, brush, color, layer, {{}, geometry.size});
+    if (!added) {
+        (void)boxes_.TryResize(before);
+    }
+
+    return added;
+}
+
+namespace {
+
+// 그림자 상자 모서리 반경이다(CSS Backgrounds 3 "spread radius" — 각진 모서리는 각진 채로,
+// 작은 반경은 spread보다 덜 키워 둥근 상자가 갑자기 커지지 않게).
+float SpreadCornerRadius(float radius, float spread) noexcept {
+    if (spread < 0) {
+        return math::Max(0.0f, radius + spread);
+    }
+
+    if (radius == 0) {
+        return 0.0f;
+    }
+
+    if (radius >= spread) {
+        return radius + spread;
+    }
+
+    const float ratio = radius / spread - 1;
+    return radius + spread * (1 + ratio * ratio * ratio);
+}
+
+} // namespace
+
+Result<void> PaintList::TryAddBoxShadow(const Geometry& geometry, Vec4 radii,
+                                        const PaintBoxShadow& shadow, int32 layer) noexcept {
+    const Vec2 size = geometry.size;
+    if (!shadow.IsValid() || !radii.IsFinite() || radii.x < 0 || radii.y < 0 || radii.z < 0 ||
+        radii.w < 0 || !size.IsFinite() || size.x < 0 || size.y < 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const float spread = shadow.spread;
+    const Vec2 shadowSize{size.x + 2 * spread, size.y + 2 * spread};
+    if (!shadow.IsVisible() || !(shadowSize.x > 0) || !(shadowSize.y > 0)) {
+        return Result<void>::Success();
+    }
+
+    // 그리는 사각형은 그림자 상자를 사방 ceil(3σ) 넓힌 것이고, UV는 그림자 상자 기준이다(0..1
+    // 밖까지 — 셰이더가 그림자 상자 로컬 좌표 = 크기 × UV로 쓴다).
+    const float sigma = shadow.Sigma();
+    const float pad = math::Ceil(BoxShadowSigmaExtent * sigma);
+    const Vec2 origin{shadow.offset.x - spread - pad, shadow.offset.y - spread - pad};
+    const Vec2 extent{shadowSize.x + 2 * pad, shadowSize.y + 2 * pad};
+    if (!origin.IsFinite() || !extent.IsFinite()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    PaintBox box;
+    box.layer = layer;
+    box.color = shadow.color;
+    box.geometry = geometry.MakeChild(extent, {1, 0, 0, 1, origin.x, origin.y}, {}, {});
+    box.roundedBox = true;
+    box.roundedSize = shadowSize;
+    box.cornerRadius = {SpreadCornerRadius(radii.x, spread), SpreadCornerRadius(radii.y, spread),
+                        SpreadCornerRadius(radii.z, spread), SpreadCornerRadius(radii.w, spread)};
+    box.uvStart = {-pad / shadowSize.x, -pad / shadowSize.y};
+    box.uvEnd = {1 + pad / shadowSize.x, 1 + pad / shadowSize.y};
+    box.shadowSigma = sigma;
+    box.shadowOffset = shadow.offset;
+    box.shadowSpread = spread;
+    box.shadowSourceRadius = radii;
+    return TryAddBox(box);
 }
 
 Result<void> PaintList::TryAddBrushRegion(const Geometry& geometry, const Brush& brush,

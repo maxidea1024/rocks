@@ -143,12 +143,14 @@
    - 상속 불투명도는 색 알파에 곱한다.
 3. **셰이더**(`UiRoundedBox.rsf` 그림자 모드)
    - `params.x` = σ > 0이면 그림자 모드다.
-   - 덮임은 둥근 사각형 Gaussian의 해석식이다. x는 erf로 정확히 구하고 y는 ±3σ를 4점으로 적분한다(Evan Wallace "Fast Rounded Rectangle Shadows"). 모서리 반경은 화소가 있는 사분면의 값을 쓴다.
+   - 덮임은 둥근 사각형 Gaussian의 해석식이다. x는 erf로 정확히 구하고 y는 ±3σ를 4점으로 적분한다(Evan Wallace "Fast Rounded Rectangle Shadows").
+     - 원식은 반경이 하나다. 여기서는 y 표본마다 그 높이의 왼쪽·오른쪽 반경(위 반쪽은 왼쪽 위·오른쪽 위, 아래 반쪽은 왼쪽 아래·오른쪽 아래)으로 가로 구간을 구해, 네 반경이 다른 상자도 다룬다. y 4점 적분은 근사다(blur가 상자 높이만큼 크면 모서리 모양이 조금 무디다).
+     - 그림자 반경은 그림자 상자 짧은 변의 절반을 넘지 않게 자른다(CSS와 같다). brush 채움은 UE처럼 반경을 자르지 않는다. 그래서 반경이 짧은 변의 절반보다 큰 brush(세로로 긴 알약 등)는 그림자 모서리가 brush 모서리와 조금 다르다.
    - blur 0은 σ = `MinBoxShadowSigma`(0.25 로컬 단위)로 그린다. 그러면 가장자리만 부드러운 단단한 그림자가 된다.
    - 원래 상자 안에는 그림자를 그리지 않는다(CSS와 같다). 반투명 패널·유리 아래에 그림자가 비치지 않게 하려는 것이다.
      - 원래 반경은 그림자 반경에서 되살릴 수 없다. 음수 spread로 0에 잘리면 원래 r을 모른다. 그래서 상수에 float4 하나(`shadowSource` = 원래 반경)를 더한다(64 → 80 byte).
      - 그림자 모드에서는 `outline` 상수 자리에 (offset.x, offset.y, spread, 0)을 싣는다.
-     - 셰이더는 원래 상자(그림자 상자 로컬에서 offset만큼 거꾸로 옮기고 spread만큼 줄인 상자, 원래 반경)의 덮임을 구해 (1 − 덮임)을 곱한다.
+     - 셰이더는 원래 상자(그림자 상자 로컬에서 offset만큼 거꾸로 옮기고 spread만큼 줄인 상자, 원래 반경)의 덮임을 구해 (1 − 덮임)을 곱한다. 덮임은 brush 채움과 같은 거리 함수(`RoundedBoxDistance`)·자르지 않은 반경·같은 경계 폭이라, 반투명 brush 가장자리와 어긋나지 않는다. 가장자리 화소에서 brush AA와 (1 − 덮임)이 겹쳐 생기는 옅은 줄은 브라우저와 같은 정도로 둔다.
    - 출력은 straight 알파다(지금과 같다).
    - 다른 둥근 길은 `params.x` = 0을 그대로 둔다. 머티리얼 둥근 상자(`UiMaterialPass`·`UiMaterial.rsf`)와 Checkerboard가 그렇다. 그림자 상자는 머티리얼·텍스처가 없는 단색 상자다.
 4. **기록 값과 batch**
@@ -156,13 +158,14 @@
    - `DrawBatch`의 둥근 상자 합치기(`sameRoundedBox`)와 `CacheRoot`의 정점만 갱신하는 비교에 새 필드를 더한다.
 5. **`Brush`·`StyleBrush`의 `shadow`**
    - brush 전체를 그리는 `TryAddBrush`만 그림자를 먼저 그린다.
+   - brush 기록이 실패하면 먼저 넣은 그림자도 걷는다. 벡터 brush는 resolver가 없으면(창·GPU 없는 기록) brush가 아무것도 그리지 않으므로 그림자도 넣지 않는다.
    - 조각 그리기 `TryAddBrushRegion`은 그림자를 그리지 않는다. `TryAddBrush`가 조각 그리기를 부르므로, 거기서도 그리면 두 번 그려진다. 진행 막대 채움처럼 조각만 그리는 곳에 전체 그림자가 나오는 것도 막는다.
    - 모양: 둥근 상자·알약은 그 반경, 다른 모드는 반경 0인 사각형이다. 이미지 brush의 투명 부분을 따르는 그림자는 SH-SHAPE 몫이다.
 6. **`ShadowBox` 요소**(UiFramework `Effects/ShadowBox.h`)
    - 자식 하나를 둔다. Args는 `content`, `shadow: BoxShadow`, `cornerRadius: Vec4`, `common`이다.
    - 자기 사각형으로 그림자를 그리고 자식을 그린다. 아무 요소나 감싸면 그림자가 생긴다. 이것이 범용 경로다.
    - 원하는 크기는 자식과 같다. 그림자는 배치에 영향이 없다(CSS와 같다).
-   - 그림자는 자기 경계 밖으로 나간다. 자기 경계로는 자르지 않지만, 자르는 부모 안에서는 잘린다.
+   - 그림자는 자기 경계 밖으로 나간다. 자기 경계로는 자르지 않지만, 자르는 부모 안에서는 잘린다. 요소 경계 크기의 보관 표면(`OffscreenLayer`) 안에서도 그 표면 경계에서 잘리므로, 그림자 범위만큼 여백을 두고 감싼다(SH-SHAPE 표면 여백과 같은 문제다).
    - 모양 종류 `ShadowShape{Box, Content}`를 두고, SH-BOX는 Box만 구현한다. Content는 SH-SHAPE에서 구현하며, 그 전에는 쓰면 InvalidArgument다.
 7. **테마**
    - 높이 단계 상수를 `CoreStyles`에 둔다. 색은 지정 검정에 알파만 다르다.
@@ -197,7 +200,7 @@
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | TX-OL | 45.2절 글자 외곽선 | 완료(2026-12-11, 92dc034b5) — 리뷰 반영 아래 기록 |
-| SH-BOX | 45.3절 상자 그림자 | 대기 |
+| SH-BOX | 45.3절 상자 그림자 | 완료(2026-12-11) — 리뷰 반영 아래 기록 |
 | SH-SHAPE | 45.4절 모양 그림자(설계 → 구현) | 대기 |
 
 TX-OL 구현 기록(2026-12-11):
@@ -231,3 +234,34 @@ TX-OL 리뷰 반영(2026-12-11, 리뷰어 하나):
   - UiWidget: `SetTextOutline` 테마 색 거부·요소 반영.
   - UiDemo self-test: ShapeRuns run·기본 글꼴 외곽선 Unsupported.
 - FontText 단위 시험은 UiWindowHost가 TextLayoutBackend에 의존하지 않아 두지 않는다. 실제 글꼴 경로(외곽선 키가 다른 cache 칸인지)는 self-test가 본다.
+
+SH-BOX 구현 기록(2026-12-11):
+- UiCore
+  - `Styles/BoxShadow.h`: `BoxShadow`·`PaintBoxShadow`, `MinBoxShadowSigma`(0.25)·`BoxShadowBlurPerSigma`(2)·`BoxShadowSigmaExtent`(3).
+  - `PaintList::TryAddBoxShadow`, `TryAddBrush`가 brush 그림자를 먼저 그린다(실패하면 기록을 되돌린다).
+  - `PaintBox`·`DrawCommand`의 `shadowSigma`·`shadowOffset`·`shadowSpread`·`shadowSourceRadius`, `sameRoundedBox`·`CacheRoot` 비교.
+  - `Brush.shadow`·`StyleBrush.shadow`(`StyleBrush` 불투명도는 그림자에 곱하지 않는다 — 상속 불투명도는 `TryAddBox`가 곱한다).
+  - `CoreStyles`의 `ShadowElevationLow`·`Medium`·`High`.
+- UiRender
+  - `UiRoundedBoxConstants.h`: 상수 구조체(80 byte)와 `MakeUiRoundedBoxConstants`. `UiLaneRenderer`·`DrawBatchRenderer`가 함께 쓴다.
+  - `UiRoundedBox.rsf` 그림자 모드. 채움 길의 사분면 선택은 `QuadrantRadius(radii, uv − 0.5)`로 옮겼다(`step(uv, 0.5)`와 같은 값).
+- UiFramework: `Effects/ShadowBox.h`(`ShadowShape{Box, Content}` — Content는 InvalidArgument).
+- 시험
+  - UiCore `BoxShadowTests` 다섯: 그림자 상자·넓힌 사각형·UV·반경·상수 값, CSS spread 반경식, 건너뜀·오류, brush 그림자 순서(조각 그리기 제외), 그림자 값이 다르면 명령을 나눔.
+  - UiRender `UiRoundedBoxConstantsTests`: 채움·그림자 상수 배치.
+  - UiFramework `ShadowBoxTests` 둘.
+  - UiDemo self-test `BoxShadowSelfTest`(실패 종료 코드 298): 96 × 72 타깃에 원래 상자 (24, 12, 48, 24)·offset (0, 6)·blur 8을 그려 한 열을 읽는다. 원래 상자 안은 바탕과 같고(knockout), 그림자 상자 안 → 가장자리 → 바깥 → 3σ 밖 순으로 어두움이 줄어야 한다. 실측 어두움(0..255)은 안 0, 덮임 103, 가장자리 44, 바깥 7, 3σ 밖 0이다.
+- 갤러리 Effects 탭 행 셋(`Gallery/ShadowRows.cpp`): "Box Shadow"(높이 셋), "Box Shadow (spread, glow)"(spread 3 테두리, 테마 강조색 glow, brush 그림자), "Box Shadow (translucent panel)"(반투명 판 아래 띠가 어두워지지 않음). 스냅샷으로 직접 확인했다.
+- 셰이더 상수 모양이 바뀌어 GalleryContent를 다시 쿠킹했다. 낡은 쿠킹은 그림자를 단색 상자로 그려 self-test 298로 실패한다(셰이더 타입 집합은 그대로다).
+
+SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮음 여섯):
+1. 반경이 서로 다른 상자에서 화소 사분면의 반경 하나를 y 적분 표본 전부에 썼다. 이제 표본마다 그 높이의 왼쪽·오른쪽 반경을 쓴다(45.3절 3항).
+2. 원래 상자 비우기의 거리 함수가 brush 채움과 달라 모서리에서 반 화소쯤 어긋났다. 이제 brush와 같은 `RoundedBoxDistance`·자르지 않은 반경을 쓴다.
+3. 반경이 짧은 변의 절반보다 큰 brush는 그림자 모서리가 다르다. brush는 UE처럼 자르지 않으므로 그대로 두고 45.3절 3항에 적었다.
+4. 벡터 brush에 resolver가 없으면 brush 없이 그림자만 남았다. 이제 그림자도 넣지 않는다.
+5. 보관 표면 안에서 그림자가 잘리는 것을 `ShadowBox` 주석과 45.3절 6항에 적었다.
+6. 시험을 더했다.
+   - UiCore `UiCore_BrushShadowRollsBackWithTheBrush`: resolver 실패 시 그림자 되돌림, resolver 없는 벡터 brush.
+   - UiFramework `UiFramework_ShadowBoxRepaintsOnlyWhenItsValuesChange`: 같은 값은 다시 그리지 않음, offset·반경만 바꿔도 그리기 캐시 명령 상수가 새 값.
+   - UiDemo self-test 두 번째 견본: offset (0, 10)·spread −4·blur 4. 원래 상자와 겹친 곳 0, 원래 상자 아래 126, 3σ 밖 0.
+- 확인: UiCore 87·UiFramework 573·UiRender 54·UiWidget 79·UiWindowHost 26 통과, GalleryContent 다시 쿠킹 뒤 self-test 통과, Effects 스냅샷 직접 확인.

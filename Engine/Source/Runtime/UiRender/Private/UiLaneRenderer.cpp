@@ -11,6 +11,7 @@
 #include <UiRender/DrawBatchRenderer.h>
 #include <UiRender/GlassShading.h>
 #include <UiRender/UiScenePassContext.h>
+#include <UiRender/UiRoundedBoxConstants.h>
 #include <UiRender/UiShaderTypes.h>
 
 #include "UiMaterialGpu.h"
@@ -258,13 +259,6 @@ Result<render::GraphTexture> AddBlurChain(render::RenderGraph& graph,
 
     return Result<render::GraphTexture>::Success(previous);
 }
-
-struct RoundedBoxConstants {
-    ScreenTransform screen;
-    Vec4 params;
-    Vec4 radii;
-    LinearColor outline;
-};
 
 // UiLines.rsf UiLineConstants다(params.x = InsideFilterU).
 struct LineConstants {
@@ -1242,12 +1236,8 @@ Result<void> UiLaneRenderer::AddBatchPass(
                     }
 
                     if (command.roundedBox) {
-                        const RoundedBoxConstants rounded{transform,
-                                                          {0.0f, command.outlineWidth,
-                                                           command.roundedSize.x,
-                                                           command.roundedSize.y},
-                                                          command.cornerRadius,
-                                                          command.outlineColor};
+                        const UiRoundedBoxConstants rounded =
+                            MakeUiRoundedBoxConstants(screen, command);
                         (void)commands.SetDrawConstants(graphics::DrawConstantBytes(rounded));
                     } else if (command.line) {
                         const LineConstants line{transform, {command.insideFilterU, 0, 0, 0}};

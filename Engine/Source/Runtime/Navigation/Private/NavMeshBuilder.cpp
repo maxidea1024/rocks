@@ -22,6 +22,7 @@
 #include <Task/WorkerScheduler.h>
 #include <string.h>
 
+#include <DetourCommon.h>
 #include <DetourNavMeshBuilder.h>
 #include <Recast.h>
 
@@ -856,6 +857,40 @@ uint64 NextBuildSerial() noexcept {
     return platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(&serial, 1) + 1;
 }
 
+// Detour navmesh(tile 자리 poolSize)와 게임 스레드 질의 context·버퍼를 잡는다(3.1절). state의 계획
+// tile 폭과 generation이 채워져 있어야 한다.
+Result<void> InitDetour(NavMesh::State& state, uint64 poolSize) noexcept {
+    state.mesh = dtAllocNavMesh();
+    if (state.mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    dtNavMeshParams meshParams;
+    memset(&meshParams, 0, sizeof(meshParams));
+    meshParams.tileWidth = state.plan.tileWidth;
+    meshParams.tileHeight = state.plan.tileWidth;
+    meshParams.maxTiles = static_cast<int>(poolSize);
+    meshParams.maxPolys = 1 << DT_POLY_BITS;
+    if (dtStatusFailed(state.mesh->init(&meshParams))) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const usize corridorSize = state.generation.maxSearchNodes;
+    const usize straightSize = corridorSize + 2;
+    state.query = dtAllocNavMeshQuery();
+    if (state.query == nullptr ||
+        dtStatusFailed(
+            state.query->init(state.mesh, static_cast<int>(state.generation.maxSearchNodes))) ||
+        !state.corridor.TryResize(corridorSize) ||
+        !state.straightPoints.TryResize(straightSize * 3) ||
+        !state.straightFlags.TryResize(straightSize) ||
+        !state.straightRefs.TryResize(straightSize)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
@@ -912,19 +947,8 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
     }
 
     built.plan = Move(plan);
-    built.mesh = dtAllocNavMesh();
-    if (built.mesh == nullptr) {
-        return BuildFailure(ErrorCode::OutOfMemory);
-    }
-
-    dtNavMeshParams meshParams;
-    memset(&meshParams, 0, sizeof(meshParams));
-    meshParams.tileWidth = built.plan.tileWidth;
-    meshParams.tileHeight = built.plan.tileWidth;
-    meshParams.maxTiles = static_cast<int>(poolSize);
-    meshParams.maxPolys = 1 << DT_POLY_BITS;
-    if (dtStatusFailed(built.mesh->init(&meshParams))) {
-        return BuildFailure(ErrorCode::OutOfMemory);
+    if (Result<void> initialized = InitDetour(built, poolSize); !initialized) {
+        return BuildFailure(initialized.Error());
     }
 
     // navmesh에 더하기는 부른 스레드에서 tile 순서대로 한다(결과가 scheduler 유무와 같다).
@@ -941,20 +965,6 @@ Result<NavMesh> NavMeshBuilder::Build(const NavGeometry& geometry, Span<const Bo
 
         task.data = nullptr;
         ++built.tileCount;
-    }
-
-    // 게임 스레드 질의 context와 질의 버퍼(3.1절).
-    const usize corridorSize = generation.maxSearchNodes;
-    const usize straightSize = corridorSize + 2;
-    built.query = dtAllocNavMeshQuery();
-    if (built.query == nullptr ||
-        dtStatusFailed(
-            built.query->init(built.mesh, static_cast<int>(generation.maxSearchNodes))) ||
-        !built.corridor.TryResize(corridorSize) ||
-        !built.straightPoints.TryResize(straightSize * 3) ||
-        !built.straightFlags.TryResize(straightSize) ||
-        !built.straightRefs.TryResize(straightSize)) {
-        return BuildFailure(ErrorCode::OutOfMemory);
     }
 
     return Result<NavMesh>::Success(NavMesh(Move(state.Value())));
@@ -1511,6 +1521,340 @@ Result<void> NavMeshBuilder::BoundsChangedTiles(const NavMesh& navMesh,
         j += takePrevious ? 0 : 1;
     }
 
+    return Result<void>::Success();
+}
+
+namespace {
+
+// tile 데이터 배치에서 정점·detail 정점·off-mesh 끝점 자리다(dtNavMesh::addTile과 같은 순서).
+struct LevelTileFloats {
+    usize verts = 0;
+    usize vertFloats = 0;
+    usize detailVerts = 0;
+    usize detailVertFloats = 0;
+    usize offMeshCons = 0;
+    usize offMeshConCount = 0;
+};
+
+LevelTileFloats LevelTileFloatsOf(const dtMeshHeader& header) noexcept {
+    const usize headerSize = static_cast<usize>(dtAlign4(sizeof(dtMeshHeader)));
+    const usize vertsSize = static_cast<usize>(dtAlign4(sizeof(float) * 3 * header.vertCount));
+    const usize polysSize = static_cast<usize>(dtAlign4(sizeof(dtPoly) * header.polyCount));
+    const usize linksSize = static_cast<usize>(dtAlign4(sizeof(dtLink) * header.maxLinkCount));
+    const usize detailMeshesSize =
+        static_cast<usize>(dtAlign4(sizeof(dtPolyDetail) * header.detailMeshCount));
+    const usize detailVertsSize =
+        static_cast<usize>(dtAlign4(sizeof(float) * 3 * header.detailVertCount));
+    const usize detailTrisSize =
+        static_cast<usize>(dtAlign4(sizeof(unsigned char) * 4 * header.detailTriCount));
+    const usize bvTreeSize = static_cast<usize>(dtAlign4(sizeof(dtBVNode) * header.bvNodeCount));
+    LevelTileFloats floats;
+    floats.verts = headerSize;
+    floats.vertFloats = static_cast<usize>(header.vertCount) * 3;
+    floats.detailVerts = headerSize + vertsSize + polysSize + linksSize + detailMeshesSize;
+    floats.detailVertFloats = static_cast<usize>(header.detailVertCount) * 3;
+    floats.offMeshCons = floats.detailVerts + detailVertsSize + detailTrisSize + bvTreeSize;
+    floats.offMeshConCount = static_cast<usize>(header.offMeshConCount);
+    return floats;
+}
+
+// byte 자리의 Recast 점(x, y, z)들을 d만큼 옮긴다(맞춤 없이 memcpy).
+void MovePoints(uint8* data, usize offset, usize points, const double* d) noexcept {
+    for (usize i = 0; i < points; ++i) {
+        float point[3];
+        memcpy(point, data + offset + i * sizeof(point), sizeof(point));
+        for (int axis = 0; axis < 3; ++axis) {
+            point[axis] = static_cast<float>(static_cast<double>(point[axis]) + d[axis]);
+        }
+
+        memcpy(data + offset + i * sizeof(point), point, sizeof(point));
+    }
+}
+
+// 정수인지 본다(원점 차이 / 격자 폭).
+bool IsWhole(double value) noexcept {
+    return math::IsFinite(value) && math::Floor(value) == value;
+}
+
+} // namespace
+
+Result<NavMesh> NavMeshBuilder::CreateForLevelData(const NavLevelAgent& data,
+                                                   const NavAgentSettings& agent,
+                                                   const NavMeshGenerationSettings& generation,
+                                                   const NavAreaTable& areas,
+                                                   uint32 tilePoolSize) noexcept {
+    navigation::EnsureRecastRuntime();
+    if (!NavAgentSettings::Validate(agent) || !NavMeshGenerationSettings::Validate(generation)) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh for level data rejected: agent or generation settings are out of "
+                     "range");
+        return BuildFailure(ErrorCode::InvalidArgument);
+    }
+
+    if (tilePoolSize == 0 || tilePoolSize > NavMaxTiles) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh for level data rejected: the tile pool of {Tiles} tiles is out of "
+                     "range (1 to {Limit})",
+                     tilePoolSize, NavMaxTiles);
+        return BuildFailure(ErrorCode::InvalidArgument);
+    }
+
+    auto state = UniquePtr<NavMesh::State>::TryMake(NavigationAllocator());
+    if (!state) {
+        return BuildFailure(ErrorCode::OutOfMemory);
+    }
+
+    NavMesh::State& made = *state.Value();
+    if (Result<void> configured = MakeConfig(agent, generation, made.plan); !configured) {
+        return BuildFailure(configured.Error());
+    }
+
+    if (made.plan.tileWidth != data.tileWidth) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh for level data rejected: the data tile width {Data} differs from "
+                     "the settings ({Settings})",
+                     data.tileWidth, made.plan.tileWidth);
+        return BuildFailure(ErrorCode::InvalidArgument);
+    }
+
+    made.origin = data.origin;
+    made.agent = agent;
+    made.generation = generation;
+    made.areas = areas;
+    made.filter.Reset(areas);
+    made.version = 1;
+    made.buildSerial = NextBuildSerial();
+    made.tilePoolSize = tilePoolSize;
+    if (Result<void> initialized = InitDetour(made, tilePoolSize); !initialized) {
+        return BuildFailure(initialized.Error());
+    }
+
+    NavMesh navMesh(Move(state.Value()));
+    if (Result<void> bounded =
+            SetLevelBounds(navMesh, data.boxes.View(), data.minHeight, data.maxHeight);
+        !bounded) {
+        return BuildFailure(bounded.Error());
+    }
+
+    return Result<NavMesh>::Success(Move(navMesh));
+}
+
+Result<void> NavMeshBuilder::CheckLevelOrigin(const NavMesh& navMesh,
+                                              const NavLevelAgent& data) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    const double cellHeight = static_cast<double>(state->plan.config.ch);
+    const Vec3d delta = state->origin - data.origin;
+    if (data.tileWidth != state->plan.tileWidth || !IsWhole(delta.x / tileWidth) ||
+        !IsWhole(delta.y / tileWidth) || !IsWhole(delta.z / cellHeight)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return Result<void>::Success();
+}
+
+Result<NavTileData> NavMeshBuilder::LevelTile(const NavMesh& navMesh, const NavLevelAgent& data,
+                                              usize index) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<NavTileData>::Failure(ErrorCode::NotReady);
+    }
+
+    if (index >= data.tiles.Size()) {
+        return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (Result<void> checked = CheckLevelOrigin(navMesh, data); !checked) {
+        return Result<NavTileData>::Failure(checked.Error());
+    }
+
+    const NavLevelTile& source = data.tiles[index];
+    const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    const Vec3d& on = state->origin;
+    const Vec3d& od = data.origin;
+    const double d[3] = {on.x - od.x, od.z - on.z, on.y - od.y};
+    const NavTileCoord coord{source.coord.x + static_cast<int>(d[0] / tileWidth),
+                             source.coord.y + static_cast<int>(d[2] / tileWidth)};
+    if (!CheckTileCoord(state->plan, coord)) {
+        return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const usize size = source.bytes.Size();
+    auto* bytes = static_cast<uint8*>(dtAlloc(static_cast<int>(size), DT_ALLOC_PERM));
+    if (bytes == nullptr) {
+        return Result<NavTileData>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    memcpy(bytes, source.bytes.Data(), size);
+    if (d[0] != 0.0 || d[1] != 0.0 || d[2] != 0.0) {
+        dtMeshHeader header;
+        memcpy(&header, bytes, sizeof(header));
+        const LevelTileFloats floats = LevelTileFloatsOf(header);
+        header.x = coord.x;
+        header.y = coord.y;
+        for (int axis = 0; axis < 3; ++axis) {
+            header.bmin[axis] =
+                static_cast<float>(static_cast<double>(header.bmin[axis]) + d[axis]);
+            header.bmax[axis] =
+                static_cast<float>(static_cast<double>(header.bmax[axis]) + d[axis]);
+        }
+
+        memcpy(bytes, &header, sizeof(header));
+        MovePoints(bytes, floats.verts, floats.vertFloats / 3, d);
+        MovePoints(bytes, floats.detailVerts, floats.detailVertFloats / 3, d);
+        for (usize i = 0; i < floats.offMeshConCount; ++i) {
+            // off-mesh 끝점 둘은 dtOffMeshConnection::pos 앞 6 float다.
+            MovePoints(bytes, floats.offMeshCons + i * sizeof(dtOffMeshConnection), 2, d);
+        }
+    }
+
+    NavTileData tile;
+    tile.coord_ = coord;
+    tile.data_ = bytes;
+    tile.size_ = static_cast<int32>(size);
+    tile.buildSerial_ = state->buildSerial;
+    return Result<NavTileData>::Success(Move(tile));
+}
+
+Result<NavTileData> NavMeshBuilder::TakeTile(NavMesh& navMesh, NavTileCoord coord) noexcept {
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<NavTileData>::Failure(ErrorCode::NotReady);
+    }
+
+    NavTileData tile;
+    tile.coord_ = coord;
+    tile.buildSerial_ = state->buildSerial;
+    const dtTileRef ref = state->mesh->getTileRefAt(coord.x, coord.y, 0);
+    if (ref == 0) {
+        return Result<NavTileData>::Success(Move(tile));
+    }
+
+    // tile은 DT_TILE_FREE_DATA로 붙어 있어 removeTile이 byte를 푼다 — 먼저 사본을 뜬다.
+    const dtMeshTile* existing = state->mesh->getTileByRef(ref);
+    auto* bytes = static_cast<uint8*>(dtAlloc(existing->dataSize, DT_ALLOC_PERM));
+    if (bytes == nullptr) {
+        return Result<NavTileData>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    memcpy(bytes, existing->data, static_cast<usize>(existing->dataSize));
+    tile.data_ = bytes;
+    tile.size_ = existing->dataSize;
+    if (dtStatusFailed(state->mesh->removeTile(ref, nullptr, nullptr))) {
+        Log::Warning(navigation::LogNavigation, "Navmesh tile ({X}, {Y}) could not be removed",
+                     coord.x, coord.y);
+        return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    --state->tileCount;
+    ++state->version;
+    return Result<NavTileData>::Success(Move(tile));
+}
+
+Result<void> NavMeshBuilder::ResizeTilePool(NavMesh& navMesh, uint32 tilePoolSize) noexcept {
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (tilePoolSize < state->tileCount || tilePoolSize == 0 || tilePoolSize > NavMaxTiles) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 새 Detour navmesh·질의에 tile 사본을 자리 순서대로 붙인 뒤 바꿔 끼운다(실패하면 새것만
+    // 버린다).
+    NavMesh::State fresh;
+    fresh.plan.tileWidth = state->plan.tileWidth;
+    fresh.generation = state->generation;
+    if (Result<void> initialized = InitDetour(fresh, tilePoolSize); !initialized) {
+        return initialized;
+    }
+
+    const dtNavMesh& old = *state->mesh;
+    for (int slot = 0; slot < old.getMaxTiles(); ++slot) {
+        const dtMeshTile* tile = old.getTile(slot);
+        if (tile == nullptr || tile->header == nullptr) {
+            continue;
+        }
+
+        auto* bytes = static_cast<uint8*>(dtAlloc(tile->dataSize, DT_ALLOC_PERM));
+        if (bytes == nullptr) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        memcpy(bytes, tile->data, static_cast<usize>(tile->dataSize));
+        if (dtStatusFailed(
+                fresh.mesh->addTile(bytes, tile->dataSize, DT_TILE_FREE_DATA, 0, nullptr))) {
+            dtFree(bytes);
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 소멸자가 옛 Detour 객체를 푼다(fresh에 옛것을 넘긴다).
+    dtNavMesh* const oldMesh = state->mesh;
+    dtNavMeshQuery* const oldQuery = state->query;
+    state->mesh = fresh.mesh;
+    state->query = fresh.query;
+    fresh.mesh = oldMesh;
+    fresh.query = oldQuery;
+    state->tilePoolSize = tilePoolSize;
+    ++state->version;
+    return Result<void>::Success();
+}
+
+Result<void> NavMeshBuilder::SetLevelBounds(NavMesh& navMesh, Span<const Box<double>> bounds,
+                                            float minHeight, float maxHeight) noexcept {
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!math::IsFinite(minHeight) || !math::IsFinite(maxHeight) || minHeight > maxHeight) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh level bounds rejected: the height range is not finite or reversed");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const double cellHeight = static_cast<double>(state->plan.config.ch);
+    if ((static_cast<double>(maxHeight) - static_cast<double>(minHeight)) / cellHeight >
+        NavMaxSpanHeight) {
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    const Vec3d& origin = state->origin;
+    const double tileWidth = static_cast<double>(state->plan.tileWidth);
+    const double filterMargin = FilterMargin(state->plan);
+    const double border = TileBorder(state->plan);
+    Array<Box<double>> nextBounds(NavigationAllocator());
+    Array<float> nextFilters(NavigationAllocator());
+    if (!nextBounds.TryAppend(bounds) ||
+        !nextFilters.TryReserve(bounds.Size() * navigation::NavFilterBoxFloats)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    for (const Box<double>& box : bounds) {
+        if (!box.IsValid()) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh level bounds rejected: a bounds box is empty or not finite");
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        const navigation::NavBoundsTiles range = navigation::TilesOf(box, origin, tileWidth);
+        if (!TileRangeInLimits(range, tileWidth, border)) {
+            return Result<void>::Failure(ErrorCode::CapacityExceeded);
+        }
+
+        AppendFilterBox(box, range, origin, filterMargin, nextFilters);
+    }
+
+    state->bounds = Move(nextBounds);
+    state->plan.filterBounds = Move(nextFilters);
+    state->plan.minHeight = minHeight;
+    state->plan.maxHeight = maxHeight;
     return Result<void>::Success();
 }
 
