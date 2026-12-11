@@ -1497,18 +1497,16 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
     }
 
     // 짓는 중 job은 이 빌드가 덮으므로 기다려 버린다(4.10절 NV4b — UE DiscardCurrentBuildingTasks).
-    bool discarded = false;
     if (dynamic_) {
-        discarded = PendingTileCount() + RunningTileJobCount() > 0u;
         DiscardTileJobs();
         ClearTileContexts();
     }
 
-    // 버린 뒤 실패하면 버린 tile을 잃지 않게 다음 Tick에 전체 다시 짓는다(리뷰 L6 — Tick 경로는
-    // 이미 다시 시도 중이라 로그를 되풀이하지 않는다).
+    // 첫 빌드 뒤 실패하면(버린 대기·job, 색인 채우기가 비운 dirty 영역) 다음 Tick에 전체 다시
+    // 짓는다(리뷰 L6·재확인 L2 — Tick 경로는 이미 다시 시도 중이라 로그를 되풀이하지 않는다).
     Result<void> rebuilt = RebuildNavMeshes();
-    if (!rebuilt && discarded && !fullRebuildRequested_) {
-        RequestFullRebuild("full rebuild after discarding pending tiles", rebuilt.Error());
+    if (!rebuilt && built_ && !fullRebuildRequested_) {
+        RequestFullRebuild("full rebuild", rebuilt.Error());
     }
 
     return rebuilt;

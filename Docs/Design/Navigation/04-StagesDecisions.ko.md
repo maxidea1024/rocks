@@ -305,7 +305,7 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
     - 형상 없는 좌표는 job 없이 빈 tile이다(Tick당 8개, gate를 지나는 job 없음).
     - seed 순서(동기 경로): 첫 Tick에 지은 8개는 대기에 남은 어느 tile보다 seed에 가깝다. seed가 없으면 경계 합 중심이 기준이다.
     - Validate: `maxSimultaneousTileJobs` 0은 거부한다.
-- 리뷰 반영(개정 29): 시험 접점은 낼 때 job에 담아 몸체가 그것을 쓴다(끄기는 다음 `Submit`부터 — 리뷰 L3). 대기·짓는 중 job을 버린 뒤 직접 부른 `Rebuild`가 수집에서 실패하면 Warning 뒤 다음 Tick 전체 다시 짓기다(버린 tile을 잃지 않는다 — 리뷰 L6, Tick 경로는 이미 다시 시도한다).
+- 리뷰 반영(개정 29): 시험 접점은 낼 때 job에 담아 몸체가 그것을 쓴다(끄기는 다음 `Submit`부터 — 리뷰 L3). 첫 빌드 뒤 직접 부른 `Rebuild`가 실패하면(수집·색인 채우기) 어느 단계든 Warning 뒤 다음 Tick 전체 다시 짓기다(버린 대기·job과 색인 채우기가 비운 dirty 영역을 잃지 않는다 — 리뷰 L6·재확인 L2, Tick 경로는 이미 다시 시도한다). GC 합류 거절(표식이 끝난 뒤 시작한 참여자) 경로는 시간 창이라 시험하지 않는다(재확인 L1 — 추론으로 확인).
 - 구현 반영: 시험 접점은 공개 헤더 `NavTileJobTestHooks.h`(`SetTileJobHooksForTesting`·`TileJobHooksForTesting`)다 — 시험 실행 파일이 모듈 비공개 헤더를 보지 못한다(`NavMeshTileBytes.h`와 같은 시험용 공개 함수). 설정 1 미만은 다른 설정 칸처럼 층 거부다. 상한이 찬 agent는 형상 없는 좌표도 그 Tick에 보지 않는다(다음 Tick).
 
 ### 4.11 개정 이력
