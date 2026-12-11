@@ -1,5 +1,8 @@
 #include "MaterialShowcase.h"
 #include "MaterialShowcaseExhibits.h"
+#include "MaterialShowcaseLayout.h"
+#include "MaterialShowcaseTour.h"
+#include "MaterialShowcaseTourCamera.h"
 #include "SandboxSpawn.h"
 
 #include <AssetRuntime/AssetLoader.h>
@@ -27,18 +30,13 @@ namespace {
 
 inline constexpr rocks::LogCategory LogMaterialShowcase{"Sandbox.Showcase"};
 
-// 전시대 배치다(20.3절). 줄은 카메라에서 멀어지는 +X로, 칸은 +Y로 늘어선다. 단위 cm.
-constexpr rocks::uint32 ShowcaseRows = MaterialShowcaseRows;
-constexpr rocks::uint32 ShowcaseColumns = MaterialShowcaseColumns;
-// 첫 줄 전시대 중심의 X다.
-constexpr double FirstRowX = 300.0;
-// 줄 사이 거리와 줄마다 올라가는 단 높이다(뒷줄 이름표가 앞줄 구체에 가리지 않게).
-constexpr double RowSpacing = 300.0;
-constexpr double RowRise = 120.0;
-constexpr double ColumnSpacing = 170.0;
-// SM_ShowcasePedestal 높이와 SM_ShowcaseSphere 반지름이다(make_showcase.py의 m 값 × 100).
-constexpr double PedestalHeight = 30.0;
-constexpr double SphereRadius = 50.0;
+// 전시대 배치다(20.3절 — 투어와 같이 쓰는 값은 MaterialShowcaseLayout.h). 단위 cm.
+constexpr rocks::uint32 ShowcaseRows = showcase_layout::Rows;
+constexpr rocks::uint32 ShowcaseColumns = showcase_layout::Columns;
+constexpr double RowSpacing = showcase_layout::RowSpacing;
+constexpr double ColumnSpacing = showcase_layout::ColumnSpacing;
+constexpr double PedestalHeight = showcase_layout::PedestalHeight;
+constexpr double SphereRadius = showcase_layout::SphereRadius;
 // 구체 UV 이음매(u = 0, 메시 +Y)를 카메라 반대쪽(+X)으로 돌린다.
 constexpr double SphereYawDegrees = -90.0;
 // 이름표 판: 받침대 중심에서 카메라 쪽으로 떨어진 거리, 판 중심 높이, 위로 젖힌 각(음의 pitch가
@@ -52,12 +50,11 @@ constexpr double PlatformSideMargin = 50.0;
 constexpr double PlatformWidth = ShowcaseColumns * ColumnSpacing + 2.0 * PlatformSideMargin;
 // 바닥(SM_Plane, 한 변 100 cm)의 배율이다(1 km 정사각형).
 constexpr double FloorScale = 1000.0;
-// 카메라 시작점(PlayerStart)이다: 앞줄 앞 위에서 여섯 줄이 다 보이게 내려다본다.
-constexpr double CameraX = -560.0;
-constexpr double CameraZ = 600.0;
-constexpr double CameraPitchDegrees = -20.0;
-// 반사 capture는 줄마다 하나, 그 줄 구체 중심 높이에 둔다.
-constexpr double ReflectionCaptureHeight = PedestalHeight + SphereRadius;
+// 반사 capture는 줄마다 하나, 줄 앞 트인 공간(구체 줄에서 카메라 쪽으로 150 cm, 단 위 160 cm —
+// 구체 꼭대기보다 30 cm 위)에 둔다. 줄 가운데 구체 높이에 두면 가운데 두 구체가 capture 큐브를 크게
+// 덮어 금속 구가 옆 방향에 그 구(검은 Rubber)를 비춘다(20.3절).
+constexpr double ReflectionCaptureForward = 150.0;
+constexpr double ReflectionCaptureHeight = 160.0;
 // 해: directional 액터 기본 pitch −46°에 yaw를 더해 카메라 왼쪽 뒤에서 비춘다.
 constexpr double SunYawDegrees = 35.0;
 
@@ -105,15 +102,36 @@ rocks::Result<void> SpawnIfFound(rocks::World& world, rocks::AssetId mesh,
 }
 
 double RowX(rocks::uint32 row) noexcept {
-    return FirstRowX + RowSpacing * row;
+    return showcase_layout::RowX(row);
 }
 
 double RowBase(rocks::uint32 row) noexcept {
-    return RowRise * row;
+    return showcase_layout::RowBase(row);
 }
 
 double ColumnY(rocks::uint32 column) noexcept {
-    return ColumnSpacing * (static_cast<double>(column) - (ShowcaseColumns - 1) * 0.5);
+    return showcase_layout::ColumnY(column);
+}
+
+// 자동 투어 카메라를 스폰한다(20.12절 — T 키로 켤 수 있게 늘 둔다). startActive면 시작부터 켠다.
+rocks::Result<void> SpawnTourCamera(rocks::World& world, bool startActive) noexcept {
+    auto tour = world.SpawnActorDeferred<MaterialShowcaseTourCamera>();
+    if (!tour) {
+        return rocks::Result<void>::Failure(tour.Error());
+    }
+
+    (void)world.With<MaterialShowcaseTourCamera>(
+        tour.Value(), [startActive](MaterialShowcaseTourCamera& camera) noexcept {
+            camera.SetStartActive(startActive);
+        });
+    if (auto finished = world.FinishSpawning(tour.Value()); !finished) {
+        return finished;
+    }
+
+    rocks::Log::Info(LogMaterialShowcase,
+                     "Material showcase tour: {Seconds} s loop, {State} (T toggles)",
+                     MaterialShowcaseTourSeconds(), startActive ? "on" : "off");
+    return rocks::Result<void>::Success();
 }
 
 rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader& loader) noexcept {
@@ -164,9 +182,10 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
             }
         }
 
-        // 줄마다 반사 capture 하나(컴포넌트 기본 영향 반경)를 줄 가운데에 둔다.
+        // 줄마다 반사 capture 하나(컴포넌트 기본 영향 반경)를 줄 앞 트인 공간에 둔다.
         const rocks::Transform capture =
-            At(rocks::Vec3d(x, 0.0, base + ReflectionCaptureHeight), rocks::Rotator<double>(), one);
+            At(rocks::Vec3d(x - ReflectionCaptureForward, 0.0, base + ReflectionCaptureHeight),
+               rocks::Rotator<double>(), one);
         if (auto spawned =
                 world.SpawnActor<rocks::SphereReflectionCapture>(rocks::SpawnParams::At(capture));
             !spawned) {
@@ -181,7 +200,7 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
 
 } // namespace
 
-rocks::Result<void> PopulateMaterialShowcase(rocks::World& world) noexcept {
+rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
     if (!manager) {
@@ -191,9 +210,9 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world) noexcept {
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    const rocks::Transform start =
-        At(rocks::Vec3d(CameraX, 0.0, CameraZ),
-           rocks::Rotator<double>(CameraPitchDegrees, 0.0, 0.0), rocks::Vec3d::One());
+    const rocks::Transform start = At(
+        rocks::Vec3d(showcase_layout::CameraX, 0.0, showcase_layout::CameraZ),
+        rocks::Rotator<double>(showcase_layout::CameraPitchDegrees, 0.0, 0.0), rocks::Vec3d::One());
     if (auto spawned = world.SpawnActor<rocks::PlayerStart>(rocks::SpawnParams::At(start));
         !spawned) {
         return rocks::Result<void>::Failure(spawned.Error());
@@ -211,7 +230,11 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world) noexcept {
 
     rocks::Log::Info(LogMaterialShowcase, "Material showcase: {Rows} rows of {Columns} exhibits",
                      ShowcaseRows, ShowcaseColumns);
-    return SpawnExhibits(world, manager->Loader());
+    if (auto exhibits = SpawnExhibits(world, manager->Loader()); !exhibits) {
+        return exhibits;
+    }
+
+    return SpawnTourCamera(world, tour);
 }
 
 } // namespace sandbox
