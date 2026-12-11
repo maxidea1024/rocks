@@ -5,6 +5,9 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/ScopeExit.h>
 #include <UiCore/DrawBatch.h>
+#include <UiCore/Rendering/SurfaceRecorder.h>
+#include <UiFramework/Effects/ShadowBox.h>
+#include <UiFramework/Layout/Frame.h>
 
 namespace rocks::ui {
 
@@ -94,7 +97,153 @@ bool SameAsClear(int darkening) noexcept {
     return darkening >= -SameAsClearMax && darkening <= SameAsClearMax;
 }
 
+// 모양 그림자 견본(45.6절): 흰 원(지름 24, 왼쪽 위 (36, 12), 중심 (48, 24))을 Content 그림자
+// offset (0, 10)·blur 8(σ 4)로 감싼다. 그림자 원의 중심은 (48, 34)이고 아래 끝은 y = 46이다.
+// 배율 2 견본은 같은 장면을 배치 배율 2로 그린다(좌표 모두 두 배).
+constexpr int ContentShadowPixelsFailed = 299;
+constexpr float ContentDiameter = 24;
+constexpr Vec2 ContentOrigin{36, 12};
+const BoxShadow ContentProbe{
+    .offset = {0, 10}, .blur = 8, .color = ColorRef::Specified({0, 0, 0, 1})};
+// 원 안(자식 그대로 흰색)·원 아래 그림자 안·흐려지는 곳·3σ 밖 행이다(가운데 열).
+constexpr uint32 ContentInsideRow = 24;
+constexpr uint32 ContentCoveredRow = 41;
+constexpr uint32 ContentFadingRow = 50;
+constexpr uint32 ContentFarRow = 62;
+// 그림자 원을 감싼 정사각형의 아래 왼쪽 구석(원 밖 3.6)이다. 상자 그림자면 가운데만큼 어둡다.
+constexpr uint32 ContentCornerColumn = 37;
+constexpr uint32 ContentCornerRow = 45;
+// 자식 흰색 판정·구석이 가운데보다 옅은 비율이다.
+constexpr int ContentWhiteMin = 250;
+constexpr int ContentCornerMaxPercent = 50;
+constexpr int PercentScale = 100;
+
+// 화면 (x, y)(배율 1 좌표)의 빨강이 바탕보다 어두워진 양이다.
+struct ContentSamples {
+    int inside = 0;
+    int covered = 0;
+    int fading = 0;
+    int far = 0;
+    int corner = 0;
+    int center = 0;
+};
+
+// 배치 배율 scale로 모양 그림자 견본을 SurfaceRecorder·실제 장치로 그려 samples에 담는다.
+// 실패하면 단계 이름을 돌려준다(성공은 빈 값).
+StringView MeasureContentShadow(Allocator& allocator, UiRenderer& renderer, uint32 scale,
+                                ContentSamples& samples) noexcept {
+    const auto content = SharedPtr<Frame>::TryMake(allocator, allocator);
+    const auto box = SharedPtr<ShadowBox>::TryMake(allocator, allocator);
+    if (!content || !box ||
+        !content.Value()->Construct({.brush = Brush::RoundedBox({1, 1, 1, 1}, ContentDiameter / 2),
+                                     .desiredSize = Vec2{ContentDiameter, ContentDiameter}}) ||
+        !box.Value()->Construct(
+            {.content = content.Value(), .shadow = ContentProbe, .shape = ShadowShape::Content})) {
+        return "build";
+    }
+
+    const float factor = static_cast<float>(scale);
+    if (!box.Value()->Prepass(factor) ||
+        !box.Value()->Arrange(Geometry::Root(
+            {ContentDiameter, ContentDiameter},
+            {factor, 0, 0, factor, ContentOrigin.x * factor, ContentOrigin.y * factor}))) {
+        return "layout";
+    }
+
+    const uint32 width = ShadowTargetWidth * scale;
+    const uint32 height = ShadowTargetHeight * scale;
+    auto target = renderer.CreateRenderTarget(width, height, UiTextureSampling::Image);
+    if (!target) {
+        return "render target";
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        renderer.ReleaseTexture(target.Value());
+    };
+    SurfaceRecorder recorder(allocator, renderer);
+    UiDrawBuffer buffer(allocator);
+    const SharedPtr<Element> tree = box.Value();
+    if (!recorder.Record(tree, 1, width, height, buffer)) {
+        return "record surfaces";
+    }
+
+    PaintList list(allocator);
+    DrawBatch batch(allocator);
+    if (!box.Value()->Paint(list, 0) || !batch.Build(list)) {
+        return "paint";
+    }
+
+    // 그림자 상자와 원(자식) 둘이어야 한다(표면이 없으면 그림자를 빼고 그린다).
+    if (list.Boxes().Size() != 2 || list.Boxes()[0].resource != box.Value()->ManagedSurface()) {
+        return "the content shadow has no surface";
+    }
+
+    Array<uint8> rgba(allocator);
+    if (!DrawAndCapture(renderer, buffer, target.Value(), width, height, ShadowClear, batch,
+                        rgba) ||
+        rgba.Size() != static_cast<usize>(width) * height * ShadowRgbaBytes) {
+        return "draw and capture";
+    }
+
+    const Span<const uint8> pixels = rgba.View();
+    const auto red = [&](uint32 x, uint32 y) noexcept {
+        return static_cast<int>(
+            pixels[(static_cast<usize>(y * scale) * width + x * scale) * ShadowRgbaBytes]);
+    };
+    const int clear = red(0, 0);
+    samples.inside = red(ShadowColumn, ContentInsideRow);
+    samples.covered = clear - red(ShadowColumn, ContentCoveredRow);
+    samples.fading = clear - red(ShadowColumn, ContentFadingRow);
+    samples.far = clear - red(ShadowColumn, ContentFarRow);
+    samples.corner = clear - red(ContentCornerColumn, ContentCornerRow);
+    samples.center = clear - red(ShadowColumn, ContentCornerRow);
+    return {};
+}
+
 } // namespace
+
+int VerifyContentShadowPixels(Allocator& allocator, UiRenderer& renderer) noexcept {
+    const auto fail = [](uint32 scale, StringView step) noexcept {
+        Log::Error(LogBoxShadowSelfTest,
+                   "Content shadow pixel self-test failed at scale {Scale}: {Step}", scale, step);
+        return ContentShadowPixelsFailed;
+    };
+
+    constexpr uint32 Scales[] = {1, 2};
+    for (const uint32 scale : Scales) {
+        ContentSamples samples;
+        if (const StringView step = MeasureContentShadow(allocator, renderer, scale, samples);
+            !step.IsEmpty()) {
+            return fail(scale, step);
+        }
+
+        Log::Info(LogBoxShadowSelfTest,
+                  "Content shadow at scale {Scale}: inside red {Inside}, covered {Covered}, fading "
+                  "{Fading}, far {Far}, corner {Corner} against center {Center}",
+                  scale, samples.inside, samples.covered, samples.fading, samples.far,
+                  samples.corner, samples.center);
+        // 자식은 창에 그대로 그려진다(그림자가 자식을 덮거나 대신하지 않는다).
+        if (samples.inside < ContentWhiteMin) {
+            return fail(scale, "the content is not drawn over its shadow");
+        }
+
+        if (samples.covered < CoveredMinDarkening ||
+            !(samples.covered > samples.fading && samples.fading > samples.far)) {
+            return fail(scale, "the content shadow does not fade away from its shape");
+        }
+
+        if (samples.far < 0 || samples.far > FarMaxDarkening) {
+            return fail(scale, "the content shadow reaches beyond three sigma");
+        }
+
+        // 원 모양이다: 감싼 정사각형 구석은 같은 행 가운데보다 훨씬 옅다.
+        if (samples.corner * PercentScale > samples.center * ContentCornerMaxPercent) {
+            return fail(scale, "the content shadow does not follow the content shape");
+        }
+    }
+
+    return 0;
+}
 
 int VerifyBoxShadowPixels(Allocator& allocator, UiRenderer& renderer) noexcept {
     const auto fail = [](StringView step) noexcept {

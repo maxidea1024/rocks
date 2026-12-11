@@ -14,6 +14,7 @@ enum class UiShader {
     Image,
     Mask,
     Retained,
+    AlphaMask,
     Blur,
     RoundedBox,
     Line,
@@ -93,10 +94,13 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                                 UiBlurUpsamplePixelType, desc);
     case UiShader::Glass:
         return CreateUiPipeline(device, shaders, UiGlassVertexType, UiGlassPixelType, desc);
+    case UiShader::AlphaMask:
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiAlphaMaskPixelType, desc);
     case UiShader::Blur:
-    default:
         return CreateUiPipeline(device, shaders, UiBlurVertexType, UiBlurPixelType, desc);
     }
+
+    return Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
 }
 
 } // namespace
@@ -117,6 +121,12 @@ Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
                                       graphics::PixelFormat format) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::Mask);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateAlphaMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                           graphics::PixelFormat format) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::AlphaMask);
 }
 
 Result<graphics::PipelineHandle>

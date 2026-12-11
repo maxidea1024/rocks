@@ -35,6 +35,9 @@ struct UiFramePass {
     LinearColor clear{0, 0, 0, 0};
     UiFrameBatch content;
     Span<UiSceneRecord> scenes;
+    // Blur pass의 원본 타깃(같은 묶음 앞 Retained pass의 타깃)과 σ(타깃 화소)다.
+    render::RenderHandle source{};
+    float sigma = 0.0f;
 };
 
 // 그리기 대상 하나다. window가 비었으면 renderTarget(오프스크린)에 그린다.

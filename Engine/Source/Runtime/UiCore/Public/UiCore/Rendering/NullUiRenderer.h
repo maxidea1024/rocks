@@ -16,6 +16,8 @@ public:
         uint64 textureUpdates = 0;
         uint64 passesSkipped = 0;
         uint64 materialUpdates = 0;
+        // 그린 흐림 pass 수다(passesDrawn에도 든다 — Docs/Design/UiToolkit 45.6절 5항).
+        uint64 blurPassesDrawn = 0;
     };
 
     explicit NullUiRenderer(Allocator& allocator) noexcept;
