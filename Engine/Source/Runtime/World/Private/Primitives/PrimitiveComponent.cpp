@@ -546,7 +546,18 @@ bool PrimitiveComponent::WantsSystemState(SystemStateKind kind) const noexcept {
     }
 
     auto resolved = TryResolveCollision();
-    return resolved && resolved.Value().collisionEnabled != CollisionEnabled::NoCollision;
+    return resolved && WantsBodyForCollision(resolved.Value().collisionEnabled);
+}
+
+void PrimitiveComponent::SetAlwaysCreatePhysicsState(bool always) noexcept {
+    if (alwaysCreatePhysicsState_ == always) {
+        return;
+    }
+
+    alwaysCreatePhysicsState_ = always;
+    // 등록 중이면 원함이 바뀐 물리 상태를 바로 맞춘다(UE는 다음 EnsurePhysicsStateCreated까지
+    // 그대로다 — 9.9.10절).
+    UpdateBodyCollision();
 }
 
 Result<void> PrimitiveComponent::CreateSystemState(SystemStateKind kind) noexcept {

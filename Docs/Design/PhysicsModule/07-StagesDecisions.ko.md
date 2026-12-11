@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 98(2026-12-11): PH9e11 완료(9.9.10절 — PrimitiveComponent `alwaysCreatePhysicsState`, NoCollision에도 body, 충돌 켬 전환은 body 유지, 등록 중 setter는 바로 맞춤 — 9.8절 차이 행).
 - 개정 97(2026-12-11): PH9e10 완료(9.9.9절 — CVar `physics.ragdoll.enabled`, 끄면 루트 body만 장면 body, 만들 때만 읽음, 시험 rig 설정 문맥).
 - 개정 96(2026-12-11): PH9e9 완료(9.9.8절 — 뼈 고르기는 CM14d 구현, UE 차이 셋 유지, weld 자식은 뼈 body를 고름, 시험 하나)와 9.9.7절 경고 충돌 검사 문장.
 - 개정 95(2026-12-11): PH9e8b 리뷰 반영(9.9.7절·7.1.23절 — 깨움 이벤트는 루트 body weld 자식만, 전달 API 경고는 자식 이름, weld 자식 `IsSimulatingPhysics`는 weld body 값, 시험 보강).

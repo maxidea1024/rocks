@@ -1,7 +1,8 @@
 // 래그돌 CVar 시험이다(Docs/Design/PhysicsModule 9.9.9절 PH9e10): physics.ragdoll.enabled가
 // 거짓이면 루트 body만 장면 body다(arm·hand 빈 handle, constraint 없음, 실행 값 시뮬레이션 거짓·
 // 무게 0, 루트는 컴포넌트 시뮬레이션대로 떨어짐). 값은 만들 때만 읽는다(되돌려도 있는 래그돌은
-// 그대로, 물리 상태를 다시 만들면 body가 모두 생김).
+// 그대로, 물리 상태를 다시 만들면 body가 모두 생김). alwaysCreatePhysicsState(9.9.10절 PH9e11)면
+// 충돌을 꺼도 래그돌 body를 만들고 시뮬레이션하지 않는다.
 #include "RagdollTestSupport.h"
 
 namespace rocks::test::skeletal_mesh_ragdoll_setting_tests_file {
@@ -91,6 +92,41 @@ TEST(SkeletalPhysics_RagdollSettingReadAtCreation) {
         REQUIRE(!component.PhysicsConstraints().IsEmpty());
         CHECK(!component.PhysicsConstraints()[0].IsNull());
         CHECK(component.IsBodySimulating(ArmBody));
+    });
+}
+
+// 9.9.10절: 충돌 켬이 NoCollision이면 기본은 래그돌 body가 없고, alwaysCreatePhysicsState면 뼈가
+// 있는 body를 모두 만들되 충돌에 physics가 없어 시뮬레이션하지 않는다(UE
+// GetSimulatingAndBlendWeight).
+TEST(SkeletalPhysics_AlwaysCreateStateNoCollision) {
+    Ragdoll rig;
+    REQUIRE(rig.ready);
+    const ObjectHandle plain = rig.Spawn([](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+    });
+    const ObjectHandle always = rig.Spawn([](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.SetCollisionEnabled(CollisionEnabled::NoCollision));
+        component.SetAlwaysCreatePhysicsState(true);
+    });
+    REQUIRE(!plain.IsNull() && !always.IsNull());
+
+    rig.Inspect(plain, [](SkeletalMeshComponent& component) noexcept {
+        CHECK(component.PhysicsBodies().IsEmpty());
+    });
+    rig.Inspect(always, [](SkeletalMeshComponent& component) noexcept {
+        const Span<const PhysicsBodyHandle> bodies = component.PhysicsBodies();
+        REQUIRE(bodies.Size() == TestBodies);
+        CHECK(!bodies[RootBody].IsNull());
+        CHECK(!bodies[ArmBody].IsNull());
+        CHECK(!bodies[HandBody].IsNull());
+        CHECK(!component.IsBodySimulating(ArmBody));
+        CHECK(component.BodyBlendWeight(ArmBody) == 0.0f);
+    });
+
+    // 끄면 NoCollision 래그돌은 물리 상태를 지운다.
+    rig.Inspect(always, [](SkeletalMeshComponent& component) noexcept {
+        component.SetAlwaysCreatePhysicsState(false);
+        CHECK(component.PhysicsBodies().IsEmpty());
     });
 }
 

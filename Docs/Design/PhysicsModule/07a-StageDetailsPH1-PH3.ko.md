@@ -82,7 +82,7 @@ runtime 세션(World 담당) 동의로 World 쪽 코드도 이 세션이 넣는�
 
 **body 값**(PH2b 몫 — 나머지 6.5절 표는 PH5): 운동 종류, object 층(채널 = object type, 운동 묶음 = Static·Moving, 실효 충돌 켬이 QueryOnly면 QueryOnly 묶음, 참여 표지 physics·query·probe는 실효 충돌 켬에서, 응답 묶음 색인 0 — 표는 PH3), `enableGravity`(중력 배율 1·0), `linearDamping`·`angularDamping`(값 그대로 — Jolt 기본 0.05에 맡기지 않는다), 질량은 형상 밀도(UE 기본 물리 재질 밀도 1 g/cm³ — Jolt 기본 1000 kg/m³와 같다). 질량 덮어쓰기·배율·질량 중심·관성 배율은 PH5.
 
-**컴포넌트 수명**(2.3절): `PrimitiveComponent::WantsSystemState(Physics)` = World에 장면이 있음 && 형상이 있음 && 실효 충돌 켬 ≠ `NoCollision`(2.3절의 `alwaysCreatePhysicsState`는 `BodySettings`에 아직 없다 — 그 필드가 생기는 PH5). `CreateSystemState(Physics)`가 실효 충돌을 해석하고(`TryResolveCollision`) `BodyCreateDesc`를 채워 `CreateBody`, handle은 NATIVE 필드다. 시작 잠듦: `startAwake`가 거짓이고 소유 Actor가 시작(OnStart) 전이면 잠든 채 넣는다. `DestroySystemState(Physics)`가 `DestroyBody`. Static mobility에 `simulatePhysics`면 Warning `SimulateOnStaticBody`(2.5절)와 Static.
+**컴포넌트 수명**(2.3절): `PrimitiveComponent::WantsSystemState(Physics)` = World에 장면이 있음 && 형상이 있음 && 실효 충돌 켬 ≠ `NoCollision`(2.3절의 `alwaysCreatePhysicsState`는 PH9e11에서 PrimitiveComponent 속성으로 더했다 — 9.9.10절). `CreateSystemState(Physics)`가 실효 충돌을 해석하고(`TryResolveCollision`) `BodyCreateDesc`를 채워 `CreateBody`, handle은 NATIVE 필드다. 시작 잠듦: `startAwake`가 거짓이고 소유 Actor가 시작(OnStart) 전이면 잠든 채 넣는다. `DestroySystemState(Physics)`가 `DestroyBody`. Static mobility에 `simulatePhysics`면 Warning `SimulateOnStaticBody`(2.5절)와 Static.
 
 **setter**: `SetSimulatePhysics(bool)`(UE 이름 — 2.6절)를 PH2b에 미리 둔다. 지금은 값만 바꾸고, body가 있을 때의 즉시 전환은 PH2d다. `startAwake` 등 다른 body 값 setter는 PH5다(시작 잠듦 시험도 PH5로 옮긴다).
 

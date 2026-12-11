@@ -402,6 +402,19 @@ public:
         Change(multiBodyOverlap_, multiBody);
     }
 
+    // 충돌 켬이 NoCollision이어도 물리 상태(body)를 만들지다(UE bAlwaysCreatePhysicsState —
+    // PhysicsModule 9.9.10절). 참이면 NoCollision 컴포넌트도 질의·시뮬레이션에 끼지 않는 body를
+    // 갖고, 충돌을 끄고 켤 때 body를 다시 만들지 않고 충돌 값만 바꾼다. 등록 중에 바꾸면 그
+    // 자리에서 물리 상태를 맞춘다(NoCollision이면 body를 만들거나 지운다).
+    //
+    // 사용 예:
+    //   trigger.SetAlwaysCreatePhysicsState(true);   // 충돌을 꺼 둔 동안에도 body 유지
+    bool AlwaysCreatesPhysicsState() const noexcept {
+        return alwaysCreatePhysicsState_;
+    }
+
+    void SetAlwaysCreatePhysicsState(bool always) noexcept;
+
     rocks::CanBeCharacterBase CanCharacterStepUpOn() const noexcept {
         return canCharacterStepUpOn_;
     }
@@ -1156,6 +1169,10 @@ protected:
     ROCKS_PROPERTY(ReadOnly, Name = "multiBodyOverlap", Edit, Advanced, Category = "Collision",
                    Help = "Report overlaps per physics body instead of once per component.")
     bool multiBodyOverlap_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "alwaysCreatePhysicsState", Edit, Advanced,
+                   Category = "Collision",
+                   Help = "Create the physics state even when collision is disabled.")
+    bool alwaysCreatePhysicsState_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "canCharacterStepUpOn", Edit, Category = "Collision",
                    Help = "Whether characters can step up onto the primitive.")
     rocks::CanBeCharacterBase canCharacterStepUpOn_ = rocks::CanBeCharacterBase::Yes;
@@ -1217,9 +1234,16 @@ protected:
     // 판정에 쓴다.
     bool IsWaitingForBodyMaterial() const noexcept;
 
+    // 이 충돌 켬으로 물리 상태를 원하는지다(UE ShouldCreatePhysicsState의 충돌 조건 — 9.9.10절):
+    // NoCollision이 아니거나 alwaysCreatePhysicsState다. 자기 판정을 가진
+    // 파생(SkeletalMeshComponent)도 쓴다.
+    bool WantsBodyForCollision(CollisionEnabled enabled) const noexcept {
+        return enabled != CollisionEnabled::NoCollision || alwaysCreatePhysicsState_;
+    }
+
     // 물리 시스템 상태(2.3절): World에 장면이 있고 형상이 있으며 실효 충돌 켬이 NoCollision이
-    // 아니면 body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반 동작이다. 파생이 재정의하면
-    // 이것을 부른다.
+    // 아니면(또는 alwaysCreatePhysicsState) body를 만들고, 등록 해제 때 지운다. 다른 종류는 기반
+    // 동작이다. 파생이 재정의하면 이것을 부른다.
     bool WantsSystemState(SystemStateKind kind) const noexcept override;
     Result<void> CreateSystemState(SystemStateKind kind) noexcept override;
     void DestroySystemState(SystemStateKind kind) noexcept override;
