@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 10(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3·ST7b2 구현, ST7d 세부).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 11(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3·ST7b2·ST7d 구현).
 
 ### 30.1 확인한 사실
 
@@ -178,7 +178,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - `Launch.Modules`가 부트 모듈(EarliestPossible)을 시작하기 전에 붙인다. 기술자 `modules`가 비면 `NoCodeModules`이고 manifest를 보지 않는다.
    - 프로젝트 manifest 경로는 `<프로젝트>/out/<호스트>-<프로젝트 소문자>editor-<구성 소문자>/bin/<실행 파일 manifest 파일 이름>`이다. 호스트는 `windows`·`macos`(빌드 CLI `GameProjectLayout.HostPlatformName`과 같다), 구성은 빌드 매크로(`ROCKS_BUILD_DEBUG`·`ROCKS_BUILD_DEVELOPMENT`)다.
    - 붙이기가 실패하면 `Failed`와 report를 싣고 Warning 한 줄을 남긴 뒤 엔진 전용으로 부트한다. 성공하면 Info 한 줄(붙인 모듈 수)이다.
-   - Strata는 `Failed`일 때 unattended면 Error와 `ProjectModulesIncompatible`(13)로 끝난다. 사람이 보는 실행은 다시 빌드 창(ST7d)이 생길 때까지 엔진 전용으로 계속한다. `Attached`면 엔진 모듈 묶음을 시작한 뒤 붙인 모듈이 모두 시작했는지 보고 모듈마다 Info 한 줄을 남긴다(완료 확인 근거).
+   - Strata는 `Failed`일 때 unattended면 Error와 `ProjectModulesIncompatible`(13)로 끝난다. 사람이 보는 실행은 다시 빌드 창(ST7d)을 띄운다. `Attached`면 엔진 모듈 묶음을 시작한 뒤 붙인 모듈이 모두 시작했는지 보고 모듈마다 Info 한 줄을 남긴다(완료 확인 근거).
    - 인자 둘 이상은 지금 `ArgumentsInvalid`(24)였다. 프로젝트 인자 오류이므로 12로 합친다.
 7. **다시 빌드(ST7d — STD124).** 하위 단계는 셋이다. UE는 모듈을 싣기 전에 같은 프로세스에서 UBT를 돌리고 이어서 싣는다. Rocks는 Launch가 이미 엔진 전용으로 부트했으므로 빌드 뒤 다시 띄운다(STD119).
    - ST7d1(분리 실행 — Platform): `platform::Process`는 자식·자손을 부모 수명에 묶는다(Windows job `KILL_ON_JOB_CLOSE`, macOS 프로세스 그룹). 다시 띄운 Strata가 부모와 함께 끝나지 않게 `platform::LaunchDetachedProcess(const ProcessStartInfo& info, DetachedProcess& launched)`를 더한다(UE `FPlatformProcess::CreateProc`의 `bLaunchDetached`).
@@ -210,7 +210,9 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
        - 여는 때는 셸 프레임 갱신의 첫 호출이다(진행 창과 같은 자리 — 창 집합을 바꿔도 되는 곳). 빌드 출력도 같은 자리에서 Pump한다.
        - 창 X·Escape: Prompt면 Open Without Game Modules와 같다. 빌드 중이면 빌드를 취소하고 엔진 전용으로 계속한다(취소한 빌드는 창 없이 끝까지 회수한다). 다시 띄우기 실패 뒤면 Quit과 같다.
        - 빌드 구성 이름은 Strata의 빌드 매크로다(Asan·Coverage는 Debug). 다시 띄우기 인자는 Launch `ProcessCommandLine`의 실행 파일 경로와 `ApplicationContext::Arguments()` 그대로이고 표준 스트림은 셋 다 Null이다.
-   - 완료 확인: EdGame의 프로젝트 manifest를 지운 뒤 SDK Strata를 사람 실행처럼 열어(인자 프로젝트) 창 → Rebuild → 빌드 출력이 Output Log에 → 다시 띄운 Strata가 게임 모듈을 붙임(로그 "attached"). 화면 조작은 computer use로 직접 한다.
+       - 셸 닫기(Quit·다시 띄우기 성공)는 창을 먼저 닫고 주 창 닫기를 요청한다. 모달이 열린 동안 막힌 창(주 창 포함)의 닫기 요청은 창 묶음이 지우기 때문이다(41.3절). 완료 확인 첫 회는 다시 띄우기 뒤 옛 Strata가 "restarting" 상태로 남았다.
+   - 완료 확인(2026-12-11 통과): manifest를 지운 EdGame을 SDK Strata로 열면 창에 EdGame·EdGameLaunch·WaterRuntime이 보인다. Rebuild(Enter) 뒤 옛 프로세스는 0으로 끝난다. 새 프로세스는 `RocksStrata-EdGame.dll`·`RocksStrata-WaterRuntime.dll`을 싣고 창 없이 "Ready"로 뜬다.
+   - 완료 확인 방법: EdGame의 프로젝트 manifest를 지운 뒤 SDK Strata를 사람 실행처럼 열어(인자 프로젝트) 창 → Rebuild → 빌드 출력이 Output Log에 → 다시 띄운 Strata가 게임 모듈을 붙임(로그 "attached"). 화면 조작은 computer use로 직접 한다.
 8. **최근 목록·Projects 패널(ST7c — STD125·STD126).**
    - 저장소 `RecentProjects`: 읽기·추가·빼기를 맡는다. 원자적 쓰기, 형식 `{ "version": 1, "projects": [{ "path", "openedUtc" }] }`, 모르는 키는 Warning과 함께 버린다.
    - 열기에 성공한 프로젝트(셸 첫 프레임 뒤)를 맨 앞에 넣는다.
@@ -315,3 +317,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 8 | 2026-12-11 | ST7b2 착수 확인을 반영했다. Launch는 HostConfig에 의존하지 않으므로 엔진 폴더 찾기를 Projects로 옮긴다(ST7b2a). 기술자 값 enum·모든 키 읽기·식별자 규칙 정렬(ST7b2b), 카탈로그·`EnabledPluginSet`·모듈 있는 플러그인 집합·대조 문구·저장소 안 fixture 폴더(ST7b2c), 로더 검사 고리 `ProjectManifestPluginCheck`·실행 파일 manifest 플러그인 이름·Launch 흐름(`NoCodeModules`의 엔진 플러그인 대조 포함, ST7b2d)을 정했다. 게임 Editor planning이 조건을 버리고 `targetPlugins`를 싣던 것을 평가값으로 고친다 |
 | 9 | 2026-12-11 | ST7b2 구현 확인을 반영했다. Monolithic·내장 진입은 실행 파일 manifest가 없어 모듈 없는 프로젝트의 엔진 플러그인을 대조하지 않고 Info 한 줄을 남긴다. 로더 검사 고리 시험 방법과 EdGame 완료 확인을 적었다 |
 | 10 | 2026-12-11 | ST7d 착수 확인을 반영했다. `platform::Process`는 자식을 부모 수명에 묶으므로 다시 띄우기에 분리 실행 `LaunchDetachedProcess`를 더한다(ST7d1). `ProjectRebuild`는 `--sdk`로 지금 SDK를 지정하고 셸 Tick에서 기다리지 않고 출력을 줄로 나눈다(ST7d2). 창 목록은 Launch가 푼 `expectedModules`(UE 20/15 규칙), 보기 모델은 순수 계산으로 시험한다. Quit은 13, 단계 `"Plugins"` 문구에는 다시 빌드 안내를 겹쳐 붙이지 않는다(ST7d3) |
+| 11 | 2026-12-11 | ST7d 구현 확인과 완료 확인을 반영했다. Launch는 켠 플러그인을 늘 풀어 창 목록을 만들고, 단계 이름은 `ProjectManifestPluginsStage` 하나다. 창은 스크롤 없는 `CustomDialog`이고, 셸을 닫기 전에 창을 먼저 닫는다(모달 중 닫기 요청이 지워져 옛 Strata가 남던 문제). SDK Strata가 SDK 안 `Engine/Saved`·`Engine/Intermediate`에 쓰므로 SDK 파일 목록 검사는 두 폴더를 보지 않는다(UE 비교와 사용자 폴더 이동은 후속). 완료 확인 통과 |

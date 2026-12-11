@@ -66,7 +66,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST7 프로젝트 열기 | **ST7a** 빌드 타깃 BS5b: SDK Editor 변형, `Templates/Game`의 `<게임>Editor.Target.cs`, 공유 빌드 환경 검사. **ST7b** 모듈 로더 ML5b: 프로젝트·플러그인 모듈 적재, 빌드 목록 대조. **ST7c** 프로젝트 인자와 프로젝트 선택 화면, 최근 프로젝트. **ST7d** 적재 실패 때 "다시 빌드" 안내. **ST7e** 프로젝트 콘텐츠 마운트 | 대기 | 템플릿으로 만든 게임 프로젝트를 Strata가 열고 닫는다. 게임 모듈의 리플렉션 타입이 Inspector에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 안내한다 |
+| ST7 프로젝트 열기 | **ST7a** 빌드 타깃 BS5b: SDK Editor 변형, `Templates/Game`의 `<게임>Editor.Target.cs`, 공유 빌드 환경 검사. **ST7b** 모듈 로더 ML5b: 프로젝트·플러그인 모듈 적재, 빌드 목록 대조. **ST7c** 프로젝트 인자와 프로젝트 선택 화면, 최근 프로젝트. **ST7d** 적재 실패 때 "다시 빌드" 안내. **ST7e** 프로젝트 콘텐츠 마운트 | 진행(ST7a·ST7b·ST7d 끝, ST7c·ST7e 남음) | 템플릿으로 만든 게임 프로젝트를 Strata가 열고 닫는다. 게임 모듈의 리플렉션 타입이 Inspector에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 안내한다 |
 | ST8 Asset Browser | **ST8a** `Engine/Source/Editor/AssetBrowser` 모듈: 폴더 트리·목록·타일·검색·필터를 실제 색인에 연결(UiDemo 견본 이전), 이름 바꾸기·이동·삭제·복제를 backend 명령으로 — 가능(ST3·ST4b 뒤). **ST8b** thumbnail — 대기(SP-RN4). **ST8c** 임포트·재임포트 화면 — 가능(`AssetService`에 연산이 있다). 진행 표시만 대기(SP-AP3). **ST8d** 에셋 선택기, 종류별 동작 등록, 참조 찾기 | 일부 가능 | 프로젝트 콘텐츠와 `/Engine` 콘텐츠를 탐색한다. 외부에서 파일이 바뀌면 목록이 갱신된다. 에셋 조작이 undo된다 |
 
 #### 묶음 E — 장면과 실행
