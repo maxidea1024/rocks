@@ -290,10 +290,10 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal) noexcept {
     auto built = bar.Value()->Construct(
         {.title = Move(titleLabel),
          .leftContent = Move(menu),
-         // 모달 창은 최소화·최대화 단추를 끈다(41.3절 — UE
-         // SupportsMinimize·SupportsMaximize(false)).
-         .canMinimize = !modal,
-         .canMaximize = !modal && window->IsResizable(),
+         // 모달 창과 최소화·최대화를 허용하지 않는 창은 단추를 끈다(41.3절 — UE
+         // SupportsMinimize·SupportsMaximize(false), SWindowTitleBar IsEnabled(HasMinimizeBox)).
+         .canMinimize = !modal && window->IsMinimizable(),
+         .canMaximize = !modal && window->IsResizable() && window->IsMaximizable(),
          .makeLabel =
              TitleFactory::CreateLambda([this](const Text& text, const FontStyle& font) noexcept {
                  return MakeTitle(text, font);

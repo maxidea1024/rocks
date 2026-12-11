@@ -2,6 +2,7 @@
 
 #include "ShellFileNotices.h"
 #include "ShellLayout.h"
+#include "ProjectsWindow.h"
 #include "ShellLevels.h"
 #include "ShellProjectSwitch.h"
 #include "../Projects/RecentProjects.h"
@@ -38,7 +39,7 @@ constexpr TextLiteral WindowResetLayoutToolTipText =
     Loc("Shell.Menu.Window.ResetLayoutToolTip", "Restores the default panel layout");
 constexpr TextLiteral FileOpenProjectText = Loc("Shell.Menu.File.OpenProject", "Open Project...");
 constexpr TextLiteral FileOpenProjectToolTipText =
-    Loc("Shell.Menu.File.OpenProjectToolTip", "Chooses a .rocksproject file and restarts with it");
+    Loc("Shell.Menu.File.OpenProjectToolTip", "Opens a window to choose a project to open");
 constexpr TextLiteral FileRecentProjectsText =
     Loc("Shell.Menu.File.RecentProjects", "Recent Projects");
 constexpr TextLiteral FileNoRecentProjectsText =
@@ -48,9 +49,10 @@ constexpr TextLiteral FileNoRecentProjectsText =
 
 ShellMenus::ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
                        ShellLevels& levels, ShellFileNotices& fileNotices, RecentProjects& recent,
-                       ShellProjectSwitch& projects) noexcept
+                       ShellProjectSwitch& projects, ProjectsWindow& projectsWindow) noexcept
     : registry_(registry), panels_(panels), layout_(layout), levels_(levels),
-      fileNotices_(fileNotices), recent_(recent), projects_(projects) {
+      fileNotices_(fileNotices), recent_(recent), projects_(projects),
+      projectsWindow_(projectsWindow) {
 }
 
 Result<void> ShellMenus::Register() noexcept {
@@ -150,10 +152,12 @@ Result<void> ShellMenus::RegisterFile() noexcept {
 }
 
 Result<void> ShellMenus::RegisterProjectEntries() noexcept {
-    // File 맨 앞 프로젝트 묶음이다(UE File › Open Project·Recent Projects). Recent Projects는 열
-    // 때마다 채우는 하위 메뉴다: 최근 순 전부, 없는 경로·지금 프로젝트는 꺼진다. 비면 꺼진 한
+    // File 맨 앞 프로젝트 묶음이다(UE File › Open Project·Recent Projects). Open Project...는 Open
+    // Project 창을 연다(30장 STD126 개정 17 — 늘 켜짐, 이미 열려 있으면 앞으로). Recent Projects는
+    // 열 때마다 채우는 하위 메뉴다: 최근 순 전부, 없는 경로·지금 프로젝트는 꺼진다. 비면 꺼진 한
     // 줄이다.
     ShellProjectSwitch* projects = &projects_;
+    ProjectsWindow* projectsWindow = &projectsWindow_;
     RecentProjects* recent = &recent_;
     auto added = registry_.AddSection(
         owner_, ShellFileMenuName,
@@ -164,10 +168,14 @@ Result<void> ShellMenus::RegisterProjectEntries() noexcept {
             {.kind = MenuEntryKind::Action,
              .name = ShellOpenProjectEntry,
              .label = FileOpenProjectText,
-             .action = {.execute = Delegate<void()>::CreateLambda(
-                            [projects]() noexcept { projects->Browse(); }),
-                        .canExecute = Delegate<bool()>::CreateLambda(
-                            [projects]() noexcept { return projects->CanSwitch(); }),
+             .action = {.execute = Delegate<void()>::CreateLambda([projectsWindow]() noexcept {
+                            if (auto opened = projectsWindow->Open(); !opened) {
+                                Log::Warning(
+                                    LogEditorFramework,
+                                    "The Open Project window could not be opened ({Error})",
+                                    ErrorCodeName(opened.Error()));
+                            }
+                        }),
                         .toolTip = FileOpenProjectToolTipText}});
     }
 

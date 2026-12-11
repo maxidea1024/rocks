@@ -665,6 +665,10 @@ public:
     }
 
     void Minimize() noexcept override {
+        if (!minimizable_) {
+            return;
+        }
+
         PostToMainThread(
             [](void* raw) noexcept { [static_cast<MacWindow*>(raw)->window_ miniaturize:nil]; },
             this);
@@ -672,7 +676,7 @@ public:
 
     // zoom:은 화면을 채우는 크기와 앞 크기를 오간다(macOS 최대화).
     void ToggleMaximize() noexcept override {
-        if (!resizable_) {
+        if (!resizable_ || !maximizable_) {
             return;
         }
 
@@ -712,6 +716,14 @@ public:
 
     bool IsResizable() const noexcept override {
         return resizable_;
+    }
+
+    bool IsMinimizable() const noexcept override {
+        return minimizable_;
+    }
+
+    bool IsMaximizable() const noexcept override {
+        return maximizable_;
     }
 
     bool IsActive() const noexcept override {
@@ -1687,8 +1699,11 @@ private:
         NSString* title = TitleString(desc.title);
         dpiAware_ = AtomicLoad(&highDpiAware) != 0;
         const NSRect content = NSMakeRect(0.0, 0.0, desc.width, desc.height);
-        NSWindowStyleMask style =
-            NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
+        NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable;
+        if (desc.minimizable) {
+            style |= NSWindowStyleMaskMiniaturizable;
+        }
+
         if (desc.resizable) {
             style |= NSWindowStyleMaskResizable;
         }
@@ -1704,6 +1719,8 @@ private:
 
         window_->owner = this;
         resizable_ = desc.resizable;
+        minimizable_ = desc.minimizable;
+        maximizable_ = desc.maximizable;
         [window_ setReleasedWhenClosed:NO];
         [window_ setAcceptsMouseMovedEvents:YES];
         [window_ setCollectionBehavior:NSWindowCollectionBehaviorFullScreenPrimary];
@@ -1852,6 +1869,8 @@ private:
     // 만들 때 정하고 그 뒤 바뀌지 않는다.
     bool dpiAware_ = false;
     bool resizable_ = true;
+    bool minimizable_ = true;
+    bool maximizable_ = true;
     Allocator& allocator_;
     // 끌기 단계 큐다(mutex_ — 메인 스레드가 넣고 게임 lane이 뺀다).
     static constexpr usize MaxDragRecords = 16;
