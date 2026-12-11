@@ -19,6 +19,7 @@
 #include <UiFramework/Layout/VerticalStack.h>
 #include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 
@@ -39,7 +40,6 @@ constexpr TextLiteral ProjectsBrowseToolTipText =
 constexpr TextLiteral ProjectsRemoveText = Loc("Shell.Projects.Remove", "Remove from List");
 constexpr TextLiteral ProjectsRemoveToolTipText = Loc(
     "Shell.Projects.RemoveToolTip", "Removes the selected project from the recent project list");
-constexpr TextLiteral ProjectsCancelText = Loc("Shell.Projects.Cancel", "Cancel");
 constexpr TextLiteral ProjectsCancelToolTipText =
     Loc("Shell.Projects.CancelToolTip", "Closes this window without opening a project");
 constexpr TextLiteral ProjectsEmptyText =
@@ -149,7 +149,7 @@ Result<void> ProjectsView::BuildButtons() noexcept {
         {&open_, ProjectsOpenText, ProjectsOpenToolTipText,
          Delegate<void()>::CreateLambda([self]() noexcept { self->OpenSelected(); }),
          Delegate<bool()>::CreateLambda([self]() noexcept { return self->CanOpenSelected(); })},
-        {&cancel_, ProjectsCancelText, ProjectsCancelToolTipText,
+        {&cancel_, ui::CommonText::Cancel, ProjectsCancelToolTipText,
          Delegate<void()>::CreateLambda([self]() noexcept { self->Cancel(); }),
          Delegate<bool()>::CreateLambda([]() noexcept { return true; })},
     };
