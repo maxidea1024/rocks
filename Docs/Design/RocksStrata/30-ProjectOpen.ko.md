@@ -41,7 +41,7 @@ ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를
 |---|---|---|---|
 | STD119 | **프로젝트는 프로세스마다 하나다.** 프로젝트를 여는 것은 그 프로젝트 인자로 Strata를 시작하는 것이다. 다른 프로젝트로 바꾸면 새 인자로 프로세스를 다시 띄우고 지금 프로세스는 끝낸다(UE `SwitchProject` → `RestartEditor`). 엔진 전용 시작(인자 없음, 22장 STD43)도 그대로 둔다 | 실행 중 게임 모듈 교체 — 모듈 내리기·타입 등록 되돌리기·에셋 다시 열기가 모두 얽힌다(모듈 로더 ML6·코드 다시 불러오기 범위) | 권장안 |
 | STD120 | **프로젝트는 Launch가 안다.** 앱 기술(`ApplicationDescription`)에 `opensProject`를 더한다(Strata만 켠다). Launch는 그 앱이면 모듈을 하나도 시작하기 전에 일을 넷 한다. (1) 위치 인자를 `ResolveProjectArgument`로 푼다. (2) 프로젝트 manifest를 로더에 붙인다(`ModuleLoader::TryAttachManifest`, 30.4절 2). (3) `ApplicationContext::Project()`에 폴더·이름·적재 결과를 싣는다. (4) 엔진 호스트의 `HostSettings`는 그 프로젝트로 설정 층을 읽는다. 그래서 Strata `Main.cpp`의 인자 풀이는 Launch로 옮긴다 | 호스트 본문에서 풀기(지금) — 설정 층과 게임 모듈이 늦다. 진입 스텁에서 풀기 — 스텁은 부트 모듈만 import한다(MD21) | 권장안 |
-| STD121 | **게임 Editor 타깃 출력과 manifest.** 프로젝트당 Editor 타깃은 하나다(둘이면 규칙 로드 오류). 출력 폴더는 타깃 이름과 무관하게 `<Project>/out/<호스트>-editor-<구성>/`이다. 게임 모듈 라이브러리와 프로젝트 manifest `bin/RocksStrata[-<Platform>-<Configuration>].modules.json`(호스트 실행 파일 manifest와 같은 파일 이름 — UE `UnrealEditor.modules`)을 쓴다. Strata는 자기 구성으로 이 경로 하나만 본다 | 타깃 이름으로 폴더 찾기 — 실행 중에는 규칙을 읽지 못한다. UE `Binaries/<Platform>` — Rocks 빌드 출력은 `out` 아래다 | 권장안 |
+| STD121 | **게임 Editor 타깃 출력과 manifest.** 프로젝트의 Editor 타깃 이름은 `<프로젝트>Editor`로 정해진다(UE `<Game>Editor.Target.cs` 관례). 다른 이름의 Editor 타깃은 게임 빌드 오류이므로 프로젝트당 하나다. 출력 폴더는 보통 게임 타깃 규칙 그대로 `<Project>/out/<호스트>-<프로젝트 소문자>editor-<구성>/`이다. 게임 모듈 라이브러리와 프로젝트 manifest `bin/RocksStrata[-<Platform>-<Configuration>].modules.json`(호스트 실행 파일 manifest와 같은 파일 이름 — UE `UnrealEditor.modules`)을 쓴다. Strata는 기술자 이름과 자기 구성으로 이 경로 하나만 본다(실행 중에 규칙을 읽지 못해도 된다) | 타깃 이름과 무관한 `<호스트>-editor-<구성>` 폴더(개정 3까지) — 게임 빌드·IDE 빌드·clean은 규칙을 읽기 전에 타깃 이름으로 출력 폴더를 정한다(규칙 컴파일이 그 폴더에 쓴다). 특수 규칙을 두면 그 셋이 갈린다. UE `Binaries/<Platform>` — Rocks 빌드 출력은 `out` 아래다 | 권장안 |
 | STD122 | **SDK Editor 변형.** `sdk` export는 구성마다 Editor 변형을 `Configurations/<구성>/Editor/`에 싣는다. 싣는 것: `RocksStrata` 실행 파일·엔진·에디터 모듈 공유 라이브러리·manifest·import 라이브러리·메타데이터·Editor 조합 모듈 선언, 그리고 Editor 타깃이 켠 엔진 플러그인(UE 설치 엔진은 엔진 플러그인을 모두 미리 빌드한다 — Rocks는 Editor 타깃이 켠 것부터, 30.7절). 옵션 `--variants Game+Editor`(Editor는 Windows·macOS 호스트만)다. 빌드 CLI의 기본은 `Game`이다(통합 시험·CI의 SDK export가 엔진을 두 번 빌드하지 않게). 사람이 SDK를 만드는 진입(`Rocks.proj` `InstalledSdk`, 속성 `SdkVariants`)은 기본 `Game+Editor`다. SDK `ManifestVersion`을 올린다 | 별도 Editor SDK — 같은 버전의 헤더·도구를 두 벌 싣는다 | 권장안 |
 | STD123 | **플러그인 목록 대조(MD19)는 C++ `Projects` 모듈이 한다.** Core의 새 모듈 `Projects`(UE `Projects`)가 `.rocksproject`·`.rocksplugin`을 읽고 활성 조건을 C#과 같게 푼다(타깃 종류 Editor, 이번 플랫폼·구성). 입력 순서는 UE와 같다. (1) 프로젝트 manifest의 `targetPlugins` — 빌드가 실은 타깃 규칙의 켜기·끄기, UE target receipt에 해당한다. (2) 프로젝트 기술자 `plugins`. (3) `enabledByDefault`. (4) 의존 폐포. 결과 중 모듈 있는 플러그인 집합이 manifest `plugins`와 다르면 `Incompatible`이다. C#·C++ 해석은 같은 fixture 표로 함께 시험한다 | 빌드가 낸 목록만 믿기 — 기술자를 고치고 다시 빌드하지 않은 상태를 잡지 못한다(MD19의 목적) | 권장안 |
 | STD124 | **실패하면 엔진 전용으로 부트하고 Strata 화면에서 안내한다.** 붙이기·대조가 실패해도 Launch는 끝내지 않는다. report를 `Project()`에 싣고 엔진·에디터 모듈만으로 부트한다. 셸은 첫 화면에 "프로젝트 모듈 다시 빌드" 창을 띄운다: 실패 목록(20개 넘으면 15개 + 나머지 수 — UE 규칙)과 까닭, 단추 셋(다시 빌드 / 엔진 전용으로 열기 / 끝내기). 다시 빌드는 SDK 도구 `game build`를 자식 프로세스로 돌리고 진행·출력을 로그 패널에 보인다. 성공하면 같은 인자로 다시 띄운다(STD119). unattended(`--self-test`·`--snapshot`·`--unattended`)는 묻지 않고 종료 코드 `ProjectModulesIncompatible`(13)로 끝낸다. 엔진 모듈 불일치(SDK 손상)는 다시 빌드를 내지 않고 SDK 재설치를 안내한다(UE의 "build through your IDE") | Launch의 OS 대화상자(UE) — Strata UI로 더 잘 보일 수 있다(10장 "UE보다 나은 UI"). 게임 모듈 없이 프로젝트 열기 — 게임 타입을 쓰는 에셋이 깨진다 | 권장안 |
@@ -57,7 +57,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
     1. 실행 파일 manifest → 로더(엔진·에디터 모듈, 엔진 기본 플러그인)
     2. 앱 기술 opensProject → 위치 인자 → 프로젝트 폴더
     3. Projects: 기술자·플러그인 해석 → 목록 대조(STD123)
-    4. TryAttachManifest(<Project>/out/<호스트>-editor-<구성>/bin/RocksStrata….modules.json)
+    4. TryAttachManifest(<Project>/out/<호스트>-<프로젝트>editor-<구성>/bin/RocksStrata….modules.json)
        ├ 성공: 게임·프로젝트 플러그인 행이 로더 표 뒤에 붙는다
        └ 실패: report만 남기고 엔진 전용으로 계속(STD124)
     5. ApplicationContext::Project() = {폴더, 이름, 적재 report}
@@ -108,11 +108,14 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 행 `order`는 SDK 실행 파일 manifest의 최대 `order` + 1부터 매긴다. SDK manifest가 그 값을 싣는다.
    - 실행 파일 manifest를 쓰는 schema는 그대로이고, 프로젝트 manifest만 `root`·`targetPlugins`를 받는다. 실행 파일 manifest에 그 키가 있으면 오류다.
 4. **게임 Editor 타깃(ST7a2 — STD121·STD127).**
-   - `GamePlanning.Layout`이 Editor 조합을 받는다. 그 구성의 SDK에 Editor 변형이 없으면 오류이고, 문구가 `sdk --variants Game+Editor`를 안내한다.
+   - `GamePlanning.Layout`이 Editor 조합을 받는다. 그 구성의 SDK에 Editor 변형이 없으면 오류이고, 문구가 `sdk --variants Game+Editor`를 안내한다. 받는 쪽은 SDK manifest 구성 항목 전체(`SdkConfiguration`)라, Editor 타깃이면 Editor 변형 모듈을, 아니면 Game 모듈을 고른다. 게임 빌드·IDE 계획·파일 하나 컴파일이 같은 함수다.
+   - 이름 검사: `Type = Editor`인 타깃은 이름이 `<프로젝트>Editor`여야 한다(STD121, 대소문자 구분).
+   - 확장 바탕은 SDK Editor 변형 값이다: `TargetName` = 변형 타깃(`RocksStrata`), `ModularBase` = `{ buildId, 엔진 버전, 툴체인 지문, 최대 order + 1, 타깃 규칙 Plugins }`. SDK Editor 변형 모듈 가운데 서드파티가 아니고 라이브러리가 있는 것이 `PrebuiltShared`다.
+   - 게임 프로젝트 파일(IDE 계획)은 엔진과 같이 링크 방식이 지원하지 않는 구성(Modular의 Release)을 건너뛰고, Editor 타깃은 SDK에 그 구성의 Editor 변형이 있을 때만 계획한다(없는 구성은 VS 구성에서 빠진다).
    - `LinkType`은 `Modular`로 고정한다(규칙이 다른 값을 두면 오류). SDK 모듈은 Editor 변형 모듈 선언(import 라이브러리)으로 링크하고 다시 빌드하지 않는다.
    - 공유 빌드 환경 검사: 엔진 모듈 컴파일 환경을 바꾸는 타깃 설정은 규칙 로드 오류다. `TargetRules` 칸을 전수 확인한 결과, 엔진 컴파일 환경에 닿는 칸은 셋이다. `Type`·`CompileWithEditor`·`WithEditorData`는 매크로 조합으로 정해지고 SDK 변형 조합과 같아야 한다. `LogCompiledMinimum`은 지금처럼 SDK 게임 빌드 전체에서 거부한다. `LinkType`은 Modular 고정이다. 나머지(`Modules`·`Plugins`·`PrerequisiteTargets`·시험 칸)는 엔진 object에 닿지 않는다. 타깃 전역 정의·컴파일 옵션 칸은 `TargetRules`에 없다.
    - 게임 모듈 공유 라이브러리 이름은 엔진 규칙과 같다(`RocksStrata-<모듈>[-<Platform>-<Configuration>]` — 호스트 타깃 이름 접두, UE `UnrealEditor-<Module>`).
-   - Editor 타깃 둘 이상이면 오류다(STD121).
+   - Editor 타깃이 둘 이상일 수 없다(이름이 하나로 정해진다 — STD121).
    - **Modular 확장 빌드(Rocks.Build).** 지금 Modular 빌드는 실행 파일 하나가 중심이다(manifest·빌드 정보·모듈 표가 그 실행 파일 몫이다). SDK 모듈의 Modular 링크는 입력 검사가 거부한다(`InputValidation.cs` "Modular linking of prebuilt (installed SDK) modules is not supported yet"). 게임 Editor 빌드는 실행 파일 없이 이미 있는 공유 라이브러리 묶음에 모듈을 더하는 빌드다. 요청 칸 둘을 더한다.
      - `NativeModuleInput.PrebuiltShared`: 미리 빌드한 공유 라이브러리 모듈(SDK Editor 변형 모듈 선언)이다. 소스가 없고 `PrebuiltLibraries`가 Windows import 라이브러리·macOS 공유 라이브러리다. 쓰는 쪽 compile의 API 매크로는 import 철자다(`LinkTypes.ApiDefine` — 지금은 코드 없는 모듈을 빈 값으로 둔다). 링크 액션·manifest 행을 만들지 않는다.
      - `NativeBuildRequest.ModularBase`: `{ BuildId, EngineVersion, ToolchainFingerprint, FirstOrder, TargetPlugins }`. `LinkType`이 Modular일 때만 받고, 실행 파일 모듈이 있으면 입력 오류다. `PrebuiltShared` 모듈은 이 칸이 있을 때만 받는다(지금 거부를 이 경우만 푼다). 값 모양(32자 소문자 16진 `buildId`, `주.부.수` 엔진 버전, 64자 소문자 16진 지문, 1 이상 `FirstOrder`, 겹치지 않는 플러그인 이름)도 입력 검사가 본다.
@@ -142,7 +145,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 22장 STD43의 `ProjectOpenFailed`(12)는 기술자를 풀지 못한 경우로 남는다. Launch가 Error를 남기고 그 코드로 끝낸다.
 7. **다시 빌드(ST7d — STD124).**
    - EditorBackend의 `ProjectRebuild`가 SDK 도구 경로를 찾는다. 실행 파일 위쪽의 SDK manifest가 가리키는 `Tools/Rocks.Build.Cli`다.
-   - 인자는 `game --project <기술자> --editor --configuration <자기 구성>`이다. `--editor`는 빌드 CLI에 새로 더하는 옵션으로, 프로젝트의 유일한 Editor 타깃(STD121)을 고른다. Strata는 실행 중에 규칙을 읽지 못하고 manifest가 없을 수도 있어 타깃 이름을 모르기 때문이다. `--target`과 함께 주면 오류다.
+   - 인자는 `game --project <프로젝트 폴더> --target <프로젝트>Editor --configuration <자기 구성>`이다. Editor 타깃 이름이 기술자 이름으로 정해지므로(STD121) 새 CLI 옵션이 필요 없다.
    - stdout·stderr를 줄 단위로 로그(분류 `LogProjectBuild`)와 진행 표시로 보낸다. 취소는 자식 프로세스 종료다.
    - 성공하면 같은 인자로 다시 띄운다. 실패하면 창이 그대로 남고 출력 끝 줄을 보인다.
    - 엔진 행(SDK 쪽) 실패나 SDK 도구가 없음(엔진 저장소 빌드 Strata)은 다시 빌드 단추를 끄고 까닭을 적는다.
@@ -222,7 +225,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | ST7b1 | Launch 프로젝트(STD120): `opensProject`, `TryAttachManifest`(되돌리기 포함), `ApplicationContext::Project()`, HostSettings 프로젝트 층, Strata `Main.cpp` 인자 풀이 이동 | SDK Strata가 템플릿 프로젝트를 열어 게임 타입이 등록되고 닫힌다 |
 | ST7b2 | `Projects` 모듈(STD123): 기술자 읽기, 플러그인 해석, 목록 대조, C#·C++ fixture 공유 | 기술자를 고치고 다시 빌드하지 않은 프로젝트가 `Incompatible`(단계 `"Plugins"`)이다 |
 | ST7c | 최근 목록·Projects 패널·File 메뉴·다시 띄우기(STD125·STD126) | 엔진 전용 시작에서 최근 프로젝트를 골라 그 프로젝트로 다시 뜬다 |
-| ST7d | 다시 빌드 창·`ProjectRebuild`·빌드 CLI `--editor`·unattended 종료 코드(STD124) | manifest를 지운 프로젝트에서 다시 빌드 → 다시 띄우기로 열린다. self-test는 코드 13 |
+| ST7d | 다시 빌드 창·`ProjectRebuild`(빌드 CLI `game --target <프로젝트>Editor`)·unattended 종료 코드(STD124) | manifest를 지운 프로젝트에서 다시 빌드 → 다시 띄우기로 열린다. self-test는 코드 13 |
 | ST7e | 콘텐츠·설정 확인과 self-test 게임 타입(30.4절 9) | 09장 ST7 완료 기준 셋 |
 
 순서는 ST7a1 → ST7a2 → ST7b1 → ST7a3 → ST7b2 → ST7d → ST7c → ST7e다. ST7b1은 플러그인 없는 프로젝트로 먼저 닫는다. ST7d가 ST7c보다 앞선다. 열지 못한 프로젝트의 안내가 선택 화면보다 먼저 필요하기 때문이다(자동 시험의 실패 경로).
@@ -234,3 +237,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 1 | 2026-12-11 | 첫 설계. UE 프로젝트 전환·모듈 호환 검사·플러그인 입력 순서와 Rocks Launch·로더·SDK·템플릿 현황을 확인하고 STD119–STD127, 단계 ST7a1–ST7e를 정했다 |
 | 2 | 2026-12-11 | ST7a1 착수 확인을 반영했다. CLI `--variants` 기본은 Game이고 `Rocks.proj`가 Game+Editor다(통합 시험 비용). Editor 타깃은 `--editor-target`으로 받아 보통 빌드(선행 ShaderCompileWorker 포함)로 만든다. 배치는 빌드 출력 모양(`bin`·`lib`·`Plugins`·`Metadata`)이고, Editor 헤더는 `Editor/Headers` 한 벌, 엔진 데이터는 SDK 뿌리 `Engine/`이다. 엔진 플러그인은 Editor 타깃이 켠 것만 싣는다 |
 | 3 | 2026-12-11 | ST7a1 구현 확인을 반영했다. 엔진 SDK 타깃은 enabledByDefault 엔진 플러그인을 켜지 않는다(빌드 타깃 개정 42). SDK가 나르는 모듈 규칙에서 원시 compile 인자는 받는다. 실행 중 자료(`RuntimeDependencies`)와 Editor 모듈 라이선스를 나른다. Editor 변형은 Debug·Development만이다. ST7a2 Modular 확장 빌드 세부(`PrebuiltShared`·`ModularBase`, 호스트 이름은 `TargetName`)와 공유 환경 검사 결과를 적었다. 한계에 SDK 엔진 전용 실행의 저장 폴더를 더했다 |
+| 4 | 2026-12-11 | ST7a2b 착수 확인을 반영했다. 게임 빌드·IDE 빌드·clean은 규칙을 읽기 전에 타깃 이름으로 출력 폴더를 정하므로, Editor 출력만 타깃 이름과 무관하게 두지 않는다. STD121을 고쳐 Editor 타깃 이름을 `<프로젝트>Editor`(UE 관례)로 정하고 출력은 보통 규칙을 따른다. 빌드 CLI `--editor`는 필요 없어 뺐다(다시 빌드는 `--target <프로젝트>Editor`). IDE 계획의 구성 거르기를 적었다 |
