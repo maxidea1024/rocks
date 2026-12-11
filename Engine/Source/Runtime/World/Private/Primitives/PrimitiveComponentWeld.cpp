@@ -135,6 +135,10 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
             root = current;
             if (component.StopsWeldRootSearch(socket, boneBody, boneSimulating)) {
                 stoppedAtBoneBodies = true;
+                if (!boneBody.IsNull()) {
+                    rootWorld = component.WeldTargetWorldTransform(boneBody);
+                }
+
                 return;
             }
 
@@ -166,17 +170,8 @@ bool PrimitiveComponent::WeldToImplementation(ObjectHandle parent, bool weldSimu
             return false;
         }
 
-        // UE는 시뮬레이션 뼈 body에 합친다. Rocks는 뼈 body weld가 아직 없어 자기 body로 남는다
-        // (9.8절).
-        {
-            LogContextScope context("World", world.Name());
-            Log::Warning(LogWorld,
-                         "Primitive component #{Slot} keeps its own body: welding to ragdoll bone "
-                         "body of component #{Root} is not supported ({Code})",
-                         Handle().slot, root.slot, DiagWeldToBoneBodyUnsupported);
-        }
-
-        return false;
+        // 뼈 body에 합친다(UE RootBI->Weld — 상대는 뼈 body 장면 자세 기준, 9.9.7절 PH9e8a).
+        return WeldInto(root, boneBody, rootWorld);
     }
 
     if (root.IsNull() || rootBody.IsNull()) {
@@ -311,8 +306,9 @@ void PrimitiveComponent::ReweldToRoot() noexcept {
             current, [&](SceneComponent& scene) noexcept { next = scene.Parent(); });
         if (current == weldRoot_) {
             ancestor = true;
+            // 루트 weld body 기준이다(뼈 body면 그 장면 자세 — 9.9.7절 PH9e8a).
             (void)world.With<PrimitiveComponent>(current, [&](PrimitiveComponent& root) noexcept {
-                rootWorld = root.BodyWorldTransform();
+                rootWorld = root.WeldTargetWorldTransform(weldBody_);
             });
         }
 

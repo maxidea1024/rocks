@@ -189,13 +189,15 @@ struct ShadingModelSceneReadback {
     bool deferredRecombined = false;
     bool scatterOffRecombined = false;
     bool forwardRecombined = false;
-    // 장면 I pass 순서 프레임(height fog 켬 — 픽셀은 대조하지 않는다)의 graph 대조다: 그 프레임을
-    // 그렸는가, 재합성 pass 수, 재합성 pass 바로 앞 pass가 Deferred 조명인가, 재합성 뒤에 height
-    // fog pass가 있는가.
+    // 장면 I pass 순서 프레임(sky atmosphere·height fog 켬 — 픽셀은 대조하지 않는다)의 graph
+    // 대조다: 그 프레임을 그렸는가, 재합성 pass 수, 재합성 pass 바로 앞 pass가 Deferred 조명인가,
+    // 재합성 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가(UE 순서 재합성 <
+    // 대기 < 안개).
     bool passOrderPresent = false;
     rocks::uint32 recombinePasses = 0;
     bool recombineAfterLighting = false;
-    bool fogAfterRecombine = false;
+    bool atmosphereAfterRecombine = false;
+    bool fogAfterAtmosphere = false;
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).

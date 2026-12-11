@@ -459,7 +459,8 @@ TEST(RenderView_OrthographicConstantsAndViewRect) {
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == render::MinSubsurfaceScale);
     CHECK(!render::MakeRenderView(desc).Value().subsurfaceScattering);
     desc.subsurfaceScale = 4.0f;
-    CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == render::MaxSubsurfaceScale);
+    // UE r.SSS.Scale처럼 1보다 큰 배율은 자르지 않는다(산란 반경을 키운다).
+    CHECK(render::MakeRenderView(desc).Value().subsurfaceScale == 4.0f);
     CHECK(render::MakeRenderView(desc).Value().subsurfaceScattering);
     desc.subsurfaceScale = NumericLimits<float>::Max() * 2.0f;
     CHECK(render::ValidateViewDesc(desc) != nullptr);

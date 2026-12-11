@@ -1,6 +1,8 @@
 #include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/HeightFog.h>
+#include <Renderer/Renderer.h>
 #include <TestSupport/Test.h>
 
 // RS5a height fog CPU 참조 시험이다(Docs/Design/Renderer 28.2절 — UE InitFogConstants·
@@ -54,6 +56,14 @@ TEST(HeightFog_HorizontalRay) {
     CHECK(dummy.inscatteringLightDirection.w == render::HeightFogNoDirectionalInscattering &&
           dummy.directionalInscatteringColor.w == render::HeightFogNoDirectionalExponent &&
           dummy.exponentialFogParameters2.x == 0.0f && dummy.fogDistances.z == 0.0f);
+    // view 결과·sky 프레임의 안개 상수 기본값도 더미다(직접 만든 결과가 NaN을 내지 않게).
+    SystemAllocator allocator;
+    const render::RenderViewResult result(allocator);
+    const render::SkyLightFrame skyFrame;
+    CHECK(result.fogConstants.inscatteringLightDirection.w ==
+              render::HeightFogNoDirectionalInscattering &&
+          skyFrame.fogConstants.directionalInscatteringColor.w ==
+              render::HeightFogNoDirectionalExponent);
     const render::HeightFogSample clear = render::EvaluateHeightFog(dummy, Vec3d(1000.0, 0.0, 0.0));
     CHECK(clear.transmittance == 1.0 && clear.color.x == 0.0 && clear.color.y == 0.0 &&
           clear.color.z == 0.0);

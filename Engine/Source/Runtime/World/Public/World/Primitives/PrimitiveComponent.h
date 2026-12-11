@@ -1290,6 +1290,32 @@ protected:
         return false;
     }
 
+    // weld 상대 transform을 잴 루트 body의 월드 transform이다(UE FBodyInstance::Weld의
+    // GetUnrealWorldTransform + Scale3D — PhysicsModule 9.9.7절 PH9e8a). body는 이 컴포넌트에서
+    // 찾은 weld body(StopsWeldRootSearch의 boneBody 또는 자기 body)다. 기본은 컴포넌트
+    // transform(BodyWorldTransform)이다. 뼈마다 body를 가진 파생(SkeletalMeshComponent)은 그 뼈
+    // body의 장면 자세와 생성 scale을 돌려준다.
+    virtual Transform WeldTargetWorldTransform(PhysicsBodyHandle body) const noexcept {
+        (void)body;
+        return BodyWorldTransform();
+    }
+
+    // 이 컴포넌트가 가진 body의 실행 값이다(weld 자식 API가 weld body 값을 쓸 때 — UE WeldParent
+    // BodyInstance, PhysicsModule 9.9.7절 PH9e8b). 기본은 자기 body면 bodySettings, 아니면
+    // null이다. 뼈마다 body를 가진 파생(SkeletalMeshComponent)은 그 뼈 body 실행 값을 돌려준다.
+    virtual BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept {
+        return !body.IsNull() && body == bodyHandle_ ? &bodySettings_ : nullptr;
+    }
+
+    virtual const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept {
+        return !body.IsNull() && body == bodyHandle_ ? &bodySettings_ : nullptr;
+    }
+
+    // 내 body(뼈마다 body를 가진 파생이면 그 뼈 body들)에 weld된 자손을 모두 푼다(상태 파괴 — body
+    // 없는 중간 컴포넌트를 거친 자손 포함). 풀린 자손은 자기 body를 다시 만든다. skeletal은 래그돌
+    // body를 지우기 전에 부른다(UE UnWeldChildren → TermArticulated — 9.9.7절).
+    void UnWeldFromThis() noexcept;
+
     // 이 컴포넌트가 부모 쪽 루트 body에 weld해도 되는지다(PhysicsModule 9.9.1절 PH9e2b2).
     // WeldToImplementation(자동 weld·WeldTo·부착 weld가 모두 지난다)이 weld 조건(시뮬레이션·충돌
     // 켬)을 확인한 뒤 루트를 찾기 전에 부른다. 거짓이면 weld하지 않고 자기 body로 남는다(거부
@@ -1371,8 +1397,6 @@ private:
     void ApplyWeldOnChildren() noexcept;
     // weld됐거나 autoWeld인 자식을 따라 내려가며 targets 끝에 더한다(UE GetWeldedBodies(…, true)).
     void CollectWeldTargets(Array<ObjectHandle>& targets) noexcept;
-    // 내 body에 weld된 자손을 모두 푼다(상태 파괴 — body 없는 중간 컴포넌트를 거친 자손 포함).
-    void UnWeldFromThis() noexcept;
     // 자기 body를 다시 만들어도 되는지다(등록·물리 상태 있음, 파괴 대기·World 정리 아님).
     bool CanRecreateBody() const noexcept;
     // weld가 아니고 body가 없으면 자기 body를 만든다(실패는 Warning WeldFailed).
@@ -1421,6 +1445,14 @@ private:
     // body 운동 상태를 읽는다(body·장면이 없으면 거짓).
     bool ReadBodyKinematics(BodyKinematics& out) const noexcept;
 
+    // 컴포넌트 단위 body API가 쓰는 body와 그 실행 값이다(UE GetBodyInstance()). weld 자식이
+    // 전달하는 동안이면 그 weld body와 WeldBodySettings, 아니면 RootPhysicsBody·RootBodySettings다
+    // (PhysicsModule 9.9.7절 PH9e8b). ApiSimulating은 그 body가 시뮬레이션하는지다.
+    PhysicsBodyHandle ApiBody() const noexcept;
+    BodySettings* ApiSettings() noexcept;
+    const BodySettings* ApiSettings() const noexcept;
+    bool ApiSimulating() const noexcept;
+
     // 잘못된 물리 호출을 경고한다(UE WarnInvalidPhysicsOperations — 7.1.17절). checkBody가 거짓이면
     // Mobility만 본다(UE 속도 setter).
     void WarnInvalidPhysicsOperation(const char* action, bool checkBody) const noexcept;
@@ -1465,6 +1497,9 @@ private:
     // weld 루트 컴포넌트와 그 body다(7.1.23절 — 실행 상태).
     ROCKS_NATIVE() ObjectHandle weldRoot_;
     ROCKS_NATIVE() PhysicsBodyHandle weldBody_;
+    // weld 자식이 API를 전달하는 동안 루트 API가 쓸 weld body다(ForwardToWeldRoot가 호출 동안만
+    // 둔다 — PhysicsModule 9.9.7절 PH9e8b, 실행 상태).
+    ROCKS_NATIVE() PhysicsBodyHandle forwardedWeldBody_;
     // ApplyPhysicsTransform 안이다(OnTransformUpdated가 body로 되돌려 보내지 않는다).
     ROCKS_NATIVE() bool applyingPhysicsResult_ = false;
     // 이동 sweep 무시 목록이다(UE MoveIgnoreActors·MoveIgnoreComponents — Transient).

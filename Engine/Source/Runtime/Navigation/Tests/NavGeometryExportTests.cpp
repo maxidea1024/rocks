@@ -598,4 +598,76 @@ TEST(NavExport_CollectAreaModifiers) {
     CHECK(pool.Shutdown());
 }
 
+TEST(NavExport_ObstacleComponentTransforms) {
+    // 컴포넌트 회전·scale이 modifier 모양을 바꾼다(NavGeometry 모양 도우미 규칙).
+    const PhysicsSettings physics;
+    const Vec3d up(0.0, 0.0, 1.0);
+    const Vec3d forward(1.0, 0.0, 0.0);
+    const Transform yaw45(Quatd::FromUnitAxisAngle(up, 0.25 * math::Pi<double>), Vec3d::Zero(),
+                          Vec3d::One());
+    NavGeometry turnedBox;
+    REQUIRE(AppendBodyElementModifier(BodyShapeElement::Box(BoxHalf), yaw45, physics,
+                                      NavAreaObstacle, turnedBox));
+    REQUIRE(turnedBox.modifiers.Size() == 1u);
+    CHECK(turnedBox.modifiers[0].shape == NavAreaShape::Convex);
+    CHECK(turnedBox.modifiers[0].pointCount == 4u);
+
+    // roll 90° 캡슐은 원기둥이 수직이 아니라 상자다.
+    const Transform roll90(Quatd::FromUnitAxisAngle(forward, 0.5 * math::Pi<double>), Vec3d::Zero(),
+                           Vec3d::One());
+    NavGeometry lying;
+    REQUIRE(AppendBodyElementModifier(BodyShapeElement::Capsule(30.0, 80.0), roll90, physics,
+                                      NavAreaObstacle, lying));
+    REQUIRE(lying.modifiers.Size() == 1u);
+    CHECK(lying.modifiers[0].shape == NavAreaShape::Box);
+    CHECK(math::Abs(lying.modifiers[0].bounds.max.y - lying.modifiers[0].bounds.min.y - 160.0) <=
+          ExportTolerance);
+
+    // 비균일 scale 구의 반경은 × max(|sx|, |sy|), 높이는 × |sz|다.
+    const Transform stretched(Quatd::Identity(), Vec3d::Zero(), Vec3d(2.0, 1.0, 0.5));
+    NavGeometry wide;
+    REQUIRE(AppendBodyElementModifier(BodyShapeElement::Sphere(40.0), stretched, physics,
+                                      NavAreaObstacle, wide));
+    REQUIRE(wide.modifiers.Size() == 1u);
+    CHECK(math::Abs(wide.modifiers[0].radius - 80.0) <= ExportTolerance);
+    CHECK(math::Abs(wide.modifiers[0].bounds.max.z - wide.modifiers[0].bounds.min.z - 40.0) <=
+          ExportTolerance);
+
+    // 거울 scale.z 캡슐은 원기둥이 있는 자리(−80–80)를 칠한다(차이 18).
+    const Transform mirrored(Quatd::Identity(), Vec3d::Zero(), Vec3d(1.0, 1.0, -1.0));
+    NavGeometry flipped;
+    REQUIRE(AppendBodyElementModifier(BodyShapeElement::Capsule(30.0, 80.0), mirrored, physics,
+                                      NavAreaObstacle, flipped));
+    REQUIRE(flipped.modifiers.Size() == 1u);
+    CHECK(math::Abs(flipped.modifiers[0].bounds.min.z + 80.0) <= ExportTolerance);
+    CHECK(math::Abs(flipped.modifiers[0].bounds.max.z - 80.0) <= ExportTolerance);
+}
+
+TEST(NavExport_TurnedModifierVolume) {
+    Fixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    // yaw 45° volume은 마름모 Convex다(꼭짓점이 축 위 — 반 대각 100√2).
+    auto spawned = world.SpawnActor<NavModifierVolume>(SpawnParams::At(
+        Transform(Quatd::FromUnitAxisAngle(Vec3d(0.0, 0.0, 1.0), 0.25 * math::Pi<double>),
+                  Vec3d::Zero(), Vec3d::One())));
+    REQUIRE(spawned);
+    const PhysicsSettings physics;
+    NavGeometry geometry;
+    REQUIRE(CollectNavGeometry(world, physics, NavAreaTable(), geometry));
+    REQUIRE(geometry.modifiers.Size() == 1u);
+    const NavAreaModifier& modifier = geometry.modifiers[0];
+    CHECK(modifier.shape == NavAreaShape::Convex);
+    REQUIRE(modifier.pointCount == 4u);
+    const double diagonal = NavModifierVolume::DefaultVolumeHalfExtent * math::Sqrt(2.0);
+    CHECK(math::Abs(modifier.bounds.max.x - diagonal) <= 1.0e-3);
+    CHECK(math::Abs(modifier.bounds.min.y + diagonal) <= 1.0e-3);
+    for (uint32 i = 0; i < modifier.pointCount; ++i) {
+        const auto& point = geometry.modifierPoints[modifier.firstPoint + i];
+        // 꼭짓점은 한 축 위다.
+        CHECK(math::Min(math::Abs(point.x), math::Abs(point.y)) <= 1.0e-3);
+    }
+}
+
 } // namespace rocks::test::nav_geometry_export_tests_file

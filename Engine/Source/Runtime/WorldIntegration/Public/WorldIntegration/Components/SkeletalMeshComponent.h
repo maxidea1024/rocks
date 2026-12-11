@@ -886,6 +886,13 @@ protected:
     // 칸은 있는데 handle이 비었으면(UE 무효 body) 거짓이다(PH9d3c).
     bool StopsWeldRootSearch(StringView socket, PhysicsBodyHandle& boneBody,
                              bool& boneSimulating) const noexcept override;
+    // 자기 뼈 body면 그 장면 자세(위치·회전)와 생성 scale이다(UE GetUnrealWorldTransform +
+    // Scale3D — 9.9.7절 PH9e8a). 자기 body가 아니거나 장면 읽기가 실패하면 기반 값이다.
+    Transform WeldTargetWorldTransform(PhysicsBodyHandle body) const noexcept override;
+    // 자기 뼈 body면 그 body 실행 값이다(UE WeldParent BodyInstance — 9.9.7절 PH9e8b). 아니면
+    // null이다.
+    BodySettings* WeldBodySettings(PhysicsBodyHandle body) noexcept override;
+    const BodySettings* WeldBodySettings(PhysicsBodyHandle body) const noexcept override;
     // per-poly 모드(SkeletalMeshPerPolyPhysics.cpp — 9.9.1절 PH9e2b2)의 body 형상(쉬는 자세
     // deformable 삼각형 원소 하나, complex-as-simple — UE GetBodySetup), 삼각형 재질(슬롯 물리
     // 재질 — UE GetComplexPhysicalMaterials), 대체 재질(슬롯 0 — UE GetSimplePhysicalMaterial)이다.
