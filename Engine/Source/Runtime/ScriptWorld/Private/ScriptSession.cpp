@@ -1,5 +1,6 @@
 // 소유 계층 Sparks 묶음(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1c).
 #include "ScriptSessionCVars.h"
+#include "ScriptSessionTime.h"
 #include "ScriptWorldLog.h"
 
 #include <Core/ScopeExit.h>
@@ -165,6 +166,17 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         runtime_.Reset();
         reason.Append("the built-in CVar support could not be installed");
         return installed;
+    }
+
+    // 내장 시간 지원(22-EI5e 26.2절 e-D3)도 링크가 보는 언어 함수다 — 모듈 등록 전이다.
+    if (auto timed = detail::InstallTimeSupport(*runtime_, *this); !timed) {
+        Log::Error(LogScriptWorld,
+                   "Script session could not install the built-in time support for World "
+                   "{World} ({Error})",
+                   world.Name(), ErrorCodeName(timed.Error()));
+        runtime_.Reset();
+        reason.Append("the built-in time support could not be installed");
+        return timed;
     }
 
     // `on CVars.Changed()`의 Sync 관찰(25.6절 d3-D4)이다. 묶지 못하고 끝나면 푼다.

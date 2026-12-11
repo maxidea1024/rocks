@@ -967,7 +967,11 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
             }
 
             // 중첩 경로·층에 흡수하면 노드 Entity가 바뀐다 — 옛 Entity 참조는 지워진다(16.29.8절).
-            if (same && !plan.absorbKeepsEntity) {
+            // SoftEntityId는 Actor Entity와 그 아래 이름 경로라 Actor일 때만 참조가
+            // 바뀐다(비Actor는 소유 Actor·이름이 그대로다 — 19-Pf7c2Apply.ko.md PF7c2c2). 지금은
+            // Actor 흡수 후보가 주 층 빈 경로 root뿐이라 이 분기에 닿지 않는다. PF7c3(안쪽 목표에
+            // 최상위 Actor 올림)이 흡수 후보를 넓힐 때 쓰는 자리다.
+            if (same && !plan.absorbKeepsEntity && plan.actor) {
                 if (auto added = AddIssue(AssetDiagnosticCode::PrefabAddedNodeAddressChanged, entry,
                                           address);
                     !added) {

@@ -18,8 +18,8 @@
 // AddSubsurfaceViewPass의 강제 분리형 갈래). 엔진 셰이더 SubsurfaceSetupCompute(main·passthrough 두
 // 번)와 SubsurfaceSeparableCompute(가로·세로)를 RS9b3a 타일 목록의 간접 dispatch로 넣는다. 텍스처
 // 셋 (Setup·SubpassOne·SubpassTwo — 산란 extent, RGBA16Float)은 늘 0으로 지운 뒤 쓴다.
-// RendererGpu가 타일 분류 바로 뒤에 넣는다. 재합성이 SubpassTwo를 읽기 전(RS9b3c)에는 시험·진단이
-// export해 읽는다 (pass는 side effect다).
+// RendererGpu가 타일 분류 바로 뒤에 넣고, 재합성(32.8.5절 RS9b3c)이 SubpassTwo를 읽는다. 읽는
+// 쪽이 없으면 그래프가 pass를 지운다(side effect 아님 — 시험·진단은 export로 남긴다).
 //
 // 사용 예(엔진 집합을 열 때 한 번, view마다 한 번):
 //   render::SubsurfaceSeparableShaders shaders;

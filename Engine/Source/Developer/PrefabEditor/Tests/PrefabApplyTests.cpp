@@ -1106,13 +1106,15 @@ TEST(PrefabApply_UndoMaterial) {
           own->before.archetype->ResolvedRevision() == scene.plan.resolvedRevision);
 }
 
-// 중첩 층으로 간 추가 노드: N holder에 더한 Component가 P' nested[0].overrides 추가 노드가 되고,
-// I의 흡수는 지금 PrefabAddedNodeAddressChanged로 드러난다(PF7c2c2 회귀 기준). 그 노드의 옛 명시
-// 표지는 지워진다.
-TEST(PrefabApply_NestedAddedAddressChanged) {
+// 중첩 층으로 간 추가 Component(19-Pf7c2Apply PF7c2c2): 레벨 Actor의 SoftEntityId(소유 Actor
+// Entity·이름)가 가리키면 전파 뒤에도 다시 spawn한 그 Component로 풀린다. 전파 진단은 흡수이고
+// 주소 바뀜은 없다(비Actor). 그 노드의 옛 명시 표지가 지워진다.
+TEST(PrefabApply_NestedAddedKeepsSoftReference) {
     AppliedScene scene("prefab-apply-nested-added");
     REQUIRE(scene.Build());
     World& world = *scene.save.side.world;
+    Allocator& allocator = scene.save.scene.env.allocator;
+    const ObjectHandle level = scene.save.side.level;
     auto added =
         world.AddComponent<SaveComponent>(scene.NestedNode(scene.instance, scene.nodes.holder));
     REQUIRE(added);
@@ -1122,7 +1124,16 @@ TEST(PrefabApply_NestedAddedAddressChanged) {
     REQUIRE(lease);
     const PathStep valuesPath[] = {{FieldOf<SaveComponent>("values"), 0, PathSelector::None}};
     REQUIRE(scene.marks.Add(PrefabNodeRef(node.Value()), lease.Value(), valuesPath));
-    PrefabApplyResult result(scene.save.scene.env.allocator);
+    const ObjectHandle referrer = scene.save.Spawn<SaveActor>();
+    REQUIRE(!referrer.IsNull());
+    auto ref = world.MakeEntityRef(allocator, added.Value(), level);
+    REQUIRE(ref);
+    CHECK(!ref.Value().subPath.IsEmpty());
+    REQUIRE(world.With<SaveActor>(
+        referrer, [&](SaveActor& value) noexcept { CHECK(value.target.Assign(ref.Value())); }));
+    CHECK(world.Resolve(ref.Value(), level) == added.Value());
+
+    PrefabApplyResult result(allocator);
     REQUIRE(scene.Apply(result));
     const PrefabAsset* asset = scene.save.Asset(OuterId);
     REQUIRE(asset != nullptr);
@@ -1131,8 +1142,23 @@ TEST(PrefabApply_NestedAddedAddressChanged) {
           asset->nested[0].overrides.added.Size());
     const PrefabRebaseResult* own = AppliedElement(result, scene.instance);
     REQUIRE(own != nullptr);
-    CHECK(AppliedHasIssue(own->issues.View(), AssetDiagnosticCode::PrefabAddedNodeAddressChanged));
+    CHECK(own->rebased);
+    CHECK(AppliedHasIssue(own->issues.View(), AssetDiagnosticCode::PrefabAddedNodeAbsorbed));
+    CHECK(!AppliedHasIssue(own->issues.View(), AssetDiagnosticCode::PrefabAddedNodeAddressChanged));
     CHECK(scene.marks.Units(PrefabNodeRef(node.Value())) == nullptr);
+
+    // 저장한 참조 값은 그대로이고, 다시 spawn한 Component(원형 노드 ([N], X))로 풀린다.
+    const Guid path[] = {FirstInstance};
+    auto moved = FindPrefabNode(*scene.save.side.prefabs, own->current, Span<const Guid>(path),
+                                node.Value());
+    REQUIRE(moved);
+    EntityRef held(allocator);
+    REQUIRE(world.With<SaveActor>(referrer, [&](SaveActor& value) noexcept {
+        held.entity = value.target.entity;
+        CHECK(held.subPath.TryAssign(value.target.subPath.View()));
+    }));
+    CHECK(held.entity == ref.Value().entity);
+    CHECK(world.Resolve(held, level) == moved.Value());
 }
 
 // 고르기 오류: 고른 추가 Component가 External 추가 Actor를 끌어오면 그 오류이고 P·I 그대로다.

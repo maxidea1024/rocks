@@ -74,8 +74,9 @@ struct PrefabApplyPlan {
     Array<PrefabOverrideEntryRef> carried;
     // 주소마다 층 표지다(set.addresses와 길이가 같다): 빈 Guid는 본문 층(variant면 모든 주소),
     // 그 밖은 중첩 층 경로 머리 NodeGuid다. 추가 주소는 부모 주소의 층이고 최상위 추가 노드는 본문
-    // 층이다. 추가 주소 칸이 빈 Guid가 아니면 그 추가 노드는 중첩 층으로 가 Entity가 바뀐다
-    // (PrefabAddedNodeAddressChanged를 미리 보일 자리).
+    // 층이다. 추가 주소 칸이 빈 Guid가 아니면 그 추가 노드는 중첩 층으로 가 노드 Entity가 바뀐다
+    // (늘 부모가 있는 비Actor라 SoftEntityId 참조 — 소유 Actor·이름 — 는 그대로다,
+    // Docs/Design/Prefab/19-Pf7c2Apply.ko.md PF7c2c2).
     Array<Guid> layers;
     // 주소마다 원형 경로 번호다(PrefabArchetype::Paths() 번호 — 추가 주소 0, 원형에 없는 주소
     // PrefabIssueNoPath). 진단 path 칸에 쓴다.

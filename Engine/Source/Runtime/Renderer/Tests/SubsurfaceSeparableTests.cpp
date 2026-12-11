@@ -185,4 +185,63 @@ TEST(Renderer_SubsurfaceSeparablePixelWeighsMaskDepthAndBleed) {
     CHECK(empty.x == 0.0 && empty.w == 0.0);
 }
 
+// 재합성 profile 값과 HalfRes 섞기 비율(32.8.5절 RS9b3c — UE ComputeFullResLerp)이다.
+TEST(Renderer_SubsurfaceRecombineProfileAndFullResLerp) {
+    constexpr uint32 AtlasWidth = 66;
+    Vec4d atlasTexels[AtlasWidth * 2] = {};
+    atlasTexels[AtlasWidth + 0] = Vec4d(0.2, 0.4, 0.6, 0.9);
+    // Kernel2 마지막 표본(열 28 + 5)의 a다. 다른 커널 열의 a는 읽지 않는다.
+    atlasTexels[AtlasWidth + 33] = Vec4d(0.0, 0.0, 0.0, 0.5);
+    atlasTexels[AtlasWidth + 18] = Vec4d(0.0, 0.0, 0.0, 0.9);
+    atlasTexels[33] = Vec4d(0.0, 0.0, 0.0, 0.25);
+    render::SubsurfaceAtlasView atlas;
+    atlas.texels = Span<const Vec4d>(atlasTexels, AtlasWidth * 2);
+    atlas.width = AtlasWidth;
+    atlas.rows = 2;
+    const render::SubsurfaceRecombineProfile profile =
+        render::SubsurfaceRecombineProfileOf(atlas, 1.0 / 255.0);
+    CHECK(Near(profile.tint.x, 0.2) && Near(profile.tint.y, 0.4) && Near(profile.tint.z, 0.6));
+    CHECK(Near(profile.radiusScale, 1.5));
+    // atlas 밖 행은 행 0이다(셰이더 SubsurfaceProfileRow).
+    CHECK(Near(render::SubsurfaceRecombineProfileOf(atlas, 5.0 / 255.0).radiusScale, 0.75));
+    // 깊이 1024, 배율 1이면 finalStep = SSSScaleX이고 PixelSizeRadius = finalStep × 2 × extent다
+    // (extent 100 — 0.02 → 4, 0.0225 → 4.5, 0.03 → 6).
+    CHECK(Near(render::SubsurfaceFullResLerp(1.0, 1.0, 0.02, 1024.0, 100.0), 0.0));
+    CHECK(Near(render::SubsurfaceFullResLerp(1.0, 1.0, 0.0225, 1024.0, 100.0), 0.5));
+    CHECK(Near(render::SubsurfaceFullResLerp(1.0, 1.0, 0.03, 1024.0, 100.0), 1.0));
+    // opacity 0.05는 × 0.5, ProfileRadiusScale 2는 반경 × 2다.
+    CHECK(Near(render::SubsurfaceFullResLerp(1.0, 0.05, 0.03, 1024.0, 100.0), 0.5));
+    CHECK(Near(render::SubsurfaceFullResLerp(2.0, 1.0, 0.01125, 1024.0, 100.0), 0.5));
+}
+
+// 재합성 한 픽셀(UE SubsurfaceRecombinePS)이다: Tint × lerp 0은 Bypass 식과 같고, 산란 결과는
+// 알파로 재정규화해 섞는다.
+TEST(Renderer_SubsurfaceRecombineColorMixesScatterAndMatchesBypass) {
+    // DF = 0.5가 되게 알파 = 휘도 ÷ 2다. base 0.5면 Bypass = rgb × (0.5 × 0.5 + 0.5) = 0.75 rgb다.
+    const double luminance = 0.2126390059 * 1.0 + 0.7151686788 * 2.0 + 0.0721923154 * 3.0;
+    const Vec4d color(1.0, 2.0, 3.0, luminance * 0.5);
+    const Vec3d base(0.5, 0.5, 0.5);
+    const Vec4d scatter(4.0, 4.0, 4.0, 2.0);
+    const Vec3d bypass =
+        render::SubsurfaceRecombineColor(color, base, scatter, Vec3d(1.0, 1.0, 1.0), 0.0);
+    CHECK(Near(bypass.x, 0.75) && Near(bypass.y, 1.5) && Near(bypass.z, 2.25));
+    const Vec3d zeroTint =
+        render::SubsurfaceRecombineColor(color, base, scatter, Vec3d(0.0, 0.0, 0.0), 1.0);
+    CHECK(zeroTint.x == bypass.x && zeroTint.y == bypass.y && zeroTint.z == bypass.z);
+    // Tint 1·lerp 1: 확산 몫이 SSS = 4 ÷ 2 = 2로 바뀐다 → 2 × 0.5 + rgb × 0.5다.
+    const Vec3d full =
+        render::SubsurfaceRecombineColor(color, base, scatter, Vec3d(1.0, 1.0, 1.0), 1.0);
+    CHECK(Near(full.x, 1.5) && Near(full.y, 2.0) && Near(full.z, 2.5));
+    // Tint 0.5 × lerp 0.5 = 0.25: D + (2 − D) × 0.25(D = 0.5 rgb)다.
+    const Vec3d quarter =
+        render::SubsurfaceRecombineColor(color, base, scatter, Vec3d(0.5, 0.5, 0.5), 0.5);
+    CHECK(Near(quarter.x, (0.5 + 1.5 * 0.25) * 0.5 + 0.5));
+    CHECK(Near(quarter.z, (1.5 + 0.5 * 0.25) * 0.5 + 1.5));
+    // 알파가 하한(1e-5)보다 작으면 하한으로 나눈다.
+    const double floor = static_cast<double>(0.00001f);
+    const Vec3d tiny = render::SubsurfaceRecombineColor(
+        color, base, Vec4d(2.0 * floor, 0.0, 0.0, 0.0), Vec3d(1.0, 0.0, 0.0), 1.0);
+    CHECK(Near(tiny.x, 2.0 * 0.5 + 0.5));
+}
+
 } // namespace subsurface_separable_tests_file

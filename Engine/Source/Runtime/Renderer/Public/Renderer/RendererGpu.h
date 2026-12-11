@@ -892,6 +892,8 @@ private:
     SubsurfaceRecombineShaders subsurfaceRecombine_;
     bool subsurfaceRecombineOpen_ = false;
     bool subsurfaceRecombineMissingReported_ = false;
+    // 재합성 pass 묶기 실패 수다(32.8.5절 RS9b3c — 원자로 더함, 렌더러마다 Error 한 번).
+    uint32 subsurfaceRecombineBindFailures_ = 0;
     // 화면 공간 산란 타일 분류 CS(32.8.3절 RS9b3a — Deferred와 같이 쿠킹)와 없음을 알렸는가(한 번),
     // 묶기 실패 수다.
     SubsurfaceTileShaders subsurfaceTiles_;

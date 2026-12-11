@@ -32,6 +32,7 @@
 #include <RendererShaders/RendererShaderParameters.shaderparams.h>
 #include <RendererShaders/RendererShaderTypes.h>
 #include <Shared/GpuSceneLayout.h>
+#include <Shared/SubsurfaceSeparableLayout.h>
 #include <Shared/VelocityLayout.h>
 
 namespace rocks::render {
@@ -497,7 +498,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     SubsurfaceRecombineShaders recombine;
     bool recombineOpen = false;
     if (deferredOpen) {
-        if (auto opened = OpenSubsurfaceRecombine(*allocator_, shaders, recombine); opened) {
+        if (auto opened = OpenSubsurfaceRecombine(*allocator_, shaders, slots, recombine); opened) {
             recombineOpen = true;
         } else if (opened.Error() != ErrorCode::NotFound) {
             return opened;
@@ -599,6 +600,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     subsurfaceSeparableOpen_ = subsurfaceSeparableOpen;
     subsurfaceSeparableMissingReported_ = false;
     platform::AtomicStore(&subsurfaceSeparableBindFailures_, 0u);
+    platform::AtomicStore(&subsurfaceRecombineBindFailures_, 0u);
     platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
     ambientOcclusionDisabledReported_ = false;
     ambientOcclusionForwardPrepassReported_ = false;
@@ -4710,6 +4712,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 앞)다. 셰이더가 없으면 base color 1 조명이 그대로 남으므로 Error 한 번이다.
             const uint32 profileModel = 1u << static_cast<uint32>(ShadingModel::SubsurfaceProfile);
             if (view.view.subsurfaceScattering && (output.shadingModelMask & profileModel) != 0) {
+                // 재합성이 읽는 산란 결과(32.8.5절 RS9b3c)다. 분리형이 돌지 않으면 비어 있고
+                // 재합성은 Bypass다.
+                GraphTexture scatterResult{};
+                SubsurfaceViewport scatterViewport;
+                double scatterScaleX = 0.0;
                 // 타일 분류(32.8.3절 RS9b3a — UE ClassifySSSTiles: 산란 모드 FullRes·HalfRes만).
                 if (view.view.subsurfaceMode != SubsurfaceMode::Bypass) {
                     if (!subsurfaceTilesOpen_) {
@@ -4784,6 +4791,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                             output.subsurfaceSetup = scattered.Value().setup;
                             output.subsurfaceSubpassOne = scattered.Value().subpassOne;
                             output.subsurfaceSubpassTwo = scattered.Value().subpassTwo;
+                            scatterResult = scattered.Value().subpassTwo;
+                            scatterViewport = classified.Value().viewport;
+                            scatterScaleX = tiles.sssScaleX;
                         }
                     }
                 }
@@ -4801,10 +4811,28 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     recombine.sceneColor = output.sceneColor;
                     recombine.gbufferB = output.gbufferB;
                     recombine.gbufferC = output.gbufferC;
+                    recombine.gbufferD = lighting.gbufferD;
+                    recombine.depth = depth.Value();
+                    recombine.subsurfaceProfileAtlas = subsurfaceAtlas;
+                    // 산란 결과가 있으면 view 모드(32.8.5절 RS9b3c), 없으면 Bypass다(모드 Bypass,
+                    // 또는 분리형·타일 셰이더가 없음 — 위에서 Error 한 번).
+                    if (!scatterResult.IsNull()) {
+                        recombine.mode = view.view.subsurfaceMode == SubsurfaceMode::HalfRes
+                                             ? SubsurfaceRecombineModeHalfRes
+                                             : SubsurfaceRecombineModeFullRes;
+                        recombine.scatter = scatterResult;
+                        recombine.scatterViewport = scatterViewport;
+                        recombine.sssScaleX = scatterScaleX;
+                    } else {
+                        recombine.mode = SubsurfaceRecombineModeBypass;
+                    }
+
                     recombine.extent = IntVec2(static_cast<int32>(depthDesc.width),
                                                static_cast<int32>(depthDesc.height));
                     recombine.viewRectMin = view.view.viewRectMin;
                     recombine.renderSize = view.view.renderSize;
+                    recombine.bindings = &bindings;
+                    recombine.bindFailures = &subsurfaceRecombineBindFailures_;
                     auto recombined = AddSubsurfaceRecombinePass(graph, cache, *shaders_,
                                                                  subsurfaceRecombine_, recombine);
                     if (!recombined) {

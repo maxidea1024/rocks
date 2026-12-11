@@ -434,7 +434,12 @@ ExpressionValue TypeChecker::CheckPostfix(const CheckContext& context, uint32 no
         leaf = tree.Child(leaf, 0);
     }
 
+    memberReceiver_ =
+        !spine.IsEmpty() && tree.Node(leaf).kind == SyntaxKind::Identifier &&
+        tree.Node(spine[spine.Size() - 1]).kind == SyntaxKind::Member &&
+        (tree.Node(spine[spine.Size() - 1]).flags & SyntaxFlags::NullConditional) == 0;
     ExpressionValue value = Check(context, leaf, NoType);
+    memberReceiver_ = false;
     for (usize index = spine.Size(); index > 0 && binder_.error_ == ErrorCode::None; --index) {
         const uint32 current = spine[index - 1];
         switch (tree.Node(current).kind) {
@@ -531,8 +536,20 @@ ExpressionValue TypeChecker::CheckLeaf(const CheckContext& context, uint32 node)
 }
 
 ExpressionValue TypeChecker::CheckIdentifier(const CheckContext& context, uint32 node) noexcept {
+    const bool receiver = memberReceiver_;
+    memberReceiver_ = false;
     const uint32 symbol = compilation_.NodeSymbol(context.module, node);
     if (symbol == NoSymbol) {
+        return ExpressionValue{};
+    }
+
+    // 문맥 `Time`은 멤버 읽기의 받는 쪽으로만 쓴다(3.10절 — 담을 객체가 없다, ScriptRuntime 22장
+    // e-D1).
+    const Symbol& named = compilation_.symbols_[symbol];
+    if (named.kind == SymbolKind::ContextName && named.name == "Time" && !receiver) {
+        Report(context, DiagnosticCode::NotAValue, node, "'Time' is not a value.",
+               "Time values are read when used; there is no object to hold.",
+               "Read one of its members, as in 'Time.Delta'.");
         return ExpressionValue{};
     }
 

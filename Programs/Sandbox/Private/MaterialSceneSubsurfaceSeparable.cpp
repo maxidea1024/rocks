@@ -11,6 +11,7 @@
 #include <Renderer/SubsurfaceTiles.h>
 #include <stdio.h>
 
+#include "../../../Engine/Shaders/Shared/SubsurfaceSeparableLayout.h"
 #include "../../../Engine/Shaders/Shared/SubsurfaceTileLayout.h"
 
 namespace sandbox {
@@ -47,6 +48,10 @@ constexpr rocks::uint32 PrintedMismatches = 4;
 constexpr rocks::uint8 PixelOutsideTiles = 0;
 constexpr rocks::uint8 PixelNonPassthrough = 1;
 constexpr rocks::uint8 PixelPassthrough = 2;
+// 간접광(HalfRes) 프레임 profile 픽셀의 재합성 반경(PixelSizeRadius) 상한 여유다(32.8.5절
+// RS9b3c): 반경이 4 − 여유 이하면 HalfRes LerpFactor가 0이라 그 프레임과 투과 프레임의 Bypass
+// 대조가 그대로 맞는다. LerpFactor 0은 saturate가 문턱 근처를 가리므로 반경 자체를 본다.
+constexpr double SubsurfaceSceneIRadiusMargin = 0.5;
 // atlas 한 행의 texel 수다.
 constexpr rocks::uint32 AtlasTexelsPerRow =
     static_cast<rocks::uint32>(rocks::render::SubsurfaceAtlasRowValues / 4);
@@ -398,6 +403,33 @@ void CheckSeparableFrame(const char* label, const ShadingModelSceneReadback& run
     atlas.texels = frame.atlas.View();
     atlas.width = AtlasTexelsPerRow;
     atlas.rows = run.subsurfaceAtlasHeight;
+
+    // HalfRes 재합성 반경(32.8.5절 RS9b3c)이다: 장면 I 배율에서는 모든 profile 픽셀이 섞기 문턱
+    // 아래다.
+    if (tiles.halfRes) {
+        double maximumRadius = 0.0;
+        rocks::uint32 profilePixels = 0;
+        for (const rocks::render::SubsurfaceSceneTexel& texel : frame.scene) {
+            if (!texel.profile || !(texel.depth > 0.0)) {
+                continue;
+            }
+
+            const rocks::render::SubsurfaceRecombineProfile profile =
+                rocks::render::SubsurfaceRecombineProfileOf(atlas, texel.profileEncoded);
+            maximumRadius = rocks::math::Max(
+                maximumRadius,
+                rocks::render::SubsurfacePixelSizeRadius(profile.radiusScale, settings.sssScaleX,
+                                                         texel.depth, settings.viewport.extent.x));
+            ++profilePixels;
+        }
+
+        printf("    %s scene I subsurface %s recombine: %u profile px, max pixel size radius "
+               "%.4f\n",
+               label, frameName, profilePixels, maximumRadius);
+        check(profilePixels > 0 && maximumRadius <= rocks::render::SubsurfaceFullResLerpPixelSize -
+                                                        SubsurfaceSceneIRadiusMargin,
+              "scene I HalfRes recombine radius stays below the full resolution lerp start");
+    }
 
     // setup(main은 Setup, passthrough는 SubpassTwo에 알파 mask로)이다.
     StageStats setupStats;

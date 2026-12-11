@@ -1,0 +1,3 @@
+# The time context (ScriptRuntime 22-EI5e 26.2 e-D2): Time.X lowers to a CALLL with no receiver (no GETCTX) whose descriptor
+# is ">f64" or ">i64".
+clean
