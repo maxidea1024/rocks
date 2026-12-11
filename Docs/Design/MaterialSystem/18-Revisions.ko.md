@@ -4,6 +4,7 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 108(초안) | 2026-12-12 | 20.15절 SC15 먼 곳 무늬 거르기(사용자 보고 — 멀리서 Denim·Carbon Fiber 깜빡임): 수식 반복 무늬 22 전시물이 무늬 좌표의 화면 미분(DDX·DDY)으로 pixel당 주기를 재어 2–4 pixel 사이에서 한 주기 평균으로 Lerp한다. 마스크·저주파 Noise·Custom은 뺀다. 바닥 이방성은 렌더 과제. 20.11절: 자기 굴절은 UE 기본(`r.Translucency.StandardSeparated` 0)과 같은 한계로 바로잡고, Ice·Honey 불투명도·색을 올리고 Refraction을 Lerp(1, IOR, Fresnel)로 해 뚫린 구멍처럼 보이지 않게 함(사용자 보고) |
 | 107(초안) | 2026-12-12 | 8.3절: `MaterialShaderTraits` 버전 6 — `usedSceneTextures`(결과에서 닿는 SceneTextureLookup 상수 id·SceneColorAt·SceneDepthAt·SphericalParticleOpacity, UE `UsedSceneTextures`)·`usesDBufferLookup`(UE `bUsesDBufferTextureLookup`), 렌더 RS5f2 요청(Renderer 28.7.1절 개정 227 — Forward+ GBuffer·Deferred DBuffer 경고). 6.10절 MS2c4: DBufferTextureLookup 공급 없는 기본값 (0, 0, 0, 1)(UE clear 해독 값) |
 | 106(초안) | 2026-12-12 | 20.6·20.11절: 렌더 RS5f1(반투명 패스 scene depth·color 공급)로 `M_Smoke`에 DepthFade 25 cm를 되돌리고, Crystal 자리를 SceneColor 간유리 `M_Frosted`(Frosted Glass — 화면 비율 오프셋 네 점을 noise로 흔들어 평균)로 바꿈(갤러리 96칸 유지). 20.14절: 분리 반투명에서 Glass가 뿌옇던 원인(유리 자신의 흰 diffuse 층 — 렌더 분석)으로 `M_Glass` base color를 0.02로 낮춤 |
 | 105(초안) | 2026-12-11 | 20.14절 터널 노출 볼륨을 노출 고정(최소 = 최대 EV −2)에서 밝기 하한만(최소 EV −2)으로 바꿈(사용자 확인 — "한참 최대 밝기로 오랫동안 있음": 고정이면 출구가 화면을 채우는 동안 적응이 없다), 화면 시험을 6·12초 하늘 비교(12초 ≤ 6초 × 0.9)로 바꿈. 20.14절 화면 공간 굴절 주의(UE와 같음 — 확대된 듯한 상, 가까운 물체 깊이 되돌림 경계)와 Crystal IOR 2.4 → 1.8(이름표 포함). 도입 끝 전경 머묾 3초를 없앰(도입 17초 — 사용자 지적 "오버뷰에서 너무 오래 있음") |

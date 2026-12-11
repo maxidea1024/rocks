@@ -517,4 +517,242 @@ TEST(SparksLiteralDictionary_CompilationApiMisuse) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+namespace {
+
+// 사전(비어 있으면 없음)과 모듈 하나(full 패키지 Game의 Main.spark)를 검사한 진단이다.
+// 검사한 모듈 원문이다(CheckWith).
+SourceId mainSource;
+
+struct Checked {
+    explicit Checked(Allocator& allocator) noexcept
+        : sources(allocator), diagnostics(allocator), compilation(allocator, sources) {
+    }
+
+    SourceSet sources;
+    DiagnosticList diagnostics;
+    Compilation compilation;
+    ErrorCode error = ErrorCode::None;
+};
+
+// `@cvar`가 쓰는 엔진 WorldService 하나뿐인 schema다.
+constexpr StringView WorldServiceSchema =
+    R"({ "format": 1, "package": "Rocks", "module": "Engine", "types": [
+  { "name": "WorldService", "id": "5a7e000000000000000000000000000a", "kind": "object",
+    "scriptExtensible": true } ] })";
+
+bool CheckWith(Checked& checked, StringView dictionary, StringView source) noexcept {
+    auto schema = checked.sources.TryAdd("Schema/Engine.sparkbind.json", WorldServiceSchema,
+                                         checked.diagnostics);
+    if (!schema || !checked.compilation.AddBindingSchema(schema.Value())) {
+        return false;
+    }
+
+    if (!dictionary.IsEmpty()) {
+        auto id =
+            checked.sources.TryAdd("Schema/Game.sparkdict.json", dictionary, checked.diagnostics);
+        if (!id || !checked.compilation.AddLiteralDictionary(id.Value())) {
+            return false;
+        }
+    }
+
+    auto manifest = checked.sources.TryAdd("Game/SparksPackage.json5",
+                                           "{ name: \"Game\", sparks: 1, profile: \"full\" }",
+                                           checked.diagnostics);
+    if (!manifest) {
+        return false;
+    }
+
+    auto package = checked.compilation.AddPackage(manifest.Value());
+    auto module = checked.sources.TryAdd("Game/Main.spark", source, checked.diagnostics);
+    mainSource = module ? module.Value() : SourceId{};
+    if (!package || !module ||
+        !checked.compilation.AddModule(package.Value(), module.Value(), "Main.spark")) {
+        return false;
+    }
+
+    auto ran = checked.compilation.Check(checked.diagnostics);
+    if (!ran) {
+        checked.error = ran.Error();
+        return false;
+    }
+
+    checked.diagnostics.Sort(checked.sources);
+    return true;
+}
+
+void PrintChecked(Allocator& allocator, const Checked& checked) noexcept {
+    StringBuilder<1024> out(allocator);
+    static_cast<void>(AppendDiagnostics(out, checked.sources, checked.diagnostics));
+    platform::WriteDiagnostic(out.View().Data(), out.ByteCount());
+}
+
+constexpr StringView LiteralSource = R"(fn F() {
+    _ = Tag("Damage.Fir");
+    _ = Tag("Zzz");
+    _ = Action("Gameplay.Jmup");
+    _ = Action("Nope");
+    let c: CVarRef<int> = CVar("game.door.speed");
+    let d: CVarRef<int> = CVar("game.door.sped");
+    let e: CVarRef<string> = CVar("nothing");
+    _ = c; _ = d; _ = e;
+    _ = Tag("Damage.Burn");
+    _ = Tag("Hurt");
+}
+)";
+
+} // namespace
+
+// 대조 진단의 메시지·고치기(가까운 이름 제시, 종류별 문구)다.
+TEST(SparksLiteralDictionary_CheckerMessages) {
+    SystemAllocator allocator;
+    {
+        Checked checked(allocator);
+        REQUIRE(CheckWith(checked, FullDictionary, LiteralSource));
+        struct Want {
+            DiagnosticCode code;
+            uint32 line;
+            uint32 column;
+            StringView message;
+            StringView fix;
+        };
+        const Want wants[] = {
+            {DiagnosticCode::UnknownLiteralName, 2, 13, "Unknown tag 'Damage.Fir'.",
+             "Write 'Damage.Fire'."},
+            {DiagnosticCode::UnknownLiteralName, 3, 13, "Unknown tag 'Zzz'.",
+             "Add the tag to the engine and export the dictionary again, or use 'Tag.Find(text)' "
+             "at run time."},
+            {DiagnosticCode::UnknownLiteralName, 4, 16, "Unknown input action 'Gameplay.Jmup'.",
+             "Write 'Gameplay.Jump'."},
+            {DiagnosticCode::UnknownLiteralName, 5, 16, "Unknown input action 'Nope'.",
+             "Add the input action to the engine and export the dictionary again, or use "
+             "'InputAction.Find(text)' at run time."},
+            {DiagnosticCode::LiteralTypeMismatch, 6, 32,
+             "CVar 'game.door.speed' holds float, not int.", "Use 'CVarRef<float>'."},
+            {DiagnosticCode::UnknownLiteralName, 7, 32, "Unknown CVar 'game.door.sped'.",
+             "Write 'game.door.speed'."},
+            {DiagnosticCode::UnknownLiteralName, 8, 35, "Unknown CVar 'nothing'.",
+             "Define it with '@cvar', or add it to the engine and export the dictionary again."},
+        };
+        bool same = checked.diagnostics.Count() == sizeof(wants) / sizeof(wants[0]);
+        const SourceFile& file = checked.sources.Get(mainSource);
+        for (usize at = 0; same && at < checked.diagnostics.Count(); ++at) {
+            const Diagnostic& diagnostic = checked.diagnostics[at];
+            const sparks::SourceLocation location = file.Locate(diagnostic.Span().begin);
+            same = diagnostic.Code() == wants[at].code && diagnostic.Source() == mainSource &&
+                   location.line == wants[at].line && location.column == wants[at].column &&
+                   diagnostic.Message() == wants[at].message && diagnostic.Fix() == wants[at].fix;
+        }
+
+        if (!same) {
+            PrintChecked(allocator, checked);
+        }
+
+        CHECK(same);
+        // 태그 redirect(10·11줄)는 진단 없이 받는다(대상 이름은 corpus
+        // Codegen/DictionaryRedirect.ir).
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 태그 redirect의 옛 이름은 진단 없이 받고 bytecode 리터럴 참조에는 대상 이름을 싣는다(h-D3).
+TEST(SparksLiteralDictionary_RedirectLoadsTheTarget) {
+    SystemAllocator allocator;
+    {
+        Checked checked(allocator);
+        const bool ran = CheckWith(checked, FullDictionary,
+                                   "fn Old(): Tag {\n    return Tag(\"Damage.Burn\");\n}\n");
+        CHECK(checked.error == ErrorCode::None);
+        REQUIRE(ran);
+        CHECK(checked.diagnostics.IsEmpty());
+        if (!checked.diagnostics.IsEmpty()) {
+            PrintChecked(allocator, checked);
+        }
+
+        StringBuilder<2048> dump(allocator);
+        REQUIRE(checked.compilation.AppendBytecodeDump(dump, 0));
+        CHECK(dump.View().Contains("literal Tag \"Damage.Fire\"", StringComparison::CaseSensitive));
+        CHECK(!dump.View().Contains("Damage.Burn", StringComparison::CaseSensitive));
+        if (!dump.View().Contains("literal Tag \"Damage.Fire\"", StringComparison::CaseSensitive)) {
+            platform::WriteDiagnostic(dump.View().Data(), dump.ByteCount());
+        }
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 사전이 없거나 그 종류의 절이 없거나 형식 오류인 사전이면 그 종류를 대조하지 않는다(h-D1).
+TEST(SparksLiteralDictionary_UncheckedKinds) {
+    SystemAllocator allocator;
+    {
+        Checked checked(allocator);
+        REQUIRE(CheckWith(checked, StringView(), LiteralSource));
+        CHECK(checked.diagnostics.IsEmpty());
+        if (!checked.diagnostics.IsEmpty()) {
+            PrintChecked(allocator, checked);
+        }
+    }
+
+    {
+        // 태그 절만 있다: 액션·CVar는 대조하지 않는다.
+        Checked checked(allocator);
+        REQUIRE(CheckWith(checked,
+                          "{ \"format\": 1, \"tags\": { \"names\": [\"Damage.Fire\", \"Hurt\", "
+                          "\"Zzz\", \"Damage.Burn\"] } }",
+                          LiteralSource));
+        REQUIRE(checked.diagnostics.Count() == 1);
+        CHECK(checked.diagnostics[0].Message() == "Unknown tag 'Damage.Fir'.");
+    }
+
+    {
+        // 형식 오류 사전은 S1121만 내고 어느 종류도 대조하지 않는다.
+        Checked checked(allocator);
+        REQUIRE(
+            CheckWith(checked, "{ \"format\": 2, \"tags\": { \"names\": [] } }", LiteralSource));
+        REQUIRE(checked.diagnostics.Count() == 1);
+        CHECK(checked.diagnostics[0].Code() == DiagnosticCode::InvalidLiteralDictionary);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 같은 컴파일의 `@cvar`는 사전 절이 없어도 대조하고, 엔진 사전과 이름이 겹치면 타입이 같아야
+// 한다.
+TEST(SparksLiteralDictionary_ScriptCVars) {
+    constexpr StringView Source = R"(open class DoorSettings : WorldService {
+    @cvar("game.door.speed", Help: "Door speed") var Speed = 1;
+    @cvar("game.local.count", Help: "Local count") var Count = 3;
+}
+
+fn F() {
+    let a: CVarRef<int> = CVar("game.local.count");
+    let b: CVarRef<float> = CVar("game.local.count");
+    _ = a; _ = b;
+}
+)";
+    SystemAllocator allocator;
+    {
+        Checked checked(allocator);
+        REQUIRE(CheckWith(checked, StringView(), Source));
+        if (checked.diagnostics.Count() != 1) {
+            PrintChecked(allocator, checked);
+        }
+
+        REQUIRE(checked.diagnostics.Count() == 1);
+        CHECK(checked.diagnostics[0].Code() == DiagnosticCode::LiteralTypeMismatch);
+        CHECK(checked.diagnostics[0].Message() == "CVar 'game.local.count' holds int, not float.");
+    }
+
+    {
+        Checked checked(allocator);
+        REQUIRE(CheckWith(checked, FullDictionary, Source));
+        REQUIRE(checked.diagnostics.Count() == 2);
+        CHECK(checked.diagnostics[0].Message() ==
+              "CVar 'game.door.speed' holds float in the engine, not int.");
+        CHECK(checked.diagnostics[0].Fix() == "Use another name, or make the field a 'float'.");
+        CHECK(checked.diagnostics[1].Message() == "CVar 'game.local.count' holds int, not float.");
+        if (checked.diagnostics.Count() != 2) {
+            PrintChecked(allocator, checked);
+        }
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace sparks_literal_dictionary_tests_file

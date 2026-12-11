@@ -115,9 +115,11 @@ struct LeaseScene {
         cache.Reset();
     }
 
-    UniquePtr<World> MakeWorld(const char* name, uint64 context) noexcept {
+    UniquePtr<World> MakeWorld(const char* name, uint64 context,
+                               WorldKind kind = WorldKind::Game) noexcept {
         WorldDesc desc;
         desc.name = name;
+        desc.kind = kind;
         desc.context = {LeaseWorldContextKind, context};
         desc.timeStep = {1.0 / 60.0, 0.25, 8};
         auto made = UniquePtr<World>::TryMake(env.allocator, env.allocator, env.types, desc);
@@ -325,7 +327,7 @@ struct LeaseScene {
         }
 
         cache = Move(made.Value());
-        target = MakeWorld("PrefabLeaseTarget", 2);
+        target = MakeWorld("PrefabLeaseTarget", 2, targetKind);
         if (target.Get() == nullptr) {
             return false;
         }
@@ -395,6 +397,8 @@ struct LeaseScene {
     // 둔다).
     Transform holderTransform;
     bool holderPair = false;
+    // 대상 World 종류다(Start 전에 둔다 — 추적 항목 떼기는 편집 World가 필요하다).
+    WorldKind targetKind = WorldKind::Game;
     ReadyRecord ready;
     bool registered = false;
     UniquePtr<World> source;
@@ -1030,6 +1034,95 @@ TEST(SpawnPrefab_FillsLeaseOfArchetypeEntry) {
     CHECK(scene.prefabs->UsageCount() == 0);
     REQUIRE(scene.rig.Pump());
     CHECK(!scene.rig.UnitOf(PrefabId).found);
+}
+
+namespace {
+
+constexpr Guid DetachLeaseFirst{0x504C4454, 1};
+constexpr Guid DetachLeaseBare{0x504C4454, 2};
+constexpr Guid DetachLeaseLate{0x504C4454, 3};
+
+SpawnPrefabParams TrackedLeaseParams(LeaseScene& scene, Guid instance) noexcept {
+    SpawnPrefabParams params = scene.Params();
+    params.tracked = true;
+    params.instanceGuid = instance;
+    return params;
+}
+
+} // namespace
+
+// 추적 항목 떼기의 lease 사본(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.4절): 자리가 lease를
+// 쥐면 계수와 무관하게 사본을 떠 다시 넣기가 같은 상주를 얻는다. lease 없는 자리에 다시 넣으면
+// 사본을 채우고, 다시 떼면 사본을 돌려받는다(다른 인스턴스가 사라져 자리가 lease를 반납해도
+// 남는다). 다시 넣기가 Acquire 뒤 실패하면 채운 lease를 비우고 사본은 detached에 남는다.
+TEST(PrefabWorld_DetachKeepsLeaseCopy) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    LeaseScene scene(env);
+    scene.targetKind = WorldKind::Editor;
+    REQUIRE(scene.Start());
+    PrefabWorld& prefabs = *scene.prefabs;
+    const AssetId asset = FixedId(PrefabId);
+    auto first =
+        SpawnPrefab(prefabs, scene.PrefabLease(), TrackedLeaseParams(scene, DetachLeaseFirst));
+    REQUIRE(first);
+    REQUIRE(first.Value().instance.IsValid());
+    CHECK(prefabs.HoldsLease(asset));
+
+    // 마지막 인스턴스를 떼면 자리가 비고 사본이 detached에 남는다.
+    auto detached = prefabs.DetachInstance(first.Value().instance);
+    REQUIRE(detached);
+    PrefabDetachedInstance state = Move(detached.Value());
+    CHECK(state.lease.IsValid());
+    CHECK(prefabs.UsageCount() == 0);
+    CHECK(!prefabs.HoldsLease(asset));
+
+    // lease 없는 자리에 다시 넣으면 사본을 채운다.
+    SharedPtr<const PrefabArchetype> archetype = scene.Resolve();
+    REQUIRE(archetype);
+    auto bare =
+        SpawnPrefabArchetype(prefabs, archetype, TrackedLeaseParams(scene, DetachLeaseBare));
+    REQUIRE(bare);
+    CHECK(!prefabs.HoldsLease(asset));
+    auto attached = prefabs.AttachInstance(state);
+    REQUIRE(attached);
+    CHECK(prefabs.HoldsLease(asset));
+    CHECK(!state.lease.IsValid());
+    CHECK(prefabs.LiveActors(asset) == 2);
+
+    // 다른 인스턴스가 남아도 다시 떼면 사본을 돌려받는다 — 그 인스턴스가 사라져 자리가 lease를
+    // 반납해도 다시 넣기가 상주를 얻는다.
+    auto again = prefabs.DetachInstance(attached.Value());
+    REQUIRE(again);
+    state = Move(again.Value());
+    CHECK(state.lease.IsValid());
+    CHECK(prefabs.HoldsLease(asset));
+    REQUIRE(scene.target->DestroyActor(bare.Value().actors[0]));
+    REQUIRE(scene.Frame());
+    CHECK(prefabs.UsageCount() == 0);
+    scene.ready.leases.Clear();
+    REQUIRE(scene.rig.Pump());
+    REQUIRE(scene.rig.UnitOf(PrefabId).found);
+    auto back = prefabs.AttachInstance(state);
+    REQUIRE(back);
+    CHECK(prefabs.HoldsLease(asset));
+    CHECK(prefabs.LiveActors(asset) == 1);
+
+    // Acquire 뒤 실패(파괴 대기 Actor): 채운 lease를 비우고 사본은 detached에 남는다.
+    auto late = prefabs.DetachInstance(back.Value());
+    REQUIRE(late);
+    state = Move(late.Value());
+    REQUIRE(state.lease.IsValid());
+    auto other =
+        SpawnPrefabArchetype(prefabs, archetype, TrackedLeaseParams(scene, DetachLeaseLate));
+    REQUIRE(other);
+    CHECK(!prefabs.HoldsLease(asset));
+    REQUIRE(scene.target->DestroyActor(state.record->actors[0]));
+    CHECK(prefabs.AttachInstance(state).Error() == ErrorCode::Destroyed);
+    CHECK(!prefabs.HoldsLease(asset));
+    CHECK(state.lease.IsValid());
+    CHECK(prefabs.LiveActors(asset) == 1);
+    REQUIRE(scene.Frame());
 }
 
 namespace {

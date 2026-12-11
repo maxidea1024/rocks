@@ -221,7 +221,7 @@ PF7a1b:
 
 - PF7b(16.24절이 원형 대 원형 차이로 바꿨다): staged 다음 상태를 만드는 길은 PF6 펼치기의 임시 Registry 부품(15.16절 1단계)을 쓴다. 단위 비교는 `EncodeFieldUnit` byte 비교이고, 객체 참조 단위는 staged → live handle 표로 옮겨 비교한다. 추가·삭제 노드가 같아도 추가 노드의 타입이 바뀌면 다른 구조다. `attachParent`·`rootComponent`·선언 subobject 목록 차이도 구조 차이(재생성)다.
 - PF7d(Make variant): 세션에서 새로 더한 Actor는 지금 무작위 Entity라 다시 spawn 뒤 `Derive(I, X)`로 바뀐다(15.29.20 R4와 같은 문제) — P7-D8의 "파생 Entity 그대로"는 이미 추가 노드로 기록된 노드에만 맞다. 추가 노드에 걸린 인스턴스 값 항목은 V의 추가 노드 값 항목으로 옮긴다(추가 Record와 값 항목의 경계는 상세에서).
-- PF7e(Unpack): Core `ObjectRegistry`에 생성 출처를 바꾸는 API가 없다(출처는 생성 때 `ConstructionContext::SetCreationOrigin`으로만 정한다) — PF7e0으로 Core 보강을 둔다. 그 밖에 인스턴스 Actor를 Level의 Transient `spawnedActors`에서 영속 actors로 옮기고 장부 칸을 푼다(`ReleaseInstanceActor`). UE `ULevelInstanceSubsystem::BreakLevelInstance`(LevelInstanceSubsystem.cpp:1640, `_Impl` :1686, 하위 단계 재귀 :1857)도 Actor를 옮기는 방식이다.
+- PF7e(Unpack): Core `ObjectRegistry`에 생성 출처를 바꾸는 API가 없다(출처는 생성 때 `ConstructionContext::SetCreationOrigin`으로만 정한다) — PF7e0으로 Core 보강을 둔다. 그 밖에 인스턴스 Actor를 Level의 Transient `spawnedActors`에서 영속 actors로 옮기고 장부 칸을 푼다(`ReleaseInstanceActor`). UE `ULevelInstanceSubsystem::BreakLevelInstance`(LevelInstanceSubsystem.cpp:1640, `_Impl` :1686, 하위 단계 재귀 :1857)는 Actor를 현재 Level로 복사한다(정체성이 바뀐다 — Rocks는 같은 객체를 옮긴다, 16.32.1절).
 - PF7f(복제 NodeGuid): 다시 매길 범위에 중첩 배치 `instanceGuid`(= 중첩 NodeGuid), `crossReferences` 대상 경로, 자기 `overrides` 주소 `instancePath` 머리, `Derive(N, …)`로 만든 본문 `SoftEntityId` 값을 넣는다.
 - PF7c·PF7g0·PF7g: 단계마다 상세를 이 장에 이어 쓴다(500줄 넘으면 나눈다).
 

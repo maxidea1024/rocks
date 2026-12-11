@@ -381,6 +381,17 @@ private:
         TextRef former;
     };
 
+    // 사전 redirect로 받은 태그 리터럴(ScriptRuntime 24장 28.2절 h-D3)이다. node는 이름 문자열
+    // 노드이고 target은 사전 글자(dictionaries_ 안 — 컴파일이 사는 동안 유효)다.
+    struct LiteralRedirect {
+        uint32 module = 0;
+        uint32 node = 0;
+        StringView target;
+    };
+
+    // module의 이름 문자열 node가 redirect로 받은 태그면 대상 이름, 아니면 빈 view다.
+    StringView LiteralRedirectOf(uint32 module, uint32 node) const noexcept;
+
     // 검사한 `Loc` 문구다(LocText — offset은 `Loc(...)` 식의 첫 byte).
     struct LocTextRef {
         uint32 module = 0;
@@ -449,6 +460,7 @@ private:
     Array<uint8> lowered_;
     Array<PendingIdRef> pendingIds_;
     Array<LocTextRef> locTexts_;
+    Array<LiteralRedirect> literalRedirects_;
     // 심볼마다 manifest로 푼 안정 ID다(type·field·subobject — 발급 대기·그 밖은 0, bytecode 형식 8
     // CLAS가 싣는다 — ScriptRuntime SR-D3).
     Array<BytecodeStableId> symbolIds_;

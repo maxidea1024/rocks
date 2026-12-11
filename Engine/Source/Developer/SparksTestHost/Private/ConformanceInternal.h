@@ -23,6 +23,8 @@ inline constexpr StringView IrExtension = ".ir";
 inline constexpr StringView BytecodeExtension = ".bc";
 inline constexpr StringView RunExtension = ".run";
 inline constexpr StringView SchemaExtension = ".sparkbind.json";
+// 리터럴 사전(ScriptRuntime 24장 28.2절 h-D2)도 schema 폴더에 둔다.
+inline constexpr StringView DictionaryExtension = ".sparkdict.json";
 
 // 실패 문장을 담을 builder의 inline 크기다(넘치면 allocator에서 늘린다).
 inline constexpr usize MessageInlineBytes = 256;
@@ -36,6 +38,13 @@ inline constexpr StringView FileCaseModulePath = "Main.spark";
 
 // binding schema 파일의 진단 경로 앞부분이다.
 inline constexpr StringView SchemaPathPrefix = "Schema/";
+
+// schema 폴더의 파일 하나를 그 종류(리터럴 사전 `*.sparkdict.json`, 그 밖은 binding schema)로
+// 더한다.
+inline Result<void> AddSchemaFile(Compilation& compilation, SourceId id, StringView path) noexcept {
+    return path.EndsWith(DictionaryExtension) ? compilation.AddLiteralDictionary(id)
+                                              : compilation.AddBindingSchema(id);
+}
 
 // 두 텍스트의 첫 다른 줄(1부터)과 그 줄의 내용이다. 같으면 line은 0이다(CaseRunner.cpp).
 struct LineDifference {

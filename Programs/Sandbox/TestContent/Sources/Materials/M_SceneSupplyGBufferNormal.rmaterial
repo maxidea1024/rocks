@@ -1,0 +1,193 @@
+// Renderer RS5f2a self-test material (Docs/Design/Renderer 28.7.1): Unlit, Translucent, one-sided, opacity 1, emissive = SceneTexture(WorldNormal).rgb * 0.5 + 0.5.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.blendMode": "Translucent",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-05f1-0005-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-05f1-0005-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-05f1-0005-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f1-0005-000000000002",
+            "type": "Material.SceneTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SceneTextureProperties",
+              "value": {
+                "sceneTextureId": "WorldNormal",
+                "filtered": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0005-000000000003",
+            "type": "Material.ComponentMask",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ComponentMaskProperties",
+              "value": {
+                "r": true,
+                "g": true,
+                "b": true,
+                "a": false
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0005-000000000004",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f1-0005-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0005-000000000006",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f1-0005-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0005-000000000008",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f1-0005-000000000009",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-05f1-0005-000000000002",
+              "Color"
+            ],
+            "to": [
+              "00000000-0000-05f1-0005-000000000003",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0005-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0005-000000000004",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0005-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0005-000000000004",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0005-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0005-000000000006",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0005-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0005-000000000006",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0005-000000000008",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0005-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0005-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0005-000000000008",
+              "EmissiveColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f1-0005-000000000009",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f1-0005-000000000008",
+              "Opacity"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -19,8 +19,8 @@ Compilation::Compilation(Allocator& allocator, const SourceSet& sources) noexcep
       signatureParameters_(allocator), symbolBases_(allocator), nodeSymbols_(allocator),
       nodeTypes_(allocator), exprTypes_(allocator), nodeBase_(allocator), sortedModules_(allocator),
       sortedFirst_(allocator), sortedCount_(allocator), irDumps_(allocator), bytecode_(allocator),
-      lowered_(allocator), pendingIds_(allocator), locTexts_(allocator), symbolIds_(allocator),
-      subobjectSymbols_(allocator) {
+      lowered_(allocator), pendingIds_(allocator), locTexts_(allocator),
+      literalRedirects_(allocator), symbolIds_(allocator), subobjectSymbols_(allocator) {
 }
 
 Compilation::TypeProbe Compilation::ProbeOf(uint32 type) const noexcept {
@@ -251,6 +251,16 @@ const BindingSchema& Compilation::Schema(uint32 schema) const noexcept {
     }
 
     return schemas_[schema].schema;
+}
+
+StringView Compilation::LiteralRedirectOf(uint32 module, uint32 node) const noexcept {
+    for (const LiteralRedirect& entry : literalRedirects_) {
+        if (entry.module == module && entry.node == node) {
+            return entry.target;
+        }
+    }
+
+    return {};
 }
 
 const LiteralDictionary* Compilation::DictionaryFor(LiteralKind kind) const noexcept {

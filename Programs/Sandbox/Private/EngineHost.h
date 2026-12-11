@@ -63,6 +63,11 @@ struct EngineHostOptions {
     const char* capturePath = nullptr;
     // 0이면 frames − 1번째 프레임이다(`--capture-frame N`).
     rocks::uint64 captureFrame = 0;
+    // Sparks 리터럴 사전 경로다(`--export-sparks-dictionary <path>`, Docs/Design/ScriptRuntime/
+    // 24-EI5h.ko.md 28.6절 h2-D4). null이 아니면 엔진을 시작해 첫 프레임 전에 사전(엔진 태그 사전·
+    // GameInstance 액션 이름 사전·호스트 설정 문맥)을 쓰고 엔진을 끝낸다(종료 코드 0, 실패 1).
+    // Release에는 내보내기 모듈(Developer)이 없어 실패다.
+    const char* exportSparksDictionaryPath = nullptr;
 };
 
 // 헤드리스 엔진 실행이다(Docs/Design/LoggingSystem.ko.md 5.1절 — tick이 있는 엔진 호스트는 Async,

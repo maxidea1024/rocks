@@ -1,0 +1,18 @@
+{
+  "format": 1,
+  "tags": {
+    "names": ["A", "A.B", "Damage", "Damage.Fire", "Damage.Frost", "Game", "Game.Door", "Game.Home",
+              "Game.Spawn", "Item", "Item.Key", "Item.Key.Iron", "Status", "Status.Fire", "a",
+              "a.b"],
+    "redirects": [{ "from": "Damage.Burn", "to": "Damage.Fire" },
+                  { "from": "Status.Burning", "to": "Status.Fire" }]
+  },
+  "actions": {
+    "names": ["Gameplay.Jump", "Gameplay.Move", "Gameplay.Reload", "Jump"]
+  },
+  "cvars": [
+    { "name": "game.door.speed", "type": "float" },
+    { "name": "game.keeper.rate", "type": "float" },
+    { "name": "r.Shadows", "type": "int" }
+  ]
+}

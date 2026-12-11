@@ -37,7 +37,8 @@
 // `.expect`·`.ast`·`.names`, `.expect` 없는 사례, 폴더 사례 옆의 `.ast`)
 // 낯선 파일이 있으면 그 자리의 실패로 기록한다(빈 기대값이 조용히 통과하지 않게).
 //
-// 사례 실행: binding schema(schemaDirectory의 *.sparkbind.json, 진단 경로 `Schema/<파일>`)와 사례의
+// 사례 실행: binding schema(schemaDirectory의 *.sparkbind.json, 진단 경로 `Schema/<파일>`)·리터럴
+// 사전(*.sparkdict.json — ScriptRuntime 24장 28.2절 h-D2)과 사례의
 // 패키지로 Compilation을 만들어 검사한다(LC2a: schema·manifest·모듈 경로·의존·어휘·구문
 // 분석·import).
 // `.ast`가 있으면 구문 트리 덤프(AppendSyntaxDump)가 그 내용과 byte 단위로 같아야 한다.
@@ -200,7 +201,8 @@ ROCKS_SPARKSTESTHOST_API Result<void> RunCase(Allocator& allocator, const CaseIn
                                               Report& report) noexcept;
 
 // corpus 폴더 전체를 실행한다. 영역과 사례는 이름의 byte 순으로 돈다(결과가 결정적이다).
-// schemaDirectory의 `*.sparkbind.json`을 모든 사례와 함께 컴파일한다(비어 있으면 schema 없음).
+// schemaDirectory의 `*.sparkbind.json`·`*.sparkdict.json`을 모든 사례와 함께 컴파일한다(비어
+// 있으면 schema 없음).
 // 실패: corpus·schema 폴더를 열거할 수 없으면 NotFound(없음) 또는 InvalidArgument(그 밖의 파일
 // 오류), 할당 실패는 그 오류.
 ROCKS_SPARKSTESTHOST_API Result<void> RunCorpus(Allocator& allocator, platform::FileSystem& files,

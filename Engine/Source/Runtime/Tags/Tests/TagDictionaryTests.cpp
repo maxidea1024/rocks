@@ -331,6 +331,11 @@ TEST(Tags_Redirects) {
     CHECK(dictionary.Find("Damage.Scorch") == fire);
     CHECK(dictionary.RedirectCount() == 2);
     CHECK(dictionary.Count() == 2);
+    // 열거는 옛 이름 byte 순이고 대상은 사슬을 푼 최종 태그다.
+    CHECK(dictionary.RedirectAt(0).from == "Damage.Burn");
+    CHECK(dictionary.RedirectAt(0).to == fire);
+    CHECK(dictionary.RedirectAt(1).from == "Damage.Scorch");
+    CHECK(dictionary.RedirectAt(1).to == fire);
 
     ExpectBuildFailure(allocator, R"({ redirects: [ { from: "A", to: "B" } ] })",
                        "redirect target 'B' (from 'A') is not a tag");

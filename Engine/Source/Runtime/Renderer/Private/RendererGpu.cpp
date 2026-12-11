@@ -27,6 +27,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/SceneSupply.h>
 #include <Renderer/SkyLight.h>
 #include <Renderer/SubsurfaceSeparable.h>
 #include <RendererShaders/RendererShaderParameters.h>
@@ -589,6 +590,7 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     msaaDeferredReported_ = false;
     decalSceneReadsReported_ = false;
     translucentDepthFeedbackReported_ = false;
+    forwardGBufferReadsReported_ = false;
     heightFog_ = Move(fog);
     skyAtmosphere_ = Move(sky);
     skyLight_ = Move(skyLight);
@@ -5029,6 +5031,10 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         // RequiresSceneColorCopy보다 넓다 — 결과는 같다).
         bool translucentSceneReads = false;
         bool translucentSceneColorReads = false;
+        // 어떤 투명 머티리얼이 GBuffer id·AO id를 읽는가다(traits usedSceneTextures — 읽지 않으면
+        // 대체 자원을 묶어 GBuffer·AO 수명을 늘리지 않는다).
+        bool translucentGBufferReads = false;
+        bool translucentAoReads = false;
         if (translucentDraws) {
             for (const InstanceBatch& batch : view.translucentBatches.View()) {
                 const RenderMaterial* table = renderer_->Materials().Find(batch.material);
@@ -5043,6 +5049,22 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     translucentSceneReads || pixelScene ||
                     material::HasFeature(table->traits.vertexFeatures,
                                          material::MaterialContextFeature::Scene);
+                translucentGBufferReads = translucentGBufferReads ||
+                                          SceneTexturesReadGBuffer(table->traits.usedSceneTextures);
+                translucentAoReads = translucentAoReads || SceneTexturesReadAmbientOcclusion(
+                                                               table->traits.usedSceneTextures);
+                // Forward+ view에는 GBuffer가 없어 GBuffer id가 검정 해독 값이다(28.7.1절 RS5f2a
+                // — UE는 forward 플랫폼에서 컴파일 오류). 조용히 그 값이 되지 않게 처음 하나를
+                // 알린다.
+                if (!deferred && !forwardGBufferReadsReported_ &&
+                    SceneTexturesReadGBuffer(table->traits.usedSceneTextures)) {
+                    forwardGBufferReadsReported_ = true;
+                    Log::Warning(LogRenderer,
+                                 "GBuffer scene textures are unavailable in Forward+ views; render "
+                                 "material {Index}:{Generation} reads the black GBuffer fallback "
+                                 "(reported once)",
+                                 batch.material.slot.index, batch.material.slot.generation);
+                }
             }
         }
 
@@ -5077,10 +5099,45 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         if (translucentSceneReads && viewSamples == 1 && !translucentDepthFeedbackReported_ &&
             device.Info().backend == graphics::Backend::OpenGL) {
             translucentDepthFeedbackReported_ = true;
-            Log::Warning(LogRenderer,
-                         "translucent scene depth reads sample the bound depth attachment; "
-                         "undefined on GLES 3.x until RS-T23 (reported once)");
+            Log::Warning(
+                LogRenderer,
+                "Translucent scene depth reads sample the bound depth attachment, which is "
+                "undefined on OpenGL and OpenGL ES until RS-T23 (reported once)");
         }
+
+        // scene texture GBuffer A–D·화면 AO(28.7.1절 RS5f2a)를 scene 공급 pass(투명·굴절 누적)에
+        // 묶는다. Deferred view는 그 view의 GBuffer(D가 없으면 1×1 검정)이고 Forward+ view는 1×1
+        // 검정이다 — 셰이더가 늘 해독해 UE SystemTextures.Black 대체 값이 된다. AO는 그 view의 화면
+        // AO(Deferred는 AO decal 뒤 최종 값), 없으면 흰 1×1이다. 모두 정수 Load다. pass의 어떤
+        // 머티리얼도 GBuffer id(AO id)를 읽지 않으면 대체 자원을 묶는다(값은 쓰이지 않는다).
+        const auto bindSceneTextures = [&](MeshPassParameters& target, GraphPassAccesses& accesses,
+                                           bool gbufferReads,
+                                           bool aoReads) noexcept -> Result<void> {
+            if (auto black = sceneColorCopyBlackOf(); !black) {
+                return black;
+            }
+
+            const bool gbuffer4 = deferred && gbufferReads;
+            const GraphTexture gbuffer[] = {
+                gbuffer4 ? output.gbufferA : sceneColorCopyBlack,
+                gbuffer4 ? output.gbufferB : sceneColorCopyBlack,
+                gbuffer4 ? output.gbufferC : sceneColorCopyBlack,
+                gbuffer4 && !output.gbufferD.IsNull() ? output.gbufferD : sceneColorCopyBlack};
+            target.sceneGBufferA.texture = gbuffer[0];
+            target.sceneGBufferB.texture = gbuffer[1];
+            target.sceneGBufferC.texture = gbuffer[2];
+            target.sceneGBufferD.texture = gbuffer[3];
+            target.sceneAmbientOcclusion.texture =
+                !aoReads || output.screenAmbientOcclusion.IsNull() ? aoWhite
+                                                                   : output.screenAmbientOcclusion;
+            for (const GraphTexture& texture : gbuffer) {
+                accesses.Texture(texture, graphics::ResourceAccess::SrvGraphics);
+            }
+
+            accesses.Texture(target.sceneAmbientOcclusion.texture,
+                             graphics::ResourceAccess::SrvGraphics);
+            return Result<void>::Success();
+        };
 
         // 굴절이 있는 1표본 view는 일반 반투명을 분리 버퍼에 그린다(28.4.1절 RS5c2 — UE
         // r.Translucency.StandardSeparated): 분리 색(clear (0, 0, 0, 1) — α는 배경 가시도)과,
@@ -5186,6 +5243,11 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                     SamplerOverride::Of(SceneColorCopySampler());
                 translucentAccesses.Texture(depth.Value(), graphics::ResourceAccess::SrvGraphics)
                     .Texture(translucentSceneColorCopy, graphics::ResourceAccess::SrvGraphics);
+                if (auto bound = bindSceneTextures(*translucentParameters, translucentAccesses,
+                                                   translucentGBufferReads, translucentAoReads);
+                    !bound) {
+                    return bound;
+                }
             }
 
             MeshPassRecord translucentRecord = record;
@@ -5272,6 +5334,24 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             distortionParameters->sceneColorCopy.sampler =
                 SamplerOverride::Of(SceneColorCopySampler());
             distortionAccesses.Texture(sceneColorCopyBlack, graphics::ResourceAccess::SrvGraphics);
+            // 굴절 누적 머티리얼의 GBuffer id·AO id 읽기다(투명과 같은 거름).
+            bool distortionGBufferReads = false;
+            bool distortionAoReads = false;
+            for (const InstanceBatch& batch : view.distortionBatches.View()) {
+                if (const RenderMaterial* table = renderer_->Materials().Find(batch.material)) {
+                    const uint32 used = table->traits.usedSceneTextures;
+                    distortionGBufferReads =
+                        distortionGBufferReads || SceneTexturesReadGBuffer(used);
+                    distortionAoReads =
+                        distortionAoReads || SceneTexturesReadAmbientOcclusion(used);
+                }
+            }
+
+            if (auto bound = bindSceneTextures(*distortionParameters, distortionAccesses,
+                                               distortionGBufferReads, distortionAoReads);
+                !bound) {
+                return bound;
+            }
             GraphColorTarget distortionColor;
             distortionColor.texture = distortionTexture.Value();
             distortionColor.clear = graphics::ClearColor{0.0f, 0.0f, 0.0f, 0.0f};

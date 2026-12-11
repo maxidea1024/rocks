@@ -508,6 +508,47 @@ void FindFromOtherThread(void* argument) noexcept {
     call.found = found ? ErrorCode::None : found.Error();
 }
 
+// ForEachVariable이 본 변수들이다.
+struct VisitedVariables {
+    const ConfigContext* context = nullptr;
+    uint32 count = 0;
+    bool consistent = true; // 이름마다 FindVariable 번호와 같다
+    bool sawDistance = false;
+    bool sawQuality = false;
+    bool sawDynamic = false;
+    bool sawHidden = false;
+    ConsoleValueType dynamicType = ConsoleValueType::Bool;
+};
+
+void VisitVariable(void* argument, const ConfigVariableInfo& variable) noexcept {
+    auto& visited = *static_cast<VisitedVariables*>(argument);
+    ++visited.count;
+    auto found = visited.context->FindVariable(variable.name);
+    visited.consistent = visited.consistent && found && found.Value() == variable.index;
+    visited.sawDistance = visited.sawDistance || variable.name == "render.scope.distance";
+    visited.sawQuality = visited.sawQuality || variable.name == "quality.scope.level";
+    visited.sawHidden = visited.sawHidden || variable.name == "render.scope.debug_view" ||
+                        variable.name == "render.scope.command" ||
+                        variable.name == "render.graph.immediate";
+    if (variable.name == "game.scope.dynamic") {
+        visited.sawDynamic = true;
+        visited.dynamicType = variable.type;
+    }
+}
+
+struct ForeignVisit {
+    const ConfigContext* context = nullptr;
+    ErrorCode error = ErrorCode::None;
+};
+
+void VisitFromOtherThread(void* argument) noexcept {
+    auto& call = *static_cast<ForeignVisit*>(argument);
+    VisitedVariables visited;
+    visited.context = call.context;
+    auto ran = call.context->ForEachVariable(&VisitVariable, &visited);
+    call.error = ran ? ErrorCode::None : ran.Error();
+}
+
 } // namespace
 
 // Sparks 읽기 API(14.5절): FindVariable은 핸들·묶음·동적 변수의 번호이고 명령·설정 struct 필드·
@@ -545,6 +586,26 @@ TEST(CVar_ScopeDynamicReadAndFind) {
     REQUIRE(thread.Start(&FindFromOtherThread, &call) == platform::ThreadStatus::Success);
     REQUIRE(thread.Join() == platform::ThreadStatus::Success);
     CHECK(call.found == ErrorCode::WrongThread);
+
+    // ForEachVariable(ScriptRuntime 28.6절 h2-D2): FindVariable과 같은 범위를 번호·타입과 함께
+    // 본다.
+    VisitedVariables visited;
+    visited.context = &context;
+    REQUIRE(context.ForEachVariable(&VisitVariable, &visited));
+    CHECK(visited.count >= 3);
+    CHECK(visited.consistent);
+    CHECK(visited.sawDistance);
+    CHECK(visited.sawQuality);
+    CHECK(visited.sawDynamic);
+    CHECK(visited.dynamicType == ConsoleValueType::Double);
+    CHECK(!visited.sawHidden);
+    CHECK(context.ForEachVariable(nullptr, &visited).Error() == ErrorCode::InvalidArgument);
+    ForeignVisit visit;
+    visit.context = &context;
+    platform::Thread visitor;
+    REQUIRE(visitor.Start(&VisitFromOtherThread, &visit) == platform::ThreadStatus::Success);
+    REQUIRE(visitor.Join() == platform::ThreadStatus::Success);
+    CHECK(visit.error == ErrorCode::WrongThread);
 
     auto world = context.CreateScope();
     cleanup.Track(world);
@@ -598,6 +659,13 @@ TEST(CVar_FindVariableHidesUnderReleaseRules) {
     REQUIRE(context.Sync());
     CHECK(context.FindVariable("render.scope.debug_view").Error() == ErrorCode::NotFound);
     CHECK(context.FindVariable("render.scope.distance").IsOk());
+    // 열거도 숨긴 변수를 뺀다(FindVariable과 같은 판정).
+    VisitedVariables visited;
+    visited.context = &context;
+    REQUIRE(context.ForEachVariable(&VisitVariable, &visited));
+    CHECK(visited.sawDistance);
+    CHECK(!visited.sawHidden);
+    CHECK(visited.consistent);
 }
 // 범위 바뀜 비교(14.5절 — 개정 20·21): 범위 상태가 그대로인 Sync는 false, 범위 값이 바뀐 범위와 그
 // 자식은 true, 다른 범위만 바뀐 범위는 false, 값 없는 범위의 생성은 false, 값 있는 범위의 파괴는

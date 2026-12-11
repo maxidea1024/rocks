@@ -37,6 +37,9 @@ public sealed class SandboxProgram : ModuleRules
         bool openGl = context.Platform != NativePlatform.Windows || !release;
         // The self-test reads the trace file of --trace-file with TraceAnalysis (Developer) outside Release only.
         bool traceAnalysis = !release;
+        // --export-sparks-dictionary writes the Sparks literal dictionary with SparksDictionaryExport (Developer) outside Release only
+        // (Docs/Design/ScriptRuntime/24-EI5h.ko.md section 28.6 h2-D4).
+        bool sparksDictionaryExport = !release;
         return new()
         {
             Name = "Sandbox",
@@ -56,12 +59,14 @@ public sealed class SandboxProgram : ModuleRules
             // The engine shader probe ids are shared by the probe shaders and the self-test (Docs/Design/EngineShaders section 7.6).
             PrivateIncludeDirectories = [context.PathInRoot("Programs/Sandbox/Private"), context.PathInRoot("Programs/Sandbox/EngineShaderTests/Shared")],
             PrivateDefines = [$"SANDBOX_OPENGL={(openGl ? 1 : 0)}",
-                $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}"],
+                $"SANDBOX_TRACE_ANALYSIS={(traceAnalysis ? 1 : 0)}",
+                $"SANDBOX_SPARKS_DICTIONARY_EXPORT={(sparksDictionaryExport ? 1 : 0)}"],
             PublicDependencies = ["Launch", "Localization", "Engine", "EngineAssets", "Texture", "WorldIntegration", "Collision", "Physics", "Navigation", "Gameplay", "HostConfig", "PlatformWindow", "SplashScreen", "RenderBase", "RenderGraph", "ShaderCore", "UiCore", "UiFramework", "UiRender", "RendererShaders", "Renderer", "D3D12Graphics",
                 "D3D11Graphics", "VulkanGraphics", "MetalGraphics", "Audio", "AudioMiniaudio", "AudioOpus", "EngineAudio", "RasterCodec",
                 .. (openGl ? ["OpenGLGraphics"] : Array.Empty<string>()),
                 .. (shaderProvider ? ["DevelopmentShaderProvider"] : Array.Empty<string>()),
-                .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>())]
+                .. (traceAnalysis ? ["TraceAnalysis"] : Array.Empty<string>()),
+                .. (sparksDictionaryExport ? ["SparksDictionaryExport"] : Array.Empty<string>())]
         };
     }
 }
