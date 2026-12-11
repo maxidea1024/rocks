@@ -97,6 +97,8 @@ constexpr TextLiteral MenuSelfTestLabel = Invariant("SelfTest");
 constexpr StringView MenuSelfTestMenuName = "Shell.MainMenu.SelfTest";
 // Keyboard Shortcuts 패널 캡처 파일이다(26.6절 — 사람·도구가 본다).
 constexpr StringView KeyboardShortcutsFileName = "KeyboardShortcuts.ppm";
+// 배치에 자리가 없어 새 창에 연 패널 캡처 파일이다(20.12절 STD167 — 직접 본다).
+constexpr StringView PanelWindowFileName = "PanelWindow.ppm";
 // 상태 표시줄 진행 영역 캡처 파일 이름이다(28장 28.6절 — 사람 대신 직접 보는 그림).
 constexpr StringView StatusBarProgressFileName = "StatusBarProgress.ppm";
 constexpr StringView StatusBarProgressListFileName = "StatusBarProgressList.ppm";
@@ -194,6 +196,25 @@ bool DrawShellFrames(ui::UiWindowSet& windows) noexcept {
     return painted;
 }
 
+// subject 요소가 든 창이다(새 창에 열린 패널 — 20.12절 STD167). subject가 없거나 창을 찾지
+// 못하면 주 창이다.
+ui::UiWindow& WindowOfSubject(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                              const ui::Element* subject) noexcept {
+    ui::Application* app = subject != nullptr ? ui::Application::Find(*subject) : nullptr;
+    Array<ui::UiWindow*> list(allocator);
+    if (app == nullptr || !windows.CollectWindows(list)) {
+        return primary;
+    }
+
+    for (ui::UiWindow* window : list) {
+        if (&window->App() == app) {
+            return *window;
+        }
+    }
+
+    return primary;
+}
+
 // 주 창을 캡처한다. NotReady면 한 프레임 더 그리고 다시 찍는다(MaxCaptureAttempts까지).
 bool Capture(ui::UiWindowSet& windows, ui::UiWindow& primary, ShellImage& image) noexcept {
     for (uint32 attempt = 1;; ++attempt) {
@@ -252,11 +273,12 @@ bool WriteCapture(Allocator& allocator, const ShellImage& image, StringView file
 // 위에 있고 둘 다 크기가 있다, 상태 표시줄 바탕이 스타일에서 왔다. 픽셀 검사를 해도 되면 참이다.
 bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
                     const auto& expect) noexcept {
-    const bool headers = content.area->TabHeader(ViewportPanelId) != nullptr;
+    const bool headers = content.area->TabHeader(ShellViewportPanelId) != nullptr;
     expect(menu != nullptr, "the main menu bar is built");
     expect(content.statusBar->GetStyleBrush().HasValue(),
            "the status bar background comes from StrataStyle");
-    expect(content.area->IsOpen(ViewportPanelId) && !content.area->IsOpen(LogPanelId),
+    expect(content.area->IsOpen(ShellViewportPanelId) &&
+               !content.area->IsOpen(ShellOutputLogPanelId),
            "the default layout opens the viewport and keeps the Output Log in its drawer");
     expect(headers, "the default panels have tab headers");
     expect(content.drawers->FindButton(OutputLogDrawerId) != nullptr &&
@@ -294,7 +316,7 @@ void CheckPixels(const ShellImageView& image, Color background, const ShellConte
     const ui::Button* logButton = content.drawers->FindButton(OutputLogDrawerId);
     expect(logButton != nullptr && HasMarksOnOwnBackground(image, rectOf(*logButton)),
            "the Output Log drawer button is drawn");
-    expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(ViewportPanelId))),
+    expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(ShellViewportPanelId))),
            "the Viewport tab header is drawn");
 }
 
@@ -306,15 +328,19 @@ void CheckLayoutRoundTrip(Allocator& allocator, const ShellContent& content, Pan
                           ShellLayout& layout, const auto& expect) noexcept {
     ui::DockManager& area = *content.area;
     const auto isDefault = [&]() noexcept {
-        return !panels.IsOpen(LogPanelId) && panels.IsOpen(ViewportPanelId);
+        return !panels.IsOpen(ShellOutputLogPanelId) && panels.IsOpen(ShellViewportPanelId);
     };
     const auto isChanged = [&]() noexcept {
-        return panels.IsOpen(LogPanelId) && !panels.IsOpen(ViewportPanelId);
+        return panels.IsOpen(ShellOutputLogPanelId) && !panels.IsOpen(ShellViewportPanelId);
     };
     expect(layout.HasDefault() && !layout.IsPersistent(),
            "the default layout is captured and no user layout file is used");
     Array<uint8> saved(allocator);
-    const bool changed = area.CloseTab(ViewportPanelId).IsOk() && panels.Open(LogPanelId).IsOk();
+    // Output Log는 뷰포트 아래 닫힌 자리라 뷰포트가 열린 동안 연다(20.12절 STD168 — 뷰포트가 닫혀
+    // 있으면 새 창이다).
+    const bool changed = panels.Open(ShellOutputLogPanelId).IsOk() &&
+                         area.IsOpen(ShellOutputLogPanelId) &&
+                         area.CloseTab(ShellViewportPanelId).IsOk();
     expect(changed && isChanged(), "the panel check state follows opened and closed panels");
     expect(area.SaveLayout(ShellLayoutVersion, saved).IsOk(), "the layout is serialized");
     expect(layout.Reset().IsOk() && isDefault(), "Reset Layout returns to the default panels");
@@ -333,10 +359,11 @@ void CheckOutputLog(const ShellContent& content, PanelRegistry& panels,
     }
 
     // 기본 배치에서는 닫혀 있다(서랍으로 연다 — 20.10절 STD163). 검사가 끝나면 다시 닫는다.
-    expect(panels.Open(LogPanelId).IsOk() && content.area->ActivateTab(LogPanelId).IsOk(),
+    expect(panels.Open(ShellOutputLogPanelId).IsOk() &&
+               content.area->ActivateTab(ShellOutputLogPanelId).IsOk(),
            "the Output Log panel opens and comes to front");
     ROCKS_ON_SCOPE_EXIT {
-        (void)content.area->CloseTab(LogPanelId);
+        (void)content.area->CloseTab(ShellOutputLogPanelId);
     };
     const SharedPtr<ui::OutputLog> view = outputLog.view.Lock();
     expect(view.Get() != nullptr, "the Output Log panel content is the OutputLog part");
@@ -356,6 +383,66 @@ void CheckOutputLog(const ShellContent& content, PanelRegistry& panels,
     }
 
     expect(shown, "the Output Log panel shows the marker line at Info");
+}
+
+// 패널 여는 자리 검사다(20.12절 STD167·STD168 — UE InvokeTab). Output Log는 뷰포트 아래 닫힌
+// 자리에 열린다. 배치에 자리가 없는 Keyboard Shortcuts는 새 창(내용 1000×600 논리)에 열리고, 다시
+// 열면 창을 더 만들지 않고 앞으로 낸다. 닫으면 창이 닫히고 등록이 주 독 영역으로 돌아온다.
+void CheckPanelPlaces(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                      const ShellContent& content, PanelRegistry& panels,
+                      const auto& expect) noexcept {
+    ui::DockManager& area = *content.area;
+    const auto windowCount = [&]() noexcept {
+        Array<ui::UiWindow*> list(allocator);
+        return windows.CollectWindows(list) ? list.Size() : usize{0};
+    };
+    const auto boundsOf = [](const SharedPtr<ui::Element>& element) noexcept {
+        auto bounds = element ? element->GetGeometry().WindowBounds()
+                              : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+
+    expect(panels.Open(ShellOutputLogPanelId).IsOk() && area.IsOpen(ShellOutputLogPanelId) &&
+               DrawShellFrames(windows),
+           "the Output Log opens in its closed place");
+    const Box2<float> log = boundsOf(panels.Content(ShellOutputLogPanelId));
+    const Box2<float> viewport = boundsOf(panels.Content(ShellViewportPanelId));
+    expect(log.max.y > log.min.y && viewport.max.y > viewport.min.y &&
+               log.min.y >= viewport.max.y && log.min.x < viewport.max.x,
+           "the Output Log closed place is below the level viewport");
+    expect(panels.Close(ShellOutputLogPanelId).IsOk() && !panels.IsOpen(ShellOutputLogPanelId),
+           "the Output Log closes again");
+
+    const usize before = windowCount();
+    expect(panels.Open(KeyboardShortcutsPanelId).IsOk() &&
+               panels.IsOpen(KeyboardShortcutsPanelId) && !area.IsOpen(KeyboardShortcutsPanelId) &&
+               windowCount() == before + 1,
+           "a panel without a layout place opens in a new window");
+    const SharedPtr<ui::Element> shortcuts = panels.Content(KeyboardShortcutsPanelId);
+    ui::UiWindow& window = WindowOfSubject(allocator, windows, primary, shortcuts.Get());
+    expect(&window != &primary && DrawShellFrames(windows), "the new panel window is drawn");
+    // 내용 크기는 독 영역(창 제목 막대·테두리 안)의 논리 크기다 — 탭 줄 아래 내용이라 조금 작다.
+    const ui::Element* dock = shortcuts.Get();
+    while (dock != nullptr && ui::ElementCast<ui::DockManager>(dock) == nullptr) {
+        dock = dock->Parent();
+    }
+
+    const Vec2 size = dock != nullptr ? dock->GetGeometry().size : Vec2{};
+    expect(math::Abs(size.x - PanelDefaultWindowSize.x) <= 2 &&
+               math::Abs(size.y - PanelDefaultWindowSize.y) <= 2,
+           "the new panel window has the default 1000x600 content size");
+    {
+        ShellImage image(allocator);
+        expect(Capture(windows, window, image) &&
+                   WriteCapture(allocator, image, PanelWindowFileName),
+               "the new panel window is captured");
+    }
+
+    expect(panels.Open(KeyboardShortcutsPanelId).IsOk() && windowCount() == before + 1,
+           "opening a panel in a window again brings it to front");
+    expect(panels.Close(KeyboardShortcutsPanelId).IsOk() && DrawShellFrames(windows) &&
+               windowCount() == before && !panels.IsOpen(KeyboardShortcutsPanelId),
+           "closing the panel closes its window");
 }
 
 // 메뉴 등록부 검사다(25장 STD83). 막대 메뉴가 등록부 `Shell.MainMenu`의 셸 메뉴 넷과 같은
@@ -526,9 +613,9 @@ void CheckCommands(EditorCommands& commands, const ShellMenuBar& menuBar, MenuRe
 // 따르고, Serialize → 표 Reset All → Deserialize가 덮어쓰기를 되살린다(메모리 안). Undo 기본
 // chord를 Generic 범위에서 찾으면 Undo다(충돌 팝업의 조회). 끝에 기본으로 돌리고 패널을 닫는다.
 void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                            const ShellContent& content, PanelRegistry& panels,
-                            EditorCommands& commands, const ShellLevels& levels,
-                            const ShellKeyboardShortcuts& shortcuts, const auto& expect) noexcept {
+                            PanelRegistry& panels, EditorCommands& commands,
+                            const ShellLevels& levels, const ShellKeyboardShortcuts& shortcuts,
+                            const auto& expect) noexcept {
     const bool opened = panels.Open(KeyboardShortcutsPanelId).IsOk();
     expect(opened && panels.IsOpen(KeyboardShortcutsPanelId), "the Keyboard Shortcuts panel opens");
     const bool drawn = opened && DrawShellFrames(windows);
@@ -544,8 +631,9 @@ void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::
                table()->FindRow(MainFrameSaveLevelCommand) != nullptr,
            "the shortcuts table has the Generic Undo and MainFrame Save rows");
 
+    // 배치에 자리가 없어 새 창에 열렸다(20.12절 STD167) — 그 창을 찍는다.
     ShellImage image(allocator);
-    if (Capture(windows, primary, image)) {
+    if (Capture(windows, WindowOfSubject(allocator, windows, primary, view.Get()), image)) {
         auto bounds = view->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
@@ -626,7 +714,7 @@ void CheckKeyboardShortcuts(Allocator& allocator, ui::UiWindowSet& windows, ui::
     expect(!bindings.DiffersFromDefault(*save), "Reset All clears the self-test override");
     current = nullptr;
     view = {};
-    const bool closed = content.area->CloseTab(KeyboardShortcutsPanelId).IsOk();
+    const bool closed = panels.Close(KeyboardShortcutsPanelId).IsOk();
     expect(closed && !panels.IsOpen(KeyboardShortcutsPanelId) && DrawShellFrames(windows) &&
                shortcuts.view.Lock().Get() == nullptr,
            "closing the Keyboard Shortcuts panel destroys its view");
@@ -671,7 +759,11 @@ void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     expect(statusRow != ElementTreeNoEntry &&
                StringView(source.Entry(statusRow).type->name) == StringView("TextLabel"),
            "the Element Tree has the status bar label row");
-    expect(listsSelf, "the Element Tree lists its own view");
+    // 패널은 배치에 자리가 없어 새 창에 열린다(20.12절 STD167 — UE Widget Reflector 창). 주 창
+    // 트리에는 자기 본체가 없다.
+    ui::UiWindow& viewWindow = WindowOfSubject(allocator, windows, primary, view.Get());
+    expect(&viewWindow != &primary && !listsSelf,
+           "the Element Tree opens in its own window outside the main window tree");
     ui::TreeView* tree = view->Tree();
     const bool expanded = tree != nullptr && tree->ExpandAll().IsOk();
     const bool selected = expanded && statusRow != ElementTreeNoEntry &&
@@ -679,7 +771,7 @@ void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     expect(selected && !view->DetailsText().IsEmpty(),
            "choosing the status bar label row shows its details");
     ShellImage image(allocator);
-    if (DrawShellFrames(windows) && Capture(windows, primary, image)) {
+    if (DrawShellFrames(windows) && Capture(windows, viewWindow, image)) {
         auto bounds = view->GetGeometry().WindowBounds();
         const PixelRect rect =
             bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
@@ -691,7 +783,7 @@ void CheckElementTree(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWind
     }
 
     view = {};
-    const bool closed = content.area->CloseTab(ElementTreePanelId).IsOk();
+    const bool closed = panels.Close(ElementTreePanelId).IsOk();
     expect(closed && !panels.IsOpen(ElementTreePanelId) && DrawShellFrames(windows) &&
                elementTree.view.Lock().Get() == nullptr,
            "closing the Element Tree panel destroys its view");
@@ -754,7 +846,7 @@ void CheckElementTreePick(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
     expect(escaped && escaped.Value() && !view->IsPicking() && view->PickerHookCount() == 0,
            "Esc while picking is consumed and stops picking");
     view = {};
-    const bool closed = content.area->CloseTab(ElementTreePanelId).IsOk();
+    const bool closed = panels.Close(ElementTreePanelId).IsOk();
     expect(closed && DrawShellFrames(windows) && elementTree.view.Lock().Get() == nullptr &&
                app.DebugHighlightTarget().Get() == nullptr,
            "closing the Element Tree panel clears the highlight");
@@ -778,8 +870,8 @@ void CheckNotifications(Allocator& allocator, const ShellContent& content, Panel
     expect(linked, "a shell notification gets the Show Log link");
     expect(item.IsOk() && content.notifications->Count() == before + 1,
            "a shell notification is added to the main window list");
-    const bool closed = !panels.IsOpen(LogPanelId);
-    expect(closed && notifications.ShowLog() && panels.IsOpen(LogPanelId),
+    const bool closed = !panels.IsOpen(ShellOutputLogPanelId);
+    expect(closed && notifications.ShowLog() && panels.IsOpen(ShellOutputLogPanelId),
            "Show Log opens the closed Output Log panel");
     if (item) {
         item.Value()->ExpireAndFadeout();
@@ -893,9 +985,10 @@ void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& 
     }
 
     const bool docked = dock && click(boundsOf(*dock).Center());
-    expect(docked && panels.IsOpen(LogPanelId) && !bar.IsOpen(OutputLogDrawerId) && settle(),
+    expect(docked && panels.IsOpen(ShellOutputLogPanelId) && !bar.IsOpen(OutputLogDrawerId) &&
+               settle(),
            "Dock in Layout opens the Output Log tab and closes the drawer");
-    expect(layout.Reset().IsOk() && !panels.IsOpen(LogPanelId),
+    expect(layout.Reset().IsOk() && !panels.IsOpen(ShellOutputLogPanelId),
            "Reset Layout returns to the default layout after the drawers");
 }
 
@@ -1825,9 +1918,15 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
     }
 
     expect(extensions.PanelCount() != 0, "a feature module registered a panel extension");
-    const auto capture = [&allocator, &windows, &primary](StringView fileName) noexcept {
+    // 캡처는 검사 중인 패널이 든 창을 찍는다(새 창에 열린 패널 — 20.12절 STD167, 그 밖에는 주 창).
+    const ui::Element* gallerySubject = nullptr;
+    const auto capture = [&allocator, &windows, &primary, &extensions,
+                          &gallerySubject](StringView fileName) noexcept {
         ShellImage image(allocator);
-        return DrawShellFrames(windows) && Capture(windows, primary, image) &&
+        const ui::Element* subject =
+            extensions.CheckSubject() != nullptr ? extensions.CheckSubject() : gallerySubject;
+        return DrawShellFrames(windows) &&
+               Capture(windows, WindowOfSubject(allocator, windows, primary, subject), image) &&
                WriteCapture(allocator, image, fileName);
     };
     expect(extensions.RunSelfChecks(*content.area,
@@ -1837,26 +1936,43 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
            "the panel extension checks pass");
     // 부품 갤러리 쪽 검사다(29장 ST6e1): Tool Parts는 기본 배치에서 닫혀 있다(20.9절 STD157 — 개발
     // 도구). Window 메뉴와 같은 길(등록부 Open)로 열어 쪽마다 골라 selfCheck를 부르고 다시 닫는다.
+    // 배치에 자리가 없어 새 창에 열린다(20.12절 STD167).
     expect(panels.IsRegistered(PartsPanelId) && !panels.IsOpen(PartsPanelId),
            "the Tool Parts panel is registered and closed by default");
-    const bool front =
-        panels.Open(PartsPanelId).IsOk() && content.area->ActivateTab(PartsPanelId).IsOk();
+    const bool front = panels.Open(PartsPanelId).IsOk() && panels.IsOpen(PartsPanelId) &&
+                       !content.area->IsOpen(PartsPanelId);
     SharedPtr<ui::Element> parts = panels.Content(PartsPanelId);
     auto* gallery = parts ? ui::ElementCast<ToolPartsGallery>(parts.Get()) : nullptr;
-    expect(front && gallery != nullptr, "the Tool Parts panel is the parts gallery");
+    expect(front && gallery != nullptr,
+           "the Tool Parts panel is the parts gallery in a new window");
     if (gallery != nullptr) {
         expect(gallery->ShowsHint() == (extensions.GalleryPageCount() == 0),
                "the parts gallery shows the hint only without pages");
+        gallerySubject = gallery;
         expect(gallery->RunSelfChecks({.scratchProject = scratchProject,
                                        .capture = PanelSelfCheckCapture::CreateLambda(capture),
                                        .panels = &panels,
                                        .selfTestType = selfTestType}),
                "the parts gallery page checks pass");
+        gallerySubject = nullptr;
     }
 
     parts.Reset();
-    expect(content.area->CloseTab(PartsPanelId).IsOk() && !panels.IsOpen(PartsPanelId),
+    expect(panels.Close(PartsPanelId).IsOk() && !panels.IsOpen(PartsPanelId),
            "the Tool Parts panel closes again");
+    // 빈 떠 있는 창은 다음 프레임에 닫히고 등록이 주 창으로 돌아온다(33.19절).
+    const auto inMainArea = [&content](StringView id) noexcept {
+        for (usize at = 0; at < content.area->RegisteredCount(); ++at) {
+            auto info = content.area->TabInfo(at);
+            if (info && info.Value().id == id) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    expect(DrawShellFrames(windows) && inMainArea(PartsPanelId),
+           "the Tool Parts window closes after its panel");
 }
 
 } // namespace
@@ -1899,14 +2015,15 @@ int32 RunShellSelfTest(
     CheckPixels(image.View(), background, content, *menu, expect);
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, panels, outputLog, logs, expect);
+    CheckPanelPlaces(allocator, windows, primary, content, panels, expect);
     CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckToolBar(allocator, windows, primary, content, toolBar, menus, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
-    CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,
-                           shortcuts, expect);
+    CheckKeyboardShortcuts(allocator, windows, primary, panels, commands, levels, shortcuts,
+                           expect);
     CheckElementTree(allocator, windows, primary, content, panels, elementTree, expect);
     CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
     CheckNotifications(allocator, content, panels, layout, notifications, expect);

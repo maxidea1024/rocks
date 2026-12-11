@@ -43,7 +43,7 @@ public:
     ShellDrawers(const ShellDrawers&) = delete;
     ShellDrawers& operator=(const ShellDrawers&) = delete;
 
-    // 셸 Output Log 서랍을 단다(패널 LogPanelId). 오류: AddPanelDrawer의 오류.
+    // 셸 Output Log 서랍을 단다(패널 ShellOutputLogPanelId). 오류: AddPanelDrawer의 오류.
     Result<void> AddOutputLog(StringView panel) noexcept;
 
     // PanelDrawerHost다.

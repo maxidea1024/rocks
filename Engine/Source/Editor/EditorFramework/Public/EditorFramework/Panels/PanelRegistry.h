@@ -2,6 +2,7 @@
 
 #include <EditorFramework/Panels/PanelContext.h>
 #include <EditorFramework/Panels/PanelHost.h>
+#include <EditorFramework/Panels/PanelWindowHost.h>
 
 #include <Core/Containers/Array.h>
 #include <Core/Delegate.h>
@@ -24,6 +25,9 @@ using PanelContentFactory = Delegate<Result<SharedPtr<ui::Element>>(const PanelC
 using PanelLabelFactory =
     Delegate<Result<SharedPtr<ui::TextLabel>>(const Text&, const ui::FontStyle&)>;
 
+// 새 창으로 여는 패널의 기본 내용 크기다(UE FTabManager FallbackWindowSize — TabManager.cpp 27행).
+inline constexpr Vec2 PanelDefaultWindowSize{1000, 600};
+
 // 패널 하나의 등록 정보다(이동 전용 — 표시 이름이 Text다). 문자열은 Register가 복사하고 표시
 // 이름은 쥔다.
 struct PanelDesc {
@@ -35,6 +39,9 @@ struct PanelDesc {
     // 등록한 모듈 이름이다(모듈이 내려가면 CloseOwner로 그 패널을 닫는다).
     StringView owner{};
     PanelContentFactory makeContent{};
+    // 배치에 자리가 없어 새 창으로 열 때 내용의 논리 크기다(Docs/Design/RocksStrata 20.12절 STD167
+    // — UE RegisterDefaultTabWindowSize, 없으면 FallbackWindowSize 1000×600). 두 축 모두 양수다.
+    Vec2 windowSize = PanelDefaultWindowSize;
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
@@ -82,13 +89,30 @@ public:
     // id AlreadyExists, 할당 실패 OutOfMemory, 독 영역 등록 오류는 그 오류.
     Result<void> Register(PanelDesc&& desc) noexcept;
 
-    // 패널을 뺀다: 주 독 영역에 열려 있으면 닫고 등록·Window 메뉴 목록에서 뺀다. 창 밖으로 띄운
-    // 패널은 닫을 수 없어 Warning을 남긴다(그 창을 닫을 때까지 남는다 — 실행 중 모듈 내리기는 아직
-    // 없다). 모르는 id는 NotFound다.
+    // 패널을 뺀다: 열려 있으면 닫고(떠 있는 창은 창 자리가 닫는다 — 창 자리가 없으면 Warning을
+    // 남기고 그 창을 닫을 때까지 남는다) 등록·Window 메뉴 목록에서 뺀다. 모르는 id는 NotFound다.
     Result<void> Unregister(StringView id) noexcept;
 
-    // 패널을 연다(이미 열렸으면 앞으로). 모르는 id는 NotFound다.
+    // 패널을 연다(Docs/Design/RocksStrata 20.12절 STD167 — UE InvokeTab): 주 독 영역에 열려 있으면
+    // 앞으로, 떠 있는 창에 열려 있으면 그 탭과 창을 앞으로, 닫힌 자리가 있으면
+    // (DockManager::CanRestoreTab) 그 자리에, 아니면 새 창(windowSize)에 연다. 창 자리가 없으면
+    // 마지막 경우는 독 영역 첫 묶음이다. 오류: 모르는 id NotFound, 그 밖은 독 영역·창 자리의 오류.
     Result<void> Open(StringView id) noexcept;
+
+    // 열린 패널을 닫는다(주 독 영역, 아니면 창 자리의 떠 있는 창 — 창이 비면 다음 프레임에 닫힌다).
+    // 오류: 모르는 id·열리지 않음 NotFound, 독 영역 CloseTab 오류(닫을 수 없는 탭 Unsupported).
+    Result<void> Close(StringView id) noexcept;
+
+    // 떠 있는 창 일을 맡을 자리를 단다(null이면 뗀다 — 셸, 20.12절 5). host는 등록부보다 오래 산다.
+    void SetWindowHost(PanelWindowHost* host) noexcept {
+        windowHost_ = host;
+    }
+
+    // 패널의 닫힌 자리를 정한다(기본 배치 선언 — UE ClosedTab, 20.12절 STD168): Open이 relativeTo
+    // 옆 side(몫 share)에 되살린다. 오류: 모르는 id NotFound, 그 밖은 DockManager::SetClosedPlace의
+    // 오류(창 밖으로 띄운 패널은 NotFound).
+    Result<void> SetClosedPlace(StringView id, StringView relativeTo, ui::DockSide side,
+                                float share = 0.5f) noexcept;
 
     // PanelHost다: 탭 패널을 열고 앞으로 낸다(Open과 같다 — Docs/Design/RocksStrata 20.10절
     // STD162).
@@ -112,8 +136,8 @@ public:
     // InvalidArgument).
     Result<void> DockAtEdge(StringView id, ui::DockSide side, float share = 0.5f) noexcept;
 
-    // 등록한 패널이 주 독 영역에 열려 있는지다(Window 메뉴 체크 표시 — Docs/Design/RocksStrata
-    // 20.4절). 모르는 id와 창 밖으로 띄운 패널은 거짓이다(띄우면 등록이 그 창 영역으로 옮겨 간다).
+    // 등록한 패널이 주 독 영역이나 떠 있는 창(창 자리가 있으면)에 열려 있는지다(Window 메뉴 체크
+    // 표시 — Docs/Design/RocksStrata 20.4절·20.12절). 모르는 id는 거짓이다.
     bool IsOpen(StringView id) const noexcept;
 
     // id 패널이 등록되어 있는지다(열림과 무관 — 셸 self-test가 열지 않는 확장을 본다).
@@ -144,11 +168,14 @@ private:
         Text displayName;
         String owner;
         PanelContentFactory makeContent;
+        Vec2 windowSize = PanelDefaultWindowSize;
         // 마지막으로 만든 내용의 약한 참조다.
         WeakPtr<ui::Element> content;
     };
 
     Entry* Find(StringView id) noexcept;
+    // 열린 패널을 닫는다(주 독 영역, 아니면 창 자리 — 실패는 Warning).
+    void ClosePanel(StringView id) noexcept;
     const Entry* Find(StringView id) const noexcept;
     // spawner 중계: id 항목의 머리와 내용을 만든다(빠졌으면 NotFound).
     Result<ui::DockTabViews> Spawn(StringView id, Allocator& allocator) noexcept;
@@ -160,6 +187,7 @@ private:
     ui::DockManager& area_;
     PanelLabelFactory makeLabel_;
     PanelServices services_;
+    PanelWindowHost* windowHost_ = nullptr;
     Array<UniquePtr<Entry>> entries_;
     // 독 영역에 spawner를 올린 id다(독 영역에는 등록 해제가 없어 빼지 않는다 — 같은 id를 다시
     // 등록하면 있는 spawner를 그대로 쓴다). spawner 중계가 이 문자열을 가리킨다.

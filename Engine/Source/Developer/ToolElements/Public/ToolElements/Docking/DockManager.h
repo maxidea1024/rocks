@@ -14,6 +14,9 @@ class UiTimer;
 
 // 도킹 트리 깊이 상한이다(저장 배치 읽기·분할이 이보다 깊으면 거부한다).
 inline constexpr uint32 MaxDockTreeDepth = 64;
+// 분할 한쪽이 차지할 수 있는 비율 범위다(Dock·DockAtEdge·SetClosedPlace의 share, 분할선 끌기).
+inline constexpr float MinDockShare = 0.05f;
+inline constexpr float MaxDockShare = 0.95f;
 
 enum class DockSide : uint8 {
     Center,
@@ -107,9 +110,29 @@ public:
     // 등록한 탭의 표시 이름이다. 모르는 id이거나 이름 없이 등록했으면 null이다(수명은
     // DockTabInfo::displayName과 같다).
     const Text* DisplayName(StringView id) const noexcept;
+    // 탭을 연다(이미 열렸으면 앞으로). 닫힌 탭은 닫힌 자리(SetClosedPlace·CloseTab이 기억한 자리 —
+    // UE ETabState::ClosedTab)를 되살린다: 같은 자리를 가진 열린 탭이 있으면 그 묶음에, 아니면 기준
+    // 탭 옆 side에 연다. 되살릴 수 없으면(CanRestoreTab 거짓) 첫 묶음이다(Docs/Design/UiToolkit
+    // 33.19절). 오류: 모르는 id NotFound, 탭 생성 중 Busy, 그 밖은 배치 오류.
     Result<void> OpenTab(StringView id) noexcept;
     Result<void> ActivateTab(StringView id) noexcept;
+    // 탭을 닫고 그 자리를 기억한다(같은 묶음의 남은 탭과 같은 묶음, 묶음이 비면 형제 가지 첫 묶음
+    // 옆 — 분할 방향·몫 그대로, 루트 혼자였으면 앞 기억을 둔다).
     Result<void> CloseTab(StringView id) noexcept;
+    // 탭의 닫힌 자리를 정한다(기본 배치 선언 — UE 배치의 ClosedTab). relativeTo는 아직 등록되지
+    // 않아도 된다. 같은 자리(relativeTo·side)를 정한 탭끼리는 한 묶음으로 되살아난다.
+    //
+    // 사용 예:
+    //   (void)area.SetClosedPlace("OutputLog", "LevelViewport", DockSide::Bottom, 0.35f);
+    //   (void)area.OpenTab("OutputLog");   // 뷰포트가 열려 있으면 그 아래
+    //
+    // 오류: 모르는 id NotFound, 빈 relativeTo·id 자신·범위 밖 side·0.05–0.95 밖 share
+    // InvalidArgument, 할당 실패 OutOfMemory.
+    Result<void> SetClosedPlace(StringView id, StringView relativeTo, DockSide side,
+                                float share = 0.5f) noexcept;
+    // 닫힌 탭을 닫힌 자리에 되살릴 수 있는지다(자리가 있고, 같은 자리 탭이나 기준 탭이 열려 있음).
+    // 열린 탭·모르는 id·자리 없음은 거짓이다.
+    bool CanRestoreTab(StringView id) const noexcept;
     // 창 자체를 닫을 때는 개별 탭의 닫기 버튼 유무와 관계없이 모두 닫는다.
     void CloseWindowTabs() noexcept;
     // 분할 도킹 시 새 탭이 차지할 초기 비율이다. 기존 배치를 복원하면 저장된 비율을 쓴다.
@@ -121,6 +144,7 @@ public:
     // InvalidArgument, 탭 생성 중 Busy, 트리 깊이 상한 CapacityExceeded.
     Result<void> DockAtEdge(StringView id, DockSide side, float share = 0.5f) noexcept;
     // 같은 할당자를 쓰는 창 사이에서 등록·내용·생성기를 함께 옮긴다. 닫힌 탭은 닫힌 채로 옮긴다.
+    // 옮긴 탭은 닫힌 자리를 잊는다(다른 트리의 자리다).
     Result<void> TransferTabTo(StringView id, DockManager& destination, StringView relativeTo = {},
                                DockSide side = DockSide::Center) noexcept;
     Result<void> AcceptDrop(DockManager& source, StringView id, Vec2 windowPoint) noexcept;
@@ -194,6 +218,10 @@ private:
         DockRole role = DockRole::Panel;
         bool closable = true;
         Box2<float> headerBounds{};
+        // 닫힌 자리다(빈 placeAnchor는 자리 없음 — 33.19절).
+        String placeAnchor;
+        DockSide placeSide = DockSide::Center;
+        float placeShare = 0.5f;
     };
 
     // 배치 복원 중 만든 트리와 탭 위치, 등록하지 않아 뺀 탭 ID다(6.2절). ID는 읽는 문서를
@@ -226,6 +254,10 @@ private:
                           usize insertion) noexcept;
     void ReplaceNode(SlotHandle oldNode, SlotHandle replacement) noexcept;
     void CollapseEmpty(SlotHandle stack) noexcept;
+    // 닫는 탭의 자리를 기억한다(DetachTab 전 — stack은 그 탭의 묶음).
+    void RememberPlace(usize index, SlotHandle stack) noexcept;
+    // 같은 닫힌 자리를 가진 열린 탭의 묶음이다(없으면 null).
+    SlotHandle FindPlaceSibling(usize index) const noexcept;
     Result<void> ArrangeNode(SlotHandle node, Vec2 origin, Vec2 size) noexcept;
     Vec2 MeasureNode(SlotHandle node) const noexcept;
     // 탭 줄 높이다. 모든 탭 머리(DockTabHeader — 탭 여백 포함)의 원하는 높이 중 가장 큰 값을 탭
