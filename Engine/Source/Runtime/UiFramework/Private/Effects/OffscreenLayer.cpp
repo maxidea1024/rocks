@@ -1,6 +1,7 @@
 #include <UiFramework/Effects/OffscreenLayer.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <UiCore/PaintList.h>
 #include <UiFramework/Materials/MaterialBrush.h>
@@ -115,7 +116,25 @@ Result<void> OffscreenLayer::SetPhase(uint32 phase, uint32 count) noexcept {
 }
 
 bool OffscreenLayer::NeedsCapture(uint64 frame) const noexcept {
-    return requested_ || frame % phaseCount_ == phase_;
+    // 크기·배율·물려받은 상태·테마가 바뀌면 위상을 기다리지 않는다(45.7절 SH-F1 5항).
+    return requested_ || frame % phaseCount_ == phase_ || !capturedValid_ ||
+           !(CurrentKey() == capturedKey_);
+}
+
+OffscreenLayer::CaptureKey OffscreenLayer::CurrentKey() const noexcept {
+    uint64 themeRevision = 0;
+    const ThemeColors& theme = FindTheme(themeRevision);
+    return {GetGeometry().size, SurfaceScale(), paintForeground_,
+            paintDisabled_,     &theme,         themeRevision};
+}
+
+float OffscreenLayer::SurfaceScale() const noexcept {
+    return LimitSurfaceScale(QuantizedSurfaceScale(GetGeometry().layout),
+                             SurfaceBounds(GetGeometry().size));
+}
+
+Vec2 OffscreenLayer::SurfaceContentPixels() const noexcept {
+    return GetGeometry().size * SurfaceScale();
 }
 
 Result<void> OffscreenLayer::SetEffectTint(LinearColor tint) noexcept {
@@ -325,33 +344,56 @@ Span<const SharedPtr<Element>> OffscreenLayer::HitTestChildren() const noexcept 
 }
 
 Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
+    const CaptureKey key = CurrentKey();
     const auto* child = ChildAt(0);
     if (!child) {
+        capturedKey_ = key;
+        capturedValid_ = true;
         return Result<void>::Success();
     }
 
+    // 자식 기록도 창과 같은 테마·벡터 brush·프레임 시각으로 한다(Element 지역 캐시와 같은 규칙 —
+    // 45.7절 SH-F1 4항). 바뀐 테마·resolver는 자식 기록을 모두 다시 만든다.
+    // 테마는 지금 창에서 찾은 것이다(오래 든 주소를 읽지 않는다 — 창이 바뀌어도 안전하다).
+    if (recordTheme_ != key.theme || recordThemeRevision_ != key.themeRevision) {
+        contentCache_.SetTheme(key.theme, key.themeRevision);
+        recordTheme_ = key.theme;
+        recordThemeRevision_ = key.themeRevision;
+    }
+
+    if (recordVectorImages_ != output.GetVectorImageResolver()) {
+        recordVectorImages_ = output.GetVectorImageResolver();
+        contentCache_.SetVectorImageResolver(recordVectorImages_);
+    }
+
+    contentCache_.SetFrameTime(output.GetFrameTime());
+
+    // 표면 좌표 = 로컬 × 배율이다. 로컬은 요소 render 변환의 역으로 구한다.
     AffineTransform2D inverse;
     if (!GetGeometry().render.TryInverse(inverse)) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto painted = contentCache_.Update(*child, 0);
+    const AffineTransform2D toSurface =
+        AffineTransform2D{key.scale, 0, 0, key.scale, 0, 0}.Compose(inverse);
+    auto painted = contentCache_.Update(*child, 0, paintForeground_, paintDisabled_);
     if (!painted) {
         return painted;
     }
 
     for (auto box : contentCache_.List().Boxes()) {
-        box.geometry.render = inverse.Compose(box.geometry.render);
-        box.geometry.layout = inverse.Compose(box.geometry.layout);
+        box.geometry.render = toSurface.Compose(box.geometry.render);
+        box.geometry.layout = toSurface.Compose(box.geometry.layout);
         if (box.hasClip && !box.emptyClip) {
-            if ((inverse.m01 != 0 || inverse.m10 != 0) && (inverse.m00 != 0 || inverse.m11 != 0)) {
+            if ((toSurface.m01 != 0 || toSurface.m10 != 0) &&
+                (toSurface.m00 != 0 || toSurface.m11 != 0)) {
                 return Result<void>::Failure(ErrorCode::Unsupported);
             }
 
             Geometry clip = Geometry::Root(box.clip.max - box.clip.min, {});
             clip.render.tx = box.clip.min.x;
             clip.render.ty = box.clip.min.y;
-            clip.render = inverse.Compose(clip.render);
+            clip.render = toSurface.Compose(clip.render);
             auto bounds = clip.WindowBounds();
             if (!bounds) {
                 return Result<void>::Failure(bounds.Error());
@@ -366,15 +408,34 @@ Result<void> OffscreenLayer::RecordContent(PaintList& output) const noexcept {
         }
     }
 
+    // 성공한 캡처의 열쇠만 기억한다(실패하면 다음 Record가 다시 캡처한다).
+    capturedKey_ = key;
+    capturedValid_ = true;
     return Result<void>::Success();
 }
 
 Result<void> OffscreenLayer::OnPaint(PaintList& list, int32 layer) const noexcept {
+    // 보관 기록이 창의 자식과 같은 색·알파가 되게 자식이 물려받을 상태를 기억한다(다음 캡처가
+    // 쓴다 — PaintSubtree가 이 요소의 값으로 바꾼 뒤 부른다).
+    paintForeground_ = list.ForegroundColor();
+    paintDisabled_ = list.IsDisabledEffect();
     if (retained_.IsNull()) {
         return Result<void>::Success();
     }
 
     PaintBox box{GetGeometry(), effectTint_, layer};
+    // 타깃은 ceil(크기 × 배율) 화소다. 내용이 찬 부분만 요소 사각형에 맞춰 그린다(머티리얼도 같은
+    // UV로 표면을 읽는다).
+    const Vec2 content = SurfaceContentPixels();
+    const Vec2 pixels{math::Ceil(content.x), math::Ceil(content.y)};
+    if (pixels.x > 0 && pixels.y > 0) {
+        box.uvEnd = {content.x / pixels.x, content.y / pixels.y};
+    }
+
+    // 보관 기록이 이미 비활성 효과를 받았다(자식이 물려받은 비활성으로 기록 — UE SRetainerWidget도
+    // 합성에 넣지 않는다). 합성 상자에는 다시 곱하지 않는다.
+    PaintList::DisabledEffectExemption exemption(list);
+
     if (effect_ && effectBound_) {
         if (effect_->IsRendererAlive()) {
             // 머티리얼이 텍스처 칸으로 표면을 샘플한다. 정점 색은 premultiplied다(41.14절 5항).

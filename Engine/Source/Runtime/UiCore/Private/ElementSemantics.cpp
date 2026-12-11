@@ -239,6 +239,17 @@ FrameTime Element::FindFrameTime() const noexcept {
     return host ? host->Time() : FrameTime{};
 }
 
+const ThemeColors& Element::FindTheme(uint64& revision) const noexcept {
+    const UiHostServices* host = FindUiHostServices();
+    if (host && host->Theme()) {
+        revision = host->ThemeRevision();
+        return *host->Theme();
+    }
+
+    revision = 0;
+    return DefaultThemeColors();
+}
+
 Result<void> Element::EnsureSemantics() noexcept {
     if (!semantics_) {
         auto& alloc = children_.GetAllocator();

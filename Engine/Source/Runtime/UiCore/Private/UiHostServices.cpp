@@ -189,6 +189,19 @@ const FrameTime& UiHostServices::Time() const noexcept {
     return time_;
 }
 
+void UiHostServices::SetTheme(const ThemeColors* theme, uint64 revision) noexcept {
+    theme_ = theme;
+    themeRevision_ = revision;
+}
+
+const ThemeColors* UiHostServices::Theme() const noexcept {
+    return theme_;
+}
+
+uint64 UiHostServices::ThemeRevision() const noexcept {
+    return themeRevision_;
+}
+
 void UiHostServices::SetAssetResolver(UiAssetResolver* resolver) noexcept {
     if (assetResolver_ == resolver) {
         return;
