@@ -34,3 +34,15 @@ class Impl : Root, Pingable {
     fn Ping() {
     }
 }
+
+class Keeper : ScriptableComponent {
+    fn Use(found: Armory?) {
+        if (let armory = found) {
+            let kind = armory.Kind;
+            armory.Arm(kind);
+            armory.Arm(null);
+            _ = armory.Pick(1);
+            _ = armory.Kinds.Count;
+        }
+    }
+}

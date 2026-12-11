@@ -171,7 +171,8 @@ Result<void> Application::SetDebugHighlight(const WeakPtr<Element>& target) noex
                                .anchor = element,
                                .close = &CloseDebugHighlight,
                                .keepWhileHidden = true,
-                               .dismissible = false};
+                               .dismissible = false,
+                               .countsAsMenu = false};
     if (auto attached = AttachToolTip(request); !attached) {
         return attached;
     }

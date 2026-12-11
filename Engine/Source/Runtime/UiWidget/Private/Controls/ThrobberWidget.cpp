@@ -52,13 +52,13 @@ void ThrobberWidget::SetAnimationAxes(bool horizontal, bool vertical, bool opaci
     }
 }
 
-void ThrobberWidget::ApplyProperties(Element& element) noexcept {
+void ThrobberWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& indicator = StaticElementCast<ActivityIndicator>(element);
-    (void)indicator.SetPieceCount(pieceCount_);
+    report.Check("pieceCount", indicator.SetPieceCount(pieceCount_));
     auto brush = brush_;
     brush.imageSize = pieceSize_;
     brush.tint = pieceTint_;
-    (void)indicator.SetPieceBrush(brush);
+    report.Check("pieceSize/pieceTint", indicator.SetPieceBrush(brush));
     indicator.SetAnimationAxes(animateHorizontally_, animateVertically_, animateOpacity_);
     indicator.SetAnimating(animating_);
 }

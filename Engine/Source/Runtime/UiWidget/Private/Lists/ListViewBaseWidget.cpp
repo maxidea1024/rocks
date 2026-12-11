@@ -1,11 +1,8 @@
 #include <UiWidget/Lists/ListViewBaseWidget.generated.h>
-#include <Core/Diagnostics/Log.h>
 
 namespace rocks::ui {
 
 namespace {
-
-constexpr LogCategory LogListViewWidget{"UiWidget.ListView"};
 
 // 목록 막대가 받는 보임 정책인가(Auto·Always — 38.1절).
 bool IsListScrollBarVisibility(ScrollBarVisibility visibility) noexcept {
@@ -67,33 +64,26 @@ Result<SharedPtr<Element>> ListViewBaseWidget::BuildElement(ObjectRegistry& obje
     return built;
 }
 
-void ListViewBaseWidget::ApplyProperties(Element& element) noexcept {
+void ListViewBaseWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& view = StaticElementCast<ListView>(element);
     view.SetSelectionMode(ToElement(selectionMode_));
     view.SetScrollIntoViewAlignment(ToElement(scrollAlignment_));
     view.SetPointerScrolling(pointerScrolling_);
     view.SetSelectOnNavigation(selectOnNavigation_);
-    (void)view.SetWheelMultiplier(wheelMultiplier_);
+    report.Check("wheelMultiplier", view.SetWheelMultiplier(wheelMultiplier_));
     view.SetShowScrollbar(showScrollbar_);
-    // 손상된 에셋의 범위 밖 값은 기본으로 두되 원인을 남긴다(조용히 넘기지 않는다).
+    // 목록이 받지 않는 막대 가시성(Auto·Always 밖)은 Auto로 읽고 보고한다.
     const auto visibility = ToElement(scrollbarVisibility_);
     if (!IsListScrollBarVisibility(visibility)) {
-        Log::Warning(LogListViewWidget,
-                     "List scroll bar visibility value {Value} is not Auto or Always; using Auto",
-                     static_cast<uint8>(scrollbarVisibility_));
+        report.Corrected("scrollbarVisibility");
         // Auto는 목록이 늘 받는 정책이다(실패하지 않는다).
         (void)view.SetScrollBarVisibility(ScrollBarVisibility::Auto);
-    } else if (auto set = view.SetScrollBarVisibility(visibility); !set) {
-        Log::Warning(LogListViewWidget, "The list scroll bar visibility could not apply: {Error}",
-                     ErrorCodeName(set.Error()));
+    } else {
+        report.Check("scrollbarVisibility", view.SetScrollBarVisibility(visibility));
     }
 
     view.SetScrollBarPlacement(ToElement(scrollbarPlacement_));
-
-    if (auto padded = view.SetScrollbarPadding(scrollbarPadding_); !padded) {
-        Log::Warning(LogListViewWidget, "The list scroll bar padding could not apply: {Error}",
-                     ErrorCodeName(padded.Error()));
-    }
+    report.Check("scrollbarPadding", view.SetScrollbarPadding(scrollbarPadding_));
 }
 
 void ListViewBaseWidget::SetShowScrollbar(bool show) noexcept {

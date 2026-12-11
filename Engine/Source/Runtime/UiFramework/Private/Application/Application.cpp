@@ -537,6 +537,21 @@ void DismissPopupsBelow(Element& element) noexcept {
     }
 }
 
+// element 아래(자신 포함)에 메뉴로 세는 팝업이 열린 호스트가 있는가.
+bool HasPopupsBelow(const Element& element) noexcept {
+    if (element.HasOpenMenuLayers()) {
+        return true;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (const Element* child = element.ChildAt(i); child && HasPopupsBelow(*child)) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 } // namespace
 
 Result<uint64> Application::AddPressObserver(PressObserver&& observer) noexcept {
@@ -606,6 +621,10 @@ void Application::DismissPopups() noexcept {
     if (auto root = root_) {
         DismissPopupsBelow(*root);
     }
+}
+
+bool Application::HasOpenPopups() const noexcept {
+    return root_ && HasPopupsBelow(*root_);
 }
 
 void Application::ResetInput() noexcept {

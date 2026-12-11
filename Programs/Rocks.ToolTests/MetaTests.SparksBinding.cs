@@ -245,10 +245,43 @@ internal static partial class MetaTests
             BindingThing("ROCKS_FUNCTION(ScriptCallable) rocks::Result<rocks::tags::Tag> TryAct() noexcept;", TagPreamble)],
             "RMC2601", "cannot be shown to Sparks");
 
-        // RMC2601: Sparks에 대응 타입이 없는 필드(Name·ClassRef·Guid 계열·중첩 Optional은 리플렉션에 없다)다.
+        // 클래스 참조(B4 개정 12 — ScriptRuntime 23장 27.9절 g4c1-D2): 최상위 `Class<T>?`(필드·struct 멤버), 타입 인자 안 `Class<T>`, 값
+        // 매개변수(첫 자리가 아닌 ClassRef)와 반환. 노출하지 않은 Base는 RMC2602(ClassRef<rocks::Object>는 리플렉션이 먼저 막는다 — RMC2003), Set 원소·Map 키는
+        // RMC2601(EI5g4d)이다.
+        suite.Add("Meta.SparksBindingClassRefs", async () =>
+        {
+            using Probe probe = new(options, actualEnvironment, generator, compiler);
+            await probe.GenerateAsync(BindingThing(
+                "explicit Thing(rocks::Allocator& a) noexcept : kinds(a), byId(a) {}\n" +
+                "ROCKS_PROPERTY(ScriptWritable) rocks::ClassRef<Thing> kind;\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::Array<rocks::ClassRef<Thing>> kinds;\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::OrderedMap<rocks::int32, rocks::ClassRef<Thing>> byId;\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) Rack rack;\n" +
+                "ROCKS_FUNCTION(ScriptCallable) rocks::ClassRef<Thing> Pick(rocks::int32 at, rocks::ClassRef<Thing> preferred) noexcept;",
+                "ROCKS_CLASS(ScriptType)\nstruct Gun : public rocks::Object {};\n" +
+                "ROCKS_STRUCT(ScriptType)\nstruct Rack {\nROCKS_PROPERTY(ScriptReadOnly) rocks::ClassRef<Gun> kind;\n};\n"));
+            using JsonDocument schema = JsonDocument.Parse(File.ReadAllBytes(probe.BindingSchema));
+            Verify.That(BindingFields(BindingType(schema, "Thing")).SequenceEqual([("Kind", "Class<Thing>?", "readWrite"),
+                ("Kinds", "Array<Class<Thing>>", ""), ("ById", "Map<int32, Class<Thing>>", ""), ("Rack", "Rack", "")]), "class references map to Class<T>");
+            Verify.That(BindingFields(BindingType(schema, "Rack")).SequenceEqual([("Kind", "Class<Gun>?", "")]), "a struct ClassRef member is Class<T>?");
+            JsonElement pick = BindingType(schema, "Thing").GetProperty("functions").EnumerateArray().Single();
+            Verify.Equal("Class<Thing>?", pick.GetProperty("returns").GetString(), "a ClassRef result is Class<T>?");
+            Verify.Equal("Class<Thing>?", pick.GetProperty("parameters")[1].GetProperty("type").GetString(), "a value ClassRef parameter");
+            Verify.That(!pick.TryGetProperty("typeParameters", out _), "a ClassRef after the first parameter is a value, not a type argument");
+        });
+        AddRejectGroup(context, "Meta.SparksBindingRejectsClassRefTargets", [
+            BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::ClassRef<Plain> plain;")],
+            "RMC2602", "not");
+        AddRejectGroup(context, "Meta.SparksBindingRejectsClassRefKeys", [
+            BindingThing("explicit Thing(rocks::Allocator& a) noexcept : kinds(a) {}\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::OrderedSet<rocks::ClassRef<Thing>> kinds;"),
+            BindingThing("explicit Thing(rocks::Allocator& a) noexcept : counts(a) {}\n" +
+                "ROCKS_PROPERTY(ScriptReadOnly) rocks::OrderedMap<rocks::ClassRef<Thing>, rocks::int32> counts;")],
+            "RMC2601", "cannot be shown to Sparks");
+
+        // RMC2601: Sparks에 대응 타입이 없는 필드(Name·Guid 계열·중첩 Optional은 리플렉션에 없다)다.
         AddRejectGroup(context, "Meta.SparksBindingRejectsUnsupportedFieldTypes", [
             BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::Name label;"),
-            BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::ClassRef<Thing> kind;"),
             BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::Guid key;"),
             BindingThing("ROCKS_PROPERTY(ScriptReadOnly) rocks::int32 grid[3] = {};")],
             "RMC2601", "cannot be shown to Sparks");

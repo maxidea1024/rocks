@@ -16,7 +16,7 @@ Result<void> OffscreenLayerWidget::SetEffectTint(LinearColor tint) noexcept {
 
     effectTint_ = tint;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -34,7 +34,7 @@ Result<void> OffscreenLayerWidget::SetPhase(uint32 phase, uint32 count) noexcept
     phase_ = phase;
     phaseCount_ = count;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -49,7 +49,7 @@ void OffscreenLayerWidget::RequestRender() noexcept {
 void OffscreenLayerWidget::SetEffectMaterial(SharedPtr<MaterialBrush> brush) noexcept {
     effectMaterial_ = Move(brush);
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 }
 
@@ -60,7 +60,7 @@ const SharedPtr<MaterialBrush>& OffscreenLayerWidget::GetEffectMaterial() const 
 void OffscreenLayerWidget::SetTextureParameter(Name parameter) noexcept {
     effectTextureParameter_ = parameter;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 }
 
@@ -72,10 +72,10 @@ SharedPtr<MaterialBrush> OffscreenLayerWidget::AnimatedMaterial() const noexcept
     return effectMaterial_;
 }
 
-void OffscreenLayerWidget::ApplyProperties(Element& element) noexcept {
+void OffscreenLayerWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<OffscreenLayer>(element);
-    (void)native.SetEffectTint(effectTint_);
-    (void)native.SetPhase(phase_, phaseCount_);
+    report.Check("effectTint", native.SetEffectTint(effectTint_));
+    report.Check("phase", native.SetPhase(phase_, phaseCount_));
     // 같은 값이면 요소가 아무것도 하지 않는다(tint·phase 때마다 다시 넣어도 갱신·진단이 없다 —
     // Docs/Design/UiToolkit 41.14절 2항).
     native.SetTextureParameter(effectTextureParameter_);

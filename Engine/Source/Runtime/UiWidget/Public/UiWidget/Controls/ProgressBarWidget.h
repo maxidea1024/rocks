@@ -28,7 +28,7 @@ public:
 
 protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     ROCKS_PROPERTY(ReadOnly, Name = "value", Notify, Edit, Category = "Progress",

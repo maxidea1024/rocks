@@ -15,7 +15,7 @@ public:
 
 protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     ROCKS_PROPERTY(Name = "size", Edit, Category = "Appearance", Min = 0) Vec2 size_ {};

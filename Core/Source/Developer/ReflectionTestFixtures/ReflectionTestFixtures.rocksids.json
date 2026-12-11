@@ -986,6 +986,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ClassRefTarget::kind",
+      "id": "06d02528a2eb40e0a0cb36b6208c45fe",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ClassRefTarget::kinds",
+      "id": "a30db6c1f23943c2bdf9f3848f8f0811",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ClassRefTarget::slot",
+      "id": "97ead675addc46898383f5a4015ae90c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ClassRenamed::value",
       "id": "943c7f8cf9414302831923dedcb81ccf",
       "aliases": [],
@@ -4591,6 +4612,20 @@
     },
     {
       "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptClassSlot::count",
+      "id": "cfe89444bab6407ba4091d1b3eff2b92",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::reflection_fixture::ScriptClassSlot::kind",
+      "id": "dd718e8675eb406eac82d475b39f22e0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::reflection_fixture::ScriptEnumTarget::bias",
       "id": "889851248bf74bb8ba74a46cb4d5cf3c",
       "aliases": [],
@@ -5816,6 +5851,20 @@
     },
     {
       "kind": "function",
+      "name": "rocks::reflection_fixture::ClassRefTarget::Matches",
+      "id": "5974e503cd7748f2abd8fd3ab4129c93",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
+      "name": "rocks::reflection_fixture::ClassRefTarget::Pick",
+      "id": "9f91f939884c4728b4f79b28bbdc0203",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "function",
       "name": "rocks::reflection_fixture::ComputedChild::SetChildLevel",
       "id": "1891e92457124a0e8ad5b14209a32eb4",
       "aliases": [],
@@ -6527,6 +6576,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ClassLeaf",
       "id": "6c47768d9c7e45c8a839dc5f425ce08d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ClassRefTarget",
+      "id": "985c5e8e9a944f27a4e1fd9ea4f18cbf",
       "aliases": [],
       "retired": false
     },
@@ -7801,6 +7857,13 @@
       "kind": "type",
       "name": "rocks::reflection_fixture::ScoreKeeperChild",
       "id": "fd9fde404bf24b9388719f7c94f29c49",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::reflection_fixture::ScriptClassSlot",
+      "id": "0a6a51aac2ec42aa8d62d7d09a98e8f0",
       "aliases": [],
       "retired": false
     },

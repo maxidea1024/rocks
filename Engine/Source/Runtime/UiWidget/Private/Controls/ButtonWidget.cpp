@@ -99,14 +99,15 @@ Result<void> ButtonWidget::SetPadding(Vec4 padding) noexcept {
     return Result<void>::Success();
 }
 
-void ButtonWidget::ApplyProperties(Element& element) noexcept {
+void ButtonWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& button = StaticElementCast<Button>(element);
     button.SetColor(backgroundColor_);
-    (void)button.SetStyle(style_);
-    (void)button.SetContentPadding(padding_);
+    report.Check("style", button.SetStyle(style_));
+    report.Check("padding", button.SetContentPadding(padding_));
     button.SetFocusable(focusable_);
-    (void)button.SetInputMethods(ToElement(clickMethod_), ToElement(touchMethod_),
-                                 ToElement(pressMethod_));
+    report.Check("clickMethod",
+                 button.SetInputMethods(ToElement(clickMethod_), ToElement(touchMethod_),
+                                        ToElement(pressMethod_)));
 }
 
 Event<>& ButtonWidget::OnPressed() noexcept {

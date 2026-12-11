@@ -24,7 +24,7 @@ Result<void> ScaleLayerWidget::SetAlignment(Vec2 value) noexcept {
 
     alignment_ = value;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -38,7 +38,7 @@ Result<void> ScaleLayerWidget::SetFit(FitMode mode, FitDirection direction) noex
     fitMode_ = ToWidgetFitMode(mode);
     fitDirection_ = ToWidgetFitDirection(direction);
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -61,11 +61,11 @@ Vec2 ScaleLayerWidget::Alignment() const noexcept {
     return alignment_;
 }
 
-void ScaleLayerWidget::ApplyProperties(Element& element) noexcept {
+void ScaleLayerWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<FitBox>(element);
     native.SetFit(ToElement(fitMode_), ToElement(fitDirection_));
-    (void)native.SetUserScale(userScale_);
-    (void)native.SetAlignment(alignment_);
+    report.Check("userScale", native.SetUserScale(userScale_));
+    report.Check("alignment", native.SetAlignment(alignment_));
 }
 
 } // namespace rocks::ui

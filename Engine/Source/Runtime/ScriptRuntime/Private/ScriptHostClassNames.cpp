@@ -16,8 +16,6 @@ namespace {
 constexpr LogCategory LogScriptHostClassNames{"ScriptHost"};
 // 클래스 이름 번호의 상한이다(Tag 범위 앞까지 — 18장 a-D1의 [1, 2^32)).
 constexpr uint64 MaxClassNameNumber = ScriptTagNumberBase - 1;
-// `Class<T>?`의 slot 수다([있음, 번호] — `Class<T>`는 [번호] 하나).
-constexpr uint32 OptionalClassSlots = 2;
 
 } // namespace
 
@@ -55,7 +53,7 @@ Result<void> ScriptHost::ClassSlotsOf(TypeId type, uint32 count, uint64* slots) 
         number = uint64(index) + 1;
     }
 
-    if (count == OptionalClassSlots) {
+    if (count == ScriptOptionalClassSlots) {
         slots[0] = 1;
     }
 
@@ -67,7 +65,7 @@ bool ScriptHost::ClassOfSlots(const uint64* slots, uint32 count, StringView memb
                               TypeId& out) const noexcept {
     const uint64 number = slots[count - 1];
     // `Class<T>?`의 있음 표지는 값이 null이 아님과 같다(g4a-D2 — [1, 0]은 VM이 만들 수 없다).
-    if (count == OptionalClassSlots && (slots[0] > 1 || (slots[0] == 1) != (number != 0))) {
+    if (count == ScriptOptionalClassSlots && (slots[0] > 1 || (slots[0] == 1) != (number != 0))) {
         Log::Error(LogScriptHostClassNames,
                    "Script Class value [{Present}, {Number}] of {Member} is not a value the VM "
                    "makes",

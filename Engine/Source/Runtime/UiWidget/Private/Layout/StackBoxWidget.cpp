@@ -21,11 +21,11 @@ Result<SharedPtr<Element>> StackBoxWidget::CreatePanel(Allocator& allocator) noe
 void StackBoxWidget::SetVertical(bool vertical) noexcept {
     orientation_ = ToWidgetOrientation(vertical);
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 }
 
-void StackBoxWidget::ApplyProperties(Element& element) noexcept {
+void StackBoxWidget::ApplyProperties(Element& element, PropertyApplyReport&) noexcept {
     StaticElementCast<StackPanel>(element).SetDirection(
         IsVertical(orientation_) ? StackDirection::Vertical : StackDirection::Horizontal);
 }

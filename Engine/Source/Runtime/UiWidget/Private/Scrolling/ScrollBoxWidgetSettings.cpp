@@ -29,15 +29,15 @@ Result<SharedPtr<Element>> ScrollBoxWidget::BuildElement(ObjectRegistry& objects
     return element;
 }
 
-void ScrollBoxWidget::ApplyProperties(Element& element) noexcept {
+void ScrollBoxWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& view = StaticElementCast<ScrollView>(element);
     const auto direction =
         IsVertical(orientation_) ? StackDirection::Vertical : StackDirection::Horizontal;
     view.SetDirection(direction);
     StaticElementCast<StackPanel>(ChildHost(view)).SetDirection(direction);
     view.SetWheelPolicy(ToElement(wheelPolicy_));
-    (void)view.SetWheelMultiplier(wheelMultiplier_);
-    (void)view.SetScrollbarThickness(thickness_);
+    report.Check("wheelMultiplier", view.SetWheelMultiplier(wheelMultiplier_));
+    report.Check("scrollbarThickness", view.SetScrollbarThickness(thickness_));
     view.SetShowScrollbar(showBar_);
     view.SetScrollBarVisibility(ToElement(visibility_));
     if (overridePlacement_) {
@@ -46,7 +46,7 @@ void ScrollBoxWidget::ApplyProperties(Element& element) noexcept {
         view.ResetScrollBarPlacement();
     }
 
-    (void)view.SetScrollbarPadding(barPadding_);
+    report.Check("scrollbarPadding", view.SetScrollbarPadding(barPadding_));
     view.SetAlwaysShowTrack(alwaysShowTrack_);
     view.SetScrollPadding(padBefore_, padAfter_);
     view.SetTouchScrolling(touchScrolling_);
@@ -103,7 +103,7 @@ Result<void> ScrollBoxWidget::SetOrientation(StackDirection value) noexcept {
 
     orientation_ = ToWidgetOrientation(value == StackDirection::Vertical);
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 
     return Result<void>::Success();
@@ -116,7 +116,7 @@ Result<void> ScrollBoxWidget::SetConsumeMouseWheel(ConsumeMouseWheel value) noex
 
     wheelPolicy_ = ToWidgetConsumeMouseWheel(value);
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 
     return Result<void>::Success();
@@ -129,7 +129,7 @@ Result<void> ScrollBoxWidget::SetWheelScrollMultiplier(float value) noexcept {
 
     wheelMultiplier_ = value;
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 
     return Result<void>::Success();
@@ -142,7 +142,7 @@ Result<void> ScrollBoxWidget::SetScrollbarThickness(float value) noexcept {
 
     thickness_ = value;
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 
     return Result<void>::Success();
@@ -151,14 +151,14 @@ Result<void> ScrollBoxWidget::SetScrollbarThickness(float value) noexcept {
 void ScrollBoxWidget::SetShowScrollbar(bool visible) noexcept {
     showBar_ = visible;
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 }
 
 void ScrollBoxWidget::SetScrollBarVisibility(ScrollBarVisibility visibility) noexcept {
     visibility_ = ToWidgetScrollBarVisibility(visibility);
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 }
 
@@ -170,14 +170,14 @@ void ScrollBoxWidget::SetScrollBarPlacement(ScrollBarPlacement placement) noexce
     overridePlacement_ = true;
     placement_ = ToWidgetScrollBarPlacement(placement);
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 }
 
 void ScrollBoxWidget::UseDefaultScrollBarPlacement() noexcept {
     overridePlacement_ = false;
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 }
 
@@ -223,14 +223,14 @@ void ScrollBoxWidget::SetScrollPadding(bool before, bool after) noexcept {
 void ScrollBoxWidget::SetTouchScrolling(bool enabled) noexcept {
     touchScrolling_ = enabled;
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 }
 
 void ScrollBoxWidget::SetRightDragScrolling(bool enabled) noexcept {
     rightDrag_ = enabled;
     if (auto view = CachedElement()) {
-        ApplyProperties(*view);
+        ReapplyProperties(*view);
     }
 }
 

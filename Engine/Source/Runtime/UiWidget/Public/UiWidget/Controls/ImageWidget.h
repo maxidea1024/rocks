@@ -67,7 +67,7 @@ public:
 
 protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     // 보관한 동적 머티리얼이 놓인 에셋 인스턴스인지다(resource를 바꿔 요소가 놓았다 — 9항).
