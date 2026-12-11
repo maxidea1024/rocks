@@ -706,7 +706,7 @@ struct MaterialInputs {
 #define MaterialContextSceneTextureLookup(c, a0, a1, a2) float4(0.0, 0.0, 0.0, 0.0)
 #define MaterialContextSceneTextureViewSize(c, a0) float4(0.0, 0.0, 0.0, 0.0)
 #define MaterialContextDBufferUvFromViewportUv(c, a0) float2(0.0, 0.0)
-#define MaterialContextDBufferTextureLookup(c, a0, a1) float4(0.0, 0.0, 0.0, 0.0)
+#define MaterialContextDBufferTextureLookup(c, a0, a1) float4(0.0, 0.0, 0.0, 1.0)
 #endif
 
 #if MATERIAL_SUPPLY_DECAL

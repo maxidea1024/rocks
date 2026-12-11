@@ -130,7 +130,7 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
                                .assets = services_.assets,
                                .assetEvents = services_.assetEvents,
                                .types = services_.types,
-                               .openers = services_.openers,
+                               .kinds = services_.kinds,
                                .levels = services_.levels,
                                .menus = services_.menus,
                                .commands = services_.commands,
@@ -209,6 +209,14 @@ Result<void> PanelRegistry::Dock(StringView id, StringView relativeTo, ui::DockS
     }
 
     return area_.Dock(id, relativeTo, side, share);
+}
+
+Result<void> PanelRegistry::DockAtEdge(StringView id, ui::DockSide side, float share) noexcept {
+    if (Find(id) == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return area_.DockAtEdge(id, side, share);
 }
 
 bool PanelRegistry::IsOpen(StringView id) const noexcept {

@@ -48,16 +48,17 @@ inline constexpr float FlameDurationExtra = 32;
 //
 // 사용 예:
 //   auto flame = SharedPtr<FlameChart>::TryMake(allocator, allocator, shaper, platform);
-//   (void)flame.Value()->Initialize({.title = "Game thread"});
+//   (void)flame.Value()->Initialize({.title = Loc("Profiler.GameThread", "Game thread")});
 //   (void)flame.Value()->SetNames(names);
-//   auto track = flame.Value()->AddTrack("Frame");
+//   auto track = flame.Value()->AddTrack(Loc("Profiler.Frame", "Frame"));
 //   (void)flame.Value()->SetTrack(track.Value(), depths, ++revision);
 class ROCKS_TOOLELEMENTS_API FlameChart final : public Element {
     ROCKS_UI_ELEMENT(FlameChart, Element)
 
 public:
     struct Args {
-        StringView title{};
+        // 제목이다(비었으면 제목 없음). 붙은 창의 언어를 따른다.
+        Text title{};
         float fontSize = 0;
         FlameLayout layout = FlameLayout::Normal;
     };
@@ -69,9 +70,16 @@ public:
 
     // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 음수·비유한이면 InvalidArgument다.
     Result<void> Initialize(Args&& args) noexcept;
-    // 이름 표를 복사한다(구간의 nameIndex가 가리킨다). 메모리가 모자라면 OutOfMemory다.
+    // 이름 표를 복사한다(구간의 nameIndex가 가리킨다). 잡은 자료의 이름(실행 중 값)이라 번역하지
+    // 않는다. 메모리가 모자라면 OutOfMemory다.
     Result<void> SetNames(Span<const StringView> names) noexcept;
-    Result<usize> AddTrack(StringView name) noexcept;
+    // 트랙을 더하고 그 번호다. name은 트랙 머리에 보이고 붙은 창의 언어를 따른다(차트가 사본을
+    // 쥔다). 오류: Initialize 전 NotReady, 빈 name(Text::IsEmpty) InvalidArgument, 할당 실패
+    // OutOfMemory.
+    //
+    // 사용 예:
+    //   auto track = flame->AddTrack(Loc("Profiler.RenderThread", "Render thread"));
+    Result<usize> AddTrack(const Text& name) noexcept;
     // 트랙의 깊이별 구간을 빌린다. 깊이마다 시작이 오름차순이고 시각이 유한하며 end ≥ start여야
     // 한다 (아니면 InvalidArgument와 원인 경고 로그 — 앞 자료를 둔다). 앞쪽 최대 끝 시각 배열을
     // 만든다.
@@ -113,6 +121,8 @@ public:
     usize DrawnTextClusterCount(usize index) const noexcept;
     // 제목 레이블(시험 — 글자 들여쓰기는 활성 "Chart" 항목, 42.7절 UWS4c)이다.
     const TextLabel* Title() const noexcept;
+    // 트랙 머리 이름 레이블(시험 — 범위 밖은 null)이다.
+    const TextLabel* TrackLabel(usize track) const noexcept;
 
     Vec2 ComputeDesiredSize(float) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
@@ -136,8 +146,15 @@ private:
         usize depth = 0;
     };
 
-    Result<SharedPtr<TextLabel>> MakeLabel(StringView text) noexcept;
-    Result<void> ShapeLabel(TextLabel& label, StringView text) noexcept;
+    // 제목·트랙 이름 레이블은 트리 밖이라 측정 훅을 받지 않는다 — 붙은 창의 문맥으로 다시 푼다.
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
+    // 실행 중 값(눈금자·구간 이름·길이) 레이블이다. 트리 밖에서 차트가 직접 재고 그리므로
+    // 묶지 않고 셰이핑한다(언어와 무관한 값).
+    Result<SharedPtr<TextLabel>> MakeValueLabel(StringView text) noexcept;
+    Result<void> ShapeValueLabel(TextLabel& label, StringView text) noexcept;
+    // 고정 문구(제목·트랙 이름) 레이블이다: 묶고, 붙은 창이 있으면 바로 그 문맥으로 푼다(아니면
+    // 차트의 첫 문맥 훅이 푼다).
+    Result<SharedPtr<TextLabel>> MakeNameLabel(const Text& text) noexcept;
     // 보이는 범위의 상자·글자를 다시 계산한다(UE AddEvent).
     Result<void> Rebuild() noexcept;
     Result<void> BuildTrack(usize trackIndex) noexcept;
@@ -145,7 +162,6 @@ private:
                               usize depth, LinearColor fill) noexcept;
     Result<void> RebuildRulerLabels() noexcept;
     void UpdateDataRange() noexcept;
-    void UpdateSummary() noexcept;
     void ViewChanged(bool startPull) noexcept;
     void PullStep() noexcept;
     void ClampScroll() noexcept;
@@ -175,8 +191,9 @@ private:
     Array<ChartTick> ticks_;
     Array<SharedPtr<TextLabel>> rulerLabels_;
     SharedPtr<TextLabel> title_;
+    // 접근성 요약에 넣을 제목 문구다.
+    Text titleText_;
     SharedPtr<Element> highlight_;
-    String summary_;
     String scratch_;
     usize visited_ = 0;
     float scrollY_ = 0;

@@ -3,6 +3,9 @@
 #include "Projects/RecentProjects.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
+#include "Shell/ShellAssetEditing.h"
+#include "Shell/ShellAssetWindows.h"
+#include "Shell/ShellAssetKinds.h"
 #include "Shell/ShellAssets.h"
 #include "Shell/AutosaveRestoreWindow.h"
 #include "Shell/ShellAutosave.h"
@@ -232,7 +235,7 @@ void RememberRecentProject(RecentProjects& recent, StringView descriptor) noexce
 
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
-                 ShellExtensions& extensions, AssetOpenRegistry& openers, MenuRegistry& menus,
+                 ShellExtensions& extensions, AssetKindRegistry& kinds, MenuRegistry& menus,
                  EditorCommands& commands, const ShellCommandSets& shellCommands,
                  EditorNotifications& notifications) noexcept {
     Allocator& allocator = *args.allocator;
@@ -328,10 +331,34 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    if (auto registered = levels.RegisterOpener(openers); !registered) {
-        Log::Error(LogEditorFramework, "The level opener could not be registered ({Error})",
+    if (auto registered = levels.RegisterKind(kinds); !registered) {
+        Log::Error(LogEditorFramework, "The level asset kind could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
         return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 종류 조회의 부모 사슬은 셸 타입 세션으로 걷는다(33장 STD147 — 에셋 재료보다 먼저 뗀다).
+    // 편집기 없는 엔진 형식의 기본 종류도 등록한다(STD148). 실패하면 그 형식들은 일반 아이콘과
+    // 도구 이름으로 보인다(셸은 계속).
+    kinds.SetTypes(&assets.Types());
+    ROCKS_ON_SCOPE_EXIT {
+        kinds.SetTypes(nullptr);
+    };
+    // 셸 에셋 편집 세션이다(33장 STD151 — 레벨 세션의 문서 표를 쓰므로 레벨 재료 뒤에 만들어 먼저
+    // 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
+    ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session());
+    if (auto started = assetEditing.Start(); !started) {
+        Log::Error(LogEditorFramework,
+                   "Asset editing could not start ({Error}); asset windows cannot open",
+                   ErrorCodeName(started.Error()));
+    }
+
+    ShellAssetKinds shellKinds(allocator);
+    if (auto registered = shellKinds.Register(kinds, assets.Types()); !registered) {
+        Log::Error(LogEditorFramework,
+                   "The engine asset kinds could not be registered ({Error}); their assets are "
+                   "shown with the generic icon",
+                   ErrorCodeName(registered.Error()));
     }
 
     // 최근 프로젝트와 다른 프로젝트로 다시 띄우기다(30.4절 8 ST7c). 지금 프로젝트는 절대 기술자
@@ -379,7 +406,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .assets = &assets.Session(),
                                        .assetEvents = &assets.Events(),
                                        .types = &assets.Types(),
-                                       .openers = &openers,
+                                       .kinds = &kinds,
                                        .levels = &levels.Session(),
                                        .menus = &menus,
                                        .commands = &commands,
@@ -392,6 +419,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         assetBrowsing.SetPanelOpener({});
     };
+    // 일반 에셋 창이다(33장 STD150 — 여는 함수가 없는 종류의 대체 여는 쪽). 에셋 편집 세션 뒤에
+    // 만들어 먼저 부순다. 창 집합에는 주 창을 만든 뒤 붙고 집합보다 먼저 뗀다.
+    ShellAssetWindows assetWindows(allocator, assetEditing, extensions, shellCommands.Generic(),
+                                   shellCommands.AssetEditor(), commands.Bindings(), shaper.Value(),
+                                   &assetBrowsing, headless);
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);
@@ -436,6 +468,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         }
 
         autosave = Move(made.Value());
+        if (assetEditing.IsStarted()) {
+            (void)autosave->SetAssetEditing(&assetEditing);
+        }
+
         if (auto started = autosave->Start(DateTime::UtcNow()); !started) {
             Log::Error(LogEditorFramework,
                        "Autosave could not start ({Error}); the editor runs without autosave",
@@ -517,10 +553,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ProjectRebuildWindow* shellRebuild = rebuildWindow.Get();
     ShellAutosave* shellAutosave = autosave.Get();
     AutosaveRestoreWindow* shellRestore = &restoreWindow;
+    ShellAssetWindows* shellAssetWindows = &assetWindows;
     ui::UiWindowSet* shellWindows = &windows;
-    windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
-        [shellProgress, shellRebuild, shellAutosave, shellRestore, shellWindows]() noexcept {
+    windows.SetFrameUpdate(
+        Delegate<void()>::CreateLambda([shellProgress, shellRebuild, shellAutosave, shellRestore,
+                                        shellAssetWindows, shellWindows]() noexcept {
             shellProgress->SyncWindow();
+            shellAssetWindows->Tick();
             if (shellRebuild != nullptr) {
                 shellRebuild->Tick();
             }
@@ -662,6 +701,21 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         projectsWindow.Detach();
     };
+    // 에셋 편집 세션이 시작되지 않았으면 일반 에셋 창은 없다(대체 여는 쪽 없음 — 원인은 앞 Error).
+    if (assetEditing.IsStarted()) {
+        if (auto attached =
+                assetWindows.Attach(windows, *primary.Value(), content.Value().root, kinds);
+            !attached) {
+            Log::Error(LogEditorFramework,
+                       "The asset windows could not be attached ({Error}); assets without an "
+                       "editor cannot open",
+                       ErrorCodeName(attached.Error()));
+        }
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        assetWindows.Detach();
+    };
     // 주 창 입력은 자동 저장의 조작이다(32장 세부 4 — 소비하지 않는다). 주 창 Application이 자동
     // 저장보다 먼저 부서진다.
     if (shellAutosave != nullptr) {
@@ -757,7 +811,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
                                 elementTree, recent, projectSwitch, projectsWindow, args.settings,
-                                autosave.Get(), args.selfTestType, scratchProject, shaper.Value());
+                                autosave.Get(), args.selfTestType, scratchProject, shaper.Value(),
+                                kinds, assetEditing.IsStarted() ? &assetWindows : nullptr);
     }
 
     if (args.snapshot) {
@@ -934,12 +989,12 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::FontsFailed);
     }
 
-    return RunWindows(args, renderer, font, extensions_, openers_, menus_, commands_,
-                      shellCommands_, notifications_);
+    return RunWindows(args, renderer, font, extensions_, kinds_, menus_, commands_, shellCommands_,
+                      notifications_);
 }
 
 EditorFrameworkModule::EditorFrameworkModule() noexcept
-    : extensions_(allocator_), openers_(allocator_), menus_(allocator_), commands_(allocator_),
+    : extensions_(allocator_), kinds_(allocator_), menus_(allocator_), commands_(allocator_),
       shellCommands_(allocator_) {
 }
 

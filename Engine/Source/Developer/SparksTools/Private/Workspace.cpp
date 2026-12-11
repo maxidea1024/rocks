@@ -9,6 +9,7 @@ namespace rocks::sparks::tools::detail {
 namespace {
 
 constexpr StringView SchemaExtension = ".sparkbind.json";
+constexpr StringView DictionaryExtension = ".sparkdict.json";
 
 // 폴더 항목 하나다(열거 결과를 이름 순으로 정렬해 쓴다).
 struct Entry {
@@ -466,12 +467,17 @@ Result<bool> Workspace::Load(platform::FileSystem& files, Span<const StringView>
         }
 
         for (const Entry& entry : entries) {
-            if (entry.directory || !HasExtension(entry.name.View(), SchemaExtension)) {
+            if (entry.directory) {
+                continue;
+            }
+
+            const bool schema = HasExtension(entry.name.View(), SchemaExtension);
+            if (!schema && !HasExtension(entry.name.View(), DictionaryExtension)) {
                 continue;
             }
 
             WorkspaceFile file(*allocator_);
-            file.kind = WorkspaceFileKind::Schema;
+            file.kind = schema ? WorkspaceFileKind::Schema : WorkspaceFileKind::Dictionary;
             if (!Join(folder, entry.name.View(), file.full) ||
                 !Join(display.View(), entry.name.View(), file.path)) {
                 return Result<bool>::Failure(ErrorCode::OutOfMemory);
@@ -540,8 +546,9 @@ Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
         return ids.IsEmpty() ? StringView() : ids[package].text;
     };
 
-    const WorkspaceFileKind order[] = {WorkspaceFileKind::Schema, WorkspaceFileKind::Manifest,
-                                       WorkspaceFileKind::Ids, WorkspaceFileKind::Module};
+    const WorkspaceFileKind order[] = {WorkspaceFileKind::Schema, WorkspaceFileKind::Dictionary,
+                                       WorkspaceFileKind::Manifest, WorkspaceFileKind::Ids,
+                                       WorkspaceFileKind::Module};
     for (const WorkspaceFileKind kind : order) {
         if (kind == WorkspaceFileKind::Module) {
             // 파일이 없던 패키지의 새 ID manifest(ids 확인)다.
@@ -580,6 +587,12 @@ Result<void> Workspace::AddTo(SourceSet& sources, Compilation& compilation,
             switch (kind) {
             case WorkspaceFileKind::Schema:
                 if (auto added = compilation.AddBindingSchema(id.Value()); !added) {
+                    return added;
+                }
+
+                break;
+            case WorkspaceFileKind::Dictionary:
+                if (auto added = compilation.AddLiteralDictionary(id.Value()); !added) {
                     return added;
                 }
 

@@ -9,9 +9,11 @@ namespace rocks::sparks::detail {
 
 namespace {
 
-// Class<T>는 클래스 경로로 저장·복제한다(UE TSubclassOf). mat4·Clock은 숫자 묶음이다.
-constexpr StringView StorablePreludeTypes[] = {"Rotator", "Color", "Transform", "Tag",   "TagSet",
-                                               "Soft",    "Row",   "Clock",     "Class", "mat4"};
+// Class<T>는 클래스 경로로 저장·복제한다(UE TSubclassOf). InputAction은 액션 실효 id로 저장한다
+// (ScriptRuntime 23장 27.13절 g5-D1). mat4·Clock은 숫자 묶음이다.
+constexpr StringView StorablePreludeTypes[] = {"Rotator", "Color",       "Transform", "Tag",
+                                               "TagSet",  "InputAction", "Soft",      "Row",
+                                               "Clock",   "Class",       "mat4"};
 constexpr StringView StorableContainers[] = {"Array", "Map", "Set"};
 
 // 타입별 판정 기억 표의 상태다(타입마다 객체 허용 여부 둘).

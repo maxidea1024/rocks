@@ -1,15 +1,15 @@
-#include <EditorFramework/Shell/AssetOpenRegistry.h>
-#include <EditorFramework/Shell/AssetOpenToken.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/AssetKindToken.h>
 
 namespace rocks::editor {
 
-AssetOpenToken::AssetOpenToken(AssetOpenToken&& other) noexcept
+AssetKindToken::AssetKindToken(AssetKindToken&& other) noexcept
     : registry_(other.registry_), handle_(other.handle_) {
     other.registry_ = nullptr;
     other.handle_ = 0;
 }
 
-AssetOpenToken& AssetOpenToken::operator=(AssetOpenToken&& other) noexcept {
+AssetKindToken& AssetKindToken::operator=(AssetKindToken&& other) noexcept {
     if (this != &other) {
         Reset();
         registry_ = other.registry_;
@@ -21,13 +21,13 @@ AssetOpenToken& AssetOpenToken::operator=(AssetOpenToken&& other) noexcept {
     return *this;
 }
 
-AssetOpenToken::~AssetOpenToken() noexcept {
+AssetKindToken::~AssetKindToken() noexcept {
     Reset();
 }
 
-void AssetOpenToken::Reset() noexcept {
+void AssetKindToken::Reset() noexcept {
     if (registry_ != nullptr) {
-        AssetOpenRegistry* registry = registry_;
+        AssetKindRegistry* registry = registry_;
         registry_ = nullptr;
         registry->Release(handle_);
     }

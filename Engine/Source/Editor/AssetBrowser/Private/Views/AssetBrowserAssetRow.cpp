@@ -1,7 +1,7 @@
 #include "AssetBrowserAssetRow.h"
 
 #include "../AssetBrowserLog.h"
-#include "../Model/AssetTypeIcons.h"
+#include "../Model/AssetBrowserIcons.h"
 #include "AssetBrowserClipboard.h"
 #include "AssetBrowserTexts.h"
 #include "AssetBrowserView.h"
@@ -68,7 +68,8 @@ Result<void> PlaceAssetCell(ui::Element& child, const ui::Geometry& row, Vec2 at
 // 항목 하나의 표시 값이다(폴더 카드 또는 에셋).
 struct RowValues {
     StringView name;
-    StringView typeName;
+    // 에셋 행의 형식 칸이다(폴더 카드는 null).
+    const AssetBrowserType* type = nullptr;
     StringView path;
     ui::VectorImageKey icon;
     ui::ThemeSlot tint = ui::ThemeSlot::Foreground;
@@ -85,7 +86,7 @@ bool FindRowValues(const AssetBrowserView& view, uint64 key, RowValues& out) noe
     if (entry.folder) {
         const AssetBrowserFolder& folder = *model.Folder(entry.index);
         out = {.name = view.FolderLabel(entry.index),
-               .typeName = {},
+               .type = nullptr,
                .path = folder.path.View(),
                .icon = AssetFolderIcon,
                .tint = AssetFolderTint,
@@ -96,10 +97,10 @@ bool FindRowValues(const AssetBrowserView& view, uint64 key, RowValues& out) noe
     const AssetBrowserItem& item = model.ItemAt(entry.index);
     const AssetBrowserType& type = model.Type(item.type);
     out = {.name = item.Name(),
-           .typeName = type.name.View(),
+           .type = &type,
            .path = model.Folder(item.folder)->path.View(),
-           .icon = type.icon->icon,
-           .tint = type.icon->tint,
+           .icon = type.icon,
+           .tint = type.tint,
            .folder = false};
     return true;
 }
@@ -218,7 +219,7 @@ Result<void> AssetBrowserAssetRow::Bind(ui::TableItem item) noexcept {
     if (bound) {
         const ui::FontStyle& font = tile ? TileTypeFont : NormalFont;
         bound = values.folder ? type_->BindText(AssetBrowserFolderTypeText, shaper, font)
-                              : type_->BindText(view_.TypeText(values.typeName), shaper, font);
+                              : type_->BindText(view_.TypeText(*values.type), shaper, font);
     }
 
     if (bound && mode_ == AssetBrowserViewMode::List) {
@@ -320,7 +321,7 @@ Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserView& view,
         if (column == AssetBrowserNameColumn) {
             padding += ListIconSize.x + AssetCellGap;
         } else if (column == AssetBrowserTypeColumn) {
-            text = values.folder ? view.FolderTypeName() : view.TypeLabel(values.typeName);
+            text = values.folder ? view.FolderTypeName() : view.TypeLabel(*values.type);
         } else {
             text = values.path;
         }

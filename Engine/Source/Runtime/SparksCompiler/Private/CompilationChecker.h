@@ -31,6 +31,7 @@ private:
 
     // ---- 패키지(CheckPackages.cpp) ----
     void ReadSchemas() noexcept;
+    void ReadDictionaries() noexcept;
     void CheckSchemaDuplicates() noexcept;
     void ReadManifests() noexcept;
     void CheckPackageNames() noexcept;

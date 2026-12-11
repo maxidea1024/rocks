@@ -335,12 +335,24 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
                        : MissingNode;
         }
 
-        auto found = archetype.FindNode(path, guid);
-        if (!found || archetype.NodeInfo()[found.Value()].kind != PrefabNodeKind::Object) {
-            return MissingNode;
+        // 펼치기는 묶음의 추가 노드를 부모 경로와 상관없이 그 묶음의 주 경로에 낸다(중첩 노드
+        // 아래 추가 노드가 Apply·Make variant로 원형에 들어가면 부모보다 짧은 경로다 —
+        // Docs/Design/Prefab/21-Pf7dMakeVariant.ko.md 16.30.6절). 그래서 부모 경로와 그
+        // 접두를 깊은 것부터 본다. Outer·타입은 적용이 staged 객체로 대조한다(어긋나면 고아).
+        for (usize length = path.Size() + 1; length-- > 0;) {
+            auto found = archetype.FindNode(Span<const Guid>(path.Data(), length), guid);
+            if (!found) {
+                continue;
+            }
+
+            if (archetype.NodeInfo()[found.Value()].kind != PrefabNodeKind::Object) {
+                return MissingNode;
+            }
+
+            return out.layerStarts[layer] + found.Value();
         }
 
-        return out.layerStarts[layer] + found.Value();
+        return MissingNode;
     };
 
     // 추가 노드 타입과 모양(13.6.3절): 부모 0인 Object는 이름 없는 Actor(추가 루트), 부모가 있는

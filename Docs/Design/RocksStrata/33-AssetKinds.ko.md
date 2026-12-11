@@ -2,7 +2,7 @@
 
 ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주·열기·만들기를 한 곳에 등록하고(종류 등록부), 그 위에 형식별 문맥 메뉴, 일반 에셋 편집 창, 새 폴더·새 에셋, 재사용 에셋 선택기, 참조 보기를 얹는다. 24장 STD62의 `AssetOpenRegistry`(여는 함수만)와 22장의 AssetBrowser 안 아이콘 표(`AssetTypeIcons`)를 대체한다.
 
-상태: 설계(개정 1). 구현 전이다.
+상태: 개정 3(2026-12-12 — ST8d1 끝, ST8d2 세부 33.10절). ST8d2부터 남았다.
 
 ### 33.1 확인한 사실
 
@@ -34,8 +34,8 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | STD147 | **조회는 부모 사슬이다.** `Find(type)`은 타입에서 base로 올라가며 처음 등록된 종류다. 등록부는 셸 `TypeRegistry`를 쥔다(없으면 정확히 같은 타입만 — 시험용). 찾지 못하면 null이고, 부르는 쪽이 일반 아이콘·도구 이름을 쓴다 | UE `GetAssetDefinitionForClass`와 같다. 파생 형식이 부모의 아이콘·메뉴를 물려받는다 |
 | STD148 | **편집기 없는 엔진 형식은 셸이 기본 종류로 등록한다**(`ShellAssetKinds` — EditorFramework private `Shell/`, 지금의 아이콘 표를 옮김). 표시 이름은 `Loc("AssetKind.<도구 이름>", "<UE식 이름>")`("Static Mesh", "Material Instance" 등). 편집기 모듈(ST12)이 생기면 그 형식을 표에서 빼고 자기 모듈에서 등록한다(같은 타입 두 등록은 AlreadyExists — 조용한 덮어쓰기 없음) | 한 형식의 정의는 한 곳이어야 한다. 편집기 전에도 이름·아이콘은 필요하다 |
 | STD149 | **범주는 고정 bit 집합 `AssetCategory`다**: Basic·Animation·Material·Texture·Audio·Physics·UI·Input·Gameplay·Misc. Filters 메뉴는 범주별 하위 메뉴로 등록된 종류 전부를 보인다(색인에 없는 형식도 — UE와 같다). 범주 표시 이름은 Loc | UE `EAssetCategoryPaths` 대응. 범주 경로 문자열(UE 하위 범주)은 쓰는 곳이 생기면 넓힌다 |
-| STD150 | **여는 함수가 없는 종류는 일반 에셋 창으로 연다.** Inspector 모듈이 등록부에 대체 여는 쪽(`SetFallbackOpener` — 하나, 두 번은 AlreadyExists)을 건다. 창은 비모달 보조 창 "<에셋 이름>"(UiWindowSet 보조 창 — ProjectsWindow와 같은 방식)이고 대표 객체의 Inspector 하나다. 같은 에셋은 같은 창을 앞으로 가져온다. 대체도 없으면 `Open`은 NotFound다 | UE `FSimpleAssetEditor`. 편집기 없는 형식(InputAction·PhysicalMaterial 등)도 고칠 수 있다 |
-| STD151 | **셸이 에셋 편집 세션을 쥔다**(`ShellAssetEditing` — `AssetEditing` 소유자, 레벨 세션과 같은 에셋 세션을 쓴다). 일반 에셋 창의 편집·undo·저장·자동 저장 참여는 이 세션으로 간다. 저장은 File › Save All·창의 Save 단추다 | 32장이 남긴 빈자리(에셋 편집 소유자)다. 편집기 모듈도 같은 세션을 쓴다 |
+| STD150 | **여는 함수가 없는 종류는 일반 에셋 창으로 연다**(개정 3). 셸이 창(`ShellAssetWindows` — 비모달 보조 창, 에셋마다 하나)을 쥐고 등록부의 대체 여는 쪽이 된다(`SetFallbackOpener` — 하나, 두 번은 AlreadyExists). 창 내용은 Inspector 모듈이 등록한 에셋 세부 공장(`ShellExtensions::RegisterAssetDetails`)이 만든다. 공장이 없으면 `Open`은 NotFound다. 같은 에셋은 같은 창을 앞으로 가져온다 | UE `FSimpleAssetEditor`는 UnrealEd(셸)에 있고 PropertyEditor 모듈의 Details 창을 쓴다. Inspector가 EditorFramework에 의존하므로 셸이 창을, Inspector가 내용을 맡는다 |
+| STD151 | **셸이 에셋 편집 세션을 쥔다**(`ShellAssetEditing` — `AssetEditing` 소유자, 개정 3). 에셋 세션 집합과 레벨 세션의 문서 표(`EditorLevelSession::Documents()`)를 쓴다 — 레벨 세션의 `EditCommands`가 에셋 문서도 쓴다. 자동 저장 참여자로 건다. 창은 닫아도 패키지를 열린 채(dirty 그대로) 둔다(UE 에셋 편집기와 같다). 나가기·프로젝트 바꾸기는 dirty 에셋 패키지를 묻는다(Save Content — UE `FEditorFileUtils::SaveDirtyPackages`) | 32장이 남긴 빈자리(에셋 편집 소유자)다. 편집기 모듈도 같은 세션을 쓴다 |
 | STD152 | **형식별 문맥 메뉴는 "AssetBrowser.AssetContextMenu.<도구 이름>"이다.** 등록부가 종류를 등록할 때 그 메뉴를 부모 사슬(부모 종류 메뉴, 끝은 "AssetBrowser.ItemContextMenu")로 등록한다. 항목 메뉴는 고른 에셋들의 가장 가까운 공통 종류 메뉴를 채운다(섞이면 기본 메뉴). 공통 항목에 Copy Reference(`<도구 이름>'<논리 경로>'`)와 Reference Viewer...(Shift+Alt+R)를 더한다 | UE `RegisterMenuHierarchy`와 같다. 형식 모듈이 자기 메뉴에만 더한다 |
 | STD153 | **빈 폴더는 색인의 경로 목록이 안다.** `AssetIndex`가 검색 때 Content 아래 폴더를 기록하고(`Folders` — 패키지 없는 폴더 포함), `AddFolder`가 디스크에 만들고 기록한다. Add 단추·빈 자리 메뉴가 New Folder와 만들 수 있는 종류(범주별 하위 메뉴)를 보인다. 새 에셋은 임시 항목 + 이름 편집, 확정하면 종류의 만드는 함수다(New Level을 이 길로 옮긴다) | UE `AddPath`·`BeginCreateDeferredItem`과 같다. 폴더를 AssetBrowser가 따로 훑으면 색인과 어긋난다 |
 | STD154 | **에셋 선택기 `AssetPicker`는 AssetBrowser 모듈의 Element다.** 설정 `AssetPickerConfig`: 허용 타입 목록(부모 사슬로 맞춤), 고르기 방식(한 개·여러 개), 처음 보기(목록·타일 — 기본 타일), 검색 글, 고름·두 번 누름 delegate, 빈 고름 허용(기본 거짓). Inspector는 `ShellAssetBrowsing::OpenAssetPicker`로만 연다(공급자 AssetBrowser) | UE `FAssetPickerConfig` 기본값과 같다. Inspector가 AssetBrowser에 의존하지 않는다 |
@@ -97,8 +97,8 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
-| ST8d1 | `AssetKindRegistry`·`AssetCategory`·`ShellAssetKinds`, `AssetOpenRegistry` 제거, AssetBrowser 형식 칸·Filters 범주 메뉴 | EditorTests, AssetBrowser CheckSelf, Strata self-test |
-| ST8d2 | `ShellAssetEditing`, Inspector `AssetPropertiesWindow`·대체 여는 쪽 | EditorTests, self-test 캡처 |
+| ST8d1 | `AssetKindRegistry`·`AssetCategory`·`ShellAssetKinds`, `AssetOpenRegistry` 제거, AssetBrowser 형식 칸·Filters 범주 메뉴 — 끝 | EditorTests, AssetBrowser CheckSelf, Strata self-test |
+| ST8d2 | 세부는 33.10절 단계 ST8d2a–ST8d2c | EditorTests, self-test 캡처 |
 | ST8d3 | 형식별 문맥 메뉴 사슬, Copy Reference, Reference Viewer 명령 자리 | EditorTests, CheckSelf |
 | ST8d4 | `AssetIndex` 폴더, New Folder, Add 단추·메뉴, 새 에셋 임시 항목(New Level 이전) | AssetDatabase 시험, CheckSelf |
 | ST8d5 | `AssetPicker`, `ShellAssetBrowsing::OpenAssetPicker`, Inspector 에셋 칸 메뉴, Open Level 선택기 | 시험, self-test 캡처 |
@@ -109,3 +109,46 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 개정 | 날짜 | 내용 |
 |---|---|---|
 | 1 | 2026-12-12 | 설계: UE AssetDefinition·AssetContextMenu·AssetPicker·SPropertyMenuAssetPicker·Reference Viewer 확인 사실, STD146–STD156, 구조·세부·시험·한계, 단계 ST8d1–ST8d6 |
+| 2 | 2026-12-12 | ST8d1 구현 기록(33.9절). 만드는 함수·대체 여는 쪽·메뉴 이름은 쓰는 단계(ST8d2·ST8d3·ST8d4)에서 더한다 |
+| 3 | 2026-12-12 | ST8d2 세부(33.10절): 창은 셸이, 내용은 Inspector 공장이(STD150 개정), 에셋 편집 세션은 레벨 세션 문서 표를 쓰고 창을 닫아도 패키지는 dirty로 남는다, 나가기 Save Content 물음(STD151 개정). 단계 ST8d2a–ST8d2c |
+| 4 | 2026-12-12 | ST8d2b 세부(33.10절 3·4·8): 공장은 내용과 놓기 함수(`AssetDetailsContent`)를 돌려준다, 셸 명령 셋 `Strata.AssetEditor`(Save Ctrl+S — UE FAssetEditorCommonCommands), 대체 여는 쪽은 종류가 있는 형식만 |
+
+### 33.9 구현 기록
+
+- **ST8d1**(2026-12-12):
+  - EditorFramework 공개 `Shell/`: `AssetCategory`(bit enum, `AssetCategoryAt`·`AssetCategoryText` — 현지화 키 `AssetCategory.<이름>`), `AssetKindDesc`(`AssetOpener` 포함), `AssetKindToken`, `AssetKindRegistry`(`Register`·`Find`(부모 사슬 — 상한 64단계)·`FindExact`·`CanOpen`·`Open`·`Count`·`At`·`Revision`·`SetTypes`). `AssetCreator`·`SetFallbackOpener`·`MenuName`은 아직 없다(33.3절 — 쓰는 단계에서 더한다).
+  - `AssetOpenRegistry`·`AssetOpenToken`을 지웠다. `EditorShell::AssetKinds()`, `PanelContext::kinds`·`PanelServices::kinds`로 바꿨다(다른 세션에 알림).
+  - 셸: `ShellLevels::RegisterKind`(LevelAsset — "Level", Basic, 열기), `ShellAssetKinds`(기본 표 29줄, 표시 이름 키 `AssetKind.<도구 이름>`). `RunWindows`가 타입 세션을 연 뒤 `SetTypes`와 표 등록을 한다. 셸 타입 세션(`AssetTypeModules`)에 모듈이 없는 형식(지금 InputAction·InputContext·WidgetAsset)은 빠지고 Info 한 줄로 남는다(그 에셋은 색인에서도 Unknown이다 — 타입 세션에 모듈을 더하는 것은 에셋 시스템 쪽 일이다).
+  - AssetBrowser: 아이콘 표(`AssetTypeIcons.cpp`)를 지우고 `AssetBrowserIcons.h`(폴더·일반 아이콘)만 남겼다. `AssetBrowserType`은 도구 이름(필터 키), 표시 이름 Text, 푼 label(정렬·열 폭), 아이콘·색·범주·`hasKind`를 쥔다. 모델 `Rebuild(session, types, kinds)`가 종류 등록부 Revision이 바뀌면 칸을 다시 맞추고 모든 종류의 칸을 만든다. label은 보기가 건 `AssetBrowserLabelResolver`(`ResolveDisplayText`)로 풀고 언어가 바뀌면 `ResolveTypeLabels`가 다시 푼다. Type 정렬은 label 순이다.
+  - Filters 메뉴는 범주 하위 메뉴(보이는 형식이 있는 범주만, 표시 이름 순)와 맨 끝 Unknown 항목이다.
+  - 시험: `AssetKindRegistry_*` 4(부모 사슬은 Texture 모듈 타입 — Texture ← Texture2D·TextureCube), `ShellAssetKinds_*` 2, `AssetBrowserModel_TypesAndEngine`에 종류 경우. AssetBrowser self-check `CheckKinds`: 모든 종류의 칸, 종류 있는 에셋 폴더 목록 캡처(`AssetBrowserKinds.ppm` — 형식 칸 "Material"), Filters 메뉴 캡처(`AssetBrowserFilters.ppm` — 범주 일곱). 캡처를 직접 확인했다.
+
+### 33.10 ST8d2 세부(일반 에셋 창)
+
+1. **확인한 사실**(UE 5.8):
+   - `UAssetDefinitionDefault::OpenAssets`(`Source/Editor/UnrealEd/Private/AssetDefinitionDefault.cpp` 20행)가 `FSimpleAssetEditor::CreateEditor(EToolkitMode::Standalone, ...)`을 연다. 창은 대상 객체의 Details 하나다.
+   - 에셋 편집기 창을 닫아도 패키지는 메모리에 dirty로 남는다(닫기 물음 없음). 나가기는 `FEditorFileUtils::SaveDirtyPackages`(`Source/Editor/UnrealEd/Public/FileHelpers.h` 401행)가 dirty 패키지 목록 대화상자("Save Content" — 고르기 칸, Save Selected·Don't Save·Cancel)를 연다.
+2. **`ShellAssetEditing`**(EditorFramework private `Shell/`):
+   - `AssetEditing(allocator, assets.Session().Packages(), levels.Session().Documents())`를 쥐고 레벨 재료 다음에 `Start`한다. 시작 실패는 Error와 에셋 편집 없음(대체 여는 쪽을 등록하지 않는다)이다.
+   - `Open(AssetId) → Result<AssetDocument*>`: 패키지가 열리지 않았으면 집합 `Open(id)` 뒤 `OpenDocument`. 레벨 패키지는 InvalidArgument(레벨은 ShellLevels 몫).
+   - `Save(AssetId)`: 세션 `BeginWrite` 구간에서 `AssetEditing::Save`. `CloseDocument(AssetDocument&)`: 창이 닫힐 때 문서만 닫는다.
+   - `DirtyPackages(out)`: 레벨 밖 dirty 패키지(나가기 물음).
+   - 자동 저장: `ShellAutosave`가 `editing.Autosave()`를 참여자로 더 건다.
+3. **에셋 세부 공장**(`ShellExtensions::RegisterAssetDetails(AssetDetailsExtension&&)` — 하나, 두 번은 AlreadyExists, 토큰은 `ShellExtensionToken`): `AssetDetailsArgs { Allocator* allocator; EditDocument* document; EditCommands* commands; ObjectHandle object; EditorAssetSession* assets; ShellAssetBrowsing* browsing; SharedPtr<ui::TextShaper> shaper; }` → `Result<AssetDetailsContent>`. `AssetDetailsContent { SharedPtr<ui::Element> element; Delegate<void()> release; }` — 셸은 문서를 닫기 전에(창 닫기·패키지 닫기·셸 끝) `release`를 부르고, 내용은 그 뒤 문서·명령·객체를 쓰지 않는다(문서 구독을 푼다). 창이 내용 Element를 쥐므로 문서보다 오래 살 수 있어서다. `ShellExtensions::MakeAssetDetails(args)`는 등록 중계다(없으면 NotFound). Inspector 모듈이 `InspectorView`(보기 ID `AssetDetails`, 보기 상태는 모듈이 쥔 것 하나 — 창마다 따로 두지 않는다, 잠금 없음)로 만들고 `release`는 빈 대상 `SetTargets({})`다.
+4. **`ShellAssetWindows`**(EditorFramework private `Shell/`):
+   - 대체 여는 쪽: 같은 에셋 창이 있으면 `ShowAndActivate`. 없으면 `ShellAssetEditing::Open` → 공장 → `UiWindowSet::Add`(owner 주 창, 480×640, 최소화 가능·최대화 가능 — 편집 창이다).
+   - 창 제목은 에셋 이름이고 dirty면 "*"를 붙인다(프레임마다 바뀔 때만).
+   - 창 명령: Undo·Redo(Generic — 레벨 세션 `EditCommands::Undo`·`Redo`에 그 에셋 문서 header, 가능 여부는 문서 기록부), Save(새 셸 명령 셋 `Strata.AssetEditor` — 그 에셋 저장). 저장 실패는 오류 대화상자다. 창마다 명령 목록을 만들어 그 창의 Application에 건다.
+   - 창 닫기: 문서를 닫고(`CloseDocument`) 패키지는 둔다. 패키지가 닫히거나 지워지면(`AssetEditingListener::OnDocumentClosing`) 창을 닫는다.
+5. **나가기 물음**: 주 창 close guard가 레벨 물음 다음에 dirty 에셋 패키지를 묻는다. 대화상자 "Save Content"(행마다 고르기 칸·경로, 기본 켬, Save Selected·Don't Save·Cancel). Save Selected 실패는 오류 대화상자와 나가기 취소다. 프로젝트 바꾸기(ShellProjectSwitch)도 같은 물음을 거친다.
+6. **self-test**: 엔진 머티리얼(종류는 있고 여는 함수 없음)을 대체 여는 쪽으로 열어 창·제목·Inspector 행을 보고 캡처한다(`AssetProperties.ppm`). 같은 에셋을 다시 열면 같은 창이다. 창을 닫으면 문서가 닫히고 패키지는 남는다. 나가기 물음은 시험 프로젝트의 새 에셋으로 보기 행을 만들어 캡처한다(`SaveContent.ppm`).
+7. **단계**:
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| ST8d2a | 완료 — `ShellAssetEditing`(열기·저장·문서 닫기·dirty 목록·자동 저장 참여, `ShellAutosave::SetAssetEditing`, RunWindows가 레벨 재료 뒤에 만든다) | EditorTests `ShellAssetEditing_OpenSaveClose` |
+| ST8d2b | 완료 — `AssetKindRegistry::SetFallbackOpener`, `ShellExtensions::RegisterAssetDetails`·`MakeAssetDetails`(`AssetDetailsContent`·`AssetDetailsListener`), Inspector 공장(보기 ID `AssetDetails`), 셸 명령 셋 `Strata.AssetEditor`, `ShellAssetWindows`(창·제목·Undo·Redo·Save, 제목은 색인 경로 먼저) | EditorTests `AssetKindRegistry_FallbackOpensKindsWithoutOpener`·`ShellExtensions_AssetDetailsFactory`, self-test `AssetProperties.ppm`(직접 확인) |
+| ST8d2c | 나가기·프로젝트 바꾸기 Save Content 물음 | EditorTests, self-test 캡처 |
+
+8. **명령 셋 `Strata.AssetEditor`**: 셸이 셋째 명령 셋으로 등록한다(단축키 표 범주 "Asset Editor" — UE `FAssetEditorCommonCommands` 문맥 `AssetEditor`, `Source/Editor/UnrealEd/Private/Toolkits/AssetEditorCommonCommands.cpp` 14행 SaveAsset "Save" Ctrl+S). Generic·MainFrame과 관계(부모)가 없어 Save Current Level의 Ctrl+S와 충돌 검사에 걸리지 않는다(창이 다르다). 명령 ID는 `AssetEditorSaveCommand`(`GenericCommandIds.h`), 셋 이름 `AssetEditorCommandSetName`이다.
+9. **대체 여는 쪽**: `AssetKindRegistry::SetFallbackOpener(AssetOpener&&, ModuleLease) → Result<AssetKindToken>`(빈 함수 InvalidArgument, 이미 있음 AlreadyExists). `CanOpen`·`Open`은 찾은 종류에 여는 함수가 없으면 대체 여는 쪽을 쓴다. 종류가 없는 형식(Unknown)은 그대로 NotFound다(무엇인지 모르는 형식을 창으로 열지 않는다). 걸기·놓기마다 `Revision`이 오른다.

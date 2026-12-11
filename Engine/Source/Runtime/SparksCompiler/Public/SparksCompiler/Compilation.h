@@ -10,6 +10,7 @@
 #include <Core/Text/StringView.h>
 #include <SparksCompiler/BindingSchema.h>
 #include <SparksCompiler/Diagnostic.h>
+#include <SparksCompiler/LiteralDictionary.h>
 #include <SparksCompiler/PackageManifest.h>
 #include <SparksCompiler/Source.h>
 #include <SparksVm/Bytecode.h>
@@ -104,6 +105,11 @@ public:
     // 엔진 binding schema 파일 하나를 더한다. 실패: Check 뒤면 InvalidArgument, 할당 실패.
     Result<void> AddBindingSchema(SourceId id) noexcept;
 
+    // 리터럴 사전 파일(`*.sparkdict.json` — ScriptRuntime 24장 28.2절 h-D2) 하나를 더한다. 같은
+    // 종류의 절은 파일 하나만 둔다(두 번째 파일의 그 절은 S1121이고 쓰지 않는다). 실패: Check
+    // 뒤면 InvalidArgument, 할당 실패.
+    Result<void> AddLiteralDictionary(SourceId id) noexcept;
+
     // 소스 패키지 하나(manifest 파일)를 더하고 패키지 번호를 돌려준다. 실패: Check 뒤면
     // InvalidArgument, 할당 실패.
     Result<uint32> AddPackage(SourceId manifest) noexcept;
@@ -135,6 +141,10 @@ public:
     // schema 파일을 형식 오류 없이 읽었는지다.
     bool SchemaIsValid(uint32 schema) const noexcept;
     const BindingSchema& Schema(uint32 schema) const noexcept;
+
+    // kind를 대조할 사전이다(그 절이 있는 형식 오류 없는 첫 파일). 없으면 nullptr — 그 종류는
+    // 컴파일 때 대조하지 않는다(링크가 관문 — h-D1).
+    const LiteralDictionary* DictionaryFor(LiteralKind kind) const noexcept;
 
     uint32 PackageCount() const noexcept {
         return static_cast<uint32>(packages_.Size());
@@ -341,6 +351,12 @@ private:
         uint32 length = 0;
     };
 
+    struct DictionaryEntry {
+        LiteralDictionary dictionary;
+        SourceId source;
+        bool valid = false;
+    };
+
     struct SchemaEntry {
         BindingSchema schema;
         SourceId source;
@@ -394,6 +410,11 @@ private:
     const SourceSet* sources_;
     Array<char> text_;
     Array<SchemaEntry> schemas_;
+    Array<DictionaryEntry> dictionaries_;
+    // 종류마다 대조할 사전 번호다(NoDictionary면 없음 — Check가 정한다).
+    static constexpr uint32 NoDictionary = NumericLimits<uint32>::Max();
+    uint32 dictionaryFor_[static_cast<usize>(LiteralKind::Count)] = {NoDictionary, NoDictionary,
+                                                                     NoDictionary};
     Array<PackageEntry> packages_;
     Array<ModuleEntry> modules_;
     Array<SyntaxTree> trees_; // modules_와 같은 번호

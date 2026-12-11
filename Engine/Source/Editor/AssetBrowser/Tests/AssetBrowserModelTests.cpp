@@ -4,6 +4,7 @@
 #include <AssetTestFixtures/ValueAssets.generated.h>
 #include <AssetTestFixtures/ValueAssets.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <TestSupport/Test.h>
 
 #include <initializer_list>
@@ -14,7 +15,8 @@
 // 공간(폴더·에셋 — 0·All 아님·서로 다름·역조회), 폴더 목록(하위 폴더 먼저 + 바로 아래 에셋), 검색
 // (대소문자 무시·아래 전부·에셋만), 형식 필터(이름 OR), 정렬(Name 내림은 묶음마다 역순·Path),
 // Show Engine Content, 조상·경로, 모르는 번호 거부, 형식 등록부 이름·Type 정렬·같은 이름 2차
-// 키·필터 모드 엔진 숨김, revision 뒤 다시 만들기(키 유지·사라진 폴더).
+// 키·필터 모드 엔진 숨김, 종류 등록부(표시 이름·아이콘·범주, 표시 이름 Type 정렬, 색인에 없는 종류
+// 형식 칸, 놓은 뒤 되돌림 — 33장 ST8d1), revision 뒤 다시 만들기(키 유지·사라진 폴더).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -251,8 +253,9 @@ TEST(AssetBrowserModel_TypesAndEngine) {
     REQUIRE(model.TypeCount() == 2);
     for (uint32 at = 0; at < 2; ++at) {
         const AssetBrowserType& type = model.Type(at);
-        CHECK(type.name.View() != UnknownAssetTypeName && !type.name.IsEmpty() &&
-              type.icon == &editor::UnknownAssetTypeIcon && type.count == 2);
+        CHECK(type.name.View() != UnknownAssetTypeName && !type.name.IsEmpty() && !type.hasKind &&
+              type.icon == editor::UnknownAssetTypeIcon && type.label.View() == type.name.View() &&
+              type.count == 2);
         CHECK(type.id == GeneratedType<EditableAsset>::Id() ||
               type.id == GeneratedType<SimpleAsset>::Id());
     }
@@ -294,6 +297,50 @@ TEST(AssetBrowserModel_TypesAndEngine) {
     REQUIRE(model.Collect(
         {.folder = folderA, .sort = AssetBrowserSortColumn::Type, .ascending = false}, shown));
     CHECK(shown.Size() == 2 && shown[1] == first);
+
+    // 종류 등록부: 종류가 있는 형식은 표시 이름·아이콘·범주를 쓰고 Type 정렬도 표시 이름 순이다.
+    // 색인에 없는 종류 형식도 칸이 생긴다(count 0 — Filters 메뉴용).
+    editor::AssetKindRegistry kinds(env.allocator, &env.types);
+    auto editableKind =
+        kinds.Register({.type = GeneratedType<EditableAsset>::Id(),
+                        .displayName = Text::FromValue("Zz Editable"),
+                        .icon = ui::VectorImageKey::FromPath("AssetBrowser/DataAsset"),
+                        .tint = ui::ThemeSlot::AccentYellow,
+                        .categories = editor::AssetCategoryBit(editor::AssetCategory::Input),
+                        .open = {},
+                        .lease = {}});
+    auto valueKind = kinds.Register({.type = GeneratedType<asset_fixture::ValueAsset>::Id(),
+                                     .displayName = Text::FromValue("Value"),
+                                     .icon = {},
+                                     .tint = ui::ThemeSlot::Foreground,
+                                     .categories = 0,
+                                     .open = {},
+                                     .lease = {}});
+    REQUIRE(editableKind);
+    REQUIRE(valueKind);
+    REQUIRE(model.Rebuild(scene.session, &env.types, &kinds));
+    REQUIRE(model.TypeCount() == 3);
+    const AssetBrowserType& editableType = model.Type(editable);
+    CHECK(editableType.hasKind && editableType.label.View() == "Zz Editable" &&
+          editableType.icon == ui::VectorImageKey::FromPath("AssetBrowser/DataAsset") &&
+          editableType.tint == ui::ThemeSlot::AccentYellow &&
+          editableType.categories == editor::AssetCategoryBit(editor::AssetCategory::Input) &&
+          editableType.name.View() == editableName[0] && editableType.count == 2);
+    const AssetBrowserType& valueType = model.Type(2);
+    CHECK(valueType.id == GeneratedType<asset_fixture::ValueAsset>::Id() && valueType.hasKind &&
+          valueType.count == 0 && valueType.label.View() == "Value" &&
+          valueType.categories == editor::AssetCategoryBit(editor::AssetCategory::Misc) &&
+          valueType.icon == editor::UnknownAssetTypeIcon);
+    CHECK(!model.Type(1 - editable).hasKind);
+    REQUIRE(model.Collect({.folder = folderA, .sort = AssetBrowserSortColumn::Type}, shown));
+    REQUIRE(shown.Size() == 2);
+    CHECK(shown[1] == first);
+
+    // 종류를 놓으면 다음 Rebuild가 도구 이름과 일반 아이콘으로 되돌린다.
+    editableKind.Value().Reset();
+    REQUIRE(model.Rebuild(scene.session, &env.types, &kinds));
+    CHECK(!model.Type(editable).hasKind && model.Type(editable).label.View() == editableName[0]);
+    valueKind.Value().Reset();
 }
 
 TEST(AssetBrowserModel_RebuildKeepsKeys) {

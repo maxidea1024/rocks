@@ -13,6 +13,7 @@
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Controls/TextCommitReason.h>
 #include <UiFramework/Lists/ColumnSortMode.h>
+#include <UiFramework/Menus/MenuAction.h>
 
 namespace rocks {
 
@@ -50,7 +51,7 @@ class AssetBrowserDialogPrompter;
 class AssetBrowserFolderSource;
 class AssetBrowserImportDialog;
 class AssetBrowserScrollPanel;
-class AssetOpenRegistry;
+class AssetKindRegistry;
 class EditorAssetSession;
 class EditorCommands;
 class MenuRegistry;
@@ -100,10 +101,11 @@ public:
                      TypeRegistry* types, SharedPtr<ui::TextShaper> shaper) noexcept;
     ~AssetBrowserView() noexcept override;
 
-    // 에셋 두 번 누르기가 쓰는 여는 쪽 등록부다(24.5절 세부 9 — 셸 PanelContext::openers, 이
-    // 부품보다 오래 산다). null이면 에셋 두 번 누르기가 Info만 남긴다.
-    void SetOpeners(AssetOpenRegistry* openers) noexcept {
-        openers_ = openers;
+    // 형식 이름·아이콘·범주와 에셋 두 번 누르기가 쓰는 종류 등록부다(33장 STD146 — 셸
+    // PanelContext::kinds, 이 부품보다 오래 산다). null이면 도구 이름과 일반 아이콘이고 에셋 두 번
+    // 누르기가 Info만 남긴다. 다음 Rebuild부터 반영한다.
+    void SetKinds(AssetKindRegistry* kinds) noexcept {
+        kinds_ = kinds;
     }
 
     // 문맥 메뉴를 채울 메뉴 등록부다(셸 PanelContext::menus — 이 부품보다 오래 산다). null이면 문맥
@@ -185,10 +187,10 @@ public:
     // FolderText를 지금 문맥으로 푼 글자다(경로 막대·폴더 카드·열 폭 재기 — 글자를 받는 부품).
     StringView FolderLabel(uint32 folder) const noexcept;
 
-    // 형식 이름의 표시 문구다(풀지 못한 형식 UnknownAssetTypeName은 현지화 "Unknown", 그 밖은 형식
-    // 도구 이름 값). TypeLabel은 지금 문맥으로 푼 글자다(열 폭 재기).
-    Text TypeText(StringView typeName) const noexcept;
-    StringView TypeLabel(StringView typeName) const noexcept;
+    // 형식 칸의 표시 문구다(종류 표시 이름, 종류가 없으면 도구 이름 값, 풀지 못한 형식은 현지화
+    // "Unknown" — 33장 STD148). TypeLabel은 지금 문맥으로 푼 글자다(열 폭 재기).
+    Text TypeText(const AssetBrowserType& type) const noexcept;
+    StringView TypeLabel(const AssetBrowserType& type) const noexcept;
 
     // 지금 폴더 번호다(가상 뿌리 All이면 AssetBrowserNoFolder).
     uint32 CurrentFolder() const noexcept;
@@ -320,6 +322,8 @@ private:
     // self-test New Level 검사다(24.5절 세부 9 — self-test 프로젝트의 /Game을 바꾼다): 켜짐,
     // 만들기· 이름 편집 표지, 레벨 형식 여는 쪽, undo.
     bool CheckNewLevel() noexcept;
+    // 종류 등록부 검사다(33장 33.5절 — 형식 칸·Filters 범주 메뉴, 캡처).
+    bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
 
     Result<void> BuildToolbar() noexcept;
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
@@ -349,6 +353,13 @@ private:
     Result<SharedPtr<ui::Button>> MakeIconButton(ui::VectorImageKey icon) noexcept;
     Result<SharedPtr<ui::MenuAnchor>> MakeTextMenu(const Text& label) noexcept;
     Result<SharedPtr<ui::Element>> MakeFiltersMenu() noexcept;
+    // 형식 칸이 Filters 메뉴에 보이는지다(종류가 있거나 색인에 있거나 켜 둔 형식 — 33장 STD149).
+    bool IsFilterListed(const AssetBrowserType& type) const noexcept;
+    // category 범주 하위 메뉴를 채운다(그 범주의 보이는 형식, 표시 이름 순).
+    Result<void> FillCategoryFilters(ui::MenuBuilder& menu, uint32 category) noexcept;
+    // 형식 필터 하나를 켜고 끄는 메뉴 동작이다(name은 형식 칸 문자열 — 칸 캐시가 메뉴보다 오래
+    // 산다).
+    ui::MenuAction TypeFilterAction(StringView name) noexcept;
     Result<SharedPtr<ui::Element>> MakeSettingsMenu() noexcept;
     // 모델을 다시 만들고 키로 지금 폴더·이력·선택·스크롤을 되찾는다(22.5절 ST8a4 10).
     void Rebuild() noexcept;
@@ -372,14 +383,13 @@ private:
     EditorAssetSession& session_;
     ShellAssetEvents& events_;
     TypeRegistry* types_ = nullptr;
-    AssetOpenRegistry* openers_ = nullptr;
+    AssetKindRegistry* kinds_ = nullptr;
     ShellAssetBrowsing* browsing_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(ResolveLabels — 붙은 창의 언어).
     String allLabel_;
     String gameRootLabel_;
     String engineRootLabel_;
-    String unknownTypeLabel_;
     String folderTypeName_;
     AssetBrowserModel model_;
     SharedPtr<AssetBrowserFolderSource> folderSource_;

@@ -80,6 +80,33 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 4 | 2026-12-12 | UE 기본 배치(20.9절 STD157): 가운데 레벨 뷰포트 자리, 오른쪽 기둥 Outliner·Inspector(가장자리), 아래 Asset Browser·Output Log, Tool Parts 기본 닫힘, `DockAtEdge`, 판 6. 후속 L2 서랍·L3 툴바 |
 | 3 | 2026-12-12 | 독 영역이 모르는 탭을 빼고 복원한다(UiToolkit 6.2절 DK1). 탭이 모두 모를 때만 `NotFound`로 거부한다. 모르는 패널로 배치 전체를 거부하던 설명을 고쳤다(30장 ST7c4에서 드러남) |
 | 2 | 2026-12-08 | ST5a 리뷰 반영(권장 2·참고 2): 패널 생성 실패 등 그 밖의 복원 실패도 `Rejected`(저장 파일이 시작을 막지 않음), 읽지 못한 파일은 종료 저장을 건너뛰고 Save Layout을 끔(`IsSaveBlocked`·`CanSave`), 거부 원본은 하나만, `EnableFile` 두 번째 호출 거부 |
 | 1 | 2026-12-08 | 설계(STD32–STD37)와 ST5a1 |
+
+### 20.9 UE 기본 배치(개정 4)
+
+사용자 요청(2026-12-12 — "기본 에디터 레이아웃은 언리얼 에디터와 맞춰"): 가운데를 개발용 Tool Parts가 차지하던 배치를 UE 레벨 편집기 기본 배치로 바꾼다.
+
+1. **확인한 사실**(UE 5.8 `Source/Editor/LevelEditor/Private/SLevelEditor.cpp` 1702–1778행 `LevelEditor_Layout_v1.8`):
+   - 맨 위 가로 분할: 왼쪽(몫 1) 세로 분할 | 오른쪽 기둥(몫 0.25, 세로 분할 — 창 높이 전체).
+   - 왼쪽 세로 분할: 위(몫 0.75) = 세로 도구 막대(0.15, 탭 줄 숨김)·Place Actors(닫힘)·레벨 뷰포트(몫 1, 탭 줄 숨김 — 탭 이름 "Viewport 1", 1490행) | 아래(몫 0.4) = Content Browser 1·Sequencer·Output Log 묶음(모두 닫힘 — UE 5는 상태 표시줄 서랍 Content Drawer·Output Log로 연다).
+   - 오른쪽 기둥: 위(몫 0.4) Outliner(열림)·Layers(닫힘) | 아래 Details(열림)·World Settings(닫힘).
+2. **STD157 — 기본 배치는 UE `LevelEditor_Layout_v1.8`이다.**
+   - 가운데: 레벨 뷰포트 자리 패널 `LevelViewport`("Viewport 1"). 장면 그리기(ST9b)가 오기 전에는 셸 안내 패널("The level viewport will appear here.")이다. ST9b의 `EditorViewport` 모듈이 같은 ID로 내용을 맡는다(셸 자리 패널은 그때 뺀다).
+   - 오른쪽 기둥: Outliner를 독 영역 오른쪽 가장자리(몫 0.2 — UE 1 : 0.25)에, Inspector를 그 아래(몫 0.6 — UE Outliner 0.4)에 붙인다. 가장자리라 창 높이 전체다.
+   - 아래: Asset Browser·Output Log 묶음을 뷰포트 아래(몫 0.3)에 둔다. UE는 이 묶음이 닫혀 있고 서랍으로 연다 — 서랍(L2)이 생기면 기본 닫힘으로 바꾼다. 그 전에는 열어 둔다(에셋을 열 길이 없어지지 않게).
+   - Tool Parts는 기본 배치에서 닫는다(개발 도구 — Window 메뉴로 연다, UE Widget Reflector처럼).
+   - 셸 배치 판 `ShellLayoutVersion` 6(옛 저장 배치는 기본 배치로 바뀐다 — STD32).
+3. **가장자리 붙이기**: `DockManager::DockAtEdge(id, side, share)`(UiToolkit — 루트를 새 분할로 감싼다, Center는 InvalidArgument), `PanelRegistry::DockAtEdge`, `PanelPlacement::edge`(참이면 relativeTo 대신 독 영역 가장자리 side). 확장 등록 순서와 무관하게 오른쪽 기둥이 창 높이 전체다.
+4. **후속**:
+   - L2 상태 표시줄 서랍: Content Drawer(Asset Browser)·Output Log 단추와 아래에서 올라오는 서랍(UE `SStatusBar`·`FStatusBarDrawer`). 생기면 아래 묶음을 기본 닫힘으로 바꾸고 판을 올린다.
+   - L3 메인 툴바: 메뉴 아래 도구 막대(UE `LevelEditor.LevelEditorToolBar` — Save·Mode·Add·Play 묶음). 명령이 생기는 단계(ST9·ST10)에 맞춰 채운다.
+5. **단계**:
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| L1 | 완료 — `DockAtEdge`·`PanelPlacement::edge`, 셸 `LevelViewport` 자리 패널, Outliner 가장자리 배치, Tool Parts 기본 닫힘, 판 6 | EngineTests `ToolElements_DockAtEdgeWrapsTheWholeTree`, self-test, snapshot 직접 확인 |
+| L2 | 상태 표시줄 서랍(Content Drawer·Output Log) | 시험, self-test 캡처 |
+| L3 | 메인 툴바 | self-test 캡처 |

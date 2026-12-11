@@ -44,7 +44,8 @@ struct ShellContent {
 // 셸이 쓰는 모듈 이름(패널 소유자)이다.
 inline constexpr StringView ShellModuleName = "EditorFramework";
 
-// 셸 기본 패널 ID다(16.3절 4 — Log 자리·부품 갤러리 자리).
+// 셸 기본 패널 ID다(16.3절 4 — Log 자리·부품 갤러리 자리, 20.9절 STD157 — 레벨 뷰포트 자리).
+inline constexpr StringView ViewportPanelId = "LevelViewport";
 inline constexpr StringView LogPanelId = "OutputLog";
 inline constexpr StringView PartsPanelId = "ToolParts";
 

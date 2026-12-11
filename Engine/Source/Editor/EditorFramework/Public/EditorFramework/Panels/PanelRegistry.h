@@ -37,14 +37,14 @@ struct PanelDesc {
 };
 
 // 패널 내용 함수에 넘기는 셸 재료 중 셸 수명 동안 같은 것이다(PanelContext의 shaper·assets·
-// assetEvents·types·openers·levels·menus·commands·notifications·assetBrowsing·settings·modules —
+// assetEvents·types·kinds·levels·menus·commands·notifications·assetBrowsing·settings·modules —
 // 22.4절 2, 24.5절 세부 9, 25–27장, 31장 세부 11). 모두 등록부보다 오래 산다.
 struct PanelServices {
     SharedPtr<ui::TextShaper> shaper;
     EditorAssetSession* assets = nullptr;
     ShellAssetEvents* assetEvents = nullptr;
     TypeRegistry* types = nullptr;
-    AssetOpenRegistry* openers = nullptr;
+    AssetKindRegistry* kinds = nullptr;
     EditorLevelSession* levels = nullptr;
     MenuRegistry* menus = nullptr;
     EditorCommands* commands = nullptr;
@@ -94,6 +94,11 @@ public:
     // 있지 않으면 그 오류).
     Result<void> Dock(StringView id, StringView relativeTo, ui::DockSide side,
                       float share = 0.5f) noexcept;
+
+    // 패널을 독 영역 가장자리(side)에 열어 붙인다(지금 배치 전체 옆 — 오른쪽 기둥, Docs/Design/
+    // RocksStrata 20.9절). 모르는 id는 NotFound, 그 밖은 독 영역 DockAtEdge의 오류다(Center
+    // InvalidArgument).
+    Result<void> DockAtEdge(StringView id, ui::DockSide side, float share = 0.5f) noexcept;
 
     // 등록한 패널이 주 독 영역에 열려 있는지다(Window 메뉴 체크 표시 — Docs/Design/RocksStrata
     // 20.4절). 모르는 id와 창 밖으로 띄운 패널은 거짓이다(띄우면 등록이 그 창 영역으로 옮겨 간다).

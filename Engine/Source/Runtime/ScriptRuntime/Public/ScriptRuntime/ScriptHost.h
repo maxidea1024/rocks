@@ -129,6 +129,21 @@ constexpr uint64 ScriptHostValueIndexOf(uint64 value) noexcept {
 // host 값 종류의 생존 질의다(c2-D2): index가 아직 뜻이 있는지(액션은 사전 안 번호).
 using ScriptHostValueQuery = bool (*)(void* context, uint64 index) noexcept;
 
+// host 값 종류의 엔진 id 변환이다(23장 27.13절 g5-D2 — 스크립트 필드의 엔진 칸이 Guid인 종류,
+// 지금은 InputAction). toId는 VM 번호 → 엔진 id(모르는 번호면 거짓), fromId는 엔진 id → VM
+// 번호(모르는 id면 거짓)다. 둘 다 부작용 없는 조회여야 한다.
+//
+// 사용 예:
+//   ScriptHostValueIds ids;
+//   ids.toId = &ActionIdOf;     // 사전 IdOf
+//   ids.fromId = &ActionOfId;   // 사전 FindById
+//   (void)runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction, &IsKnownAction,
+//                                       bridge, ids);
+struct ScriptHostValueIds {
+    bool (*toId)(void* context, uint64 index, Guid& out) noexcept = nullptr;
+    bool (*fromId)(void* context, const Guid& id, uint64& index) noexcept = nullptr;
+};
+
 // 검증 리터럴 하나의 묶기 요청이다(22절 a-D4). type은 결과 타입 이름(`Tag`·`Soft<DataAsset>`),
 // text는 글자(`Tag("A.B")`의 `A.B`), namedArguments는 이름 지정 인자 표(`이름=bank글자;…` — 없으면
 // 빈 글자)다. 글자는 묶는 동안만 유효하다.
@@ -469,19 +484,31 @@ public:
     // `InputAction`·`InputAction?` 필드(20장 24.5절 c2-D4 — 엔진 대응은 EI5g)다.
     static bool IsVmOnlyClassField(const sparks::BytecodeModule& bytecode,
                                    const sparks::BytecodeTypeField& field) noexcept;
-    // VM 전용 필드 중 엔진 노출 attribute(`@edit`·`@save`·`@net`)를 받을 수 없는 것인지다(c2-D4 —
-    // 등록이 사유와 함께 거부한다).
+    // `InputAction`·`InputAction?` 필드인지다(Ref 1 slot — 엔진 칸은 액션 id Guid, 23장 27.13절
+    // g5-D3).
     static bool IsInputActionClassField(const sparks::BytecodeModule& bytecode,
                                         const sparks::BytecodeTypeField& field) noexcept;
     // `CVarRef<T>`·`CVarRef<T>?` 필드인지다(21장 d-D9 — VM 전용, 엔진 노출 attribute는 거부).
     static bool IsCVarRefClassField(const sparks::BytecodeModule& bytecode,
                                     const sparks::BytecodeTypeField& field) noexcept;
 
-    // host 값 종류의 생존 질의를 둔다(20장 24.5절 c2-D2 — ScriptRuntime이 모듈 링크 전에 부른다).
-    // context는 runtime보다 오래 산다. 실패(원인 Error 로그): kind가 None·Count 밖이거나 query가
-    // null이면 InvalidArgument, 이미 있는 종류는 AlreadyExists.
+    // host 값 종류의 생존 질의와 엔진 id 변환(선택 — 23장 27.13절 g5-D2)을 둔다(20장 24.5절
+    // c2-D2 — ScriptRuntime이 모듈 링크 전에 부른다). context는 runtime보다 오래 산다. 실패(원인
+    // Error 로그): kind가 None·Count 밖이거나 query가 null이거나 ids의 한쪽만 있으면
+    // InvalidArgument, 이미 있는 종류는 AlreadyExists.
     Result<void> AddHostValueKind(ScriptHostValueKind kind, ScriptHostValueQuery query,
-                                  void* context) noexcept;
+                                  void* context, ScriptHostValueIds ids = {}) noexcept;
+
+    // VM host 값 value(kind 종류 또는 0)의 엔진 id다(23장 27.13절 g5-D2 — 0은 빈 Guid). member는
+    // 원인 로그의 자리 이름이다. 실패(원인 Error 로그): 다른 종류·객체 handle이면 TypeMismatch,
+    // 종류에 id 변환이 없으면 WrongContext, 모르는 번호면 InvalidArgument.
+    Result<void> HostValueToId(ScriptHostValueKind kind, uint64 value, StringView member,
+                               Guid& out) const noexcept;
+
+    // 엔진 id의 VM host 값이다(빈 Guid는 0 — 없음). 실패(원인 Error 로그): 종류에 id 변환이
+    // 없으면 WrongContext, 그 종류가 모르는 id면 InvalidArgument.
+    Result<uint64> HostValueOfId(ScriptHostValueKind kind, const Guid& id,
+                                 StringView member) const noexcept;
 
     // 내장 Tag 리터럴·`Tag.Find`·`TagSet.*`가 쓰는 태그 사전이다(22절 a-D5·a-D6 — null이면 없음,
     // 이 host보다 오래 산다). 바꾸는 규칙은 ScriptRuntime::SetTagDictionary가 지킨다.
@@ -751,6 +778,9 @@ public:
         // Sparks struct의 `Tag` 멤버(Scalar 1 — 이름 번호, 없음이 없다 — 18장 22.5절 a2-D5)다.
         // 엔진 struct의 tags::Tag 멤버는 `?<n>`(Scalar 2)이라 거짓이다.
         bool plainTag = false;
+        // Guid 멤버(Ref 1 — Sparks struct의 `InputAction`·`InputAction?`)의 host 값 종류다(23장
+        // 27.15절 g5b-D2). 엔진 struct 멤버는 None이다(Guid 멤버를 노출하지 않는다).
+        ScriptHostValueKind hostValue = ScriptHostValueKind::None;
     };
 
     // Sparks struct type(런타임 struct — 12절 EI2f8e3d)의 host 배치를 TYPE 배치로 더하고 번호를
@@ -1287,6 +1317,7 @@ private:
     struct HostValueKindEntry {
         ScriptHostValueQuery query = nullptr;
         void* context = nullptr;
+        ScriptHostValueIds ids;
     };
     HostValueKindEntry hostValueKinds_[static_cast<usize>(ScriptHostValueKind::Count)] = {};
     // host 값이 살아 있는지다(종류 질의가 없으면 거짓).

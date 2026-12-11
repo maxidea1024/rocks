@@ -1,6 +1,7 @@
 #include "AssetBrowserModel.h"
 
 #include "../AssetBrowserLog.h"
+#include "../Views/AssetBrowserTexts.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -9,6 +10,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <Object/TypeLease.h>
 #include <Object/TypeRegistry.h>
 
@@ -236,7 +238,8 @@ Result<uint32> AssetBrowserModel::FindOrAddFolder(StringView path, StringView ke
     return Result<uint32>::Success(index);
 }
 
-Result<uint32> AssetBrowserModel::FindOrAddType(const TypeId& id, TypeRegistry* types) noexcept {
+Result<uint32> AssetBrowserModel::FindOrAddType(const TypeId& id, TypeRegistry* types,
+                                                const AssetKindRegistry* kinds) noexcept {
     if (const uint32* found = typeIndex_.Find(id)) {
         return Result<uint32>::Success(*found);
     }
@@ -256,7 +259,6 @@ Result<uint32> AssetBrowserModel::FindOrAddType(const TypeId& id, TypeRegistry* 
         const StringView name =
             schema.toolName.Size() != 0 ? ToView(schema.toolName) : ToView(schema.name);
         named = type.name.TryAssign(name);
-        type.icon = &FindAssetTypeIcon(name);
     } else {
         // 캐시가 id마다 한 번만 남긴다(22.5절 ST8a4 5).
         Log::Warning(LogAssetBrowser,
@@ -268,6 +270,10 @@ Result<uint32> AssetBrowserModel::FindOrAddType(const TypeId& id, TypeRegistry* 
 
     if (!named) {
         return Result<uint32>::Failure(named.Error());
+    }
+
+    if (auto applied = ApplyKind(type, kinds); !applied) {
+        return Result<uint32>::Failure(applied.Error());
     }
 
     const auto index = static_cast<uint32>(types_.Size());
@@ -347,8 +353,93 @@ void AssetBrowserModel::SortChildren() noexcept {
     }
 }
 
-Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistry* types) noexcept {
+Result<void> AssetBrowserModel::ApplyKind(AssetBrowserType& type,
+                                          const AssetKindRegistry* kinds) noexcept {
+    const AssetKindDesc* kind = kinds != nullptr ? kinds->Find(type.id) : nullptr;
+    if (kind != nullptr) {
+        type.displayName = kind->displayName.Clone();
+        type.icon = kind->icon.IsNull() ? UnknownAssetTypeIcon : kind->icon;
+        type.tint = kind->tint;
+        type.categories =
+            kind->categories != 0 ? kind->categories : AssetCategoryBit(AssetCategory::Misc);
+        type.hasKind = true;
+    } else {
+        type.displayName = type.name.View() == UnknownAssetTypeName
+                               ? Text(AssetBrowserUnknownTypeText)
+                               : Text::FromValue(type.name.View());
+        type.icon = UnknownAssetTypeIcon;
+        type.tint = UnknownAssetTypeTint;
+        type.categories = AssetCategoryBit(AssetCategory::Misc);
+        type.hasKind = false;
+    }
+
+    bool changed = false;
+    return ResolveLabel(type, changed);
+}
+
+Result<void> AssetBrowserModel::ResolveLabel(AssetBrowserType& type, bool& changed) noexcept {
+    String shown(allocator_);
+    if (resolver_.IsBound()) {
+        if (auto resolved = resolver_.Execute(type.displayName, shown); !resolved) {
+            return resolved;
+        }
+    } else if (auto assigned = shown.TryAssign(type.displayName.SourcePattern()); !assigned) {
+        return assigned;
+    }
+
+    if (shown.View() == type.label.View()) {
+        return Result<void>::Success();
+    }
+
+    changed = true;
+    return type.label.TryAssign(shown.View());
+}
+
+Result<void> AssetBrowserModel::ResolveTypeLabels(bool& changed) noexcept {
+    for (const UniquePtr<AssetBrowserType>& type : types_) {
+        if (auto resolved = ResolveLabel(*type, changed); !resolved) {
+            return resolved;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserModel::SyncKinds(TypeRegistry* types,
+                                          const AssetKindRegistry* kinds) noexcept {
+    const uint64 revision = kinds != nullptr ? kinds->Revision() : 0;
+    if (kinds == syncedKinds_ && revision == kindsRevision_) {
+        return Result<void>::Success();
+    }
+
+    for (const UniquePtr<AssetBrowserType>& type : types_) {
+        if (auto applied = ApplyKind(*type, kinds); !applied) {
+            return applied;
+        }
+    }
+
+    // 등록된 종류마다 칸을 둔다(색인에 없는 형식도 Filters 메뉴에 보인다 — 33장 STD149). 형식
+    // 등록부가 없으면 이름을 풀 수 없어 만들지 않는다.
+    if (kinds != nullptr && types != nullptr) {
+        for (usize at = 0; at < kinds->Count(); ++at) {
+            if (auto added = FindOrAddType(kinds->At(at).type, types, kinds); !added) {
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
+    syncedKinds_ = kinds;
+    kindsRevision_ = revision;
+    return Result<void>::Success();
+}
+
+Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistry* types,
+                                        const AssetKindRegistry* kinds) noexcept {
     Clear();
+    if (auto synced = SyncKinds(types, kinds); !synced) {
+        return synced;
+    }
+
     const uint64 revision = session.Revision();
     const ProjectLayout& layout = session.Layout();
     for (const AssetMount mount : BrowserMountOrder) {
@@ -416,7 +507,7 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistr
             continue;
         }
 
-        auto type = FindOrAddType(entry->type, types);
+        auto type = FindOrAddType(entry->type, types, kinds);
         Result<void> added = type ? AddItem(fullPath, fullKey, parent, type.Value())
                                   : Result<void>::Failure(type.Error());
         if (!added) {
@@ -450,8 +541,8 @@ bool AssetBrowserModel::Precedes(uint64 left, uint64 right,
     };
     int compared = 0;
     if (query.sort == AssetBrowserSortColumn::Type && !a.folder) {
-        compared = CompareIgnoringAsciiCase(types_[items_[a.index]->type]->name.View(),
-                                            types_[items_[b.index]->type]->name.View());
+        compared = CompareIgnoringAsciiCase(types_[items_[a.index]->type]->label.View(),
+                                            types_[items_[b.index]->type]->label.View());
     } else if (query.sort == AssetBrowserSortColumn::Path) {
         compared = StringView::CompareBytes(keyOf(a), keyOf(b));
     }
