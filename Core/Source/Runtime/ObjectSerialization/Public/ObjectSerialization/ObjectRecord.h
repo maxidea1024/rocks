@@ -232,11 +232,15 @@ struct ReferenceRewriteResult {
     // 해제된 InstancedStruct 타입·struct, 수동 codec(Opaque) 참조 필드. 그 안에 참조 번호가 있었을
     // 수 있다 — 번호 표가 항등이 아니면 호출자가 그 값을 믿지 않는다(Docs/Design/Prefab 16.6절).
     usize unknownMembers = 0;
-    // 헤더 schemaVersion이 지금 스키마 버전과 다른 객체·struct Record 수다. 지금 스키마로
-    // 걸었으므로 같은 필드 ID의 종류가 바뀌었다면(정수 ↔ 참조 — wire가 같은 U32) 잘못 바꿨을 수
-    // 있다 — 번호 표가 항등이 아니면 호출자가 그 결과를 믿지 않는다. 단위 입구는 payload에 버전이
-    // 없어 세지 않는다(호출자가 typeVersions로 판단한다, Docs/Design/Prefab 16.6절).
+    // 헤더 schemaVersion이 지금 스키마 버전과 다른 객체·struct Record 수다(지금 스키마로 걸었다 —
+    // 알림용, 위험 판정은 changedInMismatched). 단위 입구는 payload에 버전이 없어 바깥 Record를
+    // 세지 않는다(호출자가 typeVersions로 판단한다).
     usize versionMismatches = 0;
+    // changed 가운데 버전이 다른 Record 안에서 바꾼 수다. 위험은 이 자리뿐이다(지금 참조인 자리가
+    // 그 버전에서는 U32 정수였을 수 있다 — 바꾸지 않은 자리·정수 자리는 다시 매기기와 상관없다).
+    // 수집은 이 수가 0이 아니면 그 옮긴 항목을 버린다(단위 입구는 typeVersions가 다르고 changed가
+    // 0이 아닐 때, Docs/Design/Prefab 16.6절).
+    usize changedInMismatched = 0;
 };
 
 // 단위 입구가 받는 값 자리다.

@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 7 — PF7a1a 리뷰 반영, 16.14절. 개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 8 — PF7a1a 재리뷰 반영, 16.14절. 개정 7 — PF7a1a 리뷰 반영, 16.14절. 개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -106,8 +106,8 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 **참조 번호 다시 쓰기**(PF7a1a, 구현 전 확인으로 고침): 처음 상세가 기댄 "공용 wire 참조 다시 쓰기 부품"은 없다. 참조 wire는 U32 번호뿐이라 wire만으로는 참조와 `uint32` 값을 가를 수 없다(`RewriteRecordGuids`가 wire만 보는 것은 struct schema id가 wire에 있는 Guid 멤버라서다). 그래서 Core ObjectSerialization에 스키마를 따라 걷는 부품을 새로 둔다:
 
 - `RewriteUnitReferences(scratch, types, lease, path, slot, wireType, payload, map, user)` — 값 항목 단위(`slot` = `Whole`, `MakeUnitRecord`와 같은 경로 풀이: 최상위 필드, 그 뒤 비Atomic struct 멤버)와 Map 값 칸 하나(`slot` = `MapValue`, path 끝이 Map 필드면 그 값 종류)를 받는다. 지금 key 항목 값은 참조를 담지 않는다(`IsPrefabKeyedMapValueKind`에 참조·struct가 없다) — PF7a1b는 key 항목 payload를 다시 쓰지 않고, `MapValue` 칸은 일반 부품으로 둔다. `RewriteRecordReferences(scratch, types, record, map, user)` — 추가 노드 Record 전체(헤더 schema의 타입). 둘 다 `ObjectRecord.cpp` `RewriteRecordGuids` 걷기를 본떠 FieldSchema `ValueKind`로 내려간다: `ObjectReference`·`WeakObjectReference`(U32 — 0은 null이라 map을 부르지 않는다), `Array`·`StaticArray`(원소 종류 — ValueArray U32 또는 RecordList), `Optional` 안, `Map` 값(참조는 Map 키·Set 원소가 될 수 없다 — `ValueKindTableEntry`), struct Record 멤버, `InstancedStruct`(wire의 타입으로). 길이가 바뀌지 않는 제자리 덮어쓰기다. map은 `Result<uint32>(uint32 wire, void* user)`이고 같은 값을 돌려주면 바꾸지 않는다.
-- 결과 `{changed, unknownMembers, versionMismatches}`: Record 멤버 필드 ID가 지금 스키마에 없으면 건드리지 않고 센다(옛 스키마 payload — 검토 항목). 객체·struct Record 머리 버전이 지금 스키마 버전과 다르면 `versionMismatches`로 센다(지금 스키마로 걸으므로 같은 필드 ID가 정수 ↔ 참조로 바뀌었으면 wire가 같은 U32라 잘못 바꿀 수 있다). 단위 입구는 payload에 버전이 없어 세지 않는다 — 수집이 단위 타입의 `typeVersions` 행과 지금 버전을 비교해 같은 규칙으로 판단한다. 단계의 wire(Map은 키·값 모두)가 스키마와 다르면 `TypeMismatch`, InstancedStruct 내용 머리가 struct가 아닌 타입이면 `CorruptData`. 바꿀 자리를 모두 걷은 뒤 한 번에 쓰므로 어느 오류든 버퍼는 그대로다.
-- 수집의 쓰임: 표가 항등이 아니고 다시 쓰기가 실패하거나 `unknownMembers ≠ 0`이거나 버전이 다르면(Record 입구 `versionMismatches ≠ 0`, 단위 입구는 `typeVersions` 행 ≠ 지금 버전)(모르는 멤버 안 번호가 다른 노드를 가리키게 된다 — 조용한 오적용) 그 옮긴 항목을 버리고 Error 로그(`Prefab {Prefab} instance {Instance} drops a carried entry whose node references cannot be renumbered ({Error})`)와 `PrefabOverrideNeedsReview` 진단(규칙 6과 같은 모양)을 남긴다. 옛 번호가 새 표에 없으면(가리키던 노드가 옮겨지지도 않음) 0(null)으로 쓰고 `PrefabReferenceToRemovedNode` 진단이다.
+- 결과 `{changed, unknownMembers, versionMismatches, changedInMismatched}`: Record 멤버 필드 ID가 지금 스키마에 없으면 건드리지 않고 센다(옛 스키마 payload — 검토 항목). 객체·struct Record 머리 버전이 지금 스키마 버전과 다르면 `versionMismatches`로 센다(지금 스키마로 걸으므로 같은 필드 ID가 정수 ↔ 참조로 바뀌었으면 wire가 같은 U32라 잘못 바꿀 수 있다). 단위 입구는 payload에 버전이 없어 세지 않는다 — 수집이 단위 타입의 `typeVersions` 행과 지금 버전을 비교해 같은 규칙으로 판단한다. 단계의 wire(Map은 키·값 모두)가 스키마와 다르면 `TypeMismatch`, InstancedStruct 내용 머리가 struct가 아닌 타입이면 `CorruptData`. 바꿀 자리를 모두 걷은 뒤 한 번에 쓰므로 어느 오류든 버퍼는 그대로다.
+- 수집의 쓰임: 표가 항등이 아니고 다시 쓰기가 실패하거나 `unknownMembers ≠ 0`이거나 버전이 다른 자리에서 실제로 참조를 바꿨으면(Record 입구 `changedInMismatched ≠ 0` — 버전이 다른 Record 안에서 바꾼 참조 수, 단위 입구는 `typeVersions` 행 ≠ 지금 버전이고 `changed ≠ 0`; 버전만 다르고 바꾼 참조가 없는 검토 항목은 옮긴다)(모르는 멤버 안 번호가 다른 노드를 가리키게 된다 — 조용한 오적용) 그 옮긴 항목을 버리고 Error 로그(`Prefab {Prefab} instance {Instance} drops a carried entry whose node references cannot be renumbered ({Error})`)와 `PrefabOverrideNeedsReview` 진단(규칙 6과 같은 모양)을 남긴다. 옛 번호가 새 표에 없으면(가리키던 노드가 옮겨지지도 않음) 0(null)으로 쓰고 `PrefabReferenceToRemovedNode` 진단이다.
 - 단위 스키마: 지금 원형에 있는 노드면 그 노드 타입, 지금 원형에 없는 원형 주소면 옛 집합 `typeVersions` 행 타입 가운데 (상속 포함) 필드에 `path[0]`이 있는 타입(필드 ID는 전역 유일 — 리플렉션 stable ID), 추가 노드 Record는 헤더 schema다. 타입을 찾지 못하면(등록 해제된 타입) 표가 항등이 아닐 때만 위처럼 버린다.
 
 **명시 override 표**: 명시 열쇠(`PrefabNodeRef` — 주소 Entity)가 지금 원형에 없으면 지금처럼 묻지 않고, 표에서 지우지도 않는다(표 정리는 사용자 Revert — ST). 그러면 노드가 돌아왔을 때 명시 표지도 돌아온다.
@@ -133,6 +133,8 @@ PF7a1b:
 - `PrefabRebase_OrphanOverrideKeptAndReported`: 노드 X에 값 override를 둔 배치 → prefab에서 X를 지우고 다시 저장 → 레벨 다시 열기(고아 진단) → 레벨 저장 → 저장한 배치 집합에 X 항목이 옛 주소로 남음 → prefab에 X를 돌려놓고 다시 열면 값이 다시 적용됨.
 - `PrefabRebase_OrphanAddedComponentKept`: 원형 Actor A에 추가 Component C(값 override 포함) → A를 지운 prefab → 저장한 집합에 C 추가 항목·그 값이 남고 `PrefabAddedNodeParentMissing`.
 - `PrefabRebase_ReviewEntryKept`: 타입 버전이 다른 노드의 값 항목이 다시 저장해도 남음.
+- `PrefabRebase_ReviewEntryRenumbered`: 사라진 노드 주소를 옮겨 넣어 번호 표가 항등이 아닐 때, 정수만 담은 검토 값 항목은 남고, 다시 매길 참조를 담은 검토 항목(값 단위·추가 노드 Record)은 Error 로그·검토 진단과 함께 버려짐.
+- `PrefabRebase_UnappliedLayeredAndBatch`: 층 원형(추가 중첩) spawn에서 중첩 노드를 겨눈 고아·검토 항목과 한 번에 여러 인스턴스를 spawn할 때 인스턴스별 `unapplied` 표가 섞이지 않음(레벨 다시 열기로).
 - `PrefabRebase_ReturnedNodeOverwritesCarried`: 노드가 돌아온 뒤 사용자가 새 값을 쓰고 저장하면 새 값 하나(옮긴 항목 버림).
 - `PrefabRebase_CarriedEntryRevert`: `RevertPrefabCarriedEntry` 뒤 저장하면 항목이 없다.
 - `PrefabRebase_CarriedDeterministic`: 같은 상태 두 번 저장 → 같은 byte.
@@ -265,3 +267,4 @@ PF7a1b:
 - 필수 M1: 노드를 만든 추가 항목의 Record 적용 실패(`ApplyRecordResult` — 형식 불일치)가 `unapplied`에 들어 "추가 = 노드 없음" 뜻과 어긋났다. 노드를 만든 추가 항목은 표에 넣지 않는다(`OverrideApply::AddIssue`가 `added_`로 판정). 실패한 멤버 값은 잃는다 — 노드가 있어 수집이 그 노드를 다시 찍고, 실패 멤버만 떼어 값 항목으로 옮기는 규칙은 두지 않는다(결정 — 진단은 남는다. 모르는 멤버는 원래 decode가 진단 없이 건너뛴다). 시험에 그 경우와 만들지 않은 추가 노드를 겨눈 값 항목, 검토 추가 노드를 더했다.
 - 권장 R1: 옛 버전 Record를 지금 스키마로 걷는 것을 `versionMismatches`로 세고 수집 버림 조건에 넣었다(단위 입구는 `typeVersions`로 수집이 판단). R2: 바꿀 자리를 모았다가 걷기가 성공한 뒤 한 번에 쓴다 — 오류면 버퍼 그대로(수집이 사본을 둘 필요 없음). R3: Map 키 wire도 대조(`TypeMismatch`), InstancedStruct 내용 머리가 클래스면 `CorruptData`. R4: key 항목 값은 참조를 담지 않는다(`IsPrefabKeyedMapValueKind`) — 참조 값 Map의 key 항목은 수집이 만들지 않으므로 늘 형식 불일치인 기존 적용 판정은 그대로 둔다. R5: Core 시험 보강(위 목록). 층 원형·한 번에 여러 인스턴스 spawn의 표는 인스턴스마다 `OverrideApply` 하나(`applyOf`)라 같은 길이고, PF7a1b의 레벨 다시 열기 시험(층 포함)이 함께 본다.
 - 사소: S1 16.6절 시그니처 고침, S2 정렬 삽입은 그대로(PrefabLimits 안), S3 Optional InstancedStruct 내부는 방어 주석, S4 `WeakRestoreHolder` 골든 줄이 빠진 채 지나간 것은 단계별 검증이 바뀐 시험만 돌렸기 때문이다(전체 Foundation 시험은 이번에 돌렸다).
+- 재리뷰(개정 8): 버전 차이만으로 버리면 표가 항등이 아닌 주 시나리오(사라진 노드 주소를 옮겨 넣음)에서 검토 항목 보존이 무력화된다. 위험은 "지금 참조인 자리가 그 버전에서 U32 정수였을 수 있음"뿐이라, 결과에 `changedInMismatched`(버전이 다른 Record 안에서 바꾼 참조 수)를 두고 버림 조건을 그것으로 좁혔다(단위 입구는 `typeVersions` 차이 + `changed ≠ 0`). 버전 비교는 연 reader의 `SchemaVersion()`으로(머리 두 번 읽기 없앰). PF7a1b 시험 목록에 `PrefabRebase_ReviewEntryRenumbered`·`PrefabRebase_UnappliedLayeredAndBatch`를 더했다.

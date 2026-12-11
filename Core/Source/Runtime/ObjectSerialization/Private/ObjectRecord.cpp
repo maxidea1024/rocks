@@ -561,6 +561,8 @@ struct ReferenceRewrite {
     void* user;
     ReferenceRewriteResult result;
     Array<PendingReference> pending;
+    // 지금 걷는 자리를 감싼 버전이 다른 Record 수다(0이 아니면 바꾼 참조를 따로 센다).
+    uint32 mismatchedDepth = 0;
 };
 
 // 모은 자리를 버퍼에 쓴다(걷기가 성공한 뒤 — 실패하면 버퍼는 그대로다).
@@ -619,6 +621,9 @@ Result<void> RewriteReferenceSlot(ReferenceRewrite& state, Span<const uint8> slo
         }
 
         ++state.result.changed;
+        if (state.mismatchedDepth != 0) {
+            ++state.result.changedInMismatched;
+        }
     }
 
     return Result<void>::Success();
@@ -626,6 +631,9 @@ Result<void> RewriteReferenceSlot(ReferenceRewrite& state, Span<const uint8> slo
 
 Result<void> RewriteSchemaRecord(ReferenceRewrite& state, const WalkSchema& schema,
                                  Span<const uint8> record, uint32 depth) noexcept;
+// 연 Record의 필드를 걷는다(RewriteSchemaRecord의 몸통).
+Result<void> RewriteSchemaFields(ReferenceRewrite& state, const WalkSchema& schema,
+                                 RecordReader& reader, uint32 depth) noexcept;
 
 // struct 값 Record 하나다(view가 비면 — 등록 해제 — 풀 수 없는 자리로 센다).
 Result<void> RewriteStructRecord(ReferenceRewrite& state, StructView view, Span<const uint8> record,
@@ -967,14 +975,27 @@ Result<void> RewriteSchemaRecord(ReferenceRewrite& state, const WalkSchema& sche
         return Result<void>::Failure(opened.Error());
     }
 
-    // 옛 버전 Record는 지금 스키마로 걷는다 — 같은 필드 ID의 종류가 바뀌었을 수 있어 센다.
+    // 옛 버전 Record는 지금 스키마로 걷는다 — 같은 필드 ID의 종류가 바뀌었을 수 있어 세고, 그
+    // 안에서 바꾼 참조를 따로 센다(지금 참조인 자리가 그 버전에서는 정수였을 수 있다).
     const TypeSchema& owner = schema.Schema();
-    if (auto header = ReadRecordHeader(record);
-        header && header.Value().schemaVersion != owner.version) {
+    RecordReader& reader = opened.Value();
+    const bool mismatched = reader.SchemaVersion() != owner.version;
+    if (mismatched) {
         ++state.result.versionMismatches;
+        ++state.mismatchedDepth;
     }
 
-    RecordReader& reader = opened.Value();
+    auto walked = RewriteSchemaFields(state, schema, reader, depth);
+    if (mismatched) {
+        --state.mismatchedDepth;
+    }
+
+    return walked;
+}
+
+Result<void> RewriteSchemaFields(ReferenceRewrite& state, const WalkSchema& schema,
+                                 RecordReader& reader, uint32 depth) noexcept {
+    const TypeSchema& owner = schema.Schema();
     for (;;) {
         auto field = reader.Next();
         if (!field) {
