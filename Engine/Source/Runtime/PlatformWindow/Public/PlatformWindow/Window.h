@@ -373,6 +373,11 @@ public:
     virtual WindowMode GetWindowMode() const noexcept;
     // 크기를 바꿀 수 있는 창인지다(WindowDesc::resizable). 아니면 최대화도 할 수 없다.
     virtual bool IsResizable() const noexcept;
+    // 최소화·최대화를 허용하는 창인지다(WindowDesc::minimizable·maximizable — UE HasMinimizeBox·
+    // HasMaximizeBox). 직접 그린 제목 막대가 창 버튼을 끄는 데 쓴다. 허용하지 않으면 Minimize·
+    // ToggleMaximize는 아무것도 하지 않는다(최대화는 IsResizable도 참이어야 한다).
+    virtual bool IsMinimizable() const noexcept;
+    virtual bool IsMaximizable() const noexcept;
     // client 좌표 한 점의 판정 영역이다. 직접 그린 창이면 팝업 → 크기 조절 가장자리 → UI 영역
     // 순으로 정하고, OS 테두리 창은 UI 영역만 본다(Caption 또는 Client). 시험과 진단에도 쓴다.
     virtual WindowZone HitZone(IntVec2 clientPoint) const noexcept;

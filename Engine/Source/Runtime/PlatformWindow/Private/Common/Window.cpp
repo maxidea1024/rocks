@@ -57,6 +57,14 @@ bool Window::IsResizable() const noexcept {
     return true;
 }
 
+bool Window::IsMinimizable() const noexcept {
+    return true;
+}
+
+bool Window::IsMaximizable() const noexcept {
+    return true;
+}
+
 WindowZone Window::HitZone(IntVec2) const noexcept {
     return WindowZone::Client;
 }

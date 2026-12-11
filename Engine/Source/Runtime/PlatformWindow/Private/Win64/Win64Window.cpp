@@ -784,6 +784,8 @@ public:
         // WM_NCCALCSIZE가 없앤다(UE FWindowsWindow도 같다).
         customFrame_ = desc.frame == WindowFrame::Custom;
         resizable_ = desc.resizable;
+        minimizable_ = desc.minimizable;
+        maximizable_ = desc.maximizable;
         DWORD style = desc.resizable ? WS_OVERLAPPEDWINDOW
                                      : (WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX);
         // 모달 창은 최소화·최대화 단추가 없다(owner가 막힌 채 숨으면 돌아올 길이 없다 — 41.3절,
@@ -1408,18 +1410,29 @@ public:
     }
 
     void Minimize() noexcept override {
-        ShowWindow(window_, SW_MINIMIZE);
+        // 최소화를 허용하지 않는 창은 내리지 않는다(UE HasMinimizeBox).
+        if (minimizable_) {
+            ShowWindow(window_, SW_MINIMIZE);
+        }
     }
 
     void ToggleMaximize() noexcept override {
-        // 크기 고정 창은 최대화하지 않는다(UE HasMaximizeBox).
-        if (resizable_) {
+        // 크기 고정 창과 최대화를 허용하지 않는 창은 최대화하지 않는다(UE HasMaximizeBox).
+        if (resizable_ && maximizable_) {
             ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
         }
     }
 
     bool IsResizable() const noexcept override {
         return resizable_;
+    }
+
+    bool IsMinimizable() const noexcept override {
+        return minimizable_;
+    }
+
+    bool IsMaximizable() const noexcept override {
+        return maximizable_;
     }
 
     Result<void> SetWindowMode(WindowMode mode) noexcept override {
@@ -2101,7 +2114,7 @@ private:
         case WindowZone::BottomRightBorder:
             return HTBOTTOMRIGHT;
         case WindowZone::MaximizeButton:
-            return resizable_ ? HTMAXBUTTON : HTCLIENT;
+            return resizable_ && maximizable_ ? HTMAXBUTTON : HTCLIENT;
         case WindowZone::SystemMenu:
             return HTSYSMENU;
         default:
@@ -2742,6 +2755,8 @@ private:
     bool trackingNonClient_ = false;
     bool customFrame_ = false;
     bool resizable_ = true;
+    bool minimizable_ = true;
+    bool maximizable_ = true;
     bool active_ = false;
     input::MouseCursor cursorShape_ = input::MouseCursor::Arrow;
     HINSTANCE instance_ = nullptr;

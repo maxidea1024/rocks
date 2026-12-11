@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 17(2026-12-12 — ST7a–ST7e 구현, 템플릿 World 타입은 30.7절 후속, 프로젝트 선택은 별도 창 ST7c4).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 18(2026-12-12 — ST7a–ST7e 구현, 템플릿 World 타입은 30.7절 후속, 프로젝트 선택은 별도 창 ST7c4).
 
 ### 30.1 확인한 사실
 
@@ -269,6 +269,12 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
      - 엔진 전용 사람 실행은 주 창을 보인 뒤(시작 화면 뒤) 창을 연다. 최근 목록에 넣은 뒤 열린 창은 Refresh한다.
      - `Projects` 패널 등록(`ShellProjectsPanel`)과 패널 id를 지운다(Window 메뉴에서 빠진다). 저장 배치에 남은 `Projects` 탭은 등록되지 않은 패널로 처리된다(독 배치 규칙 — 하위 호환 없음).
      - self-test(self-test 프로젝트에서만): 창을 열면 창 수가 하나 늘고 모달이 아니다. 두 번째 Open은 창을 늘리지 않는다. 행·단추 규칙은 ST7c3과 같다. 캡처는 `ProjectsWindow.ppm`(`ProjectsPanel.ppm` 대체)이다. Cancel 뒤 다음 프레임에 창이 빠진다.
+     - 구현 확인(개정 18):
+       - 창 집합이 메뉴보다 늦게 만들어지므로 `ProjectsWindow`는 집합과 주 창을 `Attach(windows, primary)`로 받고 셸이 집합보다 먼저 `Detach`한다(scope exit — 복구 창과 같은 결).
+       - 직접 그린 제목 막대가 창의 최소화·최대화 허용을 몰라 단추가 켜져 있었다. `platform::Window::IsMinimizable`·`IsMaximizable`(WindowDesc 값, Win64·Mac — 허용하지 않으면 `Minimize`·`ToggleMaximize`가 아무것도 하지 않고 Win64 최대화 단추 판정도 끈다)을 더하고, 창 집합 제목 막대가 이를 따라 단추를 끈다(UE `SWindowTitleBar` `IsEnabled(HasMinimizeBox)` — 숨기지 않고 끈다).
+       - self-test는 Escape를 창 Application의 키 경로로 보내 목록 초점에서 `ProjectsView`까지 올라가 닫히는지 본다. 캡처를 직접 확인했다(제목 "Open Project", 행 둘, 단추 줄, 최소화·최대화 꺼짐).
+       - 실제 엔진 전용 실행: 창이 열리고("The Open Project window is open with 1 recent projects") 목록에서 연 프로젝트로 다시 띄웠다("Restarted Rocks Strata with the project …").
+       - 저장 배치에 `Projects` 탭이 있던 사용자 배치는 독 배치 복원이 NotFound로 통째로 거부해 기본 배치로 돌아갔다(원본은 `.rejected.json`). UE `FTabManager`는 등록되지 않은 탭만 빼고 나머지 배치를 살린다 — 독 배치 쪽 후속이다(UI 작업에 알림).
 9. **콘텐츠·설정(ST7e).**
    - `ProjectLayout::Initialize(projectRoot, engineRoot)`(22장)는 이미 프로젝트 마운트를 한다. ST7e는 세 가지를 확인하고 시험한다.
      - 게임 모듈 타입이 에셋 색인보다 먼저 등록된다(모듈 단계 — 게임 모듈 기본 `Default`, 셸 `PostEngineInit`).
@@ -406,3 +412,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 15 | 2026-12-11 | ST7e 구현 확인과 완료 확인을 반영했다. 설정 부트 실패는 호스트 코드 26이다. SDK Game 변형에 World가 없어 템플릿 Component는 되돌리고 30.7절 후속으로 옮겼다. 게임 타입 검사는 레벨 세션 Registry(`EditorLevelSession::Types()`)로 메모리 World를 만들고 그 타입이 선언한 필드 행과 레벨 본문 왕복을 본다. 프로젝트 인자 self-test는 Projects 검사를 건너뛴다. 완료 확인 통과(EdGame 프로젝트 층·`GameHealthComponent` 행) |
 | 16 | 2026-12-12 | Projects 패널의 마지막 연 때를 지역 시각으로 바꿨다(Core `DateTime::TryToLocal` 새로 — 변환 실패는 UTC 표기와 Warning). |
 | 17 | 2026-12-12 | 사용자 결정: 프로젝트 선택을 독 탭 패널에서 UE식 별도 창 "Open Project"로 바꾼다(STD126, ST7c4). UE `NewProject`·`CreateProjectBrowserWindow` 확인 사실, 하나만 열기·앞으로 가져오기, 단추 줄, File 메뉴가 창을 엶, 패널 등록 삭제, self-test 캡처 `ProjectsWindow.ppm` |
+| 18 | 2026-12-12 | ST7c4 구현 확인: `Attach(windows, primary)`·`Detach`, 플랫폼 창 `IsMinimizable`·`IsMaximizable`과 제목 막대 단추 끄기, self-test Escape 경로, 실제 실행 확인, 옛 배치 통째 거부(후속) |
