@@ -849,9 +849,14 @@ constexpr float SkinCustomRoughness0 = 0.9f;
 constexpr float SkinCustomRoughness1 = 1.6f;
 constexpr float SkinCustomLobeMix = 0.6f;
 
-// 장면 I profile(0 = A SP_SkinDefault — UE 기본 에셋 값, 1 = B SP_SkinCustom)의 콘텐츠 정의 값이다.
+// 장면 I profile(0 = A SP_SkinDefault — UE 기본 에셋 값, 1 = B SP_SkinCustom, 2 = T
+// SP_Transmission)의 콘텐츠 정의 값이다.
 material::SubsurfaceProfileSettings SubsurfaceProfileSceneSettings(uint32 profile) noexcept {
     material::SubsurfaceProfileSettings settings;
+    if (profile == SubsurfaceProfileSceneTransmission) {
+        settings.normalScale = SubsurfaceTransmissionProfileNormalScale;
+    }
+
     if (profile == 1) {
         settings.surfaceAlbedo = SkinCustomSurfaceAlbedo;
         settings.meanFreePathColor = SkinCustomMeanFreePathColor;
@@ -1250,8 +1255,10 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
     // 행은 렌더러 표 상태에서 온다(번호를 가정하지 않는다 — 32.6.12절).
     const uint32 rowA = run.subsurfaceProfileRows[0];
     const uint32 rowB = run.subsurfaceProfileRows[1];
-    const bool rows = rowA != 0 && rowB != 0 && rowA != rowB && rowA < run.subsurfaceTableRows &&
-                      rowB < run.subsurfaceTableRows &&
+    const uint32 rowT = run.subsurfaceProfileRows[SubsurfaceProfileSceneTransmission];
+    const bool rows = rowA != 0 && rowB != 0 && rowT != 0 && rowA != rowB && rowT != rowA &&
+                      rowT != rowB && rowA < run.subsurfaceTableRows &&
+                      rowB < run.subsurfaceTableRows && rowT < run.subsurfaceTableRows &&
                       run.subsurfaceTableRows <= run.subsurfaceAtlasHeight;
     check(rows, "scene I profiles have distinct registered rows inside the profile table");
     // 쿠킹된 profile 값이 콘텐츠 정의와 같다(atlas 대조는 같은 값의 CPU 행이라 값 자체는 여기서
@@ -1262,6 +1269,9 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
     check(SameProfileSettings(run.subsurfaceProfiles[1], SubsurfaceProfileSceneSettings(1)),
           "scene I profile B holds its changed mean free path, Separable and dual specular "
           "values");
+    check(SameProfileSettings(run.subsurfaceProfiles[SubsurfaceProfileSceneTransmission],
+                              SubsurfaceProfileSceneSettings(SubsurfaceProfileSceneTransmission)),
+          "scene I profile T holds its changed transmission normal scale");
     check(run.deferredHasCustomData == run.deferredCustomData,
           "scene I Deferred view creates GBuffer D when the format takes it");
 
@@ -1545,6 +1555,7 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
                 row == 0      ? defaultSkin
                 : row == rowA ? run.subsurfaceProfiles[0]
                 : row == rowB ? run.subsurfaceProfiles[1]
+                : row == rowT ? run.subsurfaceProfiles[SubsurfaceProfileSceneTransmission]
                               : material::SubsurfaceProfileSettings{};
             built =
                 built && render::BuildSubsurfaceProfileRow(settings, SubsurfaceProfileSceneChannel,
