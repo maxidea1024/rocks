@@ -4,6 +4,7 @@
 
 #include <Core/Containers/HashSet.h>
 #include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorTargets.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Object/ObjectRegistry.h>
@@ -109,6 +110,9 @@ public:
     Result<void> ObjectChoices(uint64 key, Array<InspectorObjectChoice>& out) const noexcept;
     Result<ObjectHandle> SelectedObject(uint64 key) const noexcept;
     Result<CommandResult> SelectReferenced(uint64 key) noexcept;
+    Result<void> AssetChoices(uint64 key, Array<InspectorAssetChoice>& out) const noexcept;
+    Result<AssetId> SelectedAsset(uint64 key) const noexcept;
+    Result<void> BrowseToAsset(uint64 key) const noexcept;
     Result<InspectorValueState> ReadField(uint64 key, FieldValue& out) const noexcept;
     bool CanWrite(uint64 key) const noexcept;
     Result<CommandResult> WriteField(uint64 key, const FieldValue& value) noexcept;
@@ -127,6 +131,12 @@ public:
     // 값 칸 공장 등록부와 UI 문맥이다(29장 STD112 — 보기가 준다, null이면 MakeValueElement가
     // NotReady). 등록부는 원본보다 오래 산다.
     void SetValueEditors(const InspectorValueEditors* editors, InspectorUiContext context) noexcept;
+
+    // 에셋 참조 행의 에셋 문맥이다(29장 ST6b3d 세부 5 — 보기가 준다, 비면 에셋 후보·고르기가
+    // NotReady). 문맥의 세션·브라우저 연결은 원본보다 오래 산다.
+    void SetAssetContext(InspectorAssetContext context) noexcept {
+        assets_ = context;
+    }
 
     // 진행 중인 끌기의 행 키다(없으면 0).
     uint64 DragKey() const noexcept {
@@ -187,6 +197,9 @@ private:
     Result<const InspectorNode*> ReferenceNode(uint64 key) const noexcept;
     // 참조 행 node의 기대 형식 lease다(0이면 빈 lease).
     Result<TypeLease> ExpectedReference(const InspectorNode& node) const noexcept;
+    // 에셋 참조 행 마디다(AssetId·SoftObjectReference — 오류: 없는 키 NotFound, 다른 행
+    // Unsupported, 에셋 문맥 없음 NotReady).
+    Result<const InspectorNode*> AssetNode(uint64 key) const noexcept;
     // 모양 명령(SetOptional·SetInstancedType)을 받을 kind 마디다(오류: 없는 키 NotFound, 다른 종류
     // Unsupported, 읽기 전용·읽지 못함·명령 없음 PermissionDenied, 끌기 중 Busy).
     Result<InspectorNode*> ShapeCommandNode(uint64 key, InspectorNodeKind kind) noexcept;
@@ -238,6 +251,7 @@ private:
     uint64 dragTransaction_ = 0;
     const InspectorValueEditors* editors_ = nullptr;
     InspectorUiContext ui_{};
+    InspectorAssetContext assets_{};
     // 공장이 없다고 알린 값 종류다(종류마다 Warning 한 번).
     HashSet<uint32> warnedKinds_;
     Array<ObjectHandle> targets_;

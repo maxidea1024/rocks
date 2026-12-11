@@ -84,6 +84,30 @@ Result<CommandResult> FieldHandle::SelectReferenced() const noexcept {
     return source_->SelectReferenced(key_);
 }
 
+Result<void> FieldHandle::AssetChoices(Array<InspectorAssetChoice>& out) const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->AssetChoices(key_, out);
+}
+
+Result<AssetId> FieldHandle::SelectedAsset() const noexcept {
+    if (source_ == nullptr) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->SelectedAsset(key_);
+}
+
+Result<void> FieldHandle::BrowseToAsset() const noexcept {
+    if (source_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return source_->BrowseToAsset(key_);
+}
+
 bool FieldHandle::IsEditable() const noexcept {
     return source_ != nullptr && source_->CanWrite(key_);
 }

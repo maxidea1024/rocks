@@ -1,6 +1,6 @@
 ## 22. Asset Browser(ST8a 상세 설계)
 
-ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 23(2026-12-09 — 22.4절 8 self-test 프로젝트, 23장 STD58). 개정 22(2026-12-08 — ST8a6 리뷰 반영). 개정 21(ST8a6 견본 삭제), 개정 20(ST8a5c 리뷰 반영), 개정 19(ST8a5c 구현), 개정 18(ST8a5b 리뷰 반영), 개정 17(ST8a5c 설계 보강), 개정 16(ST8a5b 구현), 개정 15(ST8a5a 리뷰 반영), 개정 14(ST8a5 설계 교차검증 반영), 개정 13(ST8a4 리뷰 반영), 개정 12(ST8a5 설계), 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
+ST8a(09장)의 기준이다. 셸에 Asset Browser 패널(UE Content Browser)을 더해 프로젝트·엔진 콘텐츠를 실제 색인으로 탐색하고, 이름 바꾸기·이동·삭제·복제를 하고 되돌린다. 상태: 개정 24(2026-12-11 — Show in Folder 단일 고름, 셸 에셋 브라우저 연결 29장 ST6b3d3). 개정 22(2026-12-08 — ST8a6 리뷰 반영). 개정 21(ST8a6 견본 삭제), 개정 20(ST8a5c 리뷰 반영), 개정 19(ST8a5c 구현), 개정 18(ST8a5b 리뷰 반영), 개정 17(ST8a5c 설계 보강), 개정 16(ST8a5b 구현), 개정 15(ST8a5a 리뷰 반영), 개정 14(ST8a5 설계 교차검증 반영), 개정 13(ST8a4 리뷰 반영), 개정 12(ST8a5 설계), 개정 11(ST8a4 구현), 개정 10(ST8a4 설계 교차검증 반영), 개정 9(ST8a3 리뷰 반영), 개정 8(ST8a4 설계), 개정 7(ST8a3 구현), 개정 6(ST8a2 리뷰 반영), 개정 5(ST8a2 구현), 개정 4(ST8a1 리뷰 반영), 개정 3(ST8a1 구현), 개정 2(설계 교차검증 반영), 개정 1(설계).
 
 ### 22.1 확인한 사실
 
@@ -149,7 +149,7 @@ ST8a5b — 조작 화면(AssetBrowser 비공개):
 5. 되돌리기: Asset Browser에 초점이 있을 때 Ctrl+Z(undo), Ctrl+Y·Ctrl+Shift+Z(redo) — 본체 `OnKeyEvent`(편집 중인 글자 상자가 먼저 받는다). 빈 자리 문맥 메뉴에 "Undo {Operation}"·"Redo {Operation}"(대상 기록 — 단계 하나면 종류와 이름, 같은 부모 폴더 안 이동은 "Rename", 여럿이면 "{Operation} {Count} Items" — 없으면 꺼짐)이 있다. undo·redo의 삭제 단계가 `unsavedEdits`로 멈추면 편집 버리기를 묻고 Yes면 `DiscardChanges`로 다시 부른다(남은 단계부터). Edit 메뉴 전역 경로는 ST5d다.
 6. 오류: 실패는 `MessageDialog`(Ok, Error 범주) 하나로 알린다. 문구는 오류 코드별 Loc다: `Busy` 잠금(`BeginWrite` 실패) "다른 프로세스(쿠킹·명령)가 프로젝트를 잠갔다", 참조된 복제 undo "그 사이 참조가 생겨 되돌리지 못했다", 점유 `AlreadyExists` "그 자리에 다른 에셋이 있다", 영구 실패(`droppedStep`) "에셋이 바뀌어 그 단계는 되돌릴 수 없다 — 기록에서 뺐다", 그 밖은 "{Action} '{Path}' 실패: {Error}"(진단 문구가 있으면 붙인다). 같은 실패를 로그에도 Warning으로 남긴다.
 7. 조작 뒤 갱신(개정 18 — ST8a5b 리뷰 권장 2: 본체 배치 중 행 회수가 이름 편집기 초점을 뺏어 확정하면 그 이름 바꾸기는 본체 Arrange 끝으로 미룬다 — 목록 배치 안에서 모델을 다시 만들면 목록이 미룬 `Refresh`가 보이기 요청을 지운다): 본체가 바로 모델을 다시 만든다(revision 알림을 기다리지 않는다 — 모델이 만든 revision을 기억해 같은 revision 알림은 건너뛴다). 결과 경로를 모델 `FindEntryByPath`(비교 키 → 항목 키)로 찾아 고르고, 지금 폴더에 없으면(검색 중이 아니면) 그 폴더로 가지 않고 고르기만 건너뛴다. 보이기·이름 편집 시작은 대기 동작이다: 본체가 대기 동작(보일 키·이름 편집 여부)을 적고 `ListView::ScrollIndexIntoView`(자체가 다음 배치로 미룬다)를 부른 뒤, 본체 `Arrange` 끝(행이 만들어진 뒤)에 그 행이 있으면 편집을 시작하고 대기 동작을 지운다(프레임 타이머 없음 — 교차검증 권장. 행이 없으면 다음 Arrange에서 다시 보되 `AssetBrowserRevealMaxArranges`(3)번 뒤 버린다).
-8. 문맥 메뉴(오른쪽 단추 — 누른 항목이 선택돼 있지 않으면 그것만 고른다, 견본 `OnPointerEvent`): 항목 위 — Rename(F2)·Duplicate(Ctrl+D)·Delete(Delete)·구분선·Show in Folder(검색·필터 결과에서 그 폴더로 가 고름)·Copy Path(논리 경로를 클립보드로). 마운트 뿌리·All 카드는 Rename·Delete가 꺼진다. 빈 자리 — Undo·Redo.
+8. 문맥 메뉴(오른쪽 단추 — 누른 항목이 선택돼 있지 않으면 그것만 고른다, 견본 `OnPointerEvent`): 항목 위 — Rename(F2)·Duplicate(Ctrl+D)·Delete(Delete)·구분선·Show in Folder(검색·필터 결과에서 그 폴더로 가 그 항목만 고름 — 29장 ST6b3d3의 Inspector 찾아가기도 이 경로)·Copy Path(논리 경로를 클립보드로). 마운트 뿌리·All 카드는 Rename·Delete가 꺼진다. 빈 자리 — Undo·Redo.
 9. `/Engine`: 프로젝트가 열려 있어도 엔진 콘텐츠 조작은 허용한다(서비스가 엔진 잠금을 잡는다 — UE도 막지 않는다). 휴지통이 없는 마운트의 삭제는 세션의 `NotReady`를 오류 대화상자로 알린다.
 10. 시험: EditorTests `AssetBrowserActions_*`(시험 프로젝트, 가짜 prompter): 이름 바꾸기·잘못된 이름 검사(비교 키 같은 이름), 여러 개 복제(고를 경로·기록 하나), 삭제 확인 취소·Delete·참조되면 ForceDelete만·서로 참조하는 둘은 Delete로 지워짐(peers)·편집 버리기 한 번 묻기·아니오면 취소, 여러 개 중간 실패에서 멈춤, undo·redo 경로와 메뉴 문구, 오류 알림 문구 코드, 수명 표지가 죽은 뒤 답한 콜백 무시. self-test는 엔진 콘텐츠를 바꾸지 않는다(22.4절 8) — 에셋 문맥 메뉴가 만들어지고 항목 켜짐이 맞는지, F2가 그 행을 편집 상태로 두고 Escape가 되돌리는지(배치를 한 번 돌림)만 본다.
 
@@ -219,6 +219,7 @@ ST8a5c — 끌어 옮기기(AssetBrowser 비공개):
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 24 | 2026-12-11 | 22.4절 8: Show in Folder는 이전 선택을 지우고 그 항목만 고른다(UE `SyncToItems`). 셸 에셋 브라우저 연결(29장 ST6b3d 세부 5 — `AssetBrowsingProvider`·`CheckBrowsing` self-test) |
 | 23 | 2026-12-09 | 22.4절 8: self-test 프로젝트로 열기(23장 STD58), `PanelSelfCheckContext`, Show Engine Content 켜고 검사 |
 | 22 | 2026-12-08 | ST8a6 리뷰 반영: 열 머리 두 번 누르기 맞춤의 폭 질의 연결을 `HeaderRowTests`에 더함(견본 검사가 덮던 것), 보기 전환 뒤 선택 유지를 `CheckViewFeatures`로 옮김(견본 273), 행 교대 바탕은 사람 확인(22.8절), UI 툴킷 16·26·35·36·39장의 지운 견본 서술 정리 |
 | 21 | 2026-12-08 | ST8a6: UiDemo 견본 Content Browser 삭제(UI 세션 조율 — Strata 쪽에서 지움). 갤러리 탭·Main 배치 파일(`ContentBrowserLayout.json`)·`--snapshot-asset`·View 메뉴 항목·self-test Browser 검사 제거, 갤러리 배치 판 6, 견본 아이콘은 Project Settings가 쓰는 `UiDemo/Level`만 남김. 옮길 확인은 없었다(일반 부품은 EngineTests·다른 갤러리 검사가 덮는다 — UI 툴킷 26.12절 머리), OS 파일 놓기 실행 창 확인은 ST8c 임포트 self-test로 |

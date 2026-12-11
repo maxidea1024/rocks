@@ -24,6 +24,7 @@ class EditorCommands;
 class EditorNotifications;
 class EditorLevelSession;
 class MenuRegistry;
+class ShellAssetBrowsing;
 class ShellAssetEvents;
 
 // 패널 내용 함수가 받는 셸 재료다(Docs/Design/RocksStrata 22.2절 STD46). 탭을 열 때마다 셸이
@@ -57,6 +58,9 @@ struct PanelContext {
     // 셸 알림 서비스다(27장 STD93 — 셸 모듈 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험
     // 패널).
     EditorNotifications* notifications = nullptr;
+    // 셸 에셋 브라우저 연결이다(29장 ST6b3d 세부 5 — Asset Browser가 걸고 Inspector가 선택을
+    // 읽는다, 셸 수명). 패널보다 오래 산다. 없을 수 있다(셸 밖 시험 패널).
+    ShellAssetBrowsing* assetBrowsing = nullptr;
 };
 
 } // namespace rocks::editor

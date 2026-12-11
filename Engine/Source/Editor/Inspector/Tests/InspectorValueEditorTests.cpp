@@ -42,9 +42,9 @@ constexpr StringView ModeRow = "InspectorProbeComponent/Behavior/mode";
 constexpr StringView NoteRow = "InspectorProbeComponent/Inspector Probe Component/note";
 constexpr StringView TagRow = "InspectorProbeComponent/Inspector Probe Component/tag";
 constexpr StringView RangeRow = "InspectorProbeComponent/Behavior|Limits/range";
-// 기본 공장 수다(bool 1, 숫자 10, 글자 2, enum 1, 읽기 전용 4, InstancedStruct 1, ClassRef 1, 객체
-// 참조 2, struct 14 — 벡터 8·Rotator 2·Quat 2·색 2).
-constexpr usize DefaultEditorCount = 36;
+// 기본 공장 수다(bool 1, 숫자 10, 글자 2, enum 1, 읽기 전용 3, InstancedStruct 1, ClassRef 1, 객체
+// 참조 2, 에셋 참조 2, struct 14 — 벡터 8·Rotator 2·Quat 2·색 2).
+constexpr usize DefaultEditorCount = 37;
 
 Result<editor::InspectorValueCell> NoValue(const editor::InspectorValueArgs&) noexcept {
     return Result<editor::InspectorValueCell>::Success(editor::InspectorValueCell{});

@@ -7,6 +7,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <EditorFramework/Shell/AssetBrowsingProvider.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <Localization/TextContext.h>
 #include <UiCore/Element.h>
@@ -55,6 +56,7 @@ class EditorAssetSession;
 class EditorCommands;
 class MenuRegistry;
 enum class AssetBrowserMenuSection : uint8;
+class ShellAssetBrowsing;
 class ShellAssetEvents;
 struct AssetBrowserActionResult;
 
@@ -86,7 +88,7 @@ struct AssetBrowserMenuState {
 //
 // 수명: session·events·types는 이 본체보다 오래 산다(셸이 독 영역·등록부·창 집합보다 먼저 만든다
 // — PanelContext). 소멸자가 구독을 푼다. UI 스레드 전용이다.
-class AssetBrowserView final : public ui::Element {
+class AssetBrowserView final : public ui::Element, public AssetBrowsingProvider {
     ROCKS_UI_ELEMENT(AssetBrowserView, ui::Element)
 
 public:
@@ -117,6 +119,16 @@ public:
     void SetCommands(EditorCommands* commands) noexcept {
         shellCommands_ = commands;
     }
+
+    // 셸 에셋 브라우저 연결에 이 보기를 건다(29장 ST6b3d 세부 5 — 셸 PanelContext::assetBrowsing,
+    // 이 부품보다 오래 산다, 소멸자가 뗀다). null이면 걸지 않는다. 이미 다른 보기가 걸려 있으면
+    // Warning 뒤 걸지 않는다.
+    void SetBrowsing(ShellAssetBrowsing* browsing) noexcept;
+
+    // AssetBrowsingProvider다(29장 ST6b3d 세부 5): 고른 에셋(폴더 빼고 보기 순서)과 에셋 보이기
+    // (색인 id → 경로 → 목록 키 → Show in Folder, 목록에 없으면 모델을 다시 만든 뒤 한 번 더).
+    Result<void> SelectedAssets(Array<AssetId>& out) noexcept override;
+    Result<void> ShowAsset(AssetId asset) noexcept override;
 
     // 범위 명령 목록이다(없을 수 있다 — self-test·메뉴 단축키 표시).
     const ui::CommandList* Commands() const noexcept {
@@ -292,6 +304,9 @@ private:
     bool CheckActions() noexcept;
     // 문맥 메뉴 등록부 검사다(25장 25.6절 — 묶음 순서).
     bool CheckContextMenus() noexcept;
+    // 셸 에셋 브라우저 연결 검사다(29장 ST6b3d 세부 5): 셸 서비스로 찾아가면 그 에셋이 골라지고
+    // SelectedAssets가 그 id를 돌려준다.
+    bool CheckBrowsing() noexcept;
     // self-test 임포트 검사다(23.5절 세부 6 — self-test 프로젝트의 /Game을 바꾼다): 켜짐, 원본 TGA,
     // OS 끌기 판정·놓기, undo·redo·reimport.
     bool CheckImport() noexcept;
@@ -351,6 +366,7 @@ private:
     ShellAssetEvents& events_;
     TypeRegistry* types_ = nullptr;
     AssetOpenRegistry* openers_ = nullptr;
+    ShellAssetBrowsing* browsing_ = nullptr;
     SharedPtr<ui::TextShaper> shaper_;
     TextContextSnapshot texts_;
     // 글자를 받는 부품(경로 막대)과 열 폭 재기에 쓰는 푼 문구다(Initialize가 texts_로 푼다).

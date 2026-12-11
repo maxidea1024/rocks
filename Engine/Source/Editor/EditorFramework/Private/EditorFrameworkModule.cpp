@@ -16,6 +16,7 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -306,6 +307,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                              .shaper = args.logSink ? SharedPtr<ui::TextShaper>(shaper.Value())
                                                     : SharedPtr<ui::TextShaper>(),
                              .view = {}};
+    // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5). 패널 내용(Asset Browser 보기)이 걸고 떼므로
+    // 등록부보다 먼저 만들어 나중에 부순다. 패널 열기는 등록부를 가리키므로 등록부보다 먼저 푼다.
+    ShellAssetBrowsing assetBrowsing(allocator);
     PanelRegistry panels(allocator, *content.Value().area, textContext,
                          MakeLabelFactory(allocator, font),
                          PanelServices{.shaper = shaper.Value(),
@@ -316,7 +320,13 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .levels = &levels.Session(),
                                        .menus = &menus,
                                        .commands = &commands,
-                                       .notifications = &notifications});
+                                       .notifications = &notifications,
+                                       .assetBrowsing = &assetBrowsing});
+    assetBrowsing.SetPanelOpener(ShellAssetBrowsing::PanelOpener::CreateLambda(
+        [&panels](StringView panel) noexcept { return panels.Open(panel); }));
+    ROCKS_ON_SCOPE_EXIT {
+        assetBrowsing.SetPanelOpener({});
+    };
     // 주 독 영역의 배치 저장·복원이다(Docs/Design/RocksStrata 20.4절). 사람 없는 실행은 사용자
     // 파일을 쓰지 않는다(STD36).
     ShellLayout layout(allocator, *content.Value().area);

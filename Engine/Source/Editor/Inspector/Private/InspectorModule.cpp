@@ -98,9 +98,10 @@ private:
 
         const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
                                     .writeClipboardText = &platform::WriteClipboardText};
-        auto panel = SharedPtr<InspectorPanel>::TryMake(context.allocator, context.allocator,
-                                                        *context.levels, context.shaper, platform,
-                                                        editors_, context.assets);
+        auto panel = SharedPtr<InspectorPanel>::TryMake(
+            context.allocator, context.allocator, *context.levels, context.shaper, platform,
+            editors_,
+            InspectorAssetContext{.assets = context.assets, .browsing = context.assetBrowsing});
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
         }

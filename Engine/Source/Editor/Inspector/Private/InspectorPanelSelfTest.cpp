@@ -78,14 +78,14 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
 
         return condition;
     };
-    if (!expect(assets_ != nullptr && !session_.IsOpen(),
+    if (!expect(assets_.assets != nullptr && !session_.IsOpen(),
                 "the Inspector level flow starts without a level and with an asset session")) {
         return false;
     }
 
     AssetOperationReport report(allocator_);
     AssetDiagnostic failure;
-    if (!expect(assets_->CreateLevel(SelfTestLevelPath, report).IsOk(),
+    if (!expect(assets_.assets->CreateLevel(SelfTestLevelPath, report).IsOk(),
                 "the Inspector self-test level is created") ||
         !expect(session_.Open(report.id, &failure).IsOk() && session_.Document() != nullptr,
                 "the Inspector self-test level opens")) {
