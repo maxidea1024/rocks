@@ -25,7 +25,7 @@ Result<SharedPtr<Element>> MenuAnchorWidget::BuildElement(ObjectRegistry& object
     auto value = PanelWidget::BuildElement(objects);
     if (value) {
         auto& menu = StaticElementCast<MenuAnchor>(*value.Value());
-        menu.SetPlacement(static_cast<MenuPlacement>(placement_));
+        menu.SetPlacement(ToElement(placement_));
         menu.SetFitInWindow(fitInWindow_);
         menu.SetOnOpenChanged(
             Delegate<void(bool)>::CreateLambda([&objects, owner = Handle()](bool open) noexcept {
@@ -77,7 +77,7 @@ Result<void> MenuAnchorWidget::ToggleOpen() noexcept {
 }
 
 void MenuAnchorWidget::SetPlacement(MenuPlacement placement) noexcept {
-    placement_ = static_cast<uint8>(placement);
+    placement_ = ToWidgetMenuPlacement(placement);
     if (auto live = CachedElement()) {
         StaticElementCast<MenuAnchor>(*live).SetPlacement(placement);
     }

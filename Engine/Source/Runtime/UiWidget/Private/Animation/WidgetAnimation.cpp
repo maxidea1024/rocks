@@ -54,7 +54,7 @@ Result<void> WidgetAnimation::StoreTrack(Guid target, WidgetAnimationChannel cha
                                          Name parameter, const TangentCurve& curve) noexcept {
     WidgetAnimationTrack track(tracks_.GetAllocator());
     track.target = target;
-    track.channel = static_cast<uint8>(channel);
+    track.channel = channel;
     track.parameter = parameter;
     if (auto copied = track.curve.TryCopyFrom(curve); !copied) {
         return copied;

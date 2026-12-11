@@ -2,6 +2,8 @@
 
 #include <UiFramework/Text/TextLabel.h>
 #include <UiWidget/Core/Widget.h>
+#include <UiWidget/Text/WidgetTextJustify.h>
+#include <UiWidget/Text/WidgetTextWrapPolicy.h>
 
 namespace rocks::ui {
 
@@ -75,8 +77,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "strikeThrough") bool strikeThrough_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "clipText") bool clipText_ = false;
     ROCKS_PROPERTY(ReadOnly, Name = "wrapWidth") float wrapWidth_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "justification") uint8 justification_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "wrapPolicy") uint8 wrapPolicy_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "justification")
+    WidgetTextJustify justification_ = WidgetTextJustify::Left;
+    ROCKS_PROPERTY(ReadOnly, Name = "wrapPolicy")
+    WidgetTextWrapPolicy wrapPolicy_ = WidgetTextWrapPolicy::WordOrCluster;
     ROCKS_PROPERTY(ReadOnly, Name = "autoWrapText") bool autoWrapText_ = false;
 };
 

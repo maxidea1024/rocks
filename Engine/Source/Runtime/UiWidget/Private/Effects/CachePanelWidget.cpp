@@ -5,6 +5,7 @@
 namespace rocks::ui {
 
 CachePanelWidget::CachePanelWidget(Allocator& allocator) noexcept : ContentWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> CachePanelWidget::CreatePanel(Allocator& allocator) noexcept {

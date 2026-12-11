@@ -32,10 +32,11 @@ Result<void> ApplySpacing(Element& element, DynamicBoxType type, Vec2 spacing) n
 
 DynamicEntryBoxBaseWidget::DynamicEntryBoxBaseWidget(Allocator& allocator) noexcept
     : PanelWidget(allocator), spacingPattern_(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 DynamicBoxType DynamicEntryBoxBaseWidget::BoxType() const noexcept {
-    return static_cast<DynamicBoxType>(boxType_);
+    return boxType_;
 }
 
 Result<void> DynamicEntryBoxBaseWidget::SetBoxType(DynamicBoxType type) noexcept {
@@ -48,7 +49,7 @@ Result<void> DynamicEntryBoxBaseWidget::SetBoxType(DynamicBoxType type) noexcept
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    boxType_ = static_cast<uint8>(type);
+    boxType_ = type;
     return Result<void>::Success();
 }
 

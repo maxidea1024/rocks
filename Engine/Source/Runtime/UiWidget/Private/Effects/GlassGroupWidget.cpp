@@ -10,6 +10,7 @@ TypeId GlassGroupWidget::SlotType() const noexcept {
 }
 
 GlassGroupWidget::GlassGroupWidget(Allocator& allocator) noexcept : ContentWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> GlassGroupWidget::CreatePanel(Allocator& allocator) noexcept {
