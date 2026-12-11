@@ -1867,6 +1867,15 @@ void RecordingDevice::SetTexture(ShaderStage stage, uint32 slot, TextureHandle t
     Record(Op::SetTexture, ResourceValue(stage, slot, state != nullptr ? 1u : 0u));
 }
 
+void RecordingDevice::ClearTexture(ShaderStage stage, uint32 slot) noexcept {
+    // 실제 장치처럼 범위 밖은 무시하고, 비우기는 NullTextureBindings를 세지 않는다.
+    if (ConstantBufferStageIndex(stage) >= ConstantBufferStageCount || slot >= MaxResourceSlots) {
+        return;
+    }
+
+    Record(Op::ClearTexture, ResourceValue(stage, slot, 0));
+}
+
 Result<void> RecordingDevice::SetSampler(ShaderStage stage, uint32 slot,
                                          const SamplerDesc* sampler) noexcept {
     if (!recording_ || ConstantBufferStageIndex(stage) >= ConstantBufferStageCount ||

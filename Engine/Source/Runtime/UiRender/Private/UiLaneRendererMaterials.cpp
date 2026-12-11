@@ -40,11 +40,15 @@ graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept 
     return desc;
 }
 
-// noise 시스템 텍스처 샘플러 desc다(41.17절 5항 — UE View: gradient 2D point·wrap, 3D
-// bilinear·wrap).
+// noise 시스템 텍스처 샘플러 filter다(UiMaterialNoiseTextureNames 순 — 41.17절 5항, UE View:
+// gradient 2D point, 3D bilinear).
+constexpr graphics::Filter NoiseFilters[detail::UiMaterialNoiseCount] = {
+    graphics::Filter::Point, graphics::Filter::Bilinear};
+
+// noise 시스템 텍스처 샘플러 desc다(wrap, 이방성 없음).
 graphics::SamplerDesc NoiseSamplerDesc(uint32 noise) noexcept {
     graphics::SamplerDesc desc;
-    desc.filter = noise == 0 ? graphics::Filter::Point : graphics::Filter::Bilinear;
+    desc.filter = NoiseFilters[noise];
     desc.addressU = graphics::AddressMode::Wrap;
     desc.addressV = graphics::AddressMode::Wrap;
     desc.addressW = graphics::AddressMode::Wrap;
@@ -108,6 +112,11 @@ bool RecordUiMaterialDraw(graphics::CommandContext& commands, const UiMaterialBi
         }
 
         commands.DrawIndexed(indexCount, 1, firstIndex);
+        // 머티리얼·noise 텍스처도 뒤 그리기에 남기지 않는다(RenderBase 9.13절 2항 ClearTexture —
+        // 41.17절 리뷰).
+        for (uint32 index = 0; index < binding.textureCount; ++index) {
+            commands.ClearTexture(binding.textures[index].stage, binding.textures[index].slot);
+        }
     }
 
     // 묶음은 SetPipeline을 넘어 남는다(Device.h). 뒤의 UI 요소·다른 머티리얼이 이 공유 desc를 쓰지
@@ -359,6 +368,9 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
             binding.choice = UiMaterialChoice::Tint;
             return ResultType::Success(&binding);
         }
+
+        // 다시 묶었으니 다음에 빠지면 다시 남긴다(allocationReported와 같은 규칙).
+        materialGpu_->noiseReported = false;
     }
 
     // 텍스처 slot마다 셰이더가 선언한 단계에 묶는다(없음 칸은 흰 텍스처). noise 텍스처는 뒤에

@@ -1,6 +1,7 @@
 // World 내비게이션 시스템 시험이다(Docs/Design/Navigation 4.6절 NV2e·4.7절): BeginPlay 빌드와 질의,
 // 경계 volume 없음, 형상 바뀜의 다음 Tick 재빌드, agent 둘의 다른 navmesh, agent 고르기 규칙(UE
-// GetNavDataForProps), 설정 검사, 설정 area 표와 이름 pool(4.8절 NV3c).
+// GetNavDataForProps), 설정 검사, 설정 area 표와 이름 pool(4.8절 NV3c), worker tile job과 대기
+// 정렬(4.10절 NV4b).
 #include "NavTestGeometry.h"
 
 #include <Collision/BodySettings.generated.h>
@@ -9,6 +10,7 @@
 #include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Diagnostics/RuntimeLogSink.h>
+#include <Core/Function.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
 #include <Core/Memory/SystemAllocator.h>
@@ -23,6 +25,7 @@
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavModifierVolume.generated.h>
 #include <Navigation/NavModifierVolume.h>
+#include <Navigation/NavTileJobTestHooks.h>
 #include <Navigation/NavigationModule.h>
 #include <Navigation/NavigationSettings.generated.h>
 #include <Navigation/NavigationSettings.h>
@@ -30,6 +33,9 @@
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsSettings.generated.h>
 #include <Physics/PhysicsSettings.h>
+#include <Platform/Atomics.h>
+#include <Platform/Sync.h>
+#include <Task/WorkerScheduler.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Primitives/BoxComponent.generated.h>
@@ -146,9 +152,11 @@ public:
 
 struct SubsystemFixture {
     // layer가 비어 있지 않으면 NavigationSettings를 등록하고 그 층을 얹은 설정 문맥을 World에 준다.
-    // World registry 이름 pool은 worldNames(없으면 설정 문맥 pool)다.
+    // World registry 이름 pool은 worldNames(없으면 설정 문맥 pool)다. scheduler가 있으면 World
+    // scheduler(WorldDesc::gcScheduler — tile job, 4.10절 NV4b)다(fixture보다 오래 산다).
     explicit SubsystemFixture(StringView layer = {}, WorldKind kind = WorldKind::Game,
-                              NamePool* worldNames = nullptr) noexcept
+                              NamePool* worldNames = nullptr,
+                              WorkerScheduler* scheduler = nullptr) noexcept
         : types(allocator), modules(types, allocator) {
         if (RegisterWorldTypes(modules).IsOk() && RegisterNavigationTypes(modules).IsOk()) {
             auto token = RegisterNativeClass<NavSubsystemActor>(types);
@@ -179,6 +187,7 @@ struct SubsystemFixture {
         desc.subsystems = Span<const WorldSubsystemType>(subsystemTypes);
         desc.settings = layer.IsEmpty() ? nullptr : &settings.Context();
         desc.objects.names = worldNames != nullptr ? worldNames : &settings.names;
+        desc.gcScheduler = scheduler;
         auto created = UniquePtr<World>::TryMake(allocator, allocator, types, desc);
         if (created) {
             world = Move(created.Value());
@@ -688,6 +697,13 @@ TEST(NavSubsystem_SettingsValidate) {
     settings.dirtyAreaWarningSizeThreshold = LargeAreaThreshold;
     CHECK(NavigationSettings::Validate(settings));
     settings.dirtyAreaWarningSizeThreshold = -1.0;
+    CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
+    settings.dirtyAreaWarningSizeThreshold = LargeAreaThreshold;
+
+    // worker tile job 상한은 1 이상이다(4.10절 NV4b).
+    settings.maxSimultaneousTileJobs = 1;
+    CHECK(NavigationSettings::Validate(settings));
+    settings.maxSimultaneousTileJobs = 0;
     CHECK(NavigationSettings::Validate(settings).Error() == ErrorCode::InvalidArgument);
 }
 
@@ -1643,6 +1659,622 @@ TEST(NavSubsystem_LargeDirtyAreaWarns) {
     REQUIRE(world.Tick(TickSeconds));
     (void)logs.Pump();
     CHECK(counter.warnings == gameWarnings);
+}
+
+// worker tile job 시험(4.10절 NV4b)의 도구다.
+
+// worker job 상한 1 층이다(2.5절 maxSimultaneousTileJobs).
+constexpr const char* OneTileJobLayer =
+    R"({ "Navigation": { "runtimeGeneration": "Dynamic", "maxSimultaneousTileJobs": 1 } })";
+// agent 둘(Small·Large)의 Dynamic 층이다.
+constexpr const char* TwoAgentsDynamicLayer = R"({
+  "Navigation": {
+    "runtimeGeneration": "Dynamic",
+    "supportedAgents": [
+      { "name": "Small", "agent": { "radius": 20, "height": 100 } },
+      { "name": "Large", "agent": { "radius": 120, "height": 200 } }
+    ]
+  }
+})";
+// job과 대기가 끝날 때까지 도는 Tick 상한이다(job 하나씩이어도 넓은 경계 tile 수보다 크다).
+constexpr int MaxJobSettleTicks = 1024;
+// gate에 들어온 수를 세는 semaphore 한도다.
+constexpr uint32 MaxGateEntries = 1024;
+// 경계보다 넓은 바닥 반 크기(cm)와 줄인 반 크기다(줄이면 모든 경계 tile이 바뀐다).
+constexpr double CoveringFloorHalf = 4000.0;
+constexpr double ShrunkFloorHalf = 1500.0;
+// 바닥을 경계 높이 범위 아래로 묻는 깊이(cm)다.
+constexpr double FloorBuryDepth = 1500.0;
+// tile 하나만 바꾸는 작은 상자다: 반 크기와 놓는 tile 가운데(경계 중심이 원점이라 tile 원점도
+// 원점 — tile 폭 988의 반), 같은 tile 안에서 옮기는 거리(cm)다.
+constexpr double MarkerHalf = 50.0;
+constexpr double MarkerTileCenter = 494.0;
+constexpr double MarkerNudge = 20.0;
+// 넓은 경계 모서리 쪽 seed(월드 cm)다.
+const Vec3d CornerSeed(-2500.0, -2500.0, 0.0);
+
+// tile job worker다(SubsystemFixture scheduler). fixture보다 먼저 만들어 나중에 끝낸다.
+struct TileWorkers {
+    explicit TileWorkers(uint32 count) noexcept : scheduler(allocator) {
+        started = scheduler.Start({.workerCount = count}).IsOk();
+    }
+
+    ~TileWorkers() {
+        if (started) {
+            CHECK(scheduler.Shutdown());
+        }
+    }
+
+    SystemAllocator allocator;
+    WorkerScheduler scheduler;
+    bool started = false;
+};
+
+// worker를 시험이 풀 때까지 막는 gate다(시간 없이 job을 실행 중·시작 전에 둔다). Pass는 들어온
+// 수를 올리고 Open까지 기다린다. 막힌 worker가 있는 동안에는 객체를 파괴하지 않는다(GC 병렬
+// 표식은 모든 worker 참여자를 기다린다).
+class TestGate {
+public:
+    TestGate() noexcept : entered_(0, MaxGateEntries) {
+    }
+
+    void Pass() noexcept {
+        (void)platform::AtomicFetchAdd(&entries_, 1u);
+        (void)entered_.Release();
+        (void)open_.Wait();
+    }
+
+    // 하나가 들어올 때까지 기다린다.
+    bool WaitEntered() noexcept {
+        return entered_.Wait() == platform::WaitResult::Signaled;
+    }
+
+    void Open() noexcept {
+        open_.Signal();
+    }
+
+    // 지금까지 들어온 수다(열린 뒤 지나간 것 포함).
+    uint32 Entries() const noexcept {
+        return platform::AtomicLoad(&entries_);
+    }
+
+private:
+    platform::ManualResetEvent open_;
+    platform::Semaphore entered_;
+    uint32 entries_ = 0;
+};
+
+// tile job 몸체가 짓기 전에 gate를 지나게 하는 시험 접점이다(gate·worker보다 늦게 만들고 먼저
+// 푼다 — 그때 job이 없어야 한다).
+class TileJobHooksScope {
+public:
+    explicit TileJobHooksScope(TestGate& gate) noexcept {
+        hooks_.beforeBuild = &PassGate;
+        hooks_.context = &gate;
+        navigation::SetTileJobHooksForTesting(&hooks_);
+    }
+
+    ~TileJobHooksScope() {
+        navigation::SetTileJobHooksForTesting(nullptr);
+    }
+
+    TileJobHooksScope(const TileJobHooksScope&) = delete;
+    TileJobHooksScope& operator=(const TileJobHooksScope&) = delete;
+
+    // 다음 Submit부터 error로 실패시킨다(None이면 끈다). worker는 이 칸을 읽지 않는다.
+    void FailSubmit(ErrorCode error) noexcept {
+        hooks_.failSubmit = error;
+    }
+
+private:
+    static void PassGate(void* gate) noexcept {
+        static_cast<TestGate*>(gate)->Pass();
+    }
+
+    navigation::NavTileJobTestHooks hooks_;
+};
+
+// 끝날 때 gate를 연다(fixture 뒤에 두면 World 정리가 막힌 job을 기다리기 전에 연다 — REQUIRE로
+// 일찍 끝나도 멈추지 않는다).
+class GateOpener {
+public:
+    explicit GateOpener(TestGate& gate) noexcept : gate_(gate) {
+    }
+
+    ~GateOpener() {
+        gate_.Open();
+    }
+
+    GateOpener(const GateOpener&) = delete;
+    GateOpener& operator=(const GateOpener&) = delete;
+
+private:
+    TestGate& gate_;
+};
+
+// 넓은 경계 하나와 경계보다 넓은 바닥을 놓고 BeginPlay한다. marker가 있으면 BeginPlay 전에 tile
+// 가운데 바닥 위에 작은 상자를 두고 돌려준다. 바닥 component다(실패면 빈 handle).
+ObjectHandle BeginCoveringFloor(SubsystemFixture& fixture,
+                                ObjectHandle* marker = nullptr) noexcept {
+    World& world = *fixture.world;
+    if (!world.Initialize()) {
+        return {};
+    }
+
+    if (marker != nullptr) {
+        *marker = fixture.AddBox(Vec3d(MarkerTileCenter, MarkerTileCenter, MarkerHalf),
+                                 Vec3d(MarkerHalf, MarkerHalf, MarkerHalf));
+        if (marker->IsNull()) {
+            return {};
+        }
+    }
+
+    const ObjectHandle floor = fixture.AddBox(
+        Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(CoveringFloorHalf, CoveringFloorHalf, SlabHalfZ));
+    if (floor.IsNull() ||
+        !world.SpawnActor<NavMeshBoundsVolume>(
+            SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), WideVolumeScale))) ||
+        !world.BeginPlay()) {
+        return {};
+    }
+
+    return floor;
+}
+
+bool ResizeFloor(World& world, ObjectHandle floor, double half) noexcept {
+    auto resized = world.With<BoxComponent>(floor, [&](BoxComponent& box) noexcept {
+        return box.SetBoxExtent(Vec3d(half, half, SlabHalfZ)).IsOk();
+    });
+    return resized && resized.Value();
+}
+
+// 짓는 job을 기다려 다음 Tick이 거두게 하며, 대기와 job이 모두 빌 때까지 Tick한다.
+bool FinishTileJobs(World& world, NavigationWorldSubsystem& navigation) noexcept {
+    for (int i = 0; i < MaxJobSettleTicks; ++i) {
+        navigation.WaitForTileJobs();
+        if (!world.Tick(TickSeconds)) {
+            return false;
+        }
+
+        if (navigation.PendingTileCount() + navigation.RunningTileJobCount() == 0u) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// agent 0 경계 tile 가운데 짓는 중인 좌표 하나다.
+bool FindBuildingTile(NavigationWorldSubsystem& navigation, NavTileCoord& out) noexcept {
+    Array<NavTileCoord> coords(DataAllocator());
+    if (!NavMeshBuilder::AppendBoundsTiles(navigation.AgentNavMesh(0), coords)) {
+        return false;
+    }
+
+    for (const NavTileCoord& coord : coords) {
+        if (navigation.IsTileBuilding(0, coord)) {
+            out = coord;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+TEST(NavTileJobs_SubmitUpToLimit) {
+    // NV4b(4.10절): Dynamic World에 scheduler가 있으면 바뀐 tile을 worker job으로 짓는다. 짓는
+    // job은 모든 agent 합 min(worker 수, maxSimultaneousTileJobs)개까지이고, 막힌 동안 Tick해도 더
+    // 내지 않는다. 끝까지 돌리면 전체 빌드와 같은 tile byte다(전체 빌드는 BeginPlay 한 번).
+    struct LimitCase {
+        uint32 workers;
+        const char* layer;
+        usize limit;
+    };
+
+    const LimitCase cases[] = {{1, DynamicLayer, 1}, {2, DynamicLayer, 2}, {2, OneTileJobLayer, 1}};
+    for (const LimitCase& limitCase : cases) {
+        TileWorkers workers(limitCase.workers);
+        REQUIRE(workers.started);
+        TestGate gate;
+        TileJobHooksScope hooks(gate);
+        SubsystemFixture fixture(StringView(limitCase.layer), WorldKind::Game, nullptr,
+                                 &workers.scheduler);
+        GateOpener opener(gate);
+        REQUIRE(fixture.registered);
+        REQUIRE(fixture.synced);
+        World& world = *fixture.world;
+        const ObjectHandle floor = BeginCoveringFloor(fixture);
+        REQUIRE(!floor.IsNull());
+        NavigationWorldSubsystem* navigation = fixture.Navigation();
+        REQUIRE(navigation != nullptr);
+
+        REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
+        REQUIRE(world.Tick(TickSeconds));
+        CHECK(navigation->RunningTileJobCount() == limitCase.limit);
+        for (usize i = 0; i < limitCase.limit; ++i) {
+            REQUIRE(gate.WaitEntered());
+        }
+
+        REQUIRE(world.Tick(TickSeconds));
+        CHECK(navigation->RunningTileJobCount() == limitCase.limit);
+        CHECK(gate.Entries() == limitCase.limit);
+        CHECK(navigation->PendingTileCount() > 0u);
+
+        gate.Open();
+        REQUIRE(FinishTileJobs(world, *navigation));
+        CHECK(gate.Entries() > limitCase.limit);
+        CHECK(navigation->BuildCount() == 1u);
+        CHECK(MatchesFullBuild(world, *navigation));
+    }
+}
+
+// agent 경계 tile 가운데 짓는 중인 좌표 수다.
+usize BuildingTileCount(NavigationWorldSubsystem& navigation, usize agent) noexcept {
+    Array<NavTileCoord> coords(DataAllocator());
+    if (!NavMeshBuilder::AppendBoundsTiles(navigation.AgentNavMesh(agent), coords)) {
+        return 0;
+    }
+
+    usize count = 0;
+    for (const NavTileCoord& coord : coords) {
+        count += navigation.IsTileBuilding(agent, coord) ? 1u : 0u;
+    }
+
+    return count;
+}
+
+TEST(NavTileJobs_AgentsShareLimitAndRotate) {
+    // agent 둘은 합 상한(worker 2)을 나눠 쓰고, Tick마다 채우기 시작하는 agent가 돈다(4.10절 NV4b
+    // 교차검증 M2 — 한 agent의 독점 방지). 첫 Tick은 한 agent가 두 칸을 채우고, 그 job을 거둔
+    // 다음 Tick은 다른 agent가 채운다(거둘 때까지 짓는 중이다).
+    TileWorkers workers(2);
+    REQUIRE(workers.started);
+    TestGate gate;
+    TileJobHooksScope hooks(gate);
+    SubsystemFixture fixture(StringView(TwoAgentsDynamicLayer), WorldKind::Game, nullptr,
+                             &workers.scheduler);
+    GateOpener opener(gate);
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    const ObjectHandle floor = BeginCoveringFloor(fixture);
+    REQUIRE(!floor.IsNull());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentCount() == 2u);
+    constexpr usize Limit = 2;
+
+    REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
+    REQUIRE(world.Tick(TickSeconds));
+    REQUIRE(gate.WaitEntered());
+    REQUIRE(gate.WaitEntered());
+    CHECK(navigation->RunningTileJobCount() == Limit);
+    const usize first = BuildingTileCount(*navigation, 0) == Limit ? 0u : 1u;
+    const usize second = 1u - first;
+    CHECK(BuildingTileCount(*navigation, first) == Limit);
+    CHECK(BuildingTileCount(*navigation, second) == 0u);
+
+    gate.Open();
+    navigation->WaitForTileJobs();
+    REQUIRE(world.Tick(TickSeconds));
+    CHECK(BuildingTileCount(*navigation, first) == 0u);
+    CHECK(BuildingTileCount(*navigation, second) == Limit);
+
+    REQUIRE(FinishTileJobs(world, *navigation));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavTileJobs_RedirtyBuildingTile) {
+    // 짓는 중 좌표가 다시 바뀌면 대기에도 서고(짓는 중이기도 하다) job이 끝난 뒤 다시 짓는다(늦게
+    // 끝난 job이 새 결과를 덮지 않는다 — 4.10절 NV4b 교차검증 M1). 빈 job 칸에서 Submit이 실패해
+    // 동기 경로로 넘어가도 짓는 중 좌표는 건너뛰고(그 Tick에 다른 좌표 8개를 짓는다), 끝까지
+    // 돌리면 전체 빌드와 같다. tile 하나만 바꾸는 작은 상자로 job 하나만 내 칸 하나를 비워 둔다.
+    const bool modes[] = {false, true};
+    for (const bool failSubmit : modes) {
+        TileWorkers workers(2);
+        REQUIRE(workers.started);
+        TestGate gate;
+        TileJobHooksScope hooks(gate);
+        SubsystemFixture fixture(StringView(DynamicLayer), WorldKind::Game, nullptr,
+                                 &workers.scheduler);
+        GateOpener opener(gate);
+        REQUIRE(fixture.registered);
+        REQUIRE(fixture.synced);
+        World& world = *fixture.world;
+        ObjectHandle marker;
+        const ObjectHandle floor = BeginCoveringFloor(fixture, &marker);
+        REQUIRE(!floor.IsNull());
+        NavigationWorldSubsystem* navigation = fixture.Navigation();
+        REQUIRE(navigation != nullptr);
+
+        // 상자가 놓인 tile을 찾는다(그 가운데가 상자 XY다).
+        Result<NavTileBuildContext> context =
+            NavMeshBuilder::CaptureTileContext(navigation->AgentNavMesh(0));
+        REQUIRE(context);
+        Array<NavTileCoord> coords(DataAllocator());
+        REQUIRE(NavMeshBuilder::AppendBoundsTiles(navigation->AgentNavMesh(0), coords));
+        NavTileCoord building{};
+        bool found = false;
+        for (const NavTileCoord& coord : coords) {
+            const Vec3d center = context.Value().TileCenter(coord);
+            if (center.x == MarkerTileCenter && center.y == MarkerTileCenter) {
+                building = coord;
+                found = true;
+            }
+        }
+
+        REQUIRE(found);
+        REQUIRE(MoveBox(world, marker,
+                        Vec3d(MarkerTileCenter + MarkerNudge, MarkerTileCenter, MarkerHalf)));
+        REQUIRE(world.Tick(TickSeconds));
+        REQUIRE(gate.WaitEntered());
+        CHECK(navigation->IsTileBuilding(0, building));
+        CHECK(!navigation->IsTilePending(0, building));
+        CHECK(navigation->RunningTileJobCount() == 1u);
+        const uint64 rebuilt = navigation->TileRebuildCount();
+
+        // 바닥을 줄이면 모든 경계 tile이 다시 바뀐다(짓는 중 좌표 포함).
+        REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
+        if (failSubmit) {
+            hooks.FailSubmit(ErrorCode::ShuttingDown);
+        }
+
+        REQUIRE(world.Tick(TickSeconds));
+        CHECK(navigation->IsTileBuilding(0, building));
+        CHECK(navigation->IsTilePending(0, building));
+        CHECK(navigation->RunningTileJobCount() == (failSubmit ? 1u : 2u));
+        CHECK(navigation->TileRebuildCount() ==
+              rebuilt + (failSubmit ? MaxTileRebuildsPerTick : 0u));
+
+        gate.Open();
+        REQUIRE(FinishTileJobs(world, *navigation));
+        CHECK(!navigation->IsTilePending(0, building));
+        CHECK(!navigation->IsTileBuilding(0, building));
+        if (failSubmit) {
+            CHECK(gate.Entries() == 1u);
+        } else {
+            CHECK(gate.Entries() > 2u);
+        }
+
+        CHECK(navigation->BuildCount() == 1u);
+        CHECK(MatchesFullBuild(world, *navigation));
+    }
+}
+
+TEST(NavTileJobs_RebuildDiscardsJobs) {
+    // 짓는 중 Rebuild는 job 결과를 버린다(4.10절 NV4b — UE DiscardCurrentBuildingTasks): 시작 전
+    // job은 회수하고(몸체가 돌지 않는다) 실행 중 job은 끝나기를 기다린다. 어느 쪽이든 다시 지은
+    // navmesh에 옛 결과가 들어가지 않는다(TileRebuildCount 그대로, 전체 빌드와 같은 byte).
+    const bool modes[] = {false, true};
+    for (const bool started : modes) {
+        TestGate blocker;
+        TileWorkers workers(1);
+        REQUIRE(workers.started);
+        TestGate gate;
+        TileJobHooksScope hooks(gate);
+        SubsystemFixture fixture(StringView(DynamicLayer), WorldKind::Game, nullptr,
+                                 &workers.scheduler);
+        GateOpener openGate(gate);
+        GateOpener openBlocker(blocker);
+        REQUIRE(fixture.registered);
+        REQUIRE(fixture.synced);
+        World& world = *fixture.world;
+        const ObjectHandle floor = BeginCoveringFloor(fixture);
+        REQUIRE(!floor.IsNull());
+        NavigationWorldSubsystem* navigation = fixture.Navigation();
+        REQUIRE(navigation != nullptr);
+
+        // 시작 전 경우는 하나뿐인 worker를 막아 job이 Pending에 머물게 한다.
+        WorkerTaskHandle blocking;
+        if (!started) {
+            auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+                workers.allocator, [&blocker](WorkerTaskContext&) noexcept { blocker.Pass(); });
+            REQUIRE(body);
+            auto task = workers.scheduler.Submit(Move(body.Value()));
+            REQUIRE(task);
+            blocking = Move(task.Value());
+            REQUIRE(blocker.WaitEntered());
+        }
+
+        REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
+        REQUIRE(world.Tick(TickSeconds));
+        REQUIRE(navigation->RunningTileJobCount() == 1u);
+        if (started) {
+            // 몸체에 들어온 job은 회수할 수 없다(Rebuild가 끝나기를 기다린다).
+            REQUIRE(gate.WaitEntered());
+            gate.Open();
+        }
+
+        const uint64 rebuilt = navigation->TileRebuildCount();
+        REQUIRE(navigation->Rebuild());
+        CHECK(navigation->RunningTileJobCount() == 0u);
+        CHECK(navigation->PendingTileCount() == 0u);
+        CHECK(navigation->BuildCount() == 2u);
+        blocker.Open();
+        if (!started) {
+            REQUIRE(blocking.Wait());
+        }
+
+        REQUIRE(TickTimes(world, 2));
+        CHECK(navigation->TileRebuildCount() == rebuilt);
+        CHECK(gate.Entries() == (started ? 1u : 0u));
+        CHECK(MatchesFullBuild(world, *navigation));
+    }
+}
+
+TEST(NavTileJobs_EndPlayAndDeinitializeDiscard) {
+    // 게임 끝과 정리는 짓는 job을 거두지 않고 버린다(실행 중이면 끝나기를 기다린다 — job이 World
+    // 보다 오래 살지 않는다).
+    const bool modes[] = {true, false};
+    for (const bool endPlay : modes) {
+        TileWorkers workers(1);
+        REQUIRE(workers.started);
+        TestGate gate;
+        TileJobHooksScope hooks(gate);
+        SubsystemFixture fixture(StringView(DynamicLayer), WorldKind::Game, nullptr,
+                                 &workers.scheduler);
+        GateOpener opener(gate);
+        REQUIRE(fixture.registered);
+        REQUIRE(fixture.synced);
+        World& world = *fixture.world;
+        const ObjectHandle floor = BeginCoveringFloor(fixture);
+        REQUIRE(!floor.IsNull());
+        NavigationWorldSubsystem* navigation = fixture.Navigation();
+        REQUIRE(navigation != nullptr);
+
+        REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
+        REQUIRE(world.Tick(TickSeconds));
+        REQUIRE(gate.WaitEntered());
+        const uint64 rebuilt = navigation->TileRebuildCount();
+        gate.Open();
+        if (endPlay) {
+            REQUIRE(world.EndPlay(EndPlayReason::Quit));
+            CHECK(navigation->RunningTileJobCount() == 0u);
+            CHECK(navigation->PendingTileCount() == 0u);
+            CHECK(navigation->TileRebuildCount() == rebuilt);
+        } else {
+            fixture.world.Reset();
+        }
+
+        CHECK(gate.Entries() == 1u);
+    }
+}
+
+TEST(NavTileJobs_BoundsChangeWhileBuilding) {
+    // 짓는 중 좌표의 경계가 빠져도 끝까지 돌리면 전체 빌드와 같다(4.10절 NV4b 교차검증 L1 — 옛
+    // 경계로 지은 job 결과가 한 Tick 보일 수 있고 대기에 선 그 좌표를 다시 지어 맞춘다). 가운데
+    // 경계를 합 상자 안에서 옮겨 다리 가운데를 뺀다(막힌 worker가 있어 파괴는 쓰지 않는다).
+    TileWorkers workers(2);
+    REQUIRE(workers.started);
+    TestGate gate;
+    TileJobHooksScope hooks(gate);
+    SubsystemFixture fixture(StringView(OneTileJobLayer), WorldKind::Game, nullptr,
+                             &workers.scheduler);
+    GateOpener opener(gate);
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
+    REQUIRE(!bridge.IsNull());
+    REQUIRE(!SpawnBounds(world, Vec3d(-SideBoundsX, 0.0, 0.0), SideBoundsScale).IsNull());
+    REQUIRE(!SpawnBounds(world, Vec3d(SideBoundsX, 0.0, 0.0), SideBoundsScale).IsNull());
+    const ObjectHandle middle = SpawnBounds(world, Vec3d::Zero(), MiddleBoundsScale);
+    REQUIRE(!middle.IsNull());
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(!Crosses(*navigation));
+
+    // 다리를 넓히면 경계 합 중심(다리 가운데)에 가장 가까운 tile부터 job으로 짓는다.
+    REQUIRE(world.With<BoxComponent>(bridge, [](BoxComponent& box) noexcept {
+        return box.SetBoxExtent(Vec3d(BridgeHalfX, WideBridge, SlabHalfZ)).IsOk();
+    }));
+    REQUIRE(world.Tick(TickSeconds));
+    REQUIRE(gate.WaitEntered());
+    NavTileCoord building{};
+    REQUIRE(FindBuildingTile(*navigation, building));
+
+    // 짓는 동안 가운데 경계를 옮기면 그 좌표가 대기에 선다(짓는 중이라 아직 내지 않는다).
+    const ObjectHandle middleBox = BoundsBoxOf(world, middle);
+    REQUIRE(!middleBox.IsNull());
+    REQUIRE(MoveVolumeBox(world, middleBox, Vec3d(0.0, MiddleShiftY, 0.0)));
+    REQUIRE(world.Tick(TickSeconds));
+    CHECK(navigation->IsTileBuilding(0, building));
+    CHECK(navigation->IsTilePending(0, building));
+
+    gate.Open();
+    REQUIRE(FinishTileJobs(world, *navigation));
+    CHECK(!Crosses(*navigation));
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavTileJobs_EmptyTilesNeedNoJob) {
+    // 형상이 없는 좌표는 job 없이 게임 스레드에서 빈 tile로 짓는다(UE HasDataToBuild 거짓 — job
+    // 칸을 쓰지 않는다, agent마다 Tick당 8개). 바닥을 경계 높이 아래로 묻으면 모든 tile이 빈다.
+    TileWorkers workers(1);
+    REQUIRE(workers.started);
+    TestGate gate;
+    TileJobHooksScope hooks(gate);
+    SubsystemFixture fixture(StringView(DynamicLayer), WorldKind::Game, nullptr,
+                             &workers.scheduler);
+    GateOpener opener(gate);
+    REQUIRE(fixture.registered);
+    REQUIRE(fixture.synced);
+    World& world = *fixture.world;
+    const ObjectHandle floor = BeginCoveringFloor(fixture);
+    REQUIRE(!floor.IsNull());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    REQUIRE(navigation->AgentNavMesh(0).TileCount() > 0u);
+
+    REQUIRE(MoveBox(world, floor, Vec3d(0.0, 0.0, -SlabHalfZ - FloorBuryDepth)));
+    REQUIRE(world.Tick(TickSeconds));
+    CHECK(navigation->RunningTileJobCount() == 0u);
+    CHECK(navigation->TileRebuildCount() == MaxTileRebuildsPerTick);
+    CHECK(navigation->PendingTileCount() > 0u);
+
+    gate.Open();
+    REQUIRE(FinishTileJobs(world, *navigation));
+    CHECK(gate.Entries() == 0u);
+    CHECK(navigation->AgentNavMesh(0).TileCount() == 0u);
+    CHECK(MatchesFullBuild(world, *navigation));
+}
+
+TEST(NavSubsystem_PendingTilesFollowSeeds) {
+    // 대기 tile은 seed(UE player 위치)에 가까운 차례로 짓는다(4.10절 NV4b — 동기 경로도 같다).
+    // seed가 없으면 경계 합 중심이 기준이다. 첫 Tick에 지은 8개는 대기에 남은 어느 tile보다 기준에
+    // 가깝다(XY 거리).
+    const bool modes[] = {true, false};
+    for (const bool seeded : modes) {
+        SubsystemFixture fixture{StringView(DynamicLayer)};
+        REQUIRE(fixture.registered);
+        REQUIRE(fixture.synced);
+        World& world = *fixture.world;
+        const ObjectHandle floor = BeginCoveringFloor(fixture);
+        REQUIRE(!floor.IsNull());
+        NavigationWorldSubsystem* navigation = fixture.Navigation();
+        REQUIRE(navigation != nullptr);
+        Result<NavTileBuildContext> context =
+            NavMeshBuilder::CaptureTileContext(navigation->AgentNavMesh(0));
+        REQUIRE(context);
+        const Vec3d reference = seeded ? CornerSeed : context.Value().BoundsCenter();
+        if (seeded) {
+            REQUIRE(navigation->SetNavigationSeedLocations(Span<const Vec3d>(&CornerSeed, 1)));
+        }
+
+        REQUIRE(ResizeFloor(world, floor, ShrunkFloorHalf));
+        REQUIRE(world.Tick(TickSeconds));
+        CHECK(navigation->TileRebuildCount() == MaxTileRebuildsPerTick);
+        Array<NavTileCoord> coords(DataAllocator());
+        REQUIRE(NavMeshBuilder::AppendBoundsTiles(navigation->AgentNavMesh(0), coords));
+        REQUIRE(coords.Size() > 2u * MaxTileRebuildsPerTick);
+        usize built = 0;
+        double farthestBuilt = 0.0;
+        double nearestPending = 0.0;
+        bool anyPending = false;
+        for (const NavTileCoord& coord : coords) {
+            const Vec3d center = context.Value().TileCenter(coord);
+            const double dx = center.x - reference.x;
+            const double dy = center.y - reference.y;
+            const double distance = dx * dx + dy * dy;
+            if (navigation->IsTilePending(0, coord)) {
+                nearestPending = anyPending ? math::Min(nearestPending, distance) : distance;
+                anyPending = true;
+            } else {
+                ++built;
+                farthestBuilt = math::Max(farthestBuilt, distance);
+            }
+        }
+
+        CHECK(built == MaxTileRebuildsPerTick);
+        CHECK(anyPending);
+        CHECK(farthestBuilt <= nearestPending);
+        REQUIRE(FinishPending(world, *navigation));
+        CHECK(MatchesFullBuild(world, *navigation));
+    }
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file

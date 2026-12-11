@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 8 — PF7a1a 재리뷰 반영, 16.14절. 개정 7 — PF7a1a 리뷰 반영, 16.14절. 개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 10 — PF7a1b 구현, 16.16절. 개정 9 — PF7a1b 구현 전 확인, 16.15절. 개정 8 — PF7a1a 재리뷰 반영, 16.14절. 개정 7 — PF7a1a 리뷰 반영, 16.14절. 개정 6 — PF7a1a 구현, 16.13절. 개정 5 — PF7a1 구현 전 확인: 참조 번호 다시 쓰기 부품 신설·PF7a1a/b 나누기, 16.12절. 개정 4 — PF7a0 리뷰 반영, 16.11절. 개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -134,7 +134,9 @@ PF7a1b:
 - `PrefabRebase_OrphanAddedComponentKept`: 원형 Actor A에 추가 Component C(값 override 포함) → A를 지운 prefab → 저장한 집합에 C 추가 항목·그 값이 남고 `PrefabAddedNodeParentMissing`.
 - `PrefabRebase_ReviewEntryKept`: 타입 버전이 다른 노드의 값 항목이 다시 저장해도 남음.
 - `PrefabRebase_ReviewEntryRenumbered`: 사라진 노드 주소를 옮겨 넣어 번호 표가 항등이 아닐 때, 정수만 담은 검토 값 항목은 남고, 다시 매길 참조를 담은 검토 항목(값 단위·추가 노드 Record)은 Error 로그·검토 진단과 함께 버려짐.
-- `PrefabRebase_UnappliedLayeredAndBatch`: 층 원형(추가 중첩) spawn에서 중첩 노드를 겨눈 고아·검토 항목과 한 번에 여러 인스턴스를 spawn할 때 인스턴스별 `unapplied` 표가 섞이지 않음(레벨 다시 열기로).
+- `PrefabRebase_UnappliedLayered`: 층 원형(추가 중첩 G) spawn에서 [G, 사라진 노드]를 겨눈 고아 항목이 표에 들고, 저장이 그 주소째 옮기며, 그 집합으로 다시 놓아도 표에 듦.
+- `PrefabRebase_UnappliedBatch`: 한 번에 여러 인스턴스를 추적 spawn(`SpawnPrefabBatch`)할 때 인스턴스별 `unapplied` 표가 섞이지 않음(깨끗한·검토·고아 집합).
+- `PrefabRebase_CarriedInputContract`: set 없는 항목·범위 밖 번호·삭제 종류는 `InvalidArgument`이고 out이 빔, 빈 항목은 옮기지 않음.
 - `PrefabRebase_ReturnedNodeOverwritesCarried`: 노드가 돌아온 뒤 사용자가 새 값을 쓰고 저장하면 새 값 하나(옮긴 항목 버림).
 - `PrefabRebase_CarriedEntryRevert`: `RevertPrefabCarriedEntry` 뒤 저장하면 항목이 없다.
 - `PrefabRebase_CarriedDeterministic`: 같은 상태 두 번 저장 → 같은 byte.
@@ -268,3 +270,55 @@ PF7a1b:
 - 권장 R1: 옛 버전 Record를 지금 스키마로 걷는 것을 `versionMismatches`로 세고 수집 버림 조건에 넣었다(단위 입구는 `typeVersions`로 수집이 판단). R2: 바꿀 자리를 모았다가 걷기가 성공한 뒤 한 번에 쓴다 — 오류면 버퍼 그대로(수집이 사본을 둘 필요 없음). R3: Map 키 wire도 대조(`TypeMismatch`), InstancedStruct 내용 머리가 클래스면 `CorruptData`. R4: key 항목 값은 참조를 담지 않는다(`IsPrefabKeyedMapValueKind`) — 참조 값 Map의 key 항목은 수집이 만들지 않으므로 늘 형식 불일치인 기존 적용 판정은 그대로 둔다. R5: Core 시험 보강(위 목록). 층 원형·한 번에 여러 인스턴스 spawn의 표는 인스턴스마다 `OverrideApply` 하나(`applyOf`)라 같은 길이고, PF7a1b의 레벨 다시 열기 시험(층 포함)이 함께 본다.
 - 사소: S1 16.6절 시그니처 고침, S2 정렬 삽입은 그대로(PrefabLimits 안), S3 Optional InstancedStruct 내부는 방어 주석, S4 `WeakRestoreHolder` 골든 줄이 빠진 채 지나간 것은 단계별 검증이 바뀐 시험만 돌렸기 때문이다(전체 Foundation 시험은 이번에 돌렸다).
 - 재리뷰(개정 8): 버전 차이만으로 버리면 표가 항등이 아닌 주 시나리오(사라진 노드 주소를 옮겨 넣음)에서 검토 항목 보존이 무력화된다. 위험은 "지금 참조인 자리가 그 버전에서 U32 정수였을 수 있음"뿐이라, 결과에 `changedInMismatched`(버전이 다른 Record 안에서 바꾼 참조 수)를 두고 버림 조건을 그것으로 좁혔다(단위 입구는 `typeVersions` 차이 + `changed ≠ 0`). 버전 비교는 연 reader의 `SchemaVersion()`으로(머리 두 번 읽기 없앰). PF7a1b 시험 목록에 `PrefabRebase_ReviewEntryRenumbered`·`PrefabRebase_UnappliedLayeredAndBatch`를 더했다.
+
+### 16.15 PF7a1b 구현 전 확인(개정 9)
+
+16.6절 규칙을 코드에 옮기며 정한 세부다.
+
+- **입력**: `PrefabCollectInput::carried`는 `PrefabCollectCarried{const PrefabOverrideSet* set; Span<const PrefabOverrideEntryRef> entries;}`다. `CapturePrefabPlacement`는 `{&record->overrides, record->unapplied}`를 넘긴다. 항목 종류는 값·key·추가만 받는다. 종류가 다르거나, 번호가 그 목록 범위 밖이거나, set이 null인데 항목이 있으면 Error 로그 뒤 `InvalidArgument`다. 옮기는 코드는 수집 파일이 이미 2천 줄을 넘어 Private `PrefabOverrideCarry.h/.cpp`에 둔다.
+- **옛 번호 → 새 번호**:
+  - 옛 원형 주소: 지금 원형에 있으면 그 노드 번호다(`FindNode(주소)` — 인스턴스에서 지운 노드도 원형에는 있다). 없고 옮길 값·key의 주소나 옮길 추가 노드의 부모이면 원형 부분 끝에 넣은 번호다. 둘 다 아니면 0이다.
+  - 옛 추가 주소: NodeGuid가 같은 평소 추가 노드가 있으면 그 번호다(평소가 이긴다). 없고 옮길 추가 노드면 추가 부분 끝 번호다. 둘 다 아니면 0이다.
+  - 표가 항등(모든 옛 번호 k → k)이면 payload는 byte 그대로 옮긴다.
+- **사용자가 지운 대상은 버린다**(Warning, 진단 없음 — 지운 결과라 목적 달성):
+  - 옮긴 추가 노드의 부모가 0이 되면 그 노드를 버린다(부모 추가 노드를 사용자가 지워 평소에도 없고 옮기지도 않음): `Prefab {Prefab} instance {Instance} drops carried added node {Node}; its parent is gone`. 자손과 그 노드를 겨눈 값·key도 같은 까닭으로 따라 버려진다.
+  - 옮긴 값·key는 대상 주소가 0이거나(만든 추가 노드를 사용자가 지움) 대상이 이 인스턴스에서 지운 원형 노드면 버린다: `Prefab {Prefab} instance {Instance} drops a carried entry; its node {Node} is gone`.
+- **평소 결과가 이기는 단위를 넓힌다**(규칙 4):
+  - 같은 단위뿐 아니라, 같은 주소에서 사슬 접두가 겹치는 평소 값·key가 있어도 옮긴 항목을 버린다. 필드가 Atomic ↔ struct로 바뀌면 평소 항목은 다른 깊이로 기록되는데, 겹친 채 두면 집합 검증(접두·값 key 공존 규칙)이 실패해 저장이 막힌다.
+  - key끼리는 사슬이 같으면 key byte로 가르므로 엄격 접두만 겹침으로 본다.
+  - 규칙 4처럼 조용히 버린다(사용자가 그 노드를 새로 고쳤다).
+- **추가 노드를 버리면 다시 매긴다**: 번호를 다시 쓰다가 추가 노드 Record를 버리면 그 뒤 번호가 바뀐다. 그래서 번호 표를 다시 만들고 남은 Record를 원본 사본에서 다시 쓴다. 버림이 없을 때까지 되풀이하는데, 한 번에 하나 이상 줄어 끝난다.
+- **옮긴 값·key가 쓰는 타입**(타입 행·단위 스키마):
+  - 대상이 지금 원형 노드면 그 원형 노드 타입이다.
+  - 평소 추가 노드면 그 노드 타입이다.
+  - 옮긴 Object 추가 노드면 그 `type`이다.
+  - 원형에 없는 주소와 옮긴 선언 subobject는 옛 `typeVersions` 행 가운데 (상속 포함) 필드에 `path[0]`이 있는 등록 타입들이다. 없으면 등록되지 않은 행 타입 전부를 쓴다(어느 행인지 알 수 없다).
+  - 타입마다 옛 행이 있고 평소 행이 다른 버전이면 충돌이다(규칙 6). 평소 행이 없으면 옛 행을 더한다. 옛 행이 없으면 더하지 않는다(spawn이 그대로 검토로 본다).
+  - 단위 스키마는 그 가운데 첫 등록 타입이다. 필드 ID가 전역 유일이라 어느 타입이든 경로 풀이는 같다.
+- **진단 모양**:
+  - 참조를 0으로 바꾼 옮긴 항목은 `PrefabReferenceToRemovedNode`를 받는다. 값이면 {Value, `PrefabOverrideBodyEntry`, 대상 NodeGuid}, 추가면 {Added, 결과 추가 위치, NodeGuid}다.
+  - 버린 항목의 `PrefabOverrideNeedsReview`도 같은 kind·node다.
+  - path는 대상이 지금 원형 노드면 그 경로 번호, 추가 노드면 0(진단 관례), 원형에 없는 주소면 `PrefabIssueNoPath`다.
+- **편집 범위 검사**: `ReportEditScope`의 계약 검사는 `address > 지금 원형 노드 수`로 고친다. 옮긴 주소가 원형 부분 끝에 있어도, 그 검사 때 평소 값·key는 지금 원형 노드만 가리킨다.
+- **되돌리기**:
+  - `RevertPrefabCarriedEntry(PrefabWorld&, PrefabInstanceId, PrefabOverrideEntryRef)`(PrefabEditor `PrefabOverrideRevert.h`)를 둔다. 추가 항목이면 옛 집합 부모 사슬의 자손 추가 항목과, 그 주소들을 겨눈 값·key 항목을 함께 뺀다(표에 있는 것만).
+  - 오류: 낡은 id `StaleHandle`, 표에 없는 항목 `NotFound`, 값·key·추가가 아닌 종류 `InvalidArgument`.
+  - `PrefabWorld::ForgetUnappliedEntry(id, entry)` → `Result<bool>`(뺐는지)은 할당하지 않는다(`TryRemoveAt`). 그래서 여러 항목을 빼다가 중간에 실패하지 않는다.
+- **층 빼기는 아직 옮기지 않는다**: `RemovePrefabAddedNested`의 다시 수집(`PrefabNestedEdit.cpp`)은 옮기기 입력을 주지 않는다. 뺀 층 안 옛 주소를 원형 부분 끝에 넣으면, 경로 머리가 더는 없는 NestedInstance라 집합 검증에 걸리기 때문이다. 대신 표가 비지 않으면 Warning(잃는 수)을 남긴다. 다시 spawn 기계를 공용 부품으로 옮기는 PF7a2에서 "뺀 층 안 주소의 항목은 버림"으로 함께 다룬다.
+- **시험 자리**: 수집 단위 시험이라 PrefabEditor `PrefabCarriedOverrideTests.cpp`(CollectScene)에 둔다. 층 원형 시험은 `PrefabLayeredOpenTests.cpp`(SaveScene), 일괄 spawn 시험은 `PrefabSpawnLeaseTests.cpp`(LeaseScene)에 둔다. "레벨 다시 열기"는 같은 길인 "옛 집합으로 추적 spawn → 표·노드로 수집"으로 대신한다(열기는 저장한 집합으로 `SpawnPrefabPlacement`를 부를 뿐이다). `CapturePrefabPlacement` 연결은 추적 인스턴스에 그 함수를 직접 불러 본다.
+
+### 16.16 PF7a1b 구현 기록(개정 10)
+
+- 코드:
+  - PrefabEditor Private `PrefabOverrideCarry.h/.cpp`(`prefab_editor_detail::PrefabCarry`)를 새로 두었다. `Prepare`는 옛 집합 검증, 옮길 항목 표지, 옛 원형 주소 번호 표, 원형 부분 끝 주소를 맡는다. `Merge`는 평소 추가 노드 대응, 옮긴 추가 노드 번호·Record 다시 쓰기 되풀이, 값·key 합치기, 타입 행·충돌, 진단을 맡는다.
+  - 수집(`Collector::Run`)은 원형 주소를 넣은 뒤 `Prepare`를 부른다. 정렬·편집 범위 검사 뒤에는 `Merge`를 부르고 다시 정렬한다.
+  - `PrefabCollectInput::carried`(`PrefabCollectCarried`)를 두었고, `CapturePrefabPlacement`가 그 입력을 채운다.
+  - `PrefabWorld::ForgetUnappliedEntry`(이진 탐색 + `TryRemoveAt`)와 `RevertPrefabCarriedEntry`를 두었다.
+- 층 빼기 다시 수집(`PrefabNestedEdit.cpp`)은 표가 비지 않으면 Warning만 남긴다(16.15절).
+- 시험(16.6절 PF7a1b 목록, 17개 — 시험 이름 `PrefabRebase_`):
+  - `PrefabCarriedOverrideTests.cpp` 14개: 목록 13개(층·일괄 둘 제외)와 입력 계약 시험 `PrefabRebase_CarriedInputContract`.
+  - 층 원형 `PrefabRebase_UnappliedLayered`(`PrefabLayeredOpenTests.cpp`).
+  - 일괄 spawn `PrefabRebase_UnappliedBatch`(`PrefabSpawnLeaseTests.cpp`).
+  - PF7a1a의 `PrefabRebase_UnappliedRecorded`(Runtime).
+- 번호 표 시험의 원형 노드 순서: 원형 노드 순서는 NodeGuid(Actor entityGuid)를 따른다. 그래서 `PrefabRebase_ReviewEntryRenumbered`·`CarriedRenumbersPayload`·`CarriedAddedValuesNoFatal`·`RevertCarriedKeepsRecord`는 `SpawnParams::entityGuid`로 NodeGuid를 고정해 "빠진 X가 B 앞"을 보장한다. 무작위 Guid로 두면 X가 B 뒤일 때 B 번호가 그대로라, 바꾼 참조가 없어 버리지 않는다(옳은 동작이지만 시험 가정이 깨진다).
+- 시험이 다루지 못한 것: 규칙 4 넓힘의 사슬 접두 겹침(필드가 Atomic ↔ struct로 바뀐 스키마)은 fixture 스키마를 바꿀 수 없어 시험하지 못했다. 코드 검토로 본다.

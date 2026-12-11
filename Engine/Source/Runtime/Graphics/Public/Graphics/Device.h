@@ -65,6 +65,18 @@ public:
     //   commands.SetTexture(ShaderStage::Pixel, layersSlot, layersTexture);
     virtual void SetTexture(ShaderStage stage, uint32 slot, TextureHandle texture) noexcept = 0;
 
+    // 텍스처 slot을 기록 시작 때 상태로 비운다(RenderBase 9.13절 2항, 개정 79). 뒤 그리기는 그
+    // slot을 묶지 않은 slot으로 보고 흰 텍스처를 읽으며 NullTextureBindings를 세지
+    // 않는다(SetTexture(null)은 대체 묶음이라 센다). 그리기 하나가 묶은 텍스처를 뒤 그리기에 남기지
+    // 않을 때 쓴다 — 샘플러의 SetSampler(stage, slot, nullptr)와 짝이다. 범위 밖 stage·slot은
+    // 무시한다.
+    //
+    // 사용 예(그린 뒤 머티리얼 텍스처 slot 정리):
+    //   commands.SetTexture(ShaderStage::Pixel, slot, texture);
+    //   commands.DrawIndexed(count, 1, first);
+    //   commands.ClearTexture(ShaderStage::Pixel, slot);
+    virtual void ClearTexture(ShaderStage stage, uint32 slot) noexcept = 0;
+
     // 샘플러 slot의 값을 준다(결정 R12). 자기 샘플러(<texture>Sampler) slot은 준 값이 있으면 그
     // 값, 없으면 짝 텍스처 slot에 묶인 텍스처의 TextureDesc::sampler를 쓴다. 공유 샘플러
     // (SharedWrapSampler·SharedClampSampler) slot은 준 값만 쓰며, 값이 없으면 그리기·dispatch를

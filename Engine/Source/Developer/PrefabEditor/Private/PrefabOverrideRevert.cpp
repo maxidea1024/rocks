@@ -537,4 +537,81 @@ Result<void> RevertPrefabOverride(PrefabWorld& prefabs, const PrefabArchetype& a
     return Result<void>::Success();
 }
 
+Result<void> RevertPrefabCarriedEntry(PrefabWorld& prefabs, PrefabInstanceId instance,
+                                      PrefabOverrideEntryRef entry) noexcept {
+    const PrefabInstanceRecord* record = prefabs.FindInstance(instance);
+    if (record == nullptr) {
+        return Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    if (entry.kind != PrefabOverrideEntryKind::Value &&
+        entry.kind != PrefabOverrideEntryKind::Key &&
+        entry.kind != PrefabOverrideEntryKind::Added) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const Span<const PrefabOverrideEntryRef> table = record->unapplied.View();
+    bool held = false;
+    for (const PrefabOverrideEntryRef& carried : table) {
+        held = held || carried == entry;
+    }
+
+    if (!held) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (entry.kind != PrefabOverrideEntryKind::Added) {
+        return prefabs.ForgetUnappliedEntry(instance, entry).IsOk()
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 추가 항목: 부모 사슬의 자손(부모가 늘 앞 — 집합 규칙)과 그 주소의 값·key 표지를 함께 뺀다.
+    // 표에서 빼는 동안 할당하지 않도록 표 항목마다 판정하고 뒤에서부터 뺀다.
+    const PrefabOverrideSet& set = record->overrides;
+    const uint32 base = set.archetypeNodes;
+    auto inSubtree = [&](uint32 address) noexcept {
+        // address가 entry 추가 노드이거나 그 자손인지다(부모 사슬을 거슬러 오른다).
+        while (address > base && address <= base + set.added.Size()) {
+            if (address == base + entry.entry + 1) {
+                return true;
+            }
+
+            address = set.added[address - base - 1].parent;
+        }
+
+        return false;
+    };
+
+    for (usize index = table.Size(); index-- > 0;) {
+        // 앞 원소를 빼도 뒤 원소 위치는 그대로라 뒤에서부터 본다(record 표는 ForgetUnappliedEntry가
+        // 줄인다 — table span은 같은 저장소다).
+        const PrefabOverrideEntryRef carried = record->unapplied[index];
+        uint32 address = 0;
+        switch (carried.kind) {
+        case PrefabOverrideEntryKind::Value:
+            address = carried.entry < set.values.Size() ? set.values[carried.entry].address : 0;
+            break;
+        case PrefabOverrideEntryKind::Key:
+            address = carried.entry < set.keys.Size() ? set.keys[carried.entry].address : 0;
+            break;
+        case PrefabOverrideEntryKind::Added:
+            address = carried.entry < set.added.Size() ? base + carried.entry + 1 : 0;
+            break;
+        default:
+            break;
+        }
+
+        if (address == 0 || !inSubtree(address)) {
+            continue;
+        }
+
+        if (!prefabs.ForgetUnappliedEntry(instance, carried).IsOk()) {
+            return Result<void>::Failure(ErrorCode::StaleHandle);
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 } // namespace rocks

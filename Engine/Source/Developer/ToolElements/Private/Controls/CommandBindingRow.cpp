@@ -2,11 +2,10 @@
 
 namespace rocks::ui {
 
-CommandBindingRow::CommandBindingRow(Allocator& allocator) noexcept
-    : Element(allocator), label_(allocator) {
+CommandBindingRow::CommandBindingRow(Allocator& allocator) noexcept : Element(allocator) {
 }
 
-Result<void> CommandBindingRow::Initialize(StringView label,
+Result<void> CommandBindingRow::Initialize(const Text& label,
                                            const SharedPtr<Element>& content) noexcept {
     if (content_) {
         return Result<void>::Failure(ErrorCode::AlreadyExists);
@@ -16,14 +15,11 @@ Result<void> CommandBindingRow::Initialize(StringView label,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto stored = label_.TryAssign(label);
-    if (stored) {
-        stored = TryAddChild(content);
+    if (auto added = TryAddChild(content); !added) {
+        return added;
     }
 
-    if (!stored) {
-        return stored;
-    }
+    label_ = label.Clone();
 
     content_ = content;
     return Result<void>::Success();
@@ -34,7 +30,7 @@ AccessibleRole CommandBindingRow::GetAccessibleRole() const noexcept {
 }
 
 Text CommandBindingRow::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(label_.View());
+    return label_.Clone();
 }
 
 Vec2 CommandBindingRow::ComputeDesiredSize(float) const noexcept {

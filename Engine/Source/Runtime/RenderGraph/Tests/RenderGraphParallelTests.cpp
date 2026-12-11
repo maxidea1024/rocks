@@ -65,6 +65,8 @@ void BuildGraph(RenderGraph& graph) noexcept {
                 (void)pass.Commands().SetSampler(graphics::ShaderStage::Pixel, index,
                                                  (index & 1u) != 0 ? &point : nullptr);
                 pass.Commands().Draw(3 + index);
+                // 그린 뒤 텍스처 slot 비우기도 재생된다(9.13절 2항, 개정 79).
+                pass.Commands().ClearTexture(graphics::ShaderStage::Pixel, index);
                 pass.Commands().PopMarker();
             });
         (void)added;
@@ -181,6 +183,13 @@ TEST(RenderGraph_ParallelRecordingMatchesSerialCalls) {
 
     CHECK(same);
     CHECK(compared > RasterPasses * 4);
+    // 기록 목록이 ClearTexture를 pass마다 (단계, slot) 그대로 재생했다.
+    usize clears = 0;
+    for (const RecordingDevice::Call& call : right) {
+        clears += call.op == RecordingDevice::Op::ClearTexture ? 1u : 0u;
+    }
+
+    CHECK(clears == RasterPasses);
     CHECK(serial.device.TransitionLog().Size() == parallel.device.TransitionLog().Size());
     bool transitionsSame =
         serial.device.TransitionLog().Size() == parallel.device.TransitionLog().Size();

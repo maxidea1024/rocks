@@ -43,6 +43,7 @@ public:
                         uint64 offset) noexcept override;
     void SetTexture(graphics::ShaderStage stage, uint32 slot,
                     graphics::TextureHandle texture) noexcept override;
+    void ClearTexture(graphics::ShaderStage stage, uint32 slot) noexcept override;
     Result<void> SetSampler(graphics::ShaderStage stage, uint32 slot,
                             const graphics::SamplerDesc* sampler) noexcept override;
     void SetBufferView(uint32 slot, graphics::BufferViewHandle view) noexcept override;
@@ -85,6 +86,7 @@ private:
         SetVertexBuffers,
         SetIndexBuffer,
         SetTexture,
+        ClearTexture,
         SetSampler,
         SetBufferView,
         SetDrawConstants,

@@ -129,7 +129,7 @@ struct UiMaterialGpuCache {
     bool whiteFailed = false;
     // Project 집합 없음 Warning을 남겼다(렌더러 전체 한 줄).
     bool noProjectReported = false;
-    // noise 시스템 텍스처 없음 Error를 남겼다(렌더러 전체 한 줄 — 41.17절 6항).
+    // noise 시스템 텍스처 없음 Error를 남겼다(빠진 동안 한 줄, 다시 묶으면 지운다 — 41.17절 6항).
     bool noiseReported = false;
     // GPU 상태 칸을 늘리지 못한 Error를 남겼다(성공하면 다시 남길 수 있다).
     bool allocationReported = false;

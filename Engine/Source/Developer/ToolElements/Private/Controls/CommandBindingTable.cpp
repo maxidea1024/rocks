@@ -3,6 +3,7 @@
 #include "CommandBindingRow.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -45,27 +46,66 @@ StringView TokenValue(StringView token, StringView prefix, bool& exact) noexcept
         exact);
 }
 
-// 명령 문구는 Text지만 표의 정렬·검색·머리는 아직 원문 패턴으로 한다(Docs/Design/Localization
-// 9.2c절 — 그 창의 언어로 풀어 다시 정렬하는 일은 LZ2c1b).
-//
-// UE FChordSort 기본 글자다: 묶음이 있으면 묶음 이름, 없으면 자기 이름.
-StringView SortText(const CommandInfo& info) noexcept {
-    return info.bundle.IsEmpty() ? info.label.SourcePattern() : info.bundle.SourcePattern();
+// 범주가 빈 명령의 머리 행 이름이다.
+constexpr TextLiteral DefaultCategoryText =
+    Loc("ToolElements.CommandBindingTable.DefaultCategory", "General");
+// 이름 툴팁이다(UE InputBindingEditorModule 420–425행 —
+// "{0}\n\nDefault Primary: \"{1}\"\nDefault Secondary: \"{2}\""). chord 글자는 키 이름이라
+// 번역하지 않는다.
+constexpr TextLiteral NameToolTipText =
+    Loc("ToolElements.CommandBindingTable.NameToolTip",
+        "{Description}\n\nDefault Primary: \"{Primary}\"\nDefault Secondary: \"{Secondary}\"");
+
+// 표에서 비교·검색할 글자를 element가 속한 창의 언어로 푼다(빈 문구는 빈 글자). 해석 실패는
+// ResolveDisplayText가 Error 로그와 원문 패턴으로 남기므로 할당 실패만 오류다.
+Result<void> ResolveTableText(const Element& element, const Text& text, String& out) noexcept {
+    if (text.IsEmpty()) {
+        out.Clear();
+        return Result<void>::Success();
+    }
+
+    auto resolved = element.ResolveDisplayText(text, out);
+    if (!resolved && resolved.Error() == ErrorCode::OutOfMemory) {
+        return resolved;
+    }
+
+    return Result<void>::Success();
 }
 
-// a가 b 앞이면 true다(범주 → 기본 글자 → 이름, ASCII 대소문자 무시 — UE 77–126행).
-bool SortsBefore(const CommandInfo& a, const CommandInfo& b) noexcept {
-    if (const int category =
-            CompareIgnoringAsciiCase(a.category.SourcePattern(), b.category.SourcePattern());
+// 같은 범주·묶음인가(Text 같음 — 빈 Text 두 형태(기본 생성·빈 원문)는 모두 "없음"으로 같다).
+bool SameGroup(const Text& a, const Text& b) noexcept {
+    return (a.IsEmpty() && b.IsEmpty()) || a.IsIdentical(b);
+}
+
+// UE FChordSort 기본 글자다: 묶음이 있으면 묶음 이름, 없으면 자기 이름.
+template <typename Command>
+StringView SortText(const Command& command) noexcept {
+    return command.bundle.IsEmpty() ? command.label.View() : command.bundle.View();
+}
+
+// a가 b 앞이면 true다(범주 → 기본 글자 → 이름, ASCII 대소문자 무시 — UE 77–126행 — 같으면 등록
+// 순서). 글자는 그 창의 언어로 푼 것이다. 범주 글자가 같아도 범주 Text가 다르면 범주 그룹 순번으로
+// 갈라 한 범주의 명령이 늘 이어지게 한다(머리 행 하나·접기 하나).
+template <typename Command>
+bool SortsBefore(const Command& a, const Command& b) noexcept {
+    if (const int category = CompareIgnoringAsciiCase(a.category.View(), b.category.View());
         category != 0) {
         return category < 0;
+    }
+
+    if (a.categoryGroup != b.categoryGroup) {
+        return a.categoryGroup < b.categoryGroup;
     }
 
     if (const int primary = CompareIgnoringAsciiCase(SortText(a), SortText(b)); primary != 0) {
         return primary < 0;
     }
 
-    return CompareIgnoringAsciiCase(a.label.SourcePattern(), b.label.SourcePattern()) < 0;
+    if (const int name = CompareIgnoringAsciiCase(a.label.View(), b.label.View()); name != 0) {
+        return name < 0;
+    }
+
+    return a.order < b.order;
 }
 
 // 공백으로 낱말을 나눈다(따옴표 안 공백은 낱말 안 — keybind:"Ctrl+Shift S" 같은 입력).
@@ -150,31 +190,54 @@ Result<void> CommandBindingTable::Initialize(float fontSize, BindingManager& bin
     fontSize_ = fontSize;
     nameMinWidth_ = nameMinWidth;
     bindings_ = &bindings;
-    // 범주 → UE FChordSort(묶음 이름 또는 자기 이름 → 이름) 순서로 둔다(UE 77–126·288행). 같으면
-    // 등록 순서다(안정 삽입). 정렬 중에는 셋이 바뀌지 않으므로 CommandInfo를 그대로 비교한다.
+    // 범주 → UE FChordSort(묶음 이름 또는 자기 이름 → 이름) 순서로 둔다(UE 77–126·288행 — 지금
+    // 문맥으로 푼 글자로, 같으면 등록 순서). 붙은 뒤 문맥이 다르면 ApplyTextContext가 다시
+    // 정렬한다.
     for (const CommandSet* set : sets) {
         if (!set) {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
         for (const CommandInfo& info : set->Commands()) {
-            usize at = commands_.Size();
-            while (at > 0) {
-                const CommandRef& before = commands_[at - 1];
-                const CommandInfo* earlier = before.set->Find(before.id);
-                if (!earlier || !SortsBefore(info, *earlier)) {
-                    break;
-                }
-
-                --at;
-            }
-
-            auto inserted = commands_.TryInsert({set, info.id}, at);
-            if (!inserted) {
-                return inserted;
+            auto added = commands_.TryPushBack({.set = set,
+                                                .id = info.id,
+                                                .order = commands_.Size(),
+                                                .label = String(allocator_),
+                                                .description = String(allocator_),
+                                                .category = String(allocator_),
+                                                .bundle = String(allocator_)});
+            if (!added) {
+                return added;
             }
         }
     }
+
+    // 범주 그룹 순번을 매긴다(등록 순서로 처음 나온 범주 Text마다 새 순번).
+    usize groups = 0;
+    for (usize i = 0; i < commands_.Size(); ++i) {
+        const CommandInfo* info = commands_[i].set->Find(commands_[i].id);
+        commands_[i].categoryGroup = groups;
+        bool seen = false;
+        for (usize j = 0; info && j < i; ++j) {
+            const CommandInfo* earlier = commands_[j].set->Find(commands_[j].id);
+            if (earlier && SameGroup(earlier->category, info->category)) {
+                commands_[i].categoryGroup = commands_[j].categoryGroup;
+                seen = true;
+                break;
+            }
+        }
+
+        if (!seen) {
+            ++groups;
+        }
+    }
+
+    bool resolvedChanged = false;
+    if (auto resolved = ResolveCommands(resolvedChanged); !resolved) {
+        return resolved;
+    }
+
+    SortCommands();
 
     auto search = SharedPtr<SearchBox>::TryMake(allocator_, allocator_, shaper_, platform_);
     spacing_ = ResolveSpacing(nullptr);
@@ -320,9 +383,91 @@ void CommandBindingTable::ApplyStyles(const UiHostServices& host) noexcept {
     }
 }
 
-bool CommandBindingTable::IsCollapsed(StringView category) const noexcept {
-    for (const String& name : collapsed_) {
-        if (name.View() == category) {
+void CommandBindingTable::ApplyTextContext(const UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    if (!list_) {
+        return;
+    }
+
+    // 푼 글자가 같으면(처음 붙을 때 같은 문맥) 행을 그대로 둔다. 다르면 다시 정렬해 다음 프레임에
+    // 짓는다(측정 중에 자식을 바꾸지 않는다 — 트리 밖이면 ScheduleRebuild가 바로 짓는다).
+    // 일부만 풀고 실패해도 바뀐 글자는 정렬·다시 짓기에 넣는다(남은 명령은 이전 글자 — 경고).
+    bool changed = false;
+    const auto resolved = ResolveCommands(changed);
+    if (!resolved) {
+        Log::Warning(LogBindingTable,
+                     "The shortcut table could not resolve every command in the new language: "
+                     "{Error}",
+                     ErrorCodeName(resolved.Error()));
+    }
+
+    if (!changed) {
+        return;
+    }
+
+    SortCommands();
+    if (auto scheduled = ScheduleRebuild(); !scheduled) {
+        Log::Warning(LogBindingTable,
+                     "The shortcut table could not be rebuilt for the new language: {Error}",
+                     ErrorCodeName(scheduled.Error()));
+    }
+}
+
+Result<void> CommandBindingTable::ResolveCommands(bool& changed) noexcept {
+    changed = false;
+    String scratch(allocator_);
+    for (CommandRef& command : commands_) {
+        const CommandInfo* info = command.set->Find(command.id);
+        if (!info) {
+            continue;
+        }
+
+        struct Field {
+            const Text& text;
+            String& resolved;
+        };
+
+        // 빈 범주는 머리 행과 같은 "General"로 푼다(context: 검색·정렬이 보이는 머리를 따른다).
+        const Text defaultCategory = DefaultCategoryText;
+        const Field fields[] = {
+            {info->label, command.label},
+            {info->description, command.description},
+            {info->category.IsEmpty() ? defaultCategory : info->category, command.category},
+            {info->bundle, command.bundle}};
+        for (const Field& field : fields) {
+            if (auto resolved = ResolveTableText(*this, field.text, scratch); !resolved) {
+                return resolved;
+            }
+
+            if (scratch.View() == field.resolved.View()) {
+                continue;
+            }
+
+            if (auto stored = field.resolved.TryAssign(scratch.View()); !stored) {
+                return stored;
+            }
+
+            changed = true;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void CommandBindingTable::SortCommands() noexcept {
+    // 안정 삽입 정렬이다(명령 수가 적다 — 같은 값은 등록 순서가 마지막 기준이다).
+    for (usize i = 1; i < commands_.Size(); ++i) {
+        for (usize at = i; at > 0 && SortsBefore(commands_[at], commands_[at - 1]); --at) {
+            CommandRef moved = Move(commands_[at]);
+            commands_[at] = Move(commands_[at - 1]);
+            commands_[at - 1] = Move(moved);
+        }
+    }
+}
+
+bool CommandBindingTable::IsCollapsed(const Text& category) const noexcept {
+    for (const Text& collapsed : collapsed_) {
+        if (SameGroup(collapsed, category)) {
             return true;
         }
     }
@@ -330,7 +475,8 @@ bool CommandBindingTable::IsCollapsed(StringView category) const noexcept {
     return false;
 }
 
-bool CommandBindingTable::Matches(const CommandInfo& info) const noexcept {
+bool CommandBindingTable::Matches(const CommandRef& command,
+                                  const CommandInfo& info) const noexcept {
     const CommandChords chords = bindings_->Chords(info);
     String primary(allocator_);
     String secondary(allocator_);
@@ -343,7 +489,7 @@ bool CommandBindingTable::Matches(const CommandInfo& info) const noexcept {
         // chord 글자를 못 만들면 chord 조건으로 거르지 못한다 — 숨기지 않고 알린다.
         Log::Warning(LogBindingTable,
                      "The shortcut text of '{Command}' could not be built: {Error}",
-                     info.label.SourcePattern(), ErrorCodeName(formatted.Error()));
+                     command.label.View(), ErrorCodeName(formatted.Error()));
         return true;
     }
 
@@ -363,13 +509,12 @@ bool CommandBindingTable::Matches(const CommandInfo& info) const noexcept {
         if (token.StartsWith(TokenContext)) {
             bool exact = false;
             const StringView category = TokenValue(token, TokenContext, exact);
-            return exact ? EqualsIgnoringAsciiCase(info.category.SourcePattern(), category)
-                         : info.category.SourcePattern().Contains(category);
+            return exact ? EqualsIgnoringAsciiCase(command.category.View(), category)
+                         : command.category.View().Contains(category);
         }
 
-        return info.label.SourcePattern().Contains(token) ||
-               info.description.SourcePattern().Contains(token) || primary.View().Contains(token) ||
-               secondary.View().Contains(token);
+        return command.label.View().Contains(token) || command.description.View().Contains(token) ||
+               primary.View().Contains(token) || secondary.View().Contains(token);
     });
 }
 
@@ -383,37 +528,36 @@ Result<void> CommandBindingTable::Rebuild() noexcept {
     }
 
     rows_.Clear();
-    // 맞는 명령만 남기고, 맞는 명령이 있는 범주·묶음만 머리 행을 둔다.
-    Optional<StringView> category;
-    Optional<StringView> bundle;
+    // 맞는 명령만 남기고, 맞는 명령이 있는 범주·묶음만 머리 행을 둔다. 범주·묶음의 같음은 Text
+    // 같음이다(짓는 동안 셋이 바뀌지 않으므로 정의의 Text를 가리킨다).
+    const Text* category = nullptr;
+    const Text* bundle = nullptr;
     for (const CommandRef& command : commands_) {
         const CommandInfo* info = command.set->Find(command.id);
-        if (!info || !Matches(*info)) {
+        if (!info || !Matches(command, *info)) {
             continue;
         }
 
-        const StringView commandCategory = info->category.SourcePattern();
-        if (!category || category.Value() != commandCategory) {
-            category = commandCategory;
-            bundle.Reset();
-            auto added = AddCategoryRow(commandCategory);
+        if (!category || !SameGroup(*category, info->category)) {
+            category = &info->category;
+            bundle = nullptr;
+            auto added = AddCategoryRow(info->category);
             if (!added) {
                 return added;
             }
         }
 
-        if (IsCollapsed(commandCategory)) {
+        if (IsCollapsed(info->category)) {
             continue;
         }
 
         // 묶음 없는 명령은 묶음 사이에 섞인다(UE FChordSort) — 그 뒤 같은 묶음이 다시 오면 머리를
         // 다시 둔다.
-        const StringView commandBundle = info->bundle.SourcePattern();
-        if (commandBundle.IsEmpty()) {
-            bundle.Reset();
-        } else if (!bundle || bundle.Value() != commandBundle) {
-            bundle = commandBundle;
-            auto added = AddBundleRow(commandBundle);
+        if (info->bundle.IsEmpty()) {
+            bundle = nullptr;
+        } else if (!bundle || !SameGroup(*bundle, info->bundle)) {
+            bundle = &info->bundle;
+            auto added = AddBundleRow(info->bundle);
             if (!added) {
                 return added;
             }
@@ -457,12 +601,11 @@ Result<void> CommandBindingTable::ScheduleRebuild() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> CommandBindingTable::AddCategoryRow(StringView category) noexcept {
+Result<void> CommandBindingTable::AddCategoryRow(const Text& category) noexcept {
     // 범주 머리: 펼침 화살표 + 굵은 이름(UE 단축키 편집기 범주 행) — 누르면 접고 편다.
     auto arrow = SharedPtr<Frame>::TryMake(allocator_, allocator_);
-    auto label = MakePlainLabel(
-        allocator_, shaper_,
-        Text::FromValue(category.IsEmpty() ? BindingDefaultCategoryLabel : category), fontSize_);
+    const Text shown = category.IsEmpty() ? Text(DefaultCategoryText) : category.Clone();
+    auto label = MakePlainLabel(allocator_, shaper_, shown, fontSize_);
     auto content = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
     auto button = SharedPtr<Button>::TryMake(allocator_, allocator_);
     if (!arrow || !label || !content || !button) {
@@ -480,20 +623,16 @@ Result<void> CommandBindingTable::AddCategoryRow(StringView category) noexcept {
         built = content.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 2)});
     }
 
-    String name(allocator_);
-    if (built) {
-        built = name.TryAssign(category);
-    }
-
     if (built) {
         built = button.Value()->Construct(
             {.content = content.Value(),
              .style = NoBorderButtonStyle(),
              .horizontalAlignment = StackAlignment::Start,
-             .onClicked = Delegate<void()>::CreateLambda([this, name = Move(name)]() noexcept {
+             .onClicked = Delegate<void()>::CreateLambda([this,
+                                                          name = category.Clone()]() noexcept {
                  // 머리 행은 Rebuild로 바뀌므로 다음 프레임에 반영한다(누른 버튼을 지금 지우지
                  // 않는다).
-                 if (auto set = SetCategoryExpanded(name.View(), IsCollapsed(name.View())); !set) {
+                 if (auto set = SetCategoryExpanded(name, IsCollapsed(name)); !set) {
                      Log::Warning(LogBindingTable, "Toggling the shortcut category failed: {Error}",
                                   ErrorCodeName(set.Error()));
                  }
@@ -511,8 +650,8 @@ Result<void> CommandBindingTable::AddCategoryRow(StringView category) noexcept {
     return list_->TryAddSlot(button.Value(), {.alignment = StackAlignment::Fill});
 }
 
-Result<void> CommandBindingTable::AddBundleRow(StringView bundle) noexcept {
-    auto label = MakePlainLabel(allocator_, shaper_, Text::FromValue(bundle), fontSize_);
+Result<void> CommandBindingTable::AddBundleRow(const Text& bundle) noexcept {
+    auto label = MakePlainLabel(allocator_, shaper_, bundle, fontSize_);
     if (!label) {
         return Result<void>::Failure(label.Error());
     }
@@ -541,30 +680,20 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
     }
 
     // 이름 툴팁: UE 형식 그대로 — 설명 + 기본 주·보조 단축키 두 줄(없어도 빈 따옴표, UE 408–428행).
-    String tip(allocator_);
-    auto built = tip.TryAppend(info.description.SourcePattern());
+    // 설명은 Text라 툴팁이 그 창의 언어로 풀린다.
+    String primaryKeys(allocator_);
+    String secondaryKeys(allocator_);
+    auto built = FormatKeyChord(info.defaults.primary, primaryKeys);
     if (built) {
-        built = tip.TryAppend(BindingToolTipDefaultPrimary);
+        built = FormatKeyChord(info.defaults.secondary, secondaryKeys);
     }
 
     if (built) {
-        built = FormatKeyChord(info.defaults.primary, tip);
-    }
-
-    if (built) {
-        built = tip.TryAppend(BindingToolTipDefaultSecondary);
-    }
-
-    if (built) {
-        built = FormatKeyChord(info.defaults.secondary, tip);
-    }
-
-    if (built) {
-        built = tip.TryAppend(BindingToolTipQuote);
-    }
-
-    if (built) {
-        built = SetTextToolTip(*name.Value(), allocator_, shaper_, Text::FromValue(tip.View()));
+        const Text tip =
+            NameToolTipText.Format({{"Description", BlankIfEmpty(info.description)},
+                                    {"Primary", Text::FromValue(primaryKeys.View())},
+                                    {"Secondary", Text::FromValue(secondaryKeys.View())}});
+        built = SetTextToolTip(*name.Value(), allocator_, shaper_, tip);
     }
 
     if (built) {
@@ -617,7 +746,7 @@ Result<void> CommandBindingTable::AddCommandRow(const CommandSet& set,
         {.align = StackAlignment::Center, .content = reset.Value()}};
     built = line.Value()->Construct({.slots = Span<const StackPanel::SlotArgs>(slots, 4)});
     if (built) {
-        built = row.Value()->Initialize(info.label.SourcePattern(), line.Value());
+        built = row.Value()->Initialize(info.label, line.Value());
     }
 
     if (built) {
@@ -663,13 +792,14 @@ Result<void> CommandBindingTable::SetSearchText(StringView text) noexcept {
     return Rebuild();
 }
 
-Result<void> CommandBindingTable::SetCategoryExpanded(StringView category, bool expanded) noexcept {
+Result<void> CommandBindingTable::SetCategoryExpanded(const Text& category,
+                                                      bool expanded) noexcept {
     if (!list_) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     for (usize i = 0; i < collapsed_.Size(); ++i) {
-        if (collapsed_[i].View() == category) {
+        if (SameGroup(collapsed_[i], category)) {
             if (!expanded) {
                 return Result<void>::Success();
             }
@@ -683,13 +813,7 @@ Result<void> CommandBindingTable::SetCategoryExpanded(StringView category, bool 
         return Result<void>::Success();
     }
 
-    String name(allocator_);
-    auto stored = name.TryAssign(category);
-    if (stored) {
-        stored = collapsed_.TryPushBack(Move(name));
-    }
-
-    if (!stored) {
+    if (auto stored = collapsed_.TryPushBack(category.Clone()); !stored) {
         return stored;
     }
 
