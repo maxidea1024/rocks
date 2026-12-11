@@ -600,7 +600,7 @@ struct alignas(16) SkyAtmospherePassMsaaParameters {
 };
 
 // 굴절 적용 pass 파라미터 구조체다(Renderer 28.4절 RS5c — 엔진 타입 DistortionApplyPixel). 둘 다
-// Load로 읽는다(bilinear는 셰이더가 직접 한다).
+// Load로 읽는다(UE 비-rough 경로와 같은 point 표본 — 28.4.1절).
 ROCKS_SHADER_PARAMETERS(Name = "DistortionApply")
 struct alignas(16) DistortionApplyParameters {
     // 누적 offset(RGBA16Float — 양수부 rg, 음수부 ba, × 4)이다.
@@ -616,6 +616,19 @@ ROCKS_SHADER_PARAMETERS(Name = "DistortionApplyMsaa")
 struct alignas(16) DistortionApplyMsaaParameters {
     GraphTextureParameter<shader::ShaderTexture2DMS<>> distortion;
     GraphTextureParameter<shader::ShaderTexture2DMS<>> sceneColorCopy;
+};
+
+// 굴절 적용 합성판 파라미터 구조체다(Renderer 28.4.1절 RS5c2 — 엔진 타입
+// DistortionApplyCompositePixel, 1표본만). 모두 Load로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "DistortionApplyComposite")
+struct alignas(16) DistortionApplyCompositeParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> distortion;
+    // 반투명 없는 SceneColor의 복사본이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
+    // 분리 색(rgb C, α 배경 가시도 a — RGBA16Float, clear (0, 0, 0, 1))이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> translucentColor;
+    // Modulate 투과(rgb T — clear 흰색)이다. Modulate batch가 없으면 흰 1×1이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> translucentTransmittance;
 };
 
 // 화면 AO setup CS의 dispatch별 상수다(64 byte, Renderer 30.4절 RS7c1 — 셰이더는

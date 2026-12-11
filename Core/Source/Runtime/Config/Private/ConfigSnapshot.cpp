@@ -400,22 +400,35 @@ bool ScopeValuesDiffer(const config::ConfigSnapshot& before, const config::Confi
         return false; // 범위 상태가 바뀌지 않은 Sync는 표를 공유한다
     }
 
-    // 사슬은 부모로만 가고 깊이는 두 표의 범위 수를 넘지 않는다.
-    const usize limit =
-        (old != nullptr ? old->nodes.Size() : 0) + (now != nullptr ? now->nodes.Size() : 0);
-    uint64 id = scope.value;
-    for (usize depth = 0; id != 0 && depth <= limit; ++depth) {
-        const config::detail::ScopeNode* was = old != nullptr ? old->Find(id) : nullptr;
-        const config::detail::ScopeNode* is = now != nullptr ? now->Find(id) : nullptr;
+    // 두 사슬의 값 있는 노드를 차례로 맞춘다(값 없는 노드는 읽기에 보태지 않는다 — 건너뛴다).
+    // 사슬은 부모로만 가고 깊이는 표의 범위 수를 넘지 않는다.
+    const auto valued = [](const config::detail::ScopeTable* table,
+                           uint64 id) noexcept -> const config::detail::ScopeNode* {
+        const usize limit = table != nullptr ? table->nodes.Size() : 0;
+        for (usize depth = 0; id != 0 && depth <= limit; ++depth) {
+            const config::detail::ScopeNode* node = table != nullptr ? table->Find(id) : nullptr;
+            if (node == nullptr) {
+                return nullptr;
+            }
+
+            if (!node->slots.IsEmpty()) {
+                return node;
+            }
+
+            id = node->parent;
+        }
+
+        return nullptr;
+    };
+    const config::detail::ScopeNode* was = valued(old, scope.value);
+    const config::detail::ScopeNode* is = valued(now, scope.value);
+    while (was != nullptr || is != nullptr) {
         if (was != is) {
             return true;
         }
 
-        if (was == nullptr) {
-            return false;
-        }
-
-        id = was->parent;
+        was = valued(old, was->parent);
+        is = valued(now, is->parent);
     }
 
     return false;

@@ -133,9 +133,11 @@ inline constexpr uint32 BytecodeFieldNet = 1u << 2;
 inline constexpr uint32 BytecodeFieldLet = 1u << 3;
 // 소유 subobject 필드(`let Hinge = Hinge()` — manifest kind `subobject`, SparksBytecode 6.1절)다.
 inline constexpr uint32 BytecodeFieldSubobject = 1u << 4;
+// `@cvar` 필드(형식 19 — ScriptRuntime 21장 25.9절 d4-D2)다. 모듈 cvars 표에 항목이 하나 있다.
+inline constexpr uint32 BytecodeFieldCVar = 1u << 5;
 inline constexpr uint32 BytecodeFieldAttributes = BytecodeFieldEdit | BytecodeFieldSave |
                                                   BytecodeFieldNet | BytecodeFieldLet |
-                                                  BytecodeFieldSubobject;
+                                                  BytecodeFieldSubobject | BytecodeFieldCVar;
 
 // 이 모듈이 참조하는 Sparks struct·enum의 배치다. struct 값 버퍼는 bank 묶음
 // 순(Scalar·Ref·Buf)이다.
@@ -304,6 +306,37 @@ struct BytecodeEvent {
     uint32 parameters = NoBytecodeIndex;
 };
 
+// `@cvar` 필드의 값 종류다(형식 19 — 필드 타입 `bool`·`int`·`float`·`string`).
+enum class BytecodeCVarKind : uint8 {
+    Bool,
+    Int,
+    Float,
+    String,
+    Count
+};
+
+ROCKS_SPARKSVM_API const char* BytecodeCVarKindName(BytecodeCVarKind kind) noexcept;
+
+// `@cvar` 범위 표지 비트다(형식 19 — 쓴 인자, 숫자 종류만).
+inline constexpr uint8 BytecodeCVarMinSet = 1u << 0;
+inline constexpr uint8 BytecodeCVarMaxSet = 1u << 1;
+inline constexpr uint8 BytecodeCVarRangeMask = BytecodeCVarMinSet | BytecodeCVarMaxSet;
+
+// 스크립트 정의 CVar 하나다(형식 19 — ScriptRuntime 21장 25.9절 d4-D2, CLAS 구역 끝). host가
+// 링크 전에 설정 문맥에 등록하고 필드를 World 범위 값의 거울로 쓴다.
+struct BytecodeCVar {
+    uint32 classIndex = NoBytecodeIndex; // 필드를 선언한 클래스(classes 번호)
+    uint32 field = NoBytecodeIndex;      // classFields 번호(그 클래스의 범위 안, BytecodeFieldCVar)
+    uint32 name = NoBytecodeIndex;       // CVar 이름(문자열 번호)
+    uint32 help = NoBytecodeIndex;       // 도움말(문자열 번호, 비지 않는다)
+    BytecodeCVarKind kind = BytecodeCVarKind::Bool;
+    uint8 rangeFlags = 0; // BytecodeCVar*Set
+    double min = 0.0;     // 표지가 없으면 0
+    double max = 0.0;
+    // 기본값(필드 초기값): Bool 0·1, Int int64 bit, Float double bit, String 문자열 번호.
+    uint64 defaultValue = 0;
+};
+
 struct BytecodeFunction {
     uint32 name = NoBytecodeIndex; // 표시 이름의 문자열 번호
     uint32 firstWord = 0;
@@ -336,7 +369,7 @@ public:
           classes(allocator), classFields(allocator), hooks(allocator), handlers(allocator),
           handlerPaths(allocator), events(allocator), functions(allocator), words(allocator),
           locations(allocator), switches(allocator), cases(allocator), awaits(allocator),
-          liveRanges(allocator) {
+          liveRanges(allocator), cvars(allocator) {
     }
 
     BytecodeModule(BytecodeModule&&) noexcept = default;
@@ -377,6 +410,8 @@ public:
     Array<BytecodeSwitchCase> cases;
     Array<BytecodeAwaitPoint> awaits;
     Array<BytecodeLiveRange> liveRanges;
+    // 형식 19: `@cvar` 필드 표(CLAS 구역 끝 — 클래스·필드 순).
+    Array<BytecodeCVar> cvars;
 };
 
 // 모듈의 bytecode 덤프(Docs/Design/SparksBytecode.ko.md 4.6절 `.bc`)를 out에 붙인다:

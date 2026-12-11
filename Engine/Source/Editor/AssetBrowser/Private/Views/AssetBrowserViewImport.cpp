@@ -7,7 +7,7 @@
 #include "AssetBrowserImportDialog.h"
 
 #include <AssetDatabase/AssetIndex.h>
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>

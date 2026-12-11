@@ -20,6 +20,7 @@ namespace rocks {
 class NavTileBuildContext;
 class NavTileData;
 class WorkerScheduler;
+struct NavDroppedLink;
 struct NavLevelAgent;
 
 namespace navigation {
@@ -27,6 +28,7 @@ struct NavDynamicState;
 struct NavLevelDataState;
 struct NavAttachedLevel;
 struct NavLevelAgentPart;
+struct NavLinkTable;
 } // namespace navigation
 
 // World의 내비게이션 시스템이다(UE UNavigationSystemV1 — Docs/Design/Navigation 4.6절 NV2e).
@@ -227,6 +229,12 @@ public:
     // 고정 형상이 담은 삼각형 index 수다(버린 범위 포함 — 레벨 떼기 뒤 compaction 확인).
     usize FrozenStoredIndexCount() const noexcept;
 
+    // link 표의 투영한 off-mesh link 수다(6.3.2절 — 투영 대기는 세지 않는다).
+    usize NavLinkCount() const noexcept;
+
+    // 투영 대기 link 컴포넌트 수다(다음 Tick 처음에 투영한다).
+    usize PendingNavLinkCount() const noexcept;
+
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
 
@@ -345,6 +353,18 @@ private:
     Result<void> CommitRebuiltTiles(usize agent, Span<NavTileData> tiles) noexcept;
     // 데이터 모드의 전체 다시 짓기 대체다(색인 다시 채우기 뒤 경계 좌표를 모두 대기에 넣는다).
     bool RequeueLevelDataTiles() noexcept;
+    // components의 link 컴포넌트를 모두 투영해 link 표를 새로 만든다(대기를 비운다 — 시작 빌드·
+    // Rebuild·데이터 모드 색인 채우기, 6.3.2절). 오류: OutOfMemory.
+    Result<void> RefreshLinkTable(Span<const ObjectHandle> components) noexcept;
+    // 투영 대기를 handle 순으로 투영해 표를 고치고 옛·새 경계를 dirty 영역으로 쌓는다(OnTick 처음).
+    void ProjectPendingLinks() noexcept;
+    // link 표에서 component를 빼고 옛 경계를 쌓는다(해제·관여 끝).
+    void RemoveNavLink(ObjectHandle component) noexcept;
+    // link 경계를 dirty 영역으로 쌓는다(받는 갱신 방식만 — 비었으면 아무것도 하지 않는다).
+    void PushLinkDirty(const Box<double>& bounds, ObjectHandle source,
+                       ObjectHandle dataLevel) noexcept;
+    // link 경계 높이 여유다(지원 agent마다 maxStepHeight + 2 × cellHeight의 가장 큰 값 — 6.3.2절).
+    double LinkBoundsHeight() const noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
@@ -393,6 +413,8 @@ private:
     bool freezeRetrying_ = false;
     // 형상 전체 빌드를 했다(5.2절 ND20 — 데이터 없는 레벨 Warning 판정).
     bool geometryBuilt_ = false;
+    // off-mesh link 표·투영 대기다(6.3.2절 — Initialize가 만든다).
+    UniquePtr<navigation::NavLinkTable> links_;
 };
 
 } // namespace rocks

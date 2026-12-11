@@ -4,6 +4,7 @@
 #include <SparksCompiler/LanguageCatalog.h>
 
 #include "CompilationChecker.h"
+#include "StringLiteralReader.h"
 #include "TypeChecker.h"
 
 // 실행 문맥·효과·attribute 규칙이다(Docs/Design/SparksLanguage 3.13절): attribute 이름·자리·
@@ -90,6 +91,7 @@ enum class AttributeArguments : uint8 {
     AssetLiteral,
     Rpc,
     Tick,
+    CVar, // "name", Help:, Min:, Max:
 };
 
 struct AttributeRule {
@@ -124,7 +126,7 @@ constexpr AttributeRule AttributeRules[] = {
     {"cheat", AttributePlace::ClassFunction, AttributeArguments::None, false, true, true},
     {"test", AttributePlace::TopFunction, AttributeArguments::None, false, true, true},
     {"tick", AttributePlace::TickHook, AttributeArguments::Tick, false, false, true},
-    {"cvar", AttributePlace::ClassField, AttributeArguments::OneString, true, false, true},
+    {"cvar", AttributePlace::ClassField, AttributeArguments::CVar, true, false, true},
 };
 
 // `@tick` Phase 값 — 순번이 bytecode BytecodeTickPhase다(엔진 OnTick 단계, EI3b1d).
@@ -150,6 +152,51 @@ double SecondsOf(const ConstantValue& value) noexcept {
 
     return math::IsFinite(value.real) ? value.real : -1.0;
 }
+// attribute 범위 인자 값(정수 리터럴·const는 Integer)이다.
+double BoundOf(const ConstantValue& value) noexcept {
+    if (value.kind == ConstantValue::Kind::Integer) {
+        const double magnitude = static_cast<double>(value.magnitude);
+        return value.negative ? -magnitude : magnitude;
+    }
+
+    return value.real;
+}
+
+// 보간 없는 문자열 리터럴(`"..."`·`@"..."`)인지다.
+bool PlainString(const SyntaxTree& tree, uint32 value) noexcept {
+    if (value == NoNode) {
+        return false;
+    }
+
+    const SyntaxKind kind = tree.Node(value).kind;
+    if (kind == SyntaxKind::VerbatimString) {
+        return true;
+    }
+
+    if (kind != SyntaxKind::String) {
+        return false;
+    }
+
+    for (const uint32 part : tree.Children(value)) {
+        if (tree.Node(part).kind == SyntaxKind::Interpolation) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+// 문자열 리터럴 원문의 값이 빈 글자인지다.
+bool EmptyLiteral(StringView source) noexcept {
+    StringLiteralReader reader(source);
+    uint8 byte = 0;
+    return !reader.Next(byte);
+}
+
+// `@cvar`와 함께 쓸 수 없는 attribute다(값의 주인이 CVar다 — d4-D1).
+constexpr StringView CVarExclusive[] = {"edit", "save", "net"};
+constexpr StringView CVarExample = "Write '@cvar(\"game.keeper.rate\", Help: \"Keeper speed\")'.";
+
 constexpr StringView RpcTargets[] = {"Server", "AllClients", "OwnerClient"};
 constexpr StringView RpcReliability[] = {"Reliable", "Unreliable"};
 
@@ -490,6 +537,9 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
         }
 
         break;
+    case AttributeArguments::CVar:
+        CheckCVarArguments(context, declaration, attribute, arguments);
+        break;
     case AttributeArguments::AssetLiteral: {
         bool valid = arguments.Size() == 1 && tree.Child(arguments[0], 0) == NoNode;
         const uint32 value = valid ? tree.Child(arguments[0], 1) : NoNode;
@@ -589,6 +639,174 @@ void TypeChecker::CheckAttributeArguments(const CheckContext& context, uint32 de
         break;
     }
     }
+}
+
+void TypeChecker::CheckCVarArguments(const CheckContext& context, uint32 declaration,
+                                     uint32 attribute, Span<const uint32> arguments) noexcept {
+    const Compilation& c = compilation_;
+    const SyntaxTree& tree = c.trees_[context.module];
+    auto bad = [&](uint32 at, StringView message, StringView fix) noexcept {
+        Report(context, DiagnosticCode::AttributeArgument, at, message,
+               "A '@cvar' field names its CVar and describes it for the console.", fix);
+    };
+
+    // 필드 타입: CVar 값 종류(bool·int·float·string)만.
+    const uint32 field = c.NodeSymbol(context.module, tree.Child(declaration, 2));
+    const uint32 type = field == NoSymbol ? NoType : FieldType(field);
+    if (type != NoType && type != boolType_ && type != intType_ && type != floatType_ &&
+        type != stringType_) {
+        Report(context, DiagnosticCode::AttributeNotAllowed, attribute,
+               "A '@cvar' field is a 'bool', 'int', 'float' or 'string'.",
+               "A CVar holds one of these value types.",
+               "Change the field type or remove '@cvar'.");
+        return;
+    }
+
+    for (const StringView other : CVarExclusive) {
+        if (HasAttribute(context.module, declaration, other)) {
+            StringBuilder<CompilationMessageInlineBytes> message(allocator_);
+            message.AppendFormat("'@cvar' cannot be combined with '@{}'.", other);
+            if (binder_.Succeeded(message)) {
+                Report(context, DiagnosticCode::AttributeNotAllowed, attribute, message.View(),
+                       "The CVar owns the field's value; the editor, saves and replication do "
+                       "not change it.",
+                       "Remove one of the attributes.");
+            }
+
+            return;
+        }
+    }
+
+    // 첫 자리: CVar 이름(보간 없는 비지 않은 문자열).
+    const uint32 nameValue = arguments.IsEmpty() ? NoNode : tree.Child(arguments[0], 1);
+    if (arguments.IsEmpty() || tree.Child(arguments[0], 0) != NoNode ||
+        !PlainString(tree, nameValue)) {
+        bad(arguments.IsEmpty() ? attribute : arguments[0],
+            "'@cvar' takes the CVar name first, as a string without interpolation.", CVarExample);
+        return;
+    }
+
+    if (EmptyLiteral(NodeSource(context.module, nameValue))) {
+        bad(nameValue, "A CVar name is not empty.", CVarExample);
+        return;
+    }
+
+    // 이름 지정 인자: Help(필수)·Min·Max 한 번씩.
+    bool seen[3] = {false, false, false};
+    ConstantValue bounds[2];
+    uint32 last = arguments[0];
+    for (usize index = 1; index < arguments.Size(); ++index) {
+        const uint32 argument = arguments[index];
+        const uint32 nameNode = tree.Child(argument, 0);
+        const StringView key =
+            nameNode == NoNode ? StringView() : TokenText(context.module, nameNode);
+        const usize slot = key == "Help" ? 0 : key == "Min" ? 1 : key == "Max" ? 2 : 3;
+        if (slot == 3 || seen[slot]) {
+            bad(argument, "'@cvar' takes the name, then 'Help:', 'Min:' and 'Max:' once each.",
+                CVarExample);
+            return;
+        }
+
+        seen[slot] = true;
+        last = argument;
+        const uint32 value = tree.Child(argument, 1);
+        if (slot == 0) {
+            if (!PlainString(tree, value)) {
+                bad(value == NoNode ? argument : value, "'Help' is a string without interpolation.",
+                    CVarExample);
+                return;
+            }
+
+            if (EmptyLiteral(NodeSource(context.module, value))) {
+                bad(value, "'Help' is not empty.",
+                    "Describe what the CVar changes, as in 'Help: \"Keeper speed\"'.");
+                return;
+            }
+
+            continue;
+        }
+
+        if (type != NoType && type != intType_ && type != floatType_) {
+            bad(argument, "'Min' and 'Max' are only for number fields.", "Remove the range.");
+            return;
+        }
+
+        const bool integer = type == intType_;
+        bounds[slot - 1] = AttributeNumber(context.module, value, integer, false);
+        if (bounds[slot - 1].kind == ConstantValue::Kind::None) {
+            bad(value == NoNode ? argument : value,
+                integer ? StringView("A range bound of an 'int' field is an integer or an integer "
+                                     "constant.")
+                        : StringView("A range bound is a number or a number constant."),
+                "Write a number, as in 'Min: 0'.");
+            return;
+        }
+    }
+
+    if (!seen[0]) {
+        bad(attribute, "'@cvar' needs 'Help:'; the console shows it for the CVar.", CVarExample);
+        return;
+    }
+
+    if (seen[1] && seen[2] && BoundOf(bounds[0]) > BoundOf(bounds[1])) {
+        bad(last, "'Min' is greater than 'Max'.", "Swap the bounds.");
+        return;
+    }
+
+    // 초기값은 접히는 상수다(등록 기본값 — 상수식이 아닌 초기값은 S0510이 알렸다).
+    const uint32 initializer = tree.Child(declaration, 4);
+    if (field != NoSymbol && initializer != NoNode &&
+        FieldConstant(field).kind == ConstantValue::Kind::None &&
+        FirstNonConstant(context.module, initializer, false) == NoNode) {
+        Report(context, DiagnosticCode::NotConstant, initializer,
+               "A '@cvar' field's initial value must be a literal or a constant.",
+               "The initial value is the default the CVar is registered with.",
+               "Write a literal, as in '= 1.0'.");
+    }
+}
+
+bool TypeChecker::CVarAttributeOf(uint32 module, uint32 declaration, CVarAttribute& out) noexcept {
+    const SyntaxTree& tree = compilation_.trees_[module];
+    const uint32 attributes = tree.Child(declaration, 1);
+    if (attributes == NoNode || tree.Node(attributes).kind != SyntaxKind::List) {
+        return false;
+    }
+
+    for (const uint32 attribute : tree.Children(attributes)) {
+        if (tree.Node(attribute).kind != SyntaxKind::Attribute ||
+            TokenText(module, attribute) != "cvar") {
+            continue;
+        }
+
+        const uint32 list = tree.Child(attribute, 0);
+        if (list == NoNode || tree.Node(list).kind != SyntaxKind::List) {
+            return false;
+        }
+
+        out = CVarAttribute{};
+        for (const uint32 argument : tree.Children(list)) {
+            const uint32 nameNode = tree.Child(argument, 0);
+            const uint32 value = tree.Child(argument, 1);
+            if (value == NoNode) {
+                continue;
+            }
+
+            const StringView key = nameNode == NoNode ? StringView() : TokenText(module, nameNode);
+            if (key.IsEmpty()) {
+                out.name = NodeSource(module, value);
+            } else if (key == "Help") {
+                out.help = NodeSource(module, value);
+            } else if (key == "Min" || key == "Max") {
+                const double bound = BoundOf(AttributeNumber(module, value, false, false));
+                (key == "Min" ? out.hasMin : out.hasMax) = true;
+                (key == "Min" ? out.min : out.max) = bound;
+            }
+        }
+
+        return !out.name.IsEmpty() && !out.help.IsEmpty();
+    }
+
+    return false;
 }
 
 void TypeChecker::CheckAttributeList(const CheckContext& context, uint32 declaration, uint32 place,

@@ -65,7 +65,7 @@ ROCKS_CONFIG_API Result<uint32> WriteUserConfig(ConfigContext& context, StringVi
 
 // 사용자 층 폴더(`<userDataDir>/<projectName>/Config`)를 out에 쓴다. 오류: 봉인 모드(사용자 층이
 // 없다)·userDataDir·projectName이 비었으면 Unsupported, 초기화 전 InvalidArgument, 할당 실패.
-Result<void> UserConfigDirectory(ConfigContext& context, String& out) noexcept;
+ROCKS_CONFIG_API Result<void> UserConfigDirectory(ConfigContext& context, String& out) noexcept;
 
 // SaveUserConfig의 결과다.
 struct UserConfigSaveResult {

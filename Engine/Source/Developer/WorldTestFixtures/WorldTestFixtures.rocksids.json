@@ -1335,6 +1335,62 @@
     },
     {
       "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeEditor::gridSize",
+      "id": "d21ff28b12bd4c9e828895e1d54698e6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeEditor::locked",
+      "id": "1af7f16f050344e4919a4933c6f28cec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeEditor::snapScale",
+      "id": "2bf3e58405614ef098971512fc75e782",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeEditor::workers",
+      "id": "98cd2576a75349e9a23f61e66a012ff3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeRender::exposure",
+      "id": "e5b34b099d3c4549a070ee6786371860",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeRules::hardcore",
+      "id": "3b13ae05246d4438a76cc52f5fe41bb0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeRules::maxPlayers",
+      "id": "2f2029a79bc740448f5c4f915b3d62f9",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::world_fixture::SettingsProbeRules::title",
+      "id": "fd872699903147c1bad135c5e504339e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::world_fixture::SubobjectLogicComponent::level",
       "id": "28d8a168f3bd4366b741d53769ba9437",
       "aliases": [],
@@ -1841,6 +1897,27 @@
       "kind": "type",
       "name": "rocks::world_fixture::ScriptTagBundle",
       "id": "6fa2e2f6a96548f680e71a297dd59f29",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SettingsProbeEditor",
+      "id": "d4b915f5d14149969ce1d1a2ed424df6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SettingsProbeRender",
+      "id": "f3e8ee07ccd0445d866ec5873f80d932",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::world_fixture::SettingsProbeRules",
+      "id": "3043b388e3ae47938dd7e1fa4776102c",
       "aliases": [],
       "retired": false
     },

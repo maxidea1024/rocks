@@ -3,6 +3,7 @@
 
 #include <Config/UserConfig.h>
 #include <Core/FileError.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/ScopeExit.h>
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Clock.h>
@@ -452,46 +453,6 @@ Result<uint32> WriteSettingsDifference(ConfigState& state, Span<ConfigEntry* con
     return Result<uint32>::Success(written);
 }
 
-// content를 path에 원자적으로 쓴다(임시 파일 → Flush → Replace).
-Result<void> WriteAtomically(platform::FileSystem& files, StringView path, StringView content,
-                             Allocator& allocator) noexcept {
-    StringBuilder<256> temporary(allocator);
-    static_cast<void>(temporary.TryAppendFormat("{}.tmp", path));
-    if (auto status = temporary.Status(); !status) {
-        return status;
-    }
-
-    platform::File file;
-    platform::FileStatus status =
-        file.Open(files, temporary.View().Data(), temporary.View().ByteCount(),
-                  platform::FileOpenMode::CreateAlways);
-    if (!status) {
-        return Result<void>::Failure(FileErrorCode(status));
-    }
-
-    status = file.WriteAll(content.Data(), content.ByteCount()).status;
-    if (status) {
-        status = file.Flush();
-    }
-
-    const platform::FileStatus closed = file.Close();
-    if (status && !closed) {
-        status = closed;
-    }
-
-    if (status) {
-        status = files.Replace(temporary.View().Data(), temporary.View().ByteCount(), path.Data(),
-                               path.ByteCount());
-    }
-
-    if (!status) {
-        static_cast<void>(files.Delete(temporary.View().Data(), temporary.View().ByteCount()));
-        return Result<void>::Failure(FileErrorCode(status));
-    }
-
-    return Result<void>::Success();
-}
-
 } // namespace
 
 Result<void> AddUserFileText(ConfigContext& context, StringView tag, StringView branch,
@@ -709,7 +670,14 @@ Result<UserConfigSaveResult> SaveUserConfig(ConfigContext& context,
             continue;
         }
 
-        if (auto saved = WriteAtomically(files, path.View(), text.View(), state->allocator);
+        // path는 `<directory>/<branch><확장자>`다 — 파일 이름은 그 뒤쪽이다.
+        const usize nameStart = directory.View().ByteCount() + 1;
+        const StringView fileName =
+            path.View().SliceBytes(nameStart, path.View().ByteCount() - nameStart);
+        const Span<const uint8> bytes(reinterpret_cast<const uint8*>(text.View().Data()),
+                                      text.View().ByteCount());
+        if (auto saved =
+                WriteFileAtomically(files, state->allocator, directory.View(), fileName, bytes);
             !saved) {
             return Result<UserConfigSaveResult>::Failure(saved.Error());
         }

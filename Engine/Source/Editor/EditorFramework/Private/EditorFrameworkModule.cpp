@@ -6,6 +6,7 @@
 #include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
+#include "Shell/ShellSettingsSync.h"
 #include "Shell/ShellFileNotices.h"
 #include "Shell/ShellElementTree.h"
 #include "Shell/ShellKeyboardShortcuts.h"
@@ -381,7 +382,9 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .menus = &menus,
                                        .commands = &commands,
                                        .notifications = &notifications,
-                                       .assetBrowsing = &assetBrowsing});
+                                       .assetBrowsing = &assetBrowsing,
+                                       .settings = args.settings,
+                                       .modules = args.modules});
     assetBrowsing.SetPanelOpener(ShellAssetBrowsing::PanelOpener::CreateLambda(
         [&panels](StringView panel) noexcept { return panels.Open(panel); }));
     ROCKS_ON_SCOPE_EXIT {
@@ -413,6 +416,8 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 작업 진행 표시다(28장 STD99 — 상태 표시줄 진행 영역·실패 알림). 실패 알림 단추가 가리키므로
     // 창 집합보다 먼저 만들어 나중에 부순다.
     ShellProgress progress(allocator, notifications, content.Value().progress.Get());
+    // 프레임 설정 sync다(31장 세부 11). 백그라운드 갱신이 가리키므로 창 집합보다 먼저 만든다.
+    ShellSettingsSync settingsSync(args.settings);
     progress.Initialize();
     // 게임 모듈을 붙이지 못한 프로젝트의 다시 빌드 창이다(30장 30.4절 7 ST7d3 — 사람이 보는
     // 실행만, 사람 없는 실행은 호스트가 이미 끝냈다). 창 단추가 가리키므로 창 집합보다 먼저 만들어
@@ -457,11 +462,15 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 창 제목은 같은 자리에서 레벨 상태를 따른다(24.5절 세부 9 — 바뀔 때만 SetTitle).
     // 진행 표시는 그 뒤에 스냅샷을 당기고, 살아 있는 작업이 있으면 유휴 대기를 줄인다(28.5절 3 —
     // 막대가 움직이게).
+    // 설정 sync가 맨 앞이다(hot reload 파일·다른 스레드 쓰기를 적용하고 설정 화면의
+    // 바깥 변경 처리를 부른다).
+    ShellSettingsSync* shellSettings = &settingsSync;
     ShellAssets* shellAssets = &assets;
     ShellLevels* shellLevels = &levels;
     ShellProgress* shellProgress = &progress;
-    windows.SetBackgroundUpdate(
-        Delegate<bool()>::CreateLambda([shellAssets, shellLevels, shellProgress]() noexcept {
+    windows.SetBackgroundUpdate(Delegate<bool()>::CreateLambda(
+        [shellSettings, shellAssets, shellLevels, shellProgress]() noexcept {
+            (void)shellSettings->Tick();
             shellAssets->Tick();
             shellLevels->Tick();
             return shellProgress->Pull();

@@ -2,7 +2,7 @@
 
 #include <EditorFramework/EditorFrameworkLog.h>
 
-#include <AssetDatabase/AtomicFileWrite.h>
+#include <Core/AtomicFileWrite.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileRead.h>
 #include <Core/Text/Json.h>

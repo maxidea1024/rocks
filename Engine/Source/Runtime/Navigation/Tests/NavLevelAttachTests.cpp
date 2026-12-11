@@ -3,7 +3,8 @@
 // tile 쌓기와 되돌리기(맨 위·가운데 떼기), 자리 키우기, 붙이는 World(Static·ModifiersOnly Game
 // World — Dynamic·Editor·활성 tile 모드 제외), 쓸 수 없는 데이터(손상·모르는 agent·다른 설정),
 // 데이터 없는 레벨 Warning(빌드 전·후), 원점이 다른 레벨 재배치, 저장 쪽 ExportLevelData 왕복과
-// 걷는 영역 없음 표지, 미상주 tile 결과(NV5c), ModifiersOnly 데이터 tile 다시 짓기(NV5d).
+// 걷는 영역 없음 표지, 미상주 tile 결과(NV5c), ModifiersOnly 데이터 tile 다시 짓기(NV5d — link 포함
+// NV6a2).
 #include "NavTestGeometry.h"
 #include "NavTileJobGate.h"
 
@@ -15,6 +16,11 @@
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Move.h>
 #include <Navigation/NavLevelData.h>
+#include <Navigation/NavLink.generated.h>
+#include <Navigation/NavLinkComponent.generated.h>
+#include <Navigation/NavLinkComponent.h>
+#include <Navigation/NavLinkProxy.generated.h>
+#include <Navigation/NavLinkProxy.h>
 #include <Navigation/NavMeshTileBytes.h>
 #include <Navigation/NavSettingsFingerprint.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
@@ -1020,6 +1026,10 @@ namespace {
 
 // 바닥 장면을 X·Y로만 옮긴 위치다(cm — 같은 높이 범위, 기본 장면 tile과 겹치지 않는다).
 const Vec3d FlatShift(4.0 * DefaultTileWidth, -2.0 * DefaultTileWidth, 0.0);
+// 데이터 tile 틈을 건너는 link 끝점이다(cm — 바닥 위, 좁은 다리 옆).
+constexpr double DataLinkEndX = 250.0;
+constexpr double DataLinkY = 200.0;
+constexpr double DataLinkZ = 10.0;
 // 같은 레벨을 올리고 내리는 횟수다(고정 형상 compaction — 3번째부터 compaction 없이 넘는다).
 constexpr int StreamingCycles = 5;
 // job·대기가 끝날 때까지 도는 Tick 상한이다.
@@ -1107,6 +1117,41 @@ TEST(NavLevelAttach_ModifiersOnlyRebuildsDataTiles) {
     CHECK(navigation.GeometryFreezeCount() == 1u);
     CHECK(navigation.BuildCount() == 0u);
     CHECK(navigation.PendingTileCount() == 0u);
+}
+
+TEST(NavLevelAttach_ModifiersOnlyLinkRebuildsDataTiles) {
+    // 6.3.2절 NV6a2: ModifiersOnly 데이터 tile에 link를 놓으면 그 tile을 고정 형상으로 다시 짓고
+    // link가 든다(좁은 다리 데이터 — link로만 건넌다).
+    const Array<uint8> narrow = BridgeData(NarrowBridge);
+    REQUIRE(!narrow.IsEmpty());
+    ModifiersWorld modifiers(narrow.View());
+    REQUIRE(modifiers.ready);
+    NavigationWorldSubsystem& navigation = modifiers.Navigation();
+    World& world = *modifiers.fixture.world;
+    REQUIRE(modifiers.fixture.Tick());
+    CHECK(!Crosses(modifiers.Queries()));
+
+    NavLink link;
+    link.left = Vec3d(-DataLinkEndX, DataLinkY, DataLinkZ);
+    link.right = Vec3d(DataLinkEndX, DataLinkY, DataLinkZ);
+    link.maxFallDownLength = 0.0;
+    auto proxy = world.SpawnActor<NavLinkProxy>();
+    REQUIRE(proxy);
+    auto component = world.With<NavLinkProxy>(
+        proxy.Value(), [](NavLinkProxy& value) noexcept { return value.LinkComponentHandle(); });
+    REQUIRE(component);
+    auto set =
+        world.With<NavLinkComponent>(component.Value(), [&](NavLinkComponent& value) noexcept {
+            return value.SetLinks(Span<const NavLink>(&link, 1)).IsOk();
+        });
+    REQUIRE(set);
+    REQUIRE(set.Value());
+    REQUIRE(modifiers.Settle());
+    CHECK(navigation.NavLinkCount() == 1u);
+    CHECK(navigation.GeometryFreezeCount() == 1u);
+    CHECK(navigation.TileRebuildCount() > 0u);
+    CHECK(navigation.BuildCount() == 0u);
+    CHECK(Crosses(modifiers.Queries()));
 }
 
 TEST(NavLevelAttach_ModifiersOnlyAdoptionNotices) {

@@ -278,6 +278,15 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
             return held;
         }
 
+        // `@cvar` 필드는 Awake 전에 World 범위 값을 받는다(21-EI5d 25.9절 d4-D4).
+        if (auto mirrored = session_->MirrorCVarFields(state.object, entry.type); !mirrored) {
+            Log::Error(LogScriptWorld,
+                       "World {World} could not mirror the CVar fields of Sparks world service "
+                       "{Service} ({Error})",
+                       world.Name(), entry.name, ErrorCodeName(mirrored.Error()));
+            return mirrored;
+        }
+
         // 문맥 배열이 쥔다. 목록에 먼저 넣는다(생성 hook이 실패해도 되돌림이 끝낸다).
         made.Value().Reset();
         if (auto pushed = services_.TryPushBack(state); !pushed) {

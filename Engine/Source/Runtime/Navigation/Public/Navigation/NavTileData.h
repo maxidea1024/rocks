@@ -40,8 +40,9 @@ public:
         return data_ == nullptr;
     }
 
-    // 시작점이 이 tile인데 Detour가 저장하지 않은 off-mesh link다(6.2절 ND26 — 빈 tile이면 시작점이
-    // 이 tile인 link 모두). 부른 쪽이 Warning을 낸다.
+    // 시작점이 이 tile인데 쓸 수 없는 off-mesh link다(6.2절 ND26 — 빈 tile이면 시작점이 이 tile인
+    // link 모두). 짓기가 담지 않은 것(StartOffNavmesh·SpansTiles)이 먼저고, CommitTiles가 시작점이
+    // 이어지지 않은 것(NoPolygonAtStart)을 뒤에 더한다. 부른 쪽이 Warning을 낸다.
     Span<const NavDroppedLink> DroppedLinks() const noexcept {
         return droppedLinks_.View();
     }
@@ -66,6 +67,8 @@ private:
     int32 size_ = 0;
     uint64 buildSerial_ = 0;
     Array<NavDroppedLink> droppedLinks_;
+    // 담긴 off-mesh 연결의 owner다(연결 차례 — CommitTiles의 시작점 연결 판정).
+    Array<uint32> linkOwners_;
 };
 
 } // namespace rocks
