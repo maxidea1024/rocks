@@ -7,6 +7,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiFramework/Layout/Grid.h>
 #include <UiFramework/Layout/SizeBox.h>
@@ -24,34 +25,48 @@ constexpr uint32 RichTableColumns = 3;
 constexpr float RichBigSize = 18;
 constexpr float RichSmallSize = 8;
 
-constexpr StringView StylesMarkup =
-    "Mixed <Bold>bold</>, <Italic>italic</>, <Italic><Bold>bold italic</></>, <Big>big</> and "
-    "<Small>small</> on one baseline, <Code>Code()</>, <Warning>warning</>, <Error>error</>, "
-    "<Muted>muted</>, <U>underline</>, <S>strike</>";
-constexpr StringView IconsMarkup =
-    "Settings <icon src=\"Common/Settings\" alt=\"settings\"/> and folder "
-    "<icon src=\"Common/Folder\" color=\"AccentFolder\" alt=\"folder\"/> inline";
-constexpr StringView ElementMarkup = "Press <button label=\"OK\"/> to <Bold>continue</>";
-constexpr StringView ParagraphMarkup =
-    "A <Bold>wrapped</> paragraph keeps <Big>mixed</> sizes on each line's own baseline and "
-    "breaks before and after inline <icon src=\"Common/Info\" alt=\"info\"/> objects.";
+constexpr TextLiteral StylesMarkup =
+    Loc("Gallery.RichText.Styles",
+        "Mixed <Bold>bold</>, <Italic>italic</>, <Italic><Bold>bold italic</></>, <Big>big</> and "
+        "<Small>small</> on one baseline, <Code>Code()</>, <Warning>warning</>, <Error>error</>, "
+        "<Muted>muted</>, <U>underline</>, <S>strike</>",
+        {.note = "RichText markup; keep the tags and attributes as they are."});
+constexpr TextLiteral IconsMarkup =
+    Loc("Gallery.RichText.Icons",
+        "Settings <icon src=\"Common/Settings\" alt=\"settings\"/> and folder "
+        "<icon src=\"Common/Folder\" color=\"AccentFolder\" alt=\"folder\"/> inline",
+        {.note = "RichText markup; keep the tags and attributes as they are."});
+constexpr TextLiteral ElementMarkup =
+    Loc("Gallery.RichText.Element", "Press <button label=\"OK\"/> to <Bold>continue</>",
+        {.note = "RichText markup; keep the tags and attributes as they are."});
+constexpr TextLiteral ParagraphMarkup =
+    Loc("Gallery.RichText.Paragraph",
+        "A <Bold>wrapped</> paragraph keeps <Big>mixed</> sizes on each line's own baseline and "
+        "breaks before and after inline <icon src=\"Common/Info\" alt=\"info\"/> objects.",
+        {.note = "RichText markup; keep the tags and attributes as they are."});
 // 링크 견본이다: href(브라우저 — 사람 확인)와 누른 횟수를 세는 id 링크(27.13절).
-constexpr StringView LinksMarkupFormat =
+constexpr TextLiteral LinksMarkupFormat = Loc(
+    "Gallery.RichText.Links",
     "Open <a href=\"https://example.com/\">example.com</> in the browser, or <a id=\"count\" "
-    "style=\"Bold\">count this click</> (clicked {} times)";
+    "style=\"Bold\">count this click</> (clicked {Count} times)",
+    {.note = "RichText markup; keep the tags and attributes. {Count} is the number of clicks."});
 constexpr StringView CountLinkId = "count";
 // 선택·복사 견본이다(아이콘은 alt로 복사된다 — 27.8절).
-constexpr StringView SelectableMarkup =
-    "Select and copy this <Bold>read-only</> text <icon src=\"Common/Info\" alt=\"(info)\"/> - "
-    "drag, double-click a word, Ctrl+A, Ctrl+C, Esc, right-click for the menu";
-constexpr StringView EllipsisMarkup =
+constexpr TextLiteral SelectableMarkup =
+    Loc("Gallery.RichText.Selectable",
+        "Select and copy this <Bold>read-only</> text <icon src=\"Common/Info\" alt=\"(info)\"/> - "
+        "drag, double-click a word, Ctrl+A, Ctrl+C, Esc, right-click for the menu",
+        {.note = "RichText markup; keep the tags and attributes as they are."});
+constexpr TextLiteral EllipsisMarkup = Loc(
+    "Gallery.RichText.Ellipsis",
     "<Bold>Long</> rich text with <Code>code</> and an <icon src=\"Common/Settings\"/> icon that "
-    "does not fit";
+    "does not fit",
+    {.note = "RichText markup; keep the tags and attributes as they are."});
 
 struct RichRowSpec {
     StringView name;
     StringView usage;
-    StringView markup;
+    TextLiteral markup;
     float width = 0;
     bool wrap = false;
     TextOverflow overflow = TextOverflow::Clip;
@@ -60,13 +75,8 @@ struct RichRowSpec {
 };
 
 // 링크 견본 글자(누른 횟수 포함)를 만든다.
-Result<void> SetLinksText(Allocator& allocator, RichText& rich, uint32 clicks) noexcept {
-    StringBuilder<> markup(allocator);
-    if (auto formatted = markup.TryAppendFormat(LinksMarkupFormat, clicks); !formatted) {
-        return formatted;
-    }
-
-    return rich.SetText(Text::FromValue(markup.View()));
+Result<void> SetLinksText(RichText& rich, uint32 clicks) noexcept {
+    return rich.SetText(LinksMarkupFormat.Format({{"Count", clicks}}));
 }
 
 } // namespace
@@ -88,13 +98,9 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
          &samples.icons},
         {"Inline element", "app decorator — Button child", ElementMarkup, 0, false,
          TextOverflow::Clip, &samples.element},
-        {"Links",
-         "<a href=…> opens the browser, <a id=…> runs the callback, Tab focuses",
-         {},
-         0,
-         false,
-         TextOverflow::Clip,
-         &samples.links},
+        {"Links", "<a href=…> opens the browser, <a id=…> runs the callback, Tab focuses",
+         LinksMarkupFormat, // 글자는 SetLinksText가 누른 횟수로 서식해 넣는다.
+         0, false, TextOverflow::Clip, &samples.links},
         {"Selectable", "SetSelectable — drag, word, Ctrl+A·C, Esc, context menu", SelectableMarkup,
          RichParagraphWidth, true, TextOverflow::Clip, &samples.selectable},
         {"Wrapped", "auto wrap 320", ParagraphMarkup, RichParagraphWidth, true},
@@ -151,22 +157,22 @@ Result<SharedPtr<Element>> MakeRichTextTable(GalleryContext& context,
         // 링크 견본: id 링크를 누르면 횟수를 올리고 글자를 다시 만든다(콜백 안 SetText).
         if (ready && spec.sample == &samples.links) {
             element.SetOnLinkClicked(RichText::LinkClickedHandler::CreateLambda(
-                [&allocator, &samples, &element](const RichTextLink& link) noexcept {
+                [&samples, &element](const RichTextLink& link) noexcept {
                     if (link.Id() != CountLinkId) {
                         return false;
                     }
 
                     ++samples.linkClicks;
-                    if (auto set = SetLinksText(allocator, element, samples.linkClicks); !set) {
+                    if (auto set = SetLinksText(element, samples.linkClicks); !set) {
                         Log::Warning(LogUiDemo, "The link sample could not be updated: {Error}",
                                      ErrorCodeName(set.Error()));
                     }
 
                     return true;
                 }));
-            ready = SetLinksText(allocator, element, samples.linkClicks);
+            ready = SetLinksText(element, samples.linkClicks);
         } else if (ready) {
-            ready = element.SetText(Text::FromValue(spec.markup));
+            ready = element.SetText(spec.markup);
         }
 
         SharedPtr<Element> sample = rich.Value();

@@ -361,7 +361,7 @@ TEST(RenderBase_ParameterBatchSetsGeneratedParameters) {
     // 잘못된 샘플러 desc, 다른 layout, null 값.
     values.codes.texture = codes;
     values.albedo.sampler = SamplerOverride::Of(point);
-    values.albedo.sampler.desc.maxAnisotropy = 0;
+    values.albedo.sampler.desc.maxAnisotropy = graphics::MaxMaxAnisotropy + 1;
     CHECK(batch.SetParameters(values).Error() == ErrorCode::InvalidArgument);
     const shader::ShaderParameterLayout& other =
         ShaderParameterLayoutOf<shader_test_fixtures::FixtureComposite>();

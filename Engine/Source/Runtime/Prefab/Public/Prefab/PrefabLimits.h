@@ -34,6 +34,9 @@ inline constexpr uint32 MaxPrefabBaseDepth = 16;
 inline constexpr uint32 MaxPrefabNestingDepth = 16;
 inline constexpr uint32 MaxPrefabNestedInstances = 4096;
 inline constexpr uint32 MaxPrefabCrossReferences = 65536;
+// 한 prefab의 주소 별칭 수 상한이다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 —
+// PrefabAsset::aliases MaxElements와 같다). 넘으면 CorruptData·CorruptPackage다.
+inline constexpr uint32 MaxPrefabNodeAliases = 65536;
 
 // 원형 본문 graph 한도다(노드 MaxPrefabNodes, 외부 참조 0, byte MaxPrefabBodyBytes).
 // 인코딩·NodeTable 읽기·해석이 같은 값을 쓴다.

@@ -21,7 +21,7 @@ namespace rocks::ui {
 // 사용 예:
 //   auto view = SharedPtr<MarkdownView>::TryMake(allocator, allocator, shaper);
 //   (void)view.Value()->Initialize({.font = {.size = 10}});
-//   (void)view.Value()->SetMarkdown(Text::FromValue("# Notes\n\n- item"));
+//   (void)view.Value()->SetMarkdown(Loc("Help.Notes", "# Notes\n\n- item"));
 class ROCKS_UIFRAMEWORK_API MarkdownView final : public Element {
     ROCKS_UI_ELEMENT(MarkdownView, Element)
 

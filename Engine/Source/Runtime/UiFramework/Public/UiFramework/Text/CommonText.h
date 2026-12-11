@@ -34,6 +34,8 @@ inline constexpr TextLiteral Undo = Loc("Common.Undo", "Undo", {.note = "Verb. C
 inline constexpr TextLiteral Redo = Loc("Common.Redo", "Redo", {.note = "Verb. Command name."});
 inline constexpr TextLiteral Copy = Loc("Common.Copy", "Copy", {.note = "Verb. Command name."});
 inline constexpr TextLiteral Paste = Loc("Common.Paste", "Paste", {.note = "Verb. Command name."});
+inline constexpr TextLiteral SelectAll =
+    Loc("Common.SelectAll", "Select All", {.note = "Verb phrase. Command name in text menus."});
 inline constexpr TextLiteral Delete =
     Loc("Common.Delete", "Delete", {.note = "Verb. Command name or dialog button."});
 inline constexpr TextLiteral Duplicate =

@@ -16,13 +16,14 @@ namespace {
 
 // View > Density 라디오 항목이다(42.6절 프리셋).
 struct DensityChoice {
-    StringView label;
+    TextLiteral label;
     StyleDensity density;
 };
 
-constexpr DensityChoice DensityChoices[] = {{"Compact", StyleDensity::Compact},
-                                            {"Default", StyleDensity::Default},
-                                            {"Comfortable", StyleDensity::Comfortable}};
+constexpr DensityChoice DensityChoices[] = {
+    {Loc("Gallery.Menu.DensityCompact", "Compact"), StyleDensity::Compact},
+    {Loc("Gallery.Menu.DensityDefault", "Default"), StyleDensity::Default},
+    {Loc("Gallery.Menu.DensityComfortable", "Comfortable"), StyleDensity::Comfortable}};
 
 } // namespace
 
@@ -231,14 +232,14 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
     };
 
     auto added = bar.Value()->AddMenu(
-        Text::FromValue("File"),
+        Loc("Gallery.Menu.File", "File"),
         MenuFill::CreateLambda([command, list](MenuBuilder& menu) noexcept -> Result<void> {
-            menu.BeginSection(Text::FromValue("Level"));
+            menu.BeginSection(Loc("Gallery.Menu.Level", "Level"));
             command(menu, MenuCommand::New, NewIcon);
             command(menu, MenuCommand::Open, OpenIcon);
             // 최근 파일 하위 메뉴(데모 목록 — 창보다 길어 스크롤한다).
             menu.AddSubMenu(
-                Text::FromValue("Recent Levels"),
+                Loc("Gallery.Menu.RecentLevels", "Recent Levels"),
                 MenuFill::CreateLambda([](MenuBuilder& recent) noexcept -> Result<void> {
                     constexpr StringView Levels[] = {"Level_00", "Level_01", "Level_02", "Level_03",
                                                      "Level_04", "Level_05", "Level_06", "Level_07",
@@ -250,28 +251,28 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
                     }
 
                     recent.AddSeparator();
-                    recent.AddEntry(
-                        Text::FromValue("Clear Recent Levels"),
-                        {.execute = LogCommand("Clear Recent Levels"),
-                         .toolTip = Text::FromValue("Removes every level from this list")});
+                    recent.AddEntry(Loc("Gallery.Menu.ClearRecentLevels", "Clear Recent Levels"),
+                                    {.execute = LogCommand("Clear Recent Levels"),
+                                     .toolTip = Loc("Gallery.Menu.ClearRecentLevelsToolTip",
+                                                    "Removes every level from this list")});
                     return Result<void>::Success();
                 }));
-            menu.BeginSection(Text::FromValue("Save"));
+            menu.BeginSection(Loc("Gallery.Menu.SaveSection", "Save"));
             command(menu, MenuCommand::Save, SaveIcon);
             command(menu, MenuCommand::SaveAll);
             menu.BeginSection();
             // Alt+F4는 OS가 닫으므로 표시만 한다(명령으로 묶으면 닫기 요청이 두 번 간다).
-            menu.AddEntry(Text::FromValue("Exit"),
+            menu.AddEntry(Loc("Gallery.Menu.Exit", "Exit"),
                           {.execute = Delegate<void()>::CreateLambda([list]() noexcept {
                                (void)list->Execute(CommandId(MenuCommand::Exit));
                            }),
-                           .toolTip = Text::FromValue("Closes the gallery")},
+                           .toolTip = Loc("Gallery.Menu.ExitToolTip", "Closes the gallery")},
                           {.key = input::Key::F4, .alt = true});
             return Result<void>::Success();
         }));
     if (added) {
         added = bar.Value()->AddMenu(
-            Text::FromValue("Edit"),
+            Loc("Gallery.Menu.Edit", "Edit"),
             MenuFill::CreateLambda([command](MenuBuilder& menu) noexcept -> Result<void> {
                 command(menu, MenuCommand::Undo, UndoIcon);
                 command(menu, MenuCommand::Redo, RedoIcon);
@@ -294,16 +295,16 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
             context.allocator,
             [command, tabs, activate, openProjectSettings, layout, target,
              app = &app](MenuBuilder& menu) noexcept -> Result<void> {
-                menu.BeginSection(Text::FromValue("Settings"));
+                menu.BeginSection(Loc("Gallery.Menu.Settings", "Settings"));
                 menu.AddEntry(
-                    Text::FromValue("Project Settings..."),
+                    Loc("Gallery.Menu.ProjectSettings", "Project Settings..."),
                     {.execute = Delegate<void()>::CreateLambda([openProjectSettings]() noexcept {
                          if (openProjectSettings) {
                              openProjectSettings->ExecuteIfBound();
                          }
                      })});
                 // 탭 항목은 그 탭을 앞으로 가져온다(라디오 — 지금 앞에 있는 탭).
-                menu.BeginSection(Text::FromValue("Tabs"));
+                menu.BeginSection(Loc("Gallery.Menu.Tabs", "Tabs"));
                 for (StringView id : GalleryWindow::TopLevelTabs) {
                     menu.AddEntry(Text::FromValue(id),
                                   {.execute = Delegate<void()>::CreateLambda(
@@ -313,7 +314,8 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
                                    .check = MenuCheckKind::Radio});
                 }
 
-                menu.BeginSection(Text::FromValue("Layout Demo Panels"));
+                // 패널 id가 곧 표시 이름이다(이름 없는 탭은 id를 실행 중 값으로 — LZ2d3).
+                menu.BeginSection(Loc("Gallery.Menu.LayoutDemoPanels", "Layout Demo Panels"));
                 constexpr StringView layoutTabs[] = {"Viewport", "Outliner", "Details",
                                                      "Output Log", "Content"};
                 for (StringView id : layoutTabs) {
@@ -326,14 +328,14 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
                                    })});
                 }
 
-                menu.BeginSection(Text::FromValue("Window"));
+                menu.BeginSection(Loc("Gallery.Menu.Window", "Window"));
                 command(menu, MenuCommand::Fullscreen, {}, MenuCheckKind::Check);
                 // 밀도는 라디오다(42.7절 UWS5 — 모든 창의 여백이 함께 바뀐다).
-                menu.BeginSection(Text::FromValue("Density"));
+                menu.BeginSection(Loc("Gallery.Menu.Density", "Density"));
                 for (const DensityChoice& choice : DensityChoices) {
                     const StyleDensity density = choice.density;
                     menu.AddEntry(
-                        Text::FromValue(choice.label),
+                        choice.label,
                         {.execute = Delegate<void()>::CreateLambda([target, app,
                                                                     density]() noexcept {
                              if (auto applied = ApplyGalleryDensity(*target, *app, density);
@@ -351,7 +353,7 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
                 return Result<void>::Success();
             });
         if (viewFill) {
-            added = bar.Value()->AddMenu(Text::FromValue("View"), Move(viewFill.Value()));
+            added = bar.Value()->AddMenu(Loc("Gallery.Menu.View", "View"), Move(viewFill.Value()));
         } else {
             added = Result<void>::Failure(viewFill.Error());
         }
@@ -359,7 +361,7 @@ Result<SharedPtr<MenuBar>> BuildMainMenu(GalleryContext& context, Application& a
 
     if (added) {
         added = bar.Value()->AddMenu(
-            Text::FromValue("Help"),
+            Loc("Gallery.Menu.Help", "Help"),
             MenuFill::CreateLambda([command](MenuBuilder& menu) noexcept -> Result<void> {
                 command(menu, MenuCommand::Documentation);
                 menu.AddSeparator();

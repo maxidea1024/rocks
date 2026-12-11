@@ -89,6 +89,9 @@ struct TextureRecord {
     bool writable = false;
     // 샘플러 캐시의 객체다(장치 수명 동안 산다).
     id<MTLSamplerState> sampler = nil;
+    // 요청 샘플러다(maxAnisotropy 0 그대로 — 장치 기본 이방성이 바뀌면 sampler를 다시 푼다,
+    // Docs/Design/Renderer 33장).
+    SamplerDesc requestedSampler{};
     bool comparison = false;
 };
 
@@ -336,6 +339,8 @@ public:
     StringView LastError() const noexcept override;
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
+    Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
     uint64 PresentCount() const noexcept override;
@@ -659,6 +664,8 @@ private:
     SplitTransitionTracker splits_;
     DeviceShaderTable shaders_;
     bool recording_ = false;
+    // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 1–16·장치 한도로 자른 값, gate_ 아래).
+    uint32 defaultMaxAnisotropy_ = DefaultDeviceMaxAnisotropy;
     bool validation_ = false;
     char failureStage_[48] = {};
     int64 failureCode_ = 0;

@@ -83,10 +83,28 @@ Result<void> ShellCommandSets::Register(EditorCommands& commands) noexcept {
         }
 
         if (added) {
-            added = assetEditor_.Add(
-                AssetEditorSaveCommand, ui::CommonText::Save,
-                Loc("Shell.Commands.SaveAssetToolTip", "Saves this asset"),
-                {.primary = SaveAssetChord, .secondary = {}}, AssetEditorCommandCategory);
+            added = mainFrame_.Add(MainFrameContentDrawerCommand,
+                                   Loc("Shell.Commands.ContentDrawer", "Open Content Drawer"),
+                                   Loc("Shell.Commands.ContentDrawerToolTip",
+                                       "Opens or closes the Content Drawer above the status bar"),
+                                   {.primary = ContentDrawerChord, .secondary = {}},
+                                   MainFrameCommandCategory);
+        }
+
+        if (added) {
+            added = mainFrame_.Add(
+                MainFrameOutputLogDrawerCommand,
+                Loc("Shell.Commands.OutputLogDrawer", "Open Output Log Drawer"),
+                Loc("Shell.Commands.OutputLogDrawerToolTip",
+                    "Opens or closes the Output Log drawer above the status bar"),
+                {.primary = OutputLogDrawerChord, .secondary = {}}, MainFrameCommandCategory);
+        }
+
+        if (added) {
+            added = assetEditor_.Add(AssetEditorSaveCommand, ui::CommonText::Save,
+                                     Loc("Shell.Commands.SaveAssetToolTip", "Saves this asset"),
+                                     {.primary = SaveAssetChord, .secondary = {}},
+                                     AssetEditorCommandCategory);
         }
 
         if (!added) {

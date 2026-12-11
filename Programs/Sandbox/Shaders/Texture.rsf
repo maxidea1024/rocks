@@ -62,3 +62,17 @@ float4 CompareLinearPS(float4 position : SV_Position) : SV_Target0 {
     float result = Shadow.SampleCmpLevelZero(ShadowSampler, float2(0.5, 0.5), 0.5);
     return float4(result, result, result, 1.0);
 }
+
+// 장치 기본 이방성 시험(AnisotropySelfTest.cpp)의 스치는 바닥이다. 대상 한 변 32 pixel에서 u는
+// pixel당 1/32, v는 pixel당 1/2라 이방성 비가 16이다(256 텍스처: x 8 texel, y 128 texel).
+static const float GrazingTargetExtent = 32.0;
+static const float GrazingStretch = 16.0;
+
+Texture2D<float4> Grazing;
+SamplerState GrazingSampler;
+
+float4 GrazingPS(float4 position : SV_Position) : SV_Target0 {
+    float2 uv = position.xy / GrazingTargetExtent;
+    uv.y *= GrazingStretch;
+    return Grazing.Sample(GrazingSampler, uv);
+}

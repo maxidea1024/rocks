@@ -1,4 +1,5 @@
 #include "D3D11DeviceImpl.h"
+#include <Core/Assert.h>
 
 #include <Core/Text/StringBuilder.h>
 #include <Platform/Memory.h>
@@ -261,6 +262,7 @@ Result<TextureHandle> D3D11Device::CreateTexture(const TextureDesc& desc,
     record.usage = desc.usage;
     record.sampleCount = desc.sampleCount;
     record.sampler = sampler.Value();
+    record.requestedSampler = desc.sampler;
     record.comparison = desc.sampler.comparison;
     // 깊이 형식은 늘 DEPTH_STENCIL bind로 만든다(typeless 깊이 자원의 DSV 조건).
     const UINT bindFlags = (sampled ? static_cast<UINT>(D3D11_BIND_SHADER_RESOURCE) : 0u) |
@@ -599,6 +601,7 @@ Result<TextureHandle> D3D11Device::CreateTextureView(TextureHandle texture,
     record.sampleCount = source->sampleCount;
     record.view = true;
     record.sampler = source->sampler;
+    record.requestedSampler = source->requestedSampler;
     record.comparison = source->comparison;
     const HRESULT result = CreatePlaneView(
         record, srvFormat, desc.plane, range.Value(),
@@ -674,6 +677,7 @@ Result<TextureHandle> D3D11Device::CreateWritableTextureView(const TextureRecord
     record.usage = source.usage;
     record.view = true;
     record.sampler = source.sampler;
+    record.requestedSampler = source.requestedSampler;
     auto added = textures_.TryAdd(Move(record));
     if (!added) {
         return Result<TextureHandle>::Failure(added.Error());
@@ -836,7 +840,10 @@ Result<PipelineHandle> D3D11Device::CreatePipeline(const PipelineDesc& desc) noe
     return Result<PipelineHandle>::Success(PipelineHandle{added.Value()});
 }
 
-Result<ID3D11SamplerState*> D3D11Device::SamplerFor(const SamplerDesc& desc) noexcept {
+Result<ID3D11SamplerState*> D3D11Device::SamplerFor(const SamplerDesc& requested) noexcept {
+    // 0(장치 기본)·비이방성 배율을 풀어 캐시 키로 쓴다(Renderer 33.2절 — 0과 명시 N이 같은 객체).
+    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
+    ROCKS_ASSERT(desc.maxAnisotropy >= MinMaxAnisotropy);
     for (uint32 index = 0; index < samplerCount_; ++index) {
         if (samplers_[index].desc == desc) {
             return Result<ID3D11SamplerState*>::Success(samplers_[index].state.Get());

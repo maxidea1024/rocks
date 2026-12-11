@@ -50,17 +50,19 @@ TypeId FindSelfTestSection(const SettingsCatalog& catalog, StringView branch,
     return TypeId{};
 }
 
-// Edit 메뉴의 Configuration 묶음에 id 항목이 있는지다(목록을 못 얻으면 거짓).
-bool HasConfigurationEntry(Allocator& allocator, MenuRegistry& menus, StringView id) noexcept {
+// menu의 section 묶음에 id 항목이 있는지다(Edit › Configuration·주 툴바 Settings 메뉴 — 목록을
+// 못 얻으면 거짓).
+bool HasMenuEntry(Allocator& allocator, MenuRegistry& menus, StringView menu, StringView section,
+                  StringView id) noexcept {
     Array<MenuOutlineItem> outline(allocator);
-    if (!menus.Outline(ShellEditMenuName, outline)) {
+    if (!menus.Outline(menu, outline)) {
         return false;
     }
 
     bool inSection = false;
     for (const MenuOutlineItem& item : outline) {
         if (item.kind == MenuOutlineKind::Section) {
-            inSection = item.name == ShellEditConfigurationSection;
+            inSection = item.name == section;
         } else if (inSection && item.name == id) {
             return true;
         }
@@ -87,8 +89,12 @@ struct SelfCheckLog {
 
 bool SettingsPanel::SelfCheck(const PanelSelfCheckContext& context, MenuRegistry& menus) noexcept {
     SelfCheckLog log;
-    log.Expect(HasConfigurationEntry(allocator_, menus, panelId_),
-               "the Edit menu Configuration section has the settings panel entry");
+    log.Expect(
+        HasMenuEntry(allocator_, menus, ShellEditMenuName, ShellEditConfigurationSection, panelId_),
+        "the Edit menu Configuration section has the settings panel entry");
+    log.Expect(HasMenuEntry(allocator_, menus, ShellToolBarSettingsMenuName,
+                            ShellToolBarSettingsMenuSection, panelId_),
+               "the main tool bar Settings menu has the settings panel entry");
     if (!log.Expect(initialized_ && session_ != nullptr && view_,
                     "the settings panel holds the settings session and its view")) {
         return false;

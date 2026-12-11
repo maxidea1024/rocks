@@ -6,6 +6,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 // 편집 문맥 메뉴·오른쪽 끌기 스크롤·편집 명령이다(Docs/Design/UiToolkit 22.7a절 — UE
 // FSlateEditableTextLayout BuildDefaultContextMenu·HandleMouseButtonDown/Up,
@@ -14,14 +15,13 @@ namespace rocks::ui {
 
 namespace {
 
-// 메뉴 묶음 제목과 항목 글자다(UE EditableTextContextMenu "Modify Text"와 FGenericCommands 이름).
-constexpr StringView ContextMenuHeading = "Modify Text";
-constexpr StringView UndoLabel = "Undo";
-constexpr StringView CutLabel = "Cut";
-constexpr StringView CopyLabel = "Copy";
-constexpr StringView PasteLabel = "Paste";
-constexpr StringView DeleteLabel = "Delete";
-constexpr StringView SelectAllLabel = "Select All";
+// 메뉴 묶음 제목과 항목 글자다(UE EditableTextContextMenu "Modify Text"와 FGenericCommands 이름 —
+// 여러 부품이 같은 원문을 쓰는 항목은 CommonText).
+constexpr TextLiteral ContextMenuHeading =
+    Loc("UiFramework.EditableText.ModifyText", "Modify Text",
+        {.note = "Heading of the context menu of a text box."});
+constexpr TextLiteral CutLabel =
+    Loc("UiFramework.EditableText.Cut", "Cut", {.note = "Verb. Command name."});
 // 명령 단축키 표시다(Cmd인지는 호스트가 Platform으로 알린다 — 키 처리의 command 규칙).
 KeyChord CommandChord(input::Key key, bool super) noexcept {
     KeyChord chord;
@@ -276,34 +276,34 @@ Result<SharedPtr<Element>> EditableText::MakeContextMenu() noexcept {
 
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     const bool selected = anchor_ != caret_;
-    menu.BeginSection(Text::FromValue(ContextMenuHeading));
-    menu.AddEntry(Text::FromValue(UndoLabel),
+    menu.BeginSection(ContextMenuHeading);
+    menu.AddEntry(CommonText::Undo,
                   {.execute = Delegate<void()>::CreateRaw(this, &EditableText::UndoEdit),
                    .canExecute = Enabled(!readOnly_ && !composing_)},
                   CommandChord(input::Key::Z, platform_.commandIsSuper));
     menu.BeginSection();
     menu.AddEntry(
-        Text::FromValue(CutLabel),
+        CutLabel,
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { CopySelection(true); }),
          .canExecute = Enabled(!readOnly_ && !password_ && selected)},
         CommandChord(input::Key::X, platform_.commandIsSuper));
     menu.AddEntry(
-        Text::FromValue(CopyLabel),
+        CommonText::Copy,
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { CopySelection(false); }),
          .canExecute = Enabled(!password_ && selected)},
         CommandChord(input::Key::C, platform_.commandIsSuper));
-    menu.AddEntry(Text::FromValue(PasteLabel),
+    menu.AddEntry(CommonText::Paste,
                   {.execute = Delegate<void()>::CreateRaw(this, &EditableText::PasteClipboard),
                    .canExecute = Enabled(canPaste_)},
                   CommandChord(input::Key::V, platform_.commandIsSuper));
     KeyChord deleteChord;
     deleteChord.key = input::Key::Delete;
-    menu.AddEntry(Text::FromValue(DeleteLabel),
+    menu.AddEntry(CommonText::Delete,
                   {.execute = Delegate<void()>::CreateRaw(this, &EditableText::DeleteSelection),
                    .canExecute = Enabled(!readOnly_ && selected)},
                   deleteChord);
     menu.BeginSection();
-    menu.AddEntry(Text::FromValue(SelectAllLabel),
+    menu.AddEntry(CommonText::SelectAll,
                   {.execute = Delegate<void()>::CreateRaw(this, &EditableText::SelectAllText)},
                   CommandChord(input::Key::A, platform_.commandIsSuper));
     auto panel = menu.MakePanel();

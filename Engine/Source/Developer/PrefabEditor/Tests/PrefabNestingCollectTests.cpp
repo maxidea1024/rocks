@@ -654,6 +654,97 @@ TEST(PrefabExplicitOverrides_AddressValidation) {
     CHECK(explicitOverrides.Units(deepest) != nullptr);
 }
 
+// 명시 표지 별칭 옮기기(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절): 옛 주소 표지가 별칭
+// 대상의 정규 주소로 옮겨지고, 대상에 이미 표지가 있으면 단위·key가 합쳐진다(같은 key는 하나).
+// 별칭이 없는 표지와 별칭 없는 원형은 그대로다.
+TEST(PrefabExplicitOverrides_ApplyAliasesMovesMarks) {
+    CollectScene scene(774);
+    REQUIRE(scene.ready);
+    const ObjectHandle actor = scene.Author<world_fixture::PrefabOverrideActor>();
+    const ObjectHandle second = scene.Author<world_fixture::PrefabOverrideActor>();
+    const Guid actorNode = scene.NodeOf(actor);
+    const Guid secondNode = scene.NodeOf(second);
+    const ObjectHandle roots[] = {actor, second};
+    constexpr Guid OldActor{0x4f4c4441, 1};
+    constexpr Guid OldSecond{0x4f4c4453, 2};
+    const Guid oldPath[] = {NestingFirst};
+    auto input = InputOf(scene, roots, NestingInnerAsset);
+    REQUIRE(input.Get() != nullptr);
+    auto plainInput = InputOf(scene, roots, NestingInnerAsset);
+    REQUIRE(plainInput.Get() != nullptr);
+    const Guid olds[] = {OldActor, OldSecond};
+    for (const Guid& old : olds) {
+        PrefabNodeAlias alias(scene.allocator);
+        REQUIRE(alias.from.instancePath.TryAppend(Span<const Guid>(oldPath)));
+        alias.from.node = old;
+        alias.to = old == OldActor ? actorNode : secondNode;
+        REQUIRE(input->aliases.TryPushBack(Move(alias)));
+    }
+
+    auto archetype = ResolvePrefabArchetype(scene.allocator, scene.types,
+                                            ClassDefaultsConfiguration::Editor, Move(*input));
+    REQUIRE(archetype);
+    auto plain = ResolvePrefabArchetype(scene.allocator, scene.types,
+                                        ClassDefaultsConfiguration::Editor, Move(*plainInput));
+    REQUIRE(plain);
+    auto lease = scene.types.Acquire(GeneratedType<world_fixture::PrefabOverrideActor>::Id());
+    REQUIRE(lease);
+    const PathStep valueSteps[] = {{FieldOf<world_fixture::PrefabOverrideActor>("value")}};
+    const PathStep limitSteps[] = {{FieldOf<world_fixture::PrefabOverrideActor>("limit")}};
+    const Guid scores = FieldOf<world_fixture::PrefabOverrideActor>("scores");
+    const Array<uint8> sharedWire = U32Key(scene.allocator, 3);
+    const Array<uint8> oldWire = U32Key(scene.allocator, 5);
+    const Array<uint8> newWire = U32Key(scene.allocator, 7);
+    const PathKey sharedKey{ValueKind::UInt32, sharedWire.View()};
+    const PathKey oldKey{ValueKind::UInt32, oldWire.View()};
+    const PathKey newKey{ValueKind::UInt32, newWire.View()};
+    const PrefabNodeRef oldActorRef(Span<const Guid>(oldPath), OldActor);
+    const PrefabNodeRef oldSecondRef(Span<const Guid>(oldPath), OldSecond);
+    const PrefabNodeRef unaliased(Span<const Guid>(oldPath), Guid{0x4f4c444e, 3});
+
+    PrefabExplicitOverrides explicitOverrides(scene.allocator);
+    // 대상이 빈 별칭: 통째로 옮긴다.
+    REQUIRE(explicitOverrides.Add(oldActorRef, lease.Value(), valueSteps));
+    REQUIRE(explicitOverrides.AddKey(oldActorRef, lease.Value(), scores, oldKey));
+    // 대상에 표지가 있는 별칭: 합친다.
+    REQUIRE(explicitOverrides.Add(oldSecondRef, lease.Value(), valueSteps));
+    REQUIRE(explicitOverrides.AddKey(oldSecondRef, lease.Value(), scores, sharedKey));
+    REQUIRE(explicitOverrides.AddKey(oldSecondRef, lease.Value(), scores, oldKey));
+    REQUIRE(explicitOverrides.Add(PrefabNodeRef(secondNode), lease.Value(), limitSteps));
+    REQUIRE(explicitOverrides.AddKey(PrefabNodeRef(secondNode), lease.Value(), scores, sharedKey));
+    REQUIRE(explicitOverrides.AddKey(PrefabNodeRef(secondNode), lease.Value(), scores, newKey));
+    REQUIRE(explicitOverrides.Add(unaliased, lease.Value(), valueSteps));
+
+    // 별칭 없는 원형은 아무것도 옮기지 않는다.
+    REQUIRE(explicitOverrides.ApplyAliases(*plain.Value()));
+    CHECK(explicitOverrides.Units(oldActorRef) != nullptr);
+
+    REQUIRE(explicitOverrides.ApplyAliases(*archetype.Value()));
+    CHECK(explicitOverrides.Units(oldActorRef) == nullptr);
+    CHECK(explicitOverrides.Keys(oldActorRef).IsEmpty());
+    CHECK(explicitOverrides.Units(oldSecondRef) == nullptr);
+    const OverrideSet* moved = explicitOverrides.Units(PrefabNodeRef(actorNode));
+    REQUIRE(moved != nullptr);
+    CHECK(moved->Count() == 1);
+    CHECK(moved->Contains(Span<const PathStep>(valueSteps)));
+    CHECK(explicitOverrides.Keys(PrefabNodeRef(actorNode)).Size() == 1);
+
+    const OverrideSet* merged = explicitOverrides.Units(PrefabNodeRef(secondNode));
+    REQUIRE(merged != nullptr);
+    CHECK(merged->Count() == 2);
+    CHECK(merged->Contains(Span<const PathStep>(valueSteps)));
+    CHECK(merged->Contains(Span<const PathStep>(limitSteps)));
+    const Span<const PrefabExplicitKey> keys = explicitOverrides.Keys(PrefabNodeRef(secondNode));
+    REQUIRE(keys.Size() == 3);
+    for (usize index = 1; index < keys.Size(); ++index) {
+        CHECK(memcmp(keys[index - 1].key.Data(), keys[index].key.Data(), keys[index].key.Size()) <
+              0);
+    }
+
+    // 별칭 없는 옛 주소 표지는 그대로다.
+    CHECK(explicitOverrides.Units(unaliased) != nullptr);
+}
+
 // 원형에서 붙어 있던 중첩 root를 뗀 경우(15.27절 PF6d3): Inner = 부모 잎 P와 그 root에 root를 붙인
 // 잎 C, [N1]은 회전·scale transform. 추적 spawn한 [N1] C root를 앵커 없이 떼면 진단(path = [N1]
 // 경로 번호 — [N2]의 같은 NodeGuid와 갈린다)이고 기록하지 않는다. 인스턴스 앵커와 [N1] 경로

@@ -1,0 +1,342 @@
+#include "ShellDrawers.h"
+
+#include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Panels/PanelRegistry.h>
+#include <EditorFramework/Shell/ShellAssetBrowsing.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
+#include <ToolElements/Drawers/DrawerBar.h>
+#include <UiCore/Styles/CoreIcons.h>
+#include <UiCore/Styles/FontStyle.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Popups/TextToolTip.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// 서랍 머리 줄과 패널 내용 사이 간격이다(머리 단추 아래 — DrawerStyle 단추 간격의 두 배).
+constexpr float ShellDrawerHeaderGapScale = 2.0f;
+
+constexpr TextLiteral OutputLogDrawerText = Loc("Shell.Drawer.OutputLog", "Output Log");
+constexpr TextLiteral OutputLogDrawerToolTipText =
+    Loc("Shell.Drawer.OutputLogToolTip",
+        "Opens the Output Log above the status bar. It closes when you click elsewhere.");
+constexpr TextLiteral DockInLayoutText = Loc("Shell.Drawer.DockInLayout", "Dock in Layout");
+constexpr TextLiteral DockInLayoutToolTipText =
+    Loc("Shell.Drawer.DockInLayoutToolTip",
+        "Opens this panel in the layout. The drawer stays available.");
+
+} // namespace
+
+ShellDrawers::ShellDrawers(Allocator& allocator, SharedPtr<ui::DrawerBar> bar,
+                           PanelRegistry& panels, ShellAssetBrowsing* browsing,
+                           SharedPtr<ui::TextShaper> shaper) noexcept
+    : allocator_(allocator), bar_(Move(bar)), panels_(panels), browsing_(browsing),
+      shaper_(Move(shaper)), entries_(allocator) {
+}
+
+ShellDrawers::~ShellDrawers() noexcept {
+    if (app_ != nullptr && commands_) {
+        app_->RemoveWindowCommands(*commands_);
+    }
+
+    // 서랍 내용과 함수(이 객체·모듈 코드를 가리킨다)를 놓는다.
+    while (!entries_.IsEmpty()) {
+        RemovePanelDrawer(entries_[entries_.Size() - 1]->id.View());
+    }
+}
+
+Result<void> ShellDrawers::AddOutputLog(StringView panel) noexcept {
+    outputLog_ = PanelDrawer{.id = OutputLogDrawerId,
+                             .buttonText = OutputLogDrawerText,
+                             .toolTip = OutputLogDrawerToolTipText,
+                             .icon = ui::icons::OutputLog,
+                             .focus = {},
+                             .order = PanelDrawerOrderOutputLog,
+                             .revealsAssets = false};
+    return AddPanelDrawer(panel, outputLog_);
+}
+
+Result<void> ShellDrawers::AddPanelDrawer(StringView panel, PanelDrawer& drawer) noexcept {
+    if (drawer.id.IsEmpty() || drawer.buttonText.IsEmpty() || panel.IsEmpty()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (Find(drawer.id) != nullptr) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto made = UniquePtr<Entry>::TryMake(allocator_, allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
+
+    Entry& entry = *made.Value();
+    if (auto named = entry.id.TryAssign(drawer.id); !named) {
+        return named;
+    }
+
+    if (auto named = entry.panel.TryAssign(panel); !named) {
+        return named;
+    }
+
+    entry.source = &drawer;
+    if (auto stored = entries_.TryPushBack(Move(made.Value())); !stored) {
+        return stored;
+    }
+
+    Entry* target = &entry;
+    ShellDrawers* self = this;
+    ui::DrawerDesc desc{
+        .id = entry.id.View(),
+        .buttonText = drawer.buttonText.Clone(),
+        .toolTip = drawer.toolTip.Clone(),
+        .icon = drawer.icon,
+        .makeContent = ui::DrawerContentFactory::CreateLambda(
+            [self, target]() noexcept { return self->MakeContent(*target); }),
+        // 초점은 패널 내용 기준이다(머리 줄 아래 — 정보가 고른 요소, 고르지 않으면 null이라 서랍
+        // 몸체가 받는다).
+        .focus = ui::DrawerFocusTarget::CreateLambda(
+            [target](const SharedPtr<ui::Element>&) noexcept -> SharedPtr<ui::Element> {
+                const SharedPtr<ui::Element> content = target->content.Lock();
+                if (!content || !target->source->focus.IsBound()) {
+                    return SharedPtr<ui::Element>();
+                }
+
+                return target->source->focus.Execute(content);
+            }),
+        .onOpened = {},
+        .onDismissed = {},
+        .order = drawer.order};
+    if (auto registered = bar_->Register(Move(desc)); !registered) {
+        (void)entries_.TryPopBack();
+        return registered;
+    }
+
+    if (drawer.revealsAssets) {
+        if (assets_ != nullptr) {
+            Log::Warning(LogEditorFramework,
+                         "Drawer '{Drawer}' also reveals assets; '{Current}' keeps that role",
+                         drawer.id, assets_->id.View());
+        } else if (browsing_ != nullptr) {
+            assets_ = target;
+            browsing_->SetFallbackRevealer(
+                ShellAssetBrowsing::FallbackRevealer::CreateLambda([self]() noexcept {
+                    return self->assets_ != nullptr ? self->Reveal(self->assets_->id.View())
+                                                    : Result<void>::Failure(ErrorCode::NotFound);
+                }));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void ShellDrawers::RemovePanelDrawer(StringView drawer) noexcept {
+    for (usize at = 0; at < entries_.Size(); ++at) {
+        Entry& entry = *entries_[at];
+        if (entry.id.View() != drawer) {
+            continue;
+        }
+
+        if (assets_ == &entry) {
+            assets_ = nullptr;
+            if (browsing_ != nullptr) {
+                browsing_->SetFallbackRevealer({});
+            }
+        }
+
+        // 서랍이 내용(모듈 코드)과 함수를 놓은 뒤 항목을 뺀다.
+        if (auto removed = bar_->Unregister(drawer); !removed) {
+            Log::Warning(LogEditorFramework, "Drawer '{Drawer}' could not be removed ({Error})",
+                         drawer, ErrorCodeName(removed.Error()));
+        }
+
+        (void)entries_.TryRemoveAt(at);
+        return;
+    }
+}
+
+Result<void> ShellDrawers::Reveal(StringView drawer) noexcept {
+    return bar_->Open(drawer);
+}
+
+Result<void> ShellDrawers::Toggle(StringView drawer) noexcept {
+    return bar_->Toggle(drawer);
+}
+
+Result<void> ShellDrawers::ToggleAssets() noexcept {
+    if (assets_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return bar_->Toggle(assets_->id.View());
+}
+
+Result<void> ShellDrawers::DockInLayout(StringView drawer) noexcept {
+    const Entry* entry = Find(drawer);
+    if (entry == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    if (auto opened = panels_.Open(entry->panel.View()); !opened) {
+        Log::Warning(LogEditorFramework,
+                     "Drawer '{Drawer}' could not open panel '{Panel}' in the layout ({Error})",
+                     drawer, entry->panel.View(), ErrorCodeName(opened.Error()));
+        return opened;
+    }
+
+    (void)bar_->Dismiss();
+    return Result<void>::Success();
+}
+
+Result<void> ShellDrawers::AttachCommands(ui::Application& app, const ui::CommandSet& mainFrame,
+                                          const ui::BindingManager& bindings) noexcept {
+    if (commands_) {
+        return Result<void>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto list = SharedPtr<ui::CommandList>::TryMake(allocator_, allocator_, mainFrame, bindings);
+    if (!list) {
+        return Result<void>::Failure(list.Error());
+    }
+
+    ShellDrawers* self = this;
+    auto mapped = list.Value()->Map(
+        MainFrameContentDrawerCommand,
+        {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+             if (auto toggled = self->ToggleAssets(); !toggled) {
+                 Log::Warning(LogEditorFramework, "The Content Drawer could not open ({Error})",
+                              ErrorCodeName(toggled.Error()));
+             }
+         })});
+    if (mapped) {
+        mapped = list.Value()->Map(
+            MainFrameOutputLogDrawerCommand,
+            {.execute = Delegate<void()>::CreateLambda([self]() noexcept {
+                 if (auto toggled = self->Toggle(OutputLogDrawerId); !toggled) {
+                     Log::Warning(LogEditorFramework,
+                                  "The Output Log drawer could not open ({Error})",
+                                  ErrorCodeName(toggled.Error()));
+                 }
+             })});
+    }
+
+    if (!mapped) {
+        return mapped;
+    }
+
+    if (auto attached = app.AddWindowCommands(list.Value()); !attached) {
+        return attached;
+    }
+
+    commands_ = Move(list.Value());
+    app_ = &app;
+    return Result<void>::Success();
+}
+
+void ShellDrawers::ReleaseContents() noexcept {
+    bar_->ReleaseContents();
+}
+
+StringView ShellDrawers::AssetsDrawer() const noexcept {
+    return assets_ != nullptr ? assets_->id.View() : StringView();
+}
+
+SharedPtr<ui::Element> ShellDrawers::PanelContent(StringView drawer) const noexcept {
+    const Entry* entry = Find(drawer);
+    return entry != nullptr ? entry->content.Lock() : SharedPtr<ui::Element>();
+}
+
+SharedPtr<ui::Element> ShellDrawers::DockButton(StringView drawer) const noexcept {
+    const Entry* entry = Find(drawer);
+    return entry != nullptr ? entry->dock.Lock() : SharedPtr<ui::Element>();
+}
+
+ShellDrawers::Entry* ShellDrawers::Find(StringView drawer) const noexcept {
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->id.View() == drawer) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+Result<SharedPtr<ui::Element>> ShellDrawers::MakeContent(Entry& entry) noexcept {
+    // 서랍 전용 패널 내용이다(독 탭과 별개 — 앞에 내기는 이 서랍 열기).
+    auto content = panels_.MakeContent(entry.panel.View(), allocator_, this, entry.id.View());
+    if (!content) {
+        return content;
+    }
+
+    auto header = MakeHeader(entry);
+    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!header || !column) {
+        return Result<SharedPtr<ui::Element>>::Failure(!header ? header.Error() : column.Error());
+    }
+
+    Result<void> added = column.Value()->TryAddSlot(header.Value(), ui::Auto);
+    if (added) {
+        const float gap = bar_->Style().buttonSpacing * ShellDrawerHeaderGapScale;
+        added = column.Value()->TryAddSlot(
+            content.Value(),
+            ui::StackSlot{.rule = ui::StackSizeRule::Fill, .weight = 1.0f, .before = gap});
+    }
+
+    if (!added) {
+        return Result<SharedPtr<ui::Element>>::Failure(added.Error());
+    }
+
+    entry.content = WeakPtr<ui::Element>(content.Value());
+    return Result<SharedPtr<ui::Element>>::Success(column.Value());
+}
+
+Result<SharedPtr<ui::Element>> ShellDrawers::MakeHeader(Entry& entry) noexcept {
+    auto row = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto label = ui::MakeStyledLabel(allocator_, shaper_, DockInLayoutText, ui::FontStyle{});
+    auto button = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
+    if (!row || !label || !button) {
+        return Result<SharedPtr<ui::Element>>::Failure(!row     ? row.Error()
+                                                       : !label ? label.Error()
+                                                                : button.Error());
+    }
+
+    ShellDrawers* self = this;
+    const Entry* target = &entry;
+    Result<void> built = button.Value()->Construct(
+        {.content = label.Value(),
+         .style = bar_->Style().button,
+         .verticalAlignment = ui::StackAlignment::Center,
+         .onClicked = Delegate<void()>::CreateLambda(
+             [self, target]() noexcept { (void)self->DockInLayout(target->id.View()); }),
+         .focusable = false});
+    if (built) {
+        built = ui::SetTextToolTip(*button.Value(), allocator_, shaper_, DockInLayoutToolTipText);
+    }
+
+    // 단추는 오른쪽 끝이다(UE Content Drawer 도구 막대 오른쪽 "Dock in Layout").
+    if (built) {
+        built = row.Value()->TryAddSlot(button.Value(),
+                                        ui::StackSlot{.rule = ui::StackSizeRule::Fill,
+                                                      .weight = 1.0f,
+                                                      .alignment = ui::StackAlignment::Center,
+                                                      .mainAlignment = ui::StackAlignment::End});
+    }
+
+    if (!built) {
+        return Result<SharedPtr<ui::Element>>::Failure(built.Error());
+    }
+
+    entry.dock = WeakPtr<ui::Element>(button.Value());
+    return Result<SharedPtr<ui::Element>>::Success(row.Value());
+}
+
+} // namespace rocks::editor

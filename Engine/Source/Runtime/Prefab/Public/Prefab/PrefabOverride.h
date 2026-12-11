@@ -243,4 +243,11 @@ ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrideSet& set,
 ROCKS_PREFAB_API Result<void> CopyPrefabOverrideSet(const PrefabOverrideSet& source,
                                                     PrefabOverrideSet& out) noexcept;
 
+// set을 빈 집합으로 둔다(배열 원소를 지우고 archetypeNodes = 0, allocator는 그대로다). 실패한
+// 변환이 결과를 비울 때 쓴다. 어느 스레드에서나 부른다(set만 바꾼다).
+//
+// 사용 예:
+//   if (!converted) { ClearPrefabOverrideSet(out); return converted; }
+ROCKS_PREFAB_API void ClearPrefabOverrideSet(PrefabOverrideSet& set) noexcept;
+
 } // namespace rocks

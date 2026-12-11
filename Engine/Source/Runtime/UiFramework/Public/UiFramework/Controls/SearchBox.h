@@ -80,6 +80,8 @@ public:
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const Geometry& geometry) noexcept override;
+    // 받은 초점은 안쪽 상자로 넘긴다(UE SSearchBox — 상자가 다시 편집기로 넘긴다, 22.2절).
+    SharedPtr<Element> FocusDelegate() const noexcept override;
 
 private:
     void ApplyStyles(const UiHostServices& host) noexcept override;

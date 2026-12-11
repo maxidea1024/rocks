@@ -32,6 +32,10 @@ class ProjectsWindow;
 class RecentProjects;
 class AssetKindRegistry;
 class ShellAssetWindows;
+class ShellDrawers;
+class ShellExitPrompts;
+class ShellSaveContent;
+class ShellToolBar;
 class ShellAutosave;
 class ShellProgress;
 class ShellProjectSwitch;
@@ -51,20 +55,21 @@ class ShellProjectSwitch;
 // 닫는다. Element Tree 검사(28.6절 ST5f5)는 Ctrl+Shift+W 명령으로 패널을 열어 주 창 트리를 본다.
 // Projects 검사(30.4절 8 ST7c3)는 recent를 self-test 프로젝트 안 폴더로 읽어 패널·메뉴 자리를
 // 본다(projectSwitch로 다시 띄우지는 않는다).
-// 설정 검사(30.4절 9 ST7e1)는 호스트가 준 settings에서 엔진 설정 하나의 출처 층을 본다.
-int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                       const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
-                       const ShellOutputLog& outputLog, LogSystem* logs, ShellMenuBar& menuBar,
-                       MenuRegistry& menus, ShellExtensions& extensions, ShellAssets& assets,
-                       ShellLevels& levels, EditorCommands& commands,
-                       const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
-                       ShellFileNotices& fileNotices, ShellProgress& progress,
-                       const ShellElementTree& elementTree, RecentProjects& recent,
-                       ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
-                       config::ConfigContext* settings, const ShellAutosave* autosave,
-                       StringView selfTestType, bool scratchProject,
-                       const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
-                       ShellAssetWindows* assetWindows) noexcept;
+// 설정 검사(30.4절 9 ST7e1)는 호스트가 준 settings에서 엔진 설정 하나의 출처 층을 본다. 주 툴바
+// 검사(20.11절)는 toolBar의 블록 순서·다시 짓기·그림을 본다. Save Content 검사(33.10절 10)는
+// exits 사슬로 saveContent 물음을 열어 Cancel·Save Selected·Don't Save를 본다(null이면 실패).
+int32 RunShellSelfTest(
+    Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+    const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
+    const ShellOutputLog& outputLog, LogSystem* logs, ShellMenuBar& menuBar, MenuRegistry& menus,
+    ShellExtensions& extensions, ShellAssets& assets, ShellLevels& levels, EditorCommands& commands,
+    const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
+    ShellFileNotices& fileNotices, ShellProgress& progress, const ShellElementTree& elementTree,
+    RecentProjects& recent, ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
+    config::ConfigContext* settings, const ShellAutosave* autosave, StringView selfTestType,
+    bool scratchProject, const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
+    ShellAssetWindows* assetWindows, ShellDrawers& drawers, ShellToolBar& toolBar,
+    ShellExitPrompts& exits, ShellSaveContent* saveContent) noexcept;
 
 // 셸 스냅샷이다(16.14절): 몇 프레임을 그린 뒤 주 창을 캡처해 Saved/RocksStrata/Shell.ppm에 쓴다.
 // 사람 확인 자료다. 실패는 Error 로그와 SnapshotFailed다.

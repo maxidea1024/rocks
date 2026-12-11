@@ -3,6 +3,7 @@
 #include "../../DemoLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <ToolElements/Colors/ColorPickerButton.h>
 #include <ToolElements/Inputs/TransformRowValue.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -55,10 +56,11 @@ constexpr StringView DefaultProfile = "BlockAll";
 constexpr StringView DefaultChannels[] = {"Visibility", "Camera"};
 // 글자 배열 머리(원소 키를 찾는 순서)다.
 constexpr uint64 StringArrayHeaders[] = {DetailsTagsKey, DetailsChannelsKey};
-constexpr StringView ObjectIdText = "SM_Cube_C_0 (read only)";
-// 두 줄 값 행(가변 높이 견본)이다.
-constexpr StringView NotesFirstLine = "Placed by the level designer.";
-constexpr StringView NotesSecondLine = "Second line: rows measure their own height.";
+// 읽기 전용 행의 견본 값이다(객체 id — 데이터라 번역하지 않는다, 검색 글자는 Source()).
+constexpr TextLiteral ObjectIdText = Invariant("SM_Cube_C_0 (read only)");
+// 두 줄 값 행(가변 높이 견본)이다. 속성 값(사용자가 적은 메모 흉내)이라 번역하지 않는다.
+constexpr TextLiteral NotesFirstLine = Invariant("Placed by the level designer.");
+constexpr TextLiteral NotesSecondLine = Invariant("Second line: rows measure their own height.");
 constexpr double ShadowBiasMaximum = 1.0;
 constexpr double LodScaleMaximum = 4.0;
 constexpr double GlowMaximum = 10.0;
@@ -344,7 +346,7 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
         out.valueWidth = PropertyGridTextValueWidth;
         out.persistId = "ObjectId";
         out.displayName = "Object Id";
-        out.valueText = ObjectIdText;
+        out.valueText = ObjectIdText.Source();
         out.readOnly = true;
         return true;
     case DetailsCastShadowKey:
@@ -389,7 +391,7 @@ bool DetailsPanelSample::Describe(uint64 key, PropertyGridItem& out) const noexc
         out.valueWidth = PropertyGridMultiLineTextValueWidth;
         out.persistId = "Notes";
         out.displayName = "Notes";
-        out.valueText = NotesFirstLine;
+        out.valueText = NotesFirstLine.Source();
         return true;
     case DetailsCollisionCategory:
         out.kind = PropertyGridItemKind::Category;
@@ -603,10 +605,8 @@ Result<SharedPtr<Element>> DetailsPanelSample::MakeTextValue(String* value,
 
 Result<SharedPtr<Element>> DetailsPanelSample::MakeNotesValue(Allocator& allocator) noexcept {
     auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
-    auto first =
-        MakePlainLabel(allocator, shaper_, Text::FromValue(NotesFirstLine), DetailsFontSize);
-    auto second =
-        MakePlainLabel(allocator, shaper_, Text::FromValue(NotesSecondLine), DetailsFontSize);
+    auto first = MakePlainLabel(allocator, shaper_, NotesFirstLine, DetailsFontSize);
+    auto second = MakePlainLabel(allocator, shaper_, NotesSecondLine, DetailsFontSize);
     if (!column || !first || !second) {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
     }
@@ -661,8 +661,7 @@ Result<SharedPtr<Element>> DetailsPanelSample::MakeValueElement(const PropertyGr
     case DetailsGlowKey:
         return MakeSpinValue(&data_.glow, 0.0, GlowMaximum, false, allocator);
     case DetailsObjectIdKey: {
-        auto label =
-            MakePlainLabel(allocator, shaper_, Text::FromValue(ObjectIdText), DetailsFontSize);
+        auto label = MakePlainLabel(allocator, shaper_, ObjectIdText, DetailsFontSize);
         if (!label) {
             return Result<SharedPtr<Element>>::Failure(label.Error());
         }

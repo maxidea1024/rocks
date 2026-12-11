@@ -29,6 +29,10 @@ inline constexpr Guid GenericDuplicateCommand{GenericCommandDomain, 5};
 inline constexpr Guid MainFrameSaveLevelCommand{MainFrameCommandDomain, 1};
 // Element Tree 패널을 연다(UE FMainFrameCommands::OpenWidgetReflector — RocksStrata 28장 STD105).
 inline constexpr Guid MainFrameOpenElementTreeCommand{MainFrameCommandDomain, 2};
+// 상태 표시줄 서랍을 열고 닫는다(UE FStatusBarCommands::OpenContentBrowserDrawer·
+// OpenOutputLogDrawer — RocksStrata 20.10절 STD163).
+inline constexpr Guid MainFrameContentDrawerCommand{MainFrameCommandDomain, 3};
+inline constexpr Guid MainFrameOutputLogDrawerCommand{MainFrameCommandDomain, 4};
 
 // Strata.AssetEditor 명령이다(UE FAssetEditorCommonCommands::SaveAsset — 창의 에셋을 저장한다).
 inline constexpr Guid AssetEditorSaveCommand{AssetEditorCommandDomain, 1};

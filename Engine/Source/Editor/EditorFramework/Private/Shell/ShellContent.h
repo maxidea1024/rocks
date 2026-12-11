@@ -9,6 +9,7 @@
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Memory/SharedPtr.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <ToolElements/Drawers/DrawerBar.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiFramework/Layout/Frame.h>
 
@@ -16,6 +17,7 @@ namespace rocks::ui {
 
 class NotificationList;
 class OutputLog;
+class Overlay;
 class TextShaper;
 
 } // namespace rocks::ui
@@ -24,10 +26,16 @@ namespace rocks::editor {
 
 class ShellExtensions;
 
-// 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100): 주 독 영역과 아래 한 줄
-// 상태 표시줄(상태 글 + 진행 영역)을 세로로 쌓고 그 위에 알림 목록을 겹친 루트(Overlay).
+// 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100·20.10절 STD158·20.11절
+// STD164): 위 주 툴바 줄, 주 독 영역(그 위에 서랍 층을 겹친다), 아래 한 줄 상태 표시줄(서랍 단추
+// 줄 + 상태 글 + 진행 영역)을 세로로 쌓고 그 위에 알림 목록을 겹친 루트(Overlay).
 struct ShellContent {
+    // 주 툴바 줄 자리다(비어 있다 — ShellToolBar::Build가 툴바 줄을 넣는다).
+    SharedPtr<ui::Overlay> toolBar;
     SharedPtr<ui::DockManager> area;
+    // 상태 표시줄 왼쪽 서랍 단추 줄이다(독 영역 칸의 서랍 층에 붙었다 — ShellDrawers가 서랍을
+    // 단다).
+    SharedPtr<ui::DrawerBar> drawers;
     SharedPtr<ui::Frame> statusBar;
     // 상태 표시줄 글자 레이블이다(self-test가 글자를 그렸는지 본다).
     SharedPtr<ui::TextLabel> statusText;

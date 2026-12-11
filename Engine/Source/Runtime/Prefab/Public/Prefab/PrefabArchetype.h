@@ -45,7 +45,8 @@ struct PrefabLayeredNested {
 struct PrefabArchetypeInput {
     explicit PrefabArchetypeInput(Allocator& allocator) noexcept
         : body(allocator), nodeInfo(allocator), bodyTypes(allocator), bodySubobjects(allocator),
-          overrides(allocator), nested(allocator), crossReferences(allocator), layered(allocator) {
+          overrides(allocator), nested(allocator), crossReferences(allocator), aliases(allocator),
+          layered(allocator) {
     }
 
     AssetId asset{};
@@ -62,6 +63,9 @@ struct PrefabArchetypeInput {
     PrefabOverrideSet overrides;
     Array<PrefabPlacement> nested;
     Array<PrefabCrossReference> crossReferences;
+    // 본문 주소 별칭이다(PrefabAsset::aliases — 구성 칸이 아니다: 본문만 있는 해석도 싣는다,
+    // Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절).
+    Array<PrefabNodeAlias> aliases;
     // 층 원형 표다(MakePrefabLayeredArchetype만 채운다 — 펼치기가 원형 LayeredNested()로 옮긴다.
     // 패키지에서 복사한 입력은 늘 빈다).
     Array<PrefabLayeredNested> layered;
@@ -95,6 +99,17 @@ struct PrefabArchetypePath {
     Array<Guid> path;
     Array<Transform> transforms;
     AssetId prefab{};
+};
+
+// 펼친 원형의 주소 별칭 하나다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 U14): 옛 주소
+// from(층 접두를 붙인 펼친 주소)이 노드 node(원형 노드 번호)로 이어진다. 본문 층은 asset 별칭,
+// 접두 S인 층은 층 원형 별칭을 S ++ from으로 올린 것이다.
+struct PrefabArchetypeAlias {
+    explicit PrefabArchetypeAlias(Allocator& allocator) noexcept : from(allocator) {
+    }
+
+    PrefabNodeAddress from;
+    uint32 node = 0;
 };
 
 // input(구성 칸 없는 평범한 prefab — HasPrefabComposition 거짓)을 해석된 원형으로 만든다(11.5절):
@@ -247,11 +262,28 @@ public:
         return layeredBase_;
     }
 
-    // 빈 경로 노드 node(NodeGuid)의 노드 번호다. 오류: 빈 경로에 없는 NodeGuid NotFound.
+    // 펼친 주소 별칭이다(from 순서는 정하지 않는다 — 평범한 원형은 asset 별칭 순). 대상이 지워진
+    // 별칭과 정상 노드에 가려진 별칭(from과 같은 주소의 정상 노드가 있음)은 없다.
+    Span<const PrefabArchetypeAlias> Aliases() const noexcept {
+        return aliases_.View();
+    }
+
+    // 노드 node의 정규 주소(경로 표 경로, NodeGuid)를 out에 쓴다(out은 들어올 때 비운다). node는
+    // NodeCount() 미만이어야 한다(계약 위반은 fatal). 오류: 할당 실패.
+    //
+    // 사용 예:
+    //   PrefabNodeAddress address(allocator);
+    //   if (auto made = archetype.NodeAddress(found.Value(), address); !made) { return made; }
+    Result<void> NodeAddress(uint32 node, PrefabNodeAddress& out) const noexcept;
+
+    // 빈 경로 노드 node(NodeGuid)의 노드 번호다. 별칭은 보지 않는다. 오류: 빈 경로에 없는 NodeGuid
+    // NotFound.
     Result<uint32> FindNode(const Guid& node) const noexcept;
 
-    // 주소(경로, NodeGuid)까지 같은 노드의 번호다(색인 키는 주소 Entity — 15.4절). 오류: 없는 주소
-    // NotFound(경로가 MaxPrefabNestingDepth보다 길어도 NotFound).
+    // 주소(경로, NodeGuid)까지 같은 노드의 번호다(색인 키는 주소 Entity — 15.4절). 정상 주소가
+    // 없고 경로가 비지 않았으면 주소 별칭(Aliases())을 본다 — 별칭 from이 요청과 같을 때만 그
+    // 노드다 (Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절). 오류: 없는 주소 NotFound(경로가
+    // MaxPrefabNestingDepth보다 길어도 NotFound).
     Result<uint32> FindNode(const PrefabNodeAddress& address) const noexcept;
 
     // 주소 (path, node)의 노드 번호다(위와 같다 — 경로 일부를 떼어 층 안 주소로 찾는 쪽이 쓴다).
@@ -274,6 +306,9 @@ private:
     Array<PrefabArchetypePath> paths_;
     // 주소 Entity → 노드 번호다.
     HashMap<Guid, uint32> nodeIndex_;
+    // 펼친 주소 별칭과 그 색인(별칭 from의 주소 Entity → aliases_ 번호)이다.
+    Array<PrefabArchetypeAlias> aliases_;
+    HashMap<Guid, uint32> aliasIndex_;
     Array<uint32> roots_;
     Array<PrefabArchetypeIssue> issues_;
     Array<PrefabLayeredNested> layered_;

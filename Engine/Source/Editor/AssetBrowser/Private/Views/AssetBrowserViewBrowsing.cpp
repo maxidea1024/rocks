@@ -1,7 +1,6 @@
 #include "AssetBrowserView.h"
 #include "../AssetBrowserLog.h"
 
-#include <AssetBrowser/AssetBrowserIds.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/LogicalPath.h>
@@ -9,12 +8,14 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Controls/SearchBox.h>
 
 // Asset Browser의 셸 에셋 브라우저 연결 몫이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5 — UE
 // IContentBrowserSingleton::GetSelectedAssets·SyncBrowserToAssets).
 namespace rocks::editor {
 
-void AssetBrowserView::SetBrowsing(ShellAssetBrowsing* browsing) noexcept {
+void AssetBrowserView::SetBrowsing(ShellAssetBrowsing* browsing, PanelHost* host,
+                                   StringView panel) noexcept {
     if (browsing_ != nullptr) {
         browsing_->RemoveProvider(*this);
         browsing_ = nullptr;
@@ -24,8 +25,7 @@ void AssetBrowserView::SetBrowsing(ShellAssetBrowsing* browsing) noexcept {
         return;
     }
 
-    if (auto set = browsing->SetProvider(*this, AssetBrowserPanelId); !set) {
-        // 다른 보기가 이미 걸려 있다 — Inspector의 Use Selected·찾아가기는 그 보기를 쓴다.
+    if (auto set = browsing->AddProvider(*this, host, panel); !set) {
         Log::Warning(LogAssetBrowser,
                      "This Asset Browser does not serve Use Selected and Browse to Asset ({Error})",
                      ErrorCodeName(set.Error()));
@@ -33,6 +33,19 @@ void AssetBrowserView::SetBrowsing(ShellAssetBrowsing* browsing) noexcept {
     }
 
     browsing_ = browsing;
+}
+
+SharedPtr<ui::Element> AssetBrowserView::SearchField() const noexcept {
+    return search_;
+}
+
+ui::PointerReply AssetBrowserView::OnPreviewPointerDown(const ui::PointerEvent& event) noexcept {
+    // 사람이 이 보기를 쓴다 — 셸의 주 브라우저가 된다(UE 주 Content Browser와 같다).
+    if (browsing_ != nullptr) {
+        browsing_->NoteActive(*this);
+    }
+
+    return Element::OnPreviewPointerDown(event);
 }
 
 Result<void> AssetBrowserView::SelectedAssets(Array<AssetId>& out) noexcept {
@@ -100,8 +113,8 @@ Result<void> AssetBrowserView::ShowAsset(AssetId asset) noexcept {
 
 bool AssetBrowserView::CheckBrowsing() noexcept {
     if (browsing_ == nullptr) {
-        // 셸이 서비스를 넘기지 않았거나 다른 보기가 걸려 있다 — 경고는 SetBrowsing이 남겼다.
-        Log::Info(LogAssetBrowser, "The Asset Browser browsing checks are skipped (not the shell "
+        // 셸이 서비스를 넘기지 않았거나 걸기가 실패했다 — 실패 경고는 SetBrowsing이 남겼다.
+        Log::Info(LogAssetBrowser, "The Asset Browser browsing checks are skipped (not a shell "
                                    "provider)");
         return true;
     }
@@ -133,7 +146,10 @@ bool AssetBrowserView::CheckBrowsing() noexcept {
         return passed;
     }
 
-    expect(browsing_->HasProvider(), "the shell asset browsing service has this view");
+    // 셸에 브라우저가 여럿이어도 이 보기를 쓰게 주 브라우저로 올린다(사람이 누른 것과 같다).
+    browsing_->NoteActive(*this);
+    expect(browsing_->Primary() == static_cast<AssetBrowsingProvider*>(this),
+           "the shell asset browsing service has this view as its primary browser");
     expect(browsing_->ShowAsset(asset).IsOk(), "the shell browses to an asset");
     Array<AssetId> selected(allocator_);
     expect(browsing_->SelectedAssets(selected).IsOk() && selected.Size() == 1 &&

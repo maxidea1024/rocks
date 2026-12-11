@@ -1,7 +1,7 @@
 #include "ShellProjectSwitch.h"
 
 #include "../Projects/RecentProjects.h"
-#include "ShellLevels.h"
+#include "ShellExitPrompts.h"
 #include "ShellRelaunch.h"
 
 #include <EditorFramework/EditorFrameworkLog.h>
@@ -56,12 +56,12 @@ Result<void> ResolveSwitchText(const TextLiteral& literal, const TextContextSnap
 
 } // namespace
 
-ShellProjectSwitch::ShellProjectSwitch(Allocator& allocator, ShellLevels& levels,
+ShellProjectSwitch::ShellProjectSwitch(Allocator& allocator, ShellExitPrompts& exits,
                                        EditorNotifications& notifications,
                                        StringView executablePath,
                                        Span<const StringView> launchArguments,
                                        StringView currentDescriptor) noexcept
-    : allocator_(allocator), levels_(levels), notifications_(notifications),
+    : allocator_(allocator), exits_(exits), notifications_(notifications),
       executablePath_(executablePath), launchArguments_(launchArguments),
       currentDescriptor_(currentDescriptor), pending_(allocator) {
 }
@@ -155,10 +155,11 @@ void ShellProjectSwitch::SwitchTo(StringView path) noexcept {
         return;
     }
 
-    // 바뀐 레벨을 묻는다. 답(Save 성공·Don't Save) 뒤에 띄운다. 취소하면 아무것도 띄우지 않는다.
+    // 바뀐 레벨·에셋을 묻는다(ShellExitPrompts 사슬). 답 뒤에 띄운다. 취소하면 아무것도 띄우지
+    // 않는다.
     ShellProjectSwitch* self = this;
-    levels_.ConfirmDiscard(
-        ShellLevels::Continuation::CreateLambda([self]() noexcept { self->Launch(); }));
+    exits_.ConfirmDiscard(
+        ShellExitPrompts::Continuation::CreateLambda([self]() noexcept { self->Launch(); }));
 }
 
 void ShellProjectSwitch::Browse() noexcept {
@@ -251,10 +252,11 @@ Result<void> ShellProjectSwitch::Restart() noexcept {
         return Result<void>::Failure(ErrorCode::Unsupported);
     }
 
-    // 바뀐 레벨을 묻는다. 답(Save 성공·Don't Save) 뒤에 띄운다. 취소하면 아무것도 띄우지 않는다.
+    // 바뀐 레벨·에셋을 묻는다(ShellExitPrompts 사슬). 답 뒤에 띄운다. 취소하면 아무것도 띄우지
+    // 않는다.
     ShellProjectSwitch* self = this;
-    levels_.ConfirmDiscard(
-        ShellLevels::Continuation::CreateLambda([self]() noexcept { self->LaunchRestart(); }));
+    exits_.ConfirmDiscard(
+        ShellExitPrompts::Continuation::CreateLambda([self]() noexcept { self->LaunchRestart(); }));
     return Result<void>::Success();
 }
 
@@ -273,7 +275,7 @@ void ShellProjectSwitch::LaunchRestart() noexcept {
 
 void ShellProjectSwitch::CloseForRelaunch() noexcept {
     // 묻기는 끝났다. 닫기 guard가 다시 묻지 않게 확인 표지를 켠다.
-    levels_.ConfirmExit();
+    exits_.ConfirmExit();
     if (primary_ == nullptr) {
         Log::Error(LogEditorFramework, "The shell cannot close: no main window is attached");
         return;

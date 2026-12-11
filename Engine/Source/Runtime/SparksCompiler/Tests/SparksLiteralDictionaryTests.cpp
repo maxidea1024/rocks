@@ -755,4 +755,87 @@ fn F() {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+// 언어 서버가 쓰는 공개 질의다(ScriptRuntime 24장 28.8절 h3-D4): 사전 이름 열거(byte 순), 검증
+// 리터럴 호출 판정, `@cvar` 표(CVar 리터럴이 없어도 채운다).
+TEST(SparksLiteralDictionary_PublicQueries) {
+    SystemAllocator allocator;
+    {
+        Read read(allocator);
+        REQUIRE(ReadText(read, FullDictionary));
+        const LiteralDictionary& dictionary = read.dictionary;
+        CHECK(dictionary.NameAt(LiteralKind::Tag, 0) == "Damage");
+        CHECK(dictionary.NameAt(LiteralKind::Tag, 1) == "Damage.Fire");
+        CHECK(dictionary.NameAt(LiteralKind::Tag, 2) == "Damage.Frost");
+        CHECK(dictionary.NameAt(LiteralKind::Tag, 3) == "Heal");
+        CHECK(dictionary.NameAt(LiteralKind::Action, 0) == "Gameplay.Fire");
+        CHECK(dictionary.NameAt(LiteralKind::Action, 1) == "Gameplay.Jump");
+        CHECK(dictionary.NameAt(LiteralKind::CVar, 0) == "game.door.count");
+        CHECK(dictionary.CVarTypeAt(0) == LiteralValueType::Int);
+        CHECK(dictionary.NameAt(LiteralKind::CVar, 1) == "game.door.label");
+        CHECK(dictionary.CVarTypeAt(1) == LiteralValueType::String);
+        CHECK(dictionary.NameAt(LiteralKind::CVar, 2) == "game.door.locked");
+        CHECK(dictionary.CVarTypeAt(2) == LiteralValueType::Bool);
+        CHECK(dictionary.NameAt(LiteralKind::CVar, 3) == "game.door.speed");
+        CHECK(dictionary.CVarTypeAt(3) == LiteralValueType::Float);
+    }
+
+    constexpr StringView Source = R"(open class DoorSettings : WorldService {
+    @cvar("game.local.count", Help: "Local count") var Count = 3;
+    @cvar("game.local.rate", Help: "Local rate") var Rate = 1.5;
+    var Plain = 1;
+}
+
+fn Named(name: string) {
+    _ = name;
+}
+
+fn F() {
+    _ = Tag("Damage");
+    _ = Tag("Heal");
+    _ = Action("Gameplay.Jump");
+    Named("Damage");
+}
+)";
+    {
+        Checked checked(allocator);
+        REQUIRE(CheckWith(checked, FullDictionary, Source));
+        if (!checked.diagnostics.IsEmpty()) {
+            PrintChecked(allocator, checked);
+        }
+
+        CHECK(checked.diagnostics.IsEmpty());
+        const Compilation& compilation = checked.compilation;
+        const SyntaxTree* tree = compilation.ModuleTree(0);
+        REQUIRE(tree != nullptr);
+        uint32 counts[static_cast<usize>(LiteralKind::Count)] = {};
+        uint32 calls = 0;
+        for (uint32 node = 0; node < tree->NodeCount(); ++node) {
+            LiteralKind kind = LiteralKind::Count;
+            calls += tree->Node(node).kind == SyntaxKind::Call ? 1 : 0;
+            if (compilation.LiteralCallKind(0, node, kind)) {
+                ++counts[static_cast<usize>(kind)];
+            }
+        }
+
+        CHECK(calls == 4); // Named 호출은 리터럴이 아니다
+        CHECK(counts[static_cast<usize>(LiteralKind::Tag)] == 2);
+        CHECK(counts[static_cast<usize>(LiteralKind::Action)] == 1);
+        CHECK(counts[static_cast<usize>(LiteralKind::CVar)] == 0);
+        LiteralKind unused = LiteralKind::Count;
+        CHECK(!compilation.LiteralCallKind(1, 0, unused));
+        CHECK(!compilation.LiteralCallKind(0, tree->NodeCount(), unused));
+        CHECK(!compilation.LiteralCallKind(0, tree->Root(), unused));
+        CHECK(unused == LiteralKind::Count);
+
+        // `@cvar` 표: 심볼 순, CVar 리터럴이 없어도 채운다.
+        REQUIRE(compilation.ScriptCVarCount() == 2);
+        CHECK(compilation.ScriptCVarAt(0).name == "game.local.count");
+        CHECK(compilation.ScriptCVarAt(0).type == LiteralValueType::Int);
+        CHECK(compilation.ScriptCVarAt(1).name == "game.local.rate");
+        CHECK(compilation.ScriptCVarAt(1).type == LiteralValueType::Float);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace sparks_literal_dictionary_tests_file

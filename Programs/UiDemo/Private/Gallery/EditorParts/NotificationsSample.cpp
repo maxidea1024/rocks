@@ -33,8 +33,9 @@ Result<void> NotificationsSample::Build(GalleryGrid& grid) noexcept {
     auto pending = MakeTextButton(context_, "Pending");
     auto details = MakeTextButton(context_, "Details");
     auto manual = MakeTextButton(context_, "Manual");
-    auto status =
-        MakePlainLabel(allocator, shaper_, Text::FromValue("Last event: (none)"), SmallFontSize);
+    auto status = MakePlainLabel(allocator, shaper_,
+                                 Loc("Gallery.Notifications.LastEventNone", "Last event: (none)"),
+                                 SmallFontSize);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     if (!info || !pending || !details || !manual || !status || !row || !column) {

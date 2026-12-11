@@ -85,8 +85,8 @@ UW4(9.1절)의 산출물 바탕이다. UE 5.8 에디터가 실제로 쓰는 부�
 | `SWindow` + `AddModalWindow` | 떠 있는 창, 모달 | **부분**. OS 창은 `UiWindowHost`·`PlatformWindow`. modal stack은 없다(4절 G6) |
 | `SWindowTitleBar`·`SWindowTitleBarArea` | 직접 그리는 제목 표시줄 | **있음** `WindowTitleBar`·`WindowChrome`·`WindowControlButton`·`WindowTitleBarArea` |
 | `SCustomDialog`·`SMessageDialog` | 확인·저장 대화상자 | **없음**(4절 G6) |
-| `SSidebar`·`SWidgetDrawer` | Content Drawer, 상태 표시줄 drawer | **없음**(4절 G7) |
-| `SStatusBar` | 아래 상태 표시줄 | **없음**(Strata 셸 단계) |
+| `SSidebar`·`SWidgetDrawer` | Content Drawer, 상태 표시줄 drawer | **부분** `SWidgetDrawer`·`SDrawerOverlay` 대응 `DrawerBar`·`DrawerOverlay`(ToolElements `Drawers/` — RocksStrata 20.10절 L2). `SSidebar`(독 탭 옆 서랍)는 없음(4절 G7) |
+| `SStatusBar` | 아래 상태 표시줄 | **부분** Strata 셸 상태 표시줄(서랍 단추 줄·상태 글·진행 영역 — RocksStrata 16·28장·20.10절). 범용 부품은 없음 |
 | `SViewport`·`SEditorViewport` | 레벨·자산 viewport | **부분** `Viewport`(`WidgetSurface`). `SEditorViewport` 대응은 Strata 범위 |
 
 ### 1.6 메뉴·도구 모음·명령
@@ -212,7 +212,7 @@ Game UI 탭(UiWidget·UiScreens 게임 위젯 진열)은 39.3·39.7절 GL1c·GL1
 | G4 | 필터 식·필터 칩·검색 콤보는 해소(UW4u-a1 — 41장). 남은 것: 저장된 검색·사용자 정의 텍스트 필터(UE `SFilterSearchBox` 저장·`FCustomTextFilter`), 추가 단추의 켜짐 배지(UE `Icons.BadgeModified`), Content Browser 견본의 칩 막대 | Strata 콘텐츠 브라우저 단계 |
 | G5 | 알림 목록·알림 상자는 해소(UW4u-a2 — 41장). 남은 것: 창 호스트(UiWindowSet)가 창마다 목록을 자동으로 두기, 진행 알림(UE `StartProgressNotification`), 다른 스레드의 `QueueNotification` | Strata 셸 단계 |
 | G6 | modal stack·대화상자 부품(`SCustomDialog`·`SMessageDialog`·`SCheckBoxList`) | UW4u |
-| G7 | 탭 아이콘·탭 오른쪽 클릭 메뉴·sidebar drawer·배치 선언 빌더·Window 메뉴 자동 생성 | Strata 셸 단계 |
+| G7 | 탭 아이콘·탭 오른쪽 클릭 메뉴·sidebar drawer(`SSidebar`)·배치 선언 빌더·Window 메뉴 자동 생성. 상태 표시줄 서랍은 해소(RocksStrata 20.10절 L2 — `DrawerBar`·`DrawerOverlay`) | Strata 셸 단계 |
 | G8 | 명령 아이콘·동작 형식 필드, 공용 명령 세트(`FGenericCommands`) | Strata 셸 단계(`MenuRegistry`와 함께) |
 | G9 | drop 칸 상태(Candidate·Active·Rejected·세션별) | DT1–DT3(36장) |
 | G10 | 갤러리 Lists·Game UI 탭 | 해소(GL1b–GL1d — 39장) |

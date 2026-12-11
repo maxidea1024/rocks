@@ -1,4 +1,5 @@
 #include "CompilationChecker.h"
+#include "LanguageNames.h"
 #include "TypeChecker.h"
 
 #include <Core/Text/StringBuilder.h>
@@ -99,17 +100,18 @@ bool TypeChecker::CollectScriptCVars() noexcept {
             return false;
         }
 
-        ScriptCVar cvar;
-        cvar.offset = static_cast<uint32>(scriptCVarText_.Size());
+        Compilation::ScriptCVar cvar;
+        cvar.offset = static_cast<uint32>(compilation_.scriptCVarText_.Size());
         cvar.length = static_cast<uint32>(name.Size());
         cvar.type = type;
-        if (auto appended = scriptCVarText_.TryAppend(Span<const char>(name.Data(), name.Size()));
+        if (auto appended =
+                compilation_.scriptCVarText_.TryAppend(Span<const char>(name.Data(), name.Size()));
             !appended) {
             binder_.error_ = appended.Error();
             return false;
         }
 
-        if (auto pushed = scriptCVars_.TryPushBack(cvar); !pushed) {
+        if (auto pushed = compilation_.scriptCVars_.TryPushBack(cvar); !pushed) {
             binder_.error_ = pushed.Error();
             return false;
         }
@@ -119,8 +121,9 @@ bool TypeChecker::CollectScriptCVars() noexcept {
 }
 
 LiteralValueType TypeChecker::ScriptCVarType(StringView name) const noexcept {
-    for (const ScriptCVar& cvar : scriptCVars_) {
-        if (StringView(scriptCVarText_.Data() + cvar.offset, cvar.length) == name) {
+    for (usize at = 0; at < compilation_.ScriptCVarCount(); ++at) {
+        const Compilation::ScriptCVarInfo cvar = compilation_.ScriptCVarAt(at);
+        if (cvar.name == name) {
             return cvar.type;
         }
     }
@@ -260,3 +263,39 @@ void TypeChecker::RecordLiteralRedirect(uint32 module, uint32 node, StringView t
 }
 
 } // namespace rocks::sparks::detail
+
+namespace rocks::sparks {
+
+bool Compilation::LiteralCallKind(uint32 module, uint32 call, LiteralKind& kind) const noexcept {
+    if (module >= trees_.Size() || call >= trees_[module].NodeCount() ||
+        trees_[module].Node(call).kind != SyntaxKind::Call) {
+        return false;
+    }
+
+    const uint32 symbol = NodeSymbol(module, trees_[module].Child(call, 0));
+    if (symbol == NoSymbol) {
+        return false;
+    }
+
+    // `Tag`은 타입 리터럴(prelude 타입), `Action`·`CVar`는 prelude 리터럴 값이다(CheckCalls).
+    const Symbol& entry = symbols_[symbol];
+    const bool literal =
+        (entry.kind == SymbolKind::PreludeType &&
+         detail::LanguageNames()[entry.index].kind == detail::LanguageNameKind::TypeLiteral) ||
+        (entry.kind == SymbolKind::PreludeValue &&
+         detail::LanguageNames()[entry.index].kind == detail::LanguageNameKind::Literal);
+    if (!literal) {
+        return false;
+    }
+
+    for (const detail::LiteralKindText& candidate : detail::LiteralKindTexts) {
+        if (candidate.name == entry.name) {
+            kind = candidate.kind;
+            return true;
+        }
+    }
+
+    return false; // Asset·Row·Loc
+}
+
+} // namespace rocks::sparks

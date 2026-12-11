@@ -1,0 +1,413 @@
+#include "ShellSaveContent.h"
+
+#include "ShellAssetEditing.h"
+
+#include <EditorFramework/EditorFrameworkLog.h>
+
+#include <AssetDatabase/AssetIndex.h>
+#include <AssetDatabase/AssetService.h>
+#include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <Localization/Loc.h>
+#include <PlatformWindow/Clipboard.h>
+#include <ToolElements/Dialogs/CustomDialog.h>
+#include <ToolElements/Dialogs/MessageDialog.h>
+#include <UiCore/ColorRef.h>
+#include <UiCore/Styles/CoreStyles.h>
+#include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/CommonText.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextLabel.h>
+#include <UiFramework/Text/TextShaper.h>
+
+namespace rocks::editor {
+
+namespace {
+
+// Save Content 물음 글자다(Docs/Design/RocksStrata 33.10절 10 — UE PackagesDialogModule 문구).
+constexpr TextLiteral SaveContentTitleText = Loc("Shell.SaveContent.Title", "Save Content");
+constexpr TextLiteral SaveContentMessageText =
+    Loc("Shell.SaveContent.Message", "Select Content to Save");
+constexpr TextLiteral SaveContentSaveText = Loc("Shell.SaveContent.SaveSelected", "Save Selected");
+constexpr TextLiteral SaveContentSaveToolTip =
+    Loc("Shell.SaveContent.SaveSelectedToolTip", "Attempt to save the selected content");
+constexpr TextLiteral SaveContentDontSaveText = Loc("Shell.SaveContent.DontSave", "Don''t Save");
+constexpr TextLiteral SaveContentDontSaveToolTip =
+    Loc("Shell.SaveContent.DontSaveToolTip", "Do not save any content");
+constexpr TextLiteral SaveContentCancelToolTip = Loc(
+    "Shell.SaveContent.CancelToolTip", "Do not save any content and cancel the current operation");
+constexpr TextLiteral SaveContentFailedTitleText =
+    Loc("Shell.SaveContent.FailedTitle", "Packages Failed To Save");
+constexpr TextLiteral SaveContentFailedText =
+    Loc("Shell.SaveContent.Failed", "{Name} could not be saved ({Error}, {Diagnostic}).");
+
+// 물음 단추 번호다(CustomDialog 결과).
+constexpr int32 SaveContentSaveButton = 0;
+constexpr int32 SaveContentDontSaveButton = 1;
+
+// 행 모양이다(이름 열 최소 폭·열 사이·행 사이·글과 목록 사이 — Autosave Restore 창과 같은 값).
+constexpr float SaveContentNameColumnWidth = 220.0f;
+constexpr float SaveContentColumnGap = 16.0f;
+constexpr float SaveContentRowGap = 2.0f;
+constexpr float SaveContentListGap = 12.0f;
+
+// 경로 글은 흐린 글자다.
+void MakeSaveContentSubdued(ui::TextLabel& label) noexcept {
+    label.SetColor(ui::ColorRef{.source = ui::ColorSource::SubduedForeground,
+                                .slot = ui::ThemeSlot::White,
+                                .value = LinearColor{1, 1, 1, 1}});
+}
+
+} // namespace
+
+ShellSaveContent::ShellSaveContent(Allocator& allocator, ShellAssetEditing& editing,
+                                   SharedPtr<ui::TextShaper> shaper) noexcept
+    : allocator_(allocator), editing_(editing), shaper_(Move(shaper)), rows_(allocator),
+      checks_(allocator) {
+}
+
+ShellSaveContent::~ShellSaveContent() noexcept {
+    DetachWindow();
+}
+
+void ShellSaveContent::AttachWindow(const SharedPtr<ui::Element>& anchor) noexcept {
+    anchor_ = anchor;
+}
+
+void ShellSaveContent::DetachWindow() noexcept {
+    if (prompt_ && prompt_->IsOpen()) {
+        (void)prompt_->Close();
+    }
+
+    if (failureDialog_ && failureDialog_->IsOpen()) {
+        (void)failureDialog_->Close();
+    }
+
+    prompt_.Reset();
+    failureDialog_.Reset();
+    pending_ = {};
+    anchor_.Reset();
+}
+
+bool ShellSaveContent::HasDirty() const noexcept {
+    Array<AssetId> dirty(allocator_);
+    if (auto collected = editing_.DirtyPackages(dirty); !collected) {
+        Log::Warning(LogEditorFramework,
+                     "The dirty asset packages could not be listed ({Error}); the exit asks anyway",
+                     ErrorCodeName(collected.Error()));
+        return true;
+    }
+
+    return !dirty.IsEmpty();
+}
+
+Result<void> ShellSaveContent::CollectRows(Array<SaveContentRow>& out) const noexcept {
+    Array<AssetId> dirty(allocator_);
+    if (auto collected = editing_.DirtyPackages(dirty); !collected) {
+        return collected;
+    }
+
+    EditorAssetSession& assets = editing_.Assets();
+    for (const AssetId id : dirty) {
+        const EditorPackageInfo* info = assets.Packages().Find(id);
+        if (info == nullptr) {
+            return Result<void>::Failure(ErrorCode::NotFound);
+        }
+
+        // 색인 경로가 먼저다(이동·이름 바꾸기를 따른다 — 저장 안 한 새 패키지는 집합의 경로).
+        StringView text = info->logicalPath.View();
+        if (auto indexed = assets.Service().Index().FindById(id); indexed) {
+            text = indexed.Value()->path.View();
+        }
+
+        auto path = ParseLogicalPath(allocator_, text);
+        if (!path) {
+            return Result<void>::Failure(path.Error());
+        }
+
+        SaveContentRow row{.id = id, .name = String(allocator_), .path = String(allocator_)};
+        auto built = row.name.TryAssign(path.Value().Name());
+        if (built) {
+            built = row.path.TryAssign(text);
+        }
+
+        if (built) {
+            built = out.TryPushBack(Move(row));
+        }
+
+        if (!built) {
+            return built;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> ShellSaveContent::SaveSelected(Span<const AssetId> ids,
+                                            SaveContentFailure* failure) noexcept {
+    for (const AssetId id : ids) {
+        AssetDiagnostic diagnostic;
+        if (auto saved = editing_.Save(id, &diagnostic); !saved) {
+            if (failure != nullptr) {
+                *failure =
+                    SaveContentFailure{.id = id, .error = saved.Error(), .diagnostic = diagnostic};
+            }
+
+            return saved;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+void ShellSaveContent::Confirm(Continuation&& next) noexcept {
+    if (IsPrompting()) {
+        Log::Info(LogEditorFramework,
+                  "A Save Content prompt is already open; the request is ignored");
+        return;
+    }
+
+    rows_.Clear();
+    checks_.Clear();
+    if (auto collected = CollectRows(rows_); !collected) {
+        // 묻지 못한 변경은 버리지 않는다.
+        Log::Error(
+            LogEditorFramework,
+            "The dirty asset packages could not be listed ({Error}); the request is canceled",
+            ErrorCodeName(collected.Error()));
+        rows_.Clear();
+        return;
+    }
+
+    if (rows_.IsEmpty()) {
+        next.ExecuteIfBound();
+        return;
+    }
+
+    if (!anchor_) {
+        Log::Error(LogEditorFramework,
+                   "The Save Content prompt has no window; the request is canceled");
+        return;
+    }
+
+    auto dialog = SharedPtr<ui::CustomDialog>::TryMake(allocator_, allocator_, shaper_);
+    Result<void> shown = dialog ? Result<void>::Success() : Result<void>::Failure(dialog.Error());
+    SharedPtr<ui::Element> content;
+    if (shown) {
+        auto built = BuildContent();
+        if (built) {
+            content = Move(built.Value());
+        } else {
+            shown = Result<void>::Failure(built.Error());
+        }
+    }
+
+    if (shown) {
+        ui::CustomDialogButton buttons[] = {
+            {.text = SaveContentSaveText,
+             .toolTip = SaveContentSaveToolTip,
+             .role = ui::CustomDialogButtonRole::Confirm,
+             .primary = true},
+            {.text = SaveContentDontSaveText, .toolTip = SaveContentDontSaveToolTip},
+            {.text = ui::CommonText::Cancel,
+             .toolTip = SaveContentCancelToolTip,
+             .role = ui::CustomDialogButtonRole::Cancel}};
+        shown = dialog.Value()->Initialize(
+            {.title = SaveContentTitleText, .content = content, .buttons = buttons});
+    }
+
+    if (shown) {
+        pending_ = Move(next);
+        prompt_ = dialog.Value();
+        ShellSaveContent* self = this;
+        shown = prompt_->Show(*anchor_,
+                              ui::CustomDialog::ClosedCallback::CreateLambda(
+                                  [self](int32 result) noexcept { self->HandleClosed(result); }));
+        if (!shown) {
+            pending_ = {};
+            prompt_.Reset();
+        }
+    }
+
+    if (!shown) {
+        Log::Warning(LogEditorFramework, "The Save Content prompt could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
+        rows_.Clear();
+        checks_.Clear();
+    }
+}
+
+bool ShellSaveContent::IsPrompting() const noexcept {
+    return prompt_ && prompt_->IsOpen();
+}
+
+ui::CustomDialog* ShellSaveContent::Dialog() const noexcept {
+    return IsPrompting() ? prompt_.Get() : nullptr;
+}
+
+ui::CheckBox* ShellSaveContent::RowCheck(usize index) const noexcept {
+    return index < checks_.Size() ? checks_[index].Get() : nullptr;
+}
+
+Result<SharedPtr<ui::Element>> ShellSaveContent::BuildContent() noexcept {
+    auto column = SharedPtr<ui::VerticalStack>::TryMake(allocator_, allocator_);
+    if (!column) {
+        return Result<SharedPtr<ui::Element>>::Failure(column.Error());
+    }
+
+    auto message =
+        ui::MakePlainLabel(allocator_, shaper_, SaveContentMessageText, ui::NormalFontSize);
+    Result<void> built = message ? column.Value()->TryAddSlot(message.Value(), ui::Auto)
+                                 : Result<void>::Failure(message.Error());
+    for (usize index = 0; built && index < rows_.Size(); ++index) {
+        built = AddRow(*column.Value(), rows_[index]);
+    }
+
+    if (!built) {
+        return Result<SharedPtr<ui::Element>>::Failure(built.Error());
+    }
+
+    return Result<SharedPtr<ui::Element>>::Success(Move(column.Value()));
+}
+
+Result<void> ShellSaveContent::AddRow(ui::VerticalStack& column,
+                                      const SaveContentRow& row) noexcept {
+    auto line = SharedPtr<ui::HorizontalStack>::TryMake(allocator_, allocator_);
+    auto check = SharedPtr<ui::CheckBox>::TryMake(allocator_, allocator_);
+    if (!line || !check) {
+        return Result<void>::Failure(!line ? line.Error() : check.Error());
+    }
+
+    auto name = ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(row.name.View()),
+                                   ui::NormalFontSize);
+    auto path = ui::MakePlainLabel(allocator_, shaper_, Text::FromValue(row.path.View()),
+                                   ui::NormalFontSize);
+    if (!name || !path) {
+        return Result<void>::Failure(!name ? name.Error() : path.Error());
+    }
+
+    // 이름 글이 고르기 칸의 레이블이다(글을 눌러도 고른다 — 처음 켜짐, UE와 같다).
+    MakeSaveContentSubdued(*path.Value());
+    name.Value()->SetVisibility(ui::Visibility::HitTestInvisible);
+    Result<void> built = check.Value()->TryAddChild(name.Value());
+    if (built) {
+        built = check.Value()->SetState(ui::CheckState::Checked);
+    }
+
+    if (built) {
+        ui::StackSlot nameSlot = ui::Auto;
+        nameSlot.minSize = SaveContentNameColumnWidth;
+        built = line.Value()->TryAddSlot(check.Value(), nameSlot);
+    }
+
+    if (built) {
+        ui::StackSlot pathSlot = ui::Auto;
+        pathSlot.before = SaveContentColumnGap;
+        pathSlot.alignment = ui::StackAlignment::Center;
+        built = line.Value()->TryAddSlot(path.Value(), pathSlot);
+    }
+
+    if (built) {
+        ui::StackSlot slot = ui::Auto;
+        slot.before = checks_.IsEmpty() ? SaveContentListGap : SaveContentRowGap;
+        built = column.TryAddSlot(line.Value(), slot);
+    }
+
+    if (built) {
+        built = checks_.TryPushBack(check.Value());
+    }
+
+    return built;
+}
+
+void ShellSaveContent::HandleClosed(int32 result) noexcept {
+    Continuation next = Move(pending_);
+    if (result == SaveContentSaveButton) {
+        SaveChosen(Move(next));
+    } else if (result == SaveContentDontSaveButton) {
+        Log::Info(LogEditorFramework, "Save Content: the dirty asset packages are not saved");
+        next.ExecuteIfBound();
+    } else {
+        Log::Info(LogEditorFramework, "The Save Content prompt was canceled");
+    }
+
+    rows_.Clear();
+    checks_.Clear();
+}
+
+void ShellSaveContent::SaveChosen(Continuation&& next) noexcept {
+    Array<AssetId> chosen(allocator_);
+    Result<void> saved = chosen.TryReserve(rows_.Size());
+    for (usize index = 0; saved && index < rows_.Size() && index < checks_.Size(); ++index) {
+        if (checks_[index]->GetState() == ui::CheckState::Checked) {
+            saved = chosen.TryPushBack(rows_[index].id);
+        }
+    }
+
+    if (!saved) {
+        Log::Error(LogEditorFramework, "Out of memory while saving the chosen content");
+        return;
+    }
+
+    SaveContentFailure failure;
+    if (saved = SaveSelected(chosen.View(), &failure); !saved) {
+        Log::Error(LogEditorFramework,
+                   "Save Content: asset package {Id} could not be saved ({Error}, {Diagnostic}); "
+                   "the operation is canceled",
+                   failure.id, ErrorCodeName(failure.error),
+                   AssetDiagnosticName(failure.diagnostic.code));
+        ShowFailure(failure);
+        return;
+    }
+
+    Log::Info(LogEditorFramework, "Save Content: saved {Count} asset packages", chosen.Size());
+    next.ExecuteIfBound();
+}
+
+void ShellSaveContent::ShowFailure(const SaveContentFailure& failure) noexcept {
+    if (!anchor_) {
+        return;
+    }
+
+    StringView name;
+    for (const SaveContentRow& row : rows_) {
+        if (row.id == failure.id) {
+            name = row.path.View();
+        }
+    }
+
+    const Text message = Text::Format(
+        SaveContentFailedText,
+        {{"Name", Text::FromValue(name)},
+         {"Error", Text::FromValue(ErrorCodeName(failure.error))},
+         {"Diagnostic", Text::FromValue(AssetDiagnosticName(failure.diagnostic.code))}});
+    auto dialog = SharedPtr<ui::MessageDialog>::TryMake(
+        allocator_, allocator_, shaper_,
+        ui::Platform{.readClipboardText = &platform::ReadClipboardText,
+                     .writeClipboardText = &platform::WriteClipboardText});
+    Result<void> shown = dialog ? Result<void>::Success() : Result<void>::Failure(dialog.Error());
+    if (shown) {
+        shown = dialog.Value()->Initialize({.category = ui::AppMessageCategory::Error,
+                                            .type = ui::AppMessageType::Ok,
+                                            .message = message.Clone(),
+                                            .title = SaveContentFailedTitleText});
+    }
+
+    if (shown) {
+        failureDialog_ = dialog.Value();
+        shown = failureDialog_->Show(*anchor_, ui::MessageDialog::ResultCallback::CreateLambda(
+                                                   [](ui::AppReturnType) noexcept {}));
+    }
+
+    if (!shown) {
+        Log::Warning(LogEditorFramework,
+                     "The Save Content failure message could not be shown ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
+}
+
+} // namespace rocks::editor

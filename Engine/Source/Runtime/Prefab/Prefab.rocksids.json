@@ -66,6 +66,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PrefabAsset::aliases",
+      "id": "a73b1414ebe14a2aaff60efb208b24c1",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::PrefabAsset::assetReferences",
       "id": "ef3982e29e0a4ad69e2427dc00f1d9d5",
       "aliases": [],
@@ -236,6 +243,20 @@
       "kind": "field",
       "name": "rocks::PrefabNodeAddress::node",
       "id": "ebc3a67fd8d24bfe965b3cbd8cea733b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabNodeAlias::from",
+      "id": "6b2ad2e71e00419a9c73303a2a5ec0ef",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PrefabNodeAlias::to",
+      "id": "6d323b49f8bc49359a084fb5d171ef8a",
       "aliases": [],
       "retired": false
     },
@@ -425,6 +446,13 @@
       "kind": "type",
       "name": "rocks::PrefabNodeAddress",
       "id": "e1128e50157749b8bff9344efad30072",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PrefabNodeAlias",
+      "id": "38551327644a4a6f98e3f1d936de40fb",
       "aliases": [],
       "retired": false
     },

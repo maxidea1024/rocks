@@ -444,3 +444,22 @@ PrefabEditor(`PrefabUnpackTests.cpp`):
   - 추적 노드가 Actor 부분 트리 밖에 있는 경우. 객체를 부분 트리 밖으로 옮기는 API가 없다.
   - 되쓰기 할당 실패. 관찰자 계약 위반 경로(`PrefabUnpack_RestoreRollsBackAnchorFailure`)가 같은 되돌림을 지난다.
 - 시험: World 다섯(`WorldActorListTests.cpp` 둘, `WorldComponentAnchorBakeTests.cpp` 셋), Prefab 둘(`PrefabUnpackRecordTests.cpp`), PrefabEditor 열넷(`PrefabUnpackTests.cpp` 열셋, `PrefabSpawnLeaseTests.cpp` 하나). 회귀: Prefab 547·ComponentAnchor 7·World_Adopt 10·LevelPlacement 13.
+
+#### 16.32.9 PF7e2a 구현 메모(개정 128)
+
+- **형식**: `PrefabNodeAlias`(Prefab.rocksids 등록)와 `PrefabAsset::aliases`(ReadOnly, `MaxElements = 65536` = `MaxPrefabNodeAliases`), 진단 `PrefabAliasCollision`(AssetRuntime 이름 표 포함)이다.
+- **원형**: `PrefabArchetypeInput::aliases`·`CopyPrefabArchetypeInput` 복사, 부품 `PrefabArchetypeParts::aliases`(from → 대상 주소)와 `aliasTargetsRequired`다.
+  - 본문만 있는 해석은 대상 없는 별칭이 CorruptData·`PrefabNodeTableMismatch`이고, 펼친 원형은 그 별칭을 버린다.
+  - Finish가 대상을 정상 색인으로 번호로 바꾸고 별칭 색인(from 주소 Entity → 별칭)을 짓는다. 정상 노드에 가려진 별칭(from과 같은 주소의 정상 노드)은 표에 넣지 않는다 — `Aliases()`를 쓰는 표지 옮기기·층 올리기가 정상 노드 표지를 옮기지 않는다. 한 주소 Entity에 별칭 둘(같은 from 반복 포함 — 본문 별칭 from 머리가 지금 배치 instanceGuid인 도구 밖 데이터)은 InvalidArgument·`PrefabDuplicateNodeGuid`와 Error 로그다.
+  - 공개 `Aliases()`·`NodeAddress(node, out)`(정규 주소)를 더했다.
+- **검증 위치**: 형식 검사 `CheckPrefabAssetAliases`(Private `PrefabAlias.cpp`)는 본문 해석(`ResolvePrefabArchetype`)과 펼치기 입력(`BuildLayers` — variant·본문 없는 입력)이 부른다. 둘 다 CorruptData·`CorruptPackage`다.
+- **펼치기**: 경로 표 뒤 `BuildAliases`가 층마다 `AppendPrefabLayerAliasParts`(층 원형 별칭을 접두로 올림 — 대상도 접두 ++ 정규 주소)를 모은다. 교차 행 쓰기는 이 표를 from 확인과 함께 다시 찾는다.
+- **내용 해시**: `PrefabCompositionView::aliases`가 늘었다. 별칭이 있으면 표지 1 byte(1) + 수 + 원소(from 경로·노드, to)다. `ComputePrefabNormalizedRevision`의 구성 판정과 복제 hook(`DuplicatePrefab`)도 별칭을 본다. 저장(`SavePrefab`)은 PF7e2b까지 빈 별칭을 넘긴다.
+- **spawn**: 계획(`BuildOverridePlan`)이 층 원형에 별칭이 있을 때만 두 주소 겹침을 본다(`OverridePlan::collided` — 뒤 주소는 MissingNode). 적용은 그 주소의 고아 진단을 `PrefabAliasCollision`으로 바꾸고, 부모가 겹친 추가 노드와 겹친 주소의 삭제 항목도 같은 진단이다. 셋 다 `unapplied`에 들고 Cooked는 거부한다.
+- **정규화**: 공개 `Prefab/PrefabAlias.h`의 `PrefabNodeAliasLess`(별칭 정렬)·`CanonicalizePrefabOverrideSet`(실패 진단 `failure` 선택 인자 — 겹침이면 out은 빈 집합)다.
+  - 병합·빼기(`MergePrefabOverrideSets`·`SubtractPrefabOverrideSet`)는 층 원형에 별칭이 있을 때 두 입력을 정규화한 사본을 쓴다.
+  - Apply plan은 분류 전에 수집 결과를 정규화한다. 수집은 원형 노드를 정규 주소로 쓰고 carry가 정규화하므로 보통 그대로지만, 계약을 입구에서 맞춘다.
+  - carry(`PrefabCarry::Prepare`)는 원형에 별칭이 있을 때 옛 집합을 정규화한 사본(`canonical_`)을 쓴다. 겹침은 거부하지 않고(`CanonicalizePrefabOverrideSet`의 `collided` 표시) 뒤 주소(spawn이 `PrefabAliasCollision`으로 `unapplied`에 둔 주소)의 항목을 옮기지 않는다 — 빼는 층 안 주소처럼 번호 0이고 정규화가 Error 로그를 남긴다. 겹친 집합 때문에 레벨 수집·저장이 막히지 않는다. Apply plan은 겹침을 거부한다(사용자가 고를 항목이 둘이다).
+- **명시 표지**: `PrefabExplicitOverrides::ApplyAliases`를 PF7e2a에 넣었다. 대상이 비면 항목을 옮기고, 있으면 단위·key를 합친다(할당이 모두 끝난 뒤 바꾼다). 전파 뒤 호출 연결은 PF7e2b 세션 풀기와 함께다.
+- **PF7e2b 넘김**: 저장이 별칭을 넘기기 시작하면 `SavePrefab`의 본문만 해시 길은 별칭이 없을 때만 탄다(조건을 미리 넣었다 — 별칭이 있으면 구성 해시 `MakePrefabCompositionView` 기준과 같은 길). 추가 노드의 선언 subobject 별칭도 PF7e2b다.
+- 시험: Prefab 열(`PrefabAliasTests.cpp` — 해석, 검증 열한 경우, 펼친 원형 올리기·지운 대상·한도, 정상 노드 먼저·가려진 별칭 빠짐, 본문만 길, 해시, spawn 적용·겹침, 정규화·`collided` 표시, 교차 행 선언 subobject), PrefabEditor 하나(`PrefabExplicitOverrides_ApplyAliasesMovesMarks`). 회귀: Prefab 561·PackageLoad 4·LevelPlacement 13.

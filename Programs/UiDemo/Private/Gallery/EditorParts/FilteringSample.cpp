@@ -102,7 +102,8 @@ constexpr Vec2 FilteringListSize{320.0f, 180.0f};
 constexpr float FilteringSearchWidth = 320.0f;
 constexpr float FilteringComboWidth = 220.0f;
 constexpr float FilteringRowGap = 4.0f;
-constexpr StringView FilteringSearchHint = "rock OR type=sound size>1024";
+// 검색 문법 예다(문법 낱말은 번역하지 않는다).
+constexpr TextLiteral FilteringSearchHint = Invariant("rock OR type=sound size>1024");
 
 // 자산 하나를 식에 보인다(키: name·type·size — 크기는 KB 수라 < > 비교가 된다).
 class FilteringTarget final : public TextFilterTarget {
@@ -177,7 +178,7 @@ Result<SharedPtr<Element>> FilteringSample::BuildSearchRow(Platform platform) no
 
     FilteringSample* self = this;
     auto built = search.Value()->Initialize(
-        {.hint = Text::FromValue(FilteringSearchHint),
+        {.hint = FilteringSearchHint,
          .fontSize = NormalFontSize,
          .delayChanges = false,
          .onTextChanged = Delegate<void(StringView)>::CreateLambda(

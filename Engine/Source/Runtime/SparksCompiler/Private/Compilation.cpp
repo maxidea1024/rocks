@@ -20,7 +20,8 @@ Compilation::Compilation(Allocator& allocator, const SourceSet& sources) noexcep
       nodeTypes_(allocator), exprTypes_(allocator), nodeBase_(allocator), sortedModules_(allocator),
       sortedFirst_(allocator), sortedCount_(allocator), irDumps_(allocator), bytecode_(allocator),
       lowered_(allocator), pendingIds_(allocator), locTexts_(allocator),
-      literalRedirects_(allocator), symbolIds_(allocator), subobjectSymbols_(allocator) {
+      literalRedirects_(allocator), scriptCVarText_(allocator), scriptCVars_(allocator),
+      symbolIds_(allocator), subobjectSymbols_(allocator) {
 }
 
 Compilation::TypeProbe Compilation::ProbeOf(uint32 type) const noexcept {
@@ -261,6 +262,18 @@ StringView Compilation::LiteralRedirectOf(uint32 module, uint32 node) const noex
     }
 
     return {};
+}
+
+Compilation::ScriptCVarInfo Compilation::ScriptCVarAt(usize index) const noexcept {
+    if (index >= scriptCVars_.Size()) {
+        platform::Fatal("Compilation: the script CVar index is out of range");
+    }
+
+    const ScriptCVar& cvar = scriptCVars_[index];
+    ScriptCVarInfo info;
+    info.name = StringView(scriptCVarText_.Data() + cvar.offset, cvar.length);
+    info.type = cvar.type;
+    return info;
 }
 
 const LiteralDictionary* Compilation::DictionaryFor(LiteralKind kind) const noexcept {
