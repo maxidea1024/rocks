@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 11(2026-12-11 — ST5g1–ST5g3c 구현, ST5g4 나눔, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 12(2026-12-11 — ST5g1–ST5g4a 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
 
 ### 31.1 확인한 사실
 
@@ -209,7 +209,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | ST5g3a | Core 보강(`SettingsTypeInfo::schema`·`ProjectDirectory`·`UserConfigDirectory` export), SettingsEditor 모듈 뼈대(빌드·Strata·EditorTests 등록), `SettingsSectionDesc`·카탈로그, 시험 설정 struct — 끝(75f58b9d6·d6b2b0b0c) | EditorTests(카탈로그), Foundation(`Config_GetSettingsTypes*`) |
 | ST5g3b | 대리 객체·설정 문서·층별 쓰기·되돌리기 hook·바깥 변경·세션, 원자 쓰기 Core 이동 — 끝(6f8fff81d·89b7804a5) | EditorTests(`SettingsSession_*` 9) |
 | ST5g3c | 형식 등록부(`SettingsTypes` — 로더 등록기)·세션 수명(`SettingsSessionHost`), `PanelContext` settings·modules, 셸 프레임 Sync(`ShellSettingsSync`), Strata hot reload — 세부 11, 끝(680113c2e) | EditorTests(`ShellSettingsSync_*`·`SettingsSessionHost_*`), Strata 빌드 |
-| ST5g4a | Inspector 사용자 설정을 Editor 설정으로(STD137 — 세부 12): `InspectorUserSettings` 설정 struct·모듈 `RegisterSettings`, `InspectorPreferences`(config 읽기·사용자 층 쓰기·패널 수명 붙이기) | EditorTests(`InspectorPreferences_*`·`InspectorScaleLock_*`) |
+| ST5g4a | Inspector 사용자 설정을 Editor 설정으로(STD137 — 세부 12): `InspectorUserSettings` 설정 struct·모듈 `RegisterSettings`, `InspectorPreferences`(config 읽기·사용자 층 쓰기·패널 수명 붙이기) — 끝(19b0c1b4a) | EditorTests(`InspectorPreferences_*` 4·`InspectorScaleLock_*` 5), Strata self-test |
 | ST5g4b | 설정 보기(`SettingsView` — 범주 트리·절 머리 제목·Inspector 보기, defaults=세션), 패널 둘·Edit 메뉴 항목, 읽기 전용·"Settings type is not available" 안내, 패널 Undo·Redo, 프레임마다 세션 `Flush` | EditorTests, Strata 빌드 |
 | ST5g4c | 절 머리 저장 위치 글·Show in Explorer, Reset to Defaults 확인 대화상자, 쓰기 실패·가려진 쓰기 알림, 재시작 알림(STD136·`ShellRelaunch`) | EditorTests |
 | ST5g4d | self-test 검사(31.5)와 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm` 직접 확인 | self-test, snapshot |
@@ -229,3 +229,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 9 | 2026-12-11 | ST5g3c 세부 11(셸 재료 settings·modules, 프레임 Sync와 오류 한 번 기록, Strata hot reload, 형식 등록부를 세션 만들 때 붙임, `SettingsSessionHost` 참조 수 수명) |
 | 10 | 2026-12-11 | ST5g3c 구현 기록: 시험 `ShellSettingsSync_*` 3(OnSynced 안 다시 부르기 Busy로 오류 기록·회복)·`SettingsSessionHost_*` 2(형식 없는 모듈 하나의 로더 — 빈 표는 로더가 거부) |
 | 11 | 2026-12-11 | 세부 12(Inspector 사용자 설정 — UE `GConfig` 읽기·바로 쓰기 확인, `InspectorPreferences` config 읽기·사용자 층 쓰기, 패널 수명 붙이기: HostSettings가 모듈 Shutdown보다 먼저 사라짐), ST5g4를 a–d로 나눔 |
+| 12 | 2026-12-11 | ST5g4a 구현 기록: `InspectorPreferences`(쓰기 글자는 고정 두 글자라 allocator 없음, 붙인 채 부서지면 Fatal), 패널·갤러리 쪽이 `InspectorPreferencesUse`로 붙이고 놓음, 잠금 버튼 쓰기 실패 시 버튼을 설정 값으로 되돌림, 시험 4 |
