@@ -172,18 +172,20 @@ World는 형식을 모르고 byte만 넘긴다.
   - 시작(ND20): 데이터가 붙어 있으면 형상으로 짓지 않는다. 대신 색인을 형상 없이 채운다(`FillModifierIndex`): 등록된 navigation 요소마다 종류를 나눠 표지를 맞추고, 형상이 아닌 종류(장애물·modifier·경계)만 `CollectElement`로 색인에 넣는다. 고정 색인은 켜지만 비어 있고 "형상 미고정"이다. 미고정 동안 형상 등록·값 바뀜은 Info를 내지 않는다(아직 고정하지 않았다).
   - 형상 고정 시점(차이 26): 데이터 모드에서 tile을 처음 다시 지을 때다. 그 Tick의 짓기(동기·job) 앞에서 World 형상을 한 번 모아 고정 색인·범위·형상을 채운다(`FreezeWorldGeometry` — 전체 빌드의 고정 수집과 같고 짓지 않는다). 실패(OutOfMemory)는 Warning 뒤 그 Tick 짓기를 미루고 다음 Tick에 다시 한다. 데이터가 없어 형상으로 지은 World는 빌드가 이미 고정했다.
   - 고정 형상의 레벨 소속: 고정한 요소마다 소유 Actor의 레벨을 기록한다(레벨 → 요소 목록). `OnLevelRemoving`은 그 레벨 요소를 고정 색인·범위에서 바로 뺀다(Unregistered를 기다리지 않는다 — 배치 펼침·우회 파괴 복구도 같다). 삼각형은 남으므로 버린 index 수가 살아 있는 index 수보다 많아지면 살아 있는 범위의 삼각형만 `AddTriangle`로 새 고정 형상에 다시 넣는다(꼭짓점도 줄어든다).
-  - 편입 창(통지 소속 판정): `OnLevelAdopting`이 받은 레벨(데이터 유무와 무관)을 "편입 중 레벨" 집합에 넣고 다음 Tick 처음에 비운다. Actor 등록은 `AdoptLevel` 안(`FinishActorBatch`)에서, 배치 펼침(`SpawnLevelPlacements` — `spawnedActors`)은 그 직후 같은 프레임에 끝나므로 창이 둘 다 덮는다. 통지 때 컴포넌트 소유 Actor의 레벨(`GetActorLevel`)이 집합에 있으면 편입 통지다.
+  - 편입 창(통지 소속 판정): `OnLevelAdopting`이 받은 레벨(데이터 유무와 무관)을 "편입 중 레벨" 집합에 넣고, 새 World 접점 `NavigationSystem::OnLevelAdopted(level)`에서 뺀다(개정 48 — 레벨 로더 `LevelAdopt`가 배치 펼침·참조 복원 뒤, 다음 Tick의 Actor BeginPlay 전에 부른다). `World::AdoptLevel`을 직접 쓰고 부르지 않으면 다음 Tick 처음에 비운다(대체). 그래서 BeginPlay·게임 갱신의 바뀜은 창 밖이다. 편입 안 OnAwake·OnEnable hook이 바꾼 값은 창 안이다(저장 때 담은 것으로 본다 — 차이로 기록). World `HookScope`는 Tick 전체와 컴포넌트 등록도 감싸므로 hook 안 여부로는 가르지 않는다. Actor 등록은 `AdoptLevel` 안(`FinishActorBatch`)에서, 배치 펼침(`SpawnLevelPlacements` — `spawnedActors`)은 그 직후 같은 프레임에 끝나므로 창이 둘 다 덮는다. 통지 때 컴포넌트 소유 Actor의 레벨(`GetActorLevel`)이 집합에 있으면 편입 통지다.
     - 편입 통지는 Registered·DataChanged·Moved다(편입 프레임의 배치 설정 포함 — 개정 47). ModifiersOnly는 형상 이동을 알리지 않으므로(따라가지 않는 종류) 형상은 등록·값 바뀜 때 값으로 고정된다. 로드한 레벨 Actor는 값을 담은 채 등록된다.
-    - 고정 뒤 편입 통지의 형상은 고정 형상 끝에 그 요소 삼각형을 더하고 범위·고정 색인·레벨 소속을 둔다(실패는 Warning — 그 요소 형상 없이 다시 짓는다). 이미 고정한 요소면 옛 범위를 버린 index로 돌리고 다시 더한다. 그 밖의 형상 바뀜은 지금처럼 버린다(처음 한 번 Info).
+    - 고정 뒤 편입 통지의 형상은 그 레벨에 데이터가 붙었을 때만(개정 48 — 데이터 없는 레벨 형상은 어느 tile에도 없으므로 더하면 다시 지은 tile에만 띄엄띄엄 나타난다) 고정 형상 끝에 그 요소 삼각형을 더하고 범위·고정 색인·레벨 소속을 둔다(실패는 Warning — 그 요소 형상 없이 다시 짓는다). 이미 고정한 요소면 옛 범위를 버린 index로 돌리고 다시 더한다. 그 밖의 형상 바뀜은 지금처럼 버린다(처음 한 번 Info).
     - 편입 통지의 dirty 영역은 그 레벨이 쌓기 맨 위인 좌표(방금 그 레벨 데이터로 붙인 tile — 저장 때 modifier를 담았다)를 빼고 쌓는다. 다른 레벨·base 좌표에 닿은 부분은 쌓는다.
     - Unregistered는 억제하지 않는다. 뗀 좌표는 아래 "살아 있는 좌표"가 거르고, 남는 tile은 다시 지어 그 modifier를 뺀다.
     - 편입 창 밖의 실행 중 생성·파괴·이동·값 바뀜은 지금처럼 쌓는다.
   - 경계 volume: ModifiersOnly는 경계 바뀜을 받지 않는다(4.10절 — 데이터 모드도 같다). 개정 46의 데이터 모드 Info는 닿지 않는 갈래라 뺐다(개정 47).
-  - 살아 있는 좌표: 데이터 모드(그 agent에 처음 붙인 뒤)에서는 쌓기에 있거나 base 경계 tile인 좌표만 다시 짓는다. 대기 좌표가 살아 있지 않으면(떼어 미상주) 짓지 않고 뺀다.
+  - 살아 있는 좌표: 데이터 모드(그 agent에 처음 붙인 뒤)에서는 쌓기에 있거나 navmesh 경계(base와 붙은 레벨 상자의 합) 안의 좌표만 다시 짓는다(개정 48 — 저장 때 빈 tile이라 쌓기에 없는 레벨 경계 좌표도 다시 짓는다). 대기 좌표가 살아 있지 않으면(떼어 경계 밖) 짓지 않고 뺀다. 다시 지어 tile이 생긴 좌표는 미상주 집합에서 뺀다.
   - 붙이기 세대: agent마다 붙이기·떼기 때 올리는 수를 둔다. job은 낼 때 그 수를 담고, 거둘 때 다르면 결과를 버리고 좌표가 살아 있으면 다시 대기에 넣는다(낸 뒤 붙은 데이터 tile을 옛 형상 결과로 덮지 않게, 뗀 좌표에 commit하지 않게). agent 단위라 무관한 좌표 job도 다시 짓는다(드문 일 — 좁히기는 측정 뒤).
   - 떼기로 아래 항목을 되돌린 좌표는 대기에 넣는다(저장 당시 tile이라 그 뒤 modifier 바뀜이 없다 — 고정 형상과 지금 modifier로 다시 짓는다).
-  - tile commit 자리 부족(`CapacityExceeded`): 데이터 모드에서는 자리 키우기(5.5절과 같은 두 배, 상한 `NavMaxTiles`) 뒤 한 번 다시 commit한다. 그래도 안 되면 그 묶음을 Warning과 함께 버린다(전체 다시 짓기 요청을 하지 않는다 — 같은 원인으로 되풀이하지 않게).
-  - 전체 다시 짓기 요청(할당 실패·색인 어긋남): 레벨 데이터가 붙어 있으면 `Rebuild`(거부) 대신 `FillModifierIndex`로 색인을 다시 채운 뒤 모든 navmesh의 경계 좌표를 대기에 다시 넣는다(살아 있지 않은 좌표는 짓기 때 빠진다). 실패하면 요청을 남겨 다음 Tick에 다시 하고 Warning은 이어진 실패 동안 한 번이다(형상 빌드 재시도와 같다).
+  - tile commit 자리: 데이터 모드에서는 commit 전에 새 좌표(지금 tile이 없고 다각형이 있음) 수로 자리를 보고 모자라면 키운다(5.5절과 같은 두 배, 상한 `NavMaxTiles`). 상한이면 새 좌표 tile만 Warning과 함께 버리고 나머지는 commit한다(전체 다시 짓기 요청을 하지 않는다 — 같은 원인으로 되풀이하지 않게).
+  - 전체 다시 짓기 요청(할당 실패·색인 어긋남): 데이터 모드 agent가 있으면(개정 48 — 레벨을 모두 내려도 데이터 모드는 이어진다) `Rebuild`(거부) 대신 `FillModifierIndex`로 색인을 다시 채운 뒤 모든 navmesh의 경계 좌표를 대기에 다시 넣는다(살아 있지 않은 좌표는 짓기 때 빠진다). 실패하면 요청을 남겨 다음 Tick에 다시 하고 Warning은 이어진 실패 동안 한 번이다(형상 빌드 재시도와 같다).
+  - 고정 형상 compaction은 레벨 떼기와 요소 다시 고정 뒤에 본다(버린 index > 쓰는 index).
+  - 고정 시점이 첫 modifier 바뀜이므로 그 전 실행 중 생성된 형상은 고정에 들어가고 그 뒤 것은 빠진다(차이 26 범위).
   - `CollectPendingTile`은 따라가는 색인과 고정 색인 handle을 늘 handle 순으로 정렬해 합친다(같은 tile 입력 순서가 짓는 때와 무관하다).
   - 시험(`NavLevelAttachTests.cpp`): ModifiersOnly 데이터 붙이기(시작 빌드 없음·byte 같음), 고정 전에는 형상 수집 없음(고정 수 0), modifier 이동으로 데이터 tile 다시 짓기(경로가 막힘·형상 고정 한 번), 편입 통지 억제(데이터 레벨 modifier 편입 직후 대기 0, 그 modifier가 다른 레벨 tile에 닿으면 그 좌표만 대기), 실행 중 생성 modifier는 다시 짓기, 실행 중 파괴한 배치 modifier는 다시 짓기, 고정 뒤 편입 레벨 형상 더하기(그 레벨 tile을 다시 지어도 바닥이 남음), 레벨 떼기 뒤 고정 형상에서 빠짐·그 좌표 대기 없음·미상주 유지, 같은 레벨 내리고 올리기 반복에서 고정 형상 크기 일정(compaction), 되돌린 좌표 다시 짓기, job 세대(gate hook으로 짓는 중 떼기 — 옛 결과를 버리고 미상주 좌표에 commit하지 않음), 전체 다시 짓기 요청이 색인 다시 채우기·좌표 다시 넣기로 바뀜.
 - **시작 빌드**(ND20): 첫 빌드 때 붙은 데이터가 있으면 형상 빌드 없이 `built_`가 된다. 형상으로 지은 뒤에 붙는 데이터는 같은 좌표를 바꾼다. 원래 tile은 쌓기 맨 아래의 "형상" 항목이 된다.
@@ -396,4 +398,10 @@ World는 형식을 모르고 byte만 넘긴다.
   - 구현 중 정정: 경계 Info 갈래 없앰(ModifiersOnly는 경계를 받지 않는다), 편입 창은 등록·값 바뀜·이동(형상은 이동을 알리지 않으므로 값 바뀜 때 다시 고정).
   - 시험 접점: `NavTileJobTestHooks::failCommit`(commit 실패 → 전체 다시 짓기 요청 경로). gate 도우미(`TileWorkers`·`TestGate`·`TileJobHooksScope`·`GateOpener`)를 `Tests/NavTileJobGate.h`로 옮겼다. Actor 파괴는 Tick 끝에 해제를 알리므로 시험은 파괴 뒤 두 Tick을 돈다.
   - 시험: `NavLevelAttach_GameWorldsByGeneration`(활성 tile ModifiersOnly는 붙이지 않음, ModifiersOnly는 붙임), `NavLevelAttach_ModifiersOnlyRebuildsDataTiles`(Static과 같은 byte, 고정 0 → 구멍 한 번에 고정 1, 치우면 고정 바닥으로 다시 지음), `NavLevelAttach_ModifiersOnlyAdoptionNotices`(편입 구멍 둘 — 자기 tile은 대기 없음·기본 레벨 tile은 다시 지음, 배치 구멍 파괴, 편입 형상 더하기, 떼기 뒤 빠짐·대기 없음·미상주, 5번 올리고 내리기에서 담은 index < 쓰는 index × 3), `NavLevelAttach_ModifiersOnlyRequeuesRestoredTiles`, `NavLevelAttach_ModifiersOnlyDropsStaleJobs`, `NavLevelAttach_ModifiersOnlyFullRebuildRequeues`. probe(세대 검사·되돌린 좌표 넣기·편입 거르기·compaction을 끔)로 실패를 확인했다.
-  - 남긴 것: 데이터 없이 형상으로 지은 World의 전체 빌드 고정은 레벨 소속을 기록하지 않는다(그 뒤 편입한 레벨만 소속이 있다). 붙이기 세대는 agent 단위다. 편입 프레임에 위치만 바꾼 형상은 등록 때 위치로 고정된다.
+  - 남긴 것: 데이터 없이 형상으로 지은 World의 전체 빌드 고정은 레벨 소속을 기록하지 않는다. 붙이기 세대는 agent 단위다. 편입 프레임에 위치만 바꾼 형상은 등록 때 위치로 고정된다. 시작 때 `FillModifierIndex` 실패는 전체 다시 짓기 대체로 가서 모든 좌표를 다시 짓는다(색인만 다시 채우는 재시도는 측정 뒤).
+- NV5d 리뷰 반영(개정 48):
+  - M-1: 편입 창은 `OnLevelAdopted`(World 접점 새 가상 함수, `LevelAdopt`가 부름)에서 닫는다. 다음 Tick은 대체다.
+  - M-2: 살아 있는 좌표는 navmesh 경계(`NavMesh::State::bounds`) 안이다. 다시 지어 생긴 tile 좌표는 미상주에서 뺀다(N-4).
+  - L-1: 고정 뒤 편입 형상은 데이터가 붙은 레벨만 더한다. L-2: 전체 다시 짓기 대체는 데이터 모드 agent가 있으면이다(`AnyAgentCaptured`).
+  - N: 상한이면 새 좌표만 버림·빈 결과는 자리를 세지 않음(N-3), 다시 고정 뒤 compaction(N-1), 삼각형 없는 형상 Debug(N-2), 편입 기록 실패 Warning 문구(N-5).
+  - 시험: `NavLevelAttach_ModifiersOnlyAdoptionWindowCloses`(데이터 없는 레벨 형상 미고정 포함), `NavLevelAttach_ModifiersOnlyBuildsEmptySavedTiles`(저장 때 구멍 덮인 좌표가 장애물 바뀜으로 생김·자리 키우기), `NavLevelAttach_ModifiersOnlyRequeuesBaseTiles`(형상 빌드 뒤 붙임 — base 항목 되돌림 다시 짓기), `NavLevelAttach_ModifiersOnlyRebuildsAfterAttachDuringJob`(짓는 중 붙이기 — 붙이지 않은 같은 장면보다 job 하나 더). `AdoptionNotices`의 판별력 없는 대기 단언은 뺐다. probe(창 닫기·데이터 레벨 조건·경계 판정·되돌림 넣기·세대 검사를 끔)로 실패를 확인했다.
