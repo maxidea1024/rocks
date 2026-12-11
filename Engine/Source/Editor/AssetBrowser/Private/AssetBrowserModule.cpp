@@ -7,6 +7,7 @@
 #include <Core/Module/ModuleEntry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
+#include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
@@ -17,7 +18,7 @@ namespace rocks::editor {
 namespace {
 
 // 패널 표시 이름이다(지역화 문구 — 이 모듈 namespace).
-constexpr LocalizedTextDesc AssetBrowserName{"Strata.AssetBrowser", "Panel.Name", "Asset Browser"};
+constexpr TextLiteral AssetBrowserName = Loc("AssetBrowser.Panel.Name", "Asset Browser");
 // 기본 배치에서 붙는 패널이다(Output Log와 같은 탭 묶음 — UE 기본 배치처럼 아래 탭).
 constexpr StringView OutputLogPanelId = "OutputLog";
 

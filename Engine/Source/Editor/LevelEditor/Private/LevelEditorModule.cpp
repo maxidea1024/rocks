@@ -7,6 +7,7 @@
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
 #include <LevelEditor/LevelEditorIds.h>
+#include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 
@@ -19,7 +20,7 @@ namespace rocks::editor {
 namespace {
 
 // 패널 표시 이름이다(지역화 문구 — 이 모듈 namespace).
-constexpr LocalizedTextDesc OutlinerName{"Strata.LevelEditor", "Panel.Outliner", "Outliner"};
+constexpr TextLiteral OutlinerName = Loc("LevelEditor.Panel.Outliner", "Outliner");
 // 기본 배치에서 붙는 패널(셸 주 영역 Tool Parts)과 자리·몫이다(STD63).
 constexpr StringView ToolPartsPanelId = "ToolParts";
 constexpr float OutlinerShare = 0.22f;

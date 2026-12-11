@@ -5,6 +5,7 @@
 #include "MaterialSceneCoverage.h"
 #include "MaterialSceneDecals.h"
 #include "MaterialSceneMsaa.h"
+#include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
 #include "MaterialSceneTransmission.h"
 
@@ -47,6 +48,7 @@
 #include <Object/ObjectRegistry.h>
 #include <Platform/Clock.h>
 #include <RenderBase/BuiltinResources.h>
+#include <RenderBase/NoiseTextures.h>
 #include <RenderBase/CookedTexture.h>
 #include <RenderBase/EngineShaderHost.h>
 #include <RenderBase/PipelineCache.h>
@@ -139,51 +141,60 @@ enum class TestMaterial : uint8 {
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
     ClearCoatNoBottomNormal,
+    // noise LUT(MaterialSystem 6.13절 MS2f3 — Unlit, emissive = Noise LUT 함수 셋, noise LUT 장면만
+    // 쓴다).
+    NoiseLut,
     Count
 };
 
 constexpr uint32 TestMaterialCount = static_cast<uint32>(TestMaterial::Count);
-// 쿠킹 콘텐츠마다 읽는 시험 머티리얼 범위다(TestContent는 처음부터, ClearCoat 아래 법선 콘텐츠는
-// 끝의 둘).
-constexpr uint32 TestContentMaterialEnd = static_cast<uint32>(TestMaterial::ClearCoatBottomNormal);
-constexpr uint32 ClearCoatNormalMaterialBegin = TestContentMaterialEnd;
-constexpr const char* MaterialPaths[TestMaterialCount] = {
-    "/Game/Materials/M_UnlitConstant",
-    "/Game/Materials/M_UnlitTexture",
-    "/Game/Materials/M_Masked",
-    "/Game/Materials/M_TwoSided",
-    "/Game/Materials/M_Wpo",
-    "/Game/Materials/M_Pdo",
-    "/Game/Materials/M_SharedSampler",
-    "/Game/Materials/M_SharedSamplerClamp",
-    "/Game/Materials/M_LitConstant",
-    "/Game/Materials/M_Translucent",
-    "/Game/Materials/M_Additive",
-    "/Game/Materials/M_Modulate",
-    "/Game/Materials/M_AlphaComposite",
-    "/Game/Materials/M_Refraction2D",
-    "/Game/Materials/M_RefractionIor",
-    "/Game/Materials/M_LitOccluded",
-    "/Game/Materials/M_DecalBaseColor",
-    "/Game/Materials/M_DecalNormalRoughness",
-    "/Game/Materials/M_DecalEmissive",
-    "/Game/Materials/M_DecalOcclusion",
-    "/Game/Materials/M_MaskedCoverage",
-    "/Game/Materials/M_ClearCoat",
-    "/Game/Materials/M_Subsurface",
-    "/Game/Materials/M_TwoSidedFoliage",
-    "/Game/Materials/M_Cloth",
-    "/Game/Materials/M_ProfileSkinDefault",
-    "/Game/Materials/M_ProfileSkinCustom",
-    "/Game/Materials/M_ProfileNone",
-    "/Game/Materials/M_ProfileBelowThreshold",
-    "/Game/Materials/M_ProfileTranslucent",
-    "/Game/Materials/M_ProfileTransmission",
-    "/Game/Materials/M_ClearCoatBottomNormal",
-    "/Game/Materials/M_ClearCoatNoBottomNormal"};
+// 시험 머티리얼이 ClearCoat 아래 법선 콘텐츠(Programs/Sandbox/TestContentClearCoatNormal)의
+// 것인가다. 나머지는 모두 TestContent의 것이다(쿠킹 콘텐츠마다 자기 머티리얼만 읽는다).
+constexpr bool IsClearCoatNormalMaterial(uint32 index) noexcept {
+    return index == static_cast<uint32>(TestMaterial::ClearCoatBottomNormal) ||
+           index == static_cast<uint32>(TestMaterial::ClearCoatNoBottomNormal);
+}
+
+// 칸 수는 아래 static_assert가 강제한다(병합 때 한 칸이 빠지면 컴파일이 실패한다).
+constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
+                                         "/Game/Materials/M_UnlitTexture",
+                                         "/Game/Materials/M_Masked",
+                                         "/Game/Materials/M_TwoSided",
+                                         "/Game/Materials/M_Wpo",
+                                         "/Game/Materials/M_Pdo",
+                                         "/Game/Materials/M_SharedSampler",
+                                         "/Game/Materials/M_SharedSamplerClamp",
+                                         "/Game/Materials/M_LitConstant",
+                                         "/Game/Materials/M_Translucent",
+                                         "/Game/Materials/M_Additive",
+                                         "/Game/Materials/M_Modulate",
+                                         "/Game/Materials/M_AlphaComposite",
+                                         "/Game/Materials/M_Refraction2D",
+                                         "/Game/Materials/M_RefractionIor",
+                                         "/Game/Materials/M_LitOccluded",
+                                         "/Game/Materials/M_DecalBaseColor",
+                                         "/Game/Materials/M_DecalNormalRoughness",
+                                         "/Game/Materials/M_DecalEmissive",
+                                         "/Game/Materials/M_DecalOcclusion",
+                                         "/Game/Materials/M_MaskedCoverage",
+                                         "/Game/Materials/M_ClearCoat",
+                                         "/Game/Materials/M_Subsurface",
+                                         "/Game/Materials/M_TwoSidedFoliage",
+                                         "/Game/Materials/M_Cloth",
+                                         "/Game/Materials/M_ProfileSkinDefault",
+                                         "/Game/Materials/M_ProfileSkinCustom",
+                                         "/Game/Materials/M_ProfileNone",
+                                         "/Game/Materials/M_ProfileBelowThreshold",
+                                         "/Game/Materials/M_ProfileTranslucent",
+                                         "/Game/Materials/M_ProfileTransmission",
+                                         "/Game/Materials/M_ClearCoatBottomNormal",
+                                         "/Game/Materials/M_ClearCoatNoBottomNormal",
+                                         "/Game/Materials/M_NoiseLut"};
+static_assert(sizeof(MaterialPaths) / sizeof(MaterialPaths[0]) == TestMaterialCount,
+              "MaterialPaths has one path per test material");
 
 // 원본(.rmaterial)의 상수 emissive다(선형). 텍스처 머티리얼은 쓰지 않는다.
-constexpr float ConstantEmissive[TestMaterialCount][3] = {
+constexpr float ConstantEmissive[][3] = {
     {0.25f, 0.5f, 0.75f},  {0.0f, 0.0f, 0.0f}, {0.9f, 0.3f, 0.1f}, {0.2f, 0.8f, 0.2f},
     {0.8f, 0.8f, 0.2f},    {0.5f, 0.2f, 0.8f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.01f, 0.01f, 0.01f}, {0.9f, 0.2f, 0.1f}, {0.1f, 0.3f, 0.6f}, {0.5f, 0.8f, 0.3f},
@@ -192,7 +203,9 @@ constexpr float ConstantEmissive[TestMaterialCount][3] = {
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
-    {0.0f, 0.0f, 0.0f}};
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}};
+static_assert(sizeof(ConstantEmissive) / sizeof(ConstantEmissive[0]) == TestMaterialCount,
+              "ConstantEmissive has one row per test material");
 // 장면 D가 쓰는 시험 머티리얼 수다(M_LitConstant와 투명 머티리얼은 장면 E만).
 constexpr uint32 SceneDMaterialCount = static_cast<uint32>(TestMaterial::LitConstant);
 // M_LitConstant 원본의 고전 표면 값이다(specular는 기본 0.5).
@@ -1021,9 +1034,10 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 33, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 34, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -3417,6 +3431,216 @@ void RunCoverageScene(graphics::Device& device, Allocator& allocator,
         Check(device.WaitIdle().IsOk(), "the device finishes the coverage scene frame");
         if (ok && frame == CoverageSceneExportFrame) {
             ReadCoverageSceneFrame(device, handles, exported, out);
+        }
+
+        for (const render::RenderHandle handle : exported) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        for (const render::RenderHandle handle : frameRetired) {
+            RetireHandle(device, handles, handle, removals);
+        }
+
+        if (!ok) {
+            break;
+        }
+    }
+
+    close();
+}
+
+// ---------------------------------------------------------------------------------------------
+// noise LUT 장면(MaterialSystem 6.13절 MS2f3 — MPQ-NoiseTexture 후속 b)
+// ---------------------------------------------------------------------------------------------
+
+// noise LUT 장면이다: 장면 F와 같은 배치의 plane(view 전체를 덮는다)에 M_NoiseLut를 입힌다.
+const SceneInstance NoisePlane{Shape::Plane, TestMaterial::NoiseLut, CoveragePlane.localToWorld};
+// 둘째 프레임을 읽는다(첫 프레임이 장면을 더한다).
+constexpr uint64 NoiseSceneExportFrame = FirstFrame + 1;
+// 렌더러 장면 id다(실행마다 렌더러를 새로 만든다).
+constexpr render::RenderSceneId NoiseSceneId{7, 7, 0};
+
+// 픽셀 중심 광선이 noise plane에 맞은 곳의 UV다(픽셀마다 둘 — 맞지 않으면 NoiseSceneMissUv 둘).
+void ReferenceNoiseUv(const render::RenderView& view, Array<double>& out) noexcept {
+    const double frontSign = FrontSign();
+    const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
+    const Mat4d inverse = (NoisePlane.localToWorld * toCameraRelative).TryInverse().Value();
+    const int32 width = view.bufferSize.x;
+    for (int32 y = 0; y < view.bufferSize.y; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            Vec3d origin;
+            Vec3d direction;
+            PixelCenterRay(view, x, y, origin, direction);
+            double t = 1e300;
+            double u = 0.0;
+            double v = 0.0;
+            const bool hit =
+                IntersectMesh(Shape::Plane, inverse.TransformPoint(origin),
+                              inverse.TransformVector(direction), false, frontSign, t, u, v);
+            const usize pixel = static_cast<usize>(y) * width + x;
+            out[pixel * NoiseSceneUvComponents] = hit ? u : NoiseSceneMissUv;
+            out[pixel * NoiseSceneUvComponents + 1] = hit ? v : NoiseSceneMissUv;
+        }
+    }
+}
+
+// noise LUT 장면을 그려 마지막 프레임의 두 view 장면 색을 읽는다(6.13절 MS2f3). view는 Forward+와
+// 같은 카메라 Deferred이고(AA 없음) 광원이 없다(Unlit). 렌더러 GPU desc가 내장 팩을 받아 메시
+// pass가 noise 시스템 텍스처를 묶는다(Renderer 21.13절).
+void RunNoiseScene(graphics::Device& device, Allocator& allocator,
+                   render::RenderHandleTable& handles, render::ShaderSet& engineShaders,
+                   render::ShaderSet& projectShaders, const render::SharedConstantSlotTable& slots,
+                   LoadedContent& content, const MaterialMesh& plane,
+                   Array<render::RenderHandle>& removals, NoiseSceneReadback& out) noexcept {
+    out.size = IntVec2(SceneSize, SceneSize);
+    const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
+    if (!out.uv.TryResize(pixels * NoiseSceneUvComponents)) {
+        Check(false, "the noise LUT scene allocates its reference UVs");
+        return;
+    }
+
+    render::GraphResourcePool pool(allocator, device);
+    FrameArena arena(allocator);
+    render::PipelineCache cache(allocator, device);
+    WorkerScheduler scheduler(allocator);
+    render::RendererDesc desc;
+    desc.scheduler = &scheduler;
+    desc.frameSlots = render::DefaultFrameSlots;
+    desc.gpuSceneCapacity = 64;
+    desc.shadows.atlasMaxSize = TestShadowAtlasSize;
+    desc.shadows.csmResolution = TestShadowCsmResolution;
+    desc.shadows.maxResolution = TestShadowMaxResolution;
+    desc.shadows.fadeResolution = TestShadowFadeResolution;
+    render::Renderer renderer(allocator, desc);
+    render::RendererGpuDesc gpuDesc;
+    gpuDesc.builtinResources = content.builtins;
+    gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
+    gpuDesc.depthPrepass = true;
+    render::RendererGpu gpu(allocator, renderer, gpuDesc);
+    const bool opened = gpu.Open(engineShaders, &projectShaders, slots).IsOk() &&
+                        gpu.InstallMaterialContext(handles, {&content, &TextureExtentOf}).IsOk();
+    Check(opened, "the noise LUT scene renderer opens with its material context");
+    const auto close = [&]() noexcept {
+        Array<render::RenderHandle> closed(allocator);
+        gpu.Close(device, closed);
+        for (const render::RenderHandle handle : closed) {
+            RetireHandle(device, handles, handle, removals);
+        }
+    };
+    if (!opened) {
+        close();
+        return;
+    }
+
+    // 내장 팩 noise 텍스처가 장치에서 RenderBase 표와 byte 단위로 같은가(11.5절 — 값 대조의 전제).
+    {
+        const render::BuiltinTexture sources[] = {render::BuiltinTexture::PerlinGradient2D,
+                                                  render::BuiltinTexture::PerlinGradient3D};
+        const Span<const uint8> tables[] = {render::PerlinGradient2DTexels(),
+                                            render::PerlinGradient3DTexels()};
+        static_assert(sizeof(sources) / sizeof(sources[0]) == sizeof(tables) / sizeof(tables[0]),
+                      "one table per builtin noise texture");
+        bool same = content.builtins != nullptr;
+        for (usize index = 0; same && index < sizeof(sources) / sizeof(sources[0]); ++index) {
+            Array<uint8> bytes(allocator);
+            const bool read =
+                bytes.TryResize(tables[index].Size()) &&
+                device.ReadTexture(content.builtins->Texture(sources[index]), 0, 0, bytes.View())
+                    .IsOk();
+            same = read && memcmp(bytes.Data(), tables[index].Data(), tables[index].Size()) == 0;
+            if (!same) {
+                printf("    noise LUT scene: builtin noise texture %u %s\n",
+                       static_cast<unsigned>(index),
+                       read ? "differs from its table" : "could not be read back");
+            }
+        }
+
+        Check(same, "the builtin noise textures hold the RenderBase tables on the device");
+    }
+
+    render::RenderMaterialAdd materialAdds[TestMaterialCount + 1];
+    const uint32 materialAddCount = FillMaterialAdds(content, materialAdds);
+    const render::RenderMeshAdd meshAdd{render::RenderMeshId{SlotHandle{0, 1}},
+                                        MeshDescOf(plane, true)};
+    const render::RenderMaterialId section = MaterialIdOf(NoisePlane.material);
+    render::RenderInstanceAdd instanceAdd;
+    instanceAdd.id = render::RenderInstanceId{SlotHandle{0, 1}};
+    instanceAdd.desc.mesh = meshAdd.id;
+    instanceAdd.desc.localToWorld = NoisePlane.localToWorld;
+    instanceAdd.desc.actorWorldPosition = NoisePlane.localToWorld.GetTranslation();
+    instanceAdd.desc.flags = render::RenderInstanceVisible;
+    instanceAdd.desc.sectionMaterials = Span<const render::RenderMaterialId>(&section, 1);
+    render::ViewDesc views[NoiseSceneViewCount];
+    render::ViewDesc& forward = views[NoiseSceneForwardView];
+    forward.id = render::ViewId{SlotHandle{NoiseSceneForwardView, 1}};
+    forward.cameraLocation = Vec3d(CameraX, 0.0, 0.0);
+    forward.renderSize = out.size;
+    forward.bufferSize = out.size;
+    forward.post.antiAliasing = render::AntiAliasingMethod::None;
+    forward.post.ambientOcclusionIntensity = 0.0f;
+    views[NoiseSceneDeferredView] = forward;
+    views[NoiseSceneDeferredView].id = render::ViewId{SlotHandle{NoiseSceneDeferredView, 1}};
+    views[NoiseSceneDeferredView].renderPath = render::RenderPath::Deferred;
+    for (uint64 frame = FirstFrame; frame <= NoiseSceneExportFrame; ++frame) {
+        render::RendererFramePacket packet;
+        packet.scene = NoiseSceneId;
+        packet.views = Span<const render::ViewDesc>(views, NoiseSceneViewCount);
+        if (frame == FirstFrame) {
+            packet.changes.materialAdds =
+                Span<const render::RenderMaterialAdd>(materialAdds, materialAddCount);
+            packet.changes.engineDefaultMaterial = EngineDefaultMaterialId;
+            packet.changes.subsurfaceProfileAdds = content.profileAdds.View();
+            packet.changes.meshAdds = Span<const render::RenderMeshAdd>(&meshAdd, 1);
+            packet.changes.adds = Span<const render::RenderInstanceAdd>(&instanceAdd, 1);
+        }
+
+        render::RenderGraphDesc graphDesc;
+        graphDesc.device = &device;
+        graphDesc.handles = &handles;
+        graphDesc.pool = &pool;
+        graphDesc.arena = &arena;
+        graphDesc.frame = frame;
+        Array<render::RenderHandle> frameRetired(allocator);
+        render::RenderHandle exported[NoiseSceneViewCount] = {};
+        bool ok = true;
+        {
+            render::RenderGraph graph(graphDesc);
+            Array<render::RendererSceneOutput> outputs(allocator);
+            ok = renderer.ApplyFrame(packet, frame).IsOk() &&
+                 gpu.UploadScene(device, handles, NoiseSceneId).IsOk() &&
+                 gpu.AddScenePasses(device, handles, graph, cache, NoiseSceneId, outputs,
+                                    frameRetired)
+                     .IsOk() &&
+                 outputs.Size() == NoiseSceneViewCount;
+            Check(ok,
+                  "the noise LUT scene applies, uploads and adds the scene passes of two views");
+            if (!ok) {
+                printf("    noise LUT scene frame %llu: graph '%.*s'\n",
+                       static_cast<unsigned long long>(frame),
+                       static_cast<int>(graph.LastError().ByteCount()), graph.LastError().Data());
+            }
+
+            if (ok && frame == NoiseSceneExportFrame) {
+                ReferenceNoiseUv(renderer.Views()[NoiseSceneForwardView].view, out.uv);
+                ok = ExportNoiseSceneFrame(graph, outputs[NoiseSceneForwardView],
+                                           outputs[NoiseSceneDeferredView], exported);
+                Check(ok, "the noise LUT scene outputs export");
+            }
+
+            auto executed =
+                ok ? graph.Execute() : Result<void>::Failure(ErrorCode::InvalidArgument);
+            Check(executed.IsOk(), "the noise LUT scene graph executes");
+            if (!executed && ok) {
+                printf("    graph error: %.*s\n", static_cast<int>(graph.LastError().ByteCount()),
+                       graph.LastError().Data());
+            }
+
+            ok = executed.IsOk();
+        }
+
+        Check(device.WaitIdle().IsOk(), "the device finishes the noise LUT scene frame");
+        if (ok && frame == NoiseSceneExportFrame) {
+            ReadNoiseSceneFrame(device, handles, exported, out);
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -7623,9 +7847,11 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             const CookedManifest& manifest = assets->Manifest();
             content.clearCoatBottomNormal =
                 (manifest.shaderSettings & CookedManifestShaderSettingClearCoatBottomNormal) != 0;
-            const uint32 materialBegin = testContent ? 0u : ClearCoatNormalMaterialBegin;
-            const uint32 materialEnd = testContent ? TestContentMaterialEnd : TestMaterialCount;
-            for (uint32 index = materialBegin; index < materialEnd; ++index) {
+            for (uint32 index = 0; index < TestMaterialCount; ++index) {
+                if (IsClearCoatNormalMaterial(index) == testContent) {
+                    continue;
+                }
+
                 AssetId id{};
                 for (const CookedManifestEntry& entry : manifest.entries) {
                     if (entry.pathHint.View() == StringView(MaterialPaths[index])) {
@@ -7804,6 +8030,15 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 }
 
                 CheckCoverageScene(name, coverageRuns, &Check);
+            }
+
+            // noise LUT 장면을 그려 UE 식과 대조한다(MaterialSystem 6.13절 MS2f3).
+            if (meshes && testContent) {
+                NoiseSceneReadback noiseRun(allocator);
+                RunNoiseScene(device, allocator, handles, *resources.Shaders(),
+                              *resources.ProjectShaders(), cooked.Host().SharedConstantSlots(),
+                              content, plane, removals, noiseRun);
+                CheckNoiseScene(noiseRun, &Check);
             }
 
             // 장면 G(shading model — GBuffer D 모델 넷)를 그려 대조한다(32.3절 RS9a1).

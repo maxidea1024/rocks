@@ -6,6 +6,7 @@
 
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <UiCore/Element.h>
 
@@ -34,11 +35,11 @@ class ToolPartsGallery final : public ui::Element, private ShellGalleryListener 
 
 public:
     // context는 이 호출 동안만 산다 — 재료와 표시 문자열 문맥을 복사해 쥔다.
-    // makeLabel·hint·failed는 패널보다 오래 산다(셸 글 표·레이블 함수). padding은 안내 글·고르기
-    // 줄의 여백이다.
+    // makeLabel은 패널보다 오래 산다(셸 레이블 함수). hint·failed는 복제해 쥔다(안내 글 — 레이블이
+    // 묶어 언어를 따른다). padding은 안내 글·고르기 줄의 여백이다.
     ToolPartsGallery(Allocator& allocator, ShellExtensions& extensions, const PanelContext& context,
-                     const PanelLabelFactory& makeLabel, Vec4 padding, StringView hint,
-                     StringView failed) noexcept;
+                     const PanelLabelFactory& makeLabel, Vec4 padding, const Text& hint,
+                     const Text& failed) noexcept;
     ~ToolPartsGallery() noexcept override;
 
     ToolPartsGallery(const ToolPartsGallery&) = delete;
@@ -83,8 +84,8 @@ private:
     // 쪽이 없을 때 안내 글만 보인다.
     Result<void> ShowNoPages() noexcept;
     // 안내 글자를 여백 Frame에 담아 만든다.
-    Result<SharedPtr<ui::Element>> MakeNotice(StringView text) noexcept;
-    // 고르기의 index 칸 표시 문구다(쪽 표시 이름 — 풀지 못하면 Warning과 ID).
+    Result<SharedPtr<ui::Element>> MakeNotice(const Text& text) noexcept;
+    // 고르기의 index 칸 표시 문구다(쪽 표시 이름 — 목록에 없는 쪽이면 ID).
     Text PageLabel(usize index) noexcept;
     // 셸 쪽 목록에서 id의 자리다(없으면 GalleryPageCount()).
     usize FindPageIndex(StringView id) const noexcept;
@@ -95,8 +96,8 @@ private:
     TextContextSnapshot texts_;
     const PanelLabelFactory& makeLabel_;
     Vec4 padding_;
-    StringView hintText_;
-    StringView failedText_;
+    Text hintText_;
+    Text failedText_;
     SharedPtr<ui::VerticalStack> stack_;
     SharedPtr<ui::TextComboBox> choice_;
     SharedPtr<ui::Element> choiceRow_;

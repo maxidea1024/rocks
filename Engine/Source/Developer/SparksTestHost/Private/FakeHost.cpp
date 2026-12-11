@@ -272,6 +272,22 @@ Result<VmHostBinding> FakeHost::Bind(const VmBindRequest& request,
         return Result<VmHostBinding>::Success(result);
     }
 
+    // host 언어 함수(`Tag.Find`·`TagSet.Has` 등 — ScriptRuntime 22절 a-D3): 묶되 부르면
+    // ContractViolation이다(가짜 host는 엔진 사전이 없다 — golden 실행기의 기존 동작).
+    if (request.kind == BytecodeRefKind::LanguageFunction) {
+        FakeBinding language(*allocator_);
+        language.kind = request.kind;
+        if (!language.name.TryAssign(request.name) ||
+            !language.descriptor.TryAssign(request.descriptor) ||
+            !bindings_.TryPushBack(static_cast<FakeBinding&&>(language))) {
+            return Result<VmHostBinding>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        VmHostBinding result;
+        result.id = bindings_.Size() - 1;
+        return Result<VmHostBinding>::Success(result);
+    }
+
     FakeBinding binding(*allocator_);
     binding.kind = request.kind;
     StringView owner;
@@ -884,8 +900,8 @@ VmFaultKind FakeHost::SetField(VmHostCall& call, uint64 object) noexcept {
 
 VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
     const FakeBinding& binding = bindings_[call.Binding()];
-    if (binding.literal == 1) {
-        return VmFaultKind::ContractViolation; // async native(대기 — LC6)
+    if (binding.literal == 1 || binding.kind == BytecodeRefKind::LanguageFunction) {
+        return VmFaultKind::ContractViolation; // async native(대기 — LC6), host 언어 함수(22절)
     }
 
     // 인자 표기: 서술자의 피연산자마다 창의 값을 읽는다.

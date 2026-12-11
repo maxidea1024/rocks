@@ -35,7 +35,7 @@ StringView ShellExtensions::PanelIdAt(usize index) const noexcept {
 
 Result<ShellExtensionToken> ShellExtensions::RegisterPanel(PanelExtension&& extension) noexcept {
     const PanelDesc& panel = extension.panel;
-    if (panel.id.IsEmpty() || panel.displayName.key.IsEmpty() || !panel.makeContent.IsBound()) {
+    if (panel.id.IsEmpty() || panel.displayName.IsEmpty() || !panel.makeContent.IsBound()) {
         return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -74,7 +74,7 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     ShellExtensions* extensions = this;
     const uint64 handle = entry.handle;
     PanelDesc desc{.id = panel.id,
-                   .displayName = panel.displayName,
+                   .displayName = panel.displayName.Clone(),
                    .owner = panel.owner,
                    .makeContent = PanelContentFactory::CreateLambda(
                        [extensions, handle](
@@ -258,8 +258,7 @@ void ShellExtensions::Release(uint64 handle) noexcept {
 
 Result<ShellExtensionToken>
 ShellExtensions::RegisterGalleryPage(GalleryPageExtension&& page) noexcept {
-    if (page.id.IsEmpty() || page.displayName.textNamespace.IsEmpty() ||
-        page.displayName.key.IsEmpty() || !page.makeContent.IsBound()) {
+    if (page.id.IsEmpty() || page.displayName.IsEmpty() || !page.makeContent.IsBound()) {
         return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -296,8 +295,9 @@ StringView ShellExtensions::GalleryPageIdAt(usize index) const noexcept {
     return index < pages_.Size() ? pages_[index]->page.id : StringView();
 }
 
-const LocalizedTextDesc* ShellExtensions::GalleryPageNameAt(usize index) const noexcept {
-    return index < pages_.Size() ? &pages_[index]->page.displayName : nullptr;
+const Text& ShellExtensions::GalleryPageNameAt(usize index) const noexcept {
+    static const Text None;
+    return index < pages_.Size() ? pages_[index]->page.displayName : None;
 }
 
 Result<SharedPtr<ui::Element>>

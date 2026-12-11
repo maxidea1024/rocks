@@ -22,14 +22,12 @@ constexpr float NoiseSimplexFalloff = 0.6f;
 constexpr float NoiseSimplexScale = 32.0f;
 constexpr float NoiseSimplexSkew = 1.0f / 3.0f;
 constexpr float NoiseSimplexUnskew = 1.0f / 6.0f;
-// GradientTex의 RepeatSize(M_NoiseLut — UE 기본값 512, UE 원문이 타일링을 늘 켠다)다.
-constexpr float NoiseRepeatSize = 512.0f;
 // 텍스처 표본 위치의 texel 중심 오프셋이다.
 constexpr float NoiseTexelCenter = 0.5f;
 
 // 대조 허용(noise n 단위 — 6.13절)이다. 2D 점 표본(R·G)과 3D trilinear(B)다.
 constexpr double NoisePointTolerance = 0.02;
-constexpr double NoiseVolumeTolerance = 0.1;
+constexpr double NoiseVolumeTolerance = 0.05;
 // 채널마다 n 표준편차의 하한이다(텍스처가 비어 상수가 나오면 실패).
 constexpr double NoiseMinimumDeviation = 0.1;
 // 채널마다 찍는 어긋난 픽셀 수다.
@@ -64,7 +62,8 @@ float Lerp(float a, float b, float t) noexcept {
 
 // UE NoiseTileWrap(타일링 켬)다.
 rocks::Vec3 TileWrap(const rocks::Vec3& value, float repeatSize) noexcept {
-    return Frac(value * (1.0f / repeatSize)) * repeatSize;
+    return Frac(rocks::Vec3(value.x / repeatSize, value.y / repeatSize, value.z / repeatSize)) *
+           repeatSize;
 }
 
 // UE PerlinRamp다.
@@ -90,8 +89,8 @@ rocks::Vec3 GradientTexel(float u, float v) noexcept {
         WrapTexel(rocks::math::FloorToInt32(u * static_cast<float>(Extent)), Extent);
     const rocks::uint32 y =
         WrapTexel(rocks::math::FloorToInt32(v * static_cast<float>(Extent)), Extent);
-    const rocks::uint8* texel =
-        texels.Data() + (static_cast<rocks::usize>(y) * Extent + x) * rocks::render::NoiseTexelBytes;
+    const rocks::uint8* texel = texels.Data() + (static_cast<rocks::usize>(y) * Extent + x) *
+                                                    rocks::render::NoiseTexelBytes;
     return rocks::Vec3(static_cast<float>(texel[0]) / NoiseByteMax * 2.0f - 1.0f,
                        static_cast<float>(texel[1]) / NoiseByteMax * 2.0f - 1.0f,
                        static_cast<float>(texel[2]) / NoiseByteMax * 2.0f - 1.0f);
@@ -136,10 +135,10 @@ void VolumeSample(const rocks::Vec3& uvw, float (&out)[rocks::render::NoiseTexel
 }
 
 // UE GradientNoise3D_TEX(타일링 늘 켬)다.
-float GradientTex(const rocks::Vec3& v) noexcept {
+float GradientTex(const rocks::Vec3& v, float repeatSize) noexcept {
     const rocks::Vec3 fv = Frac(v);
-    const rocks::Vec3 iv0 = TileWrap(Floor(v), NoiseRepeatSize);
-    const rocks::Vec3 iv1 = TileWrap(iv0 + rocks::Vec3(1.0f, 1.0f, 1.0f), NoiseRepeatSize);
+    const rocks::Vec3 iv0 = TileWrap(Floor(v), repeatSize);
+    const rocks::Vec3 iv1 = TileWrap(iv0 + rocks::Vec3(1.0f, 1.0f, 1.0f), repeatSize);
     const float offsetAx = iv0.z * NoiseGradientZShearX;
     const float offsetAy = iv0.z * NoiseGradientZShearY;
     const float offsetBx = iv1.z * NoiseGradientZShearX;
@@ -170,14 +169,15 @@ float GradientTex(const rocks::Vec3& v) noexcept {
 // UE FastGradientPerlinNoise3D_TEX다.
 float PerlinTex3D(rocks::Vec3 xyz) noexcept {
     const float extent = static_cast<float>(rocks::render::PerlinGradient3DExtent);
-    xyz = Frac(xyz * (1.0f / (extent - 1.0f))) * (extent - 1.0f);
+    const float period = extent - 1.0f;
+    xyz = Frac(rocks::Vec3(xyz.x / period, xyz.y / period, xyz.z / period)) * period;
     const rocks::Vec3 uvw = Frac(xyz);
     const rocks::Vec3 p0 = xyz - uvw;
     const rocks::Vec3 p = p0 + PerlinRamp(uvw);
     float sample[rocks::render::NoiseTexelBytes];
-    VolumeSample(p * (1.0f / extent) + rocks::Vec3(NoiseTexelCenter / extent,
-                                                   NoiseTexelCenter / extent,
-                                                   NoiseTexelCenter / extent),
+    VolumeSample(rocks::Vec3(p.x / extent + NoiseTexelCenter / extent,
+                             p.y / extent + NoiseTexelCenter / extent,
+                             p.z / extent + NoiseTexelCenter / extent),
                  sample);
     const rocks::Vec3 n(sample[0] * NoiseByteMax / NoiseSignedByteMax - 1.0f,
                         sample[1] * NoiseByteMax / NoiseSignedByteMax - 1.0f,
@@ -204,8 +204,8 @@ float SimplexCorner(const rocks::Vec3& gradient, const rocks::Vec3& evalPos,
 }
 
 rocks::Vec3 Unskew(const rocks::Vec3& value) noexcept {
-    const float shift = rocks::Dot(value, rocks::Vec3(NoiseSimplexUnskew, NoiseSimplexUnskew,
-                                                      NoiseSimplexUnskew));
+    const float shift =
+        rocks::Dot(value, rocks::Vec3(NoiseSimplexUnskew, NoiseSimplexUnskew, NoiseSimplexUnskew));
     return value - rocks::Vec3(shift, shift, shift);
 }
 
@@ -217,17 +217,16 @@ float SimplexTex(const rocks::Vec3& evalPos) noexcept {
     const rocks::Vec3 posA = Floor(orthogonal);
     const rocks::Vec3 posB = posA + rocks::Vec3(1.0f, 1.0f, 1.0f);
     orthogonal -= posA;
-    const float largest = rocks::math::Max(orthogonal.x, rocks::math::Max(orthogonal.y, orthogonal.z));
+    const float largest =
+        rocks::math::Max(orthogonal.x, rocks::math::Max(orthogonal.y, orthogonal.z));
     const float smallest =
         rocks::math::Min(orthogonal.x, rocks::math::Min(orthogonal.y, orthogonal.z));
-    const rocks::Vec3 posC =
-        posA + rocks::Vec3(largest == orthogonal.x ? 1.0f : 0.0f,
-                           largest == orthogonal.y ? 1.0f : 0.0f,
-                           largest == orthogonal.z ? 1.0f : 0.0f);
-    const rocks::Vec3 posD =
-        posA + rocks::Vec3(smallest != orthogonal.x ? 1.0f : 0.0f,
-                           smallest != orthogonal.y ? 1.0f : 0.0f,
-                           smallest != orthogonal.z ? 1.0f : 0.0f);
+    const rocks::Vec3 posC = posA + rocks::Vec3(largest == orthogonal.x ? 1.0f : 0.0f,
+                                                largest == orthogonal.y ? 1.0f : 0.0f,
+                                                largest == orthogonal.z ? 1.0f : 0.0f);
+    const rocks::Vec3 posD = posA + rocks::Vec3(smallest != orthogonal.x ? 1.0f : 0.0f,
+                                                smallest != orthogonal.y ? 1.0f : 0.0f,
+                                                smallest != orthogonal.z ? 1.0f : 0.0f);
     const rocks::Vec3 a = SimplexGradientAt(posA);
     const rocks::Vec3 b = SimplexGradientAt(posB);
     const rocks::Vec3 c = SimplexGradientAt(posC);
@@ -235,6 +234,21 @@ float SimplexTex(const rocks::Vec3& evalPos) noexcept {
     return NoiseSimplexScale *
            (SimplexCorner(a, evalPos, Unskew(posA)) + SimplexCorner(b, evalPos, Unskew(posB)) +
             SimplexCorner(c, evalPos, Unskew(posC)) + SimplexCorner(d, evalPos, Unskew(posD)));
+}
+
+// Noise 노드의 레벨 루프다(UE MaterialExpressionNoise — Turbulence 끔, FilterWidth 0이라
+// saturate(1 − 0) = 1). 결과는 Σ noise(p·sˡ)·s⁻ˡ이다.
+float SimplexLevels(rocks::Vec3 position) noexcept {
+    float result = 0.0f;
+    float outScale = 1.0f;
+    const float inverseLevelScale = 1.0f / NoiseSceneLevelScale;
+    for (rocks::uint32 level = 0; level < NoiseSceneSimplexLevels; ++level) {
+        result += SimplexTex(position) * outScale;
+        position = position * NoiseSceneLevelScale;
+        outScale *= inverseLevelScale;
+    }
+
+    return result;
 }
 
 // 채널마다 쌓는 대조 통계다.
@@ -252,8 +266,9 @@ void CheckView(const char* view, const NoiseSceneReadback& run,
     const rocks::usize bytes = pixels * NoiseColorHalves * sizeof(rocks::uint16);
     char what[160];
     snprintf(what, sizeof(what), "the noise LUT scene %s color covers the view", view);
-    check(color.Size() == bytes && run.uv.Size() == pixels * 2, what);
-    if (color.Size() != bytes || run.uv.Size() != pixels * 2) {
+    const rocks::usize uvCount = pixels * NoiseSceneUvComponents;
+    check(color.Size() == bytes && run.uv.Size() == uvCount, what);
+    if (color.Size() != bytes || run.uv.Size() != uvCount) {
         return;
     }
 
@@ -264,8 +279,8 @@ void CheckView(const char* view, const NoiseSceneReadback& run,
     ChannelStats stats[NoiseSceneChannels];
     rocks::uint32 compared = 0;
     for (rocks::usize pixel = 0; pixel < pixels; ++pixel) {
-        const double u = run.uv[pixel * 2];
-        const double v = run.uv[pixel * 2 + 1];
+        const double u = run.uv[pixel * NoiseSceneUvComponents];
+        const double v = run.uv[pixel * NoiseSceneUvComponents + 1];
         if (u == NoiseSceneMissUv) {
             continue;
         }
@@ -282,10 +297,11 @@ void CheckView(const char* view, const NoiseSceneReadback& run,
             const double actual = (rocks::Float16{bitsValue}.ToFloat() - middle) / half;
             const double error = rocks::math::Abs(actual - static_cast<double>(expected[channel]));
             ChannelStats& item = stats[channel];
-            item.maxError = error > item.maxError ? error : item.maxError;
+            item.maxError = !(error <= item.maxError) ? error : item.maxError;
             item.sum += actual;
             item.sumSquares += actual * actual;
-            if (error > tolerances[channel]) {
+            // NaN도 어긋남이다(비교가 거짓이 되므로 허용 이하가 아닌 것으로 센다).
+            if (!(error <= tolerances[channel])) {
                 if (item.mismatches < NoiseMismatchReportLimit) {
                     printf("    noise LUT %s %s pixel (%d, %d): n %.4f expected %.4f\n", view,
                            NoiseChannelNames[channel],
@@ -299,8 +315,7 @@ void CheckView(const char* view, const NoiseSceneReadback& run,
         }
     }
 
-    snprintf(what, sizeof(what), "every pixel of the noise LUT scene %s view hits the plane",
-             view);
+    snprintf(what, sizeof(what), "every pixel of the noise LUT scene %s view hits the plane", view);
     check(compared == pixels, what);
     for (rocks::uint32 channel = 0; channel < NoiseSceneChannels; ++channel) {
         const ChannelStats& item = stats[channel];
@@ -324,8 +339,8 @@ void CheckView(const char* view, const NoiseSceneReadback& run,
 
 void EvaluateNoiseLut(float x, float y, float z, float (&out)[NoiseSceneChannels]) noexcept {
     const rocks::Vec3 position(x, y, z);
-    out[0] = SimplexTex(position);
-    out[1] = GradientTex(position);
+    out[0] = SimplexLevels(position);
+    out[1] = GradientTex(position, NoiseSceneGradientRepeatSize);
     out[2] = PerlinTex3D(position);
 }
 

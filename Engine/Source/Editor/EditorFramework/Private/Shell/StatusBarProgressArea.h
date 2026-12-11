@@ -40,7 +40,7 @@ struct StatusBarProgressMetrics {
 //       row->TryAddSlot(area.Root(), ...);
 //   }
 //   area.SetTaskSource(rowsDelegate, cancelDelegate);
-//   area.Apply(model.StatusBar(), moreFormat);   // MakeLocalizedText(ProgressMoreFormatText)
+//   area.Apply(model.StatusBar());
 //   area.UpdateList(model.BackgroundTasks());
 class StatusBarProgressArea {
 public:
@@ -52,10 +52,11 @@ public:
     StatusBarProgressArea(const StatusBarProgressArea&) = delete;
     StatusBarProgressArea& operator=(const StatusBarProgressArea&) = delete;
 
-    // 영역 부품을 만든다(접힌 채). cancelText는 목록 Cancel 단추 글자(셸 문자열 — 영역보다 오래
-    // 산다)다. 오류: 잘못된 치수(양수가 아님) InvalidArgument, 할당·레이블 오류는 그 오류.
+    // 영역 부품을 만든다(접힌 채). cancelText는 목록 Cancel 단추 글자다(복제해 쥔다). 오류: 잘못된
+    // 치수(양수가 아님) InvalidArgument, 할당·레이블 오류는 그 오류.
     Result<void> Build(const StatusBarProgressMetrics& metrics,
-                       const StatusBarProgressListStyle& listStyle, StringView cancelText) noexcept;
+                       const StatusBarProgressListStyle& listStyle,
+                       const Text& cancelText) noexcept;
 
     // 목록이 읽을 작업 줄과 Cancel 동작을 단다(셸 진행 소비자 — 영역보다 먼저 부서지면 Clear).
     void SetTaskSource(TaskSource&& rows, StatusBarProgressList::CancelAction&& onCancel) noexcept;
@@ -73,10 +74,9 @@ public:
     // 상태 표시줄에 넣을 뿌리다(Build 전이면 빈 포인터).
     SharedPtr<ui::SizeBox> Root() const noexcept;
 
-    // summary를 보인다. moreFormat은 {Task}·{Count} 인자를 받는 Localized 서식(셸
-    // ProgressMoreFormatText — 무효면 "+N"을 붙이지 않는다)이다. 글 묶기 실패는 Warning이고 앞
-    // 글자를 둔다.
-    void Apply(const StatusBarProgressSummary& summary, const Text& moreFormat) noexcept;
+    // summary를 보인다. 미완 작업이 둘 이상이면 "{Task} (+{Count} more)" 서식(Loc)으로 보인다.
+    // 글 묶기 실패는 Warning이고 앞 글자를 둔다.
+    void Apply(const StatusBarProgressSummary& summary) noexcept;
 
     // 영역이 보이는지다(self-test).
     bool IsShown() const noexcept;
@@ -94,7 +94,7 @@ private:
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
     StatusBarProgressListStyle listStyle_;
-    StringView cancelText_;
+    Text cancelText_;
     TaskSource rows_;
     StatusBarProgressList::CancelAction onCancel_;
     SharedPtr<StatusBarProgressList> list_;

@@ -4,6 +4,8 @@
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 98(초안) | 2026-12-11 | 6.13절 LUT 값 대조 리뷰 반영: `M_NoiseLut` z 5.5·SimplexTex Levels 2·GradientTex RepeatSize 8(레벨 루프·wrap·강제 타일링을 값으로 확인), 3D 허용 0.05(유도한 상계), NaN은 어긋남, 2D +0.5 texel은 값 대조 밖임을 적음 |
+| 97(초안) | 2026-12-11 | 6.13절 LUT 값 대조 구현(MPQ-NoiseTexture 후속 b2): `M_NoiseLut`·noise 장면·CPU 기준(`MaterialSceneNoise`), 장면 전 내장 팩 텍스처 내용 확인. 첫 실행이 렌더러의 시스템 텍스처 pass 선언 누락을 찾아 Renderer에 넘겼고(개정 204에서 고침), 수정 뒤 일곱 장치 모두 통과(최대 오차 2D 0.0028, 3D 0.022) — 허용은 그대로 |
 | 96(초안) | 2026-12-11 | 6.13절 LUT 값 대조(MPQ-NoiseTexture 후속 b) 설계: 시험 머티리얼 `M_NoiseLut`·noise 장면(coverage 장면 배치, Forward+·Deferred)·CPU 기준(RenderBase 표 byte로 UE 식)·허용(2D 0.02, 3D 0.1 — 필터 가중치 양자화 상계)·표준편차 하한. 16장 MUT2(UI pass noise 시스템 텍스처 공급 — 같은 날 UI 세션이 충족, UiToolkit 41.17절) |
 | 95(초안) | 2026-12-11 | Renderer 개정 196·197(21.13절) 반영: MPQ-NoiseTexture 해소 — Noise LUT 함수(SimplexTex·GradientTex·GradientTex3D)를 `Library` 호출로 번역(6.13절), `MaterialNoise.rsh` LUT 함수(UE Random.ush 그대로, 공급 이름 넷이 있을 때만), 생성 정의 `MATERIAL_USES_NOISE_TEXTURES`(7.3절), view만 공급하는 pass의 `#error`, 손 모음 LUT 판과 `#error` 판(7.8절), 19.4.1절 행 삭제. LUT 값 대조는 후속 b |
 | 94(초안) | 2026-12-10 | Renderer 개정 170(RS9b1a) 반영: MPQ-SubsurfaceProfile 해소 — `SubsurfaceProfile` 에셋(4장), `MaterialBase::subsurfaceProfiles`(Hard — Material만)·`MaterialInstance::layerSubsurfaceProfiles`·`overrideSubsurfaceProfile`/`subsurfaceProfileOverride`, 참조 역할 SubsurfaceProfile·`MaterialReferenceTables`(세 표 — 12.8절), IR `SubsurfaceProfile`(98)·`SurfaceField::SubsurfaceProfile`·`SlabValue::SubsurfaceProfileId`·`SurfaceAttributes.subsurfaceProfile`(06-IR Surface), profile만 꽂힌 slab의 SSS(UE `HasSSS`), 상수 연산 `SubsurfaceProfile`(프로그램 버전 2), 선행 15개, 19.4.1절 행 삭제 |

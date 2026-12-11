@@ -8,7 +8,7 @@
 #include <Inspector/InspectorSinglePropertyView.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
-#include <Localization/LocalizedTextDesc.h>
+#include <Localization/Loc.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <UiCore/Brush.h>
 #include <UiFramework/Controls/TextComboBox.h>
@@ -26,10 +26,10 @@ constexpr StringView GalleryViewId = "InspectorGallery";
 // 대상 고르기 선택지(고정 ID)와 표시 문구다.
 constexpr usize GalleryChoiceCount = 2;
 constexpr StringView GalleryChoiceIds[GalleryChoiceCount] = {"One", "Two"};
-constexpr LocalizedTextDesc GalleryChoiceTexts[GalleryChoiceCount] = {
-    {"Strata.Inspector", "Gallery.OneObject", "One object"},
-    {"Strata.Inspector", "Gallery.TwoObjects", "Two objects"}};
-constexpr LocalizedTextDesc GalleryGlowNameText{"Strata.Inspector", "Gallery.GlowName", "Glow"};
+constexpr TextLiteral GalleryChoiceTexts[GalleryChoiceCount] = {
+    Loc("Inspector.Gallery.OneObject", "One object"),
+    Loc("Inspector.Gallery.TwoObjects", "Two objects")};
+constexpr TextLiteral GalleryGlowNameText = Loc("Inspector.Gallery.GlowName", "Glow");
 // 고르기 줄 여백·단일 속성 열 폭이다.
 constexpr Vec4 GalleryChoicePadding{4.0f, 4.0f, 4.0f, 4.0f};
 constexpr float GallerySingleColumnWidth = 320.0f;
@@ -220,12 +220,7 @@ Result<void> InspectorGalleryPage::BuildSingles(ui::VerticalStack& column) noexc
 
         Text name;
         if (spec.overrideName) {
-            auto made = MakeLocalizedText(GalleryGlowNameText);
-            if (!made) {
-                return Result<void>::Failure(made.Error());
-            }
-
-            name = Move(made.Value());
+            name = GalleryGlowNameText;
         }
 
         auto ready = single.Value()->Initialize({.editors = &editors_,
@@ -373,18 +368,10 @@ Result<void> InspectorGalleryPage::Arrange(const ui::Geometry& geometry) noexcep
 
 Text InspectorGalleryPage::ChoiceLabel(usize index) noexcept {
     if (index < GalleryChoiceCount) {
-        auto text = MakeLocalizedText(GalleryChoiceTexts[index]);
-        if (text) {
-            return Move(text.Value());
-        }
-
-        Log::Warning(LogInspector,
-                     "The Inspector gallery choice text could not be made ({Error}); the choice "
-                     "shows its ID",
-                     ErrorCodeName(text.Error()));
+        return GalleryChoiceTexts[index];
     }
 
-    return Text::FromValue(index < GalleryChoiceCount ? GalleryChoiceIds[index] : StringView());
+    return Text();
 }
 
 } // namespace rocks::editor

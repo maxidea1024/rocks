@@ -14,6 +14,10 @@ namespace rocks {
 
 // worker tile job 동시 상한 기본값이다(UE MaxSimultaneousTileGenerationJobsCount 기본 1024).
 inline constexpr int32 NavDefaultMaxSimultaneousTileJobs = 1024;
+// invoker 갱신 간격 기본값(초)이다(UE ActiveTilesUpdateInterval 기본 1).
+inline constexpr double NavDefaultActiveTilesUpdateInterval = 1.0;
+// 설정 agent 수 상한이다(invoker supportedAgents 마스크 bit 수 — UE FNavAgentSelector는 31).
+inline constexpr usize NavMaxSupportedAgents = 32;
 
 // 내비게이션 설정이다(설정 branch Engine, 섹션 Navigation — UE UNavigationSystemV1 config,
 // Docs/Design/Navigation 4.6절 NV2e). supportedAgents가 비면 기본 agent 하나(이름 없음, 기본
@@ -55,8 +59,23 @@ struct NavigationSettings {
                           "worker count also limits it).")
     int32 maxSimultaneousTileJobs = NavDefaultMaxSimultaneousTileJobs;
 
+    // 참이면 Game·Tryout World의 실행 중 갱신(Static 아님)이 invoker 주변 tile만 짓는다(4.10절
+    // NV4c — UE bGenerateNavigationOnlyAroundNavigationInvokers). Static이면 Warning 뒤 전체를
+    // 짓고 Editor World는 늘 전체를 짓는다.
+    ROCKS_PROPERTY(Edit, Category = "Generation",
+                   Help = "Builds navmesh tiles only around navigation invokers while the game "
+                          "runs (needs a runtime generation mode other than Static).")
+    bool generateOnlyAroundInvokers = false;
+
+    // invoker 위치·활성 tile을 다시 세는 간격(초, World 시간)이다(UE ActiveTilesUpdateInterval).
+    // 0이면 Tick마다 센다. 음수·비유한은 Validate가 거부한다.
+    ROCKS_PROPERTY(Edit, Category = "Generation",
+                   Help = "Seconds between navigation invoker updates (0 updates every tick).")
+    double activeTilesUpdateInterval = NavDefaultActiveTilesUpdateInterval;
+
     // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다).
-    // 오류(InvalidArgument — Warning을 남긴다): agent가 둘 이상인데 이름이 빔, 이름 겹침,
+    // 오류(InvalidArgument — Warning을 남긴다): agent가 NavMaxSupportedAgents보다 많음,
+    // activeTilesUpdateInterval 음수·비유한, agent가 둘 이상인데 이름이 빔, 이름 겹침,
     // agent·생성 설정 칸 검사 실패(NavAgentSettings·NavMeshGenerationSettings::Validate), area
     // 검사 실패(NavAreaTable::ValidateProject — 60개 이하, 이름 있음·겹치지 않음, 비용 0 이상
     // 유한. 기본 이름과 겹침은 pool이 있어야 해 subsystem이 표를 만들 때 거부한다).

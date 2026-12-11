@@ -974,7 +974,16 @@ Result<VmCallResult> VmExecution::Run(const VmLimits& limits) noexcept {
             }
 
             ErrorCode error = ErrorCode::None;
-            fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, error);
+            // host가 묶은 언어 함수는 CALLN과 같은 host 호출이다(ScriptRuntime 22절 a-D3).
+            if (link_->languageIndex_[DecodeBx(word)] == VmLinkedModule::HostLanguageIndex) {
+                Banks banks;
+                banks.s = s;
+                banks.r = r;
+                banks.b = b;
+                fault = CallHost(op, word, 0, banks, error);
+            } else {
+                fault = CallLanguage(DecodeBx(word), window, limits.memoryBytes, error);
+            }
             if (error != ErrorCode::None) {
                 return failed(error);
             }

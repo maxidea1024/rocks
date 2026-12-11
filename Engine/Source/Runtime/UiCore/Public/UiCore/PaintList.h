@@ -96,6 +96,14 @@ struct PaintGlyph {
     PaintGlyphSource source{};
 };
 
+// 외곽선 글리프가 없는 글리프(원본 없음·외곽선 미지원)를 외곽선 run에서 어떻게 할지다.
+enum class GlyphOutlineMissing : uint8 {
+    // 건너뛴다(글자 외곽선 — 채움이 위에 그대로 나온다).
+    Skip,
+    // 채움 글리프를 외곽선 색 실루엣으로 그린다(외곽선 그림자 — 그림자가 빠지지 않게).
+    Fill
+};
+
 // UE 5.8 비활성 효과의 알파 배율이다(SlateElementPixelShader.usf 645행 OutColor.a *= .45f).
 inline constexpr float DisabledEffectOpacity = 0.45f;
 
@@ -112,6 +120,24 @@ public:
     // 뿌옇게 보이지 않게, Docs/Design/UiToolkit 19.2절). 다시 래스터하지 못한 글리프는 늘려 그린다.
     Result<void> TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                 LinearColor color, int32 layer, bool useGlyphColor = true) noexcept;
+    // glyphs의 외곽선 글리프를 color 한 색으로 기록한다(Docs/Design/UiToolkit 45.2절 6항 — UE
+    // 외곽선 pass). 원본(source.resolver)이 있는 글리프마다 outline으로 resolve한다. 축 정렬
+    // 등배율 변환이면 그 배율(1 포함, 1/16 단위)로 래스터해 창 픽셀에 맞추고, 아니면 배율 1
+    // 래스터를 늘려 그린다. 원본이 없거나 외곽선을 지원하지 않는 글리프는 missing대로 건너뛰거나
+    // 채움 글리프를 color 알파 실루엣으로 그린다(외곽선 그림자 — 45.2절 9항). resolve 실패는 그
+    // 글리프만 건너뛰고 GlyphOutlineFailures()에 세며, 프로세스 첫 실패만 Warning으로 남긴다.
+    // outline.size가 0이거나 color 알파가 0이면 아무것도 기록하지 않는다. 색·두께·글리프 값이
+    // 그릴 수 없는 값이면 InvalidArgument다.
+    //
+    // 사용 예(외곽선 → 채움 순):
+    //   (void)list.TryAddGlyphOutlineRun(area, glyphs, {.size = 2}, outlineColor, layer);
+    //   (void)list.TryAddGlyphRun(area, glyphs, textColor, layer);
+    Result<void>
+    TryAddGlyphOutlineRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
+                          const PaintGlyphOutline& outline, LinearColor color, int32 layer,
+                          GlyphOutlineMissing missing = GlyphOutlineMissing::Skip) noexcept;
+    // 프로세스에서 외곽선 글리프 resolve가 실패한 누계다(진단·시험).
+    static uint64 GlyphOutlineFailures() noexcept;
 
     // 원래 크기로 만든 이미지나 9분할 브러시에서 로컬 사각형만 기록한다. 위젯 회전과 반전 UV를
     // 보존한다.

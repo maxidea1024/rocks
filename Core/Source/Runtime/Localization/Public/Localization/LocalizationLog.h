@@ -4,11 +4,11 @@
 
 namespace rocks {
 
-// 지역화의 로그 카테고리다. 번역이 낡았거나 없어 원문으로 보이는 일(ResolveLocalizedText)을 남긴다.
+// 지역화의 로그 카테고리다(문구 allocator·intern 표·서식 검사의 진단을 남긴다).
 //
 // 사용 예:
-//   Log::Warning(LogLocalization, "Text '{Key}' has a stale translation in {Culture}", key,
-//   culture);
+//   Log::Error(LogLocalization, "The text pattern of '{Key}' is not valid ({Error})", key,
+//              ErrorCodeName(error));
 inline constexpr LogCategory LogLocalization{"Localization"};
 
 } // namespace rocks

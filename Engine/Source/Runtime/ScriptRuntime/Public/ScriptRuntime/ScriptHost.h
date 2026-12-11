@@ -29,6 +29,12 @@ struct MathMirror;
 
 } // namespace script_math
 
+namespace tags {
+
+class TagDictionary;
+
+} // namespace tags
+
 // Sparks 문맥 이름의 종류다(ScriptRuntime 19.1절 f1-D1). 지금은 World뿐이다(Session·Input·Time은
 // EI5, Caller는 네트워크 단계). host의 Context 묶기가 참조 이름으로 종류를 찾고, 종류마다 문맥
 // 객체를 하나 둔다(ScriptHost::SetContext).
@@ -64,6 +70,68 @@ struct ScriptHostEventDesc {
     Span<const ScriptHostEventParameter> parameters;
 };
 
+// VM 이름 계열 Scalar(`Tag`·`Row`·`Class`) 값의 Tag 범위
+// 시작이다(Docs/Design/ScriptRuntime/18-EI5a.ko.md 22절 a-D1): Tag 값 = ScriptTagNumberBase +
+// TagId, 0은 없음, [1, 2^32)는 Row·Class 이름(EI5g) 자리다. 번호는 runtime에 묶인 태그 사전
+// 안에서만 뜻이 있다.
+inline constexpr uint64 ScriptTagNumberBase = uint64(1) << 32;
+
+// 검증 리터럴 하나의 묶기 요청이다(22절 a-D4). type은 결과 타입 이름(`Tag`·`Soft<DataAsset>`),
+// text는 글자(`Tag("A.B")`의 `A.B`), namedArguments는 이름 지정 인자 표(`이름=bank글자;…` — 없으면
+// 빈 글자)다. 글자는 묶는 동안만 유효하다.
+struct ScriptLiteralRequest {
+    StringView type;
+    StringView text;
+    StringView namedArguments;
+};
+
+// 묶은 리터럴이다: 공급자가 정한 값 번호(make에 그대로 준다)와 VM 값 배치(bank·slot 수 — Ref·Buf는
+// 1 slot)다.
+struct ScriptLiteralValue {
+    uint64 value = 0;
+    uint8 bank = 0;
+    uint8 slots = 0;
+};
+
+// 리터럴 공급자 함수다. bind는 링크 때 불리고 못 묶으면 오류와 reason(영어 한 줄)이다. make는
+// NEWLIT마다 값 번호로 결과 창 0번에 값을 만든다 — 부작용 없는 결정적 생성이어야 한다(초기값
+// 캡처가 부른다, VmHost::MakeLiteral 계약).
+using ScriptLiteralBind = Result<ScriptLiteralValue> (*)(void* context,
+                                                         const ScriptLiteralRequest& request,
+                                                         StringBuilderBase& reason) noexcept;
+using ScriptLiteralMake = sparks::VmFaultKind (*)(void* context, uint64 value,
+                                                  sparks::VmHostCall& call) noexcept;
+
+// 리터럴 종류 하나의 공급자다(22절 a-D4). kind는 리터럴 결과 타입 이름의 `<` 앞 머리다(`Text`·
+// `InputAction`·`CVarRef`·`Soft`·하드 참조 에셋 타입 이름). context는 runtime보다 오래 산다.
+//   ScriptLiteralProvider action{"InputAction", &actions, &BindAction, &MakeAction};
+//   runtime.RegisterLiteralProvider(action);
+struct ScriptLiteralProvider {
+    StringView kind;
+    void* context = nullptr;
+    ScriptLiteralBind bind = nullptr;
+    ScriptLiteralMake make = nullptr;
+};
+
+// host 언어 함수 함수다(22절 a-D3·a-D4). bind는 링크 때 전체 이름(타입 인자 포함 —
+// `CVars.Find<int>`)과 피연산자 서술자(SparksVm 6a절)로 값 번호를 정하거나 거부한다(아는 서술자가
+// 아니면 거부). call은 CALLL마다 창을 읽고 결과를 쓴다(CALLN 창 — 값을 바꾸는 메서드는 수신자 창
+// 0번에 돌려준다).
+using ScriptLanguageBind = Result<uint64> (*)(void* context, StringView name, StringView descriptor,
+                                              StringBuilderBase& reason) noexcept;
+using ScriptLanguageCall = sparks::VmFaultKind (*)(void* context, uint64 value,
+                                                   sparks::VmHostCall& call) noexcept;
+
+// host 언어 함수 하나다(VM `Deferred` 표의 이름 — `Time.Delta`·`CVars.Find` 등, 타입 인자는 뗀
+// 이름). 초기값 캡처 중에는 부르지 않는다(SL 필드 초기값은 상수식 — CALLN과 같다). context는
+// runtime보다 오래 산다.
+struct ScriptLanguageFunction {
+    StringView name;
+    void* context = nullptr;
+    ScriptLanguageBind bind = nullptr;
+    ScriptLanguageCall call = nullptr;
+};
+
 // Sparks VM의 엔진 host다(Docs/Design/ScriptRuntime/README.ko.md — EI2). ObjectRegistry 하나에
 // 묶이고 그 Registry보다 먼저 소멸한다(SR-D2 — VM의 Ref 값은 이 Registry 안의 handle이다). 모든
 // 함수는 Registry 소유 스레드에서만 부른다(SR-D11).
@@ -92,6 +160,11 @@ public:
 
     ScriptHost(const ScriptHost&) = delete;
     ScriptHost& operator=(const ScriptHost&) = delete;
+
+    // host 저장소의 할당자다(공급자 함수의 임시 저장소 — 22절 a-D5).
+    Allocator& GetAllocator() const noexcept {
+        return *allocator_;
+    }
 
     // 에셋 id ↔ VM `Soft<T>` 두 slot(AssetLo = Guid::low, AssetHi = Guid::high — host 약속, 12절
     // EI2f3)이다. 필드·인자·반환(EI2f3), 스크립트 Soft 필드의 객체 밖 연산(EI2f8a), 로드 요청
@@ -280,6 +353,27 @@ public:
     // InvalidArgument, 정의 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다.
     Result<uint32> DefineHostEvent(const ScriptHostEventDesc& desc) noexcept;
 
+    // 리터럴 공급자·host 언어 함수 표의 상한이다(22절 a-D4).
+    static constexpr usize MaxLiteralProviders = 32;
+    static constexpr usize MaxLanguageFunctions = 64;
+
+    // 리터럴 공급자·host 언어 함수를 더한다(22절 a-D4 — ScriptRuntime이 모듈 링크 전에 부른다).
+    // 이름은 복사한다. 실패: 이름이 비었거나 함수가 null이면 InvalidArgument, 같은 이름(내장 Tag
+    // 포함)은 AlreadyExists, 상한은 CapacityExceeded, 할당 실패는 OutOfMemory다(모두 원인 Error
+    // 로그).
+    Result<void> AddLiteralProvider(const ScriptLiteralProvider& provider) noexcept;
+    Result<void> AddLanguageFunction(const ScriptLanguageFunction& function) noexcept;
+
+    // 내장 Tag 리터럴·`Tag.Find`·`TagSet.*`가 쓰는 태그 사전이다(22절 a-D5·a-D6 — null이면 없음,
+    // 이 host보다 오래 산다). 바꾸는 규칙은 ScriptRuntime::SetTagDictionary가 지킨다.
+    void SetTagDictionary(const tags::TagDictionary* dictionary) noexcept {
+        tags_ = dictionary;
+    }
+
+    const tags::TagDictionary* TagDictionary() const noexcept {
+        return tags_;
+    }
+
     // 정의한 host 이벤트 수다.
     usize HostEventCount() const noexcept {
         return hostEvents_.Size();
@@ -390,6 +484,8 @@ public:
     bool IsA(uint64 handle, uint64 type) noexcept override;
     sparks::VmFaultKind InitializeStruct(sparks::VmHostCall& call) noexcept override;
     bool AppendEnumName(uint64 type, uint64 value, StringBuilderBase& out) noexcept override;
+    // Tag 범위 번호(22절 a-D1)는 사전 이름, 그 밖·사전에 없는 번호는 거짓이다.
+    bool AppendName(uint64 value, StringBuilderBase& out) noexcept override;
     void OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32 classIndex,
                         uint32 field) noexcept override;
 
@@ -538,6 +634,11 @@ private:
         bool computed = false;
         const FunctionSchema* setter = nullptr;
         const RuntimeFunctionOps* setterOps = nullptr;
+        // Literal·LanguageFunction: 공급자 함수와 그 context, 공급자가 정한 값 번호다(22절 a-D4).
+        ScriptLiteralMake make = nullptr;
+        ScriptLanguageCall language = nullptr;
+        void* provider = nullptr;
+        uint64 providerValue = 0;
     };
 
     // 엔진 struct 하나의 host 배치다(멤버는 structMembers_[firstMember, +memberCount)). defaults는
@@ -825,6 +926,18 @@ private:
     sparks::VmFaultKind Fault(sparks::VmHostCall& call, const Binding& binding,
                               const char* operation, ErrorCode error) noexcept;
 
+    // Literal·LanguageFunction 참조를 공급자 표(내장 Tag 먼저)로 묶는다(22절 a-D4·a-D5 —
+    // ScriptHostLiterals.cpp). 거부는 reason("'이름': 사유")과 오류다.
+    Result<sparks::VmHostBinding> BindLiteral(const sparks::VmBindRequest& request,
+                                              StringBuilderBase& reason) noexcept;
+    Result<sparks::VmHostBinding> BindLanguageFunction(const sparks::VmBindRequest& request,
+                                                       StringBuilderBase& reason) noexcept;
+    // 내장 Tag 공급자(ScriptHostTags.cpp)다: name이 내장 이름이면 그 함수를 채우고 참이다.
+    static bool BuiltinLiteral(StringView kind, ScriptLiteralBind& bind,
+                               ScriptLiteralMake& make) noexcept;
+    static bool BuiltinLanguageFunction(StringView name, ScriptLanguageBind& bind,
+                                        ScriptLanguageCall& call) noexcept;
+
     Allocator* allocator_;
     ObjectRegistry* registry_;
     ObjectAccessContext access_;
@@ -877,6 +990,28 @@ private:
     usize writeNesting_ = 0;
     // 마지막 Fault의 원인 오류다(ReplayFieldWrite가 fault를 오류로 돌려준다).
     ErrorCode lastFault_ = ErrorCode::None;
+    // 등록한 리터럴 공급자·host 언어 함수(22절 a-D4 — 내장 Tag는 표 밖)와 태그 사전이다.
+    struct LiteralProviderEntry {
+        explicit LiteralProviderEntry(Allocator& allocator) noexcept : kind(allocator) {
+        }
+
+        String kind;
+        void* context = nullptr;
+        ScriptLiteralBind bind = nullptr;
+        ScriptLiteralMake make = nullptr;
+    };
+    struct LanguageFunctionEntry {
+        explicit LanguageFunctionEntry(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        String name;
+        void* context = nullptr;
+        ScriptLanguageBind bind = nullptr;
+        ScriptLanguageCall call = nullptr;
+    };
+    Array<LiteralProviderEntry> literalProviders_;
+    Array<LanguageFunctionEntry> languageFunctions_;
+    const tags::TagDictionary* tags_ = nullptr;
 };
 
 } // namespace rocks

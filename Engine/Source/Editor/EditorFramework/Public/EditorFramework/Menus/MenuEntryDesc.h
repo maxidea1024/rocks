@@ -28,7 +28,7 @@ enum class MenuEntryKind : uint8 {
 // 사용 예:
 //   registry.AddEntry(owner, "Shell.MainMenu.File", "Exit",
 //                     {.kind = MenuEntryKind::Action, .name = "Exit",
-//                      .label = Loc("Shell.File.Exit", "Exit"),
+//                      .label = Loc("Shell.Menu.File.Exit", "Exit"),
 //                      .action = {.execute = Delegate<void()>::CreateLambda(...)},
 //                      .shortcut = {.key = input::Key::F4, .alt = true}});
 struct MenuEntryDesc {

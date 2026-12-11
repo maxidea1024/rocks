@@ -32,6 +32,13 @@ constexpr StringView EllipsisMarkerText = "\xE2\x80\xA6";
 constexpr int32 MenuHeadingLetterSpacing = 250;
 // 그림자 견본의 오프셋이다.
 constexpr Vec2 ShadowOffset{1, 1};
+// 글자 외곽선 견본 값이다(Docs/Design/UiToolkit 45.2절 — 어두운 바탕에서 보이는 주황 외곽선).
+constexpr float SampleOutlineSize = 2;
+constexpr LinearColor SampleOutlineColor{1.0f, 0.35f, 0.05f, 1.0f};
+// 외곽선 그림자 견본의 그림자 offset이다.
+constexpr Vec2 OutlineShadowOffset{3, 3};
+// 속 빈 외곽선 견본의 채움 알파다(채움만 반투명 — separateFillAlpha).
+constexpr float HollowFillAlpha = 0.15f;
 // 표의 열 수(이름·글꼴 설명·견본)다.
 constexpr uint32 TableColumns = 3;
 
@@ -400,6 +407,39 @@ Result<SharedPtr<Element>> MakeParagraphTable(GalleryContext& context) noexcept 
                 add("Shadow", "SetParagraphStyle(shadow)", Move(shadow));
             }
         }
+    }
+
+    // 글자 외곽선(TX-OL — 45.2절): 둥근·각진 모서리, 채움만 반투명, 그림자에도 외곽선.
+    {
+        const ColorRef outlineColor = ColorRef::Specified(SampleOutlineColor);
+        const auto outlined = [&](const FontOutline& outline, Vec2 shadowOffset,
+                                  float fillAlpha) noexcept {
+            auto label = MakeText(context, context.strings.Get("pangram.latin"), LargeFont);
+            if (!label) {
+                return label;
+            }
+
+            auto set = label.Value()->SetOutline(outline);
+            if (set && shadowOffset != Vec2{}) {
+                set = label.Value()->SetParagraphStyle({}, shadowOffset, {0, 0, 0, 1});
+            }
+
+            if (fillAlpha < 1) {
+                label.Value()->SetColor(LinearColor{1, 1, 1, fillAlpha});
+            }
+
+            return set ? Move(label) : Result<SharedPtr<TextLabel>>::Failure(set.Error());
+        };
+        add("Outline", "SetOutline({size 2})",
+            outlined({.size = SampleOutlineSize, .color = outlineColor}, {}, 1));
+        add("Outline - mitered", "SetOutline({size 2, mitered})",
+            outlined({.size = SampleOutlineSize, .mitered = true, .color = outlineColor}, {}, 1));
+        add("Outline - hollow", "SetOutline({separateFillAlpha}) + fill alpha 0.15",
+            outlined({.size = SampleOutlineSize, .separateFillAlpha = true, .color = outlineColor},
+                     {}, HollowFillAlpha));
+        add("Outline - with shadow", "SetOutline({applyToDropShadows}) + shadow (3, 3)",
+            outlined({.size = SampleOutlineSize, .applyToDropShadows = true, .color = outlineColor},
+                     OutlineShadowOffset, 1));
     }
 
     if (!status.Ok()) {

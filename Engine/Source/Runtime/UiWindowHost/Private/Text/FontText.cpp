@@ -284,27 +284,39 @@ Result<void> FontText::Upload() noexcept {
     return textures_.Upload(*cache_);
 }
 
-Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float scale) noexcept {
+Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float scale,
+                                        const PaintGlyphOutline& outline) noexcept {
     if (cache_.Get() == nullptr) {
         return Result<ResolvedGlyph>::Failure(ErrorCode::NotReady);
     }
 
-    if (!(scale > 0) || !math::IsFinite(scale) || source.face == nullptr) {
+    if (!(scale > 0) || !math::IsFinite(scale) || source.face == nullptr || !(outline.size >= 0) ||
+        !math::IsFinite(outline.size)) {
         return Result<ResolvedGlyph>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // face는 RasterGlyph가 넣은 이 글꼴의 backend face다.
+    // face는 RasterGlyph가 넣은 이 글꼴의 backend face다. 외곽선은 cache 키의 일부다(UE
+    // FFontOutlineSettings::IsIdenticalToForCaching — 색은 빠진다).
     auto cached =
         cache_->FindOrAdd({.face = static_cast<text::BackendFace*>(const_cast<void*>(source.face)),
                            .glyphIndex = source.glyphIndex,
                            .size = source.size,
-                           .scale = scale});
+                           .scale = scale,
+                           .outline = {.size = outline.size,
+                                       .mitered = outline.mitered,
+                                       .separateFillAlpha = outline.separateFillAlpha}});
     if (!cached) {
         return Result<ResolvedGlyph>::Failure(cached.Error());
     }
 
     const text::CachedGlyph& entry = cached.Value();
     if (!entry.valid || entry.rect.width == 0 || entry.rect.height == 0) {
+        return Result<ResolvedGlyph>::Success({});
+    }
+
+    // 외곽선을 지원하지 않는 글리프(비트맵 strike·색 글리프)는 외곽선 pass가 건너뛴다(UE
+    // SupportsOutline 거짓 — 채움 글리프가 그대로 나온다).
+    if (outline.size > 0 && !entry.supportsOutline) {
         return Result<ResolvedGlyph>::Success({});
     }
 
@@ -371,6 +383,18 @@ Result<void> FontText::ShapeRuns(TextLabel& label, StringView plain, Span<const 
                                  const ParagraphShapeOptions& options) noexcept {
     if (font_.Get() == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    // run마다 다른 외곽선은 아직 없다(Docs/Design/UiToolkit 45.2절 12항 — 레이블 전체 외곽선은
+    // TextLabel::SetOutline). 실린 외곽선을 조용히 버리지 않고 거부한다.
+    if (options.defaultFont.outline.IsVisible()) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    for (const TextShapeRun& run : runs) {
+        if (run.font.outline.IsVisible()) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
     }
 
     Array<text::ParagraphRun> paragraphRuns(allocator_);

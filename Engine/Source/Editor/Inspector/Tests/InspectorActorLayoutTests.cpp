@@ -94,12 +94,12 @@ ObjectHandle sectionOutsider{};
 ObjectHandle sectionRoot{};
 
 constexpr InspectorSectionRow SectionLocationRows[] = {
-    {.member = "translation", .name = {"Strata.Inspector.Tests", "Section.Where", "Where"}},
-    {.member = "noSuchMember", .name = {"Strata.Inspector.Tests", "Section.Missing", "Missing"}},
+    {.member = "translation", .name = Loc("InspectorTests.Section.Where", "Where")},
+    {.member = "noSuchMember", .name = Loc("InspectorTests.Section.Missing", "Missing")},
 };
 
 constexpr InspectorSectionRow SectionScaleRows[] = {
-    {.member = "scale", .name = {"Strata.Inspector.Tests", "Section.Size", "Size"}},
+    {.member = "scale", .name = Loc("InspectorTests.Section.Size", "Size")},
 };
 
 Result<void> LayoutFilteredSections(InspectorLayoutBuilder& layout) noexcept {

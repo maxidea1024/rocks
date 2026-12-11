@@ -332,12 +332,18 @@ Result<void> GraphPassContext::SetParameters(const ShaderResourceMap& map,
         }
 
         if (!declared) {
-            TraceScopeName* passName = graph_.state_->passes[pass_].name;
-            Log::Error(
-                detail::LogRenderGraph,
-                "Render graph pass '{Pass}' binds parameter '{Parameter}' to a graph resource "
-                "the pass did not declare; declare it in the pass accesses",
-                passName != nullptr ? ScopeNameText(*passName) : "", entry.name);
+            // pass마다 한 번만 찍는다(실패는 호출마다 돌려준다). 선언은 했는데 장치 자원이 없는
+            // 경우(연결 전 import)도 같은 길이라 메시지가 둘을 함께 적는다.
+            detail::PassRecord& record = graph_.state_->passes[pass_];
+            if (!record.undeclaredParameterLogged) {
+                record.undeclaredParameterLogged = true;
+                Log::Error(detail::LogRenderGraph,
+                           "Render graph pass '{Pass}' binds parameter '{Parameter}' to a graph "
+                           "resource the pass did not declare or that has no device resource; "
+                           "declare it in the pass accesses",
+                           record.name != nullptr ? ScopeNameText(*record.name) : "", entry.name);
+            }
+
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 

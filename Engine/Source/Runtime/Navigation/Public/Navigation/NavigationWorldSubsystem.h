@@ -1,12 +1,14 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/TypeKey.h>
 #include <Navigation/NavRuntimeGeneration.h>
 #include <Navigation/NavAgentConfig.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavCollectWarnings.h>
+#include <Navigation/NavInvokerSettings.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileCoord.h>
@@ -40,6 +42,10 @@ struct NavDynamicState;
 //   NV4a3b). World에 scheduler(GcScheduler)가 있으면 대기 tile을 worker job으로 짓고 다음 Tick에
 //   거둬 commit한다(4.10절 NV4b — 모든 agent 합 min(worker 수, maxSimultaneousTileJobs)개, seed에
 //   가까운 tile 먼저). 전체 다시 짓기·게임 끝·Deinitialize는 짓는 중 job을 기다려 버린다.
+// - invoker(4.10절 NV4c): RegisterNavigationInvoker로 actor를 등록하면 갱신 간격
+//   (activeTilesUpdateInterval)마다 그 위치를 읽는다. generateOnlyAroundInvokers가 참인
+//   Game·Tryout World(Static 아님)는 invoker 주변 tile만 짓는다(활성 tile 모드 — 전체 빌드는 빈
+//   navmesh로 시작한다). 그 밖에는 invoker 위치가 대기 tile 정렬 seed다.
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
@@ -137,6 +143,39 @@ public:
     //   (void)navigation.SetNavigationSeedLocations(Span<const Vec3d>(&playerLocation, 1));
     Result<void> SetNavigationSeedLocations(Span<const Vec3d> seeds) noexcept;
 
+    // actor를 invoker로 등록한다(4.10절 NV4c — UE RegisterInvoker). 같은 actor를 다시 부르면 값을
+    // 바꾼다. 다음 갱신부터 쓴다. removalRadius가 generationRadius보다 작으면 generationRadius로
+    // 올린다(UE 규칙 — Debug 로그). 활성 tile 모드가 아니면 처음 한 번 이유를 로그로
+    // 남긴다(invoker는 정렬 seed로만 쓴다). 등록은 OnWorldEndPlay·Deinitialize가 비운다. 오류:
+    // Initialize 전·Deinitialize 뒤(NotReady), 이 World의 살아 있는 Actor가 아님(null·component·
+    // 회수·파괴 요청)·비유한·음수·NavInvokerMaxRadius 초과 반경(InvalidArgument — Warning), 할당
+    // 실패(OutOfMemory).
+    //
+    // 사용 예:
+    //   (void)navigation.RegisterNavigationInvoker(pawn, NavInvokerSettings{});
+    Result<void> RegisterNavigationInvoker(ObjectHandle actor,
+                                           const NavInvokerSettings& settings) noexcept;
+
+    // invoker 등록을 푼다(없으면 아무것도 하지 않는다). 다음 갱신이 그 invoker 없이 활성 tile을
+    // 다시 센다(UE와 같다 — 바로 지우지 않는다).
+    void UnregisterNavigationInvoker(ObjectHandle actor) noexcept;
+
+    // 등록된 invoker 수다(갱신에서 빠진 actor는 그때 줄어든다).
+    usize InvokerCount() const noexcept {
+        return invokers_.Count();
+    }
+
+    // agent의 coord가 활성 tile인지다(활성 tile 모드가 아니거나 agent가 범위 밖이면 거짓).
+    bool IsTileActive(usize agent, NavTileCoord coord) const noexcept;
+
+    // agent의 활성 tile 수다(활성 tile 모드가 아니거나 agent가 범위 밖이면 0).
+    usize ActiveTileCount(usize agent) const noexcept;
+
+    // 활성 tile 모드인지다(Initialize가 정한다).
+    bool UsesActiveTiles() const noexcept {
+        return activeTiles_;
+    }
+
     // properties가 고르는 agent 번호다(SelectNavAgent — 모르는 이름·크기는 종류별로 한 번 Warning).
     usize SelectAgent(const NavAgentProperties& properties) noexcept;
 
@@ -156,6 +195,12 @@ public:
                                     NavElementChange change) noexcept override;
 
 private:
+    // 등록된 invoker 하나다(비유한 위치 Warning은 invoker마다 한 번 — 다시 등록하면 다시 알린다).
+    struct InvokerEntry {
+        NavInvokerSettings settings;
+        bool warnedLocation = false;
+    };
+
     NavMesh& Selected(const NavAgentProperties& properties) noexcept;
     // BeginPlay·Tick 빌드가 실패했을 때 다음 Tick에 다시 짓게 한다.
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
@@ -189,6 +234,15 @@ private:
     void ClearTileContexts() noexcept;
     // Rebuild의 수집·빌드 몸체다(짓는 중 job을 버린 뒤).
     Result<void> RebuildNavMeshes() noexcept;
+    // 갱신 시각이면 invoker 위치를 읽고(없는 actor는 뺀다) 활성 모드면 활성 tile을 다시 센다.
+    void UpdateInvokers() noexcept;
+    // agent마다 활성 tile 집합을 다시 세어 빠진 좌표를 지우고 더한 좌표를 대기에 넣는다.
+    void UpdateActiveTiles() noexcept;
+    // 전체 빌드가 이전 navmesh를 둔 agent(replaced bit 없음)의 활성 좌표를 모두 대기에 다시 넣는다.
+    // 할당 실패면 거짓이다.
+    bool RequeueKeptActiveTiles(uint64 replaced) noexcept;
+    // 활성 tile 모드가 아닌데 invoker를 등록하면 처음 한 번 이유를 알린다.
+    void LogInvokerMode() noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
@@ -217,6 +271,15 @@ private:
     int32 maxTileJobs_ = NavDefaultMaxSimultaneousTileJobs;
     bool warnedUnknownName_ = false;
     bool warnedUnknownSize_ = false;
+    // 등록된 invoker다(actor → 입력 값 — 4.10절 NV4c).
+    HashMap<ObjectHandle, InvokerEntry> invokers_;
+    // 설정 generateOnlyAroundInvokers와 그것이 실제로 켠 활성 tile 모드다.
+    bool generateOnlyAroundInvokers_ = false;
+    bool activeTiles_ = false;
+    // invoker 갱신 간격(초)이다.
+    double invokerUpdateInterval_ = NavDefaultActiveTilesUpdateInterval;
+    // 활성 tile 모드 아님을 알렸다(처음 등록 때 한 번).
+    bool invokerModeLogged_ = false;
 };
 
 } // namespace rocks

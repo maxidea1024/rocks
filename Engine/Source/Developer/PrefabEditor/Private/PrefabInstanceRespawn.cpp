@@ -458,6 +458,33 @@ Result<void> WalkPrefabRespawnRows(World& world, PrefabWorld& prefabs, ObjectHan
         return Result<void>::Failure(error);
     };
 
+    // 여러 인스턴스 훑기의 전제다: 모두 level 안이고, 주소 번호가 있는 handle을 두 인스턴스가
+    // 나누지 않는다(같은 Actor를 두 fill이 준 경우 — 처음 slot이 이기면 두 S가 그 Actor를 각자
+    // 추가 노드로 기록한다).
+    for (usize index = 0; index < instances.Size(); ++index) {
+        const PrefabRespawnPrepared& prepared = *instances[index];
+        if (prepared.record == nullptr || prepared.record->level != level) {
+            Log::Error(LogPrefabRespawn,
+                       "Prefab {Prefab} respawn walk got an instance outside the walked level",
+                       asset.value);
+            return fail(ErrorCode::InvalidArgument);
+        }
+
+        bool shared = false;
+        prepared.numbers.ForEach([&](const ObjectHandle& handle, const uint32&) noexcept {
+            for (usize other = 0; other < index && !shared; ++other) {
+                shared = instances[other]->numbers.Contains(handle);
+            }
+        });
+        if (shared) {
+            Log::Error(LogPrefabRespawn,
+                       "Prefab {Prefab} instance {Instance} shares an object with another instance "
+                       "respawned in the same walk; the same actor was given to two instances",
+                       asset.value, prepared.record->instanceGuid);
+            return fail(ErrorCode::InvalidArgument);
+        }
+    }
+
     Allocator& allocator = prefabs.GetAllocator();
     Array<ObjectHandle> body(allocator);
     if (auto collected = CollectBodyNodes(world, prefabs, level, excluded, body); !collected) {
@@ -515,6 +542,12 @@ RespawnPrefabInstance(PrefabRespawnPrepared& prepared, const PrefabRespawnRows& 
     World& world = *prepared.world;
     PrefabWorld& prefabs = *prepared.prefabs;
     Allocator& allocator = prefabs.GetAllocator();
+    // 같은 Level의 앞 인스턴스 다시 spawn이 장부를 옮겼을 수 있다(16.20절).
+    prepared.record = prefabs.FindInstance(prepared.id);
+    if (prepared.record == nullptr) {
+        return PrefabEditFail(failure, ErrorCode::StaleHandle, asset);
+    }
+
     const PrefabInstanceRecord& record = *prepared.record;
     const PrefabInstanceId old = prepared.id;
     const ObjectHandle level = record.level;
