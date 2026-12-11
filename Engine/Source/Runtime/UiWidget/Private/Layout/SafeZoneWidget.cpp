@@ -27,7 +27,7 @@ Result<void> SafeZoneWidget::UpdateSafety(ObjectHandle slot, bool titleSafe, Vec
     titleSafe_ = titleSafe;
     scale_ = scale;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -54,7 +54,7 @@ Result<void> SafeZoneWidget::AttachChild(ObjectRegistry& objects, ObjectHandle s
 
     titleSafe_ = titleSafe;
     scale_ = scale;
-    ApplyProperties(panel);
+    ReapplyProperties(panel);
     return Result<void>::Success();
 }
 
@@ -92,7 +92,7 @@ Result<void> SafeZoneWidget::SetSafeInsets(Vec4 titleInsets, Vec4 actionInsets) 
     titleInsets_ = titleInsets;
     actionInsets_ = actionInsets;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -104,14 +104,17 @@ void SafeZoneWidget::SetSidesToPad(bool left, bool top, bool right, bool bottom)
     right_ = right;
     bottom_ = bottom;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 }
 
-void SafeZoneWidget::ApplyProperties(Element& element) noexcept {
+void SafeZoneWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     const Vec4 insets = (titleSafe_ ? titleInsets_ : actionInsets_) * scale_;
-    (void)StaticElementCast<Frame>(element).SetPadding(
-        {left_ ? insets.x : 0, top_ ? insets.y : 0, right_ ? insets.z : 0, bottom_ ? insets.w : 0});
+    // 안쪽 여백은 기기 안전 영역 × 배율이다(패딩 필드 넷이 어느 변을 쓸지 고른다).
+    report.Check(titleSafe_ ? StringView("titleInsets/scale") : StringView("actionInsets/scale"),
+                 StaticElementCast<Frame>(element).SetPadding(
+                     {left_ ? insets.x : 0, top_ ? insets.y : 0, right_ ? insets.z : 0,
+                      bottom_ ? insets.w : 0}));
 }
 
 } // namespace rocks::ui

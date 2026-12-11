@@ -25,7 +25,7 @@ Result<void> SizeBoxWidget::SetMinimumSize(Vec2 value) noexcept {
 
     minimumSize_ = value;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -38,7 +38,7 @@ Result<void> SizeBoxWidget::SetMaximumSize(Vec2 value) noexcept {
 
     maximumSize_ = value;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -103,18 +103,18 @@ Vec2 SizeBoxWidget::MinimumSize() const noexcept {
     return minimumSize_;
 }
 
-void SizeBoxWidget::ApplyProperties(Element& element) noexcept {
+void SizeBoxWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<SizeBox>(element);
-    (void)native.SetSizeRange(minimumSize_, maximumSize_);
-    (void)native.SetAspectRatioRange(aspectRange_.x, aspectRange_.y);
+    report.Check("minimumSize", native.SetSizeRange(minimumSize_, maximumSize_));
+    report.Check("aspectRange", native.SetAspectRatioRange(aspectRange_.x, aspectRange_.y));
     if (overrideWidth_) {
-        (void)native.SetWidthOverride(widthOverride_);
+        report.Check("widthOverride", native.SetWidthOverride(widthOverride_));
     } else {
         native.ClearWidthOverride();
     }
 
     if (overrideHeight_) {
-        (void)native.SetHeightOverride(heightOverride_);
+        report.Check("heightOverride", native.SetHeightOverride(heightOverride_));
     } else {
         native.ClearHeightOverride();
     }

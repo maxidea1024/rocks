@@ -8,6 +8,18 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogWidgetNotify{"UiWidget.Notify"};
+constexpr LogCategory LogWidgetApply{"UiWidget.Apply"};
+// 적용 실패 Warning에 넣는 필드 목록의 최대 byte 수다(넘는 항목부터 생략한다).
+constexpr usize ApplyReportTextCapacity = 512;
+// 항목 하나의 꾸밈 byte 수다(" (" + ")").
+constexpr usize ApplyEntryDecorationBytes = 3;
+// 생략 표시("...")의 byte 수다.
+constexpr usize ApplyEllipsisBytes = 3;
+
+// 보고 칸을 넘친 실패 수를 덧붙이는 글이다(없으면 빈 글).
+StringView OverflowSuffix(usize overflow) noexcept {
+    return overflow == 0 ? StringView() : StringView(" and more fields");
+}
 
 } // namespace
 
@@ -38,10 +50,15 @@ Result<SharedPtr<Element>> Widget::TakeElement(ObjectRegistry& objects) noexcept
         built.Value()->SetEnabled(enabled_);
         ApplyVisibility(*built.Value());
         built.Value()->SetClipToBounds(ToElement(clipping_));
-        (void)built.Value()->SetRenderOpacity(renderOpacity_);
+        // 기반 값과 하위 클래스 값의 실패를 한 보고에 모은다(46.7절).
+        PropertyApplyReport report;
+        report.Check("renderOpacity", built.Value()->SetRenderOpacity(renderOpacity_));
         auto affine = transform_.ToAffine();
-        if (affine && affine.Value() != AffineTransform2D{}) {
-            (void)built.Value()->SetRenderTransform(affine.Value(), renderPivot_);
+        if (!affine) {
+            report.Check("renderTransform", Result<void>::Failure(affine.Error()));
+        } else if (affine.Value() != AffineTransform2D{}) {
+            report.Check("renderTransform",
+                         built.Value()->SetRenderTransform(affine.Value(), renderPivot_));
         }
 
         if (overrideCursor_) {
@@ -49,7 +66,8 @@ Result<SharedPtr<Element>> Widget::TakeElement(ObjectRegistry& objects) noexcept
         }
 
         built.Value()->SetForceVolatile(forceVolatile_);
-        ApplyProperties(*built.Value());
+        ApplyProperties(*built.Value(), report);
+        FinishApply(report, true);
         auto semantics = ApplySemantics(objects, *built.Value());
         if (!semantics) {
             ReleaseElements();
@@ -68,7 +86,81 @@ void Widget::ReleaseElements() noexcept {
     cached_ = {};
 }
 
-void Widget::ApplyProperties(Element&) noexcept {
+void Widget::ApplyProperties(Element&, PropertyApplyReport&) noexcept {
+}
+
+void Widget::ReapplyProperties(Element& element) noexcept {
+    PropertyApplyReport report;
+    ApplyProperties(element, report);
+    // 기반 값은 이 보고에 없으므로 깨끗해도 다시 무장하지 않는다(46.7절 4항).
+    FinishApply(report, false);
+}
+
+void Widget::FinishApply(const PropertyApplyReport& report, bool complete) noexcept {
+    if (report.IsClean()) {
+        // 모든 값을 본 적용(Element 만들기)이 깨끗할 때만 다시 무장한다 — 하위 클래스 값만 본
+        // 적용이 무장하면 남은 기반 값 실패를 다음 만들기에서 또 알린다.
+        if (complete) {
+            applyWarned_ = false;
+        }
+
+        return;
+    }
+
+    if (applyWarned_) {
+        return;
+    }
+
+    applyWarned_ = true;
+    // 필드 목록은 고정 버퍼에 항목 단위로 담는다(로그 한 줄 — 할당 없이). 들어가지 않는 항목부터는
+    // 생략 표시를 붙인다.
+    char fields[ApplyReportTextCapacity];
+    usize length = 0;
+    bool truncated = false;
+    const auto append = [&fields, &length](StringView piece) noexcept {
+        for (usize index = 0; index < piece.ByteCount(); ++index) {
+            fields[length + index] = piece.Data()[index];
+        }
+
+        length += piece.ByteCount();
+    };
+    for (const auto& entry : report.Entries()) {
+        const StringView separator(length != 0 ? ", " : "");
+        const StringView detail(entry.corrected ? "corrected" : ErrorCodeName(entry.error));
+        const usize need = separator.ByteCount() + entry.field.ByteCount() + detail.ByteCount() +
+                           ApplyEntryDecorationBytes;
+        if (length + need > ApplyReportTextCapacity - ApplyEllipsisBytes) {
+            truncated = true;
+            break;
+        }
+
+        append(separator);
+        append(entry.field);
+        append(" (");
+        append(detail);
+        append(")");
+    }
+
+    if (truncated) {
+        append("...");
+    }
+
+    StringView typeName("Unknown");
+    auto type = TryGetType();
+    if (type) {
+        const auto& schema = type.Value().Schema();
+        const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+        typeName = StringView(name.Data(), name.Size());
+    }
+
+    // 거부된 값은 Element의 이전 값(새 Element면 기본값)이 남고, corrected 값은 규칙대로 바꿔
+    // 읽은 값이 들어간다.
+    Log::Warning(LogWidgetApply,
+                 "{Type} (object slot {Slot}) could not apply its stored values: {Fields}{More}; "
+                 "rejected values keep the element's previous or default value, corrected values "
+                 "are read by the widget's rule",
+                 typeName, Handle().slot, StringView(fields, length),
+                 OverflowSuffix(report.OverflowCount()));
 }
 
 void Widget::OnRebuilt() noexcept {

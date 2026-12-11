@@ -24,7 +24,7 @@ Result<void> ImageWidget::SetResource(AssetId asset) noexcept {
     }
 
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -79,7 +79,7 @@ Result<void> ImageWidget::SetImageSize(Vec2 value) noexcept {
 
     imageSize_ = value;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -92,7 +92,7 @@ Result<void> ImageWidget::SetTint(LinearColor tint) noexcept {
 
     tint_ = tint;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -113,10 +113,10 @@ LinearColor ImageWidget::Tint() const noexcept {
     return tint_;
 }
 
-void ImageWidget::ApplyProperties(Element& element) noexcept {
+void ImageWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     DropStaleDynamicMaterial(&element);
     auto& native = StaticElementCast<Image>(element);
-    (void)native.SetBrush(GetBrush());
+    report.Check("imageSize/tint", native.SetBrush(GetBrush()));
     native.SetAssetBrush(UiAssetKey{resource_.asset.value});
     // 요소도 소유를 함께 쥔다(렌더러가 죽은 brush 검사는 요소가 한다 — 41.12절 6항). 에셋에서 만든
     // 인스턴스는 키를 옮길 때 요소가 놓도록 에셋 몫으로 넣는다(41.16절 9항).
@@ -159,7 +159,7 @@ void ImageWidget::SetMaterialBrush(SharedPtr<MaterialBrush> brush) noexcept {
         // 요소가 쥔 것도 바꾼다(null이면 요소도 뗀다 — brush를 넣기 전에 놓아야 SetBrush가 옛 id를
         // 다시 붙이지 않는다).
         native.SetMaterialBrush(materialBrush_);
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     // 요소도 앞 인스턴스를 놓은 뒤에 lease를 놓는다.

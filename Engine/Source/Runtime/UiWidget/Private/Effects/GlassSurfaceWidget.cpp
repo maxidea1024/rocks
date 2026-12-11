@@ -1,17 +1,10 @@
 #include <UiWidget/Effects/GlassSurfaceWidgetSlot.generated.h>
 #include "../Core/MakeWidgetElement.h"
 #include <UiWidget/Effects/GlassSurfaceWidget.h>
-#include <Core/Diagnostics/Log.h>
 #include <UiCore/UiAssetKey.h>
 #include <UiFramework/Effects/GlassSurface.h>
 
 namespace rocks::ui {
-
-namespace {
-
-constexpr LogCategory LogGlassWidget{"UiWidget.Glass"};
-
-} // namespace
 
 TypeId GlassSurfaceWidget::SlotType() const noexcept {
     return GeneratedType<GlassSurfaceWidgetSlot>::Id();
@@ -59,7 +52,7 @@ Result<void> GlassSurfaceWidget::SetShapeAsset(AssetId asset) noexcept {
     }
 
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -135,30 +128,28 @@ Result<void> GlassSurfaceWidget::SetLowQualityFallbackBrush(const Brush& brush) 
     return Result<void>::Success();
 }
 
-void GlassSurfaceWidget::ApplyProperties(Element& element) noexcept {
+void GlassSurfaceWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<GlassSurface>(element);
-    (void)native.SetCornerRadius(cornerRadius_);
+    report.Check("cornerRadius", native.SetCornerRadius(cornerRadius_));
     const bool hasAsset = !shapeAsset_.asset.IsNull();
     if (hasAsset) {
-        // 모양 출처는 하나다(43.8절 16). 둘 다 찬 애셋은 원인을 알리고 에셋을 쓴다.
-        if (!shapeImage_.View().IsEmpty() && !shapeConflictWarned_) {
-            shapeConflictWarned_ = true;
-            Log::Warning(LogGlassWidget,
-                         "Glass surface widget has both shapeImage {Path} and shapeAsset {Asset}; "
-                         "the shape asset is used",
-                         shapeImage_.View(), shapeAsset_.asset);
+        // 모양 출처는 하나다(43.8절 16). 둘 다 찬 애셋은 모양 이미지를 무시했다고 보고하고 에셋을
+        // 쓴다.
+        if (!shapeImage_.View().IsEmpty()) {
+            report.Corrected("shapeImage");
         }
 
-        (void)native.SetShapeAsset(UiAssetKey{shapeAsset_.asset.value});
+        report.Check("shapeAsset", native.SetShapeAsset(UiAssetKey{shapeAsset_.asset.value}));
     } else if (shapeImage_.View().IsEmpty()) {
         native.ClearShapeImage();
         native.ClearShapeAsset();
     } else {
-        (void)native.SetShapeImage(VectorImageKey::FromPath(shapeImage_.View()));
+        report.Check("shapeImage",
+                     native.SetShapeImage(VectorImageKey::FromPath(shapeImage_.View())));
     }
 
     if (styleExplicit_) {
-        (void)native.SetStyle(style_);
+        report.Check("style", native.SetStyle(style_));
     } else {
         native.UseThemeStyle();
     }
@@ -166,7 +157,7 @@ void GlassSurfaceWidget::ApplyProperties(Element& element) noexcept {
     native.SetLowQuality(lowQuality_);
     auto fallback = fallback_;
     fallback.tint = fallbackTint_;
-    (void)native.SetLowQualityFallbackBrush(fallback);
+    report.Check("fallbackTint", native.SetLowQualityFallbackBrush(fallback));
 }
 
 } // namespace rocks::ui

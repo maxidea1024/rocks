@@ -47,7 +47,7 @@ public:
 protected:
     TypeId SlotType() const noexcept override;
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     ROCKS_PROPERTY(Name = "cornerRadius", Edit, Category = "Appearance", Min = 0,
@@ -75,8 +75,6 @@ private:
     ROCKS_NATIVE() Brush fallback_ {};
     ROCKS_NATIVE() GlassStyle style_ {};
     ROCKS_NATIVE() bool styleExplicit_ = false;
-    // 모양 출처가 둘인 애셋을 알렸는지다(위젯마다 한 번).
-    ROCKS_NATIVE() bool shapeConflictWarned_ = false;
 };
 
 } // namespace rocks::ui
