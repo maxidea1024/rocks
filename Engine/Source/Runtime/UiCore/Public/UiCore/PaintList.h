@@ -116,12 +116,36 @@ enum class GlyphOutlineMissing : uint8 {
 // UE 5.8 비활성 효과의 알파 배율이다(SlateElementPixelShader.usf 645행 OutColor.a *= .45f).
 inline constexpr float DisabledEffectOpacity = 0.45f;
 
+// 기록 공간을 곱한 2x2 성분 중 가장 큰 성분 대비 이 비율 이하인 성분은 0으로 맞춘다
+// (PaintList::SetRecordSpace — float 회전과 그 역을 곱한 오차는 1e-6 안팎이다).
+inline constexpr float SpaceAxisTolerance = 1e-5f;
+
 // Game lane에서 작성하는 CPU 그리기 목록이다. 현재 사각형만 기록하며 GPU 자원을 소유하지 않는다.
 class ROCKS_UICORE_API PaintList {
 public:
     explicit PaintList(Allocator& allocator) noexcept;
 
-    // 할당에 실패하면 기존 목록을 유지한다.
+    // 기록 공간이다(Docs/Design/UiToolkit 45.7절 SH-F2 — 보관 표면 좌표 기록). 아래 TryAdd*·
+    // PushClip이 받은 geometry(유리 그룹은 GlassPaint::space도)에 이 변환을 한 번 곱한 뒤
+    // 기록한다. 그래서 clip 축 정렬 판정, 글리프 화소 맞춤, 벡터·거리장 래스터 크기가 이 공간의
+    // 화소로 계산된다. 기본은 항등(창 좌표)이다. Clear는 공간을 유지한다. 곱한 결과에서 다른
+    // 성분 대비 SpaceAxisTolerance 이하인 성분은 0으로 맞춘다(회전한 요소의 역을 곱해 상쇄한
+    // 회전이 실수 오차로 남지 않게).
+    //
+    // 사용 예(요소 사각형 왼쪽 위를 원점으로 배율 2 표면에 기록):
+    //   AffineTransform2D inverse;
+    //   (void)geometry.render.TryInverse(inverse);
+    //   list.SetRecordSpace(AffineTransform2D{2, 0, 0, 2, 0, 0}.Compose(inverse));
+    void SetRecordSpace(const AffineTransform2D& space) noexcept;
+    const AffineTransform2D& RecordSpace() const noexcept;
+    // transform에 기록 공간을 곱한 값이다(기록이 쓰는 것과 같은 규칙 — 작은 성분 정리 포함).
+    // 요소가 직접 화소에 맞추는 값(그림자 원점 등)은 창 render가 아니라 이것으로 계산해야 보관
+    // 표면 안에서도 표면 화소에 맞는다.
+    AffineTransform2D SpacedTransform(const AffineTransform2D& transform) const noexcept;
+
+    // 할당에 실패하면 기존 목록을 유지한다. box.geometry에 기록 공간을 곱한다. box에 직접 넣은
+    // clip(hasClip — 창 좌표 사각형)도 공간으로 옮기고, 공간이 축 정렬이 아니면 Unsupported다(목록
+    // clip이 있으면 그것으로 바뀐다).
     Result<void> TryAddBox(const PaintBox& box) noexcept;
 
     // 글리프 왼쪽 위를 창 픽셀에 맞춘다. 축 정렬 변환의 배율이 1이 아니고 글리프에 원본(source)이
@@ -220,7 +244,8 @@ public:
     Result<void> TryAddGlass(const Geometry& geometry, const GlassPaint& paint,
                              int32 layer) noexcept;
 
-    // 창 축에 평행한 clip만 지원한다. 회전된 clip은 Unsupported다.
+    // 기록 공간 축에 평행한 clip만 지원한다(기록 공간을 곱한 뒤 판정한다). 회전된 clip은
+    // Unsupported다.
     Result<void> PushClip(const Geometry& geometry) noexcept;
     void PopClip() noexcept;
 
@@ -236,6 +261,7 @@ public:
     // 이미 잘린 목록을 현재 clip과 교차시켜 원래 그리기 순서대로 붙인다. 선·삼각형·유리 기록이
     // 있으면 pools는 그 기록을 만든 목록의 풀이다(점·유리 값을 이 목록 풀로 옮기고 위치를 다시
     // 맞춘다 — 범위를 벗어나면 InvalidArgument). 유리 값의 opacity에는 지금 불투명도를 곱한다.
+    // 기록 공간을 곱하지 않는다: boxes는 이 목록과 같은 기록 공간에서 기록한 것이어야 한다.
     Result<void> TryAppendRecorded(Span<const PaintBox> boxes,
                                    const PaintRecordPools& pools = {}) noexcept;
 
@@ -298,6 +324,7 @@ private:
     friend class CacheRoot;
     friend class Element;
     float opacity_ = 1;
+    AffineTransform2D recordSpace_{};
     const ThemeColors* theme_ = nullptr;
     VectorImageResolver* vectorImages_ = nullptr;
     FrameTime frameTime_{};
@@ -317,6 +344,35 @@ private:
     // 거리장 모양(paint.shape.fieldImage)의 거리장 자리를 푼다(43.8절 4). paint의 rect·space는
     // 채운 값이다.
     Result<GlassShapeField> ResolveGlassField(const GlassPaint& paint) noexcept;
+    // 기록 공간을 곱한 geometry다. 공간이 항등이면 geometry를 그대로 돌려주고, 아니면 spaced에
+    // 채워 돌려준다.
+    const Geometry& Spaced(const Geometry& geometry, Geometry& spaced) const noexcept;
+
+    // 공개 기록 함수의 몸체다. geometry는 이미 기록 공간 좌표다(서로 부를 때 두 번 곱하지
+    // 않는다).
+    Result<void> RecordBox(const PaintBox& box) noexcept;
+    Result<void> RecordGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
+                                LinearColor color, int32 layer, bool useGlyphColor) noexcept;
+    Result<void> RecordGlyphOutlineRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
+                                       const PaintGlyphOutline& outline, LinearColor color,
+                                       int32 layer, GlyphOutlineMissing missing) noexcept;
+    Result<void> RecordBrushRegion(const Geometry& geometry, const Brush& brush, LinearColor color,
+                                   int32 layer, Box2<float> localRegion) noexcept;
+    Result<void> RecordBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
+                             int32 layer) noexcept;
+    Result<void> RecordBoxShadow(const Geometry& geometry, Vec4 radii, const PaintBoxShadow& shadow,
+                                 int32 layer) noexcept;
+    Result<void> RecordGradient(const Geometry& geometry, Span<const GradientStop> stops,
+                                GradientAxis axis, Vec4 cornerRadius, int32 layer) noexcept;
+    Result<void> RecordLines(const Geometry& geometry, Span<const Vec2> points,
+                             const LineStyle& style, int32 layer) noexcept;
+    Result<void> RecordTriangles(const Geometry& geometry, Span<const Vec2> vertices,
+                                 LinearColor color, int32 layer) noexcept;
+    // paint.space는 그룹 멤버면 이미 기록 공간 좌표다.
+    Result<void> RecordGlass(const Geometry& geometry, const GlassPaint& paint,
+                             int32 layer) noexcept;
+    Result<void> RecordClip(const Geometry& geometry) noexcept;
+
     // 선·삼각형 기록 하나를 점 풀과 함께 넣는다.
     Result<void> AddPointRecord(const Geometry& geometry, Span<const Vec2> points,
                                 Span<const LinearColor> colors, PaintBox&& record) noexcept;

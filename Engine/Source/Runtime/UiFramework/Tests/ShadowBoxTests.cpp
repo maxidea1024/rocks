@@ -8,6 +8,7 @@
 #include <UiCore/Rendering/UiDrawBuffer.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
+#include <UiFramework/Effects/OffscreenLayer.h>
 #include <UiFramework/Effects/ShadowBox.h>
 #include <UiFramework/Layout/Frame.h>
 
@@ -301,6 +302,112 @@ TEST(UiFramework_ShadowBoxContentRecapturesOnlyWhenTheMaskChanges) {
     REQUIRE(list.Boxes().Size() >= 1);
     CHECK(math::Abs(list.Boxes()[0].uvEnd.x - 64.3f / 65.0f) < 1e-5f);
     CHECK(list.Boxes()[0].uvEnd.y == 1);
+}
+
+namespace {
+
+// 글리프 하나를 그리는 글자 자식이다(소수 위치 글리프 — 화소 맞춤 대상).
+class MaskGlyphProbe final : public Element {
+    ROCKS_UI_ELEMENT(MaskGlyphProbe, Element)
+
+public:
+    explicit MaskGlyphProbe(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override {
+        const PaintGlyph glyph{{0.25f, 0.5f}, {6, 10}, SlotHandle{3, 1}, {{0, 0}, {1, 1}}};
+        return list.TryAddGlyphRun(GetGeometry(), {&glyph, 1}, {1, 1, 1, 1}, layer);
+    }
+
+    Vec2 ComputeDesiredSize(float) const noexcept override {
+        return MaskContentSize;
+    }
+};
+
+} // namespace
+
+// 글자 자식은 마스크 표면 화소에 맞춰 기록한다(45.7절 SH-F2 3항). 요소가 소수 위치로 옮겨도
+// 마스크 기록이 같아 다시 캡처하지 않는다(창 화소에 맞추던 SH-F1까지는 맞춘 자리가 달라져 다시
+// 캡처했다).
+TEST(UiFramework_ShadowBoxContentKeepsGlyphMasksWhenMovedByFractions) {
+    MaskBench bench;
+    auto glyphs = SharedPtr<MaskGlyphProbe>::TryMake(bench.allocator, bench.allocator);
+    auto made = SharedPtr<ShadowBox>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(glyphs && made);
+    bench.box = made.Value();
+    REQUIRE(bench.box->Construct(
+        {.content = glyphs.Value(), .shadow = MaskShadow, .shape = ShadowShape::Content}));
+    REQUIRE(bench.box->Prepass(1));
+    REQUIRE(bench.Arrange({1, 0, 0, 1, 10, 5}));
+    REQUIRE(bench.Record(1));
+    REQUIRE(bench.buffer.Passes().Size() == 2);
+    PaintList recorded(bench.allocator);
+    REQUIRE(bench.box->RecordContent(recorded));
+    REQUIRE(recorded.Boxes().Size() == 1);
+    const AffineTransform2D& glyph = recorded.Boxes()[0].geometry.render;
+    CHECK(glyph.tx == MaskPad && glyph.ty == MaskPad + 1);
+
+    REQUIRE(bench.Arrange({1, 0, 0, 1, 10.4f, 5.3f}));
+    auto moved = bench.Record(2);
+    REQUIRE(moved);
+    CHECK(!moved.Value());
+    CHECK(bench.buffer.Passes().Size() == 0);
+}
+
+// 회전한 Content 그림자 안의 자르는 자식은 마스크 표면 공간에서 축 정렬이라 기록된다(45.7절
+// SH-F2 3항 — SH-F1까지는 그림자를 생략했다). 창 쪽 자식 그리기는 회전 clip이라 아직
+// Unsupported다(SH-F4).
+TEST(UiFramework_ShadowBoxContentRecordsClippingChildrenWhenRotated) {
+    MaskBench bench;
+    REQUIRE(bench.Build());
+    bench.content->SetClipToBounds(true);
+    constexpr float Cosine = 0.8660254f;
+    constexpr float Sine = 0.5f;
+    constexpr float ClipTolerance = 1e-3f;
+    REQUIRE(bench.Arrange({Cosine, Sine, -Sine, Cosine, 60, 10}));
+    PaintList recorded(bench.allocator);
+    REQUIRE(bench.box->RecordContent(recorded));
+    REQUIRE(recorded.Boxes().Size() == 1);
+    const PaintBox& mask = recorded.Boxes()[0];
+    CHECK(mask.geometry.render.m01 == 0 && mask.geometry.render.m10 == 0);
+    CHECK(mask.hasClip && !mask.emptyClip);
+    CHECK(math::Abs(mask.clip.min.x - MaskPad) < ClipTolerance);
+    CHECK(math::Abs(mask.clip.min.y - MaskPad) < ClipTolerance);
+    CHECK(math::Abs(mask.clip.max.x - (MaskPad + MaskContentSize.x)) < ClipTolerance);
+    CHECK(math::Abs(mask.clip.max.y - (MaskPad + MaskContentSize.y)) < ClipTolerance);
+
+    PaintList window(bench.allocator);
+    auto painted = bench.box->Paint(window, 0);
+    REQUIRE(!painted);
+    CHECK(painted.Error() == ErrorCode::Unsupported);
+}
+
+// 보관 표면 안의 Content 그림자는 그림자 원점을 그 표면 화소에 맞춘다(45.7절 SH-F2 리뷰 — 창
+// 화소로 맞추면 소수 위치·배율 2 레이어 표면에서 반 화소 어긋난다). 바깥 레이어 공간은 그림자
+// 상자에 한 번만 곱한다.
+TEST(UiFramework_ShadowBoxSnapsItsOriginToTheRecordSurface) {
+    MaskBench bench;
+    REQUIRE(bench.Build());
+    auto made = SharedPtr<OffscreenLayer>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(made);
+    SharedPtr<OffscreenLayer> layer = made.Value();
+    REQUIRE(layer->TryAddChild(bench.box));
+    REQUIRE(layer->Prepass(1));
+    REQUIRE(layer->Arrange(Geometry::Root(MaskContentSize, {2, 0, 0, 2, 100.3f, 50.7f})));
+    constexpr SlotHandle ShadowSurface{9, 1};
+    bench.box->SetManagedSurface(ShadowSurface);
+    PaintList recorded(bench.allocator);
+    REQUIRE(layer->RecordContent(recorded));
+    REQUIRE(recorded.Boxes().Size() == 2);
+    const PaintBox& shadow = recorded.Boxes()[0];
+    CHECK(shadow.resource == ShadowSurface);
+    const AffineTransform2D& at = shadow.geometry.render;
+    CHECK(at.m00 == 2 && at.m11 == 2);
+    // 표면 원점은 레이어 로컬 0이다: 그림자 원점은 (offset − pad) × 2 = (−20, −18) 표면 화소다(창
+    // 화소로 맞추면 레이어 위치 소수부 0.3·0.7만큼 어긋난다).
+    constexpr float PixelTolerance = 1e-3f;
+    CHECK(math::Abs(at.tx - (MaskShadow.offset.x - MaskPad) * 2) < PixelTolerance);
+    CHECK(math::Abs(at.ty - (MaskShadow.offset.y - MaskPad) * 2) < PixelTolerance);
 }
 
 // 마스크 화소 σ 상한(8)과 blur 0(흐림 pass 없는 단단한 그림자)이다.
