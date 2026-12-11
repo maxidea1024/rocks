@@ -89,6 +89,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 95(2026-12-11): PH9e8b 리뷰 반영(9.9.7절·7.1.23절 — 깨움 이벤트는 루트 body weld 자식만, 전달 API 경고는 자식 이름, weld 자식 `IsSimulatingPhysics`는 weld body 값, 시험 보강).
 - 개정 94(2026-12-11): PH9e8b 완료·PH9e8a 리뷰 반영(9.9.7절 — weld 자식 body API를 weld body와 그 값으로: `WeldBodySettings`·`ApiBody`·`ApiSettings`, 9.8절 차이 행 닫음, 시험 보강) — PH9e8 끝.
 - 개정 93(2026-12-11): PH9e8 설계·PH9e8a 완료(9.9.7절 — 뼈 body weld: `WeldTargetWorldTransform`(뼈 body 장면 자세·생성 scale), skeletal 상태 파괴 전 `UnWeldFromThis`, `WeldToBoneBodyUnsupported` 삭제, 9.8절 weld 루트 행을 API 전달 행으로).
 - 개정 92(2026-12-11): PH9e7 리뷰 반영(9.9.6절 — 부모 이동 지연은 Tick 안 물리 루프 끝 전만(`World::FramePhysicsPending`), Tick 밖은 UE처럼 바로 갱신, 시험 보강, 9.8절 행 갱신).

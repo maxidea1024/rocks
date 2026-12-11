@@ -60,6 +60,18 @@ const BodySettings* PrimitiveComponent::ApiSettings() const noexcept {
     return forwardedWeldBody_.IsNull() ? RootBodySettings() : WeldBodySettings(forwardedWeldBody_);
 }
 
+bool PrimitiveComponent::IsSimulatingPhysics() const noexcept {
+    // weld면 weld body 값이다(UE IsSimulatingPhysics → GetBodyInstance()의 WeldParent —
+    // PhysicsModule 9.9.7절 PH9e8b).
+    bool forwarded = false;
+    if (ForwardToWeldRoot(
+            [&](PrimitiveComponent& root) noexcept { forwarded = root.ApiSimulating(); })) {
+        return forwarded;
+    }
+
+    return !PhysicsBody().IsNull() && PhysicsBodyMotion() == BodyMotion::Dynamic;
+}
+
 bool PrimitiveComponent::ApiSimulating() const noexcept {
     if (forwardedWeldBody_.IsNull()) {
         return IsSimulatingPhysics();
@@ -78,6 +90,12 @@ void PrimitiveComponent::WarnInvalidPhysicsOperation(const char* action,
     // GetBodyInstance()가 null이면 WarnInvalidPhysicsOperations를 부르지 않는다. weld 자식은 자기
     // 값이 늘 있다(파생은 weld되지 않는다).
     if (ApiSettings() == nullptr) {
+        return;
+    }
+
+    // weld 자식이 전달한 호출이면 자식이 이미 자기 이름으로 경고했다(UE — 부른 컴포넌트가
+    // WeldParent 값으로 경고, 7.1.23절·PhysicsModule 9.9.7절).
+    if (!forwardedWeldBody_.IsNull()) {
         return;
     }
 
@@ -262,6 +280,11 @@ void PrimitiveComponent::AddTorqueInDegrees(const Vec3d& torque, bool accelerati
 void PrimitiveComponent::SetPhysicsLinearVelocity(const Vec3d& velocity,
                                                   bool addToCurrent) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetPhysicsLinearVelocity", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             root.SetPhysicsLinearVelocity(velocity, addToCurrent);
         })) {
@@ -328,6 +351,11 @@ Vec3d PrimitiveComponent::GetPhysicsLinearVelocityAtPoint(const Vec3d& point) co
 void PrimitiveComponent::SetPhysicsAngularVelocityInRadians(const Vec3d& velocity,
                                                             bool addToCurrent) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetPhysicsAngularVelocity", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             root.SetPhysicsAngularVelocityInRadians(velocity, addToCurrent);
         })) {
@@ -472,6 +500,11 @@ void PrimitiveComponent::WarnInvalidBodyValue(const char* property) const noexce
 float PrimitiveComponent::GetMass() const noexcept {
     // weld면 루트 body 값이다(UE GetBodyInstance() 기본 weld — 7.1.23절).
     float forwarded = 0.0f;
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("GetMass", true);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             forwarded = root.PrimitiveComponent::GetMass();
         })) {
@@ -485,6 +518,11 @@ float PrimitiveComponent::GetMass() const noexcept {
 
 void PrimitiveComponent::SetMassOverrideInKg(float massInKg, bool overrideMass) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetMassOverrideInKg", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             root.SetMassOverrideInKg(massInKg, overrideMass);
         })) {
@@ -509,6 +547,11 @@ void PrimitiveComponent::SetMassOverrideInKg(float massInKg, bool overrideMass) 
 
 void PrimitiveComponent::SetMassScale(float scale) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetMassScale", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept { root.SetMassScale(scale); })) {
         return;
     }
@@ -542,6 +585,11 @@ Vec3d PrimitiveComponent::GetCenterOfMass() const noexcept {
 
 void PrimitiveComponent::SetCenterOfMass(const Vec3d& offset) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetCenterOfMass", false);
+    }
+
     if (ForwardToWeldRoot(
             [&](PrimitiveComponent& root) noexcept { root.SetCenterOfMass(offset); })) {
         return;
@@ -577,6 +625,11 @@ Vec3d PrimitiveComponent::GetInertiaTensor() const noexcept {
 void PrimitiveComponent::SetPhysicsMaxAngularVelocityInDegrees(float maxDegrees,
                                                                bool addToCurrent) noexcept {
     // weld면 루트 body에 한다(UE GetBodyInstance() 기본 weld — 7.1.23절).
+    // weld면 부른 이 컴포넌트 이름으로 weld body 값을 보고 경고한다(9.9.7절).
+    if (IsWelded()) {
+        WarnInvalidPhysicsOperation("SetPhysicsMaxAngularVelocity", false);
+    }
+
     if (ForwardToWeldRoot([&](PrimitiveComponent& root) noexcept {
             root.SetPhysicsMaxAngularVelocityInDegrees(maxDegrees, addToCurrent);
         })) {

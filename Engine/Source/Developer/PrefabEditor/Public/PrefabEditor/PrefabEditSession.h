@@ -34,8 +34,8 @@ namespace rocks {
 // 처음 물을 때 무작위 NodeGuid를 발급해 기억한다(같은 노드에 같은 값 — PrefabNodeGuids 계약).
 //
 // 수명: World·PrefabWorld와 묶이지 않는다(handle·id만 쥔다). 닫기는 호출자가 연 Actor와 중첩
-// 인스턴스 Actor를 파괴하고 세션을 버린다. Guids()가 돌려준 콜백은 세션을 가리키므로 세션보다 오래
-// 쓰지 않는다.
+// 인스턴스·variant 편집 인스턴스의 Actor를 파괴하고 세션을 버린다. Guids()가 돌려준 콜백은 세션을
+// 가리키므로 세션보다 오래 쓰지 않는다.
 class ROCKS_PREFABEDITOR_API PrefabEditSession {
 public:
     explicit PrefabEditSession(Allocator& allocator) noexcept;

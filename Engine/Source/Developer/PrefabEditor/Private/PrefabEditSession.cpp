@@ -214,14 +214,11 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
     }
 
     const PrefabOverrideSet& overrides = copied.overrides;
-    const bool emptySet = overrides.addresses.IsEmpty() && overrides.values.IsEmpty() &&
-                          overrides.keys.IsEmpty() && overrides.added.IsEmpty() &&
-                          overrides.removed.IsEmpty() && overrides.typeVersions.IsEmpty();
     SpawnPrefabParams params;
     params.level = input.level;
     params.instanceGuid = PrefabVariantEditGuid(asset);
     params.tracked = true;
-    params.overrides = emptySet ? nullptr : &overrides;
+    params.overrides = IsEmptyPrefabOverrideSet(overrides) ? nullptr : &overrides;
     params.issues = input.issues;
     // variant overrides는 인스턴스 밖 Entity를 가리킬 수 없다 — 지운 기준 노드를 가리키던 값은
     // 펼치기처럼 비우고 진단한다.
