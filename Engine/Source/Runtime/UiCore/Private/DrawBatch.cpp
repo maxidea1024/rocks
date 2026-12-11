@@ -322,7 +322,10 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
                    (!box.roundedBox ||
                     (last.roundedSize == box.roundedSize && last.cornerRadius == box.cornerRadius &&
                      last.outlineWidth == box.outlineWidth &&
-                     last.outlineColor == box.outlineColor));
+                     last.outlineColor == box.outlineColor && last.shadowSigma == box.shadowSigma &&
+                     last.shadowOffset == box.shadowOffset &&
+                     last.shadowSpread == box.shadowSpread &&
+                     last.shadowSourceRadius == box.shadowSourceRadius));
         };
         const auto sameLine = [&](const DrawCommand& last) noexcept {
             return last.line == line && (!line || last.insideFilterU == insideFilterU);
@@ -337,10 +340,28 @@ Result<void> DrawBatch::Build(const PaintList& list) noexcept {
             sameLine(commands[commands.Size() - 1])) {
             commands[commands.Size() - 1].indexCount += indexCount;
         } else {
-            auto added = commands.TryPushBack(
-                {firstIndex, indexCount, box.hasClip, box.clip, box.resource, box.material,
-                 box.operation, box.cornerRadius, box.roundedBox, box.roundedSize, box.outlineWidth,
-                 box.outlineColor, line, insideFilterU, box.blurStrength, box.blurKernel, 0});
+            DrawCommand command;
+            command.firstIndex = firstIndex;
+            command.indexCount = indexCount;
+            command.hasClip = box.hasClip;
+            command.clip = box.clip;
+            command.resource = box.resource;
+            command.material = box.material;
+            command.operation = box.operation;
+            command.cornerRadius = box.cornerRadius;
+            command.roundedBox = box.roundedBox;
+            command.roundedSize = box.roundedSize;
+            command.outlineWidth = box.outlineWidth;
+            command.outlineColor = box.outlineColor;
+            command.shadowSigma = box.shadowSigma;
+            command.shadowOffset = box.shadowOffset;
+            command.shadowSpread = box.shadowSpread;
+            command.shadowSourceRadius = box.shadowSourceRadius;
+            command.line = line;
+            command.insideFilterU = insideFilterU;
+            command.blurStrength = box.blurStrength;
+            command.blurKernel = box.blurKernel;
+            auto added = commands.TryPushBack(command);
             if (!added) {
                 return added;
             }

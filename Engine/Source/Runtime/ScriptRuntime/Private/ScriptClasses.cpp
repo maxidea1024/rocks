@@ -25,6 +25,9 @@
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
+#include <Tags/Tag.generated.h>
+
+#include "ScriptTagValues.h"
 
 // Sparks 클래스의 런타임 타입 등록(Docs/Design/ScriptRuntime/README.ko.md 10절 —
 // SR-D8·SR-D9·SR-D10): TypeSchema·함수표 합성, 스크립트 필드의 객체 밖 함수표(VM instance 저장소 ↔
@@ -183,6 +186,20 @@ struct SkippedStruct {
 
 // Sparks enum case 수 상한이다(Core RegisterEnum의 열거자 상한과 같다).
 constexpr usize MaxSparksEnumCases = 4096;
+
+// CLAS 필드 타입 표기·배치의 태그 필드 종류다(18장 22.5절 a2-D5 — 표기와 배치가 다 맞아야 한다).
+ScriptTagField TagFieldOf(StringView type, uint8 bank, uint8 slots) noexcept {
+    if (type == "Tag" && bank == ScalarBank && slots == 1) {
+        return ScriptTagField::Tag;
+    }
+
+    if (type == "Tag?" && bank == ScalarBank && slots == script_tags::TagSlots) {
+        return ScriptTagField::OptionalTag;
+    }
+
+    return type == "TagSet" && bank == BufBank && slots == 1 ? ScriptTagField::TagSet
+                                                             : ScriptTagField::None;
+}
 
 // CLAS 필드 타입 표기가 `Soft<…>?`(SL 3.6 정규형 — 12절 EI2f8a)인지다.
 bool IsSoftFieldType(StringView type) noexcept {
@@ -645,6 +662,185 @@ struct ScriptClassOps {
 
         slot.owned = nullptr;
         WritePrepared(prepared, slot);
+    }
+
+    // ---- 태그 필드(18장 22.5절 a2-D5 — EI5a2c1) ----
+
+    static bool IsTagField(const ScriptFieldRecord& field, ScriptTagField kind) noexcept {
+        return field.tagField == static_cast<uint8>(kind);
+    }
+
+    // 태그 필드 변환의 사전이 runtime에 묶였는지다(없으면 원인 로그).
+    static bool HasTagDictionary(const ScriptFieldRecord& field) noexcept {
+        if (field.runtime->host_.TagDictionary() != nullptr) {
+            return true;
+        }
+
+        Log::Error(LogScriptClass,
+                   "Script tag field {Field} of {Class} has no tag dictionary bound to the script "
+                   "runtime",
+                   field.name, field.ownerName);
+        return false;
+    }
+
+    // VM → 엔진: `Tag`·`Tag?`는 tags::Tag(없음은 빈 id), `TagSet`은 tags::TagSet(명시 태그 번호
+    // 순)이다. 사전 밖 번호는 계약 위반이다(원인 로그 — InvalidArgument).
+    static Result<void> LoadTag(const RuntimeExternalFieldOps& self,
+                                const ExternalFieldTarget& target, void* box) noexcept {
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!HasTagDictionary(field)) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        ScriptHost& host = field.runtime->host_;
+        const uint32 at = field.location.at;
+        if (IsTagField(field, ScriptTagField::TagSet)) {
+            Array<Guid> ids(*field.runtime->allocator_);
+            if (auto converted = host.GuidsOfTagSet(storage.Value().buffers[at], field.name, ids);
+                !converted) {
+                return converted;
+            }
+
+            tags::TagSet& out = *static_cast<tags::TagSet*>(box);
+            out.tags.Clear();
+            if (auto reserved = out.tags.TryReserve(ids.Size()); !reserved) {
+                return reserved;
+            }
+
+            for (const Guid& id : ids) {
+                tags::Tag tag;
+                tag.id = id;
+                static_cast<void>(out.tags.TryPushBack(tag)); // 예약 안
+            }
+
+            return Result<void>::Success();
+        }
+
+        // `Tag`는 [번호], `Tag?`는 [있음, 번호]다.
+        const uint64* slots = storage.Value().scalars.Data() + at;
+        const bool plain = IsTagField(field, ScriptTagField::Tag);
+        const uint64 pair[script_tags::TagSlots] = {plain ? uint64(1) : slots[0],
+                                                    plain ? slots[0] : slots[1]};
+        Guid id{};
+        if (!host.GuidOfTagSlots(pair, field.name, id)) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        static_cast<tags::Tag*>(box)->id = id;
+        return Result<void>::Success();
+    }
+
+    // 엔진 → VM: `Tag?`·`TagSet`은 빈·모르는 id를 없음·뺌으로 두고 Warning을 남긴다(a2-D3).
+    // `Tag`(없음이 없다)의 빈·모르는 id는 거부다(로드라면 그 객체의 로드 실패 — 원인 로그).
+    static Result<void> PrepareTag(const RuntimeExternalFieldOps& self,
+                                   const ExternalFieldTarget& target, void* box,
+                                   PreparedExternalStore& prepared) noexcept {
+        const ScriptFieldRecord* resolved = FieldFor(self, target);
+        if (resolved == nullptr) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        const ScriptFieldRecord& field = *resolved;
+        if (target.handle.IsNull()) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument); // 레코드에는 쓰지 않는다
+        }
+
+        auto storage = StorageOf(field, target);
+        if (!storage) {
+            return Result<void>::Failure(storage.Error());
+        }
+
+        if (!InRange(field, storage.Value())) {
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        if (!HasTagDictionary(field)) {
+            return Result<void>::Failure(ErrorCode::WrongContext);
+        }
+
+        ScriptRuntime& runtime = *field.runtime;
+        ScriptHost& host = runtime.host_;
+        PreparedSlot slot;
+        // StorageOf가 같은 handle의 ToVm을 이미 성공시켰다(실패할 수 없다).
+        slot.handle = host.ToVm(target.handle).Value();
+        slot.instance = storage.Value().instance;
+        slot.at = field.location.at;
+        slot.bank = field.location.bank;
+        if (IsTagField(field, ScriptTagField::TagSet)) {
+            const tags::TagSet& value = *static_cast<const tags::TagSet*>(box);
+            Array<Guid> ids(*runtime.allocator_);
+            if (auto reserved = ids.TryReserve(value.tags.Size()); !reserved) {
+                return reserved;
+            }
+
+            for (const tags::Tag& tag : value.tags) {
+                static_cast<void>(ids.TryPushBack(tag.id)); // 예약 안
+            }
+
+            auto made = host.TagSetOf(runtime.session_.Execution(), ids.View(), field.name);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            // 엔진 경로 쓰기도 VM SETF와 같은 instance 메모리 예산을 지킨다(문자열 필드와 같다).
+            if (made.Value() != nullptr &&
+                !runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
+                runtime.session_.Execution().Release(made.Value());
+                Log::Warning(LogScriptClass,
+                             "Engine write to script field {Field} of {Class} exceeds the script "
+                             "instance memory budget",
+                             field.name, field.ownerName);
+                return Result<void>::Failure(ErrorCode::CapacityExceeded);
+            }
+
+            slot.owned = made.Value();
+            return FinishPrepare(self, field, slot, prepared);
+        }
+
+        const Guid id = static_cast<const tags::Tag*>(box)->id;
+        if (IsTagField(field, ScriptTagField::OptionalTag)) {
+            slot.count = static_cast<uint8>(script_tags::TagSlots);
+            host.TagSlotsOf(id, field.name, slot.values);
+            return FinishPrepare(self, field, slot, prepared);
+        }
+
+        const uint64 number = host.TagNumberOf(id);
+        if (number == 0) {
+            Log::Error(LogScriptClass,
+                       "Engine write to script field {Field} of {Class} was rejected: the tag id "
+                       "{Id} is empty or not in the tag dictionary, and a Sparks Tag field "
+                       "cannot hold none",
+                       field.name, field.ownerName, id);
+            return Result<void>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        slot.count = 1;
+        slot.values[0] = number;
+        return FinishPrepare(self, field, slot, prepared);
+    }
+
+    template <class T>
+    static RuntimeExternalFieldOps TagOpsOf() noexcept {
+        RuntimeExternalFieldOps ops = MakeExternalFieldOps<T, ValueKind::Struct>();
+        ops.load = &LoadTag;
+        ops.prepareStore = &PrepareTag;
+        ops.commitStore = &Commit;
+        ops.discardStore = &Discard;
+        return ops;
     }
 
     // ---- 수학 미러 필드(12절 EI2f8a) ----
@@ -2683,6 +2879,15 @@ struct ScriptClassOps {
             return SetOpsFor(field);
         }
 
+        // 태그 필드는 엔진 struct 상자이지만 언어 값이다(18장 22.5절 a2-D5).
+        if (field.tagField != static_cast<uint8>(ScriptTagField::None)) {
+            RuntimeExternalFieldOps ops = IsTagField(field, ScriptTagField::TagSet)
+                                              ? TagOpsOf<tags::TagSet>()
+                                              : TagOpsOf<tags::Tag>();
+            nativeType = ops.slot->value->nativeType;
+            return ops;
+        }
+
         if (field.kind == ValueKind::Struct && field.mirror == nullptr) {
             nativeType = field.structValueOps.nativeType;
             return StructOps(field);
@@ -3454,9 +3659,13 @@ struct ScriptClassOps {
                               "notifications (EI3) to remove dead keys");
             }
 
+            // 태그 집합은 TagSet이다(엔진 키 형식이 없다 — 18장 22.5절 a2-D5).
+            if (inner == "Tag") {
+                return Refuse(ErrorCode::Unsupported, "use TagSet for a set of tags");
+            }
+
             return Refuse(ErrorCode::Unsupported,
-                          "Tag, Row, InputAction and Clock set elements and map keys arrive in "
-                          "EI5");
+                          "Row, InputAction and Clock set elements and map keys arrive in EI5");
         }
 
         // 배열 원소·Map 값(12절 EI2f8d1·f8d2b3)의 형식이다(엔진 struct면 structLayout·structLease도
@@ -4863,10 +5072,22 @@ struct ScriptClassOps {
             usize structLayout = 0;
             const StringView type =
                 field.type == sparks::NoBytecodeIndex ? StringView() : bytecode.String(field.type);
+            // 태그 필드(18장 22.5절 a2-D5): 엔진 형식은 tags::Tag·tags::TagSet이다.
+            const ScriptTagField tagField = TagFieldOf(type, field.bank, field.slots);
             // 엔진 enum 필드(`E`·`E?` — 12절 EI2f8b): Scalar 1·2 slot에 대상 TypeId가 있다.
             const bool optionalShape = field.slots == 2 && type.EndsWith("?");
-            if (field.bank == ScalarBank && !field.targetId.IsZero() &&
-                (field.slots == 1 || optionalShape)) {
+            if (tagField != ScriptTagField::None) {
+                const TypeId tagType = tagField == ScriptTagField::TagSet ? TypeIdOf<tags::TagSet>()
+                                                                          : TypeIdOf<tags::Tag>();
+                if (!types.AcquireValueType(tagType, TypeKind::Struct)) {
+                    return refuse(ErrorCode::NotFound,
+                                  "the tag value types (rocks::tags::Tag, TagSet) are not "
+                                  "registered");
+                }
+
+                value = ValueType{ValueKind::Struct, tagType};
+            } else if (field.bank == ScalarBank && !field.targetId.IsZero() &&
+                       (field.slots == 1 || optionalShape)) {
                 const StringView bare =
                     optionalShape ? StringView(type.Data(), type.ByteCount() - 1) : type;
                 const TypeId target = GuidOf(field.targetId);
@@ -5081,7 +5302,7 @@ struct ScriptClassOps {
                 }
 
                 return refuse(ErrorCode::Unsupported,
-                              "a field type has no engine value mapping yet (Name, Tag, Row, "
+                              "a field type has no engine value mapping yet (Name, Row, "
                               "InputAction, Clock and non-optional Soft: EI5)");
             }
 
@@ -5110,6 +5331,7 @@ struct ScriptClassOps {
             script.keyName = keyName.Value();
             script.element = element;
             script.key = key;
+            script.tagField = static_cast<uint8>(tagField);
             if (structLease.IsValid()) {
                 // `S`는 struct 상자, `S?`는 Optional<struct> 상자(공유 값 연산 — 내부는
                 // structValueOps).
