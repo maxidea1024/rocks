@@ -20,6 +20,9 @@ class World;
 
 namespace navigation {
 
+// crowd filter 칸 수다(Detour DT_CROWD_MAX_QUERY_FILTER_TYPE — 관리자 사본도 같은 수).
+inline constexpr int NavCrowdFilterSlotCount = 16;
+
 // crowd 관리자다(Docs/Design/Navigation 7.6절 NV7b2 — UE UCrowdManager). subsystem이 Game·Tryout
 // World에서 만들어 쥐고 World 엔진 단계 CrowdUpdate(PrePhysics 시작)에 Tick을 단다. crowd는 agent 0
 // navmesh의 Detour navmesh 하나를 쓰고, crowd 다시 만들기·알림은 Tick 처음뿐이다(ND39). 그 밖에서
@@ -182,6 +185,22 @@ private:
     // Tick 끝: 해제한 기록을 지우고 미룬 등록을 넣는다.
     void FlushPending() noexcept;
     void RemoveRecordAt(usize position) noexcept;
+    // 이동 요청 대상이다: 조회 안이 아니고 crowd를 쓸 수 있고 기록이 crowd 안 시뮬레이션 agent면 그
+    // 기록(crowd는 crowd에 쓴다), 아니면 null이다(조회 안이면 Error).
+    Record* RequestTarget(NavCrowdAgentId id, const char* operation, dtCrowd*& crowd) noexcept;
+    // 질의 filter를 비용 사본으로 만든다(null·덮어쓰기 없음은 navmesh 기본). 잘못된 filter는 거짓
+    // (Warning은 navmesh당 한 번 — 동기 질의와 같은 표지).
+    bool ResolveCosts(const NavQueryFilter* filter, NavFilterCosts& out) noexcept;
+    // costs의 filter 칸 사본을 고른다(7.6절 NV7b2b1 — dtCrowd 칸 고르기와 같은 차례). agentIndex는
+    // 옮길 agent(넣기면 −1)다. 빈 칸이 없으면 Warning 뒤 null이다.
+    const NavDetourFilter* TakeFilterSlot(dtCrowd& crowd, int agentIndex,
+                                          const NavFilterCosts& costs, NavCrowdAgentId id) noexcept;
+    // agent가 관리자가 고른 칸에 들었는지 본다(아니면 계약 위반 Error 뒤 거짓 — 7.6절 NV7b2b1).
+    bool SlotMatches(dtCrowd& crowd, int agentIndex, const NavDetourFilter* slot,
+                     NavCrowdAgentId id) noexcept;
+    // agent filter 칸을 filter로 바꾼다(UE updateAgentFilter).
+    bool ApplyAgentFilter(dtCrowd& crowd, const Record& record,
+                          const NavQueryFilter* filter) noexcept;
 
     NavigationWorldSubsystem& owner_;
     World& world_;
@@ -192,9 +211,11 @@ private:
     dtCrowd* crowd_ = nullptr;
     // crowd를 만든 Detour navmesh 판이다.
     uint64 crowdMeshSerial_ = 0;
-    // crowd 칸 0 filter(navmesh 기본 사본 — crowd가 포인터를 쥔다)와 heuristic 배율이다.
-    NavDetourFilter filter_;
-    float heuristicScale_ = 0.0f;
+    // filter 칸 사본이다(dtCrowd 칸 번호와 같은 자리 — crowd가 포인터를 쥔다, 7.6절 NV7b2b1).
+    NavDetourFilter filterSlots_[NavCrowdFilterSlotCount];
+    // crowd를 만든 navmesh의 기본 filter 비용과 생성 heuristic 배율이다.
+    NavFilterCosts defaultCosts_;
+    float generationHeuristicScale_ = 0.0f;
     Vec3d origin_{};
     Array<Record> records_;
     // Tick 안 등록이다(Tick 끝에 records_ 끝에 붙인다).

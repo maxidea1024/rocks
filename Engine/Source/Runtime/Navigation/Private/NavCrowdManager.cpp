@@ -14,6 +14,9 @@
 #include <Navigation/NavigationSettings.h>
 #include <Navigation/NavTileJobTestHooks.h>
 #include <Navigation/NavigationWorldSubsystem.h>
+#include <Platform/Atomics.h>
+#include <World/Navigation/NavPath.h>
+#include <World/Navigation/NavQueryFilter.h>
 #include <World/World.h>
 
 #include <DetourCommon.h>
@@ -26,6 +29,9 @@ namespace {
 
 // Detour 번호가 없다는 표지다(crowd 밖).
 constexpr int32 NavCrowdNoIndex = -1;
+static_assert(NavCrowdFilterSlotCount == DT_CROWD_MAX_QUERY_FILTER_TYPE,
+              "crowd filter slot copies must match dtCrowd filter slots");
+
 // UE PostMovePointUpdate의 목표 갱신 표지다(AgentFlags bit).
 constexpr uint8 NavCrowdUpdateDestinationFlag = 1;
 // UE PostMovePointUpdate가 꺾이는 점을 목표로 바꾸는 통로 길이 상한이다(이보다 짧을 때만).
@@ -591,8 +597,9 @@ Result<void> NavCrowdManager::CreateCrowd(const NavMesh::State& state) noexcept 
     }
 
     // crowd는 filter 포인터를 쥔다(옛 crowd는 지운 뒤라 바꿔도 된다).
-    filter_.Assign(state.filter.Costs());
-    heuristicScale_ = filter_.HeuristicScale(state.generation.heuristicScale);
+    // 새 dtCrowd 칸은 비어 있다(사본은 칸을 고를 때 쓴다).
+    defaultCosts_ = state.filter.Costs();
+    generationHeuristicScale_ = state.generation.heuristicScale;
     origin_ = state.origin;
     crowdMeshSerial_ = state.detourMeshSerial;
     return Result<void>::Success();
@@ -642,12 +649,29 @@ bool NavCrowdManager::Insert(Record& record) noexcept {
 
     float position[3];
     ToRecastPoint(location, origin_, position);
-    const int index = crowd_->addAgent(position, &detour, &filter_, heuristicScale_);
+    // 배율이 맞지 않으면 칸을 비우기 전에 거부한다(dtCrowd가 거부하면 빈 칸이 남는다).
+    const float scale = defaultCosts_.HeuristicScale(generationHeuristicScale_);
+    if (!math::IsFinite(scale) || scale <= 0.0f) {
+        WarnRejected(record.id, "navmesh heuristic scale is not finite and positive");
+        return false;
+    }
+
+    const NavDetourFilter* filter = TakeFilterSlot(*crowd_, -1, defaultCosts_, record.id);
+    if (filter == nullptr) {
+        return false;
+    }
+
+    const int index = crowd_->addAgent(position, &detour, filter, scale);
     if (index < 0) {
         Log::Warning(LogNavigation,
                      "Crowd agent {Id} is left out of the crowd: no free crowd slot (maxAgents "
                      "{Max})",
                      record.id, current_.maxAgents);
+        return false;
+    }
+
+    if (!SlotMatches(*crowd_, index, filter, record.id)) {
+        crowd_->removeAgent(index);
         return false;
     }
 
@@ -1058,31 +1082,260 @@ bool NavCrowdManager::UpdateAgentState(NavCrowdAgentId id) noexcept {
     return crowd->updateAgentState(record->index, false);
 }
 
-// 이동 요청은 NV7b2b다(7.6절).
-bool NavCrowdManager::SetAgentMovePath(NavCrowdAgentId, const NavPath&, int32, int32, const Vec3d&,
-                                       const NavQueryFilter*) noexcept {
+NavCrowdManager::Record* NavCrowdManager::RequestTarget(NavCrowdAgentId id, const char* operation,
+                                                        dtCrowd*& crowd) noexcept {
+    if (RejectInQuery(operation)) {
+        return nullptr;
+    }
+
+    Record* record = FindInCrowd(id);
+    crowd = UsableCrowd();
+    if (record == nullptr || crowd == nullptr || !record->simulated) {
+        return nullptr;
+    }
+
+    return record;
+}
+
+bool NavCrowdManager::ResolveCosts(const NavQueryFilter* filter, NavFilterCosts& out) noexcept {
+    NavMesh::State* state = NavMeshInternal::MutableStateOf(owner_.AgentNavMesh(0));
+    if (filter == nullptr) {
+        out = state->filter.Costs();
+        return true;
+    }
+
+    switch (ApplyQueryFilter(state->filter.Costs(), state->areas, *filter, out)) {
+    case NavFilterResolution::Default:
+        out = state->filter.Costs();
+        return true;
+    case NavFilterResolution::Applied:
+        return true;
+    case NavFilterResolution::Invalid:
+        break;
+    }
+
+    if (platform::AtomicExchange(&state->filterWarningLogged, 1u) == 0u) {
+        Log::Warning(LogNavigation,
+                     "Navmesh crowd move request filter rejected: unknown area name or non-finite "
+                     "cost override (logged once per navmesh)");
+    }
+
     return false;
 }
 
-bool NavCrowdManager::SetAgentMoveTarget(NavCrowdAgentId, const Vec3d&,
-                                         const NavQueryFilter*) noexcept {
+const NavDetourFilter* NavCrowdManager::TakeFilterSlot(dtCrowd& crowd, int agentIndex,
+                                                       const NavFilterCosts& costs,
+                                                       NavCrowdAgentId id) noexcept {
+    // 활성 agent가 쓰는 칸이다(옮길 agent는 따로 — 그 칸도 같은 비용이면 다시 쓴다).
+    bool usedByOthers[NavCrowdFilterSlotCount] = {};
+    bool usedBySelf[NavCrowdFilterSlotCount] = {};
+    for (int i = 0; i < crowd.getAgentCount(); ++i) {
+        const dtCrowdAgent* agent = crowd.getAgent(i);
+        if (!agent->active) {
+            continue;
+        }
+
+        bool* used = i == agentIndex ? usedBySelf : usedByOthers;
+        used[agent->params.queryFilterType] = true;
+    }
+
+    for (int i = 0; i < NavCrowdFilterSlotCount; ++i) {
+        if ((usedByOthers[i] || usedBySelf[i]) && crowd.getFilter(i) == &filterSlots_[i] &&
+            filterSlots_[i].Costs() == costs) {
+            return &filterSlots_[i];
+        }
+    }
+
+    // dtCrowd updateAgentFilter의 빈 칸 고르기와 같은 차례다(다른 활성 agent가 쓰지 않는 첫 칸).
+    for (int i = 0; i < NavCrowdFilterSlotCount; ++i) {
+        if (!usedByOthers[i]) {
+            crowd.releaseFilter(i);
+            filterSlots_[i].Assign(costs);
+            return &filterSlots_[i];
+        }
+    }
+
+    Log::Warning(
+        LogNavigation,
+        "Crowd agent {Id} request rejected: no free crowd filter slot (every one of the {Count} "
+        "slots holds other costs)",
+        id, NavCrowdFilterSlotCount);
+    return nullptr;
+}
+
+bool NavCrowdManager::SlotMatches(dtCrowd& crowd, int agentIndex, const NavDetourFilter* slot,
+                                  NavCrowdAgentId id) noexcept {
+    const int expected = static_cast<int>(slot - filterSlots_);
+    const int actual = crowd.getAgent(agentIndex)->params.queryFilterType;
+    if (actual == expected) {
+        return true;
+    }
+
+    Log::Error(LogNavigation,
+               "Crowd agent {Id} filter slot mismatch: the manager chose slot {Expected} but "
+               "Detour chose slot {Actual}; the crowd is recreated on the next tick",
+               id, expected, actual);
+    // 사본 표와 dtCrowd 칸이 어긋났다(불변식 깨짐) — 다음 Tick에 깨끗이 다시 만든다.
+    recreateRequested_ = true;
     return false;
 }
 
-bool NavCrowdManager::SetAgentMoveDirection(NavCrowdAgentId, const Vec3d&) noexcept {
-    return false;
+bool NavCrowdManager::ApplyAgentFilter(dtCrowd& crowd, const Record& record,
+                                       const NavQueryFilter* filter) noexcept {
+    NavFilterCosts costs;
+    if (!ResolveCosts(filter, costs)) {
+        return false;
+    }
+
+    // 배율이 맞지 않으면 칸을 비우기 전에 거부한다(dtCrowd가 거부하면 자기 칸이 빈 채 남는다).
+    const float scale = costs.HeuristicScale(generationHeuristicScale_);
+    if (!math::IsFinite(scale) || scale <= 0.0f) {
+        Log::Warning(LogNavigation,
+                     "Crowd agent {Id} request rejected: the filter heuristic scale is not finite "
+                     "and positive",
+                     record.id);
+        return false;
+    }
+
+    const NavDetourFilter* slot = TakeFilterSlot(crowd, record.index, costs, record.id);
+    return slot != nullptr && crowd.updateAgentFilter(record.index, slot, scale) &&
+           SlotMatches(crowd, record.index, slot, record.id);
 }
 
-bool NavCrowdManager::ClearAgentMoveTarget(NavCrowdAgentId) noexcept {
-    return false;
+bool NavCrowdManager::SetAgentMovePath(NavCrowdAgentId id, const NavPath& path, int32 sectionStart,
+                                       int32 sectionEnd, const Vec3d& sectionEndLocation,
+                                       const NavQueryFilter* filter) noexcept {
+    // UE SetAgentMovePath(7.6절 NV7b2b1).
+    dtCrowd* crowd = nullptr;
+    Record* record = RequestTarget(id, "move path request", crowd);
+    const usize corridorCount = path.corridor.Size();
+    if (record == nullptr || path.agentIndex != AgentIndex() ||
+        path.navMeshBuildSerial != BuildSerial() || path.points.Size() < 2 || sectionStart < 0 ||
+        sectionStart > sectionEnd || static_cast<usize>(sectionEnd) >= corridorCount ||
+        !sectionEndLocation.IsFinite()) {
+        return false;
+    }
+
+    Vec3d target = sectionEndLocation;
+    if (static_cast<usize>(sectionEnd) + 1 < corridorCount) {
+        Result<Vec3d> center =
+            owner_.AgentNavMesh(0).PolyCenter(path.corridor[static_cast<usize>(sectionEnd)]);
+        if (!center) {
+            return false;
+        }
+
+        target = center.Value();
+    }
+
+    // Detour 통로 배열로 옮긴다(UE PathRefs — NavPolyRef와 dtPolyRef는 크기만 같다).
+    const int count = sectionEnd - sectionStart + 1;
+    Array<dtPolyRef> refs(NavigationAllocator());
+    if (!refs.TryResize(static_cast<usize>(count))) {
+        Log::Warning(LogNavigation, "Crowd agent {Id} move path request failed: out of memory", id);
+        return false;
+    }
+
+    for (int i = 0; i < count; ++i) {
+        refs[static_cast<usize>(i)] = path.corridor[static_cast<usize>(sectionStart + i)];
+    }
+
+    if (!ApplyAgentFilter(*crowd, *record, filter)) {
+        return false;
+    }
+
+    (void)crowd->updateAgentState(record->index, false);
+    float position[3];
+    ToRecastPoint(target, origin_, position);
+    return crowd->requestMoveTarget(record->index, refs.Last(), position) &&
+           crowd->setAgentCorridor(record->index, refs.Data(), count);
 }
 
-bool NavCrowdManager::PauseAgent(NavCrowdAgentId) noexcept {
-    return false;
+bool NavCrowdManager::SetAgentMoveTarget(NavCrowdAgentId id, const Vec3d& target,
+                                         const NavQueryFilter* filter) noexcept {
+    // UE SetAgentMoveTarget(7.6절 NV7b2b1 — Detour 목표 위치는 투영 전 target).
+    dtCrowd* crowd = nullptr;
+    Record* record = RequestTarget(id, "move target request", crowd);
+    if (record == nullptr || !target.IsFinite()) {
+        return false;
+    }
+
+    // UE 차례: 투영 결과와 상관없이 filter·상태를 바꾸고, 투영이 실패하면 목표 요청만 거짓이다.
+    Result<NavLocation> projected = owner_.AgentNavMesh(0).ProjectPoint(target, {}, filter);
+    if (!ApplyAgentFilter(*crowd, *record, filter)) {
+        return false;
+    }
+
+    (void)crowd->updateAgentState(record->index, false);
+    if (!projected) {
+        return false;
+    }
+
+    float position[3];
+    ToRecastPoint(target, origin_, position);
+    return crowd->requestMoveTarget(record->index, projected.Value().polyRef, position);
 }
 
-bool NavCrowdManager::ResumeAgent(NavCrowdAgentId, bool) noexcept {
-    return false;
+bool NavCrowdManager::SetAgentMoveDirection(NavCrowdAgentId id, const Vec3d& direction) noexcept {
+    // UE SetAgentMoveDirection(정규화하지 않는다).
+    dtCrowd* crowd = nullptr;
+    Record* record = RequestTarget(id, "move direction request", crowd);
+    if (record == nullptr || !direction.IsFinite()) {
+        return false;
+    }
+
+    float maxSpeed = 0.0f;
+    {
+        CrowdQueryScope query(queryDepth_);
+        maxSpeed = record->agent->CrowdMaxSpeed();
+    }
+
+    // 조회 안에서 해제할 수 없다(조회 계약) — 기록은 그대로다.
+    if (!IsFiniteNonNegative(maxSpeed)) {
+        Log::Warning(LogNavigation,
+                     "Crowd agent {Id} move direction request rejected: the maximum speed is "
+                     "not finite and non-negative",
+                     id);
+        return false;
+    }
+
+    (void)crowd->updateAgentState(record->index, false);
+    float velocity[3];
+    ToRecastVector(direction * static_cast<double>(maxSpeed), velocity);
+    return crowd->requestMoveVelocity(record->index, velocity);
+}
+
+bool NavCrowdManager::ClearAgentMoveTarget(NavCrowdAgentId id) noexcept {
+    dtCrowd* crowd = nullptr;
+    Record* record = RequestTarget(id, "move target clear", crowd);
+    if (record == nullptr) {
+        return false;
+    }
+
+    (void)crowd->resetMoveTarget(record->index);
+    (void)crowd->resetAgentVelocity(record->index);
+    return true;
+}
+
+bool NavCrowdManager::PauseAgent(NavCrowdAgentId id) noexcept {
+    dtCrowd* crowd = nullptr;
+    Record* record = RequestTarget(id, "pause", crowd);
+    if (record == nullptr) {
+        return false;
+    }
+
+    (void)crowd->setAgentWaiting(record->index);
+    (void)crowd->resetAgentVelocity(record->index);
+    return true;
+}
+
+bool NavCrowdManager::ResumeAgent(NavCrowdAgentId id, bool replan) noexcept {
+    dtCrowd* crowd = nullptr;
+    Record* record = RequestTarget(id, "resume", crowd);
+    if (record == nullptr) {
+        return false;
+    }
+
+    return crowd->updateAgentState(record->index, replan);
 }
 
 bool NavCrowdManager::IsAgentValid(NavCrowdAgentId id) const noexcept {

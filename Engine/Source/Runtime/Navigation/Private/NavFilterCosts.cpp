@@ -60,6 +60,22 @@ float NavFilterCosts::HeuristicScale(float scale) const noexcept {
     return scale * (lowestTravelCost_ > 0.0f ? lowestTravelCost_ : 1.0f);
 }
 
+bool NavFilterCosts::operator==(const NavFilterCosts& other) const noexcept {
+    if (lowestTravelCost_ != other.lowestTravelCost_ || includeFlags_ != other.includeFlags_ ||
+        excludeFlags_ != other.excludeFlags_) {
+        return false;
+    }
+
+    for (usize area = 0; area < NavMaxAreas; ++area) {
+        if (travelCost_[area] != other.travelCost_[area] ||
+            enteringCost_[area] != other.enteringCost_[area]) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 bool NavFilterCosts::Passes(uint16 flags, uint8 area) const noexcept {
     return (flags & includeFlags_) != 0 && (flags & excludeFlags_) == 0 &&
            travelCost_[area] < NavUnwalkableCost && enteringCost_[area] < NavUnwalkableCost;
