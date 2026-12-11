@@ -112,6 +112,11 @@ bool RecordUiMaterialDraw(graphics::CommandContext& commands, const UiMaterialBi
         }
 
         commands.DrawIndexed(indexCount, 1, firstIndex);
+        // 머티리얼·noise 텍스처도 뒤 그리기에 남기지 않는다(RenderBase 9.13절 2항 ClearTexture —
+        // 41.17절 리뷰).
+        for (uint32 index = 0; index < binding.textureCount; ++index) {
+            commands.ClearTexture(binding.textures[index].stage, binding.textures[index].slot);
+        }
     }
 
     // 묶음은 SetPipeline을 넘어 남는다(Device.h). 뒤의 UI 요소·다른 머티리얼이 이 공유 desc를 쓰지

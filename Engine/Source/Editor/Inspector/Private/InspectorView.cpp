@@ -1,6 +1,7 @@
 #include <Inspector/InspectorView.h>
 
 #include "InspectorLog.h"
+#include "InspectorNameArea.h"
 #include "InspectorSource.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -20,6 +21,8 @@ namespace {
 // 대상이 없을 때의 안내 글이다(29장 STD108 — UE SDetailNameArea.cpp 196행과 같은 글).
 constexpr TextLiteral NoSelectionText =
     Loc("Inspector.NoSelection", "Select an object to view details.");
+// 대상이 여럿일 때의 이름 줄 글이다(29장 ST6d3a — UE MultipleObjectsSelectedFmt "{0} objects").
+constexpr TextLiteral MultipleObjectsText = Loc("Inspector.MultipleObjects", "{Count} objects");
 
 // 키보드 초점을 보는 사용자다(편집기는 사용자 하나).
 constexpr uint32 InspectorFocusUser = 0;
@@ -98,6 +101,29 @@ Result<void> InspectorView::Initialize(const InspectorViewArgs& args) noexcept {
         built = TryAddChild(message_);
     }
 
+    // 잠글 수 있는 보기는 격자 위에 이름 줄을 둔다(29장 ST6d3a — UE bLockable).
+    if (built && args.lockable) {
+        auto area = SharedPtr<InspectorNameArea>::TryMake(allocator_, allocator_, shaper_);
+        if (!area) {
+            return Result<void>::Failure(area.Error());
+        }
+
+        built = area.Value()->Initialize();
+        if (built) {
+            built = TryAddChild(area.Value());
+        }
+
+        if (built) {
+            area.Value()->SetOnLockClicked(Delegate<void()>::CreateLambda([this]() noexcept {
+                if (auto set = SetLocked(!locked_); !set) {
+                    Log::Warning(LogInspector, "The Inspector could not change its lock ({Error})",
+                                 ErrorCodeName(set.Error()));
+                }
+            }));
+            nameArea_ = area.Value();
+        }
+    }
+
     if (!built) {
         return built;
     }
@@ -139,7 +165,68 @@ Result<void> InspectorView::ShowMessage(const Text& message) noexcept {
 
     auto shown = ShowLabel(message);
     ShowGrid(false);
+    ApplyLock(false);
     return shown;
+}
+
+Result<void> InspectorView::SetLocked(bool locked) noexcept {
+    if (!initialized_) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (locked && !nameArea_) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 볼 것 없이 잠그지 않는다(UE는 보는 객체가 없으면 풀린다).
+    if (locked && TargetCount() == 0) {
+        return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    ApplyLock(locked);
+    return Result<void>::Success();
+}
+
+void InspectorView::SetOnLockChanged(Delegate<void(bool)>&& callback) noexcept {
+    lockChanged_ = Move(callback);
+}
+
+void InspectorView::ApplyLock(bool locked) noexcept {
+    if (locked_ == locked) {
+        return;
+    }
+
+    locked_ = locked;
+    if (nameArea_) {
+        nameArea_->SetLocked(locked);
+    }
+
+    lockChanged_.ExecuteIfBound(locked);
+}
+
+void InspectorView::UpdateName() noexcept {
+    if (!nameArea_ || source_->Targets().IsEmpty()) {
+        return;
+    }
+
+    Text name;
+    if (source_->Targets().Size() > 1) {
+        name = Text::Format(MultipleObjectsText,
+                            {{"Count", static_cast<int64>(source_->Targets().Size())}});
+    } else {
+        String label(allocator_);
+        if (auto named = source_->TargetName(label); !named) {
+            Log::Warning(LogInspector, "The Inspector could not name its object ({Error})",
+                         ErrorCodeName(named.Error()));
+        }
+
+        name = Text::FromValue(label.View());
+    }
+
+    if (auto shown = nameArea_->SetSelectionName(name); !shown) {
+        Log::Warning(LogInspector, "The Inspector could not show the selection name ({Error})",
+                     ErrorCodeName(shown.Error()));
+    }
 }
 
 void InspectorView::ForgetDocument() noexcept {
@@ -155,6 +242,8 @@ void InspectorView::ForgetDocument() noexcept {
         Log::Warning(LogInspector, "The Inspector could not clear its rows ({Error})",
                      ErrorCodeName(refreshed.Error()));
     }
+
+    ApplyLock(false);
 }
 
 void InspectorView::Watch(EditDocument* document) noexcept {
@@ -292,6 +381,8 @@ void InspectorView::Reread() noexcept {
     }
 
     source_->SyncCells(FocusedElement());
+    // 이름(Actor label)이 바뀌었을 수 있다.
+    UpdateName();
 }
 
 void InspectorView::ShowTargets() noexcept {
@@ -306,9 +397,17 @@ void InspectorView::ShowTargets() noexcept {
             Log::Warning(LogInspector, "The Inspector could not show its empty text ({Error})",
                          ErrorCodeName(shown.Error()));
         }
+
+    } else {
+        UpdateName();
     }
 
     ShowGrid(any);
+    // 보는 객체가 없으면 잠금이 풀린다(UE SDetailsView "viewing nothing"). 알림은 끝에 둔다 —
+    // 받는 쪽이 그 자리에서 SetTargets를 불러도 된다.
+    if (!any) {
+        ApplyLock(false);
+    }
 }
 
 Result<void> InspectorView::ShowLabel(const Text& message) noexcept {
@@ -327,6 +426,11 @@ void InspectorView::ShowGrid(bool shown) noexcept {
     if (grid_->GetVisibility() != grid || message_->GetVisibility() != message) {
         grid_->SetVisibility(grid);
         message_->SetVisibility(message);
+        // 이름 줄은 격자와 같이 보인다(대상 없음 안내에는 없다).
+        if (nameArea_) {
+            nameArea_->SetVisibility(grid);
+        }
+
         InvalidateLayout();
     }
 }
@@ -360,8 +464,19 @@ ui::TextLabel* InspectorView::Message() const noexcept {
     return message_.Get();
 }
 
+InspectorNameArea* InspectorView::NameArea() const noexcept {
+    return nameArea_.Get();
+}
+
 Vec2 InspectorView::ComputeDesiredSize(float) const noexcept {
-    return grid_ ? grid_->GetDesiredSize() : Vec2{};
+    Vec2 size = grid_ ? grid_->GetDesiredSize() : Vec2{};
+    if (nameArea_ && nameArea_->GetVisibility() != ui::Visibility::Collapsed) {
+        const Vec2 name = nameArea_->GetDesiredSize();
+        size.x = size.x > name.x ? size.x : name.x;
+        size.y += name.y;
+    }
+
+    return size;
 }
 
 Result<void> InspectorView::Arrange(const ui::Geometry& geometry) noexcept {
@@ -371,8 +486,20 @@ Result<void> InspectorView::Arrange(const ui::Geometry& geometry) noexcept {
     }
 
     if (grid_->GetVisibility() != ui::Visibility::Collapsed) {
-        return grid_->ArrangeIfNeeded(
-            geometry.MakeChild(geometry.size, {1, 0, 0, 1, 0, 0}, {}, {}));
+        // 이름 줄은 위, 격자는 그 아래 나머지다(UE SDetailsView 이름 줄 → 검색 줄 → 트리).
+        float top = 0;
+        if (nameArea_ && nameArea_->GetVisibility() != ui::Visibility::Collapsed) {
+            top = nameArea_->GetDesiredSize().y;
+            top = top < geometry.size.y ? top : geometry.size.y;
+            if (auto placed = nameArea_->ArrangeIfNeeded(
+                    geometry.MakeChild({geometry.size.x, top}, {1, 0, 0, 1, 0, 0}, {}, {}));
+                !placed) {
+                return placed;
+            }
+        }
+
+        return grid_->ArrangeIfNeeded(geometry.MakeChild({geometry.size.x, geometry.size.y - top},
+                                                         {1, 0, 0, 1, 0, top}, {}, {}));
     }
 
     // 안내 글은 가운데에 둔다(UE SDetailsView 빈 글 — Outliner 빈 글과 같다).

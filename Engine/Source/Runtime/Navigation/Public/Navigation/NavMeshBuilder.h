@@ -8,6 +8,7 @@
 #include <Navigation/NavGeometry.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavMeshGenerationSettings.h>
+#include <Navigation/NavTileBuildContext.h>
 #include <Navigation/NavTileCoord.h>
 #include <Navigation/NavTileData.h>
 
@@ -63,10 +64,22 @@ public:
     // NotReady(빈 navmesh), InvalidArgument(좌표가 원점에서 float 정밀도 한도 밖, 비유한 꼭짓점 등
     // Build와 같은 입력 오류 — Warning), OutOfMemory.
     //
-    // 스레드: navMesh를 소유한 스레드 전용이다(빌드 문맥을 navMesh에서 직접 읽는다 — worker에서
-    // 지을 문맥 사본은 NV4b가 더한다).
+    // 스레드: navMesh를 소유한 스레드 전용이다(빌드 문맥을 navMesh에서 직접 읽는다 — worker에서는
+    // 아래 문맥 사본 판을 쓴다).
     static Result<NavTileData> BuildTile(const NavMesh& navMesh, NavTileCoord tile,
                                          const NavGeometry& geometry) noexcept;
+
+    // 문맥 사본으로 tile 하나를 짓는다(4.10절 NV4b — worker용). navmesh를 읽지 않으므로 어느
+    // 스레드에서나 부를 수 있다(geometry는 부르는 동안 다른 스레드가 바꾸지 않는다). 결과와 오류는
+    // navmesh 판과 같고, 결과의 빌드 번호는 문맥의 것이다(그 사이 다시 지은 navmesh는 commit을
+    // 거부한다). 실패: NotReady(빈 문맥), InvalidArgument, OutOfMemory.
+    static Result<NavTileData> BuildTile(const NavTileBuildContext& context, NavTileCoord tile,
+                                         const NavGeometry& geometry) noexcept;
+
+    // navMesh 빌드 문맥의 바뀌지 않는 사본을 잡는다(4.10절 NV4b). 사본은 뒤의 UpdateBounds·다시
+    // 짓기와 상관없이 잡은 때의 값이다. 소유 스레드에서 부른다. 실패: NotReady(빈 navmesh),
+    // OutOfMemory.
+    static Result<NavTileBuildContext> CaptureTileContext(const NavMesh& navMesh) noexcept;
 
     // 지은 tile을 navMesh에 넣는다: 좌표마다 있던 tile을 지우고 새 데이터를 더한다(빈 tile은
     // 지우기만). 넣은 tile은 tiles에서 비워진다. navMesh가 바뀌면(지우기나 더하기가 하나라도 됨)

@@ -2,15 +2,18 @@
 // tile을 증분으로 다시 지으면 전체 빌드 tile byte와 같음(commit 순서 무관, tile 입력 범위와 겹치는
 // 부분 형상·겹친 같은 비용 modifier 포함), 형상이 바뀐 뒤 바뀐 tile만 다시 지으면 바뀐 형상의 전체
 // 빌드와 같음, 빈 tile commit은 지우기, 판, 다른 navmesh tile 거부, tile 자리 수, 경계 밖·정밀도
-// 밖 좌표, 빈 navmesh. 경계 바꾸기(4.10절 NV4a3b — UpdateBounds·BoundsChangedTiles).
+// 밖 좌표, 빈 navmesh. 경계 바꾸기(4.10절 NV4a3b — UpdateBounds·BoundsChangedTiles). 문맥 사본
+// 빌드(4.10절 NV4b — worker에서 지은 tile, 잡은 때의 값, 다시 지은 navmesh의 commit 거부).
 #include <Navigation/NavMeshTileBytes.h>
 #include "NavTestGeometry.h"
 
 #include <Core/Math/MathUtility.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Function.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavMeshGenerationSettings.h>
+#include <Task/WorkerScheduler.h>
 
 namespace rocks::test::nav_tile_rebuild_tests_file {
 
@@ -786,6 +789,157 @@ TEST(NavTile_BuildTileOutsideBounds) {
         CHECK(beside.Value().IsEmpty());
         CHECK(beside.Value().Coord() == next);
     }
+}
+
+// worker에서 문맥 사본으로 지을 tile 하나다(몸체만 data·error를 쓴다).
+struct ContextTileJob {
+    const NavTileBuildContext* context = nullptr;
+    NavTileCoord coord{};
+    NavGeometry geometry;
+    NavTileData data;
+    ErrorCode error = ErrorCode::NotReady;
+};
+
+TEST(NavTile_ContextBuildOnWorkerMatchesFull) {
+    // 문맥 사본(4.10절 NV4b)으로 worker에서 지은 바뀐 tile은 navmesh 판과 같은 크기이고, commit하면
+    // 바뀐 형상의 전체 빌드와 byte가 같다. 사본과 결과의 빌드 번호는 navmesh의 것이다.
+    constexpr double OldX = -1800.0;
+    constexpr double NewX = -300.0;
+    const NavGeometry after = GeometryWithBoxAt(NewX);
+    Result<NavMesh> navMesh = BuildRich(GeometryWithBoxAt(OldX));
+    Result<NavMesh> full = BuildRich(after);
+    REQUIRE(navMesh);
+    REQUIRE(full);
+    Result<NavTileBuildContext> context = NavMeshBuilder::CaptureTileContext(navMesh.Value());
+    REQUIRE(context);
+    CHECK(context.Value().IsValid());
+    CHECK(context.Value().BuildSerial() == navMesh.Value().BuildSerial());
+    CHECK(context.Value().BuildSerial() != full.Value().BuildSerial());
+
+    SystemAllocator allocator;
+    Array<NavTileCoord> coords(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh.Value(), coords));
+    const Box<double> oldBox = MovedBoxBounds(OldX);
+    const Box<double> newBox = MovedBoxBounds(NewX);
+    Array<ContextTileJob> jobs(allocator);
+    for (const NavTileCoord coord : coords) {
+        Result<Box<double>> range = NavMeshBuilder::TileInputBounds(navMesh.Value(), coord);
+        REQUIRE(range);
+        if (!Touches(range.Value(), oldBox) && !Touches(range.Value(), newBox)) {
+            continue;
+        }
+
+        ContextTileJob job;
+        job.context = &context.Value();
+        job.coord = coord;
+        job.geometry = SubsetFor(after, range.Value());
+        REQUIRE(jobs.TryPushBack(Move(job)));
+    }
+
+    REQUIRE(!jobs.IsEmpty());
+
+    // job 배열은 다 채운 뒤에만 몸체에 넘긴다(자리가 바뀌지 않는다).
+    WorkerScheduler scheduler(allocator);
+    REQUIRE(scheduler.Start({.workerCount = 2}));
+    Array<WorkerTaskHandle> handles(allocator);
+    for (ContextTileJob& job : jobs) {
+        ContextTileJob* raw = &job;
+        auto body = Function<void(WorkerTaskContext&)>::TryCreate(
+            allocator, [raw](WorkerTaskContext&) noexcept {
+                Result<NavTileData> tile =
+                    NavMeshBuilder::BuildTile(*raw->context, raw->coord, raw->geometry);
+                raw->error = tile ? ErrorCode::None : tile.Error();
+                if (tile) {
+                    raw->data = Move(tile.Value());
+                }
+            });
+        REQUIRE(body);
+        auto task = scheduler.Submit(Move(body.Value()));
+        REQUIRE(task);
+        REQUIRE(handles.TryPushBack(Move(task.Value())));
+    }
+
+    for (const WorkerTaskHandle& handle : handles) {
+        CHECK(handle.Wait());
+    }
+
+    REQUIRE(scheduler.Shutdown());
+    Array<NavTileData> tiles(allocator);
+    for (ContextTileJob& job : jobs) {
+        REQUIRE(job.error == ErrorCode::None);
+        CHECK(job.data.BuildSerial() == navMesh.Value().BuildSerial());
+        Result<NavTileData> direct =
+            NavMeshBuilder::BuildTile(navMesh.Value(), job.coord, job.geometry);
+        REQUIRE(direct);
+        CHECK(direct.Value().ByteSize() == job.data.ByteSize());
+        REQUIRE(tiles.TryPushBack(Move(job.data)));
+    }
+
+    REQUIRE(NavMeshBuilder::CommitTiles(navMesh.Value(), tiles.View()));
+    CHECK(SameBytes(navMesh.Value(), full.Value()));
+}
+
+TEST(NavTile_ContextKeepsCapturedState) {
+    // 문맥 사본은 잡은 때의 값이다: navmesh 경계를 바꿔도 사본은 옛 경계로 짓고(빠진 경계 tile도
+    // 짓는다), 다시 지은 navmesh는 사본이 지은 tile을 거부한다(빌드 번호). 경계 합 중심은 잡은
+    // 경계의 것이다. 빈 navmesh·빈 문맥은 NotReady다.
+    const NavGeometry geometry = RichGeometry();
+    Result<NavMesh> built = BuildWith(geometry, AllBounds);
+    REQUIRE(built);
+    NavMesh& navMesh = built.Value();
+    Result<NavTileBuildContext> context = NavMeshBuilder::CaptureTileContext(navMesh);
+    REQUIRE(context);
+    const Vec3d center = context.Value().BoundsCenter();
+    CHECK(center.x == (SideBounds[0].min.x + SideBounds[1].max.x) * 0.5);
+    CHECK(center.y == (SideBounds[0].min.y + SideBounds[0].max.y) * 0.5);
+
+    SystemAllocator allocator;
+    Array<NavTileCoord> all(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh, all));
+    REQUIRE(NavMeshBuilder::UpdateBounds(navMesh, SideBounds));
+    Array<NavTileCoord> sides(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh, sides));
+    NavTileCoord removed{};
+    bool found = false;
+    for (const NavTileCoord& coord : all) {
+        bool kept = false;
+        for (const NavTileCoord& side : sides) {
+            kept = kept || side == coord;
+        }
+
+        if (!kept) {
+            removed = coord;
+            found = true;
+            break;
+        }
+    }
+
+    REQUIRE(found);
+    Result<NavTileData> fromContext = NavMeshBuilder::BuildTile(context.Value(), removed, geometry);
+    Result<NavTileData> fromNavMesh = NavMeshBuilder::BuildTile(navMesh, removed, geometry);
+    REQUIRE(fromContext);
+    REQUIRE(fromNavMesh);
+    CHECK(!fromContext.Value().IsEmpty());
+    CHECK(fromNavMesh.Value().IsEmpty());
+
+    // 같은 입력으로 다시 지은 navmesh(빌드 번호가 다르다)는 사본의 tile을 거부한다.
+    Result<NavMesh> rebuilt = BuildWith(geometry, AllBounds);
+    REQUIRE(rebuilt);
+    CHECK(rebuilt.Value().BuildSerial() != context.Value().BuildSerial());
+    NavTileData tiles[] = {Move(fromContext.Value())};
+    Result<void> committed = NavMeshBuilder::CommitTiles(rebuilt.Value(), tiles);
+    CHECK(!committed && committed.Error() == ErrorCode::InvalidArgument);
+    CHECK(rebuilt.Value().Version() == 1u);
+
+    NavMesh none;
+    CHECK(none.BuildSerial() == 0u);
+    Result<NavTileBuildContext> noContext = NavMeshBuilder::CaptureTileContext(none);
+    CHECK(!noContext && noContext.Error() == ErrorCode::NotReady);
+    const NavTileBuildContext empty;
+    CHECK(!empty.IsValid());
+    CHECK(empty.BuildSerial() == 0u);
+    Result<NavTileData> nothing = NavMeshBuilder::BuildTile(empty, removed, geometry);
+    CHECK(!nothing && nothing.Error() == ErrorCode::NotReady);
 }
 
 } // namespace rocks::test::nav_tile_rebuild_tests_file

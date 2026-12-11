@@ -55,6 +55,8 @@ struct Rgba {
 // 자홍, Codes 정수 (10, 20, 30, 255), VS Heights (64, 128, 192, 255).
 constexpr Rgba WrappedAlbedo = {255, 0, 0, 255};
 constexpr Rgba ClampedAlbedo = {0, 255, 0, 255};
+// 비운 Albedo slot이 읽는 장치 흰 텍스처다.
+constexpr Rgba ClearedAlbedo = {255, 255, 255, 255};
 constexpr Rgba LayerOne = {255, 255, 0, 255};
 constexpr Rgba ClampedDetail = {255, 0, 255, 255};
 constexpr Rgba CodeColor = {10, 20, 30, 255};
@@ -234,6 +236,28 @@ void RunDraws(Device& device, Allocator& allocator, Bench& bench) noexcept {
         Check(device.IgnoredDraws() == ignoredBeforeShared + 1,
               "the draw without a shared sampler value is counted as ignored");
         Check(device.IgnoredDraws() == ignoredBefore + 1, "only that draw is ignored");
+
+        // 4) 같은 기록 안에서 Albedo slot을 비우면 뒤 그리기는 흰 텍스처를 읽고 null 묶음으로
+        //    세지 않는다(RenderBase 9.13절 2항, 개정 79 — ClearTexture).
+        auto albedoSlot = shaders::Layout(shaders::MultiTexturePS) != nullptr
+                              ? FindTextureSlot(*shaders::Layout(shaders::MultiTexturePS), "Albedo")
+                              : Result<uint32>::Failure(ErrorCode::NotFound);
+        Check(albedoSlot.IsOk(), "the albedo texture slot is found");
+        const uint64 nullBeforeClear = device.NullTextureBindings();
+        Check(albedoSlot && bench.Draw([&](CommandContext& commands) noexcept {
+            commands.SetPipeline(first.Value());
+            (void)batch.Apply(commands);
+            commands.Draw(3);
+            commands.ClearTexture(ShaderStage::Pixel, albedoSlot.Value());
+            commands.Draw(3);
+        }) && bench.Shows(ClearedAlbedo),
+              "a cleared texture slot reads the white texture in a later draw");
+        if (!bench.Shows(ClearedAlbedo)) {
+            PrintPixels(bench.pixels);
+        }
+
+        Check(device.NullTextureBindings() == nullBeforeClear,
+              "clearing a texture slot is not counted as a null binding");
         Check(device.NullTextureBindings() == nullBefore,
               "the parameter batch path binds no null texture");
     }

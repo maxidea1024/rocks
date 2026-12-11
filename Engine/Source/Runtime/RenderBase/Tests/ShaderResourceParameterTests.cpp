@@ -388,4 +388,39 @@ TEST(RenderBase_ParameterBatchSetsGeneratedParameters) {
     CHECK(plainBatch.SetParameters(values).Error() == ErrorCode::InvalidArgument);
 }
 
+// 텍스처 slot 비우기(RenderBase 9.13절 2항, 개정 79): (단계, slot)으로 기록되고, 범위 밖은
+// 무시하며, NullTextureBindings를 세지 않는다(SetTexture(null)은 센다).
+TEST(RenderBase_ClearTextureRecordsWithoutNullBinding) {
+    RecordingDevice device(Allocator_());
+    graphics::TextureDesc desc;
+    desc.width = 4;
+    desc.height = 4;
+    desc.format = graphics::PixelFormat::RGBA8Unorm;
+    auto texture = device.CreateTexture(desc, {});
+    REQUIRE(texture);
+
+    graphics::PassDesc pass;
+    auto recording = device.BeginPass(pass);
+    REQUIRE(recording);
+    graphics::CommandContext& commands = *recording.Value();
+    using Op = RecordingDevice::Op;
+    const auto pixel = graphics::ShaderStage::Pixel;
+    const auto vertex = graphics::ShaderStage::Vertex;
+    constexpr uint32 Slot = 3;
+    commands.SetTexture(pixel, Slot, texture.Value());
+    commands.ClearTexture(pixel, Slot);
+    commands.ClearTexture(vertex, 0);
+    // 범위 밖 slot은 무시한다.
+    commands.ClearTexture(pixel, graphics::MaxResourceSlots);
+    CHECK(CountOps(device, Op::ClearTexture) == 2);
+    CHECK(Recorded(device, Op::ClearTexture, RecordingDevice::ResourceValue(pixel, Slot, 0)));
+    CHECK(Recorded(device, Op::ClearTexture, RecordingDevice::ResourceValue(vertex, 0, 0)));
+    CHECK(device.NullTextureBindings() == 0);
+
+    // 대조: null 묶기는 대체 묶음이라 센다.
+    commands.SetTexture(pixel, Slot, graphics::TextureHandle{});
+    CHECK(device.NullTextureBindings() == 1);
+    REQUIRE(device.EndFrame());
+}
+
 } // namespace shader_resource_parameter_tests_file

@@ -6,16 +6,16 @@
 namespace rocks::editor {
 
 ShellExtensions::ShellExtensions(Allocator& allocator) noexcept
-    : allocator_(allocator), entries_(allocator) {
+    : allocator_(allocator), entries_(allocator), pages_(allocator), galleryListeners_(allocator) {
 }
 
 ShellExtensions::~ShellExtensions() noexcept {
     // 토큰은 이 객체보다 먼저 놓여야 한다(기능 모듈이 셸 모듈보다 먼저 내려간다).
-    if (!entries_.IsEmpty()) {
+    if (!entries_.IsEmpty() || !pages_.IsEmpty()) {
         Log::Error(LogEditorFramework,
-                   "The shell extension registry is destroyed with {Count} panel extension(s) "
-                   "still registered",
-                   entries_.Size());
+                   "The shell extension registry is destroyed with {Count} panel extension(s) and "
+                   "{Pages} gallery page(s) still registered",
+                   entries_.Size(), pages_.Size());
     }
 }
 
@@ -96,6 +96,11 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     // 등록부 항목이 이 확장 것이다(뺄 때 이 표지가 있는 것만 등록부에서 뺀다 — 같은 id의 셸 패널을
     // 건드리지 않는다).
     entry.published = true;
+    // 열지 않는 확장은 등록만 한다(Window 메뉴로 연다 — 22.4절 4).
+    if (!entry.extension.openOnRegister) {
+        return Result<void>::Success();
+    }
+
     const PanelPlacement& placement = entry.extension.placement;
     Result<void> placed = Result<void>::Success();
     if (!placement.relativeTo.IsEmpty() && panels_->IsOpen(placement.relativeTo)) {
@@ -141,6 +146,16 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
         return false;
     }
 
+    // 검사 문맥에 등록부를 채운다(캡처 함수는 복사할 수 없어 받은 문맥의 것에 위임한다).
+    PanelSelfCheckContext checkContext{.scratchProject = context.scratchProject,
+                                       .panels =
+                                           context.panels != nullptr ? context.panels : panels_};
+    if (context.capture.IsBound()) {
+        const PanelSelfCheckContext* source = &context;
+        checkContext.capture = PanelSelfCheckCapture::CreateLambda(
+            [source](StringView fileName) noexcept { return source->capture.Execute(fileName); });
+    }
+
     bool passed = true;
     for (const UniquePtr<Entry>& entry : entries_) {
         const StringView id = entry->extension.panel.id;
@@ -150,6 +165,18 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
                        "the panel registry",
                        id);
             passed = false;
+            continue;
+        }
+
+        // 열지 않는 확장은 처음 닫혀 있다(self-test는 사용자 배치 파일을 읽지 않는다).
+        if (!entry->extension.openOnRegister) {
+            if (panels_->IsOpen(id)) {
+                Log::Error(LogEditorFramework,
+                           "Shell self-test check failed: panel extension '{Panel}' starts closed",
+                           id);
+                passed = false;
+            }
+
             continue;
         }
 
@@ -188,7 +215,7 @@ bool ShellExtensions::RunSelfChecks(ui::DockManager& area,
         }
 
         if (entry->extension.selfCheck.IsBound() &&
-            !entry->extension.selfCheck.Execute(*content, context)) {
+            !entry->extension.selfCheck.Execute(*content, checkContext)) {
             passed = false;
         }
     }
@@ -214,6 +241,110 @@ void ShellExtensions::Release(uint64 handle) noexcept {
         // 항목(그 lease)은 등록부에서 뺀 뒤에 놓는다.
         (void)entries_.TryRemoveAt(at);
         return;
+    }
+
+    for (usize at = 0; at < pages_.Size(); ++at) {
+        if (pages_[at]->handle != handle) {
+            continue;
+        }
+
+        // 갤러리가 그 쪽 내용을 놓은 뒤에 항목(그 lease)을 놓는다.
+        UniquePtr<PageEntry> removed = Move(pages_[at]);
+        (void)pages_.TryRemoveAt(at);
+        NotifyGallery();
+        return;
+    }
+}
+
+Result<ShellExtensionToken>
+ShellExtensions::RegisterGalleryPage(GalleryPageExtension&& page) noexcept {
+    if (page.id.IsEmpty() || page.displayName.textNamespace.IsEmpty() ||
+        page.displayName.key.IsEmpty() || !page.makeContent.IsBound()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (FindPage(page.id) != nullptr) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
+    }
+
+    auto made = UniquePtr<PageEntry>::TryMake(allocator_);
+    if (!made) {
+        return Result<ShellExtensionToken>::Failure(made.Error());
+    }
+
+    made.Value()->handle = nextHandle_;
+    made.Value()->page = Move(page);
+    if (auto stored = pages_.TryPushBack(Move(made.Value())); !stored) {
+        return Result<ShellExtensionToken>::Failure(stored.Error());
+    }
+
+    NotifyGallery();
+    return Result<ShellExtensionToken>::Success(ShellExtensionToken(*this, nextHandle_++));
+}
+
+ShellExtensions::PageEntry* ShellExtensions::FindPage(StringView id) noexcept {
+    for (const UniquePtr<PageEntry>& entry : pages_) {
+        if (entry->page.id == id) {
+            return entry.Get();
+        }
+    }
+
+    return nullptr;
+}
+
+StringView ShellExtensions::GalleryPageIdAt(usize index) const noexcept {
+    return index < pages_.Size() ? pages_[index]->page.id : StringView();
+}
+
+const LocalizedTextDesc* ShellExtensions::GalleryPageNameAt(usize index) const noexcept {
+    return index < pages_.Size() ? &pages_[index]->page.displayName : nullptr;
+}
+
+Result<SharedPtr<ui::Element>>
+ShellExtensions::MakeGalleryPage(StringView id, const PanelContext& context) noexcept {
+    PageEntry* entry = FindPage(id);
+    if (entry == nullptr) {
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    return entry->page.makeContent.Execute(context);
+}
+
+bool ShellExtensions::RunGalleryPageCheck(StringView id, ui::Element& content,
+                                          const PanelSelfCheckContext& context) noexcept {
+    PageEntry* entry = FindPage(id);
+    if (entry == nullptr) {
+        Log::Error(LogEditorFramework,
+                   "Shell self-test check failed: gallery page '{Page}' is registered", id);
+        return false;
+    }
+
+    return !entry->page.selfCheck.IsBound() || entry->page.selfCheck.Execute(content, context);
+}
+
+Result<void> ShellExtensions::AddGalleryListener(ShellGalleryListener& listener) noexcept {
+    for (const ShellGalleryListener* each : galleryListeners_) {
+        if (each == &listener) {
+            return Result<void>::Failure(ErrorCode::AlreadyExists);
+        }
+    }
+
+    return galleryListeners_.TryPushBack(&listener);
+}
+
+void ShellExtensions::RemoveGalleryListener(ShellGalleryListener& listener) noexcept {
+    for (usize at = 0; at < galleryListeners_.Size(); ++at) {
+        if (galleryListeners_[at] == &listener) {
+            (void)galleryListeners_.TryRemoveAt(at);
+            return;
+        }
+    }
+}
+
+void ShellExtensions::NotifyGallery() noexcept {
+    // 알림 중 받는 쪽이 목록을 바꾸지 않는다(갤러리는 쪽 목록만 다시 읽는다).
+    for (ShellGalleryListener* listener : galleryListeners_) {
+        listener->OnGalleryPagesChanged();
     }
 }
 

@@ -31,6 +31,11 @@ namespace sandbox {
 double SubsurfaceTransmissionPlateExtent(rocks::uint32 transmissionCase) noexcept;
 rocks::Vec3d SubsurfaceTransmissionPlatePosition(rocks::uint32 transmissionCase) noexcept;
 
+// 두께 계단 경우(32.7.7절)의 판 B(M_ProfileTransmission — SP_Transmission)다: 두께 2 cm, 변·회전은
+// 그 경우의 판 A와 같고 자리(Place offset)는 (400, 32, 0)이다.
+inline constexpr double SubsurfaceTransmissionPlateBThickness = 0.02;
+inline constexpr double SubsurfaceTransmissionPlateBPosition[3] = {400.0, 32.0, 0.0};
+
 // 경우의 판 두께(큐브 메시 local X 배율 — directional·spot 1 cm, point 0.2 cm: UE point 광학 깊이는
 // 두께 × 10이라 1 cm면 상한에 걸려 투과가 0이다)다.
 double SubsurfaceTransmissionPlateThickness(rocks::uint32 transmissionCase) noexcept;

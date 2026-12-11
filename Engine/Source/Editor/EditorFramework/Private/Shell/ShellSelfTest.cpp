@@ -12,6 +12,7 @@
 #include "ShellPixelChecks.h"
 #include "ShellProgress.h"
 #include "StatusBarProgressArea.h"
+#include "ToolPartsGallery.h"
 
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
@@ -983,8 +984,9 @@ void CheckUiPump(ui::UiWindowSet& windows, ShellProgress& progress, const auto& 
 // 통과한다. 엔진 콘텐츠는 바꾸지 않는다(self-test 프로젝트의 /Game만 확장 검사가 바꾼다 — STD58).
 // 확장 검사는 주 창 캡처를 쓸 수 있다(Inspector.ppm — 29장 29.5절).
 void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
-                 const ShellContent& content, ShellExtensions& extensions, ShellAssets& assets,
-                 bool scratchProject, const auto& expect) noexcept {
+                 const ShellContent& content, const PanelRegistry& panels,
+                 ShellExtensions& extensions, ShellAssets& assets, bool scratchProject,
+                 const auto& expect) noexcept {
     EditorAssetSession& session = assets.Session();
     expect(session.IsOpen() && !session.IsEngineOnly(), "the asset session is open with a project");
     expect(session.IsOpen() && !session.Layout().ContentDirectory(AssetMount::Engine).IsEmpty(),
@@ -1007,6 +1009,20 @@ void CheckAssets(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& p
                                     {.scratchProject = scratchProject,
                                      .capture = PanelSelfCheckCapture::CreateLambda(capture)}),
            "the panel extension checks pass");
+    // 부품 갤러리 쪽 검사다(29장 ST6e1): Tool Parts 탭을 앞으로 내고 쪽마다 골라 selfCheck를
+    // 부른다.
+    const bool front = content.area->ActivateTab(PartsPanelId).IsOk();
+    SharedPtr<ui::Element> parts = panels.Content(PartsPanelId);
+    auto* gallery = parts ? ui::ElementCast<ToolPartsGallery>(parts.Get()) : nullptr;
+    expect(front && gallery != nullptr, "the Tool Parts panel is the parts gallery");
+    if (gallery != nullptr) {
+        expect(gallery->ShowsHint() == (extensions.GalleryPageCount() == 0),
+               "the parts gallery shows the hint only without pages");
+        expect(gallery->RunSelfChecks({.scratchProject = scratchProject,
+                                       .capture = PanelSelfCheckCapture::CreateLambda(capture),
+                                       .panels = &panels}),
+               "the parts gallery page checks pass");
+    }
 }
 
 } // namespace
@@ -1045,7 +1061,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckPixels(image.View(), background, content, *menu, expect);
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
     CheckOutputLog(content, outputLog, logs, expect);
-    CheckAssets(allocator, windows, primary, content, extensions, assets, scratchProject, expect);
+    CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
+                expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);
     CheckCommands(commands, menuBar, menus, levels, allocator, expect);
     CheckKeyboardShortcuts(allocator, windows, primary, content, panels, commands, levels,

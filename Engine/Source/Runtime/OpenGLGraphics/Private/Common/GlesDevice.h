@@ -411,6 +411,7 @@ private:
                           Span<const VertexBufferBinding> buffers) noexcept override;
     void SetIndexBuffer(BufferHandle buffer, IndexFormat format, uint64 offset) noexcept override;
     void SetTexture(ShaderStage stage, uint32 slot, TextureHandle handle) noexcept override;
+    void ClearTexture(ShaderStage stage, uint32 slot) noexcept override;
     Result<void> SetSampler(ShaderStage stage, uint32 slot,
                             const SamplerDesc* sampler) noexcept override;
     Result<TextureViewInfo> GetTextureViewInfo(TextureHandle texture) noexcept override;

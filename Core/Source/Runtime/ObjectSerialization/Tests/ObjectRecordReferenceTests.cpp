@@ -852,4 +852,203 @@ TEST(ObjectRecord_RewriteReferencesUnknownAndMismatch) {
     CHECK(allocator.Stats().liveAllocations == 0);
 }
 
+namespace {
+
+// ScanWireNumbers가 넘긴 값의 집계다(1..TargetCount는 값마다, 그 밖은 합쳐 센다).
+struct Tally {
+    usize byNumber[TargetCount + 1]{};
+    usize other = 0;
+    ErrorCode fail = ErrorCode::None;
+};
+
+Result<void> CountNumber(uint32 value, void* user) noexcept {
+    Tally& tally = *static_cast<Tally*>(user);
+    if (tally.fail != ErrorCode::None) {
+        return Result<void>::Failure(tally.fail);
+    }
+
+    if (value <= TargetCount) {
+        ++tally.byNumber[value];
+    } else {
+        ++tally.other;
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace
+
+// 스키마 없는 번호 걷기(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.17절): Record 전체의 0이 아닌
+// U32 자리(참조 16개 — 번호별 수까지)를 찾고 정수(I64)·문자열·Set·ClassRef는 넘긴다. 단위
+// 값(ValueArray· Map 값·정적 배열)과 Optional·Map 값 struct·InstancedStruct 안의 U32(정수 slot
+// 포함)도 찾는다.
+TEST(ObjectRecord_ScanWireNumbersAllPositions) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        REQUIRE(fixture.FillHolder());
+        const Numbering first = NumberingOf(fixture.targets, FirstOrder);
+        auto encoded = Encode(fixture, fixture.holder.Handle(), first);
+        REQUIRE(encoded);
+        Tally tally;
+        auto scanned = ScanWireNumbers(allocator, Wire(WireType::Record), encoded.Value().View(),
+                                       &CountNumber, &tally);
+        REQUIRE(scanned);
+        // t0(번호 1): next·slots[1]·items[0]·group·named b·parts[0], t1(2): peer·anchorLink·
+        // slots[0]·group·lead, t2(3): mixed.link·items[1]·group·named a·crew.
+        constexpr usize References = 16;
+        CHECK(scanned.Value().numbers == References);
+        CHECK(scanned.Value().opaque == 0);
+        CHECK(tally.byNumber[1] == 6);
+        CHECK(tally.byNumber[2] == 5);
+        CHECK(tally.byNumber[3] == 5);
+        CHECK(tally.other == 0);
+
+        // 단위 값: ObjectRefArray(ValueArray U32) 셋, ObjectRefMap(Map 값 U32) 둘, 정적 배열 둘,
+        // 정수 단위는 없다.
+        const TypeSchema& holder = GeneratedType<AssignHolder>::Schema();
+        const Guid group = FieldIdOf(holder, "group");
+        const Guid named = FieldIdOf(holder, "named");
+        const Guid slots = FieldIdOf(holder, "slots");
+        const Guid count = FieldIdOf(holder, "count");
+        const Guid units[] = {group, named, slots, count};
+        const usize expected[] = {3, 2, 2, 0};
+        for (usize index = 0; index < sizeof(units) / sizeof(units[0]); ++index) {
+            uint32 wire = 0;
+            Array<uint8> unit(allocator);
+            REQUIRE(CopyUnit(allocator, encoded.Value().View(), Span<const Guid>(&units[index], 1),
+                             wire, unit));
+            Tally single;
+            auto unitScan = ScanWireNumbers(allocator, wire, unit.View(), &CountNumber, &single);
+            REQUIRE(unitScan);
+            CHECK(unitScan.Value().numbers == expected[index]);
+            CHECK(unitScan.Value().opaque == 0);
+        }
+
+        // Optional·Map 값 struct·InstancedStruct·그 배열·struct 정적 배열 안의 weak 참조 7개와 정수
+        // slot(U32 — 참조와 가를 수 없다) 7개다.
+        ObjectRegistry& registry = fixture.registry;
+        RootRef<WeakTarget> targets[TargetCount];
+        for (RootRef<WeakTarget>& target : targets) {
+            auto made = registry.NewObject<WeakTarget>(fixture.access, TypeIdOf<WeakTarget>());
+            REQUIRE(made);
+            target = Move(made.Value());
+        }
+
+        auto made = registry.NewObject<WeakNestHolder>(fixture.access, TypeIdOf<WeakNestHolder>());
+        REQUIRE(made);
+        RootRef<WeakNestHolder> nest = Move(made.Value());
+        constexpr uint32 SlotBase = 10;
+        {
+            auto view = registry.ResolveForWrite<WeakNestHolder>(fixture.access, nest.Handle());
+            REQUIRE(view);
+            WeakNestHolder& value = *view.Value().Get().Value();
+            Allocator& objects = registry.ObjectAllocator();
+            const auto link = [&targets](usize index) noexcept {
+                WeakLink built;
+                built.target = WeakObjectRef<WeakTarget>(targets[index].Handle());
+                built.slot = static_cast<uint32>(index + SlotBase);
+                return built;
+            };
+
+            value.maybe.Emplace(link(0));
+            Put(value.byKey, MakeString(objects, "a"), link(1));
+            Put(value.byKey, MakeString(objects, "b"), link(2));
+            REQUIRE(value.boxed.Emplace<WeakLink>(fixture.types, objects));
+            *value.boxed.Get<WeakLink>() = link(2);
+            REQUIRE(value.boxes.TryEmplaceBack());
+            REQUIRE(value.boxes[0].Emplace<WeakLink>(fixture.types, objects));
+            *value.boxes[0].Get<WeakLink>() = link(0);
+            value.pair[0] = link(1);
+            value.pair[1] = link(0);
+        }
+
+        auto nested = Encode(fixture, nest.Handle(), NumberingOf(targets, FirstOrder));
+        REQUIRE(nested);
+        Tally deep;
+        auto deepScan = ScanWireNumbers(allocator, Wire(WireType::Record), nested.Value().View(),
+                                        &CountNumber, &deep);
+        REQUIRE(deepScan);
+        constexpr usize Links = 7;
+        CHECK(deepScan.Value().numbers == 2 * Links);
+        CHECK(deep.byNumber[1] + deep.byNumber[2] + deep.byNumber[3] == Links);
+        CHECK(deep.other == Links);
+        CHECK(deepScan.Value().opaque == 0);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// 걸을 수 없는 자리와 오류: Bytes 블록·모르는 wire tag는 opaque로 세고(안의 U32처럼 보이는 byte는
+// 넘기지 않는다), 빈 InstancedStruct·null 참조(0)는 아무것도 넘기지 않는다. visit null
+// InvalidArgument, 잘린 Record·짧은 U32 CorruptData, visit 오류는 그대로다.
+TEST(ObjectRecord_ScanWireNumbersOpaqueAndErrors) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        REQUIRE(fixture.Start());
+        auto bytes =
+            fixture.registry.NewObject<BytesHolder>(fixture.access, TypeIdOf<BytesHolder>());
+        REQUIRE(bytes);
+        {
+            auto view = fixture.registry.ResolveForWrite<BytesHolder>(fixture.access,
+                                                                      bytes.Value().Handle());
+            REQUIRE(view);
+            const uint8 lookalike[] = {1, 0, 0, 0, 2, 0, 0, 0};
+            REQUIRE(view.Value().Get().Value()->payload.TryAppend(Span<const uint8>(lookalike)));
+        }
+
+        const Numbering first = NumberingOf(fixture.targets, FirstOrder);
+        auto encoded = Encode(fixture, bytes.Value().Handle(), first);
+        REQUIRE(encoded);
+        Tally tally;
+        auto scanned = ScanWireNumbers(allocator, Wire(WireType::Record), encoded.Value().View(),
+                                       &CountNumber, &tally);
+        REQUIRE(scanned);
+        CHECK(scanned.Value().numbers == 0);
+        CHECK(scanned.Value().opaque >= 1);
+
+        constexpr uint32 UnknownWire = 0x7f;
+        const uint8 four[] = {1, 0, 0, 0};
+        auto unknown =
+            ScanWireNumbers(allocator, UnknownWire, Span<const uint8>(four), &CountNumber, &tally);
+        REQUIRE(unknown);
+        CHECK(unknown.Value().opaque == 1 && unknown.Value().numbers == 0);
+        auto empty = ScanWireNumbers(allocator, Wire(WireType::InstancedStruct),
+                                     Span<const uint8>(), &CountNumber, &tally);
+        REQUIRE(empty);
+        CHECK(empty.Value().numbers == 0 && empty.Value().opaque == 0);
+        const uint8 null[] = {0, 0, 0, 0};
+        auto nulled = ScanWireNumbers(allocator, Wire(WireType::U32), Span<const uint8>(null),
+                                      &CountNumber, &tally);
+        REQUIRE(nulled);
+        CHECK(nulled.Value().numbers == 0);
+
+        CHECK(ScanWireNumbers(allocator, Wire(WireType::U32), Span<const uint8>(four), nullptr,
+                              nullptr)
+                  .Error() == ErrorCode::InvalidArgument);
+        const uint8 three[] = {1, 0, 0};
+        CHECK(ScanWireNumbers(allocator, Wire(WireType::U32), Span<const uint8>(three),
+                              &CountNumber, &tally)
+                  .Error() == ErrorCode::CorruptData);
+        REQUIRE(fixture.FillHolder());
+        auto holder = Encode(fixture, fixture.holder.Handle(), first);
+        REQUIRE(holder);
+        constexpr usize CutBytes = 3;
+        CHECK(ScanWireNumbers(
+                  allocator, Wire(WireType::Record),
+                  Span<const uint8>(holder.Value().Data(), holder.Value().Size() - CutBytes),
+                  &CountNumber, &tally)
+                  .Error() == ErrorCode::CorruptData);
+        Tally failing;
+        failing.fail = ErrorCode::Overflow;
+        CHECK(ScanWireNumbers(allocator, Wire(WireType::Record), holder.Value().View(),
+                              &CountNumber, &failing)
+                  .Error() == ErrorCode::Overflow);
+    }
+
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
 } // namespace object_record_reference_tests_file

@@ -1376,6 +1376,34 @@ const PrefabInstanceRecord* PrefabWorld::FindInstance(PrefabInstanceId id) const
                                                                               : nullptr;
 }
 
+Result<bool> PrefabWorld::ForgetUnappliedEntry(PrefabInstanceId id,
+                                               PrefabOverrideEntryRef entry) noexcept {
+    if (FindInstance(id) == nullptr) {
+        return Result<bool>::Failure(ErrorCode::StaleHandle);
+    }
+
+    // 표는 (kind, entry) 순 정렬·중복 없음이다(PF7a1a) — 이진 탐색으로 찾는다.
+    Array<PrefabOverrideEntryRef>& table = instances_[id.slot - 1].record->unapplied;
+    usize low = 0;
+    usize high = table.Size();
+    while (low < high) {
+        const usize middle = low + (high - low) / 2;
+        if (table[middle] < entry) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+
+    if (low == table.Size() || !(table[low] == entry)) {
+        return Result<bool>::Success(false);
+    }
+
+    // 줄이기는 할당하지 않아 실패하지 않는다.
+    (void)table.TryRemoveAt(low);
+    return Result<bool>::Success(true);
+}
+
 PrefabInstanceId PrefabWorld::FindInstanceByGuid(const Guid& key) const noexcept {
     const uint32* slot = instanceIndex_.Find(key);
     return slot != nullptr ? PrefabInstanceId{*slot + 1, instances_[*slot].generation}
