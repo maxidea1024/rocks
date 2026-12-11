@@ -5186,6 +5186,42 @@ void ScriptRuntime::RollbackClasses(usize first) noexcept {
     }
 }
 
+Result<void> ScriptRuntime::ServiceClasses(Array<ScriptServiceClass>& out) const noexcept {
+    for (const UniquePtr<sparks::VmLinkedModule>& linked : modules_) {
+        const sparks::BytecodeModule& module = linked->Module();
+        for (uint32 index = 0; index < module.classes.Size(); ++index) {
+            if ((module.classes[index].flags & sparks::BytecodeClassService) == 0) {
+                continue;
+            }
+
+            // 클래스 수는 작고 Initialize에서 한 번이라 기록을 훑는다.
+            const detail::ScriptClassRecord* record = nullptr;
+            for (const UniquePtr<detail::ScriptClassRecord>& candidate : classes_) {
+                if (candidate->module == linked.Get() && candidate->classIndex == index &&
+                    candidate->registered) {
+                    record = candidate.Get();
+                    break;
+                }
+            }
+
+            if (record == nullptr) {
+                continue;
+            }
+
+            ScriptServiceClass entry;
+            entry.type = record->id;
+            entry.name = record->name.View();
+            entry.lifecycleHooks = record->lifecycleHooks;
+            entry.tickDefaults = record->tickDefaults.set != 0;
+            if (auto pushed = out.TryPushBack(entry); !pushed) {
+                return pushed;
+            }
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> ScriptRuntime::UnregisterClasses() noexcept {
     TypeRegistry& types = host_.Registry().Types();
     while (!classes_.IsEmpty()) {
