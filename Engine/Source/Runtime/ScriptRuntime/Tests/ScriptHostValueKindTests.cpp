@@ -241,7 +241,7 @@ struct TestActions {
     }
 
     // id → 번호.
-    static bool FromId(void*, const Guid& id, uint64& index) noexcept {
+    static bool FromId(void*, const Guid& id, TypeId, uint64& index) noexcept {
         if (id.high != 0 || id.low <= ActionIdBase || id.low >= ActionIdBase + GoneIndex) {
             return false;
         }
@@ -538,7 +538,7 @@ TEST(ScriptHostValue_KindRegistrationAndHostQueries) {
     logs.Pump();
     CHECK(CapturedScriptLogs.Contains("which its bridge does not know"));
     CHECK(CapturedScriptLogs.Contains("is not a host value of kind"));
-    CHECK(CapturedScriptLogs.Contains("is not known to host value kind"));
+    CHECK(CapturedScriptLogs.Contains("was not taken by host value kind"));
 }
 
 // VM 값: 같은 이름은 같은 값, 다른 이름은 다른 값, 있음은 종류 질의(죽은 번호는 null로 읽힌다).
@@ -629,7 +629,7 @@ TEST(ScriptHostValue_InputActionFieldsAreEngineFields) {
     CHECK(HoldsId(scene.registry, pad, JumpFieldId, JumpActionId));
     CHECK(scene.CallOn(instance, "Pad.Check"));
     logs.Pump();
-    CHECK(CapturedScriptLogs.Contains("is not known to host value kind"));
+    CHECK(CapturedScriptLogs.Contains("was not taken by host value kind"));
 
     // 그래프 왕복: 저장 칸은 id이고 로드는 사전으로 VM 값을 다시 만든다.
     CHECK(WriteId(scene.registry, pad, JumpFieldId, FireActionId));
@@ -854,7 +854,26 @@ TEST(ScriptHostValue_InputActionElementsAndMembers) {
         CHECK(call("Box.HasJump") && returned() == 1);
         CHECK(call("Box.NamedIsJump") && returned() == 1);
         logs.Pump();
-        CHECK(CapturedScriptLogs.Contains("is not known to host value kind"));
+        CHECK(CapturedScriptLogs.Contains("was not taken by host value kind"));
+    }
+
+    // 빈 id: `InputAction?` 자리(Spare)는 없음이고, `InputAction` 자리(배열 원소·Map 값·Main)는
+    // 거부와 값 유지다(25장 29.7절 a2-D5 — VM의 null 아님 불변식).
+    {
+        FieldValue empty(allocator);
+        empty.kind = ValueKind::Guid;
+        const PathStep many0[] = {PathStep{ManyFieldId, 0, PathSelector::Index}};
+        const PathStep main[] = {PathStep{GroupFieldId}, PathStep{MainMemberId}};
+        const PathStep spare[] = {PathStep{GroupFieldId}, PathStep{SpareMemberId}};
+        CHECK(!PathWrite(scene.registry, access, box, PropertyPath{many0}, empty));
+        CHECK(!PathWrite(scene.registry, access, box, path.Number(NamedFieldId, 8), empty));
+        CHECK(!PathWrite(scene.registry, access, box, PropertyPath{main}, empty));
+        CHECK(PathWrite(scene.registry, access, box, PropertyPath{spare}, empty));
+        CHECK(PathHoldsId(scene.registry, box, many0, FireActionId));
+        CHECK(PathHoldsId(scene.registry, box, main, JumpActionId));
+        CHECK(call("Box.NamedIsJump") && returned() == 1);
+        logs.Pump();
+        CHECK(CapturedScriptLogs.Contains("is empty, but the Sparks value is not optional"));
     }
 
     made.Value().Reset();

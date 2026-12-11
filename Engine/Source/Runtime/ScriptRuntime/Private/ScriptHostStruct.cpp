@@ -298,9 +298,11 @@ Result<usize> ScriptHost::AddStructLayout(TypeId type, Span<const StructMember> 
         const bool classShaped = member.value.kind == ValueKind::ClassReference &&
                                  member.bank == StructScalarBank &&
                                  (member.slots == 1 || member.slots == ScriptOptionalClassSlots);
-        // Sparks struct의 `InputAction`·`InputAction?` 멤버는 Ref 1 host 값이다(23장 27.15절
-        // g5b-D3 — host 값 종류가 있는 Guid 멤버만).
-        const bool hostShaped = member.value.kind == ValueKind::Guid &&
+        // Sparks struct의 `InputAction`·`InputAction?` 멤버(Guid 칸)와 에셋 `T`·`T?` 멤버(소프트
+        // 참조 칸 — 25장 29.7절 a2-D2)는 Ref 1 host 값이다(23장 27.15절 g5b-D3 — host 값 종류가
+        // 있는 멤버만).
+        const bool hostShaped = (member.value.kind == ValueKind::Guid ||
+                                 member.value.kind == ValueKind::SoftObjectReference) &&
                                 member.hostValue != ScriptHostValueKind::None &&
                                 member.bank == StructRefBank && member.slots == 1;
         if (member.value.kind == ValueKind::Guid && !hostShaped) {
@@ -666,8 +668,19 @@ Result<uint32> ScriptHost::BuildImage(const PathTarget& target, PathStep* steps,
         }
 
         // 엔진 id → host 값(23장 27.15절 g5b-D3 — 사전 밖 id는 원인 로그 뒤 거부).
-        if (member.value.kind == ValueKind::Guid) {
-            auto made = HostValueOfId(member.hostValue, value.guid, HostValueMemberLabel);
+        if (member.hostValue != ScriptHostValueKind::None) {
+            // 에셋 멤버는 경로 없는 소프트 참조만 받는다(에셋 단위 — 12절 EI2f3).
+            if (member.value.kind == ValueKind::SoftObjectReference &&
+                value.string.ByteCount() != 0) {
+                Log::Error(LogScriptHostStruct,
+                           "An engine soft reference with an object path ('{Path}') cannot be "
+                           "read as a Sparks asset value",
+                           value.string.View());
+                return Out::Failure(ErrorCode::InvalidArgument);
+            }
+
+            auto made = HostValueOfId(member.hostValue, value.guid, HostValueMemberLabel,
+                                      member.value.type, member.hostValueRequired);
             if (!made) {
                 return Out::Failure(made.Error());
             }
@@ -1311,9 +1324,9 @@ Result<void> ScriptHost::WriteStructMembers(const PathTarget& target, PathStep* 
         }
 
         // host 값 → 엔진 id(23장 27.15절 g5b-D3 — 검증은 CheckStructReferences가 먼저 했다).
-        if (member.value.kind == ValueKind::Guid) {
+        if (member.hostValue != ScriptHostValueKind::None) {
             FieldValue id(*allocator_);
-            id.kind = ValueKind::Guid;
+            id.kind = member.value.kind;
             if (auto converted = HostValueToId(
                     member.hostValue, sparks::VmStructRefs(&value)[member.offset - scalars],
                     HostValueMemberLabel, id.guid);
@@ -1637,7 +1650,7 @@ Result<void> ScriptHost::CheckStructReferences(usize layout,
         }
 
         // host 값 멤버는 엔진 id로 바꿀 수 있어야 한다(23장 27.15절 g5b-D3 — host가 원인 로그).
-        if (member.value.kind == ValueKind::Guid) {
+        if (member.hostValue != ScriptHostValueKind::None) {
             Guid id{};
             if (!HostValueToId(member.hostValue,
                                sparks::VmStructRefs(&value)[member.offset - scalars],

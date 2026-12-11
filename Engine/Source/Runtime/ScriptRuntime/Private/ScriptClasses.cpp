@@ -177,9 +177,9 @@ constexpr const char* UnregisteredSparksStruct =
 constexpr const char* SoftInterfaceTarget =
     "a Soft reference cannot target an interface (soft references name asset objects)";
 
-// 에셋 타입 필드·원소·멤버의 거부 사유다(25장 29.5절 a1-D8 — EI4a2가 엔진 칸과 함께 연다).
-constexpr const char* AssetValueStorage =
-    "a Sparks field cannot store a loaded asset value yet (EI4a2); store a Soft<T> reference";
+// 에셋 값 Set 원소·Map 키의 거부 사유다(25장 29.7절 a2-D6 — 에셋 값에는 같음 비교가 없다).
+constexpr const char* AssetValueKey =
+    "asset values have no equality, so they cannot be set elements or map keys";
 
 // target이 등록된 엔진 interface인지다(EI2f10 — interface 대상 weak 참조는 받고 Soft는 거부한다).
 bool IsInterfaceTarget(TypeRegistry& types, TypeId target) noexcept {
@@ -231,11 +231,16 @@ bool IsHostValueType(StringView type) noexcept {
     return type == "InputAction" || type == "InputAction?";
 }
 
-// 원소·키·멤버 칸의 host 값 종류다. 스크립트 매핑의 Guid 칸은 host 값 id 칸뿐이고(엔진 Guid는
-// binding이 노출하지 않는다 — SparksBinding B4) 지금 종류는 InputAction 하나다(g5b-D2).
-ScriptHostValueKind HostValueOfSlot(const ValueType& type) noexcept {
-    return type.kind == ValueKind::Guid ? ScriptHostValueKind::InputAction
-                                        : ScriptHostValueKind::None;
+// 원소·키·멤버 칸 분류가 함께 돌려주는 host 값 자리다(25장 29.7절 a2-D2 — Guid 칸의 InputAction,
+// 소프트 참조 칸의 Asset. 같은 칸 종류의 `Soft<T>`와 가른다). required는 `T?`가 아닌 자리다(a2-D5).
+struct HostValueSlot {
+    ScriptHostValueKind kind = ScriptHostValueKind::None;
+    bool required = false;
+};
+
+// Sparks 타입 표기가 `T?`(없음이 있는 자리)인지다.
+bool IsOptionalNotation(StringView type) noexcept {
+    return type.EndsWith("?");
 }
 
 // CLAS 필드 타입 표기가 `Class<…>`(Scalar 1)·`Class<…>?`(Scalar 2)인지다(23장 27.7절 g4a-D2).
@@ -534,6 +539,14 @@ struct ScriptClassOps {
             out = WeakObjectRef<Object>(field.runtime->host_.FromVm(storage.Value().refs[at]));
             return Result<void>::Success();
         } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
+            out.objectPath.Clear();
+            // 에셋 값 필드는 VM host 값 → 에셋 id다(25장 29.7절 a2-D3 — 0은 빈 참조).
+            if (field.hostValue != ScriptHostValueKind::None) {
+                out.asset = AssetId{};
+                return field.runtime->host_.HostValueToId(field.hostValue, storage.Value().refs[at],
+                                                          field.name, out.asset.value);
+            }
+
             // [있음, AssetLo, AssetHi] → 에셋만 담은 참조(경로 없음 — 12절 EI2f8a).
             const uint64* slots = storage.Value().scalars.Data() + at;
             out.asset =
@@ -673,6 +686,20 @@ struct ScriptClassOps {
                 return Result<void>::Failure(ErrorCode::InvalidArgument);
             }
 
+            // 에셋 값 필드는 에셋 id → VM host 값이다(25장 29.7절 a2-D4 — 상주 에셋만, bridge가
+            // 거부 원인을 로그로 남긴다).
+            if (field.hostValue != ScriptHostValueKind::None) {
+                auto made =
+                    runtime.host_.HostValueOfId(field.hostValue, value.asset.value, field.name,
+                                                field.value.type, field.hostValueRequired);
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                slot.values[0] = made.Value();
+                return FinishPrepare(self, field, slot, prepared);
+            }
+
             slot.count = SoftSlots;
             if (!value.asset.IsNull()) {
                 slot.values[0] = 1;
@@ -689,7 +716,8 @@ struct ScriptClassOps {
         } else if constexpr (IsSameV<T, Guid>) {
             // 엔진 id → VM host 값(빈 Guid는 없음 — 23장 27.13절 g5-D2). 모르는 id는 원인 로그
             // 뒤 거부다(값 유지).
-            auto made = runtime.host_.HostValueOfId(field.hostValue, value, field.name);
+            auto made = runtime.host_.HostValueOfId(field.hostValue, value, field.name, TypeId{},
+                                                    field.hostValueRequired);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
@@ -1177,8 +1205,10 @@ struct ScriptClassOps {
             bank = BufBank;
             slots = 1;
         } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
-            bank = ScalarBank;
-            slots = 2;
+            // 에셋 값 원소는 host 값 하나다(25장 29.7절 a2-D2).
+            const bool asset = field.elementHostValue != ScriptHostValueKind::None;
+            bank = asset ? RefBank : ScalarBank;
+            slots = asset ? 1 : 2;
         } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
             bank = RefBank;
             slots = 1;
@@ -1313,7 +1343,17 @@ struct ScriptClassOps {
                 }
             } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
                 SoftObjectRef<Object> made(out.GetAllocator());
-                made.asset = AssetId{ScriptHost::AssetOfSlots(element[0], element[1])};
+                if (field.elementHostValue != ScriptHostValueKind::None) {
+                    // 에셋 값 원소 → 에셋 id(25장 29.7절 a2-D3 — 실패는 host가 원인 로그).
+                    if (auto converted = runtime.host_.HostValueToId(
+                            field.elementHostValue, element[0], field.name, made.asset.value);
+                        !converted) {
+                        return converted;
+                    }
+                } else {
+                    made.asset = AssetId{ScriptHost::AssetOfSlots(element[0], element[1])};
+                }
+
                 if (auto added = AppendElement(field, index, out, Move(made)); !added) {
                     return added;
                 }
@@ -1482,6 +1522,24 @@ struct ScriptClassOps {
 
                 element[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
             } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
+                if (field.elementHostValue != ScriptHostValueKind::None) {
+                    // 에셋 값 원소 ← 상주 에셋(25장 29.7절 a2-D4·D5 — bridge가 원인 로그).
+                    if (item.objectPath.ByteCount() != 0) {
+                        return reject(index, "is a soft reference with an object path");
+                    }
+
+                    auto made = runtime.host_.HostValueOfId(
+                        field.elementHostValue, item.asset.value, field.name, field.element.type,
+                        field.elementHostValueRequired);
+                    if (!made) {
+                        release();
+                        return Result<void>::Failure(made.Error());
+                    }
+
+                    element[0] = made.Value();
+                    continue;
+                }
+
                 // Sparks `Soft<T>` 원소는 에셋 하나다(없음·하위 경로가 없다 — EI2f3).
                 if (item.asset.IsNull() || item.objectPath.ByteCount() != 0) {
                     return reject(index, "is a soft reference that is null or has an object path");
@@ -1520,7 +1578,8 @@ struct ScriptClassOps {
                 }
             } else if constexpr (IsSameV<T, Guid>) {
                 // 엔진 id → host 값(사전 밖 id는 host가 원인 로그 뒤 거부 — 값 유지).
-                auto made = runtime.host_.HostValueOfId(field.elementHostValue, item, field.name);
+                auto made = runtime.host_.HostValueOfId(field.elementHostValue, item, field.name,
+                                                        TypeId{}, field.elementHostValueRequired);
                 if (!made) {
                     release();
                     return Result<void>::Failure(made.Error());
@@ -1865,10 +1924,13 @@ struct ScriptClassOps {
     }
 
     // 칸 형식 type(mirror는 수학 미러 Map 값)의 VM 원소 모양이다(배열 원소와 같다 — EI2f6).
-    static void ErasedElementShape(const ValueType& type, const script_math::MathMirror* mirror,
-                                   uint8& bank, uint8& slots) noexcept {
+    static void ErasedElementShape(const ValueType& type, ScriptHostValueKind hostValue,
+                                   const script_math::MathMirror* mirror, uint8& bank,
+                                   uint8& slots) noexcept {
         slots = 1;
-        if (mirror != nullptr) {
+        if (hostValue != ScriptHostValueKind::None) {
+            bank = RefBank; // host 값 칸(InputAction·에셋)은 host 값 하나다(25장 29.7절 a2-D2)
+        } else if (mirror != nullptr) {
             bank = ScalarBank;
             slots = mirror->slots;
         } else if (IsTagValue(type)) {
@@ -1891,9 +1953,10 @@ struct ScriptClassOps {
                                    const script_math::MathMirror* mirror, const uint64* slots,
                                    ErasedMap& map, ErasedSlot& out) noexcept {
         ScriptRuntime& runtime = *field.runtime;
-        if (type.kind == ValueKind::Guid) {
+        // host 값 칸: InputAction은 Guid, 에셋은 소프트 참조의 에셋 id다(25장 29.7절 a2-D3).
+        if (hostValue != ScriptHostValueKind::None) {
             FieldValue id(*runtime.allocator_);
-            id.kind = ValueKind::Guid;
+            id.kind = type.kind;
             if (auto converted =
                     runtime.host_.HostValueToId(hostValue, slots[0], field.name, id.guid);
                 !converted) {
@@ -1992,14 +2055,30 @@ struct ScriptClassOps {
     // 칸 → VM 원소 묶음(Buf 원소는 children에 빌려 준다 — 호출자가 컨테이너를 만든 뒤 놓는다).
     // 거부는 why에 원소 사유를 둔다.
     static Result<void> SlotToVm(const ScriptFieldRecord& field, const ValueType& type,
-                                 ScriptHostValueKind hostValue,
+                                 ScriptHostValueKind hostValue, bool required,
                                  const script_math::MathMirror* mirror, const ErasedSlot& slot,
                                  uint64* element, Array<sparks::VmBuffer*>& children,
                                  const char*& why) noexcept {
         ScriptRuntime& runtime = *field.runtime;
         sparks::VmExecution& execution = runtime.session_.Execution();
-        if (type.kind == ValueKind::Guid) {
-            auto made = runtime.host_.HostValueOfId(hostValue, slot.guid, field.name);
+        // host 값 칸 ← 엔진 id(에셋은 상주 에셋만 — 25장 29.7절 a2-D4·D5).
+        if (hostValue != ScriptHostValueKind::None) {
+            Guid id = slot.guid;
+            if (type.kind == ValueKind::SoftObjectReference) {
+                FieldValue soft(*runtime.allocator_);
+                if (auto copied = CopyErasedSlotValue(type, slot, soft); !copied) {
+                    return copied;
+                }
+
+                if (soft.string.ByteCount() != 0) {
+                    why = "is a soft reference with an object path";
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                id = soft.guid;
+            }
+
+            auto made = runtime.host_.HostValueOfId(hostValue, id, field.name, type.type, required);
             if (!made) {
                 why = "is an id its host value kind cannot convert";
                 return Result<void>::Failure(made.Error());
@@ -2138,9 +2217,10 @@ struct ScriptClassOps {
         uint8 keySlots = 0;
         uint8 valueBank = 0;
         uint8 valueSlots = 0;
-        ErasedElementShape(shape.key, nullptr, keyBank, keySlots);
+        ErasedElementShape(shape.key, field.keyHostValue, nullptr, keyBank, keySlots);
         if (!shape.set) {
-            ErasedElementShape(shape.value, field.mirror, valueBank, valueSlots);
+            ErasedElementShape(shape.value, field.elementHostValue, field.mirror, valueBank,
+                               valueSlots);
         }
 
         // VM Set은 원소를 key 자리에 둔다(LC5b2).
@@ -2233,9 +2313,10 @@ struct ScriptClassOps {
         uint8 keySlots = 0;
         uint8 valueBank = 0;
         uint8 valueSlots = 0;
-        ErasedElementShape(shape.key, nullptr, keyBank, keySlots);
+        ErasedElementShape(shape.key, field.keyHostValue, nullptr, keyBank, keySlots);
         if (!shape.set) {
-            ErasedElementShape(shape.value, field.mirror, valueBank, valueSlots);
+            ErasedElementShape(shape.value, field.elementHostValue, field.mirror, valueBank,
+                               valueSlots);
         }
 
         const usize stride = usize{keySlots} + valueSlots;
@@ -2260,10 +2341,12 @@ struct ScriptClassOps {
             uint64* slots = elements.Data() + index * stride;
             const char* why = "could not be converted";
             Result<void> converted =
-                SlotToVm(field, shape.key, field.keyHostValue, nullptr, key, slots, children, why);
+                SlotToVm(field, shape.key, field.keyHostValue, field.keyHostValueRequired, nullptr,
+                         key, slots, children, why);
             if (converted && entry != nullptr) {
-                converted = SlotToVm(field, shape.value, field.elementHostValue, field.mirror,
-                                     *entry, slots + keySlots, children, why);
+                converted = SlotToVm(field, shape.value, field.elementHostValue,
+                                     field.elementHostValueRequired, field.mirror, *entry,
+                                     slots + keySlots, children, why);
             }
 
             if (!converted) {
@@ -3947,7 +4030,9 @@ struct ScriptClassOps {
         }
 
         // Set 원소·Map 키(12절 EI2f8d2a·f8d2b3 — SL 키 규칙 중 엔진 키로 받는 것)의 형식이다.
-        Result<void> Key(StringView inner, TypeId target, ValueType& out) const noexcept {
+        Result<void> Key(StringView inner, TypeId target, ValueType& out,
+                         HostValueSlot& hostValue) const noexcept {
+            hostValue = HostValueSlot{};
             const ValueKind scalar = ScalarKindOf(inner);
             if (auto clock = ClockTarget(inner, target); !clock) {
                 return clock;
@@ -3962,6 +4047,7 @@ struct ScriptClassOps {
             // 일대일).
             if (IsHostValueType(inner)) {
                 out = ValueType{ValueKind::Guid, TypeId{}};
+                hostValue = {ScriptHostValueKind::InputAction, !IsOptionalNotation(inner)};
                 return Result<void>::Success();
             }
 
@@ -4017,6 +4103,11 @@ struct ScriptClassOps {
                 return Refuse(ErrorCode::NotFound, UnregisteredSparksEnum);
             }
 
+            if (target != TypeId{} &&
+                host.HostValueKindOfType(target) != ScriptHostValueKind::None) {
+                return Refuse(ErrorCode::Unsupported, AssetValueKey);
+            }
+
             if (target != TypeId{}) {
                 // 객체 키는 엔진 형식이 weak 키라 죽은 대상의 null 키가 겹친다(12절 EI2f8d2).
                 return Refuse(ErrorCode::Unsupported,
@@ -4035,7 +4126,8 @@ struct ScriptClassOps {
         // 배열 원소·Map 값(12절 EI2f8d1·f8d2b3)의 형식이다(엔진 struct면 structLayout·structLease도
         // 채운다).
         Result<void> Element(StringView inner, TypeId target, ValueType& out, usize& structLayout,
-                             TypeLease& structLease) const noexcept {
+                             TypeLease& structLease, HostValueSlot& hostValue) const noexcept {
+            hostValue = HostValueSlot{};
             const script_math::MathMirror* mirror = MathFieldMirror(inner);
             if (auto clock = ClockTarget(inner, target); !clock) {
                 return clock;
@@ -4061,6 +4153,7 @@ struct ScriptClassOps {
             // 없음은 빈 Guid).
             if (IsHostValueType(inner)) {
                 out = ValueType{ValueKind::Guid, TypeId{}};
+                hostValue = {ScriptHostValueKind::InputAction, !IsOptionalNotation(inner)};
                 return Result<void>::Success();
             }
 
@@ -4132,9 +4225,12 @@ struct ScriptClassOps {
             } else if (target != self && !host.IsScriptClass(target) && !types.Acquire(target)) {
                 return Refuse(ErrorCode::NotFound,
                               "a container element's target type is not registered");
-            } else if (!inner.StartsWith("Soft<") &&
-                       host.HostValueKindOfType(target) != ScriptHostValueKind::None) {
-                return Refuse(ErrorCode::Unsupported, AssetValueStorage);
+            } else if (const ScriptHostValueKind kind = host.HostValueKindOfType(target);
+                       !inner.StartsWith("Soft<") && kind != ScriptHostValueKind::None) {
+                // 에셋 값 원소·멤버는 VM host 값, 엔진 칸은 대상의 소프트 참조다(25장 29.7절
+                // a2-D2).
+                out = ValueType{ValueKind::SoftObjectReference, target};
+                hostValue = {kind, !IsOptionalNotation(inner)};
             } else {
                 // 객체 원소는 weak(XF-D5), `Soft<A>` 원소는 그 에셋 대상의 소프트 참조다.
                 out = inner.StartsWith("Soft<") ? ValueType{ValueKind::SoftObjectReference, target}
@@ -4955,6 +5051,9 @@ struct ScriptClassOps {
             ValueType key{};
             usize nestedLayout = 0;
             TypeLease lease;
+            HostValueSlot valueHost;
+            HostValueSlot elementHost;
+            HostValueSlot keyHost;
             Result<void> classified = Result<void>::Success();
             // 상자 원소·Map 값이 등록 중인 struct 자신이면(XF10c — ExternalFieldStorage XF-D27)
             // 아직 등록되지 않았으므로 찾지 않고 자기 대상으로 둔다(lease·배치는 등록 뒤 채운다).
@@ -4966,7 +5065,7 @@ struct ScriptClassOps {
                     return Result<void>::Success();
                 }
 
-                return classify.Element(part, target, element, nestedLayout, lease);
+                return classify.Element(part, target, element, nestedLayout, lease, elementHost);
             };
             if (textMember) {
                 value = ValueType{ValueKind::Text, TypeId{}};
@@ -4989,7 +5088,7 @@ struct ScriptClassOps {
             } else if (set) {
                 value = ValueType{ValueKind::Set, TypeId{}};
                 classified = classify.Key(StringView(text.Data() + 4, text.ByteCount() - 5),
-                                          GuidOf(field.targetId), element);
+                                          GuidOf(field.targetId), element, elementHost);
             } else if (map) {
                 value = ValueType{ValueKind::Map, TypeId{}};
                 StringView keyText;
@@ -5000,7 +5099,7 @@ struct ScriptClassOps {
                                         "a map member type has no key and value");
                 }
 
-                classified = classify.Key(keyText, GuidOf(field.targetId), key);
+                classified = classify.Key(keyText, GuidOf(field.targetId), key, keyHost);
                 if (classified) {
                     classified = elementOrSelf(valueText, GuidOf(field.valueTargetId));
                 }
@@ -5021,8 +5120,8 @@ struct ScriptClassOps {
                 value = ValueType{ValueKind::Optional, TypeId{}};
                 // `S?` 자기는 SL 값 순환(S0426)이라 등록 순서에서 계약 위반으로 끝난다.
                 // 수학 Optional(`vec3?`)은 host Scalar 단일 값이다(23장 27.3절 g1-D2).
-                classified =
-                    classify.Element(bare, GuidOf(field.targetId), element, nestedLayout, lease);
+                classified = classify.Element(bare, GuidOf(field.targetId), element, nestedLayout,
+                                              lease, elementHost);
                 // 엔진 Optional은 ClassRef를 담지 못한다(ReflectionExtensions 6절 표). `Class<T>?`
                 // 멤버는 클래스 필드처럼 ClassRef 하나이고 없음은 null이다 — host가 멤버 slot
                 // 수(Scalar 2 — [있음, 번호])로 바꾼다(23장 27.9절 g4c1-D3).
@@ -5032,8 +5131,8 @@ struct ScriptClassOps {
                     classOptional = true;
                 }
             } else {
-                classified =
-                    classify.Element(text, GuidOf(field.targetId), value, nestedLayout, lease);
+                classified = classify.Element(text, GuidOf(field.targetId), value, nestedLayout,
+                                              lease, valueHost);
             }
 
             if (!classified) {
@@ -5066,7 +5165,8 @@ struct ScriptClassOps {
             slot.slots = field.slots;
             slot.offset = static_cast<uint16>(field.offset);
             slot.plainTag = tagMember == ScriptTagField::Tag;
-            slot.hostValue = HostValueOfSlot(value);
+            slot.hostValue = valueHost.kind;
+            slot.hostValueRequired = valueHost.required;
             if (tagMember == ScriptTagField::None &&
                 (array || set || map || (optional && !classOptional) || textMember)) {
                 // 상자 멤버: 멤버 함수표·상자 형식·host 변환은 멤버 기록이 쥔다(클래스 필드와
@@ -5085,8 +5185,10 @@ struct ScriptClassOps {
                 script.name = owner.member;
                 script.element = element;
                 script.key = key;
-                script.elementHostValue = HostValueOfSlot(element);
-                script.keyHostValue = HostValueOfSlot(key);
+                script.elementHostValue = elementHost.kind;
+                script.elementHostValueRequired = elementHost.required;
+                script.keyHostValue = keyHost.kind;
+                script.keyHostValueRequired = keyHost.required;
                 // 담긴 생성 struct의 정적 깊이(데이터 깊이 불변식 — XF-D31)다.
                 uint32 depth = 0;
                 if (lease.IsValid()) {
@@ -5551,6 +5653,9 @@ struct ScriptClassOps {
             ValueType key{};
             TypeLease structLease;
             usize structLayout = 0;
+            HostValueSlot fieldHost;
+            HostValueSlot elementHost;
+            HostValueSlot keyHost;
             const StringView type =
                 field.type == sparks::NoBytecodeIndex ? StringView() : bytecode.String(field.type);
             // 태그 필드(18장 22.5절 a2-D5): 엔진 형식은 tags::Tag·tags::TagSet이다.
@@ -5571,6 +5676,7 @@ struct ScriptClassOps {
                 value = ValueType{ValueKind::Struct, tagType};
             } else if (inputAction) {
                 value = ValueType{ValueKind::Guid, TypeId{}};
+                fieldHost = {ScriptHostValueKind::InputAction, !IsOptionalNotation(type)};
             } else if (field.bank == ScalarBank && IsClassFieldType(type, field.slots)) {
                 // `Class<T>`·`Class<T>?`는 ClassRef 필드다(23장 27.7절 g4a-D2·D3 — Optional도 저장
                 // 칸은 ClassRef 하나이고 없음은 null이다).
@@ -5621,7 +5727,8 @@ struct ScriptClassOps {
                        type.EndsWith(">")) {
                 // Set 필드(12절 EI2f8d2a — 고정 원소, f8d2b3 — enum 원소는 형식 지움 Set 상자).
                 const StringView inner(type.Data() + 4, type.ByteCount() - 5);
-                if (auto classified = classify.Key(inner, GuidOf(field.targetId), element);
+                if (auto classified =
+                        classify.Key(inner, GuidOf(field.targetId), element, elementHost);
                     !classified) {
                     return classified;
                 }
@@ -5639,13 +5746,14 @@ struct ScriptClassOps {
                                   "a map field type has no key and value");
                 }
 
-                if (auto classified = classify.Key(keyText, GuidOf(field.targetId), key);
+                if (auto classified = classify.Key(keyText, GuidOf(field.targetId), key, keyHost);
                     !classified) {
                     return classified;
                 }
 
-                if (auto classified = classify.Element(valueText, GuidOf(field.valueTargetId),
-                                                       element, structLayout, structLease);
+                if (auto classified =
+                        classify.Element(valueText, GuidOf(field.valueTargetId), element,
+                                         structLayout, structLease, elementHost);
                     !classified) {
                     return classified;
                 }
@@ -5679,7 +5787,7 @@ struct ScriptClassOps {
                 // 배열 필드(12절 EI2f8d1).
                 const StringView inner(type.Data() + 6, type.ByteCount() - 7);
                 if (auto classified = classify.Element(inner, GuidOf(field.targetId), element,
-                                                       structLayout, structLease);
+                                                       structLayout, structLease, elementHost);
                     !classified) {
                     return classified;
                 }
@@ -5754,12 +5862,15 @@ struct ScriptClassOps {
                                   "an object field's target type is not registered");
                 }
 
-                // 에셋 값(host 값 종류가 맡는 타입)은 약한 객체 참조가 아니다(25장 29.5절 a1-D8).
-                if (runtime.host_.HostValueKindOfType(target) != ScriptHostValueKind::None) {
-                    return refuse(ErrorCode::Unsupported, AssetValueStorage);
+                // 에셋 값(host 값 종류가 맡는 타입)은 약한 객체 참조가 아니다: VM host 값, 엔진
+                // 칸은 대상의 소프트 참조다(25장 29.7절 a2-D2).
+                if (const ScriptHostValueKind kind = runtime.host_.HostValueKindOfType(target);
+                    kind != ScriptHostValueKind::None) {
+                    value = ValueType{ValueKind::SoftObjectReference, target};
+                    fieldHost = {kind, !IsOptionalNotation(type)};
+                } else {
+                    value = ValueType{ValueKind::WeakObjectReference, target};
                 }
-
-                value = ValueType{ValueKind::WeakObjectReference, target};
             } else if (const script_math::MathMirror* mirror = MathFieldMirror(type);
                        mirror != nullptr && field.bank == ScalarBank &&
                        field.slots == mirror->slots) {
@@ -5849,11 +5960,13 @@ struct ScriptClassOps {
             script.keyName = keyName.Value();
             script.element = element;
             script.key = key;
-            script.elementHostValue = HostValueOfSlot(element);
-            script.keyHostValue = HostValueOfSlot(key);
+            script.elementHostValue = elementHost.kind;
+            script.elementHostValueRequired = elementHost.required;
+            script.keyHostValue = keyHost.kind;
+            script.keyHostValueRequired = keyHost.required;
             script.tagField = static_cast<uint8>(tagField);
-            script.hostValue =
-                inputAction ? ScriptHostValueKind::InputAction : ScriptHostValueKind::None;
+            script.hostValue = fieldHost.kind;
+            script.hostValueRequired = fieldHost.required;
             if (structLease.IsValid()) {
                 // `S`는 struct 상자, `S?`는 Optional<struct> 상자(공유 값 연산 — 내부는
                 // structValueOps).
