@@ -24,7 +24,8 @@ struct FontOutline {
     bool separateFillAlpha = false;
     // 참이면 글자 그림자도 외곽선 모양으로 그린다(UE bApplyOutlineToDropShadows).
     bool applyToDropShadows = false;
-    // 외곽선 색이다. 알파에는 레이블 색 알파를 곱한다.
+    // 외곽선 색이다. 글자색 알파는 곱하지 않는다(UE와 같다 — 채움만 반투명하게 해도 외곽선은
+    // 남아야 separateFillAlpha가 뜻이 있다). 상속 불투명도는 곱한다(45.2절 8항).
     ColorRef color{ColorSource::Specified, ThemeSlot::White, LinearColor{0, 0, 0, 1}};
 
     // 외곽선을 그리는지다(두께 > 0).

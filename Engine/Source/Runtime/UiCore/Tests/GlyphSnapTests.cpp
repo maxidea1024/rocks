@@ -223,6 +223,37 @@ TEST(UiCore_GlyphOutlineRunCountsFailuresAndRejectsBadValues) {
     REQUIRE(list.TryAddGlyphOutlineRun(label, glyphs, {1}, {0, 0, 0, 1}, 0));
     CHECK(list.Boxes().IsEmpty());
     CHECK(PaintList::GlyphOutlineFailures() - before == 2);
+
+    // 외곽선 그림자(Fill)는 실패해도 채움 실루엣으로 그려 그림자가 빠지지 않는다.
+    PaintList filled(allocator);
+    REQUIRE(filled.TryAddGlyphOutlineRun(label, glyphs, {1}, {0, 0, 0, 1}, 0,
+                                         GlyphOutlineMissing::Fill));
+    REQUIRE(filled.Boxes().Size() == 2);
+    CHECK((filled.Boxes()[0].resource == SlotHandle{3, 1}));
+    CHECK(PaintList::GlyphOutlineFailures() - before == 4);
+}
+
+// 1/16 단위로 맞춘 배율이 1인 변환(0.98·1.03 — 버튼 눌림 확대처럼)은 채움과 외곽선 모두 배율 1
+// 래스터를 늘려 그린다. 두 run의 규칙이 같아야 외곽선 고리가 채움과 맞는다(45.2절 6항).
+TEST(UiCore_GlyphOutlineRunMatchesFillNearUnitScale) {
+    SystemAllocator allocator;
+    ScaledGlyphs resolver;
+    const PaintGlyph glyph = MakeSourceGlyph(resolver, {3, 12});
+    const PaintGlyphOutline outline{2, false, false};
+    constexpr float NearUnitScales[] = {0.98f, 1.03f};
+    for (const float scale : NearUnitScales) {
+        const Geometry label = Geometry::Root({100, 20}, {scale, 0, 0, scale, 0.3f, 0.6f});
+        PaintList fill(allocator);
+        REQUIRE(fill.TryAddGlyphRun(label, {&glyph, 1}, {1, 1, 1, 1}, 0));
+        PaintList ring(allocator);
+        REQUIRE(ring.TryAddGlyphOutlineRun(label, {&glyph, 1}, outline, {0, 0, 0, 1}, 0));
+        REQUIRE(fill.Boxes().Size() == 1 && ring.Boxes().Size() == 1);
+        CHECK(resolver.lastScale == 1);
+        // 가짜 외곽선 래스터는 채움과 같은 크기·bearing이라 두 상자가 같은 자리·크기다.
+        CHECK((ring.Boxes()[0].geometry.size == fill.Boxes()[0].geometry.size));
+        CHECK((ring.Boxes()[0].geometry.render.tx == fill.Boxes()[0].geometry.render.tx));
+        CHECK((ring.Boxes()[0].geometry.render.ty == fill.Boxes()[0].geometry.render.ty));
+    }
 }
 
 } // namespace rocks::ui

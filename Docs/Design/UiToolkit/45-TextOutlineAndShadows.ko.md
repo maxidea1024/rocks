@@ -196,7 +196,7 @@
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| TX-OL | 45.2절 글자 외곽선 | 구현(2026-12-11) — 아래 기록, 리뷰 반영 전 |
+| TX-OL | 45.2절 글자 외곽선 | 완료(2026-12-11, 92dc034b5) — 리뷰 반영 아래 기록 |
 | SH-BOX | 45.3절 상자 그림자 | 대기 |
 | SH-SHAPE | 45.4절 모양 그림자(설계 → 구현) | 대기 |
 
@@ -216,3 +216,18 @@ TX-OL 구현 기록(2026-12-11):
   - UiFramework: `TextLabelOutlineTests` 넷.
   - UiDemo self-test: `TextOutlineSelfTest`. 실제 FontText로 배율 1·2에서 외곽선 상자가 채움 상자보다 먼저, 더 크게 그려지는지 본다.
 - 갤러리 Text 탭 행 넷: Outline, mitered, hollow, with shadow. 스냅샷으로 직접 확인했다.
+
+TX-OL 리뷰 반영(2026-12-11, 리뷰어 하나):
+1. 외곽선 여백이 그림자를 덮으면 그림자 offset만 바꿀 때 여백이 같아 다시 그리지 않았다. 이제 offset이 바뀌면 다시 그린다.
+2. 채움 run과 외곽선 run의 배율 규칙이 달랐다. 1/16 단위로 맞춘 배율이 1이면(0.98 등) 채움은 늘려 그리고 외곽선은 창 원래 크기로 그려 고리가 어긋났다. 규칙을 `GlyphRasterScale` 하나로 묶고 허용 오차를 이름 있는 상수로 했다.
+3. 외곽선 그림자(Fill)에서 resolve가 실패하면 그 글리프 그림자가 빠졌다. 이제 실패를 센 뒤 채움 실루엣으로 그린다.
+4. `FontText::Resolve`는 외곽선 지원 여부를 셰이핑 때 cache에 든 배율 1 채움 칸에서 먼저 본다. 미지원 글리프를 외곽선 키로 래스터해 atlas 칸을 쓰고 버리지 않게 하려는 것이다.
+5. `FontOutline` 색 주석과 `TextLabel::SetOutline` 주석을 개정 2에 맞췄다.
+6. `FontStyle::SameShaping`을 두었다(UE `IsIdenticalToForCaching`). BindText 다시 셰이핑 판정이 이것을 쓴다.
+7. BindText 실패 계약에 셰이핑 뒤 외곽선 재배치 실패의 상태를 적었다. 새 글자·묶음은 남고 외곽선은 이전 값이며, 다음 RefreshText가 다시 넣는다.
+- 더한 시험
+  - UiCore: 배율 0.98·1.03 일치, Fill 실패 실루엣.
+  - UiFramework: 그림자 offset 다시 그리기, 말줄임 여백·표지 외곽선 단계, 묶인 레이블 외곽선(다시 셰이핑 없음·언어 전환 유지·복사·무효 거부).
+  - UiWidget: `SetTextOutline` 테마 색 거부·요소 반영.
+  - UiDemo self-test: ShapeRuns run·기본 글꼴 외곽선 Unsupported.
+- FontText 단위 시험은 UiWindowHost가 TextLayoutBackend에 의존하지 않아 두지 않는다. 실제 글꼴 경로(외곽선 키가 다른 cache 칸인지)는 self-test가 본다.
