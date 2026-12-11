@@ -1,5 +1,6 @@
 #include <Base/Compiler.h>
 #include <Platform/DynamicLibrary.h>
+#include <Platform/File.h>
 #include <Platform/Memory.h>
 #include <Platform/Path.h>
 #include <Platform/Process.h>
@@ -245,6 +246,58 @@ int OpenDynamicLibrary(int argc, const char* const* argv) noexcept {
     return opened.code == FileCode::NotFound ? 10 : 11;
 }
 
+// gate 파일이 없어질 때까지 기다린 뒤 0으로 끝난다(분리 실행 시험의 손자 — 시험이 gate를 지워 끝을
+// 정한다). gate 경로는 UTF-8로 다시 읽는다.
+int WaitGate(int argc, const char* const* argv) noexcept {
+    static char storage[8 * 1024];
+    const char* arguments[8];
+    if (ReadUtf8Arguments(argc, argv, storage, sizeof(storage), arguments, 8) != 4) {
+        return 70;
+    }
+
+    const char* gate = arguments[3];
+    FileInfo info;
+    while (PhysicalFileSystem().Stat(gate, strlen(gate), info)) {
+        SleepFor(10);
+    }
+
+    return 0;
+}
+
+// 이 실행 파일을 "wait-gate <gate>"로 분리 실행하고 "<pid> <boundToParentJob 0|1>\n"을 쓴다.
+int DetachGated(int argc, const char* const* argv) noexcept {
+    static char storage[8 * 1024];
+    const char* arguments[8];
+    if (ReadUtf8Arguments(argc, argv, storage, sizeof(storage), arguments, 8) != 4) {
+        return 71;
+    }
+
+    char path[4096];
+    usize bytes = 0;
+    if (!GetExecutablePath(path, sizeof(path), bytes)) {
+        return 72;
+    }
+
+    const char* gate = arguments[3];
+    const ProcessArgument childArguments[] = {
+        {"--process-probe", 15}, {"wait-gate", 9}, {gate, strlen(gate)}};
+    ProcessStartInfo info;
+    info.executable = path;
+    info.executableBytes = bytes;
+    info.arguments = childArguments;
+    info.argumentCount = 3;
+    info.output = ProcessStreamMode::Null;
+    info.error = ProcessStreamMode::Null;
+    DetachedProcess launched;
+    if (!LaunchDetachedProcess(info, launched)) {
+        return 73;
+    }
+
+    char line[48];
+    snprintf(line, sizeof(line), "%u %d\n", launched.processId, launched.boundToParentJob ? 1 : 0);
+    return WriteText(1, line) ? 0 : 74;
+}
+
 } // namespace
 
 // probe 모드:
@@ -266,6 +319,8 @@ int OpenDynamicLibrary(int argc, const char* const* argv) noexcept {
 //   signal-self                 자신에게 SIGTERM을 보낸다(신호가 없는 플랫폼은 77).
 //   crash                       중단점으로 끝난다(처리되지 않은 예외·SIGTRAP).
 //   parent-alive <pid>          IsProcessRunning(pid)이면 0, 아니면 1이다.
+//   wait-gate <gate>            gate 파일이 없어질 때까지 기다린 뒤 0으로 끝난다.
+//   detach-gated <gate>         "wait-gate <gate>"를 분리 실행하고 "<pid> <bound 0|1>\n"을 쓴다.
 //   dynamic-library <how> <path> [dir]
 //                               DynamicLibrary 음성 시험(OpenDynamicLibrary 주석).
 int RunProcessProbe(int argc, const char* const* argv) noexcept {
@@ -353,6 +408,14 @@ int RunProcessProbe(int argc, const char* const* argv) noexcept {
     if (Equal(mode, "crash")) {
         // 디버거가 없으면 처리되지 않은 중단점 예외(Windows)·SIGTRAP(POSIX)으로 끝난다.
         ROCKS_DEBUG_BREAK();
+    }
+
+    if (Equal(mode, "wait-gate")) {
+        return WaitGate(argc, argv);
+    }
+
+    if (Equal(mode, "detach-gated")) {
+        return DetachGated(argc, argv);
     }
 
     if (Equal(mode, "parent-alive") && argc == 4) {

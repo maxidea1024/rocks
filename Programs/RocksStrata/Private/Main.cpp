@@ -1,6 +1,7 @@
 #include "StrataLog.h"
 
 #include <Base/Compiler.h>
+#include <Core/App/ProcessCommandLine.h>
 #include <Core/Build/BuildInfo.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
@@ -14,6 +15,7 @@
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
 #include <ModuleLoader/ModuleLoader.h>
+#include <ModuleLoader/ProjectManifestPluginCheck.h>
 #include <PlatformWindow/Window.h>
 #include <Progress/ProgressHub.h>
 #include <SplashScreen/SplashScreen.h>
@@ -25,6 +27,11 @@ constexpr rocks::StringView SelfTestArgument = "--self-test";
 constexpr rocks::StringView SnapshotArgument = "--snapshot";
 constexpr rocks::StringView FrameStatsArgument = "--frame-stats";
 constexpr rocks::StringView NoSplashArgument = "--no-splash";
+// 다시 빌드가 쓰는 이 Strata의 빌드 구성 이름이다(SDK 구성 — Asan·Coverage는 Debug, 30.4절 7
+// ST7d3).
+constexpr rocks::StringView StrataBuildConfiguration = ROCKS_BUILD_DEBUG         ? "Debug"
+                                                       : ROCKS_BUILD_DEVELOPMENT ? "Development"
+                                                                                 : "Release";
 // 시작 화면 제목·버전 칸이다(Docs/Design/SplashScreen 6.1절 — 프로젝트가 생기면 " — <프로젝트>").
 constexpr rocks::StringView SplashTitle = "Rocks Strata";
 constexpr rocks::StringView SplashVersionPrefix = "Rocks Engine ";
@@ -67,8 +74,8 @@ void ReportProjectModules(const rocks::launch::ProjectInfo& project,
          ++index) {
         const rocks::StringView name(table[index].name);
         if (modules.IsStarted(name)) {
-            rocks::Log::Info(rocks::editor::LogRocksStrata, "Project {Project} module {Module} started",
-                             project.name, name);
+            rocks::Log::Info(rocks::editor::LogRocksStrata,
+                             "Project {Project} module {Module} started", project.name, name);
         } else {
             rocks::Log::Warning(rocks::editor::LogRocksStrata,
                                 "Project {Project} module {Module} did not start with the engine "
@@ -283,16 +290,40 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // Launch가 Error와 ShellProjectOpenFailedExitCode로 이미 끝냈다.
     const rocks::launch::ProjectInfo& project = context.Project();
     args.projectDirectory = project.directory;
-    // 게임 모듈을 붙이지 못했다(Launch가 Warning을 남겼다). 사람이 보는 실행은 다시 빌드 창(ST7d)이
-    // 생길 때까지 엔진 전용으로 계속하고, 사람 없는 실행은 끝낸다(STD124).
+    // 게임 모듈을 붙이지 못했다(Launch가 Warning을 남겼다). 사람이 보는 실행은 셸이 다시 빌드 창을
+    // 띄우고(30.4절 7 ST7d3), 사람 없는 실행은 끝낸다(STD124). 플러그인 대조 실패(단계 "Plugins")의
+    // 문구는 이미 다시 빌드를 안내하므로 안내를 덧붙이지 않는다.
     if (project.modules == rocks::launch::ProjectModulesState::Failed &&
         (args.selfTest || args.snapshot)) {
-        rocks::Log::Error(rocks::editor::LogRocksStrata,
-                          "The game modules of project {Project} could not be loaded ({Code}): "
-                          "{Message}; rebuild the project's Editor target",
-                          project.name, rocks::ModuleLoadCodeName(project.report.code),
-                          rocks::StringView(project.report.message));
+        const rocks::StringView message(project.report.message);
+        if (rocks::StringView(project.report.stage) == rocks::ProjectManifestPluginsStage) {
+            rocks::Log::Error(rocks::editor::LogRocksStrata,
+                              "The game modules of project {Project} could not be loaded ({Code}): "
+                              "{Message}",
+                              project.name, rocks::ModuleLoadCodeName(project.report.code),
+                              message);
+        } else {
+            rocks::Log::Error(rocks::editor::LogRocksStrata,
+                              "The game modules of project {Project} could not be loaded ({Code}): "
+                              "{Message}; rebuild the project's Editor target",
+                              project.name, rocks::ModuleLoadCodeName(project.report.code),
+                              message);
+        }
+
         return rocks::editor::ShellProjectModulesIncompatibleExitCode;
+    }
+
+    if (project.modules == rocks::launch::ProjectModulesState::Failed) {
+        args.projectRebuild = rocks::editor::ShellProjectRebuild{
+            .failed = true,
+            .projectDirectory = project.directory,
+            .projectName = project.name,
+            .reason = rocks::StringView(project.report.message),
+            .expectedModules = project.expectedModules,
+            .configuration = StrataBuildConfiguration,
+            .executablePath = rocks::ProcessCommandLine::Get().ExecutablePath(),
+            .arguments = arguments,
+        };
     }
 
     // 진행 중계를 켠다(Docs/Design/RocksStrata 28장 STD98 — 시작 화면보다 먼저 켜고 셸이 끝난 뒤
