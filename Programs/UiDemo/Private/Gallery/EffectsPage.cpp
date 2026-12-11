@@ -3,6 +3,7 @@
 #include "GalleryMaterials.h"
 #include "GalleryTextures.h"
 #include "LineSample.h"
+#include "ShadowRows.h"
 
 #include <UiFramework/Effects/BackgroundBlur.h>
 #include <UiFramework/Effects/CachePanel.h>
@@ -599,6 +600,8 @@ Result<EffectsPage> BuildEffectsPage(GalleryContext& context, GalleryWidgetHost&
         }
     }
 
+    // 상자 그림자(Docs/Design/UiToolkit 45.3절 10항)다.
+    AddBoxShadowRows(context, rows, status);
     // UI 머티리얼(Docs/Design/UiToolkit 41.15절 b7b1)이다.
     AddUiMaterialRows(context, host, rows, status, *materials.Value());
     // 에셋 brush(Docs/Design/UiToolkit 41.16절 10항)다.
