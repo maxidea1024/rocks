@@ -67,7 +67,7 @@
 
 28.4절 적용 pass는 투명 pass가 그린 SceneColor 전체를 복사해 휜다. 그래서 굴절 표면은 자기 색·하이라이트까지 휜다. 머티리얼 쇼케이스 Honey·Ice에서 구체 안에 작고 어긋난 상이 한 번 더 보였다(머티리얼 세션 보고). UE 5.8은 이 문제를 분리 반투명으로 막는다. 굴절이 있으면 일반 반투명을 분리 버퍼에 그리고(`DeferredShadingRenderer.cpp:4011` `bStandardTranslucentCanRenderSeparate = bShouldRenderDistortion`, `TranslucentRendering.cpp:1757`), 굴절이 장면색만 휜 뒤 분리 버퍼를 합성한다(`DistortionRendering.cpp:944–1000` Merge, `DistortApplyScreenPS.usf:211–247`). RS5c2는 이 경로를 옮긴다(개정 219).
 
-- **설정.** `render.translucency.standard_separated`(0·1, 기본 0)이고 view 값은 `ViewDesc::translucencyStandardSeparated`(기본 거짓)다. UE `r.Translucency.StandardSeparated`(`SceneRendering.cpp:412`)는 기본이 0이라 UE 기본 설정도 자기 굴절이 생긴다. **결정(개정 226에서 바꿈):** Rocks 기본도 UE처럼 0이다. 개정 220은 1이었으나, 분리가 켜지면 다른 반투명이 굴절에 비치지 않아(UE StandardSeparated 1과 같은 동작) 머티리얼 쇼케이스 Glass에 옆 Water 구가 비치지 않았다. 사용자 승인으로 UE 기본에 맞추고 분리는 필요할 때 켜는 선택 사항으로 둔다. 0이면 28.4절 경로 그대로다(자기 굴절 — UE와 같다).
+- **설정.** `render.translucency.standard_separated`(0·1, 기본 0)이고 view 값은 `ViewDesc::translucencyStandardSeparated`(기본 거짓)다. UE `r.Translucency.StandardSeparated`(`SceneRendering.cpp:412`)는 기본이 0이라 UE 기본 설정에서도 BeforeDOF 머티리얼은 자기 굴절이 생긴다(AfterDOF·AfterMotionBlur 머티리얼은 늘 분리된다 — 28.4.2절, 개정 243 정정). **결정(개정 226에서 바꿈):** Rocks 기본도 UE처럼 0이다. 개정 220은 1이었으나, 분리가 켜지면 다른 반투명이 굴절에 비치지 않아(UE StandardSeparated 1과 같은 동작) 머티리얼 쇼케이스 Glass에 옆 Water 구가 비치지 않았다. 사용자 승인으로 UE 기본에 맞추고 분리는 필요할 때 켜는 선택 사항으로 둔다. 0이면 28.4절 경로 그대로다(자기 굴절 — UE와 같다).
 - **조건.** 설정 ∧ view에 distortion batch ∧ 표본 수 1이다(UE `bAllowStandardTranslucencySeparated`도 `MSAASampleCount == 1` — `SceneRendering.cpp:3325`). 굴절 머티리얼은 늘 투명 batch에도 있으므로 투명 batch 조건은 따로 두지 않는다. 하나라도 아니면 28.4절 경로다. 판정은 순수 함수 `StandardTranslucencySeparated(enabled, hasDistortion, sampleCount)`(`Renderer/Distortion.h`)이고 단위 시험이 본다(MSAA 실행에는 굴절이 없어 대체 경로를 self-test가 지나지 않는다). UE는 모바일 경로도 뺀다(`!bIsMobile`). Rocks에는 아직 별도 모바일 렌더 경로가 없어 GL ES도 같은 조건이다. 모바일 경로가 생기면(RS8c3) 그때 뺀다.
 - **받아들인 한계.** 설정을 켜면 굴절 표면 뒤의 반투명도 휘지 않는다(분리 버퍼에 함께 있으므로). UE도 같다. self-test 여섯째 프레임 비공허 단언이 바로 이 동작이다.
 - **분리 색.** SceneColor 크기 `RGBA16Float` `TranslucencySeparateColor`이고 clear 값은 (0, 0, 0, 1)이다(UE `PF_FloatRGBA`·`FClearValueBinding::Black` — α 1). 투명 pass가 SceneColor 대신 여기에 그린다. 블렌드·깊이 읽기 전용·파이프라인 형식은 같다. α는 배경 가시도다. 블렌드 alpha 식이 이미 dst·(1 − α)이고 Additive 출력 α는 0, Modulate는 α를 쓰지 않는다(UE `GetTranslucentBlendState` 주석 "alpha channel used by separate translucency").
@@ -85,6 +85,56 @@
   - 둘째 판 프레임을 끼우면 이후 프레임 번호가 밀리므로 장면 E의 뒤 대조를 모두 다시 돌린다(self-test 전체 실행). MSAA 실행(31.9절)은 굴절이 없어 그대로다.
 
 - **주의(UE와 같은 결과) — 분리 반투명 유리가 뿌옇게 보임(개정 226).** 머티리얼 세션 `M_Glass`(DefaultLit, base color 0.92, 가운데 opacity 약 0.14, IOR 1.5) 캡처에서 분리 켬이 끔보다 유리 가운데가 밝고(182 → 214) 받침 그림자 대비가 줄었다(표준편차 64.7 → 9.1). 유리 자기 색 C(밝은 base color의 조명 결과)가 분리 버퍼에서 휘지 않은 채 d·a 위에 더해지고 tone map 어깨가 대비를 누른 결과다. 합성 식 d·a·T + C와 분리 α는 `M_AlphaComposite`(opacity 0.6)·`M_Translucent` 대조가 맞으므로 UE와 같은 결과로 본다. 맑은 유리는 base color를 0 가까이 두거나 `render.translucency.standard_separated` 0(UE 기본)을 쓴다. 고치지 않는다.
+
+### 28.4.2 RS5c3 AfterDOF·AfterMotionBlur 분리 반투명(개정 243)
+
+머티리얼 세션 보고로 28.4.1절의 "UE 기본 설정도 자기 굴절이 생긴다"는 BeforeDOF 머티리얼에만 맞다는 것이 드러났다. UE 머티리얼 기본 pass는 `MTP_AfterDOF`(`Material.cpp:1182`)이고 Rocks traits 기본도 `AfterDepthOfField`(`MaterialShaderTraits.h:42`)다. 쇼케이스 머티리얼이 모두 이 값이다. UE는 `r.SeparateTranslucency`(기본 1 — `SceneRendering.cpp:403`)가 켜져 있으면 AfterDOF·AfterMotionBlur 머티리얼을 늘 분리 버퍼에 그린다(`IsSeparateTranslucencyEnabled` `TranslucentRendering.cpp:276–295`). 굴절(`DeferredShadingRenderer.cpp:4026`)은 그보다 먼저 장면색만 휘고, 분리 버퍼는 후처리에서 합성된다. 그래서 AfterDOF 반투명은 휘지 않고 굴절에 비치지도 않는다. RS5c3은 이 경로를 옮긴다.
+
+- **UE 동작.**
+  - 허용: `ViewFamily.bAllowTranslucencyAfterDOF` = 분리 반투명 표시 ∧ `r.SeparateTranslucency` ≠ 0(`SceneRendering.cpp:3295–3306`). 표시 조건에 `EngineShowFlags.PostProcessing`이 있어 반사 capture는 허용되지 않는다.
+  - 허용이면 pass 다섯을 이 순서로 그린다(`TranslucentRendering.cpp:2221–2235`): Standard → StandardModulate(StandardSeparated일 때) → AfterDOF → AfterDOFModulate → AfterMotionBlur. 아니면 모든 반투명을 한 묶음 `TPT_AllTranslucency`로 장면색에 그린다(한 정렬).
+  - 묶음(`ShouldDrawInTranslucentBasePass` `:2097–2125`): Standard는 AfterDOF·AfterMotionBlur가 아닌 머티리얼, AfterDOF는 AfterDOF 머티리얼(`BLEND_ColoredTransmittanceOnly` 제외 — `:2113`), AfterDOFModulate는 그중 Modulate(·dual blend), AfterMotionBlur는 AfterMotionBlur 머티리얼이다. AfterMotionBlur에는 modulate pass가 없다. Standard 갈래에는 AfterDOF 머티리얼을 앞으로 당기는 조건 둘(`AutoBeforeDOFTranslucencyBoundary` — DOF가 켜졌을 때만, `SceneRendering.cpp:3028–3030`; PSO 설정 `bTranslucencyStandardBeforeDOF`)이 더 있다. Rocks에는 DOF가 없어 경계가 늘 0이고 PSO 설정도 없어 두 조건은 옮기지 않는다. `BLEND_ColoredTransmittanceOnly`는 Rocks에 없다(ThinTranslucent·Substrate 때 RS9d에서 이 제외와 함께 더한다).
+  - 깊이: AfterMotionBlur pass는 깊이 시험이 없다(`:1754` `bDepthTest`, `:1801–1806` "No depth test on post-motionblur translucency" — depth target을 묶지 않는다). 그래서 불투명 뒤에 있어도 보인다.
+  - scene color 복사본(28.7절 RS5f)은 모든 반투명 pass 앞에서 한 번 만든다(`:2175`). 그래서 AfterDOF 머티리얼의 SceneColor 읽기에는 Standard 반투명이 없다.
+  - StandardSeparated(28.4.1절)는 Standard pass에만 걸린다(`:1757`). AllTranslucency에는 걸리지 않는다.
+  - 합성: AfterDOF는 DOF가 합성하거나, DOF가 없으면 `FTranslucencyComposition`(`ComposeToNewSceneColor`)가 DOF 자리에서 새 장면색에 합성한다(`PostProcessing.cpp:966–1072`). 이 자리는 TAA(`:1145`) 앞이다. AfterMotionBlur는 motion blur가 합성하거나, 없으면 motion blur 자리(TAA 뒤)에서 새 장면색에 합성한다(`:1275–1290` — TAA 출력은 history라 덮어쓰지 않는다).
+  - 식(`ComposeSeparateTranslucency.usf` `MainPS`): rgb = S·a·T + C, α = S.a·a·평균(T)이다. 28.4.1절 Merge와 같다. 다른 크기면 bilinear로 표본하고 UV를 분리 버퍼 사각형 안(texel 반 칸 안쪽)으로 자른다.
+  - MSAA: 분리 버퍼는 장면과 같은 표본 수이고(`:344`) resolve한 뒤 합성한다.
+- **설정.** `render.translucency.separate`(0·1, 기본 1 — UE `r.SeparateTranslucency`)다. view 값은 `ViewDesc::translucencySeparate`(기본 참)이고 호스트가 준다. view 판정은 설정 ∧ capture face view(sky light·반사)가 아님이다. 거짓이면 지금 경로 그대로다(한 묶음, 28.4.1절 분리도 하지 않는다 — UE AllTranslucency).
+- **묶음 나눔.** 순수 함수 `TranslucencyBucketOf(pass, separateAllowed)`(`Renderer/TranslucencyComposition.h`)가 Standard·AfterDof·AfterMotionBlur를 준다. 허용이 아니면 늘 Standard다. 투명 batch 목록(뒤 → 앞)을 머티리얼 `traits.translucencyPass`로 순서를 지키며 셋으로 나눈다(UE도 pass마다 따로 정렬한다). 표에 없는 머티리얼 batch는 Standard에 둔다(그리기 기록이 어차피 건너뛰고 원인을 남긴다).
+- **그리기.** 투명 pass를 UE 순서로 그린다. Standard는 지금과 같다(장면색, 또는 28.4.1절 조건이면 분리 색·투과). 28.4.1절 조건의 "투명 batch 있음"은 Standard batch 있음으로 좁힌다. AfterDOF는 `TranslucencyAfterDOFColor`(RGBA16Float, 장면 크기, view 표본 수, clear (0, 0, 0, 1))에 그리고, 그중 Modulate batch는 `TranslucencyAfterDOFModulate`(같은 형식, clear 흰색)에 한 번 더 그린다(pass `Renderer.TranslucentAfterDOFModulate`). AfterMotionBlur는 `TranslucencyAfterMotionBlurColor`(같은 형식, clear (0, 0, 0, 1))에 그린다. 깊이는 Standard·AfterDOF가 읽기 전용 장면 깊이이고, AfterMotionBlur는 depth target 없이 깊이 시험을 끈 파이프라인으로 그린다(UE). 모두 굴절 누적 pass보다 먼저다. scene color 복사본(28.7절)은 지금처럼 첫 투명 pass 앞에서 한 번 만들고 세 묶음이 같이 읽는다. **빈 묶음.** 묶음에 batch가 없으면 그 버퍼·투과·합성 pass를 만들지 않는다(UE `ShouldRenderTranslucency`·`IsValid`). AfterMotionBlur의 둘째 합성도 그 묶음이 있을 때만이다.
+- **합성 pass.** `AddTranslucencyComposePasses`(`Renderer/TranslucencyComposeGpu.h`)다. UE처럼 새 장면색 텍스처(`SceneColor`, 같은 desc)를 만들어 view 사각형에 전체 화면 PS로 쓰고(사각형 밖은 장면색 clear 값), 렌더러의 장면색을 그것으로 바꾼다. 1표본 PS `TranslucencyComposePixel`은 픽셀 Load, 표본별 PS `TranslucencyComposeMsaaPixel`(define `MSAA_SAMPLE_COUNT`, `SV_SampleIndex`)은 표본 Load다. 식은 UE 식 그대로다. 투과가 없으면 흰 대체를 묶는다: 1표본은 흰 1×1(`AmbientOcclusionWhite`), MSAA는 view 표본 수의 흰 1×1(clear만 하는 pass)이다. 셰이더는 Load 좌표를 텍스처 크기 − 1로 잘라 대체도 같은 식으로 읽는다(28.4.1절과 같다).
+- **합성 자리.**
+  - AfterDOF: 굴절 적용 뒤(굴절이 없으면 투명 pass 뒤), MSAA resolve 앞이다. Rocks에는 DOF가 없고 후처리가 TAA부터라 UE의 DOF 자리와 같다. MSAA view는 표본별로 합성한 뒤 기존 resolve(31.3절 휘도 가중, 한 번)를 지난다. **UE와 다름:** UE는 분리 버퍼를 따로 resolve하고 resolve된 장면색에 합성한다. 표본이 고른 내부 픽셀은 같고, 가장자리 픽셀만 resolve 가중이 다르다. 특히 합성 뒤에 휘도 가중 resolve(31.3절)가 걸리므로 밝은 Additive 반투명의 가장자리가 UE(분리 버퍼 평균 resolve)보다 눌린다. resolve를 한 번으로 두려 이렇게 정한다.
+  - AfterMotionBlur: 1표본 TAA view는 후처리 사슬의 TAA 바로 뒤(UE motion blur 자리 — Rocks에는 motion blur가 없다)에서 compute pass `Renderer.PostTranslucencyCompose`가 새 텍스처에 합성한다. TAA history는 그대로다. TAA가 출력 크기로 올리면(MainUpsampling) 분리 버퍼를 bilinear로 표본하고, UV를 render 사각형 texel 반 칸 안쪽으로 자른다(UE `SeparateTranslucencyUVMin·Max`). 그 밖의 view(TAA가 아니거나 MSAA)는 AfterDOF 합성 바로 뒤에 같은 합성 pass를 투과 없이 한 번 더 돌린다. TAA가 없으면 UE도 그 사이에 단이 없어 같은 결과다. **UE와 다름:** MSAA TAA view(Rocks는 허용, UE는 MSAA가 AA 방식이라 TAA와 함께 쓰지 않음)는 TAA 앞에서 합성한다(분리 버퍼가 MSAA라 TAA 뒤 단일 표본 사슬에서 읽을 수 없다).
+- **굴절과의 관계(UE와 같은 결과).** AfterDOF·AfterMotionBlur 반투명은 굴절 때 장면색에 없다. 그래서 휘지 않고(Honey·Ice 자기 굴절이 사라짐), 굴절 표면 너머로 비치지도 않는다. 28.4.1절 주의의 Glass(옆 Water 구가 비치지 않음·뿌옇게 보임)는 이제 `standard_separated`와 상관없이 AfterDOF 머티리얼의 기본 동작이다. 비치게 하려면 머티리얼 pass를 BeforeDOF로 둔다(UE와 같다).
+- **받아들인 한계(UE와 같음).** AfterMotionBlur의 Modulate 머티리얼은 분리 색만 곱한다(배경을 곱하지 않는다 — UE에 AfterMotionBlur modulate pass가 없다). AfterMotionBlur는 TAA 뒤라 jitter가 풀리지 않는다.
+- **dual blend.** ThinTranslucent(RS9d)가 들어오면 AfterDOFModulate 묶음에 더한다(UE `IsDualBlendingEnabled`). 지금은 Modulate 블렌드만이다.
+- **모바일(RS8c3 메모).** UE 모바일 분리 반투명은 HDR ∧ MSAA 아님일 때만이다(`SceneRendering.cpp:3302–3305`). 모바일 경로가 생기면 이 조건을 더한다.
+- **영향(기본 pass가 AfterDOF).**
+  - TestContent 반투명 머티리얼 가운데 아래 시험 머티리얼 넷만 BeforeDOF로 고정한다. 나머지(`M_Refraction2D`·`M_RefractionIor`·`M_SceneColorTint`·`M_SceneDepthFade`·`M_ProfileTranslucent`·`M_SceneSupply*`)는 기본 AfterDOF로 둔다. 실제 기본 경로를 많이 지나게 하기 위함이다. 단층 값은 S·a + C로 직접 블렌드와 같고 분리 버퍼가 RGBA16Float라 정밀도도 같다. 굴절 머티리얼 둘은 opacity 0·emissive 0이라 어느 묶음이든 기여가 0이다(28.4.1절 CPU 누적 그대로).
+  - 그래프 pass 순서·개수 단언(32.6.18절 "재합성 < 대기 < 안개", 장면 I pass 순서 등)은 `Renderer.TranslucencyCompose`가 늘어도 성립하는지 self-test 전체 실행으로 확인하고, 깨지면 단언을 새 순서로 고친다.
+  - 월드 기준 영상(`WorldScene.png`)은 `--self-test`로 다시 대조하고 바뀌면 화면을 확인해 다시 만든다. 머티리얼 쇼케이스(Honey·Ice 자기 굴절 사라짐, Glass)는 머티리얼 세션에 hash와 함께 알린다.
+- **파라미터·타입.** `TranslucencyComposeParameters`(sceneColor·translucentColor·translucentTransmittance — Texture2D)와 MSAA 판 `TranslucencyComposeMsaaParameters`(Texture2DMS), compute `PostTranslucencyCompose`(root 상수: 출력 사각형, 분리 버퍼 UV 변환·min·max), 엔진 셰이더 타입 셋을 더한다. 엔진 셰이더 재쿠킹이 필요하다. `PostChainInputs`에 AfterMotionBlur 색(null이면 없음)을, `PostChainOutputs`에 합성 결과(시험 readback)를 더한다.
+- **CPU 참조.** 합성은 기존 `CompositeSeparatedTranslucency`·`AccumulateSeparatedTranslucency`(28.4.1절)를 쓴다. 단위 시험은 `TranslucencyBucketOf`(pass 셋 × 허용)와 AfterMotionBlur 합성 자리 판정 `AfterMotionBlurComposedInPost(samples, antiAliasing)`을 본다.
+- **시험 머티리얼.** 기존 `M_Translucent`·`M_Additive`·`M_Modulate`·`M_AlphaComposite`는 Standard 경로(28.3·28.4·28.4.1절) 시험이므로 `traits.translucency.pass`를 `BeforeDepthOfField`로 명시한다(기존 단언 그대로). 같은 값의 AfterDOF 사본 넷(`M_TranslucentAfterDof`·`M_AdditiveAfterDof`·`M_ModulateAfterDof`·`M_AlphaCompositeAfterDof`)과 `M_TranslucentAfterMotionBlur`(Unlit, emissive (0.1, 0.6, 0.3), opacity 0.5)를 더한다. TestContent 재쿠킹이 필요하다.
+- **self-test 장면 E.** 굴절 둘째 판(분리 끔) 바로 뒤에 셋째 판을 끼운다. 투명 plane 넷을 같은 자리의 AfterDOF 사본으로 바꾸고 view 분리 설정은 끈 채 그린다. 다음 프레임에서 BeforeDOF로 되돌린다. 셋째 판은 뒤 프레임 서수에 세지 않는다.
+  - 기대값은 28.4.1절 분리 켬 기대(안개 프레임 색을 CPU offset에서 point 표본한 값 × a·T + C)다. AfterDOF는 설정과 상관없이 휘지 않기 때문이다.
+  - 비공허(1): 분리 켬 기대와 끔 기대가 허용 오차보다 크게 다른 픽셀이 64 이상이고, 그 픽셀에서 GPU가 켬 기대에 맞는다.
+  - 비공허(2): 28.4.1절 (2)의 항목별 개수(b ≠ 0 ∧ a < 1 − ε, b ≠ 0 ∧ T ≠ 1, b ≠ 0 ∧ max(C) > ε)가 각각 256 이상이다.
+  - 비공허(3): 셋째 판 GPU 영상과 둘째 판 GPU 영상이 허용 오차보다 크게 다른 픽셀이 64 이상이다.
+  - 그래프: 셋째 판 그래프에 `Renderer.TranslucencyCompose`가 있고, 둘째 판에는 없다(BeforeDOF만이라 AfterDOF 묶음이 비어 합성 pass를 만들지 않는다).
+  - 교체 방법: 같은 instance id에 `materialAssignments`로 머티리얼만 바꾸고, 다음 프레임(대기 프레임)에서 같은 방법으로 되돌린다. 대기 프레임이 지금처럼 같은 id를 지우므로 id가 겹치지 않는다.
+- **self-test MSAA 장면(31.9절).** 대기 프레임에 AfterDOF 사본 plane 넷과 AfterMotionBlur plane 하나를 더한다(장면 E 투명 plane 자리, AfterMotionBlur는 그 앞 다른 자리).
+  - 기존 MSAA ↔ 1표본 대조가 표본별 합성을 본다. 비공허: 대조한 내부 픽셀 가운데 AfterDOF plane이 덮은 픽셀(1표본 실행 분리 색 a < 1 − ε)이 256 이상이다.
+  - 표본별 읽기: 펼친 MSAA 색에서 깊이 표본이 모두 같은데(불투명 가장자리가 아님) 색 표본이 허용 오차보다 크게 다른 픽셀이 64 이상이다. 그 차이는 반투명 plane 가장자리에서만 생기므로, 표본 0만 읽는 합성 PS는 여기서 드러난다.
+  - AfterMotionBlur 깊이 시험 없음: AfterMotionBlur plane 일부를 불투명 cube 뒤에 둔다. 가려진 픽셀에서도 분리 색 (C, a)가 CPU 값과 맞는 픽셀이 64 이상이다.
+  - TAA가 아닌 view의 AfterMotionBlur(AfterDOF 바로 뒤 합성): 1표본 실행 Forward view의 AfterMotionBlur 합성 앞 장면색과 분리 색을 읽어, 픽셀마다 출력 = 앞·a + C를 단언하고 plane 내부 (C, a)가 CPU 값인 픽셀이 256 이상임을 본다. MSAA 실행은 기존 MSAA ↔ 1표본 대조가 같은 plane 내부를 비교하므로, MSAA 판이 AfterMotionBlur를 빠뜨리면 거기서 드러난다.
+  - 1표본 실행 TAA view는 AfterMotionBlur를 TAA 뒤에 합성한다. TAA 출력(history), AfterMotionBlur 분리 색, 합성 결과를 읽는다. 픽셀마다 합성 = history·a + C(RGBA16Float 허용 오차)를 단언한다.
+  - TAA view 비공허: plane 내부에서 (C, a)가 CPU 값(emissive·opacity, 1 − opacity)과 맞는 픽셀이 256 이상이다. 같은 픽셀에서 history와 합성이 다르다.
+  - MSAA 실행 TAA view는 TAA 앞 합성 경로를 지난다(그래프에 `Renderer.PostTranslucencyCompose`가 없음을 단언한다).
+  - 남는 빈칸(후속 RS-T26): TAA 뒤 합성의 UV 변환·min/max는 MainUpsampling·원점 아닌 view 사각형에서만 의미가 있는데, MSAA 장면 TAA view는 Main·원점 사각형이다. 그 대조는 RS-T26으로 둔다.
+- **단계.** 스펙 교차검증 → 구현(설정·묶음·버퍼·합성 PS·post compute·시험 머티리얼·self-test) → 재쿠킹 → EngineTests(RendererSettings·Distortion·RendererShaderTypes·TranslucencyComposition) → renderer self-test → push → 머티리얼 세션에 hash 알림이다.
 
 ### 28.5 RS5d sky atmosphere
 
