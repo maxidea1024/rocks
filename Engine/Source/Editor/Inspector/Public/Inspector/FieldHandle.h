@@ -14,6 +14,7 @@
 namespace rocks::editor {
 
 class InspectorSource;
+class ShellAssetBrowsing;
 
 // 여러 대상 값 읽기의 결과다(Docs/Design/RocksStrata 29.4절 3 — UE FPropertyAccess). Single이면
 // 모든 대상의 값이 같고, Multiple이면 대상마다 값이 다르다(값 칸은 "Multiple Values" 모양).
@@ -258,6 +259,46 @@ public:
     //   if (auto object = handle.OpenAssetObject(choice.asset)) { value.reference = object.Value();
     //   }
     Result<ObjectHandle> OpenAssetObject(AssetId asset) const noexcept;
+
+    // asset이 이 에셋 참조 행에 맞는지다(Docs/Design/RocksStrata 33.13절 5 — AssetChoices와 같은
+    // 조건을 에셋 하나에, 상한 없음). 색인에 없거나 id가 겹친 에셋은 거짓이다. 오류: AssetChoices와
+    // 같다.
+    //
+    // 사용 예(선택기 더 거르기):
+    //   config.filter = AssetPickerFilter::CreateLambda([handle](AssetId id) noexcept {
+    //       auto accepted = handle.AcceptsAsset(id);
+    //       return accepted && accepted.Value();
+    //   });
+    Result<bool> AcceptsAsset(AssetId asset) const noexcept;
+
+    // asset의 표시 이름(논리 경로의 마지막 구성 요소 — AssetChoices의 displayName)을 out 끝에
+    // 붙인다(에셋 칸 메뉴 콤보 글). 오류: 색인에 없음 NotFound, 행 조건은 AssetChoices와 같다, 할당
+    // 실패.
+    Result<void> AssetDisplayName(AssetId asset, String& out) const noexcept;
+
+    // 지금 값 에셋의 참조 글(`<도구 이름>'<논리 경로>'` — UE GetExportTextName)을 out 끝에 붙인다
+    // (에셋 칸 메뉴 Copy). 객체 참조는 값 객체가 든 패키지 에셋이다. 오류: 대상마다 다르거나
+    // 비었거나 색인에 없음 NotFound, 행 조건은 AssetChoices와 같다, 형 조회 오류, 할당 실패.
+    Result<void> AssetReference(String& out) const noexcept;
+
+    // 참조 글(`<도구 이름>'<경로>'` 또는 경로만 — 앞뒤 공백 무시)을 이 행에 쓸 에셋 id로 푼다(에셋
+    // 칸 메뉴 Paste). 오류: 글·경로 형식 InvalidArgument, 색인에 없음 NotFound, 행에 맞지 않음
+    // TypeMismatch, 행 조건은 AssetChoices와 같다.
+    //
+    // 사용 예:
+    //   auto asset = handle.ParseAsset("Material'/Game/Materials/M_Rock'");
+    Result<AssetId> ParseAsset(StringView text) const noexcept;
+
+    // 지금 값 에셋을 종류 등록부로 열 수 있는지다(에셋 칸 메뉴 Edit 켜짐 — 값이 같고 비지 않았고
+    // 색인에 있으며 그 종류를 열 수 있음).
+    bool CanEditAsset() const noexcept;
+    // 지금 값 에셋을 연다(UE "Edit" — 종류 여는 쪽, 없으면 일반 에셋 창). 오류: 종류 등록부 없음
+    // NotReady, 값 다름·빈 값·색인에 없음 NotFound, 행 조건은 AssetChoices와 같다, 여는 쪽 오류.
+    Result<void> EditAsset() const noexcept;
+
+    // 에셋 문맥의 셸 에셋 브라우저 연결이다(에셋 칸 메뉴 Browse 선택기 — 없거나 handle이 비면
+    // null).
+    ShellAssetBrowsing* AssetBrowsing() const noexcept;
 
     // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
     bool IsEditable() const noexcept;

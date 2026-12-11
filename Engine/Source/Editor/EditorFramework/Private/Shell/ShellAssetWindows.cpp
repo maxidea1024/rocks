@@ -93,6 +93,7 @@ Result<void> ShellAssetWindows::Attach(ui::UiWindowSet& windows, ui::UiWindow& p
     }
 
     fallback_ = Move(fallback.Value());
+    kinds_ = &kinds;
     extensions_.SetAssetDetailsListener(this);
     windows_ = &windows;
     primary_ = &primary;
@@ -107,6 +108,7 @@ void ShellAssetWindows::Detach() noexcept {
     }
 
     fallback_.Reset();
+    kinds_ = nullptr;
     extensions_.SetAssetDetailsListener(nullptr);
     // 남은 창은 집합이 닫는다 — 내용과 문서를 먼저 놓고 창 명령이 이 객체를 부르지 않게 뗀다.
     for (UniquePtr<Entry>& entry : entries_) {
@@ -217,6 +219,7 @@ Result<void> ShellAssetWindows::OpenNew(AssetId id) noexcept {
                                                  .object = object.Value(),
                                                  .assets = &editing_.Assets(),
                                                  .browsing = browsing_,
+                                                 .kinds = kinds_,
                                                  .shaper = shaper_});
     if (!content) {
         undo();

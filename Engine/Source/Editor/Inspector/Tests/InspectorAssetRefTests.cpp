@@ -1,27 +1,31 @@
 #include "InspectorTestFixture.h"
 
 #include "../../EditorBackend/Tests/EditorAssetSessionTestSupport.h"
+#include "../Private/Editors/InspectorAssetCombo.h"
 #include "../Private/InspectorBuilder.h"
 
 #include <AssetTestFixtures/AssetTestFixtures.module.generated.h>
+#include <AssetTestFixtures/EditableAssets.generated.h>
+#include <Base/InitializerList.h>
+#include <Core/Memory/SystemAllocator.h>
 #include <EditorFramework/Shell/AssetBrowsingProvider.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
+#include <EditorFramework/Shell/ShellExtensions.h>
 #include <Inspector/InspectorValueEditors.h>
-#include <ToolElements/Controls/SearchableComboBox.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Controls/Button.h>
-#include <UiFramework/Controls/ComboBox.h>
-#include <UiFramework/Controls/SelectionCause.h>
+#include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <WorldTestFixtures/CommandShapeFixture.generated.h>
-
-#include <initializer_list>
 
 // Inspector 에셋 참조 시험이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5): 디스크 임시 프로젝트
 // 세션에 EditableAsset 셋(/Game/Zeta/Bolt·/Game/Alpha/Anchor·/Game/Alpha/Bolt)을 두고 시험
 // provider로 브라우저 선택·보이기를 본다. 후보(표시 이름은 경로 마지막 구성 요소, 이름 순·같으면
 // 경로 순, Soft 기대 형식·AllowedTypes, 문맥 없음 NotReady, 종류 오류), 값 칸(AssetId·Soft 선택지·
 // 고름·쓰기, NoClear, 하위 객체 경로는 고름 없음, 대상마다 다른 값), Use Selected(브라우저 선택
-// 순서의 처음 맞는 에셋)·찾아가기(값 다름·빈 값 NotFound, 브라우저 연결 없음 NotReady).
+// 순서의 처음 맞는 에셋)·찾아가기(값 다름·빈 값 NotFound, 브라우저 연결 없음 NotReady), 에셋 칸
+// 메뉴 (33.13절 5 — AcceptsAsset·참조 글 Copy·Paste 두 형식·허용 밖 거절·Edit·Browse 선택기 설정).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -137,17 +141,39 @@ struct Scene {
     bool ready = false;
 };
 
-// 값 칸을 만드는 등록부와 시험 셰이퍼다.
+// 시험 클립보드다(ui::Platform 함수 포인터 — 파일 범위 상태).
+String& TestClipboard() noexcept {
+    static SystemAllocator allocator;
+    static String text(allocator);
+    return text;
+}
+
+Result<void> ReadTestClipboard(String& out) noexcept {
+    out.Clear();
+    return out.TryAppend(TestClipboard().View());
+}
+
+Result<void> WriteTestClipboard(StringView text) noexcept {
+    return TestClipboard().TryAssign(text);
+}
+
+// 값 칸을 만드는 등록부와 시험 셰이퍼다(클립보드는 시험 클립보드).
 struct CellSetup {
     CellSetup(Fixture& fixture, InspectorSource& source) noexcept : editors(fixture.allocator) {
         auto made = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
         ready = made.IsOk() && editor::RegisterDefaultValueEditors(editors).IsOk();
         if (made) {
-            source.SetValueEditors(&editors, InspectorUiContext{.shaper = made.Value()});
+            source.SetValueEditors(
+                &editors,
+                InspectorUiContext{.shaper = made.Value(),
+                                   .platform = {.readClipboardText = &ReadTestClipboard,
+                                                .writeClipboardText = &WriteTestClipboard}});
+            shaper = made.Value();
         }
     }
 
     InspectorValueEditors editors;
+    SharedPtr<ui::TextShaper> shaper;
     bool ready = false;
 };
 
@@ -181,8 +207,9 @@ ui::HorizontalStack* MakeLine(Fixture& fixture, InspectorSource& source, StringV
     return line != nullptr && line->ChildCount() > BrowseChild ? line : nullptr;
 }
 
-ui::SearchableComboBox* PickerOf(ui::HorizontalStack& line) noexcept {
-    return ui::ElementCast<ui::SearchableComboBox>(line.ChildAt(ComboChild));
+editor::InspectorAssetMenu* MenuOf(ui::HorizontalStack& line) noexcept {
+    auto* combo = ui::ElementCast<editor::InspectorAssetCombo>(line.ChildAt(ComboChild));
+    return combo != nullptr ? combo->Menu().Get() : nullptr;
 }
 
 ui::Button* ButtonOf(ui::HorizontalStack& line, usize child) noexcept {
@@ -240,9 +267,9 @@ TEST(InspectorAssetRef_Choices) {
           ErrorCode::NotReady);
 }
 
-// 값 칸: AssetId는 "None" + 후보이고 사용자 고름은 "Edit {Name}" 쓰기 하나(guid)다. Soft(NoClear)는
-// "None"이 없고 고르면 guid + 빈 객체 경로다. 하위 객체 경로가 있으면 고름이 없고 찾아가기는
-// 켜진다. 대상마다 값이 다르면 고름이 없고 찾아가기가 꺼진다.
+// 값 칸: 메뉴 콤보 글은 에셋 이름("None")이고 고름은 "Edit {Name}" 쓰기 하나(guid)다. Clear는
+// 비운다. Soft(NoClear)는 Clear가 없고 고르면 guid + 빈 객체 경로다. 하위 객체 경로가 있으면 고름
+// 없음이고 찾아가기는 켜진다. 대상마다 값이 다르면 "Multiple Values"이고 찾아가기가 꺼진다.
 TEST(InspectorAssetRef_ValueCell) {
     Scene scene;
     REQUIRE(scene.ready);
@@ -261,48 +288,170 @@ TEST(InspectorAssetRef_ValueCell) {
     SharedPtr<ui::Element> cell;
     ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
     REQUIRE(line != nullptr);
-    ui::SearchableComboBox* picker = PickerOf(*line);
-    REQUIRE(picker != nullptr && picker->Combo() != nullptr);
-    REQUIRE(picker->OptionCount() == 4);
-    CHECK(picker->OptionAt(0) == StringView("None") && picker->OptionAt(1) == StringView("Anchor"));
-    CHECK(picker->Combo()->SelectedIndex() == 0);
+    editor::InspectorAssetMenu* menu = MenuOf(*line);
+    REQUIRE(menu != nullptr);
+    CHECK(menu->Label().SourcePattern() == StringView("None"));
+    CHECK(menu->IsClearable() && menu->CanClear() && !menu->HasValue() && !menu->CanCopy());
     REQUIRE(ButtonOf(*line, BrowseChild) != nullptr);
     CHECK(!ButtonOf(*line, BrowseChild)->IsEnabled());
 
-    const usize before = scene.fixture.History().UndoCount();
-    REQUIRE(picker->Combo()->Select(1, ui::SelectionCause::Direct).IsOk());
-    CHECK(scene.fixture.History().UndoCount() == before);
-    REQUIRE(picker->Combo()->Select(0, ui::SelectionCause::Direct).IsOk());
-    REQUIRE(picker->Combo()->Select(1, ui::SelectionCause::Pointer).IsOk());
+    menu->Pick(FixedId(AnchorId));
     CHECK(scene.fixture.History().NextUndoTitle() == StringView("Edit Icon"));
     CHECK(ReadValue(source, IconRow, allocator).guid == FixedId(AnchorId).value);
     source.SyncCells(nullptr);
-    CHECK(picker->Combo()->SelectedIndex() == 1);
+    CHECK(menu->Label().SourcePattern() == StringView("Anchor") && menu->HasValue());
+    CHECK(ButtonOf(*line, BrowseChild)->IsEnabled());
+    menu->Clear();
+    CHECK(ReadValue(source, IconRow, allocator).guid == Guid{});
 
-    // Soft(NoClear): "None"이 없고 빈 값은 고름 없음, 고르면 guid + 빈 객체 경로다.
+    // Soft(NoClear): Clear가 없고 고르면 guid + 빈 객체 경로다.
     line = MakeLine(scene.fixture, source, AnyAssetRow, cell);
     REQUIRE(line != nullptr);
-    picker = PickerOf(*line);
-    REQUIRE(picker != nullptr && picker->OptionCount() == 3);
-    CHECK(picker->OptionAt(0) == StringView("Anchor") && picker->Combo()->SelectedIndex() == -1);
-    REQUIRE(picker->Combo()->Select(2, ui::SelectionCause::Pointer).IsOk());
+    menu = MenuOf(*line);
+    REQUIRE(menu != nullptr);
+    CHECK(!menu->IsClearable() && !menu->CanClear());
+    menu->Pick(FixedId(ZetaBoltId));
     FieldValue soft = ReadValue(source, AnyAssetRow, allocator);
     CHECK(soft.guid == FixedId(ZetaBoltId).value && soft.string.IsEmpty());
 
-    // 하위 객체 경로가 있으면 고름이 없고 찾아가기는 켜진다.
+    // 하위 객체 경로가 있으면 고름 없음이고 찾아가기는 켜진다.
     REQUIRE(WriteAsset(source, AnyAssetRow, ValueKind::SoftObjectReference, AnchorId, "Body.Part",
                        allocator));
     source.SyncCells(nullptr);
-    CHECK(picker->Combo()->SelectedIndex() == -1);
+    CHECK(!menu->Read().pickable && menu->Read().same);
     CHECK(ButtonOf(*line, BrowseChild)->IsEnabled());
 
-    // 대상마다 값이 다르면 고름이 없고 찾아가기가 꺼진다.
+    // 대상마다 값이 다르면 "Multiple Values"이고 찾아가기가 꺼진다.
+    REQUIRE(WriteAsset(source, IconRow, ValueKind::AssetId, AnchorId, {}, allocator));
     const ObjectHandle both[] = {scene.first, scene.second};
     REQUIRE(scene.Target(source, both));
     line = MakeLine(scene.fixture, source, IconRow, cell);
-    REQUIRE(line != nullptr);
-    CHECK(PickerOf(*line)->Combo()->SelectedIndex() == -1);
+    REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
+    CHECK(MenuOf(*line)->Label().SourcePattern() == StringView("Multiple Values"));
     CHECK(!ButtonOf(*line, BrowseChild)->IsEnabled());
+}
+
+// 에셋 칸 메뉴(33.13절 5): AcceptsAsset은 AssetChoices 조건을 에셋 하나에 본다(색인에 없으면
+// 거짓). Copy는 `<도구 이름>'<경로>'`를 클립보드에 쓰고 Paste는 그 글과 경로만 둘 다 받는다(못
+// 찾거나 허용 밖이면 쓰지 않는다). Edit는 종류 등록부가 있을 때 값 에셋을 연다. Browse 선택기는
+// List·Single·처음 고름·AcceptsAsset 거르기이고 고르면 값을 쓰고 메뉴를 닫는다.
+TEST(InspectorAssetRef_Menu) {
+    Scene scene;
+    REQUIRE(scene.ready);
+    Allocator& allocator = scene.fixture.allocator;
+    InspectorSource source(allocator);
+    const ObjectHandle one[] = {scene.first};
+    REQUIRE(scene.Target(source, one));
+    CellSetup setup(scene.fixture, source);
+    REQUIRE(setup.ready);
+
+    const editor::FieldHandle icon = source.Handle(source.FindKey(IconRow));
+    const editor::FieldHandle kind = source.Handle(source.FindKey(KindAssetRow));
+    auto accepted = icon.AcceptsAsset(FixedId(AnchorId));
+    REQUIRE(accepted.IsOk());
+    CHECK(accepted.Value());
+    accepted = icon.AcceptsAsset(FixedId(MissingId));
+    REQUIRE(accepted.IsOk());
+    CHECK(!accepted.Value());
+    accepted = kind.AcceptsAsset(FixedId(AnchorId));
+    REQUIRE(accepted.IsOk());
+    CHECK(!accepted.Value());
+    CHECK(source.Handle(source.FindKey(KindRow)).AcceptsAsset(FixedId(AnchorId)).Error() ==
+          ErrorCode::Unsupported);
+
+    // 참조 글과 풀기.
+    String reference(allocator);
+    CHECK(icon.AssetReference(reference).Error() == ErrorCode::NotFound);
+    REQUIRE(WriteAsset(source, IconRow, ValueKind::AssetId, AnchorId, {}, allocator));
+    REQUIRE(icon.AssetReference(reference).IsOk());
+    CHECK(reference.View() == StringView("EditableAsset'/Game/Alpha/Anchor'"));
+    auto parsed = icon.ParseAsset(" /Game/Alpha/Bolt ");
+    REQUIRE(parsed.IsOk());
+    CHECK(parsed.Value() == FixedId(AlphaBoltId));
+    parsed = icon.ParseAsset("Anything'/Game/Zeta/Bolt'");
+    REQUIRE(parsed.IsOk());
+    CHECK(parsed.Value() == FixedId(ZetaBoltId));
+    CHECK(icon.ParseAsset("/Game/Alpha/Nope").Error() == ErrorCode::NotFound);
+    CHECK(icon.ParseAsset("Tool'/Game/Alpha/Anchor").Error() == ErrorCode::InvalidArgument);
+    CHECK(kind.ParseAsset("/Game/Alpha/Anchor").Error() == ErrorCode::TypeMismatch);
+
+    // Copy → Clear → Paste가 값을 되돌린다. 해석되지 않는 클립보드는 Paste가 꺼지고 쓰지 않는다.
+    SharedPtr<ui::Element> cell;
+    ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
+    REQUIRE(line != nullptr && MenuOf(*line) != nullptr);
+    editor::InspectorAssetMenu& menu = *MenuOf(*line);
+    REQUIRE(menu.CanCopy());
+    menu.Copy();
+    CHECK(TestClipboard().View() == StringView("EditableAsset'/Game/Alpha/Anchor'"));
+    menu.Clear();
+    CHECK(ReadValue(source, IconRow, allocator).guid == Guid{});
+    REQUIRE(menu.CanPaste());
+    menu.Paste();
+    CHECK(ReadValue(source, IconRow, allocator).guid == FixedId(AnchorId).value);
+    REQUIRE(WriteTestClipboard("/Game/Alpha/Nope").IsOk());
+    CHECK(!menu.CanPaste());
+    const usize before = scene.fixture.History().UndoCount();
+    menu.Paste();
+    CHECK(scene.fixture.History().UndoCount() == before);
+
+    // Edit: 종류 등록부가 없으면 꺼지고 NotReady, 있으면 값 에셋을 연다.
+    CHECK(!menu.CanEdit() && icon.EditAsset().Error() == ErrorCode::NotReady);
+    editor::AssetKindRegistry kinds(allocator);
+    AssetId opened{};
+    auto token =
+        kinds.Register({.type = GeneratedType<asset_fixture::EditableAsset>::Id(),
+                        .displayName = Text(Loc("Tests.Inspector.EditableKind", "Editable")),
+                        .open = editor::AssetOpener::CreateLambda([&opened](AssetId id) noexcept {
+                            opened = id;
+                            return Result<void>::Success();
+                        })});
+    REQUIRE(token.IsOk());
+    InspectorAssetContext context = scene.Context();
+    context.kinds = &kinds;
+    source.SetAssetContext(context);
+    REQUIRE(menu.CanEdit());
+    menu.Edit();
+    CHECK(opened == FixedId(AnchorId));
+
+    // Browse: 선택기 공장이 없으면 NotReady, 있으면 설정을 받고 고르면 쓰고 닫기를 부른다.
+    auto* combo = ui::ElementCast<editor::InspectorAssetCombo>(line->ChildAt(ComboChild));
+    REQUIRE(combo != nullptr && combo->Menu());
+    const SharedPtr<editor::InspectorAssetMenu> shared = combo->Menu();
+    CHECK(editor::InspectorAssetMenu::MakeBrowser(shared, {}).Error() == ErrorCode::NotReady);
+    editor::ShellExtensions extensions(allocator);
+    editor::AssetPickerConfig seen{};
+    Allocator* memory = &allocator;
+    auto picker = extensions.RegisterAssetPicker(
+        {.make = editor::AssetPickerFactory::CreateLambda(
+             [memory, &seen](const editor::AssetPickerArgs&,
+                             editor::AssetPickerConfig&& config) noexcept {
+                 seen = Move(config);
+                 auto frame = SharedPtr<ui::Frame>::TryMake(*memory, *memory);
+                 if (!frame) {
+                     return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+                 }
+
+                 return Result<SharedPtr<ui::Element>>::Success(
+                     SharedPtr<ui::Element>(frame.Value()));
+             }),
+         .lease = {}});
+    REQUIRE(picker.IsOk());
+    scene.browsing.SetPickerSource(
+        &extensions,
+        {.allocator = &allocator, .assets = &scene.assets.session, .shaper = setup.shaper});
+    uint32 closed = 0;
+    auto browser = editor::InspectorAssetMenu::MakeBrowser(
+        shared, Delegate<void()>::CreateLambda([&closed]() noexcept { ++closed; }));
+    REQUIRE(browser.IsOk());
+    CHECK(seen.selection == editor::AssetPickerSelectionMode::Single &&
+          seen.view == editor::AssetPickerViewMode::List &&
+          seen.initialSelection == FixedId(AnchorId) && seen.focusSearch);
+    REQUIRE(seen.filter.IsBound() && seen.onSelected.IsBound());
+    CHECK(seen.filter.Execute(FixedId(AlphaBoltId)) && !seen.filter.Execute(FixedId(MissingId)));
+    const AssetId chosen[] = {FixedId(ZetaBoltId)};
+    seen.onSelected.Execute(Span<const AssetId>(chosen));
+    CHECK(ReadValue(source, IconRow, allocator).guid == FixedId(ZetaBoltId).value && closed == 1);
+    scene.browsing.SetPickerSource(nullptr, {});
 }
 
 // Use Selected는 브라우저 선택 순서에서 처음 맞는 에셋을 쓰고(색인에 없는 것은 건너뛴다, 맞는 것이

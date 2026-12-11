@@ -6,9 +6,12 @@
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
+#include <AssetDatabase/LogicalPath.h>
 #include <AssetRuntime/AssetDiagnostic.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/AssetReferenceText.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/TypeRegistry.h>
@@ -321,6 +324,37 @@ Result<AssetId> InspectorSource::SelectedAsset(uint64 key) const noexcept {
     return Result<AssetId>::Failure(ErrorCode::NotFound);
 }
 
+Result<AssetId> InspectorSource::CurrentAsset(uint64 key) const noexcept {
+    auto found = AssetNode(key);
+    if (!found) {
+        return Result<AssetId>::Failure(found.Error());
+    }
+
+    FieldValue value(allocator_);
+    auto read = ReadNode(*found.Value(), value);
+    if (!read || read.Value() == InspectorValueState::Multiple) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    // 객체 참조는 값 객체가 든 패키지 에셋으로 간다(하위 객체도 — UE도 Outermost 에셋).
+    AssetId asset{.value = value.guid};
+    if (IsObjectReferenceKind(found.Value()->value.kind)) {
+        bool representative = false;
+        auto owner = AssetOfObject(key, value.reference, representative);
+        if (!owner) {
+            return Result<AssetId>::Failure(owner.Error());
+        }
+
+        asset = owner.Value();
+    }
+
+    if (asset.IsNull()) {
+        return Result<AssetId>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<AssetId>::Success(asset);
+}
+
 Result<void> InspectorSource::BrowseToAsset(uint64 key) const noexcept {
     auto found = AssetNode(key);
     if (!found) {
@@ -331,29 +365,150 @@ Result<void> InspectorSource::BrowseToAsset(uint64 key) const noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    FieldValue value(allocator_);
-    auto read = ReadNode(*found.Value(), value);
-    if (!read || read.Value() == InspectorValueState::Multiple) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    auto asset = CurrentAsset(key);
+    if (!asset) {
+        return Result<void>::Failure(asset.Error());
     }
 
-    // 객체 참조는 값 객체가 든 패키지 에셋으로 간다(하위 객체도 — UE도 Outermost 에셋).
-    AssetId asset{.value = value.guid};
-    if (IsObjectReferenceKind(found.Value()->value.kind)) {
-        bool representative = false;
-        auto owner = AssetOfObject(key, value.reference, representative);
-        if (!owner) {
-            return Result<void>::Failure(owner.Error());
-        }
+    return assets_.browsing->ShowAsset(asset.Value());
+}
 
-        asset = owner.Value();
+Result<bool> InspectorSource::AcceptsAsset(uint64 key, AssetId asset) const noexcept {
+    auto found = AssetNode(key);
+    if (!found) {
+        return Result<bool>::Failure(found.Error());
     }
 
-    if (asset.IsNull()) {
-        return Result<void>::Failure(ErrorCode::NotFound);
+    const InspectorNode& node = *found.Value();
+    auto expected = ExpectedReference(node);
+    if (!expected) {
+        return Result<bool>::Failure(expected.Error());
     }
 
-    return assets_.browsing->ShowAsset(asset);
+    auto entry = assets_.assets->Service().Index().FindById(asset);
+    if (!entry) {
+        return entry.Error() == ErrorCode::NotFound ? Result<bool>::Success(false)
+                                                    : Result<bool>::Failure(entry.Error());
+    }
+
+    // 같은 id가 둘인 항목은 고를 수 없다(AssetChoices와 같다).
+    if (entry.Value()->duplicateId) {
+        return Result<bool>::Success(false);
+    }
+
+    const FieldEditorMeta* meta = node.field != nullptr ? node.field->editor : nullptr;
+    AssetTypeGate gate(Registry().Types(), meta, expected.Value(), allocator_);
+    return gate.Accepts(entry.Value()->type);
+}
+
+Result<void> InspectorSource::AssetDisplayName(uint64 key, AssetId asset,
+                                               String& out) const noexcept {
+    auto found = AssetNode(key);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    auto entry = assets_.assets->Service().Index().FindById(asset);
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    return out.TryAppend(AssetLeafName(entry.Value()->path.View()));
+}
+
+Result<void> InspectorSource::AssetReference(uint64 key, String& out) const noexcept {
+    auto asset = CurrentAsset(key);
+    if (!asset) {
+        return Result<void>::Failure(asset.Error());
+    }
+
+    auto entry = assets_.assets->Service().Index().FindById(asset.Value());
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    // 도구 이름은 형 schema의 toolName, 없으면 name이다(Asset Browser Copy Reference와 같다).
+    auto lease = Registry().Types().Acquire(entry.Value()->type);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const auto& schema = lease.Value().Schema();
+    const Span<const char> name = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+    return FormatAssetReference(StringView(name.Data(), name.Size()), entry.Value()->path.View(),
+                                out);
+}
+
+Result<AssetId> InspectorSource::ParseAsset(uint64 key, StringView text) const noexcept {
+    auto found = AssetNode(key);
+    if (!found) {
+        return Result<AssetId>::Failure(found.Error());
+    }
+
+    auto parts = ParseAssetReference(text);
+    if (!parts) {
+        return Result<AssetId>::Failure(parts.Error());
+    }
+
+    // 도구 이름은 보지 않는다 — 맞음은 색인의 대표 타입으로 본다(UE Paste도 에셋 클래스로 본다).
+    auto path = ParseLogicalPath(allocator_, parts.Value().path, nullptr);
+    if (!path) {
+        return Result<AssetId>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto entry = assets_.assets->Service().Index().FindByPath(path.Value());
+    if (!entry) {
+        return Result<AssetId>::Failure(entry.Error());
+    }
+
+    const AssetId asset = entry.Value()->id;
+    auto accepted = AcceptsAsset(key, asset);
+    if (!accepted) {
+        return Result<AssetId>::Failure(accepted.Error());
+    }
+
+    if (!accepted.Value()) {
+        return Result<AssetId>::Failure(ErrorCode::TypeMismatch);
+    }
+
+    return Result<AssetId>::Success(asset);
+}
+
+bool InspectorSource::CanEditAsset(uint64 key) const noexcept {
+    if (assets_.kinds == nullptr) {
+        return false;
+    }
+
+    auto asset = CurrentAsset(key);
+    if (!asset) {
+        return false;
+    }
+
+    auto entry = assets_.assets->Service().Index().FindById(asset.Value());
+    return entry && assets_.kinds->CanOpen(entry.Value()->type);
+}
+
+Result<void> InspectorSource::EditAsset(uint64 key) const noexcept {
+    auto found = AssetNode(key);
+    if (!found) {
+        return Result<void>::Failure(found.Error());
+    }
+
+    if (assets_.kinds == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto asset = CurrentAsset(key);
+    if (!asset) {
+        return Result<void>::Failure(asset.Error());
+    }
+
+    auto entry = assets_.assets->Service().Index().FindById(asset.Value());
+    if (!entry) {
+        return Result<void>::Failure(entry.Error());
+    }
+
+    return assets_.kinds->Open(entry.Value()->type, asset.Value());
 }
 
 } // namespace rocks::editor

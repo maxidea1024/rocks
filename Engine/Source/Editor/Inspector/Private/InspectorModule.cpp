@@ -232,7 +232,9 @@ private:
         auto panel = SharedPtr<InspectorPanel>::TryMake(
             context.allocator, context.allocator, *context.levels, context.shaper, platform,
             editors_, layouts_,
-            InspectorAssetContext{.assets = context.assets, .browsing = context.assetBrowsing},
+            InspectorAssetContext{.assets = context.assets,
+                                  .browsing = context.assetBrowsing,
+                                  .kinds = context.kinds},
             InspectorTabs[tab].id, viewStates_[tab], preferences_);
         if (!panel) {
             return Result<SharedPtr<ui::Element>>::Failure(panel.Error());
@@ -280,7 +282,8 @@ private:
             return Result<AssetDetailsContent>::Failure(ready.Error());
         }
 
-        made->SetAssetContext({.assets = args.assets, .browsing = args.browsing});
+        made->SetAssetContext(
+            {.assets = args.assets, .browsing = args.browsing, .kinds = args.kinds});
         const ObjectHandle objects[] = {args.object};
         if (auto shown = made->SetTargets(
                 {.document = args.document, .commands = args.commands, .objects = objects});

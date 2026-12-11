@@ -52,10 +52,13 @@
 #include <ToolElements/Drawers/DrawerBar.h>
 #include <ToolElements/Drawers/DrawerOverlay.h>
 #include <ToolElements/Menus/MenuBar.h>
+#include <ToolElements/PropertyGrid/PropertyGrid.h>
 #include <ToolElements/ToolBars/ToolBar.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Controls/CheckBox.h>
+#include <UiFramework/Controls/ComboBox.h>
+#include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Lists/TreeView.h>
 #include <UiFramework/Notifications/NotificationItem.h>
@@ -119,6 +122,10 @@ constexpr usize ToolBarSelfTestBlockCount = 4;
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
+// 에셋 칸 메뉴 캡처다(33.13절 5 ST8d5c). 검색어는 머티리얼의 Preview Mesh 묶음 아래 에셋 칸을
+// 남긴다.
+constexpr StringView AssetFieldMenuFileName = "AssetFieldMenu.ppm";
+constexpr StringView AssetFieldMenuSearch = "Asset";
 // 복구 창 보기 시험 행이다(32장 세부 6 — 원래 파일이 있는 레벨 하나와 새 에셋 하나).
 constexpr StringView AutosaveRestoreSelfTestLevel = "/Game/Maps/SelfTestMap";
 constexpr StringView AutosaveRestoreSelfTestAsset = "/Game/Props/SelfTestCrate";
@@ -1311,6 +1318,63 @@ void CheckSettings(Allocator& allocator, config::ConfigContext* settings, bool s
            "the trace preset setting comes from the engine or the opened project");
 }
 
+// root부터 전위로 훑어 T이고 accept가 받는 첫 요소다(없으면 null).
+template <typename T>
+T* FindSelfTestElement(ui::Element& root, const auto& accept) noexcept {
+    if (T* found = ui::ElementCast<T>(&root); found != nullptr && accept(*found)) {
+        return found;
+    }
+
+    for (usize index = 0; index < root.ChildCount(); ++index) {
+        ui::Element* child = root.ChildAt(index);
+        if (T* found = child != nullptr ? FindSelfTestElement<T>(*child, accept) : nullptr) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// 에셋 칸 메뉴 검사다(33.13절 5 ST8d5c). 에셋 창 속성 표를 검색어로 거르고 펼쳐 에셋 칸(목록 상자가
+// 아닌 ComboButton)을 찾고, 메뉴를 열어 Current Asset·Browse 구역이 그려졌는지 보고
+// AssetFieldMenu.ppm에 쓴 뒤 닫는다.
+void CheckAssetFieldMenu(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& window,
+                         ui::Element& details, const auto& expect) noexcept {
+    auto* grid =
+        FindSelfTestElement<ui::PropertyGrid>(details, [](ui::PropertyGrid&) { return true; });
+    const bool filtered = grid != nullptr && grid->SetSearchText(AssetFieldMenuSearch).IsOk() &&
+                          grid->ExpandAll().IsOk() && DrawShellFrames(windows);
+    expect(filtered, "the asset window property grid filters to the asset field");
+    auto* combo = filtered ? FindSelfTestElement<ui::ComboButton>(
+                                 details,
+                                 [](ui::ComboButton& candidate) {
+                                     return ui::ElementCast<ui::ComboBox>(&candidate) == nullptr;
+                                 })
+                           : nullptr;
+    expect(combo != nullptr, "the asset window shows an asset field menu");
+    if (combo == nullptr) {
+        return;
+    }
+
+    const bool opened = combo->Open().IsOk() && DrawShellFrames(windows) && combo->IsOpen();
+    ui::Element* menu = opened ? combo->MenuContent() : nullptr;
+    expect(menu != nullptr, "the asset field menu opens");
+    ShellImage image(allocator);
+    if (menu != nullptr && Capture(windows, window, image)) {
+        auto bounds = menu->GetGeometry().WindowBounds();
+        const PixelRect rect =
+            bounds ? ToPixelRect(bounds.Value(), image.width, image.height) : PixelRect{};
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the asset field menu is drawn");
+        expect(WriteCapture(allocator, image, AssetFieldMenuFileName),
+               "the asset field menu capture is written");
+    } else {
+        expect(false, "the asset field menu is captured");
+    }
+
+    combo->Close();
+    expect(!combo->IsOpen() && DrawShellFrames(windows), "the asset field menu closes");
+}
+
 // 일반 에셋 창 검사다(33장 33.10절 6 ST8d2b). 엔진 머티리얼(종류는 있고 여는 함수 없음)을 종류
 // 등록부로 열면 대체 여는 쪽이 에셋 창을 연다. 주 창을 막지 않는 별도 창이고 제목은 에셋 이름이며,
 // 다시 열면 같은 창이다. 내용(Inspector)이 그려졌는지 보고 캡처를 AssetProperties.ppm에 쓴다. 창을
@@ -1368,6 +1432,8 @@ void CheckAssetWindows(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     } else {
         expect(false, "the asset window is captured");
     }
+
+    CheckAssetFieldMenu(allocator, windows, *window, *details, expect);
 
     // 닫으면 다음 Step에 창이 빠지고 문서가 닫힌다. 패키지는 열린 채다(UE 에셋 편집기).
     expect(assetWindows->Close(entry.id).IsOk() && DrawShellFrames(windows),
