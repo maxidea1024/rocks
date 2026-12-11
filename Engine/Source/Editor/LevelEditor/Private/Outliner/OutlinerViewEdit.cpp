@@ -20,6 +20,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 // Outliner 본체의 편집 부분이다(Docs/Design/RocksStrata/24-LevelOutliner.ko.md 24.5절 세부 11):
 // 선택 동기, 이름 바꾸기·지우기, 문맥 메뉴(Undo·Redo), 키·오른쪽 버튼.
@@ -32,9 +33,9 @@ constexpr TextLiteral EmptyNameText = Loc("Outliner.Rename.Empty", "The name can
 constexpr TextLiteral LongNameText = Loc("Outliner.Rename.TooLong", "The name is too long");
 
 // 문맥 메뉴 기록 글이다(셸 Edit 메뉴와 같다 — Rename·Delete 글은 명령 정의가 낸다).
-constexpr TextLiteral UndoText = Loc("Outliner.Menu.Undo", "Undo");
+constexpr TextLiteral UndoText = ui::CommonText::Undo;
 constexpr TextLiteral UndoTitleText = Loc("Outliner.Menu.UndoTitle", "Undo {Title}");
-constexpr TextLiteral RedoText = Loc("Outliner.Menu.Redo", "Redo");
+constexpr TextLiteral RedoText = ui::CommonText::Redo;
 constexpr TextLiteral RedoTitleText = Loc("Outliner.Menu.RedoTitle", "Redo {Title}");
 
 // 기록부 다음 제목이 있으면 "Undo <제목>", 없으면 "Undo"다(셸 메뉴와 같다).

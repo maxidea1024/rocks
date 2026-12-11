@@ -2,6 +2,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <Localization/Loc.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/PaintList.h>
@@ -50,10 +51,9 @@ constexpr TextLiteral CreateThemeLabel =
     Loc("ToolElements.ColorThemeBar.CreateTheme", "Create New Theme");
 constexpr TextLiteral EditThemeHeading =
     Loc("ToolElements.ColorThemeBar.EditTheme", "Edit Current Theme");
-constexpr TextLiteral ThemeRenameLabel = Loc("ToolElements.ColorThemeBar.Rename", "Rename");
-constexpr TextLiteral ThemeDuplicateLabel =
-    Loc("ToolElements.ColorThemeBar.Duplicate", "Duplicate");
-constexpr TextLiteral ThemeDeleteLabel = Loc("ToolElements.ColorThemeBar.Delete", "Delete");
+constexpr TextLiteral ThemeRenameLabel = ui::CommonText::Rename;
+constexpr TextLiteral ThemeDuplicateLabel = ui::CommonText::Duplicate;
+constexpr TextLiteral ThemeDeleteLabel = ui::CommonText::Delete;
 constexpr TextLiteral ThemeSetLabelLabel =
     Loc("ToolElements.ColorThemeBar.SetLabel", "Set Label...");
 constexpr TextLiteral ThemeMoveToFrontLabel =

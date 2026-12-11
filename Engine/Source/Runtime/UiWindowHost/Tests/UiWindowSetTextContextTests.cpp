@@ -9,6 +9,7 @@
 #include <UiCore/Rendering/NullUiRenderer.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Window/WindowTitleBar.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -208,8 +209,8 @@ Text Greeting() noexcept {
 }
 
 TextContextSnapshot GermanContext() noexcept {
-    // 창 닫기 단추 툴팁 문구의 id·revision이다(같은 키·원문의 Loc은 같은 문구다).
-    const Text close = Loc("UiFramework.WindowTitleBar.Close", "Close");
+    // 창 닫기 단추 툴팁 문구(공용 Close)의 id·revision이다.
+    const Text close = CommonText::Close;
     TextPersistentView closeView;
     if (!close.TryGetPersistentForm(closeView)) {
         platform::Fatal("The test close tool tip text could not be read");

@@ -23,6 +23,7 @@
 #include <Object/ConstructionContext.h>
 #include <Platform/Fatal.h>
 #include <Platform/Memory.h>
+#include <ScriptRuntime/ScriptClock.generated.h>
 #include <ScriptRuntime/ScriptHost.h>
 #include <ScriptRuntime/ScriptRuntime.h>
 #include <SparksVm/Vm.h>
@@ -150,6 +151,14 @@ bool SplitMapType(StringView inner, StringView& key, StringView& value) noexcept
 
     return false;
 }
+
+// 언어 enum `Clock`의 표기다(엔진 값 형식은 ScriptClock — 23장 27.5절 g3-D1).
+constexpr StringView ClockTypeName = "Clock";
+constexpr StringView ClockOptionalName = "Clock?";
+
+// ScriptClock이 등록되지 않은 registry의 `Clock` 필드·멤버·원소 거부 사유다(27.5절 g3-D2).
+constexpr const char* UnregisteredScriptClock =
+    "the script clock enum rocks::ScriptClock is not registered (RegisterScriptRuntimeTypes)";
 
 // 등록되지 않은 Sparks enum을 가리키는 필드의 거부 사유다(12절 EI2f8e2 — 선언 모듈이 등록한다).
 constexpr const char* UnregisteredSparksEnum =
@@ -3758,9 +3767,27 @@ struct ScriptClassOps {
             return Refuse(ErrorCode::NotFound, UnregisteredSparksStruct);
         }
 
+        // 언어 enum `Clock`(대상 0 — 컴파일러는 엔진 타입을 모른다)의 대상을 엔진 enum
+        // ScriptClock으로 바꾼다(23장 27.5절 g3-D2). 등록되지 않았으면 원인과 함께 거부한다.
+        Result<void> ClockTarget(StringView inner, TypeId& target) const noexcept {
+            if (inner != ClockTypeName || target != TypeId{}) {
+                return Result<void>::Success();
+            }
+
+            if (!types.AcquireValueType(TypeIdOf<ScriptClock>(), TypeKind::Enum)) {
+                return Refuse(ErrorCode::NotFound, UnregisteredScriptClock);
+            }
+
+            target = TypeIdOf<ScriptClock>();
+            return Result<void>::Success();
+        }
+
         // Set 원소·Map 키(12절 EI2f8d2a·f8d2b3 — SL 키 규칙 중 엔진 키로 받는 것)의 형식이다.
         Result<void> Key(StringView inner, TypeId target, ValueType& out) const noexcept {
             const ValueKind scalar = ScalarKindOf(inner);
+            if (auto clock = ClockTarget(inner, target); !clock) {
+                return clock;
+            }
             if (scalar == ValueKind::Float32 || scalar == ValueKind::Float64) {
                 return Refuse(ErrorCode::Unsupported,
                               "floats have no defined equality as set elements or map keys");
@@ -3826,7 +3853,7 @@ struct ScriptClassOps {
             }
 
             return Refuse(ErrorCode::Unsupported,
-                          "Row, InputAction and Clock set elements and map keys arrive in EI5");
+                          "Row and InputAction set elements and map keys arrive in EI5");
         }
 
         // 배열 원소·Map 값(12절 EI2f8d1·f8d2b3)의 형식이다(엔진 struct면 structLayout·structLease도
@@ -3834,6 +3861,9 @@ struct ScriptClassOps {
         Result<void> Element(StringView inner, TypeId target, ValueType& out, usize& structLayout,
                              TypeLease& structLease) const noexcept {
             const script_math::MathMirror* mirror = MathFieldMirror(inner);
+            if (auto clock = ClockTarget(inner, target); !clock) {
+                return clock;
+            }
             if (inner.StartsWith("Array<") || inner.StartsWith("Set<") ||
                 inner.StartsWith("Map<")) {
                 return Refuse(ErrorCode::Unsupported,
@@ -4710,16 +4740,16 @@ struct ScriptClassOps {
             const bool textMember =
                 (text == "Text" || text == "Text?") && field.bank == BufBank && field.slots == 1;
 
-            // 대상 TypeId가 없는 언어 타입(Name·Row·InputAction·Clock)은 아직 엔진 대응이 없다
-            // (클래스 단일 필드와 같은 사유 — 대상 발급 대기와 가른다).
+            // 대상 TypeId가 없는 언어 타입(Row·InputAction)은 아직 엔진 대응이 없다(클래스 단일
+            // 필드와 같은 사유 — 대상 발급 대기와 가른다). `Clock`은 ScriptClock이다(27.5절).
             if (tagMember == ScriptTagField::None && !textMember && !array && !set && !map &&
                 field.targetId.IsZero() && !reference && ScalarKindOf(bare) == ValueKind::Opaque &&
-                bare != "string" && MathFieldMirror(bare) == nullptr &&
+                bare != "string" && bare != ClockTypeName && MathFieldMirror(bare) == nullptr &&
                 !IsModuleType(bytecode, bare, sparks::BytecodeTypeKind::Enum) &&
                 !IsModuleType(bytecode, bare, sparks::BytecodeTypeKind::Struct)) {
                 static_cast<void>(classify.Refuse(ErrorCode::Unsupported,
                                                   "the member type has no engine value mapping "
-                                                  "yet (Name, Row, InputAction and Clock: EI5)"));
+                                                  "yet (Row and InputAction: EI5)"));
                 return skip(ErrorCode::Unsupported);
             }
 
@@ -5338,11 +5368,16 @@ struct ScriptClassOps {
                 }
 
                 value = ValueType{ValueKind::Struct, tagType};
-            } else if (field.bank == ScalarBank && !field.targetId.IsZero() &&
-                       (field.slots == 1 || optionalShape)) {
+            } else if (field.bank == ScalarBank && (field.slots == 1 || optionalShape) &&
+                       (!field.targetId.IsZero() || type == ClockTypeName ||
+                        type == ClockOptionalName)) {
                 const StringView bare =
                     optionalShape ? StringView(type.Data(), type.ByteCount() - 1) : type;
-                const TypeId target = GuidOf(field.targetId);
+                TypeId target = GuidOf(field.targetId);
+                if (auto clock = classify.ClockTarget(bare, target); !clock) {
+                    return clock;
+                }
+
                 if (ScalarKindOf(bare) != ValueKind::Opaque) {
                     return refuse(ErrorCode::InvalidArgument,
                                   "a number field carries a target TypeId");
@@ -5570,8 +5605,8 @@ struct ScriptClassOps {
                 }
 
                 return refuse(ErrorCode::Unsupported,
-                              "a field type has no engine value mapping yet (Name, Row, "
-                              "InputAction, Clock and non-optional Soft: EI5)");
+                              "a field type has no engine value mapping yet (Row, InputAction "
+                              "and non-optional Soft: EI5)");
             }
 
             auto fieldMade = UniquePtr<ScriptFieldRecord>::TryMake(*runtime.allocator_);

@@ -1,0 +1,184 @@
+#include "SettingsEditorLog.h"
+#include "SettingsPanel.h"
+#include "SettingsSession.h"
+#include "SettingsTarget.h"
+#include "SettingsView.h"
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Text/Json.h>
+#include <EditorFramework/Menus/MenuOutlineItem.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <EditorFramework/Shell/ShellMenuNames.h>
+#include <Inspector/FieldHandle.h>
+#include <Inspector/InspectorView.h>
+#include <UiFramework/Controls/Button.h>
+
+// 설정 패널 self-test다(Docs/Design/RocksStrata 31장 세부 15). 셸이 패널을 열어 부르고 닫는다.
+// Edit › Configuration에 패널 항목이 있는지, Project Settings Physics 절·Editor Preferences
+// Inspector 절 행 값이 config 값과 같은지, 쓸 층이 없으면 읽기 전용으로 보이는지 본다. 패널마다
+// 캡처를 남긴다.
+namespace rocks::editor {
+
+namespace {
+
+// Project Settings에서 볼 절·행이다(Physics 기본 중력 — 대리 객체의 FlattenStruct 멤버는 자기
+// 범주에 선다).
+constexpr StringView SelfTestPhysicsBranch = "Engine";
+constexpr StringView SelfTestPhysicsSection = "Physics";
+constexpr StringView SelfTestGravityField = "defaultGravityZ";
+constexpr StringView SelfTestGravityRow = "SettingsSectionObject/Constants/value/defaultGravityZ";
+// Editor Preferences에서 볼 절·행이다(Inspector 배율 잠금 — UserConfig bool).
+constexpr StringView SelfTestInspectorBranch = "Editor";
+constexpr StringView SelfTestInspectorSection = "Inspector";
+constexpr StringView SelfTestScaleRatioField = "preserveScaleRatio";
+constexpr StringView SelfTestScaleRatioRow =
+    "SettingsSectionObject/Transform/value/preserveScaleRatio";
+// 캡처 파일 이름이다.
+constexpr StringView ProjectSettingsCaptureFileName = "ProjectSettings.ppm";
+constexpr StringView EditorPreferencesCaptureFileName = "EditorPreferences.ppm";
+
+// 카탈로그에서 branch.section 절의 형식이다(없으면 빈 TypeId).
+TypeId FindSelfTestSection(const SettingsCatalog& catalog, StringView branch,
+                           StringView section) noexcept {
+    for (const SettingsCatalogSection& entry : catalog.Sections()) {
+        if (entry.branch == branch && entry.section == section) {
+            return entry.type;
+        }
+    }
+
+    return TypeId{};
+}
+
+// Edit 메뉴의 Configuration 묶음에 id 항목이 있는지다(목록을 못 얻으면 거짓).
+bool HasConfigurationEntry(Allocator& allocator, MenuRegistry& menus, StringView id) noexcept {
+    Array<MenuOutlineItem> outline(allocator);
+    if (!menus.Outline(ShellEditMenuName, outline)) {
+        return false;
+    }
+
+    bool inSection = false;
+    for (const MenuOutlineItem& item : outline) {
+        if (item.kind == MenuOutlineKind::Section) {
+            inSection = item.name == ShellEditConfigurationSection;
+        } else if (inSection && item.name == id) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+// 실패한 검사를 Error로 남기는 기록이다.
+struct SelfCheckLog {
+    bool passed = true;
+
+    bool Expect(bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogSettingsEditor, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+
+        return condition;
+    }
+};
+
+} // namespace
+
+bool SettingsPanel::SelfCheck(const PanelSelfCheckContext& context, MenuRegistry& menus) noexcept {
+    SelfCheckLog log;
+    log.Expect(HasConfigurationEntry(allocator_, menus, panelId_),
+               "the Edit menu Configuration section has the settings panel entry");
+    if (!log.Expect(initialized_ && session_ != nullptr && view_,
+                    "the settings panel holds the settings session and its view")) {
+        return false;
+    }
+
+    const bool checked = container_ == SettingsContainer::ProjectSettings
+                             ? CheckProjectSettings(context)
+                             : CheckEditorPreferences(context);
+    return checked && log.passed;
+}
+
+bool SettingsPanel::CheckProjectSettings(const PanelSelfCheckContext& context) noexcept {
+    SelfCheckLog log;
+    const TypeId physics =
+        FindSelfTestSection(session_->Catalog(), SelfTestPhysicsBranch, SelfTestPhysicsSection);
+    FieldValue shown(allocator_);
+    JsonDocument config(allocator_);
+    if (CheckShownSection(physics, SelfTestGravityRow, shown, config)) {
+        auto configured = config.Root().Find(SelfTestGravityField).TryGetDouble();
+        log.Expect(configured && static_cast<float>(configured.Value()) == shown.float32,
+                   "the Physics default gravity row shows the config value");
+    } else {
+        log.passed = false;
+    }
+
+    if (context.capture.IsBound()) {
+        log.Expect(context.capture.Execute(ProjectSettingsCaptureFileName),
+                   "the Project Settings panel is captured");
+    }
+
+    return log.passed;
+}
+
+bool SettingsPanel::CheckEditorPreferences(const PanelSelfCheckContext& context) noexcept {
+    SelfCheckLog log;
+    const TypeId inspector =
+        FindSelfTestSection(session_->Catalog(), SelfTestInspectorBranch, SelfTestInspectorSection);
+    FieldValue shown(allocator_);
+    JsonDocument config(allocator_);
+    if (CheckShownSection(inspector, SelfTestScaleRatioRow, shown, config)) {
+        const JsonValue configured = config.Root().Find(SelfTestScaleRatioField);
+        log.Expect(configured.IsBool() && configured.GetBool() == shown.boolean,
+                   "the Inspector scale ratio row shows the config value");
+    } else {
+        log.passed = false;
+    }
+
+    if (context.capture.IsBound()) {
+        log.Expect(context.capture.Execute(EditorPreferencesCaptureFileName),
+                   "the Editor Preferences panel is captured");
+    }
+
+    return log.passed;
+}
+
+bool SettingsPanel::CheckShownSection(TypeId type, StringView row, FieldValue& shown,
+                                      JsonDocument& config) noexcept {
+    SelfCheckLog log;
+    if (!log.Expect(type != TypeId{} && view_->Select(type).IsOk() && view_->SelectedType() == type,
+                    "the settings panel selects its self-test section")) {
+        return false;
+    }
+
+    InspectorView* inspector = view_->Inspector();
+    if (!log.Expect(inspector != nullptr && inspector->IsShowingGrid(),
+                    "the settings panel shows the section rows")) {
+        return false;
+    }
+
+    inspector->FlushPending();
+    const FieldHandle handle = inspector->FindField(row);
+    const bool read = log.Expect(handle.IsValid() && handle.Read(shown).IsOk(),
+                                 "the settings self-test row reads its value") &&
+                      log.Expect(session_->ExportConfigValue(type, config).IsOk(),
+                                 "the settings section config value is exported");
+
+    // 쓸 수 있는 층이 없으면(사람 없는 실행은 Sealed라 사용자 층이 없고, 설정은 self-test
+    // 프로젝트를 열기 전에 시작한다 — STD36) 읽기 전용 안내를 보이고 행·Reset이 꺼진다.
+    // 쓰기·Reset 흐름은 EditorTests(SettingsSession_*·SettingsView_*)가 본다.
+    const bool writable = session_->Target().CanWrite(container_);
+    log.Expect(view_->IsEditable() == writable,
+               "the settings section is editable only with a writable layer");
+    if (!writable) {
+        log.Expect(!view_->Notice().IsEmpty() && view_->SaveLine().IsEmpty() &&
+                       view_->ResetButton() != nullptr && !view_->ResetButton()->IsEnabled() &&
+                       (!handle.IsValid() || !handle.IsEditable()),
+                   "the read-only settings section shows its notice and disables editing");
+    }
+
+    return read && log.passed;
+}
+
+} // namespace rocks::editor
