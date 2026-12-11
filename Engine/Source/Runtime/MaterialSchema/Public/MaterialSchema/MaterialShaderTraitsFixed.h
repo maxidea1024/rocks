@@ -85,6 +85,8 @@ struct MaterialShaderTraitsFixed {
     uint8 decalWrites = 0;
     DecalResponse decalResponse = DecalResponse::None;
     bool clearCoatBottomNormal = false;
+    uint32 usedSceneTextures = 0;
+    bool usesDBufferLookup = false;
 };
 
 } // namespace rocks::material

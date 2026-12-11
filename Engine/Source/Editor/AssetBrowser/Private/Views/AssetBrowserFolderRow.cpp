@@ -1,7 +1,7 @@
 #include "AssetBrowserFolderRow.h"
 
 #include "../AssetBrowserLog.h"
-#include "../Model/AssetTypeIcons.h"
+#include "../Model/AssetBrowserIcons.h"
 #include "AssetBrowserView.h"
 
 #include <Core/Diagnostics/Log.h>
