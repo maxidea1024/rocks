@@ -243,8 +243,8 @@ SkeletalMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const no
     for (usize slot = 0; slot < mesh->materialSlotCount; ++slot) {
         const BodyMaterial* overridden = OverrideSlotBodyMaterial(slot);
         const BodyMaterial value = overridden != nullptr ? *overridden
-                                   : slot < mesh->perPolySlotMaterials.Size()
-                                       ? mesh->perPolySlotMaterials[slot]
+                                   : slot < mesh->slotBodyMaterials.Size()
+                                       ? mesh->slotBodyMaterials[slot]
                                        : BodyMaterial{};
         // 용량을 앞에서 잡았으므로 실패하지 않는다.
         (void)out.TryPushBack(value);
@@ -254,18 +254,16 @@ SkeletalMeshComponent::BuildTriangleMaterials(Array<BodyMaterial>& out) const no
 }
 
 BodyMaterial SkeletalMeshComponent::FallbackBodyMaterial() const noexcept {
-    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
-    if (!EnablesPerPolyCollision() || mesh == nullptr || !mesh->perPolyCollision) {
-        return SkinnedMeshComponent::FallbackBodyMaterial();
-    }
-
-    // 슬롯 0이다(UE GetSimplePhysicalMaterial — 메시 BodySetup 재질이 없어 GetMaterial(0), override
-    // 머티리얼이 먼저).
+    // 모드와 상관없이 슬롯 0이다(UE GetSimplePhysicalMaterial의 GetPhysicsMaterialBase —
+    // GetMaterial(0), override 머티리얼이 먼저 — 9.9.12절 PH9e13a). 뼈 body는 body 재질이 없을 때,
+    // per-poly body는 늘 쓴다(메시 BodySetup 재질이 없다).
     if (const BodyMaterial* overridden = OverrideSlotBodyMaterial(0)) {
         return *overridden;
     }
 
-    return mesh->perPolySlotMaterials.IsEmpty() ? BodyMaterial{} : mesh->perPolySlotMaterials[0];
+    const SkinnedMeshShared* mesh = LoadedSkinnedMesh();
+    return mesh == nullptr || mesh->slotBodyMaterials.IsEmpty() ? BodyMaterial{}
+                                                                : mesh->slotBodyMaterials[0];
 }
 
 bool SkeletalMeshComponent::AllowsWeldToParent() noexcept {

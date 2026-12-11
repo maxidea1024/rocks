@@ -827,6 +827,7 @@ void PrimitiveComponent::RefreshBodyContactMaterial() noexcept {
     }
 
     bodyMaterial_ = effective;
+    OnBodyContactMaterialRefreshed();
     const PhysicsBodyHandle body = PhysicsBody();
     if (body.IsNull() || !HasWorld()) {
         return;

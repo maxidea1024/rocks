@@ -88,13 +88,14 @@ bool SkeletalMeshComponent::WantsSystemState(SystemStateKind kind) const noexcep
     }
 
     // UE ShouldCreatePhysicsState·InitArticulated 조건(9.5절 1): 장면, physics asset·메시 사본,
-    // follower 아님(follower에는 body가 없다), override 재질 대기 아님, 충돌 켬. per-poly 모드는
-    // physics asset과 원천 유무를 보지 않는다(9.9.1절 PH9e2b2 — 원천이 없으면 만들기가 Warning 뒤
-    // body 없이 둔다). 충돌 켬은 alwaysCreatePhysicsState면 NoCollision도 받는다(9.9.10절).
+    // follower 아님(follower에는 body가 없다), override 재질 대기 아님, override 머티리얼 물리
+    // 재질 대기 아님(9.9.12절 — 정적 메시와 같다), 충돌 켬. per-poly 모드는 physics asset과 원천
+    // 유무를 보지 않는다(9.9.1절 PH9e2b2 — 원천이 없으면 만들기가 Warning 뒤 body 없이 둔다). 충돌
+    // 켬은 alwaysCreatePhysicsState면 NoCollision도 받는다(9.9.10절).
     const bool needsPhysicsAsset = !EnablesPerPolyCollision();
     if (!HasWorld() || GetWorld().GetPhysicsScene() == nullptr ||
         (needsPhysicsAsset && GetPhysicsAsset() == nullptr) || LoadedSkinnedMesh() == nullptr ||
-        !LeaderPoseComponent().IsNull() || IsWaitingForBodyMaterial()) {
+        !LeaderPoseComponent().IsNull() || IsWaitingForBodyMaterial() || AreMaterialsSettling()) {
         return false;
     }
 
@@ -160,10 +161,10 @@ Result<void> SkeletalMeshComponent::ReserveArticulated(usize bodies, usize const
         bodies_.TryReserve(bodies) && bodyBones_.TryReserve(bodies) &&
         bodyWeights_.TryReserve(bodies) && bodySimulating_.TryReserve(bodies) &&
         bodyScales_.TryReserve(bodies) && bodyInstanceSettings_.TryReserve(bodies) &&
-        constraints_.TryReserve(constraints) && constraintValues_.TryReserve(constraints) &&
-        boneBodies_.TryReserve(bones) && animationPose_.TryReserve(bones) &&
-        blendLocal_.TryReserve(bones) && blendWorld_.TryReserve(bones) &&
-        blendWorldReady_.TryReserve(bones);
+        bodySceneMaterials_.TryReserve(bodies) && constraints_.TryReserve(constraints) &&
+        constraintValues_.TryReserve(constraints) && boneBodies_.TryReserve(bones) &&
+        animationPose_.TryReserve(bones) && blendLocal_.TryReserve(bones) &&
+        blendWorld_.TryReserve(bones) && blendWorldReady_.TryReserve(bones);
     return reserved ? Result<void>::Success() : Result<void>::Failure(ErrorCode::OutOfMemory);
 }
 
@@ -203,7 +204,6 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
     const bool movable = Mobility() == ComponentMobility::Movable;
     auto ownerState = GetWorld().GetActorState(GetOwner());
     const bool ownerPlaying = ownerState && ownerState.Value() == ActorState::Playing;
-    const bool hasOverrideMaterial = HasOverrideBodyMaterial();
     // UE p.RagdollPhysics(9.9.9절): 거짓이면 루트 body만 장면 body로 만든다. 생성마다 한 번 읽는다.
     const bool ragdollEnabled = ragdoll_settings::RagdollEnabledVar.Get();
     usize deferredConvexes = 0;
@@ -224,6 +224,7 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             bone >= 0 && body.physicsType == BodyPhysicsType::Simulated && simulate ? 1.0f : 0.0f;
         PhysicsBodyHandle handle;
         Vec3d scale = Vec3d::One();
+        BodyMaterial sceneMaterial;
         // 실행 값 칸이다(용량을 잡아 두었으므로 넣기는 실패하지 않는다). UE처럼 뼈가 있는 body는
         // 형상이 없어도 에셋 값에 컴포넌트 값을 겹친다(UE InstantiatePhysicsAssetBodies_Internal —
         // body instance는 있고 장면 body만 없다). 뼈가 없는 body는 기본값이다.
@@ -259,7 +260,8 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
             desc.collision = BodyCollision(resolved.Value(), body.collisionResponse);
             desc.settings = &settings;
             desc.startAwake = settings.startAwake || ownerPlaying;
-            desc.material = hasOverrideMaterial ? GetBodyMaterial() : body.material;
+            sceneMaterial = ArticulatedBodyMaterial(body);
+            desc.material = sceneMaterial;
             desc.bodyIndex = static_cast<int32>(index);
             desc.boneName = body.boneName;
             desc.multiBodyOverlap = MultiBodyOverlap();
@@ -284,6 +286,7 @@ Result<void> SkeletalMeshComponent::CreateArticulated(PhysicsScene& scene,
         (void)bodyWeights_.TryPushBack(weight);
         (void)bodySimulating_.TryPushBack(simulate);
         (void)bodyScales_.TryPushBack(scale);
+        (void)bodySceneMaterials_.TryPushBack(handle.IsNull() ? BodyMaterial{} : sceneMaterial);
     }
 
     // 건너뛴 볼록 형상은 생성마다 한 번 알린다(body마다 내면 캐릭터가 많을 때 로그가 넘친다).
@@ -404,6 +407,7 @@ void SkeletalMeshComponent::DestroyArticulated() noexcept {
     bodySimulating_.Clear();
     bodyScales_.Clear();
     bodyInstanceSettings_.Clear();
+    bodySceneMaterials_.Clear();
     boneBodies_.Clear();
     rootBody_ = NoPhysicsBody;
     transformToRoot_ = Transform::Identity();
@@ -530,21 +534,62 @@ void SkeletalMeshComponent::PushBodyCollision() noexcept {
     }
 }
 
+BodyMaterial
+SkeletalMeshComponent::ArticulatedBodyMaterial(const PhysicsAssetBodyShared& body) const noexcept {
+    if (HasOverrideBodyMaterial()) {
+        return GetBodyMaterial();
+    }
+
+    // body 재질이 없거나 못 썼으면(source null) 슬롯 0이다(UE BodySetup PhysMaterial이 null이면
+    // GetPhysicsMaterialBase).
+    return body.material.source.IsNull() ? FallbackBodyMaterial() : body.material;
+}
+
 void SkeletalMeshComponent::OnBodyMaterialRefreshed() noexcept {
-    // UE SetPhysMaterialOverride → body마다 UpdatePhysicalMaterials(생성과 같은 우선순위 — 9.8절).
+    // UE SetPhysMaterialOverride → body마다 UpdatePhysicalMaterials(생성과 같은 우선순위
+    // — 9.9.12절).
     PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
     const PhysicsAssetShared* asset = GetPhysicsAsset();
     if (scene == nullptr || asset == nullptr) {
         return;
     }
 
-    const bool hasOverrideMaterial = HasOverrideBodyMaterial();
-    for (usize body = 0; body < bodies_.Size() && body < asset->bodies.Size(); ++body) {
+    for (usize body = 0;
+         body < bodies_.Size() && body < asset->bodies.Size() && body < bodySceneMaterials_.Size();
+         ++body) {
         if (!bodies_[body].IsNull()) {
-            scene->SetBodyMaterial(bodies_[body], Handle(),
-                                   hasOverrideMaterial ? GetBodyMaterial()
-                                                       : asset->bodies[body].material);
+            const BodyMaterial material = ArticulatedBodyMaterial(asset->bodies[body]);
+            scene->SetBodyMaterial(bodies_[body], Handle(), material);
+            bodySceneMaterials_[body] = material;
         }
+    }
+}
+
+void SkeletalMeshComponent::OnBodyContactMaterialRefreshed() noexcept {
+    // 슬롯 0을 따르는 body(override 없음·body 재질 없음)만 바뀐다. 접촉 값만 넣는다(UE
+    // UMeshComponent::SetMaterial → UpdatePhysicalMaterials — 질량을 다시 계산하지 않는다).
+    PhysicsScene* scene = HasWorld() ? GetWorld().GetPhysicsScene() : nullptr;
+    const PhysicsAssetShared* asset = GetPhysicsAsset();
+    if (scene == nullptr || asset == nullptr) {
+        return;
+    }
+
+    for (usize body = 0;
+         body < bodies_.Size() && body < asset->bodies.Size() && body < bodySceneMaterials_.Size();
+         ++body) {
+        if (bodies_[body].IsNull()) {
+            continue;
+        }
+
+        BodyMaterial contact = ArticulatedBodyMaterial(asset->bodies[body]);
+        contact.density = bodySceneMaterials_[body].density;
+        contact.raiseMassToPower = bodySceneMaterials_[body].raiseMassToPower;
+        if (contact == bodySceneMaterials_[body]) {
+            continue;
+        }
+
+        scene->SetBodyMaterial(bodies_[body], Handle(), contact);
+        bodySceneMaterials_[body] = contact;
     }
 }
 

@@ -196,8 +196,10 @@ inline bool ApplyPerPolyMesh(Ragdoll& rig, ObjectHandle mesh, bool withSource,
     }
 
     if (!slotMaterials.IsEmpty()) {
+        // 메시에서 읽은 슬롯 값(시험 메시 슬롯은 머티리얼이 없다)을 바꾼다.
         shared.materialSlotCount = slotMaterials.Size();
-        if (!shared.perPolySlotMaterials.TryAppend(slotMaterials).IsOk()) {
+        shared.slotBodyMaterials.Clear();
+        if (!shared.slotBodyMaterials.TryAppend(slotMaterials).IsOk()) {
             return false;
         }
     }
