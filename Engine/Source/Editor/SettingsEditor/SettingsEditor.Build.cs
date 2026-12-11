@@ -15,9 +15,10 @@ public sealed class SettingsEditor : EngineModuleRules
     // Loaded after the shell module, like the other editor feature modules (Docs/Design/RocksStrata section 6.3 step 4).
     protected override LoadingPhase LoadingPhase => LoadingPhase.PostEngineInit;
 
-    // Public: section overrides name settings struct types (MetaSchema TypeId).
-    protected override string[] PublicDependencies => ["Core", "MetaSchema"];
+    // Public: section overrides name settings struct types (MetaSchema TypeId); the proxy object is a reflected class (ObjectRuntime).
+    protected override string[] PublicDependencies => ["Core", "MetaSchema", "ObjectRuntime"];
 
-    // ModuleLoader: the module entry. Config: the settings struct list, layer writes and sources. ObjectRuntime: the type registry and display text.
-    protected override string[] PrivateDependencies => ["ModuleLoader", "Config", "ObjectRuntime"];
+    // ModuleLoader: the module entry. Config: the settings struct list, layer writes and sources. EditorBackend: the proxy edit document,
+    // its history and commands. Inspector: the defaults hook. ReflectionText: proxy and config value export for comparison.
+    protected override string[] PrivateDependencies => ["ModuleLoader", "Config", "EditorBackend", "Inspector", "ReflectionText"];
 }
