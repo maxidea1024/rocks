@@ -239,7 +239,7 @@ TEST(TextContext_ChainUsesTheFirstMatchingTranslation) {
     }
 }
 
-TEST(TextContext_ChainLookupSpendsWorkPerVisitedEntry) {
+TEST(TextContext_ChainLookupSpendsWorkPerCatalogSearch) {
     auto text = Text::Localized(GreetingId, GreetingRevision, "x");
     auto empty = CatalogSnapshot::Create("de-AT", 1, {});
     auto language = CatalogWith("de", GreetingRevision, "y");
@@ -250,7 +250,7 @@ TEST(TextContext_ChainLookupSpendsWorkPerVisitedEntry) {
     auto context = ChainOf(Span<const CatalogSnapshot>(chain, 2));
     REQUIRE(context);
 
-    // 노드 1 + catalog 항목 1(빈 앞 단계는 0) + 서식 byte 읽기 2 + 출력 1 = 5다.
+    // 노드 1 + 이진 탐색 1(빈 앞 단계는 찾지 않아 0) + 서식 byte 읽기 2 + 출력 1 = 5다.
     TextResolveLimits limits;
     limits.maxWork = 4;
     auto tight = ResolveText(text.Value(), context.Value(), limits);
@@ -260,7 +260,7 @@ TEST(TextContext_ChainLookupSpendsWorkPerVisitedEntry) {
     REQUIRE(exact);
     CHECK(exact.Value().value.View() == StringView("y"));
 
-    // 앞 단계가 다른 항목을 가지면 그 항목도 센다: 6이다.
+    // 앞 단계가 다른 항목을 가지면 그 단계의 탐색도 센다: 6이다.
     const CatalogEntry otherEntry[] = {{{9, 9}, 1, "z"}};
     auto unrelated = CatalogSnapshot::Create("de-AT", 2, Span<const CatalogEntry>(otherEntry));
     REQUIRE(unrelated);

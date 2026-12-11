@@ -78,20 +78,21 @@ struct TextNode {
     Array<TextPatternArgument> patternArguments;
 };
 
-struct CatalogOwnedEntry {
-    explicit CatalogOwnedEntry(Allocator& allocator) noexcept : translation(allocator) {
-    }
-
-    CatalogOwnedEntry(CatalogOwnedEntry&&) noexcept = default;
-    CatalogOwnedEntry& operator=(CatalogOwnedEntry&&) noexcept = default;
-    TextId id;
+// catalog 항목 하나의 revision과 번역 묶음 안 위치다(CatalogData::ids와 같은 순서).
+struct CatalogSlot {
     uint64 sourceRevision = 0;
-    String translation;
+    uint32 offset = 0;
+    uint32 length = 0;
 };
 
+static_assert(MaxCatalogBytes <= NumericLimits<uint32>::Max(),
+              "Catalog slot offsets must address every translation byte");
+
+// 불변 catalog 데이터다(Docs/Design/Localization 7.6절). ids는 GuidLess 순으로 정렬했고 중복이
+// 없다. slots[i]는 ids[i] 번역의 revision과 translations 안 byte 범위다.
 struct CatalogData {
     explicit CatalogData(Allocator& owner) noexcept
-        : allocator(&owner), culture(owner), entries(owner) {
+        : allocator(&owner), culture(owner), ids(owner), slots(owner), translations(owner) {
     }
 
     Allocator* allocator;
@@ -99,7 +100,9 @@ struct CatalogData {
     uint64 references = 1;
     String culture;
     uint64 revision = 0;
-    Array<CatalogOwnedEntry> entries;
+    Array<TextId> ids;
+    Array<CatalogSlot> slots;
+    String translations;
 };
 
 // 해석 문맥의 데이터다(TextContext.cpp). 만든 뒤 바뀌지 않는다. 원문 문맥(immortal)은 참조

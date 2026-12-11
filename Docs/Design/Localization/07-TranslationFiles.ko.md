@@ -139,14 +139,15 @@ text-sync는 결정적이다(같은 입력 → 같은 파일 byte). 개발자가
 - 출시 언어는 쿠킹 전에 `text-check --strict`를 통과해야 한다(7.9절 출시 문).
 - **어떤 문구를 넣나**: 쿠킹 대상 타깃(Game·Client·Server)의 링크 폐포에 든 모듈의 코드 문구, 그 프로젝트의 스크립트 문구, 쿠킹하는 에셋의 에셋 문구. 에디터·Developer 모듈 문구와 메타데이터는 넣지 않는다(UE의 Engine·Editor target 구분 — `Config/BaseEditor.ini` 13–17행). 에디터는 `<언어>.editor.textcat`을 따로 만든다.
 - 언어마다 이진 catalog 하나: `Localization/<언어>.textcat`.
-- 형식(판 1): 머리(표지 `RTXC`, 판, 언어, 항목 수, 내용 해시 BLAKE3) → TextId 정렬 배열과 항목마다 (sourceRevision, 번역 오프셋·길이) → UTF-8 번역 묶음 하나. 빈 번역은 넣지 않는다(원문이 보이는 것이 정상 동작이고 진단은 missing으로 센다).
+- 형식(판 1): 머리(표지 `RTXC`, 판, 언어, 항목 수, 내용 해시 BLAKE3) → TextId 정렬 배열(`GuidLess` — (high, low) 부호 없는 수치 순, 엄격 증가라 중복 없음)과 항목마다 (sourceRevision, 번역 오프셋·길이) → UTF-8 번역 묶음 하나. 읽을 때는 `Create`를 거치지 않으므로 엄격 증가·오프셋+길이 범위·UTF-8을 검사하고 어기면 CorruptData다. 빈 번역은 넣지 않는다(원문이 보이는 것이 정상 동작이고 진단은 missing으로 센다).
 - 쿠킹은 번역문마다 7.9절 항목 검사를 다시 한다. 오류가 하나라도 있으면 **쿠킹이 실패**한다(항목을 조용히 빼지 않는다).
 - 쿠킹 결과는 결정적이다(같은 입력 → 같은 byte).
-- **메모리 안 catalog**: 지금 `CatalogSnapshot`은 항목마다 `String`을 따로 만들고, 조회는 전체 선형 탐색이며(`TextResolve.cpp` `Translate`), 생성 때 중복 검사가 O(n²)이고, 하드 상한이 항목 4096·16 MiB다. LZ3에서 바꾼다:
-  - snapshot = TextId 정렬 배열 + (revision, 오프셋, 길이) 배열 + 번역 묶음 하나. 이진 catalog는 그대로 올리고(복사 한 번), JSON5는 읽어서 같은 꼴로 만든다.
-  - 조회는 이진 탐색, 중복 검사는 정렬 뒤 이웃 비교.
-  - 해석 작업량(`TextResolveLimits::maxWork`)에서 조회는 1이다.
-  - 한도는 이름 있는 상수 `MaxCatalogEntries` 1M, `MaxCatalogBytes` 256 MiB로 올린다(하드 상한도 같이).
+- **메모리 안 catalog**(LZ3a): 전의 `CatalogSnapshot`은 항목마다 `String`을 따로 만들고, 조회는 전체 선형 탐색이며, 생성 때 중복 검사가 O(n²)이고, 하드 상한이 항목 4096·16 MiB였다. 지금은:
+  - snapshot = `GuidLess` 순 TextId 정렬 배열 + 같은 순서의 (sourceRevision, 오프셋, 길이) 배열 + UTF-8 번역 묶음 하나(`LocalizationInternal.h` `CatalogData`). `Create`는 입력 순서를 묻지 않고 색인을 정렬해 채운다. 이진 catalog는 그대로 올리고(복사 한 번, LZ5), JSON5는 읽어서 `Create`로 같은 꼴을 만든다(LZ3c).
+  - 조회는 이진 탐색(`TextResolve.cpp` `Translate`), 중복 검사는 정렬 뒤 이웃 비교(`AlreadyExists`).
+  - 해석 작업량(`TextResolveLimits::maxWork`)에서 사슬 단계마다 조회는 1이다(빈 catalog 단계는 0).
+  - 한도는 이름 있는 상수 `MaxCatalogEntries` 1M, `MaxCatalogBytes` 256 MiB이고 `CatalogLimits` 기본값이다. 이보다 큰 한도는 `InvalidArgument`, 입력이 한도를 넘으면 `CapacityExceeded`다. 오프셋·길이는 `uint32`다(`MaxCatalogBytes`가 4 GiB 아래라는 static_assert).
+  - 항목마다의 검사(id·revision 0, byte 한도, 번역 UTF-8)를 모두 마친 뒤 중복을 본다. 번역 UTF-8은 사전 검사와 `String::TryAppend`에서 두 번 검사한다(할당 전에 오류를 정하려고) — 256 MiB 적재가 느리면 검사 없는 내부 append를 더한다.
 - 개발 중(쿠킹 전) 에디터·Sandbox는 JSON5를 바로 읽어 catalog를 만든다(7.8절). 출시 빌드는 이진 catalog만 읽는다.
 
 ### 7.7 진행 현황
