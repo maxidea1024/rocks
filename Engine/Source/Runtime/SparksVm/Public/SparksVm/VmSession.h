@@ -194,6 +194,30 @@ private:
     uint64 serial_ = 0; // 계획 때 session의 다음 instance 생성 번호(낡은 계획 판정)
 };
 
+// trace 관찰이 받는 건너뜀 까닭이다(ScriptRuntime 16장 20.6절 g3-D1).
+enum class VmTraceSkip : uint8 {
+    BusyHandler,    // `@skipWhileBusy`로 버린 handler·물리 hook(SL 6.1절 SD11)
+    ExecutionsFull, // 동시 실행 상한으로 건너뛴 새 실행(SL 9.3절)
+    Isolated        // instance 격리(SL 8.3절 — 격리될 때 한 번)
+};
+
+// VM 실행의 trace 관찰 함수다(ScriptRuntime 16장 20.6절 g3-D1 — VM은 Core에만 의존하므로 host가
+// trace를 쓴다). 모두 noexcept이고 VM 실행 스레드에서 불린다. 관찰 안에서 VM을 다시 부르면 안 된다.
+// instance는 VM instance handle이다(없으면 0).
+struct VmTraceSink {
+    void* context = nullptr;
+    // 실행 조각(새 실행 또는 재개) 하나의 시작이다. function은 그 실행의 바닥 frame 함수다.
+    void (*segmentBegin)(void* context, uint64 instance, const VmLinkedModule& module,
+                         uint32 function) noexcept = nullptr;
+    // 조각의 끝이다. result는 조각의 결과다(호출 오류면 null).
+    void (*segmentEnd)(void* context, const VmCallResult* result) noexcept = nullptr;
+    // fault 진단 표에 기록할 때마다다(CascadeLimit 포함).
+    void (*fault)(void* context, uint64 instance, const VmFault& fault) noexcept = nullptr;
+    // 건너뛴 실행이다(module·function은 건너뛴 함수 — 격리는 null·NoBytecodeIndex).
+    void (*skipped)(void* context, uint64 instance, VmTraceSkip reason,
+                    const VmLinkedModule* module, uint32 function) noexcept = nullptr;
+};
+
 class ROCKS_SPARKSVM_API VmSession final {
 public:
     VmSession(Allocator& allocator, VmHost* host) noexcept;
@@ -728,6 +752,24 @@ public:
         return skippedWhileBusy_;
     }
 
+    // trace 관찰을 둔다(ScriptRuntime 16장 20.6절 g3-D1). VM은 trace를 직접 쓰지 않고 이 함수들을
+    // 부른다(null 함수는 그 관찰을 끈다 — 포인터 검사 하나). 실행 중에 바꾸면 다음 실행 조각부터
+    // 쓴다. 조각 끝은 그 시작을 알린 sink에만 낸다(쌍이 깨지지 않는다).
+    //
+    //   VmTraceSink sink;
+    //   sink.context = &recorder;
+    //   sink.segmentBegin = &Recorder::Began;   // 조각마다(새 실행·재개)
+    //   session.SetTraceSink(sink);
+    //   ...
+    //   session.SetTraceSink(VmTraceSink{});    // 끈다
+    void SetTraceSink(const VmTraceSink& sink) noexcept {
+        trace_ = sink;
+    }
+
+    const VmTraceSink& TraceSink() const noexcept {
+        return trace_;
+    }
+
     // instance의 필드 저장소(기반 사슬 전체 — bank별)다(시험·덤프용).
     struct FieldView {
         Span<const uint64> scalars;
@@ -1186,6 +1228,15 @@ private:
     // fault를 위치별로 기록하고, counts면 instance의 격리 창에 센다(세 번째면 격리).
     void NoteFault(uint32 instance, const VmCallResult& result, bool counts) noexcept;
     void RecordFault(const VmFault& fault, uint32 instance) noexcept;
+    // trace 관찰(g3-D1): 실행 조각의 시작·끝(VmExecution이 부른다)과 건너뜀이다.
+    void TraceSegmentBegin(const VmLinkedModule& module, uint32 function) noexcept;
+    void TraceSegmentEnd(const Result<VmCallResult>& result) noexcept;
+    void TraceSkip(uint32 instance, VmTraceSkip reason, const VmLinkedModule* module,
+                   uint32 function) noexcept;
+    VmTraceSink trace_;
+    // 시작을 알린 조각의 sink다(끝을 그 sink에 낸다 — 사이에 바뀌어도 쌍을 지킨다).
+    VmTraceSink openTrace_;
+    bool traceOpen_ = false;
     // 격리(SL 8.3절): Disable hook 없이 실행 취소 → 유지 자원 필드 → 연결·이벤트 대기 폐기. 값
     // 필드는 둔다.
     void Isolate(uint32 instance) noexcept;

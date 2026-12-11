@@ -18,6 +18,7 @@ struct ScriptEventOps;
 struct ScriptEventBlock;
 class ScriptEventLinks;
 struct ScriptSharedModule;
+class ScriptTraceRecorder;
 } // namespace detail
 
 struct ScriptLifecycleEntry;
@@ -203,7 +204,9 @@ public:
 
     // 호스트 프레임의 경계를 연다(VM BeginFrame — World 프레임의 첫 스크립트 단계 ScriptInput
     // 첫머리): 그 프레임의 재개 단계 앞에서 등록한 NextTick 대기는 다음 프레임 재개 단계에서
-    // 풀린다(SL 6.1절). 실패: VM 실행 중 WrongContext, 닫힌 session InvalidArgument.
+    // 풀린다(SL 6.1절). trace 채널 script(ScriptTrace.h)가 켜져 있으면 여기서 VM 관찰을 두고
+    // 카운터를 갱신하며, 꺼져 있으면 뗀다(16장 20.6절 g3-D3 — 효과는 이 프레임부터). 실패: VM 실행
+    // 중 WrongContext, 닫힌 session InvalidArgument.
     Result<void> BeginFrame() noexcept;
 
     // 스크립트 단계를 연다(VM OpenPhase — 단계당 전달 수, 이월 항목 전달). 수명 통로가 연 단계 키를
@@ -499,6 +502,13 @@ private:
     // 엔진 Event 구독 표다(13장 d1-D4 — 따로 할당, 소멸 때 Close가 넘긴다 — 엔진 항목이 남으면
     // 마지막 release가 해제한다). 엔진 Event 연결이 없었으면 null이다.
     detail::ScriptEventLinks* eventLinks_ = nullptr;
+    // script trace 기록기다(16장 20.6절 g3 — 채널이 처음 켜진 프레임에 만든다). session보다 앞
+    // 멤버라 session이 먼저 소멸한다(관찰이 기록기를 가리킨다).
+    UniquePtr<detail::ScriptTraceRecorder> trace_;
+    // 채널 상태를 읽어 관찰을 두거나 떼고 카운터를 갱신한다(BeginFrame).
+    void UpdateTrace() noexcept;
+    bool traceInstalled_ = false;
+    bool traceAllocationWarned_ = false;
     // 마지막 멤버라 먼저 소멸한다(모듈·host보다 먼저 — instance가 모듈을 가리킨다).
     sparks::VmSession session_;
 };

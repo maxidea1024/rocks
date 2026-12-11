@@ -81,16 +81,21 @@ float ShadowFadeAlpha(double resolution, uint32 fadeResolution, uint32 minResolu
         (1.0 - first));
 }
 
-// spot·point 면 bias(UE UpdateShaderDepthBias spot 분기 — point 면도 같은 식, 26.3절 표).
+// spot·point 면 bias(UE UpdateShaderDepthBias — R/ShadowRendering.cpp:1962–1983 point,
+// 2040–2053 spot). spot은 정규화 선형 깊이 단위로 저장 깊이에 더하고, point는 장치 깊이(z/w) 단위로
+// 투영 때 수신 쪽에 건다(32.7.6절 — 그림자 depth pass는 point 면에 bias를 넣지 않는다).
 void LocalBias(const RenderLightDesc& light, const ShadowSettings& settings,
                ShadowViewSetup& out) noexcept {
+    const bool point = out.kind == ShadowViewKind::PointFace;
+    const double resolution = math::Max<double>(out.innerResolution, 1.0);
     const double range = math::Max(out.farZ - out.nearZ, 1.0e-3);
-    double depthBias = settings.spotDepthBias * 512.0 /
-                       (range * math::Max<double>(out.innerResolution, 1.0)) * 2.0 *
-                       light.shadowBias;
+    double depthBias =
+        point ? settings.pointDepthBias * 512.0 / resolution * 2.0 * light.shadowBias
+              : settings.spotDepthBias * 512.0 / (range * resolution) * 2.0 * light.shadowBias;
     depthBias = math::Min(depthBias, 0.1);
-    const double slope =
-        static_cast<double>(settings.spotSlopeScaleDepthBias) * light.shadowSlopeBias;
+    const double slope = static_cast<double>(point ? settings.pointSlopeScaleDepthBias
+                                                   : settings.spotSlopeScaleDepthBias) *
+                         light.shadowSlopeBias;
     out.depthBias = static_cast<float>(math::Max(depthBias, 0.0));
     out.slopeBias = static_cast<float>(math::Max(depthBias * slope, 0.0));
     out.maxSlopeBias = settings.maxSlopeScaleDepthBias;
@@ -505,11 +510,14 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
         return;
     }
 
-    // local view의 칸 7 x는 1 / 안쪽 해상도다(point 투과 표본 반경 — UE InvShadowmapResolution,
-    // Renderer 32.7절). cascade는 단 분할 칸이다.
+    // local view의 칸 7은 (1 / 안쪽 해상도 — point 투과 표본 반경, UE
+    // InvShadowmapResolution, 32.7절, point 면이면 수신 쪽 depth bias·slope bias(장치 깊이 단위
+    // — 32.7.6절)와 point 표지 1)이다. cascade는 단 분할 칸이다.
     if (!cascade) {
+        const bool point = setup.kind == ShadowViewKind::PointFace;
         out[7] = shader::ShaderFloat4{
-            static_cast<float>(1.0 / math::Max(setup.innerResolution, 1u)), 0.0f, 0.0f, 0.0f};
+            static_cast<float>(1.0 / math::Max(setup.innerResolution, 1u)),
+            point ? setup.depthBias : 0.0f, point ? setup.slopeBias : 0.0f, point ? 1.0f : 0.0f};
     }
 
     const Mat4d matrix = TranslatedWorldToShadowClip(setup, cameraLocation);
@@ -538,10 +546,12 @@ void PackShadowViewData(const ShadowViewSetup& setup, const RenderLightDesc& lig
         shader::ShaderFloat4{cascade ? 1.0f : 0.0f, static_cast<float>(setup.nearZ),
                              static_cast<float>(1.0 / math::Max(depthSpan, ShadowMinDepthSpan)),
                              static_cast<float>(ShadowTransitionScale(setup, light, settings))};
-    // w는 그림자 view 깊이 bias(정규화 — UE ProjectionDepthBiasParameters.x, SSS 수신 깊이에
-    // 더한다)다.
+    // w는 저장 깊이에 들어간 그림자 view 깊이 bias(정규화 — UE ProjectionDepthBiasParameters.x, SSS
+    // 수신 깊이에 더한다)다. point 면은 저장 깊이에 bias가 없어 0이다(32.7.6절).
+    const bool pointFace = setup.kind == ShadowViewKind::PointFace;
     out[8] = shader::ShaderFloat4{static_cast<float>(atlas), static_cast<float>(1.0 / atlas),
-                                  ShadowReceiverDepthBias(setup, settings), setup.depthBias};
+                                  ShadowReceiverDepthBias(setup, settings),
+                                  pointFace ? 0.0f : setup.depthBias};
 }
 
 Result<ShadowAtlasStats> PackShadowAtlas(Allocator& allocator, Span<ShadowViewSetup> views,

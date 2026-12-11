@@ -397,6 +397,35 @@ TEST(ShadowSetup_AtlasPacking) {
 // 그림자 view 데이터(26.7절): 행렬 = 타일 clip, uv 사상은 타일 clip (−1, 1)·(1, −1)이 타일 모서리,
 // clamp 사각형은 안쪽 영역, 전이 배율은 UE 식, 칸 8 z는 Deferred 수신자 bias 하한, 배치되지 않으면
 // 전이 배율 0(가시도 1)이고 cascade 단 분할 칸은 그래도 채운다(빠진 단이 단 선택을 넘기지 않는다).
+// point 면 bias는 UE point 식(장치 깊이 단위 — R/ShadowRendering.cpp:1962–1983)이고 수신 쪽 칸
+// 7에만 실린다(저장 깊이 bias 칸 8 w는 0 — Renderer 32.7.6절). spot은 정규화 선형 깊이 식 그대로다.
+TEST(ShadowSetup_PointFaceBiasAppliesAtReceiver) {
+    const ShadowSettings settings;
+    RenderLightDesc point = LocalLight(render::RenderLightKind::Point);
+    point.shadowBias = 0.5f;
+    point.shadowSlopeBias = 0.5f;
+    ShadowViewSetup face = render::MakePointFaceShadow(point, 0, 1, 248, 1.0f, settings);
+    const double expectedBias = 0.02 * 512.0 / 248.0 * 2.0 * 0.5;
+    CHECK(Near(face.depthBias, expectedBias, 1e-6));
+    CHECK(Near(face.slopeBias, expectedBias * 3.0 * 0.5, 1e-6));
+    face.placed = true;
+    shader::ShaderFloat4 data[render::ShadowViewFloat4Count];
+    render::PackShadowViewData(face, point, settings, Vec3d(), 2048, data);
+    CHECK(data[7].x == 1.0f / 248.0f && data[7].y == face.depthBias &&
+          data[7].z == face.slopeBias && data[7].w == 1.0f);
+    CHECK(data[8].w == 0.0f);
+    // 아주 낮은 해상도에서도 0.1을 넘지 않는다(UE 근평면 잘림 방지).
+    const ShadowViewSetup small = render::MakePointFaceShadow(point, 0, 1, 8, 1.0f, settings);
+    CHECK(small.depthBias <= 0.1f);
+    // spot은 저장 깊이 bias(칸 8 w)를 갖고 칸 7 y·z·w가 0이다.
+    const RenderLightDesc spot = LocalLight(render::RenderLightKind::Spot);
+    ShadowViewSetup spotSetup = render::MakeSpotShadow(spot, 0, 248, 1.0f, settings);
+    spotSetup.placed = true;
+    render::PackShadowViewData(spotSetup, spot, settings, Vec3d(), 2048, data);
+    CHECK(data[7].y == 0.0f && data[7].z == 0.0f && data[7].w == 0.0f &&
+          data[8].w == spotSetup.depthBias);
+}
+
 TEST(ShadowSetup_PackShadowViewData) {
     const ShadowSettings settings;
     const RenderLightDesc spot = LocalLight(render::RenderLightKind::Spot);
