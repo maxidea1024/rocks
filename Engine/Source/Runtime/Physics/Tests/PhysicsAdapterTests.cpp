@@ -56,10 +56,19 @@ constexpr double SphereRadius = 20.0;
 constexpr double FloorHalfExtent = 2000.0;
 constexpr double FloorHalfThickness = 50.0;
 
-// 큰 월드 시험의 지역 원점(cm — 10⁹ cm = 10,000 km). 소수 cm를 더해 원점을 float에서 빼는 잘못된
-// 구현이면 지역 위치가 어긋나게 한다(어댑터 경계 6절 — double에서 먼저 뺀다).
+// 큰 월드 시험 위치(cm — 10⁹ cm = 10,000 km). 소수 cm를 더해 위치를 float로 반올림하는 잘못된
+// 구현이면 결과가 어긋나게 한다(Jolt double 위치 build — PhysicsModule 10장).
 constexpr double FarCoordinate = 1.0e9;
 constexpr double FarFraction = 0.37;
+// 상자 탑 시험(PA09 — PhysicsModule 10.6절): 10 km·100 km, 탑 상자 수·반폭, 쉬는 스텝, ray 자리.
+constexpr double FarStackDistances[] = {1.0e6, 1.0e7};
+constexpr int StackBoxes = 4;
+constexpr double StackBoxHalf = 50.0;
+constexpr int StackSettleSteps = 300;
+constexpr double StackRayOffset = 500.0;
+constexpr double StackRayHeight = 1000.0;
+constexpr double FarStackTolerance = 0.1;      // cm(1 mm)
+constexpr double FarRayHeightTolerance = 0.01; // cm(0.1 mm)
 
 // 자유 낙하 시작 높이(cm — m 단위 정수가 아니어서 float 반올림 차이를 드러낸다).
 constexpr double FallStartHeight = 1000.37;
@@ -104,10 +113,9 @@ bool NearVector(const Vec3d& value, const Vec3d& expected, double tolerance) noe
            Near(value.z, expected.z, tolerance);
 }
 
-// 시험 장면이다. 원점은 지역 원점(cm)이다.
+// 시험 장면이다. origin은 시험을 둔 월드 위치(cm)다.
 struct AdapterScene {
-    explicit AdapterScene(const Vec3d& regionOrigin = Vec3d::Zero()) noexcept
-        : origin(regionOrigin) {
+    explicit AdapterScene(const Vec3d& placement = Vec3d::Zero()) noexcept : origin(placement) {
         auto created = physics::JoltPhysicsScene::Create(allocator, TestSettings(), nullptr);
         if (created) {
             scene = Move(created.Value());
@@ -121,7 +129,7 @@ struct AdapterScene {
     // 동적 body 설정이다(감쇠 0 — 적분 식과 맞춘다).
     JPH::BodyCreationSettings Dynamic(const JPH::Shape* shape, const Vec3d& worldCentimeters,
                                       const Quatd& rotation = Quatd()) const noexcept {
-        JPH::BodyCreationSettings settings(shape, physics::ToJoltPosition(worldCentimeters, origin),
+        JPH::BodyCreationSettings settings(shape, physics::ToJoltPosition(worldCentimeters),
                                            physics::ToJoltRotation(rotation),
                                            JPH::EMotionType::Dynamic, MovingLayer);
         settings.mLinearDamping = 0.0f;
@@ -139,7 +147,7 @@ struct AdapterScene {
         JPH::BodyCreationSettings floor(
             new JPH::BoxShape(physics::ToJoltHalfExtents(
                 Vec3d(FloorHalfExtent, FloorHalfExtent, FloorHalfThickness))),
-            physics::ToJoltPosition(origin + Vec3d(0.0, 0.0, -FloorHalfThickness), origin),
+            physics::ToJoltPosition(origin + Vec3d(0.0, 0.0, -FloorHalfThickness)),
             JPH::Quat::sIdentity(), JPH::EMotionType::Static, StaticLayer);
         return Bodies().CreateAndAddBody(floor, JPH::EActivation::DontActivate);
     }
@@ -152,7 +160,7 @@ struct AdapterScene {
 
     // 질량 중심 위치다(테이퍼드 캡슐처럼 질량 중심이 형상 원점과 다른 형상에는 쓰지 않는다).
     Vec3d Position(JPH::BodyID body) noexcept {
-        return physics::FromJoltPosition(Bodies().GetCenterOfMassPosition(body), origin);
+        return physics::FromJoltPosition(Bodies().GetCenterOfMassPosition(body));
     }
 
     Vec3d Velocity(JPH::BodyID body) noexcept {
@@ -180,7 +188,7 @@ struct FallResult {
     Vec3d velocity;
 };
 
-// PA03을 원점 origin 둘레에서 돌리고 1초 뒤 변위·속도를 돌려준다.
+// PA03을 월드 위치 origin 둘레에서 돌리고 1초 뒤 변위·속도를 돌려준다.
 FallResult FallOneSecond(const Vec3d& origin) {
     AdapterScene scene(origin);
     CHECK(scene.scene);
@@ -193,6 +201,43 @@ FallResult FallOneSecond(const Vec3d& origin) {
         scene.Add(scene.Dynamic(new JPH::SphereShape(physics::ToJoltLength(SphereRadius)), start));
     scene.Step(StepsPerSecond);
     return {scene.Position(ball) - start, scene.Velocity(ball)};
+}
+
+// 상자 탑을 월드 위치 origin에 쌓아 쉬게 한 결과다(cm — origin 기준).
+struct StackRest {
+    Vec3d top;
+    double floorHeight = 0.0;
+    bool hit = false;
+};
+
+// 바닥 위에 상자 StackBoxes개를 쌓고 StackSettleSteps 뒤 맨 위 상자 위치와, 탑 옆에서 아래로 쏜
+// ray가 맞힌 바닥 높이를 돌려준다.
+StackRest RestStack(const Vec3d& origin) {
+    AdapterScene scene(origin);
+    CHECK(scene.scene);
+    if (!scene.scene) {
+        return {};
+    }
+
+    scene.AddFloor();
+    JPH::BodyID top;
+    for (int index = 0; index < StackBoxes; ++index) {
+        const Vec3d at = origin + Vec3d(0.0, 0.0, StackBoxHalf * (2.0 * index + 1.0));
+        top = scene.Add(scene.Dynamic(new JPH::BoxShape(physics::ToJoltHalfExtents(
+                                          Vec3d(StackBoxHalf, StackBoxHalf, StackBoxHalf))),
+                                      at));
+    }
+
+    scene.Step(StackSettleSteps);
+    StackRest result;
+    result.top = scene.Position(top) - origin;
+    const JPH::RRayCast ray{
+        physics::ToJoltPosition(origin + Vec3d(StackRayOffset, 0.0, StackRayHeight)),
+        physics::ToJoltDisplacement(Vec3d(0.0, 0.0, -2.0 * StackRayHeight))};
+    JPH::RayCastResult hit;
+    result.hit = scene.scene->System().GetNarrowPhaseQuery().CastRay(ray, hit);
+    result.floorHeight = StackRayHeight - static_cast<double>(hit.mFraction) * 2.0 * StackRayHeight;
+    return result;
 }
 
 } // namespace
@@ -263,7 +308,7 @@ TEST(PhysicsAdapter_AngularVelocityTurnsLikeRocksYaw) {
 }
 
 // PA03: 기본 중력에서 1초 자유 낙하 — 속도 (0, 0, −980) cm/s, 변위는 반암시 Euler 식(연속해 −490
-// cm와는 g·dt·t/2만큼 다르다). PA09: 원점에서 10⁹ cm 떨어진 지역 원점으로 돌려도 같은 결과다.
+// cm와는 g·dt·t/2만큼 다르다). PA09: 원점에서 10⁹ cm 떨어진 곳에서 돌려도 같은 결과다.
 TEST(PhysicsAdapter_GravityFallsInRocksUnitsNearAndFar) {
     const FallResult near = FallOneSecond(Vec3d::Zero());
     CHECK(NearVector(near.velocity, Vec3d(0.0, 0.0, GravityZ), VelocityTolerance));
@@ -274,6 +319,22 @@ TEST(PhysicsAdapter_GravityFallsInRocksUnitsNearAndFar) {
         FarCoordinate + FarFraction, -FarCoordinate + FarFraction, FarCoordinate + FarFraction));
     CHECK(far.velocity == near.velocity);
     CHECK(NearVector(far.position, near.position, PositionTolerance));
+}
+
+// PA09(double 위치 build — PhysicsModule 10.6절): 10 km·100 km 떨어진 곳에 쌓은 상자 탑이
+// 원점에서와 1 mm 안에서 같은 자리에 쉬고, 옆에서 아래로 쏜 ray는 바닥 윗면을 0.1 mm 안에서 맞힌다.
+// float build는 같은 탑이 10 km에서 약 1 cm 어긋났다(10.5절).
+TEST(PhysicsAdapter_StackRestsSameFarAway) {
+    const StackRest near = RestStack(Vec3d::Zero());
+    REQUIRE(near.hit);
+    CHECK(Near(near.floorHeight, 0.0, FarRayHeightTolerance));
+    for (const double distance : FarStackDistances) {
+        const StackRest far = RestStack(
+            Vec3d(distance + FarFraction, -distance + FarFraction, distance + FarFraction));
+        REQUIRE(far.hit);
+        CHECK(NearVector(far.top, near.top, FarStackTolerance));
+        CHECK(Near(far.floorHeight, 0.0, FarRayHeightTolerance));
+    }
 }
 
 // PA04: 질량 2 kg body에 충격량 (0, 0, 200) kg·cm/s → 속도 변화 (0, 0, 100) cm/s. 힘 (0, 0, 1960)
@@ -369,9 +430,8 @@ TEST(PhysicsAdapter_CapsuleStandsOnRocksZAxis) {
     // 반경은 중심 높이에서 옆으로 쏜 ray로 따로 고정한다(반높이·반경 인자가 바뀌어도 위 높이
     // 판정은 같다).
     constexpr double SideRayLength = 1000.0;
-    const JPH::RRayCast side{
-        physics::ToJoltPosition(center - Vec3d(SideRayLength * 0.5, 0.0, 0.0), scene.origin),
-        physics::ToJoltDisplacement(Vec3d(SideRayLength, 0.0, 0.0))};
+    const JPH::RRayCast side{physics::ToJoltPosition(center - Vec3d(SideRayLength * 0.5, 0.0, 0.0)),
+                             physics::ToJoltDisplacement(Vec3d(SideRayLength, 0.0, 0.0))};
     JPH::RayCastResult hit;
     REQUIRE(scene.scene->System().GetNarrowPhaseQuery().CastRay(side, hit));
     CHECK(Near(static_cast<double>(hit.mFraction) * SideRayLength, SideRayLength * 0.5 - Radius,
@@ -393,9 +453,9 @@ TEST(PhysicsAdapter_TaperedCapsuleRadiusZeroIsTopEnd) {
                                            physics::ToJoltLength(Radius1));
     auto created = shape.Create();
     REQUIRE(created.IsValid());
-    JPH::BodyCreationSettings settings(
-        created.Get(), physics::ToJoltPosition(Vec3d::Zero(), scene.origin), JPH::Quat::sIdentity(),
-        JPH::EMotionType::Static, StaticLayer);
+    JPH::BodyCreationSettings settings(created.Get(), physics::ToJoltPosition(Vec3d::Zero()),
+                                       JPH::Quat::sIdentity(), JPH::EMotionType::Static,
+                                       StaticLayer);
     scene.Bodies().CreateAndAddBody(settings, JPH::EActivation::DontActivate);
     scene.scene->System().OptimizeBroadPhase();
 
@@ -411,7 +471,7 @@ TEST(PhysicsAdapter_TaperedCapsuleRadiusZeroIsTopEnd) {
     };
     for (const Ray& ray : rays) {
         const JPH::RRayCast cast{
-            physics::ToJoltPosition(Vec3d(0.0, 0.0, ray.startZ), scene.origin),
+            physics::ToJoltPosition(Vec3d(0.0, 0.0, ray.startZ)),
             physics::ToJoltDisplacement(Vec3d(0.0, 0.0, ray.directionZ * RayLength))};
         JPH::RayCastResult hit;
         REQUIRE(scene.scene->System().GetNarrowPhaseQuery().CastRay(cast, hit));

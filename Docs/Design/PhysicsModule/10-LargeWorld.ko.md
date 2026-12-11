@@ -72,13 +72,24 @@ probe 장면(단위 m·s — Jolt 그대로, 축은 Jolt Y 위):
 - double은 d와 무관하게 d = 0과 bit 단위로 같다(위치 차를 double로 뺀 값이 0).
 - 판정(10.4절): step 비율 1.039, 질의 비율 1.095로 둘 다 1.20 이하 — **double 채택**. PH11b는 10.6절 double 전환이다.
 
-## 10.6 전환(PH11b)
+## 10.6 전환(PH11b — 완료)
 
-double 채택이면:
+double 채택(10.5절)에 따라 2026-12-11에 다음을 했다.
 
 - `ThirdParty.json` `defines`·`consumerDefines`에 `JPH_DOUBLE_PRECISION`(버전 ID 기능 bit — `VerifyJoltVersionID`가 소비자와 라이브러리가 같은지 본다). 어댑터 경계 10.2절 표를 고친다.
 - 어댑터: 위치 변환(`ToJoltPosition`·`FromJoltPosition`)은 이미 `RVec3`다. `JoltPhysicsScene`의 지역 원점 `origin_`은 0으로 두고 지운다(double이면 필요 없다 — 16.5절 "client 원점 이동은 없앤다"). 접촉 통지·질의 결과의 base offset(`ContactManifold::mBaseOffset`, `CollideShapeResult` 기준점)을 `RVec3`로 더해 월드 위치를 만든다. `RVec3`·`Vec3`이 섞여 컴파일이 깨지는 곳을 고친다.
 - 시험: PA09(큰 월드 — 7.1.2절)에 10 km·100 km 위치 body의 resting 상자·ray hit 위치 오차(mm 이하) 시험을 더한다. 바뀐 범위(Physics 전체·World·SkeletalPhysics) 시험.
 - 계획 16.5절 개정 요청(7.4절): 기본안을 double 위치 build로, client 원점 이동 없음, 서버 다중 system 분할은 별도 판단.
 
-float 유지면 이 절에 client region 원점 이동(region grid, hysteresis, 전환 때 재배치, physicsOriginEpoch)을 설계하고 PH11b를 그 구현으로 한다.
+결과:
+
+- `ThirdParty.json` 정의·소비자 정의에 `JPH_DOUBLE_PRECISION`을 더했고, 어댑터 경계를 개정 10으로 고쳤다(6절·10.2절).
+- `ToJoltPosition`·`FromJoltPosition`은 원점 인자 없이 double 성분을 그대로 옮긴다(이전에는 float `Vec3`를 거쳐 반올림했다). `JoltPhysicsScene::origin_`과 모든 호출의 원점 인자를 지웠다. 접촉점·질의 결과는 이미 `RVec3` base offset을 더해 월드 위치를 만들고 있어 바꿀 곳이 없었다(컴파일 오류 0).
+- 측정 도구의 float build는 manifest 정의에서 `JPH_DOUBLE_PRECISION`을 빼고 만든다.
+- 시험: PA09 `PhysicsAdapter_StackRestsSameFarAway`(10 km·100 km 상자 탑이 원점과 1 mm 안, 옆 ray가 바닥 윗면을 0.1 mm 안). 지역 원점 인자를 쓰던 PA03·PA06 시험은 먼 절대 위치로 바꿨다.
+- double에서 드러난 시험 가정 둘을 고쳤다(제품 동작 변경 아님):
+  - `Physics_ConstraintRadialLimitBreaks`: 한계는 넘었을 때만 켜지므로(Jolt 축 한계와 같다) 위치 반올림으로 한계 바로 안에 든 스텝은 힘 0, 다음 스텝은 두 스텝치 운동량(하중의 정확히 두 배)이다. 견디는 문턱 2배가 이 값에 걸려 끊겼다 — 3배로 올렸다.
+  - `PhysicsMaterial_ContactRestitutionCombine`: 튀는 비의 분모를 마지막 아래 속도로 덮어, 반발 0 구가 닿은 뒤 남은 1e-7 cm/s 수준 아래 속도가 분모가 되었다 — 가장 빠른 낙하 속도로 바꿨다.
+- 바뀐 범위 시험: Physics 578·SkeletalPhysics 179·World 383·StaticMesh 88·SkinnedMesh 38 통과.
+
+(float 유지였다면 이 절에 client region 원점 이동을 설계했을 것이다 — 측정 결과 필요 없다.)

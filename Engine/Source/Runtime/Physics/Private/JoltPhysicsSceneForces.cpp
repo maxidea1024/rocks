@@ -228,7 +228,7 @@ void JoltPhysicsScene::ApplyBodyForce(PhysicsBodyHandle handle, const BodyForce&
 
         JPH::Body& body = lock.GetBody();
         JPH::MotionProperties& motion = *body.GetMotionProperties();
-        const Vec3d centerOfMass = FromJoltPosition(body.GetCenterOfMassPosition(), origin_);
+        const Vec3d centerOfMass = FromJoltPosition(body.GetCenterOfMassPosition());
         const double mass = static_cast<double>(slot.massProperties.mMass);
         const float inverseMass = motion.GetInverseMass();
         const JPH::Quat rotation = body.GetRotation();
@@ -288,7 +288,7 @@ void JoltPhysicsScene::ApplyBodyForce(PhysicsBodyHandle handle, const BodyForce&
         case BodyForceKind::ForceAtLocationLocal: {
             // body 원점 transform으로 월드로 바꾼다(질량 중심 아님 — Chaos GetActorWorldTransform).
             const Quatd turn = FromJoltRotation(rotation);
-            const Vec3d bodyOrigin = FromJoltPosition(body.GetPosition(), origin_);
+            const Vec3d bodyOrigin = FromJoltPosition(body.GetPosition());
             forceAt(turn.RotateVector(force.value), bodyOrigin + turn.RotateVector(force.location),
                     effect);
             break;
