@@ -212,10 +212,10 @@ try
             !sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("ProvidesLaunch").GetBoolean(),
             "Engine SDK manifest does not carry the loading phases and the boot marker");
         var sdkEngine = engineManifest.RootElement.GetProperty("EngineVersion");
-        Require(engineManifest.RootElement.GetProperty("Version").GetInt32() == 16 &&
+        Require(engineManifest.RootElement.GetProperty("Version").GetInt32() == 17 &&
             sdkEngine.GetProperty("Major").GetInt32() == engineVersion.Major && sdkEngine.GetProperty("Minor").GetInt32() == engineVersion.Minor &&
             sdkEngine.GetProperty("Patch").GetInt32() == engineVersion.Patch && sdkEngine.EnumerateObject().Count() == 3,
-            "Engine SDK manifest version 16 does not carry the Build/Build.version engine version: " + sdkEngine.GetRawText());
+            "Engine SDK manifest version 17 does not carry the Build/Build.version engine version: " + sdkEngine.GetRawText());
         // 모듈 type(Docs/Design/BuildTargets 3.3절 BS2b)을 싣는다. 게임 빌드가 SDK 모듈도 타깃·구성의 type 검사를 받는다.
         Require(sdkModules.All(module => module.GetProperty("Type").GetString() is "Runtime" or "Developer" or "Editor" or "ServerOnly" or "ClientOnly") &&
             sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("Type").GetString() == "Runtime",
@@ -1207,7 +1207,7 @@ try
     var sdkManifestPath = Path.Combine(sdk, "rocks-sdk.json");
     var sdkManifestBytes = File.ReadAllBytes(sdkManifestPath);
     var sdkManifestText = File.ReadAllText(sdkManifestPath);
-    Require(sdkManifestText.Contains("\"Version\": 16,", StringComparison.Ordinal), "SDK manifest is not version 16:\n" + sdkManifestText);
+    Require(sdkManifestText.Contains("\"Version\": 17,", StringComparison.Ordinal), "SDK manifest is not version 17:\n" + sdkManifestText);
     SetReadOnly(sdkManifestPath, false);
     try
     {

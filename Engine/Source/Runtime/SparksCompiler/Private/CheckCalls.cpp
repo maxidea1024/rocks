@@ -1221,15 +1221,18 @@ ExpressionValue TypeChecker::CheckLiteral(const CheckContext& context, uint32 no
     const Span<const uint32> arguments = list != NoNode && tree.Node(list).kind == SyntaxKind::List
                                              ? tree.Children(list)
                                              : Span<const uint32>();
-    // 인자 수(S0403)를 먼저 본다: `Loc`은 key 하나 이상, 나머지는 하나.
-    const bool isLoc = name == "Loc";
-    if (arguments.IsEmpty() || (!isLoc && arguments.Size() != 1)) {
+    // `Loc`은 키·원문·이름 지정 인자다(CheckLocalized.cpp — ScriptRuntime 23.2절 b-D1).
+    if (name == "Loc") {
+        return CheckLoc(context, node, arguments);
+    }
+
+    // 인자 수(S0403)를 먼저 본다: 하나다.
+    if (arguments.Size() != 1) {
         StringBuilder<CompilationMessageInlineBytes> message(allocator_);
-        message.AppendFormat(isLoc ? "'{}' takes a key." : "'{}' takes one argument.", name);
+        message.AppendFormat("'{}' takes one argument.", name);
         if (binder_.Succeeded(message)) {
             Report(context, DiagnosticCode::ArgumentCount, node, message.View(), "",
-                   isLoc ? StringView("Write it as in 'Loc(\"Hud.Title\")'.")
-                         : StringView("Pass one string literal."));
+                   "Pass one string literal.");
         }
 
         for (const uint32 argument : arguments) {
@@ -1241,17 +1244,8 @@ ExpressionValue TypeChecker::CheckLiteral(const CheckContext& context, uint32 no
 
     // 첫 인자: 보간 없는 문자열 리터럴.
     const uint32 first = tree.Child(arguments[0], 1);
-    bool literalText = false;
-    if (first != NoNode && tree.Child(arguments[0], 0) == NoNode) {
-        const SyntaxNode& value = tree.Node(first);
-        literalText = value.kind == SyntaxKind::VerbatimString;
-        if (value.kind == SyntaxKind::String) {
-            literalText = true;
-            for (const uint32 part : tree.Children(first)) {
-                literalText = literalText && tree.Node(part).kind != SyntaxKind::Interpolation;
-            }
-        }
-    }
+    const bool literalText =
+        tree.Child(arguments[0], 0) == NoNode && IsPlainStringLiteral(context.module, first);
 
     if (!literalText) {
         StringBuilder<CompilationMessageInlineBytes> message(allocator_);
@@ -1278,73 +1272,6 @@ ExpressionValue TypeChecker::CheckLiteral(const CheckContext& context, uint32 no
         type = TypeOfSymbol(binder_.FindName(language, "Tag"));
     } else if (name == "Action") {
         type = TypeOfSymbol(binder_.FindName(language, "InputAction"));
-    } else if (isLoc) {
-        // key 뒤는 이름 지정 인자다: 위치 인자는 첫 것 한 곳에 S0404, 같은 이름은 뒤 것에 S0404,
-        // 값은 보간할 수 있는 타입(S0419). 인자에 진단이 있으면 결과는 해석하지 못한 것이다.
-        bool failed = false;
-        bool positionalReported = false;
-        for (usize index = 1; index < arguments.Size(); ++index) {
-            const uint32 nameNode = tree.Child(arguments[index], 0);
-            const uint32 valueNode = tree.Child(arguments[index], 1);
-            if (nameNode == NoNode) {
-                if (!positionalReported) {
-                    Report(context, DiagnosticCode::ArgumentForm, arguments[index],
-                           "The arguments after the key of 'Loc' are named.",
-                           "Each argument fills the named place in the catalog text.",
-                           "Write it as in 'Loc(\"Hud.Hp\", Current: hp)'.");
-                    positionalReported = true;
-                }
-
-                failed = true;
-                static_cast<void>(Check(context, valueNode, UnresolvedType));
-                continue;
-            }
-
-            const StringView argumentName = binder_.NodeText(context.module, nameNode);
-            bool repeated = false;
-            for (usize earlier = 1; earlier < index; ++earlier) {
-                const uint32 earlierName = tree.Child(arguments[earlier], 0);
-                repeated =
-                    repeated || (earlierName != NoNode &&
-                                 binder_.NodeText(context.module, earlierName) == argumentName);
-            }
-
-            if (repeated) {
-                StringBuilder<CompilationMessageInlineBytes> message(allocator_);
-                message.AppendFormat("Argument '{}' is given twice.", argumentName);
-                if (binder_.Succeeded(message)) {
-                    Report(context, DiagnosticCode::ArgumentForm, nameNode, message.View(), "",
-                           "Remove one of them.");
-                }
-
-                failed = true;
-                static_cast<void>(Check(context, valueNode, UnresolvedType));
-                continue;
-            }
-
-            const ExpressionValue value = Check(context, valueNode, NoType);
-            if (value.kind == K::Error || !RequireValue(context, value, valueNode)) {
-                failed = true;
-                continue;
-            }
-
-            const uint32 valueType = Materialize(context, value, valueNode);
-            if (valueType == NoType) {
-                failed = true;
-            } else if (!IsInterpolatable(valueType)) {
-                Report(context, DiagnosticCode::InterpolationType, valueNode,
-                       "This value cannot be shown in a localized text.",
-                       "Loc arguments take the types that interpolation shows.",
-                       "Pass a field of it or check it for null first.");
-                failed = true;
-            }
-        }
-
-        if (failed) {
-            return result;
-        }
-
-        type = TypeOfSymbol(binder_.FindName(language, "Text"));
     } else {
         // Asset·Row·CVar: 기대 타입이 정한다.
         const uint32 target =

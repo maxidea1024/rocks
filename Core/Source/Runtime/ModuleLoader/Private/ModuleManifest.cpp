@@ -24,7 +24,12 @@ constexpr usize TopLevelKeyCount = 6;
 constexpr usize ProjectTopLevelKeyCount = 7;
 constexpr usize RowKeyCount = 8;
 constexpr usize PluginKeyCount = 2;
+constexpr usize ProjectPluginKeyCount = 3;
 constexpr usize TargetPluginKeyCount = 2;
+// 프로젝트 manifest plugins 항목의 root 값이다(Docs/Design/RocksStrata 30.4절 2). Engine은 실행
+// 파일 manifest가 이미 실은 엔진 플러그인, Project는 프로젝트 manifest 옆에서 읽을 플러그인이다.
+constexpr StringView EngineRoot = "Engine";
+constexpr StringView ProjectRoot = "Project";
 // 플러그인 manifest 경로의 앞부분과, 그 뒤 조각의 최소 수(<플러그인
 // 폴더>/Binaries/<Platform>/<파일>)다.
 constexpr StringView PluginManifestPrefix = "../Plugins/";
@@ -180,6 +185,50 @@ bool AssignText(Array<char>& out, StringView value) noexcept {
     return true;
 }
 
+// plugins 항목이 엔진 항목(root "Engine")인지다. root가 없거나 다른 값이면 거짓이다.
+bool IsEngineEntry(JsonValue entry) noexcept {
+    const JsonValue root = entry.IsObject() ? entry.Find("root") : JsonValue();
+    return root.IsString() && root.GetString() == EngineRoot;
+}
+
+// 모양을 검사한 plugins 목록을 plugins에 담는다(이전 내용은 버린다). project면 root를 본다. 할당
+// 실패면 false다.
+bool StorePluginList(JsonValue list, bool project, ModuleManifestPlugins& plugins) noexcept {
+    plugins.text.Clear();
+    plugins.names.Clear();
+    plugins.paths.Clear();
+    plugins.engine.Clear();
+    auto text = [](JsonValue entry, StringView key) noexcept {
+        const JsonValue value = entry.Find(key);
+        return value.IsString() ? value.GetString() : StringView();
+    };
+    usize bytes = 0;
+    for (usize index = 0; index < list.Size(); ++index) {
+        bytes += text(list.At(index), "name").ByteCount() + 1 +
+                 text(list.At(index), "manifest").ByteCount() + 1;
+    }
+
+    if (!plugins.text.TryReserve(bytes) || !plugins.names.TryReserve(list.Size()) ||
+        !plugins.paths.TryReserve(list.Size()) || !plugins.engine.TryReserve(list.Size())) {
+        return false;
+    }
+
+    for (usize index = 0; index < list.Size(); ++index) {
+        const JsonValue entry = list.At(index);
+        const usize name = plugins.text.Size();
+        const char* storedName = Store(plugins.text, text(entry, "name"));
+        const usize path = plugins.text.Size();
+        const char* storedPath = Store(plugins.text, text(entry, "manifest"));
+        if (storedName == nullptr || storedPath == nullptr || !plugins.names.TryPushBack(name) ||
+            !plugins.paths.TryPushBack(path) ||
+            !plugins.engine.TryPushBack(project && IsEngineEntry(entry))) {
+            platform::Fatal("ModuleManifest reserved plugin push failed");
+        }
+    }
+
+    return true;
+}
+
 // 정렬 전 행 하나의 위치다(어느 manifest의 몇째 행, 그 order).
 struct RowLocation {
     usize document = 0;
@@ -283,16 +332,18 @@ bool CheckHeader(JsonValue root, bool project, ModuleLoadReport& report) noexcep
 
 // manifest 하나(document번째)의 머리·plugins·행 모양을 검사하고 크기 합을 더한다. 플러그인
 // manifest는 머리 값을 실행 파일 manifest(executable)와 대조한다. 행의 값 검사(이름·파일·의존)는
-// 정렬 뒤에 한다. base가 있으면 프로젝트 manifest(document 0)를 base 머리·order와 대조한다.
+// 정렬 뒤에 한다. base가 있으면 프로젝트 manifest(document 0)를 base 머리·plugins와 대조하고 모든
+// manifest의 order를 base 최대 order와 대조한다.
 bool CheckDocument(JsonValue root, JsonValue executable, Span<const ModuleManifestText> manifests,
                    usize document, const ModuleManifestData* base, ManifestTotals& totals,
                    ModuleLoadReport& report) noexcept {
-    if (!CheckHeader(root, base != nullptr, report)) {
+    if (!CheckHeader(root, base != nullptr && document == 0, report)) {
         return false;
     }
 
-    // 프로젝트 manifest는 실행 파일 manifest와 한 엔진 빌드여야 한다(MD13).
-    if (base != nullptr) {
+    // 프로젝트 manifest는 실행 파일 manifest와 한 엔진 빌드여야 한다(MD13). 그 플러그인
+    // manifest는 아래에서 프로젝트 manifest와 대조한다.
+    if (base != nullptr && document == 0) {
         struct SameValue {
             StringView key;
             const Array<char>& expected;
@@ -309,11 +360,6 @@ bool CheckDocument(JsonValue root, JsonValue executable, Span<const ModuleManife
                               "(the project was built against a different engine build)",
                               same.key, value, wanted);
             }
-        }
-
-        if (!root.Find("plugins").IsArray() || root.Find("plugins").Size() != 0) {
-            return Reject(report, "Project manifest must have an empty plugins list (project "
-                                  "plugin modules are not supported yet)");
         }
     }
 
@@ -346,18 +392,67 @@ bool CheckDocument(JsonValue root, JsonValue executable, Span<const ModuleManife
     }
 
     if (document == 0) {
-        if (plugins.Size() != manifests.Size() - 1) {
-            return Reject(report, "Module manifest lists {} plugin manifests but {} were read",
-                          plugins.Size(), manifests.Size() - 1);
+        // 읽은 플러그인 manifest는 실행 파일 manifest면 모든 항목, 프로젝트 manifest면 root
+        // "Project" 항목이다. 엔진 항목은 실행 파일 manifest가 이미 실은 플러그인이어야 한다(같은
+        // 이름·같은 경로 — 30.4절 2).
+        usize readCount = 0;
+        for (usize index = 0; index < plugins.Size(); ++index) {
+            const JsonValue entry = plugins.At(index);
+            if (base == nullptr) {
+                ++readCount;
+                continue;
+            }
+
+            const JsonValue rootValue = entry.IsObject() ? entry.Find("root") : JsonValue();
+            if (!rootValue.IsString() ||
+                (rootValue.GetString() != EngineRoot && rootValue.GetString() != ProjectRoot)) {
+                return Reject(report, "Project manifest plugins[{}] root must be Engine or Project",
+                              index);
+            }
+
+            if (!IsEngineEntry(entry)) {
+                ++readCount;
+                continue;
+            }
+
+            const JsonValue name = entry.Find("name");
+            const JsonValue path = entry.Find("manifest");
+            bool listed = false;
+            for (usize known = 0; name.IsString() && path.IsString() && known < base->listed.Count();
+                 ++known) {
+                listed = listed || (base->listed.Name(known) == name.GetString() &&
+                                    base->listed.Path(known) == path.GetString());
+            }
+
+            if (!listed) {
+                return Reject(report,
+                              "Project manifest engine plugin plugins[{}] is not loaded by the "
+                              "executable manifest with the same name and manifest path (the "
+                              "installed SDK Editor does not carry it; enable it in the SDK Editor "
+                              "target and export the SDK again)",
+                              index);
+            }
         }
 
+        if (readCount != manifests.Size() - 1) {
+            return Reject(report, "Module manifest lists {} plugin manifests but {} were read",
+                          readCount, manifests.Size() - 1);
+        }
+
+        usize next = 1;
         for (usize index = 0; index < plugins.Size(); ++index) {
+            if (base != nullptr && IsEngineEntry(plugins.At(index))) {
+                continue;
+            }
+
             const JsonValue name =
                 plugins.At(index).IsObject() ? plugins.At(index).Find("name") : JsonValue();
-            if (!name.IsString() || name.GetString() != manifests[index + 1].plugin) {
+            if (!name.IsString() || name.GetString() != manifests[next].plugin) {
                 return Reject(report, "Module manifest plugins[{}] must name plugin {}", index,
-                              manifests[index + 1].plugin);
+                              manifests[next].plugin);
             }
+
+            ++next;
         }
     }
 
@@ -436,7 +531,7 @@ ModuleManifestData::ModuleManifestData(Allocator& allocator) noexcept
     : rows(allocator), entries(allocator), files(allocator), sizes(allocator), host(allocator),
       directories(allocator), plugins(allocator), text(allocator), dependencyNames(allocator),
       libraries(allocator), leases(allocator), buildId(allocator), engineVersion(allocator),
-      toolchainFingerprint(allocator) {
+      toolchainFingerprint(allocator), listed(allocator) {
 }
 
 ModuleManifestData::~ModuleManifestData() noexcept {
@@ -444,7 +539,7 @@ ModuleManifestData::~ModuleManifestData() noexcept {
 }
 
 ModuleManifestPlugins::ModuleManifestPlugins(Allocator& allocator) noexcept
-    : text(allocator), names(allocator), paths(allocator) {
+    : text(allocator), names(allocator), paths(allocator), engine(allocator) {
 }
 
 void CloseModuleBinaries(ModuleManifestData& data) noexcept {
@@ -462,7 +557,7 @@ void CloseModuleBinaries(ModuleManifestData& data) noexcept {
 }
 
 bool ListModuleManifestPlugins(StringView text, StringView fileName, ModuleManifestPlugins& plugins,
-                               ModuleLoadReport& report) noexcept {
+                               ModuleLoadReport& report, bool project) noexcept {
     Allocator& allocator = plugins.text.GetAllocator();
     JsonDocument document(allocator);
     const JsonError parsed = document.Parse(text);
@@ -475,9 +570,9 @@ bool ListModuleManifestPlugins(StringView text, StringView fileName, ModuleManif
                       parsed.position.line, parsed.position.column, JsonErrorMessage(parsed.code));
     }
 
-    // 머리를 먼저 본다 — 깨진 실행 파일 manifest가 가리키는 플러그인 파일을 열지 않는다.
+    // 머리를 먼저 본다 — 깨진 manifest가 가리키는 플러그인 파일을 열지 않는다.
     const JsonValue root = document.Root();
-    if (!CheckHeader(root, false, report)) {
+    if (!CheckHeader(root, project, report)) {
         return false;
     }
 
@@ -486,15 +581,26 @@ bool ListModuleManifestPlugins(StringView text, StringView fileName, ModuleManif
         return Reject(report, "Module manifest plugins must be an array");
     }
 
-    usize bytes = 0;
-    constexpr StringView keys[] = {"name", "manifest"};
+    // 프로젝트 manifest 항목은 root를 더한 셋이다(실행 파일 manifest 항목의 root는 모르는 키다).
+    constexpr StringView keys[] = {"name", "manifest", "root"};
+    const usize keyCount = project ? ProjectPluginKeyCount : PluginKeyCount;
     for (usize index = 0; index < list.Size(); ++index) {
         const JsonValue entry = list.At(index);
-        if (!HasExactKeys(entry, PluginKeyCount, keys) || !entry.Find("name").IsString() ||
-            !entry.Find("manifest").IsString()) {
-            return Reject(report,
-                          "Module manifest plugins[{}] must be an object with exactly the string "
-                          "keys name and manifest",
+        if (!HasExactKeys(entry, keyCount, Span<const StringView>(keys, keyCount)) ||
+            !entry.Find("name").IsString() || !entry.Find("manifest").IsString()) {
+            return project ? Reject(report,
+                                    "Project manifest plugins[{}] must be an object with exactly "
+                                    "the string keys name, manifest and root",
+                                    index)
+                           : Reject(report,
+                                    "Module manifest plugins[{}] must be an object with exactly "
+                                    "the string keys name and manifest",
+                                    index);
+        }
+
+        if (project && !IsEngineEntry(entry) &&
+            !(entry.Find("root").IsString() && entry.Find("root").GetString() == ProjectRoot)) {
+            return Reject(report, "Project manifest plugins[{}] root must be Engine or Project",
                           index);
         }
 
@@ -517,34 +623,15 @@ bool ListModuleManifestPlugins(StringView text, StringView fileName, ModuleManif
                           "../Plugins/<folder>/Binaries/<platform>/{}",
                           name, path, fileName);
         }
-
-        bytes += name.ByteCount() + 1 + path.ByteCount() + 1;
     }
 
-    if (!plugins.text.TryReserve(bytes) || !plugins.names.TryReserve(list.Size()) ||
-        !plugins.paths.TryReserve(list.Size())) {
-        return RejectOutOfMemory(report);
-    }
-
-    for (usize index = 0; index < list.Size(); ++index) {
-        const usize name = plugins.text.Size();
-        const char* storedName = Store(plugins.text, list.At(index).Find("name").GetString());
-        const usize path = plugins.text.Size();
-        const char* storedPath = Store(plugins.text, list.At(index).Find("manifest").GetString());
-        if (storedName == nullptr || storedPath == nullptr || !plugins.names.TryPushBack(name) ||
-            !plugins.paths.TryPushBack(path)) {
-            platform::Fatal("ModuleManifest reserved plugin push failed");
-        }
-    }
-
-    return true;
+    return StorePluginList(list, project, plugins) || RejectOutOfMemory(report);
 }
 
 bool ParseModuleManifests(Span<const ModuleManifestText> manifests, ModuleManifestData& data,
                           ModuleLoadReport& report, const ModuleManifestData* base) noexcept {
-    if (manifests.Size() == 0 || (base != nullptr && manifests.Size() != 1)) {
-        platform::Fatal(
-            "ParseModuleManifests needs the executable manifest or one project manifest");
+    if (manifests.Size() == 0) {
+        platform::Fatal("ParseModuleManifests needs the executable or project manifest");
     }
 
     Allocator& allocator = data.rows.GetAllocator();
@@ -650,6 +737,10 @@ bool ParseModuleManifests(Span<const ModuleManifestText> manifests, ModuleManife
     }
 
     data.maxOrder = order[order.Size() - 1].order;
+    if (!StorePluginList(first.Find("plugins"), base != nullptr, data.listed)) {
+        return RejectOutOfMemory(report);
+    }
+
     Array<const char*> folders(allocator);
     Array<const char*> owners(allocator);
     if (!folders.TryReserve(manifests.Size()) || !owners.TryReserve(manifests.Size())) {

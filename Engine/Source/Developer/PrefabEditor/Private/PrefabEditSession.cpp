@@ -79,7 +79,8 @@ Result<ObjectHandle> ResolveRowTarget(const PrefabNodeAddress& target, void* use
     auto found = FindPrefabNode(*context.prefabs, id, path.Slice(1, path.Size() - 1), target.node);
     if (!found) {
         // 중첩 prefab에서 지운 노드다(놓기가 null과 PrefabReferenceToRemovedNode 진단으로 둔다).
-        if (found.Error() == ErrorCode::NotFound) {
+        // 파괴 대기·파괴 요청 노드(Destroyed)도 지운 노드다(행 다시 잇기와 같다).
+        if (found.Error() == ErrorCode::NotFound || found.Error() == ErrorCode::Destroyed) {
             return Out::Success(ObjectHandle{});
         }
 

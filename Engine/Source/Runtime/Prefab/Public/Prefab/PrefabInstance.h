@@ -100,8 +100,9 @@ struct PrefabInstanceRecord {
 //
 // 오류: 추적하지 않은 spawn의 id(무효) Unsupported(PrefabNodeLookupUntracked 로그), 낡은 id
 // StaleHandle, 모르는 NodeGuid·지운 노드·만들지 않은 노드 NotFound, 그 객체가 회수됨 StaleHandle,
-// 파괴됨 Destroyed, 파괴 대기 Actor·Component Destroyed(World 상태 — Actor·Component가 아닌 Inner
-// 객체의 파괴 요청·소유 Actor 파괴 대기는 보지 않는다, 수집 IsLive와 같다).
+// 파괴됨·회수 전 파괴 요청(Registry DestroyRequested — 예: Settle 뒤 아직 회수되지 않은 지운 Actor)
+// Destroyed, 파괴 대기 Actor·Component Destroyed(World 상태 — Actor·Component가 아닌 Inner 객체의
+// 소유 Actor 파괴 대기는 보지 않는다, 수집 IsLive와 같다).
 //
 // 사용 예:
 //   auto node = FindPrefabNode(prefabs, id, archetype->NodeInfo()[2].node);

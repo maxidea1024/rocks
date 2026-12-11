@@ -505,6 +505,20 @@ private:
     ExpressionValue Convert(const CheckContext& context, uint32 node, uint32 typeSymbol) noexcept;
     ExpressionValue CheckLiteral(const CheckContext& context, uint32 node, uint32 literal,
                                  uint32 expected) noexcept;
+
+    // ---- `Loc`(CheckLocalized.cpp — ScriptRuntime 23.2절 b-D1·b-D2) ----
+    // `Loc("키", "원문", 이름: 값…)`을 검사한다(S0403·S0404·S0424·S0430–S0432). 성공하면 Text
+    // 값이다.
+    ExpressionValue CheckLoc(const CheckContext& context, uint32 node,
+                             Span<const uint32> arguments) noexcept;
+    // 보간 없는 문자열 리터럴(`"..."`·`@"..."`) 노드인지다.
+    bool IsPlainStringLiteral(uint32 module, uint32 node) const noexcept;
+    // 보간 없는 문자열 리터럴의 값(escape를 푼 byte)을 out에 둔다. 할당 실패면 false.
+    bool DecodeLiteralText(uint32 module, uint32 node, Array<char>& out) noexcept;
+    // 검사를 마친 `Loc`을 수집 표(Compilation::LocTextAt)에 싣고 같은 키의 다른 원문을 알린다
+    // (S0432). 할당 실패면 false.
+    bool RecordLocText(const CheckContext& context, uint32 node, StringView key, StringView source,
+                       StringView note, uint32 maxChars) noexcept;
     // 타입의 멤버(자기·기반 체인, 언어 멤버)를 찾는다.
     uint32 FindMember(uint32 type, StringView name) const noexcept;
     bool MemberAvailable(uint32 member, uint32 receiver) const noexcept;

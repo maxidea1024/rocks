@@ -1,0 +1,24 @@
+# Loc (ScriptRuntime 23.2 b-D1, b-D2): key and source text literals, named arguments matched with
+# the source text at compile time. S0403 count, S0424 literal form, S0430 key and source, S0431
+# arguments, S0404 positional or repeated, S0432 one key with two source texts.
+error S0403 18:9
+error S0424 19:13
+error S0424 20:24
+error S0424 21:33
+error S0430 22:13
+error S0430 23:26
+error S0430 24:25
+error S0430 25:29
+error S0430 26:40
+error S0430 27:40
+error S0431 28:9
+error S0431 29:43
+error S0431 30:56
+error S0431 31:56
+error S0431 32:34
+error S0431 33:34
+error S0431 34:35
+error S0404 35:31
+error S0404 36:39
+error S0432 37:9
+stage types
