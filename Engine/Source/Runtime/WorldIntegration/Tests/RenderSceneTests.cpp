@@ -559,7 +559,7 @@ TEST(WorldIntegration_RenderSceneSkyLightStack) {
 
 // height fog(Renderer 28.2절 RS5a): 첫 안개를 UE 변환 값(밀도·falloff ÷ 1000, 높이 = 월드 Z)으로
 // 보내고, 위치·값이 바뀌면 다시 보내며(받아들여지지 않으면 다음 packet에 다시), 빼면 끈다. 안개는
-// 광원 목록에 들어가지 않는다.
+// 광원 목록에 들어가지 않는다. 볼륨 안개 설정은 그대로 전한다(렌더러가 Warning — 개정 226).
 TEST(WorldIntegration_RenderSceneHeightFog) {
     SceneRig rig;
     REQUIRE(rig.Begin());
@@ -573,6 +573,7 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     CHECK(Near(added.fog.density[0], 0.02 / HeightFogComponent::DensityArtistScale, 1.0e-9));
     CHECK(Near(added.fog.heightFalloff[0], 0.2 / HeightFogComponent::DensityArtistScale, 1.0e-9));
     CHECK(Near(added.fog.height[0], 0.0));
+    CHECK(!added.fog.volumetricFog);
     rig.connection->Commit(true);
     REQUIRE(rig.Frame(frame));
     CHECK(!frame.packets[0].changes.fogChanged);
@@ -592,11 +593,13 @@ TEST(WorldIntegration_RenderSceneHeightFog) {
     REQUIRE(rig.world->With<HeightFogComponent>(fog, [](HeightFogComponent& value) noexcept {
         HeightFogSettings settings = value.Settings();
         settings.fogMaxOpacity = 0.5f;
+        settings.enableVolumetricFog = true;
         return value.SetSettings(settings).IsOk();
     }));
     REQUIRE(rig.Frame(frame));
     CHECK(frame.packets[0].changes.fogChanged);
     CHECK(Near(frame.packets[0].changes.fog.maxOpacity, 0.5));
+    CHECK(frame.packets[0].changes.fog.volumetricFog);
     rig.connection->Commit(true);
 
     REQUIRE(rig.world->DestroyComponent(fog));

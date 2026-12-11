@@ -230,6 +230,41 @@ TEST(RenderLightTable_ApplyOrderWithinPacket) {
     CHECK(!table.SkyLight().present);
 }
 
+// 볼륨 안개(28.2절 개정 226): 볼륨 안개를 켠 안개는 height fog 값으로 그대로 들어오고, 볼륨 안개는
+// A25 전이라 Warning을 처음 한 번만 낸다. 끈 안개는 알리지 않는다.
+TEST(RenderLightTable_VolumetricFogWarnsOnce) {
+    constexpr const char* VolumetricFogTemplate =
+        "Height fog enables volumetric fog; volumetric fog is not implemented yet and only the "
+        "height fog is drawn (reported once)";
+    CapturedLogs logs;
+    LogInstallScope installed(logs.logs);
+    SystemAllocator allocator;
+    RenderLightTable table(allocator);
+    {
+        SceneChangeList changes;
+        changes.fogChanged = true;
+        changes.fog.present = true;
+        changes.fog.maxOpacity = 0.5f;
+        Apply(table, changes);
+    }
+
+    CHECK(table.HeightFog().present && !table.HeightFog().volumetricFog);
+    CHECK(!table.VolumetricFogReported());
+    CHECK(logs.Count(LogLevel::Warning, VolumetricFogTemplate) == 0);
+    for (int repeat = 0; repeat < 2; ++repeat) {
+        SceneChangeList changes;
+        changes.fogChanged = true;
+        changes.fog.present = true;
+        changes.fog.volumetricFog = true;
+        changes.fog.maxOpacity = 0.25f;
+        Apply(table, changes);
+    }
+
+    CHECK(table.HeightFog().volumetricFog && table.HeightFog().maxOpacity == 0.25f);
+    CHECK(table.VolumetricFogReported());
+    CHECK(logs.Count(LogLevel::Warning, VolumetricFogTemplate) == 1);
+}
+
 // 시험 2: 계약 위반 명령은 그 명령만 무시하고 센다(죽은 id 제거·교체·변환, 살아 있는 index 추가,
 // 옛 generation 추가, 상한 넘는 index, 잘못된 기술). 다른 명령은 그대로 적용된다.
 TEST(RenderLightTable_ContractViolationsAreIgnored) {

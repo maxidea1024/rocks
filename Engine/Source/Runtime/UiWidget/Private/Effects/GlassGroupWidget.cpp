@@ -38,10 +38,10 @@ void GlassGroupWidget::UseThemeStyle() noexcept {
     }
 }
 
-void GlassGroupWidget::ApplyProperties(Element& element) noexcept {
+void GlassGroupWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<GlassGroup>(element);
     if (styleExplicit_) {
-        (void)native.SetStyle(style_);
+        report.Check("style", native.SetStyle(style_));
     } else {
         native.UseThemeStyle();
     }

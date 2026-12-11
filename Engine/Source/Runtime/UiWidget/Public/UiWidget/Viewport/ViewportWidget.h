@@ -30,7 +30,7 @@ public:
 protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     ROCKS_PROPERTY(Name = "background", Edit, Category = "Appearance",

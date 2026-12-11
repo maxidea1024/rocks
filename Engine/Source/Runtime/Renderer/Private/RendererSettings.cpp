@@ -99,7 +99,7 @@ constinit CVar<int32> SubsurfaceFilterVar =
         .Range(0, 1);
 
 constinit CVar<int32> TranslucencyStandardSeparatedVar =
-    cvar::Var("render.translucency.standard_separated", 1)
+    cvar::Var("render.translucency.standard_separated", 0)
         .Help("Render translucency into a separate buffer when a single-sample view has "
               "refraction, so refraction bends only the scene color and translucent surfaces do "
               "not refract themselves: 1 on, 0 off (UE r.Translucency.StandardSeparated, which "

@@ -439,6 +439,28 @@ TEST(AutosaveService_PostponeAndRequestNow) {
     CHECK(scene.Tick(due + TestDelaySeconds).state == AutosaveTickState::Ran);
 }
 
+// 마감 판정(32장 개정 7): Start 전은 거짓, 마감 전 거짓·마감부터 참, RequestNow는 마감 전에도 참,
+// 쓰기를 마치면 다시 거짓, 꺼지면 거짓이다.
+TEST(AutosaveService_IsDueFollowsDeadline) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    Scene scene(env);
+    REQUIRE(scene.Start(env, false));
+    REQUIRE(scene.MakeService());
+    CHECK(!scene.autosave->IsDue(scene.At(TestIntervalSeconds)));
+    REQUIRE(scene.autosave->Start(scene.At(0)));
+    CHECK(!scene.autosave->IsDue(scene.At(TestIntervalSeconds - 1)));
+    CHECK(scene.autosave->IsDue(scene.At(TestIntervalSeconds)));
+    scene.autosave->RequestNow();
+    CHECK(scene.autosave->IsDue(scene.At(1)));
+    CHECK(scene.Tick(1).state == AutosaveTickState::Ran);
+    CHECK(!scene.autosave->IsDue(scene.At(2)));
+    AutosaveSettings off = scene.autosave->Settings();
+    off.enabled = false;
+    scene.autosave->SetSettings(off);
+    CHECK(!scene.autosave->IsDue(scene.At(10 * TestIntervalSeconds)));
+}
+
 // 정리: 저장(깨끗해짐)·버리고 닫기 뒤 Tick이 사본·항목을 지우고 표를 다시 쓴다(미룸·마감과
 // 관계없이). ForgetPackage는 바로 지운다. 표는 항목 id 순의 JSON이고 정상 종료는
 // restoreEnabled 거짓이다(사본은 남는다). 종료 뒤 Tick·ForgetPackage는 NotReady다.

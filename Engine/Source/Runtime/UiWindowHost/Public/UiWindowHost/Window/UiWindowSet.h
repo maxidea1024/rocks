@@ -187,6 +187,11 @@ public:
     //   if (windows.CollectWindows(list)) { for (UiWindow* window : list) { ... } }
     Result<void> CollectWindows(Array<UiWindow*>& out) noexcept;
 
+    // 집합의 어느 창이든 메뉴(메뉴·콤보·하위 메뉴·오류 표지)가 열려 있는지다(UE
+    // FSlateApplication::AnyMenusVisible — 앱 전역 MenuStack, Docs/Design/UiToolkit 44.6절). 창마다
+    // Application::HasOpenPopups를 묻는다. 자동 저장을 미룰지 같은 판정 때 부른다.
+    bool AnyMenusOpen() noexcept;
+
     // window가 쥔 제목을 title로 바꾼다(복제 — Docs/Design/UiToolkit 33.15절 1, UE
     // SWindow::SetTitle). 직접 그린 테두리면 제목 막대 레이블을 TitleFactory로 새로 만들어 넣고, OS
     // 제목은 다음 Step이 그 창의 언어로 풀어 넘긴다. 무효 Text면 막대 제목을 비우고 OS 제목은

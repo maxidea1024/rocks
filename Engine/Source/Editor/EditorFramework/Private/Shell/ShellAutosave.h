@@ -91,6 +91,11 @@ public:
         service_.NoteInteraction(now);
     }
 
+    // 서비스 마감이 된 프레임인지다(frame update가 열린 메뉴 순회를 이때만 한다 — 32장 개정 7).
+    bool IsDue(DateTime now) const noexcept {
+        return service_.IsDue(now);
+    }
+
     // 프레임 한 번이다(32장 세부 3): 바쁨 → 경고 알림 띄우기·고치기 → 서비스 Tick → 결과로 알림
     // 닫기. busy는 모달 창·진행 창이 열린 프레임이다. Start 전·Shutdown 뒤는 아무것도 하지 않는다.
     void Tick(DateTime now, bool busy) noexcept;

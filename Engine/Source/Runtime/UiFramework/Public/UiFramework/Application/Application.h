@@ -328,6 +328,16 @@ public:
 
     // 열린 팝업(메뉴·콤보)과 툴팁을 모두 닫는다(창 테두리를 눌렀을 때 — UE DismissAllMenus).
     void DismissPopups() noexcept;
+    // 이 앱 루트 아래에 메뉴로 세는 팝업(메뉴·콤보·하위 메뉴·오류 표지)이 열려 있는지다(UE
+    // AnyMenusVisible — Docs/Design/UiToolkit 44.6절). 툴팁·끌기 장식·진단 강조는 세지 않는다.
+    // 트리를 순회하므로 매 프레임이 아니라 판정 때(예: 자동 저장을 미룰지) 부른다. 창이 여럿이면
+    // UiWindowSet::AnyMenusOpen이 모든 창의 앱에 묻는다.
+    //
+    // 사용 예:
+    //   if (app.HasOpenPopups()) {
+    //       return AutoSaveDecision::Postpone;
+    //   }
+    bool HasOpenPopups() const noexcept;
 
     // 포인터 누름 관찰자다(UE FSlateApplication이 누름마다 메뉴 스택에서 누른 경로 밖 메뉴를 닫는
     // 것 — MenuStack.DismissFrom). 누름(Down)을 경로로 보내기 전에 맞은 요소(없으면 null)와 함께

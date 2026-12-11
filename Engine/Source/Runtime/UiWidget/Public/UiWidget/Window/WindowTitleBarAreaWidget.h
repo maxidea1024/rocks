@@ -16,7 +16,7 @@ public:
 protected:
     TypeId SlotType() const noexcept override;
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     ROCKS_PROPERTY(Name = "doubleClickTogglesFullscreen", Edit, Category = "Interaction",

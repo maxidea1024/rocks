@@ -1,13 +1,14 @@
 #include <UiWidget/Effects/ShadowBoxWidgetSlot.generated.h>
 #include "../Core/MakeWidgetElement.h"
 #include <UiWidget/Effects/ShadowBoxWidget.h>
-#include <Core/Diagnostics/Log.h>
 
 namespace rocks::ui {
 
 namespace {
 
-constexpr LogCategory LogShadowWidget{"UiWidget.ShadowBox"};
+// 그림자 값을 만드는 필드다(적용 보고 이름).
+constexpr StringView ShadowFields("shadowOffset/shadowBlur/shadowSpread/shadowColor");
+
 // 애셋에 저장한 모양 값의 상한(마지막 ShadowShape 값)이다.
 constexpr uint8 LastShadowShape = static_cast<uint8>(ShadowShape::Content);
 
@@ -90,50 +91,27 @@ ShadowShape ShadowBoxWidget::GetShape() const noexcept {
     return ToElement(shape_);
 }
 
-void ShadowBoxWidget::ApplyProperties(Element& element) noexcept {
+void ShadowBoxWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<ShadowBox>(element);
     // 손으로 고친 애셋 값은 요소 상태와 상관없이 같은 규칙으로 읽는다(45.6절 12항): Content의
-    // spread는 0이다(drop-shadow에는 spread가 없다). Warning으로 알린다. 모르는 모양 값은
+    // spread는 0이다(drop-shadow에는 spread가 없다). 적용 보고에 적는다(46.7절). 모르는 모양 값은
     // 리플렉션이 쓰기·읽기에서 막는다(선언된 enumerator만 받는다 — 46.2절).
     const ShadowShape shape = GetShape();
     BoxShadow shadow = GetShadow();
-    const bool contentSpread = shape == ShadowShape::Content && shadow.spread != 0;
-    if (contentSpread) {
+    if (shape == ShadowShape::Content && shadow.spread != 0) {
         shadow.spread = 0;
+        report.Corrected("shadowSpread");
     }
 
-    const Result<void> radius = native.SetCornerRadius(cornerRadius_);
+    report.Check("cornerRadius", native.SetCornerRadius(cornerRadius_));
     // spread 제약 때문에 Content로 갈 때는 그림자를 먼저, Box로 갈 때는 모양을 먼저 넣는다.
-    Result<void> shaped = Result<void>::Success();
-    Result<void> shadowed = Result<void>::Success();
     if (shape == ShadowShape::Content) {
-        shadowed = native.SetShadow(shadow);
-        shaped = native.SetShape(shape);
+        report.Check(ShadowFields, native.SetShadow(shadow));
+        report.Check("shape", native.SetShape(shape));
     } else {
-        shaped = native.SetShape(shape);
-        shadowed = native.SetShadow(shadow);
+        report.Check("shape", native.SetShape(shape));
+        report.Check(ShadowFields, native.SetShadow(shadow));
     }
-
-    if (!contentSpread && radius && shaped && shadowed) {
-        // 값이 바로잡히면 다음 잘못된 값을 다시 알린다.
-        invalidWarned_ = false;
-        return;
-    }
-
-    if (invalidWarned_) {
-        return;
-    }
-
-    invalidWarned_ = true;
-    Log::Warning(LogShadowWidget,
-                 "Shadow box widget has invalid values: spread {Spread} is read as {AppliedSpread} "
-                 "for the {Shape} shape; values that still fail keep the element's previous value "
-                 "(corner radius {Radius}, shape {ShapeError}, shadow {ShadowError})",
-                 shadowSpread_, shadow.spread,
-                 shape == ShadowShape::Content ? StringView("Content") : StringView("Box"),
-                 ErrorCodeName(radius ? ErrorCode::None : radius.Error()),
-                 ErrorCodeName(shaped ? ErrorCode::None : shaped.Error()),
-                 ErrorCodeName(shadowed ? ErrorCode::None : shadowed.Error()));
 }
 
 } // namespace rocks::ui

@@ -36,8 +36,8 @@ protected:
     TypeId SlotType() const noexcept override;
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
     // 손으로 고친 애셋의 잘못된 값(음수 강도·반경, 범위 밖 고정 반경)은 Element의 이전 값으로
-    // 두고 Warning을 한 번 남긴다.
-    void ApplyProperties(Element& element) noexcept override;
+    // 두고 적용 보고에 적는다(Widget이 Warning 한 번 — 46.7절).
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     // Element에 넘길 커널이다(고정이 꺼져 있으면 AutoBlurKernelSize).
@@ -65,8 +65,6 @@ private:
         Help = "Color drawn instead of the blur when blurring is unavailable or Low Quality is on.")
     LinearColor fallbackTint_{0, 0, 0, 0};
     ROCKS_NATIVE() Brush fallback_ {};
-    // 잘못된 애셋 값을 알렸는지다(위젯마다 한 번).
-    ROCKS_NATIVE() bool invalidWarned_ = false;
 };
 
 } // namespace rocks::ui

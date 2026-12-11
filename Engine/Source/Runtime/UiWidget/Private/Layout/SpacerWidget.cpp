@@ -21,7 +21,7 @@ Result<void> SpacerWidget::SetSize(Vec2 value) noexcept {
 
     size_ = value;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -31,10 +31,12 @@ Vec2 SpacerWidget::Size() const noexcept {
     return size_;
 }
 
-void SpacerWidget::ApplyProperties(Element& element) noexcept {
+void SpacerWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<SizeBox>(element);
-    (void)native.SetWidthOverride(size_.x);
-    (void)native.SetHeightOverride(size_.y);
+    // 두 축을 모두 넣고, 실패는 필드 하나로 한 번만 적는다.
+    const Result<void> width = native.SetWidthOverride(size_.x);
+    const Result<void> height = native.SetHeightOverride(size_.y);
+    report.Check("size", width ? height : width);
 }
 
 } // namespace rocks::ui

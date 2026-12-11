@@ -3,6 +3,7 @@
 #include "ProjectsRow.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Delegate.h>
 #include <Core/Memory/SharedPtr.h>
 #include <UiCore/Element.h>
 
@@ -22,15 +23,13 @@ class ProjectsRowSource;
 class RecentProjects;
 class ShellProjectSwitch;
 
-// Projects 패널 id다(Window 메뉴·엔진 전용 시작에서 연다).
-inline constexpr StringView ProjectsPanelId = "Projects";
-
-// Projects 패널 본체다(Docs/Design/RocksStrata 30장 STD126·30.4절 8 ST7c3 — UE Project Browser를
-// 셸 패널로). 위는 최근 목록(ProjectsRow), 아래는 Open / Browse... / Remove from List 단추다. 두 번
-// 누르기와 Enter는 Open과 같다. 처음 고른 행은 첫 행이다(키보드만으로 열 수 있다). 지금 프로젝트와
-// 없는 경로의 행은 Open이 꺼진다. 목록이 비면 안내 한 줄을 보인다.
+// Open Project 창 본체다(Docs/Design/RocksStrata 30장 STD126 개정 17·30.4절 8 ST7c4 — UE
+// SProjectDialog 열기 모드). 위는 최근 목록(ProjectsRow), 아래 단추 줄은 [Remove from List] …
+// [Browse...] [Open] [Cancel]이다. 두 번 누르기와 Enter는 Open, Escape는 Cancel과 같다. 처음 고른
+// 행은 첫 행이다(키보드만으로 열 수 있다). 지금 프로젝트와 없는 경로의 행은 Open이 꺼진다. 목록이
+// 비면 안내 한 줄을 보인다.
 //
-// 목록 값(경로 있음 여부 포함)은 Refresh가 다시 읽는다. 저장소가 패널 밖에서 바뀌면 바꾼 쪽이
+// 목록 값(경로 있음 여부 포함)은 Refresh가 다시 읽는다. 저장소가 창 밖에서 바뀌면 바꾼 쪽이
 // Refresh를 부른다.
 //
 // 수명: recent·projects는 본체보다 오래 산다(셸 RunWindows 수명). UI 스레드 전용이다.
@@ -75,6 +74,15 @@ public:
     // 고른 항목을 목록에서 빼고 저장한다(저장 실패는 Warning).
     void RemoveSelected() noexcept;
 
+    // Cancel·Escape가 부르는 닫기다(창이 단다 — 비우면 아무것도 하지 않는다).
+    void SetOnCancel(Delegate<void()>&& onCancel) noexcept {
+        onCancel_ = Move(onCancel);
+    }
+
+    void Cancel() noexcept {
+        onCancel_.ExecuteIfBound();
+    }
+
     const SharedPtr<ui::TextShaper>& Shaper() const noexcept {
         return shaper_;
     }
@@ -93,6 +101,10 @@ public:
 
     ui::Button* RemoveButton() const noexcept {
         return remove_.Get();
+    }
+
+    ui::Button* CancelButton() const noexcept {
+        return cancel_.Get();
     }
 
     // 빈 목록 안내가 보이는가(self-test).
@@ -131,6 +143,8 @@ private:
     SharedPtr<ui::Button> open_;
     SharedPtr<ui::Button> browse_;
     SharedPtr<ui::Button> remove_;
+    SharedPtr<ui::Button> cancel_;
+    Delegate<void()> onCancel_;
     bool initialized_ = false;
 };
 

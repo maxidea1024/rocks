@@ -64,7 +64,7 @@ Result<void> WrapStackWidget::SetSpacing(Vec2 value) noexcept {
 
     spacing_ = value;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 
     return Result<void>::Success();
@@ -74,9 +74,9 @@ Vec2 WrapStackWidget::Spacing() const noexcept {
     return spacing_;
 }
 
-void WrapStackWidget::ApplyProperties(Element& element) noexcept {
+void WrapStackWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
     auto& native = StaticElementCast<WrapStack>(element);
-    (void)native.SetSpacing(spacing_);
+    report.Check("spacing", native.SetSpacing(spacing_));
     native.SetUseAllottedSize(true);
 }
 

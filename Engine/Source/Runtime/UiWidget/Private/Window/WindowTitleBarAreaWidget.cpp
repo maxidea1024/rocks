@@ -17,14 +17,14 @@ Result<SharedPtr<Element>> WindowTitleBarAreaWidget::CreatePanel(Allocator& allo
     return MakeWidgetElement<WindowTitleBarArea>(allocator);
 }
 
-void WindowTitleBarAreaWidget::ApplyProperties(Element& element) noexcept {
+void WindowTitleBarAreaWidget::ApplyProperties(Element& element, PropertyApplyReport&) noexcept {
     StaticElementCast<WindowTitleBarArea>(element).SetDoubleClickTogglesFullscreen(fullscreen_);
 }
 
 void WindowTitleBarAreaWidget::SetDoubleClickTogglesFullscreen(bool enabled) noexcept {
     fullscreen_ = enabled;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 }
 } // namespace rocks::ui
