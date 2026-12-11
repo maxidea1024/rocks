@@ -146,6 +146,15 @@ void ScriptHost::TagSlotsOf(Guid id, StringView member, uint64* slots) const noe
     slots[1] = NumberOfTag(tag);
 }
 
+uint64 ScriptHost::TagNumberOf(Guid id) const noexcept {
+    if (id == Guid{}) {
+        return 0;
+    }
+
+    const tags::TagId tag = tags::Resolve(*tags_, StoredTag(id));
+    return tag.IsValid() ? NumberOfTag(tag) : 0;
+}
+
 Result<sparks::VmBuffer*> ScriptHost::TagSetOf(sparks::VmExecution& execution, Span<const Guid> ids,
                                                StringView member) noexcept {
     using Out = Result<sparks::VmBuffer*>;

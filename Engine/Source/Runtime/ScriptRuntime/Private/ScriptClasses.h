@@ -65,6 +65,17 @@ struct ScriptFieldRecord {
     // Sparks struct 상자 멤버(컨테이너·`S?` — 12절 EI2f8e3e2)의 VM 버퍼 ↔ 상자 변환이다(host 배치
     // 멤버가 가리킨다 — 클래스 필드는 비어 있다).
     ScriptHost::BoxedMember hostBox;
+    // 태그 필드 종류다(ScriptTagField — 0은 아님, 18장 22.5절 a2-D5).
+    uint8 tagField = 0;
+};
+
+// Sparks 태그 필드의 종류다(18장 22.5절 a2-D5): `Tag`(Scalar 1 — 이름 번호, 없음이 없다),
+// `Tag?`(Scalar 2 — 있음 표지·이름 번호), `TagSet`(Buf 1). 엔진 형식은 tags::Tag·tags::TagSet이다.
+enum class ScriptTagField : uint8 {
+    None,
+    Tag,
+    OptionalTag,
+    TagSet
 };
 
 // 모듈이 선언한 Sparks enum의 런타임 등록이다(12절 EI2f8e2). 기록의 주소가 enum의 native 키다
