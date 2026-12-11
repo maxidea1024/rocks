@@ -15,5 +15,6 @@ public sealed class WorldTestFixtures : EngineModuleRules
     // the engine group of a test executable must not register them into every engine.
     protected override LoadingPhase LoadingPhase => LoadingPhase.None;
 
-    protected override string[] PublicDependencies => ["World"];
+    // Tags: TagFixture.h holds persisted Tag/TagSet fields (Docs/Design/TagDictionary.ko.md TD2b graph round trip).
+    protected override string[] PublicDependencies => ["World", "Tags"];
 }

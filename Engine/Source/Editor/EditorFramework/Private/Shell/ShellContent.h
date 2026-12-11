@@ -23,6 +23,8 @@ class TextShaper;
 
 namespace rocks::editor {
 
+class ShellExtensions;
+
 // 셸 내용이다(Docs/Design/RocksStrata 16.3절 4·27장 STD92·28장 STD100): 주 독 영역과 아래 한 줄
 // 상태 표시줄(상태 글 + 진행 영역)을 세로로 쌓고 그 위에 알림 목록을 겹친 루트(Overlay).
 struct ShellContent {
@@ -72,8 +74,10 @@ struct ShellOutputLog {
 };
 
 // 셸 기본 패널 둘을 등록하고 연다(owner는 EditorFramework). Output Log 패널은 log의 고리를 읽는
-// OutputLog다(21장). log는 패널보다 오래 산다.
+// OutputLog다(21장). Tool Parts 패널은 extensions의 갤러리 쪽을 보이는 ToolPartsGallery다(29장
+// ST6e1). makeLabel·resources·log·extensions는 패널보다 오래 산다.
 Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory& makeLabel,
-                                 const ShellResources& resources, ShellOutputLog& log) noexcept;
+                                 const ShellResources& resources, ShellOutputLog& log,
+                                 ShellExtensions& extensions) noexcept;
 
 } // namespace rocks::editor
