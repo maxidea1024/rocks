@@ -49,8 +49,11 @@ Result<void> InspectorPanel::Initialize() noexcept {
     }
 
     view_ = view.Value();
-    auto built = view_->Initialize(
-        {.editors = &editors_, .state = &state_, .layouts = &layouts_, .settings = &settings_});
+    auto built = view_->Initialize({.editors = &editors_,
+                                    .state = &state_,
+                                    .layouts = &layouts_,
+                                    .settings = &settings_,
+                                    .lockable = true});
     view_->SetAssetContext(assets_);
     if (built) {
         built = TryAddChild(view_);
@@ -66,6 +69,12 @@ Result<void> InspectorPanel::Initialize() noexcept {
 
     listening_ = true;
     initialized_ = true;
+    // 풀리면 지금 선택을 따른다(UE는 다음 선택 바뀜까지 옛 객체를 보인다 — 29장 ST6d3a).
+    view_->SetOnLockChanged(Delegate<void(bool)>::CreateLambda([this](bool locked) noexcept {
+        if (!locked) {
+            Follow();
+        }
+    }));
     WatchSelection();
     Follow();
     return Result<void>::Success();
@@ -109,6 +118,12 @@ void InspectorPanel::Follow() noexcept {
                          ErrorCodeName(shown.Error()));
         }
 
+        return;
+    }
+
+    // 잠긴 보기는 선택을 따르지 않는다(29장 ST6d3a — UE SActorDetails bOverrideLock 없음). 레벨이
+    // 바뀌면 ForgetDocument가 먼저 풀었다.
+    if (view_->IsLocked()) {
         return;
     }
 

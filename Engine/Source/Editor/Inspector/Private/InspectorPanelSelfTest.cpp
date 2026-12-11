@@ -1,6 +1,7 @@
 #include "InspectorPanel.h"
 
 #include "InspectorLog.h"
+#include "InspectorNameArea.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/AssetOperationReport.h>
@@ -15,6 +16,7 @@
 #include <Inspector/InspectorView.h>
 #include <ToolElements/Inputs/TransformRowValue.h>
 #include <ToolElements/PropertyGrid/PropertyGrid.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <World/Actor.generated.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
@@ -24,8 +26,9 @@
 // self-test 프로젝트면 레벨을 만들어 열고 Actor 하나를 Spawn해 root SceneComponent를 붙여 고른
 // 뒤 Inspector가 그 Actor를 보이고(Transform 구획 행·Enabled 행), 값 칸 handle로 값을 바꾸면 Actor
 // 값·Transaction 제목("Edit Enabled")이 맞고, 캡처(Inspector.ppm)한 프레임의 Scale 행 이름 뒤에
-// 배율 잠금이 있고, Undo로 돌아가 값 칸이 다시 읽는지, 선택을 비우면 대상 없음 안내인지 확인하고
-// 레벨을 닫는다(셸 self-test는 레벨 없는 상태를 다시 본다).
+// 배율 잠금이 있고, Undo로 돌아가 값 칸이 다시 읽는지, 잠그면 다른 선택(label 붙은 Actor)에도 첫
+// Actor를 보이고 풀면 지금 선택을 따르는지, 선택을 비우면 대상 없음 안내인지 확인하고 레벨을 닫는다
+// (셸 self-test는 레벨 없는 상태를 다시 본다).
 namespace rocks::editor {
 
 namespace {
@@ -43,6 +46,8 @@ constexpr StringView TransformRows[] = {"Actor/Transform/relativeTransform.trans
 constexpr StringView ScaleRow = TransformRows[2];
 // 캡처 파일 이름이다.
 constexpr StringView InspectorCaptureFileName = "Inspector.ppm";
+// 잠금 흐름에서 두 번째로 고를 Actor의 label이다(이름 줄로 보는 Actor를 가린다).
+constexpr StringView SelfTestLockLabel = "Inspector Lock Probe";
 
 // element 아래(자신 포함)의 첫 변환 행 값 칸이다(없으면 null).
 const ui::TransformRowValue* FindScaleValue(const ui::Element& element) noexcept {
@@ -219,6 +224,9 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
                    "the Inspector keeps its drawn value cells for the reread");
         }
 
+        // 잠그면 다른 선택에도 첫 Actor를 보이고, 풀면 지금 선택을 따른다(29장 ST6d3a).
+        passed = CheckLock() && passed;
+
         // 선택을 비우면 대상 없음 안내다.
         expect(session_.Commands()
                        .Select(header(), {.mode = SelectionMode::Replace, .handles = {}})
@@ -232,6 +240,70 @@ bool InspectorPanel::CheckLevelFlow(const PanelSelfCheckContext& context) noexce
     expect(session_.Close(true).IsOk(), "the Inspector self-test level closes");
     expect(!view_->IsShowingGrid() && view_->TargetCount() == 0,
            "the Inspector shows its empty text after the level closes");
+    return passed;
+}
+
+bool InspectorPanel::CheckLock() noexcept {
+    bool passed = true;
+    const auto expect = [&passed](bool condition, StringView check) noexcept {
+        if (!condition) {
+            Log::Error(LogInspector, "Shell self-test check failed: {Check}", check);
+            passed = false;
+        }
+
+        return condition;
+    };
+    const auto header = [this]() noexcept {
+        WorldDocument& document = *session_.Document();
+        return CommandHeader{.requestId = ++requestId_,
+                             .document = document.Id(),
+                             .expectedRevision = document.Revision()};
+    };
+    const auto shownName = [this]() noexcept {
+        const InspectorNameArea* area = view_->NameArea();
+        return area != nullptr && area->NameLabel() != nullptr ? area->NameLabel()->GetText()
+                                                               : StringView();
+    };
+
+    if (!expect(view_->NameArea() != nullptr && view_->SetLocked(true).IsOk() && view_->IsLocked(),
+                "the Inspector locks its selected actor")) {
+        return passed;
+    }
+
+    // label 붙은 Actor 하나를 더 Spawn해 고른다(잠긴 보기는 따르지 않는다).
+    SpawnParams params;
+    params.level = session_.Level();
+    const CommandResult spawned =
+        session_.StructureCommands().SpawnActor(header(), ObjectTypeIdOf<Actor>(), params);
+    const ObjectHandle other =
+        spawned.status == CommandStatus::Success ? spawned.created : ObjectHandle{};
+    bool labeled = false;
+    if (!other.IsNull() && session_.GetWorld() != nullptr) {
+        auto set = session_.GetWorld()->With<Actor>(
+            other, [](Actor& value) noexcept { return value.SetLabel(SelfTestLockLabel).IsOk(); });
+        labeled = set.IsOk() && set.Value();
+    }
+
+    const ObjectHandle chosen[] = {other};
+    if (!expect(labeled, "the Inspector lock actor is spawned with a label") ||
+        !expect(session_.Commands()
+                        .Select(header(), {.mode = SelectionMode::Replace, .handles = chosen})
+                        .status == CommandStatus::Success,
+                "the Inspector lock actor is selected")) {
+        (void)view_->SetLocked(false);
+        return passed;
+    }
+
+    view_->FlushPending();
+    expect(view_->IsLocked() && view_->TargetCount() == 1 && shownName() != SelfTestLockLabel &&
+               view_->FindField(TransformRows[0]).IsValid(),
+           "the locked Inspector keeps showing the first actor");
+
+    // 풀면 지금 선택(label 붙은 Actor)을 보인다.
+    expect(view_->SetLocked(false).IsOk(), "the Inspector unlocks");
+    view_->FlushPending();
+    expect(!view_->IsLocked() && view_->TargetCount() == 1 && shownName() == SelfTestLockLabel,
+           "the unlocked Inspector follows the current selection");
     return passed;
 }
 

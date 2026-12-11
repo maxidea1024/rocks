@@ -64,6 +64,8 @@ private:
     void WatchSelection() noexcept;
     void Follow() noexcept;
     bool CheckLevelFlow(const PanelSelfCheckContext& context) noexcept;
+    // 잠금 흐름이다(열린 레벨에서 보기가 Actor 하나를 보일 때 — 29장 ST6d3a).
+    bool CheckLock() noexcept;
 
     Allocator& allocator_;
     EditorLevelSession& session_;
