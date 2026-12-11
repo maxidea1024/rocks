@@ -377,8 +377,8 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
       imageChildren_(allocator), imageStrings_(allocator), imageTexts_(allocator),
       imageBoxes_(allocator), eventBindings_(allocator), hostEvents_(allocator),
-      literalProviders_(allocator), languageFunctions_(allocator), locPatterns_(allocator),
-      locKeys_(allocator), locLiterals_(allocator) {
+      literalProviders_(allocator), languageFunctions_(allocator), languageEvents_(allocator),
+      locPatterns_(allocator), locKeys_(allocator), locLiterals_(allocator) {
 }
 
 void ScriptHost::BindRegistry(ObjectRegistry* registry,
@@ -957,7 +957,8 @@ Result<sparks::VmHostBinding> ScriptHost::Bind(const sparks::VmBindRequest& requ
         // 엔진 Event는 주인 TypeId·FieldId로 찾고 ScriptAssignable·서술자·인자 형식을 본다(13장
         // d1-D2 — EI2g가 미룬 노출 검사). 같은 이벤트는 묶음 하나를 같이 쓴다.
         if (request.id.IsZero() || request.owner.IsZero()) {
-            return refuse(ErrorCode::InvalidArgument, "the engine event has no stable ID");
+            // 안정 ID 없는 이벤트는 언어 이벤트다(SL 부록 B — 20장 24.8절 c3-D3).
+            return BindLanguageEvent(request, reason);
         }
 
         // host 정의 이벤트(15장 19.14절 f3e-D1)는 reflection 필드보다 먼저 본다.
@@ -1328,11 +1329,17 @@ const ScriptHost::EventBinding* ScriptHost::EventBindingOf(uint64 id) const noex
     return id == 0 || id > eventBindings_.Size() ? nullptr : eventBindings_[id - 1].Get();
 }
 
-Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 binding,
-                                          const sparks::VmEventKey&) noexcept {
+Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 subscriber, uint64 binding,
+                                          const sparks::VmEventKey& key) noexcept {
+    const EventBinding* event = EventBindingOf(binding);
+    // 언어 이벤트는 공급자가 받는다(20장 24.8절 c3-D3 — 발행자가 객체가 아니다).
+    if (event != nullptr && event->language != 0) {
+        const LanguageEventEntry& entry = languageEvents_[event->language - 1];
+        return entry.connect(entry.context, event->languageValue, publisher, subscriber, key);
+    }
+
     // host 정의 이벤트는 C++ 구독이 없다(연결은 VM 발행자별 표에만 — 19.14절 f3e-D2).
-    if (const EventBinding* event = EventBindingOf(binding);
-        event != nullptr && event->hosted != 0) {
+    if (event != nullptr && event->hosted != 0) {
         return Result<void>::Success();
     }
 
@@ -1341,9 +1348,15 @@ Result<void> ScriptHost::OnEventConnected(uint64 publisher, uint64 binding,
                : eventSink_.connected(eventSink_.context, publisher, binding);
 }
 
-void ScriptHost::OnEventDisconnected(uint64 publisher, uint64 binding) noexcept {
-    if (const EventBinding* event = EventBindingOf(binding);
-        event != nullptr && event->hosted != 0) {
+void ScriptHost::OnEventDisconnected(uint64 publisher, uint64 subscriber, uint64 binding) noexcept {
+    const EventBinding* event = EventBindingOf(binding);
+    if (event != nullptr && event->language != 0) {
+        const LanguageEventEntry& entry = languageEvents_[event->language - 1];
+        entry.disconnect(entry.context, event->languageValue, publisher, subscriber);
+        return;
+    }
+
+    if (event != nullptr && event->hosted != 0) {
         return;
     }
 

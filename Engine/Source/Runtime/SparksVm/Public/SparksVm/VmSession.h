@@ -469,6 +469,15 @@ public:
     Result<void> PostNative(uint64 publisher, const VmEventKey& key, Span<const uint64> scalars,
                             Span<const uint64> refs, Span<VmBuffer* const> buffers) noexcept;
 
+    // 구독자 하나에게만 주는 native 발행이다(ScriptRuntime 20장 24.8절 c3-D2 — 같은 발행자를 여러
+    // instance가 듣지만 각자 자기 원천에서 받는 언어 이벤트, 예: 입력 phase). PostNative와 같되
+    // 항목은 subscriber(instance handle)의 연결·이벤트 대기에만 간다. 전달 때 그 instance가
+    // 떼어졌거나 번호가 다시 쓰였으면 아무에게도 주지 않는다. 오류는 PostNative와 같고,
+    // subscriber가 붙은 instance가 아니면 NotFound(항목 없음 — 버림 수에 세지 않는다)다.
+    Result<void> PostNativeTo(uint64 subscriber, uint64 publisher, const VmEventKey& key,
+                              Span<const uint64> scalars, Span<const uint64> refs,
+                              Span<VmBuffer* const> buffers) noexcept;
+
     // 엔진 경로(host 필드 연산 prepare — Registry 경로 쓰기·편집·직렬화 적용)로 instance 필드를 곧
     // 바꿀 것을 기록한다(ScriptRuntime 18절 e2-D1). SETF 기록과 같다: 판정 구간(조각 — 실행 밖이면
     // 다음 Drain까지)에서 처음이면 지금 값을 시작 값으로 두고, 활성 instance이고 억제 문맥이 아니면
@@ -882,6 +891,7 @@ private:
         uint64 connectionOrder = 0;
         uint64 afterSequence = 0;
         uint64 binding = 0;     // Event: host가 묶은 엔진 Event의 묶음 id(0이면 Sparks 이벤트)
+        uint64 subscriber = 0;  // Event: 연결 통지의 구독자 handle(만든 조각의 instance — c3-D1)
         bool noticed = false;   // Event: host 연결 통지를 냈고 해제 통지 전이다
         bool listening = false; // Event: 발행자 청취 수(listeners_)에 들어 있다
         uint32 child =
@@ -956,11 +966,14 @@ private:
         // host Changed 원천(감시 엔진 필드 — 18절 e1-D3)도 같다.
         uint64 binding = 0;
         bool changed = false; // `on X.F.Changed` 연결
+        // 구독 instance의 handle이다(host 통지 — 미룬 해제 때 번호가 다시 쓰였을 수 있다, c3-D1).
+        uint64 subscriberHandle = 0;
     };
 
     // host 연결 통지 하나다(reload의 미룬 제거·이번 reload의 더하기 — d1-D3).
     struct EventNotice {
         uint64 publisher = 0;
+        uint64 subscriber = 0;
         uint64 binding = 0;
     };
 
@@ -988,6 +1001,10 @@ private:
         const VmLinkedModule* targetModule = nullptr;
         uint32 targetHandler = NoBytecodeIndex;
         bool native = false; // host 엔진 Event 발행(스크립트 큐 상한에 세지 않는다 — d1-D5)
+        // 구독자 하나에게만 주는 native 항목(PostNativeTo — c3-D2)이면 그 instance 번호와 생성
+        // 번호다(NoBytecodeIndex면 모든 구독자).
+        uint32 only = NoBytecodeIndex;
+        uint64 onlySerial = 0;
     };
 
     // 조각 안에서 처음 쓴 필드(Changed — SL 5.3절)다. 엔진 경로 쓰기도 같다(18절 e2-D1).
@@ -1004,6 +1021,11 @@ private:
         bool changed = false; // 조각 끝 판정: 시작 값과 다르다(원천 연결 다시 풀기)
     };
 
+    // PostNative·PostNativeTo의 공용 길이다(only는 구독자 하나 instance 번호, 없으면
+    // NoBytecodeIndex).
+    Result<void> PostNativeItem(uint32 only, uint64 publisher, const VmEventKey& key,
+                                Span<const uint64> scalars, Span<const uint64> refs,
+                                Span<VmBuffer* const> buffers) noexcept;
     // EMIT(실행 중)이 부른다: 항목을 넣는다. 반환은 fault 종류.
     VmFaultKind EnqueueFromScript(const VmLinkedModule& module, uint32 eventRef,
                                   Span<const uint64> scalars, Span<const uint64> refs,

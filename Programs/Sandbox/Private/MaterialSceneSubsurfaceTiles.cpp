@@ -20,6 +20,8 @@ constexpr double CenterCdfAmbiguity = 1.0e-4;
 constexpr rocks::uint32 MinimumDecidedTiles = 4;
 // 처음 몇 어긋남만 출력한다.
 constexpr rocks::uint32 PrintedTileMismatches = 4;
+// 타일 최소 CDF 분포를 출력하는 분위수(%)다(프레임 문턱을 고른 근거 — 측정).
+constexpr rocks::uint32 TileCdfQuantiles[] = {10, 25, 50, 75, 90};
 
 // 장면 texel 하나의 산란 판정 재료다.
 struct TileTexel {
@@ -112,7 +114,7 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
     }
 
     const double sssScaleX =
-        rocks::render::SubsurfaceScaleX(run.view.viewToClip.At(0, 0), run.view.subsurfaceScale);
+        rocks::render::SubsurfaceScaleX(run.view.viewToClip.At(0, 0), tiles.subsurfaceScale);
     const double threshold = tiles.threshold;
     const double sceneInverseX = 1.0 / sceneExtent.x;
     const double sceneInverseY = 1.0 / sceneExtent.y;
@@ -124,6 +126,8 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
     rocks::uint32 decidedEffective = 0;
     rocks::uint32 scatterTiles = 0;
     double minimumCdf = 2.0;
+    // 산란 타일마다 산란 표본 CDF의 최솟값이다(타일 passthrough는 모든 표본이 문턱 이상).
+    rocks::Array<double> tileCdfs(allocator);
     double maximumCdf = -1.0;
     const rocks::int32 tileSize = static_cast<rocks::int32>(rocks::render::SubsurfaceTileSize);
     for (rocks::int32 tileY = 0; tileY < dimension.y; ++tileY) {
@@ -131,6 +135,7 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
             rocks::uint32 scatterCount = 0;
             rocks::uint32 passthroughCount = 0;
             bool ambiguous = false;
+            double tileMinimumCdf = 2.0;
             for (rocks::int32 thread = 0; thread < tileSize * tileSize; ++thread) {
                 const rocks::IntVec2 pos(viewport.rectMin.x + tileX * tileSize + thread % tileSize,
                                          viewport.rectMin.y + tileY * tileSize + thread / tileSize);
@@ -159,6 +164,7 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
                             effective = effective || sample.effective;
                             ambiguous = ambiguous || sample.ambiguous;
                             minimumCdf = rocks::math::Min(minimumCdf, sample.cdf);
+                            tileMinimumCdf = rocks::math::Min(tileMinimumCdf, sample.cdf);
                             maximumCdf = rocks::math::Max(maximumCdf, sample.cdf);
                         }
                     }
@@ -170,6 +176,7 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
                     ambiguous = ambiguous || sample.ambiguous;
                     if (sample.scatter) {
                         minimumCdf = rocks::math::Min(minimumCdf, sample.cdf);
+                        tileMinimumCdf = rocks::math::Min(tileMinimumCdf, sample.cdf);
                         maximumCdf = rocks::math::Max(maximumCdf, sample.cdf);
                     }
                 }
@@ -189,6 +196,9 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
             const rocks::uint32 actual =
                 tiles.flags[static_cast<rocks::usize>(tileY) * dimension.x + tileX];
             scatterTiles += scatterCount > 0 ? 1u : 0u;
+            if (scatterCount > 0) {
+                (void)tileCdfs.TryPushBack(tileMinimumCdf);
+            }
             ambiguousTiles += ambiguous ? 1u : 0u;
             if (scatterCount > 0 && !ambiguous) {
                 decidedPassthrough += passthroughCount == scatterCount ? 1u : 0u;
@@ -249,6 +259,28 @@ void CheckTileFrame(const char* label, const ShadingModelSceneReadback& run, roc
     check(all > 0, "scene I subsurface tiles find scattering pixels");
     // 두 프레임 모두 모호하지 않은 passthrough 타일과 효과 있는 타일이 함께 있어야 한다(공허 방지 —
     // 리뷰 반영: 모호 타일은 passthrough 비트를 대조하지 않는다).
+    // 타일 최소 CDF 분위수다(삽입 정렬 — 타일 수백 개).
+    for (rocks::usize index = 1; index < tileCdfs.Size(); ++index) {
+        const double value = tileCdfs[index];
+        rocks::usize at = index;
+        while (at > 0 && tileCdfs[at - 1] > value) {
+            tileCdfs[at] = tileCdfs[at - 1];
+            --at;
+        }
+
+        tileCdfs[at] = value;
+    }
+
+    if (!tileCdfs.IsEmpty()) {
+        printf("    %s scene I subsurface tiles %s: tile minimum CDF", label, name);
+        for (const rocks::uint32 quantile : TileCdfQuantiles) {
+            const rocks::usize at = (tileCdfs.Size() - 1) * quantile / 100;
+            printf(" p%u %.4f", quantile, tileCdfs[at]);
+        }
+
+        printf("\n");
+    }
+
     printf("    %s scene I subsurface tiles %s: decided passthrough %u, decided effective %u\n",
            label, name, decidedPassthrough, decidedEffective);
     check(passthrough > 0 && passthrough < all && decidedPassthrough >= MinimumDecidedTiles &&

@@ -2175,7 +2175,7 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
         for (usize i = 0; i < agents_.Size(); ++i) {
             Result<NavMesh> built =
                 NavMeshBuilder::Build(input, bounds.View(), agents_[i].agent, agents_[i].generation,
-                                      areas_, world.GcScheduler());
+                                      areas_, world.GcScheduler(), static_cast<uint32>(i));
             if (!built) {
                 // 쓰던 navmesh를 잃지 않게 이전 것을 둔다. 할당 실패는 다음 Tick에 다시 짓고(4.10절
                 // NV4a3a 리뷰 L1), 입력 오류는 다음 바뀜까지 둔다(같은 입력이면 같은 오류). 재시도

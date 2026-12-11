@@ -1,6 +1,9 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
+#include <Navigation/NavDroppedLink.h>
 #include <Navigation/NavTileCoord.h>
 
 namespace rocks {
@@ -20,7 +23,7 @@ class NavMeshBuilder;
 //   }
 class ROCKS_NAVIGATION_API NavTileData {
 public:
-    NavTileData() noexcept = default;
+    NavTileData() noexcept;
     NavTileData(NavTileData&& other) noexcept;
     NavTileData& operator=(NavTileData&& other) noexcept;
     ~NavTileData();
@@ -35,6 +38,12 @@ public:
     // 다각형이 없다(commit은 지우기만).
     bool IsEmpty() const noexcept {
         return data_ == nullptr;
+    }
+
+    // 시작점이 이 tile인데 Detour가 저장하지 않은 off-mesh link다(6.2절 ND26 — 빈 tile이면 시작점이
+    // 이 tile인 link 모두). 부른 쪽이 Warning을 낸다.
+    Span<const NavDroppedLink> DroppedLinks() const noexcept {
+        return droppedLinks_.View();
     }
 
     // 지은 navmesh의 빌드 번호다(NavMesh::BuildSerial과 다르면 commit이 거부된다).
@@ -56,6 +65,7 @@ private:
     uint8* data_ = nullptr;
     int32 size_ = 0;
     uint64 buildSerial_ = 0;
+    Array<NavDroppedLink> droppedLinks_;
 };
 
 } // namespace rocks

@@ -43,6 +43,10 @@ inline constexpr float MaxSubsurfaceScale = NumericLimits<float>::Max();
 inline constexpr float DefaultSubsurfaceSubpixelThreshold = 1.0f;
 inline constexpr float MinSubsurfaceSubpixelThreshold = 0.0f;
 inline constexpr float MaxSubsurfaceSubpixelThreshold = NumericLimits<float>::Max();
+// 분리형 산란 표본 집합(UE r.SSS.SampleSet — 0: 6 표본 커널, 1: 9, 2: 13)의 기본값과 최댓값이다
+// (Renderer 32.8.4절 RS9b3b). 렌더러가 최댓값으로 자른다.
+inline constexpr uint32 DefaultSubsurfaceSampleSet = 2;
+inline constexpr uint32 MaxSubsurfaceSampleSet = 2;
 
 struct ViewDesc {
     ViewId id;
@@ -102,6 +106,10 @@ struct ViewDesc {
     // 산란 후처리를 하는가(UE show flag SubsurfaceScattering)다. 거짓이면 산란 켬 view도 setup·
     // 합성곱 없이 재합성만 한다(Bypass — 에디터 보기 메뉴·시험).
     bool subsurfaceScatteringPass = true;
+    // 분리형 산란의 표본 집합(UE r.SSS.SampleSet)과 입력 bilinear 필터(UE r.SSS.Filter — 거짓이면
+    // point)다(32.8.4절 RS9b3b). 호스트가 설정 render.subsurface.sample_set·filter를 준다.
+    uint32 subsurfaceSampleSet = DefaultSubsurfaceSampleSet;
+    bool subsurfaceBilinearFilter = true;
 };
 
 } // namespace rocks::render
