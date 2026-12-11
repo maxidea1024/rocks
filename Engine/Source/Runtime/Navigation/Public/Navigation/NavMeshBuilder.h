@@ -82,6 +82,14 @@ public:
     // 한도 밖 — Warning).
     static Result<Box<double>> TileInputBounds(const NavMesh& navMesh, NavTileCoord tile) noexcept;
 
+    // area(월드 cm — dirty 영역)가 바꿀 수 있는 tile 좌표를 (y, x) 순서·중복 없이 out 뒤에 더한다
+    // (4.10절 NV4a3a — UE MarkDirtyTiles·GrowDirtyBounds): area Z가 빌드 높이 범위(± cellHeight)와
+    // 겹치고, area가 TileInputBounds와 겹치며(XY를 borderSize·cs와 한 cell만큼 넓힘), 어떤 빌드
+    // 경계 tile 범위 안인 좌표다. 실패: NotReady(빈 navmesh), InvalidArgument(유효하지 않은 상자 —
+    // Warning), OutOfMemory(out은 그대로).
+    static Result<void> AppendDirtyTiles(const NavMesh& navMesh, const Box<double>& area,
+                                         Array<NavTileCoord>& out) noexcept;
+
     // navMesh 빌드 경계와 겹치는 tile 좌표를 (y, x) 순서로 out 뒤에 더한다(겹친 경계는 한 번).
     // 실패: NotReady(빈 navmesh), OutOfMemory.
     static Result<void> AppendBoundsTiles(const NavMesh& navMesh,

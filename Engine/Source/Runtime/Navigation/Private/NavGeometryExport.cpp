@@ -690,8 +690,7 @@ Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
     return Result<void>::Success();
 }
 
-Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
-                                const NavAreaTable& areas, NavGeometry& out) noexcept {
+Result<void> CollectNavComponentHandles(World& world, Array<ObjectHandle>& out) noexcept {
     Array<ObjectHandle> actors(NavigationAllocator());
     bool listed = true;
     world.ForEachActor(
@@ -702,7 +701,7 @@ Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
 
     // 파괴 요청 아닌 Actor의 컴포넌트를 handle 순서로 낸다(4.10절 NV4a2 — tile 다시 짓기의 색인
     // 질의와 같은 순서라 증분 tile = 전체 빌드 tile).
-    Array<ObjectHandle> components(NavigationAllocator());
+    const usize start = out.Size();
     for (const ObjectHandle actor : actors) {
         if (world.IsPendingDestroy(actor)) {
             continue;
@@ -713,16 +712,26 @@ Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
             continue;
         }
 
-        const usize first = components.Size();
-        if (!components.TryResize(first + count.Value())) {
+        const usize first = out.Size();
+        if (!out.TryResize(first + count.Value())) {
+            (void)out.TryResize(start);
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        (void)world.GetComponents(actor,
-                                  Span<ObjectHandle>(components.Data() + first, count.Value()));
+        (void)world.GetComponents(actor, Span<ObjectHandle>(out.Data() + first, count.Value()));
     }
 
-    algo::Sort(components.View(), &ObjectHandleLess);
+    algo::Sort(Span<ObjectHandle>(out.Data() + start, out.Size() - start), &ObjectHandleLess);
+    return Result<void>::Success();
+}
+
+Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
+                                const NavAreaTable& areas, NavGeometry& out) noexcept {
+    Array<ObjectHandle> components(NavigationAllocator());
+    if (Result<void> listed = CollectNavComponentHandles(world, components); !listed) {
+        return listed;
+    }
+
     return CollectNavElements(world, physics, areas, components.View(), out);
 }
 

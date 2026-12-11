@@ -80,6 +80,11 @@ Result<InspectorValueCell> MakeVectorValue(const InspectorValueArgs& args) noexc
         ready = box.SetNumericKind(NumericKindOf(edits.Value()->components[0].kind));
     }
 
+    // struct 필드의 Units는 모든 성분 단위다(29장 ST6c1 세부 6 — 원소 행은 컨테이너 필드 메타).
+    if (ready) {
+        ready = box.SetUnits(FieldUnitOptions(args.handle.Field()));
+    }
+
     if (ready) {
         ready = ShowVector(box, args.handle, args.allocator);
     }

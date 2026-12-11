@@ -1120,6 +1120,77 @@ Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> til
     return Result<void>::Success();
 }
 
+Result<void> NavMeshBuilder::AppendDirtyTiles(const NavMesh& navMesh, const Box<double>& area,
+                                              Array<NavTileCoord>& out) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    if (!area.IsValid()) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh dirty area rejected: the box is not finite or its minimum exceeds "
+                     "its maximum");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 높이 범위(± cellHeight)와 겹치지 않으면 어떤 tile도 아니다(TileInputBounds의 Z와 같다).
+    const navigation::NavBuildPlan& plan = state->plan;
+    const Vec3d& origin = state->origin;
+    const double cellHeight = static_cast<double>(plan.config.ch);
+    if (area.max.z - origin.z < static_cast<double>(plan.minHeight) - cellHeight ||
+        area.min.z - origin.z > static_cast<double>(plan.maxHeight) + cellHeight) {
+        return Result<void>::Success();
+    }
+
+    // XY를 가장자리와 한 cell만큼 넓힌 tile 범위(= TileInputBounds와 겹치는 tile — UE
+    // GrowDirtyBounds)를 경계마다 경계 tile 범위와 자른다.
+    const double tileWidth = static_cast<double>(plan.tileWidth);
+    const double grow =
+        static_cast<double>(plan.config.borderSize) * static_cast<double>(plan.config.cs) +
+        static_cast<double>(plan.config.cs);
+    const double firstX = math::Floor((-(area.max.x - origin.x) - grow) / tileWidth);
+    const double lastX = math::Floor((-(area.min.x - origin.x) + grow) / tileWidth);
+    const double firstY = math::Floor((-(area.max.y - origin.y) - grow) / tileWidth);
+    const double lastY = math::Floor((-(area.min.y - origin.y) + grow) / tileWidth);
+    const usize before = out.Size();
+    for (const Box<double>& box : state->bounds) {
+        const NavBoundsTiles range = TilesOf(box, origin, tileWidth);
+        const double x0 = math::Max(firstX, range.firstX);
+        const double x1 = math::Min(lastX, range.lastX);
+        const double y0 = math::Max(firstY, range.firstY);
+        const double y1 = math::Min(lastY, range.lastY);
+        if (x0 > x1 || y0 > y1) {
+            continue;
+        }
+
+        for (int ty = static_cast<int>(y0); ty <= static_cast<int>(y1); ++ty) {
+            for (int tx = static_cast<int>(x0); tx <= static_cast<int>(x1); ++tx) {
+                if (!out.TryPushBack(NavTileCoord{tx, ty})) {
+                    (void)out.TryResize(before);
+                    return Result<void>::Failure(ErrorCode::OutOfMemory);
+                }
+            }
+        }
+    }
+
+    // 겹친 경계가 함께 덮는 좌표는 한 번만 더한다.
+    const Span<NavTileCoord> added(out.Data() + before, out.Size() - before);
+    auto coordBefore = [](const NavTileCoord& a, const NavTileCoord& b) noexcept {
+        return a.y != b.y ? a.y < b.y : a.x < b.x;
+    };
+    algo::Sort(added, coordBefore);
+    usize unique = 0;
+    for (usize i = 0; i < added.Size(); ++i) {
+        if (unique == 0 || coordBefore(added[unique - 1], added[i])) {
+            added[unique++] = added[i];
+        }
+    }
+
+    (void)out.TryResize(before + unique);
+    return Result<void>::Success();
+}
+
 Result<void> NavMeshBuilder::AppendBoundsTiles(const NavMesh& navMesh,
                                                Array<NavTileCoord>& out) noexcept {
     const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);

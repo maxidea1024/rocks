@@ -381,6 +381,75 @@ TEST(NavTile_PoolAndBoundsTiles) {
     CHECK(NavMesh().TilePoolSize() == 0u);
 }
 
+TEST(NavTile_DirtyTiles) {
+    // dirty 영역이 고르는 tile(4.10절 NV4a3a): tile 가운데 작은 영역은 그 tile 하나, 입력 범위
+    // 가장자리 안이면 이웃도, 높이 범위·경계 밖은 없음, 전체를 덮으면 경계 tile 목록과 같다(겹친
+    // 경계 중복 없이). 잘못된 상자·빈 navmesh는 거부한다.
+    Result<NavMesh> built = BuildRich(RichGeometry());
+    REQUIRE(built);
+    const NavMesh& navMesh = built.Value();
+    SystemAllocator allocator;
+    Array<NavTileCoord> bounds(allocator);
+    REQUIRE(NavMeshBuilder::AppendBoundsTiles(navMesh, bounds));
+    REQUIRE(bounds.Size() > 4u);
+    // x 양쪽 이웃이 모두 경계 tile인 좌표를 고른다.
+    NavTileCoord inside = bounds[0];
+    for (usize i = 1; i + 1 < bounds.Size(); ++i) {
+        if (bounds[i - 1].y == bounds[i].y && bounds[i + 1].y == bounds[i].y &&
+            bounds[i - 1].x + 1 == bounds[i].x && bounds[i].x + 1 == bounds[i + 1].x) {
+            inside = bounds[i];
+            break;
+        }
+    }
+
+    REQUIRE(!(inside == bounds[0]));
+    Result<Box<double>> range = NavMeshBuilder::TileInputBounds(navMesh, inside);
+    REQUIRE(range);
+    const Vec3d center = range.Value().Center();
+    auto pointArea = [](const Vec3d& at) noexcept {
+        return Box<double>(at - Vec3d(1.0, 1.0, 1.0), at + Vec3d(1.0, 1.0, 1.0));
+    };
+
+    Array<NavTileCoord> coords(allocator);
+    REQUIRE(NavMeshBuilder::AppendDirtyTiles(navMesh, pointArea(Vec3d(center.x, center.y, 0.0)),
+                                             coords));
+    REQUIRE(coords.Size() == 1u);
+    CHECK(coords[0] == inside);
+
+    // 입력 범위 안이지만 tile 밖(가장자리 넓힘)이면 이웃 tile도 고른다.
+    coords.Clear();
+    const Vec3d edge(range.Value().min.x + 2.0, center.y, 0.0);
+    REQUIRE(NavMeshBuilder::AppendDirtyTiles(navMesh, pointArea(edge), coords));
+    REQUIRE(coords.Size() == 2u);
+    CHECK((coords[0] == inside || coords[1] == inside));
+    CHECK(coords[0].y == coords[1].y);
+    CHECK(coords[0].x + 1 == coords[1].x);
+
+    // 높이 범위 위·경계 밖은 없다.
+    coords.Clear();
+    REQUIRE(NavMeshBuilder::AppendDirtyTiles(
+        navMesh, pointArea(Vec3d(center.x, center.y, RichBounds[0].max.z + 500.0)), coords));
+    REQUIRE(NavMeshBuilder::AppendDirtyTiles(navMesh, pointArea(Vec3d(-20000.0, -20000.0, 0.0)),
+                                             coords));
+    CHECK(coords.IsEmpty());
+
+    // 전체를 덮으면 경계 tile 목록과 같다(겹친 경계는 한 번, (y, x) 순).
+    REQUIRE(NavMeshBuilder::AppendDirtyTiles(
+        navMesh, Bounds(-100000.0, -100000.0, -100.0, 100000.0, 100000.0, 100.0), coords));
+    REQUIRE(coords.Size() == bounds.Size());
+    for (usize i = 0; i < coords.Size(); ++i) {
+        CHECK(coords[i] == bounds[i]);
+    }
+
+    // 잘못된 상자·빈 navmesh(out은 그대로).
+    Result<void> inverted =
+        NavMeshBuilder::AppendDirtyTiles(navMesh, Bounds(10.0, 0.0, 0.0, 0.0, 10.0, 10.0), coords);
+    CHECK(!inverted && inverted.Error() == ErrorCode::InvalidArgument);
+    Result<void> empty = NavMeshBuilder::AppendDirtyTiles(NavMesh(), pointArea(center), coords);
+    CHECK(!empty && empty.Error() == ErrorCode::NotReady);
+    CHECK(coords.Size() == bounds.Size());
+}
+
 TEST(NavTile_CoordinateRules) {
     // 경계 밖 좌표는 빈 tile이고, 정밀도 한도 밖 좌표는 거부한다. 빈 navmesh는 NotReady다.
     const NavGeometry geometry = RichGeometry();

@@ -346,8 +346,10 @@ TEST(PrefabEditing_RemoveNested) {
 // 본문 행 다시 잇기(15.29.20절 M2): 바깥 본문 link(strong → N holder, crew[0] → N target)와 link2
 // (strong → 다른 중첩 M holder)가 있는 세션에서 N에 G를 더하면 link가 새 N 노드를, link2는 M
 // 그대로를 가리킨다. link weak를 층 sub로 바꾼 뒤 G를 빼면 weak는 null과 진단, strong·crew는 새 N
-// 노드다. 다시 저장하면 행 셋(N holder·N target·M holder)이다. 본문 rider root를 N 층 노드에 붙이면
-// 다시 spawn 때 그 자리는 다시 잇지 않는다는 Warning이 난다.
+// 노드다. 연 뒤 놓은 본문 Actor late(strong → N holder, weak → N target)도 새 N 노드로
+// 이어진다(15.29.22 절 M1). 세션 저장 입력 roots는 Actors()라 다시 저장하면 행 셋(N holder·N
+// target·M holder)이다. 본문 rider root를 N 층 노드에 붙이면 다시 spawn 때 그 자리는 다시 잇지
+// 않는다는 Warning이 난다.
 TEST(PrefabEditing_NestedRowsRelinked) {
     SaveScene save("prefab-nested-edit-rows");
     REQUIRE(save.ready);
@@ -394,6 +396,19 @@ TEST(PrefabEditing_NestedRowsRelinked) {
     const PrefabInstanceId m = open.NestedOf(session, SecondInstance);
     const ObjectHandle mTarget = StrongOf(other, openedLink2);
     REQUIRE(!mTarget.IsNull());
+    // 연 뒤 놓은 본문 Actor(세션 Actors()에 없음 — 15.29.22절 M1)의 strong·weak도 다시 잇는다.
+    const ObjectHandle late = SpawnSessionActor<PrefabLinkActor>(open);
+    REQUIRE(!late.IsNull());
+    {
+        const PrefabInstanceId n = open.NestedOf(session, FirstInstance);
+        auto openedHolder = FindPrefabNode(opened, n, nodes.holder);
+        auto openedTarget = FindPrefabNode(opened, n, nodes.target);
+        REQUIRE(openedHolder && openedTarget);
+        REQUIRE(WriteReference(allocator, other, late, strongPath, openedHolder.Value(),
+                               ValueKind::ObjectReference));
+        REQUIRE(WriteReference(allocator, other, late, weakPath, openedTarget.Value(),
+                               ValueKind::WeakObjectReference));
+    }
 
     auto added = AddPrefabAddedNested(
         session, EditInput(save, open, session, open.NestedOf(session, FirstInstance)), LayerNode,
@@ -406,6 +421,9 @@ TEST(PrefabEditing_NestedRowsRelinked) {
         CHECK(targets.crew == FindPrefabNode(opened, added.Value(), nodes.target).Value());
         CHECK(StrongOf(other, openedLink2) == mTarget);
         CHECK(open.NestedOf(session, SecondInstance) == m);
+        const LinkTargets lateTargets = TargetsOf(other, late);
+        CHECK(lateTargets.strong == FindPrefabNode(opened, added.Value(), nodes.holder).Value());
+        CHECK(lateTargets.weak == FindPrefabNode(opened, added.Value(), nodes.target).Value());
     }
 
     auto layerSub = LayerNodeOf(opened, added.Value(), nodes.sub);
@@ -447,8 +465,8 @@ TEST(PrefabEditing_NestedRowsRelinked) {
 // 거부(15.29.18·15.29.20절): 세션 밖·무효 instance·빈 guids·placements null·set null·prefab 0
 // InvalidArgument, 겹치는 G(기준 중첩 instanceGuid·원형 노드 NodeGuid·이미 더한 G) AlreadyExists,
 // 없는 G 빼기 NotFound, 세션 prefab 자신·그것을 품은 prefab 더하기 InvalidArgument·PrefabCycle,
-// 없는 prefab 더하기 실패, 다른 인스턴스의 상태로 다시 spawn InvalidArgument. 모두 세션
-// id·인스턴스가 그대로다.
+// 없는 prefab 더하기 실패, 다른 인스턴스의 상태·층 목록이 기록과 다른 상태로 다시 spawn
+// InvalidArgument. 모두 세션 id·인스턴스·노드 handle·진단 칸이 그대로다(15.29.22절 R1·R3).
 TEST(PrefabEditing_NestedEditRejects) {
     SaveScene save("prefab-nested-edit-rejects");
     REQUIRE(save.ready);
@@ -474,14 +492,23 @@ TEST(PrefabEditing_NestedEditRejects) {
     const PrefabInstanceRecord* record = RecordOf(open, id);
     REQUIRE(record != nullptr);
     const Guid archetypeNode = record->archetype->NodeInfo()[0].node;
+    const ObjectHandle firstNode = record->nodes[0];
+    REQUIRE(!firstNode.IsNull());
+    // 상태 불변 실패는 진단 칸도 바꾸지 않는다(15.29.22절 R1).
+    Array<PrefabOverrideIssue> rejectIssues(allocator);
     auto unchanged = [&]() noexcept {
         CHECK(session.Variant() == id);
         CHECK(RecordOf(open, id) != nullptr);
+        CHECK(rejectIssues.IsEmpty());
+        CHECK(!open.side.world->IsPendingDestroy(firstNode));
+        const PrefabInstanceRecord* now = RecordOf(open, id);
+        CHECK(now != nullptr && now->nodes[0] == firstNode);
     };
     auto addError = [&](PrefabInstanceEditInput input, Guid node, AssetId prefab,
                         AssetDiagnosticCode* code = nullptr) noexcept {
         PrefabInstanceId current;
         input.current = &current;
+        input.issues = &rejectIssues;
         AssetDiagnostic failure;
         auto added = AddPrefabAddedNested(session, input, node, prefab, LayerAt(), &failure);
         CHECK(current == input.instance);
@@ -529,8 +556,8 @@ TEST(PrefabEditing_NestedEditRejects) {
     unchanged();
     {
         AssetDiagnostic failure;
-        auto missing = RemovePrefabAddedNested(session, EditInput(save, open, session, id),
-                                               LayerNode, &failure);
+        auto missing = RemovePrefabAddedNested(
+            session, EditInput(save, open, session, id, &rejectIssues), LayerNode, &failure);
         CHECK(!missing && missing.Error() == ErrorCode::NotFound);
         unchanged();
     }
@@ -540,18 +567,40 @@ TEST(PrefabEditing_NestedEditRejects) {
         state.archetype = record->archetype;
         REQUIRE(state.placement.prefab.TryAssign(record->asset, StringView()));
         state.placement.instanceGuid = SecondInstance;
-        auto refused =
-            RespawnPrefabEditInstance(session, EditInput(save, open, session, id), state);
+        auto refused = RespawnPrefabEditInstance(
+            session, EditInput(save, open, session, id, &rejectIssues), state);
         CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
         unchanged();
     }
 
-    auto added = AddPrefabAddedNested(session, EditInput(save, open, session, id), LayerNode,
-                                      FixedId(DuoId), LayerAt());
+    PrefabInstanceEditState before(allocator);
+    PrefabInstanceEditInput addInput = EditInput(save, open, session, id);
+    addInput.before = &before;
+    auto added = AddPrefabAddedNested(session, addInput, LayerNode, FixedId(DuoId), LayerAt());
     REQUIRE(added);
     CHECK(addError(EditInput(save, open, session, added.Value()), LayerNode, FixedId(DuoId)) ==
           ErrorCode::AlreadyExists);
     CHECK(session.Variant() == added.Value());
+
+    // 층 목록과 기록의 NestedInstance가 다른 state(층 원형 + 층 없는 before 기록)는 파괴 전에
+    // 거부한다(15.29.22절 R3 — 인스턴스·handle 그대로).
+    {
+        const PrefabInstanceRecord* layered = RecordOf(open, added.Value());
+        REQUIRE(layered != nullptr);
+        const ObjectHandle layeredFirst = layered->nodes[0];
+        PrefabInstanceEditState mismatched(allocator);
+        REQUIRE(CopyPrefabOverrideSet(before.placement.overrides, mismatched.placement.overrides));
+        REQUIRE(mismatched.placement.prefab.TryAssign(before.placement.prefab.asset, StringView()));
+        mismatched.placement.instanceGuid = before.placement.instanceGuid;
+        mismatched.placement.transform = before.placement.transform;
+        mismatched.archetype = layered->archetype;
+        auto refused = RespawnPrefabEditInstance(
+            session, EditInput(save, open, session, added.Value(), &rejectIssues), mismatched);
+        CHECK(!refused && refused.Error() == ErrorCode::InvalidArgument);
+        CHECK(session.Variant() == added.Value());
+        CHECK(rejectIssues.IsEmpty());
+        CHECK(!open.side.world->IsPendingDestroy(layeredFirst));
+    }
 }
 
 // 되돌리기(15.29.20절 M1): N에 G를 더할 다음 층 sub Entity를 가진 Actor를 미리 두면 다음 spawn이
@@ -783,9 +832,10 @@ TEST(PrefabEditing_RemoveNestedUndoRedo) {
     CHECK(StrongOf(other, redoneLink.Value()).IsNull());
 }
 
-// 빼기의 S1(15.29.20절): G 층 sub에 붙인 저장된 추가 Component(spawn 대응 추가 노드)와 G 층 sub에
-// root를 붙인 세션 Actor는 G와 함께 빠지고 노드마다 PrefabAddedNodeParentMissing(Added) 진단이다.
-// 다시 저장하면 추가 노드가 없다.
+// 빼기의 S1(15.29.20·15.29.22절): G 층 sub에 붙인 저장된 추가 Component(spawn 대응 추가 노드),
+// 세션이 G 층 sub에 새로 더한 Component, G 층 sub에 root를 붙인 세션 Actor는 G와 함께 빠지고
+// 하나마다 PrefabAddedNodeParentMissing(Added, entry BodyEntry·path NoPath) 진단이다. 다시 저장하면
+// 추가 노드가 없다.
 TEST(PrefabEditing_RemoveNestedDropsAttachedNodes) {
     SaveScene save("prefab-nested-edit-drops-attached");
     REQUIRE(save.ready);
@@ -817,6 +867,11 @@ TEST(PrefabEditing_RemoveNestedDropsAttachedNodes) {
     REQUIRE(AttachRoot(other, rider, RootOf(other, openedSub.Value())));
     auto riderNode = session.NodeGuid(rider);
     REQUIRE(riderNode);
+    // 세션이 G 층 원형 노드에 바로 더한 Component(추적 추가 노드가 아님 — 15.29.22절 R2).
+    auto fresh = other.AddComponent<SaveComponent>(openedSub.Value());
+    REQUIRE(fresh);
+    auto freshNode = session.NodeGuid(fresh.Value());
+    REQUIRE(freshNode);
 
     Array<PrefabOverrideIssue> issues(allocator);
     PrefabInstanceEditInput input = EditInput(save, open, session, session.Variant(), &issues);
@@ -828,6 +883,15 @@ TEST(PrefabEditing_RemoveNestedDropsAttachedNodes) {
                    PrefabOverrideEntryKind::Added, AttachedNode));
     CHECK(HasIssue(issues.View(), AssetDiagnosticCode::PrefabAddedNodeParentMissing,
                    PrefabOverrideEntryKind::Added, riderNode.Value()));
+    CHECK(HasIssue(issues.View(), AssetDiagnosticCode::PrefabAddedNodeParentMissing,
+                   PrefabOverrideEntryKind::Added, freshNode.Value()));
+    for (const PrefabOverrideIssue& issue : issues) {
+        if (issue.code == AssetDiagnosticCode::PrefabAddedNodeParentMissing) {
+            CHECK(issue.entry == PrefabOverrideBodyEntry);
+            CHECK(issue.path == PrefabIssueNoPath);
+        }
+    }
+
     auto gone = FindPrefabNode(opened, removed.Value(), AttachedNode);
     CHECK(!gone && gone.Error() == ErrorCode::NotFound);
     auto goneRider = FindPrefabNode(opened, removed.Value(), riderNode.Value());
