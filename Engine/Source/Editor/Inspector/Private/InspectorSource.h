@@ -1,5 +1,6 @@
 #pragma once
 
+#include "InspectorBuilder.h"
 #include "InspectorNode.h"
 
 #include <Core/Containers/HashSet.h>
@@ -222,15 +223,45 @@ private:
         uint32 stepCount = 0;
         uint32 keyStart = 0;
         uint32 keyCount = 0;
+        uint32 group = 0;
         bool hidden = false;
     };
 
+    // 대상 묶음 하나다(29장 ST6d 세부 3 — 객체 구획의 거른 객체와 공통 조상 lease, 그 묶음 마디의
+    // 스키마를 지킨다).
+    struct TargetGroup {
+        Array<ObjectHandle> objects;
+        TypeLease type;
+    };
+
+    // 묶음 group(0은 원본 대상)의 대상·공통 타입이다.
+    Span<const ObjectHandle> TargetsOf(uint32 group) const noexcept;
+    Span<const ObjectHandle> TargetsOf(const InspectorNode& node) const noexcept {
+        return TargetsOf(node.group);
+    }
+
+    TypeId GroupType(uint32 group) const noexcept;
+    // base를 type과의 가장 깊은 공통 조상으로 올린다(없으면 base를 비우고 거짓). 오류는 조상 조회
+    // 오류다.
+    Result<bool> WidenBase(TypeLease& base, const TypeLease& type) const noexcept;
+    // 배치가 기록한 객체 구획을 확인해 묶음(groups_)과 짓는 쪽 구획으로 바꾼다(맞지 않는 구획·행은
+    // Warning 뒤 뺀다). 오류는 할당 실패다.
+    Result<void> ResolveSections(const InspectorLayoutBuilder& layout,
+                                 Array<InspectorBuildSection>& sections,
+                                 Array<InspectorBuildSectionRow>& rows) noexcept;
+    // 구획 행(또는 그 자식) node의 행 이름이다(구획 행이 아니면 빈 글자).
+    StringView SectionName(const InspectorNode& node) const noexcept;
+    // 구획 행이면 "{prefix}{행 이름}"을 out에 두고 참이다(아니면 거짓 — out은 그대로).
+    Result<bool> SectionTitle(const InspectorNode& node, StringView prefix,
+                              String& out) const noexcept;
+
     // 보임 질의다(세부 3 — user는 원본, 짓는 동안 ShowIf 판정을 기억한다).
-    static bool QueryShown(void* user, const FieldSchema& field, PropertyPath ownerPath) noexcept;
-    bool FieldShown(const FieldSchema& field, PropertyPath ownerPath) noexcept;
-    // program을 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가 EnableIf면 켜짐,
-    // ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
-    Result<EditConditionResult> EvaluateCondition(const FieldSchema& field,
+    static bool QueryShown(void* user, uint32 group, const FieldSchema& field,
+                           PropertyPath ownerPath) noexcept;
+    bool FieldShown(uint32 group, const FieldSchema& field, PropertyPath ownerPath) noexcept;
+    // program을 묶음 group 대상마다 ownerPath 주인에서 평가한다(오류는 평가 오류 — 호출자가
+    // EnableIf면 켜짐, ShowIf면 보임으로 다룬다). diagnostic은 로그에 적을 필드 경로다.
+    Result<EditConditionResult> EvaluateCondition(uint32 group, const FieldSchema& field,
                                                   const EditConditionProgram& program,
                                                   PropertyPath ownerPath,
                                                   StringView diagnostic) const noexcept;
@@ -258,20 +289,20 @@ private:
     // 컨테이너 path의 대상별 원소 수(keyed면 Set·Map 키 — wire와 첫 대상의 값)를 읽는다(모든
     // 대상의 수·키 byte가 같으면 same, 첫 대상 것은 out). 오류는 첫 실패 대상의 PathCount·
     // PathReadKeys·키 wire 오류다.
-    Result<void> ReadElements(PropertyPath path, bool keyed, InspectorElements& out,
+    Result<void> ReadElements(uint32 group, PropertyPath path, bool keyed, InspectorElements& out,
                               bool& same) const noexcept;
     // InspectorCounter 질의다(user는 원본 — 같은 수·키만 답한다).
-    static bool CountElements(void* user, PropertyPath path, bool keyed,
+    static bool CountElements(void* user, uint32 group, PropertyPath path, bool keyed,
                               InspectorElements& out) noexcept;
     // 머리 마디의 원소 수(Set·Map은 키도)를 다시 읽어 다름·읽기 실패·구조 바뀜을 고친다.
     void ReadContainer(InspectorNode& node) noexcept;
     // path 값의 대상별 모양을 읽는다(29장 ST6b3c 세부 3·4 — kind는 Optional·InstancedStruct).
     // 읽지 못한 대상이 있으면 out.state가 Unreadable이고 error가 첫 오류다.
-    void ReadShape(PropertyPath path, ValueKind kind, bool structInner, InspectorShape& out,
-                   TypeLease& lease, ErrorCode& error) const noexcept;
+    void ReadShape(uint32 group, PropertyPath path, ValueKind kind, bool structInner,
+                   InspectorShape& out, TypeLease& lease, ErrorCode& error) const noexcept;
     // InspectorQueries 모양 질의다(user는 원본).
-    static void QueryShape(void* user, PropertyPath path, ValueKind kind, bool structInner,
-                           InspectorShape& out, TypeLease& lease) noexcept;
+    static void QueryShape(void* user, uint32 group, PropertyPath path, ValueKind kind,
+                           bool structInner, InspectorShape& out, TypeLease& lease) noexcept;
     // Optional·Instanced 마디의 모양을 다시 읽어 읽기 실패·구조 바뀜을 고친다.
     void ReadShapeNode(InspectorNode& node) noexcept;
     // kind(InstancedStruct·ClassReference) 행의 형 고르기 후보다(29장 ST6b3d 세부 3).
@@ -343,6 +374,8 @@ private:
     HashSet<uint32> warnedKinds_;
     Array<ObjectHandle> targets_;
     TypeLease base_;
+    // 객체 구획 묶음이다(묶음 번호 g는 groups_[g - 1] — 표보다 늦게 소멸하도록 표 앞에 둔다).
+    Array<TargetGroup> groups_;
     InspectorTable table_;
     // 읽기 실패 Warning을 한 번만 내려고 기억한 (첫 실패 행 키, 오류) 짝의 해시다.
     HashSet<uint64> warnedReads_;

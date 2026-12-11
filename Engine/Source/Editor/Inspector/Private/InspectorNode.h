@@ -100,6 +100,12 @@ struct InspectorNode {
     // differs는 대상 하나라도 노드 기준과 다름(ReadValues).
     bool resettable = false;
     bool differs = false;
+    // 대상 묶음 번호다(29장 ST6d 세부 3 — 0은 원본 대상, 1부터는 객체 구획 묶음, 자식은 부모 것).
+    // 경로는 그 묶음 객체 기준이다.
+    uint32 group = 0;
+    // 객체 구획 행이다(Transaction 제목이 "Set {이름}"·"Reset {이름}" — 그 자식은 이 행 이름을
+    // 쓴다).
+    bool sectionRow = false;
 };
 
 // FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장
