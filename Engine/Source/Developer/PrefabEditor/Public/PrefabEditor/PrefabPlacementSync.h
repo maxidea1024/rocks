@@ -31,6 +31,9 @@ struct PrefabPlacementCaptureInput {
     // 선택 출력: 앵커 frame 불일치 root 수다(null 가능 — PrefabCollectInput::frameMismatches와
     // 같다).
     uint32* frameMismatches = nullptr;
+    // 흡수한 추가 중첩 층 G다(PrefabCollectInput::absorbedNested와 같다 — 전파가 다음 기록을
+    // 모을 때만 준다).
+    Span<const Guid> absorbedNested{};
 };
 
 // 추적 인스턴스 instance를 배치 기록 out으로 만든다(sync의 한 인스턴스 몫, 편집 undo의 삭제 전
