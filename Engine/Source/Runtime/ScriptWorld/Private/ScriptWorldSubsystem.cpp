@@ -8,6 +8,7 @@
 #include <ScriptWorld/ScriptWorldContext.generated.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/WorldService.generated.h>
+#include <World/Physics/HitResult.generated.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptWorldSubsystem)
 
@@ -70,7 +71,8 @@ ExternalLifecycleCall ServiceCall(const World& world, ExternalLifecycleHook hook
 } // namespace
 
 ScriptWorldSubsystem::ScriptWorldSubsystem(Allocator& allocator) noexcept
-    : allocator_(allocator), services_(allocator) {
+    : allocator_(allocator), services_(allocator), physicsQueue_(allocator),
+      physicsBatch_(allocator), physicsTargets_(allocator) {
 }
 
 ScriptWorldSubsystem::~ScriptWorldSubsystem() = default;
@@ -118,6 +120,9 @@ Result<void> ScriptWorldSubsystem::Initialize(World& world) noexcept {
     // service handle을 가로채는 관찰자다(f2b-D4 — service Awake·Enable보다 먼저 둔다).
     session->Runtime()->SetStartObserver(&OnStartDone, this);
     session->Runtime()->SetTickStopObserver(&OnTicksStopped, this);
+    // 물리 통지 관찰자다(f3-D5 — 레벨 Actor의 시작 겹침도 받게 자리보다 먼저 둔다).
+    physicsQueue_.Clear();
+    world.SetExternalPhysicsObserver(&OnPhysicsNotice, this);
     // `World` 문맥 객체(19.1절 f1-D3): 레벨 Actor의 Awake·Enable이 맺는 `on World.X` 연결이
     // 처음부터 원천을 찾도록 자리보다 먼저 둔다.
     auto made = world.Objects().NewObject<ScriptWorldContext>(world.Access(),
@@ -191,6 +196,9 @@ void ScriptWorldSubsystem::Unwind(World& world) noexcept {
         runtime->SetTickStopObserver(nullptr, nullptr);
     }
 
+    world.SetExternalPhysicsObserver(nullptr, nullptr);
+    physicsQueue_.Clear();
+    physicsBatch_.Clear();
     session_ = nullptr;
     world_ = nullptr;
 }
@@ -539,19 +547,108 @@ Result<void> ScriptWorldSubsystem::RunFixedResume(World& world, const TickContex
     return stepped;
 }
 
-Result<void> ScriptWorldSubsystem::RunResume(World&, const TickContext& context,
+Result<void> ScriptWorldSubsystem::RunResume(World& world, const TickContext& context,
                                              void* user) noexcept {
     ScriptRuntime* runtime = RuntimeOf(user);
     if (runtime == nullptr) {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 물리 이벤트 batch → 재개(SL 5.4절 PostPhysics). pause 중에도 쌓인 통지를 전달한다.
+    static_cast<ScriptWorldSubsystem*>(user)->DeliverPhysics(world, *runtime);
     // World 프레임마다 정확히 한 번이다(pause·Initialized 프레임 포함 — VM 프레임이 World Tick 수와
     // 같이 간다).
     auto advanced =
         runtime->Advance(context.deltaSeconds, context.unscaledDeltaSeconds, context.paused);
     runtime->SettleStarts();
     return advanced;
+}
+
+void ScriptWorldSubsystem::OnPhysicsNotice(void* user,
+                                           const ExternalPhysicsNotice& notice) noexcept {
+    auto* self = static_cast<ScriptWorldSubsystem*>(user);
+    // hit(접촉이 이어지면 스텝마다)는 hook이 아니다: Collision은 접촉 쌍 시작·끝이다(f3-D6).
+    if (notice.kind == ExternalPhysicsNoticeKind::Hit) {
+        return;
+    }
+
+    if (auto pushed = self->physicsQueue_.TryPushBack(notice); !pushed) {
+        Log::Error(LogScriptWorld,
+                   "World {World} dropped a physics notice for the Sparks physics hooks ({Error})",
+                   self->world_ != nullptr ? self->world_->Name() : StringView(),
+                   ErrorCodeName(pushed.Error()));
+    }
+}
+
+void ScriptWorldSubsystem::DeliverPhysics(World& world, ScriptRuntime& runtime) noexcept {
+    if (physicsQueue_.IsEmpty()) {
+        return;
+    }
+
+    // 떼어 낸다: 전달 중 생긴 통지는 다음 batch다(f3-D5). 두 칸의 저장소를 바꿔 재사용한다.
+    Array<ExternalPhysicsNotice> taken(Move(physicsQueue_));
+    physicsQueue_ = Move(physicsBatch_);
+    physicsQueue_.Clear();
+    physicsBatch_ = Move(taken);
+    if (auto opened = runtime.OpenStage(); !opened) {
+        Log::Warning(LogScriptWorld,
+                     "World {World} could not open the Sparks physics event stage ({Error})",
+                     world.Name(), ErrorCodeName(opened.Error()));
+    }
+
+    for (const ExternalPhysicsNotice& notice : physicsBatch_) {
+        // admission: 자기 Actor가 죽었거나 파괴 대기면 전달하지 않는다(SL 4.3절).
+        if (!world.GetActorState(notice.actor) || world.IsPendingDestroy(notice.actor)) {
+            continue;
+        }
+
+        // 대상: Actor, 그다음 그 컴포넌트(추가 순 — 전달 앞 사본이다).
+        physicsTargets_.Clear();
+        auto count = world.GetComponents(notice.actor, Span<ObjectHandle>());
+        if (!count || !physicsTargets_.TryResize(usize{count.Value()} + 1)) {
+            Log::Error(LogScriptWorld,
+                       "World {World} could not list the physics hook targets of an Actor",
+                       world.Name());
+            continue;
+        }
+
+        physicsTargets_[0] = notice.actor;
+        static_cast<void>(world.GetComponents(
+            notice.actor, Span<ObjectHandle>(physicsTargets_.Data() + 1, count.Value())));
+        ScriptPhysicsHook hook = ScriptPhysicsHook::TriggerEnter;
+        switch (notice.kind) {
+        case ExternalPhysicsNoticeKind::OverlapBegin:
+        case ExternalPhysicsNoticeKind::Hit:
+            hook = ScriptPhysicsHook::TriggerEnter;
+            break;
+        case ExternalPhysicsNoticeKind::OverlapEnd:
+            hook = ScriptPhysicsHook::TriggerExit;
+            break;
+        case ExternalPhysicsNoticeKind::ContactBegin:
+            hook = ScriptPhysicsHook::CollisionEnter;
+            break;
+        case ExternalPhysicsNoticeKind::ContactEnd:
+            hook = ScriptPhysicsHook::CollisionExit;
+            break;
+        }
+
+        for (const ObjectHandle target : physicsTargets_) {
+            if (target.IsNull()) {
+                continue;
+            }
+
+            // Collision의 hit는 통지 값이다(끝은 기본값 — 접촉 끝에는 hit가 없다).
+            auto ran = runtime.RunPhysicsHook(target, hook, notice.otherActor, notice.myComponent,
+                                              &notice.hit, TypeIdOf<HitResult>());
+            if (!ran) {
+                Log::Warning(LogScriptWorld,
+                             "World {World} could not run a Sparks physics hook ({Error})",
+                             world.Name(), ErrorCodeName(ran.Error()));
+            }
+        }
+    }
+
+    physicsBatch_.Clear();
 }
 
 Result<void> ScriptWorldSubsystem::RunFrameEnd(World& world, const TickContext&,

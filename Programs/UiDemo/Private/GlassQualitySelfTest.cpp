@@ -71,8 +71,22 @@ enum GlassQualityFailure : int {
     GlassNotDisplaced = 116,
     GlassRimMissing = 117,
     GlassEdgeNotBlended = 118,
-    GlassDispersionMissing = 119
+    GlassDispersionMissing = 119,
+    GlassTransparentNotPremultiplied = 198,
+    GlassBlurNotSmoothed = 199
 };
+
+// premultiplied 검사(43.10절 1): 투명하게 지운 대상의 오른쪽 반만 회색이고, 색조 흰색 a 0.3과
+// 반사광을 켠 유리가 두 반에 걸친다. 왼쪽 반(배경 alpha 0) 유리 픽셀의 rgb는 0이어야 한다.
+constexpr LinearColor GlassTestTransparent{0, 0, 0, 0};
+constexpr float TransparentSplitX = 48.0f;
+constexpr LinearColor TransparentTestTint{1, 1, 1, 0.3f};
+constexpr int32 TransparentSlack = 2;
+
+// 흐림 검사(43.10절 13): 테마 기본 흐림 4의 유리 가운데 줄 [CenterX - 6, CenterX + 6)의 빨강 폭이
+// 원본 줄무늬(0..255)보다 BlurredRangeLimit 아래로 줄어든다.
+constexpr uint32 BlurProbeHalf = 6;
+constexpr int32 BlurredRangeLimit = 160;
 
 // 그룹 검사: 회색 바탕에 검정 색조(a 1) 유리 멤버 둘(y [12, 36))이다. 가까운 쌍은 틈 8([36, 44)),
 // 먼 쌍은 틈 32([28, 60))이고 틈 가운데 x에서 본다. k 24는 가까운 틈 가운데 거리 4를 -2로 이어
@@ -293,6 +307,62 @@ int VerifyGlassQuality(Allocator& allocator, LaneUiRenderer& renderer) noexcept 
     if (!split) {
         Log::Error(LogUiDemo, "Glass quality: dispersion does not separate red and blue");
         return GlassDispersionMissing;
+    }
+
+    // 5. premultiplied: 투명한 대상 위 유리는 배경 alpha 0 자리에 색을 더하지 않는다.
+    GlassPaint transparentGlass = PureRefraction();
+    transparentGlass.style.tint = TransparentTestTint;
+    transparentGlass.style.rimIntensity = DefaultGlassRimIntensity;
+    transparentGlass.style.rimBackIntensity = DefaultGlassRimBackIntensity;
+    list.Clear();
+    const PaintBox half{Geometry::Root({static_cast<float>(GlassTestWidth) - TransparentSplitX,
+                                        static_cast<float>(GlassTestHeight)},
+                                       {1, 0, 0, 1, TransparentSplitX, 0}),
+                        GlassTestGray, 0};
+    if (!list.TryAddBox(half) || !AddGlass(list, transparentGlass) || !batch.Build(list) ||
+        !DrawAndCapture(renderer, buffer, target.Value(), GlassTestWidth, GlassTestHeight,
+                        GlassTestTransparent, batch, pixels) ||
+        pixels.Size() != static_cast<usize>(GlassTestWidth) * GlassTestHeight * 4) {
+        return GlassRenderFailed;
+    }
+
+    for (uint32 y = static_cast<uint32>(GlassTop); y < static_cast<uint32>(GlassBottom); ++y) {
+        for (uint32 x = static_cast<uint32>(GlassLeft); x < static_cast<uint32>(TransparentSplitX);
+             ++x) {
+            const int32 alpha = Channel(pixels, x, y, 3);
+            const int32 brightest =
+                math::Max(Channel(pixels, x, y, 0),
+                          math::Max(Channel(pixels, x, y, 1), Channel(pixels, x, y, 2)));
+            if (alpha <= TransparentSlack && brightest > TransparentSlack) {
+                Log::Error(LogUiDemo,
+                           "Glass quality: glass over a transparent pixel ({X}, {Y}) wrote color "
+                           "{Color} with alpha {Alpha}",
+                           x, y, brightest, alpha);
+                return GlassTransparentNotPremultiplied;
+            }
+        }
+    }
+
+    // 6. 테마 기본 흐림(4)이 가운데 줄무늬를 고르게 한다(흐림 0만 보던 빈틈 — 43.10절 13).
+    GlassPaint blurred = PureRefraction();
+    blurred.style.blurStrength = DefaultGlassBlurStrength;
+    if (!render(true, blurred)) {
+        return GlassRenderFailed;
+    }
+
+    int32 lowest = 255;
+    int32 highest = 0;
+    for (uint32 x = CenterX - BlurProbeHalf; x < CenterX + BlurProbeHalf; ++x) {
+        lowest = math::Min(lowest, Channel(pixels, x, ProbeRow, 0));
+        highest = math::Max(highest, Channel(pixels, x, ProbeRow, 0));
+    }
+
+    if (highest - lowest >= BlurredRangeLimit) {
+        Log::Error(LogUiDemo,
+                   "Glass quality: the default blur leaves the stripes at range {Range} (limit "
+                   "{Limit})",
+                   highest - lowest, BlurredRangeLimit);
+        return GlassBlurNotSmoothed;
     }
 
     return 0;

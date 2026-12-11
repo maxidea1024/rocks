@@ -19,7 +19,8 @@
 | PH8 | (하위 단계 PH8a–PH8e — 8.6절) constraint API(UE `FConstraintInstance` — 한계·soft·drive·끊김·충돌 끔), PhysicsHandle anchor body | PH5, CM14b 요청 | 8.6절 |
 | PH9 | (하위 단계 PH9a–PH9e — 9.7절) physics asset 에셋(UE `UPhysicsAsset`), 뼈 body 장면 확장, SkeletalMeshComponent 래그돌 상태(UE `InitArticulated`·`PhysicsBlendWeight`) | PH8, CM7 | 9.7절 |
 | PH10 | 접촉 쌍 시작·끝 이벤트(5.4.1절 — Rocks 확장, Sparks Collision hook 요청) — 완료 | PH4 | 5.4.1절 |
-| (후속) | 캐릭터 이동(CM13), 지형 heightfield(CM18), 큰 월드 PhysicsRegion(계획 16.5절 — PC07), 플랫폼 결정성(PC04·PC08) | | |
+| PH11 | (하위 단계 PH11a·PH11b — 10장) 큰 월드: float·double 위치 build 비용·정밀도 측정(PH11a — 완료, double 채택), double 전환(PH11b — 완료) | PH2 | 10.3–10.6절 |
+| (후속) | 캐릭터 이동(CM13), 지형 heightfield(CM18), 서버 다중 physics system·region 이관(계획 16.5절 — PC07 나머지, 전용 서버 단계), 플랫폼 결정성(PC04·PC08) | | |
 
 PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1–PH3)](07a-StageDetailsPH1-PH3.ko.md), PH4(7.1.10절 이후)는 [PH4](07b-StageDetailsPH4.ko.md), PH5(7.1.15절 이후)는 [PH5](07c-StageDetailsPH5.ko.md), PH6(7.1.20절 이후)는 [PH6](07d-StageDetailsPH6.ko.md), PH7(7.1.31절)은 [PH7](07e-StageDetailsPH7.ko.md)에 있다. PH8은 설계와 세부를 [8장](08-Constraints.ko.md)에 함께 둔다.
 
@@ -44,6 +45,7 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 | 엔진 런타임 8·15절 | Physics 단계 **고정 스텝마다** 사용자 Fixed hook 뒤에 엔진 자리 `PhysicsSimulate`를 하나 더한다. 등록은 `SetEngineStage`와 같은 방식 | runtime 세션(rocks-f5) — 반영됨(a438860b, 2026-11-25) |
 | 엔진 런타임 23절 | 즉시 다시 만들기 API `RecreateSystemStateNow(kind)`(2.3.1절 — ERD25의 PreRender 일괄과 별도, 실패 정책은 같음) | runtime 세션 — 반영됨(63cb977e, 2026-11-26) |
 | 엔진 런타임 23·24절 | `PrimitiveComponent`의 물리 시스템 상태 판정·생성(2.3절), `OnTransformUpdated` hook에서 body 이동(3.3절), 이동 API의 `TeleportMode` 인자, simulate 켤 때 떼기(2.3.1절), `MoveComponent`·`UpdateOverlaps`(5장), `World::GetPhysicsScene`·`SetPhysicsScene`(2.2절) | World 코드 — PH2 몫은 이 세션이 넣었다(7.1.3·7.1.5절), `MoveComponent`·`UpdateOverlaps`는 PH4 |
+| 전체 구현 계획 16.5절·표(큰 월드) | 기본안을 Jolt double 위치 build로(PC07 비용 측정 — 물리 모듈 10장): client 원점 이동·physicsOriginEpoch 없음, 표의 "지역 원점 차감" 서술 삭제, 서버 다중 physics system 분할은 별도 판단 | 계획 문서 담당 — 요청(2026-12-11, PH11b) |
 | 컴포넌트 도입 CR16 | 상태를 "설계 있음(PhysicsModule)"으로, CM3에 `CylinderComponent` 데이터 | 반영함(2026-11-25, PH0) |
 | 엔진 런타임 8절 | Physics 단계 `TickContext`(·`TickPhaseFrame`)에 이번 프레임 고정 스텝 수 `fixedStepCount`(PMD34 — 9.4절) | 물리 세션이 PH9c에서 넣음(엔진 런타임 15.4절 문맥 설명 포함), runtime 세션에 알림 |
 | MeshAnimationAssets 4.6·4.8·6장 | `SimpleCollision` 위치를 PhysicsAssets로(9.2절), `SkeletalMesh::physicsAsset`(9.3절) | 물리 세션이 PH9a·PH9b에서 고친다 |
@@ -90,6 +92,8 @@ PH1–PH3의 구현 세부(7.1.1–7.1.9절)는 [7.1 단계별 구현 세부(PH1
 
 ## 7.6 개정 이력
 
+- 개정 104(2026-12-11): PH11b 완료(10.6절 — Jolt `JPH_DOUBLE_PRECISION`, 위치 변환 원점 없음·`origin_` 삭제, PA09 상자 탑 10 km·100 km 시험, double에서 드러난 시험 가정 둘 수정, 어댑터 경계 개정 10, 계획 16.5절 개정 요청). PH11 끝.
+- 개정 103(2026-12-11): PH11 설계·PH11a 완료(10장 — 큰 월드, 측정 도구 `Tools/JoltPrecision`, float 대비 double step 1.039·ray 1.095·sweep 1.002배, float는 10 km에서 약 1 cm 어긋남, 판정 기준 1.20 이하로 double 위치 build 채택, UE도 Chaos double 위치·물리 원점 이동 없음). 다음 PH11b double 전환.
 - 개정 102(2026-12-11): PH10 완료(5.4.1절 — 컴포넌트 쌍 접촉 시작·끝 `componentContactBegan`·`componentContactEnded`, 장면 장부 `JoltPhysicsSceneContactPairs.cpp`, 잠듦은 끝이 아님, 발행은 깨움 이벤트 뒤·hit 앞 — Sparks f3-D6 요청, 외부 관찰자는 Sparks 세션 몫).
 - 개정 101(2026-12-11): PH9e13b 완료(9.9.12절 — physics asset body override 물리 재질을 skeletal이 slot 80+i로 요청·대기, 재질 순서 맨 앞, 엔진 런타임 33장 slot 표 — PH9e13 끝, 9.9절 표의 막히지 않은 항목 끝).
 - 개정 100(2026-12-11): PH9e13a 완료(9.9.12절 — 뼈 body 재질 순서 컴포넌트 override → body 재질 → 슬롯 0 물리 재질 → 기본, 슬롯 물리 재질은 모든 skinned 메시가 읽음 `slotBodyMaterials`, 래그돌도 override 머티리얼 대기, 슬롯 변경은 슬롯 0을 따르는 모든 뼈 body 접촉 값 — 9.8절 차이 행 고침, PH9e13b body별 override 남음).

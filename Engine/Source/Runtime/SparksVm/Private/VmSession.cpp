@@ -500,9 +500,24 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 currentHookFunction_ = bytecode.hooks[hook].function;
             }
 
+            // 물리 통로: hook 함수마다 선언한 Ref(this 포함)·Buf 매개변수 수만큼만 앞에서
+            // 넘긴다(`on TriggerEnter()`와 `on TriggerEnter(other)`가 한 사슬에 섞일 수 있다).
+            usize hookRefs = refs.Size() + 1;
+            Span<VmBuffer* const> hookBuffers = buffers;
+            if (physics) {
+                const BytecodeFunction& declared =
+                    bytecode.functions[bytecode.hooks[hook].function];
+                const usize refCount = declared.parameters[static_cast<uint32>(BytecodeBank::Ref)];
+                const usize bufCount = declared.parameters[static_cast<uint32>(BytecodeBank::Buf)];
+                hookRefs = refCount < hookRefs ? refCount : hookRefs;
+                hookBuffers = bufCount < buffers.Size()
+                                  ? Span<VmBuffer* const>(buffers.Data(), bufCount)
+                                  : buffers;
+            }
+
             auto called =
                 execution_.Call(*chainModules[at - 1], bytecode.hooks[hook].function, hookScalars,
-                                Span<const uint64>(refArguments, refs.Size() + 1), buffers, limits);
+                                Span<const uint64>(refArguments, hookRefs), hookBuffers, limits);
             currentStart_ = false;
             if (physics) {
                 currentPublisher_ = 0;

@@ -10,7 +10,9 @@
 #include <Inspector/InspectorViewState.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeLease.h>
+#include <ReflectionText/TextValue.h>
 #include <ToolElements/PropertyGrid/PropertyGridSource.h>
+#include <UiFramework/Application/Platform.h>
 
 namespace rocks::editor {
 
@@ -189,6 +191,20 @@ public:
                             bool expanded) noexcept override;
     bool InitialExpansion(const ui::PropertyGridItem& item, bool advanced,
                           bool defaultExpanded) const noexcept override;
+    // 되돌리기 화살표다(29장 ST6c2 세부 5): 되돌릴 수 있고 쓸 수 있으며 다른 행이면 모든 대상에
+    // ResetToDefault다(바뀐 원소 수는 바로 다시 짓는다). 그 밖·명령 결과가 Success가 아니면
+    // Warning.
+    void OnResetToDefault(uint64 key) noexcept override;
+    // 단일 값 복사·붙여넣기다(세부 7 — ReflectionText 단일 값 표기, 클립보드는 SetPlatform).
+    void OnCopy(uint64 key) noexcept override;
+    void OnPaste(uint64 key) noexcept override;
+    bool CanCopy(uint64 key) const noexcept override;
+    bool CanPaste(uint64 key) const noexcept override;
+
+    // 복사·붙여넣기 클립보드다(보기가 준다 — 시험은 가짜 클립보드).
+    void SetPlatform(ui::Platform platform) noexcept {
+        platform_ = platform;
+    }
 
 private:
     // ShowIf 판정 하나의 기억이다(세부 3·4 — 주인 경로는 showSteps_·showKeys_ 안 범위, 키 wire는 표
@@ -219,6 +235,15 @@ private:
     PropertyPath OwnerPathOf(const InspectorNode& node) const noexcept;
     // 값 행의 검색 글자를 고친다(세부 7 — value는 첫 대상 값).
     void FormatValueText(InspectorNode& node, const FieldValue& value) noexcept;
+    // 되돌릴 수 있는 행을 정한다(29장 ST6c2 세부 4 — 짓기 뒤 한 번, 조상 struct의 Atomic을 본다).
+    void MarkResettable() noexcept;
+    // 대상마다 노드 기준과 견줘 되돌릴 수 있는 마디의 differs를 고친다(세부 4 — ReadValues 끝).
+    void ReadDefaults() noexcept;
+    // 복사·붙여넣기를 받는 단일 값 행이다(세부 7 — 아니면 null).
+    const InspectorNode* CopyNode(uint64 key) const noexcept;
+    // 단일 값 행 node의 텍스트 형식이다(enum은 lease가 지킨다).
+    Result<void> ScalarTypeOf(const InspectorNode& node, TypeLease& lease,
+                              reflection_text::TextScalarType& out) const noexcept;
     // 펼침 기억 키(persistId, 고급이면 끝 InspectorAdvancedExpansionSuffix)다.
     Result<void> ExpansionKey(const ui::PropertyGridItem& item, bool advanced,
                               String& out) const noexcept;
@@ -319,6 +344,9 @@ private:
     Array<PathStep> showSteps_;
     Array<PathKey> showKeys_;
     InspectorViewState* state_ = nullptr;
+    ui::Platform platform_{};
+    // 기준 비교 실패 Warning을 한 번만 내려고 기억한 오류다(대상을 바꾸면 지운다).
+    ErrorCode warnedDefaults_ = ErrorCode::None;
 };
 
 } // namespace rocks::editor

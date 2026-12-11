@@ -727,7 +727,7 @@ void JoltPhysicsScene::AttachJoint(ConstraintSlot& slot) noexcept {
         settings.mPosition1 =
             JPH::RVec3(ToJoltDisplacement(slot.parentFrame.translation) - parent->constraintCenter);
     } else {
-        settings.mPosition1 = ToJoltPosition(slot.parentFrame.translation, origin_);
+        settings.mPosition1 = ToJoltPosition(slot.parentFrame.translation);
     }
 
     settings.mAxisX1 = AxisToJolt(slot.parentFrame.rotation.GetAxisX()).Normalized();

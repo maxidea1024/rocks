@@ -14,10 +14,14 @@ namespace rocks::ui {
 inline constexpr uint32 MaxGlassGroupShapes = 8;
 
 // 거리장 모양의 spread(필드 화소)를 정하는 여유와 하한이다(43.8절 4 — 상한은
-// MaxGlassFieldSpreadPixels). spread = clamp(ceil(max(턱 폭, 띠 폭, 합칠 거리) x 배율) + 여유,
-// 하한, 상한)이다.
+// MaxGlassFieldSpreadPixels). spread = clamp(ceil(합칠 거리 x 배율) + 여유, 하한, 상한)이다. 안쪽
+// 거리는 그림 전체에서 정확해 턱·띠 폭은 넣지 않는다(43.10절 9).
 inline constexpr uint32 GlassFieldSpreadMarginPixels = 2;
 inline constexpr uint32 MinGlassFieldSpreadPixels = 4;
+
+// 벡터 이미지 거리장의 화소 크기 단위다(43.10절 8). 크기를 이 배수로 올려, 크기 애니메이션이
+// 프레임마다 거리장을 새로 만들지 않게 한다(늘어난 만큼은 축별 distanceScale이 맞춘다).
+inline constexpr uint32 GlassFieldSizeStepPixels = 16;
 
 // 합쳐지는 유리 그룹의 키다(43.7절 2). 0은 혼자 그리는 유리이고, 그룹 요소마다 0 아닌 번호 하나를
 // 받는다.
@@ -28,12 +32,12 @@ inline constexpr GlassGroupKey NoGlassGroup = 0;
 //   - resource: R16Float 거리장 페이지(값은 필드 화소 단위 부호 거리, 안쪽 음수).
 //   - uv: 페이지 안 그림 영역(가장자리 spread 띠 제외)의 정규 좌표. 띠는 uv 바깥 같은 페이지에
 //   있다.
-//   - distanceScale: 필드 화소 → 명령 공간 단위(두 축 평균 rect 크기 / 화소 크기).
+//   - distanceScale: 축마다 필드 화소 → 명령 공간 단위(rect 크기 / 화소 크기 — 43.10절 7).
 //   - spreadPixels: 띠 폭(필드 화소). 셰이더는 uv를 이만큼 넓혀 자른다.
 struct GlassShapeField {
     SlotHandle resource{};
     Box2<float> uv{};
-    float distanceScale = 0.0f;
+    Vec2 distanceScale{};
     float spreadPixels = 0.0f;
     bool operator==(const GlassShapeField&) const noexcept = default;
 };

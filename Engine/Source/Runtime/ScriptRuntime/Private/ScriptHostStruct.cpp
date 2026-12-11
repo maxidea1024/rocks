@@ -814,6 +814,25 @@ bool ScriptHost::LayoutCoversAllMembers(usize layout) noexcept {
     return true;
 }
 
+Result<sparks::VmBuffer*> ScriptHost::StructValueToVm(sparks::VmExecution& execution, TypeId type,
+                                                      const void* value) noexcept {
+    auto layout = StructLayoutIndex(type);
+    if (!layout) {
+        return Result<sparks::VmBuffer*>::Failure(layout.Error());
+    }
+
+    auto lease = registry_->Types().AcquireValueType(type, TypeKind::Struct);
+    if (!lease) {
+        return Result<sparks::VmBuffer*>::Failure(ErrorCode::NotFound);
+    }
+
+    // 경로 대상은 쓰기 가능한 칸을 받지만 이 길은 읽기만 한다(image 만들기).
+    return StructBufferOf(execution,
+                          PathTarget::Value(lease.Value(), lease.Value().Struct(),
+                                            const_cast<void*>(value), *allocator_),
+                          layout.Value());
+}
+
 Result<sparks::VmBuffer*> ScriptHost::StructBufferOf(sparks::VmExecution& execution,
                                                      const PathTarget& target,
                                                      usize layout) noexcept {

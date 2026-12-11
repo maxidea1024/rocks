@@ -3481,7 +3481,7 @@ const SceneInstance SubsurfaceTransmissionPlateInstance{
     Shape::Cube, TestMaterial::ProfileSkinDefault,
     Place(Vec3d(SubsurfaceTransmissionPlateScale[0], SubsurfaceTransmissionPlateScale[1],
                 SubsurfaceTransmissionPlateScale[2]),
-          Rotator<double>(0.0, 0.0, 0.0),
+          SubsurfaceTransmissionPlateRotation(),
           Vec3d(SubsurfaceTransmissionPlatePosition[0], SubsurfaceTransmissionPlatePosition[1],
                 SubsurfaceTransmissionPlatePosition[2]))};
 static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
@@ -7640,6 +7640,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             // 장면 G(shading model — GBuffer D 모델 넷)를 그려 대조한다(32.3절 RS9a1).
             if (meshes && testContent) {
                 CheckShadingModelReferenceGolden(&Check);
+                CheckSubsurfaceShrunkPositionGolden(&Check);
                 ShadingModelSceneReadback shadingRun(allocator);
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),

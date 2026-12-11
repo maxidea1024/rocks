@@ -438,7 +438,7 @@ Result<PhysicsBodyHandle> JoltPhysicsScene::CreateBody(const BodyCreateDesc& des
     const BodyMass bodyMass = ComputeBodyMass(shape.Value().inner, elementShapes.View(),
                                               parts.View(), desc.worldTransform.scale);
     JPH::BodyCreationSettings settings(
-        bodyMass.shape, ToJoltPosition(desc.worldTransform.translation, origin_),
+        bodyMass.shape, ToJoltPosition(desc.worldTransform.translation),
         ToJoltRotation(desc.worldTransform.rotation), ToJoltMotion(desc.motion),
         ObjectLayerFor(desc.collision, desc.motion, responseSet.Value()));
     // body 값(PH2b 몫 — 7.1.3절). Jolt 기본 감쇠 0.05에 맡기지 않는다. settings가 없으면
@@ -632,7 +632,7 @@ void JoltPhysicsScene::SetBodyTransform(PhysicsBodyHandle body, const Transform&
     }
 
     JPH::BodyInterface& bodies = system_.GetBodyInterface();
-    const JPH::RVec3 position = ToJoltPosition(worldTransform.translation, origin_);
+    const JPH::RVec3 position = ToJoltPosition(worldTransform.translation);
     const JPH::Quat rotation = ToJoltRotation(worldTransform.rotation);
     if (slot.motion == BodyMotion::Kinematic) {
         // 그 자리에서 옮긴다(질의가 바로 본다). step하는 장면의 물리적 이동은 시작 자세를 기록해
@@ -1376,9 +1376,9 @@ Result<BodyKinematics> JoltPhysicsScene::ReadKinematics(PhysicsBodyHandle body) 
 
     const JPH::BodyInterface& bodies = system_.GetBodyInterface();
     BodyKinematics kinematics;
-    kinematics.location = FromJoltPosition(bodies.GetPosition(slot->body), origin_);
+    kinematics.location = FromJoltPosition(bodies.GetPosition(slot->body));
     kinematics.rotation = FromJoltRotation(bodies.GetRotation(slot->body));
-    kinematics.centerOfMass = FromJoltPosition(bodies.GetCenterOfMassPosition(slot->body), origin_);
+    kinematics.centerOfMass = FromJoltPosition(bodies.GetCenterOfMassPosition(slot->body));
     // UE는 rigid body(Dynamic·Kinematic)만 질량·관성을 낸다(GetMass_AssumesLocked).
     if (slot->motion != BodyMotion::Static) {
         kinematics.mass = static_cast<double>(slot->massProperties.mMass);
@@ -2144,7 +2144,7 @@ void JoltPhysicsScene::FillContactHit(const BodySlot& meSlot, const BodySlot& ot
     hit.otherComponent = other.component;
     hit.otherActor = other.actor;
     hit.normalImpulse = notice.probe ? Vec3d::Zero() : FromJoltLinearImpulse(sign * impulse);
-    hit.hit.location = FromJoltPosition(notice.point, origin_);
+    hit.hit.location = FromJoltPosition(notice.point);
     hit.hit.impactPoint = hit.hit.location;
     hit.hit.normal = FromJoltNormal(sign * notice.normal);
     hit.hit.impactNormal = hit.hit.normal;
@@ -2312,7 +2312,7 @@ Result<Span<const MovedBody>> JoltPhysicsScene::TakeMovedBodies() noexcept {
 
         MovedBody moved;
         moved.component = slot.component;
-        moved.location = FromJoltPosition(bodies.GetPosition(slot.body), origin_);
+        moved.location = FromJoltPosition(bodies.GetPosition(slot.body));
         moved.rotation = FromJoltRotation(bodies.GetRotation(slot.body));
         (void)moved_.TryPushBack(moved);
     }

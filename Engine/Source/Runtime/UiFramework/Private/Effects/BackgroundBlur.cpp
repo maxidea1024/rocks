@@ -108,7 +108,7 @@ Result<void> BackgroundBlur::OnPaint(PaintList& list, int32 layer) const noexcep
 
     PaintBox box{GetGeometry(), {1, 1, 1, 1}, layer};
     box.operation = PaintOperation::BlurBackdrop;
-    box.blurRadius = strength;
+    box.blurStrength = strength;
     box.blurKernel = blurRadius_;
     box.cornerRadius = cornerRadius_;
     return list.TryAddBox(box);

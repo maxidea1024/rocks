@@ -103,6 +103,21 @@ public:
     CommandResult SetInstancedType(const CommandHeader& header, Span<const ObjectHandle> targets,
                                    PropertyPath path, TypeId type, StringView title = {}) noexcept;
 
+    // targets의 path를 대상마다 노드 기준 값(클래스 기본값, 선언 subobject는 소유 클래스의
+    // subobject 기본값)으로 되돌린다(18.6절 명령 표, 29장 STD114·ST6c2 세부 3 — UE
+    // FPropertyHandleBase::ResetToDefault). path는 선택자 없는 필드 단계(최상위 필드·struct
+    // 멤버)다. 1–6단계의 필드 몫과 8단계를 본 뒤 범위를 열고 ObjectSerialization
+    // EditRevertToNodeBaseline을 부른다(기준과 같은 대상은 쓰지 않는다 — 모두 같으면 기록 없이
+    // Success). 거부: 선택자 있는 단계 TypeMismatch(Unsupported). 기준 없음(레코드 없는 타입)·계획
+    // 실패는 쓰기 전이라 기록 없이 Failed(그 오류)다. title은 자기 범위 제목이다(비면 "Reset to
+    // Default").
+    //
+    // 사용 예(Inspector 되돌리기 화살표):
+    //   const PathStep steps[] = {{LimitId}};
+    //   auto result = commands.ResetToDefault(header, selected, PropertyPath{steps});
+    CommandResult ResetToDefault(const CommandHeader& header, Span<const ObjectHandle> targets,
+                                 PropertyPath path, StringView title = {}) noexcept;
+
     // 기록부 Undo·Redo다(revision을 검사한다). 되돌릴 것이 없거나 적용이 실패하면 Failed(그
     // 오류)다. 첫 단계를 쓴 뒤의 실패(구조 단계를 되쓰지 못함 — 그 오류, 대상별 실패 — 첫 오류)도
     // Failed이고 outcome이 객체별 수를 알린다(18.9절 "쓴 뒤 실패").

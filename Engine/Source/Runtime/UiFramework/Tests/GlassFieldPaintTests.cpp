@@ -84,7 +84,8 @@ Result<void> AddFieldMember(PaintList& list, VectorImageKey key, Box2<float> rec
 
 } // namespace
 
-// 혼자인 거리장 유리는 기록 크기 x 배율 화소로 풀리고 spread는 턱·띠·합칠 거리 중 큰 값에서 정한다.
+// 혼자인 거리장 유리는 기록 크기 x 배율 화소(GlassFieldSizeStepPixels 배수로 올림)로 풀리고
+// spread는 합칠 거리에서 정한다(43.10절 8·9).
 TEST(UiFramework_GlassFieldShapeResolvesField) {
     SystemAllocator allocator;
     PaintList list(allocator);
@@ -101,16 +102,29 @@ TEST(UiFramework_GlassFieldShapeResolvesField) {
     const GlassShapeField& field = list.Glass()[0].shape.field;
     CHECK(field.resource == SlotHandle(0, 1));
     CHECK(field.uv == FieldStubUv);
-    CHECK(field.distanceScale == 0.5f);
+    CHECK(field.distanceScale == Vec2(0.5f, 0.5f));
     CHECK(field.spreadPixels == 34.0f);
 
-    // 턱·띠·합칠 거리가 0이면 하한 4, 크면 상한 64다.
+    // 합칠 거리가 0이면 턱·띠 폭과 상관없이 하한 4, 크면 상한 64다. 20 x 20은 32 x 32로 올리고
+    // 배율은 축마다 20 / 32다.
     GlassPaint thin = FieldGlass(FieldStarKey);
-    thin.style.bezelWidth = 0;
-    thin.style.rimWidth = 0;
+    thin.style.bezelWidth = 24;
+    thin.style.rimWidth = 8;
     thin.style.mergeDistance = 0;
     REQUIRE(list.TryAddGlass(Geometry::Root({20, 20}, {}), thin, 0));
     CHECK(resolver.lastSpread == MinGlassFieldSpreadPixels);
+    CHECK(resolver.lastWidth == 2 * GlassFieldSizeStepPixels);
+    CHECK(resolver.lastHeight == 2 * GlassFieldSizeStepPixels);
+    CHECK(list.Glass()[list.Glass().Size() - 1].shape.field.distanceScale ==
+          Vec2(20.0f / 32.0f, 20.0f / 32.0f));
+
+    // 크기가 단위 안에서 바뀌면 같은 화소 크기다(크기 애니메이션이 거리장을 새로 만들지 않는다).
+    REQUIRE(list.TryAddGlass(Geometry::Root({33, 47}, {}), thin, 0));
+    CHECK(resolver.lastWidth == 3 * GlassFieldSizeStepPixels);
+    CHECK(resolver.lastHeight == 3 * GlassFieldSizeStepPixels);
+    REQUIRE(list.TryAddGlass(Geometry::Root({48, 40}, {}), thin, 0));
+    CHECK(resolver.lastWidth == 3 * GlassFieldSizeStepPixels);
+    CHECK(resolver.lastHeight == 3 * GlassFieldSizeStepPixels);
     GlassPaint wide = FieldGlass(FieldStarKey);
     wide.style.mergeDistance = MaxGlassMergeDistance;
     REQUIRE(list.TryAddGlass(Geometry::Root({20, 20}, {}), wide, 0));
@@ -119,11 +133,11 @@ TEST(UiFramework_GlassFieldShapeResolvesField) {
     // 화소 크기는 띠를 더해도 MaxVectorImagePixels 안이다.
     REQUIRE(list.TryAddGlass(Geometry::Root({4000, 30}, {}), wide, 0));
     CHECK(resolver.lastWidth == MaxVectorImagePixels - 2 * MaxGlassFieldSpreadPixels);
-    CHECK(resolver.lastHeight == 30);
+    CHECK(resolver.lastHeight == 2 * GlassFieldSizeStepPixels);
 
     // 해석 모양은 호출자가 준 field 값을 버린다.
     GlassPaint analytic;
-    analytic.shape.field.distanceScale = 9;
+    analytic.shape.field.distanceScale = {9, 9};
     analytic.shape.field.resource = {3, 3};
     REQUIRE(list.TryAddGlass(Geometry::Root({20, 20}, {}), analytic, 0));
     CHECK(list.Glass()[list.Glass().Size() - 1].shape.field == GlassShapeField{});
