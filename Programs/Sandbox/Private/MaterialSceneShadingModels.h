@@ -5,11 +5,13 @@
 #include <Core/Containers/Array.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector3.h>
+#include <Core/Math/Vector4.h>
 #include <Core/Memory/Allocator.h>
 #include <GraphicsTypes/PixelFormat.h>
 #include <MaterialSchema/SubsurfaceProfileSettings.h>
 #include <RenderData/RenderLightDesc.h>
 #include <Renderer/RenderView.h>
+#include <Renderer/ShadowSetup.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
 
 // 머티리얼 장면 self-test의 shading model 몫이다(Docs/Design/Renderer 32.3절 RS9a1 장면 G). GBuffer
@@ -72,6 +74,21 @@ inline constexpr rocks::uint32 SubsurfaceProfileCubeNone = 2;
 inline constexpr rocks::uint32 SubsurfaceProfileCubeBelowThreshold = 3;
 inline constexpr rocks::uint32 SubsurfaceProfileCubeTranslucent = 4;
 inline constexpr rocks::uint32 SubsurfaceProfileCubeCount = 5;
+// 장면 I 투과 프레임(32.6.19절 RS9b2c1)의 instance 수와 판 번호다: 큐브 다섯 뒤에 얇은 profile 판
+// (M_ProfileSkinDefault)을 더한다.
+inline constexpr rocks::uint32 SubsurfaceTransmissionPlate = SubsurfaceProfileCubeCount;
+inline constexpr rocks::uint32 SubsurfaceTransmissionInstanceCount = SubsurfaceProfileCubeCount + 1;
+// 투과 프레임에서 광원 데이터를 복사하는 Deferred view 수와 순서다(산란 끔, 산란 켬).
+inline constexpr rocks::uint32 SubsurfaceTransmissionScatterOff = 0;
+inline constexpr rocks::uint32 SubsurfaceTransmissionScatterOn = 1;
+inline constexpr rocks::uint32 SubsurfaceTransmissionDeferredViews = 2;
+// 투과 프레임 장면 색 자리다(ShadingModelSceneReadback::transmissionOn·transmissionOff): Forward+,
+// 산란 끔 Deferred, 산란 켬 Deferred의 재합성 전·뒤.
+inline constexpr rocks::uint32 TransmissionTargetForward = 0;
+inline constexpr rocks::uint32 TransmissionTargetDeferred = 1;
+inline constexpr rocks::uint32 TransmissionTargetScatterLit = 2;
+inline constexpr rocks::uint32 TransmissionTargetScatterFinal = 3;
+inline constexpr rocks::uint32 TransmissionTargetCount = 4;
 // 장면 I의 등록 profile 수(A·B)다.
 inline constexpr rocks::uint32 SubsurfaceProfileSceneProfiles = 2;
 inline constexpr double SubsurfaceProfileCubeBaseColor[3] = {0.7, 0.6, 0.5};
@@ -123,7 +140,16 @@ struct ShadingModelSceneReadback {
           indirectGbufferB(allocator), indirectGbufferC(allocator), indirectGbufferD(allocator),
           skyCube(allocator), skyIrradiance(allocator), subsurfaceAtlas(allocator),
           directScatterLit(allocator), directScatterFinal(allocator), indirectScatterLit(allocator),
-          indirectScatterFinal(allocator) {
+          indirectScatterFinal(allocator), transmissionPixels(allocator),
+          transmissionShadowViews(allocator),
+          transmissionLightData{rocks::Array<rocks::shader::ShaderFloat4>(allocator),
+                                rocks::Array<rocks::shader::ShaderFloat4>(allocator)},
+          transmissionOn{
+              rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+              rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          transmissionOff{
+              rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
+              rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
     }
 
     bool present = false;
@@ -198,6 +224,24 @@ struct ShadingModelSceneReadback {
     bool recombineAfterLighting = false;
     bool atmosphereAfterRecombine = false;
     bool fogAfterAtmosphere = false;
+    // 장면 I 투과 프레임(32.6.19절 RS9b2c1 — sky light를 끄고 얇은 profile 판과 투과 directional을
+    // 더한 프레임)이다: 그렸는가, 큐브 다섯과 판(SubsurfaceTransmissionPlate)의 localToWorld,
+    // 판까지 넣은 CPU 기하, 투과 광원(켬), Deferred view 둘(SubsurfaceTransmission* 순)의 GPU 광원
+    // 데이터(forwardLightData — 그림자 view 데이터 포함, 셰이더가 읽는 값 그대로)와 view 번호,
+    // 그림자 view 설정(저장 깊이의 depth bias·slope 재현 — Renderer::Shadows().views), 투과 켬·끔
+    // 프레임의 장면 색(TransmissionTarget* 순 — Forward+, 산란 끔 Deferred, 산란 켬 재합성
+    // 전·뒤)이다.
+    bool transmissionPresent = false;
+    rocks::Mat4d transmissionInstances[SubsurfaceTransmissionInstanceCount];
+    rocks::Array<ShadingModelPixel> transmissionPixels;
+    rocks::render::RenderLightDesc transmissionLight;
+    rocks::Array<rocks::render::ShadowViewSetup> transmissionShadowViews;
+    rocks::Array<rocks::shader::ShaderFloat4>
+        transmissionLightData[SubsurfaceTransmissionDeferredViews];
+    rocks::uint32 transmissionViewIndex[SubsurfaceTransmissionDeferredViews] = {};
+    rocks::render::RenderView transmissionView;
+    rocks::Array<rocks::uint8> transmissionOn[TransmissionTargetCount];
+    rocks::Array<rocks::uint8> transmissionOff[TransmissionTargetCount];
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).
@@ -272,5 +316,28 @@ void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadb
 // 장면 G (f)를 대조한다.
 void CheckShadingModelOverlap(const char* label, const ShadingModelOverlapReadback& run,
                               ShadingModelSceneCheck check) noexcept;
+
+// 다른 장면 대조 파일(MaterialSceneTransmission)이 같이 쓰는 helper다.
+// readback 장면 색(RGBA16Float) 픽셀 pixel의 rgb와 알파다.
+rocks::Vec3d ShadingModelColorAt(const rocks::Array<rocks::uint8>& bytes,
+                                 rocks::usize pixel) noexcept;
+double ShadingModelAlphaAt(const rocks::Array<rocks::uint8>& bytes, rocks::usize pixel) noexcept;
+
+// Deferred가 보는 표면(GBuffer 양자화 — DecodeGBuffer(EncodeGBuffer))과 그 법선·GBuffer AO다.
+ReferenceSurface ShadingModelQuantizedSurface(const ReferenceSurface& surface,
+                                              const rocks::Vec3d& normal,
+                                              rocks::Vec3d& quantizedNormal,
+                                              double& gbufferAo) noexcept;
+
+// 장면 I 큐브의 profile 행이다(A·문턱·반투명 큐브는 profile A 행, B는 B 행 — 렌더러 표 상태, 없음은
+// 행 0).
+rocks::uint32 SubsurfaceProfileCubeRow(const ShadingModelSceneReadback& run,
+                                       rocks::uint32 cube) noexcept;
+
+// atlas readback 행 row의 열 column texel을 셰이더처럼 해독한 값이다(Unorm16은 값 / 65535,
+// Float16은 half). 행이 atlas 높이 밖이면 행 0이다(셰이더 SubsurfaceProfileRow). readback이 없으면
+// 0이다.
+rocks::Vec4d SubsurfaceProfileAtlasTexel(const ShadingModelSceneReadback& run, rocks::uint32 row,
+                                         rocks::uint32 column) noexcept;
 
 } // namespace sandbox

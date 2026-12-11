@@ -70,6 +70,7 @@ ready 함수(컴포넌트 타입의 static 함수)가 두 범위를 차례로 �
 | 1 | `ComponentBodyMaterialAssetSlot` | body 물리 재질 override(PhysicsModule 7.1.31절 PH7a2 — `BodyMaterialResolverSubsystem`) |
 | 2 | `ComponentAnimationAssetSlot` | SkeletalMeshComponent 단일 클립(38.10절 CM7e1) |
 | 16 + i (i < 64) | `ComponentMaterialSlotFirst`·`ComponentMaterialSlotCount` | MeshComponent override 머티리얼 슬롯 i(PhysicsModule 7.1.32절 PH7b1b) — 준비 통지 하나에 시스템별 몫이 붙는다(물리: 머티리얼 사슬의 물리 재질 값, 렌더: RS0b3 섹션 머티리얼). override 수가 64를 넘으면 등록을 거부한다(오류 로그) |
+| 80 + i (i < 64) | `ComponentBodyOverrideSlotFirst`·`ComponentBodyOverrideSlotCount` | SkeletalMeshComponent physics asset body override 물리 재질 i(서로 다른 에셋 순 — PhysicsModule 9.9.12절 PH9e13b). 64개를 넘는 에셋은 Warning 뒤 그 override 없이 둔다 |
 
 메시 슬롯 기본 머티리얼(`MeshMaterialSlot::material`)은 hard 참조라 메시와 함께 상주한다(따로 요청하지 않는다 — 메시 통지에서 읽는다). 렌더 RS0b의 메시 컴포넌트(렌더 세션 2026-11-28): 메시 slot 하나 + override 머티리얼 범위. 시작 준비는 모든 slot을 기다리고, 머티리얼 하나가 실패하면 그 섹션은 메시 슬롯 머티리얼로 그린다(Warning).
 

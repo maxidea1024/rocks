@@ -665,6 +665,16 @@ protected:
     virtual void OnSkinnedMeshChanged() noexcept {
     }
 
+    // physics asset override 참조·사본이 바뀌어 물리 상태를 다시 만들기 직전에 부른다(등록 전에도
+    // — SetPhysicsAsset·ApplyLoadedPhysicsAsset). 메시 사본 교체는 OnSkinnedMeshChanged다. 파생이
+    // physics asset에 묶은 요청을 맞춘다(SkeletalMeshComponent body override — PhysicsModule
+    // 9.9.12절 PH9e13b). 기본은 무동작.
+    virtual void OnPhysicsAssetChanged() noexcept {
+    }
+
+    // GetPhysicsAsset과 같은 사본의 공유 포인터다(바뀜 대조와 수명 — 9.9.12절 PH9e13b).
+    SharedPtr<const PhysicsAssetShared> PhysicsAssetSource() const noexcept;
+
     // 등록 때 메시를 요청한다(33.3절 1). 기반 등록이 먼저다.
     Result<void> OnRegister() noexcept override;
     // 해제 때 메시 요청·lease를 놓고 사본을 지운다(33.3절 4).

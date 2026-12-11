@@ -37,6 +37,10 @@ inline constexpr uint32 LightCullingFloat4Count = 2;
 // GPU 광원 데이터 칸 2의 w는 정수 값 float(종류 + 이 배수 × lighting channel 비트)다 — 셰이더가
 // uint로 바꿔 bit 0–1 종류, bit 2–4 channel로 읽는다(denormal asfloat 회피 — 24.4절).
 inline constexpr uint32 ForwardLightChannelScale = 4;
+// GPU 광원 데이터 칸 5의 z는 정수 값 float 표지다(Renderer 32.6.19절): bit 0 동적 그림자(UE
+// ShadowedBits), bit 1 투과(UE Transmission() — 그림자 광원만).
+inline constexpr uint32 ForwardLightFlagShadows = 1u << 0;
+inline constexpr uint32 ForwardLightFlagTransmission = 1u << 1;
 // CPU 참조 판정의 상대 여유다(GPU float 경계 차이 — 24.4절).
 inline constexpr double LightGridReferenceMargin = 1.0 / 65536.0;
 // 역반경의 반경 하한이다(UE 1/max(1e-5, R)).

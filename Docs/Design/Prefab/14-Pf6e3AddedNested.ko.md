@@ -56,7 +56,7 @@ ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>> MakePrefabLayeredArche
 | `SetPrefabInstanceTransform` | 층 root 앵커 frame에 G transform — 그대로 |
 | 레벨 복제 배치 다시 매기기(`PrefabPlacementRemap`) | 레벨 배치는 NestedInstance를 담지 않는다(P6-D8) — 해당 없음 |
 | `SpawnPrefabPlacement` 길(편집 undo 되살리기·배치 sync → Tryout 복제 spawn hook·`DuplicatePrefabPlacement`·중첩 열기) | 개정 38: Editor 구성 추적 spawn이고 집합에 NestedInstance가 있으면 안에서 층 원형을 만들어 `SpawnPrefabArchetype`(아래 열기) — 다섯 길이 한 곳 |
-| 레벨 저장의 배치 수집 | NestedInstance가 있는 배치 기록은 저장 거부(`InvalidArgument`·`PrefabOverridePathInvalid`, P6-D8 — 레벨 에셋은 추가 중첩을 담지 않는다) |
+| 레벨 저장의 배치 수집 | NestedInstance가 있는 배치 기록은 저장 거부(`InvalidArgument`·`PrefabOverridePathInvalid`, P6-D8 — 레벨 에셋은 추가 중첩을 담지 않는다). 개정 41: sync 용도 `Save`에서만 — Tryout 복제 전 sync는 받는다(15.29.19절) |
 | `FindAddedSubobject`·추적 항목 `added` | NestedInstance 자리 handle null(건너뜀) — 그대로 |
 | 저장 중첩 대상 표·shear | 층 노드 주소 `[N, G, …]`·Entity `Derive(N, Derive(G, X))`, 층 root frame — 그대로 |
 
@@ -191,3 +191,12 @@ RemovePrefabAddedNested(PrefabEditSession& session, const PrefabInstanceEditInpu
 - `PrefabEditing_NestedRowsRelinked`: 본문 + 중첩 N(행 대상: 기준 노드·층 노드) → N에 G' 더하기·G 빼기 → 본문 강한·weak 행이 새 handle을 가리키고, 뺀 G 노드 행은 null·진단, 다시 저장하면 그 행이 빠진다.
 - `PrefabEditing_NestedEditRejects`: 세션 밖 instance·빈 guids `InvalidArgument`, 겹치는 G `AlreadyExists`, 없는 G 빼기 `NotFound`, 없는 prefab 더하기(층 원형 실패 — 상태 불변: 같은 id·Actor 살아 있음), Tick 안(hook에서 부름) `Busy`.
 - `PrefabEditing_RespawnRestoresOnFailure`: P' spawn이 실패하게(같은 Entity Actor를 미리 둠 — `AlreadyExists`) → 원래 기록으로 되돌린 인스턴스가 살아 있고 세션 id가 그 새 id.
+
+#### 15.29.19 PF6e3a 리뷰 반영(개정 41)
+
+- **필수 M1 — Tryout 길**: 배치 sync가 레벨 저장과 Tryout 복제 전 sync(`SyncLevelsForTryout`)에 같은 hook으로 불려 NestedInstance 거부가 Tryout까지 막았다(15.29.15 표의 "Tryout 복제 spawn hook"과 어긋남). World에 `LevelPlacementSyncPurpose{Save, Tryout}`(`World/LevelPlacementSyncPurpose.h`)를 두고 `World::SyncLevelPlacements(level, purpose)` → `LevelPlacementHooks::sync` → `PrefabPlacementSyncHook::sync` → `PrefabPlacementSync::Collect(level, purpose, out)`로 넘긴다. 거부는 `Save`에서만이다. sync hook에는 진단 칸이 없어 진단 코드(`PrefabOverridePathInvalid`)는 Error 로그 문자열에 적는다. 시험: `PrefabEditing_LevelSaveRejectsNestedInstance`에 Tryout sync 성공·`Collect(Tryout)` 기록의 NestedInstance·`Collect(Save)` 거부·그 기록을 Tryout World에서 spawn한 층 인스턴스(층 노드 Entity 같음), World 시험 `RecordSync`가 받은 purpose.
+- **권장 R1 — 귀속**: variant 열기의 층 원형 실패 중 기준 에셋으로 귀속된 것(층 계약·뼈대 겹침·깊이)은 그 집합을 가진 variant로 바꾼다(게임 펼침 `GetPrefabArchetype(V)`와 같다). G 공급 실패는 G prefab 귀속 그대로다. 중첩 배치(`SpawnPrefabPlacement`)의 층 실패는 배치 prefab(기준) 귀속 그대로 둔다 — 같은 길의 override 적용 실패도 배치 prefab 귀속이다. 15.29.15 4의 "기준 에셋으로" 귀속은 `MakePrefabLayeredArchetype` 자체의 규칙으로 남는다. 시험 `PrefabEditing_OpenVariantLayeredFailureAsset`.
+- **권장 R2 — 주소 표 길이**: `MakePrefabLayeredArchetype`이 `ValidatePrefabOverrideSet` 전에도 불리므로(`SpawnPrefabPlacement`) 첫머리에서 `addresses.Size() ≥ archetypeNodes + added.Size()`를 보고 아니면 계약 위반 `InvalidArgument`와 Error 로그다. 시험은 `PrefabLayered_ArchetypeShape`의 짧은 주소 표.
+- **권장 R3 — 상주 lease**: 층 원형은 추적 항목만 쥐어 상주 lease 수명을 따를 수 없다. `SpawnPrefabPlacement`는 lease 있는 공급 + NestedInstance를, `MakePlacementLayeredArchetype`은 lease 있는 G 공급을 `Unsupported`와 Error 로그로 거부한다(lease를 조용히 버리지 않는다). 상주 공급은 지금 Cooked 구성(`PrefabSubsystem`)뿐이고 Editor 구성 + 상주 공급 시험 장면은 AssetManager 쿠킹 장면이 필요해 시험은 두지 않는다(검사 한 줄 — Cooked는 spawn이 NestedInstance를 `Unsupported`로 먼저 거부한다).
+- **사소**: `CheckNestedInput` 주석을 그 함수 위로 되돌림(S1). 세션 밖 Warning은 검사가 모두 끝난 뒤(본문 bulk 두기 직전)로 옮겨 실패한 저장은 경고를 남기지 않는다(S2). spawn 층 계약 로그에 instanceGuid가 0이면 발급 자리라고 적는다(S4). 원형을 받는 `SpawnPrefabPlacement` 판(S3)은 PF6e3b에서 다룬다(15.29.20).
+- 검증: EngineTests Debug, `--filter Prefab` 272개·`--filter World` 380개·`--filter Level` 130개 통과.

@@ -82,6 +82,7 @@ void FillCommon(const LightComponent& light, render::RenderLightDesc& desc) noex
     // 없다(UE — 정적 광원은 bake만).
     desc.castShadows = light.CastsShadows() && light.CastsDynamicShadows() &&
                        light.Mobility() != ComponentMobility::Static;
+    desc.transmission = light.HasTransmission();
     desc.shadowBias = light.ShadowBias();
     desc.shadowSlopeBias = light.ShadowSlopeBias();
     desc.shadowResolutionScale = light.ShadowResolutionScale();
