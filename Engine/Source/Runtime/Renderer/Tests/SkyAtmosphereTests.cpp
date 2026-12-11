@@ -79,6 +79,23 @@ render::RenderLightDesc Sun(double intensity, int32 index) noexcept {
     return light;
 }
 
+// 대기 광원 둘(light0, light1)의 먼 하늘빛이다.
+Vec3d DistantOf(const render::RenderSkyAtmosphereDesc& atmosphere,
+                const render::SkyAtmosphereLight& light0, const render::SkyAtmosphereLight& light1,
+                const render::SkyAtmosphereLuts& luts) noexcept {
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {light0, light1};
+    return render::ComputeSkyDistantLight(atmosphere, lights, luts);
+}
+
+// 대기 광원 둘의 sky view LUT를 out에 만든다.
+bool SkyViewOf(const render::RenderSkyAtmosphereDesc& atmosphere,
+               const render::SkyAtmosphereViewData& view, const render::SkyAtmosphereLight& light0,
+               const render::SkyAtmosphereLight& light1, const render::SkyAtmosphereLuts& luts,
+               Array<float>& out) noexcept {
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {light0, light1};
+    return render::BuildSkyViewLut(atmosphere, view, lights, luts, out).IsOk();
+}
+
 } // namespace
 
 TEST(SkyAtmosphere_MediumDensity) {
@@ -241,7 +258,7 @@ TEST(SkyAtmosphere_PixelDiskAndAerialPerspective) {
     sunDesc.sourceRadius = 0.01f;
     render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {
         render::MakeSkyAtmosphereLight(&sunDesc), render::SkyAtmosphereLight{}};
-    REQUIRE(render::BuildSkyViewLut(atmosphere, view, lights[0], luts, luts.skyView).IsOk());
+    REQUIRE(render::BuildSkyViewLut(atmosphere, view, lights, luts, luts.skyView).IsOk());
     const render::SkyAtmospherePixel withDisk = render::EvaluateSkyAtmospherePixel(
         atmosphere, view, lights, luts, Vec3d(0.0, 0.0, 1.0), 0.0, Vec3d(), 0.0, 0.0);
     render::SkyAtmosphereLight noDisk[render::RenderAtmosphereLightCount] = {
@@ -319,26 +336,101 @@ TEST(SkyAtmosphere_DistantSkyLight) {
     render::RenderLightDesc sunDesc = Sun(1.0, 0);
     sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
     const render::SkyAtmosphereLight sun = render::MakeSkyAtmosphereLight(&sunDesc);
-    const Vec3d none = render::ComputeSkyDistantLight(earth, render::SkyAtmosphereLight{}, luts);
+    const render::SkyAtmosphereLight absent{};
+    const Vec3d none = DistantOf(earth, absent, absent, luts);
     CHECK(none.x == 0.0 && none.y == 0.0 && none.z == 0.0);
-    const Vec3d lit = render::ComputeSkyDistantLight(earth, sun, luts);
+    const Vec3d lit = DistantOf(earth, sun, absent, luts);
     CHECK(lit.x > 0.0 && lit.y > 0.0 && lit.z > 0.0);
     // Rayleigh가 파랑을 더 흩뜨린다.
     CHECK(lit.z > lit.x);
     render::SkyAtmosphereLight brighter = sun;
     brighter.illuminance = sun.illuminance * 3.0;
-    const Vec3d tripled = render::ComputeSkyDistantLight(earth, brighter, luts);
+    const Vec3d tripled = DistantOf(earth, brighter, absent, luts);
     CHECK(Near(tripled.z, lit.z * 3.0, lit.z * 1.0e-9));
     render::RenderSkyAtmosphereDesc scaled = earth;
     scaled.skyLuminanceFactor = Vec3d(2.0, 2.0, 2.0);
     scaled.skyAndAerialPerspectiveLuminanceFactor = Vec3d(0.5, 0.5, 0.5);
-    const Vec3d same = render::ComputeSkyDistantLight(scaled, sun, luts);
+    const Vec3d same = DistantOf(scaled, sun, absent, luts);
     CHECK(Near(same.z, lit.z, lit.z * 1.0e-9));
     render::RenderLightDesc lowDesc = sunDesc;
     lowDesc.direction = Vec3d(0.0, 0.99498743710662, -0.1);
-    const Vec3d low =
-        render::ComputeSkyDistantLight(earth, render::MakeSkyAtmosphereLight(&lowDesc), luts);
+    const Vec3d low = DistantOf(earth, render::MakeSkyAtmosphereLight(&lowDesc), absent, luts);
     CHECK(low.z >= 0.0 && low.z < lit.z);
+}
+
+// 시험: 대기 광원 1 산란(28.9절 RS5g2). 광원 1만 있으면 같은 광원을 광원 0에 둔 값과 같고(대칭),
+// 둘이면 각각의 합이다(선형 — transmittance a는 광원과 무관). 광원 1이 없으면 광원 0만이다. 상수
+// 조도 w는 광원 있음 1·없음 0이다.
+TEST(SkyAtmosphere_SecondLight) {
+    const render::RenderSkyAtmosphereDesc earth = EarthAtmosphere();
+    render::SkyAtmosphereLuts luts(TestAllocator());
+    REQUIRE(render::BuildSkyTransmittanceLut(earth, luts.transmittance).IsOk());
+    REQUIRE(
+        render::BuildSkyMultiScatteringLut(earth, luts.transmittance.View(), luts.multiScattering)
+            .IsOk());
+    render::RenderLightDesc sunDesc = Sun(10.0, 0);
+    sunDesc.direction = Vec3d(0.0, 0.6, 0.8);
+    render::RenderLightDesc moonDesc = Sun(2.0, 1);
+    moonDesc.direction = Vec3d(-0.8, 0.0, 0.6);
+    const render::SkyAtmosphereLight sun = render::MakeSkyAtmosphereLight(&sunDesc);
+    const render::SkyAtmosphereLight moon = render::MakeSkyAtmosphereLight(&moonDesc);
+    const render::SkyAtmosphereLight absent{};
+
+    // 먼 하늘빛.
+    const Vec3d sunOnly = DistantOf(earth, sun, absent, luts);
+    const Vec3d moonOnly = DistantOf(earth, absent, moon, luts);
+    const Vec3d moonAsFirst = DistantOf(earth, moon, absent, luts);
+    const Vec3d both = DistantOf(earth, sun, moon, luts);
+    CHECK(moonOnly.z > 0.0);
+    CHECK(Near(moonOnly.z, moonAsFirst.z, moonAsFirst.z * 1.0e-12));
+    CHECK(Near(both.z, sunOnly.z + moonOnly.z, both.z * 1.0e-12));
+    CHECK(Near(both.x, sunOnly.x + moonOnly.x, both.x * 1.0e-12));
+
+    // sky view LUT(기준 축으로 두 광원을 함께 돌린다).
+    const render::SkyAtmosphereViewData view = render::ComputeSkyAtmosphereViewData(
+        earth, Vec3d(0.0, 0.0, 20000.0), Vec3d(0.6, 0.8, 0.0), 10.0);
+    Array<float> sunLut(TestAllocator());
+    Array<float> moonLut(TestAllocator());
+    Array<float> moonFirstLut(TestAllocator());
+    Array<float> bothLut(TestAllocator());
+    REQUIRE(SkyViewOf(earth, view, sun, absent, luts, sunLut));
+    REQUIRE(SkyViewOf(earth, view, absent, moon, luts, moonLut));
+    REQUIRE(SkyViewOf(earth, view, moon, absent, luts, moonFirstLut));
+    REQUIRE(SkyViewOf(earth, view, sun, moon, luts, bothLut));
+    bool symmetric = true;
+    bool linear = true;
+    bool alphaSame = true;
+    double moonMax = 0.0;
+    for (usize texel = 0; texel < bothLut.Size() / render::SkyLutChannels; ++texel) {
+        const usize base = texel * render::SkyLutChannels;
+        for (usize channel = 0; channel < 3; ++channel) {
+            const double moonValue = moonLut[base + channel];
+            const double sum = static_cast<double>(sunLut[base + channel]) + moonValue;
+            symmetric = symmetric &&
+                        Near(moonValue, moonFirstLut[base + channel], 1.0e-6 * (1.0 + moonValue));
+            linear = linear && Near(bothLut[base + channel], sum, 1.0e-5 * (1.0 + sum));
+            moonMax = math::Max(moonMax, moonValue);
+        }
+
+        alphaSame = alphaSame && bothLut[base + 3] == sunLut[base + 3] &&
+                    moonLut[base + 3] == sunLut[base + 3];
+    }
+
+    CHECK(symmetric);
+    CHECK(linear);
+    CHECK(alphaSame);
+    CHECK(moonMax > 0.0);
+
+    // 상수 w(셰이더 광원 1 켬).
+    const render::SkyAtmosphereLight lights[render::RenderAtmosphereLightCount] = {sun, moon};
+    const render::SkyAtmosphereConstants constants =
+        render::ComputeSkyAtmosphereConstants(earth, view, lights);
+    CHECK(constants.atmosphereLight0Illuminance.w == 1.0f);
+    CHECK(constants.atmosphereLight1Illuminance.w == 1.0f);
+    const render::SkyAtmosphereLight sunAlone[render::RenderAtmosphereLightCount] = {sun, absent};
+    const render::SkyAtmosphereConstants alone =
+        render::ComputeSkyAtmosphereConstants(earth, view, sunAlone);
+    CHECK(alone.atmosphereLight1Illuminance.w == 0.0f);
 }
 
 } // namespace sky_atmosphere_tests_file

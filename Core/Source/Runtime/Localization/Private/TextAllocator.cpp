@@ -109,6 +109,10 @@ void NoteTextObjectDestroyed(const Allocator& owner) noexcept {
 
 namespace rocks {
 
+Allocator& TextAllocator() noexcept {
+    return detail::CurrentTextAllocator();
+}
+
 ScopedTextAllocatorOverride::ScopedTextAllocatorOverride(Allocator& allocator) noexcept
     : previous_(detail::textAllocatorOverride) {
     detail::textAllocatorOverride = &allocator;

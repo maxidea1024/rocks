@@ -42,7 +42,8 @@ SkyMedium SkySampleMedium(float3 planetPosition) {
     return medium;
 }
 
-// IntegrateSingleScatteredLuminance 입력이다(광원 하나 — SECOND_ATMOSPHERE_LIGHT 끔).
+// IntegrateSingleScatteredLuminance 입력이다. 광원 1은 useLight1이 참일 때만 적분한다(28.9절 RS5g2 —
+// UE SECOND_ATMOSPHERE_LIGHT_ENABLED 퍼뮤테이션 대신 균일 갈래).
 struct SkyIntegration {
     // 가변 표본(제곱 분포)인가와 고정 표본 수, 가변 최소·최대, 거리 역수다.
     bool variableSampling;
@@ -56,6 +57,9 @@ struct SkyIntegration {
     bool useMultiScattering;
     float3 lightDirection;
     float3 lightIlluminance;
+    bool useLight1;
+    float3 light1Direction;
+    float3 light1Illuminance;
     float viewDistanceScale;
     float maxTraceKm;
 };
@@ -80,9 +84,50 @@ SkyIntegration SkyDefaultIntegration() {
     input.useMultiScattering = false;
     input.lightDirection = float3(0.0, 0.0, 1.0);
     input.lightIlluminance = float3(0.0, 0.0, 0.0);
+    input.useLight1 = false;
+    input.light1Direction = float3(0.0, 0.0, 1.0);
+    input.light1Illuminance = float3(0.0, 0.0, 0.0);
     input.viewDistanceScale = 1.0;
     input.maxTraceKm = SkyDefaultMaxTraceKm;
     return input;
+}
+
+// 표본 한 점에서 광원 하나의 source 항이다(UE IntegrateSingleScatteredLuminance :776 — transmittance·위상·
+// 다중 산란·행성 그림자). 위상 값은 광원마다 ray 전체에서 같아 부르는 쪽이 한 번 구한다.
+float3 SkyLightSampleSource(SkyIntegration input, SkyMedium medium, float3 samplePosition, float height,
+                            float3 up, float3 lightDirection, float3 lightIlluminance, float miePhase,
+                            float rayleighPhase) {
+    const float lightZenithCos = dot(lightDirection, up);
+    // LUT 표본은 분기로 감싼다(입력이 상수라 쓰지 않는 LUT 자원은 컴파일 결과에서 빠진다).
+    float3 transmittanceToLight = float3(0.0, 0.0, 0.0);
+    if (input.useTransmittance) {
+        transmittanceToLight = SkySampleTransmittance(lightZenithCos, height);
+    }
+
+    float3 phaseTimesScattering = medium.scattering * (1.0 / (4.0 * Pi));
+    if (input.mieRayPhase) {
+        phaseTimesScattering = medium.scatteringMie * miePhase + medium.scatteringRay * rayleighPhase;
+    }
+
+    float3 multiScattered = float3(0.0, 0.0, 0.0);
+    if (input.useMultiScattering) {
+        multiScattered = SkySampleMultiScattering(samplePosition, lightZenithCos);
+    }
+
+    const float planetT =
+        SkyRaySphereIntersectNearest(samplePosition, lightDirection, up * SkyPlanetRadiusOffsetKm, SkyBottomRadiusKm());
+    const float planetShadow = planetT >= 0.0 ? 0.0 : 1.0;
+    return lightIlluminance * (transmittanceToLight * phaseTimesScattering * planetShadow +
+                               multiScattered * medium.scattering);
+}
+
+// 지면 한 점의 광원 하나 반사다(UE :823–832 — 행성 그림자 없음).
+float3 SkyLightGroundLuminance(float3 groundPosition, float height, float3 up, float3 lightDirection,
+                               float3 lightIlluminance, float3 throughput) {
+    const float lightZenithCos = dot(lightDirection, up);
+    const float3 transmittanceToLight = SkySampleTransmittance(lightZenithCos, height);
+    const float nDotL = saturate(dot(up, lightDirection));
+    return lightIlluminance * transmittanceToLight * throughput * atmosphereGroundAlbedo.xyz * (nDotL / Pi);
 }
 
 // UE IntegrateSingleScatteredLuminance(SkyAtmosphere.usf:448–849 — 깊이 버퍼 제한 없는 경로).
@@ -129,6 +174,9 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
     const float cosTheta = dot(input.lightDirection, direction);
     const float miePhase = SkyHenyeyGreensteinPhase(atmospherePlanetKm.w, -cosTheta);
     const float rayleighPhase = SkyRayleighPhase(cosTheta);
+    const float cosTheta1 = dot(input.light1Direction, direction);
+    const float miePhase1 = SkyHenyeyGreensteinPhase(atmospherePlanetKm.w, -cosTheta1);
+    const float rayleighPhase1 = SkyRayleighPhase(cosTheta1);
     float3 luminance = float3(0.0, 0.0, 0.0);
     float3 throughput = float3(1.0, 1.0, 1.0);
     float3 opticalDepth = float3(0.0, 0.0, 0.0);
@@ -154,29 +202,13 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
         const float3 sampleTransmittance = exp(-sampleOpticalDepth);
         opticalDepth += sampleOpticalDepth;
         const float3 up = samplePosition / height;
-        const float lightZenithCos = dot(input.lightDirection, up);
-        // LUT 표본은 분기로 감싼다(입력이 상수라 쓰지 않는 LUT 자원은 컴파일 결과에서 빠진다).
-        float3 transmittanceToLight = float3(0.0, 0.0, 0.0);
-        if (input.useTransmittance) {
-            transmittanceToLight = SkySampleTransmittance(lightZenithCos, height);
+        float3 source = SkyLightSampleSource(input, medium, samplePosition, height, up, input.lightDirection,
+                                             input.lightIlluminance, miePhase, rayleighPhase);
+        if (input.useLight1) {
+            source += SkyLightSampleSource(input, medium, samplePosition, height, up, input.light1Direction,
+                                           input.light1Illuminance, miePhase1, rayleighPhase1);
         }
 
-        float3 phaseTimesScattering = medium.scattering * (1.0 / (4.0 * Pi));
-        if (input.mieRayPhase) {
-            phaseTimesScattering = medium.scatteringMie * miePhase + medium.scatteringRay * rayleighPhase;
-        }
-
-        float3 multiScattered = float3(0.0, 0.0, 0.0);
-        if (input.useMultiScattering) {
-            multiScattered = SkySampleMultiScattering(samplePosition, lightZenithCos);
-        }
-
-        const float planetT =
-            SkyRaySphereIntersectNearest(samplePosition, input.lightDirection, up * SkyPlanetRadiusOffsetKm, bottom);
-        const float planetShadow = planetT >= 0.0 ? 0.0 : 1.0;
-        const float3 source =
-            input.lightIlluminance * (transmittanceToLight * phaseTimesScattering * planetShadow +
-                                      multiScattered * medium.scattering);
         const float3 safeExtinction = max(medium.extinction, SkyMinExtinction);
         result.multiScatteringAsOne += throughput * medium.scattering * dt;
         const float3 integrated = (source - source * sampleTransmittance) / safeExtinction;
@@ -188,11 +220,12 @@ SkyIntegrationResult SkyIntegrate(float3 position, float3 direction, SkyIntegrat
         const float3 groundPosition = position + direction * tBottom;
         const float height = length(groundPosition);
         const float3 up = groundPosition / height;
-        const float lightZenithCos = dot(input.lightDirection, up);
-        const float3 transmittanceToLight = SkySampleTransmittance(lightZenithCos, height);
-        const float nDotL = saturate(dot(up, input.lightDirection));
-        luminance += input.lightIlluminance * transmittanceToLight * throughput * atmosphereGroundAlbedo.xyz *
-                     (nDotL / Pi);
+        luminance += SkyLightGroundLuminance(groundPosition, height, up, input.lightDirection, input.lightIlluminance,
+                                             throughput);
+        if (input.useLight1) {
+            luminance += SkyLightGroundLuminance(groundPosition, height, up, input.light1Direction,
+                                                 input.light1Illuminance, throughput);
+        }
     }
 
     result.luminance = luminance;
@@ -266,14 +299,18 @@ float3 SkyScreenDirection(float2 ndc) {
     return normalize(midPoint.xyz / midPoint.w - nearPoint.xyz / nearPoint.w);
 }
 
-// 대기 광원 기본 적분 입력이다(광원 0만 산란 — UE SECOND_ATMOSPHERE_LIGHT_ENABLED 0).
-SkyIntegration SkyLightIntegration(float3 lightDirection) {
+// 대기 광원 기본 적분 입력이다(28.9절 RS5g2 — 광원 1은 상수 w가 "있음"일 때만, UE
+// SECOND_ATMOSPHERE_LIGHT_ENABLED). 방향은 부르는 쪽 좌표계(sky view LUT는 기준 축 local)다.
+SkyIntegration SkyLightIntegration(float3 light0Direction, float3 light1Direction) {
     SkyIntegration input = SkyDefaultIntegration();
     input.mieRayPhase = true;
     input.useTransmittance = true;
     input.useMultiScattering = true;
-    input.lightDirection = lightDirection;
+    input.lightDirection = light0Direction;
     input.lightIlluminance = atmosphereLight0Illuminance.xyz;
+    input.useLight1 = atmosphereLight1Illuminance.w > 0.0;
+    input.light1Direction = light1Direction;
+    input.light1Illuminance = atmosphereLight1Illuminance.xyz;
     return input;
 }
 

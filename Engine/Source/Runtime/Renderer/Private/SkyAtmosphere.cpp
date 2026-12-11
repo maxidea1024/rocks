@@ -193,13 +193,17 @@ struct SkySampling {
     double distanceToMaxInv = 0.0;
 };
 
-// UE IntegrateSingleScatteredLuminance 입력이다(광원 하나 — SECOND_ATMOSPHERE_LIGHT 끔).
+// UE IntegrateSingleScatteredLuminance 입력이다. 광원 0은 늘, 광원 1은 useLight1일 때만 적분한다
+// (28.9절 RS5g2 — UE SECOND_ATMOSPHERE_LIGHT_ENABLED, 셰이더 SkyIntegration과 같다).
 struct SkyIntegration {
     SkySampling sampling;
     bool ground = false;
     bool mieRayPhase = false;
     Vec3d lightDirection{0.0, 0.0, 1.0};
     Vec3d lightIlluminance;
+    bool useLight1 = false;
+    Vec3d light1Direction{0.0, 0.0, 1.0};
+    Vec3d light1Illuminance;
     double viewDistanceScale = 1.0;
     double maxTraceKm = SkyDefaultMaxTraceKm;
     // null이면 쓰지 않는다(transmittance LUT 계산 — 광원 조도 0).
@@ -214,6 +218,55 @@ struct SkyIntegrationResult {
     Vec3d transmittance{1.0, 1.0, 1.0};
     Vec3d multiScatteringAsOne;
 };
+
+// 표본 한 점에서 광원 하나의 source 항이다(UE :776 — transmittance·위상·다중 산란·행성 그림자).
+Vec3d SkyLightSampleSource(const RenderSkyAtmosphereDesc& atmosphere, const SkyIntegration& input,
+                           const SkyMediumSample& medium, const Vec3d& point, double height,
+                           const Vec3d& up, const Vec3d& lightDirection,
+                           const Vec3d& lightIlluminance, double miePhase,
+                           double rayleighPhase) noexcept {
+    const double lightZenithCos = Dot(lightDirection, up);
+    Vec3d transmittanceToLight;
+    if (!input.transmittance.IsEmpty()) {
+        transmittanceToLight =
+            SampleTransmittance(atmosphere, input.transmittance, lightZenithCos, height);
+    }
+
+    Vec3d phaseTimesScattering;
+    if (input.mieRayPhase) {
+        phaseTimesScattering =
+            medium.scatteringMie * miePhase + medium.scatteringRay * rayleighPhase;
+    } else {
+        phaseTimesScattering = medium.scattering * SkyUniformPhase;
+    }
+
+    Vec3d multiScattered;
+    if (!input.multiScattering.IsEmpty()) {
+        multiScattered =
+            SampleMultiScattering(atmosphere, input.multiScattering, point, lightZenithCos);
+    }
+
+    const double planetT = RaySphereIntersectNearest(
+        point, lightDirection, up * SkyPlanetRadiusOffsetKm, atmosphere.bottomRadiusKm);
+    const double planetShadow = planetT >= 0.0 ? 0.0 : 1.0;
+    return Multiply(lightIlluminance,
+                    Multiply(transmittanceToLight, phaseTimesScattering) * planetShadow +
+                        Multiply(multiScattered, medium.scattering));
+}
+
+// 지면 한 점의 광원 하나 반사다(UE :823–832 — 행성 그림자 없음).
+Vec3d SkyLightGroundLuminance(const RenderSkyAtmosphereDesc& atmosphere,
+                              const SkyIntegration& input, const Vec3d& up, double height,
+                              const Vec3d& lightDirection, const Vec3d& lightIlluminance,
+                              const Vec3d& throughput) noexcept {
+    const double lightZenithCos = Dot(lightDirection, up);
+    const Vec3d transmittanceToLight =
+        SampleTransmittance(atmosphere, input.transmittance, lightZenithCos, height);
+    const double nDotL = SkySaturate(Dot(up, lightDirection));
+    return Multiply(Multiply(lightIlluminance, transmittanceToLight),
+                    Multiply(throughput, atmosphere.groundAlbedo)) *
+           (nDotL / math::Pi<double>);
+}
 
 // UE IntegrateSingleScatteredLuminance(:448–849) — 깊이 버퍼 제한 없는 경로(DeviceZ = far).
 SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const Vec3d& position,
@@ -258,6 +311,9 @@ SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const 
     const double cosTheta = Dot(input.lightDirection, direction);
     const double miePhase = HenyeyGreensteinPhase(atmosphere.miePhaseG, -cosTheta);
     const double rayleighPhase = RayleighPhase(cosTheta);
+    const double cosTheta1 = Dot(input.light1Direction, direction);
+    const double miePhase1 = HenyeyGreensteinPhase(atmosphere.miePhaseG, -cosTheta1);
+    const double rayleighPhase1 = RayleighPhase(cosTheta1);
     Vec3d luminance;
     Vec3d throughput(1.0, 1.0, 1.0);
     Vec3d opticalDepth;
@@ -283,34 +339,15 @@ SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const 
         const Vec3d sampleTransmittance = Exp(-sampleOpticalDepth);
         opticalDepth = opticalDepth + sampleOpticalDepth;
         const Vec3d up = point / height;
-        const double lightZenithCos = Dot(input.lightDirection, up);
-        Vec3d transmittanceToLight;
-        if (!input.transmittance.IsEmpty()) {
-            transmittanceToLight =
-                SampleTransmittance(atmosphere, input.transmittance, lightZenithCos, height);
+        Vec3d source =
+            SkyLightSampleSource(atmosphere, input, medium, point, height, up, input.lightDirection,
+                                 input.lightIlluminance, miePhase, rayleighPhase);
+        if (input.useLight1) {
+            source = source + SkyLightSampleSource(atmosphere, input, medium, point, height, up,
+                                                   input.light1Direction, input.light1Illuminance,
+                                                   miePhase1, rayleighPhase1);
         }
 
-        Vec3d phaseTimesScattering;
-        if (input.mieRayPhase) {
-            phaseTimesScattering =
-                medium.scatteringMie * miePhase + medium.scatteringRay * rayleighPhase;
-        } else {
-            phaseTimesScattering = medium.scattering * SkyUniformPhase;
-        }
-
-        Vec3d multiScattered;
-        if (!input.multiScattering.IsEmpty()) {
-            multiScattered =
-                SampleMultiScattering(atmosphere, input.multiScattering, point, lightZenithCos);
-        }
-
-        const double planetT = RaySphereIntersectNearest(point, input.lightDirection,
-                                                         up * SkyPlanetRadiusOffsetKm, bottom);
-        const double planetShadow = planetT >= 0.0 ? 0.0 : 1.0;
-        const Vec3d source =
-            Multiply(input.lightIlluminance,
-                     Multiply(transmittanceToLight, phaseTimesScattering) * planetShadow +
-                         Multiply(multiScattered, medium.scattering));
         const Vec3d safeExtinction = MaxScalar(medium.extinction, SkyMinExtinction);
         result.multiScatteringAsOne =
             result.multiScatteringAsOne + Multiply(throughput, medium.scattering) * dt;
@@ -324,19 +361,38 @@ SkyIntegrationResult Integrate(const RenderSkyAtmosphereDesc& atmosphere, const 
         const Vec3d point = position + direction * tBottom;
         const double height = point.Length();
         const Vec3d up = point / height;
-        const double lightZenithCos = Dot(input.lightDirection, up);
-        const Vec3d transmittanceToLight =
-            SampleTransmittance(atmosphere, input.transmittance, lightZenithCos, height);
-        const double nDotL = SkySaturate(Dot(up, input.lightDirection));
-        luminance = luminance + Multiply(Multiply(input.lightIlluminance, transmittanceToLight),
-                                         Multiply(throughput, atmosphere.groundAlbedo)) *
-                                    (nDotL / math::Pi<double>);
+        luminance =
+            luminance + SkyLightGroundLuminance(atmosphere, input, up, height, input.lightDirection,
+                                                input.lightIlluminance, throughput);
+        if (input.useLight1) {
+            luminance = luminance + SkyLightGroundLuminance(atmosphere, input, up, height,
+                                                            input.light1Direction,
+                                                            input.light1Illuminance, throughput);
+        }
     }
 
     result.luminance = luminance;
     result.opticalDepth = opticalDepth;
     result.transmittance = throughput;
     return result;
+}
+
+// 대기 광원 둘을 적분 입력에 넣는다(28.9절 RS5g2): 조도는 우주 조도 ×
+// skyAndAerialPerspectiveLuminanceFactor(없는 광원 0)다. 광원 1은 있을 때만 켠다(UE
+// IsSecondAtmosphereLightEnabled — 광원 0이 없어도 옮기지 않는다).
+void SetSkyIntegrationLights(const RenderSkyAtmosphereDesc& atmosphere,
+                             const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+                             SkyIntegration& input) noexcept {
+    const auto illuminance = [&](const SkyAtmosphereLight& light) noexcept {
+        return light.present
+                   ? Multiply(light.illuminance, atmosphere.skyAndAerialPerspectiveLuminanceFactor)
+                   : Vec3d();
+    };
+    input.lightDirection = lights[0].direction;
+    input.lightIlluminance = illuminance(lights[0]);
+    input.useLight1 = lights[1].present;
+    input.light1Direction = lights[1].direction;
+    input.light1Illuminance = illuminance(lights[1]);
 }
 
 Vec3d PlanetCameraKm(const SkyAtmosphereViewData& view) noexcept {
@@ -679,10 +735,11 @@ SkyAtmosphereConstants ComputeSkyAtmosphereConstants(
         const SkyAtmosphereLight& light = lights[index];
         *fields[index][0] = light.present ? SkyFloat4(light.direction, light.cosHalfApex)
                                           : SkyFloat4(0.0, 0.0, 1.0, 1.0);
+        // w는 광원 있음(1)이다 — 셰이더가 광원 1 적분을 켠다(28.9절 RS5g2).
         *fields[index][1] =
             light.present ? SkyFloat4(Multiply(light.illuminance,
                                                atmosphere.skyAndAerialPerspectiveLuminanceFactor),
-                                      0.0)
+                                      SkyAtmosphereLightPresent)
                           : SkyFloat4(0.0, 0.0, 0.0, 0.0);
         *fields[index][2] =
             light.present ? SkyFloat4(light.diskLuminance, 0.0) : SkyFloat4(0.0, 0.0, 0.0, 0.0);
@@ -769,7 +826,8 @@ Result<void> BuildSkyMultiScatteringLut(const RenderSkyAtmosphereDesc& atmospher
 }
 
 Result<void> BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere,
-                             const SkyAtmosphereViewData& view, const SkyAtmosphereLight& light,
+                             const SkyAtmosphereViewData& view,
+                             const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
                              const SkyAtmosphereLuts& luts, Array<float>& out) noexcept {
     if (auto sized = Resize(out, static_cast<usize>(SkyViewLutWidth) * SkyViewLutHeight); !sized) {
         return sized;
@@ -782,11 +840,10 @@ Result<void> BuildSkyViewLut(const RenderSkyAtmosphereDesc& atmosphere,
     input.sampling.maxCount = counts.viewSampleCountMax;
     input.sampling.distanceToMaxInv = 1.0 / SkyDistanceToSampleCountMaxKm;
     input.mieRayPhase = true;
-    input.lightDirection = ToReferential(view, light.direction);
-    input.lightIlluminance =
-        light.present
-            ? Multiply(light.illuminance, atmosphere.skyAndAerialPerspectiveLuminanceFactor)
-            : Vec3d();
+    // 두 광원 방향을 같은 기준 축으로 돌린다(UE SkyAtmosphere.usf:1371–1375).
+    SetSkyIntegrationLights(atmosphere, lights, input);
+    input.lightDirection = ToReferential(view, input.lightDirection);
+    input.light1Direction = ToReferential(view, input.light1Direction);
     input.transmittance = luts.transmittance.View();
     input.multiScattering = luts.multiScattering.View();
     const double viewHeight = PlanetCameraKm(view).Length();
@@ -836,16 +893,12 @@ Vec3d ComputeSkyDistantLightDirection(uint32 index) noexcept {
 }
 
 Vec3d ComputeSkyDistantLight(const RenderSkyAtmosphereDesc& atmosphere,
-                             const SkyAtmosphereLight& light,
+                             const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
                              const SkyAtmosphereLuts& luts) noexcept {
     SkyIntegration input;
     input.sampling.sampleCount = SkyDistantLightSampleCount;
     input.mieRayPhase = false;
-    input.lightDirection = light.direction;
-    input.lightIlluminance =
-        light.present
-            ? Multiply(light.illuminance, atmosphere.skyAndAerialPerspectiveLuminanceFactor)
-            : Vec3d();
+    SetSkyIntegrationLights(atmosphere, lights, input);
     input.transmittance = luts.transmittance.View();
     input.multiScattering = luts.multiScattering.View();
     const Vec3d position(0.0, 0.0, atmosphere.bottomRadiusKm + SkyDistantLightSampleAltitudeKm);
@@ -859,12 +912,10 @@ Vec3d ComputeSkyDistantLight(const RenderSkyAtmosphereDesc& atmosphere,
     return sum * (1.0 / SkyDistantLightDirectionCount);
 }
 
-Result<void> BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmosphere,
-                                             const SkyAtmosphereViewData& view,
-                                             const SkyAtmosphereLight& light,
-                                             const Mat4d& clipToTranslatedWorld,
-                                             const SkyAtmosphereLuts& luts,
-                                             Array<float>& out) noexcept {
+Result<void> BuildSkyAerialPerspectiveVolume(
+    const RenderSkyAtmosphereDesc& atmosphere, const SkyAtmosphereViewData& view,
+    const SkyAtmosphereLight (&lights)[RenderAtmosphereLightCount],
+    const Mat4d& clipToTranslatedWorld, const SkyAtmosphereLuts& luts, Array<float>& out) noexcept {
     if (auto sized = Resize(out, static_cast<usize>(SkyAerialPerspectiveLutSize) *
                                      SkyAerialPerspectiveLutSize * SkyAerialPerspectiveLutDepth);
         !sized) {
@@ -877,11 +928,7 @@ Result<void> BuildSkyAerialPerspectiveVolume(const RenderSkyAtmosphereDesc& atmo
     const double bottom = atmosphere.bottomRadiusKm;
     SkyIntegration input;
     input.mieRayPhase = true;
-    input.lightDirection = light.direction;
-    input.lightIlluminance =
-        light.present
-            ? Multiply(light.illuminance, atmosphere.skyAndAerialPerspectiveLuminanceFactor)
-            : Vec3d();
+    SetSkyIntegrationLights(atmosphere, lights, input);
     input.viewDistanceScale = atmosphere.aerialPerspectiveViewDistanceScale;
     input.transmittance = luts.transmittance.View();
     input.multiScattering = luts.multiScattering.View();
@@ -1034,11 +1081,7 @@ SkyAtmospherePixel EvaluateSkyAtmospherePixel(
         input.sampling.maxCount = counts.sampleCountMax;
         input.sampling.distanceToMaxInv = 1.0 / SkyDistanceToSampleCountMaxKm;
         input.mieRayPhase = true;
-        input.lightDirection = lights[0].direction;
-        input.lightIlluminance =
-            lights[0].present
-                ? Multiply(lights[0].illuminance, atmosphere.skyAndAerialPerspectiveLuminanceFactor)
-                : Vec3d();
+        SetSkyIntegrationLights(atmosphere, lights, input);
         input.transmittance = luts.transmittance.View();
         input.multiScattering = luts.multiScattering.View();
         const SkyIntegrationResult result = Integrate(atmosphere, position, direction, input);

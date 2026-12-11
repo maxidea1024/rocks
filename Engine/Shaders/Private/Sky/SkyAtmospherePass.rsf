@@ -75,7 +75,8 @@ float4 SkyAtmosphereShade(float2 pixelCenter, float depth) {
             luminance += sky * atmosphereSkyLuminanceFactor.xyz;
         } else if (SkyMoveToTopAtmosphere(position, direction)) {
             // 대기 밖 카메라: 직접 ray march다.
-            SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz);
+            SkyIntegration input =
+                SkyLightIntegration(atmosphereLight0Direction.xyz, atmosphereLight1Direction.xyz);
             input.variableSampling = true;
             input.minSampleCount = SkySampleCountMin;
             input.maxSampleCount = atmosphereSampleCounts.x;

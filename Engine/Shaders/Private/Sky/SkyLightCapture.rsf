@@ -110,7 +110,8 @@ void SkyCaptureCompute(uint3 id : SV_DispatchThreadID) {
         // capture 위치(atmosphereCameraPlanetKm — 이 pass용 상수)에서 ray march한다.
         float3 position = atmosphereCameraPlanetKm.xyz;
         if (SkyMoveToTopAtmosphere(position, direction)) {
-            SkyIntegration input = SkyLightIntegration(atmosphereLight0Direction.xyz);
+            SkyIntegration input =
+                SkyLightIntegration(atmosphereLight0Direction.xyz, atmosphereLight1Direction.xyz);
             input.variableSampling = true;
             input.minSampleCount = SkySampleCountMin;
             input.maxSampleCount = atmosphereSampleCounts.x;

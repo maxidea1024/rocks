@@ -376,6 +376,7 @@ UE 5.8 근거는 다음이다.
   - **허용치.** 먼 하늘빛 GPU·CPU 대조를 스펙대로 상대 1%로 좁혔다(측정 차 0.15% 이하).
   - **하늘 ambient 비공허.** sky light 시험 (d)가 하늘 ambient 몫(배율 × 기여 × 먼 하늘빛 × (1 − a))이 대조 허용치를 넘는 texel 수를 세어 0보다 커야 한다고 단언한다.
   - **GLES.** 192번 이상 유닛 갈래는 지금 쓰이지 않는다(유닛 0–32). typed buffer view 위치는 범위 검사가 없어 남기고, 목록이 ES 3.2 core target 전부라고 주석에 적었다.
+  - **주의(UE와 같음).** 대기 광원 0이 없고 대표 directional이 대기 광원 1 자신이면, 안개 방향성 색(광원 0 lobe)과 광원 1 lobe가 같은 방향에 둘 다 붙는다. UE도 `SimpleDirectionalLight`가 광원 1이면 같다. 고치지 않는다.
 
 ### 28.9 RS5g2 대기 광원 1 산란(개정 240)
 
@@ -393,6 +394,7 @@ UE 5.8 근거는 다음이다.
 
 **Rocks 결정.**
 - **켬 조건은 UE와 같다.** 대기 광원 1이 있으면 켠다. 광원 0이 없으면 광원 0 몫은 0이다(옮기지 않음).
+- **광원 0 항은 늘 계산한다.** 광원 0이 없으면 조도 0·방향 +Z라 몫이 0이다(UE `ClearAtmosphereLightData`, `SceneRendering.cpp:1501–1512`와 같은 값 — NaN 없음). w로 거르는 것은 광원 1뿐이다.
 - **퍼뮤테이션 대신 상수 갈래(UE와 다름 — 결과는 같다).** `SkyAtmosphereConstants::atmosphereLight{0,1}Illuminance.w`를 "광원 있음"(1·0)으로 쓴다. 지금 w는 늘 0이고 셰이더가 읽지 않는다. 셰이더는 `atmosphereLight1Illuminance.w > 0`일 때만 광원 1 항을 더한다. view 상수라 갈래가 균일하다. 셰이더 타입 수·쿠킹 조합이 늘지 않는다. 꺼진 view의 비용은 표본마다 균일 갈래 하나다.
 - **셰이더(`SkyAtmosphereCommon.rsh`).**
   - `SkyIntegration`에 `light1Direction`·`light1Illuminance`·`useLight1`을 더한다. `SkyLightIntegration(light0Direction, light1Direction)`이 두 방향을 받고 조도·켬을 상수에서 채운다. sky view LUT는 두 방향 모두 `SkyToReferential`로 돌린다.
@@ -407,10 +409,27 @@ UE 5.8 근거는 다음이다.
 **시험.**
 - **단위(`SkyAtmosphereTests`).**
   - 대칭: 광원 {없음, L}의 sky view LUT·AP 볼륨·먼 하늘빛이 {L, 없음}과 같다.
-  - 선형: {L0, L1}의 휘도가 {L0, 없음} + {없음, L1}과 같다(상대 1e-9). transmittance(a)는 광원과 무관해 같다.
+  - 선형: {L0, L1}의 sky view LUT 휘도와 먼 하늘빛이 {L0, 없음} + {없음, L1}과 같다. sky view LUT의 transmittance(a)는 광원과 무관해 같다. (AP 볼륨은 self-test가 GPU 대조로 덮는다.)
   - 꺼짐: {L0, 없음}은 지금 값과 같다(광원 1 없는 기존 시험이 그대로 통과).
   - 상수: w가 있음 1·없음 0이다.
-- **self-test 장면 E 대기 프레임.** 대기 광원 1(index 1)을 하나 더한다. 아무것도 비추지 않는 directional(lighting channel 0, 우선순위 −1)이고 광원 0과 다른 쪽 높은 하늘에 있다. 조도는 광원 0의 절반쯤이다. 원반은 0으로 둔다(원반은 28.5절에서 이미 시험한다).
-  - 기존 대조(GPU LUT 다섯 = CPU, 두 경로 하늘·AP 픽셀 = CPU, 안개·투명 = CPU)가 두 광원 CPU 참조로 그대로 통과해야 한다.
-  - 비공허: 광원 1을 뺀 CPU sky view LUT와 GPU LUT의 차가 허용치보다 큰 텍셀이 있어야 한다(광원 1이 실제로 산란했다는 증거). 먼 하늘빛 LUT도 광원 1을 뺀 CPU 값과 허용치보다 달라야 한다.
+- **self-test 장면 E 대기 프레임(리뷰 반영).** 대기 광원 1(index 1)을 하나 더한다(MSAA 장면의 대기 프레임도 같다).
+  - 아무것도 비추지 않는 directional이다: lighting channel 0, `castShadows` 거짓, 우선순위 −2(광원 0 −1보다 낮다 — 안개 대체·CSM 광원이 바뀌지 않는다). directional 수는 상한(넷) 안이다. 광원 0과 다른 쪽 높은 하늘에 있고 조도는 광원 0의 절반이다. 원반은 0이다(원반은 28.5절이 이미 시험한다 — UE도 광원 1 원반은 퍼뮤테이션 아래).
+  - 기존 대조(GPU LUT 다섯 = CPU, 두 경로 하늘·AP 픽셀 = CPU, 안개·투명 = CPU)는 두 광원 CPU 참조로 그대로 통과해야 한다. 안개 프레임은 광원 1의 안개 방향성 lobe와 먼 하늘빛 ambient가 함께 바뀌고, 기대값은 렌더러가 만든 두 광원 안개 상수와 GPU LUT로 다시 계산된다.
+  - 비공허: 광원 1을 뺀 CPU sky view LUT·AP 볼륨·먼 하늘빛과 GPU LUT가 허용치보다 다른 채널이 LUT마다 있어야 한다.
+- **sky light 시험 (i)(리뷰 반영).** capture는 하늘 ray march(`SkyLightCapture.rsf`)를 GPU에서 돌리는 곳이다.
+  - 달(광원 1만)의 capture는 같은 달을 광원 0에 둔 capture와 같다(셰이더 광원 1 갈래 = 광원 0 갈래).
+  - 태양 + 달은 태양 + 달(광원 1만)의 합이다(상대 4e-3 — fp16 cube 둘의 합).
+  - 비공허: 태양 + 달이 태양만과 다른 texel이 있다. 먼 하늘빛 LUT는 두 광원 CPU와 같고 태양만 CPU와 다르다.
+- **남는 빈칸(후속 RS-T25).** 하늘 pass의 대기 밖 ray march 갈래(`SkyAtmospherePass.rsf`, 카메라가 대기 꼭대기 근처 위)는 광원 수와 무관하게 GPU 시험이 없다. 장면 E 카메라는 대기 안이라 LUT 갈래를 탄다. 같은 `SkyIntegrate`를 capture 시험이 GPU에서 덮고 CPU 참조 `EvaluateSkyAtmospherePixel`은 단위 시험이 덮는다. 대기 밖 view 대조는 RS-T25로 둔다.
 - **영향.** 장면 E 다른 프레임과 월드 화면은 대기 광원 1이 없어 바뀌지 않는다. 엔진 셰이더만 바뀌므로 엔진 쿠킹을 다시 한다(머티리얼 pass 파라미터는 그대로).
+
+#### 28.9.1 RS5g2 구현(개정 241)
+
+- **셰이더.** `SkyAtmosphereCommon.rsh`에 광원 하나의 표본 source(`SkyLightSampleSource`)와 지면 반사(`SkyLightGroundLuminance`)를 함수로 뺐다. `SkyIntegrate`는 광원 0을 늘, 광원 1을 `useLight1`일 때 더한다. `SkyLightIntegration(light0Direction, light1Direction)`을 부르는 곳 다섯이 모두 두 방향을 넘긴다(sky view LUT는 둘 다 기준 축으로 돌린다).
+- **CPU.** `SkyAtmosphere.cpp`도 같은 함수 둘과 `SetSkyIntegrationLights`(조도 = 우주 조도 × skyAndAerialPerspectiveLuminanceFactor, 광원 1은 있을 때만)를 둔다. `BuildSkyViewLut`·`BuildSkyAerialPerspectiveVolume`·`ComputeSkyDistantLight`는 광원 둘 배열을 받는다. 상수 w 값은 `SkyAtmosphereLightPresent`(1)다.
+- **렌더러.** 상수 w 말고 바뀐 것이 없다. sky light capture도 같은 view 상수를 쓴다.
+- **시험.**
+  - 단위 `SkyAtmosphere_SecondLight`: 먼 하늘빛·sky view LUT의 대칭과 선형, a가 같음, 상수 w.
+  - 장면 E·MSAA 장면 대기 프레임에 대기 광원 1을 더했다. 기존 대조는 모두 두 광원 CPU 참조로 통과한다. 광원 1을 뺀 CPU와 다른 채널 수는 sky view 59904, AP 49152, 먼 하늘빛 3이다(장치 8개 모두).
+  - sky light (i): 대칭·선형 어긋남 0, 달이 바꾼 texel 18432. 먼 하늘빛은 GPU (0.11169, 0.20081, 0.35718), CPU (0.11177, 0.20104, 0.35764)다.
+  - 결과(2026-12-12): renderer self-test PASS(lavapipe 포함 8장치). 엔진·TestContent를 다시 쿠킹했다(엔진 셰이더만 바뀜).
