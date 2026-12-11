@@ -1,6 +1,6 @@
 ## 34. 회전·변환 입력과 명령 단축키 표(UW4d2 — 9.1절)
 
-- 상태: 설계 개정 4(2026-12-04 — 개정 2: 교차 검증 지적 20건 반영, 34.9. 개정 3: 35장 검증에 따라 TransformInputBox 행별 값 API·ResetToDefaultButton 자리 맞춤 모드·Relative/World·Mirror를 Strata ST6c로. 개정 4: UW4d2 구현 리뷰 30건 반영, 34.10). 이 장이 UW4d2의 기준이다(33장은 창 호스트 UiWindowHost — rocks-e8).
+- 상태: 설계 개정 5(2026-12-11 — 개정 5: `TransformRowOptions::constrainScale`(RocksStrata 29장 ST6d2c2). 개정 2: 교차 검증 지적 20건 반영, 34.9. 개정 3: 35장 검증에 따라 TransformInputBox 행별 값 API·ResetToDefaultButton 자리 맞춤 모드·Relative/World·Mirror를 Strata ST6c로. 개정 4: UW4d2 구현 리뷰 30건 반영, 34.10). 이 장이 UW4d2의 기준이다(33장은 창 호스트 UiWindowHost — rocks-e8).
 - 목표: 디테일 패널(UW4d3)이 그대로 쓸 값 입력 조합 부품(회전 입력, 변환 입력, 기본값 되돌리기 버튼)과, 16.7이 "지금 가능"으로 적은 명령·단축키 표를 Element로 만든다. 갤러리 Editor Parts 탭에 행을 둔다. 숫자·벡터 입력과 컬러 피커는 이미 있다(UW4n·UW4p) — 이 단계는 그 위 조합이다.
 - 바탕(이미 있음): `SpinBox`·`NumericEntryBox`·`VectorInputBox`(성분 2–4, 툴팁 성분 이름·축 색 막대·성분 토글·단위·값 범위·슬라이더 범위·`ConstrainVector` — UW4n), `ColorPickerButton`·`ColorPicker`(UW4p), `InputKeySelector`(UW4b2), `CommandSet`·`BindingManager`·`CommandList`(UW7c), `HeaderRow`·`ListView`·`SearchBox`(UW4w), `ErrorHint`(UW4c), 아이콘 `Lock`·`Unlock`·`Close`. 없는 것: 회전 입력, 변환 입력, 기본값 되돌리기 버튼과 아이콘, chord 편집 칸, 명령 표와 그 기반(명령 나열·범주·역조회·바뀜 알림).
 
@@ -58,6 +58,7 @@
   - 글자 확정: 새 값 / 옛 값 비율을 다른 축에 곱한다(UE 1863–1865행). 옛 값의 절댓값이 `TransformScaleRatioEpsilon`(1e-4 — UE `KINDA_SMALL_NUMBER`) 이하면 다른 축은 고치지 않는다(SAdvanced 1351–1369행 규칙).
   - 알림: 비율로 바뀐 다른 축도 성분 콜백을 부른다(끄는 동안 `OnComponentChanged`, 확정은 `OnComponentCommitted` — 같은 사유). 순서는 사용자가 바꾼 성분 먼저, 나머지는 번호 순서다. UE `OnSetTransformAxis`가 잠금이면 세 축을 다 쓰는 것과 같다 — 호출자 모델이 화면과 어긋나지 않는다.
   - 잠금 상태는 `SetPreserveScaleRatio(bool)`·`OnPreserveScaleRatioChanged`로 드러내고, 저장은 호출자가 사용자 설정 키 `TransformInput.PreserveScaleRatio`(UE `SelectionDetails.PreserveScaleRatio` 158·781행)로 한다(ColorThemeStore처럼 파일 위치는 앱이 정한다 — 갤러리는 UiDemo 설정에 쓴다).
+  - 비율 맞춤 끄기(개정 5 — RocksStrata 29장 ST6d2c2): 옵션 `TransformRowOptions::constrainScale`(기본 참). 끄면 잠금 버튼은 상태·아이콘·`OnPreserveScaleRatioChanged`만 바꾸고 다른 축을 고치지 않는다 — 성분 콜백은 사용자가 바꾼 성분 하나뿐이다. 값 하나가 대상 여럿을 대표하는 디테일 격자처럼 비율을 호출자가 대상마다 맞출 때 쓴다(보이는 값의 비율로 맞추면 대상마다 다른 배율이 하나로 뭉개지고, 축마다 콜백이 따로 와 Transaction이 갈라진다).
 - 기본값 되돌리기: 행마다 `ResetToDefaultButton`. 보임 = "기본과 다르거나 값이 섞였을 때"(UE 1046–1113행 — 섞인 값도 보인다). 판단과 동작은 행 콜백 `DiffersFromDefault(row)`·`ResetToDefault(row)`로 받는다(UE `FResetToDefaultOverride` — 기본값은 호출자가 안다, 없으면 위치·회전 0, 배율 1을 쓰는 기본 구현).
 - 단위: 저장 cm·°. 위치 단위 표시는 옵션 `displayLocationUnits` 기본 false(UE `bDisplayUnitsOnComponentTransforms` 기본 false — `EditorProjectSettings.cpp` 77행, ComponentTransformDetails 147행), 회전 °는 기본 표시. 표시를 켜면(`displayLocationUnits`) 저장 단위 cm로 "1m"·"30cm" 입력을 받는다. 표시를 끈 상태의 단위 입력은 후속이다(NumericUnitOptions에 "단위 숨김" 표지가 필요 — 15장 4절 G1에 올렸다).
 - 행 메뉴(이름 칸 오른쪽 클릭 — UE 495–496행, 판정은 이름 칸 상자의 기하 — 최소 폭 50): Copy·Paste. 형식은 UE `FVector::ToString`("X=%3.3f" — "X=1.000 Y=2.000 Z=3.000")·`FRotator::ToString`("P=%f" 소수 6자리 — Rotator.h 819행, "P=0.000000 Y=90.000000 R=0.000000")과 같은 글자이고 붙여넣기는 UE `InitFromString`처럼 키 순서 무관·빠진 키 실패. 클립보드는 Platform.

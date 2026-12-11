@@ -3,6 +3,7 @@
 #include "Editors/DefaultValueEditors.h"
 #include "InspectorBuilder.h"
 #include "InspectorLog.h"
+#include "InspectorStructShapes.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
@@ -30,27 +31,6 @@ namespace {
 constexpr StringView InspectorEditTitlePrefix = "Edit ";
 // 객체 구획 행 쓰기 범위 이름 앞이다(UE FComponentTransformDetails "Set Location").
 constexpr StringView InspectorSetTitlePrefix = "Set ";
-
-// 벡터 모양 struct의 성분 수다(0이면 벡터가 아니다 — UE FMathStructCustomization 125 × 성분 수).
-uint32 VectorComponentCount(TypeId type) noexcept {
-    if (type == GeneratedType<Vec2>::Id() || type == GeneratedType<Vec2d>::Id() ||
-        type == GeneratedType<IntVec2>::Id()) {
-        return 2;
-    }
-
-    if (type == GeneratedType<Vec3>::Id() || type == GeneratedType<Vec3d>::Id() ||
-        type == GeneratedType<IntVec3>::Id() || type == GeneratedType<Rotator<float>>::Id() ||
-        type == GeneratedType<Rotator<double>>::Id()) {
-        return 3;
-    }
-
-    if (type == GeneratedType<Vec4>::Id() || type == GeneratedType<Vec4d>::Id() ||
-        type == GeneratedType<Quat>::Id() || type == GeneratedType<Quatd>::Id()) {
-        return 4;
-    }
-
-    return 0;
-}
 
 // 행 값 칸 폭이다(UiToolkit 35.16·35.17절 — UE 값 위젯 종류의 GetDesiredWidth). 비면 격자 기본(배열
 // 머리 170, 그 밖 125 — UE 사용자 정의 행 기본)이다. hasEditor는 그 값 형식의 공장이 있는지다(공장
@@ -120,7 +100,7 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
         return ui::PropertyGridColorValueWidth;
     }
 
-    if (const uint32 components = VectorComponentCount(node.value.type); components > 0) {
+    if (const uint32 components = InspectorVectorComponentCount(node.value.type); components > 0) {
         return ui::PropertyGridVectorValueWidth(components);
     }
 
@@ -778,8 +758,9 @@ uint64 InspectorSource::MemberKey(uint64 key, StringView member) const noexcept 
     return 0;
 }
 
-Result<CommandResult>
-InspectorSource::WriteMembers(uint64 key, Span<const InspectorMemberValue> values) noexcept {
+Result<CommandResult> InspectorSource::WriteMembers(uint64 key,
+                                                    Span<const InspectorMemberValue> values,
+                                                    StringView titleText) noexcept {
     const InspectorNode* parent = table_.Find(key);
     if (parent == nullptr) {
         return Result<CommandResult>::Failure(ErrorCode::NotFound);
@@ -841,7 +822,8 @@ InspectorSource::WriteMembers(uint64 key, Span<const InspectorMemberValue> value
     }
 
     String title(allocator_);
-    if (auto titled = EditTitle(*parent, title); !titled) {
+    if (auto titled = titleText.IsEmpty() ? EditTitle(*parent, title) : title.TryAssign(titleText);
+        !titled) {
         return Result<CommandResult>::Failure(titled.Error());
     }
 

@@ -75,6 +75,9 @@ struct ScriptEnumRecord {
 
     TypeId id{};
     TypeRegistrationToken token{};
+    // 이 기록이 TypeRegistry 등록(token)을 쥐는지다(16장 20.3절 g2-D4 — 합류한 runtime의 기록은
+    // 거짓: 등록은 등록 runtime 몫이다).
+    bool registration = false;
     String toolName;
 };
 
@@ -92,6 +95,9 @@ struct ScriptStructRecord {
 
     TypeId id{};
     TypeRegistrationToken token{};
+    // 이 기록이 TypeRegistry 등록(token)을 쥐는지다(16장 20.3절 g2-D4 — 합류한 runtime의 기록은
+    // 거짓: 등록은 등록 runtime 몫이다).
+    bool registration = false;
     String toolName;
     Array<TypeLease> leases;
     Array<RuntimeValueOps> inners;
@@ -163,6 +169,9 @@ struct ScriptClassRecord {
     uint32 classIndex = sparks::NoBytecodeIndex;
     TypeId id{};
     TypeRegistrationToken token{};
+    // 이 기록이 TypeRegistry 등록(token)을 쥐는지다(16장 20.3절 g2-D4 — 합류한 runtime의 기록은
+    // 거짓: 등록은 등록 runtime 몫이다).
+    bool registration = false;
     bool registered = false;
     // 캡처가 있으면 참(NeedsInit이면 거짓 — attach는 0 값, raw load는 Unsupported).
     bool captured = false;
@@ -221,6 +230,28 @@ Result<void> BuildScriptEvents(ScriptClassRecord& record, const sparks::Bytecode
 // 읽기)가 실패하기 전에 원인을 알린다(FlushFieldWrites가 부른다).
 void WarnUnstorableScriptField(ScriptRuntime& runtime, uint64 handle,
                                const ScriptClassRecord& record, const Guid& field) noexcept;
+
+// 공유 객체의 모듈 항목이다(16장 20.3절 g2-D4·D5): 같은 경로·같은 hash의 모듈을 넣은 runtime 수와
+// 등록 runtime, 그리고 등록 runtime이 먼저 떠난 뒤 공유 객체가 쥐는 등록 기록(함수표 context —
+// 마지막 제공 runtime이 그 token으로 푼다)이다.
+struct ScriptSharedModule {
+    explicit ScriptSharedModule(Allocator& allocator) noexcept
+        : path(allocator), classes(allocator), structs(allocator), enums(allocator) {
+    }
+
+    String path;
+    uint8 contentHash[sparks::BytecodeHashBytes] = {};
+    uint8 interfaceHash[sparks::BytecodeHashBytes] = {};
+    uint32 providers = 0;
+    ScriptRuntime* registrant = nullptr;
+    Array<UniquePtr<ScriptClassRecord>> classes;
+    Array<UniquePtr<ScriptStructRecord>> structs;
+    Array<UniquePtr<ScriptEnumRecord>> enums;
+};
+
+// struct 기록의 자기 상자 멤버 lease를 놓고 다시 얻는다(ScriptClassOps의 것 — 해제 경로가 쓴다).
+void ReleaseScriptStructSelfLeases(ScriptStructRecord& record) noexcept;
+void AcquireScriptStructSelfLeases(TypeRegistry& types, ScriptStructRecord& record) noexcept;
 
 // 정규 key 이름(`owner.member`)을 runtime key 저장소에서 찾거나 더한다(같은 글자는 하나 — 17.6절,
 // 18절 e2-D2). 등록 때만 부른다(선형 탐색). 실패는 할당 실패다.

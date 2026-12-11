@@ -38,13 +38,10 @@ enum class MaterialPrerequisite : uint8 {
     ColoredTransmittance = 11,
     AlphaHoldout = 12,
     LightBake = 13,
-    // 렌더러 noise 시스템 텍스처(UE View PerlinNoiseGradientTexture·PerlinNoise3DTexture — 6.13절
-    // MS2f3).
-    NoiseTexture = 14,
 };
 
 // 선행 수다(None 포함, 마지막 값 + 1).
-inline constexpr uint32 MaterialPrerequisiteCount = 15;
+inline constexpr uint32 MaterialPrerequisiteCount = 14;
 
 // "MPQ-<이름>" 문자열이다(19.4.1절 ID). None·범위 밖이면 빈 문자열이다.
 ROCKS_MATERIALSCHEMA_API StringView

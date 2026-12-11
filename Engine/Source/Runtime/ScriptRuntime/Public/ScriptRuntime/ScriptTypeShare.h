@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <Core/Text/StringView.h>
 #include <Meta/TypeSchema.h>
 
 // TypeRegistry 하나 위의 Sparks runtime들이 클래스 등록을 함께 쓰는 공유 객체다
@@ -15,7 +17,12 @@ class TypeRegistry;
 namespace detail {
 struct ScriptClassOps;
 struct ScriptEventOps;
+struct ScriptSharedModule;
 } // namespace detail
+
+namespace sparks {
+class BytecodeModule;
+} // namespace sparks
 
 // 공유 객체 하나에 둘 수 있는 runtime 수다(편집 World·Tryout World·미리보기 World — 고정 표라
 // runtime 생성이 할당하지 않는다).
@@ -65,6 +72,14 @@ public:
         return liveClasses_;
     }
 
+    // 공유 모듈 항목 수다(경로 있는 모듈 — 넣은 runtime이 하나라도 있는 것).
+    usize ModuleCount() const noexcept {
+        return modules_.Size();
+    }
+
+    // 경로 path의 모듈을 넣은 runtime 수다(없으면 0).
+    uint32 ModuleProviders(StringView path) const noexcept;
+
     // registry에 묶인 runtime이다(없으면 null — registry가 null이어도 null).
     ScriptRuntime* RuntimeFor(const ObjectRegistry* registry) const noexcept;
 
@@ -96,6 +111,16 @@ private:
     Result<uint32> AddClass(TypeId type) noexcept;
     // 공유 클래스 번호를 놓는다.
     void RemoveClass(uint32 shared) noexcept;
+    // type의 공유 클래스 번호다(없으면 NoScriptSharedClass).
+    uint32 FindClass(TypeId type) const noexcept;
+
+    // 경로 path의 모듈 항목이다(없으면 null).
+    detail::ScriptSharedModule* FindModule(StringView path) const noexcept;
+    // 모듈(경로가 있어야 한다)의 항목을 만든다(제공 수 0). 실패는 할당 실패다.
+    Result<detail::ScriptSharedModule*> AddModule(StringView path,
+                                                  const sparks::BytecodeModule& bytecode) noexcept;
+    // 모듈 항목을 지운다(공유 객체가 쥔 등록 기록이 비어 있어야 한다).
+    void RemoveModule(detail::ScriptSharedModule* module) noexcept;
 
     Allocator* allocator_;
     TypeRegistry* types_;
@@ -104,6 +129,7 @@ private:
     // 공유 클래스 번호마다 TypeId다(빈 번호는 TypeId{}).
     Array<TypeId> classes_;
     usize liveClasses_ = 0;
+    Array<UniquePtr<detail::ScriptSharedModule>> modules_;
 };
 
 } // namespace rocks

@@ -18,7 +18,9 @@
 // 공유 등록 시험이다(Docs/Design/ScriptRuntime/16-EI3g.ko.md 20.3절 g2). 한 TypeRegistry 위의 두
 // World에 각자 session을 두고 공유 객체(ScriptTypeShare)로 등록을 함께 쓴다. 함수표는 객체의
 // Registry를 묶은 runtime으로 dispatch한다: 각 World의 hook·필드 읽기·쓰기가 자기 runtime에서
-// 돌고, 그 World의 session이 클래스를 갖지 않으면 attach가 WrongContext다.
+// 돌고, 그 World의 session이 클래스를 갖지 않으면 attach가 WrongContext다(g2a). 같은 모듈은 두
+// 번째 runtime이 합류하고, 등록 runtime이 먼저 떠나면 기록을 공유 객체로 넘기며, 마지막 runtime이
+// 떠날 때 타입이 풀린다(g2b).
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using namespace rocks::test::script_world;
@@ -70,6 +72,24 @@ constexpr StringView ExtraManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Extra.Hopper.Trace", "id": "00000000000000000000000000000b21", "aliases": [], "retired": false }
 ] })json";
 
+// 같은 경로·같은 manifest의 다른 빌드다(Tick이 4를 붙인다 — content hash가 다르다).
+constexpr StringView OtherProgram = R"(class Walker : Actor {
+    var Trace: int = 0;
+
+    on Awake() {
+        Trace = Trace * 10 + 1;
+    }
+
+    on Enable() {
+        Trace = Trace * 10 + 2;
+    }
+
+    on Tick() {
+        Trace = Trace * 10 + 4;
+    }
+}
+)";
+
 constexpr TypeId WalkerType{0, 0xb01};
 constexpr Guid WalkerTraceId{0, 0xb11};
 constexpr TypeId HopperType{0, 0xb02};
@@ -87,14 +107,22 @@ struct Place {
     UniquePtr<World> world;
 };
 
-// 타입·공유 객체·컴파일과 두 자리(Main 모듈 session·Extra 모듈 session)다. 소멸은 World Shutdown →
+// 두 번째 자리 session의 모듈이다: Extra(다른 모듈), Same(Main과 같은 모듈 — 합류), Other(Main과
+// 같은 경로의 다른 빌드).
+enum class SideModule : uint8 {
+    Extra,
+    Same,
+    Other
+};
+
+// 타입·공유 객체·컴파일과 두 자리(Main 모듈 session·side 모듈 session)다. 소멸은 World Shutdown →
 // EndWorld → World 소멸 → session Close → 공유 객체 → 타입 순이다.
 struct Fixture {
-    Fixture() noexcept
+    explicit Fixture(SideModule sideModule = SideModule::Extra) noexcept
         : types(allocator), modules(types, allocator), share(allocator, types), schema(allocator),
-          compiled(allocator), extraCompiled(allocator), main(allocator, &share),
-          side(allocator, &share), reason(allocator) {
-        prepared = Prepare();
+          compiled(allocator), extraCompiled(allocator), otherCompiled(allocator),
+          main(allocator, &share), side(allocator, &share), reason(allocator) {
+        prepared = Prepare(sideModule);
     }
 
     ~Fixture() {
@@ -102,6 +130,7 @@ struct Fixture {
         End(side);
         CHECK(share.RuntimeCount() == 0);
         CHECK(share.ClassCount() == 0);
+        CHECK(share.ModuleCount() == 0);
         CHECK(modules.Unregister().IsOk());
     }
 
@@ -118,7 +147,7 @@ struct Fixture {
         CHECK(place.session.Close().IsOk());
     }
 
-    bool Prepare() noexcept {
+    bool Prepare(SideModule sideModule) noexcept {
         if (!RegisterWorldTypes(modules) || !RegisterScriptWorldTypes(modules)) {
             return FailWith("register", "World types");
         }
@@ -129,12 +158,18 @@ struct Fixture {
 
         module = compiled.Build(schema.View(), Program, "Main.spark", Manifest);
         extra = extraCompiled.Build(schema.View(), ExtraProgram, "Extra.spark", ExtraManifest);
-        if (module == nullptr || extra == nullptr) {
-            return FailWith("compile", module == nullptr ? compiled.FirstDiagnostic()
-                                                         : extraCompiled.FirstDiagnostic());
+        other = otherCompiled.Build(schema.View(), OtherProgram, "Main.spark", Manifest);
+        if (module == nullptr || extra == nullptr || other == nullptr) {
+            return FailWith("compile", module == nullptr  ? compiled.FirstDiagnostic()
+                                       : extra == nullptr ? extraCompiled.FirstDiagnostic()
+                                                          : otherCompiled.FirstDiagnostic());
         }
 
-        if (!main.session.AddModule(*module, reason) || !side.session.AddModule(*extra, reason)) {
+        const sparks::BytecodeModule& sideBytecode = sideModule == SideModule::Extra  ? *extra
+                                                     : sideModule == SideModule::Same ? *module
+                                                                                      : *other;
+        if (!main.session.AddModule(*module, reason) ||
+            !side.session.AddModule(sideBytecode, reason)) {
             return FailWith("module", reason.View());
         }
 
@@ -143,6 +178,19 @@ struct Fixture {
 
     // place의 session을 쓰는 World를 만들어 시작한다.
     bool Open(Place& place, uint64 context) noexcept {
+        if (!Create(place, context)) {
+            return false;
+        }
+
+        if (!place.world->Initialize() || !place.world->BeginPlay()) {
+            return FailWith("world", "start");
+        }
+
+        return true;
+    }
+
+    // place의 session을 쓰는 World를 만든다(시작하지 않는다).
+    bool Create(Place& place, uint64 context) noexcept {
         WorldDesc desc;
         desc.name = "Share";
         desc.context = {0x53484152ull, context};
@@ -155,10 +203,6 @@ struct Fixture {
         }
 
         place.world = Move(created.Value());
-        if (!place.world->Initialize() || !place.world->BeginPlay()) {
-            return FailWith("world", "start");
-        }
-
         return true;
     }
 
@@ -197,8 +241,10 @@ struct Fixture {
     StringBuilder<1024> schema;
     Compiled compiled;
     Compiled extraCompiled;
+    Compiled otherCompiled;
     const sparks::BytecodeModule* module = nullptr;
     const sparks::BytecodeModule* extra = nullptr;
+    const sparks::BytecodeModule* other = nullptr;
     Place main;
     Place side;
     StringBuilder<256> reason;
@@ -314,6 +360,112 @@ TEST(ScriptWorld_ShareBindRules) {
     auto hopper = fixture.side.world->SpawnActor(HopperType);
     REQUIRE(hopper);
     CHECK(fixture.IntIs(*fixture.side.world, hopper.Value(), HopperTraceId, 7));
+}
+
+// 같은 모듈은 두 번째 runtime이 합류한다(공유 클래스 하나, 제공 수 2): 두 World의 같은 클래스
+// 객체가 따로 필드 값을 갖는다. 등록 runtime이 먼저 떠나면 기록을 공유 객체로 넘겨 남은 World가
+// 계속 돌고, 새 runtime이 넘긴 등록에 다시 합류한다. 마지막 runtime이 떠나면(넘긴 기록의
+// token으로) 타입이 풀린다.
+TEST(ScriptWorld_ShareJoinsSameModule) {
+    Logs logs;
+    Fixture fixture(SideModule::Same);
+    REQUIRE(fixture.prepared);
+    const StringView path = fixture.module->String(fixture.module->path);
+    REQUIRE(fixture.Open(fixture.main, 1));
+    REQUIRE(fixture.Open(fixture.side, 2));
+    CHECK(fixture.share.RuntimeCount() == 2);
+    CHECK(fixture.share.ClassCount() == 1);
+    CHECK(fixture.share.ModuleCount() == 1);
+    CHECK(fixture.share.ModuleProviders(path) == 2);
+    CHECK(fixture.side.session.Runtime()->ClassCount() == 1);
+
+    auto walker = fixture.main.world->SpawnActor(WalkerType);
+    REQUIRE(walker);
+    auto sideWalker = fixture.side.world->SpawnActor(WalkerType);
+    REQUIRE(sideWalker);
+    REQUIRE(fixture.main.world->Tick(Frame));
+    REQUIRE(fixture.main.world->Tick(Frame));
+    REQUIRE(fixture.side.world->Tick(Frame));
+    CHECK(fixture.IntIs(*fixture.main.world, walker.Value(), WalkerTraceId, 1233));
+    CHECK(fixture.IntIs(*fixture.side.world, sideWalker.Value(), WalkerTraceId, 123));
+    REQUIRE(fixture.WriteInt(*fixture.side.world, sideWalker.Value(), WalkerTraceId, 9));
+    CHECK(fixture.IntIs(*fixture.side.world, sideWalker.Value(), WalkerTraceId, 9));
+    CHECK(fixture.IntIs(*fixture.main.world, walker.Value(), WalkerTraceId, 1233));
+
+    // 등록 runtime(main)이 먼저 떠난다: 타입은 남고 side World가 계속 돈다.
+    fixture.End(fixture.main);
+    CHECK(fixture.share.RuntimeCount() == 1);
+    CHECK(fixture.share.ClassCount() == 1);
+    CHECK(fixture.share.ModuleProviders(path) == 1);
+    CHECK(fixture.types.Acquire(WalkerType).IsOk());
+    REQUIRE(fixture.side.world->Tick(Frame));
+    CHECK(fixture.IntIs(*fixture.side.world, sideWalker.Value(), WalkerTraceId, 93));
+    auto later = fixture.side.world->SpawnActor(WalkerType);
+    REQUIRE(later);
+    CHECK(fixture.IntIs(*fixture.side.world, later.Value(), WalkerTraceId, 12));
+
+    // 새 runtime이 넘긴 등록에 합류한다.
+    REQUIRE(fixture.Open(fixture.main, 3));
+    CHECK(fixture.share.ModuleProviders(path) == 2);
+    auto again = fixture.main.world->SpawnActor(WalkerType);
+    REQUIRE(again);
+    REQUIRE(fixture.main.world->Tick(Frame));
+    CHECK(fixture.IntIs(*fixture.main.world, again.Value(), WalkerTraceId, 123));
+
+    // 합류 runtime(side)이 떠나고, 마지막 runtime(main — 역시 합류)이 떠나면 넘긴 기록으로 풀린다.
+    fixture.End(fixture.side);
+    CHECK(fixture.share.ModuleProviders(path) == 1);
+    CHECK(fixture.types.Acquire(WalkerType).IsOk());
+    REQUIRE(fixture.main.world->Tick(Frame));
+    CHECK(fixture.IntIs(*fixture.main.world, again.Value(), WalkerTraceId, 1233));
+    fixture.End(fixture.main);
+    CHECK(fixture.share.RuntimeCount() == 0);
+    CHECK(fixture.share.ClassCount() == 0);
+    CHECK(fixture.share.ModuleCount() == 0);
+    CHECK(fixture.types.Acquire(WalkerType).Error() == ErrorCode::NotFound);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 합류한 runtime이 먼저 떠나면 등록 runtime은 그대로 돌고, 그것이 떠날 때 자기 token으로 푼다.
+TEST(ScriptWorld_ShareJoinerLeavesFirst) {
+    Logs logs;
+    Fixture fixture(SideModule::Same);
+    REQUIRE(fixture.prepared);
+    const StringView path = fixture.module->String(fixture.module->path);
+    REQUIRE(fixture.Open(fixture.main, 1));
+    REQUIRE(fixture.Open(fixture.side, 2));
+    auto walker = fixture.main.world->SpawnActor(WalkerType);
+    REQUIRE(walker);
+    fixture.End(fixture.side);
+    CHECK(fixture.share.ModuleProviders(path) == 1);
+    CHECK(fixture.share.ClassCount() == 1);
+    REQUIRE(fixture.main.world->Tick(Frame));
+    CHECK(fixture.IntIs(*fixture.main.world, walker.Value(), WalkerTraceId, 123));
+    fixture.End(fixture.main);
+    CHECK(fixture.share.ModuleCount() == 0);
+    CHECK(fixture.types.Acquire(WalkerType).Error() == ErrorCode::NotFound);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 같은 경로의 다른 빌드(content hash가 다르다)는 합류하지 않는다: 그 World는 묶이지 않고(원인
+// 로그) 먼저 넣은 runtime은 그대로다.
+TEST(ScriptWorld_ShareRefusesOtherBuild) {
+    Logs logs;
+    Fixture fixture(SideModule::Other);
+    REQUIRE(fixture.prepared);
+    const StringView path = fixture.module->String(fixture.module->path);
+    REQUIRE(fixture.Open(fixture.main, 1));
+    REQUIRE(fixture.Create(fixture.side, 2));
+    CHECK(!fixture.side.world->Initialize());
+    CHECK(fixture.side.session.BoundWorld() == nullptr);
+    CHECK(fixture.side.session.Runtime() == nullptr);
+    CHECK(logs.Contains("loaded a different build of it"));
+    CHECK(fixture.share.RuntimeCount() == 1);
+    CHECK(fixture.share.ModuleProviders(path) == 1);
+    auto walker = fixture.main.world->SpawnActor(WalkerType);
+    REQUIRE(walker);
+    REQUIRE(fixture.main.world->Tick(Frame));
+    CHECK(fixture.IntIs(*fixture.main.world, walker.Value(), WalkerTraceId, 123));
 }
 
 } // namespace script_world_share_tests_file
