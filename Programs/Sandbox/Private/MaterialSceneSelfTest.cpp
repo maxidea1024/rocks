@@ -595,18 +595,19 @@ void SampledUv(TestMaterial material, double& u, double& v) noexcept {
     }
 }
 
-// UV가 사분면 경계·텍스처 가장자리(wrap 이웃)에서 한 texel 안인가(필터·래스터 차이로 대조하지
-// 않는다). clamp는 가장자리에서 이웃이 바뀌지 않아 사분면 경계만 본다.
-bool NearTexelEdge(double u, double v, bool clamp) noexcept {
+// UV가 사분면 경계·텍스처 가장자리(wrap 이웃)에서 margin texel(mip 0 단위 — 기본 한 texel, mip
+// k를 읽으면 2^k) 안인가(필터·래스터 차이로 대조하지 않는다). clamp는 가장자리에서 이웃이 바뀌지
+// 않아 사분면 경계만 본다.
+bool NearTexelEdge(double u, double v, bool clamp, double margin = 1.0) noexcept {
     const double coordinates[2] = {(u - math::Floor(u)) * TestTextureTexels,
                                    (v - math::Floor(v)) * TestTextureTexels};
     for (const double coordinate : coordinates) {
         const double half = TestTextureTexels / 2.0;
-        if (math::Abs(coordinate - half) < 1.0) {
+        if (math::Abs(coordinate - half) < margin) {
             return true;
         }
 
-        if (!clamp && (coordinate < 1.0 || coordinate > TestTextureTexels - 1.0)) {
+        if (!clamp && (coordinate < margin || coordinate > TestTextureTexels - margin)) {
             return true;
         }
     }
@@ -631,7 +632,37 @@ struct PixelReference {
     // 맞은 점의 view z와 카메라 거리(cm)다(PDO 깊이 확인).
     double viewZ = 0.0;
     double cameraDistance = 0.0;
+    // 텍스처를 표본하는 픽셀이면 참이고, 표본 좌표(mip 0 texel 단위, 타일링 뒤 clamp 전 — 미분은
+    // 주소 모드 전 좌표로 잰다)다.
+    // sampleU·sampleV는 주소 모드를 넣은 표본 UV(경계 판정), clamp는 Clamp 주소인가다.
+    bool sampled = false;
+    bool clamp = false;
+    double texelU = 0.0;
+    double texelV = 0.0;
+    double sampleU = 0.0;
+    double sampleV = 0.0;
 };
+
+// 텍스처 표본 픽셀의 LOD 범위다(Renderer 33.4절 — 공유 샘플러 AnisotropicPoint 기준).
+struct SampledLodRange {
+    double low = 1e300;
+    double high = -1e300;
+    // 모호로 뺀 픽셀(최근접 mip 경계 근처·스치는 각·사분면이 사라지는 mip·이웃 없음) 수다.
+    uint32 ambiguous = 0;
+    uint32 sampled = 0;
+};
+
+// 최근접 mip 선택이 바뀌는 LOD 경계(x.5) 둘레에서 모호로 볼 폭이다.
+constexpr double SampledLodBoundaryMargin = 0.05;
+// 이 이방성 비보다 크면 구현마다 이방성 LOD가 달라 모호로 본다.
+constexpr double SampledMaxIsotropicRatio = 1.5;
+// 시험 텍스처(16 texel)의 사분면이 남는 마지막 mip이다(mip 3 = 2 × 2, mip 4는 평균 한 texel).
+constexpr uint32 SampledLastQuadrantMip = 3;
+// 장면 D가 렌더러에 주는 render.max_anisotropy다(장치 시작 값 4와 달라 전달을 확인한다).
+constexpr uint32 SceneMaxAnisotropy = 8;
+// 시험 텍스처(T_MaterialChecker·T_MaterialMask — NoMipmaps 쿠킹, 23.5절 RS0b3b)의 마지막 mip이다.
+// 고른 mip은 이것으로 자른다.
+constexpr uint32 SampledTextureLastMip = 0;
 
 // 픽셀 (x, y) 중심을 지나는 광선이다(카메라 상대 translated world — near 평면의 점과 그 너머 방향).
 void PixelCenterRay(const render::RenderView& view, int32 x, int32 y, Vec3d& origin,
@@ -646,9 +677,104 @@ void PixelCenterRay(const render::RenderView& view, int32 x, int32 y, Vec3d& ori
     direction = view.viewToTranslatedWorld.TransformVector(midView - nearView);
 }
 
+// 텍스처 표본 픽셀이 읽을 mip을 CPU로 정해 경계 여유와 모호를 고친다(Renderer 33.4절). 머티리얼
+// 텍스처는 공유 샘플러 AnisotropicPoint(최근접 mip)로 읽는다.
+// - 미분: 같은 인스턴스의 오른쪽(없으면 왼쪽)·아래(없으면 위) 이웃 픽셀의 texel 좌표 차다(하드웨어
+//   2 × 2 quad 미분과 같은 차분).
+// - LOD 범위: 등방 LOD log2(긴 축)이 위 끝, 이방성 LOD log2(긴 축 / ceil(비), 비는 16까지)가 아래
+//   끝이다. 위 끝을 SampledLodBoundaryMargin만큼 올려 고른 최근접 mip이 경계 여유를 정한다(아래
+//   끝의 mip은 더 좁은 여유라 위 끝 여유 안이다).
+// - 모호: 이웃이 없음, 이방성 비 > SampledMaxIsotropicRatio, 범위 안 mip이 사분면이 사라지는 mip
+//   넘음이다. 나머지는 고른 가장 큰 mip k의 texel 폭 2^k로 경계 여유를 넓힌다.
+void MarkSampledMips(int32 width, int32 height, Array<PixelReference>& pixels,
+                     SampledLodRange* range) noexcept {
+    const auto at = [&](int32 x, int32 y) noexcept -> const PixelReference* {
+        if (x < 0 || y < 0 || x >= width || y >= height) {
+            return nullptr;
+        }
+
+        return &pixels[static_cast<usize>(y) * width + x];
+    };
+    const auto sameSurface = [](const PixelReference& first,
+                                const PixelReference* second) noexcept {
+        return second != nullptr && second->sampled && second->id / 4 == first.id / 4;
+    };
+    for (int32 y = 0; y < height; ++y) {
+        for (int32 x = 0; x < width; ++x) {
+            PixelReference& pixel = pixels[static_cast<usize>(y) * width + x];
+            if (!pixel.sampled) {
+                continue;
+            }
+
+            if (range != nullptr) {
+                ++range->sampled;
+            }
+
+            const PixelReference* right = at(x + 1, y);
+            const PixelReference* left = at(x - 1, y);
+            const PixelReference* below = at(x, y + 1);
+            const PixelReference* above = at(x, y - 1);
+            const PixelReference* horizontal = sameSurface(pixel, right)  ? right
+                                               : sameSurface(pixel, left) ? left
+                                                                          : nullptr;
+            const PixelReference* vertical = sameSurface(pixel, below)   ? below
+                                             : sameSurface(pixel, above) ? above
+                                                                         : nullptr;
+            if (horizontal == nullptr || vertical == nullptr) {
+                pixel.nearEdge = true;
+                if (range != nullptr) {
+                    ++range->ambiguous;
+                }
+
+                continue;
+            }
+
+            const double dux = horizontal->texelU - pixel.texelU;
+            const double dvx = horizontal->texelV - pixel.texelV;
+            const double duy = vertical->texelU - pixel.texelU;
+            const double dvy = vertical->texelV - pixel.texelV;
+            const double lengthX = math::Sqrt(dux * dux + dvx * dvx);
+            const double lengthY = math::Sqrt(duy * duy + dvy * dvy);
+            const double major = math::Max(lengthX, lengthY);
+            const double minor = math::Max(math::Min(lengthX, lengthY), 1e-12);
+            const double ratio = major / minor;
+            const double isotropic = platform::PlatformMath::Log2(math::Max(major, 1e-12));
+            const double anisotropic = platform::PlatformMath::Log2(math::Max(
+                major / math::Ceil(math::Min(ratio, double{graphics::MaxMaxAnisotropy})), 1e-12));
+            if (range != nullptr) {
+                range->low = math::Min(range->low, anisotropic);
+                range->high = math::Max(range->high, isotropic);
+            }
+
+            // 최근접 mip(LOD 반올림, 음수는 mip 0)의 범위다.
+            const auto nearestMip = [](double lod) noexcept {
+                return lod <= 0.5 ? 0u : static_cast<uint32>(math::Floor(lod + 0.5));
+            };
+            const uint32 highestMip =
+                math::Min(nearestMip(isotropic + SampledLodBoundaryMargin), SampledTextureLastMip);
+            if (ratio > SampledMaxIsotropicRatio || highestMip > SampledLastQuadrantMip) {
+                pixel.nearEdge = true;
+                if (range != nullptr) {
+                    ++range->ambiguous;
+                }
+
+                continue;
+            }
+
+            if (highestMip > 0) {
+                const double margin = static_cast<double>(1u << highestMip);
+                pixel.nearEdge = pixel.nearEdge ||
+                                 NearTexelEdge(pixel.sampleU, pixel.sampleV, pixel.clamp, margin);
+            }
+        }
+    }
+}
+
 // unlitTexture는 M_UnlitTexture가 묶은 텍스처의 사분면 색이다(교체 전 체커, 교체 뒤 CheckerAlt).
+// lod가 있으면 텍스처 표본 픽셀의 LOD 범위를 넣는다.
 void ReferenceScene(const render::RenderView& view, Span<const SceneInstance> instances,
-                    const float (&unlitTexture)[4][3], Array<PixelReference>& out) noexcept {
+                    const float (&unlitTexture)[4][3], Array<PixelReference>& out,
+                    SampledLodRange* lod = nullptr) noexcept {
     const double frontSign = FrontSign();
     const Mat4d toCameraRelative = Mat4d::Translation(-view.cameraLocation);
     const int32 width = view.bufferSize.x;
@@ -727,6 +853,19 @@ void ReferenceScene(const render::RenderView& view, Span<const SceneInstance> in
             pixel.nearEdge =
                 (textured || masked) &&
                 NearTexelEdge(u, v, instance.material == TestMaterial::SharedSamplerClamp);
+            if (textured || masked) {
+                const double tiling = instance.material == TestMaterial::SharedSampler ||
+                                              instance.material == TestMaterial::SharedSamplerClamp
+                                          ? SharedSamplerTiling
+                                          : 1.0;
+                pixel.sampled = true;
+                pixel.clamp = instance.material == TestMaterial::SharedSamplerClamp;
+                pixel.texelU = best.u * tiling * TestTextureTexels;
+                pixel.texelV = best.v * tiling * TestTextureTexels;
+                pixel.sampleU = u;
+                pixel.sampleV = v;
+            }
+
             const float* color =
                 !textured ? ConstantEmissive[static_cast<uint32>(instance.material)]
                 : instance.material == TestMaterial::UnlitTexture ? unlitTexture[quadrant]
@@ -736,6 +875,8 @@ void ReferenceScene(const render::RenderView& view, Span<const SceneInstance> in
             }
         }
     }
+
+    MarkSampledMips(view.bufferSize.x, view.bufferSize.y, out, lod);
 }
 
 // 대조 id 수다(인스턴스 × 사분면, 배경 NoHit은 마지막 칸).
@@ -1419,6 +1560,11 @@ struct SceneRun {
           captureDecalBaseline(allocator), captureDecals(allocator) {
     }
 
+    // 렌더러에 준 render.max_anisotropy(SceneMaxAnisotropy)를 장치 한도로 자른 기대값과, 장면을
+    // 그린 뒤 장치 기본 이방성이다(Renderer 33.2절 — AddScenePasses가 장치에 준다).
+    uint32 expectedMaxAnisotropy = 0;
+    uint32 deviceMaxAnisotropy = 0;
+
     render::RenderView view;
     // 둘째 프레임(교체를 같은 그래프의 뒷 장면이 적용 — 교체 전 텍스처)이다.
     Array<uint8> depth;
@@ -1923,6 +2069,11 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     desc.shadows.maxResolution = TestShadowMaxResolution;
     desc.shadows.fadeResolution = TestShadowFadeResolution;
     render::Renderer renderer(allocator, desc);
+    // 장치 기본 이방성은 렌더러가 장면 pass 앞에 준다(33.2절). 끝에 시작 값으로 되돌린다.
+    const uint32 previousMaxAnisotropy = device.DefaultMaxAnisotropy();
+    renderer.SetMaxAnisotropy(SceneMaxAnisotropy);
+    out.expectedMaxAnisotropy = graphics::ClampDeviceMaxAnisotropy(
+        SceneMaxAnisotropy, device.Caps().limits.samplerAnisotropy);
     render::RendererGpuDesc gpuDesc;
     gpuDesc.builtinResources = content.builtins;
     gpuDesc.clearCoatBottomNormal = content.clearCoatBottomNormal;
@@ -1934,6 +2085,8 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     Check(opened, "the renderer opens with the project shader set and its material context");
     // 끝(실패 포함)에 렌더러 GPU 자원을 닫아 handle을 회수 목록에 넣는다.
     const auto close = [&]() noexcept {
+        out.deviceMaxAnisotropy = device.DefaultMaxAnisotropy();
+        (void)device.SetDefaultMaxAnisotropy(previousMaxAnisotropy);
         Array<render::RenderHandle> closed(allocator);
         gpu.Close(device, closed);
         for (const render::RenderHandle handle : closed) {
@@ -8595,8 +8748,17 @@ void CheckScene(const char* label, const SceneRun& run, Allocator& allocator) no
     }
 
     const Span<const SceneInstance> instances(SceneD, SceneDCount);
-    ReferenceScene(run.view, instances, CheckerQuadrants, reference);
+    SampledLodRange lod;
+    ReferenceScene(run.view, instances, CheckerQuadrants, reference, &lod);
     ReferenceScene(run.view, instances, CheckerAltQuadrants, swapped);
+    // 공유 샘플러는 AnisotropicPoint(최근접 mip)다: 픽셀 LOD 범위로 고른 mip의 경계 여유를 쓰고
+    // 모호한 픽셀은 뺀다(Renderer 33.4절).
+    printf("  %s textured surfaces: LOD %.2f to %.2f, %u of %u sampled pixels ambiguous\n", label,
+           lod.low, lod.high, lod.ambiguous, lod.sampled);
+    Check(lod.sampled > 0 && lod.ambiguous < lod.sampled,
+          "the textured surfaces keep pixels with an unambiguous nearest mip");
+    Check(run.deviceMaxAnisotropy == run.expectedMaxAnisotropy,
+          "the renderer gives render.max_anisotropy to the device before the scene passes");
     CheckColors(label, run, run.color.View(), reference.View());
     // 교체 뒤 프레임은 새 텍스처로 그린다(머티리얼 revision이 GPU 자원을 다시 만든다).
     String swappedLabel(allocator);

@@ -1,6 +1,7 @@
 #include <Renderer/RendererSettings.h>
 
 #include <Config/CVar.h>
+#include <Config/CVarGroup.h>
 #include <Renderer/GpuScene.h>
 #include <Renderer/MsaaResolve.h>
 #include <Shared/GpuSceneLayout.h>
@@ -115,6 +116,24 @@ constinit CVar<int32> SubsurfaceSamplingChannelVar =
         .Range(static_cast<int32>(SubsurfaceSamplingChannel::MaxDiffuseMeanFreePath),
                static_cast<int32>(SubsurfaceSamplingChannel::MaxMeanFreePath));
 
+constinit CVar<int32> MaxAnisotropyVar =
+    cvar::Var("render.max_anisotropy", static_cast<int32>(graphics::DefaultDeviceMaxAnisotropy))
+        .Help("Maximum anisotropy for samplers that use the global value (0 in the cooked "
+              "sampler and the material shared samplers). The device limit can lower it (UE "
+              "r.MaxAnisotropy).")
+        .Range(static_cast<int32>(graphics::MinMaxAnisotropy),
+               static_cast<int32>(graphics::MaxMaxAnisotropy));
+
+// 텍스처 품질 묶음이다(UE BaseScalability.ini [TextureQuality@0..Cine]의 r.MaxAnisotropy).
+constinit cvar::CVarGroup TextureQualityGroup =
+    cvar::Group("quality.texture", DefaultTextureQualityLevel)
+        .Help("Texture scalability (UE TextureQuality)")
+        .Level(0, {{MaxAnisotropyVar, 1}})
+        .Level(1, {{MaxAnisotropyVar, 2}})
+        .Level(2, {{MaxAnisotropyVar, 4}})
+        .Level(3, {{MaxAnisotropyVar, 8}})
+        .Level(4, {{MaxAnisotropyVar, 8}});
+
 constinit cvar::BootCVar<int32> LightGridPixelSizeVar =
     cvar::Boot("render.light_grid.pixel_size", static_cast<int32>(LightGridDefaultPixelSize))
         .Help("Forward+ light grid cell size in pixels.")
@@ -160,6 +179,7 @@ Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept {
         renderer_settings_detail::SubsurfaceFilterVar,
         renderer_settings_detail::SubsurfaceSamplingChannelVar,
         renderer_settings_detail::TranslucencyStandardSeparatedVar,
+        renderer_settings_detail::MaxAnisotropyVar, renderer_settings_detail::TextureQualityGroup,
         renderer_settings_detail::LightGridPixelSizeVar,
         renderer_settings_detail::LightGridSizeZVar,
         renderer_settings_detail::LightGridMaxLightsPerCellVar,
@@ -232,6 +252,20 @@ uint32 SubsurfaceSampleSetSetting() noexcept {
 
 bool SubsurfaceBilinearFilterSetting() noexcept {
     return renderer_settings_detail::SubsurfaceFilterVar.Get() != 0;
+}
+
+uint32 MaxAnisotropySetting() noexcept {
+    return static_cast<uint32>(renderer_settings_detail::MaxAnisotropyVar.Get());
+}
+
+graphics::SamplerDesc MaterialSharedSamplerDesc(graphics::AddressMode address) noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = graphics::Filter::AnisotropicPoint;
+    desc.addressU = address;
+    desc.addressV = address;
+    desc.addressW = address;
+    desc.maxAnisotropy = 0;
+    return desc;
 }
 
 bool TranslucencyStandardSeparatedSetting() noexcept {

@@ -29,11 +29,6 @@
 // 호출 동안만 빌린다. CreateCookedTextureOnLane은 렌더 lane 작업이다.
 namespace rocks::render {
 
-// 쿠킹 샘플러의 maxAnisotropy 0("전역 값")을 바꿀 값이다(UE r.MaxAnisotropy 기본값 4 —
-// Core/Private/HAL/ConsoleManager.cpp, 적용 RHIUtilities.h ComputeAnisotropyRT). 전역 CVar는 렌더러
-// 설정 단계에서 더한다.
-inline constexpr uint32 CookedTextureDefaultMaxAnisotropy = 4;
-
 // 상주 꼬리 덩어리 안 mip 시작 정렬이다(6.5절 — 쿠킹이 사이를 0으로 채운다).
 inline constexpr uint64 CookedTextureTailAlignment = 16;
 
@@ -68,7 +63,8 @@ struct CookedTextureSource {
     Span<const CookedTextureMip> mips{};
     // 상주 꼬리 덩어리다.
     Span<const uint8> tail{};
-    // 쿠킹 샘플러다. maxAnisotropy 0은 전역 값(CookedTextureDefaultMaxAnisotropy)이다.
+    // 쿠킹 샘플러다. maxAnisotropy 0은 장치 기본 이방성(Device::DefaultMaxAnisotropy — 렌더러
+    // CVar render.max_anisotropy)이다.
     graphics::SamplerDesc sampler;
 };
 
