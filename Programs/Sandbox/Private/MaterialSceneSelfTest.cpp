@@ -4034,6 +4034,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             packet.changes.transforms =
                 Span<const render::RenderInstanceTransform>(&plateMoves[next], 1);
         } else if (frame == ShadingModelPassOrderFrame) {
+            // 판 B만 뺀다. 두께 계단 광원은 남긴다(pass 순서 프레임은 투과 광원이 있는 graph의
+            // 순서를 본다 — 픽셀 대조는 없다).
             packet.changes.removes = Span<const render::RenderInstanceId>(&plateBId, 1);
             packet.changes.fogChanged = true;
             packet.changes.fog = SceneEFog();
