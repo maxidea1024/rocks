@@ -3,6 +3,7 @@
 #include <Navigation/NavigationWorldSubsystem.h>
 
 #include "NavBuildLimits.h"
+#include "NavDynamicState.h"
 #include "NavLevelDataState.h"
 #include "NavMeshState.h"
 #include "NavigationLog.h"
@@ -78,6 +79,38 @@ bool HasTileAt(const NavMesh& navMesh, NavTileCoord coord) noexcept {
 }
 
 } // namespace
+
+bool NavigationWorldSubsystem::LevelDataAttached() const noexcept {
+    return levelData_ && !levelData_->levels.IsEmpty();
+}
+
+bool NavigationWorldSubsystem::TileLive(usize agent, NavTileCoord coord) const noexcept {
+    if (!levelData_ || agent >= levelData_->agents.Size() || !levelData_->agents[agent].captured) {
+        return true;
+    }
+
+    const navigation::NavAgentLevelState& agentState = levelData_->agents[agent];
+    if (agentState.stacks.Find(navigation::TileKeyOf(coord)) != nullptr) {
+        return true;
+    }
+
+    const NavMesh::State* state =
+        agent < navMeshes_.Size() ? NavMeshInternal::StateOf(navMeshes_[agent]) : nullptr;
+    return agentState.hasBase && state != nullptr &&
+           navigation::InBoundsTiles(agentState.baseBounds.View(), state->origin,
+                                     static_cast<double>(state->plan.tileWidth), coord);
+}
+
+bool NavigationWorldSubsystem::TileTopOwnedBy(usize agent, NavTileCoord coord,
+                                              ObjectHandle level) const noexcept {
+    if (!levelData_ || agent >= levelData_->agents.Size()) {
+        return false;
+    }
+
+    const Array<navigation::NavTileLayer>* layers =
+        levelData_->agents[agent].stacks.Find(navigation::TileKeyOf(coord));
+    return layers != nullptr && !layers->IsEmpty() && (*layers)[layers->Size() - 1].owner == level;
+}
 
 usize NavigationWorldSubsystem::AttachedLevelCount() const noexcept {
     return levelData_ ? levelData_->levels.Count() : 0;
@@ -180,27 +213,25 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
         return;
     }
 
-    // Static Game·Tryout World만 붙인다(5.2절 ND19).
+    // 편입 창(5.5절 NV5d): 이 레벨 Actor(배치 펼침 포함)의 등록 통지는 다음 Tick까지 편입 통지다.
+    if (dynamic_ && runtimeGeneration_ == NavRuntimeGeneration::DynamicModifiersOnly &&
+        !dynamic_->adoptingLevels.Add(level)) {
+        Log::Warning(navigation::LogNavigation,
+                     "Adopted level {Level} could not be recorded (OutOfMemory); its navigation "
+                     "elements are treated as runtime changes",
+                     LevelAssetOf(*world_, level));
+    }
+
+    // Static·DynamicModifiersOnly Game·Tryout World만 붙인다(5.2절 ND19 — 활성 tile 모드 제외).
     if (!levelData_) {
         if (data.IsEmpty()) {
             return;
         }
 
-        if (runtimeGeneration_ == NavRuntimeGeneration::DynamicModifiersOnly &&
-            world_->Kind() != WorldKind::Editor) {
-            if (!modifiersOnlyDataWarned_) {
-                modifiersOnlyDataWarned_ = true;
-                Log::Warning(navigation::LogNavigation,
-                             "Level navigation data is not used with runtimeGeneration "
-                             "DynamicModifiersOnly yet; the navmesh is built from level geometry");
-            }
-
-            return;
-        }
-
         Log::Debug(navigation::LogNavigation,
-                   "Navigation data of level {Level} is not used: only Static game worlds attach "
-                   "level navigation data",
+                   "Navigation data of level {Level} is not used: only Static and "
+                   "DynamicModifiersOnly game worlds without invoker tiles attach level "
+                   "navigation data",
                    LevelAssetOf(*world_, level));
         return;
     }
@@ -256,6 +287,11 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
 }
 
 void NavigationWorldSubsystem::OnLevelRemoving(ObjectHandle level) noexcept {
+    // 내리는 레벨의 고정 형상은 바로 뺀다(5.5절 NV5d — Unregistered를 기다리지 않는다).
+    if (dynamic_) {
+        DropFrozenLevel(level);
+    }
+
     if (!levelData_) {
         return;
     }
@@ -382,6 +418,8 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
         }
 
         navigation::NavLevelAgentPart part;
+        // 짓는 중 job 결과가 붙일 tile을 덮지 않게 한다(5.5절 NV5d 붙이기 세대).
+        BumpAttachStamp(agent);
         if (AttachLevelAgent(level, agentData[k], agent, part)) {
             (void)record.parts.TryPushBack(Move(part));
         }
@@ -649,6 +687,7 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
                                            navigation::NavAttachedLevel& record) noexcept {
     const AssetId asset = LevelAssetOf(*world_, level);
     for (navigation::NavLevelAgentPart& part : record.parts) {
+        BumpAttachStamp(part.agent);
         navigation::NavAgentLevelState& agentState = levelData_->agents[part.agent];
         NavMesh& navMesh = navMeshes_[part.agent];
         // 붙인 tile이 있었으므로 navmesh 상태가 있다(없으면 기록 실패로 알린다).
@@ -705,6 +744,9 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
                 restoreFailed = true;
                 continue;
             }
+
+            // 저장 당시 tile이라 그 뒤 modifier 바뀜을 다시 짓는다(5.5절 NV5d).
+            QueueRestoredTile(part.agent, coord);
 
             // 형상 빌드 tile 하나만 남으면 쌓기가 필요 없다.
             if (layers->Size() == 1 && (*layers)[0].owner.IsNull()) {

@@ -21,7 +21,8 @@ struct SandboxGame {
     static constexpr rocks::usize WorldSubsystemCount = 6;
 
     explicit SandboxGame(rocks::AssetId mesh = {}, const rocks::Transform& placement = {},
-                         SandboxShowcase selected = SandboxShowcase::None) noexcept;
+                         SandboxShowcase selected = SandboxShowcase::None,
+                         bool startTour = false) noexcept;
 
     // config.worldSubsystems가 자기 멤버를 가리키므로 복사하지 않는다.
     SandboxGame(const SandboxGame&) = delete;
@@ -33,6 +34,8 @@ struct SandboxGame {
     rocks::AssetId previewMesh;
     rocks::Transform previewPlacement;
     SandboxShowcase showcase = SandboxShowcase::None;
+    // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
+    bool showcaseTour = false;
 };
 
 // SandboxPawn 등을 엔진 TypeRegistry에 등록한다(EngineConfig::registerTypes).
