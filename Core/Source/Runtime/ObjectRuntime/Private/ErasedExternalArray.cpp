@@ -553,36 +553,12 @@ Result<void> DecodeArray(const RuntimeExternalFieldOps& self, ConstructionContex
 
 // ---- 경로(생성 PathContainer·InsertArrayElement·RemoveArrayElement와 같은 규칙) ----
 
-Result<void> InsertElement(PathCursor& cursor, ErasedArray& array) noexcept {
-    const usize index = cursor.Frame().index;
+// 고정 아래 준비한 새 원소를 index 자리에 넣어 게시한다(삽입·복제 공용 — 생성 PlaceArrayElement와
+// 같은 규칙). enum 원소는 value를 쓰고, struct 원소는 기본 값 자리를 filled(미리 만든 값 — null이면
+// 기본 값 그대로)와 무할당으로 맞바꾼다(맞바꾼 기본 값은 호출자가 게시 뒤 소멸한다).
+Result<void> PlaceElement(PathCursor& cursor, ErasedArray& array, usize index, int64 value,
+                          void* filled) noexcept {
     const usize size = array.Size();
-    if (auto valid = cursor.CheckIndex(size); !valid) {
-        return valid;
-    }
-
-    if (auto fits = cursor.CheckLength(size + 1); !fits) {
-        return fits;
-    }
-
-    int64 value = 0;
-    if (!array.IsStruct()) {
-        const FieldValue& input = *cursor.Input();
-        if (input.kind != ValueKind::Enum || input.type != array.EnumType()) {
-            return cursor.FailValue(ErrorCode::TypeMismatch);
-        }
-
-        value = input.signedInteger;
-    } else if (auto fits =
-                   cursor.CheckDataDepth(ErasedDefaultDataDepth(*array.Inner(), MaxStructDepth));
-               !fits) {
-        // 런타임 struct 원소의 기본 값 깊이(XF-D31)다.
-        return fits;
-    }
-
-    if (auto pinned = cursor.Pin(); !pinned) {
-        return pinned;
-    }
-
     if (size < array.Capacity()) {
         if (auto alive = cursor.CheckOwner(); !alive) {
             return alive;
@@ -594,6 +570,8 @@ Result<void> InsertElement(PathCursor& cursor, ErasedArray& array) noexcept {
 
         if (!array.IsStruct()) {
             array.SetEnumAt(index, value);
+        } else if (filled != nullptr) {
+            array.Inner()->swap(array.StructAt(index), filled);
         }
 
         cursor.ReleasePin();
@@ -627,6 +605,8 @@ Result<void> InsertElement(PathCursor& cursor, ErasedArray& array) noexcept {
         if (position == index) {
             if (!array.IsStruct()) {
                 grown.SetEnumAt(position, value);
+            } else if (filled != nullptr) {
+                array.Inner()->swap(grown.StructAt(position), filled);
             }
 
             continue;
@@ -643,6 +623,121 @@ Result<void> InsertElement(PathCursor& cursor, ErasedArray& array) noexcept {
     array.Swap(grown);
     cursor.ReleasePin();
     return Result<void>::Success();
+}
+
+Result<void> InsertElement(PathCursor& cursor, ErasedArray& array) noexcept {
+    const usize index = cursor.Frame().index;
+    const usize size = array.Size();
+    if (auto valid = cursor.CheckIndex(size); !valid) {
+        return valid;
+    }
+
+    if (auto fits = cursor.CheckLength(size + 1); !fits) {
+        return fits;
+    }
+
+    int64 value = 0;
+    if (!array.IsStruct()) {
+        const FieldValue& input = *cursor.Input();
+        if (input.kind != ValueKind::Enum || input.type != array.EnumType()) {
+            return cursor.FailValue(ErrorCode::TypeMismatch);
+        }
+
+        value = input.signedInteger;
+    } else if (auto fits =
+                   cursor.CheckDataDepth(ErasedDefaultDataDepth(*array.Inner(), MaxStructDepth));
+               !fits) {
+        // 런타임 struct 원소의 기본 값 깊이(XF-D31)다.
+        return fits;
+    }
+
+    if (auto pinned = cursor.Pin(); !pinned) {
+        return pinned;
+    }
+
+    return PlaceElement(cursor, array, index, value, nullptr);
+}
+
+// 런타임 struct 원소 사본 하나의 임시 저장소다(배열의 allocator — 소멸 때 값을 소멸하고 저장소를
+// 반환한다). 복제가 고정 아래 원본을 여기에 복사한 뒤 새 자리와 맞바꾼다.
+class ErasedArrayElementCopy {
+public:
+    explicit ErasedArrayElementCopy(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    ~ErasedArrayElementCopy() {
+        if (constructed_) {
+            ops_->destroy(storage_);
+        }
+
+        if (storage_ != nullptr) {
+            static_cast<void>(allocator_.Deallocate(storage_));
+        }
+    }
+
+    ErasedArrayElementCopy(const ErasedArrayElementCopy&) = delete;
+    ErasedArrayElementCopy& operator=(const ErasedArrayElementCopy&) = delete;
+
+    // ops 형식의 기본 값을 만든 뒤 source를 깊게 복사한다.
+    Result<void> CopyFrom(const RuntimeValueOps& ops, const void* source) noexcept {
+        auto memory = allocator_.Allocate(ops.size, ops.alignment);
+        if (!memory) {
+            return Result<void>::Failure(memory.Error());
+        }
+
+        storage_ = memory.Value();
+        ops_ = &ops;
+        if (auto made = ConstructValue(ops, storage_, allocator_); !made) {
+            return made;
+        }
+
+        constructed_ = true;
+        return ops.copy(storage_, source, allocator_);
+    }
+
+    void* Value() noexcept {
+        return storage_;
+    }
+
+private:
+    Allocator& allocator_;
+    const RuntimeValueOps* ops_ = nullptr;
+    void* storage_ = nullptr;
+    bool constructed_ = false;
+};
+
+// 원소 복제다(리플렉션 27절 — 생성 DuplicateArrayElement와 같은 규칙): enum 원소는 값을, struct
+// 원소는 고정 아래 임시 저장소에 깊게 복사한 값을 바로 뒤 자리에 넣는다. 복사 함수가 없는 struct는
+// Unsupported(NotCopyable)다.
+Result<void> DuplicateElement(PathCursor& cursor, ErasedArray& array) noexcept {
+    const usize index = cursor.Frame().index;
+    const usize size = array.Size();
+    if (auto valid = cursor.CheckIndex(size); !valid) {
+        return valid;
+    }
+
+    if (auto fits = cursor.CheckLength(size + 1); !fits) {
+        return fits;
+    }
+
+    if (array.IsStruct() && array.Inner()->copy == nullptr) {
+        return cursor.Fail(ErrorCode::Unsupported, PropertyPathError::NotCopyable);
+    }
+
+    if (auto pinned = cursor.Pin(); !pinned) {
+        return pinned;
+    }
+
+    if (!array.IsStruct()) {
+        return PlaceElement(cursor, array, index + 1, array.EnumAt(index), nullptr);
+    }
+
+    ErasedArrayElementCopy copy(array.GetAllocator());
+    if (auto copied = copy.CopyFrom(*array.Inner(), array.StructAt(index)); !copied) {
+        return cursor.Fail(copied.Error());
+    }
+
+    return PlaceElement(cursor, array, index + 1, 0, copy.Value());
 }
 
 Result<void> RemoveElement(PathCursor& cursor, ErasedArray& array) noexcept {
@@ -785,6 +880,8 @@ Result<void> PathEnterErasedArray(PathCursor& cursor, void* value) noexcept {
     switch (operation) {
     case PathOperation::Insert:
         return InsertElement(cursor, array);
+    case PathOperation::Duplicate:
+        return DuplicateElement(cursor, array);
     case PathOperation::Remove:
         return RemoveElement(cursor, array);
     case PathOperation::Read:
