@@ -1,5 +1,6 @@
 #include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
+#include <Platform/Fatal.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
@@ -56,7 +57,18 @@ Result<SharedPtr<TextLabel>> MenuContext::MakeLabel(const Text& text,
         return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::NotReady);
     }
 
-    return makeLabel_.Execute(text, font);
+    auto label = makeLabel_.Execute(text, font);
+    // 빈 레이블이나 묶지 않은 레이블은 factory 계약 위반이다(묶지 않으면 언어 전환을 따르지
+    // 않는다 — 9.2c절 LZ2c2).
+    if (label && !label.Value()) {
+        platform::Fatal("A menu label factory returned success without a label");
+    }
+
+    if (label && !label.Value()->IsTextBound()) {
+        platform::Fatal("A menu label factory returned a label that is not bound to its text");
+    }
+
+    return label;
 }
 
 void MenuContext::SetRoot(MenuAnchor* root) noexcept {

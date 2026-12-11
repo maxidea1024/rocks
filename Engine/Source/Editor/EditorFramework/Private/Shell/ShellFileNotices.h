@@ -1,11 +1,11 @@
 #pragma once
 
 #include "../Notifications/UserFileFailureNotice.h"
-#include "../Text/ShellTexts.h"
 
 #include <EditorFramework/Commands/EditorCommandsListener.h>
 
 #include <Core/Memory/Allocator.h>
+#include <Localization/Text.h>
 
 namespace rocks::editor {
 
@@ -18,12 +18,12 @@ inline constexpr float UserFileFailureExpire = 6.0f;
 // 관찰자로 단축키 파일 쓰기 결과를 받고, Window › Save Layout 결과는 ReportLayout으로 받는다.
 // 파일마다 처음 실패만 Fail 알림(오류 이름, Show Log)을 내고 성공하면 다시 알린다.
 //
-// 수명: commands·notifications·texts는 이 객체보다 오래 산다. 소멸자가 관찰자를 뗀다. UI 스레드
+// 수명: commands·notifications는 이 객체보다 오래 산다. 소멸자가 관찰자를 뗀다. UI 스레드
 // 전용이다.
 class ShellFileNotices final : private EditorCommandsListener {
 public:
     ShellFileNotices(Allocator& allocator, EditorCommands& commands,
-                     EditorNotifications& notifications, const ShellTexts& texts) noexcept;
+                     EditorNotifications& notifications) noexcept;
     ~ShellFileNotices() noexcept override;
 
     ShellFileNotices(const ShellFileNotices&) = delete;
@@ -41,12 +41,11 @@ private:
     void OnCommandSetsChanged(EditorCommands& commands) noexcept override;
     void OnKeyBindingsSaved(EditorCommands& commands, ErrorCode error) noexcept override;
 
-    void Report(UserFileFailureNotice& notice, ShellText text, ErrorCode error) noexcept;
+    void Report(UserFileFailureNotice& notice, const Text& text, ErrorCode error) noexcept;
 
     Allocator& allocator_;
     EditorCommands& commands_;
     EditorNotifications& notifications_;
-    const ShellTexts& texts_;
     UserFileFailureNotice keyBindings_;
     UserFileFailureNotice layout_;
     bool attached_ = false;

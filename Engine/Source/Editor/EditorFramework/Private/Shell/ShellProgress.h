@@ -1,12 +1,10 @@
 #pragma once
 
 #include "../Progress/ProgressDisplayModel.h"
-#include "../Text/ShellTexts.h"
 #include "ProgressWindowView.h"
 
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
-#include <Localization/Text.h>
 #include <Progress/ProgressSnapshot.h>
 #include <UiCore/ModalWindowService.h>
 
@@ -21,26 +19,20 @@ namespace rocks::editor {
 class EditorNotifications;
 class StatusBarProgressArea;
 
-// "{Task} (+{Count} more)" 서식이다(Docs/Design/RocksStrata 28장 STD100 — UE SStatusBar
-// "ProgressBarLabel"). 인자가 있는 서식이라 셸 문자열 표(인자 없이 푼다)가 아니라 Localized
-// Text로 만든다.
-inline constexpr LocalizedTextDesc ProgressMoreFormatText{ShellTextNamespace, "Progress.MoreFormat",
-                                                          "{Task} (+{Count} more)"};
-
 // 셸 진행 소비자다(28장 STD99): 프레임마다 hub 스냅샷을 자기 cursor로 당겨 표시 모델에 넣고 상태
 // 표시줄 진행 영역(STD100)·실패 알림(STD101)·진행 창(STD102)에 옮긴다. 실패 알림은 사람이 Dismiss로
 // 닫을 때까지 남는다(UE bKeepOpenOnFailure). UI 스레드에서만 쓰고, 상태 표시줄·알림 서비스보다 먼저
 // 부서진다.
 //
 // 사용 예(셸 프레임 — 백그라운드 갱신):
-//   ShellProgress progress(allocator, notifications, texts, content.progress.Get());
-//   (void)progress.Initialize();
+//   ShellProgress progress(allocator, notifications, content.progress.Get());
+//   progress.Initialize();
 //   windows.SetBackgroundUpdate(... return progress.Pull(); ...);
 //   progress.AttachWindows(windows, shaper, content.progressWindowStyle);
 //   windows.SetFrameUpdate(... progress.SyncWindow(); ...);
 class ShellProgress {
 public:
-    ShellProgress(Allocator& allocator, EditorNotifications& notifications, const ShellTexts& texts,
+    ShellProgress(Allocator& allocator, EditorNotifications& notifications,
                   StatusBarProgressArea* statusBar) noexcept;
 
     // 상태 표시줄 목록 공급을 뗀다(영역이 더 오래 산다).
@@ -49,9 +41,8 @@ public:
     ShellProgress(const ShellProgress&) = delete;
     ShellProgress& operator=(const ShellProgress&) = delete;
 
-    // "+N more" 서식을 만들고 상태 표시줄 펼침 목록에 작업 줄·Cancel을 단다(28.5절 4). 서식이
-    // 실패하면 Warning이고 글은 작업 문구만 보인다(오류는 그 오류 — 목록은 그래도 단다).
-    Result<void> Initialize() noexcept;
+    // 상태 표시줄 펼침 목록에 작업 줄·Cancel을 단다(28.5절 4).
+    void Initialize() noexcept;
 
     // 스냅샷을 당겨 상태 표시줄(요약이 바뀐 때만)·실패 알림을 맞춘다(28.5절 3). 살아 있는 최상위
     // Background·Blocking 작업이 있으면 참이다(셸이 유휴 대기를 줄여 막대가 움직인다). hub가 꺼져
@@ -127,7 +118,6 @@ private:
 
     Allocator& allocator_;
     EditorNotifications& notifications_;
-    const ShellTexts& texts_;
     StatusBarProgressArea* statusBar_;
     ProgressSnapshot snapshot_;
     // 0은 "지금부터"다(ProgressReporting 7.3절).
@@ -135,7 +125,6 @@ private:
     ProgressDisplayModel model_;
     // Pull이 마지막으로 상태 표시줄에 옮긴 요약이다(바뀐 때만 옮긴다).
     StatusBarProgressSummary applied_;
-    Text moreFormat_;
     Array<KeptFailure> kept_;
     uint64 nextKey_ = 1;
     bool hubWarned_ = false;

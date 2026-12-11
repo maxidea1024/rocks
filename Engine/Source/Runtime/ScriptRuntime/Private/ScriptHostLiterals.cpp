@@ -1,0 +1,247 @@
+#include <ScriptRuntime/ScriptHost.h>
+
+#include <Core/Diagnostics/Log.h>
+#include <Core/Error.h>
+#include <Core/Text/StringBuilder.h>
+
+// 리터럴 공급자·host 언어 함수 표다(Docs/Design/ScriptRuntime/18-EI5a.ko.md 22절 a-D4): VM 링크의
+// Literal·LanguageFunction 참조를 내장 Tag(ScriptHostTags.cpp) 또는 runtime이 등록한 공급자로 묶고,
+// 공급자가 없으면 그 종류를 맡는 단계 이름과 함께 거부한다.
+namespace rocks {
+
+namespace {
+
+constexpr LogCategory LogScriptHostLiterals{"ScriptHost"};
+
+// 공급자 사유를 모으는 글자 크기다(한 줄 — 넘치면 잘린 채 쓴다).
+constexpr usize ProviderReasonBytes = 256;
+
+// `<` 앞 머리다(`Soft<DataAsset>` → `Soft`, `CVars.Find<int>` → `CVars.Find`).
+StringView LiteralHead(StringView name) noexcept {
+    for (usize at = 0; at < name.ByteCount(); ++at) {
+        if (name.Data()[at] == '<') {
+            return StringView(name.Data(), at);
+        }
+    }
+
+    return name;
+}
+
+// 공급자 없는 리터럴 종류를 맡는 단계다(17장 21.2절 표).
+const char* LiteralStage(StringView kind) noexcept {
+    if (kind == "Text") {
+        return "EI5b";
+    }
+
+    if (kind == "InputAction") {
+        return "EI5c";
+    }
+
+    if (kind == "CVarRef") {
+        return "EI5d";
+    }
+
+    return "EI5g"; // Soft·하드 참조 에셋·Row·Class
+}
+
+// 등록되지 않은 host 언어 함수를 맡는 단계다(17장 21.2절 표).
+const char* LanguageStage(StringView name) noexcept {
+    if (name.StartsWith("Text.")) {
+        return "EI5b";
+    }
+
+    if (name.StartsWith("InputAction.")) {
+        return "EI5c";
+    }
+
+    if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.") || name.StartsWith("Settings.")) {
+        return "EI5d";
+    }
+
+    if (name.StartsWith("Time.")) {
+        return "EI5e";
+    }
+
+    return "EI5g"; // Assets·LoadRequest·Class
+}
+
+} // namespace
+
+Result<void> ScriptHost::AddLiteralProvider(const ScriptLiteralProvider& provider) noexcept {
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        Log::Error(LogScriptHostLiterals,
+                   "Sparks literal provider '{Kind}' was not added: {Reason}", provider.kind, why);
+        return Result<void>::Failure(error);
+    };
+
+    if (provider.kind.IsEmpty() || provider.bind == nullptr || provider.make == nullptr) {
+        return refuse(ErrorCode::InvalidArgument, "the kind is empty or a function is null");
+    }
+
+    ScriptLiteralBind builtinBind = nullptr;
+    ScriptLiteralMake builtinMake = nullptr;
+    bool known = BuiltinLiteral(provider.kind, builtinBind, builtinMake);
+    for (const LiteralProviderEntry& entry : literalProviders_) {
+        known = known || entry.kind.View() == provider.kind;
+    }
+
+    if (known) {
+        return refuse(ErrorCode::AlreadyExists, "a provider for this kind already exists");
+    }
+
+    if (literalProviders_.Size() >= MaxLiteralProviders) {
+        return refuse(ErrorCode::CapacityExceeded, "the literal provider table is full");
+    }
+
+    LiteralProviderEntry entry(*allocator_);
+    if (!entry.kind.TryAssign(provider.kind)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    entry.context = provider.context;
+    entry.bind = provider.bind;
+    entry.make = provider.make;
+    return literalProviders_.TryPushBack(Move(entry));
+}
+
+Result<void> ScriptHost::AddLanguageFunction(const ScriptLanguageFunction& function) noexcept {
+    const auto refuse = [&](ErrorCode error, const char* why) noexcept {
+        Log::Error(LogScriptHostLiterals,
+                   "Sparks host language function '{Function}' was not added: {Reason}",
+                   function.name, why);
+        return Result<void>::Failure(error);
+    };
+
+    if (function.name.IsEmpty() || function.bind == nullptr || function.call == nullptr) {
+        return refuse(ErrorCode::InvalidArgument, "the name is empty or a function is null");
+    }
+
+    ScriptLanguageBind builtinBind = nullptr;
+    ScriptLanguageCall builtinCall = nullptr;
+    bool known = BuiltinLanguageFunction(function.name, builtinBind, builtinCall);
+    for (const LanguageFunctionEntry& entry : languageFunctions_) {
+        known = known || entry.name.View() == function.name;
+    }
+
+    if (known) {
+        return refuse(ErrorCode::AlreadyExists, "a function with this name already exists");
+    }
+
+    if (languageFunctions_.Size() >= MaxLanguageFunctions) {
+        return refuse(ErrorCode::CapacityExceeded, "the host language function table is full");
+    }
+
+    LanguageFunctionEntry entry(*allocator_);
+    if (!entry.name.TryAssign(function.name)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    entry.context = function.context;
+    entry.bind = function.bind;
+    entry.call = function.call;
+    return languageFunctions_.TryPushBack(Move(entry));
+}
+
+Result<sparks::VmHostBinding> ScriptHost::BindLiteral(const sparks::VmBindRequest& request,
+                                                      StringBuilderBase& reason) noexcept {
+    using Out = Result<sparks::VmHostBinding>;
+    const StringView kind = LiteralHead(request.name);
+    Binding binding;
+    binding.kind = request.kind;
+    binding.name = request.name;
+    ScriptLiteralBind bind = nullptr;
+    if (BuiltinLiteral(kind, bind, binding.make)) {
+        binding.provider = this;
+    } else {
+        for (const LiteralProviderEntry& entry : literalProviders_) {
+            if (entry.kind.View() == kind) {
+                bind = entry.bind;
+                binding.make = entry.make;
+                binding.provider = entry.context;
+            }
+        }
+    }
+
+    if (bind == nullptr) {
+        reason.AppendFormat("'{}': no literal provider for '{}' ({})", request.name, kind,
+                            LiteralStage(kind));
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    ScriptLiteralRequest literal;
+    literal.type = request.name;
+    literal.text = request.literal;
+    literal.namedArguments = request.namedArguments;
+    StringBuilder<ProviderReasonBytes> why(*allocator_);
+    auto bound = bind(binding.provider, literal, why);
+    if (!bound) {
+        if (bound.Error() != ErrorCode::OutOfMemory) {
+            reason.AppendFormat("'{}': {}", request.name,
+                                why.IsEmpty() ? StringView("rejected by the literal provider")
+                                              : why.View());
+        }
+
+        return Out::Failure(bound.Error());
+    }
+
+    binding.providerValue = bound.Value().value;
+    if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    // 배치는 VM 링크가 본다(bank 범위·Ref·Buf 1 slot — 어긋나면 링크 거부).
+    sparks::VmHostBinding out;
+    out.id = bindings_.Size() - 1;
+    out.bank = bound.Value().bank;
+    out.slots = bound.Value().slots;
+    return Out::Success(out);
+}
+
+Result<sparks::VmHostBinding> ScriptHost::BindLanguageFunction(const sparks::VmBindRequest& request,
+                                                               StringBuilderBase& reason) noexcept {
+    using Out = Result<sparks::VmHostBinding>;
+    const StringView name = LiteralHead(request.name);
+    Binding binding;
+    binding.kind = request.kind;
+    binding.name = request.name;
+    ScriptLanguageBind bind = nullptr;
+    if (BuiltinLanguageFunction(name, bind, binding.language)) {
+        binding.provider = this;
+    } else {
+        for (const LanguageFunctionEntry& entry : languageFunctions_) {
+            if (entry.name.View() == name) {
+                bind = entry.bind;
+                binding.language = entry.call;
+                binding.provider = entry.context;
+            }
+        }
+    }
+
+    if (bind == nullptr) {
+        reason.AppendFormat("'{}': the host language function is not available yet ({})",
+                            request.name, LanguageStage(name));
+        return Out::Failure(ErrorCode::Unsupported);
+    }
+
+    StringBuilder<ProviderReasonBytes> why(*allocator_);
+    auto bound = bind(binding.provider, request.name, request.descriptor, why);
+    if (!bound) {
+        if (bound.Error() != ErrorCode::OutOfMemory) {
+            reason.AppendFormat("'{}': {}", request.name,
+                                why.IsEmpty() ? StringView("rejected by the host") : why.View());
+        }
+
+        return Out::Failure(bound.Error());
+    }
+
+    binding.providerValue = bound.Value();
+    if (auto pushed = bindings_.TryPushBack(Move(binding)); !pushed) {
+        return Out::Failure(pushed.Error());
+    }
+
+    sparks::VmHostBinding out;
+    out.id = bindings_.Size() - 1;
+    return Out::Success(out);
+}
+
+} // namespace rocks

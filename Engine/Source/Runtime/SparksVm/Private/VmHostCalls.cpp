@@ -194,7 +194,8 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
 
     // 초기값 캡처 중에는 host 호출을 막는다(필드 명령은 아래에서 임시 저장소 필드만 받는다). 검증
     // 리터럴(`NEWLIT` — Tag·Asset 등, 필드 초기값의 상수식)은 값 생성이라 허용한다(MakeLiteral은
-    // 부작용 없는 결정적 생성 — ScriptRuntime 9절).
+    // 부작용 없는 결정적 생성 — ScriptRuntime 9절). host 언어 함수(CALLL)는 CALLN과 같이 막는다
+    // (22절 a-D3 — SL 필드 초기값은 상수식이라 컴파일러가 내지 않는다).
     const bool field = op == Opcode::GetFS || op == Opcode::GetFR || op == Opcode::GetFB ||
                        op == Opcode::SetFS || op == Opcode::SetFR || op == Opcode::SetFB;
     if (!field && op != Opcode::NewLit && HostCallsBlocked()) {
@@ -377,6 +378,7 @@ VmFaultKind VmExecution::CallHost(Opcode op, uint32 word, uint32 extra, const Ba
         fault = host->GetContext(call);
         break;
     case Opcode::CallN:
+    case Opcode::CallL:
         call.binding_ = link_->hosts_[DecodeBx(word)].id;
         window();
         fault = host->CallNative(call);

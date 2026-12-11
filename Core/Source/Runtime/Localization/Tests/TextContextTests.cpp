@@ -1,7 +1,6 @@
 #include <TestSupport/NFailAllocator.h>
 #include <TestSupport/Test.h>
 #include <Core/Memory/SystemAllocator.h>
-#include <Localization/LocalizedTextDesc.h>
 #include <Localization/TextAllocatorOverride.h>
 #include <Localization/TextContext.h>
 #include <Localization/TextMemory.h>
@@ -103,8 +102,6 @@ TEST(TextContext_DefaultIsInvalidAndRefusedByResolve) {
     REQUIRE(text);
     auto resolved = ResolveText(text.Value(), invalid);
     CHECK(!resolved && resolved.Error() == ErrorCode::InvalidArgument);
-    auto described = ResolveLocalizedText({"Test.Context", "Hello", "Hello"}, invalid);
-    CHECK(!described && described.Error() == ErrorCode::InvalidArgument);
 
     // 옮긴 뒤의 원본도 무효다.
     TextContextSnapshot source = TextContextSnapshot::Source();
@@ -119,7 +116,8 @@ TEST(TextContext_CreateGivesEachContextANewRevisionAndKeepsTheChain) {
         {
             auto catalog = CatalogWith("de", GreetingRevision, "Hallo");
             REQUIRE(catalog);
-            auto made = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+            auto made =
+                TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
             REQUIRE(made);
             german = Move(made.Value());
             // 문맥이 catalog를 붙잡는다(넘긴 쪽이 먼저 놓아도 된다).
@@ -391,8 +389,8 @@ TEST(TextContext_SourceProviderGivesTheSourceContextAndNeverNotifies) {
     CHECK(context.Chain().IsEmpty());
 
     uint32 calls = 0;
-    auto handle = provider.OnTextRevisionChanged().TryAddLambda(
-        [&calls](uint64) noexcept { ++calls; });
+    auto handle =
+        provider.OnTextRevisionChanged().TryAddLambda([&calls](uint64) noexcept { ++calls; });
     REQUIRE(handle);
     CHECK(provider.Acquire().Revision() == SourceTextContextRevision);
     CHECK(provider.OnTextRevisionChanged().Remove(handle.Value()));

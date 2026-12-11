@@ -6,6 +6,7 @@
 #include <Core/Containers/Array.h>
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 
 namespace rocks::ui {
 class Application;
@@ -61,8 +62,14 @@ public:
     void OnMenusChanged(MenuRegistry& registry, uint64 revision) noexcept override;
 
 private:
-    Result<void> CollectSignature(Array<String>& out) noexcept;
-    Result<SharedPtr<ui::MenuBar>> MakeBar(Array<String>& signature) noexcept;
+    // 최상위 목록 한 줄이다(하위 메뉴 이름과 글자 — 글자는 Text 같음으로 비교한다).
+    struct BarItem {
+        String menu;
+        Text label;
+    };
+
+    Result<void> CollectSignature(Array<BarItem>& out) noexcept;
+    Result<SharedPtr<ui::MenuBar>> MakeBar(Array<BarItem>& signature) noexcept;
     void Rebuild() noexcept;
 
     Allocator& allocator_;
@@ -72,8 +79,8 @@ private:
     SharedPtr<ui::MenuContext> context_;
     SharedPtr<ui::Overlay> host_;
     SharedPtr<ui::MenuBar> bar_;
-    // 지금 막대의 최상위 목록(하위 메뉴 이름 + 줄바꿈 + 풀린 글자)이다.
-    Array<String> signature_;
+    // 지금 막대의 최상위 목록이다.
+    Array<BarItem> signature_;
     // 막대 메뉴 채우기 문맥이다(명령 목록).
     MenuFillContext fill_;
     // 다음 프레임 다시 짓기 예약이다(놓으면 취소).

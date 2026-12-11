@@ -12,6 +12,7 @@
 #include <Inspector/InspectorModuleApi.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
+#include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
 #include <PlatformWindow/Clipboard.h>
@@ -27,17 +28,17 @@ constexpr StringView InspectorModuleName = "Inspector";
 // 식별자(펼침·열 폭 저장 키 앞말)이고, 첫 탭만 처음 열린다(나머지는 Window 메뉴로 연다).
 struct InspectorTab {
     StringView id;
-    LocalizedTextDesc name;
+    TextLiteral name;
     bool openOnRegister = false;
 };
 
 inline constexpr InspectorTab InspectorTabs[] = {
     {.id = InspectorDefaultViewId,
-     .name = {"Strata.Inspector", "Panel.Inspector", "Inspector"},
+     .name = Loc("Inspector.Panel.Inspector", "Inspector"),
      .openOnRegister = true},
-    {.id = "Inspector2", .name = {"Strata.Inspector", "Panel.Inspector2", "Inspector 2"}},
-    {.id = "Inspector3", .name = {"Strata.Inspector", "Panel.Inspector3", "Inspector 3"}},
-    {.id = "Inspector4", .name = {"Strata.Inspector", "Panel.Inspector4", "Inspector 4"}},
+    {.id = "Inspector2", .name = Loc("Inspector.Panel.Inspector2", "Inspector 2")},
+    {.id = "Inspector3", .name = Loc("Inspector.Panel.Inspector3", "Inspector 3")},
+    {.id = "Inspector4", .name = Loc("Inspector.Panel.Inspector4", "Inspector 4")},
 };
 inline constexpr usize InspectorTabCount = sizeof(InspectorTabs) / sizeof(InspectorTabs[0]);
 static_assert(InspectorTabCount == 4, "the module holds one view state per Inspector tab");
@@ -72,8 +73,7 @@ bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& cont
 
 // 부품 갤러리 Inspector 쪽이다(29장 ST6e3).
 constexpr StringView InspectorGalleryPageId = "Inspector";
-constexpr LocalizedTextDesc InspectorGalleryPageName{"Strata.Inspector", "Gallery.Inspector",
-                                                     "Inspector"};
+constexpr TextLiteral InspectorGalleryPageName = Loc("Inspector.Gallery.Inspector", "Inspector");
 
 bool CheckInspectorGalleryPage(ui::Element& content,
                                const PanelSelfCheckContext& context) noexcept {
