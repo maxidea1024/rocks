@@ -402,7 +402,7 @@ Result<void> LspServer::Initialize(JsonValue id, JsonValue params) noexcept {
         out.Key("hoverProvider").Flag(true).Key("definitionProvider").Flag(true);
         out.Key("documentFormattingProvider").Flag(true);
         out.Key("completionProvider").Object().Key("triggerCharacters").Array();
-        out.Text(".").Text("@").EndArray().End();
+        out.Text(".").Text("@").Text("\"").EndArray().End();
         out.Key("codeActionProvider").Object().Key("codeActionKinds").Array();
         out.Text(LspQuickFixKind).EndArray().End();
         out.Key("semanticTokensProvider").Object().Key("legend").Object();
@@ -1171,6 +1171,11 @@ Result<void> LspServer::Completion(JsonValue id, JsonValue params) noexcept {
     Array<LspCompletionItem> items(allocator_);
     UniquePtr<LspAnalysis> snapshot; // 후보 글자가 가리키는 컴파일(응답을 쓸 때까지 산다)
     bool incomplete = false;
+    // 리터럴 인자 자리면 후보마다 [literalStart, literalEnd)를 이름으로 바꾸는 textEdit를 싣는다
+    // (ScriptRuntime 24장 28.8절 h3-D2).
+    bool literal = false;
+    LspPosition literalStart;
+    LspPosition literalEnd;
     if (open != nullptr && !open->key.IsEmpty() && analysis_ && analysis_->compiled &&
         open->key.View().EndsWith(LspSourceExtension, StringComparison::CaseSensitive)) {
         SourceSet sources(allocator_);
@@ -1198,7 +1203,61 @@ Result<void> LspServer::Completion(JsonValue id, JsonValue params) noexcept {
 
         const StringView prefix(text.Data() + begin, offset - begin);
         const bool digit = !prefix.IsEmpty() && prefix.Data()[0] >= '0' && prefix.Data()[0] <= '9';
-        if (!inside.Value() && !digit) {
+        if (inside.Value() && file.IsUsable()) {
+            // 문자열 안: 검증 리터럴 인자면 그 이름 후보(h3-D1 — 원문 그대로 컴파일한다).
+            auto made = UniquePtr<LspAnalysis>::TryMake(allocator_, allocator_);
+            if (!made) {
+                return Result<void>::Failure(made.Error());
+            }
+
+            snapshot = Move(made.Value());
+            StringBuilder<LspLogInlineBytes> problem(allocator_);
+            auto built = Build(*snapshot, open, text, CompilationStage::Types, problem);
+            if (!built) {
+                return Result<void>::Failure(built.Error());
+            }
+
+            const uint32 module =
+                built.Value() ? ModuleOfKey(*snapshot, open->key.View()) : NoModule;
+            Array<LspLiteralArgument> arguments(allocator_);
+            if (module != NoModule) {
+                if (auto collected = LspCollectLiteralArguments(
+                        snapshot->compilation, snapshot->sources, module, arguments);
+                    !collected) {
+                    return collected;
+                }
+            }
+
+            for (const LspLiteralArgument& argument : arguments) {
+                if (offset < argument.contentBegin || offset > argument.contentEnd) {
+                    continue;
+                }
+
+                // 사전 이름에는 escape·따옴표가 없다(접두에 있으면 후보가 없다).
+                const StringView typed(text.Data() + argument.contentBegin,
+                                       offset - argument.contentBegin);
+                bool escaped = false;
+                for (usize at = 0; at < typed.ByteCount(); ++at) {
+                    escaped = escaped || typed.Data()[at] == '\\' || typed.Data()[at] == '"';
+                }
+
+                if (escaped) {
+                    break;
+                }
+
+                auto collected = LspCollectLiteralCompletions(allocator_, snapshot->compilation,
+                                                              module, argument, typed, items);
+                if (!collected) {
+                    return Result<void>::Failure(collected.Error());
+                }
+
+                incomplete = collected.Value();
+                literal = true;
+                literalStart = LspPositionOf(file, argument.contentBegin);
+                literalEnd = LspPositionOf(file, offset);
+                break;
+            }
+        } else if (!inside.Value() && !digit) {
             String content(allocator_);
             if (!content.TryAppend(StringView(text.Data(), offset)) ||
                 !content.TryAppend(LspCompletionHole) ||
@@ -1276,6 +1335,13 @@ Result<void> LspServer::Completion(JsonValue id, JsonValue params) noexcept {
             out.Key("detail").Text(details[at].View()).Key("sortText").Text(sorts[at].View());
             if (!item.filterText.IsEmpty()) {
                 out.Key("filterText").Text(item.filterText);
+            }
+
+            if (literal) {
+                out.Key("filterText").Text(item.label).Key("textEdit").Object();
+                out.Key("range").Object().Key("start").Position(literalStart);
+                out.Key("end").Position(literalEnd).End();
+                out.Key("newText").Text(item.label).End();
             }
 
             out.End();
@@ -1366,6 +1432,24 @@ Result<void> LspServer::CodeAction(JsonValue id, JsonValue params) noexcept {
                 }
             }
         }
+
+        // 태그 redirect의 옛 이름은 진단 없는 수정이다(ScriptRuntime 24장 28.8절 h3-D3).
+        const usize redirectFirst = fixes.Size();
+        if (auto collected =
+                LspCollectRedirectFixes(allocator_, analysis.compilation, analysis.sources,
+                                        module.Value(), begin, last, fixes);
+            !collected) {
+            return collected;
+        }
+
+        for (usize at = redirectFirst; at < fixes.Size(); ++at) {
+            Entry entry;
+            entry.firstFix = at;
+            entry.fixCount = 1;
+            if (auto pushed = entries.TryPushBack(entry); !pushed) {
+                return pushed;
+            }
+        }
     }
 
     return Send([&](LspOut& out) noexcept {
@@ -1374,12 +1458,17 @@ Result<void> LspServer::CodeAction(JsonValue id, JsonValue params) noexcept {
             for (usize at = entry.firstFix; at < entry.firstFix + entry.fixCount; ++at) {
                 const LspFix& fix = fixes[at];
                 out.Object().Key("title").Text(fix.title.View()).Key("kind").Text(LspQuickFixKind);
-                out.Key("diagnostics").Array();
-                if (auto appended = AppendDiagnostic(out, *file, *entry.diagnostic); !appended) {
-                    return appended;
+                if (entry.diagnostic != nullptr) {
+                    out.Key("diagnostics").Array();
+                    if (auto appended = AppendDiagnostic(out, *file, *entry.diagnostic);
+                        !appended) {
+                        return appended;
+                    }
+
+                    out.EndArray();
                 }
 
-                out.EndArray().Key("isPreferred").Flag(entry.fixCount == 1);
+                out.Key("isPreferred").Flag(entry.fixCount == 1);
                 out.Key("edit").Object().Key("changes").Object().Key(uri.GetString()).Array();
                 out.Object().Key("range").Object();
                 out.Key("start").Position(LspPositionOf(*file, fix.begin));

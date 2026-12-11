@@ -158,6 +158,12 @@ void TypeChecker::Run() noexcept {
         CheckStableIds();
     }
 
+    // `@cvar` 표는 CVar 리터럴이 없어도 채운다(언어 서버 자동완성 — ScriptRuntime 24장 28.8절
+    // h3-D4).
+    if (binder_.error_ == ErrorCode::None) {
+        static_cast<void>(CollectScriptCVars());
+    }
+
     // typed IR(LC4a): 진단이 없는 컴파일만 내린다(타입·심볼이 모두 정해져 있다).
     if (c.lastStage_ >= CompilationStage::Codegen && binder_.error_ == ErrorCode::None &&
         binder_.diagnostics_.IsEmpty()) {

@@ -607,15 +607,8 @@ private:
     Array<uint8> inference_;
     // const 심볼의 값, 필드 초기값의 접힌 상수(`@cvar` 기본값 — FieldType)다(심볼 번호).
     Array<ConstantValue> constants_;
-    // 같은 컴파일의 `@cvar` 이름(scriptCVarText_ 안)·종류다(CollectScriptCVars — 처음 쓸 때
-    // 모은다).
-    struct ScriptCVar {
-        uint32 offset = 0;
-        uint32 length = 0;
-        LiteralValueType type = LiteralValueType::None;
-    };
-    Array<char> scriptCVarText_;
-    Array<ScriptCVar> scriptCVars_;
+    // 같은 컴파일의 `@cvar` 표(Compilation::scriptCVars_)를 모았는지다(CollectScriptCVars — 처음
+    // 쓸 때나 Run 끝에 모은다).
     bool scriptCVarsCollected_ = false;
     // 모든 case를 다룬 enum switch((모듈 << 32) | 노드)다(끝나는 문장 판정).
     Array<uint64> exhaustiveSwitches_;

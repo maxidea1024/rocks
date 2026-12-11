@@ -82,6 +82,18 @@ public:
     // kind 절의 이름 수다.
     usize Count(LiteralKind kind) const noexcept;
 
+    // kind 절의 index번째 이름이다(byte 순, 0..Count(kind)−1 — 언어 서버 자동완성, ScriptRuntime
+    // 24장 28.8절 h3-D4). 사전이 사는 동안 유효하다. 범위 밖은 Fatal(다른 절의 번호를 섞은 계약
+    // 위반)이다.
+    // 사용 예:
+    //   for (usize at = 0; at < dictionary.Count(LiteralKind::Tag); ++at) {
+    //       StringView tag = dictionary.NameAt(LiteralKind::Tag, at);
+    //   }
+    StringView NameAt(LiteralKind kind, usize index) const noexcept;
+
+    // CVar 절 index번째(NameAt(LiteralKind::CVar, index))의 Sparks 타입이다. 범위 밖은 Fatal이다.
+    LiteralValueType CVarTypeAt(usize index) const noexcept;
+
     // kind 절에 name이 있는지다(byte 같음).
     bool Contains(LiteralKind kind, StringView name) const noexcept;
 

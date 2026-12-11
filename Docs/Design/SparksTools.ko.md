@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 언어 코어의 LC8(도구)을 정한다: CLI `sparks`(`check`·`dump`·`build`·`ids`·`fmt`·`test`), 공식 formatter, `@test` 실행기, 언어 서버 `sparks-lsp`(진단·의미 강조 → 자동완성·hover·정의 이동·빠른 수정·서식). 언어 의미·진단 형식은 SparksLanguage(SL) §8.1·§13이 정본이고, 이 문서는 그것을 어떤 모듈·프로그램·형식으로 실현하는지 정한다. 선행은 표준 입출력 API(SparksEngineIntegration SE-B7)뿐이며 LC8a가 함께 만든다.
 
+- 개정 20(2026-12-12): 리터럴 인자 자동완성·태그 redirect 수정(ScriptRuntime 24장 28.8·28.9절) — 11.6절 자리·trigger `"`, 11.7절 표 Q11, 13절 EI 항목에서 뺌.
 - 개정 19(2026-11-26): LC8 묶음 끝 문서 리뷰 반영 — 1절 완료 표시, 2절 T2·T4·T9–T13을 구현에 맞춤(표준 스트림 서명, 취소·arena 없음, 리터럴 자동완성은 EI), 5절 정리, 10.3절 최종 capabilities, 단일 파일 모드 결정을 12.3.2절로, 미룬 것을 13절에 모음, 참조 정정(SL 8.2·1.3·3.6절). SL 18.1 모듈 표·18.2 LC8 행과 SparksEngineIntegration 2.6절에 도구 쪽 연동 항목 안내를 함께 고쳤다.
 - 개정 18(2026-11-26): LC8g 구현(12.6절 — 소스 넷(`extension`·`serverController`·`serverLocation`·`serverSlots`), 출력 창은 `LogOutputChannel`(languageclient 11 요구), 정리 지우기는 비동기·재시도이고 칸 만들기와 같은 작업 줄, node 교체 확인).
 - 개정 17(2026-11-25): LC8g 설계(12절 — 위치 `Tools/VSCode/sparks`(`Extras/`는 다른 엔진 코드 자리), 의존 고정·`vscode-languageclient`, 서버 찾기(설정 → Rocks 출력 폴더의 가장 최근 것), 서버 교체 구조(빌드 출력은 원본만 — 내용 해시 칸의 복사본을 실행, 다시 빌드하면 새 칸으로 교체), 단일 파일 모드는 넣지 않음, TextMate 문법 범위, 시험: C# manifest 검사 + C++ 키워드 대조, 영어 정책을 `Tools/`로 넓힘).
@@ -229,7 +230,7 @@ LC8은 LC8g의 사람 확인만 남기고 끝났다(2026-11-26 — 묶음 끝 �
 
 ### 10.3 수명
 
-- `initialize` 전의 요청은 ServerNotInitialized(-32002), 알림은 버린다(`exit` 제외). `initialize` 결과: `capabilities` = `positionEncoding: "utf-16"`, `textDocumentSync: { openClose: true, change: 1 }`(전체 내용 — T11), `semanticTokensProvider: { legend, full: true }`, `serverInfo: { name: "sparks-lsp" }`. 두 번째 `initialize`는 InvalidRequest. LC8f가 더한 것까지 최종 capabilities는 위 넷에 `hoverProvider: true`·`definitionProvider: true`·`documentFormattingProvider: true`(11.5절), `completionProvider: { triggerCharacters: [".", "@"] }`(11.6절), `codeActionProvider: { codeActionKinds: ["quickfix"] }`(11.11절)다(lifecycle golden이 전체를 본다).
+- `initialize` 전의 요청은 ServerNotInitialized(-32002), 알림은 버린다(`exit` 제외). `initialize` 결과: `capabilities` = `positionEncoding: "utf-16"`, `textDocumentSync: { openClose: true, change: 1 }`(전체 내용 — T11), `semanticTokensProvider: { legend, full: true }`, `serverInfo: { name: "sparks-lsp" }`. 두 번째 `initialize`는 InvalidRequest. LC8f가 더한 것까지 최종 capabilities는 위 넷에 `hoverProvider: true`·`definitionProvider: true`·`documentFormattingProvider: true`(11.5절), `completionProvider: { triggerCharacters: [".", "@", "\""] }`(11.6절), `codeActionProvider: { codeActionKinds: ["quickfix"] }`(11.11절)다(lifecycle golden이 전체를 본다).
 - 작업 공간 뿌리: `workspaceFolders`(있으면 전부), 없으면 `rootUri`, 둘 다 없으면 작업 공간 없음 — 분석하지 않는다(진단·강조 없음, initialize 때 표준 오류에 한 줄). 편집기는 폴더를 열고 쓰는 것이 기본이고, 단일 파일 모드는 넣지 않는다(결정과 이유는 12.3.2절). `file` URI만 받는다(다른 scheme 폴더는 무시).
 - `shutdown` → null 결과, 그 뒤 요청은 InvalidRequest. `exit` 알림 → shutdown을 받았으면 0, 아니면 1로 끝난다. `exit` 없이 입력이 끝나면 1.
 
@@ -315,7 +316,7 @@ LC8은 LC8g의 사람 확인만 남기고 끝났다(2026-11-26 — 묶음 끝 �
 
 ### 11.6 자동완성(LC8f2)
 
-- `textDocument/completion`(trigger 글자 `.`·`@`) → `CompletionList { isIncomplete, items }`. 열린 문서만(아니면 빈 목록). 커서가 주석·문자열 안이면 빈 목록(리터럴 인자 자동완성은 EI).
+- `textDocument/completion`(trigger 글자 `.`·`@`) → `CompletionList { isIncomplete, items }`. 열린 문서만(아니면 빈 목록). 커서가 주석·문자열 안이면 빈 목록이다. 단 검증 리터럴 `Tag`·`Action`·`CVar`의 이름 문자열 안은 리터럴 사전 후보다(ScriptRuntime 24장 28.8절 h3-D1·D2 — `textEdit`로 문자열 내용을 바꾼다).
 - **구멍 snapshot:** 문서 내용의 커서 자리에 구멍 식별자(`SparksCompletionHole`)를 넣은 내용으로 작업 공간을 한 번 컴파일한다 — 깨진 원문(`x.|`)에서도 받는 쪽 식이 완결되어 타입이 정해진다. 입력 중인 접두(커서 앞 식별자 글자)는 그대로 두고 그 뒤에 넣는다(`x.Vo|` → `x.VoSparksCompletionHole`). 결과의 노드는 구멍 토큰으로 찾는다.
 - **자리(앞 토큰으로 정한다):**
   - 멤버 `식.|`: 구멍을 가진 `Member` 노드의 객체 — 값이면 `ExpressionType`(선택 타입은 그 안의 타입)의 멤버(class·struct·엔진·언어 타입과 기반 체인 — `owner`가 체인의 타입인 field·method·event·언어 멤버·엔진 멤버), 타입 이름이면 정적 멤버(enum case·static 함수·상수), import 별칭이면 그 모듈의 최상위 선언.
@@ -328,7 +329,7 @@ LC8은 LC8g의 사람 확인만 남기고 끝났다(2026-11-26 — 묶음 끝 �
 - **core 숨김:** core 패키지 모듈에서는 full 전용 hook(`Validate`)·attribute(SL 1.3절 full 목록)·키워드와 `Class` prelude 타입, Sparks class·interface를 기반 목록 후보에서 뺀다(S1113과 같은 규칙).
 - **Unity 별칭:** `Update`→`Tick`, `FixedUpdate`→`FixedTick`, `LateUpdate`→`LateTick`, `OnEnable`→`Enable`(그리고 Unity에 같은 이름이 있는 hook — `OnDisable`·`OnDestroy`·`OnTriggerEnter`·`OnTriggerExit`·`OnCollisionEnter`·`OnCollisionExit`·`OnValidate`), `GetComponent`→`Find`(엔진 함수 후보만) — Rocks 이름이 후보일 때 같은 항목을 하나 더 낸다(label은 Rocks 이름, `filterText`는 Unity 이름, detail `Unity: Update`). 표는 컴파일러 공개 목록(`UnityAliases`)이며 수명 클래스 멤버 이름 진단(`HookForMemberName`)도 같은 표를 쓴다.
 - **항목:** `label`, `kind`(LSP CompletionItemKind — class 7·struct 22·enum 13·enumMember 20·interface 8·function 3·method 2·field 5·property 10·event 23·variable 6·constant 21·module 9·keyword 14·typeParameter 25), `detail`(hover의 선언 모양 한 줄), `sortText`(가까움 순위 숫자 + 이름: 지역·매개변수 0, 멤버 1, 모듈 2, import 3, prelude·문맥 4, 엔진 타입 5, 키워드 6). 접두(ASCII 대소문자 무시 — Unity 별칭 항목은 Unity 이름으로)로 서버가 거르고, label·kind·filterText가 같은 것은 순위와 무관하게 하나만(가까운 순위, 같으면 기반 체인에서 가까운 것), 상한 `MaxLspCompletionItems`(1,000 — 넘으면 `isIncomplete: true`).
-- capabilities `completionProvider: { triggerCharacters: [".", "@"] }`.
+- capabilities `completionProvider: { triggerCharacters: [".", "@", "\""] }`(`"`는 리터럴 인자 — 개정 20).
 - **detail(심볼이 아닌 항목):** hook `on Tick(dt: float)`, attribute `@edit`, 키워드 `keyword`, import segment `import Tools.Kit`, `Changed`는 `event Changed`, Unity 별칭 `Unity: Update`. kind는 hook 3(function)·attribute 14(keyword)·segment 9(module).
 
 ### 11.7 빠른 수정(LC8f3 — 개정 15)
@@ -349,6 +350,7 @@ LC8은 LC8g의 사람 확인만 남기고 끝났다(2026-11-26 — 묶음 끝 �
 | Q8 S0713 버린 결과 | `Discard the result with '_ ='` | 식 앞에 `_ = ` |
 | Q9 S0601 `async` 밖의 `await`·최상위 `async fn` | `Declare the function 'async'` · `Remove 'async'` | class·struct 함수(`override`·`open`·`@rpc`·interface 구현은 `async`가 시그니처를 바꿔 다른 오류라 뺀다)와 최상위 `@test` 함수면 `fn` 앞에 `async `(`open`·`override` 뒤 — SL 3.6절). 대기가 없는 최상위 함수의 `async`는 그 토큰과 뒤 공백을 지운다(대기가 있으면 수정 없음) |
 | Q10 S0803·S0620 모르는 hook·attribute | `Change to '<이름>'` | 컴파일러가 수정 예에 쓰는 같은 제안(`SimilarHook`·`SimilarAttribute` — 편집 거리 2 이하, 같으면 표 순서)이 있으면 이름 토큰을 바꾼다. hook은 인자가 없는 handler만(인자 모양이 hook마다 다르다 — 인자 없음은 모든 hook에 맞다), 그 hook이 이미 있는 class(S0806)와 자기 class 체인의 Sparks 이벤트를 hook으로 쓴 경우(컴파일러도 제안하지 않는다)는 수정이 없다 |
+| Q11 태그 redirect의 옛 이름(진단 없음 — 개정 20) | `Change to '<새 이름>'` | 요청 범위와 겹치는 `Tag` 인자 중 컴파일이 redirect로 받은 것의 문자열 내용을 새 이름으로(ScriptRuntime 24장 28.8절 h3-D3 — `diagnostics` 없음, 진단 기반 수정 뒤) |
 
 - **제안 이름 공용:** hook·attribute 이름 제안을 컴파일러 공개 목록(`LanguageCatalog.h`)의 `SimilarHook`·`SimilarAttribute`로 내보내고 검사기(S0803·S0620의 수정 예)도 그것을 부른다(사본 없음 — T13).
 - **미룬 것(이유):** handler 골격(`@save`·`@net` 필드의 Changed 골격)은 진단이 없는 소스 동작(`source` kind)이라 진단 기반 빠른 수정과 따로 — VS Code 확장(LC8g) 뒤 필요할 때. `Soft` → `try await X.Load()`는 S0401의 기대 타입을 도구가 알아야 한다(진단에 구조화된 수정을 싣는 컴파일러 변경이 먼저 — 후속). `@formerly`는 옛 이름을 알아야 한다(ID manifest의 은퇴 이름 — `sparks ids`와 함께 후속). 이름 충돌 시 이름 변경은 rename(L3)과 함께.
@@ -461,7 +463,7 @@ LC8은 LC8g의 사람 확인만 남기고 끝났다(2026-11-26 — 묶음 끝 �
 
 각 항목의 이유·한계는 괄호의 절이 정본이다. 엔진 쪽 항목이 필요한 것은 SparksEngineIntegration 2.6절 안내 문단에서 이 절을 가리킨다.
 
-- **엔진 연동(EI) 때:** 작업 공간 설정 파일 `SparksWorkspace.json5`(T3 — 엔진이 schema 위치를 안다), headless World fixture host와 `TestOptions`의 host 선택(9.2절), `@test` 문맥 규칙의 SL 개정(9.7절 — headless에서 `World` 사용), EI host의 enum 표기(9.7절), 리터럴 인자 자동완성(11.1절 — 태그·에셋 사전, SE-A5·SE-G2), 엔진 schema의 `doc` 칸과 hover 표시(11.3·11.9절 — schema 생성 EI1).
+- **엔진 연동(EI) 때:** 작업 공간 설정 파일 `SparksWorkspace.json5`(T3 — 엔진이 schema 위치를 안다), headless World fixture host와 `TestOptions`의 host 선택(9.2절), `@test` 문맥 규칙의 SL 개정(9.7절 — headless에서 `World` 사용), EI host의 enum 표기(9.7절), 에셋 경로 리터럴 자동완성(11.1절 — 에셋 사전, SE-A5·SE-G2 — 태그·액션·CVar는 개정 20), 엔진 schema의 `doc` 칸과 hover 표시(11.3·11.9절 — schema 생성 EI1).
 - **측정 뒤:** 증분 문서 동기화·증분 분석·디스크 결과 보관·문서 버전별 arena(T11, 10.4·11.10절), 덮기 경로 key 색인(10.9절), 서식의 자동 줄바꿈(3절·T9 — 사용자 의견도). SL §13의 응답 목표(진단 p95 300 ms·자동완성 100 ms)를 재는 측정은 증분 분석을 착수할 때 그 단계의 첫 일로 정한다(LC7c3처럼).
 - **요구 시·후속:** 명령 인자 분해를 AppInfoCommandLine 바인더로 옮기기(T5 — SE-B4), Commandlet의 표준 출력을 SE-B7 API로 옮기기(T2 — 그 프로그램의 일), 보간 `${ }` 안 서식(8.1절), `sparks test --verbose`의 Log 출력(9.7절), 편집기 명령의 최상위 진입(9.4절), manifest 잠금의 배타 열기 모드(7.4절 — PlatformBase), stage 지시 corpus 사례의 CLI 비교(6절), hook·attribute·`this`의 hover(11.9절), 빠른 수정의 handler 골격·`Soft` 로드·`@formerly`·rename(L3)(11.7절), 편집의 `documentChanges`(문서 버전 — 11.11절), 단일 파일 모드(12.3.2절), 확장의 자동 시험 하니스(12.5절).
 - **SL §13에 있고 LC8이 하지 않은 것:** hover의 단위·하드 의존 크기·bundle·이벤트 발행 측 표시, 디버거(DAP — SE-B10, EI7), SL 13.1절의 test 패키지 배치(지금은 일반 패키지의 `@test` — EI의 World fixture와 함께 정한다).
