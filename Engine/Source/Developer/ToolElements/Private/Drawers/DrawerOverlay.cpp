@@ -115,6 +115,15 @@ void DrawerOverlay::SnapClosed() noexcept {
     ApplyProgress(0.0f);
 }
 
+void DrawerOverlay::FinishAnimation() noexcept {
+    if (!timer_) {
+        return;
+    }
+
+    ApplyProgress(dismissing_ ? 0.0f : 1.0f);
+    Arrive();
+}
+
 bool DrawerOverlay::IsAnimating() const noexcept {
     return static_cast<bool>(timer_);
 }

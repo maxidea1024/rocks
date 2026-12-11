@@ -608,4 +608,98 @@ TEST(ShellExtensions_AssetDetailsFactory) {
     extensions.SetAssetDetailsListener(nullptr);
 }
 
+// 서랍 연결이다(Docs/Design/RocksStrata 20.10절 STD163): drawer.id가 있는 확장은 Attach가 서랍
+// 자리에 달고(패널 id와 정보 그대로), 토큰을 놓으면 패널보다 먼저 떼고, Detach도 뗀다. 서랍 자리가
+// 거절하면 패널은 남는다. 단추 글자 없는 서랍은 등록 InvalidArgument다.
+TEST(ShellExtensions_DrawersFollowExtensions) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+
+    struct RecordingDrawers final : editor::PanelDrawerHost {
+        Result<void> AddPanelDrawer(StringView panel,
+                                    editor::PanelDrawer& drawer) noexcept override {
+            ++added;
+            lastPanel = panel;
+            lastDrawer = drawer.id;
+            lastOrder = drawer.order;
+            return refuse ? Result<void>::Failure(ErrorCode::AlreadyExists)
+                          : Result<void>::Success();
+        }
+
+        void RemovePanelDrawer(StringView drawer) noexcept override {
+            ++removed;
+            lastRemoved = drawer;
+        }
+
+        uint32 added = 0;
+        uint32 removed = 0;
+        bool refuse = false;
+        StringView lastPanel{};
+        StringView lastDrawer{};
+        StringView lastRemoved{};
+        int32 lastOrder = 0;
+    };
+
+    RecordingDrawers drawers;
+    Counters browser;
+    Counters lone;
+    ShellExtensions extensions(allocator);
+
+    PanelExtension noText = MakeExtension(LoneId, {}, lone);
+    noText.drawer.id = "LoneDrawer";
+    CHECK(extensions.RegisterPanel(Move(noText)).Error() == ErrorCode::InvalidArgument);
+
+    PanelExtension withDrawer = MakeExtension(BrowserId, LogId, browser);
+    withDrawer.openOnRegister = false;
+    withDrawer.drawer.id = "BrowserDrawer";
+    withDrawer.drawer.buttonText = Text::FromValue("Browser");
+    withDrawer.drawer.order = editor::PanelDrawerOrderContent;
+    auto token = extensions.RegisterPanel(Move(withDrawer));
+    REQUIRE(token);
+    CHECK(drawers.added == 0);
+
+    extensions.Attach(panels, &drawers);
+    CHECK(drawers.added == 1 && drawers.lastPanel == BrowserId &&
+          drawers.lastDrawer == "BrowserDrawer" &&
+          drawers.lastOrder == editor::PanelDrawerOrderContent);
+    CHECK(panels.IsRegistered(BrowserId) && browser.made == 0);
+
+    // 토큰을 놓으면 서랍을 떼고 패널을 뺀다.
+    token.Value().Reset();
+    CHECK(drawers.removed == 1 && drawers.lastRemoved == "BrowserDrawer");
+    CHECK(!panels.IsRegistered(BrowserId));
+
+    // 서랍 없는 확장은 서랍 자리를 부르지 않는다. 거절된 서랍은 패널만 남고 떼지 않는다.
+    auto plain = extensions.RegisterPanel(MakeExtension(LoneId, {}, lone));
+    REQUIRE(plain);
+    CHECK(drawers.added == 1);
+    drawers.refuse = true;
+    PanelExtension refused = MakeExtension(BrowserId, LogId, browser);
+    refused.openOnRegister = false;
+    refused.drawer.id = "BrowserDrawer";
+    refused.drawer.buttonText = Text::FromValue("Browser");
+    auto refusedToken = extensions.RegisterPanel(Move(refused));
+    REQUIRE(refusedToken);
+    CHECK(drawers.added == 2 && panels.IsRegistered(BrowserId));
+    refusedToken.Value().Reset();
+    CHECK(drawers.removed == 1);
+
+    // 실행 중 등록한 서랍은 Detach가 뗀다.
+    drawers.refuse = false;
+    PanelExtension late = MakeExtension(BrowserId, LogId, browser);
+    late.openOnRegister = false;
+    late.drawer.id = "BrowserDrawer";
+    late.drawer.buttonText = Text::FromValue("Browser");
+    auto lateToken = extensions.RegisterPanel(Move(late));
+    REQUIRE(lateToken);
+    CHECK(drawers.added == 3);
+    extensions.Detach();
+    CHECK(drawers.removed == 2);
+    lateToken.Value().Reset();
+    plain.Value().Reset();
+    CHECK(drawers.removed == 2);
+}
+
 } // namespace shell_extensions_tests_file

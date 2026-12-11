@@ -49,8 +49,8 @@ public:
     // InvalidArgument).
     Result<void> Attach(const SharedPtr<Overlay>& host, int32 layer) noexcept;
 
-    // 서랍과 그 단추를 등록 순서대로 더한다. 오류: 빈 id·빈 단추 글·내용 함수 없음
-    // InvalidArgument, 같은 id AlreadyExists, 단추 만들기·할당 오류.
+    // 서랍과 그 단추를 더한다(단추는 DrawerDesc::order 순, 같으면 등록 순서). 오류: 빈 id·빈 단추
+    // 글·내용 함수 없음 InvalidArgument, 같은 id AlreadyExists, 단추 만들기·할당 오류.
     Result<void> Register(DrawerDesc&& desc) noexcept;
     // 서랍을 뺀다(열려 있으면 바로 닫고 내용·단추를 놓는다). 모르는 id는 NotFound다.
     Result<void> Unregister(StringView id) noexcept;
@@ -64,6 +64,9 @@ public:
     bool Dismiss() noexcept;
     // 모든 서랍 몸체를 애니메이션 없이 닫고 뗀다(UE CloseDrawerImmediately).
     void CloseImmediately() noexcept;
+    // 모든 서랍의 열기·닫기 애니메이션을 끝값으로 바로 끝낸다(닫힌 몸체는 층에서 떨어진다 —
+    // DrawerOverlay::FinishAnimation).
+    void FinishAnimations() noexcept;
     // 바로 닫고 만든 내용·몸체를 모두 놓는다(셸 끝 — 내용 코드의 모듈을 내리기 전). 다음 Open이
     // 내용을 다시 만든다.
     void ReleaseContents() noexcept;
@@ -83,12 +86,19 @@ public:
     Result<void> SetFraction(StringView id, float fraction) noexcept;
 
     // 높이를 끌어 바꾼 뒤 부른다(id·비율).
+    // 줄과 몸체의 모양이다(셸 서랍 머리 단추가 같은 단추 모양을 쓴다).
+    const DrawerStyle& Style() const noexcept {
+        return style_;
+    }
+
     void SetOnHeightChanged(Delegate<void(StringView, float)>&& callback) noexcept;
 
 private:
     struct Entry;
 
     Entry* Find(StringView id) const noexcept;
+    // 단추 슬롯을 entries_ 순서로 다시 놓는다(첫 단추 앞 간격 0).
+    void ArrangeButtons() noexcept;
     Result<SharedPtr<Button>> MakeButton(const DrawerDesc& desc) noexcept;
     // 처음 열 때 내용·몸체를 만든다.
     Result<void> EnsureOverlay(Entry& entry) noexcept;

@@ -55,6 +55,9 @@ public:
     // 애니메이션 없이 닫힘 자리로 간다(SetOnDismissed를 부르지 않는다 — 떼는 쪽이 부른다, UE
     // CloseDrawerImmediately).
     void SnapClosed() noexcept;
+    // 진행 중인 애니메이션을 끝값으로 바로 끝낸다(닫는 중이면 SetOnDismissed를 부른다 — self-test가
+    // 시간을 기다리지 않고 끝 모습을 본다). 애니메이션 중이 아니면 아무것도 하지 않는다.
+    void FinishAnimation() noexcept;
     bool IsAnimating() const noexcept;
     // Dismiss를 받아 닫히는 중이거나 닫혔는지다.
     bool IsDismissing() const noexcept;

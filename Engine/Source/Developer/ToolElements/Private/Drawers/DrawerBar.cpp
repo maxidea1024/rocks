@@ -87,18 +87,22 @@ Result<void> DrawerBar::Register(DrawerDesc&& desc) noexcept {
     made.button = button.Value();
     made.desc = Move(desc);
     made.desc.id = made.id.View();
-    if (auto added = TryAddSlot(
-            made.button, StackSlot{.before = entries_.IsEmpty() ? 0.0f : style_.buttonSpacing,
-                                   .alignment = StackAlignment::Center});
+    usize at = entries_.Size();
+    while (at > 0 && entries_[at - 1]->desc.order > made.desc.order) {
+        --at;
+    }
+
+    if (auto added = TryAddSlot(made.button, StackSlot{.alignment = StackAlignment::Center});
         !added) {
         return added;
     }
 
-    if (auto stored = entries_.TryPushBack(Move(entry.Value())); !stored) {
+    if (auto stored = entries_.TryInsert(Move(entry.Value()), at); !stored) {
         RemoveSlot(*made.button);
         return stored;
     }
 
+    ArrangeButtons();
     return Result<void>::Success();
 }
 
@@ -116,7 +120,9 @@ Result<void> DrawerBar::Unregister(StringView id) noexcept {
 
         Detach(entry);
         RemoveSlot(*entry.button);
-        return entries_.TryRemoveAt(i);
+        auto removed = entries_.TryRemoveAt(i);
+        ArrangeButtons();
+        return removed;
     }
 
     return Result<void>::Failure(ErrorCode::NotFound);
@@ -384,6 +390,31 @@ Result<void> DrawerBar::EnsureOverlay(Entry& entry) noexcept {
         }));
     entry.overlay = overlay.Value();
     return Result<void>::Success();
+}
+
+void DrawerBar::FinishAnimations() noexcept {
+    // 닫기 끝 알림이 몸체를 층에서 뗀다(항목 목록은 바뀌지 않는다).
+    for (const UniquePtr<Entry>& entry : entries_) {
+        if (entry->overlay) {
+            entry->overlay->FinishAnimation();
+        }
+    }
+}
+
+void DrawerBar::ArrangeButtons() noexcept {
+    // 슬롯을 모두 떼고 순서대로 다시 단다(뗀 만큼이라 할당하지 않는다).
+    for (const UniquePtr<Entry>& entry : entries_) {
+        RemoveSlot(*entry->button);
+    }
+
+    for (usize i = 0; i < entries_.Size(); ++i) {
+        const StackSlot slot{.before = i == 0 ? 0.0f : style_.buttonSpacing,
+                             .alignment = StackAlignment::Center};
+        if (auto added = TryAddSlot(entries_[i]->button, slot); !added) {
+            Log::Error(LogToolElements, "Drawer '{Drawer}' button could not be placed ({Error})",
+                       entries_[i]->id.View(), ErrorCodeName(added.Error()));
+        }
+    }
 }
 
 void DrawerBar::FocusOpened(Entry& entry) noexcept {

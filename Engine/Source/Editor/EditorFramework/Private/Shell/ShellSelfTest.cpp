@@ -9,6 +9,7 @@
 #include "../Projects/RecentProjects.h"
 #include "ShellAssetWindows.h"
 #include "ShellCommandSets.h"
+#include "ShellDrawers.h"
 #include "KeyboardShortcutsView.h"
 #include "ShellExit.h"
 #include "ShellFileNotices.h"
@@ -31,6 +32,8 @@
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/AtomicFileWrite.h>
+#include <Core/Math/MathUtility.h>
+#include <Core/ScopeExit.h>
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
 #include <AssetDatabase/EditorPackageSet.h>
@@ -43,6 +46,8 @@
 #include <Progress/ProgressHub.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
 #include <ToolElements/Dialogs/CustomDialog.h>
+#include <ToolElements/Drawers/DrawerBar.h>
+#include <ToolElements/Drawers/DrawerOverlay.h>
 #include <ToolElements/Menus/MenuBar.h>
 #include <UiFramework/Controls/Button.h>
 #include <UiFramework/Layout/SizeBox.h>
@@ -91,6 +96,8 @@ constexpr StringView ProjectRebuildWindowFileName = "ProjectRebuildWindow.ppm";
 constexpr StringView ProjectsWindowFileName = "ProjectsWindow.ppm";
 constexpr StringView AutosaveRestoreFileName = "AutosaveRestore.ppm";
 constexpr StringView AssetPropertiesFileName = "AssetProperties.ppm";
+constexpr StringView ContentDrawerFileName = "ContentDrawer.ppm";
+constexpr StringView OutputLogDrawerFileName = "OutputLogDrawer.ppm";
 // 일반 에셋 창 검사가 여는 엔진 머티리얼이다(여는 함수 없는 종류 — 33.10절 6).
 constexpr StringView AssetWindowSelfTestPath = "/Engine/Materials/M_DefaultSurface";
 constexpr StringView AssetWindowSelfTestName = "M_DefaultSurface";
@@ -215,18 +222,21 @@ bool WriteCapture(Allocator& allocator, const ShellImage& image, StringView file
     return true;
 }
 
-// 구조 검사다(16.6절): 메뉴 막대, 기본 패널 둘이 열리고 탭 머리가 있음, 독 영역이 상태 표시줄 위에
-// 있고 둘 다 크기가 있다, 상태 표시줄 바탕이 스타일에서 왔다. 픽셀 검사를 해도 되면 참이다.
+// 구조 검사다(16.6절·20.10절 STD163): 메뉴 막대, 기본 배치는 레벨 뷰포트 자리만 열고 탭 머리가
+// 있음(Output Log는 서랍으로 연다 — 닫혀 있다), 상태 표시줄 서랍 단추가 있음, 독 영역이 상태 표시줄
+// 위에 있고 둘 다 크기가 있다, 상태 표시줄 바탕이 스타일에서 왔다. 픽셀 검사를 해도 되면 참이다.
 bool CheckStructure(const ShellContent& content, const ui::MenuBar* menu,
                     const auto& expect) noexcept {
-    const bool headers = content.area->TabHeader(LogPanelId) != nullptr &&
-                         content.area->TabHeader(ViewportPanelId) != nullptr;
+    const bool headers = content.area->TabHeader(ViewportPanelId) != nullptr;
     expect(menu != nullptr, "the main menu bar is built");
     expect(content.statusBar->GetStyleBrush().HasValue(),
            "the status bar background comes from StrataStyle");
-    expect(content.area->IsOpen(LogPanelId) && content.area->IsOpen(ViewportPanelId),
-           "the default panels are open");
+    expect(content.area->IsOpen(ViewportPanelId) && !content.area->IsOpen(LogPanelId),
+           "the default layout opens the viewport and keeps the Output Log in its drawer");
     expect(headers, "the default panels have tab headers");
+    expect(content.drawers->FindButton(OutputLogDrawerId) != nullptr &&
+               content.drawers->IsWithin(*content.statusBar),
+           "the status bar has the drawer buttons");
     auto area = content.area->GetGeometry().WindowBounds();
     auto status = content.statusBar->GetGeometry().WindowBounds();
     const bool areaSized =
@@ -256,46 +266,53 @@ void CheckPixels(const ShellImageView& image, Color background, const ShellConte
     expect(IsPaintedOver(image, statusRect, background), "the status bar is painted");
     expect(HasMarksOnOwnBackground(image, menuRect), "the menu names are drawn");
     expect(HasMarksOnOwnBackground(image, statusRect), "the status bar text is drawn");
-    expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(LogPanelId))),
-           "the Output Log tab header is drawn");
+    const ui::Button* logButton = content.drawers->FindButton(OutputLogDrawerId);
+    expect(logButton != nullptr && HasMarksOnOwnBackground(image, rectOf(*logButton)),
+           "the Output Log drawer button is drawn");
     expect(HasMarksOnOwnBackground(image, rectOf(*content.area->TabHeader(ViewportPanelId))),
            "the Viewport tab header is drawn");
 }
 
-// 배치 왕복 검사다(Docs/Design/RocksStrata 20.5절 — 메모리 안): 레벨 뷰포트 자리를 닫은 배치를 떠
-// 두고 Reset Layout이 둘 다 열고, 그 배치를 적용하면 뷰포트 자리가 닫히고, 다시 Reset하면 둘 다
-// 열린다. 패널 열림(Window 메뉴 체크 표시의 원천)이 독 영역을 따른다. 끝나면 기본 배치로 돌아간다.
-void CheckLayoutRoundTrip(Allocator& allocator, const ShellContent& content,
-                          const PanelRegistry& panels, ShellLayout& layout,
-                          const auto& expect) noexcept {
+// 배치 왕복 검사다(Docs/Design/RocksStrata 20.5절 — 메모리 안): 레벨 뷰포트 자리를 닫고 Output
+// Log 탭을 연 배치를 떠 두고 Reset Layout이 기본 배치(뷰포트 열림·Output Log 닫힘)로 돌리고, 그
+// 배치를 적용하면 다시 그 상태가 되고, 다시 Reset하면 기본 배치다. 패널 열림(Window 메뉴 체크
+// 표시의 원천)이 독 영역을 따른다. 끝나면 기본 배치로 돌아간다.
+void CheckLayoutRoundTrip(Allocator& allocator, const ShellContent& content, PanelRegistry& panels,
+                          ShellLayout& layout, const auto& expect) noexcept {
     ui::DockManager& area = *content.area;
-    const auto bothOpen = [&]() noexcept {
-        return panels.IsOpen(LogPanelId) && panels.IsOpen(ViewportPanelId);
+    const auto isDefault = [&]() noexcept {
+        return !panels.IsOpen(LogPanelId) && panels.IsOpen(ViewportPanelId);
+    };
+    const auto isChanged = [&]() noexcept {
+        return panels.IsOpen(LogPanelId) && !panels.IsOpen(ViewportPanelId);
     };
     expect(layout.HasDefault() && !layout.IsPersistent(),
            "the default layout is captured and no user layout file is used");
     Array<uint8> saved(allocator);
-    const bool closed = area.CloseTab(ViewportPanelId).IsOk();
-    expect(closed && panels.IsOpen(LogPanelId) && !panels.IsOpen(ViewportPanelId),
-           "the panel check state follows a closed panel");
+    const bool changed = area.CloseTab(ViewportPanelId).IsOk() && panels.Open(LogPanelId).IsOk();
+    expect(changed && isChanged(), "the panel check state follows opened and closed panels");
     expect(area.SaveLayout(ShellLayoutVersion, saved).IsOk(), "the layout is serialized");
-    expect(layout.Reset().IsOk() && bothOpen(), "Reset Layout reopens the default panels");
-    expect(area.RestoreLayout(ShellLayoutVersion, saved.View()).IsOk() &&
-               panels.IsOpen(LogPanelId) && !panels.IsOpen(ViewportPanelId),
-           "a saved layout restores the closed panel state");
-    expect(layout.Reset().IsOk() && bothOpen(), "Reset Layout returns to the default layout");
+    expect(layout.Reset().IsOk() && isDefault(), "Reset Layout returns to the default panels");
+    expect(area.RestoreLayout(ShellLayoutVersion, saved.View()).IsOk() && isChanged(),
+           "a saved layout restores the panel state");
+    expect(layout.Reset().IsOk() && isDefault(), "Reset Layout returns to the default layout");
 }
 
 // Output Log 검사다(21.4절): 호스트가 고리를 줬고, Output Log 패널을 앞으로 하면 그 내용이
 // OutputLog이며, 표지 Info 로그를 남기고 Flush·Refresh하면 그 줄이 Info로 보인다(시간 기다림 없음).
-void CheckOutputLog(const ShellContent& content, const ShellOutputLog& outputLog, LogSystem* logs,
-                    const auto& expect) noexcept {
+void CheckOutputLog(const ShellContent& content, PanelRegistry& panels,
+                    const ShellOutputLog& outputLog, LogSystem* logs, const auto& expect) noexcept {
     expect(outputLog.sink && logs != nullptr, "the host gave the Output Log ring");
     if (!outputLog.sink || logs == nullptr) {
         return;
     }
 
-    expect(content.area->ActivateTab(LogPanelId).IsOk(), "the Output Log panel comes to front");
+    // 기본 배치에서는 닫혀 있다(서랍으로 연다 — 20.10절 STD163). 검사가 끝나면 다시 닫는다.
+    expect(panels.Open(LogPanelId).IsOk() && content.area->ActivateTab(LogPanelId).IsOk(),
+           "the Output Log panel opens and comes to front");
+    ROCKS_ON_SCOPE_EXIT {
+        (void)content.area->CloseTab(LogPanelId);
+    };
     const SharedPtr<ui::OutputLog> view = outputLog.view.Lock();
     expect(view.Get() != nullptr, "the Output Log panel content is the OutputLog part");
     if (!view) {
@@ -736,7 +753,7 @@ void CheckNotifications(Allocator& allocator, const ShellContent& content, Panel
     expect(linked, "a shell notification gets the Show Log link");
     expect(item.IsOk() && content.notifications->Count() == before + 1,
            "a shell notification is added to the main window list");
-    const bool closed = content.area->CloseTab(LogPanelId).IsOk() && !panels.IsOpen(LogPanelId);
+    const bool closed = !panels.IsOpen(LogPanelId);
     expect(closed && notifications.ShowLog() && panels.IsOpen(LogPanelId),
            "Show Log opens the closed Output Log panel");
     if (item) {
@@ -744,6 +761,117 @@ void CheckNotifications(Allocator& allocator, const ShellContent& content, Panel
     }
 
     expect(layout.Reset().IsOk(), "Reset Layout returns to the default layout after Show Log");
+}
+
+// 상태 표시줄 서랍 검사다(20.10절 STD163): 단추가 Content Drawer·Output Log 순이다. Ctrl+Space가
+// Content Drawer를 열고(끝 높이는 독 영역 칸 × 처음 비율, 서랍 전용 Asset Browser 내용, 그 안에
+// 초점) 캡처 ContentDrawer.ppm을 쓴다. 독 영역 누름이 닫는다. Alt+~가 Output Log 서랍을 열고 캡처
+// OutputLogDrawer.ppm을 쓴 뒤 Dock in Layout이 Output Log 탭을 열고 서랍을 닫는다. 끝나면 기본
+// 배치로 돌아간다. 애니메이션은 FinishAnimations로 끝낸다(시간을 기다리지 않는다).
+void CheckDrawers(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                  const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
+                  ShellDrawers& drawers, const auto& expect) noexcept {
+    ui::DrawerBar& bar = *content.drawers;
+    const StringView assets = drawers.AssetsDrawer();
+    expect(!assets.IsEmpty(), "the Asset Browser adds the Content Drawer");
+    expect(bar.DrawerCount() == 2 && !assets.IsEmpty() &&
+               bar.ChildAt(0) == bar.FindButton(assets) &&
+               bar.ChildAt(1) == bar.FindButton(OutputLogDrawerId),
+           "the status bar has the Content Drawer and Output Log buttons in order");
+    if (assets.IsEmpty()) {
+        return;
+    }
+
+    ui::Application& app = primary.App();
+    const auto press = [&app](input::Key modifier, input::Key key) noexcept {
+        const bool held = static_cast<bool>(app.RouteKey(0, input::InputEvent::KeyDown(modifier)));
+        auto handled = app.RouteKey(0, input::InputEvent::KeyDown(key));
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(key));
+        (void)app.RouteKey(0, input::InputEvent::KeyUp(modifier));
+        return held && handled && handled.Value();
+    };
+    const auto click = [&app](Vec2 point) noexcept {
+        auto down = app.RoutePointer({.type = ui::PointerEventType::Down, .position = point});
+        auto up = app.RoutePointer({.type = ui::PointerEventType::Up, .position = point});
+        return static_cast<bool>(down) && static_cast<bool>(up);
+    };
+    const auto settle = [&]() noexcept {
+        if (!DrawShellFrames(windows)) {
+            return false;
+        }
+
+        bar.FinishAnimations();
+        return DrawShellFrames(windows);
+    };
+    const auto boundsOf = [](const ui::Element& element) noexcept {
+        auto bounds = element.GetGeometry().WindowBounds();
+        return bounds ? bounds.Value() : Box2<float>{};
+    };
+
+    // Content Drawer: 열기·끝 높이·내용·초점·캡처.
+    expect(press(input::Key::LeftControl, input::Key::Space) && bar.IsOpen(assets),
+           "Ctrl+Space opens the Content Drawer");
+    const bool settled = settle();
+    ui::DrawerOverlay* overlay = bar.FindOverlay(assets);
+    const SharedPtr<ui::Element> browser = drawers.PanelContent(assets);
+    const ui::DrawerStyle& style = bar.Style();
+    const float layerHeight = overlay != nullptr ? boundsOf(*overlay).Size().y : 0.0f;
+    const float expected = math::Clamp(layerHeight * style.initialFraction, style.minHeight,
+                                       layerHeight * style.maxFraction);
+    expect(settled && overlay != nullptr && overlay->Openness() == 1.0f &&
+               math::Abs(overlay->CurrentHeight() - expected) <= LayoutTolerance,
+           "the Content Drawer opens to the initial fraction of the dock area");
+    const Box2<float> statusRect = boundsOf(*content.statusBar);
+    const Box2<float> bodyRect = overlay != nullptr && overlay->Body() != nullptr
+                                     ? boundsOf(*overlay->Body())
+                                     : Box2<float>{};
+    expect(overlay != nullptr && bodyRect.max.y <= statusRect.min.y + LayoutTolerance &&
+               bodyRect.max.y >= statusRect.min.y - style.topInset - LayoutTolerance,
+           "the Content Drawer sits on the status bar");
+    expect(browser.Get() != nullptr && browser->IsWithin(*overlay),
+           "the Content Drawer holds its own Asset Browser");
+    const SharedPtr<ui::Element> focused = app.GetFocus(0);
+    expect(focused && browser && focused->IsWithin(*browser),
+           "the Content Drawer gives focus to the Asset Browser");
+    ShellImage image(allocator);
+    if (Capture(windows, primary, image)) {
+        const PixelRect rect = ToPixelRect(bodyRect, image.width, image.height);
+        expect(HasMarksOnOwnBackground(image.View(), rect), "the Content Drawer body is drawn");
+        expect(WriteCapture(allocator, image, ContentDrawerFileName),
+               "the Content Drawer capture is written");
+    } else {
+        expect(false, "the main window is captured with the Content Drawer");
+    }
+
+    // 독 영역(서랍 위쪽) 누름이 닫는다.
+    const Box2<float> areaRect = boundsOf(*content.area);
+    const Vec2 above{(areaRect.min.x + areaRect.max.x) * 0.5f,
+                     areaRect.min.y + (areaRect.max.y - areaRect.min.y) * 0.25f};
+    expect(click(above) && !bar.IsOpen(assets) && settle() && overlay != nullptr &&
+               overlay->Parent() == nullptr,
+           "a press outside the Content Drawer closes it");
+
+    // Output Log 서랍: 열기·캡처·Dock in Layout.
+    expect(press(input::Key::LeftAlt, input::Key::Grave) && bar.IsOpen(OutputLogDrawerId),
+           "Alt+~ opens the Output Log drawer");
+    const bool logSettled = settle();
+    ui::DrawerOverlay* logOverlay = bar.FindOverlay(OutputLogDrawerId);
+    const SharedPtr<ui::Element> dock = drawers.DockButton(OutputLogDrawerId);
+    expect(logSettled && logOverlay != nullptr && logOverlay->Openness() == 1.0f && dock &&
+               drawers.PanelContent(OutputLogDrawerId),
+           "the Output Log drawer opens with its Dock in Layout button");
+    if (Capture(windows, primary, image)) {
+        expect(WriteCapture(allocator, image, OutputLogDrawerFileName),
+               "the Output Log drawer capture is written");
+    } else {
+        expect(false, "the main window is captured with the Output Log drawer");
+    }
+
+    const bool docked = dock && click(boundsOf(*dock).Center());
+    expect(docked && panels.IsOpen(LogPanelId) && !bar.IsOpen(OutputLogDrawerId) && settle(),
+           "Dock in Layout opens the Output Log tab and closes the drawer");
+    expect(layout.Reset().IsOk() && !panels.IsOpen(LogPanelId),
+           "Reset Layout returns to the default layout after the drawers");
 }
 
 // 사용자 파일 저장 실패 알림 검사다(27장 27.6절 ST5e2). 단축키 파일 실패 두 번은 알림 하나, 성공
@@ -1466,7 +1594,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        config::ConfigContext* settings, const ShellAutosave* autosave,
                        StringView selfTestType, bool scratchProject,
                        const SharedPtr<ui::TextShaper>& shaper, AssetKindRegistry& kinds,
-                       ShellAssetWindows* assetWindows) noexcept {
+                       ShellAssetWindows* assetWindows, ShellDrawers& drawers) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -1492,7 +1620,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     const Color background = primary.App().Theme().Get(ui::ThemeSlot::Background).ToSRGB();
     CheckPixels(image.View(), background, content, *menu, expect);
     CheckLayoutRoundTrip(allocator, content, panels, layout, expect);
-    CheckOutputLog(content, outputLog, logs, expect);
+    CheckOutputLog(content, panels, outputLog, logs, expect);
+    CheckDrawers(allocator, windows, primary, content, panels, layout, drawers, expect);
     CheckAssets(allocator, windows, primary, content, panels, extensions, assets, scratchProject,
                 selfTestType, expect);
     CheckMenuRegistry(windows, menuBar, menus, allocator, expect);

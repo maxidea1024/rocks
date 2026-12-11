@@ -59,6 +59,10 @@ Result<ShellExtensionToken> ShellExtensions::RegisterPanel(PanelExtension&& exte
         return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
     }
 
+    if (!extension.drawer.id.IsEmpty() && extension.drawer.buttonText.IsEmpty()) {
+        return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
+    }
+
     for (const UniquePtr<Entry>& entry : entries_) {
         if (entry->extension.panel.id == panel.id) {
             return Result<ShellExtensionToken>::Failure(ErrorCode::AlreadyExists);
@@ -116,6 +120,7 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     // 등록부 항목이 이 확장 것이다(뺄 때 이 표지가 있는 것만 등록부에서 뺀다 — 같은 id의 셸 패널을
     // 건드리지 않는다).
     entry.published = true;
+    AddDrawer(entry);
     // 열지 않는 확장은 등록만 한다(Window 메뉴로 연다 — 22.4절 4).
     if (!entry.extension.openOnRegister) {
         return Result<void>::Success();
@@ -145,8 +150,34 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     return Result<void>::Success();
 }
 
-void ShellExtensions::Attach(PanelRegistry& panels) noexcept {
+void ShellExtensions::AddDrawer(Entry& entry) noexcept {
+    PanelDrawer& drawer = entry.extension.drawer;
+    if (drawers_ == nullptr || drawer.id.IsEmpty() || entry.drawerAdded) {
+        return;
+    }
+
+    if (auto added = drawers_->AddPanelDrawer(entry.extension.panel.id, drawer); !added) {
+        Log::Error(LogEditorFramework,
+                   "Panel extension '{Panel}' drawer '{Drawer}' could not be added ({Error}); the "
+                   "panel opens only in the layout",
+                   entry.extension.panel.id, drawer.id, ErrorCodeName(added.Error()));
+        return;
+    }
+
+    entry.drawerAdded = true;
+}
+
+void ShellExtensions::RemoveDrawer(Entry& entry) noexcept {
+    if (drawers_ != nullptr && entry.drawerAdded) {
+        drawers_->RemovePanelDrawer(entry.extension.drawer.id);
+    }
+
+    entry.drawerAdded = false;
+}
+
+void ShellExtensions::Attach(PanelRegistry& panels, PanelDrawerHost* drawers) noexcept {
     panels_ = &panels;
+    drawers_ = drawers;
     for (const UniquePtr<Entry>& entry : entries_) {
         // 실패 원인은 Publish가 Error로 남겼다 — 그 확장만 빠진다.
         (void)Publish(*entry);
@@ -155,10 +186,12 @@ void ShellExtensions::Attach(PanelRegistry& panels) noexcept {
 
 void ShellExtensions::Detach() noexcept {
     for (const UniquePtr<Entry>& entry : entries_) {
+        RemoveDrawer(*entry);
         entry->published = false;
     }
 
     panels_ = nullptr;
+    drawers_ = nullptr;
     restart_ = RestartAction{};
 }
 
@@ -342,6 +375,8 @@ void ShellExtensions::Release(uint64 handle) noexcept {
             continue;
         }
 
+        // 서랍 내용(모듈 코드)을 먼저 놓는다.
+        RemoveDrawer(*entries_[at]);
         if (panels_ != nullptr && entries_[at]->published) {
             if (auto removed = panels_->Unregister(entries_[at]->extension.panel.id);
                 !removed && removed.Error() != ErrorCode::NotFound) {

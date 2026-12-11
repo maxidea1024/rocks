@@ -353,3 +353,61 @@ TEST(ToolElements_DrawerRegistrationFailuresAndRelease) {
     CHECK(loneOverlay->Parent() == nullptr);
     CHECK(!lone.Value()->Dismiss());
 }
+
+// 단추는 DrawerDesc::order 순이다(같으면 등록 순서): 나중에 등록한 작은 order가 왼쪽에 들고, 빼면
+// 나머지가 순서를 지킨다.
+TEST(ToolElements_DrawerButtonsFollowOrder) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    const auto makeContent = [&bench]() noexcept {
+        return DrawerContentFactory::CreateLambda(
+            [&bench]() noexcept -> Result<SharedPtr<Element>> {
+                auto content = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+                if (!content) {
+                    return Result<SharedPtr<Element>>::Failure(content.Error());
+                }
+
+                return Result<SharedPtr<Element>>::Success(content.Value());
+            });
+    };
+
+    REQUIRE(bench.bar->Register({.id = "Early",
+                                 .buttonText = Text::FromValue("Early"),
+                                 .makeContent = makeContent(),
+                                 .order = -1}));
+    REQUIRE(bench.bar->Register({.id = "Late",
+                                 .buttonText = Text::FromValue("Late"),
+                                 .makeContent = makeContent(),
+                                 .order = 1}));
+    REQUIRE(bench.bar->ChildCount() == 4);
+    CHECK(bench.bar->ChildAt(0) == bench.bar->FindButton("Early"));
+    CHECK(bench.bar->ChildAt(1) == bench.bar->FindButton(FirstDrawer));
+    CHECK(bench.bar->ChildAt(2) == bench.bar->FindButton(SecondDrawer));
+    CHECK(bench.bar->ChildAt(3) == bench.bar->FindButton("Late"));
+
+    REQUIRE(bench.bar->Unregister("Early"));
+    REQUIRE(bench.bar->ChildCount() == 3);
+    CHECK(bench.bar->ChildAt(0) == bench.bar->FindButton(FirstDrawer));
+    CHECK(bench.bar->ChildAt(2) == bench.bar->FindButton("Late"));
+    REQUIRE(bench.Step());
+}
+
+// FinishAnimations는 열기·닫기 애니메이션을 끝값으로 바로 끝낸다(닫힘은 층에서 뗀다).
+TEST(ToolElements_DrawerFinishAnimationsReachesEnd) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    REQUIRE(bench.Step());
+    DrawerOverlay* overlay = bench.bar->FindOverlay(FirstDrawer);
+    REQUIRE(overlay != nullptr);
+    CHECK(overlay->IsAnimating());
+    bench.bar->FinishAnimations();
+    CHECK(!overlay->IsAnimating() && overlay->Openness() == 1.0f);
+
+    CHECK(bench.bar->Dismiss());
+    REQUIRE(bench.Step());
+    CHECK(overlay->IsAnimating() && overlay->Parent() != nullptr);
+    bench.bar->FinishAnimations();
+    CHECK(!overlay->IsAnimating() && overlay->Openness() == 0.0f && overlay->Parent() == nullptr);
+    REQUIRE(bench.Step());
+}

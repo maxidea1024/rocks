@@ -8,6 +8,7 @@
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
 #include <EditorFramework/Shell/ShellAssetBrowsing.h>
 #include <UiFramework/Lists/ListView.h>
+#include <UiFramework/Controls/SearchBox.h>
 
 // Asset Browser의 셸 에셋 브라우저 연결 몫이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5 — UE
 // IContentBrowserSingleton::GetSelectedAssets·SyncBrowserToAssets).
@@ -32,6 +33,10 @@ void AssetBrowserView::SetBrowsing(ShellAssetBrowsing* browsing, PanelHost* host
     }
 
     browsing_ = browsing;
+}
+
+SharedPtr<ui::Element> AssetBrowserView::SearchField() const noexcept {
+    return search_;
 }
 
 ui::PointerReply AssetBrowserView::OnPreviewPointerDown(const ui::PointerEvent& event) noexcept {

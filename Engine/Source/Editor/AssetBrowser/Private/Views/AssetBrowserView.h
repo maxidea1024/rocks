@@ -129,6 +129,9 @@ public:
     // Warning이다.
     void SetBrowsing(ShellAssetBrowsing* browsing, PanelHost* host, StringView panel) noexcept;
 
+    // 검색 칸이다(Content Drawer가 열릴 때 초점을 준다 — Initialize 전이면 null).
+    SharedPtr<ui::Element> SearchField() const noexcept;
+
     // 누르면 셸의 주 브라우저가 된다(아래로 흘려보낸다).
     ui::PointerReply OnPreviewPointerDown(const ui::PointerEvent& event) noexcept override;
 

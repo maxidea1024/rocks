@@ -10,17 +10,33 @@
 #include <Localization/Loc.h>
 #include <ModuleLoader/ModuleLoader.h>
 #include <ModuleLoader/ModuleStartContext.h>
+#include <UiCore/Styles/CoreIcons.h>
 
 // AssetBrowser 모듈의 수명 객체다(Docs/Design/RocksStrata 22장 STD46): Startup이 셸 확장 등록부에
-// Asset Browser 패널을 등록하고(Output Log 탭 묶음 — 22.4절 5) Shutdown이 토큰을 놓는다.
+// Asset Browser 패널을 등록하고(기본 배치에는 열지 않고 상태 표시줄 Content Drawer로 연다 — 20.10절
+// STD163, UE 5와 같다) Shutdown이 토큰을 놓는다.
 namespace rocks::editor {
 
 namespace {
 
 // 패널 표시 이름이다(지역화 문구 — 이 모듈 namespace).
 constexpr TextLiteral AssetBrowserName = Loc("AssetBrowser.Panel.Name", "Asset Browser");
-// 기본 배치에서 붙는 패널이다(Output Log와 같은 탭 묶음 — UE 기본 배치처럼 아래 탭).
-constexpr StringView OutputLogPanelId = "OutputLog";
+// Content Drawer다(UE 상태 표시줄 "Content Drawer" — 20.10절 STD163).
+constexpr StringView ContentDrawerId = "ContentDrawer";
+constexpr TextLiteral ContentDrawerText = Loc("AssetBrowser.Drawer.Name", "Content Drawer");
+constexpr TextLiteral ContentDrawerToolTipText =
+    Loc("AssetBrowser.Drawer.ToolTip",
+        "Opens a temporary Asset Browser above the status bar. It closes when you click "
+        "elsewhere.");
+
+// Content Drawer를 열면 검색 칸에 초점을 준다(UE와 같다).
+SharedPtr<ui::Element> FocusContentDrawer(const SharedPtr<ui::Element>& content) noexcept {
+    if (!content || &content->GetType() != &AssetBrowserView::StaticType()) {
+        return content;
+    }
+
+    return ui::StaticElementCast<AssetBrowserView>(*content).SearchField();
+}
 
 Result<SharedPtr<ui::Element>> MakeAssetBrowserPanel(const PanelContext& context) noexcept {
     if (context.assets == nullptr || context.assetEvents == nullptr || !context.shaper) {
@@ -79,9 +95,17 @@ public:
                        .displayName = AssetBrowserName,
                        .owner = AssetBrowserModuleName,
                        .makeContent = PanelContentFactory::CreateStatic(&MakeAssetBrowserPanel)},
-             .placement = {.relativeTo = OutputLogPanelId, .side = ui::DockSide::Center},
+             .placement = {},
              .lease = context.Lease(),
-             .selfCheck = PanelSelfCheck::CreateStatic(&CheckAssetBrowserPanel)});
+             .selfCheck = PanelSelfCheck::CreateStatic(&CheckAssetBrowserPanel),
+             .openOnRegister = false,
+             .drawer = {.id = ContentDrawerId,
+                        .buttonText = ContentDrawerText,
+                        .toolTip = ContentDrawerToolTipText,
+                        .icon = ui::icons::BrowseContent,
+                        .focus = ui::DrawerFocusTarget::CreateStatic(&FocusContentDrawer),
+                        .order = PanelDrawerOrderContent,
+                        .revealsAssets = true}});
         if (!token) {
             Log::Error(LogAssetBrowser, "The Asset Browser panel could not be registered ({Error})",
                        ErrorCodeName(token.Error()));

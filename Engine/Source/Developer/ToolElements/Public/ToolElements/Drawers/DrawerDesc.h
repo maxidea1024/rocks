@@ -40,6 +40,9 @@ struct DrawerDesc {
     // 열기 애니메이션을 시작한 뒤·닫기를 시작한 뒤 부른다(UE OnDrawerOpened·OnDrawerDismissed).
     Delegate<void()> onOpened{};
     Delegate<void()> onDismissed{};
+    // 단추 줄 순서다(작은 것이 왼쪽, 같으면 등록 순서 — UE 서랍 등록 순서를 등록 시점과 무관하게
+    // 고정한다).
+    int32 order = 0;
 };
 
 } // namespace rocks::ui
