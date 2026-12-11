@@ -1,10 +1,12 @@
 #include "InspectorTestFixture.h"
 
+#include <Inspector/InspectorValueEditors.h>
 #include <WorldTestFixtures/CommandContainerFixture.generated.h>
 
-// Inspector 배열 행 시험이다(Docs/Design/RocksStrata 29장 ST6b3b 세부 3): 머리·원소 행 모양(번호,
-// struct 원소 멤버, 정적 배열 고정), handle 컨테이너 op와 원소 수 바뀜 → 다시 짓기, 원소 수가 다른
-// 대상(Multiple — 원소 행 없음), 원소 행 상한 뒤 남은 수 행, 격자 hook(바로 다시 짓기)과 가능 판정.
+// Inspector 컨테이너 행 시험이다(Docs/Design/RocksStrata 29장 ST6b3b 세부 3·4): 머리·원소 행
+// 모양(번호, struct 원소 멤버, 정적 배열 고정), handle 컨테이너 op와 원소 수 바뀜 → 다시 짓기, 원소
+// 수가 다른 대상(Multiple — 원소 행 없음), 원소 행 상한 뒤 남은 수 행, 격자 hook(바로 다시 짓기)과
+// 가능 판정, Set·Map 행(키 글자 이름·칸, Delete만, 키 바뀜 다시 짓기, 키가 다른 대상).
 #if ROCKS_WITH_EDITOR_DATA
 
 using namespace rocks;
@@ -26,6 +28,9 @@ constexpr StringView EntriesRow = "CommandContainerProbeComponent/Containers/ent
 constexpr StringView ModesRow = "CommandContainerProbeComponent/Containers/modes";
 constexpr StringView FixedRow = "CommandContainerProbeComponent/Containers/fixed";
 constexpr StringView ShownOnlyRow = "CommandContainerProbeComponent/Containers/shownOnly";
+constexpr StringView LabelsRow = "CommandContainerProbeComponent/Containers/labels";
+constexpr StringView ScoresRow = "CommandContainerProbeComponent/Containers/scores";
+constexpr StringView SlotsRow = "CommandContainerProbeComponent/Containers/slots";
 // 상한 뒤 남은 원소 수 행을 보려고 채우는 원소 수다(상한 + 2).
 constexpr uint32 OverflowElements = InspectorMaxElementRows + 2;
 
@@ -258,6 +263,188 @@ TEST(InspectorContainer_MoreElementsRow) {
     CHECK(row.displayName == StringView("2 more elements"));
     CHECK(row.persistId == StringView("CommandContainerProbeComponent/Containers/modes/more"));
     CHECK(source.Handle(source.ChildKey(modes, 0)).Type().kind == ValueKind::Enum);
+}
+
+// Set·Map 행(29장 ST6b3b 세부 4): 머리는 Set·Map 종류, Map 원소 이름은 키 글자(None Name은
+// "None")이고 값 칸은 값 종류(struct 값은 멤버가 자식), Set 원소는 번호 이름의 키 글자 칸이다. 원소
+// 행은 Delete만(Insert·Duplicate Unsupported·메뉴 꺼짐), 머리 Add는 기본 키다. 같은 수라도 키가
+// 바뀌면 다시 짓는다.
+TEST(InspectorContainer_SetMapRows) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle probe = fixture.MakeProbe<CommandContainerProbeComponent>();
+    REQUIRE(!probe.IsNull());
+    auto beta = fixture.names.TryIntern("Beta");
+    auto alpha = fixture.names.TryIntern("Alpha");
+    REQUIRE(beta && alpha);
+    REQUIRE(fixture.world
+                ->With<CommandContainerProbeComponent>(
+                    probe,
+                    [&](CommandContainerProbeComponent& value) noexcept -> Result<void> {
+                        if (!value.labels.Add(beta.Value()) || !value.labels.Add(alpha.Value()) ||
+                            !value.scores.Insert(beta.Value(), 5) ||
+                            !value.scores.Insert(alpha.Value(), 9) ||
+                            !value.slots.Insert(4, world_fixture::CommandContainerEntry{})) {
+                            return Result<void>::Failure(ErrorCode::OutOfMemory);
+                        }
+
+                        return Result<void>::Success();
+                    })
+                .IsOk());
+
+    editor::InspectorValueEditors editors(fixture.allocator);
+    REQUIRE(editor::RegisterDefaultValueEditors(editors).IsOk());
+    auto shaper = SharedPtr<InspectorTestShaper>::TryMake(fixture.allocator, fixture.allocator);
+    REQUIRE(shaper);
+    InspectorSource source(fixture.allocator);
+    source.SetValueEditors(&editors, editor::InspectorUiContext{.shaper = shaper.Value()});
+    const ObjectHandle targets[] = {probe};
+    REQUIRE(source.SetTargets(fixture.Targets(targets)).IsOk());
+
+    // Set: 머리·번호 이름·키 글자 칸.
+    const uint64 labels = source.FindKey(LabelsRow);
+    REQUIRE(labels != 0);
+    const ui::PropertyGridItem setHeader = Describe(source, labels);
+    CHECK(setHeader.kind == ui::PropertyGridItemKind::ArrayHeader);
+    CHECK(setHeader.containerKind == ui::PropertyGridContainerKind::Set);
+    CHECK(setHeader.arrayCount == 2u);
+    REQUIRE(source.ChildCount(labels) == 2u);
+    const uint64 secondLabel = source.ChildKey(labels, 1);
+    const ui::PropertyGridItem label = Describe(source, secondLabel);
+    CHECK(label.kind == ui::PropertyGridItemKind::ArrayElement);
+    CHECK(label.containerKind == ui::PropertyGridContainerKind::Set);
+    CHECK(label.displayName == StringView("1") && !label.readOnly);
+    CHECK(label.persistId == StringView("CommandContainerProbeComponent/Containers/labels/1"));
+    auto cell = source.MakeValueElement(label, fixture.allocator);
+    REQUIRE(cell && cell.Value());
+    auto* text = ui::ElementCast<ui::TextLabel>(cell.Value().Get());
+    REQUIRE(text != nullptr);
+    CHECK(text->GetText() == StringView("Alpha"));
+    CHECK(!source.CanWrite(secondLabel));
+    CHECK(!source.CanArrayInsert(secondLabel) && !source.CanArrayDuplicate(secondLabel));
+    CHECK(source.Handle(secondLabel).EditContainer(ContainerOp::Insert).Error() ==
+          ErrorCode::Unsupported);
+    CHECK(source.Handle(secondLabel).EditContainer(ContainerOp::Duplicate).Error() ==
+          ErrorCode::Unsupported);
+
+    // Map: 키 글자 이름·값 칸 쓰기(제목은 컨테이너 이름).
+    const uint64 scores = source.FindKey(ScoresRow);
+    REQUIRE(scores != 0);
+    CHECK(Describe(source, scores).containerKind == ui::PropertyGridContainerKind::Map);
+    REQUIRE(source.ChildCount(scores) == 2u);
+    const uint64 alphaScore = source.ChildKey(scores, 1);
+    const ui::PropertyGridItem score = Describe(source, alphaScore);
+    CHECK(score.containerKind == ui::PropertyGridContainerKind::Map);
+    CHECK(score.displayName == StringView("Alpha") && score.arrayIndex == 1u);
+    CHECK(source.Handle(alphaScore).Type().kind == ValueKind::Int32);
+    FieldValue read(fixture.allocator);
+    CHECK(source.Handle(alphaScore).Read(read).IsOk() && read.signedInteger == 9);
+    FieldValue twelve(fixture.allocator);
+    twelve.kind = ValueKind::Int32;
+    twelve.signedInteger = 12;
+    REQUIRE(source.Handle(alphaScore).Set(twelve).IsOk());
+    CHECK(fixture.History().NextUndoTitle() == StringView("Edit Scores"));
+    CHECK(source.Handle(alphaScore).Read(read).IsOk() && read.signedInteger == 12);
+    CHECK(!source.StructureChanged());
+
+    // struct 값 Map: 원소가 펼침 행이고 멤버 persistId는 원소 순번을 따른다.
+    const uint64 slots = source.FindKey(SlotsRow);
+    REQUIRE(slots != 0 && source.ChildCount(slots) == 1u);
+    const uint64 slot = source.ChildKey(slots, 0);
+    CHECK(Describe(source, slot).displayName == StringView("4"));
+    CHECK(source.Handle(slot).Type().kind == ValueKind::Struct);
+    const uint64 weight =
+        source.FindKey("CommandContainerProbeComponent/Containers/slots/0/weight");
+    REQUIRE(weight != 0 && weight == source.ChildKey(slot, 0));
+    CHECK(source.Handle(weight).Read(read).IsOk() && read.signedInteger == 1);
+
+    // Delete(Set 원소) → 다시 짓기, 머리 Add는 기본 키(None).
+    REQUIRE(source.Handle(source.ChildKey(labels, 0)).EditContainer(ContainerOp::Delete).IsOk());
+    CHECK(fixture.History().NextUndoTitle() == StringView("Delete Element"));
+    CHECK(source.StructureChanged());
+    RebuildIfChanged(source);
+    REQUIRE(source.ChildCount(source.FindKey(LabelsRow)) == 1u);
+    REQUIRE(source.Handle(source.FindKey(ScoresRow)).EditContainer(ContainerOp::Add).IsOk());
+    RebuildIfChanged(source);
+    const uint64 scoresAfter = source.FindKey(ScoresRow);
+    REQUIRE(source.ChildCount(scoresAfter) == 3u);
+    CHECK(Describe(source, source.ChildKey(scoresAfter, 2)).displayName == StringView("None"));
+
+    // 같은 수에 다른 키(다른 쪽 편집): 다시 읽기가 구조 바뀜을 본다.
+    REQUIRE(fixture.world
+                ->With<CommandContainerProbeComponent>(
+                    probe,
+                    [&](CommandContainerProbeComponent& value) noexcept -> Result<void> {
+                        value.labels.Clear();
+                        return value.labels.Add(beta.Value())
+                                   ? Result<void>::Success()
+                                   : Result<void>::Failure(ErrorCode::OutOfMemory);
+                    })
+                .IsOk());
+    source.ReadValues();
+    CHECK(source.StructureChanged());
+    RebuildIfChanged(source);
+    const uint64 labelsAfter = source.FindKey(LabelsRow);
+    REQUIRE(source.ChildCount(labelsAfter) == 1u);
+    auto rebuilt = source.MakeValueElement(Describe(source, source.ChildKey(labelsAfter, 0)),
+                                           fixture.allocator);
+    REQUIRE(rebuilt && rebuilt.Value());
+    auto* rebuiltText = ui::ElementCast<ui::TextLabel>(rebuilt.Value().Get());
+    REQUIRE(rebuiltText != nullptr);
+    CHECK(rebuiltText->GetText() == StringView("Beta"));
+}
+
+// 대상마다 키가 다르면(수는 같아도) 머리는 Multiple이고 원소 행이 없다.
+TEST(InspectorContainer_KeysDiffer) {
+    Fixture fixture;
+    REQUIRE(fixture.Start());
+    const ObjectHandle first = fixture.MakeProbe<CommandContainerProbeComponent>();
+    const ObjectHandle second = fixture.MakeProbe<CommandContainerProbeComponent>();
+    REQUIRE(!first.IsNull() && !second.IsNull());
+    auto beta = fixture.names.TryIntern("Beta");
+    auto alpha = fixture.names.TryIntern("Alpha");
+    REQUIRE(beta && alpha);
+    const auto add = [&](ObjectHandle probe, Name key) noexcept {
+        return fixture.world
+            ->With<CommandContainerProbeComponent>(
+                probe,
+                [&](CommandContainerProbeComponent& value) noexcept -> Result<void> {
+                    return value.labels.Add(key) ? Result<void>::Success()
+                                                 : Result<void>::Failure(ErrorCode::OutOfMemory);
+                })
+            .IsOk();
+    };
+
+    REQUIRE(add(first, beta.Value()) && add(second, alpha.Value()));
+    InspectorSource source(fixture.allocator);
+    const ObjectHandle both[] = {first, second};
+    REQUIRE(source.SetTargets(fixture.Targets(both)).IsOk());
+    const uint64 labels = source.FindKey(LabelsRow);
+    REQUIRE(labels != 0);
+    CHECK(Describe(source, labels).undetermined);
+    CHECK(source.ChildCount(labels) == 0u);
+
+    // 같은 키가 되면 원소 행이 생긴다.
+    REQUIRE(add(first, alpha.Value()) && add(second, beta.Value()));
+    source.ReadValues();
+    CHECK(Describe(source, labels).undetermined);
+    REQUIRE(fixture.world
+                ->With<CommandContainerProbeComponent>(
+                    second,
+                    [&](CommandContainerProbeComponent& value) noexcept -> Result<void> {
+                        value.labels.Clear();
+                        if (!value.labels.Add(beta.Value()) || !value.labels.Add(alpha.Value())) {
+                            return Result<void>::Failure(ErrorCode::OutOfMemory);
+                        }
+
+                        return Result<void>::Success();
+                    })
+                .IsOk());
+    source.ReadValues();
+    CHECK(source.StructureChanged());
+    RebuildIfChanged(source);
+    CHECK(!Describe(source, source.FindKey(LabelsRow)).undetermined);
+    CHECK(source.ChildCount(source.FindKey(LabelsRow)) == 2u);
 }
 
 } // namespace inspector_container_tests_file

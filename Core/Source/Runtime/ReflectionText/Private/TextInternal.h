@@ -69,11 +69,6 @@ Result<bool> ParseByteList(TextCodecContext& context, const FieldSchema& field, 
 // bytes의 Base64 텍스트를 out 끝에 붙인다(빈 배열은 아무것도 붙이지 않는다).
 Result<void> AppendByteText(Allocator& allocator, Span<const uint8> bytes, String& out) noexcept;
 
-// Map 키·Set 원소 값(value)의 경로 key wire를 wire 뒤에 붙인다(Name은 names의 표시 문자열을
-// allocator로 얻는다). 오류: AppendPathKey·Name 조회의 오류.
-Result<void> AppendValueKeyWire(NamePool* names, Allocator& allocator, const FieldValue& value,
-                                Array<uint8>& wire) noexcept;
-
 // 경로 단계 하나의 스키마 범위다: 클래스(lease)의 필드나 struct(view)의 멤버.
 struct SchemaScope {
     const TypeLease* lease = nullptr;

@@ -6,6 +6,7 @@
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabLevelPlacements.h>
 #include <Prefab/PrefabSpawn.h>
+#include <PrefabEditor/PrefabEditing.h>
 
 // 프리팹을 편집 World로 열기다(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.7절 PF3d,
 // 13-Pf6eEditor.ko.md 15.29.4·15.29.10절 PF6e2). 원형을 편집 World의 Level에 영속 Actor로
@@ -21,12 +22,8 @@
 //   open.level = world.PersistentLevel();
 //   if (auto opened = OpenPrefabAssetForEditing(open, session); !opened) { ... }
 //   ... 편집(AddComponent 등) ...
-//   PrefabSaveInput input;
-//   input.roots = session.Actors();
-//   input.guids = session.Guids();
-//   input.prefabs = &placements.Prefabs();
-//   input.nested = session.Nested();
-//   auto saved = SavePrefab(allocator, set, lock, world, input, session.Asset());
+//   auto saved = SavePrefab(allocator, set, lock, world, session.SaveInput(placements.Prefabs()),
+//                           session.Asset());
 //
 // 스레드: 편집기 게임 스레드(World 소유 스레드) 전용이다.
 namespace rocks {
@@ -64,6 +61,26 @@ public:
         return nested_.View();
     }
 
+    // variant를 열었으면 기준 원형을 펼친 추적 인스턴스(instanceGuid =
+    // PrefabVariantEditGuid(Asset())) 이고, 아니면 무효다. variant 세션은 Actors()·Nested()가 빈다.
+    PrefabInstanceId Variant() const noexcept {
+        return variant_;
+    }
+
+    // variant의 기준 prefab이다(variant가 아니면 0).
+    AssetId Base() const noexcept {
+        return base_;
+    }
+
+    // 이 세션의 저장 입력이다(15.29.10절): roots = Actors(), guids = Guids(), prefabs, nested =
+    // Nested(), variant = Variant(). inputs는 빈다(세션에서 더한 최상위 Actor·명시 override는
+    // 호출자가 채운다). 돌려준 값은 세션과 prefabs를 가리키므로 그보다 오래 쓰지 않는다.
+    //
+    // 사용 예:
+    //   auto saved = SavePrefab(allocator, set, lock, world, session.SaveInput(prefabs),
+    //                           session.Asset());
+    PrefabSaveInput SaveInput(PrefabWorld& prefabs) noexcept;
+
     // node의 NodeGuid다. 대응표에 없으면 무작위로 발급해 기억한다. 오류: node가 null
     // InvalidArgument, 발급·할당 실패.
     Result<Guid> NodeGuid(ObjectHandle node) noexcept;
@@ -96,6 +113,8 @@ private:
     Array<ObjectHandle> actors_;
     HashMap<ObjectHandle, Guid> nodes_;
     Array<PrefabInstanceId> nested_;
+    PrefabInstanceId variant_;
+    AssetId base_{};
 };
 
 // archetype(편집기 구성으로 해석한 원형)을 편집 World의 level에 열고 out을 채운다(12.7절):
@@ -124,26 +143,34 @@ struct PrefabEditOpenInput {
     AssetId asset{};
     // 열 Level이다(편집 World의 살아 있는 Level).
     ObjectHandle level;
-    // 중첩 spawn·행 진단을 끝에 붙인다(null이면 종류·코드마다 Warning 로그).
+    // 중첩·variant spawn·행 진단을 끝에 붙인다(null이면 종류·코드마다 Warning 로그). 열기가
+    // 실패해도 그때까지 붙인 진단은 남는다(파괴 요청한 중첩의 spawn 진단 포함).
     Array<PrefabOverrideIssue>* issues = nullptr;
 };
 
-// input.asset 프리팹을 편집 World에 열고 out을 채운다(15.29.10절): out을 비우고, 패키지를 열어
-// 대표 PrefabAsset의 구성 모양을 보고(ValidatePrefabComposition Loaded) 해석 입력을 복사한 뒤,
-// 중첩 배치마다 SpawnPrefabPlacement(추적 — instanceGuid = 중첩 NodeGuid, 앵커 = 중첩
-// transform)하고, 본문이 있으면 구성 칸을 뺀 본문 원형을 해석해(캐시에 넣지 않는다)
-// PlacePrefabArchetype으로 놓으며 본문 → 중첩 참조 행을 그 중첩 객체로 채운다(지운 대상은 null과
-// PrefabReferenceToRemovedNode 진단). 실패하면 이미 spawn한 중첩 인스턴스의 Actor를 파괴 요청하고
-// out을 비운다 — 파괴 대기 Actor와 추적 항목은 안전 지점까지 남으므로 같은 World에서 다시 열기는
-// Settle 뒤다(그 전에는 AlreadyExists). failure는 들어올 때 비운다.
+// input.asset 프리팹을 편집 World에 열고 out을 채운다(15.29.10절): out을 비우고, 편집 World·편집기
+// 구성인지 본 뒤 패키지를 열어 대표 PrefabAsset의 구성 모양을 보고(ValidatePrefabComposition
+// Loaded) 해석 입력을 복사한 뒤, variant(base 있음)면 기준 원형을 placements.Archetypes()로 얻어 이
+// prefab의 overrides로 추적 spawn하고(instanceGuid = PrefabVariantEditGuid(asset), 원점·부착 없음,
+// 지운 기준 노드를 가리키던 SoftEntityId는 비우고 진단 — 세션 Variant()·Base()) 끝낸다. 아니면 중첩
+// 배치마다 SpawnPrefabPlacement(추적 — instanceGuid = 중첩 NodeGuid, 앵커 = 중첩 transform)하고,
+// 본문이 있으면 구성 칸을 뺀 본문 원형을 해석해(캐시에 넣지 않는다) PlacePrefabArchetype으로 놓으며
+// 본문 → 중첩 참조 행을 그 중첩 객체로 채운다(지운 대상은 null과 PrefabReferenceToRemovedNode
+// 진단). 실패하면 이미 spawn한 중첩 인스턴스의 Actor를 파괴 요청하고 out을 비운다 — 파괴 대기
+// Actor와 추적 항목은 안전 지점까지 남으므로 같은 World에서 다시 열기는 Settle 뒤다(그 전에는
+// AlreadyExists). 열기가 연 패키지는 실패해도 집합에 열린 채 남는다(집합 소유 — 닫기는 호출자 몫).
+// failure는 들어올 때 비운다.
 //
 // 사용 예: 파일 머리 주석.
 //
-// 오류(failure 진단): set·placements null·asset 0·level null InvalidArgument, 패키지 열기 오류,
-// 대표 객체가 PrefabAsset 아님 TypeMismatch(Error 로그), ValidatePrefabComposition의 오류,
+// 오류(failure 진단): set·placements null·asset 0·level null InvalidArgument, 편집 World·편집기
+// 구성이 아님 Unsupported(Error 로그), 패키지 열기 오류, 대표 객체 없음·패키지 읽기 오류(Error
+// 로그), 대표 객체가 PrefabAsset 아님 TypeMismatch(Error 로그), ValidatePrefabComposition의 오류,
 // CopyPrefabArchetypeInput의 오류, NestedInstance 추가 노드가 있음 Unsupported(PF6e3 전 — Error
-// 로그), variant(base 있음) Unsupported(PF6e2b 전 — Error 로그), SpawnPrefabPlacement의 오류(같은
-// 열쇠의 추적 인스턴스 AlreadyExists 등), 본문 키·해석 오류(ComputePrefabResolvedRevision·
+// 로그), variant 기준 원형 공급 오류(resolve 오류 그대로, null 원형·다른 에셋의 원형
+// InvalidArgument), variant spawn 오류(SpawnPrefab·SpawnPrefabArchetype — 같은 열쇠 AlreadyExists
+// 등), SpawnPrefabPlacement의 오류(같은 열쇠의 추적 인스턴스 AlreadyExists 등), 본문 키·해석
+// 오류(ComputePrefabResolvedRevision·
 // ResolvePrefabArchetype), OpenPrefabForEditing·PlacePrefabArchetype의 오류(같은 Entity
 // AlreadyExists, 행 대상 머리가 연 중첩이 아님 InvalidArgument 등), 할당 실패.
 ROCKS_PREFABEDITOR_API Result<void>

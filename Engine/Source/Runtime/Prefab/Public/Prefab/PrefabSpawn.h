@@ -256,6 +256,13 @@ struct SpawnPrefabParams {
     // override 진단을 받는다(들어올 때 비우지 않고 끝에 붙인다 — 실패해도 그때까지 붙인 진단이
     // 남는다). null이면 종류·코드마다 Warning 로그 한 줄이다.
     Array<PrefabOverrideIssue>* issues = nullptr;
+    // 참이면 인스턴스 노드가 아닌 Entity를 가리키는 SoftEntityId 값(override 값이 가리키던 노드가
+    // 원형에서 지워진 경우)을 빈 Guid로 쓰고 그 값을 담은 노드마다 PrefabReferenceToRemovedNode
+    // 본문 진단(Removed 종류)을 남긴다 — 펼치기 끝 검사(Docs/Design/Prefab 15.16절)와 같다.
+    // 인스턴스 밖 Entity를 가리킬 수 없는 prefab 에셋 칸(variant overrides)을 여는 편집 열기만
+    // 쓴다(15.29.10절 PF6e2b). 거짓이면 그런 값은 그대로다(레벨 배치의 다른 Actor Entity).
+    // overrides가 null이면 보지 않는다(원형 본문 값은 저장 검사가 원형 안 Entity로 묶었다).
+    bool clearUnmatchedEntities = false;
 };
 
 // 인스턴스 하나의 spawn 결과다.
@@ -351,7 +358,7 @@ struct PrefabPlaceReferences {
     // resolve에 그대로 넘긴다.
     void* user = nullptr;
     // 행 진단(종류 CrossReference, entry = 행 번호, node = 참조를 담은 본문 노드, path 0)을 끝에
-    // 붙인다(null이면 종류·코드마다 Warning 로그).
+    // 붙인다(null이면 종류·코드마다 Warning 로그). 놓기가 실패해도 그때까지 붙인 진단은 남는다.
     Array<PrefabOverrideIssue>* issues = nullptr;
 };
 

@@ -123,8 +123,9 @@ Result<void> ReportClearedEntity(void* user, usize node, ObjectHandle, Guid) noe
 
 // record의 추가 Object 노드 G마다 그 클래스 선언 subobject id로 PrefabSubobjectNodeGuid(G, id)가
 // node인 것을 찾는다(15.29.11절). 찾으면 known이고 handle은 G 아래 소유 필드 실효 이름(도구 이름,
-// 없으면 C++ 이름 — 수집·graph와 같은 판정)의 자식이다(없으면 null). G가 만들어지지 않았으면
-// 건너뛴다.
+// 없으면 C++ 이름 — 수집·graph와 같은 판정)의 자식이다(없으면 null). G가 만들어지지 않았거나 더
+// 살아 있지 않으면(파괴 대기·회수 — 타입을 얻지 못함) 건너뛴다: 그 아래 노드는 지운 노드처럼
+// 모르는 NodeGuid(NotFound)이고 다른 추가 노드 조회를 막지 않는다.
 Result<ObjectHandle> FindAddedSubobject(World& world, const PrefabInstanceRecord& record,
                                         const Guid& node, bool& known) noexcept {
     ObjectRegistry& objects = world.Objects();
@@ -137,7 +138,7 @@ Result<ObjectHandle> FindAddedSubobject(World& world, const PrefabInstanceRecord
 
         auto type = objects.AcquireType(world.Access(), owner);
         if (!type) {
-            return Result<ObjectHandle>::Failure(type.Error());
+            continue;
         }
 
         const TypeSchema& schema = type.Value().Schema();
@@ -152,8 +153,7 @@ Result<ObjectHandle> FindAddedSubobject(World& world, const PrefabInstanceRecord
                     continue;
                 }
 
-                const Span<const char> name =
-                    field.toolName.IsEmpty() ? field.name : field.toolName;
+                const Span<const char> name = EffectiveToolName(field);
                 auto child =
                     objects.FindChild(world.Access(), owner, StringView(name.Data(), name.Size()));
                 if (!child) {
@@ -799,6 +799,7 @@ struct PrefabSpawnAccess {
                 if (apply != nullptr) {
                     callbacks.deriveExpanded = &AddRemovedEntities;
                     callbacks.cleared = &ReportClearedEntity;
+                    callbacks.clearUnmatched = params[instance].clearUnmatchedEntities;
                 }
 
                 ObjectAccessScope scope(world.Access());

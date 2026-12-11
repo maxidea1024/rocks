@@ -29,6 +29,9 @@ inline constexpr double HeightFogMinDirectionalExponent = 0.000001;
 inline constexpr double HeightFogMaxDirectionalExponent = 1000.0;
 // 방향성 inscattering이 없을 때 시작 거리 칸 값이다(UE InscatteringLightDirection.w −1).
 inline constexpr float HeightFogNoDirectionalInscattering = -1.0f;
+// 안개 없는 상수의 방향성 exponent 칸 값이다(UE SetupDummyExponentialHeightFogUniformParameters
+// DirectionalInscatteringColor.W −1).
+inline constexpr float HeightFogNoDirectionalExponent = -1.0f;
 
 // 안개 한 점의 결과다: 섞기는 dst = color + dst × transmittance다(UE 블렌드 One·SrcAlpha).
 struct HeightFogSample {
@@ -36,7 +39,13 @@ struct HeightFogSample {
     double transmittance = 1.0;
 };
 
-// view 하나의 안개 상수를 만든다. fog.present가 거짓이면 0 상수(호출자는 pass를 넣지 않는다)다.
+// 안개 없는 view의 상수를 만든다(UE SetupDummyExponentialHeightFogUniformParameters — 0에 방향성 두
+// w 칸만 −1). 같은 식을 평가하는 pass(투명·sky capture)가 안개 없는 view에서도 이 상수를 받아
+// 투과율 1·색 0을 낸다. 모든 칸이 0인 상수는 방향성 분기(w ≥ 0)를 열어 셰이더 pow(0, 0)이 NaN이
+// 되므로 쓰지 않는다(32.6.17절).
+ROCKS_RENDERER_API HeightFogConstants NoHeightFogConstants() noexcept;
+
+// view 하나의 안개 상수를 만든다. fog.present가 거짓이면 NoHeightFogConstants()다.
 // cameraZ는 카메라 world Z(cm), sun은 방향성 inscattering 광원(장면 첫 directional — 없으면
 // nullptr, UE AtmosphereLights[0] 또는 SimpleDirectionalLight)이다. 직교 높이 보정
 // (r.OrthoFogHeightAdjustment)은 하지 않는다(후속).
