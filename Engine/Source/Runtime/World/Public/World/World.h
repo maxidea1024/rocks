@@ -1144,6 +1144,27 @@ public:
     //   }
     void DiscardUnadopted(Span<RootRef<Object>> roots) noexcept;
 
+    // actors(이 편집 World의 한 Level에 든 Actor)를 그 Level의 목록 list로 옮긴다(Docs/Design/
+    // Prefab/23-Pf7eUnpack.ko.md 16.32.3절 — prefab Unpack과 그 undo). 원래 목록에서 순서를 지켜
+    // 떼고 list 끝에 actors 순서로 붙이며, 레코드의 목록 표지·위치와 외부 장부 칸 둘을
+    // ledgerEntry·ledgerInstance로 바꾼다(통지 없음 — 장부 주인이 직접 센다). Placed로 옮길 때 장부
+    // 칸은 0이어야 한다(영속 목록 Actor는 장부 칸이 없다). 레코드의 다른 칸(Entity ID·클러스터·hook
+    // 상태·앵커)과 객체는 그대로다. 모두 검사한 뒤 바꾸고 붙이기가 실패하면 붙인 것을 떼므로
+    // 실패하면 아무것도 바뀌지 않는다. Game 스레드에서 부른다.
+    //
+    // 사용 예(Unpack — 장부 칸을 비우며 영속 목록으로):
+    //   if (auto moved = world.MoveActorsToList(actors, ActorAdoptList::Placed); !moved) {
+    //       return moved;
+    //   }
+    //
+    // 오류(검사 순서): 편집 World가 아님 Unsupported, Created InvalidArgument·종료 이후
+    // ShuttingDown, hook 안 Busy, 빈 actors·Placed인데 장부 칸·ledgerInstance만 있음·장부를 묶지
+    // 않았는데 장부 칸 InvalidArgument, 이 World의 Actor가 아님 StaleHandle, 파괴 대기 Actor
+    // Destroyed, 중복·Level이 섞임·이미 list에 있음 InvalidArgument, 파괴 대기 Level Destroyed,
+    // Level 배열 한도(MaxElements) 초과·할당 실패는 그 오류.
+    Result<void> MoveActorsToList(Span<const ObjectHandle> actors, ActorAdoptList list,
+                                  uint32 ledgerEntry = 0, uint32 ledgerInstance = 0) noexcept;
+
     // --- 외부 장부 칸(Docs/Design/Prefab/09-Pf3Spawn.ko.md 12.2.3절) ---
 
     // Actor마다 불투명 u32 칸(AdoptActors의 ActorAdoptGroup::ledgerEntry)을 쓰는 외부 장부를
@@ -1227,6 +1248,54 @@ public:
 
     // component의 앵커다. 오류: 앵커 없음·레코드 없음 NotFound.
     Result<Transform> GetComponentAnchor(ObjectHandle component) const noexcept;
+
+    // component 앵커를 relative에 구운 값이다(바꾸지 않는다 — 굽기 전 검사, Docs/Design/Prefab/
+    // 23-Pf7eUnpack.ko.md 16.32.3절). 값은 BakeAnchoredRelative(relative, frame, anchor)이고 절대
+    // 성분(absoluteLocation·Rotation·Scale)은 relative 성분 그대로다(월드 행렬에서 절대 성분은
+    // 앵커를 보지 않는다). 앵커·frame이 모두 항등이면 relative 그대로다(bit가 같다). Game
+    // 스레드에서 부른다.
+    //
+    // 사용 예(굽기 전에 모든 대상의 shear를 본다):
+    //   auto baked = world.ComputeComponentAnchorBake(component);
+    //   if (!baked && baked.Error() != ErrorCode::NotFound) { return baked.Error(); }
+    //
+    // 오류: 레코드 없음·SceneComponent 아님·Mobility 위반 InvalidArgument, 파괴 대기 Destroyed,
+    // 앵커 없음 NotFound, shear·비유한 Unsupported.
+    Result<Transform> ComputeComponentAnchorBake(ObjectHandle component) noexcept;
+
+    // component 앵커를 relative에 굽고 앵커·frame을 지운다(16.32.3절 — prefab Unpack). relative가
+    // null이면 ComputeComponentAnchorBake 값이고, 아니면 그 값을 그대로 쓴다(지난 굽기 값으로
+    // 되돌릴 때). relative 쓰기는 생성 setter라 변경 통지가 나가고 그 안 관찰자는 앵커가 없는 최종
+    // 월드 행렬을 본다(표는 쓰기 뒤에 지우므로 그 동안 GetComponentAnchor는 아직 앵커를 돌려준다 —
+    // 관찰자는 앵커를 바꾸지 않는다). Transform 효과(월드 행렬 dirty·Transform 통지)는 한 번이다.
+    // 구운 relative를 돌려준다. Game 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   auto baked = world.BakeComponentAnchor(root);
+    //   if (!baked) { return baked.Error(); }
+    //
+    // 오류: ComputeComponentAnchorBake와 같다(relative를 주면 무효 값 InvalidArgument·앵커 없음
+    // NotFound), relative 쓰기 실패(Busy 등 — 쓰이지 않았으면 바뀌지 않는다), 통지 안 관찰자가
+    // 앵커를 다시 걸었음 InvalidArgument(Error 로그 — 그 앵커를 둔다). 쓰였는데 통지만 실패했으면
+    // 굽기는 끝났으므로 성공이다(Warning 로그).
+    Result<Transform> BakeComponentAnchor(ObjectHandle component,
+                                          const Transform* relative = nullptr) noexcept;
+
+    // 앵커 없는 component에 relative·앵커 anchor·앵커 frame frame을 함께 둔다(16.32.3절 — prefab
+    // Unpack undo). 앵커·frame 표를 먼저 넣고(할당) relative를 쓴 뒤 Transform 효과는 한 번이다.
+    // Game 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   if (auto put = world.RestoreComponentAnchor(root, old, anchor, frame); !put) { return put;
+    //   }
+    //
+    // 오류: 무효 Transform·frame 계약 위반·앵커가 이미 있음 InvalidArgument, 레코드 없음·
+    // SceneComponent 아님·Mobility 위반 InvalidArgument, 파괴 대기 Destroyed, 할당 실패, relative
+    // 쓰기 실패(쓰이지 않았으면 바뀌지 않는다 — 실패하면 앵커를 남기지 않는다). 쓰였는데 통지만
+    // 실패했으면 성공이다(Warning 로그) — BakeComponentAnchor와 같다.
+    Result<void> RestoreComponentAnchor(ObjectHandle component, const Transform& relative,
+                                        const Transform& anchor,
+                                        const ComponentAnchorFrame& frame) noexcept;
 
     // 삭제한 Actor를 같은 handle로 되살린다(Docs/Design/RocksStrata/17-StructuralChanges.ko.md
     // 17.7절 — 에디터 삭제 undo). snapshot은 CollectSubtree(actor) 목록을 SaveObjectGraphSet으로

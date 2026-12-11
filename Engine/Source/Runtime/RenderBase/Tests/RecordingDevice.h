@@ -426,6 +426,8 @@ public:
     StringView LastError() const noexcept override;
     uint64 IgnoredDraws() const noexcept override;
     uint64 NullTextureBindings() const noexcept override;
+    Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept override;
+    uint32 DefaultMaxAnisotropy() const noexcept override;
     uint64 ValidationErrorCount() const noexcept override;
     usize PendingRetireCount() const noexcept override;
     uint64 PresentCount() const noexcept override;
@@ -787,6 +789,8 @@ private:
     uint64 ignoredDraws_ = 0;
     // SetTexture가 흰 텍스처로 대신 묶은 수다(NullTextureBindings).
     uint64 nullTextureBindings_ = 0;
+    // 장치 기본 이방성이다(SetDefaultMaxAnisotropy — 한도 16).
+    uint32 defaultMaxAnisotropy_ = graphics::DefaultDeviceMaxAnisotropy;
     // 파이프라인마다 선언한 그리기별 상수 byte 수다(SetDrawConstants 크기 검사).
     SlotArray<uint32> pipelines_;
     // 그래픽 파이프라인마다 첫 색 대상 형식이다(PipelineColorFormat).

@@ -1264,6 +1264,18 @@ Result<void> LspAppendCompletionDetail(const Compilation& compilation,
         case LspCompletionSource::Changed:
             out.Append("event ").Append(item.label);
             break;
+        case LspCompletionSource::Tag:
+            out.Append("tag");
+            break;
+        case LspCompletionSource::Action:
+            out.Append("input action");
+            break;
+        case LspCompletionSource::EngineCVar:
+            out.Append("CVar ").Append(item.text);
+            break;
+        case LspCompletionSource::ScriptCVar:
+            out.Append("@cvar ").Append(item.text);
+            break;
         }
     }
 

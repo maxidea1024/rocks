@@ -70,7 +70,8 @@ public:
 	/// Attempts to optimize the path using a local area search. (Partial replanning.) 
 	///  @param[in]		navquery	The query object used to build the corridor.
 	///  @param[in]		filter		The filter to apply to the operation.	
-	bool optimizePathTopology(dtNavMeshQuery* navquery, const dtQueryFilter* filter);
+	///  @param[in]		heuristicScale	ROCKS: the search heuristic scale of the filter (decision ND43). [Limit: > 0]
+	bool optimizePathTopology(dtNavMeshQuery* navquery, const dtQueryFilter* filter, const float heuristicScale);
 	
 	bool moveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRef* refs,
 								   float* startPos, float* endPos,

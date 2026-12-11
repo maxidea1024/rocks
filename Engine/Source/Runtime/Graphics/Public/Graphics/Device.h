@@ -894,6 +894,23 @@ public:
     // 팩의 typed 대체를 묶으므로, 그 경로의 그리기 전후로 값이 같아야 한다(11.3절).
     virtual uint64 NullTextureBindings() const noexcept = 0;
 
+    // 장치 기본 이방성이다(Docs/Design/Renderer 33장 — UE r.MaxAnisotropy·ComputeAnisotropyRT).
+    // SamplerDesc::maxAnisotropy 0인 이방성 샘플러(텍스처 기본 샘플러·view·SetSampler 값)가 이
+    // 값을 쓴다. 장치 시작 값은 DefaultDeviceMaxAnisotropy(장치 한도로 줄임)다.
+    //
+    // SetDefaultMaxAnisotropy는 값을 1–16과 장치 한도 limits.samplerAnisotropy로 자르고, 0으로
+    // 만든 텍스처·view의 샘플러를 바로 다시 푼다(UE RefreshSamplerStates — 텍스처는 다시 만들지
+    // 않고, 이미 기록한 명령은 옛 샘플러로 그대로 유효하다). 값은 장치 전체에 걸린다(모든 lane).
+    //
+    // 사용 예(렌더 lane, 프레임 기록 전):
+    //   if (device.DefaultMaxAnisotropy() != wanted) {
+    //   (void)device.SetDefaultMaxAnisotropy(wanted); }
+    //
+    // 실패: 기록이 열린 동안 Busy(값은 그대로), 샘플러 캐시가 가득 차 다시 풀지 못하면
+    // CapacityExceeded(값은 바뀌고 그 텍스처는 옛 샘플러를 쓴다 — 로그를 남긴다).
+    virtual Result<void> SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept = 0;
+    virtual uint32 DefaultMaxAnisotropy() const noexcept = 0;
+
     // 장치를 만든 뒤 검증 계층이 보고한 오류의 누적 수다(D3D12 debug layer·DXGI debug의
     // ERROR·CORRUPTION, GL debug output의 ERROR·UNDEFINED_BEHAVIOR, 명시 전이의 before가 장치가
     // 추적한 상태와 다른 수). 검증이 꺼져 있으면 0이다.

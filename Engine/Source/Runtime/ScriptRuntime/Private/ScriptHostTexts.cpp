@@ -398,7 +398,7 @@ sparks::VmFaultKind ScriptHost::MakeLocLiteral(void* context, uint64 value,
 
                 // 빈 Text(null)는 보일 글자 없는 값으로 넘긴다(Format은 빈 Text 인자가 Fatal —
                 // b-D7).
-                held = text != nullptr ? text->Clone() : Text::FromValue("");
+                held = text != nullptr ? text->Clone() : Text::FromValue(StringView());
             }
 
             if (!holders.TryPushBack(Move(held)) ||

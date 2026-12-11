@@ -1599,7 +1599,9 @@ void BytecodeEncoder::Instruction(const IrInstruction& i, uint32 layoutIndex) no
              span);
         return;
     case IrOp::LoadString: {
-        const uint32 text = AddDecodedString(f.strings[i.b], i.sub == IrStringPiece);
+        const uint32 text = i.sub == IrStringValue
+                                ? AddString(f.strings[i.b])
+                                : AddDecodedString(f.strings[i.b], i.sub == IrStringPiece);
         stringOf_[i.a] = text;
         Word(EncodeABx(Opcode::LoadStr, Phys(i.a), Bx(text)), span);
         return;

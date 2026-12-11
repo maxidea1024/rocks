@@ -1,4 +1,5 @@
 #include "MetalDeviceImpl.h"
+#include <Core/Assert.h>
 #include "MetalLayerHost.h"
 
 #include <Base/NumericLimits.h>
@@ -461,6 +462,7 @@ Result<TextureHandle> MetalDevice::CreateTexture(const TextureDesc& desc,
     record.sampleCount = desc.sampleCount;
     record.sampled = sampled;
     record.sampler = sampler.Value();
+    record.requestedSampler = desc.sampler;
     record.comparison = desc.sampler.comparison;
     @autoreleasepool {
         MTLTextureDescriptor* texture = [[[MTLTextureDescriptor alloc] init] autorelease];
@@ -617,6 +619,7 @@ Result<TextureHandle> MetalDevice::CreateTextureView(TextureHandle texture,
     record.view = true;
     record.sampled = true;
     record.sampler = source->sampler;
+    record.requestedSampler = source->requestedSampler;
     record.comparison = source->comparison;
     auto added = textures_.TryAdd(Move(record));
     if (!added) {
@@ -664,6 +667,7 @@ Result<TextureHandle> MetalDevice::CreateWritableTextureView(const TextureRecord
     record.view = true;
     record.writable = true;
     record.sampler = source.sampler;
+    record.requestedSampler = source.requestedSampler;
     auto added = textures_.TryAdd(Move(record));
     if (!added) {
         return Result<TextureHandle>::Failure(added.Error());
@@ -992,7 +996,10 @@ id<MTLRenderPipelineState> MetalDevice::PipelineStateFor(PipelineRecord& pipelin
     return pipeline.swapState.Get();
 }
 
-Result<id<MTLSamplerState>> MetalDevice::SamplerFor(const SamplerDesc& desc) noexcept {
+Result<id<MTLSamplerState>> MetalDevice::SamplerFor(const SamplerDesc& requested) noexcept {
+    // 0(장치 기본)·비이방성 배율을 풀어 캐시 키로 쓴다(Renderer 33.2절 — 0과 명시 N이 같은 객체).
+    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
+    ROCKS_ASSERT(desc.maxAnisotropy >= MinMaxAnisotropy);
     for (uint32 index = 0; index < samplerCount_; ++index) {
         if (samplers_[index].desc == desc) {
             return Result<id<MTLSamplerState>>::Success(samplers_[index].state.Get());

@@ -385,6 +385,17 @@ struct alignas(16) MeshPassParameters {
     // 부호화 장면 색 복사본(RGBA8 — Renderer 28.7절 RS5f, 짝 샘플러 bilinear clamp)이다. scene을
     // 읽는 투명 pass가 묶고, 굴절 누적 pass는 1×1 검정(SceneColor 0 — UE와 같다)을 묶는다.
     GraphTextureParameter<shader::ShaderTexture2D<>> sceneColorCopy;
+    // scene texture GBuffer A–D(Renderer 28.7.1절 RS5f2a — scene을 읽는 투명 pass와 굴절 누적 pass가
+    // 묶는다, 정수 Load). Deferred view는 그 view의 GBuffer(1표본)이고, Forward+ view와 D가 없는
+    // 프레임은 1×1 검정(UE SystemTextures.Black — 셰이더가 늘 해독해 UE 대체 값이 된다)이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferA;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferB;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferC;
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneGBufferD;
+    // SceneTextureLookup AmbientOcclusion id의 화면 AO(r — 같은 두 pass가 묶는다, 정수 Load)다. AO가
+    // 꺼졌거나 그리지 못한 view는 흰 1×1(UE GetScreenSpaceAOFallback)이다. 투명 조명의
+    // forwardLight.indirectOcclusion(흰 자리)과 다른 자원이다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> sceneAmbientOcclusion;
     // 카메라 AP 볼륨(투명 pass만 묶는다, Renderer 28.5절 RS5d3 — 대기가 없는 view는 셰이더가 읽지
     // 않는 1×1×1 빈 볼륨)이다.
     GraphTextureParameter<shader::ShaderTexture3D<>> aerialPerspectiveVolume;

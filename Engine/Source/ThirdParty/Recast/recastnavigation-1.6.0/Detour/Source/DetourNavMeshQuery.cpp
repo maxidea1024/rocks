@@ -1237,6 +1237,15 @@ dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef
 											const float* startPos, const float* endPos,
 											const dtQueryFilter* filter, const unsigned int options)
 {
+	// ROCKS: the upstream entry point keeps its behaviour (fixed H_SCALE, no cost limit).
+	return initSlicedFindPath(startRef, endRef, startPos, endPos, H_SCALE, FLT_MAX, filter, options);
+}
+
+dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef,
+											const float* startPos, const float* endPos,
+											const float heuristicScale, const float costLimit, // ROCKS: caller heuristic scale and cost limit
+											const dtQueryFilter* filter, const unsigned int options)
+{
 	dtAssert(m_nav);
 	dtAssert(m_nodePool);
 	dtAssert(m_openList);
@@ -1253,11 +1262,15 @@ dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef
 	m_query.filter = filter;
 	m_query.options = options;
 	m_query.raycastLimitSqr = FLT_MAX;
+	m_query.heuristicScale = heuristicScale; // ROCKS: caller heuristic scale
+	m_query.costLimit = costLimit; // ROCKS: caller cost limit
 	
 	// Validate input
+	// ROCKS: the scale must be positive and the limit not negative (NaN fails both).
 	if (!m_nav->isValidPolyRef(startRef) || !m_nav->isValidPolyRef(endRef) ||
 		!startPos || !dtVisfinite(startPos) ||
-		!endPos || !dtVisfinite(endPos) || !filter)
+		!endPos || !dtVisfinite(endPos) ||
+		!(heuristicScale > 0.0f) || !(costLimit >= 0.0f) || !filter)
 	{
 		return DT_FAILURE | DT_INVALID_PARAM;
 	}
@@ -1285,7 +1298,7 @@ dtStatus dtNavMeshQuery::initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef
 	dtVcopy(startNode->pos, startPos);
 	startNode->pidx = 0;
 	startNode->cost = 0;
-	startNode->total = dtVdist(startPos, endPos) * H_SCALE;
+	startNode->total = dtVdist(startPos, endPos) * heuristicScale; // ROCKS: caller heuristic scale
 	startNode->id = startRef;
 	startNode->flags = DT_NODE_OPEN;
 	m_openList->push(startNode);
@@ -1459,7 +1472,7 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
 			}
 			else
 			{
-				heuristic = dtVdist(neighbourNode->pos, m_query.endPos)*H_SCALE;
+				heuristic = dtVdist(neighbourNode->pos, m_query.endPos)*m_query.heuristicScale; // ROCKS: caller heuristic scale
 			}
 			
 			const float total = cost + heuristic;
@@ -1469,6 +1482,9 @@ dtStatus dtNavMeshQuery::updateSlicedFindPath(const int maxIter, int* doneIters)
 				continue;
 			// The node is already visited and process, and the new result is worse, skip.
 			if ((neighbourNode->flags & DT_NODE_CLOSED) && total >= neighbourNode->total)
+				continue;
+			// ROCKS: a node past the cost limit is not expanded (Unreal Engine CostLimit).
+			if (total > m_query.costLimit)
 				continue;
 			
 			// Add or update the node.

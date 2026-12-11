@@ -3,6 +3,7 @@
 #include "EditableTextErrorPopup.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/UiHostServices.h>
 #include <UiFramework/Application/Application.h>
@@ -17,7 +18,7 @@ namespace {
 
 constexpr LogCategory LogEditableTextBox{"UiFramework.EditableTextBox"};
 // 오류 표지 글자다(UE SPopupErrorText의 HasErrorSymbol "!").
-constexpr StringView ErrorMarkerGlyph = "!";
+constexpr TextLiteral ErrorMarkerGlyph = Invariant("!");
 // Initialize 전 오류 표지를 셰이핑할 글꼴 크기다(편집기 기본과 같다).
 constexpr float DefaultMarkerFontSize = 16.0f;
 // 오류 팝업 안쪽 여백이다(UE SErrorText의 FMargin(3, 0) — SErrorText.cpp).
@@ -185,7 +186,7 @@ Result<SharedPtr<TextLabel>> EditableTextBox::MakeLabel(const Text& text, ColorR
 }
 
 Result<SharedPtr<MenuAnchor>> EditableTextBox::MakeMarker() noexcept {
-    Text glyph = Text::FromValue(ErrorMarkerGlyph);
+    Text glyph = ErrorMarkerGlyph;
 
     auto label = MakeLabel(glyph, ColorRef::FromTheme(ThemeSlot::White), true);
     auto anchor = SharedPtr<MenuAnchor>::TryMake(allocator_, allocator_);

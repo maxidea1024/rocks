@@ -245,6 +245,16 @@ public:
 								const float* startPos, const float* endPos,
 								const dtQueryFilter* filter, const unsigned int options = 0);
 
+	/// ROCKS: Initializes a sliced path query like the overload above with a caller heuristic scale and cost limit, the
+	/// same as the findPath overload with them (Rocks.patch, Docs/Design/Navigation decision ND43; Unreal Engine changed
+	/// the same function). The overload above uses heuristicScale 0.999 and no cost limit.
+	///  @param[in]		heuristicScale	Scale of the straight distance heuristic. [Limit: > 0]
+	///  @param[in]		costLimit		A node whose total (cost plus heuristic) exceeds this is not expanded. [Limit: >= 0]
+	dtStatus initSlicedFindPath(dtPolyRef startRef, dtPolyRef endRef,
+								const float* startPos, const float* endPos,
+								const float heuristicScale, const float costLimit,
+								const dtQueryFilter* filter, const unsigned int options = 0);
+
 	/// Updates an in-progress sliced path query.
 	///  @param[in]		maxIter		The maximum number of iterations to perform.
 	///  @param[out]	doneIters	The actual number of iterations completed. [opt]
@@ -585,6 +595,8 @@ private:
 		const dtQueryFilter* filter;
 		unsigned int options;
 		float raycastLimitSqr;
+		float heuristicScale; // ROCKS: caller heuristic scale
+		float costLimit; // ROCKS: caller cost limit
 	};
 	dtQueryData m_query;				///< Sliced query state.
 

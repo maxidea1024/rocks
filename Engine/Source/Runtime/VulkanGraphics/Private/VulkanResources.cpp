@@ -1,4 +1,5 @@
 #include "VulkanDeviceImpl.h"
+#include <Core/Assert.h>
 #include "VulkanFormats.h"
 
 // 버퍼·텍스처·샘플러·descriptor set과 Retire다(Docs/Design/VulkanGraphics.ko.md 6절).
@@ -159,7 +160,10 @@ Result<void> VulkanDevice::CreateImageWithMemory(const VkImageCreateInfo& info, 
     return Result<void>::Success();
 }
 
-Result<VkSampler> VulkanDevice::SamplerFor(const SamplerDesc& desc) noexcept {
+Result<VkSampler> VulkanDevice::SamplerFor(const SamplerDesc& requested) noexcept {
+    // 0(장치 기본)·비이방성 배율을 풀어 캐시 키로 쓴다(Renderer 33.2절 — 0과 명시 N이 같은 객체).
+    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
+    ROCKS_ASSERT(desc.maxAnisotropy >= MinMaxAnisotropy);
     for (uint32 index = 0; index < samplerCount_; ++index) {
         if (samplers_[index].desc == desc) {
             return Result<VkSampler>::Success(samplers_[index].sampler);
@@ -668,6 +672,7 @@ Result<TextureHandle> VulkanDevice::CreateTextureIn(const TextureDesc& desc,
     record.viewRange = {0, desc.mipLevels, 0, slices};
     record.aspect = format.aspect;
     record.sampler = sampler.Value();
+    record.requestedSampler = desc.sampler;
     record.comparison = desc.sampler.comparison;
     // 업로드로 채운 텍스처와 렌더 타깃 모두 셰이더 읽기 상태로 시작한다(D3D12와 같다, GX5). 아래
     // 업로드 기록이 UNDEFINED에서 그 상태로 바꾼다. placed 텍스처는 heap 구간을 다른 자원이 쓰는
@@ -911,6 +916,7 @@ Result<TextureHandle> VulkanDevice::CreateTextureView(TextureHandle texture,
     record.writable = writable;
     record.aspect = source->aspect;
     record.sampler = source->sampler;
+    record.requestedSampler = source->requestedSampler;
     record.comparison = source->comparison;
     record.isView = true;
     record.source = texture.slot;

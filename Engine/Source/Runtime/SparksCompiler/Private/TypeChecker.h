@@ -535,6 +535,23 @@ private:
     ExpressionValue CheckLiteral(const CheckContext& context, uint32 node, uint32 literal,
                                  uint32 expected) noexcept;
 
+    // ---- 사전 대조(CheckDictionary.cpp — ScriptRuntime 24장 28.2절 h-D3) ----
+    // `Tag`·`Action`·`CVar` 리터럴의 이름 문자열 nameNode를 사전·같은 컴파일의 `@cvar`와 대조한다
+    // (S0433·S0434, 태그 redirect 기록). type은 리터럴의 타입(CVar는 `CVarRef<T>`)이다.
+    void CheckDictionaryLiteral(const CheckContext& context, uint32 nameNode, StringView literal,
+                                uint32 type) noexcept;
+    // `@cvar` 필드의 이름이 엔진 사전에 다른 타입으로 있으면 S0434다.
+    void CheckCVarAgainstDictionary(const CheckContext& context, uint32 nameNode,
+                                    uint32 fieldType) noexcept;
+    // Sparks 타입(bool·int·float·string)의 CVar 값 종류다. 그 밖은 None.
+    LiteralValueType LiteralValueTypeOf(uint32 type) const noexcept;
+    // 필드 선언의 `@cvar` 첫 인자(보간 없는 문자열)다. 없으면 NoNode.
+    uint32 CVarNameNode(uint32 module, uint32 declaration) const noexcept;
+    // 같은 컴파일의 `@cvar` 필드 이름·종류를 한 번 모은다. 할당 실패면 false.
+    bool CollectScriptCVars() noexcept;
+    LiteralValueType ScriptCVarType(StringView name) const noexcept;
+    void RecordLiteralRedirect(uint32 module, uint32 node, StringView target) noexcept;
+
     // ---- `Loc`(CheckLocalized.cpp — ScriptRuntime 23.2절 b-D1·b-D2) ----
     // `Loc("키", "원문", 이름: 값…)`을 검사한다(S0403·S0404·S0424·S0430–S0432). 성공하면 Text
     // 값이다.
@@ -590,6 +607,9 @@ private:
     Array<uint8> inference_;
     // const 심볼의 값, 필드 초기값의 접힌 상수(`@cvar` 기본값 — FieldType)다(심볼 번호).
     Array<ConstantValue> constants_;
+    // 같은 컴파일의 `@cvar` 표(Compilation::scriptCVars_)를 모았는지다(CollectScriptCVars — 처음
+    // 쓸 때나 Run 끝에 모은다).
+    bool scriptCVarsCollected_ = false;
     // 모든 case를 다룬 enum switch((모듈 << 32) | 노드)다(끝나는 문장 판정).
     Array<uint64> exhaustiveSwitches_;
     // struct 기본값 판정(심볼 번호 → StructDefault*)이다. AnalyzeStructs가 채운다.

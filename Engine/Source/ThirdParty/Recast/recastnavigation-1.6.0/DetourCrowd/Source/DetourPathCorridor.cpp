@@ -17,6 +17,7 @@
 //
 
 #include <string.h>
+#include <float.h> // ROCKS: FLT_MAX for the topology search
 #include "DetourPathCorridor.h"
 #include "DetourNavMeshQuery.h"
 #include "DetourCommon.h"
@@ -350,7 +351,8 @@ local area path search to try to re-optimize the corridor.
 The more inaccurate the agent movement, the more beneficial this function becomes. Simply adjust the frequency of 
 the call to match the needs to the agent.
 */
-bool dtPathCorridor::optimizePathTopology(dtNavMeshQuery* navquery, const dtQueryFilter* filter)
+bool dtPathCorridor::optimizePathTopology(dtNavMeshQuery* navquery, const dtQueryFilter* filter,
+										  const float heuristicScale) // ROCKS: filter heuristic scale
 {
 	dtAssert(navquery);
 	dtAssert(filter);
@@ -364,7 +366,8 @@ bool dtPathCorridor::optimizePathTopology(dtNavMeshQuery* navquery, const dtQuer
 	
 	dtPolyRef res[MAX_RES];
 	int nres = 0;
-	navquery->initSlicedFindPath(m_path[0], m_path[m_npath-1], m_pos, m_target, filter);
+	// ROCKS: the filter heuristic scale and no cost limit (Unreal Engine DT_REAL_MAX).
+	navquery->initSlicedFindPath(m_path[0], m_path[m_npath-1], m_pos, m_target, heuristicScale, FLT_MAX, filter);
 	navquery->updateSlicedFindPath(MAX_ITER, 0);
 	dtStatus status = navquery->finalizeSlicedFindPathPartial(m_path, m_npath, res, &nres, MAX_RES);
 	

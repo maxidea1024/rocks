@@ -58,8 +58,7 @@ constexpr TextLiteral OutputLogCategoryFiltersLabel =
 constexpr TextLiteral OutputLogShowAllLabel = Loc("ToolElements.OutputLog.ShowAll", "Show All");
 // 행 메뉴 문구다(UE "Copy"·"Select All"·"Clear Log" — 1636행).
 constexpr TextLiteral OutputLogCopyLabel = ui::CommonText::Copy;
-constexpr TextLiteral OutputLogSelectAllLabel =
-    Loc("ToolElements.OutputLog.SelectAll", "Select All");
+constexpr TextLiteral OutputLogSelectAllLabel = ui::CommonText::SelectAll;
 constexpr TextLiteral OutputLogClearLabel = Loc("ToolElements.OutputLog.Clear", "Clear Log");
 // 줄 높이를 재는 글자다(위·아래로 긴 글자).
 constexpr StringView OutputLogProbeText = "Wg[]";

@@ -146,6 +146,32 @@ public:
     // 컴파일 때 대조하지 않는다(링크가 관문 — h-D1).
     const LiteralDictionary* DictionaryFor(LiteralKind kind) const noexcept;
 
+    // 호출 노드 call이 검증 리터럴 `Tag`·`Action`·`CVar` 호출이면 그 종류를 kind에 두고 참이다
+    // (callee가 prelude 리터럴 심볼 — 같은 이름의 지역·사용자 선언은 아니다, ScriptRuntime 24장
+    // 28.8절 h3-D4). 대조와 같은 종류 표다. Check 뒤, 범위 밖 번호는 거짓이다.
+    // 사용 예: 언어 서버의 리터럴 인자 자동완성(Docs/Design/SparksTools.ko.md 11.6절).
+    bool LiteralCallKind(uint32 module, uint32 call, LiteralKind& kind) const noexcept;
+
+    // module의 이름 문자열 node(검증 리터럴 `Tag`의 인자)가 사전 redirect로 받은 옛 이름이면 대상
+    // 이름(사전 글자 — 컴파일이 사는 동안 유효), 아니면 빈 view다(h-D3). IR 내림과 언어 서버의
+    // redirect 수정(h3-D3)이 쓴다.
+    StringView LiteralRedirectOf(uint32 module, uint32 node) const noexcept;
+
+    // 같은 컴파일의 `@cvar` 필드 하나다(이름은 escape를 푼 글자 — 컴파일이 사는 동안 유효).
+    struct ScriptCVarInfo {
+        StringView name;
+        LiteralValueType type = LiteralValueType::None;
+    };
+
+    // `@cvar` 필드 표다(심볼 순 — 이름이 보간 없는 문자열이고 타입이 bool·int·float·string인
+    // 필드). Types 단계 Check 뒤에 채워진다. CVar 리터럴 대조(S0433·S0434)와 언어 서버 자동완성이
+    // 같은 표를 본다(h3-D4). ScriptCVarAt의 범위 밖은 Fatal이다.
+    usize ScriptCVarCount() const noexcept {
+        return scriptCVars_.Size();
+    }
+
+    ScriptCVarInfo ScriptCVarAt(usize index) const noexcept;
+
     uint32 PackageCount() const noexcept {
         return static_cast<uint32>(packages_.Size());
     }
@@ -381,6 +407,21 @@ private:
         TextRef former;
     };
 
+    // 사전 redirect로 받은 태그 리터럴(ScriptRuntime 24장 28.2절 h-D3)이다. node는 이름 문자열
+    // 노드이고 target은 사전 글자(dictionaries_ 안 — 컴파일이 사는 동안 유효)다.
+    struct LiteralRedirect {
+        uint32 module = 0;
+        uint32 node = 0;
+        StringView target;
+    };
+
+    // `@cvar` 필드 표의 원소다(이름은 scriptCVarText_ 안).
+    struct ScriptCVar {
+        uint32 offset = 0;
+        uint32 length = 0;
+        LiteralValueType type = LiteralValueType::None;
+    };
+
     // 검사한 `Loc` 문구다(LocText — offset은 `Loc(...)` 식의 첫 byte).
     struct LocTextRef {
         uint32 module = 0;
@@ -449,6 +490,9 @@ private:
     Array<uint8> lowered_;
     Array<PendingIdRef> pendingIds_;
     Array<LocTextRef> locTexts_;
+    Array<LiteralRedirect> literalRedirects_;
+    Array<char> scriptCVarText_;
+    Array<ScriptCVar> scriptCVars_;
     // 심볼마다 manifest로 푼 안정 ID다(type·field·subobject — 발급 대기·그 밖은 0, bytecode 형식 8
     // CLAS가 싣는다 — ScriptRuntime SR-D3).
     Array<BytecodeStableId> symbolIds_;

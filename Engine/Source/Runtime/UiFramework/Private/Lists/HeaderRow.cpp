@@ -5,6 +5,7 @@
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Lists/HeaderRow.h>
 #include <UiFramework/Popups/TextToolTip.h>
@@ -21,8 +22,12 @@ namespace {
 
 constexpr StringView HeaderRowStyleKey = "TableView.Header";
 // 열 메뉴 첫 항목이다(UE SHeaderRow GetToggleAllColumnsText — 모두 보이면 None).
-constexpr StringView SelectAllColumnsLabel = "Select: All";
-constexpr StringView SelectNoColumnsLabel = "Select: None";
+constexpr TextLiteral SelectAllColumnsLabel =
+    Loc("UiFramework.HeaderRow.SelectAllColumns", "Select: All",
+        {.note = "Column menu entry that shows every column of a table."});
+constexpr TextLiteral SelectNoColumnsLabel =
+    Loc("UiFramework.HeaderRow.SelectNoColumns", "Select: None",
+        {.note = "Column menu entry that hides every hideable column of a table."});
 constexpr LogCategory LogHeaderRow{"UiFramework.HeaderRow"};
 
 bool IsValidHeaderLength(float value) noexcept {
@@ -462,7 +467,7 @@ Result<SharedPtr<Element>> HeaderRow::MakeColumnMenu() noexcept {
     // 열마다 보이기 체크(숨길 수 없는 열은 쓸 수 없음).
     MenuBuilder menu(context.Value(), columnMenu_.Get());
     menu.AddEntry(
-        Text::FromValue(AreAllColumnsVisible() ? SelectNoColumnsLabel : SelectAllColumnsLabel),
+        AreAllColumnsVisible() ? Text(SelectNoColumnsLabel) : Text(SelectAllColumnsLabel),
         {.execute = Delegate<void()>::CreateLambda([this]() noexcept { ToggleAllColumns(); }),
          .canExecute =
              Delegate<bool()>::CreateLambda([this]() noexcept { return HasHideableColumn(); }),
