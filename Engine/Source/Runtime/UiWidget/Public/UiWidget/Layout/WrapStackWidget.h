@@ -28,7 +28,9 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "spacing") Vec2 spacing_ {};
+    ROCKS_PROPERTY(Name = "spacing", Edit, Category = "Content Layout",
+                   DisplayName = "Inner Slot Padding", Min = 0)
+    Vec2 spacing_{};
 };
 
 } // namespace rocks::ui

@@ -10,6 +10,7 @@ TypeId ScaleLayerWidget::SlotType() const noexcept {
 }
 
 ScaleLayerWidget::ScaleLayerWidget(Allocator& allocator) noexcept : ContentWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> ScaleLayerWidget::CreatePanel(Allocator& allocator) noexcept {
@@ -34,8 +35,8 @@ Result<void> ScaleLayerWidget::SetFit(FitMode mode, FitDirection direction) noex
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    fitMode_ = static_cast<uint8>(mode);
-    fitDirection_ = static_cast<uint8>(direction);
+    fitMode_ = ToWidgetFitMode(mode);
+    fitDirection_ = ToWidgetFitDirection(direction);
     if (auto live = CachedElement()) {
         ApplyProperties(*live);
     }
@@ -62,7 +63,7 @@ Vec2 ScaleLayerWidget::Alignment() const noexcept {
 
 void ScaleLayerWidget::ApplyProperties(Element& element) noexcept {
     auto& native = StaticElementCast<FitBox>(element);
-    native.SetFit(static_cast<FitMode>(fitMode_), static_cast<FitDirection>(fitDirection_));
+    native.SetFit(ToElement(fitMode_), ToElement(fitDirection_));
     (void)native.SetUserScale(userScale_);
     (void)native.SetAlignment(alignment_);
 }

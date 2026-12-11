@@ -5,6 +5,7 @@
 namespace rocks::ui {
 
 StackPanelWidget::StackPanelWidget(Allocator& allocator) noexcept : PanelWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<ObjectHandle> StackPanelWidget::AddAt(ObjectRegistry& objects, ObjectHandle child,

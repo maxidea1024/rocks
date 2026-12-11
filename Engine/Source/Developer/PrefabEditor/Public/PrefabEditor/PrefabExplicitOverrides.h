@@ -108,6 +108,13 @@ public:
     // 같다(할당 없음).
     Result<void> Remove(PrefabNodeRef node, const TypeLease& lease,
                         Span<const PathStep> path) noexcept;
+    // node의 명시 단위 가운데 unit과 그 아래 단위를 지운다(없으면 무동작). unit은 이미 정규화한
+    // 단위(필드 ID 사슬 — override 값 항목 경로)라 lease가 필요 없다. Apply가 원형으로 올린 값의
+    // 표지를 지울 때 쓴다(Docs/Design/Prefab 16.29.12절 PF7c2c).
+    //
+    // 사용 예:
+    //   explicitOverrides.RemoveUnder(address, value.path.View());
+    void RemoveUnder(PrefabNodeRef node, Span<const Guid> unit) noexcept;
     // node의 최상위 key 단위 필드 field에 명시 key를 더한다(이미 있으면 성공). 수집은 인스턴스에 그
     // key가 있으면 지금 값을 넣기·쓰기로, 없으면 지움으로 기록한다.
     // 오류: 주소 검사(위)·key가 정규형이 아님(ReadPathKey) InvalidArgument, field가 lease 스키마에

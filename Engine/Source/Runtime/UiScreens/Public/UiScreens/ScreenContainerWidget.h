@@ -9,6 +9,7 @@ ROCKS_CLASS(Abstract)
 class ROCKS_UISCREENS_API ScreenContainerWidget : public Widget {
     ROCKS_GENERATED_BODY()
 public:
+    ScreenContainerWidget() noexcept;
     Result<void> BindPlayer(uint32 user) noexcept;
     Result<ObjectHandle> PushScreen(ClassRef<Screen> type) noexcept;
     Result<void> PushScreen(ObjectHandle screen) noexcept;

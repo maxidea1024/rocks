@@ -97,16 +97,17 @@ TEST(UiWidget_ShadowBoxAssetValuesFollowOneRule) {
     PropertyPathBuffer path;
     REQUIRE(ParsePropertyPath(objects, access, handle, "shape", path));
     FieldValue value(allocator);
-    value.kind = ValueKind::UInt8;
-    const auto writeShape = [&](uint64 shape) noexcept {
-        value.unsignedInteger = shape;
+    value.kind = ValueKind::Enum;
+    value.type = GeneratedType<WidgetShadowShape>::Id();
+    const auto writeShape = [&](int64 shape) noexcept {
+        value.signedInteger = shape;
         return static_cast<bool>(PathWrite(objects, access, handle, path.View(), value));
     };
 
     test::WarningCapture warnings;
     REQUIRE(warnings.started);
     // Content + spread: 새 요소도, 다시 만든 요소도 Content·spread 0이다.
-    REQUIRE(writeShape(static_cast<uint8>(ShadowShape::Content)));
+    REQUIRE(writeShape(static_cast<int64>(WidgetShadowShape::Content)));
     for (int round = 0; round < 2; ++round) {
         widget->ReleaseElements();
         auto element = widget->TakeElement(objects);
@@ -117,20 +118,18 @@ TEST(UiWidget_ShadowBoxAssetValuesFollowOneRule) {
     }
 
     CHECK(warnings.UiWarnings() == 1);
-    // 모르는 모양은 Box로 읽어 spread 그림자를 그대로 쓴다(이미 알린 상태라 다시 알리지 않는다).
-    REQUIRE(writeShape(7));
-    CHECK(widget->GetShape() == ShadowShape::Box);
+    // 선언되지 않은 모양 값은 리플렉션이 받지 않는다(46.2절 — 값이 그대로다).
+    CHECK(!writeShape(7));
+    CHECK(widget->GetShape() == ShadowShape::Content);
+    // Box는 spread 그림자를 그대로 쓰고, 바로잡힌 뒤 다시 잘못되면 다시 알린다.
+    REQUIRE(writeShape(static_cast<int64>(WidgetShadowShape::Box)));
     widget->ReleaseElements();
-    auto unknown = widget->TakeElement(objects);
-    REQUIRE(unknown);
-    CHECK(StaticElementCast<ShadowBox>(*unknown.Value()).GetShape() == ShadowShape::Box);
-    CHECK(StaticElementCast<ShadowBox>(*unknown.Value()).GetShadow() == spread);
+    auto corrected = widget->TakeElement(objects);
+    REQUIRE(corrected);
+    CHECK(StaticElementCast<ShadowBox>(*corrected.Value()).GetShape() == ShadowShape::Box);
+    CHECK(StaticElementCast<ShadowBox>(*corrected.Value()).GetShadow() == spread);
     CHECK(warnings.UiWarnings() == 1);
-    // 값이 바로잡힌 뒤 다시 잘못되면 다시 알린다.
-    REQUIRE(writeShape(static_cast<uint8>(ShadowShape::Box)));
-    widget->ReleaseElements();
-    REQUIRE(widget->TakeElement(objects));
-    REQUIRE(writeShape(7));
+    REQUIRE(writeShape(static_cast<int64>(WidgetShadowShape::Content)));
     widget->ReleaseElements();
     REQUIRE(widget->TakeElement(objects));
     CHECK(warnings.UiWarnings() == 2);

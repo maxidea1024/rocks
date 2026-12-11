@@ -1,0 +1,32 @@
+#pragma once
+
+#include <Core/Text/StringView.h>
+
+namespace rocks::editor {
+
+// 셸 주 메뉴 이름이다(Docs/Design/RocksStrata 25장 STD81 — UE MainFrame.MainMenu.*). 기능 모듈이
+// 이 이름으로 묶음·항목을 더한다(EditorShell::Menus()).
+//
+// 사용 예(기능 모듈 Startup — Edit › Configuration 항목, 31장 세부 13):
+//   (void)shell->Menus().AddEntry(owner, ShellEditMenuName, ShellEditConfigurationSection,
+//                                 {.kind = MenuEntryKind::Action, .name = "MyPanel", ...});
+inline constexpr StringView ShellMainMenuName = "Shell.MainMenu";
+inline constexpr StringView ShellFileMenuName = "Shell.MainMenu.File";
+inline constexpr StringView ShellEditMenuName = "Shell.MainMenu.Edit";
+inline constexpr StringView ShellWindowMenuName = "Shell.MainMenu.Window";
+inline constexpr StringView ShellHelpMenuName = "Shell.MainMenu.Help";
+// File › Recent Projects 하위 메뉴다(30.4절 8 ST7c3).
+inline constexpr StringView ShellRecentProjectsMenuName = "Shell.MainMenu.File.RecentProjects";
+// 셸 묶음 이름이다(자리 대상).
+inline constexpr StringView ShellFileProjectSection = "FileProject";
+inline constexpr StringView ShellFileLevelSection = "FileLevel";
+inline constexpr StringView ShellExitSection = "Exit";
+inline constexpr StringView ShellEditHistorySection = "EditHistory";
+// Edit의 설정 화면 묶음이다(UE Edit "Configuration" — 31장 세부 13). 셸이 기록 묶음 뒤에 올리고
+// 설정 화면 모듈이 항목을 더한다.
+inline constexpr StringView ShellEditConfigurationSection = "EditConfiguration";
+inline constexpr StringView ShellWindowPanelsSection = "WindowPanels";
+inline constexpr StringView ShellWindowLayoutSection = "WindowLayout";
+inline constexpr StringView ShellHelpAboutSection = "HelpAbout";
+
+} // namespace rocks::editor

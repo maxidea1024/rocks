@@ -1392,6 +1392,9 @@ SandboxSplash ShowSandboxSplash(Allocator& allocator, const EngineHostOptions& o
             if (auto source =
                     begun.Value().MakeSplashSource(allocator, TextContextSnapshot::Source())) {
                 desc.source = source.Value();
+            } else {
+                Log::Warning(LogSandboxHost, "The splash screen shows no startup progress: {Error}",
+                             ErrorCodeName(source.Error()));
             }
 
             result.startup = Move(begun.Value());

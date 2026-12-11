@@ -175,6 +175,13 @@
       "id": "75d6fd3ef5d54bf1bb739277d5afd56d",
       "aliases": [],
       "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::WidgetInputDeviceMask",
+      "id": "a776ef93f2c344ffaf61a12cfcaa5781",
+      "aliases": [],
+      "retired": false
     }
   ]
 }

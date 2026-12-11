@@ -111,4 +111,14 @@ public:
     ROCKS_PROPERTY(Notify, ScriptWritable) ScriptLink link;
 };
 
+// 수학 Optional 멤버(좁은 미러 Vec3 — 기본 unset)를 담은 struct다(ScriptRuntime 23장 27.3절
+// EI5g1 — host 배치가 모든 멤버를 덮는다).
+ROCKS_STRUCT(ScriptType)
+struct ScriptMarker {
+    ROCKS_GENERATED_BODY()
+
+    ROCKS_PROPERTY(ScriptWritable) Optional<Vec3> spot;
+    ROCKS_PROPERTY(ScriptWritable) int32 count = 1;
+};
+
 } // namespace rocks::reflection_fixture

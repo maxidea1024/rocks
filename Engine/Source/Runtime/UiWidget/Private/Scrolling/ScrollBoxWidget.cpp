@@ -46,6 +46,7 @@ TypeId ScrollBoxWidget::SlotType() const noexcept {
 
 ScrollBoxWidget::ScrollBoxWidget(Allocator& allocator) noexcept
     : PanelWidget(allocator), scrolled_(allocator) {
+    InitDefaultClipping(WidgetClipping::ClipToBounds);
 }
 
 Element& ScrollBoxWidget::ChildHost(Element& panel) noexcept {

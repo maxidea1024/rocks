@@ -34,7 +34,7 @@ Result<void> Widget::SetAccessibleText(const Text& name, const Text& summary) no
 
     accessibleText_ = Move(n);
     accessibleSummaryText_ = Move(s);
-    accessibleBehavior_ = static_cast<uint8>(AccessibleBehavior::Custom);
+    accessibleBehavior_ = WidgetAccessibleBehavior::Custom;
     accessibleSummaryBehavior_ = accessibleBehavior_;
     return Result<void>::Success();
 }
@@ -53,8 +53,8 @@ Result<void> Widget::SetAccessibleBehavior(AccessibleBehavior name, AccessibleBe
         }
     }
 
-    accessibleBehavior_ = static_cast<uint8>(name);
-    accessibleSummaryBehavior_ = static_cast<uint8>(summary);
+    accessibleBehavior_ = ToWidgetAccessibleBehavior(name);
+    accessibleSummaryBehavior_ = ToWidgetAccessibleBehavior(summary);
     childrenAccessible_ = allowChildren;
     return Result<void>::Success();
 }

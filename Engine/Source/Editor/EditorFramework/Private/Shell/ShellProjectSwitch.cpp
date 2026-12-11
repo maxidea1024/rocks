@@ -33,6 +33,8 @@ constexpr TextLiteral SwitchFailedText =
     Loc("Shell.Projects.SwitchFailed", "Rocks Strata could not be restarted with the project");
 constexpr TextLiteral SwitchOffText =
     Loc("Shell.Projects.SwitchOff", "Rocks Strata cannot restart itself in this run");
+constexpr TextLiteral RestartFailedText =
+    Loc("Shell.Restart.Failed", "Rocks Strata could not be restarted");
 constexpr TextLiteral SwitchDialogFailedText =
     Loc("Shell.Projects.DialogFailed", "The project file dialog could not be shown");
 constexpr TextLiteral BrowseTitleText = Loc("Shell.Projects.BrowseTitle", "Open Project");
@@ -238,6 +240,38 @@ void ShellProjectSwitch::Launch() noexcept {
               "Restarted Rocks Strata with the project {Path} as process {Id}; closing this shell",
               path, launched.Value());
     pending_.Clear();
+    CloseForRelaunch();
+}
+
+Result<void> ShellProjectSwitch::Restart() noexcept {
+    if (!CanSwitch()) {
+        Log::Warning(LogEditorFramework,
+                     "Rocks Strata cannot restart: it was started without its executable path");
+        Notify(SwitchOffText, {});
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    // 바뀐 레벨을 묻는다. 답(Save 성공·Don't Save) 뒤에 띄운다. 취소하면 아무것도 띄우지 않는다.
+    ShellProjectSwitch* self = this;
+    levels_.ConfirmDiscard(
+        ShellLevels::Continuation::CreateLambda([self]() noexcept { self->LaunchRestart(); }));
+    return Result<void>::Success();
+}
+
+void ShellProjectSwitch::LaunchRestart() noexcept {
+    // 같은 인자 그대로다(프로젝트 위치 인자·옵션 모두 — UE RestartEditor).
+    auto launched = RelaunchStrata(allocator_, executablePath_, launchArguments_);
+    if (!launched) {
+        Notify(RestartFailedText, {});
+        return;
+    }
+
+    Log::Info(LogEditorFramework, "Restarted Rocks Strata as process {Id}; closing this shell",
+              launched.Value());
+    CloseForRelaunch();
+}
+
+void ShellProjectSwitch::CloseForRelaunch() noexcept {
     // 묻기는 끝났다. 닫기 guard가 다시 묻지 않게 확인 표지를 켠다.
     levels_.ConfirmExit();
     if (primary_ == nullptr) {

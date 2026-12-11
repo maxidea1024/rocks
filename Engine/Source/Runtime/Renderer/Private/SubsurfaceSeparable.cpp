@@ -349,4 +349,54 @@ Vec4d SubsurfaceSeparablePixel(const SubsurfaceImage& input, const SubsurfaceSce
     return Vec4d(out[0], out[1], out[2], vertical ? 1.0 : outDepth);
 }
 
+SubsurfaceRecombineProfile SubsurfaceRecombineProfileOf(const SubsurfaceAtlasView& atlas,
+                                                        double profileEncoded) noexcept {
+    const uint32 row = ProfileNumber(profileEncoded);
+    const Vec4d tint = SeparableAtlasTexel(atlas, SubsurfaceTintScaleColumn, row);
+    const Vec4d last =
+        SeparableAtlasTexel(atlas, SubsurfaceKernel2Column + SubsurfaceKernel2Size - 1u, row);
+    SubsurfaceRecombineProfile profile;
+    profile.tint = Vec3d(tint.x, tint.y, tint.z);
+    profile.radiusScale = last.w * SubsurfaceKernelTableMaxA;
+    return profile;
+}
+
+double SubsurfacePixelSizeRadius(double profileRadiusScale, double sssScaleX, double depth,
+                                 double scatterExtentX) noexcept {
+    const double finalStep = sssScaleX / depth * SubsurfaceRadiusScale * profileRadiusScale;
+    return finalStep / (0.5 / scatterExtentX);
+}
+
+double SubsurfaceFullResLerp(double profileRadiusScale, double pixelRadiusScale, double sssScaleX,
+                             double depth, double scatterExtentX) noexcept {
+    const double pixelSizeRadius =
+        SubsurfacePixelSizeRadius(profileRadiusScale, sssScaleX, depth, scatterExtentX);
+    return SeparableSaturate(pixelSizeRadius - SubsurfaceFullResLerpPixelSize) *
+           SeparableSaturate(pixelRadiusScale * SubsurfaceFullResLerpOpacityScale);
+}
+
+Vec3d SubsurfaceRecombineColor(const Vec4d& color, const Vec3d& storedBaseColor,
+                               const Vec4d& scatter, const Vec3d& tint, double lerp) noexcept {
+    const double luminance = color.x * LuminanceWeights[0] + color.y * LuminanceWeights[1] +
+                             color.z * LuminanceWeights[2];
+    const double diffuseFactor = luminance > 0.0 ? SeparableSaturate(color.w / luminance) : 0.0;
+    const double rgb[3] = {color.x, color.y, color.z};
+    const double scatterRgb[3] = {scatter.x, scatter.y, scatter.z};
+    const double fadedTint[3] = {tint.x * lerp, tint.y * lerp, tint.z * lerp};
+    const double base[3] = {storedBaseColor.x, storedBaseColor.y, storedBaseColor.z};
+    const double alpha = math::Max(scatter.w, static_cast<double>(SubsurfaceRecombineMinAlpha));
+    double out[3] = {};
+    for (int32 channel = 0; channel < 3; ++channel) {
+        const double diffuse = rgb[channel] * diffuseFactor;
+        const double specular = rgb[channel] * (1.0 - diffuseFactor);
+        const double mixed =
+            fadedTint[channel] == 0.0
+                ? diffuse
+                : diffuse + (scatterRgb[channel] / alpha - diffuse) * fadedTint[channel];
+        out[channel] = mixed * base[channel] + specular;
+    }
+
+    return Vec3d(out[0], out[1], out[2]);
+}
+
 } // namespace rocks::render

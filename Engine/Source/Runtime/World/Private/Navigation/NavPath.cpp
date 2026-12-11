@@ -3,7 +3,7 @@
 
 namespace rocks {
 
-NavPath::NavPath(Allocator& allocator) noexcept : points(allocator) {
+NavPath::NavPath(Allocator& allocator) noexcept : points(allocator), corridor(allocator) {
 }
 
 double NavPath::Length() const noexcept {

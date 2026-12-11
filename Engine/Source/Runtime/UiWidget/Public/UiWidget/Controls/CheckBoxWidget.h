@@ -29,8 +29,11 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "checked", Notify) bool checked_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "indeterminate") bool indeterminate_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "checked", Notify, Edit, Category = "Appearance")
+    bool checked_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "indeterminate", Edit, Category = "Appearance",
+                   Help = "Shows the undetermined state; wins over Checked when both are on.")
+    bool indeterminate_ = false;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "stateChanged", Params = "state")
     Event<WidgetCheckState> stateChanged_;
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "checkStateChanged", Params = "checked")

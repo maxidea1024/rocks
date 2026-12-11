@@ -36,14 +36,15 @@ bool ButtonWidget::IsHovered() const noexcept {
 
 Result<void> ButtonWidget::SetInputMethods(ButtonClickMethod click, ButtonClickMethod touch,
                                            ButtonPressMethod press) noexcept {
+    // 터치에는 Up이 없다(UE EButtonTouchMethod — Docs/Design/UiToolkit 46.2절).
     if (click > ButtonClickMethod::Precise || touch > ButtonClickMethod::Precise ||
-        press > ButtonPressMethod::Up) {
+        touch == ButtonClickMethod::Up || press > ButtonPressMethod::Up) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    clickMethod_ = static_cast<uint8>(click);
-    touchMethod_ = static_cast<uint8>(touch);
-    pressMethod_ = static_cast<uint8>(press);
+    clickMethod_ = ToWidgetButtonClickMethod(click);
+    touchMethod_ = static_cast<WidgetButtonTouchMethod>(touch);
+    pressMethod_ = ToWidgetButtonPressMethod(press);
     if (auto live = CachedElement()) {
         return StaticElementCast<Button>(*live).SetInputMethods(click, touch, press);
     }
@@ -104,9 +105,8 @@ void ButtonWidget::ApplyProperties(Element& element) noexcept {
     (void)button.SetStyle(style_);
     (void)button.SetContentPadding(padding_);
     button.SetFocusable(focusable_);
-    (void)button.SetInputMethods(static_cast<ButtonClickMethod>(clickMethod_),
-                                 static_cast<ButtonClickMethod>(touchMethod_),
-                                 static_cast<ButtonPressMethod>(pressMethod_));
+    (void)button.SetInputMethods(ToElement(clickMethod_), ToElement(touchMethod_),
+                                 ToElement(pressMethod_));
 }
 
 Event<>& ButtonWidget::OnPressed() noexcept {

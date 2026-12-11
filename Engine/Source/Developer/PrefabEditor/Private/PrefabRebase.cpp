@@ -98,6 +98,76 @@ Result<bool> Changed(PrefabLevelPlacements& placements, const PrefabInstanceReco
     return Result<bool>::Success(false);
 }
 
+// 다음 기준 원형이 흡수하는 추가 중첩 층 G를 out에 담는다(Docs/Design/Prefab/19-Pf7c2Apply.ko.md
+// 추가 중첩 흡수 — Apply가 G를 새 중첩 배치로 올린 뒤): 지금 원형 층 표 행 (G, prefab, transform)과
+// 경로가 [G] 하나이고 중첩 prefab·transform 성분이 정확히 같은 행이 다음 기준 원형에 있으면 흡수다.
+// 층이 없으면 공급을 부르지 않는다. lease 공급은 판정하지 않는다(다음 원형 해석 뒤 거부한다). 오류:
+// 공급 오류(Error 로그), 할당 실패.
+Result<void> RebaseAbsorbedLayers(PrefabLevelPlacements& placements,
+                                  const PrefabInstanceRecord& record, Array<Guid>& out,
+                                  AssetDiagnostic* failure) noexcept {
+    out.Clear();
+    const Span<const PrefabLayeredNested> layers = record.archetype->LayeredNested();
+    if (layers.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    const PrefabPlacementArchetypes& archetypes = placements.Archetypes();
+    auto source = archetypes.resolve(record.asset, failure, archetypes.user);
+    if (!source) {
+        Log::Error(LogPrefabRebase,
+                   "Prefab {Prefab} instance {Instance} could not be rebased: the prefab could not "
+                   "be resolved: {Error}",
+                   record.asset.value, record.instanceGuid, ErrorCodeName(source.Error()));
+        return Result<void>::Failure(source.Error());
+    }
+
+    const PrefabArchetype* base = source.Value().archetype.Get();
+    if (base == nullptr || source.Value().lease.IsValid()) {
+        return Result<void>::Success();
+    }
+
+    for (const PrefabLayeredNested& layer : layers) {
+        for (const PrefabArchetypePath& row : base->Paths()) {
+            if (row.path.Size() != 1 || !(row.path[0] == layer.node)) {
+                continue;
+            }
+
+            // 같은 G의 다른 배치는 흡수하지 않는다 — 다음 원형 해석이 겹침으로 거부한다. 원인을
+            // 여기서 알린다.
+            const Transform& at = row.transforms[0];
+            const bool sameTransform = at.rotation == layer.transform.rotation &&
+                                       at.translation == layer.transform.translation &&
+                                       at.scale == layer.transform.scale;
+            if (row.prefab != layer.prefab || !sameTransform) {
+                Log::Error(
+                    LogPrefabRebase,
+                    "Prefab {Prefab} instance {Instance} adds nested layer {Layer} (prefab "
+                    "{Added}), but the prefab now holds a nested placement with that id "
+                    "and {What} (prefab {Held}); remove the added nested prefab from the "
+                    "instance or make the placements match",
+                    record.asset.value, record.instanceGuid, layer.node, layer.prefab.value,
+                    StringView(row.prefab != layer.prefab ? "another prefab" : "another transform"),
+                    row.prefab.value);
+                break;
+            }
+
+            if (!out.TryPushBack(layer.node)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            Log::Debug(
+                LogPrefabRebase,
+                "Prefab {Prefab} instance {Instance} absorbs its added nested layer {Layer}, "
+                "which the prefab now holds as a nested placement",
+                record.asset.value, record.instanceGuid, layer.node);
+            break;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 void ResetResult(PrefabRebaseResult& out, PrefabInstanceId instance) noexcept {
     out.old = instance;
     out.current = instance;
@@ -150,7 +220,8 @@ private:
 // 대상 하나의 다시 spawn 재료다.
 struct RebaseStaged {
     explicit RebaseStaged(Allocator& allocator) noexcept
-        : roots(allocator), prepared(allocator), next(allocator) {
+        : roots(allocator), prepared(allocator), next(allocator), absorbed(allocator),
+          absorbedIssues(allocator) {
     }
 
     // fill이 준 addedRoots를 가진 사본으로 바꾼다(일괄 전파는 다른 대상의 fill이 끝난 뒤에 쓴다 —
@@ -179,6 +250,20 @@ struct RebaseStaged {
     // 다음 기록과 다음 원형이다.
     PrefabPlacement next;
     SharedPtr<const PrefabArchetype> archetype;
+    // 다음 기준 원형이 흡수한 추가 중첩 층 G다(비지 않으면 next는 그 G 없이 다시 모은 기록이다).
+    Array<Guid> absorbed;
+    // 흡수가 있을 때 next Capture의 진단이다(next 번호를 가리킨다 — 다음 상태의 진단).
+    Array<PrefabOverrideIssue> absorbedIssues;
+
+    // 다음 상태 기록이다(흡수가 있으면 G 없이 다시 모은 next, 아니면 S).
+    const PrefabPlacement& NextState() const noexcept {
+        return absorbed.IsEmpty() ? prepared.current.placement : next;
+    }
+
+    // 다음 상태 진단이다(흡수가 있으면 next Capture의 것, 아니면 S Capture의 것).
+    Span<const PrefabOverrideIssue> NextIssues() const noexcept {
+        return absorbed.IsEmpty() ? prepared.captureIssues.View() : absorbedIssues.View();
+    }
     // 다음 기록이 S이면(전파) S Capture 진단이 다음 상태의 진단이다. 되돌리기(다음 기록 = state)는
     // 비운다.
     bool nextIsCurrent = true;
@@ -209,9 +294,31 @@ Result<void> StageRebase(PrefabLevelPlacements& placements, PrefabInstanceId ins
     }
 
     staged.level = staged.prepared.record->level;
-    if (auto copied = CopyPrefabEditPlacement(staged.prepared.current.placement, staged.next);
-        !copied) {
-        return copied;
+    if (auto found =
+            RebaseAbsorbedLayers(placements, *staged.prepared.record, staged.absorbed, failure);
+        !found) {
+        return found;
+    }
+
+    if (staged.absorbed.IsEmpty()) {
+        if (auto copied = CopyPrefabEditPlacement(staged.prepared.current.placement, staged.next);
+            !copied) {
+            return copied;
+        }
+    } else {
+        // 흡수한 층의 G 항목 없이 다시 모은다(번호를 처음부터 매긴다). 바꾸기 전 상태(before·
+        // 되돌림)는 옛 층 원형과 맞는 S 그대로다. 다음 상태 진단은 이 Capture의 것이다(G 뒤 추가
+        // 항목 번호가 S와 다르다).
+        PrefabPlacementCaptureInput again = staged.capture;
+        again.numbers = nullptr;
+        again.frameMismatches = nullptr;
+        again.absorbedNested = staged.absorbed.View();
+        staged.absorbedIssues.Clear();
+        if (auto captured = CapturePrefabPlacement(placements.Prefabs(), instance, again,
+                                                   staged.next, &staged.absorbedIssues, failure);
+            !captured) {
+            return captured;
+        }
     }
 
     const Guid instanceGuid = staged.prepared.current.placement.instanceGuid;
@@ -239,9 +346,11 @@ Result<void> StageRebase(PrefabLevelPlacements& placements, PrefabInstanceId ins
 }
 
 // 잃은 레벨 인스턴스의 지금 기록 S를 배치 보관에 넣는다(16.22절 — 다음 저장이 배치를 지우지 않고
-// RetryFailedPrefabPlacements가 다시 펼친다). 세션 인스턴스는 세션을 다시 열면 되므로 넣지 않는다.
+// RetryFailedPrefabPlacements가 다시 펼친다). 추가 중첩 흡수가 있으면 G 없는 다음 기록이다(다시
+// 펼치기는 지금 공급 P'로 하므로 G를 담으면 늘 겹침이고, 저장 sync도 NestedInstance를 거부한다).
+// 세션 인스턴스는 세션을 다시 열면 되므로 넣지 않는다.
 void KeepLostInstance(PrefabLevelPlacements& placements, const RebaseStaged& staged) noexcept {
-    const PrefabPlacement& placement = staged.prepared.current.placement;
+    const PrefabPlacement& placement = staged.NextState();
     if (auto kept = placements.KeepPlacement(staged.level, placement); !kept) {
         Log::Error(LogPrefabRebase,
                    "Prefab {Prefab} lost instance {Instance} could not be kept as a failed "
@@ -261,8 +370,9 @@ void KeepLostInstance(PrefabLevelPlacements& placements, const RebaseStaged& sta
 // (강제 다시 spawn, 되돌리기 입력, 판정이 다시 spawn을 고름, 중간 쓰기 실패).
 bool RebaseInPlace(RebaseStaged& staged, const PrefabRebaseOptions& options,
                    RebaseFailures& failures) noexcept {
-    // 되돌리기(다음 기록 = state)는 규칙의 전제(S = 지금 Capture)가 없어 늘 다시 spawn이다.
-    if (options.respawnOnly || !staged.nextIsCurrent) {
+    // 되돌리기(다음 기록 = state)는 규칙의 전제(S = 지금 Capture)가 없어 늘 다시 spawn이다. 추가
+    // 중첩 흡수도 다시 spawn이다(추적 항목의 spawn 집합이 G를 담아 새 원형과 어긋난다).
+    if (options.respawnOnly || !staged.nextIsCurrent || !staged.absorbed.IsEmpty()) {
         return false;
     }
 
@@ -438,10 +548,10 @@ void RespawnRebaseGroup(PrefabLevelPlacements& placements, ObjectHandle level,
             PrefabSessionRespawnHooks(*staged.session, input);
         }
 
-        // 전파의 다음 상태는 S 그대로라 S Capture 진단이 그 진단이다(되돌리기는 없음).
+        // 전파의 다음 상태는 S(흡수면 G 없이 다시 모은 기록)라 그 Capture 진단이 그 진단이다
+        // (되돌리기는 없음).
         const Span<const PrefabOverrideIssue> nextIssues =
-            staged.nextIsCurrent ? staged.prepared.captureIssues.View()
-                                 : Span<const PrefabOverrideIssue>{};
+            staged.nextIsCurrent ? staged.NextIssues() : Span<const PrefabOverrideIssue>{};
         diagnostic = AssetDiagnostic{};
         auto respawned =
             RespawnPrefabInstance(staged.prepared, rows, static_cast<uint32>(slot), input,

@@ -1,0 +1,63 @@
+module "Main"
+compiler "sparks 0.4.0"
+profile full
+content 73906b1e1725d1399dfda33270095fd76cffb61ba749f60ad992db149ff31ae4
+interface 9ecf4d50fe5411403dd6e4f695806f41d1a2f07fc69cf7d0d2efa0baa0f25f38
+k0 = 0x0000000000000000
+t0 = "Clocked.on Tick"
+t1 = ">f64"
+t2 = "Time.Delta"
+t3 = "Time.FixedDelta"
+t4 = "Time.UiDelta"
+t5 = "Time.GameSeconds"
+t6 = "Clocked.Seconds"
+t7 = ">i64"
+t8 = "Time.Frame"
+t9 = "Clocked.Frames"
+t10 = "Clocked.$init"
+t11 = "Clocked"
+t12 = "Actor"
+t13 = "Seconds"
+t14 = "float"
+t15 = "Frames"
+t16 = "int"
+t17 = "sparks 0.4.0"
+t18 = "Main"
+ref0 = language Time.Delta args ">f64"
+ref1 = language Time.FixedDelta args ">f64"
+ref2 = language Time.UiDelta args ">f64"
+ref3 = language Time.GameSeconds args ">f64"
+ref4 = field Clocked.Seconds args ">f64"
+ref5 = language Time.Frame args ">i64"
+ref6 = field Clocked.Frames args ">i64"
+class0 = Clocked : Actor s2 r0 b0 init Clocked.$init base 5a7e0000000000000000000000000001
+  field Seconds s0 x1 float
+  field Frames s1 x1 int
+  hook Tick Clocked.on Tick
+
+function Clocked.on Tick  scalar=2/3 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body c9284769c2efab0fcda0b41b3139a8fa20d0a41a388a86af3ccafd3befd8a523
+  0000  CALLL  ref0    ; 6:19
+  0001  MOV.S  s0, s2    ; 6:19
+  0002  CALLL  ref1    ; 6:32
+  0003  MOV.S  s1, s2    ; 6:32
+  0004  ADD.F64  s0, s0, s1    ; 6:19
+  0005  CALLL  ref2    ; 6:50
+  0006  MOV.S  s1, s2    ; 6:50
+  0007  ADD.F64  s0, s0, s1    ; 6:19
+  0008  CALLL  ref3    ; 6:65
+  0009  MOV.S  s1, s2    ; 6:65
+  0010  ADD.F64  s0, s0, s1    ; 6:19
+  0011  SETF.S  r0, s0, ref4    ; 6:9
+  0013  CALLL  ref5    ; 7:18
+  0014  MOV.S  s0, s2    ; 7:18
+  0015  SETF.S  r0, s0, ref6    ; 7:9
+  0017  RET  -    ; 8:5
+
+function Clocked.$init  scalar=1/1 ref=1/1 buf=0/0 params=0/1/0 returns sx0
+  body 2db51306bb1bf8956a018e6b7ce48e2c34c8a1a2d2a96236036ad933d96fe1d6
+  0000  LOADK  s0, k0    ; 2:5
+  0001  SETF.S  r0, s0, ref4    ; 2:5
+  0003  LOADI  s0, 0    ; 3:5
+  0004  SETF.S  r0, s0, ref6    ; 3:5
+  0006  RET  -    ; 9:1

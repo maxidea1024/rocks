@@ -35,7 +35,7 @@ void ScaleByRatio(const double* start, uint32 axis, double value, double* out) n
 } // namespace
 
 bool InspectorSource::KeepsRatio(const InspectorNode& member) const noexcept {
-    return settings_ != nullptr && settings_->preserveScaleRatio &&
+    return preferences_ != nullptr && preferences_->Values().preserveScaleRatio &&
            member.parent != InspectorNoNode && table_.nodes[member.parent].keepsRatio;
 }
 

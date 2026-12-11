@@ -2,6 +2,8 @@
 
 #include <UiWidget/Core/Widget.h>
 #include <UiFramework/Controls/ProgressBar.h>
+#include <UiWidget/Controls/WidgetProgressDirection.h>
+#include <UiWidget/Controls/WidgetProgressFillStyle.h>
 
 namespace rocks::ui {
 
@@ -29,12 +31,23 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify) float value_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "direction") uint8 direction_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "marquee", Notify) bool marquee_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "fillColor", Notify) LinearColor fillColor_ { 1, 1, 1, 1 };
-    ROCKS_PROPERTY(ReadOnly, Name = "borderPadding") Vec2 borderPadding_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "fillStyle") uint8 fillStyle_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify, Edit, Category = "Progress",
+                   DisplayName = "Percent", Min = 0, Max = 1)
+    float value_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "direction", Edit, Category = "Progress",
+                   DisplayName = "Bar Fill Type")
+    WidgetProgressDirection direction_ = WidgetProgressDirection::LeftToRight;
+    ROCKS_PROPERTY(ReadOnly, Name = "marquee", Notify, Edit, Category = "Progress",
+                   DisplayName = "Is Marquee")
+    bool marquee_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "fillColor", Notify, Edit, Category = "Appearance",
+                   DisplayName = "Fill Color And Opacity")
+    LinearColor fillColor_{1, 1, 1, 1};
+    ROCKS_PROPERTY(ReadOnly, Name = "borderPadding", Edit, Category = "Progress", Min = 0)
+    Vec2 borderPadding_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "fillStyle", Edit, Category = "Progress",
+                   DisplayName = "Bar Fill Style")
+    WidgetProgressFillStyle fillStyle_ = WidgetProgressFillStyle::Scale;
     ROCKS_NATIVE() Brush fillBrush_ {};
     // SetFillBrush를 불렀는지다. 부르지 않았으면 Element가 스타일 채움(UE "ProgressBar")을 쓴다.
     ROCKS_NATIVE() bool customFill_ = false;

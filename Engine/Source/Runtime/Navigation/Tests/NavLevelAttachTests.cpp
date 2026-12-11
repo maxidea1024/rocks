@@ -458,6 +458,92 @@ TEST(NavLevelAttach_DataReplacesGeometryBuild) {
     CHECK(navigation.Rebuild());
 }
 
+namespace {
+
+// 경로 관찰 Invalidated 수다(6.4절 NV6b).
+struct AttachWatchCounter {
+    void OnEvent(NavPathWatchId, NavPathEvent event, const NavPathResult*) noexcept {
+        invalidated += event == NavPathEvent::Invalidated ? 1u : 0u;
+    }
+
+    uint32 invalidated = 0;
+};
+
+} // namespace
+
+TEST(NavLevelAttach_DetachInvalidatesWatchedPaths) {
+    // 레벨 떼기가 지운 tile 위 경로는 다음 Tick에 Invalidated다(6.4절 NV6b).
+    const Array<uint8> wide = BridgeData(WideBridge);
+    REQUIRE(!wide.IsEmpty());
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    const ObjectHandle level = fixture.AdoptLevel(wide.View());
+    REQUIRE(!level.IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    const NavPathResult found =
+        navigation.FindPath(PathQuery(Vec3d(-PathEndX, 0.0, 0.0), Vec3d(PathEndX, 0.0, 0.0)));
+    REQUIRE(found.result == NavQueryResult::Success);
+    AttachWatchCounter counter;
+    const NavPathWatchId id = navigation.WatchPath(
+        found.path, NavPathWatchDelegate::CreateRaw(&counter, &AttachWatchCounter::OnEvent));
+    REQUIRE(id != InvalidNavPathWatchId);
+    REQUIRE(fixture.Tick());
+    CHECK(counter.invalidated == 0u);
+    REQUIRE(fixture.world->DestroyLevel(level));
+    CHECK(counter.invalidated == 0u);
+    REQUIRE(fixture.Tick());
+    CHECK(counter.invalidated == 1u);
+    CHECK(navigation.WatchedPathCount() == 0u);
+}
+
+TEST(NavLevelAttach_PoolGrowthKeepsWatchedPaths) {
+    // 경로 밖 레벨 붙이기가 자리를 키워도 관찰한 경로는 산다(salt 보존 — 6.4절 NV6b). 경로 위
+    // tile을 쌓아 덮는 붙이기는 다음 Tick에 Invalidated다.
+    const Vec3d eastShift(4.0 * DefaultTileWidth, 0.0, 0.0);
+    const Vec3d westShift(-4.0 * DefaultTileWidth, 0.0, 0.0);
+    const Array<uint8> home = BridgeData(WideBridge);
+    const Array<uint8> narrow = BridgeData(NarrowBridge);
+    const Array<uint8> east =
+        LevelData(Box<double>(FloorsBox.min + eastShift, FloorsBox.max + eastShift),
+                  [&](AttachFixture& f) noexcept { return f.AddFloors(WideBridge, eastShift); });
+    const Array<uint8> west =
+        LevelData(Box<double>(FloorsBox.min + westShift, FloorsBox.max + westShift),
+                  [&](AttachFixture& f) noexcept { return f.AddFloors(WideBridge, westShift); });
+    REQUIRE(!home.IsEmpty());
+    REQUIRE(!narrow.IsEmpty());
+    REQUIRE(!east.IsEmpty());
+    REQUIRE(!west.IsEmpty());
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    REQUIRE(!fixture.AdoptLevel(home.View()).IsNull());
+    REQUIRE(fixture.world->BeginPlay());
+    const NavPathResult found =
+        navigation.FindPath(PathQuery(Vec3d(-PathEndX, 0.0, 0.0), Vec3d(PathEndX, 0.0, 0.0)));
+    REQUIRE(found.result == NavQueryResult::Success);
+    AttachWatchCounter counter;
+    REQUIRE(navigation.WatchPath(found.path, NavPathWatchDelegate::CreateRaw(
+                                                 &counter, &AttachWatchCounter::OnEvent)) !=
+            InvalidNavPathWatchId);
+
+    // 붙이기 둘로 tile 수가 자리(첫 레벨 tile의 두 배)를 넘는다.
+    const NavMesh& navMesh = navigation.AgentNavMesh(0);
+    const uint32 pool = navMesh.TilePoolSize();
+    REQUIRE(!fixture.AdoptLevel(east.View()).IsNull());
+    REQUIRE(!fixture.AdoptLevel(west.View()).IsNull());
+    CHECK(navMesh.TilePoolSize() > pool);
+    REQUIRE(fixture.Tick());
+    CHECK(counter.invalidated == 0u);
+    CHECK(navigation.WatchedPathCount() == 1u);
+
+    REQUIRE(!fixture.AdoptLevel(narrow.View()).IsNull());
+    CHECK(counter.invalidated == 0u);
+    REQUIRE(fixture.Tick());
+    CHECK(counter.invalidated == 1u);
+    CHECK(navigation.WatchedPathCount() == 0u);
+}
+
 TEST(NavLevelAttach_StacksAndRestoresTiles) {
     const Array<uint8> wide = BridgeData(WideBridge);
     const Array<uint8> narrow = BridgeData(NarrowBridge);

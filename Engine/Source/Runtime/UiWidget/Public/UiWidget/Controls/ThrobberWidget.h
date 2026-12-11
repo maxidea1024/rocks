@@ -21,14 +21,24 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "pieceSize") Vec2 pieceSize_ { 8, 8 };
-    ROCKS_PROPERTY(Name = "pieceTint") LinearColor pieceTint_ { 1, 1, 1, 1 };
+    ROCKS_PROPERTY(Name = "pieceSize", Edit, Category = "Appearance", Help = "Size of each piece.")
+    Vec2 pieceSize_{8, 8};
+    ROCKS_PROPERTY(Name = "pieceTint", Edit, Category = "Appearance",
+                   Help = "Tint applied to each piece.")
+    LinearColor pieceTint_{1, 1, 1, 1};
     ROCKS_NATIVE() Brush brush_ {};
-    ROCKS_PROPERTY(Name = "animateHorizontally") bool animateHorizontally_ = true;
-    ROCKS_PROPERTY(Name = "animateVertically") bool animateVertically_ = true;
-    ROCKS_PROPERTY(Name = "animateOpacity") bool animateOpacity_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "pieceCount") uint32 pieceCount_ = 3;
-    ROCKS_PROPERTY(Name = "animating") bool animating_ = true;
+    ROCKS_PROPERTY(Name = "animateHorizontally", Edit, Category = "Appearance")
+    bool animateHorizontally_ = true;
+    ROCKS_PROPERTY(Name = "animateVertically", Edit, Category = "Appearance")
+    bool animateVertically_ = true;
+    ROCKS_PROPERTY(Name = "animateOpacity", Edit, Category = "Appearance")
+    bool animateOpacity_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "pieceCount", Edit, Category = "Appearance",
+                   DisplayName = "Number Of Pieces", Min = 1, Max = 25)
+    uint32 pieceCount_ = 3;
+    ROCKS_PROPERTY(Name = "animating", Edit, Category = "Appearance",
+                   Help = "Animates the pieces. When off, they are drawn still.")
+    bool animating_ = true;
 };
 
 } // namespace rocks::ui

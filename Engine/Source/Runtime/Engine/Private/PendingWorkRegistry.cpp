@@ -2,6 +2,7 @@
 #include <Core/Move.h>
 #include <Engine/EngineLog.h>
 #include <Engine/PendingWorkRegistry.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Platform/Clock.h>
 #include <Progress/ProgressBinding.h>
@@ -12,7 +13,8 @@ namespace rocks {
 namespace {
 
 // FinishAll이 보이는 막는 진행 작업의 제목이다(UE "Compiling Shaders" 진행 창 대응).
-constexpr StringView PendingFinishTitle = "Finishing background work";
+constexpr TextLiteral PendingFinishTitle =
+    Loc("Engine.PendingWork.FinishTitle", "Finishing background work");
 constexpr usize PendingNotFound = NumericLimits<usize>::Max();
 
 } // namespace
@@ -267,7 +269,7 @@ Result<void> PendingWorkRegistry::FinishAll() noexcept {
         PendingWorkSource& source = *entries_[index].source;
         if (!taskTried && source.RemainingCount() != 0) {
             taskTried = true;
-            const Text title = Text::FromValue(PendingFinishTitle);
+            const Text title = PendingFinishTitle;
             ProgressTaskDesc desc;
             desc.title = &title;
             desc.presentation = ProgressPresentation::Blocking;

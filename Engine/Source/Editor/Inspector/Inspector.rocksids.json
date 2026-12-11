@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "entries": [
+    {
+      "kind": "field",
+      "name": "rocks::editor::InspectorUserSettings::preserveScaleRatio",
+      "id": "47f98e89a06a4102b1ab4ba00e2db588",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::editor::InspectorUserSettings",
+      "id": "f60565c7113441b2a97c52387b16ee41",
+      "aliases": [],
+      "retired": false
+    }
+  ]
+}

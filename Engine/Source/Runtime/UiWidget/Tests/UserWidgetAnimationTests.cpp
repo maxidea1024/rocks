@@ -47,7 +47,7 @@ TEST(UiWidget_AnimationsSerializeCurvesAndTargetStableWidgetIds) {
         auto tracks = animation->Tracks();
         REQUIRE(tracks.Size() == 1);
         CHECK(tracks[0].target == id);
-        CHECK(tracks[0].channel == static_cast<uint8>(WidgetAnimationChannel::TranslationY));
+        CHECK(tracks[0].channel == WidgetAnimationChannel::TranslationY);
         CHECK(tracks[0].curve.Evaluate(1) == 10);
     }
 }

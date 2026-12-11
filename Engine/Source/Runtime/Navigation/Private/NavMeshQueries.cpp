@@ -266,6 +266,8 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
 
     State& state = *state_;
     out.path.navMeshVersion = state.version;
+    out.path.agentIndex = state.agentIndex;
+    out.path.navMeshBuildSerial = state.buildSerial;
 
     // 0. 시작점과 끝점이 거의 같으면 끝점 하나짜리 경로다(UE RecastNavMesh.cpp:3870–3884 — filter를
     //    보기 전이다).
@@ -395,7 +397,9 @@ NavPathResult NavMesh::FindPath(const NavPathQuery& query) noexcept {
     }
 
     out.truncated = out.truncated || dtStatusDetail(status, DT_BUFFER_TOO_SMALL);
-    if (!out.path.points.TryReserve(static_cast<usize>(pointCount))) {
+    if (!out.path.points.TryReserve(static_cast<usize>(pointCount)) ||
+        !out.path.corridor.TryAppend(
+            Span<const NavPolyRef>(state.corridor.Data(), static_cast<usize>(corridorCount)))) {
         Log::Warning(navigation::LogNavigation, "Navmesh FindPath ran out of memory");
         out.result = NavQueryResult::Error;
         return out;

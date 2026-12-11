@@ -33,6 +33,26 @@ StringView ShellExtensions::PanelIdAt(usize index) const noexcept {
     return index < entries_.Size() ? entries_[index]->extension.panel.id : StringView();
 }
 
+Result<void> ShellExtensions::OpenPanel(StringView id) noexcept {
+    if (panels_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return panels_->Open(id);
+}
+
+Result<void> ShellExtensions::RequestRestart() noexcept {
+    if (!restart_.IsBound()) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    return restart_.Execute();
+}
+
+void ShellExtensions::AttachRestart(RestartAction&& restart) noexcept {
+    restart_ = Move(restart);
+}
+
 Result<ShellExtensionToken> ShellExtensions::RegisterPanel(PanelExtension&& extension) noexcept {
     const PanelDesc& panel = extension.panel;
     if (panel.id.IsEmpty() || panel.displayName.IsEmpty() || !panel.makeContent.IsBound()) {
@@ -137,6 +157,7 @@ void ShellExtensions::Detach() noexcept {
     }
 
     panels_ = nullptr;
+    restart_ = RestartAction{};
 }
 
 bool ShellExtensions::RunSelfChecks(ui::DockManager& area,

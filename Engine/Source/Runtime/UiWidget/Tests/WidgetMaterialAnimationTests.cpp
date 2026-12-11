@@ -205,20 +205,20 @@ TEST(UiWidget_MaterialTrackValidation) {
     Array<WidgetAnimationTrack> tracks(bench.allocator);
     REQUIRE(tracks.TryEmplaceBack(bench.allocator));
     REQUIRE(tracks.Last().curve.TryCopyFrom(curve));
-    tracks.Last().channel = WidgetAnimationChannelCount;
+    tracks.Last().channel = static_cast<WidgetAnimationChannel>(WidgetAnimationChannelCount);
     tracks.Last().parameter = glow;
     CHECK(ValidateWidgetAnimationTracks(tracks.View()).Error() == ErrorCode::InvalidArgument);
-    tracks.Last().channel = static_cast<uint8>(WidgetAnimationChannel::TranslationX);
+    tracks.Last().channel = WidgetAnimationChannel::TranslationX;
     CHECK(ValidateWidgetAnimationTracks(tracks.View()).Error() == ErrorCode::InvalidArgument);
-    tracks.Last().channel = static_cast<uint8>(WidgetAnimationChannel::MaterialVectorR);
+    tracks.Last().channel = WidgetAnimationChannel::MaterialVectorR;
     REQUIRE(tracks.TryEmplaceBack(bench.allocator));
     REQUIRE(tracks.Last().curve.TryCopyFrom(curve));
-    tracks.Last().channel = static_cast<uint8>(WidgetAnimationChannel::MaterialVectorR);
+    tracks.Last().channel = WidgetAnimationChannel::MaterialVectorR;
     tracks.Last().parameter = glow;
     CHECK(ValidateWidgetAnimationTracks(tracks.View()).Error() == ErrorCode::AlreadyExists);
-    tracks.Last().channel = static_cast<uint8>(WidgetAnimationChannel::MaterialScalar);
+    tracks.Last().channel = WidgetAnimationChannel::MaterialScalar;
     CHECK(ValidateWidgetAnimationTracks(tracks.View()).Error() == ErrorCode::TypeMismatch);
-    tracks.Last().channel = static_cast<uint8>(WidgetAnimationChannel::MaterialVectorA);
+    tracks.Last().channel = WidgetAnimationChannel::MaterialVectorA;
     CHECK(ValidateWidgetAnimationTracks(tracks.View()));
 }
 
@@ -582,7 +582,7 @@ TEST(UiWidget_MaterialTrackSerializesParameterName) {
     auto tint = targetNames.TryIntern("Tint");
     REQUIRE(tint);
     CHECK(tracks[0].parameter.IsNone());
-    CHECK(tracks[1].channel == static_cast<uint8>(WidgetAnimationChannel::MaterialVectorB));
+    CHECK(tracks[1].channel == WidgetAnimationChannel::MaterialVectorB);
     CHECK(tracks[1].parameter == tint.Value());
     CHECK(ValidateWidgetAnimationTracks(tracks));
 }
@@ -639,16 +639,16 @@ TEST(UiWidget_OffscreenLayerEffectMaterial) {
         bench.app.SetRoot({});
 
         // 저장은 따로 만든 위젯으로 한다(트리 안 위젯은 바깥 객체를 함께 끌고 간다).
-        auto alone =
-            bench.objects->NewObject<OffscreenLayerWidget>(access,
-                                                           GeneratedType<OffscreenLayerWidget>::Id());
+        auto alone = bench.objects->NewObject<OffscreenLayerWidget>(
+            access, GeneratedType<OffscreenLayerWidget>::Id());
         REQUIRE(alone);
         auto stored =
             bench.objects->ResolveForWrite<OffscreenLayerWidget>(access, alone.Value().Handle());
         REQUIRE(stored);
         stored.Value().Get().Value()->SetEffectMaterial(bench.first);
         stored.Value().Get().Value()->SetTextureParameter(bench.Intern("Glow"));
-        auto saved = SaveObjectGraph(bench.allocator, *bench.objects, access, alone.Value().Handle());
+        auto saved =
+            SaveObjectGraph(bench.allocator, *bench.objects, access, alone.Value().Handle());
         REQUIRE(saved);
         bytes = Move(saved.Value());
     }

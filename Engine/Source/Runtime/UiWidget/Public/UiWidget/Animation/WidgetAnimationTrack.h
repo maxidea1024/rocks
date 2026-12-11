@@ -9,7 +9,8 @@
 
 namespace rocks::ui {
 
-// 값은 저장 형식이다(트랙의 uint8 channel) — 끝에만 더한다.
+// 트랙이 움직이는 값이다(Docs/Design/UiToolkit 46.2절 — 리플렉션 enum, 저장은 enumerator 이름).
+ROCKS_ENUM(ScriptType)
 enum class WidgetAnimationChannel : uint8 {
     Opacity,
     TranslationX,
@@ -63,7 +64,7 @@ struct ROCKS_UIWIDGET_API WidgetAnimationTrack {
     }
 
     ROCKS_PROPERTY() Guid target {};
-    ROCKS_PROPERTY() uint8 channel = 0;
+    ROCKS_PROPERTY() WidgetAnimationChannel channel = WidgetAnimationChannel::Opacity;
     ROCKS_PROPERTY() TangentCurve curve;
     ROCKS_PROPERTY() Name parameter {};
 };
