@@ -2673,9 +2673,7 @@
       "supply": "",
       "source": "",
       "prerequisite": "",
-      "propertyPrerequisites": [
-        "MPQ-NoiseTexture"
-      ]
+      "propertyPrerequisites": []
     },
     {
       "unrealClass": "UMaterialExpressionVectorNoise",

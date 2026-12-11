@@ -166,6 +166,12 @@ MATERIAL_COMPONENTWISE_UNARY(MaterialAtanh)
 
 // 번역 결과다(job마다 메모리 텍스트로 연결된다 — 7.2절).
 #include "/Engine/Generated/Material.rsh"
+
+// Noise LUT 함수는 noise 시스템 텍스처를 읽는다(6.13절 MS2f3). view를 공급하는 pass가 그 텍스처를
+// 공급하지 않으면 0으로 대신하지 않고 job을 실패시킨다(view 공급이 없는 pass는 MD15 기본값 0).
+#if MATERIAL_USES_NOISE_TEXTURES && MATERIAL_SUPPLY_VIEW && !MATERIAL_NOISE_TEXTURES_SUPPLIED
+#error "The material reads the noise system textures (Noise LUT function) but this material pass supplies the view without them"
+#endif
 // 생성 정의 CLEAR_COAT_BOTTOM_NORMAL(ClearCoat 머티리얼만) 뒤라 여기서 기본값 0을 둔다.
 #include "/Engine/Private/Shading/ClearCoatBottomNormal.rsh"
 
