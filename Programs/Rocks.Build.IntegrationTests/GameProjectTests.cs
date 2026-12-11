@@ -658,6 +658,55 @@ internal static class GameProjectTests
         {
             Error(() => SdkExportCommand.Parse(bad));
         }
+
+        EditorVariant(root, Stage);
+    }
+
+    // SDK Editor 변형(Docs/Design/RocksStrata 30.4절 1): 변형 목록 파싱, Editor 빌드 명령줄, 빌드 출력 모양의 구성 디렉터리 배치, 한 벌 파일을 변형마다
+    // 따로 비교(Release에는 Editor 변형이 없다).
+    private static void EditorVariant(string root, Func<string, (string Path, string Text)[], string> stage)
+    {
+        Require(!SdkExportCommand.ParseVariants("Game") && SdkExportCommand.ParseVariants("Game+Editor") &&
+            SdkExportCommand.ParseVariants("Editor;Game"), "variant list parsing");
+        foreach (string bad in new[] { "Editor", "game", "Game+Game", "", "Game,", "Game+Server" })
+        {
+            Error(() => SdkExportCommand.ParseVariants(bad));
+        }
+
+        Require(SdkExportCommand.EditorConfigurations.SequenceEqual([NativeConfiguration.Debug, NativeConfiguration.Development]),
+            "the Editor variant is exported for Debug and Development (no shipping editor)");
+        string[] arguments = SdkExportCommand.EditorBuildArguments(new(StringComparer.Ordinal)
+        {
+            ["root"] = "R", ["target"] = "Engine", ["destination"] = "D", ["register"] = "on", ["variants"] = "Game+Editor", ["jobs"] = "4",
+            ["output"] = "out/x"
+        }, "RocksStrata", NativeConfiguration.Development);
+        Require(arguments.SequenceEqual(["build", "--root", "R", "--jobs", "4", "--target", "RocksStrata", "--configuration", "Development", "--output",
+            "out/x-rocksstrata"]), "Editor variant build arguments: " + string.Join(" ", arguments));
+
+        string destination = Path.Combine(root, "EditorSdk");
+        using var assembly = new SdkAssembly(destination);
+        assembly.Merge(NativeConfiguration.Debug, stage("editor-game-debug", [("Headers/M/0/M.h", "header"), ("Libraries/M.lib", "debug")]));
+        string[] editor = assembly.Merge(NativeConfiguration.Debug, stage("editor-debug", [("Editor/Headers/M/0/M.h", "editor header"),
+            ("Editor/bin/RocksStrata.exe", "exe"), ("Editor/lib/M.lib", "import"), ("Editor/Plugins/P/Binaries/Win64/P.dll", "plugin"),
+            ("Editor/Metadata/M/M.rocksmeta.json", "meta"), ("Engine/Config/Engine.json", "config")]), editorVariant: true);
+        Require(editor.SequenceEqual(["Configurations/Debug/Editor/Metadata/M/M.rocksmeta.json",
+            "Configurations/Debug/Editor/Plugins/P/Binaries/Win64/P.dll", "Configurations/Debug/Editor/bin/RocksStrata.exe",
+            "Configurations/Debug/Editor/lib/M.lib"]), "Editor variant output goes under Configurations/Debug/Editor: " + string.Join(", ", editor));
+        assembly.Merge(NativeConfiguration.Release, stage("editor-game-release", [("Headers/M/0/M.h", "header"), ("Libraries/M.lib", "release")]));
+        // Release는 Editor 변형이 없어도 Editor 한 벌 파일 때문에 실패하지 않는다.
+        assembly.RequireSameSharedFiles();
+        assembly.Merge(NativeConfiguration.Development, stage("editor-game-development", [("Headers/M/0/M.h", "header"),
+            ("Libraries/M.lib", "development")]));
+        assembly.Merge(NativeConfiguration.Development, stage("editor-development", [("Editor/bin/RocksStrata.exe", "exe")]), editorVariant: true);
+        try
+        {
+            assembly.RequireSameSharedFiles();
+            throw new InvalidOperationException("an Editor shared file in one Editor configuration only must fail the export");
+        }
+        catch (InvalidOperationException error) when (error.Message.Contains("Editor/Headers/M/0/M.h is in the Debug configuration but not in Development",
+            StringComparison.Ordinal))
+        {
+        }
     }
 
     // 셸 메뉴 등록(Docs/Design/ProjectFiles.ko.md 12절, PJ8): 임시 하위 키를 Classes·선택기 키로 주어 실제 HKCU Classes에는 쓰지 않는다.
