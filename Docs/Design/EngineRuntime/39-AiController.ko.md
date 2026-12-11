@@ -15,7 +15,7 @@ UE 기준은 5.8이다. 경로 약어: `AIC` = `Engine/Source/Runtime/AIModule/P
 | 단계 | 내용 | 모듈 |
 |---|---|---|
 | CR39a | 이동 쪽 경로 추종 접점(39.2절): `PathFollowingAgentComponent`, `NavMovementComponent`의 발 위치·충돌 원기둥·agent 크기·제동 거리·멈춤, `Actor::SimpleCollisionCylinder`·`ActorLocation`, `Pawn` 눈 높이·view 위치·nav agent 위치·목표 도착 값, `CharacterMovementComponent` 재정의·떨어짐·착지 알림, Pawn 이동 Tick 간선 — 구현 완료(2026-12-12) | World, Gameplay |
-| CR39b | `AiController` 핵심(39.3절): 파일 옮기기, focus 우선순위, control rotation 갱신(Core `Rotator::FromDirection`), `BrainComponent` 기반과 논리 시작·멈춤, `StopMovement`·`IsFollowingAPath`. `PathFollowingComponent` 골격을 당겨 온다(39.4절 형식·이동 연결·요청 id·`AbortMove`·`RequestMoveWithImmediateFinish`·`OnPathFinished`·`Reset`·Tick 켜고 끄기·move focus·이동 hook 둘·Tick 간선) — Possess·`StopMovement`를 시험하려면 필요하다 | Core, Gameplay |
+| CR39b | `AiController` 핵심(39.3절): 파일 옮기기, focus 우선순위, control rotation 갱신(Core `Rotator::FromDirection`), `BrainComponent` 기반과 논리 시작·멈춤, `StopMovement`·`IsFollowingAPath`. `PathFollowingComponent` 골격을 당겨 온다(39.4절 형식·이동 연결·요청 id·`AbortMove`·`RequestMoveWithImmediateFinish`·`OnPathFinished`·`Reset`·Tick 켜고 끄기·move focus·이동 hook 둘·Tick 간선) — Possess·`StopMovement`를 시험하려면 필요하다 — 구현 완료(2026-12-12) | Core, Gameplay |
 | CR39c | `PathFollowingComponent`(39.4절) 나머지: `RequestMove`, 구간 따라가기, 도착 판정, 감속, 막힘 감지, 멈춤·재개, 목표 충돌(`actorHit` 구독 포함), AiController 이동 읽기·멈춤·재개 전달 | Gameplay |
 | CR39d | `AiController` 이동 요청(39.5절): `AiMoveRequest`, `MoveTo`·`MoveToActor`·`MoveToLocation`, 경로 찾기 질의, 이전 경로 합치기, 경로 관찰(내비 바뀜 다시 찾기·목표 Actor 이동 다시 찾기·link 위 미룸) | Gameplay, World 접점 두 함수 |
 
