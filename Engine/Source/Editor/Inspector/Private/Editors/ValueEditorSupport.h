@@ -8,6 +8,7 @@
 #include <Localization/Loc.h>
 #include <UiCore/VectorImageKey.h>
 #include <UiFramework/Numeric/NumericKind.h>
+#include <UiFramework/Numeric/NumericUnitOptions.h>
 
 namespace rocks::ui {
 class Button;
@@ -40,6 +41,11 @@ bool IsNumericValueKind(ValueKind kind) noexcept;
 
 // 값 종류의 숫자 칸 형식이다(숫자 종류가 아니면 Double).
 ui::NumericKind NumericKindOf(ValueKind kind) noexcept;
+
+// 필드 Units의 숫자 칸 단위다(29장 ST6c1 세부 6): 저장 단위 = Units, FixedUnits면 표시 단위도 그
+// 단위, 아니면 크기 맞춤(편집기 표시 단위 설정은 29.7절 후속). Units가 없거나 field가 null이면 단위
+// 없음(Unspecified)이다.
+ui::NumericUnitOptions FieldUnitOptions(const FieldSchema* field) noexcept;
 
 // value(숫자 종류)의 수다. 숫자 종류가 아니면 빈 값이다.
 Optional<double> FieldNumber(const FieldValue& value) noexcept;

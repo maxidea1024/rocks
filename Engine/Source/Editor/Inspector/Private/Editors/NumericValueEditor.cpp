@@ -1,8 +1,10 @@
 #include "DefaultValueEditors.h"
 #include "ValueEditorSupport.h"
 
+#include <Meta/EditorMetadata.h>
 #include <ToolElements/PropertyGrid/PropertyGridItem.h>
 #include <UiFramework/Controls/NumericEntryBox.h>
+#include <UiFramework/Controls/SpinBox.h>
 
 namespace rocks::editor {
 
@@ -20,6 +22,60 @@ Optional<double> ReadNumber(const InspectorValueArgs& args) noexcept {
     }
 
     return FieldNumber(value);
+}
+
+// 편집 메타 수(EditorMetadata 2.3절)의 값이다(없으면 빈 값).
+Optional<double> EditNumberValue(const EditNumber& number) noexcept {
+    switch (number.kind) {
+    case EditNumber::Kind::Int:
+        return static_cast<double>(number.integer);
+    case EditNumber::Kind::UInt:
+        return static_cast<double>(number.unsignedValue);
+    case EditNumber::Kind::Float:
+        return number.real;
+    case EditNumber::Kind::None:
+        break;
+    }
+
+    return {};
+}
+
+// 필드 메타의 범위·끌기 범위·Step·지수·단위를 칸에 건다(29장 ST6c1 세부 6 — 원소 행은 컨테이너
+// 필드 메타). Exclusive 끝은 칸에서 닫힌 범위로 보이고 거부는 명령이 한다(18.6절 7단계).
+Result<void> ApplyNumericMeta(ui::NumericEntryBox& entry, const FieldSchema& field) noexcept {
+    if (field.editor == nullptr) {
+        return Result<void>::Success();
+    }
+
+    const FieldEditorMeta& meta = *field.editor;
+    if (auto ranged = entry.SetValueRange(EditNumberValue(meta.min), EditNumberValue(meta.max));
+        !ranged) {
+        return ranged;
+    }
+
+    const EditSliderRange slider = EffectiveSliderRange(meta);
+    if (slider.ranged) {
+        if (auto ranged =
+                entry.SetSliderRange(EditNumberValue(slider.low), EditNumberValue(slider.high));
+            !ranged) {
+            return ranged;
+        }
+    }
+
+    if (const Optional<double> step = EditNumberValue(meta.step); step) {
+        if (auto stepped = entry.SetDelta(step.Value()); !stepped) {
+            return stepped;
+        }
+    }
+
+    if (meta.sliderExponent != 0.0 && entry.Spin() != nullptr) {
+        if (auto curved = entry.Spin()->SetSliderExponent(static_cast<float>(meta.sliderExponent));
+            !curved) {
+            return curved;
+        }
+    }
+
+    return entry.SetUnits(FieldUnitOptions(&field));
 }
 
 // SetValue는 값 사건을 내지 않는다. 끌기 중인 칸은 원본이 부르지 않는다(STD113).
@@ -54,6 +110,10 @@ Result<InspectorValueCell> MakeNumericValue(const InspectorValueArgs& args) noex
     auto made = entry.Initialize(args.ui.fontSize, true);
     if (made) {
         made = entry.SetNumericKind(NumericKindOf(args.handle.Type().kind));
+    }
+
+    if (made) {
+        made = ApplyNumericMeta(entry, *field);
     }
 
     if (made) {

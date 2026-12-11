@@ -13,6 +13,16 @@ namespace rocks::editor {
 
 class WorldDocument;
 
+// 필드 편집 위치 wanted(FieldEditorMeta::scope)가 대상 위치 target(EditDocument::TargetScope)에서
+// 편집할 수 있는지다(Docs/Design/RocksStrata 29장 STD115 — 명령 6단계 WrongScope와 Inspector 숨김이
+// 함께 쓰는 판정 하나). Any는 어디서나 된다.
+//
+// 사용 예:
+//   if (!AllowsEditScope(field.editor->scope, document.TargetScope(object))) { /* 숨김·거부 */ }
+constexpr bool AllowsEditScope(EditScope wanted, EditScope target) noexcept {
+    return wanted == EditScope::Any || wanted == target;
+}
+
 // 편집 문서의 골격이다(18.3절): 번호, 내용 revision, 읽기 전용, 대상 소속 판정. 문서 하나는
 // RegistryEditing 하나 위에 있다(World 문서는 World Registry를 혼자 쓴다). 열기·저장·수정 표시는
 // ST4e다. 소유 스레드(게임 스레드) 전용이다.
