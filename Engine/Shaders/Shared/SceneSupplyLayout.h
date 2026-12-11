@@ -32,7 +32,8 @@ ROCKS_SCENE_SUPPLY_FLOAT SceneScreenUvOffsetNdcScaleX = 2.0f;
 ROCKS_SCENE_SUPPLY_FLOAT SceneScreenUvOffsetNdcScaleY = -2.0f;
 // SceneTextureLookup이 값을 내는 id다(MaterialSchema SceneTextureId = UE ESceneTextureId — Renderer
 // SceneSupply.cpp가 static_assert로 묶는다). AmbientOcclusion은 화면 AO(없으면 UE 흰 텍스처의 1)다.
-// GBuffer id는 Deferred view만 값을 낸다(Forward+ view는 0 — 28.7.1절).
+// GBuffer id는 Deferred view만 GBuffer 값을 낸다(Forward+ view는 검정 해독 — UE SystemTextures.Black
+// 대체, 28.7.1절).
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdSceneDepth = 1;
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdDiffuseColor = 2;
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdSpecularColor = 3;

@@ -126,8 +126,8 @@ TEST(SceneSupply_PointTexelAndLookup) {
           Near(normal.w, 0.0));
 }
 
-// GBuffer id 해독(28.7.1절 RS5f2a — UE DecodeGBufferData(bGetNormalizedNormal 거짓)·SceneTextureLookup
-// 비-Substrate 갈래)이다. 기대값은 손 계산이다.
+// GBuffer id 해독(28.7.1절 RS5f2a — UE DecodeGBufferData(bGetNormalizedNormal
+// 거짓)·SceneTextureLookup 비-Substrate 갈래)이다. 기대값은 손 계산이다.
 TEST(SceneSupply_GBufferLookupMatchesUnrealDecode) {
     // DefaultLit(1): 법선 A = (0.75, 0.5, 1)이라 n = (0.5, 0, 1)(길이 √1.25 — 정규화하지 않는다),
     // metallic 0.25, specular 0.5, roughness 0.75, base (0.8, 0.4, 0.2), AO 0.5, D는 모델이 아니라
@@ -141,9 +141,11 @@ TEST(SceneSupply_GBufferLookupMatchesUnrealDecode) {
     CHECK(Near(normal.x, 0.5) && Near(normal.y, 0.0) && Near(normal.z, 1.0) && Near(normal.w, 0.0));
     // diffuse = base × (1 − 0.25), F0 = lerp(0.08 × 0.5, base, 0.25) = 0.04 + (base − 0.04) × 0.25.
     const Vec4d diffuse = render::SceneGBufferLookupValue(2u, lit);
-    CHECK(Near(diffuse.x, 0.6) && Near(diffuse.y, 0.3) && Near(diffuse.z, 0.15) && Near(diffuse.w, 0.0));
+    CHECK(Near(diffuse.x, 0.6) && Near(diffuse.y, 0.3) && Near(diffuse.z, 0.15) &&
+          Near(diffuse.w, 0.0));
     const Vec4d specularColor = render::SceneGBufferLookupValue(3u, lit);
-    CHECK(Near(specularColor.x, 0.23) && Near(specularColor.y, 0.13) && Near(specularColor.z, 0.08));
+    CHECK(Near(specularColor.x, 0.23) && Near(specularColor.y, 0.13) &&
+          Near(specularColor.z, 0.08));
     const Vec4d baseColor = render::SceneGBufferLookupValue(5u, lit);
     CHECK(Near(baseColor.x, 0.8) && Near(baseColor.z, 0.2) && Near(baseColor.w, 0.0));
     CHECK(Near(render::SceneGBufferLookupValue(6u, lit).w, 0.5));
@@ -159,7 +161,8 @@ TEST(SceneSupply_GBufferLookupMatchesUnrealDecode) {
     const Vec4d modelId = render::SceneGBufferLookupValue(23u, lit);
     CHECK(Near(modelId.x, 1.0) && Near(modelId.y, 0.0));
     const Vec4d storedSpecular = render::SceneGBufferLookupValue(27u, lit);
-    CHECK(Near(storedSpecular.x, 0.5) && Near(storedSpecular.z, 0.5) && Near(storedSpecular.w, 0.0));
+    CHECK(Near(storedSpecular.x, 0.5) && Near(storedSpecular.z, 0.5) &&
+          Near(storedSpecular.w, 0.0));
     // WorldTangent 29·Anisotropy 30·IsFirstPerson 31은 0이다(GBuffer F·선택 출력 mask 없음).
     CHECK(Near(render::SceneGBufferLookupValue(29u, lit).x, 0.0));
     CHECK(Near(render::SceneGBufferLookupValue(30u, lit).x, 0.0));
@@ -214,6 +217,10 @@ TEST(SceneSupply_GBufferLookupMatchesUnrealDecode) {
     CHECK(render::SceneTexturesReadGBuffer(1u << 31));
     CHECK(!render::SceneTexturesReadGBuffer((1u << 1) | (1u << 9) | (1u << 13) | (1u << 24)));
     CHECK(!render::SceneTexturesReadGBuffer(0u));
+    // AO id(24)만 화면 AO를 묶게 한다.
+    CHECK(render::SceneTexturesReadAmbientOcclusion((1u << 1) | (1u << 24)));
+    CHECK(!render::SceneTexturesReadAmbientOcclusion((1u << 1) | (1u << 8) | (1u << 25)));
+    CHECK(!render::SceneTexturesReadAmbientOcclusion(0u));
 }
 
 // 렌더 타깃 byte → GPU Load 값이다(A RGB10A2, C sRGB).

@@ -78,9 +78,6 @@ struct GBufferProbeTotals {
     rocks::uint32 customSubsurface = 0;
     rocks::uint32 customClearCoat = 0;
     rocks::uint32 miscMaterialOccluded = 0;
-    // GBuffer D가 있는 Deferred view와 없는 view(형식이 D를 받지 않는다 — GLES, 결정 RN4)의 수다.
-    rocks::uint32 deferredWithD = 0;
-    rocks::uint32 deferredWithoutD = 0;
 };
 
 rocks::usize GBufferProbeTexel(const SceneSupplyViewReadback& view, rocks::int32 x,
@@ -284,8 +281,8 @@ bool GBufferProbeWrong(GBufferProbeAlternative alternative, rocks::uint8 plane,
 
 // view 하나다.
 void CheckSceneSupplyGBufferView(const char* label, rocks::uint32 samples, rocks::uint32 index,
-                                 const SceneSupplyViewReadback& view, GBufferProbeTotals& totals,
-                                 SceneSupplyCheck check) noexcept {
+                                 const SceneSupplyViewReadback& view, bool expectsD,
+                                 GBufferProbeTotals& totals, SceneSupplyCheck check) noexcept {
     const char* name = index == SceneSupplySideForwardView    ? "side forward"
                        : index == SceneSupplySideDeferredView ? "side deferred"
                                                               : "side offset deferred";
@@ -313,11 +310,15 @@ void CheckSceneSupplyGBufferView(const char* label, rocks::uint32 samples, rocks
     check(view.copyWithPlanes,
           "the GBuffer probe view copies the scene color for its pixel scene reads");
     // 형식이 GBuffer D를 받지 않으면(GLES — 결정 RN4) Deferred view는 D 모델 패치를 그리지 않는다.
-    // 그때는 D 모델 픽셀이 하나도 없어야 한다.
-    const bool withoutD = deferred && view.gbufferD.IsEmpty();
+    // 그때는 D 모델 픽셀이 하나도 없어야 한다. 기대는 readback이 아니라 형식 성질이다.
     if (deferred) {
-        ++(withoutD ? totals.deferredWithoutD : totals.deferredWithD);
+        check(
+            view.gbufferD.IsEmpty() != expectsD,
+            "the GBuffer probe Deferred view has a GBuffer D exactly when the shader format takes "
+            "it (decision RN4)");
     }
+
+    const bool withoutD = deferred && !expectsD;
 
     rocks::uint32 dModelPixels = 0;
     rocks::uint32 checked[SceneSupplyPlaneMarkCount] = {};
@@ -488,14 +489,21 @@ void CheckSceneSupplyGBufferViews(const char* label, const SceneSupplyReadback& 
                                   SceneSupplyCheck check) noexcept {
     printf("    %s scene supply %ux: %u Forward+ GBuffer warnings (log captured %s)\n", label,
            run.requestedSamples, run.forwardGBufferWarnings, run.warningsCaptured ? "yes" : "no");
+    printf(
+        "    %s scene supply %ux: %u GBuffer warnings after the Deferred-only probe frame (flushed "
+        "%s), GBuffer D %s\n",
+        label, run.requestedSamples, run.deferredOnlyWarnings,
+        run.deferredOnlyFlushed ? "yes" : "no", run.expectsGBufferD ? "expected" : "not expected");
     check(run.warningsCaptured && run.forwardGBufferWarnings == 1,
           "a Forward+ view drawing GBuffer scene texture reads warns exactly once");
+    check(run.warningsCaptured && run.deferredOnlyFlushed && run.deferredOnlyWarnings == 0,
+          "Deferred views drawing GBuffer scene texture reads do not warn");
     GBufferProbeTotals totals;
     const rocks::uint32 sides[] = {SceneSupplySideForwardView, SceneSupplySideDeferredView,
                                    SceneSupplySideOffsetDeferredView};
     for (const rocks::uint32 index : sides) {
-        CheckSceneSupplyGBufferView(label, run.requestedSamples, index, run.views[index], totals,
-                                    check);
+        CheckSceneSupplyGBufferView(label, run.requestedSamples, index, run.views[index],
+                                    run.expectsGBufferD, totals, check);
     }
 
     printf("    %s scene supply %ux GBuffer probes: unlit under normal %u, partial metallic under "
@@ -503,10 +511,7 @@ void CheckSceneSupplyGBufferViews(const char* label, const SceneSupplyReadback& 
            "misc %u\n",
            label, run.requestedSamples, totals.normalUnlitOpaque, totals.derivedPartialMetallic,
            totals.customSubsurface, totals.customClearCoat, totals.miscMaterialOccluded);
-    // GBuffer D는 형식 단위라 두 Deferred view가 같이 갖거나 같이 없다.
-    check(totals.deferredWithD == 0 || totals.deferredWithoutD == 0,
-          "both GBuffer probe Deferred views agree on GBuffer D (a shader format property)");
-    const bool withD = totals.deferredWithD != 0;
+    const bool withD = run.expectsGBufferD;
     check(totals.normalUnlitOpaque >= GBufferProbeMinimumPixels &&
               totals.derivedPartialMetallic >= GBufferProbeMinimumPixels &&
               totals.miscMaterialOccluded >= GBufferProbeMinimumPixels,
