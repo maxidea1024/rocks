@@ -1060,6 +1060,10 @@ public:
     // 객체(HasWorld 거짓 — InvalidArgument).
     Result<ResolvedCollision> TryResolveCollision() const noexcept;
 
+    // 실효 충돌 값이 NoCollision이 아닌지다(UE UPrimitiveComponent::IsCollisionEnabled — 해석
+    // 실패도 거짓).
+    bool IsCollisionEnabled() const noexcept override;
+
     // 아래 넷은 profile 이름을 "Custom"으로 바꾸고 실효 값(바꾼 칸 포함)을 body 사용자 지정 칸에
     // 옮긴다(UE SetCollisionEnabled·SetCollisionObjectType·SetCollisionResponseToChannel·
     // SetCollisionResponseToAllChannels → InvalidateCollisionProfileName). Enabled·응답은 값이

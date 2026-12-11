@@ -2,10 +2,13 @@
 
 #include <Base/Compiler.h>
 
+#include <Core/Math/MathUtility.h>
 #include <Platform/Fatal.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
+#include <World/Primitives/PrimitiveComponent.generated.h>
+#include <World/Primitives/PrimitiveComponent.h>
 #include <World/SceneComponent.generated.h>
 #include <World/SceneComponent.h>
 #include <World/World.h>
@@ -132,6 +135,60 @@ void Actor::RequestDestroy() noexcept {
 
     Log::Warning(LogWorld, "Actor #{Slot} could not be destroyed on request ({Error}, {Code})",
                  Handle().slot, ErrorCodeName(requested.Error()), DiagRequestDestroyFailed);
+}
+
+void Actor::SimpleCollisionCylinder(double& radius, double& halfHeight) const noexcept {
+    // UE GetSimpleCollisionCylinder(Actor.cpp:2176–2186)·GetComponentsBoundingCylinder(:2135–2174).
+    radius = 0.0;
+    halfHeight = 0.0;
+    if (world_ == nullptr) {
+        return;
+    }
+
+    World& world = *world_;
+    const ObjectHandle root = RootComponent();
+    bool usedRoot = false;
+    if (!root.IsNull()) {
+        auto measured = world.With<SceneComponent>(root, [&](SceneComponent& scene) noexcept {
+            if (scene.IsRegistered() && scene.IsCollisionEnabled()) {
+                scene.CalcBoundingCylinder(radius, halfHeight);
+                usedRoot = true;
+            }
+        });
+        (void)measured;
+    }
+
+    if (usedRoot) {
+        return;
+    }
+
+    for (const ObjectHandle component : Components()) {
+        auto measured =
+            world.With<PrimitiveComponent>(component, [&](PrimitiveComponent& primitive) noexcept {
+                if (!primitive.IsRegistered() || !primitive.IsCollisionEnabled()) {
+                    return;
+                }
+
+                double testRadius = 0.0;
+                double testHalfHeight = 0.0;
+                primitive.CalcBoundingCylinder(testRadius, testHalfHeight);
+                radius = math::Max(radius, testRadius);
+                halfHeight = math::Max(halfHeight, testHalfHeight);
+            });
+        (void)measured;
+    }
+}
+
+Vec3d Actor::ActorLocation() const noexcept {
+    // UE TemplateGetActorLocation: 뿌리가 없으면 0 벡터.
+    const ObjectHandle root = RootComponent();
+    if (world_ == nullptr || root.IsNull()) {
+        return Vec3d();
+    }
+
+    auto location = world_->With<SceneComponent>(
+        root, [](SceneComponent& scene) noexcept { return scene.WorldLocation(); });
+    return location ? location.Value() : Vec3d();
 }
 
 Result<void> Actor::SetRootComponent(ObjectHandle component) noexcept {

@@ -1543,6 +1543,13 @@
     },
     {
       "kind": "field",
+      "name": "rocks::NavMovementComponent::navAgentProperties_",
+      "id": "41cf1a96354b42279e2c4933c72d5fd0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::NavMovementComponent::navMovementProperties_",
       "id": "9b5a223d42cd4c41a5f113973f62ee2c",
       "aliases": [],
@@ -4534,6 +4541,13 @@
       "kind": "type",
       "name": "rocks::PathControlPoint",
       "id": "9aec311501d24cdf85a6240568383550",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PathFollowingAgentComponent",
+      "id": "e3b2ab864bb54aa8afdb9cb1780c6f31",
       "aliases": [],
       "retired": false
     },

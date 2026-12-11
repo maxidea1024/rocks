@@ -1,4 +1,5 @@
 #include <Base/Compiler.h>
+#include <Core/Math/MathUtility.h>
 #include <World/Actor.generated.h>
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
@@ -696,6 +697,13 @@ void SceneComponent::ApplyVisibility(bool visible, bool hidden, bool setVisible,
             });
         (void)applied;
     }
+}
+
+void SceneComponent::CalcBoundingCylinder(double& radius, double& halfHeight) const noexcept {
+    // UE CalcBoundingCylinder(SceneComponent.cpp:1679).
+    const Vec3d& extent = Bounds().boxExtent;
+    radius = math::Sqrt(extent.x * extent.x + extent.y * extent.y);
+    halfHeight = extent.z;
 }
 
 const ComponentBounds& SceneComponent::Bounds() const noexcept {
