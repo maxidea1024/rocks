@@ -1,0 +1,413 @@
+#include <Core/Math/MathUtility.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Localization/Text.h>
+#include <TestSupport/Test.h>
+#include <ToolElements/Drawers/DrawerBar.h>
+#include <ToolElements/Drawers/DrawerOverlay.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
+#include <UiFramework/Controls/Button.h>
+#include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Layout/VerticalStack.h>
+
+#include "ToolElementsTestShaper.h"
+
+// 서랍 시험이다(Docs/Design/RocksStrata 20.10절 L2a — UE SWidgetDrawer·SDrawerOverlay): 열기
+// 애니메이션(주입 시계)·끝 높이, 바깥 누름 닫기(몸체·단추 줄·열린 메뉴 예외, 누름은 아래도 받음),
+// 한 번에 하나·같은 단추 닫기·Esc, 위 가장자리 끌기 최소·최대, 트리 밖 끝값, 등록 검사, 내용
+// 재사용과 놓기, 빼기.
+
+using namespace rocks;
+using namespace rocks::ui;
+
+namespace {
+
+constexpr Vec2 DrawerViewport{800, 600};
+constexpr float DrawerContentSize = 50;
+constexpr double DrawerHalfSeconds = DrawerAnimationSeconds * 0.5;
+// QuadOut 절반 = 1 − 0.5²이다.
+constexpr float QuadOutHalf = 0.75f;
+constexpr float DrawerTolerance = 1e-3f;
+constexpr StringView FirstDrawer = "First";
+constexpr StringView SecondDrawer = "Second";
+
+// 루트 Overlay(팝업 호스트) 안 세로 묶음 [서랍 층(배경 단추 + 서랍), 서랍 줄]이다.
+struct DrawerBench {
+    SystemAllocator allocator;
+    ManualClock clock;
+    Application app{allocator};
+    SharedPtr<rocks::ui::test::ToolElementsTestShaper> shaper;
+    SharedPtr<Overlay> root;
+    SharedPtr<Overlay> layer;
+    SharedPtr<Button> background;
+    SharedPtr<DrawerBar> bar;
+    uint32 backgroundClicks = 0;
+    uint32 made = 0;
+    bool failContent = false;
+    float reported = -1;
+
+    bool Make() noexcept {
+        app.SetClock(clock.Function());
+        auto madeShaper =
+            SharedPtr<rocks::ui::test::ToolElementsTestShaper>::TryMake(allocator, allocator);
+        auto madeRoot = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        auto madeLayer = SharedPtr<Overlay>::TryMake(allocator, allocator);
+        auto madeBackground = SharedPtr<Button>::TryMake(allocator, allocator);
+        auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
+        if (!madeShaper || !madeRoot || !madeLayer || !madeBackground || !column) {
+            return false;
+        }
+
+        shaper = madeShaper.Value();
+        auto madeBar =
+            SharedPtr<DrawerBar>::TryMake(allocator, allocator, shaper, DefaultDrawerStyle());
+        if (!madeBar ||
+            !madeBackground.Value()->Construct({.onClicked = Delegate<void()>::CreateLambda(
+                                                    [this]() noexcept { ++backgroundClicks; })})) {
+            return false;
+        }
+
+        root = madeRoot.Value();
+        layer = madeLayer.Value();
+        background = madeBackground.Value();
+        bar = madeBar.Value();
+        if (!layer->TryAddSlot(background, 0) || !column.Value()->TryAddSlot(layer, Fill(1)) ||
+            !column.Value()->TryAddSlot(bar, Auto) || !root->TryAddChild(column.Value()) ||
+            !bar->Attach(layer, 1) || !Register(FirstDrawer) || !Register(SecondDrawer)) {
+            return false;
+        }
+
+        bar->SetOnHeightChanged(Delegate<void(StringView, float)>::CreateLambda(
+            [this](StringView, float fraction) noexcept { reported = fraction; }));
+        app.SetRoot(root);
+        return Step();
+    }
+
+    Result<void> Register(StringView id) noexcept {
+        return bar->Register(
+            {.id = id,
+             .buttonText = Text::FromValue(id),
+             .makeContent = DrawerContentFactory::CreateLambda(
+                 [this]() noexcept -> Result<SharedPtr<Element>> {
+                     if (failContent) {
+                         return Result<SharedPtr<Element>>::Failure(ErrorCode::DependencyFailed);
+                     }
+
+                     ++made;
+                     auto content = SharedPtr<Frame>::TryMake(allocator, allocator);
+                     if (!content) {
+                         return Result<SharedPtr<Element>>::Failure(content.Error());
+                     }
+
+                     content.Value()->SetDesiredSize({DrawerContentSize, DrawerContentSize});
+                     return Result<SharedPtr<Element>>::Success(content.Value());
+                 })});
+    }
+
+    bool Step(double seconds = 0) noexcept {
+        clock.Advance(seconds);
+        app.BeginFrame();
+        return static_cast<bool>(app.UpdatePaintCache(Geometry::Root(DrawerViewport, {}), 1));
+    }
+
+    // 애니메이션을 끝까지 돌린다(시작 프레임 + 절반 둘 — Application이 한 프레임 경과를 자른다).
+    bool Settle() noexcept {
+        return Step() && Step(DrawerHalfSeconds) && Step(DrawerHalfSeconds) && Step();
+    }
+
+    bool Click(Vec2 point) noexcept {
+        return app.RoutePointer({PointerEventType::Down, point}) &&
+               app.RoutePointer({PointerEventType::Up, point});
+    }
+
+    // 덮개 로컬 점의 창 좌표다.
+    static Vec2 WindowPoint(const Geometry& geometry, Vec2 local) noexcept {
+        return geometry.render.Apply(local);
+    }
+};
+
+} // namespace
+
+// 열면 몸체가 층 아래에 붙어 QuadOut으로 올라오고, 끝 높이는 층 높이 × 처음 비율이다.
+TEST(ToolElements_DrawerOpensToFractionWithInjectedClock) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    CHECK(bench.bar->DrawerCount() == 2);
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    DrawerOverlay* overlay = bench.bar->FindOverlay(FirstDrawer);
+    REQUIRE(overlay != nullptr);
+    CHECK(overlay->Parent() == bench.layer.Get());
+    CHECK(bench.bar->IsOpen(FirstDrawer) && bench.bar->OpenedId() == FirstDrawer);
+    CHECK(bench.made == 1);
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step(DrawerHalfSeconds));
+    CHECK(math::Abs(overlay->Openness() - QuadOutHalf) < DrawerTolerance);
+    REQUIRE(bench.Step(DrawerHalfSeconds));
+    CHECK(overlay->Openness() == 1.0f && !overlay->IsAnimating());
+    REQUIRE(bench.Step());
+
+    const Vec2 host = bench.layer->GetGeometry().size;
+    const float expected = host.y * DrawerInitialFraction;
+    CHECK(math::Abs(overlay->TargetHeight() - expected) < DrawerTolerance);
+    CHECK(math::Abs(overlay->CurrentHeight() - expected) < DrawerTolerance);
+    const Geometry body = overlay->BodyGeometry();
+    const Vec2 bottom = body.render.Apply(body.size);
+    const Vec2 hostBottom = bench.layer->GetGeometry().render.Apply(host);
+    CHECK(math::Abs(bottom.y - hostBottom.y) < DrawerTolerance);
+    CHECK(math::Abs(body.size.x - (host.x - DrawerSideInset * 2.0f)) < DrawerTolerance);
+    // 열면 몸체(내용에 초점 가능한 요소가 없다)가 초점을 받는다.
+    CHECK(bench.app.GetFocus(0).Get() == overlay);
+}
+
+// 몸체·단추 줄 누름은 닫지 않고, 밖 누름은 닫되 아래 부품도 그 누름을 받는다. 메뉴가 열려 있으면
+// 그 누름은 메뉴 몫이라 닫지 않는다. 닫기가 끝나면 몸체를 층에서 뗀다.
+TEST(ToolElements_DrawerDismissesOnOutsidePressOnly) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    REQUIRE(bench.Settle());
+    DrawerOverlay* overlay = bench.bar->FindOverlay(FirstDrawer);
+    REQUIRE(overlay != nullptr);
+    const Geometry body = overlay->BodyGeometry();
+    REQUIRE(bench.Click(DrawerBench::WindowPoint(body, body.size * 0.5f)));
+    CHECK(bench.bar->IsOpen(FirstDrawer));
+    const Geometry& bar = bench.bar->GetGeometry();
+    REQUIRE(bench.Click(DrawerBench::WindowPoint(bar, {bar.size.x - 1.0f, bar.size.y * 0.5f})));
+    CHECK(bench.bar->IsOpen(FirstDrawer));
+    CHECK(bench.backgroundClicks == 0);
+
+    // 열린 메뉴가 있으면 바깥 누름도 서랍을 닫지 않는다.
+    auto popup = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(popup);
+    popup.Value()->SetDesiredSize({DrawerContentSize, DrawerContentSize});
+    REQUIRE(bench.root->AttachPopupLayer(
+        {.layer = popup.Value(), .anchor = bench.background, .close = [](Element&) noexcept {}}));
+    REQUIRE(bench.Step());
+    CHECK(bench.app.HasOpenPopups());
+    REQUIRE(bench.Click({1, 1}));
+    CHECK(bench.bar->IsOpen(FirstDrawer));
+    bench.root->DismissHostedPopups();
+    (void)bench.root->RemoveChild(*popup.Value());
+    REQUIRE(bench.Step());
+    CHECK(!bench.app.HasOpenPopups());
+
+    REQUIRE(bench.Click({1, 1}));
+    CHECK(!bench.bar->IsOpen(FirstDrawer) && overlay->IsDismissing());
+    CHECK(bench.backgroundClicks == 1);
+    CHECK(overlay->Parent() == bench.layer.Get());
+    REQUIRE(bench.Settle());
+    CHECK(overlay->Parent() == nullptr);
+    CHECK(overlay->Openness() == 0.0f);
+}
+
+// 다른 서랍을 열면 앞 서랍이 내려간다. 같은 단추는 닫고, Esc도 닫는다. 다시 열면 내용을 다시
+// 쓴다.
+TEST(ToolElements_DrawerSwitchesTogglesAndClosesOnEscape) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    REQUIRE(bench.Settle());
+    REQUIRE(bench.bar->Open(SecondDrawer));
+    DrawerOverlay* first = bench.bar->FindOverlay(FirstDrawer);
+    DrawerOverlay* second = bench.bar->FindOverlay(SecondDrawer);
+    REQUIRE(first != nullptr && second != nullptr);
+    CHECK(first->IsDismissing() && bench.bar->IsOpen(SecondDrawer));
+    REQUIRE(bench.Settle());
+    CHECK(first->Parent() == nullptr && second->Parent() == bench.layer.Get());
+
+    // 단추를 누르면 열린 서랍이 닫힌다(단추 줄 누름은 바깥 닫기가 아니다).
+    Button* button = bench.bar->FindButton(SecondDrawer);
+    REQUIRE(button != nullptr);
+    const Geometry& at = button->GetGeometry();
+    REQUIRE(bench.Click(at.render.Apply(at.size * 0.5f)));
+    CHECK(bench.bar->OpenedId().IsEmpty());
+    REQUIRE(bench.Settle());
+    REQUIRE(bench.Click(at.render.Apply(at.size * 0.5f)));
+    CHECK(bench.bar->IsOpen(SecondDrawer));
+    CHECK(bench.made == 2);
+    REQUIRE(bench.Settle());
+
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
+    REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyUp(input::Key::Escape)));
+    CHECK(!bench.bar->IsOpen(SecondDrawer) && second->IsDismissing());
+    REQUIRE(bench.Settle());
+    CHECK(second->Parent() == nullptr);
+
+    REQUIRE(bench.bar->Toggle(FirstDrawer));
+    CHECK(bench.bar->IsOpen(FirstDrawer));
+    REQUIRE(bench.bar->Toggle(FirstDrawer));
+    CHECK(!bench.bar->IsOpen(FirstDrawer));
+    CHECK(bench.made == 2);
+}
+
+// 위 가장자리 띠를 끌면 높이가 바뀌고 최대(층 × 0.9)·최소(120)에서 잘린다. 놓으면 비율을
+// 알린다.
+TEST(ToolElements_DrawerResizeClampsToMinimumAndMaximum) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    REQUIRE(bench.Settle());
+    DrawerOverlay* overlay = bench.bar->FindOverlay(FirstDrawer);
+    REQUIRE(overlay != nullptr);
+    const float hostHeight = bench.layer->GetGeometry().size.y;
+    const Geometry body = overlay->BodyGeometry();
+    const Vec2 grab = DrawerBench::WindowPoint(body, {body.size.x * 0.5f, 1.0f});
+    CHECK(!overlay->IsAnimating() && overlay->Openness() == 1.0f && !overlay->IsDismissing());
+    CHECK(overlay->QueryMouseCursor(grab) == input::MouseCursor::ResizeVertical);
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Down, grab}));
+    CHECK(overlay->IsResizing());
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {grab.x, grab.y - DrawerViewport.y}}));
+    REQUIRE(bench.Step());
+    CHECK(math::Abs(overlay->TargetHeight() - hostHeight * DrawerMaxFraction) < DrawerTolerance);
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Move, {grab.x, grab.y + DrawerViewport.y}}));
+    REQUIRE(bench.Step());
+    CHECK(math::Abs(overlay->TargetHeight() - DrawerMinHeight) < DrawerTolerance);
+    REQUIRE(bench.app.RoutePointer({PointerEventType::Up, {grab.x, grab.y + DrawerViewport.y}}));
+    CHECK(!overlay->IsResizing());
+    CHECK(math::Abs(bench.reported - DrawerMinHeight / hostHeight) < DrawerTolerance);
+    CHECK(math::Abs(bench.bar->Fraction(FirstDrawer) - bench.reported) < DrawerTolerance);
+    // 끌기는 바깥 닫기가 아니다.
+    CHECK(bench.bar->IsOpen(FirstDrawer));
+
+    // 되살린 비율은 다시 열 때도 쓴다(범위 밖은 자르고, 비유한은 거부한다).
+    REQUIRE(bench.bar->SetFraction(FirstDrawer, 2.0f));
+    CHECK(bench.bar->Fraction(FirstDrawer) == DrawerMaxFraction);
+    CHECK(bench.bar->SetFraction(FirstDrawer, platform::PlatformMath::QuietNaN<float>()).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(bench.bar->SetFraction("Missing", 0.5f).Error() == ErrorCode::NotFound);
+}
+
+// 등록 검사, 붙지 않은 줄, 내용 함수 실패, 트리 밖 열기의 끝값, 빼기·내용 놓기.
+TEST(ToolElements_DrawerRegistrationFailuresAndRelease) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    CHECK(bench.bar
+              ->Register({.id = FirstDrawer,
+                          .buttonText = Text::FromValue(FirstDrawer),
+                          .makeContent = DrawerContentFactory::CreateLambda(
+                              []() noexcept -> Result<SharedPtr<Element>> {
+                                  return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
+                              })})
+              .Error() == ErrorCode::AlreadyExists);
+    CHECK(bench.bar->Register({.id = "NoContent", .buttonText = Text::FromValue("x")}).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(bench.bar
+              ->Register({.buttonText = Text::FromValue("x"),
+                          .makeContent = DrawerContentFactory::CreateLambda(
+                              []() noexcept -> Result<SharedPtr<Element>> {
+                                  return Result<SharedPtr<Element>>::Failure(ErrorCode::NotFound);
+                              })})
+              .Error() == ErrorCode::InvalidArgument);
+    CHECK(bench.bar->Open("Missing").Error() == ErrorCode::NotFound);
+
+    bench.failContent = true;
+    CHECK(bench.bar->Open(FirstDrawer).Error() == ErrorCode::DependencyFailed);
+    CHECK(!bench.bar->IsOpen(FirstDrawer) && bench.bar->FindOverlay(FirstDrawer) == nullptr);
+    bench.failContent = false;
+
+    // 내용을 놓으면 다음 열기가 다시 만든다.
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    REQUIRE(bench.Settle());
+    CHECK(bench.made == 1);
+    bench.bar->ReleaseContents();
+    CHECK(bench.bar->OpenedId().IsEmpty() && bench.bar->FindContent(FirstDrawer).Get() == nullptr);
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    CHECK(bench.made == 2);
+
+    // 빼면 열린 서랍이 바로 닫히고 단추도 빠진다.
+    DrawerOverlay* overlay = bench.bar->FindOverlay(FirstDrawer);
+    REQUIRE(overlay != nullptr);
+    REQUIRE(bench.bar->Unregister(FirstDrawer));
+    CHECK(bench.bar->DrawerCount() == 1 && bench.bar->OpenedId().IsEmpty());
+    CHECK(bench.layer->ChildCount() == 1);
+    CHECK(bench.bar->Unregister(FirstDrawer).Error() == ErrorCode::NotFound);
+    REQUIRE(bench.Step());
+
+    // 붙지 않은 줄은 열지 못하고, 트리 밖 줄의 몸체는 애니메이션 없이 끝값이다.
+    auto lone = SharedPtr<DrawerBar>::TryMake(bench.allocator, bench.allocator, bench.shaper,
+                                              DefaultDrawerStyle());
+    auto loneLayer = SharedPtr<Overlay>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(lone && loneLayer);
+    REQUIRE(lone.Value()->Register(
+        {.id = FirstDrawer,
+         .buttonText = Text::FromValue(FirstDrawer),
+         .makeContent =
+             DrawerContentFactory::CreateLambda([&bench]() noexcept -> Result<SharedPtr<Element>> {
+                 auto content = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+                 if (!content) {
+                     return Result<SharedPtr<Element>>::Failure(content.Error());
+                 }
+
+                 return Result<SharedPtr<Element>>::Success(content.Value());
+             })}));
+    CHECK(lone.Value()->Open(FirstDrawer).Error() == ErrorCode::NotReady);
+    CHECK(lone.Value()->Attach({}, 0).Error() == ErrorCode::InvalidArgument);
+    REQUIRE(lone.Value()->Attach(loneLayer.Value(), 0));
+    CHECK(lone.Value()->Attach(loneLayer.Value(), 0).Error() == ErrorCode::AlreadyExists);
+    REQUIRE(lone.Value()->Open(FirstDrawer));
+    DrawerOverlay* loneOverlay = lone.Value()->FindOverlay(FirstDrawer);
+    REQUIRE(loneOverlay != nullptr);
+    CHECK(loneOverlay->Openness() == 1.0f && !loneOverlay->IsAnimating());
+    CHECK(lone.Value()->Dismiss());
+    CHECK(loneOverlay->Parent() == nullptr);
+    CHECK(!lone.Value()->Dismiss());
+}
+
+// 단추는 DrawerDesc::order 순이다(같으면 등록 순서): 나중에 등록한 작은 order가 왼쪽에 들고, 빼면
+// 나머지가 순서를 지킨다.
+TEST(ToolElements_DrawerButtonsFollowOrder) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    const auto makeContent = [&bench]() noexcept {
+        return DrawerContentFactory::CreateLambda(
+            [&bench]() noexcept -> Result<SharedPtr<Element>> {
+                auto content = SharedPtr<Frame>::TryMake(bench.allocator, bench.allocator);
+                if (!content) {
+                    return Result<SharedPtr<Element>>::Failure(content.Error());
+                }
+
+                return Result<SharedPtr<Element>>::Success(content.Value());
+            });
+    };
+
+    REQUIRE(bench.bar->Register({.id = "Early",
+                                 .buttonText = Text::FromValue("Early"),
+                                 .makeContent = makeContent(),
+                                 .order = -1}));
+    REQUIRE(bench.bar->Register({.id = "Late",
+                                 .buttonText = Text::FromValue("Late"),
+                                 .makeContent = makeContent(),
+                                 .order = 1}));
+    REQUIRE(bench.bar->ChildCount() == 4);
+    CHECK(bench.bar->ChildAt(0) == bench.bar->FindButton("Early"));
+    CHECK(bench.bar->ChildAt(1) == bench.bar->FindButton(FirstDrawer));
+    CHECK(bench.bar->ChildAt(2) == bench.bar->FindButton(SecondDrawer));
+    CHECK(bench.bar->ChildAt(3) == bench.bar->FindButton("Late"));
+
+    REQUIRE(bench.bar->Unregister("Early"));
+    REQUIRE(bench.bar->ChildCount() == 3);
+    CHECK(bench.bar->ChildAt(0) == bench.bar->FindButton(FirstDrawer));
+    CHECK(bench.bar->ChildAt(2) == bench.bar->FindButton("Late"));
+    REQUIRE(bench.Step());
+}
+
+// FinishAnimations는 열기·닫기 애니메이션을 끝값으로 바로 끝낸다(닫힘은 층에서 뗀다).
+TEST(ToolElements_DrawerFinishAnimationsReachesEnd) {
+    DrawerBench bench;
+    REQUIRE(bench.Make());
+    REQUIRE(bench.bar->Open(FirstDrawer));
+    REQUIRE(bench.Step());
+    DrawerOverlay* overlay = bench.bar->FindOverlay(FirstDrawer);
+    REQUIRE(overlay != nullptr);
+    CHECK(overlay->IsAnimating());
+    bench.bar->FinishAnimations();
+    CHECK(!overlay->IsAnimating() && overlay->Openness() == 1.0f);
+
+    CHECK(bench.bar->Dismiss());
+    REQUIRE(bench.Step());
+    CHECK(overlay->IsAnimating() && overlay->Parent() != nullptr);
+    bench.bar->FinishAnimations();
+    CHECK(!overlay->IsAnimating() && overlay->Openness() == 0.0f && overlay->Parent() == nullptr);
+    REQUIRE(bench.Step());
+}

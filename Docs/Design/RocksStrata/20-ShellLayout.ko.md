@@ -1,6 +1,6 @@
 ## 20. 배치 저장·복원과 패널 메뉴(ST5a 상세 설계)
 
-ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 3(2026-12-12 — 모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
+ST5a(09장)의 기준이다. 셸(16장)의 주 독 영역 배치를 사용자 폴더에 저장하고 다음 실행에 되살리며, Window 메뉴가 패널 열림 상태와 배치 저장·되돌리기를 보인다. 상태: 개정 6(2026-12-12 — 20.10절 L2 구현 끝, 구현 중 정한 것 반영). 개정 5(20.9절 UE 기본 배치, 20.10절 상태 표시줄 서랍 설계). 개정 3(모르는 탭은 빼고 복원). 개정 1(설계와 ST5a1 구현).
 
 ### 20.1 확인한 사실
 
@@ -80,6 +80,8 @@ public:
 
 | 개정 | 날짜 | 내용 |
 |---|---|---|
+| 6 | 2026-12-12 | L2 구현 끝: `PanelDrawer`·`PanelDrawerHost`·`ShellDrawers`, `DrawerDesc::order`, `FinishAnimations`, `SearchBox` 초점 위임, Content Drawer 문구는 Asset Browser 모듈 키 |
+| 5 | 2026-12-12 | 상태 표시줄 서랍 설계(20.10절 STD158–STD163, 단계 L2a–L2c) |
 | 4 | 2026-12-12 | UE 기본 배치(20.9절 STD157): 가운데 레벨 뷰포트 자리, 오른쪽 기둥 Outliner·Inspector(가장자리), 아래 Asset Browser·Output Log, Tool Parts 기본 닫힘, `DockAtEdge`, 판 6. 후속 L2 서랍·L3 툴바 |
 | 3 | 2026-12-12 | 독 영역이 모르는 탭을 빼고 복원한다(UiToolkit 6.2절 DK1). 탭이 모두 모를 때만 `NotFound`로 거부한다. 모르는 패널로 배치 전체를 거부하던 설명을 고쳤다(30장 ST7c4에서 드러남) |
 | 2 | 2026-12-08 | ST5a 리뷰 반영(권장 2·참고 2): 패널 생성 실패 등 그 밖의 복원 실패도 `Rejected`(저장 파일이 시작을 막지 않음), 읽지 못한 파일은 종료 저장을 건너뛰고 Save Layout을 끔(`IsSaveBlocked`·`CanSave`), 거부 원본은 하나만, `EnableFile` 두 번째 호출 거부 |
@@ -108,5 +110,59 @@ public:
 | 단계 | 내용 | 확인 |
 |---|---|---|
 | L1 | 완료 — `DockAtEdge`·`PanelPlacement::edge`, 셸 `LevelViewport` 자리 패널, Outliner 가장자리 배치, Tool Parts 기본 닫힘, 판 6 | EngineTests `ToolElements_DockAtEdgeWrapsTheWholeTree`, self-test, snapshot 직접 확인 |
-| L2 | 상태 표시줄 서랍(Content Drawer·Output Log) | 시험, self-test 캡처 |
+| L2 | 상태 표시줄 서랍(Content Drawer·Output Log) — 세부는 20.10절 L2a–L2c | 시험, self-test 캡처 |
 | L3 | 메인 툴바 | self-test 캡처 |
+
+### 20.10 상태 표시줄 서랍(L2, 개정 5)
+
+1. **확인한 사실**(UE 5.8):
+   - `Developer/ToolWidgets` `SWidgetDrawer`(상태 표시줄 단추 줄·서랍 등록·열기/닫기)와 그 안의 `SDrawerOverlay`(몸체)가 범용 부품이고, `Editor/StatusBar` `UStatusBarSubsystem`이 Content Drawer·Output Log 서랍을 등록한다.
+   - 몸체는 창 overlay 아래 정렬 slot이다(여백 왼쪽·오른쪽 10, 위 20, 아래 = 상태 표시줄 높이 — `OpenDrawer` 619–646행). 높이는 창 높이의 0.33으로 시작하고 최대 0.9다. 위 가장자리를 끌어 바꾸며, 서랍별 비율을 EditorSettings `DrawerSizes`에 저장한다. 열고 닫기는 0.15초 `QuadOut`으로 아래에서 미끄러진다(render offset). 바탕은 `StatusBar.DrawerBackground`(Panel 색 둥근 5)이고, 그림자는 `StatusBar.DrawerShadow`다.
+   - 닫힘(`OnGlobalFocusChanging`): 초점이 서랍·단추 줄 밖으로 가면 닫는다. 모달 창이 있거나 서랍 안에서 연 메뉴로 가는 초점은 예외다. 창 활성화가 원인이면 닫지 않는다. 같은 단추를 다시 눌러도 닫고, 다른 서랍을 열면 앞 서랍을 닫는다. Esc 처리는 없다.
+   - 내용은 서랍 전용 인스턴스다. 처음 열 때 만들어 그 뒤에도 쓴다(`OnGetContentBrowser`·`OnGetOutputLog`). 내용 안 "Dock in Layout" 단추는 배치에 탭을 열고(Content Browser는 설정 복사) 서랍은 그대로 쓸 수 있다.
+   - 단축키: `OpenContentBrowserDrawer` Ctrl+Space(검색 칸에 초점), `OpenOutputLogDrawer` Alt+~. 단추는 `StatusBar.StatusBarButton`(NoBorder, 여백 2)과 아이콘·글자로 이루어진다.
+   - 에셋 찾아가기(`SyncBrowserToAssets`)는 기본 Content Browser가 없으면 Content Drawer를 연다.
+2. **STD158 — 서랍 부품은 ToolElements 범용이고, 셸이 등록한다.**
+   - `ToolElements/Drawers/DrawerOverlay`(UE `SDrawerOverlay`): 몸체 하나를 가진 전체 덮개다. 자신은 `SelfHitTestInvisible`라 몸체 밖 입력은 아래로 지나간다. clip 영역은 몸체 사각형(그림자 여백은 왼쪽·위·오른쪽만)이다. 몸체는 목표 높이로 배치하고 아래로 (목표 − 지금) 만큼 밀어 미끄럼을 만든다. 위 가장자리 띠(`DrawerStyle::resizeHandle`)를 끌어 높이를 바꾸고 커서는 `ResizeVertical`이다. Esc(자식이 처리하지 않은 것)는 닫기 요청이다. 바탕·그림자·둥근 모서리는 `DrawerStyle`이다.
+   - `ToolElements/Drawers/DrawerBar`(UE `SWidgetDrawer`): 단추 줄 요소다. `Register(DrawerDesc)`(id·단추 글 `Text`·툴팁·아이콘·내용 함수·열림/닫힘 알림)·`Unregister`·`Open`·`Toggle`·`Dismiss`(애니메이션)·`CloseImmediately`·`IsOpen`·`OpenedId`·`ReleaseContents`를 갖는다. 덮개를 붙일 층(`Attach(host Overlay, layer)`)은 셸이 준다.
+   - 셸은 독 영역과 서랍 층을 한 Overlay에 겹쳐 세로 묶음의 위 칸(Fill)에 둔다. 서랍 아래 끝은 상태 표시줄 위 끝이 된다(UE 아래 여백 = 상태 표시줄 높이와 같은 결과). 위 여백은 `DrawerStyle::topInset` 20, 옆 여백 10이다.
+3. **STD159 — 닫힘 규칙**(UE 초점 규칙을 누름으로 옮긴다):
+   - 서랍이 열린 동안 그 창 Application에 입력 전처리기를 건다(닫히면 뗀다). 누름(Down)이 몸체와 단추 줄 밖이면 닫기를 시작한다. 누름은 소비하지 않아 원래 대상도 받는다(UE와 같다).
+   - 메뉴가 열려 있으면(`Application::HasOpenPopups`) 무시한다. 그 누름은 메뉴를 닫거나 메뉴 항목을 고른다(서랍 안 문맥 메뉴 — UE 메뉴 경로 예외).
+   - 모달 대화상자·다른 창은 다른 Application이라 영향이 없다. 창 비활성화도 닫지 않는다(UE `WindowActivate` 예외와 같다).
+   - 같은 단추·명령은 다시 누르면 닫고, 다른 서랍을 열면 앞 서랍을 닫는다(한 번에 하나).
+   - Esc는 닫는다(UE에는 없다 — 키보드로 닫을 길, 서랍 안 편집 칸이 먼저 Esc를 쓴다).
+   - 열면 몸체 안 첫 초점 가능 요소에 초점을 준다(`DrawerDesc::focus`가 있으면 그 요소 — Content Drawer는 검색 칸, UE와 같다).
+4. **STD160 — 높이·애니메이션**: 처음 비율은 덮개 높이의 `DrawerStyle::initialFraction` 0.33, 최대 0.9, 최소 `minHeight` 120이다. 끌어 바꾼 비율은 서랍마다 `DrawerBar`가 실행 동안 기억한다(`SetOnHeightChanged`로 알린다). 사용자 설정에 저장하는 일은 후속이다(UE `DrawerSizes`). 애니메이션은 0.15초 QuadOut 프레임 타이머라 주입 시계로 시험이 결정적이다. 트리 밖이면 끝값으로 바로 간다(`RolloutBox`와 같다).
+5. **STD161 — 서랍 내용은 패널 내용 함수로 만든 서랍 전용 인스턴스다.**
+   - `PanelRegistry::MakeContent(id, allocator, host, panel)`가 탭 없이 내용만 만든다. 독 탭과 별개 인스턴스다(UE 서랍 전용 Content Browser와 같다). 탭 기록(`Content`)은 바꾸지 않는다. 처음 열 때 만들어 셸 끝(`DrawerBar::ReleaseContents` — 독 영역 내용과 같은 때, 모듈 내리기 전)까지 다시 쓴다.
+   - 내용 문맥 `PanelContext`는 그 내용을 앞에 내는 자리 `host`(`PanelHost::Reveal(panel)`)와 `panel` id를 갖는다. 독 탭은 등록부와 패널 id(`PanelRegistry`가 `PanelHost`다 — `Reveal` = `Open`)이고, 서랍 내용은 셸 서랍 자리(`Reveal` = 그 서랍 열기)와 서랍 id다.
+   - 서랍 몸체 위쪽 머리 줄 오른쪽에 "Dock in Layout" 단추를 둔다(UE는 내용 도구 막대에 둔다 — 셸 서랍 머리는 모든 패널에 공통이라 패널마다 넣지 않는다). 누르면 `PanelRegistry::Open(id)` 뒤 서랍을 닫는다. 설정 복사(UE Content Browser)는 하지 않는다(한계).
+   - Output Log 내용의 `ShellOutputLog::view`는 독 탭 것만 기억한다(서랍 인스턴스는 `MakeContent`가 기억하지 않는다 — self-test는 탭을 본다).
+6. **STD162 — 에셋 브라우저 연결은 보기 여럿을 받는다**(UE `ContentBrowserSingleton` 주 브라우저 — 가장 최근에 쓴 브라우저):
+   - `ShellAssetBrowsing::AddProvider(provider, host, panel)`는 보기를 주 provider로 건다(host·panel은 그 보기의 `PanelContext` 자리, host가 있는데 panel이 비면 `InvalidArgument`). 이미 걸린 보기는 자리를 바꾸고 주 provider로 올린다. 옛 `SetProvider`·`SetPanelOpener`는 없앤다.
+   - `NoteActive(provider)`는 사람이 그 보기를 누를 때(`AssetBrowserView::OnPreviewPointerDown`) 주 provider로 올린다. `RemoveProvider`는 떼고 그다음 최근 것이 주 provider가 된다. `Primary()`·`ProviderCount()`로 본다.
+   - `SelectedAssets`는 주 provider를 읽는다(가려진 서랍 보기여도 — UE도 주 브라우저 선택을 읽는다). 걸린 것이 없으면 비었다.
+   - `ShowAsset`: 걸린 것이 없으면 `SetFallbackRevealer`(셸 — Content Drawer 열기, 열며 만든 보기가 걸린다)를 부른다. 주 provider 자리를 `host->Reveal(panel)`로 앞에 낸 뒤(실패는 Warning) 다시 읽은 주 provider에 넘긴다. 그래도 없으면 `NotReady`다. 보임 여부(`IsShown`)는 따로 두지 않는다 — 앞에 내기가 보이게 한다.
+7. **STD163 — 셸 연결**:
+   - 상태 표시줄 왼쪽(Ready 글 앞, 간격 8)에 `DrawerBar`를 둔다. Content Drawer(아이콘 `Common/BrowseContent`, 내용 Asset Browser 패널, 초점 검색 칸)와 Output Log(아이콘 `Common/OutputLog` 새로 그림, 내용 Output Log 패널)를 순서대로 둔다. 단추 순서는 `DrawerDesc::order`(`PanelDrawerOrderContent` 0·`PanelDrawerOrderOutputLog` 10 — 등록 시점과 무관)다.
+   - 확장 서랍: `PanelExtension::drawer`(`PanelDrawer` — id·단추 글·툴팁·아이콘·초점 선택·order·`revealsAssets`)를 채우면 `ShellExtensions::Attach(panels, drawers)`가 서랍 자리(`PanelDrawerHost` — 셸 `ShellDrawers`)에 단다. 토큰을 놓거나 `Detach`하면 패널보다 먼저 서랍을 뗀다(서랍 내용 = 모듈 코드를 먼저 놓는다). 서랍 자리가 거절하면 Error이고 패널은 남는다. Asset Browser 확장은 `openOnRegister = false`와 Content Drawer 서랍을 등록한다(확장이 없으면 서랍도 없다).
+   - `ShellDrawers`(셸 — `PanelHost`이자 `PanelDrawerHost`): 서랍 내용은 머리 줄(오른쪽 Dock in Layout) + `PanelRegistry::MakeContent(panel, allocator, this, 서랍 id)`다. `revealsAssets` 서랍(하나)은 `ShellAssetBrowsing::SetFallbackRevealer`를 건다. 소멸자가 서랍을 모두 떼고 대체 보이기·창 명령을 뗀다.
+   - `SearchBox`는 받은 초점을 안쪽 상자로 넘긴다(`FocusDelegate` — UE `SSearchBox`, Content Drawer 검색 칸 초점에 필요).
+   - 명령(`Strata.MainFrame`): `MainFrameContentDrawerCommand` "Open Content Drawer" Ctrl+Space, `MainFrameOutputLogDrawerCommand` "Open Output Log Drawer" Alt+~(Grave). 둘 다 토글이다. 주 창 명령 목록에 묶는다.
+   - 기본 배치 판 7: 아래 묶음을 없앤다(Output Log·Asset Browser 기본 닫힘 — UE와 같다). 가운데 뷰포트와 오른쪽 기둥만 남는다. Window 메뉴로 열면 독 영역 기본 자리에 열린다.
+   - 문구: Content Drawer 단추는 Asset Browser 모듈 키 `AssetBrowser.Drawer.Name`("Content Drawer")·`AssetBrowser.Drawer.ToolTip`("Opens a temporary Asset Browser above the status bar. It closes when you click elsewhere."), 셸 `Shell.Drawer.OutputLog`("Output Log"), `Shell.Drawer.OutputLogToolTip`("Opens the Output Log above the status bar. It closes when you click elsewhere."), `Shell.Drawer.DockInLayout`("Dock in Layout"), `Shell.Drawer.DockInLayoutToolTip`("Opens this panel in the layout. The drawer stays available."), 명령 이름·툴팁 `Shell.Commands.ContentDrawer`·`Shell.Commands.OutputLogDrawer`.
+8. **시험**:
+   - EngineTests `ToolElements_Drawer*`(주입 시계): 열기 애니메이션 끝 높이 = 0.33 × 덮개, 바깥 누름 닫기·몸체 안 누름 유지·단추 줄 누름 유지·메뉴 열림 중 유지, 다른 서랍 열기가 앞 서랍을 닫음, Esc 닫기, 위 가장자리 끌기 최소·최대 자르기, 트리 밖 Open은 끝값, 내용 함수 실패는 그 오류와 열리지 않음, 내용 재사용(두 번째 Open이 내용 함수를 부르지 않음), Unregister가 열린 서랍을 닫음.
+   - EditorTests `ShellAssetBrowsing_*`: 보기 둘 — 최근에 건 것·누른 것이 주 provider, 떼면 그다음 최근 것, 보이기는 주 자리 앞에 내기 뒤 넘김(실패도 계속, host 없으면 건너뜀), 걸린 것 없음 → 대체 보이기 호출. `ShellExtensions_PanelContextCarriesHost`: 탭 문맥 host·panel, `MakeContent`가 탭 기록을 바꾸지 않음, `Reveal` = `Open`.
+   - EngineTests `ToolElements_DrawerButtonsFollowOrder`(order 순 단추·빼기 뒤 간격), `ToolElements_DrawerFinishAnimationsReachesEnd`, `UiFramework_SearchBox*`(상자 초점 위임). EditorTests `ShellExtensions_DrawersFollowExtensions`(Attach가 달고·토큰·Detach가 뗌·거절은 패널만 남음·단추 글 없는 서랍 InvalidArgument).
+   - self-test(`CheckDrawers`): 기본 배치에 Output Log·Asset Browser 탭이 없다. 단추가 Content Drawer·Output Log 순. Ctrl+Space → 끝 높이(독 영역 칸 × 0.33)·상태 표시줄 위·서랍 전용 Asset Browser·검색 칸 초점·캡처 `ContentDrawer.ppm` 직접 확인 → 독 영역 누름 닫힘. Alt+~ → 캡처 `OutputLogDrawer.ppm` → Dock in Layout이 탭을 열고 서랍을 닫음 → Reset Layout. 애니메이션은 `DrawerBar::FinishAnimations`로 끝낸다(시간을 기다리지 않는다).
+9. **단계**:
+
+| 단계 | 내용 | 확인 |
+|---|---|---|
+| L2a | 완료 — ToolElements `DrawerOverlay`·`DrawerBar`·`DrawerStyle`·`DrawerDesc` | EngineTests `ToolElements_Drawer*` 5개 |
+| L2b | 완료 — `PanelHost`·`PanelContext::host·panel`·`PanelRegistry::Reveal·MakeContent`, `ShellAssetBrowsing` 보기 여럿(`AddProvider`·`NoteActive`·`SetFallbackRevealer`), Asset Browser 연결 | EditorTests `ShellAssetBrowsing_*` 3개·`ShellExtensions_*`·Inspector·Asset Browser 시험 |
+| L2c | 완료 — 셸 서랍(`ShellDrawers`·`PanelDrawer`, 상태 표시줄 `DrawerBar`, Dock in Layout, 명령 둘, 아이콘 `OutputLog.svg`), 기본 배치 판 7, UiToolkit 15장 G7 고침 | self-test `CheckDrawers` 캡처 둘 직접 확인 |
+
+10. **한계·후속**: 서랍 높이 저장(UE `DrawerSizes`)이 없다. 열린 서랍의 단추를 강조하지 않는다(UE는 열린 서랍 단추가 눌린 모양 — 후속). Dock in Layout은 서랍 보기 상태(폴더·검색)를 탭으로 복사하지 않는다. 떠 있는 창(띄운 탭)에는 서랍 줄이 없다(UE는 주요 탭마다 상태 표시줄이 있다 — 에셋 편집기 창 ST12 때 정한다). 서랍 단추에 단축키 글자를 붙이지 않는다(툴팁에 단축키 없음 — 명령 표시 공용 도우미가 생기면 더한다).

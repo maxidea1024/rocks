@@ -7,13 +7,13 @@
 namespace rocks::editor {
 
 // 에셋 브라우저가 셸에 거는 선택·보이기 창구다(Docs/Design/RocksStrata 29장 ST6b3d 세부 5 — UE
-// IContentBrowserSingleton::GetSelectedAssets·SyncBrowserToAssets). Asset Browser 보기가 만들 때
-// ShellAssetBrowsing::SetProvider로 걸고 부서질 때 RemoveProvider로 뗀다. 소유 스레드(UI 스레드)
-// 전용이다.
+// IContentBrowserSingleton::GetSelectedAssets·SyncBrowserToAssets). Asset Browser 보기(독 탭·Content
+// Drawer)가 만들 때 ShellAssetBrowsing::AddProvider로 걸고 부서질 때 RemoveProvider로 뗀다(20장
+// 20.10절 STD162). 소유 스레드(UI 스레드) 전용이다.
 //
 // 사용 예(브라우저 보기):
 //   class AssetBrowserView final : public ui::Element, public AssetBrowsingProvider { ... };
-//   (void)browsing.SetProvider(*view, AssetBrowserPanelId);
+//   (void)browsing.AddProvider(*view, context.host, context.panel);
 class AssetBrowsingProvider {
 public:
     virtual ~AssetBrowsingProvider() = default;

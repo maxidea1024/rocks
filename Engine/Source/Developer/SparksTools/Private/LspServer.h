@@ -82,7 +82,12 @@ enum class LspCompletionSource : uint8 {
     Attribute, // attribute(`@edit`)
     Keyword,   // 키워드
     Module,    // import 경로 segment(`import Tools.Kit`)
-    Changed    // `on 필드.Changed`
+    Changed,   // `on 필드.Changed`
+    // 검증 리터럴 인자의 이름(ScriptRuntime 24장 28.8절 h3-D2 — text는 CVar의 값 타입 이름)
+    Tag,
+    Action,
+    EngineCVar, // 사전의 CVar
+    ScriptCVar  // 같은 컴파일의 `@cvar`
 };
 
 // 자동완성 후보 하나다. 글자는 compilation·원문·정적 표를 가리킨다(그것들이 사는 동안 유효).
@@ -103,6 +108,28 @@ Result<bool> LspCollectCompletions(Allocator& allocator, const Compilation& comp
                                    const SourceSet& sources, uint32 module, uint32 hole,
                                    StringView prefix, Array<LspCompletionItem>& items) noexcept;
 
+// 검증 리터럴 호출(`Tag`·`Action`·`CVar`)의 첫 인자 문자열 하나다(ScriptRuntime 24장 28.8절).
+struct LspLiteralArgument {
+    uint32 call = NoNode;
+    uint32 value = NoNode; // 문자열 노드
+    LiteralKind kind = LiteralKind::Count;
+    uint32 contentBegin = 0; // 따옴표 안 원문 byte 범위 [contentBegin, contentEnd)
+    uint32 contentEnd = 0;   // 닫히지 않은 문자열은 줄 끝
+};
+
+// compilation의 module에서 검증 리터럴 호출의 첫 인자(이름 없는 인자, 보간 없는 문자열)를 원문
+// 순으로 arguments 뒤에 붙인다(h3-D1 — 호출 판정은 Compilation::LiteralCallKind). 실패: 할당.
+Result<void> LspCollectLiteralArguments(const Compilation& compilation, const SourceSet& sources,
+                                        uint32 module,
+                                        Array<LspLiteralArgument>& arguments) noexcept;
+
+// argument 자리의 리터럴 이름 후보(사전·`@cvar` — h3-D2)를 접두(prefix — 11.6절 비교)로 걸러 이름
+// byte 순으로 items에 둔다. 값은 상한으로 잘랐는지(isIncomplete)다. 실패: 할당.
+Result<bool> LspCollectLiteralCompletions(Allocator& allocator, const Compilation& compilation,
+                                          uint32 module, const LspLiteralArgument& argument,
+                                          StringView prefix,
+                                          Array<LspCompletionItem>& items) noexcept;
+
 // 빠른 수정 하나다(11.7절 — 편집 하나: 원문 byte 범위 [begin, end)를 text로 바꾼다).
 struct LspFix {
     explicit LspFix(Allocator& allocator) noexcept : title(allocator), text(allocator) {
@@ -119,6 +146,12 @@ struct LspFix {
 Result<void> LspCollectFixes(Allocator& allocator, const Compilation& compilation,
                              const SourceSet& sources, uint32 module, const Diagnostic& diagnostic,
                              Array<LspFix>& fixes) noexcept;
+
+// 원문 byte 범위 [begin, last)(빈 범위면 그 자리)와 겹치는 `Tag` 인자 중 redirect로 받은 옛
+// 이름마다 새 이름으로 바꾸는 수정을 fixes 뒤에 붙인다(h3-D3 — 진단 없는 수정). 실패: 할당.
+Result<void> LspCollectRedirectFixes(Allocator& allocator, const Compilation& compilation,
+                                     const SourceSet& sources, uint32 module, uint32 begin,
+                                     uint32 last, Array<LspFix>& fixes) noexcept;
 
 // 식별자 글자(ASCII 영문·숫자·`_`)인지다(자동완성 접두).
 constexpr bool LspIsNameByte(char value) noexcept {

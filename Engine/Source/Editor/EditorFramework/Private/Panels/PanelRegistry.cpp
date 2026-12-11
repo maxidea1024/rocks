@@ -125,6 +125,36 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
     auto header = makeLabel_.IsBound()
                       ? makeLabel_.Execute(entry->displayName, ui::FontStyle{})
                       : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
+    if (!header) {
+        Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})", id,
+                   ErrorCodeName(header.Error()));
+        return Result<ui::DockTabViews>::Failure(header.Error());
+    }
+
+    // 탭 내용은 등록부가 든 자리다(id는 spawner가 쥔 고정 문자열이다).
+    auto content = Build(*entry, allocator, this, id);
+    if (!content) {
+        return Result<ui::DockTabViews>::Failure(content.Error());
+    }
+
+    entry->content = WeakPtr<ui::Element>(content.Value());
+    return Result<ui::DockTabViews>::Success(ui::DockTabViews{header.Value(), content.Value()});
+}
+
+Result<SharedPtr<ui::Element>> PanelRegistry::MakeContent(StringView id, Allocator& allocator,
+                                                          PanelHost* host,
+                                                          StringView panel) noexcept {
+    Entry* entry = Find(id);
+    if (entry == nullptr) {
+        Log::Warning(LogEditorFramework, "Panel '{Panel}' is not registered", id);
+        return Result<SharedPtr<ui::Element>>::Failure(ErrorCode::NotFound);
+    }
+
+    return Build(*entry, allocator, host, panel);
+}
+
+Result<SharedPtr<ui::Element>> PanelRegistry::Build(Entry& entry, Allocator& allocator,
+                                                    PanelHost* host, StringView panel) noexcept {
     const PanelContext context{.allocator = allocator,
                                .shaper = services_.shaper,
                                .assets = services_.assets,
@@ -137,17 +167,16 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
                                .notifications = services_.notifications,
                                .assetBrowsing = services_.assetBrowsing,
                                .settings = services_.settings,
-                               .modules = services_.modules};
-    auto content = entry->makeContent.Execute(context);
-    if (!header || !content) {
-        const ErrorCode error = !header ? header.Error() : content.Error();
-        Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})", id,
-                   ErrorCodeName(error));
-        return Result<ui::DockTabViews>::Failure(error);
+                               .modules = services_.modules,
+                               .host = host,
+                               .panel = panel};
+    auto content = entry.makeContent.Execute(context);
+    if (!content) {
+        Log::Error(LogEditorFramework, "Panel '{Panel}' could not be created ({Error})",
+                   entry.id.View(), ErrorCodeName(content.Error()));
     }
 
-    entry->content = WeakPtr<ui::Element>(content.Value());
-    return Result<ui::DockTabViews>::Success(ui::DockTabViews{header.Value(), content.Value()});
+    return content;
 }
 
 SharedPtr<ui::Element> PanelRegistry::Content(StringView id) const noexcept {
@@ -200,6 +229,10 @@ Result<void> PanelRegistry::Open(StringView id) noexcept {
     }
 
     return area_.OpenTab(id);
+}
+
+Result<void> PanelRegistry::Reveal(StringView panel) noexcept {
+    return Open(panel);
 }
 
 Result<void> PanelRegistry::Dock(StringView id, StringView relativeTo, ui::DockSide side,

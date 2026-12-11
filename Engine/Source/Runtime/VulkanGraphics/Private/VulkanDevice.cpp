@@ -922,6 +922,51 @@ uint64 VulkanDevice::NullTextureBindings() const noexcept {
     return nullTextureBindings_;
 }
 
+Result<void> VulkanDevice::SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept {
+    platform::LockGuard lock(gate_);
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    const uint32 value = ClampDeviceMaxAnisotropy(maxAnisotropy, caps_.limits.samplerAnisotropy);
+    if (value == defaultMaxAnisotropy_) {
+        return Result<void>::Success();
+    }
+
+    // 0으로 만든 이방성 텍스처·view의 샘플러를 다시 푼다(UE RefreshSamplerStates). 옛 샘플러는
+    // 캐시에 남아 이미 기록한 명령이 그대로 유효하다.
+    defaultMaxAnisotropy_ = value;
+    uint32 kept = 0;
+    for (TextureRecord& record : textures_) {
+        if (!UsesDefaultMaxAnisotropy(record.requestedSampler)) {
+            continue;
+        }
+
+        auto sampler = SamplerFor(record.requestedSampler);
+        if (!sampler) {
+            ++kept;
+            continue;
+        }
+
+        record.sampler = sampler.Value();
+    }
+
+    if (kept != 0) {
+        Log::Warning(LogGraphicsVulkan,
+                     "Default max anisotropy {Value}: {Count} textures keep their previous sampler "
+                     "because the sampler cache is full",
+                     value, kept);
+        return Result<void>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    return Result<void>::Success();
+}
+
+uint32 VulkanDevice::DefaultMaxAnisotropy() const noexcept {
+    platform::LockGuard lock(gate_);
+    return ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy);
+}
+
 uint64 VulkanDevice::ValidationErrorCount() const noexcept {
     return platform::AtomicLoad<platform::MemoryOrder::Acquire>(&validationState_.errors);
 }

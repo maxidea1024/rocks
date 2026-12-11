@@ -1,4 +1,5 @@
 #include "GraphicsSelfTest.h"
+#include "AnisotropySelfTest.h"
 #include "BufferSelfTest.h"
 #include "CommandSelfTest.h"
 #include "ComputeSelfTest.h"
@@ -800,6 +801,8 @@ void RunBackend(const char* name, Result<UniquePtr<graphics::Device>> created,
     failures += RunFormatChecks(name, device, result.triangle.GetAllocator());
     // 텍스처 차원·view swizzle·샘플러 확장(AssetSystem A0-G).
     failures += RunTextureChecks(name, device, result.triangle.GetAllocator());
+    // 장치 기본 이방성(Renderer 33장 AN1): 기본값 바꾸기 뒤 텍스처·view 샘플러 재풀이.
+    failures += RunAnisotropyChecks(name, device, result.triangle.GetAllocator());
     // 텍스처 view 범위·쓰기 텍스처·compute 텍스처 묶기(텍스처 GX2 A부): HZB 줄이기·mip·slice view.
     failures += RunTextureViewChecks(name, device, result.triangle.GetAllocator());
     // MSAA 텍스처·attachment resolve(텍스처 GX2 B부, 결정 R17).
