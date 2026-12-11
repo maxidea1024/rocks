@@ -341,7 +341,7 @@ TEST(SparksVmHostLanguage_NewTextAndRelease) {
         VmExecution execution(allocator);
         CHECK(execution.NewText(7).Error() == ErrorCode::WrongContext);
         CHECK(execution.LiveBuffers() == 0);
-        REQUIRE(execution.SetHostValueRelease(&ReleaseLedgerText, &ledger));
+        REQUIRE(execution.SetHostValueHooks(&ReleaseLedgerText, nullptr, &ledger));
         CHECK(execution.NewText(0).Error() == ErrorCode::InvalidArgument);
 
         auto made = execution.NewText(7);
@@ -353,7 +353,7 @@ TEST(SparksVmHostLanguage_NewTextAndRelease) {
         CHECK(VmTextValue(nullptr) == 0);
         CHECK(execution.LiveTexts() == 1);
         CHECK(execution.LiveBytes() == VmBufferHeaderBytes + sizeof(uint64));
-        CHECK(!execution.SetHostValueRelease(nullptr, nullptr));
+        CHECK(!execution.SetHostValueHooks(nullptr, nullptr, nullptr));
 
         execution.Retain(text);
         execution.Release(text);
@@ -388,12 +388,12 @@ TEST(SparksVmHostLanguage_NewTextAndRelease) {
         CHECK(execution.LiveBuffers() == 0);
 
         // Text가 모두 풀리면 hook을 다시 두거나 지울 수 있다(지운 뒤 NewText는 WrongContext).
-        REQUIRE(execution.SetHostValueRelease(&ReleaseLedgerText, &ledger));
+        REQUIRE(execution.SetHostValueHooks(&ReleaseLedgerText, nullptr, &ledger));
         auto kept = execution.NewText(21);
         REQUIRE(kept);
         execution.Release(kept.Value());
         CHECK(ledger.count == 4);
-        REQUIRE(execution.SetHostValueRelease(nullptr, nullptr));
+        REQUIRE(execution.SetHostValueHooks(nullptr, nullptr, nullptr));
         CHECK(execution.NewText(5).Error() == ErrorCode::WrongContext);
     }
     CHECK(ledger.count == 4);

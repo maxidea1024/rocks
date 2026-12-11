@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashSet.h>
 #include <Core/Math/Shapes.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavMesh.h>
@@ -23,7 +24,7 @@ struct NavMesh::State {
     State() noexcept
         : bounds(NavigationAllocator()), corridor(NavigationAllocator()),
           straightPoints(NavigationAllocator()), straightFlags(NavigationAllocator()),
-          straightRefs(NavigationAllocator()) {
+          straightRefs(NavigationAllocator()), unloadedTiles(NavigationAllocator()) {
     }
 
     ~State() {
@@ -66,6 +67,10 @@ struct NavMesh::State {
     Array<float> straightPoints;
     Array<unsigned char> straightFlags;
     Array<dtPolyRef> straightRefs;
+    // 미상주 tile 좌표다(5.2절 ND22 — 레벨 데이터로 붙었다가 그 레벨과 함께 떨어지고 다른 tile로
+    // 채워지지 않은 좌표, 열쇠 TileKeyOf). subsystem이 붙이기·떼기 때 고치고 질의가
+    // needsStreaming을 판정한다(5.7절). 자리 키우기는 상태를 두므로 남고, 새 navmesh는 빈 집합이다.
+    HashSet<uint64> unloadedTiles;
 };
 
 // NavMesh 내부 상태 접근이다(모듈 안·시험 전용).

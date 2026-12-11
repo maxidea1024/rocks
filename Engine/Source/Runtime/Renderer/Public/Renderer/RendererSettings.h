@@ -44,6 +44,10 @@
 //   기본 1): SubsurfaceProfile 화면 공간 산란이다(32.6.13절 RS9b2b — UE r.SubsurfaceScattering·
 //   r.SSS.Scale). 호스트가 ViewDesc::subsurfaceEnable·subsurfaceScale에 준다. Deferred view만
 //   산란한다.
+// - render.subsurface.half_res(실행 중 변경, 0·1, 기본 1)·render.subsurface.subpixel_threshold(실행
+//   중 변경, 0 이상, 기본 1): 산란 해상도와 passthrough 문턱이다(32.8.3절 RS9b3a — UE
+//   r.SSS.HalfRes· r.SSS.Subpixel.Threshold). 호스트가
+//   ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에 준다.
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -94,6 +98,12 @@ ROCKS_RENDERER_API bool SubsurfaceEnableSetting() noexcept;
 // 설정 render.subsurface.scale 값이다(0–1, 등록 전이면 기본값 1). 호스트가
 // ViewDesc::subsurfaceScale에 준다.
 ROCKS_RENDERER_API float SubsurfaceScaleSetting() noexcept;
+
+// 설정 render.subsurface.half_res(0·1, 기본 1 — 32.8.3절 RS9b3a)·subpixel_threshold(0 이상, 기본
+// 1) 값이다(등록 전이면 기본값). 호스트가 ViewDesc::subsurfaceHalfRes·subsurfaceSubpixelThreshold에
+// 준다.
+ROCKS_RENDERER_API bool SubsurfaceHalfResSetting() noexcept;
+ROCKS_RENDERER_API float SubsurfaceSubpixelThresholdSetting() noexcept;
 
 // 설정 render.subsurface.profile.sampling_channel 값이다(등록 전이면 기본값 — MFP 최대 채널).
 // 호스트가 Renderer::SetSubsurfaceSamplingChannel에 준다.

@@ -21,6 +21,7 @@ namespace rocks::ui {
 
 // UI 에셋 해석기(UiFramework — Docs/Design/UiToolkit 41.16절 2항)다. UiCore는 포인터로만 든다.
 class UiAssetResolver;
+class ThemeColors;
 
 // 창 호스트가 UI에 주는 서비스 묶음이다(Docs/Design/UiToolkit 20.2절). Application마다 하나이고
 // Application이 루트(툴팁 임시 호스트 포함)에 단다. Element는 Element::FindUiHostServices로
@@ -70,6 +71,15 @@ public:
 
     void SetFrameTime(const FrameTime& time) noexcept;
     const FrameTime& Time() const noexcept;
+
+    // 창 테마와 그 revision이다(Docs/Design/UiToolkit 45.7절 SH-F1 — Application이 테마를 바꿀
+    // 때마다 넣는다). 보관 표면(OffscreenLayer·ShadowBox)이 창과 같은 테마로 자식을 기록할 때
+    // Element::FindTheme으로 찾는다. 테마는 이 묶음을 단 Application이 소유하므로 찾은 주소를
+    // 오래 들고 있지 않는다(비교용 주소로만 둔다). 테마 값이 바뀌면 revision도 바뀐다. 없으면
+    // null이다.
+    void SetTheme(const ThemeColors* theme, uint64 revision) noexcept;
+    const ThemeColors* Theme() const noexcept;
+    uint64 ThemeRevision() const noexcept;
 
     // UI 에셋 해석기다(41.16절 2·4항 — Application::SetAssetResolver가 넣는다). 소유하지 않는다.
     // 대상이 바뀌면 StyleRevision이 오른다(이미 붙은 Image가 다음 측정의 ApplyStyles에서 lease를
@@ -186,6 +196,8 @@ private:
     SharedPtr<ModalWindowService> modalWindows_;
     SharedPtr<SystemModalService> systemModal_;
     FrameTime time_{};
+    const ThemeColors* theme_ = nullptr;
+    uint64 themeRevision_ = 0;
     UiAssetResolver* assetResolver_ = nullptr;
     uint64 assetRevision_ = 0;
     SharedPtr<StyleRegistry> registry_;

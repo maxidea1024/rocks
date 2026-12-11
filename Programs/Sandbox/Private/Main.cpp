@@ -1,4 +1,5 @@
 #include "AudioTone.h"
+#include "CookedSelfTestShaders.h"
 #include "MicrophoneLoopback.h"
 #include "SplashSelfTest.h"
 #include "EngineHost.h"
@@ -6,6 +7,8 @@
 
 #include <Core/Guid.h>
 #include <Core/Math/Rotator.h>
+#include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/String.h>
 #include <Core/Text/NumberText.h>
 #include <Launch/EntryPoint.h>
 #include <Localization/TextContext.h>
@@ -36,6 +39,8 @@
 //                                  같은 종료 요청 표시를 남긴다
 //                                  --inject-key-at-frame N은 시험용으로 N번째 프레임에 입력 큐에
 //                                  W 키 눌림을 넣는다
+//                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
+//                                  않는다(capture가 사람 입력에 흔들리지 않게)
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
@@ -47,6 +52,9 @@
 //                                  없이 창만 연다 (Docs/Design/RenderBase 18.5절). 창 모드는 엔진이
 //                                  설 때까지 시작 화면(스플래시)을 띄우고 --no-splash는 끈다
 //                                  (Docs/Design/SplashScreen 4절)
+//                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
+//                                  채운다(Docs/Design/MaterialSystem 20장). asset.cooked_root를
+//                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다
 //   Sandbox --shader-reload-self-test
 //                                  장치마다 감시 재컴파일만 돈다(ShaderSystem 16.3절 SSD78 — 시험
 //                                  루트 원문을 고쳐 쓰고 교체·픽셀·실패 유지·저장 → 교체 시간,
@@ -55,6 +63,10 @@
 //                                  실제 스플래시 창을 세 번 띄웠다 닫는다(Docs/Design/SplashScreen
 //                                  14절 시험 10, 종료 코드 0 = 통과, 1 = 실패, 2 = 데스크톱·창
 //                                  없음)
+//   Sandbox --showcase-self-test
+//                                  머티리얼 쇼케이스 화면 시험만 돈다(Docs/Design/MaterialSystem
+//                                  20.6절 — --self-test에도 들어 있다, 종료 코드 0 = 통과,
+//                                  1 = 실패, 2 = TestContent 쿠킹 없음)
 //   Sandbox --audio-tone [--seconds N]
 //                                  기본 출력 장치로 440 Hz 시험음을 N초(기본 3, 최대 60) 재생하고
 //                                  협상값·underrun을 남긴다(Docs/Design/AudioSystem 3.34.5절, 종료
@@ -80,19 +92,22 @@ int Usage() noexcept {
             "usage: Sandbox [--self-test] [--gpu-validation] | --engine-shader-self-test | "
             "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
             "--renderer-self-test | "
-            "--splash-self-test | "
+            "--splash-self-test | --showcase-self-test | "
             "--audio-tone [--seconds N] | "
             "--microphone [--seconds N] | "
             "--engine [--window] [--frames N] "
             "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
-            "[--no-splash] [--preview-mesh <asset-id>] [--preview-placement x y z pitch yaw roll "
+            "[--no-splash] [--ignore-input] [--preview-mesh <asset-id>] [--preview-placement x y z pitch yaw roll "
             "scale] [--capture <png> [--capture-frame N]] "
-            "[--camera-path rotate|fast|cut|cut-reference] "
+            "[--camera-path rotate|fast|cut|cut-reference] [--showcase materials] "
             "[--config <file>] "
             "[--set=<target>=<value>]... [--trace=<channels>]... "
             "[--trace-file <path>]\n");
     return 2;
 }
+
+// 쿠킹 루트 설정 인자의 앞부분이다(EngineAssets asset.cooked_root).
+constexpr StringView CookedRootSetting = "--set=asset.cooked_root=";
 
 bool Is(StringView argument, const char* text) noexcept {
     return argument == StringView(text);
@@ -160,7 +175,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     const Span<const StringView> arguments = context.Arguments();
     bool engine = false;
     sandbox::EngineHostOptions options;
-    // --set·--trace 인자다(나온 순서). Launch 명령줄 저장소를 빌린다(프로세스 수명).
+    // --set·--trace 인자다(나온 순서). Launch 명령줄 저장소를 빌린다(프로세스 수명). 쇼케이스가
+    // 더하는 쿠킹 루트 인자만 이 함수의 지역 문자열이다(RunEngineHost가 끝날 때까지만 쓴다).
     constexpr rocks::usize MaxSettingArguments = 64;
     StringView settingArguments[MaxSettingArguments];
     rocks::usize settingCount = 0;
@@ -175,6 +191,8 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     bool microphone = false;
     bool secondsGiven = false;
     bool splashSelfTest = false;
+    bool showcaseSelfTest = false;
+    bool previewGiven = false;
     rocks::uint64 toneSeconds = sandbox::DefaultAudioToneSeconds;
     for (rocks::usize index = 0; index < arguments.Size(); ++index) {
         const StringView argument = arguments[index];
@@ -206,12 +224,16 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             shaderReload = true;
         } else if (Is(argument, "--renderer-self-test")) {
             rendererPasses = true;
+        } else if (Is(argument, "--showcase-self-test")) {
+            showcaseSelfTest = true;
         } else if (Is(argument, "--gpu-validation")) {
             gpuValidation = true;
         } else if (Is(argument, "--window")) {
             options.window = true;
         } else if (Is(argument, "--no-splash")) {
             options.noSplash = true;
+        } else if (Is(argument, "--ignore-input")) {
+            options.ignoreInput = true;
         } else if (Is(argument, "--no-render")) {
             options.render = false;
         } else if (Is(argument, "--graphics-validation")) {
@@ -234,6 +256,7 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
 
             options.previewMesh = id.Value();
+            previewGiven = true;
         } else if (Is(argument, "--preview-placement")) {
             double values[7]{};
             for (double& value : values) {
@@ -253,6 +276,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.previewPlacement.rotation =
                 rocks::Rotator<double>(values[3], values[4], values[5]).ToQuaternion();
             options.previewPlacement.scale = rocks::Vec3d(values[6], values[6], values[6]);
+            previewGiven = true;
+        } else if (Is(argument, "--showcase") && hasValue) {
+            if (!Is(arguments[++index], "materials")) {
+                return Usage();
+            }
+
+            options.showcase = sandbox::SandboxShowcase::Materials;
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
         } else if (Is(argument, "--capture-frame") && hasValue &&
@@ -289,9 +319,57 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         options.frames = 0;
     }
 
+    // 쇼케이스는 엔진 실행에서만 쓴다. 쿠킹 루트를 주지 않았으면 TestContent 쿠킹을 Session 층
+    // 설정으로 더한다(쇼케이스 에셋이 그 쿠킹에 있다 — MaterialSystem 20.2절).
+    rocks::SystemAllocator showcaseAllocator;
+    rocks::String showcaseCookedRoot(showcaseAllocator);
+    if (options.showcase != sandbox::SandboxShowcase::None) {
+        // 쇼케이스 맵은 미리보기 메시를 두지 않는다(기본 맵 전용 인자).
+        if (!engine || previewGiven) {
+            return Usage();
+        }
+
+        bool rootGiven = false;
+        for (rocks::usize index = 0; index < settingCount; ++index) {
+            rootGiven |= settingArguments[index].StartsWith(CookedRootSetting,
+                                                            rocks::StringComparison::CaseSensitive);
+        }
+
+        if (!rootGiven) {
+            rocks::String root(showcaseAllocator);
+            if (!sandbox::FindTestContentCook(root)) {
+                fprintf(stderr,
+                        "error: --showcase materials needs the TestContent cook (run "
+                        "asset-cook --profile=Windows --project=Programs/Sandbox/TestContent) "
+                        "or --set=asset.cooked_root=<cook>\n");
+                return 1;
+            }
+
+            if (settingCount == MaxSettingArguments ||
+                !showcaseCookedRoot.TryAppend(CookedRootSetting) ||
+                !showcaseCookedRoot.TryAppend(root.View())) {
+                fprintf(stderr,
+                        "error: --showcase materials could not add the cooked root setting\n");
+                return 1;
+            }
+
+            settingArguments[settingCount++] = showcaseCookedRoot.View();
+            // 설정 파일(--config)의 쿠킹 루트도 이 Session 층 값이 덮으므로 알린다.
+            fprintf(stderr,
+                    "note: --showcase materials uses the TestContent cook %.*s (it overrides a "
+                    "cooked root from --config; pass --set=asset.cooked_root=<cook> to choose "
+                    "another)\n",
+                    static_cast<int>(root.View().ByteCount()), root.View().Data());
+        }
+    }
+
     options.arguments = Span<const StringView>(settingArguments, settingCount);
     if (splashSelfTest) {
         return sandbox::RunSplashSelfTest(context.DefaultAllocator());
+    }
+
+    if (showcaseSelfTest) {
+        return static_cast<int>(sandbox::RunMaterialShowcaseSelfTest());
     }
 
     if (microphone) {

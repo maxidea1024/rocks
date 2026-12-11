@@ -6,12 +6,16 @@
 #include <AssetDatabase/AssetDatabaseLock.h>
 #include <AssetRuntime/Tests/GateStreamedIoTestSupport.h>
 #include <AssetRuntime/Tests/ManagerTestSupport.h>
+#include <Config/Tests/ConfigTestSupport.h>
 #include <Core/Memory/UniquePtr.h>
 #include <LevelAssets/LevelAsset.generated.h>
 #include <LevelAssets/LevelAssetsModule.h>
 #include <LevelAssets/LevelLoader.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
+#include <Navigation/NavigationModule.h>
+#include <Navigation/NavigationSettings.generated.h>
+#include <Navigation/NavigationSettings.h>
 #include <Task/WorkerScheduler.h>
 #include <World/Level.generated.h>
 #include <World/World.h>
@@ -106,6 +110,13 @@ struct CookSetup {
     AssetDiagnostic* cookFailure = nullptr;
     // 비지 않으면 에디터 패키지 navigationData byte다(Navigation 5.6절 — 쿠킹이 옮긴다).
     Span<const uint8> navigation{};
+    // 참이면 쿠킹 처리기에 빈 프로젝트 agent 지문 표를 두어 navigation 데이터를 검사한다(NV5b2).
+    bool checkNavigation = false;
+    // 쿠킹 경고를 받는 곳이다(null이면 받지 않는다).
+    Array<CookDiagnostic>* cookWarnings = nullptr;
+    // 쿠킹 뒤 에디터 LevelAsset navigation 필드가 쿠킹 전 값으로 돌아왔는지 담는다(null이면 보지
+    // 않는다).
+    bool* navigationRestored = nullptr;
 };
 
 constexpr int32 PlacementValue = 17;
@@ -311,6 +322,11 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
     context.sidecar = setup.sidecar ? &side : nullptr;
     context.failure = &failure;
     context.dependencies = &opener;
+    context.warnings = setup.cookWarnings;
+    if (setup.checkNavigation) {
+        processor.SetNavigationFingerprints(Array<NavAgentFingerprint>(env.allocator));
+    }
+
     if (!RegisterLevelCookProcessor(&processor, table)) {
         return false;
     }
@@ -321,6 +337,17 @@ bool CookLevel(AssetEnv& env, const CookSetup& setup, Array<uint8>& package, Arr
         }
 
         return false;
+    }
+
+    if (setup.navigationRestored != nullptr) {
+        *setup.navigationRestored = false;
+        (void)WithBorrow<LevelAsset>(
+            set.Registry(), RepresentativeOf(set, LevelId), [&](LevelAsset& asset) noexcept {
+                *setup.navigationRestored = asset.navigationData == fields.navigation &&
+                                            asset.navigationCodec == WorldBodyCodec::None &&
+                                            asset.navigationRawBytes == 0;
+                return true;
+            });
     }
 
     package.Clear();
@@ -955,29 +982,81 @@ TEST(LevelLoader_PlacementsSurviveCookAndCountFailures) {
     }
 }
 
+namespace {
+
+// 상주한 쿠킹 LevelAsset의 navigation codec·푼 byte 수다.
+struct CookedNavigation {
+    bool read = false;
+    WorldBodyCodec codec = WorldBodyCodec::None;
+    uint64 rawBytes = 0;
+};
+
+CookedNavigation ReadCookedNavigation(LevelLoadScene& scene) noexcept {
+    CookedNavigation out;
+    AssetRequest request;
+    request.id = FixedId(LevelId);
+    auto lease = scene.rig.manager->LoadBlocking(request, "LevelLoaderTests");
+    if (!lease) {
+        return out;
+    }
+
+    (void)scene.rig.manager->With(lease.Value(), [&](ObjectHandle object) noexcept {
+        ObjectRegistry& registry = scene.rig.manager->Registry();
+        auto asset = registry.Resolve<LevelAsset>(registry.OwnerAccess(), object);
+        if (!asset) {
+            return;
+        }
+
+        auto value = asset.Value().Get();
+        if (value) {
+            out.read = true;
+            out.codec = value.Value()->navigationCodec;
+            out.rawBytes = value.Value()->navigationRawBytes;
+        }
+    });
+    return out;
+}
+
+// 압축이 줄일 수 있게 되풀이 byte다(Navigation 형식이 아니다 — 옮기기·읽기만 본다).
+constexpr usize NavigationBytes = 512;
+
+void FillNavigation(uint8 (&bytes)[NavigationBytes]) noexcept {
+    for (usize index = 0; index < NavigationBytes; ++index) {
+        bytes[index] = static_cast<uint8>(index % 7u);
+    }
+}
+
+} // namespace
+
 // 레벨 navigation 데이터(Docs/Design/Navigation 5.6절): 쿠킹이 byte를 본문 규칙대로 옮기고(sidecar
-// Zstd·패키지 안), 로더가 본문과 함께 읽어 편입에 넘긴다. 데이터가 없는 레벨은 빈 byte로 편입한다.
+// Zstd면 Zstd codec·푼 수, 그 밖은 None), 쿠킹 뒤 에디터 필드를 되돌리며, 로더가 본문과 함께 읽어
+// 편입에 넘긴다. 데이터가 없는 레벨은 빈 byte로 편입한다.
 TEST(LevelLoader_PassesNavigationData) {
     AssetEnv env;
     REQUIRE(RegisterTypes(env));
-    // 압축이 줄일 수 있게 되풀이 byte다.
-    uint8 bytes[512];
-    for (usize index = 0; index < sizeof(bytes); ++index) {
-        bytes[index] = static_cast<uint8>(index % 7u);
-    }
-
+    uint8 bytes[NavigationBytes];
+    FillNavigation(bytes);
     struct Profile {
         CookBulkCodec codec;
         bool sidecar;
+        WorldBodyCodec cooked;
     };
-    const Profile profiles[] = {
-        {CookBulkCodec::Zstd, true}, {CookBulkCodec::None, true}, {CookBulkCodec::Zstd, false}};
+    const Profile profiles[] = {{CookBulkCodec::Zstd, true, WorldBodyCodec::Zstd},
+                                {CookBulkCodec::None, true, WorldBodyCodec::None},
+                                {CookBulkCodec::Zstd, false, WorldBodyCodec::None}};
     for (const Profile& profile : profiles) {
         LoadRecord record;
         LevelLoadScene scene(env);
+        bool restored = false;
         CookSetup setup{profile.codec, profile.sidecar};
         setup.navigation = Span<const uint8>(bytes);
+        setup.navigationRestored = &restored;
         REQUIRE(scene.Start(setup));
+        CHECK(restored);
+        const CookedNavigation cooked = ReadCookedNavigation(scene);
+        REQUIRE(cooked.read);
+        CHECK(cooked.codec == profile.cooked);
+        CHECK(cooked.rawBytes == (profile.cooked == WorldBodyCodec::Zstd ? NavigationBytes : 0u));
         auto ticket = scene.Request(record);
         REQUIRE(ticket);
         REQUIRE(scene.Run());
@@ -996,6 +1075,129 @@ TEST(LevelLoader_PassesNavigationData) {
     REQUIRE(record.error == ErrorCode::None);
     CHECK(scene.navigation.adoptions == 1u);
     CHECK(scene.navigation.adopted.IsEmpty());
+}
+
+// 로더는 본문과 navigation sidecar 읽기를 함께 기다리고(하나만 끝나면 편입하지 않는다), 둘 다 걸린
+// 동안 취소하면 편입도 callback도 없다.
+TEST(LevelLoader_WaitsBothReadsAndCancels) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    uint8 bytes[NavigationBytes];
+    FillNavigation(bytes);
+    CookSetup setup{CookBulkCodec::None, true};
+    setup.navigation = Span<const uint8>(bytes);
+    // 먼저 건 navigation 읽기만, 또는 뒤에 건 본문 읽기만 끝난다.
+    const bool orders[] = {true, false};
+    for (const bool navigationFirst : orders) {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        REQUIRE(scene.Start(setup));
+        scene.io.hold = true;
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        REQUIRE(scene.io.held.Size() == 2u);
+        if (navigationFirst) {
+            scene.io.CompleteFirst();
+        } else {
+            scene.io.CompleteLast();
+        }
+
+        REQUIRE(scene.Run());
+        CHECK(record.calls == 0u);
+        CHECK(scene.navigation.adoptions == 0u);
+        scene.io.Complete();
+        REQUIRE(scene.Run());
+        CHECK(record.calls == 1u);
+        CHECK(record.error == ErrorCode::None);
+        CHECK(SameBytes(scene.navigation.adopted.View(), Span<const uint8>(bytes)));
+    }
+
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    REQUIRE(scene.Start(setup));
+    scene.io.hold = true;
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    REQUIRE(scene.io.held.Size() == 2u);
+    ticket.Value().Release();
+    // 취소가 두 읽기를 모두 거둔다.
+    CHECK(scene.io.held[0].cancelled);
+    CHECK(scene.io.held[1].cancelled);
+    scene.io.Complete();
+    REQUIRE(scene.Run());
+    CHECK(record.calls == 0u);
+    CHECK(scene.navigation.adoptions == 0u);
+    CHECK(scene.loader->Stats().live == 0u);
+}
+
+// navigation sidecar 읽기가 실패하면 navigation 데이터만 버리고(Warning) 레벨은 편입한다(블록
+// 해시는 본문과 블록을 나눠 써 sidecar byte 손상으로는 navigation만 깨지지 않는다 — 읽기 오류로
+// 본다). 쿠킹 지문 검사는 Navigation 형식이 아닌 byte를 경고 하나로 알리고 byte는 그대로 옮긴다
+// (NV5b2).
+TEST(LevelLoader_DropsUnusableNavigationData) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    uint8 bytes[NavigationBytes];
+    FillNavigation(bytes);
+    {
+        LoadRecord record;
+        LevelLoadScene scene(env);
+        CookSetup setup{CookBulkCodec::None, true};
+        setup.navigation = Span<const uint8>(bytes);
+        REQUIRE(scene.Start(setup));
+        scene.io.hold = true;
+        auto ticket = scene.Request(record);
+        REQUIRE(ticket);
+        REQUIRE(scene.Run());
+        REQUIRE(scene.io.held.Size() == 2u);
+        // 먼저 건 것이 navigation 읽기다.
+        scene.io.FailFirst(ErrorCode::IoError);
+        scene.io.Complete();
+        REQUIRE(scene.Run());
+        REQUIRE(record.calls == 1u);
+        CHECK(record.error == ErrorCode::None);
+        CHECK(scene.navigation.adoptions == 1u);
+        CHECK(scene.navigation.adopted.IsEmpty());
+    }
+
+    Array<CookDiagnostic> warnings(env.allocator);
+    LoadRecord record;
+    LevelLoadScene scene(env);
+    CookSetup setup{CookBulkCodec::Zstd, true};
+    setup.navigation = Span<const uint8>(bytes);
+    setup.checkNavigation = true;
+    setup.cookWarnings = &warnings;
+    REQUIRE(scene.Start(setup));
+    REQUIRE(warnings.Size() == 1u);
+    CHECK(warnings[0].warning);
+    CHECK(warnings[0].asset == FixedId(LevelId));
+    CHECK(warnings[0].error != ErrorCode::None);
+    auto ticket = scene.Request(record);
+    REQUIRE(ticket);
+    REQUIRE(scene.Run());
+    CHECK(SameBytes(scene.navigation.adopted.View(), Span<const uint8>(bytes)));
+}
+
+// 쿠킹 navigation 설정(NV5b2): 설정 문맥 없음 InvalidArgument, NavigationSettings 미등록 NotFound,
+// 등록되어 있으면 된다.
+TEST(LevelCook_ConfiguresNavigationFingerprints) {
+    AssetEnv env;
+    REQUIRE(RegisterTypes(env));
+    LevelCookProcessor processor(env.allocator);
+    CHECK(ConfigureLevelCookNavigation(processor, nullptr).Error() == ErrorCode::InvalidArgument);
+    {
+        rocks::test::config::ConfigFixture settings;
+        CHECK(ConfigureLevelCookNavigation(processor, &settings.Context()).Error() ==
+              ErrorCode::NotFound);
+    }
+
+    rocks::test::config::ConfigFixture settings;
+    REQUIRE(RegisterNavigationTypes(settings.registration));
+    REQUIRE(settings.Context().RegisterSettings<NavigationSettings>());
+    REQUIRE(settings.Context().Sync());
+    CHECK(ConfigureLevelCookNavigation(processor, &settings.Context()));
 }
 
 } // namespace level_loader_tests_file

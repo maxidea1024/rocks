@@ -1,0 +1,99 @@
+// 화면 공간 산란 타일 표지 CS다(엔진 셰이더 타입 SubsurfaceTileMarkCompute — Docs/Design/Renderer 32.8.3절 RS9b3a, UE
+// PostProcessSubsurfaceTile.usf SSSTileCategorisationMarkCS의 wave 없는 갈래). 타일(8×8 산란 픽셀)당 한 그룹이다. 픽셀마다
+// 산란 여부와 passthrough(효과 있는 산란이 없음)를 정하고 group 합으로 타일 표지를 낸다: 산란 픽셀이 있으면
+// SubsurfaceTileFlagScatter, 산란 픽셀이 모두 passthrough면 SubsurfaceTileFlagPassthrough도 켠다. UE와 달리 비트 mask
+// atomic 대신 타일마다 표지 칸 하나에 쓴다(결정적 — dispatch가 모든 타일을 덮어 지울 필요가 없다).
+//
+// 표본(UE 식 그대로): Pos = 그룹 × 8 + 스레드 + 산란 viewport min, BufferUV = (Pos + 0.5) ÷ 산란 extent다. HalfRes는 그
+// UV에서 장면 texel ±0.5만큼 넷(UE A(−, +)·B(+, +)·C(+, −)·D(−, −))을 view 사각형 끝 bilinear UV로 잘라 point로 읽고
+// 하나 이상이 SubsurfaceProfile이면 산란 픽셀이다. CPU 짝은 Sandbox 장면 I 대조(Renderer/SubsurfaceTiles.h 식)다.
+#include "/Engine/Private/Common/ShaderPrelude.rsh"
+#include "/Engine/Generated/RendererShaders/ViewConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SubsurfaceTileConstants.rsh"
+#include "/Engine/Generated/RendererShaders/SubsurfaceTileParameters.rsh"
+#include "/Engine/Private/Shading/SurfaceShading.rsh"
+#include "/Engine/Private/Deferred/GBufferEncoding.rsh"
+
+#define SUBSURFACE_PROFILE_ATLAS subsurfaceProfileAtlas
+#include "/Engine/Private/Shading/SubsurfaceBurley.rsh"
+
+#define GROUP_OPERATION_THREADS 64
+#include "/Engine/Private/Common/WaveOperations.rsh"
+
+// 장면 UV의 point texel이다(floor(uv × extent), [0, extent − 1]).
+// extent는 장면 텍스처의 정수 크기다(역수의 역수는 float에서 W − ε가 될 수 있다 — 리뷰 반영).
+int2 SubsurfaceTileSceneTexel(float2 uv) {
+    uint width = 0u;
+    uint height = 0u;
+    gbufferB.GetDimensions(width, height);
+    const int2 extent = int2(width, height);
+    return clamp(int2(floor(uv * float2(extent))), int2(0, 0), extent - int2(1, 1));
+}
+
+bool SubsurfaceTileHasScatter(int2 texel) {
+    return DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w) == ShadingModelSubsurfaceProfile;
+}
+
+// 산란 픽셀의 효과 있는 산란이다(UE IsEffectiveSSS — 선형 깊이·산란 텍스처 척도).
+bool SubsurfaceTileEffective(int2 texel) {
+    const float4 customData = gbufferD.Load(int3(texel, 0));
+    const SubsurfaceBurleyParameters parameters =
+        SubsurfaceBurleyParametersOf(SubsurfaceProfileRow(customData.r), customData.a);
+    const float deviceZ = sceneDepth.Load(int3(texel, 0));
+    const float depth = deviceZ * invDeviceZToWorldZTransform.x + invDeviceZToWorldZTransform.y +
+                        1.0 / (deviceZ * invDeviceZToWorldZTransform.z - invDeviceZToWorldZTransform.w);
+    const int4 rect = SubsurfaceTile.outputRect;
+    return IsEffectiveSubsurface(parameters, depth, SubsurfaceTile.controls.x, float2(rect.zw - rect.xy),
+                                 SubsurfaceTile.outputExtents.zw, SubsurfaceTile.outputExtents.xy, SubsurfaceTile.controls.y);
+}
+
+// 1차원 그룹(64)이다: 그룹 연산의 웨이브 경로는 웨이브가 연속한 SV_GroupIndex 구간이라고 본다 — 2차원
+// numthreads(8, 8)는 D3D12 WARP에서 그 가정이 깨져 타일 합이 틀렸다(측정). 타일 안 위치는 번호에서 낸다.
+[numthreads(64, 1, 1)]
+void SubsurfaceTileMarkCompute(uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex) {
+    const int4 rect = SubsurfaceTile.outputRect;
+    const uint2 local = uint2(groupIndex % SubsurfaceTileSize, groupIndex / SubsurfaceTileSize);
+    const int2 pos = int2(groupId.xy * SubsurfaceTileSize + local) + rect.xy;
+    const float2 bufferUv = SubsurfaceTile.outputExtents.xy * (float2(pos) + 0.5);
+    bool scatter = false;
+    bool passthrough = false;
+    if (all(pos < rect.zw)) {
+        if (SubsurfaceTile.controls.z > 0.5) {
+            const float2 sceneInverse = SubsurfaceTile.sceneExtents.xy;
+            const float2 uvMax = SubsurfaceTile.sceneExtents.zw;
+            int2 texels[4];
+            texels[0] = SubsurfaceTileSceneTexel(min(bufferUv + float2(-0.5, 0.5) * sceneInverse, uvMax));
+            texels[1] = SubsurfaceTileSceneTexel(min(bufferUv + float2(0.5, 0.5) * sceneInverse, uvMax));
+            texels[2] = SubsurfaceTileSceneTexel(min(bufferUv + float2(0.5, -0.5) * sceneInverse, uvMax));
+            texels[3] = SubsurfaceTileSceneTexel(min(bufferUv + float2(-0.5, -0.5) * sceneInverse, uvMax));
+            bool effective = false;
+            [unroll] for (uint index = 0u; index < 4u; ++index) {
+                if (SubsurfaceTileHasScatter(texels[index])) {
+                    scatter = true;
+                    effective = effective || SubsurfaceTileEffective(texels[index]);
+                }
+            }
+
+            passthrough = scatter && !effective;
+        } else {
+            const int2 texel = SubsurfaceTileSceneTexel(bufferUv);
+            scatter = SubsurfaceTileHasScatter(texel);
+            passthrough = scatter && !SubsurfaceTileEffective(texel);
+        }
+    }
+
+    // 그룹 연산은 모든 스레드가 균일한 흐름에서 부른다(barrier).
+    const uint scatterCount = GroupSumUint(scatter ? 1u : 0u, groupIndex);
+    const uint passthroughCount = GroupSumUint(passthrough ? 1u : 0u, groupIndex);
+    if (groupIndex == 0u) {
+        uint flags = 0u;
+        if (scatterCount > 0u) {
+            flags = SubsurfaceTileFlagScatter;
+            if (passthroughCount == scatterCount) {
+                flags |= SubsurfaceTileFlagPassthrough;
+            }
+        }
+
+        tileFlags[groupId.y * SubsurfaceTile.tileGrid.x + groupId.x] = flags;
+    }
+}

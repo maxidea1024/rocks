@@ -14,6 +14,7 @@
 #include <Core/Math/Vector2.h>
 #include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
+#include <Localization/Text.h>
 #include <Object/ExternalFieldOps.h>
 #include <Object/ObjectRefs.h>
 #include <Object/ObjectRegistry.h>
@@ -487,6 +488,15 @@ struct ScriptClassOps {
         if constexpr (IsSameV<T, String>) {
             const sparks::VmBuffer* buffer = storage.Value().buffers[at];
             return out.TryAssign(buffer == nullptr ? StringView() : sparks::VmStringOf(buffer));
+        } else if constexpr (IsSameV<T, Text>) {
+            // null은 빈 Text다(19장 b-D5). 다른 종류의 버퍼는 저장소 손상이다.
+            const Text* text = nullptr;
+            if (!ScriptHost::TextOfBuffer(storage.Value().buffers[at], text)) {
+                return Result<void>::Failure(ErrorCode::CorruptData);
+            }
+
+            out = text != nullptr ? text->Clone() : Text();
+            return Result<void>::Success();
         } else if constexpr (IsSameV<T, WeakObjectRef<Object>>) {
             // 약한 참조다: 죽은 handle은 엔진 weak 규칙(읽을 때 null)을 따른다.
             out = WeakObjectRef<Object>(field.runtime->host_.FromVm(storage.Value().refs[at]));
@@ -527,6 +537,16 @@ struct ScriptClassOps {
         return Result<void>::Success();
     }
 
+    // 엔진 문자열·Text 값의 새 VM 버퍼다(Prepare).
+    static Result<sparks::VmBuffer*> BufferOf(ScriptRuntime& runtime,
+                                              const String& value) noexcept {
+        return runtime.session_.Execution().NewString(value.View());
+    }
+
+    static Result<sparks::VmBuffer*> BufferOf(ScriptRuntime& runtime, const Text& value) noexcept {
+        return runtime.host_.TextBufferOf(runtime.session_.Execution(), value);
+    }
+
     template <class T>
     static Result<void> Prepare(const RuntimeExternalFieldOps& self,
                                 const ExternalFieldTarget& target, void* box,
@@ -557,16 +577,18 @@ struct ScriptClassOps {
         slot.instance = storage.Value().instance;
         slot.at = field.location.at;
         slot.bank = field.location.bank;
-        if constexpr (IsSameV<T, String>) {
-            // 상자는 dispatcher가 소멸하므로 VM 문자열로 복사해 쥔다.
-            auto made = runtime.session_.Execution().NewString(value.View());
+        if constexpr (IsSameV<T, String> || IsSameV<T, Text>) {
+            // 상자는 dispatcher가 소멸하므로 VM 문자열·Text 버퍼로 복사해 쥔다(빈 Text는 null —
+            // 19장 b-D5).
+            auto made = BufferOf(runtime, value);
             if (!made) {
                 return Result<void>::Failure(made.Error());
             }
 
             // 엔진 경로 쓰기도 VM SETF와 같은 instance 메모리 예산을 지킨다(넘는 값을 두면 뒤의 VM
             // Buf 쓰기가 모두 BudgetExceeded가 된다).
-            if (!runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
+            if (made.Value() != nullptr &&
+                !runtime.session_.InstanceBufferFits(slot.instance, slot.at, made.Value())) {
                 runtime.session_.Execution().Release(made.Value());
                 Log::Warning(
                     LogScriptClass,
@@ -3018,6 +3040,8 @@ struct ScriptClassOps {
             return OpsOf<double, ValueKind::Float64>();
         case ValueKind::Utf8String:
             return OpsOf<String, ValueKind::Utf8String>();
+        case ValueKind::Text:
+            return OpsOf<Text, ValueKind::Text>();
         case ValueKind::SoftObjectReference:
             return OpsOf<SoftObjectRef<Object>, ValueKind::SoftObjectReference>();
         default:
@@ -3886,6 +3910,31 @@ struct ScriptClassOps {
         return OptionalStructToVm(BoxRecord(context), box, out);
     }
 
+    // `Text` 멤버 상자(엔진 Text 하나 — 19장 23.12절) ↔ VM Text 버퍼다. null은 빈 Text다.
+    static Result<void> BoxTextFromVm(const void*, const sparks::VmBuffer* buffer,
+                                      void* box) noexcept {
+        const Text* text = nullptr;
+        if (!ScriptHost::TextOfBuffer(buffer, text)) {
+            return Result<void>::Failure(ErrorCode::TypeMismatch);
+        }
+
+        *static_cast<Text*>(box) = text != nullptr ? text->Clone() : Text();
+        return Result<void>::Success();
+    }
+
+    static Result<void> BoxTextToVm(const void* context, const void* box,
+                                    sparks::VmBuffer*& out) noexcept {
+        ScriptRuntime& runtime = *BoxRecord(context).runtime;
+        auto made = runtime.host_.TextBufferOf(runtime.session_.Execution(),
+                                               *static_cast<const Text*>(box));
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        out = made.Value();
+        return Result<void>::Success();
+    }
+
     template <class C, class T>
     static ScriptHost::BoxedMember BoxedOf(const ScriptFieldRecord& field) noexcept {
         return ScriptHost::BoxedMember{&field, &BoxArrayFromVm<C, T>, &BoxArrayToVm<C, T>};
@@ -3925,6 +3974,10 @@ struct ScriptClassOps {
     // 멤버 기록 field(OpsFor와 같은 분류)의 host 상자 변환이다(컨테이너·`S?`만 — 대응이 없으면
     // 빈 변환).
     static ScriptHost::BoxedMember BoxedFor(const ScriptFieldRecord& field) noexcept {
+        if (field.kind == ValueKind::Text) {
+            return ScriptHost::BoxedMember{&field, &BoxTextFromVm, &BoxTextToVm};
+        }
+
         if (field.kind == ValueKind::Map ||
             (field.kind == ValueKind::Set && field.element.kind == ValueKind::Enum)) {
             return ScriptHost::BoxedMember{&field, &BoxErasedMapFromVm, &BoxErasedMapToVm};
@@ -4584,10 +4637,14 @@ struct ScriptClassOps {
             const StringView bare = optional ? StringView(text.Data(), text.ByteCount() - 1) : text;
             // 태그 멤버(18장 22.5절 a2-D5): `Tag`·`Tag?`는 단일 값, `TagSet`은 Buf 1 단일 값이다.
             const ScriptTagField tagMember = TagFieldOf(text, field.bank, field.slots);
+            // `Text`·`Text?` 멤버는 엔진 Text 상자 멤버다(19장 23.12절 — 형식 지움 칸은 Text를
+            // 담지 못한다, 빈 Text와 없음은 같은 null).
+            const bool textMember =
+                (text == "Text" || text == "Text?") && field.bank == BufBank && field.slots == 1;
 
             // 대상 TypeId가 없는 언어 타입(Name·Row·InputAction·Clock)은 아직 엔진 대응이 없다
             // (클래스 단일 필드와 같은 사유 — 대상 발급 대기와 가른다).
-            if (tagMember == ScriptTagField::None && !array && !set && !map &&
+            if (tagMember == ScriptTagField::None && !textMember && !array && !set && !map &&
                 field.targetId.IsZero() && !reference && ScalarKindOf(bare) == ValueKind::Opaque &&
                 bare != "string" && MathFieldMirror(bare) == nullptr &&
                 !IsModuleType(bytecode, bare, sparks::BytecodeTypeKind::Enum) &&
@@ -4616,7 +4673,9 @@ struct ScriptClassOps {
 
                 return classify.Element(part, target, element, nestedLayout, lease);
             };
-            if (tagMember != ScriptTagField::None) {
+            if (textMember) {
+                value = ValueType{ValueKind::Text, TypeId{}};
+            } else if (tagMember != ScriptTagField::None) {
                 const TypeId tagType = tagMember == ScriptTagField::TagSet
                                            ? TypeIdOf<tags::TagSet>()
                                            : TypeIdOf<tags::Tag>();
@@ -4712,7 +4771,8 @@ struct ScriptClassOps {
             slot.slots = field.slots;
             slot.offset = static_cast<uint16>(field.offset);
             slot.plainTag = tagMember == ScriptTagField::Tag;
-            if (tagMember == ScriptTagField::None && (array || set || map || optional)) {
+            if (tagMember == ScriptTagField::None &&
+                (array || set || map || optional || textMember)) {
                 // 상자 멤버: 멤버 함수표·상자 형식·host 변환은 멤버 기록이 쥔다(클래스 필드와
                 // 같은 분류 — OpsFor).
                 auto boxMade = UniquePtr<ScriptFieldRecord>::TryMake(allocator);
@@ -4767,7 +4827,7 @@ struct ScriptClassOps {
                 script.ops.context = &script;
                 // host 변환은 Buf 상자 멤버만이다(`int?`·`E?`·`string?`은 host 단일 값 Optional —
                 // 12절 EI2f5e2).
-                if (!optional || element.kind == ValueKind::Struct) {
+                if (!optional || element.kind == ValueKind::Struct || textMember) {
                     script.hostBox = BoxedFor(script);
                     if (script.hostBox.fromVm == nullptr) {
                         static_cast<void>(classify.Refuse(ErrorCode::Unsupported,
@@ -5351,6 +5411,10 @@ struct ScriptClassOps {
                 structLease = Move(structure.Value());
             } else if (field.slots == 1 && field.bank == BufBank && type == "string") {
                 value.kind = ValueKind::Utf8String;
+            } else if (field.slots == 1 && field.bank == BufBank &&
+                       (type == "Text" || type == "Text?")) {
+                // `Text`·`Text?`는 엔진 Text 필드다(19장 b-D9 — 빈 Text와 없음이 같은 null).
+                value.kind = ValueKind::Text;
             } else if (field.slots == 1 && field.bank == RefBank && !field.targetId.IsZero()) {
                 // 객체 필드는 대상 TypeId의 약한 참조다(XF-D5) — 엔진 경로가 다른 타입을 넣지
                 // 못한다.

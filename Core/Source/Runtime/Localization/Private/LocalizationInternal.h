@@ -139,8 +139,9 @@ struct CodeTextLookup {
     bool loaded = false;
 };
 
-// 코드 문구 등록부에서 키의 원문을 찾아 out에 복사한다.
-CodeTextLookup FindRegisteredCodeText(StringView key, String& out) noexcept;
+// 코드 문구 등록부에서 키의 원문을 찾아 out에 복사한다. recordMiss가 거짓이면 놓친 키를 기록하지
+// 않는다(firstMiss도 거짓 — 실행 중 조회 Text::FindCodeText).
+CodeTextLookup FindRegisteredCodeText(StringView key, String& out, bool recordMiss = true) noexcept;
 
 // intern 표의 노드 수·리터럴 주소 항목 수다(TextIntern.cpp — 통계).
 uint64 InternedTextNodeCount() noexcept;

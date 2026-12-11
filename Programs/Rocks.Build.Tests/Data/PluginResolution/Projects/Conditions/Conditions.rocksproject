@@ -1,0 +1,9 @@
+{
+  "fileVersion": 1,
+  "engineVersion": "0.1",
+  "plugins": [
+    { "name": "Tools", "enabled": true, "targets": [ "Editor" ] },
+    { "name": "Steam", "enabled": true, "platforms": [ "Windows" ], "configurations": [ "Development", "Release" ] }
+  ],
+  "targetPlatforms": [ "Windows", "MacOS", "Android" ]
+}

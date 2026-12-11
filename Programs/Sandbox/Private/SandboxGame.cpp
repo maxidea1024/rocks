@@ -1,5 +1,7 @@
 #include "SandboxGame.h"
+#include "MaterialShowcase.h"
 #include "SandboxSounds.h"
+#include "SandboxSpawn.h"
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
@@ -17,22 +19,11 @@
 #include <Gameplay/PlayerController.h>
 #include <Navigation/NavigationWorldSubsystem.h>
 #include <Physics/PhysicsWorldSubsystem.h>
-#include <Core/Memory/SystemAllocator.h>
 #include <WorldIntegration/Actors/StaticMeshActor.generated.h>
 #include <WorldIntegration/Actors/StaticMeshActor.h>
-#include <WorldIntegration/Components/StaticMeshComponent.generated.h>
-#include <WorldIntegration/Components/StaticMeshComponent.h>
 #include <WorldIntegration/Physics/BodyMaterialResolverSubsystem.h>
 #include <WorldIntegration/Rendering/RenderSceneSubsystem.h>
-#include <Material/MaterialBase.generated.h>
-#include <Material/MaterialBase.h>
 #include <World/Actor.generated.h>
-#include <World/Environment/HeightFog.generated.h>
-#include <World/Environment/HeightFog.h>
-#include <World/Environment/HeightFogComponent.generated.h>
-#include <World/Environment/SkyAtmosphere.generated.h>
-#include <World/Environment/SkyAtmosphere.h>
-#include <World/Environment/SkyAtmosphereComponent.generated.h>
 #include <World/Lights/DirectionalLight.generated.h>
 #include <World/Lights/DirectionalLight.h>
 #include <World/Lights/DirectionalLightComponent.generated.h>
@@ -45,13 +36,9 @@
 #include <World/Lights/PointLight.h>
 #include <World/Lights/PointLightComponent.generated.h>
 #include <World/Lights/PointLightComponent.h>
-#include <World/Lights/SkyLight.generated.h>
-#include <World/Lights/SkyLight.h>
 #include <World/Environment/ReflectionCapture.generated.h>
 #include <World/Environment/SphereReflectionCapture.generated.h>
 #include <World/Environment/SphereReflectionCapture.h>
-#include <World/Lights/SkyLightComponent.generated.h>
-#include <World/Lights/SkyLightComponent.h>
 #include <World/Lights/SpotLight.generated.h>
 #include <World/Lights/SpotLight.h>
 #include <World/Lights/SpotLightComponent.generated.h>
@@ -419,125 +406,26 @@ constexpr AssetId SandboxPlaneMesh{Guid{0x74d9c9a9762f436aull, 0xaa3460b541a78ff
 // Renderer 24.5절 RS1d·RS1e).
 constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c439dull}};
 
-// 정적 메시 액터 하나를 둔다(카메라 앞 — Renderer 23.7절 RS0b4d 화면 연결). material이 있으면 슬롯
-// 0을 그 머티리얼로 덮는다.
-Result<void> SpawnMesh(World& world, AssetId mesh, const Transform& at,
-                       AssetId material = AssetId{}) noexcept {
-    // Static mobility라 메시는 스폰을 끝내기 전에 넣는다(지연 스폰 — 초기화 뒤에는 바꿀 수 없다).
-    auto actor = world.SpawnActorDeferred<StaticMeshActor>(SpawnParams::At(at));
-    if (!actor) {
-        return Result<void>::Failure(actor.Error());
-    }
-
-    auto root = world.With<StaticMeshActor>(actor.Value(), [](StaticMeshActor& value) noexcept {
-        return value.StaticMeshComponentHandle();
-    });
-    if (!root) {
-        return Result<void>::Failure(root.Error());
-    }
-
-    SystemAllocator allocator;
-    SoftObjectRef<StaticMesh> reference(allocator);
-    reference.asset = mesh;
-    SoftObjectRef<MaterialBase> materialReference(allocator);
-    materialReference.asset = material;
-    auto set =
-        world.With<StaticMeshComponent>(root.Value(), [&](StaticMeshComponent& component) noexcept {
-            if (auto meshSet = component.SetStaticMesh(reference); !meshSet) {
-                return meshSet;
-            }
-
-            return material.IsNull() ? Result<void>::Success()
-                                     : component.SetMaterial(0, materialReference);
-        });
-    if (!set) {
-        (void)world.DestroyActor(actor.Value());
-        return set;
-    }
-
-    return world.FinishSpawning(actor.Value());
-}
-
-// 광원 액터 하나를 둔다(Renderer 24.3절 RS1b — 광원 컴포넌트의 Render 상태가 장면에 넣는다).
-template <class T>
-Result<void> SpawnLight(World& world, const Vec3d& location,
-                        const Rotator<double>& rotation) noexcept {
-    Transform at = Transform::Identity();
-    at.translation = location;
-    at.rotation = rotation.ToQuaternion();
-    auto spawned = world.SpawnActorDeferred<T>(SpawnParams::At(at));
-    if (!spawned) {
-        return Result<void>::Failure(spawned.Error());
-    }
-
-    // 광원 Actor 기본은 Stationary다(UE). 정적 조명 bake가 없는 시험 장면이라 Movable로 둔다 —
-    // Stationary directional은 동적 CSM이 없다(Renderer 26.2절, UE Stationary는 bake 그림자).
-    ObjectHandle root;
-    if (auto found = world.With<Actor>(
-            spawned.Value(), [&root](Actor& actor) noexcept { root = actor.RootComponent(); });
-        !found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    if (auto moved =
-            world.With<SceneComponent>(root,
-                                       [](SceneComponent& component) noexcept {
-                                           component.SetMobility(ComponentMobility::Movable);
-                                       });
-        !moved) {
-        return Result<void>::Failure(moved.Error());
-    }
-
-    return world.FinishSpawning(spawned.Value());
-}
-
 // 기본 맵: 원점의 PlayerStart 하나와 카메라(+X를 본다) 앞 정적 메시 둘(DefaultLit cube·DefaultLit
 // 바닥 plane), 광원 셋(Movable — 동적 그림자)(RS1e 24.5절 — 위에서 비스듬히 내리쬐는
 // directional(pitch −46°, yaw 25°), cube 왼쪽 앞 point, 오른쪽 위에서 cube를 비추는 spot). 기본
 // 세기·색이다(UE 기본값 — directional 10 lux, point 5000 Unitless, spot 같은 값·바깥 44°). 원점에
 // height fog와 sky atmosphere(Renderer 28.6절 RS5e — 컴포넌트 기본 값, directional이 대기 해)와
-// real-time capture sky light(30.2절 RS7a2)를 둔다.
+// real-time capture sky light(30.2절 RS7a2)를 둔다. 쇼케이스를 고르면(`--showcase`) 그 맵을 대신
+// 채운다(Docs/Design/MaterialSystem 20장).
 Result<void> PopulateMain(World& world, void* context) noexcept {
+    const auto& game = *static_cast<const SandboxGame*>(context);
+    if (game.showcase == SandboxShowcase::Materials) {
+        return PopulateMaterialShowcase(world);
+    }
+
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
     if (!start) {
         return Result<void>::Failure(start.Error());
     }
 
-    if (auto fog = world.SpawnActor<HeightFog>(SpawnParams::At(Transform::Identity())); !fog) {
-        return Result<void>::Failure(fog.Error());
-    }
-
-    if (auto sky = world.SpawnActor<SkyAtmosphere>(SpawnParams::At(Transform::Identity())); !sky) {
-        return Result<void>::Failure(sky.Error());
-    }
-
-    // sky light(Renderer 30.2절 RS7a2 — UE 기본 구성: real-time capture, 컴포넌트 기본
-    // Stationary)다.
-    auto skyLight = world.SpawnActorDeferred<SkyLight>(SpawnParams::At(Transform::Identity()));
-    if (!skyLight) {
-        return Result<void>::Failure(skyLight.Error());
-    }
-
-    ObjectHandle skyRoot;
-    if (auto found = world.With<Actor>(
-            skyLight.Value(),
-            [&skyRoot](Actor& actor) noexcept { skyRoot = actor.RootComponent(); });
-        !found) {
-        return Result<void>::Failure(found.Error());
-    }
-
-    Result<void> realTime = Result<void>::Success();
-    if (auto set =
-            world.With<SkyLightComponent>(skyRoot,
-                                          [&realTime](SkyLightComponent& component) noexcept {
-                                              realTime = component.SetRealTimeCapture(true);
-                                          });
-        !set || !realTime) {
-        return Result<void>::Failure(!set ? set.Error() : realTime.Error());
-    }
-
-    if (auto finished = world.FinishSpawning(skyLight.Value()); !finished) {
-        return finished;
+    if (auto environment = SpawnSkyEnvironment(world); !environment) {
+        return environment;
     }
 
     constexpr double MeshDistance = 400.0;
@@ -553,7 +441,6 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
     Transform floor = Transform::Identity();
     floor.translation = Vec3d(MeshDistance, 0.0, FloorHeight);
     floor.scale = Vec3d(FloorScale, FloorScale, 1.0);
-    const auto& game = *static_cast<const SandboxGame*>(context);
     const AssetId preview = game.previewMesh;
     if (auto spawned = SpawnMesh(world, preview.IsNull() ? SandboxCubeMesh : preview,
                                  preview.IsNull() ? cube : game.previewPlacement,
@@ -598,8 +485,9 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
 
 } // namespace
 
-SandboxGame::SandboxGame(AssetId mesh, const Transform& placement) noexcept
-    : previewMesh(mesh), previewPlacement(placement) {
+SandboxGame::SandboxGame(AssetId mesh, const Transform& placement,
+                         SandboxShowcase selected) noexcept
+    : previewMesh(mesh), previewPlacement(placement), showcase(selected) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();

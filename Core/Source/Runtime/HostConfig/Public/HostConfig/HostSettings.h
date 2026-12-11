@@ -12,6 +12,8 @@
 #include <Object/ModuleTypeRegistrations.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
+// 엔진 폴더 찾기(FindEngineDirectory — 엔진 설정 층의 뿌리)다. Launch도 쓰므로 Projects에 있다.
+#include <Projects/EngineDirectory.h>
 
 // 호스트의 설정 부트다(Docs/Design/ConfigSystem.ko.md 5.3절). 한 프로세스(게임·에디터·Sandbox·
 // RocksCommandlet)의 설정 문맥 하나를 만들고, 그 문맥이 쓰는 타입 등록·모듈 등록·객체 Registry를
@@ -87,25 +89,6 @@ Result<void> CollectPlatformDeviceTraits(StringView platform,
 // 사용자 층 뿌리 폴더(platform::StandardDirectory::UserData — 구분자 '/')를 out에 쓴다. 오류:
 // 조회 실패(FileErrorCode), 할당 실패.
 ROCKS_HOSTCONFIG_API Result<void> UserDataDirectory(String& out) noexcept;
-
-// 실행 파일 위쪽 폴더에서 `Engine/Config` 폴더를 가진 첫 폴더를 찾아 그 `Engine` 경로를 out에 NUL로
-// 끝내 쓴다(빌드 출력이 저장소·설치 폴더 안에 있다). SetEngineDirectoryOverride가 있으면 그
-// 경로다(Docs/Design/AssetSystem 4.7절 1 — `--engine-dir`). 반환: 경로 byte 수. 오류: 찾지 못하면
-// NotFound, 실행 파일 경로를 얻지 못하면 그 파일 상태의 오류, out이 작으면 CapacityExceeded.
-ROCKS_HOSTCONFIG_API Result<usize> FindEngineDirectory(Span<char> out) noexcept;
-
-// SetEngineDirectoryOverride가 받는 경로의 byte 상한이다.
-inline constexpr usize MaxEngineDirectoryOverrideBytes = 4095;
-
-// FindEngineDirectory의 프로세스 전역 재정의를 둔다(빈 directory는 지운다 — 다시 실행 파일 기준).
-// 명령줄 `--engine-dir=<경로>`를 호스트가 시작 때 한 번 건다(Docs/Design/AssetSystem 4.7절 1 —
-// 콘텐츠·셰이더·형식 정의·설정이 모두 같은 엔진을 보게). 경로는 그대로 복사하고 검사하지 않는다.
-// 스레드: FindEngineDirectory를 부르는 다른 스레드가 없을 때(시작) 부른다. 오류: 경로가
-// MaxEngineDirectoryOverrideBytes를 넘으면 CapacityExceeded(재정의는 그대로).
-//
-// 사용 예:
-//   if (auto set = SetEngineDirectoryOverride("D:/Rocks/Engine"); !set) { return set; }
-ROCKS_HOSTCONFIG_API Result<void> SetEngineDirectoryOverride(StringView directory) noexcept;
 
 class ROCKS_HOSTCONFIG_API HostSettings {
 public:

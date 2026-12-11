@@ -501,6 +501,19 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
         }
     }
 
+    // 화면 공간 산란 타일 분류 CS(32.8.3절 RS9b3a): Deferred와 같이 쿠킹된다. 없으면(NotFound — 옛
+    // 쿠킹) 산란 모드 view를 만날 때 Error 한 번이다.
+    SubsurfaceTileShaders subsurfaceTiles;
+    bool subsurfaceTilesOpen = false;
+    if (deferredOpen) {
+        if (auto opened = OpenSubsurfaceTiles(*allocator_, shaders, slots, subsurfaceTiles);
+            opened) {
+            subsurfaceTilesOpen = true;
+        } else if (opened.Error() != ErrorCode::NotFound) {
+            return opened;
+        }
+    }
+
     if (aoRandom_.IsEmpty()) {
         if (auto sized =
                 aoRandom_.TryResize(static_cast<usize>(AmbientOcclusionRandomSize) *
@@ -563,6 +576,10 @@ Result<void> RendererGpu::Open(ShaderSet& shaders, ShaderSet* projectShaders,
     subsurfaceRecombine_ = Move(recombine);
     subsurfaceRecombineOpen_ = recombineOpen;
     subsurfaceRecombineMissingReported_ = false;
+    subsurfaceTiles_ = Move(subsurfaceTiles);
+    subsurfaceTilesOpen_ = subsurfaceTilesOpen;
+    subsurfaceTilesMissingReported_ = false;
+    platform::AtomicStore(&subsurfaceTileBindFailures_, 0u);
     platform::AtomicStore(&ambientOcclusionBindFailures_, 0u);
     ambientOcclusionDisabledReported_ = false;
     ambientOcclusionForwardPrepassReported_ = false;
@@ -879,6 +896,9 @@ Result<void> RendererGpu::CopyReflectionCaptureArray(RenderGraph& graph, Pipelin
     if (array.clearPending) {
         const uint32 first = array.copyPending ? array.previousCubes : 0u;
         for (uint32 slot = first; slot < array.cubes; ++slot) {
+            // 이번 프레임 job의 slot도 지운다: capture가 실패하면(머티리얼 pass 없음·cubemap 준비
+            // 안 됨) 그 slot을 쓰는 pass가 없어 export·셰이딩이 만들어지지 않은 층을 읽는다(리뷰
+            // 제안을 시험이 막음 — light grid 시험).
             if (auto cleared = AddReflectionCaptureClearPasses(
                     graph, cache, *shaders_, skyLight_, bindings,
                     renderer_->ReflectionCaptures().resolution, array.array, slot);
@@ -1175,6 +1195,8 @@ void RendererGpu::Close(graphics::Device& device, Array<RenderHandle>& retired) 
     ambientOcclusionOpen_ = false;
     subsurfaceRecombine_ = SubsurfaceRecombineShaders{};
     subsurfaceRecombineOpen_ = false;
+    subsurfaceTiles_ = SubsurfaceTileShaders{};
+    subsurfaceTilesOpen_ = false;
     heightFog_ = HeightFogShaders{};
     skyAtmosphere_ = SkyAtmosphereShaders{};
     // PreintegratedGF 형식은 장치 능력으로 골랐으므로 다른 장치로 다시 열면 새로 만든다.
@@ -4667,6 +4689,46 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 앞)다. 셰이더가 없으면 base color 1 조명이 그대로 남으므로 Error 한 번이다.
             const uint32 profileModel = 1u << static_cast<uint32>(ShadingModel::SubsurfaceProfile);
             if (view.view.subsurfaceScattering && (output.shadingModelMask & profileModel) != 0) {
+                // 타일 분류(32.8.3절 RS9b3a — UE ClassifySSSTiles: 산란 모드 FullRes·HalfRes만).
+                if (view.view.subsurfaceMode != SubsurfaceMode::Bypass) {
+                    if (!subsurfaceTilesOpen_) {
+                        if (!subsurfaceTilesMissingReported_) {
+                            subsurfaceTilesMissingReported_ = true;
+                            Log::Error(LogRenderer,
+                                       "Renderer subsurface scattering needs "
+                                       "SubsurfaceTileMarkCompute in the engine shader set; "
+                                       "subsurface tiles are not classified");
+                        }
+                    } else {
+                        SubsurfaceTileInputs tiles;
+                        tiles.depth = depth.Value();
+                        tiles.gbufferB = output.gbufferB;
+                        tiles.gbufferD = lighting.gbufferD;
+                        tiles.subsurfaceProfileAtlas = subsurfaceAtlas;
+                        tiles.sceneExtent = IntVec2(static_cast<int32>(depthDesc.width),
+                                                    static_cast<int32>(depthDesc.height));
+                        tiles.viewRectMin = view.view.viewRectMin;
+                        tiles.renderSize = view.view.renderSize;
+                        tiles.halfRes = view.view.subsurfaceMode == SubsurfaceMode::HalfRes;
+                        tiles.subpixelThreshold = view.view.subsurfaceSubpixelThreshold;
+                        tiles.sssScaleX = SubsurfaceScaleX(view.view.viewToClip.At(0, 0),
+                                                           view.view.subsurfaceScale);
+                        tiles.bindings = &bindings;
+                        tiles.bindFailures = &subsurfaceTileBindFailures_;
+                        auto classified = AddSubsurfaceTilePasses(graph, cache, *shaders_,
+                                                                  subsurfaceTiles_, tiles);
+                        if (!classified) {
+                            return Result<void>::Failure(classified.Error());
+                        }
+
+                        output.subsurfaceTileDimension = classified.Value().tileDimension;
+                        output.subsurfaceTileFlags = classified.Value().flags;
+                        output.subsurfaceTileLists = classified.Value().lists;
+                        output.subsurfaceTileCounts = classified.Value().counts;
+                        output.subsurfaceTileDispatch = classified.Value().dispatch;
+                    }
+                }
+
                 if (!subsurfaceRecombineOpen_) {
                     if (!subsurfaceRecombineMissingReported_) {
                         subsurfaceRecombineMissingReported_ = true;

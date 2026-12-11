@@ -3,6 +3,7 @@
 #include <Base/NumericLimits.h>
 #include <Object/ObjectAccessContext.h>
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Text/String.h>
 #include <Meta/PropertyPathSchema.h>
@@ -16,6 +17,7 @@ namespace rocks {
 
 class ConstructionContext;
 class FunctionCall;
+class Text;
 class ObjectRegistry;
 class PathTarget;
 struct FieldValue;
@@ -160,6 +162,8 @@ public:
 
     ScriptHost(const ScriptHost&) = delete;
     ScriptHost& operator=(const ScriptHost&) = delete;
+    // 스크립트 `Loc` 패턴 Text를 놓는다(ScriptHostTexts.cpp).
+    ~ScriptHost() noexcept;
 
     // host 저장소의 할당자다(공급자 함수의 임시 저장소 — 22절 a-D5).
     Allocator& GetAllocator() const noexcept {
@@ -372,6 +376,28 @@ public:
 
     const tags::TagDictionary* TagDictionary() const noexcept {
         return tags_;
+    }
+
+    // ---- Text 값(19장 23.2절 b-D5·b-D6 — ScriptHostTexts.cpp) ----
+    // VM Text 버퍼의 host 값 해제 hook이다(context는 이 host — VmExecution::SetHostValueHooks).
+    // host 값은 host allocator에 둔 엔진 Text 하나의 주소다. ScriptRuntime이 session 실행 문맥에
+    // 둔다(host가 session보다 오래 산다).
+    static void ReleaseTextValue(void* context, uint64 value) noexcept;
+    // VM Text 버퍼의 host 값 같음 hook이다(23.11절 — Changed·초기값 캡처). 엔진 Text의
+    // IsIdentical(이력 구조 같음 — UE FText::IdenticalTo)이다.
+    static bool SameTextValue(void* context, uint64 left, uint64 right) noexcept;
+    // 엔진 Text를 VM 값으로 만든다(참조 하나 — 호출자가 창에 두거나 놓는다). 보일 글자가 없는
+    // Text(!IsValid·IsEmpty)는 null이다(빈 Text = 없음, b-D5). 실패: 실행 문맥에 해제 hook이 없으면
+    // WrongContext(원인 Error 로그), 할당 실패는 OutOfMemory다.
+    Result<sparks::VmBuffer*> TextBufferOf(sparks::VmExecution& execution,
+                                           const Text& text) noexcept;
+    // VM Text 값의 엔진 Text다(null 버퍼는 out = nullptr — 빈 Text). 버퍼 종류가 Text가 아니면
+    // 거짓이다(계약 위반 — 호출자가 ContractViolation으로 돌려준다). out은 버퍼가 살아 있는 동안
+    // 유효하다.
+    static bool TextOfBuffer(const sparks::VmBuffer* buffer, const Text*& out) noexcept;
+    // 스크립트 `Loc` 표의 패턴 수다(키·원문 쌍마다 하나 — 같은 쌍은 다시 묶어도 하나, 시험).
+    usize LocPatternCount() const noexcept {
+        return locPatterns_.Size();
     }
 
     // ---- 엔진 태그 값 변환(18장 22.5절 a2-D3 — 사전이 묶여 있어야 한다, member는 로그 이름) ----
@@ -693,10 +719,12 @@ private:
         uint32 firstChild = 0;
     };
 
-    // 그림의 Buf 자식이다: null, 문자열(imageStrings_ 번호), 중첩 struct(images_ 번호).
+    // 그림의 Buf 자식이다: null, 문자열(imageStrings_ 번호), 중첩 struct(images_ 번호), Text
+    // (imageTexts_ 번호 — 19장 23.12절).
     enum class ImageChildKind : uint8 {
         Null,
         String,
+        Text,
         Struct,
         // Sparks struct 상자 멤버(imageBoxes_ 번호 — 12절 EI2f8e3e2).
         Box,
@@ -716,8 +744,9 @@ private:
     };
 
     static constexpr uint32 NoImage = NumericLimits<uint32>::Max();
-    // 그림 배열 수다(images_·imageSlots_·imageChildren_·imageStrings_·imageBoxes_ — ImageSizes).
-    static constexpr usize ImageArrays = 5;
+    // 그림 배열 수다(images_·imageSlots_·imageChildren_·imageStrings_·imageBoxes_·imageTexts_ —
+    // ImageSizes).
+    static constexpr usize ImageArrays = 6;
 
     // 필드 쓰기 방식 표지다(FieldWriteKind — 생성 setter·읽기 getter가 있는지).
     static constexpr uint8 SetterField = 1;
@@ -753,9 +782,14 @@ private:
     // 할당 실패는 call.Fail(OutOfMemory)까지 하고 거짓이다.
     bool ReadArgument(sparks::VmHostCall& call, const ValueType& type, WindowCursor& cursor,
                       FieldValue& out) noexcept;
-    // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열 버퍼).
+    // value(type 형식)를 결과 창 0번에 쓴다(Buf는 새 문자열·Text 버퍼).
     sparks::VmFaultKind WriteResult(sparks::VmHostCall& call, const ValueType& type,
                                     const FieldValue& value) noexcept;
+    // Buf 값(type이 Utf8String·Text)의 새 버퍼다. value가 null이면 0 값(빈 문자열·null Text)이다.
+    Result<sparks::VmBuffer*> BufferOfValue(sparks::VmExecution& execution, const ValueType& type,
+                                            const FieldValue* value) noexcept;
+    // BufferOfValue 실패의 결과다: OutOfMemory는 call.Fail 뒤 None, 그 밖은 계약 위반이다.
+    static sparks::VmFaultKind BufferFault(sparks::VmHostCall& call, ErrorCode error) noexcept;
     // World 파괴 지연 대상인지다(query가 없으면 거짓).
     bool IsPendingDestroy(ObjectHandle object) const noexcept;
     // 파괴 대기 object가 파괴 대기인 other(VM handle — 0이면 거짓)와 같은 수명 묶음인지다.
@@ -964,11 +998,27 @@ private:
                                               StringBuilderBase& reason) noexcept;
     Result<sparks::VmHostBinding> BindLanguageFunction(const sparks::VmBindRequest& request,
                                                        StringBuilderBase& reason) noexcept;
-    // 내장 Tag 공급자(ScriptHostTags.cpp)다: name이 내장 이름이면 그 함수를 채우고 참이다.
+    // 내장 Tag·Text 공급자(ScriptHostTags.cpp·ScriptHostTexts.cpp)다: name이 내장 이름이면 그
+    // 함수를 채우고 참이다.
     static bool BuiltinLiteral(StringView kind, ScriptLiteralBind& bind,
                                ScriptLiteralMake& make) noexcept;
     static bool BuiltinLanguageFunction(StringView name, ScriptLanguageBind& bind,
                                         ScriptLanguageCall& call) noexcept;
+
+    // ---- 내장 Text 공급자(23.2절 b-D7·b-D8 — ScriptHostTexts.cpp) ----
+    static Result<ScriptLiteralValue> BindLocLiteral(void* context,
+                                                     const ScriptLiteralRequest& request,
+                                                     StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind MakeLocLiteral(void* context, uint64 value,
+                                              sparks::VmHostCall& call) noexcept;
+    static Result<uint64> BindTextFunction(void* context, StringView name, StringView descriptor,
+                                           StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind CallTextFunction(void* context, uint64 value,
+                                                sparks::VmHostCall& call) noexcept;
+    // 키·원문의 패턴 번호다(같은 쌍은 있는 것, 키의 원문이 바뀌면 새 패턴 — 키 색인은 새 것을
+    // 가리킨다). 실패는 reason과 오류다.
+    Result<uint32> LocPatternOf(StringView key, StringView source,
+                                StringBuilderBase& reason) noexcept;
 
     // ---- 엔진 태그 값(22.5절 EI5a2 — ScriptHostTagValues.cpp) ----
     // 태그 값을 쓰는 묶음의 준비다: 사전과 저장 struct 멤버 FieldId(Tag::id·TagSet::tags)를
@@ -1030,6 +1080,8 @@ private:
     Array<uint64> imageSlots_;
     Array<ImageChild> imageChildren_;
     Array<String> imageStrings_;
+    // 그림의 Text 멤버 값이다(보일 글자가 있는 것만 — 빈 Text는 null 자식).
+    Array<Text> imageTexts_;
     Array<ImageBox> imageBoxes_;
     // 묶은 엔진 Event(13장 d1-D2 — id = 번호 + 1)와 연결 통지를 받을 곳이다.
     Array<UniquePtr<EventBinding>> eventBindings_;
@@ -1080,6 +1132,41 @@ private:
     // 태그 저장 struct의 멤버 FieldId다(PrepareTagValues가 처음 채운다 — 22.5절 a2-D2).
     Guid tagIdField_{};
     Guid tagSetTagsField_{};
+    // 스크립트 `Loc` 표(23.2절 b-D7·b-D8): 패턴(키·원문·host allocator의 패턴 Text — 이 host가
+    // 소멸할 때 놓는다, 추가만 한다), 키 → 최신 패턴 색인, 묶은 리터럴마다 패턴과 인자 배치(창의
+    // 순서)다.
+    enum class LocArgumentKind : uint8 {
+        Signed,
+        Unsigned,
+        Real,
+        String,
+        Text
+    };
+    struct LocPattern {
+        explicit LocPattern(Allocator& allocator) noexcept : key(allocator), source(allocator) {
+        }
+
+        String key;
+        String source;
+        Text* text = nullptr;
+    };
+    struct LocArgument {
+        explicit LocArgument(Allocator& allocator) noexcept : name(allocator) {
+        }
+
+        String name;
+        LocArgumentKind kind = LocArgumentKind::Signed;
+    };
+    struct LocLiteral {
+        explicit LocLiteral(Allocator& allocator) noexcept : arguments(allocator) {
+        }
+
+        uint32 pattern = 0;
+        Array<LocArgument> arguments;
+    };
+    Array<LocPattern> locPatterns_;
+    HashMap<String, uint32> locKeys_;
+    Array<LocLiteral> locLiterals_;
 };
 
 } // namespace rocks

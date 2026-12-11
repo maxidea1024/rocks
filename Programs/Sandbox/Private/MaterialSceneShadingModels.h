@@ -170,6 +170,35 @@ struct SubsurfaceTransmissionCase {
     rocks::Array<rocks::uint8> on[TransmissionTargetCount];
 };
 
+// 산란 타일 분류 readback 자리다(32.8.3절 RS9b3a — 장면 I Deferred 산란 켬 view): 간접광
+// 프레임(기본 설정 — HalfRes, 문턱 1)과 직접광 프레임(FullRes, 낮은 문턱 — passthrough 타일이
+// 생긴다)이다. 두 프레임은 GBuffer가 같다(광원만 다르다).
+inline constexpr rocks::uint32 SubsurfaceTileFrameHalfRes = 0;
+inline constexpr rocks::uint32 SubsurfaceTileFrameFullRes = 1;
+inline constexpr rocks::uint32 SubsurfaceTileFrameCount = 2;
+// 직접광 프레임의 passthrough 문턱이다(중심 표본 CDF — 장면 I 산란 픽셀의 CDF 범위 안: FullRes에서
+// 0.843–1.0, 측정. 0.5는 모든 타일이 passthrough였다).
+inline constexpr float SubsurfaceTileTestThreshold = 0.95f;
+// 간접광 프레임(HalfRes)의 문턱이다(HalfRes CDF 0.968–1.0 — 측정. 기본 1은 대부분 모호였다 — 리뷰
+// 반영).
+inline constexpr float SubsurfaceTileHalfResThreshold = 0.99f;
+
+// 산란 타일 분류 하나의 readback이다(GPU 버퍼 그대로 — R32Uint).
+struct SubsurfaceTileReadback {
+    explicit SubsurfaceTileReadback(rocks::Allocator& allocator) noexcept
+        : flags(allocator), lists(allocator), counts(allocator), dispatch(allocator) {
+    }
+
+    bool present = false;
+    bool halfRes = true;
+    float threshold = 1.0f;
+    rocks::IntVec2 tileDimension;
+    rocks::Array<rocks::uint32> flags;
+    rocks::Array<rocks::uint32> lists;
+    rocks::Array<rocks::uint32> counts;
+    rocks::Array<rocks::uint32> dispatch;
+};
+
 // 장면 G 실행 하나(depth prepass 켬)의 readback이다. 색은 RGBA16Float, GBuffer B·D는
 // RGBA8Unorm이다.
 struct ShadingModelSceneReadback {
@@ -188,7 +217,8 @@ struct ShadingModelSceneReadback {
               SubsurfaceTransmissionCase(allocator)},
           transmissionOff{
               rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
-              rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+              rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)},
+          subsurfaceTiles{SubsurfaceTileReadback(allocator), SubsurfaceTileReadback(allocator)} {
     }
 
     bool present = false;
@@ -275,6 +305,8 @@ struct ShadingModelSceneReadback {
     rocks::uint32 transmissionViewIndex[SubsurfaceTransmissionDeferredViews] = {};
     rocks::render::RenderView transmissionView;
     rocks::Array<rocks::uint8> transmissionOff[TransmissionTargetCount];
+    // 산란 타일 분류(SubsurfaceTileFrame* 순 — 32.8.3절 RS9b3a)다.
+    SubsurfaceTileReadback subsurfaceTiles[SubsurfaceTileFrameCount];
 };
 
 // 겹침 실행(depth prepass 끔, Deferred view 하나)의 readback이다(32.3절 (f)).

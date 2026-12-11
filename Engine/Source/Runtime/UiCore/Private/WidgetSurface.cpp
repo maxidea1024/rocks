@@ -1,7 +1,32 @@
 #include <UiCore/WidgetSurface.h>
+
+#include <Core/Math/MathUtility.h>
 #include <UiCore/Rendering/ViewportSource.h>
 
 namespace rocks::ui {
+
+namespace {
+
+// 상한에 걸린 배율을 상한보다 반 화소 안쪽으로 둔다(실수 오차로 올림이 1 커지지 않게).
+constexpr float SurfaceLimitMargin = 0.5f;
+
+} // namespace
+
+float QuantizedSurfaceScale(const AffineTransform2D& layout) noexcept {
+    const float axis = math::Sqrt(layout.m00 * layout.m00 + layout.m10 * layout.m10);
+    return math::Max(math::Round(axis * SurfaceScaleSteps), 1.0f) / SurfaceScaleSteps;
+}
+
+float LimitSurfaceScale(float scale, const Box2<float>& bounds, float maxPixels) noexcept {
+    const float longest = math::Max(bounds.max.x - bounds.min.x, bounds.max.y - bounds.min.y);
+    if (longest * scale <= maxPixels) {
+        return scale;
+    }
+
+    // maxPixels / longest를 다시 곱하면 실수 오차로 maxPixels를 조금 넘어 올림이 1 커질 수 있다.
+    // 반 화소 안쪽으로 둔다.
+    return (maxPixels - SurfaceLimitMargin) / longest;
+}
 
 SharedPtr<ViewportSource> WidgetSurface::GetViewportSource() const noexcept {
     return {};

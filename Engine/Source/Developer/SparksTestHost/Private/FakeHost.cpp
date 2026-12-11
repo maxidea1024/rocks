@@ -1089,8 +1089,9 @@ VmFaultKind FakeHost::MakeText(VmHostCall& call, const FakeBinding& binding) noe
     const StringView source(glyph.Data() + split + 1, glyph.ByteCount() - split - 1);
     const StringView table = binding.arguments.View();
     StringBuilder<128> text(*allocator_);
-    // 원문의 `{이름}`(이름은 글자·숫자만)을 인자 표에서 찾아 값으로 바꾼다. 인자 표 순서가 창의
-    // bank별 순서다(SparksBytecode NEWLIT).
+    // 원문의 `{이름}`(이름은 글자·숫자만)을 인자 표에서 찾아 값으로 바꾼다. 결과 글자가 비어도
+    // null이 아니다(엔진 `Loc`은 푼 뒤에야 비었는지 안다 — ScriptRuntime 23.9절). 인자 표 순서가
+    // 창의 bank별 순서다(SparksBytecode NEWLIT).
     auto append = [&](StringView name) noexcept {
         uint32 scalar = 0;
         uint32 buffer = 0;
@@ -1191,11 +1192,6 @@ VmFaultKind FakeHost::MakeText(VmHostCall& call, const FakeBinding& binding) noe
         return VmFaultKind::None;
     }
 
-    // 빈 Text는 null이다(b-D5).
-    if (text.View().IsEmpty()) {
-        return call.PutBuffer(0, nullptr) ? VmFaultKind::None : VmFaultKind::ContractViolation;
-    }
-
     FakeText entry{String(*allocator_), true};
     if (!entry.text.TryAssign(text.View()) || !texts_.TryPushBack(static_cast<FakeText&&>(entry))) {
         call.Fail(ErrorCode::OutOfMemory);
@@ -1224,6 +1220,13 @@ void FakeHost::ReleaseTextValue(void* context, uint64 value) noexcept {
     }
 
     host.texts_[value - 1].live = false;
+}
+
+bool FakeHost::SameTextValue(void* context, uint64 left, uint64 right) noexcept {
+    const FakeHost& host = *static_cast<const FakeHost*>(context);
+    StringView first;
+    StringView second;
+    return host.TextOf(left, first) && host.TextOf(right, second) && first == second;
 }
 
 uint32 FakeHost::LiveTexts() const noexcept {

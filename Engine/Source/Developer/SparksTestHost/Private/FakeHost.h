@@ -96,9 +96,11 @@ public:
     VmFaultKind CallNative(VmHostCall& call) noexcept override;
     VmFaultKind MakeLiteral(VmHostCall& call) noexcept override;
 
-    // Text 버퍼의 host 값 해제 hook이다(context는 FakeHost — VmExecution::SetHostValueRelease).
+    // Text 버퍼의 host 값 해제 hook이다(context는 FakeHost — VmExecution::SetHostValueHooks).
     // 없는 값·이미 놓은 값은 ReleaseAnomalies에 센다.
     static void ReleaseTextValue(void* context, uint64 value) noexcept;
+    // Text 버퍼의 host 값 같음 hook이다(글자가 같으면 같은 값 — ScriptRuntime의 IsIdentical 대신).
+    static bool SameTextValue(void* context, uint64 left, uint64 right) noexcept;
     // 아직 놓지 않은 가짜 Text 수다(사례 끝에 0이어야 한다).
     uint32 LiveTexts() const noexcept;
     // 살아 있는 가짜 Text value의 글자다. 없으면 false.

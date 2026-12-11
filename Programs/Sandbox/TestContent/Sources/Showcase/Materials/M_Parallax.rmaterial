@@ -1,0 +1,317 @@
+// Material showcase (MaterialSystem 20.4): Parallax tiles: BumpOffset from a height map, Desaturation to stone.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "cf7bc9a9-aab2-5880-b4a6-872cb57d2111",
+    "graphs": [
+      {
+        "id": "cf7bc9a9-aab2-5880-b4a6-872cb57d2111",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "a4629339-69e5-5a70-8f7a-a36b4706384d",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "dc6d2b66-c990-55b8-8088-c1b93acbb639",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 4.0,
+                "vTiling": 2.0
+              }
+            }
+          },
+          {
+            "id": "8a28754d-06e6-5a96-9dba-9b513a32d76c",
+            "type": "Material.TextureSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleProperties",
+              "value": {
+                "texture": {
+                  "assetId": "ed38fe7e-5aaf-582f-a641-f5bb80bac30f",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "LinearGrayscale",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          },
+          {
+            "id": "bcf231ee-9914-57d6-a4ba-d9455e717ab7",
+            "type": "Material.BumpOffset",
+            "typeVersion": 1,
+            "properties": {
+              "type": "BumpOffsetProperties",
+              "value": {
+                "referencePlane": 0.5
+              }
+            }
+          },
+          {
+            "id": "7a2a3059-84f3-53fa-86c4-d46d0e3e662b",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.06
+              }
+            }
+          },
+          {
+            "id": "d9896dca-c8a3-5220-a5ff-32bafacb7c06",
+            "type": "Material.TextureSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleProperties",
+              "value": {
+                "texture": {
+                  "assetId": "f9faa8a0-d0c3-5ff8-a160-9ef159c00ae9",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Color",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          },
+          {
+            "id": "821c6e0c-c8f8-5d2d-b40f-79cc6f0e8553",
+            "type": "Material.Desaturation",
+            "typeVersion": 1,
+            "properties": {
+              "type": "DesaturationProperties",
+              "value": {}
+            }
+          },
+          {
+            "id": "48bf2eb8-6948-59bc-8282-78a98ffa73d3",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.75
+              }
+            }
+          },
+          {
+            "id": "50c38853-594f-567a-ab11-5aa9b825f862",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "135aded2-a31a-5459-9bc1-c86006500dff",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.85,
+                  "g": 0.9,
+                  "b": 1.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "2396901d-651a-50a3-854b-4cf0a406c57a",
+            "type": "Material.TextureSample",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureSampleProperties",
+              "value": {
+                "texture": {
+                  "assetId": "ae4422a3-7f2b-516e-9365-4c5c43bab358",
+                  "expectedClass": "Texture2D"
+                },
+                "samplerType": "Normal",
+                "samplerSource": "FromTextureAsset"
+              }
+            }
+          },
+          {
+            "id": "b11f5225-7320-53c1-9bab-4939f141b826",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "aa0e3a18-c84f-53a4-b5aa-41dbbc243279",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.55
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "dc6d2b66-c990-55b8-8088-c1b93acbb639",
+              "Result"
+            ],
+            "to": [
+              "8a28754d-06e6-5a96-9dba-9b513a32d76c",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "dc6d2b66-c990-55b8-8088-c1b93acbb639",
+              "Result"
+            ],
+            "to": [
+              "bcf231ee-9914-57d6-a4ba-d9455e717ab7",
+              "Coordinate"
+            ]
+          },
+          {
+            "from": [
+              "8a28754d-06e6-5a96-9dba-9b513a32d76c",
+              "R"
+            ],
+            "to": [
+              "bcf231ee-9914-57d6-a4ba-d9455e717ab7",
+              "Height"
+            ]
+          },
+          {
+            "from": [
+              "7a2a3059-84f3-53fa-86c4-d46d0e3e662b",
+              "Result"
+            ],
+            "to": [
+              "bcf231ee-9914-57d6-a4ba-d9455e717ab7",
+              "HeightRatioInput"
+            ]
+          },
+          {
+            "from": [
+              "bcf231ee-9914-57d6-a4ba-d9455e717ab7",
+              "Result"
+            ],
+            "to": [
+              "d9896dca-c8a3-5220-a5ff-32bafacb7c06",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "d9896dca-c8a3-5220-a5ff-32bafacb7c06",
+              "RGB"
+            ],
+            "to": [
+              "821c6e0c-c8f8-5d2d-b40f-79cc6f0e8553",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "48bf2eb8-6948-59bc-8282-78a98ffa73d3",
+              "Result"
+            ],
+            "to": [
+              "821c6e0c-c8f8-5d2d-b40f-79cc6f0e8553",
+              "Fraction"
+            ]
+          },
+          {
+            "from": [
+              "821c6e0c-c8f8-5d2d-b40f-79cc6f0e8553",
+              "Result"
+            ],
+            "to": [
+              "50c38853-594f-567a-ab11-5aa9b825f862",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "135aded2-a31a-5459-9bc1-c86006500dff",
+              "Result"
+            ],
+            "to": [
+              "50c38853-594f-567a-ab11-5aa9b825f862",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "bcf231ee-9914-57d6-a4ba-d9455e717ab7",
+              "Result"
+            ],
+            "to": [
+              "2396901d-651a-50a3-854b-4cf0a406c57a",
+              "Coordinates"
+            ]
+          },
+          {
+            "from": [
+              "50c38853-594f-567a-ab11-5aa9b825f862",
+              "Result"
+            ],
+            "to": [
+              "b11f5225-7320-53c1-9bab-4939f141b826",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "aa0e3a18-c84f-53a4-b5aa-41dbbc243279",
+              "Result"
+            ],
+            "to": [
+              "b11f5225-7320-53c1-9bab-4939f141b826",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "2396901d-651a-50a3-854b-4cf0a406c57a",
+              "RGB"
+            ],
+            "to": [
+              "b11f5225-7320-53c1-9bab-4939f141b826",
+              "Normal"
+            ]
+          },
+          {
+            "from": [
+              "b11f5225-7320-53c1-9bab-4939f141b826",
+              "Result"
+            ],
+            "to": [
+              "a4629339-69e5-5a70-8f7a-a36b4706384d",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

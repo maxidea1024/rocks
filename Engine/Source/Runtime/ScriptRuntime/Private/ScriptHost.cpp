@@ -85,6 +85,9 @@ const char* LetterOfKind(ValueKind kind) noexcept {
         return "?<x>";
     case ValueKind::Utf8String:
         return "s";
+    case ValueKind::Text:
+        // 엔진 Text는 VM Text 버퍼다(19장 b-D9 — 빈 Text는 null, `Text?` 내부는 없다).
+        return "zb1";
     case ValueKind::SoftObjectReference:
         // 최상위 엔진 소프트 참조는 `Soft<T>?`다(SparksBinding B4 — 12절 EI2f3).
         return "?<zs2>";
@@ -139,6 +142,7 @@ uint8 BankOf(const ValueType& type) noexcept {
     case ValueKind::WeakObjectReference:
         return RefBank;
     case ValueKind::Utf8String:
+    case ValueKind::Text:
         return BufBank;
     case ValueKind::Struct:
         if (script_tags::TagValueOf(type) == script_tags::TagValueKind::Tag) {
@@ -172,7 +176,7 @@ bool IsOptionalInner(const ValueType& element) noexcept {
     return element.kind != ValueKind::ObjectReference &&
            element.kind != ValueKind::WeakObjectReference &&
            element.kind != ValueKind::SoftObjectReference && element.kind != ValueKind::Optional &&
-           !IsTagValue(element) && LetterOf(element) != nullptr;
+           element.kind != ValueKind::Text && !IsTagValue(element) && LetterOf(element) != nullptr;
 }
 
 // 컨테이너 필드 종류인지다(12절 EI2f6).
@@ -364,9 +368,10 @@ ScriptHost::ScriptHost(Allocator& allocator, ObjectRegistry& registry,
     : allocator_(&allocator), registry_(&registry), access_(access), bindings_(allocator),
       scriptClasses_(allocator), mathLeaves_(allocator), structLayouts_(allocator),
       structMembers_(allocator), images_(allocator), imageSlots_(allocator),
-      imageChildren_(allocator), imageStrings_(allocator), imageBoxes_(allocator),
-      eventBindings_(allocator), hostEvents_(allocator), literalProviders_(allocator),
-      languageFunctions_(allocator) {
+      imageChildren_(allocator), imageStrings_(allocator), imageTexts_(allocator),
+      imageBoxes_(allocator), eventBindings_(allocator), hostEvents_(allocator),
+      literalProviders_(allocator), languageFunctions_(allocator), locPatterns_(allocator),
+      locKeys_(allocator), locLiterals_(allocator) {
 }
 
 void ScriptHost::BindRegistry(ObjectRegistry* registry,
@@ -1589,7 +1594,7 @@ Result<void> ScriptHost::FrameArgumentsToVm(Span<const ParameterSchema> paramete
             break;
         }
         case BufBank: {
-            auto buffer = execution.NewString(value.string.View());
+            auto buffer = BufferOfValue(execution, parameter.value, &value);
             if (!buffer) {
                 return Result<void>::Failure(buffer.Error());
             }
@@ -2504,10 +2509,9 @@ sparks::VmFaultKind ScriptHost::WriteOutcome(sparks::VmHostCall& call, const Val
         // 이미 만든 Buf 값(struct 버퍼 — 12절 EI2f5d)을 넘겨받는다.
         text = reinterpret_cast<sparks::VmBuffer*>(static_cast<usize>(valueSlots[0]));
     } else if (code == 0) {
-        auto made = execution.NewString(value == nullptr ? StringView() : value->string.View());
+        auto made = BufferOfValue(execution, type, value);
         if (!made) {
-            call.Fail(made.Error());
-            return sparks::VmFaultKind::None;
+            return BufferFault(call, made.Error());
         }
 
         text = made.Value();
@@ -2630,6 +2634,17 @@ bool ScriptHost::ReadArgument(sparks::VmHostCall& call, const ValueType& type, W
         }
 
         const sparks::VmBuffer* buffer = call.Buffers()[cursor.buf++];
+        if (type.kind == ValueKind::Text) {
+            // null은 빈 Text다(b-D5). 문자열 버퍼가 오면 손상이다(링크가 서술자를 대조했다).
+            const Text* text = nullptr;
+            if (!TextOfBuffer(buffer, text)) {
+                return false;
+            }
+
+            out.text = text != nullptr ? text->Clone() : Text();
+            return true;
+        }
+
         auto assigned =
             out.string.TryAssign(buffer == nullptr ? StringView() : sparks::VmStringOf(buffer));
         if (!assigned) {
@@ -2783,11 +2798,10 @@ sparks::VmFaultKind ScriptHost::WriteResult(sparks::VmHostCall& call, const Valu
         return sparks::VmFaultKind::None;
     }
     case BufBank: {
-        auto buffer = call.Execution().NewString(value.string.View());
+        auto buffer = BufferOfValue(call.Execution(), type, &value);
         if (!buffer) {
-            // 문자열 버퍼 할당 실패다(실행이 OutOfMemory로 끝난다).
-            call.Fail(buffer.Error());
-            return sparks::VmFaultKind::None;
+            // 버퍼 할당 실패다(실행이 OutOfMemory로 끝난다).
+            return BufferFault(call, buffer.Error());
         }
 
         return call.PutBuffer(0, buffer.Value()) ? sparks::VmFaultKind::None
@@ -2796,6 +2810,29 @@ sparks::VmFaultKind ScriptHost::WriteResult(sparks::VmHostCall& call, const Valu
     default:
         return sparks::VmFaultKind::ContractViolation;
     }
+}
+
+Result<sparks::VmBuffer*> ScriptHost::BufferOfValue(sparks::VmExecution& execution,
+                                                    const ValueType& type,
+                                                    const FieldValue* value) noexcept {
+    // Text는 엔진 Text 사본을 쥔 Text 버퍼(빈 Text는 null — b-D5), 그 밖은 문자열 버퍼다.
+    if (type.kind == ValueKind::Text) {
+        return value == nullptr ? Result<sparks::VmBuffer*>::Success(nullptr)
+                                : TextBufferOf(execution, value->text);
+    }
+
+    return execution.NewString(value == nullptr ? StringView() : value->string.View());
+}
+
+sparks::VmFaultKind ScriptHost::BufferFault(sparks::VmHostCall& call, ErrorCode error) noexcept {
+    // 할당 실패는 실행을 OutOfMemory로 끝낸다. 그 밖(Text 해제 hook 없음 — 원인 로그는
+    // TextBufferOf가)은 계약 위반이다.
+    if (error == ErrorCode::OutOfMemory) {
+        call.Fail(error);
+        return sparks::VmFaultKind::None;
+    }
+
+    return sparks::VmFaultKind::ContractViolation;
 }
 
 sparks::VmFaultKind ScriptHost::WriteZero(sparks::VmHostCall& call,

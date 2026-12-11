@@ -48,6 +48,88 @@ private:
     Allocator& allocator_;
 };
 
+// 배율 2 보관 표면 확인(Docs/Design/UiToolkit 45.7절 SH-F1)이다. 3 × 8 단위 레이어 안 로컬 x 1–2에
+// 흰 막대를 그린다. 표면이 창 화소 해상도면 창 화소 2열이 꽉 차고 양옆은 바탕이다. 반 해상도
+// 표면을 늘려 그리면 쌍선형 표본으로 막대 열이 번진다.
+constexpr int RetainedScaleFailed = 300;
+constexpr float RetainedProbeScale = 2;
+constexpr Vec2 RetainedProbeSize{3, 8};
+constexpr float RetainedProbeOriginX = 20;
+constexpr uint32 RetainedTargetWidth = 32;
+constexpr uint32 RetainedTargetHeight = 16;
+constexpr uint32 RetainedBarFirstColumn = 22;
+constexpr uint32 RetainedBarLastColumn = 23;
+constexpr uint32 RetainedReadRow = 8;
+constexpr usize RetainedRgbaBytes = 4;
+constexpr uint8 RetainedBarMin = 245;
+constexpr uint8 RetainedBackgroundMax = 10;
+
+// 로컬 x 1–2에 흰 막대 하나를 그린다.
+class RetainedBarProbe final : public Element {
+    ROCKS_UI_ELEMENT(RetainedBarProbe, Element)
+
+public:
+    explicit RetainedBarProbe(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    Result<void> OnPaint(PaintList& list, int32 layer) const noexcept override {
+        const Geometry& geometry = GetGeometry();
+        return list.TryAddBox({geometry.MakeChild({1, geometry.size.y}, {1, 0, 0, 1, 1, 0}, {}, {}),
+                               {1, 1, 1, 1},
+                               layer});
+    }
+};
+
+int VerifyRetainedScale(Allocator& allocator, UiRenderer& renderer) noexcept {
+    const auto layer = SharedPtr<OffscreenLayer>::TryMake(allocator, allocator);
+    const auto bar = SharedPtr<RetainedBarProbe>::TryMake(allocator, allocator);
+    if (!layer || !bar || !layer.Value()->TryAddChild(bar.Value()) ||
+        !layer.Value()->Prepass(RetainedProbeScale) ||
+        !layer.Value()->Arrange(
+            Geometry::Root(RetainedProbeSize, {RetainedProbeScale, 0, 0, RetainedProbeScale,
+                                               RetainedProbeOriginX, 0}))) {
+        return RetainedScaleFailed;
+    }
+
+    auto target = renderer.CreateRenderTarget(RetainedTargetWidth, RetainedTargetHeight,
+                                              UiTextureSampling::Image);
+    if (!target) {
+        return RetainedScaleFailed;
+    }
+
+    ROCKS_ON_SCOPE_EXIT {
+        renderer.ReleaseTexture(target.Value());
+    };
+    SurfaceRecorder recorder(allocator, renderer);
+    UiDrawBuffer buffer(allocator);
+    const SharedPtr<Element> tree = layer.Value();
+    PaintList list(allocator);
+    DrawBatch batch(allocator);
+    Array<uint8> rgba(allocator);
+    if (!recorder.Record(tree, 1, RetainedTargetWidth, RetainedTargetHeight, buffer) ||
+        layer.Value()->ManagedSurface().IsNull() || !layer.Value()->Paint(list, 0) ||
+        !batch.Build(list) ||
+        !DrawAndCapture(renderer, buffer, target.Value(), RetainedTargetWidth, RetainedTargetHeight,
+                        {0, 0, 0, 1}, batch, rgba) ||
+        rgba.Size() !=
+            static_cast<usize>(RetainedTargetWidth) * RetainedTargetHeight * RetainedRgbaBytes) {
+        return RetainedScaleFailed;
+    }
+
+    const auto red = [&](uint32 column) noexcept {
+        return rgba[(static_cast<usize>(RetainedReadRow) * RetainedTargetWidth + column) *
+                    RetainedRgbaBytes];
+    };
+    if (red(RetainedBarFirstColumn) < RetainedBarMin ||
+        red(RetainedBarLastColumn) < RetainedBarMin ||
+        red(RetainedBarFirstColumn - 1) > RetainedBackgroundMax ||
+        red(RetainedBarLastColumn + 1) > RetainedBackgroundMax) {
+        return RetainedScaleFailed;
+    }
+
+    return 0;
+}
+
 } // namespace
 
 int VerifyWidgetSurfaces(Allocator& allocator, LaneUiRenderer& renderer,
@@ -214,6 +296,10 @@ int VerifyWidgetSurfaces(Allocator& allocator, LaneUiRenderer& renderer,
         !read(recorder.GetPostBuffer(1)) || copy[edgeBlue] < 10 ||
         !read(recorder.GetPostBuffer(2)) || copy[edgeBlue] > 5) {
         return 83;
+    }
+
+    if (const int scaled = VerifyRetainedScale(allocator, renderer); scaled != 0) {
+        return scaled;
     }
 
     const int viewportCheck = VerifyViewportWorld(allocator, renderer);

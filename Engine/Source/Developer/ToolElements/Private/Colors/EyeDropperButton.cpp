@@ -1,4 +1,6 @@
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiCore/UiHostServices.h>
@@ -15,12 +17,15 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogEyeDropper{"UiFramework.EyeDropper"};
-// 글자(영어 — UE LOCTEXT와 같은 문구)다.
-constexpr StringView DropperToolTipText =
-    "Activates the eye-dropper for selecting a colored pixel from any window.";
-constexpr StringView DropperActiveToolTipText = "Hit Escape key to stop the eye dropper";
-constexpr StringView DropperUnavailableText =
-    "Screen color sampling is not available on this platform";
+// 툴팁 문구다(창 언어를 따른다, UE LOCTEXT와 같은 문구).
+constexpr TextLiteral DropperToolTipText =
+    Loc("ToolElements.EyeDropper.ToolTip",
+        "Activates the eye-dropper for selecting a colored pixel from any window.");
+constexpr TextLiteral DropperActiveToolTipText =
+    Loc("ToolElements.EyeDropper.ActiveToolTip", "Hit Escape key to stop the eye dropper");
+constexpr TextLiteral DropperUnavailableText =
+    Loc("ToolElements.EyeDropper.Unavailable",
+        "Screen color sampling is not available on this platform");
 
 } // namespace
 
@@ -103,23 +108,18 @@ void EyeDropperButton::ApplyStyles(const UiHostServices& host) noexcept {
 }
 
 Result<SharedPtr<Element>> EyeDropperButton::MakeToolTip() noexcept {
-    const StringView value = !HasService() ? DropperUnavailableText
-                             : active_     ? DropperActiveToolTipText
-                                           : DropperToolTipText;
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    Text text = Text::FromValue(value);
+    const TextLiteral value = !HasService() ? DropperUnavailableText
+                              : active_     ? DropperActiveToolTipText
+                                            : DropperToolTipText;
+    auto label = MakePlainLabel(allocator_, shaper_, value, ToolTipTextSize(*this));
     auto tip = SharedPtr<ToolTip>::TryMake(allocator_, allocator_);
-    if (!label || !text.IsValid() || !tip) {
-        return Result<SharedPtr<Element>>::Failure(ErrorCode::OutOfMemory);
+    if (!label || !tip) {
+        return Result<SharedPtr<Element>>::Failure(!label ? label.Error() : tip.Error());
     }
 
-    auto shaped = shaper_->Shape(*label.Value(), text, ToolTipTextSize(*this));
-    if (shaped) {
-        shaped = tip.Value()->Construct({.text = label.Value()});
-    }
-
-    if (!shaped) {
-        return Result<SharedPtr<Element>>::Failure(shaped.Error());
+    auto built = tip.Value()->Construct({.text = label.Value()});
+    if (!built) {
+        return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
     return Result<SharedPtr<Element>>::Success(tip.Value());
