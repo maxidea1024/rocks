@@ -22,6 +22,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::ui {
 
@@ -59,9 +60,8 @@ TextLiteral ContainerCountFormat(PropertyGridContainerKind kind) noexcept {
 
 // 배열 원소 메뉴 글자다(UE PropertyEditorModule 원소 메뉴).
 constexpr TextLiteral GridElementInsert = Loc("ToolElements.PropertyGrid.Insert", "Insert");
-constexpr TextLiteral GridElementDelete = Loc("ToolElements.PropertyGrid.Delete", "Delete");
-constexpr TextLiteral GridElementDuplicate =
-    Loc("ToolElements.PropertyGrid.Duplicate", "Duplicate");
+constexpr TextLiteral GridElementDelete = ui::CommonText::Delete;
+constexpr TextLiteral GridElementDuplicate = ui::CommonText::Duplicate;
 // 원소 이름의 대괄호는 번역하지 않는다.
 constexpr TextLiteral GridIndexOpen = Invariant("[");
 constexpr TextLiteral GridIndexClose = Invariant("]");

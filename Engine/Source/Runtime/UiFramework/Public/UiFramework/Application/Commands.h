@@ -51,8 +51,7 @@ public:
     // IsEmpty) 기본 단축키가 잘못되면 InvalidArgument, 같은 id면 AlreadyExists다.
     //
     // 사용 예:
-    //   (void)set.Add(SaveId, Loc("Level.Save", "Save"), Loc("Level.SaveToolTip", "Save the
-    //   level"),
+    //   (void)set.Add(SaveId, CommonText::Save, Loc("Level.SaveToolTip", "Save the level"),
     //                 {.primary = {.key = input::Key::S, .control = true}, .secondary = {}});
     Result<void> Add(Guid id, const Text& label, const Text& description,
                      CommandChords defaults = {}, const Text& category = {},
