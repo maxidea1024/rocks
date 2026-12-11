@@ -58,6 +58,9 @@
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
 //                                  채운다(Docs/Design/MaterialSystem 20장). asset.cooked_root를
 //                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
+//                                  --sky hdri는 대기 하늘 대신 HDRI 돔·지정 cube sky light·HDRI 해
+//                                  directional을 둔다(Docs/Design/Renderer 28.10.2절 — 기본
+//                                  atmosphere, 쿠킹 규칙은 --showcase와 같다).
 //                                  --showcase-tour는 자동 투어(카메라 루프 — 20.12절)로 시작한다
 //                                  (T 키가 투어와 자유 이동을 바꾼다)
 //                                  --export-sparks-dictionary <path>는 창 없이 엔진을 시작해 첫
@@ -108,7 +111,8 @@ int Usage() noexcept {
                     "[--preview-placement x y z pitch yaw roll scale] "
                     "[--capture <png> [--capture-frame N]] [--export-sparks-dictionary <path>] "
                     "[--camera-path rotate|fast|cut|cut-reference] "
-                    "[--showcase materials [--showcase-tour]] [--config <file>] "
+                    "[--showcase materials [--showcase-tour]] [--sky hdri|atmosphere] "
+                    "[--config <file>] "
                     "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
     return 2;
 }
@@ -294,6 +298,15 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             }
 
             options.showcase = sandbox::SandboxShowcase::Materials;
+        } else if (Is(argument, "--sky") && hasValue) {
+            const StringView sky = arguments[++index];
+            if (Is(sky, "hdri")) {
+                options.sky = sandbox::SandboxSky::Hdri;
+            } else if (Is(sky, "atmosphere")) {
+                options.sky = sandbox::SandboxSky::Atmosphere;
+            } else {
+                return Usage();
+            }
         } else if (Is(argument, "--capture") && hasValue) {
             options.capturePath = arguments[++index].Data();
         } else if (Is(argument, "--export-sparks-dictionary") && hasValue) {
@@ -346,9 +359,13 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         return Usage();
     }
 
-    if (options.showcase != sandbox::SandboxShowcase::None) {
+    // HDRI 하늘도 TestContent 쿠킹 에셋을 쓴다(Renderer 28.10.2절 — 쇼케이스와 같은 규칙).
+    const bool showcaseMap = options.showcase != sandbox::SandboxShowcase::None;
+    const bool hdriSky = options.sky == sandbox::SandboxSky::Hdri;
+    const char* const contentUser = showcaseMap ? "--showcase materials" : "--sky hdri";
+    if (showcaseMap || hdriSky) {
         // 쇼케이스 맵은 미리보기 메시를 두지 않는다(기본 맵 전용 인자).
-        if (!engine || previewGiven) {
+        if (!engine || (showcaseMap && previewGiven)) {
             return Usage();
         }
 
@@ -362,27 +379,26 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             rocks::String root(showcaseAllocator);
             if (!sandbox::FindTestContentCook(root)) {
                 fprintf(stderr,
-                        "error: --showcase materials needs the TestContent cook (run "
+                        "error: %s needs the TestContent cook (run "
                         "asset-cook --profile=Windows --project=Programs/Sandbox/TestContent) "
-                        "or --set=asset.cooked_root=<cook>\n");
+                        "or --set=asset.cooked_root=<cook>\n",
+                        contentUser);
                 return 1;
             }
 
             if (settingCount == MaxSettingArguments ||
                 !showcaseCookedRoot.TryAppend(CookedRootSetting) ||
                 !showcaseCookedRoot.TryAppend(root.View())) {
-                fprintf(stderr,
-                        "error: --showcase materials could not add the cooked root setting\n");
+                fprintf(stderr, "error: %s could not add the cooked root setting\n", contentUser);
                 return 1;
             }
 
             settingArguments[settingCount++] = showcaseCookedRoot.View();
             // 설정 파일(--config)의 쿠킹 루트도 이 Session 층 값이 덮으므로 알린다.
             fprintf(stderr,
-                    "note: --showcase materials uses the TestContent cook %.*s (it overrides a "
-                    "cooked root from --config; pass --set=asset.cooked_root=<cook> to choose "
-                    "another)\n",
-                    static_cast<int>(root.View().ByteCount()), root.View().Data());
+                    "note: %s uses the TestContent cook %.*s (it overrides a cooked root from "
+                    "--config; pass --set=asset.cooked_root=<cook> to choose another)\n",
+                    contentUser, static_cast<int>(root.View().ByteCount()), root.View().Data());
         }
     }
 

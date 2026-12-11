@@ -344,7 +344,7 @@ TEST(SparksTestRunner_EngineRefusalsAndIndexFault) {
         CHECK(results[1].outcome == TestOutcome::Passed); // Tag 리터럴은 값이라 된다
         CHECK(results[1].detail.IsEmpty());
         CHECK(results[2].outcome == TestOutcome::NeedsEngine);
-        CHECK(results[2].detail.View() == "Soft.Load");
+        CHECK(results[2].detail.View() == "Soft.Load<DataAsset>");
         CHECK(results[2].span.begin == at("icon.Load"));
         CHECK(results[3].outcome == TestOutcome::Faulted);
         CHECK(results[3].fault == VmFaultKind::IndexOutOfRange);

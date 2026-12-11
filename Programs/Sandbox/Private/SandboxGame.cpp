@@ -417,7 +417,7 @@ constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c4
 Result<void> PopulateMain(World& world, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
     if (game.showcase == SandboxShowcase::Materials) {
-        return PopulateMaterialShowcase(world, game.showcaseTour);
+        return PopulateMaterialShowcase(world, game.showcaseTour, game.sky);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -425,7 +425,7 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
         return Result<void>::Failure(start.Error());
     }
 
-    if (auto environment = SpawnSkyEnvironment(world); !environment) {
+    if (auto environment = SpawnSkyEnvironment(world, game.sky); !environment) {
         return environment;
     }
 
@@ -467,11 +467,14 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
     }
 
     // directional: 액터 기본 pitch −46°(UE ADirectionalLight)에 스폰 yaw 25°만 더한다(스폰
-    // transform은 루트 상대 회전과 합쳐진다 — world = RootRelative × Spawn).
-    if (auto spawned = SpawnLight<DirectionalLight>(world, Vec3d(0.0, 0.0, 300.0),
-                                                    Rotator<double>(0.0, 25.0, 0.0));
-        !spawned) {
-        return spawned;
+    // transform은 루트 상대 회전과 합쳐진다 — world = RootRelative × Spawn). HDRI 하늘은 해를
+    // 스스로 둔다(28.10.2절).
+    if (!SkySpawnsSun(game.sky)) {
+        if (auto spawned = SpawnLight<DirectionalLight>(world, Vec3d(0.0, 0.0, 300.0),
+                                                        Rotator<double>(0.0, 25.0, 0.0));
+            !spawned) {
+            return spawned;
+        }
     }
 
     if (auto spawned = SpawnLight<PointLight>(world, Vec3d(300.0, -150.0, 80.0), Rotator<double>());
@@ -487,8 +490,9 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
 } // namespace
 
 SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowcase selected,
-                         bool startTour) noexcept
-    : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour) {
+                         bool startTour, SandboxSky selectedSky) noexcept
+    : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
+      sky(selectedSky) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();

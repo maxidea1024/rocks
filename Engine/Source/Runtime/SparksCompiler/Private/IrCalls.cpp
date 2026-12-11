@@ -415,6 +415,29 @@ uint32 IrBuilder::EmitCall(uint32 node, uint32 callee, uint32 receiver,
         function_.instructions[function_.instructions.Size() - 1].types = first;
     }
 
+    // `X.Load()`(Soft<T>.Load)은 수신자의 T를 타입 인자로 싣는다: host가 로드 결과를 그 타입으로
+    // 검사한다(ScriptRuntime 29.5절 a1-D2 — 참조 이름 `Soft.Load<T>`).
+    if (receiver != NoIrRegister && entry.kind == SymbolKind::LanguageFunction &&
+        entry.name == "Load" && !function_.instructions.IsEmpty() &&
+        function_.instructions[function_.instructions.Size() - 1].types == NoIrRegister) {
+        const uint32 receiverType = checker_.NonOptional(function_.registers[receiver].type);
+        if (checker_.IsLanguage(receiverType, "Soft")) {
+            const uint32 first = static_cast<uint32>(function_.operands.Size());
+            if (auto pushed = function_.operands.TryPushBack(1u); !pushed) {
+                Fail(pushed.Error());
+                return result;
+            }
+
+            if (auto pushed = function_.operands.TryPushBack(checker_.Argument(receiverType, 0));
+                !pushed) {
+                Fail(pushed.Error());
+                return result;
+            }
+
+            function_.instructions[function_.instructions.Size() - 1].types = first;
+        }
+    }
+
     return result;
 }
 

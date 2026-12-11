@@ -189,10 +189,10 @@ public:
     // 유지 자원(binding schema `held` 타입 — SL 7.1절)을 멈춘다(SparksRuntime 2.6절). 사용자 코드를
     // 부르지 않고 할당하지 않으며 실패하지 않는다(SL 9.1절). 이미 멈춘·죽은 handle도 받는다.
     virtual void ReleaseHeld(uint64 handle) noexcept = 0;
-    // 로드 요청(SparksRuntime 2.6절 — LC6d5). StartLoad는 asset id(Soft<T>의 두 slot — AssetLo가
-    // 엔진 Guid::low, AssetHi가 Guid::high인 host 약속, Docs/Design/ScriptRuntime/README.ko.md 12절
-    // EI2f3)의 로드를 시작해 요청 handle(LoadRequest — 유지 자원: 멈추면 ReleaseHeld로 관심을
-    // 반환)을 돌려준다(생성은 실패하지 않는다 — 등록 실패는 이미 끝난 실패 요청; 0이면 계약 위반).
+    // 로드 요청(SparksRuntime 2.6절 — LC6d5). 요청은 host 언어 함수 `Soft.Load<T>`(기대 타입 T —
+    // Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절 a1-D2)가 만들어 요청 handle(LoadRequest —
+    // 유지 자원: 멈추면 ReleaseHeld로 관심을 반환)을 돌려준다(생성은 실패하지 않는다 — 등록 실패는
+    // 이미 끝난 실패 요청).
     // WatchLoad는 handle이 요청 인지와 끝났으면 결과(value — 객체 handle, error — 0이면 성공,
     // 아니면 `Error` case + 1)를 알려 준다. 끝나지 않았으면 host가 끝날 때
     // VmSession::CompleteLoad를 부른다.
@@ -206,7 +206,6 @@ public:
         Ready,
         Taken
     };
-    virtual uint64 StartLoad(uint64 assetLo, uint64 assetHi) noexcept = 0;
     virtual LoadState WatchLoad(uint64 request, bool take, uint64& value,
                                 uint64& error) noexcept = 0;
     // 문맥 객체 handle을 call.Refs()[0]에 둔다.

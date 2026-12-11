@@ -699,6 +699,8 @@ Result<void> ScriptWorldSubsystem::RunFrameEnd(World& world, const TickContext&,
                    world.Name(), pending);
     }
 
+    // 시스템 bridge의 프레임 끝 정리(에셋 표시 회수 등 — ScriptRuntime 25장 29.5절 a1-D6).
+    runtime->NotifyFrameEnd();
     return Result<void>::Success();
 }
 

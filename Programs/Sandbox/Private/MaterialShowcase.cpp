@@ -303,7 +303,8 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
 
 } // namespace
 
-rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour) noexcept {
+rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
+                                             SandboxSky sky) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
     if (!manager) {
@@ -321,14 +322,18 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour) noe
         return rocks::Result<void>::Failure(spawned.Error());
     }
 
-    if (auto environment = SpawnSkyEnvironment(world); !environment) {
+    if (auto environment = SpawnSkyEnvironment(world, sky); !environment) {
         return environment;
     }
 
-    if (auto sun = SpawnLight<rocks::DirectionalLight>(
-            world, rocks::Vec3d(0.0, 0.0, 500.0), rocks::Rotator<double>(0.0, SunYawDegrees, 0.0));
-        !sun) {
-        return sun;
+    // HDRI 하늘은 해를 스스로 둔다(Renderer 28.10.2절).
+    if (!SkySpawnsSun(sky)) {
+        if (auto sun = SpawnLight<rocks::DirectionalLight>(
+                world, rocks::Vec3d(0.0, 0.0, 500.0),
+                rocks::Rotator<double>(0.0, SunYawDegrees, 0.0));
+            !sun) {
+            return sun;
+        }
     }
 
     rocks::Log::Info(LogMaterialShowcase, "Material showcase: {Rows} rows of {Columns} exhibits",

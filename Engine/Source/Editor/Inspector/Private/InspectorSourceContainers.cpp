@@ -272,7 +272,7 @@ bool InspectorSource::CanArrayInsert(uint64 key) const noexcept {
 }
 
 bool InspectorSource::CanArrayDuplicate(uint64 key) const noexcept {
-    // Registry 컨테이너 원소(ObjectRefArray·StructRefArray)는 복제하지 않는다(ST6b3b4 — 명령이
+    // StructRefArray 원소와 복사 함수가 없는 struct 원소는 복제하지 않는다(ST6b3b4 — 명령이
     // NotEditable로 거부한다).
     const InspectorNode* node = table_.Find(key);
     const InspectorNode* container = node != nullptr ? ContainerOf(*node) : nullptr;

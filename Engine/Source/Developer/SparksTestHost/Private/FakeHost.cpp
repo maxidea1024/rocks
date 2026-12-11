@@ -917,6 +917,23 @@ VmFaultKind FakeHost::SetField(VmHostCall& call, uint64 object) noexcept {
 
 VmFaultKind FakeHost::CallNative(VmHostCall& call) noexcept {
     const FakeBinding& binding = bindings_[call.Binding()];
+    // 로드 요청(ScriptRuntime 29.5절 a1-D2 — 수신자 Soft<T>의 두 slot).
+    if (binding.kind == BytecodeRefKind::LanguageFunction &&
+        FakeBaseName(binding.name.View()) == "Soft.Load") {
+        if (call.Scalars().Size() < 2 || call.Refs().Size() < 1) {
+            return VmFaultKind::ContractViolation;
+        }
+
+        const uint64 request = StartLoad(call.Scalars()[0], call.Scalars()[1]);
+        if (request == 0) {
+            call.Fail(ErrorCode::OutOfMemory);
+            return VmFaultKind::None;
+        }
+
+        call.Refs()[0] = request;
+        return VmFaultKind::None;
+    }
+
     if (binding.literal == 1 || binding.kind == BytecodeRefKind::LanguageFunction) {
         return VmFaultKind::ContractViolation; // async native(대기 — LC6), host 언어 함수(22절)
     }

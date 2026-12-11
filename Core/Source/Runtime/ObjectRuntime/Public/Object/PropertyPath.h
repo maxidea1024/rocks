@@ -640,11 +640,14 @@ PathRemoveElement(ObjectRegistry& registry, const ObjectAccessContext& access,
 // 원본은 그대로다). 단일 값·struct·InstancedStruct 원소와 런타임 배열(Sparks struct·enum 원소)을
 // 받는다. 게시·통지·검증 hook·setter 규칙은 PathInsertElement와 같고, 실패하면 대상은 그대로다.
 //
+// ObjectRefArray 원소는 같은 대상을 한 번 더 넣는다(Registry가 간선을 늘린다 — UE도 Instanced가
+// 아닌 포인터는 그대로 복사한다).
+//
 // 오류: 원소가 없는 index(길이 이상)는 InvalidArgument(IndexOutOfRange), 정적 배열은
 // Unsupported(FixedLength), 유효 플래그 ReadOnly는 Unsupported(ReadOnly), 넣은 뒤 원소 수가
 // MaxElements를 넘으면 CapacityExceeded(TooManyElements), 복사할 수 없는 원소(강한 참조·Registry
-// 컨테이너를 담은 struct, ObjectRefArray·StructRefArray 원소)는 Unsupported(NotCopyable), 할당
-// 실패는 OutOfMemory다.
+// 컨테이너를 담은 struct — StructRefArray 원소, 복사 함수가 없는 struct·InstancedStruct 내용)는
+// Unsupported(NotCopyable), 할당 실패는 OutOfMemory다.
 //
 // 사용 예(Inspector 원소 메뉴 Duplicate):
 //   const PathStep steps[] = {{SlotsId, 2, PathSelector::Index}};   // slots[2] -> slots[3]
@@ -655,9 +658,10 @@ PathDuplicateElement(ObjectRegistry& registry, const ObjectAccessContext& access
                      PropertyPathFailure* failure = nullptr) noexcept;
 
 // field(배열 필드)의 원소를 PathDuplicateElement로 복제할 수 있는지다(리플렉션 27절 — 편집기 메뉴·
-// 명령이 연산 전에 거른다). Registry 컨테이너 원소(ObjectRefArray — 강한 참조, StructRefArray —
-// 강한 참조를 담은 struct)는 거짓, 그 밖의 Array 원소는 참이다(복사 의미가 없는 NATIVE 멤버를 담은
-// struct는 연산이 NotCopyable로 알린다). 배열 필드가 아니면 거짓이다. 할당하지 않는다.
+// 명령이 연산 전에 거른다). struct 원소는 강한 참조를 담지 않고(StructRefArray가 아니고) 복사
+// 함수가 있을 때 참, 그 밖의 Array 원소(ObjectRefArray 포함)는 참이다(InstancedStruct 원소는 담긴
+// struct에 복사 함수가 없으면 연산이 NotCopyable로 알린다). 배열 필드가 아니면 거짓이다. 할당하지
+// 않는다.
 //
 // 오류: struct 원소 타입 조회 오류(미등록 NotFound 등 — TypeRegistry::AcquireValueType).
 //

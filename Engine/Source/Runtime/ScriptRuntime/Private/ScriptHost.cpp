@@ -1717,9 +1717,18 @@ bool ScriptHost::SharesPendingBundle(ObjectHandle object, uint64 other) noexcept
     return !bundle.IsNull() && bundle == bundleQuery_(bundleContext_, peer);
 }
 
-void ScriptHost::ReleaseHeld(uint64) noexcept {
-    // 유지 자원 타입은 EI4 전에는 묶이지 않으므로 멈출 것이 없다(host 값도 유지 자원이 아니다 —
-    // c2-D2).
+void ScriptHost::ReleaseHeld(uint64 handle) noexcept {
+    // 유지 자원은 host 값 종류의 release가 멈춘다(25장 29.5절 a1-D4 — 로드 요청 등). 다른 값은
+    // 유지 자원이 아니다(c2-D2).
+    const ScriptHostValueKind kind = ScriptHostValueKindOf(handle);
+    if (kind == ScriptHostValueKind::None) {
+        return;
+    }
+
+    const HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
+    if (entry.ops.release != nullptr) {
+        entry.ops.release(entry.context, ScriptHostValueIndexOf(handle));
+    }
 }
 
 uint64 MakeScriptHostValue(ScriptHostValueKind kind, uint64 index) noexcept {
@@ -1741,13 +1750,19 @@ bool ScriptHost::IsHostValueAlive(uint64 value) const noexcept {
     return entry.query != nullptr && entry.query(entry.context, ScriptHostValueIndexOf(value));
 }
 
-uint64 ScriptHost::StartLoad(uint64, uint64) noexcept {
-    // 로드 요청은 EI4다 — 0은 계약 위반으로 VM이 알린다.
-    return 0;
-}
+sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64 request, bool take, uint64& value,
+                                                uint64& error) noexcept {
+    // 로드 요청은 host 값 종류의 watchLoad가 답한다(25장 29.5절 a1-D4).
+    const ScriptHostValueKind kind = ScriptHostValueKindOf(request);
+    if (kind == ScriptHostValueKind::None) {
+        return LoadState::NotRequest;
+    }
 
-sparks::VmHost::LoadState ScriptHost::WatchLoad(uint64, bool, uint64&, uint64&) noexcept {
-    return LoadState::NotRequest;
+    const HostValueKindEntry& entry = hostValueKinds_[static_cast<usize>(kind)];
+    return entry.ops.watchLoad != nullptr
+               ? entry.ops.watchLoad(entry.context, ScriptHostValueIndexOf(request), take, value,
+                                     error)
+               : LoadState::NotRequest;
 }
 
 sparks::VmFaultKind ScriptHost::GetContext(sparks::VmHostCall& call) noexcept {
