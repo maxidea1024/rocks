@@ -1,5 +1,6 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
+#include <Localization/Loc.h>
 #include <UiCore/PaintList.h>
 #include <ToolElements/Charts/ChartReducer.h>
 #include <ToolElements/Charts/ChartSeries.h>
@@ -15,11 +16,17 @@ constexpr LogCategory LogSparkline{"UiFramework.Charts"};
 constexpr float LastDotSize = 3;
 constexpr float RangeBandAlpha = 0.2f;
 constexpr float PixelCenter = 0.5f;
+// 접근성 요약 문구다(값은 실행 중 값 — 없으면 "-").
+constexpr TextLiteral SparklineSummaryText =
+    Loc("ToolElements.Sparkline.Summary", "last {Last}, min {Min}, max {Max}",
+        {.note = "Screen reader summary of a small line chart; the values are numbers."});
+constexpr StringView SparklineMissingValue = "-";
 
 } // namespace
 
 Sparkline::Sparkline(Allocator& allocator) noexcept
-    : Element(allocator), allocator_(allocator), line_(allocator), summary_(allocator) {
+    : Element(allocator), allocator_(allocator), line_(allocator), lastText_(allocator),
+      minText_(allocator), maxText_(allocator) {
 }
 
 Result<void> Sparkline::SetPoints(Span<const ChartPoint> points, uint64 revision) noexcept {
@@ -65,7 +72,9 @@ void Sparkline::Rebuild() noexcept {
     dirty_ = false;
     line_.Clear();
     hasLast_ = false;
-    summary_.Clear();
+    lastText_.Clear();
+    minText_.Clear();
+    maxText_.Clear();
     if (points_.IsEmpty()) {
         return;
     }
@@ -105,32 +114,25 @@ void Sparkline::Rebuild() noexcept {
         hasLast_ = true;
     }
 
-    // 접근성 요약: 마지막·최소·최대.
-    auto built = summary_.TryAppend("last ");
+    // 접근성 요약 값: 마지막·최소·최대(없으면 "-").
+    auto built = math::IsNaN(last.y) ? lastText_.TryAppend(SparklineMissingValue)
+                                     : FormatChartValue(last.y, 0, false, lastText_);
     if (built) {
-        built = math::IsNaN(last.y) ? summary_.TryAppend("-")
-                                    : FormatChartValue(last.y, 0, false, summary_);
-    }
-
-    if (built) {
-        built = summary_.TryAppend(", min ");
-    }
-
-    if (built && found) {
-        built = FormatChartValue(minY, 0, false, summary_);
+        built = found ? FormatChartValue(minY, 0, false, minText_)
+                      : minText_.TryAppend(SparklineMissingValue);
     }
 
     if (built) {
-        built = summary_.TryAppend(", max ");
-    }
-
-    if (built && found) {
-        built = FormatChartValue(maxY, 0, false, summary_);
+        built = found ? FormatChartValue(maxY, 0, false, maxText_)
+                      : maxText_.TryAppend(SparklineMissingValue);
     }
 
     if (!built) {
         Log::Warning(LogSparkline, "A sparkline summary could not be built: {Error}",
                      ErrorCodeName(built.Error()));
+        lastText_.Clear();
+        minText_.Clear();
+        maxText_.Clear();
     }
 }
 
@@ -187,7 +189,14 @@ AccessibleRole Sparkline::GetAccessibleRole() const noexcept {
 }
 
 Text Sparkline::DefaultAccessibleText() const noexcept {
-    return Text::FromValue(summary_.View());
+    // 질의 때 서식 Text로 만든다 — 읽는 창의 언어로 풀린다. 자료가 없으면 빈 글자다.
+    if (lastText_.IsEmpty()) {
+        return Text::FromValue(StringView{});
+    }
+
+    return SparklineSummaryText.Format({{"Last", Text::FromValue(lastText_.View())},
+                                        {"Min", Text::FromValue(minText_.View())},
+                                        {"Max", Text::FromValue(maxText_.View())}});
 }
 
 } // namespace rocks::ui

@@ -41,8 +41,9 @@ inline constexpr TextLiteral XYChartNoDataText = Loc("ToolElements.XYChart.NoDat
 //
 // 사용 예:
 //   auto chart = SharedPtr<XYChart>::TryMake(allocator, allocator, shaper);
-//   (void)chart.Value()->Initialize({.xKind = ChartAxisKind::Time, .title = "Frame time"});
-//   auto index = chart.Value()->AddSeries("Game", ChartSeriesKind::Line);
+//   (void)chart.Value()->Initialize(
+//       {.xKind = ChartAxisKind::Time, .title = Loc("Profiler.FrameTime", "Frame time")});
+//   auto index = chart.Value()->AddSeries(Loc("Profiler.Game", "Game"), ChartSeriesKind::Line);
 //   (void)chart.Value()->SetSeriesPoints(index.Value(), samples.View(), ++revision);
 class ROCKS_TOOLELEMENTS_API XYChart final : public Element {
     ROCKS_UI_ELEMENT(XYChart, Element)
@@ -50,7 +51,8 @@ class ROCKS_TOOLELEMENTS_API XYChart final : public Element {
 public:
     struct Args {
         ChartAxisKind xKind = ChartAxisKind::Value;
-        StringView title{};
+        // 제목이다(비었으면 제목 없음). 붙은 창의 언어를 따른다.
+        Text title{};
         float fontSize = 0;
         // 고정 y 범위다(없으면 보이는 범위의 최소·최대 + 5% — 자동).
         Optional<double> yMin{};
@@ -63,8 +65,13 @@ public:
     // 한 번만 부른다(AlreadyExists). 셰이퍼가 없거나 글꼴 크기가 양의 유한수가 아니면(0은 기본
     // 크기), 고정 y 범위가 반쪽이거나 거꾸로면 InvalidArgument다.
     Result<void> Initialize(Args&& args) noexcept;
-    // 시리즈를 더하고 그 번호다(색을 비우면 테마 Accent 순서). 범례 항목을 만든다.
-    Result<usize> AddSeries(StringView name, ChartSeriesKind kind,
+    // 시리즈를 더하고 그 번호다(색을 비우면 테마 Accent 순서). 범례 항목을 만든다. name은
+    // 범례·판독 줄·접근성 요약에 보이고 붙은 창의 언어를 따른다(차트가 사본을 쥔다). 오류:
+    // Initialize 전 NotReady, 빈 name(Text::IsEmpty) InvalidArgument, 할당 실패 OutOfMemory.
+    //
+    // 사용 예:
+    //   auto index = chart->AddSeries(Loc("Profiler.Render", "Render"), ChartSeriesKind::Area);
+    Result<usize> AddSeries(const Text& name, ChartSeriesKind kind,
                             Optional<LinearColor> color = {}) noexcept;
     usize SeriesCount() const noexcept;
     // 모양(두께·막대 폭·기준선 등)을 바꿀 시리즈다(바꾼 뒤 Refresh).
@@ -108,8 +115,16 @@ private:
     struct SeriesState;
 
     void ApplyStyles(const UiHostServices& host) noexcept override;
-    Result<SharedPtr<TextLabel>> MakeLabel(StringView text) noexcept;
-    Result<void> ShapeLabel(TextLabel& label, StringView text) noexcept;
+    // 제목·시리즈 이름을 붙은 창의 문맥으로 다시 풀고 바뀌었으면 판독·요약을 새로 만든다.
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
+    // 실행 중 값(축 눈금·판독) 레이블이다. 묶지 않고 셰이핑한다: 언어와 무관한 값이고, 눈금
+    // 레이블은 배치 중에 만들어져 그 프레임의 측정 훅을 받기 전에 그려지며, 판독은 트리 밖이다.
+    Result<SharedPtr<TextLabel>> MakeValueLabel(StringView text) noexcept;
+    Result<void> ShapeValueLabel(TextLabel& label, StringView text) noexcept;
+    // text를 붙은 창의 문맥으로 풀어 shown에 둔다(바뀌었으면 changed). 무효 text는 빈 글자다.
+    // 해석 실패는 원문 패턴(Error 로그는 ResolveDisplayText)이고, 할당 실패는 오류다.
+    Result<void> ResolveName(const Text& text, String& shown, bool& changed) noexcept;
+    Result<void> ResolveNames(bool& changed) noexcept;
     // 축 크기를 그림 영역에 맞추고 자동 y 범위·눈금·글자·줄이기를 다시 한다.
     Result<void> Rebuild() noexcept;
     Result<void> RebuildTickLabels() noexcept;
@@ -145,6 +160,9 @@ private:
     Array<SharedPtr<TextLabel>> xLabels_;
     Array<SharedPtr<TextLabel>> yLabels_;
     SharedPtr<TextLabel> title_;
+    // 제목 문구와 판독·요약에 쓸 푼 글자다.
+    Text titleText_;
+    String titleShown_;
     SharedPtr<TextLabel> empty_;
     SharedPtr<Element> overlay_;
     String summary_;

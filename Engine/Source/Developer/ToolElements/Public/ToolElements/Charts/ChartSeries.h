@@ -20,6 +20,8 @@ class ROCKS_TOOLELEMENTS_API ChartSeries {
 public:
     explicit ChartSeries(Allocator& allocator) noexcept;
 
+    // 로그 이름이다(원문 — 점 거부 경고에 쓴다). 보이는 이름은 차트가 Text로 쥐고 창 언어로
+    // 푼다(XYChart::AddSeries — Docs/Design/Localization 9.2d절 LZ2d4).
     Result<void> SetName(StringView name) noexcept;
     StringView Name() const noexcept;
     // 점을 빌린다. x가 유한하지 않거나 줄어들면(앞 점보다 작음), y가 무한이면 InvalidArgument이고
