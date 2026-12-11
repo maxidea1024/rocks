@@ -684,6 +684,21 @@ public:
     // 단계다(SL 5.4절 순서 5). 기다리는 대기가 없으면 할 일이 없다(host가 WatchLoad로 알린다).
     void CompleteLoad(uint64 request, uint64 value, uint64 error) noexcept;
 
+    // ---- 값 방문(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.5절 a1-D5) ----
+
+    // session이 쥔 Ref 값 하나를 받는 함수다. VM을 부르지 않아야 한다.
+    using RefVisitor = void (*)(void* context, uint64 value) noexcept;
+
+    // session이 쥔 모든 Ref 값을 방문한다: instance 필드, 정지 실행 frame의 레지스터, 로드 대기의
+    // 결과, 발행 큐·native 수신함의 인자, 보관한 반환 값(bank를 모르는 slot은 Ref로 본다 —
+    // 보수적), 그리고 그 버퍼 안의 Ref(컨테이너 key·값, struct Ref 구역, Result 값 — 자식 버퍼는
+    // 재귀). 같은 값이 여러 번 올 수 있고 0과 대기 handle(IsVmWaitHandle)은 건너뛴다. host가 표시
+    // 회수(에셋 값의 상주 유지 — EI4-D4)에 쓴다.
+    //   (void)session.VisitRefValues(&MarkAsset, &assets);
+    // 실패: visit이 null이면 InvalidArgument, 실행 중(native 호출 안)이면 WrongContext(실행 조각의
+    // 레지스터는 방문하지 않는다).
+    Result<void> VisitRefValues(RefVisitor visit, void* context) const noexcept;
+
     // ---- hot reload(Docs/Design/SparksReload.ko.md — LC7) ----
 
     static constexpr uint32 MaxRevisions = 8; // 모듈별 살아 있는 revision(SL 12.4절)
@@ -870,8 +885,8 @@ private:
         Load   // 로드 요청(publisher = 요청 handle — SparksRuntime 2.6절)
     };
 
-    // 대기 하나다(handle = VmWaitTag | 세대 << 32 | 번호 — 돌려받은 번호의 옛 handle은 무효).
-    // All·Race의 자식은 firstChild·nextSibling 목록이다(인자 순).
+    // 대기 하나다(handle = VmWaitTag | 세대(30비트) << 32 | 번호 — 돌려받은 번호의 옛 handle은
+    // 무효). All·Race의 자식은 firstChild·nextSibling 목록이다(인자 순).
     struct Wait {
         WaitKind kind = WaitKind::NextTick;
         uint8 clock = 0; // 0 Game, 1 UI

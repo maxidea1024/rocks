@@ -358,7 +358,7 @@ struct Scene {
     bool Install(TestActions& actions, bool withIds = true) noexcept {
         const ScriptLiteralProvider provider{"InputAction", &actions, &TestActions::Bind,
                                              &TestActions::Make};
-        ScriptHostValueIds ids;
+        ScriptHostValueOps ids;
         if (withIds) {
             ids.toId = &TestActions::ToId;
             ids.fromId = &TestActions::FromId;
@@ -480,7 +480,7 @@ TEST(ScriptHostValue_KindRegistrationAndHostQueries) {
               .Error() == ErrorCode::InvalidArgument);
     CHECK(scene.runtime.RegisterHostValueKind(ScriptHostValueKind::InputAction, nullptr, &actions)
               .Error() == ErrorCode::InvalidArgument);
-    ScriptHostValueIds half;
+    ScriptHostValueOps half;
     half.toId = &TestActions::ToId;
     CHECK(scene.runtime
               .RegisterHostValueKind(ScriptHostValueKind::InputAction, &TestActions::Alive,

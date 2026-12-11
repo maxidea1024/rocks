@@ -1,6 +1,6 @@
 # Sparks 엔진 연동 요구 목록
 
-기준일: 2026-12-11 · 개정 12 · 상태 확인 기준 커밋: `06ac327ba`(feature/engine-runtime)
+기준일: 2026-12-12 · 개정 13 · 상태 확인 기준 커밋: `06ac327ba`(feature/engine-runtime)
 
 이 문서는 [Sparks 언어](SparksLanguage/README.ko.md)(이하 SL)를 엔진에 붙일 때 엔진·도구 쪽에 있어야 하는 것을 모아 둔 목록이다. Sparks는 엔진 요소와 무관한 **언어 코어**를 먼저 구현하고(SL 18.2절 LC0–LC9), 엔진 쪽이 준비되는 대로 **연동 단계**를 하나씩 더한다(3절 EI1–EI9). 언어 코어 LC0–LC7과 LC9는 이 목록의 어느 항목도 기다리지 않는다. LC8(CLI·언어 서버)만 표준 입출력 API(2.6절 SE-B7)를 기다린다. LC9(AOT)는 미루므로(SL SD77) LC8 다음은 이 목록의 항목이 갖춰진 연동 단계다.
 
@@ -64,7 +64,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 |---|---|---|---|---|---|
 | SE-A1 | 로드 요청·lease API(LoadTicket·AssetLease 대응)와 준비 mask | 있음 | `AssetRuntime/AssetManager.h`의 `LoadTicket`·`AssetLease`·`ReadyMask`(AssetManager 단계) | EI4 | AssetSystem, SL 7절 |
 | SE-A2 | 클래스 기본값 레코드와 그 참조 의존 수집 | 일부 | 기본값 레코드는 있다(`ObjectSerialization/ClassDefaults.h`·`Object/ClassDefaults.h` — 에셋 A5a). 레코드의 객체 참조는 null만이라(non-null은 `NonNullReference`) 참조 의존 수집은 없다 | EI4 | RuntimeClassMetadata, SL 7.2절 |
-| SE-A3 | Prefab PF1(클래스 원형·default subobject), instancing, `World.Spawn(prefab, at)` | 일부 | PF1(클래스 원형·선언 subobject·subobject 기본값 레코드)은 있다(Prefab PF1a–PF1e). 원형 에셋(PF2)·실행 중 생성 `SpawnPrefab`(PF3)은 없다 | EI4·EI6 | Prefab, SL 4.5·7.6절 |
+| SE-A3 | Prefab PF1(클래스 원형·default subobject), instancing, `World.Spawn(prefab, at)` | 있음 | PF1(클래스 원형·선언 subobject·subobject 기본값 레코드)·원형 에셋(PF2)·실행 중 생성(PF3 — `Prefab/PrefabSpawn.h` `SpawnPrefab(PrefabWorld&, const AssetLease&, params)`)이 있다. 스크립트 `World.Spawn`은 EI4b([ScriptRuntime](ScriptRuntime/25-EI4-Plan.ko.md) 29절) | EI4·EI6 | Prefab, SL 4.5·7.6절 |
 | SE-A4 | 쿡: `.sparkc`의 패키지 포함, 하드 의존 예산, 소프트 대상 chunk 배정 | 없음 | — | EI9 | SL 12.3절 |
 | SE-A5 | 에셋 사전(`Asset(...)` 리터럴 대조), `DataAsset`, 데이터 테이블(`Row<T>`·`@tableRow`) | 없음 | 해당 타입·사전이 코드에 없다 | EI4 | SL 3.5·15절 |
 
@@ -131,6 +131,7 @@ LC8 도구가 연동 때 더할 것(작업 공간 설정 파일, headless World 
 - 개정 7(2026-11-26): EI1a 구현 — SE-R3·R4를 일부로(타입·필드·enum 지정자와 schema 생성, 함수·이벤트는 EI1b·EI1c).
 - 개정 8(2026-11-26): CU2 FR1 구현으로 SE-R1을 있음으로, EI1b(함수 노출 지정자·schema `functions`)를 SE-R3에 적었다.
 - 개정 10(2026-12-04): EI2(ScriptRuntime EI2a–EI2d3) 끝을 반영 — SE-O3에 host 등록, SE-R3에 파괴 지연 건너뛰기 host API, SE-R8에 bytecode의 ID(형식 8·9), EI2 행에 남은 것(EI2f·EI2g·공유 등록 — EI3·EI6).
+- 개정 13(2026-12-12): SE-A3을 있음으로(Prefab PF2·PF3). EI4는 하위 단계로 나눠 선행이 있는 것(EI4a 로드·EI4b 생성·EI4c 하드 참조)부터 한다 — [ScriptRuntime](ScriptRuntime/25-EI4-Plan.ko.md) 29절. SE-A5·W7은 그대로 없음이다.
 - 개정 12(2026-12-11): SE-W6을 있음으로 — UI 시계는 World `GameClock`의 unscaled 시간으로 정했다(ScriptRuntime 22장 26.2절 e-D5).
 - 개정 11(2026-12-08): EI3c 확인 — SE-C1–C4를 있음으로(EV0·EV1b가 먼저 구현). SE-C2의 상한 문구를 구현 규칙(항목 수 ≥ 2L + 8에서 정리)으로 고쳤다 — 생존을 밖에서 판정하면 죽은 수는 훑지 않고 알 수 없으므로 상한은 항목 수에 건다.
 - 개정 9(2026-12-01): 상태 재확인(`9be53d77e`) — EI1b·EI1c·CU5(CN1a–CN4) 끝을 반영해 SE-R3·R4의 함수·이벤트·`changed`를 있음으로, SE-R7·W8을 일부로(native `Changed` 있음, 계산 속성은 EI1d·확장 이벤트 칸은 EI3), SE-A3을 일부로(Prefab PF1 있음, PF2·PF3 없음). 머리말 개정 번호를 기록과 맞췄다.

@@ -1,0 +1,33 @@
+struct Pair {
+    var First: Box? = null;
+    var Count: int = 0;
+}
+
+class Box : ScriptableComponent {
+}
+
+class Holder : ScriptableComponent {
+    var One: Box?;
+    var List: Array<Box> = [];
+    var Keyed: Map<string, Box> = [];
+    var Pairs: Array<Pair> = [];
+
+    fn Keep(a: Box, b: Box, c: Box, d: Box) {
+        One = a;
+        List = [b];
+        Keyed = ["k": c];
+        Pairs = [Pair(First: d, Count: 1)];
+    }
+
+    fn Drop() {
+        One = null;
+        List = [];
+        Keyed.Clear();
+        Pairs = [];
+    }
+
+    async fn Hold(e: Box) {
+        await NextTick();
+        One = e;
+    }
+}

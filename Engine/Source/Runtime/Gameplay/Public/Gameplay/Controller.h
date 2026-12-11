@@ -59,7 +59,9 @@ public:
         return controlRotation_;
     }
 
-    void SetControlRotation(const Rotator<double>& rotation) noexcept {
+    // control rotation을 바꾼다(UE SetControlRotation — AiController는 같은 값 건너뛰기·비유한
+    // 거부·절대 회전 뿌리 갱신으로 재정의한다).
+    virtual void SetControlRotation(const Rotator<double>& rotation) noexcept {
         controlRotation_ = rotation;
     }
 
@@ -121,9 +123,14 @@ public:
         return IsPlayerController() && IsLocalController();
     }
 
-    // 경로를 따라가는 중인지다(UE IsFollowingAPath — 내비게이션 CR30 전에는 거짓, ERD86).
+    // 경로를 따라가는 중인지다(UE IsFollowingAPath — 기본 거짓, AiController는 경로 추종 상태).
     virtual bool IsFollowingAPath() const noexcept {
         return false;
+    }
+
+    // 진행 중 이동을 멈춘다(UE AController::StopMovement — 기본은 아무것도 하지 않는다,
+    // AiController는 경로 추종을 끝낸다).
+    virtual void StopMovement() noexcept {
     }
 
     // pawn을 조종한다(UE Possess): OnPossess → Pawn이 바뀌었으면 OnPossessedPawnChanged. 오류:
@@ -149,9 +156,22 @@ protected:
     // Controller::OnUnPossess를 불러야 한다.
     virtual void OnUnPossess() noexcept;
 
+    // 조종 Pawn이 바뀌었다(UE OnNewPawn 알림 — Controller.cpp:349·403): Possess·UnPossess가 Pawn이
+    // 바뀌었을 때 OnPossessedPawnChanged 앞에 부른다. pawn은 새 Pawn(없으면 null)이다.
+    virtual void OnNewPawn(ObjectHandle pawn) noexcept {
+        (void)pawn;
+    }
+
     // 사용자 hook: 조종하는 Pawn이 바뀌었다.
     virtual void OnPossessedPawnChanged(ObjectHandle, ObjectHandle) noexcept {
     }
+
+    // Pawn의 이동 컴포넌트 OnTick을 이 Controller OnTick 뒤로 하고, 이동 컴포넌트가 Tick하지 않거나
+    // 소유 Pawn보다 먼저 Tick하지 않으면 Pawn OnTick도 뒤로 한다(UE AddPawnTickDependency —
+    // Controller.cpp:495–517, Docs/Design/EngineRuntime 39.2절 ERD127). SetPawn이 부른다.
+    virtual void AddPawnTickDependency(ObjectHandle pawn) noexcept;
+    // 두 간선을 뗀다(UE RemovePawnTickDependency).
+    virtual void RemovePawnTickDependency(ObjectHandle pawn) noexcept;
 
     // PlayerState 생성(wantsPlayerState) → GameplayWorldSubsystem 등록.
     // PlayerController·AiController가 이어 쓰고 닫는다.
@@ -170,13 +190,6 @@ private:
     // Pawn을 바꾸고 Tick 간선을 옮긴다(UE SetPawn).
     void SetPawn(ObjectHandle pawn) noexcept;
 
-    // Pawn의 이동 컴포넌트 OnTick을 이 Controller OnTick 뒤로 하고, 이동 컴포넌트가 Tick하지 않거나
-    // 소유 Pawn보다 먼저 Tick하지 않으면 Pawn OnTick도 뒤로 한다(UE AddPawnTickDependency —
-    // Controller.cpp:495–517, Docs/Design/EngineRuntime 39.2절 ERD127).
-    void AddPawnTickDependency(ObjectHandle pawn) noexcept;
-    // 두 간선을 뗀다(UE RemovePawnTickDependency).
-    void RemovePawnTickDependency(ObjectHandle pawn) noexcept;
-
     ROCKS_NATIVE() ObjectHandle pawn_;
     ROCKS_NATIVE() ObjectHandle playerState_;
     ROCKS_NATIVE() Rotator<double> controlRotation_;
@@ -187,21 +200,6 @@ private:
     // 시점 입력 무시 수다(UE IgnoreLookInput — uint8, 영속하지 않음).
     static constexpr uint8 MaxIgnoreLookInput = 255;
     ROCKS_NATIVE() uint8 ignoreLookInput_ = 0;
-};
-
-// AI용 Controller다(UE AAIController 최소 범위, 20.7절). 기본은 PlayerState를 만들지 않는다(파생
-// 생성자에서 wantsPlayerState를 켤 수 있다). brain·경로·감지는 CR39·CM16이 더한다.
-ROCKS_CLASS(WorldOnly)
-class ROCKS_GAMEPLAY_API AiController : public Controller {
-    ROCKS_GENERATED_BODY()
-
-public:
-    explicit AiController(Allocator& allocator) noexcept;
-    ~AiController() noexcept override;
-
-protected:
-    Result<void> OnFrameworkPostAwake() noexcept final;
-    void OnFrameworkEndPlay(EndPlayReason reason) noexcept final;
 };
 
 } // namespace rocks

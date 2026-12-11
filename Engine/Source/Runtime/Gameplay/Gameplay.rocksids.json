@@ -3,6 +3,55 @@
   "entries": [
     {
       "kind": "field",
+      "name": "rocks::AiController::allowStrafe_",
+      "id": "e627c5db57e0433285ab7057db5f4a6e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiController::moveCompleted",
+      "id": "04a78d290e8d41058eb90da85071ae17",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiController::setControlRotationFromPawnOrientation_",
+      "id": "9920dcffffcc41c884239dae3b98ab91",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiController::skipRootComponentUpdate_",
+      "id": "c50252ec6500416ebcf642df18aac307",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiController::startAiLogicOnPossess_",
+      "id": "7e0b8a04c0dc496d9b43ae72295a100e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiController::stopAiLogicOnUnpossess_",
+      "id": "adb8df56ddc648899dbf66b605a90672",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::AiRequestId::value",
+      "id": "42f9c331cb7643fcafdffd32ee8caca3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::CameraDirector::audioFadeChanged",
       "id": "0395a8b0987044028aefb65354bd03d3",
       "aliases": [],
@@ -948,6 +997,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::PathFollowingComponent::requestFinished",
+      "id": "7472f3b0973a440d9b562073b219dfe3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingResult::code",
+      "id": "aff0f24bbeed4d02980c89f0daf66dea",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::PathFollowingResult::flags",
+      "id": "9f24c1f169fd41fa9605d731260fd8e3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::Pawn::baseEyeHeight_",
       "id": "40bf87bbbc6c496eabc5850523ea6cf8",
       "aliases": [],
@@ -997,6 +1067,13 @@
     },
     {
       "kind": "subobject",
+      "name": "rocks::AiController::pathFollowing",
+      "id": "b09f7aa1b7e740f1847030d7fc712f9c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "subobject",
       "name": "rocks::Character::capsuleComponent",
       "id": "7c6a2dd5ded04739ad6f4cee2c8f6ca6",
       "aliases": [],
@@ -1020,6 +1097,20 @@
       "kind": "type",
       "name": "rocks::AiController",
       "id": "48eb910cb4634ae38dc763bcb036262d",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::AiRequestId",
+      "id": "66b1b6102ee446b1a2e8a1557f73ceb6",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::BrainComponent",
+      "id": "be0d1a19529a4943837c1bf51ce6caaf",
       "aliases": [],
       "retired": false
     },
@@ -1153,6 +1244,55 @@
       "kind": "type",
       "name": "rocks::MovementMode",
       "id": "a4fffbda242b4d2c80a4c800776f5ed0",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PathFollowingComponent",
+      "id": "6bab0df1430444168237e68552018fb3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PathFollowingReachMode",
+      "id": "6edc59b80ac3480e8c07521646eb8a0f",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PathFollowingRequestResultCode",
+      "id": "1a9c4617a651415fab5eea6ad12bb15e",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PathFollowingResult",
+      "id": "802f7a4fc71449aab02fea4e6d1f00a7",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PathFollowingResultCode",
+      "id": "91d93f08984e4b27a1738dab2eebca71",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PathFollowingStatus",
+      "id": "6eff138667e44ad68a29d4bd020250f3",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::PathFollowingVelocityMode",
+      "id": "28d46c89865c4793a6d59d51a2e48b84",
       "aliases": [],
       "retired": false
     },

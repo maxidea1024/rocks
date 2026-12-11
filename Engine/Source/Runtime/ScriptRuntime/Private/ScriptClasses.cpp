@@ -177,6 +177,10 @@ constexpr const char* UnregisteredSparksStruct =
 constexpr const char* SoftInterfaceTarget =
     "a Soft reference cannot target an interface (soft references name asset objects)";
 
+// 에셋 타입 필드·원소·멤버의 거부 사유다(25장 29.5절 a1-D8 — EI4a2가 엔진 칸과 함께 연다).
+constexpr const char* AssetValueStorage =
+    "a Sparks field cannot store a loaded asset value yet (EI4a2); store a Soft<T> reference";
+
 // target이 등록된 엔진 interface인지다(EI2f10 — interface 대상 weak 참조는 받고 Soft는 거부한다).
 bool IsInterfaceTarget(TypeRegistry& types, TypeId target) noexcept {
     return target != TypeId{} &&
@@ -4128,6 +4132,9 @@ struct ScriptClassOps {
             } else if (target != self && !host.IsScriptClass(target) && !types.Acquire(target)) {
                 return Refuse(ErrorCode::NotFound,
                               "a container element's target type is not registered");
+            } else if (!inner.StartsWith("Soft<") &&
+                       host.HostValueKindOfType(target) != ScriptHostValueKind::None) {
+                return Refuse(ErrorCode::Unsupported, AssetValueStorage);
             } else {
                 // 객체 원소는 weak(XF-D5), `Soft<A>` 원소는 그 에셋 대상의 소프트 참조다.
                 out = inner.StartsWith("Soft<") ? ValueType{ValueKind::SoftObjectReference, target}
@@ -5745,6 +5752,11 @@ struct ScriptClassOps {
                     !IsInterfaceTarget(types, target) && !types.Acquire(target)) {
                     return refuse(ErrorCode::NotFound,
                                   "an object field's target type is not registered");
+                }
+
+                // 에셋 값(host 값 종류가 맡는 타입)은 약한 객체 참조가 아니다(25장 29.5절 a1-D8).
+                if (runtime.host_.HostValueKindOfType(target) != ScriptHostValueKind::None) {
+                    return refuse(ErrorCode::Unsupported, AssetValueStorage);
                 }
 
                 value = ValueType{ValueKind::WeakObjectReference, target};
