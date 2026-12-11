@@ -81,6 +81,13 @@ public:
         (void)data;
     }
 
+    // 레벨 편입이 끝났다(5.5절 NV5d — 배치 펼침·참조 복원 뒤, Actor BeginPlay 전). 레벨 로더의
+    // LevelAdopt가 부른다(World::AdoptLevel을 직접 쓰는 쪽은 펼칠 것을 마친 뒤 부른다 — 부르지
+    // 않으면 받는 쪽이 다음 갱신에 편입을 끝낸 것으로 본다). 기본 구현은 아무것도 하지 않는다.
+    virtual void OnLevelAdopted(ObjectHandle level) noexcept {
+        (void)level;
+    }
+
     // 레벨이 떨어진다(5.4절). World::DestroyLevel의 첫 요청에서 Actor 파괴를 큐에 넣기 전에 한 번
     // 부른다(GC 단계의 우회 파괴 복구에서도 불린다 — 안에서 World를 바꾸지 않는다). World 종료
     // 때는 부르지 않는다. 기본 구현은 아무것도 하지 않는다.

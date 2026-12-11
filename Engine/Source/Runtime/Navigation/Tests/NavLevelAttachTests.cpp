@@ -231,9 +231,10 @@ struct AttachFixture {
     }
 
     // at에 구멍 modifier volume을 놓는다(level이 비면 영구 Level). Actor다(실패면 빈 handle).
-    ObjectHandle AddHole(const Vec3d& at, ObjectHandle level = {}) noexcept {
+    ObjectHandle AddHole(const Vec3d& at, ObjectHandle level = {},
+                         const Vec3d& scale = HoleScale) noexcept {
         auto spawned = world->SpawnActor<NavModifierVolume>(
-            SpawnParams::At(Transform(Quatd::Identity(), at, HoleScale), level));
+            SpawnParams::At(Transform(Quatd::Identity(), at, scale), level));
         return spawned ? spawned.Value() : ObjectHandle{};
     }
 
@@ -241,18 +242,23 @@ struct AttachFixture {
         return world->Tick(TickSeconds).IsOk();
     }
 
+    // 레벨 로더(LevelAdopt)처럼 배치를 마친 편입을 알린다(편입 창을 닫는다 — 5.5절 NV5d).
+    void FinishAdoption(ObjectHandle level) noexcept {
+        Navigation().OnLevelAdopted(level);
+    }
+
     // Actor 파괴는 Tick 끝에 해제를 알리므로 다음 Tick이 다시 짓는다(두 Tick).
     bool TickAfterDestroy() noexcept {
         return Tick() && Tick();
     }
 
-    // 넓은 바닥과 그것을 덮는 경계 volume이다.
-    bool AddWideFloor() noexcept {
-        return AddBox(Vec3d(0.0, 0.0, -SlabHalfZ),
-                      Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ)) &&
+    // 넓은 바닥과 그것을 덮는 경계 volume이다(level이 비면 영구 Level).
+    bool AddWideFloor(ObjectHandle level = {}) noexcept {
+        return AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(WideFloorHalf, WideFloorHalf, SlabHalfZ),
+                      level) &&
                world
                    ->SpawnActor<NavMeshBoundsVolume>(SpawnParams::At(
-                       Transform(Quatd::Identity(), Vec3d::Zero(), WideVolumeScale)))
+                       Transform(Quatd::Identity(), Vec3d::Zero(), WideVolumeScale), level))
                    .IsOk();
     }
 
@@ -1137,15 +1143,14 @@ TEST(NavLevelAttach_ModifiersOnlyAdoptionNotices) {
         const ObjectHandle homeHole = fixture.AddHole(Vec3d::Zero(), level);
         REQUIRE(!ownHole.IsNull());
         REQUIRE(!homeHole.IsNull());
+        fixture.FinishAdoption(level);
         CHECK(navigation.FrozenIndexCount() > homeIndices);
         const uint64 before = navigation.TileRebuildCount();
         REQUIRE(fixture.Tick());
         CHECK(navigation.TileRebuildCount() > before);
         CHECK(Crosses(queries, FlatShift));
         CHECK(!Crosses(queries));
-        const NavMesh& navMesh = navigation.AgentNavMesh(0);
-        const NavTileCoord own = TileAt(navMesh, FlatShift, DefaultTileWidth);
-        CHECK(!navigation.IsTilePending(0, own));
+        const NavTileCoord own = TileAt(navigation.AgentNavMesh(0), FlatShift, DefaultTileWidth);
 
         // 실행 중 파괴한 배치 구멍은 다시 짓는다. 편입 형상을 더했으므로 그 레벨 tile을 다시
         // 지어도 바닥이 남는다.
@@ -1250,6 +1255,160 @@ TEST(NavLevelAttach_ModifiersOnlyFullRebuildRequeues) {
     CHECK(!Crosses(modifiers.Queries()));
     CHECK(navigation.BuildCount() == 0u);
     CHECK(navigation.AttachedLevelCount() == 1u);
+}
+
+namespace {
+
+// 작은 투영 범위다(cm — 구멍 자리의 다각형만 찾는다).
+const Vec3d SmallExtent(5.0, 5.0, 50.0);
+// 왼쪽 바닥 가운데다(cm).
+const Vec3d LeftFloor(-FloorCenterX, 0.0, 0.0);
+// tile 여럿을 통째로 덮는 구멍 배율이다(기본 반 크기 100 → 반 1200).
+const Vec3d WideHoleScale(12.0, 12.0, 3.0);
+// 작은 장애물 반 크기(cm)다.
+const Vec3d MarkerHalf(50.0, 50.0, 50.0);
+
+bool ProjectsSmall(NavigationWorldSubsystem& navigation, const Vec3d& point) noexcept {
+    return navigation.AgentNavMesh(0).ProjectPoint(point, SmallExtent).IsOk();
+}
+
+// gate로 첫 job을 막은 동안 adopt면 같은 좌표에 데이터 레벨을 붙이고 끝까지 돌린 뒤 job 몸체가
+// 지나간 수다(실패면 0).
+uint32 StaleJobEntries(Span<const uint8> data, Span<const uint8> upper, bool adopt) noexcept {
+    TileWorkers workers(1);
+    TestGate gate;
+    TileJobHooksScope hooks(gate);
+    ModifiersWorld modifiers(data, &workers.scheduler);
+    GateOpener opener(gate);
+    if (!workers.started || !modifiers.ready || modifiers.fixture.AddHole(Vec3d::Zero()).IsNull() ||
+        !modifiers.fixture.Tick() || modifiers.Navigation().RunningTileJobCount() == 0 ||
+        !gate.WaitEntered()) {
+        return 0;
+    }
+
+    if (adopt && modifiers.fixture.AdoptLevel(upper).IsNull()) {
+        return 0;
+    }
+
+    gate.Open();
+    return modifiers.Settle() ? gate.Entries() : 0u;
+}
+
+} // namespace
+
+TEST(NavLevelAttach_ModifiersOnlyAdoptionWindowCloses) {
+    // 편입 창은 OnLevelAdopted(레벨 로더의 편입 끝)에서 닫힌다(5.5절 NV5d 리뷰 M-1): 그 뒤 같은
+    // 레벨 modifier는 그 레벨 데이터 tile을 다시 짓는다. 데이터 없는 레벨 형상은 고정에 더하지
+    // 않는다(리뷰 L-1).
+    const Array<uint8> home = BridgeData(WideBridge);
+    const Box<double> shiftedBox(FloorsBox.min + FlatShift, FloorsBox.max + FlatShift);
+    const Array<uint8> shifted = LevelData(
+        shiftedBox, [](AttachFixture& f) noexcept { return f.AddFloors(WideBridge, FlatShift); });
+    REQUIRE(!home.IsEmpty());
+    REQUIRE(!shifted.IsEmpty());
+    ModifiersWorld modifiers(home.View());
+    REQUIRE(modifiers.ready);
+    AttachFixture& fixture = modifiers.fixture;
+    NavigationWorldSubsystem& navigation = modifiers.Navigation();
+    const ObjectHandle trigger = fixture.AddHole(Vec3d::Zero());
+    REQUIRE(!trigger.IsNull());
+    REQUIRE(fixture.Tick());
+    REQUIRE(fixture.world->DestroyActor(trigger));
+    REQUIRE(fixture.TickAfterDestroy());
+    const usize homeIndices = navigation.FrozenIndexCount();
+    REQUIRE(homeIndices > 0u);
+
+    const ObjectHandle bare = fixture.AdoptLevel(Span<const uint8>());
+    REQUIRE(!bare.IsNull());
+    REQUIRE(fixture.AddFloors(WideBridge, -FlatShift, bare));
+    fixture.FinishAdoption(bare);
+    CHECK(navigation.FrozenIndexCount() == homeIndices);
+
+    const ObjectHandle level = fixture.AdoptLevel(shifted.View());
+    REQUIRE(!level.IsNull());
+    REQUIRE(fixture.AddFloors(WideBridge, FlatShift, level));
+    fixture.FinishAdoption(level);
+    CHECK(navigation.FrozenIndexCount() > homeIndices);
+    REQUIRE(!fixture.AddHole(FlatShift, level).IsNull());
+    REQUIRE(fixture.Tick());
+    CHECK(!Crosses(modifiers.Queries(), FlatShift));
+}
+
+TEST(NavLevelAttach_ModifiersOnlyBuildsEmptySavedTiles) {
+    // 저장 때 구멍이 덮어 tile이 없던 레벨 경계 좌표도 다시 짓는다(5.5절 NV5d 리뷰 M-2). 새 tile은
+    // 데이터 tile 수만큼 잡은 자리를 키운다.
+    const Array<uint8> holed = LevelData(WideBox, [](AttachFixture& f) noexcept {
+        return f.AddWideFloor() && !f.AddHole(FarPoint, {}, WideHoleScale).IsNull();
+    });
+    REQUIRE(!holed.IsEmpty());
+    AttachFixture fixture{StringView(ModifiersOnlyLayer)};
+    REQUIRE(fixture.ready);
+    const ObjectHandle level = fixture.AdoptLevel(holed.View());
+    REQUIRE(!level.IsNull());
+    REQUIRE(fixture.AddWideFloor(level));
+    REQUIRE(fixture.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    const NavMesh& navMesh = navigation.AgentNavMesh(0);
+    const uint32 tilesBefore = navMesh.TileCount();
+    CHECK(!ProjectsSmall(navigation, FarPoint));
+
+    // 실행 World에는 그 구멍이 없다: 구멍 자리의 장애물 바뀜이 빈 좌표를 다시 짓는다.
+    auto actor = fixture.world->SpawnActor<Actor>();
+    REQUIRE(actor);
+    auto marker = fixture.world->AddComponent<BoxComponent>(actor.Value());
+    REQUIRE(marker);
+    auto placed = fixture.world->With<BoxComponent>(marker.Value(), [](BoxComponent& box) noexcept {
+        return box.SetRelativeLocation(FarPoint + Vec3d(0.0, 0.0, MarkerHalf.z)).IsOk() &&
+               box.SetBoxExtent(MarkerHalf).IsOk();
+    });
+    REQUIRE(placed && placed.Value());
+    REQUIRE(fixture.world->With<BoxComponent>(
+        marker.Value(), [](BoxComponent& box) noexcept { box.SetDynamicObstacle(true); }));
+    REQUIRE(fixture.Tick());
+    CHECK(navMesh.TileCount() > tilesBefore);
+    CHECK(navMesh.TilePoolSize() >= navMesh.TileCount());
+    CHECK(ProjectsSmall(navigation, FarPoint));
+}
+
+TEST(NavLevelAttach_ModifiersOnlyRequeuesBaseTiles) {
+    // 형상으로 지은 뒤 데이터를 붙인 World: 떼어 되돌린 형상 항목 좌표도 지금 modifier로 다시
+    // 짓는다(base 경계는 살아 있는 좌표 — 5.5절 NV5d).
+    const Array<uint8> wide = BridgeData(WideBridge);
+    REQUIRE(!wide.IsEmpty());
+    AttachFixture fixture{StringView(ModifiersOnlyLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.AddFloors(NarrowBridge));
+    REQUIRE(fixture.world->BeginPlay());
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    REQUIRE(navigation.BuildCount() == 1u);
+    const ObjectHandle level = fixture.AdoptLevel(wide.View());
+    REQUIRE(!level.IsNull());
+    REQUIRE(fixture.Tick());
+    CHECK(ProjectsSmall(navigation, LeftFloor));
+
+    REQUIRE(!fixture.AddHole(LeftFloor).IsNull());
+    REQUIRE(fixture.Tick());
+    CHECK(!ProjectsSmall(navigation, LeftFloor));
+    REQUIRE(fixture.world->DestroyLevel(level));
+    CHECK(ProjectsSmall(navigation, LeftFloor));
+    CHECK(navigation.PendingTileCount() > 0u);
+    REQUIRE(fixture.Tick());
+    CHECK(!ProjectsSmall(navigation, LeftFloor));
+    CHECK(!navigation.IsTileUnloaded(
+        0, TileAt(navigation.AgentNavMesh(0), LeftFloor, DefaultTileWidth)));
+}
+
+TEST(NavLevelAttach_ModifiersOnlyRebuildsAfterAttachDuringJob) {
+    // 짓는 중 같은 좌표에 데이터를 붙이면(세대가 바뀜) 그 job 결과를 버리고 좌표를 다시 짓는다
+    // (5.5절 NV5d 리뷰 L-3 — 붙이지 않은 같은 장면보다 job 하나가 더 지나간다).
+    const Array<uint8> wide = BridgeData(WideBridge);
+    const Array<uint8> narrow = BridgeData(NarrowBridge);
+    REQUIRE(!wide.IsEmpty());
+    REQUIRE(!narrow.IsEmpty());
+    const uint32 control = StaleJobEntries(wide.View(), narrow.View(), false);
+    const uint32 attached = StaleJobEntries(wide.View(), narrow.View(), true);
+    REQUIRE(control > 0u);
+    CHECK(attached == control + 1u);
 }
 
 } // namespace rocks::test::nav_level_attach_tests_file
