@@ -154,7 +154,7 @@ public:
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
-| L2a | ToolElements `DrawerOverlay`·`DrawerBar`·`DrawerStyle`·`DrawerDesc` | EngineTests `ToolElements_Drawer*` |
+| L2a | 완료 — ToolElements `DrawerOverlay`·`DrawerBar`·`DrawerStyle`·`DrawerDesc` | EngineTests `ToolElements_Drawer*` 5개 |
 | L2b | `ShellAssetBrowsing` 보기 여럿·`NoteActive`·`SetRevealer`, `AssetBrowsingProvider::IsShown`, Asset Browser 연결 | EditorTests `ShellAssetBrowsing_*`·Asset Browser 시험 |
 | L2c | 셸 서랍(상태 표시줄 `DrawerBar`, `PanelRegistry::MakeContent`, Dock in Layout, 명령 둘, 아이콘 `OutputLog.svg`), 기본 배치 판 7, UiToolkit 15장 G7 고침 | self-test 캡처 직접 확인 |
 
