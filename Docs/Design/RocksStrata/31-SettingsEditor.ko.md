@@ -141,7 +141,8 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
    - 세션 인자는 config 문맥, 형식 등록부(대리 클래스와 설정 struct가 있어야 한다), 쓰기 규칙(프로젝트 폴더·파일 시스템)이다. Strata는 `SettingsTypes`(로더 등록기)를 넘기고, 시험은 자기 등록부를 넘긴다.
    - 대리 Registry의 Name pool은 `ConfigContext::Names()`다. 없으면 세션 시작이 InvalidArgument다(조용한 대체 금지).
    - 값 비교는 `ExportJson`(Edit 용도)이다. 대리 값과 config 값을 같은 등록부 lease로 내보내고, 맨 위 멤버마다 compact JSON 글자를 비교한다. 다른 멤버의 글자가 층 입력·`Json5SetMember`의 값 글자다.
-   - 쓰기는 기록부 통지 Finalized·UndoApplied·RedoApplied·Canceled(내용이 바뀐 것만)에서 한다. 문서에 열린 끌기가 있으면 하지 않는다(끌기 확정이 Finalized로 다시 온다).
+   - 쓰기는 기록부 통지 Finalized·UndoApplied·RedoApplied·Canceled(내용이 바뀐 것만)에서 한다. 끌기 갱신은 Transaction을 닫지 않으므로 끌기 중에는 쓰지 않는다. 끌기 확정의 Finalized는 끌기 수가 아직 1일 때 온다(`EditCommands`가 범위를 닫은 뒤 끌기를 지운다) — 그래서 쓰기는 끌기 수를 보지 않는다. 비교 기반이라 같은 값을 두 번 보아도 다시 쓰지 않는다.
+   - 쓰는 필드는 Editor Preferences면 UserConfig 멤버만, Project Settings면 모든 맨 위 멤버다. 다름·되돌리기 hook은 맨 위 멤버 단위다(안쪽 struct 행도 그 맨 위 멤버의 대상 층 값 유무를 쓴다).
    - Editor Preferences 대상 필드 판정은 `SettingsTypeInfo::schema`의 UserConfig 비트다. 재시작 표시는 RestartRequired 비트다.
    - 프로젝트 폴더는 `ConfigContext::ProjectDirectory()`(비면 프로젝트 없음)다. 사용자 층 폴더는 `UserConfigDirectory`다(Unsupported면 사용자 층 없음 — 읽기 전용).
    - 대리 값 사본은 `InstancedStruct::Data()`(값 주소 — ReflectionExtensions 11절 추가)에 `RuntimeStructOps::copy`로 넣는다. 복사할 수 없는 struct(copy가 null)의 절은 읽기 전용이고 Warning을 남긴다.
@@ -177,6 +178,7 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 - 설정 편집 기록은 설정 세션의 것이다(STD139). UE는 전역 transaction 버퍼에 넣어 레벨 편집과 한 undo 목록을 쓴다.
 - 플랫폼 층(`<Project>/Config/<Platform>/`)·기기 프로필 값 편집은 없다(UE Per-Platform 설정 커스터마이즈 — 후속).
 - 버전 관리 checkout은 없다(Rocks에 소스 관리 연결이 없다). 파일이 읽기 전용이면 Fail 알림이다.
+- 쓰기·다름·되돌리기는 맨 위 멤버 단위다. struct 멤버 안 필드 하나를 바꿔도 그 멤버 전체를 층에 쓴다(UE도 `UpdateSinglePropertyInConfigFile`이 최상위 속성 단위다). 손으로 쓴 안쪽 경로 값(`Inner.x`)은 그 멤버의 다름으로 보이지 않는다.
 - 엔진 설정 struct 중 편집 메타(`Edit`·`Category`)가 없는 것(`CollisionSettings` 등)은 행이 없다. 각 모듈이 메타를 붙이면 보인다(EditorMetadata 이전 작업).
 
 ### 31.7 단계
@@ -199,3 +201,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 3 | 2026-12-11 | ST5g2 구현 기록: InstancedStruct FlattenStruct(같은 형으로 찬 경우만 행, 지을 때 모양 기록 `InspectorFlatShape`로 바깥 형 바뀜 감지), `InspectorDefaultsProvider`(`Differs`·`Reset`, `InspectorViewArgs::defaults`), MetaCompiler RMC3408 범위 확장 |
 | 4 | 2026-12-11 | ST5g3 조사: 형식 등록부 사실(부분 기록 decode가 Registry 등록부를 쓴다), STD138(설정 전용 형식 등록부·config Name pool)·STD139(PanelContext settings·modules, 설정 세션), Core 빈 곳 보강 목록, 세부 9, ST5g3을 a·b·c로 나눔 |
 | 5 | 2026-12-11 | ST5g3a 구현 기록(SettingsTypeInfo::schema·ProjectDirectory·UserConfigDirectory export, TypeDisplayName 공용화, 모듈 뼈대·카탈로그), ST5g3b 세부 10(쓰기 시점·Flush·바깥 변경·실패 처리), InstancedStruct::Data |
+| 6 | 2026-12-11 | 세부 9 정정: 끌기 확정 Finalized는 끌기 수 1에서 오므로 쓰기는 끌기 수를 보지 않음(비교 기반), 쓰는 필드 범위, 다름·되돌리기 hook 단위(31.6) |
