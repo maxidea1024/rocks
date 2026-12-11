@@ -145,6 +145,6 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
-| ST8d2a | `ShellAssetEditing`(열기·저장·문서 닫기·dirty 목록·자동 저장 참여) | EditorTests |
+| ST8d2a | 완료 — `ShellAssetEditing`(열기·저장·문서 닫기·dirty 목록·자동 저장 참여, `ShellAutosave::SetAssetEditing`, RunWindows가 레벨 재료 뒤에 만든다) | EditorTests `ShellAssetEditing_OpenSaveClose` |
 | ST8d2b | `AssetKindRegistry::SetFallbackOpener`, `ShellExtensions::RegisterAssetDetails`, Inspector 공장, `ShellAssetWindows`(창·제목·명령) | EditorTests, self-test 캡처 |
 | ST8d2c | 나가기·프로젝트 바꾸기 Save Content 물음 | EditorTests, self-test 캡처 |

@@ -1,5 +1,7 @@
 #include "ShellAutosave.h"
 
+#include "ShellAssetEditing.h"
+
 #include <EditorFramework/EditorFrameworkLog.h>
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
@@ -64,6 +66,15 @@ ShellAutosave::~ShellAutosave() noexcept {
     }
 }
 
+Result<void> ShellAutosave::SetAssetEditing(ShellAssetEditing* assetEditing) noexcept {
+    if (service_.IsStarted() || shutdown_) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    assetEditing_ = assetEditing;
+    return Result<void>::Success();
+}
+
 Result<void> ShellAutosave::Start(DateTime now) noexcept {
     if (service_.IsStarted() || shutdown_) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
@@ -99,6 +110,15 @@ Result<void> ShellAutosave::Start(DateTime now) noexcept {
         }
 
         attachedLevels_ = true;
+    }
+
+    if (assetEditing_ != nullptr) {
+        if (auto set = assetEditing_->SetAutosave(&service_); !set) {
+            Detach();
+            return set;
+        }
+
+        attachedAssets_ = true;
     }
 
     lastNow_ = now;
@@ -424,6 +444,11 @@ void ShellAutosave::Detach() noexcept {
     if (attachedLevels_) {
         (void)levels_->SetAutosave(nullptr);
         attachedLevels_ = false;
+    }
+
+    if (attachedAssets_) {
+        (void)assetEditing_->SetAutosave(nullptr);
+        attachedAssets_ = false;
     }
 }
 
