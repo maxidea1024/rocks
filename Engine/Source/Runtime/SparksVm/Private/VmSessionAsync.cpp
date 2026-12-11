@@ -485,6 +485,8 @@ VmFaultKind VmSession::Suspend(uint64 wait, uint32 resultRegister, uint32 result
     entry.publisher = currentPublisher_;
     entry.handlerModule = currentHandlerModule_;
     entry.handler = currentHandler_;
+    entry.hookModule = currentHookModule_;
+    entry.hookFunction = currentHookFunction_;
     entry.order = waits_[index].order;
     entry.random = execution_.random_;
     // 재개 중인 하위 실행이 다시 정지하면 부모 묶음의 하위 대기를 이 자리로 잇는다.
@@ -602,6 +604,8 @@ VmFaultKind VmSession::SuspendChild(usize boundary, uint64 wait, uint32 resultRe
     entry.publisher = 0; // 하위 실행은 handler 실행이 아니다(재진입 판정 밖)
     entry.handlerModule = nullptr;
     entry.handler = NoBytecodeIndex;
+    entry.hookModule = nullptr;
+    entry.hookFunction = NoBytecodeIndex;
     entry.order = waits_[index].order;
     entry.random = execution_.random_;
     entry.childWait = handle;
@@ -821,6 +825,19 @@ uint32 VmSession::FindBusy(uint32 instance, const VmLinkedModule* module, uint32
     return NoBytecodeIndex;
 }
 
+uint32 VmSession::FindBusyHook(uint32 instance, const VmLinkedModule* module, uint32 function,
+                               uint64 publisher) const noexcept {
+    for (uint32 at = 0; at < suspended_.Size(); ++at) {
+        const Suspended& entry = suspended_[at];
+        if (entry.live && entry.instance == instance && entry.hookModule == module &&
+            entry.hookFunction == function && entry.publisher == publisher) {
+            return at;
+        }
+    }
+
+    return NoBytecodeIndex;
+}
+
 void VmSession::CompleteWait(uint32 index) noexcept {
     // done을 위로 전파한다: All은 자식이 모두, Race는 첫 자식이 끝나면 끝나고 Race는 나머지(와 그
     // 하위 묶음)를 취소한다(같은 처리 시점의 여럿은 인자 순 — 호출 순서가 그 순서다).
@@ -986,6 +1003,8 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     currentPublisher_ = entry.publisher;
     currentHandlerModule_ = entry.handlerModule;
     currentHandler_ = entry.handler;
+    currentHookModule_ = entry.hookModule;
+    currentHookFunction_ = entry.hookFunction;
     currentChildWait_ = childWait;
     const bool start = entry.start; // 재개한 Start 실행이 다시 정지하면 같은 실행이다
     entry.frames.Empty();
@@ -1015,6 +1034,8 @@ Result<void> VmSession::ResumeSuspended(uint32 chosen, uint64 wait, uint32 depth
     currentPublisher_ = outerPublisher;
     currentHandlerModule_ = nullptr;
     currentHandler_ = NoBytecodeIndex;
+    currentHookModule_ = nullptr;
+    currentHookFunction_ = NoBytecodeIndex;
     currentChildWait_ = 0;
     SettleWaits(continued);
     if (!continued) {

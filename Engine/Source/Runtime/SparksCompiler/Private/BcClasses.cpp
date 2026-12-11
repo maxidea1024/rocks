@@ -490,6 +490,13 @@ bool BytecodeEncoder::EncodeClasses(Span<const uint64> bodies) noexcept {
                         hookEntry.tickPhase = static_cast<BytecodeTickPhase>(tick.phase);
                         hookEntry.tickInterval = tick.interval;
                         hookEntry.tickPriority = tick.priority;
+                        // 재진입 정책(형식 18): 검사(S0816·S0817)가 물리 hook·await 함수만
+                        // 표지를 받는다.
+                        hookEntry.reentry = checker_.HasAttribute(module_, body, "skipWhileBusy")
+                                                ? BytecodeReentry::SkipWhileBusy
+                                            : checker_.HasAttribute(module_, body, "restart")
+                                                ? BytecodeReentry::Restart
+                                                : BytecodeReentry::None;
                         hook = true;
                         if (!out_.hooks.TryPushBack(hookEntry)) {
                             Fail(ErrorCode::OutOfMemory);
