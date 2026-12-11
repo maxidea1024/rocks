@@ -8,6 +8,8 @@
 
 namespace rocks::editor {
 
+class InspectorLayoutBuilder;
+
 // 컨테이너 원소 질의 결과다(29장 ST6b3b 세부 3·4): 원소 수와, Set·Map이면 삽입 순서의 키(wire —
 // 모든 대상이 byte까지 같다).
 struct InspectorElements {
@@ -82,6 +84,12 @@ public:
         return truncated_;
     }
 
+    // 클래스 배치 기록(29장 ST6d 세부 2 — 범주 우선순위·숨긴 범주·필드)이다. null이면 배치가 없다.
+    // 다음 Build까지 살아 있어야 한다.
+    void SetLayout(const InspectorLayoutBuilder* layout) noexcept {
+        layout_ = layout;
+    }
+
     // 필드를 내려가는 동안의 경로·상태다: 경로 단계와 그 도구 이름·원소 번호(선택자 있는 단계 —
     // 배열은 index, Set·Map은 삽입 순번), 경로 키(Key 단계의 index가 가리킨다 — 표 keyWires를
     // 빌린다), 범주 경로, 바깥 마디에서 이어지는 DisplayOnly·ReadOnly flag, 최상위 필드의 setter
@@ -146,6 +154,7 @@ private:
     // 기준 타입부터 조상으로 올라가는 lease다(표시 순서·범주 없는 필드의 선언 타입 판정).
     Array<TypeLease> ancestors_;
     const TypeEditorMeta* typeMeta_ = nullptr;
+    const InspectorLayoutBuilder* layout_ = nullptr;
     uint64 typeHash_ = 0;
     StringView typeTool_{};
     bool truncated_ = false;

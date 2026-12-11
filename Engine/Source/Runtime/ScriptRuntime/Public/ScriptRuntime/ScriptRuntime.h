@@ -81,6 +81,11 @@ public:
         return session_;
     }
 
+    // host 정의 이벤트를 더한다(15장 19.14절 f3e-D1 — ScriptHost::DefineHostEvent). 링크가 정의를
+    // 보므로 모듈을 더하기 전에 부른다. 결과는 정의 번호다(EmitHostEvent에 넘긴다). 실패: 모듈을
+    // 이미 더했으면 WrongContext(원인 로그), 그 밖은 ScriptHost::DefineHostEvent와 같다.
+    Result<uint32> DefineHostEvent(const ScriptHostEventDesc& desc) noexcept;
+
     // module(이 runtime보다 오래 산다)을 이 host로 링크하고, 그 모듈의 다른 모듈 참조를 그 모듈과
     // 지금까지 더한 모듈 안에서 풀고(앞선 모듈의 import는 바꾸지 않는다 — 나중 모듈을 import하는
     // 앞선 모듈은 지원하지 않는다), session 모듈 목록에 더한다. 결과는 링크한 모듈이다(runtime 수명
@@ -210,6 +215,20 @@ public:
     Result<bool> RunPhysicsHook(ObjectHandle target, ScriptPhysicsHook hook, ObjectHandle other,
                                 ObjectHandle collider, const void* hit = nullptr,
                                 TypeId hitType = TypeId{}) noexcept;
+
+    // host 정의 이벤트 발행이다(15장 19.14절 f3e-D3 — ScriptWorld 물리 batch의 Actor 이벤트).
+    // publisher를 발행자로 VM Emit(host 진입 — 바로 전달)을 부른다. objects는 정의의 객체 인자(정의
+    // 순 — 죽은 객체는 null로 넘긴다), value·valueType은 정의에 struct 인자가 있을 때만 그 C++ 값과
+    // 타입이다(VM 버퍼로 바꿔 넘기고 놓는다).
+    //   const ObjectHandle objects[] = {notice.otherActor, notice.myComponent};
+    //   auto emitted = runtime.EmitHostEvent(triggerEntered, notice.actor, objects);
+    // 결과: 발행하지 않았으면 거짓이다 — 어느 모듈도 그 이벤트를 묶지 않았거나 publisher를 듣는
+    // 이가 없다(인자를 만들지 않는다). handler fault는 기록만 한다(참). 실패: VM 실행 중
+    // WrongContext, 다른 Registry의 handle WrongContext, 번호 범위 밖·객체 인자 수·struct 값의
+    // 유무나 타입이 정의와 다름 InvalidArgument, struct 변환 실패는 그 오류, VM 오류는 그 오류.
+    Result<bool> EmitHostEvent(uint32 event, ObjectHandle publisher,
+                               Span<const ObjectHandle> objects, const void* value = nullptr,
+                               TypeId valueType = TypeId{}) noexcept;
 
     // 엔진이 보류 중인(통로가 Pending을 돌려준) Start가 끝났을 때 불릴 콜백이다(끝남·fault
     // 격리·다시 돌린 Start의 즉시 끝). 바깥 진입이 끝날 때 VM 실행 밖에서 handle마다 한 번 부른다 —

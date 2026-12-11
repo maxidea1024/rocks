@@ -7,6 +7,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Hash/TypeHash.h>
 #include <Core/Text/StringBuilder.h>
+#include <Inspector/InspectorClassLayout.h>
 #include <Meta/EditorMetadata.h>
 #include <Object/EditorCategories.h>
 #include <Object/EditorDisplayText.h>
@@ -418,6 +419,10 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
             continue;
         }
 
+        if (layout_ != nullptr && layout_->IsFieldHidden(ViewOf(EffectiveToolName(field)))) {
+            continue;
+        }
+
         if (auto named = CategoryOf(field, category); !named) {
             return named;
         }
@@ -470,6 +475,22 @@ Result<void> InspectorBuilder::BuildTable(const TypeLease& base) noexcept {
     for (const Entry& entry : entries) {
         if (auto added = addTop(TopCategory(entry.category.View())); !added) {
             return added;
+        }
+    }
+
+    // 배치 우선순위로 안정 정렬한다(같은 우선순위는 위 순서 — 29장 ST6d 세부 2). 범주 수가 적어
+    // 삽입 정렬이다.
+    if (layout_ != nullptr) {
+        for (usize index = 1; index < tops.Size(); ++index) {
+            const StringView moving = tops[index];
+            const InspectorCategoryPriority priority = layout_->PriorityOf(moving);
+            usize slot = index;
+            while (slot > 0 && priority < layout_->PriorityOf(tops[slot - 1])) {
+                tops[slot] = tops[slot - 1];
+                --slot;
+            }
+
+            tops[slot] = moving;
         }
     }
 
@@ -623,6 +644,11 @@ Result<void> InspectorBuilder::CollectEntry(const FieldSchema& field, const Type
 }
 
 bool InspectorBuilder::CategoryHidden(StringView category) const noexcept {
+    // 배치 함수가 숨긴 맨 위 범주는 메타 보임 목록보다 먼저다(코드로 정한 배치가 이긴다).
+    if (layout_ != nullptr && layout_->IsCategoryHidden(TopCategory(category))) {
+        return true;
+    }
+
     if (typeMeta_ == nullptr) {
         return false;
     }
