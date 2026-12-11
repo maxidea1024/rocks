@@ -144,12 +144,13 @@ Result<void> DockWindowController::FloatTab(Entry& source, StringView id) noexce
 
     // 떠 있는 탭 창도 에디터 창처럼 직접 그린 테두리다(UE 떠 있는 탭 창의 SWindow 제목 막대). 내용
     // (도킹 영역)이 미리보기 자리에 오도록 창은 테두리 여백과 제목 막대만큼 크고 위·왼쪽으로
-    // 놓는다(UE SWindow::GetWindowSizeFromClientSize). 제목 높이는 실제 제목 글자로 잰다. 탭 id는
-    // 갤러리에서 곧 표시 이름이다(탭에 글자 이름이 생기면 그것을 쓴다 — UW4c).
+    // 놓는다(UE SWindow::GetWindowSizeFromClientSize). 제목 높이는 실제 제목 글자로 잰다.
     const WindowStyle& frameStyle =
         source.area->FindStyle<WindowStyle>(WindowStyleName, DefaultWindowStyle());
-    // 탭 id를 그대로 제목으로 쓴다(임시 FromValue — 탭 표시 이름 Text는 LZ2d 검토 목록).
-    const Text title = Text::FromValue(id);
+    // 제목은 탭의 표시 이름이다(Docs/Design/Localization 9.2d절 LZ2d3 — 창이 그 언어로 푼다).
+    // 이름 없이 등록한 탭은 id를 실행 중 값으로 쓴다.
+    const Text* name = source.area->DisplayName(id);
+    const Text title = name != nullptr ? name->Clone() : Text::FromValue(id);
     if (!title.IsValid()) {
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
@@ -177,7 +178,15 @@ Result<void> DockWindowController::FloatTab(Entry& source, StringView id) noexce
     const Vec4 inset = frameStyle.borderPadding + frameStyle.contentPadding;
     const float barHeight = WindowTitleBar::DesiredHeight(frameStyle, titleHeight);
     platform::WindowDesc desc;
-    desc.title = id;
+    // OS 제목도 처음부터 표시 이름이다(첫 Step 전 작업 표시줄에 id가 보이지 않게 — 원래 창의
+    // 언어로 푼다, 실패는 ResolveDisplayText가 Error를 남기고 원문 패턴).
+    String shownTitle(allocator_);
+    if (auto shown = source.area->ResolveDisplayText(title, shownTitle);
+        !shown && shown.Error() == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(shown.Error());
+    }
+
+    desc.title = shownTitle.IsEmpty() ? id : shownTitle.View();
     // 미리보기 크기·위치는 창 좌표(물리 픽셀)이고 테두리·제목 막대는 논리 크기다. WindowDesc 크기는
     // 논리 크기(창이 놓인 모니터의 DPI로 키운다), desktopPosition은 물리 픽셀이다(19.2절).
     const float scale = sourceWindow.DpiScale();

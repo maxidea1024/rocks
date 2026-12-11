@@ -145,8 +145,7 @@ GalleryPageExtension MakePage(StringView id, PageCounters& counters) noexcept {
 // 갤러리 하나를 세우는 장면이다(쪽 등록은 시험이 한다).
 struct GalleryScene {
     explicit GalleryScene(Allocator& allocator) noexcept
-        : extensions(allocator), texts(TextContextSnapshot::Source()),
-          labels(MakeLabels(allocator)) {
+        : extensions(allocator), labels(MakeLabels(allocator)) {
         auto made = SharedPtr<GalleryTestShaper>::TryMake(allocator, allocator);
         if (made) {
             shaper = made.Value();
@@ -154,7 +153,7 @@ struct GalleryScene {
     }
 
     Result<SharedPtr<ToolPartsGallery>> Make(Allocator& allocator) noexcept {
-        const PanelContext context{.allocator = allocator, .shaper = shaper, .texts = texts};
+        const PanelContext context{.allocator = allocator, .shaper = shaper};
         auto gallery =
             SharedPtr<ToolPartsGallery>::TryMake(allocator, allocator, extensions, context, labels,
                                                  Vec4{4, 4, 4, 4}, HintText, FailedText);
@@ -170,7 +169,6 @@ struct GalleryScene {
     }
 
     ShellExtensions extensions;
-    TextContextSnapshot texts;
     PanelLabelFactory labels;
     SharedPtr<ui::TextShaper> shaper;
 };
@@ -214,8 +212,7 @@ TEST(ToolPartsGallery_RegisterPages) {
     CHECK(extensions.PanelCount() == 0);
 
     // 쪽 만들기와 검사 중계.
-    TextContextSnapshot texts = TextContextSnapshot::Source();
-    const PanelContext context{.allocator = allocator, .shaper = {}, .texts = texts};
+    const PanelContext context{.allocator = allocator, .shaper = {}};
     auto content = extensions.MakeGalleryPage(FirstId, context);
     REQUIRE(content);
     CHECK(first.made == 1);

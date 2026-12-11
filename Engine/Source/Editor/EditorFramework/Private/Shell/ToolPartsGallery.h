@@ -7,7 +7,6 @@
 #include <Core/Memory/SharedPtr.h>
 #include <Core/Text/String.h>
 #include <Localization/Text.h>
-#include <Localization/TextContext.h>
 #include <UiCore/Element.h>
 
 namespace rocks::ui {
@@ -34,7 +33,7 @@ class ToolPartsGallery final : public ui::Element, private ShellGalleryListener 
     ROCKS_UI_ELEMENT(ToolPartsGallery, ui::Element)
 
 public:
-    // context는 이 호출 동안만 산다 — 재료와 표시 문자열 문맥을 복사해 쥔다.
+    // context는 이 호출 동안만 산다 — 재료를 복사해 쥔다.
     // makeLabel은 패널보다 오래 산다(셸 레이블 함수). hint·failed는 복제해 쥔다(안내 글 — 레이블이
     // 묶어 언어를 따른다). padding은 안내 글·고르기 줄의 여백이다.
     ToolPartsGallery(Allocator& allocator, ShellExtensions& extensions, const PanelContext& context,
@@ -93,7 +92,6 @@ private:
     Allocator& allocator_;
     ShellExtensions& extensions_;
     PanelServices services_;
-    TextContextSnapshot texts_;
     const PanelLabelFactory& makeLabel_;
     Vec4 padding_;
     Text hintText_;

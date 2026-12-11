@@ -230,9 +230,6 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                  EditorCommands& commands, const ShellCommandSets& shellCommands,
                  EditorNotifications& notifications) noexcept {
     Allocator& allocator = *args.allocator;
-    // 셸 문맥이다(패널 내용 함수의 PanelContext::texts·독 영역 spawner 이름 — 화면 문구는 레이블이
-    // 그 창의 언어로 푼다, Docs/Design/Localization 9.2c절). 언어 설정은 현지화 LZ3 TextService.
-    const TextContextSnapshot textContext = TextContextSnapshot::Source();
     auto styles = MakeShellStyles(allocator);
     if (!styles) {
         Log::Error(LogEditorFramework, "The shell styles could not be registered ({Error})",
@@ -371,8 +368,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 에셋 브라우저 연결이다(29장 ST6b3d 세부 5). 패널 내용(Asset Browser 보기)이 걸고 떼므로
     // 등록부보다 먼저 만들어 나중에 부순다. 패널 열기는 등록부를 가리키므로 등록부보다 먼저 푼다.
     ShellAssetBrowsing assetBrowsing(allocator);
-    PanelRegistry panels(allocator, *content.Value().area, textContext,
-                         MakeLabelFactory(allocator, labelShaper),
+    PanelRegistry panels(allocator, *content.Value().area, MakeLabelFactory(allocator, labelShaper),
                          PanelServices{.shaper = shaper.Value(),
                                        .assets = &assets.Session(),
                                        .assetEvents = &assets.Events(),

@@ -21,8 +21,7 @@ namespace rocks::ui {
 DockManager::Node::Node(Allocator& allocator) noexcept : tabs(allocator) {
 }
 
-DockManager::Tab::Tab(Allocator& allocator) noexcept
-    : id(allocator), displayName(allocator), group(allocator) {
+DockManager::Tab::Tab(Allocator& allocator) noexcept : id(allocator), group(allocator) {
 }
 
 DockManager::DockManager(Allocator& allocator, DockTabMode tabMode) noexcept
@@ -199,15 +198,15 @@ Result<void> DockManager::AttachViews(Tab& tab, const DockTabViews& views) noexc
     return Result<void>::Success();
 }
 
-Result<void> DockManager::RegisterSpawner(StringView id, StringView displayName, StringView group,
+Result<void> DockManager::RegisterSpawner(StringView id, const Text& displayName, StringView group,
                                           DockRole role, bool listed, bool closable,
                                           DockTabSpawner&& spawn) noexcept {
     if (spawning_) {
         return Result<void>::Failure(ErrorCode::Busy);
     }
 
-    if (id.IsEmpty() || !id.ValidateUtf8() || !displayName.ValidateUtf8() ||
-        !group.ValidateUtf8() || !spawn.IsBound() || role > DockRole::Document) {
+    if (id.IsEmpty() || !id.ValidateUtf8() || !group.ValidateUtf8() || !spawn.IsBound() ||
+        role > DockRole::Document) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -225,11 +224,7 @@ Result<void> DockManager::RegisterSpawner(StringView id, StringView displayName,
         return set;
     }
 
-    set = tab.displayName.TryAssign(displayName);
-    if (!set) {
-        return set;
-    }
-
+    tab.displayName = displayName.Clone();
     set = tab.group.TryAssign(group);
     if (!set) {
         return set;
@@ -264,8 +259,17 @@ Result<DockTabInfo> DockManager::TabInfo(usize index) const noexcept {
 
     const Tab& tab = tabs_[index];
     return Result<DockTabInfo>::Success(
-        {tab.id.View(), tab.displayName.View().IsEmpty() ? tab.id.View() : tab.displayName.View(),
-         tab.group.View(), tab.role, tab.listed, !tab.stack.IsNull()});
+        {tab.id.View(), tab.displayName.IsValid() ? &tab.displayName : nullptr, tab.group.View(),
+         tab.role, tab.listed, !tab.stack.IsNull()});
+}
+
+const Text* DockManager::DisplayName(StringView id) const noexcept {
+    const usize index = FindTab(id);
+    if (index == MaxSize || !tabs_[index].displayName.IsValid()) {
+        return nullptr;
+    }
+
+    return &tabs_[index].displayName;
 }
 
 Result<void> DockManager::EnsureViews(usize index) noexcept {

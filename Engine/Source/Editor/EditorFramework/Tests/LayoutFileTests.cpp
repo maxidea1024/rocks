@@ -237,7 +237,7 @@ TEST(LayoutFile_PanelCreationFailureIsRejected) {
     ui::DockManager area(allocator);
     REQUIRE(OpenTabs(allocator, area, {"Log"}));
     REQUIRE(area.RegisterSpawner(
-        "Broken", "Broken", {}, ui::DockRole::Panel, true, true,
+        "Broken", Text::FromValue("Broken"), {}, ui::DockRole::Panel, true, true,
         ui::DockTabSpawner::CreateLambda([](Allocator&) noexcept -> Result<ui::DockTabViews> {
             return Result<ui::DockTabViews>::Failure(ErrorCode::NotReady);
         })));
