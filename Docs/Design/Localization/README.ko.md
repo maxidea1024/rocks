@@ -1,6 +1,6 @@
 # 현지화(Localization) 설계
 
-기준일: 2026-12-07, 개정 8. 사용자 지시("번역이 필요한 부분은 Text를 사용하는 게 맞음, StringView로 할 게 아니라", "언리얼에서 구조를 가져오는 건 동의하는데 사용성은 매우 안 좋아 보임", "코드를 타이핑해야 하는 사람 입장에서", "번역자가 작업하기 좋은 형태", "휴먼 오류에 방어적이어야 함")로 쓴 설계다. 방향은 사용자와 함께 본 방향 문서(Claude Docs "Rocks 현지화(Localization) 설계 방향")에서 잡았고, 교차 검증(15장)을 반영했다. 남은 결정은 권장안으로 확정했다(12장). 구현은 별도 worktree(브랜치 `feature/localization`)에서 11장 단계 순서로 한다.
+기준일: 2026-12-11, 개정 9. 사용자 지시("번역이 필요한 부분은 Text를 사용하는 게 맞음, StringView로 할 게 아니라", "언리얼에서 구조를 가져오는 건 동의하는데 사용성은 매우 안 좋아 보임", "코드를 타이핑해야 하는 사람 입장에서", "번역자가 작업하기 좋은 형태", "휴먼 오류에 방어적이어야 함")로 쓴 설계다. 방향은 사용자와 함께 본 방향 문서(Claude Docs "Rocks 현지화(Localization) 설계 방향")에서 잡았고, 교차 검증(15장)을 반영했다. 남은 결정은 권장안으로 확정했다(12장). 구현은 별도 worktree(브랜치 `feature/localization`)에서 11장 단계 순서로 한다.
 
 **요약.** 구조는 UE 5.8에서 가져온다(TextId와 번역 catalog, 언어 선택 순서, 원문이 바뀐 번역의 낡음 처리, 복제한 에셋의 id 재발급, 에디터의 게임 미리보기 언어, 쿠킹 때 언어 선택, 언어별 에셋 교체, PO 교환). 쓰는 방식은 Rocks식으로 가볍게 한다.
 
@@ -55,4 +55,5 @@ UE 근거는 UE 5.8.4(`release`, 로컬 클론 `C:\github\UnrealEngine`)다. 경
 | 5 | 2026-12-04 | clang 바이트코드 상수 해석기를 빌드 전체에 켜 보았으나 clang 22.1.8이 평범한 코드에서 죽어 되돌림(LD30, 4.5절) |
 | 6 | 2026-12-05 | LZ1d 구현 반영: CodeLiteral 영속 형태·`Text::CodeLiteral`·읽기 순서(intern 키 색인 → 등록부 → 저장 원문+Error)·코드 문구 등록부 API·wire 형태 3·JSON·1단계 키 검사(4.9절), 리플렉션 확장 문서 알림 |
 | 7 | 2026-12-07 | LZ1e 구현 반영: `TextContextSnapshot`(사슬·전역 revision·`Source()`·무효 문맥 거부)과 사슬 조회 규칙, 빈 사슬은 진단을 세지 않음(5.6절), `TextContextProvider`·`SourceTextContextProvider`(8.3절), `ResolveText`는 `Localization/TextContext.h`로, 스플래시·진행 보고 문서의 문맥 표기 |
+| 9 | 2026-12-11 | Sparks 세션(ScriptRuntime EI5b3a)이 스크립트 쪽 API를 더함: `Text::ScriptCode`·`Text::FindCodeText`, 등록부 조회의 놓친 키 기록 선택(4.9절), 6.3절 구현 위치 |
 | 8 | 2026-12-07 | LZ2 하위 단계(LZ2a–d)와 UI·Strata 세션 조율(11장), LZ2a 설계와 구현 반영: 호스트 문맥·`Application` 공급자·기본 공급자 설치 범위·`Element::ApplyTextContext`·`TextLabel::BindText`·`RefreshText`·`TextShaper::ShapeStyled`(9.2a절), 9.3절 문맥 반영은 프레임마다 보기 |

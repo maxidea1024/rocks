@@ -212,3 +212,8 @@ allocator를 받는 Text API는 Localization 밖 여러 모듈이 쓴다. LZ1을
   - wire(리플렉션 확장 1.2절 wire Text 18): 형태 3 = String 키 + String 원문(저장 당시). textId·revision은 키에서 파생하므로 저장하지 않는다. 키는 비어 있지 않고 `TextWireMaxKeyBytes`(128 — Serialization은 Localization에 기대지 않아 값을 따로 두고 ObjectRuntime codec이 `MaxTextKeyBytes`와 같은지 static_assert로 본다) 이하다. 키 문법은 복원 1단계(FieldValueParse)가 보고 어기면 CorruptData다.
   - JSON(리플렉션 확장 10.4절): `{"key": "<키>", "source": "<원문>"}`. 명령행 출력은 Unsupported(JSON 객체로 쓴다).
   - Progress의 메시지 id는 CodeLiteral에도 낸다(키에서 파생한 TextId).
+- **스크립트 쪽 API(Sparks 세션 — ScriptRuntime 23.2절 b-D7·b-D8, EI5b3a)**:
+  - `Text::ScriptCode(key, source)`: 스크립트 `Loc`의 패턴 Text다. 코드 문구·패턴 표지를 가진 보통 노드(참조 계수 — intern하지 않는다, 4.4절)이고 영속 형태는 CodeLiteral이다. 원문은 스크립트가 가진 지금 원문이다(intern·등록부를 보지 않는다). 검사는 등록부와 같다(키 문법, 빈 원문·NUL·`MaxTextLiteralBytes`·UTF-8) — 여기에 서식 문법(`CheckTextPattern`)을 더한다. 어기면 InvalidArgument다(링크가 바이트코드를 믿지 않고 부른다 — 계약 위반 Fatal이 아니다). Format의 pattern으로 쓰면 비 intern 노드라 원문 인자를 Format마다 다시 읽는다.
+  - `Text::FindCodeText(key)`: 실행 중 키 조회다(스크립트 `Text.Find`). 읽기 순서는 CodeLiteral의 (1)·(2)와 같고 (3) 대신 NotFound다. 로그를 남기지 않고 놓친 키를 기록하지 않는다(내부 `FindRegisteredCodeText(key, out, recordMiss = false)` — CodeLiteral의 한 번 알림과 섞이지 않게). 키 문법 밖은 InvalidArgument다.
+  - 세 생성 길(CodeLiteral·ScriptCode·FindCodeText)은 private `NewCodeText`(코드 문구 노드 — 키·표지·파생 id·revision)를 함께 쓴다.
+  - 시험: `CodeLiteral_ScriptCodeIsAPlainCodeTextPattern`·`ScriptCodeRejectsBadKeysAndSources`·`FindCodeTextLooksUpInternThenRegistryQuietly`·`ScriptCodeAndFindAllocationFailuresLeaveNothing`.

@@ -178,6 +178,30 @@ public:
     static Result<Text> CodeLiteral(StringView key, StringView storedSource,
                                     TextCreateLimits limits = {}) noexcept;
 
+    // 스크립트 `Loc`의 패턴 Text다(Docs/Design/Localization 6.3절, ScriptRuntime 23.2절 b-D7). 코드
+    // 문구·패턴 표지를 가진 보통 노드(참조 계수 — intern하지 않는다, 4.4절: 스크립트를 다시 읽을
+    // 때마다 쌓이지 않는다)이고 영속 형태는 CodeLiteral(키 + 원문)이다. 원문은 스크립트가 가진 지금
+    // 원문이다(intern·등록부를 보지 않는다). Format의 pattern으로 쓰고 Clone으로 나눠 준다. 오류:
+    // key가 키 문법(IsValidTextKey) 밖이거나 source가 비었거나 NUL이 있거나 MaxTextLiteralBytes를
+    // 넘거나 서식 문법 오류면 InvalidArgument, 잘못된 UTF-8은 그 검사 오류, 할당 실패(시험
+    // override)는 그 오류다.
+    //
+    // 사용 예:
+    //   auto pattern = Text::ScriptCode("Hud.Hp", "HP {Current}/{Max}");
+    //   Text line = Text::Format(pattern.Value(), {{"Current", 10}, {"Max", 20}});
+    static Result<Text> ScriptCode(StringView key, StringView source) noexcept;
+
+    // 코드 문구를 키로 찾는다(스크립트 `Text.Find` — ScriptRuntime 23.2절 b-D8). 이 프로세스가 바꾼
+    // C++ `Loc`이면 그 intern 노드(할당 없음), 아니면 코드 문구
+    // 등록부(Localization/CodeTextRegistry.h)의 지금 원문으로 만든 보통 노드다. 실행 중 문자열
+    // 조회라 로그를 남기지 않고 놓친 키를 기록하지 않는다(CodeLiteral의 한 번 알림과 섞이지 않게).
+    // 오류: key가 키 문법 밖이면 InvalidArgument, 둘 다 없으면 NotFound, 할당 실패(시험 override)는
+    // 그 오류다.
+    //
+    // 사용 예:
+    //   if (auto found = Text::FindCodeText("Menu.Quit"); found) { label = Move(found.Value()); }
+    static Result<Text> FindCodeText(StringView key) noexcept;
+
     // locale 독립 ASCII 10진수다. 언어별 숫자 표기는 Format 인자로 넘긴 숫자에서 한다.
     static Text Integer(int64 value) noexcept;
 
@@ -257,6 +281,10 @@ public:
 private:
     explicit Text(detail::TextNode* node) noexcept : node_(node) {
     }
+
+    // 코드 문구 보통 노드(코드 문구·패턴 표지, 키에서 파생한 id·revision)다. key·source는 검사를
+    // 마친 값이다. 실패는 할당 오류다.
+    static Result<Text> NewCodeText(StringView key, StringView source) noexcept;
 
     detail::TextNode* node_ = nullptr;
     friend class detail::TextResolver;
