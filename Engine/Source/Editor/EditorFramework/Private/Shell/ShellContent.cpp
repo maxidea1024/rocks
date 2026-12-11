@@ -36,6 +36,10 @@ constexpr TextLiteral StatusReadyText = Loc("Shell.Status.Ready", "Ready");
 constexpr TextLiteral OutputLogNameText = Loc("Shell.Panel.OutputLog.Name", "Output Log");
 constexpr TextLiteral OutputLogUnavailableText =
     Loc("Shell.Panel.OutputLog.Unavailable", "Log output is not available in this run.");
+// 레벨 뷰포트 자리다(20.9절 STD157 — UE 탭 이름 "Viewport 1", 장면 그리기는 ST9b).
+constexpr TextLiteral ViewportNameText = Loc("Shell.Panel.Viewport.Name", "Viewport 1");
+constexpr TextLiteral ViewportHintText =
+    Loc("Shell.Panel.Viewport.Hint", "The level viewport will appear here.");
 constexpr TextLiteral ToolPartsNameText = Loc("Shell.Panel.ToolParts.Name", "Tool Parts");
 constexpr TextLiteral ToolPartsHintText =
     Loc("Shell.Panel.ToolParts.Hint", "The tool parts gallery will appear here.");
@@ -102,6 +106,24 @@ PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, TextLiteral hi
                 return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
             }
 
+            return Result<SharedPtr<ui::Element>>::Success(frame.Value());
+        });
+}
+
+// 레벨 뷰포트 자리 내용이다(20.9절 STD157): 안내 글자를 가운데에 둔다(ST9b가 장면 그리기로
+// 바꾼다).
+PanelContentFactory ViewportPanel(const PanelLabelFactory& makeLabel, Vec4 padding) noexcept {
+    const PanelLabelFactory* labels = &makeLabel;
+    return PanelContentFactory::CreateLambda(
+        [labels, padding](const PanelContext& context) noexcept -> Result<SharedPtr<ui::Element>> {
+            auto frame =
+                MakeFramedLabel(context.allocator, *labels, ViewportHintText, NoBrush(), padding);
+            if (!frame) {
+                return Result<SharedPtr<ui::Element>>::Failure(frame.Error());
+            }
+
+            frame.Value()->SetContentAlignment(ui::StackAlignment::Center,
+                                               ui::StackAlignment::Center);
             return Result<SharedPtr<ui::Element>>::Success(frame.Value());
         });
 }
@@ -317,6 +339,10 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
     }
 
     PanelDesc descs[] = {
+        {.id = ViewportPanelId,
+         .displayName = ViewportNameText,
+         .owner = ShellModuleName,
+         .makeContent = ViewportPanel(makeLabel, hintPadding.Value())},
         {.id = LogPanelId,
          .displayName = OutputLogNameText,
          .owner = ShellModuleName,
@@ -337,11 +363,13 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
         }
     }
 
-    // 기본 배치다(21.3절 — UE처럼 Output Log는 아래 따로): Tool Parts를 열고 그 아래에 Output Log를
-    // 붙인다. 바꾸면 ShellLayoutVersion을 올린다(STD32).
-    Result<void> placed = panels.Open(PartsPanelId);
+    // 기본 배치다(20.9절 STD157 — UE LevelEditor_Layout_v1.8): 가운데 레벨 뷰포트 자리, 그 아래
+    // Output Log(Asset Browser가 같은 묶음에 붙는다). 오른쪽 기둥(Outliner·Inspector)은 확장이
+    // 가장자리에 붙인다. Tool Parts는 개발 도구라 닫아 둔다(Window 메뉴로 연다). 바꾸면
+    // ShellLayoutVersion을 올린다(STD32).
+    Result<void> placed = panels.Open(ViewportPanelId);
     if (placed) {
-        placed = panels.Dock(LogPanelId, PartsPanelId, ui::DockSide::Bottom, ShellLogPanelShare);
+        placed = panels.Dock(LogPanelId, ViewportPanelId, ui::DockSide::Bottom, ShellLogPanelShare);
     }
 
     if (!placed) {

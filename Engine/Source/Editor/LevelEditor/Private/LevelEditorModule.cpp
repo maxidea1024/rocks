@@ -21,9 +21,9 @@ namespace {
 
 // 패널 표시 이름이다(지역화 문구 — 이 모듈 namespace).
 constexpr TextLiteral OutlinerName = Loc("LevelEditor.Panel.Outliner", "Outliner");
-// 기본 배치에서 붙는 패널(셸 주 영역 Tool Parts)과 자리·몫이다(STD63).
-constexpr StringView ToolPartsPanelId = "ToolParts";
-constexpr float OutlinerShare = 0.22f;
+// 기본 배치는 독 영역 오른쪽 가장자리의 기둥이다(Docs/Design/RocksStrata 20.9절 STD157 — UE
+// LevelEditor_Layout_v1.8의 오른쪽 기둥, 몫 1 : 0.25).
+constexpr float OutlinerShare = 0.2f;
 
 Result<SharedPtr<ui::Element>> MakeOutlinerPanel(const PanelContext& context) noexcept {
     if (context.levels == nullptr || !context.shaper) {
@@ -74,9 +74,7 @@ public:
                        .displayName = OutlinerName,
                        .owner = LevelEditorModuleName,
                        .makeContent = PanelContentFactory::CreateStatic(&MakeOutlinerPanel)},
-             .placement = {.relativeTo = ToolPartsPanelId,
-                           .side = ui::DockSide::Right,
-                           .share = OutlinerShare},
+             .placement = {.side = ui::DockSide::Right, .share = OutlinerShare, .edge = true},
              .lease = context.Lease(),
              .selfCheck = PanelSelfCheck::CreateStatic(&CheckOutlinerPanel)});
         if (!token) {

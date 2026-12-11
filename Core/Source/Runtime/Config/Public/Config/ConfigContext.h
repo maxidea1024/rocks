@@ -189,6 +189,16 @@ struct ConfigPendingRestart {
 // 지점에 넣는 데 쓴다.
 using ConfigSyncHook = void (*)(void* context, ConfigContext& config) noexcept;
 
+// ConfigContext::ForEachVariable이 넘기는 변수 하나다. name은 방문하는 동안 유효하다.
+struct ConfigVariableInfo {
+    StringView name;
+    cvar::Index index;
+    ConsoleValueType type = ConsoleValueType::Bool;
+};
+
+// ForEachVariable의 방문 함수다(소유 스레드에서 변수마다 한 번). 문맥을 바꾸지 않는다.
+using ConfigVariableVisitor = void (*)(void* context, const ConfigVariableInfo& variable) noexcept;
+
 // 다른 스레드에서 넣은 쓰기(`CVar::Set`·`Clear`·`ClearLayer`)가 한 번의 Sync 전까지 쓰기 큐에 머물
 // 수 있는 수다(넘으면 Busy — 버리지 않는다, Docs/Design/CVarSystem.ko.md 10.1절 표). 소유 스레드의
 // 입력은 이 한도와 무관하다.
@@ -598,6 +608,20 @@ public:
     // 오류: 콘솔 명령·설정 struct 필드의 이름·없는 이름·출시 규칙에서 숨긴 변수는 NotFound, 다른
     // 스레드 WrongThread.
     Result<cvar::Index> FindVariable(StringView name) const noexcept;
+
+    // FindVariable로 찾을 수 있는 변수(CVar 번호가 있는 것 — 콘솔 명령·설정 struct 필드·출시
+    // 규칙에서 숨긴 변수는 뺀다)마다 visit(context, 변수)를 부른다(ScriptRuntime 24장 28.6절
+    // h2-D2 — Sparks 리터럴 사전 내보내기). 순서는 정하지 않는다(쓰는 쪽이 정렬한다).
+    //
+    // 사용 예:
+    //   auto visited = config.ForEachVariable(
+    //       [](void* names, const ConfigVariableInfo& variable) noexcept {
+    //           static_cast<Names*>(names)->Add(variable.name, variable.type);
+    //       },
+    //       &names);
+    //
+    // 오류: 초기화 전·visit 없음 InvalidArgument, 다른 스레드 WrongThread.
+    Result<void> ForEachVariable(ConfigVariableVisitor visit, void* context) const noexcept;
 
     // 콘솔 설정의 현재 값이다(마지막 Sync 결과 — 다음 Sync까지 바뀌지 않는다). kind는 그 종류의
     // ConsoleValueKind이고 Enum은 signedInteger·type이다. 전제: 유효한 핸들, 소유 스레드 — 아니면

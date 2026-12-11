@@ -427,7 +427,7 @@ Result<void> RunCase(Allocator& allocator, const CaseInput& input, Report& repor
             return Result<void>::Failure(id.Error());
         }
 
-        if (auto added = compilation.AddBindingSchema(id.Value()); !added) {
+        if (auto added = detail::AddSchemaFile(compilation, id.Value(), schema.path); !added) {
             return added;
         }
     }

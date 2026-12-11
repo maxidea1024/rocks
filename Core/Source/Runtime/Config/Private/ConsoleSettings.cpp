@@ -922,6 +922,40 @@ Result<cvar::Index> ConfigContext::FindVariable(StringView name) const noexcept 
                            : Result<cvar::Index>::Failure(ErrorCode::NotFound);
 }
 
+Result<void> ConfigContext::ForEachVariable(ConfigVariableVisitor visit,
+                                            void* context) const noexcept {
+    const ConfigState* state = state_.Get();
+    if (state == nullptr || visit == nullptr) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (platform::CurrentThreadId() != state->owner) {
+        return Result<void>::Failure(ErrorCode::WrongThread);
+    }
+
+    // FindConsoleSetting·FindVariable과 같은 판정이다.
+    for (const UniquePtr<ConsoleSettingState>& setting : state->settings) {
+        if (state->releaseRules && HasFlag(setting->flags, ConsoleSettingFlags::DevelopmentOnly)) {
+            continue;
+        }
+
+        const cvar::detail::VarDefinition* definition = setting->definition;
+        if (definition == nullptr) {
+            continue;
+        }
+
+        const cvar::Index index{
+            platform::AtomicLoad<platform::MemoryOrder::Relaxed>(&definition->index)};
+        if (!index.IsValid()) {
+            continue;
+        }
+
+        visit(context, ConfigVariableInfo{setting->name.View(), index, setting->type});
+    }
+
+    return Result<void>::Success();
+}
+
 const FieldValue& ConfigContext::ConsoleValue(ConsoleSettingId id) const noexcept {
     const ConfigState* state = state_.Get();
     if (state == nullptr || !id.IsValid() || id.index >= state->settings.Size()) {

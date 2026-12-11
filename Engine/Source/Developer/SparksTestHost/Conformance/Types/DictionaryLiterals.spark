@@ -1,0 +1,25 @@
+// 리터럴 사전 대조(ScriptRuntime 24장 28.2절 h-D3 — 시험 사전 SparksTestHost/Schema/Engine.sparkdict.json).
+// 사전에 없는 이름은 S0433, CVar 타입 어긋남은 S0434다.
+open class DoorSettings : WorldService {
+    @cvar("game.door.speed", Help: "Door speed") var Speed = 1;
+    @cvar("game.local.on", Help: "Local switch") var On = true;
+    @cvar("r.Shadows", Help: "Same type as the engine") var Shadows = 2;
+}
+
+fn Names() {
+    _ = Tag("Damage.Fyre");
+    _ = Tag("damage.fire");
+    _ = Tag("Nothing.Here");
+    _ = Tag("Damage.Burn");
+    _ = Action("Gameplay.Jmup");
+    _ = Action("Gameplay.Jump");
+}
+
+fn Variables() {
+    let wrong: CVarRef<float> = CVar("r.Shadows");
+    let unknown: CVarRef<int> = CVar("r.Shadowz");
+    let script: CVarRef<int> = CVar("game.local.on");
+    let fine: CVarRef<bool> = CVar("game.local.on");
+    let engine: CVarRef<float> = CVar("game.keeper.rate");
+    _ = wrong; _ = unknown; _ = script; _ = fine; _ = engine;
+}

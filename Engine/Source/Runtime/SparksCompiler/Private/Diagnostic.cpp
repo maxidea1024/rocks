@@ -106,6 +106,8 @@ constexpr DiagnosticCodeInfo CodeTable[] = {
     {DiagnosticCode::LocSource, "loc-source"},
     {DiagnosticCode::LocArguments, "loc-arguments"},
     {DiagnosticCode::LocKeyConflict, "loc-key-conflict"},
+    {DiagnosticCode::UnknownLiteralName, "unknown-literal-name"},
+    {DiagnosticCode::LiteralTypeMismatch, "literal-type-mismatch"},
     {DiagnosticCode::IntegerDivision, "integer-division"},
     {DiagnosticCode::FloatToIntConversion, "float-to-int-conversion"},
     {DiagnosticCode::ConstantOverflow, "constant-overflow"},
@@ -181,6 +183,7 @@ constexpr DiagnosticCodeInfo CodeTable[] = {
     {DiagnosticCode::DuplicatePackage, "duplicate-package"},
     {DiagnosticCode::FullProfileOnly, "full-profile-only"},
     {DiagnosticCode::InvalidBindingSchema, "invalid-binding-schema"},
+    {DiagnosticCode::InvalidLiteralDictionary, "invalid-literal-dictionary"},
     {DiagnosticCode::FunctionTooLarge, "function-too-large"},
 };
 

@@ -1,0 +1,15 @@
+function Old()
+  b0: string
+  s1: Tag [Name]
+L0:
+    b0 = LOADSTR.VALUE "Damage.Fire"    ; 4:16
+    s1 = NEW.LITERAL Tag(b0)    ; 4:12
+    RETURN s1    ; 4:5
+
+function Current()
+  b0: string
+  s1: Tag [Name]
+L0:
+    b0 = LOADSTR.PIECE "Damage.Fire"    ; 8:16
+    s1 = NEW.LITERAL Tag(b0)    ; 8:12
+    RETURN s1    ; 8:5

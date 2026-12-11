@@ -90,16 +90,94 @@ constexpr StringView Manifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Pad.Count", "id": "00000000000000000000000000000613", "aliases": [], "retired": false }
 ] })json";
 
-// g5b 전(컨테이너 원소 InputAction)의 등록 거부를 보는 program이다.
-constexpr StringView ContainerProgram = R"(class Box : Thing {
+// 원소·키·값·struct 멤버 InputAction(23장 27.15절 g5b)을 보는 program이다. 수는 Sparks `int`
+// (엔진 Int64)다.
+constexpr StringView ContainerProgram = R"(struct Binds {
+    var Main: InputAction;
+    var Spare: InputAction?;
+    var Pool: Array<InputAction>;
+}
+
+class Box : Thing {
     @save var Many: Array<InputAction> = [];
+    @save var Unique: Set<InputAction> = [];
+    @save var Counts: Map<InputAction, int> = [];
+    @save var Named: Map<int, InputAction> = [];
+    @save var Group = Binds(Main: Action("Jump"), Spare: null, Pool: []);
+
+    fn Fill() {
+        Many = [Action("Jump"), Action("Fire")];
+        var picked: Set<InputAction> = [];
+        _ = picked.Add(Action("Fire"));
+        Unique = picked;
+        var tally: Map<InputAction, int> = [];
+        tally[Action("Jump")] = 3;
+        Counts = tally;
+        var byNumber: Map<int, InputAction> = [];
+        byNumber[7] = Action("Fire");
+        Named = byNumber;
+        Group = Binds(Main: Action("Fire"), Spare: Action("Jump"), Pool: [Action("Fire")]);
+    }
+
+    fn FirstIsFire(): bool {
+        return Many.Count == 1 && Many[0] == Action("Fire");
+    }
+
+    fn HasJump(): bool {
+        return Unique.Contains(Action("Jump")) && !Unique.Contains(Action("Fire"));
+    }
+
+    fn CountOfFire(): int {
+        if (let v = Counts[Action("Fire")]) {
+            return v;
+        }
+
+        return -1;
+    }
+
+    fn NamedIsJump(): bool {
+        if (let a = Named[8]) {
+            return a == Action("Jump");
+        }
+
+        return false;
+    }
+
+    fn GroupIsBack(): bool {
+        return Group.Main == Action("Jump") && Group.Spare == null && Group.Pool.Count == 2 &&
+               Group.Pool[1] == Action("Jump");
+    }
+
+    fn Loaded(): bool {
+        return Many.Count == 2 && Many[1] == Action("Fire") && Unique.Contains(Action("Fire")) &&
+               Group.Main == Action("Fire") && Group.Spare == Action("Jump");
+    }
 }
 )";
 
 constexpr StringView ContainerManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Binds", "id": "00000000000000000000000000000603", "aliases": [], "retired": false },
 { "kind": "type", "name": "Game/Main.Box", "id": "00000000000000000000000000000602", "aliases": [], "retired": false },
-{ "kind": "field", "name": "Game/Main.Box.Many", "id": "00000000000000000000000000000614", "aliases": [], "retired": false }
+{ "kind": "field", "name": "Game/Main.Binds.Main", "id": "00000000000000000000000000000621", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Binds.Spare", "id": "00000000000000000000000000000622", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Binds.Pool", "id": "00000000000000000000000000000623", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Box.Many", "id": "00000000000000000000000000000614", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Box.Unique", "id": "00000000000000000000000000000615", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Box.Counts", "id": "00000000000000000000000000000616", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Box.Named", "id": "00000000000000000000000000000617", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Box.Group", "id": "00000000000000000000000000000618", "aliases": [], "retired": false }
 ] })json";
+
+constexpr TypeId BindsType{0, 0x603};
+constexpr TypeId BoxType{0, 0x602};
+constexpr Guid MainMemberId{0, 0x621};
+constexpr Guid SpareMemberId{0, 0x622};
+constexpr Guid PoolMemberId{0, 0x623};
+constexpr Guid ManyFieldId{0, 0x614};
+constexpr Guid UniqueFieldId{0, 0x615};
+constexpr Guid CountsFieldId{0, 0x616};
+constexpr Guid NamedFieldId{0, 0x617};
+constexpr Guid GroupFieldId{0, 0x618};
 
 constexpr TypeId PadType{0, 0x601};
 constexpr Guid JumpFieldId{0, 0x611};
@@ -185,6 +263,54 @@ Result<void> Write(ObjectRegistry& registry, ObjectHandle object, Guid id,
     const PathStep step{id};
     return PathWrite(registry, registry.OwnerAccess(), object,
                      PropertyPath{Span<const PathStep>(&step, 1)}, value);
+}
+
+// 마지막 단계가 키인 경로다(wire는 경로를 쓰는 동안 산다).
+struct KeyPath {
+    explicit KeyPath(Allocator& allocator) noexcept : wire(allocator) {
+    }
+
+    PropertyPath Action(Guid field, Guid id) noexcept {
+        PathKeyValue key;
+        key.kind = ValueKind::Guid;
+        key.guid = id;
+        return Of(field, key);
+    }
+
+    PropertyPath Number(Guid field, int64 value) noexcept {
+        PathKeyValue key;
+        key.kind = ValueKind::Int64;
+        key.signedInteger = value;
+        return Of(field, key);
+    }
+
+    PropertyPath Of(Guid field, const PathKeyValue& key) noexcept {
+        wire.Clear();
+        if (!AppendPathKey(key, wire)) {
+            platform::Fatal("test path key encoding failed");
+        }
+
+        step = PathStep{field, 0, PathSelector::Key};
+        keyStep = PathKey{key.kind, wire.View()};
+        return PropertyPath{Span<const PathStep>(&step, 1), Span<const PathKey>(&keyStep, 1)};
+    }
+
+    Array<uint8> wire;
+    PathStep step{};
+    PathKey keyStep{};
+};
+
+// steps 경로 읽기 값이 Guid expected인지다.
+bool PathHoldsId(ObjectRegistry& registry, ObjectHandle object, Span<const PathStep> steps,
+                 Guid expected) noexcept {
+    SystemAllocator allocator;
+    FieldValue value(allocator);
+    if (auto read = PathRead(registry, registry.OwnerAccess(), object, PropertyPath{steps}, value);
+        !read) {
+        return FailWith("read", ErrorCodeName(read.Error()));
+    }
+
+    return (value.kind == ValueKind::Guid && value.guid == expected) || FailWith("id", "differs");
 }
 
 // 필드의 엔진 값(Guid)이 expected인지다(아니면 사유를 남긴다).
@@ -569,9 +695,12 @@ TEST(ScriptHostValue_InputActionFieldsWithoutIdsAreRefused) {
     CHECK(CapturedScriptLogs.Contains("has no id conversion (install its bridge)"));
 }
 
-// g5-D4: 컨테이너 원소 InputAction은 g5b까지 사유와 함께 등록 거부다(컴파일러는 저장을 받는다).
-TEST(ScriptHostValue_InputActionElementsWaitForG5b) {
+// g5b: 원소·Set 원소·Map 키·Map 값·Sparks struct 멤버 InputAction은 Guid 칸이다. VM 쓰기 → 엔진
+// id, 엔진 쓰기 → VM 값, 사전 밖 id 원소·키 거부와 값 유지, 그래프 왕복.
+TEST(ScriptHostValue_InputActionElementsAndMembers) {
     SystemAllocator allocator;
+    ManualScriptLogs logs;
+    LogInstallScope installed(logs.logs);
     Scene scene(allocator);
     REQUIRE(scene.registered);
     TestActions actions;
@@ -582,14 +711,156 @@ TEST(ScriptHostValue_InputActionElementsWaitForG5b) {
     }
 
     REQUIRE(scene.linked != nullptr);
-    CHECK(!scene.runtime.RegisterClasses(*scene.linked, reason));
-    const bool found =
-        reason.View().Find("EI5g5b", StringComparison::CaseSensitive) != StringView::NotFound;
-    if (!found) {
-        FailWith("reason", reason.View());
+    if (!scene.runtime.RegisterClasses(*scene.linked, reason)) {
+        FailWith("register", reason.View());
     }
 
-    CHECK(found);
+    // 등록 형식: 원소·키·값·멤버가 Guid다.
+    {
+        auto lease = scene.types.Acquire(BoxType);
+        REQUIRE(lease);
+        const auto field = [&](Guid id) noexcept -> const FieldSchema* {
+            const usize index = lease.Value().FieldIndex(id);
+            return index == TypeLease::NoField ? nullptr : &lease.Value().Schema().fields[index];
+        };
+        REQUIRE(field(ManyFieldId) && field(UniqueFieldId) && field(CountsFieldId) &&
+                field(NamedFieldId));
+        CHECK(field(ManyFieldId)->element.kind == ValueKind::Guid);
+        CHECK(field(UniqueFieldId)->element.kind == ValueKind::Guid);
+        CHECK(field(CountsFieldId)->key.kind == ValueKind::Guid);
+        CHECK(field(NamedFieldId)->element.kind == ValueKind::Guid);
+        auto binds = scene.types.AcquireValueType(BindsType, TypeKind::Struct);
+        REQUIRE(binds);
+        const Span<const FieldSchema> members = binds.Value().Schema().fields;
+        REQUIRE(members.Size() == 3);
+        CHECK(members[0].value.kind == ValueKind::Guid);
+        CHECK(members[1].value.kind == ValueKind::Guid);
+        CHECK(members[2].element.kind == ValueKind::Guid);
+    }
+
+    const ObjectAccessContext access = scene.registry.OwnerAccess();
+    auto made = scene.registry.NewObject<CaptionTarget>(access, BoxType, {}, {});
+    REQUIRE(made);
+    const ObjectHandle box = made.Value().Handle();
+    const uint32 instance = scene.runtime.Session().Find(scene.runtime.Host().ToVm(box).Value());
+    REQUIRE(instance != sparks::NoBytecodeIndex);
+    const auto call = [&](StringView method) noexcept {
+        auto called = scene.runtime.Session().Call(
+            instance, *scene.linked, FunctionNamed(*scene.module, method), {}, {}, {});
+        return (called && called.Value().outcome == sparks::VmOutcome::Returned) ||
+               FailWith("call", method);
+    };
+    const auto returned = [&]() noexcept {
+        return scene.runtime.Session().Execution().ReturnedSlots()[0];
+    };
+    KeyPath path(allocator);
+    FieldValue value(allocator);
+
+    // 캡처 초기값: struct 멤버 Main은 Jump id, Spare는 빈 Guid.
+    {
+        const PathStep main[] = {PathStep{GroupFieldId}, PathStep{MainMemberId}};
+        const PathStep spare[] = {PathStep{GroupFieldId}, PathStep{SpareMemberId}};
+        CHECK(PathHoldsId(scene.registry, box, main, JumpActionId));
+        CHECK(PathHoldsId(scene.registry, box, spare, Guid{}));
+    }
+
+    // VM 쓰기 → 엔진 id.
+    REQUIRE(call("Box.Fill"));
+    scene.runtime.FlushFieldWrites();
+    {
+        const PathStep many1[] = {PathStep{ManyFieldId, 1, PathSelector::Index}};
+        CHECK(PathHoldsId(scene.registry, box, many1, FireActionId));
+        Array<FieldValue> keys(allocator);
+        const PathStep unique{UniqueFieldId};
+        REQUIRE(PathReadKeys(scene.registry, access, box,
+                             PropertyPath{Span<const PathStep>(&unique, 1)}, keys));
+        REQUIRE(keys.Size() == 1);
+        CHECK(keys[0].kind == ValueKind::Guid && keys[0].guid == FireActionId);
+        REQUIRE(
+            PathRead(scene.registry, access, box, path.Action(CountsFieldId, JumpActionId), value));
+        CHECK(value.signedInteger == 3);
+        REQUIRE(PathRead(scene.registry, access, box, path.Number(NamedFieldId, 7), value));
+        CHECK(value.kind == ValueKind::Guid && value.guid == FireActionId);
+        const PathStep main[] = {PathStep{GroupFieldId}, PathStep{MainMemberId}};
+        const PathStep spare[] = {PathStep{GroupFieldId}, PathStep{SpareMemberId}};
+        const PathStep pool0[] = {PathStep{GroupFieldId},
+                                  PathStep{PoolMemberId, 0, PathSelector::Index}};
+        CHECK(PathHoldsId(scene.registry, box, main, FireActionId));
+        CHECK(PathHoldsId(scene.registry, box, spare, JumpActionId));
+        CHECK(PathHoldsId(scene.registry, box, pool0, FireActionId));
+    }
+
+    // 그래프 왕복(엔진 쓰기 전 — VM이 쓴 값): 로드된 사본의 VM 값이 같다.
+    {
+        auto bytes = SaveObjectGraph(allocator, scene.registry, access, box);
+        REQUIRE(bytes);
+        auto loaded =
+            LoadObjectGraph(allocator, scene.registry, scene.types, access, bytes.Value().View());
+        REQUIRE(loaded);
+        const ObjectHandle copy = loaded.Value().Handle();
+        const uint32 copied = scene.runtime.Session().Find(scene.runtime.Host().ToVm(copy).Value());
+        REQUIRE(copied != sparks::NoBytecodeIndex);
+        CHECK(scene.CallOn(copied, "Box.Loaded"));
+    }
+
+    // 엔진 쓰기 → VM 값: Array 원소 지우기, Set 원소·Map 키·Map 값 넣기, struct 멤버 쓰기.
+    {
+        const PathStep many0[] = {PathStep{ManyFieldId, 0, PathSelector::Index}};
+        REQUIRE(PathRemoveElement(scene.registry, access, box, PropertyPath{many0}));
+        REQUIRE(
+            PathInsertKey(scene.registry, access, box, path.Action(UniqueFieldId, JumpActionId)));
+        REQUIRE(
+            PathEraseKey(scene.registry, access, box, path.Action(UniqueFieldId, FireActionId)));
+        FieldValue count(allocator);
+        count.kind = ValueKind::Int64;
+        count.signedInteger = 9;
+        REQUIRE(PathWrite(scene.registry, access, box, path.Action(CountsFieldId, FireActionId),
+                          count));
+        FieldValue jump(allocator);
+        jump.kind = ValueKind::Guid;
+        jump.guid = JumpActionId;
+        REQUIRE(PathWrite(scene.registry, access, box, path.Number(NamedFieldId, 8), jump));
+        const PathStep main[] = {PathStep{GroupFieldId}, PathStep{MainMemberId}};
+        const PathStep spare[] = {PathStep{GroupFieldId}, PathStep{SpareMemberId}};
+        const PathStep poolEnd[] = {PathStep{GroupFieldId},
+                                    PathStep{PoolMemberId, 1, PathSelector::Index}};
+        REQUIRE(PathWrite(scene.registry, access, box, PropertyPath{main}, jump));
+        FieldValue none(allocator);
+        none.kind = ValueKind::Guid;
+        REQUIRE(PathWrite(scene.registry, access, box, PropertyPath{spare}, none));
+        REQUIRE(PathInsertElement(scene.registry, access, box, PropertyPath{poolEnd}, &jump));
+    }
+
+    CHECK(call("Box.FirstIsFire") && returned() == 1);
+    CHECK(call("Box.HasJump") && returned() == 1);
+    CHECK(call("Box.CountOfFire") && returned() == 9);
+    CHECK(call("Box.NamedIsJump") && returned() == 1);
+    CHECK(call("Box.GroupIsBack") && returned() == 1);
+
+    // 사전 밖 id: 원소·키·값·멤버 쓰기 거부와 값 유지.
+    {
+        FieldValue unknown(allocator);
+        unknown.kind = ValueKind::Guid;
+        unknown.guid = UnknownActionId;
+        const PathStep many0[] = {PathStep{ManyFieldId, 0, PathSelector::Index}};
+        CHECK(!PathWrite(scene.registry, access, box, PropertyPath{many0}, unknown));
+        CHECK(!PathInsertKey(scene.registry, access, box,
+                             path.Action(UniqueFieldId, UnknownActionId)));
+        CHECK(!PathWrite(scene.registry, access, box, path.Number(NamedFieldId, 8), unknown));
+        const PathStep main[] = {PathStep{GroupFieldId}, PathStep{MainMemberId}};
+        CHECK(!PathWrite(scene.registry, access, box, PropertyPath{main}, unknown));
+        CHECK(PathHoldsId(scene.registry, box, many0, FireActionId));
+        CHECK(PathHoldsId(scene.registry, box, main, JumpActionId));
+        CHECK(call("Box.HasJump") && returned() == 1);
+        CHECK(call("Box.NamedIsJump") && returned() == 1);
+        logs.Pump();
+        CHECK(CapturedScriptLogs.Contains("is not known to host value kind"));
+    }
+
+    made.Value().Reset();
+    REQUIRE(scene.registry.Shutdown(access));
+    scene.runtime.Session().DetachAll();
+    REQUIRE(scene.runtime.UnregisterClasses());
 }
 
 } // namespace script_host_value_kind_tests_file

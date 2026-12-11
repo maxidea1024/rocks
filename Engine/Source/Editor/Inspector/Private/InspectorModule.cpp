@@ -74,6 +74,10 @@ bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& cont
     return panel->SelfCheck(context) && tabs;
 }
 
+// 일반 에셋 창 Inspector 보기 ID다(33장 33.10절 3 — 펼침·열 폭 기억 키 앞말, 창마다 같은 보기
+// 상태를 쓴다).
+constexpr StringView AssetDetailsViewId = "AssetDetails";
+
 // 부품 갤러리 Inspector 쪽이다(29장 ST6e3).
 constexpr StringView InspectorGalleryPageId = "Inspector";
 constexpr TextLiteral InspectorGalleryPageName = Loc("Inspector.Gallery.Inspector", "Inspector");
@@ -98,7 +102,8 @@ public:
     InspectorModule() noexcept
         : editors_(allocator_), layouts_(allocator_),
           viewStates_{InspectorViewState(allocator_), InspectorViewState(allocator_),
-                      InspectorViewState(allocator_), InspectorViewState(allocator_)} {
+                      InspectorViewState(allocator_), InspectorViewState(allocator_)},
+          detailsState_(allocator_) {
     }
 
     // Inspector 사용자 설정(Editor branch Inspector 절 — 31장 STD137)을 등록한다(HostSettings가
@@ -176,11 +181,26 @@ public:
         }
 
         galleryToken_ = Move(page.Value());
+        // 일반 에셋 창 내용 공장이다(33장 STD150 — 셸이 창을, Inspector가 내용을 맡는다).
+        auto details = shell->Extensions().RegisterAssetDetails(
+            {.make = AssetDetailsFactory::CreateLambda(
+                 [this](const AssetDetailsArgs& args) noexcept { return MakeDetails(args); }),
+             .lease = context.Lease()});
+        if (!details) {
+            Log::Error(LogInspector,
+                       "The Inspector asset details factory could not be registered ({Error})",
+                       ErrorCodeName(details.Error()));
+            Shutdown();
+            return Result<void>::Failure(details.Error());
+        }
+
+        detailsToken_ = Move(details.Value());
         return Result<void>::Success();
     }
 
     void Shutdown() noexcept override {
-        // 패널·갤러리 쪽(값 칸 sync 위임 — 이 모듈 코드)을 먼저 닫는다.
+        // 에셋 창·패널·갤러리 쪽(값 칸 sync 위임 — 이 모듈 코드)을 먼저 닫는다.
+        detailsToken_.Reset();
         galleryToken_.Reset();
         for (ShellExtensionToken& token : tokens_) {
             token.Reset();
@@ -228,6 +248,54 @@ private:
         return Result<SharedPtr<ui::Element>>::Success(panel.Value());
     }
 
+    // 일반 에셋 창 내용이다(대표 에셋 객체 하나를 보인다 — 잠금 없음). release는 빈 대상으로 문서
+    // 구독을 푼다.
+    Result<AssetDetailsContent> MakeDetails(const AssetDetailsArgs& args) noexcept {
+        if (args.allocator == nullptr || args.document == nullptr || args.commands == nullptr ||
+            args.object.IsNull() || !args.shaper) {
+            Log::Error(LogInspector,
+                       "The asset details need an allocator, document, commands, object and text "
+                       "shaper ({Document}, {Object})",
+                       args.document != nullptr, !args.object.IsNull());
+            return Result<AssetDetailsContent>::Failure(ErrorCode::InvalidArgument);
+        }
+
+        Allocator& allocator = *args.allocator;
+        const ui::Platform platform{.readClipboardText = &platform::ReadClipboardText,
+                                    .writeClipboardText = &platform::WriteClipboardText};
+        auto view = SharedPtr<InspectorView>::TryMake(allocator, allocator, args.shaper, platform);
+        if (!view) {
+            return Result<AssetDetailsContent>::Failure(view.Error());
+        }
+
+        SharedPtr<InspectorView> made = view.Value();
+        if (auto ready = made->Initialize({.editors = &editors_,
+                                           .viewId = AssetDetailsViewId,
+                                           .state = &detailsState_,
+                                           .layouts = &layouts_,
+                                           .preferences = &preferences_});
+            !ready) {
+            Log::Error(LogInspector, "The asset details view could not be built ({Error})",
+                       ErrorCodeName(ready.Error()));
+            return Result<AssetDetailsContent>::Failure(ready.Error());
+        }
+
+        made->SetAssetContext({.assets = args.assets, .browsing = args.browsing});
+        const ObjectHandle objects[] = {args.object};
+        if (auto shown = made->SetTargets(
+                {.document = args.document, .commands = args.commands, .objects = objects});
+            !shown) {
+            (void)made->SetTargets({});
+            return Result<AssetDetailsContent>::Failure(shown.Error());
+        }
+
+        AssetDetailsContent content;
+        content.element = made;
+        content.release =
+            Delegate<void()>::CreateLambda([made]() noexcept { (void)made->SetTargets({}); });
+        return Result<AssetDetailsContent>::Success(Move(content));
+    }
+
     // 부품 갤러리 Inspector 쪽 내용이다(고를 때 만든다 — 장면도 그때 선다).
     Result<SharedPtr<ui::Element>> MakeGalleryPage(const PanelContext& context) noexcept {
         if (!context.shaper) {
@@ -260,8 +328,11 @@ private:
     InspectorViewState viewStates_[InspectorTabCount];
     // Inspector 사용자 설정이다(배율 잠금 — 탭마다가 아니라 하나, 29장 ST6d2c2·31장 세부 12).
     InspectorPreferences preferences_;
+    // 일반 에셋 창 보기 기억이다(창마다 따로 두지 않는다 — 33.10절 3).
+    InspectorViewState detailsState_;
     ShellExtensionToken tokens_[InspectorTabCount];
     ShellExtensionToken galleryToken_;
+    ShellExtensionToken detailsToken_;
 };
 
 } // namespace

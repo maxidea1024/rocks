@@ -467,4 +467,94 @@ TEST(ShellExtensions_PanelNamesAreTextAndNeverEmpty) {
     extensions.Detach();
 }
 
+namespace {
+
+// 에셋 세부 공장 시험의 기록이다.
+struct DetailsLog {
+    uint32 made = 0;
+    uint32 released = 0;
+    uint32 notified = 0;
+    // 참이면 빈 element를 돌려준다.
+    bool empty = false;
+};
+
+class DetailsListener final : public editor::AssetDetailsListener {
+public:
+    explicit DetailsListener(DetailsLog& log) noexcept : log_(log) {
+    }
+
+    void OnAssetDetailsReleasing() noexcept override {
+        ++log_.notified;
+    }
+
+private:
+    DetailsLog& log_;
+};
+
+editor::AssetDetailsExtension MakeDetailsExtension(Allocator& allocator, DetailsLog& log) noexcept {
+    DetailsLog* target = &log;
+    Allocator* memory = &allocator;
+    return {.make = editor::AssetDetailsFactory::CreateLambda(
+                [target, memory](const editor::AssetDetailsArgs&) noexcept {
+                    ++target->made;
+                    editor::AssetDetailsContent content;
+                    if (!target->empty) {
+                        auto frame = SharedPtr<ui::Frame>::TryMake(*memory, *memory);
+                        if (!frame) {
+                            return Result<editor::AssetDetailsContent>::Failure(frame.Error());
+                        }
+
+                        content.element = frame.Value();
+                    }
+
+                    content.release =
+                        Delegate<void()>::CreateLambda([target]() noexcept { ++target->released; });
+                    return Result<editor::AssetDetailsContent>::Success(Move(content));
+                }),
+            .lease = {}};
+}
+
+} // namespace
+
+// 에셋 세부 공장(Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.10절 3): 없으면 MakeAssetDetails
+// NotFound, 빈 공장 InvalidArgument, 하나만(AlreadyExists). 빈 element는 release를 부르고
+// InvalidArgument다. 토큰을 놓으면 알림 쪽을 먼저 부르고 공장이 빠진다.
+TEST(ShellExtensions_AssetDetailsFactory) {
+    SystemAllocator allocator;
+    ShellExtensions extensions(allocator);
+    DetailsLog log;
+    DetailsListener listener(log);
+    const editor::AssetDetailsArgs args{};
+
+    CHECK(!extensions.HasAssetDetails());
+    auto missing = extensions.MakeAssetDetails(args);
+    CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+    auto unbound = extensions.RegisterAssetDetails({});
+    CHECK(!unbound && unbound.Error() == ErrorCode::InvalidArgument);
+
+    auto token = extensions.RegisterAssetDetails(MakeDetailsExtension(allocator, log));
+    REQUIRE(token);
+    CHECK(extensions.HasAssetDetails());
+    auto second = extensions.RegisterAssetDetails(MakeDetailsExtension(allocator, log));
+    CHECK(!second && second.Error() == ErrorCode::AlreadyExists);
+
+    auto made = extensions.MakeAssetDetails(args);
+    REQUIRE(made);
+    CHECK(made.Value().element && made.Value().release.IsBound() && log.made == 1);
+    made.Value().release.Execute();
+    CHECK(log.released == 1);
+
+    log.empty = true;
+    auto empty = extensions.MakeAssetDetails(args);
+    CHECK(!empty && empty.Error() == ErrorCode::InvalidArgument);
+    CHECK(log.made == 2 && log.released == 2);
+
+    extensions.SetAssetDetailsListener(&listener);
+    token.Value().Reset();
+    CHECK(log.notified == 1 && !extensions.HasAssetDetails());
+    auto gone = extensions.MakeAssetDetails(args);
+    CHECK(!gone && gone.Error() == ErrorCode::NotFound);
+    extensions.SetAssetDetailsListener(nullptr);
+}
+
 } // namespace shell_extensions_tests_file

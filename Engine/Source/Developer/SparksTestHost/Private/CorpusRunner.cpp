@@ -786,7 +786,7 @@ Result<void> RunArea(Allocator& allocator, platform::FileSystem& files, StringVi
     return Result<void>::Success();
 }
 
-// schema 폴더의 `*.sparkbind.json`을 읽는다. 다른 파일은 실패 항목이다.
+// schema 폴더의 `*.sparkbind.json`·`*.sparkdict.json`을 읽는다. 다른 파일은 실패 항목이다.
 Result<void> LoadSchemas(Allocator& allocator, platform::FileSystem& files,
                          StringView schemaDirectory, Array<LoadedFile>& loaded,
                          Report& report) noexcept {
@@ -811,10 +811,11 @@ Result<void> LoadSchemas(Allocator& allocator, platform::FileSystem& files,
             return Result<void>::Failure(path.Status().Error());
         }
 
-        if (item.directory || !HasExtension(name, detail::SchemaExtension)) {
+        if (item.directory || (!HasExtension(name, detail::SchemaExtension) &&
+                               !HasExtension(name, detail::DictionaryExtension))) {
             StringBuilder<detail::MessageInlineBytes> message(allocator);
             if (auto formatted = message.TryAppendFormat(
-                    "{}: unexpected item (only .sparkbind.json)", path.View());
+                    "{}: unexpected item (only .sparkbind.json and .sparkdict.json)", path.View());
                 !formatted) {
                 return formatted;
             }

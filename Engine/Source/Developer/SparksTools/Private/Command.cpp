@@ -66,7 +66,8 @@ commands:
   fmt      rewrite each module in the official format (--check: only list the files that differ)
   test     run the @test functions of the modules on the headless test host
 options:
-  --schema <folder>   engine binding schemas (*.sparkbind.json); may repeat
+  --schema <folder>   engine binding schemas (*.sparkbind.json) and literal dictionaries
+                      (*.sparkdict.json); may repeat
   --out <folder>      the output folder of 'build'
   --check             'fmt' writes nothing and fails when a file is not formatted
   --max-frames <N>    'test' lets a waiting test run N frames (1 to 1000000, default 600)

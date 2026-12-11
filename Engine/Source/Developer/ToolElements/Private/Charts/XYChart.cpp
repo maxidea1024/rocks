@@ -51,16 +51,25 @@ bool HasTickLabel(const ChartTick& tick, float size) noexcept {
     return tick.major && tick.pixel >= 0 && tick.pixel <= size;
 }
 
+// 이름을 풀지 못한 오류 중 멈출 것이다(할당 실패·무효 Text). 나머지 해석 실패는
+// ResolveDisplayText가 Error로 남기고 원문 패턴을 담아 그대로 보인다.
+bool IsChartNameResolveFailure(ErrorCode error) noexcept {
+    return error == ErrorCode::OutOfMemory || error == ErrorCode::InvalidArgument;
+}
+
 } // namespace
 
 // 시리즈 하나와 그 줄인 그림이다.
 struct XYChart::SeriesState {
     explicit SeriesState(Allocator& allocator) noexcept
-        : series(allocator), line(allocator), dots(allocator), bars(allocator),
-          triangles(allocator) {
+        : series(allocator), shownName(allocator), line(allocator), dots(allocator),
+          bars(allocator), triangles(allocator) {
     }
 
     ChartSeries series;
+    // 보이는 이름과 붙은 창의 문맥으로 푼 글자(판독·요약)다.
+    Text name;
+    String shownName;
     ChartPolyline line;
     Array<Vec2> dots;
     Array<ChartBar> bars;
@@ -74,20 +83,20 @@ struct XYChart::SeriesState {
 XYChart::XYChart(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept
     : Element(allocator), allocator_(allocator), shaper_(Move(shaper)), series_(allocator),
       xTicks_(allocator), yTicks_(allocator), xLabels_(allocator), yLabels_(allocator),
-      summary_(allocator), scratch_(allocator) {
+      titleShown_(allocator), summary_(allocator), scratch_(allocator) {
     // 축 글자·판독 판이 위젯 밖으로 나가지 않게 자른다(UE EWidgetClipping::ClipToBounds).
     SetClipToBounds(true);
 }
 
 XYChart::~XYChart() noexcept = default;
 
-Result<SharedPtr<TextLabel>> XYChart::MakeLabel(StringView text) noexcept {
+Result<SharedPtr<TextLabel>> XYChart::MakeValueLabel(StringView text) noexcept {
     auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
     if (!label) {
         return label;
     }
 
-    auto shaped = ShapeLabel(*label.Value(), text);
+    auto shaped = ShapeValueLabel(*label.Value(), text);
     if (!shaped) {
         return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
     }
@@ -96,7 +105,7 @@ Result<SharedPtr<TextLabel>> XYChart::MakeLabel(StringView text) noexcept {
     return label;
 }
 
-Result<void> XYChart::ShapeLabel(TextLabel& label, StringView text) noexcept {
+Result<void> XYChart::ShapeValueLabel(TextLabel& label, StringView text) noexcept {
     if (label.GetText() == text && !text.IsEmpty()) {
         return Result<void>::Success();
     }
@@ -104,6 +113,32 @@ Result<void> XYChart::ShapeLabel(TextLabel& label, StringView text) noexcept {
     Text value = Text::FromValue(text);
 
     return shaper_->Shape(label, value, fontSize_);
+}
+
+Result<void> XYChart::ResolveName(const Text& text, String& shown, bool& changed) noexcept {
+    String resolved(allocator_);
+    if (text.IsValid()) {
+        if (auto done = ResolveDisplayText(text, resolved);
+            !done && IsChartNameResolveFailure(done.Error())) {
+            return done;
+        }
+    }
+
+    if (resolved.View() != shown.View()) {
+        shown = Move(resolved);
+        changed = true;
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> XYChart::ResolveNames(bool& changed) noexcept {
+    auto resolved = ResolveName(titleText_, titleShown_, changed);
+    for (usize i = 0; resolved && i < series_.Size(); ++i) {
+        resolved = ResolveName(series_[i]->name, series_[i]->shownName, changed);
+    }
+
+    return resolved;
 }
 
 Result<void> XYChart::Initialize(Args&& args) noexcept {
@@ -122,10 +157,16 @@ Result<void> XYChart::Initialize(Args&& args) noexcept {
     x_ = ChartAxis(args.xKind);
     fixedYMin_ = args.yMin;
     fixedYMax_ = args.yMax;
-    auto title = MakeLabel(args.title);
+    titleText_ = args.title.Clone();
+    bool titleChanged = false;
+    if (auto named = ResolveName(titleText_, titleShown_, titleChanged); !named) {
+        return named;
+    }
+
+    auto title = MakePlainLabel(allocator_, shaper_, BlankIfEmpty(args.title), fontSize_);
     auto empty = MakePlainLabel(allocator_, shaper_, XYChartNoDataText, fontSize_);
     auto overlay = SharedPtr<ChartOverlay>::TryMake(allocator_, allocator_);
-    auto readout = MakeLabel({});
+    auto readout = MakeValueLabel({});
     if (!title || !empty || !overlay || !readout) {
         return Result<void>::Failure(!title     ? title.Error()
                                      : !empty   ? empty.Error()
@@ -133,6 +174,8 @@ Result<void> XYChart::Initialize(Args&& args) noexcept {
                                                 : readout.Error());
     }
 
+    // 제목·빈 자료 글자는 누름·hover를 받지 않는다(그림 영역 입력을 가리지 않게 — 전과 같음).
+    title.Value()->SetVisibility(Visibility::HitTestInvisible);
     empty.Value()->SetVisibility(Visibility::HitTestInvisible);
 
     auto added = overlay.Value()->Initialize(readout.Value());
@@ -165,17 +208,21 @@ Result<void> XYChart::Initialize(Args&& args) noexcept {
     return Result<void>::Success();
 }
 
-Result<usize> XYChart::AddSeries(StringView name, ChartSeriesKind kind,
+Result<usize> XYChart::AddSeries(const Text& name, ChartSeriesKind kind,
                                  Optional<LinearColor> color) noexcept {
     if (!initialized_) {
         return Result<usize>::Failure(ErrorCode::NotReady);
     }
 
+    if (name.IsEmpty()) {
+        return Result<usize>::Failure(ErrorCode::InvalidArgument);
+    }
+
     auto state = UniquePtr<SeriesState>::TryMake(allocator_, allocator_);
     auto legend = SharedPtr<ChartLegendItem>::TryMake(allocator_, allocator_);
-    auto label = MakeLabel(name);
+    auto label = MakePlainLabel(allocator_, shaper_, name, fontSize_);
     if (!state || !legend || !label) {
-        return Result<usize>::Failure(ErrorCode::OutOfMemory);
+        return Result<usize>::Failure(!label ? label.Error() : ErrorCode::OutOfMemory);
     }
 
     const usize index = series_.Size();
@@ -185,7 +232,13 @@ Result<usize> XYChart::AddSeries(StringView name, ChartSeriesKind kind,
         color ? *color
               : DefaultThemeColors().Get(
                     SeriesSlots[index % (sizeof(SeriesSlots) / sizeof(SeriesSlots[0]))]);
-    auto named = added.series.SetName(name);
+    added.name = name.Clone();
+    bool nameChanged = false;
+    auto named = ResolveName(added.name, added.shownName, nameChanged);
+    if (named) {
+        named = added.series.SetName(name.SourcePattern());
+    }
+
     if (named) {
         named = legend.Value()->Initialize(
             label.Value(), added.series.color, added.series.dashLength >= LineMinDashLength,
@@ -311,6 +364,26 @@ void XYChart::ApplyStyles(const UiHostServices& host) noexcept {
         style_ = next;
         InvalidateLayout();
         InvalidatePaint();
+    }
+}
+
+void XYChart::ApplyTextContext(const UiHostServices& host) noexcept {
+    Element::ApplyTextContext(host);
+    if (!initialized_) {
+        return;
+    }
+
+    // 제목·범례 레이블은 트리 안이라 스스로 다시 푼다. 판독 줄·요약에 넣은 이름은 차트가 다시
+    // 푼다.
+    bool changed = false;
+    if (auto resolved = ResolveNames(changed); !resolved) {
+        Log::Error(LogXYChart, "The chart could not resolve its title and series names: {Error}",
+                   ErrorCodeName(resolved.Error()));
+    }
+
+    if (changed) {
+        UpdateReadout();
+        UpdateSummary();
     }
 }
 
@@ -470,7 +543,7 @@ Result<void> XYChart::RebuildTickLabels() noexcept {
             }
 
             if (used == labels.Size()) {
-                auto made = MakeLabel(scratch_.View());
+                auto made = MakeValueLabel(scratch_.View());
                 if (!made) {
                     return Result<void>::Failure(made.Error());
                 }
@@ -485,7 +558,7 @@ Result<void> XYChart::RebuildTickLabels() noexcept {
                     return added;
                 }
             } else {
-                auto shaped = ShapeLabel(*labels[used], scratch_.View());
+                auto shaped = ShapeValueLabel(*labels[used], scratch_.View());
                 if (!shaped) {
                     return shaped;
                 }
@@ -689,7 +762,7 @@ void XYChart::UpdateReadout() noexcept {
         }
 
         if (built) {
-            built = text.TryAppend(series.Name());
+            built = text.TryAppend(series_[i]->shownName.View());
         }
 
         if (built) {
@@ -702,7 +775,7 @@ void XYChart::UpdateReadout() noexcept {
     }
 
     if (built) {
-        built = ShapeLabel(*overlay->Label(), text.View());
+        built = ShapeValueLabel(*overlay->Label(), text.View());
     }
 
     if (!built) {
@@ -725,11 +798,11 @@ void XYChart::UpdateReadout() noexcept {
 void XYChart::UpdateSummary() noexcept {
     // 접근성 요약: 제목, 시리즈 이름, 보이는 x 범위, 판독 값.
     summary_.Clear();
-    auto built = summary_.TryAppend(title_ ? title_->GetText() : StringView{});
+    auto built = summary_.TryAppend(titleShown_.View());
     for (usize i = 0; built && i < series_.Size(); ++i) {
         built = summary_.TryAppend(i == 0 ? StringView(": ") : StringView(", "));
         if (built) {
-            built = summary_.TryAppend(series_[i]->series.Name());
+            built = summary_.TryAppend(series_[i]->shownName.View());
         }
     }
 

@@ -1,17 +1,17 @@
-// upstream DetourCrowd 반입 시험이다(Docs/Design/Navigation 7.6·7.7절 NV7a1): Rocks가 지은 navmesh
-// 위에서 patch 없는 dtCrowd가 돈다(DT_POLYREF64·가상 filter·Detour 할당 hook 아래에서). 바닥 위
-// agent 하나가 requestMoveTarget으로 목표에 닿고, 긴 경로는 첫 Tick의 짧은 검색으로 끝나지 않아
-// 경로 대기열(sliced)이 여러 Tick에 걸쳐 찾는다.
-#include "../Private/NavCoordinates.h"
-#include "../Private/NavMeshState.h"
+// DetourCrowd 반입 시험이다(Docs/Design/Navigation 7.6·7.7절 NV7a1): Rocks가 지은 navmesh 위에서
+// dtCrowd가 돈다(DT_POLYREF64·가상 filter·Detour 할당 hook 아래에서). 바닥 위 agent 하나가
+// requestMoveTarget으로 목표에 닿고, 긴 경로는 첫 Tick의 짧은 검색으로 끝나지 않아 경로 대기열
+// (sliced)이 여러 Tick에 걸쳐 찾는다. NV7a2부터 agent는 navmesh 기본 filter 칸으로 들어간다.
+#include "NavCrowdTestSupport.h"
 #include "NavTestGeometry.h"
 
 #include <Navigation/NavMeshGenerationSettings.h>
 
-#include <DetourCrowd.h>
-
 namespace rocks::test::nav_crowd_upstream_tests_file {
 
+using nav_crowd_test_support::CrowdHolder;
+using nav_crowd_test_support::DefaultHeuristicScale;
+using nav_crowd_test_support::Project;
 using nav_test_geometry::AddFloor;
 using nav_test_geometry::Bounds;
 using nav_test_geometry::BuildDefault;
@@ -38,15 +38,14 @@ constexpr float StepSeconds = 0.1f;
 constexpr int MaxSteps = 3000;
 // 목표에 닿았다고 보는 수평 거리다(cm).
 constexpr double ArriveDistance = 10.0;
-// crowd 질의의 투영 범위다(cm — Recast 반 크기).
-constexpr float QueryExtentHorizontal = 50.0f;
-constexpr float QueryExtentVertical = 250.0f;
 // dtCrowd::init이 정하는 통로 경로 상한이다(upstream m_maxPathResult). 이보다 짧아야 잘린 경로가
 // 아니다.
 constexpr int UpstreamMaxPathResult = 256;
-// 경로가 이 번째 update보다 늦게 완성돼야 대기열이 여러 update에 걸쳐 찾은 것이다(첫 update는 짧은
-// 검색과 대기열 갱신 한 번, 두 번째는 대기열 갱신 한 번).
-constexpr int MinValidUpdate = 3;
+// patch 전 upstream(NV7a1)에서 잰 궤적 golden이다. 경로는 네 번째 update에 완성되고(대기열이 여러
+// update에 걸쳐 찾는다 — 첫 update는 짧은 검색과 대기열 갱신 한 번), agent는 985번째 update에
+// 닿는다. Rocks.patch 뒤에도 같아야 한다(7.7절 — 분할·filter 칸이 결과를 바꾸지 않는다).
+constexpr int UpstreamValidUpdate = 4;
+constexpr int UpstreamArriveUpdate = 985;
 
 NavMesh LongCorridor() noexcept {
     NavGeometry geometry;
@@ -56,29 +55,6 @@ NavMesh LongCorridor() noexcept {
     return BuildDefault(
         geometry, Bounds(0.0, -CorridorHalfWidth, -100.0, CorridorLength, CorridorHalfWidth, 400.0),
         generation);
-}
-
-// dtCrowd를 범위 끝에서 푼다.
-struct CrowdHolder {
-    dtCrowd* crowd = nullptr;
-
-    CrowdHolder() noexcept : crowd(dtAllocCrowd()) {
-    }
-
-    ~CrowdHolder() {
-        dtFreeCrowd(crowd);
-    }
-
-    CrowdHolder(const CrowdHolder&) = delete;
-    CrowdHolder& operator=(const CrowdHolder&) = delete;
-};
-
-// 점을 navmesh에 투영한다(Recast 좌표).
-bool Project(const dtCrowd& crowd, const float* point, dtPolyRef* ref, float* nearest) noexcept {
-    const float extent[3] = {QueryExtentHorizontal, QueryExtentVertical, QueryExtentHorizontal};
-    const dtStatus status =
-        crowd.getNavMeshQuery()->findNearestPoly(point, extent, crowd.getFilter(0), ref, nearest);
-    return dtStatusSucceed(status) && *ref != 0;
 }
 
 } // namespace
@@ -94,16 +70,13 @@ TEST(NavCrowdUpstream_AgentReachesFarTargetThroughPathQueue) {
     dtCrowd& crowd = *holder.crowd;
     REQUIRE(crowd.init(MaxAgents, AgentRadius, state->mesh));
 
-    float start[3];
-    float target[3];
-    navigation::ToRecastPoint(Vec3d(StartX, 0.0, 0.0), state->origin, start);
-    navigation::ToRecastPoint(Vec3d(TargetX, 0.0, 0.0), state->origin, target);
     dtPolyRef startRef = 0;
     dtPolyRef targetRef = 0;
     float startOnMesh[3];
     float targetOnMesh[3];
-    REQUIRE(Project(crowd, start, &startRef, startOnMesh));
-    REQUIRE(Project(crowd, target, &targetRef, targetOnMesh));
+    REQUIRE(Project(crowd, *state, state->filter, Vec3d(StartX, 0.0, 0.0), &startRef, startOnMesh));
+    REQUIRE(
+        Project(crowd, *state, state->filter, Vec3d(TargetX, 0.0, 0.0), &targetRef, targetOnMesh));
 
     dtCrowdAgentParams params{};
     params.radius = AgentRadius;
@@ -113,7 +86,8 @@ TEST(NavCrowdUpstream_AgentReachesFarTargetThroughPathQueue) {
     params.collisionQueryRange = AgentRadius * CollisionQueryRadii;
     params.pathOptimizationRange = AgentRadius * PathOptimizationRadii;
     params.updateFlags = DT_CROWD_ANTICIPATE_TURNS | DT_CROWD_OPTIMIZE_VIS | DT_CROWD_OPTIMIZE_TOPO;
-    const int index = crowd.addAgent(startOnMesh, &params);
+    const int index =
+        crowd.addAgent(startOnMesh, &params, &state->filter, DefaultHeuristicScale(*state));
     REQUIRE(index >= 0);
     const dtCrowdAgent* agent = crowd.getAgent(index);
     REQUIRE(agent != nullptr);
@@ -148,8 +122,8 @@ TEST(NavCrowdUpstream_AgentReachesFarTargetThroughPathQueue) {
     }
 
     // 대기열이 여러 update에 걸쳐 경로를 냈고, agent가 목표에 닿았다.
-    CHECK(validUpdate >= MinValidUpdate);
-    CHECK(arriveUpdate > validUpdate);
+    CHECK(validUpdate == UpstreamValidUpdate);
+    CHECK(arriveUpdate == UpstreamArriveUpdate);
 }
 
 } // namespace rocks::test::nav_crowd_upstream_tests_file

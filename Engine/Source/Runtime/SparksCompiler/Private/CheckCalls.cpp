@@ -1344,6 +1344,7 @@ ExpressionValue TypeChecker::CheckLiteral(const CheckContext& context, uint32 no
         return result;
     }
 
+    CheckDictionaryLiteral(context, first, name, type);
     result.kind = K::Typed;
     result.type = type;
     return result;

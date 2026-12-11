@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #include "MaterialSceneMsaa.h"
+#include "MaterialSceneSupplyGBuffer.h"
 
 namespace sandbox {
 
@@ -33,8 +34,6 @@ constexpr double SupplyFadeOpenHigh = 0.98;
 constexpr double SupplyFadeMinimumDistance = 0.00001;
 // 불투명 면과 투명 plane의 깊이 차가 이보다 작으면 가림이 모호하다(cm — 래스터 깊이 정밀도).
 constexpr double SupplyOcclusionMargin = 0.5;
-// 정점 probe 네 정점이 읽은 깊이의 허용 퍼짐이다(cm — 평평한 벽이어야 보간 기대가 상수다).
-constexpr double SupplyVertexProbeDepthSpread = 0.01;
 // viewport uv point 표본의 texel 안 위치가 이 범위 밖이면 경계 모호다.
 constexpr double SupplyPointFractionLow = 0.1;
 constexpr double SupplyPointFractionHigh = 0.9;
@@ -71,6 +70,8 @@ enum SupplyAlternative : rocks::uint32 {
     ProbeFlipY,
     ProbePairFlipY,
     ProbePairNoViewOrigin,
+    ProbePairNoClamp,
+    VertexProbeFlipY,
     SupplyAlternativeCount
 };
 
@@ -91,7 +92,9 @@ constexpr const char* SupplyAlternativeNames[SupplyAlternativeCount] = {
     "probe y-1",
     "probe y flip",
     "probe pair y flip",
-    "probe pair no view origin"};
+    "probe pair no view origin",
+    "probe pair no clamp",
+    "vertex probe screen uv y flip"};
 
 struct SupplyTotals {
     rocks::uint32 alternatives[SupplyAlternativeCount] = {};
@@ -228,17 +231,18 @@ rocks::int32 SupplyFlipY(const SceneSupplyViewReadback& view, rocks::int32 y) no
 }
 
 // viewport uv의 point 표본 texel이다(BufferUvFromViewportUv·SceneTextureUvFromViewportUv — 같은
-// 식). withOrigin이 거짓이면 viewRectMin 누락 판이다. 경계 모호(texel 안 위치가 가장자리)면
-// ambiguous다.
+// 식). withOrigin이 거짓이면 viewRectMin 누락 판, clamped가 거짓이면 BufferBilinearUVMinMax clamp
+// 누락 판이다. 경계 모호(texel 안 위치가 가장자리)면 ambiguous다.
 rocks::IntVec2 SupplyViewportTexel(const SceneSupplyViewReadback& view, rocks::Vec2d viewportUv,
-                                   bool withOrigin, bool& ambiguous) noexcept {
+                                   bool withOrigin, bool clamped, bool& ambiguous) noexcept {
     rocks::render::SceneSupplyView supply = SupplyViewOf(view);
     if (!withOrigin) {
         supply.viewRectMin = rocks::Vec2d(0.0, 0.0);
     }
 
-    const rocks::Vec2d buffer = rocks::render::SceneClampToBufferBilinear(
-        rocks::render::SceneViewportUvToBufferUv(viewportUv, supply), supply);
+    const rocks::Vec2d unclamped = rocks::render::SceneViewportUvToBufferUv(viewportUv, supply);
+    const rocks::Vec2d buffer =
+        clamped ? rocks::render::SceneClampToBufferBilinear(unclamped, supply) : unclamped;
     const double px = buffer.x * view.bufferSize.x;
     const double py = buffer.y * view.bufferSize.y;
     const double fx = px - rocks::math::Floor(px);
@@ -248,31 +252,34 @@ rocks::IntVec2 SupplyViewportTexel(const SceneSupplyViewReadback& view, rocks::V
     return rocks::render::ScenePointTexel(buffer, view.bufferSize);
 }
 
-// probe G 값(preExposure 전)이다.
+// probe G 값(preExposure 전)이다: 세 점(A·B·C)의 SceneDepth 합의 창이다.
 double SupplyProbePair(const SceneSupplyViewReadback& view, bool flipY, bool withOrigin,
-                       bool& ambiguous) noexcept {
+                       bool clamped, bool& ambiguous) noexcept {
     const auto at = [&](const double (&uv)[2]) noexcept {
         bool edge = false;
         const rocks::IntVec2 texel = SupplyViewportTexel(
-            view, rocks::Vec2d(uv[0], flipY ? 1.0 - uv[1] : uv[1]), withOrigin, edge);
+            view, rocks::Vec2d(uv[0], flipY ? 1.0 - uv[1] : uv[1]), withOrigin, clamped, edge);
         ambiguous = ambiguous || edge;
-        return rocks::render::SceneTextureLookupValue(SupplySceneDepthId,
-                                                      SupplySceneDepth(view, texel.x, texel.y), 0.0)
-            .x;
+        rocks::render::SceneTextureLookupInputs inputs;
+        inputs.sceneDepth = SupplySceneDepth(view, texel.x, texel.y);
+        return rocks::render::SceneTextureLookupValue(SupplySceneDepthId, inputs).x;
     };
     ambiguous = false;
-    const double pair = at(SceneSupplyProbeViewportA) + at(SceneSupplyProbeViewportB);
+    const double pair = at(SceneSupplyProbeViewportA) + at(SceneSupplyProbeViewportB) +
+                        at(SceneSupplyProbeViewportC);
     return SupplySaturate((pair - SceneSupplyProbePairLow) / SceneSupplyProbePairWidth);
 }
 
-// probe R 값(preExposure 전)이다: 깊이 texel의 SceneDepth × AO id 값이다.
+// probe R 값(preExposure 전)이다: 깊이 texel의 SceneDepth × AO id 값이다(이 view들은 화면 AO를
+// 끄므로 AO는 흰 1×1 값 1이다).
 double SupplyProbeRed(const SceneSupplyViewReadback& view, rocks::int32 x, rocks::int32 y,
                       double customDepth) noexcept {
-    const double depth = SupplySceneDepth(view, x, y);
+    rocks::render::SceneTextureLookupInputs inputs;
+    inputs.sceneDepth = SupplySceneDepth(view, x, y);
+    inputs.customDepth = customDepth;
     const double occlusion =
-        rocks::render::SceneTextureLookupValue(SupplyAmbientOcclusionId, depth, customDepth).x;
-    const double scene =
-        rocks::render::SceneTextureLookupValue(SupplySceneDepthId, depth, customDepth).x;
+        rocks::render::SceneTextureLookupValue(SupplyAmbientOcclusionId, inputs).x;
+    const double scene = rocks::render::SceneTextureLookupValue(SupplySceneDepthId, inputs).x;
     return SupplySaturate((scene * occlusion - SceneSupplyProbeDepthLow) /
                           SceneSupplyProbeDepthWidth);
 }
@@ -330,8 +337,8 @@ void SupplyCountAlternative(SupplyTotals& totals, SupplyAlternative alternative,
 void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint32 index,
                           const SceneSupplyViewReadback& view, SupplyTotals& totals,
                           SceneSupplyCheck check) noexcept {
-    const char* const names[SceneSupplyViewCount] = {"forward", "deferred", "offset forward",
-                                                     "offset deferred", "away"};
+    const char* const names[SceneSupplyMainViewCount] = {"forward", "deferred", "offset forward",
+                                                         "offset deferred", "away"};
     const char* name = names[index];
     const bool away = index == SceneSupplyAwayView;
     const bool offsetView =
@@ -342,7 +349,8 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
                        view.result.Size() == pixels * 4 * sizeof(rocks::uint16) &&
                        (!view.copyWithPlanes || view.copy.Size() == pixels * 4) &&
                        view.depth.Size() == pixels * sizeof(float) &&
-                       view.planes.Size() == pixels && view.pixelDepth.Size() == pixels;
+                       view.planes.Size() == pixels && view.pixelDepth.Size() == pixels &&
+                       view.vertexProbeWeights.Size() == pixels * SceneSupplyVertexProbeCorners;
     check(sized, "the scene supply view reads back its colors, copy, depth and references");
     if (!sized) {
         printf("    %s scene supply %ux %s view: no readback\n", label, samples, name);
@@ -418,43 +426,48 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
         check(copyNonZero >= SupplyMinimumPixels, "the scene color copy is not empty");
     }
 
-    // probe G는 view마다 하나다(viewport uv 두 point 표본).
+    // probe G는 view마다 하나다(viewport uv 세 point 표본).
     bool pairAmbiguous = false;
-    const double pair = SupplyProbePair(view, false, true, pairAmbiguous);
+    const double pair = SupplyProbePair(view, false, true, true, pairAmbiguous);
     bool flipAmbiguous = false;
-    const double pairFlipped = SupplyProbePair(view, true, true, flipAmbiguous);
+    const double pairFlipped = SupplyProbePair(view, true, true, true, flipAmbiguous);
     bool originAmbiguous = false;
-    const double pairNoOrigin = SupplyProbePair(view, false, false, originAmbiguous);
+    const double pairNoOrigin = SupplyProbePair(view, false, false, true, originAmbiguous);
+    bool clampAmbiguous = false;
+    const double pairNoClamp = SupplyProbePair(view, false, true, false, clampAmbiguous);
     check(!pairAmbiguous, "the probe viewport uv points sample texel centers");
+    rocks::render::SceneTextureLookupInputs farInputs;
+    farInputs.customDepth = customDepth;
     const double probeBlue =
-        SupplySaturate(
-            rocks::render::SceneTextureLookupValue(SupplyCustomDepthId, 0.0, customDepth).x *
-            SceneSupplyProbeCustomDepthScale) *
+        SupplySaturate(rocks::render::SceneTextureLookupValue(SupplyCustomDepthId, farInputs).x *
+                       SceneSupplyProbeCustomDepthScale) *
             SceneSupplyProbeCustomDepthWeight +
         view.renderSize.x * SceneSupplyProbeSizeScale;
     const double probeOpacity =
-        rocks::render::SceneTextureLookupValue(SupplySeparateTranslucencyId, 0.0, customDepth).x;
+        rocks::render::SceneTextureLookupValue(SupplySeparateTranslucencyId, farInputs).x;
     check(probeOpacity == 1.0, "the probe opacity (SeparateTranslucency) is 1");
 
-    // 정점 probe 기대다: 네 정점이 읽은 깊이가 같아야(평평한 벽) 보간 결과가 상수다.
-    double vertexProbe = 0.0;
+    // 정점 probe 정점 값이다: 정점마다 그 화면 정렬 uv texel의 깊이 창(기운 벽이라 정점마다
+    // 다르다 — 28.7.1절 RS5f2a)이고, 픽셀 값은 삼각형 무게중심 보간이다. flipped는 정점 단계 화면
+    // 정렬 uv의 y 뒤집기 판이다.
+    double vertexValues[SceneSupplyVertexProbeCorners] = {};
+    double vertexFlipped[SceneSupplyVertexProbeCorners] = {};
     if (view.vertexProbeProjected) {
-        double low = 1e300;
-        double high = -1e300;
-        for (const rocks::IntVec2& corner : view.vertexProbeTexels) {
-            const double depth = SupplySceneDepth(view, corner.x, corner.y);
-            low = rocks::math::Min(low, depth);
-            high = rocks::math::Max(high, depth);
+        for (rocks::uint32 corner = 0; corner < SceneSupplyVertexProbeCorners; ++corner) {
+            const rocks::IntVec2 texel = view.vertexProbeTexels[corner];
+            const auto value = [&](double depth) noexcept {
+                return SupplySaturate((depth - SceneSupplyVertexProbeDepthLow) /
+                                      SceneSupplyVertexProbeDepthWidth) *
+                       view.preExposure;
+            };
+            const double depth = SupplySceneDepth(view, texel.x, texel.y);
+            vertexValues[corner] = value(depth);
+            vertexFlipped[corner] =
+                value(SupplySceneDepth(view, texel.x, SupplyFlipY(view, texel.y)));
+            printf("    %s scene supply %ux %s vertex probe corner %u: texel (%d, %d), depth "
+                   "%.3f cm, value %.4f\n",
+                   label, samples, name, corner, texel.x, texel.y, depth, vertexValues[corner]);
         }
-
-        check(high - low <= SupplyVertexProbeDepthSpread,
-              "the vertex probe corners read one wall depth");
-        vertexProbe = SupplySaturate((low - SceneSupplyVertexProbeDepthLow) /
-                                     SceneSupplyVertexProbeDepthWidth) *
-                      view.preExposure;
-        printf("    %s scene supply %ux %s vertex probe: corner depth %.3f..%.3f cm, expected "
-               "%.4f\n",
-               label, samples, name, low, high, vertexProbe);
     }
 
     check(view.vertexProbeProjected == away,
@@ -475,7 +488,9 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
                 continue;
             }
 
-            if (plane == SceneSupplySilhouette || !InsideViewRect(view, x, y, SupplyViewEdge)) {
+            // GBuffer probe(옆 view만 본다)는 MaterialSceneSupplyGBuffer가 대조한다.
+            if (plane == SceneSupplySilhouette || plane > SceneSupplyVertexProbePlane ||
+                !InsideViewRect(view, x, y, SupplyViewEdge)) {
                 ++ambiguous;
                 continue;
             }
@@ -601,13 +616,27 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
                     const double noOrigin[3] = {expected[0], pairNoOrigin * view.preExposure,
                                                 expected[2]};
                     SupplyCountAlternative(totals, ProbePairNoViewOrigin, noOrigin, expected, true);
+                    const double noClamp[3] = {expected[0], pairNoClamp * view.preExposure,
+                                               expected[2]};
+                    SupplyCountAlternative(totals, ProbePairNoClamp, noClamp, expected, true);
                 }
             } else if (plane == SceneSupplyVertexProbePlane && view.vertexProbeProjected) {
                 probe = true;
                 ++totals.vertexProbePixels;
-                expected[0] = vertexProbe;
-                expected[1] = vertexProbe;
-                expected[2] = vertexProbe;
+                const float* weights =
+                    view.vertexProbeWeights.Data() + texel * SceneSupplyVertexProbeCorners;
+                double value = 0.0;
+                double flipped = 0.0;
+                for (rocks::uint32 corner = 0; corner < SceneSupplyVertexProbeCorners; ++corner) {
+                    value += weights[corner] * vertexValues[corner];
+                    flipped += weights[corner] * vertexFlipped[corner];
+                }
+
+                expected[0] = value;
+                expected[1] = value;
+                expected[2] = value;
+                const double wrong[3] = {flipped, flipped, flipped};
+                SupplyCountAlternative(totals, VertexProbeFlipY, wrong, expected, true);
             } else {
                 ++ambiguous;
                 continue;
@@ -663,9 +692,11 @@ void CheckSceneSupplyView(const char* label, rocks::uint32 samples, rocks::uint3
 void CheckSceneSupplyScene(const char* label, const SceneSupplyReadback& run,
                            SceneSupplyCheck check) noexcept {
     SupplyTotals totals;
-    for (rocks::uint32 index = 0; index < SceneSupplyViewCount; ++index) {
+    for (rocks::uint32 index = 0; index < SceneSupplyMainViewCount; ++index) {
         CheckSceneSupplyView(label, run.requestedSamples, index, run.views[index], totals, check);
     }
+
+    CheckSceneSupplyGBufferViews(label, run, check);
 
     // 비공허(대조 view 합)다.
     printf("    %s scene supply %ux: depth fade %u open, scene color %u offset matters (%u "
@@ -692,9 +723,11 @@ void CheckSceneSupplyScene(const char* label, const SceneSupplyReadback& run,
     // 출력한다 — RunMsaaScene과 같다). Deferred view는 1표본이다.
     if (run.requestedSamples > 1) {
         const rocks::uint32 forwardViews[] = {SceneSupplyForwardView, SceneSupplyOffsetForwardView,
-                                              SceneSupplyAwayView};
+                                              SceneSupplyAwayView, SceneSupplySideForwardView};
         const rocks::uint32 deferredViews[] = {SceneSupplyDeferredView,
-                                               SceneSupplyOffsetDeferredView};
+                                               SceneSupplyOffsetDeferredView,
+                                               SceneSupplySideDeferredView,
+                                               SceneSupplySideOffsetDeferredView};
         bool forwardTake = true;
         for (const rocks::uint32 index : forwardViews) {
             forwardTake = forwardTake && run.views[index].sampleCount == run.deviceSamples;
@@ -705,14 +738,17 @@ void CheckSceneSupplyScene(const char* label, const SceneSupplyReadback& run,
             deferredSingle = deferredSingle && run.views[index].sampleCount == 1;
         }
 
-        printf("    %s scene supply %ux: device takes %u, forward views take %u, %u and %u "
-               "samples, deferred %u and %u\n",
+        printf("    %s scene supply %ux: device takes %u, forward views take %u, %u, %u and %u "
+               "samples, deferred %u, %u, %u and %u\n",
                label, run.requestedSamples, run.deviceSamples,
                run.views[SceneSupplyForwardView].sampleCount,
                run.views[SceneSupplyOffsetForwardView].sampleCount,
                run.views[SceneSupplyAwayView].sampleCount,
+               run.views[SceneSupplySideForwardView].sampleCount,
                run.views[SceneSupplyDeferredView].sampleCount,
-               run.views[SceneSupplyOffsetDeferredView].sampleCount);
+               run.views[SceneSupplyOffsetDeferredView].sampleCount,
+               run.views[SceneSupplySideDeferredView].sampleCount,
+               run.views[SceneSupplySideOffsetDeferredView].sampleCount);
         check(forwardTake, "the scene supply forward views take the device sample count");
         check(deferredSingle, "the scene supply deferred views are single sampled");
     }
