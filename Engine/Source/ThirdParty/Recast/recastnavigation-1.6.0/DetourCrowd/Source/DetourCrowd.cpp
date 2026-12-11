@@ -681,6 +681,29 @@ void dtCrowd::releaseFilter(const int i)
 	m_filterHeuristicScales[i] = 0.0f;
 }
 
+// ROCKS: a grown tile pool keeps the polygon references (Docs/Design/Navigation 7.6, NV7b2b2).
+bool dtCrowd::rebindNavMesh(dtNavMesh* nav)
+{
+	if (!m_navquery || !nav)
+		return false;
+	if (dtStatusFailed(m_navquery->init(nav, MAX_COMMON_NODES)))
+		return false;
+	if (!m_pathq.rebind(nav))
+		return false;
+
+	for (int i = 0; i < m_maxAgents; ++i)
+	{
+		dtCrowdAgent* ag = &m_agents[i];
+		if (ag->active && ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH)
+		{
+			ag->targetPathqRef = DT_PATHQ_INVALID;
+			ag->targetState = DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE;
+		}
+	}
+
+	return true;
+}
+
 /// @par
 ///
 /// The agent's position will be constrained to the surface of the navigation mesh.

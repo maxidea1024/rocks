@@ -483,7 +483,7 @@ index cebe26b..e2f1623 100644
  struct dtSegInterval
  {
 diff --git a/DetourCrowd/Include/DetourCrowd.h b/DetourCrowd/Include/DetourCrowd.h
-index 854546f..68dd8f2 100644
+index 854546f..2d9de2c 100644
 --- a/DetourCrowd/Include/DetourCrowd.h
 +++ b/DetourCrowd/Include/DetourCrowd.h
 @@ -25,6 +25,7 @@
@@ -643,7 +643,7 @@ index 854546f..68dd8f2 100644
  
  	/// Gets the shared avoidance configuration for the specified index.
  	///  @param[in]		idx		The index of the configuration to retreive. 
-@@ -276,13 +349,86 @@ public:
+@@ -276,13 +349,92 @@ public:
  	/// Adds a new agent to the crowd.
  	///  @param[in]		pos		The requested position of the agent. [(x, y, z)]
  	///  @param[in]		params	The configutation of the agent.
@@ -672,6 +672,12 @@ index 854546f..68dd8f2 100644
 +	/// #updateAgentFilter (which cancels its queued search because the previous filter differs).
 +	///  @param[in]		i	The slot index. An index out of range is ignored.
 +	void releaseFilter(const int i);
++
++	/// ROCKS: Moves the crowd to @p nav, a navmesh with the same polygon references (a grown tile pool;
++	/// Docs/Design/Navigation 7.6, NV7b2b2). The crowd and path queue queries are initialized again, queued
++	/// searches are dropped and their agents wait for the queue again; corridors, boundaries and neighbours stay.
++	/// @return False if a query cannot be initialized for @p nav (the crowd must then be initialized again).
++	bool rebindNavMesh(dtNavMesh* nav);
 +
 +	/// ROCKS: Ends an off-mesh move in progress and resumes the agent: walking, or with @p repath placed back on the
 +	/// navmesh and replanned at the next update (Unreal Engine).
@@ -733,7 +739,7 @@ index 854546f..68dd8f2 100644
  
  	/// Removes the agent from the crowd.
  	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
-@@ -315,15 +461,42 @@ public:
+@@ -315,15 +467,42 @@ public:
  	/// Updates the steering and positions of all agents.
  	///  @param[in]		dt		The time, in seconds, to update the simulation. [Limit: > 0]
  	///  @param[out]	debug	A debug object to load with debug information. [Opt]
@@ -782,7 +788,7 @@ index 854546f..68dd8f2 100644
  
  	/// Gets the search halfExtents [(x, y, z)] used by the crowd for query operations. 
  	/// @return The search halfExtents used by the crowd. [(x, y, z)]
-@@ -341,6 +514,9 @@ public:
+@@ -341,6 +520,9 @@ public:
  	/// @return The crowd's proximity grid.
  	const dtProximityGrid* getGrid() const { return m_grid; }
  
@@ -1087,10 +1093,10 @@ index f5ee8df..802cbf5 100644
  	// Explicitly disabled copy constructor and copy assignment operator.
  	dtPathCorridor(const dtPathCorridor&);
 diff --git a/DetourCrowd/Include/DetourPathQueue.h b/DetourCrowd/Include/DetourPathQueue.h
-index 310721e..ab6e0f0 100644
+index 310721e..c462de4 100644
 --- a/DetourCrowd/Include/DetourPathQueue.h
 +++ b/DetourCrowd/Include/DetourPathQueue.h
-@@ -41,6 +41,8 @@ class dtPathQueue
+@@ -41,12 +41,15 @@ class dtPathQueue
  		dtStatus status;
  		int keepAlive;
  		const dtQueryFilter* filter; ///< TODO: This is potentially dangerous!
@@ -1099,7 +1105,14 @@ index 310721e..ab6e0f0 100644
  	};
  	
  	static const int MAX_QUEUE = 8;
-@@ -60,14 +62,21 @@ public:
+ 	PathQuery m_queue[MAX_QUEUE];
+ 	dtPathQueueRef m_nextHandle;
+ 	int m_maxPathSize;
++	int m_maxSearchNodeCount; ///< ROCKS: node count of the query, kept for rebind
+ 	int m_queueHead;
+ 	dtNavMeshQuery* m_navquery;
+ 	
+@@ -60,14 +63,27 @@ public:
  	
  	void update(const int maxIters);
  	
@@ -1117,6 +1130,12 @@ index 310721e..ab6e0f0 100644
 +	/// ROCKS: Drops the request so the queue no longer reads its filter; dtCrowd cancels a request it abandons
 +	/// (Docs/Design/Navigation 7.6). An unknown or invalid reference is ignored.
 +	void cancel(dtPathQueueRef ref);
++
++	/// ROCKS: Drops every request and points the search query at @p nav, a navmesh with the same polygon
++	/// references (a grown tile pool; Docs/Design/Navigation 7.6, NV7b2b2). Request handles keep counting so a
++	/// dropped reference never names a later request.
++	/// @return False if the query cannot be initialized for @p nav.
++	bool rebind(dtNavMesh* nav);
 +	
  	inline const dtNavMeshQuery* getNavQuery() const { return m_navquery; }
  
@@ -1233,7 +1252,7 @@ index 0000000..ee1a76d
 +
 +#endif // DETOURSHAREDBOUNDARY_H
 diff --git a/DetourCrowd/Source/DetourCrowd.cpp b/DetourCrowd/Source/DetourCrowd.cpp
-index d7cdae0..57c5356 100644
+index d7cdae0..25c013e 100644
 --- a/DetourCrowd/Source/DetourCrowd.cpp
 +++ b/DetourCrowd/Source/DetourCrowd.cpp
 @@ -55,6 +55,37 @@ inline float tween(const float t, const float t0, const float t1)
@@ -1446,7 +1465,7 @@ index d7cdae0..57c5356 100644
  }
  
  const dtObstacleAvoidanceParams* dtCrowd::getObstacleAvoidanceParams(const int idx) const
-@@ -498,17 +597,95 @@ dtCrowdAgent* dtCrowd::getEditableAgent(const int idx)
+@@ -498,17 +597,118 @@ dtCrowdAgent* dtCrowd::getEditableAgent(const int idx)
  	return &m_agents[idx];
  }
  
@@ -1535,6 +1554,29 @@ index d7cdae0..57c5356 100644
 +	m_sharedBoundary.forgetFilter(m_filters[i]);
 +	m_filters[i] = 0;
 +	m_filterHeuristicScales[i] = 0.0f;
++}
++
++// ROCKS: a grown tile pool keeps the polygon references (Docs/Design/Navigation 7.6, NV7b2b2).
++bool dtCrowd::rebindNavMesh(dtNavMesh* nav)
++{
++	if (!m_navquery || !nav)
++		return false;
++	if (dtStatusFailed(m_navquery->init(nav, MAX_COMMON_NODES)))
++		return false;
++	if (!m_pathq.rebind(nav))
++		return false;
++
++	for (int i = 0; i < m_maxAgents; ++i)
++	{
++		dtCrowdAgent* ag = &m_agents[i];
++		if (ag->active && ag->targetState == DT_CROWDAGENT_TARGET_WAITING_FOR_PATH)
++		{
++			ag->targetPathqRef = DT_PATHQ_INVALID;
++			ag->targetState = DT_CROWDAGENT_TARGET_WAITING_FOR_QUEUE;
++		}
++	}
++
++	return true;
  }
  
  /// @par
@@ -1546,7 +1588,7 @@ index d7cdae0..57c5356 100644
  {
  	// Find empty slot.
  	int idx = -1;
-@@ -525,13 +702,21 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+@@ -525,13 +725,21 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
  	
  	dtCrowdAgent* ag = &m_agents[idx];		
  
@@ -1570,7 +1612,7 @@ index d7cdae0..57c5356 100644
  	if (dtStatusFailed(status))
  	{
  		dtVcopy(nearest, pos);
-@@ -539,12 +724,14 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+@@ -539,12 +747,14 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
  	}
  	
  	ag->corridor.reset(ref, nearest);
@@ -1585,7 +1627,7 @@ index d7cdae0..57c5356 100644
  	
  	dtVset(ag->dvel, 0,0,0);
  	dtVset(ag->nvel, 0,0,0);
-@@ -573,10 +760,88 @@ void dtCrowd::removeAgent(const int idx)
+@@ -573,10 +783,88 @@ void dtCrowd::removeAgent(const int idx)
  {
  	if (idx >= 0 && idx < m_maxAgents)
  	{
@@ -1674,7 +1716,7 @@ index d7cdae0..57c5356 100644
  bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos)
  {
  	if (idx < 0 || idx >= m_maxAgents)
-@@ -587,7 +852,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
+@@ -587,7 +875,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
  	// Initialize request.
  	ag->targetRef = ref;
  	dtVcopy(ag->targetPos, pos);
@@ -1683,7 +1725,7 @@ index d7cdae0..57c5356 100644
  	ag->targetReplan = true;
  	if (ag->targetRef)
  		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
-@@ -616,7 +881,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
+@@ -616,7 +904,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
  	// Initialize request.
  	ag->targetRef = ref;
  	dtVcopy(ag->targetPos, pos);
@@ -1692,7 +1734,7 @@ index d7cdae0..57c5356 100644
  	ag->targetReplan = false;
  	if (ag->targetRef)
  		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
-@@ -636,7 +901,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
+@@ -636,7 +924,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
  	// Initialize request.
  	ag->targetRef = 0;
  	dtVcopy(ag->targetPos, vel);
@@ -1701,7 +1743,7 @@ index d7cdae0..57c5356 100644
  	ag->targetReplan = false;
  	ag->targetState = DT_CROWDAGENT_TARGET_VELOCITY;
  	
-@@ -654,7 +919,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
+@@ -654,7 +942,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
  	ag->targetRef = 0;
  	dtVset(ag->targetPos, 0,0,0);
  	dtVset(ag->dvel, 0,0,0);
@@ -1710,7 +1752,7 @@ index d7cdae0..57c5356 100644
  	ag->targetReplan = false;
  	ag->targetState = DT_CROWDAGENT_TARGET_NONE;
  	
-@@ -673,6 +938,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
+@@ -673,6 +961,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
  	return n;
  }
  
@@ -1724,7 +1766,7 @@ index d7cdae0..57c5356 100644
  
  void dtCrowd::updateMoveRequest(const float /*dt*/)
  {
-@@ -704,7 +976,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
+@@ -704,7 +999,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
  
  			// Quick search towards the goal.
  			static const int MAX_ITER = 20;
@@ -1735,7 +1777,7 @@ index d7cdae0..57c5356 100644
  			m_navquery->updateSlicedFindPath(MAX_ITER, 0);
  			dtStatus status = 0;
  			if (ag->targetReplan) // && npath > 10)
-@@ -772,7 +1046,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
+@@ -772,7 +1069,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
  	{
  		dtCrowdAgent* ag = queue[i];
  		ag->targetPathqRef = m_pathq.request(ag->corridor.getLastPoly(), ag->targetRef,
@@ -1745,7 +1787,7 @@ index d7cdae0..57c5356 100644
  		if (ag->targetPathqRef != DT_PATHQ_INVALID)
  			ag->targetState = DT_CROWDAGENT_TARGET_WAITING_FOR_PATH;
  	}
-@@ -931,7 +1206,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
+@@ -931,7 +1229,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
  	for (int i = 0; i < nqueue; ++i)
  	{
  		dtCrowdAgent* ag = queue[i];
@@ -1754,7 +1796,7 @@ index d7cdae0..57c5356 100644
  		ag->topologyOptTime = 0;
  	}
  
-@@ -945,27 +1220,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -945,27 +1243,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  	for (int i = 0; i < nagents; ++i)
  	{
  		dtCrowdAgent* ag = agents[i];
@@ -1812,7 +1854,7 @@ index d7cdae0..57c5356 100644
  			dtVcopy(agentPos, nearest);
  
  			if (!agentRef)
-@@ -975,6 +1276,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -975,6 +1299,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  				ag->partial = false;
  				ag->boundary.reset();
  				ag->state = DT_CROWDAGENT_STATE_INVALID;
@@ -1821,7 +1863,7 @@ index d7cdae0..57c5356 100644
  				continue;
  			}
  
-@@ -988,20 +1291,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -988,20 +1314,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  			replan = true;
  		}
  
@@ -1844,7 +1886,7 @@ index d7cdae0..57c5356 100644
  				dtVcopy(ag->targetPos, nearest);
  				replan = true;
  			}
-@@ -1015,7 +1314,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -1015,7 +1337,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  		}
  
  		// If nearby corridor is not valid, replan.
@@ -1853,7 +1895,7 @@ index d7cdae0..57c5356 100644
  		{
  			// Fix current path.
  //			ag->corridor.trimInvalidPath(agentRef, agentPos, m_navquery, &m_filter);
-@@ -1045,60 +1344,110 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -1045,60 +1367,110 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  	
  void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  {
@@ -1867,7 +1909,7 @@ index d7cdae0..57c5356 100644
 +	// everything without active agents).
 +	if (cacheActiveAgents() == 0)
 +		return;
-+
+ 
 +	updateStepPaths(dt, debug);
 +	updateStepProximityData(dt, debug);
 +	updateStepNextMovePoint(dt, debug);
@@ -1877,7 +1919,7 @@ index d7cdae0..57c5356 100644
 +	updateStepCorridor(dt, debug);
 +	updateStepOffMeshAnim(dt, debug);
 +}
- 
++
 +// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
 +void dtCrowd::updateStepPaths(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
 +{
@@ -1929,7 +1971,9 @@ index d7cdae0..57c5356 100644
 +		// by the first polygon area with single area visibility or else by the agent filter.
 +		int sharedIdx = -1;
 +		if (m_raycastSingleArea)
-+		{
+ 		{
+-			ag->boundary.update(ag->corridor.getFirstPoly(), ag->npos, ag->params.collisionQueryRange,
+-								m_navquery, &m_filters[ag->params.queryFilterType]);
 +			unsigned char area = 0;
 +			if (dtStatusSucceed(m_navquery->getAttachedNavMesh()->getPolyArea(ag->corridor.getFirstPoly(), &area)))
 +			{
@@ -1947,9 +1991,7 @@ index d7cdae0..57c5356 100644
 +
 +		// ROCKS: the boundary is chosen again every update. Unreal Engine keeps the distance and validity test, but
 +		// its shared update never records the center, so the test always passes.
- 		{
--			ag->boundary.update(ag->corridor.getFirstPoly(), ag->npos, ag->params.collisionQueryRange,
--								m_navquery, &m_filters[ag->params.queryFilterType]);
++		{
 +			// ROCKS: Unreal Engine segment flags near the path end and ordering by the move direction.
 +			const bool ignoreAtEnd = ag->ncorners > 0 &&
 +				(ag->cornerFlags[ag->ncorners - 1] & (DT_STRAIGHTPATH_OFFMESH_CONNECTION | DT_STRAIGHTPATH_END)) != 0;
@@ -1989,7 +2031,7 @@ index d7cdae0..57c5356 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1106,38 +1455,59 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1106,38 +1478,59 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			continue;
  		
  		// Find corners for steering
@@ -2029,9 +2071,7 @@ index d7cdae0..57c5356 100644
 -			if (debugIdx == i)
 +			const dtQueryFilter* visibilityFilter = agentFilter(ag);
 +			if (m_raycastSingleArea)
- 			{
--				dtVset(debug->optStart, 0,0,0);
--				dtVset(debug->optEnd, 0,0,0);
++			{
 +				unsigned char area = 0;
 +				if (dtStatusFailed(m_navquery->getAttachedNavMesh()->getPolyArea(ag->corridor.getFirstPoly(), &area)))
 +					continue;
@@ -2042,7 +2082,9 @@ index d7cdae0..57c5356 100644
 +			const int firstCheckedIdx = ag->ncorners - 1;
 +			const int lastCheckedIdx = (ag->params.updateFlags & DT_CROWD_OPTIMIZE_VIS_MULTI) ? 1 : firstCheckedIdx;
 +			for (int cornerIdx = firstCheckedIdx; cornerIdx >= lastCheckedIdx; --cornerIdx)
-+			{
+ 			{
+-				dtVset(debug->optStart, 0,0,0);
+-				dtVset(debug->optEnd, 0,0,0);
 +				const float* target = &ag->cornerVerts[cornerIdx * 3];
 +				if (ag->corridor.optimizePathVisibility(target, ag->params.pathOptimizationRange, m_navquery,
 +														visibilityFilter))
@@ -2069,7 +2111,7 @@ index d7cdae0..57c5356 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1154,8 +1524,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1154,8 +1547,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			
  			// Adjust the path over the off-mesh connection.
  			dtPolyRef refs[2];
@@ -2085,7 +2127,7 @@ index d7cdae0..57c5356 100644
  			{
  				dtVcopy(anim->initPos, ag->npos);
  				anim->polyRef = refs[1];
-@@ -1174,11 +1549,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1174,11 +1572,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			}
  		}
  	}
@@ -2104,7 +2146,7 @@ index d7cdae0..57c5356 100644
  
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1201,8 +1580,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1201,8 +1603,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  				calcStraightSteerDirection(ag, dvel);
  			
  			// Calculate speed scale, which tells the agent to slowdown at the end of the path.
@@ -2120,7 +2162,7 @@ index d7cdae0..57c5356 100644
  				
  			ag->desiredSpeed = ag->params.maxSpeed;
  			dtVscale(dvel, dvel, ag->desiredSpeed * speedScale);
-@@ -1233,6 +1617,20 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1233,6 +1640,20 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  					continue;
  				const float dist = dtMathSqrtf(distSqr);
  				const float weight = separationWeight * (1.0f - dtSqr(dist*invSeparationDist));
@@ -2141,7 +2183,7 @@ index d7cdae0..57c5356 100644
  				
  				dtVmad(disp, disp, diff, weight/dist);
  				w += 1.0f;
-@@ -1253,11 +1651,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1253,11 +1674,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		// Set the desired velocity.
  		dtVcopy(ag->dvel, dvel);
  	}
@@ -2164,7 +2206,7 @@ index d7cdae0..57c5356 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1279,29 +1685,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1279,29 +1708,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  				const float* s = ag->boundary.getSegment(j);
  				if (dtTriArea2D(ag->npos, s, s+3) < 0.0f)
  					continue;
@@ -2200,7 +2242,7 @@ index d7cdae0..57c5356 100644
  			m_velocitySampleCount += ns;
  		}
  		else
-@@ -1310,11 +1706,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1310,11 +1729,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			dtVcopy(ag->nvel, ag->dvel);
  		}
  	}
@@ -2218,7 +2260,7 @@ index d7cdae0..57c5356 100644
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
  		integrate(ag, dt);
-@@ -1325,9 +1725,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1325,9 +1748,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  	
  	for (int iter = 0; iter < 4; ++iter)
  	{
@@ -2230,7 +2272,7 @@ index d7cdae0..57c5356 100644
  			const int idx0 = getAgentIndex(ag);
  			
  			if (ag->state != DT_CROWDAGENT_STATE_WALKING)
-@@ -1377,26 +1777,33 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1377,26 +1800,33 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			}
  		}
  		
@@ -2272,7 +2314,7 @@ index d7cdae0..57c5356 100644
  
  		// If not using path, truncate the corridor to just one poly.
  		if (ag->targetState == DT_CROWDAGENT_TARGET_NONE || ag->targetState == DT_CROWDAGENT_TARGET_VELOCITY)
-@@ -1406,11 +1813,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1406,11 +1836,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		}
  
  	}
@@ -2291,7 +2333,7 @@ index d7cdae0..57c5356 100644
  		const int idx = (int)(ag - m_agents);
  		dtCrowdAgentAnimation* anim = &m_agentAnims[idx];
  		if (!anim->active)
-@@ -1424,6 +1835,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1424,6 +1858,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			anim->active = false;
  			// Prepare agent for walking.
  			ag->state = DT_CROWDAGENT_STATE_WALKING;
@@ -2301,7 +2343,7 @@ index d7cdae0..57c5356 100644
  			continue;
  		}
  		
-@@ -1445,5 +1859,141 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1445,5 +1882,141 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		dtVset(ag->vel, 0,0,0);
  		dtVset(ag->dvel, 0,0,0);
  	}
@@ -3461,10 +3503,26 @@ index e54d463..7c1c667 100644
  
  bool dtPathCorridor::fixPathStart(dtPolyRef safeRef, const float* safePos)
 diff --git a/DetourCrowd/Source/DetourPathQueue.cpp b/DetourCrowd/Source/DetourPathQueue.cpp
-index 1ed0cd7..e3a0954 100644
+index 1ed0cd7..da9e9d8 100644
 --- a/DetourCrowd/Source/DetourPathQueue.cpp
 +++ b/DetourCrowd/Source/DetourPathQueue.cpp
-@@ -111,7 +111,7 @@ void dtPathQueue::update(const int maxIters)
+@@ -27,6 +27,7 @@
+ dtPathQueue::dtPathQueue() :
+ 	m_nextHandle(1),
+ 	m_maxPathSize(0),
++	m_maxSearchNodeCount(0),
+ 	m_queueHead(0),
+ 	m_navquery(0)
+ {
+@@ -59,6 +60,7 @@ bool dtPathQueue::init(const int maxPathSize, const int maxSearchNodeCount, dtNa
+ 		return false;
+ 	if (dtStatusFailed(m_navquery->init(nav, maxSearchNodeCount)))
+ 		return false;
++	m_maxSearchNodeCount = maxSearchNodeCount; // ROCKS: rebind
+ 	
+ 	m_maxPathSize = maxPathSize;
+ 	for (int i = 0; i < MAX_QUEUE; ++i)
+@@ -111,7 +113,7 @@ void dtPathQueue::update(const int maxIters)
  		// Handle query start.
  		if (q.status == 0)
  		{
@@ -3473,7 +3531,7 @@ index 1ed0cd7..e3a0954 100644
  		}		
  		// Handle query in progress.
  		if (dtStatusInProgress(q.status))
-@@ -134,6 +134,7 @@ void dtPathQueue::update(const int maxIters)
+@@ -134,6 +136,7 @@ void dtPathQueue::update(const int maxIters)
  
  dtPathQueueRef dtPathQueue::request(dtPolyRef startRef, dtPolyRef endRef,
  									const float* startPos, const float* endPos,
@@ -3481,7 +3539,7 @@ index 1ed0cd7..e3a0954 100644
  									const dtQueryFilter* filter)
  {
  	// Find empty slot
-@@ -163,6 +164,8 @@ dtPathQueueRef dtPathQueue::request(dtPolyRef startRef, dtPolyRef endRef,
+@@ -163,6 +166,8 @@ dtPathQueueRef dtPathQueue::request(dtPolyRef startRef, dtPolyRef endRef,
  	q.status = 0;
  	q.npath = 0;
  	q.filter = filter;
@@ -3490,7 +3548,7 @@ index 1ed0cd7..e3a0954 100644
  	q.keepAlive = 0;
  	
  	return ref;
-@@ -178,6 +181,23 @@ dtStatus dtPathQueue::getRequestStatus(dtPathQueueRef ref) const
+@@ -178,6 +183,40 @@ dtStatus dtPathQueue::getRequestStatus(dtPathQueueRef ref) const
  	return DT_FAILURE;
  }
  
@@ -3509,6 +3567,23 @@ index 1ed0cd7..e3a0954 100644
 +			return;
 +		}
 +	}
++}
++
++// ROCKS: the queue on a grown tile pool (Docs/Design/Navigation 7.6, NV7b2b2).
++bool dtPathQueue::rebind(dtNavMesh* nav)
++{
++	if (!m_navquery)
++		return false;
++
++	for (int i = 0; i < MAX_QUEUE; ++i)
++	{
++		m_queue[i].ref = DT_PATHQ_INVALID;
++		m_queue[i].status = 0;
++	}
++
++	// init keeps the sliced query state; with every slot dropped the next request's
++	// initSlicedFindPath overwrites it before any read.
++	return dtStatusSucceed(m_navquery->init(nav, m_maxSearchNodeCount));
 +}
 +
  dtStatus dtPathQueue::getPathResult(dtPathQueueRef ref, dtPolyRef* path, int* pathSize, const int maxPath)

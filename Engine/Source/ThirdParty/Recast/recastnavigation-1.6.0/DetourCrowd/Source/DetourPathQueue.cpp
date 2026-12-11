@@ -27,6 +27,7 @@
 dtPathQueue::dtPathQueue() :
 	m_nextHandle(1),
 	m_maxPathSize(0),
+	m_maxSearchNodeCount(0),
 	m_queueHead(0),
 	m_navquery(0)
 {
@@ -59,6 +60,7 @@ bool dtPathQueue::init(const int maxPathSize, const int maxSearchNodeCount, dtNa
 		return false;
 	if (dtStatusFailed(m_navquery->init(nav, maxSearchNodeCount)))
 		return false;
+	m_maxSearchNodeCount = maxSearchNodeCount; // ROCKS: rebind
 	
 	m_maxPathSize = maxPathSize;
 	for (int i = 0; i < MAX_QUEUE; ++i)
@@ -196,6 +198,23 @@ void dtPathQueue::cancel(dtPathQueueRef ref)
 			return;
 		}
 	}
+}
+
+// ROCKS: the queue on a grown tile pool (Docs/Design/Navigation 7.6, NV7b2b2).
+bool dtPathQueue::rebind(dtNavMesh* nav)
+{
+	if (!m_navquery)
+		return false;
+
+	for (int i = 0; i < MAX_QUEUE; ++i)
+	{
+		m_queue[i].ref = DT_PATHQ_INVALID;
+		m_queue[i].status = 0;
+	}
+
+	// init keeps the sliced query state; with every slot dropped the next request's
+	// initSlicedFindPath overwrites it before any read.
+	return dtStatusSucceed(m_navquery->init(nav, m_maxSearchNodeCount));
 }
 
 dtStatus dtPathQueue::getPathResult(dtPathQueueRef ref, dtPolyRef* path, int* pathSize, const int maxPath)
