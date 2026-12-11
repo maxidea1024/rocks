@@ -4,6 +4,7 @@
 #include <Core/Delegate.h>
 #include <Core/Diagnostics/RingLogSink.h>
 #include <Core/Text/String.h>
+#include <Localization/Loc.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/OutputLogStyle.h>
 #include <UiFramework/Application/Platform.h>
@@ -21,9 +22,11 @@ class VerticalStack;
 
 // Output Log가 sink를 다시 읽는 간격(초)이다(UE SOutputLog도 Tick에서 모아 갱신한다 — 37.3절).
 inline constexpr double OutputLogRefreshSeconds = 0.2;
-// 콘솔 입력 상자의 기본 힌트다(UE SConsoleInputBox "Enter Console Command").
-inline constexpr StringView OutputLogCommandHint = "Enter Console Command";
-// 글자 복사가 실패해 잃은 항목의 줄 글자다(RingLogEntry::lost — 37.2절).
+// 콘솔 입력 상자의 기본 힌트다(UE SConsoleInputBox "Enter Console Command" — 창 언어를 따른다).
+inline constexpr TextLiteral OutputLogCommandHint =
+    Loc("ToolElements.OutputLog.CommandHint", "Enter Console Command");
+// 글자 복사가 실패해 잃은 항목의 줄 글자다(RingLogEntry::lost — 37.2절). 로그 줄 내용(데이터)이라
+// 번역하지 않는다.
 inline constexpr StringView OutputLogLostMessage = "<message lost: out of memory>";
 
 // Output Log 수준 묶음이다(UE Verbosity 메뉴 — Messages는 Trace·Debug·Info, Warnings는 Warning,
@@ -71,7 +74,8 @@ public:
         Delegate<void(StringView)> onCommand{};
         SuggestionTextBox::SuggestionFactory onSuggestions{};
         SuggestionTextBox::HistoryFactory onHistory{};
-        StringView commandHint = OutputLogCommandHint;
+        // 입력 줄 힌트다(빈 Text면 힌트 없음).
+        Text commandHint = OutputLogCommandHint;
     };
 
     OutputLog(Allocator& allocator, SharedPtr<TextShaper> shaper, Platform platform) noexcept;

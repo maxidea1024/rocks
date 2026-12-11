@@ -1,12 +1,13 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
-#include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <UiCore/InputMetrics.h>
 #include <UiFramework/Application/Application.h>
 #include <UiFramework/Application/UiTimer.h>
 #include <UiFramework/Controls/EditableText.h>
 #include <UiFramework/Controls/EditableTextBox.h>
 #include <ToolElements/Controls/InlineEditableText.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 
@@ -15,6 +16,11 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogInlineEditableText{"UiFramework.InlineEditableText"};
+// 최대 길이를 넘은 글자의 오류다(UE FTextEditHelper::VerifyTextLength "TextTooLong").
+constexpr TextLiteral InlineEditableTextTooLong =
+    Loc("ToolElements.InlineEditableText.TooLong",
+        "This text is too long. It uses {Count} characters of {Max} allowed.",
+        {.note = "Count is the typed length and Max the limit, both in characters."});
 
 } // namespace
 
@@ -46,7 +52,7 @@ Result<void> InlineEditableText::Initialize(Args&& args) noexcept {
     fontSize_ = args.fontSize;
     auto ready = box.Value()->Initialize(args.text, fontSize_);
     if (ready && !args.hint.IsEmpty()) {
-        ready = box.Value()->Editor().SetHintText(Text::FromValue(args.hint));
+        ready = box.Value()->Editor().SetHintText(args.hint);
     }
 
     if (ready) {
@@ -109,9 +115,9 @@ Result<void> InlineEditableText::SetText(StringView text) noexcept {
 }
 
 Result<void> InlineEditableText::ShapeLabel() noexcept {
-    Text text = Text::FromValue(text_.View());
-
-    auto shaped = shaper_->Shape(*label_, text, fontSize_);
+    // 모델 글자는 실행 중 값이라 FromValue로 묶는다(같은 글자면 다시 셰이핑하지 않는다).
+    auto shaped =
+        BindPlainLabel(*label_, shaper_, BlankIfEmpty(Text::FromValue(text_.View())), fontSize_);
     InvalidateLayout();
     return shaped;
 }
@@ -253,15 +259,7 @@ bool InlineEditableText::IsTextAllowed(StringView text, Text& error) const noexc
         auto count = text.TryCountCodePoints();
         if (!count || count.Value() > maximumLength_) {
             const usize length = count ? count.Value() : text.ByteCount();
-            StringBuilder<> message(allocator_);
-            // UE FTextEditHelper::VerifyTextLength 문구다.
-            if (message
-                    .TryAppendFormat("This text is too long. It uses {} characters of {} allowed.",
-                                     length, maximumLength_)
-                    .IsOk()) {
-                error = Text::FromValue(message.View());
-            }
-
+            error = InlineEditableTextTooLong.Format({{"Count", length}, {"Max", maximumLength_}});
             return false;
         }
     }

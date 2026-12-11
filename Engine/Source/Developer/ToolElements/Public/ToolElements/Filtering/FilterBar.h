@@ -27,7 +27,9 @@ class WrapStack;
 //   OR, 다른 범주는 AND — 판정은 앱 몫, UE FFilterCategory).
 //
 // 사용 예:
-//   const FilterBarItem items[] = {{"Mesh", "Type", ThemeSlot::AccentBlue}, ...};
+//   constexpr TextLiteral typeCategory = Loc("Assets.Filter.Type", "Type");
+//   const FilterBarItem items[] = {
+//       {Loc("Assets.Filter.Mesh", "Mesh"), typeCategory, ThemeSlot::AccentBlue}, ...};
 //   auto bar = SharedPtr<FilterBar>::TryMake(allocator, allocator, shaper);
 //   auto built = bar.Value()->Construct({.filters = items, .onChanged = ...});
 //   if (bar.Value()->IsEnabled(0)) { ... }
@@ -39,7 +41,7 @@ class ROCKS_TOOLELEMENTS_API FilterBar final : public Element {
 
 public:
     struct Args {
-        // 필터 목록이다(이름·범주는 복사한다).
+        // 필터 목록이다(이름·범주는 복제해 쥔다 — 빈 이름은 InvalidArgument).
         Span<const FilterBarItem> filters{};
         // 0이면 NormalFontSize다.
         float fontSize = 0;
@@ -85,11 +87,8 @@ protected:
 
 private:
     struct Entry {
-        explicit Entry(Allocator& allocator) noexcept : name(allocator), category(allocator) {
-        }
-
-        String name;
-        String category;
+        Text name;
+        Text category;
         ThemeSlot color = ThemeSlot::Primary;
         SharedPtr<FilterChip> chip;
         // 칩 안 이름 글자다(띠와의 간격을 다시 넣는다 — 부모는 칩 안 가로 줄).
