@@ -1,0 +1,65 @@
+# ScriptRuntime 설계 — EI4 에셋·생성
+
+## 29. 계획(EI4 — 개정 191)
+
+[연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
+
+- EI5g4b `Class<T>.Create()`(23장 27.9절 g4b-D1 — 소유·수명 규칙을 `World.Spawn`과 함께 정한다).
+- EI5g4c2 값으로 고른 클래스의 `World.Spawn`(27.9절 g4c-D1).
+- 비 Optional `Soft<T>` 필드와 그 기본값 `Asset(...)` 리터럴(17장 21절 — 07장 f8a).
+- `Asset`·`Row` 컴파일 사전(24장 28절 h-D5 — 같은 사전 파일의 새 절).
+- EI5c4b 문맥 `Input`·입력 context 유지 자원(20장 24.11절 c4-D3 — 유지 자원 host와 `Asset(...)`이 먼저다).
+- EI5f 오디오(23장 27.1절 — `SoundAsset` 하드 참조 값이 먼저다).
+
+### 29.1 지금 상태(2026-12-12 코드 확인)
+
+- **컴파일러·VM(LC6d5 — SparksRuntime 2.6절):**
+  - `X.Load()`는 VM 언어 함수 `Soft.Load`(`zs2>x`)다. VM이 `VmHost::StartLoad(assetLo, assetHi)`로 요청 handle(`LoadRequest<T>` — Ref, 유지 자원)을 받는다.
+  - `await req`는 `WatchLoad`로 요청 대기를 만든다. host가 `VmSession::CompleteLoad(request, value, error)`로 끝내면 다음 가변 재개 단계에 `Result<T>`를 쓴다. 요청 handle의 관심 반환은 `ReleaseHeld`다.
+  - 결과 `T`의 값은 "0이 아닌 객체 handle"(Ref 1 slot)이고, host가 정하는 약속이다.
+  - `StartLoad`는 asset id만 받는다. `T`(기대 타입)는 host에 가지 않는다.
+  - `Assets.LoadAll<T>`·`Assets.Find<T>`·`LoadRequest.Progress`·`Class.Create`는 host가 묶는 언어 함수(`VmLibrary::Deferred`)이고 지금은 묶이지 않는다(링크 거부).
+  - `World.Spawn`은 prelude에 없다. schema 함수(`effects`의 `spawn` — SL 3.13절)로 노출할 자리다.
+- **host(ScriptRuntime):**
+  - `StartLoad`는 0(계약 위반), `WatchLoad`는 `NotRequest`, `ReleaseHeld`는 아무것도 하지 않는다(`ScriptHost.cpp`).
+  - host 값(`ScriptHostValueKind` — InputAction·CVar)은 상위 bit 표지·종류·번호로 된 Ref 값이다. 살아 있음은 종류별 조회 함수가 답한다(`RegisterHostValueKind`).
+  - `Soft<T>` 값은 Scalar 2 slot `[AssetLo, AssetHi]`(`?`면 앞에 있음 표지)다. 엔진 `SoftObjectReference` 필드·인자·반환과 오간다(EI2f3·EI2g). 노출 Soft의 대상은 `rocks::Asset` 파생 ScriptType이다(시험 `asset_fixture::ScriptPack`).
+- **엔진:**
+  - SE-A1 있음: `AssetManager`의 `RequestAsset`·`OnReady`(Game lane callback — `Pump` 안)·`LoadTicket`·`AssetLease`·`DuplicateLease`·`AcquireResidentLease`·`ReadyMask`·`CancelToken`. `AssetRequest::expectedType`이 다르면 `TypeMismatch`다. 에셋 객체는 World와 다른 Registry(`AssetManager::Registry()`)에 있고 `With(lease, fn)` 안에서 읽는다.
+  - 경로 조회 `AssetLoader::FindByPath(path)`가 있다(`Assets.Find`·런타임 `Asset(...)`의 바탕).
+  - SE-A3 있음: Prefab 런타임 생성 `SpawnPrefab(PrefabWorld&, const AssetLease&, params)`·`SpawnPrefabBatch`(Prefab PF3 이후 — `Prefab/PrefabSpawn.h`). 클래스 생성은 `World::SpawnActorDeferred(TypeId, params)`다.
+  - SE-A2 일부: 클래스 기본값 레코드는 있으나 레코드의 객체 참조는 null만 받는다(참조 의존 수집 없음).
+  - SE-A5 없음: `DataAsset`·데이터 테이블 타입이 코드에 없다.
+  - SE-W7 없음: 스트리밍 셀·`SoftEntityId` 런타임 해석·data layer가 World 공개 헤더에 없다(`SoftEntityId`는 편집기 Prefab·레벨 편집에만 있다).
+
+### 29.2 하위 단계(EI4-D1)
+
+| 하위 단계 | 내용 | 엔진 쪽 선행 |
+|---|---|---|
+| EI4a | 로드: 에셋 값(host 값 `Asset`)과 상주 유지(EI4-D3·D4), `Soft.Load`의 host 구현(`StartLoad`·`WatchLoad`·완료·관심 반환), 기대 타입 검사(EI4-D5), `Assets.LoadAll`·`LoadRequest.Progress`, `Assets.Find`·`Soft<T>`의 런타임 `Asset(...)`, instance당 진행 중 로드 상한(admission) | SE-A1(있음) |
+| EI4b | 생성: `World.Spawn(prefab, at)`(상주 prefab — 에셋 값), 값으로 고른 클래스의 `World.Spawn`(g4c2), `Class.Create`의 소유·수명(g4b), Spawn 안 Awake·Enable의 VM 중첩 진입(EI3 11장 14절에서 넘긴 결정), Spawn 상한(SL 8.4절 — 조각 1,024·단계 8,192) | SE-A3(있음) |
+| EI4c | 하드 참조: Sparks 필드의 에셋 타입 `T`(instance가 lease를 쥔다), 비 Optional `Soft<T>`와 `Asset(...)` 기본값, 클래스 기본값 레코드의 참조 의존 수집, `Asset` 컴파일 사전(사전 파일의 `assets` 절) | SE-A2(엔진 쪽 보강을 이 단계에서 한다) |
+| EI4d | 데이터 에셋·테이블: `DataAsset` 멤버 읽기, `Row<T>`·`@tableRow`, `Row` 컴파일 사전 | SE-A5(없음 — 엔진 설계 대기) |
+| EI4e | 스트리밍: `Teleport` prefetch, 다른 셀 Actor 참조(SoftEntityId 해석), data layer(full) | SE-W7(없음 — 엔진 설계 대기) |
+
+- 순서: EI4a → EI4b → EI4c. EI4c가 끝나면 EI5c4b와 EI5f(오디오 세션의 AU3b가 있으면)를 한다. EI4d·EI4e는 엔진 쪽 선행이 생길 때까지 미룬다.
+- 하위 단계마다 상세(절)를 먼저 쓰고 구현한다. 이 계획의 결정은 상세에서 구체화한다.
+
+### 29.3 결정
+
+- **EI4-D2 bridge 모듈:** 에셋 로드는 새 모듈 `ScriptAssets`(ScriptRuntime·AssetRuntime 의존)에 둔다. EI3 11장 14절의 기능 bridge 방침(다른 모듈 의존을 더하는 bridge는 `Script<기능>` 모듈)을 따른다. ScriptRuntime은 AssetRuntime을 모른다: ScriptHost에 로드 공급자 자리(함수 묶음 등록 — host 값 종류 등록과 같은 모양)를 두고 `ScriptAssets`가 채운다. 생성(EI4b)의 모듈은 EI4b 상세에서 정한다(World·Prefab 의존).
+- **EI4-D3 에셋 값은 host 값이다:** 로드 결과 `T`(에셋 객체)는 World Registry의 handle이 아니다(에셋 객체는 AssetManager Registry에 있다 — 같은 handle 공간에 섞으면 `IsAlive`·관찰 규칙이 다른 Registry를 가리킨다). 그래서 새 host 값 종류 `Asset`으로 둔다.
+  - 번호는 `ScriptAssets`의 에셋 표 칸(칸 번호와 세대)이다. 칸은 lease 하나를 쥐고, 같은 AssetId는 칸 하나다(같은 에셋의 값이 `==`로 같다).
+  - 살아 있음은 칸이 그 세대로 쥐고 있는지다(회수된 칸의 낡은 값은 죽은 값 — 관찰은 다른 host 값과 같다).
+- **EI4-D4 상주 유지는 표시 회수다:** SL 7.2절의 "보관하는 동안 상주를 유지한다"를 VM 값의 도달 여부로 정한다. VM Ref 값은 참조 계수 없이 복사되므로(레지스터·필드·컨테이너·대기 항목), 칸을 언제 놓을지는 VM 상태를 훑어야 안다.
+  - VM은 session의 모든 Ref 값(instance 필드, 버퍼 안 원소·멤버, 정지 실행의 frame, 대기 항목, 발행 큐 인자)을 host 값 표지로 걸러 방문하는 진입을 준다(`VmSession`의 방문 함수 — 실행 밖에서만).
+  - `ScriptAssets`는 프레임 끝(스크립트 단계 밖)에 정해진 간격으로 표시 → 표시 없는 칸의 lease 해제를 한다(간격은 이름 있는 상수, 회수 지연은 그 간격까지). `CloseSession`·World 해제는 모든 칸을 놓는다.
+  - 대안 1(instance별 고정 — 값을 얻은 instance가 Detach될 때 놓기)은 값이 VM 안에서 다른 instance로 옮겨 가면(Sparks 필드 쓰기는 host를 거치지 않는다) 옮겨 간 쪽이 죽은 값을 본다. 대안 2(session 끝까지 유지)는 미리 보기처럼 많이 읽고 버리는 쓰임에서 상주가 쌓인다. 대안 3(참조 계수)은 VM의 모든 Ref 복사 자리를 바꿔야 한다. 표시 회수는 UE의 UObject GC(주기 수집)와 같은 모양이다.
+- **EI4-D5 로드 결과의 타입 검사:** `Soft<T>`의 `T`는 로드 때 검사한다(SL 7.4절 `LoadFailed`에 검증 실패가 든다 — 06장 f3 "로드 결과의 타입 검사는 EI4 `Soft.Load`가 한다"). VM `StartLoad`가 기대 타입을 받도록 VM·컴파일러 계약을 넓힌다(모양은 EI4a 상세). 엔진 `AssetRequest::expectedType`의 `TypeMismatch`를 `LoadFailed`로 돌려준다. 쓰는 자리에서 검사하는 안(native 인자 변환 때 IsA)은 잘못된 에셋을 받은 실행이 엉뚱한 자리에서 fault로 끝나 원인을 찾기 어렵다.
+- **EI4-D6 완료 전달:** 요청은 `AssetManager::RequestAsset` + `OnReady(Game lane)`다. callback(Pump 안 — VM 실행 밖)이 결과를 에셋 표 칸에 담고 `CompleteLoad`를 부른다. 요청 handle의 관심 반환(`ReleaseHeld`)은 ticket을 놓는다(같은 에셋의 다른 요청은 그대로다 — AssetManager가 합친다).
+- **EI4-D7 에셋 멤버 읽기는 EI4d로:** 에셋 값의 필드·함수는 에셋 Registry 접근(`With`)이 필요하고 쓰임이 데이터 에셋(SE-A5)이다. EI4a의 에셋 값은 넘기기(native 인자·`World.Spawn`)·비교·보관만 한다.
+
+### 29.4 시험 방침
+
+- 쿠킹 장면은 AssetTestFixtures(`ScriptSoftAssets.h` 등)를 넓혀 쓴다. 로드 순서·완료 시점은 시험이 Pump·IO gate로 정한다(시간·경쟁에 기대지 않는다).
+- 하위 단계마다 양성·음성과 누수 0(VM ledger·에셋 표 칸·lease·ticket)을 본다. 할당 실패 전수는 host 경로마다 둔다.
