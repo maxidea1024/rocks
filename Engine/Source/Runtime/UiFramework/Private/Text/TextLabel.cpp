@@ -482,9 +482,11 @@ Result<void> TextLabel::SetParagraphStyle(const text::ParagraphMetrics& metrics,
         }
     }
 
+    // 외곽선 여백이 그림자를 덮으면 offset이 바뀌어도 여백은 같다 — 그래도 그림자 자리는
+    // 바뀌므로 다시 그린다.
     if (layoutChanged) {
         InvalidateLayout();
-    } else if (shadowColor_ != color) {
+    } else if (shadowColor_ != color || shadowOffset_ != offset) {
         InvalidatePaint();
     }
 
@@ -1079,9 +1081,7 @@ Result<void> TextLabel::BindText(const Text& text, SharedPtr<TextShaper> shaper,
     // 값이 자주 바뀌는 레이블을 매번 묶어도 비용이 없게). 처음 묶거나 shaper·양식이 바뀌면 늘
     // 셰이핑한다. 외곽선만 바뀌면 다시 셰이핑하지 않는다(셰이핑 뒤 넣는 그리기 값이다).
     const bool reshape = !previousText.IsValid() || previousShaper.Get() != shaper.Get() ||
-                         previousStyle.typeface != style.typeface ||
-                         previousStyle.size != style.size ||
-                         previousStyle.letterSpacing != style.letterSpacing;
+                         !previousStyle.SameShaping(style);
     boundText_ = text.Clone();
     boundShaper_ = Move(shaper);
     boundStyle_ = style;

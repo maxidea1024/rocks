@@ -9,7 +9,8 @@ internal static class MetaProbeIdentity
     // Sparks binding 시험(MetaTests.SparksBinding)의 타입이다. rocks::Asset은 probe가 asset 종류 판정을 위해 두는 최소 선언이다.
     private static readonly string[] SparksBindingTypes =
         ["rocks::Asset", "probe::Mood", "probe::Secret", "probe::Cut", "probe::Sound", "probe::Thing", "probe::Sealed", "probe::Internal",
-            "probe::Again", "probe::Vec3d", "probe::Both", "probe::Sword", "probe::Label", "probe::Empty", "probe::Bell", "probe::Quiet", "probe::Note"];
+            "probe::Again", "probe::Vec3d", "probe::Both", "probe::Sword", "probe::Label", "probe::Empty", "probe::Bell", "probe::Quiet", "probe::Note",
+            "rocks::tags::Tag", "rocks::tags::TagSet"];
 
     // Sparks binding 시험의 필드다.
     private static readonly string[] SparksBindingFields =
@@ -22,7 +23,8 @@ internal static class MetaProbeIdentity
             "probe::Value::where", "probe::Vec3d::x", "probe::Vec3d::y", "probe::Vec3d::z", "probe::Thing::tiny", "probe::Thing::small",
             "probe::Thing::wide", "probe::Thing::big", "probe::Thing::huge", "probe::Thing::byMood", "probe::Thing::sounds", "probe::Thing::maybeMood",
             "probe::Thing::leaves", "probe::Thing::key", "probe::Thing::grid", "probe::Tool::count", "probe::Thing::health", "probe::Thing::speed", "probe::Thing::flag",
-            "probe::Thing::level"];
+            "probe::Thing::level", "rocks::tags::Tag::id", "rocks::tags::TagSet::tags", "probe::Thing::marker", "probe::Thing::traits",
+            "probe::Thing::markers", "probe::Thing::byName", "probe::Thing::maybe", "probe::Thing::sets"];
 
     // 리플렉션 함수 시험(MetaTests.Functions)의 함수다.
     private static readonly string[] FunctionNames =
@@ -30,7 +32,7 @@ internal static class MetaProbeIdentity
             "probe::Value::touch", "probe::Child::touch", "probe::Value::Place", "probe::Value::Settle", "probe::Value::Label", "probe::Value::Rest",
             "probe::Value::Guess", "probe::Thing::Jump", "probe::Thing::TryMove", "probe::Thing::TryCount", "probe::Thing::Make", "probe::Thing::Hidden",
             "probe::Thing::Limit", "probe::Thing::Act", "probe::Thing::TryAct", "probe::Thing::Do_It", "probe::Thing::Score", "probe::Thing::Update",
-            "probe::Child::Jump", "probe::Plain::Act", "probe::Thing::TryParse", "probe::Thing::SetScore", "probe::Thing::Pinged",
+            "probe::Child::Jump", "probe::Plain::Act", "probe::Thing::TryParse", "probe::Thing::SetScore", "probe::Thing::Pinged", "probe::Thing::Pick",
             // generic 함수 시험(MetaTests.SparksFunctions — B14 개정 10)의 함수다.
             "probe::Thing::Service", "probe::Thing::Find", "probe::Thing::Count", "probe::Thing::Owner",
             // interface 함수 시험(MetaTests.Interfaces — IF1c)의 함수다.

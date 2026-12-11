@@ -28,6 +28,11 @@ public:
     static Result<graphics::PipelineHandle>
     CreateMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
                        graphics::PixelFormat format) noexcept;
+    // premultiplied 마스크 표면의 A를 덮임률로 읽고 정점 색의 알파에 곱한다(모양 그림자 —
+    // Docs/Design/UiToolkit 45.6절 6항).
+    static Result<graphics::PipelineHandle>
+    CreateAlphaMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                            graphics::PixelFormat format) noexcept;
     // 둥근 상자(채움 + 안쪽 외곽선, straight 알파)를 그린다(UW3a).
     static Result<graphics::PipelineHandle>
     CreateRoundedBoxPipeline(graphics::Device& device, render::ShaderSet& shaders,

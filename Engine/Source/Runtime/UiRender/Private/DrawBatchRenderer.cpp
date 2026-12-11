@@ -1,6 +1,7 @@
 #include <UiRender/DrawBatchRenderer.h>
 #include <RenderBase/EngineShaderTypes.h>
 #include <RenderBase/PipelineStatePresets.h>
+#include <UiRender/UiRoundedBoxConstants.h>
 #include <UiRender/UiShaderTypes.h>
 #include <stddef.h>
 
@@ -13,6 +14,7 @@ enum class UiShader {
     Image,
     Mask,
     Retained,
+    AlphaMask,
     Blur,
     RoundedBox,
     Line,
@@ -28,8 +30,6 @@ constexpr uint32 UiBlurConstantBytes = 64;
 constexpr uint32 UiBlurPassConstantBytes = 64;
 // UiGlass.rsf UiGlassConstants다(GlassShading.h GlassShaderConstants).
 constexpr uint32 UiGlassConstantBytes = 112;
-// UiRoundedBox.rsf UiRoundedBoxConstants(화면·params·반경·외곽선 색)다.
-constexpr uint32 UiRoundedBoxConstantBytes = 64;
 // UiLines.rsf UiLineConstants(화면·params)다.
 constexpr uint32 UiLineConstantBytes = 32;
 
@@ -94,10 +94,13 @@ Result<graphics::PipelineHandle> CreatePipeline(graphics::Device& device,
                                 UiBlurUpsamplePixelType, desc);
     case UiShader::Glass:
         return CreateUiPipeline(device, shaders, UiGlassVertexType, UiGlassPixelType, desc);
+    case UiShader::AlphaMask:
+        return CreateUiPipeline(device, shaders, UiImageVertexType, UiAlphaMaskPixelType, desc);
     case UiShader::Blur:
-    default:
         return CreateUiPipeline(device, shaders, UiBlurVertexType, UiBlurPixelType, desc);
     }
+
+    return Result<graphics::PipelineHandle>::Failure(ErrorCode::InvalidArgument);
 }
 
 } // namespace
@@ -118,6 +121,12 @@ Result<graphics::PipelineHandle>
 DrawBatchRenderer::CreateMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
                                       graphics::PixelFormat format) noexcept {
     return CreatePipeline(device, shaders, format, UiShader::Mask);
+}
+
+Result<graphics::PipelineHandle>
+DrawBatchRenderer::CreateAlphaMaskPipeline(graphics::Device& device, render::ShaderSet& shaders,
+                                           graphics::PixelFormat format) noexcept {
+    return CreatePipeline(device, shaders, format, UiShader::AlphaMask);
 }
 
 Result<graphics::PipelineHandle>

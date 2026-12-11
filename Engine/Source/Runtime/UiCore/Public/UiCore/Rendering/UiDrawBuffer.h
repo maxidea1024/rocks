@@ -33,6 +33,16 @@ public:
     Result<void> AddRetainedPass(UiTextureId target, uint32 width, uint32 height, LinearColor clear,
                                  const DrawBatch& content) noexcept;
 
+    // 다음 대상 앞에 흐림 pass를 쌓는다(Docs/Design/UiToolkit 45.6절 5항). source는 아직 닫지 않은
+    // 묶음에 앞서 쌓인 Retained pass의 타깃이고, target은 그와 같은 크기(width·height)의 다른
+    // 타깃이다. sigma는 타깃 화소 단위 Gaussian σ다. 빈 타깃, source = target, 크기 0·다른 크기,
+    // 유한하지 않거나 음수인 sigma, 앞에 source Retained pass가 없으면 InvalidArgument다.
+    //
+    // 사용 예(마스크를 그린 뒤 흐린다):
+    //   buffer.AddRetainedPass(mask, width, height, {0, 0, 0, 0}, maskBatch);
+    //   buffer.AddBlurPass(mask, blurred, width, height, 4.0f);
+    Result<void> AddBlurPass(UiTextureId source, UiTextureId target, uint32 width, uint32 height,
+                             float sigma) noexcept;
     // 다음 대상 앞에 그릴 장면 pass를 쌓고 그 pass에 packet을 게시하는 통로를 돌려준다. 통로는 다른
     // pass를 쌓기 전까지만 쓸 수 있다.
     Result<UiSceneExtract> AddScenePass(UiTextureId target, uint32 width, uint32 height,

@@ -21,7 +21,7 @@ public abstract class TestsModule : ModuleRules
     private static readonly string[] EditorTestModules = ["EditorBackend", "EditorFramework", "AssetBrowser", "LevelEditor", "Inspector"];
 
     // Tests of runtime modules outside the Object family.
-    private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress"];
+    private static readonly string[] RuntimeTestModules = ["Base", "Core", "PlatformBase", "Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "DeterministicMath", "TraceCapture", "ModuleLoader", "Progress", "Projects"];
 
     // Tests of Core layer development tool modules (Core/Source/Developer) (included in every test executable).
     private static readonly string[] DeveloperTestModules = ["CompressionTraining", "TraceAnalysis"];
@@ -220,7 +220,7 @@ public abstract class TestsModule : ModuleRules
         ["MetaSchema"] = ["ReflectionTestFixtures"],
         ["ModuleLoader"] = ["DynamicModuleTestApi"],
         // The world navigation system tests (Docs/Design/Navigation 4.6 NV2e) read supported agents from a sealed settings context.
-        ["Navigation"] = ["ConfigTestFixtures"],
+        ["Navigation"] = ["ConfigTestFixtures", "ObjectSerialization"],
         ["NodeGraph"] = ["ReflectionText"],
         ["NodeGraphTools"] = ["ReflectionTestFixtures"],
         ["ObjectRuntime"] = ["CoreTypeBindings", "GcSoak", "ObjectSerialization", "ReflectionTestFixtures"],
@@ -254,9 +254,9 @@ public abstract class TestsModule : ModuleRules
         // The script world tests compile Sparks sources (test only, SR-D1) and reuse the script runtime test support (ScriptRuntimeTestSupport.h —
         // Tests header, Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md section 14 EI3b1c); the engine event tests publish from a reflected fixture
         // (EventBeacon — section 13 EI3d1a); the script trace tests decode the script channel (section 16 g3); the tag tests build the World tag
-        // dictionary (section 22 a-D6).
+        // dictionary (section 22 a-D6) and bind the engine tag value fixture actor (section 22.5 EI5a2a).
         ["ScriptWorld"] = ["ScriptRuntime", "SparksCompiler", "SparksTestHost", "ObjectSerialization", "ReflectionTestFixtures", "TraceCapture",
-            "TraceAnalysis", "Tags"],
+            "TraceAnalysis", "Tags", "WorldTestFixtures"],
         ["ShaderCompiler"] = ["DeterministicMath", "RenderBase", "ShaderParameterTestFixtures"],
         ["SparksCompiler"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
         ["SparksTestHost"] = ["Config", "HostConfig", "MetaSchema", "ModuleLoader", "ObjectRuntime", "ReflectionText"],
@@ -391,10 +391,10 @@ public abstract class TestsModule : ModuleRules
             ? $"{support}/Private/Asan/Enabled.cpp" : $"{support}/Private/Asan/Disabled.cpp"));
         string[] dependencies = Layer switch
         {
-            TestLayer.Core => ["Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules],
-            TestLayer.Foundation => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules],
-            TestLayer.Editor => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules, .. EditorTestModules],
-            _ => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", .. DeveloperTestModules, .. ObjectDeveloperModules,
+            TestLayer.Core => ["Launch", "Task", "Localization", "Serialization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules],
+            TestLayer.Foundation => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules],
+            TestLayer.Editor => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules, .. EditorTestModules],
+            _ => ["Launch", "ObjectSerialization", "ReflectionText", "Config", "LogHost", "TraceControl", "HostConfig", "Localization", "Compression", "AsyncCompression", "Crypto", "ContentHashing", "TraceCapture", "ModuleLoader", "Progress", "Projects", .. DeveloperTestModules, .. ObjectDeveloperModules,
                 .. EngineTestDependencies, .. (PluginTests ? PluginTestModules.Select(PluginModuleName).ToArray() : Array.Empty<string>())]
         };
 

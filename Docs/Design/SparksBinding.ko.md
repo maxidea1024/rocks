@@ -2,6 +2,7 @@
 
 이 문서는 Sparks 엔진 연동의 첫 단계 EI1(SparksEngineIntegration 3절 — 실제 엔진 선언에서 binding schema `<모듈>.sparkbind.json`을 생성하고 컴파일러가 실제 엔진 API로 타입을 검사한다)을 어떻게 만드는지 정한다. schema 파일 형식은 SL 10.2절 "binding schema 파일 형식"이 정본이고, 이 문서는 C++ 리플렉션 선언 → schema 항목의 규칙(노출 지정자·타입 대응·이름·검사)과 생성 위치·시험을 정한다. 리플렉션 지정자 목록의 정본은 구현 문서 ReflectionMetadata(지정자 표)다.
 
+- 개정 11(2026-12-11): 태그 대응(B4 — `tags::Tag` → `Tag?`·타입 인자 안 `Tag`, `tags::TagSet` → `TagSet`, 노출할 수 없는 조합 — ScriptRuntime 18장 22.5절).
 - 개정 10(2026-12-11): generic 엔진 함수(B14 — 첫 매개변수 `ClassRef<Base>` → `typeParameters`, 반환 `T?`)와 함수 지정자 `ScriptNonNull`(B11·B14 — 객체 참조 반환을 `?` 없이, host가 null을 계약 위반으로 본다 — ScriptRuntime 15장 19.7절).
 - 개정 9(2026-12-08): 함수 지정자 `ScriptStageDeferred`(B11 — schema `deferred`, `Pure`와 함께 쓰지 않음, ScriptRuntime 12장 15절 b2-D3).
 - 개정 8(2026-12-01): EI1d 계산 속성 구현(12절) — 리뷰 반영(B30 UE 대조 정정, B33 setter 실패는 원인 로그 뒤 값 유지, 경로 대입·가상 접근자·`Changed` host 몫·링크 대조), 파생의 같은 C++ 이름 재선언은 FR 규칙 RMC2703이 먼저 막는다.
@@ -45,6 +46,7 @@ EI1a가 끝나면 컴파일러가 실제 엔진 타입·필드를 읽어 타입 
 | Utf8String, Text | `string`, `Text` | 같음 |
 | Enum | 그 enum의 스크립트 이름(`ScriptType`이어야 한다, Flags enum은 노출할 수 없다 — Sparks enum은 값 하나) | 같음 |
 | Struct — `CoreTypeBindings` 수학 미러 | `binds` 철자로: `Vector2/3/4<float·double>` → `vec2`/`vec3`/`vec4`, `Quaternion<…>` → `quat`, `Rotator<…>` → `Rotator`, `Transform`·`Transform3<…>` → `Transform`, `LinearColor` → `Color`(SL `Color`는 선형 float RGBA). 표 밖의 미러(`Color` 8비트·`IntVec*`·`FrameRate`·커브)와 enum 미러(`InterpCurveModeBinding`)는 노출할 수 없다 | 같음 |
+| Struct — 태그(개정 11) | `tags::Tag` → `Tag?`(빈 Guid가 없음 — Soft와 같다), `tags::TagSet` → `TagSet`(`ScriptType` 없이 이름으로 알아본다). `Optional`·`Result`의 내부, `tags::Tag` Map 키·Set 원소, `tags::TagSet` 컨테이너 원소는 노출할 수 없다(ScriptRuntime 18장 22.5절) | `Tag`, `TagSet` |
 | Struct — 그 밖 | 그 struct의 스크립트 이름(`ScriptType`이어야 한다) | 같음 |
 | ObjectReference, WeakObjectReference | `T?`(T는 대상 클래스의 스크립트 이름 — SL 4장 "그 밖의 객체 필드". `Required`도 `T?`) | `T` |
 | SoftObjectReference | `Soft<T>?`(T는 `asset` 종류 — SL SD19, 빈 값이 있다) | `Soft<T>` |

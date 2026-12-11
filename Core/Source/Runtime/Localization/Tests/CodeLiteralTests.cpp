@@ -255,4 +255,145 @@ TEST(CodeLiteral_AllocationFailuresUnderTheOverrideLeaveNothing) {
     // 실패마다 만든 노드를 되돌렸다(바탕 allocator가 파괴 때 남은 할당을 잡는다).
 }
 
+// 스크립트 `Loc`의 패턴(ScriptRuntime 23.2절 b-D7): 코드 문구 보통 노드(intern하지 않음)이고 원문은
+// 스크립트의 것이다(intern·등록부를 보지 않는다). Format의 pattern이 되고 번역은 키 id로 찾는다.
+TEST(CodeLiteral_ScriptCodeIsAPlainCodeTextPattern) {
+    RegistryScope scope;
+    const CodeTextSource entries[] = {{"CodeTest.Script", "Registry source"}};
+    REQUIRE(SetCodeTextRegistry(Span<const CodeTextSource>(entries)));
+    const uint64 live = GetTextMemoryStats().liveObjects;
+    {
+        auto pattern = Text::ScriptCode("CodeTest.Script", "{Count} coins for {Name}");
+        REQUIRE(pattern);
+        CHECK(IsCodeLiteral(pattern.Value(), "CodeTest.Script", "{Count} coins for {Name}"));
+        CHECK(GetTextMemoryStats().liveObjects == live + 1);
+        CHECK(!pattern.Value().IsEmpty());
+
+        const Text name = Text::FromValue("Kim");
+        const Text line = Text::Format(pattern.Value(), {{"Count", 3}, {"Name", name}});
+        auto resolved = ResolveText(line, TextContextSnapshot::Source());
+        REQUIRE(resolved);
+        CHECK(resolved.Value().value.View() == StringView("3 coins for Kim"));
+
+        const CatalogEntry translation[] = {{CodeKeyTextId("CodeTest.Script"),
+                                             CodeTextSourceRevision("{Count} coins for {Name}"),
+                                             "{Name}: {Count} Muenzen"}};
+        auto catalog = CatalogSnapshot::Create("de", 1, {translation, 1});
+        REQUIRE(catalog);
+        auto german = ResolveText(line, test::localization::ContextOf(catalog.Value()));
+        REQUIRE(german);
+        CHECK(german.Value().value.View() == StringView("Kim: 3 Muenzen"));
+
+        // 같은 키·원문을 다시 만들면 새 노드다(참조 계수 — 스크립트를 다시 읽어도 쌓이지 않는다).
+        const uint64 beforeAgain = GetTextMemoryStats().liveObjects;
+        auto again = Text::ScriptCode("CodeTest.Script", "{Count} coins for {Name}");
+        REQUIRE(again);
+        CHECK(GetTextMemoryStats().liveObjects == beforeAgain + 1);
+        CHECK(again.Value().IsIdentical(pattern.Value()));
+    }
+
+    CHECK(GetTextMemoryStats().liveObjects == live);
+}
+
+TEST(CodeLiteral_ScriptCodeRejectsBadKeysAndSources) {
+    const StringView badKeys[] = {"", ".A", "A..B", "A-B"};
+    for (const StringView key : badKeys) {
+        auto made = Text::ScriptCode(key, "x");
+        CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
+    }
+
+    char longSource[MaxTextLiteralBytes + 1];
+    for (char& value : longSource) {
+        value = 's';
+    }
+
+    const char withNul[] = {'a', '\0', 'b'};
+    const StringView badSources[] = {
+        "",       StringView(withNul, sizeof(withNul)), StringView(longSource, sizeof(longSource)),
+        "{Count", "{Count, plural, one {#}}",           "}"};
+    for (const StringView source : badSources) {
+        auto made = Text::ScriptCode("CodeTest.Bad", source);
+        CHECK(!made && made.Error() == ErrorCode::InvalidArgument);
+    }
+
+    auto invalidUtf8 = Text::ScriptCode("CodeTest.Bad", "\xC3");
+    CHECK(!invalidUtf8 && invalidUtf8.Error() != ErrorCode::None);
+    CHECK(Text::ScriptCode("CodeTest.Bad", StringView(longSource, MaxTextLiteralBytes)));
+}
+
+// 실행 중 키 조회(스크립트 `Text.Find` — b-D8): intern(같은 노드, 할당 없음) → 등록부(보통 노드) →
+// NotFound. 로그를 남기지 않고 놓친 키를 기록하지 않는다(뒤의 CodeLiteral 알림이 그대로 한 번
+// 난다).
+TEST(CodeLiteral_FindCodeTextLooksUpInternThenRegistryQuietly) {
+    RegistryScope scope;
+    SystemAllocator allocator;
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    LevelCounter sink;
+    LogSystem logs(allocator, config);
+    REQUIRE(logs.AddSink(sink) && logs.Start());
+    {
+        LogInstallScope installed(logs);
+        const Text code = Loc("CodeTest.FindInterned", "Interned");
+        const TextMemoryStats before = GetTextMemoryStats();
+        auto interned = Text::FindCodeText("CodeTest.FindInterned");
+        REQUIRE(interned);
+        CHECK(interned.Value().IsIdentical(code, {.maxDepth = 1, .maxWork = 0}));
+        CHECK(GetTextMemoryStats().allocator.totalAllocations == before.allocator.totalAllocations);
+
+        auto missing = Text::FindCodeText("CodeTest.FindMissing");
+        CHECK(!missing && missing.Error() == ErrorCode::NotFound);
+        auto bad = Text::FindCodeText("Bad..Key");
+        CHECK(!bad && bad.Error() == ErrorCode::InvalidArgument);
+
+        const CodeTextSource entries[] = {{"CodeTest.FindRegistered", "Registered"}};
+        REQUIRE(SetCodeTextRegistry(Span<const CodeTextSource>(entries)));
+        const uint64 live = GetTextMemoryStats().liveObjects;
+        {
+            auto registered = Text::FindCodeText("CodeTest.FindRegistered");
+            REQUIRE(registered);
+            CHECK(IsCodeLiteral(registered.Value(), "CodeTest.FindRegistered", "Registered"));
+            CHECK(GetTextMemoryStats().liveObjects == live + 1);
+        }
+
+        CHECK(GetTextMemoryStats().liveObjects == live);
+        (void)logs.Pump();
+        CHECK(sink.warnings == 0 && sink.errors == 0);
+
+        // FindCodeText가 놓친 키를 기록하지 않았으므로 CodeLiteral의 알림이 난다.
+        REQUIRE(Text::CodeLiteral("CodeTest.FindMissing", "Stored"));
+        (void)logs.Pump();
+        CHECK(sink.errors == 1);
+    }
+
+    logs.Stop();
+}
+
+TEST(CodeLiteral_ScriptCodeAndFindAllocationFailuresLeaveNothing) {
+    RegistryScope scope;
+    const CodeTextSource entries[] = {{"CodeTest.FailingFind", "Registered"}};
+    REQUIRE(SetCodeTextRegistry(Span<const CodeTextSource>(entries)));
+    SystemAllocator backing;
+    test::NFailAllocator failing(backing);
+    for (int which = 0; which < 2; ++which) {
+        bool succeeded = false;
+        uint64 failures = 0;
+        for (uint64 attempt = 1; attempt <= 16 && !succeeded; ++attempt) {
+            ScopedTextAllocatorOverride override(failing);
+            failing.FailOnAttempt(attempt);
+            auto made = which == 0 ? Text::ScriptCode("CodeTest.FailingScript", "{N} left")
+                                   : Text::FindCodeText("CodeTest.FailingFind");
+            failing.DisableFailure();
+            if (made) {
+                succeeded = true;
+            } else {
+                ++failures;
+                CHECK(made.Error() == ErrorCode::OutOfMemory);
+            }
+        }
+
+        CHECK(succeeded && failures > 0);
+    }
+}
+
 } // namespace code_literal_tests_file

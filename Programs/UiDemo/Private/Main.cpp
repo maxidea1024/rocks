@@ -13,6 +13,7 @@
 #include "Gallery/MainMenu.h"
 #include "Gallery/OutputLog/OutputLogView.h"
 #include "GameHud.h"
+#include "BoxShadowSelfTest.h"
 #include "LineSelfTest.h"
 #include "ToolFontSelfTest.h"
 #include "AssetBrushSelfTest.h"
@@ -398,6 +399,16 @@ int Run(launch::ApplicationContext& context) noexcept {
         // 선·삼각형 그리기 픽셀(Docs/Design/UiToolkit 30.6절 UV6)이다.
         if (const int lines = VerifyLinePixels(allocator, renderer); lines != 0) {
             return lines;
+        }
+
+        // 상자 그림자 픽셀(Docs/Design/UiToolkit 45.3절 9항)이다.
+        if (const int shadows = VerifyBoxShadowPixels(allocator, renderer); shadows != 0) {
+            return shadows;
+        }
+
+        // 모양 그림자 픽셀(45.6절 11항)이다.
+        if (const int shapes = VerifyContentShadowPixels(allocator, renderer); shapes != 0) {
+            return shapes;
         }
 
         // 갤러리 UI 머티리얼 픽셀·렌더러 진단(Docs/Design/UiToolkit 41.15절 b7b1 5항·b7b2 4항)이다.

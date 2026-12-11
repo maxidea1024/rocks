@@ -137,7 +137,8 @@ var engineVersion = EngineVersion.Read(EngineVersion.PathIn(root));
 var cli = Path.Combine(root, "out/dotnet/bin/Rocks.Build.Cli/Debug/net10.0/Rocks.Build.Cli.dll");
 var fixture = Path.Combine(Path.GetTempPath(), "Rocks SDK 게임 " + Guid.NewGuid().ToString("N"));
 var sdk = Path.Combine(fixture, "installed");
-// 게임 fixture는 템플릿에서 new-project로 만든다(이름 SampleGame — 모듈·타깃·기술자 이름이 같다, Docs/Design/ProjectFiles.ko.md 11절).
+// 게임 fixture는 템플릿에서 new-project로 만든다(이름 SampleGame — 게임 모듈·Game 타깃·기술자 이름이 같고 실행 모듈은 SampleGameLaunch,
+// 실행 파일은 SampleGame이다, Docs/Design/ProjectFiles.ko.md 11절, Docs/Design/RocksStrata 30장 STD127).
 var game = Path.Combine(fixture, "SampleGame");
 // 게임 기본 출력은 <project>/out/<platform>-<target>-<configuration>이다(템플릿 타깃 이름은 Game).
 var output = GameProjectLayout.DefaultOutput(game, "SampleGame", NativeConfiguration.Debug);
@@ -211,10 +212,10 @@ try
             !sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("ProvidesLaunch").GetBoolean(),
             "Engine SDK manifest does not carry the loading phases and the boot marker");
         var sdkEngine = engineManifest.RootElement.GetProperty("EngineVersion");
-        Require(engineManifest.RootElement.GetProperty("Version").GetInt32() == 15 &&
+        Require(engineManifest.RootElement.GetProperty("Version").GetInt32() == 17 &&
             sdkEngine.GetProperty("Major").GetInt32() == engineVersion.Major && sdkEngine.GetProperty("Minor").GetInt32() == engineVersion.Minor &&
             sdkEngine.GetProperty("Patch").GetInt32() == engineVersion.Patch && sdkEngine.EnumerateObject().Count() == 3,
-            "Engine SDK manifest version 15 does not carry the Build/Build.version engine version: " + sdkEngine.GetRawText());
+            "Engine SDK manifest version 17 does not carry the Build/Build.version engine version: " + sdkEngine.GetRawText());
         // 모듈 type(Docs/Design/BuildTargets 3.3절 BS2b)을 싣는다. 게임 빌드가 SDK 모듈도 타깃·구성의 type 검사를 받는다.
         Require(sdkModules.All(module => module.GetProperty("Type").GetString() is "Runtime" or "Developer" or "Editor" or "ServerOnly" or "ClientOnly") &&
             sdkModules.Single(module => module.GetProperty("Name").GetString() == "Core").GetProperty("Type").GetString() == "Runtime",
@@ -281,30 +282,32 @@ try
     }
 
     Require(!File.Exists(Path.Combine(game, "Template.json")) && !File.Exists(Path.Combine(game, "README.ko.md")) &&
-        File.Exists(Path.Combine(game, "SampleGame.Target.cs")) && File.Exists(Path.Combine(game, "Source", "SampleGameModule.cpp")),
+        File.Exists(Path.Combine(game, "SampleGame.Target.cs")) && File.Exists(Path.Combine(game, "SampleGameEditor.Target.cs")) &&
+        File.Exists(Path.Combine(game, "Source", "SampleGame", "SampleGameModule.cpp")) &&
+        File.Exists(Path.Combine(game, "Source", "SampleGameLaunch", "SampleGameLaunchModule.cpp")),
         "new-project copied the wrong files");
     string[] IdsOf(string manifest) => [.. JsonDocument.Parse(File.ReadAllText(manifest)).RootElement.GetProperty("entries").EnumerateArray()
         .Select(entry => entry.GetProperty("id").GetString()!)];
-    string[] templateIds = IdsOf(Path.Combine(root, "Templates", "Game", "Foundation", "FoundationTemplate.rocksids.json"));
-    string[] gameIds = IdsOf(Path.Combine(game, "SampleGame.rocksids.json"));
+    string[] templateIds = IdsOf(Path.Combine(root, "Templates", "Game", "Foundation", "Source", "FoundationTemplate", "FoundationTemplate.rocksids.json"));
+    string[] gameIds = IdsOf(Path.Combine(game, "Source/SampleGame/SampleGame.rocksids.json"));
     Require(gameIds.Length == templateIds.Length && gameIds.Distinct().Count() == gameIds.Length && !gameIds.Intersect(templateIds).Any(),
         "new-project must reissue every identity: " + string.Join(", ", gameIds));
     var occupied = await Cli("new-project", "--template", Path.Combine(root, "Templates", "Game", "Foundation"), "--name", "SampleGame",
         "--destination", fixture, "--sdk", sdk, "--projectfiles", "off");
     Require(occupied.ExitCode != 0 && occupied.StdErr.Contains("already exists and is not empty", StringComparison.Ordinal) &&
-        IdsOf(Path.Combine(game, "SampleGame.rocksids.json")).SequenceEqual(gameIds), "new-project wrote into a non-empty destination: " + occupied.StdErr);
+        IdsOf(Path.Combine(game, "Source/SampleGame/SampleGame.rocksids.json")).SequenceEqual(gameIds), "new-project wrote into a non-empty destination: " + occupied.StdErr);
     // SDK CLI로 --sdk 없이(자기 SDK), 템플릿을 이름(Foundation)으로 SDK에서 찾는다.
     string ownParent = Path.Combine(fixture, "own-sdk");
     Directory.CreateDirectory(ownParent);
     var own = await ProcessRunner.RunAsync(new("dotnet", [Path.Combine(sdk, "Tools", "Rocks.Build.Cli", "Rocks.Build.Cli.dll"), "new-project", "--template",
         "Foundation", "--name", "OwnGame", "--destination", ownParent, "--projectfiles", "off"], root, cliEnvironment, Timeout: TimeSpan.FromMinutes(10)));
     Require(own.ExitCode == 0 && File.Exists(Path.Combine(ownParent, "OwnGame", "OwnGame.rocksproject")) &&
-        !IdsOf(Path.Combine(ownParent, "OwnGame", "OwnGame.rocksids.json")).Intersect(gameIds).Any(),
+        !IdsOf(Path.Combine(ownParent, "OwnGame", "Source", "OwnGame", "OwnGame.rocksids.json")).Intersect(gameIds).Any(),
         "new-project from the SDK CLI without --sdk: " + own.StdOut + own.StdErr);
     // 실패 정리: 재발급이 실패하면(깨진 명세) 새로 만든 디렉터리는 지우고, 있던 빈 디렉터리는 비운 채 남긴다.
     string brokenTemplate = Path.Combine(fixture, "broken-template");
     CopyTree(Path.Combine(root, "Templates", "Game", "Foundation"), brokenTemplate);
-    File.WriteAllText(Path.Combine(brokenTemplate, "FoundationTemplate.rocksids.json"), "{ \"schema\": 1, \"entries\": [ { \"kind\": \"type\" } ] }");
+    File.WriteAllText(Path.Combine(brokenTemplate, "Source", "FoundationTemplate", "FoundationTemplate.rocksids.json"), "{ \"schema\": 1, \"entries\": [ { \"kind\": \"type\" } ] }");
     foreach (bool existed in new[] { false, true })
     {
         string target = Path.Combine(ownParent, existed ? "KeptGame" : "FreshGame");
@@ -344,26 +347,29 @@ try
     // 인자로 게임 출력에 미리 컴파일한다(Docs/Design/UnityBuildPch.ko.md 8.4절). 그 Pch action의 모듈 이름은 제공 모듈이지만 엔진
     // 소스를 컴파일하는 것이 아니다.
     Require(initial.Succeeded && initial.ExecutedActions > 0 &&
-        initial.Actions.All(action => action.Module == "SampleGame" || action.Kind == "Pch"),
+        initial.Actions.All(action => action.Module is "SampleGame" or "SampleGameLaunch" || action.Kind == "Pch"),
         "Game build compiled an engine module or failed");
+    // 실행 모듈 SampleGameLaunch의 실행 파일 이름은 ExecutableName(프로젝트 이름)이다.
+    Require(Path.GetFileNameWithoutExtension(initial.ModuleOutputs["SampleGameLaunch"]) == "SampleGame",
+        "The game executable must keep the project name: " + initial.ModuleOutputs["SampleGameLaunch"]);
     Require(initial.Actions.Count(action => action.Kind == "Pch") == 1 && initial.Actions.Single(action => action.Kind == "Pch").Module == "ObjectRuntime" &&
         initial.Actions.Single(action => action.Kind == "Pch").OutputPath.StartsWith(Path.Combine(game, "out"), StringComparison.OrdinalIgnoreCase),
         "Game build must precompile the SDK's shared PCH header once in its own output: " +
         string.Join(", ", initial.Actions.Where(action => action.Kind == "Pch").Select(action => action.Module + " " + action.OutputPath)));
-    var run = await ProcessRunner.RunAsync(new(initial.ModuleOutputs["SampleGame"], [], game, toolchain.Environment));
+    var run = await ProcessRunner.RunAsync(new(initial.ModuleOutputs["SampleGameLaunch"], [], game, toolchain.Environment));
     Require(run.ExitCode == 0, "External game's generated CLASS/PROPERTY runtime failed");
     // 모듈 표(Docs/Design/ModuleLoader 3.2절): SDK Core(ProvidesModuleTable)에 닿는 게임 실행 파일은 모듈 표 TU를 가진다. 표는 SDK 모듈의
     // 진입점과 게임 모듈 자신(템플릿의 SampleGameModule.cpp)을 참조하고 서드파티 모듈은 싣지 않는다. 링크가 성공했으므로 모든 진입점이 있다.
     // 리플렉션 생성 소스만으로 된 SDK 라이브러리(CoreTypeBindings)는 진입점이 없으므로 표에 들지 않는다.
-    var gameTable = File.ReadAllText(Path.Combine(output, "GeneratedSources/SampleGame/SampleGame.ModuleTable.cpp"));
+    var gameTable = File.ReadAllText(Path.Combine(output, "GeneratedSources/SampleGameLaunch/SampleGameLaunch.ModuleTable.cpp"));
     Require(gameTable.Contains("{\"Core\", &RocksModuleEntry_Core, nullptr, 0,", StringComparison.Ordinal) &&
         gameTable.Contains("{\"SampleGame\", &RocksModuleEntry_SampleGame,", StringComparison.Ordinal) &&
         !gameTable.Contains("Zstd", StringComparison.Ordinal) && !gameTable.Contains("CoreTypeBindings", StringComparison.Ordinal) &&
         !gameTable.Contains(sdk, StringComparison.OrdinalIgnoreCase),
         "Game module table does not list the SDK modules and the game module:\n" + gameTable);
-    // 게임 소유 메타데이터 모듈(실행 파일 SampleGame)은 자기 모듈 생성 소스를 내고 그 실행 파일의 번역 단위로 컴파일한다. SDK 모듈의 생성
+    // 게임 소유 메타데이터 모듈(게임 모듈 SampleGame)은 자기 모듈 생성 소스를 내고 그 모듈의 번역 단위로 컴파일한다. SDK 모듈의 생성
     // 소스는 기대하지도 다시 만들지도 않는다(등록 함수의 정의는 SDK 라이브러리에서 링크된다 — 위 실행이 성공했다).
-    // 타입별 생성 소스(GameObject.h의 타입 본문)도 같은 실행 파일의 번역 단위다.
+    // 타입별 생성 소스(GameObject.h의 타입 본문)도 같은 모듈의 번역 단위다.
     string gameModuleSource = Path.Combine(output, "Generated/SampleGame/Source/SampleGame.module.generated.cpp");
     string gameTypeSource = Path.Combine(output, "Generated/SampleGame/Source/Public/GameObject.generated.cpp");
     using (var gameDatabase = JsonDocument.Parse(File.ReadAllText(initial.CompilationDatabasePath)))
@@ -399,11 +405,11 @@ try
     // 빌드 주입 상수(B7): SDK의 Core(ProvidesBuildInfo)에 닿는 게임 실행 파일에 BuildInfo TU가 들어가고, manifest는 SDK 경로를
     // sdk: 키로 쓰며 SDK·프로젝트 절대 경로를 담지 않는다.
     timer.Restart();
-    var gameBuildInfo = Path.Combine(output, "BuildInfo/SampleGame.BuildInfo.txt");
-    Require(File.Exists(gameBuildInfo) && File.Exists(Path.Combine(output, "BuildInfo/SampleGame.BuildInfo.cpp")),
+    var gameBuildInfo = Path.Combine(output, "BuildInfo/SampleGameLaunch.BuildInfo.txt");
+    Require(File.Exists(gameBuildInfo) && File.Exists(Path.Combine(output, "BuildInfo/SampleGameLaunch.BuildInfo.cpp")),
         "Game build did not generate the SampleGame BuildInfo files");
     // SDK 게임 빌드도 타깃 규칙의 종류를 요청에 싣는다: 빌드 정보 TU가 Game을 돌려준다(Docs/Design/BuildTargets 3.2절 BS2a).
-    Require(File.ReadAllText(Path.Combine(output, "BuildInfo/SampleGame.BuildInfo.cpp")).Contains("return TargetType::Game;", StringComparison.Ordinal),
+    Require(File.ReadAllText(Path.Combine(output, "BuildInfo/SampleGameLaunch.BuildInfo.cpp")).Contains("return TargetType::Game;", StringComparison.Ordinal),
         "The SDK game build information must report the Game target type");
     var gameManifest = File.ReadAllText(gameBuildInfo);
     Require(gameManifest.Contains("\ninput: sdk:Headers/", StringComparison.Ordinal) && gameManifest.Contains("\narg: sdk:Configurations/Debug/Libraries/", StringComparison.Ordinal) &&
@@ -415,20 +421,20 @@ try
             "Game BuildInfo manifest contains an absolute host path: " + absolute);
     }
 
-    Require(initial.ToolchainFingerprint is not null && initial.ToolBuildIds.TryGetValue("SampleGame", out var sampleId) &&
+    Require(initial.ToolchainFingerprint is not null && initial.ToolBuildIds.TryGetValue("SampleGameLaunch", out var sampleId) &&
         sampleId == Hashing.Sha256File(gameBuildInfo), "Game action report does not carry the fingerprint and sha256(SampleGame.BuildInfo.txt)");
     // 게임은 SDK manifest의 엔진 버전을 주입한다(저장소 파일을 읽지 않는다 — 여기서는 같은 저장소에서 내보낸 SDK라 값이 같다).
-    var gameSource = File.ReadAllText(Path.Combine(output, "BuildInfo/SampleGame.BuildInfo.cpp"));
-    Require(gameManifest.StartsWith($"rocks-tool-build-id 2\nexecutable: SampleGame\nengine-version: {engineVersion}\n", StringComparison.Ordinal) &&
+    var gameSource = File.ReadAllText(Path.Combine(output, "BuildInfo/SampleGameLaunch.BuildInfo.cpp"));
+    Require(gameManifest.StartsWith($"rocks-tool-build-id 2\nexecutable: SampleGameLaunch\nengine-version: {engineVersion}\n", StringComparison.Ordinal) &&
         gameSource.Contains($"    return {{{engineVersion.Major}, {engineVersion.Minor}, {engineVersion.Patch}}};\n", StringComparison.Ordinal),
         "Game BuildInfo does not carry the SDK engine version:\n" + gameSource);
     Pass("game-buildinfo-sdk-keys", timer.Elapsed);
 
     // 잘못된 새 ID 발급은 이름 변경을 대체하지 못한다. 실패 시 기존 생성물을 보존한다.
     timer.Restart();
-    string gameHeader = Path.Combine(game, "Source/GameObject.h");
-    string gameMain = Path.Combine(game, "Source/Main.cpp");
-    string gameIdentity = Path.Combine(game, "SampleGame.rocksids.json");
+    string gameHeader = Path.Combine(game, "Source/SampleGame/GameObject.h");
+    string gameMain = Path.Combine(game, "Source/SampleGameLaunch/Main.cpp");
+    string gameIdentity = Path.Combine(game, "Source/SampleGame/SampleGame.rocksids.json");
     string generatedIdentityHeader = Path.Combine(output, "Generated/SampleGame/Public/GameObject.generated.h");
     string identityOriginalHeader = File.ReadAllText(gameHeader);
     string originalMain = File.ReadAllText(gameMain);
@@ -462,7 +468,7 @@ try
         var renamedBuild = await Game();
         Require(renamedBuild.ExitCode == 0, "Game failed after explicit identity rename: " + renamedBuild.StdErr);
         var renamedResult = ReadActionReport();
-        var renamedRun = await ProcessRunner.RunAsync(new(renamedResult.ModuleOutputs["SampleGame"], [], game, toolchain.Environment));
+        var renamedRun = await ProcessRunner.RunAsync(new(renamedResult.ModuleOutputs["SampleGameLaunch"], [], game, toolchain.Environment));
         Require(renamedRun.ExitCode == 0, "Renamed game failed at runtime");
         using var identityJson = JsonDocument.Parse(File.ReadAllBytes(gameIdentity));
         var entry = identityJson.RootElement.GetProperty("entries").EnumerateArray()
@@ -518,33 +524,35 @@ try
         Require(!Directory.GetFiles(reflectionSdk, "*.generated.cpp", SearchOption.AllDirectories).Any(), "SDK shipped a reflection generated source");
     }
 
-    // 게임에는 메타데이터 모듈이 둘이다: 라이브러리 GameCore(CoreThing : SDK Base)와 실행 파일 SampleGame
-    // (FixtureChild : GameCore의 CoreThing, SDK Node 참조). 한 빌드 안에서 stage descriptor import와 stage 생성 루트
+    // 게임에는 메타데이터 모듈이 둘이다: 라이브러리 GameCore(CoreThing : SDK Base)와 게임 모듈 SampleGame
+    // (FixtureChild : GameCore의 CoreThing, SDK Node 참조). 실행 모듈 SampleGameLaunch가 둘을 링크해 확인한다. 한 빌드 안에서 stage descriptor import와 stage 생성 루트
     // 치환, 상위 모듈 실패 시 미게시, 지운 리플렉션 헤더의 생성물 삭제를 확인한다.
     var reflectionGame = Path.Combine(fixture, "reflection", "SampleGame");
     var reflectionOutput = GameProjectLayout.DefaultOutput(reflectionGame, "SampleGame", NativeConfiguration.Debug);
     await NewGame(reflectionGame);
     // 같은 템플릿에서 만든 두 프로젝트도 ID가 다르다(V12).
-    Require(!JsonDocument.Parse(File.ReadAllText(Path.Combine(reflectionGame, "SampleGame.rocksids.json"))).RootElement.GetProperty("entries").EnumerateArray()
-        .Select(entry => entry.GetProperty("id").GetString()).Intersect(JsonDocument.Parse(File.ReadAllText(Path.Combine(game, "SampleGame.rocksids.json")))
+    Require(!JsonDocument.Parse(File.ReadAllText(Path.Combine(reflectionGame, "Source/SampleGame/SampleGame.rocksids.json"))).RootElement.GetProperty("entries").EnumerateArray()
+        .Select(entry => entry.GetProperty("id").GetString()).Intersect(JsonDocument.Parse(File.ReadAllText(Path.Combine(game, "Source/SampleGame/SampleGame.rocksids.json")))
         .RootElement.GetProperty("entries").EnumerateArray().Select(entry => entry.GetProperty("id").GetString())).Any(),
         "two projects from the same template share identities");
-    var reflectionRules = Path.Combine(reflectionGame, "SampleGame.Build.cs");
+    var reflectionRules = Path.Combine(reflectionGame, "Source/SampleGame/SampleGame.Build.cs");
     var reflectionRulesText = File.ReadAllText(reflectionRules);
-    Require(reflectionRulesText.Contains("PublicDependencies = [\"ObjectRuntime\", \"Launch\"]", StringComparison.Ordinal) &&
+    Require(reflectionRulesText.Contains("PublicDependencies = [\"ObjectRuntime\"]", StringComparison.Ordinal) &&
         !reflectionRulesText.Contains("Metadata", StringComparison.Ordinal), "Game template rules changed; update the SDK descriptor fixture");
     // ObjectSerialization: 게임이 GameCore의 배열 필드를 그래프로 저장·복원한다(SDK 모듈로 링크만 한다). 리플렉션 헤더(FixtureChild.h 포함)는
-    // 빌드가 표지로 찾는다(Docs/Design/ReflectionFoundations.ko.md 1.10절).
+    // 빌드가 표지로 찾는다(Docs/Design/ReflectionFoundations.ko.md 1.10절). 공개 의존이라 실행 모듈도 그 헤더를 본다.
     File.WriteAllText(reflectionRules, reflectionRulesText
-        .Replace("PublicDependencies = [\"ObjectRuntime\", \"Launch\"]", "PublicDependencies = [\"ObjectRuntime\", \"Launch\", \"GameCore\", \"ObjectSerialization\"]", StringComparison.Ordinal));
+        .Replace("PublicDependencies = [\"ObjectRuntime\"]", "PublicDependencies = [\"ObjectRuntime\", \"GameCore\", \"ObjectSerialization\"]", StringComparison.Ordinal));
     var reflectionProject = Path.Combine(reflectionGame, "SampleGame.rocksproject");
     var reflectionProjectText = File.ReadAllText(reflectionProject);
     const string sampleModuleEntry = "{ \"name\": \"SampleGame\", \"type\": \"Runtime\", \"loadingPhase\": \"Default\" }";
     Require(reflectionProjectText.Contains(sampleModuleEntry, StringComparison.Ordinal), "Game template descriptor changed; update the SDK descriptor fixture");
     // GameCore는 SDK의 시험 fixture 모듈(ReflectionTestFixtures — Developer)에 의존하므로 Developer다(Docs/Design/BuildTargets 3.3절 BD25 — Runtime
-    // 모듈은 Developer 모듈에 의존할 수 없다). 이 게임 빌드는 Debug라 Developer 모듈이 들어간다.
+    // 모듈은 Developer 모듈에 의존할 수 없다). GameCore에 의존하는 게임 모듈 SampleGame도 그래서 Developer다(실행 모듈은 이 규칙에서 빠진다).
+    // 이 게임 빌드는 Debug라 Developer 모듈이 들어간다.
     File.WriteAllText(reflectionProject, reflectionProjectText.Replace(sampleModuleEntry,
-        sampleModuleEntry + ",\n    { \"name\": \"GameCore\", \"type\": \"Developer\", \"loadingPhase\": \"Default\" }", StringComparison.Ordinal));
+        sampleModuleEntry.Replace("Runtime", "Developer", StringComparison.Ordinal) +
+        ",\n    { \"name\": \"GameCore\", \"type\": \"Developer\", \"loadingPhase\": \"Default\" }", StringComparison.Ordinal));
     var coreRules = Path.Combine(reflectionGame, "GameCore.Build.cs");
     const string coreRulesText = """
         using Rocks.Build;
@@ -629,7 +637,7 @@ try
         } // namespace sample
 
         """);
-    var childHeader = Path.Combine(reflectionGame, "Source/FixtureChild.h");
+    var childHeader = Path.Combine(reflectionGame, "Source/SampleGame/FixtureChild.h");
     const string childHeaderText = """
         #pragma once
 
@@ -652,7 +660,7 @@ try
 
         """;
     File.WriteAllText(childHeader, childHeaderText);
-    File.WriteAllText(Path.Combine(reflectionGame, "Source/Main.cpp"), """
+    File.WriteAllText(Path.Combine(reflectionGame, "Source/SampleGameLaunch/Main.cpp"), """
         #include <SampleGame/SampleGame.module.generated.h>
         #include <FixtureChild.generated.h>
         #include <GameCore/CoreThing.generated.h>
@@ -915,20 +923,20 @@ try
         "--field", "sample::CoreThing::path", "--field", "sample::CoreThing::sockets", "--field", "sample::CoreThing::fixtureSlots", "--type", "sample::Socket",
         "--field", "sample::Socket::target", "--field", "sample::Socket::name", "--type", "sample::Extra");
     Require(coreIds.ExitCode == 0, "Could not register the GameCore fixture identities: " + coreIds.StdErr);
-    var fixtureIds = await Ids("add", "--manifest", Path.Combine(reflectionGame, "SampleGame.rocksids.json"),
+    var fixtureIds = await Ids("add", "--manifest", Path.Combine(reflectionGame, "Source/SampleGame/SampleGame.rocksids.json"),
         "--type", "sample::FixtureChild", "--field", "sample::FixtureChild::link");
     Require(fixtureIds.ExitCode == 0, "Could not register the SDK descriptor fixture identities: " + fixtureIds.StdErr);
     Task<ProcessResult> ReflectionGame() => Cli("game", "--sdk", reflectionSdk, "--project", reflectionGame, "--configuration", "Debug");
     var reflectionBuilt = await ReflectionGame();
     Require(reflectionBuilt.ExitCode == 0, "Game importing an SDK descriptor failed: " + reflectionBuilt.StdOut + reflectionBuilt.StdErr);
     var reflectionResult = JsonSerializer.Deserialize<NativeBuildResult>(File.ReadAllText(Path.Combine(reflectionOutput, "action-report.json")))!;
-    Require(reflectionResult.Succeeded && reflectionResult.Actions.All(action => action.Module is "SampleGame" or "GameCore" || action.Kind == "Pch"),
+    Require(reflectionResult.Succeeded && reflectionResult.Actions.All(action => action.Module is "SampleGame" or "SampleGameLaunch" or "GameCore" || action.Kind == "Pch"),
         "Game importing an SDK descriptor compiled an SDK module");
     Require(!Directory.Exists(Path.Combine(reflectionOutput, "Generated/ReflectionTestFixtures")) &&
         !Directory.Exists(Path.Combine(reflectionOutput, "Generated/CoreTypeBindings")),
         "Game build regenerated the SDK module's metadata");
-    // 게임의 두 메타데이터 모듈은 자기 모듈 생성 소스를 내고 컴파일한다: 라이브러리 GameCore는 archive로, 실행 파일 SampleGame은 자기
-    // 번역 단위로. 손으로 쓴 소스가 없는 GameCore도 그래서 archive(ModuleOutputs)가 된다.
+    // 게임의 두 메타데이터 모듈은 자기 모듈 생성 소스를 내고 컴파일한다: 라이브러리 GameCore·SampleGame은 각자
+    // archive로. 손으로 쓴 소스가 없는 GameCore도 그래서 archive(ModuleOutputs)가 된다.
     foreach (string module in new[] { "GameCore", "SampleGame" })
     {
         Require(File.Exists(Path.Combine(reflectionOutput, "Generated", module, "Source", module + ".module.generated.cpp")),
@@ -944,11 +952,11 @@ try
         "A game module with only reflection headers was not built into an archive");
     // 리플렉션 헤더만 가진 모듈도 진입점 모듈이다(Docs/Design/ModuleLoader 3.10절): 게임 모듈 GameCore는 빌드가 만든 진입점 TU를
     // 받고, SDK의 두 메타데이터 모듈은 SDK 라이브러리에 든 진입점으로 모듈 표에 든다.
-    string reflectionTable = File.ReadAllText(Path.Combine(reflectionOutput, "GeneratedSources/SampleGame/SampleGame.ModuleTable.cpp"));
+    string reflectionTable = File.ReadAllText(Path.Combine(reflectionOutput, "GeneratedSources/SampleGameLaunch/SampleGameLaunch.ModuleTable.cpp"));
     Require(File.Exists(Path.Combine(reflectionOutput, "GeneratedSources/GameCore/GameCore.ModuleEntry.cpp")) &&
         new[] { "GameCore", "ReflectionTestFixtures", "CoreTypeBindings" }.All(name => reflectionTable.Contains("RocksModuleEntry_" + name, StringComparison.Ordinal)),
         "Modules with only reflection generated sources must be entry modules in the module table:\n" + reflectionTable);
-    var reflectionRun = await ProcessRunner.RunAsync(new(reflectionResult.ModuleOutputs["SampleGame"], [], reflectionGame, toolchain.Environment));
+    var reflectionRun = await ProcessRunner.RunAsync(new(reflectionResult.ModuleOutputs["SampleGameLaunch"], [], reflectionGame, toolchain.Environment));
     // 19는 주입한 엔진 버전이 SDK manifest의 EngineVersion과 다르다는 뜻이다.
     Require(reflectionRun.ExitCode == 0, $"SDK descriptor import runtime check failed with exit code {reflectionRun.ExitCode}");
 
@@ -1100,7 +1108,7 @@ try
     var gameSnapshot = GameInputSnapshot.Capture(game, output, sdk, []);
     var reportPath = Path.Combine(output, "action-report.json");
     AtomicFile.WriteIfChanged(reportPath, JsonSerializer.Serialize(initial with { Succeeded = false, Failure = "current run pending" }));
-    var changedSource = Path.Combine(game, "Source/GameObject.h");
+    var changedSource = Path.Combine(game, "Source/SampleGame/GameObject.h");
     var oldSource = File.ReadAllText(changedSource);
     try
     {
@@ -1127,27 +1135,27 @@ try
     Pass("game-no-op", timer.Elapsed);
 
     timer.Restart();
-    File.AppendAllText(Path.Combine(game, "Source/Main.cpp"), "\nint RocksBuildGameMarker() noexcept { return 123; }\n");
+    File.AppendAllText(Path.Combine(game, "Source/SampleGameLaunch/Main.cpp"), "\nint RocksBuildGameMarker() noexcept { return 123; }\n");
     Require((await Game()).ExitCode == 0, "Game source edit build failed");
     var edited = ReadActionReport();
     // Main.cpp, BuildInfo 생성 TU(도구 빌드 ID가 바뀜), link.
-    Require(edited.ExecutedActions == 3 && edited.Actions.Where(action => action.Executed).All(action => action.Module == "SampleGame"),
+    Require(edited.ExecutedActions == 3 && edited.Actions.Where(action => action.Executed).All(action => action.Module == "SampleGameLaunch"),
         "Game edit must compile one game source and the BuildInfo TU and relink without engine actions");
     Require(originalFiles.All(pair => Hashing.Sha256File(pair.Key) == pair.Value), "Game build modified installed SDK");
     Pass("game-edit-engine-reuse", timer.Elapsed);
 
     timer.Restart();
     // 모듈 소유 메타데이터: 잘못된 선언은 메타 생성 전에 명확한 진단으로 거부하고 기존 생성물을 바꾸지 않는다.
-    var moduleRulesPath = Path.Combine(game, "SampleGame.Build.cs");
+    var moduleRulesPath = Path.Combine(game, "Source/SampleGame/SampleGame.Build.cs");
     var validModuleRules = File.ReadAllText(moduleRulesPath);
     var generatedHeader = Path.Combine(output, "Generated/SampleGame/Public/GameObject.generated.h");
     var validGeneratedHash = Hashing.Sha256File(generatedHeader);
-    var manifestPath = Path.Combine(game, "SampleGame.rocksids.json");
+    var manifestPath = Path.Combine(game, "Source/SampleGame/SampleGame.rocksids.json");
     var movedManifest = manifestPath + ".moved";
     try
     {
         // 리플렉션 표지를 떼면(헤더 목록이 비면) 활성 항목이 남은 명세가 고아가 된다(RMC2102). 표지가 주석 안에만 있으면 표지가 아니다.
-        var gameHeaderPath = Path.Combine(game, "Source/GameObject.h");
+        var gameHeaderPath = Path.Combine(game, "Source/SampleGame/GameObject.h");
         var validGameHeader = File.ReadAllText(gameHeaderPath);
         var unmarked = validGameHeader.Replace("\nROCKS_CLASS(", "\n// ROCKS_CLASS(", StringComparison.Ordinal);
         Require(unmarked != validGameHeader, "Game header fixture no longer matches (ROCKS_CLASS markup)");
@@ -1159,7 +1167,7 @@ try
         Require(Hashing.Sha256File(generatedHeader) == validGeneratedHash, "Orphan manifest rejection modified generated output");
 
         // 모듈 규칙은 Metadata 목록을 쓰지 않는다(빌드가 찾는다 — 1.10절).
-        var declared = validModuleRules.Replace("        ModuleDirectory = \".\"", "        Metadata = [\"GameObject.h\"],\n        ModuleDirectory = \".\"", StringComparison.Ordinal);
+        var declared = validModuleRules.Replace("        ModuleDirectory = \"Source/SampleGame\"", "        Metadata = [\"GameObject.h\"],\n        ModuleDirectory = \"Source/SampleGame\"", StringComparison.Ordinal);
         Require(declared != validModuleRules, "Module rule fixture no longer matches (ModuleDirectory)");
         File.WriteAllText(moduleRulesPath, declared);
         rejected = await Game();
@@ -1199,7 +1207,7 @@ try
     var sdkManifestPath = Path.Combine(sdk, "rocks-sdk.json");
     var sdkManifestBytes = File.ReadAllBytes(sdkManifestPath);
     var sdkManifestText = File.ReadAllText(sdkManifestPath);
-    Require(sdkManifestText.Contains("\"Version\": 15,", StringComparison.Ordinal), "SDK manifest is not version 15:\n" + sdkManifestText);
+    Require(sdkManifestText.Contains("\"Version\": 17,", StringComparison.Ordinal), "SDK manifest is not version 17:\n" + sdkManifestText);
     SetReadOnly(sdkManifestPath, false);
     try
     {
@@ -1325,7 +1333,7 @@ try
     Pass("sdk-content-and-inventory-integrity", timer.Elapsed);
 
     timer.Restart();
-    var header = Path.Combine(game, "Source/GameObject.h");
+    var header = Path.Combine(game, "Source/SampleGame/GameObject.h");
     var originalHeader = File.ReadAllText(header);
     var generated = Path.Combine(output, "Generated/SampleGame/Public/GameObject.generated.h");
     var generatedHash = Hashing.Sha256File(generated);
@@ -1478,7 +1486,7 @@ try
             var driveReport = JsonSerializer.Deserialize<NativeBuildResult>(File.ReadAllText(Path.Combine(GameProjectLayout.DefaultOutput(gameDrive, "SampleGame", NativeConfiguration.Debug), "action-report.json")))!;
             Require(driveReport.Succeeded && driveReport.ExecutedActions == 0,
                 $"The MSBuild drive-root game build after the CLI build executed {driveReport.ExecutedActions} actions");
-            var driveRun = await ProcessRunner.RunAsync(new(driveReport.ModuleOutputs["SampleGame"], [], gameDrive, toolchain.Environment));
+            var driveRun = await ProcessRunner.RunAsync(new(driveReport.ModuleOutputs["SampleGameLaunch"], [], gameDrive, toolchain.Environment));
             Require(driveRun.ExitCode == 0, "Drive-root game failed at runtime");
         }
         finally
@@ -1577,7 +1585,7 @@ try
     var releaseGame = await Cli("game", "--sdk", releaseSdk, "--project", game, "--configuration", "Release");
     Require(releaseGame.ExitCode == 0, "Release game build against the Release SDK failed: " + releaseGame.StdOut + releaseGame.StdErr);
     var releaseReport = JsonSerializer.Deserialize<NativeBuildResult>(File.ReadAllText(Path.Combine(GameProjectLayout.DefaultOutput(game, "SampleGame", NativeConfiguration.Release), "action-report.json")))!;
-    var releaseRun = await ProcessRunner.RunAsync(new(releaseReport.ModuleOutputs["SampleGame"], [], game, toolchain.Environment));
+    var releaseRun = await ProcessRunner.RunAsync(new(releaseReport.ModuleOutputs["SampleGameLaunch"], [], game, toolchain.Environment));
     Require(releaseRun.ExitCode == 0, "Release ThinLTO game failed at runtime");
     var twoConfigurationDebug = await Cli("game", "--sdk", releaseSdk, "--project", game, "--configuration", "Debug");
     Require(twoConfigurationDebug.ExitCode == 0, "Debug game build against the two-configuration SDK failed: " + twoConfigurationDebug.StdOut +

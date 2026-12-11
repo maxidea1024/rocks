@@ -3,6 +3,15 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 139(2026-12-11): EI5b3a 구현(19장 23.8절 — 현지화 `Text::ScriptCode`·`Text::FindCodeText`, EI5b3을 b3a·b3b·b3c로 나눔). 현지화 4.9·6.3절·개정 9.
+- 개정 138(2026-12-11): EI5b2 구현(19장 23.7절 — VM `Text` 버퍼·host 값 해제 hook·`NewText`, 컴파일러 `NEWLIT` 결과 창, SparksTestHost 가짜 Text·`Run/Localized`). SparksVm 2.2·6.3절, SparksBytecode 개정.
+- 개정 137(2026-12-11): EI5b1 구현(19장 23.6절 — `Loc` 새 꼴 검사 S0430–S0432, 수집 API `LocTextCount`·`LocTextAt`, 글자 `키\n원문`·인자 표 쓰임). SL 3.3·3.5·3.10절·08장, SparksBytecode, SE-G3 정정.
+- 개정 136(2026-12-11): EI5b 설계(19장 23절 — `Loc` 새 꼴과 컴파일 때 대조 S0430–S0432, 수집 API, VM `Text` 버퍼·host 값 해제, `Loc` 공급자, `Text.Find`, 엔진 경계, 하위 단계 b1–b4).
+- 개정 135(2026-12-11): EI5a2c2 구현(18장 22.9절 — Sparks `Array<Tag>`·`Map<K, Tag>`, struct 멤버 `Tag`·`Tag?`·`TagSet`, 컨테이너 안 `TagSet` 거부).
+- 개정 134(2026-12-11): EI5a2c1 구현(18장 22.8절 — Sparks 필드 `Tag`·`Tag?`·`TagSet` 저장, `Set<Tag>` 거부 사유, 레코드 대조 실패 사유).
+- 개정 133(2026-12-11): EI5a2b 구현(18장 22.7절 — 엔진 struct 태그 멤버 배치·그림·쓰기, 컨테이너 원소 `Tag`, fixture ScriptTagBundle).
+- 개정 132(2026-12-11): EI5a2a 구현(18장 22.6절 — 메타 컴파일러 태그 표기, ScriptHost 엔진 태그 필드·인자·결과·계산 속성, 이벤트 태그 인자 거부, fixture ScriptTagActor).
+- 개정 131(2026-12-11): EI5a2 상세(18장 22.5절 — 엔진 `tags::Tag`는 `Tag?`·원소 `Tag`, `tags::TagSet`은 `TagSet`, 변환과 모르는 Guid 규칙, Sparks 필드 저장, 하위 단계 a2a·a2b·a2c). SL 15절·ReflectionExtensions·SparksBinding B4 대응 정정.
 - 개정 130(2026-12-11): EI5a1 구현(18장 22.4절 — VM host 언어 함수·`NewTagSet`, 공급자 표, Tag 내장, `SetTagDictionary`·ScriptSession 연결). capturable 표지는 SL 필드 초기값이 상수식이라 뺐다(22.2절 a-D3).
 - 개정 129(2026-12-11): EI5a 설계(18장 22절 — 이름 번호 공간, TagSet 정규형·UE 의미, VM host 언어 함수 묶기·capturable, runtime 리터럴 공급자·언어 함수 표, Tag 내장과 Tags 의존 근거, `SetTagDictionary`, 하위 단계 a1·a2).
 - 개정 128(2026-12-11): EI5 계획(17장 21절 — 하위 단계 EI5a 리터럴 묶기 틀·Tag, EI5b Loc·Text, EI5c 입력, EI5d CVar, EI5e Time 문맥, EI5f 오디오, EI5g 형식 빈자리, EI5h 컴파일 시 사전 대조, 미룸 목록, 리터럴 공급자 틀).

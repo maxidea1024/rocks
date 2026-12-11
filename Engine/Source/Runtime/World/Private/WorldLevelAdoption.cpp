@@ -12,6 +12,7 @@
 #include <World/Component.generated.h>
 #include <World/Level.generated.h>
 #include <World/SceneComponent.generated.h>
+#include <World/Navigation/NavigationSystem.h>
 #include <World/World.h>
 #include <World/WorldLog.h>
 
@@ -146,6 +147,12 @@ Result<LevelAdoption> World::AdoptLevel(RootRef<Object>&& loaded,
     // 성공이 확정됐다. 살려 둘 것을 Level 레코드로 옮긴다(실패 경로에서는 호출자 소유로 남는다).
     if (LevelRecord* adoptedRecord = FindLevelRecord(level); adoptedRecord != nullptr) {
         adoptedRecord->keepAlive = Move(options.keepAlive);
+    }
+
+    // 내비게이션에 레벨 데이터를 넘긴다(Docs/Design/Navigation 5.4절 — 편입이 확정된 뒤, Actor 시작
+    // 앞. 데이터가 없어도 부른다).
+    if (navigationSystem_ != nullptr) {
+        navigationSystem_->OnLevelAdopting(level, options.navigationData);
     }
 
     // --- 5·6. Actor 정리·부착 재구성·수명(29.2절 3·5·6) ---

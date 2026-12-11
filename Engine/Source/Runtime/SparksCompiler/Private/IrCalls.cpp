@@ -614,11 +614,21 @@ uint32 IrBuilder::LowerZero(uint32 type, uint32 node) noexcept {
 
 uint32 IrBuilder::LowerLiteralCall(uint32 node, uint32 literal, Span<const uint32> arguments,
                                    uint32 type) noexcept {
-    // 검증 리터럴: 첫 인자(이름 문자열)와 나머지 인자(Loc의 이름 지정 인자)를 NEW로 넘긴다.
+    // 검증 리터럴: 첫 인자(이름 문자열 — `Loc`은 키·원문 둘)와 나머지 인자(Loc의 이름 지정 인자)를
+    // NEW로 넘긴다. `Loc`의 번역자용 라벨(`Note`·`MaxChars`)은 실행에 넘기지 않는다(ScriptRuntime
+    // 23.2절 b-D3 — 수집 API만 싣는다).
+    const bool loc = c_.symbols_[literal].name == "Loc";
     Array<uint32> values(checker_.allocator_);
     for (const uint32 argument : arguments) {
         const uint32 valueNode = tree_->Child(argument, 1);
         const uint32 nameNode = tree_->Child(argument, 0);
+        if (loc && nameNode != NoNode) {
+            const StringView label = checker_.binder_.NodeText(module_, nameNode);
+            if (label == "Note" || label == "MaxChars") {
+                continue;
+            }
+        }
+
         const uint32 value = Lower(valueNode, c_.ExpressionType(module_, valueNode));
         const uint32 name =
             nameNode == NoNode ? NoSymbol : AddString(checker_.binder_.NodeText(module_, nameNode));

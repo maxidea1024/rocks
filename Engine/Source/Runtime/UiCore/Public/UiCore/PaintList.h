@@ -15,6 +15,7 @@
 #include <UiCore/PaintBoxKind.h>
 #include <UiCore/PaintPoint.h>
 #include <UiCore/PaintRecordPools.h>
+#include <UiCore/Styles/BoxShadow.h>
 
 namespace rocks::ui {
 
@@ -56,6 +57,14 @@ struct PaintBox {
     Vec2 roundedSize{};
     float outlineWidth = 0.0f;
     LinearColor outlineColor{0, 0, 0, 0};
+    // 상자 그림자다(Docs/Design/UiToolkit 45.3절 — 둥근 상자 기록에만 쓴다). shadowSigma가 0보다
+    // 크면 그림자 기록이다: roundedSize·cornerRadius는 그림자 상자(옮기고 키운 상자)이고, UV는 그
+    // 상자 기준으로 0..1 밖까지 넓힌 사각형이다. 원래 상자(그림자 상자를 offset만큼 거꾸로 옮기고
+    // spread만큼 줄인 상자)는 shadowSourceRadius 반경으로 덮임을 빼 그리지 않는다.
+    float shadowSigma = 0.0f;
+    Vec2 shadowOffset{};
+    float shadowSpread = 0.0f;
+    Vec4 shadowSourceRadius{};
     // 그라데이션이다(25.2절 — UE MakeGradient). None이면 color 단색이고, 아니면 축을 따라 color →
     // endColor로 정점 색을 보간한다(정점 수는 그대로 넷이다).
     GradientAxis gradientAxis = GradientAxis::None;
@@ -121,11 +130,12 @@ public:
     Result<void> TryAddGlyphRun(const Geometry& geometry, Span<const PaintGlyph> glyphs,
                                 LinearColor color, int32 layer, bool useGlyphColor = true) noexcept;
     // glyphs의 외곽선 글리프를 color 한 색으로 기록한다(Docs/Design/UiToolkit 45.2절 6항 — UE
-    // 외곽선 pass). 원본(source.resolver)이 있는 글리프마다 outline으로 resolve한다. 축 정렬
-    // 등배율 변환이면 그 배율(1 포함, 1/16 단위)로 래스터해 창 픽셀에 맞추고, 아니면 배율 1
-    // 래스터를 늘려 그린다. 원본이 없거나 외곽선을 지원하지 않는 글리프는 missing대로 건너뛰거나
-    // 채움 글리프를 color 알파 실루엣으로 그린다(외곽선 그림자 — 45.2절 9항). resolve 실패는 그
-    // 글리프만 건너뛰고 GlyphOutlineFailures()에 세며, 프로세스 첫 실패만 Warning으로 남긴다.
+    // 외곽선 pass). 원본(source.resolver)이 있는 글리프마다 outline으로 resolve한다. 배율 규칙은
+    // TryAddGlyphRun과 같다: 축 정렬 등배율 변환이고 1/16 단위로 맞춘 배율이 1이 아니면 그
+    // 배율로 래스터해 창 픽셀에 맞추고, 아니면 배율 1 래스터를 그린다(배율이 1이 아니면 늘려).
+    // 원본이 없거나 외곽선을 지원하지 않는 글리프는 missing대로 건너뛰거나 채움 글리프를 color
+    // 알파 실루엣으로 그린다(외곽선 그림자 — 45.2절 9항). resolve 실패는 GlyphOutlineFailures()에
+    // 세고(프로세스 첫 실패만 Warning) missing대로 건너뛰거나 실루엣으로 그린다.
     // outline.size가 0이거나 color 알파가 0이면 아무것도 기록하지 않는다. 색·두께·글리프 값이
     // 그릴 수 없는 값이면 InvalidArgument다.
     //
@@ -143,8 +153,25 @@ public:
     // 보존한다.
     Result<void> TryAddBrushRegion(const Geometry& geometry, const Brush& brush, LinearColor color,
                                    int32 layer, Box2<float> localRegion) noexcept;
+    // brush 전체를 그린다. brush에 그림자가 있으면 그림자를 먼저 그린다(45.3절 5항 — 둥근
+    // 상자·알약은 그 반경, 다른 모드는 각진 사각형). 조각 그리기 TryAddBrushRegion은 그림자를
+    // 그리지 않는다.
     Result<void> TryAddBrush(const Geometry& geometry, const Brush& brush, LinearColor color,
                              int32 layer) noexcept;
+    // 상자 그림자를 기록한다(Docs/Design/UiToolkit 45.3절 — CSS box-shadow). geometry 사각형을
+    // shadow.offset만큼 옮기고 spread만큼 키운 둥근 상자(radii는 원래 상자의 모서리 반경, 왼쪽
+    // 위부터 시계 방향)를 σ = blur / 2로 흐리고, 원래 상자 안은 그리지 않는다. 그림자 모서리
+    // 반경은 CSS spread 반경식이다. 그리는 사각형은 그림자 상자를 사방 ceil(3σ)만큼 넓힌다. 색
+    // 알파가 0이거나 그림자 상자 크기가 0 이하이면 아무것도 기록하지 않는다(성공). 값이 유한하지
+    // 않거나 blur·반경이 음수이거나 geometry 크기가 음수면 InvalidArgument이고 목록은 그대로다.
+    // 상속 불투명도는 색 알파에 곱한다.
+    //
+    // 사용 예(카드 아래 그림자 → 카드):
+    //   (void)list.TryAddBoxShadow(geometry, {8, 8, 8, 8}, {.offset = {0, 4}, .blur = 12,
+    //                              .color = {0, 0, 0, 0.35f}}, layer);
+    //   (void)list.TryAddBrush(geometry, card, {1, 1, 1, 1}, layer);
+    Result<void> TryAddBoxShadow(const Geometry& geometry, Vec4 radii, const PaintBoxShadow& shadow,
+                                 int32 layer) noexcept;
     // 그라데이션을 기록한다(25.2절 — UE FSlateDrawElement::MakeGradient). 스톱 N개를 N − 1칸으로
     // 나눠 칸마다 앞 색 → 뒤 색이다. cornerRadius가 0이 아니면 모든 칸이 그라데이션 전체 크기의
     // 둥근 상자이고 UV는 칸의 부분 구간이다(칸 경계에 이음새가 없고 명령이 하나로 묶인다). 스톱이

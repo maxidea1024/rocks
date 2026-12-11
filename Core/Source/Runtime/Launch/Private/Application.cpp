@@ -12,6 +12,7 @@
 #include <Core/Error.h>
 #include <Core/Memory/BinnedAllocator.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Core/Text/String.h>
 #include <Core/Text/StringBuilder.h>
 #include <Launch/Application.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -22,6 +23,8 @@
 #include <Platform/Memory.h>
 #include <Platform/Process.h>
 #include <Platform/ProcessEntry.h>
+#include <Projects/ProjectDescriptor.h>
+#include <Projects/ProjectLocation.h>
 
 #include <stdio.h>
 #include <string.h>
@@ -41,6 +44,15 @@ constexpr usize DiagnosticLineBytes = 256;
 
 // 정리 뒤 lease가 남은 모듈을 이름까지 기록하는 상한이다(넘는 모듈은 수만 기록한다).
 constexpr usize MaxLeaseReportNames = 16;
+
+// 프로젝트 manifest가 있는 게임 Editor 빌드 출력 폴더 이름의 조각이다(Docs/Design/RocksStrata
+// 30.4절 6 — 빌드 CLI GameProjectLayout과 같은 `<호스트>-<타깃 소문자>-<구성 소문자>`). 프로젝트를
+// 여는 앱(Strata)은 Windows·macOS 데스크톱에만 있다.
+constexpr StringView ProjectBuildHost = ROCKS_PLATFORM_WINDOWS ? "windows" : "macos";
+constexpr StringView ProjectBuildConfiguration = ROCKS_BUILD_DEBUG         ? "debug"
+                                                 : ROCKS_BUILD_DEVELOPMENT ? "development"
+                                                                           : "release";
+constexpr StringView ProjectEditorTargetSuffix = "editor";
 
 #if !ROCKS_MONOLITHIC
 // Modular 진입의 manifest 경로 칸과 실패 줄 칸이다(실행 파일 경로 + manifest 이름, report 문구를
@@ -112,9 +124,12 @@ uint32 OrDefault(uint32 value, uint32 fallback) noexcept {
 class ApplicationRunner {
 public:
     ApplicationRunner(const ApplicationDescription& description, int argc, wchar_t** wide,
-                      char** narrow, bool embedded, ModuleLoader* preloaded) noexcept
+                      char** narrow, bool embedded, ModuleLoader* preloaded,
+                      const char* manifestName) noexcept
         : description_(description), argc_(argc), wide_(wide), narrow_(narrow), embedded_(embedded),
-          settings_(description.settings), preloaded_(preloaded) {
+          settings_(description.settings), projectDirectory_(allocator_),
+          projectName_(allocator_), projectManifest_(allocator_), preloaded_(preloaded),
+          manifestName_(manifestName) {
     }
 
     int Run() noexcept;
@@ -124,7 +139,7 @@ public:
     }
 
 private:
-    static constexpr usize StageCount = 6;
+    static constexpr usize StageCount = 7;
 
     // 보호 프레임 안의 본문이다(인라인되지 않는 별도 함수, D34).
     static int GuardedStages(void* context) noexcept;
@@ -152,8 +167,12 @@ private:
     static void StopDefaultAllocator(ApplicationRunner& runner) noexcept;
     static bool StartToolLog(ApplicationRunner& runner) noexcept;
     static void StopToolLog(ApplicationRunner& runner) noexcept;
+    static bool StartProject(ApplicationRunner& runner) noexcept;
+    static void StopProject(ApplicationRunner& runner) noexcept;
     static bool StartModules(ApplicationRunner& runner) noexcept;
     static void StopModules(ApplicationRunner& runner) noexcept;
+    // 연 프로젝트의 manifest를 loader에 붙이고 project_에 결과를 싣는다(부트 단계 전).
+    void AttachProject(ModuleLoader& loader) noexcept;
 
     // 프로세스 모듈 로더다(Modular 진입이 만든 것 또는 Monolithic에서 만든 것, 없으면 nullptr).
     ModuleLoader* Loader() noexcept {
@@ -184,6 +203,13 @@ private:
     bool terminationHandlerInstalled_ = false;
     char identity_[detail::BuildIdentityBytes] = {};
     SystemAllocator allocator_;
+    // 연 프로젝트(ApplicationDescription::opensProject)의 폴더·이름·manifest 경로와 결과다
+    // ("Launch.Project"·"Launch.Modules"가 채운다). projectHasModules_는 기술자에 모듈이 있는지다.
+    String projectDirectory_;
+    String projectName_;
+    String projectManifest_;
+    ProjectInfo project_;
+    bool projectHasModules_ = false;
     // 범용 할당자(DefaultAllocatorKind::Binned)다. 설정을 적용한 뒤에 만든다(없으면 allocator_가
     // 범용 할당자다).
     alignas(BinnedAllocator) unsigned char binnedStorage_[sizeof(BinnedAllocator)] = {};
@@ -199,6 +225,9 @@ private:
     // Modular 진입이 manifest로 만든 로더다(빌린다 — 실행 흐름 뒤 그 진입이 파괴한다). 있으면
     // "Launch.Modules"는 로더를 만들지 않고 부트 모듈만 시작한다.
     ModuleLoader* preloaded_ = nullptr;
+    // Modular 진입의 실행 파일 manifest 파일 이름이다(프로젝트 manifest도 같은 이름 — 30.4절 6).
+    // Monolithic·내장 진입은 nullptr이다.
+    const char* manifestName_ = nullptr;
     // 본문 스레드(RunHostedDescription)에서 모듈을 시작·정지하는 중이다.
     bool onHostThread_ = false;
     // 시작 단계와 시작한 단계 기록이다(GuardedStages가 채운다). FinishFromHost가 남은 정리를 한다.
@@ -453,6 +482,126 @@ void ApplicationRunner::StopToolLog(ApplicationRunner& runner) noexcept {
     runner.toolSink_ = nullptr;
 }
 
+bool ApplicationRunner::StartProject(ApplicationRunner& runner) noexcept {
+    if (!runner.description_.opensProject) {
+        return true;
+    }
+
+    // 위치 인자(`--`로 시작하지 않는 것)가 프로젝트다(Docs/Design/RocksStrata 22장 STD43 — Launch로
+    // 옮김). 없으면 프로젝트 없이 시작한다.
+    StringView argument;
+    for (const StringView candidate : ProcessCommandLine::Get().Arguments()) {
+        if (candidate.StartsWith("--")) {
+            continue;
+        }
+
+        if (!argument.IsEmpty()) {
+            Log::Error(LogLaunch, "Only one project argument is accepted: '{First}' and '{Second}'",
+                       argument, candidate);
+            return false;
+        }
+
+        argument = candidate;
+    }
+
+    if (argument.IsEmpty()) {
+        return true;
+    }
+
+    if (auto resolved =
+            ResolveProjectArgument(argument, runner.projectDirectory_, runner.projectName_);
+        !resolved) {
+        Log::Error(LogLaunch,
+                   "The project '{Project}' could not be opened ({Error}); give a folder that "
+                   "holds a .rocksproject file or the file itself",
+                   argument, StringView(ErrorCodeName(resolved.Error())));
+        return false;
+    }
+
+    // 기술자 modules로 프로젝트 manifest가 필요한지 정한다(붙이기는 "Launch.Modules").
+    String descriptorPath(runner.allocator_);
+    if (!descriptorPath.TryAppend(runner.projectDirectory_.View()) ||
+        !descriptorPath.TryAppend("/") || !descriptorPath.TryAppend(runner.projectName_.View()) ||
+        !descriptorPath.TryAppend(ProjectDescriptorExtension)) {
+        Log::Error(LogLaunch, "Out of memory while opening the project '{Project}'", argument);
+        return false;
+    }
+
+    ProjectDescriptor descriptor;
+    if (auto read = descriptor.TryRead(descriptorPath.View()); !read) {
+        Log::Error(LogLaunch, "The project '{Project}' could not be opened: {Reason}", argument,
+                   descriptor.ErrorText());
+        return false;
+    }
+
+    runner.project_.directory = runner.projectDirectory_.View();
+    runner.project_.name = runner.projectName_.View();
+    runner.projectHasModules_ = descriptor.ModuleCount() != 0;
+    runner.project_.modules = runner.projectHasModules_ ? ProjectModulesState::None
+                                                        : ProjectModulesState::NoCodeModules;
+    return true;
+}
+
+void ApplicationRunner::StopProject(ApplicationRunner& runner) noexcept {
+    runner.project_ = ProjectInfo{};
+    runner.projectHasModules_ = false;
+}
+
+void ApplicationRunner::AttachProject(ModuleLoader& loader) noexcept {
+    // 프로젝트 manifest 경로: <프로젝트>/out/<호스트>-<프로젝트 소문자>editor-<구성>/bin/<manifest
+    // 파일 이름>. Monolithic·내장 진입(manifest 이름 없음)은 로더가 NotSupported를 돌려준다.
+    ModuleLoadReport report;
+    bool built = true;
+    if (manifestName_ != nullptr) {
+        built = projectManifest_.TryAppend(projectDirectory_.View()) &&
+                projectManifest_.TryAppend("/out/") &&
+                projectManifest_.TryAppend(ProjectBuildHost) && projectManifest_.TryAppend("-");
+        const StringView name = projectName_.View();
+        for (usize index = 0; built && index < name.ByteCount(); ++index) {
+            const char value = name.Data()[index];
+            const char lower =
+                value >= 'A' && value <= 'Z' ? static_cast<char>(value - 'A' + 'a') : value;
+            built = projectManifest_.TryAppend(StringView(&lower, 1)).IsOk();
+        }
+
+        built = built && projectManifest_.TryAppend(ProjectEditorTargetSuffix) &&
+                projectManifest_.TryAppend("-") &&
+                projectManifest_.TryAppend(ProjectBuildConfiguration) &&
+                projectManifest_.TryAppend("/bin/") &&
+                projectManifest_.TryAppend(StringView(manifestName_));
+    }
+
+    project_.manifestPath = projectManifest_.View();
+    if (!built) {
+        Log::Warning(LogLaunch,
+                     "Out of memory while building the manifest path of project {Project}; "
+                     "starting with engine modules only",
+                     project_.name);
+        report.code = ModuleLoadCode::Incompatible;
+        report.error = ErrorCode::OutOfMemory;
+        project_.modules = ProjectModulesState::Failed;
+        project_.report = report;
+        return;
+    }
+
+    if (!loader.TryAttachManifest(projectManifest_.View(), report)) {
+        project_.modules = ProjectModulesState::Failed;
+        project_.report = report;
+        Log::Warning(LogLaunch,
+                     "Project {Project} modules were not loaded ({Code}, module '{Module}', stage "
+                     "'{Stage}'): {Message}; starting with engine modules only",
+                     project_.name, StringView(ModuleLoadCodeName(report.code)),
+                     StringView(report.failed), StringView(report.stage),
+                     StringView(report.message));
+        return;
+    }
+
+    project_.modules = ProjectModulesState::Attached;
+    project_.attachedModules = loader.AttachedModuleCount();
+    Log::Info(LogLaunch, "Project {Project}: attached {Count} game modules from {Manifest}",
+              project_.name, project_.attachedModules, project_.manifestPath);
+}
+
 bool ApplicationRunner::StartModules(ApplicationRunner& runner) noexcept {
     // 메인 스레드 호스트가 있으면 로더 스레드가 본문 스레드여야 하므로 본문 스레드에서 시작한다
     // (RunHostedDescription). Modular 진입의 로더는 이미 이 스레드가 만들었으므로 여기서 시작한다.
@@ -484,6 +633,12 @@ bool ApplicationRunner::StartModules(ApplicationRunner& runner) noexcept {
     }
 
     ModuleLoader& loader = *runner.Loader();
+    // 연 프로젝트의 게임 모듈 행은 어떤 모듈도 시작하기 전에 붙인다(표를 바꾸면 기록이 다시
+    // 만들어진다 — Docs/Design/RocksStrata 30.4절 2). 실패해도 엔진 모듈로 계속한다.
+    if (runner.projectHasModules_) {
+        runner.AttachProject(loader);
+    }
+
     const ModuleLoadReport started = loader.StartPhase(LoadingPhase::EarliestPossible);
     if (!started.IsOk()) {
         Log::Error(LogLaunch, "Boot module {Module} failed to start ({Code}) at {Stage}: {Message}",
@@ -546,6 +701,7 @@ int ApplicationRunner::RunBody(ApplicationRunner& runner) noexcept {
 
     context.toolLog_ = runner.toolLog_;
     context.settings_ = &runner.settings_;
+    context.project_ = &runner.project_;
     // 메인 스레드 호스트가 있으면 본문을 그 호스트가 만든 스레드에서 돌린다(MacPlatform 3절).
     const MainThreadHostFunction host =
         runner.embedded_ ? nullptr : runner.settings_.mainThreadHost;
@@ -620,6 +776,8 @@ ROCKS_NOINLINE int ApplicationRunner::GuardedStages(void* context) noexcept {
         {"Launch.DefaultAllocator", &StartDefaultAllocator, &StopDefaultAllocator,
          detail::StageFailure::Continue, 0},
         {"Launch.ToolLog", &StartToolLog, &StopToolLog, detail::StageFailure::Continue, 0},
+        {"Launch.Project", &StartProject, &StopProject, detail::StageFailure::Abort,
+         runner.description_.projectOpenFailureExitCode},
         {"Launch.Modules", &StartModules, &StopModules, detail::StageFailure::Abort,
          ModuleStartupFailureExitCode},
     };
@@ -668,16 +826,16 @@ namespace {
 // 실행 상태를 만들어 단계와 본문을 돈다. preloaded는 Modular 진입이 만든 로더다(없으면 nullptr).
 template <typename Character>
 int RunRunner(const ApplicationDescription& description, int argc, Character** argv, bool embedded,
-              ModuleLoader* preloaded) noexcept {
+              ModuleLoader* preloaded, const char* manifestName) noexcept {
     // 상태는 크고(도구 로그 저장소) 프로세스에 하나이므로 정적 저장소에 둔다.
     alignas(ApplicationRunner) static unsigned char storage[sizeof(ApplicationRunner)];
     ApplicationRunner* runner = nullptr;
     if constexpr (IsSameV<Character, wchar_t>) {
         runner = ::new (storage)
-            ApplicationRunner(description, argc, argv, nullptr, embedded, preloaded);
+            ApplicationRunner(description, argc, argv, nullptr, embedded, preloaded, manifestName);
     } else {
         runner = ::new (storage)
-            ApplicationRunner(description, argc, nullptr, argv, embedded, preloaded);
+            ApplicationRunner(description, argc, nullptr, argv, embedded, preloaded, manifestName);
     }
 
     const int exitCode = runner->Run();
@@ -695,7 +853,7 @@ int RunEntry(const ApplicationDescription& description, int argc, Character** ar
         return helperExit;
     }
 
-    return RunRunner(description, argc, argv, embedded, nullptr);
+    return RunRunner(description, argc, argv, embedded, nullptr, nullptr);
 }
 
 #if !ROCKS_MONOLITHIC
@@ -825,7 +983,7 @@ int RunModularEntry(int argc, Character** argv, const char* manifestName,
                     bootstrapCrash = false;
                 }
 
-                exitCode = RunRunner(*description, argc, argv, false, loader.Get());
+                exitCode = RunRunner(*description, argc, argv, false, loader.Get(), manifestName);
             }
 
             // 앱 기술의 lease를 놓은 뒤 로더를 파괴한다(모든 모듈을 내리고 라이브러리를 역순으로
@@ -920,6 +1078,29 @@ const ApplicationSettings& ApplicationContext::Settings() const noexcept {
 
 void ApplicationContext::SetStage(platform::RunPhase phase, const char* stageName) noexcept {
     platform::SetRunPhase(phase, stageName);
+}
+
+const ProjectInfo& ApplicationContext::Project() const noexcept {
+    if (project_ == nullptr) {
+        platform::Fatal("ApplicationContext::Project is only available while the body runs");
+    }
+
+    return *project_;
+}
+
+const char* ProjectModulesStateName(ProjectModulesState state) noexcept {
+    switch (state) {
+    case ProjectModulesState::None:
+        return "None";
+    case ProjectModulesState::Attached:
+        return "Attached";
+    case ProjectModulesState::NoCodeModules:
+        return "NoCodeModules";
+    case ProjectModulesState::Failed:
+        return "Failed";
+    }
+
+    return "Unknown";
 }
 
 void ApplicationContext::RequestExitWithoutStaticTeardown() noexcept {

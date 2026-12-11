@@ -38,6 +38,8 @@ using detail::WriteReportText;
 
 // manifest 단계 이름이다(report.stage).
 constexpr StringView ManifestStage = "Manifest";
+// 프로젝트 manifest 붙이기의 상태 검사 단계 이름이다(TryAttachManifest).
+constexpr StringView AttachStage = "Attach";
 
 // Windows 절대 경로(드라이브 "X:\\"·"X:/", UNC "\\\\server")나 POSIX 절대 경로("/…")인지다
 // (DynamicLibrary::Open과 같은 규칙).
@@ -92,6 +94,123 @@ struct PluginManifestFile {
     Array<char> text;
     StringBuilder<> folder;
 };
+
+// manifest 파일 하나를 읽는다. 실패하면 false이고 report(단계 "Manifest", 문구에 path, 없으면
+// NotFound — 할당 실패·그 밖 실패는 Incompatible)를 채운다.
+bool ReadManifestFile(StringView path, Array<char>& text, ModuleLoadReport& report) noexcept {
+    bool outOfMemory = false;
+    const platform::FileStatus status = ReadWholeFile(path, text, outOfMemory);
+    if (status) {
+        return true;
+    }
+
+    report.code = outOfMemory || status.code != platform::FileCode::NotFound
+                      ? ModuleLoadCode::Incompatible
+                      : ModuleLoadCode::NotFound;
+    report.nativeError = status.nativeError;
+    report.error = outOfMemory ? ErrorCode::OutOfMemory : report.error;
+    WriteReportText(report, report.stage, ManifestStage);
+    WriteReportText(report, report.message,
+                    outOfMemory ? StringView("Out of memory while reading the module manifest {}")
+                                : StringView("Module manifest {} cannot be read"),
+                    path);
+    return false;
+}
+
+// manifestPath(폴더 directory)의 plugins 목록이 가리키는 플러그인 manifest를 읽어 files·manifests
+// 뒤에 더한다(3.15절 — 폴더는 manifest 폴더의 부모 + "Plugins/…"). 엔진 항목(프로젝트 manifest의
+// root "Engine" — 실행 파일 manifest가 이미 실었다)은 읽지 않는다. 실패하면 false이고 report(단계
+// "Manifest", 플러그인 파일을 읽지 못하면 requested가 플러그인 이름)를 채운다.
+bool ReadPluginManifests(Allocator& allocator, StringView manifestPath, StringView directory,
+                         const detail::ModuleManifestPlugins& plugins,
+                         Array<UniquePtr<PluginManifestFile>>& files,
+                         Array<detail::ModuleManifestText>& manifests,
+                         ModuleLoadReport& report) noexcept {
+    auto reject = [&](StringView message) noexcept {
+        report.code = ModuleLoadCode::Incompatible;
+        WriteReportText(report, report.stage, ManifestStage);
+        WriteReportText(report, report.message, message, manifestPath);
+        return false;
+    };
+    usize readCount = 0;
+    for (usize index = 0; index < plugins.Count(); ++index) {
+        readCount += plugins.IsEngine(index) ? 0 : 1;
+    }
+
+    // 부모 폴더는 마지막 구분자(연속 구분자는 첫 것) 앞이다. POSIX 루트 바로 아래("/bin")는 빈
+    // 부모("/Plugins/…")이고, 드라이브("C:")나 UNC 서버("\\srv")까지 올라가면 부모가 없다.
+    auto isSeparator = [](char value) noexcept { return value == '/' || value == '\\'; };
+    usize parent = IndexNone;
+    for (usize index = 0; index < directory.ByteCount(); ++index) {
+        if (isSeparator(directory.Data()[index])) {
+            parent = index;
+        }
+    }
+
+    while (parent != IndexNone && parent != 0 && isSeparator(directory.Data()[parent - 1])) {
+        --parent;
+    }
+
+    const bool unc =
+        directory.ByteCount() >= 2 && directory.Data()[0] == '\\' && directory.Data()[1] == '\\';
+    bool uncServerOnly = unc;
+    for (usize index = 2; unc && parent != IndexNone && index < parent; ++index) {
+        uncServerOnly = uncServerOnly && !isSeparator(directory.Data()[index]);
+    }
+
+    if (readCount != 0 && (parent == IndexNone || uncServerOnly)) {
+        return reject("Module manifest {} lists plugin manifests but its folder has no parent");
+    }
+
+    if (!files.TryReserve(files.Size() + readCount) ||
+        !manifests.TryReserve(manifests.Size() + readCount)) {
+        report.error = ErrorCode::OutOfMemory;
+        return reject("Out of memory while reading the module manifest {}");
+    }
+
+    for (usize index = 0; index < plugins.Count(); ++index) {
+        if (plugins.IsEngine(index)) {
+            continue;
+        }
+
+        // "../Plugins/…/<파일>"의 첫 "../"를 manifest 폴더의 부모로 바꾼다.
+        const StringView relative = plugins.Path(index);
+        const StringView inside(relative.Data() + 3, relative.ByteCount() - 3);
+        usize fileStart = inside.ByteCount();
+        while (fileStart != 0 && inside.Data()[fileStart - 1] != '/') {
+            --fileStart;
+        }
+
+        auto made = UniquePtr<PluginManifestFile>::TryMake(allocator, allocator);
+        StringBuilder<> path(allocator);
+        if (!made || !files.TryPushBack(Move(made.Value()))) {
+            report.error = ErrorCode::OutOfMemory;
+            return reject("Out of memory while reading the module manifest {}");
+        }
+
+        PluginManifestFile& file = *files[files.Size() - 1];
+        if (!path.TryAppend(StringView(directory.Data(), parent)) || !path.TryAppend("/") ||
+            !path.TryAppend(inside) ||
+            !file.folder.TryAppend(StringView(directory.Data(), parent)) ||
+            !file.folder.TryAppend("/") ||
+            !file.folder.TryAppend(StringView(inside.Data(), fileStart - 1))) {
+            report.error = ErrorCode::OutOfMemory;
+            return reject("Out of memory while reading the module manifest {}");
+        }
+
+        if (!ReadManifestFile(path.View(), file.text, report)) {
+            WriteReportName(report, report.requested, plugins.Name(index));
+            return false;
+        }
+
+        if (!manifests.TryPushBack({StringView(file.text.Data(), file.text.Size()),
+                                    file.folder.View(), plugins.Name(index)})) {
+            platform::Fatal("ModuleLoader reserved manifest push failed");
+        }
+    }
+
+    return true;
+}
 
 // 단계 값의 순서 번호다(LoadingPhase 값 순서가 단계 순서다).
 constexpr uint8 PhaseOrder(LoadingPhase phase) noexcept {
@@ -224,30 +343,8 @@ ModuleLoader::TryCreateFromManifest(Allocator& allocator, StringView manifestPat
     const StringView directory(manifestPath.Data(), separator == 0 ? 1 : separator);
     const StringView fileName(manifestPath.Data() + separator + 1,
                               manifestPath.ByteCount() - separator - 1);
-    // 파일 하나를 읽는다. 실패하면 report를 채운다(path는 문구, 없으면 NotFound).
-    auto read = [&](StringView path, Array<char>& text) noexcept {
-        bool outOfMemory = false;
-        const platform::FileStatus status = ReadWholeFile(path, text, outOfMemory);
-        if (status) {
-            return true;
-        }
-
-        report.code = outOfMemory || status.code != platform::FileCode::NotFound
-                          ? ModuleLoadCode::Incompatible
-                          : ModuleLoadCode::NotFound;
-        report.nativeError = status.nativeError;
-        report.error = outOfMemory ? ErrorCode::OutOfMemory : report.error;
-        WriteReportText(report, report.stage, ManifestStage);
-        WriteReportText(report, report.message,
-                        outOfMemory
-                            ? StringView("Out of memory while reading the module manifest {}")
-                            : StringView("Module manifest {} cannot be read"),
-                        path);
-        return false;
-    };
-
     Array<char> text(allocator);
-    if (!read(manifestPath, text)) {
+    if (!ReadManifestFile(manifestPath, text, report)) {
         return failed();
     }
 
@@ -259,74 +356,17 @@ ModuleLoader::TryCreateFromManifest(Allocator& allocator, StringView manifestPat
         return failed();
     }
 
-    // 부모 폴더는 마지막 구분자(연속 구분자는 첫 것) 앞이다. POSIX 루트 바로 아래("/bin")는 빈
-    // 부모("/Plugins/…")이고, 드라이브("C:")나 UNC 서버("\\srv")까지 올라가면 부모가 없다.
-    auto isSeparator = [](char value) noexcept { return value == '/' || value == '\\'; };
-    usize parent = IndexNone;
-    for (usize index = 0; index < directory.ByteCount(); ++index) {
-        if (isSeparator(directory.Data()[index])) {
-            parent = index;
-        }
-    }
-
-    while (parent != IndexNone && parent != 0 && isSeparator(directory.Data()[parent - 1])) {
-        --parent;
-    }
-
-    const bool unc =
-        directory.ByteCount() >= 2 && directory.Data()[0] == '\\' && directory.Data()[1] == '\\';
-    bool uncServerOnly = unc;
-    for (usize index = 2; unc && parent != IndexNone && index < parent; ++index) {
-        uncServerOnly = uncServerOnly && !isSeparator(directory.Data()[index]);
-    }
-
-    if (plugins.Count() != 0 && (parent == IndexNone || uncServerOnly)) {
-        return reject(ModuleLoadCode::Incompatible, 0,
-                      "Module manifest {} lists plugin manifests but its folder has no parent");
-    }
-
-    const usize count = plugins.Count() + 1;
     Array<UniquePtr<PluginManifestFile>> files(allocator);
     Array<detail::ModuleManifestText> manifests(allocator);
-    if (!files.TryReserve(plugins.Count()) || !manifests.TryReserve(count) ||
-        !manifests.TryPushBack({StringView(text.Data(), text.Size()), directory, StringView()})) {
+    if (!manifests.TryPushBack({StringView(text.Data(), text.Size()), directory, StringView()})) {
         report.error = ErrorCode::OutOfMemory;
         return reject(ModuleLoadCode::Incompatible, 0,
                       "Out of memory while reading the module manifest {}");
     }
 
-    for (usize index = 0; index < plugins.Count(); ++index) {
-        // "../Plugins/…/<파일>"의 첫 "../"를 실행 파일 manifest 폴더의 부모로 바꾼다.
-        const StringView relative = plugins.Path(index);
-        const StringView inside(relative.Data() + 3, relative.ByteCount() - 3);
-        usize fileStart = inside.ByteCount();
-        while (fileStart != 0 && inside.Data()[fileStart - 1] != '/') {
-            --fileStart;
-        }
-
-        auto made = UniquePtr<PluginManifestFile>::TryMake(allocator, allocator);
-        StringBuilder<> path(allocator);
-        if (!made || !files.TryPushBack(Move(made.Value())) ||
-            !path.TryAppend(StringView(directory.Data(), parent)) || !path.TryAppend("/") ||
-            !path.TryAppend(inside) ||
-            !files[index]->folder.TryAppend(StringView(directory.Data(), parent)) ||
-            !files[index]->folder.TryAppend("/") ||
-            !files[index]->folder.TryAppend(StringView(inside.Data(), fileStart - 1))) {
-            report.error = ErrorCode::OutOfMemory;
-            return reject(ModuleLoadCode::Incompatible, 0,
-                          "Out of memory while reading the module manifest {}");
-        }
-
-        if (!read(path.View(), files[index]->text)) {
-            WriteReportName(report, report.requested, plugins.Name(index));
-            return failed();
-        }
-
-        const Array<char>& body = files[index]->text;
-        if (!manifests.TryPushBack({StringView(body.Data(), body.Size()),
-                                    files[index]->folder.View(), plugins.Name(index)})) {
-            platform::Fatal("ModuleLoader reserved manifest push failed");
-        }
+    if (!ReadPluginManifests(allocator, manifestPath, directory, plugins, files, manifests,
+                             report)) {
+        return failed();
     }
 
     auto data = UniquePtr<detail::ModuleManifestData>::TryMake(allocator, allocator);
@@ -384,6 +424,177 @@ bool ModuleLoader::FindHostSymbol(const char* symbol, void*& address,
     return false;
 }
 
+bool ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport& report) noexcept {
+    report = ModuleLoadReport{};
+    auto refuse = [&](ModuleLoadCode code, StringView stage, StringView message) noexcept {
+        report.code = code;
+        WriteReportText(report, report.stage, stage);
+        WriteReportText(report, report.message, message, manifestPath);
+        return false;
+    };
+
+    // requested는 manifest 파일 이름이다(TryCreateFromManifest와 같다).
+    usize separator = IndexNone;
+    for (usize index = 0; index < manifestPath.ByteCount(); ++index) {
+        if (manifestPath.Data()[index] == '/' || manifestPath.Data()[index] == '\\') {
+            separator = index;
+        }
+    }
+
+    WriteReportName(report, report.requested,
+                    separator == IndexNone ? manifestPath
+                                           : StringView(manifestPath.Data() + separator + 1,
+                                                        manifestPath.ByteCount() - separator - 1));
+    if (!OnLoaderThread()) {
+        return refuse(ModuleLoadCode::WrongThread, AttachStage,
+                      "Project manifest {} must be attached on the module loader thread");
+    }
+
+    if (!manifest_) {
+        return refuse(ModuleLoadCode::NotSupported, AttachStage,
+                      "Project manifest {} cannot be attached: this module loader was not created "
+                      "from a module manifest");
+    }
+
+    if (attached_) {
+        return refuse(ModuleLoadCode::InvalidState, AttachStage,
+                      "Project manifest {} cannot be attached: a project manifest is already "
+                      "attached");
+    }
+
+    // 기록을 다시 만들므로 시작했던 모듈·lease·돈 단계가 없어야 한다(기록 주소가 바뀐다).
+    bool used = nextPhase_ != LoadingPhase::EarliestPossible || loadDepth_ != 0 ||
+                shutdownInProgress_ || processShutdown_ || engineUsers_ != 0;
+    for (const Record& record : records_) {
+        used = used || record.state != ModuleState::NotLoaded || record.startOrder != 0 ||
+               AtomicLoad<MemoryOrder::Acquire>(&record.leases) != 0;
+    }
+
+    if (used) {
+        return refuse(ModuleLoadCode::InvalidState, AttachStage,
+                      "Project manifest {} cannot be attached after modules were started or "
+                      "leased");
+    }
+
+    if (!IsAbsolutePath(manifestPath) || separator == IndexNone) {
+        return refuse(ModuleLoadCode::Incompatible, ManifestStage,
+                      "Project manifest path {} is not an absolute file path");
+    }
+
+    Allocator& allocator = *allocator_;
+    Array<char> text(allocator);
+    bool outOfMemory = false;
+    const platform::FileStatus read = ReadWholeFile(manifestPath, text, outOfMemory);
+    if (!read) {
+        report.nativeError = read.nativeError;
+        report.error = outOfMemory ? ErrorCode::OutOfMemory : ErrorCode::None;
+        return refuse(outOfMemory || read.code != platform::FileCode::NotFound
+                          ? ModuleLoadCode::Incompatible
+                          : ModuleLoadCode::NotFound,
+                      ManifestStage,
+                      outOfMemory ? StringView("Out of memory while reading the project manifest {}")
+                                  : StringView("Project manifest {} cannot be read"));
+    }
+
+    const StringView directory(manifestPath.Data(), separator == 0 ? 1 : separator);
+    const StringView fileName(manifestPath.Data() + separator + 1,
+                              manifestPath.ByteCount() - separator - 1);
+    // 프로젝트 플러그인(root "Project")의 manifest를 프로젝트 manifest 폴더의 부모 기준으로 읽는다.
+    // 엔진 항목은 해석이 실행 파일 manifest 목록과 대조한다(30.4절 2).
+    detail::ModuleManifestPlugins plugins(allocator);
+    if (!detail::ListModuleManifestPlugins(StringView(text.Data(), text.Size()), fileName, plugins,
+                                           report, true)) {
+        return false;
+    }
+
+    Array<UniquePtr<PluginManifestFile>> files(allocator);
+    Array<detail::ModuleManifestText> manifests(allocator);
+    auto made = UniquePtr<detail::ModuleManifestData>::TryMake(allocator, allocator);
+    if (!made ||
+        !manifests.TryPushBack({StringView(text.Data(), text.Size()), directory, StringView()})) {
+        report.error = ErrorCode::OutOfMemory;
+        return refuse(ModuleLoadCode::Incompatible, ManifestStage,
+                      "Out of memory while reading the project manifest {}");
+    }
+
+    if (!ReadPluginManifests(allocator, manifestPath, directory, plugins, files, manifests,
+                             report)) {
+        return false;
+    }
+
+    // 붙인 행만 연다. 실패하면 PrepareModuleBinaries가 연 것을 닫는다.
+    detail::ModuleManifestData& data = *made.Value();
+    if (!detail::ParseModuleManifests(
+            Span<const detail::ModuleManifestText>(manifests.Data(), manifests.Size()), data,
+            report, manifest_.Get()) ||
+        !detail::PrepareModuleBinaries(data, report)) {
+        return false;
+    }
+
+    // 합친 표를 만든다. 기록·의존 배열도 먼저 잡아 두어 아래 Initialize가 할당하지 않는다.
+    const detail::ModuleManifestData& base = *manifest_;
+    const usize total = base.rows.Size() + data.rows.Size();
+    usize dependencyTotal = 0;
+    for (const ModuleTableRow& row : base.rows) {
+        dependencyTotal += row.dependencyCount;
+    }
+
+    for (const ModuleTableRow& row : data.rows) {
+        dependencyTotal += row.dependencyCount;
+    }
+
+    auto clearCombined = [this]() noexcept {
+        combinedRows_.Clear();
+        combinedEntries_.Clear();
+    };
+    if (!combinedRows_.TryReserve(total) || !combinedEntries_.TryReserve(total) ||
+        !records_.TryReserve(total) || !dependencies_.TryReserve(dependencyTotal)) {
+        clearCombined();
+        report.error = ErrorCode::OutOfMemory;
+        return refuse(ModuleLoadCode::Incompatible, AttachStage,
+                      "Out of memory while attaching the project manifest {}");
+    }
+
+    const detail::ModuleManifestData* parts[] = {&base, &data};
+    for (const detail::ModuleManifestData* part : parts) {
+        for (usize index = 0; index < part->rows.Size(); ++index) {
+            if (!combinedRows_.TryPushBack(part->rows[index]) ||
+                !combinedEntries_.TryPushBack(part->entries[index])) {
+                platform::Fatal("ModuleLoader reserved combined row push failed");
+            }
+        }
+    }
+
+    records_.Clear();
+    dependencies_.Clear();
+    auto initialized = Initialize(
+        ModuleTable(combinedRows_.Data(), combinedRows_.Size()),
+        Span<const ModuleEntry* const>(combinedEntries_.Data(), combinedEntries_.Size()));
+    if (!initialized) {
+        // 표를 붙이기 전으로 되돌린다(잡아 둔 용량 안이라 할당하지 않는다).
+        records_.Clear();
+        dependencies_.Clear();
+        clearCombined();
+        if (!Initialize(ModuleTable(base.rows.Data(), base.rows.Size()),
+                        Span<const ModuleEntry* const>(base.entries.Data(), base.entries.Size()))) {
+            platform::Fatal("ModuleLoader could not restore its module table after a failed "
+                            "attach");
+        }
+
+        report.error = initialized.Error();
+        return refuse(ModuleLoadCode::Incompatible, AttachStage,
+                      "Project manifest {} does not form a valid module table with the "
+                      "executable manifest");
+    }
+
+    attached_ = Move(made.Value());
+    return true;
+}
+
+usize ModuleLoader::AttachedModuleCount() const noexcept {
+    return attached_ ? attached_->rows.Size() : 0;
+}
+
 const ModuleEntry& ModuleLoader::EntryAt(usize index) const noexcept {
     if (index >= records_.Size()) {
         platform::Fatal("ModuleLoader::EntryAt index out of range");
@@ -393,7 +604,8 @@ const ModuleEntry& ModuleLoader::EntryAt(usize index) const noexcept {
 }
 
 ModuleLoader::ModuleLoader(CreateTag, Allocator& allocator, ModuleTable table) noexcept
-    : Changed(allocator), allocator_(&allocator), services_(allocator), records_(allocator),
+    : Changed(allocator), allocator_(&allocator), combinedRows_(allocator),
+      combinedEntries_(allocator), services_(allocator), records_(allocator),
       dependencies_(allocator), loaderThread_(platform::CurrentThreadId()) {
     (void)table;
 }
@@ -528,6 +740,8 @@ ModuleLoader::~ModuleLoader() noexcept {
     // manifest 로더는 모든 수명 객체를 파괴한 뒤에 공유 라이브러리를 적재 역순으로 닫는다(3.7절).
     // 구독이 남아 있으면 바인딩 함수표가 닫을 라이브러리 안에 있을 수 있으므로 먼저 비운다.
     Changed.Clear();
+    // 붙인 프로젝트 라이브러리가 엔진 라이브러리에 의존하므로 먼저 닫는다.
+    attached_.Reset();
     manifest_.Reset();
 }
 

@@ -53,6 +53,11 @@ public static class ModuleManifests
             modules.TryAdd(module.Name, module);
         }
 
+        if (request.ModularBase is { } modularBase)
+        {
+            return WriteExtension(request, modules, modularBase);
+        }
+
         if (!modules.Values.Any(module => module.ProvidesModuleTable))
         {
             return null;
@@ -77,7 +82,7 @@ public static class ModuleManifests
 
         // 행 순서 번호는 Monolithic 모듈 표 순서(켠 플러그인 모듈 포함)다. 행을 실행 파일 manifest와 플러그인 manifest로 나눈다.
         (ModuleRow Row, int Order)[] rows = [.. ModuleTables.Rows(executable, modules, entries).Select((row, order) => (row, order))];
-        var plugins = new List<(string Name, string Manifest)>();
+        var plugins = new List<(string Name, string Manifest, string? Root)>();
         foreach (var group in rows.Where(value => modules[value.Row.Name].Plugin is not null)
             .GroupBy(value => modules[value.Row.Name].Plugin!, EqualityComparer<ModulePlugin>.Default)
             .OrderBy(group => group.Key.Name, StringComparer.Ordinal))
@@ -85,14 +90,54 @@ public static class ModuleManifests
             ModulePlugin plugin = group.Key;
             string folder = LinkTypes.SharedLibraryDirectory(request.OutputDirectory, modules[group.First().Row.Name], platform);
             // 플러그인 manifest를 먼저 쓴다 — 실행 파일 manifest가 새 플러그인 manifest를 가리킨 뒤에야 바뀐다.
-            AtomicFile.WriteIfChanged(Path.Combine(folder, fileName), Serialize(header, [.. group], folder, [], target, platform, request.Configuration));
-            plugins.Add((plugin.Name, "../Plugins/" + plugin.Directory + "/Binaries/" + LinkTypes.PlatformDirectory(platform) + "/" + fileName));
+            AtomicFile.WriteIfChanged(Path.Combine(folder, fileName), Serialize(header, [.. group], folder, [], target, platform, request.Configuration,
+                null));
+            plugins.Add((plugin.Name, "../Plugins/" + plugin.Directory + "/Binaries/" + LinkTypes.PlatformDirectory(platform) + "/" + fileName, null));
         }
 
         AtomicFile.WriteIfChanged(path, Serialize(header, [.. rows.Where(value => modules[value.Row.Name].Plugin is null)], bin, plugins, target,
-            platform, request.Configuration));
+            platform, request.Configuration, null));
         return path;
     }
+
+    // Modular 확장 빌드의 manifest다(Docs/Design/RocksStrata 30.4절 3·4): 경로는 <출력>/bin/<TargetName manifest 이름>, 머리는 바탕 값
+    // 그대로(buildId를 다시 만들지 않는다), 행은 FirstOrder부터 매기고 호스트 행이 없으며 최상위 targetPlugins를 이름 순서로 싣는다. 프로젝트
+    // 플러그인 모듈 행은 보통 Modular처럼 플러그인 binaries 폴더의 같은 이름 manifest에 싣고 root "Project" 항목으로, 바탕의 엔진 플러그인은
+    // root "Engine" 항목으로 가리킨다(항목은 이름 순서). 입력 검사가 TargetName·대상·바탕 값 모양을 확인했다.
+    private static string WriteExtension(NativeBuildRequest request, IReadOnlyDictionary<string, NativeModuleInput> modules, ModularBase modularBase)
+    {
+        HashSet<string> entries = ModuleTables.EntryModules(modules);
+        (ModuleRow Row, int Order)[] rows = [.. ModuleTables.ExtensionRows(request.Targets, modules, entries)
+            .Select((row, index) => (row, modularBase.FirstOrder + index))];
+        string target = request.TargetName!;
+        NativePlatform platform = request.Toolchain.Platform;
+        string fileName = FileName(target, platform, request.Configuration);
+        string bin = Path.Combine(request.OutputDirectory, "bin");
+        string path = Path.Combine(bin, fileName);
+        var header = new Header(modularBase.BuildId, modularBase.EngineVersion, modularBase.ToolchainFingerprint);
+        var plugins = new List<(string Name, string Manifest, string? Root)>();
+        plugins.AddRange(modularBase.EnginePlugins.Select(plugin => (plugin.Name, plugin.Manifest, (string?)EngineRoot)));
+        foreach (var group in rows.Where(value => modules[value.Row.Name].Plugin is not null)
+            .GroupBy(value => modules[value.Row.Name].Plugin!, EqualityComparer<ModulePlugin>.Default))
+        {
+            ModulePlugin plugin = group.Key;
+            string folder = LinkTypes.SharedLibraryDirectory(request.OutputDirectory, modules[group.First().Row.Name], platform);
+            // 플러그인 manifest를 먼저 쓴다 — 프로젝트 manifest가 새 플러그인 manifest를 가리킨 뒤에야 바뀐다.
+            AtomicFile.WriteIfChanged(Path.Combine(folder, fileName), Serialize(header, [.. group], folder, [], target, platform,
+                request.Configuration, null));
+            plugins.Add((plugin.Name, "../Plugins/" + plugin.Directory + "/Binaries/" + LinkTypes.PlatformDirectory(platform) + "/" + fileName,
+                ProjectRoot));
+        }
+
+        ModularTargetPlugin[] targetPlugins = [.. modularBase.TargetPlugins.OrderBy(plugin => plugin.Name, StringComparer.Ordinal)];
+        AtomicFile.WriteIfChanged(path, Serialize(header, [.. rows.Where(value => modules[value.Row.Name].Plugin is null)], bin,
+            [.. plugins.OrderBy(plugin => plugin.Name, StringComparer.Ordinal)], target, platform, request.Configuration, targetPlugins));
+        return path;
+    }
+
+    // 프로젝트 manifest plugins 항목의 root 값이다(Docs/Design/RocksStrata 30.4절 2 — 로더와 같은 철자).
+    private const string EngineRoot = "Engine";
+    private const string ProjectRoot = "Project";
 
     // manifest 사이에 같은 값인 머리 키다(한 빌드 — 로더가 대조한다).
     private sealed record Header(string BuildId, string EngineVersion, string ToolchainFingerprint);
@@ -102,9 +147,11 @@ public static class ModuleManifests
     private static string Fingerprint(NativeBuildRequest request) =>
         Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(ToolchainFingerprint.CanonicalText(request.Toolchain))));
 
-    // manifest 하나의 내용이다. folder는 행 파일(공유 라이브러리)이 있는 폴더(크기를 읽는다), plugins는 실행 파일 manifest의 플러그인 목록이다.
+    // manifest 하나의 내용이다. folder는 행 파일(공유 라이브러리)이 있는 폴더(크기를 읽는다), plugins는 실행 파일 manifest의 플러그인 목록,
+    // targetPlugins는 확장 manifest의 타깃 플러그인 참조다(null이면 키를 쓰지 않는다 — 실행 파일·플러그인 manifest).
     private static byte[] Serialize(Header header, IReadOnlyList<(ModuleRow Row, int Order)> rows, string folder,
-        IReadOnlyList<(string Name, string Manifest)> plugins, string target, NativePlatform platform, NativeConfiguration configuration)
+        IReadOnlyList<(string Name, string Manifest, string? Root)> plugins, string target, NativePlatform platform, NativeConfiguration configuration,
+        IReadOnlyList<ModularTargetPlugin>? targetPlugins)
     {
         using var stream = new MemoryStream();
         using (var writer = new Utf8JsonWriter(stream, new JsonWriterOptions { Indented = true }))
@@ -115,15 +162,35 @@ public static class ModuleManifests
             writer.WriteString("engineVersion", header.EngineVersion);
             writer.WriteString("toolchainFingerprint", header.ToolchainFingerprint);
             writer.WriteStartArray("plugins");
-            foreach ((string name, string manifest) in plugins)
+            foreach ((string name, string manifest, string? root) in plugins)
             {
                 writer.WriteStartObject();
                 writer.WriteString("name", name);
                 writer.WriteString("manifest", manifest);
+                // 프로젝트 manifest 항목만 root를 싣는다(실행 파일 manifest 항목은 키 둘 — Docs/Design/RocksStrata 30.4절 2).
+                if (root is not null)
+                {
+                    writer.WriteString("root", root);
+                }
+
                 writer.WriteEndObject();
             }
 
             writer.WriteEndArray();
+            if (targetPlugins is not null)
+            {
+                writer.WriteStartArray("targetPlugins");
+                foreach (ModularTargetPlugin plugin in targetPlugins)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteString("name", plugin.Name);
+                    writer.WriteBoolean("enabled", plugin.Enabled);
+                    writer.WriteEndObject();
+                }
+
+                writer.WriteEndArray();
+            }
+
             writer.WriteStartArray("modules");
             foreach ((ModuleRow row, int order) in rows)
             {

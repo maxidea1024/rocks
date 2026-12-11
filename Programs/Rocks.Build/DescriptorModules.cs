@@ -4,10 +4,11 @@ namespace Rocks.Build.Descriptors;
 
 /// <summary>
 /// 기술자(.rocksproject·.rocksplugin)에 적힌 모듈 하나와, 이번 빌드에서 뺀 이유다.
-/// ExcludedReason이 null이면 이번 빌드에 들어간다. FromPlugin은 플러그인 기술자가 선언한 모듈인지다.
+/// ExcludedReason이 null이면 이번 빌드에 들어간다. FromPlugin은 플러그인 기술자가 선언한 모듈인지, Prebuilt는 미리 빌드한 플러그인(설치 SDK
+/// 엔진 플러그인 — <see cref="DescriptorOwner.PrebuiltPlugins"/>)의 모듈인지다.
 /// </summary>
 public sealed record DescribedModule(ModuleDescriptor Descriptor, string OwnerName, string OwnerFile, bool FromPlugin,
-    string? ExcludedReason)
+    string? ExcludedReason, bool Prebuilt = false)
 {
     public string Name => Descriptor.Name;
 
@@ -23,6 +24,18 @@ public sealed record DescriptorOwner(ProjectDescriptor? Project, IReadOnlyList<P
 {
     /// <summary>엔진 저장소 루트다(엔진 타깃만). 플러그인 모듈 폴더·계층 검사가 규칙의 ModuleDirectory(루트 기준)와 대조할 때 쓴다.</summary>
     public string? EngineRoot { get; init; }
+
+    /// <summary>
+    /// 엔진 타깃이 엔진 플러그인의 enabledByDefault를 따르는가다(타깃 규칙 AllowEnginePluginsEnabledByDefault — Docs/Design/BuildTargets 3.9절
+    /// 개정 42). 프로젝트 소유자는 쓰지 않는다(게임 빌드의 엔진 플러그인은 설치 SDK 것이고 기본 활성을 그대로 따른다).
+    /// </summary>
+    public bool AllowEnginePluginsEnabledByDefault { get; init; } = true;
+
+    /// <summary>
+    /// 미리 빌드한 플러그인 이름이다(게임 Editor 빌드가 함께 찾은 설치 SDK 엔진 플러그인 — Docs/Design/RocksStrata 30.4절 4). 그 모듈은 규칙이
+    /// 없고(SDK 모듈 선언이 대신한다) 빌드 대상에 더하지 않는다. 켜기·끄기와 "켜지지 않음" 사용 검사는 보통 플러그인과 같다.
+    /// </summary>
+    public IReadOnlySet<string> PrebuiltPlugins { get; init; } = new HashSet<string>(StringComparer.Ordinal);
 
     /// <summary>
     /// 프로젝트와 그 타깃이다. 타깃 참조가 같은 이름의 프로젝트 참조를 이긴다(<see cref="TargetPluginReferences.Combine"/>).
@@ -107,7 +120,14 @@ public sealed class DescriptorModuleSet
     /// 대상에 더한다(UE가 켠 플러그인 모듈을 타깃에 넣는 것과 같다).
     /// </summary>
     public IReadOnlyList<string> IncludedPluginModules =>
-        Modules.Where(module => module.FromPlugin && module.Included).Select(module => module.Name).ToList();
+        Modules.Where(module => module.FromPlugin && module.Included && !module.Prebuilt).Select(module => module.Name).ToList();
+
+    /// <summary>
+    /// 켠 미리 빌드한 플러그인(<see cref="DescriptorOwner.PrebuiltPlugins"/>)의 모듈 중 이번 문맥에 들어가는 모듈이다(이름 순). 게임 Editor
+    /// 빌드가 SDK Editor 변형이 그 모듈을 싣는지 대조한다(Docs/Design/RocksStrata 30.4절 4).
+    /// </summary>
+    public IReadOnlyList<DescribedModule> IncludedPrebuiltModules =>
+        Modules.Where(module => module.Prebuilt && module.Included).ToList();
 
     /// <summary>
     /// owner와 찾은 플러그인(available)으로 target 타깃(종류와 Program 속성)의 모듈 집합을 정한다. available에는 켜지지 않은 플러그인도 넣는다(그
@@ -124,14 +144,16 @@ public sealed class DescriptorModuleSet
         }
 
         IReadOnlyList<PluginDescriptor> enabled = PluginCatalog.ResolveEnabled(owner.Plugins, owner.Referrer, available,
-            applyDefaults: target.Type != TargetType.Program, new PluginContext(target.Type, platform, configuration));
+            applyDefaults: target.Type != TargetType.Program && (project is not null || owner.AllowEnginePluginsEnabledByDefault),
+            new PluginContext(target.Type, platform, configuration));
         var enabledNames = enabled.Select(plugin => plugin.Name).ToHashSet(StringComparer.Ordinal);
         var result = new Dictionary<string, DescribedModule>(StringComparer.OrdinalIgnoreCase);
 
         void Add(ModuleDescriptor module, string ownerName, string file, bool fromPlugin, string? pluginNotEnabled)
         {
             string? reason = pluginNotEnabled ?? ExclusionReason(module, platform, configuration, target);
-            if (!result.TryAdd(module.Name, new(module, ownerName, file, fromPlugin, reason)))
+            bool prebuilt = fromPlugin && owner.PrebuiltPlugins.Contains(ownerName);
+            if (!result.TryAdd(module.Name, new(module, ownerName, file, fromPlugin, reason, prebuilt)))
             {
                 throw new DescriptorException(file,
                     $"module '{module.Name}' is also declared by {result[module.Name].OwnerFile}.");
@@ -190,6 +212,12 @@ public sealed class DescriptorModuleSet
                     $"{Path.GetFileName(Owner.Project.FilePath)} or of its plugin's .rocksplugin.");
             }
 
+            if (described.Prebuilt)
+            {
+                throw new DescriptorException(described.OwnerFile,
+                    $"module '{rule.Name}' has rules but is a module of the prebuilt engine plugin '{described.OwnerName}'; rename the project module.");
+            }
+
             if (!string.Equals(described.Name, rule.Name, StringComparison.Ordinal))
             {
                 throw new DescriptorException(described.OwnerFile,
@@ -199,7 +227,7 @@ public sealed class DescriptorModuleSet
             rules.Add(rule.Name);
         }
 
-        foreach (DescribedModule module in Modules)
+        foreach (DescribedModule module in Modules.Where(module => !module.Prebuilt))
         {
             if (!rules.Contains(module.Name))
             {

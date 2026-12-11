@@ -327,6 +327,8 @@ Vec3d SceneESunDirection() noexcept {
 // pancaking caster(26.8절 RS3d)다: 벽 위 한 점(카메라 기준)에서 directional 쪽으로 단 깊이 범위
 // ±max(R, 5000 cm) 밖에 둔 cube다(카메라 뒤 — 화면에 안 보인다).
 constexpr double PancakeDistance = 6000.0;
+// 장면 B 반사 capture 넷이 키운 cube array의 cube 수다(1 → 2 → 3 → 5 — 1.5^k, 30.3절 개정 212).
+constexpr uint32 ReflectionCaptureTestCubes = 5;
 constexpr double PancakeScale = 0.8;
 const Vec3d PancakeWallTarget(500.0, 130.0, 110.0);
 
@@ -2046,6 +2048,12 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     // GPU로 복사한다(30.3절 RS7b4). 끝의 readback은 커진 배열이라 slot 0 방향 대조가 복사를
     // 검증한다.
     const uint64 reflectionCaptureGrowFrame = reflectionCaptureFrame + 1;
+    // 그다음 두 프레임(화면 AO 첫 두 프레임과 같이 — 장면 B는 그 뒤 대조하지 않는다)은 장면 B에
+    // 셋째· 넷째 capture를 더한다. 배열은 2 → 3 → 5 cube로 커지고(1.5^k 여유), 다섯째 slot은 찍을
+    // capture가 없다 — 렌더러가 검고 투명하게 지워야 셰이딩이 만들어지지 않은 층을 읽지
+    // 않는다(30.3절 개정 212, 머티리얼 세션 보고: capture 넷에서 그래프 실패).
+    const uint64 reflectionCaptureFillFrames[2] = {reflectionCaptureGrowFrame + 1,
+                                                   reflectionCaptureGrowFrame + 2};
     // 끝의 여섯 프레임은 장면 E 두 view에 같은 화면 AO 설정을 켠다(30.4절 RS7c1·개정 121 — 품질
     // 50의 level 3·1, 품질 100, 품질 10, 기본 설정 + GTAO 두 프레임(RS7c3 — 같은 카메라라 둘째가
     // 첫째 시간 필터 출력을 이력으로 읽는다). Forward+는 늘 1 level SSAO — RS7c2). 장면은 그대로라
@@ -2108,6 +2116,14 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
     secondCaptureAdd.desc.position = view.cameraLocation + Vec3d(0.0, 200.0, 0.0);
     secondCaptureAdd.desc.influenceRadius = ReflectionCaptureTestRadius;
     render::RenderHandle exportedCaptureView;
+    render::RenderReflectionCaptureAdd fillCaptureAdds[2];
+    for (uint32 index = 0; index < 2; ++index) {
+        fillCaptureAdds[index].id = render::RenderReflectionCaptureId{SlotHandle{2 + index, 1}};
+        fillCaptureAdds[index].desc.position =
+            view.cameraLocation + Vec3d(0.0, index == 0 ? -200.0 : 0.0, index == 0 ? 0.0 : 200.0);
+        fillCaptureAdds[index].desc.influenceRadius = ReflectionCaptureTestRadius;
+    }
+
     render::RenderReflectionCaptureAdd captureAdd;
     captureAdd.id = render::RenderReflectionCaptureId{SlotHandle{0, 1}};
     captureAdd.desc.position = view.cameraLocation;
@@ -2284,6 +2300,10 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
         } else if (frame == reflectionCaptureGrowFrame) {
             packetB.changes.reflectionCaptureAdds =
                 Span<const render::RenderReflectionCaptureAdd>(&secondCaptureAdd, 1);
+        } else if (frame == reflectionCaptureFillFrames[0] ||
+                   frame == reflectionCaptureFillFrames[1]) {
+            packetB.changes.reflectionCaptureAdds = Span<const render::RenderReflectionCaptureAdd>(
+                &fillCaptureAdds[frame == reflectionCaptureFillFrames[0] ? 0 : 1], 1);
         } else if (frame == decalBaselineFrame) {
             packetE.changes.removes = decalRemoves;
             packetE.changes.adds = Span<const render::RenderInstanceAdd>(&receiveOffAdd, 1);
@@ -3795,9 +3815,12 @@ constexpr uint64 ShadingModelStepsFrame = FirstFrame + 16;
 // 장면 I만: cascade 전환 투과 프레임(32.7.8절 RS9b2c3b1 — directional 단 둘)이다.
 constexpr uint64 ShadingModelCascadeSetupFrame = FirstFrame + 17;
 constexpr uint64 ShadingModelCascadeFrame = FirstFrame + 18;
+// 장면 I만: point 면 경계 투과 프레임(32.7.9절 RS9b2c3b2)이다.
+constexpr uint64 ShadingModelPointEdgeSetupFrame = FirstFrame + 19;
+constexpr uint64 ShadingModelPointEdgeFrame = FirstFrame + 20;
 // 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
 // 재합성 자리, 픽셀은 대조하지 않는다).
-constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 19;
+constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 21;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
@@ -4249,7 +4272,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 Span<const render::RenderLightUpdate>(&transmissionLightOff, 1);
         } else if (frame == ShadingModelSpotSetupFrame || frame == ShadingModelPointSetupFrame ||
                    frame == ShadingModelPointAxisSetupFrame ||
-                   frame == ShadingModelStepsSetupFrame || frame == ShadingModelCascadeSetupFrame) {
+                   frame == ShadingModelStepsSetupFrame || frame == ShadingModelCascadeSetupFrame ||
+                   frame == ShadingModelPointEdgeSetupFrame) {
             // 앞 경우의 광원을 빼고 이 경우의 광원을 더하고 판을 그 배치로 옮긴다(32.7절). 두께
             // 계단 경우는 판 B도 더한다(32.7.7절).
             const uint32 next =
@@ -4257,7 +4281,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 : frame == ShadingModelPointSetupFrame     ? TransmissionCasePoint
                 : frame == ShadingModelPointAxisSetupFrame ? TransmissionCasePointAxis
                 : frame == ShadingModelStepsSetupFrame     ? TransmissionCaseSteps
-                                                           : TransmissionCaseCascadeBlend;
+                : frame == ShadingModelCascadeSetupFrame   ? TransmissionCaseCascadeBlend
+                                                           : TransmissionCasePointEdge;
             // 판 B는 두께 계단 경우에만 있다(그 설정 프레임에 더하고 다음 경우 설정 프레임에 뺀다).
             if (next == TransmissionCaseSteps) {
                 packet.changes.adds = Span<const render::RenderInstanceAdd>(&plateBAdd, 1);
@@ -4297,6 +4322,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
             : frame == ShadingModelPointAxisFrame  ? TransmissionCasePointAxis
             : frame == ShadingModelStepsFrame      ? TransmissionCaseSteps
             : frame == ShadingModelCascadeFrame    ? TransmissionCaseCascadeBlend
+            : frame == ShadingModelPointEdgeFrame  ? TransmissionCasePointEdge
                                                    : TransmissionCaseCount;
         const bool transmissionFrame =
             transmissionCase != TransmissionCaseCount || frame == ShadingModelTransmissionOffFrame;
@@ -6630,8 +6656,26 @@ void CheckReflectionCapture(const char* label, const SceneRun& run) noexcept {
     }
 
     Check(behind, "the reflection capture -X face (behind the camera) is black with alpha one");
-    Check(run.captureCubes == 2,
-          "the cube array grows for the second capture (slot 0 is copied — compared above)");
+    // 네 capture는 배열을 1 → 2 → 3 → 5 cube로 키운다(30.3절 개정 212). 다섯째 slot(찍을 capture
+    // 없음 — 키운 여유)은 검고 투명하다(0). 지우지 않으면 셰이딩 pass가 만들어지지 않은 층을 읽어
+    // 그래프가 실패한다.
+    Check(run.captureCubes == ReflectionCaptureTestCubes,
+          "the cube array grows to five cubes for four captures (slot 0 is copied — compared "
+          "above)");
+    bool slackCleared = run.captureCubes == ReflectionCaptureTestCubes;
+    const uint32 slackSlot = ReflectionCaptureTestCubes - 1;
+    for (uint32 face = 0; face < render::ReflectionCaptureFaceCount && slackCleared; ++face) {
+        const uint32 layer = slackSlot * render::ReflectionCaptureFaceCount + face;
+        for (uint32 y = 0; y < size && slackCleared; ++y) {
+            for (uint32 x = 0; x < size && slackCleared; ++x) {
+                for (uint32 channel = 0; channel < 4 && slackCleared; ++channel) {
+                    slackCleared = texel(layer, x, y, channel) == 0.0;
+                }
+            }
+        }
+    }
+
+    Check(slackCleared, "the grown cube array's spare slot is cleared to transparent black");
 }
 
 // 장면 capture sky cube mip 0의 위·아래 반구 texel을 센다(30.3절 RS7b5c2). 셰이딩이 읽는 convolved
@@ -8045,6 +8089,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (meshes && testContent) {
                 CheckShadingModelReferenceGolden(&Check);
                 CheckSubsurfaceShrunkPositionGolden(&Check);
+                CheckPointCrossFaceGolden(&Check);
                 ShadingModelSceneReadback shadingRun(allocator);
                 RunShadingModelScene(
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),

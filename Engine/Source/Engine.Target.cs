@@ -12,4 +12,8 @@ public sealed class EngineTarget : TargetRules
     public override IReadOnlyList<string> Modules => ["ObjectSerialization", "Localization", "CoreTypeBindings", "Launch"];
 
     public override bool CheckPublicHeaders => true;
+
+    // The Game variant of the installed SDK carries no engine plugins (the Editor variant does — Docs/Design/RocksStrata section 30.4 1), so
+    // plugins enabled by default (GltfImporter, UsdImporter) stay off here (Docs/Design/BuildTargets section 3.9, revision 42).
+    public override bool AllowEnginePluginsEnabledByDefault => false;
 }

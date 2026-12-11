@@ -684,7 +684,8 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
             to.width = from.width;
             to.height = from.height;
             to.clear = from.clear;
-            if (from.kind == UiSurfacePassKind::Retained) {
+            switch (from.kind) {
+            case UiSurfacePassKind::Retained: {
                 auto content = CopyBatch(arena, *from.content);
                 if (!content) {
                     return ResultType::Failure(content.Error());
@@ -692,6 +693,15 @@ Result<UiFramePacket> LaneUiRenderer::RecordWindows(FrameArena& arena,
 
                 to.content = content.Value();
                 continue;
+            }
+
+            case UiSurfacePassKind::Blur:
+                // 모르는 원본은 빈 handle로 남긴다(lane이 그 pass를 건너뛴다).
+                to.source = HandleOf(from.source);
+                to.sigma = from.sigma;
+                continue;
+            case UiSurfacePassKind::Scene:
+                break;
             }
 
             auto scenes = arena.TryNewArray<UiSceneRecord>(from.packetCount);

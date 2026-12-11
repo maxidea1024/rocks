@@ -19,9 +19,13 @@ namespace rocks {
 
 class NavTileBuildContext;
 class WorkerScheduler;
+struct NavLevelAgent;
 
 namespace navigation {
 struct NavDynamicState;
+struct NavLevelDataState;
+struct NavAttachedLevel;
+struct NavLevelAgentPart;
 } // namespace navigation
 
 // World의 내비게이션 시스템이다(UE UNavigationSystemV1 — Docs/Design/Navigation 4.6절 NV2e).
@@ -46,6 +50,10 @@ struct NavDynamicState;
 //   (activeTilesUpdateInterval)마다 그 위치를 읽는다. generateOnlyAroundInvokers가 참인
 //   Game·Tryout World(Static 아님)는 invoker 주변 tile만 짓는다(활성 tile 모드 — 전체 빌드는 빈
 //   navmesh로 시작한다). 그 밖에는 invoker 위치가 대기 tile 정렬 seed다.
+// - 레벨 navigation 데이터(Docs/Design/Navigation 5장 NV5): Static Game·Tryout World는 편입하는
+//   레벨의 저장 tile을 붙이고(OnLevelAdopting) 레벨이 떨어지면 뗀다(OnLevelRemoving). 겹친 좌표는
+//   쌓아 두었다가 위 레벨을 떼면 아래 tile을 되돌린다. BeginPlay에 붙은 데이터가 있으면 형상으로
+//   짓지 않고, 그 뒤 Rebuild()는 Unsupported다. 다른 World·실행 방식은 데이터를 쓰지 않는다.
 // - 진단: 수집 Warning은 대상 컴포넌트마다 한 번이다. 설정 dirtyAreaWarningSizeThreshold가 0보다
 //   크면 Game·Tryout World에서 그보다 큰 dirty 영역을 Warning으로 알린다.
 // - 질의: NavAgentProperties로 agent를 고른다(SelectNavAgent — 모르는 이름·크기 Warning은 World마다
@@ -191,6 +199,20 @@ public:
     RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept override;
+    // 레벨 navigation 데이터를 붙인다·뗀다(5.4·5.5절 — World가 부른다).
+    void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept override;
+    void OnLevelRemoving(ObjectHandle level) noexcept override;
+    // level의 경계 volume tile을 레벨 데이터로 쓴다(5.6절 — 편집기 저장). 이 세션에서 짓지 않았으면
+    // NotReady다. 성공 값은 대기 중·짓는 중 좌표 수다.
+    Result<uint32> ExportLevelData(ObjectHandle level, Array<uint8>& out) noexcept override;
+
+    // 레벨 navigation 데이터가 붙은 레벨 수다(5.5절 — 쓸 agent 몫이 하나라도 붙은 레벨).
+    usize AttachedLevelCount() const noexcept;
+
+    // agent의 coord가 미상주 좌표인지다(5.2절 ND22 — 레벨과 함께 떨어지고 다른 tile로 채워지지 않은
+    // 좌표). agent가 범위 밖이면 거짓.
+    bool IsTileUnloaded(usize agent, NavTileCoord coord) const noexcept;
+
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
 
@@ -238,11 +260,37 @@ private:
     void UpdateInvokers() noexcept;
     // agent마다 활성 tile 집합을 다시 세어 빠진 좌표를 지우고 더한 좌표를 대기에 넣는다.
     void UpdateActiveTiles() noexcept;
-    // 전체 빌드가 이전 navmesh를 둔 agent(replaced bit 없음)의 활성 좌표를 모두 대기에 다시 넣는다.
-    // 할당 실패면 거짓이다.
-    bool RequeueKeptActiveTiles(uint64 replaced) noexcept;
+    // 전체 빌드가 이전 navmesh를 둔 agent(replaced bit 없음)의 좌표를 모두 대기에 다시 넣는다(활성
+    // 모드는 활성 좌표, 아니면 그 navmesh 경계의 tile — 5.2절 ND23). 할당 실패면 거짓이다.
+    bool RequeueKeptTiles(uint64 replaced) noexcept;
     // 활성 tile 모드가 아닌데 invoker를 등록하면 처음 한 번 이유를 알린다.
     void LogInvokerMode() noexcept;
+    // 레벨 데이터 붙이기 결과다(5.5절).
+    enum class LevelAttach : uint8 {
+        // 한 agent 이상 붙여 기록했다.
+        Attached,
+        // 데이터가 걷는 영역 없음 표지다(모든 agent의 상자 0 — 경계 volume 없는 레벨).
+        NoArea,
+        // 쓸 몫이 하나도 없다(Warning을 냈다).
+        Unusable,
+    };
+
+    // 레벨 데이터를 열고 agent마다 붙여 기록한다(5.5절).
+    LevelAttach AttachLevel(ObjectHandle level, Span<const uint8> data) noexcept;
+    // agent 하나의 데이터를 붙이고 part에 기록한다(데이터만 있는 navmesh 만들기, 재배치, 경계, 자리
+    // 키우기, 쌓기). 버리면 거짓이다(Warning).
+    bool AttachLevelAgent(ObjectHandle level, const NavLevelAgent& data, usize agent,
+                          navigation::NavLevelAgentPart& part) noexcept;
+    // 기록한 tile을 떼고 아래 tile을 되돌린 뒤 경계를 줄인다(record는 이미 기록에서 뺀 것).
+    void DetachLevel(ObjectHandle level, navigation::NavAttachedLevel& record) noexcept;
+    // agent navmesh 경계·높이를 base와 붙은 레벨(과 extra)의 합으로 다시 정한다.
+    Result<void> RefreshLevelBounds(usize agent,
+                                    const navigation::NavLevelAgentPart* extra) noexcept;
+    void WarnLevelWithoutData(ObjectHandle level) noexcept;
+    // 데이터 없이 형상으로 지을 때 패키지 레벨이 있으면 알린다(5.2절 ND20).
+    void WarnPackageLevelsWithoutData() noexcept;
+    // 형상 빌드가 navmesh를 바꾼 agent(all이면 모두)의 쌓기·미상주·base를 비운다.
+    void ResetLevelAgents(uint64 replaced, bool all) noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
@@ -280,6 +328,12 @@ private:
     double invokerUpdateInterval_ = NavDefaultActiveTilesUpdateInterval;
     // 활성 tile 모드 아님을 알렸다(처음 등록 때 한 번).
     bool invokerModeLogged_ = false;
+    // 레벨 navigation 데이터 붙이기 상태다(Static Game·Tryout World만 Initialize가 만든다).
+    UniquePtr<navigation::NavLevelDataState> levelData_;
+    // DynamicModifiersOnly에서 데이터를 쓰지 않음을 알렸다(World마다 한 번 — NV5d 전).
+    bool modifiersOnlyDataWarned_ = false;
+    // 형상 전체 빌드를 했다(5.2절 ND20 — 데이터 없는 레벨 Warning 판정).
+    bool geometryBuilt_ = false;
 };
 
 } // namespace rocks

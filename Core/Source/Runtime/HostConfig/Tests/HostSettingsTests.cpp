@@ -17,8 +17,8 @@
 
 // 호스트 설정 부트 시험이다(Docs/Design/ConfigSystem.ko.md 5.3절): 등록 → 엔진 층 파일 → 추가 파일
 // → --set → CompleteStartup 순서와, 시작 뒤 고정 값(log.mode)의 거부, 시작 완료의 기기 프로필 적용,
-// 품질 조합 검증 규칙(HostSettingsOptions::qualityRules)과 ApplyDeviceTraits, 프로젝트 폴더·사용자
-// 데이터 폴더 찾기.
+// 품질 조합 검증 규칙(HostSettingsOptions::qualityRules)과 ApplyDeviceTraits, 사용자
+// 데이터 폴더 찾기(프로젝트 폴더 찾기 시험은 Projects 모듈에 있다).
 using namespace rocks;
 
 namespace host_settings_test {
@@ -278,84 +278,14 @@ TEST(HostSettings_QualityRulesFollowDeviceTraits) {
     CHECK(HostShadow.Get() == 1 && HostShadowDistance.Get() == 20);
 }
 
-TEST(HostSettings_ProjectDirectoryAndUserData) {
-    EngineTree tree;
-    REQUIRE(tree.ready);
-    char nested[256];
-    FixedStringBuilder nestedText{Span<char>(nested)};
-    REQUIRE(
-        nestedText.TryAppendFormat("{}/Game/out/Debug/bin", StringView(tree.root, tree.rootBytes)));
-    REQUIRE(platform::MakeDirectoryTree(platform::PhysicalFileSystem(), nested,
-                                        nestedText.ByteCount()));
-    char path[256];
-    REQUIRE(tree.Write("Game/Zeta.rocksproject", "{}", path));
-    REQUIRE(tree.Write("Game/Alpha.rocksproject", "{}", path));
+TEST(HostSettings_UserDataDirectoryAndPlatformName) {
     SystemAllocator allocator;
-    String directory(allocator);
-    String name(allocator);
-    REQUIRE(FindProjectFrom(nestedText.View(), directory, name));
-    CHECK(directory.View().EndsWith("/Game", StringComparison::CaseSensitive));
-    CHECK(name.View() == StringView("Alpha"));
-
-    // 프로젝트 인자(Docs/Design/RocksStrata 22.4절 1): 기술자 파일이면 그 폴더와 이름, 폴더면 그 안
-    // 첫 기술자다. 위로 올라가지 않는다(기술자 없는 하위 폴더는 NotFound).
-    char gameText[256];
-    FixedStringBuilder game{Span<char>(gameText)};
-    REQUIRE(game.TryAppendFormat("{}/Game", StringView(tree.root, tree.rootBytes)));
-    char alphaText[256];
-    FixedStringBuilder alpha{Span<char>(alphaText)};
-    REQUIRE(alpha.TryAppendFormat("{}/Alpha.rocksproject", game.View()));
-    String resolved(allocator);
-    String resolvedName(allocator);
-    REQUIRE(ResolveProjectArgument(alpha.View(), resolved, resolvedName));
-    CHECK(resolved.View().EndsWith("/Game", StringComparison::CaseSensitive));
-    CHECK(resolvedName.View() == StringView("Alpha"));
-    char slashText[256];
-    FixedStringBuilder slash{Span<char>(slashText)};
-    REQUIRE(slash.TryAppendFormat("{}/", game.View()));
-    REQUIRE(ResolveProjectArgument(slash.View(), resolved, resolvedName));
-    CHECK(resolved.View() == game.View());
-    CHECK(resolvedName.View() == StringView("Alpha"));
-    CHECK(ResolveProjectArgument(nestedText.View(), resolved, resolvedName).Error() ==
-          ErrorCode::NotFound);
-    char missingText[256];
-    FixedStringBuilder missing{Span<char>(missingText)};
-    REQUIRE(missing.TryAppendFormat("{}/Beta.rocksproject", game.View()));
-    CHECK(ResolveProjectArgument(missing.View(), resolved, resolvedName).Error() ==
-          ErrorCode::NotFound);
-    REQUIRE(tree.Write("Game/Notes.txt", "{}", path));
-    char notesText[256];
-    FixedStringBuilder notes{Span<char>(notesText)};
-    REQUIRE(notes.TryAppendFormat("{}/Notes.txt", game.View()));
-    CHECK(ResolveProjectArgument(notes.View(), resolved, resolvedName).Error() ==
-          ErrorCode::NotFound);
-    CHECK(ResolveProjectArgument(StringView(), resolved, resolvedName).Error() ==
-          ErrorCode::InvalidArgument);
-    // 구분자 없는 상대 기술자 파일은 지금 폴더(".")다.
-    char relativeText[256];
-    FixedStringBuilder relative{Span<char>(relativeText)};
-    REQUIRE(relative.TryAppendFormat("{}.rocksproject", StringView(tree.root, tree.rootBytes)));
-    REQUIRE(relative.TryAppend(StringView("\0", 1)));
-    {
-        platform::File file;
-        REQUIRE(file.Open(relative.View().Data(), platform::FileOpenMode::CreateAlways) &&
-                file.Close());
-    }
-
-    const StringView relativeFile =
-        relative.View().TryLeftBytes(relative.View().ByteCount() - 1).Value();
-    const bool resolvedRelative =
-        ResolveProjectArgument(relativeFile, resolved, resolvedName).IsOk();
-    (void)platform::PhysicalFileSystem().Delete(relativeFile.Data(), relativeFile.ByteCount());
-    CHECK(resolvedRelative);
-    CHECK(resolved.View() == StringView("."));
-    CHECK(resolvedName.View() == StringView(tree.root, tree.rootBytes));
-
     String user(allocator);
     REQUIRE(UserDataDirectory(user));
     CHECK(!user.IsEmpty() && !user.View().Contains("\\", StringComparison::CaseSensitive));
     CHECK(!HostPlatformName().IsEmpty());
 }
+
 } // namespace host_settings_tests_file
 
 namespace host_settings_test {

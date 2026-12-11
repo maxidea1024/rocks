@@ -2,6 +2,7 @@
 #include <Navigation/NavigationWorldSubsystem.h>
 
 #include "NavDynamicState.h"
+#include "NavLevelDataState.h"
 #include "NavigationLog.h"
 
 #include <Config/ConfigContext.h>
@@ -827,7 +828,7 @@ void NavigationWorldSubsystem::UpdateInvokers() noexcept {
     }
 }
 
-bool NavigationWorldSubsystem::RequeueKeptActiveTiles(uint64 replaced) noexcept {
+bool NavigationWorldSubsystem::RequeueKeptTiles(uint64 replaced) noexcept {
     Array<NavTileCoord> coords(NavigationAllocator());
     for (usize agent = 0; agent < navMeshes_.Size(); ++agent) {
         navigation::NavPendingTiles& pending = dynamic_->pending[agent];
@@ -836,13 +837,20 @@ bool NavigationWorldSubsystem::RequeueKeptActiveTiles(uint64 replaced) noexcept 
         }
 
         coords.Clear();
-        for (const uint64 key : pending.active) {
-            if (!coords.TryPushBack(navigation::PendingTileCoord(key))) {
-                return false;
+        if (activeTiles_) {
+            for (const uint64 key : pending.active) {
+                if (!coords.TryPushBack(navigation::PendingTileCoord(key))) {
+                    return false;
+                }
             }
+
+            algo::Sort(coords.View(), &CoordBefore);
+        } else if (Result<void> listed =
+                       NavMeshBuilder::AppendBoundsTiles(navMeshes_[agent], coords);
+                   !listed) {
+            return false;
         }
 
-        algo::Sort(coords.View(), &CoordBefore);
         for (const NavTileCoord coord : coords) {
             if (!RequeueTile(pending, coord)) {
                 return false;
@@ -1111,6 +1119,26 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
         }
     }
 
+    // 레벨 navigation 데이터는 Static Game·Tryout World만 붙인다(5.2절 ND19).
+    levelData_.Reset();
+    modifiersOnlyDataWarned_ = false;
+    geometryBuilt_ = false;
+    if (runtimeGeneration_ == NavRuntimeGeneration::Static && BuildsOnBeginPlay(world.Kind())) {
+        auto made = UniquePtr<navigation::NavLevelDataState>::TryMake(NavigationAllocator());
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        levelData_ = Move(made.Value());
+        if (!levelData_->agents.TryReserve(agents_.Size())) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (usize i = 0; i < agents_.Size(); ++i) {
+            (void)levelData_->agents.TryPushBack(navigation::NavAgentLevelState());
+        }
+    }
+
     if (auto plugged = world.SetNavigationSystem(this); !plugged) {
         return plugged;
     }
@@ -1126,6 +1154,20 @@ Result<void> NavigationWorldSubsystem::Initialize(World& world) noexcept {
 void NavigationWorldSubsystem::OnWorldBeginPlay(World& world) noexcept {
     if (!BuildsOnBeginPlay(world.Kind())) {
         return;
+    }
+
+    // 레벨 데이터가 붙어 있으면 형상으로 짓지 않는다(5.2절 ND20 — navmesh는 붙은 tile이다).
+    if (levelData_ && !levelData_->levels.IsEmpty()) {
+        built_ = true;
+        Log::Info(navigation::LogNavigation,
+                  "Navmesh uses the navigation data of {Count} levels; it is not built from level "
+                  "geometry",
+                  levelData_->levels.Count());
+        return;
+    }
+
+    if (levelData_) {
+        WarnPackageLevelsWithoutData();
     }
 
     if (Result<void> built = Rebuild(); !built) {
@@ -1187,6 +1229,10 @@ void NavigationWorldSubsystem::Deinitialize(World& world) noexcept {
     agents_.Clear();
     areas_ = NavAreaTable();
     dynamic_.Reset();
+    // 쌓기·미상주 집합은 World 종료 때 레벨 떼기 없이 비운다(5.4절).
+    levelData_.Reset();
+    geometryBuilt_ = false;
+    modifiersOnlyDataWarned_ = false;
     invokers_.Clear();
     activeTiles_ = false;
     world_ = nullptr;
@@ -1928,6 +1974,16 @@ Result<void> NavigationWorldSubsystem::Rebuild() noexcept {
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
+    // 붙은 레벨 tile과 쌓기가 어긋나므로 다시 짓지 않는다(5.5절 — 다시 짓고 싶으면 레벨을 다시
+    // 편입한다).
+    if (levelData_ && !levelData_->levels.IsEmpty()) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh rebuild rejected: navigation data of {Count} levels is attached; "
+                     "adopt the levels again to rebuild their navigation",
+                     levelData_->levels.Count());
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
     // 짓는 중 job은 이 빌드가 덮으므로 기다려 버린다(4.10절 NV4b — UE DiscardCurrentBuildingTasks).
     if (dynamic_) {
         DiscardTileJobs();
@@ -2051,12 +2107,20 @@ Result<void> NavigationWorldSubsystem::RebuildNavMeshes() noexcept {
         }
     }
 
-    // 이전 navmesh를 둔 agent는 이 빌드가 비운 대기·dirty 영역을 잃었으므로 활성 좌표를 모두 다시
-    // 짓는다(지금 형상 — 전체 빌드가 담을 바뀜).
-    if (activeTiles_ && !RequeueKeptActiveTiles(replaced)) {
-        Log::Warning(navigation::LogNavigation,
-                     "Active navmesh tiles of a kept navmesh could not be queued (OutOfMemory); "
-                     "retrying the full build on the next tick");
+    // 형상 빌드가 바꾼 navmesh에는 레벨 tile이 없다(쌓기·base를 비운다 — 5.5절).
+    geometryBuilt_ = true;
+    ResetLevelAgents(replaced, bounds.IsEmpty());
+
+    // 이전 navmesh를 둔 agent는 이 빌드가 비운 대기·dirty 영역을 잃었으므로 그 navmesh의 좌표(활성
+    // 모드는 활성 좌표)를 모두 다시 짓는다(지금 형상 — 전체 빌드가 담을 바뀜, 5.2절 ND23).
+    // 재시도 중 다시 모자라면 Warning을 되풀이하지 않는다(Build 실패 분기와 같다 — 재확인 L2).
+    if (dynamic_ && !RequeueKeptTiles(replaced)) {
+        if (!buildRetrying_) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navmesh tiles of a kept navmesh could not be queued (OutOfMemory); "
+                         "retrying the full build on the next tick");
+        }
+
         retry = true;
     }
 

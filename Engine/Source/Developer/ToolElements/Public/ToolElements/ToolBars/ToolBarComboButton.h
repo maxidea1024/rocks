@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Memory/SharedPtr.h>
+#include <Localization/Text.h>
 #include <ToolElements/ToolBars/ToolBarBlock.h>
 #include <ToolElements/ToolBars/ToolBarKind.h>
 #include <UiCore/Styles/ToolBarStyle.h>
@@ -31,7 +32,7 @@ public:
         // 아이콘 크기 덮어쓰기다(넘침 버튼 펼침 아이콘).
         Optional<float> iconSize{};
         // 접근 이름 덮어쓰기다(넘침 버튼 "More").
-        StringView accessibleName{};
+        Text accessibleName{};
     };
 
     ToolBarComboButton(Allocator& allocator, SharedPtr<TextShaper> shaper) noexcept;
@@ -51,7 +52,7 @@ private:
     Allocator& allocator_;
     SharedPtr<TextShaper> shaper_;
     SharedPtr<ToolBarBlock> block_;
-    String accessibleName_;
+    Text accessibleName_;
 };
 
 } // namespace rocks::ui

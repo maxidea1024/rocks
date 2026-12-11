@@ -17,13 +17,15 @@
 //                                        ui::UiSolidPixelType, desc);
 namespace rocks::ui {
 
-// UiElements.rsf: 단색·텍스처·mask·보관 표면 합성.
+// UiElements.rsf: 단색·텍스처·mask·보관 표면 합성·알파 마스크.
 ROCKS_SHADER_TYPE_NAME(UiSolidVertexType, "UiSolidVertex");
 ROCKS_SHADER_TYPE_NAME(UiSolidPixelType, "UiSolidPixel");
 ROCKS_SHADER_TYPE_NAME(UiImageVertexType, "UiImageVertex");
 ROCKS_SHADER_TYPE_NAME(UiImagePixelType, "UiImagePixel");
 ROCKS_SHADER_TYPE_NAME(UiMaskPixelType, "UiMaskPixel");
 ROCKS_SHADER_TYPE_NAME(UiRetainedPixelType, "UiRetainedPixel");
+// 알파 마스크(모양 그림자 — Docs/Design/UiToolkit 45.6절 6항).
+ROCKS_SHADER_TYPE_NAME(UiAlphaMaskPixelType, "UiAlphaMaskPixel");
 
 // UiBackdropBlur.rsf: 배경 흐림 합성(Docs/Design/UiToolkit 18.9절 BQ1).
 ROCKS_SHADER_TYPE_NAME(UiBlurVertexType, "UiBlurVertex");

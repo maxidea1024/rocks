@@ -1636,6 +1636,48 @@
     },
     {
       "kind": "field",
+      "name": "rocks::ui::ShadowBoxWidget::cornerRadius_",
+      "id": "e111cd05590e48038cfaaa37fa121064",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ShadowBoxWidget::shadowBlur_",
+      "id": "e401588c8bd54b4f8c02fe0df6ca54f5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ShadowBoxWidget::shadowColor_",
+      "id": "7b65b921287846e49d682c7d3eb98d42",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ShadowBoxWidget::shadowOffset_",
+      "id": "bb3a8e475468456982c3efa73dfd6dd5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ShadowBoxWidget::shadowSpread_",
+      "id": "8dd6c863d2c746339cadb224455a90ff",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::ui::ShadowBoxWidget::shape_",
+      "id": "e37bc108be794c9f9083dc8d06ed22fc",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::ui::SizeBoxWidget::aspectRange_",
       "id": "84083f5802e84fd9b40a2924e8ca975e",
       "aliases": [],
@@ -3433,6 +3475,20 @@
       "kind": "type",
       "name": "rocks::ui::ScrollBoxWidgetSlot",
       "id": "df8b6b2e94b74724ad9b3598d251930c",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ShadowBoxWidget",
+      "id": "847191c6c79a44bbbf9833c97b97f37a",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "type",
+      "name": "rocks::ui::ShadowBoxWidgetSlot",
+      "id": "220d7b8d8f384e0baad7fba583fee3cd",
       "aliases": [],
       "retired": false
     },

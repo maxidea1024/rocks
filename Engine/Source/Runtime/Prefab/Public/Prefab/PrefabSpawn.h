@@ -175,6 +175,20 @@ public:
     // StaleHandle.
     Result<bool> ForgetUnappliedEntry(PrefabInstanceId id, PrefabOverrideEntryRef entry) noexcept;
 
+    // id 추적 항목의 원형을 archetype으로 바꾼다(Docs/Design/Prefab/16-Pf7bInPlace.ko.md 16.24.4절
+    // — 편집기 제자리 갱신이 값을 쓴 뒤 부른다): archetype·resolvedRevision(= archetype의 해석
+    // 키)만 바꾸고 overrides(spawn 입력 기록)·added·unapplied·nodes·actors·장부는 그대로다. 노드
+    // handle 표가 그대로 맞도록 지금 원형과 같은 노드 모양(SamePrefabArchetypeShape)이어야 한다.
+    // 소유 스레드에서 부른다.
+    //
+    // 사용 예:
+    //   if (auto rebound = prefabs.RebindInstanceArchetype(id, next); !rebound) { return rebound; }
+    //
+    // 오류: 무효·낡은 id StaleHandle, null archetype·다른 에셋·다른 구성·다른 노드 모양
+    // InvalidArgument(Error 로그 — 계약 위반), 모양 비교의 오류(본문 읽기·할당 실패).
+    Result<void> RebindInstanceArchetype(PrefabInstanceId id,
+                                         SharedPtr<const PrefabArchetype> archetype) noexcept;
+
     // World 안 열쇠 key(PrefabInstanceKey — 레벨 인스턴스가 아닌 Level이면 instanceGuid 그대로)의
     // 추적 인스턴스 id다(없으면 무효).
     PrefabInstanceId FindInstanceByGuid(const Guid& key) const noexcept;

@@ -172,6 +172,13 @@ internal static partial class SparksBinding
                 "Return a non-null value type in Result, return T? without Result, or remove ScriptCallable.").At(function.Site);
         }
 
+        // Result<TagSet>은 소비자가 없어 열지 않았다(ScriptRuntime 18장 22.5절 a2-D1).
+        if (type == "TagSet")
+        {
+            throw new MetadataException($"{symbol}: Result<TagSet> cannot be shown to Sparks", "RMC2601",
+                "Return TagSet without Result, or remove ScriptCallable.").At(function.Site);
+        }
+
         return "Result<" + type + ">";
     }
 

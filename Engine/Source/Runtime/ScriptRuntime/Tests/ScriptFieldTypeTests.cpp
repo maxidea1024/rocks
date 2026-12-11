@@ -46,10 +46,11 @@
 // 원소 거부 문구. EI2f8d2a(고정 원소 Set 스크립트 필드)도 본다: 정수·bool·uint64·문자열·Soft
 // 원소 Set의 등록(Set 형식·원소·상한), 캡처, 엔진 Contains·InsertKey(있는 키는 그대로)·EraseKey·
 // Clear ↔ VM, 경로 있는 Soft 원소 거부(값 유지), VM Add → 엔진, 그래프 왕복, 거부 문구(미등록 Soft
-// 대상, Sparks enum은 f8e, 객체는 EI3, Tag는 EI5 — 실수 키는 SL이 막는다). EI2f8d2b3(형식 지움
-// Set·Map 스크립트 필드)도 본다: enum 원소 Set, String → int32·enum → struct·int32 → vec3·Soft →
-// string·string → 객체 Map의 등록(키·값 형식·표지), 캡처, 엔진 키 연산·값 쓰기·struct 값 멤버 ↔ VM,
-// VM 쓰기 → 엔진, 경로 있는 Soft 키·다른 클래스 객체 값 거부(값 유지), 그래프 왕복.
+// 대상, Sparks enum은 f8e, 객체는 EI3, Tag는 TagSet을 쓰라는 사유 — 실수 키는 SL이 막는다).
+// EI2f8d2b3(형식 지움 Set·Map 스크립트 필드)도 본다: enum 원소 Set, String → int32·enum →
+// struct·int32 → vec3·Soft → string·string → 객체 Map의 등록(키·값 형식·표지), 캡처, 엔진 키
+// 연산·값 쓰기·struct 값 멤버 ↔ VM, VM 쓰기 → 엔진, 경로 있는 Soft 키·다른 클래스 객체 값 거부(값
+// 유지), 그래프 왕복.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CallTarget;
@@ -2333,7 +2334,7 @@ TEST(ScriptFieldTypes_SetRefusals) {
 { "kind": "type", "name": "Game/Graded.Graded", "id": "00000000000000000000000000000f03", "aliases": [], "retired": false },
 { "kind": "field", "name": "Game/Graded.Graded.A", "id": "00000000000000000000000000000f04", "aliases": [], "retired": false }
 ] })json",
-         ErrorCode::Unsupported, "EI5"},
+         ErrorCode::Unsupported, "use TagSet for a set of tags"},
         {"Moody.spark",
          "enum Mood {\n    Calm,\n    Wild\n}\n\nclass Moody : CallTarget {\n    var A: "
          "Set<Mood> = [];\n}\n",

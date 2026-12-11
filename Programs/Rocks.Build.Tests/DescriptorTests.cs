@@ -23,8 +23,8 @@ internal static class DescriptorTests
         {
             ProjectDescriptor template = DescriptorReader.ReadProject(
                 Path.Combine(repository, "Templates", "Game", "Foundation", "FoundationTemplate.rocksproject"));
-            Check(template.Modules.Count == 1 && template.Modules[0].Name == "FoundationTemplate",
-                "template project must declare the FoundationTemplate module");
+            Check(template.Modules.Select(module => module.Name).SequenceEqual(["FoundationTemplate", "FoundationTemplateLaunch"]),
+                "template project must declare the FoundationTemplate game module and the FoundationTemplateLaunch executable module");
         }
     }
 
@@ -362,6 +362,35 @@ internal static class DescriptorTests
             NativePlatform.Windows, NativeConfiguration.Development, new TargetKind(TargetType.Game));
         Check(targetDisables.EnabledPlugins.Count == 0, "a target reference overrides the project reference");
 
+        // 미리 빌드한 플러그인(게임 Editor 빌드의 SDK 엔진 플러그인 — Docs/Design/RocksStrata 30.4절 4): 기본 활성으로 켜지고, 그 모듈은 규칙
+        // 없이 대조를 지나며 빌드 대상(IncludedPluginModules)이 아니라 IncludedPrebuiltModules로 나온다. 끈 엔진 플러그인 모듈을 쓰면 "켜지지
+        // 않음"이고, 그 모듈 이름의 프로젝트 규칙은 오류다.
+        string sdkPlugins = Path.Combine(root, "Sdk", "Engine", "Plugins");
+        Write(sdkPlugins, "Gltf/Gltf.rocksplugin", """
+            { "fileVersion": 1, "version": 1, "versionName": "1.0", "friendlyName": "Gltf", "enabledByDefault": true,
+              "modules": [ { "name": "GltfImporter", "type": "Developer" } ] }
+            """);
+        Write(sdkPlugins, "Usd/Usd.rocksplugin", """
+            { "fileVersion": 1, "version": 1, "versionName": "1.0", "friendlyName": "Usd", "enabledByDefault": false,
+              "modules": [ { "name": "UsdImporter", "type": "Developer" } ] }
+            """);
+        var sdkAvailable = PluginCatalog.Discover([sdkPlugins]);
+        var prebuiltSet = DescriptorModuleSet.Resolve(
+            DescriptorOwner.ForProject(project, "GameEditor", []) with
+            {
+                PrebuiltPlugins = sdkAvailable.Select(plugin => plugin.Name).ToHashSet(StringComparer.Ordinal)
+            },
+            [.. sdkAvailable, .. available], NativePlatform.Windows, NativeConfiguration.Development, new TargetKind(TargetType.Editor));
+        Check(prebuiltSet.EnabledPlugins.Any(plugin => plugin.Name == "Gltf") && prebuiltSet.EnabledPlugins.All(plugin => plugin.Name != "Usd"),
+            "an enabled-by-default prebuilt engine plugin is enabled");
+        Check(prebuiltSet.IncludedPrebuiltModules.Select(module => module.Name).SequenceEqual(["GltfImporter"]) &&
+            !prebuiltSet.IncludedPluginModules.Contains("GltfImporter"), "prebuilt plugin modules are not build targets");
+        Check(!Names(prebuiltSet.Apply(rules, ["Game"])).Contains("GltfImporter"), "prebuilt plugin modules need no rules");
+        ExpectFailure(() => prebuiltSet.Apply([.. rules.Where(rule => rule.Name != "Game"), Rule("Game", "Water", "ObjectRuntime", "UsdImporter")], ["Game"]),
+            "a project module used a disabled prebuilt plugin module", "plugin 'Usd' is not enabled");
+        ExpectFailure(() => prebuiltSet.Apply([.. rules, Rule("GltfImporter")], ["Game"]), "project rules named like a prebuilt plugin module",
+            "prebuilt engine plugin 'Gltf'");
+
         // 엔진 저장소 타깃(프로젝트 없음): 기술자가 없는 엔진 모듈은 대조 없이 통과하고, 켠 플러그인 모듈만 더해진다. 플랫폼 검사는 없다.
         string engineRoot = Path.Combine(root, "Game");
         NativeModuleInput EngineRule(string name, string directory, params string[] dependencies) =>
@@ -452,6 +481,15 @@ internal static class DescriptorTests
         DescriptorModuleSet client = Set(new(TargetType.Client));
         Check(Names(client.Apply(rules, ["GameClient"])).SequenceEqual(["Game", "GameClient", "Common"]), "a Client target includes ClientOnly modules");
         ExpectFailure(() => client.Apply(rules, ["GameServer"]), "a Client target used a ServerOnly module", "ServerOnly modules are not built in Client targets");
+        // 엔진 타깃의 AllowEnginePluginsEnabledByDefault(BuildTargets 3.9절 개정 42): 기본값이면 enabledByDefault 플러그인을 켜고, false면 적은
+        // 플러그인만 켠다(UE bAllowEnginePluginsEnabledByDefault — 설치 SDK 타깃 Engine).
+        DescriptorModuleSet Engine(bool allowDefaults, IReadOnlyList<PluginReference> references) => DescriptorModuleSet.Resolve(
+            DescriptorOwner.ForEngine("Engine", references, root) with { AllowEnginePluginsEnabledByDefault = allowDefaults }, available,
+            NativePlatform.Windows, NativeConfiguration.Development, new(TargetType.Game));
+        Check(Engine(true, []).EnabledPlugins.Select(plugin => plugin.Name).SequenceEqual(["Common"]), "an engine Game target enables default plugins");
+        Check(Engine(false, []).EnabledPlugins.Count == 0, "an engine target without engine plugin defaults enables none");
+        Check(Engine(false, [new("Common", true)]).EnabledPlugins.Select(plugin => plugin.Name).SequenceEqual(["Common"]),
+            "an engine target without engine plugin defaults still enables listed plugins");
         // Editor 모듈은 Editor 타깃과 CompileWithEditor Program에만 든다.
         Check(Names(Set(new(TargetType.Program, CompileWithEditor: true)).Apply(rules, ["GameEditor"])).Contains("GameEditor"),
             "a CompileWithEditor Program includes Editor modules");

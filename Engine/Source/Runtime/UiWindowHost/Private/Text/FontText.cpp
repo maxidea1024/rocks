@@ -295,28 +295,37 @@ Result<ResolvedGlyph> FontText::Resolve(const PaintGlyphSource& source, float sc
         return Result<ResolvedGlyph>::Failure(ErrorCode::InvalidArgument);
     }
 
-    // face는 RasterGlyph가 넣은 이 글꼴의 backend face다. 외곽선은 cache 키의 일부다(UE
-    // FFontOutlineSettings::IsIdenticalToForCaching — 색은 빠진다).
-    auto cached =
-        cache_->FindOrAdd({.face = static_cast<text::BackendFace*>(const_cast<void*>(source.face)),
-                           .glyphIndex = source.glyphIndex,
-                           .size = source.size,
-                           .scale = scale,
-                           .outline = {.size = outline.size,
-                                       .mitered = outline.mitered,
-                                       .separateFillAlpha = outline.separateFillAlpha}});
+    // face는 RasterGlyph가 넣은 이 글꼴의 backend face다.
+    auto* const face = static_cast<text::BackendFace*>(const_cast<void*>(source.face));
+    if (outline.size > 0) {
+        // 외곽선을 지원하지 않는 글리프(비트맵 strike·색 글리프)는 외곽선 pass가 건너뛴다(UE
+        // SupportsOutline 거짓 — 채움 글리프가 그대로 나온다). 지원 여부는 셰이핑 때 cache에 든
+        // 배율 1 채움 칸에서 먼저 본다 — 외곽선 키로 래스터해 atlas 칸을 쓰고 버리지 않게.
+        auto fill = cache_->FindOrAdd(
+            {.face = face, .glyphIndex = source.glyphIndex, .size = source.size, .scale = 1.0f});
+        if (!fill) {
+            return Result<ResolvedGlyph>::Failure(fill.Error());
+        }
+
+        if (!fill.Value().valid || !fill.Value().supportsOutline) {
+            return Result<ResolvedGlyph>::Success({});
+        }
+    }
+
+    // 외곽선은 cache 키의 일부다(UE FFontOutlineSettings::IsIdenticalToForCaching — 색은 빠진다).
+    auto cached = cache_->FindOrAdd({.face = face,
+                                     .glyphIndex = source.glyphIndex,
+                                     .size = source.size,
+                                     .scale = scale,
+                                     .outline = {.size = outline.size,
+                                                 .mitered = outline.mitered,
+                                                 .separateFillAlpha = outline.separateFillAlpha}});
     if (!cached) {
         return Result<ResolvedGlyph>::Failure(cached.Error());
     }
 
     const text::CachedGlyph& entry = cached.Value();
     if (!entry.valid || entry.rect.width == 0 || entry.rect.height == 0) {
-        return Result<ResolvedGlyph>::Success({});
-    }
-
-    // 외곽선을 지원하지 않는 글리프(비트맵 strike·색 글리프)는 외곽선 pass가 건너뛴다(UE
-    // SupportsOutline 거짓 — 채움 글리프가 그대로 나온다).
-    if (outline.size > 0 && !entry.supportsOutline) {
         return Result<ResolvedGlyph>::Success({});
     }
 

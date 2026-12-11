@@ -5,8 +5,17 @@ using Rocks.Tooling.Common;
 
 namespace Rocks.Build.Cli;
 
-/// <summary>게임 타깃 하나의 계획 입력이다. Metadata는 메타 배치를 거친 모듈, Targets는 빌드 근이다.</summary>
-internal sealed record GameLayout(DescriptorModuleSet ModuleSet, MetadataPlan Metadata, string[] Targets);
+/// <summary>
+/// 게임 타깃 하나의 계획 입력이다. Metadata는 메타 배치를 거친 모듈, Targets는 빌드 근이다. Editor는 게임 Editor 타깃이면 확장 빌드 바탕
+/// (Docs/Design/RocksStrata 30.4절 4)이고 그 밖에는 null이다.
+/// </summary>
+internal sealed record GameLayout(DescriptorModuleSet ModuleSet, MetadataPlan Metadata, string[] Targets, GameEditorLink? Editor);
+
+/// <summary>
+/// 게임 Editor 타깃이 SDK Editor 변형에 모듈을 더하는 Modular 확장 빌드의 값이다. HostTarget은 SDK Editor 변형 타깃 이름(<c>RocksStrata</c> —
+/// 공유 라이브러리·manifest 이름 접두)이고 Base는 그 변형 manifest 머리와 첫 order다.
+/// </summary>
+internal sealed record GameEditorLink(string HostTarget, ModularBase Base);
 
 /// <summary>
 /// 설치 SDK 게임의 부작용 없는 계획 함수다(Docs/Design/ProjectFiles.ko.md 8.1·10.4절). 게임 빌드(<c>game</c>)와 게임 프로젝트 파일 생성
@@ -70,18 +79,40 @@ internal static class GamePlanning
         return compiled.ExitCode == 0 ? Path.Combine(rulesDirectory, "bin/Debug/net10.0/Rocks.Game.Rules.dll") : null;
     }
 
+    /// <summary>프로젝트의 Editor 타깃 이름이다(<c>&lt;프로젝트&gt;Editor</c> — Docs/Design/RocksStrata STD121, UE 관례).</summary>
+    public static string EditorTargetName(ProjectDescriptor descriptor) => Path.GetFileNameWithoutExtension(descriptor.FilePath) + EditorTargetSuffix;
+
+    // Editor 타깃 이름 접미사다.
+    private const string EditorTargetSuffix = "Editor";
+
     /// <summary>
-    /// 규칙 모듈을 기술자와 대조하고(켜지지 않은 플러그인·Editor·플랫폼 미지원 모듈 제외) SDK 모듈과 합친 뒤 메타데이터를 배치한다.
-    /// createDirectories가 false면 생성 include 디렉터리를 만들지 않는다(IDE 계획).
+    /// 타깃을 이 SDK 구성으로 빌드할 수 있는가다(IDE 계획이 구성을 거른다). 링크 방식이 그 구성을 지원해야 하고, Editor 타깃이면 그 구성에
+    /// SDK Editor 변형이 있어야 한다.
+    /// </summary>
+    public static bool Builds(TargetRules target, NativeConfiguration configuration, SdkConfiguration sdkConfiguration) =>
+        LinkTypes.SupportsConfiguration(target.LinkType, configuration) && (target.Type != TargetType.Editor || sdkConfiguration.Editor is not null);
+
+    /// <summary>
+    /// 규칙 모듈을 기술자와 대조하고(켜지지 않은 플러그인·Editor·플랫폼 미지원 모듈 제외) SDK 모듈과 합친 뒤 메타데이터를 배치한다. SDK 모듈은
+    /// 타깃 종류로 고른다: Editor 타깃은 그 구성의 SDK Editor 변형 모듈(미리 빌드한 공유 라이브러리 — Modular 확장 빌드, Docs/Design/RocksStrata
+    /// 30.4절 4), 그 밖은 Game 모듈이다. createDirectories가 false면 생성 include 디렉터리를 만들지 않는다(IDE 계획).
     /// </summary>
     public static GameLayout Layout(LoadedRules rules, ProjectDescriptor descriptor, IReadOnlyList<PluginDescriptor> availablePlugins, BuildContext context,
-        NativeToolchain toolchain, NativeConfiguration configuration, string sdk, IReadOnlyList<SdkModule> sdkModules, bool createDirectories)
+        NativeToolchain toolchain, NativeConfiguration configuration, string sdk, SdkConfiguration sdkConfiguration, bool createDirectories)
     {
-        // 1차 SDK는 Game 매크로 조합만 싣는다(Docs/Design/BuildTargets 3.2절 BD5·BS2a). 다른 조합의 타깃은 그 조합의 SDK 변형이 없다.
-        if (!rules.Target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Game).Defines))
+        bool editor = rules.Target.Type == TargetType.Editor;
+        IReadOnlyList<SdkModule> sdkModules = sdkConfiguration.Modules;
+        GameEditorLink? editorLink = null;
+        if (editor)
         {
-            throw new ArgumentException($"Target {rules.Target.Name}: the installed SDK holds only the Game macro combination; a {rules.Target.Type} " +
-                "target (or a Program with CompileWithEditor or WithEditorData) needs an SDK variant that is not shipped yet.");
+            editorLink = EditorLink(rules.Target, descriptor, configuration, sdkConfiguration);
+            sdkModules = sdkConfiguration.Editor!.Modules;
+        }
+        else if (!rules.Target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Game).Defines))
+        {
+            // SDK는 Game 매크로 조합과 Editor 변형만 싣는다(Docs/Design/BuildTargets 3.2절 BD5·BS2a). 다른 조합의 타깃은 그 조합의 SDK 변형이 없다.
+            throw new ArgumentException($"Target {rules.Target.Name}: the installed SDK holds the Game macro combination and the Editor variant; a " +
+                $"{rules.Target.Type} target with CompileWithEditor or WithEditorData needs an SDK variant that is not shipped.");
         }
 
         // SDK 엔진 라이브러리는 구성 기본 로그 하한으로 미리 빌드됐다. 게임 타깃만 다른 값을 쓰면 Log.h inline 본문이 갈려 ODR 위반이다.
@@ -91,8 +122,28 @@ internal static class GamePlanning
                 "(the prebuilt engine libraries use the configuration default).");
         }
 
-        var moduleSet = DescriptorModuleSet.Resolve(DescriptorOwner.ForProject(descriptor, rules.Target.Name, rules.Target.Plugins),
-            availablePlugins, toolchain.Platform, configuration, rules.Target.Kind);
+        // Editor 타깃은 SDK 엔진 플러그인 기술자(Editor 변형과 함께 Engine/Plugins에 실린다)를 미리 빌드한 플러그인으로 함께 푼다(Docs/Design/
+        // RocksStrata 30.4절 4). Game 타깃은 엔진 플러그인을 보지 않는다(SDK Game 변형은 엔진 플러그인을 싣지 않는다 — 30.7절).
+        IReadOnlyList<PluginDescriptor> plugins = availablePlugins;
+        var prebuilt = new HashSet<string>(StringComparer.Ordinal);
+        if (editor)
+        {
+            IReadOnlyList<PluginDescriptor> enginePlugins = PluginCatalog.Discover([Path.Combine(sdk, "Engine", "Plugins")]);
+            plugins = [.. enginePlugins, .. availablePlugins];
+            prebuilt.UnionWith(enginePlugins.Select(plugin => plugin.Name));
+        }
+
+        var moduleSet = DescriptorModuleSet.Resolve(
+            DescriptorOwner.ForProject(descriptor, rules.Target.Name, rules.Target.Plugins) with { PrebuiltPlugins = prebuilt },
+            plugins, toolchain.Platform, configuration, rules.Target.Kind);
+        if (editorLink is not null)
+        {
+            editorLink = editorLink with
+            {
+                Base = editorLink.Base with { EnginePlugins = EnginePlugins(rules.Target, moduleSet, sdkConfiguration.Editor!) }
+            };
+        }
+
         var projectModules = moduleSet.Apply(rules.Modules, rules.Target.Modules);
         // SDK 모듈은 다시 생성하지 않는다. 리플렉션 모듈이면 descriptor·명세를 ImportedMetadata로 넘긴다. 타입별 본문·등록 함수 등 생성
         // 소스의 object는 SDK 라이브러리(PrebuiltLibraries)에 들어 있으므로 ReflectionSources는 비어 있다 — 게임 소유 모듈만 자기 생성
@@ -105,6 +156,8 @@ internal static class GamePlanning
             PublicDependencies = module.PublicDependencies,
             PrivateDependencies = module.PrivateDependencies,
             PrebuiltLibraries = [.. module.Libraries.Select(path => InstalledSdk.SafePath(sdk, path))],
+            // Editor 변형의 라이브러리 모듈은 미리 빌드한 공유 라이브러리다(서드파티는 정적 라이브러리로 남는다).
+            PrebuiltShared = editor && !module.ThirdParty && module.Libraries.Length != 0,
             SystemLibraries = module.SystemLibraries,
             Frameworks = module.Frameworks,
             ImportedMetadata = module.Descriptor is null
@@ -130,21 +183,82 @@ internal static class GamePlanning
         var projectNames = rules.Modules.Select(module => module.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         ModuleTypeRules.ValidateDependencies([.. modules.Where(module => !projectNames.Contains(module.Name)), .. moduleSet.WithDescriptorTypes(rules.Modules)]);
         ModuleTypeRules.ValidateReach(rules.Target.Kind, configuration, modules, targets);
-        return new(moduleSet, MetadataLayout.Apply(context, modules, targets, createDirectories), targets);
+        return new(moduleSet, MetadataLayout.Apply(context, modules, targets, createDirectories), targets, editorLink);
+    }
+
+    // 게임 Editor 타깃의 확장 바탕이다(Docs/Design/RocksStrata 30.4절 4). 이름은 <프로젝트>Editor, 그 구성에 SDK Editor 변형이 있어야 하고,
+    // 매크로 조합은 변형과 같으며(공유 빌드 환경 — CompileWithEditor·WithEditorData는 Editor 타깃 조합을 바꾸지 않는다), 링크 방식은 Modular다.
+    // LogCompiledMinimum은 Layout이 모든 게임 타깃에서 거부한다.
+    private static GameEditorLink EditorLink(TargetRules target, ProjectDescriptor descriptor, NativeConfiguration configuration,
+        SdkConfiguration sdkConfiguration)
+    {
+        string expected = EditorTargetName(descriptor);
+        if (!string.Equals(target.Name, expected, StringComparison.Ordinal))
+        {
+            throw new ArgumentException($"Target {target.Name}: the Editor target of this project must be named {expected} (Rocks Strata finds the " +
+                "project module manifest by that name, Docs/Design/RocksStrata STD121).");
+        }
+
+        SdkEditorVariant variant = sdkConfiguration.Editor ?? throw new ArgumentException($"Target {target.Name}: the installed SDK has no Editor " +
+            $"variant for the {configuration} configuration; export it with 'sdk --variants Game+Editor' (Debug and Development only).");
+        if (!target.Kind.Defines.SequenceEqual(new TargetKind(TargetType.Editor).Defines))
+        {
+            throw new ArgumentException($"Target {target.Name}: an Editor target must keep the Editor macro combination of the SDK Editor variant.");
+        }
+
+        if (target.LinkType != NativeLinkType.Modular)
+        {
+            throw new ArgumentException($"Target {target.Name}: an Editor target links Modular against the SDK Editor variant; remove the LinkType " +
+                "override.");
+        }
+
+        ModularTargetPlugin[] plugins = [.. target.Plugins.Select(plugin => new ModularTargetPlugin(plugin.Name, plugin.Enabled))];
+        return new(variant.Target, new ModularBase(variant.BuildId, variant.EngineVersion, variant.ToolchainFingerprint, variant.MaxOrder + 1, plugins,
+            []));
+    }
+
+    // 프로젝트가 켠 엔진 플러그인 가운데 이번 문맥에 들어가는 모듈이 있는 것의 프로젝트 manifest 엔진 항목이다(이름 순, Docs/Design/RocksStrata
+    // 30.4절 4). 그 플러그인은 SDK Editor 변형 실행 파일 manifest가 실어야 하고(경로는 그 항목 그대로) 그 모듈은 Editor 변형 모듈 선언에
+    // 있어야 한다. 아니면 SDK를 다시 내보내라는 오류다(30.4절 1 — Editor 타깃이 켠 엔진 플러그인만 실린다).
+    private static IReadOnlyList<ModularEnginePlugin> EnginePlugins(TargetRules target, DescriptorModuleSet moduleSet, SdkEditorVariant variant)
+    {
+        var carriedModules = variant.Modules.Select(module => module.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var entries = new List<ModularEnginePlugin>();
+        foreach (var plugin in moduleSet.IncludedPrebuiltModules.GroupBy(module => module.OwnerName, StringComparer.Ordinal)
+            .OrderBy(group => group.Key, StringComparer.Ordinal))
+        {
+            SdkEditorPlugin? carried = variant.Plugins.FirstOrDefault(entry => string.Equals(entry.Name, plugin.Key, StringComparison.Ordinal));
+            string? missing = plugin.Select(module => module.Name).FirstOrDefault(name => !carriedModules.Contains(name));
+            if (carried is null || missing is not null)
+            {
+                throw new ArgumentException($"Target {target.Name}: engine plugin {plugin.Key} is enabled for this project, but the installed SDK " +
+                    $"Editor variant does not carry it{(missing is null ? "" : $" (module {missing})")}; enable it in the SDK's {variant.Target} " +
+                    "target and export the SDK again, or disable it for the project.");
+            }
+
+            entries.Add(new(carried.Name, carried.Manifest));
+        }
+
+        return entries;
     }
 
     /// <summary>
     /// 게임 타깃의 빌드 요청이다. 빌드 방식(유니티·PCH·작업 파일 분리·시간 측정·계획 모드)은 호출자가 덧붙인다. target은 타깃 규칙의 종류다
-    /// (타깃 매크로와 빌드 정보 <c>CurrentTargetType()</c> — Docs/Design/BuildTargets 3.2절).
+    /// (타깃 매크로와 빌드 정보 <c>CurrentTargetType()</c> — Docs/Design/BuildTargets 3.2절). editor가 있으면 SDK Editor 변형에 모듈을 더하는
+    /// Modular 확장 빌드다(<see cref="GameLayout.Editor"/>).
     /// </summary>
     public static NativeBuildRequest Request(NativeToolchain toolchain, NativeConfiguration configuration, string project, string output,
-        IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<string> targets, string sdk, EngineVersion engineVersion, int jobs, TargetKind target) => new()
+        IReadOnlyList<NativeModuleInput> modules, IReadOnlyList<string> targets, string sdk, EngineVersion engineVersion, int jobs, TargetKind target,
+        GameEditorLink? editor) => new()
         {
             Toolchain = toolchain,
             Target = target,
             Configuration = configuration,
             OutputDirectory = output,
-            // 정적 링크이므로 실행 파일에는 참조한 모듈만 들어간다.
+            // Game 타깃은 정적 링크이므로 실행 파일에는 참조한 모듈만 들어간다.
+            LinkType = editor is null ? NativeLinkType.Monolithic : NativeLinkType.Modular,
+            TargetName = editor?.HostTarget,
+            ModularBase = editor?.Base,
             RootDirectory = project,
             Modules = modules,
             Targets = targets,

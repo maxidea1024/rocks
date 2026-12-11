@@ -1,6 +1,7 @@
 #include <UiRender/BackdropBlurPlan.h>
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
+#include <UiCore/Rendering/UiDrawTypes.h>
 
 // 배경 흐림 Dual Kawase 사슬 계획이다(Docs/Design/UiToolkit 18.9절 BQ1). 식과 계수는 UE 5.8
 // SlatePostProcessor.cpp·SBackgroundBlur.cpp 그대로다(UE가 최적화한 표본점에 맞춘 근사식이다).
@@ -11,7 +12,7 @@ namespace {
 using platform::PlatformMath;
 
 // GetSlateKawaseBlurInternalConfiguration 구간 경계다.
-constexpr float NoBlurSigma = 0.27f;
+constexpr float NoBlurSigma = MinUiBlurSigma;
 constexpr float SinglePassSigma = 0.8f;
 constexpr float TwoPassSigma = 4.0f / 3.0f;
 // σ에 이 값을 곱할 때마다 줄이기·키우기 단계가 하나 는다(UE SIGMA_TO_LEVELS_LOG_BASE).

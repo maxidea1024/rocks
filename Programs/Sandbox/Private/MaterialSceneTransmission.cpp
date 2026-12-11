@@ -46,8 +46,23 @@ constexpr rocks::uint32 PointShadowFaceCount = 6;
 // 반영 — 두 쪽이 모두 "그림자 없음 → 광학 깊이 0"이나 표본 하한으로 떨어져도 통과하지 않게).
 // directional은 두께 1 cm가 광원 축 그대로라 약 2.2(측정), spot은 fade에 따라 낮아질 수 있어 하한을
 // 낮춘다, point는 두께 0.2 cm × 10에 제곱이 없어 약 1.9다.
-constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0, 1.0, 1.0, 1.0};
-constexpr double MaximumDecodedOpticalDepth[TransmissionCaseCount] = {3.5, 3.5, 4.0, 4.0, 4.0, 3.5};
+constexpr double MinimumDecodedOpticalDepth[TransmissionCaseCount] = {1.5, 1.0, 1.0, 1.0,
+                                                                      1.0, 1.0, 1.0};
+constexpr double MaximumDecodedOpticalDepth[TransmissionCaseCount] = {3.5, 3.5, 4.0, 4.0,
+                                                                      4.0, 3.5, 4.0};
+// point 면 경계 경우(32.7.9절)에 표본 하나라도 면이 중심 면과 다른 대조 픽셀 수 하한이다(띠가 좁다
+// — 원판 반경 약 1.25 texel).
+constexpr rocks::uint32 MinimumCrossFacePixels = 16;
+// cross-face golden(32.7.9절)이다: 안쪽 해상도 둘, 광원 거리(cm)·감쇠 반경, NormalScale(cm),
+// 방위·고도 흔들기 단계(texel 각도 배수), 허용, 공허 방지 하한, 주축 동점 한계.
+constexpr rocks::uint32 CrossFaceGoldenResolutions[] = {120, 504};
+constexpr double CrossFaceGoldenDistance = 150.0;
+constexpr double CrossFaceGoldenRadius = 400.0;
+constexpr double CrossFaceGoldenNormalScale = 0.45;
+constexpr rocks::int32 CrossFaceGoldenSteps = 6;
+constexpr double CrossFaceGoldenTolerance = 1.0e-9;
+constexpr rocks::uint32 CrossFaceGoldenMinimumCrossings = 32;
+constexpr double CrossFaceGoldenTieLimit = 1.0e-9;
 // cascade 전환 경우(32.7.8절)의 단 수·전환 비율이다(분포 지수는 광원 기본값).
 constexpr rocks::uint32 TransmissionCascadeCount = 2;
 constexpr float TransmissionCascadeTransitionFraction = 0.3f;
@@ -55,8 +70,9 @@ constexpr float TransmissionCascadeTransitionFraction = 0.3f;
 // texel 크기에 비례하므로 단마다 광학 깊이가 달라져 GPU 섞기가 색으로 드러난다(32.7.8절 리뷰 반영
 // — 광원을 마주 보면 두 단의 광학 깊이가 같아 섞지 않아도 통과했다).
 // 30°는 1단 slope bias(약 7.5 × texel × tan)가 두께 1 cm를 넘어 두 단 모두 광학 깊이 하한이었다
-// (측정 0.768). 5°면 0단 약 0.13 cm, 1단 약 0.5 cm다(추정 — 출력으로 확인).
-constexpr double TransmissionCascadePlateTiltDegrees = 5.0;
+// (측정 0.768). 5°도 1단이 하한(0.768)이었다 — 0단 1.537(측정). 2.5°는 1단을 하한 위에 둔다(리뷰
+// 반영 — 하한이면 1단 쪽 광학 깊이 크기 오류가 가려진다).
+constexpr double TransmissionCascadePlateTiltDegrees = 2.5;
 // spot 경우의 해상도 fade(시험 설정 — fade 해상도 2048, 상한 1024라 늘 < 1)를 렌더러 식과 대조하는
 // 허용과, 공허하지 않은 범위다.
 constexpr double SpotFadeTolerance = 1.0e-5;
@@ -90,25 +106,36 @@ constexpr float TransmissionLocalRadius = 400.0f;
 constexpr double TransmissionSpotInnerDegrees = 20.0;
 constexpr double TransmissionSpotOuterDegrees = 30.0;
 // 경우마다 판 두께(큐브 메시 local X 배율)다.
-constexpr double TransmissionPlateThickness[TransmissionCaseCount] = {0.01,  0.01, 0.002,
-                                                                      0.002, 0.01, 0.01};
+constexpr double TransmissionPlateThickness[TransmissionCaseCount] = {0.01, 0.01, 0.002, 0.002,
+                                                                      0.01, 0.01, 0.002};
 // 경우마다 판 변 배율과 자리(Place offset)·광원의 판 기준 위치(local 광원 — directional은 쓰지
 // 않는다)다.
-constexpr double TransmissionPlateExtent[TransmissionCaseCount] = {0.6, 1.0, 1.0, 1.0, 0.5, 0.6};
+constexpr double TransmissionPlateExtent[TransmissionCaseCount] = {0.6, 1.0, 1.0, 1.0,
+                                                                   0.5, 0.6, 1.0};
 constexpr double TransmissionPlatePositions[TransmissionCaseCount][3] = {
-    {400.0, 0.0, 0.0},    {400.0, 0.0, 0.0},   {400.0, 0.0, 0.0},
-    {150.0, 0.0, -120.0}, {400.0, -32.0, 0.0}, {400.0, 0.0, 0.0}};
+    {400.0, 0.0, 0.0},   {400.0, 0.0, 0.0}, {400.0, 0.0, 0.0}, {150.0, 0.0, -120.0},
+    {400.0, -32.0, 0.0}, {400.0, 0.0, 0.0}, {400.0, 0.0, 0.0}};
 // 경우마다 광원 세기 배율이다. point 퇴화 축 경우는 광원이 판 바로 아래이고 카메라가 위에서
 // 비스듬히 봐 전방 산란 위상(ApproximateHG)과 감쇠 mask가 투과를 줄여, 대조 픽셀 모두 보임
 // 하한(8/255) 아래였다(측정). 두께 계단 경우는 판 B(2 cm, 해독 광학 깊이 약 3.5)의 투과가 배율
 // 32에서도 CPU 최대 0.025로 같은 하한 아래였다(측정 - 32.7.7절, 판 A는 1.37). 128은 약 세 배
 // 여유다.
 constexpr double TransmissionStepsLightScale = 128.0;
+// point 면 경계 경우는 카메라가 광원 방향을 45° 비껴 봐 전방 산란 위상이 줄고(해독 광학
+// 깊이 2.3–3.3) 배율 1에서 CPU 최대 0.021로 보임 하한 아래였다(측정 - 32.7.9절). 8은 약 다섯 배
+// 여유다.
+constexpr double TransmissionPointEdgeLightScale = 8.0;
 constexpr double TransmissionLightScale[TransmissionCaseCount] = {
-    1.0, 1.0, 1.0, 32.0, TransmissionStepsLightScale, 1.0};
+    1.0, 1.0, 1.0, 32.0, TransmissionStepsLightScale, 1.0, TransmissionPointEdgeLightScale};
 constexpr double TransmissionLightOffsets[TransmissionCaseCount][3] = {
-    {0.0, 0.0, 0.0},    {150.0, 0.0, 0.0}, {150.0, 0.0, 0.0},
-    {0.0, 0.0, -300.0}, {0.0, 0.0, 0.0},   {0.0, 0.0, 0.0}};
+    {0.0, 0.0, 0.0},
+    {150.0, 0.0, 0.0},
+    {150.0, 0.0, 0.0},
+    {0.0, 0.0, -300.0},
+    {0.0, 0.0, 0.0},
+    {0.0, 0.0, 0.0},
+    // point 면 경계: 판에서 방위 45°로 150 cm(150 / √2).
+    {106.06601717798213, 106.06601717798213, 0.0}};
 // point 퇴화 축 경우에 대체 축 갈래(|d.z| > 한계)를 타는 대조 픽셀 수 하한이다(공허한 통과 방지).
 constexpr rocks::uint32 MinimumAxisParallelPixels = 32;
 // 그림자 atlas 깊이의 최대 정수 값이다(RendererShadowAtlasFormat D16Unorm).
@@ -117,7 +144,7 @@ static_assert(rocks::render::RendererShadowAtlasFormat == rocks::graphics::Pixel
 constexpr double ShadowAtlasDepthMaxCode = 65535.0;
 // 경우 이름(출력)이다.
 constexpr const char* TransmissionCaseNames[TransmissionCaseCount] = {
-    "directional", "spot", "point", "point axis", "steps", "cascade blend"};
+    "directional", "spot", "point", "point axis", "steps", "cascade blend", "point edge"};
 // 두께 계단 경우 판 A·B의 이름(출력)과 판 사이 해독 광학 깊이 평균 차 하한(32.7.7절)이다.
 constexpr const char* TransmissionPlateAName = "steps plate A";
 constexpr const char* TransmissionPlateBName = "steps plate B";
@@ -232,6 +259,8 @@ struct Validity {
     double blend = 0.0;
     // point 표본 → 광원 방향이 Z축과 거의 평행해 대체 축 갈래를 탔는가(32.7.6절)다.
     bool axisParallel = false;
+    // point 표본 하나라도 면이 중심 면과 다른가(32.7.9절)다.
+    bool crossFace = false;
 };
 
 // translated world 광선의 첫 교차다. 판의 광원 쪽 면(local +X)이면 그 점과 world 법선을 주고,
@@ -442,13 +471,28 @@ rocks::uint32 PointShadowFace(const rocks::Vec3d& direction) noexcept {
     return direction.z > 0.0 ? 5u : 4u;
 }
 
+// point 투과 표본 index의 광원 → 표본 방향이다(셰이더 PointLightOpticalDepth와 같다 — d는 표본 →
+// 광원 단위 벡터, 원판 반경 2.5 × invResolution, |d.z| > 한계면 대체 축 X — 32.6.13절). UE
+// SamplePos의 반대다(32.7.9절 거울 cube).
+rocks::Vec3d PointTransmissionSampleDirection(const rocks::Vec3d& d, double invResolution,
+                                              rocks::uint32 index) noexcept {
+    const rocks::Vec3d crossAxis =
+        rocks::math::Abs(d.z) > rocks::render::SubsurfacePointAxisParallelLimit
+            ? rocks::Vec3d(1.0, 0.0, 0.0)
+            : rocks::Vec3d(0.0, 0.0, 1.0);
+    const rocks::Vec3d side = Cross(d, crossAxis).TryNormalize().Value();
+    const rocks::Vec3d up = Cross(side, d);
+    const float* disk = rocks::render::SubsurfacePointTransmissionDisk[index];
+    return (d + side * (disk[0] * invResolution) + up * (disk[1] * invResolution)) * -1.0;
+}
+
 // point 광원의 부호화 광학 깊이 범위다(셰이더 PointLightOpticalDepth — 32.7절). views는 면 여섯(면
 // 순서)이다.
 EncodedRange PointOpticalDepth(const TransmissionScene& scene, const ShadowViewReference* views,
                                const rocks::Vec3d& lightPosition, double invRadius,
                                const rocks::Vec3d& position, const rocks::Vec3d& normal,
-                               double extinctionScale, double normalScale,
-                               Validity& validity) noexcept {
+                               double extinctionScale, double normalScale, Validity& validity,
+                               bool centerFaceOnly = false) noexcept {
     const rocks::Vec3d toLight = lightPosition - position;
     const double distance = toLight.Length();
     const ShadowViewReference& center = views[PointShadowFace(toLight * -1.0)];
@@ -471,13 +515,8 @@ EncodedRange PointOpticalDepth(const TransmissionScene& scene, const ShadowViewR
         Row(center.data[0]), Row(center.data[1]), Row(center.data[2]), Row(center.data[3]));
     const double sceneDepth =
         centerToClip.TransformVector4(rocks::Vec4d::Point(biased)).w * invRadius;
-    const rocks::Vec3d crossAxis =
-        rocks::math::Abs(d.z) > rocks::render::SubsurfacePointAxisParallelLimit
-            ? rocks::Vec3d(1.0, 0.0, 0.0)
-            : rocks::Vec3d(0.0, 0.0, 1.0);
-    const rocks::Vec3d side = Cross(d, crossAxis).TryNormalize().Value();
-    const rocks::Vec3d up = Cross(side, d);
     const double invResolution = center.data[ShadowSplitRow].x;
+    const rocks::uint32 centerFace = PointShadowFace(toLight * -1.0);
     const double extinction =
         extinctionScale * rocks::render::SubsurfacePointExtinctionScale / invRadius;
     const double NoL = rocks::math::Clamp(Dot(d * -1.0, normal), 0.0, 1.0);
@@ -485,10 +524,11 @@ EncodedRange PointOpticalDepth(const TransmissionScene& scene, const ShadowViewR
     double sumSmall = 0.0;
     for (rocks::uint32 index = 0; index < rocks::render::SubsurfacePointTransmissionSampleCount;
          ++index) {
-        const float* disk = rocks::render::SubsurfacePointTransmissionDisk[index];
-        const rocks::Vec3d direction =
-            (d + side * (disk[0] * invResolution) + up * (disk[1] * invResolution)) * -1.0;
-        const ShadowViewReference& view = views[PointShadowFace(direction)];
+        const rocks::Vec3d direction = PointTransmissionSampleDirection(d, invResolution, index);
+        // centerFaceOnly면 표본마다 면을 다시 고르지 않는다(면 재선택 민감도 — 32.7.9절 리뷰 반영).
+        const rocks::uint32 face = centerFaceOnly ? centerFace : PointShadowFace(direction);
+        validity.crossFace = validity.crossFace || PointShadowFace(direction) != centerFace;
+        const ShadowViewReference& view = views[face];
         // 배치되지 않은 면의 표본은 od 0이다(셰이더와 같다 — 32.7.6절).
         if (!(view.data[ShadowParametersRow].w > 0.0f)) {
             continue;
@@ -545,8 +585,8 @@ EncodedRange LightOpticalDepth(const TransmissionScene& scene, rocks::render::Re
                                const LightShadowReference& shadows, double viewDepth,
                                const rocks::Vec3d& translated, const rocks::Vec3d& normal,
                                const rocks::Vec3d& shrunk, double extinctionScale,
-                               double normalScale, Validity& validity,
-                               double forcedBlend = -1.0) noexcept {
+                               double normalScale, Validity& validity, double forcedBlend = -1.0,
+                               bool pointCenterFaceOnly = false) noexcept {
     const rocks::Vec4d slot = Row(data[LightShadowSlot]);
     const rocks::uint32 count = static_cast<rocks::uint32>(slot.y + 0.5);
     const double fade = slot.z;
@@ -562,7 +602,7 @@ EncodedRange LightOpticalDepth(const TransmissionScene& scene, rocks::render::Re
     if (kind == rocks::render::RenderLightKind::Point) {
         const rocks::Vec4d light = Row(data[LightPositionSlot]);
         return PointOpticalDepth(scene, shadows.views, light.Xyz(), light.w, translated, normal,
-                                 extinctionScale, normalScale, validity);
+                                 extinctionScale, normalScale, validity, pointCenterFaceOnly);
     }
 
     if (kind == rocks::render::RenderLightKind::Spot) {
@@ -744,6 +784,10 @@ struct ViewTally {
     rocks::uint32 ambiguous = 0;
     // point 대체 축 갈래(|d.z| > 한계)를 탄 대조 픽셀 수다.
     rocks::uint32 axisParallel = 0;
+    // point 표본이 면 경계를 넘은 대조 픽셀 수와, 그 가운데 표본 면을 중심 면으로 고정한 CPU 색이
+    // 기대 범위 밖인 수(GPU가 면을 다시 고르지 않으면 어긋나는 픽셀 — 32.7.9절 리뷰 반영)다.
+    rocks::uint32 crossFace = 0;
+    rocks::uint32 crossFaceSensitive = 0;
     // 섞기 가중이 (0, 1) 안인(cascade 전환 구간) 대조 픽셀 수와, 그 가운데 가중을 0·1로 강제한 CPU
     // 색이 둘 다 기대 범위 밖인 수(GPU가 섞지 않았거나 한 단만 읽었으면 어긋나는 픽셀)다.
     rocks::uint32 blended = 0;
@@ -979,6 +1023,7 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                     }
 
                     tally.axisParallel += validity.axisParallel ? 1u : 0u;
+                    tally.crossFace += validity.crossFace ? 1u : 0u;
                     tally.minimumOpticalDepth =
                         rocks::math::Min(tally.minimumOpticalDepth, decodedSmall);
                     tally.maximumOpticalDepth =
@@ -1054,6 +1099,28 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                         }
 
                         tally.blendSensitive += separated ? 1u : 0u;
+                    }
+
+                    if (caseIndex == TransmissionCasePointEdge && validity.crossFace) {
+                        Validity fixedValidity;
+                        const EncodedRange fixed = LightOpticalDepth(
+                            scene, transmission.light.kind, transmission.lightData[view],
+                            shadows[view], viewDepth, translated, normal, shrunk,
+                            shaded.subsurfaceTransmissionParams.extinctionScale, normalScale,
+                            fixedValidity, -1.0, true);
+                        const double fixedEnds[2] = {fixed.low, fixed.high};
+                        bool separated = fixedValidity.valid;
+                        for (rocks::uint32 end = 0; separated && end < 2; ++end) {
+                            ReferenceLightShadow shadow;
+                            shadow.transmission = fixedEnds[end];
+                            const ReferenceLightSplit split = ReferenceLightContributionSplit(
+                                lit, pixel.position, normal, pixel.toCamera, transmission.light,
+                                shadow, inputs);
+                            separated = !WithinRange((split.diffuse + split.specular) * preExposure,
+                                                     expected[0], expected[1]);
+                        }
+
+                        tally.crossFaceSensitive += separated ? 1u : 0u;
                     }
 
                     ++tally.compared;
@@ -1135,6 +1202,13 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
                        label, name, off.axisParallel);
             }
 
+            if (caseIndex == TransmissionCasePointEdge) {
+                printf(
+                    "    %s scene I %s transmission: %u px sample across a cube face boundary, %u "
+                    "px separate per-sample faces from the center face alone\n",
+                    label, name, off.crossFace, off.crossFaceSensitive);
+            }
+
             if (caseIndex == TransmissionCaseCascadeBlend) {
                 printf("    %s scene I %s transmission: %u px blend two cascades, %u px separate "
                        "the blend from either cascade alone, mean decoded optical depth cascade 0 "
@@ -1165,6 +1239,14 @@ void CheckTransmissionCase(const char* label, const ShadingModelSceneReadback& r
             if (caseIndex == TransmissionCasePointAxis) {
                 check(tally.axisParallel >= MinimumAxisParallelPixels,
                       "scene I point transmission exercises the axis-parallel fallback");
+            }
+
+            if (caseIndex == TransmissionCasePointEdge) {
+                check(tally.crossFace >= MinimumCrossFacePixels,
+                      "scene I point transmission samples across a cube face boundary");
+                check(tally.crossFaceSensitive >= MinimumCrossFacePixels,
+                      "scene I point transmission color separates per-sample face selection from "
+                      "the center face alone");
             }
 
             if (caseIndex == TransmissionCaseCascadeBlend) {
@@ -1205,6 +1287,142 @@ SubsurfaceTransmissionCase::SubsurfaceTransmissionCase(rocks::Allocator& allocat
                 rocks::Array<rocks::shader::ShaderFloat4>(allocator)},
       on{rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator),
          rocks::Array<rocks::uint8>(allocator), rocks::Array<rocks::uint8>(allocator)} {
+}
+
+namespace {
+
+// UE CalcCubemapVectorAndFaceIndex의 면이다(+X 0, −X 1, +Y 2, −Y 3, +Z 4, −Z 5 — 주축, 동점은 X·Y
+// 먼저, ShadowProjectionCommon.ush:122–147). 하드웨어 cube 표본의 면 선택도 주축이다.
+rocks::uint32 UeCubeFace(const rocks::Vec3d& v) noexcept {
+    const double x = rocks::math::Abs(v.x);
+    const double y = rocks::math::Abs(v.y);
+    const double z = rocks::math::Abs(v.z);
+    const double maximum = rocks::math::Max(x, rocks::math::Max(y, z));
+    if (maximum == x) {
+        return v.x >= 0.0 ? 0u : 1u;
+    }
+
+    if (maximum == y) {
+        return v.y >= 0.0 ? 2u : 3u;
+    }
+
+    return v.z >= 0.0 ? 4u : 5u;
+}
+
+// 주축 둘의 |성분| 차가 동점 한계 안인가다(장치마다 면 선택이 다를 수 있어 golden에서 뺀다).
+bool CubeFaceTie(const rocks::Vec3d& v) noexcept {
+    double values[3] = {rocks::math::Abs(v.x), rocks::math::Abs(v.y), rocks::math::Abs(v.z)};
+    for (rocks::uint32 i = 0; i < 2; ++i) {
+        for (rocks::uint32 j = i + 1; j < 3; ++j) {
+            if (values[j] > values[i]) {
+                const double swap = values[i];
+                values[i] = values[j];
+                values[j] = swap;
+            }
+        }
+    }
+
+    return values[0] - values[1] < CrossFaceGoldenTieLimit;
+}
+
+// 면 축(UE 면 번호 — +X 0 … −Z 5)이다.
+rocks::Vec3d CubeFaceAxis(rocks::uint32 face) noexcept {
+    const double sign = (face & 1u) == 0u ? 1.0 : -1.0;
+    return face < 2u   ? rocks::Vec3d(sign, 0.0, 0.0)
+           : face < 4u ? rocks::Vec3d(0.0, sign, 0.0)
+                       : rocks::Vec3d(0.0, 0.0, sign);
+}
+
+} // namespace
+
+void CheckPointCrossFaceGolden(ShadingModelSceneCheck check) noexcept {
+    const rocks::Vec3d lightPosition(12.0, -7.0, 30.0);
+    rocks::render::RenderLightDesc light;
+    light.kind = rocks::render::RenderLightKind::Point;
+    light.position = lightPosition;
+    light.attenuationRadius = CrossFaceGoldenRadius;
+    const rocks::render::ShadowSettings settings;
+    const double invRadius = 1.0 / CrossFaceGoldenRadius;
+    // 방향(표본 → 광원)의 중심: −X/−Y 면 경계(방위 45° — 광원 → 표본은 225°), 고도 0°·20°, 세 면
+    // 모서리.
+    const double centers[][2] = {{45.0, 0.0}, {45.0, 20.0}, {45.0, 35.26438968275466}};
+    rocks::uint32 compared = 0;
+    rocks::uint32 crossings = 0;
+    rocks::uint32 directionErrors = 0;
+    rocks::uint32 faceErrors = 0;
+    rocks::uint32 centerErrors = 0;
+    rocks::uint32 depthErrors = 0;
+    for (const rocks::uint32 resolution : CrossFaceGoldenResolutions) {
+        const double invResolution = 1.0 / static_cast<double>(resolution);
+        for (const auto& around : centers) {
+            for (rocks::int32 a = -CrossFaceGoldenSteps; a <= CrossFaceGoldenSteps; ++a) {
+                for (rocks::int32 e = -CrossFaceGoldenSteps; e <= CrossFaceGoldenSteps; ++e) {
+                    // 한 단계는 texel 각도의 반쯤(라디안 invResolution)이다.
+                    const double azimuth =
+                        rocks::math::DegreesToRadians(around[0]) + a * invResolution;
+                    const double elevation =
+                        rocks::math::DegreesToRadians(around[1]) + e * invResolution;
+                    const rocks::Vec3d d(rocks::math::Cos(elevation) * rocks::math::Cos(azimuth),
+                                         rocks::math::Cos(elevation) * rocks::math::Sin(azimuth),
+                                         rocks::math::Sin(elevation));
+                    if (rocks::math::Abs(d.z) > rocks::render::SubsurfacePointAxisParallelLimit ||
+                        CubeFaceTie(d)) {
+                        continue;
+                    }
+
+                    // UE: SideVector = normalize(cross(L, Z)) × r, UpVector = cross(side, L) × r.
+                    const rocks::Vec3d ueSide =
+                        Cross(d, rocks::Vec3d(0.0, 0.0, 1.0)).TryNormalize().Value();
+                    const rocks::Vec3d ueUp = Cross(ueSide, d);
+                    const rocks::uint32 ueCenter = UeCubeFace(d);
+                    const rocks::Vec3d position = lightPosition - d * CrossFaceGoldenDistance;
+                    const rocks::Vec3d normal =
+                        (d + rocks::Vec3d(0.1, -0.2, 0.05)).TryNormalize().Value();
+                    const rocks::Vec3d biased = position - normal * CrossFaceGoldenNormalScale;
+                    // Rocks 중심 면(광원 → 표본)과 수신 깊이(그 면 그림자 view의 clip w ×
+                    // invRadius).
+                    const rocks::uint32 center = PointShadowFace((lightPosition - position) * -1.0);
+                    centerErrors += center != ueCenter ? 1u : 0u;
+                    const rocks::render::ShadowViewSetup setup = rocks::render::MakePointFaceShadow(
+                        light, 0, center, resolution, 1.0f, settings);
+                    const double rocksDepth =
+                        rocks::render::ShadowClipOf(setup, biased).w * invRadius;
+                    // UE: 중심 면 축의 선형 깊이(CalcShadowLinearDepth — 면 view 깊이) × invRadius.
+                    const double ueDepth =
+                        rocks::math::Abs(Dot(biased - lightPosition, CubeFaceAxis(ueCenter))) *
+                        invRadius;
+                    depthErrors +=
+                        rocks::math::Abs(rocksDepth - ueDepth) > CrossFaceGoldenTolerance ? 1u : 0u;
+                    for (rocks::uint32 index = 0;
+                         index < rocks::render::SubsurfacePointTransmissionSampleCount; ++index) {
+                        const float* disk = rocks::render::SubsurfacePointTransmissionDisk[index];
+                        const rocks::Vec3d samplePos = d + ueSide * (disk[0] * invResolution) +
+                                                       ueUp * (disk[1] * invResolution);
+                        const rocks::Vec3d direction =
+                            PointTransmissionSampleDirection(d, invResolution, index);
+                        directionErrors += (direction + samplePos).Length() > 1.0e-12 ? 1u : 0u;
+                        if (CubeFaceTie(samplePos)) {
+                            continue;
+                        }
+
+                        const rocks::uint32 face = PointShadowFace(direction);
+                        const rocks::uint32 ueFace = UeCubeFace(samplePos);
+                        ++compared;
+                        faceErrors += face != ueFace ? 1u : 0u;
+                        crossings += ueFace != ueCenter ? 1u : 0u;
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    point cross-face golden: %u samples, %u cross a face, errors direction %u face %u "
+           "center %u depth %u\n",
+           compared, crossings, directionErrors, faceErrors, centerErrors, depthErrors);
+    check(directionErrors == 0 && faceErrors == 0 && centerErrors == 0 && depthErrors == 0,
+          "point transmission samples match UE's mirrored cube faces and center-face depth");
+    check(crossings >= CrossFaceGoldenMinimumCrossings,
+          "point cross-face golden exercises samples across a face boundary");
 }
 
 void CheckSubsurfaceShrunkPositionGolden(ShadingModelSceneCheck check) noexcept {
@@ -1262,6 +1480,11 @@ SubsurfaceTransmissionPlateRotation(rocks::uint32 transmissionCase) noexcept {
     if (transmissionCase == TransmissionCasePointAxis) {
         // local +X(두께 축)가 −Z다(윗면이 카메라, 아랫면이 광원 쪽).
         return rocks::math::ToOrientationRotator(rocks::Vec3d(0.0, 0.0, -1.0));
+    }
+
+    if (transmissionCase == TransmissionCasePointEdge) {
+        // local +X(두께 축)가 광원 쪽(방위 45°)이다.
+        return rocks::math::ToOrientationRotator(rocks::Vec3d(1.0, 1.0, 0.0));
     }
 
     if (transmissionCase != TransmissionCaseDirectional &&

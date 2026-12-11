@@ -4,6 +4,10 @@ namespace Rocks.Build;
 
 internal static class InputValidation
 {
+    // Modular 확장 바탕의 buildId(GUID 32자)와 툴체인 지문(SHA-256 64자) 16진 길이다(ModuleManifests와 같은 모양).
+    private const int ModularBaseBuildIdLength = 32;
+    private const int ModularBaseFingerprintLength = 64;
+
     // RootDirectory·OutputDirectory·SdkDirectory는 절대 경로여야 한다.
     public static void RequireAbsoluteRoots(NativeBuildRequest request)
     {
@@ -186,6 +190,23 @@ internal static class InputValidation
                 ValidateLinkName(module.Name, "Frameworks", framework);
             }
 
+            if (module.ExecutableName is string executableName &&
+                (module.Kind != NativeModuleKind.Executable || executableName.Length == 0 || executableName is "." or ".." ||
+                 executableName.IndexOfAny(['/', '\\', ':']) >= 0 || executableName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+            {
+                throw new ArgumentException($"Module {module.Name}: ExecutableName '{executableName}' must be a plain file name (no directory, no " +
+                    "'.' or '..') on an executable module.");
+            }
+
+            foreach (string directory in module.RuntimeDependencies)
+            {
+                if (!IsRepositoryRelative(directory))
+                {
+                    throw new ArgumentException($"Module {module.Name}: RuntimeDependencies must be repository-relative paths without '.' or '..' " +
+                        $"segments: {directory}");
+                }
+            }
+
             if (module.Frameworks.Count != 0 && !NativePlatforms.IsApple(request.Toolchain.Platform))
             {
                 throw new ArgumentException($"Module {module.Name}: Frameworks are Apple-only, but the toolchain targets " +
@@ -276,9 +297,25 @@ internal static class InputValidation
             throw new ArgumentException($"Invalid link type: {request.LinkType}.");
         }
 
+        if (request.ModularBase is not null && request.LinkType != NativeLinkType.Modular)
+        {
+            throw new ArgumentException("NativeBuildRequest.ModularBase (a Modular extension build) needs LinkType Modular.");
+        }
+
+        if (request.ModularBase is null && request.Modules.FirstOrDefault(module => module.PrebuiltShared) is { } shared)
+        {
+            throw new ArgumentException($"Module {shared.Name}: a prebuilt shared library module (PrebuiltShared) is accepted only in a Modular " +
+                "extension build (NativeBuildRequest.ModularBase).");
+        }
+
         if (request.LinkType != NativeLinkType.Modular)
         {
             return;
+        }
+
+        if (request.ModularBase is { } modularBase)
+        {
+            ValidateModularBase(request, modularBase);
         }
 
         if (NativePlatforms.IsMobile(request.Toolchain.Platform))
@@ -365,11 +402,134 @@ internal static class InputValidation
             }
         }
 
-        // 미리 빌드한 라이브러리만 있는 모듈(설치 SDK 모듈)은 아직 공유 라이브러리로 나르지 않는다.
-        if (request.Modules.FirstOrDefault(module => !module.ThirdParty && module.PrebuiltLibraries.Count != 0) is { } prebuilt)
+        // 미리 빌드한 정적 라이브러리만 있는 모듈(설치 SDK Game 변형 모듈)은 공유 라이브러리로 나르지 않는다. 미리 빌드한 공유 라이브러리
+        // 모듈(PrebuiltShared — SDK Editor 변형)은 확장 빌드에서 받는다.
+        if (request.Modules.FirstOrDefault(module => !module.ThirdParty && !module.PrebuiltShared && module.PrebuiltLibraries.Count != 0) is
+            { } prebuilt)
         {
-            throw new ArgumentException($"Module {prebuilt.Name}: Modular linking of prebuilt (installed SDK) modules is not supported yet; use Monolithic.");
+            throw new ArgumentException($"Module {prebuilt.Name}: Modular linking of prebuilt static (installed SDK Game variant) modules is not " +
+                "supported; use Monolithic, or declare the module PrebuiltShared in a Modular extension build.");
         }
+    }
+
+    // Modular 확장 빌드(Docs/Design/RocksStrata 30.4절 4)의 입력이다. 바탕 값 모양, 호스트 타깃 이름, 실행 파일 없음, PrebuiltShared 모듈
+    // 모양, 엔진 플러그인 항목(이름·경로 모양, 빌드하는 플러그인과 겹치지 않음)을 본다. 프로젝트 플러그인 모듈은 보통 Modular처럼 받는다(ST7a3).
+    private static void ValidateModularBase(NativeBuildRequest request, ModularBase modularBase)
+    {
+        static bool LowerHex(string value, int length) =>
+            value.Length == length && value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+        if (!LowerHex(modularBase.BuildId, ModularBaseBuildIdLength))
+        {
+            throw new ArgumentException($"ModularBase.BuildId must be {ModularBaseBuildIdLength} lowercase hexadecimal digits: '{modularBase.BuildId}'.");
+        }
+
+        if (!LowerHex(modularBase.ToolchainFingerprint, ModularBaseFingerprintLength))
+        {
+            throw new ArgumentException($"ModularBase.ToolchainFingerprint must be {ModularBaseFingerprintLength} lowercase hexadecimal digits.");
+        }
+
+        string[] version = modularBase.EngineVersion.Split('.');
+        if (version.Length != 3 || version.Any(part => part.Length == 0 || !part.All(char.IsAsciiDigit)))
+        {
+            throw new ArgumentException($"ModularBase.EngineVersion must be major.minor.patch: '{modularBase.EngineVersion}'.");
+        }
+
+        if (modularBase.FirstOrder < 1)
+        {
+            throw new ArgumentException($"ModularBase.FirstOrder must be at least 1 (after the host manifest rows): {modularBase.FirstOrder}.");
+        }
+
+        var pluginNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ModularTargetPlugin plugin in modularBase.TargetPlugins)
+        {
+            if (plugin.Name.Length == 0 || !pluginNames.Add(plugin.Name))
+            {
+                throw new ArgumentException($"ModularBase.TargetPlugins: empty or duplicate plugin name '{plugin.Name}'.");
+            }
+        }
+
+        if (string.IsNullOrEmpty(request.TargetName))
+        {
+            throw new ArgumentException("A Modular extension build needs NativeBuildRequest.TargetName, the host target name that prefixes the " +
+                "shared library and manifest file names.");
+        }
+
+        if (request.Targets.Count == 0)
+        {
+            throw new ArgumentException("A Modular extension build needs NativeBuildRequest.Targets, the modules it adds to the host.");
+        }
+
+        // 대상에서 닿는 모듈만 빌드한다. 게임 Editor 타깃 요청에는 같은 프로젝트의 실행 모듈(Game 타깃 몫)도 들어 있지만 닿지 않는다.
+        var byName = new Dictionary<string, NativeModuleInput>(StringComparer.OrdinalIgnoreCase);
+        foreach (NativeModuleInput module in request.Modules)
+        {
+            byName.TryAdd(module.Name, module);
+        }
+
+        HashSet<string> built = LinkClosure.Reachable(request.Targets, byName);
+        if (request.Modules.FirstOrDefault(module => module.Kind == NativeModuleKind.Executable && built.Contains(module.Name)) is { } executable)
+        {
+            throw new ArgumentException($"Module {executable.Name}: a Modular extension build adds modules to an existing host and has no " +
+                "executable.");
+        }
+
+        foreach (NativeModuleInput module in request.Modules)
+        {
+            if (module.PrebuiltShared && (module.ThirdParty || module.PrebuiltLibraries.Count == 0 || module.Sources.Count != 0 ||
+                module.GeneratedSources.Count != 0 || module.ReflectionSources.Count != 0 || module.IspcSources.Count != 0))
+            {
+                throw new ArgumentException($"Module {module.Name}: a PrebuiltShared module is a non-third-party module with prebuilt libraries " +
+                    "and no sources.");
+            }
+
+            if (module.Plugin is not null && module.PrebuiltShared)
+            {
+                throw new ArgumentException($"Module {module.Name}: a PrebuiltShared module carries no plugin identity; a host engine plugin " +
+                    "is listed in ModularBase.EnginePlugins.");
+            }
+        }
+
+        // 엔진 플러그인 항목(호스트 실행 파일 manifest의 plugins 항목 그대로)이다. 빌드하는 플러그인(프로젝트 플러그인)과 이름이 겹치면 로더가
+        // 같은 이름을 두 번 본다.
+        var builtPlugins = new HashSet<string>(request.Modules.Where(module => module.Plugin is not null && built.Contains(module.Name))
+            .Select(module => module.Plugin!.Name), StringComparer.OrdinalIgnoreCase);
+        string manifestName = ModuleManifests.FileName(request.TargetName!, request.Toolchain.Platform, request.Configuration);
+        var engineNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ModularEnginePlugin plugin in modularBase.EnginePlugins)
+        {
+            if (!ModuleTables.IsIdentifier(plugin.Name) || !engineNames.Add(plugin.Name))
+            {
+                throw new ArgumentException($"ModularBase.EnginePlugins: invalid or duplicate plugin name '{plugin.Name}'.");
+            }
+
+            if (builtPlugins.Contains(plugin.Name))
+            {
+                throw new ArgumentException($"ModularBase.EnginePlugins: engine plugin {plugin.Name} has the same name as a plugin this build " +
+                    "links.");
+            }
+
+            if (!IsPluginManifestPath(plugin.Manifest, manifestName))
+            {
+                throw new ArgumentException($"ModularBase.EnginePlugins: engine plugin {plugin.Name} manifest '{plugin.Manifest}' must be " +
+                    $"../Plugins/<folder>/Binaries/<platform>/{manifestName} (the host executable manifest entry).");
+            }
+        }
+    }
+
+    // 플러그인 manifest 상대 경로가 "../Plugins/<조각>/…/Binaries/<조각>/<fileName>" 모양인지다(Docs/Design/ModuleLoader 3.15절 — 로더의
+    // IsPluginManifestPath와 같은 규칙: 조각은 비지 않고 .·..·\·:이 없다).
+    private static bool IsPluginManifestPath(string path, string fileName)
+    {
+        const string prefix = "../Plugins/";
+        if (!path.StartsWith(prefix, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        string[] parts = path[prefix.Length..].Split('/');
+        return parts.Length >= 4 && parts.All(part => part.Length != 0 && part != "." && part != ".." && part.IndexOfAny(['\\', ':', '\0']) < 0) &&
+            parts[^3] == "Binaries" && parts[^1] == fileName;
     }
 
     // Android APK 실행 파일(Docs/Design/AndroidPlatform.ko.md 7절)은 Android 대상의 Monolithic 실행 파일만 받고, 패키지 이름은 Java 패키지
@@ -438,14 +598,17 @@ internal static class InputValidation
 
         foreach (string directory in package.RepositoryDirectories ?? [])
         {
-            if (directory.Length == 0 || Path.IsPathRooted(directory) ||
-                directory.Split('/', '\\').Any(part => part.Length == 0 || part == "." || part == ".."))
+            if (!IsRepositoryRelative(directory))
             {
                 throw new ArgumentException($"Module {module.Name}: IosPackage repository directory must be a relative path without " +
                     $"'.' or '..' segments: {directory}");
             }
         }
     }
+
+    // 저장소 루트 기준 상대 경로인가: 비어 있지 않고, 루트가 없고, 빈·'.'·'..' 조각이 없다.
+    private static bool IsRepositoryRelative(string path) =>
+        path.Length != 0 && !Path.IsPathRooted(path) && !path.Split('/', '\\').Any(part => part.Length == 0 || part == "." || part == "..");
 
     // ISPC 원본(NativeModuleInput.IspcSources — Docs/Design/BuildTargets 3.12절 BD46)은 .ispc 경로여야 한다. 같은 basename 둘은 생성 헤더
     // (<원본 이름>_ispc.h)가 겹치므로 거부한다(대소문자를 무시한다 — Windows·macOS 파일 시스템). Android 대상은 지원하지 않는다(쿠커는
