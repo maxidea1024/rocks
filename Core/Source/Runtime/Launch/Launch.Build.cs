@@ -9,11 +9,13 @@ public sealed class Launch : CoreModuleRules
 {
     protected override string ModuleName => "Launch";
 
-    // Launch owns the process module loader (Docs/Design/ModuleLoader sections 3.9 and 3.11).
-    protected override string[] PublicDependencies => ["Core", "PlatformBase"];
+    // Launch owns the process module loader (Docs/Design/ModuleLoader sections 3.9 and 3.11). ModuleLoader is public because
+    // ProjectInfo carries a ModuleLoadReport (Docs/Design/RocksStrata section 30.4 item 6).
+    protected override string[] PublicDependencies => ["Core", "PlatformBase", "ModuleLoader"];
 
-    // Not used by the public headers, so dependents do not see them (Docs/Design/BuildTargets section 3.5 BS3b).
-    protected override string[] PrivateDependencies => ["ModuleLoader"];
+    // Projects resolves the project argument and reads the descriptor (section 30.4 item 6). Not used by the public headers, so
+    // dependents do not see it (Docs/Design/BuildTargets section 3.5 BS3b).
+    protected override string[] PrivateDependencies => ["Projects"];
 
     // Boot module: started by the loader right after it is created, together with its whole dependency closure.
     protected override LoadingPhase LoadingPhase => LoadingPhase.EarliestPossible;

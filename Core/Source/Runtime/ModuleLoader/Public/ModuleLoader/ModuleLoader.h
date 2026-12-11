@@ -180,6 +180,34 @@ public:
                                                                  StringView manifestPath,
                                                                  ModuleLoadReport& report) noexcept;
 
+    // 프로젝트 manifest(게임 Editor 빌드가 쓴 게임 모듈 행 — Docs/Design/RocksStrata 30.4절 2)를
+    // 이 로더 표 뒤에 붙인다. manifestPath(절대 경로, UTF-8)를 TryCreateFromManifest와 같은 규칙으로
+    // 해석하되 프로젝트 manifest 규칙을 더한다: 최상위 키 targetPlugins를 더한 일곱, 머리
+    // 값(buildId·engineVersion·toolchainFingerprint)이 실행 파일 manifest와 같음, 빈 plugins, 호스트
+    // 행 없음, 모든 order가 기존 최대 order보다 큼, 이름이 기존 행과 겹치지 않음, 의존은 기존 행이나
+    // 앞선 붙인 행. 그다음 붙인 행만 Prepare(OS 적재·진입 기술)하고 표를 기존 행 + 붙인 행으로
+    // 바꾼다. 이후 StartPhase·Load·Table·EntryAt이 붙인 행을 포함한다.
+    //
+    // 전부 또는 아무것도: 실패하면 붙이며 연 라이브러리를 닫고 표는 붙이기 전 그대로다(호출자는
+    // 엔진 전용으로 계속할 수 있다). report 코드:
+    // - WrongThread: 로더 스레드가 아니다.
+    // - NotSupported: manifest로 만든 로더가 아니다(정적 표 로더·Monolithic).
+    // - InvalidState: 이미 붙였거나, 시작했던 모듈·발급한 lease가 있거나, 단계를 돌았다(표를 바꾸면
+    //   기록 주소가 바뀐다 — Launch가 부트 단계 전에 부른다).
+    // - NotFound·Incompatible·OsLoadFailed·EntryMissing: TryCreateFromManifest와 같다.
+    //
+    // 사용 예(Launch — 부트 단계 전):
+    //   ModuleLoadReport report;
+    //   if (!loader.TryAttachManifest(projectManifestPath, report)) {
+    //       Log::Warning(LogLaunch, "Project modules were not loaded ({Code}): {Message}",
+    //                    ModuleLoadCodeName(report.code), report.message);
+    //   }
+    bool TryAttachManifest(StringView manifestPath, ModuleLoadReport& report) noexcept;
+
+    // 붙인 프로젝트 manifest의 행 수다(TryAttachManifest가 성공하기 전에는 0). 붙인 행은 표의
+    // [ModuleCount() - AttachedModuleCount(), ModuleCount())다.
+    usize AttachedModuleCount() const noexcept;
+
     // TryCreate 전용이다(UniquePtr::TryMake가 부른다). 직접 부를 수 없다.
     ModuleLoader(CreateTag, Allocator& allocator, ModuleTable table) noexcept;
 
@@ -407,6 +435,12 @@ private:
     // manifest로 만든 로더의 표·라이브러리 저장소다(TryCreateFromManifest). 정적 표 로더는
     // null이다. 소멸자가 모듈을 모두 내린 뒤에 놓는다.
     UniquePtr<detail::ModuleManifestData> manifest_;
+    // 붙인 프로젝트 manifest의 행·라이브러리 저장소다(TryAttachManifest). 행 이름·의존이
+    // manifest_를 가리키므로 manifest_보다 먼저 놓는다(소멸자가 순서를 지킨다).
+    UniquePtr<detail::ModuleManifestData> attached_;
+    // 붙인 뒤의 표(기존 행 + 붙인 행)와 그 진입 기술이다. table_·기록이 이것을 가리킨다.
+    Array<ModuleTableRow> combinedRows_;
+    Array<const ModuleEntry*> combinedEntries_;
     HostServices services_;
     ModuleTable table_;
     // 붙은 타입 등록기다. 빈 자리는 null이다.
