@@ -16,6 +16,7 @@
 #include <World/Navigation/NavPathEvent.h>
 #include <World/Navigation/NavPathWatchId.h>
 #include <World/Navigation/NavPath.h>
+#include <World/Navigation/NavPathRequestId.h>
 
 namespace rocks {
 
@@ -26,6 +27,9 @@ class RandomStream;
 // 경로 관찰 사건 delegate다. 결과 인자는 Repathed·RepathFailed일 때만 null이 아니다(호출
 // 동안만 산다).
 using NavPathWatchDelegate = Delegate<void(NavPathWatchId, NavPathEvent, const NavPathResult*)>;
+
+// 비동기 경로 찾기 결과 delegate다. 결과는 호출 동안만 살고 받는 쪽이 옮겨 가져도 된다.
+using NavPathRequestDelegate = Delegate<void(NavPathRequestId, NavPathResult&)>;
 
 // World가 부르는 내비게이션 접점이다(Docs/Design/Navigation 4.6절 NV2a — UE UNavigationSystemV1의
 // 질의 몫). World 모듈은 navmesh를 모르므로 이 추상 클래스만 알고, 구현은 Navigation 모듈의
@@ -76,7 +80,7 @@ public:
     // 찾기). 통로·agent·빌드 번호를 복사하고, repath가 있으면 질의와 filter를 복사해 죽었을 때 다시
     // 찾는다. 매 Tick 끝에 통로 생존을 보고 onEvent를 부른다(Invalidated 뒤 다시 찾기 결과). 새
     // 관찰은 다음 Tick에 첫 확인을 한다(이미 죽은 경로도 그때 알린다). 실패는 0이다(Warning — 경로
-    // agent의 navmesh 없음, 할당 실패).
+    // agent의 navmesh 없음, 통로가 빈 경로(실패한 FindPath 결과), 할당 실패).
     // 예: id = navigation->WatchPath(result.path, NavPathWatchDelegate::CreateRaw(this,
     //         &Mover::OnPathEvent), &query);
     virtual NavPathWatchId WatchPath(const NavPath& path, NavPathWatchDelegate onEvent,
@@ -88,6 +92,23 @@ public:
     // 다시 찾기 질의의 시작점을 바꾼다(경로를 따라가는 쪽이 지금 위치를 넣는다). 끝난 id이거나
     // 다시 찾기 질의가 없는 관찰이면 false다.
     virtual bool SetWatchedPathStart(NavPathWatchId id, const Vec3d& start) noexcept = 0;
+
+    // 경로를 worker에서 찾는다(Docs/Design/Navigation 6.5절 NV6c — UE FindPathAsync). 질의와
+    // filter를 복사하고 agent는 지금 고른다(동기 FindPath와 같은 규칙). 요청 뒤 첫 Tick 끝에
+    // worker로 넘기고, 그다음 Tick 처음이나 그 뒤 Tick에 요청 차례로 onDone을 부른다(navmesh를
+    // 바꾸는 일이 작업을 멈추면 끝내지 못한 질의는 다음 작업으로 미룬다 — 작업마다 첫 질의는
+    // 끝난다). scheduler가 없거나 넘기지 못하면 첫 Tick 끝에 게임 스레드에서 돌고 그다음 Tick
+    // 처음에 전달한다. 결과 경로의 빌드 번호는 질의한 navmesh 것이다(전달 전에 바뀌었을 수 있다 —
+    // 관찰은 WatchPath). 잘못된 인자·navmesh 없음도 결과(Invalid·Error)로 전달한다. 실패는
+    // 0이다(할당 실패 — Warning). EndPlay·World 정리는 남은 요청을 전달하지 않는다. 예: id =
+    // navigation->FindPathAsync(query, NavPathRequestDelegate::CreateRaw(this,
+    //         &Mover::OnPathFound), agent);
+    virtual NavPathRequestId FindPathAsync(const NavPathQuery& query, NavPathRequestDelegate onDone,
+                                           const NavAgentProperties& agent = {}) noexcept = 0;
+
+    // 아직 전달하지 않은 요청을 버린다(onDone을 부르지 않는다 — delegate 안에서 불러도 된다).
+    // 전달했거나 모르는 id는 false다.
+    virtual bool AbortFindPathAsync(NavPathRequestId id) noexcept = 0;
 
     // Primitive가 바뀌었다(2.5절 NV4 — NavElementChange). Registered·Unregistered·DataChanged는
     // 등록된 모든 Primitive가 보내고 Moved는 navigationTracked가 참인 것만 보낸다. 받는 쪽이 관여를

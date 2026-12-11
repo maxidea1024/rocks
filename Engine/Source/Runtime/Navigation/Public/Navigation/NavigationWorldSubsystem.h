@@ -30,6 +30,7 @@ struct NavAttachedLevel;
 struct NavLevelAgentPart;
 struct NavLinkTable;
 struct NavPathWatchList;
+struct NavAsyncPathList;
 } // namespace navigation
 
 // World의 내비게이션 시스템이다(UE UNavigationSystemV1 — Docs/Design/Navigation 4.6절 NV2e).
@@ -245,6 +246,15 @@ public:
     // 관찰 중인 경로 수다(끝났지만 사건을 부르는 중인 관찰 포함).
     usize WatchedPathCount() const noexcept;
 
+    // 비동기 경로 찾기(6.5절 NV6c — NavigationSystem 접점). Tick 끝에 worker로 넘기고 다음 Tick
+    // 처음에 전달한다.
+    NavPathRequestId FindPathAsync(const NavPathQuery& query, NavPathRequestDelegate onDone,
+                                   const NavAgentProperties& agent = {}) noexcept override;
+    bool AbortFindPathAsync(NavPathRequestId id) noexcept override;
+
+    // 전달하지 않은 비동기 경로 요청 수다(버린 요청 제외).
+    usize PendingPathRequestCount() const noexcept;
+
     void OnNavigationElementChanged(PrimitiveComponent& primitive,
                                     NavElementChange change) noexcept override;
 
@@ -381,6 +391,15 @@ private:
     void CheckWatchedPaths() noexcept;
     // 관찰을 사건 없이 지운다(EndPlay·Deinitialize — Debug 로그로 수).
     void ClearWatchedPaths(const char* when) noexcept;
+    // 도는 비동기 경로 작업을 멈추고 기다린다(6.5절 ND31 — navmesh 상태를 바꾸기 전, OnTick 처음).
+    // 끝낸 질의는 Done, 나머지는 대기열로 돌아간다.
+    void StopAsyncQueries() noexcept;
+    // 끝난 비동기 경로 결과를 요청 차례로 전달한다(OnTick 처음 — 멈춘 뒤).
+    void DeliverAsyncPaths() noexcept;
+    // 대기열 전체를 worker 작업 하나로 넘긴다(OnTick 끝 — scheduler가 없으면 그 자리에서 돈다).
+    void SubmitAsyncPaths() noexcept;
+    // 남은 요청을 전달하지 않고 지운다(EndPlay·Deinitialize — Debug 로그로 수).
+    void ClearAsyncPaths(const char* when) noexcept;
 
     World* world_ = nullptr;
     Array<NavAgentConfig> agents_;
@@ -433,6 +452,8 @@ private:
     UniquePtr<navigation::NavLinkTable> links_;
     // 경로 관찰 목록이다(6.4절 — Initialize가 만든다).
     UniquePtr<navigation::NavPathWatchList> watches_;
+    // 비동기 경로 요청 목록이다(6.5절 — Initialize가 만든다).
+    UniquePtr<navigation::NavAsyncPathList> asyncPaths_;
 };
 
 } // namespace rocks
