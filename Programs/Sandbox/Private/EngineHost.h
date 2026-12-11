@@ -1,6 +1,7 @@
 #pragma once
 
 #include "SandboxShowcase.h"
+#include "SandboxSky.h"
 #include "ScreenHost.h"
 
 #include <Base/Guid.h>
@@ -30,6 +31,8 @@ struct EngineHostOptions {
     SandboxShowcase showcase = SandboxShowcase::None;
     // 쇼케이스 자동 투어로 시작한다(`--showcase-tour` — Docs/Design/MaterialSystem 20.12절).
     bool showcaseTour = false;
+    // 하늘 구성이다(`--sky hdri|atmosphere` — Docs/Design/Renderer 28.10.2절).
+    SandboxSky sky = SandboxSky::Atmosphere;
     // 시험용: 창 모드도 실제 시간 대신 고정 프레임 시간(1/60초)으로 돈다(`--fixed-frame-delta` —
     // 자동 노출·Time 머티리얼이 프레임 수로만 정해져 capture가 기계 속도에 흔들리지 않게).
     bool fixedFrameDelta = false;
@@ -91,9 +94,9 @@ int RunEngineHost(rocks::launch::ApplicationContext& context,
 // 종료 줄이 남는지 확인한다(창·GPU가 필요 없다). 실패 수를 돌려준다.
 rocks::uint32 RunEngineHostSelfTest() noexcept;
 
-// 머티리얼 쇼케이스 화면 시험만 돈다(`--showcase-self-test` — Docs/Design/MaterialSystem 20.6절,
-// RunEngineHostSelfTest에도 들어 있다). 통과 0, 실패 1, TestContent 쿠킹이 없어 돌지 않았으면
-// NOT RUN을 찍고 2다.
+// 머티리얼 쇼케이스 화면 시험만 돈다(`--showcase-self-test` — Docs/Design/MaterialSystem 20.6절과
+// HDRI 하늘 기본 맵 Renderer 28.10.2절, RunEngineHostSelfTest에도 들어 있다). 통과 0, 실패 1,
+// TestContent 쿠킹이 없어 돌지 않았으면 NOT RUN을 찍고 2다.
 rocks::uint32 RunMaterialShowcaseSelfTest() noexcept;
 
 } // namespace sandbox

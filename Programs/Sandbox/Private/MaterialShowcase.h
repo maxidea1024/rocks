@@ -1,5 +1,7 @@
 #pragma once
 
+#include "SandboxSky.h"
+
 #include <World/World.h>
 
 namespace sandbox {
@@ -14,6 +16,7 @@ namespace sandbox {
 // Subsystem 없음) Error 로그와 함께 NotFound다. 게임 스레드에서 populate 중에 부른다.
 //
 // 오류: AssetManager 없음 NotFound, 스폰의 오류.
-rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour) noexcept;
+rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
+                                             SandboxSky sky) noexcept;
 
 } // namespace sandbox
