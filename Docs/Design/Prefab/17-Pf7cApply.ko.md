@@ -224,3 +224,69 @@ Result<PrefabApplyResult> ApplyPrefabInstance(const PrefabApplyInput& input, Ass
 - 중첩·variant: `PrefabApply_NestedNodeValueGoesToNestedOverrides`, `PrefabApply_VariantMerges`, `PrefabApply_BodyToNestedReference`(교차 고침 → 행), `PrefabApply_CrossLayerSkipped`, `PrefabApply_SessionNestedAddedNested`(새 중첩 배치).
 - 마무리: `PrefabApply_ExplicitMarksCleared`, `PrefabApply_FailureLeavesAssetAndInstance`(열기·저장 실패 — 패키지 byte·인스턴스 그대로), `PrefabApply_SaveThenRebaseFailureReported`, `PrefabApply_SourceInstanceCollectsEmpty`(올린 뒤 전체 올림이면 다음 수집이 Instance 범위 항목만).
 - 안쪽 목표: `PrefabApply_InnerTargetClearsIntermediate`, `PrefabApply_InnerTargetVariantBase`, `PrefabApply_InnerTargetPartialSave`, `PrefabApply_InnerAddedNodeEntityRemapped`.
+
+### 16.29 PF7c 상세 교차검증 반영(개정 23)
+
+교차검증(치명 0·필수 6·권장 6·사소 3)을 반영한다. 길(적용 전용 세션 + 병합 입력 + `SavePrefab`)은 그대로다. 16.28절과 다르면 이 절이 맞다.
+
+**길의 장점 보충**: 저장은 세션의 중첩·variant 인스턴스를 다시 수집한다. 그래서 병합 결과 R은 "spawn 입력으로 같은 상태를 만든다"만 만족하면 된다. R의 byte 모양은 저장 결과가 아니다. 병합 시험은 16.28.5절 등식(Capture 비교)으로 하고, Apply 시험은 저장된 P'를 다시 해석·spawn해 Capture한다.
+
+#### 16.29.1 필수
+
+- **F1 — 고르기 닫힘은 참조도 닫는다**: 고른 값·key 항목의 payload와 고른 추가 노드 record가 가리키는 추가 노드도 따라온다. 객체 참조 번호와 SoftEntityId(그 추가 노드의 A 주소 Entity) 모두다. 닫힘은 고정점까지 반복한다(따라온 노드의 record도 다시 본다). 따라온 노드의 조상 규칙(16.28.2절)도 같이 돈다. 시험 `PrefabApply_SelectionPullsReferencedAdded`.
+- **F2 — `External` 분류**: SoftEntityId 값이 A 노드 주소 Entity와 S 추가 노드 Entity 어디에도 없으면(레벨의 다른 Actor 등) 그 항목은 `External`이다. 올리지 않는다. 추가 노드 record 안에 그런 값이 있으면 그 추가 노드가 `External`이다(통째로 옮기므로). 준비 단계가 판정한다. 객체 참조는 수집이 이미 거부한다(`PrefabExternalReference`). 분류 표 순서: `InstanceScope`, `Placement`, `Carried`, `External`, `CrossLayer`.
+- **F3 — 병합의 통째 값·key 섞임**: 집합 하나 안에서는 필드마다 한 종류지만, O와 S_L 사이에서는 섞일 수 있다.
+  - S_L이 key 필드 F의 key 항목이고 O가 F 통째 값이면, S_L key 연산(넣기·쓰기·지우기)을 O payload에 접어 새 통째 값 항목을 만든다. key 비교는 컨테이너 동등 규칙(Name 대소문자 무시)이다.
+  - S_L이 F 통째 값이면, F를 접두로 둔 O의 값·key 항목을 모두 버린다.
+  - 일반 규칙: S_L 값 항목 경로가 O 항목 경로의 접두이거나 그 반대면 O 항목을 버린다(단위 정규화가 같아 대개 같은 경로지만, 버전이 바뀐 struct는 다를 수 있다).
+  - 시험 `PrefabMerge_KeysFoldIntoWholeValue`, `PrefabMerge_WholeValueDropsKeys`.
+- **F4 — 흡수는 만들 때와 같은 결과**: 흡수할 원형 노드의 staged 객체를 노드 기준 Record(클래스 기본값 — 추가 노드를 만들 때 쓰는 기준과 같다)로 되돌린 뒤 추가 record를 적용한다. 원형 값은 쓰지 않는다. 그래서 X를 복사해 지닌 인스턴스 I2가 기본값으로 둔 필드는 흡수 뒤에도 기본값이다. PF7c0 확인 목록에 "추가 record가 클래스 기준 대비 차이인지"를 더한다. 시험 `PrefabSpawn_CopiedInstanceAbsorbsAfterApply`에 "I2만 기본값으로 둔 필드"를 넣는다.
+- **F5 — 흡수는 펼치기에도**: X는 다른 원형 집합에도 있을 수 있다(P의 다른 variant의 추가 X, P를 중첩한 바깥 prefab `nested[i].overrides`의 추가 X — 편집기 복사가 NodeGuid를 유지한다).
+  - 흡수는 spawn과 펼치기(PrefabExpand 묶음 적용)가 같이 쓰는 적용 부품(`PrefabOverrideApply`)에 둔다.
+  - 펼치기 frame 겹침 검사(15.6절, `PrefabDuplicateNodeGuid`)는 흡수한 추가 항목을 겹침으로 세지 않는다.
+  - 시험 `PrefabResolve_VariantAddedNodeAbsorbedAfterApply`, `PrefabResolve_NestedOverrideAddedNodeAbsorbed`.
+- **F6 — 열린 편집 세션과 충돌**: 사용자가 P(또는 안쪽 목표 T)를 편집 세션으로 열어 두었으면 Apply를 `Unsupported`와 Error 로그("close or save the open editor of prefab ... first")로 거부한다. 열린 세션 목록은 Prefab 모듈이 모르므로 입력 `openAssets`(편집기가 넘기는 열린 prefab AssetId 목록)로 받는다. 거부하지 않으면 사용자가 뒤에 자기 세션을 저장할 때 P'를 옛 기준으로 덮어 올린 변경이 조용히 사라진다. 시험 `PrefabApply_OpenSessionRejected`.
+
+#### 16.29.2 권장
+
+- **R1 — 병합 입력과 주소 표**:
+  - `MergePrefabOverrideSets`는 층 원형을 받는다(삭제 노드의 Outer 자손 판정에 NodeTable이 필요하다).
+  - R 주소 표의 원형 칸은 O의 원형 주소 칸 그대로다(고아 주소 포함 — 옮기기가 `archetypeNodes` 안에 둔다, 16.15절).
+  - S_L의 원형 주소 칸 가운데 O 추가 노드에 해당하는 주소는 R의 O 추가 칸 번호로 옮긴다.
+  - typeVersions 충돌은 타입 단위다: O에 타입 T의 옛 버전 행이 있으면, S_L에 T 노드 항목이 하나라도 있을 때 병합 전체가 `NeedsReview`로 실패한다(상관없는 노드라도). 시험 `PrefabMerge_StaleVersionConflictFails`가 다른 노드 경우를 담는다.
+- **R2 — 준비의 Capture**:
+  - 부착된 인스턴스도 올릴 수 있어야 한다. `CapturePrefabPlacement`는 부착 인스턴스를 거부하므로(PrefabPlacementSync.cpp 부착 검사), 준비는 추적 항목에서 `CollectPrefabOverrides`를 직접 부르는 내부 길을 쓴다(Capture와 같은 입력 — fill·명시 열쇠·옮기기).
+  - Capture 결과에 옮긴 항목 표(S 번호의 `PrefabOverrideEntryRef` 목록)를 출력으로 더한다(수집 입력 `carried`의 결과 번호). `Carried` 분류가 이것을 쓴다.
+  - `ApplyPrefabInstance`는 `PrefabApplyPlan`을 입력으로 받는다. 다시 수집한 S가 plan의 S와 byte로 같은지 본다. 다르면 `InvalidArgument`(편집기가 고른 뒤 인스턴스가 바뀌었다 — 다시 고르게 한다).
+- **R3 — 올리지 못하는 상태 알림**:
+  - 수집이 기록하지 못한 body 진단 상태(Event 바인딩 차이, rootComponent 바꿈, 앵커 없이 뗀 root 등 — `PrefabOverridePathInvalid` 본문 진단)는 S에 없어 올라가지 않는다. 준비 결과에 그 진단을 `PrefabApplySkipped`(Warning)로 담는다.
+  - 추가 노드 record 안의 `EditScope = "Instance"` 필드는 통째 옮기기대로 원형에 들어간다(UE `AddComponentsToBlueprint`와 같다). 저장이 `PrefabEditScopeViolation`(원형 저장물의 Instance 필드가 클래스 값과 다름)을 내므로 따로 진단하지 않는다.
+- **R4 — 교차 고침은 행 길로**: 플래너를 넓히지 않는다. 본문 층 단위 가운데 중첩 노드를 가리키는 참조 자리를 `PrefabCrossReference` 행으로 바꿔 `PlacePrefabArchetype`의 `references.rows`에 덧붙인다(강한 자리는 staged 쓰기, weak는 Commit 뒤 복원 — 이미 있는 길). payload의 참조 자리 경로는 Core 참조 걷기(`RewriteUnitReferences` 계열)에 자리 경로 출력을 더해 얻는다.
+  - 행으로 담을 수 없는 자리(Map·Set 원소 안, attachParent — 14.8절)는 준비 단계에서 `CrossLayer`로 분류한다(올리지 않음). 열기·저장에서 늦게 실패하지 않는다.
+  - 16.28.6절 교차 고침 문단과 16.28.11절 플래너 언급은 이것으로 바뀐다.
+- **R5 — 안쪽 목표**:
+  - 전파는 모든 저장이 끝난 뒤 원 World마다 `RebasePrefabWorldInstances`를 한 번 부른다(해석 키가 층마다 비교되므로 충분하다). 저장마다 전파하지 않는다. 명시 열쇠 정리는 그 뒤 I를 instanceGuid 열쇠(`FindInstanceByGuid`)로 다시 찾아 한다.
+  - `CrossLayer`·`External` 분류는 목표 T 기준으로 다시 한다(T 밖 노드를 가리키는 참조).
+  - 사이 층 빼기는 층마다 그 층 주소 체계로 옮긴 (주소, 단위)·key를 뺀다(예: P의 `O_{N1}`과 N1 prefab의 `nested[N2].overrides`). 시험 `PrefabApply_InnerTargetTwoLevels`.
+  - 저장 순서·부분 성공 규칙(16.28.9절)은 그대로다. 전파는 부분 성공이어도 마지막에 한 번 한다.
+- **R6 — Cooked 흡수**: 16.28.7절의 "같은 쿡이면 흡수할 일이 없다"는 틀렸다. Apply 뒤 다시 저장하지 않은 레벨은 추가 X를 그대로 지니고 쿡에 들어간다. 규칙:
+  - 쿡 실행에서도 같은 흡수 규칙이다(본문 층은 Entity가 같아 무해하다).
+  - 쿡(PF8)은 흡수가 일어나는 배치를 Warning(`PrefabAddedNodeAbsorbed`)으로 알린다. 중첩 층 흡수(Entity가 바뀜)는 쿡 오류다 — 실행 중 다른 Level·세이브 참조가 깨지기 때문이다. 해결은 그 레벨을 편집기에서 다시 저장하는 것이다.
+  - Apply 결과는 영향받는 원 World 밖 레벨을 알 수 없으므로, 편집기(ST)가 "이 prefab을 쓰는 레벨 다시 저장" 안내를 낸다.
+
+#### 16.29.3 사소
+
+- S1: 분류가 겹치면 16.29.1절 F2의 순서(`Applicable`이 아닌 분류 가운데 앞쪽)가 이긴다.
+- S2: I가 편집 World의 세션 중첩·variant 편집 인스턴스이면 원 World 전파에 그 세션 목록이 필요하다. 입력에 `sessions`(`Span<PrefabEditSession* const>`) 칸을 둔다.
+- S3: 16.28.4절 SoftEntityId 문장을 고친다.
+  - 본문 층: S 값은 A 주소 Entity이고 세션 본문 Entity와 같다(그대로 맞다).
+  - 중첩 층: O_i 안의 값은 집합 frame(`AddressEntity(rest, X)`)이고, S_i 값은 바깥 frame(`Derive(N_i, AddressEntity(rest, X))`)이다. spawn의 SoftEntityId 다시 매기기는 대응표에 없는 값을 그대로 두므로 세션 값이 맞다. R은 저장되지 않고 세션 저장이 다시 수집해 집합 frame으로 되돌리므로 결과가 맞다.
+
+#### 16.29.4 바뀐 API와 단계
+
+- 분류: `PrefabApplyClass { Applicable, InstanceScope, Placement, Carried, External, CrossLayer }`.
+- `PlanPrefabApply`는 추적 항목에서 직접 수집한다(부착 인스턴스 포함). plan에 S, 분류, 옮긴 항목 표, 건너뛴 상태 진단, 중첩 층으로 가는 추가 노드 표시를 담는다.
+- `MergePrefabOverrideSets(allocator, archetype, base, apply, out, issues)`.
+- `PrefabApplyInput`: `plan`(필수), `selection`, `openAssets`, `sessions`, 적용 전용 World(`scratch`·`scratchLevel`), `set`·`lock`, `explicitOverrides`.
+- PF7c0 확인 목록에 더함: 추가 record가 클래스 기준 대비 차이인지(F4), 수집의 옮긴 항목 결과 번호를 낼 자리(R2), 참조 걷기에 자리 경로를 낼 자리(R4).
+- 시험 추가: `PrefabApply_SelectionPullsReferencedAdded`, `PrefabApply_ExternalSoftEntitySkipped`, `PrefabMerge_KeysFoldIntoWholeValue`, `PrefabMerge_WholeValueDropsKeys`, `PrefabResolve_VariantAddedNodeAbsorbedAfterApply`, `PrefabResolve_NestedOverrideAddedNodeAbsorbed`, `PrefabApply_OpenSessionRejected`, `PrefabApply_AttachedInstance`, `PrefabApply_PlanMismatchRejected`, `PrefabApply_SkippedStatesReported`, `PrefabApply_UnrowableCrossSlotSkipped`, `PrefabApply_InnerTargetTwoLevels`.
