@@ -384,6 +384,11 @@ public sealed record NativeModuleInput
 
     public IReadOnlyList<string> PrebuiltLibraries { get; init; } = [];
 
+    // 미리 빌드한 공유 라이브러리 모듈 표지다(Docs/Design/RocksStrata 30.4절 4 — 설치 SDK Editor 변형의 모듈 선언). 소스가 없고
+    // PrebuiltLibraries가 Windows import 라이브러리·macOS 공유 라이브러리다. 쓰는 쪽 compile의 API 매크로가 import 철자가 되고, 링크
+    // 액션·manifest 행은 만들지 않는다. Modular 확장 빌드(NativeBuildRequest.ModularBase)에서만 받는다.
+    public bool PrebuiltShared { get; init; }
+
     // include 디렉터리 밖의 forced include/생성 입력 등은 명시적으로 추가한다.
     public IReadOnlyList<string> AdditionalInputs { get; init; } = [];
 
@@ -556,6 +561,21 @@ public sealed record NativeGeneratedSource(string FileName, string Content);
 public sealed record ImportedMetadata(string Descriptor, string IdentityManifest);
 
 /// <summary>
+/// Modular 확장 빌드의 바탕 값이다(Docs/Design/RocksStrata 30.4절 3·4). 게임 Editor 빌드가 설치 SDK manifest의 Editor 변형에서 읽어 넘긴다.
+/// 사용 예: <c>new ModularBase(buildId, "0.1.0", fingerprint, maxOrder + 1, [new("Paper2D", true)])</c>.
+/// </summary>
+/// <param name="BuildId">호스트 실행 파일 manifest의 <c>buildId</c>(32자 소문자 16진)다. 확장 manifest가 그대로 싣는다(로더가 대조한다).</param>
+/// <param name="EngineVersion">호스트 manifest의 엔진 버전 철자(<c>주.부.수</c>)다.</param>
+/// <param name="ToolchainFingerprint">호스트 manifest의 툴체인 지문(64자 소문자 16진)이다.</param>
+/// <param name="FirstOrder">첫 행의 <c>order</c>다(호스트 manifest 최대 order + 1, 1 이상).</param>
+/// <param name="TargetPlugins">타깃 규칙의 플러그인 참조다(이름이 겹치지 않는다). manifest 최상위 <c>targetPlugins</c>에 이름 순서로 싣는다.</param>
+public sealed record ModularBase(string BuildId, string EngineVersion, string ToolchainFingerprint, int FirstOrder,
+    IReadOnlyList<ModularTargetPlugin> TargetPlugins);
+
+/// <summary>확장 manifest의 타깃 플러그인 참조 하나다(<c>{ name, enabled }</c>).</summary>
+public sealed record ModularTargetPlugin(string Name, bool Enabled);
+
+/// <summary>
 /// 링크 방식이다(Docs/Design/BuildTargets 3.8절 BD17, UE TargetLinkType). Monolithic은 모든 모듈을 정적 라이브러리로 실행 파일 하나에
 /// 링크하고, Modular는 서드파티가 아닌 라이브러리 모듈마다 공유 라이브러리 하나를 만든다.
 /// </summary>
@@ -587,12 +607,14 @@ public static class LinkTypes
 
     /// <summary>
     /// 모듈 하나의 API 매크로 정의(<c>이름=값</c>)다. Monolithic이거나 공유 라이브러리를 만들지 않는 모듈(컴파일할 코드가 없는 모듈 —
-    /// header-only, 미리 빌드한 라이브러리만 있는 모듈)이면 빈 값, Modular면 그 모듈 자신의 compile에서는 export, 다른 모듈의 compile에서는
+    /// header-only, 미리 빌드한 정적 라이브러리만 있는 모듈 — PrebuiltShared는 아니다)이면 빈 값, Modular면 그 모듈 자신의 compile에서는 export, 다른 모듈의 compile에서는
     /// import다(UE UEBuildModule.cs:750-770). 판정은 ActionGraph가 공유 라이브러리를 만드는 조건과 같다.
     /// </summary>
     public static string ApiDefine(NativeModuleInput module, bool own, NativeLinkType linkType, NativePlatform platform)
     {
-        bool hasBinary = module.Sources.Count != 0 || module.GeneratedSources.Count != 0 || module.ReflectionSources.Count != 0;
+        // 미리 빌드한 공유 라이브러리 모듈(PrebuiltShared)은 소스가 없어도 공유 라이브러리가 있다 — 쓰는 쪽은 import다.
+        bool hasBinary = module.Sources.Count != 0 || module.GeneratedSources.Count != 0 || module.ReflectionSources.Count != 0 ||
+            module.PrebuiltShared;
         string value = linkType == NativeLinkType.Monolithic || !hasBinary ? "" : own ? ExportSpelling(platform) : ImportSpelling(platform);
         return ApiMacro(module.Name) + "=" + value;
     }
@@ -691,8 +713,14 @@ public sealed record NativeBuildRequest
     // 입력 오류다.
     public NativeLinkType LinkType { get; init; } = NativeLinkType.Monolithic;
 
-    // Modular 공유 라이브러리 이름의 타깃 부분이다(TargetRules.Name). null이면 대상 목록이 하나일 때 그 이름이다.
+    // Modular 공유 라이브러리 이름의 타깃 부분이다(TargetRules.Name). null이면 대상 목록이 하나일 때 그 이름이다. Modular 확장 빌드
+    // (ModularBase)에서는 필수이고 호스트 타깃 이름(SDK Editor 타깃 — RocksStrata)이다.
     public string? TargetName { get; init; }
+
+    // Modular 확장 빌드의 바탕이다(Docs/Design/RocksStrata 30.4절 4). 있으면 실행 파일 없이, 이미 있는 호스트 타깃의 공유 라이브러리 묶음
+    // (PrebuiltShared 모듈)에 모듈을 더한다: 빌드 정보·모듈 표 TU를 만들지 않고, manifest는 바탕 머리 값 그대로 FirstOrder부터 행을 매겨
+    // <출력>/bin/<TargetName manifest 이름>에 쓴다(호스트 행 없음, targetPlugins 포함). Modular일 때만 받는다.
+    public ModularBase? ModularBase { get; init; }
 
     // 빈 목록은 모든 모듈을 뜻한다. 지정하면 도달하는 dependency만 빌드한다.
     public IReadOnlyList<string> Targets { get; init; } = [];

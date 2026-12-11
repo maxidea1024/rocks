@@ -4,6 +4,10 @@ namespace Rocks.Build;
 
 internal static class InputValidation
 {
+    // Modular 확장 바탕의 buildId(GUID 32자)와 툴체인 지문(SHA-256 64자) 16진 길이다(ModuleManifests와 같은 모양).
+    private const int ModularBaseBuildIdLength = 32;
+    private const int ModularBaseFingerprintLength = 64;
+
     // RootDirectory·OutputDirectory·SdkDirectory는 절대 경로여야 한다.
     public static void RequireAbsoluteRoots(NativeBuildRequest request)
     {
@@ -285,9 +289,25 @@ internal static class InputValidation
             throw new ArgumentException($"Invalid link type: {request.LinkType}.");
         }
 
+        if (request.ModularBase is not null && request.LinkType != NativeLinkType.Modular)
+        {
+            throw new ArgumentException("NativeBuildRequest.ModularBase (a Modular extension build) needs LinkType Modular.");
+        }
+
+        if (request.ModularBase is null && request.Modules.FirstOrDefault(module => module.PrebuiltShared) is { } shared)
+        {
+            throw new ArgumentException($"Module {shared.Name}: a prebuilt shared library module (PrebuiltShared) is accepted only in a Modular " +
+                "extension build (NativeBuildRequest.ModularBase).");
+        }
+
         if (request.LinkType != NativeLinkType.Modular)
         {
             return;
+        }
+
+        if (request.ModularBase is { } modularBase)
+        {
+            ValidateModularBase(request, modularBase);
         }
 
         if (NativePlatforms.IsMobile(request.Toolchain.Platform))
@@ -374,10 +394,83 @@ internal static class InputValidation
             }
         }
 
-        // 미리 빌드한 라이브러리만 있는 모듈(설치 SDK 모듈)은 아직 공유 라이브러리로 나르지 않는다.
-        if (request.Modules.FirstOrDefault(module => !module.ThirdParty && module.PrebuiltLibraries.Count != 0) is { } prebuilt)
+        // 미리 빌드한 정적 라이브러리만 있는 모듈(설치 SDK Game 변형 모듈)은 공유 라이브러리로 나르지 않는다. 미리 빌드한 공유 라이브러리
+        // 모듈(PrebuiltShared — SDK Editor 변형)은 확장 빌드에서 받는다.
+        if (request.Modules.FirstOrDefault(module => !module.ThirdParty && !module.PrebuiltShared && module.PrebuiltLibraries.Count != 0) is
+            { } prebuilt)
         {
-            throw new ArgumentException($"Module {prebuilt.Name}: Modular linking of prebuilt (installed SDK) modules is not supported yet; use Monolithic.");
+            throw new ArgumentException($"Module {prebuilt.Name}: Modular linking of prebuilt static (installed SDK Game variant) modules is not " +
+                "supported; use Monolithic, or declare the module PrebuiltShared in a Modular extension build.");
+        }
+    }
+
+    // Modular 확장 빌드(Docs/Design/RocksStrata 30.4절 4)의 입력이다. 바탕 값 모양, 호스트 타깃 이름, 실행 파일 없음, PrebuiltShared 모듈
+    // 모양을 본다. 프로젝트 플러그인 모듈은 아직 받지 않는다(확장 manifest의 plugins 뿌리 구분이 ST7a3이다).
+    private static void ValidateModularBase(NativeBuildRequest request, ModularBase modularBase)
+    {
+        static bool LowerHex(string value, int length) =>
+            value.Length == length && value.All(character => character is >= '0' and <= '9' or >= 'a' and <= 'f');
+
+        if (!LowerHex(modularBase.BuildId, ModularBaseBuildIdLength))
+        {
+            throw new ArgumentException($"ModularBase.BuildId must be {ModularBaseBuildIdLength} lowercase hexadecimal digits: '{modularBase.BuildId}'.");
+        }
+
+        if (!LowerHex(modularBase.ToolchainFingerprint, ModularBaseFingerprintLength))
+        {
+            throw new ArgumentException($"ModularBase.ToolchainFingerprint must be {ModularBaseFingerprintLength} lowercase hexadecimal digits.");
+        }
+
+        string[] version = modularBase.EngineVersion.Split('.');
+        if (version.Length != 3 || version.Any(part => part.Length == 0 || !part.All(char.IsAsciiDigit)))
+        {
+            throw new ArgumentException($"ModularBase.EngineVersion must be major.minor.patch: '{modularBase.EngineVersion}'.");
+        }
+
+        if (modularBase.FirstOrder < 1)
+        {
+            throw new ArgumentException($"ModularBase.FirstOrder must be at least 1 (after the host manifest rows): {modularBase.FirstOrder}.");
+        }
+
+        var pluginNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (ModularTargetPlugin plugin in modularBase.TargetPlugins)
+        {
+            if (plugin.Name.Length == 0 || !pluginNames.Add(plugin.Name))
+            {
+                throw new ArgumentException($"ModularBase.TargetPlugins: empty or duplicate plugin name '{plugin.Name}'.");
+            }
+        }
+
+        if (string.IsNullOrEmpty(request.TargetName))
+        {
+            throw new ArgumentException("A Modular extension build needs NativeBuildRequest.TargetName, the host target name that prefixes the " +
+                "shared library and manifest file names.");
+        }
+
+        if (request.Targets.Count == 0)
+        {
+            throw new ArgumentException("A Modular extension build needs NativeBuildRequest.Targets, the modules it adds to the host.");
+        }
+
+        if (request.Modules.FirstOrDefault(module => module.Kind == NativeModuleKind.Executable) is { } executable)
+        {
+            throw new ArgumentException($"Module {executable.Name}: a Modular extension build adds modules to an existing host and has no " +
+                "executable.");
+        }
+
+        foreach (NativeModuleInput module in request.Modules)
+        {
+            if (module.PrebuiltShared && (module.ThirdParty || module.PrebuiltLibraries.Count == 0 || module.Sources.Count != 0 ||
+                module.GeneratedSources.Count != 0 || module.ReflectionSources.Count != 0 || module.IspcSources.Count != 0))
+            {
+                throw new ArgumentException($"Module {module.Name}: a PrebuiltShared module is a non-third-party module with prebuilt libraries " +
+                    "and no sources.");
+            }
+
+            if (module.Plugin is not null && !module.PrebuiltShared)
+            {
+                throw new ArgumentException($"Module {module.Name}: plugin modules are not supported in a Modular extension build yet.");
+            }
         }
     }
 
