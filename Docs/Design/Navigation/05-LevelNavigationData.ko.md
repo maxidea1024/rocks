@@ -77,7 +77,7 @@ byte는 little endian이다. 쓰고 여는 함수는 Navigation 공개 헤더 `N
     - magic·판이 맞는지, x·y·layer가 칸의 값과 같은지.
     - count 칸이 모두 0 이상인지.
     - `polyCount`·`maxLinkCount`가 1 이상인지(`addTile`은 `links[maxLinkCount − 1]`에 쓴다 — upstream `dtCreateNavMeshData`는 빈 tile을 만들지 않는다), `polyCount ≤ 2^DT_POLY_BITS`인지.
-    - `offMeshConCount == 0`인지. Rocks 빌드는 off-mesh 연결을 만들지 않는다. 또 Detour가 붙은 이웃에 맞춰 off-mesh 정점을 고치므로 내보낸 byte가 결정적이지 않다. NavLink 단계에서 다시 정한다.
+    - off-mesh 연결 칸은 6.3.1절(NV6 개정 — 0이 아니어도 되고, 내보내기는 off-mesh 정점을 연결 끝점으로 되돌린다).
     - header로 다시 계산한 data 크기가 byteCount와 같은지.
     - bmin·bmax가 유한하고 bmin ≤ bmax인지. `bvQuantFactor`가 유한한 양수이고 축마다 (bmax − bmin) × `bvQuantFactor` ≤ 65534인지(질의가 상한 쪽을 qfac × 범위 + 1로 unsigned short에 바꾼다).
     - `offMeshBase == polyCount`, `detailMeshCount == offMeshBase`인지.
