@@ -7,6 +7,7 @@
 #include <Inspector/InspectorAssetContext.h>
 #include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorTargets.h>
+#include <Inspector/InspectorUserSettings.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorViewState.h>
 #include <Localization/Text.h>
@@ -24,6 +25,7 @@ class UiTimer;
 
 namespace rocks::editor {
 
+class InspectorNameArea;
 class InspectorSource;
 
 // 기본 보기 식별자다(격자 펼침·열 폭 저장 키 앞말 — UE DetailsView 식별자).
@@ -32,12 +34,16 @@ inline constexpr StringView InspectorDefaultViewId = "Inspector";
 // InspectorView::Initialize 인자다. editors는 보기보다 오래 산다(모듈 등록부). viewId는 보기보다
 // 오래 사는 글자다(상수). state는 보기 설정·펼침 기억이다(29장 ST6c1 세부 8 — null이면 기억 없이
 // 격자 기본, 있으면 보기보다 오래 산다). layouts는 클래스 배치 등록부다(29장 ST6d 세부 2 — null이면
-// 배치 없음, 있으면 보기보다 오래 산다).
+// 배치 없음, 있으면 보기보다 오래 산다). settings는 사용자 설정이다(29장 ST6d2c2 — null이면 배율
+// 잠금 버튼이 없고 비율 맞춤도 없다, 있으면 보기보다 오래 산다). lockable이면 격자 위에 이름
+// 줄(선택 이름·잠금 단추 — 29장 ST6d3a, UE bLockable)을 둔다.
 struct InspectorViewArgs {
     const InspectorValueEditors* editors = nullptr;
     StringView viewId = InspectorDefaultViewId;
     InspectorViewState* state = nullptr;
     const InspectorClassLayouts* layouts = nullptr;
+    InspectorUserSettings* settings = nullptr;
+    bool lockable = false;
 };
 
 // Inspector 보기다(Docs/Design/RocksStrata 29장 STD108·STD113 — UE SDetailsView).
@@ -83,6 +89,19 @@ public:
     // 비운다. 그 뒤 SetTargets나 ShowMessage로 새 상태를 보인다.
     void ForgetDocument() noexcept;
 
+    // 잠금이다(29장 ST6d3a — UE 디테일 자물쇠). 잠금은 SetTargets를 막지 않는다 — 선택 따르기는
+    // 호출자 몫이고 잠긴 보기는 호출자가 선택을 넘기지 않는다(Inspector 패널). 대상이 0이 되면
+    // (지워진 대상 빼기·ShowMessage·ForgetDocument·빈 SetTargets) 저절로 풀린다(UE "viewing
+    // nothing"). SetLocked 오류: 초기화 전 NotReady, lockable이 아닌 보기를 잠그면 Unsupported,
+    // 대상 없이 잠그면 WrongContext. 바뀌면(단추·저절로 풀림 포함) SetOnLockChanged 콜백을 부른다 —
+    // 보기 동작의 끝에 부르므로 콜백에서 SetTargets를 불러도 된다(패널은 풀리면 선택을 따른다).
+    bool IsLocked() const noexcept {
+        return locked_;
+    }
+
+    Result<void> SetLocked(bool locked) noexcept;
+    void SetOnLockChanged(Delegate<void(bool)>&& callback) noexcept;
+
     // 에셋 참조 행이 쓰는 에셋 문맥을 준다(29장 ST6b3d 세부 5 — Initialize 앞뒤 어느 때나, 다음
     // 후보·고르기부터 쓴다). 문맥의 세션·브라우저 연결은 보기보다 오래 산다.
     void SetAssetContext(InspectorAssetContext context) noexcept;
@@ -100,6 +119,8 @@ public:
 
     ui::PropertyGrid* Grid() const noexcept;
     ui::TextLabel* Message() const noexcept;
+    // 이름 줄이다(lockable이 아니면 null — 시험).
+    InspectorNameArea* NameArea() const noexcept;
 
     Vec2 ComputeDesiredSize(float scale) const noexcept override;
     Result<void> Arrange(const ui::Geometry& geometry) noexcept override;
@@ -116,6 +137,10 @@ private:
     Result<void> ShowLabel(const Text& message) noexcept;
     void ShowGrid(bool shown) noexcept;
     const ui::Element* FocusedElement() const noexcept;
+    // 잠금을 바꾸고 아이콘·알림을 맞춘다(같으면 아무것도 안 한다).
+    void ApplyLock(bool locked) noexcept;
+    // 이름 줄 선택 이름을 고친다(29장 ST6d3a — 실패는 Warning).
+    void UpdateName() noexcept;
 
     Allocator& allocator_;
     SharedPtr<ui::TextShaper> shaper_;
@@ -123,11 +148,14 @@ private:
     UniquePtr<InspectorSource> source_;
     SharedPtr<ui::PropertyGrid> grid_;
     SharedPtr<ui::TextLabel> message_;
+    SharedPtr<InspectorNameArea> nameArea_;
+    Delegate<void(bool)> lockChanged_;
     SharedPtr<ui::UiTimer> frameTimer_;
     EditDocument* watched_ = nullptr;
     InspectorAssetContext assets_{};
     bool rereadPending_ = false;
     bool initialized_ = false;
+    bool locked_ = false;
 };
 
 } // namespace rocks::editor

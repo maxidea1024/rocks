@@ -19,19 +19,15 @@ inline constexpr float BindingNameMinWidth = 500.0f;
 inline constexpr StringView BindingResetAllLabel = "Reset All";
 inline constexpr StringView BindingResetAllQuestion =
     "Reset all keyboard shortcuts to their defaults?";
-// 범주가 빈 명령의 머리 행 이름이다.
-inline constexpr StringView BindingDefaultCategoryLabel = "General";
-// 이름 툴팁의 기본값 줄이다(UE InputBindingEditorModule 420–425행 —
-// "{0}\n\nDefault Primary: \"{1}\"\nDefault Secondary: \"{2}\"").
-inline constexpr StringView BindingToolTipDefaultPrimary = "\n\nDefault Primary: \"";
-inline constexpr StringView BindingToolTipDefaultSecondary = "\"\nDefault Secondary: \"";
-inline constexpr StringView BindingToolTipQuote = "\"";
 
 // 명령 단축키 표다(Docs/Design/UiToolkit 34.7절 — UE 단축키 편집기 패널). 위에 검색 상자와 "Reset
 // All", 아래 범주(명령 범주) 머리 행 · 묶음(bundle) 머리 행 · 명령 행이다. 명령 행은 [이름(최소
 // 500, 설명 + 기본값 툴팁)][주 chord][보조 chord][기본값 되돌리기]이고 접근성은 ListItem(이름은
 // 명령 이름)이다. 범주 안 정렬은 UE FChordSort다 — 묶음이 있으면 묶음 이름, 없으면 자기 이름을
-// 비교하고 같으면 이름(ASCII 대소문자 무시). 검색(UE 232–399행): 낱말은 이름·설명·chord 글자 부분
+// 비교하고 같으면 이름(ASCII 대소문자 무시). 이름·범주·묶음·설명은 그 창의 언어로 푼 글자로
+// 정렬·검색하고, 언어가 바뀌면 다시 풀어 글자가 바뀌었을 때만 다시 정렬해 다음 프레임에 행을 다시
+// 짓는다(Docs/Design/Localization 9.2c절 LZ2c1b). 범주의 같음·접힘은 Text 같음(IsIdentical)이라
+// 언어가 바뀌어도 접힌 범주는 접힌 채다. 검색(UE 232–399행): 낱말은 이름·설명·chord 글자 부분
 // 일치(AND, ASCII 대소문자 무시), `keybind:"Ctrl+S"`(따옴표면 chord 정확 일치), `unbound`(바인딩
 // 없음), `context:<범주>`(따옴표면 정확 일치). 거른 뒤 빈 범주·묶음은 숨긴다. "Reset All"은 확인
 // 팝업 뒤 모든 덮어쓰기를 지운다(UE와 달리 재시작 없이 바로 — 바뀜 알림). 바인딩이 바뀌면(다른 칸의
@@ -71,8 +67,12 @@ public:
 
     // 검색 글자를 준다(상자 글자도 바꾼다 — 거르기를 바로 다시 한다).
     Result<void> SetSearchText(StringView text) noexcept;
-    // 범주를 접거나 편다(머리 행 누름과 같다).
-    Result<void> SetCategoryExpanded(StringView category, bool expanded) noexcept;
+    // 범주를 접거나 편다(머리 행 누름과 같다). category는 명령 정의의 범주 Text다(같음은
+    // Text::IsIdentical — 빈 Text는 범주 없는 명령의 "General" 묶음).
+    //
+    // 사용 예:
+    //   (void)table.SetCategoryExpanded(levelCategory, false);
+    Result<void> SetCategoryExpanded(const Text& category, bool expanded) noexcept;
     // 지금 보이는 명령 행이다(거르기·접힘 뒤).
     Span<const CommandRow> VisibleRows() const noexcept;
     const CommandRow* FindRow(Guid command) const noexcept;
@@ -92,21 +92,38 @@ protected:
     // 다음 프레임에 다시 짓는다(Application 트리 밖 host면 바로 — ScheduleRebuild). 확인 팝업은 열
     // 때 키를 읽는다.
     void ApplyStyles(const UiHostServices& host) noexcept override;
+    // 명령 글자를 새 언어로 다시 풀고, 바뀐 글자가 있으면 다시 정렬해 행을 다시 짓는다(같으면
+    // 그대로).
+    void ApplyTextContext(const UiHostServices& host) noexcept override;
 
 private:
+    // 표가 든 명령이다. 글자는 그 창의 언어로 푼 정렬·검색용 사본이다(행 글자는 Text를 묶는다).
     struct CommandRef {
         const CommandSet* set = nullptr;
         Guid id{};
+        // 등록 순서다(정렬 값이 같으면 이 순서 — 언어가 바뀌어 다시 정렬해도 같다).
+        usize order = 0;
+        // 범주 그룹 순번이다(같은 범주 Text는 같은 순번 — 글자가 같은 다른 범주와 섞이지 않게).
+        usize categoryGroup = 0;
+        String label;
+        String description;
+        String category;
+        String bundle;
     };
 
-    bool Matches(const CommandInfo& info) const noexcept;
-    bool IsCollapsed(StringView category) const noexcept;
+    // commands_의 글자를 지금 문맥으로 다시 풀고 바뀐 것이 있으면 changed를 참으로 한다(해석
+    // 실패는 Error 로그와 원문 패턴 — 할당 실패만 오류).
+    Result<void> ResolveCommands(bool& changed) noexcept;
+    // commands_를 범주 → 묶음 또는 이름 → 이름 순서로 둔다(같으면 등록 순서 — 안정).
+    void SortCommands() noexcept;
+    bool Matches(const CommandRef& command, const CommandInfo& info) const noexcept;
+    bool IsCollapsed(const Text& category) const noexcept;
     Result<void> Rebuild() noexcept;
     // 다음 프레임에 다시 짓는다(범주 머리 누름 — 누른 버튼을 그 콜백 안에서 지우지 않는다). 트리에
     // 붙지 않았으면 바로 짓는다.
     Result<void> ScheduleRebuild() noexcept;
-    Result<void> AddCategoryRow(StringView category) noexcept;
-    Result<void> AddBundleRow(StringView bundle) noexcept;
+    Result<void> AddCategoryRow(const Text& category) noexcept;
+    Result<void> AddBundleRow(const Text& bundle) noexcept;
     Result<void> AddCommandRow(const CommandSet& set, const CommandInfo& info) noexcept;
     void RefreshRows() noexcept;
     Result<SharedPtr<Element>> MakeConfirmPanel() noexcept;
@@ -130,7 +147,8 @@ private:
     DelegateHandle changedHandle_{};
     Array<CommandRef> commands_;
     Array<CommandRow> rows_;
-    Array<String> collapsed_;
+    // 접은 범주다(명령 정의 범주 Text의 사본 — 같음은 IsIdentical).
+    Array<Text> collapsed_;
     String query_;
     SharedPtr<Element> column_;
     SharedPtr<SearchBox> search_;

@@ -14,6 +14,8 @@
 #include <UiFramework/Layout/StackPanel.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 #include <UiFramework/Tests/BasicsBench.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
+#include <UiFramework/Text/TextLabel.h>
 
 // 단축키 칸·표 시험이다(Docs/Design/UiToolkit 34.6·34.7절 — UE SChordEditBox·단축키 편집기): 누르는
 // 동안 보조 키 표시와 즉시 확정, Escape 지정, 지우기 버튼, 충돌 팝업(Override는 다른 명령의 그 칸만
@@ -28,6 +30,21 @@ constexpr Vec2 ChordTestView{1200, 600};
 constexpr Guid SaveCommand{0x4342, 1};
 constexpr Guid OpenCommand{0x4342, 2};
 constexpr Guid FindCommand{0x4342, 3};
+// 번역되는 명령 둘(원문 Alpha·Beta, 독일어 Zulu·Anton — 언어가 바뀌면 순서가 뒤집힌다)과 범주
+// (Tools, 독일어 Werkzeuge)다.
+constexpr Guid AlphaCommand{0x4342, 6};
+constexpr Guid BetaCommand{0x4342, 7};
+constexpr uint64 LocalizedTableTextHigh = 0x4C5A32433142424EULL;
+constexpr TextId AlphaLabelId{LocalizedTableTextHigh, 1};
+constexpr TextId BetaLabelId{LocalizedTableTextHigh, 2};
+constexpr TextId ToolsCategoryId{LocalizedTableTextHigh, 3};
+constexpr TextId AlphaDescriptionId{LocalizedTableTextHigh, 4};
+constexpr TextId GroupBundleId{LocalizedTableTextHigh, 5};
+// 범주 묶기 시험의 명령이다(글자만 같은 다른 범주 Gamma, 빈 범주 두 형태 Delta·Epsilon).
+constexpr Guid GammaCommand{0x4342, 8};
+constexpr Guid DeltaCommand{0x4342, 9};
+constexpr Guid EpsilonCommand{0x4342, 10};
+constexpr uint64 LocalizedTableRevision = 1;
 
 struct ChordBench {
     explicit ChordBench(Allocator& allocator) noexcept
@@ -90,6 +107,48 @@ struct ChordBench {
     BindingManager bindings;
     Application app;
 };
+
+// element 아래(자신 포함)에서 text를 보이는 첫 레이블이다(없으면 null).
+TextLabel* FindLabelShowing(Element& element, StringView text) noexcept {
+    if (TextLabel* label = ElementCast<TextLabel>(&element); label && label->GetText() == text) {
+        return label;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (TextLabel* found = FindLabelShowing(*element.ChildAt(i), text)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// element 아래(자신 포함) 첫 레이블이다(없으면 null).
+TextLabel* FindFirstLabel(Element& element) noexcept {
+    if (TextLabel* label = ElementCast<TextLabel>(&element)) {
+        return label;
+    }
+
+    for (usize i = 0; i < element.ChildCount(); ++i) {
+        if (TextLabel* found = FindFirstLabel(*element.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
+// 보이는 행에서 command의 자리다(없으면 IndexNone).
+usize RowIndex(const CommandBindingTable& table, Guid command) noexcept {
+    const auto rows = table.VisibleRows();
+    for (usize i = 0; i < rows.Size(); ++i) {
+        if (rows[i].command == command) {
+            return i;
+        }
+    }
+
+    return IndexNone;
+}
 
 } // namespace
 
@@ -212,10 +271,10 @@ TEST(ToolElements_CommandBindingTableFiltersCollapsesAndResets) {
     REQUIRE(view.SetSearchText({}));
 
     // 범주 접기는 다음 프레임에 반영된다(누른 머리 행을 그 콜백에서 지우지 않는다).
-    REQUIRE(view.SetCategoryExpanded("Level", false));
+    REQUIRE(view.SetCategoryExpanded(Invariant("Level"), false));
     REQUIRE(bench.Frame());
     CHECK(view.VisibleRows().Size() == 1);
-    REQUIRE(view.SetCategoryExpanded("Level", true));
+    REQUIRE(view.SetCategoryExpanded(Invariant("Level"), true));
     REQUIRE(bench.Frame());
     REQUIRE(view.VisibleRows().Size() == 3);
 
@@ -231,6 +290,189 @@ TEST(ToolElements_CommandBindingTableFiltersCollapsesAndResets) {
     REQUIRE(bench.bindings.SetChord(*bench.set.Find(SaveCommand), CommandPrimarySlot, {}));
     view.ResetAll();
     CHECK(!bench.bindings.DiffersFromDefault(*bench.set.Find(SaveCommand)));
+    bench.app.Shutdown();
+}
+
+// 단축키 표는 그 창의 언어를 따른다(Docs/Design/Localization 9.2c절 LZ2c1b): 언어가 바뀌면
+// 이름·범주 머리·이름 툴팁이 새 언어로 보이고 정렬·검색이 번역 글자를 따른다. 접은 범주는 Text
+// 같음이라 접힌 채이고, 푼 글자가 같으면 행을 다시 짓지 않는다. chord 충돌 문구는 명령 이름을 그
+// 창의 언어로 보인다.
+TEST(ToolElements_CommandBindingTableFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto table = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, Platform{});
+    REQUIRE(shaper && table);
+    ChordBench bench(allocator);
+    bench.app.SetTextContextProvider(&provider);
+    const Text tools = MakeTestLocalizedText(ToolsCategoryId, LocalizedTableRevision, "Tools");
+    const KeyChord ctrlK{.key = input::Key::K, .control = true};
+    REQUIRE(bench.set.Add(
+        AlphaCommand, MakeTestLocalizedText(AlphaLabelId, LocalizedTableRevision, "Alpha"),
+        MakeTestLocalizedText(AlphaDescriptionId, LocalizedTableRevision, "Runs alpha"),
+        {ctrlK, {}}, tools));
+    REQUIRE(bench.set.Add(
+        BetaCommand, MakeTestLocalizedText(BetaLabelId, LocalizedTableRevision, "Beta"), {}, {},
+        tools, MakeTestLocalizedText(GroupBundleId, LocalizedTableRevision, "Group")));
+    const CommandSet* sets[] = {&bench.set};
+    REQUIRE(bench.Make(allocator, table.Value()));
+    REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
+    REQUIRE(bench.Frame());
+    CommandBindingTable& view = *table.Value();
+    CHECK(RowIndex(view, AlphaCommand) + 1 == RowIndex(view, BetaCommand));
+    // 처음 붙을 때 같은 문맥으로 다시 풀어도 행을 다시 짓지 않는다.
+    REQUIRE(view.FindRow(AlphaCommand));
+    const Element* firstLine = view.FindRow(AlphaCommand)->line.Get();
+    REQUIRE(bench.Frame());
+    REQUIRE(view.FindRow(AlphaCommand));
+    CHECK(view.FindRow(AlphaCommand)->line.Get() == firstLine);
+
+    // 접은 범주는 언어가 바뀌어도 접힌 채다(머리는 새 언어).
+    REQUIRE(view.SetCategoryExpanded(tools, false));
+    REQUIRE(bench.Frame());
+    CHECK(!view.FindRow(AlphaCommand) && !view.FindRow(BetaCommand));
+    const CatalogEntry entries[] = {{AlphaLabelId, LocalizedTableRevision, "Zulu"},
+                                    {BetaLabelId, LocalizedTableRevision, "Anton"},
+                                    {ToolsCategoryId, LocalizedTableRevision, "Werkzeuge"},
+                                    {AlphaDescriptionId, LocalizedTableRevision, "Startet alpha"},
+                                    {GroupBundleId, LocalizedTableRevision, "Gruppe"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    // 언어 전환은 측정 중에 알고 행은 다음 프레임에 다시 짓는다.
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    CHECK(!view.FindRow(AlphaCommand) && !view.FindRow(BetaCommand));
+    CHECK(FindLabelShowing(view, "Werkzeuge") != nullptr);
+    CHECK(FindLabelShowing(view, "Tools") == nullptr);
+
+    // 펴면 번역 글자 순서(묶음 Gruppe → Zulu)이고 이름·묶음 머리·툴팁이 새 언어다.
+    REQUIRE(view.SetCategoryExpanded(tools, true));
+    REQUIRE(bench.Frame());
+    CHECK(FindLabelShowing(view, "Gruppe") != nullptr);
+    CHECK(RowIndex(view, BetaCommand) + 1 == RowIndex(view, AlphaCommand));
+    const CommandBindingTable::CommandRow* alpha = view.FindRow(AlphaCommand);
+    REQUIRE(alpha && alpha->line);
+    Element* line = alpha->line->ChildAt(0);
+    Element* nameBox = line ? line->ChildAt(0) : nullptr;
+    TextLabel* name = nameBox ? FindFirstLabel(*nameBox) : nullptr;
+    REQUIRE(name);
+    CHECK(name->GetText() == "Zulu");
+    String shown(allocator);
+    REQUIRE(alpha->line->ResolveDisplayText(alpha->line->DefaultAccessibleText(), shown));
+    CHECK(shown.View() == "Zulu");
+    auto tip = name->MakeToolTip();
+    REQUIRE(tip);
+    TextLabel* tipLabel = FindFirstLabel(*tip.Value());
+    REQUIRE(tipLabel);
+    REQUIRE(name->ResolveDisplayText(tipLabel->DefaultAccessibleText(), shown));
+    CHECK(shown.View() == "Startet alpha\n\nDefault Primary: \"Ctrl+K\"\nDefault Secondary: \"\"");
+
+    // 검색은 번역 글자로 한다(원문 이름은 더 맞지 않는다).
+    REQUIRE(view.SetSearchText("Zulu"));
+    REQUIRE(view.VisibleRows().Size() == 1);
+    CHECK(view.VisibleRows()[0].command == AlphaCommand);
+    REQUIRE(view.SetSearchText("Startet"));
+    REQUIRE(view.VisibleRows().Size() == 1);
+    CHECK(view.VisibleRows()[0].command == AlphaCommand);
+    REQUIRE(view.SetSearchText("context:Werkzeuge"));
+    CHECK(view.VisibleRows().Size() == 2);
+    REQUIRE(view.SetSearchText("Beta"));
+    CHECK(view.VisibleRows().Size() == 0);
+    REQUIRE(view.SetSearchText({}));
+    REQUIRE(bench.Frame());
+
+    // 같은 글자의 새 문맥이면 행을 다시 짓지 않는다.
+    REQUIRE(view.FindRow(AlphaCommand));
+    const Element* germanLine = view.FindRow(AlphaCommand)->line.Get();
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    REQUIRE(view.FindRow(AlphaCommand));
+    CHECK(view.FindRow(AlphaCommand)->line.Get() == germanLine);
+
+    // 충돌 문구: Beta 주 칸에 Alpha의 Ctrl+K를 치면 번역된 이름으로 알린다.
+    const CommandBindingTable::CommandRow* beta = view.FindRow(BetaCommand);
+    REQUIRE(beta && beta->primary);
+    REQUIRE(bench.Click(*beta->primary));
+    bench.Press(input::Key::LeftControl);
+    bench.Press(input::Key::K);
+    bench.Release(input::Key::LeftControl);
+    REQUIRE(bench.Frame());
+    REQUIRE(beta->primary->IsOpen());
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.app.GetRoot());
+    CHECK(FindLabelShowing(*bench.app.GetRoot(), "Ctrl+K is already bound to Zulu") != nullptr);
+    bench.Press(input::Key::Escape);
+    REQUIRE(bench.Frame());
+    bench.app.Shutdown();
+}
+
+// 범주는 Text로 묶인다(Docs/Design/Localization 9.2c절 LZ2c1b): 글자만 같은 다른 범주는 머리가 따로
+// 이어지고, 빈 범주 두 형태는 한 "General"이다. 떼어 둔 채 만든 표는 붙은 창의 언어로 다시
+// 정렬되고, 같은 문맥이면 붙어도 행을 다시 짓지 않는다.
+TEST(ToolElements_CommandBindingTableGroupsCategoriesAndFollowsTheAttachLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto source = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, Platform{});
+    auto german = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, Platform{});
+    auto holder = SharedPtr<Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && source && german && holder);
+    ChordBench bench(allocator);
+    bench.app.SetTextContextProvider(&provider);
+    const Text tools = MakeTestLocalizedText(ToolsCategoryId, LocalizedTableRevision, "Tools");
+    REQUIRE(bench.set.Add(AlphaCommand,
+                          MakeTestLocalizedText(AlphaLabelId, LocalizedTableRevision, "Alpha"), {},
+                          {}, tools));
+    REQUIRE(bench.set.Add(GammaCommand, Invariant("Gamma"), {}, {}, Invariant("Tools")));
+    REQUIRE(bench.set.Add(BetaCommand,
+                          MakeTestLocalizedText(BetaLabelId, LocalizedTableRevision, "Beta"), {},
+                          {}, tools));
+    REQUIRE(bench.set.Add(DeltaCommand, Invariant("Delta"), {}));
+    REQUIRE(bench.set.Add(EpsilonCommand, Invariant("Epsilon"), {}, {}, Text::FromValue("")));
+    REQUIRE(bench.Make(allocator, holder.Value()));
+    const CommandSet* sets[] = {&bench.set};
+
+    // 원문 문맥: 떼어 둔 채 만든 표를 붙여도 행을 다시 짓지 않는다.
+    REQUIRE(source.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
+    CommandBindingTable& view = *source.Value();
+    REQUIRE(view.FindRow(AlphaCommand));
+    const Element* detachedLine = view.FindRow(AlphaCommand)->line.Get();
+    REQUIRE(holder.Value()->TryAddChild(source.Value()));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    REQUIRE(view.FindRow(AlphaCommand));
+    CHECK(view.FindRow(AlphaCommand)->line.Get() == detachedLine);
+    // 글자만 같은 범주 Tools 둘은 따로 이어진다(등록 순서로 Alpha·Beta → Gamma).
+    CHECK(RowIndex(view, AlphaCommand) + 1 == RowIndex(view, BetaCommand));
+    CHECK(RowIndex(view, BetaCommand) + 1 == RowIndex(view, GammaCommand));
+    // 빈 범주 두 형태는 한 "General"이고 그 이름으로 찾는다.
+    CHECK(RowIndex(view, DeltaCommand) + 1 == RowIndex(view, EpsilonCommand));
+    REQUIRE(view.SetSearchText("context:\"General\""));
+    CHECK(view.VisibleRows().Size() == 2);
+    REQUIRE(view.SetSearchText({}));
+    REQUIRE(view.SetCategoryExpanded(Text(), false));
+    REQUIRE(bench.Frame());
+    CHECK(!view.FindRow(DeltaCommand) && !view.FindRow(EpsilonCommand));
+    REQUIRE(view.SetCategoryExpanded(Text::FromValue(""), true));
+    REQUIRE(bench.Frame());
+    CHECK(view.FindRow(DeltaCommand) && view.FindRow(EpsilonCommand));
+
+    // 독일어 창에 붙이면 그 언어 순서다(Anton → Zulu).
+    const CatalogEntry entries[] = {{AlphaLabelId, LocalizedTableRevision, "Zulu"},
+                                    {BetaLabelId, LocalizedTableRevision, "Anton"},
+                                    {ToolsCategoryId, LocalizedTableRevision, "Werkzeuge"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    REQUIRE(german.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
+    CHECK(RowIndex(*german.Value(), AlphaCommand) + 1 == RowIndex(*german.Value(), BetaCommand));
+    REQUIRE(holder.Value()->TryAddChild(german.Value()));
+    REQUIRE(bench.Frame());
+    REQUIRE(bench.Frame());
+    CHECK(RowIndex(*german.Value(), BetaCommand) + 1 == RowIndex(*german.Value(), AlphaCommand));
+    CHECK(RowIndex(view, BetaCommand) + 1 == RowIndex(view, AlphaCommand));
     bench.app.Shutdown();
 }
 

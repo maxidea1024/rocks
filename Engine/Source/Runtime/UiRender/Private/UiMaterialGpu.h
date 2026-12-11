@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Text/StringView.h>
 #include <Graphics/Device.h>
 #include <RenderBase/RenderHandle.h>
 #include <UiRender/UiMaterialPass.h>
@@ -18,6 +19,15 @@ inline constexpr graphics::ShaderStage UiMaterialStages[UiMaterialStageCount] = 
 
 // 셰이더에 없는 slot 표지다.
 inline constexpr uint32 NoUiMaterialSlot = ~0u;
+
+// noise 시스템 텍스처 수와 순서다(41.17절 — 0 gradient 2D, 1 3D). 이름은 UiMaterialSupply.rsh
+// 선언과 같다.
+inline constexpr uint32 UiMaterialNoiseCount = 2;
+inline constexpr StringView UiMaterialNoiseTextureNames[UiMaterialNoiseCount] = {
+    StringView("uiMaterialPerlinNoiseGradient"), StringView("uiMaterialPerlinNoise3D")};
+inline constexpr StringView UiMaterialNoiseSamplerNames[UiMaterialNoiseCount] = {
+    StringView("uiMaterialPerlinNoiseGradientSampler"),
+    StringView("uiMaterialPerlinNoise3DSampler")};
 
 // 머티리얼 id 하나의 GPU 자원이다(revision마다 다시 만든다).
 struct UiMaterialGpuState {
@@ -59,6 +69,13 @@ struct UiMaterialPipeline {
     uint32 clampSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
     // 텍스처 slot k의 단계 s slot은 [k * UiMaterialStageCount + s]다.
     Array<uint32> textureSlots;
+    // noise 시스템 텍스처·샘플러 slot이다([noise][단계] — 셰이더가 LUT Noise를 쓸 때만 있다).
+    uint32 noiseTextureSlots[UiMaterialNoiseCount][UiMaterialStageCount] = {
+        {NoUiMaterialSlot, NoUiMaterialSlot}, {NoUiMaterialSlot, NoUiMaterialSlot}};
+    uint32 noiseSamplerSlots[UiMaterialNoiseCount][UiMaterialStageCount] = {
+        {NoUiMaterialSlot, NoUiMaterialSlot}, {NoUiMaterialSlot, NoUiMaterialSlot}};
+    // 어느 단계든 noise 텍스처 slot이 있다.
+    bool usesNoise = false;
 };
 
 // 머티리얼 명령이 묶을 텍스처 하나다(그래프 arena).
@@ -78,6 +95,9 @@ struct UiMaterialBinding {
     uint32 constantSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
     uint32 wrapSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
     uint32 clampSlots[UiMaterialStageCount] = {NoUiMaterialSlot, NoUiMaterialSlot};
+    // noise 샘플러 slot이다(텍스처는 textures에 함께 든다 — 41.17절 5항).
+    uint32 noiseSamplerSlots[UiMaterialNoiseCount][UiMaterialStageCount] = {
+        {NoUiMaterialSlot, NoUiMaterialSlot}, {NoUiMaterialSlot, NoUiMaterialSlot}};
     const UiMaterialTextureBinding* textures = nullptr;
     uint32 textureCount = 0;
     // 판정은 Draw인데 장치 텍스처를 풀지 못해 건너뛴다(choice는 Wait — 기다림으로 세지 않는다).
@@ -109,6 +129,8 @@ struct UiMaterialGpuCache {
     bool whiteFailed = false;
     // Project 집합 없음 Warning을 남겼다(렌더러 전체 한 줄).
     bool noProjectReported = false;
+    // noise 시스템 텍스처 없음 Error를 남겼다(빠진 동안 한 줄, 다시 묶으면 지운다 — 41.17절 6항).
+    bool noiseReported = false;
     // GPU 상태 칸을 늘리지 못한 Error를 남겼다(성공하면 다시 남길 수 있다).
     bool allocationReported = false;
 };

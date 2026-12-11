@@ -93,6 +93,9 @@ public:
     // 20.4절). 모르는 id와 창 밖으로 띄운 패널은 거짓이다(띄우면 등록이 그 창 영역으로 옮겨 간다).
     bool IsOpen(StringView id) const noexcept;
 
+    // id 패널이 등록되어 있는지다(열림과 무관 — 셸 self-test가 열지 않는 확장을 본다).
+    bool IsRegistered(StringView id) const noexcept;
+
     // owner 모듈이 등록한 열린 패널을 모두 닫는다.
     void CloseOwner(StringView owner) noexcept;
 

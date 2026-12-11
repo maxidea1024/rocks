@@ -7,6 +7,7 @@
 #include <MaterialSchema/MaterialParameterInfo.generated.h>
 #include <MaterialSchema/MaterialReferenceIndex.h>
 #include <MaterialSchema/MaterialTextureSlot.generated.h>
+#include <RenderBase/BuiltinResources.h>
 #include <RenderBase/ShaderSet.h>
 #include <ShaderCore/ShaderLibrary.h>
 #include <stddef.h>
@@ -38,6 +39,26 @@ graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept 
     desc.maxAnisotropy = 1;
     return desc;
 }
+
+// noise 시스템 텍스처 샘플러 filter다(UiMaterialNoiseTextureNames 순 — 41.17절 5항, UE View:
+// gradient 2D point, 3D bilinear).
+constexpr graphics::Filter NoiseFilters[detail::UiMaterialNoiseCount] = {
+    graphics::Filter::Point, graphics::Filter::Bilinear};
+
+// noise 시스템 텍스처 샘플러 desc다(wrap, 이방성 없음).
+graphics::SamplerDesc NoiseSamplerDesc(uint32 noise) noexcept {
+    graphics::SamplerDesc desc;
+    desc.filter = NoiseFilters[noise];
+    desc.addressU = graphics::AddressMode::Wrap;
+    desc.addressV = graphics::AddressMode::Wrap;
+    desc.addressW = graphics::AddressMode::Wrap;
+    desc.maxAnisotropy = 1;
+    return desc;
+}
+
+// noise 시스템 텍스처의 내장 팩 원천이다(UiMaterialNoiseTextureNames 순).
+constexpr render::BuiltinTexture NoiseSources[detail::UiMaterialNoiseCount] = {
+    render::BuiltinTexture::PerlinGradient2D, render::BuiltinTexture::PerlinGradient3D};
 
 uint32 SlotOrNone(Result<uint32> slot) noexcept {
     return slot ? slot.Value() : detail::NoUiMaterialSlot;
@@ -73,6 +94,15 @@ bool RecordUiMaterialDraw(graphics::CommandContext& commands, const UiMaterialBi
             !commands.SetSampler(UiMaterialStages[stage], binding.clampSlots[stage], &clamp)) {
             bound = false;
         }
+
+        for (uint32 noise = 0; noise < UiMaterialNoiseCount; ++noise) {
+            const uint32 slot = binding.noiseSamplerSlots[noise][stage];
+            const graphics::SamplerDesc desc = NoiseSamplerDesc(noise);
+            if (slot != NoUiMaterialSlot &&
+                !commands.SetSampler(UiMaterialStages[stage], slot, &desc)) {
+                bound = false;
+            }
+        }
     }
 
     if (bound) {
@@ -93,6 +123,13 @@ bool RecordUiMaterialDraw(graphics::CommandContext& commands, const UiMaterialBi
 
         if (binding.clampSlots[stage] != NoUiMaterialSlot) {
             (void)commands.SetSampler(UiMaterialStages[stage], binding.clampSlots[stage], nullptr);
+        }
+
+        for (uint32 noise = 0; noise < UiMaterialNoiseCount; ++noise) {
+            if (binding.noiseSamplerSlots[noise][stage] != NoUiMaterialSlot) {
+                (void)commands.SetSampler(UiMaterialStages[stage],
+                                          binding.noiseSamplerSlots[noise][stage], nullptr);
+            }
         }
     }
 
@@ -301,12 +338,42 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
         binding.constantSlots[stage] = pipeline->constantSlots[stage];
         binding.wrapSlots[stage] = pipeline->wrapSlots[stage];
         binding.clampSlots[stage] = pipeline->clampSlots[stage];
+        for (uint32 noise = 0; noise < detail::UiMaterialNoiseCount; ++noise) {
+            binding.noiseSamplerSlots[noise][stage] = pipeline->noiseSamplerSlots[noise][stage];
+        }
     }
 
-    // 텍스처 slot마다 셰이더가 선언한 단계에 묶는다(없음 칸은 흰 텍스처).
+    // LUT Noise 머티리얼은 내장 팩의 noise 텍스처를 읽는다(41.17절). 없으면 조용히 바꾸지 않고
+    // tint로 그린다(6항).
+    graphics::TextureHandle noiseTextures[detail::UiMaterialNoiseCount] = {};
+    if (pipeline->usesNoise) {
+        const char* missing = builtins_ == nullptr    ? "no builtin resource pack"
+                              : !builtins_->IsReady() ? "the builtin resource pack is not ready"
+                                                      : nullptr;
+        for (uint32 noise = 0; missing == nullptr && noise < detail::UiMaterialNoiseCount;
+             ++noise) {
+            noiseTextures[noise] = builtins_->Texture(NoiseSources[noise]);
+            if (noiseTextures[noise].IsNull()) {
+                missing = "a noise texture is missing from the builtin resource pack";
+            }
+        }
+
+        if (missing != nullptr) {
+            ReportNoiseUnavailable(id, missing);
+            binding.choice = UiMaterialChoice::Tint;
+            return ResultType::Success(&binding);
+        }
+
+        // 다시 묶었으니 다음에 빠지면 다시 남긴다(allocationReported와 같은 규칙).
+        materialGpu_->noiseReported = false;
+    }
+
+    // 텍스처 slot마다 셰이더가 선언한 단계에 묶는다(없음 칸은 흰 텍스처). noise 텍스처는 뒤에
+    // 붙는다.
     const uint32 slotCount = static_cast<uint32>(state->textures.Size());
     auto textures = graph.Arena().TryNewArray<detail::UiMaterialTextureBinding>(
-        static_cast<usize>(slotCount) * detail::UiMaterialStageCount);
+        (static_cast<usize>(slotCount) + detail::UiMaterialNoiseCount) *
+        detail::UiMaterialStageCount);
     if (!textures) {
         return ResultType::Failure(textures.Error());
     }
@@ -342,6 +409,17 @@ UiLaneRenderer::ResolveMaterial(render::RenderGraph& graph, graphics::Device& de
             if (shaderSlot != detail::NoUiMaterialSlot) {
                 textures.Value()[count++] = {detail::UiMaterialStages[stage], shaderSlot, texture,
                                              handle};
+            }
+        }
+    }
+
+    // 내장 팩 텍스처는 그래프 자원이 아니다(읽기 접근 선언 없음 — 빈 handle).
+    for (uint32 noise = 0; pipeline->usesNoise && noise < detail::UiMaterialNoiseCount; ++noise) {
+        for (uint32 stage = 0; stage < detail::UiMaterialStageCount; ++stage) {
+            const uint32 shaderSlot = pipeline->noiseTextureSlots[noise][stage];
+            if (shaderSlot != detail::NoUiMaterialSlot) {
+                textures.Value()[count++] = {detail::UiMaterialStages[stage], shaderSlot,
+                                             noiseTextures[noise], render::RenderHandle{}};
             }
         }
     }
@@ -511,6 +589,14 @@ UiLaneRenderer::PrepareMaterialPipeline(graphics::Device& device, const UiMateri
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedWrapSamplerName));
         entry.clampSlots[stage] =
             SlotOrNone(graphics::FindSamplerSlot(layout, material::SharedClampSamplerName));
+        for (uint32 noise = 0; noise < detail::UiMaterialNoiseCount; ++noise) {
+            entry.noiseTextureSlots[noise][stage] = SlotOrNone(
+                graphics::FindTextureSlot(layout, detail::UiMaterialNoiseTextureNames[noise]));
+            entry.noiseSamplerSlots[noise][stage] = SlotOrNone(
+                graphics::FindSamplerSlot(layout, detail::UiMaterialNoiseSamplerNames[noise]));
+            entry.usesNoise |= entry.noiseTextureSlots[noise][stage] != detail::NoUiMaterialSlot;
+        }
+
         for (usize slot = 0; slot < textureCount; ++slot) {
             char name[material::MaterialTextureNameBytes];
             entry.textureSlots[slot * detail::UiMaterialStageCount + stage] =
@@ -655,6 +741,18 @@ void UiLaneRenderer::ReportUnresolvedTexture(UiMaterialId id, ErrorCode error) n
     }
 
     (void)materialGpu_->reports.TryPushBack({id, false, false, true});
+}
+
+void UiLaneRenderer::ReportNoiseUnavailable(UiMaterialId id, const char* reason) noexcept {
+    if (materialGpu_->noiseReported) {
+        return;
+    }
+
+    materialGpu_->noiseReported = true;
+    Log::Error(LogUiLaneMaterialDraw,
+               "UI material {Index}:{Generation} needs the builtin noise textures and is drawn "
+               "as its tint color: {Reason}",
+               id.index, id.generation, reason);
 }
 
 void UiLaneRenderer::RetireMaterialPipelines(graphics::Device& device) noexcept {

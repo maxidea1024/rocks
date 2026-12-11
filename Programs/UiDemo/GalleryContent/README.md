@@ -10,6 +10,7 @@ UiDemo Effects 탭 "UI Material"·"Asset Brush" 묶음이 쓰는 UI 머티리얼
 | `/Game/Materials/M_UiTimeGradient` | `Sources/Materials/M_UiTimeGradient.rmaterial` | Translucent, 머티리얼 시간으로 흐르는 가로 그라디언트 |
 | `/Game/Materials/M_UiProgress` | `Sources/Materials/M_UiProgress.rmaterial` | Translucent, `Progress`(기본 0.5)까지 `FillColor`로 채운 진행 막대 |
 | `/Game/Materials/M_UiRetainerRipple` | `Sources/Materials/M_UiRetainerRipple.rmaterial` | AlphaComposite, retainer 표면(`Surface`)을 `Strength`(기본 0.02) 사인 물결로 흔든다(Clamp sampler) |
+| `/Game/Materials/M_UiNoise` | `Sources/Materials/M_UiNoise.rmaterial` | Translucent, LUT Noise 둘(Simplex - Texture Based, Fast Gradient - 3D Texture)로 세 색을 섞는다 — 내장 팩 noise 텍스처 공급 확인([UiToolkit 41.17절](../../../Docs/Design/UiToolkit/41-EditorDialogsAndUiMaterial/41.17-NoiseSystemTextures.ko.md)) |
 
 ## 쿠킹
 
@@ -44,6 +45,7 @@ $CMD asset-set /Game/Textures/T_UiGlassDrop distanceField=true distanceFieldSpre
 $CMD asset-import /Game/Materials/M_UiTimeGradient Sources/Materials/M_UiTimeGradient.rmaterial --asset-id=9c303723-b73b-436d-912a-a595d7d1820f
 $CMD asset-import /Game/Materials/M_UiProgress Sources/Materials/M_UiProgress.rmaterial --asset-id=85351bfd-33ca-4311-9dc3-acfb7bf0d8ee
 $CMD asset-import /Game/Materials/M_UiRetainerRipple Sources/Materials/M_UiRetainerRipple.rmaterial --asset-id=5f0f35d9-cb09-43c2-b3fd-c81a0f89f034
+$CMD asset-import /Game/Materials/M_UiNoise Sources/Materials/M_UiNoise.rmaterial --asset-id=c1d7e5a2-4b38-4f6e-9a21-6f3b8d0e4c57
 ```
 
 머티리얼 원본은 텍스트 그래프(`rocks.material-source`, MaterialSystem 4장)다. 노드·핀 이름은 그 장과 같다.

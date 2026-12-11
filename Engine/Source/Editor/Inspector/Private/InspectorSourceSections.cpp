@@ -128,8 +128,10 @@ Result<void> InspectorSource::ResolveSections(const InspectorLayoutBuilder& layo
             }
 
             // 행 이름은 원문이다(행 표시 이름은 아직 글자 — 격자 행 이름 현지화 때 함께 바뀐다).
-            if (auto pushed = rows.TryPushBack(InspectorBuildSectionRow{
-                    .member = static_cast<uint32>(member), .name = row.name.source});
+            if (auto pushed =
+                    rows.TryPushBack(InspectorBuildSectionRow{.member = static_cast<uint32>(member),
+                                                              .name = row.name.source,
+                                                              .keepsRatio = row.keepsRatio});
                 !pushed) {
                 return pushed;
             }

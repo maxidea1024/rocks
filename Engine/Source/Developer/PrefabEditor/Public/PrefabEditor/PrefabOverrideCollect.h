@@ -22,6 +22,18 @@ namespace rocks {
 // PrefabExplicitOverrides.h).
 class PrefabExplicitOverrides;
 
+// 수집이 다음 집합으로 옮길 항목이다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.6절 PF7a1 —
+// spawn이 적용하지 못한 고아·검토 항목). set은 그 인스턴스를 spawn한 집합(추적 항목 overrides)이고
+// entries는 그 집합의 항목 번호다(추적 항목 unapplied — 값·key·추가만). 수집은 평소 결과를 만든 뒤
+// 이 항목과 옮길 추가 노드를 주소로 둔 값·key를 옛 주소째 옮긴다: 지금 원형에 없는 원형 주소는
+// 원형 부분 끝, 옮긴 추가 노드는 추가 부분 끝에 두고 옛 번호 → 새 번호로 주소·부모·payload 참조를
+// 다시 쓴다. 같은 단위(값 (주소, 사슬)·key (주소, 사슬, keyKind, key)·추가 NodeGuid)나 사슬 접두가
+// 겹치는 평소 항목이 있으면 평소가 이긴다.
+struct PrefabCollectCarried {
+    const PrefabOverrideSet* set = nullptr;
+    Span<const PrefabOverrideEntryRef> entries{};
+};
+
 // 수집 입력이다(인스턴스 하나).
 struct PrefabCollectInput {
     // 인스턴스 Guid다(spawn 결과 instanceGuid — 파생 Entity ID를 NodeGuid로 되돌린다).
@@ -56,6 +68,8 @@ struct PrefabCollectInput {
     // 파괴 대기 객체처럼 null과 PrefabReferenceToRemovedNode 진단이다. nodes·added·addedRoots와
     // 겹치지 않아야 한다(호출자 계약 — 겹치면 Error 로그 뒤 InvalidArgument).
     Span<const ObjectHandle> removed{};
+    // 옮길 고아·검토 항목이다(빈 항목이면 옮기지 않는다 — PrefabCollectCarried).
+    PrefabCollectCarried carried{};
 };
 
 // prefabs World에 spawn한 archetype 인스턴스 하나의 override 집합을 out에 만든다(13.7.1절). out은
@@ -92,6 +106,14 @@ struct PrefabCollectInput {
 // 않는다). 최상위 root는 원형 기준(원형 Actor 노드의 원형 rootComponent 중 원형 attachParent가
 // null인 것 — 인스턴스 root가 아니다)이다.
 //
+// 옮기기(input.carried — Docs/Design/Prefab 16.6절·16.15절): 옮긴 항목은 새 진단을 내지 않는다
+// (spawn 때 냈다). 예외: 옮긴 payload 참조가 새 표에 없는 노드를 가리키면 null로 쓰고
+// {PrefabReferenceToRemovedNode, Value|Added, PrefabOverrideBodyEntry|추가 노드 위치, 노드},
+// 번호를 다시 쓸 수 없는 payload(옛 스키마 멤버·버전이 다른 자리의 참조)와 같은 타입을 다른
+// 버전으로 쓰는 평소 항목이 있는 옮긴 항목은 Error 로그 뒤 버리고 {PrefabOverrideNeedsReview,
+// Value|Key|Added, PrefabOverrideBodyEntry, 노드}다. 사용자가 지운 노드(부모가 사라진 옮긴 추가
+// 노드·대상이 없는 옮긴 값·key)의 항목은 Warning 로그 뒤 버린다.
+//
 // 사용 예(편집기 — spawn한 인스턴스를 고친 뒤):
 //   PrefabCollectInput input;
 //   input.instanceGuid = spawned.instanceGuid;
@@ -106,16 +128,17 @@ struct PrefabCollectInput {
 //
 // 오류(failure 진단): 원형이 Editor 구성이 아니거나 nodes 길이가 원형 노드 수와 다름
 // InvalidArgument, 층 원형에 spawned 없음·spawned NestedInstance 목록이 층 표와 다름·평범한 원형에
-// NestedInstance 있는 spawned InvalidArgument(Error 로그), 같은 handle이 두 노드 자리에 옴·원형
-// Outer 아래에 있지 않은 노드(옮긴 노드 — PF5) InvalidArgument, 추가 노드 모양 위반(Outer가 표 밖인
-// Actor 아닌 객체·노드 아래 Actor — 옮긴 노드, 부모 있는 노드의 빈 이름, 소유 타입 표에 없는 선언
-// subobject, 추가 선언 subobject 아래 선언 subobject)·added의 handle 중복·addedRoots의 null·원형
-// 노드(지운 것 포함)·Actor 아닌 객체·NodeGuid 0 InvalidArgument, 이 인스턴스 표에 없는 PrefabNode
-// 출처 객체(다른 인스턴스의 노드)가 대응 항목·추가 루트이거나 노드 아래에 있음
-// InvalidArgument(Docs/Design/Prefab 14.4절 — Runtime 출처 객체는 저장 불가 클래스처럼 부분 트리째
-// 모으지 않는다), NodeGuid 겹침 InvalidArgument·PrefabDuplicateNodeGuid, 다른 Registry의
-// added·addedRoots WrongContext, 살아 있는 노드가 다른 Registry의 handle WrongContext, 노드 타입이
-// 원형 노드 타입과 다름 InvalidArgument, 선언 subobject 노드 삭제·실효 루트 0개
+// NestedInstance 있는 spawned InvalidArgument(Error 로그), carried 항목이 값·key·추가가 아니거나
+// 그 목록 범위 밖이거나 set 없이 항목이 있음 InvalidArgument(Error 로그), 같은 handle이 두 노드
+// 자리에 옴·원형 Outer 아래에 있지 않은 노드(옮긴 노드 — PF5) InvalidArgument, 추가 노드 모양
+// 위반(Outer가 표 밖인 Actor 아닌 객체·노드 아래 Actor — 옮긴 노드, 부모 있는 노드의 빈 이름, 소유
+// 타입 표에 없는 선언 subobject, 추가 선언 subobject 아래 선언 subobject)·added의 handle
+// 중복·addedRoots의 null·원형 노드(지운 것 포함)·Actor 아닌 객체·NodeGuid 0 InvalidArgument, 이
+// 인스턴스 표에 없는 PrefabNode 출처 객체(다른 인스턴스의 노드)가 대응 항목·추가 루트이거나 노드
+// 아래에 있음 InvalidArgument(Docs/Design/Prefab 14.4절 — Runtime 출처 객체는 저장 불가 클래스처럼
+// 부분 트리째 모으지 않는다), NodeGuid 겹침 InvalidArgument·PrefabDuplicateNodeGuid, 다른
+// Registry의 added·addedRoots WrongContext, 살아 있는 노드가 다른 Registry의 handle WrongContext,
+// 노드 타입이 원형 노드 타입과 다름 InvalidArgument, 선언 subobject 노드 삭제·실효 루트 0개
 // InvalidArgument·PrefabRemoveNotAllowed, 주소 표 밖의 살아 있는 대상을 가리키는 참조
 // InvalidArgument·PrefabExternalReference, 원형 rootComponent 번호 범위 밖 CorruptData, 원형 본문
 // 읽기·기준 Record·인코딩 오류(그대로), 집합 검증 실패 (ValidatePrefabOverrideSet — 한도
