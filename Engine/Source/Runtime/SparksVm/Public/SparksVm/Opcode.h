@@ -19,7 +19,7 @@ namespace rocks::sparks {
 // 2: TYPE 구역(LC5b3), 3: CLASS 구역(LC6a), 4: 함수 held 구간·CLASS 필드 표지(LC6d1), 14: hook
 // 항목의 `@tick` 표지·값(EI3b1d), 15: CLASS 이벤트의 FieldId(EI3d2), 16: CLASS 이벤트의 매개변수
 // 이름(EI3d2c1), 17: CLASS 클래스 표지(service — EI3f2a), 18: 물리 hook의 재진입 정책(EI3f3b).
-inline constexpr uint32 BytecodeFormatVersion = 18;
+inline constexpr uint32 BytecodeFormatVersion = 19;
 
 // bank 하나의 레지스터 수 상한이다(8비트 피연산자 — D3).
 inline constexpr uint32 MaxBankRegisters = 256;

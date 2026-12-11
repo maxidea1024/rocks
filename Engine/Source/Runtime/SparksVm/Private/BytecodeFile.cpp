@@ -3,6 +3,7 @@
 #include <Core/Encoding/ByteReader.h>
 #include <Core/Encoding/ByteWriter.h>
 #include <Core/Math/MathUtility.h>
+#include <Platform/Memory.h>
 
 // `.sparkc` 쓰기·읽기와 verifier다(Docs/Design/SparksBytecode.ko.md 5절, LC4c).
 
@@ -34,6 +35,8 @@ constexpr usize HandlerBytes = 4 + 4 + 4 + 1 + 1 + 4 + 4 + 4;
 constexpr usize HandlerPathBytes = 4;
 // 형식 15: FieldId, 16: 매개변수 이름.
 constexpr usize EventBytes = 4 + 4 + 16 + 4;
+// 형식 19: 클래스·필드·이름·도움말, 종류·범위 표지, Min·Max, 기본값.
+constexpr usize CVarBytes = 4 * 4 + 1 + 1 + 8 + 8 + 8;
 constexpr usize FunctionBytes =
     4 * 3 + 2 * 3 * BytecodeBankCount + 2 + BytecodeHashBytes + 4 * 4 + 2 * 2;
 constexpr usize WordBytes = 4;
@@ -289,6 +292,19 @@ Result<void> WriteBytecodeFile(const BytecodeModule& module, Array<uint8>& out) 
             writer.WriteU64LE(event.id.high);
             writer.WriteU64LE(event.id.low);
             writer.WriteU32LE(event.parameters);
+        }
+
+        writer.WriteU32LE(static_cast<uint32>(module.cvars.Size()));
+        for (const BytecodeCVar& cvar : module.cvars) {
+            writer.WriteU32LE(cvar.classIndex);
+            writer.WriteU32LE(cvar.field);
+            writer.WriteU32LE(cvar.name);
+            writer.WriteU32LE(cvar.help);
+            writer.WriteU8(static_cast<uint8>(cvar.kind));
+            writer.WriteU8(cvar.rangeFlags);
+            writer.WriteF64LE(cvar.min);
+            writer.WriteF64LE(cvar.max);
+            writer.WriteU64LE(cvar.defaultValue);
         }
     });
     WriteSection(writer, FunctionsTag, [&]() noexcept {
@@ -721,6 +737,27 @@ private:
             event.id.high = reader.ReadU64LE();
             event.id.low = reader.ReadU64LE();
             event.parameters = reader.ReadU32LE();
+        }
+
+        if (!Count(reader, CVarBytes, count) || !Resize(out_.cvars, count)) {
+            return Failure();
+        }
+
+        for (BytecodeCVar& cvar : out_.cvars) {
+            cvar.classIndex = reader.ReadU32LE();
+            cvar.field = reader.ReadU32LE();
+            cvar.name = reader.ReadU32LE();
+            cvar.help = reader.ReadU32LE();
+            const uint8 kind = reader.ReadU8();
+            if (kind >= static_cast<uint8>(BytecodeCVarKind::Count)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            cvar.kind = static_cast<BytecodeCVarKind>(kind);
+            cvar.rangeFlags = reader.ReadU8();
+            cvar.min = reader.ReadF64LE();
+            cvar.max = reader.ReadF64LE();
+            cvar.defaultValue = reader.ReadU64LE();
         }
 
         return Result<void>::Success();
@@ -1231,10 +1268,72 @@ public:
             }
         }
 
+        // `@cvar` 표(형식 19 — ScriptRuntime 21장 25.9절 d4-D2): 필드는 그 클래스 범위 안의
+        // BytecodeFieldCVar 필드이고 그런 필드마다 항목이 하나(필드 순)다. 이름·도움말은 비지 않은
+        // 문자열, 범위는 숫자 종류만(유한, Min ≤ Max), 표지 없는 칸은 0, 기본값은 종류에 맞는다.
+        uint32 nextCVar = 0;
+        for (uint32 at = 0; at < module_.classFields.Size(); ++at) {
+            if ((module_.classFields[at].attributes & BytecodeFieldCVar) == 0) {
+                continue;
+            }
+
+            if (nextCVar >= module_.cvars.Size() || module_.cvars[nextCVar].field != at) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+
+            ++nextCVar;
+        }
+
+        if (nextCVar != module_.cvars.Size()) {
+            return Reject(BytecodeLoadError::BadTable);
+        }
+
+        for (const BytecodeCVar& cvar : module_.cvars) {
+            if (!ValidCVar(cvar, strings)) {
+                return Reject(BytecodeLoadError::BadTable);
+            }
+        }
+
         return BytecodeRejection{};
     }
 
 private:
+    // `@cvar` 항목 하나의 규칙이다(필드 대응은 부르는 쪽이 본다).
+    bool ValidCVar(const BytecodeCVar& cvar, usize strings) const noexcept {
+        if (cvar.classIndex >= module_.classes.Size() || cvar.name >= strings ||
+            cvar.help >= strings || module_.String(cvar.name).IsEmpty() ||
+            module_.String(cvar.help).IsEmpty() ||
+            (cvar.rangeFlags & ~BytecodeCVarRangeMask) != 0) {
+            return false;
+        }
+
+        const BytecodeClass& owner = module_.classes[cvar.classIndex];
+        if (cvar.field < owner.firstField || cvar.field >= owner.firstField + owner.fieldCount) {
+            return false;
+        }
+
+        const bool numeric =
+            cvar.kind == BytecodeCVarKind::Int || cvar.kind == BytecodeCVarKind::Float;
+        const bool minSet = (cvar.rangeFlags & BytecodeCVarMinSet) != 0;
+        const bool maxSet = (cvar.rangeFlags & BytecodeCVarMaxSet) != 0;
+        if ((cvar.rangeFlags != 0 && !numeric) || (!minSet && cvar.min != 0.0) ||
+            (!maxSet && cvar.max != 0.0) || (minSet && !math::IsFinite(cvar.min)) ||
+            (maxSet && !math::IsFinite(cvar.max)) || (minSet && maxSet && cvar.min > cvar.max)) {
+            return false;
+        }
+
+        switch (cvar.kind) {
+        case BytecodeCVarKind::Bool:
+            return cvar.defaultValue <= 1;
+        case BytecodeCVarKind::Float:
+            return math::IsFinite(platform::BitCast<double>(cvar.defaultValue));
+        case BytecodeCVarKind::String:
+            return cvar.defaultValue < strings;
+        default:
+            return true;
+        }
+    }
+
     static bool SameId(const BytecodeStableId& left, const BytecodeStableId& right) noexcept {
         return !left.IsZero() && left.high == right.high && left.low == right.low;
     }

@@ -1,5 +1,7 @@
 #include <SparksVm/Bytecode.h>
 
+#include <Platform/Memory.h>
+
 // bytecode 덤프(`.bc`, Docs/Design/SparksBytecode.ko.md 4.6절)다. 모듈 표만 읽으므로 컴파일 직후의
 // 모듈과 `.sparkc`에서 읽은 모듈(LC4c)이 같은 글자를 낸다.
 
@@ -167,6 +169,7 @@ public:
                 out_.Append((field.attributes & BytecodeFieldNet) != 0 ? " net" : "");
                 out_.Append((field.attributes & BytecodeFieldLet) != 0 ? " let" : "");
                 out_.Append((field.attributes & BytecodeFieldSubobject) != 0 ? " subobject" : "");
+                out_.Append((field.attributes & BytecodeFieldCVar) != 0 ? " cvar" : ""); // 형식 19
                 AppendStableId(field.id);
                 AppendStableId(field.targetId, " target ");
                 AppendStableId(field.valueTargetId, " value-target ");
@@ -240,6 +243,42 @@ public:
 
                 out_.Append("\n");
             }
+        }
+
+        // `@cvar` 표(형식 19): 클래스.필드, 이름, 종류, 기본값, 쓴 범위, 도움말.
+        for (usize index = 0; index < module_.cvars.Size(); ++index) {
+            const BytecodeCVar& cvar = module_.cvars[index];
+            out_.AppendFormat("cvar{} = {}.{} ", index,
+                              module_.String(module_.classes[cvar.classIndex].name),
+                              module_.String(module_.classFields[cvar.field].name));
+            Quoted(module_.String(cvar.name));
+            out_.AppendFormat(" {} default ", BytecodeCVarKindName(cvar.kind));
+            switch (cvar.kind) {
+            case BytecodeCVarKind::Bool:
+                out_.Append(cvar.defaultValue != 0 ? "true" : "false");
+                break;
+            case BytecodeCVarKind::Int:
+                out_.AppendFormat("{}", static_cast<int64>(cvar.defaultValue));
+                break;
+            case BytecodeCVarKind::Float:
+                out_.AppendFormat("{}", platform::BitCast<double>(cvar.defaultValue));
+                break;
+            default:
+                Quoted(module_.String(static_cast<uint32>(cvar.defaultValue)));
+                break;
+            }
+
+            if ((cvar.rangeFlags & BytecodeCVarMinSet) != 0) {
+                out_.AppendFormat(" min={}", cvar.min);
+            }
+
+            if ((cvar.rangeFlags & BytecodeCVarMaxSet) != 0) {
+                out_.AppendFormat(" max={}", cvar.max);
+            }
+
+            out_.Append(" help ");
+            Quoted(module_.String(cvar.help));
+            out_.Append("\n");
         }
 
         for (const BytecodeFunction& function : module_.functions) {
