@@ -233,13 +233,13 @@ TEST(UiFramework_GlassTextureShapeRecordsField) {
     CHECK(field.resource == texture);
     CHECK(field.uv ==
           Box2<float>({10.0f / 120.0f, 10.0f / 70.0f}, {110.0f / 120.0f, 60.0f / 70.0f}));
-    CHECK(field.distanceScale == 2.0f);
+    CHECK(field.distanceScale == Vec2(2.0f, 2.0f));
     CHECK(field.spreadPixels == 10.0f);
 
-    // 축마다 배율이 다르면 평균이다(가로 1, 세로 3).
+    // 축마다 배율이 다르면 따로 싣는다(가로 1, 세로 3 — 43.10절 7).
     REQUIRE(
         list.TryAddGlass(Geometry::Root({100, 150}, {}), TextureGlass(texture, {100, 50}, 10), 0));
-    CHECK(list.Glass()[1].shape.field.distanceScale == 2.0f);
+    CHECK(list.Glass()[1].shape.field.distanceScale == Vec2(1.0f, 3.0f));
 }
 
 // 출처 둘·반경·그림 크기·spread가 잘못되면 InvalidArgument이고 목록은 그대로다.
@@ -339,6 +339,7 @@ TEST(UiFramework_GlassSurfaceShapeAssetDraws) {
 }
 
 // 해석기 없는 호스트는 Warning 한 번이고 그리지 않는다. 해석기를 늦게 달면 다음 측정에서 얻는다.
+// 그 뒤 거리장이 아닌 텍스처는 원인이 달라 다시 Warning 한 번이다(43.10절 10).
 TEST(UiFramework_GlassSurfaceShapeAssetLateResolver) {
     GlassShapeWarnings warnings;
     REQUIRE(warnings.started);
@@ -366,6 +367,41 @@ TEST(UiFramework_GlassSurfaceShapeAssetLateResolver) {
     REQUIRE(list->Glass().Size() == 1);
     CHECK(list->Glass()[0].shape.field.resource == bench.texture);
     CHECK(warnings.Count() == 1);
+
+    bench.resolver.Set(DropKey, bench.ReadyTexture(0));
+    list = bench.Paint();
+    REQUIRE(list != nullptr);
+    CHECK(list->Glass().IsEmpty());
+    bench.resolver.Set(DropKey, bench.ReadyTexture(0));
+    list = bench.Paint();
+    REQUIRE(list != nullptr);
+    CHECK(warnings.Count() == 2);
     REQUIRE(bench.app.SetAssetResolver(nullptr));
+    bench.app.SetRoot({});
+}
+
+// 벡터 resolver가 없는 Application에서 모양 이미지 유리는 Warning 한 번 뒤 자기만 그리지 않고
+// 그리기는 성공한다. 키가 바뀌면 다시 한 번 알린다(43.10절 11).
+TEST(UiFramework_GlassSurfaceShapeImageFailureWarnsOnce) {
+    GlassShapeWarnings warnings;
+    REQUIRE(warnings.started);
+    GlassShapeBench bench;
+    auto glass = SharedPtr<GlassSurface>::TryMake(bench.allocator, bench.allocator);
+    REQUIRE(glass);
+    REQUIRE(glass.Value()->SetShapeImage(VectorImageKey::FromPath("Test/Star")));
+    bench.app.SetRoot(glass.Value());
+    const PaintList* list = bench.Paint();
+    REQUIRE(list != nullptr);
+    CHECK(list->Glass().IsEmpty());
+    glass.Value()->InvalidatePaint();
+    list = bench.Paint();
+    REQUIRE(list != nullptr);
+    CHECK(warnings.Count() == 1);
+
+    REQUIRE(glass.Value()->SetShapeImage(VectorImageKey::FromPath("Test/Drop")));
+    list = bench.Paint();
+    REQUIRE(list != nullptr);
+    CHECK(list->Glass().IsEmpty());
+    CHECK(warnings.Count() == 2);
     bench.app.SetRoot({});
 }

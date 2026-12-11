@@ -4,6 +4,7 @@
 #include <Object/SoftObjectRef.h>
 #include <UiWidget/Core/Widget.h>
 #include <UiCore/Brush.h>
+#include <UiFramework/Assets/UiAssetResolver.h>
 #include <UiFramework/Materials/MaterialBrush.h>
 
 namespace rocks::ui {
@@ -78,6 +79,9 @@ private:
     ROCKS_PROPERTY(Name = "tint") LinearColor tint_ { 1, 1, 1, 1 };
     ROCKS_PROPERTY(Name = "resource") SoftObjectRef<Object> resource_;
     ROCKS_NATIVE() Brush brush_ {.mode = BrushMode::None };
+    // dynamicAsset_ 키의 lease다(인스턴스가 칸 텍스처를 쓰는 동안 쥔다). materialBrush_ 앞에 둔다 —
+    // 소멸 때 인스턴스가 lease보다 먼저 놓인다.
+    ROCKS_NATIVE() UiAssetLease dynamicLease_;
     ROCKS_NATIVE() SharedPtr<MaterialBrush> materialBrush_;
     // materialBrush_를 GetDynamicMaterial이 이 에셋에서 만들었다(null이면 사용자가 넣은 것).
     ROCKS_NATIVE() AssetId dynamicAsset_ {};

@@ -134,7 +134,7 @@ TEST(UiRender_GlassShaderConstantsPackStyle) {
 
 // 두 20 x 20 상자((0, 0)과 (30, 0), 반경 0) 사이 틈 10의 가운데 (25, 10)은 두 거리 5가 같아
 // h = 0.5다: k = 16이면 5 - 16 / 4 = 1(아직 밖), k = 24면 -1(이어짐), k = 0이면 5다. 법선은 반대라
-// 섞으면 0이 되어 앞 모양 법선을 쓰고, 불투명도는 반씩 섞는다.
+// 섞으면 0이 되어 앞 모양 법선을 쓴다. 불투명도는 소속도 최댓값이라(43.10절 2) 목은 큰 α 1이다.
 TEST(UiRender_GlassGroupSmoothMinMatchesHandValues) {
     GlassShape shapes[2];
     shapes[0].rect = {{0, 0}, {20, 20}};
@@ -143,7 +143,7 @@ TEST(UiRender_GlassGroupSmoothMinMatchesHandValues) {
     GlassGroupSample sample = SampleGlassGroup({25, 10}, shapes, 0, 16);
     CHECK(GlassNear(sample.distance, 1));
     CHECK(GlassNear(sample.normal, {1, 0}));
-    CHECK(GlassNear(sample.opacity, 0.75f));
+    CHECK(GlassNear(sample.opacity, 1));
     CHECK(GlassNear(SampleGlassGroup({25, 10}, shapes, 0, 24).distance, -1));
     CHECK(GlassNear(SampleGlassGroup({25, 10}, shapes, 0, 0).distance, 5));
 
@@ -200,10 +200,13 @@ GlassShape FieldTestShape() noexcept {
     shape.field.resource = SlotHandle(0, 1);
     shape.field.uv = {{2.0f / FieldPageWidth, 2.0f / FieldPageHeight},
                       {14.0f / FieldPageWidth, 30.0f / FieldPageHeight}};
-    shape.field.distanceScale = 2;
+    shape.field.distanceScale = {2, 2};
     shape.field.spreadPixels = FieldPageSpread;
     return shape;
 }
+
+// 대각 경계 거리장의 경계(텍셀 좌표 u + v = 24)다.
+constexpr float FieldDiagonalSum = 24;
 
 } // namespace
 
@@ -250,7 +253,8 @@ TEST(UiRender_GlassFieldShapeMatchesHandValues) {
     CHECK(GlassNear(merged.distance, -4) && GlassNear(merged.normal, {1, 0}));
 }
 
-// 거리장 모양은 opacity yzw에 (1, 배율, spread), fields에 uv를 싣는다. 해석 모양은 0이다.
+// 거리장 모양은 opacity yz에 (1, spread), 반경 칸 xy에 축별 배율, fields에 uv를 싣는다(43.10절 7).
+// 해석 모양은 0이다.
 TEST(UiRender_GlassShapeConstantsPackFields) {
     GlassDraw draw;
     draw.shapeCount = 2;
@@ -258,7 +262,8 @@ TEST(UiRender_GlassShapeConstantsPackFields) {
     draw.shapes[0].opacity = 0.5f;
     draw.shapes[1].rect = {{50, 2}, {90, 40}};
     const GlassShapeConstants shapes = MakeGlassShapeConstants(draw);
-    CHECK(shapes.opacity[0] == Vec4(0.5f, 1, 2, FieldPageSpread));
+    CHECK(shapes.opacity[0] == Vec4(0.5f, 1, FieldPageSpread, 0));
+    CHECK(shapes.radii[0] == Vec4(2, 2, 0, 0));
     CHECK(shapes.fields[0] == Vec4(2.0f / FieldPageWidth, 2.0f / FieldPageHeight,
                                    14.0f / FieldPageWidth, 30.0f / FieldPageHeight));
     CHECK(shapes.opacity[1] == Vec4(1, 0, 0, 0) && shapes.fields[1] == Vec4{});
@@ -271,8 +276,71 @@ TEST(UiRender_GlassShapeConstantsPackFields) {
     draw.shapes[3].rect = {{0, 0}, {8, 8}};
     draw.shapes[3].fieldImage = VectorImageKey::FromPath("Test/Edge");
     const GlassShapeConstants mixed = MakeGlassShapeConstants(draw);
-    CHECK(mixed.opacity[2] == Vec4(1, 1, 2, FieldPageSpread));
+    CHECK(mixed.opacity[2] == Vec4(1, 1, FieldPageSpread, 0));
     CHECK(mixed.opacity[3] == Vec4(1, 0, 0, 0));
+}
+
+// 겹친 멤버의 불투명도는 소속도 최댓값이다(43.10절 2). A (0, 0)-(40, 40) α 1과 B (20, 0)-(60, 40)
+// α 0이 겹친다(k 16).
+TEST(UiRender_GlassGroupOpacityUsesMembership) {
+    GlassShape shapes[2];
+    shapes[0].rect = {{0, 0}, {40, 40}};
+    shapes[1].rect = {{20, 0}, {60, 40}};
+    shapes[1].opacity = 0;
+    // 둘 다 안이고 B가 더 깊다(a = -5, b = -15): 깊이로 섞으면 0.1875라 A에 구멍이 났다.
+    CHECK(GlassNear(SampleGlassGroup({35, 20}, shapes, 0, 16).opacity, 1));
+    // B만 안, A 바깥 15: m_A = 1 - 15 / 16이라 A의 꼬리만 남는다.
+    CHECK(GlassNear(SampleGlassGroup({55, 20}, shapes, 0, 16).opacity, 1.0f / 16.0f));
+    // A 바깥 19(k 넘음): α 0인 B 자리는 원본 그대로다.
+    CHECK(GlassNear(SampleGlassGroup({59, 20}, shapes, 0, 16).opacity, 0));
+    // α는 B의 α에 연속이다.
+    shapes[1].opacity = 0.001f;
+    CHECK(GlassNear(SampleGlassGroup({59, 20}, shapes, 0, 16).opacity, 0.001f));
+    CHECK(GlassNear(SampleGlassGroup({35, 20}, shapes, 0, 16).opacity, 1));
+    shapes[1].opacity = 0;
+
+    // k = 0이면 안쪽 모양 중 큰 α, 모두 밖이면 가장 가까운 모양의 α다.
+    CHECK(GlassNear(SampleGlassGroup({35, 20}, shapes, 0, 0).opacity, 1));
+    CHECK(GlassNear(SampleGlassGroup({70, 20}, shapes, 0, 0).opacity, 0));
+    CHECK(GlassNear(SampleGlassGroup({-10, 20}, shapes, 0, 0).opacity, 1));
+
+    // 소속도 함수 손 계산이다.
+    CHECK(GlassNear(GlassMembership(-3, 16), 1));
+    CHECK(GlassNear(GlassMembership(4, 16), 0.75f));
+    CHECK(GlassNear(GlassMembership(20, 16), 0));
+    CHECK(GlassMembership(0, 0) == 1 && GlassMembership(0.01f, 0) == 0);
+}
+
+// 늘린 거리장(축 배율 2·4)의 대각 경계: 필드 f = (u + v - 24) / √2(텍셀 좌표), 명령 공간 경계
+// 법선은 (1/2, 1/4) 방향 = (2, 1) / √5, 거리 = f / |((1, 1) / √2) / (2, 4)| = f · 2.529822(43.10절
+// 7).
+TEST(UiRender_GlassFieldShapeUsesAxisScales) {
+    float diagonal[FieldPageWidth * FieldPageHeight];
+    for (uint32 y = 0; y < FieldPageHeight; ++y) {
+        for (uint32 x = 0; x < FieldPageWidth; ++x) {
+            diagonal[y * FieldPageWidth + x] =
+                (static_cast<float>(x) + static_cast<float>(y) + 1.0f - FieldDiagonalSum) *
+                GlassDiagonal;
+        }
+    }
+
+    const GlassFieldPage page{Span<const float>(diagonal, FieldPageWidth * FieldPageHeight),
+                              FieldPageWidth, FieldPageHeight};
+    // 그림 영역 12 x 28 텍셀을 24 x 112에 잇는다(sx 2, sy 4).
+    GlassShape shape = FieldTestShape();
+    shape.rect = {{10, 20}, {34, 132}};
+    shape.field.distanceScale = {2, 4};
+    // (18, 68)은 텍셀 (6, 14): f = -4 / √2.
+    const GlassShapeSample sample = SampleGlassFieldShape({18, 68}, shape, page);
+    CHECK(GlassNear(sample.distance, -4.0f * GlassDiagonal * 2.529822f));
+    CHECK(GlassNear(sample.normal, {0.894427f, 0.447214f}));
+
+    // 같은 배율이면 f · s다(늘리지 않은 경우와 같다). (18, 48)은 텍셀 (6, 16): f = -2 / √2.
+    shape.rect = {{10, 20}, {34, 76}};
+    shape.field.distanceScale = {2, 2};
+    const GlassShapeSample uniform = SampleGlassFieldShape({18, 48}, shape, page);
+    CHECK(GlassNear(uniform.distance, -2.0f * GlassDiagonal * 2.0f));
+    CHECK(GlassNear(uniform.normal, {GlassDiagonal, GlassDiagonal}));
 }
 
 } // namespace rocks::ui

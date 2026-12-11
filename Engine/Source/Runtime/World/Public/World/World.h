@@ -17,6 +17,7 @@
 #include <World/Component.h>
 #include <World/EntityRef.h>
 #include <World/Level.h>
+#include <World/Physics/ExternalPhysicsNotice.h>
 #include <World/Subsystem.h>
 
 namespace rocks::config {
@@ -945,6 +946,24 @@ public:
 
     // 엔진 단계 자리를 비운다(비어 있어도 성공).
     void ClearEngineStage(EngineStage stage) noexcept;
+
+    // 외부 물리 관찰자를 둔다(ScriptRuntime 15장 19.9절 f3-D4 — 하나, null이면 끈다). World는
+    // 스크립트를 모른다: 컴포넌트 overlap 시작·끝과 hit 이벤트를 발행한 바로 뒤, 그 이벤트와 같은
+    // 조건으로 쌍의 양쪽마다 ExternalPhysicsNotice를 넘긴다. 관찰자는 값을 복사만 한다(그 자리에서
+    // 스크립트를 부르지 않는다).
+    //   world.SetExternalPhysicsObserver(&OnPhysicsNotice, this);   // Initialize
+    //   world.SetExternalPhysicsObserver(nullptr, nullptr);         // Deinitialize
+    void SetExternalPhysicsObserver(ExternalPhysicsObserver observer, void* context) noexcept {
+        physicsObserver_ = observer;
+        physicsObserverContext_ = context;
+    }
+
+    // 관찰자가 있으면 notice를 넘긴다(물리 이벤트 발행 자리 — PrimitiveComponent).
+    void NotifyExternalPhysics(const ExternalPhysicsNotice& notice) noexcept {
+        if (physicsObserver_ != nullptr) {
+            physicsObserver_(physicsObserverContext_, notice);
+        }
+    }
 
     // --- 진단(Docs/Design/EngineRuntime 22.1절) ---
 
@@ -2305,6 +2324,9 @@ private:
     Array<TickPoint> tickDeclarationStack_{allocator_};
     EngineStageSlot engineStages_[EngineStageCount];
     uint32 engineStageFailures_ = 0;
+    // 외부 물리 관찰자와 그 context다(SetExternalPhysicsObserver).
+    ExternalPhysicsObserver physicsObserver_ = nullptr;
+    void* physicsObserverContext_ = nullptr;
     // 시스템 상태를 다시 만들 Component다(MarkSystemStateDirty — 23.2절).
     Array<ObjectHandle> systemStateUpdates_{allocator_};
     // 기본이 아닌 물리 볼륨이다(AddPhysicsVolume — 35.14절).

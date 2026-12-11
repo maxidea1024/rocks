@@ -327,9 +327,9 @@ public:
     // host 물리 통로(TriggerEnter·TriggerExit·CollisionEnter·CollisionExit — ScriptRuntime 15장
     // 19.9절 f3-D3)의 RunHook이다. publisher는 상대 객체 handle(재진입 판정 key — 0이면 상대가
     // 없다)이고, refs·buffers는 this 뒤 인자다(Trigger: other·trigger, Collision: other와 Buf
-    // hit). 사슬의 hook 함수마다 재진입 정책(형식 18)을 본다: 같은 (instance, 함수, publisher)의
-    // 정지 실행이 있으면 `@skipWhileBusy`는 그 함수를 건너뛰고(SkippedWhileBusy에 센다)
-    // `@restart`는 그 실행을 취소한 뒤 새로 돈다.
+    // hit — hook 함수마다 선언한 수만큼만 앞에서 넘긴다). 사슬의 hook 함수마다 재진입 정책(형식
+    // 18)을 본다: 같은 (instance, 함수, publisher)의 정지 실행이 있으면 `@skipWhileBusy`는 그
+    // 함수를 건너뛰고(SkippedWhileBusy에 센다) `@restart`는 그 실행을 취소한 뒤 새로 돈다.
     // 사용 예:
     //   const uint64 refs[] = {otherHandle, triggerHandle};
     //   auto entered = session.RunPhysicsHook(instance, BytecodeHookKind::TriggerEnter,

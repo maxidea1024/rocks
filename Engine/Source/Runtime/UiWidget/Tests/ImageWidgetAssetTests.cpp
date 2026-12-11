@@ -316,6 +316,8 @@ TEST(UiWidget_ImageWidgetDynamicMaterial) {
     REQUIRE(dynamic);
     MaterialBrush* made = dynamic.Value().Get();
     dynamic.Value().Reset();
+    // 위젯이 인스턴스와 같은 키 lease를 함께 쥔다(요소 + 위젯).
+    CHECK(bench.resolver.Uses(materialKey) == 2);
     CHECK(bench.picture->GetMaterialBrush().Get() == made);
     REQUIRE(bench.Native() != nullptr);
     CHECK(bench.Native()->GetMaterialBrush().Get() == made);
@@ -351,7 +353,8 @@ TEST(UiWidget_ImageWidgetDynamicMaterial) {
     list = bench.Paint();
     REQUIRE(list != nullptr);
     CHECK(!bench.Native()->GetMaterialBrush());
-    CHECK(bench.resolver.Uses(materialKey) == 0);
+    // 요소는 lease를 놓았고 위젯이 보관한 인스턴스의 lease만 남는다.
+    CHECK(bench.resolver.Uses(materialKey) == 1);
     REQUIRE(list->Boxes().Size() == 1);
     CHECK(list->Boxes()[0].resource == bench.texture);
     CHECK(list->Boxes()[0].material == NoUiMaterial);
@@ -361,6 +364,7 @@ TEST(UiWidget_ImageWidgetDynamicMaterial) {
     REQUIRE(bench.picture->SetTint({1, 1, 1, 1}));
     CHECK(!bench.picture->GetMaterialBrush());
     CHECK(!bench.Native()->GetMaterialBrush());
+    CHECK(bench.resolver.Uses(materialKey) == 0);
     list = bench.Paint();
     REQUIRE(list != nullptr);
     REQUIRE(list->Boxes().Size() == 1);
@@ -368,6 +372,52 @@ TEST(UiWidget_ImageWidgetDynamicMaterial) {
     auto texturePicture = bench.picture->GetDynamicMaterial();
     REQUIRE(!texturePicture);
     CHECK(texturePicture.Error() == ErrorCode::InvalidArgument);
+}
+
+// 앞 에셋으로 되돌아옴(리뷰 반영 — 41.16절 9항): 요소가 키를 옮겨 인스턴스를 놓은 뒤 위젯이
+// 적용하기 전에 resource를 앞 에셋으로 되돌리면 보관한 인스턴스를 다시 넣는다. 위젯이 같은 키
+// lease를 쥐고 있어 그 사이 에셋이 풀리지 않는다. 사용자 brush를 넣으면 위젯 lease도 놓는다.
+TEST(UiWidget_ImageWidgetDynamicMaterialReturnsToAsset) {
+    Bench bench;
+    REQUIRE(bench.Build());
+    const auto access = bench.objects->OwnerAccess();
+    ObjectAccessScope scope(access);
+    REQUIRE(bench.picture->SetResource(AssetId{MaterialAsset}));
+    REQUIRE(bench.Show());
+    REQUIRE(bench.Paint() != nullptr);
+    const UiAssetKey materialKey{MaterialAsset};
+    const UiAssetKey textureKey{TextureAsset};
+    bench.resolver.Set(materialKey, bench.ReadyMaterial());
+    REQUIRE(bench.Paint() != nullptr);
+    auto dynamic = bench.picture->GetDynamicMaterial();
+    REQUIRE(dynamic);
+    MaterialBrush* made = dynamic.Value().Get();
+    dynamic.Value().Reset();
+
+    // 텍스처로 옮겨 요소가 인스턴스와 lease를 놓는다(위젯은 아직 적용 전).
+    REQUIRE(bench.picture->SetResource(AssetId{TextureAsset}));
+    REQUIRE(bench.Paint() != nullptr);
+    bench.resolver.Set(textureKey, bench.ReadyTexture());
+    REQUIRE(bench.Paint() != nullptr);
+    CHECK(!bench.Native()->GetMaterialBrush());
+    CHECK(bench.resolver.Uses(materialKey) == 1);
+    CHECK(bench.resolver.Find(materialKey).status == UiAssetStatus::Ready);
+
+    // 앞 에셋으로 되돌리면 보관한 인스턴스가 다시 그려진다(에셋은 내내 살아 있었다).
+    REQUIRE(bench.picture->SetResource(AssetId{MaterialAsset}));
+    CHECK(bench.Native()->GetMaterialBrush().Get() == made);
+    const PaintList* list = bench.Paint();
+    REQUIRE(list != nullptr);
+    REQUIRE(list->Boxes().Size() == 1);
+    CHECK(list->Boxes()[0].material == made->Id());
+    CHECK(bench.resolver.Uses(materialKey) == 2);
+    CHECK(bench.Native()->HoldsAssetMaterial());
+
+    // 사용자 brush로 바꾸면 위젯·요소 모두 인스턴스를 놓고 위젯 lease도 놓는다.
+    bench.picture->SetMaterialBrush({});
+    CHECK(!bench.picture->GetMaterialBrush());
+    CHECK(!bench.Native()->GetMaterialBrush());
+    CHECK(bench.resolver.Uses(materialKey) == 1);
 }
 
 } // namespace image_widget_asset_tests_file

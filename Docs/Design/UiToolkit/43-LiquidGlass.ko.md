@@ -1,6 +1,6 @@
 ## 43. Liquid glass(LQ)
 
-- 상태: 개정 18(2026-12-10 — LQ4d2 구현 기록 43.8절 18: 렌더 상수·CPU 기준의 거리장 판정을 출처 칸이 아니라 풀린 자원 `IsGlassFieldShape`로, 물방울 spread 32, self-test는 에셋 brush self-test 안). 개정 17(2026-12-10 — LQ4d1 구현 기록 43.8절 17: 위젯 애셋의 출처 둘은 Warning 뒤 에셋을 씀, 요소는 상태·텍스처·메타가 바뀌면 다시 그림). 개정 16(2026-12-10 — LQ4d 세부 설계 43.8절 16: 텍스처 렌더 정보·UI 에셋 상태에 거리장 메타, 모양 값 `GlassShape::fieldTexture`, `GlassSurface::SetShapeAsset`·위젯 `shapeAsset`(모양 출처는 하나), 읽는 중·거리장이 아닌 텍스처는 그리지 않음, 갤러리 텍스처 `T_UiGlassDrop`, self-test 195–197, 단계 LQ4d1·LQ4d2). 개정 15(2026-12-10 — 43.8절 15: 유리 PS의 배경·결과 텍스처 slot을 흐림 합성과 따로 찾는다. Vulkan은 상수 버퍼 `UiGlassShapes` 뒤로 텍스처 binding이 밀려 같은 slot 요구가 Open을 InvalidArgument로 막았다). 개정 14(2026-12-10 — LQ4c 구현 기록 43.8절 14: 갤러리 self-test Application에 실제 창과 같은 벡터 resolver를 단다). 개정 13(2026-12-10 — LQ4c 세부 결정 43.8절 8: `SetShapeImage`는 빈 키를 거부하고 지우기는 `ClearShapeImage`, 위젯 `shapeImage`는 벡터 이미지 키 경로 문자열(기존 경로 속성이 없어 새로 정함), 갤러리 SVG 둘을 데모 아이콘에 더함). 개정 12(2026-12-10 — LQ4b 구현 기록 43.8절 13: self-test 191의 경계 띠는 느슨한 허용 차(측정), 셰이더 다시 만들기가 유리 slot을 옮기지 않던 것을 고침). 개정 11(2026-12-10 — LQ4b 세부 결정 43.8절 4·5·6·9: 화소 크기는 `MaxVectorImagePixels` − 2·spread로 자르고 spread 배율은 두 열 길이 중 큰 값, 유리 명령의 `DrawCommand::resource`가 거리장 페이지(텍스처 풀기 경로 공유), 텍셀 크기는 셰이더 `GetDimensions`, self-test 191은 같은 자리 두 번 그려 비교·194는 batch만). 개정 10(2026-12-10 — LQ4a2 구현 기록 43.8절 12: `ResolveDistanceField` 기본 구현은 Unsupported, 띠를 더한 변도 `MaxVectorImagePixels` 안, `FontAtlasPage` 화소 byte 수 판, 오류 이름 NotSupported → Unsupported). 개정 9(2026-12-10 — LQ4a1 구현 기록 43.8절 11: 거리장 만들기는 TinySDF 대신 경계 조각 dead reckoning(0·1 화소는 화소 변, 부분 덮임은 Gustavson 덮임-거리 관계의 접선 조각), 측정 오차, LQ4a를 LQ4a1·LQ4a2로 나눔). 개정 8(2026-12-10 — LQ4 세부 설계 43.8절: 거리장은 R16Float 부호 거리(필드 화소), TinySDF식 덮임 EDT `raster::BuildSignedDistanceField`, 벡터 atlas 거리장 페이지·`ResolveDistanceField`, 모양마다 거리장 칸·명령당 거리장 페이지 하나, 상수 버퍼 512 byte, self-test 190–194, 단계 LQ4a–d). 개정 7(2026-12-09 — LQ3c 구현 기록 43.7절 10: 멤버는 그리기 때 조상 그룹을 찾고, 그룹 배치·스타일 변경이 멤버를 다시 기록, 갤러리 행은 움직이는 원). 개정 6(2026-12-09 — LQ3b 구현 기록 43.7절 9: 루트 상수 112 byte, 모양 상수 버퍼 묶기 실패는 그리지 않고 Error). 개정 5(2026-12-09 — LQ3a 구현 기록 43.7절 8: 명령 불투명도는 모양마다 곱해 두고 GlassDraw에 따로 두지 않음). 개정 4(2026-12-09 — LQ3 세부 설계 43.7절: smooth min 식·법선·모양별 α, 그룹 키로 batch에서 합치기, 모양 상수 버퍼 384 byte, GlassGroup 요소, self-test 104–109, 단계 LQ3a–c). 개정 3(2026-12-09 — LQ2 구현 기록 43.6절 끝: 테마 이름은 "Glass" 하나, 명시 스타일·`UseThemeStyle`, 갤러리 두 행, 43.2절 매끄러움을 남는 자리만큼 줄여 원·캡슐은 원호). 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
+- 상태: 개정 19(2026-12-11 — 리뷰 반영 43.10절: premultiplied 색조·반사광, 겹친 멤버 α는 소속도 최댓값, 부풂 여유 (n − 1)·k/4, 정점 사각형 AA 여유, 풀리지 않은 거리장 유리는 나누지 않음, 중첩 유리는 가까운 GlassSurface에서 그룹 찾기를 멈춤, 거리장 축별 배율, 벡터 거리장 크기 16 화소 단위, spread는 합칠 거리만, 경고 원인별 표지, 모양 이미지 오류는 그 요소만 그리지 않음). 개정 18(2026-12-10 — LQ4d2 구현 기록 43.8절 18: 렌더 상수·CPU 기준의 거리장 판정을 출처 칸이 아니라 풀린 자원 `IsGlassFieldShape`로, 물방울 spread 32, self-test는 에셋 brush self-test 안). 개정 17(2026-12-10 — LQ4d1 구현 기록 43.8절 17: 위젯 애셋의 출처 둘은 Warning 뒤 에셋을 씀, 요소는 상태·텍스처·메타가 바뀌면 다시 그림). 개정 16(2026-12-10 — LQ4d 세부 설계 43.8절 16: 텍스처 렌더 정보·UI 에셋 상태에 거리장 메타, 모양 값 `GlassShape::fieldTexture`, `GlassSurface::SetShapeAsset`·위젯 `shapeAsset`(모양 출처는 하나), 읽는 중·거리장이 아닌 텍스처는 그리지 않음, 갤러리 텍스처 `T_UiGlassDrop`, self-test 195–197, 단계 LQ4d1·LQ4d2). 개정 15(2026-12-10 — 43.8절 15: 유리 PS의 배경·결과 텍스처 slot을 흐림 합성과 따로 찾는다. Vulkan은 상수 버퍼 `UiGlassShapes` 뒤로 텍스처 binding이 밀려 같은 slot 요구가 Open을 InvalidArgument로 막았다). 개정 14(2026-12-10 — LQ4c 구현 기록 43.8절 14: 갤러리 self-test Application에 실제 창과 같은 벡터 resolver를 단다). 개정 13(2026-12-10 — LQ4c 세부 결정 43.8절 8: `SetShapeImage`는 빈 키를 거부하고 지우기는 `ClearShapeImage`, 위젯 `shapeImage`는 벡터 이미지 키 경로 문자열(기존 경로 속성이 없어 새로 정함), 갤러리 SVG 둘을 데모 아이콘에 더함). 개정 12(2026-12-10 — LQ4b 구현 기록 43.8절 13: self-test 191의 경계 띠는 느슨한 허용 차(측정), 셰이더 다시 만들기가 유리 slot을 옮기지 않던 것을 고침). 개정 11(2026-12-10 — LQ4b 세부 결정 43.8절 4·5·6·9: 화소 크기는 `MaxVectorImagePixels` − 2·spread로 자르고 spread 배율은 두 열 길이 중 큰 값, 유리 명령의 `DrawCommand::resource`가 거리장 페이지(텍스처 풀기 경로 공유), 텍셀 크기는 셰이더 `GetDimensions`, self-test 191은 같은 자리 두 번 그려 비교·194는 batch만). 개정 10(2026-12-10 — LQ4a2 구현 기록 43.8절 12: `ResolveDistanceField` 기본 구현은 Unsupported, 띠를 더한 변도 `MaxVectorImagePixels` 안, `FontAtlasPage` 화소 byte 수 판, 오류 이름 NotSupported → Unsupported). 개정 9(2026-12-10 — LQ4a1 구현 기록 43.8절 11: 거리장 만들기는 TinySDF 대신 경계 조각 dead reckoning(0·1 화소는 화소 변, 부분 덮임은 Gustavson 덮임-거리 관계의 접선 조각), 측정 오차, LQ4a를 LQ4a1·LQ4a2로 나눔). 개정 8(2026-12-10 — LQ4 세부 설계 43.8절: 거리장은 R16Float 부호 거리(필드 화소), TinySDF식 덮임 EDT `raster::BuildSignedDistanceField`, 벡터 atlas 거리장 페이지·`ResolveDistanceField`, 모양마다 거리장 칸·명령당 거리장 페이지 하나, 상수 버퍼 512 byte, self-test 190–194, 단계 LQ4a–d). 개정 7(2026-12-09 — LQ3c 구현 기록 43.7절 10: 멤버는 그리기 때 조상 그룹을 찾고, 그룹 배치·스타일 변경이 멤버를 다시 기록, 갤러리 행은 움직이는 원). 개정 6(2026-12-09 — LQ3b 구현 기록 43.7절 9: 루트 상수 112 byte, 모양 상수 버퍼 묶기 실패는 그리지 않고 Error). 개정 5(2026-12-09 — LQ3a 구현 기록 43.7절 8: 명령 불투명도는 모양마다 곱해 두고 GlassDraw에 따로 두지 않음). 개정 4(2026-12-09 — LQ3 세부 설계 43.7절: smooth min 식·법선·모양별 α, 그룹 키로 batch에서 합치기, 모양 상수 버퍼 384 byte, GlassGroup 요소, self-test 104–109, 단계 LQ3a–c). 개정 3(2026-12-09 — LQ2 구현 기록 43.6절 끝: 테마 이름은 "Glass" 하나, 명시 스타일·`UseThemeStyle`, 갤러리 두 행, 43.2절 매끄러움을 남는 자리만큼 줄여 원·캡슐은 원호). 개정 2(2026-12-09 — LQ1 구현 기록 43.5절 7: 유리 풀 칸 이름 `glassIndex`·`PaintRecordPools`, 유리 기록은 캐시가 다시 조립, 상수 128 byte(Graphics 상한)·자체 VS, self-test를 LQ1로 당기고 실패 111–119). 개정 1(2026-12-09 — 설계).
 - 요청: 사용자 2026-12-09 — "맥 UI처럼 liquid glass 효과를 줄수 있겠지? 네모 영역이 아니더라도?". BQ1(18.9절)과 Core math 정수 지원 뒤 "순서대로"로 착수.
 - 순서: LQ1 렌더 경로 → LQ2 요소·위젯·테마·갤러리 → LQ3 합쳐지는 유리 → LQ4 임의 모양. 단계마다 리뷰어 하나.
 
@@ -27,9 +27,9 @@
 - 모서리 매끄러움 s ∈ [0, 1]이다. 모서리 곡선은 지수 e = 2 + 3s의 superellipse다.
   - 상수: `GlassCornerExponentMin` 2, `GlassCornerExponentMax` 5.
   - s = 0은 원호다. 0.6 근처가 Apple식 연속 곡률 모서리와 비슷하다.
-  - 매끄러운 곡선은 반경보다 (1 + s)r 길게 뻗는다. 남는 자리가 모자라면 s를 줄인다(Figma 규칙): s' = clamp(min(s, m / r − 1), 0, 1), m = min(h). 모서리마다 따로 구하고, r = 0이면 쓰지 않는다. r = m(원·캡슐)이면 s' = 0이라 원호다 — 큰 반경이 squircle로 보이지 않는다(LQ2 갤러리에서 확인한 고침).
+  - 곡선은 반경 r 안에 머문다(q를 h − r에서 잰다). 그래도 짧은 변에 비해 큰 반경은 squircle로 보이므로 겉모습 규칙으로 s를 줄인다(Figma 규칙 — 기하 필요가 아니다): s' = clamp(min(s, m / r − 1), 0, 1), m = min(h). 모서리마다 따로 구하고, r = 0이면 쓰지 않는다. r = m(원·캡슐)이면 s' = 0이라 원호다 — 큰 반경이 squircle로 보이지 않는다(LQ2 갤러리에서 확인한 고침).
   - q = max(|p| − (h − r), 0)이고, d = ‖q‖ₑ − r + min(max(qx', qy'), 0)이다. qx'·qy'는 자르기 전 값이다.
-  - e > 2이면 d는 정확한 유클리드 거리가 아니다. 턱 폭 안에서 오차는 몇 %다. 가장자리 안티에일리어싱은 d의 화면 미분으로 1픽셀 폭이라 오차가 보이지 않는다.
+  - e > 2이면 d는 정확한 유클리드 거리가 아니다. 모서리 대각 방향 오차는 기본 s 0.6(e 3.8)에서 약 15%다(리뷰 계산) — 턱 단면이 모서리에서 그만큼 좁거나 넓다. 가장자리 안티에일리어싱은 d의 화면 미분으로 1픽셀 폭이라 오차가 보이지 않는다.
 - 법선 n은 d의 해석 기울기다.
   - 모서리 구간은 (sign(p)·qᵉ⁻¹)을 정규화한 값이다.
   - 곧은 변은 축 법선이다.
@@ -57,13 +57,13 @@
 - 순서: 굴절 표본 → 채도 → 밝기 → 색조 → 반사광 → 원본과 섞기다.
 - 채도 v: 선형 Rec.709 휘도 Y에서 c' = Y + (c − Y) · v다. 1이 그대로이고 Apple식 vibrancy는 1.4–1.8이다.
 - 밝기 β: c' · β다.
-- 색조 (rgb, a): lerp(c', rgb, a)다.
+- 색조 (rgb, a): lerp(c', rgb · A, a)다. A는 굴절 표본의 alpha다. 대상은 premultiplied라 색조·반사광도 A를 곱한다 — 투명한 오프스크린 위에서 rgb > alpha가 되지 않는다(43.10절 1).
 - 반사광:
   - 빛 방향 L은 화면 공간 각도다. 0°는 오른쪽이고 시계 방향(y 아래)으로 잰다. 여러 유리와 회전한 유리가 같은 빛을 받는다.
   - 지역 법선을 화면 공간으로 바꿔 쓴다(지역 → 화면 미분의 역전치).
   - 가장자리 띠 w(지역 단위)다. band = 1 − smoothstep(0, w, −d)이다.
   - 빛 쪽 반사광 = band · 세기 · max(0, n·L)²이고, 반대쪽 = band · 반대 세기 · max(0, −n·L)²다. Apple처럼 양쪽 가장자리가 다 빛난다.
-  - 결과에 흰색으로 더한다.
+  - 결과에 흰색 × A로 더한다.
 - 덮음 coverage는 d의 화면 거리로 1픽셀 폭이다(18.9절 4 합성과 같은 smoothstep).
 - 효과 불투명도 α는 위젯 상속 불투명도다. 출력 = lerp(원본, 유리, coverage · α)이고 블렌드는 없다. 이유는 18.9절 4와 같다(구간 pass의 첫 그리기, 반투명 오프스크린도 정확하다).
 
@@ -154,10 +154,10 @@
 1. **합치는 식.** 두 거리 a·b(안쪽 음수)를 다항 smooth min으로 합친다. k는 합칠 거리 `GlassStyle::mergeDistance`(지역 단위)다.
    - h = clamp(0.5 + 0.5 (b − a) / k, 0, 1), d = lerp(b, a, h) − k·h·(1 − h).
    - 법선은 같은 h로 섞어 정규화한다: n = normalize(lerp(n_b, n_a, h)). 다항 smooth min의 a 미분이 h라 이 값이 d의 기울기 방향이다.
-   - 모양마다 불투명도 α가 있다(위젯 하나만 나타나고 사라지는 애니메이션). α = lerp(α_b, α_a, h)로 섞는다.
+   - 모양마다 불투명도 α가 있다(위젯 하나만 나타나고 사라지는 애니메이션). 깊이 h로 섞지 않는다(43.10절 2). 소속도 m_i = clamp(1 − d_i / k, 0, 1)(안쪽 1, 바깥 k에서 0, k = 0이면 d_i ≤ 0일 때 1)이고 α = max_i(α_i · m_i) / max_i m_i다. 모든 m_i가 0이면 가장 가까운(d_i 최소) 모양의 α다.
    - k = 0이면 h는 계단이고 d = min(a, b)다(합치지 않고 겹치기만 한다).
    - 모양을 차례로 합친다(첫 모양부터 왼쪽 접기). 순서에 따라 값이 조금 다르지만 k가 모양 크기보다 작으면 보이지 않는다.
-   - 합친 모양은 원래 합집합보다 최대 k/4 바깥으로 부푼다. 명령 영역(정점 사각형·흐림 영역)은 모양 경계 합집합을 k/4 넓힌 사각형이다.
+   - 접을 때마다 최대 k/4 바깥으로 부풀어, 모양 n개는 최대 (n − 1)·k/4다(43.10절 3). 명령 영역(정점 사각형·흐림 영역)은 모양 경계 합집합을 (n − 1)·k/4 넓힌 사각형이다(혼자인 유리는 0).
    - `GlassStyle::mergeDistance` 기본 16(`DefaultGlassMergeDistance`), 범위 0..`MaxGlassMergeDistance` 256이다.
 2. **모양 값과 기록(UiCore).**
    - `GlassShape { Box2<float> rect; Vec4 cornerRadius; float opacity; }`다. rect는 명령 공간(그룹 지역)의 사각형이다.
@@ -233,20 +233,20 @@
    - 키는 (그림, 너비, 높이, spread)다. 거리장 페이지(1024×1024 R16Float)는 색 페이지와 따로 세고, 한도(`MaxVectorAtlasPages`·`MaxVectorStandaloneImages`)와 `Revision`·`AdvanceFrame` 비우기 규칙은 같다(넘으면 둘 다 비운다).
    - 오류: 모르는 키 NotFound, 크기 0·spread 0 또는 `MaxGlassFieldSpreadPixels` 초과 InvalidArgument, 래스터·atlas 실패는 그 오류다.
 4. **모양 값과 기록(UiCore).**
-   - `GlassShape`에 `VectorImageKey fieldImage`(비면 해석 모양)와 기록이 채우는 `GlassShapeField field { SlotHandle resource; Box2<float> uv; float distanceScale; float spreadPixels; }`를 더한다. distanceScale은 필드 화소 → 명령 공간 단위(두 축 평균 rect 크기 / 화소 크기)다.
+   - `GlassShape`에 `VectorImageKey fieldImage`(비면 해석 모양)와 기록이 채우는 `GlassShapeField field { SlotHandle resource; Box2<float> uv; Vec2 distanceScale; float spreadPixels; }`를 더한다. distanceScale은 축마다 필드 화소 → 명령 공간 단위(rect 크기 / 화소 크기)다(43.10절 7 — 처음엔 두 축 평균이었다).
    - 거리장 모양의 cornerRadius는 0이어야 한다(아니면 InvalidArgument — 무시하지 않는다).
    - `PaintList::TryAddGlass`가 fieldImage를 푼다. 화소 크기는 벡터 brush와 같다(rect 크기 × 그룹 공간 render 두 열 길이, 반올림). 범위는 1..`MaxVectorImagePixels` − 2·spread다(띠를 더한 변이 resolver 한도 안 — 12). resolver가 없거나 거리장을 만들지 않으면(`ResolveDistanceField` 기본 구현) Unsupported이고 목록은 그대로다(벡터 brush처럼 조용히 넘기지 않는다).
    - fieldImage가 비면 기록은 field를 비운다(호출자가 준 field 값은 쓰지 않는다).
-   - spread(필드 화소) = clamp(ceil(max(bezelWidth, rimWidth, mergeDistance) × 배율(두 열 길이 중 큰 값)) + `GlassFieldSpreadMarginPixels` 2, `MinGlassFieldSpreadPixels` 4, `MaxGlassFieldSpreadPixels` 64)다. 안쪽은 턱·띠 폭만큼, 바깥쪽은 합칠 거리만큼 정확해야 하기 때문이다. 64에서 잘리면 그 바깥은 아래 6의 하한으로 근사한다(큰 k는 덜 부드럽게 이어진다).
+   - spread(필드 화소) = clamp(ceil(mergeDistance × 배율(두 열 길이 중 큰 값)) + `GlassFieldSpreadMarginPixels` 2, `MinGlassFieldSpreadPixels` 4, `MaxGlassFieldSpreadPixels` 64)다. 거리장은 그림 전체를 재므로 안쪽은 어디서나 정확하고, 띠는 바깥(합칠 거리와 안티에일리어싱)만 담으면 된다(43.10절 9 — 처음엔 턱·띠 폭도 넣었다). 64에서 잘리면 그 바깥은 아래 6의 하한으로 근사한다(큰 k는 덜 부드럽게 이어진다).
 5. **batch.**
    - 한 GlassDraw는 거리장 텍스처를 하나만 묶는다. 같은 그룹 키·clip·스타일·공간이어도 거리장 페이지가 다른 멤버는 새 명령을 시작하고 `DrawBatch::GlassFieldPageSplits()` 누계를 올리며 처음 한 번 Warning이다(8개 넘침과 같은 규칙). 해석 모양만인 명령은 페이지가 없다.
    - `GlassDraw`에 `SlotHandle fieldResource`를 더한다. 유리 명령의 `DrawCommand::resource`도 이 값이다 — 렌더러가 다른 텍스처 명령과 같은 길로 장치 텍스처를 풀고, 준비되지 않은 페이지를 읽는 유리는 그 명령처럼 건너뛴다.
    - 거리장 모양의 명령 영역은 rect다(그림은 rect 안에 그린다). 합치기 여유 k/4는 43.7절 1과 같다.
 6. **셰이더(`UiGlassShape.rsh`·`UiGlass.rsf`).**
-   - 상수 버퍼 `UiGlassShapes`에 `GlassShapeField[8]`(float4 uv min·max)을 더하고, `GlassShapeOpacity[i]`의 yzw를 (거리장이면 1·distanceScale·spread 화소)로 쓴다. 384 → 512 byte다.
+   - 상수 버퍼 `UiGlassShapes`에 `GlassShapeField[8]`(float4 uv min·max)을 더하고, `GlassShapeOpacity[i]`의 yz를 (거리장이면 1·spread 화소)로 쓴다. 거리장 모양은 반경이 없어 `GlassShapeRadii[i]`의 xy에 축별 distanceScale을 싣는다(43.10절 7). 384 → 512 byte다.
    - 텍스처 `UiGlassField`(거리장 페이지, 없으면 1×1 더미 R16Float — 어느 모양도 읽지 않는다)를 더한다. 더미는 유리 파이프라인과 함께 만들고 놓는다(null handle은 흰 텍스처로 묶이며 장치가 센다 — 쓰지 않는다). 텍셀 크기는 셰이더가 `GetDimensions`로 구한다(페이지 크기를 상수에 싣지 않는다).
-   - 거리장 모양의 거리: uv = lerp(uv min, uv max, (p − rect.min) / rect 크기)를 uv 영역을 spread 화소만큼 넓힌 사각형으로 자르고 bilinear로 읽어 distanceScale을 곱한다. 이 값과 rect 상자 거리(반경 0) 중 큰 값을 쓴다 — 모양은 rect 안에 있어 상자 거리가 바깥에서 참 거리의 하한이라, spread 밖이나 잘린 uv에서도 거리가 너무 작아지지 않는다.
-   - 법선: ±1 텍셀의 네 표본 중심 차분 기울기를 정규화한다. 길이가 `GlassMinNormalLength`보다 짧으면(가운데 능선) 0 벡터다 — 그 자리는 t = 1 근처라 굴절·반사광이 0이다. 위 상자 거리가 이긴 자리는 상자 법선이다.
+   - 거리장 모양의 거리: uv = lerp(uv min, uv max, (p − rect.min) / rect 크기)를 uv 영역을 spread 화소만큼 넓힌 사각형으로 자르고 bilinear로 읽은 필드 화소 값 f를 명령 공간으로 바꾼다. 법선 방향의 축별 배율을 쓴다: ĝ = 정규화한 텍셀 기울기, G = (ĝx / sx, ĝy / sy)이면 거리 = f / ‖G‖, 법선 = G / ‖G‖다(sx = sy면 f · s). 기울기가 짧으면(가운데 능선) 거리 = f · min(sx, sy), 법선 0 벡터다. 이 값과 rect 상자 거리(반경 0) 중 큰 값을 쓴다 — 모양은 rect 안에 있어 상자 거리가 바깥에서 참 거리의 하한이라, spread 밖이나 잘린 uv에서도 거리가 너무 작아지지 않는다.
+   - 법선: ±1 텍셀의 네 표본 중심 차분 기울기를 위처럼 축 배율로 나눠 정규화한다. 길이가 `GlassMinNormalLength`보다 짧으면(가운데 능선) 0 벡터다 — 그 자리는 t = 1 근처라 굴절·반사광이 0이다. 위 상자 거리가 이긴 자리는 상자 법선이다.
    - 접기·턱·굴절·빛은 해석 모양과 같다.
    - 엔진 셰이더 상수·텍스처가 바뀌어 GalleryContent를 다시 쿠킹한다.
 7. **CPU 기준.** `SampleGlassFieldShape(local, shape, fieldPixels, fieldWidth, fieldHeight)`가 셰이더와 같은 식(bilinear·네 표본 법선·상자 하한)이고, `SampleGlassGroup`이 거리장 모양을 받는다. 단위 시험은 손 계산과 비교한다.
@@ -398,3 +398,32 @@
 - **유리 셰이더 안에서 직접 흐림**: 버린다. 18.9절 7과 같은 이유(표본 수)다.
 - **지역 공간 빛**: 버린다. 회전한 유리마다 밝은 쪽이 달라 여러 유리가 한 빛을 받는 느낌이 깨진다.
 - **밀림을 바깥쪽으로(배경을 끌어오는 모양)**: 버린다. η > 1 볼록 렌즈에서 수직 시선은 안쪽으로 꺾인다. 바깥으로 밀면 영역 밖 표본이 필요하다.
+
+### 43.10 리뷰 반영(2026-12-11, 개정 19)
+
+LQ1–LQ4d2 리뷰(묶음 둘)의 지적을 이렇게 고친다. 단계 이름은 LQR이다.
+
+1. **premultiplied 색조·반사광.** 대상은 premultiplied인데 색조 `lerp(c, tint.rgb, a)`와 반사광 덧셈이 배경 alpha를 곱하지 않아, 투명한 오프스크린 위 유리가 rgb > alpha인 잘못된 값을 냈다. 색조는 `tint.rgb · A`, 반사광은 `× A`(A = 굴절 표본 alpha)다(43.4절). 불투명 대상(A = 1)의 결과는 바뀌지 않는다.
+2. **겹친 멤버의 α.** 깊이 h로 섞으면 낮은 α 멤버가 겹친 다른 멤버 안에서 더 깊을 때 구멍이 나고, α가 0에 닿을 때 튄다. 43.7절 1의 소속도 최댓값 규칙으로 바꾼다.
+   - 모양 안(m = 1)에서는 겹친 다른 멤버와 상관없이 자기 α 이상이다.
+   - 두 모양 사이 목은 큰 α를 따른다(같은 α면 그 값).
+   - α는 각 α_i에 연속이다. α 0인 멤버 자리 중 다른 모양에서 k보다 먼 곳은 원본 그대로다(self-test 107 유지).
+   - 모든 m이 0인 자리는 가장 가까운 모양의 α다(k = 0의 계단과 같다). 합친 거리는 (n − 1)·k/4까지 부풀 수 있어 그런 자리에도 덮음이 생길 수 있기 때문이다.
+   - 셰이더 접기는 (가중 α 최댓값, 소속도 최댓값, 가장 가까운 거리, 그 α)를 함께 나르고 끝에서 α를 정한다. CPU 기준 `SampleGlassGroup`도 같다.
+3. **부풂 여유.** smooth min은 접을 때마다 최대 k/4 부푼다. 셋 이상이면 k/4 여유를 넘어(셋이면 약 0.39k) 정점 사각형 밖이 잘렸다. 여유는 (n − 1)·k/4다(43.7절 1).
+4. **정점 사각형 AA 여유.** 유리·흐림 합성 정점 사각형이 모양 사각형과 같아, 경계가 픽셀 사이에 오면 바깥쪽 덮음 반(유리 0.5 화면 픽셀, 흐림 테두리 1 지역 단위)이 잘렸다.
+   - 유리(`AppendGlassVertices`)와 BlurBackdrop 정점(`AppendVertices`)은 사각형을 지역 단위 e = max(1, 1 / 짧은 열 길이)만큼 넓힌다(`GlassAaMarginLocal` 1 — 1 지역 단위이자 화면 1 픽셀). 열 길이가 `MinAaMarginScale` 1e-4보다 작으면(보이지 않는 변환) 1이다.
+   - 정점 지역 상자 칸의 위치는 넓힌 모서리 값이고(음수 가능), 크기 칸은 넓히기 전 크기다. 셰이더는 그 위치로 거리를 재므로 덮음은 같고, 사각형 밖 픽셀만 새로 그린다.
+   - 흐림 영역(`FindBlurRegion`)은 정점에서 구하므로 함께 넓어진다. BlurToBuffer는 합성하지 않아 넓히지 않는다.
+5. **풀리지 않은 거리장 유리.** 거리장 페이지가 준비되지 않은 유리 명령은 그리기에서 건너뛰는데, 구간 나누기와 흐림 사슬은 그대로 돌았다. 나누기 단계에서 `resource`가 있고 풀린 텍스처가 없는 유리 명령은 BlurToBuffer처럼 나누지 않는다.
+6. **중첩 유리.** `FindGlassGroup`이 조상 GlassSurface를 지나 바깥 그룹까지 올라가, 유리 판 안의 유리 단추가 바깥 그룹에 합쳐졌다. 가장 가까운 조상 GlassSurface에서 멈춘다 — 그 안의 유리는 혼자(또는 그 판 안의 GlassGroup으로) 바깥 유리 위에 그린다.
+7. **거리장 축별 배율.** `GlassShapeField::distanceScale`을 `Vec2`로 바꾼다. 정사각이 아닌 rect에 늘린 텍스처(쿠킹 128² 물방울을 200 × 100에)나 비균일 render 배율에서 법선이 기울고 턱 폭이 축마다 틀렸다. 거리·법선 식은 43.8절 6이고 CPU 기준·셰이더가 같다. 셰이더 상수는 거리장 모양의 반경 칸에 (sx, sy)를 싣는다(크기는 512 byte 그대로).
+8. **벡터 거리장 크기 단위.** 키에 화소 크기가 들어 있어 크기 애니메이션 중 프레임마다 래스터·거리 변환·atlas 칸 잡기가 일어나고, 한도를 넘으면 atlas 전체가 비워졌다. 화소 크기를 `GlassFieldSizeStepPixels` 16 배수로 올린다(한도 `MaxVectorImagePixels` − 2·spread 안). 늘어난 만큼은 7의 축별 배율이 맞춘다.
+9. **spread 근거.** 거리장은 그림 전체에서 재므로 안쪽 거리는 어디서나 정확하다. spread는 합칠 거리와 안티에일리어싱만 담는다(43.8절 4). 합칠 거리 0이면 하한 4다.
+10. **경고 원인별 표지.** 모양 에셋의 "해석기 없음", "lease 실패", "거리장 아님"이 표지 하나를 같이 써, 앞 원인을 알린 뒤 진짜 원인이 묻혔다. 원인마다 표지를 따로 두고 키가 바뀌면 모두 다시 세운다(43.8절 16의 키마다 원인마다 한 번).
+11. **모양 이미지 오류.** `GlassSurface::OnPaint`가 `TryAddGlass`의 모양 이미지 오류(NotFound·Unsupported·CorruptData 등)를 그대로 돌려줘 창 전체 그리기가 실패했다. 모양 이미지가 있는 유리의 기록 오류 중 OutOfMemory가 아닌 것은 요소가 원인을 Warning으로 한 번(키마다) 남기고 자기만 그리지 않는다. OutOfMemory는 그대로 돌려준다.
+12. **위젯 `SetShapeImage` 순서.** 모양 에셋을 먼저 비운 뒤 경로 저장이 실패하면 반만 바뀌었다. 경로를 먼저 저장하고 에셋을 비운다.
+13. **시험.**
+    - 단위: 겹친 낮은 α 멤버 안의 α(구멍 없음), 목의 α, α 연속(α_b 0 근처), 셋 합친 명령 영역 2·k/4, 정점 AA 여유(배율 1·2·0.5), 중첩 GlassSurface가 바깥 그룹에 들지 않음, 늘린 텍스처 거리장의 거리·법선(sx ≠ sy, 대각 경계), 벡터 거리장 크기 16 배수, 합칠 거리 0 spread 4, 해석기 늦게 단 뒤 "거리장 아님" Warning, 없는 모양 이미지가 목록 그리기를 실패시키지 않음.
+    - self-test(`VerifyGlassQuality`): 투명한 오프스크린(배경 alpha 0 반쪽) 위 유리의 모든 픽셀이 rgb ≤ alpha(실패 198), 흐림 4(테마 기본) 유리의 가운데가 원본 줄무늬보다 고르다(실패 199).
+14. **단계.** LQR 하나로 구현한다(셰이더 상수·식이 바뀌어 GalleryContent를 다시 쿠킹한다).

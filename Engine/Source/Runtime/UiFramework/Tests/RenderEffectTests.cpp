@@ -95,11 +95,11 @@ TEST(UiFramework_DeclarativeBlurBindsItsStrengthWithoutChangingLayout) {
     PaintList list(allocator);
     REQUIRE(root.Value()->RecordContent(list));
     REQUIRE(list.Boxes().Size() == 1);
-    CHECK(list.Boxes()[0].blurRadius == 2);
+    CHECK(list.Boxes()[0].blurStrength == 2);
     values.radius = 5;
     root.Value()->UpdateBoundAttributes();
     list.Clear();
     REQUIRE(root.Value()->RecordContent(list));
     REQUIRE(list.Boxes().Size() == 1);
-    CHECK(list.Boxes()[0].blurRadius == 5);
+    CHECK(list.Boxes()[0].blurStrength == 5);
 }

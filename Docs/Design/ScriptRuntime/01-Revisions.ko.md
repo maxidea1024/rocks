@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 121(2026-12-11): EI3f f3c 구현(15장 19.12절 — World 외부 물리 관찰자, ScriptRuntime `RunPhysicsHook`, ScriptWorld 물리 batch, VM 인자 선언 수 맞춤, f3-D6 정정: 물리 접촉 시작·끝이 들어와 미전달 Warning 없음).
 - 개정 120(2026-12-11): EI3f f3b 구현(15장 19.11절 — 형식 18 물리 hook 재진입 정책, VM `RunPhysicsHook`의 함수별 정지 실행 판정, reload의 key 잇기, `.run` 물리 hook 동사).
 - 개정 119(2026-12-11): EI3f f3a 구현(15장 19.10절 — 물리 자리표시 이름 확정, `HitResult` Sparks 노출 `TraceFraction`).
 - 개정 118(2026-12-11): EI3f f3 결정(15장 19.9절 — 이름 확정 `PrimitiveComponent`·`SphereComponent`·`HitResult`, `HitResult` 노출, 형식 18 hook 재진입, World 외부 물리 통지·ScriptWorld 물리 batch, Collision은 물리 접촉 시작·끝 대기, 하위 단계 f3a–f3e). `ScriptPhysics` 모듈은 두지 않는다(11장).
