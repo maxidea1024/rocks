@@ -71,6 +71,10 @@ uint32 NavMesh::TileCount() const noexcept {
     return IsValid() ? state_->tileCount : 0;
 }
 
+uint32 NavMesh::TilePoolSize() const noexcept {
+    return state_ ? state_->tilePoolSize : 0;
+}
+
 uint64 NavMesh::Version() const noexcept {
     return IsValid() ? state_->version : 0;
 }
