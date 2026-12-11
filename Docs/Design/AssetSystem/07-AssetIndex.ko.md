@@ -446,10 +446,10 @@ A2는 에디터 쪽 에셋 데이터베이스다(4·5.4·5.5·7·8·13·16절). 
 25. **A2j — 폴더 목록**(2026-12-12, 설계 — [Rocks Strata 33장](../RocksStrata/33-AssetKinds.ko.md) 33.12절 STD153, 권장안으로 확정. Strata 세션이 구현하고 에셋 세션에 알린다 — ST8d4a). UE `IAssetRegistry::AddPath`·경로 캐시 대응이다. 빈 폴더도 Asset Browser에 보이게 한다.
     1. `AssetIndexFolder { AssetMount mount; LogicalPath path; }`(경로 "/Game/Dir/Sub", 키는 `path.Key()`). 마운트 뿌리(Content 자신)는 기록하지 않는다.
     2. **기록**: 검색(`Rebuild`·`RebuildMount`·`RefreshPaths`의 하위 트리·이동)이 걷는 디렉터리마다 기록한다. 이름은 `ProjectLayout::TryMakeFolderPath(mount, contentRelative, failure)`로 바꾼다. 이 함수는 `TryMakeLogicalPath`와 같은 규칙이고 확장자만 없다. 규칙을 어긴 디렉터리는 기록하지 않는다(진단도 없다 — 그 안 패키지가 InvalidPath로 진단된다). 링크·열거 실패 디렉터리도 기록하지 않는다.
-    3. **갱신**: `RefreshPaths`는 하위 트리·이동 원본과 대상·지울 이름 자신과 그 아래 폴더를 빼고 검색이 찾은 것을 더한다. 한 파일 `Refresh`는 폴더를 바꾸지 않는다(새 패키지의 부모 폴더는 패키지 경로가 알린다). `MarkRootLost`는 그 마운트 폴더를 비운다. `Rebuild`는 처음부터 다시 모은다. 폴더 표도 게시 준비(`AssetIndexRefresh`)가 할당해 두고 확정은 옮기기만 한다(7.1절 15 원칙).
+    3. **갱신**: `RefreshPaths`는 하위 트리·이동 원본과 대상·지울 이름 자신과 그 아래 폴더를 빼고 검색이 찾은 것을 더한다. 다시 읽은 파일(한 파일 `Refresh`·`RefreshPaths`의 files)이 있으면(항목이나 진단) 그 조상 디렉터리를 더한다(새 폴더에 저장한 패키지 — 검색 결과와 같게). 없어진 파일은 폴더를 바꾸지 않는다. `MarkRootLost`는 그 마운트 폴더를 비운다. `Rebuild`는 처음부터 다시 모은다. 서비스 쓰기(이동·삭제·복제·임포트)가 만들거나 지운 디렉터리는 색인에 따로 알리지 않는다 — 감시 갱신(하위 트리 이벤트)이 맞춘다. 폴더 표도 게시 준비(`AssetIndexRefresh`)가 할당해 두고 확정은 옮기기만 한다(7.1절 15 원칙).
     4. `Folders(AssetMount mount, Array<const AssetIndexFolder*>& out)`는 그 마운트 폴더를 비교 키 순으로 더한다. 포인터는 다음 게시까지만 쓴다. 오류는 할당 실패다.
     5. `AddFolder(platform::FileSystem& files, StringView path)`는 논리 경로 폴더를 디스크에 만들고(없는 부모 포함) 그것과 조상을 기록한다. Revision이 오른다.
        - 오류: 경로 규칙 위반·마운트뿐·배치에 없는 마운트는 InvalidArgument다.
        - 그 이름에 디렉터리·파일이 이미 있으면 AlreadyExists다(대소문자만 다른 이름도 — 비교 키).
        - 디렉터리 만들기 실패는 그 파일 오류다(이미 만든 부모는 남고 기록하지 않는다 — 감시 갱신이 맞춘다).
-    6. 시험(EngineTests): `AssetIndex_FoldersRecordEmptyDirectories`(빈 폴더·중첩·잘못된 이름·링크 빠짐, 두 마운트), `AssetIndex_FoldersFollowRefreshPaths`(하위 트리 새 폴더·지운 폴더, 이동 원본·대상, 지울 이름, RebuildMount는 다른 마운트 그대로, MarkRootLost), `AssetIndex_AddFolder`(디스크·조상 기록·Revision, 오류 셋).
+    6. 시험(EngineTests): 감시 시험의 새 검색 비교가 폴더 표도 본다(`SameFolders` — 서비스 쓰기 시험은 위 3 때문에 보지 않는다). `AssetIndex_FoldersRecordEmptyDirectories`(빈 폴더·중첩·잘못된 이름·링크 빠짐, 두 마운트), `AssetIndex_FoldersFollowRefreshPaths`(하위 트리 새 폴더·지운 폴더, 이동 원본·대상, 지울 이름, RebuildMount는 다른 마운트 그대로, MarkRootLost), `AssetIndex_AddFolder`(디스크·조상 기록·Revision, 오류 셋).
