@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 156(2026-12-11): EI5d 설계(21장 25절 — 엔진 선행 CVar 이름 조회·범위 동적 읽기, host 값 `CVarRef`, ScriptWorld 내장, 타입 대응, 리터럴·`Value`·`CVars.Find`, Changed·`@cvar`는 d3·d4).
 - 개정 155(2026-12-11): EI5c4a 구현(20장 24.12절 — `InputAction.Find` 컴파일러 prelude·VM host 목록·ScriptInput 언어 함수).
 - 개정 154(2026-12-11): EI5c4 상세(20장 24.11절 — 런타임 조회 `InputAction.Find`(SL 3.5·3.8절 고침), 문맥 `Input`·입력 context 유지 자원은 EI4 뒤 c4b).
 - 개정 153(2026-12-11): EI5c3b 구현(20장 24.10절 — ScriptInput phase 이벤트 다섯, (구독자, 발행자, phase) 묶음 표, 스크립트 입력 컴포넌트, 모듈 소유 할당자).

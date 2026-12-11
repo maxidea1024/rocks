@@ -1,6 +1,6 @@
 # CVar·치트 명령 설계
 
-기준일: 2026-11-19, 개정 18(결정 확정, CVR1–CVR7 구현, Release 구성 확인). 실행 중 이름으로 읽고 바꾸는 타입 있는 설정 변수 **CVar**와, 개발 빌드에서 게임 상태를 직접 바꾸는 **치트 명령**을 정한다.
+기준일: 2026-12-11, 개정 19(Sparks 읽기 API, 결정 확정, CVR1–CVR7 구현, Release 구성 확인). 실행 중 이름으로 읽고 바꾸는 타입 있는 설정 변수 **CVar**와, 개발 빌드에서 게임 상태를 직접 바꾸는 **치트 명령**을 정한다.
 
 이 문서는 [설정 계층과 콘솔 설정](ConfigSystem.ko.md)(이하 Config)의 5절 "콘솔 설정과 명령"을 대체하는 상세 스펙이다. 값 저장소·층·출처 스택·sync 지점·JSON 파일·`--set`·설정 struct는 Config를 그대로 쓰고, 이 문서는 그 위에 다음을 더한다.
 - 한 문장으로 정의하고 `.Get()`으로 읽는 타입 있는 핸들(`CVar<T>`·`BootCVar<T>`·`CVarGroup`·`ConsoleCommand`)
@@ -537,6 +537,7 @@ public:
 ### 14.5 Sparks·도구
 
 - Sparks 스크립트는 이름으로 찾은 `cvar::Index`로 읽고, 스크립트 변수는 `RegisterDynamic`으로 등록한다(언어 단계에서 문법을 정한다).
+- 이름 조회는 `ConfigContext::FindVariable(name) -> Result<cvar::Index>`다(개정 19 — CVar 핸들·동적 변수의 이름이면 번호, 콘솔 명령·설정 struct 필드·없는 이름·출시 규칙에서 숨긴 변수는 NotFound, 다른 스레드 WrongThread). 범위 값은 `cvar::ReadDynamicScoped<T>(snapshot, index, scope, fallback)`로 읽는다(범위 사슬의 첫 범위 값, 없으면 `ReadDynamic` — 종류 확인·fallback은 `ReadDynamic`과 같다). 쓰는 쪽은 ScriptRuntime 21장 EI5d다.
 - 값 변경은 trace 이벤트로 낼 수 있다(Trace 채널 `config.cvar` — 이름·이전 값·새 값·출처). 프레임 기록에서 "이 프레임에 무엇이 바뀌었나"를 볼 수 있다.
 
 ## 15. 입력 소스와 콘솔 도구
@@ -835,6 +836,7 @@ public:
 
 ## 23. 개정 이력
 
+- 개정 19(2026-12-11): 14.5절 Sparks 읽기 API — `ConfigContext::FindVariable`·`cvar::ReadDynamicScoped`(ScriptRuntime 21장 EI5d d-D1).
 - 개정 18(2026-11-19): Release 구성 확인. 19절에 시험 fixture의 `releaseRules` 명시 규칙(`DevelopmentRules`), 출시 빌드 치트 계약(등록 안 됨·`Get()` 기본값·`Set` `Unsupported`·명령 Bind/Unbind 무동작·동적 `Cheat` `Unsupported`), 시험 정리(ScopeExit), 컴파일 시점 제거 확인 방법·결과, 출시 규칙의 콘솔 입력·hot reload `Unsupported`를 적었다. 20절 CVR6 넘긴 것의 Release 확인 항목을 완료로 고쳤다.
 - 개정 17(2026-11-19): CVR3 리뷰 반영. 13.1절 범위 치트 판정 AND, 6.2절 범위 지우기의 층·권한, 8절 copy-on-write 노드 공유·범위만 바뀐 Sync·적용 진단, 14.2절 World 범위 파괴 실패 처리·수명 규칙(범위가 남은 문맥 파괴 Fatal), 20절 리뷰 반영 메모.
 - 개정 16(2026-11-19): CVR3. 6.2절 범위 쓰기(출처 층·`ScopeNotAllowed`·없는 범위의 쓰기), 6.3절 `ScopedOverride`의 묶음 판, 7.1절 `Get(scope)`, 8절 범위 계층(id·API·오류·snapshot 범위 표·빠른 길·재연결·세대), 10.1절 범위 표·범위 값 행, 13.1절 범위 값의 치트 판정, 14.2절 World 연결 구현, 20절 CVR3 메모.
