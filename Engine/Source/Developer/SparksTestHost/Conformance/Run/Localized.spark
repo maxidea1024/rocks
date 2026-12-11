@@ -47,6 +47,7 @@ fn Labels(n: int): Array<Text> {
 class Sign : ScriptableComponent {
     var Label: Text;
     var Kept: Text;
+    var Never: Text;
 
     fn Show(n: int) {
         Label = Count(n);
@@ -66,6 +67,10 @@ class Sign : ScriptableComponent {
 
     fn Clear() {
         Label = Blank("");
+    }
+
+    fn Reset() {
+        Label = Never;
     }
 
     on Label.Changed() {

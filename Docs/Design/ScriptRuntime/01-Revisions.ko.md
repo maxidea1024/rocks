@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 140(2026-12-11): EI5b3b 구현(19장 23.9절 — 내장 `Loc` 공급자(bind 재대조·패턴 표·make Format)·`Text.Find`·Text 버퍼 helper·해제 hook 연결, `Loc`은 null이 아니다). SL 3.5절·SparksVm 6.3절 보충.
 - 개정 139(2026-12-11): EI5b3a 구현(19장 23.8절 — 현지화 `Text::ScriptCode`·`Text::FindCodeText`, EI5b3을 b3a·b3b·b3c로 나눔). 현지화 4.9·6.3절·개정 9.
 - 개정 138(2026-12-11): EI5b2 구현(19장 23.7절 — VM `Text` 버퍼·host 값 해제 hook·`NewText`, 컴파일러 `NEWLIT` 결과 창, SparksTestHost 가짜 Text·`Run/Localized`). SparksVm 2.2·6.3절, SparksBytecode 개정.
 - 개정 137(2026-12-11): EI5b1 구현(19장 23.6절 — `Loc` 새 꼴 검사 S0430–S0432, 수집 API `LocTextCount`·`LocTextAt`, 글자 `키\n원문`·인자 표 쓰임). SL 3.3·3.5·3.10절·08장, SparksBytecode, SE-G3 정정.
