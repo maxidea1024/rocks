@@ -186,3 +186,45 @@ PF7b 하나로 둔다:
 - **빈틈 둘**:
   - `PrefabInPlace_WriteFailureFallsBack`: 쓰기 중간 실패를 결정적으로 낼 fixture(할당 실패 주입)가 없다(16.24.9절). 코드 길(Warning → 다시 spawn, 계수 한 번)은 리뷰로 본다.
   - `PrefabInPlace_KeyFieldWholeEntryCovers`: 수집은 wire가 다르거나 원형에 없는 key 필드만 통째로 기록한다. C1이 타입·스키마 버전을 맞추므로 wire가 다른 경우는 제자리 판정에 오지 않고, 시험 fixture로 그런 S 항목을 실제 Capture에서 만들 길을 찾지 못했다. 덮기 규칙은 코드에 두고 시험은 비운다.
+
+### 16.27 PF7b 리뷰 반영(개정 21)
+
+리뷰(필수 2·권장 4·사소 4)를 반영한다. 16.24–16.26절과 다르면 이 절이 맞다.
+
+- **필수 M1 — 검토 항목은 덮지 않는다**: Capture 옮기기(16.16절)는 spawn이 적용하지 않은 검토 항목을 옛 타입 행과 함께 S에 다시 넣는다. 검토 항목의 단위는 적용되지 않았으니 지금 값이 A 값이다. 다시 spawn(B + S)도 검토 항목을 적용하지 않으므로 그 단위는 B 값이다. 그래서 검토 항목은 차이를 덮지 않는다.
+  - 판정: 노드 k의 S 항목은 S `typeVersions`에 노드 타입 행이 없거나 그 버전이 노드 타입 스키마 버전과 다르면 검토 항목이다(spawn 적용 `OverrideApply::Target`과 같은 판정). C1로 A·B와 살아 있는 노드 타입이 같다. 그런 노드는 S가 덮는 단위가 없다고 보고 바뀐 단위를 B 값으로 쓴다.
+  - typeVersions는 타입마다 행 하나라, 한 노드에서 검토 항목과 평소 항목이 섞이지 않는다(평소 항목이 있으면 행이 지금 버전이고, 옮기기가 버전이 겹치는 옛 항목을 버린다 — 16.16절).
+  - 검토 항목은 추적 항목 `overrides`·`unapplied`에 그대로 남는다. 다음 Capture가 다시 옮겨 다시 spawn 뒤와 같은 집합이 된다.
+  - 시험 `PrefabInPlace_ReviewEntryNotCovering`: 옛 타입 버전 행으로 둔 값 항목이 있는 인스턴스는 원형 값 변경을 새 값으로 받고, 다시 spawn한 인스턴스와 수집 집합이 같다.
+- **필수 M2 — 공유 handle 검사를 제자리 판정 앞으로**: World 일괄 전파는 다음 순서로 진행한다.
+  1. 모든 대상을 준비한다.
+  2. 준비한 모든 대상의 주소 번호 handle(`prepared.numbers`)에서 겹침을 본다. 16.22절과 달리 Level을 가리지 않는다. 같은 Actor는 한 Level에만 있으므로 Level 사이 겹침도 같은 계약 위반이다.
+  3. 겹친 대상은 Error 로그와 `InvalidArgument`로 뺀다.
+  4. 나머지 대상마다 제자리 판정을 하고, 다시 spawn 대상만 Level 묶음으로 넘긴다.
+
+  Level 묶음 안의 겹침 검사(`MarkSharedTargets`)는 같은 함수를 단일 대상 길이 계속 쓰므로 남긴다. 시험 `PrefabInPlace_SharedFillRejected`: 두 레벨 인스턴스에 fill이 같은 Actor를 주면, 값만 바뀌어도 둘 다 `InvalidArgument`이고 Actor와 두 인스턴스는 그대로다.
+
+  세션 fill 겹침(`PrefabRebase_SharedRootsRejectsOnlyThatPair`)도 이제 이 앞 검사가 잡는다. 결과는 같고(두 세션 대상만 `InvalidArgument`, 레벨 인스턴스는 전파), Error 로그 문구만 "shares an object with another rebased instance"로 바뀐다.
+- **권장 R1 — 쓰기 실패는 되돌린 뒤 다시 spawn**:
+  - 판정이 계획한 단위(노드, 사슬, key, 계획 번호)를 기록해 둔다.
+  - 쓰기가 계획 i에서 실패하면 A로 만든 planner로 계획 0..i의 단위를 지금 상태에서 다시 계획해 쓴다. 이 계획은 쓰기 뒤에 세워야 맞다. 쓰기 전에 세우면 지금 값이 이미 A라 빈 계획이 된다.
+  - 다시 쓰기가 성공하면 Warning("restored ... respawned instead")이고, 실패하면 Error("partially written units remain")다.
+  - Rebind의 에셋·구성 검사는 쓰기 전에 판정한다(다르면 다시 spawn 까닭 "another prefab or configuration"). 그러면 Rebind 실패는 계약 위반뿐이다. 그래도 실패하면 같은 되돌리기 뒤 다시 spawn이다.
+  - 쓰기 실패를 낼 fixture는 여전히 없어 시험 빈틈으로 둔다(16.26절).
+- **권장 R2 — `FindPrefabNode` Destroyed**: 회수 전 파괴 요청(`DestroyRequested`)도 `Destroyed`라고 공개 주석에 적는다. 세션 행 풀기(`PrefabEditSession.cpp` `ResolveRowTarget`)는 행 다시 잇기처럼 `Destroyed`도 지운 노드(null)로 본다. 시험 `PrefabPlacement_FindDestroyedNode`: 파괴 대기(Settle 전)와 파괴 요청(Settle 뒤)이 모두 `Destroyed`다.
+- **권장 R3 — 시험 보강**:
+  - `PrefabInPlace_DetachedRootRespawns`는 앵커를 잃은 최상위 root(C3 TopRoot)를 본다고 주석을 고친다.
+  - 새 시험:
+    - `PrefabInPlace_DetachedAttachedRootRespawns`: 원형에서 붙어 있던 root를 앵커 없이 뗌(C4 body).
+    - `PrefabInPlace_FrameMismatchRespawns`: 앵커 frame 불일치(C4).
+    - `PrefabInPlace_NestedSoftEntityId`: 본문 → 중첩 노드 SoftEntityId.
+    - `PrefabInPlace_LevelFillSaveRecord`: fill Actor가 있는 레벨 인스턴스를 제자리로 갱신한 뒤 저장 sync 기록.
+  - 차등 도우미 `CheckSameAsRespawn`을 둔다. 같은 편집을 한 두 인스턴스를 제자리·강제 다시 spawn으로 전파한 뒤 Capture 집합과 단위 값을 비교한다. 이것을 값 종류 묶음 시험 `PrefabInPlace_DifferentialValueKinds`에 쓴다(참조·Map key 더하기·지우기·Name key·배열·struct 멤버).
+  - `AnchoredRootTransform`은 같은 자리에 새 원형으로 spawn한 인스턴스와 root world 위치도 비교한다.
+  - 결과: Prefab 시험 381개 통과(새 시험 여덟).
+- **권장 R4 — 쓰기 중 구조 변경 금지**: 쓰기 동안 변경 통지(CU5) 관찰자가 그 인스턴스를 파괴·다시 spawn하거나 다른 단위를 바꾸는 것은 계약 위반이다. 공개 주석(`PrefabRebase.h`)에 적는다. 쓰기와 되돌리기 뒤 `FindInstance(id)`를 다시 확인해, 없으면 Error 로그와 `StaleHandle` 실패로 둔다.
+- **사소**:
+  - S1 before 두 번 복사는 그대로 둔다(무해).
+  - S2 NodeTable 읽기 중복은 Rebind의 계약 검사로 남긴다.
+  - S3 실패 Note의 빈 진단은 계획 오류에 Error 로그가 있어 그대로 둔다.
+  - S4 다시 spawn 까닭 로그에 노드 번호와 함께 NodeGuid를 낸다.

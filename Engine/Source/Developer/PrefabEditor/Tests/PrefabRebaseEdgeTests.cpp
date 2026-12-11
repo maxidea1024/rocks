@@ -218,7 +218,7 @@ TEST(PrefabRebase_SharedRootsRejectsOnlyThatPair) {
 
     REQUIRE(SetScore(*save.side.world, authors.target, RevisedScore));
     REQUIRE(ResavePair(save, authors));
-    LogCount shares("shares an object with another instance");
+    LogCount shares("shares an object with another rebased instance");
     REQUIRE(shares.started);
     PrefabEditSession* const sessions[] = {&two.outer, &two.variant};
     Array<PrefabRebaseResult> results(allocator);

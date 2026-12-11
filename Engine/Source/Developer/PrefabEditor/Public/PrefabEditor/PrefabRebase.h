@@ -103,9 +103,11 @@ struct PrefabRebaseResult {
 // LayeredNested() 층마다 그 prefab 키) → 다르면 sync.FillCaptureInput으로 지금 기록 S를 Capture하고
 // (PF7a1 — 고아·검토 항목을 옮긴다) S(baseRevision만 새 키)로 ResolvePrefabPlacement한 다음
 // 제자리 갱신 판정(16.24.2절 C1–C4 — options.respawnOnly면 건너뜀)이 맞으면 (옛·새 원형 차이 − S)
-// 단위만 새 원형 값으로 쓰고 추적 항목 원형을 바꾼다(id·handle 그대로, 중간 쓰기 실패면 Warning 뒤
-// 다시 spawn). 아니면 원형으로 다시 spawn한다(본문 행 다시 잇기·실패면 S로 되돌림 — 세션
-// 인스턴스와 같은 공용 부품).
+// 단위만 새 원형 값으로 쓰고 추적 항목 원형을 바꾼다(id·handle 그대로, 중간 쓰기 실패면 쓴 단위를
+// 옛 원형 값으로 되돌리고 Warning 뒤 다시 spawn). 아니면 원형으로 다시 spawn한다(본문 행 다시
+// 잇기·실패면 S로 되돌림 — 세션 인스턴스와 같은 공용 부품). 제자리 쓰기는 경로 API라 변경 통지
+// (CU5)가 나간다: 관찰자가 그 통지 안에서 이 인스턴스를 파괴·다시 spawn하거나 다른 단위를 바꾸는
+// 것은 계약 위반이다(쓰기 뒤 항목이 사라졌으면 Error 로그와 StaleHandle).
 // 파생 Entity ID가 같아 SoftEntityId·세이브 참조는 그대로 맞고, 본문의 강한·weak 객체 참조는 다시
 // 잇는다. fill이 준 Actor(addedRoots)는 파괴되고 인스턴스 추가 노드가 된다(옛 handle 무효 — 표
 // 갱신은 호출자). out은 들어올 때 비운다(old = current = instance). failure는 들어올 때 비운다.

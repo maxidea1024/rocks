@@ -427,5 +427,6 @@ NV4a3은 둘로 나눈다: NV4a3a(이 절), NV4a3b(경계 volume 바뀜의 tile 
 - 개정 36(2026-12-11): NV5 교차검증 반영 — 짓지 않은 편집 세션 저장은 byte 옮김(M1·ND15), Detour tile 내부 색인 검사 목록(M2), 형식에 높이 범위·레벨 상자와 데이터만 있는 navmesh 규칙(M3), World 접점 자리(RecordActorBatch 뒤·DestroyLevel 첫 요청)와 통지 억제는 소속 판정·NV5d(M4), 재배치 식(L1), 데이터 붙은 뒤 `Rebuild` 거부·BeginPlay 뒤 편입(L2), 데이터 없는 패키지 레벨 Warning(L3), UE 5.8 서술 정정(L4), 자리 키우기 원자성(L5), 붙이기 실패 포기(L6), layoutKey 구조체 크기(L7), needsStreaming 시작점·거짓 양성(L8), ND23은 둔 navmesh 경계 tile 다시 넣기(L9), tile 고르기는 `TilesOf`(L10), 차이 29–33. NV5a0 구현(`RequeueKeptTiles`, 시험 `NavDynamic_FailedBuildRequeuesKeptTiles`).
 - 개정 37(2026-12-11): NV5a1 구현(5.11절) — NV5a를 a1(형식·NavMesh 수준)·a2(World·subsystem)로 나눔, 판 불일치는 `Unsupported`, layer 0만, `NavBuildFingerprint`가 이름 pool을 받음, `NavMeshBuilder` 레벨 데이터 함수, `InitDetour` 공유.
 - 개정 38(2026-12-11): NV5a1 리뷰 반영(5.11절) — 읽기 검사 확대(빈 tile·off-mesh 거부·양자화·퇴화 변·같은 이름), 같은 상자 하나로, 지문은 이름 pool 필수·빌드 고정 값 포함, 원점 차이 한도.
+- 개정 41(2026-12-11): NV5b1 구현(5.11절) — `LevelAsset` navigation 필드, 저장 내보내기·옮기기, 쿠킹 옮기기(NV5b2에서 당김), 로더 읽기·넘기기.
 - 개정 40(2026-12-11): NV5a2 리뷰 반영(BV 상한 65534, 이름 먼저 맞춤, 걷는 영역 없음 표지, 첫 빌드 뒤 패키지 레벨 Warning, 지문 오류 분리)과 `ExportLevelData`·`CollectLevelNavBounds`(5.11절).
 - 개정 39(2026-12-11): NV5a2 구현(5.11절) — `navigationData`는 `Span`(호출 동안), World 호출 자리, subsystem 붙이기·쌓기·떼기·자리 키우기·시작 빌드·`Rebuild` 거부, `NavMeshBuilder::RemoveTile`.

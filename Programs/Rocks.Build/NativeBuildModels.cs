@@ -566,18 +566,28 @@ public sealed record ImportedMetadata(string Descriptor, string IdentityManifest
 
 /// <summary>
 /// Modular 확장 빌드의 바탕 값이다(Docs/Design/RocksStrata 30.4절 3·4). 게임 Editor 빌드가 설치 SDK manifest의 Editor 변형에서 읽어 넘긴다.
-/// 사용 예: <c>new ModularBase(buildId, "0.1.0", fingerprint, maxOrder + 1, [new("Paper2D", true)])</c>.
+/// 사용 예: <c>new ModularBase(buildId, "0.1.0", fingerprint, maxOrder + 1, [new("Paper2D", true)], [new("GltfImporter", path)])</c>.
 /// </summary>
 /// <param name="BuildId">호스트 실행 파일 manifest의 <c>buildId</c>(32자 소문자 16진)다. 확장 manifest가 그대로 싣는다(로더가 대조한다).</param>
 /// <param name="EngineVersion">호스트 manifest의 엔진 버전 철자(<c>주.부.수</c>)다.</param>
 /// <param name="ToolchainFingerprint">호스트 manifest의 툴체인 지문(64자 소문자 16진)이다.</param>
 /// <param name="FirstOrder">첫 행의 <c>order</c>다(호스트 manifest 최대 order + 1, 1 이상).</param>
 /// <param name="TargetPlugins">타깃 규칙의 플러그인 참조다(이름이 겹치지 않는다). manifest 최상위 <c>targetPlugins</c>에 이름 순서로 싣는다.</param>
+/// <param name="EnginePlugins">
+/// 호스트가 이미 실은 엔진 플러그인 가운데 이 확장(프로젝트)이 켠 것이다(이름이 겹치지 않고 빌드하는 플러그인 이름과도 겹치지 않는다).
+/// manifest <c>plugins</c>에 <c>root: "Engine"</c> 항목으로 싣는다(Docs/Design/RocksStrata 30.4절 2·4).
+/// </param>
 public sealed record ModularBase(string BuildId, string EngineVersion, string ToolchainFingerprint, int FirstOrder,
-    IReadOnlyList<ModularTargetPlugin> TargetPlugins);
+    IReadOnlyList<ModularTargetPlugin> TargetPlugins, IReadOnlyList<ModularEnginePlugin> EnginePlugins);
 
 /// <summary>확장 manifest의 타깃 플러그인 참조 하나다(<c>{ name, enabled }</c>).</summary>
 public sealed record ModularTargetPlugin(string Name, bool Enabled);
+
+/// <summary>
+/// 호스트가 이미 실은 엔진 플러그인 하나다. Manifest는 호스트 실행 파일 manifest <c>plugins</c>의 경로 그대로
+/// (<c>../Plugins/&lt;폴더&gt;/Binaries/&lt;Platform&gt;/&lt;manifest 파일 이름&gt;</c> — 실행 파일 manifest 폴더 기준)다.
+/// </summary>
+public sealed record ModularEnginePlugin(string Name, string Manifest);
 
 /// <summary>
 /// 링크 방식이다(Docs/Design/BuildTargets 3.8절 BD17, UE TargetLinkType). Monolithic은 모든 모듈을 정적 라이브러리로 실행 파일 하나에

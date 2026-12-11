@@ -40,6 +40,10 @@ struct LevelCookValues {
     Array<ObjectHandle> references;
     uint32 objectCount = 0;
     uint32 actorCount = 0;
+    // navigation 데이터(Navigation 5.6절 — 본문과 같은 배치·codec 규칙으로 옮긴다).
+    BulkDataRef navigation{};
+    WorldBodyCodec navigationCodec = WorldBodyCodec::None;
+    uint64 navigationRawBytes = 0;
 };
 
 template <class T>
@@ -97,6 +101,9 @@ Result<void> ExchangeLevelValues(ObjectRegistry& registry, const ObjectAccessCon
     SwapValue(level.entityLevels, values.entities);
     SwapValue(level.objectCount, values.objectCount);
     SwapValue(level.actorCount, values.actorCount);
+    SwapValue(level.navigationData, values.navigation);
+    SwapValue(level.navigationCodec, values.navigationCodec);
+    SwapValue(level.navigationRawBytes, values.navigationRawBytes);
     return Result<void>::Success();
 }
 
@@ -257,6 +264,9 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     BulkDataRef editorBody{};
     WorldBodyCodec editorCodec = WorldBodyCodec::None;
     uint64 editorRawBytes = 0;
+    BulkDataRef editorNavigation{};
+    WorldBodyCodec editorNavigationCodec = WorldBodyCodec::None;
+    uint64 editorNavigationRawBytes = 0;
     usize editorReferences = 0;
     {
         auto borrowed = registry.Resolve<LevelAsset>(access, asset);
@@ -277,6 +287,9 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         editorBody = level.body;
         editorCodec = level.bodyCodec;
         editorRawBytes = level.bodyRawBytes;
+        editorNavigation = level.navigationData;
+        editorNavigationCodec = level.navigationCodec;
+        editorNavigationRawBytes = level.navigationRawBytes;
         editorReferences = level.assetReferences.Size();
         for (const WorldBodyType& row : level.bodyTypes) {
             if (auto pushed = values.types.TryPushBack(row); !pushed) {
@@ -422,10 +435,11 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     // Cooked 본문은 sidecar 배치다(sidecar 출력이 없으면 쓰기가 패키지 안으로 돌린다 — 3.4절).
     // sidecar 항목은 압축이 없으므로 프로필 bulkCodec이 Zstd면 본문 자체를 압축한다(2.6절 본문
     // codec — 패키지 안 배치는 패키지 bulk codec이 맡는다).
+    const bool packBulk = context.sidecar != nullptr && context.profile != nullptr &&
+                          context.profile->bulkCodec == CookBulkCodec::Zstd;
     Array<uint8> packed(allocator);
     Span<const uint8> stored = cooked.bytes.View();
-    if (context.sidecar != nullptr && context.profile != nullptr &&
-        context.profile->bulkCodec == CookBulkCodec::Zstd) {
+    if (packBulk) {
         if (auto compressed =
                 CompressWorldBodyBytes(cooked.bytes.View(), MaxLevelBodyBytes, packed);
             !compressed) {
@@ -441,6 +455,56 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
     auto body = bulk.Add(stored, PackageBulkPlacement::Sidecar);
     if (!body) {
         return LevelCookFail(context, AssetDiagnosticCode::None, body.Error());
+    }
+
+    // navigation 데이터는 다시 짓지 않고 byte를 옮긴다(Navigation 5.6절 — 배치·codec은 본문 규칙).
+    // 읽거나 옮기지 못하면 Warning을 내고 데이터 없이 쿠킹한다(navmesh 때문에 레벨을 막지 않는다).
+    Array<uint8> navigationScratch(allocator);
+    Array<uint8> navigationPacked(allocator);
+    if (!editorNavigation.IsEmpty()) {
+        ErrorCode navigationError = ErrorCode::None;
+        auto navigationStored = context.bulkSource->ReadBulk(editorNavigation);
+        Result<Span<const uint8>> navigationBytes =
+            navigationStored ? DecodeWorldBodyBytes(editorNavigationCodec, editorNavigationRawBytes,
+                                                    MaxLevelBodyBytes, navigationStored.Value(),
+                                                    navigationScratch)
+                             : Result<Span<const uint8>>::Failure(navigationStored.Error());
+        if (!navigationBytes) {
+            navigationError = navigationBytes.Error();
+        } else {
+            Span<const uint8> navigationOut = navigationBytes.Value();
+            WorldBodyCodec navigationCodec = WorldBodyCodec::None;
+            uint64 navigationRaw = 0;
+            if (packBulk) {
+                if (auto compressed =
+                        CompressWorldBodyBytes(navigationOut, MaxLevelBodyBytes, navigationPacked);
+                    !compressed) {
+                    navigationError = compressed.Error();
+                } else {
+                    navigationRaw = navigationOut.Size();
+                    navigationOut = navigationPacked.View();
+                    navigationCodec = WorldBodyCodec::Zstd;
+                }
+            }
+
+            if (navigationError == ErrorCode::None) {
+                auto added = bulk.Add(navigationOut, PackageBulkPlacement::Sidecar);
+                if (added) {
+                    values.navigation = added.Value();
+                    values.navigationCodec = navigationCodec;
+                    values.navigationRawBytes = navigationRaw;
+                } else {
+                    navigationError = added.Error();
+                }
+            }
+        }
+
+        if (navigationError != ErrorCode::None) {
+            Log::Warning(LogLevelCook,
+                         "Level {Level} navigation data could not be cooked ({Error}); the level "
+                         "is cooked without navigation data",
+                         context.entry->id.value, ErrorCodeName(navigationError));
+        }
     }
 
     values.types.Clear();
