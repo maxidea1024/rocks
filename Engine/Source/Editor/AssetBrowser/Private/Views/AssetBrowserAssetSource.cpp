@@ -1,11 +1,11 @@
 #include "AssetBrowserAssetSource.h"
 
 #include "AssetBrowserAssetRow.h"
-#include "AssetBrowserView.h"
+#include "AssetBrowserRowHost.h"
 
 namespace rocks::editor {
 
-AssetBrowserAssetSource::AssetBrowserAssetSource(AssetBrowserView& view,
+AssetBrowserAssetSource::AssetBrowserAssetSource(AssetBrowserRowHost& view,
                                                  AssetBrowserViewMode mode) noexcept
     : view_(view), mode_(mode) {
 }
