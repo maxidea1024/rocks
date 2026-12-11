@@ -64,6 +64,18 @@ TILE_GROUT_PX = 6
 TILE_BEVEL_PX = 14
 TILE_NORMAL_STRENGTH = 3.0
 
+# 바닥 텍스처(M_ShowcaseFloor)다: 한 장이 바닥 2 × 2칸(한 칸 100 cm)이고, 격자 선은 칸 경계 양쪽
+# 2 cm씩이다. 수식 격자는 먼 곳에서 선이 화소보다 가늘어져 자글거리므로 밉맵 있는 텍스처로 굽는다.
+FLOOR_TEXTURE_SIZE = 1024
+FLOOR_TEXTURE_CELLS = 2
+FLOOR_CELL_CM = 100.0
+FLOOR_LINE_HALF_CM = 2.0
+# 칸 명암 둘(바둑 무늬)과 선 색이다(선형).
+FLOOR_TONES = (0.05, 0.065)
+FLOOR_LINE_COLOR = (0.16, 0.165, 0.175)
+# 화소 하나를 축마다 나누어 평균하는 표본 수다(밉 0의 선 가장자리 계단을 없앤다).
+FLOOR_SUPERSAMPLES = 8
+
 # 반사 환경 cube(줄 6 M_Cubemap)의 면 한 변이다.
 CUBE_FACE_SIZE = 256
 # 텍스처 배열(M_TextureArray)의 층 수와 한 변이다.
@@ -277,6 +289,36 @@ def tile_height(px, py):
     if edge < TILE_GROUT_PX:
         return 0.0
     return min(1.0, (edge - TILE_GROUT_PX) / TILE_BEVEL_PX)
+
+
+def floor_line_coverage(index):
+    """바닥 텍스처 한 축의 화소 index가 격자 선에 덮이는 비율(0..1)이다(화소 안 균등 표본 평균)."""
+    cell_px = FLOOR_TEXTURE_SIZE / FLOOR_TEXTURE_CELLS
+    covered = 0
+    for sample in range(FLOOR_SUPERSAMPLES):
+        position = (index + (sample + 0.5) / FLOOR_SUPERSAMPLES) / cell_px
+        fraction = position - math.floor(position)
+        edge_cm = min(fraction, 1.0 - fraction) * FLOOR_CELL_CM
+        if edge_cm < FLOOR_LINE_HALF_CM:
+            covered += 1
+    return covered / FLOOR_SUPERSAMPLES
+
+
+def write_floor_texture(path):
+    """RGB는 칸 명암(바둑)과 격자 선 색(sRGB), A는 선 mask(선형 — roughness를 고른다)다."""
+    size = FLOOR_TEXTURE_SIZE
+    cell_px = size // FLOOR_TEXTURE_CELLS
+    coverage = [floor_line_coverage(i) for i in range(size)]
+    image = Image.new("RGBA", (size, size))
+    pixels = image.load()
+    for y in range(size):
+        for x in range(size):
+            # 두 축 선의 합집합 덮임이다.
+            line = coverage[x] + coverage[y] - coverage[x] * coverage[y]
+            tone = FLOOR_TONES[((x // cell_px) + (y // cell_px)) % 2]
+            rgb = tuple(to_srgb8(tone + (c - tone) * line) for c in FLOOR_LINE_COLOR)
+            pixels[x, y] = rgb + (int(round(line * 255)),)
+    image.save(path, optimize=False)
 
 
 def write_tile_textures(albedo_path, normal_path, height_path):
@@ -723,19 +765,15 @@ def m_label(g):
 
 
 def m_floor(g):
-    # 월드 XY 100 cm 격자 선(두께 약 2 cm)과 100 cm 칸 바둑 무늬 명암(주기 200 cm)이다.
-    cells = g.div(g.mask(g.world_position(), "rg"), 100.0)
-    f = g.frac(cells)
-    edge = g.min_(f, g.one_minus(f))
-    line = g.one_minus(g.smoothstep(0.0, 0.02, g.min_(g.mask(edge, "r"), g.mask(edge, "g"))))
-    half_x = g.smoothstep(0.49, 0.51, g.frac(g.mul(g.mask(cells, "r"), 0.5)))
-    half_y = g.smoothstep(0.49, 0.51, g.frac(g.mul(g.mask(cells, "g"), 0.5)))
-    tone = g.lerp(0.05, 0.065, g.abs_(g.sub(half_x, half_y)))
+    # 월드 XY 100 cm 격자(T_ShowcaseFloor — 한 장이 2 × 2칸, 밉맵으로 먼 곳이 부드럽다)다. 선은 A
+    # mask로 더 매끈하다(roughness 0.4, 칸은 0.7).
+    uv = g.div(g.mask(g.world_position(), "rg"), FLOOR_CELL_CM * FLOOR_TEXTURE_CELLS)
+    floor = g.texture("T_ShowcaseFloor", uv)
     g.surface("DefaultLit",
-              BaseColor=g.lerp(g.mul(tone, (1.0, 1.0, 1.0)), (0.16, 0.165, 0.175), line),
-              Roughness=g.lerp(0.7, 0.4, line),
+              BaseColor=floor["RGB"],
+              Roughness=g.lerp(0.7, 0.4, floor["A"]),
               Specular=0.4)
-    return "Showcase floor: procedural 100 cm grid from world position.", {}
+    return "Showcase floor: 100 cm grid texture (mipmapped) mapped by world position.", {}
 
 
 def m_car_paint(g):
@@ -1279,7 +1317,7 @@ STANDARD_INSTANCES = [
     ("MI_Ceramic", (0.82, 0.82, 0.8), 0.0, 0.28, 0.6),
     ("MI_Rubber", (0.02, 0.02, 0.022), 0.0, 0.9, 0.3),
     ("MI_Gold", (1.0, 0.766, 0.336), 1.0, 0.22, 0.5),
-    ("MI_BrushedCopper", (0.955, 0.638, 0.538), 1.0, 0.45, 0.5),
+    ("MI_Copper", (0.955, 0.638, 0.538), 1.0, 0.45, 0.5),
     ("MI_Brass", (0.91, 0.78, 0.42), 1.0, 0.32, 0.5),
     ("MI_Chrome", (0.55, 0.556, 0.554), 1.0, 0.04, 0.5),
     ("MI_Pedestal", (0.11, 0.11, 0.12), 0.0, 0.5, 0.4),
@@ -1293,7 +1331,7 @@ EXHIBIT_ROWS = [
      ("MI_Ceramic", "Ceramic", "DefaultLit  |  instance  |  specular 0.6"),
      ("MI_Rubber", "Rubber", "instance  |  roughness 0.9  |  specular 0.3"),
      ("MI_Gold", "Gold", "metallic 1  |  roughness 0.22"),
-     ("MI_BrushedCopper", "Copper", "metallic 1  |  roughness 0.45"),
+     ("MI_Copper", "Copper", "metallic 1  |  roughness 0.45"),
      ("MI_Brass", "Brass", "metallic 1  |  roughness 0.32"),
      ("MI_Chrome", "Chrome", "metallic 1  |  roughness 0.04")],
     # 줄 2: shading model.
@@ -1346,6 +1384,7 @@ EXHIBIT_ROWS = [
 TEXTURES = [
     # (이름, 원천 파일, import 설정). 원천 파일이 None이면 import 설정이 원천을 준다(cube·배열).
     ("T_ShowcaseLabels", "T_ShowcaseLabels.png", ["--compressionSettings=BC7", "--srgb=false"]),
+    ("T_ShowcaseFloor", "T_ShowcaseFloor.png", []),
     ("T_ShowcaseTiles", "T_ShowcaseTiles.png", []),
     ("T_ShowcaseTilesN", "T_ShowcaseTilesN.png", ["--compressionSettings=Normalmap"]),
     ("T_ShowcaseTilesH", "T_ShowcaseTilesH.png", ["--compressionSettings=Grayscale",
@@ -1369,6 +1408,20 @@ def label_name(material):
     raise ValueError(f"make_showcase.py: unexpected material name {material}")
 
 
+def validate_exhibits():
+    """전시물 표를 쓰기 전에 검사한다: 줄마다 칸 수가 같고, 이름표 atlas 칸(LABEL_COLUMNS ×
+    LABEL_ROWS) 안에 들어간다. 어기면 아무것도 쓰지 않고 멈춘다(넘친 칸은 PIL이 조용히 잘라
+    다른 칸을 읽는 이름표가 된다)."""
+    columns = len(EXHIBIT_ROWS[0])
+    if any(len(row) != columns for row in EXHIBIT_ROWS):
+        sys.exit("make_showcase.py: every exhibit row needs the same number of columns")
+    count = sum(len(row) for row in EXHIBIT_ROWS)
+    capacity = LABEL_COLUMNS * LABEL_ROWS
+    if count > capacity:
+        sys.exit(f"make_showcase.py: {count} exhibits do not fit the {LABEL_COLUMNS} x "
+                 f"{LABEL_ROWS} label atlas ({capacity} cells)")
+
+
 def exhibits():
     result = []
     index = 0
@@ -1388,8 +1441,9 @@ def write_text(path, text):
 def import_script(items):
     lines = [
         "#!/usr/bin/env bash",
-        "# make_showcase.py가 만든 임포트 명령이다(직접 고치지 말 것). 저장소 뿌리에서 RocksCommandlet으로",
-        "# Content/Showcase를 지우고 다시 만든다. id는 고정이라 다시 돌려도 같다.",
+        "# Import commands generated by make_showcase.py (do not edit). Run from anywhere: it uses",
+        "# RocksCommandlet from the repository root to delete and rebuild Content/Showcase. Asset ids",
+        "# are fixed, so running it again gives the same assets.",
         "set -euo pipefail",
         'here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"',
         'repo="$(cd "$here/../../../../.." && pwd)"',
@@ -1405,6 +1459,8 @@ def import_script(items):
 
 
 def main():
+    # 표 검사가 먼저다(어기면 아무 파일도 쓰지 않는다).
+    validate_exhibits()
     os.makedirs(os.path.join(HERE, "Materials"), exist_ok=True)
     commands = []
     for name, file_name, builder in MESHES:
@@ -1414,6 +1470,7 @@ def main():
 
     entries = exhibits()
     write_label_atlas(os.path.join(HERE, "T_ShowcaseLabels.png"), entries)
+    write_floor_texture(os.path.join(HERE, "T_ShowcaseFloor.png"))
     write_tile_textures(os.path.join(HERE, "T_ShowcaseTiles.png"),
                         os.path.join(HERE, "T_ShowcaseTilesN.png"),
                         os.path.join(HERE, "T_ShowcaseTilesH.png"))
@@ -1484,8 +1541,6 @@ def exhibits_header():
     따로 놀지 않게 여기서 만든다."""
     rows = len(EXHIBIT_ROWS)
     columns = len(EXHIBIT_ROWS[0])
-    if any(len(row) != columns for row in EXHIBIT_ROWS):
-        sys.exit("make_showcase.py: every exhibit row needs the same number of columns")
     lines = [
         "#pragma once",
         "",

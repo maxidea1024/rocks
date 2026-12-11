@@ -3,6 +3,7 @@
 #include <Core/Text/String.h>
 #include <Engine/Engine.h>
 #include <Gameplay/LocalPlayer.h>
+#include <InputActions/ActionNameDictionary.h>
 #include <Object/ObjectRefArray.h>
 
 namespace rocks {
@@ -45,7 +46,7 @@ namespace detail {
 // 닫힌 묶음만 보게 한다(Docs/Design/EngineRuntime 18.6절).
 struct GameInstanceServices {
     explicit GameInstanceServices(Allocator& allocator) noexcept
-        : subsystems(allocator), worldSubsystems(allocator) {
+        : subsystems(allocator), worldSubsystems(allocator), actionNames(allocator) {
     }
 
     Engine* engine = nullptr;
@@ -53,6 +54,9 @@ struct GameInstanceServices {
     // OpenWorld가 만드는 World의 Subsystem 목록이다(설정 목록 + GameplayWorldSubsystem). World가
     // Shutdown까지 Span을 쥐므로 client가 소유한다.
     Array<WorldSubsystemType> worldSubsystems;
+    // 액션 이름 사전이다(Docs/Design/InputActions 8.5절 —
+    // GameInstanceConfig::actionNameDirectories로 OnEngineStart가 GameInstance 생성 전에 빌드한다).
+    input::ActionNameDictionary actionNames;
     // GameInstance Subsystem을 조회 창에 보이는지다(초기화 뒤 참, 정리 전에 거짓).
     bool visible = false;
 };
@@ -76,6 +80,14 @@ struct GameInstanceConfig {
     // StartGameInstance가 여는 기본 맵이다(이름이 비면 시작이 InvalidArgument — UE도 기본 맵이
     // 없으면 실패한다). 첫 LocalPlayer의 입력 장치 번호는 0이다.
     MapDesc defaultMap;
+    // 액션 이름 사전의 원천 폴더다(Docs/Design/InputActions 8.5절 — 보통 엔진·프로젝트·플러그인
+    // `Config/InputActions`). OnEngineStart가 GameInstance를 만들기 전에 폴더마다 `*.json5`를 이름
+    // 순으로 읽어 사전을 빌드한다(GameInstance::ActionNames). 없는 폴더는 건너뛴다(모두 없으면 빈
+    // 사전). 원천 오류가 있으면 오류 목록을 Error 로그로 남기고 OnEngineStart가 InvalidArgument로
+    // 실패한다(깨진 사전으로 게임을 돌리지 않는다).
+    Span<const StringView> actionNameDirectories;
+    // actionNameDirectories를 읽는 파일 시스템이다(빌림, 없으면 platform::PhysicalFileSystem()).
+    platform::FileSystem* actionNameFiles = nullptr;
 };
 
 // 게임 세션 하나다(UE UGameInstance, 18.2절). 엔진 Registry의 리플렉션 객체로 Engine 수명 동안
@@ -126,6 +138,16 @@ public:
     template <class T>
     T* GetSubsystem() const noexcept {
         return services_->subsystems.template Get<T>();
+    }
+
+    // 액션 이름 사전이다(Docs/Design/InputActions 8.5절 — 스크립트의 `Action("Gameplay.Jump")`가 이
+    // 사전으로 액션 실효 id를 찾는다). OnInit부터 GameInstance가 정리될 때까지 같은 사전이다.
+    // 읽기 전용이라 여러 스레드가 함께 읽는다.
+    //
+    // 사용 예:
+    //   const input::ActionNameIndex jump = ActionNames().Find("Gameplay.Jump");
+    const input::ActionNameDictionary& ActionNames() const noexcept {
+        return services_->actionNames;
     }
 
     // 시작 때 생략한 GameInstance Subsystem이다(진단용).

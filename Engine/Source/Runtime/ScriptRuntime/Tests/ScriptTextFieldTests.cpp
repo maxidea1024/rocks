@@ -1,12 +1,16 @@
 #include <ReflectionTestFixtures/ScriptTextFixture.generated.h>
 #include <ReflectionTestFixtures/ReflectionTestFixtures.module.generated.h>
+#include <Base/InitializerList.h>
+#include <Base/NumericLimits.h>
 #include <Core/Error.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Fatal.h>
 #include <Localization/Text.h>
 #include <Localization/TextContext.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
+#include <Object/PathKey.h>
 #include <Object/PropertyPath.h>
 #include <Object/TypeRegistry.h>
 #include <ScriptRuntime/ScriptRuntime.h>
@@ -20,7 +24,9 @@
 // 결과 저장), native `Text` 인자·반환·`Result<Text>`(빈 값·실패), 서술자가 다른 필드 묶기의 거부
 // 사유, 모든 Text 버퍼의 해제를 본다. EI5b4a(23.11절)는 Sparks 클래스 `Text`·`Text?` 필드가 엔진
 // Text 필드로 등록되어 캡처 초기값·VM 쓰기 → 엔진 읽기·엔진 쓰기 → VM 읽기가 오가는지 본다. EI5b4b
-// (23.12절)는 Sparks struct의 `Text`·`Text?` 멤버(엔진 Text 상자 멤버)를 같은 길로 본다.
+// (23.12절)는 Sparks struct의 `Text`·`Text?` 멤버(엔진 Text 상자 멤버)를 같은 길로 본다. EI5b4c1
+// (23.13절)은 `Array<Text>` 클래스 필드·struct 멤버(빈 Text 원소는 null)와 `Map<K, Text>`의 거부
+// 사유를 본다.
 using namespace rocks;
 using namespace rocks::test::script_runtime;
 using reflection_fixture::CaptionTarget;
@@ -163,6 +169,114 @@ constexpr TypeId BadgeType{0, 0x504};
 constexpr Guid PackId{0, 0x521};
 constexpr Guid LabelId{0, 0x531};
 constexpr Guid HintId{0, 0x532};
+
+// EI5b4c1: `Array<Text>` 클래스 필드와 struct 멤버다.
+constexpr StringView ArrayProgram = R"(struct Shelf {
+    var Names: Array<Text> = [];
+}
+
+class Listed : CaptionTarget {
+    var Lines: Array<Text> = [Loc("ScriptTextField.First", "First")];
+    var Blank: Text;
+    var Box = Shelf();
+
+    fn Fill(who: string) {
+        Lines = [Loc("ScriptTextField.Hello", "Hello {Name}", Name: who), Blank];
+        Box = Shelf(Names: [Loc("ScriptTextField.Shelf", "Shelf")]);
+    }
+
+    fn LineAt(i: int): Text? {
+        return Lines[i];
+    }
+
+    fn LineCount(): int {
+        return Lines.Count;
+    }
+}
+)";
+
+constexpr StringView ArrayManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Listed", "id": "00000000000000000000000000000505", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Shelf", "id": "00000000000000000000000000000506", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listed.Lines", "id": "00000000000000000000000000000541", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listed.Blank", "id": "00000000000000000000000000000542", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listed.Box", "id": "00000000000000000000000000000543", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Shelf.Names", "id": "00000000000000000000000000000551", "aliases": [], "retired": false }
+] })json";
+
+constexpr TypeId ListedType{0, 0x505};
+constexpr Guid LinesId{0, 0x541};
+constexpr Guid BoxId{0, 0x543};
+constexpr Guid NamesId{0, 0x551};
+
+// EI5b4c2: `Map<int32, Text>` 클래스 필드와 struct 멤버다(형식 지움 Map의 Text 값 칸).
+constexpr StringView MapProgram = R"(struct Shelf {
+    var Names: Map<int32, Text> = [];
+}
+
+class Listed : CaptionTarget {
+    var Captions: Map<int32, Text> = [1: Loc("ScriptTextField.One", "One")];
+    var Blank: Text;
+    var Box = Shelf();
+
+    fn Fill(who: string) {
+        Captions = [1: Loc("ScriptTextField.Hello", "Hello {Name}", Name: who), 2: Blank];
+        Box = Shelf(Names: [7: Loc("ScriptTextField.Shelf", "Shelf")]);
+    }
+
+    fn CaptionAt(key: int32): Text? {
+        return Captions[key];
+    }
+
+    fn ShelfAt(key: int32): Text? {
+        return Box.Names[key];
+    }
+
+    fn CaptionCount(): int {
+        return Captions.Count;
+    }
+}
+)";
+
+constexpr StringView MapManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Listed", "id": "00000000000000000000000000000505", "aliases": [], "retired": false },
+{ "kind": "type", "name": "Game/Main.Shelf", "id": "00000000000000000000000000000506", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listed.Captions", "id": "00000000000000000000000000000544", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listed.Blank", "id": "00000000000000000000000000000542", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Listed.Box", "id": "00000000000000000000000000000543", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Shelf.Names", "id": "00000000000000000000000000000551", "aliases": [], "retired": false }
+] })json";
+
+constexpr Guid CaptionsId{0, 0x544};
+
+// outer(0이면 없음)·field[key](int32 키) 경로다(binary 키 — wire는 경로가 산다).
+struct KeyedPath {
+    explicit KeyedPath(Allocator& allocator) noexcept : wire(allocator) {
+    }
+
+    PropertyPath Make(Guid outer, Guid field, int32 key) noexcept {
+        PathKeyValue value;
+        value.kind = ValueKind::Int32;
+        value.signedInteger = key;
+        wire.Clear();
+        if (!AppendPathKey(value, wire)) {
+            platform::Fatal("test path key encoding failed");
+        }
+
+        usize count = 0;
+        if (outer != Guid{}) {
+            steps[count++] = PathStep{outer};
+        }
+
+        steps[count++] = PathStep{field, 0, PathSelector::Key};
+        keys[0] = PathKey{value.kind, wire.View()};
+        return PropertyPath{Span<const PathStep>(steps, count), Span<const PathKey>(keys, 1)};
+    }
+
+    Array<uint8> wire;
+    PathStep steps[2] = {};
+    PathKey keys[1] = {};
+};
 
 struct DetachAtExit {
     sparks::VmSession& session;
@@ -577,6 +691,267 @@ TEST(ScriptTextField_SparksStructMembersAreEngineTexts) {
             CHECK(returned("Pinned.LabelOf").View() == StringView("Owner Kim"));
             REQUIRE(write(LabelId, Text()));
             CHECK(returned("Pinned.LabelOf").View() == StringView("<none>"));
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        runtime.Session().DetachAll();
+        REQUIRE(runtime.UnregisterClasses());
+    }
+}
+
+// `Array<Text>`·`Map<int32, Text>` 클래스 필드·struct 멤버는 엔진 Array<Text>·형식 지움 Map의
+// Text 값이다: 캡처 초기값, VM 쓰기 → 엔진 원소·값 읽기(빈 Text), 엔진 쓰기(교체·없는 키 넣기·빈
+// Text) → VM 읽기.
+TEST(ScriptTextField_TextArraysAndMaps) {
+    SystemAllocator allocator;
+    TypeRegistry types(allocator);
+    ModuleRegistration registration(types, allocator);
+    REQUIRE(generated::ReflectionTestFixtures::RegisterModuleTypes(registration));
+    StringBuilder<SchemaBytes> schema(allocator);
+    REQUIRE(ExpandSchema(types, {}, SchemaText, schema));
+    {
+        ObjectRegistry registry(allocator, types, {0x5446, 5});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), ArrayProgram, "Main.spark", ArrayManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        DetachAtExit detach{runtime.Session()};
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        if (!linked) {
+            FailWith("link", reason.View());
+        }
+
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        sparks::VmExecution& execution = runtime.Session().Execution();
+        {
+            auto made = registry.NewObject<CaptionTarget>(access, ListedType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            const auto call = [&](StringView method, Span<const uint64> scalars = {},
+                                  Span<sparks::VmBuffer* const> buffers = {}) noexcept {
+                auto called =
+                    runtime.Session().Call(instance, *linked.Value(),
+                                           FunctionNamed(*module, method), scalars, {}, buffers);
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            const auto lineAt = [&](uint64 index) noexcept {
+                String out(allocator);
+                const uint64 scalars[] = {index};
+                const Text* text = nullptr;
+                if (!call("Listed.LineAt", scalars) || execution.ReturnedBuffers().Size() != 1 ||
+                    !ScriptHost::TextOfBuffer(execution.ReturnedBuffers()[0], text)) {
+                    static_cast<void>(out.TryAssign("<fail>"));
+                } else if (text == nullptr) {
+                    static_cast<void>(out.TryAssign("<none>"));
+                } else {
+                    out = SourceOf(allocator, *text);
+                }
+
+                execution.ReleaseReturned();
+                return out;
+            };
+            // outer(0이면 없음)·field의 index 원소를 푼다.
+            const auto element = [&](Guid outer, Guid field, uint32 index) noexcept {
+                FieldValue value(allocator);
+                PathStep steps[2] = {};
+                usize count = 0;
+                if (outer != Guid{}) {
+                    steps[count++] = PathStep{outer};
+                }
+
+                steps[count++] = PathStep{field, index, PathSelector::Index};
+                if (!PathRead(registry, access, handle,
+                              PropertyPath{Span<const PathStep>(steps, count)}, value) ||
+                    value.kind != ValueKind::Text) {
+                    String failed(allocator);
+                    static_cast<void>(failed.TryAssign("<fail>"));
+                    return failed;
+                }
+
+                return SourceOf(allocator, value.text);
+            };
+            const auto count = [&](Guid outer, Guid field) noexcept -> usize {
+                PathStep steps[2] = {};
+                usize used = 0;
+                if (outer != Guid{}) {
+                    steps[used++] = PathStep{outer};
+                }
+
+                steps[used++] = PathStep{field};
+                auto counted = PathCount(registry, access, handle,
+                                         PropertyPath{Span<const PathStep>(steps, used)});
+                return counted ? counted.Value() : NumericLimits<usize>::Max();
+            };
+
+            // 캡처 초기값.
+            CHECK(count(Guid{}, LinesId) == 1);
+            CHECK(element(Guid{}, LinesId, 0).View() == StringView("First"));
+            CHECK(count(BoxId, NamesId) == 0);
+
+            // VM 쓰기 → 엔진 원소 읽기(빈 Text 원소).
+            auto who = execution.NewString("Kim");
+            REQUIRE(who);
+            sparks::VmBuffer* const arguments[] = {who.Value()};
+            REQUIRE(call("Listed.Fill", {}, arguments));
+            execution.Release(who.Value());
+            REQUIRE(count(Guid{}, LinesId) == 2);
+            CHECK(element(Guid{}, LinesId, 0).View() == StringView("Hello Kim"));
+            CHECK(element(Guid{}, LinesId, 1).View() == StringView(""));
+            REQUIRE(count(BoxId, NamesId) == 1);
+            CHECK(element(BoxId, NamesId, 0).View() == StringView("Shelf"));
+
+            // 엔진 원소 쓰기 → VM 읽기.
+            FieldValue value(allocator);
+            value.kind = ValueKind::Text;
+            value.text = Text::FromValue("Engine line");
+            const PathStep second[] = {{LinesId, 1, PathSelector::Index}};
+            REQUIRE(PathWrite(registry, access, handle,
+                              PropertyPath{Span<const PathStep>(second, 1)}, value));
+            CHECK(lineAt(1).View() == StringView("Engine line"));
+            CHECK(lineAt(0).View() == StringView("Hello Kim"));
+            value.text = Text();
+            REQUIRE(PathWrite(registry, access, handle,
+                              PropertyPath{Span<const PathStep>(second, 1)}, value));
+            CHECK(lineAt(1).View() == StringView("<none>"));
+        }
+
+        REQUIRE(registry.Shutdown(access));
+        runtime.Session().DetachAll();
+        REQUIRE(runtime.UnregisterClasses());
+    }
+
+    // Map<int32, Text>: 클래스 필드와 struct 멤버.
+    {
+        ObjectRegistry registry(allocator, types, {0x5446, 6});
+        const ObjectAccessContext access = registry.OwnerAccess();
+        Compiled compiled(allocator);
+        const sparks::BytecodeModule* module =
+            compiled.Build(schema.View(), MapProgram, "Main.spark", MapManifest);
+        if (module == nullptr) {
+            FailWith("compile", compiled.FirstDiagnostic());
+        }
+
+        REQUIRE(module);
+        ScriptRuntime runtime(allocator, registry, access);
+        DetachAtExit detach{runtime.Session()};
+        StringBuilder<256> reason(allocator);
+        auto linked = runtime.AddModule(*module, reason);
+        if (!linked) {
+            FailWith("link", reason.View());
+        }
+
+        REQUIRE(linked);
+        if (!runtime.RegisterClasses(*linked.Value(), reason)) {
+            FailWith("register", reason.View());
+        }
+
+        sparks::VmExecution& execution = runtime.Session().Execution();
+        {
+            auto made = registry.NewObject<CaptionTarget>(access, ListedType, {}, {});
+            REQUIRE(made);
+            const ObjectHandle handle = made.Value().Handle();
+            const uint32 instance = runtime.Session().Find(runtime.Host().ToVm(handle).Value());
+            REQUIRE(instance != sparks::NoBytecodeIndex);
+            KeyedPath path(allocator);
+            const auto call = [&](StringView method, Span<const uint64> scalars = {},
+                                  Span<sparks::VmBuffer* const> buffers = {}) noexcept {
+                auto called =
+                    runtime.Session().Call(instance, *linked.Value(),
+                                           FunctionNamed(*module, method), scalars, {}, buffers);
+                return called && called.Value().outcome == sparks::VmOutcome::Returned;
+            };
+            // method(key)가 돌려준 Text를 푼다.
+            const auto returned = [&](StringView method, int32 key) noexcept {
+                String out(allocator);
+                const uint64 scalars[] = {static_cast<uint64>(key)};
+                const Text* text = nullptr;
+                if (!call(method, scalars) || execution.ReturnedBuffers().Size() != 1 ||
+                    !ScriptHost::TextOfBuffer(execution.ReturnedBuffers()[0], text)) {
+                    static_cast<void>(out.TryAssign("<fail>"));
+                } else if (text == nullptr) {
+                    static_cast<void>(out.TryAssign("<none>"));
+                } else {
+                    out = SourceOf(allocator, *text);
+                }
+
+                execution.ReleaseReturned();
+                return out;
+            };
+            const auto value = [&](Guid outer, Guid field, int32 key) noexcept {
+                FieldValue read(allocator);
+                if (!PathRead(registry, access, handle, path.Make(outer, field, key), read) ||
+                    read.kind != ValueKind::Text) {
+                    String failed(allocator);
+                    static_cast<void>(failed.TryAssign("<fail>"));
+                    return failed;
+                }
+
+                return SourceOf(allocator, read.text);
+            };
+            const auto write = [&](Guid outer, Guid field, int32 key, Text text) noexcept {
+                FieldValue written(allocator);
+                written.kind = ValueKind::Text;
+                written.text = Move(text);
+                return PathWrite(registry, access, handle, path.Make(outer, field, key), written)
+                    .IsOk();
+            };
+            const auto count = [&](Guid outer, Guid field) noexcept -> usize {
+                PathStep steps[2] = {};
+                usize used = 0;
+                if (outer != Guid{}) {
+                    steps[used++] = PathStep{outer};
+                }
+
+                steps[used++] = PathStep{field};
+                auto counted = PathCount(registry, access, handle,
+                                         PropertyPath{Span<const PathStep>(steps, used)});
+                return counted ? counted.Value() : NumericLimits<usize>::Max();
+            };
+
+            // 캡처 초기값(`Loc` 값 하나, 빈 멤버 Map).
+            CHECK(count(Guid{}, CaptionsId) == 1);
+            CHECK(value(Guid{}, CaptionsId, 1).View() == StringView("One"));
+            CHECK(count(BoxId, NamesId) == 0);
+
+            // VM 쓰기 → 엔진 값 읽기(빈 Text 값 — 0 값 필드를 넣은 항목).
+            auto who = execution.NewString("Kim");
+            REQUIRE(who);
+            sparks::VmBuffer* const arguments[] = {who.Value()};
+            REQUIRE(call("Listed.Fill", {}, arguments));
+            execution.Release(who.Value());
+            REQUIRE(count(Guid{}, CaptionsId) == 2);
+            CHECK(value(Guid{}, CaptionsId, 1).View() == StringView("Hello Kim"));
+            CHECK(value(Guid{}, CaptionsId, 2).View() == StringView(""));
+            REQUIRE(count(BoxId, NamesId) == 1);
+            CHECK(value(BoxId, NamesId, 7).View() == StringView("Shelf"));
+
+            // 엔진 쓰기 → VM 읽기: 있는 키 교체, 없는 키 넣기, 빈 Text(null), struct 멤버 값.
+            REQUIRE(write(Guid{}, CaptionsId, 2, Text::FromValue("Engine caption")));
+            CHECK(returned("Listed.CaptionAt", 2).View() == StringView("Engine caption"));
+            CHECK(returned("Listed.CaptionAt", 1).View() == StringView("Hello Kim"));
+            REQUIRE(write(Guid{}, CaptionsId, 5, Text::FromValue("Fresh")));
+            REQUIRE(call("Listed.CaptionCount"));
+            REQUIRE(execution.ReturnedSlots().Size() == 1);
+            CHECK(execution.ReturnedSlots()[0] == 3);
+            execution.ReleaseReturned();
+            CHECK(returned("Listed.CaptionAt", 5).View() == StringView("Fresh"));
+            REQUIRE(write(Guid{}, CaptionsId, 2, Text()));
+            CHECK(returned("Listed.CaptionAt", 2).View() == StringView("<none>"));
+            REQUIRE(write(BoxId, NamesId, 7, Text::FromValue("Engine shelf")));
+            CHECK(returned("Listed.ShelfAt", 7).View() == StringView("Engine shelf"));
         }
 
         REQUIRE(registry.Shutdown(access));

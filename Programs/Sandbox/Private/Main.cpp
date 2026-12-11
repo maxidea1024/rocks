@@ -41,6 +41,9 @@
 //                                  W 키 눌림을 넣는다
 //                                  --ignore-input은 시험용으로 창·게임패드 입력을 pawn에 넘기지
 //                                  않는다(capture가 사람 입력에 흔들리지 않게)
+//                                  --fixed-frame-delta는 시험용으로 창 모드도 고정 프레임
+//                                  시간(1/60초)으로 돈다(자동 노출·Time 머티리얼이 프레임 수로만
+//                                  정해진다)
 //                                  --resize-at-frame N은 시험용으로 N번째 프레임에 창 client
 //                                  크기를 1000×600으로 바꾼다
 //                                  --camera-path <rotate|fast|cut|cut-reference>는 시험용으로 장면
@@ -54,7 +57,9 @@
 //                                  (Docs/Design/SplashScreen 4절)
 //                                  --showcase materials는 기본 맵 대신 머티리얼 쇼케이스 맵을
 //                                  채운다(Docs/Design/MaterialSystem 20장). asset.cooked_root를
-//                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다
+//                                  주지 않으면 TestContent 쿠킹을 쓰고, 그 쿠킹이 없으면 실패다.
+//                                  --showcase-tour는 자동 투어(카메라 루프 — 20.12절)로 시작한다
+//                                  (T 키가 투어와 자유 이동을 바꾼다)
 //   Sandbox --shader-reload-self-test
 //                                  장치마다 감시 재컴파일만 돈다(ShaderSystem 16.3절 SSD78 — 시험
 //                                  루트 원문을 고쳐 쓰고 교체·픽셀·실패 유지·저장 → 교체 시간,
@@ -88,21 +93,19 @@ using rocks::Span;
 using rocks::StringView;
 
 int Usage() noexcept {
-    fprintf(stderr,
-            "usage: Sandbox [--self-test] [--gpu-validation] | --engine-shader-self-test | "
-            "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
-            "--renderer-self-test | "
-            "--splash-self-test | --showcase-self-test | "
-            "--audio-tone [--seconds N] | "
-            "--microphone [--seconds N] | "
-            "--engine [--window] [--frames N] "
-            "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] [--no-render] "
-            "[--no-splash] [--ignore-input] [--preview-mesh <asset-id>] [--preview-placement x y z pitch yaw roll "
-            "scale] [--capture <png> [--capture-frame N]] "
-            "[--camera-path rotate|fast|cut|cut-reference] [--showcase materials] "
-            "[--config <file>] "
-            "[--set=<target>=<value>]... [--trace=<channels>]... "
-            "[--trace-file <path>]\n");
+    fprintf(stderr, "usage: Sandbox [--self-test] [--gpu-validation] | --engine-shader-self-test | "
+                    "--cooked-shader-self-test | --texture-self-test | --shader-reload-self-test | "
+                    "--renderer-self-test | --splash-self-test | --showcase-self-test | "
+                    "--audio-tone [--seconds N] | --microphone [--seconds N] | "
+                    "--engine [--window] [--frames N] "
+                    "[--graphics=auto|d3d12|d3d11|vulkan|opengl] [--graphics-validation] "
+                    "[--no-render] [--no-splash] [--ignore-input] [--fixed-frame-delta] "
+                    "[--preview-mesh <asset-id>] "
+                    "[--preview-placement x y z pitch yaw roll scale] "
+                    "[--capture <png> [--capture-frame N]] "
+                    "[--camera-path rotate|fast|cut|cut-reference] "
+                    "[--showcase materials [--showcase-tour]] [--config <file>] "
+                    "[--set=<target>=<value>]... [--trace=<channels>]... [--trace-file <path>]\n");
     return 2;
 }
 
@@ -234,6 +237,10 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
             options.noSplash = true;
         } else if (Is(argument, "--ignore-input")) {
             options.ignoreInput = true;
+        } else if (Is(argument, "--fixed-frame-delta")) {
+            options.fixedFrameDelta = true;
+        } else if (Is(argument, "--showcase-tour")) {
+            options.showcaseTour = true;
         } else if (Is(argument, "--no-render")) {
             options.render = false;
         } else if (Is(argument, "--graphics-validation")) {
@@ -323,6 +330,11 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
     // 설정으로 더한다(쇼케이스 에셋이 그 쿠킹에 있다 — MaterialSystem 20.2절).
     rocks::SystemAllocator showcaseAllocator;
     rocks::String showcaseCookedRoot(showcaseAllocator);
+    // 자동 투어는 쇼케이스 맵에만 있다(20.12절).
+    if (options.showcaseTour && options.showcase == sandbox::SandboxShowcase::None) {
+        return Usage();
+    }
+
     if (options.showcase != sandbox::SandboxShowcase::None) {
         // 쇼케이스 맵은 미리보기 메시를 두지 않는다(기본 맵 전용 인자).
         if (!engine || previewGiven) {

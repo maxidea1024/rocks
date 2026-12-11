@@ -1110,7 +1110,7 @@ struct ScriptClassOps {
     template <class T>
     static void ArrayElementShape(const ScriptFieldRecord& field, uint8& bank,
                                   uint8& slots) noexcept {
-        if constexpr (IsSameV<T, String>) {
+        if constexpr (IsSameV<T, String> || IsSameV<T, Text>) {
             bank = BufBank;
             slots = 1;
         } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
@@ -1224,6 +1224,24 @@ struct ScriptClassOps {
                 if (auto added = AppendElement(field, index, out, Move(made)); !added) {
                     return added;
                 }
+            } else if constexpr (IsSameV<T, Text>) {
+                // 원소의 null은 빈 Text다(19장 b-D9). 다른 종류 버퍼는 모양 손상이다.
+                const auto* child =
+                    reinterpret_cast<const sparks::VmBuffer*>(static_cast<usize>(element[0]));
+                const Text* text = nullptr;
+                if (!ScriptHost::TextOfBuffer(child, text)) {
+                    Log::Error(LogScriptClass,
+                               "Script field {Field} of {Class} element {Index} is not a Text "
+                               "value",
+                               field.name, field.ownerName, index);
+                    return Result<void>::Failure(ErrorCode::InvalidArgument);
+                }
+
+                if (auto added =
+                        AppendElement(field, index, out, text != nullptr ? text->Clone() : Text());
+                    !added) {
+                    return added;
+                }
             } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
                 SoftObjectRef<Object> made(out.GetAllocator());
                 made.asset = AssetId{ScriptHost::AssetOfSlots(element[0], element[1])};
@@ -1335,7 +1353,8 @@ struct ScriptClassOps {
             return sized;
         }
 
-        if (auto reserved = children.TryReserve(IsSameV<T, String> ? size : 0); !reserved) {
+        if (auto reserved = children.TryReserve(IsSameV<T, String> || IsSameV<T, Text> ? size : 0);
+            !reserved) {
             return reserved;
         }
 
@@ -1357,6 +1376,19 @@ struct ScriptClassOps {
                 }
 
                 static_cast<void>(children.TryPushBack(made.Value())); // 예약했다
+                element[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
+            } else if constexpr (IsSameV<T, Text>) {
+                // 빈 Text 원소는 null이다(19장 b-D9).
+                auto made = runtime.host_.TextBufferOf(execution, item);
+                if (!made) {
+                    release();
+                    return Result<void>::Failure(made.Error());
+                }
+
+                if (made.Value() != nullptr) {
+                    static_cast<void>(children.TryPushBack(made.Value())); // 예약했다
+                }
+
                 element[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
             } else if constexpr (IsSameV<T, SoftObjectRef<Object>>) {
                 // Sparks `Soft<T>` 원소는 에셋 하나다(없음·하위 경로가 없다 — EI2f3).
@@ -1736,8 +1768,9 @@ struct ScriptClassOps {
             slots = mirror->slots;
         } else if (IsTagValue(type)) {
             bank = ScalarBank; // Map 값 `Tag`는 이름 번호 하나다(18장 22.5절 a2-D2)
-        } else if (type.kind == ValueKind::Utf8String || type.kind == ValueKind::Struct) {
-            bank = BufBank;
+        } else if (type.kind == ValueKind::Utf8String || type.kind == ValueKind::Struct ||
+                   type.kind == ValueKind::Text) {
+            bank = BufBank; // Map 값 Text는 Text 버퍼 하나다(19장 23.14절 — 빈 Text는 null)
         } else if (type.kind == ValueKind::WeakObjectReference) {
             bank = RefBank;
         } else {
@@ -1810,6 +1843,17 @@ struct ScriptClassOps {
             if (auto assigned = value.string.TryAssign(sparks::VmStringOf(text)); !assigned) {
                 return assigned;
             }
+        } else if (type.kind == ValueKind::Text) {
+            // Map 값의 null은 빈 Text다(19장 b-D9). 다른 종류 버퍼는 모양 손상이다(호출자가 원소
+            // 번호와 함께 원인 로그).
+            const auto* child =
+                reinterpret_cast<const sparks::VmBuffer*>(static_cast<usize>(slots[0]));
+            const Text* text = nullptr;
+            if (!ScriptHost::TextOfBuffer(child, text)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            value.text = text != nullptr ? text->Clone() : Text();
         } else if (type.kind == ValueKind::SoftObjectReference) {
             value.guid = ScriptHost::AssetOfSlots(slots[0], slots[1]);
         } else if (type.kind == ValueKind::WeakObjectReference) {
@@ -1886,6 +1930,19 @@ struct ScriptClassOps {
             }
 
             static_cast<void>(children.TryPushBack(made.Value())); // 예약했다
+            element[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
+        } else if (type.kind == ValueKind::Text) {
+            // 빈 Text 값은 null 원소다(19장 b-D9 — 빌려 줄 자식이 없다).
+            auto made = runtime.host_.TextBufferOf(execution, value.text);
+            if (!made) {
+                why = "could not be converted to a script Text";
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (made.Value() != nullptr) {
+                static_cast<void>(children.TryPushBack(made.Value())); // 예약했다
+            }
+
             element[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
         } else if (type.kind == ValueKind::SoftObjectReference) {
             // Sparks `Soft<T>` 값은 에셋 하나다(없음·하위 경로가 없다 — EI2f3).
@@ -2264,6 +2321,8 @@ struct ScriptClassOps {
             return ArrayOpsOf<double, ValueKind::Float64>();
         case ValueKind::Utf8String:
             return ArrayOpsOf<String, ValueKind::Utf8String>();
+        case ValueKind::Text:
+            return ArrayOpsOf<Text, ValueKind::Text>();
         case ValueKind::SoftObjectReference:
             return ArrayOpsOf<SoftObjectRef<Object>, ValueKind::SoftObjectReference>();
         case ValueKind::WeakObjectReference:
@@ -3791,6 +3850,9 @@ struct ScriptClassOps {
                 out = ValueType{ScalarKindOf(inner), TypeId{}};
             } else if (inner == "string") {
                 out = ValueType{ValueKind::Utf8String, TypeId{}};
+            } else if (inner == "Text") {
+                // 원소·Map 값 `Text`는 엔진 Text다(19장 23.13절 — 빈 Text 원소는 null).
+                out = ValueType{ValueKind::Text, TypeId{}};
             } else if (inner == "Tag") {
                 // 원소 `Tag`(18장 22.5절 a2-D5 — 엔진 tags::Tag, 없음이 없다).
                 if (!types.AcquireValueType(TypeIdOf<tags::Tag>(), TypeKind::Struct)) {
@@ -3964,6 +4026,12 @@ struct ScriptClassOps {
             return BoxedOf<C<uint64>, uint64>(field);
         case ValueKind::Utf8String:
             return BoxedOf<C<String>, String>(field);
+        case ValueKind::Text:
+            if constexpr (IsSameV<C<Text>, Array<Text>>) {
+                return BoxedOf<Array<Text>, Text>(field); // Set<Text>는 없다(SL — `==`가 없다)
+            } else {
+                return ScriptHost::BoxedMember{};
+            }
         case ValueKind::SoftObjectReference:
             return BoxedOf<C<SoftObjectRef<Object>>, SoftObjectRef<Object>>(field);
         default:
