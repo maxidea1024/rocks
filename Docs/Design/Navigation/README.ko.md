@@ -1,6 +1,6 @@
 # Rocks 내비게이션(Navigation) 상세 설계
 
-기준일: 2026-12-11, 개정 59(NV6c 리뷰 반영, 개정 58 NV6c 세부, 개정 57 NV6b 리뷰 반영, 개정 56 NV6b 경로 관찰 구현, 개정 55 NV6a2 리뷰 반영, 개정 54 NV6a2 설계 보강, 개정 53 NV6a1 리뷰 반영, 개정 52 NV6a1 off-mesh link 빌드, 개정 51 NV6 상세 교차검증 반영, 개정 50 NV6 상세, 개정 49 NV5d 재확인 반영, 개정 48 NV5d 리뷰 반영, 개정 47 NV5d ModifiersOnly 레벨 데이터 구현, 개정 46 NV5d 상세 교차검증 반영, 개정 45 NV5d 상세, 개정 44 NV5c 미상주 tile 결과 구현, 개정 43 NV5c 상세, 개정 42 NV5b2 쿠킹 지문 Warning·설정 등록, 개정 41 NV5b1 저장·쿠킹·로드, 개정 40 NV5a2 리뷰 반영·`ExportLevelData`, 개정 39 NV5a2 World 접점·붙이기 — 개정 이력은 4.11절).
+기준일: 2026-12-12, 개정 64(NV7a1 세부, 개정 63 NV7 상세 교차검증 반영, 개정 62 NV7 상세, 개정 61 NV6d 리뷰 반영, 개정 60 NV6d 세부, 개정 59 NV6c 리뷰 반영, 개정 58 NV6c 세부, 개정 57 NV6b 리뷰 반영, 개정 56 NV6b 경로 관찰 구현, 개정 55 NV6a2 리뷰 반영, 개정 54 NV6a2 설계 보강, 개정 53 NV6a1 리뷰 반영, 개정 52 NV6a1 off-mesh link 빌드, 개정 51 NV6 상세 교차검증 반영, 개정 50 NV6 상세, 개정 49 NV5d 재확인 반영, 개정 48 NV5d 리뷰 반영, 개정 47 NV5d ModifiersOnly 레벨 데이터 구현, 개정 46 NV5d 상세 교차검증 반영, 개정 45 NV5d 상세, 개정 44 NV5c 미상주 tile 결과 구현, 개정 43 NV5c 상세, 개정 42 NV5b2 쿠킹 지문 Warning·설정 등록, 개정 41 NV5b1 저장·쿠킹·로드, 개정 40 NV5a2 리뷰 반영·`ExportLevelData`, 개정 39 NV5a2 World 접점·붙이기 — 개정 이력은 4.11절).
 
 이 문서 묶음은 [컴포넌트 도입](../ComponentCatalog/08-OutsideFolder.ko.md) 8.5절 선행 CR30(내비게이션)의 상세 설계다. CR30은 AI·내비 컴포넌트 묶음 CM16의 첫 선행이다(나머지 선행은 AI 컨트롤러 CR39, AI 런타임 CR31). 구조와 기본값은 UE 5.8.4 `NavigationSystem` 모듈(`UNavigationSystemV1`·`ARecastNavMesh`)을 따르고, navmesh 생성·질의는 Recast·Detour를 쓴다([전체 구현 계획](../EngineImplementationPlan.ko.md) 19절).
 
@@ -19,3 +19,4 @@
 | [4. 단계·결정](04-StagesDecisions.ko.md) | 단계 NV1–NV8, NV1–NV3 구현 세부, 시험, 결정 ND1–, UE와 다른 점, 개정 이력 |
 | [5. 레벨 navigation 데이터](05-LevelNavigationData.ko.md) | NV5 — 레벨 패키지 tile 저장·붙이기·떼기, 지문, 재배치, 미상주 tile, 결정 ND14–ND23 |
 | [6. link·경로 관찰·비동기 질의](06-LinksAsyncQueries.ko.md) | NV6 — off-mesh link, 경로 무효화 통지, 비동기 경로 찾기, `RandomPointInNavigableRadius`, 결정 ND24–ND33 |
+| [7. crowd·sliced 경로 질의](07-Crowd.ko.md) | NV7 — DetourCrowd 반입, UE 기능 patch, `NavCrowd`·`NavCrowdAgent`, `NavCrowdManager`, 결정 ND34–ND45 |

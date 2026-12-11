@@ -37,7 +37,9 @@ enum class ElementKind : uint8 {
     String,
     Struct,
     // 엔진 Tag 원소(`n` — Scalar 1, 없음이 없다 — 18장 22.5절 EI5a2b).
-    Tag
+    Tag,
+    // 엔진 ClassRef 원소(`zs1` — 이름 번호, null은 0 — 23장 27.9절 g4c1-D3).
+    Class
 };
 
 ElementKind ElementKindOf(const ValueType& type) noexcept {
@@ -57,6 +59,8 @@ ElementKind ElementKindOf(const ValueType& type) noexcept {
         return ElementKind::Scalar;
     case ValueKind::SoftObjectReference:
         return ElementKind::Soft;
+    case ValueKind::ClassReference:
+        return ElementKind::Class;
     case ValueKind::WeakObjectReference:
         return ElementKind::Weak;
     case ValueKind::ObjectReference:
@@ -86,6 +90,7 @@ void ElementShape(const ValueType& type, uint8& bank, uint8& slots) noexcept {
     switch (ElementKindOf(type)) {
     case ElementKind::Scalar:
     case ElementKind::Tag:
+    case ElementKind::Class:
         bank = ContainerScalarBank;
         slots = 1;
         return;
@@ -247,6 +252,8 @@ Result<void> ScriptHost::ReadElement(sparks::VmExecution& execution, const PathT
 
         AssetSlots(value.guid, slots[0], slots[1]);
         return Result<void>::Success();
+    case ElementKind::Class:
+        return ClassSlotsOf(value.guid, 1, slots);
     case ElementKind::Weak:
     case ElementKind::StrongRef: {
         auto encoded = ToVm(value.reference);
@@ -372,6 +379,10 @@ Result<void> ScriptHost::ElementValue(const ValueType& type, const uint64* slots
         }
 
         return Result<void>::Success();
+    case ElementKind::Class:
+        return ClassOfSlots(slots, 1, "a container element", out.guid)
+                   ? Result<void>::Success()
+                   : Result<void>::Failure(ErrorCode::TypeMismatch);
     case ElementKind::Weak:
     case ElementKind::StrongRef:
         out.reference = slots[0] != 0 && Observable(slots[0]) ? FromVm(slots[0]) : ObjectHandle{};
@@ -477,6 +488,12 @@ sparks::VmFaultKind ScriptHost::GetContainerField(sparks::VmHostCall& call, cons
                 }
 
                 AssetSlots(keys[index].guid, slots[0], slots[1]);
+            } else if (ElementKindOf(keyType) == ElementKind::Class) {
+                // 키 `Class<T>`는 이름 번호 하나다(23장 27.11절 g4d-D4 — ScalarsOf는 최상위 모양).
+                if (auto numbered = ClassSlotsOf(keys[index].guid, 1, slots); !numbered) {
+                    read = Result<void>::Failure(numbered.Error());
+                    break;
+                }
             } else {
                 uint64 scalar[MaxValueSlots] = {};
                 if (!ScalarsOf(keyType, keys[index], scalar)) {

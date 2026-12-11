@@ -147,6 +147,17 @@ UiWindow* UiWindowSet::Primary() noexcept {
     return primary_.IsNull() ? nullptr : windows_[primary_].Get();
 }
 
+bool UiWindowSet::AnyMenusOpen() noexcept {
+    for (usize index = 0; index < windows_.SlotCount(); ++index) {
+        const SlotHandle handle = windows_.HandleAt(index);
+        if (!handle.IsNull() && windows_[handle]->App().HasOpenPopups()) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 Result<void> UiWindowSet::CollectWindows(Array<UiWindow*>& out) noexcept {
     out.Clear();
     if (UiWindow* primary = Primary()) {
@@ -279,10 +290,10 @@ Result<void> UiWindowSet::AttachChrome(UiWindow& host, bool modal) noexcept {
     auto built = bar.Value()->Construct(
         {.title = Move(titleLabel),
          .leftContent = Move(menu),
-         // 모달 창은 최소화·최대화 단추를 끈다(41.3절 — UE
-         // SupportsMinimize·SupportsMaximize(false)).
-         .canMinimize = !modal,
-         .canMaximize = !modal && window->IsResizable(),
+         // 모달 창과 최소화·최대화를 허용하지 않는 창은 단추를 끈다(41.3절 — UE
+         // SupportsMinimize·SupportsMaximize(false), SWindowTitleBar IsEnabled(HasMinimizeBox)).
+         .canMinimize = !modal && window->IsMinimizable(),
+         .canMaximize = !modal && window->IsResizable() && window->IsMaximizable(),
          .makeLabel =
              TitleFactory::CreateLambda([this](const Text& text, const FontStyle& font) noexcept {
                  return MakeTitle(text, font);

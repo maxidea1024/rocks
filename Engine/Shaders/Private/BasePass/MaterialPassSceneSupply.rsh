@@ -10,7 +10,8 @@
 //
 // UE 함수 경계를 그대로 둔다: ViewportUvToBufferUv(UE ViewportUVToBufferUV — clamp 없음)와
 // ClampToBufferBilinear(UE ClampSceneTextureUV 비-PP 갈래)는 helper이고 문맥 함수는 계약대로 조합한다.
-// GBuffer scene texture·AO·DBuffer 조회는 RS5f2다(그 전에는 0 — 공급 표의 미구현 범위).
+// GBuffer scene texture·실제 AO·DBuffer 조회는 RS5f2다(그 전에는 GBuffer·DBuffer 0, AO 1 — 공급 표의
+// 미구현 범위).
 #pragma once
 
 #include "/Engine/Shared/SceneSupplyLayout.h"
@@ -86,8 +87,9 @@ float2 MaterialPassSceneTextureDefaultUvOf(MaterialInputs c) {
 
 // UE SceneTextureLookup의 RS5f1 값이다. SceneDepth는 깊이를 네 채널에 복제한다(UE float → float4 암묵
 // 변환), CustomDepth는 custom depth가 없어 먼 깊이(UE DepthDummy device Z 0)를 복제한다,
-// SeparateTranslucency는 1이다(UE "todo" 값), CustomStencil·나머지는 0이다(GBuffer·AO는 RS5f2). 깊이는
-// UE처럼 filtered와 무관한 point 표본이다.
+// SeparateTranslucency는 1이다(UE "todo" 값), AmbientOcclusion은 1이다(UE 화면 AO가 없을 때의 흰
+// 텍스처 — 실제 AO는 RS5f2), CustomStencil·나머지는 0이다(GBuffer는 RS5f2). 깊이는 UE처럼 filtered와
+// 무관한 point 표본이다.
 float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bool filtered) {
     if (sceneTextureId == SceneTextureIdSceneDepth) {
         return MaterialPassSceneDepthAtUv(bufferUv).xxxx;
@@ -97,7 +99,8 @@ float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bo
         return MaterialPassConvertFromDeviceZ(SceneCustomDepthDummyDeviceZ).xxxx;
     }
 
-    if (sceneTextureId == SceneTextureIdSeparateTranslucency) {
+    if (sceneTextureId == SceneTextureIdSeparateTranslucency ||
+        sceneTextureId == SceneTextureIdAmbientOcclusion) {
         return float4(1.0, 1.0, 1.0, 1.0);
     }
 

@@ -139,15 +139,15 @@ Result<void> SliderWidget::SetValue(float value) noexcept {
 
     value_ = next;
     if (auto element = CachedElement()) {
-        ApplyProperties(*element);
+        ReapplyProperties(*element);
     }
 
     LogNotifyFailure(NotifyChanged<&SliderWidget::value_>(), "value");
     return Result<void>::Success();
 }
 
-void SliderWidget::ApplyProperties(Element& element) noexcept {
-    (void)StaticElementCast<Slider>(element).SetValue(value_);
+void SliderWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
+    report.Check("value", StaticElementCast<Slider>(element).SetValue(value_));
 }
 
 Result<SharedPtr<Element>> SliderWidget::BuildElement(ObjectRegistry& objects) noexcept {

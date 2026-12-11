@@ -1,6 +1,9 @@
+#include <Core/Diagnostics/LogSystem.h>
+#include <Core/Diagnostics/RuntimeLogSink.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Text/Json.h>
+#include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
 #include <UiCore/StyleRegistry.h>
@@ -251,11 +254,14 @@ TEST(ToolElements_DockJsonValidatesBeforeReplacingAndImportsLegacy) {
         R"({"formatVersion":1,"layoutVersion":3,"root":{"type":"horizontal","fraction":1}})",
         R"({"formatVersion":1,"layoutVersion":3,"root":{"type":"stack","tabs":["A","A"],"activeTab":"A"}})",
         R"({"formatVersion":1,"layoutVersion":3,"root":{"type":"stack","tabs":["A"],"activeTab":"B"}})",
-        R"({"formatVersion":1,"layoutVersion":3,"root":{"type":"stack","tabs":["X"],"activeTab":"X"}})",
+        // 모르는 탭이어도 같은 ID가 두 번 나오면 손상이다(6.2절).
+        R"({"formatVersion":1,"layoutVersion":3,"root":{"type":"stack","tabs":["X","A","X"],"activeTab":"A"}})",
     };
     for (const auto input : invalid) {
-        CHECK(!manager.RestoreLayout(
-            3, {reinterpret_cast<const uint8*>(input.Data()), input.ByteCount()}));
+        CHECK(
+            manager
+                .RestoreLayout(3, {reinterpret_cast<const uint8*>(input.Data()), input.ByteCount()})
+                .Error() == ErrorCode::CorruptData);
         CHECK(manager.IsActive("A"));
     }
 
@@ -263,6 +269,228 @@ TEST(ToolElements_DockJsonValidatesBeforeReplacingAndImportsLegacy) {
     REQUIRE(manager.RestoreLayout(
         3, {reinterpret_cast<const uint8*>(empty.Data()), empty.ByteCount()}));
     CHECK(!manager.IsOpen("A"));
+}
+
+namespace {
+
+// 도킹 Warning을 세고 마지막 메시지를 남긴다(6.2절 모르는 탭 알림).
+class DockWarningSink final : public RuntimeLogSink {
+public:
+    explicit DockWarningSink(Allocator& allocator) noexcept : last(allocator) {
+    }
+
+    Result<void> Write(const LogEvent& event) noexcept override {
+        if (event.level == LogLevel::Warning && event.category == "ToolElements.DockManager") {
+            ++warnings;
+            last.Clear();
+            return last.TryAppend(event.message);
+        }
+
+        return Result<void>::Success();
+    }
+
+    uint32 warnings = 0;
+    String last;
+};
+
+} // namespace
+
+// 등록하지 않은 탭은 빼고 나머지 배치를 복원한다: 빈 묶음·분할 정리, 빠진 활성 탭은 마지막 남은
+// 탭, Warning 하나(6.2절 — UE FTabManager가 생성기 없는 탭을 넘기는 것과 같다).
+TEST(ToolElements_DockRestoreSkipsUnknownTabs) {
+    SystemAllocator allocator;
+    DockWarningSink sink(allocator);
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Trace;
+    LogSystem logs(allocator, config);
+    REQUIRE(logs.AddSink(sink));
+    REQUIRE(logs.Start());
+    {
+        LogInstallScope installed(logs);
+        DockManager manager(allocator);
+        constexpr StringView ids[] = {"A", "B", "C"};
+        for (StringView id : ids) {
+            auto header = SharedPtr<Frame>::TryMake(allocator, allocator);
+            auto panel = SharedPtr<Frame>::TryMake(allocator, allocator);
+            REQUIRE(header && panel);
+            REQUIRE(manager.RegisterTab({id, header.Value(), panel.Value()}));
+        }
+
+        // 왼쪽 묶음은 활성 탭 X가 빠져 A가 활성, 오른쪽 세로 분할은 Y 묶음이 없어져 B·C 묶음이
+        // 분할 자리를 차지한다.
+        constexpr StringView mixed = R"({"formatVersion":1,"layoutVersion":1,"root":{
+            "type":"horizontal","fraction":0.25,
+            "first":{"type":"stack","tabs":["X","A"],"activeTab":"X"},
+            "second":{"type":"vertical","fraction":0.5,
+                "first":{"type":"stack","tabs":["Y"],"activeTab":"Y"},
+                "second":{"type":"stack","tabs":["B","C"],"activeTab":"C"}}}})";
+        REQUIRE(manager.RestoreLayout(
+            1, {reinterpret_cast<const uint8*>(mixed.Data()), mixed.ByteCount()}));
+        (void)logs.Pump();
+        CHECK(sink.warnings == 1);
+        CHECK(sink.last.View().Contains("2 unregistered"));
+        CHECK(sink.last.View().Contains("X, Y"));
+        CHECK(manager.IsActive("A"));
+        CHECK(manager.IsActive("C"));
+        CHECK(manager.IsOpen("B"));
+        CHECK(!manager.IsActive("B"));
+
+        Array<uint8> saved(allocator);
+        REQUIRE(manager.SaveLayout(1, saved));
+        JsonDocument document(allocator);
+        REQUIRE(document.Parse({reinterpret_cast<const char*>(saved.Data()), saved.Size()})
+                    .Succeeded());
+        const auto root = document.Root().Find("root");
+        CHECK(root.Find("type").GetString() == "horizontal");
+        CHECK(root.Find("first").Find("tabs").Size() == 1);
+        CHECK(root.Find("second").Find("type").GetString() == "stack");
+        CHECK(root.Find("second").Find("tabs").Size() == 2);
+        CHECK(root.Find("second").Find("activeTab").GetString() == "C");
+
+        // 올라간 B·C 묶음의 parent는 가로 분할이다: 둘을 닫으면 분할이 접혀 A 묶음만 남는다.
+        REQUIRE(manager.CloseTab("B"));
+        REQUIRE(manager.CloseTab("C"));
+        CHECK(manager.IsActive("A"));
+        {
+            Array<uint8> collapsed(allocator);
+            REQUIRE(manager.SaveLayout(1, collapsed));
+            JsonDocument folded(allocator);
+            REQUIRE(
+                folded.Parse({reinterpret_cast<const char*>(collapsed.Data()), collapsed.Size()})
+                    .Succeeded());
+            CHECK(folded.Root().Find("root").Find("type").GetString() == "stack");
+        }
+
+        // 세로 분할의 양쪽이 다 비면 분할도 없어지고, 가로 분할의 남은 묶음이 root로 올라간다
+        // (parent 없음 — 그 뒤 분할 도킹·닫기가 root에서 이어진다).
+        constexpr StringView promoted = R"({"formatVersion":1,"layoutVersion":1,"root":{
+            "type":"horizontal","fraction":0.4,
+            "first":{"type":"vertical","fraction":0.5,
+                "first":{"type":"stack","tabs":["P"],"activeTab":"P"},
+                "second":{"type":"stack","tabs":["Q"],"activeTab":"Q"}},
+            "second":{"type":"stack","tabs":["A","B"],"activeTab":"B"}}})";
+        REQUIRE(manager.RestoreLayout(
+            1, {reinterpret_cast<const uint8*>(promoted.Data()), promoted.ByteCount()}));
+        CHECK(manager.IsActive("B"));
+        REQUIRE(manager.Dock("C", "A", DockSide::Right));
+        REQUIRE(manager.CloseTab("A"));
+        REQUIRE(manager.CloseTab("B"));
+        CHECK(manager.IsActive("C"));
+        {
+            Array<uint8> single(allocator);
+            REQUIRE(manager.SaveLayout(1, single));
+            JsonDocument folded(allocator);
+            REQUIRE(folded.Parse({reinterpret_cast<const char*>(single.Data()), single.Size()})
+                        .Succeeded());
+            CHECK(folded.Root().Find("root").Find("type").GetString() == "stack");
+            CHECK(folded.Root().Find("root").Find("activeTab").GetString() == "C");
+        }
+
+        // 손상된 ID가 로그 줄을 망치지 않는다: 64 byte에서 자르고 제어 문자는 '?'다.
+        constexpr StringView odd = R"({"formatVersion":1,"layoutVersion":1,"root":{
+            "type":"stack","activeTab":"A","tabs":[
+            "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL",
+            "Q\u0001R","A"]}})";
+        REQUIRE(manager.RestoreLayout(
+            1, {reinterpret_cast<const uint8*>(odd.Data()), odd.ByteCount()}));
+        (void)logs.Pump();
+        CHECK(sink.last.View().Contains(
+            "LLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLLL..., Q?R"));
+        const uint32 afterOdd = sink.warnings;
+
+        // 모르는 탭이 많으면 앞의 8개만 이름으로 적는다.
+        constexpr StringView many = R"({"formatVersion":1,"layoutVersion":1,"root":{
+            "type":"stack","activeTab":"B",
+            "tabs":["U1","U2","U3","U4","U5","U6","U7","U8","U9","U10","B"]}})";
+        REQUIRE(manager.RestoreLayout(
+            1, {reinterpret_cast<const uint8*>(many.Data()), many.ByteCount()}));
+        (void)logs.Pump();
+        CHECK(sink.warnings == afterOdd + 1);
+        CHECK(sink.last.View().Contains("10 unregistered"));
+        CHECK(sink.last.View().Contains("U8 and 2 more"));
+        CHECK(!sink.last.View().Contains("U9"));
+        CHECK(manager.IsActive("B"));
+        CHECK(!manager.IsOpen("A"));
+
+        // 바이너리 형식도 같다: 선택된 Z가 빠져 A가 활성이다.
+        constexpr uint8 legacy[] = {'D', 'O', 'C', 'K', 1, 0, 0, 0, 1, 0, 0,   0, 1, 0, 2, 0,
+                                    0,   0,   0,   0,   0, 0, 1, 0, 0, 0, 'Z', 1, 0, 0, 0, 'A'};
+        REQUIRE(manager.RestoreLegacyLayout(1, legacy));
+        (void)logs.Pump();
+        CHECK(sink.warnings == afterOdd + 2);
+        CHECK(sink.last.View().Contains("1 unregistered"));
+        CHECK(manager.IsActive("A"));
+        CHECK(!manager.IsOpen("B"));
+
+        // 모두 아는 탭이면 Warning이 없다.
+        REQUIRE(manager.RestoreLayout(1, saved.View()));
+        (void)logs.Pump();
+        CHECK(sink.warnings == afterOdd + 2);
+    }
+
+    logs.Stop();
+}
+
+// 문서에 탭이 있는데 등록한 탭이 하나도 남지 않으면 빈 창으로 바꾸지 않고 NotFound로 기존 배치를
+// 둔다(6.2절). 모르는 ID 중복은 묶음 사이·바이너리에서도 CorruptData다.
+TEST(ToolElements_DockRestoreKeepsLayoutWhenNoTabRemains) {
+    SystemAllocator allocator;
+    DockWarningSink sink(allocator);
+    LogSystemConfig config;
+    config.mode = LogMode::Manual;
+    config.globalMinimum = LogLevel::Trace;
+    LogSystem logs(allocator, config);
+    REQUIRE(logs.AddSink(sink));
+    REQUIRE(logs.Start());
+    {
+        LogInstallScope installed(logs);
+        DockManager manager(allocator);
+        auto header = SharedPtr<Frame>::TryMake(allocator, allocator);
+        auto panel = SharedPtr<Frame>::TryMake(allocator, allocator);
+        REQUIRE(header && panel);
+        REQUIRE(manager.RegisterTab({"A", header.Value(), panel.Value()}));
+        REQUIRE(manager.OpenTab("A"));
+
+        constexpr StringView unknownOnly = R"({"formatVersion":1,"layoutVersion":1,"root":{
+            "type":"horizontal","fraction":0.5,
+            "first":{"type":"stack","tabs":["X"],"activeTab":"X"},
+            "second":{"type":"stack","tabs":["Y"],"activeTab":"Y"}}})";
+        CHECK(manager
+                  .RestoreLayout(1, {reinterpret_cast<const uint8*>(unknownOnly.Data()),
+                                     unknownOnly.ByteCount()})
+                  .Error() == ErrorCode::NotFound);
+        (void)logs.Pump();
+        CHECK(sink.warnings == 1);
+        CHECK(sink.last.View().Contains("kept the current layout"));
+        CHECK(sink.last.View().Contains("X, Y"));
+        CHECK(manager.IsActive("A"));
+
+        constexpr uint8 legacyUnknown[] = {'D', 'O', 'C', 'K', 1, 0, 0, 0, 1, 0, 0, 0, 1,  0,
+                                           1,   0,   0,   0,   0, 0, 0, 0, 1, 0, 0, 0, 'Z'};
+        CHECK(manager.RestoreLegacyLayout(1, legacyUnknown).Error() == ErrorCode::NotFound);
+        CHECK(manager.IsActive("A"));
+
+        constexpr StringView crossDuplicate = R"({"formatVersion":1,"layoutVersion":1,"root":{
+            "type":"horizontal","fraction":0.5,
+            "first":{"type":"stack","tabs":["X","A"],"activeTab":"A"},
+            "second":{"type":"stack","tabs":["X"],"activeTab":"X"}}})";
+        CHECK(manager
+                  .RestoreLayout(1, {reinterpret_cast<const uint8*>(crossDuplicate.Data()),
+                                     crossDuplicate.ByteCount()})
+                  .Error() == ErrorCode::CorruptData);
+        CHECK(manager.IsActive("A"));
+
+        constexpr uint8 legacyDuplicate[] = {'D', 'O', 'C', 'K', 1,   0, 0, 0, 1, 0,  0,
+                                             0,   1,   0,   2,   0,   0, 0, 0, 0, 0,  0,
+                                             1,   0,   0,   0,   'Z', 1, 0, 0, 0, 'Z'};
+        CHECK(manager.RestoreLegacyLayout(1, legacyDuplicate).Error() == ErrorCode::CorruptData);
+        CHECK(manager.IsActive("A"));
+        (void)logs.Pump();
+        CHECK(sink.warnings == 2);
+    }
+
+    logs.Stop();
 }
 
 // 탭 머리는 활성 "Docking.Tab"을 따르고, 만든 관리자가 없어져도 옮겨 간 관리자에서 그대로
@@ -310,4 +538,37 @@ TEST(ToolElements_DockTabHeaderFollowsThemeAfterTransfer) {
     CHECK(math::IsNearlyEqual(header->GetDesiredSize().y, before + 10 * taller.verticalPaddingScale,
                               math::KindaSmallNumber<float>));
     app.SetRoot({});
+}
+
+// 생성기 탭의 표시 이름(Docs/Design/Localization 9.2d절 LZ2d3): 등록한 Text를 복제해 쥐고(목록
+// 정보와 같은 주소) 다른 영역으로 옮겨도 같은 문구다. 이름 없이 등록한 탭과 모르는 id는 null이다.
+TEST(ToolElements_DockSpawnerKeepsTheDisplayNameText) {
+    SystemAllocator allocator;
+    auto source = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    auto destination = SharedPtr<DockManager>::TryMake(allocator, allocator);
+    REQUIRE(source && destination);
+    const auto spawner = []() noexcept {
+        return DockTabSpawner::CreateLambda([](Allocator&) noexcept -> Result<DockTabViews> {
+            return Result<DockTabViews>::Failure(ErrorCode::NotReady);
+        });
+    };
+    constexpr TextLiteral name = Loc("Test.Dock.OutputLog", "Output Log");
+    REQUIRE(
+        source.Value()->RegisterSpawner("Log", name, {}, DockRole::Panel, true, true, spawner()));
+    REQUIRE(source.Value()->RegisterSpawner("Plain", Text(), {}, DockRole::Panel, true, true,
+                                            spawner()));
+    const Text* held = source.Value()->DisplayName("Log");
+    REQUIRE(held != nullptr);
+    CHECK(held->IsIdentical(name));
+    auto info = source.Value()->TabInfo(0);
+    REQUIRE(info);
+    CHECK(info.Value().displayName == held);
+    CHECK(source.Value()->DisplayName("Plain") == nullptr);
+    CHECK(source.Value()->DisplayName("Missing") == nullptr);
+
+    REQUIRE(source.Value()->TransferTabTo("Log", *destination.Value()));
+    CHECK(source.Value()->DisplayName("Log") == nullptr);
+    const Text* moved = destination.Value()->DisplayName("Log");
+    REQUIRE(moved != nullptr);
+    CHECK(moved->IsIdentical(name));
 }

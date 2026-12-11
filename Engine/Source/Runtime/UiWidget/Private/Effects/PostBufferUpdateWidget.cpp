@@ -135,11 +135,11 @@ void PostBufferUpdateWidget::SetDestination(SlotHandle destination) noexcept {
     updates_.Clear();
     destination_ = destination;
     if (auto live = CachedElement()) {
-        ApplyProperties(*live);
+        ReapplyProperties(*live);
     }
 }
 
-void PostBufferUpdateWidget::ApplyProperties(Element& element) noexcept {
+void PostBufferUpdateWidget::ApplyProperties(Element& element, PropertyApplyReport&) noexcept {
     auto& native = StaticElementCast<PostBufferUpdate>(element);
     if (updates_.IsEmpty() && bufferUpdates_.IsEmpty()) {
         native.SetDestination(destination_);

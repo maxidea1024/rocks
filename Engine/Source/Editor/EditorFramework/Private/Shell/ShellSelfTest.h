@@ -28,7 +28,9 @@ namespace rocks::editor {
 class EditorNotifications;
 class ShellFileNotices;
 class ShellLevels;
+class ProjectsWindow;
 class RecentProjects;
+class ShellAutosave;
 class ShellProgress;
 class ShellProjectSwitch;
 
@@ -56,7 +58,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
                        ShellFileNotices& fileNotices, ShellProgress& progress,
                        const ShellElementTree& elementTree, RecentProjects& recent,
-                       ShellProjectSwitch& projectSwitch, config::ConfigContext* settings,
+                       ShellProjectSwitch& projectSwitch, ProjectsWindow& projectsWindow,
+                       config::ConfigContext* settings, const ShellAutosave* autosave,
                        StringView selfTestType, bool scratchProject,
                        const SharedPtr<ui::TextShaper>& shaper) noexcept;
 

@@ -506,6 +506,48 @@
       ]
     },
     {
+      "name": "Armory",
+      "id": "5a7e0000000000000000000000000018",
+      "kind": "object",
+      "base": "Component",
+      "fields": [
+        {
+          "name": "Kind",
+          "id": "5a7e00000000000000000000000001b1",
+          "type": "Class<Actor>?",
+          "access": "readWrite"
+        },
+        {
+          "name": "Kinds",
+          "id": "5a7e00000000000000000000000001b2",
+          "type": "Array<Class<Actor>>"
+        }
+      ],
+      "functions": [
+        {
+          "name": "Pick",
+          "id": "5a7e00000000000000000000000001b3",
+          "parameters": [
+            {
+              "name": "index",
+              "type": "int32"
+            }
+          ],
+          "returns": "Class<Actor>?"
+        },
+        {
+          "name": "Arm",
+          "id": "5a7e00000000000000000000000001b4",
+          "parameters": [
+            {
+              "name": "kind",
+              "type": "Class<Actor>?"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Error",
       "id": "5a7e0000000000000000000000000014",
       "kind": "enum",

@@ -1,4 +1,4 @@
-// Material showcase (MaterialSystem 20.4): Translucent smoke: turbulent noise drifting over Time, soft Fresnel edge.
+// Material showcase (MaterialSystem 20.4): Translucent smoke: turbulent noise drifting over Time, soft Fresnel edge, DepthFade 25 cm.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -164,6 +164,22 @@
           },
           {
             "id": "a9c3150a-d511-5110-9add-c2e42443998c",
+            "type": "Material.DepthFade",
+            "typeVersion": 1
+          },
+          {
+            "id": "bae22a56-0c7b-52c4-bf3e-b0d1a854010a",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 25.0
+              }
+            }
+          },
+          {
+            "id": "d40491f1-a413-52af-8f63-1bb4f7558299",
             "type": "Material.SurfaceFromShadingModel",
             "typeVersion": 1,
             "properties": {
@@ -327,27 +343,47 @@
           },
           {
             "from": [
-              "27cb5e01-cc7a-5e94-8e77-c18dc3b3470f",
-              "Result"
-            ],
-            "to": [
-              "a9c3150a-d511-5110-9add-c2e42443998c",
-              "EmissiveColor"
-            ]
-          },
-          {
-            "from": [
               "efce22c7-9efe-5cbc-bc44-0b63a228ce63",
               "Result"
             ],
             "to": [
               "a9c3150a-d511-5110-9add-c2e42443998c",
-              "Opacity"
+              "InOpacity"
+            ]
+          },
+          {
+            "from": [
+              "bae22a56-0c7b-52c4-bf3e-b0d1a854010a",
+              "Result"
+            ],
+            "to": [
+              "a9c3150a-d511-5110-9add-c2e42443998c",
+              "FadeDistance"
+            ]
+          },
+          {
+            "from": [
+              "27cb5e01-cc7a-5e94-8e77-c18dc3b3470f",
+              "Result"
+            ],
+            "to": [
+              "d40491f1-a413-52af-8f63-1bb4f7558299",
+              "EmissiveColor"
             ]
           },
           {
             "from": [
               "a9c3150a-d511-5110-9add-c2e42443998c",
+              "Result"
+            ],
+            "to": [
+              "d40491f1-a413-52af-8f63-1bb4f7558299",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "d40491f1-a413-52af-8f63-1bb4f7558299",
               "Result"
             ],
             "to": [

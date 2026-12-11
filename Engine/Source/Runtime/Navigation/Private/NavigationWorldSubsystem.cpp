@@ -2381,6 +2381,12 @@ Result<NavLocation> NavigationWorldSubsystem::RandomReachablePointInRadius(
     return Selected(agent).RandomReachablePointInRadius(origin, radius, random, filter);
 }
 
+Result<NavLocation> NavigationWorldSubsystem::RandomPointInNavigableRadius(
+    const Vec3d& origin, double radius, RandomStream& random, const NavAgentProperties& agent,
+    const NavQueryFilter* filter) noexcept {
+    return Selected(agent).RandomPointInNavigableRadius(origin, radius, random, filter);
+}
+
 void NavigationWorldSubsystem::OnNavigationElementChanged(PrimitiveComponent& primitive,
                                                           NavElementChange change) noexcept {
     // 4.10절 NV4a3a: 색인을 고치고 바뀐 영역(이전·새 상자)을 쌓는다. Tick이 영역을 tile로 바꿔

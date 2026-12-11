@@ -130,6 +130,9 @@ struct RenderHeightFogDesc {
     float startDistance = 0.0f;
     float endDistance = 0.0f;
     float cutoffDistance = 0.0f;
+    // 볼륨 안개를 켰는가다(UE bEnableVolumetricFog). 볼륨 안개는 A25 볼륨 렌더링 후속이라 렌더러가
+    // 그리지 않고 처음 한 번 Warning을 낸다(28.2절 — height fog는 그대로 그린다).
+    bool volumetricFog = false;
 };
 
 // 장면 sky atmosphere 값이다(Renderer 28.5절 RS5d — UE FAtmosphereSetup::InternalInit 변환 뒤 값,

@@ -3,6 +3,7 @@
 #include <Core/Containers/SlotArray.h>
 #include <Core/Delegate.h>
 #include <Core/Text/String.h>
+#include <Localization/Text.h>
 #include <UiCore/Element.h>
 #include <UiCore/Styles/CoreStyles.h>
 
@@ -56,7 +57,9 @@ using DockWindowHitTest = Delegate<SharedPtr<DockManager>(Vec2, Vec2&)>;
 
 struct DockTabInfo {
     StringView id;
-    StringView displayName;
+    // 등록한 표시 이름이다(Docs/Design/Localization 9.2d절 LZ2d3). 이름 없이 등록한 탭은 null이고,
+    // 등록이 바뀔 때(등록·옮기기·빼기)까지 유효하다.
+    const Text* displayName;
     StringView group;
     DockRole role;
     bool listed;
@@ -89,11 +92,21 @@ public:
     void SetTextShaper(SharedPtr<TextShaper> shaper) noexcept;
     const SharedPtr<TextShaper>& GetTextShaper() const noexcept;
     Result<void> RegisterTab(const DockTab& tab) noexcept;
-    Result<void> RegisterSpawner(StringView id, StringView displayName, StringView group,
+    // 생성기 탭을 등록한다. displayName은 탭 목록·떠 있는 탭 창 제목의 표시 이름이다(복제해 쥔다 —
+    // 무효 Text면 이름 없음, 제목은 id). 오류: 빈 id·잘못된 UTF-8·생성기 없음·범위 밖 role
+    // InvalidArgument, 같은 id AlreadyExists, 탭 수 한도 Overflow, 생성 중 Busy.
+    //
+    // 사용 예:
+    //   (void)area.RegisterSpawner("Log", Loc("Shell.Panel.Log", "Output Log"), {},
+    //                              DockRole::Panel, true, true, Move(spawner));
+    Result<void> RegisterSpawner(StringView id, const Text& displayName, StringView group,
                                  DockRole role, bool listed, bool closable,
                                  DockTabSpawner&& spawn) noexcept;
     usize RegisteredCount() const noexcept;
     Result<DockTabInfo> TabInfo(usize index) const noexcept;
+    // 등록한 탭의 표시 이름이다. 모르는 id이거나 이름 없이 등록했으면 null이다(수명은
+    // DockTabInfo::displayName과 같다).
+    const Text* DisplayName(StringView id) const noexcept;
     Result<void> OpenTab(StringView id) noexcept;
     Result<void> ActivateTab(StringView id) noexcept;
     Result<void> CloseTab(StringView id) noexcept;
@@ -122,8 +135,10 @@ public:
     // version은 에디터가 정한 배치 버전이다. 저장에 성공한 경우에만 output을 교체한다.
     Result<void> SaveLayout(uint32 version, Array<uint8>& output) const noexcept;
     // 탭 또는 생성기를 먼저 등록한 뒤 호출한다. 실패하면 기존 배치를 유지한다: 문서가 손상됐으면
-    // CorruptData, 형식·배치 버전이 다르면 Unsupported, 모르는 탭 ID는 NotFound다. 문서에 없는 등록
-    // 탭은 성공 시 닫힌다.
+    // CorruptData, 형식·배치 버전이 다르면 Unsupported다. 등록하지 않은 탭 ID는 빼고 나머지를
+    // 복원하며 Warning을 하나 남긴다(빈 묶음·분할은 정리한다 — UiToolkit 6.2절). 문서에 탭이 있는데
+    // 등록한 탭이 하나도 없으면 NotFound다(빈 창으로 바꾸지 않는다). 문서에 없는 등록 탭은 성공 시
+    // 닫힌다.
     Result<void> RestoreLayout(uint32 version, Span<const uint8> bytes) noexcept;
 
     // 이전 바이너리 .layout 파일을 한 번 가져올 때 쓴다. 다음 SaveLayout은 JSON을 생성한다. 오류는
@@ -164,7 +179,8 @@ private:
     struct Tab {
         explicit Tab(Allocator& allocator) noexcept;
         String id;
-        String displayName, group;
+        Text displayName;
+        String group;
         DockTabSpawner spawn;
         bool listed = true;
         bool lazy = false;
@@ -175,8 +191,24 @@ private:
         Box2<float> headerBounds{};
     };
 
-    Result<void> ApplyLayout(SlotArray<Node>&& restored, const Array<SlotHandle>& locations,
-                             SlotHandle root) noexcept;
+    // 배치 복원 중 만든 트리와 탭 위치, 등록하지 않아 뺀 탭 ID다(6.2절). ID는 읽는 문서를
+    // 가리키므로 복원 호출 안에서만 쓴다.
+    struct RestoreState {
+        explicit RestoreState(Allocator& allocator) noexcept;
+        SlotArray<Node> nodes;
+        Array<SlotHandle> locations;
+        Array<StringView> unknown;
+    };
+
+    // 저장된 탭 묶음 하나를 만든다. 모르는 ID는 빼고 state.unknown에 모으며, 남은 탭이 없으면
+    // null을 돌려준다. selected는 ids 안 활성 탭 위치다(빠졌으면 마지막 남은 탭이 활성이다).
+    // 같은 ID가 다시 나오면 CorruptData다.
+    Result<SlotHandle> RestoreStack(RestoreState& state, Span<const StringView> ids,
+                                    usize selected) noexcept;
+    // 두 자식으로 분할을 만든다. 한쪽이 null이면 다른 쪽을, 둘 다 null이면 null을 돌려준다.
+    Result<SlotHandle> RestoreSplit(RestoreState& state, Kind kind, float fraction,
+                                    SlotHandle first, SlotHandle second) noexcept;
+    Result<void> ApplyLayout(RestoreState&& state, SlotHandle root) noexcept;
     usize FindTab(StringView id) const noexcept;
     Result<void> AttachViews(Tab& tab, const DockTabViews& views) noexcept;
     Result<void> EnsureViews(usize index) noexcept;

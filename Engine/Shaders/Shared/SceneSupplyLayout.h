@@ -27,10 +27,12 @@ ROCKS_SCENE_SUPPLY_FLOAT SceneScreenUvOffsetNdcLimit = 0.999f;
 ROCKS_SCENE_SUPPLY_FLOAT SceneScreenUvOffsetNdcScaleX = 2.0f;
 ROCKS_SCENE_SUPPLY_FLOAT SceneScreenUvOffsetNdcScaleY = -2.0f;
 // SceneTextureLookup이 RS5f1에서 값을 내는 id다(MaterialSchema SceneTextureId = UE ESceneTextureId
-// — Renderer SceneSupply.cpp가 static_assert로 묶는다). 다른 id는 0이다(GBuffer·AO는 RS5f2).
+// — Renderer SceneSupply.cpp가 static_assert로 묶는다). AmbientOcclusion은 화면 AO가 없는 값
+// 1이다(UE 흰 AO 텍스처 — 실제 AO는 RS5f2). 다른 id는 0이다(GBuffer는 RS5f2).
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdSceneDepth = 1;
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdSeparateTranslucency = 9;
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdCustomDepth = 13;
+ROCKS_SCENE_SUPPLY_UINT SceneTextureIdAmbientOcclusion = 24;
 ROCKS_SCENE_SUPPLY_UINT SceneTextureIdCustomStencil = 25;
 // custom depth가 없을 때의 device Z다(UE SystemTextures.DepthDummy = 0 — 먼 깊이).
 ROCKS_SCENE_SUPPLY_FLOAT SceneCustomDepthDummyDeviceZ = 0.0f;

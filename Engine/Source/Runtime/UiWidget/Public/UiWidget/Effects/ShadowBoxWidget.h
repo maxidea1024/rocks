@@ -37,10 +37,10 @@ public:
 protected:
     TypeId SlotType() const noexcept override;
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
-    // 손으로 고친 애셋의 잘못된 값은 요소 상태와 상관없이 같은 규칙으로 읽는다: 모르는 모양은 Box,
-    // Content의 spread는 0이다. 그래도 요소가 거부하는 값(무효 그림자·반경)은 요소의 이전 값으로
-    // 둔다. 잘못된 상태로 들어갈 때마다 Warning을 한 번 남긴다.
-    void ApplyProperties(Element& element) noexcept override;
+    // 손으로 고친 애셋의 잘못된 값은 요소 상태와 상관없이 같은 규칙으로 읽는다: Content의 spread는
+    // 0이다. 그래도 요소가 거부하는 값(무효 그림자·반경)은 요소의 이전 값으로 둔다. 둘 다 적용
+    // 보고에 적힌다(Widget이 Warning 한 번 — 46.7절).
+    void ApplyProperties(Element& element, PropertyApplyReport& report) noexcept override;
 
 private:
     ROCKS_PROPERTY(Name = "shape", Edit, Category = "Appearance",
@@ -59,8 +59,6 @@ private:
     ROCKS_PROPERTY(Name = "cornerRadius", Edit, Category = "Appearance", Min = 0,
                    EnableIf = "shape == WidgetShadowShape::Box")
     Vec4 cornerRadius_{};
-    // 잘못된 애셋 값을 알렸는지다(위젯마다 한 번).
-    ROCKS_NATIVE() bool invalidWarned_ = false;
 };
 
 } // namespace rocks::ui

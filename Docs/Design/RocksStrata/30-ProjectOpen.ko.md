@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 15(2026-12-11 — ST7a–ST7e 구현, 템플릿 World 타입은 30.7절 후속).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 18(2026-12-12 — ST7a–ST7e 구현, 템플릿 World 타입은 30.7절 후속, 프로젝트 선택은 별도 창 ST7c4).
 
 ### 30.1 확인한 사실
 
@@ -46,7 +46,7 @@ ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를
 | STD123 | **플러그인 목록 대조(MD19)는 C++ `Projects` 모듈이 한다.** Core의 새 모듈 `Projects`(UE `Projects`)가 `.rocksproject`·`.rocksplugin`을 읽고 활성 조건을 C#과 같게 푼다(타깃 종류 Editor, 이번 플랫폼·구성). 입력 순서는 UE와 같다. (1) 프로젝트 manifest의 `targetPlugins` — 빌드가 실은 타깃 규칙의 켜기·끄기, UE target receipt에 해당한다. (2) 프로젝트 기술자 `plugins`. (3) `enabledByDefault`. (4) 의존 폐포. 결과 중 모듈 있는 플러그인 집합이 manifest `plugins`와 다르면 `Incompatible`이다. C#·C++ 해석은 같은 fixture 표로 함께 시험한다 | 빌드가 낸 목록만 믿기 — 기술자를 고치고 다시 빌드하지 않은 상태를 잡지 못한다(MD19의 목적) | 권장안 |
 | STD124 | **실패하면 엔진 전용으로 부트하고 Strata 화면에서 안내한다.** 붙이기·대조가 실패해도 Launch는 끝내지 않는다. report를 `Project()`에 싣고 엔진·에디터 모듈만으로 부트한다. 셸은 첫 화면에 "프로젝트 모듈 다시 빌드" 창을 띄운다: 실패 목록(20개 넘으면 15개 + 나머지 수 — UE 규칙)과 까닭, 단추 셋(다시 빌드 / 엔진 전용으로 열기 / 끝내기). 다시 빌드는 SDK 도구 `game build`를 자식 프로세스로 돌리고 진행·출력을 로그 패널에 보인다. 성공하면 같은 인자로 다시 띄운다(STD119). unattended(`--self-test`·`--snapshot`·`--unattended`)는 묻지 않고 종료 코드 `ProjectModulesIncompatible`(13)로 끝낸다. 엔진 모듈 불일치(SDK 손상)는 다시 빌드를 내지 않고 SDK 재설치를 안내한다(UE의 "build through your IDE") | Launch의 OS 대화상자(UE) — Strata UI로 더 잘 보일 수 있다(10장 "UE보다 나은 UI"). 게임 모듈 없이 프로젝트 열기 — 게임 타입을 쓰는 에셋이 깨진다 | 권장안 |
 | STD125 | **최근 프로젝트는 사용자 파일이다.** `<UserData>/RocksStrata/RecentProjects.json`(도구가 쓰는 파일이라 `.json`)에 열기에 성공한 프로젝트 기술자 경로와 마지막으로 연 UTC 시각을 최근 순으로 둔다. 상한은 `MaxRecentProjects = 20`이다. 없는 경로는 목록에 흐리게 보이고 "목록에서 빼기"만 된다(조용히 지우지 않는다) | 프로젝트별 설정 층 — 프로젝트를 열기 전에 읽어야 한다 | 권장안 |
-| STD126 | **프로젝트 선택은 패널이다.** 엔진 전용으로 시작하면 셸이 `Projects` 패널을 연다: 최근 목록, "찾아보기…"(`.rocksproject` 파일 대화상자), 열기. File 메뉴에 "프로젝트 열기…"·"최근 프로젝트"를 더한다. 고르면 STD119로 다시 띄운다. 새 프로젝트 만들기(템플릿)는 ST7 밖이다(30.7절) | 시작 전용 창(UE Project Browser) — 엔진 전용 셸이 이미 있어 창 하나를 더 만들 까닭이 없다 | 권장안 |
+| STD126 | **프로젝트 선택은 별도 창이다(개정 17 — UE Project Browser 열기 모드).** 주 창을 owner로 한 비모달 창 "Open Project"다(UE `AddWindowAsNativeChild` — 주 창 위에 있고 작업 표시줄 단추가 없다). 하나만 연다. 이미 열려 있으면 앞으로 가져와 깜박인다(UE `BringToFront`·`FlashWindow`). 내용은 최근 목록과 단추 Browse...(`.rocksproject` 파일 대화상자)·Open·Cancel이다. File › "Open Project..."가 이 창을 연다(UE OpenProject). 엔진 전용 사람 실행은 시작 때 연다. File 메뉴 "Recent Projects"는 그대로다. 고르면 STD119로 다시 띄운다. 새 프로젝트 만들기(템플릿)는 ST7 밖이다(30.7절) | 독 탭 패널(개정 16까지 — UE에 없는 구성이고 Window 메뉴·배치 저장에 섞인다), 모달 창(UE는 비모달 — 창을 띄운 채 셸을 쓴다) | 사용자 결정 |
 | STD127 | **템플릿은 게임 모듈과 실행 모듈을 나눈다.** `Templates/Game/Foundation`은 모듈 둘이 된다. 게임 모듈 `FoundationTemplate`(Runtime 라이브러리 — 리플렉션 타입·모듈 수명 객체)과 Game 타깃의 실행 모듈 `FoundationTemplateLaunch`(`Kind = Executable` — 지금 `Main.cpp`)다. Editor 타깃 `FoundationTemplateEditor.Target.cs`(`Type = Editor`, 모듈 `FoundationTemplate`)를 더한다. `new-project`가 이름을 바꿔 복사한다. 실행 파일 이름은 프로젝트 이름(`FoundationTemplate.exe`) 그대로다. 실행 모듈이 새 칸 `NativeModuleInput.ExecutableName`(없으면 모듈 이름 — UE도 실행 파일 이름은 모듈이 아니라 타깃 이름이다)으로 정한다. 폴더는 모듈마다 `Source/<모듈>/`이고 ID 명세(`<모듈>.rocksids.json`)는 그 폴더에 있다 | Editor 타깃이 실행 모듈을 라이브러리로 다시 빌드 — 앱 진입이 둘이 된다 | 권장안 |
 
 ### 30.3 구조
@@ -62,13 +62,13 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
        └ 실패: report만 남기고 엔진 전용으로 계속(STD124)
     5. ApplicationContext::Project() = {폴더, 이름, 적재 report}
   엔진 호스트: HostSettings(프로젝트 설정 층) → 단계 시작(게임 모듈 포함)
-  셸: Project() 실패면 다시 빌드 창, 엔진 전용이면 Projects 패널
+  셸: Project() 실패면 다시 빌드 창, 엔진 전용이면 Open Project 창
 ```
 
 - 모듈 배치:
   - `Projects`는 Core/Source/Runtime의 새 모듈이다. Launch·HostConfig 옆 부트 기반이고, Launch가 의존한다. 기술자 읽기는 Core의 JSON5 해석기(`Core/Text/Json.h`)를 쓴다.
   - 모듈은 ST7b1에서 만든다(개정 5). Launch가 프로젝트 인자를 풀려면 `ResolveProjectArgument`가 필요한데 지금 HostConfig에 있다. Launch가 HostConfig(LogHost·TraceControl·Config 의존)에 의존하면 부트 모듈 폐포가 무거워진다. 그래서 `ResolveProjectArgument`·`FindProjectFrom`을 `Projects`로 옮기고 HostConfig가 `Projects`에 의존한다. 의존은 Core·PlatformBase뿐이다.
-  - 최근 목록·Projects 패널·다시 빌드 창은 EditorFramework(셸)에 둔다.
+  - 최근 목록·Open Project 창·다시 빌드 창은 EditorFramework(셸)에 둔다.
   - 다시 빌드 실행(자식 프로세스·출력 수집)은 EditorBackend에 둔다. 셸 없이 시험하기 위해서다.
 - 빌드 쪽(Rocks.Build):
   - SDK Editor 변형 export(STD122)
@@ -248,13 +248,33 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 구현 확인(개정 13) — 착수 확인과 달라진 점이다.
      - `RecentProjects::Load`는 파일이 아니라 폴더를 받는다(파일 이름은 저장소가 정한다). 기술자 이름은 `RecentProjects::NameOf`(마지막 '/' 뒤, `.rocksproject` 뺌) 하나로 패널·메뉴가 같이 쓴다.
      - 저장 물음은 `ShellLevels::ConfirmDiscard`(공개로 돌림)를 그대로 쓰고, 고른 뒤 `ConfirmExit`로 나가기 확인을 세운다. 따로 `ConfirmSwitch`를 두지 않았다.
-     - 마지막 연 때는 UTC로 `yyyy-mm-dd hh:mm UTC`다. 지역 시각 변환 API가 아직 없다(Core `DateTime`은 UTC만). 지역 시각 표시는 시간대 API가 생길 때 바꾼다.
+     - 마지막 연 때는 지역 시각 `yyyy-mm-dd hh:mm`이다(`DateTime::TryToLocal` — 그 시각의 DST 포함, 셸 공용 표기 `AppendShellLocalMinute`). 변환이 실패하면 UTC 값에 " UTC"를 붙여 보인다(Warning — 조용히 바꾸지 않는다).
      - 엔진 전용 시작 판정은 "사람 실행이고 프로젝트 폴더가 비었음"이다. 저장 배치가 패널을 이미 열었으면 그대로 둔다. 최근 목록에 넣은 뒤 열린 패널을 다시 묶어 "(open)"과 시각이 바로 보인다.
      - 패널은 기본 배치에 없다. Window 메뉴로 열고, 열린 채 닫으면 배치 저장이 다음 실행에도 연다.
      - 실패 알림 글은 넷이다: 기술자 없음, 다시 띄우기 실패, 다시 띄우기 꺼짐(실행 파일 경로 없음 — self-test·시험), 파일 대화상자 실패.
      - self-test는 최근 목록을 self-test 프로젝트 안 `Recent` 폴더로 읽는다(실행마다 지워진다). 항목은 둘이다(self-test 기술자, 없는 기술자 — 셋째 경로는 같은 경우라 뺐다). 메뉴는 File 맨 앞 묶음의 자리(Open Project...·Recent Projects 하위 메뉴)와 하위 메뉴의 동적 채우기 자리를 `MenuRegistry::Outline`으로 본다(동적 항목의 켜짐은 채우기에 위젯 builder가 필요해 완료 확인이 본다). Remove from List가 저장 파일에 남는지와 빈 목록 안내도 본다.
    - 완료 확인 방법(ST7c): SDK Strata로 EdGame을 한 번 연 뒤 인자 없이 SDK Strata를 띄운다. Projects 패널에 EdGame이 첫 행으로 보인다. Enter를 누르면 옛 프로세스는 0으로 끝나고 새 프로세스가 EdGame 게임 모듈을 싣는다.
      - 결과(개정 13): 통과했다. 인자 없는 실행이 Projects 패널을 열고 EdGame을 첫 행(고른 상태, Open 켬)으로 보였다. Enter로 "Restarted Rocks Strata with the project …" 뒤 옛 프로세스가 0으로 끝났다. 새 프로세스는 `RocksStrata-EdGame.dll`·`RocksStrata-WaterRuntime.dll`을 싣고 상태 "Ready", 행은 "EdGame (open)"에 Open이 꺼졌다.
+   - **ST7c4 별도 창(개정 17 — 사용자 요청).** ST7c3의 독 탭 패널을 UE식 별도 창으로 바꾼다.
+     - 확인한 UE 사실(`Editor/MainFrame/Private/Frame/MainFrameActions.cpp` 416–447·835–857행, `GameProjectGeneration/Private/SProjectDialog.cpp` 677–701행):
+       - File › Open Project는 `FMainFrameActionCallbacks::NewProject(true, false)`다. 열린 창이 있으면 `ShowWindow`·`BringToFront`·`FlashWindow`만 하고 돌아간다.
+       - 없으면 `CreateProjectBrowserWindow`(제목 "Open Project", 사용자 크기 조절, 최소화·최대화 없음, 최소 900×640)에 `SProjectDialog`를 담아 주 창의 native child로 더한다(`AddWindowAsNativeChild`). 모달이 아니다.
+       - 열기 모드 단추는 Browse..., Open, Cancel이다.
+     - `ProjectsWindow`(셸 비공개 `Shell/`, `UiWindowSetListener`):
+       - `Open()`: 창이 없으면 OS 창을 만들어 `UiWindowSet::Add`로 더한다. owner는 주 창, owner 가운데, 직접 그린 테두리(지원하지 않는 플랫폼은 OS 테두리), 크기 조절 가능, 최소화·최대화 없음이다. 크기는 `ProjectsWindowWidth`×`ProjectsWindowHeight`(720×480 논리 픽셀 — 목록 하나라 UE 최소보다 작다)다. 창이 있으면 `ShowAndActivate`와 깜박임(UntilActivated)이다.
+       - 내용 `ProjectsView`는 열 때마다 새로 짓는다(첫 Refresh 포함).
+       - 닫기: OS 닫기, Cancel, Escape다. Cancel·Escape는 표지를 세우고, 다음 Step의 `ShouldCloseWindow`가 참을 돌려 집합이 뺀다. `OnWindowRemoved`가 창·내용을 놓는다. 셸 끝(Run 끝)에 남은 창은 집합이 닫는다.
+     - 단추 줄은 [Remove from List] … [Browse...] [Open] [Cancel]이다. Remove from List는 UE에 없는 Rocks 단추(없는 경로 정리)라 왼쪽 끝에 둔다. Enter·두 번 누르기는 Open이다.
+     - File › "Open Project..."는 창을 연다. 늘 켜져 있다(창 안의 Open·Browse...가 다시 띄우기 가능 여부를 따른다).
+     - 엔진 전용 사람 실행은 주 창을 보인 뒤(시작 화면 뒤) 창을 연다. 최근 목록에 넣은 뒤 열린 창은 Refresh한다.
+     - `Projects` 패널 등록(`ShellProjectsPanel`)과 패널 id를 지운다(Window 메뉴에서 빠진다). 저장 배치에 남은 `Projects` 탭은 등록되지 않은 패널로 처리된다(독 배치 규칙 — 하위 호환 없음).
+     - self-test(self-test 프로젝트에서만): 창을 열면 창 수가 하나 늘고 모달이 아니다. 두 번째 Open은 창을 늘리지 않는다. 행·단추 규칙은 ST7c3과 같다. 캡처는 `ProjectsWindow.ppm`(`ProjectsPanel.ppm` 대체)이다. Cancel 뒤 다음 프레임에 창이 빠진다.
+     - 구현 확인(개정 18):
+       - 창 집합이 메뉴보다 늦게 만들어지므로 `ProjectsWindow`는 집합과 주 창을 `Attach(windows, primary)`로 받고 셸이 집합보다 먼저 `Detach`한다(scope exit — 복구 창과 같은 결).
+       - 직접 그린 제목 막대가 창의 최소화·최대화 허용을 몰라 단추가 켜져 있었다. `platform::Window::IsMinimizable`·`IsMaximizable`(WindowDesc 값, Win64·Mac — 허용하지 않으면 `Minimize`·`ToggleMaximize`가 아무것도 하지 않고 Win64 최대화 단추 판정도 끈다)을 더하고, 창 집합 제목 막대가 이를 따라 단추를 끈다(UE `SWindowTitleBar` `IsEnabled(HasMinimizeBox)` — 숨기지 않고 끈다).
+       - self-test는 Escape를 창 Application의 키 경로로 보내 목록 초점에서 `ProjectsView`까지 올라가 닫히는지 본다. 캡처를 직접 확인했다(제목 "Open Project", 행 둘, 단추 줄, 최소화·최대화 꺼짐).
+       - 실제 엔진 전용 실행: 창이 열리고("The Open Project window is open with 1 recent projects") 목록에서 연 프로젝트로 다시 띄웠다("Restarted Rocks Strata with the project …").
+       - 저장 배치에 `Projects` 탭이 있던 사용자 배치는 독 배치 복원이 NotFound로 통째로 거부해 기본 배치로 돌아갔다(원본은 `.rejected.json`). UE `FTabManager`는 등록되지 않은 탭만 빼고 나머지 배치를 살린다 — 독 영역이 모르는 탭만 빼고 복원하도록 고쳤다(UiToolkit 6.2절 DK1 — UI 작업, 20장 개정 3). 탭이 모두 모를 때만 거부한다.
 9. **콘텐츠·설정(ST7e).**
    - `ProjectLayout::Initialize(projectRoot, engineRoot)`(22장)는 이미 프로젝트 마운트를 한다. ST7e는 세 가지를 확인하고 시험한다.
      - 게임 모듈 타입이 에셋 색인보다 먼저 등록된다(모듈 단계 — 게임 모듈 기본 `Default`, 셸 `PostEngineInit`).
@@ -316,11 +336,11 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 - 완료 확인(EdGame): 기술자에서 Water를 끄고 다시 빌드하지 않으면 SDK Strata `--self-test`가 코드 13과 "only in the build: Water"다. 되돌리면 통과다.
 - 셸(EditorTests):
   - `RecentProjects` 읽기·쓰기·상한·없는 경로 표시·모르는 키 Warning
-  - Projects 패널 행·열기 명령이 띄울 명령줄(실제 띄우기는 가짜 launcher)
+  - Open Project 창 행·열기 명령이 띄울 명령줄(실제 띄우기는 가짜 launcher)
   - 다시 빌드 창 목록 줄임(20/15 규칙)과 단추 켜짐
   - `ProjectRebuild` 출력 줄 전달·실패 코드(가짜 프로세스)
 - self-test:
-  - 엔진 전용: Projects 패널이 열림
+  - 엔진 전용: Open Project 창(별도 창·하나만·행·캡처 — 개정 17)
   - 프로젝트 인자: 게임 타입 하나를 Inspector 대상으로 골라 행이 생김(게임 타입 이름을 셸이 모르므로 `--self-test-type=<이름>` 인자로 준다)
   - 실패 경로는 unattended 종료 코드 13(통합 시험에서 manifest를 지운 프로젝트로)
 
@@ -343,7 +363,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 ### 30.7 한계와 후속
 
 - 실행 중 프로젝트 바꾸기·게임 모듈 다시 불러오기는 없다(STD119, 모듈 로더 ML6·코드 다시 불러오기).
-- 새 프로젝트 만들기 UI(템플릿 고르기 — UE New Project 마법사)는 ST7 밖이다. 지금은 빌드 CLI `new-project`다. Projects 패널 확장으로 뒤에 더한다.
+- 새 프로젝트 만들기 UI(템플릿 고르기 — UE New Project 마법사)는 ST7 밖이다. 지금은 빌드 CLI `new-project`다. Open Project 창 확장으로 뒤에 더한다(UE `SProjectDialog` 만들기 모드).
 - Editor 변형은 SDK export 시간을 구성마다 엔진 한 벌만큼 늘린다. CI는 Development 한 구성만 Editor 변형을 싣는다(06장 6.1절).
 - 엔진 저장소에서 빌드한 Strata(SDK 아님)는 프로젝트의 게임 모듈을 적재하지 못한다. 프로젝트 manifest의 `buildId`가 SDK 것이기 때문이다. 이 경우 실패 창은 다시 빌드 대신 "SDK의 Strata로 여세요"를 보인다.
 - `.rocksproject` 파일 연결(두 번 눌러 Strata로 열기 — `ShellRegistration.cs`)은 ST7c 뒤 후속이다.
@@ -365,6 +385,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | ST7b1 | Launch 프로젝트(STD120): `opensProject`, `TryAttachManifest`(되돌리기 포함), `ApplicationContext::Project()`, HostSettings 프로젝트 층, Strata `Main.cpp` 인자 풀이 이동 | SDK Strata가 템플릿 프로젝트를 열어 게임 타입이 등록되고 닫힌다 |
 | ST7b2 | `Projects` 모듈(STD123): a 엔진 폴더 찾기 이동, b 기술자 읽기, c 카탈로그·해석·fixture 공유, d 로더 검사 고리·Launch 대조 | 기술자를 고치고 다시 빌드하지 않은 프로젝트가 `Incompatible`(단계 `"Plugins"`)이다 |
 | ST7c | 최근 목록·Projects 패널·File 메뉴·다시 띄우기(STD125·STD126) | 엔진 전용 시작에서 최근 프로젝트를 골라 그 프로젝트로 다시 뜬다 |
+| ST7c4 | Open Project 별도 창(STD126 개정 17 — 패널 대체) | 엔진 전용 시작에서 창이 뜨고, File › Open Project...가 같은 창을 앞으로 가져온다. self-test 캡처 |
 | ST7d | 다시 빌드(STD124): d1 분리 실행 `LaunchDetachedProcess`, d2 `ProjectRebuild`(빌드 CLI `game --sdk --target <프로젝트>Editor`), d3 창·다시 띄우기·`expectedModules` | manifest를 지운 프로젝트에서 다시 빌드 → 다시 띄우기로 열린다. self-test는 코드 13 |
 | ST7e | 콘텐츠·설정 확인과 self-test 게임 타입(30.4절 9) | 09장 ST7 완료 기준 셋 |
 
@@ -389,3 +410,6 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 13 | 2026-12-11 | ST7c 구현 확인과 완료 확인을 반영했다. `Load`는 폴더를 받고 기술자 이름은 `NameOf` 하나로 쓴다. 저장 물음은 `ConfirmDiscard`·`ConfirmExit`를 쓴다. 마지막 연 때는 지역 시각 API가 없어 UTC로 보인다. 엔진 전용 사람 실행이 패널을 열고, 최근 목록에 넣은 뒤 열린 패널을 다시 묶는다. self-test는 항목 둘과 메뉴 자리(`Outline`)를 본다. 완료 확인 통과 |
 | 14 | 2026-12-11 | ST7e 착수 확인을 반영했다. Strata에 설정 문맥이 없어 본문이 `HostSettings`를 만든다(사람 실행 Standard, 사람 없는 실행 Sealed, 실패는 종료 코드 14 — ST7e1). 템플릿 게임 타입을 Component(`GameHealthComponent`)로 바꾸고, `--self-test-type`으로 Inspector가 메모리 장면에서 게임 타입 행과 레벨 직렬화 왕복을 본다(ST7e2) |
 | 15 | 2026-12-11 | ST7e 구현 확인과 완료 확인을 반영했다. 설정 부트 실패는 호스트 코드 26이다. SDK Game 변형에 World가 없어 템플릿 Component는 되돌리고 30.7절 후속으로 옮겼다. 게임 타입 검사는 레벨 세션 Registry(`EditorLevelSession::Types()`)로 메모리 World를 만들고 그 타입이 선언한 필드 행과 레벨 본문 왕복을 본다. 프로젝트 인자 self-test는 Projects 검사를 건너뛴다. 완료 확인 통과(EdGame 프로젝트 층·`GameHealthComponent` 행) |
+| 16 | 2026-12-12 | Projects 패널의 마지막 연 때를 지역 시각으로 바꿨다(Core `DateTime::TryToLocal` 새로 — 변환 실패는 UTC 표기와 Warning). |
+| 17 | 2026-12-12 | 사용자 결정: 프로젝트 선택을 독 탭 패널에서 UE식 별도 창 "Open Project"로 바꾼다(STD126, ST7c4). UE `NewProject`·`CreateProjectBrowserWindow` 확인 사실, 하나만 열기·앞으로 가져오기, 단추 줄, File 메뉴가 창을 엶, 패널 등록 삭제, self-test 캡처 `ProjectsWindow.ppm` |
+| 18 | 2026-12-12 | ST7c4 구현 확인: `Attach(windows, primary)`·`Detach`, 플랫폼 창 `IsMinimizable`·`IsMaximizable`과 제목 막대 단추 끄기, self-test Escape 경로, 실제 실행 확인, 옛 배치 통째 거부(후속) |

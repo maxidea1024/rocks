@@ -43,7 +43,7 @@ inline constexpr MaterialShowcaseExhibit
         {
             {"/Game/Showcase/Materials/M_Glass", "/Game/Showcase/Materials/MI_Label_Glass"},
             {"/Game/Showcase/Materials/M_Water", "/Game/Showcase/Materials/MI_Label_Water"},
-            {"/Game/Showcase/Materials/M_Crystal", "/Game/Showcase/Materials/MI_Label_Crystal"},
+            {"/Game/Showcase/Materials/M_Frosted", "/Game/Showcase/Materials/MI_Label_Frosted"},
             {"/Game/Showcase/Materials/M_HeatHaze", "/Game/Showcase/Materials/MI_Label_HeatHaze"},
             {"/Game/Showcase/Materials/M_TintedGlass",
              "/Game/Showcase/Materials/MI_Label_TintedGlass"},

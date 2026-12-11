@@ -923,7 +923,7 @@ Result<void> Application::AttachDragDecorator(PointerSource source, uint32 user,
     }
 
     // 루트를 anchor로 둔다(끄는 행이 접혀도 닫히지 않는다). 닫기 대상이 아니다(29.4절).
-    const PopupRequest popup{layer.Value(), root_, [](Element&) noexcept {}, true, false};
+    const PopupRequest popup{layer.Value(), root_, [](Element&) noexcept {}, true, false, false};
     auto attached = root_->AttachPopupLayer(popup);
     if (!attached && (attached.Error() == ErrorCode::NotFound ||
                       attached.Error() == ErrorCode::InvalidArgument)) {

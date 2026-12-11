@@ -1068,8 +1068,9 @@ ExpressionValue TypeChecker::CombineBinaryValue(const CheckContext& context, uin
                            ? DiagnosticCode::MixedNumericTypes
                            : DiagnosticCode::NotComparable,
                        node, message.View(),
-                       "'==' is for booleans, integers, strings, enums, tags, objects and their "
-                       "'?' types; floats and vectors use 'Math.NearlyEqual'.",
+                       "'==' is for booleans, integers, strings, enums, tags, class values, "
+                       "objects and their '?' types; floats and vectors use "
+                       "'Math.NearlyEqual'.",
                        "Compare values of one comparable type.");
             }
 

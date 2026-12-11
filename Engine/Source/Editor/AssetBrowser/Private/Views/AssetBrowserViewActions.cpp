@@ -51,8 +51,8 @@ Result<void> AssetBrowserView::BuildActions() noexcept {
 
     auto actions = SharedPtr<AssetBrowserActions>::TryMake(allocator_, allocator_, session_,
                                                            *prompter.Value());
-    auto dialog = SharedPtr<AssetBrowserImportDialog>::TryMake(
-        allocator_, allocator_, session_.Importers(), types_, texts_);
+    auto dialog = SharedPtr<AssetBrowserImportDialog>::TryMake(allocator_, allocator_,
+                                                               session_.Importers(), types_, *this);
     if (!actions || !dialog) {
         return Result<void>::Failure(!actions ? actions.Error() : dialog.Error());
     }

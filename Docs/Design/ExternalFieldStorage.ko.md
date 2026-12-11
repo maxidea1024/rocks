@@ -1,9 +1,10 @@
 # 객체 밖 필드 저장소 설계
 
-기준일: 2026-12-11 · 개정 30 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF11 구현
+기준일: 2026-12-12 · 개정 31 · 상태: XF1–XF9·XF9b·XF10a·XF10b·XF10c·XF10d·XF10e·XF11 구현
 
 ## 개정 이력
 
+- 개정 31(2026-12-12): XF10e 형식 지움 Set·Map의 ClassRef 키·값(30절 — ScriptRuntime EI5g4d).
 - 개정 30(2026-12-11): XF10d 런타임 struct의 ClassRef 단일 값 멤버(29절 — ScriptRuntime EI5g4a).
 - 개정 29(2026-12-11): XF9b 형식 지움 Map의 Text 값 칸(28절 — ScriptRuntime EI5b4c2).
 - 개정 28(2026-12-07): XF11 구현(27절 "구현에서 정한 점" — 리뷰 반영: present 없는 칸 값은 null, 상속 칸 번호 고정, 칸 필드 Notify·접근 칸 거부, trace 기반 위치 없음 Fatal).
@@ -456,5 +457,14 @@ host 연결(실제 VM 저장소·등록)은 EI2다. reload 경계의 교체·mig
   - 칸 변환: 입력(`AssignInput` — 경로 쓰기·decode 2단계·host `AssignErasedSlot`)과 wire 조회 view(`ParsedView`)는 `value.guid`, 칸 → FieldValue(`SlotValue` — encode·읽기·previous)는 `slot.guid`다.
   - 경로 쓰기: 등록·스키마 Base 파생은 검증 지점(PathRunner `ValidateClassReference`)이 이미 본다. 칸은 정적 Base가 없으므로 `CheckClassTarget(NativeTypeKey<Object>(), 지금 칸 값)`으로 Deprecated 규칙(같은 값의 재기록만)을 생성 `PathValue<ClassRef>`와 같게 본다.
   - codec: encode는 `EncodeFieldWire`, decode는 `ParseFieldValue`(ClassRef 조회·정책 — `ResolveClassReference`)로 생성 필드와 같은 wire다.
-- **대상 밖:** Map 키·값과 Set 원소(`KeyKind`·`MapValueKind`)는 넓히지 않는다(ScriptRuntime EI5g4d에서 정한다).
+- **대상 밖:** Map 키·값과 Set 원소(`KeyKind`·`MapValueKind`)는 넓히지 않는다(ScriptRuntime EI5g4d에서 정한다 — 30절 XF10e).
 - **시험:** ScriptRuntime `ScriptFieldTypes_ClassFields`의 struct 멤버 `Recipe.Made` — VM 쓰기 → 칸(Optional struct 필드 안), 경로 읽기, 그래프 왕복.
+
+## 30. 형식 지움 Set·Map의 ClassRef 키·값(XF10e — ScriptRuntime EI5g4d)
+
+- **배경:** Sparks `Set<Class<T>>`·`Map<Class<T>, V>`·`Map<K, Class<T>>`(ScriptRuntime 23장 27.11절)는 형식 지움 Set·Map(XF9)에 둔다. 칸의 키 종류에 ClassReference가 없어 등록이 상자를 만들지 못했다.
+- **XF-D35 ClassRef 키:** `KeyKind`에 ClassReference를 더한다. Map 값 종류(`MapValueKind`)는 키 종류를 포함하므로 Map 값도 열린다. 칸은 XF-D34와 같다(`guid`가 클래스 TypeId).
+  - 경로 키 view(`KeyView`)는 `key.guid`를 둔다. 해시·같음은 칸 view(bits·guid·text)라 그대로다.
+  - 키 넣기(Map 키·Set 원소): 등록·스키마 Base 파생은 지금처럼 넣기 준비(`PrepareInsertedKey`)가 본다. 정적 Base는 Object라 `CheckKeyClass`는 부르지 않는다(늘 통과한다).
+  - 새 Map 값 넣기(`InsertMapValue`): 생성 `InsertMapValue`처럼 `CheckClassTarget(NativeTypeKey<Object>())`를 본다. 있는 값 쓰기는 XF-D34대로 `ValueAccess`가 본다.
+- **시험:** Core 전용 시험은 더하지 않았다. ScriptRuntime `ScriptClassBinding_SetAndMapKeys`가 이 칸을 쓴다: VM 쓰기 → 칸(Set 원소·Map 키·Map 값·struct 멤버 Map 키), 경로 키 읽기·넣기, Base 밖 키·값 넣기와 있는 값 쓰기 거부, 그래프 왕복.

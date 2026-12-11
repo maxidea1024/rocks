@@ -25,11 +25,25 @@ constexpr double NavSamePointTolerance = 1.0e-4;
 // 임의 점 질의의 높이 무제한 범위다(UE GetRandomReachablePointInRadius — 높이를 보지 않는다).
 constexpr float NavUnlimitedQueryHeight = 1.0e30f;
 
-// 질의 범위(Recast 반 크기)다: 인자가 없으면 agent 기본 범위, 높이에 수직 보정을 더한다(3.1절).
-void QueryExtent(const NavMesh::State& state, const Optional<Vec3d>& extent, float* out) noexcept {
+// 질의 범위(월드 반 크기)다: 인자가 없으면 agent 기본 범위, 높이에 수직 보정을 더한다(3.1절 — UE
+// GetModifiedQueryExtent).
+Vec3d ModifiedQueryExtent(const NavMesh::State& state, const Optional<Vec3d>& extent) noexcept {
     Vec3d value = extent.HasValue() ? extent.Value() : state.agent.defaultQueryExtent;
     value.z += static_cast<double>(state.generation.verticalDeviationFromGroundCompensation);
-    navigation::ToRecastExtent(value, out);
+    return value;
+}
+
+// 질의 범위(Recast 반 크기)다.
+void QueryExtent(const NavMesh::State& state, const Optional<Vec3d>& extent, float* out) noexcept {
+    navigation::ToRecastExtent(ModifiedQueryExtent(state, extent), out);
+}
+
+// 투영 점이 범위 상자 안인지다(3.3절 — Detour BV 질의는 상자 밖 다각형을 낼 수 있어 UE
+// ProjectPointToNavMesh도 마지막에 이렇게 거른다).
+bool WithinQueryExtent(const Vec3d& projected, const Vec3d& point, const Vec3d& extent) noexcept {
+    const Vec3d delta = projected - point;
+    return math::Abs(delta.x) <= extent.x && math::Abs(delta.y) <= extent.y &&
+           math::Abs(delta.z) <= extent.z;
 }
 
 // Detour 질의 실패를 알린다(내부 오류 — 원인 Warning).
@@ -518,12 +532,20 @@ Result<NavLocation> NavMesh::ProjectPoint(const Vec3d& point, const Optional<Vec
         return Result<NavLocation>::Failure(ErrorCode::NotFound);
     }
 
+    const Vec3d projected = navigation::FromRecastPoint(nearest, state.origin);
     if (ref == 0) {
         return Result<NavLocation>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<NavLocation>::Success(
-        NavLocation{navigation::FromRecastPoint(nearest, state.origin), ref});
+    if (!WithinQueryExtent(projected, point, ModifiedQueryExtent(state, extent))) {
+        // UE는 같은 자리에서 visual log를 남긴다(진단용 — 결과는 찾지 못함).
+        Log::Debug(navigation::LogNavigation,
+                   "Navmesh ProjectPoint dropped a result outside the query box ({X}, {Y}, {Z})",
+                   projected.x, projected.y, projected.z);
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    return Result<NavLocation>::Success(NavLocation{projected, ref});
 }
 
 NavRaycastResult NavMesh::Raycast(const Vec3d& start, const Vec3d& end,
@@ -676,6 +698,129 @@ NavMesh::RandomReachablePointInRadius(const Vec3d& origin, double radius, Random
 
     return Result<NavLocation>::Success(
         NavLocation{navigation::FromRecastPoint(point, state.origin), randomRef});
+}
+
+namespace {
+
+// 상자와 겹치는 다각형을 모두 모은다(6.6절 — UE GetPolysInBox, 상한 없음). 할당 실패는 표지로
+// 남기고 더 모으지 않는다.
+class NavPolyRefCollector final : public dtPolyQuery {
+public:
+    explicit NavPolyRefCollector(Array<dtPolyRef>& refs) noexcept : refs_(refs) {
+    }
+
+    void process(const dtMeshTile*, dtPoly**, dtPolyRef* refs, int count) override {
+        if (outOfMemory_ ||
+            !refs_.TryAppend(Span<const dtPolyRef>(refs, static_cast<usize>(count)))) {
+            outOfMemory_ = true;
+        }
+    }
+
+    bool OutOfMemory() const noexcept {
+        return outOfMemory_;
+    }
+
+private:
+    Array<dtPolyRef>& refs_;
+    bool outOfMemory_ = false;
+};
+
+} // namespace
+
+Result<NavLocation>
+NavMesh::RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
+                                      const NavQueryFilter* queryFilter) noexcept {
+    if (!navigation::IsFiniteVector(origin) || !math::IsFinite(radius) || radius < 0.0) {
+        return Result<NavLocation>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!IsValid()) {
+        EmptyNavMesh("RandomPointInNavigableRadius");
+        return Result<NavLocation>::Failure(ErrorCode::NotReady);
+    }
+
+    State& state = *state_;
+    const navigation::NavDetourFilter* filter =
+        ResolveFilter(state, state.context, queryFilter, "RandomPointInNavigableRadius");
+    if (filter == nullptr) {
+        return Result<NavLocation>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // 원 안 임의 점(UE와 같은 난수 차례 — 각도, u1, u2)을 높이 무제한 범위로 투영한다.
+    const double angle = math::TwoPi<double> * static_cast<double>(random.NextFloat01());
+    const double sum =
+        static_cast<double>(random.NextFloat01()) + static_cast<double>(random.NextFloat01());
+    const double distance = radius * (sum > 1.0 ? 2.0 - sum : sum);
+    const Vec3d candidate(origin.x + math::Cos(angle) * distance,
+                          origin.y + math::Sin(angle) * distance, origin.z);
+    float extent[3];
+    navigation::ToRecastExtent(state.agent.defaultQueryExtent, extent);
+    extent[1] = NavUnlimitedQueryHeight;
+    float center[3];
+    navigation::ToRecastPoint(candidate, state.origin, center);
+    dtPolyRef ref = 0;
+    float projected[3];
+    dtStatus status = state.context.query->findNearestPoly(center, extent, filter, &ref, projected);
+    if (dtStatusFailed(status)) {
+        DetourQueryFailed("RandomPointInNavigableRadius projection", status);
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    // 투영 점은 범위 상자(높이 무제한) 안이어야 한다(ProjectPoint와 같은 마지막 확인).
+    const Vec3d onMesh = navigation::FromRecastPoint(projected, state.origin);
+    if (ref != 0 && math::Abs(onMesh.x - candidate.x) <= state.agent.defaultQueryExtent.x &&
+        math::Abs(onMesh.y - candidate.y) <= state.agent.defaultQueryExtent.y) {
+        return Result<NavLocation>::Success(NavLocation{onMesh, ref});
+    }
+
+    // 대체 경로: 반경 상자(높이 무제한)의 다각형을 무작위로 보며 origin에 가장 가까운 점이 반경
+    // 안인 첫 다각형을 고른다(못 고른 다각형은 마지막과 바꿔 지운다 — UE RemoveAtSwap).
+    Array<dtPolyRef> refs(NavigationAllocator());
+    NavPolyRefCollector collector(refs);
+    navigation::ToRecastExtent(Vec3d(radius, radius, 0.0), extent);
+    extent[1] = NavUnlimitedQueryHeight;
+    navigation::ToRecastPoint(Vec3d(origin.x, origin.y, 0.0), state.origin, center);
+    status = state.context.query->queryPolygons(center, extent, filter, &collector);
+    if (collector.OutOfMemory()) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh RandomPointInNavigableRadius failed: out of memory collecting "
+                     "polygons");
+        return Result<NavLocation>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (dtStatusFailed(status)) {
+        DetourQueryFailed("RandomPointInNavigableRadius polygon search", status);
+        return Result<NavLocation>::Failure(ErrorCode::NotFound);
+    }
+
+    // 고르기 난수는 32bit 범위다(넘으면 고르기가 치우치므로 크게 실패한다).
+    if (refs.Size() > static_cast<usize>(NumericLimits<uint32>::Max())) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navmesh RandomPointInNavigableRadius failed: {Count} candidate polygons "
+                     "exceed the 32-bit selection range",
+                     refs.Size());
+        return Result<NavLocation>::Failure(ErrorCode::CapacityExceeded);
+    }
+
+    float originPoint[3];
+    navigation::ToRecastPoint(origin, state.origin, originPoint);
+    const double radiusSquared = radius * radius;
+    while (!refs.IsEmpty()) {
+        const usize index = random.NextUInt32Below(static_cast<uint32>(refs.Size()));
+        float closest[3];
+        if (dtStatusSucceed(state.context.query->closestPointOnPoly(refs[index], originPoint,
+                                                                    closest, nullptr))) {
+            const Vec3d point = navigation::FromRecastPoint(closest, state.origin);
+            if ((point - origin).LengthSquared() < radiusSquared) {
+                return Result<NavLocation>::Success(NavLocation{point, refs[index]});
+            }
+        }
+
+        refs[index] = refs[refs.Size() - 1];
+        (void)refs.TryRemoveAt(refs.Size() - 1, 1);
+    }
+
+    return Result<NavLocation>::Failure(ErrorCode::NotFound);
 }
 
 } // namespace rocks

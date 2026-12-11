@@ -44,9 +44,10 @@ Result<void> Overlay::AttachPopupLayer(const PopupRequest& popup) noexcept {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    auto stored = popups_.TryPushBack({WeakPtr<Element>(popup.anchor), popup.layer.Get(),
-                                       popup.close, popup.layer->GetVisibility(),
-                                       popup.keepWhileHidden, popup.dismissible});
+    auto stored =
+        popups_.TryPushBack({WeakPtr<Element>(popup.anchor), popup.layer.Get(), popup.close,
+                             popup.layer->GetVisibility(), popup.keepWhileHidden, popup.dismissible,
+                             popup.countsAsMenu});
     if (!stored) {
         return stored;
     }
@@ -62,6 +63,16 @@ Result<void> Overlay::AttachPopupLayer(const PopupRequest& popup) noexcept {
 bool Overlay::IsHostedPopupLayer(const Element& child) const noexcept {
     for (const OpenPopup& popup : popups_) {
         if (popup.layer == &child) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+bool Overlay::HasOpenMenuLayers() const noexcept {
+    for (const OpenPopup& popup : popups_) {
+        if (popup.countsAsMenu) {
             return true;
         }
     }

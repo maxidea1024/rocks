@@ -77,6 +77,12 @@ public:
         return fog_;
     }
 
+    // 볼륨 안개를 켠 안개를 받아 Warning을 냈는가다(28.2절 — 볼륨 안개는 A25 전이라 한 번만
+    // 알린다).
+    bool VolumetricFogReported() const noexcept {
+        return volumetricFogReported_;
+    }
+
     // 장면 sky atmosphere다(28.5절 — present 거짓이면 없다).
     const RenderSkyAtmosphereDesc& SkyAtmosphere() const noexcept {
         return atmosphere_;
@@ -113,6 +119,7 @@ private:
     Array<RenderLightDesc> descs_;
     RenderSkyLightDesc skyLight_;
     RenderHeightFogDesc fog_;
+    bool volumetricFogReported_ = false;
     RenderSkyAtmosphereDesc atmosphere_;
     // 대기 광원 행(없으면 NoAtmosphereLightRow)과 그 지면 transmittance다.
     static constexpr uint32 NoAtmosphereLightRow = NumericLimits<uint32>::Max();

@@ -122,9 +122,9 @@ Result<void> ListViewWidget::SetRowHeight(float height) noexcept {
     return Result<void>::Success();
 }
 
-void ListViewWidget::ApplyProperties(Element& element) noexcept {
-    ListViewBaseWidget::ApplyProperties(element);
-    (void)StaticElementCast<ListView>(element).SetRowHeight(rowHeight_);
+void ListViewWidget::ApplyProperties(Element& element, PropertyApplyReport& report) noexcept {
+    ListViewBaseWidget::ApplyProperties(element, report);
+    report.Check("rowHeight", StaticElementCast<ListView>(element).SetRowHeight(rowHeight_));
 }
 
 } // namespace rocks::ui

@@ -69,15 +69,16 @@ Result<void> CircularThrobberWidget::SetPeriod(float seconds) noexcept {
     return Result<void>::Success();
 }
 
-void CircularThrobberWidget::ApplyProperties(Element& element) noexcept {
+void CircularThrobberWidget::ApplyProperties(Element& element,
+                                             PropertyApplyReport& report) noexcept {
     auto& indicator = StaticElementCast<ActivityIndicator>(element);
-    (void)indicator.SetPieceCount(pieceCount_);
+    report.Check("pieceCount", indicator.SetPieceCount(pieceCount_));
     auto brush = brush_;
     brush.imageSize = pieceSize_;
     brush.tint = pieceTint_;
-    (void)indicator.SetPieceBrush(brush);
-    (void)indicator.SetRadius(radius_);
-    (void)indicator.SetPeriod(period_);
+    report.Check("pieceSize/pieceTint", indicator.SetPieceBrush(brush));
+    report.Check("radius", indicator.SetRadius(radius_));
+    report.Check("period", indicator.SetPeriod(period_));
     indicator.SetAnimating(animating_);
 }
 

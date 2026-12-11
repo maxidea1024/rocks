@@ -44,9 +44,10 @@ bool TextKind(ValueKind kind) noexcept {
     return kind == ValueKind::Utf8String || kind == ValueKind::SoftObjectReference;
 }
 
-// 칸에 둘 수 있는 키(Set 원소) 종류다(19절 범위).
+// 칸에 둘 수 있는 키(Set 원소) 종류다(19절 범위, ClassRef는 XF10e — 클래스 TypeId를 guid에).
 bool KeyKind(ValueKind kind) noexcept {
-    return SignedKind(kind) || UnsignedKind(kind) || kind == ValueKind::Bool || TextKind(kind);
+    return SignedKind(kind) || UnsignedKind(kind) || kind == ValueKind::Bool || TextKind(kind) ||
+           kind == ValueKind::ClassReference;
 }
 
 // 칸에 둘 수 있는 Map 값 종류다(19절 범위).
@@ -78,7 +79,7 @@ void ScalarBits(ValueKind kind, bool boolean, int64 signedValue, uint64 unsigned
 ErasedSlotView KeyView(ValueKind kind, const PathKeyValue& key) noexcept {
     ErasedSlotView view;
     ScalarBits(kind, key.boolean, key.signedInteger, key.unsignedInteger, 0, 0, view.bits);
-    if (kind == ValueKind::SoftObjectReference) {
+    if (kind == ValueKind::SoftObjectReference || kind == ValueKind::ClassReference) {
         view.guid = key.guid;
     }
 
@@ -910,6 +911,14 @@ Result<void> InsertMapValue(PathCursor& cursor, ErasedMap& map) noexcept {
     const ValueType& type = map.Shape().value;
     if (type.kind == ValueKind::WeakObjectReference) {
         if (auto checked = cursor.CheckWeakTargetType(type.type); !checked) {
+            return checked;
+        }
+    }
+
+    // ClassRef 값은 생성 InsertMapValue처럼 본다(정적 Base는 Object — 등록·스키마 Base는 검증
+    // 지점, XF10e).
+    if (type.kind == ValueKind::ClassReference) {
+        if (auto checked = cursor.CheckClassTarget(NativeTypeKey<Object>()); !checked) {
             return checked;
         }
     }

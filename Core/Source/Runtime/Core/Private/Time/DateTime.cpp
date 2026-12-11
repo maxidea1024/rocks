@@ -266,6 +266,15 @@ DateTime DateTime::UtcNow() noexcept {
     return TryFromTicks(platform::UtcTicks()).Value();
 }
 
+Result<DateTime> DateTime::TryToLocal() const noexcept {
+    int64 offset = 0;
+    if (!platform::TryLocalOffsetTicks(ticks_, offset)) {
+        return Result<DateTime>::Failure(ErrorCode::Unsupported);
+    }
+
+    return TryAdd(TimeSpan::FromTicks(offset));
+}
+
 Result<int32> DateTime::TryDaysInMonth(int32 year, int32 month) noexcept {
     if (year < 1 || year > 9999 || month < 1 || month > 12) {
         return Result<int32>::Failure(ErrorCode::InvalidArgument);
