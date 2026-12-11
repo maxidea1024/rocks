@@ -100,13 +100,24 @@
 - **설정.**
   - `render.max_anisotropy`(int, 1–16, 기본 4)와 `quality.texture`(등급 0–4 → 1·2·4·8·8, 기본 등급 3)를 `RendererSettings.cpp`에 둔다. 상수는 `TextureQualityLevels`·`DefaultTextureQualityLevel`이다.
   - **lane 경로.** 렌더 lane에서 CVar를 읽으면 Fatal이다("read on a thread without a snapshot binding"). 처음 구현은 렌더러가 직접 읽어 engine host 장면이 이것으로 멈췄다. 그래서 subsurface 표본 채널과 같은 길로 바꿨다. host(`ScreenHost`)가 game lane에서 `MaxAnisotropySetting()`을 읽어 packet `maxAnisotropy`에 담는다. 렌더 lane(`ScreenRenderer`)이 `RendererLaneScenes::SetMaxAnisotropy`를 부르고, 이것이 `Renderer::SetMaxAnisotropy`에 넘긴다.
-  - `RendererGpu::ApplyMaxAnisotropy`는 `AddScenePasses` 처음(깊이 준비 전)에 장치 값을 맞춘다. 한도로 자른 값이 장치 값과 같으면 아무것도 하지 않는다. `Busy`(다른 lane이 기록 중)면 다음 프레임에 다시 부르고, 경고는 내지 않는다. 다른 오류는 그 값을 거부된 값으로 적고 Warning을 한 번 남긴다("render.max_anisotropy {Value} was not applied to the device: {Error}; ..."). 값이 바뀌기 전에는 다시 부르지 않는다.
+  - `RendererGpu::ApplyMaxAnisotropy`는 `AddScenePasses` 처음(깊이 준비 전)에 장치 값을 맞춘다. 렌더러 시작 값은 0(주지 않음)이고, 0이면 장치를 건드리지 않는다(개정 236). 한도로 자른 값이 장치 값과 같으면 아무것도 하지 않는다. `Busy`(다른 lane이 기록 중)면 다음 프레임에 다시 부르고, 경고는 내지 않는다. 다른 오류는 그 값을 거부된 값으로 적고 Warning을 한 번 남긴다("render.max_anisotropy {Value} was not applied to the device: {Error}; ..."). 값이 바뀌기 전에는 다시 부르지 않는다.
 - **쿠킹 텍스처.** `PrepareCookedTexture`가 0을 그대로 넘기고 16보다 큰 값은 `MaxMaxAnisotropy`로 자른다. `CookedTextureDefaultMaxAnisotropy`와 0 거부를 지웠다. 비교 샘플러와 잘못된 desc는 `IsValidSamplerDesc`로 거부한다(`InvalidSampler`).
 - **공유 샘플러.** `MaterialSharedSamplerDesc(address)`는 공개 함수다(Renderer `RendererSettings.h`). `RendererMaterialDraw`의 private `SharedSamplerDesc`를 이것으로 바꿨다. UiRender는 명시 1을 그대로 쓴다(주석만 더함).
 - **시험(EngineTests).** `RendererSettings_TextureQualityGroupSetsMaxAnisotropy`는 기본 8, 등급 1·2·4·8·8, 직접 16이 등급 0보다 우선, 17·0 거부를 본다. `RendererSettings_MaterialSharedSamplerUsesWorldGroupFilter`가 있다. `CookedTexture`는 0 유지와 20·64 → 16을 본다.
 - **시험(Sandbox `--renderer-self-test`).**
   - `MaterialSceneSelfTest`의 CPU 기준이 텍스처 표본 픽셀마다 이웃 차분으로 LOD(등방·이방)를 재서 최근접 mip을 고른다. 경계(±0.05)와 이방성 비 1.5 초과 픽셀은 모호로 둔다.
   - 장면을 그리기 전에 `SetMaxAnisotropy(8)`을 주고, 장면 pass 뒤 장치 값이 `Clamp(8, 한도)`인지 단언한다. 닫을 때 앞 값을 되돌린다.
-  - 결과(2026-12-12): 모든 장면이 "LOD -2.26 to -0.26, 0 of 5415 sampled pixels ambiguous"다. 시험 텍스처 `T_MaterialChecker`는 NoMipmaps(16×16)이고 확대되어 그려진다. 그래서 이 장면들에서는 최근접 mip과 선형 mip이 같은 mip 0을 읽는다. AnisotropicPoint와 trilinear 차이는 장치 수준 `AnisotropySelfTest`가 확인한다.
-  - 장치 8개 중 7개가 통과한다. Vulkan software(lavapipe)는 noise LUT 장면 GradientTex3D만 틀린다(최대 오차 1.35, 65536 중 59096). 같은 장치에서 SimplexTex·GradientTex(2D)는 맞는다. 3D noise 텍스처는 자체 Bilinear·이방성 1 샘플러라 AN 경로를 지나지 않는다. 이 장면이 lavapipe에서 처음 돌았으므로 AN과 무관한 앞선 결함으로 보고, 33.8절에서 따로 원인을 찾는다.
+  - 결과(2026-12-12): 모든 장면이 "LOD -2.26 to -0.26, 0 of 5415 sampled pixels ambiguous"다. 시험 텍스처 `T_MaterialChecker`는 NoMipmaps(16×16)이고 확대되어 그려진다. 그래서 이 장면들에서는 최근접 mip과 선형 mip이 같은 mip 0을 읽는다. AnisotropicPoint의 최근접 mip은 장치 수준 `AnisotropySelfTest` (h)가 확인한다(개정 236).
+  - 장치 8개 중 7개가 통과한다. Vulkan software(lavapipe)는 noise LUT 장면 GradientTex3D만 틀린다(최대 오차 1.35, 65536 중 59096). 같은 장치에서 SimplexTex·GradientTex(2D)는 맞는다. 3D noise 텍스처는 자체 Bilinear·이방성 1 샘플러라 AN 경로를 지나지 않는다. 원인은 33.8절이다(AN과 무관).
 - **`--self-test`(lavapipe 포함).** Graphics self-test 실패 0, engine host world screen·showcase 캡처 통과다.
+
+### 33.8 AN2 리뷰 반영과 lavapipe noise 원인(개정 236)
+
+- **렌더러 시작 값 0.** `Renderer::maxAnisotropy_`의 시작 값은 0(주지 않음)이다. 0이면 `ApplyMaxAnisotropy`가 장치를 건드리지 않는다. 처음 구현은 시작 값이 4라서 설정을 넘기지 않는 렌더러(RendererSelfTest·LightGridSelfTest·앞으로의 Strata 뷰포트)가 매 프레임 장치 전역 값을 4로 되돌렸다. 한 장치에 값이 다른 렌더러가 둘이면 서로 덮어써 프레임마다 모든 텍스처 기록을 다시 풀었다. 이제 설정을 넘기는 호스트만 장치 값을 정한다.
+- **거부 값 기억.** Busy가 아닌 실패(캐시 가득 참, 소유 thread 아님)는 값이 바뀔 때까지 다시 시도하지 않는다. 렌더 lane이 장치 소유자라는 계약 아래에서 이 실패들은 영구적이고, Warning이 한 번 남는다.
+- **AnisotropicPoint GPU 시험((h), `AnisotropySelfTest`).** 192 텍스처(8 mip)를 이방성 비 16으로 스치게 그리면 LOD가 log2(96 / 16) = 2.58이다. AnisotropicPoint 0 desc는 기본 16에서 명시 16과 byte까지 같다. D3D12(OPTIONS19)는 AnisotropicLinear와 ≥ 64 pixel 다르고, 대응 필터가 없는 장치(D3D11·D3D11 WARP)는 AnisotropicLinear로 만들어 byte까지 같다. 결과(2026-12-12): D3D12·WARP·OpenGL ES·ES on GL core·lavapipe는 1024 pixel 모두 다르다. NVIDIA Vulkan은 0이다. **주의(UE와 같은 한계):** Vulkan·GL 이방성 표본은 구현 정의라 드라이버가 `mipmapMode NEAREST`를 무시할 수 있다. UE Vulkan도 같은 샘플러를 만든다. 그래서 이 두 backend는 차이 수만 출력한다.
+- **lavapipe GradientTex3D.**
+  - 원인은 llvmpipe AoS 표본 경로다. 이 경로는 RGBA8 필터 결과를 8 bit로 돌려준다. UE `FastGradientPerlinNoise3D_TEX` 식 `dot(xyz, n) - d`는 n(×255/127)과 d(×255)를 되돌리므로 8 bit 반올림을 최대 15배 키운다. 그래서 최대 오차가 1.35가 된다.
+  - `GALLIVM_PERF=no_aos_sampling`으로 돌리면 최대 오차가 0.00247이고 renderer self-test 8장치가 모두 통과한다(2026-12-12). Rocks 결함이 아니다.
+  - **주의(UE와 같은 한계):** 필터 결과 정밀도가 8 bit인 장치에서는 UE와 Rocks 모두 이 noise가 거칠다. 고치지 않는다.
+  - lavapipe 검증 환경은 `GALLIVM_PERF=no_aos_sampling`을 둔다(RenderBase 4장). 시험은 이 채널이 어긋나면 이 설정을 알려 준다.

@@ -416,6 +416,8 @@ void dtCrowd::purge()
 	dtFreeProximityGrid(m_grid);
 	m_grid = 0;
 
+	m_sharedBoundary.clear(); // ROCKS: Unreal Engine shared boundary (NV7a4)
+
 	dtFreeObstacleAvoidanceQuery(m_obstacleQuery);
 	m_obstacleQuery = 0;
 	
@@ -644,6 +646,9 @@ bool dtCrowd::updateAgentFilter(const int idx, const dtQueryFilter* filter, cons
 			if (!used[i])
 			{
 				slot = i;
+				// ROCKS: shared boundary data keyed by the previous or the new filter pointer is stale (NV7a4).
+				m_sharedBoundary.forgetFilter(m_filters[i]);
+				m_sharedBoundary.forgetFilter(filter);
 				m_filters[i] = filter;
 				m_filterHeuristicScales[i] = heuristicScale;
 				break;
@@ -1357,7 +1362,7 @@ void dtCrowd::updateStepPaths(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
 }
 
 // ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
-void dtCrowd::updateStepProximityData(const float /*dt*/, dtCrowdAgentDebugInfo* /*debug*/)
+void dtCrowd::updateStepProximityData(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
 {
 	// Register agents to proximity grid.
 	m_grid->clear();
@@ -1368,6 +1373,8 @@ void dtCrowd::updateStepProximityData(const float /*dt*/, dtCrowdAgentDebugInfo*
 		const float r = ag->params.radius;
 		m_grid->addItem((unsigned short)i, p[0]-r, p[2]-r, p[0]+r, p[2]+r);
 	}
+
+	m_sharedBoundary.tick(dt); // ROCKS: Unreal Engine shared boundary (NV7a4)
 	
 	// Get nearby navmesh segments and agents to collide with.
 	for (int i = 0; i < m_numActiveAgents; ++i)
@@ -1376,11 +1383,28 @@ void dtCrowd::updateStepProximityData(const float /*dt*/, dtCrowdAgentDebugInfo*
 		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
 			continue;
 
-		// Update the collision boundary after certain distance has been passed or
-		// if it has become invalid.
-		const float updateThr = ag->params.collisionQueryRange*0.25f;
-		if (dtVdist2DSqr(ag->npos, ag->boundary.getCenter()) > dtSqr(updateThr) ||
-			!ag->boundary.isValid(m_navquery, agentFilter(ag)))
+		// ROCKS: Unreal Engine shared boundary (NV7a4): the walls come from data cached around nearby agents, keyed
+		// by the first polygon area with single area visibility or else by the agent filter.
+		int sharedIdx = -1;
+		if (m_raycastSingleArea)
+		{
+			unsigned char area = 0;
+			if (dtStatusSucceed(m_navquery->getAttachedNavMesh()->getPolyArea(ag->corridor.getFirstPoly(), &area)))
+			{
+				m_raycastFilter.setArea(area);
+				sharedIdx = m_sharedBoundary.cacheSingleAreaData(ag->npos, ag->params.collisionQueryRange,
+																ag->corridor.getFirstPoly(), m_navquery, area,
+																&m_raycastFilter);
+			}
+		}
+		else
+		{
+			sharedIdx = m_sharedBoundary.cacheData(ag->npos, ag->params.collisionQueryRange,
+												   ag->corridor.getFirstPoly(), m_navquery, agentFilter(ag));
+		}
+
+		// ROCKS: the boundary is chosen again every update. Unreal Engine keeps the distance and validity test, but
+		// its shared update never records the center, so the test always passes.
 		{
 			// ROCKS: Unreal Engine segment flags near the path end and ordering by the move direction.
 			const bool ignoreAtEnd = ag->ncorners > 0 &&
@@ -1391,8 +1415,9 @@ void dtCrowd::updateStepProximityData(const float /*dt*/, dtCrowdAgentDebugInfo*
 				dtVsub(moveDir, &ag->cornerVerts[0], ag->npos);
 			else
 				dtVcopy(moveDir, ag->vel);
-			ag->boundary.update(ag->corridor.getFirstPoly(), ag->npos, ag->params.collisionQueryRange,
-								ignoreAtEnd, endPos, moveDir, m_navquery, agentFilter(ag));
+			ag->boundary.update(&m_sharedBoundary, sharedIdx, ag->npos, ag->params.collisionQueryRange,
+								ignoreAtEnd, endPos, ag->corridor.getPath(),
+								m_raycastSingleArea ? ag->corridor.getPathCount() : 0, moveDir);
 		}
 		// Query neighbour agents
 		ag->nneis = getNeighbours(ag->npos, ag->params.height, ag->params.collisionQueryRange,

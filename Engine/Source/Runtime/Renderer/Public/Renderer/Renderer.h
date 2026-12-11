@@ -344,8 +344,9 @@ public:
     }
 
     // 장치 기본 이방성으로 줄 값이다(33.2절 — 설정 render.max_anisotropy, UE r.MaxAnisotropy).
-    // 호스트가 프레임마다 준다(RendererLaneScenes::SetMaxAnisotropy). RendererGpu가 그래프 기록
-    // 전에 장치에 준다. 주지 않으면 DefaultDeviceMaxAnisotropy(CVar 기본값)다.
+    // 호스트가 프레임마다 준다(RendererLaneScenes::SetMaxAnisotropy). RendererGpu가 장면 pass
+    // 앞에서 장치에 준다. 0(시작 값 — 주지 않음)이면 장치 값을 건드리지 않는다. 그래서 설정을
+    // 넘기는 호스트만 장치 전역 값을 정하고, 설정 없는 렌더러(시험·뷰포트)가 덮어쓰지 않는다.
     void SetMaxAnisotropy(uint32 maxAnisotropy) noexcept {
         maxAnisotropy_ = maxAnisotropy;
     }
@@ -478,7 +479,7 @@ private:
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
     SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
-    uint32 maxAnisotropy_ = graphics::DefaultDeviceMaxAnisotropy;
+    uint32 maxAnisotropy_ = 0;
     RenderMaterialTable materials_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;

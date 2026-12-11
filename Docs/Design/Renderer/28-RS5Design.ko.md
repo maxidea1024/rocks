@@ -16,6 +16,7 @@
 | RS5c2 | 분리 반투명: 굴절이 있는 view는 일반 반투명을 분리 버퍼에 그리고, 장면색만 휜 뒤 합성(UE `r.Translucency.StandardSeparated`) | 굴절 뒤 반투명이 휘지 않음(self-test 대조·비공허), 설정 끔은 RS5c 결과 그대로 |
 | RS5d | sky atmosphere: UE LUT(transmittance·다중 산란·sky view·aerial perspective 볼륨 — 먼 하늘빛 LUT는 sky light와 함께 RS7), 하늘 pass(깊이 0 픽셀), aerial perspective(안개 pass·투명) | LUT 값 CPU 참조(적분 식), 두 경로 같은 영상 |
 | RS5e | 두 경로 투명·안개·하늘 영상 대조, 월드 장면에 안개·대기 | 17절 RS5 (a)–(c) |
+| RS5g | 안개의 대기 기여(개정 237): 먼 하늘빛 LUT(UE `RenderDistantSkyLightLutCS`), 안개 하늘 ambient·대기 광원 방향성 inscattering(UE `PROJECT_SUPPORT_SKY_ATMOSPHERE_AFFECTS_HEIGHFOG`) | 28.8절: LUT GPU = CPU 참조, 안개 pass·투명 안개 = CPU 참조, 월드 지평선 띠 없음 |
 | RS5f | 반투명 pass의 scene depth·color 공급(`MATERIAL_SUPPLY_SCENE` — UE SceneColorCopy·SceneTextures): f1 색 복사(MSAA 포함)·깊이·화면 UV·SceneDepth scene texture·굴절 누적 공급, f2 Deferred GBuffer scene texture·DBuffer 조회 | 28.7절: GPU = CPU 참조(단계 분리), DepthFade·SceneColor 머티리얼이 실제 값 |
 
 ### 28.2 RS5a height fog
@@ -309,3 +310,45 @@ UE 5.8 근거는 다음이다.
     - **문구.** Warning "reads the black GBuffer fallback", `SceneSupplyLayout.h` 주석을 검정 해독으로 고침.
     - **남김(리뷰 사소):** AO decal 뒤 값 선택·굴절 누적 pass의 GBuffer·AO 묶기 GPU 대조는 RS-T24, Eye metallic 0은 RS9b에서 GPU로 본다.
   - **결과:** 장치 7개(D3D12·WARP, D3D11·WARP, GLES, GLES on GL core, Vulkan) 1·4표본에서 probe 어긋남 0. D3D12 1표본: 옆 view 판마다 2401–2450 픽셀, 배경 588, AO가 어둡게 한 misc 1508(Forward+)·2057(Deferred), Unlit 1404·부분 metallic 4508·Subsurface 684·ClearCoat 684·material AO 1136. 틀린 판 여덟은 684–18388 픽셀을 바꾼다. Forward+ Warning은 한 번이다. 정점 probe는 1600 픽셀이고 y 뒤집기 판이 1522를 바꾼다. "clamp 없음" 판은 2244를 바꾼다.
+
+### 28.8 RS5g 안개의 대기 기여(개정 237)
+
+**문제.** 월드 장면에서 지평선 바로 위에 검은 띠가 보인다. 안개 기본 색은 UE 5.8과 같이 검정이다(`FogInscatteringLuminance`, 28.6절 개정 88). UE는 대기가 있으면 먼 하늘빛 LUT와 대기 광원이 안개에 빛을 더한다. Rocks는 이 기여를 RS7로 미뤘으나 넣지 않았다. 그래서 안개가 짙어지는 지평선 근처의 하늘·먼 물체가 검은 안개로 덮인다.
+
+**UE 5.8 방식.**
+- **켬 조건.** 프로젝트 설정 `r.SupportSkyAtmosphereAffectsHeightFog`(기본 1 — `SkyAtmosphereRendering.cpp:98`)이 셰이더 define `PROJECT_SUPPORT_SKY_ATMOSPHERE_AFFECTS_HEIGHFOG`가 된다(`ShaderCompiler.cpp:4199`).
+- **하늘 ambient.** `GetInscatteringColor`(`HeightFogCommon.ush:189–195`)에서 안개 색 += `SkyAtmosphereAmbientContributionColorScale` × `View.SkyAtmosphereHeightFogContribution` × `GetViewDistanceSkyLightColor()`다. 마지막 값은 `DistantSkyLightLutBufferSRV[0].rgb`다(`SkyAtmosphereCommon.ush:356`).
+- **방향성.** `HeightFogCommon.ush:320–350`의 방향성 색 = 안개 방향성 색 + `SkyAtmosphereHeightFogContribution` × `AtmosphereLightIlluminanceOnGroundPostTransmittance[i]`이다(광원 0, 그리고 [1].a > 0이면 광원 1). lobe는 `pow(saturate(dot(dir, AtmosphereLightDirection[i])), exponent) × 1/(4π)`다. 1/(4π)는 대기가 없어도 이 define이면 늘 곱한다.
+- **먼 하늘빛 LUT.** `RenderDistantSkyLightLutCS`(`SkyAtmosphere.usf:1410–1520`)는 장면마다 한 번 돈다.
+  - group 8×8 = 64 thread가 표본 방향 64개로 `IntegrateSingleScatteredLuminance`를 부른다. 위치는 (0, 0, 바닥 + 6 km)이다(`r.SkyAtmosphere.DistantSkyLightLUT.Altitude`). 표본 10 고정, 지면 끔, `MieRayPhase` 거짓(균일 위상), 광원 조도 = 우주 조도 × `SkyAndAerialPerspectiveLuminanceFactor`, AP 거리 배율 1이다.
+  - 결과 × `SkyLuminanceFactor`를 groupshared 반씩 더하기(32·16·8·4·2·1)로 합한다. 합 × 4π/64 × 1/(4π)(곧 평균)를 float4 buffer 한 칸에 쓴다. pre-exposure는 없다.
+  - 표본 방향은 `FUniformSphereSamplesBuffer`(`SkyAtmosphereRendering.cpp:1218–1258`)다. `FRandomStream(0xDE4DC0DE)`로 i(바깥)·j(안) 차례마다 u0 = (i + frac)/8, u1 = (j + frac)/8을 뽑는다. 방향은 a = 1 − 2u0, b = √(1 − a²), φ = 2πu1, (b cos φ, b sin φ, a)이고 칸은 j·8 + i다.
+- **view 값.** `SkyAtmosphereHeightFogContribution` = 대기 `HeightFogContribution`(기본 1), 대기가 없으면 0이다(`SceneRendering.cpp:1622`). `AtmosphereLightIlluminanceOnGroundPostTransmittance[i]` = 대기 광원의 지면 transmittance 뒤 조도, a = 1이다(`:1633`).
+
+**Rocks 결정.**
+- **늘 켠다.** UE 기본(프로젝트 설정 1)과 같다. 끄는 설정은 두지 않는다(UE에서도 재시작이 필요한 프로젝트 설정이다). `PROJECT_EXPFOG_MATCHES_VFOG`(UE 기본 0)는 끈 채로 둔다.
+- **데이터.** `RenderHeightFogDesc::skyAtmosphereAmbientContributionColorScale`(Vec3d, 기본 흰색)과 `RenderSkyAtmosphereDesc::heightFogContribution`(float ≥ 0, 기본 1)을 더한다. World 값(`HeightFogSettings`·`SkyAtmosphereSettings`)은 이미 있으므로 `RenderLightReader`가 옮긴다.
+- **먼 하늘빛 LUT.**
+  - compute 타입 `SkyDistantLightLutCompute`(`SkyAtmosphereLuts.rsf`, group 8×8)를 둔다. 장면 LUT 둘(transmittance·다중 산란) 바로 뒤, 대기가 있는 프레임마다 한 번 돈다.
+  - 대상은 1×1 `RGBA16Float` 텍스처 `SkyDistantLightLut`다. UE는 float4 structured buffer(32 bit)다. Rocks는 다른 LUT와 같은 형식·쓰기 대상(`lutTarget`)으로 두어 셰이더가 Load 하나로 읽는다. 값 범위는 sky view LUT(같은 RGBA16Float)와 같은 크기라 새 한계가 아니다.
+  - 표본 방향 64개는 셰이더가 UE 수열을 그대로 만든다. thread 번호 L(= y·8 + x)의 표본은 UE 칸 L = j·8 + i이고, UE 차례 n = i·8 + j의 분수 둘(2n, 2n + 1번째)을 쓴다. LCG(상태 × 196314165 + 907633515, 분수 = (상태 >> 9) × 2^-23)를 seed 0xDE4DC0DE에서 2n + 2번 돌린다(최대 128번 — 프레임에 한 번인 64 thread라 비용이 작다).
+  - CPU 참조는 같은 LCG를 공용 헤더 RenderBase `LcgFractionStream.h`로 쓴다. 지금 `NoiseTextures.cpp` 안의 private `UeOrderStream`을 이 헤더로 옮겨 두 곳이 같이 쓴다(Core `RandomStream`은 PCG라 UE 수열이 아니다).
+  - 높이 6 km는 이름 있는 상수 `SkyDistantLightSampleAltitudeKm`이다(UE CVar 기본값 — 바꾸는 설정은 두지 않는다).
+  - 대기 광원은 번호 0만 산란한다(28.5절과 같다 — UE `SECOND_ATMOSPHERE_LIGHT_ENABLED` 기본 0).
+  - 합은 UE와 같은 반씩 더하기 순서다. CPU 참조도 같은 순서로 더한다.
+- **안개 상수(`HeightFogConstants`).** 칸 둘을 더한다.
+  - `skyAtmosphereAmbient`: rgb = 색 배율 × 대기 `heightFogContribution`, 대기가 없으면 0.
+  - `atmosphereLightInscattering[2]`: rgb = 대기 `heightFogContribution` × 대기 광원 i의 조명 색(색 × 지면 transmittance — 28.5절 `LightingColor`), a = 광원이 있으면 1. 방향은 기존 `inscatteringLightDirection`(광원 0)과 새 칸 `atmosphereLightDirection1`(광원 1)이다.
+  - 대기가 없으면 이 칸들의 rgb·a는 0이다. 그러면 대기 몫은 0이고 1/(4π)만 남는다(UE와 같다).
+- **셰이더(`HeightFog.rsh`).**
+  - `EvaluateHeightFog`가 `SkyDistantLightLut`를 Load해 안개 색에 `skyAtmosphereAmbient.rgb × LUT.rgb`를 더한다.
+  - 방향성은 UE 식이다. 광원 0은 (안개 방향성 색 + 칸 0 rgb)·pow(·)·1/(4π)이다. 칸 1 a > 0이면 광원 1의 (안개 방향성 색 + 칸 1 rgb)·pow(·)·1/(4π)를 더한다. 기존 식에서 빠졌던 1/(4π)도 이것으로 맞춘다(지금 Rocks 방향성 안개는 UE의 4π배다).
+  - LUT는 안개 pass(`HeightFogPassParameters`)와 투명 머티리얼 pass(`MeshPassParameters::skyDistantLight` — 투명 pass만 묶는다, `aerialPerspectiveVolume`과 같은 규칙)가 묶는다. 대기가 없는 view는 1×1 검정(기존 빈 볼륨과 같은 방식의 `SkyDistantLightEmpty`)을 묶는다. 머티리얼 pass 파라미터가 바뀌므로 엔진·TestContent를 다시 쿠킹하고 머티리얼 세션에 알린다.
+- **CPU 참조.**
+  - `Renderer/SkyAtmosphere.h` `BuildSkyDistantLightSamples`(64 방향)와 `ComputeSkyDistantLight`(CPU LUT 표본·같은 합 순서)를 둔다.
+  - `Renderer/HeightFog.h` `ComputeHeightFogConstants`는 대기 값(기여·광원 둘)을 받고, `EvaluateHeightFog`는 먼 하늘빛 rgb를 받는다.
+- **시험.**
+  - 단위: `LcgFractionStream`(UE 식 손 계산 첫 값들), 표본 방향(단위 길이, 64개 평균이 0 가까이), `ComputeSkyDistantLight`(균일 대기에서 대칭, 대기 없음 0), 안개 식(하늘 ambient 덧셈, 방향성 1/(4π), 광원 1 a = 0이면 빠짐).
+  - self-test 장면 E: 대기 프레임(일곱째·여덟째·아홉째)에서 LUT 1×1을 읽어 CPU 값과 대조한다(상대 1% + 절대 1e-4). 안개·투명 대조가 이 값을 쓴다. 비공허로 안개 프레임의 하늘 ambient 몫이 0이 아니어야 한다.
+  - 월드 화면: Sandbox 쇼케이스 스냅샷을 직접 보고 지평선 띠가 없는지 확인한다. 기준 영상 `Reference/WorldScene.png`는 다시 만들고 사람 확인은 마지막에 한꺼번에 받는다.
+- **후속.** inscattering cubemap(`FogInscatteringColorCubemap`)·볼륨 안개(A25)는 그대로 후속이다. 먼 하늘빛 LUT는 sky light 실시간 capture·구름이 생기면 그쪽에서도 쓴다.

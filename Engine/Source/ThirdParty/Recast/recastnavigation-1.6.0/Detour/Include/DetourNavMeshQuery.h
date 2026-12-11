@@ -401,6 +401,31 @@ public:
 									dtPolyRef* resultRef, dtPolyRef* resultParent,
 									int* resultCount, const int maxResult) const;
 
+	/// ROCKS: Finds the polygons around the center position and the wall segments among them (Unreal Engine
+	/// findWallsInNeighbourhood, Docs/Design/Navigation 7.6 NV7a4). Starting at @p startRef it enters a ground
+	/// neighbour that passes the filter when their portal is within @p radius (2D). A wall is an edge within
+	/// @p radius (2D) that has no neighbour, is an external edge without a link (refs: polygon, 0) or borders a
+	/// neighbour the filter excludes (only the part both edges share; refs: polygon, neighbour). Off-mesh
+	/// neighbours are skipped. Uses the tiny node pool (64 nodes) like #findLocalNeighbourhood.
+	///  @param[in]     startRef        The polygon the search starts from.
+	///  @param[in]     centerPos       The center of the search circle. [(x, y, z)]
+	///  @param[in]     radius          The radius of the search circle.
+	///  @param[in]     filter          The polygon filter to apply to the query.
+	///  @param[out]    neiRefs         The polygons entered, the start polygon first.
+	///  @param[out]    neiCount        The number of polygons entered.
+	///  @param[in]     maxNei          The maximum number of polygons @p neiRefs can hold.
+	///  @param[out]    resultWalls     The wall segments. [(ax, ay, az, bx, by, bz) * @p resultCount]
+	///  @param[out]    resultRefs      The two polygons of each wall. [(polygon, neighbour or 0) * @p resultCount]
+	///  @param[out]    resultCount     The number of wall segments.
+	///  @param[in]     maxResult       The maximum number of walls the result arrays can hold.
+	/// @returns The status flags for the query; #DT_BUFFER_TOO_SMALL when polygons or walls did not fit (Unreal
+	/// Engine drops the extra walls silently).
+	dtStatus findWallsInNeighbourhood(dtPolyRef startRef, const float* centerPos, const float radius,
+									  const dtQueryFilter* filter,
+									  dtPolyRef* neiRefs, int* neiCount, const int maxNei,
+									  float* resultWalls, dtPolyRef* resultRefs, int* resultCount,
+									  const int maxResult) const;
+
 	/// Moves from the start to the end position constrained to the navigation mesh.
 	///  @param[in]		startRef		The reference id of the start polygon.
 	///  @param[in]		startPos		A position of the mover within the start polygon. [(x, y, x)]

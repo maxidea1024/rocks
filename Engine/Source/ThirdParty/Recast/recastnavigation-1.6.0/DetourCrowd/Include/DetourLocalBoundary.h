@@ -21,6 +21,8 @@
 
 #include "DetourNavMeshQuery.h"
 
+class dtSharedBoundary; // ROCKS: Unreal Engine shared boundary (NV7a4)
+
 
 class dtLocalBoundary
 {
@@ -56,6 +58,14 @@ public:
 	void update(dtPolyRef ref, const float* pos, const float collisionQueryRange,
 				const bool ignoreAtEnd, const float* endPos, const float* moveDir,
 				dtNavMeshQuery* navquery, const dtQueryFilter* filter);
+	
+	/// ROCKS: Unreal Engine shared boundary update (Docs/Design/Navigation 7.6, NV7a4): takes the polygons (the
+	/// first 16) and the walls within @p collisionQueryRange (2D) of the cached data @p sharedIdx, with the segment
+	/// rules of the other update, leaving out a wall whose two polygons are both in @p path. The center becomes
+	/// @p pos. Nothing changes when @p sharedIdx names no cached data.
+	void update(const dtSharedBoundary* shared, const int sharedIdx, const float* pos,
+				const float collisionQueryRange, const bool ignoreAtEnd, const float* endPos,
+				const dtPolyRef* path, const int npath, const float* moveDir);
 	
 	bool isValid(dtNavMeshQuery* navquery, const dtQueryFilter* filter);
 	

@@ -661,7 +661,8 @@ constexpr uint32 SampledLastQuadrantMip = 3;
 // 장면 D가 렌더러에 주는 render.max_anisotropy다(장치 시작 값 4와 달라 전달을 확인한다).
 constexpr uint32 SceneMaxAnisotropy = 8;
 // 시험 텍스처(T_MaterialChecker·T_MaterialMask — NoMipmaps 쿠킹, 23.5절 RS0b3b)의 마지막 mip이다.
-// 고른 mip은 이것으로 자른다.
+// 고른 mip은 이것으로 자른다. 지금은 0이라 mip 경계 여유 넓히기는 쓰이지 않고, 이웃이 없는
+// 픽셀과 이방성 비가 큰 픽셀만 모호로 뺀다. mip 있는 시험 텍스처가 생기면 이 값만 바꾼다.
 constexpr uint32 SampledTextureLastMip = 0;
 
 // 픽셀 (x, y) 중심을 지나는 광선이다(카메라 상대 translated world — near 평면의 점과 그 너머 방향).
