@@ -89,6 +89,12 @@ inline constexpr VectorImageKey BrowseContent = VectorImageKey::FromPath("Common
 // Output Log다(UE "Log.TabIcon" — 상태 표시줄 Output Log 서랍 단추, Docs/Design/RocksStrata
 // 20.10절 STD163, Rocks가 그린 글 줄 판 SVG).
 inline constexpr VectorImageKey OutputLog = VectorImageKey::FromPath("Common/OutputLog");
+// 저장·재생·설정이다(UE
+// "AssetEditor.SaveAsset"·"PlayWorld.PlayInViewport"·"LevelEditor.GameSettings" — 주 툴바
+// Save·Play·Settings, Docs/Design/RocksStrata 20.11절 STD166).
+inline constexpr VectorImageKey Save = VectorImageKey::FromPath("Common/Save");
+inline constexpr VectorImageKey Play = VectorImageKey::FromPath("Common/Play");
+inline constexpr VectorImageKey Settings = VectorImageKey::FromPath("Common/Settings");
 // 색 선택 아이콘이다(Docs/Design/UiToolkit 25.2절 — UE ColorPicker.EyeDropperLarge·ModeWheel·
 // ModeSpectrum·ColorThemes·ColorThemesSmall·ColorThemesOff, 사각형 모드는 Rocks 추가).
 inline constexpr VectorImageKey ColorPickerEyeDropper =

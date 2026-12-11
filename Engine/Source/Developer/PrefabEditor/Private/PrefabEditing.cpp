@@ -1055,8 +1055,10 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
     }
 
     // 순환·깊이·노드 수(15.29.3절 7 — 머리 걷기, 패키지 그대로).
+    // 별칭 저장은 세션 풀기(PF7e2b — Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절)가 더한다.
     const PrefabCompositionView composition{base, overrides, placements.View(),
-                                            encoded.crossReferences.View()};
+                                            encoded.crossReferences.View(),
+                                            Span<const PrefabNodeAlias>{}};
     if (!placements.IsEmpty() || isVariant) {
         // 편집기 공급 묶음이 캐시 칸을 요구해 두는 빈 캐시다(머리 걷기는 with만 부르고 자기 지역
         // 캐시를 쓴다 — 여기 남는 메모는 없다).
@@ -1123,7 +1125,7 @@ Result<PrefabSaveResult> SavePrefabImpl(Allocator& allocator, EditorPackageSet& 
         }
 
         revision = normalized.Value().contentRevision;
-    } else if (placements.IsEmpty() && !isVariant) {
+    } else if (placements.IsEmpty() && !isVariant && composition.aliases.IsEmpty()) {
         revision = ComputePrefabContentRevision(encoded.bytes.View(), encoded.nodeInfo.View());
     } else {
         // Name pool은 입력 모양이 world와 같음을 보았다.

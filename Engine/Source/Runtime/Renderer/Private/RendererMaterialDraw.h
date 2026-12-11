@@ -62,9 +62,6 @@ graphics::PipelineBindingNames MeshPassBindingNames() noexcept;
 // 머티리얼 pass에서 따로 묶는 자원인가(ShaderResourceMap 밖 — 23.5절 개정 33).
 bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept;
 
-// 공유 샘플러 고정 desc다(23.5절 — Wrap·Clamp, 선형, 이방성 없음).
-graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept;
-
 uint32 SlotOrNone(Result<uint32> slot) noexcept;
 
 // 머티리얼 상수·텍스처·공유 샘플러를 묶는다. 공유 샘플러 값 묶기가 실패하면 거짓이다(그 그리기는

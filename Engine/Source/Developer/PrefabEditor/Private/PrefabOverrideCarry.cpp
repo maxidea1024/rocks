@@ -4,6 +4,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Error.h>
 #include <Object/TypeRegistry.h>
+#include <Prefab/PrefabAlias.h>
 #include <ObjectSerialization/ObjectRecord.h>
 
 // 수집의 옮기기 부품이다(Docs/Design/Prefab/15-Pf7Propagation.ko.md 16.6절·16.15절 PF7a1b).
@@ -151,7 +152,7 @@ PrefabCarry::PrefabCarry(Allocator& allocator, TypeRegistry& types,
       instanceGuid_(instanceGuid), values_(allocator), keys_(allocator), added_(allocator),
       archetypeMap_(allocator), addedMap_(allocator), addedDropped_(allocator),
       addedParents_(allocator), addedRecords_(allocator), addedCleared_(allocator),
-      candidates_(allocator) {
+      candidates_(allocator), canonical_(allocator) {
 }
 
 Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
@@ -169,8 +170,8 @@ Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
     }
 
     // 옛 집합은 spawn이 이미 검증했지만 호출자 입력이라 다시 본다(주소·부모 번호 범위를 믿는다).
-    const PrefabOverrideSet& old = *carried_.set;
-    if (auto valid = ValidatePrefabOverrideSet(allocator_, old, PrefabOverrideSource::Caller);
+    if (auto valid =
+            ValidatePrefabOverrideSet(allocator_, *carried_.set, PrefabOverrideSource::Caller);
         !valid) {
         Log::Error(LogPrefabCarry,
                    "Prefab {Prefab} instance {Instance} collect got a malformed carried set",
@@ -178,6 +179,26 @@ Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
         return valid;
     }
 
+    // 원형에 별칭이 있으면 옛 주소를 원형 정규 주소로 바꾼 사본을 쓴다(Docs/Design/Prefab/
+    // 23-Pf7eUnpack.ko.md 16.32.6절). 두 주소가 한 노드로 풀리면 뒤 주소(spawn이
+    // PrefabAliasCollision으로 진단한 주소)의 항목은 옮기지 않는다(정규화가 Error 로그를 남긴다).
+    Array<uint8> collided(allocator_);
+    set_ = carried_.set;
+    if (!archetype_.Aliases().IsEmpty()) {
+        if (auto made = CanonicalizePrefabOverrideSet(archetype_, *carried_.set, canonical_,
+                                                      nullptr, &collided);
+            !made) {
+            Log::Error(LogPrefabCarry,
+                       "Prefab {Prefab} instance {Instance} collect could not canonicalize the "
+                       "carried set: {Error}",
+                       archetype_.Asset().value, instanceGuid_, ErrorCodeName(made.Error()));
+            return made;
+        }
+
+        set_ = &canonical_;
+    }
+
+    const PrefabOverrideSet& old = *set_;
     if (auto zeroed = ZeroFill(values_, old.values.Size()); !zeroed) {
         return zeroed;
     }
@@ -290,6 +311,10 @@ Result<void> PrefabCarry::Prepare(PrefabOverrideSet& out) noexcept {
     }
 
     for (uint32 index = 0; index < oldArchetype; ++index) {
+        if (index < collided.Size() && collided[index] != 0) {
+            continue;
+        }
+
         auto found = FindArchetypeNode(old.addresses[index]);
         if (!found) {
             return Result<void>::Failure(found.Error());
@@ -369,7 +394,7 @@ bool PrefabCarry::UnderRemovedLayer(const PrefabNodeAddress& address) const noex
 }
 
 uint32 PrefabCarry::MapNumber(uint32 old) const noexcept {
-    const uint32 oldArchetype = carried_.set->archetypeNodes;
+    const uint32 oldArchetype = set_->archetypeNodes;
     if (old == 0) {
         return 0;
     }
@@ -378,11 +403,11 @@ uint32 PrefabCarry::MapNumber(uint32 old) const noexcept {
 }
 
 Guid PrefabCarry::OldNode(uint32 old) const noexcept {
-    return carried_.set->addresses[old - 1].node;
+    return set_->addresses[old - 1].node;
 }
 
 bool PrefabCarry::NumberAddedNodes(uint32 firstNumber) noexcept {
-    const PrefabOverrideSet& old = *carried_.set;
+    const PrefabOverrideSet& old = *set_;
     uint32 next = firstNumber;
     for (usize index = 0; index < old.added.Size(); ++index) {
         if (added_[index] == 0) {
@@ -429,7 +454,7 @@ bool PrefabCarry::NumberAddedNodes(uint32 firstNumber) noexcept {
 Result<uint32> PrefabCarry::Renumber(uint32 wire, void* user) noexcept {
     auto* self = static_cast<PrefabCarry*>(user);
     // payload 참조 번호는 집합 검증이 보지 않는다(spawn이 본다) — 범위 밖은 손상이다.
-    if (wire > self->carried_.set->addresses.Size()) {
+    if (wire > self->set_->addresses.Size()) {
         return Result<uint32>::Failure(ErrorCode::CorruptData);
     }
 
@@ -444,7 +469,7 @@ Result<uint32> PrefabCarry::Renumber(uint32 wire, void* user) noexcept {
 Result<void> PrefabCarry::NoteNumber(uint32 value, void* user) noexcept {
     auto* self = static_cast<PrefabCarry*>(user);
     // 옛 주소 수보다 큰 값은 참조일 수 없다(spawn이 거부한다) — 정수다.
-    if (value <= self->carried_.set->addresses.Size() && self->MapNumber(value) != value) {
+    if (value <= self->set_->addresses.Size() && self->MapNumber(value) != value) {
         ++self->ambiguous_;
     }
 
@@ -470,7 +495,7 @@ Result<const char*> PrefabCarry::CheckBytes(uint32 wire, Span<const uint8> paylo
 }
 
 Result<bool> PrefabCarry::RewriteAddedRecords(Array<PrefabOverrideIssue>& issues) noexcept {
-    const PrefabOverrideSet& old = *carried_.set;
+    const PrefabOverrideSet& old = *set_;
     bool dropped = false;
     for (usize index = 0; index < old.added.Size(); ++index) {
         if (added_[index] == 0 || addedDropped_[index] != 0) {
@@ -556,7 +581,7 @@ Result<void> PrefabCarry::AddIssue(Array<PrefabOverrideIssue>& issues, AssetDiag
         issue.path = archetype_.NodePaths()[address - 1];
     } else {
         // 원형에 없는 원형 주소는 경로 표지가 없다(고아), 추가 노드는 0이다(진단 관례).
-        issue.path = old <= carried_.set->archetypeNodes ? PrefabIssueNoPath : 0;
+        issue.path = old <= set_->archetypeNodes ? PrefabIssueNoPath : 0;
     }
 
     return issues.TryPushBack(issue) ? Result<void>::Success()
@@ -566,7 +591,7 @@ Result<void> PrefabCarry::AddIssue(Array<PrefabOverrideIssue>& issues, AssetDiag
 Result<void> PrefabCarry::ResolveTypes(uint32 old, uint32 address, Span<const Guid> path,
                                        const PrefabOverrideSet& out, const PrefabCarryNodes& nodes,
                                        TypeLease& scratch, const TypeLease*& lease) noexcept {
-    const PrefabOverrideSet& set = *carried_.set;
+    const PrefabOverrideSet& set = *set_;
     candidates_.Clear();
     lease = nullptr;
     // 지금 원형 노드·평소 추가 노드는 그 노드 타입이다.
@@ -652,7 +677,7 @@ Result<void> PrefabCarry::Merge(PrefabOverrideSet& out, const PrefabCarryNodes& 
         return Result<void>::Success();
     }
 
-    const PrefabOverrideSet& old = *carried_.set;
+    const PrefabOverrideSet& old = *set_;
     Allocator& setAllocator = out.addresses.GetAllocator();
     normalAdded_ = static_cast<uint32>(out.added.Size());
 

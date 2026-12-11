@@ -1,8 +1,8 @@
 #include "MetalDeviceImpl.h"
-#include <Core/Assert.h>
 #include "MetalLayerHost.h"
 
 #include <Base/NumericLimits.h>
+#include <Core/Assert.h>
 #include <Core/Diagnostics/Log.h>
 #include <Platform/Memory.h>
 #include <PlatformWindow/Window.h>
@@ -998,7 +998,8 @@ id<MTLRenderPipelineState> MetalDevice::PipelineStateFor(PipelineRecord& pipelin
 
 Result<id<MTLSamplerState>> MetalDevice::SamplerFor(const SamplerDesc& requested) noexcept {
     // 0(장치 기본)·비이방성 배율을 풀어 캐시 키로 쓴다(Renderer 33.2절 — 0과 명시 N이 같은 객체).
-    const SamplerDesc desc = ResolveSamplerDesc(requested, defaultMaxAnisotropy_);
+    const SamplerDesc desc = ResolveSamplerDesc(
+        requested, ClampDeviceMaxAnisotropy(defaultMaxAnisotropy_, caps_.limits.samplerAnisotropy));
     ROCKS_ASSERT(desc.maxAnisotropy >= MinMaxAnisotropy);
     for (uint32 index = 0; index < samplerCount_; ++index) {
         if (samplers_[index].desc == desc) {

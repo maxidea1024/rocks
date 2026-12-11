@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Core/Result.h>
+#include <GraphicsTypes/Sampler.h>
 #include <RenderData/ViewDesc.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/SubsurfaceProfileAtlas.h>
@@ -54,6 +55,15 @@
 // - render.translucency.standard_separated(실행 중 변경, 0·1, 기본 0): 굴절이 있는 1표본 view의
 //   분리 반투명이다(28.4.1절 RS5c2 — UE r.Translucency.StandardSeparated, UE 기본과 같다). 호스트가
 //   ViewDesc::translucencyStandardSeparated에 준다.
+// - render.max_anisotropy(실행 중 변경, 1–16, 기본 4): 샘플러 maxAnisotropy 0(쿠킹 텍스처의
+//   "전역 값"·머티리얼 공유 샘플러)이 쓰는 장치 기본 이방성이다(33장 — UE r.MaxAnisotropy).
+//   호스트가 게임 lane에서 읽어 RendererLaneScenes::SetMaxAnisotropy에 주고(렌더 lane은 설정을
+//   읽지 않는다), RendererGpu::AddScenePasses가 그래프 기록 전에
+//   Device::SetDefaultMaxAnisotropy로 장치에 준다(바뀐 값은 그 뒤 기록부터 — 장치가 텍스처
+//   샘플러를 다시 푼다).
+// - quality.texture(품질 묶음, 등급 0–4, 기본 3): 텍스처 품질 등급이다(UE TextureQuality —
+//   BaseScalability.ini). 등급 0–4가 render.max_anisotropy를 1·2·4·8·8로 펼친다. 그래서 묶음을
+//   적용한 시작 값은 8이다(UE 기본 scalability Epic과 같다).
 //
 // 사용 예:
 //   const uint32 capacity = render::GpuSceneCapacityFor(device.Caps().limits.texelBufferElements);
@@ -69,6 +79,25 @@ namespace rocks::render {
 inline constexpr uint32 MaxGpuSceneInstancesSetting = (1u << 27) / 11;
 
 ROCKS_RENDERER_API Result<void> RegisterRendererSettings(config::ConfigContext& context) noexcept;
+
+// 텍스처 품질 묶음(quality.texture)의 등급 수와 기본 등급이다(33.2절 — UE TextureQuality
+// Low·Medium·High·Epic·Cine).
+inline constexpr int32 TextureQualityLevels = 5;
+inline constexpr int32 DefaultTextureQualityLevel = 3;
+
+// 설정 render.max_anisotropy 값이다(1–16, 등록 전이면 기본값 4). 게임 lane에서 읽어
+// RendererLaneScenes::SetMaxAnisotropy에 준다(CVar snapshot이 있는 스레드).
+ROCKS_RENDERER_API uint32 MaxAnisotropySetting() noexcept;
+
+// 머티리얼 공유 샘플러(SharedWrapSampler·SharedClampSampler) desc다(33.2절). 필터는 World 텍스처
+// 그룹 값 AnisotropicPoint(다섯 target profile 공통 — UE 기본 World 그룹), maxAnisotropy 0(장치
+// 기본 — render.max_anisotropy), 세 축 주소는 address다. view mip bias는 머티리얼 셰이더가 이미
+// 넣어 샘플러에 두지 않는다. UI 머티리얼은 이것을 쓰지 않는다(2D — 명시 이방성 1).
+//
+// 사용 예:
+//   const graphics::SamplerDesc wrap = MaterialSharedSamplerDesc(graphics::AddressMode::Wrap);
+ROCKS_RENDERER_API graphics::SamplerDesc
+MaterialSharedSamplerDesc(graphics::AddressMode address) noexcept;
 
 // 설정 render.gpu_scene.max_instances 값이다(등록 전이면 기본값).
 ROCKS_RENDERER_API uint32 GpuSceneMaxInstancesSetting() noexcept;

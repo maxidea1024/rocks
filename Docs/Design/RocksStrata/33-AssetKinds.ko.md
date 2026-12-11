@@ -99,10 +99,10 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 |---|---|---|
 | ST8d1 | `AssetKindRegistry`·`AssetCategory`·`ShellAssetKinds`, `AssetOpenRegistry` 제거, AssetBrowser 형식 칸·Filters 범주 메뉴 — 끝 | EditorTests, AssetBrowser CheckSelf, Strata self-test |
 | ST8d2 | 세부는 33.10절 단계 ST8d2a–ST8d2c | EditorTests, self-test 캡처 |
-| ST8d3 | 형식별 문맥 메뉴 사슬, Copy Reference, Reference Viewer 명령 자리 | EditorTests, CheckSelf |
+| ST8d3 | 형식별 문맥 메뉴 사슬, Copy Reference(33.11절 — Reference Viewer 항목은 ST8d6) — 끝 | EditorTests `AssetKindRegistry_MenusFollowKindChain`·`AssetReferenceText_FormatsAndParses`, AssetBrowser CheckSelf |
 | ST8d4 | `AssetIndex` 폴더, New Folder, Add 단추·메뉴, 새 에셋 임시 항목(New Level 이전) | AssetDatabase 시험, CheckSelf |
 | ST8d5 | `AssetPicker`, `ShellAssetBrowsing::OpenAssetPicker`, Inspector 에셋 칸 메뉴, Open Level 선택기 | 시험, self-test 캡처 |
-| ST8d6 | Reference Viewer 패널 | 시험, self-test 캡처 |
+| ST8d6 | Reference Viewer 패널과 항목 메뉴 Reference Viewer...(Shift+Alt+R) | 시험, self-test 캡처 |
 
 ### 33.8 개정 이력
 
@@ -112,6 +112,8 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 2 | 2026-12-12 | ST8d1 구현 기록(33.9절). 만드는 함수·대체 여는 쪽·메뉴 이름은 쓰는 단계(ST8d2·ST8d3·ST8d4)에서 더한다 |
 | 3 | 2026-12-12 | ST8d2 세부(33.10절): 창은 셸이, 내용은 Inspector 공장이(STD150 개정), 에셋 편집 세션은 레벨 세션 문서 표를 쓰고 창을 닫아도 패키지는 dirty로 남는다, 나가기 Save Content 물음(STD151 개정). 단계 ST8d2a–ST8d2c |
 | 4 | 2026-12-12 | ST8d2b 세부(33.10절 3·4·8): 공장은 내용과 놓기 함수(`AssetDetailsContent`)를 돌려준다, 셸 명령 셋 `Strata.AssetEditor`(Save Ctrl+S — UE FAssetEditorCommonCommands), 대체 여는 쪽은 종류가 있는 형식만 |
+| 5 | 2026-12-12 | ST8d2c 세부(33.10절 10): `ShellSaveContent`(UE Save Content 물음 — 고르기 칸 행, Save Selected·Don't Save·Cancel), `ShellExitPrompts`(레벨 물음 → Save Content 사슬, close guard·프로젝트 바꾸기), `ShellLevels::RequestExit` 없앰 |
+| 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 
 ### 33.9 구현 기록
 
@@ -148,7 +150,43 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 |---|---|---|
 | ST8d2a | 완료 — `ShellAssetEditing`(열기·저장·문서 닫기·dirty 목록·자동 저장 참여, `ShellAutosave::SetAssetEditing`, RunWindows가 레벨 재료 뒤에 만든다) | EditorTests `ShellAssetEditing_OpenSaveClose` |
 | ST8d2b | 완료 — `AssetKindRegistry::SetFallbackOpener`, `ShellExtensions::RegisterAssetDetails`·`MakeAssetDetails`(`AssetDetailsContent`·`AssetDetailsListener`), Inspector 공장(보기 ID `AssetDetails`), 셸 명령 셋 `Strata.AssetEditor`, `ShellAssetWindows`(창·제목·Undo·Redo·Save, 제목은 색인 경로 먼저) | EditorTests `AssetKindRegistry_FallbackOpensKindsWithoutOpener`·`ShellExtensions_AssetDetailsFactory`, self-test `AssetProperties.ppm`(직접 확인) |
-| ST8d2c | 나가기·프로젝트 바꾸기 Save Content 물음 | EditorTests, self-test 캡처 |
+| ST8d2c | 완료 — 나가기·프로젝트 바꾸기 Save Content 물음(세부 10 — `ShellSaveContent`·`ShellExitPrompts`) | EditorTests `ShellSaveContent_*`, self-test `SaveContent.ppm` |
 
 8. **명령 셋 `Strata.AssetEditor`**: 셸이 셋째 명령 셋으로 등록한다(단축키 표 범주 "Asset Editor" — UE `FAssetEditorCommonCommands` 문맥 `AssetEditor`, `Source/Editor/UnrealEd/Private/Toolkits/AssetEditorCommonCommands.cpp` 14행 SaveAsset "Save" Ctrl+S). Generic·MainFrame과 관계(부모)가 없어 Save Current Level의 Ctrl+S와 충돌 검사에 걸리지 않는다(창이 다르다). 명령 ID는 `AssetEditorSaveCommand`(`GenericCommandIds.h`), 셋 이름 `AssetEditorCommandSetName`이다.
 9. **대체 여는 쪽**: `AssetKindRegistry::SetFallbackOpener(AssetOpener&&, ModuleLease) → Result<AssetKindToken>`(빈 함수 InvalidArgument, 이미 있음 AlreadyExists). `CanOpen`·`Open`은 찾은 종류에 여는 함수가 없으면 대체 여는 쪽을 쓴다. 종류가 없는 형식(Unknown)은 그대로 NotFound다(무엇인지 모르는 형식을 창으로 열지 않는다). 걸기·놓기마다 `Revision`이 오른다.
+10. **ST8d2c 세부 — Save Content 물음**(개정 5):
+    - 확인한 사실(UE 5.8): `FEditorFileUtils::SaveDirtyPackages`가 `FPackagesDialogModule`을 연다. 제목은 "Save Content", 글은 "Select Content to Save"(`FileHelpers.h` 493–494행)다. 단추는 Save Selected("Attempt to save the selected content")·Don't Save("Do not save any content")·Cancel("Do not save any content and cancel the current operation")이다(`FileHelpers.cpp` 4690–4695행). 행은 고르기 칸·Asset·File·Type 열이다(`SPackagesDialog`). 저장 실패는 "Packages Failed To Save" 대화상자다.
+    - **`ShellSaveContent`**(셸 private `Shell/`): `ShellAssetEditing`의 dirty 패키지를 묻는다.
+      - `CollectRows(out)`: `DirtyPackages` 순서로 행(`SaveContentRow` — id, 이름, 경로, 고름 기본 켬)을 만든다. 경로는 색인 경로가 먼저이고, 색인에 없으면 집합의 첫 저장 경로다(에셋 창 제목과 같다).
+      - `SaveSelected(ids, failure)`: 차례로 `ShellAssetEditing::Save`를 부르고 첫 실패에서 멈춘다(실패 id·진단을 돌려준다). 앞에서 저장한 것은 저장된 채다(UE도 성공한 패키지는 남는다).
+      - `Confirm(next)`: dirty 패키지가 없으면 바로 `next`를 부른다. 물음이 열려 있으면 Info를 남기고 무시한다. 창이 없으면 Error를 남기고 취소한다(버리지 않는다). 그 밖에는 `CustomDialog`(제목·글·행 목록 — 고르기 칸, 이름, 흐린 경로)를 연다. Save Selected는 고른 행을 저장한다. 실패하면 오류 대화상자를 띄우고 `next`를 부르지 않는다. 모두 성공하면 `next`를 부른다(고른 것이 없어도). Don't Save는 `next`를 부른다(패키지는 dirty 그대로 — 나가면 버려진다). Cancel·닫기는 Info만 남긴다.
+      - 문구: `Shell.SaveContent.Title` "Save Content", `Shell.SaveContent.Message` "Select Content to Save", `Shell.SaveContent.SaveSelected` "Save Selected"와 툴팁, `Shell.SaveContent.DontSave` "Don't Save"와 툴팁, Cancel은 `ui::CommonText::Cancel`(툴팁 `Shell.SaveContent.CancelToolTip`), 실패 `Shell.SaveContent.FailedTitle` "Packages Failed To Save"·`Shell.SaveContent.Failed` "{Name} could not be saved ({Error}, {Diagnostic}).".
+    - **`ShellExitPrompts`**(셸 private `Shell/`): 나가기·프로젝트 바꾸기의 물음 사슬이다. 레벨 물음(`ShellLevels::ConfirmDiscard`)을 먼저 하고, 그다음 Save Content(`ShellSaveContent::Confirm`)를 거쳐 `next`를 부른다.
+      - `RequestExit()`는 주 창 close guard다. 확인 표지가 켜졌거나 묻을 것이 없으면 참이다. 아니면 사슬을 열고 거짓을 돌려준다. 사슬이 끝나면 표지를 켜고 주 창 닫기를 다시 요청한다.
+      - `ConfirmDiscard(next)`는 프로젝트 바꾸기·다시 띄우기에 쓴다. `ConfirmExit()`는 표지를 켠다(레벨 표지도 켠다).
+      - `ShellLevels::RequestExit`를 없앤다. `ShellProjectSwitch`는 `ShellLevels` 대신 `ShellExitPrompts`를 쓴다.
+      - 레벨 열기(`ShellLevels::OpenLevel`)는 에셋 패키지를 묻지 않는다. UE 맵 열기도 맵 패키지만 묻는다.
+    - 시험:
+      - EditorTests `ShellSaveContent_CollectsAndSavesSelected`(실제 세션): dirty 둘 → 행 둘(경로·고름), 하나만 저장 → 그것만 깨끗하다. 닫힌 id 저장은 실패 id와 오류를 돌려준다.
+      - self-test `CheckSaveContent`: 에셋 창 검사 뒤 열린 엔진 머티리얼 패키지를 dirty로 표시하고(`SetDirty` — 저장하지 않는다) `ShellExitPrompts::ConfirmDiscard`를 부른다. 대화상자와 행 하나(고름 켬)를 보고 캡처 `SaveContent.ppm`을 쓴다. Cancel → `next` 안 불림, Save Selected(고름을 끈 채) → 아무것도 저장하지 않고 `next` 불림, Don't Save → `next` 불림. 패키지는 dirty 그대로임을 본 뒤 `SetDirty(false)`로 되돌린다.
+
+### 33.11 ST8d3 세부(형식별 문맥 메뉴·Copy Reference, 개정 6)
+
+1. **확인한 사실**(UE 5.8):
+   - `FAssetContextMenu::RegisterMenuHierarchy`(`ContentBrowser/Private/AssetContextMenu.cpp` 407–436행)는 클래스마다 "ContentBrowser.AssetContextMenu.<클래스>"를 부모 클래스 메뉴를 부모로 등록한다. 고른 에셋들의 공통 클래스(`GetCommonClass`)의 메뉴를 연다.
+   - Copy Reference(같은 파일 749–755행 "References" 묶음, 툴팁 `CopyExportPathBaseTooltip` "Copies reference paths for the selected asset(s) to the clipboard")는 에셋마다 `<클래스>'<경로>'` 한 줄이다(`FAssetData::GetExportTextName`).
+2. **`AssetKindRegistry` 메뉴 연결**(EditorFramework public):
+   - 이름: `AssetContextMenuPrefix` "AssetBrowser.AssetContextMenu.", 사슬 끝 `AssetContextMenuBase` "AssetBrowser.ItemContextMenu"(`AssetKindMenuNames.h` — Asset Browser가 이 이름으로 기본 메뉴를 등록한다).
+   - `AttachMenus(MenuRegistry*)`: 자기 소유자 토큰("AssetKinds")으로 종류마다 메뉴 "<접두><도구 이름>"을 등록한다. 부모는 가장 가까운 조상 종류의 메뉴이고, 없으면 기본 메뉴다. null이면 떼고 종류 메뉴를 모두 뺀다. 등록·놓기·`SetTypes` 때마다 다시 맞춘다(소유자를 새로 만들어 모두 다시 등록한다 — 다른 소유자가 종류 메뉴에 더한 항목은 이름으로 남는다). 다시 맞추기 실패는 Warning이다(등록 자체는 성공).
+   - `MenuName(TypeId, String&)`: 그 타입의 종류(부모 사슬) 메뉴 이름이다. 종류가 없으면 NotFound, 형식 등록부가 없으면(도구 이름을 모름) NotReady다.
+   - `CommonKindType(Span<const TypeId>)`: 첫 타입의 사슬에서 종류가 있고 나머지 모두가 그 파생인 가장 가까운 타입이다(없으면 빈 TypeId).
+3. **Asset Browser 항목 메뉴**: 고른 것이 모두 에셋이면 `CommonKindType`의 메뉴(`MenuName`)를 채운다. 폴더가 섞였거나 공통 종류가 없거나 메뉴를 못 구하면 기본 메뉴다. 종류 메뉴는 기본 메뉴를 부모로 물려받으므로 기본 묶음이 그대로 보인다.
+4. **Copy Reference**: Explore 묶음 Copy Path 다음 "Copy Reference"(`AssetBrowser.Menu.CopyReference`, 툴팁 "Copies reference paths for the selected assets to the clipboard."). 고른 에셋마다 `FormatAssetReference`로 한 줄, 여럿이면 줄바꿈이다. 폴더만 고르면 꺼진다.
+   - `AssetReferenceText.h`(EditorFramework public): `FormatAssetReference(toolName, path, String& out)` → `<도구 이름>'<논리 경로>'`, `ParseAssetReference(text) → Result<AssetReferenceParts>`(앞뒤 공백 무시, 따옴표 형식과 논리 경로만 있는 글 둘 다 — 형식이 없으면 toolName이 빈다, 깨진 따옴표·빈 경로 InvalidArgument). Inspector Paste(ST8d5)가 쓴다.
+5. Reference Viewer... 항목은 패널과 함께 ST8d6에서 더한다(자리만 두지 않는다).
+6. **시험**: EditorTests `AssetKindRegistry_MenusFollowKindChain`(부모 사슬 메뉴 — 기본·조상 메뉴 항목이 Outline에 보임, 공통 종류, 놓으면 메뉴 빠짐, AttachMenus(null)), `AssetReferenceText_FormatsAndParses`(왕복, 경로만, 공백, 깨진 글). AssetBrowser self-check: 공통 종류 메뉴 이름(머티리얼 하나 → 그 종류 메뉴, 폴더 섞임 → 기본), Copy Reference 글.
+7. **구현 기록**(2026-12-12): 위 2–4대로 했다. 더한 것:
+   - 셸 모듈은 `SetTypes` 뒤에 `AttachMenus(&menus)`를 걸고 끝에서 뗀다. 등록부가 메뉴를 건 채 소멸하면 Error다.
+   - Asset Browser `AssetBrowserItemContextMenuName`은 그대로 두고 `AssetBrowserMenus.cpp`의 static_assert로 `AssetContextMenuBase`와 같음을 묶는다(공개 헤더가 EditorFramework를 보지 않는다).
+   - 종류 메뉴를 고르는 조건(모두 에셋·공통 종류·이름·등록)은 `AssetBrowserView::SelectionKindMenu`다. 메뉴 이름을 못 구하거나 등록이 안 됐으면 Warning 뒤 기본 메뉴다.
+   - Copy Reference 글은 보기 순서이고 줄 구분은 `\n`이다. 섞인 고르기에서는 폴더를 뺀다.

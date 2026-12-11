@@ -15,8 +15,11 @@
 
 namespace rocks::test::nav_crowd_patch_tests_file {
 
+using nav_crowd_test_support::CrossesGate;
 using nav_crowd_test_support::CrowdHolder;
 using nav_crowd_test_support::DefaultHeuristicScale;
+using nav_crowd_test_support::GateAreas;
+using nav_crowd_test_support::GateCorridor;
 using nav_crowd_test_support::Project;
 using nav_test_geometry::AddFloor;
 using nav_test_geometry::Bounds;
@@ -84,13 +87,6 @@ constexpr float LowHeuristicScale = 0.01f;
 // 거부한다.
 constexpr int CorridorCapacity = 256;
 
-// 긴 복도 가운데의 Gate 띠다(아래 반쪽만 — 시험 줄 LaneY가 지난다). 진입 비용 5000이면 위쪽 반으로
-// 돌아간다.
-constexpr double GateStartX = 14000.0; // cm
-constexpr double GateEndX = 14400.0;   // cm
-constexpr float GateEnteringCost = 5000.0f;
-constexpr uint8 Gate = NavFirstProjectArea;
-
 // Detour 질의 객체를 범위 끝에서 푼다.
 struct NavQueryHolder {
     dtNavMeshQuery* query = dtAllocNavMeshQuery();
@@ -105,34 +101,6 @@ struct NavQueryHolder {
     NavQueryHolder& operator=(const NavQueryHolder&) = delete;
 };
 
-// Gate area(진입 비용 5000) 하나를 둔 area 표다.
-struct GateAreas {
-    GateAreas() noexcept : pool(allocator) {
-        ready = pool.Initialize().IsOk();
-        auto name = pool.TryIntern(StringView("Gate", 4));
-        ready = ready && name.IsOk();
-        NavAreaDefinition gate;
-        gate.name = name ? name.Value() : Name();
-        gate.defaultCost = 1.0f;
-        gate.fixedAreaEnteringCost = GateEnteringCost;
-        Result<NavAreaTable> created =
-            NavAreaTable::Create(&pool, Span<const NavAreaDefinition>(&gate, 1));
-        ready = ready && created.IsOk();
-        if (created) {
-            table = created.Value();
-        }
-    }
-
-    ~GateAreas() {
-        CHECK(pool.Shutdown());
-    }
-
-    SystemAllocator allocator;
-    NamePool pool;
-    NavAreaTable table;
-    bool ready = false;
-};
-
 NavMesh Corridor(double length, float tileSize) noexcept {
     NavGeometry geometry;
     (void)AddFloor(geometry, 0.0, -CorridorHalfWidth, length, CorridorHalfWidth, 0.0);
@@ -143,25 +111,7 @@ NavMesh Corridor(double length, float tileSize) noexcept {
                         generation);
 }
 
-NavMesh GateCorridor(const NavAreaTable& table) noexcept {
-    NavGeometry geometry;
-    (void)AddFloor(geometry, 0.0, -CorridorHalfWidth, LongLength, CorridorHalfWidth, 0.0);
-    (void)geometry.AddBoxModifier(Box<double>(Vec3d(GateStartX, -CorridorHalfWidth - 100.0, -50.0),
-                                              Vec3d(GateEndX, 0.0, 50.0)),
-                                  Transform(), Gate);
-    NavMeshGenerationSettings generation;
-    generation.tileSize = LongTileSize;
-    Result<NavMesh> built = BuildIn(
-        geometry, Bounds(0.0, -CorridorHalfWidth, -100.0, LongLength, CorridorHalfWidth, 400.0),
-        NavAgentSettings{}, generation, table);
-    if (!built) {
-        return NavMesh();
-    }
-
-    return Move(built.Value());
-}
-
-dtCrowdAgentParams AgentParams(unsigned char updateFlags) noexcept {
+dtCrowdAgentParams AgentParams(unsigned short updateFlags) noexcept {
     dtCrowdAgentParams params = nav_crowd_test_support::DefaultAgentParams();
     params.radius = AgentRadius;
     params.height = AgentHeight;
@@ -176,7 +126,7 @@ dtCrowdAgentParams AgentParams(unsigned char updateFlags) noexcept {
 
 // navmesh 기본 filter와 주어진 배율의 칸으로 agent를 넣고 목표를 건다. 실패하면 −1이다.
 int AddScaledAgent(dtCrowd& crowd, const NavMesh::State& state, const Vec3d& from, const Vec3d& to,
-                   unsigned char updateFlags, float heuristicScale) noexcept {
+                   unsigned short updateFlags, float heuristicScale) noexcept {
     dtPolyRef startRef = 0;
     dtPolyRef targetRef = 0;
     float start[3];
@@ -197,7 +147,7 @@ int AddScaledAgent(dtCrowd& crowd, const NavMesh::State& state, const Vec3d& fro
 
 // 기본 filter 칸(기본 배율)으로 agent를 넣고 목표를 건다. 실패하면 −1이다.
 int AddMovingAgent(dtCrowd& crowd, const NavMesh::State& state, const Vec3d& from, const Vec3d& to,
-                   unsigned char updateFlags) noexcept {
+                   unsigned short updateFlags) noexcept {
     return AddScaledAgent(crowd, state, from, to, updateFlags, DefaultHeuristicScale(state));
 }
 
@@ -225,20 +175,6 @@ int PlanUpdates(dtCrowd& crowd, int index) noexcept {
     }
 
     return -1;
-}
-
-// 통로가 Gate area 다각형을 지나는가.
-bool CrossesGate(const NavMesh::State& state, const dtPolyRef* path, int count) noexcept {
-    for (int i = 0; i < count; ++i) {
-        const dtMeshTile* tile = nullptr;
-        const dtPoly* poly = nullptr;
-        state.mesh->getTileAndPolyByRefUnsafe(path[i], &tile, &poly);
-        if (poly->getArea() == Gate) {
-            return true;
-        }
-    }
-
-    return false;
 }
 
 // 다각형 꼭짓점의 평균이다(Rocks 좌표).
@@ -324,9 +260,9 @@ TEST(NavCrowdPatch_StepsInUpdateOrderMatchUpdate) {
     REQUIRE(state != nullptr);
 
     // 마주 오는 agent 둘(회피·분리 켬)을 update로 돌린 crowd와 단계 함수로 돌린 crowd가 같다.
-    const unsigned char flags = DT_CROWD_ANTICIPATE_TURNS | DT_CROWD_OBSTACLE_AVOIDANCE |
-                                DT_CROWD_SEPARATION | DT_CROWD_OPTIMIZE_VIS |
-                                DT_CROWD_OPTIMIZE_TOPO;
+    const unsigned short flags = DT_CROWD_ANTICIPATE_TURNS | DT_CROWD_OBSTACLE_AVOIDANCE |
+                                 DT_CROWD_SEPARATION | DT_CROWD_OPTIMIZE_VIS |
+                                 DT_CROWD_OPTIMIZE_TOPO;
     const CrowdHolder whole;
     const CrowdHolder stepped;
     REQUIRE(whole.crowd != nullptr && stepped.crowd != nullptr);
@@ -434,7 +370,9 @@ TEST(NavCrowdPatch_SetAgentCorridorFollowsWithoutSearch) {
     REQUIRE(corridor.Size() < static_cast<usize>(CorridorCapacity));
     const int count = static_cast<int>(corridor.Size());
 
-    const dtCrowdAgentParams params = AgentParams(DT_CROWD_ANTICIPATE_TURNS);
+    // 목표에 서려면 감속 표지가 필요하다(UE — 없으면 최대 속력으로 목표를 넘나든다, NV7a3b).
+    const dtCrowdAgentParams params =
+        AgentParams(DT_CROWD_ANTICIPATE_TURNS | DT_CROWD_SLOWDOWN_AT_GOAL);
     const int index = crowd.addAgent(start, &params, &state->filter, DefaultHeuristicScale(*state));
     REQUIRE(index >= 0);
     // 이동 요청 전에는 거부한다.

@@ -201,8 +201,23 @@ may be needed.  E.g. If you move the target, check #getLastPoly() to see if it i
 dtPathCorridor::dtPathCorridor() :
 	m_path(0),
 	m_npath(0),
-	m_maxPath(0)
+	m_maxPath(0),
+	m_enableEarlyReach(false)
 {
+	clearEarlyReach();
+}
+
+// ROCKS: Unreal Engine early reach memory.
+void dtPathCorridor::clearEarlyReach()
+{
+	dtVset(m_prevMovePoint, 0, 0, 0);
+	dtVset(m_nextExpectedCorner, 0, 0, 0);
+	dtVset(m_nextExpectedCorner2, 0, 0, 0);
+	m_moveSegAngle = 0.0f;
+	m_hasPrevMovePoint = false;
+	m_hasNextExpectedCorner = false;
+	m_hasNextExpectedCorner2 = false;
+	m_isInSkipRange = false;
 }
 
 dtPathCorridor::~dtPathCorridor()
@@ -235,6 +250,7 @@ void dtPathCorridor::reset(dtPolyRef ref, const float* pos)
 	dtVcopy(m_target, pos);
 	m_path[0] = ref;
 	m_npath = 1;
+	clearEarlyReach(); // ROCKS: the memory belongs to the old path (Unreal Engine keeps it)
 }
 
 /**
@@ -251,7 +267,9 @@ If the target is within range, it will be the last corner and have a polygon ref
 */
 int dtPathCorridor::findCorners(float* cornerVerts, unsigned char* cornerFlags,
 							  dtPolyRef* cornerPolys, const int maxCorners,
-							  dtNavMeshQuery* navquery, const dtQueryFilter* /*filter*/)
+							  dtNavMeshQuery* navquery, const dtQueryFilter* /*filter*/,
+							  const float pathOffsetDistance, const float earlyReachDistance,
+							  const bool allowEarlyReach) // ROCKS: Unreal Engine offset and early reach
 {
 	dtAssert(m_path);
 	dtAssert(m_npath);
@@ -286,6 +304,138 @@ int dtPathCorridor::findCorners(float* cornerVerts, unsigned char* cornerFlags,
 			break;
 		}
 	}
+
+	// ROCKS: Unreal Engine fixed corner for the early reach test: skip to the corner remembered at the previous call.
+	if (m_hasNextExpectedCorner)
+	{
+		int foundIdx = -1;
+		for (int i = 0; i < ncorners; ++i)
+		{
+			// Not equal: the remembered corner was offset from the corner.
+			if (dtVdistSqr(m_nextExpectedCorner, &cornerVerts[i * 3]) <= dtSqr(pathOffsetDistance))
+			{
+				foundIdx = i;
+				break;
+			}
+		}
+
+		if (m_hasNextExpectedCorner2 && m_isInSkipRange && foundIdx == 0)
+		{
+			m_hasNextExpectedCorner2 = false;
+			dtVcopy(m_nextExpectedCorner, m_nextExpectedCorner2);
+
+			foundIdx = -1;
+			for (int i = 1; i < ncorners; ++i)
+			{
+				if (dtVdistSqr(m_nextExpectedCorner, &cornerVerts[i * 3]) <= dtSqr(pathOffsetDistance))
+				{
+					foundIdx = i;
+					break;
+				}
+			}
+		}
+
+		if (foundIdx > 0)
+		{
+			ncorners -= foundIdx;
+			memmove(cornerFlags, cornerFlags + foundIdx, sizeof(unsigned char) * ncorners);
+			memmove(cornerPolys, cornerPolys + foundIdx, sizeof(dtPolyRef) * ncorners);
+			memmove(cornerVerts, cornerVerts + 3 * foundIdx, sizeof(float) * 3 * ncorners);
+		}
+
+		m_hasNextExpectedCorner = foundIdx >= 0;
+		if (!m_hasNextExpectedCorner && m_hasNextExpectedCorner2)
+		{
+			m_hasNextExpectedCorner2 = false;
+			dtVcopy(m_nextExpectedCorner, m_nextExpectedCorner2);
+		}
+	}
+
+	// ROCKS: Unreal Engine path offset: a corner but the last moves along the portal between its polygon and the
+	// previous one (same tile) toward the other portal end, min(offset, 0.75 portal length).
+	const dtNavMesh* nav = navquery->getAttachedNavMesh();
+	float v1[3], v2[3], dir[3];
+	for (int i = 0; i < ncorners - 1; ++i)
+	{
+		int fromIdx = 0;
+		while (fromIdx < m_npath && m_path[fromIdx] != cornerPolys[i])
+			fromIdx++;
+
+		// Unreal Engine reads past the corridor when the polygon is not in it.
+		if (fromIdx == m_npath || fromIdx == 0)
+			continue;
+
+		const dtMeshTile* tile0 = 0;
+		const dtMeshTile* tile1 = 0;
+		const dtPoly* poly0 = 0;
+		const dtPoly* poly1 = 0;
+		nav->getTileAndPolyByRefUnsafe(m_path[fromIdx - 1], &tile0, &poly0);
+		nav->getTileAndPolyByRefUnsafe(m_path[fromIdx], &tile1, &poly1);
+		if (tile0 != tile1)
+			continue;
+
+		unsigned char fromType = 0, toType = 0;
+		if (dtStatusFailed(navquery->getPortalPoints(m_path[fromIdx - 1], m_path[fromIdx], v1, v2, fromType, toType)))
+			continue;
+
+		float* corner = &cornerVerts[i * 3];
+		const float edgeLen = dtVdist(v1, v2);
+		if (edgeLen > 0.001f)
+		{
+			const float edgeOffset = dtMin(pathOffsetDistance, edgeLen * 0.75f) / edgeLen;
+			if (dtVequal(corner, v1))
+				dtVsub(dir, v2, v1);
+			else
+				dtVsub(dir, v1, v2);
+			dtVmad(corner, corner, dir, edgeOffset);
+		}
+	}
+
+	// ROCKS: Unreal Engine dynamic acceptance: when the first two path segments are nearly straight (dot2D > 0.8)
+	// the second corner is remembered, and near the first corner without boundary segments the next call skips to it.
+	if (m_enableEarlyReach && ncorners > 0)
+	{
+		static const float SEGMENT_ANGLE_THRESHOLD = 0.8f;
+		const bool same = m_hasPrevMovePoint && dtVequal(m_prevMovePoint, cornerVerts);
+		dtVcopy(m_prevMovePoint, cornerVerts);
+		m_hasPrevMovePoint = true;
+		m_isInSkipRange = false;
+
+		if (!same && ncorners > 1)
+		{
+			float seg1[3], seg2[3];
+			dtVsub(seg1, &cornerVerts[0], m_pos);
+			dtVsub(seg2, &cornerVerts[3], &cornerVerts[0]);
+			dtVnormalize(seg1);
+			dtVnormalize(seg2);
+
+			m_moveSegAngle = dtVdot2D(seg1, seg2);
+			if (m_moveSegAngle > SEGMENT_ANGLE_THRESHOLD)
+			{
+				if (m_hasNextExpectedCorner)
+				{
+					dtVcopy(m_nextExpectedCorner2, &cornerVerts[3]);
+					m_hasNextExpectedCorner2 = true;
+				}
+				else
+				{
+					dtVcopy(m_nextExpectedCorner, &cornerVerts[3]);
+				}
+			}
+		}
+
+		if (m_moveSegAngle > SEGMENT_ANGLE_THRESHOLD && allowEarlyReach)
+		{
+			float seg[3];
+			dtVsub(seg, &cornerVerts[0], m_pos);
+			if (dtVlenSqr(seg) < dtSqr(earlyReachDistance))
+			{
+				// Skip to the remembered corner at the next call.
+				m_hasNextExpectedCorner = true;
+				m_isInSkipRange = true;
+			}
+		}
+	}
 	
 	return ncorners;
 }
@@ -308,7 +458,7 @@ of the call to match the needs to the agent.
 
 This function is not suitable for long distance searches.
 */
-void dtPathCorridor::optimizePathVisibility(const float* next, const float pathOptimizationRange,
+bool dtPathCorridor::optimizePathVisibility(const float* next, const float pathOptimizationRange,
 										  dtNavMeshQuery* navquery, const dtQueryFilter* filter)
 {
 	dtAssert(m_path);
@@ -320,15 +470,16 @@ void dtPathCorridor::optimizePathVisibility(const float* next, const float pathO
 	
 	// If too close to the goal, do not try to optimize.
 	if (dist < 0.01f)
-		return;
+		return true; // ROCKS: Unreal Engine
 	
 	// Overshoot a little. This helps to optimize open fields in tiled meshes.
-	dist = dtMin(dist+0.01f, pathOptimizationRange);
+	// ROCKS: the goal stays within the overshot distance (Unreal Engine; upstream moves it to the full range).
+	const float newDist = dtMin(dist+0.01f, pathOptimizationRange);
 	
 	// Adjust ray length.
 	float delta[3];
 	dtVsub(delta, goal, m_pos);
-	dtVmad(goal, m_pos, delta, pathOptimizationRange/dist);
+	dtVmad(goal, m_pos, delta, newDist/dist);
 	
 	static const int MAX_RES = 32;
 	dtPolyRef res[MAX_RES];
@@ -338,7 +489,10 @@ void dtPathCorridor::optimizePathVisibility(const float* next, const float pathO
 	if (nres > 1 && t > 0.99f)
 	{
 		m_npath = dtMergeCorridorStartShortcut(m_path, m_npath, m_maxPath, res, nres);
+		return true;
 	}
+
+	return false;
 }
 
 /**
@@ -422,6 +576,59 @@ bool dtPathCorridor::moveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRe
 	}
 
 	return false;
+}
+
+// ROCKS: Unreal Engine canMoveOverOffmeshConnection; false when there are no end points (Unreal Engine returns true).
+bool dtPathCorridor::canMoveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRef* refs,
+												  float* startPos, float* endPos,
+												  dtNavMeshQuery* navquery) const
+{
+	dtAssert(navquery);
+	dtAssert(m_path);
+	dtAssert(m_npath);
+
+	dtPolyRef prevRef = 0, polyRef = m_path[0];
+	int npos = 0;
+	while (npos < m_npath && polyRef != offMeshConRef)
+	{
+		prevRef = polyRef;
+		polyRef = m_path[npos];
+		npos++;
+	}
+	if (npos == m_npath)
+		return false;
+
+	refs[0] = prevRef;
+	refs[1] = polyRef;
+
+	const dtNavMesh* nav = navquery->getAttachedNavMesh();
+	dtAssert(nav);
+	return dtStatusSucceed(nav->getOffMeshConnectionPolyEndPoints(refs[0], refs[1], startPos, endPos));
+}
+
+// ROCKS: Unreal Engine pruneOffmeshConenction. The connection is found by index, so a connection that is the first
+// polygon is removed too (Unreal Engine leaves it); one that is the last stays, as nothing would remain.
+void dtPathCorridor::pruneOffmeshConnection(dtPolyRef offMeshConRef)
+{
+	dtAssert(m_path);
+	dtAssert(m_npath);
+
+	int idx = -1;
+	for (int i = 0; i < m_npath; ++i)
+	{
+		if (m_path[i] == offMeshConRef)
+		{
+			idx = i;
+			break;
+		}
+	}
+	if (idx < 0 || idx == m_npath - 1)
+		return;
+
+	const int npos = idx + 1;
+	for (int i = npos; i < m_npath; ++i)
+		m_path[i - npos] = m_path[i];
+	m_npath -= npos;
 }
 
 /**
@@ -520,6 +727,7 @@ void dtPathCorridor::setCorridor(const float* target, const dtPolyRef* path, con
 	dtVcopy(m_target, target);
 	memcpy(m_path, path, sizeof(dtPolyRef)*npath);
 	m_npath = npath;
+	clearEarlyReach(); // ROCKS: Unreal Engine early reach (the test stays on or off)
 }
 
 bool dtPathCorridor::fixPathStart(dtPolyRef safeRef, const float* safePos)

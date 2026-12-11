@@ -319,6 +319,13 @@ private:
     uint32 DropFolderOfKey(uint64 key, bool& asset) const noexcept;
     void ShowInFolder(uint64 key) noexcept;
     void CopyPath(uint64 key) noexcept;
+    // 고른 것의 공통 종류 메뉴 이름이다(33.11절 3 — 모두 에셋이고 공통 종류 메뉴가 등록됐을 때만
+    // 참, 메뉴를 못 구하는 이상은 Warning).
+    bool SelectionKindMenu(String& out) const noexcept;
+    // 고른 에셋마다 참조 글 한 줄(`<도구 이름>'<경로>'`, 보기 순서, 줄바꿈으로 잇는다)이다(33.11절
+    // 4 — 폴더는 빼고, 고른 에셋이 없으면 거짓).
+    bool SelectionReferenceText(String& out) const noexcept;
+    void CopyReferences() noexcept;
     bool CheckActions() noexcept;
     // 문맥 메뉴 등록부 검사다(25장 25.6절 — 묶음 순서).
     bool CheckContextMenus() noexcept;

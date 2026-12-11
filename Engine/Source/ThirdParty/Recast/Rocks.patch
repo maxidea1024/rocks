@@ -1,5 +1,5 @@
 diff --git a/Detour/Include/DetourNavMeshQuery.h b/Detour/Include/DetourNavMeshQuery.h
-index 101b3c8..e118019 100644
+index 101b3c8..f1a3f26 100644
 --- a/Detour/Include/DetourNavMeshQuery.h
 +++ b/Detour/Include/DetourNavMeshQuery.h
 @@ -192,6 +192,22 @@ public:
@@ -42,7 +42,28 @@ index 101b3c8..e118019 100644
  	/// Updates an in-progress sliced path query.
  	///  @param[in]		maxIter		The maximum number of iterations to perform.
  	///  @param[out]	doneIters	The actual number of iterations completed. [opt]
-@@ -569,6 +595,8 @@ private:
+@@ -520,6 +546,11 @@ public:
+ 	/// @return The navigation mesh the query object is using.
+ 	const dtNavMesh* getAttachedNavMesh() const { return m_nav; }
+ 
++	/// ROCKS: Returns the portal points between two adjacent polygons (public as in Unreal Engine: the crowd corridor
++	/// offsets its corners along the portals).
++	dtStatus getPortalPoints(dtPolyRef from, dtPolyRef to, float* left, float* right,
++							 unsigned char& fromType, unsigned char& toType) const;
++
+ 	/// @}
+ 	
+ private:
+@@ -532,8 +563,6 @@ private:
+ 							 const dtQueryFilter* filter, dtPolyQuery* query) const;
+ 
+ 	/// Returns portal points between two polygons.
+-	dtStatus getPortalPoints(dtPolyRef from, dtPolyRef to, float* left, float* right,
+-							 unsigned char& fromType, unsigned char& toType) const;
+ 	dtStatus getPortalPoints(dtPolyRef from, const dtPoly* fromPoly, const dtMeshTile* fromTile,
+ 							 dtPolyRef to, const dtPoly* toPoly, const dtMeshTile* toTile,
+ 							 float* left, float* right) const;
+@@ -569,6 +598,8 @@ private:
  		const dtQueryFilter* filter;
  		unsigned int options;
  		float raycastLimitSqr;
@@ -203,7 +224,7 @@ index cebe26b..5298310 100644
  			// Add or update the node.
  			neighbourNode->pidx = foundShortCut ? bestNode->pidx : m_nodePool->getNodeIdx(bestNode);
 diff --git a/DetourCrowd/Include/DetourCrowd.h b/DetourCrowd/Include/DetourCrowd.h
-index 854546f..9401d71 100644
+index 854546f..23936e7 100644
 --- a/DetourCrowd/Include/DetourCrowd.h
 +++ b/DetourCrowd/Include/DetourCrowd.h
 @@ -66,7 +66,8 @@ enum CrowdAgentState
@@ -216,7 +237,17 @@ index 854546f..9401d71 100644
  };
  
  /// Configuration parameters for a crowd agent.
-@@ -94,10 +95,21 @@ struct dtCrowdAgentParams
+@@ -86,18 +87,29 @@ struct dtCrowdAgentParams
+ 	/// How aggresive the agent manager should be at avoiding collisions with this agent. [Limit: >= 0]
+ 	float separationWeight;
+ 
+-	/// Flags that impact steering behavior. (See: #UpdateFlags)
+-	unsigned char updateFlags;
++	/// Flags that impact steering behavior. (See: #UpdateFlags) ROCKS: 16 bits for the Unreal Engine flags.
++	unsigned short updateFlags;
+ 
+ 	/// The index of the avoidance configuration to use for the agent. 
+ 	/// [Limits: 0 <= value <= #DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS]
  	unsigned char obstacleAvoidanceType;	
  
  	/// The index of the query filter used by this agent.
@@ -238,7 +269,39 @@ index 854546f..9401d71 100644
  };
  
  enum MoveRequestState
-@@ -203,6 +215,7 @@ struct dtCrowdAgentDebugInfo
+@@ -188,7 +200,30 @@ enum UpdateFlags
+ 	DT_CROWD_OBSTACLE_AVOIDANCE = 2,
+ 	DT_CROWD_SEPARATION = 4,
+ 	DT_CROWD_OPTIMIZE_VIS = 8,			///< Use #dtPathCorridor::optimizePathVisibility() to optimize the agent path.
+-	DT_CROWD_OPTIMIZE_TOPO = 16 		///< Use dtPathCorridor::optimizePathTopology() to optimize the agent path.
++	DT_CROWD_OPTIMIZE_TOPO = 16,		///< Use dtPathCorridor::optimizePathTopology() to optimize the agent path.
++	// ROCKS: Unreal Engine flags (Docs/Design/Navigation 7.6).
++	DT_CROWD_OPTIMIZE_VIS_MULTI = 32,	///< Try the visibility optimization from the last corner down to the second.
++	DT_CROWD_OFFSET_PATH = 64,			///< Unreal Engine declares it; the corner offset always applies.
++	DT_CROWD_SLOWDOWN_AT_GOAL = 128,	///< Slow down within two radii of the goal (upstream always does).
++};
++
++#ifndef DT_VIRTUAL_QUERYFILTER
++#error "dtCrowdSingleAreaFilter overrides dtQueryFilter::passFilter: define DT_VIRTUAL_QUERYFILTER"
++#endif
++
++/// ROCKS: Passes only polygons of one area with the default flags (Unreal Engine single area visibility
++/// optimization: the raycast of the visibility optimization stays within the area of the corridor start).
++class dtCrowdSingleAreaFilter : public dtQueryFilter
++{
++	unsigned char m_area;
++
++public:
++	dtCrowdSingleAreaFilter() : m_area(0) {}
++
++	inline void setArea(const unsigned char area) { m_area = area; }
++	inline unsigned char getArea() const { return m_area; }
++
++	virtual bool passFilter(const dtPolyRef ref, const dtMeshTile* tile, const dtPoly* poly) const;
+ };
+ 
+ struct dtCrowdAgentDebugInfo
+@@ -203,6 +238,7 @@ struct dtCrowdAgentDebugInfo
  class dtCrowd
  {
  	int m_maxAgents;
@@ -246,7 +309,7 @@ index 854546f..9401d71 100644
  	dtCrowdAgent* m_agents;
  	dtCrowdAgent** m_activeAgents;
  	dtCrowdAgentAnimation* m_agentAnims;
-@@ -219,7 +232,13 @@ class dtCrowd
+@@ -219,7 +255,13 @@ class dtCrowd
  	
  	float m_agentPlacementHalfExtents[3];
  
@@ -261,7 +324,21 @@ index 854546f..9401d71 100644
  
  	float m_maxAgentRadius;
  
-@@ -233,6 +252,12 @@ class dtCrowd
+@@ -227,12 +269,26 @@ class dtCrowd
+ 
+ 	dtNavMeshQuery* m_navquery;
+ 
++	// ROCKS: Unreal Engine crowd options (Docs/Design/Navigation 7.6, NV7a3b).
++	float m_pathOffsetRadiusMultiplier;
++	float m_separationDirFilter;
++	bool m_raycastSingleArea;
++	bool m_keepOffmeshConnections;
++	bool m_earlyReachTest;
++	dtCrowdSingleAreaFilter m_raycastFilter;
++
+ 	void updateTopologyOptimization(dtCrowdAgent** agents, const int nagents, const float dt);
+ 	void updateMoveRequest(const float dt);
+ 	void checkPathValidity(dtCrowdAgent** agents, const int nagents, const float dt);
  
  	inline int getAgentIndex(const dtCrowdAgent* agent) const  { return (int)(agent - m_agents); }
  
@@ -274,7 +351,7 @@ index 854546f..9401d71 100644
  	bool requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos);
  
  	void purge();
-@@ -251,7 +276,24 @@ public:
+@@ -251,7 +307,24 @@ public:
  	/// Sets the shared avoidance configuration for the specified index.
  	///  @param[in]		idx		The index. [Limits: 0 <= value < #DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS]
  	///  @param[in]		params	The new configuration.
@@ -300,7 +377,7 @@ index 854546f..9401d71 100644
  
  	/// Gets the shared avoidance configuration for the specified index.
  	///  @param[in]		idx		The index of the configuration to retreive. 
-@@ -276,13 +318,59 @@ public:
+@@ -276,13 +349,79 @@ public:
  	/// Adds a new agent to the crowd.
  	///  @param[in]		pos		The requested position of the agent. [(x, y, z)]
  	///  @param[in]		params	The configutation of the agent.
@@ -352,6 +429,26 @@ index 854546f..9401d71 100644
 +	/// ROCKS: Sets the seconds before an agent off the navmesh is placed back. [Limit: >= 0, not checked (Unreal
 +	/// Engine)]
 +	void setAgentCheckInterval(const float t);
++
++	/// ROCKS: Separation pushes a neighbour sideways when the unnormalized dot of the offset from it and the desired
++	/// velocity is below @p filter (Unreal Engine; default -1, which bends most neighbours ahead).
++	/// @return False if @p filter is not finite.
++	bool setSeparationFilter(const float filter);
++
++	/// ROCKS: The corner offset is the agent radius times @p multiplier (Unreal Engine; default 1, 0 for no offset).
++	/// @return False if @p multiplier is negative or not finite.
++	bool setPathOffsetRadiusMultiplier(const float multiplier);
++
++	/// ROCKS: The early reach test of corridors set by #setAgentCorridor (Unreal Engine; default off).
++	void setEarlyReachTestOptimization(const bool enable);
++
++	/// ROCKS: The visibility optimization raycast passes only the area of the corridor start (Unreal Engine; default
++	/// off).
++	void setSingleAreaVisibilityOptimization(const bool enable);
++
++	/// ROCKS: Whether a started off-mesh connection is removed from the corridor at once (default, upstream) or kept
++	/// until the move over it ends (Unreal Engine crowd manager default).
++	void setPruneStartedOffmeshConnections(const bool removeFromCorridor);
  
  	/// Updates the specified agent's configuration.
  	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
@@ -363,7 +460,7 @@ index 854546f..9401d71 100644
  
  	/// Removes the agent from the crowd.
  	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
-@@ -315,15 +403,27 @@ public:
+@@ -315,15 +454,30 @@ public:
  	/// Updates the steering and positions of all agents.
  	///  @param[in]		dt		The time, in seconds, to update the simulation. [Limit: > 0]
  	///  @param[out]	debug	A debug object to load with debug information. [Opt]
@@ -382,6 +479,9 @@ index 854546f..9401d71 100644
 +	void updateStepMove(const float dt, dtCrowdAgentDebugInfo* debug);
 +	void updateStepCorridor(const float dt, dtCrowdAgentDebugInfo* debug);
 +	void updateStepOffMeshAnim(const float dt, dtCrowdAgentDebugInfo* debug);
++	/// ROCKS: Unreal Engine off-mesh move: the agent moves itself at its maximum speed and the move ends within 5 cm
++	/// (2D) of the end point or past it, within half the agent height. Called instead of #updateStepOffMeshAnim.
++	void updateStepOffMeshVelocity(const float dt, dtCrowdAgentDebugInfo* debug);
  	
  	/// Gets the filter used by the crowd.
  	/// @return The filter used by the crowd.
@@ -577,10 +677,57 @@ index cc46347..8af16c4 100644
  
  dtObstacleAvoidanceQuery* dtAllocObstacleAvoidanceQuery();
 diff --git a/DetourCrowd/Include/DetourPathCorridor.h b/DetourCrowd/Include/DetourPathCorridor.h
-index f5ee8df..d667684 100644
+index f5ee8df..802cbf5 100644
 --- a/DetourCrowd/Include/DetourPathCorridor.h
 +++ b/DetourCrowd/Include/DetourPathCorridor.h
-@@ -70,7 +70,8 @@ public:
+@@ -31,6 +31,20 @@ class dtPathCorridor
+ 	dtPolyRef* m_path;
+ 	int m_npath;
+ 	int m_maxPath;
++
++	// ROCKS: Unreal Engine early reach memory (Docs/Design/Navigation 7.6, NV7a3b).
++	float m_prevMovePoint[3];
++	float m_nextExpectedCorner[3];
++	float m_nextExpectedCorner2[3];
++	float m_moveSegAngle;
++	bool m_hasPrevMovePoint;
++	bool m_hasNextExpectedCorner;
++	bool m_hasNextExpectedCorner2;
++	bool m_isInSkipRange;
++	bool m_enableEarlyReach;
++
++	// ROCKS: forgets the early reach memory (the test stays on or off).
++	void clearEarlyReach();
+ 	
+ public:
+ 	dtPathCorridor();
+@@ -54,28 +68,48 @@ public:
+ 	///  @param[in]		maxCorners		The maximum number of corners the buffers can hold.
+ 	///  @param[in]		navquery		The query object used to build the corridor.
+ 	///  @param[in]		filter			The filter to apply to the operation.
++	///  @param[in]		pathOffsetDistance	ROCKS: Each corner but the last moves this far along its portal, at most
++	///  								0.75 of the portal length (Unreal Engine). [Limit: >= 0]
++	///  @param[in]		earlyReachDistance	ROCKS: Distance to the first corner within which the early reach test skips to
++	///  								the remembered corner at the next call (Unreal Engine).
++	///  @param[in]		allowEarlyReach		ROCKS: Whether the early reach test may skip now (Unreal Engine: no boundary
++	///  								segments).
+ 	/// @return The number of corners returned in the corner buffers. [0 <= value <= @p maxCorners]
+ 	int findCorners(float* cornerVerts, unsigned char* cornerFlags,
+ 					dtPolyRef* cornerPolys, const int maxCorners,
+-					dtNavMeshQuery* navquery, const dtQueryFilter* filter);
++					dtNavMeshQuery* navquery, const dtQueryFilter* filter,
++					const float pathOffsetDistance, const float earlyReachDistance, const bool allowEarlyReach);
+ 	
+ 	/// Attempts to optimize the path if the specified point is visible from the current position.
+ 	///  @param[in]		next					The point to search toward. [(x, y, z])
+ 	///  @param[in]		pathOptimizationRange	The maximum range to search. [Limit: > 0]
+ 	///  @param[in]		navquery				The query object used to build the corridor.
+ 	///  @param[in]		filter					The filter to apply to the operation.			
+-	void optimizePathVisibility(const float* next, const float pathOptimizationRange,
++	/// @return ROCKS: True if the corridor was shortened or @p next is within 0.01 (Unreal Engine).
++	bool optimizePathVisibility(const float* next, const float pathOptimizationRange,
+ 								dtNavMeshQuery* navquery, const dtQueryFilter* filter);
+ 	
  	/// Attempts to optimize the path using a local area search. (Partial replanning.) 
  	///  @param[in]		navquery	The query object used to build the corridor.
  	///  @param[in]		filter		The filter to apply to the operation.	
@@ -590,6 +737,42 @@ index f5ee8df..d667684 100644
  	
  	bool moveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRef* refs,
  								   float* startPos, float* endPos,
+ 								   dtNavMeshQuery* navquery);
+ 
++	/// ROCKS: Finds the end points of the off-mesh connection in the corridor without changing the corridor
++	/// (Unreal Engine: the crowd keeps started connections).
++	/// @return False if the connection is not in the corridor or has no end points.
++	bool canMoveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRef* refs,
++									  float* startPos, float* endPos,
++									  dtNavMeshQuery* navquery) const;
++
++	/// ROCKS: Removes the corridor up to and including the off-mesh connection (Unreal Engine). A connection that
++	/// is not in the corridor or is its last polygon leaves the corridor as it is.
++	void pruneOffmeshConnection(dtPolyRef offMeshConRef);
++
+ 	bool fixPathStart(dtPolyRef safeRef, const float* safePos);
+ 
+ 	bool trimInvalidPath(dtPolyRef safeRef, const float* safePos,
+@@ -133,6 +167,19 @@ public:
+ 	/// @return The number of polygons in the current corridor path.
+ 	inline int getPathCount() const { return m_npath; }
+ 
++	/// ROCKS: Turns the early reach test on or off (Unreal Engine; off after construction). #reset and
++	/// #setCorridor forget what it remembered but keep the setting.
++	inline void setEarlyReachTest(const bool enable) { m_enableEarlyReach = enable; }
++	inline bool getEarlyReachTest() const { return m_enableEarlyReach; }
++
++	/// ROCKS: The early reach state (Unreal Engine): the dot2D of the first two path segments and the remembered
++	/// corners.
++	inline float getSegmentAngle() const { return m_moveSegAngle; }
++	inline const float* getNextFixedCorner() const { return m_nextExpectedCorner; }
++	inline const float* getNextFixedCorner2() const { return m_nextExpectedCorner2; }
++	inline bool hasNextFixedCorner() const { return m_hasNextExpectedCorner; }
++	inline bool hasNextFixedCorner2() const { return m_hasNextExpectedCorner2; }
++
+ private:
+ 	// Explicitly disabled copy constructor and copy assignment operator.
+ 	dtPathCorridor(const dtPathCorridor&);
 diff --git a/DetourCrowd/Include/DetourPathQueue.h b/DetourCrowd/Include/DetourPathQueue.h
 index 310721e..ab6e0f0 100644
 --- a/DetourCrowd/Include/DetourPathQueue.h
@@ -626,13 +809,37 @@ index 310721e..ab6e0f0 100644
  
  private:
 diff --git a/DetourCrowd/Source/DetourCrowd.cpp b/DetourCrowd/Source/DetourCrowd.cpp
-index d7cdae0..f9bd6af 100644
+index d7cdae0..7d55f86 100644
 --- a/DetourCrowd/Source/DetourCrowd.cpp
 +++ b/DetourCrowd/Source/DetourCrowd.cpp
-@@ -55,6 +55,13 @@ inline float tween(const float t, const float t0, const float t1)
+@@ -55,6 +55,37 @@ inline float tween(const float t, const float t0, const float t1)
  	return dtClamp((t-t0) / (t1-t0), 0.0f, 1.0f);
  }
  
++// ROCKS: Unreal Engine corner and off-mesh constants (Docs/Design/Navigation 7.6).
++static const float EARLY_REACH_RADII = 4.0f;           // early reach distance in agent radii
++static const float OFFMESH_END_DISTANCE = 5.0f;        // 2D distance to the end point that ends an off-mesh move
++static const float OFFMESH_LINK_DEVIATION_RADII = 2.0f; // off the link line farther than this heads for the end
++
++// ROCKS: squared 3D distance from a point to a segment (Unreal Engine dtDistancePtSegSqr).
++static float distancePtSegSqr(const float* pt, const float* p, const float* q)
++{
++	float pq[3], d[3];
++	dtVsub(pq, q, p);
++	dtVsub(d, pt, p);
++	const float lenSqr = dtVlenSqr(pq);
++	float t = lenSqr > 0.0f ? dtVdot(pq, d) / lenSqr : 0.0f;
++	t = dtClamp(t, 0.0f, 1.0f);
++	float closest[3];
++	dtVmad(closest, p, pq, t);
++	return dtVdistSqr(pt, closest);
++}
++
++bool dtCrowdSingleAreaFilter::passFilter(const dtPolyRef ref, const dtMeshTile* tile, const dtPoly* poly) const
++{
++	return poly->getArea() == m_area && dtQueryFilter::passFilter(ref, tile, poly);
++}
++
 +// ROCKS: agent parameters the crowd divides by or indexes with (Unreal Engine does not check them).
 +static bool agentParamsValid(const dtCrowdAgentParams* params)
 +{
@@ -643,7 +850,7 @@ index d7cdae0..f9bd6af 100644
  static void integrate(dtCrowdAgent* ag, const float dt)
  {
  	// Fake dynamic constraint.
-@@ -201,6 +208,10 @@ static int getNeighbours(const float* pos, const float height, const float range
+@@ -201,6 +232,10 @@ static int getNeighbours(const float* pos, const float height, const float range
  		const dtCrowdAgent* ag = agents[ids[i]];
  		
  		if (ag == skip) continue;
@@ -654,7 +861,7 @@ index d7cdae0..f9bd6af 100644
  		
  		// Check for overlap.
  		float diff[3];
-@@ -330,6 +341,7 @@ Notes:
+@@ -330,6 +365,7 @@ Notes:
  
  dtCrowd::dtCrowd() :
  	m_maxAgents(0),
@@ -662,14 +869,20 @@ index d7cdae0..f9bd6af 100644
  	m_agents(0),
  	m_activeAgents(0),
  	m_agentAnims(0),
-@@ -337,10 +349,17 @@ dtCrowd::dtCrowd() :
+@@ -337,10 +373,22 @@ dtCrowd::dtCrowd() :
  	m_grid(0),
  	m_pathResult(0),
  	m_maxPathResult(0),
 +	m_agentStateCheckInterval(1.0f), // ROCKS: Unreal Engine check interval
  	m_maxAgentRadius(0),
  	m_velocitySampleCount(0),
- 	m_navquery(0)
+-	m_navquery(0)
++	m_navquery(0),
++	m_pathOffsetRadiusMultiplier(1.0f), // ROCKS: Unreal Engine crowd options
++	m_separationDirFilter(-1.0f),
++	m_raycastSingleArea(false),
++	m_keepOffmeshConnections(false),
++	m_earlyReachTest(false)
  {
 +	// ROCKS: filter slots start empty.
 +	for (int i = 0; i < DT_CROWD_MAX_QUERY_FILTER_TYPE; ++i)
@@ -680,7 +893,7 @@ index d7cdae0..f9bd6af 100644
  }
  
  dtCrowd::~dtCrowd()
-@@ -384,6 +403,13 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+@@ -384,6 +432,13 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
  	
  	m_maxAgents = maxAgents;
  	m_maxAgentRadius = maxAgentRadius;
@@ -694,20 +907,20 @@ index d7cdae0..f9bd6af 100644
  
  	// Larger than agent radius because it is also used for agent recovery.
  	dtVset(m_agentPlacementHalfExtents, m_maxAgentRadius*2.0f, m_maxAgentRadius*1.5f, m_maxAgentRadius*2.0f);
-@@ -394,28 +420,12 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+@@ -394,28 +449,12 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
  	if (!m_grid->init(m_maxAgents*4, maxAgentRadius*3))
  		return false;
  	
 -	m_obstacleQuery = dtAllocObstacleAvoidanceQuery();
 -	if (!m_obstacleQuery)
+-		return false;
+-	if (!m_obstacleQuery->init(6, 8))
 +	// ROCKS: the avoidance query has its own init (Unreal Engine); these are the upstream sizes.
 +	static const int DEFAULT_AVOIDED_NEIGHBOURS = 6;
 +	static const int DEFAULT_AVOIDED_WALLS = 8;
 +	static const int DEFAULT_CUSTOM_PATTERNS = 1;
 +	if (!initAvoidance(DEFAULT_AVOIDED_NEIGHBOURS, DEFAULT_AVOIDED_WALLS, DEFAULT_CUSTOM_PATTERNS))
  		return false;
--	if (!m_obstacleQuery->init(6, 8))
--		return false;
 -
 -	// Init obstacle query params.
 -	memset(m_obstacleQueryParams, 0, sizeof(m_obstacleQueryParams));
@@ -728,7 +941,7 @@ index d7cdae0..f9bd6af 100644
  	
  	// Allocate temp buffer for merging paths.
  	m_maxPathResult = 256;
-@@ -461,10 +471,68 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
+@@ -461,10 +500,68 @@ bool dtCrowd::init(const int maxAgents, const float maxAgentRadius, dtNavMesh* n
  	return true;
  }
  
@@ -800,7 +1013,7 @@ index d7cdae0..f9bd6af 100644
  }
  
  const dtObstacleAvoidanceParams* dtCrowd::getObstacleAvoidanceParams(const int idx) const
-@@ -498,17 +566,81 @@ dtCrowdAgent* dtCrowd::getEditableAgent(const int idx)
+@@ -498,17 +595,81 @@ dtCrowdAgent* dtCrowd::getEditableAgent(const int idx)
  	return &m_agents[idx];
  }
  
@@ -886,7 +1099,7 @@ index d7cdae0..f9bd6af 100644
  {
  	// Find empty slot.
  	int idx = -1;
-@@ -525,13 +657,21 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+@@ -525,13 +686,21 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
  	
  	dtCrowdAgent* ag = &m_agents[idx];		
  
@@ -910,7 +1123,14 @@ index d7cdae0..f9bd6af 100644
  	if (dtStatusFailed(status))
  	{
  		dtVcopy(nearest, pos);
-@@ -545,6 +685,7 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+@@ -539,12 +708,14 @@ int dtCrowd::addAgent(const float* pos, const dtCrowdAgentParams* params)
+ 	}
+ 	
+ 	ag->corridor.reset(ref, nearest);
++	ag->corridor.setEarlyReachTest(false); // ROCKS: not inherited from the slot's previous agent (Unreal Engine keeps it)
+ 	ag->boundary.reset();
+ 	ag->partial = false;
+ 
  	ag->topologyOptTime = 0;
  	ag->targetReplanTime = 0;
  	ag->nneis = 0;
@@ -918,7 +1138,7 @@ index d7cdae0..f9bd6af 100644
  	
  	dtVset(ag->dvel, 0,0,0);
  	dtVset(ag->nvel, 0,0,0);
-@@ -573,10 +714,82 @@ void dtCrowd::removeAgent(const int idx)
+@@ -573,10 +744,88 @@ void dtCrowd::removeAgent(const int idx)
  {
  	if (idx >= 0 && idx < m_maxAgents)
  	{
@@ -942,8 +1162,14 @@ index d7cdae0..f9bd6af 100644
 +
 +	dtCrowdAgent* ag = &m_agents[idx];
 +	dtCrowdAgentAnimation* anim = &m_agentAnims[idx];
-+	// An off-mesh move in progress ends.
-+	anim->active = false;
++	// An off-mesh move in progress ends; a kept connection leaves the corridor when the agent is nearer its end
++	// (Unreal Engine).
++	if (anim->active)
++	{
++		anim->active = false;
++		if (m_keepOffmeshConnections && dtVdistSqr(ag->npos, anim->endPos) < dtVdistSqr(ag->npos, anim->startPos))
++			ag->corridor.pruneOffmeshConnection(anim->polyRef);
++	}
 +
 +	if (ag->active)
 +	{
@@ -1001,7 +1227,7 @@ index d7cdae0..f9bd6af 100644
  bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float* pos)
  {
  	if (idx < 0 || idx >= m_maxAgents)
-@@ -587,7 +800,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
+@@ -587,7 +836,7 @@ bool dtCrowd::requestMoveTargetReplan(const int idx, dtPolyRef ref, const float*
  	// Initialize request.
  	ag->targetRef = ref;
  	dtVcopy(ag->targetPos, pos);
@@ -1010,7 +1236,7 @@ index d7cdae0..f9bd6af 100644
  	ag->targetReplan = true;
  	if (ag->targetRef)
  		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
-@@ -616,7 +829,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
+@@ -616,7 +865,7 @@ bool dtCrowd::requestMoveTarget(const int idx, dtPolyRef ref, const float* pos)
  	// Initialize request.
  	ag->targetRef = ref;
  	dtVcopy(ag->targetPos, pos);
@@ -1019,7 +1245,7 @@ index d7cdae0..f9bd6af 100644
  	ag->targetReplan = false;
  	if (ag->targetRef)
  		ag->targetState = DT_CROWDAGENT_TARGET_REQUESTING;
-@@ -636,7 +849,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
+@@ -636,7 +885,7 @@ bool dtCrowd::requestMoveVelocity(const int idx, const float* vel)
  	// Initialize request.
  	ag->targetRef = 0;
  	dtVcopy(ag->targetPos, vel);
@@ -1028,7 +1254,7 @@ index d7cdae0..f9bd6af 100644
  	ag->targetReplan = false;
  	ag->targetState = DT_CROWDAGENT_TARGET_VELOCITY;
  	
-@@ -654,7 +867,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
+@@ -654,7 +903,7 @@ bool dtCrowd::resetMoveTarget(const int idx)
  	ag->targetRef = 0;
  	dtVset(ag->targetPos, 0,0,0);
  	dtVset(ag->dvel, 0,0,0);
@@ -1037,7 +1263,7 @@ index d7cdae0..f9bd6af 100644
  	ag->targetReplan = false;
  	ag->targetState = DT_CROWDAGENT_TARGET_NONE;
  	
-@@ -673,6 +886,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
+@@ -673,6 +922,13 @@ int dtCrowd::getActiveAgents(dtCrowdAgent** agents, const int maxAgents)
  	return n;
  }
  
@@ -1051,7 +1277,7 @@ index d7cdae0..f9bd6af 100644
  
  void dtCrowd::updateMoveRequest(const float /*dt*/)
  {
-@@ -704,7 +924,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
+@@ -704,7 +960,9 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
  
  			// Quick search towards the goal.
  			static const int MAX_ITER = 20;
@@ -1062,7 +1288,7 @@ index d7cdae0..f9bd6af 100644
  			m_navquery->updateSlicedFindPath(MAX_ITER, 0);
  			dtStatus status = 0;
  			if (ag->targetReplan) // && npath > 10)
-@@ -772,7 +994,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
+@@ -772,7 +1030,8 @@ void dtCrowd::updateMoveRequest(const float /*dt*/)
  	{
  		dtCrowdAgent* ag = queue[i];
  		ag->targetPathqRef = m_pathq.request(ag->corridor.getLastPoly(), ag->targetRef,
@@ -1072,7 +1298,7 @@ index d7cdae0..f9bd6af 100644
  		if (ag->targetPathqRef != DT_PATHQ_INVALID)
  			ag->targetState = DT_CROWDAGENT_TARGET_WAITING_FOR_PATH;
  	}
-@@ -931,7 +1154,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
+@@ -931,7 +1190,7 @@ void dtCrowd::updateTopologyOptimization(dtCrowdAgent** agents, const int nagent
  	for (int i = 0; i < nqueue; ++i)
  	{
  		dtCrowdAgent* ag = queue[i];
@@ -1081,7 +1307,7 @@ index d7cdae0..f9bd6af 100644
  		ag->topologyOptTime = 0;
  	}
  
-@@ -945,27 +1168,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -945,27 +1204,53 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  	for (int i = 0; i < nagents; ++i)
  	{
  		dtCrowdAgent* ag = agents[i];
@@ -1139,7 +1365,7 @@ index d7cdae0..f9bd6af 100644
  			dtVcopy(agentPos, nearest);
  
  			if (!agentRef)
-@@ -975,6 +1224,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -975,6 +1260,8 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  				ag->partial = false;
  				ag->boundary.reset();
  				ag->state = DT_CROWDAGENT_STATE_INVALID;
@@ -1148,7 +1374,7 @@ index d7cdae0..f9bd6af 100644
  				continue;
  			}
  
-@@ -988,20 +1239,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -988,20 +1275,16 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  			replan = true;
  		}
  
@@ -1171,7 +1397,7 @@ index d7cdae0..f9bd6af 100644
  				dtVcopy(ag->targetPos, nearest);
  				replan = true;
  			}
-@@ -1015,7 +1262,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -1015,7 +1298,7 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  		}
  
  		// If nearby corridor is not valid, replan.
@@ -1180,7 +1406,7 @@ index d7cdae0..f9bd6af 100644
  		{
  			// Fix current path.
  //			ag->corridor.trimInvalidPath(agentRef, agentPos, m_navquery, &m_filter);
-@@ -1045,36 +1292,51 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
+@@ -1045,36 +1328,51 @@ void dtCrowd::checkPathValidity(dtCrowdAgent** agents, const int nagents, const
  	
  void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  {
@@ -1194,7 +1420,7 @@ index d7cdae0..f9bd6af 100644
 +	// everything without active agents).
 +	if (cacheActiveAgents() == 0)
 +		return;
-+
+ 
 +	updateStepPaths(dt, debug);
 +	updateStepProximityData(dt, debug);
 +	updateStepNextMovePoint(dt, debug);
@@ -1204,7 +1430,7 @@ index d7cdae0..f9bd6af 100644
 +	updateStepCorridor(dt, debug);
 +	updateStepOffMeshAnim(dt, debug);
 +}
- 
++
 +// ROCKS: a step of update, callable in the crowd manager order (Unreal Engine).
 +void dtCrowd::updateStepPaths(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
 +{
@@ -1245,7 +1471,7 @@ index d7cdae0..f9bd6af 100644
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
  
-@@ -1082,23 +1344,38 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1082,23 +1380,38 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		// if it has become invalid.
  		const float updateThr = ag->params.collisionQueryRange*0.25f;
  		if (dtVdist2DSqr(ag->npos, ag->boundary.getCenter()) > dtSqr(updateThr) ||
@@ -1291,37 +1517,75 @@ index d7cdae0..f9bd6af 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1107,17 +1384,17 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1106,38 +1419,59 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+ 			continue;
  		
  		// Find corners for steering
++		// ROCKS: Unreal Engine corner offset and early reach (allowed without boundary segments).
++		const bool allowEarlyReach = ag->boundary.getSegmentCount() == 0;
  		ag->ncorners = ag->corridor.findCorners(ag->cornerVerts, ag->cornerFlags, ag->cornerPolys,
 -												DT_CROWDAGENT_MAX_CORNERS, m_navquery, &m_filters[ag->params.queryFilterType]);
-+												DT_CROWDAGENT_MAX_CORNERS, m_navquery, agentFilter(ag));
++												DT_CROWDAGENT_MAX_CORNERS, m_navquery, agentFilter(ag),
++												ag->params.radius * m_pathOffsetRadiusMultiplier,
++												ag->params.radius * EARLY_REACH_RADII, allowEarlyReach);
  		
- 		// Check to see if the corner after the next corner is directly visible,
- 		// and short cut to there.
- 		if ((ag->params.updateFlags & DT_CROWD_OPTIMIZE_VIS) && ag->ncorners > 0)
+-		// Check to see if the corner after the next corner is directly visible,
+-		// and short cut to there.
+-		if ((ag->params.updateFlags & DT_CROWD_OPTIMIZE_VIS) && ag->ncorners > 0)
++		if (debugIdx == getAgentIndex(ag)) // ROCKS: by agent index (Unreal Engine)
  		{
- 			const float* target = &ag->cornerVerts[dtMin(1,ag->ncorners-1)*3];
+-			const float* target = &ag->cornerVerts[dtMin(1,ag->ncorners-1)*3];
 -			ag->corridor.optimizePathVisibility(target, ag->params.pathOptimizationRange, m_navquery, &m_filters[ag->params.queryFilterType]);
-+			ag->corridor.optimizePathVisibility(target, ag->params.pathOptimizationRange, m_navquery, agentFilter(ag));
- 			
- 			// Copy data for debug purposes.
+-			
+-			// Copy data for debug purposes.
 -			if (debugIdx == i)
-+			if (debugIdx == getAgentIndex(ag)) // ROCKS: by agent index (Unreal Engine)
- 			{
- 				dtVcopy(debug->optStart, ag->corridor.getPos());
- 				dtVcopy(debug->optEnd, target);
-@@ -1126,7 +1403,7 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
- 		else
+-			{
+-				dtVcopy(debug->optStart, ag->corridor.getPos());
+-				dtVcopy(debug->optEnd, target);
+-			}
++			dtVset(debug->optStart, 0,0,0);
++			dtVset(debug->optEnd, 0,0,0);
+ 		}
+-		else
++
++		// ROCKS: Unreal Engine visibility optimization: with more than one corner, from the last corner (down to the
++		// second with DT_CROWD_OPTIMIZE_VIS_MULTI) until the corridor is shortened, through the area of the corridor
++		// start only with the single area option.
++		if ((ag->params.updateFlags & DT_CROWD_OPTIMIZE_VIS) && ag->ncorners > 1)
  		{
- 			// Copy data for debug purposes.
+-			// Copy data for debug purposes.
 -			if (debugIdx == i)
-+			if (debugIdx == getAgentIndex(ag)) // ROCKS: by agent index (Unreal Engine)
++			const dtQueryFilter* visibilityFilter = agentFilter(ag);
++			if (m_raycastSingleArea)
++			{
++				unsigned char area = 0;
++				if (dtStatusFailed(m_navquery->getAttachedNavMesh()->getPolyArea(ag->corridor.getFirstPoly(), &area)))
++					continue;
++				m_raycastFilter.setArea(area);
++				visibilityFilter = &m_raycastFilter;
++			}
++
++			const int firstCheckedIdx = ag->ncorners - 1;
++			const int lastCheckedIdx = (ag->params.updateFlags & DT_CROWD_OPTIMIZE_VIS_MULTI) ? 1 : firstCheckedIdx;
++			for (int cornerIdx = firstCheckedIdx; cornerIdx >= lastCheckedIdx; --cornerIdx)
  			{
- 				dtVset(debug->optStart, 0,0,0);
- 				dtVset(debug->optEnd, 0,0,0);
-@@ -1135,9 +1412,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+-				dtVset(debug->optStart, 0,0,0);
+-				dtVset(debug->optEnd, 0,0,0);
++				const float* target = &ag->cornerVerts[cornerIdx * 3];
++				if (ag->corridor.optimizePathVisibility(target, ag->params.pathOptimizationRange, m_navquery,
++														visibilityFilter))
++				{
++					// Copy data for debug purposes.
++					if (debugIdx == getAgentIndex(ag))
++					{
++						dtVcopy(debug->optStart, ag->corridor.getPos());
++						dtVcopy(debug->optEnd, target);
++					}
++
++					break;
++				}
+ 			}
+ 		}
  	}
  	
  	// Trigger off-mesh connections (depends on corners).
@@ -1333,7 +1597,23 @@ index d7cdae0..f9bd6af 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1174,11 +1451,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1154,8 +1488,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+ 			
+ 			// Adjust the path over the off-mesh connection.
+ 			dtPolyRef refs[2];
+-			if (ag->corridor.moveOverOffmeshConnection(ag->cornerPolys[ag->ncorners-1], refs,
+-													   anim->startPos, anim->endPos, m_navquery))
++			// ROCKS: a kept connection stays in the corridor until the move over it ends (Unreal Engine).
++			const bool canStart = m_keepOffmeshConnections ?
++				ag->corridor.canMoveOverOffmeshConnection(ag->cornerPolys[ag->ncorners-1], refs,
++														  anim->startPos, anim->endPos, m_navquery) :
++				ag->corridor.moveOverOffmeshConnection(ag->cornerPolys[ag->ncorners-1], refs,
++													   anim->startPos, anim->endPos, m_navquery);
++			if (canStart)
+ 			{
+ 				dtVcopy(anim->initPos, ag->npos);
+ 				anim->polyRef = refs[1];
+@@ -1174,11 +1513,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			}
  		}
  	}
@@ -1352,7 +1632,44 @@ index d7cdae0..f9bd6af 100644
  
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1253,11 +1534,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1201,8 +1544,13 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+ 				calcStraightSteerDirection(ag, dvel);
+ 			
+ 			// Calculate speed scale, which tells the agent to slowdown at the end of the path.
+-			const float slowDownRadius = ag->params.radius*2;	// TODO: make less hacky.
+-			const float speedScale = getDistanceToGoal(ag, slowDownRadius) / slowDownRadius;
++			// ROCKS: only with DT_CROWD_SLOWDOWN_AT_GOAL (Unreal Engine).
++			float speedScale = 1.0f;
++			if (ag->params.updateFlags & DT_CROWD_SLOWDOWN_AT_GOAL)
++			{
++				const float slowDownRadius = ag->params.radius*2;	// TODO: make less hacky.
++				speedScale = getDistanceToGoal(ag, slowDownRadius) / slowDownRadius;
++			}
+ 				
+ 			ag->desiredSpeed = ag->params.maxSpeed;
+ 			dtVscale(dvel, dvel, ag->desiredSpeed * speedScale);
+@@ -1233,6 +1581,20 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+ 					continue;
+ 				const float dist = dtMathSqrtf(distSqr);
+ 				const float weight = separationWeight * (1.0f - dtSqr(dist*invSeparationDist));
++
++				// ROCKS: Unreal Engine separation filter: below the filter (unnormalized dot) the offset turns
++				// perpendicular to the desired velocity, away from the neighbour's side. A zero desired velocity
++				// has no perpendicular (Unreal Engine makes NaN).
++				if (dtVdot(diff, dvel) < m_separationDirFilter && dtVlenSqr(dvel) > 0.0f)
++				{
++					float side[3];
++					dtVcross(side, dvel, diff);
++					const bool rightSide = side[1] > 0.0f;
++					const float up[3] = {0.0f, 1.0f, 0.0f};
++					dtVcross(diff, up, dvel);
++					dtVnormalize(diff);
++					dtVscale(diff, diff, rightSide ? dist : -dist);
++				}
+ 				
+ 				dtVmad(disp, disp, diff, weight/dist);
+ 				w += 1.0f;
+@@ -1253,11 +1615,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		// Set the desired velocity.
  		dtVcopy(ag->dvel, dvel);
  	}
@@ -1375,7 +1692,7 @@ index d7cdae0..f9bd6af 100644
  		
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
-@@ -1279,29 +1568,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1279,29 +1649,19 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  				const float* s = ag->boundary.getSegment(j);
  				if (dtTriArea2D(ag->npos, s, s+3) < 0.0f)
  					continue;
@@ -1411,7 +1728,7 @@ index d7cdae0..f9bd6af 100644
  			m_velocitySampleCount += ns;
  		}
  		else
-@@ -1310,11 +1589,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1310,11 +1670,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			dtVcopy(ag->nvel, ag->dvel);
  		}
  	}
@@ -1429,7 +1746,7 @@ index d7cdae0..f9bd6af 100644
  		if (ag->state != DT_CROWDAGENT_STATE_WALKING)
  			continue;
  		integrate(ag, dt);
-@@ -1325,9 +1608,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1325,9 +1689,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  	
  	for (int iter = 0; iter < 4; ++iter)
  	{
@@ -1441,7 +1758,7 @@ index d7cdae0..f9bd6af 100644
  			const int idx0 = getAgentIndex(ag);
  			
  			if (ag->state != DT_CROWDAGENT_STATE_WALKING)
-@@ -1377,24 +1660,28 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1377,26 +1741,33 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  			}
  		}
  		
@@ -1472,11 +1789,18 @@ index d7cdae0..f9bd6af 100644
  		
  		// Move along navmesh.
 -		ag->corridor.movePosition(ag->npos, m_navquery, &m_filters[ag->params.queryFilterType]);
-+		ag->corridor.movePosition(ag->npos, m_navquery, agentFilter(ag));
- 		// Get valid constrained position back.
- 		dtVcopy(ag->npos, ag->corridor.getPos());
+-		// Get valid constrained position back.
+-		dtVcopy(ag->npos, ag->corridor.getPos());
++		// ROCKS: a failed move keeps the agent position (Unreal Engine).
++		if (ag->corridor.movePosition(ag->npos, m_navquery, agentFilter(ag)))
++		{
++			// Get valid constrained position back.
++			dtVcopy(ag->npos, ag->corridor.getPos());
++		}
  
-@@ -1406,11 +1693,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+ 		// If not using path, truncate the corridor to just one poly.
+ 		if (ag->targetState == DT_CROWDAGENT_TARGET_NONE || ag->targetState == DT_CROWDAGENT_TARGET_VELOCITY)
+@@ -1406,11 +1777,15 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		}
  
  	}
@@ -1495,11 +1819,73 @@ index d7cdae0..f9bd6af 100644
  		const int idx = (int)(ag - m_agents);
  		dtCrowdAgentAnimation* anim = &m_agentAnims[idx];
  		if (!anim->active)
-@@ -1445,5 +1736,56 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+@@ -1424,6 +1799,9 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
+ 			anim->active = false;
+ 			// Prepare agent for walking.
+ 			ag->state = DT_CROWDAGENT_STATE_WALKING;
++			// ROCKS: a kept connection leaves the corridor now (Unreal Engine).
++			if (m_keepOffmeshConnections)
++				ag->corridor.pruneOffmeshConnection(anim->polyRef);
+ 			continue;
+ 		}
+ 		
+@@ -1445,5 +1823,141 @@ void dtCrowd::update(const float dt, dtCrowdAgentDebugInfo* debug)
  		dtVset(ag->vel, 0,0,0);
  		dtVset(ag->dvel, 0,0,0);
  	}
 -	
++}
++
++// ROCKS: Unreal Engine off-mesh velocity (Docs/Design/Navigation 7.6).
++void dtCrowd::updateStepOffMeshVelocity(const float dt, dtCrowdAgentDebugInfo* /*debug*/)
++{
++	for (int i = 0; i < m_numActiveAgents; ++i)
++	{
++		dtCrowdAgent* ag = m_activeAgents[i];
++		dtCrowdAgentAnimation* anim = &m_agentAnims[getAgentIndex(ag)];
++		if (!anim->active)
++			continue;
++
++		anim->t += dt;
++
++		// Near the end point (2D) or past it, within half the agent height, the move ends.
++		float linkDir[3], toEnd[3];
++		dtVsub(linkDir, anim->endPos, anim->startPos);
++		dtVsub(toEnd, anim->endPos, ag->npos);
++		const float dirDot = dtVdot2D(linkDir, toEnd);
++		const float distSqr = dtVdist2DSqr(ag->npos, anim->endPos);
++		const float heightDiff = dtMathFabsf(ag->npos[1] - anim->endPos[1]);
++		if ((distSqr < dtSqr(OFFMESH_END_DISTANCE) || dirDot < 0.0f) && heightDiff < ag->params.height * 0.5f)
++		{
++			anim->active = false;
++			ag->state = DT_CROWDAGENT_STATE_WALKING;
++			if (m_keepOffmeshConnections)
++				ag->corridor.pruneOffmeshConnection(anim->polyRef);
++		}
++
++		// Along the line from the start position to the end point, or straight to the end point when off it.
++		float moveDir[3];
++		dtVsub(moveDir, anim->endPos, anim->initPos);
++		if (distancePtSegSqr(ag->npos, anim->initPos, anim->endPos) > dtSqr(ag->params.radius * OFFMESH_LINK_DEVIATION_RADII))
++			dtVsub(moveDir, anim->endPos, ag->npos);
++
++		if (ag->state == DT_CROWDAGENT_STATE_OFFMESH)
++		{
++			moveDir[1] = 0.0f;
++			// A vertical move has no horizontal direction (Unreal Engine makes NaN).
++			if (dtVlenSqr(moveDir) > 0.0f)
++			{
++				dtVnormalize(moveDir);
++				dtVscale(ag->nvel, moveDir, ag->params.maxSpeed);
++			}
++			else
++			{
++				dtVset(ag->nvel, 0, 0, 0);
++			}
++			dtVcopy(ag->vel, ag->nvel);
++			dtVset(ag->dvel, 0, 0, 0);
++		}
++	}
 +}
 +
 +
@@ -1515,6 +1901,7 @@ index d7cdae0..f9bd6af 100644
 +		return false;
 +
 +	ag->corridor.setCorridor(ag->targetPos, path, npath);
++	ag->corridor.setEarlyReachTest(m_earlyReachTest); // ROCKS: only corridors set here (Unreal Engine)
 +	ag->boundary.reset();
 +	ag->partial = false;
 +	ag->targetState = DT_CROWDAGENT_TARGET_VALID;
@@ -1552,6 +1939,38 @@ index d7cdae0..f9bd6af 100644
 +void dtCrowd::setAgentCheckInterval(const float t)
 +{
 +	m_agentStateCheckInterval = t;
++}
++
++// ROCKS: Unreal Engine crowd options.
++bool dtCrowd::setSeparationFilter(const float filter)
++{
++	if (!dtMathIsfinite(filter))
++		return false;
++	m_separationDirFilter = filter;
++	return true;
++}
++
++bool dtCrowd::setPathOffsetRadiusMultiplier(const float multiplier)
++{
++	if (!dtMathIsfinite(multiplier) || multiplier < 0.0f)
++		return false;
++	m_pathOffsetRadiusMultiplier = multiplier;
++	return true;
++}
++
++void dtCrowd::setEarlyReachTestOptimization(const bool enable)
++{
++	m_earlyReachTest = enable;
++}
++
++void dtCrowd::setSingleAreaVisibilityOptimization(const bool enable)
++{
++	m_raycastSingleArea = enable;
++}
++
++void dtCrowd::setPruneStartedOffmeshConnections(const bool removeFromCorridor)
++{
++	m_keepOffmeshConnections = !removeFromCorridor;
  }
 diff --git a/DetourCrowd/Source/DetourLocalBoundary.cpp b/DetourCrowd/Source/DetourLocalBoundary.cpp
 index 79d4322..c41c814 100644
@@ -2186,7 +2605,7 @@ index 94f7df6..9458a85 100644
  	return ns;
  }
 diff --git a/DetourCrowd/Source/DetourPathCorridor.cpp b/DetourCrowd/Source/DetourPathCorridor.cpp
-index e54d463..e2ece69 100644
+index e54d463..7c1c667 100644
 --- a/DetourCrowd/Source/DetourPathCorridor.cpp
 +++ b/DetourCrowd/Source/DetourPathCorridor.cpp
 @@ -17,6 +17,7 @@
@@ -2197,7 +2616,230 @@ index e54d463..e2ece69 100644
  #include "DetourPathCorridor.h"
  #include "DetourNavMeshQuery.h"
  #include "DetourCommon.h"
-@@ -350,7 +351,8 @@ local area path search to try to re-optimize the corridor.
+@@ -200,8 +201,23 @@ may be needed.  E.g. If you move the target, check #getLastPoly() to see if it i
+ dtPathCorridor::dtPathCorridor() :
+ 	m_path(0),
+ 	m_npath(0),
+-	m_maxPath(0)
++	m_maxPath(0),
++	m_enableEarlyReach(false)
+ {
++	clearEarlyReach();
++}
++
++// ROCKS: Unreal Engine early reach memory.
++void dtPathCorridor::clearEarlyReach()
++{
++	dtVset(m_prevMovePoint, 0, 0, 0);
++	dtVset(m_nextExpectedCorner, 0, 0, 0);
++	dtVset(m_nextExpectedCorner2, 0, 0, 0);
++	m_moveSegAngle = 0.0f;
++	m_hasPrevMovePoint = false;
++	m_hasNextExpectedCorner = false;
++	m_hasNextExpectedCorner2 = false;
++	m_isInSkipRange = false;
+ }
+ 
+ dtPathCorridor::~dtPathCorridor()
+@@ -234,6 +250,7 @@ void dtPathCorridor::reset(dtPolyRef ref, const float* pos)
+ 	dtVcopy(m_target, pos);
+ 	m_path[0] = ref;
+ 	m_npath = 1;
++	clearEarlyReach(); // ROCKS: the memory belongs to the old path (Unreal Engine keeps it)
+ }
+ 
+ /**
+@@ -250,7 +267,9 @@ If the target is within range, it will be the last corner and have a polygon ref
+ */
+ int dtPathCorridor::findCorners(float* cornerVerts, unsigned char* cornerFlags,
+ 							  dtPolyRef* cornerPolys, const int maxCorners,
+-							  dtNavMeshQuery* navquery, const dtQueryFilter* /*filter*/)
++							  dtNavMeshQuery* navquery, const dtQueryFilter* /*filter*/,
++							  const float pathOffsetDistance, const float earlyReachDistance,
++							  const bool allowEarlyReach) // ROCKS: Unreal Engine offset and early reach
+ {
+ 	dtAssert(m_path);
+ 	dtAssert(m_npath);
+@@ -285,6 +304,138 @@ int dtPathCorridor::findCorners(float* cornerVerts, unsigned char* cornerFlags,
+ 			break;
+ 		}
+ 	}
++
++	// ROCKS: Unreal Engine fixed corner for the early reach test: skip to the corner remembered at the previous call.
++	if (m_hasNextExpectedCorner)
++	{
++		int foundIdx = -1;
++		for (int i = 0; i < ncorners; ++i)
++		{
++			// Not equal: the remembered corner was offset from the corner.
++			if (dtVdistSqr(m_nextExpectedCorner, &cornerVerts[i * 3]) <= dtSqr(pathOffsetDistance))
++			{
++				foundIdx = i;
++				break;
++			}
++		}
++
++		if (m_hasNextExpectedCorner2 && m_isInSkipRange && foundIdx == 0)
++		{
++			m_hasNextExpectedCorner2 = false;
++			dtVcopy(m_nextExpectedCorner, m_nextExpectedCorner2);
++
++			foundIdx = -1;
++			for (int i = 1; i < ncorners; ++i)
++			{
++				if (dtVdistSqr(m_nextExpectedCorner, &cornerVerts[i * 3]) <= dtSqr(pathOffsetDistance))
++				{
++					foundIdx = i;
++					break;
++				}
++			}
++		}
++
++		if (foundIdx > 0)
++		{
++			ncorners -= foundIdx;
++			memmove(cornerFlags, cornerFlags + foundIdx, sizeof(unsigned char) * ncorners);
++			memmove(cornerPolys, cornerPolys + foundIdx, sizeof(dtPolyRef) * ncorners);
++			memmove(cornerVerts, cornerVerts + 3 * foundIdx, sizeof(float) * 3 * ncorners);
++		}
++
++		m_hasNextExpectedCorner = foundIdx >= 0;
++		if (!m_hasNextExpectedCorner && m_hasNextExpectedCorner2)
++		{
++			m_hasNextExpectedCorner2 = false;
++			dtVcopy(m_nextExpectedCorner, m_nextExpectedCorner2);
++		}
++	}
++
++	// ROCKS: Unreal Engine path offset: a corner but the last moves along the portal between its polygon and the
++	// previous one (same tile) toward the other portal end, min(offset, 0.75 portal length).
++	const dtNavMesh* nav = navquery->getAttachedNavMesh();
++	float v1[3], v2[3], dir[3];
++	for (int i = 0; i < ncorners - 1; ++i)
++	{
++		int fromIdx = 0;
++		while (fromIdx < m_npath && m_path[fromIdx] != cornerPolys[i])
++			fromIdx++;
++
++		// Unreal Engine reads past the corridor when the polygon is not in it.
++		if (fromIdx == m_npath || fromIdx == 0)
++			continue;
++
++		const dtMeshTile* tile0 = 0;
++		const dtMeshTile* tile1 = 0;
++		const dtPoly* poly0 = 0;
++		const dtPoly* poly1 = 0;
++		nav->getTileAndPolyByRefUnsafe(m_path[fromIdx - 1], &tile0, &poly0);
++		nav->getTileAndPolyByRefUnsafe(m_path[fromIdx], &tile1, &poly1);
++		if (tile0 != tile1)
++			continue;
++
++		unsigned char fromType = 0, toType = 0;
++		if (dtStatusFailed(navquery->getPortalPoints(m_path[fromIdx - 1], m_path[fromIdx], v1, v2, fromType, toType)))
++			continue;
++
++		float* corner = &cornerVerts[i * 3];
++		const float edgeLen = dtVdist(v1, v2);
++		if (edgeLen > 0.001f)
++		{
++			const float edgeOffset = dtMin(pathOffsetDistance, edgeLen * 0.75f) / edgeLen;
++			if (dtVequal(corner, v1))
++				dtVsub(dir, v2, v1);
++			else
++				dtVsub(dir, v1, v2);
++			dtVmad(corner, corner, dir, edgeOffset);
++		}
++	}
++
++	// ROCKS: Unreal Engine dynamic acceptance: when the first two path segments are nearly straight (dot2D > 0.8)
++	// the second corner is remembered, and near the first corner without boundary segments the next call skips to it.
++	if (m_enableEarlyReach && ncorners > 0)
++	{
++		static const float SEGMENT_ANGLE_THRESHOLD = 0.8f;
++		const bool same = m_hasPrevMovePoint && dtVequal(m_prevMovePoint, cornerVerts);
++		dtVcopy(m_prevMovePoint, cornerVerts);
++		m_hasPrevMovePoint = true;
++		m_isInSkipRange = false;
++
++		if (!same && ncorners > 1)
++		{
++			float seg1[3], seg2[3];
++			dtVsub(seg1, &cornerVerts[0], m_pos);
++			dtVsub(seg2, &cornerVerts[3], &cornerVerts[0]);
++			dtVnormalize(seg1);
++			dtVnormalize(seg2);
++
++			m_moveSegAngle = dtVdot2D(seg1, seg2);
++			if (m_moveSegAngle > SEGMENT_ANGLE_THRESHOLD)
++			{
++				if (m_hasNextExpectedCorner)
++				{
++					dtVcopy(m_nextExpectedCorner2, &cornerVerts[3]);
++					m_hasNextExpectedCorner2 = true;
++				}
++				else
++				{
++					dtVcopy(m_nextExpectedCorner, &cornerVerts[3]);
++				}
++			}
++		}
++
++		if (m_moveSegAngle > SEGMENT_ANGLE_THRESHOLD && allowEarlyReach)
++		{
++			float seg[3];
++			dtVsub(seg, &cornerVerts[0], m_pos);
++			if (dtVlenSqr(seg) < dtSqr(earlyReachDistance))
++			{
++				// Skip to the remembered corner at the next call.
++				m_hasNextExpectedCorner = true;
++				m_isInSkipRange = true;
++			}
++		}
++	}
+ 	
+ 	return ncorners;
+ }
+@@ -307,7 +458,7 @@ of the call to match the needs to the agent.
+ 
+ This function is not suitable for long distance searches.
+ */
+-void dtPathCorridor::optimizePathVisibility(const float* next, const float pathOptimizationRange,
++bool dtPathCorridor::optimizePathVisibility(const float* next, const float pathOptimizationRange,
+ 										  dtNavMeshQuery* navquery, const dtQueryFilter* filter)
+ {
+ 	dtAssert(m_path);
+@@ -319,15 +470,16 @@ void dtPathCorridor::optimizePathVisibility(const float* next, const float pathO
+ 	
+ 	// If too close to the goal, do not try to optimize.
+ 	if (dist < 0.01f)
+-		return;
++		return true; // ROCKS: Unreal Engine
+ 	
+ 	// Overshoot a little. This helps to optimize open fields in tiled meshes.
+-	dist = dtMin(dist+0.01f, pathOptimizationRange);
++	// ROCKS: the goal stays within the overshot distance (Unreal Engine; upstream moves it to the full range).
++	const float newDist = dtMin(dist+0.01f, pathOptimizationRange);
+ 	
+ 	// Adjust ray length.
+ 	float delta[3];
+ 	dtVsub(delta, goal, m_pos);
+-	dtVmad(goal, m_pos, delta, pathOptimizationRange/dist);
++	dtVmad(goal, m_pos, delta, newDist/dist);
+ 	
+ 	static const int MAX_RES = 32;
+ 	dtPolyRef res[MAX_RES];
+@@ -337,7 +489,10 @@ void dtPathCorridor::optimizePathVisibility(const float* next, const float pathO
+ 	if (nres > 1 && t > 0.99f)
+ 	{
+ 		m_npath = dtMergeCorridorStartShortcut(m_path, m_npath, m_maxPath, res, nres);
++		return true;
+ 	}
++
++	return false;
+ }
+ 
+ /**
+@@ -350,7 +505,8 @@ local area path search to try to re-optimize the corridor.
  The more inaccurate the agent movement, the more beneficial this function becomes. Simply adjust the frequency of 
  the call to match the needs to the agent.
  */
@@ -2207,7 +2849,7 @@ index e54d463..e2ece69 100644
  {
  	dtAssert(navquery);
  	dtAssert(filter);
-@@ -364,7 +366,8 @@ bool dtPathCorridor::optimizePathTopology(dtNavMeshQuery* navquery, const dtQuer
+@@ -364,7 +520,8 @@ bool dtPathCorridor::optimizePathTopology(dtNavMeshQuery* navquery, const dtQuer
  	
  	dtPolyRef res[MAX_RES];
  	int nres = 0;
@@ -2217,6 +2859,74 @@ index e54d463..e2ece69 100644
  	navquery->updateSlicedFindPath(MAX_ITER, 0);
  	dtStatus status = navquery->finalizeSlicedFindPathPartial(m_path, m_npath, res, &nres, MAX_RES);
  	
+@@ -421,6 +578,59 @@ bool dtPathCorridor::moveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRe
+ 	return false;
+ }
+ 
++// ROCKS: Unreal Engine canMoveOverOffmeshConnection; false when there are no end points (Unreal Engine returns true).
++bool dtPathCorridor::canMoveOverOffmeshConnection(dtPolyRef offMeshConRef, dtPolyRef* refs,
++												  float* startPos, float* endPos,
++												  dtNavMeshQuery* navquery) const
++{
++	dtAssert(navquery);
++	dtAssert(m_path);
++	dtAssert(m_npath);
++
++	dtPolyRef prevRef = 0, polyRef = m_path[0];
++	int npos = 0;
++	while (npos < m_npath && polyRef != offMeshConRef)
++	{
++		prevRef = polyRef;
++		polyRef = m_path[npos];
++		npos++;
++	}
++	if (npos == m_npath)
++		return false;
++
++	refs[0] = prevRef;
++	refs[1] = polyRef;
++
++	const dtNavMesh* nav = navquery->getAttachedNavMesh();
++	dtAssert(nav);
++	return dtStatusSucceed(nav->getOffMeshConnectionPolyEndPoints(refs[0], refs[1], startPos, endPos));
++}
++
++// ROCKS: Unreal Engine pruneOffmeshConenction. The connection is found by index, so a connection that is the first
++// polygon is removed too (Unreal Engine leaves it); one that is the last stays, as nothing would remain.
++void dtPathCorridor::pruneOffmeshConnection(dtPolyRef offMeshConRef)
++{
++	dtAssert(m_path);
++	dtAssert(m_npath);
++
++	int idx = -1;
++	for (int i = 0; i < m_npath; ++i)
++	{
++		if (m_path[i] == offMeshConRef)
++		{
++			idx = i;
++			break;
++		}
++	}
++	if (idx < 0 || idx == m_npath - 1)
++		return;
++
++	const int npos = idx + 1;
++	for (int i = npos; i < m_npath; ++i)
++		m_path[i - npos] = m_path[i];
++	m_npath -= npos;
++}
++
+ /**
+ @par
+ 
+@@ -517,6 +727,7 @@ void dtPathCorridor::setCorridor(const float* target, const dtPolyRef* path, con
+ 	dtVcopy(m_target, target);
+ 	memcpy(m_path, path, sizeof(dtPolyRef)*npath);
+ 	m_npath = npath;
++	clearEarlyReach(); // ROCKS: Unreal Engine early reach (the test stays on or off)
+ }
+ 
+ bool dtPathCorridor::fixPathStart(dtPolyRef safeRef, const float* safePos)
 diff --git a/DetourCrowd/Source/DetourPathQueue.cpp b/DetourCrowd/Source/DetourPathQueue.cpp
 index 1ed0cd7..e3a0954 100644
 --- a/DetourCrowd/Source/DetourPathQueue.cpp

@@ -12,6 +12,9 @@
 #include <EditorFramework/Commands/CommandMenuItems.h>
 #include <EditorFramework/Commands/EditorCommands.h>
 #include <EditorFramework/Commands/GenericCommandIds.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/AssetReferenceText.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Controls/InlineEditableText.h>
 #include <UiCore/DragEvent.h>
@@ -30,6 +33,9 @@ namespace {
 
 // 배치되지 않은 본체를 self-test가 배치할 크기다(행이 생기게).
 constexpr Vec2 SelfTestArrangeSize{960, 640};
+
+// Copy Reference 줄 사이 구분이다(UE처럼 에셋마다 한 줄).
+constexpr StringView AssetReferenceLineBreak = "\n";
 
 // 동작을 시작하지 못한 이유를 경고한다(진행 중 Busy 포함 — 조용히 버리지 않는다).
 void WarnStart(const Result<void>& started, StringView action) noexcept {
@@ -422,6 +428,101 @@ void AssetBrowserView::CopyPath(uint64 key) noexcept {
 
     if (auto written = platform::WriteClipboardText(path); !written) {
         Log::Warning(LogAssetBrowser, "The Asset Browser could not copy '{Path}' ({Error})", path,
+                     ErrorCodeName(written.Error()));
+    }
+}
+
+bool AssetBrowserView::SelectionKindMenu(String& out) const noexcept {
+    const ui::ListView* view = AssetView();
+    if (kinds_ == nullptr || menus_ == nullptr || !view || view->SelectedKeys().IsEmpty()) {
+        return false;
+    }
+
+    Array<TypeId> types(allocator_);
+    for (const uint64 key : view->SelectedKeys()) {
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
+        if (!entry.IsValid() || entry.folder) {
+            return false;
+        }
+
+        if (!types.TryPushBack(model_.Type(model_.ItemAt(entry.index).type).id)) {
+            Log::Warning(LogAssetBrowser, "The Asset Browser selection types could not be listed");
+            return false;
+        }
+    }
+
+    const TypeId common = kinds_->CommonKindType(Span<const TypeId>(types.Data(), types.Size()));
+    if (common == TypeId{}) {
+        return false;
+    }
+
+    if (auto named = kinds_->MenuName(common, out); !named) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser could not name the asset kind menu ({Error}); it shows "
+                     "the item menu",
+                     ErrorCodeName(named.Error()));
+        return false;
+    }
+
+    if (!menus_->IsRegistered(out.View())) {
+        Log::Warning(LogAssetBrowser,
+                     "The asset kind menu {Menu} is not registered; the Asset Browser shows the "
+                     "item menu",
+                     out.View());
+        return false;
+    }
+
+    return true;
+}
+
+bool AssetBrowserView::SelectionReferenceText(String& out) const noexcept {
+    const ui::ListView* view = AssetView();
+    if (!view) {
+        return false;
+    }
+
+    out.Clear();
+    bool any = false;
+    for (const uint64 key : shown_) {
+        if (!view->IsSelected(key)) {
+            continue;
+        }
+
+        const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
+        if (!entry.IsValid() || entry.folder) {
+            continue;
+        }
+
+        const AssetBrowserItem& item = model_.ItemAt(entry.index);
+        Result<void> written =
+            any ? out.TryAppend(AssetReferenceLineBreak) : Result<void>::Success();
+        if (written) {
+            written =
+                FormatAssetReference(model_.Type(item.type).name.View(), item.path.View(), out);
+        }
+
+        if (!written) {
+            Log::Warning(LogAssetBrowser,
+                         "The Asset Browser could not format the reference of '{Path}' ({Error})",
+                         item.path.View(), ErrorCodeName(written.Error()));
+            return false;
+        }
+
+        any = true;
+    }
+
+    return any;
+}
+
+void AssetBrowserView::CopyReferences() noexcept {
+    String text(allocator_);
+    if (!SelectionReferenceText(text)) {
+        return;
+    }
+
+    if (auto written = platform::WriteClipboardText(text.View()); !written) {
+        Log::Warning(LogAssetBrowser,
+                     "The Asset Browser could not copy the asset references ({Error})",
                      ErrorCodeName(written.Error()));
     }
 }

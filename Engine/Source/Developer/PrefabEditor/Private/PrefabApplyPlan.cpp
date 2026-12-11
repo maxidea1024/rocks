@@ -6,6 +6,7 @@
 #include <Meta/EditorMetadata.h>
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Platform/Fatal.h>
+#include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabBody.h>
 #include <Prefab/PrefabSpawn.h>
 #include <PrefabEditor/PrefabOverrideCollect.h>
@@ -775,6 +776,24 @@ Result<void> FinishApplyPlan(PrefabWorld& prefabs, const PrefabInstanceRecord& r
                        record.asset.value, record.instanceGuid);
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
+    }
+
+    // 층은 원형 노드 주소의 경로 머리로 정한다 — 옛 주소(주소 별칭)는 정규 주소로 바꾼 뒤
+    // 분류한다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절). 주소 번호와 항목 번호는 그대로라
+    // numbers·carried 표가 맞다.
+    if (!record.archetype->Aliases().IsEmpty()) {
+        PrefabOverrideSet canonical(out.set.addresses.GetAllocator());
+        if (auto made =
+                CanonicalizePrefabOverrideSet(*record.archetype, out.set, canonical, failure);
+            !made) {
+            Log::Error(LogPrefabApplyPlan,
+                       "Prefab {Prefab} instance {Instance} apply plan could not canonicalize "
+                       "aliased addresses: {Error}",
+                       record.asset.value, record.instanceGuid, ErrorCodeName(made.Error()));
+            return made;
+        }
+
+        out.set = Move(canonical);
     }
 
     Array<prefab_editor_detail::PrefabApplyReference> references(allocator);

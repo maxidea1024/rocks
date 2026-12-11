@@ -51,8 +51,8 @@ Result<T> ArchetypeForward(AssetDiagnostic* failure, ErrorCode error, AssetId as
 PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
     : body_(allocator), nodeInfo_(allocator), bodyTypes_(allocator), bodySubobjects_(allocator),
       nodePaths_(allocator), nodeEntities_(allocator), paths_(allocator), nodeIndex_(allocator),
-      roots_(allocator), issues_(allocator), layered_(allocator), types_(allocator),
-      judged_(allocator) {
+      aliases_(allocator), aliasIndex_(allocator), roots_(allocator), issues_(allocator),
+      layered_(allocator), types_(allocator), judged_(allocator) {
 }
 
 Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
@@ -86,23 +86,44 @@ Result<uint32> PrefabArchetype::FindNode(Span<const Guid> path, const Guid& node
 
     // 색인은 주소 Entity 키다 — 찾은 노드의 경로·NodeGuid가 정말 같은지 본다(다른 주소의 파생
     // 값이 우연히 같아도 그 주소로 답하지 않는다).
-    const uint32* index = nodeIndex_.Find(DerivePrefabAddressEntity(path, node));
-    if (index == nullptr || nodeInfo_[*index].node != node) {
+    const Guid key = DerivePrefabAddressEntity(path, node);
+    const uint32* index = nodeIndex_.Find(key);
+    if (index != nullptr && nodeInfo_[*index].node == node &&
+        SamePrefabInstancePath(paths_[nodePaths_[*index]].path.View(), path)) {
+        return Result<uint32>::Success(*index);
+    }
+
+    // 정상 주소가 없으면 별칭이다(빈 경로는 보지 않는다 — 16.32.6절 U14). from이 요청과 같을 때만
+    // 답한다.
+    if (path.IsEmpty() || aliasIndex_.IsEmpty()) {
         return Result<uint32>::Failure(ErrorCode::NotFound);
     }
 
-    const Array<Guid>& stored = paths_[nodePaths_[*index]].path;
-    if (stored.Size() != path.Size()) {
+    const uint32* alias = aliasIndex_.Find(key);
+    if (alias == nullptr) {
         return Result<uint32>::Failure(ErrorCode::NotFound);
     }
 
-    for (usize step = 0; step < path.Size(); ++step) {
-        if (stored[step] != path[step]) {
-            return Result<uint32>::Failure(ErrorCode::NotFound);
-        }
+    const PrefabArchetypeAlias& row = aliases_[*alias];
+    if (row.from.node != node || !SamePrefabInstancePath(row.from.instancePath.View(), path)) {
+        return Result<uint32>::Failure(ErrorCode::NotFound);
     }
 
-    return Result<uint32>::Success(*index);
+    return Result<uint32>::Success(row.node);
+}
+
+Result<void> PrefabArchetype::NodeAddress(uint32 node, PrefabNodeAddress& out) const noexcept {
+    if (node >= nodeInfo_.Size()) {
+        platform::Fatal("PrefabArchetype::NodeAddress node out of range");
+    }
+
+    out.instancePath.Clear();
+    if (!out.instancePath.TryAppend(paths_[nodePaths_[node]].path.View())) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    out.node = nodeInfo_[node].node;
+    return Result<void>::Success();
 }
 
 namespace detail {
@@ -142,13 +163,15 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
     out.bodySubobjects.Clear();
     out.nested.Clear();
     out.crossReferences.Clear();
+    out.aliases.Clear();
     Allocator& allocator = out.nested.GetAllocator();
     bool copied = out.body.TryAppend(body) && out.nodeInfo.TryAppend(asset.nodeInfo.View()) &&
                   out.bodyTypes.TryAppend(asset.bodyTypes.View()) &&
                   out.bodySubobjects.TryAppend(asset.bodySubobjects.View()) &&
                   CopyPrefabOverrideSet(asset.overrides, out.overrides) &&
                   out.nested.TryReserve(asset.nested.Size()) &&
-                  out.crossReferences.TryReserve(asset.crossReferences.Size());
+                  out.crossReferences.TryReserve(asset.crossReferences.Size()) &&
+                  out.aliases.TryReserve(asset.aliases.Size());
     for (usize index = 0; copied && index < asset.nested.Size(); ++index) {
         PrefabPlacement placement(allocator);
         copied =
@@ -161,6 +184,13 @@ Result<void> CopyPrefabArchetypeInput(const Package& package, const PrefabAsset&
         copied = GeneratedType<PrefabCrossReference>::CopyValue(row, asset.crossReferences[index],
                                                                 allocator) &&
                  out.crossReferences.TryPushBack(Move(row));
+    }
+
+    for (usize index = 0; copied && index < asset.aliases.Size(); ++index) {
+        PrefabNodeAlias alias(allocator);
+        copied =
+            GeneratedType<PrefabNodeAlias>::CopyValue(alias, asset.aliases[index], allocator) &&
+            out.aliases.TryPushBack(Move(alias));
     }
 
     if (!copied) {
@@ -281,8 +311,21 @@ ResolvePrefabArchetype(Allocator& allocator, TypeRegistry& types,
         }
     }
 
+    // 별칭 형식(16.32.6절 U14 — 대상 있음은 Finish가 본다).
+    if (auto checked = CheckPrefabAssetAliases(asset, input.aliases.View(), !input.body.IsEmpty(),
+                                               false, failure);
+        !checked) {
+        return Result<Out>::Failure(checked.Error());
+    }
+
     // 3. 타입 lease, 주소 색인, root 목록(평범한 원형은 경로가 모두 빈 경로다).
     PrefabArchetypeParts parts(allocator);
+    if (auto appended = AppendPrefabAssetAliasParts(input.aliases.View(), parts.aliases);
+        !appended) {
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, appended.Error(), asset);
+    }
+
+    parts.aliasTargetsRequired = true;
     parts.asset = asset;
     parts.resolvedRevision = input.resolvedRevision;
     parts.configuration = configuration;
@@ -464,17 +507,84 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
         }
     }
 
+    // 주소 별칭(16.32.6절 U14): 대상은 정상 색인으로 찾는다(별칭 색인은 아직 없다).
+    archetype.paths_ = Move(parts.paths);
+    archetype.nodePaths_ = Move(parts.nodePaths);
+    archetype.nodeInfo_ = Move(parts.nodeInfo);
+    if (!archetype.aliases_.TryReserve(parts.aliases.Size()) ||
+        !archetype.aliasIndex_.Reserve(parts.aliases.Size())) {
+        return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
+                                  asset);
+    }
+
+    for (PrefabArchetypePartAlias& part : parts.aliases) {
+        if (part.from.instancePath.IsEmpty() ||
+            part.from.instancePath.Size() > MaxPrefabNestingDepth) {
+            return contract("an alias source path is empty or longer than MaxPrefabNestingDepth");
+        }
+
+        const uint32* target = archetype.nodeIndex_.Find(
+            DerivePrefabAddressEntity(part.to.instancePath.View(), part.to.node));
+        const bool found =
+            target != nullptr && archetype.nodeInfo_[*target].node == part.to.node &&
+            SamePrefabInstancePath(archetype.paths_[archetype.nodePaths_[*target]].path.View(),
+                                   part.to.instancePath.View());
+        if (!found) {
+            if (parts.aliasTargetsRequired) {
+                Log::Error(LogPrefabArchetype,
+                           "Prefab {Prefab} alias target node {NodeHigh}:{NodeLow} is not in its "
+                           "body",
+                           asset.value, part.to.node.high, part.to.node.low);
+                return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabNodeTableMismatch,
+                                          ErrorCode::CorruptData, asset);
+            }
+
+            // 층 집합이 대상을 지웠다(옛 주소는 고아 — 지운 원형 노드 주소와 같은 결과).
+            continue;
+        }
+
+        // 정상 노드에 가려진 별칭은 표에 넣지 않는다(16.32.6절 — 같은 주소의 정상 노드가 답이다;
+        // Aliases()를 쓰는 표지 옮기기·층 올리기도 같은 규칙을 따른다).
+        const Guid key = DerivePrefabAddressEntity(part.from.instancePath.View(), part.from.node);
+        const uint32* normal = archetype.nodeIndex_.Find(key);
+        if (normal != nullptr && archetype.nodeInfo_[*normal].node == part.from.node &&
+            SamePrefabInstancePath(archetype.paths_[archetype.nodePaths_[*normal]].path.View(),
+                                   part.from.instancePath.View())) {
+            continue;
+        }
+
+        auto inserted =
+            archetype.aliasIndex_.Insert(key, static_cast<uint32>(archetype.aliases_.Size()));
+        if (!inserted) {
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, inserted.Error(), asset);
+        }
+
+        // 한 주소 Entity에 별칭 둘이다 — 같은 from이 다시 와도(본문 별칭 from 머리가 지금 배치의
+        // instanceGuid라 층 별칭과 겹침 — 도구가 만들지 않는 데이터) 어느 쪽이 답인지 정할 수
+        // 없어 거부한다.
+        if (inserted.Value() == InsertOutcome::AlreadyPresent) {
+            Log::Error(LogPrefabArchetype,
+                       "Prefab {Prefab} archetype has two alias sources with the same address "
+                       "entity",
+                       asset.value);
+            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabDuplicateNodeGuid,
+                                      ErrorCode::InvalidArgument, asset);
+        }
+
+        PrefabArchetypeAlias alias(allocator);
+        alias.from = Move(part.from);
+        alias.node = *target;
+        (void)archetype.aliases_.TryPushBack(Move(alias));
+    }
+
     archetype.asset_ = asset;
     archetype.variantBase_ = parts.variantBase;
     archetype.resolvedRevision_ = parts.resolvedRevision;
     archetype.configuration_ = parts.configuration;
     archetype.judged_ = Move(parts.judged);
     archetype.body_ = Move(parts.body);
-    archetype.nodeInfo_ = Move(parts.nodeInfo);
     archetype.bodyTypes_ = Move(parts.bodyTypes);
     archetype.bodySubobjects_ = Move(parts.bodySubobjects);
-    archetype.nodePaths_ = Move(parts.nodePaths);
-    archetype.paths_ = Move(parts.paths);
     archetype.issues_ = Move(parts.issues);
     archetype.layered_ = Move(parts.layered);
     archetype.layeredBase_ = Move(parts.layeredBase);

@@ -599,9 +599,7 @@ Result<void> ValidatePrefabOverrideSet(Allocator& allocator, const PrefabOverrid
     return Result<void>::Success();
 }
 
-namespace {
-
-void ClearOverrideSet(PrefabOverrideSet& set) noexcept {
+void ClearPrefabOverrideSet(PrefabOverrideSet& set) noexcept {
     set.addresses.Clear();
     set.archetypeNodes = 0;
     set.values.Clear();
@@ -610,6 +608,8 @@ void ClearOverrideSet(PrefabOverrideSet& set) noexcept {
     set.removed.Clear();
     set.typeVersions.Clear();
 }
+
+namespace {
 
 // 원소마다 allocator를 받는 배열 둘째 단계 복사다(out은 비어 있다).
 Result<void> CopyOverrideEntries(const PrefabOverrideSet& source, PrefabOverrideSet& out) noexcept {
@@ -686,9 +686,9 @@ Result<void> CopyPrefabOverrideSet(const PrefabOverrideSet& source,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    ClearOverrideSet(out);
+    ClearPrefabOverrideSet(out);
     if (auto copied = CopyOverrideEntries(source, out); !copied) {
-        ClearOverrideSet(out);
+        ClearPrefabOverrideSet(out);
         return copied;
     }
 

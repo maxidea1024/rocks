@@ -87,8 +87,8 @@ struct dtCrowdAgentParams
 	/// How aggresive the agent manager should be at avoiding collisions with this agent. [Limit: >= 0]
 	float separationWeight;
 
-	/// Flags that impact steering behavior. (See: #UpdateFlags)
-	unsigned char updateFlags;
+	/// Flags that impact steering behavior. (See: #UpdateFlags) ROCKS: 16 bits for the Unreal Engine flags.
+	unsigned short updateFlags;
 
 	/// The index of the avoidance configuration to use for the agent. 
 	/// [Limits: 0 <= value <= #DT_CROWD_MAX_OBSTAVOIDANCE_PARAMS]
@@ -200,7 +200,30 @@ enum UpdateFlags
 	DT_CROWD_OBSTACLE_AVOIDANCE = 2,
 	DT_CROWD_SEPARATION = 4,
 	DT_CROWD_OPTIMIZE_VIS = 8,			///< Use #dtPathCorridor::optimizePathVisibility() to optimize the agent path.
-	DT_CROWD_OPTIMIZE_TOPO = 16 		///< Use dtPathCorridor::optimizePathTopology() to optimize the agent path.
+	DT_CROWD_OPTIMIZE_TOPO = 16,		///< Use dtPathCorridor::optimizePathTopology() to optimize the agent path.
+	// ROCKS: Unreal Engine flags (Docs/Design/Navigation 7.6).
+	DT_CROWD_OPTIMIZE_VIS_MULTI = 32,	///< Try the visibility optimization from the last corner down to the second.
+	DT_CROWD_OFFSET_PATH = 64,			///< Unreal Engine declares it; the corner offset always applies.
+	DT_CROWD_SLOWDOWN_AT_GOAL = 128,	///< Slow down within two radii of the goal (upstream always does).
+};
+
+#ifndef DT_VIRTUAL_QUERYFILTER
+#error "dtCrowdSingleAreaFilter overrides dtQueryFilter::passFilter: define DT_VIRTUAL_QUERYFILTER"
+#endif
+
+/// ROCKS: Passes only polygons of one area with the default flags (Unreal Engine single area visibility
+/// optimization: the raycast of the visibility optimization stays within the area of the corridor start).
+class dtCrowdSingleAreaFilter : public dtQueryFilter
+{
+	unsigned char m_area;
+
+public:
+	dtCrowdSingleAreaFilter() : m_area(0) {}
+
+	inline void setArea(const unsigned char area) { m_area = area; }
+	inline unsigned char getArea() const { return m_area; }
+
+	virtual bool passFilter(const dtPolyRef ref, const dtMeshTile* tile, const dtPoly* poly) const;
 };
 
 struct dtCrowdAgentDebugInfo
@@ -245,6 +268,14 @@ class dtCrowd
 	int m_velocitySampleCount;
 
 	dtNavMeshQuery* m_navquery;
+
+	// ROCKS: Unreal Engine crowd options (Docs/Design/Navigation 7.6, NV7a3b).
+	float m_pathOffsetRadiusMultiplier;
+	float m_separationDirFilter;
+	bool m_raycastSingleArea;
+	bool m_keepOffmeshConnections;
+	bool m_earlyReachTest;
+	dtCrowdSingleAreaFilter m_raycastFilter;
 
 	void updateTopologyOptimization(dtCrowdAgent** agents, const int nagents, const float dt);
 	void updateMoveRequest(const float dt);
@@ -365,6 +396,26 @@ public:
 	/// Engine)]
 	void setAgentCheckInterval(const float t);
 
+	/// ROCKS: Separation pushes a neighbour sideways when the unnormalized dot of the offset from it and the desired
+	/// velocity is below @p filter (Unreal Engine; default -1, which bends most neighbours ahead).
+	/// @return False if @p filter is not finite.
+	bool setSeparationFilter(const float filter);
+
+	/// ROCKS: The corner offset is the agent radius times @p multiplier (Unreal Engine; default 1, 0 for no offset).
+	/// @return False if @p multiplier is negative or not finite.
+	bool setPathOffsetRadiusMultiplier(const float multiplier);
+
+	/// ROCKS: The early reach test of corridors set by #setAgentCorridor (Unreal Engine; default off).
+	void setEarlyReachTestOptimization(const bool enable);
+
+	/// ROCKS: The visibility optimization raycast passes only the area of the corridor start (Unreal Engine; default
+	/// off).
+	void setSingleAreaVisibilityOptimization(const bool enable);
+
+	/// ROCKS: Whether a started off-mesh connection is removed from the corridor at once (default, upstream) or kept
+	/// until the move over it ends (Unreal Engine crowd manager default).
+	void setPruneStartedOffmeshConnections(const bool removeFromCorridor);
+
 	/// Updates the specified agent's configuration.
 	///  @param[in]		idx		The agent index. [Limits: 0 <= value < #getAgentCount()]
 	///  @param[in]		params	The new agent configuration.
@@ -418,6 +469,9 @@ public:
 	void updateStepMove(const float dt, dtCrowdAgentDebugInfo* debug);
 	void updateStepCorridor(const float dt, dtCrowdAgentDebugInfo* debug);
 	void updateStepOffMeshAnim(const float dt, dtCrowdAgentDebugInfo* debug);
+	/// ROCKS: Unreal Engine off-mesh move: the agent moves itself at its maximum speed and the move ends within 5 cm
+	/// (2D) of the end point or past it, within half the agent height. Called instead of #updateStepOffMeshAnim.
+	void updateStepOffMeshVelocity(const float dt, dtCrowdAgentDebugInfo* debug);
 	
 	/// Gets the filter used by the crowd.
 	/// @return The filter used by the crowd.

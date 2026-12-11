@@ -3,6 +3,7 @@
 #include <Object/NameField.h>
 #include <Object/ObjectAccessContext.h>
 #include <Platform/Fatal.h>
+#include <Prefab/PrefabArchetype.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabOverride.h>
 #include <Prefab/PrefabSpawn.h>
@@ -436,6 +437,113 @@ void PrefabExplicitOverrides::Forget(PrefabNodeRef address) noexcept {
     if (KeyOf(address, node)) {
         (void)nodes_.Erase(node);
     }
+}
+
+Result<void> PrefabExplicitOverrides::ApplyAliases(const PrefabArchetype& archetype) noexcept {
+    if (nodes_.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    for (const PrefabArchetypeAlias& alias : archetype.Aliases()) {
+        const Guid from =
+            DerivePrefabAddressEntity(alias.from.instancePath.View(), alias.from.node);
+        const Guid to = archetype.NodeEntity(alias.node);
+        if (from == to || nodes_.Find(from) == nullptr) {
+            continue;
+        }
+
+        if (auto moved = MoveEntry(from, to); !moved) {
+            return moved;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExplicitOverrides::MoveEntry(const Guid& from, const Guid& to) noexcept {
+    Allocator& allocator = *allocator_;
+    PrefabExplicitNode* target = nodes_.Find(to);
+    if (target == nullptr) {
+        // 대상 자리를 먼저 만든다(재해시가 원본 포인터를 무효로 하므로 뒤에 다시 찾는다).
+        auto made = Acquire(to);
+        if (!made) {
+            return Result<void>::Failure(made.Error());
+        }
+
+        PrefabExplicitNode* source = nodes_.Find(from);
+        *made.Value() = Move(*source);
+        (void)nodes_.Erase(from);
+        return Result<void>::Success();
+    }
+
+    const PrefabExplicitNode& source = *nodes_.Find(from);
+    // 합친 단위와 key를 먼저 만든다(할당이 모두 끝난 뒤에 바꾼다).
+    OverrideSet units(allocator);
+    if (auto assigned = units.TryAssign(target->units); !assigned) {
+        return assigned;
+    }
+
+    if (auto reserved = units.TryReserve(source.units.Count(), source.units.IdCount()); !reserved) {
+        return reserved;
+    }
+
+    for (usize index = 0; index < source.units.Count(); ++index) {
+        // 예약했으므로 실패하지 않는다.
+        (void)units.Add(source.units.At(index));
+    }
+
+    Array<PrefabExplicitKey> keys(allocator);
+    if (auto reserved = keys.TryReserve(target->keys.Size() + source.keys.Size()); !reserved) {
+        return reserved;
+    }
+
+    auto order = [](const PrefabExplicitKey& left, const PrefabExplicitKey& right) noexcept {
+        if (!(left.field == right.field)) {
+            return GuidLess(left.field, right.field) ? -1 : 1;
+        }
+
+        if (left.keyKind != right.keyKind) {
+            return left.keyKind < right.keyKind ? -1 : 1;
+        }
+
+        return CompareExplicitBytes(left.key.View(), right.key.View());
+    };
+    auto push = [&](const PrefabExplicitKey& key) noexcept -> Result<void> {
+        PrefabExplicitKey copy(allocator);
+        copy.field = key.field;
+        copy.keyKind = key.keyKind;
+        if (auto copied = copy.key.TryAppend(key.key.View()); !copied) {
+            return copied;
+        }
+
+        (void)keys.TryPushBack(Move(copy));
+        return Result<void>::Success();
+    };
+    usize left = 0;
+    usize right = 0;
+    while (left < target->keys.Size() || right < source.keys.Size()) {
+        int compared = 0;
+        if (left == target->keys.Size()) {
+            compared = 1;
+        } else if (right == source.keys.Size()) {
+            compared = -1;
+        } else {
+            compared = order(target->keys[left], source.keys[right]);
+        }
+
+        Result<void> pushed = compared <= 0 ? push(target->keys[left]) : push(source.keys[right]);
+        if (!pushed) {
+            return pushed;
+        }
+
+        left += compared <= 0 ? 1 : 0;
+        right += compared >= 0 ? 1 : 0;
+    }
+
+    target->units = Move(units);
+    target->keys = Move(keys);
+    (void)nodes_.Erase(from);
+    return Result<void>::Success();
 }
 
 const OverrideSet* PrefabExplicitOverrides::Units(PrefabNodeRef address) const noexcept {

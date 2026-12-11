@@ -135,7 +135,8 @@ public:
     }
 
 private:
-    // Edit › Configuration 항목 둘이다(누르면 패널을 연다 — 실패는 Warning).
+    // Edit › Configuration과 주 툴바 Settings 콤보(Docs/Design/RocksStrata 20.11절 STD166 — UE
+    // Quick Settings)에 항목 둘씩이다(누르면 패널을 연다 — 실패는 Warning).
     Result<void> RegisterMenus(ModuleStartContext& context) noexcept {
         auto owner = shell_->Menus().CreateOwner(SettingsEditorModuleName, context.Lease());
         if (!owner) {
@@ -144,10 +145,17 @@ private:
 
         menus_ = Move(owner.Value());
         ShellExtensions* extensions = &shell_->Extensions();
-        for (const SettingsPanelInfo& info : SettingsPanelInfos) {
+        const struct {
+            StringView menu;
+            StringView section;
+        } places[] = {{ShellEditMenuName, ShellEditConfigurationSection},
+                      {ShellToolBarSettingsMenuName, ShellToolBarSettingsMenuSection}};
+        for (usize index = 0; index < SettingsPanelCount * 2; ++index) {
+            const SettingsPanelInfo& info = SettingsPanelInfos[index % SettingsPanelCount];
+            const auto& place = places[index / SettingsPanelCount];
             const StringView id = info.id;
             auto added = shell_->Menus().AddEntry(
-                menus_, ShellEditMenuName, ShellEditConfigurationSection,
+                menus_, place.menu, place.section,
                 {.kind = MenuEntryKind::Action,
                  .name = id,
                  .label = info.menuLabel,

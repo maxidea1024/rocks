@@ -7,6 +7,7 @@
 #include <ObjectSerialization/ObjectGraph.h>
 #include <ObjectSerialization/ObjectRecord.h>
 #include <Platform/Fatal.h>
+#include <Prefab/PrefabAlias.h>
 #include <Prefab/PrefabLimits.h>
 #include <Prefab/PrefabSpawn.h>
 #include <Serialization/Record.h>
@@ -1187,6 +1188,42 @@ Result<void> Merger::MergeRemoved() noexcept {
     return Result<void>::Success();
 }
 
+// 층 원형에 주소 별칭이 있으면 두 입력을 정규 주소로 바꾼 사본을 쓴다(Docs/Design/Prefab/
+// 23-Pf7eUnpack.ko.md 16.32.6절 — slots 열쇠가 주소 Entity라 선언 subobject의 옛 주소와 정규 주소가
+// 이어지지 않는다). 별칭이 없으면 입력을 그대로 가리킨다.
+struct MergeCanonicalInputs {
+    explicit MergeCanonicalInputs(Allocator& allocator) noexcept
+        : firstCopy(allocator), secondCopy(allocator) {
+    }
+
+    PrefabOverrideSet firstCopy;
+    PrefabOverrideSet secondCopy;
+    const PrefabOverrideSet* first = nullptr;
+    const PrefabOverrideSet* second = nullptr;
+};
+
+Result<void> CanonicalizeMergeInputs(const PrefabArchetype& layer, const PrefabOverrideSet& first,
+                                     const PrefabOverrideSet& second,
+                                     MergeCanonicalInputs& out) noexcept {
+    out.first = &first;
+    out.second = &second;
+    if (layer.Aliases().IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    if (auto made = CanonicalizePrefabOverrideSet(layer, first, out.firstCopy); !made) {
+        return made;
+    }
+
+    if (auto made = CanonicalizePrefabOverrideSet(layer, second, out.secondCopy); !made) {
+        return made;
+    }
+
+    out.first = &out.firstCopy;
+    out.second = &out.secondCopy;
+    return Result<void>::Success();
+}
+
 } // namespace
 
 Result<void> MergePrefabOverrideSets(Allocator& allocator, TypeRegistry& types,
@@ -1200,7 +1237,14 @@ Result<void> MergePrefabOverrideSets(Allocator& allocator, TypeRegistry& types,
     }
 
     ClearMergedSet(out);
-    Merger merger(allocator, types, layer, base, apply, out, issues, false);
+    MergeCanonicalInputs canonical(allocator);
+    if (auto made = CanonicalizeMergeInputs(layer, base, apply, canonical); !made) {
+        Log::Error(LogPrefabMerge, "Prefab merge could not canonicalize aliased addresses: {Error}",
+                   ErrorCodeName(made.Error()));
+        return made;
+    }
+
+    Merger merger(allocator, types, layer, *canonical.first, *canonical.second, out, issues, false);
     auto merged = merger.Run();
     if (!merged) {
         Log::Error(LogPrefabMerge, "Prefab merge failed: {Error}", ErrorCodeName(merged.Error()));
@@ -1220,7 +1264,15 @@ Result<void> SubtractPrefabOverrideSet(Allocator& allocator, TypeRegistry& types
     }
 
     ClearMergedSet(out);
-    Merger merger(allocator, types, layer, base, erase, out, issues, true);
+    MergeCanonicalInputs canonical(allocator);
+    if (auto made = CanonicalizeMergeInputs(layer, base, erase, canonical); !made) {
+        Log::Error(LogPrefabMerge,
+                   "Prefab subtract could not canonicalize aliased addresses: {Error}",
+                   ErrorCodeName(made.Error()));
+        return made;
+    }
+
+    Merger merger(allocator, types, layer, *canonical.first, *canonical.second, out, issues, true);
     auto subtracted = merger.Run();
     if (!subtracted) {
         Log::Error(LogPrefabMerge, "Prefab subtract failed: {Error}",

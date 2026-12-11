@@ -121,7 +121,7 @@
       - 공유 샘플러 `SharedWrapSampler`·`SharedClampSampler`(`FindSamplerSlot`).
       - 장면 공유 상수(View·Scene — `SharedConstantSlotMap`)와 장면 자원(`ShaderResourceMap` — RS0a pass와 같은 `MeshPassParameters`).
     - 자기 샘플러 slot은 값을 주지 않는다. 장치가 짝 텍스처의 `TextureDesc::sampler`를 쓴다(Device.h 규칙).
-    - 공유 샘플러는 고정 desc를 준다: Wrap·Clamp, 선형 필터, 이방성 없음(MaterialSystem 샘플러 표).
+    - 공유 샘플러는 고정 desc를 준다: Wrap·Clamp, AnisotropicPoint, maxAnisotropy 0(장치 기본 이방성 — 33.2절 개정 235, 처음에는 선형 필터·이방성 없음).
     - 텍스처 view는 handle 표의 텍스처다. Pending·Failed 텍스처는 판정에서 이미 `Wait`·`Skip`이다(23.4절).
   - **정점 stream 배치(21.5절 location 표).** 머티리얼 pass 파이프라인 배치는 location 0(위치), 1(tangent), 2(법선), 3–6(UV 쌍 — 메시에 있는 쌍 수까지, 셰이더가 더 읽으면 마지막 쌍을 되풀이), 7(색)이다.
     - 메시에 tangent·법선이 없으면 그 메시의 머티리얼 pass 묶음은 그리지 않는다. 메시마다 Warning 한 번이다(위치 전용 depth·velocity는 그린다 — 23.5절).
@@ -134,7 +134,7 @@
   - **장면 색.** `RendererSceneOutput::sceneColor`(`RendererSceneColorFormat` = `RGBA16Float`, clear (0, 0, 0, 0))다. view 사각형만 그린다(depth와 같은 viewport·scissor).
   - **머티리얼 자원 수명(리뷰 반영).** 장면 여럿을 한 그래프에 기록하면 앞 장면 기록 뒤 다음 장면 packet이 머티리얼을 바꾸거나 지울 수 있다(머티리얼 표는 장면 공용). 그래서 바뀐(revision)·빠진 머티리얼의 GPU 자원(지도·상수 버퍼)은 바로 놓지 않고 놓을 목록에 옮긴 뒤, Renderer 프레임 번호가 넘어간 다음 `AddScenePasses`에서 놓는다(그 프레임 그래프는 실행됐다). 목록 용량은 옮기기 전에 확보한다(못 하면 그 프레임에는 옮기지 않는다). 공용 기본 stream을 늘릴 때 옛 버퍼 handle은 `retired`로 넘기고 주인이 그래프 실행 뒤 회수한다.
   - **실패 로그.** 머티리얼 준비 실패는 revision마다, 그리기 기록 실패(텍스처 import 등)는 머티리얼 revision마다, 정점 배치 실패는 메시마다, 기본 stream 생성 실패·머티리얼 할당 실패는 다시 성공할 때까지 한 번이다.
-  - **공유 샘플러 필터.** UE `FSharedSamplerState`는 World 텍스처 그룹의 필터·최대 이방성(기기 프로필)을 쓴다(`SceneManagement.cpp:1393–1408`). Rocks에는 텍스처 그룹 설정이 아직 없으므로 Trilinear(확대·축소·mip 선형)·이방성 없음으로 고정하고, 텍스처 그룹 설정이 생기면 그 값으로 바꾼다.
+  - **공유 샘플러 필터.** UE `FSharedSamplerState`는 World 텍스처 그룹의 필터·최대 이방성(기기 프로필)을 쓴다(`SceneManagement.cpp:1393–1408`). 처음에는 텍스처 그룹 설정이 없어 Trilinear·이방성 없음으로 고정했다. 33장(개정 235)에서 World 그룹 값 AnisotropicPoint와 장치 기본 이방성(`render.max_anisotropy`)으로 바꿨다(`MaterialSharedSamplerDesc`). 실행 중 텍스처 그룹 표는 19장 RN-TF1이다.
   - **self-test 4부 구현(RS0b3c).** `Programs/Sandbox/Private/MaterialSceneSelfTest.cpp`.
     - 시험 콘텐츠 쿠킹의 엔진·Project 셰이더 집합은 쿠킹 셰이더 호스트(`CookedSelfTestShaders::TestContent`)로 연다. 이 호스트는 서비스가 아니라 Renderer 모듈 Startup이 하는 렌더러 공유 상수 slot(View·Scene) 등록을 직접 한다(빠지면 `AddScenePasses`가 InvalidArgument).
     - 머티리얼·텍스처는 엔진(`EngineAssetsSubsystem`, 쿠킹 루트 지정)의 `AssetManager::LoadBlocking`으로 읽는다. 텍스처는 `MakePlatformTextureSource` → `PrepareCookedTexture` → 장치 생성으로 lane 없이 올린다.

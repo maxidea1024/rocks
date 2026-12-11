@@ -66,6 +66,24 @@ struct PrefabCrossReference {
     ROCKS_PROPERTY() PrefabNodeAddress target;
 };
 
+// 주소 별칭 하나다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 U14 — 편집 세션이 중첩
+// 인스턴스를 풀어 본문으로 만든 노드의 옛 주소). 원형 찾기(PrefabArchetype::FindNode)는 정상 주소가
+// 없을 때 from을 이 prefab 본문 노드 to로 잇는다 — 다른 곳에 저장된 옛 주소가 고아가 되지 않는다.
+//
+// 필드:
+// - from: 옛 주소다(경로가 비지 않는다 — 풀린 중첩 NodeGuid로 시작, MaxPrefabNestingDepth 이하).
+// - to: 이 prefab 본문 노드의 NodeGuid다(빈 경로).
+ROCKS_STRUCT()
+struct PrefabNodeAlias {
+    ROCKS_GENERATED_BODY()
+
+    explicit PrefabNodeAlias(Allocator& allocator) noexcept : from(allocator) {
+    }
+
+    ROCKS_PROPERTY() PrefabNodeAddress from;
+    ROCKS_PROPERTY() Guid to;
+};
+
 // 프리팹 패키지의 대표 에셋이다. 사용 예(해석 — PF2d):
 //   auto input = CopyPrefabArchetypeInput(package, asset, id, &diagnostic);
 //   // body byte와 nodeInfo·bodyTypes·bodySubobjects로 해석된 원형을 만든다
@@ -81,7 +99,7 @@ public:
           editorAssetReferences(allocator),
 #endif
           softReferences(allocator), base(allocator), overrides(allocator), nested(allocator),
-          crossReferences(allocator) {
+          crossReferences(allocator), aliases(allocator) {
     }
 
     // 원형 본문 — graph v2 byte(NodeTable 있음, BaseOuter 없음, 외부 참조 0). 패키지 안 bulk다
@@ -117,6 +135,10 @@ public:
     // 본문 노드에서 중첩 노드로 가는 객체 참조 행이다((referrer, path) 순 — MaxElements는
     // MaxPrefabCrossReferences와 같다).
     ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabCrossReference> crossReferences;
+    // 주소 별칭이다((from 경로 사전 순, from 노드) 정렬·같은 from 하나 — 23-Pf7eUnpack 16.32.6절).
+    // 구성 칸이 아니다(본문 노드를 가리킨다 — variant·본문 없는 prefab은 빈다). MaxElements는
+    // MaxPrefabNodeAliases와 같다.
+    ROCKS_PROPERTY(ReadOnly, MaxElements = 65536) Array<PrefabNodeAlias> aliases;
 };
 
 // asset의 variant·중첩 모양 규칙을 본다(15.3절 — 로드 뒤 해석과 저장 전). 본문 byte·nodeInfo 대조

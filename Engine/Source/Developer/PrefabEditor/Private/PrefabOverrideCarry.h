@@ -112,6 +112,9 @@ private:
     usize cleared_ = 0;
     // CheckBytes가 찾은, 번호 표가 바꾸는 번호 수다.
     usize ambiguous_ = 0;
+    // 원형 정규 주소로 바꾼 옛 집합과 그것을 가리키는 포인터다(Prepare가 정한다).
+    PrefabOverrideSet canonical_;
+    const PrefabOverrideSet* set_ = nullptr;
 };
 
 } // namespace prefab_editor_detail
