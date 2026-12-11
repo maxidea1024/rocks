@@ -3,6 +3,9 @@
 #include <Localization/Loc.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
+#include <ToolElements/Private/Controls/CommandBindingRow.h>
+#include <ToolElements/Private/PropertyGrid/PropertyGridRowIndent.h>
+#include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/StyleRegistry.h>
 #include <UiCore/StyleSet.h>
 #include <UiCore/Styles/CoreStyles.h>
@@ -20,7 +23,8 @@
 
 // 단축키 칸·표 시험이다(Docs/Design/UiToolkit 34.6·34.7절 — UE SChordEditBox·단축키 편집기): 누르는
 // 동안 보조 키 표시와 즉시 확정, Escape 지정, 지우기 버튼, 충돌 팝업(Override는 다른 명령의 그 칸만
-// 비움, 닫힘은 바꾸지 않음), 표 검색 토큰·범주 접기·되돌리기·Reset All.
+// 비움, 닫힘은 바꾸지 않음), 표 검색 토큰·범주 접기·묶음 접기·디테일 모양 들여쓰기·되돌리기·Reset
+// All.
 
 namespace rocks::ui {
 
@@ -139,6 +143,22 @@ TextLabel* FindFirstLabel(Element& element) noexcept {
     return nullptr;
 }
 
+// 벤치 셋의 묶음 "File"(범주 Level — Save·Open)을 펴고 한 프레임 돈다(묶음은 처음에 접혀 있다).
+bool ExpandFileGroup(CommandBindingTable& table, ChordBench& bench) noexcept {
+    return table.SetBundleExpanded(Invariant("Level"), Invariant("File"), true).IsOk() &&
+           bench.Frame();
+}
+
+// 행 요소다(명령 행 line·목록 자식 — 표의 행은 모두 CommandBindingRow다).
+const CommandBindingRow* AsRow(const Element* element) noexcept {
+    return element ? ElementCast<CommandBindingRow>(const_cast<Element*>(element)) : nullptr;
+}
+
+// 요소 왼쪽 위의 창 x다.
+float LeftOf(const Element& element) noexcept {
+    return element.GetGeometry().render.Apply(Vec2{}).x;
+}
+
 // 보이는 행에서 command의 자리다(없으면 IndexNone).
 usize RowIndex(const CommandBindingTable& table, Guid command) noexcept {
     const auto rows = table.VisibleRows();
@@ -255,6 +275,9 @@ TEST(ToolElements_CommandBindingTableFiltersCollapsesAndResets) {
     REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
     REQUIRE(bench.Frame());
     CommandBindingTable& view = *table.Value();
+    // 묶음 "File"은 접힌 채 시작한다(UE AddGroup) — 펴면 Save·Open이 보인다.
+    CHECK(view.VisibleRows().Size() == 1);
+    REQUIRE(ExpandFileGroup(view, bench));
     CHECK(view.VisibleRows().Size() == 3);
     CHECK(view.GetAccessibleRole() == AccessibleRole::List);
 
@@ -314,14 +337,17 @@ TEST(ToolElements_CommandBindingTableFollowsTheHostLanguage) {
         AlphaCommand, MakeTestLocalizedText(AlphaLabelId, LocalizedTableRevision, "Alpha"),
         MakeTestLocalizedText(AlphaDescriptionId, LocalizedTableRevision, "Runs alpha"),
         {ctrlK, {}}, tools));
-    REQUIRE(bench.set.Add(
-        BetaCommand, MakeTestLocalizedText(BetaLabelId, LocalizedTableRevision, "Beta"), {}, {},
-        tools, MakeTestLocalizedText(GroupBundleId, LocalizedTableRevision, "Group")));
+    const Text group = MakeTestLocalizedText(GroupBundleId, LocalizedTableRevision, "Group");
+    REQUIRE(bench.set.Add(BetaCommand,
+                          MakeTestLocalizedText(BetaLabelId, LocalizedTableRevision, "Beta"), {},
+                          {}, tools, group));
     const CommandSet* sets[] = {&bench.set};
     REQUIRE(bench.Make(allocator, table.Value()));
     REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
     REQUIRE(bench.Frame());
     CommandBindingTable& view = *table.Value();
+    REQUIRE(view.SetBundleExpanded(tools, group, true));
+    REQUIRE(bench.Frame());
     CHECK(RowIndex(view, AlphaCommand) + 1 == RowIndex(view, BetaCommand));
     // 처음 붙을 때 같은 문맥으로 다시 풀어도 행을 다시 짓지 않는다.
     REQUIRE(view.FindRow(AlphaCommand));
@@ -365,9 +391,8 @@ TEST(ToolElements_CommandBindingTableFollowsTheHostLanguage) {
     CHECK(RowIndex(view, BetaCommand) + 1 == RowIndex(view, AlphaCommand));
     const CommandBindingTable::CommandRow* alpha = view.FindRow(AlphaCommand);
     REQUIRE(alpha && alpha->line);
-    Element* line = alpha->line->ChildAt(0);
-    Element* nameBox = line ? line->ChildAt(0) : nullptr;
-    TextLabel* name = nameBox ? FindFirstLabel(*nameBox) : nullptr;
+    // 행의 첫 레이블이 이름이다(앞은 깊이 띠·빈 펼침 칸).
+    TextLabel* name = FindFirstLabel(*alpha->line);
     REQUIRE(name);
     CHECK(name->GetText() == "Zulu");
     String shown(allocator);
@@ -589,6 +614,7 @@ TEST(ToolElements_CommandBindingTableSortsSearchesAndResetsThroughButtons) {
     REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
     REQUIRE(bench.Frame());
     CommandBindingTable& view = *table.Value();
+    REQUIRE(ExpandFileGroup(view, bench));
     REQUIRE(view.VisibleRows().Size() == 5);
     // 범주 Editor(Find) → Level(build, Open, Save, Zoom — File 묶음 안은 이름 순).
     CHECK(view.VisibleRows()[0].command == FindCommand);
@@ -601,10 +627,8 @@ TEST(ToolElements_CommandBindingTableSortsSearchesAndResetsThroughButtons) {
     REQUIRE(save && save->line);
     CHECK(save->line->GetAccessibleRole() == AccessibleRole::ListItem);
     CHECK(save->line->DefaultAccessibleText().SourcePattern() == "Save");
-    // 이름 칸: 행 → 가로 줄 → 이름 상자 → 이름 글자.
-    Element* line = save->line->ChildAt(0);
-    Element* nameBox = line ? line->ChildAt(0) : nullptr;
-    Element* name = nameBox ? nameBox->ChildAt(0) : nullptr;
+    // 이름 칸: 행의 첫 레이블(앞은 깊이 띠·빈 펼침 칸).
+    TextLabel* name = FindFirstLabel(*save->line);
     REQUIRE(name);
     REQUIRE(name->MakeToolTip());
     CHECK(shaper->last.View() ==
@@ -633,6 +657,92 @@ TEST(ToolElements_CommandBindingTableSortsSearchesAndResetsThroughButtons) {
     bench.app.Shutdown();
 }
 
+// 표는 UE Details 범주·그룹 모양이다(34.7절 "행 모양" — UE InputBindingEditorModule 277–326행):
+// 범주 띠 → 명령 행(이름이 범주 이름 아래로 들여 쓰임)·묶음 머리 → 묶음 안 명령(깊이 띠 한 단계
+// 더). 묶음은 접힌 채 시작하고 머리를 누르면 펴진다. chord 열은 깊이와 상관없이 같은 x다. 검색
+// 중에는 맞는 묶음을 펴 보이고, 검색 안에서 접은 것은 검색 글자가 바뀌면 잊는다.
+TEST(ToolElements_CommandBindingTableGroupsRowsLikeDetails) {
+    SystemAllocator allocator;
+    auto shaper = MakeShaper(allocator);
+    auto table = SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, shaper, Platform{});
+    REQUIRE(shaper && table);
+    ChordBench bench(allocator);
+    const CommandSet* sets[] = {&bench.set};
+    REQUIRE(bench.Make(allocator, table.Value()));
+    REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
+    REQUIRE(bench.Frame());
+    CommandBindingTable& view = *table.Value();
+
+    // 접힌 묶음: [Editor 띠][Find][Level 띠][File 머리].
+    const CommandBindingTable::CommandRow* find = view.FindRow(FindCommand);
+    REQUIRE(find && find->line && find->line->Parent());
+    const Element& list = *find->line->Parent();
+    REQUIRE(list.ChildCount() == 4);
+    const CommandBindingRowKind collapsed[] = {
+        CommandBindingRowKind::Category, CommandBindingRowKind::Command,
+        CommandBindingRowKind::Category, CommandBindingRowKind::Bundle};
+    for (usize i = 0; i < list.ChildCount(); ++i) {
+        REQUIRE(AsRow(list.ChildAt(i)));
+        CHECK(AsRow(list.ChildAt(i))->Kind() == collapsed[i]);
+        CHECK(list.ChildAt(i)->GetGeometry().size.y >= PropertyGridRowMinHeight);
+    }
+
+    CHECK(list.ChildAt(0)->GetAccessibleRole() == AccessibleRole::Group);
+    CHECK(find->line->GetAccessibleRole() == AccessibleRole::ListItem);
+    CHECK(view.VisibleRows().Size() == 1);
+
+    // 묶음 머리를 누르면 다음 프레임에 펴진다.
+    REQUIRE(bench.Click(*list.ChildAt(3)));
+    REQUIRE(bench.Frame());
+    REQUIRE(view.VisibleRows().Size() == 3);
+    REQUIRE(bench.Frame());
+    find = view.FindRow(FindCommand);
+    const CommandBindingTable::CommandRow* save = view.FindRow(SaveCommand);
+    REQUIRE(find && save);
+
+    // 깊이: Find는 범주 바로 아래(띠 폭 0), Save는 묶음 안(띠 한 단계).
+    const auto bandOf = [](const CommandBindingTable::CommandRow& row) noexcept {
+        const Element* line = row.line->ChildAt(0);
+        return line && line->ChildCount() > 0
+                   ? ElementCast<PropertyGridRowIndent>(const_cast<Element*>(line->ChildAt(0)))
+                   : nullptr;
+    };
+    REQUIRE(bandOf(*find) && bandOf(*save));
+    CHECK(bandOf(*find)->Depth() == 1);
+    CHECK(bandOf(*find)->GetGeometry().size.x == 0.0f);
+    CHECK(bandOf(*save)->Depth() == 2);
+    const float level = DefaultMetricValue(CommandBindingTableBundleIndentMetric);
+    CHECK(bandOf(*save)->GetGeometry().size.x == level);
+
+    // 이름은 펼침 칸 뒤로 들여 쓰이고(범주 띠 화살표 아래가 아님), 묶음 안 이름은 한 단계 더
+    // 들어간다. chord 열은 같은 x다.
+    TextLabel* findName = FindFirstLabel(*find->line);
+    TextLabel* saveName = FindFirstLabel(*save->line);
+    REQUIRE(findName && saveName);
+    CHECK(LeftOf(*findName) - LeftOf(*find->line) >= PropertyGridExpanderWidth);
+    CHECK(LeftOf(*saveName) - LeftOf(*findName) == level);
+    CHECK(LeftOf(*save->primary) == LeftOf(*find->primary));
+    CHECK(LeftOf(*save->secondary) == LeftOf(*find->secondary));
+
+    // 검색 중에는 맞는 묶음을 펴 보인다(접어 둔 묶음도).
+    REQUIRE(view.SetBundleExpanded(Invariant("Level"), Invariant("File"), false));
+    REQUIRE(bench.Frame());
+    CHECK(view.VisibleRows().Size() == 1);
+    REQUIRE(view.SetSearchText("Save"));
+    REQUIRE(view.VisibleRows().Size() == 1);
+    CHECK(view.VisibleRows()[0].command == SaveCommand);
+    // 검색 안에서 접으면 접히고, 검색 글자가 바뀌면 다시 펴 보인다.
+    REQUIRE(view.SetBundleExpanded(Invariant("Level"), Invariant("File"), false));
+    REQUIRE(bench.Frame());
+    CHECK(view.VisibleRows().Size() == 0);
+    REQUIRE(view.SetSearchText("Sav"));
+    CHECK(view.VisibleRows().Size() == 1);
+    // 검색을 지우면 검색 밖 상태(접힘)다.
+    REQUIRE(view.SetSearchText({}));
+    CHECK(view.VisibleRows().Size() == 1);
+    bench.app.Shutdown();
+}
+
 // 단축키 칸·표 여백은 테마 키를 따른다(Docs/Design/UiToolkit 42.7절 UWS3a2) — 표는 값이 바뀌면
 // 다음 프레임에 행을 다시 짓는다.
 TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
@@ -651,9 +761,10 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
     REQUIRE(bench.Make(allocator, table.Value()));
     REQUIRE(table.Value()->Initialize(ChordTestFontSize, bench.bindings, sets));
     REQUIRE(bench.Frame());
+    REQUIRE(ExpandFileGroup(*table.Value(), bench));
     const CommandBindingTable::CommandRow* save = table.Value()->FindRow(SaveCommand);
-    REQUIRE(save && save->line && save->primary);
-    CHECK(save->line->GetSlotPlacement()->padding ==
+    REQUIRE(save && AsRow(save->line.Get()) && save->primary);
+    CHECK(AsRow(save->line.Get())->Padding() ==
           DefaultMetricValue(CommandBindingTableRowPaddingMetric));
     CHECK(save->primary->GetSlotPlacement()->padding ==
           DefaultMetricValue(CommandBindingTableChordGapMetric));
@@ -686,23 +797,36 @@ TEST(ToolElements_ChordAndBindingSpacingFollowTheme) {
     REQUIRE(bench.Frame());
     REQUIRE(bench.Frame());
     save = table.Value()->FindRow(SaveCommand);
-    REQUIRE(save && save->line && save->primary);
-    CHECK(save->line->GetSlotPlacement()->padding == Vec4(5, 2, 5, 2));
+    REQUIRE(save && AsRow(save->line.Get()) && save->primary);
+    CHECK(AsRow(save->line.Get())->Padding() == Vec4(5, 2, 5, 2));
     CHECK(save->primary->GetSlotPlacement()->padding == Vec4(2, 0, 10, 0));
     CHECK(save->primary->ClearButton()->GetSlotPlacement()->padding == Vec4(3, 0, 3, 0));
     // 칸 바탕 위·아래 여백 +1씩은 칸 높이 +2다.
     CHECK(save->primary->GetDesiredSize().y == chordHeight + 2);
-    // 첫 목록 행은 범주 머리, 묶음 행은 들여쓰기와 행 위·아래 여백을 받는다(묶음 "File" 하나).
+    // 첫 목록 행은 범주 띠(머리 여백), 묶음 머리는 행 여백을 받는다(묶음 "File" 하나). 묶음 안
+    // Save의 깊이 띠는 한 단계 폭이 키 값이다.
     const Element& list = *save->line->Parent();
     REQUIRE(list.ChildCount() > 0);
-    CHECK(list.ChildAt(0)->GetSlotPlacement()->padding == Vec4(6, 5, 6, 3));
+    REQUIRE(AsRow(list.ChildAt(0)));
+    CHECK(AsRow(list.ChildAt(0))->Kind() == CommandBindingRowKind::Category);
+    CHECK(AsRow(list.ChildAt(0))->Padding() == Vec4(6, 5, 6, 3));
     usize bundles = 0;
     for (usize i = 0; i < list.ChildCount(); ++i) {
-        const SlotPlacement* placement = list.ChildAt(i)->GetSlotPlacement();
-        bundles += placement && placement->padding == Vec4(15, 2, 0, 2) ? 1 : 0;
+        const CommandBindingRow* row = AsRow(list.ChildAt(i));
+        bundles += row && row->Kind() == CommandBindingRowKind::Bundle &&
+                           row->Padding() == Vec4(5, 2, 5, 2)
+                       ? 1
+                       : 0;
     }
 
     CHECK(bundles == 1);
+    const Element* saveLine = save->line->ChildAt(0);
+    REQUIRE(saveLine && saveLine->ChildCount() > 0);
+    const auto* band = ElementCast<PropertyGridRowIndent>(saveLine->ChildAt(0));
+    REQUIRE(band);
+    CHECK(band->Depth() == 2);
+    CHECK(band->LevelWidth() == 15.0f);
+    CHECK(band->GetDesiredSize().x == 15.0f);
 
     // 확인 팝업 판·줄 간격은 열 때 읽는다.
     REQUIRE(editor->Set<Vec4>(CommandBindingTableConfirmPaddingMetric.name, Vec4(9, 7, 9, 7)));
