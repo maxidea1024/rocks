@@ -14,6 +14,7 @@
 #include <Core/Move.h>
 #include <Navigation/NavLevelData.h>
 #include <Navigation/NavMeshTileBytes.h>
+#include <Navigation/NavSettingsFingerprint.h>
 #include <Navigation/NavMeshBoundsVolume.generated.h>
 #include <Navigation/NavMeshBoundsVolume.h>
 #include <Navigation/NavigationAllocator.h>
@@ -68,6 +69,11 @@ constexpr const char* WalkerLayer = R"({
 })";
 constexpr const char* WideWalkerLayer = R"({
   "Navigation": { "supportedAgents": [ { "name": "Walker", "agent": { "radius": 60 } } ] }
+})";
+// WalkerLayer의 Walker와 반경이 다른 Runner를 함께 짓는다.
+constexpr const char* WalkerRunnerLayer = R"({
+  "Navigation": { "supportedAgents": [ { "name": "Walker" },
+                                       { "name": "Runner", "agent": { "radius": 60 } } ] }
 })";
 
 bool Contains(StringView text, const char* needle) noexcept {
@@ -306,6 +312,43 @@ NavTileCoord TileAt(const NavMesh& navMesh, const Vec3d& point, double tileWidth
     const Vec3d origin = navMesh.Origin();
     return NavTileCoord{static_cast<int32>(math::Floor(-(point.x - origin.x) / tileWidth)),
                         static_cast<int32>(math::Floor(-(point.y - origin.y) / tileWidth))};
+}
+
+// layer(비면 설정 없음)가 짓는 agent 지문 표다(쿠킹 검사가 쓰는 것). 실패하면 빈 표다.
+Array<NavAgentFingerprint> Fingerprints(StringView layer) noexcept {
+    Array<NavAgentFingerprint> out(NavigationAllocator());
+    rocks::test::config::ConfigFixture settings;
+    const NavigationSettings* found = nullptr;
+    if (!layer.IsEmpty()) {
+        rocks::config::ConfigContext& context = settings.Context();
+        const bool registered = RegisterWorldTypes(settings.registration).IsOk() &&
+                                RegisterNavigationTypes(settings.registration).IsOk() &&
+                                context.RegisterSettings<NavigationSettings>().IsOk() &&
+                                context
+                                    .AddLayerText(rocks::config::ConfigLayer::Engine,
+                                                  "Engine.json5", "Engine", "<engine>", layer)
+                                    .IsOk() &&
+                                context.Sync().IsOk();
+        if (!registered) {
+            return out;
+        }
+
+        found = static_cast<const NavigationSettings*>(
+            context.FindSettings(GeneratedType<NavigationSettings>::Id()));
+        if (found == nullptr) {
+            return out;
+        }
+    }
+
+    if (!NavSettingsFingerprints(found, settings.names, out)) {
+        out.Clear();
+    }
+
+    return out;
+}
+
+bool NameIs(const String& name, const char* expected) noexcept {
+    return name.ByteCount() == strlen(expected) && Contains(name.View(), expected);
 }
 
 // 기본 tile 너비(cm — trunc(1000 / 19) × 19)다.
@@ -653,6 +696,20 @@ TEST(NavLevelAttach_ExportRoundTrip) {
     CHECK(marker.Value().Agents()[0].boxes.IsEmpty());
     CHECK(marker.Value().Agents()[0].tiles.IsEmpty());
 
+    {
+        // 영역 없음 패키지 레벨만 있으면 형상으로 짓고 데이터가 없다고 알리지 않는다.
+        CapturedWarnings unattached("No level navigation data is attached");
+        REQUIRE(unattached.ready);
+        LogInstallScope installed(unattached.logs);
+        AttachFixture fixture;
+        REQUIRE(fixture.ready);
+        REQUIRE(fixture.AddFloors(WideBridge));
+        REQUIRE(!fixture.AdoptLevel(noArea.View(), AssetId{Guid{LevelAssetHigh, 4}}).IsNull());
+        REQUIRE(fixture.world->BeginPlay());
+        CHECK(fixture.Navigation().BuildCount() == 1u);
+        CHECK(unattached.Count() == 0u);
+    }
+
     CapturedWarnings warnings("has no usable navigation data");
     REQUIRE(warnings.ready);
     LogInstallScope installed(warnings.logs);
@@ -673,6 +730,73 @@ TEST(NavLevelAttach_ExportRoundTrip) {
     CHECK(navigation.AttachedLevelCount() == 1u);
     REQUIRE(!fixture.AdoptLevel(noArea.View(), package).IsNull());
     CHECK(warnings.Count() == 0u);
+}
+
+TEST(NavLevelAttach_FindsUnusableAgents) {
+    // 쿠킹 검사(NV5b2): 프로젝트 지문 표에 비춰 런타임 붙이기가 버릴 agent를 찾는다.
+    const Array<uint8> walker = BridgeData(WideBridge, StringView(WalkerLayer), "Walker");
+    const Array<uint8> plain = BridgeData(WideBridge);
+    REQUIRE(!walker.IsEmpty());
+    REQUIRE(!plain.IsEmpty());
+    const Array<NavAgentFingerprint> walkerPrints = Fingerprints(StringView(WalkerLayer));
+    const Array<NavAgentFingerprint> widePrints = Fingerprints(StringView(WideWalkerLayer));
+    const Array<NavAgentFingerprint> pairPrints = Fingerprints(StringView(WalkerRunnerLayer));
+    const Array<NavAgentFingerprint> defaultPrints = Fingerprints({});
+    REQUIRE(walkerPrints.Size() == 1u);
+    REQUIRE(widePrints.Size() == 1u);
+    REQUIRE(pairPrints.Size() == 2u);
+    REQUIRE(defaultPrints.Size() == 1u);
+    CHECK(NameIs(walkerPrints[0].name, "Walker"));
+    CHECK(walkerPrints[0].fingerprint == pairPrints[0].fingerprint);
+    CHECK(walkerPrints[0].fingerprint != widePrints[0].fingerprint);
+
+    SystemAllocator allocator;
+    {
+        // 같은 설정, 그 agent를 포함하는 설정은 버릴 것이 없다.
+        Array<NavUnusableLevelAgent> dropped(allocator);
+        REQUIRE(FindUnusableLevelAgents(walker.View(), walkerPrints.View(), dropped));
+        REQUIRE(FindUnusableLevelAgents(walker.View(), pairPrints.View(), dropped));
+        REQUIRE(FindUnusableLevelAgents(plain.View(), defaultPrints.View(), dropped));
+        CHECK(dropped.IsEmpty());
+    }
+
+    {
+        // 같은 이름, 다른 설정은 Unsupported다.
+        Array<NavUnusableLevelAgent> dropped(allocator);
+        REQUIRE(FindUnusableLevelAgents(walker.View(), widePrints.View(), dropped));
+        REQUIRE(dropped.Size() == 1u);
+        CHECK(NameIs(dropped[0].name, "Walker"));
+        CHECK(dropped[0].reason == ErrorCode::Unsupported);
+    }
+
+    {
+        // 프로젝트에 없는 이름은 NotFound다(기본 agent 하나는 이름이 비었다).
+        Array<NavUnusableLevelAgent> dropped(allocator);
+        REQUIRE(FindUnusableLevelAgents(walker.View(), defaultPrints.View(), dropped));
+        REQUIRE(dropped.Size() == 1u);
+        CHECK(dropped[0].reason == ErrorCode::NotFound);
+    }
+
+    // 열 수 없는 byte는 오류다.
+    Array<uint8> corrupt(allocator);
+    REQUIRE(corrupt.TryAppend(walker.View()));
+    corrupt[0] = static_cast<uint8>(corrupt[0] ^ 0xffu);
+    Array<NavUnusableLevelAgent> dropped(allocator);
+    CHECK(!FindUnusableLevelAgents(corrupt.View(), walkerPrints.View(), dropped));
+}
+
+TEST(NavLevelAttach_WarnsMissingSupportedAgent) {
+    // 두 agent 프로젝트에 한 agent 데이터만 있는 레벨은 그 agent만 붙이고 빠진 agent를 알린다.
+    const Array<uint8> walker = BridgeData(WideBridge, StringView(WalkerLayer), "Walker");
+    REQUIRE(!walker.IsEmpty());
+    CapturedWarnings warnings("has no data for supported agent 'Runner'");
+    REQUIRE(warnings.ready);
+    LogInstallScope installed(warnings.logs);
+    AttachFixture fixture{StringView(WalkerRunnerLayer)};
+    REQUIRE(fixture.ready);
+    REQUIRE(!fixture.AdoptLevel(walker.View()).IsNull());
+    CHECK(fixture.Navigation().AttachedLevelCount() == 1u);
+    CHECK(warnings.Count() == 1u);
 }
 
 } // namespace rocks::test::nav_level_attach_tests_file

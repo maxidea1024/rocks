@@ -6,6 +6,10 @@
 #include <LevelAssets/LevelDiagnostics.h>
 #include <LevelAssetsEditor/LevelAssetsEditor.h>
 #include <LevelAssetsEditor/LevelCook.h>
+#include <Config/ConfigContext.h>
+#include <Core/Text/NamePool.h>
+#include <Navigation/NavigationSettings.generated.h>
+#include <Navigation/NavigationSettings.h>
 #include <Object/ConstructionContext.h>
 #include <World/LevelStrip.h>
 
@@ -228,6 +232,61 @@ Result<void> RecodeBody(Allocator& allocator, ObjectRegistry& registry, AssetId 
 }
 
 // entry의 저장 의존에 asset이 있는지다(soft면 Hard·Soft, 아니면 Hard만).
+// 쿠킹 경고 하나를 실행 진단에 넣는다(warnings가 없으면 넣지 않는다). 오류: OutOfMemory.
+Result<void> PushNavigationWarning(CookContext& context, ErrorCode error) noexcept {
+    if (context.warnings == nullptr) {
+        return Result<void>::Success();
+    }
+
+    CookDiagnostic warning;
+    warning.warning = true;
+    warning.asset = context.entry != nullptr ? context.entry->id : AssetId{};
+    warning.error = error;
+    return context.warnings->TryPushBack(warning);
+}
+
+// 옮길 navigation byte(풀린 것)를 열어 런타임에 버려질 agent를 알린다(Navigation 5.6절 NV5b2):
+// 열 수 없음(그 오류), 프로젝트에 없는 agent(NotFound), 지문 다름(Unsupported). 실행 진단의 오류
+// 코드가 각 갈래다. 오류: 진단 넣기의 OutOfMemory.
+Result<void> WarnUnusableNavigation(Allocator& allocator, CookContext& context,
+                                    Span<const uint8> bytes,
+                                    Span<const NavAgentFingerprint> expected) noexcept {
+    const AssetId level = context.entry != nullptr ? context.entry->id : AssetId{};
+    Array<NavUnusableLevelAgent> dropped(allocator);
+    if (Result<void> checked = FindUnusableLevelAgents(bytes, expected, dropped); !checked) {
+        if (checked.Error() == ErrorCode::OutOfMemory) {
+            return checked;
+        }
+
+        Log::Warning(LogLevelCook,
+                     "Level {Level} navigation data is unusable ({Error}); it is dropped at "
+                     "runtime (rebuild and save the level's navigation data)",
+                     level.value, ErrorCodeName(checked.Error()));
+        return PushNavigationWarning(context, checked.Error());
+    }
+
+    for (const NavUnusableLevelAgent& agent : dropped) {
+        if (agent.reason == ErrorCode::NotFound) {
+            Log::Warning(LogLevelCook,
+                         "Level {Level} navigation data has agent '{Agent}' that is not a "
+                         "supported agent of the project; it is dropped at runtime",
+                         level.value, agent.name.View());
+        } else {
+            Log::Warning(LogLevelCook,
+                         "Level {Level} navigation data (agent '{Agent}') was built with different "
+                         "navigation settings; it is dropped at runtime (rebuild and save the "
+                         "level's navigation data)",
+                         level.value, agent.name.View());
+        }
+
+        if (auto pushed = PushNavigationWarning(context, agent.reason); !pushed) {
+            return pushed;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 bool HasEditorDependency(const AssetIndexEntry& entry, AssetId asset, bool soft) noexcept {
     for (const PackageDependencyEntry& dependency : entry.dependencies) {
         if (dependency.asset == asset &&
@@ -472,7 +531,33 @@ Result<void> LevelCookProcessor::Cook(CookContext& context) const noexcept {
         if (!navigationBytes) {
             navigationError = navigationBytes.Error();
         } else {
+            // 런타임에 버려질 데이터를 알린다(byte는 그대로 옮긴다 — 쿠킹은 다시 짓지 않는다).
+            if (navigationChecked_) {
+                if (auto warned = WarnUnusableNavigation(
+                        allocator, context, navigationBytes.Value(), navigation_.View());
+                    !warned) {
+                    return LevelCookFail(context, AssetDiagnosticCode::None, warned.Error());
+                }
+            } else {
+                Log::Debug(LogLevelCook,
+                           "Level {Level} navigation data is not checked against the project "
+                           "navigation settings (ConfigureLevelCookNavigation was not called)",
+                           context.entry->id.value);
+            }
+
+            // 풀지 않은 에디터 byte는 원본 저장소의 span이다(다음 읽기까지만 유효 —
+            // PackageBulkSource 계약). bulk.Add가 쓰기 끝까지 빌리므로 사본으로 둔다.
             Span<const uint8> navigationOut = navigationBytes.Value();
+            if (!packBulk && navigationOut.Data() != navigationScratch.Data()) {
+                navigationScratch.Clear();
+                if (!navigationScratch.TryAppend(navigationOut)) {
+                    return LevelCookFail(context, AssetDiagnosticCode::None,
+                                         ErrorCode::OutOfMemory);
+                }
+
+                navigationOut = navigationScratch.View();
+            }
+
             WorldBodyCodec navigationCodec = WorldBodyCodec::None;
             uint64 navigationRaw = 0;
             if (packBulk) {
@@ -675,6 +760,43 @@ Result<bool> LevelCookProcessor::WriteDerivedKey(NuggetKeyWriter& writer,
 
     writer.WriteU32(invalid);
     return Result<bool>::Success(true);
+}
+
+Result<void> ConfigureLevelCookNavigation(LevelCookProcessor& processor,
+                                          const config::ConfigContext* settings) noexcept {
+    if (settings == nullptr) {
+        Log::Error(LogLevelCook, "The host settings did not boot; level navigation data cannot be "
+                                 "checked against the project navigation settings");
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    const void* found = settings->FindSettings(GeneratedType<NavigationSettings>::Id());
+    if (found == nullptr) {
+        Log::Error(LogLevelCook,
+                   "The navigation settings are not registered in the host settings; level "
+                   "navigation data cannot be checked against the project navigation settings");
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    NamePool* names = settings->Names();
+    if (names == nullptr) {
+        Log::Error(LogLevelCook, "The host settings have no name pool; level navigation data "
+                                 "cannot be checked against the project navigation settings");
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    Array<NavAgentFingerprint> expected(*processor.allocator_);
+    if (auto made = NavSettingsFingerprints(static_cast<const NavigationSettings*>(found), *names,
+                                            expected);
+        !made) {
+        Log::Error(LogLevelCook,
+                   "The project navigation agent fingerprints could not be computed ({Error})",
+                   ErrorCodeName(made.Error()));
+        return made;
+    }
+
+    processor.SetNavigationFingerprints(Move(expected));
+    return Result<void>::Success();
 }
 
 Result<void> RegisterLevelCookProcessor(void* state, CookProcessorTable& table) noexcept {

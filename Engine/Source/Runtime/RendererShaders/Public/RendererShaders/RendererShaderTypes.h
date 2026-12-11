@@ -46,6 +46,13 @@ inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
 // 퍼뮤테이션 없음). VS는 엔진 FullscreenTriangleVertex, 파라미터는 SubsurfaceRecombine, 출력은 새
 // SceneColor(blend 없음)다.
 ROCKS_SHADER_TYPE_NAME(SubsurfaceRecombinePixelType, "SubsurfaceRecombinePixel");
+// 화면 공간 산란 타일 분류 CS 둘이다(32.8.3절 RS9b3a, 원문
+// /Engine/Private/Deferred/SubsurfaceTileMark.rsf· SubsurfaceTileList.rsf — 엔진 타입, 렌더 경로
+// Deferred일 때만, 퍼뮤테이션 없음). 상수는 SubsurfaceTileConstants, 자원은
+// SubsurfaceTileParameters다. mark는 타일당 한 그룹(8×8 — 쓰기 tileFlags), list는 한 그룹(256 —
+// 쓰기 tileLists·tileCounts·tileDispatch)이다.
+ROCKS_SHADER_TYPE_NAME(SubsurfaceTileMarkComputeType, "SubsurfaceTileMarkCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceTileListComputeType, "SubsurfaceTileListCompute");
 // 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
 // Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
 // setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget

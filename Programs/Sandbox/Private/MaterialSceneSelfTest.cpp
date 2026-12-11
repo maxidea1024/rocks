@@ -7,6 +7,7 @@
 #include "MaterialSceneMsaa.h"
 #include "MaterialSceneNoise.h"
 #include "MaterialSceneShadingModels.h"
+#include "MaterialSceneSubsurfaceTiles.h"
 #include "MaterialSceneTransmission.h"
 
 #include "CookedSelfTestShaders.h"
@@ -3935,6 +3936,9 @@ bool ReadExported(graphics::Device& device, render::RenderHandleTable& handles,
     return ok;
 }
 
+// 산란 타일 분류 버퍼 수(표지·목록·개수·간접 인자 — 32.8.3절 RS9b3a)다.
+constexpr uint32 SubsurfaceTileBufferCount = 4;
+
 // 장면 G export 자리다.
 constexpr uint32 ShadingModelExportForward = 0;
 constexpr uint32 ShadingModelExportDeferred = 1;
@@ -3949,6 +3953,10 @@ constexpr uint32 ShadingModelExportCount = 8;
 
 // pass 순서 프레임 graph의 재합성 자리(32.6.13절 RS9b2b)를 읽는다: 재합성 pass 수, 바로 앞 pass가
 // Deferred 조명인가, 그 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가다.
+// 산란 타일 분류 pass 이름 앞부분이다(Renderer SubsurfaceTilesGpu —
+// Renderer.SubsurfaceTileMark·List).
+constexpr char SubsurfaceTilePassPrefix[] = "Renderer.SubsurfaceTile";
+
 void ReadRecombinePassOrder(const render::RenderGraph& graph,
                             ShadingModelSceneReadback& out) noexcept {
     const StringView lighting(DeferredLightingPassLabel);
@@ -3962,8 +3970,16 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
         if (name == recombine) {
             ++out.recombinePasses;
             recombineSeen = true;
+            // 조명 pass와 재합성 사이에는 산란 pass(타일 분류 — 32.8.3절 RS9b3a, UE
+            // AddSubsurfaceViewPass 순서)만 있다.
+            uint32 previous = index;
+            while (previous > 0 && graph.PassName(render::GraphPass{previous - 1})
+                                       .StartsWith(StringView(SubsurfaceTilePassPrefix))) {
+                --previous;
+            }
+
             out.recombineAfterLighting =
-                index > 0 && graph.PassName(render::GraphPass{index - 1}) == lighting;
+                previous > 0 && graph.PassName(render::GraphPass{previous - 1}) == lighting;
         } else if (name == atmosphere && recombineSeen) {
             out.atmosphereAfterRecombine = true;
         } else if (name == fog && out.atmosphereAfterRecombine) {
@@ -4245,6 +4261,12 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
         render::RendererFramePacket packet;
         packet.scene = sceneId;
+        // 산란 타일 분류(32.8.3절 RS9b3a): 장면 I 직접광 프레임은 FullRes·낮은 문턱(passthrough
+        // 타일이 생긴다), 나머지 프레임은 기본(HalfRes·문턱 1)이다.
+        const bool fullResTiles = profileScene && frame == ShadingModelDirectFrame;
+        views[ShadingModelDeferredView].subsurfaceHalfRes = !fullResTiles;
+        views[ShadingModelDeferredView].subsurfaceSubpixelThreshold =
+            fullResTiles ? SubsurfaceTileTestThreshold : render::DefaultSubsurfaceSubpixelThreshold;
         packet.views = Span<const render::ViewDesc>(views, viewCount);
         if (frame == FirstFrame) {
             packet.changes.materialAdds =
@@ -4313,6 +4335,13 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         graphDesc.frame = frame;
         Array<render::RenderHandle> frameRetired(allocator);
         render::RenderHandle exported[ShadingModelExportCount] = {};
+        // 산란 타일 분류 버퍼 export(표지·목록·개수·간접 인자)와 그 readback 자리다(장면 I 직접광·
+        // 간접광 프레임 — 아니면 SubsurfaceTileFrameCount).
+        render::RenderHandle tileExports[SubsurfaceTileBufferCount] = {};
+        const uint32 tileSlot = !profileScene                        ? SubsurfaceTileFrameCount
+                                : frame == ShadingModelDirectFrame   ? SubsurfaceTileFrameFullRes
+                                : frame == ShadingModelIndirectFrame ? SubsurfaceTileFrameHalfRes
+                                                                     : SubsurfaceTileFrameCount;
         // 투과 경우를 읽는 프레임(TransmissionCase* — 아니면 TransmissionCaseCount)과 directional
         // 끔 프레임이다.
         const uint32 transmissionCase =
@@ -4454,6 +4483,28 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                 }
 
                 Check(ok, "scene G outputs export");
+                // GBuffer D를 받지 못하는 형식은 Deferred view가 profile을 그리지 않아 타일이 없다.
+                if (ok && tileSlot < SubsurfaceTileFrameCount && out.deferredCustomData) {
+                    const render::GraphBuffer tileBuffers[SubsurfaceTileBufferCount] = {
+                        deferredOutput->subsurfaceTileFlags, deferredOutput->subsurfaceTileLists,
+                        deferredOutput->subsurfaceTileCounts,
+                        deferredOutput->subsurfaceTileDispatch};
+                    for (uint32 index = 0; ok && index < SubsurfaceTileBufferCount; ++index) {
+                        ok = !tileBuffers[index].IsNull();
+                        auto handle =
+                            ok ? graph.ExportBuffer(tileBuffers[index],
+                                                    graphics::ResourceAccess::SrvCompute)
+                               : Result<render::RenderHandle>::Failure(ErrorCode::InvalidArgument);
+                        ok = handle.IsOk();
+                        tileExports[index] = handle ? handle.Value() : render::RenderHandle{};
+                    }
+
+                    SubsurfaceTileReadback& tiles = out.subsurfaceTiles[tileSlot];
+                    tiles.halfRes = tileSlot == SubsurfaceTileFrameHalfRes;
+                    tiles.threshold = views[ShadingModelDeferredView].subsurfaceSubpixelThreshold;
+                    tiles.tileDimension = deferredOutput->subsurfaceTileDimension;
+                    Check(ok, "scene I subsurface tile buffers exist and export");
+                }
             }
 
             auto executed =
@@ -4528,6 +4579,35 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
 
             Check(read, "scene G frame textures read back");
             out.present = out.present && read;
+        }
+
+        if (ok && tileSlot < SubsurfaceTileFrameCount && out.deferredCustomData) {
+            SubsurfaceTileReadback& tiles = out.subsurfaceTiles[tileSlot];
+            const usize tileCount = static_cast<usize>(tiles.tileDimension.x) *
+                                    static_cast<usize>(tiles.tileDimension.y);
+            const usize counts[SubsurfaceTileBufferCount] = {
+                tileCount, tileCount * render::SubsurfaceTileTypeCount,
+                render::SubsurfaceTileTypeCount,
+                render::SubsurfaceTileTypeCount * render::SubsurfaceTileDispatchUints};
+            Array<uint32>* targets[SubsurfaceTileBufferCount] = {&tiles.flags, &tiles.lists,
+                                                                 &tiles.counts, &tiles.dispatch};
+            bool read = tileCount > 0;
+            for (uint32 index = 0; read && index < SubsurfaceTileBufferCount; ++index) {
+                auto buffer = handles.Buffer(tileExports[index]);
+                read = buffer && targets[index]->TryResize(counts[index]) &&
+                       device
+                           .ReadBuffer(buffer.Value(), 0,
+                                       Span<uint8>(reinterpret_cast<uint8*>(targets[index]->Data()),
+                                                   counts[index] * sizeof(uint32)))
+                           .IsOk();
+            }
+
+            tiles.present = read;
+            Check(read, "scene I subsurface tile buffers read back");
+        }
+
+        for (const render::RenderHandle handle : tileExports) {
+            RetireHandle(device, handles, handle, removals);
         }
 
         for (const render::RenderHandle handle : exported) {
@@ -8118,6 +8198,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckSubsurfaceProfileScene(name, profileRun, &Check);
                 CheckShadingModelIndirect(name, profileRun, allocator);
                 CheckSubsurfaceTransmission(name, profileRun, &Check);
+                CheckSubsurfaceTiles(name, profileRun, allocator, &Check);
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절

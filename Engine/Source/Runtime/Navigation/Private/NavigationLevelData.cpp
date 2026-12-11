@@ -209,6 +209,13 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
     const LevelAttach attached = data.IsEmpty() ? LevelAttach::Unusable : AttachLevel(level, data);
     // 걷는 영역이 없는 레벨은 붙일 것도 알릴 것도 없다(데이터 모드에도 들지 않는다).
     if (attached == LevelAttach::NoArea) {
+        if (!state.levelsWithoutArea.Add(level)) {
+            Log::Warning(navigation::LogNavigation,
+                         "Level {Level} has no walkable area but could not be recorded "
+                         "(OutOfMemory); the start build may warn about it",
+                         LevelAssetOf(*world_, level));
+        }
+
         return;
     }
 
@@ -253,6 +260,7 @@ void NavigationWorldSubsystem::OnLevelRemoving(ObjectHandle level) noexcept {
     }
 
     navigation::NavLevelDataState& state = *levelData_;
+    (void)state.levelsWithoutArea.Erase(level);
     for (usize i = 0; i < state.levelsWithoutData.Size(); ++i) {
         if (state.levelsWithoutData[i] == level) {
             (void)state.levelsWithoutData.TryRemoveAtSwap(i);
@@ -380,6 +388,35 @@ NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data
 
     if (record.parts.IsEmpty()) {
         return LevelAttach::Unusable;
+    }
+
+    // 데이터에 없는 지원 agent는 그 레벨 영역에 navmesh가 없다(조용한 구멍을 두지 않는다). 데이터에
+    // 있었지만 버린 agent는 위에서 이미 알렸다.
+    for (usize agent = 0; agent < agents_.Size(); ++agent) {
+        bool inData = false;
+        for (const usize one : matched) {
+            inData = inData || one == agent;
+        }
+
+        if (inData) {
+            continue;
+        }
+
+        Result<void> named =
+            WithAgentName(*world_, agents_[agent].name, [&](StringView name) noexcept {
+                Log::Warning(navigation::LogNavigation,
+                             "Navigation data of level {Level} has no data for supported agent "
+                             "'{Agent}'; that agent has no navmesh in the level's area (rebuild "
+                             "and save the level's navigation data)",
+                             asset, name);
+            });
+        if (!named) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation data of level {Level} has no data for supported agent "
+                         "#{Agent}; that agent has no navmesh in the level's area (rebuild and "
+                         "save the level's navigation data)",
+                         asset, agent);
+        }
     }
 
     if (!state.levels.Insert(level, Move(record))) {
@@ -741,7 +778,8 @@ void NavigationWorldSubsystem::WarnPackageLevelsWithoutData() noexcept {
     World& world = *world_;
     world.ForEachLevel([&](ObjectHandle level) noexcept {
         Result<AssetId> asset = world.GetLevelAsset(level);
-        packaged = packaged || (asset && !asset.Value().IsNull());
+        packaged = packaged || (asset && !asset.Value().IsNull() &&
+                                !levelData_->levelsWithoutArea.Contains(level));
     });
     if (packaged) {
         Log::Warning(navigation::LogNavigation,

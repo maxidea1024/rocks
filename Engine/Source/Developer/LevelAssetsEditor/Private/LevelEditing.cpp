@@ -324,7 +324,8 @@ void StageLevelNavigation(Allocator& allocator, EditorPackageSet& set, World& wo
         if (exported.Error() == ErrorCode::NotReady || exported.Error() == ErrorCode::Unsupported) {
             Log::Info(LogLevelEditing,
                       "Navigation data of level {Level} was not exported ({Error} - the navmesh "
-                      "was not built in this session); the stored navigation data is kept",
+                      "was not built in this session or the navigation system does not export "
+                      "level data); the stored navigation data is kept",
                       asset.value, ErrorCodeName(exported.Error()));
         } else {
             Log::Warning(LogLevelEditing,
