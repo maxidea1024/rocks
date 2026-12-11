@@ -2,6 +2,7 @@
 #include <UiWindowHost/Text/FontTextShaper.h>
 
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Layout/AnchorCanvas.h>
 #include <UiFramework/Lists/Carousel.h>
 #include <UiFramework/Lists/CarouselPage.h>
@@ -339,15 +340,15 @@ Result<SharedPtr<Element>> MakeHeaderRow(GalleryContext& context) noexcept {
 
     if (ready) {
         auto added = row.AddColumn({.id = "Name",
-                                    .label = Text::FromValue("Name"),
-                                    .toolTip = Text::FromValue("Item name"),
+                                    .label = Loc("Gallery.Layout.Name", "Name"),
+                                    .toolTip = Loc("Gallery.Layout.ItemName", "Item name"),
                                     .sortMode = ColumnSortMode::Ascending});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());
     }
 
     if (ready) {
         auto added = row.AddColumn({.id = "Type",
-                                    .label = Text::FromValue("Type"),
+                                    .label = Loc("Gallery.Layout.Type", "Type"),
                                     .sizing = HeaderColumnSizing::Manual,
                                     .width = HeaderTypeWidth});
         ready = added ? Result<void>::Success() : Result<void>::Failure(added.Error());

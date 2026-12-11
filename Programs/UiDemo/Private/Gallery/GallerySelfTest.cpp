@@ -25,6 +25,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/ScopeExit.h>
+#include <Localization/Loc.h>
 #include <Localization/TextContext.h>
 #include <Platform/Clock.h>
 #include <Platform/Path.h>
@@ -2719,10 +2720,10 @@ int VerifyEditorBasics(Application& app, DockManager& area, const WidgetsPage& p
     InlineErrorText& error = *basics.errorText;
     ErrorHint& hint = *basics.errorHint;
     if (!error.SetError(Text()) || error.GetVisibility() != Visibility::Collapsed ||
-        !error.SetError(Text::FromValue("Name is required")) || !error.Rollout()->IsAnimating() ||
+        !error.SetError(Invariant("Name is required")) || !error.Rollout()->IsAnimating() ||
         !frame(0) || !settle(ErrorRolloutSeconds) || error.Rollout()->Scale() != 1 ||
         !hint.SetError(Text()) || hint.GetVisibility() != Visibility::Hidden ||
-        !hint.SetError(Text::FromValue("Invalid character")) ||
+        !hint.SetError(Invariant("Invalid character")) ||
         hint.GetVisibility() != Visibility::Visible) {
         return ErrorTextFailed;
     }

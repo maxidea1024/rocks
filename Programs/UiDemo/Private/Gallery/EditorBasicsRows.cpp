@@ -2,6 +2,7 @@
 
 #include <UiWindowHost/Text/FontTextShaper.h>
 
+#include <Localization/Loc.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Text/TextLabel.h>
@@ -44,18 +45,19 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
         auto single = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, text);
         auto multi = SharedPtr<SegmentedControl>::TryMake(allocator, allocator, text);
         if (status.Take(single) && status.Take(multi)) {
-            const SegmentOption alignmentOptions[] = {{.value = 0,
-                                                       .text = Text::FromValue("Left"),
-                                                       .toolTip = Text::FromValue("Align left")},
-                                                      {.value = 1,
-                                                       .text = Text::FromValue("Center"),
-                                                       .toolTip = Text::FromValue("Align center")},
-                                                      {.value = 2,
-                                                       .text = Text::FromValue("Right"),
-                                                       .toolTip = Text::FromValue("Align right")}};
+            const SegmentOption alignmentOptions[] = {
+                {.value = 0,
+                 .text = Loc("Gallery.EditorBasics.Left", "Left"),
+                 .toolTip = Loc("Gallery.EditorBasics.AlignLeft", "Align left")},
+                {.value = 1,
+                 .text = Loc("Gallery.EditorBasics.Center", "Center"),
+                 .toolTip = Loc("Gallery.EditorBasics.AlignCenter", "Align center")},
+                {.value = 2,
+                 .text = Loc("Gallery.EditorBasics.Right", "Right"),
+                 .toolTip = Loc("Gallery.EditorBasics.AlignRight", "Align right")}};
             const SegmentOption filterOptions[] = {
-                {.value = 0, .text = Text::FromValue("Meshes")},
-                {.value = 1, .text = Text::FromValue("Materials")},
+                {.value = 0, .text = Loc("Gallery.EditorBasics.Meshes", "Meshes")},
+                {.value = 1, .text = Loc("Gallery.EditorBasics.Materials", "Materials")},
                 {.value = 2, .icon = icons::Search}};
             auto ready = single.Value()->Initialize({.options = alignmentOptions});
             if (ready) {
@@ -96,9 +98,10 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
         auto link = SharedPtr<Hyperlink>::TryMake(allocator, allocator, text);
         if (status.Take(link)) {
             const SharedPtr<uint32> counter = samples.navigations;
-            auto ready = link.Value()->Initialize({.text = Text::FromValue("Documentation"),
-                                                   .onNavigate = Delegate<void()>::CreateLambda(
-                                                       [counter]() noexcept { ++*counter; })});
+            auto ready = link.Value()->Initialize(
+                {.text = Loc("Gallery.EditorBasics.Documentation", "Documentation"),
+                 .onNavigate =
+                     Delegate<void()>::CreateLambda([counter]() noexcept { ++*counter; })});
             if (status.Take(ready, "hyperlink")) {
                 samples.hyperlink = link.Value();
                 rows.AddRow("Hyperlink", "Hyperlink (dotted, hover solid, hand cursor)",
@@ -236,7 +239,8 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
         if (status.Take(error) && status.Take(hint) && status.Take(notice)) {
             auto ready = error.Value()->Initialize();
             if (ready) {
-                ready = error.Value()->SetError(Text::FromValue("Name is required"));
+                ready = error.Value()->SetError(
+                    Loc("Gallery.EditorBasics.NameIsRequired", "Name is required"));
             }
 
             if (ready) {
@@ -244,7 +248,8 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
             }
 
             if (ready) {
-                ready = hint.Value()->SetError(Text::FromValue("Invalid character"));
+                ready = hint.Value()->SetError(
+                    Loc("Gallery.EditorBasics.InvalidCharacter", "Invalid character"));
             }
 
             if (ready) {
@@ -275,7 +280,8 @@ void AddEditorBasicsRows(GalleryContext& context, GalleryGrid& rows, BuildStatus
 
             if (ready) {
                 ready = area.Value()->Initialize(
-                    {.title = Text::FromValue("Transform"), .body = body.Value()});
+                    {.title = Loc("Gallery.EditorBasics.Transform", "Transform"),
+                     .body = body.Value()});
             }
 
             if (status.Take(ready, "expandable area")) {

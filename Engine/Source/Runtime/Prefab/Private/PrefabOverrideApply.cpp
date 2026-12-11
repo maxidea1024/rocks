@@ -144,6 +144,7 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
     rejection = AssetDiagnosticCode::None;
     out.set = &set;
     out.nodes.Clear();
+    out.collided.Clear();
     out.skip.Clear();
     out.roots.Clear();
     out.rootGuids.Clear();
@@ -237,6 +238,44 @@ Result<void> BuildOverridePlan(Span<const OverridePlanLayer> layers, TypeRegistr
 
         auto found = layers[layer].archetype->FindNode(path, address.node);
         (void)out.nodes.TryPushBack(found ? out.layerStarts[layer] + found.Value() : MissingNode);
+    }
+
+    // 두 주소가 별칭으로 한 노드로 풀리면 뒤 주소의 항목을 적용하지 않는다(조용히 나중 값이 이기게
+    // 두지 않는다 — Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절). 별칭 없는 원형은 주소가
+    // 서로 다른 노드로 풀린다.
+    bool aliased = false;
+    for (const OverridePlanLayer& layer : layers) {
+        aliased = aliased || !layer.archetype->Aliases().IsEmpty();
+    }
+
+    if (aliased) {
+        Array<uint32> owners(out.nodes.GetAllocator());
+        if (!owners.TryResize(total)) {
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+
+        for (uint32 index = 0; index < set.archetypeNodes; ++index) {
+            const uint32 node = out.nodes[index];
+            if (node == MissingNode) {
+                continue;
+            }
+
+            if (owners[node] == 0) {
+                owners[node] = index + 1;
+                continue;
+            }
+
+            if (out.collided.IsEmpty() && !out.collided.TryResize(set.archetypeNodes)) {
+                return Result<void>::Failure(ErrorCode::OutOfMemory);
+            }
+
+            Log::Error(LogPrefabOverride,
+                       "Prefab override addresses {First} and {Second} resolve to one node through "
+                       "node aliases; entries of the second are not applied",
+                       owners[node], index + 1);
+            out.collided[index] = 1;
+            out.nodes[index] = MissingNode;
+        }
     }
 
     // 실효 노드 node의 층과 층 안 번호다.
@@ -705,6 +744,21 @@ Result<void> OverrideApply::Run(ConstructionContext& transaction,
     // 1. 추가 노드 생성과 Record(13.6.3절) → 2. 값 항목 → 3. key 항목 → 4. 추가 노드 Required.
     // 추가 노드는 InstanceAdded 출처이고(14.4절) 끝나면 앞 출처(PrefabNode)로 되돌린다 — 같은
     // 트랜잭션의 다음 인스턴스 Stage가 PrefabNode를 받는다.
+    // 별칭 겹침으로 비운 주소의 삭제 항목은 적용하지 않았다(사라진 노드 삭제와 달리 목적 달성이
+    // 아니다 — 16.32.6절).
+    for (uint32 index = 0; index < set.removed.Size(); ++index) {
+        if (!plan_.Collided(set.removed[index])) {
+            continue;
+        }
+
+        if (auto added =
+                AddIssue(AssetDiagnosticCode::PrefabAliasCollision,
+                         EntryRef{PrefabOverrideEntryKind::Removed, index}, set.removed[index]);
+            !added) {
+            return added;
+        }
+    }
+
     const ObjectOrigin previous = transaction.CreationOrigin();
     if (auto origin = transaction.SetCreationOrigin(ObjectOrigin::InstanceAdded); !origin) {
         return origin;
@@ -918,9 +972,11 @@ Result<void> OverrideApply::CreateAdded(ConstructionContext& transaction) noexce
         // 부모가 사라졌거나 지웠거나 만들지 않았으면 만들지 않는다(그 자손도 같다).
         const ObjectHandle parent = node.parent == 0 ? ObjectHandle{} : HandleOf(node.parent);
         if (node.parent != 0 && parent.IsNull()) {
-            if (auto added =
-                    AddIssue(AssetDiagnosticCode::PrefabAddedNodeParentMissing, entry, address);
-                !added) {
+            // 부모 주소가 별칭 겹침으로 비었으면 겹침 진단이다(16.32.6절).
+            const AssetDiagnosticCode code =
+                plan_.Collided(node.parent) ? AssetDiagnosticCode::PrefabAliasCollision
+                                            : AssetDiagnosticCode::PrefabAddedNodeParentMissing;
+            if (auto added = AddIssue(code, entry, address); !added) {
                 return added;
             }
 
@@ -1177,6 +1233,11 @@ Result<void> OverrideApply::ApplyAddedRecords(ConstructionContext& transaction) 
 
 Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
                                      uint32 address) noexcept {
+    // 별칭 겹침으로 비운 뒤 주소의 고아는 겹침 진단이다(16.32.6절).
+    if (code == AssetDiagnosticCode::PrefabOverrideOrphaned && plan_.Collided(address)) {
+        code = AssetDiagnosticCode::PrefabAliasCollision;
+    }
+
     PrefabOverrideIssue issue;
     issue.code = code;
     issue.kind = entry.kind;
@@ -1191,7 +1252,8 @@ Result<void> OverrideApply::AddIssue(AssetDiagnosticCode code, EntryRef entry,
     const bool rejected = code == AssetDiagnosticCode::PrefabOverrideOrphaned ||
                           code == AssetDiagnosticCode::PrefabOverrideTypeMismatch ||
                           code == AssetDiagnosticCode::PrefabOverrideNeedsReview ||
-                          code == AssetDiagnosticCode::PrefabAddedNodeParentMissing;
+                          code == AssetDiagnosticCode::PrefabAddedNodeParentMissing ||
+                          code == AssetDiagnosticCode::PrefabAliasCollision;
     // 같은 묶음이 적용하지 못한 항목 표다(16.6절 — 수집이 옮긴다). 자손 추가 노드·검토 노드의
     // 자손은 저마다 진단을 받으므로 같은 항목이 두 번 올 수 있다(표는 집합). 노드를 만든 추가
     // 항목의 Record 실패(사라진 필드·형식 불일치)는 넣지 않는다 — 노드가 있어 수집이 그 노드를

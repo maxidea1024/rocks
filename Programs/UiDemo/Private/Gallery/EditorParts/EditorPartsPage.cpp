@@ -408,7 +408,8 @@ Result<EditorPartsPage> BuildEditorPartsPage(GalleryContext& context) noexcept {
     if (build.Ok()) {
         auto table =
             SharedPtr<CommandBindingTable>::TryMake(allocator, allocator, textShaper, platform);
-        auto status = MakePlainLabel(allocator, textShaper, Text::FromValue("Executed: (none)"),
+        auto status = MakePlainLabel(allocator, textShaper,
+                                     Loc("Gallery.EditorParts.ExecutedNone", "Executed: (none)"),
                                      SmallFontSize);
         auto box = SharedPtr<SizeBox>::TryMake(allocator, allocator);
         auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);

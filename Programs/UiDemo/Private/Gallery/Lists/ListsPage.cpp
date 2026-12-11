@@ -7,6 +7,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
@@ -43,6 +44,10 @@ constexpr const char* WheelNames[] = {"1x", "2x", "4x"};
 constexpr float WheelMultipliers[] = {1.0f, 2.0f, 4.0f};
 // 열 머리 목록 열이다(ColumnTableColumn 순서).
 constexpr StringView ColumnIds[ColumnTableColumnCount] = {"Name", "Value", "Kind"};
+// 열 머리 글자다(열 id는 식별자라 따로 둔다).
+constexpr TextLiteral ColumnLabels[ColumnTableColumnCount] = {
+    Loc("Gallery.Lists.ColumnName", "Name"), Loc("Gallery.Lists.ColumnValue", "Value"),
+    Loc("Gallery.Lists.ColumnKind", "Kind")};
 
 void WarnListsFailure(const Result<void>& result, StringView action) noexcept {
     if (!result) {
@@ -261,9 +266,8 @@ Result<ListsPage> BuildListsPage(GalleryContext& context) noexcept {
             sample.header = header.Value();
             auto ready = sample.header->Initialize(NormalFontSize);
             for (usize i = 0; ready && i < ColumnTableColumnCount; ++i) {
-                auto column = sample.header->AddColumn({.id = ColumnIds[i],
-                                                        .label = Text::FromValue(ColumnIds[i]),
-                                                        .hideable = i != 0});
+                auto column = sample.header->AddColumn(
+                    {.id = ColumnIds[i], .label = ColumnLabels[i], .hideable = i != 0});
                 ready = column ? Result<void>::Success() : Result<void>::Failure(column.Error());
             }
 

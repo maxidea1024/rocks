@@ -8,6 +8,7 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <UiCore/KeyChord.h>
 #include <UiFramework/Controls/ActivityIndicator.h>
@@ -374,7 +375,7 @@ void AddTextInputRows(GalleryContext& context, GalleryGrid& rows, BuildStatus& s
     // 오류 표지와 팝업(UE SPopupErrorText — 22.6절).
     {
         auto box = MakeBox(context, shaper, "Untitled", false);
-        const Text message = Text::FromValue("Name is already in use");
+        const Text message = Loc("Gallery.Widgets.NameInUse", "Name is already in use");
         if (status.Take(box)) {
             box.Value()->SetAutoOpenErrorPopup(false);
             auto set = box.Value()->SetError(message);
@@ -764,15 +765,16 @@ Result<WidgetsPage> BuildWidgetsPage(GalleryContext& context) noexcept {
             SharedPtr<FontTextShaper>::TryMake(context.allocator, context.allocator, context.text);
         if (status.Take(plain) && status.Take(rich) && status.Take(tipShaper, "tool tip shaper")) {
             // 글자 툴팁은 공용 도우미(DefaultToolTipStyle)다.
-            auto set = SetTextToolTip(*plain.Value(), context.allocator, tipShaper.Value(),
-                                      Text::FromValue("Plain text tool tip"));
+            auto set =
+                SetTextToolTip(*plain.Value(), context.allocator, tipShaper.Value(),
+                               Loc("Gallery.Widgets.PlainTextToolTip", "Plain text tool tip"));
             if (status.Take(set)) {
                 set = rich.Value()->SetToolTipFactory(
                     Element::ToolTipFactory::CreateLambda(
                         [target = &context]() noexcept -> Result<SharedPtr<Element>> {
                             return MakeContentToolTip(*target);
                         }),
-                    Text::FromValue("Save Current Level"));
+                    Loc("Gallery.Widgets.SaveCurrentLevel", "Save Current Level"));
             }
 
             if (status.Take(set)) {

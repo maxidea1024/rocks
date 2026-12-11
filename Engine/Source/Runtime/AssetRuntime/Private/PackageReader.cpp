@@ -1347,6 +1347,8 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PrefabAddedNodeAddressChanged";
     case AssetDiagnosticCode::PrefabApplySkipped:
         return "PrefabApplySkipped";
+    case AssetDiagnosticCode::PrefabAliasCollision:
+        return "PrefabAliasCollision";
     }
 
     return "Unknown";

@@ -28,6 +28,8 @@ void UpdateDomain(ContentHasher& hasher, const char* domain, usize bytes) noexce
 // resolvedRevision의 기준 자리 표지다(15.5절).
 constexpr uint8 NoBase = 0;
 constexpr uint8 HasBase = 1;
+// contentRevision 별칭 칸 표지다(별칭이 있을 때만 쓴다).
+constexpr uint8 AliasSection = 1;
 
 void UpdateByte(ContentHasher& hasher, uint8 value) noexcept {
     hasher.Update(Span<const uint8>(&value, 1));
@@ -205,6 +207,18 @@ Result<ContentHash> ComputeContentRevision(NamePool* names, Span<const uint8> bo
 
         UpdateGuids(hasher, row.target.instancePath.View());
         UpdateGuid(hasher, row.target.node);
+    }
+
+    // 별칭 칸은 있을 때만 더한다(별칭 없는 prefab의 해시는 그대로 — Docs/Design/Prefab/
+    // 23-Pf7eUnpack.ko.md 16.32.6절).
+    if (!composition.aliases.IsEmpty()) {
+        UpdateByte(hasher, AliasSection);
+        UpdateLittle<sizeof(uint32)>(hasher, composition.aliases.Size());
+        for (const PrefabNodeAlias& alias : composition.aliases) {
+            UpdateGuids(hasher, alias.from.instancePath.View());
+            UpdateGuid(hasher, alias.from.node);
+            UpdateGuid(hasher, alias.to);
+        }
     }
 
     return Result<ContentHash>::Success(hasher.Finish());

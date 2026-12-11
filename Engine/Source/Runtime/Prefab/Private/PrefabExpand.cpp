@@ -235,7 +235,7 @@ public:
           finalCleared_(allocator),
           rows_(allocator, configuration != ClassDefaultsConfiguration::Editor, input.asset,
                 failure, &PrefabExpander::OnRowIssue, this),
-          rowIssues_(allocator), issues_(allocator) {
+          rowIssues_(allocator), issues_(allocator), aliases_(allocator) {
     }
 
     Result<SharedPtr<const PrefabArchetype>> Run() noexcept;
@@ -261,6 +261,9 @@ private:
     Result<void> AddBundle(const PrefabOverrideSet& set, AssetId prefab, Guid attach,
                            const Transform* transform) noexcept;
     Result<void> BuildPaths() noexcept;
+    // 층 원형 별칭을 층 접두로 올린 펼친 별칭 표다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md
+    // 16.32.6절).
+    Result<void> BuildAliases() noexcept;
     Result<void> CheckNodeLimit() const noexcept;
     Result<void> BuildPlans() noexcept;
     // 임시 Registry 안의 단계 전부다(Stage → 적용 → 다시 매기기 → 끝 검사 → Commit → 인코딩).
@@ -318,6 +321,8 @@ private:
     prefab_row_write::RowWriter rows_;
     Array<PrefabArchetypeIssue> rowIssues_;
     Array<PrefabArchetypeIssue> issues_;
+    // 펼친 별칭(from → 펼친 대상 주소)이다.
+    Array<PrefabArchetypePartAlias> aliases_;
     bool layerChangedDefaults_ = false;
 };
 
@@ -342,6 +347,10 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     }
 
     if (auto built = BuildPaths(); !built) {
+        return Result<Out>::Failure(built.Error());
+    }
+
+    if (auto built = BuildAliases(); !built) {
         return Result<Out>::Failure(built.Error());
     }
 
@@ -435,6 +444,9 @@ Result<SharedPtr<const PrefabArchetype>> PrefabExpander::Run() noexcept {
     parts.nodePaths = Move(nodePaths_);
     parts.paths = Move(paths_);
     parts.issues = Move(issues_);
+    // 층 집합이 지운 대상의 별칭은 Finish가 버린다.
+    parts.aliases = Move(aliases_);
+    parts.aliasTargetsRequired = false;
     parts.layerChangedDefaults = layerChangedDefaults_;
     if (!parts.layered.TryAppend(input_.layered.View())) {
         return ExpandFail<Out>(failure_, ErrorCode::OutOfMemory, Asset());
@@ -519,6 +531,14 @@ Result<void> PrefabExpander::BuildLayers() noexcept {
         return Contract("an input without a base holds variant overrides");
     }
 
+    // 별칭 형식(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 U14 — 본문 층이 대상을 본다).
+    if (auto checked =
+            CheckPrefabAssetAliases(Asset(), input_.aliases.View(), input_.objectCount != 0,
+                                    !input_.base.IsNull(), failure_);
+        !checked) {
+        return checked;
+    }
+
     // 묶음 적용 문맥이 묶음 칸(노드 정보)을 가리키므로 미리 자리를 잡아 옮겨지지 않게 한다.
     const usize bundleCount = input_.base.IsNull() ? input_.nested.Size() : 1;
     usize addedLayers = ExpandNestedInstanceCount(input_.overrides);
@@ -545,6 +565,7 @@ Result<void> PrefabExpander::BuildLayers() noexcept {
         body.nodeInfo = Move(input_.nodeInfo);
         body.bodyTypes = Move(input_.bodyTypes);
         body.bodySubobjects = Move(input_.bodySubobjects);
+        body.aliases = Move(input_.aliases);
         auto made =
             ResolvePrefabArchetype(allocator_, types_, configuration_, Move(body), failure_);
         if (!made) {
@@ -608,6 +629,19 @@ Result<void> PrefabExpander::BuildPaths() noexcept {
             }
 
             (void)layer.paths.TryPushBack(static_cast<uint32>(paths_.Size() - 1));
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> PrefabExpander::BuildAliases() noexcept {
+    // 층마다 층 원형의 펼친 별칭을 층 접두로 올린다(16.32.6절 펼친 원형 — 본문 층은 asset 별칭).
+    for (const ExpandLayer& layer : layers_) {
+        if (auto appended =
+                AppendPrefabLayerAliasParts(*layer.archetype, layer.prefix.View(), aliases_);
+            !appended) {
+            return Fail(appended.Error());
         }
     }
 
@@ -1273,11 +1307,46 @@ Result<void> PrefabExpander::WriteCrossReferences(ObjectRegistry& registry,
         }
     }
 
+    // 펼친 별칭 색인이다(from 주소 Entity → aliases_ 번호 — 16.32.6절 교차 행 대상). 같은 열쇠는
+    // 앞 것을 둔다(찾을 때 from을 대조한다).
+    HashMap<Guid, uint32> aliased(allocator_);
+    if (!aliased.Reserve(aliases_.Size())) {
+        return Fail(ErrorCode::OutOfMemory);
+    }
+
+    for (usize index = 0; index < aliases_.Size(); ++index) {
+        const PrefabNodeAddress& from = aliases_[index].from;
+        if (!aliased.Insert(DerivePrefabAddressEntity(from.instancePath.View(), from.node),
+                            static_cast<uint32>(index))) {
+            return Fail(ErrorCode::OutOfMemory);
+        }
+    }
+
+    // 주소 Entity 표에 없으면 펼친 별칭으로 한 번 더 찾는다(from이 대상과 같을 때만).
+    auto findTarget = [&](const PrefabNodeAddress& target) noexcept -> const uint32* {
+        const Guid key = DerivePrefabAddressEntity(target.instancePath.View(), target.node);
+        if (const uint32* found = addressed.Find(key); found != nullptr) {
+            return found;
+        }
+
+        const uint32* alias = aliased.Find(key);
+        if (alias == nullptr) {
+            return nullptr;
+        }
+
+        const PrefabArchetypePartAlias& row = aliases_[*alias];
+        const bool same =
+            row.from.node == target.node &&
+            SamePrefabInstancePath(row.from.instancePath.View(), target.instancePath.View());
+        return same ? addressed.Find(
+                          DerivePrefabAddressEntity(row.to.instancePath.View(), row.to.node))
+                    : nullptr;
+    };
+
     // 대상 찾기와 분류(지운 대상은 null — 공용 부품이 진단한다), 그 뒤 강한 자리(staged 간선).
     for (usize index = 0; index < rows.Size(); ++index) {
         const PrefabCrossReference& row = rows[index];
-        const uint32* found = addressed.Find(
-            DerivePrefabAddressEntity(row.target.instancePath.View(), row.target.node));
+        const uint32* found = findTarget(row.target);
         const ObjectHandle target = found != nullptr ? nodes_[*found] : ObjectHandle{};
         if (auto classified =
                 rows_.Classify(transaction, registry, access, index, nodes_[row.referrer], target);

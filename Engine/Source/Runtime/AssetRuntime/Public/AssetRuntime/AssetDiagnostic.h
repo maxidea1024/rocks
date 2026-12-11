@@ -312,7 +312,10 @@ enum class AssetDiagnosticCode : uint16 {
     // 상태).
     PrefabAddedNodeAbsorbed,
     PrefabAddedNodeAddressChanged,
-    PrefabApplySkipped
+    PrefabApplySkipped,
+    // 프리팹 주소 별칭(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 — 오류): 한 override 집합의
+    // 두 원형 노드 주소가 별칭으로 같은 노드를 가리킨다(뒤 주소의 항목은 검토로 남는다).
+    PrefabAliasCollision
 };
 
 // 진단 이름이다(예: CorruptPackage → "CorruptPackage"). 모르는 값은 "Unknown"이다. 반환 문자열은

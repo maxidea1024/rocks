@@ -67,7 +67,8 @@ Result<void> DialogsSample::Build(GalleryGrid& grid) noexcept {
     auto custom = MakeTextButton(context_, "Custom");
     auto checkList = MakeTextButton(context_, "Check List");
     auto status =
-        MakePlainLabel(allocator, shaper_, Text::FromValue("Last result: (none)"), SmallFontSize);
+        MakePlainLabel(allocator, shaper_,
+                       Loc("Gallery.Dialogs.LastResultNone", "Last result: (none)"), SmallFontSize);
     auto row = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
     auto column = SharedPtr<VerticalStack>::TryMake(allocator, allocator);
     if (!info || !warning || !error || !custom || !checkList || !status || !row || !column) {
@@ -171,10 +172,10 @@ Result<SharedPtr<MessageDialog>> DialogsSample::MakeMessage(AppMessageType type,
 Result<SharedPtr<CustomDialog>> DialogsSample::MakeCustom() noexcept {
     Allocator& allocator = context_.allocator;
     auto dialog = SharedPtr<CustomDialog>::TryMake(allocator, allocator, shaper_);
-    auto body = MakePlainLabel(
-        allocator, shaper_,
-        Text::FromValue("Rock_Granite has unsaved changes. Save them before closing?"),
-        NormalFontSize);
+    auto body = MakePlainLabel(allocator, shaper_,
+                               Loc("Gallery.Dialogs.UnsavedChanges",
+                                   "Rock_Granite has unsaved changes. Save them before closing?"),
+                               NormalFontSize);
     if (!dialog || !body) {
         return Result<SharedPtr<CustomDialog>>::Failure(ErrorCode::OutOfMemory);
     }
