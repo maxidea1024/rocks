@@ -203,6 +203,13 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
      - Open Without Game Modules: 창을 닫고 엔진 전용으로 계속한다(상태 표시줄에 "Game modules not loaded"). Quit: 셸 닫기, 종료 코드 13(`ShellProjectModulesIncompatibleExitCode`).
      - unattended(`--self-test`·`--snapshot`)는 지금처럼 창 없이 Error와 13이다. 문구 끝 안내("rebuild the project's Editor target")는 report 문구가 이미 안내하는 단계 `"Plugins"`에서는 붙이지 않는다.
      - self-test: 프로젝트 인자 없이 셸 self-test가 창을 가짜 report로 한 번 띄워 목록·단추를 그린 뒤 닫는다(픽셀 표본 — 제목 줄). 진짜 빌드·다시 띄우기는 완료 확인이 본다.
+     - 구현 확인(개정 11):
+       - Launch는 기술자에 모듈이 있어도 켠 플러그인을 늘 타깃 참조 없이 푼다(목록용). 모듈 있는 프로젝트의 해석 실패는 목록을 기술자 `modules`로 줄일 뿐이다(붙이기 check가 같은 이유로 거부한다). 모듈은 기술자·플러그인 모두 `IncludesModule`(이번 문맥)으로 거른다.
+       - 단계 이름 `"Plugins"`는 `ProjectManifestPluginsStage`(ModuleLoader 공개 상수) 하나다. 로더·Launch·Strata가 같은 값을 쓴다.
+       - 창은 `CustomDialog`(자동 닫기 끔, 스크롤 끔 — 목록은 최대 16줄이라 아래 진행·까닭 줄이 가려지지 않는다)다. 단추 순서는 Rebuild(Confirm·primary) / Open Without Game Modules / Quit / Cancel(Cancel 역할 — 빌드 중에만 보이고 켜진다)이다. 진행 줄은 본문 맨 아래 한 줄이다. 도구가 없으면 그 줄이 위 까닭 문구다.
+       - 여는 때는 셸 프레임 갱신의 첫 호출이다(진행 창과 같은 자리 — 창 집합을 바꿔도 되는 곳). 빌드 출력도 같은 자리에서 Pump한다.
+       - 창 X·Escape: Prompt면 Open Without Game Modules와 같다. 빌드 중이면 빌드를 취소하고 엔진 전용으로 계속한다(취소한 빌드는 창 없이 끝까지 회수한다). 다시 띄우기 실패 뒤면 Quit과 같다.
+       - 빌드 구성 이름은 Strata의 빌드 매크로다(Asan·Coverage는 Debug). 다시 띄우기 인자는 Launch `ProcessCommandLine`의 실행 파일 경로와 `ApplicationContext::Arguments()` 그대로이고 표준 스트림은 셋 다 Null이다.
    - 완료 확인: EdGame의 프로젝트 manifest를 지운 뒤 SDK Strata를 사람 실행처럼 열어(인자 프로젝트) 창 → Rebuild → 빌드 출력이 Output Log에 → 다시 띄운 Strata가 게임 모듈을 붙임(로그 "attached"). 화면 조작은 computer use로 직접 한다.
 8. **최근 목록·Projects 패널(ST7c — STD125·STD126).**
    - 저장소 `RecentProjects`: 읽기·추가·빼기를 맡는다. 원자적 쓰기, 형식 `{ "version": 1, "projects": [{ "path", "openedUtc" }] }`, 모르는 키는 Warning과 함께 버린다.
@@ -275,7 +282,8 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 - SDK Editor 변형은 Editor 타깃이 켠 엔진 플러그인만 싣는다(UE 설치 엔진은 모두 싣는다). 다른 엔진 플러그인을 쓰려면 Editor 타깃에서 켜고 SDK를 다시 내보낸다. 엔진 플러그인 전부를 싣는 변형은 후속이다.
 - SDK Game 변형은 엔진 플러그인을 싣지 않고, Game 타깃 게임 빌드는 엔진 플러그인 기술자를 보지 않는다(ST7a3은 Editor 타깃만 푼다). 그래서 프로젝트 기술자가 엔진 플러그인을 참조하면 Game 타깃 빌드는 "unknown plugin" 오류다. Game 변형의 엔진 플러그인은 후속이다.
 - 실행 파일 manifest가 실은 엔진 플러그인 가운데 프로젝트가 켜지 않은 것도 적재된다(실행 파일 manifest가 먼저 정한다). 프로젝트가 끈 엔진 플러그인을 내리는 일은 후속이다(UE도 설치 에디터는 실행 파일 receipt 목록으로 켠다).
-- SDK Strata를 엔진 전용으로 실행하면 저장 폴더가 SDK 안 `Engine/Saved`다(ST7a1 실행에서 self-test 캡처·`AssetTrash`가 거기 생겼다). UE 설치 엔진은 사용자 폴더(`FPaths::EngineUserDir` — `%LOCALAPPDATA%/UnrealEngine/<버전>/Saved`)에 쓴다. 설치 SDK 판정과 사용자 저장 폴더는 후속이다(프로젝트를 연 실행은 프로젝트 `Saved`라 해당하지 않는다).
+- SDK Strata는 SDK 안 `Engine/Saved`(엔진 마운트 `AssetTrash`, 엔진 전용 실행의 self-test 캡처)와 `Engine/Intermediate`(엔진 에셋 너겟 캐시·에셋 데이터베이스 잠금)에 쓴다. 프로젝트를 연 실행도 엔진 마운트 몫은 여기다(ST7d 완료 확인에서 확인 — 개정 11). UE 설치 엔진은 `Saved`를 사용자 폴더(`FPaths::EngineUserDir` — `%LOCALAPPDATA%/UnrealEngine/<버전>/Saved`)에 쓰고 `Intermediate`는 엔진 폴더(`FPaths::EngineIntermediateDir`) 그대로다. 설치 SDK 판정과 사용자 저장 폴더는 후속이다(엔진 휴지통이 엔진 콘텐츠와 같은 볼륨이어야 하는 규칙과 함께 정한다).
+- 그래서 빌드 도구의 SDK 파일 목록 검사(`InstalledSdk` — manifest `Files`와 실제 파일이 같아야 함)는 실행 중 생기는 두 폴더 `Engine/Saved`·`Engine/Intermediate`를 보지 않는다(개정 11 — 전에는 SDK Strata를 한 번 돌리면 그 SDK로 게임 빌드가 "SDK file inventory changed"로 거부됐다). 두 폴더 밖의 추가·삭제는 지금처럼 거부한다. export는 이 두 폴더를 싣지 않는다.
 - 셰이더 도구(DXC 등)는 지금처럼 사용자 third-party 저장소에서 찾는다. SDK를 다른 컴퓨터로 옮기는 배포 묶음은 SDK 배포 단계(ProjectFiles 10장)의 일이다.
 
 ### 30.8 단계
