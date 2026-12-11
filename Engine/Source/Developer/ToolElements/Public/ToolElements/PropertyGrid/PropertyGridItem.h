@@ -6,6 +6,10 @@
 #include <UiCore/ThemeColors.h>
 #include <UiFramework/Controls/CheckState.h>
 
+namespace rocks {
+class Text;
+} // namespace rocks
+
 namespace rocks::ui {
 
 // 격자 항목 종류다(Docs/Design/UiToolkit 35.2절). 고급 펼침 행은 격자가 범주마다 스스로 만든다
@@ -51,6 +55,10 @@ struct PropertyGridItem {
     StringView displayName{};
     StringView internalName{};
     StringView toolTip{};
+    // 툴팁 끝 안내 한 줄이다(원본이 쥔다 — 위 문자열과 같은 수명, null이나 빈 Text면 없음). 행은
+    // 툴팁을 "toolTip, 빈 줄, 안내"로 짓는다(Docs/Design/RocksStrata 31장 세부 14 c1 — 설정 화면
+    // "Not a user setting").
+    const Text* toolTipNote = nullptr;
     StringView valueText{};
     StringView filterText{};
     // 상태: 활성, 편집 조건 체크(있으면 이름 앞 체크 상자 — 꺼짐이면 이름·값 비활성, 섞임

@@ -12,6 +12,7 @@
 #include <EditorBackend/Documents/EditDocuments.h>
 #include <EditorBackend/Transactions/TransactionListener.h>
 #include <Inspector/InspectorDefaultsProvider.h>
+#include <Inspector/InspectorEditGate.h>
 #include <Object/ObjectRegistry.h>
 #include <Object/TypeRegistry.h>
 #include <Platform/File.h>
@@ -52,7 +53,9 @@ struct SettingsWriteReport {
 //   REQUIRE(session.Start());
 //   auto proxy = session.Open(GeneratedType<PhysicsSettings>::Id());
 //   ... Inspector가 session.Commands()·session.Document()로 편집, 프레임마다 session.Flush()
-class SettingsSession final : public TransactionListener, public InspectorDefaultsProvider {
+class SettingsSession final : public TransactionListener,
+                              public InspectorDefaultsProvider,
+                              public InspectorEditGate {
 public:
     SettingsSession(Allocator& allocator, config::ConfigContext& config, TypeRegistry& types,
                     platform::FileSystem& files, const SettingsSections& overrides) noexcept;
@@ -97,6 +100,11 @@ public:
     // InspectorDefaultsProvider: targets의 맨 위 멤버를 대상 층에서 지우고 다시 읽는다(기록 밖).
     Result<void> Reset(Span<const ObjectHandle> targets,
                        const PropertyPath& path) noexcept override;
+
+    // InspectorEditGate(31.4 세부 6·14 c1): Editor Preferences의 UserConfig 아닌 맨 위 멤버(안쪽
+    // 행 포함)는 읽기 전용과 "Not a user setting"이다. 출처 맨 위 층이 대상 층보다 강하면 쓸 수
+    // 있고 안내는 "Overridden by {Layer} ({Source})"다.
+    InspectorEditState EditState(ObjectHandle target, const PropertyPath& path) noexcept override;
 
     SettingsDocument& Document() const noexcept {
         return *document_;

@@ -148,7 +148,8 @@ Result<void> SettingsView::BuildParts() noexcept {
         ready = inspector.Value()->Initialize({.editors = args_.editors,
                                                .viewId = args_.viewId,
                                                .layouts = args_.layouts,
-                                               .defaults = args_.session});
+                                               .defaults = args_.session,
+                                               .editGate = args_.session});
     }
 
     if (ready) {

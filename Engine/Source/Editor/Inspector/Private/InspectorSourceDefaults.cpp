@@ -88,6 +88,34 @@ void InspectorSource::MarkResettable() noexcept {
     }
 }
 
+void InspectorSource::ReadEditGate() noexcept {
+    for (InspectorNode& node : table_.nodes) {
+        node.gateReadOnly = false;
+        node.gateNote.Reset();
+    }
+
+    if (editGate_ == nullptr) {
+        return;
+    }
+
+    // 한 대상이라도 막으면 행이 읽기 전용이고, 안내는 첫 대상의 것이다(31장 세부 14 c1).
+    for (uint32 group = 0; group <= groups_.Size(); ++group) {
+        for (const ObjectHandle target : TargetsOf(group)) {
+            for (InspectorNode& node : table_.nodes) {
+                if (node.group != group || node.pathCount == 0) {
+                    continue;
+                }
+
+                InspectorEditState state = editGate_->EditState(target, table_.PathOf(node));
+                node.gateReadOnly = node.gateReadOnly || state.readOnly;
+                if (node.gateNote.IsEmpty() && !state.note.IsEmpty()) {
+                    node.gateNote = Move(state.note);
+                }
+            }
+        }
+    }
+}
+
 void InspectorSource::ReadDefaults() noexcept {
     bool any = false;
     for (InspectorNode& node : table_.nodes) {
@@ -168,7 +196,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (defaults_ != nullptr && !node->readOnly && !node->unreadable && dragKey_ == 0) {
+    if (defaults_ != nullptr && !IsReadOnlyNode(*node) && !node->unreadable && dragKey_ == 0) {
         if (!node->differs) {
             return;
         }
@@ -183,7 +211,7 @@ void InspectorSource::OnResetToDefault(uint64 key) noexcept {
         return;
     }
 
-    if (commands_ == nullptr || node->readOnly || node->unreadable || dragKey_ != 0) {
+    if (commands_ == nullptr || IsReadOnlyNode(*node) || node->unreadable || dragKey_ != 0) {
         Log::Warning(LogInspector, "The Inspector could not reset {Field} ({Error})",
                      node->persistId.View(),
                      ErrorCodeName(dragKey_ != 0 ? ErrorCode::Busy : ErrorCode::PermissionDenied));

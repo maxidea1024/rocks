@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Text/Json.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
 #include <Meta/TypeSchema.h>
 #include <ReflectionText/TextAssignments.h>
 #include <ReflectionText/TextCodecOptions.h>
@@ -14,6 +15,14 @@
 namespace rocks::editor {
 
 namespace {
+
+// 행 안내다(31.4 세부 6·14 c1). Layer는 층 이름(ConfigLayerName), Source는 출처 이름이다.
+constexpr TextLiteral SettingsNotUserSettingText =
+    Loc("SettingsEditor.NotUserSetting", "Not a user setting");
+constexpr TextLiteral SettingsOverriddenByText =
+    Loc("SettingsEditor.OverriddenBy", "Overridden by {Layer} ({Source})",
+        {.note = "Layer is a settings layer name such as Session; Source is a file path or "
+                 "a command line source."});
 
 // 설정 세션 대리 Registry의 문맥 ID다(다른 Registry와 겹치지 않는 고정 값 — "SETTPRXY").
 constexpr ContextId SettingsProxyContext{0x5345545450525859, 1};
@@ -536,6 +545,47 @@ Result<void> SettingsSession::Reset(Span<const ObjectHandle> targets,
 
     Flush();
     return result;
+}
+
+InspectorEditState SettingsSession::EditState(ObjectHandle target,
+                                              const PropertyPath& path) noexcept {
+    const SettingsDocument::Proxy* proxy = IsStarted() ? document_->Find(target) : nullptr;
+    if (proxy == nullptr || path.steps.Size() < 2) {
+        return {};
+    }
+
+    const FieldSchema* field = SettingsFindMember(*proxy, path.steps[1].fieldId);
+    if (field == nullptr) {
+        return {};
+    }
+
+    if (!SettingsWritesMember(*proxy, field->id)) {
+        return {.readOnly = true, .note = Text(SettingsNotUserSettingText)};
+    }
+
+    // 출처 스택 맨 위가 대상 층보다 강하면 쓴 값이 가려진다(세부 6 — 쓸 수는 있다).
+    Array<config::ConfigSourceRef> sources(allocator_);
+    if (auto found =
+            config_.GetSources(proxy->branch, proxy->section, SettingsToolName(*field), sources);
+        !found) {
+        Log::Warning(LogSettingsEditor,
+                     "The sources of {Section}.{Field} could not be read ({Error})", proxy->section,
+                     SettingsToolName(*field), ErrorCodeName(found.Error()));
+        return {};
+    }
+
+    if (sources.IsEmpty()) {
+        return {};
+    }
+
+    const config::ConfigSourceRef& top = sources[sources.Size() - 1];
+    if (top.layer <= SettingsLayerOf(proxy->container)) {
+        return {};
+    }
+
+    return {.note = Text::Format(SettingsOverriddenByText,
+                                 {{"Layer", Text::FromValue(config::ConfigLayerName(top.layer))},
+                                  {"Source", Text::FromValue(top.sourceName)}})};
 }
 
 } // namespace rocks::editor
