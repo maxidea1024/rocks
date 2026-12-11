@@ -1336,6 +1336,15 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession& session,
     collect.explicitOverrides = input.capture.explicitOverrides;
     collect.spawned = layers.IsEmpty() ? nullptr : &remaining;
     collect.removed = removed.View();
+    // 층 빼기 다시 수집은 고아·검토 항목을 옮기지 않는다(뺀 층 안 주소는 경로 머리 규칙에 걸린다 —
+    // Docs/Design/Prefab 16.15절, 공용 다시 spawn 부품 PF7a2에서 다룬다). 잃는 수를 알린다.
+    if (!record.unapplied.IsEmpty()) {
+        Log::Warning(LogPrefabNestedEdit,
+                     "Prefab {Prefab} instance {Instance} drops {Count} unapplied override entries "
+                     "while removing nested instance {Layer}",
+                     asset.value, record.instanceGuid, record.unapplied.Size(), node);
+    }
+
     Array<PrefabOverrideIssue> nextIssues(allocator);
     if (auto collected = CollectPrefabOverrides(*prepared.prefabs, *next, collect,
                                                 placement.overrides, &nextIssues, failure);

@@ -12,6 +12,9 @@
 
 namespace rocks {
 
+// worker tile job 동시 상한 기본값이다(UE MaxSimultaneousTileGenerationJobsCount 기본 1024).
+inline constexpr int32 NavDefaultMaxSimultaneousTileJobs = 1024;
+
 // 내비게이션 설정이다(설정 branch Engine, 섹션 Navigation — UE UNavigationSystemV1 config,
 // Docs/Design/Navigation 4.6절 NV2e). supportedAgents가 비면 기본 agent 하나(이름 없음, 기본
 // NavAgentSettings·NavMeshGenerationSettings)로 짓는다(UE와 같다).
@@ -43,6 +46,14 @@ struct NavigationSettings {
                    Help = "Warns about runtime dirty areas larger than this size in cm (0 turns "
                           "the warning off).")
     double dirtyAreaWarningSizeThreshold = 0.0;
+
+    // 실행 중 tile 다시 짓기가 worker에 동시에 내는 job 수의 상한이다(4.10절 NV4b — UE
+    // MaxSimultaneousTileGenerationJobsCount). 실제 상한은 min(worker 수, 이 값)이고 모든 agent의
+    // 합이다. 1 미만이면 Validate가 층을 거부한다.
+    ROCKS_PROPERTY(Edit, Category = "Generation",
+                   Help = "Maximum number of navmesh tile jobs running on workers at once (the "
+                          "worker count also limits it).")
+    int32 maxSimultaneousTileJobs = NavDefaultMaxSimultaneousTileJobs;
 
     // 설정 문맥이 층을 게시할 때 부른다(Validate 훅 — 어긴 층은 얹을 때 거부한다).
     // 오류(InvalidArgument — Warning을 남긴다): agent가 둘 이상인데 이름이 빔, 이름 겹침,

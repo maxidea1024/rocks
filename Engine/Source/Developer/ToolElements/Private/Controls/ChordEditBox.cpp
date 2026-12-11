@@ -1,5 +1,6 @@
 #include <ToolElements/Controls/ChordEditBox.h>
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiCore/Styles/CoreIcons.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Application/Application.h>
@@ -16,6 +17,9 @@ namespace rocks::ui {
 namespace {
 
 constexpr LogCategory LogChordEdit{"ToolElements.ChordEditBox"};
+// 충돌 팝업 문구다(UE SChordEditBox — "{Chord} is already bound to {Command}").
+constexpr TextLiteral ConflictText =
+    Loc("ToolElements.ChordEditBox.Conflict", "{Chord} is already bound to {Command}");
 // 칸 바탕 외곽선 두께·아이콘 크기다(모양 값 — 여백·반경은 테마 키 "ChordEditBox.*").
 constexpr float ChordBoxOutline = 1.0f;
 constexpr Vec2 ChordIconSize{16.0f, 16.0f};
@@ -500,20 +504,20 @@ Result<SharedPtr<Element>> ChordEditBox::MakeConflictPanel() noexcept {
         return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
     }
 
+    // 충돌 문구는 명령 이름 Text를 넣은 서식이라 그 창의 언어로 풀린다(chord 글자는 키 이름).
     const CommandInfo* other = clash_->set ? clash_->set->Find(clash_->command) : nullptr;
-    String message(allocator_);
-    auto written = FormatKeyChord(pending_.Value(), message);
+    String keys(allocator_);
+    auto written = FormatKeyChord(pending_.Value(), keys);
+    Text message;
     if (written) {
-        written = message.TryAppend(" is already bound to ");
+        // 문구 allocator 실패는 Fatal이라 Format 결과는 늘 유효하다.
+        const Text chord = Text::FromValue(keys.View());
+        const Text command = other ? BlankIfEmpty(other->label) : Text::FromValue(StringView());
+        message = ConflictText.Format({{"Chord", chord}, {"Command", command}});
     }
 
-    if (written) {
-        written = message.TryAppend(other ? other->label.SourcePattern() : StringView{});
-    }
-
-    auto warning =
-        written ? MakePlainLabel(allocator_, shaper_, Text::FromValue(message.View()), fontSize_)
-                : Result<SharedPtr<TextLabel>>::Failure(written.Error());
+    auto warning = written ? MakePlainLabel(allocator_, shaper_, message, fontSize_)
+                           : Result<SharedPtr<TextLabel>>::Failure(written.Error());
     auto overrideText =
         MakePlainLabel(allocator_, shaper_, Text::FromValue(ChordOverrideLabel), fontSize_);
     auto check = SharedPtr<Frame>::TryMake(allocator_, allocator_);

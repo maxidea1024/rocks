@@ -79,4 +79,8 @@ uint64 NavMesh::Version() const noexcept {
     return IsValid() ? state_->version : 0;
 }
 
+uint64 NavMesh::BuildSerial() const noexcept {
+    return IsValid() ? state_->buildSerial : 0;
+}
+
 } // namespace rocks

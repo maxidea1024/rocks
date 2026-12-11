@@ -5,6 +5,7 @@
 #include "NavAreaMarking.h"
 #include "NavCoordinates.h"
 #include "NavMeshState.h"
+#include "NavTileContextState.h"
 #include "NavValidation.h"
 #include "NavigationLog.h"
 #include "RecastLogContext.h"
@@ -1044,6 +1045,45 @@ NavBoundsTiles GrownTileRange(const NavMesh::State& state, const Box<double>& ar
     return range;
 }
 
+// tile 하나를 빌드 문맥 값으로 짓는다(navmesh 판·문맥 사본 판 BuildTile 공용 — 4.10절 NV4b).
+// data는 Detour tile 데이터(dtAlloc — 부른 쪽 소유), 빈 tile이면 nullptr·0이다. 경계 tile 범위 밖
+// 좌표는 처음 빌드처럼 짓지 않는다(빈 tile — commit이 그 자리를 지운다).
+Result<void> BuildTileWith(const navigation::NavBuildPlan& plan, const Vec3d& origin,
+                           const NavAgentSettings& agent,
+                           const NavMeshGenerationSettings& generation, const NavAreaTable& areas,
+                           Span<const Box<double>> bounds, NavTileCoord tile,
+                           const NavGeometry& geometry, unsigned char*& data, int& size) noexcept {
+    data = nullptr;
+    size = 0;
+    if (!CheckTileCoord(plan, tile)) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!InBoundsTiles(bounds, origin, static_cast<double>(plan.tileWidth), tile)) {
+        return Result<void>::Success();
+    }
+
+    NavTileList tiles;
+    NavTileTask task;
+    task.tx = tile.x;
+    task.ty = tile.y;
+    if (!tiles.tasks.TryPushBack(task)) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    if (Result<void> built =
+            BuildTileList(geometry, plan, origin, agent, generation, areas, tiles, nullptr);
+        !built) {
+        return built;
+    }
+
+    NavTileTask& done = tiles.tasks[0];
+    data = done.data;
+    size = done.data != nullptr ? done.dataSize : 0;
+    done.data = nullptr;
+    return Result<void>::Success();
+}
+
 // 두 상자가 값까지 같은지다(경계 비교 — 같은 volume의 같은 상자는 byte가 같다).
 bool SameBox(const Box<double>& a, const Box<double>& b) noexcept {
     return a.min.x == b.min.x && a.min.y == b.min.y && a.min.z == b.min.z && a.max.x == b.max.x &&
@@ -1177,39 +1217,70 @@ Result<NavTileData> NavMeshBuilder::BuildTile(const NavMesh& navMesh, NavTileCoo
     }
 
     navigation::EnsureRecastRuntime();
-    const navigation::NavBuildPlan& plan = state->plan;
-    if (!CheckTileCoord(plan, tile)) {
-        return Result<NavTileData>::Failure(ErrorCode::InvalidArgument);
-    }
-
-    // 경계 tile 범위 밖 좌표는 처음 빌드처럼 짓지 않는다(빈 tile — commit이 그 자리를 지운다).
     NavTileData result;
     result.coord_ = tile;
     result.buildSerial_ = state->buildSerial;
-    if (!InBoundsTiles(state->bounds.View(), state->origin, static_cast<double>(plan.tileWidth),
-                       tile)) {
-        return Result<NavTileData>::Success(Move(result));
-    }
-
-    NavTileList tiles;
-    NavTileTask task;
-    task.tx = tile.x;
-    task.ty = tile.y;
-    if (!tiles.tasks.TryPushBack(task)) {
-        return Result<NavTileData>::Failure(ErrorCode::OutOfMemory);
-    }
-
-    if (Result<void> built = BuildTileList(geometry, plan, state->origin, state->agent,
-                                           state->generation, state->areas, tiles, nullptr);
+    if (Result<void> built =
+            BuildTileWith(state->plan, state->origin, state->agent, state->generation, state->areas,
+                          state->bounds.View(), tile, geometry, result.data_, result.size_);
         !built) {
         return Result<NavTileData>::Failure(built.Error());
     }
 
-    NavTileTask& done = tiles.tasks[0];
-    result.data_ = done.data;
-    result.size_ = done.data != nullptr ? done.dataSize : 0;
-    done.data = nullptr;
     return Result<NavTileData>::Success(Move(result));
+}
+
+Result<NavTileData> NavMeshBuilder::BuildTile(const NavTileBuildContext& context, NavTileCoord tile,
+                                              const NavGeometry& geometry) noexcept {
+    const navigation::NavTileContextState* state = context.state_.Get();
+    if (state == nullptr) {
+        return Result<NavTileData>::Failure(ErrorCode::NotReady);
+    }
+
+    // Recast 전역 hook은 CaptureTileContext가 게임 스레드에서 걸었다.
+    NavTileData result;
+    result.coord_ = tile;
+    result.buildSerial_ = state->buildSerial;
+    if (Result<void> built =
+            BuildTileWith(state->plan, state->origin, state->agent, state->generation, state->areas,
+                          state->bounds.View(), tile, geometry, result.data_, result.size_);
+        !built) {
+        return Result<NavTileData>::Failure(built.Error());
+    }
+
+    return Result<NavTileData>::Success(Move(result));
+}
+
+Result<NavTileBuildContext> NavMeshBuilder::CaptureTileContext(const NavMesh& navMesh) noexcept {
+    const NavMesh::State* state = NavMeshInternal::StateOf(navMesh);
+    if (state == nullptr || state->mesh == nullptr) {
+        return Result<NavTileBuildContext>::Failure(ErrorCode::NotReady);
+    }
+
+    // worker가 쓰기 전에 Recast 전역 설정을 게임 스레드에서 맞춘다.
+    navigation::EnsureRecastRuntime();
+    auto made = SharedPtr<navigation::NavTileContextState>::TryMake(NavigationAllocator());
+    if (!made) {
+        return Result<NavTileBuildContext>::Failure(made.Error());
+    }
+
+    navigation::NavTileContextState& copy = *made.Value();
+    copy.plan.config = state->plan.config;
+    copy.plan.tileWidth = state->plan.tileWidth;
+    copy.plan.minHeight = state->plan.minHeight;
+    copy.plan.maxHeight = state->plan.maxHeight;
+    if (!copy.plan.filterBounds.TryAppend(state->plan.filterBounds.View()) ||
+        !copy.bounds.TryAppend(state->bounds.View())) {
+        return Result<NavTileBuildContext>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    copy.origin = state->origin;
+    copy.agent = state->agent;
+    copy.generation = state->generation;
+    copy.areas = state->areas;
+    copy.buildSerial = state->buildSerial;
+    return Result<NavTileBuildContext>::Success(
+        NavTileBuildContext(SharedPtr<const navigation::NavTileContextState>(made.Value())));
 }
 
 Result<void> NavMeshBuilder::CommitTiles(NavMesh& navMesh, Span<NavTileData> tiles) noexcept {
