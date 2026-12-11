@@ -6,6 +6,7 @@
 #include <Core/Module/ModuleEntry.h>
 #include <EditorFramework/Shell/ShellExtensions.h>
 #include <EditorShellApi/EditorShell.h>
+#include <Inspector/InspectorClassLayout.h>
 #include <Inspector/InspectorValueEditors.h>
 #include <Inspector/InspectorView.h>
 #include <ModuleLoader/ModuleLoader.h>
@@ -41,7 +42,8 @@ bool CheckInspectorPanel(ui::Element& content, const PanelSelfCheckContext& cont
 // 등록한다. 내릴 때 패널을 먼저 닫고(토큰) 등록부를 비운다.
 class InspectorModule final : public ModuleImplementation {
 public:
-    InspectorModule() noexcept : editors_(allocator_), viewState_(allocator_) {
+    InspectorModule() noexcept
+        : editors_(allocator_), layouts_(allocator_), viewState_(allocator_) {
     }
 
     Result<void> Startup(ModuleStartContext& context) noexcept override {
@@ -100,7 +102,7 @@ private:
                                     .writeClipboardText = &platform::WriteClipboardText};
         auto panel = SharedPtr<InspectorPanel>::TryMake(
             context.allocator, context.allocator, *context.levels, context.shaper, platform,
-            editors_,
+            editors_, layouts_,
             InspectorAssetContext{.assets = context.assets, .browsing = context.assetBrowsing},
             viewState_);
         if (!panel) {
@@ -118,6 +120,8 @@ private:
 
     SystemAllocator allocator_;
     InspectorValueEditors editors_;
+    // 클래스 배치 등록부다(29장 ST6d 세부 2 — 기본 배치는 ST6d2 Actor 배치).
+    InspectorClassLayouts layouts_;
     // Inspector 패널 보기의 설정·펼침 기억이다(패널을 닫았다 열어도 같다 — 29장 ST6c1 세부 8).
     InspectorViewState viewState_;
     ShellExtensionToken token_;

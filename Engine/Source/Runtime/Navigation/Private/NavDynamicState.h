@@ -5,8 +5,10 @@
 #include "NavElementIndex.h"
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/HashMap.h>
 #include <Core/Containers/HashSet.h>
 #include <Core/Math/Shapes.h>
+#include <Navigation/NavGeometry.h>
 #include <Navigation/NavTileCoord.h>
 #include <Navigation/NavigationAllocator.h>
 
@@ -38,15 +40,29 @@ inline uint64 PendingTileKey(NavTileCoord coord) noexcept {
            static_cast<uint64>(static_cast<uint32>(coord.y));
 }
 
+// 고정 형상 요소 하나의 삼각형 범위다(frozenGeometry.indices의 [firstIndex, indexEnd)).
+struct NavFrozenRange {
+    usize firstIndex = 0;
+    usize indexEnd = 0;
+};
+
 // Static이 아닌 World의 갱신 상태다(subsystem이 Initialize에서 만든다).
 struct NavDynamicState {
-    NavDynamicState() noexcept : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()) {
+    NavDynamicState() noexcept
+        : dirtyAreas(NavigationAllocator()), pending(NavigationAllocator()),
+          frozenRanges(NavigationAllocator()) {
     }
 
+    // 실행 중 따라가는 요소다(Dynamic은 None이 아닌 모든 종류, DynamicModifiersOnly는 형상 밖).
     NavElementIndex index;
     Array<NavDirtyArea> dirtyAreas;
     // agent 번호마다 하나다.
     Array<NavPendingTiles> pending;
+    // DynamicModifiersOnly가 전체 빌드 때 고정한 형상이다(UE game-static navmesh가 형상 층을 두고
+    // modifier만 다시 칠함 — 4.10절 NV4a3a 리뷰 M2). index에 없는 handle만 이 삼각형을 쓴다.
+    NavElementIndex frozenIndex;
+    NavGeometry frozenGeometry;
+    HashMap<ObjectHandle, NavFrozenRange> frozenRanges;
 };
 
 } // namespace rocks::navigation

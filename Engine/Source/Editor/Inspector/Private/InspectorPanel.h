@@ -18,6 +18,7 @@ namespace rocks::editor {
 
 class EditDocument;
 class EditorLevelSession;
+class InspectorClassLayouts;
 class InspectorValueEditors;
 class InspectorView;
 struct PanelSelfCheckContext;
@@ -34,8 +35,8 @@ class InspectorPanel final : public ui::Element,
 public:
     InspectorPanel(Allocator& allocator, EditorLevelSession& session,
                    SharedPtr<ui::TextShaper> shaper, ui::Platform platform,
-                   const InspectorValueEditors& editors, InspectorAssetContext assets,
-                   InspectorViewState& state) noexcept;
+                   const InspectorValueEditors& editors, const InspectorClassLayouts& layouts,
+                   InspectorAssetContext assets, InspectorViewState& state) noexcept;
     ~InspectorPanel() noexcept override;
 
     // 보기를 만들고 세션·선택을 구독한 뒤 지금 상태를 보인다. 한 번만 부른다(AlreadyExists).
@@ -67,6 +68,8 @@ private:
     SharedPtr<ui::TextShaper> shaper_;
     ui::Platform platform_;
     const InspectorValueEditors& editors_;
+    // 클래스 배치 등록부다(모듈이 쥔다 — 29장 ST6d 세부 2).
+    const InspectorClassLayouts& layouts_;
     InspectorAssetContext assets_{};
     // 보기 설정·펼침 기억이다(모듈이 쥔다 — 29장 ST6c1 세부 8).
     InspectorViewState& state_;

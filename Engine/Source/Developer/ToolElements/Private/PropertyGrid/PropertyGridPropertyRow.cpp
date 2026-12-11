@@ -4,6 +4,7 @@
 #include "PropertyGridText.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <ToolElements/ToolElementsLog.h>
@@ -255,21 +256,8 @@ PropertyGridPropertyRow::MakeArrayHeaderValue(PropertyGrid& grid,
         return Result<SharedPtr<Element>>::Failure(built.Error());
     }
 
-    // 배열 값 칸은 170 고정이다(UE SPropertyEditorArray 54–58행).
-    auto box = SharedPtr<Frame>::TryMake(allocator, allocator);
-    if (!box) {
-        return Result<SharedPtr<Element>>::Failure(box.Error());
-    }
-
-    auto constructed = box.Value()->Construct({.content = stack.Value(),
-                                               .brush = TransparentBrush(),
-                                               .horizontalAlignment = StackAlignment::Start});
-    if (!constructed) {
-        return Result<SharedPtr<Element>>::Failure(constructed.Error());
-    }
-
-    box.Value()->SetDesiredSize({PropertyGridArrayValueWidth, 0});
-    return Result<SharedPtr<Element>>::Success(box.Value());
+    // 폭은 행의 값 칸 제한 하나가 정한다(배열 머리 기본 170 — 35.17절 5).
+    return Result<SharedPtr<Element>>::Success(stack.Value());
 }
 
 Result<void> PropertyGridPropertyRow::AddArrayButtons(PropertyGrid& grid,
@@ -440,8 +428,14 @@ PropertyGridPropertyRow::MakeValue(PropertyGrid& grid, const PropertyGridItem& i
     // 35.16절). 값 칸은 그 폭으로 왼쪽에 붙고 열이 좁으면 열 폭으로 준다(UE HAlign_Left).
     const PropertyGridValueWidth width = ResolveValueWidth(item);
     if (built) {
+        // 최소·최대는 유한하고 0 이상이어야 한다(NaN 최대가 비교 거짓으로 "제한 없음"이 되지 않게 —
+        // 35.17절 6).
+        const bool valid = math::IsFinite(width.min) && math::IsFinite(width.max) &&
+                           width.min >= 0 && width.max >= 0;
         const float widest = width.max > width.min ? width.max : NumericLimits<float>::Max();
-        built = limit.Value()->SetSizeRange({width.min, 0}, {widest, NumericLimits<float>::Max()});
+        built = valid ? limit.Value()->SetSizeRange({width.min, 0},
+                                                    {widest, NumericLimits<float>::Max()})
+                      : Result<void>::Failure(ErrorCode::InvalidArgument);
         if (!built) {
             Log::Error(LogToolElements,
                        "The property grid row {Key} has an invalid value width ({Min}, {Max})",

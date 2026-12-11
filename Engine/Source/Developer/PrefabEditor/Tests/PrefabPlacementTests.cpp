@@ -4,9 +4,9 @@
 // 추적 프리팹 인스턴스는 저장 때 배치 기록(PrefabPlacement)으로 남고 펼친 Actor는 본문에 들지
 // 않는다. 다시 열면 같은 파생 Entity ID·앵커·override 값으로 펼친다. 부착 부모 인스턴스·펼친 노드
 // weak 참조는 저장 거부, revision이 바뀐 배치는 Warning 뒤 지금 원형으로, 원형 공급 실패 배치는
-// 건너뛴다(읽기 전용). 편집 undo 짝(Capture → 파괴 → Settle → SpawnPrefabPlacement)과 hook 소유
-// 규칙도 본다. 직접 배치 Actor의 weak가 펼친 노드를 가리키면 행으로 저장하고 열 때 되살린다(14.8절
-// PF5f2 — 담을 수 없는 자리는 거부).
+// 건너뛰어 보관한다(저장이 원래 byte 그대로 다시 낸다 — 16.6a절). 편집 undo 짝(Capture → 파괴 →
+// Settle → SpawnPrefabPlacement)과 hook 소유 규칙도 본다. 직접 배치 Actor의 weak가 펼친 노드를
+// 가리키면 행으로 저장하고 열 때 되살린다(14.8절 PF5f2 — 담을 수 없는 자리는 거부).
 
 namespace rocks::prefab_placement_tests_file {
 
@@ -250,8 +250,8 @@ TEST(PrefabPlacement_SaveRejectsAttachedInstanceAndExpandedWeakReference) {
 }
 
 // 저장한 baseRevision과 지금 원형이 다르면 Warning 뒤 지금 원형으로 펼친다. 원형 공급이 실패한
-// 배치(없는 prefab·대표 객체가 PrefabAsset이 아닌 에셋 TypeMismatch)는 건너뛰고 나머지는
-// 펼친다 — 열기는 읽기 전용이다.
+// 배치(없는 prefab·대표 객체가 PrefabAsset이 아닌 에셋 TypeMismatch)는 건너뛰어 보관하고 나머지는
+// 펼친다 — 열기는 읽기 전용이 아니다(Prefab 16.6a절).
 TEST(PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement) {
     PlacementScene scene("prefab-placement-revision");
     REQUIRE(scene.ready);
@@ -283,7 +283,8 @@ TEST(PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement) {
     REQUIRE(side.Start(6));
     auto opened = side.Open();
     REQUIRE(opened);
-    CHECK(opened.Value().failedPlacements == 2 && opened.Value().readOnly);
+    CHECK(opened.Value().failedPlacements == 2 && !opened.Value().readOnly);
+    CHECK(side.placements->FailedCount(side.level) == 2);
     CHECK(side.placements->Stats().spawned == 1);
     CHECK(side.placements->Stats().failed == 2);
     CHECK(side.placements->Stats().revisionChanged == 1);
@@ -625,7 +626,8 @@ TEST(PrefabPlacement_ExpandedReferencesRoundTrip) {
         CHECK(SameBytes(once, again));
     }
 
-    // 배치 hook이 없으면 배치를 펼치지 못해 행 둘이 고아다(본문의 weak는 null — 읽기 전용).
+    // 배치 hook이 없으면 배치를 펼치지 못해 행 둘이 고아다(본문의 weak는 null — 배치 실패와 고아가
+    // 함께라 읽기 전용, Prefab 16.6a절).
     UniquePtr<World> bare = scene.MakeWorld("PlacementBare", 14);
     REQUIRE(bare.Get() != nullptr);
     auto opened = OpenLevel(scene.env.allocator, *scene.set, *bare, FixedId(LevelId));

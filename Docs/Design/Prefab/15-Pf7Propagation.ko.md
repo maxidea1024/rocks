@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 3 — PF7a0 구현, 16.10절. 개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -125,11 +125,14 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 ### 16.6a PF7a0 상세 — spawn 실패 배치 보존
 
-- **보관**: `PrefabLevelPlacements`가 Level마다 spawn에 실패한 배치 원소의 사본(`PrefabPlacement` — 원소 순서 위치와 함께)을 쥔다(`failed_` — Level handle 열쇠, Level 파괴·편입 해제 때 지움). hook·`SpawnPrefabPlacement` 실패가 넣는다. 게임 World(sync 몫 없음)는 지금처럼 원소를 그대로 옮겨 적으므로 보관이 필요 없지만 같은 길을 쓴다(통계·다시 시도 공용).
-- **sync**: `PrefabPlacementSync::Collect`가 추적 인스턴스 기록과 함께 그 Level의 보관 사본을 그대로 낸다. 순서는 지역 instanceGuid 순(추적·보관 섞어서 — 같은 상태면 같은 byte). 보관 사본은 원래 원소 byte 그대로라 정보가 없어지지 않는다. Save 목적이어도 보관 사본의 NestedInstance 검사는 하지 않는다(레벨에서 읽은 원소라 이미 규칙을 지났다).
-- **다시 시도**: `RetryFailedPrefabPlacements(placements, level)` — 보관 사본마다 `SpawnPrefabPlacement`를 다시 부르고 성공한 것은 보관에서 뺀다. `RebasePrefabWorldInstances`가 처음에 부른다(prefab을 되살린 저장 뒤 자동으로 돌아옴).
-- **진단**: 보관할 때 지금 Error 로그(`PrefabPlacementSpawnFailed`) 그대로, `PrefabPlacementStats::failed`도 그대로다. 보관 수 `PrefabLevelPlacements::FailedCount(level)`.
-- **시험**: `PrefabPlacement_FailedSpawnKeptOnSave`(없는 prefab 배치 → 레벨 저장·다시 읽기 → 원소가 byte 그대로 남음), `PrefabPlacement_FailedSpawnRetried`(prefab을 만든 뒤 다시 시도 → 추적 인스턴스, 보관 빔), `PrefabPlacement_FailedSpawnOrderDeterministic`.
+- **지금 동작 정정**(구현 전 확인): 16.2 빈틈 4의 "저장 때 사라진다"는 실제로는 막혀 있다 — `OpenLevel`(LevelAssetsEditor `LevelEditing.cpp`)이 `failedPlacements ≠ 0`이면 패키지를 읽기 전용으로 둔다(6.6절 LP-W9). 그래서 진짜 빈틈은 "깨진 prefab 참조 하나가 레벨 전체를 저장 못 하게 잠근다"이다(UE는 깨진 참조 Actor를 둔 채 저장한다). PF7a0은 보관으로 손실을 막고 그 잠금을 푼다.
+- **보관**: `PrefabLevelPlacements`가 spawn hook(`OnSpawn`)이 펼치지 못한 원소의 사본(`InstancedStruct` — 원래 원소 byte 그대로)을 Level handle과 함께 쥔다(`failed_` — instanceGuid GuidLess 순, 같은 (Level, instanceGuid)는 새 사본으로 바꾼다). 편집 undo 등 `SpawnPrefabPlacement` 직접 호출의 실패는 넣지 않는다(호출자가 기록을 쥐고 오류를 받는다 — 넣으면 되돌린 인스턴스와 겹친다). 사본을 만들지 못하면(할당 실패) 그 Level에 잃음 표지(오류 코드)를 두고 Error 로그 — Save 목적 sync가 그 Level을 그 오류로 거부한다(저장이 배치를 조용히 지우지 않게, 레벨을 다시 열면 풀린다).
+- **정리**: World에는 Level 파괴 통지가 없다. 보관 항목은 Level 레코드가 없어지면(`World::GetLevelAsset` StaleHandle) 다음 보관·다시 시도 때 지운다(조회는 없어진 Level을 0으로 본다). handle은 세대가 있어 새 Level과 섞이지 않는다.
+- **sync**: `PrefabPlacementSync::Collect`가 추적 인스턴스 기록과 그 Level의 보관 사본(`PrefabLevelPlacements::CollectFailed`)을 지역 instanceGuid GuidLess 순으로 섞어 낸다(같은 Guid면 추적 먼저 — 같은 상태면 같은 byte). Save 목적이어도 보관 사본의 NestedInstance 검사는 하지 않는다(레벨에서 읽은 원소라 이미 규칙을 지났다). sync 몫이 없는 World(게임)는 지금처럼 원소를 그대로 옮겨 적는다(보관 사본을 더하지 않는다 — 겹친다).
+- **읽기 전용 판정**: `OpenLevel`은 `failedPlacements`만으로 읽기 전용을 정하지 않는다(Warning 로그만). World 배치 hook 계약에 넣는다: sync를 묶은 hook은 spawn이 펼치지 못한 원소를 sync에서 원래 byte 그대로 다시 내거나 Save sync를 거부한다. sync 없는 타입·hook 없는 타입은 World가 원소를 그대로 둔다(지금 규칙). 다만 `failedPlacements`와 `orphanedReferences`가 함께 0이 아니면 읽기 전용이다 — 고아 행이 펼치지 못한 배치의 노드를 가리켰을 수 있고(편입이 어느 배치 몫인지 세지 않는다) 저장하면 그 weak가 null로 남는다. 기존 시험 기대값(`LevelPlacementEditing_SaveSyncsAndOpenExpands` 끝 둘, `PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement`)을 읽기 전용 아님으로 고친다(`PrefabPlacement_ExpandedReferencesRoundTrip`의 hook 없는 열기는 고아가 있어 읽기 전용 그대로).
+- **다시 시도**: `RetryFailedPrefabPlacements(placements, level)` → 아직 펼치지 못한 보관 수. 보관 사본마다(GuidLess 순) `SpawnPrefabPlacement`를 다시 부르고 성공한 것은 보관에서 뺀다. 실패는 Error 로그(`PrefabPlacementSpawnFailed`) 뒤 보관 유지. 잃음 표지는 다시 시도하지 않는다. 오류: 이 World의 Level이 아님 StaleHandle. `RebasePrefabWorldInstances`가 처음에 부른다(prefab을 되살린 저장 뒤 자동으로 돌아옴).
+- **진단**: 보관할 때 지금 Error 로그(`PrefabPlacementSpawnFailed`) 그대로, `PrefabPlacementStats::failed`도 그대로다(다시 시도 실패도 센다). 보관 수 `PrefabLevelPlacements::FailedCount(level)`(잃음 표지 제외).
+- **시험**: `PrefabPlacement_FailedSpawnKeptOnSave`(없는 prefab 배치 → 읽기 전용 아님 → 레벨 저장·다시 읽기 → 원소가 byte 그대로 남음), `PrefabPlacement_FailedSpawnRetried`(prefab을 만든 뒤 다시 시도 → 추적 인스턴스, 보관 빔, 없어진 Level은 StaleHandle·보관 지움), `PrefabPlacement_FailedSpawnOrderDeterministic`(추적·보관 섞인 저장 순서가 instanceGuid 순, 두 번 저장 같은 byte).
 
 ### 16.7 PF7a2 상세 — 재생성 전파
 
@@ -203,3 +206,12 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 - 권장: R1 `RevertPrefabCarriedEntry`는 `unapplied`만 고침, R2 사라진 노드의 삭제 항목은 옮기지 않음을 결정·시험으로, R3 `RebasePrefabInstance`에 세션 목록, R4 본문 훑기는 Level마다 한 번·행을 인스턴스별로 나눔, R5 세션 fill 콜백 `PrefabSessionInputs`·세션 다시 해석도 같은 Private 길, R6 순서는 Level 에셋 AssetId·instanceGuid·세션 인자 순, R7 뒤 단계 실현 메모(16.8절 — PF7e0 신설).
 - 사소: S1 빈틈 3 문장(옵션 수준 migrate 콜백은 있음), S2 UE 행(:2734), S3 빈틈 1·2 확인, S4 표 코드·자손 중복은 집합, S5 "평소 결과가 이김"의 단위(규칙 4).
 - 시험 보강 11건을 16.6·16.6a·16.7절 목록에 넣었다.
+
+### 16.10 PF7a0 구현 기록(개정 3)
+
+- 구현 전 확인으로 16.6a절을 고쳤다: 빈틈 4는 "저장 때 사라짐"이 아니라 "편집기 열기가 배치 실패로 레벨을 읽기 전용으로 잠금"이었다(`LevelEditing.cpp`). 보관과 함께 그 잠금을 풀고, 고아 참조 행이 함께 있으면(펼치지 못한 배치의 노드를 가리켰을 수 있다) 읽기 전용을 남긴다. World 배치 hook 계약(`LevelPlacementHooks::sync` 주석)에 "펼치지 못한 원소를 다시 내거나 Save를 거부"를 넣었다.
+- Runtime `PrefabLevelPlacements`: 보관 표 `failed_`(Level handle·instanceGuid·원소 사본·잃음 오류, GuidLess 순), `OnSpawn` 실패가 `KeepFailed`로 넣음(같은 (Level, Guid)는 바꿈, 사본 실패는 Error 로그 뒤 잃음 표지), `FailedCount`, `CollectFailed`(Save인데 잃음 표지면 그 오류), `RetryFailedPrefabPlacements`. 없어진 Level 항목은 `PruneFailed`가 보관·다시 시도 때 지운다(`World::GetLevelAsset`).
+- PrefabEditor `PrefabPlacementSync::Collect`: 추적 기록과 보관 사본을 GuidLess로 섞어 낸다(같은 Guid면 추적 먼저).
+- LevelAssetsEditor `OpenLevel`: 읽기 전용 판정에서 배치 실패만으로는 빼고(Warning 로그), 배치 실패와 고아가 함께면 읽기 전용.
+- 시험(새 파일 `PrefabPlacementFailedTests.cpp`): `PrefabPlacement_FailedSpawnKeptOnSave`(없는 prefab 둘 — sync 없이 쓴 본문과 sync 저장 본문이 같은 byte, 두 번 열어도), `PrefabPlacement_FailedSpawnRetried`(실패 다시 시도는 보관 유지·Stats failed, prefab을 만든 뒤 다시 시도 → 추적, 모르는 Level StaleHandle, 파괴한 서브 Level의 보관 지움), `PrefabPlacement_FailedSpawnOrderDeterministic`(거꾸로 쓴 기록 → 저장·Tryout sync 모두 instanceGuid 순, 두 번 저장 같은 byte). 기존 기대값 고침: `LevelPlacementEditing_SaveSyncsAndOpenExpands`(hook 오류·hook 없음 — 읽기 전용 아님, Save sync가 원소를 그대로 둠), `PrefabPlacement_OpenWarnsOnRevisionAndSkipsFailedPlacement`(읽기 전용 아님·보관 2). 잃음 표지(사본 할당 실패)는 할당 실패 주입 장치가 없어 시험하지 않는다.
+- 확인: EngineTests Debug 빌드 PASS, Prefab 286·World 386·Level 130 실패 0.

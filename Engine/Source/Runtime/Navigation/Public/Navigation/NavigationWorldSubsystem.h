@@ -125,8 +125,6 @@ private:
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
     // 실행 중 갱신이 실패했을 때(색인·대기·commit) Warning 뒤 다음 Tick 전체 다시 짓기를 건다.
     void RequestFullRebuild(const char* reason, ErrorCode error) noexcept;
-    // 색인을 비우고 components(handle 순)로 다시 채운다(표지도 다시 맞춘다). 영역·대기를 비운다.
-    Result<void> FillIndex(Span<const ObjectHandle> components) noexcept;
     // 쌓인 dirty 영역을 agent마다 대기 tile로 바꾼다.
     void QueueDirtyTiles() noexcept;
     // agent마다 대기 tile을 앞에서 몇 개 다시 지어 commit한다.
