@@ -253,6 +253,11 @@ TEST(InspectorAssetRef_ValueCell) {
     CellSetup setup(scene.fixture, source);
     REQUIRE(setup.ready);
 
+    // AssetId·Soft는 에셋 칸 폭이다(UE SPropertyEditorAsset).
+    CHECK(Describe(source, source.FindKey(IconRow)).valueWidth == ui::PropertyGridAssetValueWidth);
+    CHECK(Describe(source, source.FindKey(AnyAssetRow)).valueWidth ==
+          ui::PropertyGridAssetValueWidth);
+
     SharedPtr<ui::Element> cell;
     ui::HorizontalStack* line = MakeLine(scene.fixture, source, IconRow, cell);
     REQUIRE(line != nullptr);
