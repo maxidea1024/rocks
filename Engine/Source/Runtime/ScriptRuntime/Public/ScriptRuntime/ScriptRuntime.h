@@ -157,6 +157,26 @@ public:
     //   if (closed && closed.Value() != 0) { /* Error 로그 */ }
     Result<uint32> CloseSession() noexcept;
 
+    // World가 끝났을 때 session을 연 채로 그 World와의 묶음을 푼다(16장 20.1절 g1-D3 — travel):
+    // CloseSession과 같은 host 정리를 하되 VM은 ReleaseWorldState로 엔진 객체 상태만 버리고, 문맥
+    // 객체를 비운 뒤 host를 묶이지 않음으로 둔다. 모듈·클래스 등록·캡처·VM session은 남는다. 결과는
+    // 떼기 전 붙어 있던 instance 수다(0이 아니면 호출자가 버그 신호로 알린다). 실패: 수명 진입 안
+    // WrongContext.
+    //   (void)world.Shutdown();
+    //   auto released = runtime.ReleaseWorld();          // 다음 World의 BindRegistry까지 묶이지
+    //   않음 (void)runtime.BindRegistry(next.Objects(), next.Access());
+    Result<uint32> ReleaseWorld() noexcept;
+
+    // 묶이지 않은 runtime을 registry에 다시 묶는다(g1-D3). registry의 TypeRegistry는 이 runtime을
+    // 만든 Registry의 것이어야 한다(클래스 등록·묶음 lease가 거기 있다). 실패: 수명 진입 안
+    // WrongContext, 이미 묶임·다른 TypeRegistry·붙은 instance가 남음은 InvalidArgument(원인 로그).
+    Result<void> BindRegistry(ObjectRegistry& registry, const ObjectAccessContext& access) noexcept;
+
+    // Registry에 묶였는지다(ReleaseWorld 뒤 BindRegistry 전에는 거짓).
+    bool Bound() const noexcept {
+        return host_.Bound();
+    }
+
     // ---- 엔진 수명 통로(Docs/Design/ScriptRuntime/11-EI3-Plan.ko.md 14절 EI3b1b) ----
     //
     // RegisterClasses가 Sparks 클래스의 수명 칸(RuntimeExternalInstanceOps lifecycle)을 채우고,
@@ -384,8 +404,13 @@ private:
     void RollbackEnums(usize first) noexcept;
     // first 뒤에 등록한 Sparks struct를 역순으로 해제하고 host 배치를 은퇴시킨다(12절 EI2f8e3d).
     void RollbackStructs(usize first) noexcept;
+    // VM에서 모두 뗀 뒤 host instance 표·대기열·Start 작업 목록·관찰자 대기열을 비운다
+    // (CloseSession·ReleaseWorld — 이벤트 블록을 먼저 놓는다).
+    void ClearInstanceTables() noexcept;
 
     Allocator* allocator_;
+    // 만든 Registry의 TypeRegistry다(BindRegistry가 같은지 본다 — 클래스 등록이 여기 있다).
+    TypeRegistry* types_ = nullptr;
     ScriptHost host_;
     Array<UniquePtr<sparks::VmLinkedModule>> modules_;
     Array<UniquePtr<detail::ScriptClassRecord>> classes_;

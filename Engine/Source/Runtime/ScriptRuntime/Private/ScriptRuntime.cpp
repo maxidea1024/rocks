@@ -27,9 +27,9 @@ bool GoneOrDestroyed(ErrorCode error) noexcept {
 
 ScriptRuntime::ScriptRuntime(Allocator& allocator, ObjectRegistry& registry,
                              const ObjectAccessContext& access) noexcept
-    : allocator_(&allocator), host_(allocator, registry, access), modules_(allocator),
-      classes_(allocator), enums_(allocator), structs_(allocator), instances_(allocator),
-      eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
+    : allocator_(&allocator), types_(&registry.Types()), host_(allocator, registry, access),
+      modules_(allocator), classes_(allocator), enums_(allocator), structs_(allocator),
+      instances_(allocator), eventKeys_(allocator), eventScalars_(allocator), eventRefs_(allocator),
       eventBuffers_(allocator), dirty_(allocator), flushing_(allocator), notifying_(allocator),
       starts_(allocator), startsDone_(allocator), session_(allocator, &host_) {
     host_.SetFieldWriteSink(&ScriptRuntime::OnScriptFieldWritten, this);

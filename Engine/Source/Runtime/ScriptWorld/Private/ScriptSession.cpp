@@ -17,11 +17,16 @@ ScriptSession::ScriptSession(Allocator& allocator) noexcept
 }
 
 ScriptSession::~ScriptSession() noexcept {
-    if (runtime_) {
+    if (world_ != nullptr) {
         Log::Error(LogScriptWorld,
                    "Script session destroyed while bound to a World; call EndWorld after "
                    "World::Shutdown first");
         platform::Fatal("Script session destroyed while bound to a World");
+    }
+
+    // travel 뒤 남은 runtime은 여기서 닫는다(g1-D4). 닫지 못하면 등록이 runtime을 가리킨 채 남는다.
+    if (runtime_ && !Close()) {
+        platform::Fatal("Script session could not close its script runtime");
     }
 }
 
@@ -57,23 +62,35 @@ Result<void> ScriptSession::AddModule(const sparks::BytecodeModule& module,
         return reserved;
     }
 
-    if (runtime_) {
+    // 묶인 runtime에만 바로 등록한다(g1-D5 — 묶이지 않았으면 다음 BindWorld가 등록한다).
+    const bool now = runtime_ && world_ != nullptr && registered_ == modules_.Size();
+    if (now) {
         if (auto registered = Register(module, reason); !registered) {
             return registered;
         }
     }
 
-    return modules_.TryPushBack(&module);
+    if (auto pushed = modules_.TryPushBack(&module); !pushed) {
+        return pushed; // 자리를 잡았으므로 오지 않는다
+    }
+
+    registered_ += now ? 1 : 0;
+    return Result<void>::Success();
 }
 
 Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) noexcept {
-    if (runtime_) {
+    if (world_ != nullptr) {
         Log::Error(LogScriptWorld,
                    "Script session is already bound to World {Bound}; it cannot also bind World "
                    "{World} (one World per session until travel support)",
                    world_->Name(), world.Name());
         reason.Append("the script session is already bound to a World");
         return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    // travel 뒤 남은 runtime은 다시 묶는다(g1-D4).
+    if (runtime_) {
+        return Rebind(world, reason);
     }
 
     auto created = UniquePtr<ScriptRuntime>::TryMake(*allocator_, *allocator_, world.Objects(),
@@ -111,14 +128,56 @@ Result<void> ScriptSession::BindWorld(World& world, StringBuilderBase& reason) n
         return registered;
     }
 
-    runtime_->SetStartObserver(&OnStartCompleted, &world);
+    registered_ = modules_.Size();
+    SetWorldCallbacks(&world);
+    world_ = &world;
+    return Result<void>::Success();
+}
+
+void ScriptSession::SetWorldCallbacks(World* world) noexcept {
+    if (world == nullptr) {
+        runtime_->SetEntryBoundary(nullptr, nullptr, nullptr);
+        runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
+        runtime_->Host().SetLifetimeBundleQuery(nullptr, nullptr);
+        runtime_->SetStartObserver(nullptr, nullptr);
+        runtime_->SetTickStopObserver(nullptr, nullptr);
+        return;
+    }
+
+    runtime_->SetStartObserver(&OnStartCompleted, world);
     // Tick 계열 fault·격리는 그 객체의 외부 Tick 등록을 뺀다(EI3b2 D5 — C++ Tick은 남는다).
-    runtime_->SetTickStopObserver(&OnTicksStopped, &world);
+    runtime_->SetTickStopObserver(&OnTicksStopped, world);
     // 스크립트 진입 안 파괴·활성 전환은 스크립트 단계 끝에 적용되고, 적용된 파괴 대기는 스크립트가
     // null로 읽는다(EI3b2 D2·D4 — EngineRuntime 7.4절 ERD104).
-    runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, &world);
-    runtime_->Host().SetPendingDestroyQuery(&QueryPendingDestroy, &world);
-    runtime_->Host().SetLifetimeBundleQuery(&QueryOwningActor, &world);
+    runtime_->SetEntryBoundary(&OnEntryBegin, &OnEntryEnd, world);
+    runtime_->Host().SetPendingDestroyQuery(&QueryPendingDestroy, world);
+    runtime_->Host().SetLifetimeBundleQuery(&QueryOwningActor, world);
+}
+
+Result<void> ScriptSession::Rebind(World& world, StringBuilderBase& reason) noexcept {
+    if (auto bound = runtime_->BindRegistry(world.Objects(), world.Access()); !bound) {
+        reason.Append("the kept script runtime could not bind the registry of World ");
+        reason.Append(world.Name());
+        return bound; // 원인은 runtime 로그(다른 TypeRegistry 등)
+    }
+
+    // travel 사이에 더한 모듈을 넣은 순서로 등록한다(g1-D5). 실패한 모듈은 목록에서 빼고 묶음을
+    // 다시 푼다(World 초기화 실패 — 앞서 등록한 모듈은 남는다).
+    while (registered_ < modules_.Size()) {
+        if (auto registered = Register(*modules_[registered_], reason); !registered) {
+            Log::Error(LogScriptWorld,
+                       "Script session dropped a module added while unbound; World {World} is not "
+                       "bound ({Error})",
+                       world.Name(), ErrorCodeName(registered.Error()));
+            static_cast<void>(modules_.TryRemoveAt(registered_));
+            static_cast<void>(runtime_->ReleaseWorld());
+            return registered;
+        }
+
+        ++registered_;
+    }
+
+    SetWorldCallbacks(&world);
     world_ = &world;
     return Result<void>::Success();
 }
@@ -149,7 +208,7 @@ Result<void> ScriptSession::DefineActorEvents() noexcept {
     return Result<void>::Success();
 }
 
-Result<void> ScriptSession::EndWorld(World& world) noexcept {
+Result<void> ScriptSession::EndWorld(World& world, ScriptWorldEnd end) noexcept {
     if (world_ != &world) {
         Log::Error(LogScriptWorld,
                    "Script session EndWorld got World {World}, which is not the bound World",
@@ -163,6 +222,29 @@ Result<void> ScriptSession::EndWorld(World& world) noexcept {
                    "registry is still open",
                    world.Name());
         return Result<void>::Failure(ErrorCode::WrongContext);
+    }
+
+    // travel: 묶음만 풀고 runtime·VM session·등록을 남긴다(g1-D4).
+    if (end == ScriptWorldEnd::Travel) {
+        auto released = runtime_->ReleaseWorld();
+        if (!released) {
+            Log::Error(LogScriptWorld,
+                       "Script session could not release World {World} from its script runtime "
+                       "({Error}); it stays bound",
+                       world.Name(), ErrorCodeName(released.Error()));
+            return Result<void>::Failure(released.Error());
+        }
+
+        if (released.Value() != 0) {
+            Log::Error(LogScriptWorld,
+                       "Script session of World {World} still had {Count} script instances "
+                       "attached after the World ended; they were detached without hooks ({Code})",
+                       world.Name(), released.Value(), DiagScriptInstancesLeftAtEndWorld);
+        }
+
+        SetWorldCallbacks(nullptr);
+        world_ = nullptr;
+        return Result<void>::Success();
     }
 
     // World가 끝나 엔진 객체가 없으니 붙은 instance가 남았으면 bridge 버그다: 알리고 hook 없이
@@ -192,13 +274,43 @@ Result<void> ScriptSession::EndWorld(World& world) noexcept {
     }
 
     // World를 가리키는 콜백을 먼저 푼다(runtime 소멸 전 — D6 순서).
-    runtime_->SetEntryBoundary(nullptr, nullptr, nullptr);
-    runtime_->Host().SetPendingDestroyQuery(nullptr, nullptr);
-    runtime_->Host().SetLifetimeBundleQuery(nullptr, nullptr);
-    runtime_->SetStartObserver(nullptr, nullptr);
-    runtime_->SetTickStopObserver(nullptr, nullptr);
+    SetWorldCallbacks(nullptr);
     runtime_.Reset();
+    registered_ = 0;
     world_ = nullptr;
+    return Result<void>::Success();
+}
+
+Result<void> ScriptSession::Close() noexcept {
+    if (world_ != nullptr) {
+        Log::Error(LogScriptWorld,
+                   "Script session Close called while bound to World {World}; end the World first",
+                   world_->Name());
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    if (!runtime_) {
+        return Result<void>::Success();
+    }
+
+    auto closed = runtime_->CloseSession();
+    if (!closed) {
+        Log::Error(LogScriptWorld, "Script session could not close its script runtime ({Error})",
+                   ErrorCodeName(closed.Error()));
+        return Result<void>::Failure(closed.Error());
+    }
+
+    // travel 뒤에는 묶인 World가 없으니 붙은 instance도 없다(ReleaseWorld가 뗐다).
+    if (auto unregistered = runtime_->UnregisterClasses(); !unregistered) {
+        Log::Error(LogScriptWorld,
+                   "Script session could not unregister its script classes ({Error}); it stays "
+                   "open",
+                   ErrorCodeName(unregistered.Error()));
+        return unregistered;
+    }
+
+    runtime_.Reset();
+    registered_ = 0;
     return Result<void>::Success();
 }
 
