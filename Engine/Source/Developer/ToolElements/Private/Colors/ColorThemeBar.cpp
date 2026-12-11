@@ -1,6 +1,8 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Text/StringBuilder.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiCore/DragEvent.h>
 #include <UiCore/PaintList.h>
 #include <UiCore/Styles/CoreIcons.h>
@@ -33,23 +35,49 @@ constexpr LogCategory LogColorThemeBar{"UiFramework.ColorThemes"};
 // 툴팁 세로 줄 수 상한(견본·레이블·수치·A)이다.
 constexpr usize ThemeToolTipRows = 4;
 
-// 글자(영어 — 실행 메시지, UE LOCTEXT와 같은 문구)다.
-constexpr StringView EmptyThemeText = "No Colors Added Yet";
-constexpr StringView ComboToolTipText = "Color Theme Options";
-constexpr StringView AddToolTipText = "Add the currently selected color to the current color theme";
-constexpr StringView ThemeRecentsLabel = "Recents";
-constexpr StringView SavedThemesHeading = "Saved Color Themes";
-constexpr StringView CreateThemeLabel = "Create New Theme";
-constexpr StringView EditThemeHeading = "Edit Current Theme";
-constexpr StringView ThemeRenameLabel = "Rename";
-constexpr StringView ThemeDuplicateLabel = "Duplicate";
-constexpr StringView ThemeDeleteLabel = "Delete";
-constexpr StringView ThemeSetLabelLabel = "Set Label...";
-constexpr StringView ThemeMoveToFrontLabel = "Move to Front";
-constexpr StringView ThemeNamePrompt = "Theme Name";
-constexpr StringView ColorLabelPrompt = "Color Label";
-constexpr StringView EmptyNameError = "A theme name cannot be empty";
-constexpr StringView LongNameError = "A theme name can be at most 128 characters";
+// 표시 문구다(창 언어를 따른다, UE LOCTEXT와 같은 문구).
+constexpr TextLiteral EmptyThemeText =
+    Loc("ToolElements.ColorThemeBar.Empty", "No Colors Added Yet");
+constexpr TextLiteral ComboToolTipText =
+    Loc("ToolElements.ColorThemeBar.OptionsToolTip", "Color Theme Options");
+constexpr TextLiteral AddToolTipText =
+    Loc("ToolElements.ColorThemeBar.AddToolTip",
+        "Add the currently selected color to the current color theme");
+constexpr TextLiteral ThemeRecentsLabel = Loc("ToolElements.ColorThemeBar.Recents", "Recents");
+constexpr TextLiteral SavedThemesHeading =
+    Loc("ToolElements.ColorThemeBar.SavedThemes", "Saved Color Themes");
+constexpr TextLiteral CreateThemeLabel =
+    Loc("ToolElements.ColorThemeBar.CreateTheme", "Create New Theme");
+constexpr TextLiteral EditThemeHeading =
+    Loc("ToolElements.ColorThemeBar.EditTheme", "Edit Current Theme");
+constexpr TextLiteral ThemeRenameLabel = Loc("ToolElements.ColorThemeBar.Rename", "Rename");
+constexpr TextLiteral ThemeDuplicateLabel =
+    Loc("ToolElements.ColorThemeBar.Duplicate", "Duplicate");
+constexpr TextLiteral ThemeDeleteLabel = Loc("ToolElements.ColorThemeBar.Delete", "Delete");
+constexpr TextLiteral ThemeSetLabelLabel =
+    Loc("ToolElements.ColorThemeBar.SetLabel", "Set Label...");
+constexpr TextLiteral ThemeMoveToFrontLabel =
+    Loc("ToolElements.ColorThemeBar.MoveToFront", "Move to Front");
+constexpr TextLiteral ThemeNamePrompt =
+    Loc("ToolElements.ColorThemeBar.ThemeNamePrompt", "Theme Name");
+constexpr TextLiteral ColorLabelPrompt =
+    Loc("ToolElements.ColorThemeBar.ColorLabelPrompt", "Color Label");
+constexpr TextLiteral EmptyNameError =
+    Loc("ToolElements.ColorThemeBar.EmptyNameError", "A theme name cannot be empty");
+constexpr TextLiteral LongNameError =
+    Loc("ToolElements.ColorThemeBar.LongNameError", "A theme name can be at most {Max} characters",
+        {.note = "Max is the longest allowed theme name in characters."});
+// 견본 툴팁 수치 줄과 채널 글자다(UE SColorThemes "{Identifier}: {Value}"·Red "R" 등).
+constexpr TextLiteral ThemeToolTipLineText =
+    Loc("ToolElements.ColorThemeBar.ToolTipLine", "{Identifier}: {Value}",
+        {.note = "One color channel in the swatch tooltip, such as R: 0.50."});
+constexpr TextLiteral ThemeChannelRed = Loc("ToolElements.ColorThemeBar.ChannelR", "R");
+constexpr TextLiteral ThemeChannelGreen = Loc("ToolElements.ColorThemeBar.ChannelG", "G");
+constexpr TextLiteral ThemeChannelBlue = Loc("ToolElements.ColorThemeBar.ChannelB", "B");
+constexpr TextLiteral ThemeChannelHue = Loc("ToolElements.ColorThemeBar.ChannelH", "H");
+constexpr TextLiteral ThemeChannelSaturation = Loc("ToolElements.ColorThemeBar.ChannelS", "S");
+constexpr TextLiteral ThemeChannelValue = Loc("ToolElements.ColorThemeBar.ChannelV", "V");
+constexpr TextLiteral ThemeChannelAlpha = Loc("ToolElements.ColorThemeBar.ChannelA", "A");
 
 // 네 변(모서리)이 같은 값이다.
 Vec4 Uniform(float value) noexcept {
@@ -64,13 +92,17 @@ Delegate<bool()> ThemeMenuChecked(bool checked) noexcept {
     return Delegate<bool()>::CreateLambda([checked]() noexcept { return checked; });
 }
 
-// 이름 검사(25.7절 — 빈 이름 거부, 128자 한도)다.
-StringView VerifyThemeName(StringView name) noexcept {
+// 이름 검사(25.7절 — 빈 이름 거부, 128자 한도)다. 받아들이면 빈 Text다.
+Text VerifyThemeName(StringView name) noexcept {
     if (name.IsEmpty()) {
         return EmptyNameError;
     }
 
-    return IsValidColorThemeName(name) ? StringView{} : LongNameError;
+    if (IsValidColorThemeName(name)) {
+        return Text();
+    }
+
+    return LongNameError.Format({{"Max", MaxThemeNameLength}});
 }
 
 } // namespace
@@ -103,20 +135,8 @@ ColorThemeBar::~ColorThemeBar() noexcept {
     }
 }
 
-Result<SharedPtr<TextLabel>> ColorThemeBar::MakeLabel(StringView value, float fontSize) noexcept {
-    auto label = SharedPtr<TextLabel>::TryMake(allocator_, allocator_);
-    if (!label) {
-        return label;
-    }
-
-    Text text = Text::FromValue(value);
-
-    auto shaped = shaper_->Shape(*label.Value(), text, fontSize);
-    if (!shaped) {
-        return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
-    }
-
-    return label;
+Result<SharedPtr<TextLabel>> ColorThemeBar::MakeLabel(const Text& value, float fontSize) noexcept {
+    return MakePlainLabel(allocator_, shaper_, value, fontSize);
 }
 
 Result<SharedPtr<Image>> ColorThemeBar::MakeIcon(VectorImageKey icon) noexcept {
@@ -250,7 +270,7 @@ Result<void> ColorThemeBar::BuildCombo() noexcept {
         return padded;
     }
 
-    return SetTextToolTip(*combo_, allocator_, shaper_, Text::FromValue(ComboToolTipText));
+    return SetTextToolTip(*combo_, allocator_, shaper_, ComboToolTipText);
 }
 
 Result<void> ColorThemeBar::BuildAddButton() noexcept {
@@ -276,7 +296,7 @@ Result<void> ColorThemeBar::BuildAddButton() noexcept {
     addButton_->SetOnClicked(
         Delegate<void()>::CreateLambda([this]() noexcept { AddActiveColor(); }));
     ApplyButtonStyles();
-    return SetTextToolTip(*addButton_, allocator_, shaper_, Text::FromValue(AddToolTipText));
+    return SetTextToolTip(*addButton_, allocator_, shaper_, AddToolTipText);
 }
 
 void ColorThemeBar::ApplyButtonStyles() noexcept {
@@ -851,15 +871,13 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcep
     const LinearColor hsv = ShownColor(index);
     const LinearColor rgb = HsvToLinearColor(hsv);
     const float fontSize = ToolTipTextSize(*this);
-    const auto line = [&](StringView name, float value) noexcept -> Result<SharedPtr<TextLabel>> {
+    // 수치는 자릿수를 정한 실행 중 값이라 FromValue다(Text 숫자 서식에 자릿수 선택이 없다).
+    const auto line = [&](const TextLiteral& name,
+                          float value) noexcept -> Result<SharedPtr<TextLabel>> {
         char digits[ColorToolTipNumberCapacity] = {};
-        StringBuilder<> text(allocator_);
-        if (!text.TryAppend(name) || !text.TryAppend(": ") ||
-            !text.TryAppend(WriteColorToolTipNumber(value, digits))) {
-            return Result<SharedPtr<TextLabel>>::Failure(ErrorCode::OutOfMemory);
-        }
-
-        return MakeLabel(text.View(), fontSize);
+        const Text number = Text::FromValue(WriteColorToolTipNumber(value, digits));
+        return MakeLabel(ThemeToolTipLineText.Format({{"Identifier", name}, {"Value", number}}),
+                         fontSize);
     };
     auto block = SharedPtr<ColorBlock>::TryMake(allocator_, allocator_);
     if (!block) {
@@ -878,13 +896,13 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcep
     }
 
     // H는 반올림한다(UE — 선택기 H 칸 값과 맞춘다).
-    auto red = line("R", rgb.r);
-    auto green = line("G", rgb.g);
-    auto blue = line("B", rgb.b);
-    auto hue = line("H", math::Floor(hsv.r + 0.5f));
-    auto saturation = line("S", hsv.g);
-    auto value = line("V", hsv.b);
-    auto alpha = line("A", rgb.a);
+    auto red = line(ThemeChannelRed, rgb.r);
+    auto green = line(ThemeChannelGreen, rgb.g);
+    auto blue = line(ThemeChannelBlue, rgb.b);
+    auto hue = line(ThemeChannelHue, math::Floor(hsv.r + 0.5f));
+    auto saturation = line(ThemeChannelSaturation, hsv.g);
+    auto value = line(ThemeChannelValue, hsv.b);
+    auto alpha = line(ThemeChannelAlpha, rgb.a);
     auto left = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto right = SharedPtr<VerticalStack>::TryMake(allocator_, allocator_);
     auto values = SharedPtr<HorizontalStack>::TryMake(allocator_, allocator_);
@@ -918,7 +936,7 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchToolTip(usize index) noexcep
     const StringView labelText = ShownLabel(index);
     SharedPtr<TextLabel> label;
     if (ready && !labelText.IsEmpty()) {
-        auto made = MakeLabel(labelText, fontSize);
+        auto made = MakeLabel(Text::FromValue(labelText), fontSize);
         if (!made) {
             return Result<SharedPtr<Element>>::Failure(made.Error());
         }
@@ -973,12 +991,12 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeThemeMenu() noexcept {
     MenuBuilder menu(context.Value(), combo_.Get());
     const Optional<usize> current = store_->CurrentTheme();
     menu.BeginSection();
-    menu.AddEntry(Text::FromValue(ThemeRecentsLabel), {.execute = Delegate<void()>::CreateLambda(
-                                                           [this]() noexcept { SelectTheme({}); }),
-                                                       .isChecked = ThemeMenuChecked(!current),
-                                                       .check = MenuCheckKind::Radio,
-                                                       .icon = icons::Recent});
-    menu.BeginSection(Text::FromValue(SavedThemesHeading));
+    menu.AddEntry(ThemeRecentsLabel, {.execute = Delegate<void()>::CreateLambda(
+                                          [this]() noexcept { SelectTheme({}); }),
+                                      .isChecked = ThemeMenuChecked(!current),
+                                      .check = MenuCheckKind::Radio,
+                                      .icon = icons::Recent});
+    menu.BeginSection(SavedThemesHeading);
     for (usize i = 0; i < store_->ThemeCount(); ++i) {
         menu.AddEntry(
             Text::FromValue(store_->Theme(i).name.View()),
@@ -989,23 +1007,22 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeThemeMenu() noexcept {
     }
 
     menu.BeginSection();
-    menu.AddEntry(Text::FromValue(CreateThemeLabel),
+    menu.AddEntry(CreateThemeLabel,
                   {.execute = Delegate<void()>::CreateRaw(this, &ColorThemeBar::CreateTheme),
                    .icon = icons::Plus});
-    menu.BeginSection(Text::FromValue(EditThemeHeading));
+    menu.BeginSection(EditThemeHeading);
     const bool theme = current.HasValue();
-    menu.AddEntry(Text::FromValue(ThemeRenameLabel),
-                  {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
-                       auto opened = BeginRenameTheme();
-                       if (!opened) {
-                           Report("rename the theme", opened.Error());
-                       }
-                   }),
-                   .canExecute = ThemeMenuEnabled(theme)});
-    menu.AddEntry(Text::FromValue(ThemeDuplicateLabel),
+    menu.AddEntry(ThemeRenameLabel, {.execute = Delegate<void()>::CreateLambda([this]() noexcept {
+                                         auto opened = BeginRenameTheme();
+                                         if (!opened) {
+                                             Report("rename the theme", opened.Error());
+                                         }
+                                     }),
+                                     .canExecute = ThemeMenuEnabled(theme)});
+    menu.AddEntry(ThemeDuplicateLabel,
                   {.execute = Delegate<void()>::CreateRaw(this, &ColorThemeBar::DuplicateTheme),
                    .canExecute = ThemeMenuEnabled(theme)});
-    menu.AddEntry(Text::FromValue(ThemeDeleteLabel),
+    menu.AddEntry(ThemeDeleteLabel,
                   {.execute = Delegate<void()>::CreateRaw(this, &ColorThemeBar::DeleteTheme),
                    .canExecute = ThemeMenuEnabled(theme),
                    .icon = icons::Delete});
@@ -1049,14 +1066,14 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchMenu() noexcept {
     MenuBuilder menu(context.Value(), contextAnchor_.Get());
     const usize index = menuSwatch_;
     const usize themeIndex = theme.Value();
-    menu.AddEntry(Text::FromValue(ThemeSetLabelLabel),
+    menu.AddEntry(ThemeSetLabelLabel,
                   {.execute = Delegate<void()>::CreateLambda([this, index]() noexcept {
                        auto opened = BeginSetLabel(index);
                        if (!opened) {
                            Report("edit the color label", opened.Error());
                        }
                    })});
-    menu.AddEntry(Text::FromValue(ThemeMoveToFrontLabel),
+    menu.AddEntry(ThemeMoveToFrontLabel,
                   {.execute = Delegate<void()>::CreateLambda([this, themeIndex, index]() noexcept {
                        auto moved = store_->MoveColorToFront(themeIndex, index);
                        if (!moved) {
@@ -1064,7 +1081,7 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeSwatchMenu() noexcept {
                        }
                    }),
                    .canExecute = ThemeMenuEnabled(index > 0)});
-    menu.AddEntry(Text::FromValue(ThemeDeleteLabel),
+    menu.AddEntry(ThemeDeleteLabel,
                   {.execute = Delegate<void()>::CreateLambda([this, themeIndex, index]() noexcept {
                        auto removed = store_->RemoveColor(themeIndex, index);
                        if (!removed) {
@@ -1129,7 +1146,7 @@ Result<SharedPtr<Element>> ColorThemeBar::MakeEntryPopup() noexcept {
     }
 
     TextEntryPopup::Args args;
-    args.label = Text::FromValue(rename ? ThemeNamePrompt : ColorLabelPrompt);
+    args.label = rename ? ThemeNamePrompt : ColorLabelPrompt;
     args.text = rename ? store_->Theme(entryIndex_).name.View() : ShownLabel(entryIndex_);
     args.fontSize = fontSize_;
     if (rename) {

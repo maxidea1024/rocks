@@ -1,5 +1,6 @@
 #pragma once
 
+#include "SandboxShowcase.h"
 #include "ScreenHost.h"
 
 #include <Base/Guid.h>
@@ -22,6 +23,11 @@ struct EngineHostOptions {
     // 카메라 앞에 자기 재질 슬롯으로 표시할 쿠킹된 정적 메시다.
     rocks::Guid previewMesh{};
     rocks::Transform previewPlacement{rocks::Quatd::Identity(), {400, 0, 0}, rocks::Vec3d::One()};
+    // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — capture 시험이 사람
+    // 입력에 흔들리지 않게).
+    bool ignoreInput = false;
+    // 기본 맵 대신 채울 쇼케이스다(`--showcase <name>` — Docs/Design/MaterialSystem 20장).
+    SandboxShowcase showcase = SandboxShowcase::None;
     // Engine branch 설정 파일(JSON)이다. 엔진 층 파일 다음 Project 층으로 읽는다(log.*는 "Settings"
     // 섹션). null이면 읽지 않는다.
     const char* configPath = nullptr;
@@ -74,5 +80,10 @@ int RunEngineHost(rocks::launch::ApplicationContext& context,
 // stderr의 엔진 시작·Run 종료·종료 줄을 확인하고, 설정 파일(Sync·파일 기록)로 다시 띄워 로그 파일에
 // 종료 줄이 남는지 확인한다(창·GPU가 필요 없다). 실패 수를 돌려준다.
 rocks::uint32 RunEngineHostSelfTest() noexcept;
+
+// 머티리얼 쇼케이스 화면 시험만 돈다(`--showcase-self-test` — Docs/Design/MaterialSystem 20.6절,
+// RunEngineHostSelfTest에도 들어 있다). 통과 0, 실패 1, TestContent 쿠킹이 없어 돌지 않았으면
+// NOT RUN을 찍고 2다.
+rocks::uint32 RunMaterialShowcaseSelfTest() noexcept;
 
 } // namespace sandbox

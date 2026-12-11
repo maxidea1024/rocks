@@ -46,6 +46,7 @@
 | MS8 | SF3 표면(고급 shading model preset·slab 직접 입력·표면 연산 — 번역·쿠킹은 MS2d에서 끝, 12.11절 개정 79). 남은 profile 에셋·toon은 렌더러 단계 | 기준 영상(Renderer RS9), GLES Deferred 거르기(결정 RN4) | MAT4 |
 | MS9 | SF4 여러 closure 저장, Hair(P3). LS1 끝(LS1a 표면 연산 한도 — 6.11절 개정 82, LS-G3 Blendable 완전 단순화 — 개정 83, Adaptive 예산 루프·저장 배치 결과 — 개정 84). 남은 closure 여럿 내보내기는 렌더 LS2와 함께 | 필수 후속 [LayeredSurface](../LayeredSurface.ko.md)(LS1은 SF3 뒤)·계획 11.1절 P3 gate 판정 | 필수 후속 |
 | MS10 | 핀 UE 표시 이름의 빈틈(UnrealExchange UXR13, 19.13.3절 개정 81): 정적 핀 표시 이름을 동적 핀 함수가 속성·연결에 따라 바꿈(`PinList::SetDisplayName`), Operator 27번째부터 "Input <n>" | 노드마다 속성·연결 값별 표시 이름 시험(UE GetInputName과 같은 글자), 키·순서 불변 | — |
+| MSC | 머티리얼 쇼케이스(20장 — SC1–SC5): Sandbox에서 지금까지 구축한 머티리얼 기능을 전시대로 보인다 | 20.7절 |
 
 ### 15.3 시험
 

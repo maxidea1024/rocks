@@ -253,7 +253,12 @@ TEST(ToolElements_ColorThemeBarMenuLabelAndRenamePopups) {
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Delete)));
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Enter)));
     REQUIRE(bench.bar->EntryPopup());
-    CHECK(!bench.bar->EntryPopup()->ErrorText().IsEmpty());
+    // 검사기 오류는 Loc 문구 Text이고 상자에 보인다. 받아들일 글자를 치면 지워진다.
+    CHECK(bench.bar->EntryPopup()->ErrorText().SourcePattern() == "A theme name cannot be empty");
+    CHECK(bench.bar->EntryPopup()->Box()->HasError());
+    bench.Type("W");
+    CHECK(bench.bar->EntryPopup()->ErrorText().IsEmpty());
+    CHECK(!bench.bar->EntryPopup()->Box()->HasError());
     CHECK(bench.store.Theme(0).name.View() == DefaultColorThemeName);
     REQUIRE(bench.app.RouteKey(0, input::InputEvent::KeyDown(input::Key::Escape)));
     CHECK(!bench.bar->EntryPopup());
