@@ -28,8 +28,6 @@ inline constexpr float PropertyGridCategoryStripe = 2.0f;
 inline constexpr float PropertyGridHighlightBorder = 1.0f;
 // 복사·붙여넣기 맥박 시간(초)이다.
 inline constexpr double PropertyGridPulseSeconds = 0.5;
-// 배열 값 칸 폭이다.
-inline constexpr float PropertyGridArrayValueWidth = 170.0f;
 // 스크롤 막대 칸 폭이다(UE SDetailsView SBox WidthOverride 16 — DetailsViewStyle.h 306–311행). 칸은
 // 목록 막대 Reserve이고 막대(스타일 두께)는 칸 가운데다(38장·35.13).
 inline constexpr float PropertyGridScrollBarWidth = 16.0f;

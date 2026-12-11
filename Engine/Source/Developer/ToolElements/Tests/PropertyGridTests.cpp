@@ -1,5 +1,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
 #include <ToolElements/Private/PropertyGrid/PropertyGridPropertyRow.h>
@@ -289,6 +290,7 @@ public:
             out.displayName = "Tags";
             out.readOnly = tagsReadOnly;
             out.fixedCount = tagsFixed;
+            out.valueWidth = tagsWidth;
             return true;
         case CastShadowKey:
             out.displayName = "Cast Shadow";
@@ -495,6 +497,8 @@ public:
     // Location 행의 값 칸 폭과 값 부품 원하는 폭이다(35.16절).
     Optional<PropertyGridValueWidth> locationWidth{};
     float locationContentWidth = GridValueContentWidth;
+    // Tags 머리의 값 칸 폭이다(비우면 격자 기본 170 — 35.17절 5).
+    Optional<PropertyGridValueWidth> tagsWidth{};
     uint32 tagCount = 2;
     uint32 editConditionChanges = 0;
     bool duplicate = false;
@@ -1508,6 +1512,8 @@ TEST(ToolElements_PropertyGridValueWidth) {
         {PropertyGridBoolValueWidth, GridValueContentWidth, GridValueContentWidth},
         {PropertyGridVectorValueWidth(3), GridValueContentWidth,
          PropertyGridVectorValueWidth(3).min},
+        // 최소 > 최대(UE InstancedStruct 250·기본 125 꼴)는 최대를 무시한다.
+        {PropertyGridValueWidth{250.0f, 125.0f}, GridValueContentWidth, 250.0f},
     };
     for (const WidthCase& entry : cases) {
         GridBench bench(allocator);
@@ -1533,8 +1539,32 @@ TEST(ToolElements_PropertyGridValueWidth) {
         CHECK(tagsLimit.GetGeometry().size.x ==
               math::Max(PropertyGridContainerValueWidth.min,
                         tags->ValueElement()->GetDesiredSize().x));
+
+        // 원소 메뉴는 값 칸 제한 안에 든다(UE 필수 단추 — 값 부품이 그만큼 준다).
+        REQUIRE(bench.grid->SetExpanded(TagsKey, true));
+        bench.Frame(0);
+        PropertyGridPropertyRow* element = bench.PropertyRow(SecondTagKey);
+        REQUIRE(element && element->ValueElement());
+        const Element& elementValue = *element->ValueElement();
+        const Element& elementLimit = *elementValue.Parent()->Parent();
+        CHECK(elementValue.GetGeometry().size.x < elementLimit.GetGeometry().size.x);
+        CHECK(GridElementLeft(elementValue) + elementValue.GetGeometry().size.x <
+              GridElementLeft(elementLimit) + elementLimit.GetGeometry().size.x);
         bench.app.Shutdown();
     }
+
+    // 배열 머리에 원본이 0·0을 주면 170 아래로 준다(값 칸 제한이 하나 — 35.17절 5).
+    GridBench content(allocator);
+    content.window = PropertyGridWideWindow;
+    content.source.tagsWidth = PropertyGridValueWidth{};
+    REQUIRE(content.Make());
+    content.Frame(0);
+    PropertyGridPropertyRow* tags = content.PropertyRow(TagsKey);
+    REQUIRE(tags && tags->ValueElement());
+    const Element& tagsLimit = *tags->ValueElement()->Parent()->Parent();
+    CHECK(tagsLimit.GetGeometry().size.x == tags->ValueElement()->GetDesiredSize().x);
+    CHECK(tagsLimit.GetGeometry().size.x < PropertyGridContainerValueWidth.min);
+    content.app.Shutdown();
 
     // 좁은 열: 값은 열 안 여백을 뺀 폭으로 준다(넘쳐 그리지 않는다).
     GridBench narrow(allocator);
@@ -1549,6 +1579,39 @@ TEST(ToolElements_PropertyGridValueWidth) {
     CHECK(cell.GetGeometry().size.x - padding.x - padding.z < PropertyGridDefaultValueWidth.min);
     CHECK(limit.GetGeometry().size.x == cell.GetGeometry().size.x - padding.x - padding.z);
     narrow.app.Shutdown();
+
+    // 좁은 열의 375 벡터 행도 열 폭으로 준다.
+    GridBench vector(allocator);
+    vector.window = PropertyGridNarrowWindow;
+    vector.source.locationWidth = PropertyGridVectorValueWidth(3);
+    REQUIRE(vector.Make());
+    vector.Frame(0);
+    PropertyGridPropertyRow* wide = vector.PropertyRow(LocationKey);
+    REQUIRE(wide && wide->ValueElement());
+    const Element& wideLimit = *wide->ValueElement()->Parent()->Parent();
+    const Element& wideCell = *wideLimit.Parent();
+    CHECK(wideLimit.GetGeometry().size.x == wideCell.GetGeometry().size.x - padding.x - padding.z);
+    vector.app.Shutdown();
+}
+
+// 잘못된 값 칸 폭(음수 최소·NaN 최대)은 그 행 짓기가 실패한다(Error — NaN 최대도 "제한 없음"으로
+// 받지 않는다, 35.17절 6).
+TEST(ToolElements_PropertyGridValueWidthRejects) {
+    SystemAllocator allocator;
+    const PropertyGridValueWidth invalid[] = {
+        {-1.0f, 0.0f},
+        {125.0f, platform::PlatformMath::QuietNaN<float>()},
+    };
+    for (const PropertyGridValueWidth& width : invalid) {
+        GridBench bench(allocator);
+        bench.window = PropertyGridWideWindow;
+        bench.source.locationWidth = width;
+        REQUIRE(bench.Make());
+        bench.Frame(0);
+        PropertyGridPropertyRow* location = bench.PropertyRow(LocationKey);
+        CHECK(location == nullptr || location->ValueElement() == nullptr);
+        bench.app.Shutdown();
+    }
 }
 
 } // namespace rocks::ui

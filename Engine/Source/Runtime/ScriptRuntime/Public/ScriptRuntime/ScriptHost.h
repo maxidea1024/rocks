@@ -96,6 +96,12 @@ public:
     // 엔진 struct type의 host 배치 번호다(처음이면 struct 스키마로 만든다 — 대응하는 멤버가 없으면
     // Unsupported, struct가 아니면 NotFound).
     Result<usize> StructLayoutIndex(TypeId type) noexcept;
+    // 엔진 struct 값(type — value는 그 C++ 값, 읽기만 한다)을 VM struct 버퍼로 만든다(15장 19.13절
+    // f3d — 물리 hook의 `HitResult` 인자). 호출자가 execution.Release로 놓는다. 실패: struct가
+    // 아니면 NotFound, 대응하는 멤버가 없으면 Unsupported, 읽기 오류는 그 오류, 할당 실패는
+    // OutOfMemory다.
+    Result<sparks::VmBuffer*> StructValueToVm(sparks::VmExecution& execution, TypeId type,
+                                              const void* value) noexcept;
     // layout과 그 중첩 struct 멤버의 배치가 struct의 모든 멤버를 대응하는지다(배치 밖 멤버 — Name·
     // 컨테이너·aggregate Optional 멤버 등 — 가 없으면 참, 12절 EI2f8c: 스크립트 struct 필드는 VM이
     // 값을 쥐므로 배치 밖 멤버는 값이 사라진다).

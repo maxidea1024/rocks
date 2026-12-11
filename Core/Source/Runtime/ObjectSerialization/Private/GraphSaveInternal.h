@@ -376,6 +376,11 @@ Result<void> EncodeObjectFields(Allocator& allocator, ObjectRegistry* registry,
                                 RecordBuilder& record, ObjectFieldSink& sink, usize& payloadBytes,
                                 Span<const bool> visit = {}) noexcept;
 
+// 소유 클래스 스키마에서 소유 필드 도구 이름이 name인 선언 subobject 항목의 SubobjectGuid다(없으면
+// 0 — GraphSave.cpp). 그래프 저장 노드 기준과 객체 기준(AcquireObjectBaseline)이 같은 맞추기를
+// 쓴다.
+Guid FindSubobjectEntry(const TypeSchema& owner, StringView name) noexcept;
+
 // 선언 subobject 노드를 가린다(GraphSaveSet.cpp — Docs/Design/Prefab 10.4절).
 Result<void> ClassifyDeclaredSubobjects(Array<SaveNode>& nodes, const GraphEncodeContext& context,
                                         ObjectRegistry& registry, const ObjectAccessContext& access,

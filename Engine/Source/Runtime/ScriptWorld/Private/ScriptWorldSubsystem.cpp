@@ -8,6 +8,7 @@
 #include <ScriptWorld/ScriptWorldContext.generated.h>
 #include <ScriptWorld/ScriptWorldSubsystem.h>
 #include <ScriptWorld/WorldService.generated.h>
+#include <World/Physics/HitResult.generated.h>
 
 ROCKS_DEFINE_NATIVE_TYPE_KEY(rocks::ScriptWorldSubsystem)
 
@@ -566,9 +567,8 @@ Result<void> ScriptWorldSubsystem::RunResume(World& world, const TickContext& co
 void ScriptWorldSubsystem::OnPhysicsNotice(void* user,
                                            const ExternalPhysicsNotice& notice) noexcept {
     auto* self = static_cast<ScriptWorldSubsystem*>(user);
-    // Hit는 Collision hook(f3d) 몫이다.
-    if (notice.kind != ExternalPhysicsNoticeKind::OverlapBegin &&
-        notice.kind != ExternalPhysicsNoticeKind::OverlapEnd) {
+    // hit(접촉이 이어지면 스텝마다)는 hook이 아니다: Collision은 접촉 쌍 시작·끝이다(f3-D6).
+    if (notice.kind == ExternalPhysicsNoticeKind::Hit) {
         return;
     }
 
@@ -615,15 +615,31 @@ void ScriptWorldSubsystem::DeliverPhysics(World& world, ScriptRuntime& runtime) 
         physicsTargets_[0] = notice.actor;
         static_cast<void>(world.GetComponents(
             notice.actor, Span<ObjectHandle>(physicsTargets_.Data() + 1, count.Value())));
-        const ScriptPhysicsHook hook = notice.kind == ExternalPhysicsNoticeKind::OverlapBegin
-                                           ? ScriptPhysicsHook::TriggerEnter
-                                           : ScriptPhysicsHook::TriggerExit;
+        ScriptPhysicsHook hook = ScriptPhysicsHook::TriggerEnter;
+        switch (notice.kind) {
+        case ExternalPhysicsNoticeKind::OverlapBegin:
+        case ExternalPhysicsNoticeKind::Hit:
+            hook = ScriptPhysicsHook::TriggerEnter;
+            break;
+        case ExternalPhysicsNoticeKind::OverlapEnd:
+            hook = ScriptPhysicsHook::TriggerExit;
+            break;
+        case ExternalPhysicsNoticeKind::ContactBegin:
+            hook = ScriptPhysicsHook::CollisionEnter;
+            break;
+        case ExternalPhysicsNoticeKind::ContactEnd:
+            hook = ScriptPhysicsHook::CollisionExit;
+            break;
+        }
+
         for (const ObjectHandle target : physicsTargets_) {
             if (target.IsNull()) {
                 continue;
             }
 
-            auto ran = runtime.RunPhysicsHook(target, hook, notice.otherActor, notice.myComponent);
+            // Collision의 hit는 통지 값이다(끝은 기본값 — 접촉 끝에는 hit가 없다).
+            auto ran = runtime.RunPhysicsHook(target, hook, notice.otherActor, notice.myComponent,
+                                              &notice.hit, TypeIdOf<HitResult>());
             if (!ran) {
                 Log::Warning(LogScriptWorld,
                              "World {World} could not run a Sparks physics hook ({Error})",

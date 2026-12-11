@@ -892,8 +892,6 @@ private:
     JPH::PhysicsSystem system_;
     uint64 steps_ = 0;
     uint64 floatingPointCorrections_ = 0;
-    // 지역 원점(cm — 큰 월드 PhysicsRegion은 계획 16.5절 PC07 뒤, 지금은 월드 원점).
-    Vec3d origin_ = Vec3d::Zero();
     Array<BodySlot> slots_;
     Array<uint32> freeSlots_;
     // constraint 칸과 빈 칸 목록이다(8.2절).

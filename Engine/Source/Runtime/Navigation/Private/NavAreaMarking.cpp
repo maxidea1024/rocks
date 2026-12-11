@@ -23,8 +23,8 @@ namespace {
 
 // 이보다 짧은 벡터는 0으로 정규화한다(UE GetSafeNormal 기본 UE_SMALL_NUMBER).
 constexpr double NavSafeNormalTolerance = 1.0e-8;
-// 넓힌 꼭짓점이 원래 꼭짓점에서 2r보다 멀면 그 방향으로 r·√2에 둔다(UE GrowConvexHull 1.4142).
-constexpr double NavGrowMiterFactor = 2.0;
+// 넓힌 꼭짓점이 원래 꼭짓점에서 2r(NavGrowMiterFactor)보다 멀면 그 방향으로 r·√2에 둔다(UE
+// GrowConvexHull 1.4142).
 constexpr double NavGrowClampFactor = 1.4142;
 // Cylinder 판정 반경에 더하는 cell 비율이다(UE dtMarkCylinderArea r/cs + 0.5).
 constexpr double NavCylinderCellPadding = 0.5;

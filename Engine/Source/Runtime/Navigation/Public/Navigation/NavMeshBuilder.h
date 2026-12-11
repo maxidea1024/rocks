@@ -75,16 +75,16 @@ public:
     // 채이고 앞선 좌표는 이미 바뀌었다, Warning).
     static Result<void> CommitTiles(NavMesh& navMesh, Span<NavTileData> tiles) noexcept;
 
-    // tile을 지을 입력 범위다(월드 cm): tile XY 범위에 가장자리(borderSize·cs)를 더하고, Z는 빌드
-    // 높이 범위다. float 반올림에 한 cell(XY cs·Z ch) 여유를 둔다. 이 상자와 겹치는
-    // 삼각형·modifier를 원래 순서대로 넘기면 BuildTile은 전체 형상으로 지은 것과 같은
-    // tile이다(4.10절 NV4a2). 실패: NotReady(빈 navmesh), InvalidArgument(BuildTile과 같은 정밀도
-    // 한도 밖 — Warning).
+    // tile을 지을 입력 범위다(월드 cm): tile XY 범위에 가장자리(borderSize·cs)와 여유(한 cell +
+    // modifier가 agent 반경으로 넓어지는 최대 거리 2r)를 더하고, Z는 빌드 높이 범위 ± cellHeight다.
+    // 이 상자와 겹치는 삼각형·modifier를 원래 순서대로 넘기면 BuildTile은 전체 형상으로 지은 것과
+    // 같은 tile이다(4.10절 NV4a2). 실패: NotReady(빈 navmesh), InvalidArgument(BuildTile과 같은
+    // 정밀도 한도 밖 — Warning).
     static Result<Box<double>> TileInputBounds(const NavMesh& navMesh, NavTileCoord tile) noexcept;
 
     // area(월드 cm — dirty 영역)가 바꿀 수 있는 tile 좌표를 (y, x) 순서·중복 없이 out 뒤에 더한다
     // (4.10절 NV4a3a — UE MarkDirtyTiles·GrowDirtyBounds): area Z가 빌드 높이 범위(± cellHeight)와
-    // 겹치고, area가 TileInputBounds와 겹치며(XY를 borderSize·cs와 한 cell만큼 넓힘), 어떤 빌드
+    // 겹치고, area가 TileInputBounds와 겹치며(XY를 borderSize·cs와 같은 여유만큼 넓힘), 어떤 빌드
     // 경계 tile 범위 안인 좌표다. 실패: NotReady(빈 navmesh), InvalidArgument(유효하지 않은 상자 —
     // Warning), OutOfMemory(out은 그대로).
     static Result<void> AppendDirtyTiles(const NavMesh& navMesh, const Box<double>& area,

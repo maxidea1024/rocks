@@ -1,6 +1,6 @@
 ## 35. 이름·값 격자 — 디테일 패널 부품(UW4d3 — 9.1절)
 
-- 상태: 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
+- 상태: 개정 10(2026-12-11 — 값 칸 폭 리뷰 반영 35.17: InstancedStruct 250 이상, 배열·Map 원소 struct 130·500, 빈 Optional 170, Guid 325, 배열 머리 170을 SizeBox 하나로, 최대 NaN도 Error, "고정" 표현 정정). 개정 9(2026-12-11 — 값 칸 폭을 UE 규칙으로: 왼쪽 정렬·종류별 최소·최대 폭, 35.16 — 사용자 지적). 개정 8(2026-12-11 — Set·Map 원소 행, 35.15 — RocksStrata 29장 ST6b3b3). 개정 7(2026-12-11 — 고정 길이 컨테이너 `fixedCount`, 35.14 — RocksStrata 29장 ST6b3b2). 개정 6(2026-12-04 — 스크롤 막대를 트리 목록 막대로, 35.13 — LS1 38장). 개정 5(2026-12-04 — 편집 조건 세 상태, 35.12 — rocks-e8 요청, EditorMetadata 3.4절). 개정 4(2026-12-04 — UW4d3 리뷰 반영 23건, 35.11). 개정 3(2026-12-04)은 UW4d3 구현 완료(구현 중 정한 것 35.10). 개정 2(2026-12-02)는 교차 검증 지적 24건 반영(35.9). 이 장이 UW4d3의 기준이다. RocksStrata 선행 SP-UI6(디테일 패널 부품 — 이름·값 행, 범주 접기, 열 나눔)을 채운다.
 - 목표: UE 디테일 패널(`SDetailsView`)의 겉모습과 행 동작을 Object 모델 없이 Element로 만든다. 리플렉션 필드 → 행 생성, `FieldHandle`, Transaction 연결은 Rocks Strata ST6 `Inspector`가 이 부품 위에 얹는다. RocksStrata 13장 SO2(겉모습을 ToolElements에 둘지)는 이 장에서 "겉모습은 ToolElements, Object 연결은 Inspector"로 확정한다 — CVar·설정 화면도 같은 격자를 쓴다.
 - 위치: Developer `ToolElements`(RocksStrata 05장 5.1 — 게임 화면이 쓰지 않고 Object 모델에 닿지 않는다). 목록·분할선 보강(35.2)은 UiFramework. rocks-e8 ToolElements 이동 push 뒤 시작한다.
 - 바탕: `TreeView`·`TableRowSource`(UW4w·UW4c), `Splitter`(UW4w), `SearchBox`, `ResetToDefaultButton`·`RotatorInputBox`·`TransformInputBox`(34장), 값 부품 전부(CheckBox·NumericEntryBox·VectorInputBox·ComboBox·EditableTextBox·ColorPickerButton).
@@ -224,7 +224,11 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
 | `PropertyGridBoolValueWidth` | 0·0(체크 상자 폭) | bool | `SPropertyEditorBool.cpp` 36–41행 |
 | `PropertyGridAssetValueWidth` | 250·350 | 자산·객체 참조 | `SPropertyEditorAsset.cpp` 935–938행 |
 | `PropertyGridClassValueWidth` | 200·400 | 클래스 참조 | `SPropertyEditorClass.cpp` 92–96행 |
-| `PropertyGridStructPickerValueWidth` | 125·400 | 구조체 형 고르기(InstancedStruct 형 콤보) | `SPropertyEditorStruct.cpp` 51–55행 |
+| `PropertyGridStructPickerValueWidth` | 125·400 | 구조체 형 고르기(UScriptStruct* 고르기) | `SPropertyEditorStruct.cpp` 51–55행 |
+| `PropertyGridInstancedStructValueWidth` | 250·250 | InstancedStruct 형 콤보(35.17) | `StructUtilsEditor/Private/InstancedStructDetails.cpp` 510행(최소 250, 최대는 행 기본 125라 "적어도 250") |
+| `PropertyGridArrayItemValueWidth` | 130·500 | 공장 없는 struct인 배열·Map 원소(35.17) | `SPropertyEditorArrayItem.cpp` 119–122행 |
+| `PropertyGridGuidValueWidth` | 325·325 | Guid(35.17) | `DetailCustomizations/Private/GuidStructCustomization.cpp` 77–78행 |
+| (대응 없음) | 250·600 | UE instanced UObject inline 행 | `SPropertyEditorEditInline.cpp` 212–215행 — Rocks에 instanced UObject 행이 아직 없다 |
 | `PropertyGridStructHeaderValueWidth` | 0·130 | 값이 없는 구조체 머리 | `SPropertyEditor.cpp` 26–40행 |
 | `PropertyGridContainerValueWidth` | 170·170 | 배열·Set·Map 머리 | `SPropertyEditorArray.cpp` 54–58행, `SPropertyEditorSet.cpp` 49–53행, `SPropertyEditorMap.cpp` 49–53행 |
 | `PropertyGridColorValueWidth` | 125·125 | 색 | `DetailCustomizations/Private/ColorStructCustomization.cpp` 116–143행(최소 125, 최대는 행 기본 125) |
@@ -241,3 +245,19 @@ UW4d3 리뷰어 한 명의 지적 23건을 모두 반영했다.
   - `ToolElements_PropertyGridValueWidth`: 넓은 열에서 기본 행 값은 왼쪽 125 폭이다. 글자 행은 내용 따라 125–600 사이다. 최소 ≥ 최대면 최대를 무시한다. 좁은 열에서는 열 폭으로 준다. 배열 머리는 170이다.
   - Inspector `Describe` 폭 표 시험이 있다.
 - 갤러리 확인: Editor Parts의 Details 견본과 Project Settings 스냅샷에서 값이 왼쪽에 붙고 열 끝까지 늘지 않는지 본다.
+
+### 35.17 값 칸 폭 리뷰 반영(개정 10 — 2026-12-11)
+
+리뷰(22ec2e38e·Strata 237d86de4)의 지적을 이렇게 고친다. 중요 지적은 없었다.
+
+1. **InstancedStruct.** UE는 `FInstancedStructDetails`가 `MinDesiredWidth(250)`만 준다(최대는 행 기본 125라 "적어도 250"). `PropertyGridInstancedStructValueWidth` 250·250을 Inspector `Instanced` 노드와 `InstancedStruct` 값에 쓴다. 35.16 표의 StructPicker 출처 설명을 UScriptStruct* 고르기로 고친다.
+2. **배열·Map 원소인 struct.** UE는 단일 선택의 배열·Map 원소를 `SPropertyEditorArrayItem`(130·500, 값 칸에 "{N} members")이 맡는다. 공장 없는 struct 원소 행(`node.element`가 있고 Struct이며 공장 없음)은 `PropertyGridArrayItemValueWidth` 130·500이다. "members" 글자는 후속이다. Set 원소는 UE도 키 편집기라 그대로다.
+3. **빈 Optional.** UE는 값이 없는 Optional을 170·170으로 둔다(`SPropertyEditorOptional.cpp` 86–97행). 빈 Optional은 `PropertyGridContainerValueWidth` 170이고, 찬 Optional은 안쪽 형식 폭이다.
+4. **Guid.** UE는 325·325다. `PropertyGridGuidValueWidth`를 쓴다.
+5. **배열 머리 170 두 겹.** 값 칸 Frame의 `SetDesiredSize({PropertyGridArrayValueWidth, 0})`와 SizeBox 기본 폭이 같은 170을 두 번 걸어, 원본이 준 `valueWidth`가 170 아래로 줄지 않았다. Frame 크기를 지우고 SizeBox 하나로 둔다. 상수 `PropertyGridArrayValueWidth`는 지운다(`PropertyGridContainerValueWidth` 하나).
+6. **최대 NaN.** `{125, NaN}`이 비교 거짓으로 "적어도 125"가 되었다. 행 짓기가 먼저 최소·최대가 유한하고 0 이상인지 보고, 아니면 같은 Error 경로(Log::Error·행 짓기 실패)다.
+7. **"고정" 표현.** 최소 = 최대는 "적어도"다(원소 메뉴가 붙거나 내용이 넓으면 더 넓다). 주석을 고친다.
+8. **시험.**
+   - `ToolElements_PropertyGridValueWidth`: 원소 메뉴가 제한 안에 들고 값 부품이 그만큼 줄어든다(글자 125·600 원소 행), 최소 > 최대(250·125 — 최대 무시), 좁은 열에서 375 벡터 행이 열 폭으로 준다, 배열 머리에 원본이 0·0을 주면 170 아래로 준다.
+   - `ToolElements_PropertyGridValueWidthRejects`: 음수 최소·NaN 최대는 행 짓기 실패와 Error다.
+   - Inspector: Set 원소 키, Optional(빈·찬), InstancedStruct, 클래스·객체 참조, struct 배열 원소, 사용자 struct 공장이 있으면 비움, Guid.
