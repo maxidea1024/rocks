@@ -1,6 +1,6 @@
 ## 31. 설정 화면(ST5g 상세 설계)
 
-ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 15(2026-12-11 — ST5g1–ST5g4b 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
+ST5g(09장)의 기준이다. 28장 STD106이 막아 두었던 설정 화면은 선행이 모두 풀렸다(Inspector ST6 끝, Strata 설정 문맥 ST7e1). 이 장은 UE Editor Preferences·Project Settings에 대응하는 두 패널을 정한다. 자동 저장 복구 화면은 따로 장을 연다(STD134). 상태: 개정 16(2026-12-11 — ST5g1–ST5g4c 구현, 교차 검증은 리뷰어가 돌아오는 12-15 뒤).
 
 ### 31.1 확인한 사실
 
@@ -198,13 +198,14 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
       - 문서 `CheckEdit` 거부는 그대로 둔다(행이 막지만 명령 경로도 막는다 — 이중 방어).
     - **c2 절 머리.** 제목·설명 아래에 저장 줄과 단추 줄을 둔다(31.3).
       - 저장 줄: "Saved to {Path}"(`SettingsTarget::FilePath`)와, 파일이 없으면 "(created on first change)". 링크 단추 Show in Explorer(UE "Navigate to file")가 파일(없으면 폴더)을 OS 파일 관리자에서 보인다. 층이 없는 절(프로젝트 없음)은 저장 줄을 숨긴다. 쓰기·되돌리기 뒤(세션 쓰기 수가 바뀐 프레임) 다시 본다.
-      - OS 호출은 Platform 공용 `platform::RevealInFileManager(path)`다(UE `FPlatformProcess::ExploreFolder` — Windows `explorer.exe /select,`, macOS `open -R`, Linux `xdg-open` 폴더, 그 밖 Unsupported). 실패는 Warning이다.
+      - OS 호출은 Platform 공용 `platform::RevealInFileManager(path)`다(UE `FPlatformProcess::ExploreFolder` — Windows `explorer.exe /select,`, macOS `open -R`, Linux `xdg-open` 폴더). 실패는 Warning이다. 지금은 Windows만 구현하고 Posix는 Unsupported다(Mac·Linux 빌드 확인 때 채운다 — 31.6).
       - 단추 Reset to Defaults: 쓸 수 있는 절에서만 켠다. 누르면 `MessageDialog`(YesNo, Warning) "Reset all settings in {Section} to their defaults?"를 묻고 Yes면 `ResetSection`이다. 묻기와 적용을 나눈다(`RequestReset`·`ApplyReset` — 시험은 적용을 바로 부른다). 실패는 Warning과 c3 Fail 알림이다.
-    - **c3 알림·재시작(STD136).** 세션이 층 쓰기·되돌리기마다 결과 대리자(`OnWritten` — 절 형식·`SettingsWriteReport`)를 부른다. 알림은 세션 수명 객체 `SettingsNotices`(host가 세션과 함께 만든다 — 패널 둘이 함께 써도 알림은 한 번)가 맡는다. 알림 서비스는 첫 Acquire의 `PanelContext::notifications`이고 없으면 알림 없이 로그만 남는다.
+    - **c3 알림·재시작(STD136).** 세션이 층 쓰기·되돌리기마다 결과 대리자(`OnWritten` — 절 형식·`SettingsWriteReport`)를 부른다. 알림은 세션 수명 객체 `SettingsNotices`(host가 세션과 함께 만든다 — 패널 둘이 함께 써도 알림은 한 번)가 맡는다. 알림 서비스·셸 확장은 모듈 Startup이 `SettingsSessionHost::SetShellServices(셸 Notifications, 셸 Extensions)`로 준다(세션보다 먼저 있고 Shutdown에서 비운다). 없으면 알림 없이 로그만 남는다.
       - 쓰기 실패: Fail "The setting could not be changed" + 부제 오류 이름 + Show Log.
       - 저장 실패: Fail "The setting was applied but could not be saved" + 부제 파일 경로 + Show Log.
       - 가려진 쓰기: 알림 "{Field} is overridden by {Layer} ({Source})"(보고서가 첫 가린 필드·층·출처를 싣는다).
       - 재시작: 쓰기 전후 `GetPendingRestarts` 수가 늘면 알림 "Restart required to apply new settings"에 단추 Restart Now·Restart Later(UE와 같다)를 단다. Restart Now는 `ShellExtensions::RequestRestart()`다. 셸은 바뀐 레벨을 묻고(`ConfirmDiscard`) 같은 인자로 다시 띄운 뒤 닫는다(프로젝트 바꾸기와 같은 길 — 실행 경로가 없으면 Unsupported와 Fail 알림). 절 머리 단추 줄에도 대기 수 "{Count} changes need a restart"와 Restart Now 링크를 보인다.
+      - 비교 기준(구현 중 고침): 쓰기는 대리 값을 "그 절에 마지막으로 쓴 대리 값"(compact JSON 사본 — `SettingsSession` 절 형식별 기준)과 견준다. 처음과 다시 읽은 뒤(`Flush`)는 config 값이다. config 값과 견주면 더 강한 층에 가려진 멤버·재시작 대기 멤버는 config 값이 바뀌지 않아 다른 필드를 쓸 때마다 다시 쓰이고 가려짐 알림이 되풀이된다.
 
 ### 31.5 시험
 
@@ -232,6 +233,8 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 - 버전 관리 checkout은 없다(Rocks에 소스 관리 연결이 없다). 파일이 읽기 전용이면 Fail 알림이다.
 - 쓰기·다름·되돌리기는 맨 위 멤버 단위다. struct 멤버 안 필드 하나를 바꿔도 그 멤버 전체를 층에 쓴다(UE도 `UpdateSinglePropertyInConfigFile`이 최상위 속성 단위다). 손으로 쓴 안쪽 경로 값(`Inner.x`)은 그 멤버의 다름으로 보이지 않는다.
 - 엔진 설정 struct 중 편집 메타(`Edit`·`Category`)가 없는 것(`CollisionSettings` 등)은 행이 없다. 각 모듈이 메타를 붙이면 보인다(EditorMetadata 이전 작업).
+- 재시작 대기 멤버는 config 값이 시작 때 값으로 남는다. 바깥 변경·실패로 절을 다시 읽으면 대리 값(행)이 쓴 값이 아니라 지금 적용된 값으로 돌아간다(파일에는 쓴 값이 있다). UE도 재시작 필요 속성은 CDO 값을 바로 바꾸고 다시 읽기가 없어 같은 상황이 없다 — 대기 값을 보일 길은 후속이다.
+- `platform::RevealInFileManager`는 Windows만 구현했다. Mac·Linux는 Unsupported Warning이다(Mac 빌드 확인 때 `open -R`·`xdg-open`).
 
 ### 31.7 단계
 
@@ -244,9 +247,9 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | ST5g3c | 형식 등록부(`SettingsTypes` — 로더 등록기)·세션 수명(`SettingsSessionHost`), `PanelContext` settings·modules, 셸 프레임 Sync(`ShellSettingsSync`), Strata hot reload — 세부 11, 끝(680113c2e) | EditorTests(`ShellSettingsSync_*`·`SettingsSessionHost_*`), Strata 빌드 |
 | ST5g4a | Inspector 사용자 설정을 Editor 설정으로(STD137 — 세부 12): `InspectorUserSettings` 설정 struct·모듈 `RegisterSettings`, `InspectorPreferences`(config 읽기·사용자 층 쓰기·패널 수명 붙이기) — 끝(19b0c1b4a) | EditorTests(`InspectorPreferences_*` 4·`InspectorScaleLock_*` 5), Strata self-test |
 | ST5g4b | 세부 13: 셸 `ShellMenuNames.h` 공개·Edit Configuration 묶음·`ShellExtensions::OpenPanel`, 설정 보기(`SettingsView` — 범주 트리·절 머리 제목·Inspector 보기, defaults=세션), 패널 둘·Edit 메뉴 항목, 절 읽기 전용·안내, 패널 Undo·Redo, 프레임마다 세션 `Flush` — 끝(33c55775e) | EditorTests(`SettingsView_*` 3), Strata self-test |
-| ST5g4c1 | 세부 14 c1: Inspector `InspectorEditGate`·격자 `toolTipNote`, 세션 hook(UserConfig 아닌 멤버 읽기 전용 "Not a user setting", 가린 층 note) | EditorTests(Inspector gate·`SettingsView_*`) |
-| ST5g4c2 | 세부 14 c2: 절 머리 저장 줄·Show in Explorer(`platform::RevealInFileManager`), Reset to Defaults 확인 대화상자 | EditorTests, Strata 빌드 |
-| ST5g4c3 | 세부 14 c3: 세션 `OnWritten`·`SettingsNotices`(쓰기·저장 실패·가려진 쓰기 알림), 재시작 알림·`ShellExtensions::RequestRestart`·절 머리 대기 수 | EditorTests, Strata self-test |
+| ST5g4c1 | 세부 14 c1: Inspector `InspectorEditGate`·격자 `toolTipNote`, 세션 hook(UserConfig 아닌 멤버 읽기 전용 "Not a user setting", 가린 층 note) — 끝(76747fd46) | EditorTests(`InspectorEditGate_*` 2·`SettingsSession_*` EditState 검사) |
+| ST5g4c2 | 세부 14 c2: 절 머리 저장 줄·Show in Explorer(`platform::RevealInFileManager`), Reset to Defaults 확인 대화상자 — 끝(66506c6b4) | EditorTests(`SettingsView_HeaderShowsSaveLine`)·Foundation(`RevealInFileManager_*` 2) |
+| ST5g4c3 | 세부 14 c3: 세션 `OnWritten`·`SettingsNotices`(쓰기·저장 실패·가려진 쓰기 알림), 재시작 알림·`ShellExtensions::RequestRestart`·절 머리 대기 수, 마지막 쓴 값 기준 비교 — 끝(929579256) | EditorTests(`SettingsSession_NoticesShadowAndRestart`), Strata self-test |
 | ST5g4d | self-test 검사(31.5)와 캡처 `ProjectSettings.ppm`·`EditorPreferences.ppm` 직접 확인 | self-test, snapshot |
 
 ### 31.8 개정 이력
@@ -268,3 +271,4 @@ Developer: WorldTestFixtures  SettingsEditorFixture.h(Editor·Game branch 시험
 | 13 | 2026-12-11 | 세부 13(ST5g4b — UE Edit Configuration 묶음 확인, 셸 메뉴 이름 공개·`OpenPanel`, `SettingsPanel`·`SettingsView` 구조, 범위 Undo·Redo, 프레임 Flush), 멤버 행 읽기 전용은 ST5g4c로 |
 | 14 | 2026-12-11 | ST5g4b 구현 기록: 트리 행·출처(`SettingsTreeRow`·`SettingsTreeSource` — 범주 뿌리 key에 표지 bit), 범주 행을 고르면 첫 절, 형식 없는 절·열기 실패는 보기 안내 글, 패널 획득 실패는 패널 자리 글, 시험 `SettingsView_*` 3(Editor 첫 절·Project 범주와 고르기·프로젝트 없으면 읽기 전용) |
 | 15 | 2026-12-11 | 세부 14(ST5g4c를 c1 행 hook·c2 절 머리·c3 알림·재시작으로 나눔 — `InspectorEditGate`, `RevealInFileManager`, Reset 묻기·적용 분리, `SettingsNotices`, `RequestRestart`) |
+| 16 | 2026-12-11 | ST5g4c 구현 기록: c1 hook은 값 읽기 때 대상마다 부르고 행 툴팁에 note(`PropertyGridItem::toolTipNote`), c2 `RevealInFileManager`는 Windows만(Posix Unsupported), c3 알림 서비스는 모듈 Startup이 host에 줌(`SetShellServices`), 쓰기 비교 기준을 마지막 쓴 대리 값으로(가린·재시작 대기 멤버 되풀이 쓰기 막음), Config `ConfigLayerName` export, 재시작 대기 멤버 다시 읽기 한계(31.6) |
