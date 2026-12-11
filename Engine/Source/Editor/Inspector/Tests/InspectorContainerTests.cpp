@@ -162,6 +162,8 @@ TEST(InspectorContainer_StructAndFixedRows) {
     REQUIRE(source.ChildCount(entries) == 2u);
     const uint64 entry = source.ChildKey(entries, 1);
     CHECK(Describe(source, entry).kind == ui::PropertyGridItemKind::ArrayElement);
+    // 공장 없는 struct 배열 원소는 UE SPropertyEditorArrayItem 폭이다(UiToolkit 35.17절 2).
+    CHECK(Describe(source, entry).valueWidth == ui::PropertyGridArrayItemValueWidth);
     CHECK(source.Handle(entry).Type().kind == ValueKind::Struct);
     REQUIRE(source.ChildCount(entry) == 1u);
     const uint64 weight =
