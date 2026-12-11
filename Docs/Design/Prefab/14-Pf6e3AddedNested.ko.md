@@ -280,3 +280,24 @@ Result<PrefabInstanceId> RemovePrefabAddedNested(PrefabEditSession&, const Prefa
 - `PrefabEditing_RemoveNestedDropsAttachedNodes`: G 층 노드에 붙인 추가 Component가 빠지고 `PrefabAddedNodeParentMissing` 진단(S1).
 - `PrefabEditing_NestedEditRejects`에 기준 중첩 instanceGuid와 같은 G `AlreadyExists`, G == 세션 asset·G 사슬이 세션 asset을 품음 `InvalidArgument`.
 - 5단계 Settle 실패(R6)는 결정적으로 만들 길이 없어(파괴 요청 뒤 Settle은 hook 밖에서 실패하지 않는다) 시험하지 않는다 — 처리 경로는 되돌리기 실패와 같은 함수다.
+
+#### 15.29.21 PF6e3b 구현 기록(개정 43)
+
+15.29.20절대로 구현했다. 헤더 `PrefabEditor/PrefabNestedEdit.h`, 본체 `PrefabNestedEdit.cpp`(로그 범주 `Prefab`). 명세와 달라진 점·정한 세부:
+
+- **입력 `set`**: `PrefabInstanceEditInput`에 `EditorPackageSet* set`을 더했다 — 더하기의 순환 미리 보기(`CheckPrefabResolveChain`)가 G 사슬을 풀 공급이다. 다시 spawn·빼기는 쓰지 않는다.
+- **S 잡기가 행 훑기보다 먼저**: 15.29.20 순서는 "행 모으기 → S 잡기"지만, 행 훑기 hook이 대상이 인스턴스 노드인지 판정할 때 S 잡기에서 만든 handle → 주소 번호 표를 쓰므로 S를 먼저 잡는다. 둘 다 파괴 전이라 상태 불변 범위는 같다.
+- **행 훑기는 `writeNodeTable = true`**: 노드 표 없이 저장하면 본문 Actor와 그 선언 subobject가 함께 나올 때 `ClassifyDeclaredSubobjects`가 `InvalidArgument`를 낸다(subobject rider). 표는 버리는 결과라 비용만 든다. hook의 `Report`는 첫 진단을 기억해 훑기 실패 로그에 싣는다.
+- **weak 행은 `PathRestoreWeakReference`**: 15.29.20의 `PathWrite`(WeakObjectReference) 대신 행 쓰기 공용 부품(PF6e2a, weak 자리)과 같은 길인 복원 쓰기(14.8절 PF5f1)를 쓴다 — ReadOnly 자리도 되살리고 setter·변경 통지를 타지 않는다. 강한 행은 `PathWrite`(ObjectReference).
+- **오류 대응**: 편집 World·Editor 구성이 아니면 `Unsupported`. 더하기 — G가 이미 있음(NodeInfo·경로 머리·override 주소·기준 중첩 instanceGuid) `AlreadyExists`, G == 세션 asset·사슬 순환의 related == 세션 asset `InvalidArgument`(진단 `PrefabCycle`), 공급 실패는 그 오류, 원형 없음·다른 asset 원형 `InvalidArgument`, 상주 lease `Unsupported`. 빼기 — G가 층에 없으면 `NotFound`.
+- **수집 `removed`**: 받은 handle을 수집기의 `excluded_`에 넣어 그 대상을 가리키는 값이 null과 `PrefabReferenceToRemovedNode`가 된다(15.29.20 R2 그대로).
+- **세션 접근**: `PrefabEditSession`에 `friend struct PrefabNestedEditAccess`를 두어 id 바꾸기·`Forget`만 연다. `Nested()`·`Variant()` 주석에 "추가 중첩을 더하고 빼면 id가 바뀐다"를 적었다.
+- **시험 장면 공유**: `PrefabLayeredOpenTests.cpp`의 장면 도우미를 `Tests/PrefabLayeredTestScene.h`(namespace `layered_test`, inline)로 옮겨 새 시험과 나눴다.
+
+**시험**(`Tests/PrefabNestedEditTests.cpp`, 11개): `AddNestedToVariant`, `AddNestedKeepsEdits`(undo·redo), `RemoveNested`, `NestedRowsRelinked`, `NestedEditRejects`, `RespawnRestoresOnFailure`, `RemoveNestedKeepsMaterials`, `RespawnWarnsSessionActorEntity`, `RemoveNestedFromVariantClears`, `RemoveNestedUndoRedo`, `RemoveNestedDropsAttachedNodes`(모두 `PrefabEditing_` 접두). Prefab 283·World 383·Level 130 통과.
+
+**넣지 않은 시험**:
+
+- `PrefabEditing_RemoveNestedObjectNode`(R2): 시험 prefab에 Actor·Component가 아닌 객체 노드를 가진 층이 없다. 처리는 `removed` 일반 경로(handle + inner)라 `RemoveNested`의 null·진단 단언이 같은 길을 지난다.
+- Tick·hook 안 호출의 `Busy`: 세션 공용 검사(`Prepare`)를 다른 편집 함수와 같이 쓴다.
+- `AddNestedKeepsEdits`의 명시 override 유지: 값 override·삭제 유지만 단언한다 — 명시 표는 수집 fill이 옮기며 PF6d3 시험이 덮는다.

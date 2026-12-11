@@ -51,6 +51,11 @@ struct PrefabCollectInput {
     // 그대로 낸다(NodeGuid·prefab·transform — 객체가 없다). 평범한 원형이면 spawned에
     // NestedInstance가 없어야 한다.
     const PrefabOverrideSet* spawned = nullptr;
+    // 인스턴스에서 빼는 객체다(null 가능 원소 — Docs/Design/Prefab 15.29.20절: 세션이 추가 중첩
+    // 층을 뺄 때 그 층 노드와 그 아래 추가 노드). 수집하지 않고, 수집한 값이 그 객체를 가리키면
+    // 파괴 대기 객체처럼 null과 PrefabReferenceToRemovedNode 진단이다. nodes·added·addedRoots와
+    // 겹치지 않아야 한다(호출자 계약).
+    Span<const ObjectHandle> removed{};
 };
 
 // prefabs World에 spawn한 archetype 인스턴스 하나의 override 집합을 out에 만든다(13.7.1절). out은

@@ -55,14 +55,16 @@ public:
     }
 
     // 연 중첩 추적 인스턴스다(PrefabAsset::nested 순서 — 열 때 값으로 고정된다). SavePrefab의
-    // nested로 쓴다. 편집 중 중첩을 더하거나 빼는 것은 따라가지 않는다(Docs/Design/Prefab
-    // 15.29.10절).
+    // nested로 쓴다. 편집 중 중첩 배치를 더하거나 빼는 것은 따라가지 않는다(Docs/Design/Prefab
+    // 15.29.10절). 인스턴스 아래 추가 중첩을 더하고 빼면(PrefabNestedEdit.h) 그 원소가 다시 spawn한
+    // 새 id로 바뀐다.
     Span<const PrefabInstanceId> Nested() const noexcept {
         return nested_.View();
     }
 
     // variant를 열었으면 기준 원형을 펼친 추적 인스턴스(instanceGuid =
     // PrefabVariantEditGuid(Asset())) 이고, 아니면 무효다. variant 세션은 Actors()·Nested()가 빈다.
+    // 추가 중첩을 더하고 빼면(PrefabNestedEdit.h) 다시 spawn한 새 id로 바뀐다.
     PrefabInstanceId Variant() const noexcept {
         return variant_;
     }
@@ -106,6 +108,8 @@ private:
     OpenPrefabForEditing(PrefabWorld&, const SharedPtr<const PrefabArchetype>&, ObjectHandle,
                          PrefabEditSession&, AssetDiagnostic*) noexcept;
     friend struct PrefabEditOpenAccess;
+    // 추가 중첩 편집이 세션 인스턴스 id를 바꾼다(PrefabNestedEdit.h).
+    friend struct PrefabNestedEditAccess;
 
     static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept;
 
@@ -169,8 +173,9 @@ struct PrefabEditOpenInput {
 // 로그), 대표 객체가 PrefabAsset 아님 TypeMismatch(Error 로그), ValidatePrefabComposition의 오류,
 // CopyPrefabArchetypeInput의 오류, variant 기준 원형 공급 오류(resolve 오류 그대로, null 원형·다른
 // 에셋의 원형 InvalidArgument), 추가 중첩(NestedInstance)이 있는 variant·중첩의 층 원형 오류
-// (MakePlacementLayeredArchetype — G prefab 공급·층 계약·깊이), variant spawn 오류(SpawnPrefab·SpawnPrefabArchetype — 같은 열쇠 AlreadyExists
-// 등), SpawnPrefabPlacement의 오류(같은 열쇠의 추적 인스턴스 AlreadyExists 등), 본문 키·해석
+// (MakePlacementLayeredArchetype — G prefab 공급·층 계약·깊이), variant spawn
+// 오류(SpawnPrefab·SpawnPrefabArchetype — 같은 열쇠 AlreadyExists 등), SpawnPrefabPlacement의
+// 오류(같은 열쇠의 추적 인스턴스 AlreadyExists 등), 본문 키·해석
 // 오류(ComputePrefabResolvedRevision·
 // ResolvePrefabArchetype), OpenPrefabForEditing·PlacePrefabArchetype의 오류(같은 Entity
 // AlreadyExists, 행 대상 머리가 연 중첩이 아님 InvalidArgument 등), 할당 실패.

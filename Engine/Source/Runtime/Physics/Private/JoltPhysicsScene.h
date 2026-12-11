@@ -225,6 +225,11 @@ public:
     // 그대로다).
     Span<const PhysicsContactHit> TakeContactHits() noexcept;
 
+    // 지난 꺼냄 뒤 step들이 쌓은 접촉 쌍 시작·끝을 스텝 순서대로(스텝 안은 끝 → 시작, 각각 쌍 키
+    // 순) 꺼낸다(5.4.1절 PH10 — PhysicsResults가 깨움 이벤트 뒤·hit 앞에 부른다). 돌려준 Span은
+    // 다음 호출까지 유효하다.
+    Span<const PhysicsContactChange> TakeContactChanges() noexcept;
+
     // 지난 꺼냄 뒤 step들이 끊은 constraint 통지를 스텝 순서·칸 번호 순으로 꺼낸다(8.5절 —
     // PhysicsResults가 자세 반영 전에 부른다). 돌려준 Span은 다음 호출까지 유효하다(통지 안에서
     // 장면을 바꿔도 그대로다). 부르기 전에 constraint 세대를 다시 보아야 한다(앞 통지가 지웠을 수
@@ -805,8 +810,53 @@ private:
     // step 직후 이번 step의 접촉을 정렬·합쳐 hit 목록에 더한다(7.1.12절).
     void CollectContactHits() noexcept;
 
-    // 같은 body 쌍의 접촉 묶음 하나를 hit로 바꾼다(알림 표지가 있는 쪽마다 하나).
+    // 같은 body 쌍의 접촉 묶음 하나를 hit로 바꾼다(알림 표지가 있는 쪽마다 하나). 접촉 쌍
+    // 장부(5.4.1절)에 줄 컴포넌트 쌍도 모은다.
     void EmitContactPair(Span<const ContactNotice> group) noexcept;
+
+    // 받는 쪽(receiverIsFirst면 body 1) 기준으로 통지 하나의 hit 값을 채운다(7.1.12절 규칙 —
+    // impulse는 body 2가 받은 쌍 충격량, probe면 0).
+    void FillContactHit(const BodySlot& meSlot, const BodySlot& otherSlot, bool receiverIsFirst,
+                        const ContactNotice& notice, const JPH::Vec3& impulse,
+                        PhysicsContactHit& hit) noexcept;
+
+    // 접촉 쌍 장부(JoltPhysicsSceneContactPairs.cpp — 5.4.1절 PH10)다. ContactPairEntry는 장부
+    // 칸(키는 컴포넌트 handle 둘, 작은 쪽이 A — body·부분은 마지막 접촉 값, notify는 시작을 받은
+    // 쪽)이고 ContactPairTouch는 이번 step 통지에서 만든 쌍(첫 통지·쌍 충격량·A가 body 1인지·시작
+    // 조건·통지 순서)이다.
+    struct ContactPairEntry {
+        ObjectHandle componentA;
+        ObjectHandle componentB;
+        ObjectHandle actorA;
+        ObjectHandle actorB;
+        PhysicsBodyHandle bodyA;
+        PhysicsBodyHandle bodyB;
+        uint32 partA = 0;
+        uint32 partB = 0;
+        bool notifyA = false;
+        bool notifyB = false;
+    };
+
+    struct ContactPairTouch {
+        ContactPairEntry entry;
+        const ContactNotice* notice = nullptr;
+        JPH::Vec3 impulse = JPH::Vec3::sZero();
+        bool aIsFirst = false;
+        bool starts = false;
+        usize order = 0;
+    };
+
+    // body 쌍 묶음의 통지에서 컴포넌트 쌍을 모은다(같은 컴포넌트끼리·양쪽 알림 없음은 뺀다).
+    void RecordContactTouches(Span<const ContactNotice> group, const BodySlot& slot1,
+                              const BodySlot& slot2, const JPH::Vec3& impulse) noexcept;
+    // 이번 step 쌍과 장부를 병합해 시작·끝을 쌓는다(noticesLost면 끝 판정을 하지 않는다).
+    void UpdateContactPairs(bool noticesLost) noexcept;
+    // 통지가 없는 장부 칸이 끝났는지다(5.4.1절 끝 조건).
+    bool ContactPairEnded(const ContactPairEntry& entry) const noexcept;
+    // 부분이 그 컴포넌트로 남아 있고 접촉에 끼는지다(충돌 켬 physics·probe, body 물리 켬).
+    bool PartStillTouches(const BodySlot& slot, uint32 part, ObjectHandle component) const noexcept;
+    // 쌍의 끝을 시작을 받은 쪽마다 쌓는다.
+    void PushContactEnded(const ContactPairEntry& entry) noexcept;
 
     // hit 문턱이 있으면 step 직전 활성 Dynamic body의 선속도를 칸에 찍는다(7.1.12절).
     void RecordStepStartVelocities() noexcept;
@@ -873,6 +923,16 @@ private:
     // 쌓는 접촉 hit 목록과 꺼내 준 목록이다(TakeContactHits가 두 버퍼를 바꿔 쥔다 — 용량 재사용).
     Array<PhysicsContactHit> contactHits_;
     Array<PhysicsContactHit> takenContactHits_;
+    // 접촉 쌍 장부(쌍 키 순)와 병합 임시, 이번 step 쌍, 쌓는 시작·끝과 꺼내 준 목록, 이번 step
+    // 시작(끝 뒤에 붙인다)이다(5.4.1절 PH10).
+    Array<ContactPairEntry> contactPairs_;
+    Array<ContactPairEntry> nextContactPairs_;
+    Array<ContactPairTouch> contactTouches_;
+    Array<PhysicsContactChange> contactChanges_;
+    Array<PhysicsContactChange> takenContactChanges_;
+    Array<PhysicsContactChange> contactBegins_;
+    // 이번 step에 할당 실패로 모으지 못한 접촉 쌍·시작·끝 수다(step마다 Warning 한 번).
+    uint64 lostContactChanges_ = 0;
     // 쌓는 끊김 통지와 꺼내 준 목록이다(TakeBrokenConstraints가 두 버퍼를 바꿔 쥔다).
     Array<ConstraintBrokenNotice> brokenNotices_;
     Array<ConstraintBrokenNotice> takenBrokenNotices_;

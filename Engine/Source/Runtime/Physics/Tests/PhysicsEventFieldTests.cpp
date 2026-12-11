@@ -28,8 +28,8 @@ constexpr double NormalTolerance = 1.0e-6;
 // item·boneName·myItem·myBoneName은 PH9c).
 constexpr usize HitResultReflectedFields = 19;
 // PrimitiveComponent의 이벤트 필드 수다(hit·overlap 셋 — PH4e, 깨움·잠듦·물리 상태 셋 — PH5d,
-// SceneComponent physicsVolumeChanged — EngineRuntime 35.14절).
-constexpr usize PrimitiveComponentEvents = 7;
+// SceneComponent physicsVolumeChanged — EngineRuntime 35.14절, 접촉 쌍 시작·끝 둘 — PH10).
+constexpr usize PrimitiveComponentEvents = 9;
 
 // 기록 종류다.
 enum class EntryKind : uint8 {
