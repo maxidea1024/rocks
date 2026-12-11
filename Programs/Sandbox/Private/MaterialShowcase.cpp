@@ -34,12 +34,12 @@ namespace {
 
 inline constexpr rocks::LogCategory LogMaterialShowcase{"Sandbox.Showcase"};
 
-// 터널 노출 볼륨(20.14절)이다: 터널 안 노출을 이 장면 밝기(EV100 — 최소 = 최대라 적응 없이
-// 고정)에 묶어 벽이 어둡게 보이고 밖이 날아가게 한다. 값은 capture로 정했다: 바깥 적응 노출이
-// 약 EV 1이라 EV 1이면 출구가 평범하고, EV -3이면 벽이 밝아 터널 느낌이 없다. EV -2는 벽이 어둡고
-// 출구가 날아가며, 나온 뒤 약 3초에 걸쳐 바깥 노출로 가라앉는다. 경계 혼합 거리는 UE 기본
+// 터널 노출 볼륨(20.14절)의 밝기 하한(EV100 — AutoExposureMinBrightness)이다: 터널 안에서
+// 노출이 이보다 더 열리지 않아 벽이 어둡게 남고, 자동 노출은 그대로 돌아 출구가 화면을 채워 갈수록
+// 따라 내려간다(최대는 기본 그대로). 값은 capture로 정했다: 바깥 적응 노출이 약 EV 1이라 EV 1이면
+// 출구가 평범하고, EV -3이면 벽이 밝아 터널 느낌이 없다. 경계 혼합 거리는 UE 기본
 // (PostProcessComponent::DefaultBlendRadius)이다.
-constexpr float TunnelExposureEv100 = -2.0f;
+constexpr float TunnelExposureMinEv100 = -2.0f;
 
 // 전시대 배치다(20.3절 — 투어와 같이 쓰는 값은 MaterialShowcaseLayout.h). 단위 cm.
 constexpr rocks::uint32 ShowcaseRows = showcase_layout::Rows;
@@ -224,9 +224,7 @@ rocks::Result<void> SpawnTunnelExposureVolume(rocks::World& world) noexcept {
 
     rocks::PostProcessSettings settings;
     settings.overrideAutoExposureMinBrightness = true;
-    settings.autoExposureMinBrightness = TunnelExposureEv100;
-    settings.overrideAutoExposureMaxBrightness = true;
-    settings.autoExposureMaxBrightness = TunnelExposureEv100;
+    settings.autoExposureMinBrightness = TunnelExposureMinEv100;
     const rocks::ObjectHandle shapeHandle = box.Value();
     return world.With<rocks::PostProcessComponent>(
         volume.Value(), [&settings, shapeHandle](rocks::PostProcessComponent& post) noexcept {

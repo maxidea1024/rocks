@@ -2399,26 +2399,23 @@ uint32 CheckMaterialShowcaseTourIntro() noexcept {
 }
 
 // 터널 노출 화면 시험(Docs/Design/MaterialSystem 20.14절)의 시점이다(고정 프레임 시간 1/60초):
-// 터널 안 6초, 출구를 나선 직후 13초, 전경 머묾 끝 20초.
+// 터널 안 6초, 출구에 닿는 12초.
 constexpr uint32 TunnelInsideFrames = 360;
-constexpr uint32 TunnelExitFrames = 780;
-constexpr uint32 TunnelSettledFrames = 1200;
+constexpr uint32 TunnelExitFrames = 720;
 
 // 밝기를 재는 자리(capture 크기에 대한 비율)와 정사각형 반 폭(pixel)이다: 터널 안 화면의 왼쪽 벽,
-// 출구 너머 하늘, 화면 아래 가운데 바닥.
+// 출구 너머 하늘.
 constexpr double TunnelWallX = 0.08;
 constexpr double TunnelWallY = 0.5;
 constexpr double TunnelSkyX = 0.5;
 constexpr double TunnelSkyY = 0.33;
-constexpr double TunnelFloorX = 0.5;
-constexpr double TunnelFloorY = 0.9;
 constexpr int32 TunnelRegionRadius = 24;
 
-// 문턱(RGB 평균 0–255)이다. 잰 값은 벽 32·하늘 243(노출 볼륨이 없으면 벽이 약 120으로 열린다),
-// 바닥은 13초 205·20초 166(비율 1.24)다.
+// 문턱(RGB 평균 0–255)이다. 잰 값은 벽 31·하늘 243(노출 볼륨이 없으면 벽이 약 120으로 열린다),
+// 12초 하늘 204(6초 대비 0.84 — 출구에 닿기 전에 노출이 따라 내려간다)다.
 constexpr double TunnelWallMax = 64.0;
 constexpr double TunnelSkyMin = 200.0;
-constexpr double TunnelFloorRatio = 1.1;
+constexpr double TunnelSkySettleRatio = 0.9;
 
 // capture 한 장의 정사각형 RGB 평균 밝기다.
 double RegionBrightness(const raster::RasterImage& image, double fx, double fy) noexcept {
@@ -2498,9 +2495,9 @@ uint32 CaptureShowcaseTour(Allocator& allocator, StringView root, uint32 frames,
 }
 
 // 터널 노출 화면 시험이다(20.14절): 터널 노출 볼륨이 실제 view 노출을 바꾸는지 끝에서 끝까지 본다.
-// (가) 터널 안(6초) 벽이 어둡고 출구 너머 하늘이 날아가며, (나) 출구를 나선 직후(13초) 바닥이 전경
-// 머묾 끝(20초)보다 밝다(날아갔다가 가라앉음). 쿠킹이 없거나 자식 프로세스를 띄울 수 없으면
-// NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
+// (가) 터널 안(6초) 벽이 어둡고 출구 너머 하늘이 날아가며, (나) 출구에 닿을 때(12초) 하늘이 6초보다
+// 가라앉아 있다(출구가 화면을 채워 가는 동안 자동 노출이 따라 내려감 — 볼륨은 밝기 하한만 건다).
+// 쿠킹이 없거나 자식 프로세스를 띄울 수 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
 uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
     SystemAllocator allocator;
     String root(allocator);
@@ -2511,12 +2508,9 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
     }
 
     raster::DecodeResult inside(allocator);
-    raster::DecodeResult outside(allocator);
-    raster::DecodeResult settled(allocator);
-    const uint32 runs[] = {
-        CaptureShowcaseTour(allocator, root.View(), TunnelInsideFrames, inside),
-        CaptureShowcaseTour(allocator, root.View(), TunnelExitFrames, outside),
-        CaptureShowcaseTour(allocator, root.View(), TunnelSettledFrames, settled)};
+    raster::DecodeResult atExit(allocator);
+    const uint32 runs[] = {CaptureShowcaseTour(allocator, root.View(), TunnelInsideFrames, inside),
+                           CaptureShowcaseTour(allocator, root.View(), TunnelExitFrames, atExit)};
     for (const uint32 run : runs) {
         if (run == 2) {
             printf("  [NOT RUN] engine host: material showcase tunnel exposure (this platform "
@@ -2525,21 +2519,20 @@ uint32 CheckMaterialShowcaseTunnelExposure() noexcept {
         }
     }
 
-    if (runs[0] != 0 || runs[1] != 0 || runs[2] != 0) {
+    if (runs[0] != 0 || runs[1] != 0) {
         return 1;
     }
 
     const double wall = RegionBrightness(inside.image, TunnelWallX, TunnelWallY);
     const double sky = RegionBrightness(inside.image, TunnelSkyX, TunnelSkyY);
-    const double exitFloor = RegionBrightness(outside.image, TunnelFloorX, TunnelFloorY);
-    const double settledFloor = RegionBrightness(settled.image, TunnelFloorX, TunnelFloorY);
-    const bool passed = wall <= TunnelWallMax && sky >= TunnelSkyMin &&
-                        exitFloor >= settledFloor * TunnelFloorRatio;
+    const double exitSky = RegionBrightness(atExit.image, TunnelSkyX, TunnelSkyY);
+    const bool passed =
+        wall <= TunnelWallMax && sky >= TunnelSkyMin && exitSky <= sky * TunnelSkySettleRatio;
     printf("  [%s] engine host: material showcase tunnel keeps its walls dark (%.1f, limit %.1f) "
-           "with the exit blown out (%.1f, at least %.1f), and the floor settles after the exit "
-           "(%.1f at 13 s, %.1f at 20 s, at least %.2f x) (D3D12)\n",
-           passed ? "PASS" : "FAIL", wall, TunnelWallMax, sky, TunnelSkyMin, exitFloor,
-           settledFloor, TunnelFloorRatio);
+           "with the exit blown out (%.1f, at least %.1f), and the exposure settles before the "
+           "exit (sky %.1f at 12 s, at most %.2f x) (D3D12)\n",
+           passed ? "PASS" : "FAIL", wall, TunnelWallMax, sky, TunnelSkyMin, exitSky,
+           TunnelSkySettleRatio);
     return passed ? 0u : 1u;
 }
 
