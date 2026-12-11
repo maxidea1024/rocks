@@ -5,6 +5,7 @@
 #include <Core/Containers/HashMap.h>
 #include <Core/Text/String.h>
 #include <Core/Text/StringView.h>
+#include <Inspector/FieldHandle.h>
 #include <Meta/PropertyPathSchema.h>
 #include <Meta/TypeSchema.h>
 
@@ -27,7 +28,9 @@ inline constexpr uint32 InspectorMaxElementRows = 1000;
 // 마디, Value는 단일 값 필드·원소(FieldValue로 읽고 쓴다), Struct는 펼침 마디(멤버가 자식),
 // Container는 배열·정적 배열·Set·Map 머리(원소가 자식), More는 원소 행 상한 뒤 남은 원소 수 글자
 // 행, Key는 Set 원소(값 칸은 지을 때 읽은 키 글자 — 키 바꾸기는 29.7절 후속)다(29장 ST6b3b
-// 세부 3·4). Map 원소는 값 종류대로 Value·Struct다(경로 끝 단계가 키).
+// 세부 3·4). Map 원소는 값 종류대로 Value·Struct다(경로 끝 단계가 키). Optional은 Optional 필드다
+// (값 형식은 안쪽 형식 — 모든 대상이 set이면 안쪽 단일 값은 이 마디가 값 행, 안쪽 값 struct는
+// 멤버가 자식, 29장 ST6b3c 세부 3).
 enum class InspectorNodeKind : uint8 {
     Category,
     Group,
@@ -35,7 +38,8 @@ enum class InspectorNodeKind : uint8 {
     Struct,
     Container,
     More,
-    Key
+    Key,
+    Optional
 };
 
 // 행 마디 하나다(Docs/Design/RocksStrata 29.3절 InspectorNode). 경로는 표의 단계 저장소 안
@@ -63,6 +67,8 @@ struct InspectorNode {
     // Container: 지을 때 본 원소 수(countKnown — 모든 대상이 같은 수였음), More: 남은 원소 수.
     uint32 count = 0;
     bool countKnown = false;
+    // Optional 마디의 지을 때 모양이다(다시 읽기가 견준다 — 29장 ST6b3c 세부 3).
+    InspectorShape shape{};
     String displayName;
     String persistId;
     // Key 마디(Set 원소)의 키 글자다(값 칸 — 지을 때 읽은 키).
@@ -75,6 +81,27 @@ struct InspectorNode {
     bool undetermined = false;
     bool unreadable = false;
 };
+
+// FieldValue로 읽고 쓰는 값 행인지다(Value, 모든 대상이 set인 안쪽 단일 값 Optional — 29장
+// ST6b3c 세부 3).
+inline bool IsValueNode(const InspectorNode& node) noexcept {
+    if (node.kind == InspectorNodeKind::Value) {
+        return true;
+    }
+
+    return node.kind == InspectorNodeKind::Optional && node.value.kind != ValueKind::Struct &&
+           node.shape.state == InspectorShapeState::Same && node.shape.set;
+}
+
+// 멤버 행이 자식인 마디인지다(struct, 모든 대상이 set인 안쪽 값 struct Optional).
+inline bool HasMemberNodes(const InspectorNode& node) noexcept {
+    if (node.kind == InspectorNodeKind::Struct) {
+        return true;
+    }
+
+    return node.kind == InspectorNodeKind::Optional && node.value.kind == ValueKind::Struct &&
+           node.shape.state == InspectorShapeState::Same && node.shape.set;
+}
 
 // 원본이 쥐는 마디 표다: 마디, 루트 마디 번호(표시 순서), 경로 단계·경로 키 저장소, 키 → 마디 번호.
 // 경로 키는 키마다 자기 wire 버퍼(keyWires — 바깥 배열이 자라도 안쪽 버퍼는 옮겨질 뿐 주소가
