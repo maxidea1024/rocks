@@ -6,10 +6,10 @@
 #include <AssetDatabase/LogicalPath.h>
 #include <Core/Diagnostics/Log.h>
 #include <EditorBackend/AssetEditing/EditorAssetSession.h>
-#include <EditorFramework/Shell/AssetOpenRegistry.h>
+#include <EditorFramework/Shell/AssetKindRegistry.h>
 
 // Asset Browser 본체의 열기·만들기 부분이다(Docs/Design/RocksStrata 24.5절 세부 9 — ST9a2b): 에셋
-// 두 번 누르기를 셸 여는 쪽 등록부로 넘기고, 문맥 메뉴 "New Level"로 빈 레벨을 만든다.
+// 두 번 누르기를 셸 종류 등록부(33장 STD146)로 넘기고, 문맥 메뉴 "New Level"로 빈 레벨을 만든다.
 namespace rocks::editor {
 
 void AssetBrowserView::OpenAsset(uint32 item) noexcept {
@@ -19,7 +19,7 @@ void AssetBrowserView::OpenAsset(uint32 item) noexcept {
 
     const AssetBrowserItem& entry = model_.ItemAt(item);
     const AssetBrowserType& type = model_.Type(entry.type);
-    if (openers_ == nullptr || !openers_->CanOpen(type.id)) {
+    if (kinds_ == nullptr || !kinds_->CanOpen(type.id)) {
         Log::Info(LogAssetBrowser, "No editor is registered for '{Type}': {Path}", type.name.View(),
                   entry.path.View());
         return;
@@ -35,7 +35,7 @@ void AssetBrowserView::OpenAsset(uint32 item) noexcept {
         return;
     }
 
-    if (auto opened = openers_->Open(type.id, found.Value()->id); !opened) {
+    if (auto opened = kinds_->Open(type.id, found.Value()->id); !opened) {
         // 실패 대화상자는 여는 쪽이 띄운다.
         Log::Info(LogAssetBrowser, "The asset '{Path}' was not opened ({Error})", entry.path.View(),
                   ErrorCodeName(opened.Error()));
@@ -122,8 +122,7 @@ bool AssetBrowserView::CheckNewLevel() noexcept {
     expect(listed, "the new level is listed");
     if (listed) {
         const TypeId type = model_.Type(model_.ItemAt(entry.index).type).id;
-        expect(openers_ != nullptr && openers_->CanOpen(type),
-               "the level type has an opener for double-click");
+        expect(kinds_ != nullptr && kinds_->CanOpen(type), "the level kind opens on double-click");
     }
 
     expect(

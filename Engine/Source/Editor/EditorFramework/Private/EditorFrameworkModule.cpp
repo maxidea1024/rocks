@@ -3,6 +3,7 @@
 #include "Projects/RecentProjects.h"
 #include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ProjectsWindow.h"
+#include "Shell/ShellAssetKinds.h"
 #include "Shell/ShellAssets.h"
 #include "Shell/AutosaveRestoreWindow.h"
 #include "Shell/ShellAutosave.h"
@@ -232,7 +233,7 @@ void RememberRecentProject(RecentProjects& recent, StringView descriptor) noexce
 
 // 주 창을 만들고 셸 루프를 돈다(렌더러·글꼴이 살아 있는 범위 — 16.3절).
 int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::FontText& font,
-                 ShellExtensions& extensions, AssetOpenRegistry& openers, MenuRegistry& menus,
+                 ShellExtensions& extensions, AssetKindRegistry& kinds, MenuRegistry& menus,
                  EditorCommands& commands, const ShellCommandSets& shellCommands,
                  EditorNotifications& notifications) noexcept {
     Allocator& allocator = *args.allocator;
@@ -328,10 +329,25 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return ExitCode(ShellExit::WindowFailed);
     }
 
-    if (auto registered = levels.RegisterOpener(openers); !registered) {
-        Log::Error(LogEditorFramework, "The level opener could not be registered ({Error})",
+    if (auto registered = levels.RegisterKind(kinds); !registered) {
+        Log::Error(LogEditorFramework, "The level asset kind could not be registered ({Error})",
                    ErrorCodeName(registered.Error()));
         return ExitCode(ShellExit::WindowFailed);
+    }
+
+    // 종류 조회의 부모 사슬은 셸 타입 세션으로 걷는다(33장 STD147 — 에셋 재료보다 먼저 뗀다).
+    // 편집기 없는 엔진 형식의 기본 종류도 등록한다(STD148). 실패하면 그 형식들은 일반 아이콘과
+    // 도구 이름으로 보인다(셸은 계속).
+    kinds.SetTypes(&assets.Types());
+    ROCKS_ON_SCOPE_EXIT {
+        kinds.SetTypes(nullptr);
+    };
+    ShellAssetKinds shellKinds(allocator);
+    if (auto registered = shellKinds.Register(kinds, assets.Types()); !registered) {
+        Log::Error(LogEditorFramework,
+                   "The engine asset kinds could not be registered ({Error}); their assets are "
+                   "shown with the generic icon",
+                   ErrorCodeName(registered.Error()));
     }
 
     // 최근 프로젝트와 다른 프로젝트로 다시 띄우기다(30.4절 8 ST7c). 지금 프로젝트는 절대 기술자
@@ -379,7 +395,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
                                        .assets = &assets.Session(),
                                        .assetEvents = &assets.Events(),
                                        .types = &assets.Types(),
-                                       .openers = &openers,
+                                       .kinds = &kinds,
                                        .levels = &levels.Session(),
                                        .menus = &menus,
                                        .commands = &commands,
@@ -934,12 +950,12 @@ int32 EditorFrameworkModule::RunShell(const EditorShellArgs& args) noexcept {
         return ExitCode(ShellExit::FontsFailed);
     }
 
-    return RunWindows(args, renderer, font, extensions_, openers_, menus_, commands_,
-                      shellCommands_, notifications_);
+    return RunWindows(args, renderer, font, extensions_, kinds_, menus_, commands_, shellCommands_,
+                      notifications_);
 }
 
 EditorFrameworkModule::EditorFrameworkModule() noexcept
-    : extensions_(allocator_), openers_(allocator_), menus_(allocator_), commands_(allocator_),
+    : extensions_(allocator_), kinds_(allocator_), menus_(allocator_), commands_(allocator_),
       shellCommands_(allocator_) {
 }
 

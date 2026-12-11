@@ -37,6 +37,8 @@ constexpr TextLiteral UndoText = ui::CommonText::Undo;
 constexpr TextLiteral UndoTitleText = Loc("Levels.Menu.UndoTitle", "Undo {Title}");
 constexpr TextLiteral RedoText = ui::CommonText::Redo;
 constexpr TextLiteral RedoTitleText = Loc("Levels.Menu.RedoTitle", "Redo {Title}");
+// LevelAsset 종류의 표시 이름이다(33장 STD148 — UE "Level").
+constexpr TextLiteral LevelKindText = Loc("AssetKind.LevelAsset", "Level");
 constexpr TextLiteral PromptTitleText = Loc("Levels.Prompt.Title", "Save Changes");
 constexpr TextLiteral PromptMessageText =
     Loc("Levels.Prompt.Message", "Save changes to ''{Name}''?");
@@ -87,7 +89,7 @@ ShellLevels::~ShellLevels() noexcept {
         (void)message_->Close();
     }
 
-    opener_.Reset();
+    kind_.Reset();
     if (auto app = app_.Lock(); app && *app && mainFrameCommands_) {
         (*app)->RemoveWindowCommands(*mainFrameCommands_);
         (*app)->RemoveWindowCommands(*genericCommands_);
@@ -155,17 +157,21 @@ Result<void> ShellLevels::Initialize(const ui::CommandSet& generic, const ui::Co
     return Result<void>::Success();
 }
 
-Result<void> ShellLevels::RegisterOpener(AssetOpenRegistry& openers) noexcept {
+Result<void> ShellLevels::RegisterKind(AssetKindRegistry& kinds) noexcept {
     ShellLevels* self = this;
-    auto token = openers.Register({.type = GeneratedType<LevelAsset>::Id(),
-                                   .open = AssetOpener::CreateLambda(
-                                       [self](AssetId id) noexcept { return self->OpenLevel(id); }),
-                                   .lease = {}});
+    auto token = kinds.Register({.type = GeneratedType<LevelAsset>::Id(),
+                                 .displayName = Text(LevelKindText),
+                                 .icon = ui::VectorImageKey::FromPath("AssetBrowser/Level"),
+                                 .tint = ui::ThemeSlot::AccentOrange,
+                                 .categories = AssetCategoryBit(AssetCategory::Basic),
+                                 .open = AssetOpener::CreateLambda(
+                                     [self](AssetId id) noexcept { return self->OpenLevel(id); }),
+                                 .lease = {}});
     if (!token) {
         return Result<void>::Failure(token.Error());
     }
 
-    opener_ = Move(token.Value());
+    kind_ = Move(token.Value());
     return Result<void>::Success();
 }
 
