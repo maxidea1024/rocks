@@ -1,4 +1,4 @@
-// Renderer RS5b self-test material (Docs/Design/Renderer 28.3): Unlit, Translucent, one-sided, emissive = constant (0.9, 0.2, 0.1), opacity = constant 0.5.
+// Renderer RS5b self-test material (Docs/Design/Renderer 28.3): Unlit, Translucent, one-sided, emissive = constant (0.9, 0.2, 0.1), opacity = constant 0.35.
 {
   "format": "rocks.material-source",
   "formatVersion": 1,
@@ -56,7 +56,7 @@
             "properties": {
               "type": "ConstantProperties",
               "value": {
-                "r": 0.5
+                "r": 0.35
               }
             }
           }
