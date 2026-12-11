@@ -12,6 +12,7 @@
 #include <Core/Text/String.h>
 #include <Engine/CountedPendingWork.h>
 #include <HostConfig/HostSettings.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
@@ -90,9 +91,12 @@ constexpr char SymbolDirectoryName[] = "Saved/ShaderSymbols";
 // 머티리얼을 다시 갱신하게 할 수 있어 먼저 끝낸다), 진행 문구다(진행 보고 8·12장).
 constexpr StringView ShadersPendingWorkName = "Shaders";
 constexpr StringView ShadersRunBefore[] = {"Textures"};
-constexpr StringView ShadersDisplayName = "Shaders";
-constexpr StringView CompilingShadersTitle = "Compiling shaders";
-constexpr StringView RecompilingShadersTitle = "Recompiling shaders";
+constexpr TextLiteral ShadersDisplayName =
+    Loc("DevelopmentShaderProvider.Progress.Shaders", "Shaders");
+constexpr TextLiteral CompilingShadersTitle =
+    Loc("DevelopmentShaderProvider.Progress.Compiling", "Compiling shaders");
+constexpr TextLiteral RecompilingShadersTitle =
+    Loc("DevelopmentShaderProvider.Progress.Recompiling", "Recompiling shaders");
 
 // 진행 중계로 넘어가는 Text(작업 제목 — 중계의 사건 기록이 Clone으로 노드를 붙잡는다)와 대기 작업
 // 취소 상태(연결 취소의 부모 — 중계 작업 source가 참조한다)의 저장소다. 중계는 이 모듈보다 오래 살
@@ -297,11 +301,9 @@ struct DevelopmentShaderProvider::State {
     // 대기 작업 종류와 진행 문구를 만든다(TryCreate). 오류는 그 오류다.
     Result<void> Initialize() noexcept {
         Allocator& progress = ProgressAllocator();
-        Text shaders = Text::FromValue(ShadersDisplayName);
-        Text compiling = Text::FromValue(CompilingShadersTitle);
-        Text recompiling = Text::FromValue(RecompilingShadersTitle);
-        compilingTitle = Move(compiling);
-        recompilingTitle = Move(recompiling);
+        Text shaders = ShadersDisplayName;
+        compilingTitle = CompilingShadersTitle;
+        recompilingTitle = RecompilingShadersTitle;
         if (auto initialized = pendingWork.Initialize(progress, ShadersPendingWorkName, shaders,
                                                       Span<const StringView>(ShadersRunBefore));
             !initialized) {

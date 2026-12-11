@@ -116,7 +116,7 @@ bool IsKnownAction(void* context, uint64 index) noexcept {
     return actions != nullptr && ActionIndexOf(*actions, index) != input::NoActionName;
 }
 
-Result<uint64> BindActionValue(void* context, StringView name, StringView descriptor,
+Result<uint64> BindActionValue(void* context, StringView name, StringView descriptor, TypeId,
                                StringBuilderBase& reason) noexcept {
     if (name != ActionValueName) {
         reason.Append("the script input bridge has no host function with this name");
@@ -137,7 +137,7 @@ Result<uint64> BindActionValue(void* context, StringView name, StringView descri
     return Result<uint64>::Success(0);
 }
 
-Result<uint64> BindActionFind(void* context, StringView name, StringView descriptor,
+Result<uint64> BindActionFind(void* context, StringView name, StringView descriptor, TypeId,
                               StringBuilderBase& reason) noexcept {
     if (name != ActionFindName) {
         reason.Append("the script input bridge has no host function with this name");

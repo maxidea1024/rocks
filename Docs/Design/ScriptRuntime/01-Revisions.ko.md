@@ -3,6 +3,8 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 167(2026-12-11): EI5e 설계(22장 26절 — `Time`은 값이 아님·수신자 없는 `CALLL`(GETCTX 배치 버그 제거), ScriptWorld 시간 지원·값 표, UI 시계 = World unscaled 시간(SE-W6)).
+- 개정 166(2026-12-11): EI5d5 구현(21장 25.13절 — 언어 함수 묶기의 타입 인자 ID, `Settings.Get` 링크 검사·복사, 설정 struct 노출 표지) — EI5d 끝.
 - 개정 165(2026-12-11): EI5d5 상세(21장 25.12절 — `Settings.Get<T>()`: 언어 함수 bind의 타입 인자 ID, 설정 struct 링크 검사·현재 값 복사, travel 검사).
 - 개정 164(2026-12-11): EI5d4b 구현(21장 25.11절 — 링크 전 `@cvar` 등록·travel 재등록, WorldService 필드 거울, 동적 변수 범위 쓰기 한계).
 - 개정 163(2026-12-11): EI5d4a 구현(21장 25.10절 — `@cvar` 컴파일러 검사·대입 거부, bytecode 형식 19 `cvars` 표·`BytecodeFieldCVar`).

@@ -3,6 +3,7 @@
 #include <UiCore/Styles/BoxShadow.h>
 #include <UiFramework/Effects/ShadowBox.h>
 #include <UiWidget/Core/ContentWidget.h>
+#include <UiWidget/Effects/WidgetShadowShape.h>
 
 namespace rocks::ui {
 
@@ -47,8 +48,7 @@ private:
     ROCKS_PROPERTY(Name = "shadowSpread") float shadowSpread_ = 0;
     ROCKS_PROPERTY(Name = "shadowColor") LinearColor shadowColor_ { 0, 0, 0, 0 };
     ROCKS_PROPERTY(Name = "cornerRadius") Vec4 cornerRadius_ {};
-    // ShadowShape 값이다(0 Box, 1 Content).
-    ROCKS_PROPERTY(Name = "shape") uint8 shape_ = 0;
+    ROCKS_PROPERTY(Name = "shape") WidgetShadowShape shape_ = WidgetShadowShape::Box;
     // 잘못된 애셋 값을 알렸는지다(위젯마다 한 번).
     ROCKS_NATIVE() bool invalidWarned_ = false;
 };

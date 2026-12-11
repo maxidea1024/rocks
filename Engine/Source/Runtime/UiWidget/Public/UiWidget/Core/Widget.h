@@ -5,7 +5,11 @@
 #include <Object/ModuleRegistration.h>
 #include <Object/ObjectRegistry.h>
 #include <UiCore/Element.h>
+#include <UiWidget/Core/WidgetAccessibleBehavior.h>
+#include <UiWidget/Core/WidgetClipping.h>
+#include <UiWidget/Core/WidgetMouseCursor.h>
 #include <UiWidget/Core/WidgetTransform.h>
+#include <UiWidget/Core/WidgetVisibility.h>
 #include <UiWidget/Core/WidgetNavigationRule.h>
 #include <Localization/Text.h>
 
@@ -26,8 +30,8 @@ public:
     virtual void ReleaseElements() noexcept;
     void SetEnabled(bool enabled) noexcept;
     bool IsEnabled() const noexcept;
-    // Collapsed는 배치 공간까지 회수하고 Hidden은 배치 공간을 유지한다.
-    // 처음 값을 지정하기 전에는 네이티브 위젯의 기본 히트 테스트 정책을 따른다.
+    // Collapsed는 배치 공간까지 회수하고 Hidden은 배치 공간을 유지한다. 기본값은 Widget 클래스가
+    // 정한다(패널은 SelfHitTestInvisible — UE 생성자 값, Docs/Design/UiToolkit 46.2절).
     Result<void> SetVisibility(Visibility visibility) noexcept;
     Visibility GetVisibility() const noexcept;
     // 매 프레임 그려야 하는 서브트리에만 지정한다. 자체 애니메이션은 별도로 갱신된다.
@@ -104,6 +108,15 @@ protected:
     // 남긴다(필드 값은 이미 바뀌었다 — 통지만 빠진다). field는 로그용 도구 이름이다.
     void LogNotifyFailure(const Result<void>& result, StringView field) const noexcept;
     virtual Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept = 0;
+    // 하위 클래스 생성자가 클래스 기본 가시성·자르기를 정한다(UE 생성자의 SetVisibilityInternal·
+    // SetClipping — 통지 없이 값만 바꾼다, Docs/Design/UiToolkit 46.2절 2항).
+    void InitDefaultVisibility(WidgetVisibility visibility) noexcept;
+    void InitDefaultClipping(WidgetClipping clipping) noexcept;
+    // 저장된 visibility 값이다(살아 있는 Element 값이 아니다).
+    Visibility AssignedVisibility() const noexcept;
+    // Element에 가시성을 넣는다. Element를 만들 때(ApplyProperties보다 먼저)와 SetVisibility가
+    // 부른다. 기본은 저장 값이다. 실행 환경에 따라 가시성을 고르는 위젯(장치별 표시)이 재정의한다.
+    virtual void ApplyVisibility(Element& element) noexcept;
     virtual void ApplyProperties(Element& element) noexcept;
     virtual void OnRebuilt() noexcept;
 
@@ -120,9 +133,10 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "toolTipWidget") ObjectRef<Widget> toolTipWidget_;
     ROCKS_PROPERTY(ReadOnly, Name = "accessibleText") Text accessibleText_;
     ROCKS_PROPERTY(ReadOnly, Name = "accessibleSummaryText") Text accessibleSummaryText_;
-    ROCKS_PROPERTY(ReadOnly, Name = "accessibleBehavior") uint8 accessibleBehavior_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "accessibleBehavior")
+    WidgetAccessibleBehavior accessibleBehavior_ = WidgetAccessibleBehavior::Auto;
     ROCKS_PROPERTY(ReadOnly, Name = "accessibleSummaryBehavior")
-    uint8 accessibleSummaryBehavior_ = 0;
+    WidgetAccessibleBehavior accessibleSummaryBehavior_ = WidgetAccessibleBehavior::Auto;
     ROCKS_PROPERTY(ReadOnly, Name = "childrenAccessible") bool childrenAccessible_ = true;
     ROCKS_PROPERTY(ReadOnly, Name = "navLeft") WidgetNavigationRule navLeft_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "navRight") WidgetNavigationRule navRight_ {};
@@ -136,10 +150,12 @@ private:
     ROCKS_PROPERTY(ReadOnly, Name = "stableId") Guid stableId_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "slot") ObjectRef<WidgetSlot> slot_;
     ROCKS_PROPERTY(ReadOnly, Name = "enabled", Notify) bool enabled_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "visibility", Notify) uint8 visibility_ = 255;
+    ROCKS_PROPERTY(ReadOnly, Name = "visibility", Notify)
+    WidgetVisibility visibility_ = WidgetVisibility::Visible;
     ROCKS_PROPERTY(ReadOnly, Name = "forceVolatile", Notify) bool forceVolatile_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "clipToBounds") uint8 clipToBounds_ = 255;
-    ROCKS_PROPERTY(ReadOnly, Name = "cursorOverride") uint8 cursorOverride_ = 255;
+    ROCKS_PROPERTY(ReadOnly, Name = "clipping") WidgetClipping clipping_ = WidgetClipping::Inherit;
+    ROCKS_PROPERTY(ReadOnly, Name = "overrideCursor") bool overrideCursor_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "cursor") WidgetMouseCursor cursor_ = WidgetMouseCursor::Arrow;
     ROCKS_PROPERTY(ReadOnly, Name = "renderTransform") WidgetTransform transform_ {};
     ROCKS_PROPERTY(ReadOnly, Name = "renderPivot") Vec2 renderPivot_ { 0.5f, 0.5f };
     ROCKS_PROPERTY(ReadOnly, Name = "renderOpacity", Notify) float renderOpacity_ = 1;

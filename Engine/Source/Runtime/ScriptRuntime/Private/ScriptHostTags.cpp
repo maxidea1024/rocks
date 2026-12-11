@@ -138,7 +138,7 @@ sparks::VmFaultKind MakeTagLiteral(void*, uint64 value, sparks::VmHostCall& call
     return sparks::VmFaultKind::None;
 }
 
-Result<uint64> BindTagFunction(void* context, StringView name, StringView descriptor,
+Result<uint64> BindTagFunction(void* context, StringView name, StringView descriptor, TypeId,
                                StringBuilderBase& reason) noexcept {
     for (uint64 index = 0; index < sizeof(TagFunctionShapes) / sizeof(TagFunctionShapes[0]);
          ++index) {

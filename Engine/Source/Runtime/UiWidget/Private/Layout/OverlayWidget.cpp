@@ -9,6 +9,7 @@ TypeId OverlayWidget::SlotType() const noexcept {
 }
 
 OverlayWidget::OverlayWidget(Allocator& allocator) noexcept : PanelWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 Result<SharedPtr<Element>> OverlayWidget::CreatePanel(Allocator& allocator) noexcept {

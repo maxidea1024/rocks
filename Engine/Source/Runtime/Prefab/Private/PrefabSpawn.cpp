@@ -113,8 +113,9 @@ Result<void> AddRemovedEntities(void* user, Array<EntityRemap>& out) noexcept {
         // 주 층 빈 경로 흡수 후보 추가 노드(Docs/Design/Prefab 16.28.7·16.29.8절)는 같은 Entity의
         // 원형 노드가 있다 — 지우지 않는다(흡수하지 못한 고아도 그 Entity는 원형 노드 몫이다).
         // 중첩 경로·층 후보는 원형 노드 Entity가 달라, 흡수해도 옛 값은 만들지 않은 노드처럼
-        // 지운다(대상 유일 검사로 새 값에 대응할 수 없다 — 편집기 Apply가 전파 전에 World 값을
-        // 고친다).
+        // 지운다(대상 유일 검사로 새 값에 대응할 수 없다). 그 후보는 늘 비Actor라 SoftEntityId가
+        // 그 Entity를 담지 않는다(소유 Actor·이름 — 고칠 World 값이 없다, 19-Pf7c2Apply.ko.md
+        // PF7c2c2). Actor가 안쪽 경로로 가는 경우는 PF7c3이 맡는다.
         if (node >= archetypeCount &&
             remap.apply->AbsorbKeepsEntity(static_cast<uint32>(node - archetypeCount))) {
             continue;

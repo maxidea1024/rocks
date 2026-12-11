@@ -1,6 +1,8 @@
 #pragma once
 
 #include <UiWidget/Core/WidgetSlot.h>
+#include <UiWidget/Core/WidgetHorizontalAlignment.h>
+#include <UiWidget/Core/WidgetVerticalAlignment.h>
 #include <UiCore/StackLayout.h>
 #include <Core/Math/IntVector.h>
 
@@ -30,8 +32,10 @@ private:
                            StackAlignment vertical) noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "x") int32 x_ = 0;
     ROCKS_PROPERTY(ReadOnly, Name = "y") int32 y_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "horizontal") uint8 horizontal_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "vertical") uint8 vertical_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "horizontal")
+    WidgetHorizontalAlignment horizontal_ = WidgetHorizontalAlignment::Fill;
+    ROCKS_PROPERTY(ReadOnly, Name = "vertical")
+    WidgetVerticalAlignment vertical_ = WidgetVerticalAlignment::Fill;
 };
 
 } // namespace rocks::ui

@@ -30,6 +30,8 @@ constexpr LogCategory LogUiWidget{"UiWidget"};
 } // namespace
 
 UserWidget::UserWidget(Allocator& allocator) noexcept : animations_(allocator) {
+    // UE UUserWidget 생성자와 같다(Docs/Design/UiToolkit 46.2절 2항): 화면 틀은 자기 hit만 빠진다.
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 namespace {

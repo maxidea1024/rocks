@@ -1371,8 +1371,9 @@ TEST(PrefabResolve_NestedOverrideAddedNodeAbsorbed) {
 }
 
 // 바깥 집합이 중첩 경로 [M]의 Actor 아래 더한 Component X가 Apply로 안쪽 prefab에 들어가면 흡수하되
-// 노드 Entity가 바뀐다(AddressEntity([M], X) — 16.29.8절): PrefabAddedNodeAddressChanged가 남고, 옛
-// Entity X를 가리키던 SoftEntityId는 매달리지 않고 빈다(만들지 않은 노드처럼).
+// 노드 Entity가 바뀐다(AddressEntity([M], X) — 16.29.8절). 옛 Entity X를 가리키던 값은 매달리지
+// 않고 빈다(만들지 않은 노드처럼). Component라 SoftEntityId 참조(소유 Actor·이름)는 바뀌지 않아
+// PrefabAddedNodeAddressChanged는 없다(19-Pf7c2Apply PF7c2c2).
 TEST(PrefabResolve_NestedPathAbsorbChangesEntity) {
     ExpandScene scene(38);
     REQUIRE(scene.Ready());
@@ -1421,7 +1422,7 @@ TEST(PrefabResolve_NestedPathAbsorbChangesEntity) {
     REQUIRE(component);
     REQUIRE(owner);
     CHECK(HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabAddedNodeAbsorbed));
-    CHECK(HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabAddedNodeAddressChanged));
+    CHECK(!HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabAddedNodeAddressChanged));
     CHECK(!HasCode(root.ResolveIssues(), AssetDiagnosticCode::PrefabOverrideOrphaned));
 
     ObjectHandle spawned[2];

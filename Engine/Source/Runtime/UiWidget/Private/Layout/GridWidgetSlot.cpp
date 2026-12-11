@@ -13,8 +13,8 @@ GridSlot GridWidgetSlot::Layout() const noexcept {
             rowSpan_,
             layer_,
             padding_,
-            static_cast<StackAlignment>(horizontal_),
-            static_cast<StackAlignment>(vertical_),
+            ToElement(horizontal_),
+            ToElement(vertical_),
             nudge_};
 }
 
@@ -42,8 +42,8 @@ Result<void> GridWidgetSlot::Configure(const GridSlot& layout) noexcept {
     rowSpan_ = layout.rowSpan;
     layer_ = layout.layer;
     padding_ = layout.padding;
-    horizontal_ = static_cast<uint8>(layout.horizontal);
-    vertical_ = static_cast<uint8>(layout.vertical);
+    horizontal_ = ToWidgetHorizontalAlignment(layout.horizontal);
+    vertical_ = ToWidgetVerticalAlignment(layout.vertical);
     nudge_ = layout.nudge;
     return Result<void>::Success();
 }

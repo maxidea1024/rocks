@@ -9,6 +9,7 @@ ROCKS_CLASS()
 class ROCKS_UIWIDGET_API SpacerWidget final : public Widget {
     ROCKS_GENERATED_BODY()
 public:
+    SpacerWidget() noexcept;
     Result<void> SetSize(Vec2 value) noexcept;
     Vec2 Size() const noexcept;
 

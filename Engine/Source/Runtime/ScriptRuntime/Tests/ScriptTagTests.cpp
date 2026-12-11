@@ -253,7 +253,7 @@ struct TestProviders {
         return sparks::VmFaultKind::None;
     }
 
-    static Result<uint64> BindFind(void* context, StringView name, StringView,
+    static Result<uint64> BindFind(void* context, StringView name, StringView, TypeId,
                                    StringBuilderBase& reason) noexcept {
         auto& self = *static_cast<TestProviders*>(context);
         ++self.functionBinds;

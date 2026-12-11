@@ -6,6 +6,7 @@ namespace rocks::ui {
 
 GridPanelWidget::GridPanelWidget(Allocator& allocator) noexcept
     : PanelWidget(allocator), columnFill_(allocator), rowFill_(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 float GridPanelWidget::ColumnFill(uint32 column) const noexcept {
