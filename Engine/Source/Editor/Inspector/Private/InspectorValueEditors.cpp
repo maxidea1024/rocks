@@ -36,6 +36,7 @@ constexpr DefaultEditor DefaultEditors[] = {
     {ValueKind::AssetId, &MakeReadOnlyValue},
     {ValueKind::Digest256, &MakeReadOnlyValue},
     {ValueKind::InstancedStruct, &MakeInstancedStructValue},
+    {ValueKind::ClassReference, &MakeClassValue},
 };
 
 // 기본 struct 공장 표다(Core 값 타입 미러 TypeId → 공장 — 29장 ST6b3a 세부 4). Transform은 머리

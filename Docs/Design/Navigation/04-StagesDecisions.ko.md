@@ -165,7 +165,17 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - NV3c 리뷰 반영 시험: 컴포넌트 yaw 45° 상자 원소는 Convex, roll 90° 캡슐은 상자, 비균일 scale 구 반경은 × max(|sx|, |sy|), 거울 scale.z 캡슐 높이 범위, yaw 45° `NavModifierVolume`은 마름모 Convex(네 점), pool이 다를 때 World pool 이름으로 project area를 찾음, subsystem 끝까지 장애물 자리 poly area가 Obstacle이고 `dynamicObstacleArea` Road면 Road.
 - 수집·subsystem: 장애물 상자·구·캡슐 Shape가 Obstacle modifier를 낸다(형상 삼각형 없음), `dynamicObstacleArea` 프로젝트 area, 모르는 이름은 빠진다. `NavModifierVolume` 기본은 구멍, Default·바꾸기 없음은 modifier 없음, 바꾸기. 설정 area로 filter 이름 해석. 충돌 없음(NoCollision) 장애물 Shape도 modifier를 낸다. 설정 문맥 pool과 World pool이 다르면 Warning. Sandbox 등록은 그대로. 구현 반영: 원소 모양(90° 돌린 상자 AABB·center 있는 구·반경이 반높이로 줄어드는 캡슐·원기둥·Convex 네 점)과 비유한 크기 거부는 원소 단위로, 충돌 없음은 원소 `collisionEnabled` NoCollision으로 본다. volume은 Default로 되돌리는 바꾸기·모르는 바꾸기 이름·파괴 요청도 본다. 설정 area 시험은 Road volume을 제외한 filter가 다리를 건너지 못하는지(설정 → 표 → 수집 → 빌드 → filter 이름)로 본다. World pool이 없는 경우의 Warning은 시험하지 않는다(시험 World는 설정 문맥 pool을 준다).
 
-### 4.10 개정 이력
+### 4.10 NV4 구현 세부
+
+**NV4a1 World 통지**
+
+- `NavElementChange`(World `World/Navigation/NavElementChange.h`)와 `NavigationSystem::OnNavigationElementChanged(PrimitiveComponent&, NavElementChange)`가 NV2 `OnNavigationGeometryChanged`를 대신한다. `PrimitiveComponent::NotifyNavigationGeometryChanged`는 공개 `NotifyNavigationDataChanged()`(DataChanged)로 바뀌고 관여 거르기가 없다. Registered·Unregistered·Moved는 비공개 `SendNavigationElementChange`만 보낸다.
+- 보내는 자리: Registered는 `PrimitiveComponent::OnRegister` 끝(UE `UPrimitiveComponent::OnRegister` → `OnComponentRegistered` — 등록 표지와 시스템 상태 전, 시스템 상태 실패면 OnUnregister가 Unregistered로 짝을 맞춘다), Unregistered는 `OnUnregister` 처음(보낸 뒤 World가 `navigationTracked`를 끈다), Moved는 `OnTransformUpdated` 처음(weld·body 없음 early return 앞 — 월드 transform은 바뀌었다), DataChanged는 `UpdateBodyGeometry`(weld 포함)·정적 메시 읽기 끝·`UpdateBodyCollision` 끝(profile·enabled·object type·응답 설정자 공통 — 등록 안 됐으면 보내지 않는다)·`SetCanEverAffectNavigation`·`SetDynamicObstacle`·`SetDynamicObstacleArea`·`NavModifierVolume::SetArea`·`SetAreaToReplace`(값이 바뀔 때만 — volume 상자에 보낸다). 동적 장애물 설정자는 렌더와 무관하므로 렌더 상태 표시(`Change`)를 하지 않는다.
+- `navigationTracked`는 실행 상태(`ROCKS_NATIVE`)이고 `IsNavigationTracked`·`SetNavigationTracked`로 navigation system이 켜고 끈다.
+- subsystem(색인·dirty 영역 전 NV4a1 임시): Registered는 관여면 표지를 켜고 다시 짓기를 건다, Unregistered는 표지가 켜졌었으면 다시 짓는다, Moved는 다시 짓는다, DataChanged는 관여를 다시 보고 표지를 맞춘 뒤 늘 다시 짓는다(volume 상자는 관여가 아니어도 수집 결과를 바꾼다). 다시 짓기는 NV2처럼 다음 Tick의 전체 다시 짓기다 — NV4a3이 색인·tile로 바꾼다. 컴포넌트 파괴는 프레임 끝에 등록을 풀므로 다시 짓기는 그다음 Tick이다(그 사이 수집은 파괴 요청 컴포넌트를 이미 뺀다).
+- 시험: World 쪽은 관여 아닌 Primitive의 Registered, 표지 없으면 Moved 없음·있으면 Moved, 관여 아닌 Primitive의 형상 크기 DataChanged(같은 값은 없음), 충돌 설정자마다 DataChanged, `SetCanEverAffectNavigation`·장애물 설정자는 값이 바뀔 때만, 파괴 때 Unregistered(받을 때 표지가 아직 켜짐), navigation system이 없으면 보내지 않음. subsystem 쪽은 관여 상자 표지 켜짐·volume 상자 꺼짐, 새 다리 등록·이동(bounds 아래로)·되돌림·파괴가 다음 Tick에 다시 지어 경로가 바뀜, `NavModifierVolume` 같은 값은 짓지 않고 바꾸기 area 바뀜은 짓는다.
+
+### 4.11 개정 이력
 
 - 개정 1(2026-12-10): 처음 설계 — 범위·모듈·좌표(1장), 생성 설정과 tile 빌드(2장), 질의(3장), 단계 NV1–NV8·NV1 세부·결정 ND1–ND6(4장). 리뷰어 1명 교차 검증 반영(끝점 밖 부분 경로 Detour 수정, 빌드 경로 하나 ND6, 감김·거울·범위 축 규칙, 시작점 밖 `Error`·같은 점·한 poly 끝점, 경로 버퍼 `truncated`, 점을 품는 poly 찾기, 임의 점은 원 밖일 수 있음, 값 범위 정정, 시험 보강).
 - 개정 2(2026-12-10): NV1 구현 반영 — agent 이름은 NV2로, `maxSearchNodes` 하한 4(Detour node hash), 할당 hook은 Core `LibraryHeap`·처음 지을 때 한 번, `truncated`는 방어 표지(시험 없음), 경로 비용 정의(구간 거리 × area 비용), raycast 결과 상태, 질의 오류 코드, 모듈 의존(ObjectRuntime·CoreTypeBindings).
@@ -181,3 +191,4 @@ CR30이 NV6까지 끝나면 AI 컨트롤러(CR39) → AI 런타임(CR31) → CM1
 - 개정 12(2026-12-11): NV3b 리뷰 반영 — corridor 하나 경로 비용(UE `PostProcessPath` — 투영 점 사이, 부분 경로 포함), 이름 없는 filter 항목 건너뜀, 같은 점 경로는 filter 앞, lowest 0 주의·NV6 질의 filter 저장소·잘린 경로 비용 메모, 시험 보강.
 - 개정 13(2026-12-11): NV3c 리뷰 반영 — pool이 다를 때 project area 이름 다시 넣기, `ConfigContext::Names()` 소유 스레드 검사, 쿠킹 convex 중복 점 제거, 차이 20(Convex 원소 transform)·차이 15 순서 보강, 수집 Warning 대상 식별은 NV4, 시험 보강.
 - 개정 14(2026-12-11): NV4 설계 — `runtimeGeneration`·Editor는 늘 Dynamic, World 통지 `OnNavigationElementChanged`, nav element 색인(ND13), dirty 영역 표지·tile 고르기·tile 다시 짓기와 commit·판(ND12), worker job·버림·seed 순서, invoker, 차이 21, 세부 단계 NV4a–NV4c. 교차검증 반영: 경계 바뀜도 tile 단위(원점·높이·pool 고정, 넘으면 지연 전체 다시 짓기), handle 순 수집(증분 = 전체 byte 완료 조건), 원천 설정자(volume·`SetCanEverAffectNavigation`·충돌), `navigationTracked` 이동 거르기, Static Game은 색인 없음, `UseAgentHeight`는 원천 없음, UE 넓힘 식, `DiscardCurrentBuildingTasks`·세대 검사, 동시 job 상한, NV4a 순서·한도, Tick 묶기, 큰 영역 Warning, tile pool 상한, 수집 Warning 대상별 한 번.
+- 개정 15(2026-12-11): NV4a1 구현 — `NavElementChange`·`OnNavigationElementChanged`, `NotifyNavigationDataChanged`, 보내는 자리(OnRegister 끝·OnUnregister 처음·OnTransformUpdated·충돌 설정자 공통 `UpdateBodyCollision`), `navigationTracked`, NV4a3 전 subsystem 임시 처리, 시험(4.10절).

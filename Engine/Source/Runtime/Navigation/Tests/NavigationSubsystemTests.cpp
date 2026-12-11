@@ -51,6 +51,7 @@ constexpr double BridgeHalfX = 200.0;       // cm
 constexpr double NarrowBridge = 5.0;        // cm(반 폭 — 어떤 agent도 못 지난다)
 constexpr double WideBridge = 150.0;        // cm(반 폭 — 기본 agent가 지난다)
 constexpr double MiddleBridge = 100.0;      // cm(반 폭 — 작은 agent만 지난다)
+constexpr double SunkenBridgeDepth = 400.0; // cm(다리를 bounds 아래로 내리는 깊이)
 constexpr double PathEndX = 800.0;          // cm
 const Vec3d VolumeScale(15.0, 10.0, 3.0);   // 기본 반 크기 100 → 1500 × 1000 × 300
 const Vec3d ObstacleHalf(60.0, 60.0, 50.0); // cm(왼쪽 바닥 위 장애물)
@@ -669,6 +670,90 @@ TEST(NavSubsystem_ObstacleAreaReachesNavMesh) {
         obstacle, [&](BoxComponent& box) noexcept { box.SetDynamicObstacleArea(road.Value()); }));
     REQUIRE(navigation->Rebuild());
     CHECK(areaUnder() == static_cast<int>(NavFirstProjectArea));
+}
+
+TEST(NavSubsystem_ElementChangesRebuildOnTick) {
+    // NV4a1(2.5절): 관여 Primitive는 등록 때 표지가 켜지고(volume 상자는 아니다), 등록·이동·풀기·
+    // 값 바뀜이 다음 Tick에 다시 짓는다.
+    SubsystemFixture fixture;
+    REQUIRE(fixture.registered);
+    World& world = *fixture.world;
+    REQUIRE(world.Initialize());
+    const ObjectHandle bridge = fixture.AddFloors(NarrowBridge);
+    REQUIRE(!bridge.IsNull());
+    REQUIRE(fixture.AddVolume());
+    auto modifier = world.SpawnActor<NavModifierVolume>(SpawnParams::At(
+        Transform(Quatd::Identity(), Vec3d(0.0, 0.0, -SlabHalfZ), RoadVolumeScale)));
+    REQUIRE(modifier);
+    // 빈 area는 Null(구멍)이므로 지날 수 있는 Obstacle을 칠한다.
+    auto obstacle = fixture.settings.names.TryIntern(NavAreaObstacleName);
+    REQUIRE(obstacle);
+    REQUIRE(
+        world.With<NavModifierVolume>(modifier.Value(), [&](NavModifierVolume& volume) noexcept {
+            volume.SetArea(obstacle.Value());
+        }));
+    REQUIRE(world.BeginPlay());
+    NavigationWorldSubsystem* navigation = fixture.Navigation();
+    REQUIRE(navigation != nullptr);
+    CHECK(navigation->BuildCount() == 1u);
+    CHECK(world
+              .With<BoxComponent>(
+                  bridge, [](BoxComponent& box) noexcept { return box.IsNavigationTracked(); })
+              .Value());
+    const ObjectHandle volumeBox =
+        world
+            .With<NavModifierVolume>(
+                modifier.Value(),
+                [](NavModifierVolume& volume) noexcept { return volume.VolumeComponentHandle(); })
+            .Value();
+    CHECK(!world
+               .With<BoxComponent>(
+                   volumeBox, [](BoxComponent& box) noexcept { return box.IsNavigationTracked(); })
+               .Value());
+
+    // 넓은 다리를 새로 놓으면 다음 Tick에 건널 수 있다.
+    const ObjectHandle wide =
+        fixture.AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(BridgeHalfX, WideBridge, SlabHalfZ));
+    REQUIRE(!wide.IsNull());
+    CHECK(!Crosses(*navigation));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 2u);
+    CHECK(Crosses(*navigation));
+
+    // 넓은 다리를 옮기면 다음 Tick에 다시 짓고 건널 수 없다(바닥 아래로 내린다).
+    REQUIRE(world.With<BoxComponent>(wide, [](BoxComponent& box) noexcept {
+        return box.SetRelativeLocation(Vec3d(0.0, 0.0, -SlabHalfZ - SunkenBridgeDepth)).IsOk();
+    }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 3u);
+    CHECK(!Crosses(*navigation));
+
+    // 다시 올리고 지운다 — 풀기도 다시 짓는다.
+    REQUIRE(world.With<BoxComponent>(wide, [](BoxComponent& box) noexcept {
+        return box.SetRelativeLocation(Vec3d(0.0, 0.0, -SlabHalfZ)).IsOk();
+    }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(Crosses(*navigation));
+    // 파괴는 그 프레임 끝에 등록을 풀고(Unregistered) 다음 Tick에 짓는다.
+    REQUIRE(world.DestroyComponent(wide));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 5u);
+    CHECK(!Crosses(*navigation));
+
+    // NavModifierVolume area 바뀜은 volume 상자의 값 바뀜이다. 같은 값은 바뀜이 아니다.
+    REQUIRE(world.With<NavModifierVolume>(modifier.Value(), [](NavModifierVolume& volume) noexcept {
+        volume.SetArea(volume.Area());
+        volume.SetAreaToReplace(Name());
+    }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 5u);
+    REQUIRE(
+        world.With<NavModifierVolume>(modifier.Value(), [&](NavModifierVolume& volume) noexcept {
+            volume.SetAreaToReplace(obstacle.Value());
+        }));
+    REQUIRE(world.Tick(1.0 / 60.0));
+    CHECK(navigation->BuildCount() == 6u);
 }
 
 } // namespace rocks::test::navigation_subsystem_tests_file

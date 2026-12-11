@@ -38,10 +38,10 @@ struct InspectorShape {
     TypeId type{};
 };
 
-// InstancedStruct 행에 담을 수 있는 struct 후보 하나다(FieldHandle::StructChoices — 29장 ST6b3c
-// 세부 4). displayName은 struct 표시 이름이다.
-struct InspectorStructChoice {
-    explicit InspectorStructChoice(Allocator& allocator) noexcept : displayName(allocator) {
+// 형 고르기 후보 하나다(FieldHandle::StructChoices — InstancedStruct에 담을 struct, ClassChoices —
+// ClassRef 클래스, 29장 ST6b3c 세부 4·ST6b3d 세부 3). displayName은 타입 표시 이름이다.
+struct InspectorTypeChoice {
+    explicit InspectorTypeChoice(Allocator& allocator) noexcept : displayName(allocator) {
     }
 
     TypeId type{};
@@ -130,11 +130,21 @@ public:
     //   auto set = handle.SetInstancedType(choices[index].type);
     Result<CommandResult> SetInstancedType(TypeId type) const noexcept;
 
-    // InstancedStruct 행에 담을 수 있는 struct 후보를 표시 이름 순으로 out에 둔다(29장 ST6b3c 세부
-    // 4 — 등록된 struct 가운데 담을 수 있고 행 Base 자신이나 파생인 것, Base가 없으면 모두). out은
-    // 먼저 비운다. 오류: 없는 행 NotFound, InstancedStruct 행이 아님 Unsupported, 형 목록·조회
-    // 오류, 할당 실패.
-    Result<void> StructChoices(Array<InspectorStructChoice>& out) const noexcept;
+    // InstancedStruct 행에 담을 수 있는 struct 후보를 표시 이름 순(같으면 TypeId 순)으로 out에
+    // 둔다(29장 ST6b3c 세부 4 — 등록된 struct 가운데 담을 수 있고 행 Base 자신이나 파생이고 필드
+    // 메타 AllowedTypes·ExcludedTypes를 지키는 것, EditorMetadata 2.6절). out은 먼저 비운다. 오류:
+    // 없는 행 NotFound, InstancedStruct 행이 아님 Unsupported, 형 목록·조회 오류, 할당 실패.
+    Result<void> StructChoices(Array<InspectorTypeChoice>& out) const noexcept;
+
+    // ClassRef 행(필드·원소·Map 값)에 고를 수 있는 클래스 후보를 StructChoices와 같은 순서로 out에
+    // 둔다(29장 ST6b3d 세부 3 — Base 파생, Abstract는 AllowAbstract일 때만, Deprecated·
+    // HiddenInPicker 아님, AllowedTypes·ExcludedTypes·MustImplement). 오류: ClassReference 행이
+    // 아님 Unsupported, 나머지는 StructChoices와 같다.
+    //
+    // 사용 예(클래스 콤보 후보):
+    //   Array<InspectorTypeChoice> choices(allocator);
+    //   if (auto listed = handle.ClassChoices(choices); !listed) { return listed; }
+    Result<void> ClassChoices(Array<InspectorTypeChoice>& out) const noexcept;
 
     // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
     bool IsEditable() const noexcept;

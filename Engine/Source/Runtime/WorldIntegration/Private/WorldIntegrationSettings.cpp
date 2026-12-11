@@ -2,6 +2,7 @@
 #include <WorldIntegration/WorldIntegrationSettings.h>
 
 #include "Components/SkinnedMeshSettings.h"
+#include "Physics/RagdollSettings.h"
 #include "RenderLodSettings.h"
 
 namespace rocks {
@@ -29,10 +30,19 @@ constinit CVar<int32> ForceLodVar =
 
 } // namespace render_lod_settings
 
+namespace ragdoll_settings {
+
+constinit CVar<bool> RagdollEnabledVar =
+    cvar::Var("physics.ragdoll.enabled", DefaultRagdollEnabled)
+        .Help("Creates every physics asset body of skeletal meshes; false creates only the root "
+              "body. Read when the physics state is created (UE p.RagdollPhysics).");
+
+} // namespace ragdoll_settings
+
 Result<void> RegisterWorldIntegrationSettings(config::ConfigContext& context) noexcept {
     return context.Register(skinned_mesh_settings::LodBiasVar,
                             skinned_mesh_settings::MorphTargetMaxBlendWeightVar,
-                            render_lod_settings::ForceLodVar);
+                            render_lod_settings::ForceLodVar, ragdoll_settings::RagdollEnabledVar);
 }
 
 } // namespace rocks

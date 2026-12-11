@@ -41,6 +41,10 @@ struct PhysicsAssetConstraint {
     ROCKS_PROPERTY(Edit, Category = "Constraint") ConstraintProfileValues defaults;
     // 이름 붙은 값이다(UE ProfileHandles — 같은 이름 두 번 불가).
     ROCKS_PROPERTY(Edit, Category = "Constraint") Array<ConstraintProfile> profiles;
+    // 선형 한계에 컴포넌트 scale(가장 작은 축 절대값)을 곱할지다(UE FConstraintInstance::
+    // bScaleLinearLimits — 9.9.11절). 프로필 값이 아니라 constraint 칸이라 프로필을 바꿔도
+    // 그대로다.
+    ROCKS_PROPERTY(Edit, Category = "Constraint") bool scaleLinearLimits = true;
 };
 
 } // namespace rocks

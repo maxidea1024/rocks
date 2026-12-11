@@ -4,6 +4,7 @@
 #include <Core/Containers/OrderedMap.h>
 #include <Core/Optional.h>
 #include <Meta/Annotations.h>
+#include <Object/ClassRef.h>
 #include <Object/InstancedStruct.h>
 #include <World/Component.h>
 
@@ -40,9 +41,32 @@ struct CommandShapeDerived : CommandShapeBase {
     ROCKS_PROPERTY(Edit) float range = 2.0f;
 };
 
+// ClassRef 후보 fixture다(29장 ST6b3d 세부 3): 추상 기반과 그 파생 셋(보통·고르기 숨김·
+// Deprecated — 보통만 기본 후보다).
+ROCKS_CLASS(Abstract)
+struct CommandShapeKind : Object {
+    ROCKS_GENERATED_BODY()
+};
+
+ROCKS_CLASS()
+struct CommandShapeKindPlain final : CommandShapeKind {
+    ROCKS_GENERATED_BODY()
+};
+
+ROCKS_CLASS(HiddenInPicker)
+struct CommandShapeKindHidden final : CommandShapeKind {
+    ROCKS_GENERATED_BODY()
+};
+
+ROCKS_CLASS(Deprecated)
+struct CommandShapeKindOld final : CommandShapeKind {
+    ROCKS_GENERATED_BODY()
+};
+
 // 모양 명령(SetOptional·SetInstancedType) fixture다(29장 ST6b3c 세부 2, 18.9절 ST6b3c1): 단일 값
 // Optional(정수·값 0 없는 enum), 값 struct Optional, 제한 없는·Base 제한 InstancedStruct, 그 배열
-// 원소·Map 값, DisplayOnly Optional(편집 거부).
+// 원소·Map 값, DisplayOnly Optional(편집 거부). 형 고르기 후보(ST6b3d1): ClassRef 보통·
+// AllowAbstract·NoClear, ExcludedTypes를 단 InstancedStruct.
 ROCKS_CLASS()
 class CommandShapeProbeComponent final : public Component {
     ROCKS_GENERATED_BODY()
@@ -60,6 +84,12 @@ public:
     ROCKS_PROPERTY(Edit, Category = "Shapes") Array<InstancedStruct<>> payloads;
     ROCKS_PROPERTY(Edit, Category = "Shapes") OrderedMap<int32, InstancedStruct<>> rows;
     ROCKS_PROPERTY(DisplayOnly, Category = "Shapes") Optional<int32> shownOnly;
+    ROCKS_PROPERTY(Edit, Category = "Kinds") ClassRef<CommandShapeKind> kind;
+    ROCKS_PROPERTY(Edit, Category = "Kinds", AllowAbstract, NoClear)
+    ClassRef<CommandShapeKind> anyKind;
+    ROCKS_PROPERTY(Edit, Category = "Kinds",
+                   ExcludedTypes = "rocks::world_fixture::CommandShapeDerived")
+    InstancedStruct<CommandShapeBase> baseOnly;
 };
 
 } // namespace rocks::world_fixture

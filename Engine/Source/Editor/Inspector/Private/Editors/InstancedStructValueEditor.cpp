@@ -21,7 +21,7 @@ struct InstancedEdit {
     }
 
     FieldHandle handle;
-    Array<InspectorStructChoice> choices;
+    Array<InspectorTypeChoice> choices;
     // 콤보 선택지다("None" + 후보 표시 이름 — choices의 글자를 가리킨다).
     Array<StringView> views;
 
@@ -80,7 +80,7 @@ Result<InspectorValueCell> MakeInstancedStructValue(const InspectorValueArgs& ar
 
     // 예약한 만큼이라 실패하지 않는다.
     (void)state.views.TryPushBack(NoneStructOption);
-    for (const InspectorStructChoice& choice : state.choices) {
+    for (const InspectorTypeChoice& choice : state.choices) {
         (void)state.views.TryPushBack(choice.displayName.View());
     }
 

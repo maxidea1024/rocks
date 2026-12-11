@@ -22,7 +22,7 @@ using editor::ContainerOp;
 using editor::InspectorShape;
 using editor::InspectorShapeState;
 using editor::InspectorSource;
-using editor::InspectorStructChoice;
+using editor::InspectorTypeChoice;
 using editor::InspectorUiContext;
 using editor::InspectorValueEditors;
 using world_fixture::CommandShapeBase;
@@ -63,7 +63,7 @@ editor::CommandHeader UndoHeader(Fixture& fixture) noexcept {
 }
 
 // choices 안 type의 번호다(없으면 −1).
-int32 ChoiceIndex(const Array<InspectorStructChoice>& choices, TypeId type) noexcept {
+int32 ChoiceIndex(const Array<InspectorTypeChoice>& choices, TypeId type) noexcept {
     for (usize index = 0; index < choices.Size(); ++index) {
         if (choices[index].type == type) {
             return static_cast<int32>(index);
@@ -176,7 +176,7 @@ TEST(InspectorInstanced_ChoicesAndRestriction) {
     const TypeId base = GeneratedType<CommandShapeBase>::Id();
     const TypeId derived = GeneratedType<CommandShapeDerived>::Id();
     const TypeId settings = GeneratedType<CommandShapeSettings>::Id();
-    Array<InspectorStructChoice> choices(fixture.allocator);
+    Array<InspectorTypeChoice> choices(fixture.allocator);
     REQUIRE(source.Handle(source.FindKey(PayloadRow)).StructChoices(choices).IsOk());
     CHECK(ChoiceIndex(choices, base) >= 0 && ChoiceIndex(choices, derived) >= 0 &&
           ChoiceIndex(choices, settings) >= 0);

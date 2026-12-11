@@ -16,6 +16,7 @@ namespace rocks::test::ragdoll_test_support {
 using skinned_mesh_component_tests_file::EmptyActor;
 using skinned_mesh_component_tests_file::Fixture;
 using skinned_mesh_component_tests_file::HeroAsset;
+using skinned_mesh_component_tests_file::SettingsFixture;
 using skinned_mesh_component_tests_file::SkinnedAssets;
 
 inline constexpr double FrameSeconds = 1.0 / 60.0;
@@ -66,11 +67,12 @@ inline bool UsePhysicsWorld(Fixture& fixture, WorldSubsystemType (&subsystems)[1
 // arm(Simulated)·root(Default)·hand(Kinematic)·missing(메시에 없는 뼈) 순이고, constraint 하나(arm
 // → root)와 충돌 끔 쌍 (arm, hand)를 둔다.
 struct Ragdoll {
-    Ragdoll() noexcept : assets(fixture), hero(fixture.allocator), none(fixture.allocator) {
+    Ragdoll() noexcept
+        : settings(fixture), assets(fixture), hero(fixture.allocator), none(fixture.allocator) {
         auto borrowed = assets.Write();
         SkeletalMesh* mesh =
             borrowed ? skinned_mesh_component_tests_file::Get(borrowed.Value()) : nullptr;
-        ready = assets.ready && mesh != nullptr &&
+        ready = settings.ready && assets.ready && mesh != nullptr &&
                 assets.AddBone(*mesh, "hand", 1, Vec3d(BoneSpacing, 0.0, 0.0)) &&
                 UsePhysicsWorld(fixture, subsystems) && hero.TryAssign(HeroAsset, {}).IsOk();
     }
@@ -231,6 +233,8 @@ struct Ragdoll {
     }
 
     Fixture fixture;
+    // 물리 상태 생성이 읽는 CVar의 설정 문맥이다(World보다 먼저 없어진다 — 파괴는 읽지 않는다).
+    SettingsFixture settings;
     SkinnedAssets assets;
     WorldSubsystemType subsystems[1];
     SoftObjectRef<SkinnedAsset> hero;

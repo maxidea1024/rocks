@@ -96,7 +96,8 @@ public:
     RandomReachablePointInRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept override;
-    void OnNavigationGeometryChanged(PrimitiveComponent& primitive) noexcept override;
+    void OnNavigationElementChanged(PrimitiveComponent& primitive,
+                                    NavElementChange change) noexcept override;
 
 private:
     NavMesh& Selected(const NavAgentProperties& properties) noexcept;
