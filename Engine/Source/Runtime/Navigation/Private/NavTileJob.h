@@ -24,6 +24,8 @@ struct NavTileJob {
     NavTileData data;
     ErrorCode error = ErrorCode::None;
     WorkerTaskHandle handle;
+    // 낼 때의 붙이기 세대다(Docs/Design/Navigation 5.5절 NV5d — 다르면 결과를 버린다).
+    uint64 attachStamp = 0;
     // 낼 때 잡은 시험 접점이다(없으면 nullptr — 몸체가 읽는다).
     const NavTileJobTestHooks* hooks = nullptr;
 };

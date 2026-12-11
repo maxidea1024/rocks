@@ -45,8 +45,9 @@ Result<Span<const uint8>> MipBytes(const TexturePlatformData& data, PlatformBulk
 // 표시 엔트리가 없는 정수 cube는 검정 한 점이다.
 void AppendInspectorChecks(const screen::InspectorTexture& texture, uint32 layer, uint32 mip,
                            uint32 width, uint32 height, uint32 slices, uint32 depth,
-                           graphics::PixelFormat format, Span<const uint8> bytes, uint32 sceneIndex,
-                           uint32 slot, const char* sceneName, Array<SceneCheck>& checks) noexcept;
+                           graphics::PixelFormat format, TextureSamplerFilter filter,
+                           Span<const uint8> bytes, uint32 sceneIndex, uint32 slot,
+                           const char* sceneName, Array<SceneCheck>& checks) noexcept;
 
 // capture 픽셀 하나를 대조한다(capture가 없거나 다르면 failures를 올리고 진단을 찍는다).
 void CheckCapturePixel(const Array<uint8>& pixels, uint32 x, uint32 y, const DisplayPixel& expected,

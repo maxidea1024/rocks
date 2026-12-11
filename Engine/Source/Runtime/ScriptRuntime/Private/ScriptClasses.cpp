@@ -185,10 +185,6 @@ struct SkippedStruct {
     String why;
 };
 
-// `Map<K, Text>`의 거부 사유다(19장 23.13절 — 형식 지움 Map 칸이 아직 Text 값을 담지 못한다).
-constexpr const char* MapTextValues =
-    "Map<K, Text> values arrive in EI5b4c2 (the erased map slot cannot hold a Text yet)";
-
 // Sparks enum case 수 상한이다(Core RegisterEnum의 열거자 상한과 같다).
 constexpr usize MaxSparksEnumCases = 4096;
 
@@ -1772,8 +1768,9 @@ struct ScriptClassOps {
             slots = mirror->slots;
         } else if (IsTagValue(type)) {
             bank = ScalarBank; // Map 값 `Tag`는 이름 번호 하나다(18장 22.5절 a2-D2)
-        } else if (type.kind == ValueKind::Utf8String || type.kind == ValueKind::Struct) {
-            bank = BufBank;
+        } else if (type.kind == ValueKind::Utf8String || type.kind == ValueKind::Struct ||
+                   type.kind == ValueKind::Text) {
+            bank = BufBank; // Map 값 Text는 Text 버퍼 하나다(19장 23.14절 — 빈 Text는 null)
         } else if (type.kind == ValueKind::WeakObjectReference) {
             bank = RefBank;
         } else {
@@ -1846,6 +1843,17 @@ struct ScriptClassOps {
             if (auto assigned = value.string.TryAssign(sparks::VmStringOf(text)); !assigned) {
                 return assigned;
             }
+        } else if (type.kind == ValueKind::Text) {
+            // Map 값의 null은 빈 Text다(19장 b-D9). 다른 종류 버퍼는 모양 손상이다(호출자가 원소
+            // 번호와 함께 원인 로그).
+            const auto* child =
+                reinterpret_cast<const sparks::VmBuffer*>(static_cast<usize>(slots[0]));
+            const Text* text = nullptr;
+            if (!ScriptHost::TextOfBuffer(child, text)) {
+                return Result<void>::Failure(ErrorCode::InvalidArgument);
+            }
+
+            value.text = text != nullptr ? text->Clone() : Text();
         } else if (type.kind == ValueKind::SoftObjectReference) {
             value.guid = ScriptHost::AssetOfSlots(slots[0], slots[1]);
         } else if (type.kind == ValueKind::WeakObjectReference) {
@@ -1922,6 +1930,19 @@ struct ScriptClassOps {
             }
 
             static_cast<void>(children.TryPushBack(made.Value())); // 예약했다
+            element[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
+        } else if (type.kind == ValueKind::Text) {
+            // 빈 Text 값은 null 원소다(19장 b-D9 — 빌려 줄 자식이 없다).
+            auto made = runtime.host_.TextBufferOf(execution, value.text);
+            if (!made) {
+                why = "could not be converted to a script Text";
+                return Result<void>::Failure(made.Error());
+            }
+
+            if (made.Value() != nullptr) {
+                static_cast<void>(children.TryPushBack(made.Value())); // 예약했다
+            }
+
             element[0] = static_cast<uint64>(reinterpret_cast<usize>(made.Value()));
         } else if (type.kind == ValueKind::SoftObjectReference) {
             // Sparks `Soft<T>` 값은 에셋 하나다(없음·하위 경로가 없다 — EI2f3).
@@ -4757,11 +4778,6 @@ struct ScriptClassOps {
                     classified = elementOrSelf(valueText, GuidOf(field.valueTargetId));
                 }
 
-                if (classified && element.kind == ValueKind::Text) {
-                    static_cast<void>(classify.Refuse(ErrorCode::Unsupported, MapTextValues));
-                    return skip(ErrorCode::Unsupported);
-                }
-
                 // 수학 미러 값·`Tag` 값은 엔진 struct 칸이다(클래스 Map 필드와 같다).
                 if (classified && (MathFieldMirror(valueText) != nullptr || IsTagValue(element))) {
                     auto structure = types.AcquireValueType(element.type, TypeKind::Struct);
@@ -5375,10 +5391,6 @@ struct ScriptClassOps {
                                                        element, structLayout, structLease);
                     !classified) {
                     return classified;
-                }
-
-                if (element.kind == ValueKind::Text) {
-                    return refuse(ErrorCode::Unsupported, MapTextValues);
                 }
 
                 // Map 값 `Tag`는 tags::Tag 칸이다(18장 22.5절 a2-D5 — 칸 변환은 SlotFromVm·

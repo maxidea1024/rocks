@@ -356,6 +356,7 @@ ROCKS_OBJECTRUNTIME_API Result<void> PathEnterErasedArray(PathCursor& cursor, vo
 //   - String: text, Soft: guid = asset, text = 객체 경로
 //   - weak 객체: guid = handle(high = registry, low = slot << 32 | generation)
 //   - struct(Map 값): structure = inner로 만든 상자 allocator 저장소
+//   - Text(Map 값 — ExternalFieldStorage 28절 XF9b): localized(노드는 문구 allocator, 사본은 Clone)
 // 쓰지 않는 칸은 0·빈 값이다. 옮김은 칸 교환이고(할당 없음) 소멸은 struct면 inner->destroy 뒤
 // 저장소를 반환한다(text의 allocator — 상자 allocator). 그래서 이동은 같은 allocator의 칸끼리만
 // 한다(한 상자 안 칸끼리 — 상자 사이는 ErasedMap::Swap과 복사뿐이다).
@@ -379,6 +380,8 @@ public:
     uint64 bits = 0;
     Guid guid{};
     String text;
+    // Map 값 Text다(키·Set 원소는 Text가 아니라 해시·같음이 보지 않는다).
+    Text localized;
     void* structure = nullptr;
     const RuntimeValueOps* inner = nullptr;
 };

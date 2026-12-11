@@ -460,8 +460,8 @@ void AddExpectations(const SceneDesc& scene, uint32 sceneIndex, uint32 slot,
     }
 
     AppendInspectorChecks(texture, scene.layer, scene.mip, mip.sizeX, mip.sizeY, data.numSlices,
-                          mip.sizeZ, scene.format, bytes.Value(), sceneIndex, slot, scene.name,
-                          checks);
+                          mip.sizeZ, scene.format, data.sampler.filter, bytes.Value(), sceneIndex,
+                          slot, scene.name, checks);
 }
 
 // 한 모드를 돌린다. 돌리지 못했으면 false다. checks는 처음 모드가 채운다(빈 경우만).

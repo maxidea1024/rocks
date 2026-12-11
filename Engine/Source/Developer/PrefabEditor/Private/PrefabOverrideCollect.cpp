@@ -26,6 +26,7 @@
 
 #include "PrefabNodeJudge.h"
 #include "PrefabOverrideCarry.h"
+#include "PrefabOverrideOrder.h"
 
 // 프리팹 override 수집이다(Docs/Design/Prefab/10-Pf4Override.ko.md 13.7.1절 PF4e1 원형
 // 노드, 13.7.2절 PF4e3 추가 노드, 명시 항목은 13.8.1절 PF4e2). 노드마다 인스턴스·본문·기준 Record를
@@ -107,29 +108,6 @@ bool PathLess(Span<const Guid> left, Span<const Guid> right) noexcept {
 
 bool SamePath(Span<const Guid> left, Span<const Guid> right) noexcept {
     return !PathLess(left, right) && !PathLess(right, left);
-}
-
-// 값 항목 정렬 순서다(주소, 경로) — 수집 결과에서 유일하다.
-bool ValueOverrideLess(const PrefabValueOverride& left, const PrefabValueOverride& right) noexcept {
-    return left.address != right.address ? left.address < right.address
-                                         : PathLess(left.path.View(), right.path.View());
-}
-
-// key 항목 정렬 순서다(주소, 경로, key 종류, key) — 수집 결과에서 유일하다.
-bool KeyOverrideLess(const PrefabKeyOverride& left, const PrefabKeyOverride& right) noexcept {
-    if (left.address != right.address) {
-        return left.address < right.address;
-    }
-
-    if (!SamePath(left.path.View(), right.path.View())) {
-        return PathLess(left.path.View(), right.path.View());
-    }
-
-    if (left.keyKind != right.keyKind) {
-        return left.keyKind < right.keyKind;
-    }
-
-    return BytesLess(left.key.View(), right.key.View());
 }
 
 // 수집 한 번의 상태다.
@@ -525,8 +503,10 @@ Result<void> Collector::EmitCarried(const CarriedKeys& carried, usize normalAdde
     };
 
     for (const PrefabValueOverride& wanted : carried.values) {
-        const usize at = algo::LowerBound(out_.values.View(), wanted, ValueOverrideLess);
-        if (at == out_.values.Size() || ValueOverrideLess(wanted, out_.values[at])) {
+        const usize at =
+            algo::LowerBound(out_.values.View(), wanted, prefab_editor_detail::ValueOverrideLess);
+        if (at == out_.values.Size() ||
+            prefab_editor_detail::ValueOverrideLess(wanted, out_.values[at])) {
             missing();
         }
 
@@ -535,8 +515,10 @@ Result<void> Collector::EmitCarried(const CarriedKeys& carried, usize normalAdde
     }
 
     for (const PrefabKeyOverride& wanted : carried.keys) {
-        const usize at = algo::LowerBound(out_.keys.View(), wanted, KeyOverrideLess);
-        if (at == out_.keys.Size() || KeyOverrideLess(wanted, out_.keys[at])) {
+        const usize at =
+            algo::LowerBound(out_.keys.View(), wanted, prefab_editor_detail::KeyOverrideLess);
+        if (at == out_.keys.Size() ||
+            prefab_editor_detail::KeyOverrideLess(wanted, out_.keys[at])) {
             missing();
         }
 
@@ -2200,8 +2182,8 @@ Result<void> Collector::AddTypeVersion(const TypeSchema& schema) noexcept {
 }
 
 void Collector::Sort() noexcept {
-    out_.values.Sort(ValueOverrideLess);
-    out_.keys.Sort(KeyOverrideLess);
+    out_.values.Sort(prefab_editor_detail::ValueOverrideLess);
+    out_.keys.Sort(prefab_editor_detail::KeyOverrideLess);
     out_.typeVersions.Sort(
         [](const PrefabTypeVersion& left, const PrefabTypeVersion& right) noexcept {
             return GuidLess(left.type, right.type);

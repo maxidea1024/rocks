@@ -17,6 +17,8 @@
 #include <Gameplay/PlayerController.generated.h>
 #include <Gameplay/PlayerController.h>
 #include <Gameplay/LocalPlayer.generated.h>
+#include <InputActions/ActionNameDictionaryBuilder.h>
+#include <Platform/File.h>
 #include <Platform/Fatal.h>
 #include <World/DiagnosticText.h>
 #include <World/WorldLog.h>
@@ -30,6 +32,42 @@ namespace {
 void LogOpenFailure(StringView map, const char* stage, ErrorCode error) noexcept {
     Log::Error(LogGameplay, "OpenWorld {Map} failed during {Stage}: {Error}", map, stage,
                ErrorCodeName(error));
+}
+
+// 액션 이름 사전을 원천 폴더로 빌드한다(Docs/Design/InputActions 8.5절). 원천 오류는 목록을
+// 로그에 남기고 InvalidArgument다.
+Result<void> BuildActionNameDictionary(Allocator& allocator, const GameInstanceConfig& config,
+                                       input::ActionNameDictionary& out) noexcept {
+    input::ActionNameDictionaryBuilder builder(allocator);
+    platform::FileSystem& files = config.actionNameFiles != nullptr
+                                      ? *config.actionNameFiles
+                                      : platform::PhysicalFileSystem();
+    uint32 fileCount = 0;
+    for (const StringView directory : config.actionNameDirectories) {
+        uint32 added = 0;
+        if (auto read = builder.TryAddDirectory(files, directory, &added); !read) {
+            return read;
+        }
+
+        fileCount += added;
+    }
+
+    StringBuilder<1024> report(allocator);
+    if (auto built = builder.TryBuild(out, report); !built) {
+        if (built.Error() == ErrorCode::InvalidArgument) {
+            Log::Error(LogGameplay, "The action name sources have errors:\n{Report}",
+                       report.View());
+        } else {
+            Log::Error(LogGameplay, "The action name dictionary could not be built: {Error}",
+                       ErrorCodeName(built.Error()));
+        }
+
+        return built;
+    }
+
+    Log::Info(LogGameplay, "Action name dictionary: {Actions} actions from {Files} files",
+              out.Count(), fileCount);
+    return Result<void>::Success();
 }
 
 Result<void> RunDumpFramework(cvar::CommandContext& context) noexcept;
@@ -615,6 +653,14 @@ Result<void> GameInstanceClient::OnEngineStart(Engine& engine) noexcept {
     if (!listed) {
         engine_ = nullptr;
         return listed;
+    }
+
+    // 액션 이름 사전(8.5절 — OnInit부터 보이게 GameInstance 전에 빌드한다).
+    if (auto names =
+            BuildActionNameDictionary(engine.GetAllocator(), config_, services_.actionNames);
+        !names) {
+        engine_ = nullptr;
+        return names;
     }
 
     ObjectRegistry& objects = engine.Objects();

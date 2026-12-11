@@ -52,7 +52,8 @@ bool KeyKind(ValueKind kind) noexcept {
 // 칸에 둘 수 있는 Map 값 종류다(19절 범위).
 bool MapValueKind(ValueKind kind) noexcept {
     return KeyKind(kind) || kind == ValueKind::Float32 || kind == ValueKind::Float64 ||
-           kind == ValueKind::WeakObjectReference || kind == ValueKind::Struct;
+           kind == ValueKind::WeakObjectReference || kind == ValueKind::Struct ||
+           kind == ValueKind::Text;
 }
 
 // 단일 값 칸의 정규형 비트·guid를 view에 둔다(텍스트는 따로).
@@ -128,6 +129,11 @@ Result<void> AssignInput(ValueKind kind, const FieldValue& value, ErasedSlot& sl
         view.text = value.string.View();
     }
 
+    // Text는 노드를 공유한다(할당 없음 — XF9b).
+    if (kind == ValueKind::Text) {
+        slot.localized = value.text.Clone();
+    }
+
     return AssignView(view, slot);
 }
 
@@ -152,6 +158,9 @@ void SlotValue(const ValueType& type, const ErasedSlot& slot, FieldValue& out,
         break;
     case ValueKind::WeakObjectReference:
         out.reference = GuidHandle(slot.guid);
+        break;
+    case ValueKind::Text:
+        out.text = slot.localized.Clone();
         break;
     default:
         if (SignedKind(type.kind)) {
@@ -263,6 +272,7 @@ void DestroyMap(void* value) noexcept {
 Result<void> CopySlot(const ErasedSlot& from, ErasedSlot& to) noexcept {
     to.bits = from.bits;
     to.guid = from.guid;
+    to.localized = from.localized.Clone();
     if (auto copied = to.text.TryAssign(from.text.View()); !copied) {
         return copied;
     }
@@ -402,7 +412,8 @@ Result<uint32> EncodeMap(const RuntimeExternalFieldOps& self, const void* box, A
 
     const usize maxBytes = context.NestedRecordLimits().archive.maxTotalBytes;
     const bool variable =
-        TextKind(keyType.kind) || (!set && (TextKind(shape.value.kind) || structure));
+        TextKind(keyType.kind) ||
+        (!set && (TextKind(shape.value.kind) || shape.value.kind == ValueKind::Text || structure));
     Result<EnumValueSet> keySet = Result<EnumValueSet>::Failure(ErrorCode::Unsupported);
     if (keyType.kind == ValueKind::Enum) {
         if (auto prepared = PrepareEnumElements(context, keyEnum, count, keySet); !prepared) {
@@ -711,6 +722,16 @@ Result<void> DecodeEntries(const ErasedMapShape& shape, ConstructionContext* con
             if (auto copied = AssignView(ParsedView(shape.value.kind, parsed), valueSlot);
                 !copied) {
                 return copied;
+            }
+
+            // Text 값은 영속 형태로 노드를 만든다(생성 MakeParsedValue<Text>와 같다 — XF9b).
+            if (shape.value.kind == ValueKind::Text) {
+                auto made = MakeParsedText(parsed);
+                if (!made) {
+                    return Result<void>::Failure(made.Error());
+                }
+
+                valueSlot.localized = Move(made.Value());
             }
 
             auto added = target->Map().Insert(Move(keySlot), Move(valueSlot));
@@ -1107,6 +1128,11 @@ Result<void> ValueAccess(PathCursor& cursor, const ValueType& type, ErasedSlot& 
         return written;
     }
 
+    // Text는 고정 아래 새 노드를 만들고 고정 밖에서 옛 노드를 반환한다(생성 PathValue<Text>).
+    if (type.kind == ValueKind::Text) {
+        return read ? cursor.ReadTextValue(slot.localized) : cursor.WriteTextValue(slot.localized);
+    }
+
     if (read) {
         FieldValue candidate(cursor.Output()->GetAllocator());
         if (auto copied = CopySlotValue(type, slot, candidate); !copied) {
@@ -1177,8 +1203,8 @@ ErasedMapShape ErasedMapShapeOf(const FieldSchema& field, const RuntimeValueOps*
 }
 
 ErasedSlot::ErasedSlot(ErasedSlot&& other) noexcept
-    : bits(other.bits), guid(other.guid), text(Move(other.text)), structure(other.structure),
-      inner(other.inner) {
+    : bits(other.bits), guid(other.guid), text(Move(other.text)), localized(Move(other.localized)),
+      structure(other.structure), inner(other.inner) {
     other.bits = 0;
     other.guid = Guid{};
     other.structure = nullptr;
@@ -1201,6 +1227,9 @@ ErasedSlot& ErasedSlot::operator=(ErasedSlot&& other) noexcept {
         other.structure = heldStructure;
         other.inner = heldInner;
         text.Swap(other.text);
+        Text heldText = Move(localized);
+        localized = Move(other.localized);
+        other.localized = Move(heldText);
     }
 
     return *this;

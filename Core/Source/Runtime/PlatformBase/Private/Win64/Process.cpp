@@ -1161,6 +1161,91 @@ ProcessRunResult RunProcess(const ProcessStartInfo& info,
     return result;
 }
 
+FileStatus LaunchDetachedProcess(const ProcessStartInfo& info, DetachedProcess& launched) noexcept {
+    launched = DetachedProcess{};
+    auto status = detail::ValidateDetachedStartInfo(info);
+    if (!status) {
+        return status;
+    }
+
+    for (usize i = 0; i < info.executableBytes; ++i) {
+        if (info.executable[i] == '"') {
+            return {FileCode::InvalidArgument, 0};
+        }
+    }
+
+    if (IsBatchFile(info.executable, info.executableBytes)) {
+        return {FileCode::Unsupported, 0};
+    }
+
+    windows::WideString application;
+    windows::WideString commandLine;
+    windows::WideString directory;
+    status = application.AssignUtf8(info.executable, info.executableBytes);
+    if (status) {
+        status = BuildCommandLine(info, commandLine);
+    }
+
+    if (status && detail::HasWorkingDirectory(info)) {
+        status = directory.AssignUtf8(info.workingDirectory, info.workingDirectoryBytes);
+        if (status) {
+            const DWORD attributes = GetFileAttributesW(directory.Value());
+            if (attributes == INVALID_FILE_ATTRIBUTES) {
+                status = LastError();
+            } else if ((attributes & FILE_ATTRIBUTE_DIRECTORY) == 0) {
+                status = {FileCode::WrongType, 0};
+            }
+        }
+    }
+
+    if (!status) {
+        return status;
+    }
+
+    // 부모가 job 안이면 그 job이 허용할 때만 나갈 수 있다(허용하지 않는 job에서 breakaway를 청하면
+    // CreateProcessW가 거부한다). 나가지 못하면 job 안에서 시작하고 알린다.
+    BOOL inJob = FALSE;
+    if (!IsProcessInJob(GetCurrentProcess(), nullptr, &inJob)) {
+        return LastError();
+    }
+
+    DWORD flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP;
+    if (info.priority == ProcessPriority::Low) {
+        flags |= BELOW_NORMAL_PRIORITY_CLASS;
+    }
+
+    if (inJob) {
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION limits{};
+        if (!QueryInformationJobObject(nullptr, JobObjectExtendedLimitInformation, &limits,
+                                       sizeof(limits), nullptr)) {
+            return LastError();
+        }
+
+        const DWORD breakaway = JOB_OBJECT_LIMIT_BREAKAWAY_OK | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK;
+        if ((limits.BasicLimitInformation.LimitFlags & breakaway) != 0) {
+            flags |= CREATE_BREAKAWAY_FROM_JOB;
+        } else {
+            launched.boundToParentJob = true;
+        }
+    }
+
+    // 표준 스트림은 Null이다: 콘솔 없이(DETACHED_PROCESS) 물려주는 handle 없이 시작한다.
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION created{};
+    if (!CreateProcessW(application.Value(), commandLine.Value(), nullptr, nullptr, FALSE, flags,
+                        nullptr, detail::HasWorkingDirectory(info) ? directory.Value() : nullptr,
+                        &startup, &created)) {
+        launched = DetachedProcess{};
+        return LastError();
+    }
+
+    launched.processId = created.dwProcessId;
+    CloseHandleIfValid(created.hThread);
+    CloseHandleIfValid(created.hProcess);
+    return {};
+}
+
 uint32 CurrentProcessId() noexcept {
     return GetCurrentProcessId();
 }
