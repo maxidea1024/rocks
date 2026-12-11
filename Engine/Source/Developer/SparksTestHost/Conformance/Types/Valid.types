@@ -35,8 +35,8 @@
 45:44-45:45 IntegerLiteral int
 45:47-45:53 String string
 45:55-45:56 IntegerLiteral int
-47:17-47:46 Call Rocks.SphereCollider
-47:40-47:45 FloatLiteral float32
+47:17-47:53 Call Rocks.SphereComponent
+47:47-47:52 FloatLiteral float32
 52:13-52:39 Binary bool
 52:13-52:18 Identifier Test:Main.DoorState
 52:22-52:39 Member Test:Main.DoorState
@@ -54,7 +54,7 @@
 54:44-54:49 Identifier float
 55:9-55:35 Member float
 55:9-55:31 Member Rotator
-55:9-55:14 Identifier Rocks.SphereCollider
+55:9-55:14 Identifier Rocks.SphereComponent
 55:38-55:41 Identifier float
 56:21-56:46 String string
 56:27-56:32 Identifier float

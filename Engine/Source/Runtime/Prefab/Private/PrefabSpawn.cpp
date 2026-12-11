@@ -1088,10 +1088,11 @@ struct PrefabSpawnAccess {
                                        Span<const PrefabLayeredNested> layered, HashSet<uptr>& seen,
                                        AssetDiagnostic* failure) noexcept {
         const PrefabOverrideSet* set = param.overrides;
+        // instanceGuid를 spawn이 발급할 자리면 아직 0이다(로그에 그 뜻을 적는다).
         auto layeredMismatch = [&](StringView what) noexcept {
             Log::Error(LogPrefabSpawn,
-                       "Prefab instance {Instance} layered archetype does not match the "
-                       "overrides' nested instances: {What}",
+                       "Prefab instance {Instance} (zero when the spawn issues the id) layered "
+                       "archetype does not match the overrides' nested instances: {What}",
                        param.instanceGuid, what);
             if (failure != nullptr) {
                 failure->code = AssetDiagnosticCode::PrefabOverridePathInvalid;

@@ -1,8 +1,8 @@
-1:8 decl struct Test:Main.SphereCollider
+1:8 decl struct Test:Main.SphereComponent
 3:4 decl fn Test:Main.G
 3:6 decl param c@3:6
-3:9 type Rocks.SphereCollider
-3:31 c -> param c@3:6
+3:9 type Rocks.SphereComponent
+3:32 c -> param c@3:6
 5:7 decl class Test:Main.D
 5:11 type Rocks.ScriptableComponent
 6:9 decl field Test:Main.D.Owner

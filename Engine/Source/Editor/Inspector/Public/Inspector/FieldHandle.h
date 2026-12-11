@@ -7,6 +7,7 @@
 #include <Meta/TypeSchema.h>
 #include <Core/Text/Name.h>
 #include <Core/Text/String.h>
+#include <Object/AssetId.h>
 #include <Object/RuntimeTypeOps.h>
 #include <Object/TypeLease.h>
 
@@ -60,6 +61,22 @@ struct InspectorObjectChoice {
 
     ObjectHandle object{};
     String displayName;
+};
+
+// 에셋 참조 후보 상한이다(FieldHandle::AssetChoices — 넘으면 앞 이만큼만 두고 Warning 한 번,
+// 29장 ST6b3d 세부 5. 가상 목록은 후속).
+inline constexpr usize InspectorMaxAssetChoices = 4096;
+
+// 에셋 참조 후보 하나다(FieldHandle::AssetChoices — 29장 ST6b3d 세부 5). displayName은 논리 경로의
+// 마지막 구성 요소(UE 에셋 고르기 목록의 에셋 이름), path는 논리 경로("/Game/Dir/Name")다.
+struct InspectorAssetChoice {
+    explicit InspectorAssetChoice(Allocator& allocator) noexcept
+        : displayName(allocator), path(allocator) {
+    }
+
+    AssetId asset{};
+    String displayName;
+    String path;
 };
 
 // struct 멤버 하나의 새 값이다(FieldHandle::SetMembers — member는 멤버 필드 도구 이름, value는
@@ -185,6 +202,54 @@ public:
     // Unsupported, 대상마다 값이 다르거나 null·읽기 실패 NotFound, 편집 명령 없음 NotReady. 명령
     // 거부는 결과로 돌려준다(Warning).
     Result<CommandResult> SelectReferenced() const noexcept;
+
+    // 에셋 참조 행(AssetId·SoftObjectReference — 필드·원소·Map 값)에 고를 수 있는 에셋을 표시 이름
+    // byte 순(같으면 경로 순)으로 out에 둔다(29장 ST6b3d 세부 5 — 에셋 색인 항목 가운데 대표 타입이
+    // 원본 형 등록부에 있고 Soft 기대 형식(그 형·파생, interface면 구현)과 AllowedTypes·
+    // ExcludedTypes·MustImplement를 지키는 것, AssetId는 필터만). InspectorMaxAssetChoices를
+    // 넘으면 앞 이만큼만 두고 Warning이다. out은 먼저 비운다. 오류: 없는 행 NotFound, 에셋 참조
+    // 행이 아님 Unsupported, 에셋 문맥 없음 NotReady, 형 조회 오류, 할당 실패.
+    //
+    // 사용 예(에셋 콤보 후보):
+    //   Array<InspectorAssetChoice> choices(allocator);
+    //   if (auto listed = handle.AssetChoices(choices); !listed) { return listed; }
+    Result<void> AssetChoices(Array<InspectorAssetChoice>& out) const noexcept;
+
+    // 에셋 브라우저 선택(보기 순서)에서 처음 AssetChoices 조건을 만족하는 에셋이다(UE "Use
+    // Selected"). 오류: 맞는 것이 없으면 NotFound, 나머지는 AssetChoices와 같다.
+    //
+    // 사용 예(Use Selected 단추):
+    //   if (auto picked = handle.SelectedAsset()) { value.guid = picked.Value().value; }
+    Result<AssetId> SelectedAsset() const noexcept;
+
+    // 행 값 에셋을 에셋 브라우저에서 보이게 한다(UE OnBrowse — SyncBrowserToObjects, 브라우저
+    // 패널을 연다). 오류: 대상마다 값이 다르거나 비었거나 읽기 실패 NotFound, 에셋 참조 행이 아님
+    // Unsupported, 에셋 문맥 없음 NotReady, 보이기 오류(색인에 없음 NotFound 등).
+    Result<void> BrowseToAsset() const noexcept;
+
+    // 객체 참조 행이 에셋을 고르는지다(29장 ST6b3d 세부 6 — 대상 문서가 에셋 문맥 세션의 편집
+    // 패키지 집합 기록부를 쓰는 에셋 문서). 참이면 AssetChoices·SelectedAsset·BrowseToAsset이 이
+    // 행을 받고 값 칸은 에셋 모양이다. 거짓이면 ObjectChoices(World 객체)다.
+    bool PicksAssets() const noexcept;
+
+    // PicksAssets 행에서 object가 든 열린 패키지의 에셋 id다(null object는 null id).
+    // representative는 object가 그 패키지의 대표 에셋인지다(하위 객체면 거짓). 오류: 행 조건 아님
+    // Unsupported, 문맥 없음 NotReady, 죽은 handle은 기록부 오류, 집합이 모르는 패키지 NotFound.
+    //
+    // 사용 예(값 칸 고름):
+    //   bool representative = false;
+    //   auto asset = handle.AssetOfObject(value.reference, representative);
+    Result<AssetId> AssetOfObject(ObjectHandle object, bool& representative) const noexcept;
+
+    // PicksAssets 행에 asset을 쓸 수 있게 그 패키지를 편집 패키지 집합으로 열고(이미 열렸으면
+    // 그대로, 열기 경고는 Warning) 대표 에셋 handle을 돌려준다(UE 에셋 고르기의 로드). 연 패키지는
+    // 열린 채 둔다. 오류: 대표 형이 행 조건(AssetChoices와 같다)을 지키지 않음 TypeMismatch(형을
+    // 모르면 NotFound), 행 조건 아님 Unsupported, 문맥 없음 NotReady, 열기 오류.
+    //
+    // 사용 예(콤보에서 에셋을 고름):
+    //   if (auto object = handle.OpenAssetObject(choice.asset)) { value.reference = object.Value();
+    //   }
+    Result<ObjectHandle> OpenAssetObject(AssetId asset) const noexcept;
 
     // 쓸 수 있는 값 행인지다(아래 쓰기 오류가 없을 때 참 — 명령 검증은 따로다).
     bool IsEditable() const noexcept;

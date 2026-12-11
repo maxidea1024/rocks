@@ -141,6 +141,7 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
+    SetBrowsing(nullptr);
     if (subscription_ != 0) {
         events_.Unsubscribe(subscription_);
     }
@@ -1273,6 +1274,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckViewFeatures() && passed;
     passed = CheckActions() && passed;
     passed = CheckContextMenus() && passed;
+    passed = CheckBrowsing() && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
         passed = CheckNewLevel() && passed;

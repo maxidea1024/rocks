@@ -41,13 +41,13 @@ class Door : ScriptableComponent {
     var Count = 0;
     var Angle: float = Math.Radians(45.0) * 2.0;
     var Items: Array<int> = [1, Base];
-    let Range = SphereCollider(Radius: 1.0);
+    let Range = SphereComponent(SphereRadius: 1.0);
     var Stamp = Double(1);
     var Copy = Count;
     var Where = Owner.Location;
     var Table: Map<string, int> = ["a": 1, "b": Base];
-    var Pairs: Array<SphereCollider> = [SphereCollider(Radius: 1.0)];
-    let Wrapped = (SphereCollider(Radius: 1.0));
+    var Pairs: Array<SphereComponent> = [SphereComponent(SphereRadius: 1.0)];
+    let Wrapped = (SphereComponent(SphereRadius: 1.0));
 
     fn Use(i: int) {
         switch (i) {

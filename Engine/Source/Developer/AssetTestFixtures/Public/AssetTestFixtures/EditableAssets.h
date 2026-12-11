@@ -3,6 +3,7 @@
 #include <Base/Compiler.h>
 #include <AssetRuntime/Package.h>
 #include <Meta/Annotations.h>
+#include <Object/ObjectRefs.h>
 
 namespace rocks::asset_fixture {
 
@@ -17,6 +18,20 @@ struct EditableAsset final : Asset {
     }
 
     ROCKS_PROPERTY(Edit) int32 level = 0;
+};
+
+// 다른 에셋 객체를 하드 참조하는 편집 에셋이다(Docs/Design/RocksStrata 29장 ST6b3d 세부 6 —
+// Inspector 에셋 객체 참조 시험). target은 EditableAsset 대표 객체, any는 아무 에셋(NoClear)이다.
+ROCKS_CLASS()
+struct EditableLinkAsset final : Asset {
+    ROCKS_GENERATED_BODY()
+
+    explicit EditableLinkAsset(Allocator& allocator) noexcept {
+        (void)allocator;
+    }
+
+    ROCKS_PROPERTY(Edit, Category = "Links") ObjectRef<EditableAsset> target;
+    ROCKS_PROPERTY(Edit, Category = "Links", NoClear) WeakObjectRef<Asset> any;
 };
 
 } // namespace rocks::asset_fixture

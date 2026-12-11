@@ -262,7 +262,7 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
             return Result<void>::Failure(ErrorCode::InvalidArgument);
         }
 
-        if (auto held = HoldService(world, state.object); !held) {
+        if (auto held = HoldService(world, state.object, entry.type); !held) {
             Log::Error(LogScriptWorld,
                        "World {World} could not keep Sparks world service {Service} in its context "
                        "({Error})",
@@ -300,7 +300,8 @@ Result<void> ScriptWorldSubsystem::CreateServices(World& world) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> ScriptWorldSubsystem::HoldService(World& world, ObjectHandle object) noexcept {
+Result<void> ScriptWorldSubsystem::HoldService(World& world, ObjectHandle object,
+                                               TypeId type) noexcept {
     const ObjectAccessContext access = world.Access();
     auto owner = world.Objects().ResolveForWrite<ScriptWorldContext>(access, context_.Handle());
     if (!owner) {
@@ -312,8 +313,19 @@ Result<void> ScriptWorldSubsystem::HoldService(World& world, ObjectHandle object
         return Result<void>::Failure(pointer.Error());
     }
 
-    return world.Objects().AddReference(access, context_.Handle(), pointer.Value()->services,
-                                        object);
+    // 클래스 표를 먼저 늘리고, 참조를 넣지 못하면 되돌린다(두 배열은 같은 길이다).
+    ScriptWorldContext& context = *pointer.Value();
+    if (auto pushed = context.serviceTypes.TryPushBack(type); !pushed) {
+        return Result<void>::Failure(pushed.Error());
+    }
+
+    auto added = world.Objects().AddReference(access, context_.Handle(), context.services, object);
+    if (!added) {
+        // 방금 넣은 원소라 꺼내기는 실패하지 않는다.
+        static_cast<void>(context.serviceTypes.TryPopBack());
+    }
+
+    return added;
 }
 
 Result<ExternalLifecycleOutcome>
@@ -404,6 +416,10 @@ void ScriptWorldSubsystem::EndServices(World& world) noexcept {
     auto owner = world.Objects().ResolveForWrite<ScriptWorldContext>(access, context_.Handle());
     auto pointer =
         owner ? owner.Value().Get() : Result<ScriptWorldContext*>::Failure(owner.Error());
+    if (pointer) {
+        pointer.Value()->serviceTypes.Clear();
+    }
+
     auto cleared = pointer ? world.Objects().ClearReferences(access, context_.Handle(),
                                                              pointer.Value()->services)
                            : Result<void>::Failure(pointer.Error());

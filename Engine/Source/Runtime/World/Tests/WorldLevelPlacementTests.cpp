@@ -203,6 +203,8 @@ struct HookLog {
     int32 syncValues[2] = {0, 0};
     usize syncCount = 0;
     bool syncWrongType = false;
+    // 마지막 sync가 받은 까닭이다.
+    LevelPlacementSyncPurpose purpose = LevelPlacementSyncPurpose::Save;
     PlacementWorld* env = nullptr;
 };
 
@@ -220,9 +222,11 @@ Result<uint32> RecordSpawn(World&, ObjectHandle, Span<const uint32> elements, vo
     return Result<uint32>::Success(log.failures);
 }
 
-Result<void> RecordSync(World&, ObjectHandle, Array<InstancedStruct<>>& out, void* user) noexcept {
+Result<void> RecordSync(World&, ObjectHandle, LevelPlacementSyncPurpose purpose,
+                        Array<InstancedStruct<>>& out, void* user) noexcept {
     HookLog& log = *static_cast<HookLog*>(user);
     ++log.syncCalls;
+    log.purpose = purpose;
     for (usize index = 0; index < log.syncCount; ++index) {
         if (auto pushed = out.TryPushBack(log.env->Point(log.syncValues[index])); !pushed) {
             return pushed;
@@ -274,7 +278,7 @@ void Reenter(World& world, ObjectHandle level, ReentryLog& log) noexcept {
     log.set = ErrorOf(world.SetLevelPlacements(level, Move(other)));
     auto nested = world.SpawnLevelPlacements(level);
     log.spawn = nested ? ErrorCode::None : nested.Error();
-    log.sync = ErrorOf(world.SyncLevelPlacements(level));
+    log.sync = ErrorOf(world.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save));
 }
 
 Result<uint32> ReenterSpawn(World& world, ObjectHandle level, Span<const uint32>,
@@ -284,8 +288,8 @@ Result<uint32> ReenterSpawn(World& world, ObjectHandle level, Span<const uint32>
 }
 
 // 원소를 내지 않는 sync hook이다(그 타입 원소는 동기화 뒤 사라진다).
-Result<void> ReenterSync(World& world, ObjectHandle level, Array<InstancedStruct<>>&,
-                         void* user) noexcept {
+Result<void> ReenterSync(World& world, ObjectHandle level, LevelPlacementSyncPurpose,
+                         Array<InstancedStruct<>>&, void* user) noexcept {
     Reenter(world, level, *static_cast<ReentryLog*>(user));
     return Result<void>::Success();
 }
@@ -296,7 +300,8 @@ bool AllBusy(const ReentryLog& log) noexcept {
            log.sync == ErrorCode::Busy;
 }
 
-Result<void> NoSync(World&, ObjectHandle, Array<InstancedStruct<>>&, void*) noexcept {
+Result<void> NoSync(World&, ObjectHandle, LevelPlacementSyncPurpose, Array<InstancedStruct<>>&,
+                    void*) noexcept {
     return Result<void>::Success();
 }
 
@@ -391,7 +396,8 @@ TEST(LevelPlacement_SetRejectsWithoutChange) {
     REQUIRE(late.TryPushBack(env.Point(4)));
     CHECK(world.SetLevelPlacements(doomed.Value(), Move(late)).Error() == ErrorCode::Destroyed);
     CHECK(world.SpawnLevelPlacements(doomed.Value()).Error() == ErrorCode::Destroyed);
-    CHECK(world.SyncLevelPlacements(doomed.Value()).Error() == ErrorCode::Destroyed);
+    CHECK(world.SyncLevelPlacements(doomed.Value(), LevelPlacementSyncPurpose::Save).Error() ==
+          ErrorCode::Destroyed);
     REQUIRE(world.Shutdown());
 }
 
@@ -489,7 +495,7 @@ TEST(LevelPlacement_SyncRebuildsSyncedTypesOnly) {
     log.env = &env;
     REQUIRE(
         world.BindLevelPlacementHooks(GeneratedType<PrefabOverridePoint>::Id(), Hooks(log, false)));
-    REQUIRE(world.SyncLevelPlacements(level));
+    REQUIRE(world.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save));
     Array<int32> values(env.allocator);
     REQUIRE(env.Values(level, values));
     CHECK(Same(values, {1001, 10, 1002}));
@@ -500,8 +506,9 @@ TEST(LevelPlacement_SyncRebuildsSyncedTypesOnly) {
     log.syncValues[0] = 20;
     log.syncValues[1] = 21;
     log.syncCount = 2;
-    REQUIRE(world.SyncLevelPlacements(level));
+    REQUIRE(world.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Tryout));
     CHECK(log.syncCalls == 1);
+    CHECK(log.purpose == LevelPlacementSyncPurpose::Tryout);
     REQUIRE(env.Values(level, values));
     const bool pointFirst =
         GuidLess(GeneratedType<PrefabOverridePoint>::Id(), GeneratedType<PrefabOverrideTag>::Id());
@@ -512,7 +519,9 @@ TEST(LevelPlacement_SyncRebuildsSyncedTypesOnly) {
     }
 
     log.syncWrongType = true;
-    CHECK(world.SyncLevelPlacements(level).Error() == ErrorCode::InvalidArgument);
+    CHECK(world.SyncLevelPlacements(level, LevelPlacementSyncPurpose::Save).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(log.purpose == LevelPlacementSyncPurpose::Save);
     REQUIRE(env.Values(level, values));
     CHECK(values.Size() == 4);
     REQUIRE(world.Shutdown());
@@ -683,7 +692,7 @@ TEST(LevelPlacement_SyncHookReentryIsBusy) {
     hooks.sync = &ReenterSync;
     hooks.user = &log;
     REQUIRE(world.BindLevelPlacementHooks(GeneratedType<PrefabOverridePoint>::Id(), hooks));
-    REQUIRE(world.SyncLevelPlacements(level.Value()));
+    REQUIRE(world.SyncLevelPlacements(level.Value(), LevelPlacementSyncPurpose::Save));
     CHECK(log.calls == 1);
     CHECK(AllBusy(log));
     // Point는 sync가 아무것도 내지 않아 사라지고 sync 없는 Tag는 그대로다.
@@ -692,7 +701,8 @@ TEST(LevelPlacement_SyncHookReentryIsBusy) {
     CHECK(Same(values, {1002}));
 
     log.destroyLevel = true;
-    CHECK(world.SyncLevelPlacements(level.Value()).Error() == ErrorCode::Destroyed);
+    CHECK(world.SyncLevelPlacements(level.Value(), LevelPlacementSyncPurpose::Save).Error() ==
+          ErrorCode::Destroyed);
     CHECK(log.calls == 2);
     REQUIRE(world.Shutdown());
 }

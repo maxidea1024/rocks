@@ -93,8 +93,8 @@ class Panel : WidgetController {
 }
 
 class Stage : LevelScript {
-    let Zone: SceneComponent = SphereCollider(Radius: 1.0);
-    let Paren = (SphereCollider(Radius: 2.0));
+    let Zone: SceneComponent = SphereComponent(SphereRadius: 1.0);
+    let Paren = (SphereComponent(SphereRadius: 2.0));
 }
 
 class Broken : Missng {

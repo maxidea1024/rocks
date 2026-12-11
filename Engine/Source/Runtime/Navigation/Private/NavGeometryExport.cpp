@@ -627,6 +627,69 @@ Result<void> CollectModifierVolume(World& world, const NavModifierVolume& volume
 
 } // namespace
 
+Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
+                                const NavAreaTable& areas, Span<const ObjectHandle> components,
+                                NavGeometry& out) noexcept {
+    BodyGeometry geometry(NavigationAllocator());
+    for (const ObjectHandle component : components) {
+        // 파괴 요청된 컴포넌트는 정리 단계 전에도 빠진다(UE는 Destroy 때 등록을 푼다).
+        if (world.IsPendingDestroy(component)) {
+            continue;
+        }
+
+        // NavModifierVolume의 선언 root 상자는 volume modifier를 낸다(NV3c).
+        auto owner = world.With<Component>(
+            component, [](Component& value) noexcept { return value.GetOwner(); });
+        if (!owner) {
+            continue;
+        }
+
+        bool volumeRoot = false;
+        Result<void> volumeAdded = Result<void>::Success();
+        (void)world.With<NavModifierVolume>(owner.Value(), [&](NavModifierVolume& volume) noexcept {
+            if (volume.VolumeComponentHandle() == component) {
+                volumeRoot = true;
+                volumeAdded = CollectModifierVolume(world, volume, areas, out);
+            }
+        });
+        if (!volumeAdded) {
+            return volumeAdded;
+        }
+
+        if (volumeRoot) {
+            continue;
+        }
+
+        // 동적 장애물 Shape는 형상 대신 area modifier다(NV3c).
+        bool obstacle = false;
+        Result<void> modified = Result<void>::Success();
+        (void)world.With<ShapeComponent>(component, [&](ShapeComponent& shape) noexcept {
+            obstacle = shape.IsDynamicObstacle();
+            if (obstacle) {
+                modified = CollectObstacle(shape, physics, areas, geometry, out);
+            }
+        });
+        if (!modified) {
+            return modified;
+        }
+
+        if (obstacle) {
+            continue;
+        }
+
+        Result<void> collected = Result<void>::Success();
+        (void)world.With<PrimitiveComponent>(
+            component, [&](PrimitiveComponent& primitive) noexcept {
+                collected = CollectPrimitive(primitive, physics, geometry, out);
+            });
+        if (!collected) {
+            return collected;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
 Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
                                 const NavAreaTable& areas, NavGeometry& out) noexcept {
     Array<ObjectHandle> actors(NavigationAllocator());
@@ -637,66 +700,30 @@ Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,
         return Result<void>::Failure(ErrorCode::OutOfMemory);
     }
 
+    // 파괴 요청 아닌 Actor의 컴포넌트를 handle 순서로 낸다(4.10절 NV4a2 — tile 다시 짓기의 색인
+    // 질의와 같은 순서라 증분 tile = 전체 빌드 tile).
     Array<ObjectHandle> components(NavigationAllocator());
-    BodyGeometry geometry(NavigationAllocator());
     for (const ObjectHandle actor : actors) {
-        // 파괴 요청된 Actor·컴포넌트는 정리 단계 전에도 빠진다(UE는 Destroy 때 등록을 푼다).
         if (world.IsPendingDestroy(actor)) {
             continue;
         }
 
-        Result<void> volumeAdded = Result<void>::Success();
-        (void)world.With<NavModifierVolume>(actor, [&](NavModifierVolume& volume) noexcept {
-            volumeAdded = CollectModifierVolume(world, volume, areas, out);
-        });
-        if (!volumeAdded) {
-            return volumeAdded;
-        }
-
         auto count = world.GetComponents(actor, Span<ObjectHandle>());
-        if (!count) {
+        if (!count || count.Value() == 0) {
             continue;
         }
 
-        if (!components.TryResize(count.Value())) {
+        const usize first = components.Size();
+        if (!components.TryResize(first + count.Value())) {
             return Result<void>::Failure(ErrorCode::OutOfMemory);
         }
 
-        (void)world.GetComponents(actor, components.View());
-        for (const ObjectHandle component : components) {
-            if (world.IsPendingDestroy(component)) {
-                continue;
-            }
-
-            // 동적 장애물 Shape는 형상 대신 area modifier다(NV3c).
-            bool obstacle = false;
-            Result<void> modified = Result<void>::Success();
-            (void)world.With<ShapeComponent>(component, [&](ShapeComponent& shape) noexcept {
-                obstacle = shape.IsDynamicObstacle();
-                if (obstacle) {
-                    modified = CollectObstacle(shape, physics, areas, geometry, out);
-                }
-            });
-            if (!modified) {
-                return modified;
-            }
-
-            if (obstacle) {
-                continue;
-            }
-
-            Result<void> collected = Result<void>::Success();
-            (void)world.With<PrimitiveComponent>(
-                component, [&](PrimitiveComponent& primitive) noexcept {
-                    collected = CollectPrimitive(primitive, physics, geometry, out);
-                });
-            if (!collected) {
-                return collected;
-            }
-        }
+        (void)world.GetComponents(actor,
+                                  Span<ObjectHandle>(components.Data() + first, count.Value()));
     }
 
-    return Result<void>::Success();
+    algo::Sort(components.View(), &ObjectHandleLess);
+    return CollectNavElements(world, physics, areas, components.View(), out);
 }
 
 Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept {

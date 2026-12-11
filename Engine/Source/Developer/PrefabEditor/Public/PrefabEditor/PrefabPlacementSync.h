@@ -106,17 +106,25 @@ public:
 
     // sync 몫 한 번이다(World 배치 sync hook이 부르는 것과 같다 — 저장 없이 기록을 미리 보거나
     // Tryout 복제 전에 쓴다): level의 추적 인스턴스마다 기록한 PrefabPlacement 원소를 out 끝에
-    // 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다. 오류: CollectInstances·fill·
-    // CapturePrefabPlacement의 오류, 할당 실패.
+    // 더한다. 하나라도 실패하면 그 오류이고 out은 그대로다. purpose가 Save(레벨 에셋에 쓸 기록)면
+    // 추가 중첩(NestedInstance)이 있는 인스턴스를 거부한다 — 레벨 에셋은 추가 중첩을 담지 않는다
+    // (P6-D8, Docs/Design/Prefab 15.29.19절). Tryout은 편집 World와 같은 구성으로 다시 spawn하므로
+    // 받는다. 오류: CollectInstances·fill·CapturePrefabPlacement의 오류, Save인데 추가 중첩이 있음
+    // InvalidArgument(Error 로그 — 진단 코드 PrefabOverridePathInvalid를 로그에 적는다, sync
+    // hook에는 진단 칸이 없다), 할당 실패.
     //
     // 사용 예:
     //   Array<InstancedStruct<>> preview(allocator);
-    //   if (auto made = sync->Collect(level, preview); !made) { return made; }
-    Result<void> Collect(ObjectHandle level, Array<InstancedStruct<>>& out) noexcept;
+    //   if (auto made = sync->Collect(level, LevelPlacementSyncPurpose::Save, preview); !made) {
+    //       return made;
+    //   }
+    Result<void> Collect(ObjectHandle level, LevelPlacementSyncPurpose purpose,
+                         Array<InstancedStruct<>>& out) noexcept;
 
 private:
     static Result<void> OnSync(PrefabLevelPlacements& placements, ObjectHandle level,
-                               Array<InstancedStruct<>>& out, void* user) noexcept;
+                               LevelPlacementSyncPurpose purpose, Array<InstancedStruct<>>& out,
+                               void* user) noexcept;
     static Result<Guid> Lookup(ObjectHandle node, void* user) noexcept;
 
     Allocator& allocator_;

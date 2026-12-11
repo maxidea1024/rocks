@@ -1,7 +1,7 @@
 class Stage : LevelScript {
     @edit var Gate: Actor;
     @edit var Maybe: Actor?;
-    let Zone = SphereCollider(Radius: 1.0);
+    let Zone = SphereComponent(SphereRadius: 1.0);
 
     on TriggerEnter(_: Actor) {
     }

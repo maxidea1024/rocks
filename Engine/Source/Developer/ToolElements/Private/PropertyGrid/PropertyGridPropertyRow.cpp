@@ -14,6 +14,7 @@
 #include <UiFramework/Controls/CheckBox.h>
 #include <UiFramework/Layout/Frame.h>
 #include <UiFramework/Layout/HorizontalStack.h>
+#include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/Splitter.h>
 #include <UiFramework/Lists/ExpanderArrow.h>
 #include <UiFramework/Menus/MenuBuilder.h>
@@ -51,6 +52,27 @@ StringView ContainerNoun(PropertyGridContainerKind kind) noexcept {
     }
 
     return "Array";
+}
+
+// Group 행(값 칸 없음)의 값 칸 폭이다 — 내용 폭 그대로.
+constexpr PropertyGridValueWidth GroupValueWidth{};
+
+// 항목의 값 칸 폭이다(35.16절 — 비우면 종류 기본, UE 사용자 정의 행 기본 125·125).
+PropertyGridValueWidth ResolveValueWidth(const PropertyGridItem& item) noexcept {
+    if (item.valueWidth) {
+        return *item.valueWidth;
+    }
+
+    switch (item.kind) {
+    case PropertyGridItemKind::ArrayHeader:
+        return PropertyGridContainerValueWidth;
+    case PropertyGridItemKind::Group:
+        return GroupValueWidth;
+    default:
+        break;
+    }
+
+    return PropertyGridDefaultValueWidth;
 }
 
 // 배열 구조를 바꾼 뒤 격자를 다시 읽는다(행은 다음 배치에서 다시 묶인다 — 누른 단추가 든 행은 이
@@ -395,21 +417,17 @@ PropertyGridPropertyRow::MakeValue(PropertyGrid& grid, const PropertyGridItem& i
 
     value_ = content;
     auto stack = SharedPtr<HorizontalStack>::TryMake(allocator, allocator);
+    auto limit = SharedPtr<SizeBox>::TryMake(allocator, allocator);
     auto padded = SharedPtr<Frame>::TryMake(allocator, allocator);
-    if (!stack || !padded) {
-        return Result<SharedPtr<Element>>::Failure(!stack ? stack.Error() : padded.Error());
+    if (!stack || !limit || !padded) {
+        return Result<SharedPtr<Element>>::Failure(
+            !stack ? stack.Error() : (!limit ? limit.Error() : padded.Error()));
     }
 
-    StackSlot slot{.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center};
-    if (item.valueMinWidth) {
-        slot.minSize = *item.valueMinWidth;
-    }
-
-    if (item.valueMaxWidth) {
-        slot.maxSize = *item.valueMaxWidth;
-    }
-
-    auto built = stack.Value()->TryAddSlot(content, slot);
+    // 값 부품은 제한 폭을 채우고 원소 메뉴는 그 뒤에 붙는다(UE 값 위젯 칸 + 필수 단추 Auto 칸 —
+    // DetailPropertyRow.cpp 1125–1178행).
+    auto built = stack.Value()->TryAddSlot(
+        content, {.rule = StackSizeRule::Fill, .alignment = StackAlignment::Center});
     if (built && item.kind == PropertyGridItemKind::ArrayElement && !item.fixedCount) {
         auto menu = MakeElementMenu(grid, item.containerKind);
         built =
@@ -418,10 +436,28 @@ PropertyGridPropertyRow::MakeValue(PropertyGrid& grid, const PropertyGridItem& i
                  : Result<void>::Failure(menu.Error());
     }
 
+    // 원하는 폭은 max(min, 내용 폭)이고 max가 min보다 클 때만 max로 자른다(UE SConstrainedBox —
+    // 35.16절). 값 칸은 그 폭으로 왼쪽에 붙고 열이 좁으면 열 폭으로 준다(UE HAlign_Left).
+    const PropertyGridValueWidth width = ResolveValueWidth(item);
     if (built) {
-        built = padded.Value()->Construct({.content = stack.Value(),
+        const float widest = width.max > width.min ? width.max : NumericLimits<float>::Max();
+        built = limit.Value()->SetSizeRange({width.min, 0}, {widest, NumericLimits<float>::Max()});
+        if (!built) {
+            Log::Error(LogToolElements,
+                       "The property grid row {Key} has an invalid value width ({Min}, {Max})",
+                       item.key, width.min, width.max);
+        }
+    }
+
+    if (built) {
+        built = limit.Value()->TryAddChild(stack.Value());
+    }
+
+    if (built) {
+        built = padded.Value()->Construct({.content = limit.Value(),
                                            .brush = TransparentBrush(),
-                                           .padding = grid.Spacing().valuePadding});
+                                           .padding = grid.Spacing().valuePadding,
+                                           .horizontalAlignment = StackAlignment::Start});
     }
 
     // 값 칸은 자기 칸 밖에 그리지 않는다(UE 값 칸 Clipping OnDemand — 584행).

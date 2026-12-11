@@ -230,6 +230,12 @@ Result<void> PrefabEditOpenAccess::OpenVariant(const PrefabEditOpenInput& input,
     if (HasNestedInstance(overrides)) {
         auto made = MakePlacementLayeredArchetype(placements, archetype, overrides, failure);
         if (!made) {
+            // 층 계약·뼈대·깊이 실패는 그 집합을 가진 variant 몫이다(게임 펼침과 같은 귀속 —
+            // 15.29.19절). G 공급 실패는 G prefab 귀속 그대로 둔다.
+            if (failure != nullptr && failure->asset == archetype->Asset()) {
+                failure->asset = asset;
+            }
+
             return OpenForward(failure, made.Error(), asset);
         }
 

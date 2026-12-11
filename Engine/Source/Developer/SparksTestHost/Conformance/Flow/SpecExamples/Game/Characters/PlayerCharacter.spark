@@ -6,7 +6,7 @@ class PlayerCharacter : Character {                  // Pawn 파생(Character는
     @edit @net var MoveSpeed: float = 600.0;         // 초당 600 cm
     @edit let MaxHealth: float = 100.0;              // 생성 후 바뀌지 않는다
 
-    let PickupRange = SphereCollider(Radius: 200.0); // 소유 component, 반지름 cm
+    let PickupRange = SphereComponent(SphereRadius: 200.0); // 소유 component, 반지름 cm
     let MoveAction = Action("Gameplay.Move");        // 입력 action, 컴파일 시 검증
     let JumpAction = Action("Gameplay.Jump");        // 기반 멤버 Jump()와 이름이 겹치지 않게
     var CurrentTarget: Enemy?;                       // 다른 Actor: 파괴되면 null (기본값 null)
@@ -36,7 +36,7 @@ class PlayerCharacter : Character {                  // Pawn 파생(Character는
         }
     }
 
-    on TriggerEnter(other: Actor, trigger: Collider) {   // 자기 Actor의 모든 collider에서 온다
+    on TriggerEnter(other: Actor, trigger: PrimitiveComponent) {   // 자기 Actor의 모든 collider에서 온다
         if (trigger != PickupRange) { return; }
         if (let pickup = other.Find<Pickup>()) {
             pickup.Collect(this);
