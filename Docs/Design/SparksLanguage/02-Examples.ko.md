@@ -13,7 +13,7 @@ class PlayerCharacter : Character {                  // Pawn 파생(Character는
     @edit @net var MoveSpeed: float = 600.0;         // 초당 600 cm
     @edit let MaxHealth: float = 100.0;              // 생성 후 바뀌지 않는다
 
-    let PickupRange = SphereCollider(Radius: 200.0); // 소유 component, 반지름 cm
+    let PickupRange = SphereComponent(SphereRadius: 200.0); // 소유 component, 반지름 cm
     let MoveAction = Action("Gameplay.Move");        // 입력 action, 컴파일 시 검증
     let JumpAction = Action("Gameplay.Jump");        // 기반 멤버 Jump()와 이름이 겹치지 않게
     var CurrentTarget: Enemy?;                       // 다른 Actor: 파괴되면 null (기본값 null)
@@ -43,7 +43,7 @@ class PlayerCharacter : Character {                  // Pawn 파생(Character는
         }
     }
 
-    on TriggerEnter(other: Actor, trigger: Collider) {   // 자기 Actor의 모든 collider에서 온다
+    on TriggerEnter(other: Actor, trigger: PrimitiveComponent) {   // 자기 Actor의 모든 collider에서 온다
         if (trigger != PickupRange) { return; }
         if (let pickup = other.Find<Pickup>()) {
             pickup.Collect(this);
@@ -138,7 +138,7 @@ class DoorLogic : ScriptableComponent {
 | `var MoveSpeed: float = 600.0;`, `fn X(...): float`, PascalCase 멤버, 소문자 내장 타입, `Sword?`, `null`, `@edit @net`, `@edit let`, `if (...)`, 암묵적 `this`, `Log`, 파일 경로 import | 채택 | 수치의 단위는 엔진 규약(UE 5.8과 같은 cm·초)이므로 예시 값 `600.0`(cm/s)을 그대로 쓴다(§4.2, SD18 — 초안 1.1의 미터 규약에서 `6.0`으로 바꿨던 것을 되돌렸다) |
 | `on Start()`, `on Tick(dt: float)` | 채택 | hook은 Unity 체계를 따르고 이름은 Rocks 어휘(§5.1). 인자는 필요할 때만 선언 |
 | `Weak<Enemy>`, `Lock()` | 수정 | `Enemy?` 하나로 통합(§4.3). C++ 쪽은 `WeakObjectRef<T>` 필드(리플렉션 B9 — ReflectionExtensions 5.1절) |
-| `var Trigger = SphereCollider(200.0);` | 수정 | 소유 component는 `let`, 생성 인자는 필드 이름, 필드 이름은 용도: `let PickupRange = SphereCollider(Radius: 200.0);`(cm) |
+| `var Trigger = SphereComponent(200.0);` | 수정 | 소유 component는 `let`, 생성 인자는 필드 이름, 필드 이름은 용도: `let PickupRange = SphereComponent(SphereRadius: 200.0);`(cm) |
 | `Trigger.SetRelativeLocation(...)` | 수정 | 쓰기 가능한 속성이 있으면 setter 함수를 노출하지 않는다: `PickupRange.RelativeLocation = ...` |
 | `Input.GetAxis2D("MoveForward", "MoveRight")` | 수정 | action 필드 `let MoveAction = Action("Gameplay.Move")`와 `MoveAction.Value`. 버튼 이벤트는 입력 phase 이름(`Triggered`·`Started`·`Completed`·`Cancelled`, SD35) |
 | `Log("...")` | 수정 | 레벨을 고르는 `Log.Info`·`Log.Warning`·`Log.Error`·`Log.Debug`(SD36) |

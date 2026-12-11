@@ -1,6 +1,6 @@
 ## 29. Inspector(ST6 상세 설계)
 
-ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 20(2026-12-11 — ST6b3d1·ST6b3d2·ST6b3d3 끝, ST6b3d4 나눔, ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
+ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit 35장 `PropertyGrid`(ToolElements — 겉모습)에 행으로 보이고, 편집을 18장 편집 명령(Transaction 하나)으로 보낸다. 상태: 개정 22(2026-12-11 — ST6b3d1–ST6b3d4 끝(ST6b3d), ST6b3b4 미룸). 교차검증은 리뷰어 한도로 12-15 뒤에 받는다(받으면 개정으로 반영).
 
 ### 29.1 확인한 사실
 
@@ -88,7 +88,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 - Quat 행에서 대상마다 회전이 다를 때 각 하나만 확정하면 쓰지 않고 Warning이다(ST6b3a) — 대상마다 자기 회전에 그 각을 넣어 따로 합치기(UE `FMathStructProxyCustomization`)는 Transform 묶음 끌기와 함께 ST6d.
 - Text 값 칸은 읽기 전용 글자다(ST6b2b) — 편집은 현지화 키·namespace 문맥(UE `STextPropertyEditableTextBox`)이 필요해 후속. enum 콤보는 대상 값이 다르면 고름 없음(빈 머리)이다 — 머리 글자 "Multiple Values"는 `TextComboBox`에 빈 고름 글자가 생기면 붙인다(InstancedStruct 형 콤보도 같다).
 - InstancedStruct 형 콤보의 형 고정 메타(UE `StructTypeConst`)·후보 숨김 메타·검색 목록(UE struct viewer)은 후속(ST6b3c 세부 4).
-- 객체 참조 칸(ST6b3d2)은 World 문서의 Actor·Component만 고른다 — 에셋 객체 하드 참조는 ST6b3d4, 에셋 문서 안 하위 객체, 장면에서 고르는 스포이트(UE `MakeInteractiveActorPicker`), 메뉴의 Copy·Paste, 가상 목록(상한 `InspectorMaxObjectChoices`·`InspectorMaxAssetChoices` 없이), 에셋 썸네일(UE 칸의 썸네일)은 후속. Soft 참조의 하위 객체 경로 고르기(UE 하위 객체 고르기)도 후속이다(ST6b3d3 — 지금은 고름 없음).
+- 객체 참조 칸은 World 문서면 Actor·Component(ST6b3d2), 에셋 문서면 에셋의 대표 객체(ST6b3d4)만 고른다 — 에셋 안 하위 객체 고르기, 장면에서 고르는 스포이트(UE `MakeInteractiveActorPicker`), 메뉴의 Copy·Paste, 가상 목록(상한 `InspectorMaxObjectChoices`·`InspectorMaxAssetChoices` 없이), 에셋 썸네일(UE 칸의 썸네일)은 후속. Soft 참조의 하위 객체 경로 고르기(UE 하위 객체 고르기)도 후속이다(ST6b3d3 — 지금은 고름 없음).
 
 ### 29.8 단계
 
@@ -109,7 +109,7 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | ST6b3d1 | 클래스 고르기(ClassRef 콤보·후보 필터), InstancedStruct 후보 필터(아래 ST6b3d 세부 3) | EditorTests |
 | ST6b3d2 | 객체 참조(Object·Weak — 레벨 객체 목록·Use Selected·레벨에서 고르기 — 세부 2) | EditorTests, self-test |
 | ST6b3d3 | 에셋 참조(AssetId·Soft — 에셋 목록·Use Selected·브라우저로 찾아가기, 셸 `ShellAssetBrowsing` — 세부 5) | EditorTests, self-test |
-| ST6b3d4 | 에셋 객체 하드 참조(에셋 문서의 `ObjectRef` — 고른 에셋을 편집 패키지 집합으로 열어 handle을 쓴다, 세부는 그 단계 앞에) | EditorTests |
+| ST6b3d4 | 에셋 객체 하드 참조(에셋 문서의 `ObjectRef` — 고른 에셋을 편집 패키지 집합으로 열어 handle을 쓴다 — 세부 6) | EditorTests |
 | ST6c1 | 편집 조건·`ShowIf`·`InlineToggle`, 범위·단위, 편집 위치 숨김, 검색·보기 설정 연결 | EditorTests |
 | ST6c2 | 기본값 다름·되돌리기(SP-RF9, `ResetToDefault`), Show Only Modified, 복사·붙여넣기(단일 값) | EditorTests, self-test |
 | ST6d | 클래스 배치 등록(`InspectorClassLayout`), Actor 배치(STD116), 단일 속성 view | EditorTests, self-test·캡처 |
@@ -196,6 +196,14 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
    - 아이콘: `Engine/Content/Ui/Icons/Common/BrowseContent.svg`(Rocks가 그린 SVG — 폴더와 돋보기, `ui::icons::BrowseContent`, UiToolkit 17.3절 표).
    - 시험: fixture `CommandShapeProbeComponent` 범주 "Assets"(`AssetId icon`, `SoftObjectRef<> anyAsset`(NoClear), `SoftObjectRef<CommandShapeKind> kindAsset` — 맞는 에셋 없음, `AssetId plainOnly`(`AllowedTypes` = `CommandShapeKindPlain` — 맞는 에셋 없음)). Inspector 시험은 디스크 임시 프로젝트 세션(EditorAssetSessionTestSupport)에 `EditableAsset` 둘을 두고, 시험용 `AssetBrowsingProvider`로 선택·보이기를 본다: 후보(이름 순·기대 형식·필터·문맥 없음 NotReady·종류 오류), 값 칸(선택지·고름·쓰기 — AssetId·Soft, NoClear, 하위 객체 경로는 고름 없음), Use Selected·찾아가기(선택 순서, 맞는 것 없음, 값 다름·빈 값). `ShellAssetBrowsing` 시험(걸기·떼기·중복, 패널 열기 뒤 넘김, 걸린 것 없음). self-test: Asset Browser 패널 검사가 셸 서비스로 에셋 하나를 보이게 해 그것이 골라졌는지, `SelectedAssets`가 그 id인지 본다.
    - 구현 기록(ST6b3d3): 셸 서비스는 `EditorFramework/Shell/ShellAssetBrowsing`·`AssetBrowsingProvider`(셸이 `PanelRegistry` 앞에 만들고 패널 열기는 `PanelRegistry::Open`). Asset Browser 쪽은 `AssetBrowserViewBrowsing.cpp`(`SetBrowsing` — 다른 보기가 이미 걸렸으면 "does not serve Use Selected and Browse to Asset" Warning, 소멸자가 뗀다)이고 `SelectedAssets`는 보기 순서로 폴더를 빼고 색인에 없는 경로도 뺀다(`SelectedAssetPaths`는 폴더가 섞이면 실패라 쓰지 않는다). "Show in Folder"는 이제 이전 선택을 지우고 그 항목만 고른다(UE SyncToItems). 에셋 문맥 `Inspector/InspectorAssetContext.h`는 `InspectorPanel`이 받아 `InspectorView::SetAssetContext`로 넘긴다. 후보·고르기는 `InspectorSourceAssets.cpp`(`AssetTypeGate` — 대표 타입마다 형 등록부 조회 한 번, 없는 형·Struct 형은 후보가 아님, 같은 id가 둘인 항목은 뺀다)이고 필터는 객체 고르기와 함께 `InspectorTypeFilters`(`PassesTypeFilters`·`AcceptsReferenceType`)로 옮겼다. 값 칸은 공용 템플릿 `Editors/ReferenceValueEditor.h`(`MakeReferenceValue<Traits>` — 객체 칸도 이것을 쓴다)와 `Editors/AssetValueEditor.cpp`(기본 공장 37개)다. 맞는 선택이 없는 Use Selected는 "could not use the selected asset for" Warning이다. self-test는 Asset Browser 검사 `CheckBrowsing`이다. 시험 `InspectorAssetRef_Choices`·`_ValueCell`·`_UseSelectedAndBrowse`(EditorTests — Inspector 시험 묶음이 AssetTestFixtures·Curves를 본다), `ShellAssetBrowsing_ProviderRules`·`_ShowOpensPanel`. 화면 확인은 ST6e 갤러리 캡처 때 한다.
+6. **ST6b3d4(에셋 객체 하드 참조 — UE `SPropertyEditorAsset`의 UObject 모양: 에셋을 고르면 그 에셋을 로드해 객체 포인터를 쓴다).**
+   - 판정 `FieldHandle::PicksAssets()`: 객체 참조 행(ObjectReference·WeakObjectReference — 필드·원소·Map 값)이고 대상 문서의 객체 기록부가 에셋 문맥 세션의 편집 패키지 집합 기록부(`EditorPackageSet::Registry()`)다(에셋 문서). UE는 속성 클래스로 고르지만(Actor면 Actor 고르기, 아니면 에셋 고르기) Rocks는 World 기록부가 에셋 객체를, 에셋 기록부가 Actor를 담지 않으므로 문서로 고른다. 거짓이면 ST6b3d2 그대로다(에셋 문서인데 에셋 문맥이 없으면 거짓 — 후보가 비는 ST6b3d2 칸).
+   - 에셋 후보·고르기의 확장: `AssetChoices`·`SelectedAsset`·`BrowseToAsset`이 `PicksAssets` 행도 받는다(기대 형식은 행 `value.type` — `ObjectRef<T>`의 T, 필터는 같다). `BrowseToAsset`은 값 handle이 든 패키지 에셋으로 찾아간다(하위 객체도 그 패키지 — UE도 Outermost 에셋으로 간다). 값이 다르거나 null·패키지를 모름이면 NotFound다.
+   - `FieldHandle::AssetOfObject(object, representative)`: `PicksAssets` 행에서 object(null이면 null id)가 든 열린 패키지의 id다. representative는 그것이 대표 에셋(패키지 바로 아래 빈 이름 객체)인지다. 오류: 행 조건 아님 Unsupported(문맥 없음 NotReady), 죽은 handle은 기록부 오류(StaleHandle 등), 집합이 모르는 패키지 NotFound.
+   - `FieldHandle::OpenAssetObject(asset)`: 집합으로 연다(이미 열렸으면 그대로 — `EditorPackageSet::Open`, 경고는 Inspector Warning 한 줄씩) 뒤 대표 에셋 handle이다(`FindChild(package, "")`). 대표 형이 행 조건(AssetChoices와 같은 기대 형식·필터)을 지키지 않으면 TypeMismatch(형을 모르면 NotFound)이고 연 패키지는 그대로 둔다. 연 패키지는 열린 채 둔다(쓴 참조가 가리킨다 — undo 뒤에도 남고 닫기는 집합 `Close` 규칙, 참조가 있으면 ReferencedBy를 따른다). 오류: 행 조건 아님 Unsupported·NotReady, 열기 오류.
+   - 값 칸: `MakeObjectValue`가 `PicksAssets`면 에셋 칸 모양이다(후보 `AssetChoices`, Use Selected는 Asset Browser 선택, 찾아가기 `BrowseContent` — 툴팁은 ST6b3d3과 같다). 값 열쇠는 값 handle의 `AssetOfObject`(대표 객체가 아니면 고름 없음, 찾아가기는 켜짐)이고, 고르면 `OpenAssetObject` → `Set`(reference)이다. 열기 실패는 "could not open the asset for" Warning이고 쓰지 않는다. 기본 공장 수는 그대로 37이다. 공용 참조 칸 Traits의 Read·Write가 FieldHandle을 받고 Write는 Result다(실패하면 쓰지 않는다).
+   - 시험 fixture: AssetTestFixtures `EditableLinkAsset`(Asset, 범주 "Links" — `ObjectRef<EditableAsset> target`(Edit), `WeakObjectRef<Asset> any`(Edit, NoClear)). 시험(EditorTests): 세션에 EditableAsset 둘(하나는 열지 않은 채)·EditableLinkAsset 하나, `AssetEditing` 문서를 대상으로: `PicksAssets`(에셋 문서 참, World 문서·문맥 없음 거짓), 후보(target은 EditableAsset만, any는 셋), 값 칸 고르기가 닫힌 패키지를 열고 대표 handle을 쓴다(Transaction 하나), 읽기·고름, 하위 객체·null, Use Selected·찾아가기, `OpenAssetObject` 형 거부·모르는 id.
+   - 구현 기록(ST6b3d4): 판정·열기는 `InspectorSourceAssets.cpp`(`InAssetRegistry` — 문서 기록부와 세션 집합 기록부가 같은 객체인지, 세션이 열리지 않았으면 에셋 행 모두 NotReady)다. `OpenAssetObject`는 색인 항목의 대표 형으로 먼저 거른다(맞지 않으면 열지 않는다 — 형을 모르면 형 조회 오류). 값 칸은 `Editors/AssetValueEditor.cpp`의 `AssetObjectTraits`(`MakeAssetObjectValue` — `MakeObjectValue`가 고른다)이고 공용 Traits는 Read·Write가 FieldHandle을 받고 Write가 Result다(`WriteVerb`). 시험 `InspectorAssetObject_Choices`·`_ValueCell`·`_UseSelectedAndBrowse`(EditorTests — 세션 + `AssetEditing` 문서), World 문서 객체 참조가 에셋을 고르지 않음은 `InspectorAssetRef_Choices`. 화면 확인은 ST6e(에셋 문서 Inspector는 에셋 편집기 단계에서 셸에 붙는다).
 
 ### 29.9 개정 이력
 
@@ -221,3 +229,5 @@ ST6(09장)의 기준이다. 선택한 객체의 리플렉션 필드를 UiToolkit
 | 18 | 2026-12-11 | ST6b3d2 구현 기록(ST6b3d 세부 4항): 후보 수집·선택 함수 세부, 값 칸·공용 아이콘 단추, 다시 보이기 규칙, 에셋 문서 객체 참조는 ST6b3d3로, 시험 |
 | 19 | 2026-12-11 | ST6b3d3 상세(ST6b3d 세부 5항): 셸 `ShellAssetBrowsing`·`AssetBrowsingProvider`, Inspector 에셋 문맥, `AssetChoices`·`SelectedAsset`·`BrowseToAsset`, AssetId·Soft 칸, Asset Browser 쪽, 아이콘, 시험·self-test. ST6b3d4(에셋 객체 하드 참조) 나눔, 29.7절 한계 |
 | 20 | 2026-12-11 | ST6b3d3 구현 기록(ST6b3d 세부 5항): 셸 서비스·Asset Browser 연결(Show in Folder 단일 고름), 에셋 문맥 전달, `AssetTypeGate`·공용 형 필터, 공용 참조 칸 템플릿, 시험·self-test |
+| 21 | 2026-12-11 | ST6b3d4 상세(ST6b3d 세부 6항): `PicksAssets` 판정(문서 기록부), 에셋 후보·고르기 확장, `AssetOfObject`·`OpenAssetObject`, 객체 칸의 에셋 모양, Traits 확장, fixture `EditableLinkAsset`·시험. 29.7절 한계 문장 정리 |
+| 22 | 2026-12-11 | ST6b3d4 구현 기록(ST6b3d 세부 6항): 판정·열기 세부(열기 전 형 거름, 세션 닫힘 NotReady), `AssetObjectTraits`, fixture 범주, 시험 |

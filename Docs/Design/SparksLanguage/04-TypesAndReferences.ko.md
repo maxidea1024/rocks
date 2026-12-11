@@ -14,7 +14,7 @@
 본문 규칙은 다음과 같다.
 
 - `string`·`Array`·`Map`·`Set`은 참조계수 버퍼이며 공유 중인 버퍼를 변경할 때 먼저 복사한다.[R13] closure가 없으므로 값 사이 순환이 없고 참조계수만으로 회수된다. VM은 스크립트 상태에 대해 GC root를 제공하지 않는다(전체 계획 §23.2 개정).
-- 소유 component 필드(`let PickupRange = SphereCollider(Radius: 200.0)`)도 handle이다. 엔진 쪽 표현은 Prefab 3.2절의 소유 subobject 필드(`ObjectRef<…>`, SubobjectGuid)이며 수명은 소유 Actor가 관리한다. 스크립트 필드는 두 번째 수명 관리자가 아니고 VM에는 약한 handle로 보인다.
+- 소유 component 필드(`let PickupRange = SphereComponent(SphereRadius: 200.0)`)도 handle이다. 엔진 쪽 표현은 Prefab 3.2절의 소유 subobject 필드(`ObjectRef<…>`, SubobjectGuid)이며 수명은 소유 Actor가 관리한다. 스크립트 필드는 두 번째 수명 관리자가 아니고 VM에는 약한 handle로 보인다.
 - 참조계수는 Game lane 전용이다. 다른 lane으로 값을 전달할 때는 버퍼를 고정(freeze)하고 참조계수를 1 증가시켜 넘기며, 해제는 Game lane으로 되돌려 처리한다(§9.4).
 
 ### 4.2 기본 타입
@@ -26,7 +26,7 @@
 | 문자 | `string`, `Text` | 화면 표시 API는 `Text`만 받는다. `Text`는 `Loc(...)`로 생성 |
 | 엔진 데이터 | `Tag`, `TagSet`, `InputAction`, `Soft<T>`, `Row<T>` | §3.5 리터럴. `Soft<T>`·`Row<T>`에는 빈 값이 없으며 선택 값은 `Soft<T>?`다(SD19) |
 | 컨테이너 | `Array<T>`, `Map<K,V>`, `Set<T>` | 삽입 순서로 순회. 번호·키 읽기는 `T?`. 범위 밖 쓰기는 fault. Map의 `m[k] = v`는 삽입 또는 교체이고, 복합 대입과 경로 쓰기는 키가 없으면 fault. 무공변(`Array<Derived>`는 `Array<Base>`가 아니다). 타입 인자에는 `?`를 쓸 수 없다. C++ 쪽은 Core `OrderedMap`·`OrderedSet`(삽입 순서 보존)이고 키는 `==` 가능한 단일 값(정수·bool·enum·문자열·Name·Guid·Soft·클래스 참조 — 실수·객체 키는 저장할 수 없다)이다(RX 7절). 따라서 객체 키 Map·객체 원소 Set은 VM 전용(비영속·비복제)이며 `@edit`·`@save`·`@net` 필드에 두면 컴파일 오류다 |
-| native 값 struct | binding된 C++ 값 struct(커브 `TangentCurve`·`PlainCurve`·계단 커브, `Hit` 등) | 값 의미(COW), `==` 불가, 저장 가능 여부는 구성 필드로 판정. 메서드는 binding이 노출한다(예: `Falloff.Eval(t): float` — CurveData 14절, float32 결과는 float64로 정확히 올라가고 인자는 위 변환 규칙) |
+| native 값 struct | binding된 C++ 값 struct(커브 `TangentCurve`·`PlainCurve`·계단 커브, `HitResult` 등) | 값 의미(COW), `==` 불가, 저장 가능 여부는 구성 필드로 판정. 메서드는 binding이 노출한다(예: `Falloff.Eval(t): float` — CurveData 14절, float32 결과는 float64로 정확히 올라가고 인자는 위 변환 규칙) |
 | 합성 | `T?`, `Result<T>` | 조회 실패는 `T?`, 작업 실패는 `Result`. `r.Value: T?`, `r.Error: Error?`이며 `Result<void>`에는 `Value`가 없다. `?`는 중첩되지 않는다 |
 | 클래스 참조 (full) | `Class<T>` | TypeId와 기반 타입 제한. `Create(...)`. C++ 쪽은 `ClassRef<Base>`(리플렉션 B9 — ReflectionExtensions 5.2절) |
 

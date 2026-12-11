@@ -44,7 +44,7 @@ class DoorLogic : ScriptableComponent {
     var Hits: Array<HitInfo> = [];
     var Scores: Map<string, int> = ["Red": 0, "Blue": 0];
     var Target: Actor?;
-    let Range = SphereCollider(Radius: 200.0);
+    let Range = SphereComponent(SphereRadius: 200.0);
 
     event Opened(by: Actor?);
 

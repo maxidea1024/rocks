@@ -39,8 +39,8 @@
 | CompilerDiagnostics | 엔진 공통 진단 코드 등록부(Sparks S0100–S1199, 메타 컴파일러 RMC####, UI validate 코드) | LC0와 함께 |
 | ContentSigning 1절 | `ExternalModules=Signed` 예외와 모듈 서명 봉투(§12.7) | EI9 전 |
 | CVarSystem 14.5절 | Sparks 노출 문법(§10.4) 반영 | 다음 CVar 문서 개정 |
-| 게임 타입 자리표시 | `Character`·`Collider`·`SphereCollider`·`SoundAsset`·`Sequence`·`DataAsset`·`ScriptableComponent`·`WidgetController`·`PlaySession`의 Rocks 이름 확정(Rocks 고유 이름 원칙) | 해당 모듈 진입 시 |
+| 게임 타입 자리표시 | `Character`·`SoundAsset`·`Sequence`·`DataAsset`·`ScriptableComponent`·`WidgetController`·`PlaySession`의 Rocks 이름 확정(Rocks 고유 이름 원칙) | 해당 모듈 진입 시 |
 | ID 개념 이름 | `SoftEntityId`·영속 Entity Guid·파생 Entity ID를 Actor 계열 이름으로 바꿀지 Prefab과 함께 결정 | Prefab PF 단계 |
 | (초안 1.4) 편집기 | Outliner "레벨 스크립트" 항목, 레벨 스크립트 명령·템플릿(전체 계획 §22.3), `sparks-lsp` 명령 `sparks.levelScript.*`(§13) | 편집기 단계 |
 
-끝난 항목: 코드의 `WeakRef<T>` → `WeakObjectRef<T>` 개명(커밋 `e0e78953`, SD23), Core C5 `NamePool::TryFind`, Core C1–C4(`MulticastDelegate` 상한·단일 pass 정리·`CompactDead`·`Stats` — `ea1fe75b9`, 밖에서 판정하는 생존 대상 — `26645a118`).
+끝난 항목: 물리 자리표시 `Collider`·`SphereCollider`·`Hit` → 엔진 이름 `PrimitiveComponent`·`SphereComponent`(생성 인자 `SphereRadius`)·`HitResult`(ScriptRuntime 15장 19.9절 f3-D1, 2026-12-11), 코드의 `WeakRef<T>` → `WeakObjectRef<T>` 개명(커밋 `e0e78953`, SD23), Core C5 `NamePool::TryFind`, Core C1–C4(`MulticastDelegate` 상한·단일 pass 정리·`CompactDead`·`Stats` — `ea1fe75b9`, 밖에서 판정하는 생존 대상 — `26645a118`).

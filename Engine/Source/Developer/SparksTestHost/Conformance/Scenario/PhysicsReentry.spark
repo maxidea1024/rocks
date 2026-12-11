@@ -1,0 +1,37 @@
+// 물리 hook 재진입(형식 18 — ScriptRuntime 15장 19.9절 f3-D3) 실행 시나리오다. host 물리 통로
+// (RunPhysicsHook)는 hook 함수마다 (instance, 함수, 상대)의 정지 실행을 본다: `@skipWhileBusy`는 같은
+// 상대의 새 알림을 버리고(skip 수), 다른 상대는 따로 돈다. `@restart`는 같은 상대의 정지 실행을
+// 취소하고 새로 돈다. 기반·파생 hook은 함수마다 판정한다.
+open class Gate : ScriptableComponent {
+    var Entered = 0;
+    var Exited = 0;
+
+    @skipWhileBusy
+    on TriggerEnter(_: Actor) {
+        Entered += 1;
+        Log.Info("enter ${Entered}");
+        await Delay(1.0, Clock.Game);
+        Log.Info("enter done");
+    }
+
+    @restart
+    on TriggerExit(_: Actor) {
+        Exited += 1;
+        let mine = Exited;
+        Log.Info("exit ${mine}");
+        await Delay(1.0, Clock.Game);
+        Log.Info("exit done ${mine}");
+    }
+
+    on CollisionEnter(_: Actor) {
+        Log.Info("hit");
+    }
+}
+
+class LoudGate : Gate {
+    @skipWhileBusy
+    on TriggerEnter(_: Actor) {
+        Log.Info("loud");
+        await Delay(0.5, Clock.Game);
+    }
+}

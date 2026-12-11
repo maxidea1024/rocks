@@ -87,7 +87,6 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
     case ValueKind::Name:
     case ValueKind::Text:
     case ValueKind::Guid:
-    case ValueKind::AssetId:
     case ValueKind::Digest256:
         return ui::PropertyGridTextValueWidth;
     case ValueKind::Enum:
@@ -96,6 +95,7 @@ Optional<ui::PropertyGridValueWidth> ValueWidthOf(const InspectorNode& node,
         return ui::PropertyGridClassValueWidth;
     case ValueKind::ObjectReference:
     case ValueKind::WeakObjectReference:
+    case ValueKind::AssetId:
     case ValueKind::SoftObjectReference:
         return ui::PropertyGridAssetValueWidth;
     case ValueKind::InstancedStruct:

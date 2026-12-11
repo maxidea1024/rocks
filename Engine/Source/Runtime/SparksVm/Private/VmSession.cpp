@@ -335,6 +335,18 @@ Result<VmCallResult> VmSession::RunLifecycleHook(uint32 instance, BytecodeHookKi
                        nullptr, NoBytecodeIndex, spawning ? HookSpawn::Spawning : HookSpawn::Live);
 }
 
+Result<VmCallResult> VmSession::RunPhysicsHook(uint32 instance, BytecodeHookKind kind,
+                                               uint64 publisher, Span<const uint64> refs,
+                                               Span<VmBuffer* const> buffers) noexcept {
+    if (kind != BytecodeHookKind::TriggerEnter && kind != BytecodeHookKind::TriggerExit &&
+        kind != BytecodeHookKind::CollisionEnter && kind != BytecodeHookKind::CollisionExit) {
+        return Result<VmCallResult>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    return RunHookImpl(instance, kind, Span<const uint64>(), refs, buffers, nullptr,
+                       NoBytecodeIndex, HookSpawn::Infer, true, publisher);
+}
+
 uint32 VmSession::StartExecutions(uint32 instance) const noexcept {
     return instance < instances_.Size() && instances_[instance].attached
                ? instances_[instance].startCount
@@ -345,7 +357,8 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                                             Span<const uint64> scalars, Span<const uint64> refs,
                                             Span<VmBuffer* const> buffers,
                                             const VmLinkedModule* onlyModule, uint32 onlyFunction,
-                                            HookSpawn spawn) noexcept {
+                                            HookSpawn spawn, bool physics,
+                                            uint64 publisher) noexcept {
     if (closed_ || execution_.running_ || instance >= instances_.Size() ||
         !instances_[instance].attached ||
         (instances_[instance].pendingDestroy && kind != BytecodeHookKind::Disable &&
@@ -448,6 +461,22 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
                 continue;
             }
 
+            // 물리 hook 재진입(형식 18 — 19.9절 f3-D3): 같은 (instance, 함수, publisher)의 정지
+            // 실행이 있으면 `@skipWhileBusy`는 이 함수를 건너뛰고 `@restart`는 그 실행을 취소한다.
+            const BytecodeReentry reentry = bytecode.hooks[hook].reentry;
+            if (physics && reentry != BytecodeReentry::None) {
+                const uint32 busy = FindBusyHook(instance, chainModules[at - 1],
+                                                 bytecode.hooks[hook].function, publisher);
+                if (busy != NoBytecodeIndex) {
+                    if (reentry == BytecodeReentry::SkipWhileBusy) {
+                        ++skippedWhileBusy_;
+                        continue;
+                    }
+
+                    CancelSuspended(busy);
+                }
+            }
+
             const uint32 outerInstance = currentInstance_;
             currentInstance_ = instance;
             // Disable·Destroy(Teardown)는 명령 예산이 작다(SL 9.3절).
@@ -465,10 +494,22 @@ Result<VmCallResult> VmSession::RunHookImpl(uint32 instance, BytecodeHookKind ki
             }
 
             currentStart_ = kind == BytecodeHookKind::Start;
+            if (physics) {
+                currentPublisher_ = publisher;
+                currentHookModule_ = chainModules[at - 1];
+                currentHookFunction_ = bytecode.hooks[hook].function;
+            }
+
             auto called =
                 execution_.Call(*chainModules[at - 1], bytecode.hooks[hook].function, hookScalars,
                                 Span<const uint64>(refArguments, refs.Size() + 1), buffers, limits);
             currentStart_ = false;
+            if (physics) {
+                currentPublisher_ = 0;
+                currentHookModule_ = nullptr;
+                currentHookFunction_ = NoBytecodeIndex;
+            }
+
             currentInstance_ = outerInstance;
             SettleWaits(called);
             if (!called) {
