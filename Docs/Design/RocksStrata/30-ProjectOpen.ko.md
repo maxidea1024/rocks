@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 13(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3·ST7b2·ST7d·ST7c 구현, ST7e 남음).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 14(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3·ST7b2·ST7d·ST7c 구현, ST7e 세부).
 
 ### 30.1 확인한 사실
 
@@ -261,6 +261,23 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
      - 프로젝트 설정 층이 읽힌다.
      - 게임 타입 에셋이 열린다.
    - Inspector는 리플렉션 등록부에서 타입을 찾으므로 게임 타입이 따로 일하지 않고 보인다.
+   - 착수 확인(개정 14) — 확인한 사실은 셋이다.
+     - Strata에는 설정 문맥이 없다. `HostSettings`를 만드는 곳은 Commandlet·Sandbox·AudioBench뿐이고 Launch는 만들지 않는다(엔진 호스트 본문이 만든다). 그래서 30.4절 6 "HostSettings는 `Project()`로 설정 층을 읽는다"가 잇는 곳 없이 남아 있었다(개정 6).
+     - 템플릿 게임 타입 `GameObject`는 `Object` 직속이라 레벨에 놓이지 않는다. Inspector는 레벨 문서의 Actor·Component를 보이므로 게임 타입이 Inspector에 보일 길이 없다. 게임 클래스 하나를 담는 에셋 종류(UE `UDataAsset`)도 아직 없다.
+     - self-test에 프로젝트 인자를 주면 콘텐츠를 바꾸는 검사를 건너뛴다(23장 STD58). 게임 모듈은 프로젝트 인자가 있어야 실리므로, 게임 타입 검사는 콘텐츠를 쓰지 않아야 한다.
+   - 두 커밋으로 나눈다.
+     - **ST7e1 Strata 설정 문맥.** Strata 본문(`Run`)이 `HostSettings`를 만들어 셸보다 오래 살린다(UE 에디터도 프로젝트 `Config`를 읽는다).
+       - 옵션: 사람 실행은 `Standard`, 사람 없는 실행(self-test·snapshot)은 `Sealed`다(사용자 층을 읽지 않음 — STD36). `engineDir`은 `FindEngineDirectory`, `projectDir`·`projectName`은 `Project()`(엔진 전용이면 빔 — 엔진 층만), `userDataDir`은 `UserDataDirectory`, `savedDir`은 프로젝트(없으면 엔진)의 `Saved`, `modules`는 `context.Modules()`다.
+       - 순서는 1) Initialize → 2) LoadFiles → 4) ApplyCommandLine(Strata 인자 — `--set=`) → 5) CompleteStartup이다. 시작 화면보다 먼저 한다(시작 화면 `ui.splash.*`이 뒤에 읽을 자리).
+       - 실패는 `HostSettings`가 기록하고 Strata는 새 종료 코드 `ShellSettingsFailedExitCode`(14)로 끝낸다(조용히 설정 없이 가지 않는다).
+       - 셸에 `EditorShellArgs::settings`(`config::ConfigContext*`)로 넘긴다. 지금 셸 안 쓰는 곳은 self-test 하나다.
+       - self-test: 셸 self-test 프로젝트(`--self-test`만)는 Strata 본문보다 늦게 만들어지므로 프로젝트 층 확인은 프로젝트 인자 self-test가 한다. 인자 프로젝트에 `Config/Engine.json5`가 있으면 그 파일이 프로젝트 층 출처로 들어갔는지(`ConfigContext::GetSources`) 본다. 셸 self-test는 엔진 층 값 하나(`TracePresets.default`)의 출처가 엔진 층인지 본다.
+       - 완료 확인: EdGame `Config/Engine.json5`에 `TracePresets`의 시험 키 하나를 두고 SDK Strata `--self-test <EdGame>`가 그 키의 출처를 Project 층으로 본다(로그 Info 한 줄).
+     - **ST7e2 게임 타입 Inspector.** 템플릿 게임 모듈에 Component 타입 `GameHealthComponent`(`ROCKS_CLASS` — `health` Edit 속성 하나, `GameObject` 대체)를 둔다. 게임 모듈은 World에 의존한다(게임 코드는 어차피 World를 쓴다).
+       - self-test 인자 `--self-test-type=<도구 이름>`(30.5절)을 셸이 받아 `PanelSelfCheckContext::selfTestType`으로 확장 검사에 넘긴다.
+       - Inspector 검사는 그 이름이 있으면 콘텐츠를 쓰지 않는 메모리 장면에서 본다. 프로세스 형식 등록부에서 `AcquireByToolName`으로 타입을 찾고(못 찾으면 검사 실패 — 게임 모듈 형식이 에셋 세션보다 먼저 등록됐는지가 여기서 드러난다), 메모리 World에 Actor 하나와 그 타입 Component를 더해 Inspector 보기에 놓은 뒤 그 타입의 Edit 속성 행이 하나 이상인지 본다.
+       - 같은 장면을 레벨 직렬화로 메모리 안에서 쓰고 다시 읽어 게임 타입 Component가 값과 함께 돌아오는지 본다(게임 타입 에셋 열기 — 파일은 쓰지 않는다). 직렬화 API가 메모리 왕복을 주지 않으면 이 항목은 구현 확인에 적고 완료 확인에서 레벨을 저장·다시 여는 것으로 본다.
+       - 프로젝트 설정 층·게임 타입 확인은 EdGame을 템플릿과 같게 고친 뒤 SDK Strata `--self-test <EdGame> --self-test-type=GameHealthComponent`로 끝낸다.
 
 ### 30.5 시험
 
@@ -357,3 +374,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 11 | 2026-12-11 | ST7d 구현 확인과 완료 확인을 반영했다. Launch는 켠 플러그인을 늘 풀어 창 목록을 만들고, 단계 이름은 `ProjectManifestPluginsStage` 하나다. 창은 스크롤 없는 `CustomDialog`이고, 셸을 닫기 전에 창을 먼저 닫는다(모달 중 닫기 요청이 지워져 옛 Strata가 남던 문제). SDK Strata가 SDK 안 `Engine/Saved`·`Engine/Intermediate`에 쓰므로 SDK 파일 목록 검사는 두 폴더를 보지 않는다(UE 비교와 사용자 폴더 이동은 후속). 완료 확인 통과 |
 | 12 | 2026-12-11 | ST7c 착수 확인을 반영했다. ST7c1 저장소(형식 오류는 rejected 사본과 빈 목록, 항목 단위 거부, 사람 없는 실행은 사용자 파일을 쓰지 않음), ST7c2 다시 띄우기(`EditorShellArgs`가 실행 파일·인자를 늘 싣고, 인자 짓기는 `--` 옵션 + 기술자 경로, 묻기 → 분리 실행 → 닫기), ST7c3 패널·File 메뉴(Enter로 열기, 지금 프로젝트 표지)로 나눈다 |
 | 13 | 2026-12-11 | ST7c 구현 확인과 완료 확인을 반영했다. `Load`는 폴더를 받고 기술자 이름은 `NameOf` 하나로 쓴다. 저장 물음은 `ConfirmDiscard`·`ConfirmExit`를 쓴다. 마지막 연 때는 지역 시각 API가 없어 UTC로 보인다. 엔진 전용 사람 실행이 패널을 열고, 최근 목록에 넣은 뒤 열린 패널을 다시 묶는다. self-test는 항목 둘과 메뉴 자리(`Outline`)를 본다. 완료 확인 통과 |
+| 14 | 2026-12-11 | ST7e 착수 확인을 반영했다. Strata에 설정 문맥이 없어 본문이 `HostSettings`를 만든다(사람 실행 Standard, 사람 없는 실행 Sealed, 실패는 종료 코드 14 — ST7e1). 템플릿 게임 타입을 Component(`GameHealthComponent`)로 바꾸고, `--self-test-type`으로 Inspector가 메모리 장면에서 게임 타입 행과 레벨 직렬화 왕복을 본다(ST7e2) |
