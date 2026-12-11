@@ -1,3 +1,4 @@
+#include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
 #include <TestSupport/Test.h>
 #include <UiCore/DrawBatch.h>
@@ -179,6 +180,70 @@ NestedTree MakeNestedTree(Allocator& allocator) noexcept {
     (void)tree.root->TryAddChild(tree.retained);
     return tree;
 }
+
+// 요소 밖으로 넓힌 사각형·배율·알파 마스크·흐림을 쓰고 내용을 대신하지 않는 보관 표면이다
+// (ShadowBox Content 계약 — Docs/Design/UiToolkit 45.6절 2·3·5항).
+class FakeMask final : public Element, public WidgetSurface {
+    ROCKS_UI_ELEMENT(FakeMask, Element)
+
+public:
+    explicit FakeMask(Allocator& allocator) noexcept : Element(allocator) {
+    }
+
+    WidgetSurface* GetWidgetSurface() noexcept override {
+        return this;
+    }
+
+    WidgetSurfaceKind SurfaceKind() const noexcept override {
+        return WidgetSurfaceKind::RetainedContent;
+    }
+
+    bool WantsManagedSurface() const noexcept override {
+        return true;
+    }
+
+    SlotHandle ManagedSurface() const noexcept override {
+        return managed;
+    }
+
+    void SetManagedSurface(SlotHandle texture) noexcept override {
+        managed = texture;
+    }
+
+    bool NeedsCapture(uint64) const noexcept override {
+        return capture;
+    }
+
+    Result<void> RecordContent(PaintList&) const noexcept override {
+        return Result<void>::Success();
+    }
+
+    bool ReplacesContent() const noexcept override {
+        return false;
+    }
+
+    Box2<float> SurfaceBounds(Vec2 elementSize) const noexcept override {
+        return {{-pad, -pad}, {elementSize.x + pad, elementSize.y + pad}};
+    }
+
+    float SurfaceScale() const noexcept override {
+        return scale;
+    }
+
+    UiTextureSampling SurfaceSampling() const noexcept override {
+        return UiTextureSampling::AlphaMask;
+    }
+
+    float SurfaceBlurSigma() const noexcept override {
+        return sigma;
+    }
+
+    SlotHandle managed{};
+    bool capture = false;
+    float pad = 4.0f;
+    float scale = 2.0f;
+    float sigma = 3.0f;
+};
 
 } // namespace
 
@@ -475,4 +540,121 @@ TEST(UiCore_NullRendererTracksInitialUploads) {
     renderer.ReleaseTexture(id.Value());
     CHECK(renderer.IsInitialUploadComplete(id.Value()).Error() == ErrorCode::NotFound);
     CHECK(!renderer.IsDeviceLost());
+}
+
+// 흐림 pass 계약이다(45.6절 5항): 원본은 이 묶음에 앞서 쌓인 같은 크기 Retained pass 타깃이고,
+// 빈 id·같은 id·크기 0·음수·NaN sigma는 InvalidArgument다. Null 렌더러는 흐림 pass를 센다.
+TEST(UiCore_DrawBufferValidatesBlurPasses) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    auto mask = renderer.CreateRenderTarget(8, 8, UiTextureSampling::AlphaMask);
+    auto blurred = renderer.CreateRenderTarget(8, 8, UiTextureSampling::AlphaMask);
+    REQUIRE(mask && blurred);
+    DrawBatch content(allocator);
+    UiDrawBuffer buffer(allocator);
+    // 앞선 Retained pass가 없으면 원본이 없다.
+    CHECK(buffer.AddBlurPass(mask.Value(), blurred.Value(), 8, 8, 2).Error() ==
+          ErrorCode::InvalidArgument);
+    REQUIRE(buffer.AddRetainedPass(mask.Value(), 8, 8, {}, content));
+    CHECK(buffer.AddBlurPass({}, blurred.Value(), 8, 8, 2).Error() == ErrorCode::InvalidArgument);
+    CHECK(buffer.AddBlurPass(mask.Value(), {}, 8, 8, 2).Error() == ErrorCode::InvalidArgument);
+    CHECK(buffer.AddBlurPass(mask.Value(), mask.Value(), 8, 8, 2).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(buffer.AddBlurPass(mask.Value(), blurred.Value(), 0, 8, 2).Error() ==
+          ErrorCode::InvalidArgument);
+    // 원본 pass와 크기가 다르면 거부한다.
+    CHECK(buffer.AddBlurPass(mask.Value(), blurred.Value(), 4, 8, 2).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(buffer.AddBlurPass(mask.Value(), blurred.Value(), 8, 8, -1).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(buffer
+              .AddBlurPass(mask.Value(), blurred.Value(), 8, 8,
+                           platform::PlatformMath::QuietNaN<float>())
+              .Error() == ErrorCode::InvalidArgument);
+    REQUIRE(buffer.AddBlurPass(mask.Value(), blurred.Value(), 8, 8, 2));
+    REQUIRE(buffer.Passes().Size() == 2);
+    const UiSurfacePass& blur = buffer.Passes()[1];
+    CHECK(blur.kind == UiSurfacePassKind::Blur);
+    CHECK(blur.source == mask.Value() && blur.target == blurred.Value());
+    CHECK(blur.sigma == 2);
+    REQUIRE(renderer.DrawWindows(buffer));
+    CHECK(renderer.Statistics().blurPassesDrawn == 1);
+    CHECK(renderer.Statistics().passesSkipped == 0);
+    // 원본이 해제된 흐림 pass는 그 pass만 건너뛴다.
+    buffer.Clear();
+    REQUIRE(buffer.AddRetainedPass(mask.Value(), 8, 8, {}, content));
+    REQUIRE(buffer.AddBlurPass(mask.Value(), blurred.Value(), 8, 8, 2));
+    renderer.ReleaseTexture(mask.Value());
+    REQUIRE(renderer.DrawWindows(buffer));
+    CHECK(renderer.Statistics().blurPassesDrawn == 1);
+    CHECK(renderer.Statistics().passesSkipped == 2);
+    renderer.ReleaseTexture(blurred.Value());
+}
+
+// 마스크 표면(45.6절 2·3·5항): 타깃 크기는 ceil(사각형 × 배율), 두 타깃은 표면 읽기 방식이고,
+// Retained 뒤 Blur가 쌓이며 요소는 흐린 결과를 받는다. 흐림 하한 이하 σ는 결과 타깃을 돌려주고
+// 마스크를 넘긴다. 내용을 대신하지 않는 표면은 안쪽 표면을 감싸지 않는다.
+TEST(UiCore_SurfaceRecorderBuildsBlurredMaskSurfaces) {
+    SystemAllocator allocator;
+    NullUiRenderer renderer(allocator);
+    auto root = SharedPtr<Element>::TryMake(allocator, allocator).Value();
+    auto mask = SharedPtr<FakeMask>::TryMake(allocator, allocator).Value();
+    auto inner = SharedPtr<FakeRetained>::TryMake(allocator, allocator).Value();
+    root->SetGeometry(Size(100, 100));
+    mask->SetGeometry(Size(40, 20));
+    inner->SetGeometry(Size(10, 10));
+    REQUIRE(mask->TryAddChild(inner));
+    REQUIRE(root->TryAddChild(mask));
+    SurfaceRecorder recorder(allocator, renderer);
+    UiDrawBuffer buffer(allocator);
+    REQUIRE(recorder.Record(root, 1, 100, 100, buffer));
+    const UiSurfacePass* retained = nullptr;
+    const UiSurfacePass* blur = nullptr;
+    for (const UiSurfacePass& pass : buffer.Passes()) {
+        if (pass.kind == UiSurfacePassKind::Blur) {
+            blur = &pass;
+        } else if (pass.target != inner->managed) {
+            retained = &pass;
+        }
+    }
+
+    REQUIRE(retained && blur);
+    // (40 + 2 × 4) × 2, (20 + 2 × 4) × 2다.
+    CHECK(retained->width == 96 && retained->height == 56);
+    CHECK(retained < blur);
+    CHECK(blur->source == retained->target);
+    CHECK(blur->width == 96 && blur->height == 56 && blur->sigma == 3);
+    CHECK(mask->managed == blur->target);
+    CHECK(renderer.DescribeTexture(retained->target).Value().sampling ==
+          UiTextureSampling::AlphaMask);
+    CHECK(renderer.DescribeTexture(blur->target).Value().sampling == UiTextureSampling::AlphaMask);
+    CHECK(recorder.RenderTargetCount() == 3);
+    // 안쪽 보관 표면은 감싸는 표면이 없어 다시 캡처하면 대상이 바뀐다(마스크가 감쌌다면 false).
+    // 마스크는 그 handle을 복사해 그리므로 NeedsCapture가 거짓이어도 뒤이어 다시 캡처한다(10항).
+    buffer.Clear();
+    inner->capture = true;
+    auto innerOnly = recorder.Record(root, 2, 100, 100, buffer);
+    REQUIRE(innerOnly);
+    CHECK(innerOnly.Value());
+    REQUIRE(buffer.Passes().Size() == 3);
+    CHECK(buffer.Passes()[0].target == inner->managed);
+    CHECK(buffer.Passes()[2].target == mask->managed);
+    inner->capture = false;
+    // 바뀐 것이 없으면 pass가 없다. 호출자가 pass를 버렸다고 알리면 모두 다시 캡처한다.
+    buffer.Clear();
+    REQUIRE(recorder.Record(root, 3, 100, 100, buffer));
+    CHECK(buffer.Passes().Size() == 0);
+    recorder.InvalidateCaptures();
+    REQUIRE(recorder.Record(root, 4, 100, 100, buffer));
+    CHECK(buffer.Passes().Size() == 3);
+    // 하한 이하 σ는 흐리지 않는다. 결과 타깃을 돌려주고 마스크를 넘긴다.
+    buffer.Clear();
+    mask->sigma = MinUiBlurSigma;
+    mask->capture = true;
+    REQUIRE(recorder.Record(root, 5, 100, 100, buffer));
+    REQUIRE(buffer.Passes().Size() == 1);
+    CHECK(buffer.Passes()[0].kind == UiSurfacePassKind::Retained);
+    CHECK(mask->managed == buffer.Passes()[0].target);
+    CHECK(recorder.RenderTargetCount() == 2);
+    CHECK(renderer.LiveTextures() == 2);
 }

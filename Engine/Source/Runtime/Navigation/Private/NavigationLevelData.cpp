@@ -9,10 +9,12 @@
 
 #include <Base/NumericLimits.h>
 #include <Config/ConfigContext.h>
+#include <Core/Algorithms.h>
 #include <Core/Diagnostics/Log.h>
 #include <Core/Math/MathUtility.h>
 #include <Core/Move.h>
 #include <Core/Text/NamePool.h>
+#include <Navigation/NavGeometryExport.h>
 #include <Navigation/NavLevelData.h>
 #include <Navigation/NavMeshBuilder.h>
 #include <Navigation/NavigationAllocator.h>
@@ -29,28 +31,44 @@ AssetId LevelAssetOf(World& world, ObjectHandle level) noexcept {
     return asset ? asset.Value() : AssetId{};
 }
 
-// 설정 agent 이름이 text와 같은지다(설정 Name은 설정 문맥 pool — 없으면 World registry pool). 빈
-// Name은 빈 글자다(기본 agent). 실패: NotReady(이름 pool 없음), 이름 pool의 오류.
-Result<bool> AgentNamed(World& world, const Name& name, StringView text) noexcept {
+// 설정 agent 이름 글자를 use(StringView)에 넘긴다(설정 Name은 설정 문맥 pool — 없으면 World
+// registry pool). 빈 Name은 빈 글자다(기본 agent). 실패: NotReady(이름 pool 없음), 이름 pool의
+// 오류.
+template <class Use>
+Result<void> WithAgentName(World& world, const Name& name, Use&& use) noexcept {
     if (name.IsNone()) {
-        return Result<bool>::Success(text.ByteCount() == 0);
+        use(StringView());
+        return Result<void>::Success();
     }
 
     const config::ConfigContext* context = world.Settings();
     NamePool* pool = context != nullptr && context->Names() != nullptr ? context->Names()
                                                                        : world.Objects().Names();
     if (pool == nullptr) {
-        return Result<bool>::Failure(ErrorCode::NotReady);
+        return Result<void>::Failure(ErrorCode::NotReady);
     }
 
     Result<NameLease> lease = pool->Acquire(name);
     if (!lease) {
-        return Result<bool>::Failure(lease.Error());
+        return Result<void>::Failure(lease.Error());
     }
 
-    const StringView own = lease.Value().View();
-    return Result<bool>::Success(own.ByteCount() == text.ByteCount() &&
-                                 memcmp(own.Data(), text.Data(), own.ByteCount()) == 0);
+    use(lease.Value().View());
+    return Result<void>::Success();
+}
+
+// 설정 agent 이름이 text와 같은지다(WithAgentName과 같은 pool).
+Result<bool> AgentNamed(World& world, const Name& name, StringView text) noexcept {
+    bool same = false;
+    Result<void> read = WithAgentName(world, name, [&](StringView own) noexcept {
+        same = own.ByteCount() == text.ByteCount() &&
+               memcmp(own.Data(), text.Data(), own.ByteCount()) == 0;
+    });
+    if (!read) {
+        return Result<bool>::Failure(read.Error());
+    }
+
+    return Result<bool>::Success(same);
 }
 
 bool HasTileAt(const NavMesh& navMesh, NavTileCoord coord) noexcept {
@@ -68,6 +86,91 @@ usize NavigationWorldSubsystem::AttachedLevelCount() const noexcept {
 bool NavigationWorldSubsystem::IsTileUnloaded(usize agent, NavTileCoord coord) const noexcept {
     return levelData_ && agent < levelData_->agents.Size() &&
            levelData_->agents[agent].unloaded.Contains(navigation::TileKeyOf(coord));
+}
+
+Result<uint32> NavigationWorldSubsystem::ExportLevelData(ObjectHandle level,
+                                                         Array<uint8>& out) noexcept {
+    out.Clear();
+    // 이 세션에서 지은(또는 데이터를 붙인) navmesh만 내보낸다(5.2절 ND15).
+    if (world_ == nullptr || !built_) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    Array<Box<double>> boxes(NavigationAllocator());
+    if (Result<void> collected = CollectLevelNavBounds(*world_, level, boxes); !collected) {
+        return Result<uint32>::Failure(collected.Error());
+    }
+
+    // 경계 volume이 없는 레벨도 agent마다 상자 0으로 쓴다(걷는 영역 없음 표지 — 5.4절).
+    NamePool* names = world_->Objects().Names();
+    NavLevelDataWriter writer;
+    Array<NavTileCoord> coords(NavigationAllocator());
+    uint32 pending = 0;
+    bool written = false;
+    for (usize agent = 0; agent < agents_.Size(); ++agent) {
+        const NavMesh& navMesh = navMeshes_[agent];
+        if (!navMesh.IsValid()) {
+            Log::Warning(navigation::LogNavigation,
+                         "Supported agent {Agent} has no navmesh; its navigation data of level "
+                         "{Level} is not saved",
+                         agent, LevelAssetOf(*world_, level));
+            continue;
+        }
+
+        Result<void> added = Result<void>::Success();
+        Result<void> named =
+            WithAgentName(*world_, agents_[agent].name, [&](StringView text) noexcept {
+                added = writer.AddAgent(navMesh, text, boxes.View(), names);
+            });
+        if (!named) {
+            return Result<uint32>::Failure(named.Error());
+        }
+
+        if (!added) {
+            return Result<uint32>::Failure(added.Error());
+        }
+
+        written = true;
+        // 그 레벨 tile 가운데 대기 중이거나 짓는 중인 좌표를 센다(상자가 겹쳐도 한 번).
+        coords.Clear();
+        const double tileWidth =
+            static_cast<double>(NavMeshInternal::StateOf(navMesh)->plan.tileWidth);
+        for (const Box<double>& box : boxes) {
+            const navigation::NavBoundsTiles range =
+                navigation::TilesOf(box, navMesh.Origin(), tileWidth);
+            for (double y = range.firstY; y <= range.lastY; y += 1.0) {
+                for (double x = range.firstX; x <= range.lastX; x += 1.0) {
+                    if (!coords.TryPushBack(
+                            NavTileCoord{static_cast<int32>(x), static_cast<int32>(y)})) {
+                        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+                    }
+                }
+            }
+        }
+
+        algo::Sort(coords.View(), &navigation::TileCoordBefore);
+        for (usize i = 0; i < coords.Size(); ++i) {
+            if ((i == 0 || navigation::TileCoordBefore(coords[i - 1], coords[i])) &&
+                (IsTilePending(agent, coords[i]) || IsTileBuilding(agent, coords[i]))) {
+                ++pending;
+            }
+        }
+    }
+
+    if (!written) {
+        return Result<uint32>::Failure(ErrorCode::NotReady);
+    }
+
+    Result<Array<uint8>> bytes = writer.Finish();
+    if (!bytes) {
+        return Result<uint32>::Failure(bytes.Error());
+    }
+
+    if (!out.TryAppend(bytes.Value().View())) {
+        return Result<uint32>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    return Result<uint32>::Success(pending);
 }
 
 void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
@@ -103,7 +206,13 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
 
     navigation::NavLevelDataState& state = *levelData_;
     const bool first = state.levels.IsEmpty();
-    if (!data.IsEmpty() && AttachLevel(level, data)) {
+    const LevelAttach attached = data.IsEmpty() ? LevelAttach::Unusable : AttachLevel(level, data);
+    // 걷는 영역이 없는 레벨은 붙일 것도 알릴 것도 없다(데이터 모드에도 들지 않는다).
+    if (attached == LevelAttach::NoArea) {
+        return;
+    }
+
+    if (attached == LevelAttach::Attached) {
         // 처음 붙은 데이터가 형상 빌드를 대신하므로, 앞서 데이터 없이 편입한 레벨은 이제 구멍이다.
         if (first) {
             for (const ObjectHandle earlier : state.levelsWithoutData) {
@@ -124,11 +233,16 @@ void NavigationWorldSubsystem::OnLevelAdopting(ObjectHandle level,
         return;
     }
 
-    // 쓸 데이터가 없는 레벨이다(5.2절 ND20). 데이터가 붙어 있으면 바로 알리고, 아니면 형상 빌드
-    // 전까지 기억한다(데이터가 먼저 붙으면 그때 알린다).
+    // 쓸 데이터가 없는 레벨이다(5.2절 ND20). 데이터가 붙어 있으면 바로 알린다. 첫 빌드 뒤면
+    // Static은 다시 짓지 않으므로 패키지 레벨만 알린다(코드로 만든 레벨은 저장 데이터가 없다). 그
+    // 전이면 기억한다(데이터가 먼저 붙으면 그때 알리고, 형상 빌드면 잊는다).
     if (!state.levels.IsEmpty()) {
         WarnLevelWithoutData(level);
-    } else if (!geometryBuilt_ && !state.levelsWithoutData.TryPushBack(level)) {
+    } else if (built_ || geometryBuilt_) {
+        if (!LevelAssetOf(*world_, level).IsNull()) {
+            WarnLevelWithoutData(level);
+        }
+    } else if (!state.levelsWithoutData.TryPushBack(level)) {
         WarnLevelWithoutData(level);
     }
 }
@@ -157,7 +271,8 @@ void NavigationWorldSubsystem::OnLevelRemoving(ObjectHandle level) noexcept {
     DetachLevel(level, record);
 }
 
-bool NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data) noexcept {
+NavigationWorldSubsystem::LevelAttach
+NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8> data) noexcept {
     navigation::NavLevelDataState& state = *levelData_;
     const AssetId asset = LevelAssetOf(*world_, level);
     if (state.levels.Contains(level)) {
@@ -165,7 +280,7 @@ bool NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8>
                      "Navigation data of level {Level} is already attached; the second attach is "
                      "ignored",
                      asset);
-        return true;
+        return LevelAttach::Attached;
     }
 
     Result<NavLevelData> opened = NavLevelData::Open(data);
@@ -174,48 +289,82 @@ bool NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8>
                      "Navigation data of level {Level} could not be opened ({Error}); rebuild the "
                      "level's navigation data",
                      asset, ErrorCodeName(opened.Error()));
-        return false;
+        return LevelAttach::Unusable;
     }
 
-    // 기록 자리를 먼저 잡아 tile을 붙인 뒤에는 기록이 실패하지 않게 한다.
-    navigation::NavAttachedLevel record;
-    if (!state.levels.Reserve(state.levels.Count() + 1) ||
-        !record.parts.TryReserve(opened.Value().Agents().Size())) {
+    // 모든 agent의 상자가 0이면 걷는 영역 없음 표지다(5.4절 — 경계 volume 없는 레벨).
+    const Span<const NavLevelAgent> agentData = opened.Value().Agents();
+    bool noArea = !agentData.IsEmpty();
+    for (const NavLevelAgent& one : agentData) {
+        noArea = noArea && one.boxes.IsEmpty();
+    }
+
+    if (noArea) {
+        return LevelAttach::NoArea;
+    }
+
+    // agent 이름을 모두 먼저 맞춰 붙이기 도중에는 실패로 빠지지 않게 한다.
+    Array<usize> matched(NavigationAllocator());
+    if (!matched.TryResize(agentData.Size())) {
         Log::Warning(navigation::LogNavigation,
                      "Navigation data of level {Level} could not be attached (OutOfMemory)", asset);
-        return false;
+        return LevelAttach::Unusable;
     }
 
-    NamePool* names = world_->Objects().Names();
-    for (const NavLevelAgent& agentData : opened.Value().Agents()) {
-        usize agent = agents_.Size();
+    for (usize k = 0; k < agentData.Size(); ++k) {
+        matched[k] = agents_.Size();
         for (usize i = 0; i < agents_.Size(); ++i) {
-            Result<bool> named = AgentNamed(*world_, agents_[i].name, agentData.name);
+            Result<bool> named = AgentNamed(*world_, agents_[i].name, agentData[k].name);
             if (!named) {
                 Log::Warning(navigation::LogNavigation,
                              "Navigation data of level {Level}: supported agent names could not "
                              "be read ({Error}); the level has no navigation data",
                              asset, ErrorCodeName(named.Error()));
-                return false;
+                return LevelAttach::Unusable;
             }
 
             if (named.Value()) {
-                agent = i;
+                matched[k] = i;
                 break;
             }
+        }
+    }
+
+    // 기록 자리를 먼저 잡아 tile을 붙인 뒤에는 기록이 실패하지 않게 한다.
+    navigation::NavAttachedLevel record;
+    if (!state.levels.Reserve(state.levels.Count() + 1) ||
+        !record.parts.TryReserve(agentData.Size())) {
+        Log::Warning(navigation::LogNavigation,
+                     "Navigation data of level {Level} could not be attached (OutOfMemory)", asset);
+        return LevelAttach::Unusable;
+    }
+
+    NamePool* names = world_->Objects().Names();
+    for (usize k = 0; k < agentData.Size(); ++k) {
+        const usize agent = matched[k];
+        if (agentData[k].boxes.IsEmpty()) {
+            continue;
         }
 
         if (agent == agents_.Size()) {
             Log::Warning(navigation::LogNavigation,
                          "Navigation data of level {Level} has agent '{Agent}' that is not a "
                          "supported agent; its data is skipped",
-                         asset, agentData.name);
+                         asset, agentData[k].name);
             continue;
         }
 
         Result<ContentHash> fingerprint =
             NavBuildFingerprint(agents_[agent].agent, agents_[agent].generation, areas_, names);
-        if (!fingerprint || !(fingerprint.Value() == agentData.fingerprint)) {
+        if (!fingerprint) {
+            Log::Warning(navigation::LogNavigation,
+                         "Navigation settings fingerprint of agent {Agent} could not be computed "
+                         "({Error}); the navigation data of level {Level} for it is skipped",
+                         agent, ErrorCodeName(fingerprint.Error()), asset);
+            continue;
+        }
+
+        if (!(fingerprint.Value() == agentData[k].fingerprint)) {
             Log::Warning(navigation::LogNavigation,
                          "Navigation data of level {Level} (agent {Agent}) was built with "
                          "different navigation settings; rebuild the level's navigation data",
@@ -224,13 +373,13 @@ bool NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8>
         }
 
         navigation::NavLevelAgentPart part;
-        if (AttachLevelAgent(level, agentData, agent, part)) {
+        if (AttachLevelAgent(level, agentData[k], agent, part)) {
             (void)record.parts.TryPushBack(Move(part));
         }
     }
 
     if (record.parts.IsEmpty()) {
-        return false;
+        return LevelAttach::Unusable;
     }
 
     if (!state.levels.Insert(level, Move(record))) {
@@ -238,10 +387,10 @@ bool NavigationWorldSubsystem::AttachLevel(ObjectHandle level, Span<const uint8>
         Log::Warning(navigation::LogNavigation,
                      "Navigation data of level {Level} could not be recorded; detaching it", asset);
         DetachLevel(level, record);
-        return false;
+        return LevelAttach::Unusable;
     }
 
-    return true;
+    return LevelAttach::Attached;
 }
 
 bool NavigationWorldSubsystem::AttachLevelAgent(ObjectHandle level, const NavLevelAgent& data,
@@ -429,7 +578,13 @@ bool NavigationWorldSubsystem::AttachLevelAgent(ObjectHandle level, const NavLev
             // 떼어 낸 tile을 되돌린다(같은 빌드 번호라 붙는다).
             if (!layers.IsEmpty()) {
                 NavTileData back[] = {Move(layers[layers.Size() - 1].tile)};
-                (void)NavMeshBuilder::CommitTiles(navMesh, back);
+                if (Result<void> restored = NavMeshBuilder::CommitTiles(navMesh, back); !restored) {
+                    Log::Warning(navigation::LogNavigation,
+                                 "Navmesh tile ({X}, {Y}) of agent {Agent} could not be restored "
+                                 "after a failed attach ({Error}); the tile is missing",
+                                 coord.x, coord.y, agent, ErrorCodeName(restored.Error()));
+                }
+
                 if (layers.Size() == 1 && layers[0].owner.IsNull()) {
                     (void)agentState.stacks.Erase(key);
                 }
@@ -486,7 +641,10 @@ void NavigationWorldSubsystem::DetachLevel(ObjectHandle level,
             const NavTileCoord coord = navigation::TileOfKey(key);
             (void)layers->TryPopBack();
             if (layers->IsEmpty()) {
-                (void)NavMeshBuilder::RemoveTile(navMesh, coord);
+                if (!NavMeshBuilder::RemoveTile(navMesh, coord)) {
+                    restoreFailed = true;
+                }
+
                 (void)agentState.stacks.Erase(key);
                 if (!agentState.unloaded.Add(key)) {
                     restoreFailed = true;

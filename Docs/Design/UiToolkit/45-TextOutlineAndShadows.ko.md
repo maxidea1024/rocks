@@ -201,7 +201,7 @@
 |---|---|---|
 | TX-OL | 45.2절 글자 외곽선 | 완료(2026-12-11, 92dc034b5) — 리뷰 반영 아래 기록 |
 | SH-BOX | 45.3절 상자 그림자 | 완료(2026-12-11) — 리뷰 반영 아래 기록 |
-| SH-SHAPE | 45.6절 모양 그림자 | 설계 개정 3(2026-12-11, 교차검증 반영) — 구현 대기 |
+| SH-SHAPE | 45.6절 모양 그림자 | 끝(2026-12-11, 설계 개정 3·리뷰 반영) |
 | SH-W | 45.6절 12항 `ShadowBoxWidget`(UiWidget) | 대기 |
 
 TX-OL 구현 기록(2026-12-11):
@@ -298,10 +298,11 @@ SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮
    - 해상도 상한(검증 6):
      - 흐림이 크면 마스크를 줄인다. 마스크 화소 σ(σ × 배율)가 `ShadowMaskSigmaPixels`(8)를 넘으면, 배율을 그만큼 낮춰 마스크 화소 σ를 8로 둔다(어차피 흐려 보이지 않는다).
      - 긴 변은 `MaxShadowMaskPixels`(4096)를 넘지 않게 배율을 더 낮춘다.
-   - `WidgetSurface`에 가상 함수 셋을 더한다. 기본값이면 지금 동작과 같다.
-     - `Box2<float> SurfaceBounds() const`: 표면의 로컬 사각형이다. 기본 {0, 크기}.
+   - `WidgetSurface`에 가상 함수 넷을 더한다(2항 `ReplacesContent`와 함께). 기본값이면 지금 동작과 같다.
+     - `Box2<float> SurfaceBounds(Vec2 elementSize) const`: 표면의 로컬 사각형이다. 기본 {0, elementSize}. recorder가 요소 크기를 넘긴다.
      - `float SurfaceScale() const`: 기본 1이다.
      - `UiTextureSampling SurfaceSampling() const`: 기본 Premultiplied다(검증 4). `ShadowBox`는 AlphaMask다.
+     - `float SurfaceBlurSigma() const`: 표면 화소 단위 흐림 σ다. 기본 0(흐리지 않음)이다. `ShadowBox`는 σ × 배율이다(5항).
    - `SurfaceRecorder`는 이 사각형·배율로 타깃 크기(ceil(사각형 크기 × 배율))를, 읽기 방식으로 타깃을 정한다. `RecordContent`는 요소가 사각형 최소만큼 옮기고 배율을 곱해 기록한다.
    - `EnclosingCaptures`의 크기 판정(SurfaceRecorder.cpp:195)은 `ReplacesContent` 표면에만 쓰인다(2항). 그 판정도 `SurfaceBounds`·`SurfaceScale`로 바꾼다.
 4. **다시 캡처**(검증 5)
@@ -309,9 +310,11 @@ SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮
    - `NeedsCapture` 순서:
      1. 캐시를 갱신한다. 실패(할당 등)하면 참을 돌려 `RecordContent`가 같은 오류를 내게 한다(bool로 오류를 올릴 수 없다).
      2. Revision이 마지막 캡처 때와 같고 σ·사각형·배율·물려받은 상태(아래)도 같으면 거짓이다.
-     3. Revision이 달라도, 로컬 좌표로 바꾼 기록이 마지막 캡처 기록과 같으면(요소가 이동·스크롤만 함) 거짓이다. 새 Revision만 기록한다. 그래서 스크롤 프레임마다 흐림 사슬을 돌지 않는다.
+     3. Revision이 달라도, 로컬 좌표로 바꾼 기록이 마지막 캡처 기록과 같으면(요소가 이동·스크롤만 함) 거짓이다. 새 Revision만 기록한다. 그래서 스크롤 프레임마다 흐림 사슬을 돌지 않는다. 비교는 위치(표면 화소) 1/256·축 성분 1/65536 허용 오차로 한다(리뷰 반영). 창 좌표 기록을 역변환하면 스크롤 위치마다 1e-5 안팎으로 달라지기 때문이다. 창 화소에 맞추는 글리프는 소수 위치로 옮기면 맞춤 위치가 화소 단위로 바뀌어 다시 캡처한다(정수 화소 스크롤은 그대로다). 요소 기준 상대 기록은 13항 후속이다.
    - 마지막 캡처 Revision·기록은 `RecordContent`가 성공한 뒤에만 바꾼다. `NeedsCapture`는 한 프레임에 여러 번 불릴 수 있다.
-   - 물려받은 전경색·비활성: `OnPaint`가 그 프레임의 값(`PaintList`의 물려받은 전경색·`IsDisabledEffect`)을 mutable로 기록한다. 캐시 갱신에 그 값을 넘긴다. 값이 바뀌면 다시 캡처한다. 그래서 비활성 카드의 그림자도 창 글자처럼 옅다. `OffscreenLayer`의 같은 문제는 13항 후속이다.
+   - 물려받은 전경색·비활성: `OnPaint`가 본 값(`PaintList`의 물려받은 전경색·`IsDisabledEffect`)을 mutable로 기록한다. 캐시 갱신에 그 값을 넘긴다. 값이 바뀌면 다시 캡처한다. 그래서 비활성 카드의 그림자도 창 글자처럼 옅다. 호스트는 `Record`를 `OnPaint`(paint cache 갱신)보다 먼저 부르므로 이 값은 한 프레임 늦다. 바뀐 프레임에는 옛 마스크가 한 번 보이고 다음 프레임에 다시 캡처된다(첫 캡처는 기본 테마·흰 전경색으로 하고 바로 다음 프레임에 맞춘다). `OffscreenLayer`의 같은 문제는 13항 후속이다.
+   - 테마·벡터 brush·프레임 시각(구현 때 보탬): 자식 전용 캐시는 창 목록과 따로라, 넘기지 않으면 SVG 아이콘이 마스크에서 빠지고 테마 색이 기본 테마로 기록된다. 테마는 `OnPaint`가 본 것(포인터·revision)을, resolver·프레임 시각은 `RecordContent`의 출력 목록(recorder가 resolver를 준다) 것을 캐시에 넘긴다. Element 지역 캐시(`Element.cpp` Paint)와 같은 규칙이다. 테마·resolver가 바뀌면 캐시 전체를 다시 기록한다.
+   - 마스크는 요소 경계 + 여백 사각형만 담는다. 경계 밖으로 넘친 자식 그림(넘치는 글자 등)에는 그림자가 없다. 갤러리 견본은 글자 칸을 글자보다 넓게 둔다.
    - 그림자 색·offset만 바뀌면 다시 캡처하지 않는다. 둘은 창 그리기 값이다.
    - 매 프레임 다시 그리는(volatile) 자식은 매 프레임 다시 흐린다(비용은 마스크 크기 비례 — 3항 상한).
 5. **흐림 pass**(검증 2·3)
@@ -321,10 +324,10 @@ SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮
      - `UiDrawBuffer.cpp`, `UiFrameTypes.h`(`UiFramePass`에 source·sigma 칸), `LaneUiRenderer.cpp:687`, `UiLaneRenderer.cpp:1438–1470`(Blur pass가 장면 Clear pass가 되지 않게), `NullUiRenderer`, `RenderContractTests`.
    - 렌더러(`UiLaneRenderer`)
      - `AddBlurChain`의 원본을 {그래프 텍스처 | 외부 handle}로 일반화한다. 그래프 텍스처면 첫 pass가 `Texture(source, SrvGraphics)`를 선언한다. 마스크는 Retained pass가 RenderTarget으로 쓴 그래프 텍스처라, 선언이 있어야 RT → SRV 전이가 들어간다.
-     - 사슬 중간 텍스처와 blur pipeline은 보관 타깃 형식(Rgba8Srgb)으로 만든다. 창 형식(`format_`) 사슬과 따로 둔다. 보관 pass pipeline 묶음과 같은 방식이다.
+     - 사슬 중간 텍스처는 보관 타깃 형식(Rgba8Srgb)으로 만든다. blur pipeline은 보관 pass와 같은 묶음(창 형식 `format_` pipeline)을 쓴다. 보관 pass가 이미 그 묶음으로 Rgba8Srgb 타깃에 그리는 것과 같은 방식이다. 창 형식이 BGRA인 백엔드(Vulkan·D3D12 창)에서는 pipeline 형식과 타깃 형식이 달라진다. 기존 보관 pass와 같은 전제이며, 그 백엔드를 켤 때 보관·흐림 pipeline을 보관 형식으로 따로 만든다(13항 후속).
      - 마지막에 한 표본 Resample pass로 사슬 결과(다운샘플 크기)를 target(마스크 크기)에 쓴다. target은 `ImportTexture`로 들여와 RenderTarget으로 선언한다.
    - sigma는 마스크 화소 단위(σ × 3항 배율)이다. 계획은 `PlanBackdropBlur(width, height, sigma, AutoBackdropBlurKernel)`로, 배경 흐림과 같은 사슬이다.
-   - 마스크 화소 σ가 사슬 하한(0.27) 이하이면 흐림 pass와 결과 표면이 없다. 요소가 받는 표면은 마스크다(blur 0 = 단단한 그림자).
+   - 마스크 화소 σ가 사슬 하한(0.27) 이하이면 흐림 pass와 결과 표면이 없다. 요소가 받는 표면은 마스크다(blur 0 = 단단한 그림자). 사슬은 하한 0.27 초과 σ를 받지만 `PlanBackdropBlur`가 세기를 0.5 이상으로 올리므로(배경 흐림과 같은 UE 규칙) (0.27, 0.5] 구간은 σ 0.5로 흐린다. 마스크 화소 0.5 차이는 눈에 띄지 않아 따로 맞추지 않는다.
    - 오류: 크기 0, 빈 타깃, source = target, 유한하지 않거나 음수 sigma는 InvalidArgument다. 흐림 계획 실패는 Record 실패로 올린다(조용한 대체 금지). recorder 호출자가 `DiscardPending`한다.
 6. **알파 마스크 읽기**(검증 4)
    - `UiTextureSampling::AlphaMask`를 더한다. 셰이더 `UiAlphaMaskPixel`은 (정점 rgb, 정점 a × 텍스처 a)를 낸다.
@@ -335,18 +338,21 @@ SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮
      - geometry: 로컬 (사각형 최소 + offset), 사각형 크기.
      - resource: 요소가 받은 표면(흐린 결과, 흐림이 없으면 마스크).
      - color: 테마로 푼 그림자 색. 상속 불투명도는 `TryAddBox`가 곱한다.
+     - uv: 타깃은 ceil(사각형 × 배율) 화소라 끝 열·행이 덜 찬다. uvEnd = (사각형 × 배율) / 타깃 화소로 찬 부분만 쓴다(리뷰 반영 — 늘려 그리면 화소 맞춤이 깨진다).
    - 화소 맞춤(검증 9): render 변환이 축 정렬(회전·기울임 없음)이면 그 상자의 창 좌표 원점을 정수 화소로 맞춘다. 마스크 화소와 창 화소가 1:1이면(배율이 같으면) 단단한 그림자 가장자리가 쌍선형 표본으로 반 화소 흐려지지 않는다.
    - 그다음 자식을 평소대로 그린다. 자식은 마스크와 창에 두 번 그려진다. 그래서 자식 화질·입력·배치는 그대로다. 마스크는 바뀔 때만 다시 그린다(4항).
    - 표면이 없으면(첫 프레임·recorder 없는 기록) 그림자 없이 자식만 그린다. `OffscreenLayer`의 null 표면과 같은 계약이다.
    - 그림자는 자기 경계 밖으로 나간다. 자르는 부모 안에서는 잘린다(Box와 같다).
 8. **모양 바꾸기**(검증 7)
    - Box에서는 `GetWidgetSurface()`가 null이다. Box 그림자는 표면 항목이 아니다.
-   - Box ↔ Content 전환은 `InvalidatePaintPlan`이다. recorder는 Paint plan revision이 바뀔 때만 `Discover`한다(SurfaceRecorder.cpp `Record`).
-   - `SetManagedSurface`는 handle이 바뀌면 `InvalidatePaintPlan`을 부른다(`OffscreenLayer`와 같다).
+   - Box ↔ Content 전환은 `InvalidatePaintPlan`과 `InvalidatePaint`다. recorder는 Paint plan revision이 바뀔 때만 `Discover`한다(SurfaceRecorder.cpp `Record`). `InvalidatePaintPlan`은 부모 사슬의 plan revision만 올리고 다시 그리게 하지 않으므로 `InvalidatePaint`도 부른다.
+   - `SetManagedSurface`는 handle이 바뀌면 `InvalidatePaint`를 부른다. 그림자 상자의 resource가 바뀌어 다시 그려야 한다. 표면 항목 집합은 그대로라 plan은 무효화하지 않는다.
    - σ가 바뀌어 사각형·흐림 여부가 바뀌면 recorder가 다음 `Update`에서 타깃 크기를 바꾸거나 결과 표면을 만들고 돌려준다.
 9. **회전한 요소 안의 자르는 자식**(검증 8): `RecordContent`가 회전·자르기 조합을 만나면(`OffscreenLayer::RecordContent`와 같은 Unsupported 조건) 마스크를 비워 그림자를 생략한다. 원인 Warning을 요소당 한 번 남긴다. recorder 전체를 실패시키지 않는다. 회전 자르기 지원은 보관 표면 공통 후속이다(13항).
 10. **중첩·수명**
     - 바깥 `OffscreenLayer` 안의 Content 그림자: 안쪽 표면부터 pass가 쌓인다. 바깥 기록은 그림자 상자를 `resource`째 복사한다. 바깥 표면 경계에서 잘리는 것은 45.3절 6항과 같다.
+    - Content 그림자 안의 보관 표면(안쪽 `OffscreenLayer`·viewport·Content 그림자): 마스크는 그 표면 handle을 복사해 그리므로 안쪽이 같은 handle에 다시 그려도 그림자 요소 기록은 그대로다. recorder가 `Discover`에서 가장 가까운 조상 마스크 표면(내용을 대신하지 않는 보관 표면)을 기억한다. 안쪽 항목이 이번 프레임에 pass를 쌓으면 그 마스크도 `NeedsCapture`와 상관없이 다시 캡처한다(리뷰 반영). 매 프레임 그리는 장면을 담으면 마스크도 매 프레임 흐린다.
+    - 버린 pass(리뷰 반영): `Record`가 실패하거나, 성공한 뒤 호출자가 `DiscardPending`하면 요소는 캡처했다고 아는데 타깃은 비어 있다. `Record` 실패 때는 recorder가, 호스트가 버릴 때는 호스트(`UiWindowSet`)가 `SurfaceRecorder::InvalidateCaptures`를 불러 다음 `Record`에서 보관 표면을 모두 다시 캡처한다.
     - 두 표면은 recorder가 만들고 돌려준다. 요소가 트리에서 떨어지거나 Box로 바뀌면 다음 Record가 돌려준다.
 11. **시험**
     - UiCore
@@ -385,3 +391,6 @@ SH-BOX 리뷰 반영(2026-12-11, 리뷰어 하나 — 높음·중간 없음, 낮
     - `OffscreenLayer`도 `SurfaceScale`로 DPI 배율을 반영한다. 지금은 배율 2 창에서 보관 내용이 반 해상도다. 가상 함수는 이 단계에서 두므로 레이어가 배율만 돌려주면 된다.
     - `OffscreenLayer` 내용 기록에 물려받은 전경색·비활성을 넘긴다(4항과 같은 문제).
     - 보관 표면 안 회전 자르기 지원(9항).
+    - `OffscreenLayer` 내용 기록에도 테마·벡터 brush resolver를 넘긴다(ShadowBox는 이 단계에서 넘긴다 — 4항).
+    - 마스크를 요소 기준 상대 변환으로 기록한다(소수 위치 이동 때 글리프 맞춤으로 다시 캡처하지 않게 — 4항).
+    - BGRA 창 백엔드용 보관 형식 pipeline 묶음(5항).

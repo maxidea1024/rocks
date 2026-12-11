@@ -60,6 +60,7 @@ constexpr shader::ShaderTypeDesc ImageVertexDesc = Vertex(UiImageVertexType, Ele
 constexpr shader::ShaderTypeDesc ImagePixelDesc = Pixel(UiImagePixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc MaskPixelDesc = Pixel(UiMaskPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc RetainedPixelDesc = Pixel(UiRetainedPixelType, ElementsPath);
+constexpr shader::ShaderTypeDesc AlphaMaskPixelDesc = Pixel(UiAlphaMaskPixelType, ElementsPath);
 constexpr shader::ShaderTypeDesc BlurVertexDesc = Vertex(UiBlurVertexType, BlurPath);
 constexpr shader::ShaderTypeDesc BlurPixelDesc = Pixel(UiBlurPixelType, BlurPath);
 constexpr shader::ShaderTypeDesc BlurResamplePixelDesc =
@@ -87,7 +88,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {
     &PlaneVertexDesc,     &PlanePixelDesc,        &PlaneVelocityPixelDesc, &RoundedBoxVertexDesc,
     &RoundedBoxPixelDesc, &LineVertexDesc,        &LinePixelDesc,          &MaterialVertexDesc,
     &MaterialPixelDesc,   &BlurResamplePixelDesc, &BlurUpsamplePixelDesc,  &GlassVertexDesc,
-    &GlassPixelDesc};
+    &GlassPixelDesc,      &AlphaMaskPixelDesc};
 
 Result<graphics::ShaderHandle> DeviceShader(render::ShaderSet& shaders,
                                             const shader::ShaderTypeName& type) noexcept {

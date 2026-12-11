@@ -171,6 +171,9 @@ Characters/PlayerCharacter.spark:42:5: error S0731: Cannot assign to a function 
 | S0427 | `initializer-too-deep` | 필드·const 초기값이 다른 초기값을 따라가는 연쇄가 64단계를 넘는다(이름 의존은 미리 정하므로 값의 멤버 등으로 이어진 연쇄) | 중간 값을 const·지역으로 나눈다 |
 | S0428 | `object-field-needs-optional` | `?` 없는 객체 타입 필드가 §3.11의 허용 자리(component 생성 `let` 필드, Component·Actor 파생 class의 `@edit` 필드)가 아니다 | `T?` |
 | S0429 | `struct-default-cycle` | struct 필드 초기값이 생성하는 struct를 따라 같은 struct로 돌아온다(기본값이 끝없다 — §3.11) | 필드를 빈 값(`[]`)으로 시작하고 함수에서 채운다 |
+| S0430 | `loc-source` | `Loc`의 키가 키 문법 밖, 원문 서식 오류(오류 이름·byte 위치), 원문이 `{Note}`·`{MaxChars}`를 씀, `Note`가 보간 없는 문자열 리터럴이 아님, `MaxChars`가 양의 정수 상수가 아님 | 키·원문을 고친다 |
+| S0431 | `loc-arguments` | `Loc`의 이름 지정 인자가 원문 인자와 다르다(빠짐·남음), 값의 형식이 자리와 맞지 않는다(숫자 자리에 `string`, 문자열 리터럴, `T?`·`bool` 등) | 원문 인자에 맞춘다, 보간 문자열 `"${x}"` |
+| S0432 | `loc-key-conflict` | 한 컴파일 안에서 같은 키가 다른 원문을 가진다 | 다른 키를 쓰거나 원문을 맞춘다 |
 | S0501 | `integer-division` | 정수(상수 포함)끼리의 `/`, 정수 변수의 `/=` | `Math.Div(a, b)`, `float(a) / float(b)` |
 | S0502 | `float-to-int-conversion` | 실수 → 정수 타입 변환 호출 | `Math.FloorToInt` 등 |
 | S0503 | `constant-overflow` | 타입 없는 정수 상수식이 −2^63..2^64−1을 벗어난다, 정해진 상수 식이 그 타입의 범위를 벗어난다 | 값을 줄인다 |

@@ -1477,7 +1477,8 @@ private:
                first + slots <= frame_[bank];
     }
 
-    // NEWLIT 인자 표(`이름=bank 글자;…`)의 항목 수와 bank별 수다. 형식이 틀리면 false.
+    // NEWLIT 인자 표(`이름=bank 글자[종류];…`)의 항목 수와 bank별 수다. 종류는 소문자·숫자 낱말이다
+    // (`Loc`의 값 종류 — host가 읽는다, ScriptRuntime 23.2절 b-D3). 형식이 틀리면 false.
     bool LiteralArguments(uint32 arguments, uint32 (&perBank)[BytecodeBankCount],
                           uint32& count) const noexcept {
         for (uint32& value : perBank) {
@@ -1510,6 +1511,15 @@ private:
             ++perBank[bank];
             ++count;
             at = equals + 2;
+            while (at < text.ByteCount() && text.Data()[at] != ';') {
+                const char kind = text.Data()[at];
+                if (static_cast<uint8>(kind - 'a') > 25 && static_cast<uint8>(kind - '0') > 9) {
+                    return false;
+                }
+
+                ++at;
+            }
+
             if (at < text.ByteCount()) {
                 if (text.Data()[at] != ';') {
                     return false;

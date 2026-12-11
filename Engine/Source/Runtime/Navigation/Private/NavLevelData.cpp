@@ -31,8 +31,9 @@ constexpr unsigned short ExtLinkDirectionMask = 0xff;
 constexpr unsigned short ExtLinkDirections = 8;
 // detail 삼각형 한 개의 byte 수다(꼭짓점 색인 셋 + flag).
 constexpr usize DetailTriBytes = 4;
-// BV 양자화 좌표 상한이다(Detour BV 노드는 unsigned short — queryPolygonsInTile이 변환한다).
-constexpr double BvQuantizedMax = 65535.0;
+// BV 양자화 좌표 상한이다(Detour BV 노드는 unsigned short — queryPolygonsInTile이 상한 쪽을
+// qfac × 범위 + 1로 변환하므로 65535보다 하나 작다).
+constexpr double BvQuantizedMax = 65534.0;
 
 // Detour 배치 표지(5.3절 layoutKey): 판단에 쓰는 크기·상수를 FNV-1a 32로 섞는다.
 constexpr uint32 MixLayout(uint32 hash, uint32 value) noexcept {
@@ -395,10 +396,6 @@ bool SameLevelBox(const Box<double>& a, const Box<double>& b) noexcept {
     return !BoxBefore(a, b) && !BoxBefore(b, a);
 }
 
-bool CoordBefore(const NavTileCoord& a, const NavTileCoord& b) noexcept {
-    return a.y != b.y ? a.y < b.y : a.x < b.x;
-}
-
 bool FiniteBox(const Box<double>& box) noexcept {
     return math::IsFinite(box.min.x) && math::IsFinite(box.min.y) && math::IsFinite(box.min.z) &&
            math::IsFinite(box.max.x) && math::IsFinite(box.max.y) && math::IsFinite(box.max.z) &&
@@ -472,7 +469,7 @@ ErrorCode ReadAgent(ByteReader& reader, NavLevelAgent& agent) noexcept {
             return ErrorCode::CorruptData;
         }
 
-        if ((i > 0 && !CoordBefore(agent.tiles[i - 1].coord, tile.coord)) ||
+        if ((i > 0 && !navigation::TileCoordBefore(agent.tiles[i - 1].coord, tile.coord)) ||
             !ValidTile(tile.bytes, tile.coord)) {
             return ErrorCode::CorruptData;
         }
@@ -663,10 +660,10 @@ Result<void> NavLevelDataWriter::AddAgent(const NavMesh& navMesh, StringView age
         }
     }
 
-    algo::Sort(coords.View(), &CoordBefore);
+    algo::Sort(coords.View(), &navigation::TileCoordBefore);
     usize unique = 0;
     for (usize i = 0; i < coords.Size(); ++i) {
-        if (unique == 0 || CoordBefore(coords[unique - 1], coords[i])) {
+        if (unique == 0 || navigation::TileCoordBefore(coords[unique - 1], coords[i])) {
             coords[unique++] = coords[i];
         }
     }
