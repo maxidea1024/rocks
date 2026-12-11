@@ -208,6 +208,12 @@ public:
     RandomPointInNavigableRadius(const Vec3d& origin, double radius, RandomStream& random,
                                  const NavAgentProperties& agent = {},
                                  const NavQueryFilter* filter = nullptr) noexcept override;
+    // crowd 따라가기 조회다(7.6절 NV7b1 — 그 agent의 NavMesh 함수).
+    Result<Vec3d> PolyCenter(uint32 agentIndex, NavPolyRef poly) noexcept override;
+    bool LinkEndPoints(uint32 agentIndex, NavPolyRef poly, Vec3d& start,
+                       Vec3d& end) noexcept override;
+    Result<Vec3d> ClosestPointOnPoly(uint32 agentIndex, NavPolyRef poly,
+                                     const Vec3d& point) noexcept override;
     // 레벨 navigation 데이터를 붙인다·뗀다(5.4·5.5절 — World가 부른다).
     void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept override;
     void OnLevelAdopted(ObjectHandle level) noexcept override;
@@ -270,6 +276,8 @@ private:
     };
 
     NavMesh& Selected(const NavAgentProperties& properties) noexcept;
+    // agent 번호의 navmesh다(agent가 없으면 빈 navmesh, 범위 밖이면 null — crowd 조회).
+    NavMesh* CrowdQueryNavMesh(uint32 agentIndex) noexcept;
     // BeginPlay·Tick 빌드가 실패했을 때 다음 Tick에 다시 짓게 한다.
     void RetryOnNextTick(const char* when, ErrorCode error) noexcept;
     // 실행 중 갱신이 실패했을 때(색인·대기·commit) Warning 뒤 다음 Tick 전체 다시 짓기를 건다.

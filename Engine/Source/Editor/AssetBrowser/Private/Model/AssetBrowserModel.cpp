@@ -651,7 +651,8 @@ Result<void> AssetBrowserModel::Collect(const AssetBrowserQuery& query,
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
-    const bool filtering = !query.search.IsEmpty() || query.types.Size() != 0;
+    const bool filtering = query.flat || !query.search.IsEmpty() || query.types.Size() != 0 ||
+                           query.typeCells.Size() != 0;
     const auto push = [&out](uint64 key) noexcept { return out.TryPushBack(key); };
     if (!filtering) {
         // 하위 폴더(All이면 보이는 뿌리)와 바로 아래 에셋이다.
@@ -687,6 +688,13 @@ Result<void> AssetBrowserModel::Collect(const AssetBrowserQuery& query,
             for (const StringView name : query.types) {
                 typeShown = typeShown || types_[item->type]->name.View() == name;
             }
+
+            bool cellShown = query.typeCells.Size() == 0;
+            for (const uint32 cell : query.typeCells) {
+                cellShown = cellShown || item->type == cell;
+            }
+
+            typeShown = typeShown && cellShown;
 
             if (typeShown) {
                 if (auto pushed = push(item->viewKey); !pushed) {

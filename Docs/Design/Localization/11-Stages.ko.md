@@ -41,7 +41,7 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 | 하위 단계 | 내용 |
 |---|---|
 | LZ3a | 메모리 안 catalog 재구성(7.6절): snapshot = TextId 정렬 배열 + (revision, 오프셋, 길이) 배열 + 번역 묶음 하나, 이진 탐색, 정렬 뒤 이웃 비교 중복 검사, 한도 `MaxCatalogEntries` 1M·`MaxCatalogBytes` 256 MiB, 해석 작업량은 사슬 단계마다 조회 1(사슬 자체와 revision이 맞는 첫 번역 고르기는 LZ1e에서 끝 — 8.2절) |
-| LZ3b | 언어 태그(8.2절): BCP 47 정규화, CLDR likelySubtags·parentLocales vendoring과 생성 표, 확장형 비교, 부모 사슬, 폴더 고르기(한 단계에 여럿이면 더 구체적인 쪽 먼저) |
+| LZ3b | 언어 태그(8.2절): `CultureTag`(BCP 47 정규화·CLDR 별칭), CLDR 49 likelySubtags·parentLocales·aliases vendoring(`Core/Source/ThirdParty/CldrData`)과 생성 표(`CldrTables.generated.h`, 정책 `cldr-tables` — 5.5절), 확장형·비교형, 부모 사슬, 폴더 고르기(비교형이 같은 폴더가 여럿이면 더 구체적인 쪽 먼저) |
 | LZ3c | `TextCatalog` 모듈(Engine Runtime, 새): JSON5 catalog 파일(7.1·7.2절) 읽기 — 원문·언어 파일, 출처 병합과 같은 TextId 다른 원문 `AlreadyExists`, revision은 `translatedFrom`에서, 확정 전 항목 미리보기 규칙(7.8절). 7.9절 항목 검사 중 실행 중 몫(인자 이름·형식, 문법, selector, 전각 괄호, 문자, 글자 수 한도, 리치 텍스트 태그) — 복수 범주는 LZ4 |
 | LZ3d | `TextService`(8.3절): `SetCulture`·`Culture`·`Acquire`·`OnTextRevisionChanged`, 프로세스 전역 revision, 언어 고르기(명령줄 `-culture`·설정 `Internationalization.culture`·OS `platform::GetPreferredUiLanguages`·원문), 진단(언어·TextId마다 한 번 Warning, Trace 카운터 — 8.7절), 엔진 부트에서 시작 화면 전에 만들기, Sandbox·UiDemo·Strata 호스트가 기본 공급자 대신 이것을 쓰기 |
 | LZ3e | 개발 빌드 파일 감시와 재게시(7.8절): 바뀐 언어 파일만 다시 읽어 게시, 파싱 실패면 이전 내용 유지·Error·화면 알림, 항목 검사 실패 항목만 원문 |
@@ -71,6 +71,7 @@ LZ3도 하위 단계로 나눈다(2026-12-12). LZ3a·LZ3b는 Localization(Core) 
 - 에셋 그룹별 언어(UE `SetCurrentAssetGroupCulture` — 예: 음성만 영어)
 - 대소문자 바꾸기·정렬 비교(UE `FText::ToUpper`·`CompareTo`)
 - 오른쪽에서 왼쪽 언어의 UI 배치 반전(UiToolkit)
+- 언어 태그의 여러 subtag 별칭·regular grandfathered(`zh-hakka` → `hak`)와 문자 체계·변이형 별칭(8.2절 — LZ3b는 한 subtag 언어 별칭과 지역 별칭만)
 - 앱 표시 이름·스토어 문구(플랫폼 패키징)
 - 네트워크로 조합 문구 보내기(Format 이력의 전송 형태 — 8.6절)
 - Rocks Strata 안 번역 패널(UE Localization Dashboard·Translation Editor 자리): 언어별 항목 표, 화면 미리보기 옆에서 번역, 문구가 보이는 화면 캡처를 번역자 문맥으로 첨부

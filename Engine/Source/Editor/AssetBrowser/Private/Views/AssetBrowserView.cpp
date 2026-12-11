@@ -11,6 +11,7 @@
 #include "AssetBrowserImportDialog.h"
 #include "AssetBrowserScrollPanel.h"
 #include "AssetBrowserTexts.h"
+#include "AssetBrowserViewMetrics.h"
 
 #include <AssetDatabase/AssetIndex.h>
 #include <AssetDatabase/AssetService.h>
@@ -50,9 +51,6 @@ namespace {
 
 // UE SContentBrowser 수치다(견본과 같다 — 22.5절 ST8a4 1).
 constexpr float SourcesFraction = 0.18f;
-constexpr float TileWidth = 122.0f;
-constexpr float TileHeight = 164.0f;
-constexpr float ListRowHeight = 22.0f;
 constexpr float NameColumnWidth = 300.0f;
 constexpr float TypeColumnWidth = 110.0f;
 constexpr float PathColumnWidth = 360.0f;
@@ -82,12 +80,6 @@ constexpr TextLiteral NameColumnText = Loc("AssetBrowser.Column.Name", "Name");
 constexpr TextLiteral TypeColumnText = Loc("AssetBrowser.Column.Type", "Type");
 constexpr TextLiteral PathColumnText = Loc("AssetBrowser.Column.Path", "Path");
 constexpr TextLiteral SearchHintText = Loc("AssetBrowser.SearchHint", "Search {Folder}");
-// UE SAssetView::GetAssetCountText(6020–6045행)와 같은 글이다.
-constexpr TextLiteral FooterText =
-    Loc("AssetBrowser.Footer", "{Count, plural, one {# item} other {# items}}");
-constexpr TextLiteral FooterSelectedText =
-    Loc("AssetBrowser.Footer.Selected",
-        "{Count, plural, one {# item} other {# items}} ({Selected} selected)");
 // OS 파일 끌기가 받는 동안의 바닥줄이다(23.5절 세부 5 — 외부 끌기는 장식이 없다).
 constexpr TextLiteral FooterDropText =
     Loc("AssetBrowser.Drop.Import", "{Count, plural, one {Import # file} other {Import # files}}");
@@ -530,15 +522,15 @@ Result<void> AssetBrowserView::BuildAssetPanel() noexcept {
 
     if (ready) {
         tiles.Value()->SetSelectionOverlayEnabled(false);
-        ready = tiles.Value()->SetTileWidth(TileWidth, false);
+        ready = tiles.Value()->SetTileWidth(AssetBrowserTileWidth, false);
     }
 
     if (ready) {
-        ready = tiles.Value()->SetRowHeight(TileHeight);
+        ready = tiles.Value()->SetRowHeight(AssetBrowserTileHeight);
     }
 
     if (ready) {
-        ready = list.Value()->SetRowHeight(ListRowHeight);
+        ready = list.Value()->SetRowHeight(AssetBrowserListRowHeight);
     }
 
     if (ready) {
@@ -1091,7 +1083,7 @@ void AssetBrowserView::RefreshAssets(bool keepScroll) noexcept {
 
     ui::ListView* view = AssetView();
     const bool tile = mode_ == AssetBrowserViewMode::Tiles;
-    const double rowHeight = tile ? TileHeight : ListRowHeight;
+    const double rowHeight = tile ? AssetBrowserTileHeight : AssetBrowserListRowHeight;
     const uint32 columns = view->ItemsPerLine();
     // 맨 위 항목 키와 그 안 거리를 적어 둔다(22.5절 ST8a4 10 — Fixed 높이라 목록이 키로 잡지
     // 않는다).
@@ -1161,9 +1153,9 @@ void AssetBrowserView::UpdateFooter() noexcept {
     const Text text =
         footerDrop_ != 0
             ? Text::Format(FooterDropText, {{"Count", static_cast<int64>(footerDrop_)}})
-        : footerSelected_ == 0
-            ? Text::Format(FooterText, {{"Count", count}})
-            : Text::Format(FooterSelectedText, {{"Count", count}, {"Selected", selected}});
+        : footerSelected_ == 0 ? Text::Format(AssetBrowserFooterText, {{"Count", count}})
+                               : Text::Format(AssetBrowserFooterSelectedText,
+                                              {{"Count", count}, {"Selected", selected}});
     WarnFailure(ui::BindPlainLabel(*footer_, shaper_, text, ui::NormalFontSize),
                 "show the item count");
 }

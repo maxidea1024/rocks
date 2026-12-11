@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "kind": "data",
+  "name": "CldrData",
+  "version": "49.0.0",
+  "upstreamDirectory": "cldr-49.0.0",
+  "source": {
+    "url": "https://github.com/unicode-org/cldr-json/releases/download/49.0.0/cldr-49.0.0-json-full.zip",
+    "sha256": "3b1f5d684d29c541d3acf91fe834b3fe36ae0f34775e3ee50e93558bf14ca174",
+    "verification": "Release asset of unicode-org/cldr-json release 49.0.0 (2026-10-22): its SHA-256 matches the GitHub release asset digest (2026-12-12). CLDR 49 is the CLDR version of the vendored ICU 79.1 (ICU 79 release notes). Unicode provides no signatures."
+  },
+  "licenses": [
+    {
+      "spdx": "Unicode-3.0",
+      "upstreamExpression": "cldr-core/LICENSE (UNICODE LICENSE V3 for the data; the UTS #35 text restriction in the same file covers the specification document, which is not vendored)",
+      "file": "cldr-49.0.0/cldr-core/LICENSE",
+      "binaryNoticeRequired": true
+    }
+  ],
+  "embeddedIn": [
+    "Localization"
+  ],
+  "translationUnits": [],
+  "includeDirectories": [],
+  "defines": [],
+  "platformDefines": {},
+  "consumerDefines": [],
+  "adapterHeaders": [],
+  "files": {
+    "cldr-core/LICENSE": "65eb33419e22a297550a811b5b535f5e532f9a7e0114b516c0ea18afd53c3804",
+    "cldr-core/supplemental/aliases.json": "ee30563c98bb6217adebbdc97b0ca7a0ff834973011a6890cddfd83c6250e729",
+    "cldr-core/supplemental/likelySubtags.json": "95447c75a7e54f7f9900f696ca96881aa2f6fab26d3c1f897f5f3c2a21e876fb",
+    "cldr-core/supplemental/parentLocales.json": "e6d0da73b9e49dec3d9b94ed0bc16e7704b2efb769b7094c9c238cd654afb191"
+  },
+  "pragmaDirectives": [],
+  "notes": [
+    "Only the files used to generate the Localization culture tag tables were extracted byte for byte from the release zip, keeping the zip's cldr-core/ layout (unused CLDR files are not kept). LZ4 adds plurals.json, ordinals.json and the per-language numbers.json from the same release. Design: Docs/Design/Localization/05-Formatting.ko.md section 5.5 and 08-Runtime.ko.md section 8.2.",
+    "The generated table (Core/Source/Runtime/Localization/Private/CldrTables.generated.h) goes into Localization, so embeddedIn = Localization; an SDK that contains Localization distributes this license."
+  ]
+}

@@ -4,6 +4,7 @@
 #include "../Model/AssetBrowserIcons.h"
 #include "AssetBrowserClipboard.h"
 #include "AssetBrowserTexts.h"
+#include "AssetBrowserRowHost.h"
 #include "AssetBrowserView.h"
 
 #include <Core/Diagnostics/Log.h>
@@ -38,6 +39,8 @@ constexpr float TileCornerRadius = 3.0f;
 constexpr float TileBorderWidth = 1.0f;
 // 목록 줄무늬 불투명도다(테마 Header 색에 곱한다 — 견본과 같은 값, 22.5절 ST8a4 1).
 constexpr float AlternateRowOpacity = 0.65f;
+// 열 머리 없는 목록에서 형식 글자가 차지하는 폭 비율이다(에셋 선택기).
+constexpr float BareTypeFraction = 0.35f;
 constexpr ui::FontStyle NormalFont{ui::Typeface::Regular, ui::NormalFontSize};
 constexpr ui::FontStyle TileTypeFont{ui::Typeface::Bold, ui::SmallFontSize};
 
@@ -76,7 +79,7 @@ struct RowValues {
     bool folder = false;
 };
 
-bool FindRowValues(const AssetBrowserView& view, uint64 key, RowValues& out) noexcept {
+bool FindRowValues(const AssetBrowserRowHost& view, uint64 key, RowValues& out) noexcept {
     const AssetBrowserModel& model = view.Model();
     const AssetBrowserViewEntry entry = model.FindEntryByViewKey(key);
     if (!entry.IsValid()) {
@@ -109,7 +112,7 @@ bool FindRowValues(const AssetBrowserView& view, uint64 key, RowValues& out) noe
 
 } // namespace
 
-AssetBrowserAssetRow::AssetBrowserAssetRow(Allocator& allocator, AssetBrowserView& view,
+AssetBrowserAssetRow::AssetBrowserAssetRow(Allocator& allocator, AssetBrowserRowHost& view,
                                            AssetBrowserViewMode mode) noexcept
     : Element(allocator), allocator_(allocator), view_(view), mode_(mode) {
 }
@@ -301,7 +304,7 @@ Result<void> AssetBrowserAssetRow::ArrangeTile(const ui::Geometry& geometry) noe
     return arranged;
 }
 
-Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserView& view,
+Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserRowHost& view,
                                                       usize column) noexcept {
     if (column > AssetBrowserPathColumn) {
         return Result<float>::Failure(ErrorCode::InvalidArgument);
@@ -339,7 +342,7 @@ Result<float> AssetBrowserAssetRow::MeasureListColumn(AssetBrowserView& view,
 Result<void> AssetBrowserAssetRow::ArrangeListRow(const ui::Geometry& geometry) noexcept {
     ui::HeaderRow* header = view_.Header();
     if (!header) {
-        return Result<void>::Success();
+        return ArrangeBareRow(geometry);
     }
 
     // [아이콘 + 이름 | 형식 | 경로] — 열 머리 열 배치를 따른다(UE SAssetColumnItem).
@@ -370,6 +373,30 @@ Result<void> AssetBrowserAssetRow::ArrangeListRow(const ui::Geometry& geometry) 
         arranged = PlaceAssetCell(*path_, geometry,
                                   {path.x + AssetCellGap, middle(path_->GetDesiredSize().y)},
                                   {path.width - 2 * AssetCellGap, path_->GetDesiredSize().y});
+    }
+
+    return arranged;
+}
+
+Result<void> AssetBrowserAssetRow::ArrangeBareRow(const ui::Geometry& geometry) noexcept {
+    // 열 머리가 없는 목록(에셋 선택기 — UE SAssetListItem): [아이콘 + 이름 | 형식]이고 형식은
+    // 오른쪽 몫(BareTypeFraction)이다.
+    const auto middle = [&](float height) noexcept { return (geometry.size.y - height) * 0.5f; };
+    const float typeWidth = math::Max(0.0f, geometry.size.x * BareTypeFraction - AssetCellGap);
+    const float typeLeft = geometry.size.x - typeWidth - AssetCellGap;
+    float x = AssetCellGap;
+    auto arranged = PlaceAssetCell(*icon_, geometry, {x, middle(ListIconSize.y)}, ListIconSize);
+    x += ListIconSize.x + AssetCellGap;
+    const float labelWidth = typeLeft - AssetCellGap > x ? typeLeft - AssetCellGap - x : 0.0f;
+    if (arranged) {
+        arranged = PlaceAssetCell(*label_, geometry, {x, 0}, {labelWidth, geometry.size.y});
+    }
+
+    type_->SetVisibility(ui::Visibility::HitTestInvisible);
+    path_->SetVisibility(ui::Visibility::Collapsed);
+    if (arranged) {
+        arranged = PlaceAssetCell(*type_, geometry, {typeLeft, middle(type_->GetDesiredSize().y)},
+                                  {typeWidth, type_->GetDesiredSize().y});
     }
 
     return arranged;

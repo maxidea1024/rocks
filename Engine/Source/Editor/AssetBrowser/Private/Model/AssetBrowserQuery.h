@@ -29,6 +29,10 @@ struct AssetBrowserQuery {
     StringView search{};
     // 켜진 형식 이름이다(OR — 비면 거르지 않는다).
     Span<const StringView> types{};
+    // 허용 형식 칸 번호다(OR — 비면 거르지 않는다, 에셋 선택기 허용 타입 — 33.13절 3).
+    Span<const uint32> typeCells{};
+    // 참이면 검색이 없어도 폴더 아래 에셋 전부를 폴더 카드 없이 모은다(에셋 선택기).
+    bool flat = false;
     // /Engine 마운트를 보이는지다(Show Engine Content).
     bool showEngine = true;
     AssetBrowserSortColumn sort = AssetBrowserSortColumn::Name;
