@@ -45,17 +45,17 @@ PLAQUE_DEPTH_M = 0.02
 
 # 이름표 atlas: 4열 × 16행, 칸 1024 × 256(가로 4:1 — 이름표 판과 같은 비). 채널마다 mask 하나다:
 # R 제목 글자, G 그림자(제목·부제 글자를 옮겨 흐린 것), B 부제 글자. 선형(sRGB 끔)으로 가져온다.
-LABEL_COLUMNS = 4
-LABEL_ROWS = 16
-LABEL_CELL_W = 1024
-LABEL_CELL_H = 256
-LABEL_TITLE_PX = 104
-LABEL_SUBTITLE_PX = 50
-LABEL_MARGIN_PX = 48
-LABEL_TITLE_Y = 34
-LABEL_SUBTITLE_Y = 168
-LABEL_SHADOW_OFFSET_PX = (6, 7)
-LABEL_SHADOW_BLUR_PX = 5
+LABEL_COLUMNS = 5
+LABEL_ROWS = 21
+LABEL_CELL_W = 768
+LABEL_CELL_H = 192
+LABEL_TITLE_PX = 78
+LABEL_SUBTITLE_PX = 38
+LABEL_MARGIN_PX = 36
+LABEL_TITLE_Y = 26
+LABEL_SUBTITLE_Y = 120
+LABEL_SHADOW_OFFSET_PX = (5, 5)
+LABEL_SHADOW_BLUR_PX = 4
 
 # 타일 텍스처다(줄 6 M_Tiles·M_Parallax·M_Triplanar).
 TILE_TEXTURE_SIZE = 512
@@ -75,6 +75,18 @@ FLOOR_TONES = (0.05, 0.065)
 FLOOR_LINE_COLOR = (0.16, 0.165, 0.175)
 # 화소 하나를 축마다 나누어 평균하는 표본 수다(밉 0의 선 가장자리 계단을 없앤다).
 FLOOR_SUPERSAMPLES = 8
+
+# 도입 터널(20.14절) 천장 가운데 발광 띠의 간격·길이·폭(cm)과 밝기(선형 HDR — 어두운 터널에서
+# 리듬이 보이게)다. 터널 치수는 MaterialShowcaseLayout.h에 있고, 띠 수치는 이 머티리얼에만 있다.
+TUNNEL_LAMP_SPACING_CM = 300.0
+TUNNEL_LAMP_LENGTH_CM = 30.0
+TUNNEL_LAMP_HALF_WIDTH_CM = 30.0
+TUNNEL_LAMP_COLOR = (4.0, 3.2, 2.2)
+
+# 구 둘레에 무늬 두 칸(UV 2 × 1)을 놓는 머티리얼의 U 밀기다. 구 UV 이음매를 카메라 반대쪽으로
+# 돌려 두었으므로 카메라 정면이 u 0.5, 곧 두 칸의 경계(2u = 1)에 온다. 반 칸 밀어 한 칸의 가운데가
+# 정면에 오게 한다(그러지 않으면 무늬가 정면에서 반으로 갈라져 보인다 — 사용자 발견 2026-12-11).
+FRONT_TILE_SHIFT = (0.5, 0.0)
 
 # 반사 환경 cube(줄 6 M_Cubemap)의 면 한 변이다.
 CUBE_FACE_SIZE = 256
@@ -273,7 +285,7 @@ def write_label_atlas(path, exhibits):
         title_draw.text((x, y + LABEL_TITLE_Y), exhibit["title"], font=title_font, fill=255)
         subtitle_draw.text((x, y + LABEL_SUBTITLE_Y), exhibit["subtitle"], font=sub_font,
                            fill=255)
-    # 그림자: 두 글자 mask를 합쳐 오른쪽 아래로 옮기고 흐린다. 칸 여백(48 px)이 옮김·흐림보다 넓어
+    # 그림자: 두 글자 mask를 합쳐 오른쪽 아래로 옮기고 흐린다. 칸 여백(36 px)이 옮김·흐림보다 넓어
     # 이웃 칸으로 번지지 않는다.
     shadow = ImageChops.lighter(title, subtitle)
     shadow = ImageChops.offset(shadow, *LABEL_SHADOW_OFFSET_PX)
@@ -594,6 +606,16 @@ class Graph:
     def dot(self, a, b):
         return self.op("Material.DotProduct", A=a, B=b)
 
+    def step(self, y, x):
+        """HLSL step(y, x)다: x >= y면 1, 아니면 0."""
+        return self.op("Material.Step", Y=y, X=x)
+
+    def fmod(self, a, b):
+        return self.op("Material.Fmod", A=a, B=b)
+
+    def atan2(self, y, x):
+        return self.op("Material.Arctangent2", Y=y, X=x)
+
     def normalize(self, x):
         return self.op("Material.Normalize", VectorInput=x)
 
@@ -774,6 +796,29 @@ def m_floor(g):
               Roughness=g.lerp(0.7, 0.4, floor["A"]),
               Specular=0.4)
     return "Showcase floor: 100 cm grid texture (mipmapped) mapped by world position.", {}
+
+
+def m_tunnel(g):
+    # 어두운 콘크리트(albedo 약 0.035)에 발광 띠 사이 가운데마다 이음 줄이고, 천장(아래를 보는 면)
+    # 가운데 TUNNEL_LAMP_SPACING_CM마다 따뜻한 발광 띠다(월드 X·Y로 잰다).
+    p = g.world_position()
+    x = g.mask(p, "r")
+    phase = g.frac(g.div(x, TUNNEL_LAMP_SPACING_CM))
+    grain = g.noise(p, "GradientALU", 0.02, levels=3)
+    joint = g.one_minus(g.smoothstep(0.004, 0.008, g.abs_(g.sub(phase, 0.5))))
+    concrete = g.mul(g.mul((0.035, 0.034, 0.032), g.lerp(0.7, 1.2, grain)),
+                     g.lerp(1.0, 0.45, joint))
+    ceiling = g.step(0.5, g.mul(g.mask(g.vertex_normal(), "b"), -1.0))
+    along = g.one_minus(g.step(TUNNEL_LAMP_LENGTH_CM / TUNNEL_LAMP_SPACING_CM, phase))
+    across = g.one_minus(g.step(TUNNEL_LAMP_HALF_WIDTH_CM, g.abs_(g.mask(p, "g"))))
+    lamp = g.mul(g.mul(ceiling, along), across)
+    g.surface("DefaultLit",
+              BaseColor=concrete,
+              Roughness=0.9,
+              Specular=0.2,
+              EmissiveColor=g.mul(lamp, TUNNEL_LAMP_COLOR))
+    return ("Showcase intro tunnel: dark concrete with joints and warm ceiling lamp strips every "
+            "300 cm (world position).", {})
 
 
 def m_car_paint(g):
@@ -1156,7 +1201,7 @@ def m_black_body(g):
 
 
 def m_swirl(g):
-    f = g.frac(g.uv(2.0, 1.0))
+    f = g.frac(g.add_(g.uv(2.0, 1.0), FRONT_TILE_SHIFT))
     turned = g.rotator(f, 0.15)
     stripes = g.smoothstep(0.4, 0.6, g.abs_(g.sin(g.mul(g.mask(turned, "r"), 4.0))))
     g.surface("DefaultLit",
@@ -1240,7 +1285,7 @@ return (0.5 + 0.5 * cos(6.28318 * (sqrt(t) * 1.6 + float3(0.0, 0.33, 0.67)))) * 
 
 
 def m_custom_hlsl(g):
-    fractal = g.custom("Mandelbrot", MANDELBROT_HLSL, "Float3", UV=g.uv(2.0, 1.0))
+    fractal = g.custom("Mandelbrot", MANDELBROT_HLSL, "Float3", UV=g.add_(g.uv(2.0, 1.0), FRONT_TILE_SHIFT))
     g.surface("DefaultLit",
               BaseColor=g.mul(fractal, 0.5),
               Roughness=0.3,
@@ -1263,11 +1308,600 @@ def m_soap_bubble(g):
         LIGHT_TRANSLUCENCY)
 
 
+# ---------------------------------------------------------------------------
+# 갤러리 12줄 확장(20.13절 — SC13): 줄 7–12
+# ---------------------------------------------------------------------------
+
+# 스타일 줄(줄 10)의 고정 광원 방향이다(카메라 쪽 왼쪽 위 — 장면 해와 무관하게 같은 그림).
+NPR_LIGHT = tuple(c / math.sqrt(0.6 ** 2 + 0.35 ** 2 + 0.72 ** 2) for c in (-0.6, -0.35, 0.72))
+
+
+def npr_lambert(g):
+    """정점 법선과 NPR_LIGHT의 N·L을 0..1로 편다(half Lambert)."""
+    return g.saturate(g.add_(g.mul(g.dot(g.vertex_normal(), NPR_LIGHT), 0.5), 0.5))
+
+
+# 줄 7: 금속 마감.
+def m_brushed_steel(g):
+    uv = g.uv()
+    streak = g.append(g.append(g.mul(g.mask(uv, "r"), 6.0), g.mul(g.mask(uv, "g"), 900.0)), 0.0)
+    lines = g.noise(streak, "GradientALU", 1.0, levels=2)
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.5, 0.51, 0.52), (0.66, 0.67, 0.68), lines),
+              Metallic=1.0,
+              Roughness=g.lerp(0.22, 0.42, lines))
+    return "Brushed steel: noise stretched along V gives fine streaks in color and roughness.", {}
+
+
+def m_hammered_copper(g):
+    cells = g.vector_noise(g.mul(g.local_position(), 0.06), "VoronoiALU")
+    ridge = g.saturate(g.mul(g.mask(cells, "a"), 1.4))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.5, 0.22, 0.1), (0.95, 0.6, 0.45), ridge),
+              Metallic=1.0,
+              Roughness=g.lerp(0.45, 0.18, ridge))
+    return "Hammered copper: Voronoi VectorNoise distance shades the dents and polishes ridges.", {}
+
+
+def m_rusted_iron(g):
+    p = g.local_position()
+    rust = g.smoothstep(0.45, 0.62, g.noise(p, "GradientALU", 0.025, levels=4))
+    fleck = g.noise(p, "GradientALU", 0.15, levels=2)
+    rust_color = g.lerp((0.25, 0.07, 0.02), (0.55, 0.22, 0.06), fleck)
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.52, 0.53, 0.55), rust_color, rust),
+              Metallic=g.one_minus(rust),
+              Roughness=g.lerp(0.3, 0.92, rust))
+    return "Rusted iron: a noise mask blends bare metal into rough dielectric rust.", {}
+
+
+def m_patina_bronze(g):
+    patina = g.smoothstep(0.52, 0.68, g.noise(g.local_position(), "GradientALU", 0.04, levels=3))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.78, 0.52, 0.26), (0.22, 0.55, 0.45), patina),
+              Metallic=g.one_minus(patina),
+              Roughness=g.lerp(0.3, 0.8, patina))
+    return "Patina bronze: verdigris spreads over polished bronze through a noise mask.", {}
+
+
+def m_titanium(g):
+    film = hue_wheel(g, g.add_(g.mul(g.fresnel(2.0, 0.0), 0.9), 0.55))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp(film, (0.62, 0.62, 0.64), 0.15),
+              Metallic=1.0,
+              Roughness=0.22)
+    return "Anodized titanium: the oxide film hue shifts with the view angle (Fresnel).", {}
+
+
+def m_gold_leaf(g):
+    leaf = g.smoothstep(0.42, 0.46, g.noise(g.local_position(), "GradientALU", 0.05, levels=3))
+    g.surface("ClearCoat",
+              BaseColor=g.lerp((0.12, 0.01, 0.012), (1.0, 0.77, 0.34), leaf),
+              Metallic=leaf,
+              Roughness=g.lerp(0.35, 0.18, leaf),
+              ClearCoat=1.0,
+              ClearCoatRoughness=0.04)
+    return "Gold leaf: torn gold flakes over red lacquer under a clear coat.", {}
+
+
+def m_damascus(g):
+    p = g.local_position()
+    warp = g.noise(p, "GradientALU", 0.02, levels=3, out_min=-1.0, out_max=1.0)
+    bands = g.abs_(g.sin(g.add_(g.mul(g.mask(p, "b"), 0.12), g.mul(warp, 3.0))))
+    layer = g.smoothstep(0.3, 0.7, bands)
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.22, 0.22, 0.23), (0.7, 0.7, 0.72), layer),
+              Metallic=1.0,
+              Roughness=g.lerp(0.4, 0.22, layer))
+    return "Damascus steel: layered bands bent by noise.", {}
+
+
+def m_galvanized(g):
+    cells = g.vector_noise(g.mul(g.local_position(), 0.05), "CellnoiseALU")
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.45, 0.47, 0.5), (0.78, 0.8, 0.82), g.mask(cells, "r")),
+              Metallic=1.0,
+              Roughness=g.lerp(0.12, 0.5, g.mask(cells, "g")))
+    return "Galvanized zinc: Cellnoise crystals with their own brightness and roughness.", {}
+
+
+# 줄 8: 자연·유기.
+def m_moss_stone(g):
+    p = g.local_position()
+    stone = g.lerp((0.22, 0.22, 0.21), (0.48, 0.47, 0.44),
+                   g.noise(p, "GradientALU", 0.05, levels=4))
+    up = g.mask(g.vertex_normal(), "b")
+    jitter = g.mul(g.sub(g.noise(p, "GradientALU", 0.12, levels=2), 0.5), 0.6)
+    moss = g.smoothstep(0.15, 0.45, g.add_(up, jitter))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp(stone, (0.12, 0.28, 0.04), moss),
+              Roughness=g.lerp(0.75, 0.98, moss),
+              Specular=g.lerp(0.4, 0.2, moss))
+    return "Moss stone: moss grows where the vertex normal faces up (with a noise edge).", {}
+
+
+def m_sand(g):
+    p = g.local_position()
+    arg = g.add_(g.mul(g.mask(p, "r"), 0.03), g.mul(g.noise(p, "GradientALU", 0.03, levels=2), 0.7))
+    ripple = g.sin(arg)
+    grain = g.noise(p, "GradientALU", 0.9)
+    tone = g.mul(g.lerp(0.85, 1.0, g.add_(g.mul(ripple, 0.5), 0.5)), g.lerp(0.92, 1.05, grain))
+    g.surface("DefaultLit",
+              BaseColor=g.mul((0.78, 0.62, 0.4), tone),
+              Roughness=0.95,
+              Specular=0.3,
+              Normal=g.normalize(g.append(g.append(g.mul(g.cos(arg), 0.35), 0.0), 1.0)))
+    return "Sand: wind ripples (Sine slope as the normal) with fine grain noise.", {}
+
+
+def m_snow(g):
+    glint = g.power(g.noise(g.local_position(), "GradientALU", 1.2), 24.0)
+    g.surface("Subsurface",
+              BaseColor=(0.9, 0.92, 0.96),
+              Roughness=0.55,
+              SubSurfaceColor=(0.55, 0.72, 0.95),
+              Opacity=0.7,
+              EmissiveColor=g.mul(glint, (3.0, 3.2, 3.6)))
+    return "Snow: blue subsurface scattering with sparse emissive glints.", {}
+
+
+def m_ice(g):
+    crack = g.abs_(g.sub(g.noise(g.local_position(), "GradientALU", 0.04, levels=2), 0.5))
+    cracks = g.one_minus(g.smoothstep(0.0, 0.03, crack))
+    edge = g.fresnel(4.0, 0.04)
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.7, 0.86, 1.0), (0.95, 0.98, 1.0), cracks),
+              Roughness=g.lerp(0.05, 0.3, cracks),
+              Specular=0.5,
+              Opacity=g.saturate(g.add_(g.lerp(0.2, 0.65, edge), g.mul(cracks, 0.4))))
+    g.out(Refraction=(1.31, 0.0, 0.0))
+    props = dict(LIGHT_TRANSLUCENCY)
+    props.update(REFRACTION_IOR)
+    return "Ice: lit translucent refraction (IOR 1.31) with white noise cracks.", props
+
+
+def m_honey(g):
+    edge = g.fresnel(4.0, 0.04)
+    g.surface("DefaultLit",
+              BaseColor=(1.0, 0.55, 0.06),
+              Roughness=0.04,
+              Specular=0.5,
+              EmissiveColor=(0.25, 0.09, 0.0),
+              Opacity=g.lerp(0.55, 0.85, edge))
+    g.out(Refraction=(1.5, 0.0, 0.0))
+    props = dict(LIGHT_TRANSLUCENCY)
+    props.update(REFRACTION_IOR)
+    return "Honey: dense amber refraction (IOR 1.5) with a warm inner glow.", props
+
+
+def m_leather(g):
+    grain = g.saturate(g.mul(g.mask(g.vector_noise(g.mul(g.local_position(), 0.2), "VoronoiALU"),
+                                    "a"), 1.5))
+    g.surface("ClearCoat",
+              BaseColor=g.lerp((0.16, 0.07, 0.03), (0.36, 0.18, 0.08), grain),
+              Roughness=g.lerp(0.7, 0.45, grain),
+              ClearCoat=0.35,
+              ClearCoatRoughness=0.35)
+    return "Leather: Voronoi pebble grain under a thin satin coat.", {}
+
+
+def m_bark(g):
+    stretched = g.mul(g.local_position(), (1.0, 1.0, 0.12))
+    groove = g.smoothstep(0.1, 0.6, g.noise(stretched, "GradientALU", 0.09, levels=3,
+                                            turbulence=True))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.09, 0.06, 0.04), (0.36, 0.27, 0.19), groove),
+              Roughness=0.92)
+    return "Bark: turbulent noise stretched along the height makes vertical grooves.", {}
+
+
+def m_terracotta(g):
+    n = g.noise(g.local_position(), "GradientALU", 0.08, levels=3)
+    g.surface("DefaultLit",
+              BaseColor=g.mul((0.66, 0.3, 0.17), g.lerp(0.82, 1.05, n)),
+              Roughness=0.85,
+              Specular=0.3)
+    return "Terracotta: rough fired clay with a low specular.", {}
+
+
+# 줄 9: 직물·부드러운 표면.
+def m_denim(g):
+    uv = g.uv()
+    twill = g.smoothstep(0.35, 0.65, g.abs_(g.sin(g.mul(g.add_(g.mask(uv, "r"), g.mask(uv, "g")),
+                                                         160.0))))
+    g.surface("Cloth",
+              BaseColor=g.lerp((0.04, 0.07, 0.17), (0.17, 0.24, 0.42), twill),
+              Roughness=0.8,
+              SubSurfaceColor=(0.35, 0.42, 0.6),
+              ClearCoat=0.6)
+    return "Cloth denim: diagonal twill lines with a pale fuzz.", {}
+
+
+def m_silk(g):
+    g.surface("Cloth",
+              BaseColor=(0.5, 0.03, 0.12),
+              Roughness=0.3,
+              SubSurfaceColor=(1.0, 0.55, 0.65),
+              ClearCoat=1.0)
+    return "Cloth silk: smooth fabric with a bright colored sheen.", {}
+
+
+def m_knit_wool(g):
+    uv = g.uv()
+    vee = g.mul(g.abs_(g.sub(g.frac(g.mul(g.mask(uv, "g"), 45.0)), 0.5)), 1.2)
+    knit = g.abs_(g.sin(g.add_(g.mul(g.mask(uv, "r"), 90.0), vee)))
+    g.surface("Cloth",
+              BaseColor=g.lerp((0.45, 0.36, 0.24), (0.78, 0.68, 0.52), knit),
+              Roughness=0.95,
+              SubSurfaceColor=(0.9, 0.85, 0.75),
+              ClearCoat=0.8)
+    return "Cloth knit wool: V-shaped stitches from Sine and Frac.", {}
+
+
+def m_tartan(g):
+    uv = g.uv(10.0, 5.0)
+    fu, fv = g.frac(g.mask(uv, "r")), g.frac(g.mask(uv, "g"))
+
+    def band(f, lo, hi, edge):
+        return g.mul(g.smoothstep(lo, lo + edge, f), g.one_minus(g.smoothstep(hi, hi + edge, f)))
+
+    wide = g.max_(band(fu, 0.55, 0.85, 0.04), band(fv, 0.55, 0.85, 0.04))
+    thin = g.max_(band(fu, 0.3, 0.36, 0.02), band(fv, 0.3, 0.36, 0.02))
+    cross = g.mul(band(fu, 0.55, 0.85, 0.04), band(fv, 0.55, 0.85, 0.04))
+    color = g.lerp((0.04, 0.06, 0.18), (0.05, 0.25, 0.1), wide)
+    color = g.lerp(color, (0.7, 0.05, 0.05), thin)
+    g.surface("Cloth",
+              BaseColor=g.mul(color, g.lerp(1.0, 0.7, cross)),
+              Roughness=0.9,
+              SubSurfaceColor=(0.5, 0.5, 0.5),
+              ClearCoat=0.5)
+    return "Cloth tartan: crossing wide and thin bands, darker where they overlap.", {}
+
+
+def m_felt(g):
+    n = g.noise(g.local_position(), "GradientALU", 0.6)
+    g.surface("Cloth",
+              BaseColor=g.mul((0.12, 0.38, 0.22), g.lerp(0.85, 1.1, n)),
+              Roughness=1.0,
+              SubSurfaceColor=(0.55, 0.85, 0.6),
+              ClearCoat=0.9)
+    return "Cloth felt: matte fibers with a strong soft fuzz.", {}
+
+
+def m_leaf_veins(g):
+    uv = g.uv()
+    across = g.abs_(g.sub(g.frac(g.mul(g.mask(uv, "r"), 4.0)), 0.5))
+    main = g.one_minus(g.smoothstep(0.0, 0.012, across))
+    side_phase = g.frac(g.add_(g.mul(across, 3.0), g.mul(g.mask(uv, "g"), 12.0)))
+    side = g.one_minus(g.smoothstep(0.0, 0.03, g.abs_(g.sub(side_phase, 0.5))))
+    veins = g.max_(main, g.mul(side, 0.7))
+    g.surface("TwoSidedFoliage",
+              BaseColor=g.lerp((0.07, 0.26, 0.03), (0.55, 0.65, 0.18), veins),
+              Roughness=0.5,
+              SubSurfaceColor=(0.5, 0.8, 0.12),
+              Opacity=0.85)
+    return "TwoSidedFoliage leaf: main and side veins, light shining through.", {
+        "traits.twoSided": True}
+
+
+def m_peach(g):
+    blush = g.smoothstep(0.4, 0.7, g.noise(g.local_position(), "GradientALU", 0.03, levels=2))
+    g.surface("Subsurface",
+              BaseColor=g.lerp((0.98, 0.62, 0.32), (0.85, 0.18, 0.12), blush),
+              Roughness=0.65,
+              SubSurfaceColor=(1.0, 0.45, 0.2),
+              Opacity=0.6,
+              EmissiveColor=g.mul(g.fresnel(3.0, 0.0), (0.18, 0.12, 0.08)))
+    return "Peach: subsurface flesh, noise blush and a Fresnel fuzz.", {}
+
+
+def m_onyx(g):
+    p = g.local_position()
+    bands = g.abs_(g.sin(g.add_(g.mul(g.mask(p, "b"), 0.05),
+                                g.mul(g.noise(p, "GradientALU", 0.03, levels=3), 1.5))))
+    g.surface("Subsurface",
+              BaseColor=g.lerp((0.04, 0.035, 0.03), (0.95, 0.88, 0.75), g.power(bands, 3.0)),
+              Roughness=0.12,
+              SubSurfaceColor=(1.0, 0.75, 0.45),
+              Opacity=0.5)
+    return "Onyx: banded stone with warm light scattering through.", {}
+
+
+# 줄 10: 스타일·NPR.
+def m_toon(g):
+    steps = g.saturate(g.div(g.floor(g.mul(npr_lambert(g), 3.0)), 2.0))
+    color = g.lerp((0.18, 0.1, 0.38), (1.0, 0.55, 0.3), steps)
+    outline = g.smoothstep(0.55, 0.6, g.fresnel(3.0, 0.0))
+    g.surface("Unlit", EmissiveColor=g.lerp(color, (0.02, 0.02, 0.03), outline))
+    return "Toon: three flat N.L bands from a fixed light and a Fresnel outline.", {}
+
+
+def m_gooch(g):
+    color = g.lerp((0.12, 0.22, 0.7), (0.95, 0.72, 0.28), npr_lambert(g))
+    highlight = g.power(g.saturate(g.dot(g.reflection_vector(), NPR_LIGHT)), 40.0)
+    g.surface("Unlit", EmissiveColor=g.add_(color, highlight))
+    return "Gooch: cool-to-warm technical shading by N.L with a white highlight.", {}
+
+
+def m_hatching(g):
+    lit = npr_lambert(g)
+    uv = g.uv()
+    u, v = g.mask(uv, "r"), g.mask(uv, "g")
+    first = g.step(g.frac(g.mul(g.add_(u, v), 70.0)), g.mul(g.one_minus(lit), 0.8))
+    second = g.step(g.frac(g.mul(g.sub(u, v), 70.0)), g.mul(g.saturate(g.sub(0.55, lit)), 1.2))
+    ink = g.max_(first, second)
+    g.surface("Unlit", EmissiveColor=g.lerp((0.96, 0.93, 0.86), (0.12, 0.12, 0.18), ink))
+    return "Hatching: diagonal ink lines, cross-hatched in the shadow (Step on N.L).", {}
+
+
+def m_halftone(g):
+    radius = g.mul(g.one_minus(npr_lambert(g)), 0.62)
+    distance = g.distance(g.frac(g.uv(48.0, 24.0)), (0.5, 0.5))
+    dots = g.one_minus(g.smoothstep(g.sub(radius, 0.04), radius, distance))
+    g.surface("Unlit", EmissiveColor=g.lerp((0.98, 0.95, 0.86), (0.88, 0.12, 0.36), dots))
+    return "Halftone: printed dots that grow in the shadow (N.L drives the dot size).", {}
+
+
+def m_rim_light(g):
+    g.surface("DefaultLit",
+              BaseColor=(0.04, 0.04, 0.06),
+              Roughness=0.35,
+              EmissiveColor=g.mul(g.fresnel(3.0, 0.0), (0.4, 1.2, 4.0)))
+    return "Rim light: a dark body with an emissive Fresnel rim.", {}
+
+
+def m_matcap(g):
+    r = g.reflection_vector()
+    up = g.saturate(g.add_(g.mul(g.mask(r, "b"), 0.5), 0.5))
+    base = g.lerp((0.12, 0.08, 0.25), (1.0, 0.82, 0.6), g.smoothstep(0.2, 0.9, up))
+    highlight = g.power(g.saturate(g.dot(r, NPR_LIGHT)), 30.0)
+    g.surface("Unlit", EmissiveColor=g.add_(base, g.mul(highlight, 1.5)))
+    return "Matcap: a studio gradient read along the ReflectionVector (no scene lights).", {}
+
+
+def m_posterize(g):
+    height = g.saturate(g.add_(g.mul(g.mask(g.local_position(), "b"), 0.01), 0.5))
+    band = g.div(g.floor(g.mul(height, 6.0)), 6.0)
+    g.surface("DefaultLit",
+              BaseColor=g.mul(hue_wheel(g, g.add_(band, 0.1)), 0.85),
+              Roughness=0.35)
+    return "Posterize: Floor quantizes the height into six flat color bands.", {}
+
+
+def m_blueprint(g):
+    f = g.frac(g.uv(32.0, 16.0))
+    lines = g.max_(g.smoothstep(0.45, 0.48, g.abs_(g.sub(g.mask(f, "r"), 0.5))),
+                   g.smoothstep(0.45, 0.48, g.abs_(g.sub(g.mask(f, "g"), 0.5))))
+    glow = g.add_(g.add_((0.04, 0.16, 0.45), g.mul(lines, (0.35, 0.55, 0.9))),
+                  g.mul(g.fresnel(2.5, 0.0), (0.6, 0.85, 1.2)))
+    g.surface("Unlit", EmissiveColor=glow)
+    return "Blueprint: unlit grid lines and a Fresnel outline on deep blue.", {}
+
+
+# 줄 11: 효과·애니메이션.
+def m_force_field(g):
+    p = g.local_position()
+    edges = g.smoothstep(0.4, 0.55, g.mask(g.vector_noise(g.mul(p, 0.07), "VoronoiALU"), "a"))
+    wave = g.smoothstep(0.7, 1.0, g.frac(g.sub(g.mul(g.mask(p, "b"), 0.02), g.mul(g.time(), 0.35))))
+    glow = g.add_(g.mul(g.fresnel(2.0, 0.0), 1.6), g.mul(g.mul(edges, g.add_(0.25, wave)), 1.5))
+    g.surface("Unlit", EmissiveColor=g.mul(glow, (0.15, 0.6, 1.6)))
+    return "Force field: additive Fresnel shell with Voronoi cells and a rising wave.", {
+        "traits.blendMode": "Additive"}
+
+
+def m_fire(g):
+    p = g.local_position()
+    flow = g.add_(p, g.mul(g.time(), (0.0, 0.0, -45.0)))
+    flame = g.noise(flow, "GradientALU", 0.035, levels=4, turbulence=True)
+    height = g.saturate(g.add_(g.mul(g.mask(p, "b"), 0.01), 0.5))
+    heat = g.saturate(g.sub(g.mul(flame, 1.8), g.mul(height, 1.1)))
+    g.surface("Unlit",
+              EmissiveColor=g.mul(g.lerp((3.0, 0.35, 0.02), (8.0, 4.5, 1.2), heat), heat))
+    return "Fire: additive turbulent noise rising over Time, hotter at the bottom.", {
+        "traits.blendMode": "Additive"}
+
+
+def m_plasma(g):
+    uv = g.uv()
+    u, v, t = g.mask(uv, "r"), g.mask(uv, "g"), g.time()
+    waves = g.add_(g.add_(g.sin(g.add_(g.mul(u, 6.0), g.mul(t, 0.15))),
+                          g.sin(g.add_(g.mul(v, 5.0), g.mul(t, 0.2)))),
+                   g.sin(g.add_(g.mul(g.add_(u, v), 4.0), g.mul(t, 0.1))))
+    g.surface("Unlit",
+              EmissiveColor=g.mul(hue_wheel(g, g.add_(g.mul(waves, 0.25), g.mul(t, 0.05))), 2.5))
+    return "Plasma: three Sine waves interfering over Time through a hue wheel.", {}
+
+
+def m_portal(g):
+    f = g.frac(g.add_(g.uv(2.0, 1.0), FRONT_TILE_SHIFT))
+    turned = g.rotator(f, 0.25)
+    distance = g.distance(f, (0.5, 0.5))
+    angle = g.atan2(g.sub(g.mask(turned, "g"), 0.5), g.sub(g.mask(turned, "r"), 0.5))
+    # 팔 셋(각도 × 3 ÷ 2π)이 가운데로 휘어 든다.
+    arms = g.sin(g.add_(g.mul(angle, 0.477), g.mul(distance, 6.0)))
+    glow = g.mul(g.one_minus(g.smoothstep(0.1, 0.45, distance)), g.smoothstep(0.04, 0.12, distance))
+    g.surface("Unlit",
+              EmissiveColor=g.mul(g.mul((2.1, 0.75, 6.6), glow), g.add_(0.6, g.mul(arms, 0.4))))
+    return "Portal: Arctangent2 spiral arms turning over Time around a dark core.", {}
+
+
+def m_caustics(g):
+    flow = g.add_(g.local_position(), g.mul(g.time(), (4.0, 2.0, 0.0)))
+    light = g.power(g.saturate(g.mul(g.noise(flow, "VoronoiALU", 0.05), 1.25)), 5.0)
+    g.surface("DefaultLit",
+              BaseColor=(0.05, 0.25, 0.33),
+              Roughness=0.15,
+              EmissiveColor=g.mul(light, (0.6, 1.4, 1.5)))
+    return "Caustics: moving Voronoi light lines over a pool tile color.", {}
+
+
+def m_electric(g):
+    flow = g.add_(g.local_position(), g.mul(g.time(), (0.0, 0.0, 60.0)))
+    n = g.noise(flow, "GradientALU", 0.04, levels=2, out_min=-1.0, out_max=1.0)
+    bolt = g.one_minus(g.smoothstep(0.0, 0.035, g.abs_(n)))
+    flicker = g.add_(0.75, g.mul(g.sin(g.mul(g.time(), 7.0)), 0.25))
+    g.surface("DefaultLit",
+              BaseColor=(0.03, 0.03, 0.05),
+              Metallic=0.6,
+              Roughness=0.3,
+              EmissiveColor=g.mul(g.mul(bolt, flicker), (1.2, 1.6, 6.0)))
+    return "Electric: thin bolts where moving noise crosses zero, flickering over Time.", {}
+
+
+def m_crt_screen(g):
+    uv = g.uv()
+    u, v = g.mask(uv, "r"), g.mask(uv, "g")
+    image = hue_wheel(g, g.add_(g.mul(v, 1.5), g.mul(g.time(), 0.08)))
+    scan = g.add_(0.65, g.mul(g.abs_(g.sin(g.mul(v, 240.0))), 0.35))
+    triad = g.frac(g.mul(u, 220.0))
+    red = g.one_minus(g.smoothstep(0.30, 0.36, triad))
+    green = g.mul(g.smoothstep(0.30, 0.36, triad), g.one_minus(g.smoothstep(0.63, 0.69, triad)))
+    blue = g.smoothstep(0.63, 0.69, triad)
+    phosphor = g.append(g.append(red, green), blue)
+    g.surface("Unlit", EmissiveColor=g.mul(g.mul(g.mul(image, phosphor), scan), 3.0))
+    return "CRT screen: scan lines and RGB phosphor triads over a scrolling image.", {}
+
+
+def m_pulse_rings(g):
+    phase = g.frac(g.sub(g.mul(g.mask(g.local_position(), "b"), 0.025), g.mul(g.time(), 0.4)))
+    ring = g.mul(g.smoothstep(0.8, 0.92, phase), g.one_minus(g.smoothstep(0.92, 1.0, phase)))
+    g.surface("DefaultLit",
+              BaseColor=(0.05, 0.05, 0.07),
+              Metallic=0.7,
+              Roughness=0.3,
+              EmissiveColor=g.mul(ring, (3.0, 0.6, 4.0)))
+    return "Pulse rings: emissive rings travelling up over Time.", {}
+
+
+# 줄 12: 절차 패턴.
+def cell_random(g, cell):
+    """2D 칸 번호의 무작위 값 셋(Cellnoise VectorNoise — 칸마다 일정)이다."""
+    return g.vector_noise(g.append(cell, 0.0), "CellnoiseALU")
+
+
+def m_bricks(g):
+    uv = g.uv(6.0, 12.0)
+    row = g.floor(g.mask(uv, "g"))
+    u = g.add_(g.mask(uv, "r"), g.frac(g.mul(row, 0.5)))
+    f = g.frac(g.append(u, g.mask(uv, "g")))
+    fx, fy = g.mask(f, "r"), g.mask(f, "g")
+    # 벽돌은 가로 4 : 세로 1이라 가로 줄눈 거리에 4를 곱해 같은 두께로 본다.
+    edge = g.min_(g.mul(g.min_(fx, g.one_minus(fx)), 4.0), g.min_(fy, g.one_minus(fy)))
+    mortar = g.one_minus(g.smoothstep(0.06, 0.1, edge))
+    tint = g.mask(cell_random(g, g.append(g.floor(u), row)), "r")
+    brick = g.mul((0.55, 0.2, 0.12), g.lerp(0.75, 1.15, tint))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp(brick, (0.55, 0.53, 0.5), mortar),
+              Roughness=g.lerp(0.85, 0.95, mortar))
+    return "Bricks: running bond from Floor and Frac, Cellnoise tint per brick.", {}
+
+
+def m_hex_tiles(g):
+    p = g.uv(12.0, 6.0)
+    span = (1.0, 1.7320508)
+    half = (0.5, 0.8660254)
+    a = g.sub(g.fmod(p, span), half)
+    b = g.sub(g.fmod(g.add_(p, half), span), half)
+    # 가까운 육각 중심 쪽 좌표를 고른다(Step — If 없이).
+    nearer_a = g.step(g.dot(a, a), g.dot(b, b))
+    local = g.lerp(b, a, nearer_a)
+    edge_distance = g.max_(g.dot(g.abs_(local), half), g.abs_(g.mask(local, "r")))
+    grout = g.smoothstep(0.42, 0.46, edge_distance)
+    # 중심 × 2의 X가 두 격자에서 홀·짝으로 갈려 이웃 칸이 같은 Cellnoise 칸에 들지 않는다(+0.25는
+    # 정수 경계에서 floor가 흔들리지 않게 비킨다).
+    center = g.add_(g.mul(g.sub(p, local), 2.0), 0.25)
+    tint = g.mask(cell_random(g, center), "r")
+    tile = g.lerp((0.1, 0.45, 0.5), (0.9, 0.85, 0.75), tint)
+    g.surface("DefaultLit",
+              BaseColor=g.lerp(tile, (0.08, 0.08, 0.09), grout),
+              Roughness=g.lerp(0.3, 0.8, grout))
+    return "Hex tiles: a hexagon grid from two Fmod lattices, random tile colors.", {}
+
+
+def m_truchet(g):
+    uv = g.uv(12.0, 6.0)
+    f = g.frac(uv)
+    flip = g.step(0.5, g.mask(cell_random(g, g.floor(uv)), "r"))
+    fx = g.mask(f, "r")
+    turned = g.append(g.lerp(fx, g.one_minus(fx), flip), g.mask(f, "g"))
+    near = g.min_(g.abs_(g.sub(g.distance(turned, (0.0, 0.0)), 0.5)),
+                  g.abs_(g.sub(g.distance(turned, (1.0, 1.0)), 0.5)))
+    line = g.one_minus(g.smoothstep(0.07, 0.1, near))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.93, 0.9, 0.82), (0.08, 0.3, 0.45), line),
+              Roughness=0.4)
+    return "Truchet: quarter-circle tiles flipped at random per cell form a maze.", {}
+
+
+def m_polka_dots(g):
+    distance = g.distance(g.frac(g.uv(16.0, 8.0)), (0.5, 0.5))
+    dots = g.one_minus(g.smoothstep(0.26, 0.29, distance))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.96, 0.82, 0.18), (0.82, 0.12, 0.3), dots),
+              Roughness=0.3)
+    return "Polka dots: UV cell distance.", {}
+
+
+def m_chevron(g):
+    uv = g.uv(10.0, 10.0)
+    zig = g.frac(g.add_(g.mask(uv, "g"), g.abs_(g.sub(g.frac(g.mask(uv, "r")), 0.5))))
+    band = g.smoothstep(0.47, 0.53, zig)
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.05, 0.35, 0.4), (0.95, 0.9, 0.8), band),
+              Roughness=0.45)
+    return "Chevron: zigzag bands from Abs of the cell U.", {}
+
+
+def m_terrazzo(g):
+    p = g.mul(g.local_position(), 0.12)
+    chip = g.one_minus(g.smoothstep(0.28, 0.34, g.mask(g.vector_noise(p, "VoronoiALU"), "a")))
+    chip_color = g.lerp((0.3, 0.3, 0.3), g.mask(g.vector_noise(p, "CellnoiseALU"), "rgb"), 0.8)
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.86, 0.84, 0.8), chip_color, chip),
+              Roughness=g.lerp(0.25, 0.35, chip),
+              Specular=0.6)
+    return "Terrazzo: Voronoi stone chips with Cellnoise colors in pale cement.", {}
+
+
+def m_scales(g):
+    uv = g.uv(16.0, 16.0)
+    row = g.floor(g.mask(uv, "g"))
+    f = g.frac(g.append(g.add_(g.mask(uv, "r"), g.frac(g.mul(row, 0.5))), g.mask(uv, "g")))
+    rim = g.smoothstep(0.35, 0.55, g.distance(f, (0.5, 0.0)))
+    sheen = hue_wheel(g, g.add_(g.mul(g.fresnel(2.0, 0.0), 0.6), 0.35))
+    g.surface("DefaultLit",
+              BaseColor=g.mul(g.lerp((0.05, 0.35, 0.3), sheen, 0.5), g.lerp(1.0, 0.35, rim)),
+              Metallic=0.6,
+              Roughness=0.3)
+    return "Scales: offset rows of round scales with a Fresnel hue sheen.", {}
+
+
+def m_circuit(g):
+    uv = g.uv(24.0, 12.0)
+    f = g.frac(uv)
+    random = cell_random(g, g.floor(uv))
+    across = g.one_minus(g.smoothstep(0.06, 0.1, g.abs_(g.sub(g.mask(f, "g"), 0.5))))
+    along = g.one_minus(g.smoothstep(0.06, 0.1, g.abs_(g.sub(g.mask(f, "r"), 0.5))))
+    trace = g.lerp(across, along, g.step(0.5, g.mask(random, "r")))
+    pad = g.mul(g.one_minus(g.smoothstep(0.16, 0.2, g.distance(f, (0.5, 0.5)))),
+                g.step(0.7, g.mask(random, "g")))
+    copper = g.max_(trace, pad)
+    diagonal = g.add_(g.mask(uv, "r"), g.mask(uv, "g"))
+    pulse = g.smoothstep(0.85, 1.0, g.frac(g.sub(g.mul(diagonal, 0.05), g.mul(g.time(), 0.3))))
+    g.surface("DefaultLit",
+              BaseColor=g.lerp((0.02, 0.15, 0.07), (0.85, 0.55, 0.25), copper),
+              Metallic=copper,
+              Roughness=g.lerp(0.6, 0.3, copper),
+              EmissiveColor=g.mul(g.mul(copper, pulse), (0.4, 2.5, 1.2)))
+    return "Circuit board: random traces and pads per cell, a light pulse over Time.", {}
+
+
 # (이름, 생성 함수). 이름이 원천 파일·로직 경로·id를 정한다.
 MATERIALS = [
     ("M_ShowcaseStandard", m_standard),
     ("M_ShowcaseLabel", m_label),
     ("M_ShowcaseFloor", m_floor),
+    ("M_ShowcaseTunnel", m_tunnel),
     ("M_CarPaint", m_car_paint),
     ("M_Jade", m_jade),
     ("M_Skin", m_skin),
@@ -1308,6 +1942,54 @@ MATERIALS = [
     ("M_VolumeTexture", m_volume),
     ("M_CustomHlsl", m_custom_hlsl),
     ("M_SoapBubble", m_soap_bubble),
+    ("M_BrushedSteel", m_brushed_steel),
+    ("M_HammeredCopper", m_hammered_copper),
+    ("M_RustedIron", m_rusted_iron),
+    ("M_PatinaBronze", m_patina_bronze),
+    ("M_Titanium", m_titanium),
+    ("M_GoldLeaf", m_gold_leaf),
+    ("M_Damascus", m_damascus),
+    ("M_Galvanized", m_galvanized),
+    ("M_MossStone", m_moss_stone),
+    ("M_Sand", m_sand),
+    ("M_Snow", m_snow),
+    ("M_Ice", m_ice),
+    ("M_Honey", m_honey),
+    ("M_Leather", m_leather),
+    ("M_Bark", m_bark),
+    ("M_Terracotta", m_terracotta),
+    ("M_Denim", m_denim),
+    ("M_Silk", m_silk),
+    ("M_KnitWool", m_knit_wool),
+    ("M_Tartan", m_tartan),
+    ("M_Felt", m_felt),
+    ("M_LeafVeins", m_leaf_veins),
+    ("M_Peach", m_peach),
+    ("M_Onyx", m_onyx),
+    ("M_Toon", m_toon),
+    ("M_Gooch", m_gooch),
+    ("M_Hatching", m_hatching),
+    ("M_Halftone", m_halftone),
+    ("M_RimLight", m_rim_light),
+    ("M_Matcap", m_matcap),
+    ("M_Posterize", m_posterize),
+    ("M_Blueprint", m_blueprint),
+    ("M_ForceField", m_force_field),
+    ("M_Fire", m_fire),
+    ("M_Plasma", m_plasma),
+    ("M_Portal", m_portal),
+    ("M_Caustics", m_caustics),
+    ("M_Electric", m_electric),
+    ("M_CrtScreen", m_crt_screen),
+    ("M_PulseRings", m_pulse_rings),
+    ("M_Bricks", m_bricks),
+    ("M_HexTiles", m_hex_tiles),
+    ("M_Truchet", m_truchet),
+    ("M_PolkaDots", m_polka_dots),
+    ("M_Chevron", m_chevron),
+    ("M_Terrazzo", m_terrazzo),
+    ("M_Scales", m_scales),
+    ("M_Circuit", m_circuit),
 ]
 
 # M_ShowcaseStandard 인스턴스다: (이름, BaseColor, Metallic, Roughness, Specular).
@@ -1379,6 +2061,60 @@ EXHIBIT_ROWS = [
      ("M_VolumeTexture", "Volume Texture", "Texture3D  |  gyroid slices"),
      ("M_CustomHlsl", "Custom HLSL", "Custom node  |  Mandelbrot"),
      ("M_SoapBubble", "Soap Bubble", "translucent  |  thin-film hue")],
+    # 줄 7: 금속 마감.
+    [("M_BrushedSteel", "Brushed Steel", "metallic  |  stretched noise streaks"),
+     ("M_HammeredCopper", "Hammered Copper", "Voronoi VectorNoise dents"),
+     ("M_RustedIron", "Rusted Iron", "noise mask  |  metal to rust"),
+     ("M_PatinaBronze", "Patina Bronze", "verdigris mask  |  metallic blend"),
+     ("M_Titanium", "Anodized Titanium", "Fresnel  |  oxide film hue"),
+     ("M_GoldLeaf", "Gold Leaf", "ClearCoat  |  flake mask"),
+     ("M_Damascus", "Damascus Steel", "noise-warped bands"),
+     ("M_Galvanized", "Galvanized", "Cellnoise crystals")],
+    # 줄 8: 자연·유기.
+    [("M_MossStone", "Moss Stone", "VertexNormal  |  moss on top"),
+     ("M_Sand", "Sand", "ripple normal  |  grain noise"),
+     ("M_Snow", "Snow", "Subsurface  |  emissive glints"),
+     ("M_Ice", "Ice", "Refraction  |  IOR 1.31  |  cracks"),
+     ("M_Honey", "Honey", "Refraction  |  IOR 1.5  |  amber"),
+     ("M_Leather", "Leather", "ClearCoat  |  Voronoi grain"),
+     ("M_Bark", "Bark", "stretched turbulent noise"),
+     ("M_Terracotta", "Terracotta", "rough clay  |  specular 0.3")],
+    # 줄 9: 직물·부드러운 표면.
+    [("M_Denim", "Denim", "Cloth  |  twill lines"),
+     ("M_Silk", "Silk", "Cloth  |  colored sheen"),
+     ("M_KnitWool", "Knit Wool", "Cloth  |  stitch pattern"),
+     ("M_Tartan", "Tartan", "Cloth  |  crossing bands"),
+     ("M_Felt", "Felt", "Cloth  |  soft fuzz"),
+     ("M_LeafVeins", "Leaf Veins", "TwoSidedFoliage  |  veins"),
+     ("M_Peach", "Peach", "Subsurface  |  Fresnel fuzz"),
+     ("M_Onyx", "Onyx", "Subsurface  |  banded stone")],
+    # 줄 10: 스타일·NPR.
+    [("M_Toon", "Toon", "Unlit  |  3-band N.L  |  outline"),
+     ("M_Gooch", "Gooch", "Unlit  |  cool-to-warm N.L"),
+     ("M_Hatching", "Hatching", "Unlit  |  Step ink lines"),
+     ("M_Halftone", "Halftone", "Unlit  |  dot size by N.L"),
+     ("M_RimLight", "Rim Light", "DefaultLit  |  Fresnel emissive"),
+     ("M_Matcap", "Matcap", "Unlit  |  ReflectionVector"),
+     ("M_Posterize", "Posterize", "Floor  |  6 color bands"),
+     ("M_Blueprint", "Blueprint", "Unlit  |  grid  |  Fresnel")],
+    # 줄 11: 효과·애니메이션.
+    [("M_ForceField", "Force Field", "Additive  |  Voronoi  |  Time"),
+     ("M_Fire", "Fire", "Additive  |  turbulence  |  Time"),
+     ("M_Plasma", "Plasma", "Unlit  |  Sine interference"),
+     ("M_Portal", "Portal", "Arctangent2  |  Rotator"),
+     ("M_Caustics", "Caustics", "moving Voronoi light"),
+     ("M_Electric", "Electric", "noise zero lines  |  flicker"),
+     ("M_CrtScreen", "CRT Screen", "scan lines  |  RGB triads"),
+     ("M_PulseRings", "Pulse Rings", "emissive rings  |  Time")],
+    # 줄 12: 절차 패턴.
+    [("M_Bricks", "Bricks", "running bond  |  Cellnoise tint"),
+     ("M_HexTiles", "Hex Tiles", "Fmod  |  Step  |  hexagons"),
+     ("M_Truchet", "Truchet", "random quarter circles"),
+     ("M_PolkaDots", "Polka Dots", "Frac  |  Distance"),
+     ("M_Chevron", "Chevron", "Abs zigzag bands"),
+     ("M_Terrazzo", "Terrazzo", "Voronoi chips  |  Cellnoise"),
+     ("M_Scales", "Scales", "offset rows  |  Fresnel hue"),
+     ("M_Circuit", "Circuit Board", "random traces  |  pulse")],
 ]
 
 TEXTURES = [

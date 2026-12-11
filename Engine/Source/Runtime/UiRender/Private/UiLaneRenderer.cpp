@@ -745,6 +745,7 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
 
     stencilUnavailableReported_ = false;
     sceneZonesReported_ = false;
+    backdropCapacityReported_ = false;
     shaders_ = &shaders;
     project_ = project;
     builtins_ = builtins;

@@ -57,7 +57,7 @@ rocks::Result<void> MaterialShowcaseTourCamera::OnAwake() noexcept {
     }
 
     // 경로 첫 자세에 둔다(view target을 넘겨받기 전에도 같은 자리 — 첫 blend가 튀지 않는다).
-    MoveTo(0.0);
+    MoveTo(CurrentPose());
     return rocks::Result<void>::Success();
 }
 
@@ -98,10 +98,22 @@ void MaterialShowcaseTourCamera::OnTick(const rocks::TickContext& context) noexc
 
     if (active_) {
         if (!GetWorld().Clock().IsPaused()) {
-            tourSeconds_ += context.deltaSeconds;
+            if (introPlaying_) {
+                introSeconds_ += context.deltaSeconds;
+                const double introLength = MaterialShowcaseTourIntroSeconds();
+                if (introSeconds_ >= introLength) {
+                    // 넘친 시간은 되풀이로 넘긴다(도입 끝 자세 = 되풀이 시작 자세).
+                    tourSeconds_ += introSeconds_ - introLength;
+                    introPlaying_ = false;
+                    rocks::Log::Info(LogMaterialShowcaseTour,
+                                     "Material showcase tour intro done; the loop starts");
+                }
+            } else {
+                tourSeconds_ += context.deltaSeconds;
+            }
         }
 
-        MoveTo(tourSeconds_);
+        MoveTo(CurrentPose());
     }
 }
 
@@ -148,12 +160,13 @@ void MaterialShowcaseTourCamera::Activate(rocks::ObjectHandle controller,
     }
 
     active_ = true;
-    rocks::Log::Info(LogMaterialShowcaseTour, "Material showcase tour on at {Seconds} s",
-                     tourSeconds_);
+    rocks::Log::Info(LogMaterialShowcaseTour,
+                     "Material showcase tour on at {Seconds} s of the {Phase}", CurrentSeconds(),
+                     CurrentPhase());
 }
 
 void MaterialShowcaseTourCamera::Deactivate(rocks::ObjectHandle controller) noexcept {
-    const MaterialShowcaseTourPose pose = MaterialShowcaseTourPoseAt(tourSeconds_);
+    const MaterialShowcaseTourPose pose = CurrentPose();
     rocks::World& world = GetWorld();
     auto pawn = world.With<rocks::PlayerController>(
         controller, [&pose](rocks::PlayerController& player) noexcept {
@@ -192,13 +205,27 @@ void MaterialShowcaseTourCamera::Deactivate(rocks::ObjectHandle controller) noex
         return;
     }
 
+    // 도입 중에 끄면 도입은 그 자리에서 멈추고 다시 켜면 이어 간다(20.14절).
     active_ = false;
-    rocks::Log::Info(LogMaterialShowcaseTour, "Material showcase tour off at {Seconds} s",
-                     tourSeconds_);
+    rocks::Log::Info(LogMaterialShowcaseTour,
+                     "Material showcase tour off at {Seconds} s of the {Phase}", CurrentSeconds(),
+                     CurrentPhase());
 }
 
-void MaterialShowcaseTourCamera::MoveTo(double seconds) noexcept {
-    const MaterialShowcaseTourPose pose = MaterialShowcaseTourPoseAt(seconds);
+MaterialShowcaseTourPose MaterialShowcaseTourCamera::CurrentPose() const noexcept {
+    return introPlaying_ ? MaterialShowcaseTourIntroPoseAt(introSeconds_)
+                         : MaterialShowcaseTourPoseAt(tourSeconds_);
+}
+
+double MaterialShowcaseTourCamera::CurrentSeconds() const noexcept {
+    return introPlaying_ ? introSeconds_ : tourSeconds_;
+}
+
+const char* MaterialShowcaseTourCamera::CurrentPhase() const noexcept {
+    return introPlaying_ ? "tunnel intro" : "loop";
+}
+
+void MaterialShowcaseTourCamera::MoveTo(const MaterialShowcaseTourPose& pose) noexcept {
     const rocks::Result<void> result = GetWorld().With<rocks::CameraComponent>(
         RootComponent(), [&pose](rocks::CameraComponent& camera) noexcept {
             if (auto located = camera.SetRelativeLocation(pose.location); !located) {
