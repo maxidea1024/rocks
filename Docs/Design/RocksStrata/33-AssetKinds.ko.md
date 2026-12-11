@@ -115,6 +115,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 5 | 2026-12-12 | ST8d2c 세부(33.10절 10): `ShellSaveContent`(UE Save Content 물음 — 고르기 칸 행, Save Selected·Don't Save·Cancel), `ShellExitPrompts`(레벨 물음 → Save Content 사슬, close guard·프로젝트 바꾸기), `ShellLevels::RequestExit` 없앰 |
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
+| 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
 
 ### 33.9 구현 기록
 
@@ -207,8 +208,8 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 
 | 단계 | 내용 | 확인 |
 |---|---|---|
-| ST8d4a | 색인 폴더 목록(에셋 시스템 7.1절 25 A2j)과 `EditorAssetSession::AddFolder` | EngineTests `AssetIndex_Folders*`, EditorTests |
-| ST8d4b | Asset Browser 폴더 합치기, New Folder, Add 단추·메뉴(`AssetBrowser.AddNewContextMenu`) | EditorTests 모델, CheckSelf·캡처 |
+| ST8d4a | 색인 폴더 목록(에셋 시스템 7.1절 25 A2j)과 `EditorAssetSession::AddFolder` — 끝 | EngineTests `AssetIndex_Folders*`, EditorTests |
+| ST8d4b | Asset Browser 폴더 합치기, New Folder, Add 단추·메뉴(`AssetBrowser.AddNewContextMenu`) — 끝(아래 7) | EditorTests 모델, CheckSelf·캡처 |
 | ST8d4c | `AssetCreator`·새 에셋 임시 항목, New Level을 이 길로 옮김 | EditorTests, CheckSelf |
 
 3. **ST8d4a — 색인 폴더**:
@@ -239,3 +240,11 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - EngineTests(AssetDatabase) `AssetIndex_FoldersRecordEmptyDirectories`(빈 폴더·중첩·잘못된 이름은 빠짐), `AssetIndex_FoldersFollowRefreshPaths`(하위 트리·이동·지우기·RebuildMount·MarkRootLost), `AssetIndex_AddFolder`(디스크·기록·Revision·오류).
    - EditorTests `EditorAssetSession_AddFolder`, `AssetBrowserModel_EmptyFolders`.
    - AssetBrowser CheckSelf: Add 메뉴 묶음, New Folder → 이름 편집 → 확정, 새 레벨 임시 항목 Escape 버림·Enter 만듦·undo, Add 메뉴 캡처(`AssetBrowserAdd.ppm`).
+7. **ST8d4b 구현 기록**(2026-12-12): 위 4대로 했다. 더한 것:
+   - 빈 묶음 규칙은 `ui::MenuBuilder`가 맡는다. `BeginSection`의 머리글·구분선은 그 묶음의 첫 항목이 올 때 넣으므로, 채울 것이 없는 동적 묶음(NewAdvancedAsset)은 아무것도 남기지 않는다(UE ToolMenus가 빈 묶음을 빼는 결과와 같다). 시험 `UiFramework_MenuSectionsWithoutItemsLeaveNothing`.
+   - Add 단추는 `ui::ActionButton`(Positive — "+ Add", 메뉴 콤보)이다. 글자를 현지화하려고 `ActionButton::Args::text`·`SetText`를 Text로 바꿨다(LZ2d6 baseline 두 줄을 허용 목록에서 뺐다). 툴팁은 지금 폴더가 바뀔 때(`SyncPath`) 맞춘다. 쓸 수 있는지는 `/Game` 아래와 세션 임포트 가능만 본다(동작 중인지는 보지 않는다 — UE와 같다).
+   - 빈 자리 메뉴는 Add 메뉴를 부모로 물려받으므로 묶음 차례가 Folder·GetContent·NewBasicAsset·NewAdvancedAsset·AssetHistory다. 앞 `AssetCreate` 묶음은 없앴다. New Level은 ST8d4c까지 NewBasicAsset 묶음에 있다.
+   - New Folder는 `AssetBrowserActions::CreateFolder`(동작 종류 CreateFolder — 실패 문구 "create a folder at")다. 이름은 `DuplicateNameSequence("NewFolder")` 후보를 차례로 `AddFolder`에 넘기고 AlreadyExists면 다음 후보다. 폴더 카드 문맥 메뉴 Folder 묶음에는 New Folder·New Level(그 폴더 안)이 있다.
+   - `/Game` 판정(마운트 뿌리 포함)은 `AssetBrowserGamePath.h`의 `IsAssetBrowserGamePath` 하나다(`ParseLogicalPath`는 뿌리를 받지 않는다).
+   - 빈 폴더 이름 바꾸기는 기존 Rename(서비스 Move의 디렉터리 이동)이고 색인 폴더 목록은 같은 호출의 이름 바꾸기 검색이 바꾼다.
+   - self-test `CheckNewFolder`: All·`/Engine` 꺼짐, `/Game` 켜짐, Add 메뉴 열림·캡처 `AssetBrowserAdd.ppm`(직접 확인), NewFolder·NewFolder1, 배치 뒤 이름 편집, 확정하면 SelfTestFolder로 바뀜.

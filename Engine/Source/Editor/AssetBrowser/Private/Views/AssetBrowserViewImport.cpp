@@ -2,6 +2,7 @@
 
 #include "../Actions/AssetBrowserActions.h"
 #include "../Actions/AssetBrowserFailure.h"
+#include "../AssetBrowserGamePath.h"
 #include "../AssetBrowserLog.h"
 #include "AssetBrowserDialogPrompter.h"
 #include "AssetBrowserImportDialog.h"
@@ -73,12 +74,6 @@ void FillSelfTestTga(uint8 (&bytes)[SelfTestTgaBytes]) noexcept {
     }
 }
 
-bool IsGamePath(StringView path) noexcept {
-    return path == GameMount ||
-           (path.StartsWith(GameMount) && path.ByteCount() > GameMount.ByteCount() &&
-            path.Data()[GameMount.ByteCount()] == '/');
-}
-
 } // namespace
 
 StringView AssetBrowserView::ImportFolderPath() const noexcept {
@@ -88,12 +83,12 @@ StringView AssetBrowserView::ImportFolderPath() const noexcept {
     }
 
     const StringView path = model_.Folder(folder)->path.View();
-    return IsGamePath(path) ? path : StringView();
+    return IsAssetBrowserGamePath(path) ? path : StringView();
 }
 
 bool AssetBrowserView::CanImportInto(StringView folderPath) const noexcept {
     return session_.CanImport() && actions_ && !actions_->IsBusy() && importDialog_ &&
-           !importDialog_->IsPending() && IsGamePath(folderPath);
+           !importDialog_->IsPending() && IsAssetBrowserGamePath(folderPath);
 }
 
 bool AssetBrowserView::CanImportHere() const noexcept {
@@ -152,7 +147,7 @@ bool AssetBrowserView::DropFiles(uint32 folder, const ui::DragEvent& event) noex
 
 bool AssetBrowserView::IsImportOwned(StringView path) const noexcept {
     // 엔진 콘텐츠는 읽기 전용이다. 판정은 색인 요약이다(디스크를 읽지 않는다 — STD54).
-    if (!IsGamePath(path)) {
+    if (!IsAssetBrowserGamePath(path)) {
         return false;
     }
 

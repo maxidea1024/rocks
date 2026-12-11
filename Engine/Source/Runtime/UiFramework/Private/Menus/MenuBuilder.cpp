@@ -32,17 +32,26 @@ MenuBuilder::MenuBuilder(const SharedPtr<MenuContext>& context, MenuAnchor* owne
     panel_ = Move(panel.Value());
 }
 
-void MenuBuilder::FlushSeparator() noexcept {
-    // 구분선은 다음 항목이 올 때 넣는다(맨 앞·이어진·맨 끝 구분선이 생기지 않는다).
-    if (!pendingSeparator_ || !status_) {
+void MenuBuilder::FlushPending() noexcept {
+    // 구분선과 묶음 제목은 다음 항목이 올 때 넣는다(맨 앞·이어진·맨 끝 구분선이 생기지 않고, 항목
+    // 없는 묶음은 제목도 보이지 않는다 — UE ToolMenus가 빈 묶음을 빼는 것과 같은 결과).
+    if (!status_) {
         return;
     }
 
-    pendingSeparator_ = false;
-    Allocator& allocator = context_->GetAllocator();
-    auto separator = SharedPtr<MenuSeparator>::TryMake(allocator, allocator, context_->Style());
-    status_ =
-        separator ? panel_->AddItem(separator.Value()) : Result<void>::Failure(separator.Error());
+    if (pendingSeparator_) {
+        pendingSeparator_ = false;
+        Allocator& allocator = context_->GetAllocator();
+        auto separator = SharedPtr<MenuSeparator>::TryMake(allocator, allocator, context_->Style());
+        status_ = separator ? panel_->AddItem(separator.Value())
+                            : Result<void>::Failure(separator.Error());
+    }
+
+    if (status_ && !pendingHeading_.IsEmpty()) {
+        const Text heading = Move(pendingHeading_);
+        pendingHeading_ = Text();
+        AddHeading(heading);
+    }
 }
 
 Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChord shortcut,
@@ -92,7 +101,7 @@ Result<void> MenuBuilder::AddRow(const Text& label, MenuAction&& action, KeyChor
 }
 
 void MenuBuilder::AddEntry(const Text& label, MenuAction action, KeyChord shortcut) noexcept {
-    FlushSeparator();
+    FlushPending();
     if (status_) {
         status_ = AddRow(label, Move(action), shortcut, {});
     }
@@ -122,7 +131,7 @@ void MenuBuilder::AddCommand(Guid id, const CommandList& commands, MenuCheckKind
 }
 
 void MenuBuilder::AddWidget(const Text& label, const SharedPtr<Element>& widget) noexcept {
-    FlushSeparator();
+    FlushPending();
     if (!status_) {
         return;
     }
@@ -195,15 +204,10 @@ void MenuBuilder::AddSeparator() noexcept {
 
 void MenuBuilder::BeginSection(const Text& heading) noexcept {
     AddSeparator();
-    if (heading.IsEmpty() || !status_) {
-        return;
-    }
+    pendingHeading_ = heading.Clone();
+}
 
-    FlushSeparator();
-    if (!status_) {
-        return;
-    }
-
+void MenuBuilder::AddHeading(const Text& heading) noexcept {
     const MenuStyle& style = context_->Style();
     Allocator& allocator = context_->GetAllocator();
     auto text = context_->MakeLabel(heading, style.heading.font);
@@ -232,7 +236,7 @@ void MenuBuilder::BeginSection(const Text& heading) noexcept {
 }
 
 void MenuBuilder::AddSubMenu(const Text& label, MenuFill fill) noexcept {
-    FlushSeparator();
+    FlushPending();
     if (!status_) {
         return;
     }

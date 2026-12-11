@@ -39,8 +39,8 @@
 | SetCulture 실패 | InvalidArgument·NotFound·Unsupported·CorruptData·AlreadyExists(출처가 다른 같은 TextId)에서 지금 언어 유지 |
 | revision 알림 | 언어 전환과 같은 언어 재게시 모두 `OnTextRevisionChanged`, 두 TextService의 revision이 겹치지 않음(프로세스 전역) |
 | 문맥 공급 interface | UiFramework 시험이 `SourceTextContextProvider`만으로 돎(TextCatalog 의존 없음), 하위 트리 공급자 덮어쓰기 |
-| 메모리 안 catalog | 항목 1M에서 조회가 이진 탐색(작업량 1), 생성 중복 검사, 한도 상수 |
-| 이진 catalog | 쓰기·읽기 왕복, 결정적 byte, 손상(표지·판·해시·오프셋 범위) CorruptData |
+| 메모리 안 catalog(LZ3a) | 항목 `MaxCatalogEntries`개에서 조회가 이진 탐색(작업량 1 — 한도 4는 실패·5는 성공, 정렬 순서의 처음·끝 항목), 하나 더 많으면 CapacityExceeded, 정렬 안 된 입력의 모든 항목·high가 같으면 low로 가름·없음·낡음, 멀리 떨어진 중복 AlreadyExists, 하드 상한보다 큰 한도 InvalidArgument, 한도 기본값이 상수, 할당 실패마다 남는 것 없음, 사슬 단계마다 작업량 1(빈 단계 0), 정렬상 마지막 항목의 빈 번역·번역이 모두 빈 catalog |
+| 이진 catalog | 쓰기·읽기 왕복, 결정적 byte, 손상(표지·판·해시·오프셋 범위·정렬 순서·중복·UTF-8) CorruptData |
 | 부트 | 시작 화면이 부트 TextService로 문구를 품, TextService 없는 Application의 해석은 Fatal |
 
 ### 10.3 도구 (LZ3·LZ5·LZ6)

@@ -13,5 +13,9 @@ inline constexpr StringView AssetBrowserPanelId = "AssetBrowser";
 // 메뉴다. 다른 모듈이 이 이름에 묶음·항목을 더한다.
 inline constexpr StringView AssetBrowserItemContextMenuName = "AssetBrowser.ItemContextMenu";
 inline constexpr StringView AssetBrowserAreaContextMenuName = "AssetBrowser.AreaContextMenu";
+// Add 단추 메뉴다(Docs/Design/RocksStrata 33.12절 4 — UE ContentBrowser.AddNewContextMenu). 빈
+// 자리 메뉴가 이것을 부모로 물려받는다. 묶음은 Folder·GetContent·NewBasicAsset·NewAdvancedAsset
+// 차례다.
+inline constexpr StringView AssetBrowserAddNewContextMenuName = "AssetBrowser.AddNewContextMenu";
 
 } // namespace rocks::editor

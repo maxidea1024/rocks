@@ -23,6 +23,7 @@ class TypeRegistry;
 
 namespace rocks::ui {
 
+class ActionButton;
 class Breadcrumb;
 class Button;
 class CommandList;
@@ -157,6 +158,11 @@ public:
     // 않는다.
     bool CanCreateLevelAt(uint64 key) const noexcept;
     void CreateLevelAt(uint64 key, uint32 user) noexcept;
+    // key(폴더 카드 — 0이면 지금 폴더) 안에 빈 폴더("NewFolder", 차 있으면 NewFolder1…)를 만들고
+    // 고른 뒤 이름 편집을 시작한다("New Folder" — 33.12절 4). 켜짐은 임포트와 같다(CanImportInto
+    // — `/Game` 아래). 켜지지 않았으면 아무것도 하지 않는다.
+    bool CanCreateFolderAt(uint64 key) const noexcept;
+    void CreateFolderAt(uint64 key, uint32 user) noexcept;
 
     // 부품을 만들고 알림을 구독한 뒤 첫 모델을 만들어 처음 폴더(프로젝트 /Game, 엔진 전용
     // /Engine)로 간다. 오류: 할당 실패, 빈 shaper InvalidArgument, 두 번 부르면 AlreadyExists(모델
@@ -293,6 +299,11 @@ private:
     // 범위 목록 바인딩의 표시 단축키다(목록이 없으면 빈 chord — STD89).
     ui::KeyChord ShortcutOf(Guid id) const noexcept;
     Result<SharedPtr<ui::Element>> MakeContextMenu() noexcept;
+    // 등록 메뉴 name을 이 본체를 문맥 객체로 채운 메뉴 판이다(owner는 메뉴를 여는 anchor).
+    Result<SharedPtr<ui::Element>> MakeRegisteredMenu(StringView name,
+                                                      ui::MenuAnchor& owner) noexcept;
+    // Add 단추 메뉴다(33.12절 4 — `AssetBrowser.AddNewContextMenu`, 지금 폴더 대상).
+    Result<SharedPtr<ui::Element>> MakeAddMenu() noexcept;
     Result<void> OpenContextMenu(Vec2 local, uint64 key, uint32 user) noexcept;
     AssetBrowserAssetRow* AssetRowFor(uint64 key) const noexcept;
     // 창 좌표 아래 항목 키다(없으면 0).
@@ -338,11 +349,23 @@ private:
     // self-test New Level 검사다(24.5절 세부 9 — self-test 프로젝트의 /Game을 바꾼다): 켜짐,
     // 만들기· 이름 편집 표지, 레벨 형식 여는 쪽, undo.
     bool CheckNewLevel() noexcept;
+    // self-test Add 메뉴·New Folder 검사다(33.12절 6 — self-test 프로젝트의 /Game을 바꾼다): 메뉴
+    // 묶음, 켜짐, 만들기·고르기·이름 편집, 이름 확정, Add 메뉴 캡처.
+    bool CheckNewFolder(const PanelSelfCheckContext& context) noexcept;
+    // 배치 끝 대기 동작(보이기·이름 편집)이 끝날 때까지 배치한다(self-test — 배치되지 않았으면
+    // 정한 크기로, 많아야 AssetBrowserRevealMaxArranges + 1번).
+    void ArrangePendingForSelfTest() noexcept;
+    // key의 폴더(0이면 지금 폴더) 논리 경로다(All·모르는 키면 빈 값).
+    StringView FolderPathAt(uint64 key) const noexcept;
+    // Add 단추 툴팁을 지금 폴더로 맞춘다(쓸 수 있으면 "Create new content in …", 아니면 "Cannot
+    // write to path …" — UE GetAddNewToolTipText).
+    void UpdateAddToolTip() noexcept;
     // 종류 등록부 검사다(33장 33.5절 — 형식 칸·Filters 범주 메뉴, 캡처).
     bool CheckKinds(const PanelSelfCheckContext& context) noexcept;
 
     Result<void> BuildToolbar() noexcept;
     Result<SharedPtr<ui::Button>> MakeImportButton() noexcept;
+    Result<SharedPtr<ui::ActionButton>> MakeAddButton() noexcept;
     // 지금 폴더가 임포트 대상이면 그 논리 경로, 아니면 빈 값이다.
     StringView ImportFolderPath() const noexcept;
     // folderPath(논리 경로)로 지금 임포트를 시작할 수 있는지다(`/Game` 아래, 세션 CanImport,
@@ -412,6 +435,7 @@ private:
     SharedPtr<AssetBrowserAssetSource> tileSource_;
     SharedPtr<AssetBrowserAssetSource> listSource_;
     SharedPtr<ui::VerticalStack> stack_;
+    SharedPtr<ui::ActionButton> add_;
     SharedPtr<ui::Button> import_;
     SharedPtr<ui::Button> back_;
     SharedPtr<ui::Button> forward_;

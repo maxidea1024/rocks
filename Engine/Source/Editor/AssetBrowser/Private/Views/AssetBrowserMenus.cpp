@@ -4,8 +4,20 @@
 
 #include <AssetBrowser/AssetBrowserIds.h>
 #include <EditorFramework/Shell/AssetKindMenuNames.h>
+#include <Localization/Loc.h>
 
 namespace rocks::editor {
+
+namespace {
+
+// Add 메뉴 묶음 머리글이다(33.12절 4 — UE NewAssetOrClassContextMenu·NewAssetContextMenu).
+constexpr TextLiteral AddFolderHeadingText = Loc("AssetBrowser.Menu.FolderHeading", "Folder");
+constexpr TextLiteral AddBasicHeadingText =
+    Loc("AssetBrowser.Menu.CreateBasicHeading", "Create Basic Asset");
+constexpr TextLiteral AddAdvancedHeadingText =
+    Loc("AssetBrowser.Menu.CreateAdvancedHeading", "Create Advanced Asset");
+
+} // namespace
 
 // 항목 메뉴는 형식별 종류 메뉴 사슬의 끝이다(33.11절 2 — 종류 메뉴가 이것을 부모로 물려받는다).
 static_assert(AssetBrowserItemContextMenuName == AssetContextMenuBase,
@@ -20,7 +32,14 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
 
     auto registered = registry.RegisterMenu(owner.Value(), AssetBrowserItemContextMenuName);
     if (registered) {
-        registered = registry.RegisterMenu(owner.Value(), AssetBrowserAreaContextMenuName);
+        registered = registry.RegisterMenu(owner.Value(), AssetBrowserAddNewContextMenuName);
+    }
+
+    // 빈 자리 메뉴는 Add 메뉴를 물려받고 그 뒤에 History를 둔다(UE SAssetView 빈 자리 메뉴가
+    // AddNewContextMenu를 채운다).
+    if (registered) {
+        registered = registry.RegisterMenu(owner.Value(), AssetBrowserAreaContextMenuName,
+                                           {.parent = AssetBrowserAddNewContextMenuName});
     }
 
     // 묶음 순서가 메뉴 순서다(25.5절 7 — 묶음 사이 구분선은 BeginSection이 넣는다).
@@ -28,6 +47,7 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
         StringView menu;
         StringView name;
         AssetBrowserMenuSection section;
+        Text heading{};
     } sections[] = {
         {AssetBrowserItemContextMenuName, AssetBrowserFolderSection,
          AssetBrowserMenuSection::Folder},
@@ -36,10 +56,16 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
          AssetBrowserMenuSection::Reimport},
         {AssetBrowserItemContextMenuName, AssetBrowserExploreSection,
          AssetBrowserMenuSection::Explore},
+        {AssetBrowserAddNewContextMenuName, AssetBrowserNewFolderSection,
+         AssetBrowserMenuSection::NewFolder, AddFolderHeadingText},
+        {AssetBrowserAddNewContextMenuName, AssetBrowserGetContentSection,
+         AssetBrowserMenuSection::GetContent},
+        {AssetBrowserAddNewContextMenuName, AssetBrowserNewBasicAssetSection,
+         AssetBrowserMenuSection::NewBasicAsset, AddBasicHeadingText},
+        {AssetBrowserAddNewContextMenuName, AssetBrowserNewAdvancedAssetSection,
+         AssetBrowserMenuSection::NewAdvancedAsset, AddAdvancedHeadingText},
         {AssetBrowserAreaContextMenuName, AssetBrowserHistorySection,
          AssetBrowserMenuSection::History},
-        {AssetBrowserAreaContextMenuName, AssetBrowserCreateSection,
-         AssetBrowserMenuSection::Create},
     };
     for (const auto& item : sections) {
         if (!registered) {
@@ -48,7 +74,7 @@ Result<MenuOwnerToken> RegisterAssetBrowserMenus(MenuRegistry& registry,
 
         const AssetBrowserMenuSection section = item.section;
         registered = registry.AddDynamicSection(
-            owner.Value(), item.menu, {.name = item.name},
+            owner.Value(), item.menu, {.name = item.name, .heading = item.heading.Clone()},
             {.menu = MenuDynamicFill::CreateLambda(
                  [section](ui::MenuBuilder& menu,
                            const MenuFillContext& context) noexcept -> Result<void> {

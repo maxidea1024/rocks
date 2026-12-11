@@ -651,6 +651,26 @@ ui::PointerReply AssetBrowserView::OnPointerEvent(const ui::PointerEvent& event)
     return {.handled = true};
 }
 
+void AssetBrowserView::ArrangePendingForSelfTest() noexcept {
+    const ui::Geometry placed = GetGeometry();
+    const ui::Geometry geometry =
+        placed.size.x > 0 && placed.size.y > 0
+            ? placed
+            : ui::Geometry::Root(SelfTestArrangeSize, ui::AffineTransform2D{1, 0, 0, 1, 0, 0});
+    for (uint32 pass = 0; pendingKey_ != 0 && pass <= AssetBrowserRevealMaxArranges; ++pass) {
+        InvalidateLayout();
+        if (auto arranged = Arrange(geometry); !arranged) {
+            Log::Warning(LogAssetBrowser, "The Asset Browser self-test layout failed ({Error})",
+                         ErrorCodeName(arranged.Error()));
+        }
+    }
+
+    // 정한 크기로 배치했으면 다음 실제 배치가 다시 하게 둔다(행은 그때까지 남는다).
+    if (placed.size.x <= 0 || placed.size.y <= 0) {
+        InvalidateLayout();
+    }
+}
+
 bool AssetBrowserView::CheckActions() noexcept {
     bool passed = true;
     const auto expect = [&passed](bool condition, StringView check) noexcept {
@@ -738,19 +758,7 @@ bool AssetBrowserView::CheckActions() noexcept {
            "the Rename chord runs the Asset Browser Rename command");
     expect(ShortcutOf(GenericDeleteCommand).key == input::Key::Delete,
            "the Asset Browser menu shows the Delete binding");
-    const ui::Geometry placed = GetGeometry();
-    const ui::Geometry geometry =
-        placed.size.x > 0 && placed.size.y > 0
-            ? placed
-            : ui::Geometry::Root(SelfTestArrangeSize, ui::AffineTransform2D{1, 0, 0, 1, 0, 0});
-    for (uint32 pass = 0; pendingKey_ != 0 && pass <= AssetBrowserRevealMaxArranges; ++pass) {
-        InvalidateLayout();
-        if (auto arranged = Arrange(geometry); !arranged) {
-            Log::Warning(LogAssetBrowser, "The Asset Browser self-test layout failed ({Error})",
-                         ErrorCodeName(arranged.Error()));
-        }
-    }
-
+    ArrangePendingForSelfTest();
     AssetBrowserAssetRow* row = AssetRowFor(asset->viewKey);
     ui::InlineEditableText* editor = row ? row->NameEditor() : nullptr;
     expect(editor != nullptr && editor->IsInEditMode() && !editor->IsReadOnly(),
@@ -760,10 +768,6 @@ bool AssetBrowserView::CheckActions() noexcept {
         expect(!editor->IsInEditMode() && editor->IsReadOnly() &&
                    editor->GetText() == asset->Name(),
                "Escape restores the name and the read-only label");
-    }
-
-    if (placed.size.x <= 0 || placed.size.y <= 0) {
-        InvalidateLayout();
     }
 
     return passed;

@@ -455,6 +455,44 @@ Result<void> AssetBrowserModel::Rebuild(EditorAssetSession& session, TypeRegistr
         }
     }
 
+    // 색인 폴더다(빈 폴더 포함 — Docs/Design/RocksStrata/33-AssetKinds.ko.md 33.12절 4). 비교 키
+    // 순이라 부모가 자식보다 먼저 온다. 패키지 경로에서 나온 폴더와 같은 키는 하나다.
+    Array<const AssetIndexFolder*> indexFolders(allocator_);
+    for (const AssetMount mount : BrowserMountOrder) {
+        if (!layout.HasMount(mount)) {
+            continue;
+        }
+
+        indexFolders.Clear();
+        if (auto listed = session.Service().Index().Folders(mount, indexFolders); !listed) {
+            Clear();
+            return listed;
+        }
+
+        for (const AssetIndexFolder* folder : indexFolders) {
+            const StringView key = folder->key.View();
+            usize slash = key.ByteCount();
+            while (slash > 0 && key.Data()[slash - 1] != '/') {
+                --slash;
+            }
+
+            const uint32 parent =
+                slash > 0 ? FindFolderByKey(key.SliceBytes(0, slash - 1)) : AssetBrowserNoFolder;
+            if (parent == AssetBrowserNoFolder) {
+                Log::Error(LogAssetBrowser,
+                           "Indexed folder '{Path}' has no parent folder in the Asset Browser; it "
+                           "is not shown",
+                           folder->path.View());
+                continue;
+            }
+
+            if (auto added = FindOrAddFolder(folder->path.View(), key, parent, mount); !added) {
+                Clear();
+                return Result<void>::Failure(added.Error());
+            }
+        }
+    }
+
     Array<const AssetIndexEntry*> entries(allocator_);
     if (auto listed = session.Service().Index().ListUnder(StringView(), true, entries); !listed) {
         Clear();

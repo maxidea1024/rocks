@@ -33,6 +33,9 @@ inline constexpr usize AssetBrowserReferencerListLimit = 20;
 inline constexpr StringView AssetBrowserImportNamePrefix = "Asset";
 // "New Level"이 만드는 레벨의 기본 이름이다(24장 STD68 — 차 있으면 NewLevel1…).
 inline constexpr StringView AssetBrowserNewLevelName = "NewLevel";
+// "New Folder"가 만드는 폴더의 기본 이름이다(33.12절 4 — UE SContentBrowser "NewFolder", 차 있으면
+// NewFolder1…).
+inline constexpr StringView AssetBrowserNewFolderName = "NewFolder";
 
 // Asset Browser 조작 흐름이다(Docs/Design/RocksStrata 22.5절 ST8a5b 1 — 창 없는 클래스,
 // EditorTests가 시험한다): 세션 조작(이름 바꾸기·복제·삭제·되돌리기·임포트)을 부르고, 물음과 실패
@@ -88,6 +91,11 @@ public:
     // renameFirst다(되돌리기는 Create 단계 하나). 오류는 Rename과 같다 — 세션 실패(`/Game` 밖
     // InvalidArgument 포함)는 prompter로 알린다.
     Result<void> CreateLevel(StringView folder, DoneCallback&& onDone) noexcept;
+    // folder(`/Game` 아래 논리 폴더) 안에 빈 폴더를 만든다(33.12절 4 — 세션 AddFolder(<folder>/
+    // NewFolder), 차 있으면 복제 이름 규칙으로 NewFolder1…). 결과 select는 만든 폴더이고
+    // renameFirst다(되돌리기 기록 없음 — UE와 같다). 오류는 Rename과 같다 — `/Game` 밖은
+    // InvalidArgument 실패 알림이다.
+    Result<void> CreateFolder(StringView folder, DoneCallback&& onDone) noexcept;
     // paths(에셋)를 지운다(22.5절 ST8a5b 4): 열린 dirty가 있으면 편집 버리기를 한 번 묻고, 고른 것
     // 밖 참조자 목록과 함께 삭제를 확인한 뒤, 참조자 먼저 순서로 하나씩 세션 Delete(peers = 고른
     // id)를 부른다. 오류는 Rename과 같다.
