@@ -7,6 +7,7 @@
 #include <UiWidget/Core/WidgetTree.generated.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::ui {
 
@@ -20,11 +21,6 @@ ObjectHandle Widget::ToolTipWidget() const noexcept {
 
 Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const Text& text,
                                   ObjectHandle custom) noexcept {
-    TextPersistentView fallback;
-    if (text.IsValid()) {
-        (void)text.TryGetPersistentForm(fallback);
-    }
-
     if (!custom.IsNull()) {
         auto target = objects.ResolveForWrite<Widget>(objects.OwnerAccess(), custom);
         if (!target) {
@@ -71,7 +67,7 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
                     return built ? Result<SharedPtr<Element>>::Success(tip.Value())
                                  : Result<SharedPtr<Element>>::Failure(built.Error());
                 }),
-            Text::FromValue(fallback.source), true);
+            text, true);
     }
 
     if (!text.IsValid()) {
@@ -99,17 +95,12 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
                     return Result<SharedPtr<Element>>::Failure(ErrorCode::NotReady);
                 }
 
-                auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
-                if (!label) {
-                    return Result<SharedPtr<Element>>::Failure(label.Error());
-                }
-
                 // 글자 툴팁 상자다(UE UWidget::SetToolTipText — SToolTip, Widget.cpp 552행).
                 // 글자 크기는 활성 "ToolTip"이다(공장은 owner가 소유하고 다른 요소로 옮기지
-                // 않으므로 owner 참조가 산다).
-                auto shaped = shaper->Shape(*label.Value(), body, ToolTipTextSize(owner));
-                if (!shaped) {
-                    return Result<SharedPtr<Element>>::Failure(shaped.Error());
+                // 않으므로 owner 참조가 산다). 레이블은 글자에 묶여 열린 툴팁도 창 언어를 따른다.
+                auto label = MakePlainLabel(allocator, shaper, body, ToolTipTextSize(owner));
+                if (!label) {
+                    return Result<SharedPtr<Element>>::Failure(label.Error());
                 }
 
                 auto tip = SharedPtr<ToolTip>::TryMake(allocator, allocator);
@@ -121,7 +112,7 @@ Result<void> Widget::ApplyToolTip(ObjectRegistry& objects, Element& owner, const
                 return built ? Result<SharedPtr<Element>>::Success(tip.Value())
                              : Result<SharedPtr<Element>>::Failure(built.Error());
             }),
-        Text::FromValue(fallback.source), false);
+        text, false);
 }
 
 Result<void> Widget::SetToolTipText(ObjectRegistry& objects, const Text& text) noexcept {

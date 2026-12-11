@@ -65,8 +65,10 @@ PF7c2c의 세부(결과 칸·undo 재료·Entity 고치기 부품)는 PF7c2b 뒤
   - 비variant 층 머리 가운데 `nestedAdded`가 0인 것은 `copied.nested`의 `instanceGuid` 가운데 하나여야 한다. 아니면 `InvalidArgument`다.
   - `nestedAdded` 층 머리가 `copied.nested` instanceGuid와 같으면 `InvalidArgument`다(NodeGuid 유일 — 같은 인스턴스 수집은 그런 S를 내지 않는다).
   - variant면 층이 정확히 하나(head 빈 Guid)이고 `crossFixes`가 비어야 한다.
+  - 층 목록 모양: 층이 없거나 `layers[0]`이 본문 층(head 빈 Guid·`nestedAdded` 0)이 아니거나, 나머지 층 head가 빈 Guid이거나 GuidLess 오름차순(겹침 없음)이 아니거나, 새 중첩 배치 층의 `prefab`이 비면 `InvalidArgument`다(개정 115).
   - 위반은 Error 로그와 `PrefabApplySkipped` 진단 없이 실패다(plan과 저장물이 어긋난 호출자 계약 위반).
-- **병합 먼저**: 모든 병합(variant R, 중첩 R_i)과 층 원형 만들기를 어떤 spawn보다 먼저 끝낸다. 병합이 실패하면 World에 아무것도 남지 않는다.
+- **새 중첩 배치 재료**(개정 115): `PrefabApplyLayer`에 `prefab`(AssetId)·`transform`을 더한다. 나누기가 새 중첩 배치 층(`nestedAdded` ≠ 0)이면 그 NestedInstance 항목의 값을 복사한다. 열기는 plan 없이 `PrefabApplyLayers`만 받으므로 `nestedAdded` 번호로 S를 읽을 수 없다. `nestedAdded`는 진단·추적용으로 남긴다.
+- **병합 먼저**: 모든 병합(variant R, 중첩 R_i)과 층 원형 만들기를 어떤 spawn보다 먼저 끝낸다. 병합이 실패하면 World에 아무것도 남지 않는다. 새 중첩 배치의 원형 공급(`ResolvePrefabPlacement` — `baseRevision`을 얻는다), 본문 원형 B 해석, 본문 칸 검사, 행 목록 만들기(거르기·교차 고침 변환)도 같은 자리에서 spawn 전에 끝낸다(개정 115). 계약 위반이 중첩을 만든 뒤에 드러나 파괴 대기만 남기지 않게 한다.
 - **variant**:
   - `layer`는 기준 원형 Q에 V의 추가 중첩과 S_V의 추가 중첩을 함께 붙인 층 원형이다. S_V는 인스턴스 I가 스스로 더한 중첩 G를 V 추가 항목으로 담고(16.29.11절), 그 G 층 노드 `([G], x)` 주소를 원형 칸으로 쓴다. 16.29.9절의 `MakePlacementLayeredArchetype(Q, V)`만으로는 이 노드가 `layer`에 없어 병합 계약 위반이다.
   - 그래서 V와 S_V의 NestedInstance 추가 항목만 담은 임시 집합(`archetypeNodes` 0)을 만들어 `MakePlacementLayeredArchetype`에 넘긴다. 둘 다 없으면 Q 그대로다.
@@ -85,6 +87,7 @@ PF7c2c의 세부(결과 칸·undo 재료·Entity 고치기 부품)는 PF7c2b 뒤
   - 본문 집합 원형 칸(교차 고침 referrer든 항목 주소든)이 B에 없으면 계약 위반 `InvalidArgument`다. 본문 층 칸은 경로가 비고 A 본문 노드 = B 노드이며, 고아 칸은 나누기가 넣지 않는다(16.29.11절). 놓기의 `PrefabOverrideOrphaned` 진단까지 가지 않게 열기가 먼저 본다.
   - **저장 행 거르기**: 저장물 행 가운데 본문 집합이 덮는 자리의 행은 넘기지 않는다. 놓기는 집합을 Stage 안에서 먼저 적용하고 행을 그 뒤에 쓴다. 그래서 거르지 않으면 인스턴스에서 바꾼 참조(다른 본문 노드·null)를 옛 행이 다시 덮는다. 배열 통째 값이 길이를 바꾸면 옛 행의 원소 index가 범위를 벗어나 열기가 실패한다.
     - 거르는 조건: 행 referrer 노드가 본문 집합에서 지운 노드이거나, 그 노드 주소의 값 항목 경로(필드 Guid 열)와 행 경로의 필드 열이 접두로 겹친다(어느 쪽이든, 같음 포함).
+    - 지운 노드의 Outer 자손이 referrer인 행은 거르지 않는다. 놓기에서 그 노드 handle이 null이라 대상을 찾기 전에 건너뛴다(PF7c2a).
     - 그 자리의 지금 참조가 중첩 노드면 교차 고침 행이 대신한다(교차 고침은 그 값 항목에서 나온다).
     - key 항목은 거르지 않는다. 행은 Map·Set 원소 안 자리를 담지 않는다(`IsPrefabCrossReferenceSlot`).
   - 행 대상은 지금 `ResolveRowTarget`이 찾는다. 경로 머리로 중첩 인스턴스(새 G 포함 — 본문보다 먼저 spawn한다)를 찾고, 나머지 경로·NodeGuid는 `FindPrefabNode`가 찾는다. `([h], X)`처럼 남은 경로가 빈 추가 노드는 그 기록의 `added`로 찾는다.
@@ -104,6 +107,12 @@ PF7c2c의 세부(결과 칸·undo 재료·Entity 고치기 부품)는 PF7c2b 뒤
   - `PrefabApplyOpen_BodylessAddsActor`: 본문 없는 P에 본문 추가 Actor가 놓이고 저장된다.
   - `PrefabApplyOpen_RejectsMismatch`: variant 표지 다름·variant 층 둘·없는 중첩 머리·G NodeGuid 겹침, 병합 실패는 World에 아무것도 남기지 않는다.
   - `PrefabApplyOpen_BodyFailureDestroysNested`: 새 G spawn 뒤 본문 놓기가 실패하면 G가 파괴 요청되고 out이 빈다.
+- **구현 메모**(개정 115):
+  - 열기 순서: 입력 모양 → (variant면 `OpenVariant`가 병합 뒤 spawn) → 중첩 병합·새 배치 공급 → 본문 원형 해석·본문 칸 검사·행 목록 → 저장 중첩 spawn → 새 중첩 배치 spawn(head 순) → 본문 놓기다. 앞 네 단계의 실패는 World를 건드리지 않는다.
+  - variant 병합 층 원형 재료는 V와 S_V의 NestedInstance 추가 항목(주소 포함 사본)만 담은 원형 칸 없는 집합이다. spawn은 R로 다시 층 원형을 만든다(R이 V의 G를 지웠으면 층 원형 층 표가 R과 같아야 하므로 병합 층 원형을 다시 쓰지 않는다).
+  - 행 목록은 거른 저장 행 사본 뒤에 교차 고침 행을 붙인다. 행 쓰기는 순서를 요구하지 않는다.
+  - 시험 장면: P = 본문 link·keeper·doomed + 저장 중첩 Pair N(O_N에 추가 Component X), I = Duo를 층 G로 더한 P 인스턴스에서 본문·중첩·층 값, 삭제, 추가 Component 셋, link 참조 셋, 최상위 Actor를 바꿔 모두 고른다. variant 장면은 Pair variant V(선택적으로 G1)와 G를 더한 I다.
+  - 리뷰로 더한 시험: `PrefabApplyOpen_RowsKeptForOtherField`(같은 referrer의 행 자리가 아닌 필드만 고치면 옛 행이 남는다 — 거르기 음성 사례), `PrefabApplyOpen_NestedLayeredMerged`(O_N에 추가 중첩이 있는 저장 중첩의 병합 층 원형). `RejectsMismatch`는 입력 모양·본문 칸 계약 분기 전부와 variant 병합 실패를, `SavedRowOverridden`은 지운 노드 Outer 자손 referrer 행을, `NewNestedPlacement`는 revision 경고 없음을 본다.
 
 ##### PF7c2c 마무리(줄기)
 

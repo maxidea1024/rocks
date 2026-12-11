@@ -2,6 +2,7 @@
 #include <TestSupport/Test.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Popups/ToolTip.h>
+#include <UiFramework/Text/TextLabel.h>
 #include <UiWidget/Layout/BorderWidget.generated.h>
 #include <UiWidget/Text/TextLabelWidget.generated.h>
 #include <UiWidget/Core/WidgetTree.generated.h>
@@ -35,6 +36,21 @@ public:
         return label.SetShapedText(view.source, {clusters, count}, {}, size, false);
     }
 };
+
+// root 아래 첫 글자 레이블이다.
+const TextLabel* FindTipLabel(Element& root) noexcept {
+    if (auto* label = ElementCast<TextLabel>(&root)) {
+        return label;
+    }
+
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        if (const TextLabel* found = FindTipLabel(*root.ChildAt(i))) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
 
 } // namespace
 
@@ -70,6 +86,10 @@ TEST(UiWidget_ToolTipsUseToolTipBoxes) {
     auto plain = element.Value()->MakeToolTip();
     REQUIRE(plain);
     CHECK(StaticElementCast<ToolTip>(*plain.Value()).GetStyle() == DefaultToolTipStyle());
+    // 상자 글자는 툴팁 Text에 묶인다(열린 툴팁도 창 언어를 따른다 — LZ2c4).
+    const TextLabel* tipText = FindTipLabel(*plain.Value());
+    REQUIRE(tipText);
+    CHECK(tipText->IsTextBound() && tipText->GetText() == "Saves");
     // 사용자 위젯 툴팁은 바탕·여백 없는 상자에 담는다(UE SToolTip TextMargin 0, BorderImage null).
     REQUIRE(label->SetToolTip(objects, contentHandle.Value().Handle()));
     auto first = element.Value()->MakeToolTip();

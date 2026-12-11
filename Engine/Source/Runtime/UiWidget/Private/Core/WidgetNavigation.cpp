@@ -148,7 +148,7 @@ Result<void> Widget::ApplySemantics(ObjectRegistry& objects, Element& element) n
     }
 
     auto accessible = ApplyAccessibility(
-        objects, element, accessibleText_, accessibleSummaryText_,
+        element, accessibleText_, accessibleSummaryText_,
         static_cast<AccessibleBehavior>(accessibleBehavior_),
         static_cast<AccessibleBehavior>(accessibleSummaryBehavior_), childrenAccessible_);
     if (!accessible) {
