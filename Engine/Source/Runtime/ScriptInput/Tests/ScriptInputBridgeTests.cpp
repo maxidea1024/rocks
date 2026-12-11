@@ -576,6 +576,40 @@ TEST(ScriptInput_ActionLiterals) {
     CHECK(runtime.Host().Bind(value, reason).IsOk());
 }
 
+// 액션 id 변환(ScriptRuntime 23장 27.13절 g5-D2): 사전 번호 host 값 ↔ 액션 실효 id(`IdOf`·
+// `FindById`). 리터럴 값과 엔진 id가 왕복하고, 사전에 없는 번호·id는 원인 로그 뒤 거부다.
+TEST(ScriptInput_ActionIds) {
+    Logs logs;
+    Fixture fixture;
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ScriptHost& host = fixture.session.Runtime()->Host();
+    const input::ActionNameIndex fire = fixture.actions.Find("Fire");
+    REQUIRE(fire != input::NoActionName);
+    const Guid fireId = fixture.actions.IdOf(fire);
+    const uint64 fireValue = MakeScriptHostValue(ScriptHostValueKind::InputAction, fire);
+
+    Guid id{};
+    CHECK(host.HostValueToId(ScriptHostValueKind::InputAction, fireValue, "Probe", id));
+    CHECK(id == fireId);
+    auto back = host.HostValueOfId(ScriptHostValueKind::InputAction, fireId, "Probe");
+    REQUIRE(back);
+    CHECK(back.Value() == fireValue);
+    const Guid jumpId = fixture.actions.IdOf(fixture.actions.Find("Jump"));
+    auto jump = host.HostValueOfId(ScriptHostValueKind::InputAction, jumpId, "Probe");
+    REQUIRE(jump);
+    CHECK(jump.Value() != fireValue);
+
+    const uint64 unknownValue =
+        MakeScriptHostValue(ScriptHostValueKind::InputAction, ScriptHostValueIndexMask);
+    CHECK(host.HostValueToId(ScriptHostValueKind::InputAction, unknownValue, "Probe", id).Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(host.HostValueOfId(ScriptHostValueKind::InputAction, Guid{0x51, 0x52}, "Probe").Error() ==
+          ErrorCode::InvalidArgument);
+    CHECK(logs.Contains("which its bridge does not know"));
+    CHECK(logs.Contains("is not known to host value kind"));
+}
+
 // 사전 없는 bridge는 리터럴을 쓰는 모듈을 묶지 못한다(원인 로그 — World 초기화 실패).
 TEST(ScriptInput_NoDictionaryRefusesLink) {
     Logs logs;

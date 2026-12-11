@@ -2684,13 +2684,13 @@ bool ScriptHost::IsCVarRefClassField(const sparks::BytecodeModule& bytecode,
 
 bool ScriptHost::IsVmOnlyClassField(const sparks::BytecodeModule& bytecode,
                                     const sparks::BytecodeTypeField& field) noexcept {
-    return (field.flags & sparks::BytecodeFieldHeld) != 0 ||
-           IsInputActionClassField(bytecode, field) || IsCVarRefClassField(bytecode, field);
+    // InputAction 필드는 엔진 필드다(23장 27.13절 g5-D3 — 20장 c2-D4의 VM 전용 예외를 걷었다).
+    return (field.flags & sparks::BytecodeFieldHeld) != 0 || IsCVarRefClassField(bytecode, field);
 }
 
 void ScriptHost::OnFieldWritten(uint64 handle, const sparks::VmLinkedModule& module, uint32,
                                 uint32 field) noexcept {
-    // VM 전용 필드(유지 자원 — 10절, InputAction — 20장 c2-D4)는 엔진 필드가 아니다. FieldId로
+    // VM 전용 필드(유지 자원 — 10절, CVarRef — 21장 d-D9)는 엔진 필드가 아니다. FieldId로
     // runtime에 넘긴다(옛 revision 번호·다른 모듈 기반 필드도 같은 FieldId다).
     const sparks::BytecodeModule& bytecode = module.Module();
     if (writeSink_ == nullptr || field >= bytecode.classFields.Size() ||

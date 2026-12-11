@@ -3,6 +3,7 @@
 ## 개정 이력
 
 - 개정 4(2026-12-02): EI2a 구현(5절).
+- 개정 181(2026-12-12): EI5g5a 구현(23장 27.14절 — `InputAction` 클래스 필드는 Guid 엔진 필드, `@edit`·`@save`·`@net` 수용, host 값 id 변환(`ScriptHostValueIds`·`HostValueToId`·`HostValueOfId`), ScriptInput 사전 공급, c2-D4 VM 전용 예외 걷음).
 - 개정 180(2026-12-12): EI5g5 상세(23장 27.13절 — `InputAction` 필드의 엔진 칸은 액션 실효 id Guid, host 값 id 변환 확장점, g5a 클래스 필드·g5b struct 멤버·컨테이너, c2-D4 VM 전용 예외를 걷음).
 - 개정 179(2026-12-12): EI5g4d 구현(23장 27.12절 — `Class<T>` `==`, Set 원소·Map 키·값, 엔진 컨테이너 키 읽기 정정, ExternalFieldStorage XF10e).
 - 개정 178(2026-12-12): EI5g4d 상세(23장 27.11절 — `Class<T>` `==`(SL 3.3), Core 형식 지움 ClassRef 키(XF10e), host Set·Map `Class<T>`, binding Set 원소·Map 키).
