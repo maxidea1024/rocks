@@ -156,10 +156,11 @@ Result<void> TextLabel::PlanElision() noexcept {
 
     elided_ = true;
     const auto& area = GetGeometry();
-    const Vec2 shadow = shadowColor_.a > 0 && !glyphs_.IsEmpty() ? shadowOffset_ : Vec2{};
-    const float left = metrics_.margin.x + math::Max(0.0f, -shadow.x);
-    const float width = area.size.x - left - metrics_.margin.z - math::Max(0.0f, shadow.x);
-    const float bottom = area.size.y - metrics_.margin.w - math::Max(0.0f, shadow.y);
+    // 그림자·외곽선 여백은 배치와 같은 공용 값이다(45.2절 4항).
+    const Vec4 ink = glyphs_.IsEmpty() ? Vec4{} : CurrentInkMargin();
+    const float left = metrics_.margin.x + ink.x;
+    const float width = area.size.x - left - metrics_.margin.z - ink.z;
+    const float bottom = area.size.y - metrics_.margin.w - ink.w;
     const auto lines = layout_.Lines();
     if (width <= 0 || lines.IsEmpty() || lines[0].y >= bottom) {
         return Result<void>::Success();
@@ -244,7 +245,9 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
     // 표지는 그 줄 기준선에 맞춘다(표지 글꼴 기준선 — 27.9절).
     const auto markerLines = ellipsisMarker_->layout_.Lines();
     const float markerBaseline = markerLines.IsEmpty() ? 0.0f : markerLines[0].baseline;
-    const auto pass = [&](bool isShadow) noexcept -> Result<void> {
+    // 그림자는 한 번에, 글자는 단계(바탕 → 외곽선 → 채움)마다 모든 구간·표지를 그린다(45.2절
+    // 7항). phase는 글자 pass에서만 쓴다.
+    const auto pass = [&](bool isShadow, SpanPhase phase) noexcept -> Result<void> {
         const Vec2 offset = isShadow ? shadowOffset_ : Vec2{};
         const LinearColor tint = isShadow ? LinearColor(shadowColor_.r, shadowColor_.g,
                                                         shadowColor_.b, shadowColor_.a * color.a)
@@ -258,7 +261,8 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
             auto content =
                 area.MakeChild(area.size, {1, 0, 0, 1, run.shift + offset.x, offset.y}, {}, {});
             if (!isShadow) {
-                auto drawn = PaintSpan(list, content, layer, line, run.first, run.count, color);
+                auto drawn =
+                    PaintSpan(list, content, layer, line, run.first, run.count, color, phase);
                 if (!drawn) {
                     return drawn;
                 }
@@ -272,21 +276,30 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
 
             const usize begin = visualGlyphStarts_[line.firstVisual + run.first];
             const usize end = visualGlyphStarts_[line.firstVisual + run.first + run.count];
-            auto drawn = list.TryAddGlyphRun(content, {positioned_.Data() + begin, end - begin},
-                                             tint, layer, false);
+            auto drawn = PaintShadowGlyphs(list, content, {positioned_.Data() + begin, end - begin},
+                                           tint, layer);
             if (!drawn) {
                 return drawn;
             }
         }
 
+        // 표지는 이 레이블의 외곽선·그림자 규칙으로 그린다(UE는 같은 글꼴로 표지를 셰이핑한다 —
+        // 45.2절 7항).
+        if (!isShadow && phase == SpanPhase::Background) {
+            return Result<void>::Success();
+        }
+
+        const auto markerGlyphs = ellipsisMarker_->positioned_.View();
         for (const MarkerPlace& place : markers_) {
             const auto& line = lines[place.line];
             auto marker = area.MakeChild(area.size,
                                          {1, 0, 0, 1, place.x + offset.x,
                                           line.y + line.baseline - markerBaseline + offset.y},
                                          {}, {});
-            auto drawn = list.TryAddGlyphRun(marker, ellipsisMarker_->positioned_.View(), tint,
-                                             layer, !isShadow);
+            auto drawn = isShadow ? PaintShadowGlyphs(list, marker, markerGlyphs, tint, layer)
+                         : phase == SpanPhase::Outline
+                             ? PaintOutlineGlyphs(list, marker, markerGlyphs, layer)
+                             : list.TryAddGlyphRun(marker, markerGlyphs, tint, layer);
             if (!drawn) {
                 return drawn;
             }
@@ -301,11 +314,16 @@ Result<void> TextLabel::PaintOverflow(PaintList& list, int32 layer) const noexce
     }
 
     if (shadow != Vec2{}) {
-        painted = pass(true);
+        painted = pass(true, SpanPhase::Content);
     }
 
-    if (painted) {
-        painted = pass(false);
+    const SpanPhase phases[] = {SpanPhase::Background, SpanPhase::Outline, SpanPhase::Content};
+    for (const SpanPhase phase : phases) {
+        if (!painted) {
+            break;
+        }
+
+        painted = pass(false, phase);
     }
 
     list.PopClip();

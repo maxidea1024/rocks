@@ -49,12 +49,16 @@ public:
     Result<void> SetText(TextLabel& label, StringView value, int32 pixelHeight) noexcept;
 
     // value를 글꼴 지정(typeface·96 DPI 포인트 크기 — UE FSlateFontInfo)으로 shaping해 label에
-    // 넣는다.
+    // 넣는다. 글자만 바꾸고 외곽선(font.outline)은 넣지 않는다(Docs/Design/UiToolkit 45.2절 3항 —
+    // 크기만 받는 TextShaper::Shape도 이 함수를 부른다). 외곽선은 TextLabel::SetOutline이나
+    // BindText로 준다.
     Result<void> SetText(TextLabel& label, StringView value, const FontStyle& font) noexcept;
 
     // 글꼴이 섞인 문단을 run대로 셰이핑해 label에 넣는다(Docs/Design/UiToolkit 27.6절 — 공용
     // text::ShapeParagraphRuns). 클러스터는 run 글꼴 기준선 값을 싣고, 장식에 클러스터 글꼴의
     // 밑줄 자리·두께를 채운다(다른 장식 칸은 비어 있다). 실패하면 label은 이전 텍스트를 유지한다.
+    // run마다 다른 외곽선은 아직 없어서, 보이는 외곽선이 든 run·기본 글꼴은 Unsupported다(45.2절
+    // 12항 — 레이블 전체 외곽선은 TextLabel::SetOutline).
     Result<void> ShapeRuns(TextLabel& label, StringView plain, Span<const TextShapeRun> runs,
                            const ParagraphShapeOptions& options) noexcept;
 
@@ -68,7 +72,8 @@ public:
 
     // GlyphResolver: source 글리프를 scale 배율로 cache에 넣은 자리다. Initialize 전이면
     // NotReady다.
-    Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale) noexcept override;
+    Result<ResolvedGlyph> Resolve(const PaintGlyphSource& source, float scale,
+                                  const PaintGlyphOutline& outline) noexcept override;
 
 private:
     Result<void> Shape(TextLabel& label, StringView value, float size, StringView typeface,

@@ -96,7 +96,7 @@
      - 줄·구간마다 [바탕, 외곽선, 채움]을 그리면 다음 줄 외곽선이 윗줄 채움(내림 획)을 덮는다. 빠른 길과 모양이 달라져, 선택만 해도 글자가 바뀌어 보인다.
    - 말줄임 표지("…")는 이 레이블의 외곽선·그림자 규칙으로 그린다(UE는 같은 글꼴로 표지를 셰이핑한다). 표지의 글꼴 종류가 `ShapeEllipsis(fontSize)`라 다른 것은 기존 문제이고 이번 범위 밖이다.
 8. **색**
-   - 외곽선 색은 테마로 풀고, 알파에 레이블 색 알파를 곱한다. 그림자와 같은 규칙이라 글자를 흐리게 하면 외곽선도 함께 흐려진다. UE는 위젯 tint만 곱한다.
+   - 외곽선 색은 테마로 풀고, 레이블 색 알파는 곱하지 않는다(UE와 같다 — 위젯 tint만). `separateFillAlpha`의 목적이 채움만 반투명하게 하고 외곽선은 그대로 두는 것이기 때문이다. 요소 불투명도(render opacity·비활성)는 다른 상자처럼 `PaintList`가 곱한다.
    - 클러스터별 글자색(리치 텍스트 장식)은 외곽선 색을 바꾸지 않는다.
 9. **외곽선 그림자**(`applyToDropShadows`)
    - 그림자 pass는 외곽선 글리프를 그림자 색으로 그린다. 외곽선 그림자도 한 색 실루엣이다. UE 5.8의 "그림자 외곽선이 외곽선 색"은 따르지 않는다.
@@ -196,6 +196,23 @@
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| TX-OL | 45.2절 글자 외곽선 | 대기 |
+| TX-OL | 45.2절 글자 외곽선 | 구현(2026-12-11) — 아래 기록, 리뷰 반영 전 |
 | SH-BOX | 45.3절 상자 그림자 | 대기 |
 | SH-SHAPE | 45.4절 모양 그림자(설계 → 구현) | 대기 |
+
+TX-OL 구현 기록(2026-12-11):
+- UiCore
+  - `Styles/FontOutline.h`: `FontOutline`, `MaxFontOutlineSize`.
+  - `FontStyle.outline`.
+  - `GlyphResolver::Resolve`가 `PaintGlyphOutline`을 받는다.
+  - `PaintList::TryAddGlyphOutlineRun`, `GlyphOutlineMissing`, `GlyphOutlineFailures`.
+- UiWindowHost: `FontText::Resolve`가 외곽선 글리프를 래스터하고, 외곽선을 지원하지 않는 글꼴은 빈 결과를 낸다. `ShapeRuns`는 보이는 run 외곽선을 Unsupported로 거부한다.
+- UiFramework
+  - `TextLabel::SetOutline`·`GetOutline`, `InkMargin`(Reflow·MeasureText·PlanElision 공용).
+  - 그리는 순서: 그림자 → 외곽선 → 채움, 단계마다 모든 줄을 돈다. 생략 표지도 같은 순서다.
+- UiWidget: `TextLayoutWidget::SetTextOutline`과 속성 다섯(`outlineSize_`·`outlineColor_`·`outlineMitered_`·`outlineSeparateFillAlpha_`·`outlineApplyToDropShadows_`).
+- 시험
+  - UiCore: `GlyphSnapTests` 셋.
+  - UiFramework: `TextLabelOutlineTests` 넷.
+  - UiDemo self-test: `TextOutlineSelfTest`. 실제 FontText로 배율 1·2에서 외곽선 상자가 채움 상자보다 먼저, 더 크게 그려지는지 본다.
+- 갤러리 Text 탭 행 넷: Outline, mitered, hollow, with shadow. 스냅샷으로 직접 확인했다.
