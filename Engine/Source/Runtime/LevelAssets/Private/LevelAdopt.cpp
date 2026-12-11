@@ -2,6 +2,7 @@
 #include <LevelAssets/LevelAdopt.h>
 #include <LevelAssets/LevelDiagnostics.h>
 #include <World/Level.generated.h>
+#include <World/Navigation/NavigationSystem.h>
 #include <World/LevelSaveChecks.h>
 #include <World/WorldCreationPermit.h>
 
@@ -130,6 +131,11 @@ Result<LevelAdoption> AdoptLevelBody(Allocator& allocator, World& world, WorldBo
                    "references): {Error}",
                    checks.level.value, count, applied.Error());
         result.orphanedReferences = static_cast<uint32>(count);
+    }
+
+    // 편입이 끝났다(Navigation 5.5절 NV5d — 내비게이션 편입 창을 BeginPlay 전에 닫는다).
+    if (NavigationSystem* navigation = world.GetNavigationSystem(); navigation != nullptr) {
+        navigation->OnLevelAdopted(result.level);
     }
 
     return Result<LevelAdoption>::Success(result);

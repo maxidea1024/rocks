@@ -106,10 +106,13 @@ public:
     UiLaneRenderer(const UiLaneRenderer&) = delete;
     UiLaneRenderer& operator=(const UiLaneRenderer&) = delete;
 
-    // 렌더 lane에서 연다: UI 파이프라인(format 색 대상), 텍스처 slot, 그래프 자원 풀. 닫히거나 다른
-    // 집합으로 다시 만들 때까지 shaders에 lease를 잡는다(ShaderSetSlot — 교체로 Retire되어도 그
-    // 사이 파괴되지 않는다). project는 UI 머티리얼 묶음이 든 Project 셰이더 집합이다(없으면 null —
-    // 머티리얼 명령은 tint 단색, Warning 한 줄, 41.11절 6항). 있으면 Close까지 lease를 잡는다.
+    // 렌더 lane에서 연다: UI 파이프라인(format 색 대상), 텍스처 slot, 그래프 자원 풀. format은 창
+    // 대상(스왑 체인) 형식이다. 보관 표면·오프스크린 대상·장면 대상은 RGBA8UnormSrgb이므로 format이
+    // 그와 다르면 그 대상용 파이프라인 묶음을 하나 더 만든다(Docs/Design/UiToolkit 45.7절 SH-F3 —
+    // 둘 다 만들어야 성공한다). 두 형식 밖의 대상은 그 pass만 InvalidArgument로 거부한다. 닫히거나
+    // 다른 집합으로 다시 만들 때까지 shaders에 lease를 잡는다(ShaderSetSlot — 교체로 Retire되어도
+    // 그 사이 파괴되지 않는다). project는 UI 머티리얼 묶음이 든 Project 셰이더 집합이다(없으면 null
+    // — 머티리얼 명령은 tint 단색, Warning 한 줄, 41.11절 6항). 있으면 Close까지 lease를 잡는다.
     // 머티리얼 판정 문맥은 첫 AddPasses가 설치한다(렌더 handle 표가 필요하다 — 41.11절 b3b 1항).
     // builtins는 LUT Noise 머티리얼이 읽는 noise 시스템 텍스처의 원천인 내장 자원 팩이다(41.17절 —
     // 이 렌더러가 닫힐 때까지 산다). null이거나 준비 전이면 그런 머티리얼만 tint로 그리고 Error를
@@ -231,6 +234,13 @@ public:
 private:
     struct Pipelines;
 
+    // format으로 그리는 대상의 묶음이다(Docs/Design/UiToolkit 45.7절 SH-F3). 보관 형식이고 창
+    // 형식과 다르면 보관 형식 묶음, 아니면 창 묶음이다.
+    Pipelines& PipelinesFor(graphics::PixelFormat format) noexcept;
+    // 창 형식 묶음과(다르면) 보관 형식 묶음을 만든다. 실패하면 만든 것을 모두 Retire한다.
+    Result<void> BuildPipelineSets(graphics::Device& device, render::ShaderSet& shaders,
+                                   graphics::PixelFormat format, UniquePtr<Pipelines>& window,
+                                   UniquePtr<Pipelines>& surface) noexcept;
     // shaders로 UI 파이프라인·텍스처 slot을 pipelines에 만든다. 실패하면 만든 것을 Retire한다.
     Result<void> BuildPipelines(graphics::Device& device, render::ShaderSet& shaders,
                                 graphics::PixelFormat format, Pipelines& pipelines) noexcept;
@@ -264,7 +274,8 @@ private:
 
     Result<void> AddBatchPass(render::RenderGraph& graph, render::RenderLaneContext& context,
                               const UiFrameBatch& batch, uint32 width, uint32 height,
-                              UiMaterialTargetKind targetKind, const BatchTarget& target,
+                              UiMaterialTargetKind targetKind, graphics::PixelFormat format,
+                              const BatchTarget& target,
                               Span<const render::RenderHandle> producedTargets,
                               Span<const render::GraphTexture> producedTextures,
                               TraceScopeName& name) noexcept;
@@ -274,8 +285,10 @@ private:
                                     render::GraphTexture target,
                                     Span<const render::RenderHandle> producedTargets,
                                     Span<const render::GraphTexture> producedTextures) noexcept;
+    // format 대상 묶음의 배경 복사 텍스처 칸에서 width x height 텍스처를 꺼낸다.
     Result<graphics::TextureHandle> PrepareBackdrop(graphics::Device& device, uint32 width,
-                                                    uint32 height) noexcept;
+                                                    uint32 height,
+                                                    graphics::PixelFormat format) noexcept;
     WindowSurface* FindWindow(UiWindowSurfaceId id) noexcept;
 
     // --- 머티리얼(UiLaneRendererMaterials.cpp — 41.11절 b3b) ---
@@ -287,15 +300,19 @@ private:
     // arena 할당 실패.
     Result<Span<const detail::UiMaterialBinding*>>
     ResolveMaterials(render::RenderGraph& graph, graphics::Device& device,
-                     const UiFrameBatch& batch, UiMaterialTargetKind targetKind) noexcept;
-    Result<const detail::UiMaterialBinding*>
-    ResolveMaterial(render::RenderGraph& graph, graphics::Device& device,
-                    const DrawCommand& command, UiMaterialTargetKind targetKind) noexcept;
+                     const UiFrameBatch& batch, UiMaterialTargetKind targetKind,
+                     graphics::PixelFormat format) noexcept;
+    Result<const detail::UiMaterialBinding*> ResolveMaterial(render::RenderGraph& graph,
+                                                             graphics::Device& device,
+                                                             const DrawCommand& command,
+                                                             UiMaterialTargetKind targetKind,
+                                                             graphics::PixelFormat format) noexcept;
     detail::UiMaterialGpuState* PrepareMaterialState(graphics::Device& device, UiMaterialId id,
                                                      const UiMaterialRow& row) noexcept;
     detail::UiMaterialPipeline* PrepareMaterialPipeline(graphics::Device& device,
                                                         const UiMaterialRow& row, bool roundedBox,
-                                                        UiMaterialTargetKind targetKind) noexcept;
+                                                        UiMaterialTargetKind targetKind,
+                                                        graphics::PixelFormat format) noexcept;
     graphics::TextureHandle MaterialWhiteTexture(graphics::Device& device) noexcept;
     // 모르는 id·tint 로그를 id마다 한 번 남긴다.
     void ReportMaterial(UiMaterialId id, const UiMaterialRow* own,
@@ -330,6 +347,9 @@ private:
     UiMaterialTime materialTime_;
     graphics::PixelFormat format_ = graphics::PixelFormat::RGBA8UnormSrgb;
     UniquePtr<Pipelines> pipelines_;
+    // 보관 표면(SurfaceTargetFormat) 묶음이다. 창 형식이 보관 형식과 같으면 비고 pipelines_를
+    // 쓴다(45.7절 SH-F3).
+    UniquePtr<Pipelines> surfacePipelines_;
     UniquePtr<render::GraphResourcePool> pool_;
     Array<WindowSurface> windows_;
     platform::Mutex resultGate_;

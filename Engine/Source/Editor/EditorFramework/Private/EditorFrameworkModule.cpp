@@ -1,5 +1,6 @@
 #include "EditorFrameworkModule.h"
 
+#include "Shell/ProjectRebuildWindow.h"
 #include "Shell/ShellAssets.h"
 #include "Shell/ShellContent.h"
 #include "Shell/ShellExit.h"
@@ -344,6 +345,22 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     // 창 집합보다 먼저 만들어 나중에 부순다.
     ShellProgress progress(allocator, notifications, content.Value().progress.Get());
     progress.Initialize();
+    // 게임 모듈을 붙이지 못한 프로젝트의 다시 빌드 창이다(30장 30.4절 7 ST7d3 — 사람이 보는
+    // 실행만, 사람 없는 실행은 호스트가 이미 끝냈다). 창 단추가 가리키므로 창 집합보다 먼저 만들어
+    // 나중에 부순다.
+    UniquePtr<ProjectRebuildWindow> rebuildWindow;
+    if (args.projectRebuild.failed && !headless) {
+        auto made = UniquePtr<ProjectRebuildWindow>::TryMake(allocator, allocator, shaper.Value(),
+                                                             args.projectRebuild);
+        if (!made) {
+            Log::Error(LogEditorFramework, "The project rebuild window could not be made ({Error})",
+                       ErrorCodeName(made.Error()));
+            return ExitCode(ShellExit::WindowFailed);
+        }
+
+        rebuildWindow = Move(made.Value());
+    }
+
     ShellMenus shellMenus(menus, panels, layout, levels, fileNotices);
     if (auto registered = shellMenus.Register(); !registered) {
         Log::Error(LogEditorFramework, "The shell menus could not be registered ({Error})",
@@ -380,10 +397,16 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             return shellProgress->Pull();
         }));
     // 진행 창은 창 집합을 바꿔도 되는 프레임 갱신에서 열고 닫는다(28.5절 5 — 백그라운드 갱신은
-    // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다.
+    // live resize 바로 그리기에서도 불린다). 창 집합이 부서지기 전에 창을 닫고 뗀다. 다시 빌드
+    // 창도 같은 자리에서 열고 빌드 출력을 당긴다(30.4절 7 ST7d3).
     progress.AttachWindows(windows, shaper.Value(), content.Value().progressWindowStyle);
-    windows.SetFrameUpdate(Delegate<void()>::CreateLambda(
-        [shellProgress]() noexcept { shellProgress->SyncWindow(); }));
+    ProjectRebuildWindow* shellRebuild = rebuildWindow.Get();
+    windows.SetFrameUpdate(Delegate<void()>::CreateLambda([shellProgress, shellRebuild]() noexcept {
+        shellProgress->SyncWindow();
+        if (shellRebuild != nullptr) {
+            shellRebuild->Tick();
+        }
+    }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
@@ -495,6 +518,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     }
 
     levels.AttachWindow(windows, *primary.Value(), content.Value().root);
+    if (rebuildWindow) {
+        rebuildWindow->Attach(*content.Value().root, *primary.Value(),
+                              content.Value().statusText.Get());
+    }
 
     // 주 창 알림 목록을 달고 셸 알림 서비스에 붙인다(27장 STD92·STD94 — Show Log는 Output Log
     // 패널을 연다). 등록부보다 먼저 뗀다.
@@ -561,7 +588,7 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         return RunShellSelfTest(allocator, windows, *primary.Value(), content.Value(), panels,
                                 layout, outputLog, args.logs, menuBar, menus, extensions, assets,
                                 levels, commands, shortcuts, notifications, fileNotices, progress,
-                                elementTree, scratchProject);
+                                elementTree, scratchProject, shaper.Value());
     }
 
     if (args.snapshot) {
@@ -587,6 +614,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
         if (auto saved = layout.Save(); !saved) {
             return ExitCode(ShellExit::LayoutSaveFailed);
         }
+    }
+
+    // 다시 빌드 창의 Quit이다(13 — 30.4절 7 ST7d3).
+    if (rebuildWindow && rebuildWindow->ExitCode() != 0) {
+        return rebuildWindow->ExitCode();
     }
 
     return ExitCode(ShellExit::Success);

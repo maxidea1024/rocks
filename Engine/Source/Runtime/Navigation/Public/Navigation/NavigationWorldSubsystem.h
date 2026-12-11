@@ -202,6 +202,7 @@ public:
                                  const NavQueryFilter* filter = nullptr) noexcept override;
     // 레벨 navigation 데이터를 붙인다·뗀다(5.4·5.5절 — World가 부른다).
     void OnLevelAdopting(ObjectHandle level, Span<const uint8> data) noexcept override;
+    void OnLevelAdopted(ObjectHandle level) noexcept override;
     void OnLevelRemoving(ObjectHandle level) noexcept override;
     // level의 경계 volume tile을 레벨 데이터로 쓴다(5.6절 — 편집기 저장). 이 세션에서 짓지 않았으면
     // NotReady다. 성공 값은 대기 중·짓는 중 좌표 수다.
@@ -306,8 +307,17 @@ private:
     void ResetLevelAgents(uint64 replaced, bool all) noexcept;
     // 레벨 데이터가 하나라도 붙어 있는지다.
     bool LevelDataAttached() const noexcept;
-    // 데이터 모드(그 agent에 처음 붙인 뒤)에서 coord가 다시 지을 좌표인지다(쌓기에 있거나 base
-    // 경계 tile — 5.5절 NV5d). 데이터 모드가 아니면 참이다.
+    // 뗀 part 상자 안에서 쌓기 밖·남은 경계 밖 좌표의 tile(저장 때 빈 좌표를 다시 지은 것)을
+    // 지우고 미상주로 둔다(5.5절 NV5d).
+    void DropTilesLeftOutside(const navigation::NavLevelAgentPart& part) noexcept;
+    // agent가 데이터 모드(그 agent에 레벨 데이터를 처음 붙인 뒤)인지다.
+    bool DataModeCaptured(usize agent) const noexcept;
+    // 어느 agent든 데이터 모드인지다(전체 다시 짓기 대체 — 5.5절 NV5d).
+    bool AnyAgentCaptured() const noexcept;
+    // level에 데이터가 붙어 있는지다.
+    bool LevelHasData(ObjectHandle level) const noexcept;
+    // 데이터 모드에서 coord가 다시 지을 좌표인지다(쌓기에 있거나 navmesh 경계 — base와 붙은 레벨
+    // 상자의 합 — 안의 tile, 5.5절 NV5d). 데이터 모드가 아니면 참이다.
     bool TileLive(usize agent, NavTileCoord coord) const noexcept;
     // coord 쌓기 맨 위가 level의 tile인지다.
     bool TileTopOwnedBy(usize agent, NavTileCoord coord, ObjectHandle level) const noexcept;
@@ -322,6 +332,8 @@ private:
     void DropFrozenLevel(ObjectHandle level) noexcept;
     // 고정 형상을 살아 있는 범위만으로 다시 채운다.
     void CompactFrozenGeometry() noexcept;
+    // 버린 index가 살아 있는 것보다 많으면 다시 채운다.
+    void CompactFrozenGeometryIfWasteful() noexcept;
     // 컴포넌트 소유 Actor의 레벨이다(없으면 null).
     ObjectHandle LevelOfComponent(const PrimitiveComponent& primitive) const noexcept;
     // 붙이기·떼기가 agent의 짓는 중 job 결과를 무효로 한다.

@@ -395,6 +395,39 @@ struct UiLaneRenderer::Pipelines {
             }
         }
     }
+
+    // 셰이더를 바꿔 새로 만든 next의 파이프라인·slot을 넘겨받고 옛 파이프라인을 Retire한다. 배경
+    // 텍스처와 거리장 더미는 셰이더와 무관해 옛 것을 그대로 쓰고 next의 더미는 놓는다.
+    void Adopt(graphics::Device& device, Pipelines& next) noexcept {
+        graphics::PipelineHandle* const olds[] = {&solid,        &image,        &mask, &retained,
+                                                  &alphaMask,    &rounded,      &line, &blur,
+                                                  &blurResample, &blurUpsample, &glass};
+        graphics::PipelineHandle* const fresh[] = {
+            &next.solid,        &next.image,        &next.mask, &next.retained,
+            &next.alphaMask,    &next.rounded,      &next.line, &next.blur,
+            &next.blurResample, &next.blurUpsample, &next.glass};
+        for (usize index = 0; index < sizeof(olds) / sizeof(olds[0]); ++index) {
+            if (!olds[index]->IsNull()) {
+                device.Retire(*olds[index]);
+            }
+
+            *olds[index] = *fresh[index];
+            *fresh[index] = {};
+        }
+
+        textureSlot = next.textureSlot;
+        backdropSlot = next.backdropSlot;
+        blurResultSlot = next.blurResultSlot;
+        blurSourceSlot = next.blurSourceSlot;
+        glassShapesSlot = next.glassShapesSlot;
+        glassBackdropSlot = next.glassBackdropSlot;
+        glassResultSlot = next.glassResultSlot;
+        glassFieldSlot = next.glassFieldSlot;
+        if (!next.glassFieldDummy.IsNull()) {
+            device.Retire(next.glassFieldDummy);
+            next.glassFieldDummy = {};
+        }
+    }
 };
 
 UiLaneRenderer::UiLaneRenderer(Allocator& allocator) noexcept
@@ -424,15 +457,46 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device,
     return opened;
 }
 
-namespace {
+UiLaneRenderer::Pipelines& UiLaneRenderer::PipelinesFor(graphics::PixelFormat format) noexcept {
+    return format == SurfaceTargetFormat && surfacePipelines_ ? *surfacePipelines_ : *pipelines_;
+}
 
-// 파이프라인 handle 한 쌍(지금 것, 새 것)이다.
-struct Swap {
-    graphics::PipelineHandle* old;
-    graphics::PipelineHandle* fresh;
-};
+Result<void> UiLaneRenderer::BuildPipelineSets(graphics::Device& device, render::ShaderSet& shaders,
+                                               graphics::PixelFormat format,
+                                               UniquePtr<Pipelines>& window,
+                                               UniquePtr<Pipelines>& surface) noexcept {
+    auto made = UniquePtr<Pipelines>::TryMake(allocator_);
+    if (!made) {
+        return Result<void>::Failure(made.Error());
+    }
 
-} // namespace
+    if (auto built = BuildPipelines(device, shaders, format, *made.Value()); !built) {
+        return built;
+    }
+
+    // 창 형식이 보관 표면 형식과 다르면 보관·흐림 pass용 묶음을 하나 더 만든다(45.7절 SH-F3 —
+    // RGBA 표면을 BGRA 창 pipeline으로 그리지 않게).
+    UniquePtr<Pipelines> retained;
+    if (format != SurfaceTargetFormat) {
+        auto second = UniquePtr<Pipelines>::TryMake(allocator_);
+        if (!second) {
+            made.Value()->Retire(device);
+            return Result<void>::Failure(second.Error());
+        }
+
+        if (auto built = BuildPipelines(device, shaders, SurfaceTargetFormat, *second.Value());
+            !built) {
+            made.Value()->Retire(device);
+            return built;
+        }
+
+        retained = Move(second.Value());
+    }
+
+    window = Move(made.Value());
+    surface = Move(retained);
+    return Result<void>::Success();
+}
 
 Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
                                            render::ShaderSet& shaders) noexcept {
@@ -450,48 +514,18 @@ Result<void> UiLaneRenderer::ReloadShaders(graphics::Device& device,
         return Result<void>::Failure(ErrorCode::NotReady);
     }
 
-    auto made = UniquePtr<Pipelines>::TryMake(allocator_);
-    if (!made) {
-        shaders.ReleaseLease();
-        return Result<void>::Failure(made.Error());
-    }
-
-    auto built = BuildPipelines(device, shaders, format_, *made.Value());
-    if (!built) {
+    UniquePtr<Pipelines> window;
+    UniquePtr<Pipelines> surface;
+    if (auto built = BuildPipelineSets(device, shaders, format_, window, surface); !built) {
         shaders.ReleaseLease();
         return built;
     }
 
-    // 새 파이프라인이 다 만들어진 뒤에만 옛 것을 놓는다(배경 텍스처는 그대로 둔다).
-    Pipelines& current = *pipelines_;
-    Pipelines& next = *made.Value();
-    for (auto [old, fresh] :
-         {Swap{&current.solid, &next.solid}, Swap{&current.image, &next.image},
-          Swap{&current.mask, &next.mask}, Swap{&current.retained, &next.retained},
-          Swap{&current.alphaMask, &next.alphaMask}, Swap{&current.rounded, &next.rounded},
-          Swap{&current.line, &next.line}, Swap{&current.blur, &next.blur},
-          Swap{&current.blurResample, &next.blurResample},
-          Swap{&current.blurUpsample, &next.blurUpsample}, Swap{&current.glass, &next.glass}}) {
-        if (!old->IsNull()) {
-            device.Retire(*old);
-        }
-
-        *old = *fresh;
-        *fresh = {};
-    }
-
-    current.textureSlot = next.textureSlot;
-    current.backdropSlot = next.backdropSlot;
-    current.blurResultSlot = next.blurResultSlot;
-    current.blurSourceSlot = next.blurSourceSlot;
-    current.glassShapesSlot = next.glassShapesSlot;
-    current.glassBackdropSlot = next.glassBackdropSlot;
-    current.glassResultSlot = next.glassResultSlot;
-    current.glassFieldSlot = next.glassFieldSlot;
-    // 거리장 더미는 셰이더와 무관해 옛 것을 그대로 쓰고 새로 만든 것을 놓는다.
-    if (!next.glassFieldDummy.IsNull()) {
-        device.Retire(next.glassFieldDummy);
-        next.glassFieldDummy = {};
+    // 새 묶음이 모두 만들어진 뒤에만 옛 것을 놓는다(배경 텍스처는 그대로 둔다). 보관 형식 묶음은
+    // 창 형식이 같으면 둘 다 없다.
+    pipelines_->Adopt(device, *window);
+    if (surfacePipelines_ && surface) {
+        surfacePipelines_->Adopt(device, *surface);
     }
 
     // 머티리얼 파이프라인도 다시 만든다(41.11절 10항 — 실패로 기억한 키도 지운다).
@@ -533,22 +567,26 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
         }
     };
 
-    auto made = UniquePtr<Pipelines>::TryMake(allocator_);
     auto cache = UniquePtr<detail::UiMaterialGpuCache>::TryMake(allocator_, allocator_);
-    if (!made || !cache) {
+    if (!cache) {
         releaseLeases();
-        return Result<void>::Failure(!made ? made.Error() : cache.Error());
+        return Result<void>::Failure(cache.Error());
     }
 
-    auto built = BuildPipelines(device, shaders, format, *made.Value());
-    if (!built) {
+    UniquePtr<Pipelines> window;
+    UniquePtr<Pipelines> surface;
+    if (auto built = BuildPipelineSets(device, shaders, format, window, surface); !built) {
         releaseLeases();
         return built;
     }
 
     auto pool = UniquePtr<render::GraphResourcePool>::TryMake(allocator_, allocator_, device);
     if (!pool) {
-        made.Value()->Retire(device);
+        window->Retire(device);
+        if (surface) {
+            surface->Retire(device);
+        }
+
         releaseLeases();
         return Result<void>::Failure(pool.Error());
     }
@@ -560,7 +598,8 @@ Result<void> UiLaneRenderer::Open(graphics::Device& device, render::ShaderSet& s
     resources_ = nullptr;
     format_ = format;
     pool_ = Move(pool.Value());
-    pipelines_ = Move(made.Value());
+    pipelines_ = Move(window);
+    surfacePipelines_ = Move(surface);
     materialGpu_ = Move(cache.Value());
     return Result<void>::Success();
 }
@@ -676,6 +715,11 @@ void UiLaneRenderer::Close(graphics::Device& device) noexcept {
     if (pipelines_) {
         pipelines_->Retire(device);
         pipelines_.Reset();
+    }
+
+    if (surfacePipelines_) {
+        surfacePipelines_->Retire(device);
+        surfacePipelines_.Reset();
     }
 
     // 머티리얼 파이프라인이 Project 집합의 셰이더를 붙잡으므로 lease보다 먼저 놓는다.
@@ -900,8 +944,10 @@ Result<void> UiLaneRenderer::TakeCapture(uint64 capture, Array<uint8>& rgba) noe
 }
 
 Result<graphics::TextureHandle>
-UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 height) noexcept {
-    Pipelines& pipelines = *pipelines_;
+UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 height,
+                                graphics::PixelFormat format) noexcept {
+    // 배경 복사 텍스처는 그리는 대상 형식이다(대상 묶음의 칸 — 45.7절 SH-F3).
+    Pipelines& pipelines = PipelinesFor(format);
     for (auto& backdrop : pipelines.backdrops) {
         if (!backdrop.texture.IsNull() && backdrop.width == width && backdrop.height == height) {
             backdrop.generation = graphGeneration_;
@@ -929,7 +975,7 @@ UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 h
     graphics::TextureDesc desc;
     desc.width = width;
     desc.height = height;
-    desc.format = format_;
+    desc.format = format;
     desc.usage = graphics::TextureUsage::RenderTarget;
     desc.sampler = BlurSampler();
     auto created = device.CreateTexture(desc, {});
@@ -950,9 +996,20 @@ UiLaneRenderer::PrepareBackdrop(graphics::Device& device, uint32 width, uint32 h
 
 Result<void> UiLaneRenderer::AddBatchPass(
     render::RenderGraph& graph, render::RenderLaneContext& context, const UiFrameBatch& batch,
-    uint32 width, uint32 height, UiMaterialTargetKind targetKind, const BatchTarget& target,
-    Span<const render::RenderHandle> producedTargets,
+    uint32 width, uint32 height, UiMaterialTargetKind targetKind, graphics::PixelFormat format,
+    const BatchTarget& target, Span<const render::RenderHandle> producedTargets,
     Span<const render::GraphTexture> producedTextures, TraceScopeName& name) noexcept {
+    // 묶음은 창 형식과 보관 형식 둘뿐이다(45.7절 SH-F3). 다른 형식 대상은 맞는 묶음이 없으므로
+    // 아무 묶음으로나 그리지 않고 거부한다.
+    if (format != format_ && format != SurfaceTargetFormat) {
+        Log::Error(LogUiLane,
+                   "A UI pass target has pixel format {Format}, but pipelines exist only for the "
+                   "window format {Window} and the surface format {Surface}",
+                   static_cast<uint32>(format), static_cast<uint32>(format_),
+                   static_cast<uint32>(SurfaceTargetFormat));
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
     graphics::Device& device = context.Device();
     const bool draws = !batch.indices.IsEmpty() && !batch.vertices.IsEmpty();
     render::GraphBuffer vertices{};
@@ -982,7 +1039,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
     }
 
     // 머티리얼 명령의 묶기 값(파이프라인·상수·장치 텍스처)을 기록 전에 푼다(41.11절 8항).
-    auto resolvedMaterials = ResolveMaterials(graph, device, batch, targetKind);
+    auto resolvedMaterials = ResolveMaterials(graph, device, batch, targetKind, format);
     if (!resolvedMaterials) {
         return Result<void>::Failure(resolvedMaterials.Error());
     }
@@ -1128,7 +1185,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
     graphics::TextureHandle backdropTexture{};
     if (splitCount != 0) {
-        auto prepared = PrepareBackdrop(device, width, height);
+        auto prepared = PrepareBackdrop(device, width, height, format);
         if (!prepared) {
             return Result<void>::Failure(prepared.Error());
         }
@@ -1136,7 +1193,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
         backdropTexture = prepared.Value();
     }
 
-    const Pipelines& pipelines = *pipelines_;
+    const Pipelines& pipelines = PipelinesFor(format);
     const ScreenTransform transform{2.0f / static_cast<float>(width),
                                     -2.0f / static_cast<float>(height), -1.0f, 1.0f};
     const Vec4 screen{transform.scaleX, transform.scaleY, transform.offsetX, transform.offsetY};
@@ -1437,7 +1494,7 @@ Result<void> UiLaneRenderer::AddBatchPass(
 
         if (split.chain) {
             auto result = AddBlurChain(graph, chain, split.plan, split.region,
-                                       {.external = backdropTexture}, width, height, format_);
+                                       {.external = backdropTexture}, width, height, format);
             if (!result) {
                 return Result<void>::Failure(result.Error());
             }
@@ -1480,7 +1537,8 @@ UiLaneRenderer::AddSurfaceBlurPass(render::RenderGraph& graph, const UiFramePass
         return Result<void>::Failure(plan.Error());
     }
 
-    const Pipelines& pipelines = *pipelines_;
+    // 표면 흐림은 보관 형식 묶음의 사슬 pipeline이다(45.7절 SH-F3).
+    const Pipelines& pipelines = PipelinesFor(SurfaceTargetFormat);
     const BlurChainPipelines chain{pipelines.blurResample, pipelines.blurUpsample,
                                    pipelines.blurSourceSlot};
     const BlurRegion region{0, 0, pass.width, pass.height};
@@ -1560,8 +1618,8 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
             const BatchTarget surface{
                 texture, {}, render::GraphLoadAction::Clear, ToClear(pass.clear)};
             if (auto added = AddBatchPass(graph, context, pass.content, pass.width, pass.height,
-                                          UiMaterialTargetKind::Offscreen, surface, earlier,
-                                          earlierTextures, UiSurfacePassName);
+                                          UiMaterialTargetKind::Offscreen, SurfaceTargetFormat,
+                                          surface, earlier, earlierTextures, UiSurfacePassName);
                 !added) {
                 return added;
             }
@@ -1603,6 +1661,15 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
         }
     }
 
+    // 표면은 이 그래프 밖에서도 읽힌다(같은 프레임의 다른 대상 그래프, 다음 프레임 — 그쪽은 그래프
+    // 밖 자원으로 보고 전이를 선언하지 않는다). 그래서 그래프가 끝날 때 셰이더 읽기 상태로 돌려
+    // 둔다(import 자원의 export는 마지막 상태만 정한다, RenderGraph 7.4절).
+    for (usize index = 0; index < producedCount; ++index) {
+        if (auto exported = graph.ExportTexture(producedTextures.Value()[index]); !exported) {
+            return Result<void>::Failure(exported.Error());
+        }
+    }
+
     BatchTarget batchTarget{};
     batchTarget.clear = ToClear(target.clear);
     if (!target.window.IsNull()) {
@@ -1639,10 +1706,13 @@ Result<void> UiLaneRenderer::AddPasses(render::RenderGraph& graph,
     }
 
     // 창은 UE 블렌드 식, 오프스크린 대상(캡처·끌기 미리보기)은 premultiplied 합성 식이다(10항).
+    // 오프스크린 대상은 RenderTarget 계약상 언제나 보관 형식이므로 보관 묶음으로 그린다.
+    const bool offscreen = target.window.IsNull();
     const UiMaterialTargetKind targetKind =
-        target.window.IsNull() ? UiMaterialTargetKind::Offscreen : UiMaterialTargetKind::Window;
+        offscreen ? UiMaterialTargetKind::Offscreen : UiMaterialTargetKind::Window;
+    const graphics::PixelFormat targetFormat = offscreen ? SurfaceTargetFormat : format_;
     return AddBatchPass(graph, context, target.batch, target.width, target.height, targetKind,
-                        batchTarget, producedTargets.Value().Slice(0, producedCount),
+                        targetFormat, batchTarget, producedTargets.Value().Slice(0, producedCount),
                         producedTextures.Value().Slice(0, producedCount), UiTargetPassName);
 }
 
@@ -1655,7 +1725,8 @@ Result<void> UiLaneRenderer::AddBatchToScene(UiScenePassContext& scene,
     const BatchTarget target{scene.Target(), {}, scene.TargetLoad(), ToClear(scene.Clear())};
     // 장면 대상은 premultiplied 합성 표면이 아니라 창 식이다(41.11절 b3b 5항).
     auto added = AddBatchPass(scene.Graph(), scene.Lane(), batch, scene.Width(), scene.Height(),
-                              UiMaterialTargetKind::Window, target, {}, {}, UiScenePassName);
+                              UiMaterialTargetKind::Window, SurfaceTargetFormat, target, {}, {},
+                              UiScenePassName);
     if (added) {
         scene.MarkTargetWritten();
     }
