@@ -69,6 +69,16 @@
 - 코드의 `파일:행`(쓰인 자리)은 저장소 파일에 적지 않는다. 코드 위쪽만 고쳐도 파일이 흔들리기 때문이다. 내보낼 때(7.5절) 계산해 넣는다.
 - 파일은 [JSON5](../ConfigSystem.ko.md) 파서로 읽는다. 키 순서는 도구가 정렬해 쓴다(diff 안정).
 
+**실행 중 읽기**(`TextCatalog` 모듈 `ReadCultureCatalog` — `TextCatalog/CatalogFiles.h`, LZ3c1). 개발 빌드(에디터·Sandbox·게임 개발 빌드)가 JSON5를 바로 읽어 언어 폴더 하나의 `CatalogSnapshot`을 만든다(출시 빌드는 이진 catalog — 7.6절).
+
+- 입력: Localization 폴더 목록(`<루트>/Content/Localization` — 엔진·프로젝트·플러그인, 앞이 먼저), 언어 폴더 태그 하나(`CultureTag` — 8.2절 폴더 고르기의 결과), 읽기 방식. 모든 루트의 원문 언어 폴더(`SourceCultureFolder` = `en`)를 먼저 읽어 키로 합친 뒤(플러그인·프로젝트 언어 파일이 다른 루트의 키를 번역할 수 있게), 모든 루트의 그 언어 폴더를 읽는다. 폴더 안은 `*.json5`(확장자 대소문자 구분)를 이름 순으로 읽는다. 하위 폴더(`Meta`·`Assets`)는 LZ5에서 읽는다. 폴더가 없는 루트는 그 몫이 빈 것이다(번역이 없는 플러그인은 정상). 폴더 이름은 정규화한 태그 그대로다(7.1절 — 다르게 적은 폴더는 찾지 않으므로 TextService(LZ3d)가 폴더를 열거할 때 알린다). 원문 언어 폴더를 언어 폴더로 넘기면 InvalidArgument다(원문 언어는 catalog가 없다 — 지역 변형 `en-US`는 따로 번역하는 언어 폴더다). 빈 루트 경로도 InvalidArgument다. 키는 코드 문구 키다(TextId = `CodeKeyTextId(키)` — 에셋·메타데이터 키는 LZ5).
+- 파일 머리: `format`은 1, `culture`는 폴더 태그와 정규화해 같고, `domain`은 파일 이름(`.json5` 뺀 것)과 같아야 한다. `texts`는 객체다. 다른 최상위 필드는 없다. 하나라도 어기거나, JSON5 문법 오류이거나, 같은 키가 두 번이거나(JSON5 파서가 오류로 본다 — 그래서 실행 중 읽기는 그 파일 전체를 거부한다. 7.9절 가져오기는 항목 둘만 거부한다), 파일이 `MaxTextCatalogFileBytes`(64 MiB)를 넘으면 그 파일 전체를 거부하고 Error 진단을 낸다. 목록을 만든 뒤 읽기 전에 사라진 파일은 Warning 진단이다.
+- 원문 항목: `source`(문자열, 필수)·`note`(문자열)·`args`(이름 → `"number"`·`"text"`)·`maxChars`(1 이상 정수)·`asset`·`field`(에셋 문맥 — LZ5). 다른 필드, 틀린 형식(`args` 값이 `number`·`text`가 아님, `maxChars`가 정수가 아님 등), 빈 키, 객체가 아닌 항목은 그 항목을 거부한다. 같은 키가 여러 원문 파일·루트에 있으면 원문이 같을 때만 하나로 합치고, 다르면 읽기 전체가 AlreadyExists다(4.3절 — 같은 TextId 다른 원문, Error 로그에 두 파일).
+- 언어 항목: `text`·`translatedFrom`·`state`·`accepted`(모두 문자열). `state`는 `new`·`translated`·`reviewed`·`needs-review`만이다. `text`가 없으면(보통 `state: new`) 항목이 없다 — 원문이 보이고 해석이 missing을 센다. 그 항목을 거부하는 경우: 원문 파일에 없는 키(`state: new`뿐인 항목도 — 원문 항목이 거부된 키는 그 원인을 적은 진단), 다른 필드, 문자열이 아닌 필드, 빈 키, 객체가 아닌 항목, 알 수 없는 state, `state: new`인데 `text`가 있음, `text`가 있는데 `translatedFrom`이 없음, 같은 키가 언어 파일 둘 이상(루트 사이 포함)에 있음(모두 거부).
+- 확정: `TextAcceptanceHash(text)`는 BLAKE3의 앞 8 hex(소문자)다. `accepted`가 이것과 같으면 확정 항목이고 revision은 `CodeTextSourceRevision(translatedFrom)`이다(원문이 그사이 바뀌었으면 해석이 stale로 원문을 보인다 — LD4). 다르거나 없으면 확정 전 항목이다. 읽기 방식 `Preview`(개발 빌드 미리보기 — 7.8절)는 확정 전 항목을 지금 원문의 revision으로 넣어 바로 보인다. `Accepted`(도구·쿠킹 입력)는 넣지 않고 Warning 진단을 낸다.
+- 결과: `CatalogSnapshot`(culture는 폴더 태그, revision은 TextCatalog의 프로세스 전역 계수에서 새로)과 진단 목록. 진단마다 severity·파일·행·열(파일 전체에 대한 진단은 0·0)·영어 메시지다. 순서는 원문 파일 읽기 → 언어 파일 읽기 → 키 판정(원문에 없는 키·언어 파일 사이 중복·확정 전)이다. 로그와 화면 알림은 부르는 쪽(TextService — LZ3d)이 한다. 진단은 `MaxTextCatalogDiagnostics`(1024)까지 담고 넘친 수를 따로 센다.
+- 오류: 빈 언어 태그·원문 언어 폴더 InvalidArgument, 출처가 다른 같은 키 AlreadyExists, 파일 읽기 실패(없음 제외) 그 오류, 항목 수가 `MaxCatalogEntries`를 넘거나 번역 byte 합이 `MaxCatalogBytes`를 넘음 CapacityExceeded. 항목·파일 거부는 오류가 아니라 진단이다(나머지는 읽는다).
+
 ### 7.3 text-sync
 
 `RocksCommandlet text-sync [--project <경로>]`
