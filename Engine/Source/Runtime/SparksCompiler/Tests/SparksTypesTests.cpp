@@ -188,7 +188,7 @@ constexpr StringView LiteralProgram =
     "    async fn Load(soft: Soft<DataAsset>): Result<void> {\n"
     "        let asset = try await soft.Load();\n"
     "        let tag = Tag(\"Status.Fire\");\n"
-    "        let text = Loc(\"Hud.Count\", Count: 3, Name: \"x\");\n"
+    "        let text = Loc(\"Hud.Count\", \"{Count} items\", Count: 3);\n"
     "        let row: Row<Row2>? = Row(\"Sword\");\n"
     "        let data: DataAsset? = Asset(\"/Game/Data\");\n"
     "        _ = asset; _ = tag; _ = text; _ = row; _ = data;\n"
@@ -520,6 +520,57 @@ TEST(SparksTypes_LiteralProgramIsClean) {
         }
 
         CHECK(fixture.diagnostics.Count() == 0);
+    }
+    CHECK(allocator.Stats().liveAllocations == 0);
+}
+
+// `Loc` 수집 API(ScriptRuntime 23.2절 b-D4): 모듈 번호·원문 위치 순, 키·원문(escape를 푼 값)·
+// Note·MaxChars·위치, 같은 식은 한 번(struct 필드 초기값은 미리 정하기와 본문 검사에서 두 번
+// 검사된다), 다른 모듈의 같은 키·같은 원문은 각각 싣는다.
+TEST(SparksTypes_LocTextCollection) {
+    SystemAllocator allocator;
+    {
+        Fixture fixture(allocator);
+        const uint32 game = fixture.Package("Game");
+        fixture.Module(game, "Game", "A.spark",
+                       "struct Hud {\n"
+                       "    var Title = Loc(\"Hud.Title\", \"Title\", MaxChars: 12);\n"
+                       "}\n"
+                       "\n"
+                       "fn Show(count: int): Text {\n"
+                       "    return Loc(\"Hud.Count\", \"{Count} \\u{41}\", Count: count, "
+                       "Note: \"Count line.\");\n"
+                       "}\n");
+        fixture.Module(game, "Game", "B.spark",
+                       "fn Again(): Text {\n"
+                       "    return Loc(\"Hud.Title\", @\"Title\");\n"
+                       "}\n");
+        REQUIRE(fixture.Check());
+        if (fixture.diagnostics.Count() != 0) {
+            fixture.Print();
+        }
+
+        REQUIRE(fixture.diagnostics.Count() == 0);
+        REQUIRE(fixture.compilation.LocTextCount() == 3);
+        const LocText title = fixture.compilation.LocTextAt(0);
+        CHECK(title.key == StringView("Hud.Title"));
+        CHECK(title.source == StringView("Title"));
+        CHECK(title.note.IsEmpty());
+        CHECK(title.maxChars == 12);
+        CHECK(title.location.line == 2);
+        CHECK(title.location.column == 17);
+        const LocText count = fixture.compilation.LocTextAt(1);
+        CHECK(count.module == title.module);
+        CHECK(count.key == StringView("Hud.Count"));
+        CHECK(count.source == StringView("{Count} A"));
+        CHECK(count.note == StringView("Count line."));
+        CHECK(count.maxChars == 0);
+        CHECK(count.location.line == 6);
+        const LocText again = fixture.compilation.LocTextAt(2);
+        CHECK(again.module != title.module);
+        CHECK(again.key == StringView("Hud.Title"));
+        CHECK(again.source == StringView("Title"));
+        CHECK(again.location.line == 2);
     }
     CHECK(allocator.Stats().liveAllocations == 0);
 }

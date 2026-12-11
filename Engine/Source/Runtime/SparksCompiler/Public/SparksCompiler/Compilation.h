@@ -71,6 +71,18 @@ struct PendingId {
     StringView formerName;
 };
 
+// 스크립트 `Loc` 문구 하나다(Docs/Design/Localization 6.3절 "스크립트의 Loc 목록" — 번역 원문
+// 수집, ScriptRuntime 23.2절 b-D4). note·maxChars는 번역자용 예약 라벨(`Note:`·`MaxChars:`)의
+// 값이고 없으면 빈 값·0이다. 문자열은 컴파일이 살아 있는 동안 유효하다.
+struct LocText {
+    uint32 module = 0;
+    SourceLocation location; // `Loc(...)` 식의 시작
+    StringView key;
+    StringView source;
+    StringView note;
+    uint32 maxChars = 0;
+};
+
 namespace detail {
 class CompilationChecker;
 class FlowAnalyzer;
@@ -249,6 +261,19 @@ public:
 
     PendingId PendingIdAt(uint32 index) const noexcept;
 
+    // 검사한 `Loc` 문구다(Types 단계 이상 — 모듈 번호·원문 위치 순, 같은 식은 한 번). 진단이 있는
+    // 컴파일에서는 진단 없는 `Loc`만 있다.
+    //
+    // 사용 예:
+    //   for (uint32 index = 0; index < compilation.LocTextCount(); ++index) {
+    //       const LocText text = compilation.LocTextAt(index); // text.key, text.source …
+    //   }
+    uint32 LocTextCount() const noexcept {
+        return static_cast<uint32>(locTexts_.Size());
+    }
+
+    LocText LocTextAt(uint32 index) const noexcept;
+
     // 모듈의 bytecode(Docs/Design/SparksBytecode.ko.md 4절)다. Codegen 단계까지 검사했고 진단이
     // 없는 컴파일에서만 있다(아니면 nullptr). 컴파일이 살아 있는 동안 유효하다.
     const BytecodeModule* ModuleBytecode(uint32 module) const noexcept;
@@ -340,6 +365,16 @@ private:
         TextRef former;
     };
 
+    // 검사한 `Loc` 문구다(LocText — offset은 `Loc(...)` 식의 첫 byte).
+    struct LocTextRef {
+        uint32 module = 0;
+        uint32 offset = 0;
+        TextRef key;
+        TextRef source;
+        TextRef note;
+        uint32 maxChars = 0;
+    };
+
     struct ModuleEntry {
         uint32 package = NoPackage;
         SourceId source;
@@ -392,6 +427,7 @@ private:
     // 없음).
     Array<uint8> lowered_;
     Array<PendingIdRef> pendingIds_;
+    Array<LocTextRef> locTexts_;
     // 심볼마다 manifest로 푼 안정 ID다(type·field·subobject — 발급 대기·그 밖은 0, bytecode 형식 8
     // CLAS가 싣는다 — ScriptRuntime SR-D3).
     Array<BytecodeStableId> symbolIds_;
