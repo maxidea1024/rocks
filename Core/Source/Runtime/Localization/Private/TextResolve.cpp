@@ -1,4 +1,5 @@
 #include "LocalizationInternal.h"
+#include <Core/Algorithms.h>
 #include <Core/Text/StringBuilder.h>
 
 // 문구 해석이다(Docs/Design/Localization 5.2·5.6절). Localized(코드·에셋 문구)와 번역은 서식
@@ -414,6 +415,7 @@ private:
 
     // 사슬 앞에서부터 보며 revision이 맞는 첫 번역을 고른다(Docs/Design/Localization 8.2절 — 앞
     // 단계의 낡은 번역이 뒤 단계의 맞는 번역을 가리지 않는다). 빈 사슬(원문 언어)은 세지 않는다.
+    // 단계마다 이진 탐색 한 번이 작업량 1이다(빈 catalog는 찾지 않아 0 — 7.6절).
     Result<StringView> Translate(const TextNode& node, bool& translated) noexcept {
         translated = false;
         if (context_.count == 0) {
@@ -423,29 +425,31 @@ private:
         bool stale = false;
         for (usize step = 0; step < context_.count; ++step) {
             const CatalogData& catalog = *context_.chain[step].data_;
-            for (usize index = 0; index < catalog.entries.Size(); ++index) {
-                if (!Spend(1)) {
-                    return Result<StringView>::Failure(ErrorCode::CapacityExceeded);
-                }
-
-                const auto& entry = catalog.entries[index];
-                if (entry.id != node.id) {
-                    continue;
-                }
-
-                if (entry.sourceRevision == node.sourceRevision) {
-                    translated = true;
-                    return Result<StringView>::Success(entry.translation.View());
-                }
-
-                // 한 catalog 안에서 TextId는 하나다(Create가 중복을 거부한다).
-                stale = true;
-                break;
+            if (catalog.ids.IsEmpty()) {
+                continue;
             }
+
+            if (!Spend(1)) {
+                return Result<StringView>::Failure(ErrorCode::CapacityExceeded);
+            }
+
+            // 한 catalog 안에서 TextId는 하나다(Create가 정렬하고 중복을 거부한다).
+            const usize index = algo::BinarySearch(catalog.ids.View(), node.id, GuidLess);
+            if (index == algo::NotFound) {
+                continue;
+            }
+
+            const CatalogSlot& slot = catalog.slots[index];
+            if (slot.sourceRevision == node.sourceRevision) {
+                translated = true;
+                return Result<StringView>::Success(
+                    catalog.translations.View().SliceBytes(slot.offset, slot.length));
+            }
+
+            stale = true;
         }
 
-        uint64& counter =
-            stale ? diagnostics_.staleTranslations : diagnostics_.missingTranslations;
+        uint64& counter = stale ? diagnostics_.staleTranslations : diagnostics_.missingTranslations;
         if (counter == NumericLimits<uint64>::Max()) {
             return Result<StringView>::Failure(ErrorCode::Overflow);
         }

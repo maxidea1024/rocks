@@ -21,9 +21,14 @@ struct CatalogEntry {
     StringView translation;
 };
 
+// catalog 하나의 항목 수와 전체 byte(번역 + culture)의 하드 상한이다(Docs/Design/Localization
+// 7.6절). CatalogLimits의 기본값이며 이보다 큰 한도는 Create가 InvalidArgument로 거부한다.
+inline constexpr usize MaxCatalogEntries = 1024 * 1024;
+inline constexpr usize MaxCatalogBytes = 256 * 1024 * 1024;
+
 struct CatalogLimits {
-    usize maxEntries = 4096;
-    usize maxTotalBytes = 4 * 1024 * 1024;
+    usize maxEntries = MaxCatalogEntries;
+    usize maxTotalBytes = MaxCatalogBytes;
 };
 
 // 불변 번역 데이터의 이동 전용 공유 소유권이다. Clone은 명시적으로 보존 횟수를 늘린다.
@@ -39,9 +44,17 @@ public:
     CatalogSnapshot& operator=(const CatalogSnapshot&) = delete;
     ~CatalogSnapshot() noexcept;
 
-    // 빈/잘못된 UTF-8 culture, revision=0, entry id/revision=0, 중복 id는 거부한다.
+    // 빈/잘못된 UTF-8 culture, revision=0, entry id/revision=0, 잘못된 UTF-8 번역은
+    // InvalidArgument, byte 합이 usize를 넘으면 Overflow, 중복 id는 AlreadyExists다. 항목마다의
+    // 검사를 모두 마친 뒤 중복을 본다(중복과 다른 오류가 함께 있으면 다른 오류). 입력 순서는
+    // 상관없다 — TextId 순으로 정렬해 번역 byte를 한 덩어리로
+    // 보관하고 해석은 이진 탐색으로 찾는다(7.6절). 한도가 MaxCatalogEntries·MaxCatalogBytes를
+    // 넘으면 InvalidArgument, 입력이 한도를 넘으면 CapacityExceeded다.
     // 입력 수명은 이 호출까지면 충분하다. 실패는 게시된 snapshot이나 입력을 변경하지 않는다.
-    // 초기 구현의 hard ceiling은 entries 4096, 전체 번역+문화 byte 16 MiB다.
+    //
+    // 사용 예:
+    //   const CatalogEntry entries[] = {{id, revision, "Bonjour"}};
+    //   auto catalog = CatalogSnapshot::Create("fr", 1, Span<const CatalogEntry>(entries));
     static Result<CatalogSnapshot> Create(StringView culture, uint64 revision,
                                           Span<const CatalogEntry>, CatalogLimits = {}) noexcept;
     Result<CatalogSnapshot> Clone() const noexcept;
