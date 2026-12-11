@@ -1,5 +1,6 @@
 #include <Core/Math/MathUtility.h>
 #include <Core/Memory/SystemAllocator.h>
+#include <Localization/CodeTextId.h>
 #include <Platform/PlatformMath.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Controls/ResetToDefaultButton.h>
@@ -25,6 +26,7 @@
 #include <UiFramework/Text/TextLabel.h>
 #include <UiFramework/Text/TextShaper.h>
 #include <UiFramework/Text/TextShapeRun.h>
+#include <UiFramework/Tests/TextContextTestSupport.h>
 
 // 디테일 격자 시험이다(Docs/Design/UiToolkit 35장 UW4d3): 원본 검사(0·중복·고급 bit·종류 자리 —
 // 실패하면 격자를 비움), 처음 펼침(저장값·고급만 가진 범주 접힘), 고급 펼침 행(마우스·키보드),
@@ -532,6 +534,21 @@ MenuRow* FindGridMenuRow(Element& root, StringView label) noexcept {
     return nullptr;
 }
 
+// root 아래에서 글자가 text인 첫 레이블이다.
+const TextLabel* FindGridLabel(Element& root, StringView text) noexcept {
+    if (auto* label = ElementCast<TextLabel>(&root); label && label->GetText() == text) {
+        return label;
+    }
+
+    for (usize i = 0; i < root.ChildCount(); ++i) {
+        if (const TextLabel* found = FindGridLabel(*root.ChildAt(i), text)) {
+            return found;
+        }
+    }
+
+    return nullptr;
+}
+
 struct GridBench {
     explicit GridBench(Allocator& allocator) noexcept
         : allocator(allocator), app(allocator), source(allocator) {
@@ -746,7 +763,7 @@ TEST(ToolElements_PropertyGridArrayElementMenuAndReadOnlyArrays) {
     bench.Frame(0);
     PropertyGridPropertyRow* second = bench.PropertyRow(SecondTagKey);
     REQUIRE(second && second->ElementMenu() && second->NameLabel());
-    CHECK(second->NameLabel()->GetText() == PropertyGridIndexLabel);
+    CHECK(second->NameLabel()->GetText() == PropertyGridIndexLabel.Source());
     REQUIRE(second->ElementMenu()->Open());
     bench.Frame(0);
     MenuRow* duplicate = bench.MenuEntry("Duplicate");
@@ -816,7 +833,7 @@ TEST(ToolElements_PropertyGridArrayElementMenuAndReadOnlyArrays) {
     bench.Frame(0);
     first = bench.PropertyRow(FirstTagKey);
     REQUIRE(first && first->ElementMenu() && first->NameLabel());
-    CHECK(first->NameLabel()->GetText() == PropertyGridIndexLabel);
+    CHECK(first->NameLabel()->GetText() == PropertyGridIndexLabel.Source());
     REQUIRE(first->ElementMenu()->Open());
     bench.Frame(0);
     CHECK(bench.MenuEntry("Delete") && !bench.MenuEntry("Insert") && !bench.MenuEntry("Duplicate"));
@@ -1612,6 +1629,55 @@ TEST(ToolElements_PropertyGridValueWidthRejects) {
         CHECK(location == nullptr || location->ValueElement() == nullptr);
         bench.app.Shutdown();
     }
+}
+
+// 창 언어(Docs/Design/Localization 9.2c절 LZ2c3c2): 고정 문구(고급 행·행 메뉴)와 배열 머리의
+// 원소 수(plural 서식)가 언어 전환을 따른다. 행 이름은 모델 글자라 그대로다.
+TEST(ToolElements_PropertyGridFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    SwitchingTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    GridBench bench(allocator);
+    bench.app.SetTextContextProvider(&provider);
+    REQUIRE(bench.Make());
+    PropertyGrid& grid = *bench.grid;
+    Element* advanced = grid.RowElement(TransformKey | PropertyGridAdvancedKeyBit);
+    Element* tags = grid.RowElement(TagsKey);
+    REQUIRE(advanced && tags);
+    CHECK(FindGridLabel(*advanced, "Advanced"));
+    CHECK(FindGridLabel(*tags, "2 Array elements"));
+
+    const CatalogEntry entries[] = {
+        {CodeKeyTextId(PropertyGridAdvancedLabel.Key()),
+         CodeTextSourceRevision(PropertyGridAdvancedLabel.Source()), "Erweitert"},
+        {CodeKeyTextId(PropertyGridArrayCount.Key()),
+         CodeTextSourceRevision(PropertyGridArrayCount.Source()),
+         "{Count, plural, one {# Element} other {# Elemente}}"},
+        // 행 메뉴 글자는 격자 안 상수라 키·원문을 그대로 적는다(PropertyGrid.cpp GridCollapseAll).
+        {CodeKeyTextId("ToolElements.PropertyGrid.CollapseAll"),
+         CodeTextSourceRevision("Collapse All"), "Alle einklappen"}};
+    provider.Set(MakeTestTextContext("de", Span<const CatalogEntry>(entries)));
+    bench.Frame(0);
+    advanced = grid.RowElement(TransformKey | PropertyGridAdvancedKeyBit);
+    tags = grid.RowElement(TagsKey);
+    REQUIRE(advanced && tags);
+    CHECK(FindGridLabel(*advanced, "Erweitert") && !FindGridLabel(*advanced, "Advanced"));
+    CHECK(FindGridLabel(*tags, "2 Elemente"));
+    CHECK(FindGridLabel(*tags, "Tags"));
+
+    // 원소 수가 바뀌면 같은 서식의 one 갈래다.
+    bench.source.tagCount = 1;
+    REQUIRE(grid.Refresh());
+    bench.Frame(0);
+    tags = grid.RowElement(TagsKey);
+    REQUIRE(tags);
+    CHECK(FindGridLabel(*tags, "1 Element"));
+
+    REQUIRE(grid.OpenRowMenu(TransformKey));
+    bench.Frame(0);
+    CHECK(bench.MenuEntry("Alle einklappen") && !bench.MenuEntry("Collapse All"));
+    bench.app.Shutdown();
 }
 
 } // namespace rocks::ui

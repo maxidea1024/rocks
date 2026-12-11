@@ -36,6 +36,8 @@ constexpr usize DetailTriBytes = 4;
 constexpr unsigned char OffMeshSideInside = 0xff;
 // off-mesh 다각형의 정점 수다(시작·끝).
 constexpr int OffMeshPolyVerts = 2;
+// 지면 정점 하한이다(지면 다각형 하나 — 삼각형).
+constexpr int64 MinGroundVerts = 3;
 // BV 양자화 좌표 상한이다(Detour BV 노드는 unsigned short — queryPolygonsInTile이 상한 쪽을
 // qfac × 범위 + 1로 변환하므로 65535보다 하나 작다).
 constexpr double BvQuantizedMax = 65534.0;
@@ -334,13 +336,29 @@ bool ValidTile(Span<const uint8> bytes, NavTileCoord coord) noexcept {
         }
     }
 
+    // off-mesh 다각형은 dtCreateNavMeshData 배치 그대로다: 정점은 지면 정점 뒤 연결마다 둘(붙이기가
+    // 그 정점만 고쳐 쓰므로 지면 정점을 가리키면 안 된다), 이웃은 없다(질의가 안쪽 이웃 색인을 범위
+    // 검사 없이 읽는다).
+    const int64 groundVerts =
+        static_cast<int64>(header.vertCount) - int64{OffMeshPolyVerts} * header.offMeshConCount;
+    if (groundVerts < MinGroundVerts) {
+        return false;
+    }
+
     for (int i = header.offMeshBase; i < header.polyCount; ++i) {
         const dtPoly poly =
             ReadAt<dtPoly>(data, layout.polys + static_cast<uint64>(i) * sizeof(dtPoly));
+        const int64 first = groundVerts + int64{OffMeshPolyVerts} * (i - header.offMeshBase);
         if (poly.getType() != DT_POLYTYPE_OFFMESH_CONNECTION ||
-            poly.vertCount != OffMeshPolyVerts || poly.verts[0] >= header.vertCount ||
-            poly.verts[1] >= header.vertCount || poly.verts[0] == poly.verts[1]) {
+            poly.vertCount != OffMeshPolyVerts || poly.verts[0] != first ||
+            poly.verts[1] != first + 1) {
             return false;
+        }
+
+        for (int j = 0; j < DT_VERTS_PER_POLYGON; ++j) {
+            if (poly.neis[j] != 0) {
+                return false;
+            }
         }
     }
 

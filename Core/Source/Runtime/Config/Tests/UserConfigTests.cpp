@@ -375,4 +375,46 @@ TEST(Config_RestartRequiredChangeWaitsForNextStart) {
     REQUIRE(context.GetPendingRestarts(pending));
     CHECK(pending.IsEmpty());
 }
+
+// 설정 화면의 되돌리기(RocksStrata 31장 STD132): 사용자 층에서 필드를 지우면 파일에서 읽은 값과
+// 실행 중 바꾼 값이 함께 빠져 프로젝트 값이 드러나고, 다시 저장하면 파일에서도 빠진다(값이 없으면
+// 파일을 지운다).
+TEST(Config_UserClearPathRevealsProjectAndSaves) {
+    UserTree paths;
+    REQUIRE(paths.Make());
+    REQUIRE(paths.tree.Write("Game/Config/Game.json5", R"({"Display": {"textureBudget": 1024}})"));
+    REQUIRE(paths.tree.Write("User/Game/Config/Game.json",
+                             R"({"$version": 1, "Display": {"textureBudget": 256}})"));
+    ConfigFixture fixture(paths.Options());
+    ConfigContext& context = fixture.Context();
+    REQUIRE(context.RegisterSettings<DisplaySettings>());
+    REQUIRE(LoadConfigFiles(context, platform::PhysicalFileSystem()));
+    REQUIRE(SetUserValue(context, "Game.Display.gamma", "1.5"));
+    REQUIRE(context.Sync());
+    CHECK(context.Get<DisplaySettings>().textureBudget == 256);
+
+    REQUIRE(context.ClearPath(ConfigLayer::User, "Game.Display.textureBudget"));
+    REQUIRE(context.Sync());
+    CHECK(context.Get<DisplaySettings>().textureBudget == 1024);
+    CHECK(context.Get<DisplaySettings>().gamma == 1.5f);
+    const ConfigLayer project[] = {ConfigLayer::Project};
+    CHECK(fixture.SourcesAre("Game", "Display", "textureBudget", project));
+    REQUIRE(SaveUserConfig(context, platform::PhysicalFileSystem()));
+    CHECK(TextIs(paths.tree.Read(paths.allocator, "User/Game/Config/Game.json").View(),
+                 "{\n"
+                 "  \"$version\": 1,\n"
+                 "  \"Display\": {\n"
+                 "    \"gamma\": 1.5\n"
+                 "  }\n"
+                 "}\n"));
+
+    REQUIRE(context.ClearPath(ConfigLayer::User, "Game.Display.gamma"));
+    REQUIRE(context.Sync());
+    auto saved = SaveUserConfig(context, platform::PhysicalFileSystem());
+    REQUIRE(saved);
+    CHECK(saved.Value().removed == 1 && saved.Value().values == 0);
+    bool exists = true;
+    static_cast<void>(paths.tree.Read(paths.allocator, "User/Game/Config/Game.json", &exists));
+    CHECK(!exists);
+}
 } // namespace user_config_tests_file

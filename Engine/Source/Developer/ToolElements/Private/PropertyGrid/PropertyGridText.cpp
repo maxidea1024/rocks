@@ -6,8 +6,8 @@
 #include <ToolElements/PropertyGrid/PropertyGridConstants.h>
 #include <UiCore/Styles/CoreStyles.h>
 #include <UiFramework/Layout/StackPanel.h>
+#include <UiFramework/Text/PlainLabel.h>
 #include <UiFramework/Text/TextShaper.h>
-#include <UiFramework/Text/TextShapeRun.h>
 
 namespace rocks::ui {
 
@@ -44,19 +44,13 @@ usize FindFolded(StringView text, StringView word, usize from) noexcept {
 
 } // namespace
 
-Result<SharedPtr<TextLabel>> MakeGridLabel(Allocator& allocator, TextShaper& shaper,
-                                           StringView text, Typeface typeface,
-                                           ColorRef color) noexcept {
-    auto label = SharedPtr<TextLabel>::TryMake(allocator, allocator);
+Result<SharedPtr<TextLabel>> MakeGridLabel(Allocator& allocator,
+                                           const SharedPtr<TextShaper>& shaper, const Text& text,
+                                           Typeface typeface, ColorRef color) noexcept {
+    auto label = MakeStyledLabel(allocator, shaper, text,
+                                 FontStyle{.typeface = typeface, .size = PropertyGridFontSize});
     if (!label) {
         return label;
-    }
-
-    const TextShapeRun runs[] = {
-        {.byteEnd = text.ByteCount(), .font = {typeface, PropertyGridFontSize}}};
-    auto shaped = shaper.ShapeRuns(allocator, *label.Value(), text, runs, {});
-    if (!shaped) {
-        return Result<SharedPtr<TextLabel>>::Failure(shaped.Error());
     }
 
     label.Value()->SetColor(color);

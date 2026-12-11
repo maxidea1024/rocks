@@ -182,7 +182,7 @@ Result<void> DrainQueue(ConfigState& state) noexcept {
         }
 
         if (status && change->line.IsEmpty() && change->scope == 0) {
-            status = ApplyQueuedChange(plan, *change);
+            status = ApplyQueuedChange(state, plan, *change);
             if (status && ChangeTouchesCheats(*change)) {
                 auto recomputed = CheatsOfPlan(state, plan.View());
                 if (recomputed) {

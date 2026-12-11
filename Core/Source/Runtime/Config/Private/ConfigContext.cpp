@@ -784,10 +784,15 @@ const void* ConfigContext::FindSettings(TypeId type) const noexcept {
 
 namespace detail {
 
-Result<void> ApplyQueuedChange(Array<ConfigEntry*>& plan, const QueuedChange& change) noexcept {
+Result<void> ApplyQueuedChange(ConfigState& state, Array<ConfigEntry*>& plan,
+                               QueuedChange& change) noexcept {
     // 범위 쓰기는 층 입력 목록에 들지 않는다(Sync가 범위 값에 적용한다 — CVar 8절).
     if (change.scope != 0) {
         return Result<void>::Success();
+    }
+
+    if (change.clearPath) {
+        return ApplyClearPath(state, plan, change);
     }
 
     // 빼기(Unset·Clear·ClearLayer)와 바꾸기(Set — 같은 자리의 이전 쓰기를 뺀다)다.
@@ -1247,7 +1252,7 @@ Result<void> ConfigContext::Sync() noexcept {
             firstNew = firstNew < change->entry->sequence ? firstNew : change->entry->sequence;
         }
 
-        if (auto applied = detail::ApplyQueuedChange(plan, *change); !applied) {
+        if (auto applied = detail::ApplyQueuedChange(*state, plan, *change); !applied) {
             return applied;
         }
     }
@@ -1527,6 +1532,13 @@ Result<void> ConfigContext::Sync() noexcept {
             if (change->entry.Get() == kept) {
                 static_cast<void>(next.TryPushBack(Move(change->entry))); // 예약했다
                 break;
+            }
+
+            for (UniquePtr<ConfigEntry>& replacement : change->replacements) {
+                if (replacement.Get() == kept) {
+                    static_cast<void>(next.TryPushBack(Move(replacement))); // 예약했다
+                    break;
+                }
             }
         }
     }

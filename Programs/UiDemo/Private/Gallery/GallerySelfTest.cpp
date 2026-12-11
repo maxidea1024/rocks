@@ -2093,7 +2093,8 @@ int VerifyDetailsPanel(Application& app, DockManager& area, EditorPartsPage& pag
     tags = row(DetailsTagsKey);
     Element* firstTag = row(DetailsTagsElementBase);
     TextLabel* tagsName = tags ? FindLabel(*tags, "Tags") : nullptr;
-    TextLabel* indexName = firstTag ? FindLabel(*firstTag, PropertyGridIndexLabel) : nullptr;
+    TextLabel* indexName =
+        firstTag ? FindLabel(*firstTag, PropertyGridIndexLabel.Source()) : nullptr;
     if (!tags || !FindLabel(*tags, "3 Array elements") || !tagsName || !indexName ||
         !(left(indexName) > left(tagsName)) || !grid.IsItemVisible(DetailsTagsElementBase + 2)) {
         return PropertyGridArrayFailed;
@@ -2159,7 +2160,8 @@ int VerifyDetailsPanel(Application& app, DockManager& area, EditorPartsPage& pag
 
     const Optional<Vec2> multiplePoint = Center(page.detailsMultiple.Get());
     if (!multiplePoint || !Click(app, *multiplePoint) || !paint() || !data.multiple ||
-        !row(DetailsTagsKey) || !FindLabel(*row(DetailsTagsKey), PropertyGridMultipleValues) ||
+        !row(DetailsTagsKey) ||
+        !FindLabel(*row(DetailsTagsKey), PropertyGridMultipleValues.Source()) ||
         grid.IsItemVisible(DetailsTagsElementBase) || !Click(app, *multiplePoint) || !paint() ||
         data.multiple) {
         return PropertyGridArrayFailed;

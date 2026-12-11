@@ -13,9 +13,9 @@
 | ST2 | 도구 부품 분리: `ToolElements` 신설과 이동 | 조율 | 전부(시점 합의 뒤) | SP-UI0 |
 | ST3 | Strata 뼈대: Editor 타깃, 호스트, `EditorFramework` 셸, 부트·종료 | 가능 | 전부 | SP-B2(D3D backend는 검증하며 진행), SP-AS4·SP-AP4(이 단계에서 정함) |
 | ST4 | 편집 기반: `EditorBackend` Transaction·선택·명령·문서 | 일부 가능 | ST4a 스펙, ST4b 값 변경 Transaction, ST4e 중 에셋 문서 | SP-WD1(c·d), SP-AS2(e의 World 문서), SP-NG1(f) |
-| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f6 끝 — 28장, 설정 화면·자동 저장 복구는 막힘) | SP-AP3(ST5f 진행 표시) |
+| ST5 | 셸 기능: 메뉴 등록, 단축키, 배치 저장, 알림, 로그, 설정 | 일부 가능 | ST5a 배치 저장(끝 — 20장), ST5b 로그 패널(끝 — 21장), ST5c 메뉴 등록(끝 — 25장), ST5d 명령·단축키(끝 — 26장), ST5e 알림·대화상자(끝 — 27장), ST5f 진행 표시·Element Tree(ST5f1–ST5f6 끝 — 28장, 설정 화면 ST5g — 31장 설계, 자동 저장 복구 ST5h) | SP-AP3(ST5f 진행 표시) |
 | ST6 | Inspector | 가능 | 설계 29장(ST6b1–ST6e), ST6b1·ST6b2a·ST6b2b·ST6b2c·ST6b3a·ST6b3b1·ST6b3b2·ST6b3b3·ST6b3c1·ST6b3c2·ST6b3c3·ST6b3d1·ST6b3d2·ST6b3d3·ST6b3d4·ST6c1·ST6c2·ST6d1·ST6d2a·ST6d2b·ST6d2c1·ST6d2c2·ST6d3a·ST6d3b·ST6d3c·ST6e1·ST6e2·ST6e3 끝(ST6b3b4 미룸 — Core 원소 복사) | SP-UI6·SP-RF3·SP-WD2·ST4b 풀림(2026-12-11 확인), SP-RF9 풀림(ST6c2에서 더함) |
-| ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 가능 | 설계 30장(ST7a1–ST7e, 순서 ST7a1 → ST7a2 → ST7b1 → ST7a3 → ST7b2 → ST7d → ST7c → ST7e) | SP-B3·SP-B4(ST7a·ST7b가 그 일이다) |
+| ST7 | 프로젝트 열기: 게임·플러그인 모듈 적재 | 끝 | 설계 30장(ST7a1–ST7e 끝, 2026-12-11) | SP-B3·SP-B4(ST7a·ST7b가 그 일이다) |
 | ST8 | Asset Browser | 일부 가능 | ST8a 탐색·조작(설계 22장 — ST8a1–ST8a6, 끝), ST8c 임포트(진행 표시 제외 — 설계 23장, ST8c1–ST8c4, 끝) | SP-RN4(b), SP-AP3(c의 진행 표시) |
 | ST9 | Level 편집: Outliner, viewport, gizmo | 일부 가능 | ST9a Outliner·Level 열기·저장(끝 — 24장) | SP-AS2·SP-WD1·SP-WD2(a), SP-RN1·SP-RN2·SP-RN3(b·c) |
 | ST10 | Tryout | 대기 | — | SP-WD3, ST9 |
@@ -59,7 +59,7 @@ ST0 ─┬─ ST1 ─┬─ ST3 ─┬─ ST5 ───────────�
 
 | 단계 | 하위 단계와 산출물 | 분류 | 완료 기준 |
 |---|---|---|---|
-| ST5 셸 기능 | **ST5a** 배치 저장·복원(이름 + 버전, 사용자 층)과 패널 메뉴 — 가능(ST3 뒤). **ST5b** 로그 패널(로그 sink 연결, 필터·검색) — 가능(ST3 뒤). **ST5c** `MenuRegistry`와 툴바(확장 지점·소유자 해제) — 완료(25장 — ST5c1–ST5c3). **ST5d** 에디터 명령 집합, 단축키 재지정 저장, 전역 명령 — 완료(26장 — ST5d1–ST5d3). **ST5e** 알림·modal·파일 대화상자 — 완료(27장 — ST5e1–ST5e3). **ST5f** 진행 표시(SP-AP3 — 상태 표시줄·진행 창·실패 알림)와 UI 트리 검사기 Element Tree는 28장(ST5f1–ST5f6), 설정 화면(ST6 뒤)·자동 저장 복구 화면(자동 저장 뒤)은 막힘(28장 STD106) | 일부 가능 | 배치가 재시작 뒤 복원되고 버전을 올리면 기본 배치로 돌아간다. 모듈이 내려가면 그 모듈이 등록한 메뉴·패널이 사라진다. 단축키 충돌을 알린다 |
+| ST5 셸 기능 | **ST5a** 배치 저장·복원(이름 + 버전, 사용자 층)과 패널 메뉴 — 가능(ST3 뒤). **ST5b** 로그 패널(로그 sink 연결, 필터·검색) — 가능(ST3 뒤). **ST5c** `MenuRegistry`와 툴바(확장 지점·소유자 해제) — 완료(25장 — ST5c1–ST5c3). **ST5d** 에디터 명령 집합, 단축키 재지정 저장, 전역 명령 — 완료(26장 — ST5d1–ST5d3). **ST5e** 알림·modal·파일 대화상자 — 완료(27장 — ST5e1–ST5e3). **ST5f** 진행 표시(SP-AP3 — 상태 표시줄·진행 창·실패 알림)와 UI 트리 검사기 Element Tree는 28장(ST5f1–ST5f6), 설정 화면은 ST5g(31장 — ST5g1–ST5g4), 자동 저장 복구 화면은 ST5h(31장 STD134) | 일부 가능 | 배치가 재시작 뒤 복원되고 버전을 올리면 기본 배치로 돌아간다. 모듈이 내려가면 그 모듈이 등록한 메뉴·패널이 사라진다. 단축키 충돌을 알린다 |
 | ST6 Inspector | **ST6a** 상세 스펙(행 생성, `FieldHandle`, 다중 객체, 형식별 편집기 등록). **ST6b** `Engine/Source/Editor/Inspector` 모듈: 기본 형식(bool·수·문자열·enum·벡터·색·객체 참조·배열·구조체). **ST6c** 범주·고급 표시·편집 조건·검색·기본값 복원. **ST6d** 클래스별 배치 사용자 정의, 단일 속성 view. **ST6e** 부품 갤러리 패널에 노출 | 대기 | 리플렉션 fixture 객체의 모든 필드 형식을 편집하고 각 편집이 Transaction 하나다. 여러 객체의 다른 값 표시. 편집 메타데이터(범위·단위·조건)가 화면에 반영된다. 실제 컴포넌트(변환 등)를 편집한다(SP-WD2) |
 
 #### 묶음 D — 프로젝트와 콘텐츠

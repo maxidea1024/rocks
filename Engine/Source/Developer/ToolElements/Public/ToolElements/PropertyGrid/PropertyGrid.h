@@ -158,7 +158,6 @@ public:
 
     const Node* FindNode(uint64 key) const noexcept;
     PropertyGridSource& Source() const noexcept;
-    TextShaper& Shaper() const noexcept;
     const SharedPtr<TextShaper>& SharedShaper() const noexcept;
     // 이름·문구 글자가 함께 쓰는 말줄임 표("…" — 넘치면 끝을 줄인다, 35.3절)다.
     const SharedPtr<TextLabel>& EllipsisMarker() const noexcept;

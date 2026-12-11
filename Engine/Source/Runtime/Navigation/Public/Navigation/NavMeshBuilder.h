@@ -56,7 +56,8 @@ public:
     // off-mesh link(6.3.1절 NV6a1): geometry.links 가운데 agentMask에 agentIndex bit가 있는 것을
     // 짓는다(agentIndex는 navmesh가 쥐어 tile 다시 짓기도 같은 bit를 쓴다). 시작점이나 끝점이 든
     // tile이 link를 받고 Detour가 시작 tile에 담는다. 시작 tile에 담기지 못한 link는
-    // NavMesh::DroppedLinks다. link 실패: InvalidArgument(비유한 끝점·반경, area 표에 없는 area).
+    // NavMesh::DroppedLinks다. link 실패: InvalidArgument(비유한 끝점·반경, area 표에 없는 area —
+    // 수집하는 쪽이 모르는 area를 기본 area로 바꿔 넣는다).
     static Result<NavMesh> Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
                                  const NavAgentSettings& agent,
                                  const NavMeshGenerationSettings& generation,
