@@ -1341,6 +1341,12 @@ const char* AssetDiagnosticName(AssetDiagnosticCode code) noexcept {
         return "PrefabMissingNested";
     case AssetDiagnosticCode::PrefabCrossReferenceLimit:
         return "PrefabCrossReferenceLimit";
+    case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
+        return "PrefabAddedNodeAbsorbed";
+    case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:
+        return "PrefabAddedNodeAddressChanged";
+    case AssetDiagnosticCode::PrefabApplySkipped:
+        return "PrefabApplySkipped";
     }
 
     return "Unknown";
@@ -1364,6 +1370,9 @@ bool AssetDiagnosticIsWarning(AssetDiagnosticCode code) noexcept {
     case AssetDiagnosticCode::UnresolvedEntityReference:
     case AssetDiagnosticCode::SoundGraphNoFinish:
     case AssetDiagnosticCode::PrefabReferenceToRemovedNode:
+    case AssetDiagnosticCode::PrefabAddedNodeAbsorbed:
+    case AssetDiagnosticCode::PrefabAddedNodeAddressChanged:
+    case AssetDiagnosticCode::PrefabApplySkipped:
     case AssetDiagnosticCode::EncoderUnavailable:
     case AssetDiagnosticCode::PlatformFormatFallback:
     case AssetDiagnosticCode::CurveImportRowSkipped:

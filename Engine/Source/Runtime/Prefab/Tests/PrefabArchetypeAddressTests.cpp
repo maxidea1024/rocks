@@ -977,8 +977,17 @@ TEST(PrefabOverridePlan_LayerContractAndAmbiguity) {
         AddArchetypeAddress(actorClash, {}, firstGuid);
         AddAddedNode(actorClash, PrefabAddedNodeKind::Object, secondGuid,
                      GeneratedType<SaveActor>::Id());
+        // 추가 최상위 Actor가 원형 루트 NodeGuid면 겹침이 아니라 흡수 후보다(16.28.7절 — Apply로
+        // 원형에 들어간 노드). 타입·Outer 대조는 적용이 한다.
         const OverridePlanLayer only[] = {{main.Get(), Guid{}}};
-        expect(only, actorClash, AssetDiagnosticCode::PrefabDuplicateNodeGuid);
+        {
+            OverridePlan plan(scene.allocator);
+            AssetDiagnosticCode rejection = AssetDiagnosticCode::None;
+            REQUIRE(BuildOverridePlan(only, scene.types, actorClash, false, plan, rejection));
+            REQUIRE(plan.added.Size() == 1);
+            CHECK(plan.added[0].absorb == main->FindNode(secondGuid).Value());
+            CHECK(plan.roots.Size() == main->Roots().Size());
+        }
         PrefabOverrideSet subobjectClash(scene.allocator);
         AddArchetypeAddress(subobjectClash, {}, firstGuid);
         AddAddedNode(subobjectClash, PrefabAddedNodeKind::Object, AddedActorNode,
