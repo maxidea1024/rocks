@@ -70,7 +70,10 @@ public:
     Result<uint16> PolyFlags(NavPolyRef poly) const noexcept;
     // 다각형이 있는 tile 수다.
     uint32 TileCount() const noexcept;
-    // navmesh 판이다(지을 때 1 — tile 다시 짓기는 NV4에서 올린다). 빈 navmesh는 0이다.
+    // tile 자리 수다(4.10절 NV4a2 — 경계 격자 tile 수 × 2). 빈 navmesh는 0이다.
+    uint32 TilePoolSize() const noexcept;
+    // navmesh 판이다(지을 때 1 — NavMeshBuilder::CommitTiles 묶음마다 1 오른다). 빈 navmesh는
+    // 0이다.
     uint64 Version() const noexcept;
 
     // 경로를 찾는다(3.2절 — 시작·끝 투영, A*, string pulling). 결과 상태와 표지는 NavPathResult를

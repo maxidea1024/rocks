@@ -1,11 +1,13 @@
 #pragma once
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Math/Shapes.h>
 #include <Core/Math/Transform.h>
 #include <Core/Result.h>
 #include <Navigation/NavAreaTable.h>
 #include <Navigation/NavGeometry.h>
+#include <Object/ObjectHandle.h>
 #include <World/Physics/BodyShapeElement.h>
 
 namespace rocks {
@@ -51,6 +53,17 @@ ROCKS_NAVIGATION_API Result<void> AppendBodyElementTriangles(const BodyShapeElem
                                                              const PhysicsSettings& physics,
                                                              NavGeometry& out) noexcept;
 
+// components(부른 쪽이 정한 순서 — 색인 질의는 handle 순서)의 navigation 입력을 out 뒤에 더한다
+// (CollectNavGeometry와 같은 규칙: NavModifierVolume의 선언 root 상자는 volume modifier, 동적
+// 장애물 Shape는 장애물 modifier, 나머지 관여 Primitive는 형상. 파괴 요청·장부 밖 handle은
+// 건너뛴다). 오류: 할당 실패(OutOfMemory).
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_NAVIGATION_API Result<void> CollectNavElements(World& world, const PhysicsSettings& physics,
+                                                     const NavAreaTable& areas,
+                                                     Span<const ObjectHandle> components,
+                                                     NavGeometry& out) noexcept;
+
 // body 원소 하나를 동적 장애물 area modifier로 out 뒤에 더한다(UE FCompositeNavModifier::
 // CreateAreaModifiers — NavigationModifier.cpp:971–1035, Docs/Design/Navigation 4.8절 NV3c).
 // toWorld는 컴포넌트 월드 transform이다.
@@ -81,6 +94,8 @@ ROCKS_NAVIGATION_API Result<void> AppendBodyElementModifier(const BodyShapeEleme
 // area 이름(areas에 없음)·Null 바꾸기·LowHeight 바꾸기(효과 없음)·모양 도우미 거부는 Warning 뒤 그
 // modifier만 뺀다. 원소 하나의 형상 오류도 Warning 뒤 그 원소만 뺀다. 오류: 할당 실패(OutOfMemory —
 // out은 더하던 중일 수 있다).
+//
+// 요소(컴포넌트)는 handle 순서(ObjectHandleLess)로 낸다(4.10절 NV4a2 — 차이 15).
 //
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_NAVIGATION_API Result<void> CollectNavGeometry(World& world, const PhysicsSettings& physics,

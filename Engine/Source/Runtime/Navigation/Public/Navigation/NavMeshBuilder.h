@@ -8,6 +8,8 @@
 #include <Navigation/NavGeometry.h>
 #include <Navigation/NavMesh.h>
 #include <Navigation/NavMeshGenerationSettings.h>
+#include <Navigation/NavTileCoord.h>
+#include <Navigation/NavTileData.h>
 
 namespace rocks {
 
@@ -38,16 +40,41 @@ public:
     // 안에서 부르면 혼자 짓는다). 결과 tile 데이터는 scheduler 유무와 같다. tile 하나라도 실패하면
     // 빌드 전체가 tile 순서로 처음 실패한 오류로 실패한다.
     //
+    // navmesh는 빌드 문맥(Recast 설정·원점·높이 범위·경계·agent·generation·area 표)을 쥐어
+    // BuildTile이 같은 값으로 tile을 다시 짓는다(4.10절 NV4a2). tile 자리(TilePoolSize)는 경계 격자
+    // tile 수 × 2다.
+    //
     // 실패: InvalidArgument(설정 범위 밖·비유한, 비유한 꼭짓점, 3의 배수가 아닌 색인 수, 범위 밖
     // 색인, 경계 없음·빈·비유한 경계, 합 높이가 span 한도를 넘음, 경계가 원점(합 상자 중심)에서
-    // 2^22 cm(float 정밀도 한도 — 경계끼리 너무 멀어도 그렇다)를 넘음, 경계마다 더한 tile 수가
-    // Detour tile bit(2^28)를 넘음, 잘못된 modifier — 모양·좌표·크기·area 표 밖 번호·Null 바꾸기),
+    // 2^22 cm(float 정밀도 한도 — 경계끼리 너무 멀어도 그렇다)를 넘음, 경계마다 더한 tile 수나 tile
+    // 자리가 Detour tile bit(2^28)를 넘음, 잘못된 modifier — 모양·좌표·크기·area 표 밖 번호·Null
+    // 바꾸기),
     // OutOfMemory(Recast·Detour 할당 실패 — 그 navmesh는 만들지 않는다).
     static Result<NavMesh> Build(const NavGeometry& geometry, Span<const Box<double>> bounds,
                                  const NavAgentSettings& agent,
                                  const NavMeshGenerationSettings& generation,
                                  const NavAreaTable& areas,
                                  WorkerScheduler* scheduler = nullptr) noexcept;
+
+    // navMesh의 빌드 문맥으로 tile 하나를 geometry에서 짓는다(4.10절 NV4a2 — 처음 빌드와 같은 tile
+    // 함수라 같은 입력이면 같은 tile 데이터다). geometry는 tile 범위(가장자리 포함)와 겹치는
+    // 입력이면 되고 더 있어도 된다. 경계 밖 좌표는 빈 tile이다. navMesh는 읽기만 한다(질의
+    // context도 건드리지 않는다). 실패: NotReady(빈 navmesh), InvalidArgument(좌표가 원점에서 float
+    // 정밀도 한도 밖, 비유한 꼭짓점 등 Build와 같은 입력 오류 — Warning), OutOfMemory.
+    static Result<NavTileData> BuildTile(const NavMesh& navMesh, NavTileCoord tile,
+                                         const NavGeometry& geometry) noexcept;
+
+    // 지은 tile을 navMesh에 넣는다: 좌표마다 있던 tile을 지우고 새 데이터를 더한다(빈 tile은
+    // 지우기만). 넣은 tile은 tiles에서 비워진다. tiles가 비지 않으면 판(Version)이 1 오른다. 실패:
+    // NotReady(빈 navmesh), InvalidArgument(다른 navmesh가 지은 tile — 아무것도 바꾸지 않는다,
+    // Warning), CapacityExceeded·InvalidArgument(Detour addTile 실패 — 그 좌표는 지운 채이고 앞선
+    // 좌표는 이미 바뀌었다, Warning).
+    static Result<void> CommitTiles(NavMesh& navMesh, Span<NavTileData> tiles) noexcept;
+
+    // navMesh 빌드 경계와 겹치는 tile 좌표를 (y, x) 순서로 out 뒤에 더한다(겹친 경계는 한 번).
+    // 실패: NotReady(빈 navmesh), OutOfMemory.
+    static Result<void> AppendBoundsTiles(const NavMesh& navMesh,
+                                          Array<NavTileCoord>& out) noexcept;
 };
 
 } // namespace rocks
