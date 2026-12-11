@@ -255,45 +255,64 @@ bool InspectorSource::CanPaste(uint64 key) const noexcept {
     return CopyNode(key) != nullptr && CanWrite(key);
 }
 
+Result<void> InspectorSource::CopyText(uint64 key, String& out) const noexcept {
+    // struct 행은 모든 멤버가 같은 값일 때만, 단일 값 행은 섞인 값·읽기 실패가 아닐 때만이다.
+    if (const InspectorNode* row = StructCopyNode(key); row != nullptr) {
+        if (!StructMembersSettled(*row)) {
+            return Result<void>::Failure(ErrorCode::Unsupported);
+        }
+
+        return StructCopyText(*row, out);
+    }
+
+    const InspectorNode* node = CopyNode(key);
+    if (node == nullptr || node->undetermined || node->unreadable) {
+        return Result<void>::Failure(ErrorCode::Unsupported);
+    }
+
+    FieldValue value(allocator_);
+    auto read = ReadNode(*node, value);
+    if (!read) {
+        return Result<void>::Failure(read.Error());
+    }
+
+    TypeLease lease;
+    reflection_text::TextScalarType type;
+    auto typed = ScalarTypeOf(*node, lease, type);
+    if (!typed) {
+        return typed;
+    }
+
+    reflection_text::TextCodecOptions options;
+    options.names = Registry().Names();
+    reflection_text::TextDiagnostics diagnostics(allocator_);
+    reflection_text::TextCodecContext context(Registry().Types(), options, diagnostics, allocator_);
+    StringBuilder<InspectorCopyInlineBytes> text(allocator_);
+    auto formatted = reflection_text::FormatTextScalar(context, type, value, text);
+    if (!formatted) {
+        return formatted;
+    }
+
+    return out.TryAssign(text.View());
+}
+
 void InspectorSource::OnCopy(uint64 key) noexcept {
     if (!CanCopy(key)) {
         Log::Warning(LogInspector, "The Inspector row {Key} cannot be copied", key);
         return;
     }
 
-    StringBuilder<InspectorCopyInlineBytes> text(allocator_);
-    const InspectorNode* row = StructCopyNode(key);
-    const InspectorNode& node = row != nullptr ? *row : *CopyNode(key);
-    Result<void> written = Result<void>::Success();
-    if (row != nullptr) {
-        String structText(allocator_);
-        written = StructCopyText(*row, structText);
-        if (written) {
-            written = text.TryAppend(structText.View());
-        }
-    } else {
-        FieldValue value(allocator_);
-        auto read = ReadNode(node, value);
-        TypeLease lease;
-        reflection_text::TextScalarType type;
-        written = read ? ScalarTypeOf(node, lease, type) : Result<void>::Failure(read.Error());
-        reflection_text::TextCodecOptions options;
-        options.names = Registry().Names();
-        reflection_text::TextDiagnostics diagnostics(allocator_);
-        reflection_text::TextCodecContext context(Registry().Types(), options, diagnostics,
-                                                  allocator_);
-        if (written) {
-            written = reflection_text::FormatTextScalar(context, type, value, text);
-        }
-    }
-
+    String text(allocator_);
+    auto written = CopyText(key, text);
     if (written) {
         written = platform_.writeClipboardText(text.View());
     }
 
     if (!written) {
+        const InspectorNode* node = table_.Find(key);
         Log::Warning(LogInspector, "The Inspector could not copy {Field} ({Error})",
-                     node.persistId.View(), ErrorCodeName(written.Error()));
+                     node != nullptr ? node->persistId.View() : StringView(),
+                     ErrorCodeName(written.Error()));
     }
 }
 
