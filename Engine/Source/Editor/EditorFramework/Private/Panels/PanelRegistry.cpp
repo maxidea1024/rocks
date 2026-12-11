@@ -2,7 +2,7 @@
 #include <EditorFramework/Panels/PanelRegistry.h>
 
 #include <Core/Diagnostics/Log.h>
-#include <Localization/LocalizedTextDesc.h>
+#include <Localization/TextContext.h>
 
 namespace rocks::editor {
 
@@ -13,6 +13,27 @@ constexpr StringView PanelGroup = "Panels";
 // 패널은 Window 메뉴 목록에 보이고 닫을 수 있다.
 constexpr bool PanelListed = true;
 constexpr bool PanelClosable = true;
+
+// 독 영역 spawner 이름(독 자신의 목록·떠 있는 창 제목 — 아직 글자)을 셸 문맥으로 푼다(Docs/Design/
+// Localization 9.2c절 LZ2c2 — 탭 등록이 Text를 받는 LZ2d에서 지운다). 해석 실패는 Error 로그와
+// 원문 패턴이고 할당 실패만 오류다(ResolveDisplayText와 같은 규칙).
+Result<void> ResolveSpawnerName(StringView id, const Text& name, const TextContextSnapshot& context,
+                                String& out) noexcept {
+    auto resolved = ResolveText(name, context);
+    if (resolved) {
+        out = Move(resolved.Value().value);
+        return Result<void>::Success();
+    }
+
+    if (resolved.Error() == ErrorCode::OutOfMemory) {
+        return Result<void>::Failure(resolved.Error());
+    }
+
+    Log::Error(LogEditorFramework,
+               "Panel '{Panel}' name could not be resolved ({Error}); showing the source text", id,
+               ErrorCodeName(resolved.Error()));
+    return out.TryAssign(name.SourcePattern());
+}
 
 } // namespace
 
@@ -44,7 +65,7 @@ const PanelRegistry::Entry* PanelRegistry::Find(StringView id) const noexcept {
 }
 
 Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
-    if (desc.id.IsEmpty() || desc.displayName.key.IsEmpty() || !desc.makeContent.IsBound()) {
+    if (desc.id.IsEmpty() || desc.displayName.IsEmpty() || !desc.makeContent.IsBound()) {
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -59,17 +80,7 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
 
     Entry& entry = *made.Value();
     Result<void> copied = entry.id.TryAssign(desc.id);
-    if (copied) {
-        auto resolved = ResolveLocalizedText(desc.displayName, context_);
-        if (!resolved) {
-            Log::Error(LogEditorFramework, "Panel '{Panel}' name could not be resolved ({Error})",
-                       desc.id, ErrorCodeName(resolved.Error()));
-            return Result<void>::Failure(resolved.Error());
-        }
-
-        entry.displayName = Move(resolved.Value());
-    }
-
+    entry.displayName = Move(desc.displayName);
     if (copied) {
         copied = entry.owner.TryAssign(desc.owner);
     }
@@ -98,12 +109,18 @@ Result<void> PanelRegistry::Register(PanelDesc&& desc) noexcept {
             return assigned;
         }
 
+        String spawnerName(allocator_);
+        if (auto named = ResolveSpawnerName(desc.id, entry.displayName, context_, spawnerName);
+            !named) {
+            return named;
+        }
+
         // spawner는 등록부 중계다(id로 항목을 찾는다 — 뺀 패널은 NotFound). 문자열은 UniquePtr라
         // 주소가 바뀌지 않는다.
         const String* id = text.Value().Get();
         PanelRegistry* registry = this;
         auto registered = area_.RegisterSpawner(
-            entry.id.View(), entry.displayName.View(), PanelGroup, ui::DockRole::Panel, PanelListed,
+            entry.id.View(), spawnerName.View(), PanelGroup, ui::DockRole::Panel, PanelListed,
             PanelClosable,
             ui::DockTabSpawner::CreateLambda(
                 [registry, id](Allocator& allocator) noexcept -> Result<ui::DockTabViews> {
@@ -135,7 +152,7 @@ Result<ui::DockTabViews> PanelRegistry::Spawn(StringView id, Allocator& allocato
     }
 
     auto header = makeLabel_.IsBound()
-                      ? makeLabel_.Execute(entry->displayName.View(), ui::FontStyle{})
+                      ? makeLabel_.Execute(entry->displayName, ui::FontStyle{})
                       : Result<SharedPtr<ui::TextLabel>>::Failure(ErrorCode::NotReady);
     const PanelContext context{.allocator = allocator,
                                .shaper = services_.shaper,
@@ -247,8 +264,9 @@ StringView PanelRegistry::IdAt(usize index) const noexcept {
     return index < entries_.Size() ? entries_[index]->id.View() : StringView();
 }
 
-StringView PanelRegistry::DisplayNameAt(usize index) const noexcept {
-    return index < entries_.Size() ? entries_[index]->displayName.View() : StringView();
+const Text& PanelRegistry::DisplayNameAt(usize index) const noexcept {
+    static const Text None;
+    return index < entries_.Size() ? entries_[index]->displayName : None;
 }
 
 } // namespace rocks::editor

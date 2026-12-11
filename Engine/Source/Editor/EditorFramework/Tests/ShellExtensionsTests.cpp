@@ -3,16 +3,26 @@
 
 #include <Core/Memory/SystemAllocator.h>
 #include <Core/Memory/UniquePtr.h>
+#include <Localization/Catalog.h>
+#include <Localization/Loc.h>
+#include <Localization/TextContext.h>
+#include <Platform/Fatal.h>
 #include <TestSupport/Test.h>
 #include <ToolElements/Docking/DockManager.h>
+#include <UiCore/ManualClock.h>
+#include <UiFramework/Application/Application.h>
 #include <UiFramework/Layout/Frame.h>
+#include <UiFramework/Layout/Overlay.h>
+#include <UiFramework/Text/PlainLabel.h>
+#include <UiFramework/Text/TextShaper.h>
 
 // 셸 확장·패널 등록부 시험이다(Docs/Design/RocksStrata/22-AssetBrowser.ko.md 22.2절 STD46·22.4절
 // 4): 셸 실행 전 등록을 Attach가 배치 자리(같은 탭 묶음)에 연다, 실행 중 등록은 바로 연다, 토큰을
 // 놓으면 닫고 빼며 남은 spawner로 다시 열어도 내용 함수를 부르지 않는다, 같은 id 재등록은 spawner를
 // 다시 쓴다, 셸 패널과 겹친 id는 그 확장만 빠진다, 배치 자리가 없으면 따로 연다, self-test
 // 검사(문맥에 등록부를 채운다), 열지 않는 확장(openOnRegister 거짓)은 등록만 하고 셸 검사는 닫혀
-// 있는지 본다.
+// 있는지 본다. 표시 이름은 Text다(Docs/Design/Localization 9.2c절 LZ2c2): 탭 머리 레이블이 이름에
+// 묶여 호스트 언어를 따르고, 빈 이름은 거부하며, 확장 등록부는 이름을 복제해 올린다.
 using namespace rocks;
 
 namespace shell_extensions_tests_file {
@@ -43,12 +53,131 @@ struct Counters {
     bool sawPanels = false;
 };
 
-PanelLabelFactory MakeLabels(Allocator& allocator) noexcept {
+// 표시 이름 언어 시험의 문구다(번역 자리 하나).
+constexpr TextId PanelNameId{0x4C5A32433250414EULL, 1};
+constexpr uint64 PanelNameRevision = 1;
+constexpr const char* PanelNameSource = "Log";
+constexpr const char* PanelNameGerman = "Protokoll";
+constexpr TextLiteral TestPanelName = Loc("ShellExtensionsTests.Panel.Name", "Test Panel");
+// 언어 시험의 화면 크기다(논리 픽셀).
+constexpr Vec2 PanelTestViewport{400, 300};
+
+// 코드 포인트마다 한 칸인 글꼴 대역이다(배치·글자만 본다 — EditorTests는 UiFramework 시험 도구를
+// 싣지 않는다).
+constexpr float PanelTestGlyphAdvance = 8.0f;
+
+class PanelTestShaper final : public ui::TextShaper {
+public:
+    explicit PanelTestShaper(Allocator& allocator) noexcept : allocator_(allocator) {
+    }
+
+    Result<void> Shape(ui::TextLabel& label, const Text& text, float size) noexcept override {
+        TextPersistentView view;
+        if (auto got = text.TryGetPersistentForm(view); !got) {
+            return got;
+        }
+
+        auto count = view.source.TryCountCodePoints();
+        if (!count) {
+            return Result<void>::Failure(count.Error());
+        }
+
+        Array<text::TextCluster> clusters(allocator_);
+        for (usize index = 1; index <= count.Value(); ++index) {
+            auto offset = view.source.TryByteOffsetOfCodePoint(index);
+            if (!offset) {
+                return Result<void>::Failure(offset.Error());
+            }
+
+            auto added =
+                clusters.TryPushBack({.byteEnd = offset.Value(), .advance = PanelTestGlyphAdvance});
+            if (!added) {
+                return added;
+            }
+        }
+
+        return label.SetShapedText(view.source, clusters.View(), {}, size, false);
+    }
+
+private:
+    Allocator& allocator_;
+};
+
+SharedPtr<ui::TextShaper> MakePanelShaper(Allocator& allocator) noexcept {
+    auto shaper = SharedPtr<PanelTestShaper>::TryMake(allocator, allocator);
+    return shaper ? SharedPtr<ui::TextShaper>(shaper.Value()) : SharedPtr<ui::TextShaper>();
+}
+
+// 시험이 문맥을 바꿔 끼우는 공급자다(Application보다 오래 산다 — 먼저 선언).
+class PanelTextContextProvider final : public TextContextProvider {
+public:
+    explicit PanelTextContextProvider(Allocator& allocator) noexcept
+        : changed_(allocator), current_(TextContextSnapshot::Source()) {
+    }
+
+    void Set(const TextContextSnapshot& context) noexcept {
+        current_ = context;
+    }
+
+    TextContextSnapshot Acquire() const noexcept override {
+        return current_;
+    }
+
+    MulticastDelegate<void(uint64)>& OnTextRevisionChanged() noexcept override {
+        return changed_;
+    }
+
+private:
+    MulticastDelegate<void(uint64)> changed_;
+    TextContextSnapshot current_;
+};
+
+// language catalog 하나짜리 문맥이다(만들지 못하면 Fatal).
+TextContextSnapshot MakePanelTextContext(const char* language,
+                                         Span<const CatalogEntry> entries) noexcept {
+    auto catalog = CatalogSnapshot::Create(language, 1, entries);
+    if (!catalog) {
+        platform::Fatal("The test catalog could not be created");
+    }
+
+    auto context = TextContextSnapshot::Create(Span<const CatalogSnapshot>(&catalog.Value(), 1));
+    if (!context) {
+        platform::Fatal("The test text context could not be created");
+    }
+
+    return Move(context.Value());
+}
+
+Text MakePanelName() noexcept {
+    auto text = Text::Localized(PanelNameId, PanelNameRevision, PanelNameSource);
+    if (!text) {
+        platform::Fatal("The test panel name could not be created");
+    }
+
+    return Move(text.Value());
+}
+
+// 셸처럼 이름을 레이블에 묶는다(MakeStyledLabel — 셸 레이블 factory와 같은 계약).
+PanelLabelFactory MakeLabels(Allocator& allocator, SharedPtr<ui::TextShaper> shaper) noexcept {
     Allocator* labels = &allocator;
     return PanelLabelFactory::CreateLambda(
-        [labels](StringView, const ui::FontStyle&) noexcept -> Result<SharedPtr<ui::TextLabel>> {
-            return SharedPtr<ui::TextLabel>::TryMake(*labels, *labels);
+        [labels, shaper](const Text& text, const ui::FontStyle& style) noexcept {
+            return ui::MakeStyledLabel(*labels, shaper, text, style);
         });
+}
+
+const ui::TextLabel* FindLabel(const ui::Element& element) noexcept {
+    if (const ui::TextLabel* label = ui::ElementCast<ui::TextLabel>(&element)) {
+        return label;
+    }
+
+    for (usize index = 0; index < element.ChildCount(); ++index) {
+        if (const ui::TextLabel* found = FindLabel(*element.ChildAt(index))) {
+            return found;
+        }
+    }
+
+    return nullptr;
 }
 
 PanelContentFactory MakeContent(Counters& counters) noexcept {
@@ -69,7 +198,7 @@ PanelExtension MakeExtension(StringView id, StringView relativeTo, Counters& cou
     Counters* target = &counters;
     return PanelExtension{
         .panel = {.id = id,
-                  .displayName = {"Test.ShellExtensions", "Panel.Name", "Test Panel"},
+                  .displayName = TestPanelName,
                   .owner = "TestModule",
                   .makeContent = MakeContent(counters)},
         .placement = {.relativeTo = relativeTo, .side = ui::DockSide::Center},
@@ -87,23 +216,24 @@ PanelExtension MakeExtension(StringView id, StringView relativeTo, Counters& cou
 struct ShellScene {
     explicit ShellScene(Allocator& allocator) noexcept
         : texts(TextContextSnapshot::Source()),
-          area(SharedPtr<ui::DockManager>::TryMake(allocator, allocator)) {
+          area(SharedPtr<ui::DockManager>::TryMake(allocator, allocator)),
+          shaper(MakePanelShaper(allocator)) {
     }
 
     bool Start(Allocator& allocator) noexcept {
-        if (!area) {
+        if (!area || !shaper) {
             return false;
         }
 
         auto made = UniquePtr<PanelRegistry>::TryMake(allocator, allocator, *area.Value(), texts,
-                                                      MakeLabels(allocator));
+                                                      MakeLabels(allocator, shaper));
         if (!made) {
             return false;
         }
 
         panels = Move(made.Value());
         return panels->Register({.id = LogId,
-                                 .displayName = {"Test.ShellExtensions", "Panel.Log", "Log"},
+                                 .displayName = Loc("ShellExtensionsTests.Panel.Log", "Log"),
                                  .owner = "Shell",
                                  .makeContent = MakeContent(logCounters)}) &&
                panels->Open(LogId);
@@ -115,6 +245,7 @@ struct ShellScene {
 
     TextContextSnapshot texts;
     Result<SharedPtr<ui::DockManager>> area;
+    SharedPtr<ui::TextShaper> shaper;
     Counters logCounters;
     UniquePtr<PanelRegistry> panels;
 };
@@ -244,6 +375,93 @@ TEST(ShellExtensions_RegisterWithoutOpening) {
     lateToken.Value().Reset();
     token.Value().Reset();
     CHECK(panels.Count() == 1 && !panels.IsRegistered(BrowserId));
+    extensions.Detach();
+}
+
+// 탭 머리 레이블은 등록한 이름 Text에 묶여 호스트 언어를 따른다(탭을 다시 열지 않는다).
+// DisplayNameAt은 등록한 Text다(Window 메뉴 항목이 묶는다 — 넘는 번호는 빈 값).
+TEST(ShellExtensions_PanelTabHeaderFollowsTheHostLanguage) {
+    // 공급자는 Application보다 오래 산다(먼저 선언).
+    SystemAllocator providerAllocator;
+    PanelTextContextProvider provider(providerAllocator);
+    SystemAllocator allocator;
+    ui::ManualClock clock;
+    ui::Application app(allocator);
+    app.SetClock(clock.Function());
+    app.SetTextContextProvider(&provider);
+    const SharedPtr<ui::TextShaper> shaper = MakePanelShaper(allocator);
+    auto area = SharedPtr<ui::DockManager>::TryMake(allocator, allocator);
+    auto host = SharedPtr<ui::Overlay>::TryMake(allocator, allocator);
+    REQUIRE(shaper && area && host);
+    PanelRegistry panels(allocator, *area.Value(), TextContextSnapshot::Source(),
+                         MakeLabels(allocator, shaper));
+    Counters counters;
+    REQUIRE(panels.Register({.id = LogId,
+                             .displayName = MakePanelName(),
+                             .owner = "Shell",
+                             .makeContent = MakeContent(counters)}));
+    REQUIRE(panels.Open(LogId));
+    REQUIRE(host.Value()->TryAddChild(area.Value()));
+    app.SetRoot(host.Value());
+    const auto frame = [&app]() noexcept {
+        app.BeginFrame();
+        return static_cast<bool>(
+            app.UpdatePaintCache(ui::Geometry::Root(PanelTestViewport, {}), 1));
+    };
+    REQUIRE(frame());
+    const ui::Element* header = area.Value()->TabHeader(LogId);
+    REQUIRE(header);
+    const ui::TextLabel* label = FindLabel(*header);
+    REQUIRE(label && label->IsTextBound());
+    CHECK(label->GetText() == StringView(PanelNameSource));
+    CHECK(panels.DisplayNameAt(0).IsIdentical(MakePanelName()));
+    CHECK(panels.DisplayNameAt(1).IsEmpty());
+
+    const CatalogEntry entries[] = {{PanelNameId, PanelNameRevision, PanelNameGerman}};
+    provider.Set(MakePanelTextContext("de", Span<const CatalogEntry>(entries)));
+    REQUIRE(frame());
+    CHECK(area.Value()->TabHeader(LogId) == header);
+    CHECK(label->GetText() == StringView(PanelNameGerman));
+    CHECK(counters.made == 1);
+    app.SetRoot({});
+}
+
+// 빈 이름(빈 Text·빈 원문 Invariant)은 등록부와 확장 등록부 모두 거부한다. 확장 등록부는 이름을
+// 복제해 등록부에 올린다(확장이 쥔 이름과 같은 Text).
+TEST(ShellExtensions_PanelNamesAreTextAndNeverEmpty) {
+    SystemAllocator allocator;
+    ShellScene scene(allocator);
+    REQUIRE(scene.Start(allocator));
+    PanelRegistry& panels = *scene.panels;
+    Counters counters;
+    auto unnamed = panels.Register({.id = BrowserId,
+                                    .displayName = Text(),
+                                    .owner = "Shell",
+                                    .makeContent = MakeContent(counters)});
+    CHECK(!unnamed && unnamed.Error() == ErrorCode::InvalidArgument);
+    auto blank = panels.Register({.id = BrowserId,
+                                  .displayName = Text::FromValue(""),
+                                  .owner = "Shell",
+                                  .makeContent = MakeContent(counters)});
+    CHECK(!blank && blank.Error() == ErrorCode::InvalidArgument);
+    CHECK(panels.Count() == 1 && !panels.IsRegistered(BrowserId));
+
+    ShellExtensions extensions(allocator);
+    PanelExtension unnamedExtension = MakeExtension(BrowserId, LogId, counters);
+    unnamedExtension.panel.displayName = Text();
+    auto unnamedRegistered = extensions.RegisterPanel(Move(unnamedExtension));
+    CHECK(!unnamedRegistered && unnamedRegistered.Error() == ErrorCode::InvalidArgument);
+    PanelExtension blankExtension = MakeExtension(BrowserId, LogId, counters);
+    blankExtension.panel.displayName = Text::FromValue("");
+    auto blankRegistered = extensions.RegisterPanel(Move(blankExtension));
+    CHECK(!blankRegistered && blankRegistered.Error() == ErrorCode::InvalidArgument);
+    auto token = extensions.RegisterPanel(MakeExtension(BrowserId, LogId, counters));
+    REQUIRE(token);
+    extensions.Attach(panels);
+    REQUIRE(panels.Count() == 2 && panels.IdAt(1) == BrowserId);
+    const Text expected = TestPanelName;
+    CHECK(panels.DisplayNameAt(1).IsIdentical(expected));
+    token.Value().Reset();
     extensions.Detach();
 }
 

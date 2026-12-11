@@ -4,6 +4,7 @@
 #include <EditorFramework/Style/StrataStyle.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <PlatformWindow/Clipboard.h>
 #include <ToolElements/Logs/OutputLog.h>
 #include <UiCore/Brush.h>
@@ -27,6 +28,15 @@ constexpr int32 ShellNotificationLayer = 1;
 constexpr float ShellLogPanelShare = 0.3f;
 // 진행 펼침 목록의 작업 사이 간격이다(UE SStatusBarProgressArea 목록 줄 사이 여백).
 constexpr float StatusBarProgressListRowSpacing = 8.0f;
+
+// 상태 표시줄 글과 빈 패널 안내다.
+constexpr TextLiteral StatusReadyText = Loc("Shell.Status.Ready", "Ready");
+constexpr TextLiteral OutputLogNameText = Loc("Shell.Panel.OutputLog.Name", "Output Log");
+constexpr TextLiteral OutputLogUnavailableText =
+    Loc("Shell.Panel.OutputLog.Unavailable", "Log output is not available in this run.");
+constexpr TextLiteral ToolPartsNameText = Loc("Shell.Panel.ToolParts.Name", "Tool Parts");
+constexpr TextLiteral ToolPartsHintText =
+    Loc("Shell.Panel.ToolParts.Hint", "The tool parts gallery will appear here.");
 
 // StrataStyle 값을 찾는다(부모 EditorStyle까지). 없으면 계약 위반이라 Error와 NotFound다.
 template <typename T>
@@ -60,7 +70,7 @@ Result<SharedPtr<ui::Frame>> MakeFrame(Allocator& allocator, SharedPtr<ui::Eleme
 
 // text 레이블을 만들어 여백 Frame에 담는다.
 Result<SharedPtr<ui::Frame>> MakeFramedLabel(Allocator& allocator,
-                                             const PanelLabelFactory& makeLabel, StringView text,
+                                             const PanelLabelFactory& makeLabel, const Text& text,
                                              const ui::Brush& brush, Vec4 padding) noexcept {
     auto label = makeLabel.Execute(text, ui::FontStyle{});
     if (!label) {
@@ -76,8 +86,8 @@ ui::Brush NoBrush() noexcept {
     return none;
 }
 
-// 빈 패널 내용을 만드는 함수다(안내 글자 하나 — hint는 ShellTexts가 쥔 문자열).
-PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, StringView hint,
+// 빈 패널 내용을 만드는 함수다(안내 글자 하나 — 레이블에 묶인다).
+PanelContentFactory HintPanel(const PanelLabelFactory& makeLabel, TextLiteral hint,
                               Vec4 padding) noexcept {
     const PanelLabelFactory* labels = &makeLabel;
     return PanelContentFactory::CreateLambda(
@@ -146,8 +156,7 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
     }
 
     // 상태 표시줄 한 줄: 왼쪽 상태 글, 오른쪽 진행 영역(28장 STD100 — 보일 작업이 없으면 접힌다).
-    auto statusLabel =
-        makeLabel.Execute(resources.texts.Get(ShellText::StatusReady), ui::FontStyle{});
+    auto statusLabel = makeLabel.Execute(StatusReadyText, ui::FontStyle{});
     if (!statusLabel) {
         return Result<ShellContent>::Failure(statusLabel.Error());
     }
@@ -187,11 +196,10 @@ Result<ShellContent> BuildShellContent(Allocator& allocator, const PanelLabelFac
                                                .width = progressWidth.Value(),
                                                .barHeight = progressBarHeight.Value(),
                                                .rowSpacing = StatusBarProgressListRowSpacing};
-    if (auto built =
-            progress.Value()->Build({.width = progressWidth.Value(),
-                                     .barHeight = progressBarHeight.Value(),
-                                     .spacing = progressSpacing.Value()},
-                                    listStyle, resources.texts.Get(ShellText::ProgressCancel));
+    if (auto built = progress.Value()->Build({.width = progressWidth.Value(),
+                                              .barHeight = progressBarHeight.Value(),
+                                              .spacing = progressSpacing.Value()},
+                                             listStyle, ProgressCancelText);
         !built) {
         return Result<ShellContent>::Failure(built.Error());
     }
@@ -271,7 +279,6 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
         return Result<void>::Failure(hintPadding.Error());
     }
 
-    const ShellTexts& texts = resources.texts;
     // 고리가 없으면 안내 패널이다(STD40 — 조용히 빈 목록을 보이지 않는다).
     if (!log.sink) {
         Log::Warning(LogEditorFramework,
@@ -280,16 +287,15 @@ Result<void> RegisterShellPanels(PanelRegistry& panels, const PanelLabelFactory&
 
     PanelDesc descs[] = {
         {.id = LogPanelId,
-         .displayName = ShellTextDesc(ShellText::OutputLogName),
+         .displayName = OutputLogNameText,
          .owner = ShellModuleName,
-         .makeContent = log.sink ? OutputLogPanel(log)
-                                 : HintPanel(makeLabel, texts.Get(ShellText::OutputLogUnavailable),
-                                             hintPadding.Value())},
+         .makeContent = log.sink
+                            ? OutputLogPanel(log)
+                            : HintPanel(makeLabel, OutputLogUnavailableText, hintPadding.Value())},
         {.id = PartsPanelId,
-         .displayName = ShellTextDesc(ShellText::ToolPartsName),
+         .displayName = ToolPartsNameText,
          .owner = ShellModuleName,
-         .makeContent =
-             HintPanel(makeLabel, texts.Get(ShellText::ToolPartsHint), hintPadding.Value())}};
+         .makeContent = HintPanel(makeLabel, ToolPartsHintText, hintPadding.Value())}};
     for (PanelDesc& desc : descs) {
         const StringView id = desc.id;
         if (auto registered = panels.Register(Move(desc)); !registered) {

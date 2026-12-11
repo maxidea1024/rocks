@@ -5,14 +5,23 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 
 namespace rocks::editor {
 
+namespace {
+
+constexpr TextLiteral KeyBindingsSaveFailedText =
+    Loc("Shell.Notification.KeyBindingsSaveFailed", "Keyboard shortcuts could not be saved");
+constexpr TextLiteral LayoutSaveFailedText =
+    Loc("Shell.Notification.LayoutSaveFailed", "The panel layout could not be saved");
+
+} // namespace
+
 ShellFileNotices::ShellFileNotices(Allocator& allocator, EditorCommands& commands,
-                                   EditorNotifications& notifications,
-                                   const ShellTexts& texts) noexcept
-    : allocator_(allocator), commands_(commands), notifications_(notifications), texts_(texts) {
+                                   EditorNotifications& notifications) noexcept
+    : allocator_(allocator), commands_(commands), notifications_(notifications) {
 }
 
 ShellFileNotices::~ShellFileNotices() noexcept {
@@ -35,11 +44,11 @@ Result<void> ShellFileNotices::Attach() noexcept {
 }
 
 void ShellFileNotices::ReportKeyBindings(ErrorCode error) noexcept {
-    Report(keyBindings_, ShellText::KeyBindingsSaveFailed, error);
+    Report(keyBindings_, KeyBindingsSaveFailedText, error);
 }
 
 void ShellFileNotices::ReportLayout(ErrorCode error) noexcept {
-    Report(layout_, ShellText::LayoutSaveFailed, error);
+    Report(layout_, LayoutSaveFailedText, error);
 }
 
 void ShellFileNotices::OnCommandSetsChanged(EditorCommands&) noexcept {
@@ -49,7 +58,7 @@ void ShellFileNotices::OnKeyBindingsSaved(EditorCommands&, ErrorCode error) noex
     ReportKeyBindings(error);
 }
 
-void ShellFileNotices::Report(UserFileFailureNotice& notice, ShellText text,
+void ShellFileNotices::Report(UserFileFailureNotice& notice, const Text& text,
                               ErrorCode error) noexcept {
     if (error == ErrorCode::None) {
         notice.OnSuccess();
@@ -62,7 +71,7 @@ void ShellFileNotices::Report(UserFileFailureNotice& notice, ShellText text,
     }
 
     ui::NotificationInfo info(allocator_);
-    info.text = Text::FromValue(texts_.Get(text));
+    info.text = text.Clone();
     info.subText = Text::FromValue(ErrorCodeName(error));
     info.defaultState = ui::NotificationCompletionState::Fail;
     info.expireDuration = UserFileFailureExpire;

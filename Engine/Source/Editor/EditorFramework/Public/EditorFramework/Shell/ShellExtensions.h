@@ -47,7 +47,9 @@ struct PanelExtension {
 // 사용 예(기능 모듈 Startup):
 //   auto* shell = context.Loader().Find<EditorShell>(EditorShell::ModuleName);
 //   auto token = shell->Extensions().RegisterPanel(
-//       {.panel = {.id = "AssetBrowser", .displayName = {...}, .owner = "AssetBrowser",
+//       {.panel = {.id = "AssetBrowser",
+//                  .displayName = Loc("AssetBrowser.Panel.Name", "Asset Browser"),
+//                  .owner = "AssetBrowser",
 //                  .makeContent = PanelContentFactory::CreateLambda(...)},
 //        .placement = {.relativeTo = "OutputLog"},
 //        .lease = context.Lease()});

@@ -36,9 +36,9 @@ void BindRowText(ui::TextLabel& label, const SharedPtr<ui::TextShaper>& shaper,
 
 StatusBarProgressList::StatusBarProgressList(Allocator& allocator, SharedPtr<ui::TextShaper> shaper,
                                              const StatusBarProgressListStyle& style,
-                                             StringView cancelText,
+                                             const Text& cancelText,
                                              CancelAction&& onCancel) noexcept
-    : allocator_(allocator), shaper_(Move(shaper)), style_(style), cancelText_(cancelText),
+    : allocator_(allocator), shaper_(Move(shaper)), style_(style), cancelText_(cancelText.Clone()),
       onCancel_(Move(onCancel)), rows_(allocator) {
 }
 
@@ -188,8 +188,7 @@ StatusBarProgressList::MakeRow(const BackgroundTaskRow& row) noexcept {
     }
 
     if (built && row.cancellable) {
-        auto label =
-            ui::MakeStyledLabel(allocator_, shaper_, Text::FromValue(cancelText_), ui::FontStyle{});
+        auto label = ui::MakeStyledLabel(allocator_, shaper_, cancelText_, ui::FontStyle{});
         auto cancel = SharedPtr<ui::Button>::TryMake(allocator_, allocator_);
         if (!label || !cancel) {
             return Result<RowParts>::Failure(!label ? label.Error() : cancel.Error());

@@ -16,7 +16,8 @@ class TextShaper;
 // 메뉴의 글자 레이블 factory다(표시 문구를 그 글꼴로 묶은 레이블 — UiFramework에는 글꼴 서비스가
 // 없어 호출자가 준다). 만드는 쪽은 레이블을 TextLabel::BindText로 묶어 언어가 바뀌면 다시 풀게
 // 한다(보통 MakeStyledLabel — Docs/Design/Localization 9.2b절 LZ2b3). 묶지 않은 레이블은 언어
-// 전환·묶음 제목 대문자를 따르지 않는다(LZ2c까지의 셸 다리만 예외 — 그 뒤 계약 위반은 Fatal).
+// 전환·묶음 제목 대문자를 따르지 않으므로 계약 위반이라 MenuContext::MakeLabel이 Fatal로 멈춘다
+// (9.2c절 LZ2c2).
 using MenuLabelFactory = Delegate<Result<SharedPtr<TextLabel>>(const Text&, const FontStyle&)>;
 
 // 한 메뉴 묶음(막대 버튼 하나가 연 메뉴와 그 하위 메뉴들)이 함께 쓰는

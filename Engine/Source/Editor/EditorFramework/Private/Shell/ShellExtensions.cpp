@@ -35,7 +35,7 @@ StringView ShellExtensions::PanelIdAt(usize index) const noexcept {
 
 Result<ShellExtensionToken> ShellExtensions::RegisterPanel(PanelExtension&& extension) noexcept {
     const PanelDesc& panel = extension.panel;
-    if (panel.id.IsEmpty() || panel.displayName.key.IsEmpty() || !panel.makeContent.IsBound()) {
+    if (panel.id.IsEmpty() || panel.displayName.IsEmpty() || !panel.makeContent.IsBound()) {
         return Result<ShellExtensionToken>::Failure(ErrorCode::InvalidArgument);
     }
 
@@ -74,7 +74,7 @@ Result<void> ShellExtensions::Publish(Entry& entry) noexcept {
     ShellExtensions* extensions = this;
     const uint64 handle = entry.handle;
     PanelDesc desc{.id = panel.id,
-                   .displayName = panel.displayName,
+                   .displayName = panel.displayName.Clone(),
                    .owner = panel.owner,
                    .makeContent = PanelContentFactory::CreateLambda(
                        [extensions, handle](

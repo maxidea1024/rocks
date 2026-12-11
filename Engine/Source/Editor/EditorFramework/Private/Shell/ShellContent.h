@@ -1,6 +1,5 @@
 #pragma once
 
-#include "../Text/ShellTexts.h"
 #include "ProgressWindowView.h"
 #include "ShellLayout.h"
 #include "StatusBarProgressArea.h"
@@ -47,9 +46,8 @@ inline constexpr StringView ShellModuleName = "EditorFramework";
 inline constexpr StringView LogPanelId = "OutputLog";
 inline constexpr StringView PartsPanelId = "ToolParts";
 
-// 셸 부품이 읽는 문자열·스타일이다(Docs/Design/RocksStrata 16.13절). 모두 셸 화면보다 오래 산다.
+// 셸 부품이 읽는 스타일이다(Docs/Design/RocksStrata 16.13절). 모두 셸 화면보다 오래 산다.
 struct ShellResources {
-    const ShellTexts& texts;
     const ui::StyleRegistry& styles;
     // StrataStyle 집합이다(styles에 등록된 것).
     const ui::StyleSet& strata;

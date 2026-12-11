@@ -14,7 +14,6 @@ class PanelRegistry;
 class ShellFileNotices;
 class ShellLayout;
 class ShellLevels;
-class ShellTexts;
 
 // 셸 주 메뉴 이름이다(Docs/Design/RocksStrata 25장 STD81 — UE MainFrame.MainMenu.*). 기능 모듈이
 // 이 이름으로 묶음·항목을 더한다.
@@ -35,13 +34,13 @@ inline constexpr StringView ShellExitEntry = "Exit";
 inline constexpr StringView ShellSaveLevelEntry = "SaveCurrentLevel";
 
 // 셸 주 메뉴 등록이다(STD81). 셸 소유자로 막대 `Shell.MainMenu`와 File·Edit·Window·Help 메뉴, 셸
-// 묶음(레벨 몫은 동적 묶음 — 글이 기록부 제목을 따른다)을 올린다. 소멸·Reset이 소유자를 놓는다.
-// 재료(등록부·패널 등록부·배치·레벨·문자열)는 이 객체보다 오래 산다. 소유 스레드 전용이다.
+// 묶음(레벨 몫은 동적 묶음 — 글이 기록부 제목을 따른다)을 올린다. 메뉴 글자는 Loc이라 그 창의
+// 언어로 보인다. 소멸·Reset이 소유자를 놓는다. 재료(등록부·패널 등록부·배치·레벨)는 이 객체보다
+// 오래 산다. 소유 스레드 전용이다.
 class ShellMenus {
 public:
     ShellMenus(MenuRegistry& registry, PanelRegistry& panels, ShellLayout& layout,
-               ShellLevels& levels, const ShellTexts& texts,
-               ShellFileNotices& fileNotices) noexcept;
+               ShellLevels& levels, ShellFileNotices& fileNotices) noexcept;
 
     ShellMenus(const ShellMenus&) = delete;
     ShellMenus& operator=(const ShellMenus&) = delete;
@@ -64,7 +63,6 @@ private:
     PanelRegistry& panels_;
     ShellLayout& layout_;
     ShellLevels& levels_;
-    const ShellTexts& texts_;
     ShellFileNotices& fileNotices_;
     MenuOwnerToken owner_;
     platform::Window* window_ = nullptr;

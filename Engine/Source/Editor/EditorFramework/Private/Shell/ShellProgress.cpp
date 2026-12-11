@@ -6,6 +6,7 @@
 #include <EditorFramework/Notifications/EditorNotifications.h>
 
 #include <Core/Diagnostics/Log.h>
+#include <Localization/Loc.h>
 #include <Progress/ProgressHub.h>
 #include <UiFramework/Notifications/NotificationButtonInfo.h>
 #include <UiFramework/Notifications/NotificationInfo.h>
@@ -17,6 +18,10 @@
 namespace rocks::editor {
 
 namespace {
+
+// 실패 알림 닫기 단추와 진행 창 제목이다(28장 STD101·STD102).
+constexpr TextLiteral ProgressDismissText = Loc("Shell.Progress.Dismiss", "Dismiss");
+constexpr TextLiteral ProgressWindowTitleText = Loc("Shell.Progress.WindowTitle", "Working");
 
 // 사유 없는 실패의 보조 글이다(진단 이름이라 영어 그대로 — 원인은 Show Log가 여는 Output Log).
 StringView FailureOutcomeName(ProgressOutcome outcome) noexcept {
@@ -43,8 +48,8 @@ bool SameSummary(const StatusBarProgressSummary& a, const StatusBarProgressSumma
 } // namespace
 
 ShellProgress::ShellProgress(Allocator& allocator, EditorNotifications& notifications,
-                             const ShellTexts& texts, StatusBarProgressArea* statusBar) noexcept
-    : allocator_(allocator), notifications_(notifications), texts_(texts), statusBar_(statusBar),
+                             StatusBarProgressArea* statusBar) noexcept
+    : allocator_(allocator), notifications_(notifications), statusBar_(statusBar),
       snapshot_(allocator), model_(allocator), kept_(allocator) {
 }
 
@@ -54,25 +59,13 @@ ShellProgress::~ShellProgress() noexcept {
     }
 }
 
-Result<void> ShellProgress::Initialize() noexcept {
+void ShellProgress::Initialize() noexcept {
     if (statusBar_ != nullptr) {
         statusBar_->SetTaskSource(StatusBarProgressArea::TaskSource::CreateLambda(
                                       [this]() noexcept { return model_.BackgroundTasks(); }),
                                   StatusBarProgressList::CancelAction::CreateLambda(
                                       [this](ProgressTaskId id) noexcept { CancelTask(id); }));
     }
-
-    auto format = MakeLocalizedText(ProgressMoreFormatText);
-    if (!format) {
-        Log::Warning(LogEditorFramework,
-                     "The progress summary format could not be made ({Error}); the status bar "
-                     "shows only the latest task",
-                     ErrorCodeName(format.Error()));
-        return Result<void>::Failure(format.Error());
-    }
-
-    moreFormat_ = Move(format.Value());
-    return Result<void>::Success();
 }
 
 bool ShellProgress::Pull() noexcept {
@@ -117,7 +110,7 @@ bool ShellProgress::Pull() noexcept {
 
 void ShellProgress::ApplyStatusBar(const StatusBarProgressSummary& summary) noexcept {
     if (statusBar_ != nullptr) {
-        statusBar_->Apply(summary, moreFormat_);
+        statusBar_->Apply(summary);
     }
 }
 
@@ -137,7 +130,7 @@ void ShellProgress::Notify(const ProgressFailureNotice& failure) noexcept {
     info.fireAndForget = false;
     const uint64 key = nextKey_++;
     auto dismiss = info.buttons.TryPushBack(ui::NotificationButtonInfo{
-        .text = Text::FromValue(texts_.Get(ShellText::ProgressDismiss)),
+        .text = ProgressDismissText,
         .toolTip = {},
         .onClicked = Delegate<void()>::CreateLambda([this, key]() noexcept { Dismiss(key); }),
         .visibleIn = ui::NotificationCompletionState::Fail,
@@ -294,7 +287,7 @@ void ShellProgress::SyncWindow() noexcept {
 
 Result<void> ShellProgress::OpenWindow(Span<const ProgressWindowItem> items) noexcept {
     auto view = SharedPtr<ProgressWindowView>::TryMake(
-        allocator_, allocator_, windowShaper_, windowStyle_, texts_.Get(ShellText::ProgressCancel),
+        allocator_, allocator_, windowShaper_, windowStyle_, ProgressCancelText,
         ProgressWindowView::CancelAction::CreateLambda(
             [this](ProgressTaskId id) noexcept { CancelTask(id); }));
     if (!view) {
@@ -308,7 +301,7 @@ Result<void> ShellProgress::OpenWindow(Span<const ProgressWindowItem> items) noe
 
     view.Value()->Update(items);
     auto opened = windows_->AddModalWindow(
-        ui::ModalWindowRequest{.title = Text::FromValue(texts_.Get(ShellText::ProgressWindowTitle)),
+        ui::ModalWindowRequest{.title = ProgressWindowTitleText,
                                .size = {},
                                .minSize = {},
                                .maxSize = {},

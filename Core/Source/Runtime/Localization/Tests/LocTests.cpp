@@ -27,6 +27,10 @@ static_assert(!SaveText.IsInvariant());
 static_assert(CrossText.IsInvariant() && CrossText.Key().IsEmpty());
 static_assert(Loc("A_1.b2.C", "\xED\x95\x9C").Source().ByteCount() == 3);
 
+// 원문 revision 기준값이다(Python blake3로 따로 계산 — 도메인·길이 접두 형식, DeriveGuid.h).
+constexpr uint64 FileSourceRevision = 0xE4A8AC633845EE3Eull;
+constexpr uint64 EmptySourceRevision = 0x70FD426CA695DEEEull;
+
 // 서로 다른 리터럴 Count개를 만든다(Set마다 다른 키 — 시험끼리 intern 상태를 나누지 않게).
 template <char Set, usize Index>
 struct NumberedLiteral {
@@ -88,6 +92,12 @@ StringView Resolved(const Text& text, const TextContextSnapshot& context,
 }
 
 } // namespace
+
+TEST(Loc_SourceRevisionMatchesGoldenAndIsNeverZero) {
+    CHECK(CodeTextSourceRevision("File") == FileSourceRevision);
+    CHECK(CodeTextSourceRevision("") == EmptySourceRevision);
+    CHECK(CodeTextSourceRevision("File") != CodeTextSourceRevision("Files"));
+}
 
 TEST(Loc_ConvertsToLocalizedTextWithKeyIdentity) {
     const Text save = SaveText;
@@ -189,14 +199,15 @@ TEST(Loc_ResolvesThroughTheCatalogByKey) {
     auto catalog = CatalogSnapshot::Create("fr", 1, {current, 1});
     REQUIRE(catalog);
     ResolvedText storage;
-    CHECK(Resolved(Loc("LocTest.Hello", "Hello"), test::localization::ContextOf(catalog.Value()), storage) ==
-          StringView("Bonjour"));
+    CHECK(Resolved(Loc("LocTest.Hello", "Hello"), test::localization::ContextOf(catalog.Value()),
+                   storage) == StringView("Bonjour"));
 
     // 원문이 바뀌면(revision이 다르면) 같은 키라도 낡은 번역이라 원문이 보인다.
     const CatalogEntry stale[] = {{id, CodeTextSourceRevision("Hello!"), "Bonjour"}};
     auto old = CatalogSnapshot::Create("fr", 2, {stale, 1});
     REQUIRE(old);
-    auto resolved = ResolveText(Loc("LocTest.Hello", "Hello"), test::localization::ContextOf(old.Value()));
+    auto resolved =
+        ResolveText(Loc("LocTest.Hello", "Hello"), test::localization::ContextOf(old.Value()));
     REQUIRE(resolved);
     CHECK(resolved.Value().value.View() == StringView("Hello"));
     CHECK(resolved.Value().diagnostics.staleTranslations == 1);
