@@ -1,0 +1,233 @@
+// Material showcase (MaterialSystem 20.4): Masked two-sided perforated metal: holes from UV distance.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.blendMode": "Masked",
+    "traits.twoSided": true
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "4395c192-5207-5ef0-934a-656476c5d2d9",
+    "graphs": [
+      {
+        "id": "4395c192-5207-5ef0-934a-656476c5d2d9",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "e5efa289-b79a-5c0b-a264-19aadcccab4c",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "cf3b2c8b-14b2-5e6b-ae39-66e530acc49a",
+            "type": "Material.TextureCoordinate",
+            "typeVersion": 1,
+            "properties": {
+              "type": "TextureCoordinateProperties",
+              "value": {
+                "uTiling": 24.0,
+                "vTiling": 12.0
+              }
+            }
+          },
+          {
+            "id": "dd8e601f-fbe8-504d-b5fa-853030e518ab",
+            "type": "Material.Frac",
+            "typeVersion": 1
+          },
+          {
+            "id": "7225e800-5853-5d29-9732-218a7f1df763",
+            "type": "Material.Distance",
+            "typeVersion": 1
+          },
+          {
+            "id": "d0005e2e-99d6-54ea-aa57-814b77d38a6d",
+            "type": "Material.Constant2",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant2Properties",
+              "value": {
+                "r": 0.5,
+                "g": 0.5
+              }
+            }
+          },
+          {
+            "id": "28857b38-86c8-58e1-bcf7-c3c3b87f6eae",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "6c789b08-641e-51f5-844b-b9e9a842d1f2",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.75,
+                  "g": 0.75,
+                  "b": 0.77,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "0f2e044a-9a5b-5d3d-a992-55dbfc5ce3b3",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          },
+          {
+            "id": "c59b069d-da1e-5236-80e9-51f184d848d1",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.35
+              }
+            }
+          },
+          {
+            "id": "595fdd84-c7bf-5486-af59-a5a58ffcc1a3",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "b6764b02-7202-57db-b1b7-be3d0b6f7cdb",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 2.2
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "cf3b2c8b-14b2-5e6b-ae39-66e530acc49a",
+              "Result"
+            ],
+            "to": [
+              "dd8e601f-fbe8-504d-b5fa-853030e518ab",
+              "Input"
+            ]
+          },
+          {
+            "from": [
+              "dd8e601f-fbe8-504d-b5fa-853030e518ab",
+              "Result"
+            ],
+            "to": [
+              "7225e800-5853-5d29-9732-218a7f1df763",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "d0005e2e-99d6-54ea-aa57-814b77d38a6d",
+              "Result"
+            ],
+            "to": [
+              "7225e800-5853-5d29-9732-218a7f1df763",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "6c789b08-641e-51f5-844b-b9e9a842d1f2",
+              "Result"
+            ],
+            "to": [
+              "28857b38-86c8-58e1-bcf7-c3c3b87f6eae",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "0f2e044a-9a5b-5d3d-a992-55dbfc5ce3b3",
+              "Result"
+            ],
+            "to": [
+              "28857b38-86c8-58e1-bcf7-c3c3b87f6eae",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "c59b069d-da1e-5236-80e9-51f184d848d1",
+              "Result"
+            ],
+            "to": [
+              "28857b38-86c8-58e1-bcf7-c3c3b87f6eae",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "28857b38-86c8-58e1-bcf7-c3c3b87f6eae",
+              "Result"
+            ],
+            "to": [
+              "e5efa289-b79a-5c0b-a264-19aadcccab4c",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "7225e800-5853-5d29-9732-218a7f1df763",
+              "Result"
+            ],
+            "to": [
+              "595fdd84-c7bf-5486-af59-a5a58ffcc1a3",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "b6764b02-7202-57db-b1b7-be3d0b6f7cdb",
+              "Result"
+            ],
+            "to": [
+              "595fdd84-c7bf-5486-af59-a5a58ffcc1a3",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "595fdd84-c7bf-5486-af59-a5a58ffcc1a3",
+              "Result"
+            ],
+            "to": [
+              "e5efa289-b79a-5c0b-a264-19aadcccab4c",
+              "OpacityMask"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -1,0 +1,150 @@
+// Material showcase (MaterialSystem 20.4): Showcase parent: DefaultLit with BaseColor, Metallic, Roughness and Specular parameters (row 1 instances and the pedestals).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "0a078917-a4e4-5878-a057-913b6000099d",
+    "graphs": [
+      {
+        "id": "0a078917-a4e4-5878-a057-913b6000099d",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "f53e4851-2e61-5be3-8f40-739772466ef1",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "c74fb91f-7e06-5879-8745-d94fd4092e25",
+            "type": "Material.VectorParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "VectorParameterProperties",
+              "value": {
+                "parameterName": "BaseColor",
+                "parameterId": "35922e45-8130-512d-b410-e849b00b75a7",
+                "defaultValue": {
+                  "r": 0.5,
+                  "g": 0.5,
+                  "b": 0.5,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "2e11a5be-4161-59bc-bcd2-6fcfa99c3243",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "Metallic",
+                "parameterId": "04097f55-0d78-5b8e-82ed-d5d328c9134d",
+                "defaultValue": 0.0
+              }
+            }
+          },
+          {
+            "id": "22a7928c-1ebc-525d-9559-e9ea55215e24",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "Roughness",
+                "parameterId": "dbf20076-4c3e-5600-9d6c-6b6ba208e22c",
+                "defaultValue": 0.5
+              }
+            }
+          },
+          {
+            "id": "b81cda39-4e2c-5f42-90ce-be5ee7cbb490",
+            "type": "Material.ScalarParameter",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ScalarParameterProperties",
+              "value": {
+                "parameterName": "Specular",
+                "parameterId": "d0d99f79-0b42-56c7-a7bf-1a9e9cc03121",
+                "defaultValue": 0.5
+              }
+            }
+          },
+          {
+            "id": "8c9d5235-f324-50fe-981a-3c03c561cf94",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "c74fb91f-7e06-5879-8745-d94fd4092e25",
+              "RGB"
+            ],
+            "to": [
+              "8c9d5235-f324-50fe-981a-3c03c561cf94",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "2e11a5be-4161-59bc-bcd2-6fcfa99c3243",
+              "Result"
+            ],
+            "to": [
+              "8c9d5235-f324-50fe-981a-3c03c561cf94",
+              "Metallic"
+            ]
+          },
+          {
+            "from": [
+              "22a7928c-1ebc-525d-9559-e9ea55215e24",
+              "Result"
+            ],
+            "to": [
+              "8c9d5235-f324-50fe-981a-3c03c561cf94",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "b81cda39-4e2c-5f42-90ce-be5ee7cbb490",
+              "Result"
+            ],
+            "to": [
+              "8c9d5235-f324-50fe-981a-3c03c561cf94",
+              "Specular"
+            ]
+          },
+          {
+            "from": [
+              "8c9d5235-f324-50fe-981a-3c03c561cf94",
+              "Result"
+            ],
+            "to": [
+              "f53e4851-2e61-5be3-8f40-739772466ef1",
+              "Surface"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -3,6 +3,7 @@
 #include "CookedSelfTestShaders.h"
 #include "CookedTextureLibrary.h"
 #include "GraphicsDeviceTraits.h"
+#include "MaterialShowcaseExhibits.h"
 #include "SandboxGame.h"
 #include "SandboxShaders.h"
 #include "ScreenHost.h"
@@ -256,6 +257,9 @@ public:
         uint64 injectKeyAtFrame = 0;
         // 시험용: 0이 아니면 이 번째 PumpEvents에서 창 client 크기를 시험 크기로 바꾼다.
         uint64 resizeAtFrame = 0;
+        // 시험용: 창·게임패드 입력을 pawn에 넘기지 않는다(`--ignore-input` — 사람이 창을 건드려도
+        // 카메라가 시작점에 머문다). 시험이 넣는 키(injectKeyAtFrame)는 그대로 넘긴다.
+        bool ignoreInput = false;
         // 창(선택)과 게임패드 backend(선택)다. hook보다 오래 산다.
         platform::Window* window = nullptr;
         platform::GamepadBackend* gamepads = nullptr;
@@ -375,6 +379,10 @@ public:
         // input.use_mouse_for_touch(설정 문맥이 묶인 게임 스레드 —
         // Docs/Design/TouchInput.ko.md 3.4절).
         input_.SetMouseTouchEmulation(input::UseMouseForTouchSetting());
+
+        if (options_.ignoreInput) {
+            queue_.Clear();
+        }
 
         if (options_.injectKeyAtFrame != 0 && pumped_ == options_.injectKeyAtFrame) {
             (void)queue_.Push(input::InputEvent::KeyDown(input::Key::W));
@@ -804,12 +812,13 @@ int RunEngine(Allocator& allocator, const EngineHostOptions& options,
         return 1;
     }
 
-    SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement);
+    SandboxGame game(AssetId{options.previewMesh}, options.previewPlacement, options.showcase);
     GameInstanceClient client(allocator, game.config);
     HostLoopBridge::Options hookOptions;
     hookOptions.requestTerminationAtFrame = options.requestTerminationAtFrame;
     hookOptions.injectKeyAtFrame = options.injectKeyAtFrame;
     hookOptions.resizeAtFrame = options.resizeAtFrame;
+    hookOptions.ignoreInput = options.ignoreInput;
     hookOptions.window = window.Get();
     hookOptions.gamepads = gamepads.Get();
     hookOptions.client = &client;
@@ -2123,6 +2132,138 @@ uint32 CheckWorldScreen() noexcept {
     return failures != 0 ? 1u : 0u;
 }
 
+// 머티리얼 쇼케이스 화면 시험(Docs/Design/MaterialSystem 20.6절)의 프레임 수다(쇼케이스 에셋이
+// 로드·업로드되고 첫 capture 뒤 화면이 자리 잡을 만큼).
+constexpr uint32 ShowcaseFrames = 120;
+
+// 쇼케이스 capture에서 색을 보는 자리다: capture 크기에 대한 비율 위치(구체 아래쪽 — 하이라이트를
+// 피한다)를 중심으로 한 정사각형 평균에서 high 채널이 low 채널의 ratio배 이상이고 high가
+// minHigh 이상이어야 한다. 같은 부모 M_ShowcaseStandard의 인스턴스가 빨강·파랑·금색으로 갈리면
+// 인스턴스 override가 그려진 것이다(엔진 기본 머티리얼은 회색이다).
+struct ShowcaseProbe {
+    const char* name;
+    double x;
+    double y;
+    uint32 high;
+    uint32 low;
+    double ratio;
+    uint32 minHigh;
+};
+
+constexpr ShowcaseProbe ShowcaseProbes[] = {
+    {"MI_GlossyPlastic (red instance)", 0.191, 0.688, 0, 1, 2.0, 120},
+    {"MI_RoughPlastic (blue instance)", 0.28, 0.688, 2, 0, 1.5, 120},
+    {"MI_Gold (metal instance)", 0.539, 0.688, 0, 2, 1.4, 100},
+    {"M_CarPaint (clear coat)", 0.254, 0.486, 0, 1, 2.0, 60},
+    {"M_Leaf (two-sided foliage)", 0.741, 0.486, 1, 2, 1.3, 150},
+};
+
+// 평균을 내는 정사각형의 반 폭(pixel)이다.
+constexpr int32 ShowcaseProbeRadius = 8;
+
+// 쇼케이스 화면 시험이다(20.6절): TestContent 쿠킹으로 D3D12 창 엔진을 `--showcase materials`로
+// 자식 실행해 capture하고, 쇼케이스 로그 줄이 있고 Error 줄이 없는지(찾지 못한 에셋·렌더 실패 —
+// 쿠킹 루트는 Sandbox가 TestContent 쿠킹으로 채운다), 정해진 전시물 자리의 색이 머티리얼대로인지
+// 본다. 쿠킹이 없으면 NOT RUN(2)이고 실패 수(0·1)를 돌려준다.
+uint32 CheckMaterialShowcase() noexcept {
+    SystemAllocator allocator;
+    String root(allocator);
+    if (!FindTestContentCook(root)) {
+        printf("  [NOT RUN] engine host: material showcase (no TestContent cook — asset-cook "
+               "--profile=Windows --project=Programs/Sandbox/TestContent)\n");
+        return 2;
+    }
+
+    String capture(allocator);
+    if (!capture.TryAppend(root.View()) || !capture.TryAppend("/../../MaterialShowcase.png")) {
+        printf("  [FAIL] engine host: material showcase (could not build the capture path)\n");
+        return 1;
+    }
+
+    char frames[24];
+    FixedStringBuilder framesText{Span<char>(frames)};
+    (void)framesText.TryAppendFormat("{}", ShowcaseFrames);
+    const platform::ProcessArgument arguments[] = {{"--engine", 8},
+                                                   {"--window", 8},
+                                                   {"--no-splash", 11},
+                                                   {"--frames", 8},
+                                                   {frames, framesText.ByteCount()},
+                                                   {"--graphics=d3d12", 16},
+                                                   {"--showcase", 10},
+                                                   {"materials", 9},
+                                                   {"--ignore-input", 14},
+                                                   {"--capture", 9},
+                                                   {capture.CStr(), capture.View().ByteCount()}};
+    static char errorText[SelfTestOutputBytes];
+    const ChildRun child = RunChild(arguments, errorText, sizeof(errorText));
+    raster::DecodeResult decoded(allocator);
+    const bool captured =
+        child.exited && child.code == 0 && LoadPng(allocator, capture.CStr(), decoded);
+    // 기대 줄은 맵 표(MaterialShowcaseExhibits.h)의 줄·칸 수로 만든다.
+    char expected[96];
+    snprintf(expected, sizeof(expected),
+             "[Info][Sandbox.Showcase] Material showcase: %u rows of %u exhibits",
+             sandbox::MaterialShowcaseRows, sandbox::MaterialShowcaseColumns);
+    const bool logged =
+        child.stderrText.Contains(StringView(expected), StringComparison::CaseSensitive);
+    const bool clean =
+        !child.stderrText.Contains(StringView("[Error]"), StringComparison::CaseSensitive);
+    if (!captured || !logged || !clean) {
+        printf("  [FAIL] engine host: material showcase run (exit %u, captured %d, showcase log "
+               "%d, no error lines %d)\n%.*s\n",
+               child.code, captured ? 1 : 0, logged ? 1 : 0, clean ? 1 : 0,
+               static_cast<int>(child.stderrText.ByteCount()), child.stderrText.Data());
+        return 1;
+    }
+
+    const raster::RasterImage& image = decoded.image;
+    uint32 failures = 0;
+    for (const ShowcaseProbe& probe : ShowcaseProbes) {
+        const int32 cx = static_cast<int32>(probe.x * image.width);
+        const int32 cy = static_cast<int32>(probe.y * image.height);
+        uint64 sums[3]{};
+        uint64 count = 0;
+        for (int32 y = cy - ShowcaseProbeRadius; y <= cy + ShowcaseProbeRadius; ++y) {
+            for (int32 x = cx - ShowcaseProbeRadius; x <= cx + ShowcaseProbeRadius; ++x) {
+                if (x < 0 || y < 0 || x >= static_cast<int32>(image.width) ||
+                    y >= static_cast<int32>(image.height)) {
+                    continue;
+                }
+
+                const usize pixel =
+                    usize{static_cast<uint32>(y)} * image.width + static_cast<uint32>(x);
+                for (usize channel = 0; channel < 3; ++channel) {
+                    sums[channel] += image.pixels[pixel * 4 + channel];
+                }
+
+                ++count;
+            }
+        }
+
+        const double high = count ? static_cast<double>(sums[probe.high]) / count : 0.0;
+        const double low = count ? static_cast<double>(sums[probe.low]) / count : 0.0;
+        const bool matched = high >= probe.minHigh && high >= low * probe.ratio;
+        if (!matched) {
+            printf("  [FAIL] engine host: material showcase %s color at (%d, %d): channel %u "
+                   "%.1f, channel %u %.1f (wanted >= %.1f x and >= %u)\n",
+                   probe.name, cx, cy, probe.high, high, probe.low, low, probe.ratio,
+                   probe.minHigh);
+            ++failures;
+        }
+    }
+
+    if (failures == 0) {
+        printf("  [PASS] engine host: material showcase renders every exhibit with its material "
+               "(D3D12)\n");
+    }
+
+    return failures == 0 ? 0 : 1;
+}
+
+uint32 RunMaterialShowcaseSelfTest() noexcept {
+    return CheckMaterialShowcase();
+}
+
 uint32 RunEngineHostSelfTest() noexcept {
     char frames[24];
     FixedStringBuilder framesText{Span<char>(frames)};
@@ -2199,9 +2340,11 @@ uint32 RunEngineHostSelfTest() noexcept {
            : shaderStep == 2 ? "NOT RUN"
                              : "FAIL");
     const uint32 worldScreen = CheckWorldScreen();
-    return (passed ? 0u : 1u) + (configured ? 0u : 1u) + (traced ? 0u : 1u) + (traits ? 0u : 1u) +
-           (terminated ? 0u : 1u) + (input ? 0u : 1u) + (shaderStep == 1 ? 1u : 0u) +
-           (worldScreen == 1 ? 1u : 0u) + (windowLifecycle == 1 ? 1u : 0u);
+    const uint32 showcase = CheckMaterialShowcase();
+    return (showcase == 1 ? 1u : 0u) + (passed ? 0u : 1u) + (configured ? 0u : 1u) +
+           (traced ? 0u : 1u) + (traits ? 0u : 1u) + (terminated ? 0u : 1u) + (input ? 0u : 1u) +
+           (shaderStep == 1 ? 1u : 0u) + (worldScreen == 1 ? 1u : 0u) +
+           (windowLifecycle == 1 ? 1u : 0u);
 }
 
 } // namespace sandbox

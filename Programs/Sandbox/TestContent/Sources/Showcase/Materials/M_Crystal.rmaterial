@@ -1,0 +1,265 @@
+// Material showcase (MaterialSystem 20.4): Lit translucent crystal: strong refraction (IOR 2.4).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh",
+    "traits.blendMode": "Translucent",
+    "traits.translucency.lightingMode": "SurfacePerPixelLighting",
+    "traits.usesDistortion": true,
+    "traits.refractionMethod": "IndexOfRefraction"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "9b07716c-7339-51f6-95d9-eb7af787e896",
+    "graphs": [
+      {
+        "id": "9b07716c-7339-51f6-95d9-eb7af787e896",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "628165cc-968b-5f3e-805f-302e0f81c598",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "30168d30-5f01-57fd-8aad-5678aa6d11d0",
+            "type": "Material.Fresnel",
+            "typeVersion": 1
+          },
+          {
+            "id": "a7e2ad9e-9472-5f71-a468-76b2975782dd",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 5.0
+              }
+            }
+          },
+          {
+            "id": "e498a5f2-7f56-5e52-bac3-cf53b2aaef18",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.04
+              }
+            }
+          },
+          {
+            "id": "887b9af0-b884-52b0-84d9-d7c34fd551b1",
+            "type": "Material.LinearInterpolate",
+            "typeVersion": 1
+          },
+          {
+            "id": "1a3a9230-8e32-5d2d-9d7e-db33d1d7ed6f",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.08
+              }
+            }
+          },
+          {
+            "id": "362cfc61-d188-574d-a443-ebf2285b5259",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.55
+              }
+            }
+          },
+          {
+            "id": "a2dc3326-2811-519f-b8d5-f6153e735a99",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "DefaultLit"
+              }
+            }
+          },
+          {
+            "id": "5d1274d0-fc0c-52dc-8d70-bb39f6cdec4b",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.78,
+                  "g": 0.7,
+                  "b": 1.0,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "ac20a22c-33ae-52a5-8a34-e2b1a9b561e0",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.0
+              }
+            }
+          },
+          {
+            "id": "9a3cc94b-a580-546c-95ff-d3ea5d6a8782",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 1.0
+              }
+            }
+          },
+          {
+            "id": "e3154a83-94d3-5d65-8d5b-186091bbde88",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 2.4,
+                  "g": 0.0,
+                  "b": 0.0,
+                  "a": 1.0
+                }
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "a7e2ad9e-9472-5f71-a468-76b2975782dd",
+              "Result"
+            ],
+            "to": [
+              "30168d30-5f01-57fd-8aad-5678aa6d11d0",
+              "ExponentIn"
+            ]
+          },
+          {
+            "from": [
+              "e498a5f2-7f56-5e52-bac3-cf53b2aaef18",
+              "Result"
+            ],
+            "to": [
+              "30168d30-5f01-57fd-8aad-5678aa6d11d0",
+              "BaseReflectFractionIn"
+            ]
+          },
+          {
+            "from": [
+              "1a3a9230-8e32-5d2d-9d7e-db33d1d7ed6f",
+              "Result"
+            ],
+            "to": [
+              "887b9af0-b884-52b0-84d9-d7c34fd551b1",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "362cfc61-d188-574d-a443-ebf2285b5259",
+              "Result"
+            ],
+            "to": [
+              "887b9af0-b884-52b0-84d9-d7c34fd551b1",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "30168d30-5f01-57fd-8aad-5678aa6d11d0",
+              "Result"
+            ],
+            "to": [
+              "887b9af0-b884-52b0-84d9-d7c34fd551b1",
+              "Alpha"
+            ]
+          },
+          {
+            "from": [
+              "5d1274d0-fc0c-52dc-8d70-bb39f6cdec4b",
+              "Result"
+            ],
+            "to": [
+              "a2dc3326-2811-519f-b8d5-f6153e735a99",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "ac20a22c-33ae-52a5-8a34-e2b1a9b561e0",
+              "Result"
+            ],
+            "to": [
+              "a2dc3326-2811-519f-b8d5-f6153e735a99",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "9a3cc94b-a580-546c-95ff-d3ea5d6a8782",
+              "Result"
+            ],
+            "to": [
+              "a2dc3326-2811-519f-b8d5-f6153e735a99",
+              "Specular"
+            ]
+          },
+          {
+            "from": [
+              "887b9af0-b884-52b0-84d9-d7c34fd551b1",
+              "Result"
+            ],
+            "to": [
+              "a2dc3326-2811-519f-b8d5-f6153e735a99",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "a2dc3326-2811-519f-b8d5-f6153e735a99",
+              "Result"
+            ],
+            "to": [
+              "628165cc-968b-5f3e-805f-302e0f81c598",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "e3154a83-94d3-5d65-8d5b-186091bbde88",
+              "Result"
+            ],
+            "to": [
+              "628165cc-968b-5f3e-805f-302e0f81c598",
+              "Refraction"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}
