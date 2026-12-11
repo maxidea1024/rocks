@@ -61,8 +61,8 @@ constexpr float SkyHalfMinNormal = 6.103515625e-05f;
 constexpr float SkyHalfSubnormalStep = 5.9604644775390625e-08f;
 // 태양 방향 texel과 이웃의 비 상한(원반이 있으면 수천 배)이다.
 constexpr float SkyMaxSunSpike = 8.0f;
-// 먼 하늘빛 LUT GPU·CPU 비교 허용(28.8절 RS5g — fp16 LUT·float 적분)이다.
-constexpr double SkyDistantLightRelativeTolerance = 0.02;
+// 먼 하늘빛 LUT GPU·CPU 비교 허용(28.8절 RS5g — fp16 LUT·float 적분, 측정 차 0.15% 이하)이다.
+constexpr double SkyDistantLightRelativeTolerance = 0.01;
 constexpr double SkyDistantLightAbsoluteTolerance = 1.0e-4;
 // 무한 거리 안개 광선 길이(셰이더 SkyCaptureFogDistance)다.
 constexpr double SkyCaptureFogDistance = 5.0e10;
@@ -1352,6 +1352,42 @@ uint32 RunSkyLightChecks(const char* name, graphics::Device& device,
                             expected[3] = 1.0f;
                         },
                         "(d) the capture blends the infinite height fog over the sky like the CPU");
+                    // 비공허(28.8절 RS5g): 하늘 ambient 몫(색 배율 × 기여 × 먼 하늘빛 × (1 − a))이
+                    // 대조 허용치를 넘는 texel이 있어야 한다. 몫을 빠뜨린 구현이 허용치 안에서
+                    // 통과하지 못한다.
+                    uint32 ambientTexels = 0;
+                    for (uint32 face = 0; face < 6; ++face) {
+                        for (uint32 y = 0; y < SkyTestSize; ++y) {
+                            for (uint32 x = 0; x < SkyTestSize; ++x) {
+                                const float u =
+                                    (static_cast<float>(x) + 0.5f) / SkyTestSize * 2.0f - 1.0f;
+                                const float v =
+                                    (static_cast<float>(y) + 0.5f) / SkyTestSize * 2.0f - 1.0f;
+                                const SkyVec3 direction =
+                                    SkyNormalize(SkyCubemapVector(u, v, face));
+                                const Vec3d receiver =
+                                    Vec3d(direction.x, direction.y, direction.z) *
+                                    SkyCaptureFogDistance;
+                                const render::HeightFogSample with = render::EvaluateHeightFog(
+                                    sunFog, receiver, fogged.distantSkyLight);
+                                const render::HeightFogSample without =
+                                    render::EvaluateHeightFog(sunFog, receiver, Vec3d());
+                                const double ambient =
+                                    (with.color.z - without.color.z) * base.exposure;
+                                // 허용치는 대조 기대값(안개 + 하늘 × a, 파랑 채널) 기준이다.
+                                const double expectedBlue =
+                                    with.color.z * base.exposure +
+                                    reference.capture.At(0, face, x, y, 2) * with.transmittance;
+                                const double tolerance =
+                                    expectedBlue * SkyRelativeTolerance + SkyAbsoluteTolerance;
+                                ambientTexels += ambient > tolerance ? 1u : 0u;
+                            }
+                        }
+                    }
+
+                    printf("    fog sky ambient above tolerance on %u texels\n", ambientTexels);
+                    SkyCheck(ambientTexels > 0,
+                             "(d) the fog sky ambient adds more than the comparison tolerance");
                 }
 
                 // (d) 아래 반구 비율 0.5(대기 위): dst = 색 × 노출 × 0.5 + 하늘 × 0.5다.

@@ -489,6 +489,13 @@ HeightFogAtmosphereInputs HeightFogAtmosphereOf(const RenderLightTable& lights) 
     return inputs;
 }
 
+// 안개 방향성 inscattering 광원이다(28.8.1절): 대기 광원 0, 없으면 장면 대표 directional(UE
+// AtmosphereLights[0], 없으면 SimpleDirectionalLight — view 안개와 sky light capture 안개가 같다).
+const RenderLightDesc* HeightFogSunOf(const RenderLightTable& lights) noexcept {
+    const RenderLightDesc* sun = lights.AtmosphereLight(0);
+    return sun != nullptr ? sun : lights.FirstDirectionalLight();
+}
+
 } // namespace
 
 bool SameSkyLightCapture(const RenderSkyLightDesc& left, const RenderSkyLightDesc& right) noexcept {
@@ -614,10 +621,9 @@ void Renderer::BuildSkyLightFrame(RenderScene& scene) noexcept {
 
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     if (fog.present) {
-        // 방향성 inscattering 광원은 대기 광원 0이다(UE AtmosphereLights[0]).
         skyLight_.fog = true;
         skyLight_.fogConstants =
-            ComputeHeightFogConstants(fog, sky.capturePosition.z, scene.Lights().AtmosphereLight(0),
+            ComputeHeightFogConstants(fog, sky.capturePosition.z, HeightFogSunOf(scene.Lights()),
                                       HeightFogAtmosphereOf(scene.Lights()));
     }
 }
@@ -783,18 +789,13 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return grid;
     }
 
-    // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 대기 광원 0, 없으면 view 첫
-    // directional: UE AtmosphereLights[0] 또는 SimpleDirectionalLight)다.
+    // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 HeightFogSunOf)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     result.fog = fog.present;
     result.fogConstants = NoHeightFogConstants();
     if (fog.present) {
-        const RenderLightDesc* sun = scene.Lights().AtmosphereLight(0);
-        if (sun == nullptr && !result.lights.directional.IsEmpty()) {
-            sun = &scene.Lights().Desc(result.lights.directional[0]);
-        }
-
-        result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z, sun,
+        result.fogConstants = ComputeHeightFogConstants(fog, result.view.cameraLocation.z,
+                                                        HeightFogSunOf(scene.Lights()),
                                                         HeightFogAtmosphereOf(scene.Lights()));
     }
 
