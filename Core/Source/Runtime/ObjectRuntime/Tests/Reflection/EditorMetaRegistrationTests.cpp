@@ -434,6 +434,27 @@ TEST(EditorMeta_DefaultDisplayNameFollowsUnreal) {
     const FieldSchema& child = GeneratedType<PropertyNode>::Schema().fields[1];
     REQUIRE(FieldDisplayName(child, out));
     CHECK(out.View() == StringView("Transient Child"));
+
+    // 타입 표시 이름은 DisplayName → 도구 이름 → 이름 순이다. 도움말은 편집 블록 Help다.
+    static constexpr char TypeName[] = "probeSettings";
+    static constexpr char TypeToolName[] = "editorProbe";
+    static constexpr char TypeLabel[] = "Probe";
+    static constexpr char TypeHelp[] = "Probe help";
+    TypeSchema type{};
+    type.name = {TypeName, sizeof(TypeName) - 1};
+    REQUIRE(TypeDisplayName(type, out));
+    CHECK(out.View() == StringView("Probe Settings"));
+    CHECK(TypeHelpText(type).IsEmpty());
+    type.toolName = {TypeToolName, sizeof(TypeToolName) - 1};
+    REQUIRE(TypeDisplayName(type, out));
+    CHECK(out.View() == StringView("Editor Probe"));
+    TypeEditorMeta typeMeta{};
+    typeMeta.displayName = {TypeLabel, sizeof(TypeLabel) - 1};
+    typeMeta.help = {TypeHelp, sizeof(TypeHelp) - 1};
+    type.editor = &typeMeta;
+    REQUIRE(TypeDisplayName(type, out));
+    CHECK(out.View() == StringView("Probe"));
+    CHECK(TypeHelpText(type) == StringView("Probe help"));
 }
 
 // 생성 코드가 지정자마다 편집 블록을 맞게 낸다(EditorMetadata 2장 CU1b — EditorMetaFixture.h). 편집

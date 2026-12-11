@@ -64,7 +64,8 @@ constexpr int SettingsFailed = 26;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
-constexpr rocks::StringView StrataFeatureModules[] = {"AssetBrowser", "LevelEditor", "Inspector"};
+constexpr rocks::StringView StrataFeatureModules[] = {"AssetBrowser", "LevelEditor", "Inspector",
+                                                      "SettingsEditor"};
 
 // 붙인 프로젝트 게임 모듈이 엔진 모듈 묶음과 함께 시작했는지 모듈마다 기록한다(Docs/Design/
 // RocksStrata 30.4절 6 — 완료 확인 근거). 붙인 행은 로더 표의 마지막 AttachedModuleCount()개다.
