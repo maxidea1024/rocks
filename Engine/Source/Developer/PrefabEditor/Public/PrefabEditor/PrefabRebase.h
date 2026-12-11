@@ -32,7 +32,8 @@ namespace rocks {
 struct PrefabRebaseStats {
     // 본문 행 훑기 수다(Level마다 한 번 — 16.7절).
     uint32 bodyWalks = 0;
-    // 새 원형으로 다시 spawn한 인스턴스 수다.
+    // 다시 spawn에 성공한 인스턴스 수다(전파는 새 원형, RespawnPrefabPlacementInstance는 state로 —
+    // 되돌리기도 센다).
     uint32 rebased = 0;
     // 오류로 끝난 인스턴스 수다(되돌림·잃음·해석 실패 포함).
     uint32 failed = 0;
@@ -50,7 +51,10 @@ struct PrefabRebaseOptions {
 
 // 세션 인스턴스 입력 콜백이다(PrefabPlacementInputs의 세션 판 — 세션은 자기가 더한 최상위 Actor를
 // 모른다, PF6e). RebasePrefabWorldInstances가 세션 인스턴스마다 guids = session.Guids()로 채운
-// input을 넘긴다. 오류를 돌려주면 그 인스턴스의 오류다.
+// input을 넘긴다. 오류를 돌려주면 그 인스턴스의 오류다. 준 addedRoots Span은 fill이 돌아온 직후
+// 복사하므로 fill 호출 동안만 살면 된다(인스턴스마다 같은 scratch를 다시 써도 된다). addedRoots는
+// 인스턴스마다 겹치지 않아야 한다 — 같은 Actor를 두 인스턴스에 주면 그 둘이 InvalidArgument(Error
+// 로그)이고 같은 Level의 나머지는 전파한다.
 struct PrefabSessionInputs {
     Result<void> (*fill)(PrefabEditSession& session, PrefabInstanceId instance,
                          PrefabPlacementCaptureInput& input, void* user) noexcept = nullptr;
@@ -95,7 +99,8 @@ struct PrefabRebaseResult {
 // prefab NotFound 등, ResolvePrefabPlacement의 오류, 게임 형태 공급의 lease Unsupported —
 // 인스턴스는 그대로, Error 로그), fill·Capture·행 훑기 오류(상태 불변). 파괴 뒤는 공용 부품
 // 규칙이다: 다음 spawn 실패는 S로 되돌린 뒤 그 오류(Entity 충돌 AlreadyExists 등 — current는 되돌린
-// id), 파괴· Settle·되돌림 실패는 잃음(current 무효, Error 로그).
+// id), 파괴· Settle·되돌림 실패는 잃음(current 무효, Error 로그 — 레벨 인스턴스는 지금 기록을
+// PrefabLevelPlacements::KeepPlacement로 보관해 저장이 지우지 않고 다시 시도가 펼친다, 16.22절).
 ROCKS_PREFABEDITOR_API Result<void>
 RebasePrefabInstance(PrefabPlacementSync& sync, Span<PrefabEditSession* const> sessions,
                      PrefabInstanceId instance, const PrefabRebaseOptions& options,
