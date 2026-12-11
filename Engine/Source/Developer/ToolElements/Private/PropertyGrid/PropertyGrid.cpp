@@ -28,6 +28,7 @@
 #include <UiFramework/Menus/MenuBuilder.h>
 #include <UiFramework/Menus/MenuContext.h>
 #include <UiFramework/Popups/MenuAnchor.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/TextShaper.h>
 
 namespace rocks::ui {
@@ -62,8 +63,8 @@ constexpr TextLiteral GridCopyGroup =
     Loc("ToolElements.PropertyGrid.CopyGroup", "Copy All Properties in Group");
 constexpr TextLiteral GridPasteGroup =
     Loc("ToolElements.PropertyGrid.PasteGroup", "Paste All Properties in Group");
-constexpr TextLiteral GridCopy = Loc("ToolElements.PropertyGrid.Copy", "Copy");
-constexpr TextLiteral GridPaste = Loc("ToolElements.PropertyGrid.Paste", "Paste");
+constexpr TextLiteral GridCopy = ui::CommonText::Copy;
+constexpr TextLiteral GridPaste = ui::CommonText::Paste;
 constexpr TextLiteral GridCopyDisplayName =
     Loc("ToolElements.PropertyGrid.CopyDisplayName", "Copy Display Name");
 constexpr TextLiteral GridCopyInternalName =

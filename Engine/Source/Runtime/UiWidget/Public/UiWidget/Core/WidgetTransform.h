@@ -11,10 +11,12 @@ ROCKS_STRUCT()
 struct ROCKS_UIWIDGET_API WidgetTransform {
     ROCKS_GENERATED_BODY()
 
-    ROCKS_PROPERTY() Vec2 translation {};
-    ROCKS_PROPERTY() Vec2 scale { 1, 1 };
-    ROCKS_PROPERTY() Vec2 shear {};
-    ROCKS_PROPERTY() float angle = 0;
+    ROCKS_PROPERTY(Edit, Category = "Transform", Step = 1) Vec2 translation {};
+    ROCKS_PROPERTY(Edit, Category = "Transform", SliderMin = -5, SliderMax = 5, Step = 0.05)
+    Vec2 scale{1, 1};
+    ROCKS_PROPERTY(Edit, Category = "Transform", Min = -89, Max = 89, Step = 1) Vec2 shear {};
+    ROCKS_PROPERTY(Edit, Category = "Transform", SliderMin = -180, SliderMax = 180, Step = 1)
+    float angle = 0;
 
     Result<AffineTransform2D> ToAffine() const noexcept;
 };

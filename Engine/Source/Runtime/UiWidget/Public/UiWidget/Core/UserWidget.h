@@ -102,7 +102,9 @@ private:
                                                           WidgetAnimationPlayback&& options,
                                                           bool queued) noexcept;
     ROCKS_NATIVE() SharedPtr<UserWidgetAnimationSet> animationPlayers_;
-    ROCKS_PROPERTY(ReadOnly, Name = "focusable") bool focusable_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "focusable", Edit, Category = "Interaction",
+                   DisplayName = "Is Focusable")
+    bool focusable_ = false;
     ROCKS_NATIVE() bool initialized_ = false;
     ROCKS_NATIVE() WeakPtr<AnchorCanvas> viewportLayer_;
     ROCKS_NATIVE() CanvasSlot viewportSlot_ {.anchorMax = {1, 1}, .offset = {}, .alignment = {} };

@@ -9,6 +9,7 @@
 #include <UiFramework/Layout/HorizontalStack.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Layout/VerticalStack.h>
+#include <UiFramework/Text/CommonText.h>
 #include <UiFramework/Text/PlainLabel.h>
 
 namespace rocks::ui::gallery {
@@ -179,11 +180,9 @@ Result<SharedPtr<CustomDialog>> DialogsSample::MakeCustom() noexcept {
     }
 
     CustomDialogButton buttons[] = {
-        {.text = Loc("Gallery.Dialogs.Save", "Save"),
-         .role = CustomDialogButtonRole::Confirm,
-         .primary = true},
+        {.text = ui::CommonText::Save, .role = CustomDialogButtonRole::Confirm, .primary = true},
         {.text = Loc("Gallery.Dialogs.DontSave", "Don't Save")},
-        {.text = Loc("Gallery.Dialogs.Cancel", "Cancel"), .role = CustomDialogButtonRole::Cancel}};
+        {.text = ui::CommonText::Cancel, .role = CustomDialogButtonRole::Cancel}};
     auto ready =
         dialog.Value()->Initialize({.title = Loc("Gallery.Dialogs.CustomTitle", "Save Changes"),
                                     .content = body.Value(),
@@ -230,10 +229,8 @@ DialogsSample::MakeCheckList(SharedPtr<CheckBoxList>& list) noexcept {
     }
 
     CustomDialogButton buttons[] = {
-        {.text = Loc("Gallery.Dialogs.Ok", "OK"),
-         .role = CustomDialogButtonRole::Confirm,
-         .primary = true},
-        {.text = Loc("Gallery.Dialogs.Cancel", "Cancel"), .role = CustomDialogButtonRole::Cancel}};
+        {.text = ui::CommonText::Ok, .role = CustomDialogButtonRole::Confirm, .primary = true},
+        {.text = ui::CommonText::Cancel, .role = CustomDialogButtonRole::Cancel}};
     if (ready) {
         // 목록이 제 높이를 가지므로 스크롤 상자로 감싸지 않는다.
         ready = dialog.Value()->Initialize(

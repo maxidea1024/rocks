@@ -29,7 +29,7 @@ protected:
                             String& out) const noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "options") Array<Name> options_;
+    ROCKS_PROPERTY(ReadOnly, Name = "options", Edit, Category = "Content") Array<Name> options_;
 };
 
 } // namespace rocks::ui

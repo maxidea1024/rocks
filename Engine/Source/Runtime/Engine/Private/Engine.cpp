@@ -9,6 +9,7 @@
 #include <Engine/Engine.h>
 #include <Engine/EngineLog.h>
 #include <Engine/ModuleStartProgress.h>
+#include <Localization/Loc.h>
 #include <Localization/Text.h>
 #include <ModuleLoader/HostServices.h>
 #include <Progress/ProgressScope.h>
@@ -78,18 +79,25 @@ constexpr double EngineInitTotalWork = 100.0;
 constexpr double EngineInitModulesWork = 60.0;
 constexpr double EngineInitSubsystemsWork = 30.0;
 constexpr double EngineInitFinishWork = 10.0;
+// 구간 문구다(Docs/Design/Localization 9.2d절 LZ2d1).
+constexpr TextLiteral EngineInitModulesText =
+    Loc("Engine.Progress.StartingModules", "Starting engine modules");
+constexpr TextLiteral EngineInitSubsystemsText =
+    Loc("Engine.Progress.CreatingSubsystems", "Creating engine subsystems");
+constexpr TextLiteral EngineInitFinishText =
+    Loc("Engine.Progress.Finishing", "Finishing engine startup");
 static_assert(EngineInitModulesWork + EngineInitSubsystemsWork + EngineInitFinishWork ==
                   EngineInitTotalWork,
               "Engine::Initialize progress steps must fill the scope");
 
-// 진행 단계에 들어간다. 문구는 보고가 쓰일 때만 만든다(할당).
-void EnterEngineInitStep(ProgressScope& scope, double work, StringView message) noexcept {
+// 진행 단계에 들어간다. 문구는 보고가 쓰일 때만 Text로 만든다.
+void EnterEngineInitStep(ProgressScope& scope, double work, const TextLiteral& message) noexcept {
     if (!scope.IsReporting()) {
         scope.EnterStep(work);
         return;
     }
 
-    scope.EnterStep(work, Text::FromValue(message));
+    scope.EnterStep(work, message);
 }
 
 // 초기화 단계 하나 동안 "Stage" 로그 문맥을 건다.
@@ -326,7 +334,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
 
     // 시작 화면 진행(Docs/Design/SplashScreen 8.1절): 엔진 단계 모듈 → Registry·Subsystem → 마무리.
     ProgressScope progress(EngineInitTotalWork);
-    EnterEngineInitStep(progress, EngineInitModulesWork, "Starting engine modules");
+    EnterEngineInitStep(progress, EngineInitModulesWork, EngineInitModulesText);
     {
         InitStageContext stage(InitStage::TypeRegistry);
         auto types = UniquePtr<TypeRegistry>::TryMake(allocator_, allocator_);
@@ -368,7 +376,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
         initializedSteps_ = StepTypesRegistered;
     }
 
-    EnterEngineInitStep(progress, EngineInitSubsystemsWork, "Creating engine subsystems");
+    EnterEngineInitStep(progress, EngineInitSubsystemsWork, EngineInitSubsystemsText);
     {
         InitStageContext stage(InitStage::ObjectRegistry);
         // 엔진 태그 사전을 Registry보다 먼저 빌드한다(Docs/Design/TagDictionary.ko.md 7절 — World·
@@ -493,7 +501,7 @@ Result<void> Engine::Initialize(const EngineConfig& config) noexcept {
     {
         // 클라이언트 시작 뒤 첫 프레임 전 단계다(UE PostEngineInit). 실패하면 시작한 클라이언트를
         // 먼저 멈춘 뒤 초기화 실패 정리를 한다.
-        EnterEngineInitStep(progress, EngineInitFinishWork, "Finishing engine startup");
+        EnterEngineInitStep(progress, EngineInitFinishWork, EngineInitFinishText);
         InitStageContext stage(InitStage::PostEngineInit);
         if (auto started = StartPostEngineInitModules(); !started) {
             if (config_.client != nullptr) {

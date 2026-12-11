@@ -31,21 +31,44 @@ protected:
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify) float value_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "minimum") float minimum_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "maximum") float maximum_ = 1;
-    ROCKS_PROPERTY(ReadOnly, Name = "step") float step_ = 0.01f;
-    ROCKS_PROPERTY(ReadOnly, Name = "startAngle") float startAngle_ = 60;
-    ROCKS_PROPERTY(ReadOnly, Name = "endAngle") float endAngle_ = 300;
-    ROCKS_PROPERTY(ReadOnly, Name = "angularOffset") float angularOffset_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "snapToStep") bool snapToStep_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "showHandle") bool showHandle_ = true;
-    ROCKS_PROPERTY(ReadOnly, Name = "showHand") bool showHand_ = false;
-    ROCKS_PROPERTY(ReadOnly, Name = "trackColor")
+    ROCKS_PROPERTY(ReadOnly, Name = "value", Notify, Edit, Category = "Appearance", SliderMin = 0,
+                   SliderMax = 1)
+    float value_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "minimum", Edit, Category = "Appearance",
+                   Help = "Value at the start of the arc.")
+    float minimum_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "maximum", Edit, Category = "Appearance",
+                   Help = "Value at the end of the arc.")
+    float maximum_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "step", Edit, Category = "Appearance",
+                   DisplayName = "Step Size", Min = 0, ExclusiveMin, SliderMax = 1)
+    float step_ = 0.01f;
+    ROCKS_PROPERTY(ReadOnly, Name = "startAngle", Edit, Category = "Appearance",
+                   DisplayName = "Slider Handle Start Angle", Min = 0, Max = 360)
+    float startAngle_ = 60;
+    ROCKS_PROPERTY(ReadOnly, Name = "endAngle", Edit, Category = "Appearance",
+                   DisplayName = "Slider Handle End Angle", Min = 0, Max = 360)
+    float endAngle_ = 300;
+    ROCKS_PROPERTY(ReadOnly, Name = "angularOffset", Edit, Category = "Appearance", Min = 0,
+                   Max = 360)
+    float angularOffset_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "snapToStep", Edit, Category = "Appearance", Advanced,
+                   DisplayName = "Mouse Uses Step")
+    bool snapToStep_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "showHandle", Edit, Category = "Appearance",
+                   DisplayName = "Show Slider Handle")
+    bool showHandle_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "showHand", Edit, Category = "Appearance",
+                   DisplayName = "Show Slider Hand")
+    bool showHand_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "trackColor", Edit, Category = "Appearance",
+                   DisplayName = "Slider Bar Color")
     LinearColor trackColor_ = DefaultThemeColors().Get(ThemeSlot::Input);
-    ROCKS_PROPERTY(ReadOnly, Name = "progressColor")
+    ROCKS_PROPERTY(ReadOnly, Name = "progressColor", Edit, Category = "Appearance",
+                   DisplayName = "Slider Progress Color")
     LinearColor progressColor_ = DefaultThemeColors().Get(ThemeSlot::Primary);
-    ROCKS_PROPERTY(ReadOnly, Name = "handleColor")
+    ROCKS_PROPERTY(ReadOnly, Name = "handleColor", Edit, Category = "Appearance",
+                   DisplayName = "Slider Handle Color")
     LinearColor handleColor_ = DefaultThemeColors().Get(ThemeSlot::Foreground);
     ROCKS_PROPERTY(Transient, ScriptAssignable, Name = "valueChanged", Params = "value")
     Event<float> changed_;

@@ -602,6 +602,9 @@ private:
     uint32 staleModule_ = NoModule;
     // 문맥·수명 규칙(LC3, 3.12절)을 검사하는지다(단계가 Rules 이상).
     bool rules_ = false;
+    // 지금 Check하는 이름이 `?.` 아닌 멤버 읽기의 받는 쪽인지다(CheckPostfix가 잎 이름 하나에만
+    // 세운다 — 문맥 `Time`은 그 자리에서만 쓴다, 3.10절·ScriptRuntime 22장 e-D1).
+    bool memberReceiver_ = false;
     // 확장 이벤트 심볼(심볼 번호 순)이다.
     Array<uint32> extensionEvents_;
     // 효과 분석(3.13절)의 본문·자리와 함수 심볼 → 본문 번호(NoLocalIndex 없음)다.

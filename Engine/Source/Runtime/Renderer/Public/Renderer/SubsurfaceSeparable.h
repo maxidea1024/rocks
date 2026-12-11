@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/IntVector.h>
 #include <Core/Math/Vector2.h>
+#include <Core/Math/Vector3.h>
 #include <Core/Math/Vector4.h>
 #include <Renderer/SubsurfaceTiles.h>
 
@@ -129,5 +130,39 @@ ROCKS_RENDERER_API Vec4d SubsurfaceSeparablePixel(const SubsurfaceImage& input,
                                                   const SubsurfaceSeparableSettings& settings,
                                                   bool vertical, IntVec2 pos,
                                                   SubsurfaceSeparableTrace* trace) noexcept;
+
+// 재합성(32.8.5절 RS9b3c — UE SubsurfaceRecombinePS)이 읽는 profile 값이다: Tint(atlas 열 0
+// rgb)와 ProfileRadiusScale(Kernel2 마지막 표본 a × SubsurfaceKernelTableMaxA — 재합성 PS는
+// SUBSURFACE_QUALITY가 없어 UE도 늘 Kernel2다). 행은 GBuffer D r의 번호이고 atlas 밖이면 행 0이다.
+struct SubsurfaceRecombineProfile {
+    Vec3d tint;
+    double radiusScale = 0.0;
+};
+
+ROCKS_RENDERER_API SubsurfaceRecombineProfile
+SubsurfaceRecombineProfileOf(const SubsurfaceAtlasView& atlas, double profileEncoded) noexcept;
+
+// HalfRes 재합성의 산란 반경(산란 텍스처 픽셀 × 2 — HalfRes에서 장면 픽셀 단위, UE
+// ComputeFullResLerp의 PixelSizeRadius)이다:
+// finalStep = sssScaleX ÷ depth × 1024 × profileRadiusScale, 결과 = finalStep ÷ (0.5 ÷
+// scatterExtentX)다. depth는 장면 선형 깊이(> 0), scatterExtentX는 산란 텍스처 extent x다.
+ROCKS_RENDERER_API double SubsurfacePixelSizeRadius(double profileRadiusScale, double sssScaleX,
+                                                    double depth, double scatterExtentX) noexcept;
+
+// HalfRes 재합성 섞기 비율 [0, 1]이다(UE ComputeFullResLerp): saturate(SubsurfacePixelSizeRadius −
+// 4) × saturate(pixelRadiusScale × 10)다. pixelRadiusScale은 GBuffer D a(opacity)다.
+ROCKS_RENDERER_API double SubsurfaceFullResLerp(double profileRadiusScale, double pixelRadiusScale,
+                                                double sssScaleX, double depth,
+                                                double scatterExtentX) noexcept;
+
+// 재합성 profile 한 픽셀의 rgb다(UE SubsurfaceRecombinePS): color는 조명 pass 뒤 장면 색(a = 확산
+// 몫 휘도), scatter는 SubpassTwo 표본(rgba), lerp는 LerpFactor(Bypass 0, FullRes 1, HalfRes
+// SubsurfaceFullResLerp)다. 확산 몫 D = rgb × DF(DF = L > 0 ? saturate(a ÷ L) : 0), 반사 몫 S =
+// rgb × (1 − DF), SSS = scatter.rgb ÷ max(scatter.a, 1e-5)이고 결과는 (D + (SSS − D) × tint ×
+// lerp) × storedBaseColor + S다. 채널의 tint × lerp가 0이면 그 채널은 SSS를 쓰지 않는다(Bypass 식과
+// 같은 값).
+ROCKS_RENDERER_API Vec3d SubsurfaceRecombineColor(const Vec4d& color, const Vec3d& storedBaseColor,
+                                                  const Vec4d& scatter, const Vec3d& tint,
+                                                  double lerp) noexcept;
 
 } // namespace rocks::render

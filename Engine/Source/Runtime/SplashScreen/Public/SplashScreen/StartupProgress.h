@@ -128,8 +128,9 @@ public:
     // 스플래시 상태 원천을 만든다(7.1절). 원천은 시작 작업 id와 자기 allocator·사건 cursor만
     // 가지므로 이 객체보다 오래 살아도 된다(작업이 끝나면 "끝남"을 보고한다). 문구는 context의
     // 언어로 풀고 원천이 사본을 쥔다(원문이면 TextContextSnapshot::Source()). allocator는 원천이
-    // release될 때까지 살아 있어야 하고 다른 스레드의 할당·해제를 지원해야 한다. 오류: 무효 context는
-    // InvalidArgument, 할당 실패는 그 오류.
+    // release될 때까지 살아 있어야 하고 다른 스레드의 할당·해제를 지원해야 한다. 기본 문구
+    // ("Loading…")는 여기서 context로 한 번 푼다. 오류: 무효 context는 InvalidArgument, 할당·기본
+    // 문구 해석 실패는 그 오류.
     Result<SplashStatusSource> MakeSplashSource(Allocator& allocator,
                                                 const TextContextSnapshot& context) noexcept;
 

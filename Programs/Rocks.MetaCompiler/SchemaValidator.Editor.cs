@@ -463,14 +463,15 @@ internal static partial class SchemaValidator
             ValidateEditorNumbers(field, editor, numbers, where, find);
         }
 
-        bool StringTarget() => field.TargetKind == "Utf8String";
+        // 표시 문구 Text도 여러 줄 입력을 받는다(EditorMetadata 2.2절 MultiLine — UE FText MultiLine과 같다).
+        bool StringTarget() => field.TargetKind is "Utf8String" or "Text";
         bool StructTarget() => field.TargetKind == "Struct";
         // Core 색 타입은 CoreTypeBindings 미러(ColorBinding 등)로 들어오므로 미러가 묶는 실제 타입 이름으로 본다.
         bool ColorTarget() => field.TargetKind == "Struct" && field.Reference is string color && tryFind(color) is ClassModel colorType &&
             (colorType.Binds.Length != 0 ? colorType.Binds : colorType.Name) is "rocks::LinearColor" or "rocks::Color";
         (string Flag, Func<bool> Allowed, string Where)[] flagRules =
         [
-            ("MultiLine", StringTarget, "string fields"),
+            ("MultiLine", StringTarget, "string and Text fields"),
             ("FlattenStruct", () => field.Kind == "Struct" || field.IsInstancedStruct, "struct and instanced struct fields"),
             ("NoAlpha", ColorTarget, "LinearColor and Color fields"),
             ("FixedSize", () => field.IsArray || field.IsMap || field.IsSet, "arrays, maps and sets"),

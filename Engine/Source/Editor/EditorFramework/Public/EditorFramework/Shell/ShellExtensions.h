@@ -99,17 +99,32 @@ public:
     // index번째 확장 패널 ID다(등록 순서).
     StringView PanelIdAt(usize index) const noexcept;
 
+    // 패널을 연다(이미 열렸으면 앞으로 — 메뉴 항목이 쓴다, 31장 세부 13). 오류: 셸에 붙기 전
+    // NotReady, 그 밖은 패널 등록부 Open의 오류(모르는 id NotFound).
+    Result<void> OpenPanel(StringView id) noexcept;
+
+    // 셸 재시작 동작이다(31장 세부 14 c3 — 저장 물음 뒤 같은 인자로 다시 띄우고 닫는다).
+    using RestartAction = Delegate<Result<void>()>;
+
+    // Strata 재시작을 요청한다(설정 화면 Restart Now — UE FUnrealEdMisc::RestartEditor). 오류: 셸
+    // 재시작 동작이 붙기 전 NotReady, 그 밖은 동작의 오류(실행 경로 없음 Unsupported).
+    Result<void> RequestRestart() noexcept;
+
+    // 셸 실행이 재시작 동작을 단다(Detach가 뗀다).
+    void AttachRestart(RestartAction&& restart) noexcept;
+
     // 셸 실행이 확장을 panels에 올리고 기본 배치 자리에 연다(셸 기본 패널을 연 뒤). 등록 실패는
     // Error와 그 확장만 빠진다(나머지는 계속). 배치 자리(relativeTo)가 열려 있지 않으면 Warning과
     // 따로 연다. panels는 Detach까지 산다.
     void Attach(PanelRegistry& panels) noexcept;
 
-    // 셸 실행이 끝날 때 등록부와 끊는다(등록부보다 먼저).
+    // 셸 실행이 끝날 때 등록부·재시작 동작과 끊는다(등록부보다 먼저).
     void Detach() noexcept;
 
     // 셸 self-test: 확장 패널마다 기본 배치 자리(Center면 relativeTo와 같은 탭 묶음)에 있는지 보고,
     // 앞으로 해(내용을 만든다) 그 selfCheck를 부른다. 열지 않는 확장(openOnRegister 거짓)은
-    // 등록부에 있고 닫혀 있는지만 본다. 붙지 않았거나 패널이 열리지 않았거나(열지 않는 확장은
+    // 등록부에 있고 닫혀 있는지 보고, selfCheck가 있으면 등록부 Open(메뉴 항목과 같은 길)으로 열어
+    // 부른 뒤 탭을 닫는다. 붙지 않았거나 패널이 열리지 않았거나(열지 않는 확장은
     // 열렸거나) 자리가 다르면 Error와 거짓이다. 모두 통과하면 참이다. context는 selfCheck에
     // 넘긴다(panels가 비었으면 붙은 등록부를 채운다).
     bool RunSelfChecks(ui::DockManager& area, const PanelSelfCheckContext& context) noexcept;
@@ -162,6 +177,9 @@ private:
     PageEntry* FindPage(StringView id) noexcept;
     // entry를 panels_에 올리고 기본 배치 자리에 연다.
     Result<void> Publish(Entry& entry) noexcept;
+    // 닫혀 있는 entry 패널을 열어 앞으로 하고 selfCheck를 부른 뒤 탭을 닫는다(self-test).
+    bool CheckClosedExtension(ui::DockManager& area, const Entry& entry,
+                              const PanelSelfCheckContext& context) noexcept;
     void NotifyGallery() noexcept;
 
     Allocator& allocator_;
@@ -169,6 +187,7 @@ private:
     Array<UniquePtr<PageEntry>> pages_;
     Array<ShellGalleryListener*> galleryListeners_;
     PanelRegistry* panels_ = nullptr;
+    RestartAction restart_{};
     uint64 nextHandle_ = 1;
 };
 

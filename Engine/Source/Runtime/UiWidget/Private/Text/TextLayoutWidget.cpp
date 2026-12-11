@@ -24,7 +24,6 @@ Result<void> TextLayoutWidget::ApplyTextLayout(TextLabel& label) const noexcept 
 
     if (ready) {
         label.SetDecoration(underline_, strikeThrough_);
-        label.SetClipToBounds(clipText_);
     }
 
     return ready;
@@ -47,9 +46,9 @@ Result<void> TextLayoutWidget::SetLayout(float width, text::TextAlignment alignm
     }
 
     wrapWidth_ = width;
-    justification_ = static_cast<uint8>(alignment);
+    justification_ = ToWidgetTextJustify(alignment);
     autoWrapText_ = automatic;
-    wrapPolicy_ = static_cast<uint8>(policy);
+    wrapPolicy_ = ToWidgetTextWrapPolicy(policy);
     return Result<void>::Success();
 }
 
@@ -74,7 +73,7 @@ Result<void> TextLayoutWidget::SetWrapPolicy(text::TextWrapPolicy policy) noexce
 }
 
 text::TextWrapPolicy TextLayoutWidget::WrapPolicy() const noexcept {
-    return static_cast<text::TextWrapPolicy>(wrapPolicy_);
+    return ToElement(wrapPolicy_);
 }
 
 Result<void> TextLayoutWidget::SetJustification(text::TextAlignment alignment) noexcept {
@@ -82,7 +81,7 @@ Result<void> TextLayoutWidget::SetJustification(text::TextAlignment alignment) n
 }
 
 text::TextAlignment TextLayoutWidget::Justification() const noexcept {
-    return static_cast<text::TextAlignment>(justification_);
+    return ToElement(justification_);
 }
 
 Result<void> TextLayoutWidget::SetParagraph(const text::ParagraphMetrics& metrics) noexcept {
@@ -187,13 +186,6 @@ void TextLayoutWidget::SetTextDecoration(bool underline, bool strikeThrough) noe
     strikeThrough_ = strikeThrough;
     if (auto live = CachedElement()) {
         ResolveTextLabel(*live).SetDecoration(underline, strikeThrough);
-    }
-}
-
-void TextLayoutWidget::SetClipText(bool enabled) noexcept {
-    clipText_ = enabled;
-    if (auto live = CachedElement()) {
-        ResolveTextLabel(*live).SetClipToBounds(enabled);
     }
 }
 

@@ -63,7 +63,7 @@ ST5f(09장)의 기준이다. 작업 진행 보고(ProgressReporting)의 화면 �
    - 상태 표시줄 영역(`StatusBarProgressArea`): `SizeBox`(폭 300) 안 가로 쌓기 — 글(몫 2, 말줄임 "…", 잘리면 전체 글 툴팁)과 막대(몫 1, 높이 8, 줄 가운데). 치수는 StrataStyle float 값 `Strata.StatusBar.Progress.Width`·`BarHeight`·`Spacing`이다(UE 300·8·4). 상태 표시줄은 상태 글(몫 1) + 영역(Auto) 한 줄이다.
 4. **진행 영역 펼침 목록(ST5f2).** 영역은 `MenuAnchor`(UE SimpleComboButton 모양 — 세로 여백 0, `MenuPlacement::Above`)라 누르면 위쪽 팝업(UE `MenuPlacement_AboveAnchor`)에 `StatusBarProgressList`가 열린다. 목록은 살아 있는 최상위 Background 작업마다(시작 순, 3초 지연과 무관 — 영역이 접혀 있으면 열 수 없다) 제목·문구·막대·Cancel(취소 가능할 때)을 쌓는다.
    - 모델 `BackgroundTasks()` 줄: id·제목·문구·marquee·비율·취소 가능·취소 요청. 문구는 `DisplayMessage`이되 제목으로 대체된 문구면 비고, 목록은 빈 문구 줄을 접는다(제목이 두 번 보이지 않게).
-   - 목록 모양: 메뉴 바탕(`MenuStyle::background`·`panelPadding`), 폭은 영역 폭(300), 작업 사이 8(`StatusBarProgressListRowSpacing`), 한 작업 안 줄 사이 2, 막대 오른쪽 Cancel 단추(간격 8, 글 `ProgressCancelText` — `Loc("Shell.Progress.Cancel", "Cancel")`).
+   - 목록 모양: 메뉴 바탕(`MenuStyle::background`·`panelPadding`), 폭은 영역 폭(300), 작업 사이 8(`StatusBarProgressListRowSpacing`), 한 작업 안 줄 사이 2, 막대 오른쪽 Cancel 단추(간격 8, 글 `ProgressCancelText` — `ui::CommonText::Cancel`).
    - `ShellProgress::Pull`이 열린 목록을 프레임마다 맞춘다: 작업 id·취소 가능 여부가 같으면 글·막대만 다시 묶고, 다르면 줄을 다시 짓는다. 작업이 없으면 목록을 닫는다. 영역을 접어도 닫는다.
    - Cancel → `ProgressHub::RequestCancel(id)`, 실패하면 Warning(끝난 작업 StaleHandle 포함). 요청 뒤 다음 Pull에서 그 단추는 꺼진다(UE `GetCancelEnabledState`). 취소로 끝난 작업(Cancelled)은 실패 알림이 없다.
 5. **진행 창(ST5f3).** `ShellProgress::SyncWindow()`가 창 집합의 프레임 갱신(UiToolkit 33.16절 `SetFrameUpdate` — Step 맨 앞, 백그라운드 갱신의 `Pull` 바로 뒤. 백그라운드 갱신은 live resize 바로 그리기에서도 불려 창을 더할 수 없다)에서 모델 `WindowItems()`에 맞춰 창을 연다·고친다·닫는다. 셸 모듈은 창 집합을 만든 뒤 `AttachWindows`, 창 집합이 부서지기 전에 `DetachWindows`(열린 창을 닫음)한다.

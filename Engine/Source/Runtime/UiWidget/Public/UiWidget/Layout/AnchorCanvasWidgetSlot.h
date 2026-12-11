@@ -35,12 +35,20 @@ public:
 private:
     friend class AnchorCanvasWidget;
     Result<void> Configure(const CanvasSlot& layout) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "anchorMin") Vec2 anchorMin_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "anchorMax") Vec2 anchorMax_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "offset") Vec4 offset_ { 0, 0, 100, 100 };
-    ROCKS_PROPERTY(ReadOnly, Name = "alignment") Vec2 alignment_ { 0.5f, 0.5f };
-    ROCKS_PROPERTY(ReadOnly, Name = "zOrder") float zOrder_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "autoSize") bool autoSize_ = false;
+    ROCKS_PROPERTY(ReadOnly, Name = "anchorMin", Edit, Category = "Layout",
+                   DisplayName = "Anchor Minimum")
+    Vec2 anchorMin_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "anchorMax", Edit, Category = "Layout",
+                   DisplayName = "Anchor Maximum")
+    Vec2 anchorMax_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "offset", Edit, Category = "Layout", DisplayName = "Offsets")
+    Vec4 offset_{0, 0, 100, 100};
+    ROCKS_PROPERTY(ReadOnly, Name = "alignment", Edit, Category = "Layout")
+    Vec2 alignment_{0.5f, 0.5f};
+    ROCKS_PROPERTY(ReadOnly, Name = "zOrder", Edit, Category = "Layout") float zOrder_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "autoSize", Edit, Category = "Layout", Advanced,
+                   DisplayName = "Size To Content")
+    bool autoSize_ = false;
 };
 
 } // namespace rocks::ui

@@ -27,7 +27,8 @@ private:
     Result<void> Refresh(ObjectRegistry& objects, Element& native, bool rebuild = false) noexcept;
     void Disconnect() noexcept;
     ROCKS_PROPERTY(ReadOnly, Name = "linkedCarousel") ObjectRef<CarouselWidget> linkedCarousel_;
-    ROCKS_PROPERTY(ReadOnly, Name = "buttonPadding") Vec4 buttonPadding_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "buttonPadding", Edit, Category = "Carousel Nav Bar", Min = 0)
+    Vec4 buttonPadding_{};
     ROCKS_NATIVE() ButtonFactory factory_;
     ROCKS_NATIVE() ObjectRegistry* registry_ = nullptr;
     ROCKS_NATIVE() DelegateHandle subscription_ {};

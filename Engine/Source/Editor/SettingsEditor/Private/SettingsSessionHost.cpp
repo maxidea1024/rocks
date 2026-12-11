@@ -1,6 +1,7 @@
 #include "SettingsSessionHost.h"
 
 #include "SettingsEditorLog.h"
+#include "SettingsNotices.h"
 
 #include <Core/Diagnostics/Log.h>
 
@@ -46,7 +47,18 @@ Result<SettingsSession*> SettingsSessionHost::Acquire(config::ConfigContext* set
         }
 
         session_ = Move(session.Value());
-        return session_->Start();
+        if (auto ready = session_->Start(); !ready) {
+            return ready;
+        }
+
+        auto notices = UniquePtr<SettingsNotices>::TryMake(allocator_, allocator_, *session_,
+                                                           notifications_, extensions_);
+        if (!notices) {
+            return Result<void>::Failure(notices.Error());
+        }
+
+        notices_ = Move(notices.Value());
+        return Result<void>::Success();
     }();
     if (!started) {
         Log::Error(LogSettingsEditor, "The settings session could not start ({Error})",
@@ -71,7 +83,8 @@ void SettingsSessionHost::Release() noexcept {
 }
 
 void SettingsSessionHost::Shutdown() noexcept {
-    // 세션(대리 Registry)이 형식 등록부를 쓰므로 먼저 내린다.
+    // 알림은 세션 대리자를 쥐므로 먼저, 세션(대리 Registry)은 형식 등록부를 쓰므로 그다음 내린다.
+    notices_ = nullptr;
     session_ = nullptr;
     types_ = nullptr;
     users_ = 0;

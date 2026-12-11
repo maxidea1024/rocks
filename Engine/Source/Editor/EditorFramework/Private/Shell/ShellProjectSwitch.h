@@ -76,9 +76,19 @@ public:
     static Result<void> MakeDescriptorPath(Allocator& allocator, StringView directory,
                                            StringView name, String& out) noexcept;
 
+    // 같은 인자로 Strata를 다시 띄운다(Docs/Design/RocksStrata 31장 세부 14 c3 — 설정 화면 Restart
+    // Now, UE FUnrealEdMisc::RestartEditor). 저장 물음 뒤 분리 실행하고, 성공하면 나가기 확인을
+    // 켜고 셸 닫기를 요청한다. 실행 실패는 알림이고 셸은 그대로다. 오류: 실행 파일 경로가 없으면
+    // Unsupported(Warning과 알림 — 물음 없음).
+    Result<void> Restart() noexcept;
+
 private:
     // 물음 뒤 실제로 띄우고 닫는다.
     void Launch() noexcept;
+    // 물음 뒤 같은 인자로 띄우고 닫는다(Restart).
+    void LaunchRestart() noexcept;
+    // 새 프로세스를 띄운 뒤 나가기 확인을 켜고 주 창 닫기를 요청한다.
+    void CloseForRelaunch() noexcept;
     // 실패 알림이다(path는 아래 줄 — 비면 없음. 목록이 없으면 Add가 Warning을 남긴다).
     void Notify(const TextLiteral& text, StringView path) noexcept;
 

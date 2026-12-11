@@ -13,20 +13,21 @@ TypeId StackBoxWidget::SlotType() const noexcept {
 }
 
 Result<SharedPtr<Element>> StackBoxWidget::CreatePanel(Allocator& allocator) noexcept {
-    return MakeWidgetElement<StackPanel>(allocator, vertical_ ? StackDirection::Vertical
-                                                              : StackDirection::Horizontal);
+    return MakeWidgetElement<StackPanel>(allocator, IsVertical(orientation_)
+                                                        ? StackDirection::Vertical
+                                                        : StackDirection::Horizontal);
 }
 
 void StackBoxWidget::SetVertical(bool vertical) noexcept {
-    vertical_ = vertical;
+    orientation_ = ToWidgetOrientation(vertical);
     if (auto live = CachedElement()) {
         ApplyProperties(*live);
     }
 }
 
 void StackBoxWidget::ApplyProperties(Element& element) noexcept {
-    StaticElementCast<StackPanel>(element).SetDirection(vertical_ ? StackDirection::Vertical
-                                                                  : StackDirection::Horizontal);
+    StaticElementCast<StackPanel>(element).SetDirection(
+        IsVertical(orientation_) ? StackDirection::Vertical : StackDirection::Horizontal);
 }
 
 } // namespace rocks::ui

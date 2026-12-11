@@ -5,6 +5,7 @@
 namespace rocks::ui {
 
 WrapStackWidget::WrapStackWidget(Allocator& allocator) noexcept : PanelWidget(allocator) {
+    InitDefaultVisibility(WidgetVisibility::SelfHitTestInvisible);
 }
 
 TypeId WrapStackWidget::SlotType() const noexcept {

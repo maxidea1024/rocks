@@ -54,16 +54,9 @@ const char* LanguageStage(StringView name) noexcept {
         return "registered by the ScriptInput bridge";
     }
 
-    if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.")) {
+    if (name.StartsWith("CVars.") || name.StartsWith("CVarRef.") || name.StartsWith("Settings.") ||
+        name.StartsWith("Time.")) {
         return "registered by the script session of ScriptWorld";
-    }
-
-    if (name.StartsWith("Settings.")) {
-        return "EI5d";
-    }
-
-    if (name.StartsWith("Time.")) {
-        return "EI5e";
     }
 
     return "EI5g"; // Assets·LoadRequest·Class
@@ -285,7 +278,9 @@ Result<sparks::VmHostBinding> ScriptHost::BindLanguageFunction(const sparks::VmB
     }
 
     StringBuilder<ProviderReasonBytes> why(*allocator_);
-    auto bound = bind(binding.provider, request.name, request.descriptor, why);
+    // 첫 타입 인자의 안정 ID다(없으면 0 — 21장 25.12절 d5-D1).
+    const TypeId typeArgument{request.typeArgumentId.high, request.typeArgumentId.low};
+    auto bound = bind(binding.provider, request.name, request.descriptor, typeArgument, why);
     if (!bound) {
         if (bound.Error() != ErrorCode::OutOfMemory) {
             reason.AppendFormat("'{}': {}", request.name,

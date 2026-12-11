@@ -41,9 +41,13 @@ protected:
 private:
     void AdvanceAutoPage() noexcept;
     Result<void> ChangePage(uint32 index, bool forward) noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "activeIndex") uint32 activeIndex_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "moveSpeed") float moveSpeed_ = 5;
-    ROCKS_PROPERTY(ReadOnly, Name = "cacheChildren") bool cacheChildren_ = true;
+    ROCKS_PROPERTY(ReadOnly, Name = "activeIndex", Edit, Category = "Carousel",
+                   DisplayName = "Active Widget Index")
+    uint32 activeIndex_ = 0;
+    ROCKS_PROPERTY(ReadOnly, Name = "moveSpeed", Edit, Category = "Carousel", Min = 0)
+    float moveSpeed_ = 5;
+    ROCKS_PROPERTY(ReadOnly, Name = "cacheChildren", Edit, Category = "Carousel")
+    bool cacheChildren_ = true;
     ROCKS_NATIVE() MulticastDelegate<void()> pagesChanged_;
     ROCKS_NATIVE() SharedPtr<UiTimer> autoTimer_;
     ROCKS_NATIVE() ObjectRegistry* registry_ = nullptr;

@@ -42,7 +42,8 @@ public sealed class PlatformBase : CoreModuleRules
             Frameworks = context.Platform == NativePlatform.MacOS ? ["CoreServices"] : [],
             // Android writes the system log (logcat) through liblog (Platform/SystemLog.h). Windows waits on addresses
             // (WaitOnAddress, WakeByAddressSingle) from Synchronization.lib for WaiterSignal (Docs/Design/Synchronization section 7.3).
-            // Windows opens URLs (Platform/LaunchUrl.h) with shell32 (ShellExecuteExW) and shlwapi (AssocQueryStringW).
+            // Windows opens URLs (Platform/LaunchUrl.h) with shell32 (ShellExecuteExW) and shlwapi (AssocQueryStringW), and
+            // reveals files in Explorer (Platform/RevealInFileManager.h) with shell32.
             SystemLibraries = context.Platform switch
             {
                 NativePlatform.Android => ["log"],

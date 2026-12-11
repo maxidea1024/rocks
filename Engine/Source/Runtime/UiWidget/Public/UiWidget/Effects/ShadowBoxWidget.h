@@ -3,6 +3,7 @@
 #include <UiCore/Styles/BoxShadow.h>
 #include <UiFramework/Effects/ShadowBox.h>
 #include <UiWidget/Core/ContentWidget.h>
+#include <UiWidget/Effects/WidgetShadowShape.h>
 
 namespace rocks::ui {
 
@@ -42,13 +43,22 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "shadowOffset") Vec2 shadowOffset_ {};
-    ROCKS_PROPERTY(Name = "shadowBlur") float shadowBlur_ = 0;
-    ROCKS_PROPERTY(Name = "shadowSpread") float shadowSpread_ = 0;
-    ROCKS_PROPERTY(Name = "shadowColor") LinearColor shadowColor_ { 0, 0, 0, 0 };
-    ROCKS_PROPERTY(Name = "cornerRadius") Vec4 cornerRadius_ {};
-    // ShadowShape 값이다(0 Box, 1 Content).
-    ROCKS_PROPERTY(Name = "shape") uint8 shape_ = 0;
+    ROCKS_PROPERTY(Name = "shape", Edit, Category = "Appearance",
+                   Help = "Box casts a rounded rectangle; Content casts the shape of the content.")
+    WidgetShadowShape shape_ = WidgetShadowShape::Box;
+    ROCKS_PROPERTY(Name = "shadowOffset", Edit, Category = "Appearance") Vec2 shadowOffset_ {};
+    ROCKS_PROPERTY(Name = "shadowBlur", Edit, Category = "Appearance", Min = 0)
+    float shadowBlur_ = 0;
+    // Content 모양은 spread를 받지 않는다(SetShadow가 거부, ApplyProperties는 0으로 읽는다).
+    ROCKS_PROPERTY(Name = "shadowSpread", Edit, Category = "Appearance",
+                   EnableIf = "shape == WidgetShadowShape::Box",
+                   Help = "Grows the box shadow; negative values shrink it.")
+    float shadowSpread_ = 0;
+    ROCKS_PROPERTY(Name = "shadowColor", Edit, Category = "Appearance")
+    LinearColor shadowColor_{0, 0, 0, 0};
+    ROCKS_PROPERTY(Name = "cornerRadius", Edit, Category = "Appearance", Min = 0,
+                   EnableIf = "shape == WidgetShadowShape::Box")
+    Vec4 cornerRadius_{};
     // 잘못된 애셋 값을 알렸는지다(위젯마다 한 번).
     ROCKS_NATIVE() bool invalidWarned_ = false;
 };

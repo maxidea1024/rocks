@@ -55,7 +55,7 @@ struct SingleView {
         view = made.Value();
         // 등록부는 이 묶음이 쥔다 — args의 등록부 자리는 무시하고 이것을 쓴다.
         InspectorSinglePropertyArgs bound{.editors = &registry,
-                                          .settings = args.settings,
+                                          .preferences = args.preferences,
                                           .name = args.name.Clone(),
                                           .namePlacement = args.namePlacement,
                                           .showReset = args.showReset};

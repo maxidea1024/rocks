@@ -1,6 +1,7 @@
 #pragma once
 #include <UiWidget/Core/AlignedWidgetSlot.h>
 #include <UiCore/StackLayout.h>
+#include <UiWidget/Core/WidgetSizeRule.h>
 
 namespace rocks::ui {
 
@@ -15,7 +16,11 @@ public:
     float FillWeight() const noexcept;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "sizeRule") uint8 sizeRule_ = 0;
-    ROCKS_PROPERTY(ReadOnly, Name = "fillWeight") float fillWeight_ = 1;
+    ROCKS_PROPERTY(ReadOnly, Name = "sizeRule", Edit, Category = "Layout",
+                   DisplayName = "Size Rule")
+    WidgetSizeRule sizeRule_ = WidgetSizeRule::Auto;
+    ROCKS_PROPERTY(ReadOnly, Name = "fillWeight", Edit, Category = "Layout", Min = 0,
+                   EnableIf = "sizeRule != WidgetSizeRule::Auto")
+    float fillWeight_ = 1;
 };
 } // namespace rocks::ui

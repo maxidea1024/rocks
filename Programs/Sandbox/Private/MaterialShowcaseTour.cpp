@@ -19,12 +19,11 @@ constexpr double RowEnterSeconds = 4.0;
 // 마지막 줄 끝에서 전경으로 돌아오는 시간이다(갤러리를 가로지르는 가장 긴 구간 — smootherstep
 // 최고 속도가 showcase_tour::MaxSpeed 아래다).
 constexpr double ReturnSeconds = 20.0;
-// 도입(20.14절): 터널 출구로 나아감, 전경으로 올라감, 전경 머묾의 시간이다. 머묾은 되풀이의 전경
-// 머묾과 이어져 전경이 모두 6초 보인다(노출이 가라앉는다).
+// 도입(20.14절): 터널 출구로 나아감, 전경으로 올라감의 시간이다. 전경 머묾은 따로 두지 않고
+// 되풀이의 전경 머묾(OverviewHoldSeconds)이 이어 받는다(전경이 너무 오래 보인다는 사용자 지적).
 constexpr double IntroDollySeconds = 12.0;
 constexpr double IntroCraneSeconds = 5.0;
-constexpr double IntroHoldSeconds = 3.0;
-constexpr rocks::uint32 IntroSegmentCount = 3;
+constexpr rocks::uint32 IntroSegmentCount = 2;
 
 // 구간 하나: 시작·끝 자세와 길이다.
 struct TourSegment {
@@ -71,11 +70,7 @@ TourSegment IntroSegmentAt(rocks::uint32 index) noexcept {
         return {TunnelPose(false), TunnelPose(true), IntroDollySeconds};
     }
 
-    if (index == 1) {
-        return {TunnelPose(true), OverviewPose(), IntroCraneSeconds};
-    }
-
-    return {OverviewPose(), OverviewPose(), IntroHoldSeconds};
+    return {TunnelPose(true), OverviewPose(), IntroCraneSeconds};
 }
 
 TourSegment SegmentAt(rocks::uint32 index) noexcept {
@@ -148,7 +143,7 @@ MaterialShowcaseTourPose MaterialShowcaseTourPoseAt(double seconds) noexcept {
 }
 
 double MaterialShowcaseTourIntroSeconds() noexcept {
-    return IntroDollySeconds + IntroCraneSeconds + IntroHoldSeconds;
+    return IntroDollySeconds + IntroCraneSeconds;
 }
 
 MaterialShowcaseTourPose MaterialShowcaseTourIntroPoseAt(double seconds) noexcept {

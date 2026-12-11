@@ -1,6 +1,7 @@
 #pragma once
 #include <UiWidget/Core/ContentWidget.h>
 #include <UiScreens/ScreenDeviceState.h>
+#include <UiScreens/WidgetInputDeviceMask.h>
 
 namespace rocks::ui {
 
@@ -19,15 +20,26 @@ public:
 protected:
     Result<SharedPtr<Element>> CreatePanel(Allocator& allocator) noexcept override;
     Result<SharedPtr<Element>> BuildElement(ObjectRegistry& objects) noexcept override;
-    void ApplyProperties(Element& element) noexcept override;
+    void ApplyVisibility(Element& element) noexcept override;
 
 private:
     Result<void> Subscribe(const SharedPtr<Element>& live) noexcept;
+    // hiddenMode가 Hidden·Collapsed가 아니면 Collapsed다(한 번 Warning).
+    Visibility HiddenVisibility() noexcept;
     void Unsubscribe() noexcept;
-    ROCKS_PROPERTY(ReadOnly, Name = "deviceMask") uint8 deviceMask_ = 7;
-    ROCKS_PROPERTY(ReadOnly, Name = "hiddenMode")
-    uint8 hiddenMode_ = static_cast<uint8>(Visibility::Collapsed);
+    ROCKS_PROPERTY(ReadOnly, Name = "deviceMask", Edit, Category = "Visibility",
+                   DisplayName = "Visible Devices")
+    WidgetInputDeviceMask deviceMask_ = AllWidgetInputDevices;
+    // 장치가 mask 밖일 때 쓰는 값이다(Hidden 또는 Collapsed).
+    ROCKS_PROPERTY(
+        ReadOnly, Name = "hiddenMode", Edit, Category = "Visibility", DisplayName = "Hidden Type",
+        Help = "Collapsed or Hidden; other values fall back to Collapsed with a warning.")
+    WidgetVisibility hiddenMode_ = WidgetVisibility::Collapsed;
     ROCKS_NATIVE() SharedPtr<ScreenDeviceState> state_;
     ROCKS_NATIVE() DelegateHandle handle_ {};
+    // 구독이 붙잡은 보임·숨김 값이다(바뀌면 다시 구독한다).
+    ROCKS_NATIVE() Visibility subscribedShown_ = Visibility::Visible;
+    ROCKS_NATIVE() Visibility subscribedHidden_ = Visibility::Collapsed;
+    ROCKS_NATIVE() bool hiddenWarned_ = false;
 };
 } // namespace rocks::ui

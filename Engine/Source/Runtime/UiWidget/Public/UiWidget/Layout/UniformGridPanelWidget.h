@@ -32,8 +32,12 @@ protected:
                              const SharedPtr<Element>& child) noexcept override;
 
 private:
-    ROCKS_PROPERTY(ReadOnly, Name = "cellPadding") Vec4 cellPadding_ {};
-    ROCKS_PROPERTY(ReadOnly, Name = "minimumCellSize") Vec2 minimumCellSize_ {};
+    ROCKS_PROPERTY(ReadOnly, Name = "cellPadding", Edit, Category = "Child Layout",
+                   DisplayName = "Slot Padding", Min = 0)
+    Vec4 cellPadding_{};
+    ROCKS_PROPERTY(ReadOnly, Name = "minimumCellSize", Edit, Category = "Child Layout",
+                   DisplayName = "Min Desired Slot Size", Min = 0)
+    Vec2 minimumCellSize_{};
 };
 
 } // namespace rocks::ui

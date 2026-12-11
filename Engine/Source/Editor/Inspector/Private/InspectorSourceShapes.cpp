@@ -163,7 +163,7 @@ Result<InspectorNode*> InspectorSource::ShapeCommandNode(uint64 key,
         return Result<InspectorNode*>::Failure(ErrorCode::Unsupported);
     }
 
-    if (commands_ == nullptr || node->readOnly || node->unreadable) {
+    if (commands_ == nullptr || IsReadOnlyNode(*node) || node->unreadable) {
         return Result<InspectorNode*>::Failure(ErrorCode::PermissionDenied);
     }
 

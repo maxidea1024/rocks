@@ -34,8 +34,8 @@
 | EI5c | 입력: 문맥 `Input`, `Action(...)`·`Input.FindAction`, `InputAction.Value`, phase 이벤트(`on Input.Jump.Started` 등 — SL 10.4절), 입력 context 유지 자원 | 액션 이름 사전(InputActions 쪽 — 이름 → 액션 id) |
 | EI5d | CVar: `CVar(...)`·`CVars.Find<T>`·`CVarRef<T>.Value`(읽기), 바뀜 통지는 SL이 정한 범위만 | CVar 이름 조회(공개 API 없음 — 21장 d-D1이 더한다) |
 | EI5e | 시간 문맥 `Time`(`Delta`·`FixedDelta`·`UiDelta`·`GameSeconds`·`Frame`)과 UI 시계 정리(SE-W6) | 없음 |
-| EI5f | 오디오: AU3b 스키마(`World.Audio.Play2D`)·`LoopHandle` 유지 자원을 스크립트에서 쓴다(오디오 세션과 맞춘다) | AU3b(오디오 세션) |
-| EI5g | 나머지 형식 빈자리: 비 Optional `Soft<T>`·`Asset(...)` 기본값(EI4 사전 뒤), `Class<T>`(Spawn과 함께), `vec3?` 멤버, Row(데이터 테이블 — EI4) | EI4 SE-A5 |
+| EI5f | 오디오: AU3b 스키마(`World.Audio.Play2D`)·`LoopHandle` 유지 자원을 스크립트에서 쓴다(오디오 세션과 맞춘다) | AU3b(오디오 세션), EI4 하드 참조(`SoundAsset` 값 — 23장 27.1절, EI4 뒤로 미룸) |
+| EI5g | 나머지 형식 빈자리: `vec3?` 멤버, `Name`, `Clock`, `Class<T>`, `InputAction` 필드 노출(하위 단계는 23장 27.2절). 비 Optional `Soft<T>`·`Asset(...)` 기본값·Row는 EI4로 | 단계마다(23장) |
 | EI5h | 컴파일 시 사전 대조: 엔진이 사전(Tag·액션·catalog·CVar·에셋)을 내보내고 컴파일러·언어 서버가 리터럴을 대조한다(SparksTools 13절) | 각 사전 |
 
 - **순서 근거:** EI5a가 리터럴 공급자 틀을 만들고 뒤 단계(Loc·Action·CVar)가 그 틀에 공급자를 하나씩 더한다. Tag를 첫 소비자로 고른 까닭은 VM이 이미 이름 번호·`TagSet` 버퍼를 갖고 있어 VM 변경 없이 틀을 시험할 수 있고, 게임 규칙에서 가장 넓게 쓰이기 때문이다. 다만 엔진 계층 태그 사전이 먼저다 — EI5a는 엔진 설계(EngineRuntime 새 장)부터 한다.

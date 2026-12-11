@@ -2,6 +2,7 @@
 
 #include <Base/Types.h>
 #include <Localization/Loc.h>
+#include <UiFramework/Text/CommonText.h>
 
 namespace rocks::editor {
 
@@ -39,8 +40,7 @@ inline constexpr TextLiteral ProjectRebuildRebuildText =
 inline constexpr TextLiteral ProjectRebuildOpenWithoutText =
     Loc("Shell.ProjectRebuild.OpenWithout", "Open Without Game Modules");
 inline constexpr TextLiteral ProjectRebuildQuitText = Loc("Shell.ProjectRebuild.Quit", "Quit");
-inline constexpr TextLiteral ProjectRebuildCancelText =
-    Loc("Shell.ProjectRebuild.Cancel", "Cancel");
+inline constexpr TextLiteral ProjectRebuildCancelText = ui::CommonText::Cancel;
 // 창을 닫고 엔진 전용으로 계속할 때의 상태 표시줄 글이다.
 inline constexpr TextLiteral ProjectRebuildNotLoadedText =
     Loc("Shell.ProjectRebuild.NotLoaded", "Game modules not loaded");

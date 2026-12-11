@@ -90,7 +90,7 @@ bool InspectorSource::StructMembersSettled(const InspectorNode& row) const noexc
 }
 
 bool InspectorSource::StructPastable(const InspectorNode& row) const noexcept {
-    if (commands_ == nullptr || row.readOnly) {
+    if (commands_ == nullptr || IsReadOnlyNode(row)) {
         return false;
     }
 

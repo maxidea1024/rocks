@@ -68,5 +68,11 @@ inline constexpr TextLiteral PropertyGridMapCount =
     Loc("ToolElements.PropertyGrid.MapCount",
         "{Count, plural, one {# Map element} other {# Map elements}}",
         {.note = "Count is the number of elements in a map property."});
+// 행 툴팁에 안내 한 줄을 붙인 글이다(PropertyGridItem::toolTipNote — ToolTip은 필드 도움말, Note는
+// 원본 안내).
+inline constexpr TextLiteral PropertyGridToolTipWithNote =
+    Loc("ToolElements.PropertyGrid.ToolTipWithNote", "{ToolTip}\n\n{Note}",
+        {.note = "ToolTip is the property help text; Note is a short remark such as why the row "
+                 "is read-only."});
 
 } // namespace rocks::ui

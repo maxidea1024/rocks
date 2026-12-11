@@ -1,5 +1,6 @@
 #pragma once
 
+#include <UiWidget/Core/WidgetOrientation.h>
 #include <UiWidget/Layout/StackPanelWidget.h>
 
 namespace rocks::ui {
@@ -19,7 +20,8 @@ protected:
     void ApplyProperties(Element& element) noexcept override;
 
 private:
-    ROCKS_PROPERTY(Name = "vertical") bool vertical_ = false;
+    ROCKS_PROPERTY(Name = "orientation", Edit, Category = "Behavior")
+    WidgetOrientation orientation_ = WidgetOrientation::Horizontal;
 };
 
 } // namespace rocks::ui
