@@ -440,6 +440,54 @@ TEST(AssetBrowserModel_EmptyFolders) {
     CHECK(model.FindFolderByViewKey(deepKey) == model.FindFolderByPath("/Game/Empty/Deep"));
 }
 
+// 새 에셋 임시 항목(33.12절 5): 폴더에 이름 짓는 중 항목을 넣는다. 폴더 목록에 보이고 pending이며
+// 형식 개수는 세지 않는다. 있는 에셋·폴더 이름은 AlreadyExists, 잘못된 번호는 InvalidArgument다.
+// 다시 만들면 빠진다(보기가 다시 넣는다).
+TEST(AssetBrowserModel_PendingItem) {
+    AssetEnv env;
+    REQUIRE(env.Ready());
+    SessionScene scene(env, "browser-pending-item", "browser-pending-item-engine");
+    REQUIRE(scene.Prepare(env, nullptr));
+    REQUIRE(scene.Open(env));
+    EditorAssetSession& session = scene.session;
+    REQUIRE(scene.CreateSaved("/Game/Props/A", PropAId));
+    REQUIRE(session.AddFolder("/Game/Props/Sub"));
+
+    AssetBrowserModel model(env.allocator);
+    REQUIRE(model.Rebuild(session, nullptr));
+    const uint32 props = model.FindFolderByPath("/Game/Props");
+    REQUIRE(props != AssetBrowserNoFolder && model.ItemCount() == 1);
+    const uint32 cell = model.ItemAt(0).type;
+    CHECK(model.FindTypeIndex(model.Type(cell).id) == cell);
+    CHECK(model.FindTypeIndex(TypeId{0x7777, 0x7}) == editor::AssetBrowserNoType);
+    const uint32 count = model.Type(cell).count;
+
+    auto added = model.AddPendingItem(props, "NewProp", cell);
+    REQUIRE(added);
+    const AssetBrowserViewEntry entry = model.FindEntryByViewKey(added.Value());
+    REQUIRE(entry.IsValid() && !entry.folder);
+    CHECK(model.ItemAt(entry.index).pending && model.ItemAt(entry.index).Name() == "NewProp");
+    CHECK(model.FindViewKeyByPath("/Game/Props/NewProp") == added.Value());
+    CHECK(model.Type(cell).count == count);
+    Array<uint64> shown(env.allocator);
+    REQUIRE(model.Collect({.folder = props}, shown));
+    CHECK(shown.Size() == 3);
+
+    auto asset = model.AddPendingItem(props, "A", cell);
+    CHECK(!asset && asset.Error() == ErrorCode::AlreadyExists);
+    auto folder = model.AddPendingItem(props, "Sub", cell);
+    CHECK(!folder && folder.Error() == ErrorCode::AlreadyExists);
+    auto twice = model.AddPendingItem(props, "NewProp", cell);
+    CHECK(!twice && twice.Error() == ErrorCode::AlreadyExists);
+    auto badFolder = model.AddPendingItem(static_cast<uint32>(model.FolderCount()), "X", cell);
+    CHECK(!badFolder && badFolder.Error() == ErrorCode::InvalidArgument);
+    auto badType = model.AddPendingItem(props, "X", static_cast<uint32>(model.TypeCount()));
+    CHECK(!badType && badType.Error() == ErrorCode::InvalidArgument);
+
+    REQUIRE(model.Rebuild(session, nullptr));
+    CHECK(model.ItemCount() == 1 && model.FindViewKeyByPath("/Game/Props/NewProp") == 0);
+}
+
 } // namespace asset_browser_model_tests_file
 
 #endif

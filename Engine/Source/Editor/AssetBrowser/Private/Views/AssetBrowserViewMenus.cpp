@@ -39,7 +39,6 @@ constexpr TextLiteral CopyReferenceToolTipText =
 constexpr TextLiteral ImportToMenuText =
     Loc("AssetBrowser.Menu.ImportTo", "Import to ''{Folder}''...");
 constexpr TextLiteral ReimportMenuText = Loc("AssetBrowser.Menu.Reimport", "Reimport");
-constexpr TextLiteral NewLevelMenuText = Loc("AssetBrowser.Menu.NewLevel", "New Level");
 // Add 단추·New Folder 문구다(33.12절 4 — UE SContentBrowser·NewAssetOrClassContextMenu).
 constexpr TextLiteral AddText = Loc("AssetBrowser.Add", "Add");
 constexpr TextLiteral AddToolTipText =
@@ -181,27 +180,21 @@ void AssetBrowserView::FillMenuSection(AssetBrowserMenuSection section,
              .canExecute = AssetMenuEnabled(CanImportHere())});
         break;
     case AssetBrowserMenuSection::NewBasicAsset:
-        // ST8d4c에서 종류 등록부의 만들 수 있는 Basic 종류로 바뀐다(33.12절 5).
-        menu.AddEntry(NewLevelMenuText,
-                      {.execute = Delegate<void()>::CreateLambda(
-                           [self, user]() noexcept { self->CreateLevelAt(0, user); }),
-                       .canExecute = AssetMenuEnabled(CanCreateLevelAt(0))});
+        // 만들 수 있는 Basic 종류다(33.12절 5 — 셸 LevelAsset 등).
+        FillNewAssetEntries(menu, true);
         break;
     case AssetBrowserMenuSection::NewAdvancedAsset:
-        // ST8d4c까지 비어 있다(머리글도 보이지 않는다 — 빈 묶음 규칙).
+        // Basic 밖 범주 하위 메뉴다(없으면 비어 머리글도 보이지 않는다 — 빈 묶음 규칙).
+        FillNewAssetEntries(menu, false);
         break;
     case AssetBrowserMenuSection::Folder: {
-        // 폴더 카드면 그 폴더 안에 새 폴더·새 레벨을 만든다(33.12절 4, 24장 STD68).
+        // 폴더 카드면 그 폴더 안에 새 폴더를 만든다(33.12절 4).
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
         if (entry.IsValid() && entry.folder) {
             menu.AddEntry(NewFolderMenuText,
                           {.execute = Delegate<void()>::CreateLambda(
                                [self, key, user]() noexcept { self->CreateFolderAt(key, user); }),
                            .canExecute = AssetMenuEnabled(CanCreateFolderAt(key))});
-            menu.AddEntry(NewLevelMenuText,
-                          {.execute = Delegate<void()>::CreateLambda(
-                               [self, key, user]() noexcept { self->CreateLevelAt(key, user); }),
-                           .canExecute = AssetMenuEnabled(CanCreateLevelAt(key))});
         }
         break;
     }

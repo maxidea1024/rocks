@@ -29,6 +29,8 @@ struct AssetBrowserItem {
     // 목록 부품 키다(비교 키 해시에 에셋 종류 값을 섞음 + 충돌 순번 — 폴더 키 공간과 겹치지
     // 않는다, 22.5절 4).
     uint64 viewKey = 0;
+    // 이름 짓기 중인 새 에셋 임시 항목인지다(33.12절 5 — 색인에 없다, 형식 칸 수에 넣지 않는다).
+    bool pending = false;
 
     StringView Name() const noexcept {
         return path.View().SliceBytes(nameOffset, path.ByteCount() - nameOffset);

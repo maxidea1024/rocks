@@ -137,8 +137,9 @@ AssetBrowserView::AssetBrowserView(Allocator& allocator, EditorAssetSession& ses
     : Element(allocator), allocator_(allocator), session_(session), events_(events), types_(types),
       shaper_(Move(shaper)), allLabel_(allocator), gameRootLabel_(allocator),
       engineRootLabel_(allocator), folderTypeName_(allocator), model_(allocator),
-      commitName_(allocator), currentKey_(allocator), history_(allocator), shown_(allocator),
-      query_(allocator), typeFilter_(allocator) {
+      commitName_(allocator), createFolderKey_(allocator), createName_(allocator),
+      currentKey_(allocator), history_(allocator), shown_(allocator), query_(allocator),
+      typeFilter_(allocator) {
 }
 
 AssetBrowserView::~AssetBrowserView() noexcept {
@@ -1177,7 +1178,17 @@ void AssetBrowserView::ShowDropFooter(usize count) noexcept {
 }
 
 void AssetBrowserView::Rebuild() noexcept {
-    if (auto rebuilt = model_.Rebuild(session_, types_, kinds_); !rebuilt) {
+    RebuildView();
+    KeepCreateEditing();
+}
+
+void AssetBrowserView::RebuildView() noexcept {
+    auto rebuilt = model_.Rebuild(session_, types_, kinds_);
+    if (rebuilt) {
+        RestorePendingCreate();
+    }
+
+    if (!rebuilt) {
         // 지금 폴더·이력은 그대로 둔다(다음 revision에 되찾는다) — 빈 보기만 그린다.
         Log::Error(LogAssetBrowser, "The Asset Browser could not list the assets ({Error})",
                    ErrorCodeName(rebuilt.Error()));
@@ -1364,7 +1375,7 @@ bool AssetBrowserView::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     passed = CheckKinds(context) && passed;
     if (context.scratchProject) {
         passed = CheckImport() && passed;
-        passed = CheckNewLevel() && passed;
+        passed = CheckNewAsset() && passed;
         passed = CheckNewFolder(context) && passed;
     } else {
         Log::Info(LogAssetBrowser, "The Asset Browser import checks are skipped on a user project");
@@ -1625,12 +1636,22 @@ Result<void> AssetBrowserView::Arrange(const ui::Geometry& geometry) noexcept {
 
     arranging_ = false;
     // 배치 중 확정된 이름은 목록 배치가 끝난 뒤 바꾼다(목록 배치 안에서 모델을 바꾸지 않는다 —
-    // 22.5절 ST8a5b 7).
+    // 22.5절 ST8a5b 7). 새 에셋 임시 항목이면 만들거나 버린다(33.12절 5).
     if (commitKey_ != 0) {
         const uint64 key = commitKey_;
         commitKey_ = 0;
-        StartRename(key, commitName_.View());
+        if (IsPendingCreate(key)) {
+            FinishCreateAsset(commitName_.View(), true);
+        } else {
+            StartRename(key, commitName_.View());
+        }
+
         commitName_.Clear();
+    }
+
+    if (reopenCreate_) {
+        reopenCreate_ = false;
+        KeepCreateEditing();
     }
 
     // 행이 만들어진 뒤라 대기 동작(보이기·이름 편집 시작)을 마친다(22.5절 ST8a5b 7).

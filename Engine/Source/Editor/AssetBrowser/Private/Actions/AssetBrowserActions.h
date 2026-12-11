@@ -31,8 +31,6 @@ inline constexpr usize AssetBrowserReferencerListLimit = 20;
 // 임포트 이름 정리 접두다(23장 STD52 — 정리한 첫 문자가 글자·숫자가 아니거나 예약 이름이면 앞에
 // 붙인다).
 inline constexpr StringView AssetBrowserImportNamePrefix = "Asset";
-// "New Level"이 만드는 레벨의 기본 이름이다(24장 STD68 — 차 있으면 NewLevel1…).
-inline constexpr StringView AssetBrowserNewLevelName = "NewLevel";
 // "New Folder"가 만드는 폴더의 기본 이름이다(33.12절 4 — UE SContentBrowser "NewFolder", 차 있으면
 // NewFolder1…).
 inline constexpr StringView AssetBrowserNewFolderName = "NewFolder";
@@ -86,11 +84,6 @@ public:
     // paths(에셋)를 하나씩 복제한다. 결과 select는 사본들이고, 하나면 renameFirst다. 오류는
     // Rename과 같다.
     Result<void> Duplicate(Span<const StringView> paths, DoneCallback&& onDone) noexcept;
-    // folder(`/Game` 아래 논리 폴더) 안에 빈 레벨을 만든다(Docs/Design/RocksStrata 24장 STD68 —
-    // 세션 CreateLevel(<folder>/NewLevel), 차 있으면 NewLevel1…). 결과 select는 만든 레벨이고
-    // renameFirst다(되돌리기는 Create 단계 하나). 오류는 Rename과 같다 — 세션 실패(`/Game` 밖
-    // InvalidArgument 포함)는 prompter로 알린다.
-    Result<void> CreateLevel(StringView folder, DoneCallback&& onDone) noexcept;
     // folder(`/Game` 아래 논리 폴더) 안에 빈 폴더를 만든다(33.12절 4 — 세션 AddFolder(<folder>/
     // NewFolder), 차 있으면 복제 이름 규칙으로 NewFolder1…). 결과 select는 만든 폴더이고
     // renameFirst다(되돌리기 기록 없음 — UE와 같다). 오류는 Rename과 같다 — `/Game` 밖은

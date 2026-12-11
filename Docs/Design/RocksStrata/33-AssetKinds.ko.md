@@ -116,6 +116,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 | 6 | 2026-12-12 | ST8d3 세부(33.11절): 종류 메뉴는 `AssetKindRegistry::AttachMenus`가 등록(조상 종류 메뉴가 부모, 끝은 기본 항목 메뉴), `CommonKindType`·`MenuName`, Copy Reference와 `AssetReferenceText`. Reference Viewer 항목은 ST8d6으로 옮김 |
 | 7 | 2026-12-12 | ST8d4 세부(33.12절): 색인 폴더(에셋 시스템 7.1절 25 A2j)·`EditorAssetSession::AddFolder`, Add 단추·메뉴 `AssetBrowser.AddNewContextMenu`(UE 묶음 순서), New Folder, `AssetCreator`·새 에셋 임시 항목, New Level을 Add 메뉴로 옮김. 단계 ST8d4a–ST8d4c |
 | 8 | 2026-12-12 | ST8d4b 구현 기록(33.12절 7): 빈 묶음은 `MenuBuilder`가 머리글을 첫 항목까지 미뤄 지운다, `ActionButton` 글자는 Text, New Level은 ST8d4c까지 NewBasicAsset 묶음 |
+| 9 | 2026-12-12 | ST8d4c 구현 기록(33.12절 8): 종류 등록부 `CanCreate`·`Create`, 모델 임시 항목(`AddPendingItem`), 임시 항목은 다시 만들어도 다시 넣고 이름 편집을 다시 연다, 폴더 메뉴 New Level·`AssetBrowserActions::CreateLevel` 삭제 |
 
 ### 33.9 구현 기록
 
@@ -210,7 +211,7 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
 |---|---|---|
 | ST8d4a | 색인 폴더 목록(에셋 시스템 7.1절 25 A2j)과 `EditorAssetSession::AddFolder` — 끝 | EngineTests `AssetIndex_Folders*`, EditorTests |
 | ST8d4b | Asset Browser 폴더 합치기, New Folder, Add 단추·메뉴(`AssetBrowser.AddNewContextMenu`) — 끝(아래 7) | EditorTests 모델, CheckSelf·캡처 |
-| ST8d4c | `AssetCreator`·새 에셋 임시 항목, New Level을 이 길로 옮김 | EditorTests, CheckSelf |
+| ST8d4c | `AssetCreator`·새 에셋 임시 항목, New Level을 이 길로 옮김 — 끝(아래 8) | EditorTests, CheckSelf |
 
 3. **ST8d4a — 색인 폴더**:
    - 기록은 색인이 한다(에셋 시스템 7.1절 25). `AssetIndex::Folders(mount, out)`는 Content 아래 디렉터리 전부(패키지 없는 것 포함)를 비교 키 순으로 준다.
@@ -248,3 +249,13 @@ ST8d(09장)의 기준이다. 에셋 형식마다 이름·아이콘·색·범주�
    - `/Game` 판정(마운트 뿌리 포함)은 `AssetBrowserGamePath.h`의 `IsAssetBrowserGamePath` 하나다(`ParseLogicalPath`는 뿌리를 받지 않는다).
    - 빈 폴더 이름 바꾸기는 기존 Rename(서비스 Move의 디렉터리 이동)이고 색인 폴더 목록은 같은 호출의 이름 바꾸기 검색이 바꾼다.
    - self-test `CheckNewFolder`: All·`/Engine` 꺼짐, `/Game` 켜짐, Add 메뉴 열림·캡처 `AssetBrowserAdd.ppm`(직접 확인), NewFolder·NewFolder1, 배치 뒤 이름 편집, 확정하면 SelfTestFolder로 바뀜.
+8. **ST8d4c 구현 기록**(2026-12-12): 위 5대로 했다. 더한 것:
+   - 종류 등록부는 `CanCreate(type)`(정확히 그 타입의 종류에 `create`가 있는지 — 부모 사슬은 보지 않는다, 만들 타입이 정해져야 한다)와 `Create(args)`(없으면 NotFound, 있으면 결과 그대로)를 준다. 시험 `AssetKindRegistry_CreateCallsTheCreatorOfTheKind`.
+   - 셸 레벨 종류의 `create`는 `EditorAssetSession::CreateLevel`을 부르고, 실패하면 Error 로그와 오류 창("The level could not be created ({Error}, {Diagnostic}).", `Levels.Error.Create`)을 띄운 뒤 실패를 돌려준다.
+   - 임시 항목은 모델 항목(`AssetBrowserItem::pending`)이다. `AssetBrowserModel::AddPendingItem(folder, name, type)`이 넣고(같은 키 폴더·에셋이 있으면 AlreadyExists), 형식 개수에는 세지 않는다. 기본 이름은 "New" + 형식 칸 도구 이름이고 `DuplicateNameSequence` 후보를 AlreadyExists가 아닐 때까지 넘긴다. 시험 `AssetBrowserModel_PendingItem`.
+   - 모델을 다시 만들면(색인 Revision 등) 보기가 임시 항목을 같은 폴더·이름으로 다시 넣는다(키는 비교 키 해시라 같다). 이름 편집이 끊겼으면 다시 열고, 다른 폴더로 가서 보기에 없으면 버린다(Info 로그).
+   - 이름 짓는 중엔 Add 메뉴가 꺼지고, 임시 항목에는 문맥 메뉴 조작·두 번 누르기·끌기가 없다.
+   - Enter만 만들고, 초점 잃음·Escape는 버린다(위 5 — UE는 초점 잃음도 확정한다). 목록 배치 중 Enter는 이름 바꾸기와 같이 배치 끝으로 미룬다. 배치 중 초점 잃음은 행 회수가 초점을 뺏은 것이라 버리지 않고 배치 끝에서 이름 편집을 다시 연다(초점 잃음을 확정으로 받으면 배치가 에셋을 만들어 버린다).
+   - 만든 에셋은 색인 id(`AssetIndex::FindById`)로 경로를 찾아 고르고 보이게 한다.
+   - 폴더 카드 메뉴의 New Level, `AssetBrowserActions::CreateLevel`·동작 종류 CreateLevel·실패 문구, 시험 `AssetBrowserActions_CreateLevel`을 지웠다. 대신 `AssetBrowserActions_CreateFolder`(NewFolder·NewFolder1, 되돌리기 기록 없음, `/Engine` 실패)를 더했다.
+   - self-test `CheckNewAsset`(앞 `CheckNewLevel` 대체): `/Engine` 꺼짐·`/Game` 켜짐, 임시 항목 고름·이름 편집, Escape면 아무것도 안 생김, Enter면 SelfTestLevel이 생기고 골라짐·되돌리기 하나, undo로 사라짐.

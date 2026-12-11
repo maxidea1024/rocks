@@ -13,8 +13,8 @@
 #include <UiFramework/Lists/ListView.h>
 
 // Asset Browser 본체의 열기·만들기 부분이다(Docs/Design/RocksStrata 24.5절 세부 9 — ST9a2b): 에셋
-// 두 번 누르기를 셸 종류 등록부(33장 STD146)로 넘기고, 문맥 메뉴 "New Level"로 빈 레벨을, "New
-// Folder"로 빈 폴더를 만든다(33.12절 4).
+// 두 번 누르기를 셸 종류 등록부(33장 STD146)로 넘기고, "New Folder"로 빈 폴더를 만든다(33.12절
+// 4 — 새 에셋은 AssetBrowserViewCreate.cpp).
 namespace rocks::editor {
 
 namespace {
@@ -32,6 +32,11 @@ void AssetBrowserView::OpenAsset(uint32 item) noexcept {
     }
 
     const AssetBrowserItem& entry = model_.ItemAt(item);
+    // 이름 짓는 중인 새 에셋 임시 항목은 아직 없다.
+    if (entry.pending) {
+        return;
+    }
+
     const AssetBrowserType& type = model_.Type(entry.type);
     if (kinds_ == nullptr || !kinds_->CanOpen(type.id)) {
         Log::Info(LogAssetBrowser, "No editor is registered for '{Type}': {Path}", type.name.View(),
@@ -53,38 +58,6 @@ void AssetBrowserView::OpenAsset(uint32 item) noexcept {
         // 실패 대화상자는 여는 쪽이 띄운다.
         Log::Info(LogAssetBrowser, "The asset '{Path}' was not opened ({Error})", entry.path.View(),
                   ErrorCodeName(opened.Error()));
-    }
-}
-
-bool AssetBrowserView::CanCreateLevelAt(uint64 key) const noexcept {
-    if (key == 0) {
-        return CanImportInto(ImportFolderPath());
-    }
-
-    const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-    return entry.IsValid() && entry.folder &&
-           CanImportInto(model_.Folder(entry.index)->path.View());
-}
-
-void AssetBrowserView::CreateLevelAt(uint64 key, uint32 user) noexcept {
-    RebuildIfStale();
-    if (!CanCreateLevelAt(key)) {
-        return;
-    }
-
-    // 모델 경로는 다음 Rebuild까지만 유효하다 — 동작이 복사한다.
-    StringView folder = ImportFolderPath();
-    if (key != 0) {
-        folder = model_.Folder(model_.FindEntryByViewKey(key).index)->path.View();
-    }
-
-    actionUser_ = user;
-    auto started = actions_->CreateLevel(folder, AssetBrowserActions::DoneCallback::CreateRaw(
-                                                     this, &AssetBrowserView::OnActionDone));
-    if (!started) {
-        Log::Warning(LogAssetBrowser,
-                     "The Asset Browser could not start to create a level ({Error})",
-                     ErrorCodeName(started.Error()));
     }
 }
 
@@ -193,68 +166,6 @@ bool AssetBrowserView::CheckNewFolder(const PanelSelfCheckContext& context) noex
     expect(model_.FindViewKeyByPath(renamed.View()) != 0 &&
                model_.FindViewKeyByPath(second.View()) == 0,
            "committing the name renames the new folder");
-    return passed;
-}
-
-bool AssetBrowserView::CheckNewLevel() noexcept {
-    bool passed = true;
-    const auto expect = [&passed](bool condition, StringView check) noexcept {
-        if (!condition) {
-            Log::Error(LogAssetBrowser, "Shell self-test check failed: {Check}", check);
-            passed = false;
-        }
-    };
-
-    const uint32 game = model_.FindFolderByPath(GameMount);
-    const uint32 engine = model_.FindFolderByPath(EngineMount);
-    if (game == AssetBrowserNoFolder || engine == AssetBrowserNoFolder || !actions_) {
-        expect(false, "the /Game and /Engine folders are listed for New Level");
-        return false;
-    }
-
-    // 켜짐은 임포트와 같다(/Game에서만).
-    Navigate(engine, true);
-    expect(!CanCreateLevelAt(0), "New Level is disabled in /Engine");
-    Navigate(game, true);
-    expect(CanCreateLevelAt(0), "New Level is enabled in /Game");
-
-    // 흐름: 만들고(고르기·이름 편집 표지), 레벨 형식에 여는 쪽이 있고(두 번 누르기 연결), undo는
-    // 지운다. 물음이 없어 끝남 콜백은 동기다.
-    uint32 finished = 0;
-    bool renameFirst = false;
-    String created(allocator_);
-    const bool started =
-        actions_
-            ->CreateLevel(GameMount, AssetBrowserActions::DoneCallback::CreateLambda(
-                                         [&finished, &renameFirst, &created](
-                                             const AssetBrowserActionResult& result) noexcept {
-                                             ++finished;
-                                             renameFirst = result.renameFirst;
-                                             if (result.select.Size() == 1) {
-                                                 (void)created.TryAssign(result.select[0].View());
-                                             }
-                                         }))
-            .IsOk();
-    expect(started && finished == 1 && renameFirst && !created.IsEmpty() && !actions_->IsBusy(),
-           "New Level creates a level and starts renaming it");
-    RebuildIfStale();
-    const AssetBrowserViewEntry entry =
-        model_.FindEntryByViewKey(model_.FindViewKeyByPath(created.View()));
-    const bool listed = entry.IsValid() && !entry.folder;
-    expect(listed, "the new level is listed");
-    if (listed) {
-        const TypeId type = model_.Type(model_.ItemAt(entry.index).type).id;
-        expect(kinds_ != nullptr && kinds_->CanOpen(type), "the level kind opens on double-click");
-    }
-
-    expect(
-        actions_->Undo(AssetBrowserActions::DoneCallback::CreateLambda(
-                           [&finished](const AssetBrowserActionResult&) noexcept { ++finished; }))
-                .IsOk() &&
-            finished == 2 && !actions_->IsBusy(),
-        "Undo removes the new level");
-    RebuildIfStale();
-    expect(model_.FindViewKeyByPath(created.View()) == 0, "the undone level is no longer listed");
     return passed;
 }
 

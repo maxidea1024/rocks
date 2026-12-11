@@ -98,7 +98,8 @@ AssetBrowserMenuState AssetBrowserView::MenuState() const noexcept {
     bool assets = true;
     for (const uint64 key : keys) {
         const AssetBrowserViewEntry entry = model_.FindEntryByViewKey(key);
-        if (!entry.IsValid()) {
+        // 이름 짓는 중인 새 에셋 임시 항목은 아직 없는 에셋이다(조작 없음).
+        if (!entry.IsValid() || IsPendingCreate(key)) {
             return {};
         }
 
@@ -219,6 +220,32 @@ bool AssetBrowserView::ValidateName(uint64 key, StringView name, Text& error) co
 
 void AssetBrowserView::CommitRename(uint64 key, StringView name,
                                     ui::TextCommitReason reason) noexcept {
+    // 새 에셋 임시 항목은 Enter면 만들고 Esc·초점 잃음이면 버린다(33.12절 5). 배치 중 Enter는
+    // 이름 바꾸기와 같이 배치 끝으로 미룬다. 배치 중 초점 잃음은 행 회수가 뺏은 것이라 버리지 않고
+    // 배치 끝에서 이름 편집을 다시 연다.
+    if (IsPendingCreate(key)) {
+        if (arranging_) {
+            if (reason != ui::TextCommitReason::Enter) {
+                reopenCreate_ = true;
+                return;
+            }
+
+            if (!commitName_.TryAssign(name)) {
+                Log::Warning(LogAssetBrowser, "The Asset Browser could not keep the new asset "
+                                              "name during layout; naming continues");
+                commitName_.Clear();
+                reopenCreate_ = true;
+                return;
+            }
+
+            commitKey_ = key;
+            return;
+        }
+
+        FinishCreateAsset(name, reason == ui::TextCommitReason::Enter);
+        return;
+    }
+
     if (reason == ui::TextCommitReason::Cleared) {
         return;
     }
