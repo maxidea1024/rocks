@@ -31,6 +31,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/Diagnostics/LogSystem.h>
 #include <Core/Time/DateTime.h>
+#include <Config/ConfigContext.h>
 #include <Localization/Loc.h>
 #include <Progress/ProgressHub.h>
 #include <ToolElements/Controls/CommandBindingTable.h>
@@ -88,6 +89,11 @@ constexpr StringView ProjectsSelfTestMissingDirectory =
     "Saved/RocksStrata/SelfTestProject/MissingProject";
 constexpr StringView ProjectsSelfTestMissingName = "MissingProject";
 constexpr StringView ProjectsSelfTestName = "SelfTestProject";
+// 설정 문맥 검사가 출처를 보는 엔진 설정(TraceControl `TracePresets.default` — 엔진 Engine.json5가
+// 늘 정한다)이다.
+constexpr StringView SettingsSelfTestBranch = "Engine";
+constexpr StringView SettingsSelfTestSection = "TracePresets";
+constexpr StringView SettingsSelfTestField = "default";
 // 다시 빌드 창 검사의 가짜 모듈 수(목록 규칙의 상한을 넘게)와 제목 줄 표본 높이(창 픽셀)다.
 constexpr usize ProjectRebuildSelfTestModules = 22;
 constexpr uint32 TitleBarSampleRows = 28;
@@ -1026,6 +1032,35 @@ void CheckProjectRebuildWindow(Allocator& allocator, ui::UiWindowSet& windows,
            "Open Without Game Modules closes the project rebuild window");
 }
 
+// 설정 문맥 검사다(30.4절 9 ST7e1). 호스트가 설정 문맥을 넘겼고 엔진 설정 `TracePresets.default`의
+// 출처가 있는지 본다. self-test 프로젝트(엔진 전용과 같은 층)는 맨 위 출처가 엔진 층이고, 인자로 준
+// 프로젝트는 엔진 층이거나 프로젝트 층이다(그 프로젝트 `Config/Engine.json5`가 고쳤으면 —
+// 출처를 Info로 남긴다).
+void CheckSettings(Allocator& allocator, config::ConfigContext* settings, bool scratchProject,
+                   const auto& expect) noexcept {
+    expect(settings != nullptr, "the host gives the shell its settings");
+    if (settings == nullptr) {
+        return;
+    }
+
+    Array<config::ConfigSourceRef> sources(allocator);
+    const bool read = settings
+                          ->GetSources(SettingsSelfTestBranch, SettingsSelfTestSection,
+                                       SettingsSelfTestField, sources)
+                          .IsOk();
+    expect(read && !sources.IsEmpty(), "the trace preset setting has a source");
+    if (!read || sources.IsEmpty()) {
+        return;
+    }
+
+    const config::ConfigSourceRef& top = sources[sources.Size() - 1];
+    const bool project = top.layer == config::ConfigLayer::Project;
+    Log::Info(LogEditorFramework, "The trace preset setting comes from the {Layer} layer: {Source}",
+              project ? StringView("project") : StringView("engine"), top.sourceName);
+    expect(top.layer == config::ConfigLayer::Engine || (!scratchProject && project),
+           "the trace preset setting comes from the engine or the opened project");
+}
+
 // Projects 검사다(30.4절 8 ST7c3). File 맨 앞 묶음에 Open Project...·Recent Projects 하위 메뉴(동적
 // 채우기)가 놓였는지 보고, 최근 목록을 self-test 프로젝트 안 폴더로 읽어 self-test 기술자(있음)와
 // 없는 기술자 둘을 넣은 뒤 패널을 연다. 행 수·없음 표시·단추 상태를 보고 캡처를
@@ -1221,8 +1256,8 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
                        const ShellKeyboardShortcuts& shortcuts, EditorNotifications& notifications,
                        ShellFileNotices& fileNotices, ShellProgress& progress,
                        const ShellElementTree& elementTree, RecentProjects& recent,
-                       ShellProjectSwitch& projectSwitch, bool scratchProject,
-                       const SharedPtr<ui::TextShaper>& shaper) noexcept {
+                       ShellProjectSwitch& projectSwitch, config::ConfigContext* settings,
+                       bool scratchProject, const SharedPtr<ui::TextShaper>& shaper) noexcept {
     if (!DrawShellFrames(windows)) {
         return ExitCode(ShellExit::LoopFailed);
     }
@@ -1264,6 +1299,7 @@ int32 RunShellSelfTest(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWin
     CheckProgressWindow(allocator, windows, content, progress, expect);
     CheckUiPump(windows, progress, expect);
     CheckProjectRebuildWindow(allocator, windows, content, shaper, expect);
+    CheckSettings(allocator, settings, scratchProject, expect);
     CheckProjects(allocator, windows, primary, content, panels, menus, recent, projectSwitch,
                   expect);
     // 레벨 없는 셸이다(24.5절 세부 9): 레벨 명령은 꺼져 있고 창 제목은 제품 이름만이다. 레벨 열기·

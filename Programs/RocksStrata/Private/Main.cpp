@@ -1,4 +1,5 @@
 #include "StrataLog.h"
+#include "StrataSettings.h"
 
 #include <Base/Compiler.h>
 #include <Core/App/ProcessCommandLine.h>
@@ -56,6 +57,7 @@ constexpr int ShellLoadFailed = 21;
 constexpr int ShellMissing = 22;
 constexpr int GraphicsBackendFailed = 23;
 constexpr int FeatureLoadFailed = 25;
+constexpr int SettingsFailed = 26;
 
 // 셸과 함께 적재하는 기능 모듈이다(Docs/Design/RocksStrata 22장 STD46 — 각 모듈이 Startup에서 셸
 // 확장을 등록한다). 셸 뒤·Freeze 앞에 적재한다(동적 폐포 모듈의 셰이더 타입 등록 자리).
@@ -328,6 +330,19 @@ int Run(rocks::launch::ApplicationContext& context) noexcept {
         };
     }
 
+    // 설정 문맥을 세운다(30.4절 9 ST7e1 — 프로젝트 설정 층, 셸보다 오래 산다). 시작 화면보다
+    // 먼저다(ui.splash.* 자리). 실패는 BootStrataSettings가 기록했다.
+    rocks::HostSettings settings(context.DefaultAllocator());
+    if (!rocks::editor::BootStrataSettings(settings, {.unattended = args.selfTest || args.snapshot,
+                                                      .projectDirectory = project.directory,
+                                                      .projectName = project.name,
+                                                      .arguments = arguments,
+                                                      .allocator = &context.DefaultAllocator(),
+                                                      .modules = &context.Modules()})) {
+        return SettingsFailed;
+    }
+
+    args.settings = &settings.Context();
     // 진행 중계를 켠다(Docs/Design/RocksStrata 28장 STD98 — 시작 화면보다 먼저 켜고 셸이 끝난 뒤
     // 끈다). 켜지 못해도 시작은 계속한다(진행만 보이지 않는다).
     StrataProgressHub progressHub(context.DefaultAllocator());

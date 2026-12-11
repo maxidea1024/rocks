@@ -16,6 +16,12 @@ class ModuleLoader;
 
 } // namespace rocks
 
+namespace rocks::config {
+
+class ConfigContext;
+
+} // namespace rocks::config
+
 namespace rocks::editor {
 
 // 프로젝트를 열지 못한 종료 코드다(Docs/Design/RocksStrata 22.2절 STD43 — 호스트가 위치 인자를 풀지
@@ -85,6 +91,9 @@ struct EditorShellArgs {
     Span<const StringView> launchArguments{};
     // 게임 모듈을 붙이지 못한 프로젝트의 다시 빌드 재료다(ShellProjectRebuild).
     ShellProjectRebuild projectRebuild{};
+    // 호스트가 세운 설정 문맥(엔진·프로젝트·사용자 층 — 30.4절 9 ST7e1)이다. 호스트가 소유하고
+    // RunShell이 끝날 때까지 산다. 없으면(시험 호스트) 설정을 읽는 셸 기능은 기본값을 쓴다.
+    config::ConfigContext* settings = nullptr;
 };
 
 class AssetOpenRegistry;
