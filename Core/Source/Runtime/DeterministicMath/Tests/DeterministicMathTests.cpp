@@ -93,6 +93,10 @@ constexpr uint64 AcosDigestValue = 0x9D39856476F69144ull;
 // 함께 고정).
 constexpr uint64 CosAtanDigestValue = 0x293DFB860FEF60FBull;
 
+// Atan2 표본의 출력 비트 digest다(DeterministicMath_Atan2SpecialValuesAndDigest — Version과 함께
+// 고정).
+constexpr uint64 Atan2DigestValue = 0xB37AD78F444CE3E3ull;
+
 // 기본 환경에서의 SubnormalDigest 값이다(Version과 함께 고정 — 비정규 결과 비트도 계약에 든다).
 constexpr uint64 SubnormalDigestValue = 0x05879A39715B3F0Dull;
 
@@ -183,6 +187,8 @@ TEST(DeterministicMath_AccuracyAgainstReferenceTables) {
     CheckReference("Acos", reference::AcosReference, 1, [](double x, double) { return Acos(x); });
     CheckReference("Cos", reference::CosReference, 2, [](double x, double) { return Cos(x); });
     CheckReference("Atan", reference::AtanReference, 2, [](double x, double) { return Atan(x); });
+    CheckReference("Atan2", reference::Atan2Reference, 2,
+                   [](double y, double x) { return Atan2(y, x); });
 }
 
 // Acos의 끝점·특수값·단조성과 결과 비트 고정(Docs/Design/CoreDataFoundations.ko.md 2.2절 —
@@ -314,6 +320,85 @@ TEST(DeterministicMath_CosAtanSpecialValuesAndDigest) {
            static_cast<unsigned long long>(hash));
     CHECK(Version == 1);
     CHECK(hash == CosAtanDigestValue);
+}
+
+// Atan2의 C99 부록 F 특수값·사분면 대칭·Atan과의 일치와 결과 비트 고정(Docs/Design/
+// CoreDataFoundations.ko.md 2.2절 — 텍스처 위도·경도 Cube 변환, Renderer 28.10절). 기존 digest와
+// 따로 고정한다.
+TEST(DeterministicMath_Atan2SpecialValuesAndDigest) {
+    constexpr uint64 PiBits = 0x400921FB54442D18ull;
+    constexpr uint64 HalfPiBits = 0x3FF921FB54442D18ull;
+    constexpr uint64 QuarterPiBits = 0x3FE921FB54442D18ull;
+    constexpr uint64 ThreeQuarterPiBits = 0x4002D97C7F3321D2ull;
+    const double payload = BitCast<double>(uint64{0xFFF8000000000ABC});
+    const double infinity = 1e300 * 1e300;
+    // y = ±0: x > 0·+0이면 ±0, x < 0·−0이면 ±π.
+    CHECK(Bits(Atan2(0.0, 1.0)) == Bits(0.0) && Bits(Atan2(-0.0, 1.0)) == SignBit);
+    CHECK(Bits(Atan2(0.0, 0.0)) == Bits(0.0) && Bits(Atan2(-0.0, 0.0)) == SignBit);
+    CHECK(Bits(Atan2(0.0, -1.0)) == PiBits && Bits(Atan2(-0.0, -1.0)) == (PiBits | SignBit));
+    CHECK(Bits(Atan2(0.0, -0.0)) == PiBits && Bits(Atan2(-0.0, -0.0)) == (PiBits | SignBit));
+    CHECK(Bits(Atan2(0.0, infinity)) == Bits(0.0) && Bits(Atan2(0.0, -infinity)) == PiBits);
+    // x = ±0(y ≠ 0)은 ±π/2, y = ±Inf는 x에 따라 ±π/4·±3π/4·±π/2.
+    CHECK(Bits(Atan2(2.0, 0.0)) == HalfPiBits && Bits(Atan2(-2.0, -0.0)) == (HalfPiBits | SignBit));
+    CHECK(Bits(Atan2(infinity, infinity)) == QuarterPiBits &&
+          Bits(Atan2(-infinity, infinity)) == (QuarterPiBits | SignBit));
+    CHECK(Bits(Atan2(infinity, -infinity)) == ThreeQuarterPiBits &&
+          Bits(Atan2(-infinity, -infinity)) == (ThreeQuarterPiBits | SignBit));
+    CHECK(Bits(Atan2(infinity, 5.0)) == HalfPiBits &&
+          Bits(Atan2(-infinity, -5.0)) == (HalfPiBits | SignBit));
+    // x = ±Inf(y 유한)는 ±0·±π.
+    CHECK(Bits(Atan2(3.0, infinity)) == Bits(0.0) && Bits(Atan2(-3.0, infinity)) == SignBit);
+    CHECK(Bits(Atan2(3.0, -infinity)) == PiBits &&
+          Bits(Atan2(-3.0, -infinity)) == (PiBits | SignBit));
+    CHECK(Bits(Atan2(payload, 1.0)) == CanonicalNaN && Bits(Atan2(1.0, payload)) == CanonicalNaN);
+    CHECK(Bits(Atan2(1.0, 1.0)) == QuarterPiBits && Bits(Atan2(1.0, -1.0)) == ThreeQuarterPiBits);
+    // 큰·작은 크기는 나누기 전에 옮긴다(DBL_MAX 쌍·비정규 수 쌍이 넘치거나 0이 되지 않는다).
+    const double largest = 1.7976931348623157e308;
+    CHECK(Bits(Atan2(largest, largest)) == QuarterPiBits);
+    const double tiny = BitCast<double>(uint64{1});
+    CHECK(Bits(Atan2(tiny, tiny)) == QuarterPiBits &&
+          Bits(Atan2(-tiny, -tiny)) == (ThreeQuarterPiBits | SignBit));
+    // 2의 거듭제곱인 x > 0에서 비가 정확하면 Atan(y / x)와 비트가 같다(같은 핵, 같은 1/x 분기).
+    // y의 부호는 결과 부호이고, x < 0은 π − 각이다(대칭은 반올림 한 번 안).
+    for (int step = -64; step <= 64; ++step) {
+        const double y = static_cast<double>(step) / 8.0;
+        CHECK(Bits(Atan2(y, 4.0)) == Bits(Atan(y / 4.0)));
+        CHECK(Bits(Atan2(y, 0.25)) == Bits(Atan(y * 4.0)));
+        if (step != 0) {
+            CHECK(Bits(Atan2(-y, 4.0)) == (Bits(Atan2(y, 4.0)) ^ SignBit));
+            const double mirrored = Atan2(y, -4.0);
+            const double reflected = (y > 0.0 ? 1.0 : -1.0) * 3.141592653589793 - Atan2(y, 4.0);
+            CHECK(UlpDistance(mirrored, reflected) <= 1);
+        }
+    }
+
+    // 한 바퀴의 편각은 −π에서 π로 단조 증가한다(x = cos, y = sin 근사 점 — 사분면·π/2 분기 경계를
+    // 지난다).
+    double previous = Atan2(-1e-12, -1.0);
+    for (int step = 1; step < 4096; ++step) {
+        const double turn = -1.0 + static_cast<double>(step) / 2048.0;
+        const double value = Atan2(SinPi(turn), CosPi(turn));
+        CHECK(value >= previous);
+        previous = value;
+    }
+
+    uint64 hash = 0xCBF29CE484222325ull;
+    uint32 state = 2029;
+    for (int sample = 0; sample < 4096; ++sample) {
+        state = state * 1664525u + 1013904223u;
+        const double y = static_cast<double>(state) / 2147483648.0 - 1.0; // [−1, 1)
+        state = state * 1664525u + 1013904223u;
+        const double x = static_cast<double>(state) / 2147483648.0 - 1.0;
+        hash = Fnv(hash, Bits(Atan2(y, x)));
+        hash = Fnv(hash, Bits(Atan2(y * 1e3, x)));
+        hash = Fnv(hash, Bits(Atan2(y, x * 1e-6)));
+    }
+
+    // 결과 비트가 바뀌면(Version을 올려야 하는 변경) 이 값과 Version을 함께 갱신한다.
+    printf("DeterministicMath Atan2 digest (Version %u): 0x%016llX\n", Version,
+           static_cast<unsigned long long>(hash));
+    CHECK(Version == 1);
+    CHECK(hash == Atan2DigestValue);
 }
 
 TEST(DeterministicMath_SrgbByteTablesAreExact) {

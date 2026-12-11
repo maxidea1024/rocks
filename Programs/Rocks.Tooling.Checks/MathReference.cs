@@ -222,6 +222,38 @@ public static class MathReference
 
         Emit(text, "AtanReference", atan.Select(x => (x, 0.0, Atan(x))));
 
+        // Atan2(입력 y, 둘째 x): 네 사분면의 고른 표본, |y| = |x| 근처(π/2 분기), 축 근처(작은 비),
+        // 정확한 비 k/8, 넓은 지수(둘 다 비정규 수 포함). 표본 순서는 기존 표 뒤라 기존 표는 그대로다.
+        var atan2 = new List<(double Y, double X)>
+        {
+            (1.0, 1.0), (1.0, -1.0), (-1.0, -1.0), (-1.0, 1.0), (1.0, 1 + Math.ScaleB(1, -52)),
+            (1 + Math.ScaleB(1, -52), 1.0), (1e-9, 1.0), (1e-9, -1.0), (1.0, 1e-9), (-1.0, -1e-9),
+            (Math.ScaleB(1, -1074), Math.ScaleB(1, -1073)), (Math.ScaleB(1.5, -1060), -Math.ScaleB(1, -1070)),
+            (Math.ScaleB(1, 250), 3.0), (1.0, -Math.ScaleB(1, 280)), (double.MaxValue, double.MaxValue / 3),
+            (1e300, -3e299),
+            (0.5, -0.8660254037844386), (-0.8660254037844386, 0.5)
+        };
+        for (int k = 1; k <= 8; ++k)
+        {
+            atan2.Add((k, 8.0));
+            atan2.Add((8.0, -k));
+            atan2.Add((-k, -8.0));
+        }
+
+        for (int i = 0; i < 160; ++i)
+        {
+            atan2.Add((random.Uniform(-1, 1), random.Uniform(-1, 1)));
+        }
+
+        for (int i = 0; i < 40; ++i)
+        {
+            double y = random.WideDouble(-60, 60) * (random.Next() % 2 == 0 ? 1 : -1);
+            double x = random.WideDouble(-60, 60) * (random.Next() % 2 == 0 ? 1 : -1);
+            atan2.Add((y, x));
+        }
+
+        Emit(text, "Atan2Reference", atan2.Select(p => (p.Y, p.X, Atan2(p.Y, p.X))));
+
         text.Append("// clang-format on\n\n} // namespace rocks::deterministic::reference\n");
         return text.ToString();
     }
@@ -567,7 +599,19 @@ public static class MathReference
 
         BigInteger magnitude = e >= 0 ? (m << e) * One : (m * One) >> -e;
         bool inverted = magnitude > One;
-        BigInteger t = inverted ? One * One / magnitude : magnitude;
+        BigInteger angle = AtanFixed(inverted ? One * One / magnitude : magnitude);
+        if (inverted)
+        {
+            angle = PiFixed / 2 - angle;
+        }
+
+        return Round(angle, 0, x < 0);
+    }
+
+    // atan(t)(t 고정소수점 ∈ [0, 1]): 반각 공식 atan(t) = 2·atan(t/(1 + √(1 + t²)))을 세 번 쓴 뒤
+    // (|t| ≤ tan(π/32)) 급수.
+    private static BigInteger AtanFixed(BigInteger t)
+    {
         for (int halving = 0; halving < 3; ++halving)
         {
             BigInteger root = IntegerSqrt(One * One + t * t);
@@ -582,13 +626,42 @@ public static class MathReference
             power = power * square >> Precision;
         }
 
-        BigInteger angle = 8 * sum;
-        if (inverted)
+        return 8 * sum;
+    }
+
+    // atan2(y, x)(둘 다 0이 아닌 유한 값): 작은 쪽 / 큰 쪽 비의 atan, |y| > |x|면 π/2에서 빼고, x < 0이면
+    // π에서 뺀다. 부호는 y의 부호다.
+    private static double Atan2(double y, double x)
+    {
+        var (my, ey) = Exact(Math.Abs(y));
+        var (mx, ex) = Exact(Math.Abs(x));
+        if (my.IsZero || mx.IsZero || double.IsInfinity(y) || double.IsInfinity(x))
+        {
+            throw new InvalidOperationException("Atan2 reference inputs must be finite and nonzero");
+        }
+
+        bool steep = Math.Abs(y) > Math.Abs(x);
+        var (smallM, smallE, largeM, largeE) = steep ? (mx, ex, my, ey) : (my, ey, mx, ex);
+        int shift = smallE - largeE;
+        if (-shift > Precision - 100)
+        {
+            throw new InvalidOperationException("Atan2 reference ratio is too small");
+        }
+
+        BigInteger scaled = smallM * One;
+        BigInteger ratio = shift >= 0 ? (scaled << shift) / largeM : (scaled >> -shift) / largeM;
+        BigInteger angle = AtanFixed(ratio);
+        if (steep)
         {
             angle = PiFixed / 2 - angle;
         }
 
-        return Round(angle, 0, x < 0);
+        if (x < 0)
+        {
+            angle = PiFixed - angle;
+        }
+
+        return Round(angle, 0, y < 0);
     }
 
     // asin(s)(s 고정소수점 ∈ [0, √½]): sin(φ) = s를 Newton으로 푼다. 시작값은 double asin(53비트)이고

@@ -2867,7 +2867,7 @@ void RunScene(graphics::Device& device, Allocator& allocator, render::RenderHand
                     CountGraphPasses(graph, sceneEFirstPass, TranslucentAfterDofPassLabel) == 2 &&
                     CountGraphPasses(graph, sceneEFirstPass,
                                      TranslucentAfterDofModulatePassLabel) == 2 &&
-                    CountGraphPasses(graph, sceneEFirstPass, TranslucencyComposePassLabel) >= 2;
+                    CountGraphPasses(graph, sceneEFirstPass, TranslucencyComposePassLabel) == 2;
             }
 
             if (ok && frame == distortionFrame) {

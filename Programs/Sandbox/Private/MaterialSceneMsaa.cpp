@@ -35,14 +35,17 @@ constexpr rocks::uint32 MsaaSceneUnpackExport = MsaaSceneVelocityExport + 1;
 constexpr rocks::uint32 MsaaSceneUnpackCount = MsaaSceneVelocityExport - MsaaSceneColorExport + 1;
 constexpr rocks::uint32 MsaaSceneDepthUnpack = MsaaSceneDepthExport - MsaaSceneColorExport;
 constexpr rocks::uint32 MsaaSceneHistoryExport = MsaaSceneUnpackExport + MsaaSceneUnpackCount;
-// 분리 반투명 다섯(28.4.2절 RS5c3 — 1표본 실행만, MsaaSceneReadback 순)이다.
+// 분리 반투명 여섯(28.4.2절 RS5c3 — 1표본 실행만, MsaaSceneReadback 순)이다.
 constexpr rocks::uint32 MsaaSceneTranslucencyExport = MsaaSceneHistoryExport + 1;
-constexpr rocks::uint32 MsaaSceneTranslucencyCount = 5;
+constexpr rocks::uint32 MsaaSceneTranslucencyCount = 6;
 static_assert(MsaaSceneExportCount == MsaaSceneTranslucencyExport + MsaaSceneTranslucencyCount,
               "the MSAA scene exports are the single sample outputs, the unpacks, the history and "
               "the separated translucency");
 // 분리 반투명 항목이 있다고 보는 최소 차이와 합성 항등식 허용(half 저장 — 절대 + 상대)이다.
 constexpr double MsaaSceneTranslucencyEpsilon = 1.0e-3;
+// 반투명 경계 판정의 분리 색 대비다(3 × 3 안 채널 폭 — plane 안쪽의 안개·조명 기울기보다 크고,
+// plane 경계·겹침 경계의 계단보다 작다).
+constexpr double MsaaSceneTranslucentBoundaryContrast = 0.05;
 constexpr double MsaaSceneComposeTolerance = 2.0e-3;
 constexpr double MsaaSceneComposeRelativeTolerance = 2.0e-3;
 // AfterMotionBlur plane(M_TranslucentAfterMotionBlur opacity 0.5)의 분리 색 α(배경 가시도 1 −
@@ -112,21 +115,37 @@ bool MsaaSceneHasTranslucency(const rocks::LinearColor& separated) noexcept {
                MsaaSceneTranslucencyEpsilon;
 }
 
-// 1표본 실행 분리 색(AfterDOF·AfterMotionBlur) 가운데 (x, y) 3 × 3 안에 반투명이 있는가다(표본별
-// 가장자리 판정).
-bool MsaaSceneTranslucentNear(const MsaaSceneReadback& single, rocks::int32 x,
-                              rocks::int32 y) noexcept {
-    for (rocks::int32 dy = -1; dy <= 1; ++dy) {
-        for (rocks::int32 dx = -1; dx <= 1; ++dx) {
-            const rocks::int32 nx = x + dx;
-            const rocks::int32 ny = y + dy;
-            if (nx < 0 || ny < 0 || nx >= single.size.x || ny >= single.size.y) {
-                continue;
-            }
+// 1표본 실행 분리 버퍼(AfterDOF 색·AfterDOF 투과·AfterMotionBlur 색)가 (x, y) 3 × 3 안에서
+// 갈리는가다(반투명 plane 경계·겹침 경계 — 표본별 가장자리 판정). 어느 분리 버퍼의 한 채널이라도
+// 3 × 3 폭이 대비보다 크면 경계다. Modulate plane은 투과 버퍼에만 그려진다. plane 한가운데
+// 아래의 불투명 crease는 분리 버퍼가 고르므로 세지 않는다.
+bool MsaaSceneTranslucentBoundary(const MsaaSceneReadback& single, rocks::int32 x,
+                                  rocks::int32 y) noexcept {
+    const rocks::Array<rocks::uint8>* buffers[] = {&single.afterDofColor, &single.afterDofModulate,
+                                                   &single.afterMotionBlurColor};
+    for (const rocks::Array<rocks::uint8>* buffer : buffers) {
+        float low[4] = {1.0e30f, 1.0e30f, 1.0e30f, 1.0e30f};
+        float high[4] = {-1.0e30f, -1.0e30f, -1.0e30f, -1.0e30f};
+        for (rocks::int32 dy = -1; dy <= 1; ++dy) {
+            for (rocks::int32 dx = -1; dx <= 1; ++dx) {
+                const rocks::int32 nx = x + dx;
+                const rocks::int32 ny = y + dy;
+                if (nx < 0 || ny < 0 || nx >= single.size.x || ny >= single.size.y) {
+                    continue;
+                }
 
-            const rocks::usize texel = static_cast<rocks::usize>(ny) * single.size.x + nx;
-            if (MsaaSceneHasTranslucency(MsaaSceneColor(single.afterDofColor, texel)) ||
-                MsaaSceneHasTranslucency(MsaaSceneColor(single.afterMotionBlurColor, texel))) {
+                const rocks::LinearColor color =
+                    MsaaSceneColor(*buffer, static_cast<rocks::usize>(ny) * single.size.x + nx);
+                const float channels[4] = {color.r, color.g, color.b, color.a};
+                for (rocks::uint32 channel = 0; channel < 4; ++channel) {
+                    low[channel] = rocks::math::Min(low[channel], channels[channel]);
+                    high[channel] = rocks::math::Max(high[channel], channels[channel]);
+                }
+            }
+        }
+
+        for (rocks::uint32 channel = 0; channel < 4; ++channel) {
+            if (high[channel] - low[channel] > MsaaSceneTranslucentBoundaryContrast) {
                 return true;
             }
         }
@@ -212,11 +231,14 @@ void CheckMsaaSceneAfterMotionBlur(const char* label, const MsaaSceneReadback& s
             }
 
             ++interior;
+            // 색은 CPU 값과 대조하지 않는다(안개·AP 포함 — 28.4.2.1절). 대신 emissive (0.1, 0.6,
+            // 0.3)의 채널 순서 g > b > r를 본다.
             const bool matches =
                 rocks::math::Abs(separated.a - MsaaSceneAfterMotionBlurAlpha) <=
                     MsaaSceneComposeTolerance &&
                 rocks::math::Min(separated.r, rocks::math::Min(separated.g, separated.b)) >
-                    MsaaSceneTranslucencyEpsilon;
+                    MsaaSceneTranslucencyEpsilon &&
+                separated.g > separated.b && separated.b > separated.r;
             interiorMismatches += matches ? 0u : 1u;
             const double planeDepth = single.afterMotionBlurPlaneDepth[pixel];
             occluded += matches && MsaaSceneFloat(single.depth, pixel) >
@@ -368,9 +390,9 @@ bool ExportMsaaSceneFrame(rocks::render::RenderGraph& graph, rocks::render::Pipe
     // unpack이 본다).
     if (forward.sampleCount == 1) {
         const rocks::render::GraphTexture translucency[MsaaSceneTranslucencyCount] = {
-            forward.translucencyAfterDofColor, forward.translucencyAfterMotionBlurColor,
-            forward.sceneColorBeforeAfterMotionBlur, temporal.translucencyAfterMotionBlurColor,
-            temporal.postTranslucencyComposed};
+            forward.translucencyAfterDofColor,         forward.translucencyAfterDofModulate,
+            forward.translucencyAfterMotionBlurColor,  forward.sceneColorBeforeAfterMotionBlur,
+            temporal.translucencyAfterMotionBlurColor, temporal.postTranslucencyComposed};
         for (rocks::uint32 index = 0; index < MsaaSceneTranslucencyCount; ++index) {
             if (translucency[index].IsNull()) {
                 printf("    msaa scene: the single sample run has no separated translucency %u\n",
@@ -421,6 +443,7 @@ void ReadMsaaSceneFrame(rocks::graphics::Device& device, rocks::render::RenderHa
         {&out.velocitySamples, unpacked * 2 * sizeof(rocks::uint16)},
         {&out.temporalHistory, pixels * 4 * sizeof(rocks::uint16)},
         {&out.afterDofColor, translucency},
+        {&out.afterDofModulate, translucency},
         {&out.afterMotionBlurColor, translucency},
         {&out.beforeAfterMotionBlur, translucency},
         {&out.temporalAfterMotionBlurColor, translucency},
@@ -516,6 +539,7 @@ void CheckMsaaScene(const char* label, const MsaaSceneReadback& single,
     const rocks::usize translucencyBytes =
         static_cast<rocks::usize>(width) * height * 4 * sizeof(rocks::uint16);
     const bool translucencyRead = single.afterDofColor.Size() == translucencyBytes &&
+                                  single.afterDofModulate.Size() == translucencyBytes &&
                                   single.afterMotionBlurColor.Size() == translucencyBytes;
     rocks::uint32 translucentEdgePixels = 0;
     rocks::uint32 afterDofInteriorPixels = 0;
@@ -571,7 +595,7 @@ void CheckMsaaScene(const char* label, const MsaaSceneReadback& single,
             }
 
             if (kind == MsaaScenePixelKind::Interior && !uniform && translucencyRead &&
-                MsaaSceneTranslucentNear(single, x, y)) {
+                MsaaSceneTranslucentBoundary(single, x, y)) {
                 ++translucentEdgePixels;
             } else if (kind == MsaaScenePixelKind::Interior && !uniform) {
                 ++creasePixels;
