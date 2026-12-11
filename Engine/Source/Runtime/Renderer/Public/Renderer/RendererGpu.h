@@ -781,6 +781,11 @@ private:
                           shader::VertexInputTypeId pixelVertexInput, PassShaders& out) noexcept;
     // 렌더러 MSAA 표본 수를 한 번 정한다(31.9절 RS8b2 — 장면 깊이 형식을 고른 뒤, msaaSamples_).
     void DecideMsaaSampleCount(const graphics::Device& device) noexcept;
+    // Renderer::GetMaxAnisotropy(호스트가 준 render.max_anisotropy)를 장치 기본 이방성으로
+    // 준다(33.2절 — 장면 pass 앞). 0(주지 않음)이면 장치를 건드리지 않는다. 장치가 Busy면
+    // (다른 lane이 기록 중) 다음 프레임에 다시 준다. 다른 실패는 값마다 한 번 Warning을 남기고
+    // 프레임은 그대로 그린다(장치 값·샘플러는 바뀌지 않는다).
+    void ApplyMaxAnisotropy(graphics::Device& device) noexcept;
     Result<graphics::PipelineHandle> PipelineFor(PipelineCache& cache, MeshPass pass,
                                                  graphics::CullMode cull, uint32 stride,
                                                  uint32 sampleCount) noexcept;
@@ -892,6 +897,8 @@ private:
     PassShaders shadowShaders_;
     // 그림자 atlas가 장치 텍스처 한도를 넘음을 알렸는가(한 번)다.
     bool shadowAtlasLimitReported_ = false;
+    // 장치가 거부한 render.max_anisotropy 값이다(0 = 없음 — 같은 값의 Warning은 한 번).
+    uint32 refusedMaxAnisotropy_ = 0;
     // Deferred 조명 pass 셰이더(25.4절 — 엔진 집합에 Deferred가 없으면 열리지 않는다)다.
     DeferredLightingShaders deferredLighting_;
     bool deferredLightingOpen_ = false;

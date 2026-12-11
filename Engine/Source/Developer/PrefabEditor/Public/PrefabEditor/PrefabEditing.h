@@ -40,6 +40,11 @@ struct PrefabSaveInput {
     // 인스턴스마다 수집 입력을 채운다(편집 세션이 더한 최상위 Actor·NodeGuid 콜백·명시 override
     // — fill이 null이면 빈 입력: 새 추가 노드가 있으면 수집 오류).
     PrefabPlacementInputs inputs;
+    // 주소 별칭이다(Docs/Design/Prefab/23-Pf7eUnpack.ko.md 16.32.6절 — 세션이 연 저장물 별칭과 세션
+    // 풀기가 더한 별칭, 순서 무관). 저장은 정렬한 사본을 쓰고 대상이 이번 본문에 없는 별칭은
+    // 버린다(본문 없는 저장은 모두 버린다). 같은 from 주소 Entity 열쇠에 다른 대상, variant 저장의
+    // 별칭은 InvalidArgument다.
+    Span<const PrefabNodeAlias> aliases{};
 };
 
 // 본문만 있는 저장 입력이다(중첩·variant 없음 — 평범한 prefab 저장).

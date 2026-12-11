@@ -1605,6 +1605,10 @@ uint64 RecordingDevice::NullTextureBindings() const noexcept {
 }
 
 Result<void> RecordingDevice::SetDefaultMaxAnisotropy(uint32 maxAnisotropy) noexcept {
+    if (recording_) {
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
     defaultMaxAnisotropy_ =
         graphics::ClampDeviceMaxAnisotropy(maxAnisotropy, graphics::MaxMaxAnisotropy);
     return Result<void>::Success();
@@ -1958,8 +1962,19 @@ Result<void> RecordingDevice::SetSampler(ShaderStage stage, uint32 slot,
     }
 
     const uint32 word = sampler != nullptr ? 1u + static_cast<uint32>(sampler->filter) : 0u;
+    samplers_[ConstantBufferStageIndex(stage)][slot] =
+        sampler != nullptr ? *sampler : SamplerDesc{};
     Record(Op::SetSampler, ResourceValue(stage, slot, word));
     return Result<void>::Success();
+}
+
+SamplerDesc RecordingDevice::SamplerDescAt(ShaderStage stage, uint32 slot) const noexcept {
+    const uint32 index = ConstantBufferStageIndex(stage);
+    if (index >= ConstantBufferStageCount || slot >= MaxResourceSlots) {
+        return SamplerDesc{};
+    }
+
+    return samplers_[index][slot];
 }
 
 Result<void> RecordingDevice::SetDrawConstants(Span<const uint8> bytes) noexcept {

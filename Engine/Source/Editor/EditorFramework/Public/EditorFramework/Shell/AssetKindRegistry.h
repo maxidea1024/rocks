@@ -2,10 +2,13 @@
 
 #include <EditorFramework/Shell/AssetKindDesc.h>
 #include <EditorFramework/Shell/AssetKindToken.h>
+#include <EditorFramework/Menus/MenuOwnerToken.h>
 
 #include <Core/Containers/Array.h>
+#include <Core/Containers/Span.h>
 #include <Core/Delegate.h>
 #include <Core/Result.h>
+#include <Core/Text/String.h>
 
 namespace rocks {
 
@@ -14,6 +17,8 @@ class TypeRegistry;
 } // namespace rocks
 
 namespace rocks::editor {
+
+class MenuRegistry;
 
 // 에셋 종류 등록부다(Docs/Design/RocksStrata/33-AssetKinds.ko.md STD146–STD148 — UE
 // UAssetDefinitionRegistry 대응). 대표 에셋 타입마다 종류 하나(표시 이름·아이콘·색·범주·여는
@@ -48,9 +53,30 @@ public:
     AssetKindRegistry& operator=(const AssetKindRegistry&) = delete;
 
     // 부모 사슬을 걸을 타입 등록부를 바꾼다(셸이 타입 세션을 연 뒤 건다 — null이면 정확한 타입만).
-    void SetTypes(TypeRegistry* types) noexcept {
-        types_ = types;
-    }
+    // 메뉴가 걸려 있으면 종류 메뉴를 다시 맞춘다.
+    void SetTypes(TypeRegistry* types) noexcept;
+
+    // 종류 문맥 메뉴를 menus에 건다(33.11절 2 — UE FAssetContextMenu::RegisterMenuHierarchy).
+    // 종류마다 메뉴 AssetContextMenuPrefix + 도구 이름을 자기 소유자("AssetKinds")로 등록한다.
+    // 부모는 가장 가까운 조상 종류의 메뉴이고, 없으면 AssetContextMenuBase다. 등록·놓기·SetTypes
+    // 때마다 다시 맞춘다(실패는 Warning — 등록 자체는 성공). 형식 등록부가 없으면 도구 이름을 몰라
+    // 종류 메뉴를 등록하지 않는다. null이면 떼고 종류 메뉴를 모두 뺀다. menus는 다시 떼기 전까지
+    // 산다(셸이 등록부보다 먼저 뗀다).
+    //
+    // 사용 예:
+    //   kinds.AttachMenus(&menus);
+    //   String menu(allocator);
+    //   if (kinds.MenuName(kinds.CommonKindType(selectedTypes), menu)) { /* Fill(menu) */ }
+    //   kinds.AttachMenus(nullptr);
+    void AttachMenus(MenuRegistry* menus) noexcept;
+
+    // type 종류(부모 사슬)의 메뉴 이름을 out에 쓴다(덮어쓴다). 오류: 종류 없음 NotFound, 형식
+    // 등록부 없음 NotReady, 형식 조회 실패, 할당 실패.
+    Result<void> MenuName(TypeId type, String& out) const noexcept;
+
+    // 여러 타입의 공통 종류 타입이다(UE GetCommonClass — 첫 타입 사슬에서 종류가 있고 나머지가 모두
+    // 그 자신이거나 파생인 가장 가까운 타입). 없거나 types가 비면 빈 TypeId다.
+    TypeId CommonKindType(Span<const TypeId> types) const noexcept;
 
     // 종류를 등록한다. 오류: null 타입·빈 표시 이름 InvalidArgument, 같은 타입이 이미 있음
     // AlreadyExists, 할당 실패.
@@ -103,13 +129,24 @@ private:
 
     // 찾은 종류의 여는 함수다(없으면 대체 여는 쪽, 그것도 없으면 null).
     const AssetOpener* OpenerFor(TypeId type) const noexcept;
+    // type 바로 위 조상부터 찾은 종류다(형식 등록부가 없거나 조상 종류가 없으면 null).
+    const AssetKindDesc* FindAncestor(TypeId type) const noexcept;
+    // type이 ancestor 자신이거나 파생인지다(형식 등록부가 없으면 같은 타입만).
+    bool IsSameOrDerived(TypeId type, TypeId ancestor) const noexcept;
+    // 정확히 kindType인 종류의 메뉴 이름이다(접두 + 도구 이름).
+    Result<void> KindMenuName(TypeId kindType, String& out) const noexcept;
+    // 종류 메뉴를 모두 다시 등록한다(메뉴가 걸려 있지 않으면 소유자만 놓는다).
+    void SyncMenus() noexcept;
 
+    Allocator& allocator_;
     Array<Entry> entries_;
     AssetOpener fallback_{};
     ModuleLease fallbackLease_{};
     // 대체 여는 쪽 토큰 handle이다(걸리지 않았으면 0).
     uint64 fallbackHandle_ = 0;
     TypeRegistry* types_ = nullptr;
+    MenuRegistry* menus_ = nullptr;
+    MenuOwnerToken menuOwner_{};
     uint64 nextHandle_ = 1;
     uint64 revision_ = 0;
 };

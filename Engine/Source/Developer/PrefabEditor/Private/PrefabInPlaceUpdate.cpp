@@ -1,3 +1,4 @@
+#include "PrefabOverrideOrder.h"
 #include <Core/Diagnostics/Log.h>
 #include <Object/ObjectAccessContext.h>
 #include <Object/OverrideSet.h>
@@ -20,21 +21,6 @@ namespace rocks {
 namespace {
 
 constexpr LogCategory LogPrefabInPlace{"Prefab"};
-
-bool BytesLess(Span<const uint8> left, Span<const uint8> right) noexcept {
-    const usize count = left.Size() < right.Size() ? left.Size() : right.Size();
-    for (usize index = 0; index < count; ++index) {
-        if (left[index] != right[index]) {
-            return left[index] < right[index];
-        }
-    }
-
-    return left.Size() < right.Size();
-}
-
-bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
-    return !BytesLess(left, right) && !BytesLess(right, left);
-}
 
 // prefix가 path의 접두(같음 포함)인지다.
 bool IsPathPrefix(Span<const Guid> prefix, Span<const Guid> path) noexcept {
@@ -318,7 +304,8 @@ Result<void> InPlaceDiff::CompareEvents() noexcept {
         }
 
         if (hasBefore != hasAfter || (hasBefore && (before.wireType != after.wireType ||
-                                                    !SameBytes(before.payload, after.payload)))) {
+                                                    !prefab_editor_detail::OverrideSameBytes(
+                                                        before.payload, after.payload)))) {
             Reject(ReasonEvent);
             return Result<void>::Success();
         }
@@ -376,7 +363,7 @@ Result<void> InPlaceDiff::CompareUnit(Span<const Guid> unit) noexcept {
     }
 
     const bool sameWire = hasBefore && before.wireType == after.wireType;
-    if (sameWire && SameBytes(before.payload, after.payload)) {
+    if (sameWire && prefab_editor_detail::OverrideSameBytes(before.payload, after.payload)) {
         return Result<void>::Success();
     }
 
@@ -418,7 +405,7 @@ Result<void> InPlaceDiff::CompareKeys(Span<const Guid> unit, const FieldSchema& 
 
     // key byte 순으로 맞춰 걷는다(수집 CompareKeys와 같다 — 순서만 다르면 차이가 없다).
     auto byKey = [](const KeyedEntry& a, const KeyedEntry& b) noexcept {
-        return BytesLess(a.key, b.key);
+        return prefab_editor_detail::OverrideBytesLess(a.key, b.key);
     };
     left.entries.Sort(byKey);
     right.entries.Sort(byKey);
@@ -430,10 +417,12 @@ Result<void> InPlaceDiff::CompareKeys(Span<const Guid> unit, const FieldSchema& 
     while (a < left.entries.Size() || b < right.entries.Size()) {
         const bool takeBefore =
             b == right.entries.Size() ||
-            (a < left.entries.Size() && BytesLess(left.entries[a].key, right.entries[b].key));
+            (a < left.entries.Size() &&
+             prefab_editor_detail::OverrideBytesLess(left.entries[a].key, right.entries[b].key));
         const bool takeAfter =
             a == left.entries.Size() ||
-            (b < right.entries.Size() && BytesLess(right.entries[b].key, left.entries[a].key));
+            (b < right.entries.Size() &&
+             prefab_editor_detail::OverrideBytesLess(right.entries[b].key, left.entries[a].key));
         Span<const uint8> changed{};
         if (takeBefore) {
             changed = left.entries[a++].key;
@@ -442,7 +431,7 @@ Result<void> InPlaceDiff::CompareKeys(Span<const Guid> unit, const FieldSchema& 
         } else {
             const KeyedEntry& old = left.entries[a++];
             const KeyedEntry& next = right.entries[b++];
-            if (set || SameBytes(old.value, next.value)) {
+            if (set || prefab_editor_detail::OverrideSameBytes(old.value, next.value)) {
                 continue;
             }
 

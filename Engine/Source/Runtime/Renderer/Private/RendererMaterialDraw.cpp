@@ -3,6 +3,7 @@
 #include <Graphics/Device.h>
 #include <MaterialSchema/MaterialBindingNames.h>
 #include <RenderBase/ShaderSet.h>
+#include <Renderer/RendererSettings.h>
 
 // 머티리얼 메시 pass의 그리기 묶기 도구다(RendererMaterialDraw.h).
 namespace rocks::render {
@@ -26,17 +27,6 @@ bool IsMaterialResource(const shader::ShaderBindingResource& resource) noexcept 
            name == material::SharedClampSamplerName;
 }
 
-// 공유 샘플러 고정 desc다(23.5절 — Wrap·Clamp, 선형, 이방성 없음).
-graphics::SamplerDesc SharedSamplerDesc(graphics::AddressMode address) noexcept {
-    graphics::SamplerDesc desc;
-    desc.filter = graphics::Filter::Trilinear;
-    desc.addressU = address;
-    desc.addressV = address;
-    desc.addressW = address;
-    desc.maxAnisotropy = 1;
-    return desc;
-}
-
 uint32 SlotOrNone(Result<uint32> slot) noexcept {
     return slot ? slot.Value() : NoMaterialBindingSlot;
 }
@@ -47,8 +37,8 @@ bool BindMaterial(GraphPassContext& pass, const MaterialDraw& material) noexcept
     graphics::CommandContext& commands = pass.Commands();
     static constexpr graphics::AddressMode WrapAddress = graphics::AddressMode::Wrap;
     static constexpr graphics::AddressMode ClampAddress = graphics::AddressMode::Clamp;
-    const graphics::SamplerDesc wrap = SharedSamplerDesc(WrapAddress);
-    const graphics::SamplerDesc clamp = SharedSamplerDesc(ClampAddress);
+    const graphics::SamplerDesc wrap = MaterialSharedSamplerDesc(WrapAddress);
+    const graphics::SamplerDesc clamp = MaterialSharedSamplerDesc(ClampAddress);
     for (uint32 stage = 0; stage < MaterialStageCount; ++stage) {
         if (material.constantSlots[stage] != NoMaterialBindingSlot) {
             commands.SetConstantBuffer(MaterialStages[stage], material.constantSlots[stage],

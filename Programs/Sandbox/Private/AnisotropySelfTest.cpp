@@ -18,6 +18,10 @@ constexpr rocks::usize AnisotropyImageBytes =
 // 바닥 텍스처 한 변과 mip 수다(256 → 1). 이방성 비 16에서 기본값 1은 mip 7, 16은 mip 3을 읽는다.
 constexpr rocks::uint32 AnisotropyTextureExtent = 256;
 constexpr rocks::uint32 AnisotropyTextureMips = 9;
+// 최근접 mip 판 텍스처 한 변과 mip 수다(192 → 1). 이방성 비 16에서 LOD가 log2(96 / 16) = 2.58로
+// 정수가 아니어서 AnisotropicPoint(mip 3)와 AnisotropicLinear(mip 2·3 섞음)가 다르다.
+constexpr rocks::uint32 AnisotropyPointTextureExtent = 192;
+constexpr rocks::uint32 AnisotropyPointTextureMips = 8;
 // mip마다 다른 단색의 빨강·초록 간격이다(mip 8까지 255 안).
 constexpr rocks::uint32 AnisotropyMipColorStep = 28;
 // 텍스처를 만들 때의 기본값이다. 1·16과 달라 생성 때 값에 묶이면 (a)가 실패한다.
@@ -37,9 +41,13 @@ enum AnisotropyImage : rocks::uint32 {
     AnisotropyEnd,          // 기본 16 뒤 다시 1
     AnisotropyExplicitLow,  // 명시 1 SetSampler
     AnisotropyExplicitHigh, // 명시 16 SetSampler
-    AnisotropyZeroDesc,     // 0 desc SetSampler(기본 16)
+    AnisotropyZeroDescLow,  // 0 desc SetSampler(기본 1 — 캐시 칸을 여기서 만든다)
+    AnisotropyZeroDesc,     // 0 desc SetSampler(기본 16 — 같은 칸을 다시 푼다)
     AnisotropyViewLow,      // view, 기본 1
     AnisotropyViewHigh,     // view, 기본 16
+    AnisotropyPointZero,    // 192 텍스처 AnisotropicPoint 0 desc, 기본 16
+    AnisotropyPointHigh,    // 192 텍스처 AnisotropicPoint 명시 16
+    AnisotropyPointLinear,  // 192 텍스처 AnisotropicLinear 명시 16
     AnisotropyImageCount
 };
 
@@ -141,11 +149,12 @@ struct AnisotropyBench {
 };
 
 // mip 0은 texel마다 흑백이 바뀌는 체커, 나머지 mip은 mip마다 다른 단색이다.
-void FillAnisotropyTexture(rocks::Span<rocks::uint8> data) noexcept {
+void FillAnisotropyTexture(rocks::Span<rocks::uint8> data, rocks::uint32 baseExtent,
+                           rocks::uint32 mips) noexcept {
     using namespace rocks;
     usize offset = 0;
-    for (uint32 mip = 0; mip < AnisotropyTextureMips; ++mip) {
-        const uint32 extent = AnisotropyTextureExtent >> mip;
+    for (uint32 mip = 0; mip < mips; ++mip) {
+        const uint32 extent = baseExtent >> mip;
         for (uint32 y = 0; y < extent; ++y) {
             for (uint32 x = 0; x < extent; ++x) {
                 uint8* texel = data.Data() + offset;
@@ -202,6 +211,8 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
         run.Check(device.SetDefaultMaxAnisotropy(AnisotropyHigh).IsOk() &&
                       device.DefaultMaxAnisotropy() == 1,
                   "the default max anisotropy clamps to 1 without device anisotropy");
+        run.Check(device.SetDefaultMaxAnisotropy(previous).IsOk(),
+                  "the previous default max anisotropy is restored");
         printf("  %s anisotropy: skipped (device limit %u), default clamps to 1, %u failure%s\n",
                name, limit, run.failures, run.failures == 1 ? "" : "s");
         return run.failures;
@@ -236,7 +247,7 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
         return run.failures;
     }
 
-    FillAnisotropyTexture(data.View());
+    FillAnisotropyTexture(data.View(), AnisotropyTextureExtent, AnisotropyTextureMips);
     auto texture = device.CreateTexture(desc, data.View());
     run.Check(texture.IsOk(), "the default-anisotropy floor texture is created");
     if (!texture) {
@@ -267,6 +278,8 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
               "the floor draws with default 1");
     run.Check(bench.Render(texture.Value(), &explicitLow, image(AnisotropyExplicitLow)),
               "the floor draws with an explicit 1 sampler");
+    run.Check(bench.Render(texture.Value(), &zero, image(AnisotropyZeroDescLow)),
+              "the floor draws with a maxAnisotropy 0 SetSampler value at default 1");
     if (view) {
         run.Check(bench.Render(view.Value(), nullptr, image(AnisotropyViewLow)),
                   "the floor view draws with default 1");
@@ -284,6 +297,41 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
     if (view) {
         run.Check(bench.Render(view.Value(), nullptr, image(AnisotropyViewHigh)),
                   "the floor view draws with default 16");
+    }
+
+    // (h) AnisotropicPoint: 0 desc가 명시 16과 같다. D3D12(OPTIONS19 필터 — API가 최근접 mip을
+    // 정한다)는 LOD가 정수가 아닐 때 AnisotropicLinear와 다르다. 대응 필터가 없는 장치(D3D11·
+    // OPTIONS19 없는 D3D12)는 AnisotropicLinear로 만들어 같다. Vulkan·OpenGL ES는 이방성 표본이
+    // 구현 정의라 드라이버가 mip 모드를 무시할 수 있어(NVIDIA Vulkan — UE도 같다) 차이 수만
+    // 출력한다.
+    TextureDesc pointDesc = desc;
+    pointDesc.width = AnisotropyPointTextureExtent;
+    pointDesc.height = AnisotropyPointTextureExtent;
+    pointDesc.mipLevels = AnisotropyPointTextureMips;
+    pointDesc.sampler.filter = Filter::AnisotropicPoint;
+    Array<uint8> pointData(allocator);
+    bool pointDrawn = false;
+    if (pointData.TryResize(static_cast<usize>(TextureDataBytes(pointDesc)))) {
+        FillAnisotropyTexture(pointData.View(), AnisotropyPointTextureExtent,
+                              AnisotropyPointTextureMips);
+        auto pointTexture = device.CreateTexture(pointDesc, pointData.View());
+        run.Check(pointTexture.IsOk(), "the AnisotropicPoint floor texture is created");
+        if (pointTexture) {
+            SamplerDesc pointHigh = pointDesc.sampler;
+            pointHigh.maxAnisotropy = high;
+            SamplerDesc linearHigh = pointHigh;
+            linearHigh.filter = Filter::AnisotropicLinear;
+            pointDrawn =
+                bench.Render(pointTexture.Value(), nullptr, image(AnisotropyPointZero)) &&
+                bench.Render(pointTexture.Value(), &pointHigh, image(AnisotropyPointHigh)) &&
+                bench.Render(pointTexture.Value(), &linearHigh, image(AnisotropyPointLinear));
+            run.Check(pointDrawn, "the AnisotropicPoint floor draws");
+            device.Retire(pointTexture.Value());
+        } else {
+            PrintAnisotropyError(device);
+        }
+    } else {
+        run.Check(false, "the AnisotropicPoint floor data is allocated");
     }
 
     // (f) 기록이 열린 동안에는 바꾸지 못한다.
@@ -320,6 +368,31 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
     run.Check(
         SameAnisotropyImage(image(AnisotropyZeroDesc).Data(), image(AnisotropyExplicitHigh).Data()),
         "a maxAnisotropy 0 SetSampler value matches an explicit 16 sampler");
+    // 기본 1에서 만든 SetSampler 캐시 칸이 기본 16으로 다시 풀린다(OpenGL ES는 그 칸의 샘플러
+    // 객체 배율을 다시 준다).
+    run.Check(SameAnisotropyImage(image(AnisotropyZeroDescLow).Data(),
+                                  image(AnisotropyExplicitLow).Data()),
+              "a maxAnisotropy 0 SetSampler value matches an explicit 1 sampler at default 1");
+    uint32 pointDifferences = 0;
+    if (pointDrawn) {
+        run.Check(SameAnisotropyImage(image(AnisotropyPointZero).Data(),
+                                      image(AnisotropyPointHigh).Data()),
+                  "an AnisotropicPoint 0 sampler matches an explicit 16 sampler at default 16");
+        pointDifferences = CountAnisotropyDifferences(image(AnisotropyPointHigh).Data(),
+                                                      image(AnisotropyPointLinear).Data());
+        const bool pointFilter = device.Caps().features.anisotropicPointFilter;
+        if (pointFilter && device.Info().backend == Backend::D3D12) {
+            snprintf(what, sizeof(what),
+                     "AnisotropicPoint and AnisotropicLinear differ in at least %u pixels (%u)",
+                     AnisotropyDifferentPixels, pointDifferences);
+            run.Check(pointDifferences >= AnisotropyDifferentPixels, what);
+        } else if (!pointFilter) {
+            run.Check(SameAnisotropyImage(image(AnisotropyPointHigh).Data(),
+                                          image(AnisotropyPointLinear).Data()),
+                      "AnisotropicPoint draws as AnisotropicLinear without the nearest-mip filter");
+        }
+    }
+
     if (view) {
         const uint32 viewDifferences = CountAnisotropyDifferences(image(AnisotropyViewLow).Data(),
                                                                   image(AnisotropyViewHigh).Data());
@@ -341,8 +414,11 @@ rocks::uint32 RunAnisotropyChecks(const char* name, rocks::graphics::Device& dev
               "the previous default max anisotropy is restored");
     auto flushed = device.WaitIdle();
     run.Check(flushed.IsOk(), "WaitIdle after anisotropy checks");
-    printf("  %s anisotropy: limit %u, default 1 vs %u differ in %u pixels, %u failure%s\n", name,
-           limit, high, differences, run.failures, run.failures == 1 ? "" : "s");
+    printf("  %s anisotropy: limit %u, default 1 vs %u differ in %u pixels, point vs linear %u "
+           "(nearest-mip filter %s), %u failure%s\n",
+           name, limit, high, differences, pointDifferences,
+           device.Caps().features.anisotropicPointFilter ? "yes" : "no", run.failures,
+           run.failures == 1 ? "" : "s");
     return run.failures;
 }
 

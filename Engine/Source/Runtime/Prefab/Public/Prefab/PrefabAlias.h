@@ -20,6 +20,11 @@ namespace rocks {
 ROCKS_PREFAB_API bool PrefabNodeAliasLess(const PrefabNodeAlias& left,
                                           const PrefabNodeAlias& right) noexcept;
 
+// 두 인스턴스 경로(Guid 사슬)가 원소마다 같은지 본다(별칭 from 대조 — 원형 색인·펼치기 교차 행·
+// 세션 풀기가 함께 쓴다). 어느 스레드에서나 부른다.
+ROCKS_PREFAB_API bool SamePrefabInstancePath(Span<const Guid> left,
+                                             Span<const Guid> right) noexcept;
+
 // in의 원형 노드 주소를 archetype 정규 주소로 바꾼 사본을 out에 쓴다(16.32.6절 정규화): 원형 노드
 // 주소(addresses 앞 archetypeNodes개)마다 archetype.FindNode(별칭 포함)로 찾아 그 노드의 정규
 // 주소(경로 표 경로, NodeGuid)로 바꾼다. 찾지 못한 주소(고아)는 그대로 둔다. 추가 노드 주소와

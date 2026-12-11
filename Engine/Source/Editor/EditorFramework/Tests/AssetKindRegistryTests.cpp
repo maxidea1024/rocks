@@ -1,5 +1,7 @@
 #include "../Private/Shell/ShellAssetKinds.h"
 
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/AssetKindMenuNames.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/Memory/SystemAllocator.h>
@@ -302,6 +304,127 @@ TEST(AssetKindRegistry_ReleasingTheTokenRemovesTheKind) {
     CHECK(registry.Open(LevelType, SecondAsset));
     CHECK(log.calls == 1);
     CHECK(log.last == SecondAsset);
+}
+
+// 종류 메뉴 사슬이다(33.11절 2·6 — UE FAssetContextMenu::RegisterMenuHierarchy): 종류마다
+// "<접두><도구 이름>" 메뉴가 생기고 부모는 가장 가까운 조상 종류 메뉴, 끝은 기본 메뉴다(기본·조상
+// 항목이 Outline에 보인다). 공통 종류는 모두가 파생인 가장 가까운 종류 타입이다. 종류를 놓으면
+// 메뉴가 빠지고 자식은 다음 조상으로 붙는다. 형식 등록부가 없으면 NotReady, 떼면 메뉴가 모두
+// 빠진다.
+TEST(AssetKindRegistry_MenusFollowKindChain) {
+    SystemAllocator allocator;
+    TextureTypes textures(allocator);
+    editor::MenuRegistry menus(allocator);
+    const TypeId texture = GeneratedType<Texture>::Id();
+    const TypeId texture2D = GeneratedType<Texture2D>::Id();
+    const TypeId textureCube = GeneratedType<TextureCube>::Id();
+    constexpr StringView TextureMenu = "AssetBrowser.AssetContextMenu.Texture";
+    constexpr StringView Texture2DMenu = "AssetBrowser.AssetContextMenu.Texture2D";
+
+    // 기본 메뉴(Asset Browser 몫)와 Texture 종류 메뉴에 다른 소유자가 더한 항목이다.
+    auto browser = menus.CreateOwner("Browser");
+    REQUIRE(browser);
+    REQUIRE(menus.RegisterMenu(browser.Value(), editor::AssetContextMenuBase));
+    REQUIRE(menus.AddEntry(browser.Value(), editor::AssetContextMenuBase, "Explore",
+                           {.kind = editor::MenuEntryKind::Action,
+                            .name = "CopyPath",
+                            .label = Text::FromValue("Copy Path")}));
+    REQUIRE(menus.AddEntry(browser.Value(), TextureMenu, "TextureActions",
+                           {.kind = editor::MenuEntryKind::Action,
+                            .name = "Resize",
+                            .label = Text::FromValue("Resize")}));
+
+    AssetKindRegistry registry(allocator);
+    auto parent = registry.Register(MakeKind(texture, "Any Texture"));
+    auto child = registry.Register(MakeKind(texture2D, "Texture"));
+    REQUIRE(parent);
+    REQUIRE(child);
+
+    // 형식 등록부가 없으면 도구 이름을 몰라 메뉴 이름이 NotReady이고 메뉴도 없다.
+    registry.AttachMenus(&menus);
+    String name(allocator);
+    auto notReady = registry.MenuName(texture2D, name);
+    REQUIRE(!notReady);
+    CHECK(notReady.Error() == ErrorCode::NotReady);
+    CHECK(!menus.IsRegistered(Texture2DMenu));
+
+    registry.SetTypes(&textures.types);
+    CHECK(menus.IsRegistered(TextureMenu));
+    CHECK(menus.IsRegistered(Texture2DMenu));
+    REQUIRE(registry.MenuName(texture2D, name));
+    CHECK(name.View() == Texture2DMenu);
+    // TextureCube는 Texture 종류를 물려받는다.
+    REQUIRE(registry.MenuName(textureCube, name));
+    CHECK(name.View() == TextureMenu);
+    auto unknown = registry.MenuName(UnknownType, name);
+    REQUIRE(!unknown);
+    CHECK(unknown.Error() == ErrorCode::NotFound);
+
+    // Texture2D 메뉴는 Texture 메뉴와 기본 메뉴의 항목을 물려받는다.
+    const auto entryNames = [&menus, &allocator](StringView menu, Array<String>& out) noexcept {
+        Array<editor::MenuOutlineItem> items(allocator);
+        if (!menus.Outline(menu, items)) {
+            return false;
+        }
+
+        for (const editor::MenuOutlineItem& item : items) {
+            if (item.kind != editor::MenuOutlineKind::Entry) {
+                continue;
+            }
+
+            String copy(allocator);
+            if (!copy.TryAssign(item.name) || !out.TryPushBack(Move(copy))) {
+                return false;
+            }
+        }
+
+        return true;
+    };
+    const auto hasEntry = [](const Array<String>& names, StringView wanted) noexcept {
+        for (const String& each : names) {
+            if (each.View() == wanted) {
+                return true;
+            }
+        }
+
+        return false;
+    };
+    {
+        Array<String> names(allocator);
+        REQUIRE(entryNames(Texture2DMenu, names));
+        CHECK(hasEntry(names, "CopyPath"));
+        CHECK(hasEntry(names, "Resize"));
+    }
+
+    // 공통 종류: 같은 타입이면 그 종류, 형제(Texture2D·TextureCube)면 공통 조상 종류, 비면 없다.
+    const TypeId sameTypes[] = {texture2D, texture2D};
+    CHECK(registry.CommonKindType(Span<const TypeId>(sameTypes, 2)) == texture2D);
+    const TypeId siblings[] = {texture2D, textureCube};
+    CHECK(registry.CommonKindType(Span<const TypeId>(siblings, 2)) == texture);
+    const TypeId cubeFirst[] = {textureCube, texture2D};
+    CHECK(registry.CommonKindType(Span<const TypeId>(cubeFirst, 2)) == texture);
+    const TypeId unrelated[] = {texture2D, UnknownType};
+    CHECK(registry.CommonKindType(Span<const TypeId>(unrelated, 2)) == TypeId{});
+    CHECK(registry.CommonKindType(Span<const TypeId>()) == TypeId{});
+
+    // 조상 종류를 놓으면 그 메뉴가 빠지고 자식은 기본 메뉴에 붙는다(Texture 메뉴의 항목은 다른
+    // 소유자 것이라 이름으로 남지만 사슬에서 빠진다).
+    parent.Value().Reset();
+    CHECK(!menus.IsRegistered(TextureMenu));
+    CHECK(menus.IsRegistered(Texture2DMenu));
+    {
+        Array<String> names(allocator);
+        REQUIRE(entryNames(Texture2DMenu, names));
+        CHECK(hasEntry(names, "CopyPath"));
+        CHECK(!hasEntry(names, "Resize"));
+    }
+
+    // 떼면 종류 메뉴가 모두 빠진다(기본 메뉴는 남는다).
+    registry.AttachMenus(nullptr);
+    CHECK(!menus.IsRegistered(Texture2DMenu));
+    CHECK(menus.IsRegistered(editor::AssetContextMenuBase));
+    child.Value().Reset();
+    registry.SetTypes(nullptr);
 }
 
 TEST(ShellAssetKinds_TableRowsAreDistinctAndNamed) {

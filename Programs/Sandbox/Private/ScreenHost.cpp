@@ -654,6 +654,8 @@ void ScreenHost::SubmitFrame(GameInstanceClient* client) noexcept {
         // (Docs/Design/Renderer 32.6.9절, 전달은 32.6.10절). 다른 렌더 설정처럼 장면이 있을 때 게임
         // lane에서 읽는다 (장면 없는 화면 시험은 CVar snapshot이 없다).
         packet.subsurfaceSamplingChannel = render::SubsurfaceSamplingChannelSetting();
+        // 장치 기본 이방성(render.max_anisotropy — Renderer 33.2절)도 같이 싣는다.
+        packet.maxAnisotropy = render::MaxAnisotropySetting();
         RenderSceneFrame frame;
         if (auto built = scenes_->BuildFrame(arena, &SceneViewOf, this, frame); built) {
             packet.scenes = frame.packets;

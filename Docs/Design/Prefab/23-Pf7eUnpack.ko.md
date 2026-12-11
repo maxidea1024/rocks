@@ -274,7 +274,8 @@ P를 둔 다른 곳(레벨 배치 override·행, 다른 prefab Q의 중첩 overr
   - variant(base 있음)와 본문 없는 prefab은 별칭이 없다(별칭은 본문 노드를 가리킨다).
   - 별칭은 구성 칸이 아니다(`HasPrefabComposition`이 보지 않는다). 풀기 뒤 P에 중첩·교차 행·override가 모두 없으면 본문만 있는 해석 길(`ResolvePrefabArchetype`)을 탄다. 그래서 그 길도 별칭을 싣는다. `PrefabArchetypeInput::aliases`를 두고, `CopyPrefabArchetypeInput`이 복사하며, `ResolvePrefabArchetype`이 검증하고 `FinishPrefabArchetype`(부품 `PrefabArchetypeParts::aliases`)이 색인을 짓는다. 펼치기는 본문 층 입력에 별칭을 넘긴다.
 - **해석**: `PrefabArchetype::FindNode(path, node)`는 정상 색인을 먼저 본다.
-  - 없고 경로가 비지 않았으면 별칭 색인(열쇠 `DerivePrefabAddressEntity(path, node)`)을 본다. 찾은 별칭의 from 경로·노드가 요청과 같은지 확인한다(다른 주소의 우연한 같은 열쇠로 답하지 않는다). 같으면 그 대상 노드 번호다.
+  - 없고 경로가 비지 않았으면 별칭 색인(열쇠 `DerivePrefabAddressEntity(path, node)`)을 본다. 그 열쇠의 별칭 가운데 from 경로·노드가 요청과 같은 것을 찾는다(다른 주소의 우연한 같은 열쇠로 답하지 않는다). 있으면 그 대상 노드 번호다.
+  - 주소 Entity는 합성이라 `([Q], AddressEntity([M], X))`와 `([Q, M], X)`가 한 열쇠다(같은 Entity). 그래서 한 열쇠에 같은 대상의 별칭이 여럿일 수 있고 함께 둔다. 한 열쇠의 별칭이 다른 대상이면 한 Entity가 두 노드로 풀리므로 원형 해석이 거부한다(InvalidArgument·`PrefabDuplicateNodeGuid`).
   - 빈 경로 요청은 별칭을 보지 않는다. 그래서 추가 노드 NodeGuid 모호성 검사(`FindNode(guid)`)와 본문 노드 찾기는 바뀌지 않는다.
   - 별칭은 정상 노드보다 뒤다. 별칭 from과 같은 주소의 노드가 원형에 다시 생기면 그 노드가 답이다.
   - 원형은 펼친 별칭 표를 `Aliases()`(from 주소, 대상 노드 번호)로 보인다. 펼치기·명시 표지·정규화가 쓴다.
@@ -306,8 +307,9 @@ P를 둔 다른 곳(레벨 배치 override·행, 다른 prefab Q의 중첩 overr
 - **명시 표지**: `PrefabExplicitOverrides`는 노드 열쇠로 주소 Entity만 쥔다(경로가 없다). 선언 subobject가 아닌 노드는 열쇠가 그대로라 고칠 것이 없다. `PrefabExplicitOverrides::ApplyAliases(const PrefabArchetype&)`가 원형의 펼친 별칭을 돌며 표지 열쇠를 `AddressEntity(from)` → `AddressEntity(대상 정규 주소)`로 옮긴다. 두 열쇠가 같으면 건너뛴다. 대상 열쇠에 이미 표지가 있으면 합친다. 편집기는 전파 뒤 바뀐 인스턴스마다 부른다.
 - **저장**: `PrefabSaveInput::aliases`(세션이 준다)를 정렬한 사본으로 쓴다.
   - 대상이 이번 본문에 없는 별칭은 버린다. 풀린 노드를 뒤에 지운 경우로, 지운 노드의 옛 주소는 고아가 맞다.
-  - 같은 from에 다른 대상이 있으면 InvalidArgument(Error 로그 — 계약 위반, 세션 풀기가 미리 거부하므로 생기지 않는다)다.
-  - variant 저장·본문 없는 저장은 별칭이 비어야 한다(아니면 InvalidArgument).
+  - 같은 from에 다른 대상이 있거나, from이 달라도 주소 Entity 열쇠가 같은데(합성 주소) 대상이 다르면 InvalidArgument(Error 로그 — 다음 해석이 거부할 저장물이다, 세션 풀기가 미리 거부하므로 계약 위반만 온다)다.
+  - variant 저장은 별칭이 비어야 한다(아니면 InvalidArgument — variant 세션은 `Nested()`가 비어 별칭이 생기지 않는다).
+  - 본문 없는 저장은 별칭을 모두 버린다(대상이 본문에 없다 — 중첩을 풀고 풀린 Actor를 모두 지운 경우).
 
 ##### 세션 풀기(U15 — PF7e2b)
 
@@ -331,8 +333,9 @@ Result<void> RestorePrefabSessionUnpack(PrefabLevelPlacements& placements,
   - 세션 중첩 root의 앵커는 중첩 transform이고, 더 깊은 중첩은 경로 frame이다. 구우면 본문 relative가 된다.
 - **모으기에 더하는 것**(바꾸기 전 — 실패하면 아무것도 바뀌지 않는다):
   - 새 NodeGuid 계산과 대응표·별칭 용량 확보.
-  - 새 NodeGuid 충돌 검사: 세션 본문 Actor `entityGuid`·대응표 값·이번 새 NodeGuid끼리.
-  - 별칭 충돌 검사: 이번 별칭 from이 세션 `aliases_`에 이미 다른 대상으로 있으면 InvalidArgument(Error 로그). 같은 대상이면 더하지 않는다.
+  - 새 NodeGuid 충돌 검사: 세션 본문 NodeGuid(Actor `entityGuid`, 대응표 값, 그 아래 선언 subobject — 소유 NodeGuid에서 파생)·이번 새 NodeGuid끼리. 세션 `actors_`의 이미 파괴된 Actor는 건너뛴다(세션은 Actor 목록 변경을 따라가지 않고, 그 Actor는 저장되지 않는다).
+  - 풀린 Actor의 `entityGuid`가 파생값 `DerivePrefabEntityId(N, NodeEntity)`와 다르면 InvalidArgument(Error 로그)다. 다른 인스턴스의 옛 주소 Entity가 이어지지 않기 때문이다.
+  - 별칭 충돌 검사: 이번 별칭의 from 주소 Entity 열쇠에 세션 `aliases_`(또는 이번 별칭)가 다른 대상으로 있으면 InvalidArgument(Error 로그). 같은 from·같은 대상이면 더하지 않고, 다른 from·같은 대상(합성 주소)은 더한다.
 - **세션 갱신**(떼기 뒤·굽기 전 — 실패 없는 단계):
   - `nested_`에서 N을 뺀다(자리 번호는 undo 상태에 둔다).
   - N의 산 Actor를 `actors_` 끝에 붙인다(추적 항목 `actors` 순).
@@ -350,7 +353,7 @@ Result<void> RestorePrefabSessionUnpack(PrefabLevelPlacements& placements,
   - 대응표에 넣은 handle
   - 별칭을 더하기 전 수
 - **되돌리기**: 핵심 되돌리기(확인 → `AttachInstance` → 출처 → 앵커)로 새 id를 얻는다. 그 뒤 세션을 고친다.
-  - 확인 단계에 더한다: `actors_` 끝이 붙인 Actor들이고, `aliases_` 수가 더한 뒤 수와 같다(아니면 상태 어긋남 InvalidArgument).
+  - 확인 단계에 더한다: `actors_` 끝이 붙인 Actor들이고, `aliases_` 수가 더한 뒤 수와 같으며, 대응표에 넣은 칸이 아직 넣은 값이다(아니면 상태 어긋남 InvalidArgument).
   - `nested_`의 같은 자리에 새 id를 넣는다.
   - `actors_` 끝의 붙인 Actor를 뺀다.
   - 대응표에서 넣은 handle을 뺀다.
@@ -377,13 +380,14 @@ Result<void> RestorePrefabSessionUnpack(PrefabLevelPlacements& placements,
 - PF7e2b(PrefabEditor):
   - 세션 풀기: 같은 handle·Entity이고 출처 Default·앵커가 구워진다. 세션 `Nested()`에서 빠지고 `Actors()`에 붙고 대응표·별칭이 찬다.
   - 저장·다시 열기: N이 본문이 되고 별칭이 저장된다. Actor·Component·선언 subobject·추가 노드(와 그 선언 subobject) NodeGuid가 U13 규칙이다.
-  - 다른 인스턴스: P를 둔 레벨 배치의 override(값·지우기·추가 노드 parent·key)와 행이 옛 주소로 그대로 적용된다. Q가 P를 중첩한 override [Pi, N, …]도 같다. 선언 subobject 값 override도 별칭으로 맞는다. Entity가 같다.
+  - 다른 인스턴스: P를 둔 레벨 배치의 선언 subobject 값 override가 전파 뒤 별칭으로 맞고 Entity가 같으며, 다음 수집은 정규 주소로 쓴다. 항목 종류별(값·지우기·추가 노드 parent·key) 별칭 적용과 Q가 P를 중첩한 [Pi] ++ 별칭은 PF7e2a 시험(spawn 적용·펼친 원형)이 같은 `FindNode` 길로 덮는다.
   - 층 원형 N: 추가 중첩 [N, G, …] 노드도 별칭으로 이어진다.
   - 합성: N이 전에 푼 중첩의 옛 주소가 P 수준에서도 해석된다.
-  - 병합·Apply: 옛 주소 집합을 가진 인스턴스의 Apply가 정규화로 같은 노드를 한 항목으로 다룬다.
-  - 명시 표지 `ApplyAliases`: 선언 subobject 표지가 옮겨진다.
+  - 병합·Apply: 수집이 늘 정규 주소로 쓰므로 Apply 계획 입력에 옛 주소는 생기지 않는다. 입구 정규화는 PF7e2a `PrefabAlias_CanonicalizeOverrideSet`이 덮는다.
+  - 명시 표지 `ApplyAliases`: 전파 뒤 부르면 선언 subobject 옛 주소 표지가 정규 주소로 옮겨진다.
   - 되돌리기: 세션 자리·대응표·별칭이 되돌아오고 다시 저장한 byte가 풀기 전과 같다.
   - 거부: 세션 원소 아님·variant 세션·편집 World 아님·별칭 충돌.
+  - 합성 주소: 한 열쇠의 같은 대상 별칭 둘이 각자 찾히고, 다른 대상이면 거부한다(Prefab).
 
 #### 16.32.7 시험(PF7e1)
 
@@ -450,11 +454,11 @@ PrefabEditor(`PrefabUnpackTests.cpp`):
 - **형식**: `PrefabNodeAlias`(Prefab.rocksids 등록)와 `PrefabAsset::aliases`(ReadOnly, `MaxElements = 65536` = `MaxPrefabNodeAliases`), 진단 `PrefabAliasCollision`(AssetRuntime 이름 표 포함)이다.
 - **원형**: `PrefabArchetypeInput::aliases`·`CopyPrefabArchetypeInput` 복사, 부품 `PrefabArchetypeParts::aliases`(from → 대상 주소)와 `aliasTargetsRequired`다.
   - 본문만 있는 해석은 대상 없는 별칭이 CorruptData·`PrefabNodeTableMismatch`이고, 펼친 원형은 그 별칭을 버린다.
-  - Finish가 대상을 정상 색인으로 번호로 바꾸고 별칭 색인(from 주소 Entity → 별칭)을 짓는다. 정상 노드에 가려진 별칭(from과 같은 주소의 정상 노드)은 표에 넣지 않는다 — `Aliases()`를 쓰는 표지 옮기기·층 올리기가 정상 노드 표지를 옮기지 않는다. 한 주소 Entity에 별칭 둘(같은 from 반복 포함 — 본문 별칭 from 머리가 지금 배치 instanceGuid인 도구 밖 데이터)은 InvalidArgument·`PrefabDuplicateNodeGuid`와 Error 로그다.
+  - Finish가 대상을 정상 색인으로 번호로 바꾸고 별칭 색인(from 주소 Entity → 별칭)을 짓는다. 정상 노드에 가려진 별칭(from과 같은 주소의 정상 노드)은 표에 넣지 않는다 — `Aliases()`를 쓰는 표지 옮기기·층 올리기가 정상 노드 표지를 옮기지 않는다. 한 주소 Entity에 별칭 둘(같은 from 반복 포함 — 본문 별칭 from 머리가 지금 배치 instanceGuid인 도구 밖 데이터)은 InvalidArgument·`PrefabDuplicateNodeGuid`와 Error 로그다. PF7e2b에서 대상이 같으면 함께 두도록 고쳤다(16.32.10절 합성 주소).
   - 공개 `Aliases()`·`NodeAddress(node, out)`(정규 주소)를 더했다.
 - **검증 위치**: 형식 검사 `CheckPrefabAssetAliases`(Private `PrefabAlias.cpp`)는 본문 해석(`ResolvePrefabArchetype`)과 펼치기 입력(`BuildLayers` — variant·본문 없는 입력)이 부른다. 둘 다 CorruptData·`CorruptPackage`다.
 - **펼치기**: 경로 표 뒤 `BuildAliases`가 층마다 `AppendPrefabLayerAliasParts`(층 원형 별칭을 접두로 올림 — 대상도 접두 ++ 정규 주소)를 모은다. 교차 행 쓰기는 이 표를 from 확인과 함께 다시 찾는다.
-- **내용 해시**: `PrefabCompositionView::aliases`가 늘었다. 별칭이 있으면 표지 1 byte(1) + 수 + 원소(from 경로·노드, to)다. `ComputePrefabNormalizedRevision`의 구성 판정과 복제 hook(`DuplicatePrefab`)도 별칭을 본다. 저장(`SavePrefab`)은 PF7e2b까지 빈 별칭을 넘긴다.
+- **내용 해시**: `PrefabCompositionView::aliases`가 늘었다. 별칭이 있으면 표지 1 byte(1) + 수 + 원소(from 경로·노드, to)다. `ComputePrefabNormalizedRevision`의 구성 판정과 복제 hook(`DuplicatePrefab`)도 별칭을 본다. 저장(`SavePrefab`)은 PF7e2b까지 빈 별칭을 넘긴다(PF7e2b에서 연결 — 16.32.10절).
 - **spawn**: 계획(`BuildOverridePlan`)이 층 원형에 별칭이 있을 때만 두 주소 겹침을 본다(`OverridePlan::collided` — 뒤 주소는 MissingNode). 적용은 그 주소의 고아 진단을 `PrefabAliasCollision`으로 바꾸고, 부모가 겹친 추가 노드와 겹친 주소의 삭제 항목도 같은 진단이다. 셋 다 `unapplied`에 들고 Cooked는 거부한다.
 - **정규화**: 공개 `Prefab/PrefabAlias.h`의 `PrefabNodeAliasLess`(별칭 정렬)·`CanonicalizePrefabOverrideSet`(실패 진단 `failure` 선택 인자 — 겹침이면 out은 빈 집합)다.
   - 병합·빼기(`MergePrefabOverrideSets`·`SubtractPrefabOverrideSet`)는 층 원형에 별칭이 있을 때 두 입력을 정규화한 사본을 쓴다.
@@ -463,3 +467,21 @@ PrefabEditor(`PrefabUnpackTests.cpp`):
 - **명시 표지**: `PrefabExplicitOverrides::ApplyAliases`를 PF7e2a에 넣었다. 대상이 비면 항목을 옮기고, 있으면 단위·key를 합친다(할당이 모두 끝난 뒤 바꾼다). 전파 뒤 호출 연결은 PF7e2b 세션 풀기와 함께다.
 - **PF7e2b 넘김**: 저장이 별칭을 넘기기 시작하면 `SavePrefab`의 본문만 해시 길은 별칭이 없을 때만 탄다(조건을 미리 넣었다 — 별칭이 있으면 구성 해시 `MakePrefabCompositionView` 기준과 같은 길). 추가 노드의 선언 subobject 별칭도 PF7e2b다.
 - 시험: Prefab 열(`PrefabAliasTests.cpp` — 해석, 검증 열한 경우, 펼친 원형 올리기·지운 대상·한도, 정상 노드 먼저·가려진 별칭 빠짐, 본문만 길, 해시, spawn 적용·겹침, 정규화·`collided` 표시, 교차 행 선언 subobject), PrefabEditor 하나(`PrefabExplicitOverrides_ApplyAliasesMovesMarks`). 회귀: Prefab 561·PackageLoad 4·LevelPlacement 13.
+
+#### 16.32.10 PF7e2b 구현 메모(개정 129)
+
+- **핵심 나누기**: PF7e1 본체를 `Private/PrefabUnpackCore.h`(`CollectPrefabUnpack`·`DetachPrefabUnpack`·`BakePrefabUnpack`·`CheckPrefabUnpackRestore`·`ApplyPrefabUnpackRestore` 등)로 옮겨 레벨 풀기와 세션 풀기가 함께 쓴다. 레벨 풀기의 동작은 그대로다. 세션 풀기는 `Private/PrefabSessionUnpack.cpp`(세션 friend `PrefabSessionUnpackAccess`)다.
+- **새 NodeGuid 계산**(모으기 뒤·떼기 전):
+  - 원형 노드는 `DerivePrefabEntityId(N, NodeEntity(i))`이고, Actor면 그 Actor `entityGuid`(같은 값)이며 대응표에 넣지 않는다.
+  - 집합 추가 Object 노드 G는 `DerivePrefabEntityId(N, G)`다.
+  - 선언 subobject는 부분 트리(Outer가 먼저)를 돌며 소유 노드의 새 NodeGuid에서 `PrefabSubobjectNodeGuid(소유 새 값, id)`다. id는 원형 노드 정보에서, 추가 노드의 선언 subobject는 소유 스키마의 `EffectiveToolName`과 자식 이름 대조로 얻는다. 소유가 풀린 노드가 아니면(세션에서 더한 객체) 건너뛴다.
+- **대응표**: `nodes_`에 이미 칸이 있던 handle(세션이 대응을 쥔 추가 노드)은 옛 값을 undo 상태(`PrefabSessionUnpackNode::previous`)에 두고 덮는다. 되돌리기가 옛 값을 다시 넣거나 칸을 지운다.
+- **합성 주소의 별칭 사슬**: `([Q], AddressEntity([M], X))`와 `([Q, M], X)`는 주소 Entity가 같고 같은 노드를 뜻한다. P가 전에 푼 M의 별칭을 Q 풀기가 접두를 붙여 올리면 이 두 from이 한 열쇠에 온다. 그래서 별칭 색인은 한 열쇠에 같은 대상의 별칭 여럿을 사슬(`aliasNext_`)로 둔다. 원형 `Finish`·펼치기 교차 행 표·세션 풀기가 같은 규칙이다.
+  - 같은 열쇠에 다른 대상이 오면 거부한다(원형: InvalidArgument·`PrefabDuplicateNodeGuid`, 세션 풀기: InvalidArgument). 같은 from·같은 대상은 하나로 둔다.
+  - 찾기는 사슬을 돌며 from이 요청과 같은 별칭을 답한다.
+- **저장**: `PrefabSaveInput::aliases`를 `BuildSaveAliases`가 정리한다. 검사(from 경로·0·김이) → 대상이 본문에 없는 별칭 버림(본문 없는 저장은 모두) → 정렬 → 같은 from·같은 대상 합침, 같은 from·다른 대상 InvalidArgument → 주소 Entity 열쇠마다 대상 하나(아니면 InvalidArgument) → 한도 `MaxPrefabNodeAliases` 넘음 CapacityExceeded 순이다. variant 저장에 별칭이 있으면 InvalidArgument(Error 로그)다.
+- **리뷰 반영**: 본문 없는 저장은 별칭을 거부하지 않고 버린다(풀고 모두 지운 세션이 저장을 못 하던 문제). 저장이 열쇠 단위 대상 하나를 본다. 충돌 검사가 본문 선언 subobject NodeGuid를 넣고 세션 Actor Entity 읽기 실패(파괴 외)를 오류로 돌린다. 풀린 Actor Entity와 파생값을 대조한다. 되돌리기가 대응표 칸 값을 확인한다(`PrefabSessionUnpackNode::fresh`). 사슬 끝 상수는 공개 `PrefabArchetype::AliasChainEnd`, 경로 비교는 공개 `SamePrefabInstancePath`(`Prefab/PrefabAlias.h`) 하나다. 원형 선언 subobject 별칭 경로는 원형 경로 번호다.
+- **열기**: `OpenAsset`이 저장물 `aliases`를 spawn 전에 깊이 복사해 두었다가 성공하면 세션에 옮긴다.
+- **명시 표지 호출**: 표지(`PrefabExplicitOverrides`)는 편집기가 인스턴스마다 쥐고 엔진 전파는 표지를 받지 않는다. 그래서 `ApplyAliases`는 표지를 쥔 쪽이 전파(`PrefabRebaseResult::rebased`) 뒤 새 원형으로 부른다(여러 번 불러도 같다). 엔진 안에서 표지를 받는 Apply·Make variant는 저장한 prefab의 별칭을 바꾸지 않으므로 부를 곳이 없다. 끝-끝 시험이 이 흐름(전파 → `ApplyAliases` → 정규 주소 표지)을 확인한다.
+- **byte 비교 공용화**: unity 묶음이 바뀌며 `BytesLess`·`SameBytes`가 겹쳐, `PrefabOverrideOrder.h`의 `OverrideBytesLess`·`OverrideSameBytes`를 쓰게 했다(InPlaceUpdate·OverrideCarry·OverrideCollect).
+- 시험: Prefab 하나(`PrefabAlias_ComposedKeysShareTarget` — 합성 열쇠 둘이 각자 찾음·다른 from은 없음·다른 대상 거부), PrefabEditor 열하나(`PrefabSessionUnpackTests.cpp` — 풀기·저장·다시 열기, 되돌리기 왕복, 거부, 저장 별칭 규칙(합성 열쇠 다른 대상·본문 없는 저장 버림), 풀고 지운 저장, 합성, 층 원형 N, 레벨 배치의 옛 주소 선언 subobject 값·Entity·명시 표지, 추가 노드(추가 Actor·그 선언 subobject·추가 Component, 대응표 옛 값 되돌림·칸 어긋남 거부), 되돌리기 순서 어긋남, 굽기 실패 뒤 상태). 회귀: Prefab 573·PackageLoad 4·LevelPlacement 13.

@@ -66,17 +66,6 @@ const FieldSchema* FindField(const TypeSchema& schema, const Guid& id) noexcept 
     return nullptr;
 }
 
-bool BytesLess(Span<const uint8> left, Span<const uint8> right) noexcept {
-    const usize count = left.Size() < right.Size() ? left.Size() : right.Size();
-    for (usize index = 0; index < count; ++index) {
-        if (left[index] != right[index]) {
-            return left[index] < right[index];
-        }
-    }
-
-    return left.Size() < right.Size();
-}
-
 bool AllZero(Span<const uint8> payload) noexcept {
     for (const uint8 byte : payload) {
         if (byte != 0) {
@@ -85,10 +74,6 @@ bool AllZero(Span<const uint8> payload) noexcept {
     }
 
     return true;
-}
-
-bool SameBytes(Span<const uint8> left, Span<const uint8> right) noexcept {
-    return !BytesLess(left, right) && !BytesLess(right, left);
 }
 
 bool PathLess(Span<const Guid> left, Span<const Guid> right) noexcept {
@@ -1781,7 +1766,7 @@ Result<void> Collector::CompareUnit(Span<const Guid> unit) noexcept {
     const bool keyed = unit.Size() == 1 && IsPrefabKeyField(field);
     const bool forced = !keyed && explicitUnits_ != nullptr && MarkExplicit(unit);
     if (known && archetype.wireType == instance.wireType &&
-        SameBytes(archetype.payload, instance.payload)) {
+        prefab_editor_detail::OverrideSameBytes(archetype.payload, instance.payload)) {
         return forced ? AddValue(unit, instance) : Result<void>::Success();
     }
 
@@ -1886,7 +1871,7 @@ Result<void> Collector::CompareKeys(Span<const Guid> unit, const FieldSchema& fi
 
     // key byte 순으로 맞춰 걷는다(key는 필드 안에서 유일하다).
     auto byKey = [](const KeyedEntry& left, const KeyedEntry& right) noexcept {
-        return BytesLess(left.key, right.key);
+        return prefab_editor_detail::OverrideBytesLess(left.key, right.key);
     };
     now.entries.Sort(byKey);
     before.entries.Sort(byKey);
@@ -1896,12 +1881,14 @@ Result<void> Collector::CompareKeys(Span<const Guid> unit, const FieldSchema& fi
     usize left = 0;
     usize right = 0;
     while (left < now.entries.Size() || right < before.entries.Size()) {
-        const bool takeNow = right == before.entries.Size() ||
-                             (left < now.entries.Size() &&
-                              BytesLess(now.entries[left].key, before.entries[right].key));
+        const bool takeNow =
+            right == before.entries.Size() ||
+            (left < now.entries.Size() && prefab_editor_detail::OverrideBytesLess(
+                                              now.entries[left].key, before.entries[right].key));
         const bool takeBefore = left == now.entries.Size() ||
                                 (right < before.entries.Size() &&
-                                 BytesLess(before.entries[right].key, now.entries[left].key));
+                                 prefab_editor_detail::OverrideBytesLess(before.entries[right].key,
+                                                                         now.entries[left].key));
         if (takeNow) {
             const KeyedEntry& entry = now.entries[left++];
             if (auto added = AddKey(unit, keyKind, entry.key, false, valueWire, entry.value);
@@ -1916,7 +1903,7 @@ Result<void> Collector::CompareKeys(Span<const Guid> unit, const FieldSchema& fi
         } else {
             const KeyedEntry& current = now.entries[left++];
             const KeyedEntry& old = before.entries[right++];
-            if (!set && !SameBytes(current.value, old.value)) {
+            if (!set && !prefab_editor_detail::OverrideSameBytes(current.value, old.value)) {
                 if (auto added =
                         AddKey(unit, keyKind, current.key, false, valueWire, current.value);
                     !added) {
@@ -2021,7 +2008,8 @@ Result<void> Collector::CollectExplicitField(usize begin, usize end, usize& unus
     }
 
     recorded.Sort([&](usize left, usize right) noexcept {
-        return BytesLess(out_.keys[left].key.View(), out_.keys[right].key.View());
+        return prefab_editor_detail::OverrideBytesLess(out_.keys[left].key.View(),
+                                                       out_.keys[right].key.View());
     });
     KeyedEntries entries(allocator_);
     RecordUnit instance;
@@ -2037,7 +2025,7 @@ Result<void> Collector::CollectExplicitField(usize begin, usize end, usize& unus
     }
 
     entries.entries.Sort([](const KeyedEntry& left, const KeyedEntry& right) noexcept {
-        return BytesLess(left.key, right.key);
+        return prefab_editor_detail::OverrideBytesLess(left.key, right.key);
     });
     const usize recordedCount = recorded.Size();
     usize nextRecorded = 0;
@@ -2051,23 +2039,26 @@ Result<void> Collector::CollectExplicitField(usize begin, usize end, usize& unus
 
         const Span<const uint8> wire = key.key.View();
         while (nextRecorded < recordedCount &&
-               BytesLess(out_.keys[recorded[nextRecorded]].key.View(), wire)) {
+               prefab_editor_detail::OverrideBytesLess(out_.keys[recorded[nextRecorded]].key.View(),
+                                                       wire)) {
             ++nextRecorded;
         }
 
         if (nextRecorded < recordedCount &&
-            SameBytes(out_.keys[recorded[nextRecorded]].key.View(), wire)) {
+            prefab_editor_detail::OverrideSameBytes(out_.keys[recorded[nextRecorded]].key.View(),
+                                                    wire)) {
             continue;
         }
 
         while (nextEntry < entries.entries.Size() &&
-               BytesLess(entries.entries[nextEntry].key, wire)) {
+               prefab_editor_detail::OverrideBytesLess(entries.entries[nextEntry].key, wire)) {
             ++nextEntry;
         }
 
         // 인스턴스에 있으면 지금 값으로 넣기·쓰기, 없으면 지움이다(원형에 없어도 — 3.5절 D16).
         const bool exists =
-            nextEntry < entries.entries.Size() && SameBytes(entries.entries[nextEntry].key, wire);
+            nextEntry < entries.entries.Size() &&
+            prefab_editor_detail::OverrideSameBytes(entries.entries[nextEntry].key, wire);
         auto added = exists ? AddKey(path, kind, wire, false, set ? 0u : entries.valueWire,
                                      entries.entries[nextEntry].value)
                             : AddKey(path, kind, wire, true, 0, {});

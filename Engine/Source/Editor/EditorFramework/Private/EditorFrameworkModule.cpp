@@ -348,6 +348,11 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
     ROCKS_ON_SCOPE_EXIT {
         kinds.SetTypes(nullptr);
     };
+    // 종류 문맥 메뉴 사슬이다(33.11절 2 — 메뉴 등록부는 셸 모듈 수명이라 이 함수보다 오래 산다).
+    kinds.AttachMenus(&menus);
+    ROCKS_ON_SCOPE_EXIT {
+        kinds.AttachMenus(nullptr);
+    };
     // 셸 에셋 편집 세션이다(33장 STD151 — 레벨 세션의 문서 표를 쓰므로 레벨 재료 뒤에 만들어 먼저
     // 부순다). 시작하지 못하면 에셋 문서를 열지 못한 채 계속한다(원인은 Error).
     ShellAssetEditing assetEditing(allocator, assets.Session(), levels.Session());

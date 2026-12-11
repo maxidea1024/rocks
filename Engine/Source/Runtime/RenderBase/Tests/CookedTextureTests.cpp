@@ -237,11 +237,16 @@ TEST(RenderBase_CookedTextureSampler) {
     CookedTextureIssue issue = CookedTextureIssue::None;
     auto desc = Check(fixture.source, issue);
     REQUIRE(desc);
-    CHECK(desc.Value().sampler.maxAnisotropy == CookedTextureDefaultMaxAnisotropy);
+    // 0(장치 기본 이방성)은 그대로 장치에 넘긴다(Renderer 33.2절).
+    CHECK(desc.Value().sampler.maxAnisotropy == 0);
     CHECK(desc.Value().sampler.filter == graphics::Filter::AnisotropicLinear);
     CHECK(desc.Value().sampler.addressU == graphics::AddressMode::Clamp);
     CHECK(desc.Value().sampler.addressV == graphics::AddressMode::Border);
     CHECK(desc.Value().sampler.borderColor == graphics::BorderColor::OpaqueWhite);
+    fixture.source.sampler.maxAnisotropy = 20;
+    desc = Check(fixture.source, issue);
+    REQUIRE(desc);
+    CHECK(desc.Value().sampler.maxAnisotropy == 16);
     fixture.source.sampler.maxAnisotropy = 64;
     desc = Check(fixture.source, issue);
     REQUIRE(desc);

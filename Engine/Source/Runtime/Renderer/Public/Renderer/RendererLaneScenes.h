@@ -74,6 +74,13 @@ public:
         renderer_.SetSubsurfaceSamplingChannel(channel);
     }
 
+    // 장치 기본 이방성으로 줄 값을 준다(33.2절 — 렌더 lane은 설정을 읽지 않는다: 호스트가 게임
+    // lane에서 render.max_anisotropy(MaxAnisotropySetting)를 읽어 lane packet에 싣고 Record 전에
+    // 이것을 부른다). 다음 Record의 장면 pass가 장치에 준다.
+    void SetMaxAnisotropy(uint32 maxAnisotropy) noexcept {
+        renderer_.SetMaxAnisotropy(maxAnisotropy);
+    }
+
     const Renderer& GetRenderer() const noexcept {
         return renderer_;
     }

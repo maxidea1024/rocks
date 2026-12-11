@@ -4,7 +4,9 @@
 
 #include <Core/Diagnostics/Log.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
+#include <EditorFramework/Shell/AssetReferenceText.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
+#include <UiFramework/Lists/ListView.h>
 #include <UiFramework/Popups/MenuAnchor.h>
 
 // Asset Browser 본체의 종류 등록부 검사다(Docs/Design/RocksStrata 33장 33.5절 — ST8d1): 등록된
@@ -79,6 +81,39 @@ bool AssetBrowserView::CheckKinds(const PanelSelfCheckContext& context) noexcept
     }
 
     filters_->Close();
+
+    // 종류 메뉴와 Copy Reference다(33.11절 6): 에셋 하나를 고르면 그 종류 메뉴이고 참조 글은
+    // `<도구 이름>'<경로>'`다. 폴더 카드만 고르면 기본 메뉴이고 참조 글이 없다.
+    ui::ListView* view = AssetView();
+    view->ClearSelection();
+    expect(view->SetItemSelection(kinded->viewKey, true).IsOk(), "a kinded asset can be selected");
+    String expectedMenu(allocator_);
+    String menu(allocator_);
+    expect(kinds_->MenuName(type.id, expectedMenu).IsOk() && SelectionKindMenu(menu) &&
+               menu.View() == expectedMenu.View(),
+           "a selected kinded asset opens its kind context menu");
+    menuKey_ = kinded->viewKey;
+    expect(MakeContextMenu().IsOk(), "the kind context menu is built");
+    menuKey_ = 0;
+    String expectedReference(allocator_);
+    String reference(allocator_);
+    expect(FormatAssetReference(type.name.View(), kinded->path.View(), expectedReference).IsOk() &&
+               SelectionReferenceText(reference) && reference.View() == expectedReference.View(),
+           "Copy Reference writes the tool name and the quoted path");
+
+    const uint32 folder = kinded->folder;
+    const uint32 parent = model_.Folder(folder)->parent;
+    if (parent != AssetBrowserNoFolder) {
+        Navigate(parent, true);
+        view = AssetView();
+        view->ClearSelection();
+        expect(view->SetItemSelection(model_.Folder(folder)->viewKey, true).IsOk(),
+               "a folder card can be selected");
+        expect(!SelectionKindMenu(menu) && !SelectionReferenceText(reference),
+               "a folder card opens the item menu without references");
+        view->ClearSelection();
+    }
+
     return passed;
 }
 

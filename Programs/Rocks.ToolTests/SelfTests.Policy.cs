@@ -591,6 +591,7 @@ internal static partial class SelfTests
         RegisterEditorBackendHeadless(suite, options);
         RegisterUiElementCasts(suite, options);
         RegisterUiDestructors(suite, options);
+        RegisterLocalizationPolicy(suite, options);
         RegisterPluginPolicy(suite, options);
         suite.Add("Policy.RepositoryInitializerListDeductions",
             () => NoFailures(PolicyChecks.InitializerListDeductions(options.Root)));

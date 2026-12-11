@@ -37,6 +37,8 @@ constexpr rocks::usize NoiseColorHalves = 4;
 
 const char* const NoiseChannelNames[NoiseSceneChannels] = {"SimplexTex", "GradientTex",
                                                            "GradientTex3D"};
+// 3D LUT 채널이다(B). 식 dot(xyz, n) - d가 필터된 값의 정밀도 손실을 최대 15배로 키운다.
+constexpr rocks::uint32 NoiseVolumeChannel = 2;
 
 // HLSL frac다(x − floor(x)).
 float Frac(float value) noexcept {
@@ -329,6 +331,13 @@ void CheckView(const char* view, const NoiseSceneReadback& run,
         snprintf(what, sizeof(what), "the noise LUT scene %s %s matches the UE formula", view,
                  NoiseChannelNames[channel]);
         check(item.mismatches == 0, what);
+        if (channel == NoiseVolumeChannel && item.mismatches != 0) {
+            // lavapipe(llvmpipe) AoS 표본 경로는 RGBA8 필터 결과를 8 bit로 돌려준다(RenderBase
+            // 4장).
+            printf("    note: the 3D noise LUT needs filtered values finer than 8 bits; on "
+                   "lavapipe run with GALLIVM_PERF=no_aos_sampling\n");
+        }
+
         snprintf(what, sizeof(what), "the noise LUT scene %s %s varies over the plane", view,
                  NoiseChannelNames[channel]);
         check(deviation >= NoiseMinimumDeviation, what);

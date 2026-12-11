@@ -27,6 +27,7 @@
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
 #include <Renderer/RendererLog.h>
+#include <Renderer/RendererSettings.h>
 #include <Renderer/SceneSupply.h>
 #include <Renderer/SkyLight.h>
 #include <Renderer/SubsurfaceSeparable.h>
@@ -1560,6 +1561,35 @@ Result<ConstantBlock*> RendererGpu::SkyAtmosphereConstantBlock(SceneBuffers& sce
     return Result<ConstantBlock*>::Success(scene.skyAtmosphereConstants[index].Get());
 }
 
+void RendererGpu::ApplyMaxAnisotropy(graphics::Device& device) noexcept {
+    const uint32 wanted = renderer_->GetMaxAnisotropy();
+    if (wanted == 0) {
+        return;
+    }
+
+    const uint32 effective =
+        graphics::ClampDeviceMaxAnisotropy(wanted, device.Caps().limits.samplerAnisotropy);
+    if (device.DefaultMaxAnisotropy() == effective || refusedMaxAnisotropy_ == wanted) {
+        return;
+    }
+
+    auto applied = device.SetDefaultMaxAnisotropy(wanted);
+    if (applied) {
+        refusedMaxAnisotropy_ = 0;
+        return;
+    }
+
+    if (applied.Error() == ErrorCode::Busy) {
+        return;
+    }
+
+    refusedMaxAnisotropy_ = wanted;
+    Log::Warning(LogRenderer,
+                 "render.max_anisotropy {Value} was not applied to the device: {Error}; samplers "
+                 "keep the default max anisotropy {Current}",
+                 wanted, ErrorCodeName(applied.Error()), device.DefaultMaxAnisotropy());
+}
+
 void RendererGpu::DecideMsaaSampleCount(const graphics::Device& device) noexcept {
     if (msaaDecided_) {
         return;
@@ -2493,6 +2523,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         return Result<void>::Failure(ErrorCode::InvalidArgument);
     }
 
+    // 전역 이방성은 그래프 기록 전에 장치에 준다(33.2절 — 바뀐 값은 이 프레임 기록부터).
+    ApplyMaxAnisotropy(device);
     if (auto prepared = PrepareSceneDepth(device); !prepared) {
         return prepared;
     }

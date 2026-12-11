@@ -1,4 +1,6 @@
 #include <EditorFramework/EditorFrameworkLog.h>
+#include <EditorFramework/Menus/MenuRegistry.h>
+#include <EditorFramework/Shell/AssetKindMenuNames.h>
 #include <EditorFramework/Shell/AssetKindRegistry.h>
 
 #include <Core/Diagnostics/Log.h>
@@ -12,10 +14,13 @@ namespace {
 // 부모 사슬을 걷는 단계 상한이다(등록부가 순환을 거절하지만 깨진 스키마에서 멈추지 않게).
 constexpr uint32 AssetKindBaseWalkLimit = 64;
 
+// 종류 메뉴 소유자 이름이다(로그용).
+constexpr StringView AssetKindMenuOwnerName = "AssetKinds";
+
 } // namespace
 
 AssetKindRegistry::AssetKindRegistry(Allocator& allocator, TypeRegistry* types) noexcept
-    : entries_(allocator), types_(types) {
+    : allocator_(allocator), entries_(allocator), types_(types) {
 }
 
 AssetKindRegistry::~AssetKindRegistry() noexcept {
@@ -24,6 +29,64 @@ AssetKindRegistry::~AssetKindRegistry() noexcept {
                    "The asset kind registry ended with {Count} registrations still held",
                    entries_.Size() + (fallbackHandle_ != 0 ? 1 : 0));
     }
+
+    if (menus_ != nullptr) {
+        Log::Error(LogEditorFramework,
+                   "The asset kind registry ended with its menus still attached");
+    }
+}
+
+void AssetKindRegistry::SetTypes(TypeRegistry* types) noexcept {
+    types_ = types;
+    SyncMenus();
+}
+
+void AssetKindRegistry::AttachMenus(MenuRegistry* menus) noexcept {
+    menuOwner_.Reset();
+    menus_ = menus;
+    SyncMenus();
+}
+
+Result<void> AssetKindRegistry::MenuName(TypeId type, String& out) const noexcept {
+    const AssetKindDesc* kind = Find(type);
+    if (kind == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotFound);
+    }
+
+    return KindMenuName(kind->type, out);
+}
+
+TypeId AssetKindRegistry::CommonKindType(Span<const TypeId> types) const noexcept {
+    if (types.Size() == 0) {
+        return TypeId{};
+    }
+
+    TypeId current = types[0];
+    for (uint32 step = 0; step < AssetKindBaseWalkLimit && current != TypeId{}; ++step) {
+        if (FindExact(current) != nullptr) {
+            bool common = true;
+            for (usize at = 1; at < types.Size() && common; ++at) {
+                common = IsSameOrDerived(types[at], current);
+            }
+
+            if (common) {
+                return current;
+            }
+        }
+
+        if (types_ == nullptr) {
+            return TypeId{};
+        }
+
+        auto lease = types_->Acquire(current);
+        if (!lease) {
+            return TypeId{};
+        }
+
+        current = lease.Value().Schema().baseType;
+    }
+
+    return TypeId{};
 }
 
 Result<AssetKindToken> AssetKindRegistry::Register(AssetKindDesc&& desc) noexcept {
@@ -42,6 +105,7 @@ Result<AssetKindToken> AssetKindRegistry::Register(AssetKindDesc&& desc) noexcep
     }
 
     ++revision_;
+    SyncMenus();
     return Result<AssetKindToken>::Success(AssetKindToken(*this, handle));
 }
 
@@ -133,7 +197,105 @@ void AssetKindRegistry::Release(uint64 handle) noexcept {
         if (entries_[at].handle == handle) {
             (void)entries_.TryRemoveAt(at);
             ++revision_;
+            SyncMenus();
             return;
+        }
+    }
+}
+
+const AssetKindDesc* AssetKindRegistry::FindAncestor(TypeId type) const noexcept {
+    if (types_ == nullptr) {
+        return nullptr;
+    }
+
+    auto lease = types_->Acquire(type);
+    if (!lease) {
+        return nullptr;
+    }
+
+    const TypeId base = lease.Value().Schema().baseType;
+    return base != TypeId{} ? Find(base) : nullptr;
+}
+
+bool AssetKindRegistry::IsSameOrDerived(TypeId type, TypeId ancestor) const noexcept {
+    TypeId current = type;
+    for (uint32 step = 0; step < AssetKindBaseWalkLimit && current != TypeId{}; ++step) {
+        if (current == ancestor) {
+            return true;
+        }
+
+        if (types_ == nullptr) {
+            return false;
+        }
+
+        auto lease = types_->Acquire(current);
+        if (!lease) {
+            return false;
+        }
+
+        current = lease.Value().Schema().baseType;
+    }
+
+    return false;
+}
+
+Result<void> AssetKindRegistry::KindMenuName(TypeId kindType, String& out) const noexcept {
+    if (types_ == nullptr) {
+        return Result<void>::Failure(ErrorCode::NotReady);
+    }
+
+    auto lease = types_->Acquire(kindType);
+    if (!lease) {
+        return Result<void>::Failure(lease.Error());
+    }
+
+    const auto& schema = lease.Value().Schema();
+    const Span<const char> tool = schema.toolName.Size() != 0 ? schema.toolName : schema.name;
+    if (auto assigned = out.TryAssign(AssetContextMenuPrefix); !assigned) {
+        return assigned;
+    }
+
+    return out.TryAppend(StringView(tool.Data(), tool.Size()));
+}
+
+void AssetKindRegistry::SyncMenus() noexcept {
+    menuOwner_.Reset();
+    if (menus_ == nullptr || types_ == nullptr) {
+        return;
+    }
+
+    auto owner = menus_->CreateOwner(AssetKindMenuOwnerName);
+    if (!owner) {
+        Log::Warning(LogEditorFramework,
+                     "The asset kind menus could not be registered: no menu owner ({Error})",
+                     ErrorCodeName(owner.Error()));
+        return;
+    }
+
+    menuOwner_ = Move(owner.Value());
+    String name(allocator_);
+    String parent(allocator_);
+    for (const Entry& entry : entries_) {
+        if (auto named = KindMenuName(entry.desc.type, name); !named) {
+            Log::Warning(
+                LogEditorFramework,
+                "An asset kind menu name could not be formed from the type schema ({Error})",
+                ErrorCodeName(named.Error()));
+            continue;
+        }
+
+        const AssetKindDesc* ancestor = FindAncestor(entry.desc.type);
+        Result<void> done = ancestor != nullptr ? KindMenuName(ancestor->type, parent)
+                                                : parent.TryAssign(AssetContextMenuBase);
+        if (done) {
+            done = menus_->RegisterMenu(menuOwner_, name.View(),
+                                        {.kind = MenuKind::Menu, .parent = parent.View()});
+        }
+
+        if (!done) {
+            Log::Warning(LogEditorFramework,
+                         "The asset kind menu {Menu} could not be registered ({Error})",
+                         name.View(), ErrorCodeName(done.Error()));
         }
     }
 }

@@ -51,8 +51,8 @@ Result<T> ArchetypeForward(AssetDiagnostic* failure, ErrorCode error, AssetId as
 PrefabArchetype::PrefabArchetype(Allocator& allocator) noexcept
     : body_(allocator), nodeInfo_(allocator), bodyTypes_(allocator), bodySubobjects_(allocator),
       nodePaths_(allocator), nodeEntities_(allocator), paths_(allocator), nodeIndex_(allocator),
-      aliases_(allocator), aliasIndex_(allocator), roots_(allocator), issues_(allocator),
-      layered_(allocator), types_(allocator), judged_(allocator) {
+      aliases_(allocator), aliasIndex_(allocator), aliasNext_(allocator), roots_(allocator),
+      issues_(allocator), layered_(allocator), types_(allocator), judged_(allocator) {
 }
 
 Guid PrefabArchetype::NodeEntity(uint32 node) const noexcept {
@@ -93,23 +93,22 @@ Result<uint32> PrefabArchetype::FindNode(Span<const Guid> path, const Guid& node
         return Result<uint32>::Success(*index);
     }
 
-    // 정상 주소가 없으면 별칭이다(빈 경로는 보지 않는다 — 16.32.6절 U14). from이 요청과 같을 때만
-    // 답한다.
+    // 정상 주소가 없으면 별칭이다(빈 경로는 보지 않는다 — 16.32.6절 U14). 같은 열쇠 사슬에서
+    // from이 요청과 같은 별칭만 답한다.
     if (path.IsEmpty() || aliasIndex_.IsEmpty()) {
         return Result<uint32>::Failure(ErrorCode::NotFound);
     }
 
-    const uint32* alias = aliasIndex_.Find(key);
-    if (alias == nullptr) {
-        return Result<uint32>::Failure(ErrorCode::NotFound);
+    const uint32* first = aliasIndex_.Find(key);
+    for (uint32 at = first != nullptr ? *first : AliasChainEnd; at != AliasChainEnd;
+         at = aliasNext_[at]) {
+        const PrefabArchetypeAlias& row = aliases_[at];
+        if (row.from.node == node && SamePrefabInstancePath(row.from.instancePath.View(), path)) {
+            return Result<uint32>::Success(row.node);
+        }
     }
 
-    const PrefabArchetypeAlias& row = aliases_[*alias];
-    if (row.from.node != node || !SamePrefabInstancePath(row.from.instancePath.View(), path)) {
-        return Result<uint32>::Failure(ErrorCode::NotFound);
-    }
-
-    return Result<uint32>::Success(row.node);
+    return Result<uint32>::Failure(ErrorCode::NotFound);
 }
 
 Result<void> PrefabArchetype::NodeAddress(uint32 node, PrefabNodeAddress& out) const noexcept {
@@ -512,6 +511,7 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
     archetype.nodePaths_ = Move(parts.nodePaths);
     archetype.nodeInfo_ = Move(parts.nodeInfo);
     if (!archetype.aliases_.TryReserve(parts.aliases.Size()) ||
+        !archetype.aliasNext_.TryReserve(parts.aliases.Size()) ||
         !archetype.aliasIndex_.Reserve(parts.aliases.Size())) {
         return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, ErrorCode::OutOfMemory,
                                   asset);
@@ -553,28 +553,47 @@ PrefabArchetypeAccess::Finish(Allocator& allocator, TypeRegistry& types,
             continue;
         }
 
-        auto inserted =
-            archetype.aliasIndex_.Insert(key, static_cast<uint32>(archetype.aliases_.Size()));
+        const uint32 row = static_cast<uint32>(archetype.aliases_.Size());
+        auto inserted = archetype.aliasIndex_.Insert(key, row);
         if (!inserted) {
             return ArchetypeFail<Out>(failure, AssetDiagnosticCode::None, inserted.Error(), asset);
         }
 
-        // 한 주소 Entity에 별칭 둘이다 — 같은 from이 다시 와도(본문 별칭 from 머리가 지금 배치의
-        // instanceGuid라 층 별칭과 겹침 — 도구가 만들지 않는 데이터) 어느 쪽이 답인지 정할 수
-        // 없어 거부한다.
+        // 같은 주소 Entity의 별칭은 같은 Entity를 뜻한다 — 대상이 같으면 사슬에 잇고(합성 주소),
+        // 다르면 한 Entity가 두 노드로 풀리므로 거부한다. 같은 from·같은 대상은 하나로 둔다.
         if (inserted.Value() == InsertOutcome::AlreadyPresent) {
-            Log::Error(LogPrefabArchetype,
-                       "Prefab {Prefab} archetype has two alias sources with the same address "
-                       "entity",
-                       asset.value);
-            return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabDuplicateNodeGuid,
-                                      ErrorCode::InvalidArgument, asset);
+            uint32 last = *archetype.aliasIndex_.Find(key);
+            bool repeated = false;
+            for (uint32 at = last; at != PrefabArchetype::AliasChainEnd;
+                 at = archetype.aliasNext_[at]) {
+                const PrefabArchetypeAlias& earlier = archetype.aliases_[at];
+                if (earlier.node != *target) {
+                    Log::Error(LogPrefabArchetype,
+                               "Prefab {Prefab} archetype has alias sources with one address "
+                               "entity that lead to different nodes",
+                               asset.value);
+                    return ArchetypeFail<Out>(failure, AssetDiagnosticCode::PrefabDuplicateNodeGuid,
+                                              ErrorCode::InvalidArgument, asset);
+                }
+
+                repeated = repeated || (earlier.from.node == part.from.node &&
+                                        SamePrefabInstancePath(earlier.from.instancePath.View(),
+                                                               part.from.instancePath.View()));
+                last = at;
+            }
+
+            if (repeated) {
+                continue;
+            }
+
+            archetype.aliasNext_[last] = row;
         }
 
         PrefabArchetypeAlias alias(allocator);
         alias.from = Move(part.from);
         alias.node = *target;
         (void)archetype.aliases_.TryPushBack(Move(alias));
+        (void)archetype.aliasNext_.TryPushBack(PrefabArchetype::AliasChainEnd);
     }
 
     archetype.asset_ = asset;

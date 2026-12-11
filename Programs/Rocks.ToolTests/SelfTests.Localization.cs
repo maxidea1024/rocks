@@ -1,0 +1,305 @@
+using Rocks.Tooling.Checks;
+
+namespace Rocks.ToolTests;
+
+// self 시험 중 현지화 정책 LP1–LP3 검사다(Docs/Design/Localization 3.5절 "검사 방식"). LP1은 UI 모듈 공개 헤더의 public·protected
+// 문자열 인자·반환값·필드를, LP2는 ROCKS_PROPERTY String 필드(경고)를, LP3는 FromValue의 리터럴·같은 파일 상수를 본다. 허용 목록 항목은
+// 자리를 덮고, 쓰이지 않거나 잘못된 항목은 실패다.
+internal static partial class SelfTests
+{
+    private const string LocalizationProbeHeader = "Engine/Source/Runtime/UiFramework/Public/UiFramework/Probe.h";
+
+    private static void RegisterLocalizationPolicy(TestSuite suite, Options options)
+    {
+        suite.Add("Policy.RepositoryLocalization", () => NoFailures(PolicyChecks.LocalizationPolicy(options.Root).Failures));
+
+        suite.Add("Policy.LocalizationUiStringSites", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            temporary.Write(LocalizationProbeHeader, string.Join('\n',
+                "#pragma once",
+                "#include <Core/String.h>",
+                "namespace rocks::ui {",
+                "void SetTitle(StringView title) noexcept;",
+                "[[nodiscard]] ROCKS_UIFRAMEWORK_API const String& Caption();",
+                "void Unnamed(int count, StringView);",
+                "struct Args {",
+                "    const char* heading = nullptr;",
+                "    String label;",
+                "    StringView first, second;",
+                "    static constexpr StringView StyleName = {};",
+                "    Span<const StringView> options;",
+                "    Delegate<void(StringView)> onPicked;",
+                "};",
+                "class ROCKS_UIFRAMEWORK_API Panel final : public Element {",
+                "    ROCKS_UI_ELEMENT(Panel, Element)",
+                "public:",
+                "    explicit Panel(Allocator& allocator) noexcept : label_{allocator}, count_(0) {",
+                "        StringView local = Make();",
+                "    }",
+                "    StringView Name() const noexcept { return label_; }",
+                "    template <typename T>",
+                "    void Templated(const T& value, String& out) const;",
+                "protected:",
+                "    virtual void OnText(StringView text) noexcept;",
+                "private:",
+                "    void Hidden(StringView secret);",
+                "    String label_;",
+                "    struct Row {",
+                "        String rowName;",
+                "    };",
+                "    int count_;",
+                "};",
+                "inline void Panel::Templated2(StringView outside) {",
+                "}",
+                "} // namespace rocks::ui",
+                "// void Commented(StringView text);",
+                ""));
+            // 공개 헤더가 아닌 곳·UI 밖 모듈·generated 헤더는 보지 않는다.
+            temporary.Write("Engine/Source/Runtime/UiFramework/Private/Hidden.h", "void Private(StringView text);\n");
+            temporary.Write("Engine/Source/Runtime/World/Public/World/Other.h", "void Other(StringView text);\n");
+            temporary.Write("Engine/Source/Runtime/UiFramework/Public/UiFramework/Probe.generated.h", "void Gen(StringView text);\n");
+
+            var failures = PolicyChecks.LocalizationPolicy(temporary.Root).Failures;
+            string[] expected =
+            [
+                "SetTitle 'title'@4", "Caption 'return'@5", "Unnamed '#2'@6", "Args 'heading'@8", "Args 'label'@9",
+                "Args 'first'@10", "Args 'second'@10", "Panel::Name 'return'@21", "Panel::Templated 'out'@23",
+                "Panel::OnText 'text'@25",
+            ];
+            string[] actual = [.. failures.Select(failure =>
+            {
+                // 메시지는 "<규칙 문장>; use Loc...; <심볼> '<이름>' is <형식>. ..."이다.
+                string symbol = failure.Message.Split("; ")[2];
+                string site = symbol[..symbol.IndexOf(" is ", StringComparison.Ordinal)];
+                return $"{site}@{failure.Line}";
+            })];
+            Verify.That(failures.All(failure => failure.Rule == PolicyChecks.LocalizationUiStringRule && failure.Path == LocalizationProbeHeader) &&
+                actual.SequenceEqual(expected),
+                $"LP1 sites differ\nexpected: {string.Join(", ", expected)}\nactual: {string.Join(", ", actual)}\n{string.Join('\n', failures)}");
+        });
+
+        suite.Add("Policy.LocalizationUiStringEdgeCases", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            temporary.Write(LocalizationProbeHeader, string.Join('\n',
+                "#pragma once",
+                "template <typename T>",
+                "    requires(!IsFunctionV<T>) && Concept<T>",
+                "Delegate<T()> Bind(const T& owner) noexcept {",
+                "    return {};",
+                "}",
+                "void AfterRequires(StringView a);",
+                "struct Probe : Element {",
+                "    ROCKS_UI_ELEMENT(Probe, Element)",
+                "    StringView privateAfterMacro;",
+                "public:",
+                "    void Swap(Probe& other) noexcept(noexcept(Fn(other))) {",
+                "    }",
+                "    void AfterNoexcept(StringView b);",
+                "    LinearColor values_[static_cast<usize>(Slot::Count)]{};",
+                "    alignas(16) uint8 bytes_[16] = {};",
+                "    constexpr float (&operator[](usize row) noexcept)[4] {",
+                "        return m[row];",
+                "    }",
+                "    void AfterArrays(StringView c);",
+                "};",
+                "class ROCKS_DEPRECATED(\"old\") Old {",
+                "public:",
+                "    void InOld(StringView d);",
+                "};",
+                "template <>",
+                "struct Keys<float> {",
+                "    void InSpecialization(StringView e);",
+                "};",
+                "struct Outer::Inner {",
+                "    void InQualified(StringView f);",
+                "};",
+                ""));
+            var failures = PolicyChecks.LocalizationPolicy(temporary.Root).Failures;
+            string actual = string.Join(", ", failures.Select(failure => $"{failure.Line}:{failure.Message.Split("; ")[2].Split(" is ")[0]}"));
+            const string expected = "7:AfterRequires 'a', 14:Probe::AfterNoexcept 'b', 20:Probe::AfterArrays 'c', 24:Old::InOld 'd', " +
+                                    "28:Keys::InSpecialization 'e', 31:Outer::Inner::InQualified 'f'";
+            Verify.That(actual == expected, $"LP1 edge cases differ\nexpected: {expected}\nactual: {actual}");
+
+            // 해석하지 못한 머리는 뒤 선언을 조용히 빼지 않고 실패로 보고한다.
+            temporary.Write(LocalizationProbeHeader, "struct A {\n    void F() q1 q2 {\n    }\n    void G(StringView g);\n};\n");
+            var unparsed = PolicyChecks.LocalizationPolicy(temporary.Root).Failures;
+            Verify.That(unparsed.Count == 2 && unparsed.Any(failure => failure.Line == 2 && failure.Message.Contains("cannot parse", StringComparison.Ordinal)) &&
+                unparsed.Any(failure => failure.Line == 4 && failure.Message.Contains("A::G 'g'", StringComparison.Ordinal)),
+                $"unparsed declaration was skipped silently\n{string.Join('\n', unparsed)}");
+        });
+
+        suite.Add("Policy.LocalizationUiStringEditorModules", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            // UI 모듈에 공개 의존하는 Editor 모듈(그리고 그 모듈에 공개 의존하는 모듈)만 LP1 대상이다.
+            temporary.Write("Engine/Source/Editor/Viewer/Viewer.Build.cs",
+                "protected override string[] PublicDependencies => [\"Core\", \"UiFramework\"];\n");
+            temporary.Write("Engine/Source/Editor/Viewer/Public/Viewer/Viewer.h", "void Show(StringView title);\n");
+            temporary.Write("Engine/Source/Editor/Chained/Chained.Build.cs",
+                "protected override string[] PublicDependencies => [\"Viewer\"];\n");
+            temporary.Write("Engine/Source/Editor/Chained/Public/Chained/Chained.h", "void Chain(StringView title);\n");
+            temporary.Write("Engine/Source/Editor/Backend/Backend.Build.cs",
+                "protected override string[] PublicDependencies => [\"Core\"];\n" +
+                "protected override string[] PrivateDependencies => [\"UiFramework\"];\n");
+            temporary.Write("Engine/Source/Editor/Backend/Public/Backend/Backend.h", "void Load(StringView path);\n");
+            var failures = PolicyChecks.LocalizationPolicy(temporary.Root).Failures;
+            string paths = string.Join(',', failures.Select(failure => failure.Path));
+            Verify.That(paths == "Engine/Source/Editor/Chained/Public/Chained/Chained.h,Engine/Source/Editor/Viewer/Public/Viewer/Viewer.h",
+                $"LP1 editor module scope differs\n{string.Join('\n', failures)}");
+        });
+
+        suite.Add("Policy.LocalizationAllowList", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            temporary.Write(LocalizationProbeHeader, "struct Style {\n    void Find(StringView name);\n    void Find(StringView name, int index);\n};\n");
+            temporary.Write("Engine/Source/Runtime/World/Public/World/Actor.h",
+                "struct Actor {\n    ROCKS_PROPERTY()\n    String path;\n};\n");
+            // 한 항목이 overload를 함께 덮고, properties 항목은 LP2 경고를 끈다.
+            temporary.Write(PolicyChecks.LocalizationAllowListPath, string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"style name\"}],",
+                "  properties: [{symbol: \"Actor\", name: \"path\", reason: \"asset path\"}],",
+                "}",
+                ""));
+            LocalizationPolicyResult clean = PolicyChecks.LocalizationPolicy(temporary.Root);
+            NoFailures(clean.Failures);
+            Verify.That(clean.Warnings.Count == 0, $"allow-listed property still warns\n{string.Join('\n', clean.Warnings)}");
+
+            void ExpectAllowListFailure(string label, string content, int line)
+            {
+                temporary.Write(PolicyChecks.LocalizationAllowListPath, content);
+                var failures = PolicyChecks.LocalizationPolicy(temporary.Root).Failures
+                    .Where(failure => failure.Rule == PolicyChecks.LocalizationAllowListRule).ToList();
+                Verify.That(failures.Count == 1 && failures[0].Line == line && failures[0].Path == PolicyChecks.LocalizationAllowListPath,
+                    $"allow-list defect escaped audit: {label}\n{string.Join('\n', failures)}");
+            }
+
+            ExpectAllowListFailure("stale entry", string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"style name\"},",
+                "       {symbol: \"Style::Gone\", name: \"name\", reason: \"removed API\"}],",
+                "  properties: [{symbol: \"Actor\", name: \"path\", reason: \"asset path\"}],",
+                "}",
+                ""), 3);
+            ExpectAllowListFailure("empty reason", string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"\"}],",
+                "  properties: [{symbol: \"Actor\", name: \"path\", reason: \"asset path\"}],",
+                "}",
+                ""), 2);
+            ExpectAllowListFailure("duplicate entry", string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"style name\"},",
+                "       {symbol: \"Style::Find\", name: \"name\", reason: \"again\"}],",
+                "  properties: [{symbol: \"Actor\", name: \"path\", reason: \"asset path\"}],",
+                "}",
+                ""), 3);
+            ExpectAllowListFailure("missing array", "{\n  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"style name\"}],\n}\n", 1);
+            ExpectAllowListFailure("placeholder reason", string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"<why it is not display text>\"}],",
+                "  properties: [{symbol: \"Actor\", name: \"path\", reason: \"asset path\"}],",
+                "}",
+                ""), 2);
+            ExpectAllowListFailure("non-string value", string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"style name\"},",
+                "       {symbol: 1, name: \"x\", reason: \"y\"}],",
+                "  properties: [{symbol: \"Actor\", name: \"path\", reason: \"asset path\"}],",
+                "}",
+                ""), 3);
+            ExpectAllowListFailure("non-object entry", string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"style name\"},",
+                "       \"Style::Other\"],",
+                "  properties: [{symbol: \"Actor\", name: \"path\", reason: \"asset path\"}],",
+                "}",
+                ""), 3);
+            ExpectAllowListFailure("unknown key", string.Join('\n',
+                "{",
+                "  ui: [{symbol: \"Style::Find\", name: \"name\", reason: \"style name\"}],",
+                "  properties: [{symbol: \"Actor\", name: \"path\", reason: \"asset path\"}],",
+                "  extra: [],",
+                "}",
+                ""), 1);
+            ExpectAllowListFailure("syntax error", "{\n  ui: [\n    {symbol: \"Style::Find\" name: \"name\"}],\n}\n", 3);
+            // 배열 순서가 바뀌고 작은따옴표를 써도 stale 항목의 줄을 찾는다.
+            ExpectAllowListFailure("stale entry after reordered arrays", string.Join('\n',
+                "{",
+                "  properties: [{symbol: 'Actor', name: 'path', reason: 'asset path'}],",
+                "  ui: [{symbol: 'Style::Find', name: 'name', reason: 'style name'},",
+                "       {symbol: 'Style::Gone', name: 'name', reason: 'removed API'}],",
+                "}",
+                ""), 4);
+        });
+
+        suite.Add("Policy.LocalizationPropertyWarnings", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            string reflected = "struct Item {\n    ROCKS_PROPERTY(Category = \"General\")\n    String displayName;\n" +
+                               "    ROCKS_PROPERTY()\n    StringView key;\n    String plain;\n" +
+                               "private:\n    ROCKS_PROPERTY()\n    String hidden;\n};\n";
+            temporary.Write("Engine/Source/Runtime/World/Public/World/Item.h", reflected);
+            temporary.Write("Templates/Game/Source/Game/Public/Game/Item.h", reflected);
+            // 시험 소스·시험 fixture 모듈·Core 층·Developer는 LP2 대상이 아니다.
+            temporary.Write("Engine/Source/Runtime/World/Tests/Item.h", reflected);
+            temporary.Write("Engine/Source/Runtime/WorldTestFixtures/Public/Item.h", reflected);
+            temporary.Write("Core/Source/Runtime/Core/Public/Core/Item.h", reflected);
+            temporary.Write("Engine/Source/Developer/Tools/Public/Tools/Item.h", reflected);
+            LocalizationPolicyResult result = PolicyChecks.LocalizationPolicy(temporary.Root);
+            NoFailures(result.Failures);
+            string actual = string.Join(',', result.Warnings.Select(warning => $"{warning.Path}:{warning.Line}:{warning.Rule}"));
+            const string expected =
+                "Engine/Source/Runtime/World/Public/World/Item.h:3:localization-property-string," +
+                "Engine/Source/Runtime/World/Public/World/Item.h:9:localization-property-string," +
+                "Templates/Game/Source/Game/Public/Game/Item.h:3:localization-property-string," +
+                "Templates/Game/Source/Game/Public/Game/Item.h:9:localization-property-string";
+            Verify.That(actual == expected, $"LP2 warnings differ\nexpected: {expected}\nactual: {actual}");
+        });
+
+        suite.Add("Policy.LocalizationFixedFromValue", () =>
+        {
+            using TemporaryDirectory temporary = new();
+            const string good = "Text a = Text::FromValue(name);\n" +
+                                "Text b = Text::FromValue(StringView());\n" +
+                                "const StringView runtime = Make();\nText c = Text::FromValue(runtime);\n" +
+                                "Text d = Text::FromValue(builder.View());\n" +
+                                "// Text e = Text::FromValue(\"comment\");\n" +
+                                "void Show(const char* const label = \"Default\") {\n    Text f = Text::FromValue(label);\n}\n";
+            temporary.Write("Engine/Source/Runtime/World/Private/Good.cpp", good);
+            // 시험 소스·시험 fixture·벤치 프로그램은 리터럴을 실행 중 값 대역으로 쓸 수 있다.
+            const string literal = "Text t = Text::FromValue(\"Player One\");\n";
+            temporary.Write("Engine/Source/Runtime/World/Tests/WorldTests.cpp", literal);
+            temporary.Write("Engine/Source/Developer/WorldTestFixtures/Private/Fixture.cpp", literal);
+            temporary.Write("Programs/TextBench/Private/Main.cpp", literal);
+            temporary.Write("Programs/FoundationTests/Private/Main.cpp", literal);
+            temporary.Write("Programs/LaunchTests/Private/Main.cpp", literal);
+            temporary.Write("Templates/Game/Source/Game/Tests/GameTests.cpp", literal);
+            NoFailures(PolicyChecks.LocalizationPolicy(temporary.Root).Failures);
+
+            void ExpectOne(string label, string content, int line)
+            {
+                const string file = "Engine/Source/Editor/Shell/Private/Bad.cpp";
+                temporary.Write(file, content);
+                var failures = PolicyChecks.LocalizationPolicy(temporary.Root).Failures;
+                Verify.That(failures.Count == 1 && failures[0].Rule == PolicyChecks.LocalizationFixedFromValueRule &&
+                    failures[0].Line == line && failures[0].Path == file,
+                    $"fixed FromValue escaped audit: {label}\n{string.Join('\n', failures)}");
+                File.Delete(temporary.FilePath(file));
+            }
+
+            ExpectOne("literal", "void F() {\n    Show(Text::FromValue(\"Save\"));\n}\n", 2);
+            ExpectOne("u8 literal", "Text t = Text::FromValue(u8\"Save\");\n", 1);
+            ExpectOne("raw literal", "Text t = Text::FromValue(R\"(Save)\");\n", 1);
+            ExpectOne("string view of literal", "Text t = Text::FromValue(StringView(\"Save\"));\n", 1);
+            ExpectOne("constexpr constant", "constexpr StringView SaveLabel = \"Save\";\n\nText t = Text::FromValue(SaveLabel);\n", 3);
+            ExpectOne("const char pointer constant", "static const char* const Hint = \"Search\";\nText t = Text::FromValue(Hint);\n", 2);
+            ExpectOne("char array constant", "constexpr char Hint[] = \"Search\";\nText t = Text::FromValue( Hint );\n", 2);
+            ExpectOne("string view braces", "Text t = Text::FromValue(StringView{\"Save\"});\n", 1);
+            ExpectOne("brace-initialized constant", "constexpr StringView Hint{\"Search\"};\nText t = Text::FromValue(Hint);\n", 2);
+            ExpectOne("spread call", "Text t = Text::FromValue(\n    \"Save\");\n", 1);
+        });
+    }
+}

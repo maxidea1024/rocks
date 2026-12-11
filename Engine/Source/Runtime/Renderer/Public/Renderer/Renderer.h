@@ -6,6 +6,7 @@
 #include <Core/Memory/Allocator.h>
 #include <Core/Memory/UniquePtr.h>
 #include <Core/Result.h>
+#include <GraphicsTypes/Sampler.h>
 #include <RenderData/RenderIds.h>
 #include <RenderData/RendererFramePacket.h>
 #include <Renderer/ReflectionCapture.h>
@@ -342,6 +343,18 @@ public:
         return subsurfaceSamplingChannel_;
     }
 
+    // 장치 기본 이방성으로 줄 값이다(33.2절 — 설정 render.max_anisotropy, UE r.MaxAnisotropy).
+    // 호스트가 프레임마다 준다(RendererLaneScenes::SetMaxAnisotropy). RendererGpu가 장면 pass
+    // 앞에서 장치에 준다. 0(시작 값 — 주지 않음)이면 장치 값을 건드리지 않는다. 그래서 설정을
+    // 넘기는 호스트만 장치 전역 값을 정하고, 설정 없는 렌더러(시험·뷰포트)가 덮어쓰지 않는다.
+    void SetMaxAnisotropy(uint32 maxAnisotropy) noexcept {
+        maxAnisotropy_ = maxAnisotropy;
+    }
+
+    uint32 GetMaxAnisotropy() const noexcept {
+        return maxAnisotropy_;
+    }
+
     // 머티리얼 판정 문맥을 바꾸고 모든 머티리얼을 다시 판정한다(23.4절 개정 32 — 장치 형식·묶음
     // 판정·텍스처 상태 hook; null이면 문맥 없음, 모든 머티리얼이 Wait). 바뀐 판정은 다음
     // ApplyFrame이 모든 장면의 그리기 항목에 반영한다.
@@ -466,6 +479,7 @@ private:
     RenderSubsurfaceProfileTable subsurfaceProfiles_;
     SubsurfaceSamplingChannel subsurfaceSamplingChannel_ =
         SubsurfaceSamplingChannel::MaxMeanFreePath;
+    uint32 maxAnisotropy_ = 0;
     RenderMaterialTable materials_;
     // 장면 id 순서가 아니라 처음 본 순서다(찾기만 한다 — 적용은 packet 하나에 장면 하나).
     Array<UniquePtr<RenderScene>> scenes_;
