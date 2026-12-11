@@ -74,7 +74,7 @@ SE-R8의 파서 확장(새 kind와 Sparks 이름 키)은 LC4d에서 함께 했�
 |---|---|---|---|---|---|
 | SE-G1 | 입력 action과 phase 이벤트(Started·Triggered·Ongoing·Completed·Cancelled), action 사전 | 일부 | `InputActions` 모듈(IA1–IA5)에 phase 이벤트 다섯(`InputActions/ActionEvent.h` — Triggered·Started·Ongoing·Canceled·Completed)과 바인딩이 있다. 컴파일러용 action 사전 내보내기는 없다 | EI5 | 입력 상세안 21절, SL 10.4절 |
 | SE-G2 | Tag 사전과 `TagSet` | 없음 | Core·Engine 공개 헤더에 없다 | EI5 | SL 3.5절 |
-| SE-G3 | 지역화 `Text`와 catalog, `Loc` 리터럴의 컴파일 시 대조용 catalog 사전 | 일부 | `Localization/Text.h`·`Catalog.h`는 있다. 컴파일러용 사전 내보내기는 없다 | EI5 | SL 3.5절 |
+| SE-G3 | 지역화 `Text`와 catalog, `Loc` 리터럴의 컴파일 시 대조 | 컴파일러 끝 | `Loc`이 원문을 코드에 가져 catalog 사전 내보내기는 필요 없다(현지화 LD6·13장). 컴파일러는 현지화 서식 파서로 원문·인자를 대조한다(EI5b1). 실행 연결은 EI5b2–b4 | EI5 | SL 3.5절 |
 | SE-G4 | CVar 사전 내보내기와 스크립트 읽기 | 일부 | `Config` 모듈에 CVar 구현은 있다. 스크립트 노출은 함수 리플렉션 뒤(CVR8) | EI5 | CVarSystem 14.5절, SL 10.4절 |
 | SE-G5 | 물리 이벤트·`PrimitiveComponent`·`HitResult`·질의 | 일부 | `Physics`·`Collision` 모듈은 있다(PH2 — body 수명·step·Kinematic). 공개 헤더는 설정·`PhysicsWorldSubsystem`뿐이고 스크립트가 쓸 충돌 이벤트·`Hit`·질의 API는 없다 | EI5 | SL 10.4절, LevelScript 4절 |
 | SE-G6 | UI `WidgetController`·WidgetAsset schema | 설계만 | UiToolkit | EI5 | SL 10.4절 |

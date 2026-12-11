@@ -89,12 +89,14 @@ public:
     }
 
     // level에 저장할 navigation 데이터를 out에 쓴다(5.6절 — 편집기 저장이 부른다, out은 비운 뒤
-    // 채운다). 오류: NotReady(이 세션에서 navmesh를 짓지 않음 — 저장은 이전 byte를 그대로 쓴다),
-    // Unsupported(기본 구현), StaleHandle, OutOfMemory.
-    virtual Result<void> ExportLevelData(ObjectHandle level, Array<uint8>& out) noexcept {
+    // 채운다. 그 레벨에 경계 volume이 없어도 걷는 영역 없음 표지를 쓴다). 성공 값은 그 레벨 tile
+    // 가운데 아직 대기 중이거나 짓는 중인 좌표 수다(저장 쪽이 알린다). 오류: NotReady(이 세션에서
+    // navmesh를 짓지 않음 — 저장은 이전 byte를 그대로 쓴다), Unsupported(기본 구현), StaleHandle(이
+    // World의 Level이 아님), OutOfMemory.
+    virtual Result<uint32> ExportLevelData(ObjectHandle level, Array<uint8>& out) noexcept {
         (void)level;
         (void)out;
-        return Result<void>::Failure(ErrorCode::Unsupported);
+        return Result<uint32>::Failure(ErrorCode::Unsupported);
     }
 };
 

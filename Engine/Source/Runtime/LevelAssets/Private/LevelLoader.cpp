@@ -110,7 +110,7 @@ void OnBodyRead(void* context, const BulkReadResult& result) noexcept {
 struct LevelLoader::Request {
     explicit Request(Allocator& allocator) noexcept
         : types(allocator), subobjects(allocator), softCounter(allocator), buffer(allocator),
-          decoded(allocator) {
+          decoded(allocator), navigationBuffer(allocator), navigationDecoded(allocator) {
     }
 
     enum class State : uint8 {
@@ -118,7 +118,7 @@ struct LevelLoader::Request {
         WaitingAsset,
         // 에셋 callback이 왔다(lease 또는 assetError).
         AssetReady,
-        // sidecar 본문 읽기가 걸려 있다(readMark).
+        // sidecar 본문·navigation 데이터 읽기가 걸려 있다(readMark·navigationMark).
         Reading,
         // 검증이 걸려 있다(worker task의 끝 상태 — inline 검증은 validated로 바로 끝난다).
         Validating,
@@ -153,6 +153,18 @@ struct LevelLoader::Request {
     Array<uint8> buffer;
     Span<const uint8> stored{};
     Array<uint8> decoded;
+    // navigation 데이터(Navigation 5.6절 — 본문과 같은 배치·codec)다. 읽기·풀기에 실패하면
+    // Warning을 내고 데이터 없이 편입한다(navigationBytes가 빈다).
+    BulkDataRef navigation{};
+    WorldBodyCodec navigationCodec = WorldBodyCodec::None;
+    uint64 navigationRawBytes = 0;
+    StreamedBulk navigationStreamed;
+    BulkReadHandle navigationRead;
+    ReadMark navigationMark;
+    Array<uint8> navigationBuffer;
+    Span<const uint8> navigationStored{};
+    Array<uint8> navigationDecoded;
+    Span<const uint8> navigationBytes{};
     UniquePtr<WorldBodyStage> stage;
     WorkerTaskHandle validation;
     // inline 검증 결과다(worker 검증은 task 끝 상태가 결과다).
@@ -244,6 +256,11 @@ void LevelLoader::Deinitialize(World& world) noexcept {
         if (request.read.IsValid() && !request.readMark.IsDone()) {
             request.read.Cancel();
             request.readMark.WaitDone();
+        }
+
+        if (request.navigationRead.IsValid() && !request.navigationMark.IsDone()) {
+            request.navigationRead.Cancel();
+            request.navigationMark.WaitDone();
         }
 
         if (request.validation.IsValid()) {
@@ -403,7 +420,13 @@ void LevelLoader::Cancel(uint64 serial) noexcept {
     // 에셋 대기는 요청을 거둔다. 읽기는 취소를 요청한다(callback이 돌아와야 버퍼를 놓는다).
     request->ticket = LoadTicket();
     if (request->state == Request::State::Reading) {
-        request->read.Cancel();
+        if (request->read.IsValid()) {
+            request->read.Cancel();
+        }
+
+        if (request->navigationRead.IsValid()) {
+            request->navigationRead.Cancel();
+        }
     }
 }
 
@@ -434,7 +457,8 @@ LevelLoader::Request* LevelLoader::Find(uint64 serial) noexcept {
 }
 
 bool LevelLoader::Quiet(const Request& request) noexcept {
-    const bool reading = request.read.IsValid() && !request.readMark.IsDone();
+    const bool reading = (request.read.IsValid() && !request.readMark.IsDone()) ||
+                         (request.navigationRead.IsValid() && !request.navigationMark.IsDone());
     const bool validating = request.validation.IsValid() && !ValidationEnded(request).ended;
     return !reading && !validating;
 }
@@ -468,17 +492,33 @@ bool LevelLoader::Step(Request& request) noexcept {
 
             break;
         case Request::State::Reading:
-            if (!request.readMark.IsDone()) {
+            // 본문(sidecar면)과 navigation 데이터 읽기를 함께 기다린다.
+            if ((request.read.IsValid() && !request.readMark.IsDone()) ||
+                (request.navigationRead.IsValid() && !request.navigationMark.IsDone())) {
                 return false;
             }
 
-            if (request.readMark.error != ErrorCode::None) {
+            if (request.navigationRead.IsValid()) {
+                if (request.navigationMark.error != ErrorCode::None) {
+                    Log::Warning(LogLevelLoader,
+                                 "Level {Level} navigation data could not be read ({Error}); the "
+                                 "level is adopted without navigation data",
+                                 request.asset.value, ErrorCodeName(request.navigationMark.error));
+                } else {
+                    request.navigationStored = request.navigationBuffer.View();
+                }
+            }
+
+            if (request.read.IsValid() && request.readMark.error != ErrorCode::None) {
                 Fail(request, request.readMark.error);
             } else {
-                ROCKS_TRACE_MARK("LevelLoad {} body read {} bytes {} us", request.serial,
-                                 static_cast<uint64>(request.buffer.Size()),
-                                 MicrosecondsSince(request.readStartedAt));
-                request.stored = request.buffer.View();
+                if (request.read.IsValid()) {
+                    ROCKS_TRACE_MARK("LevelLoad {} body read {} bytes {} us", request.serial,
+                                     static_cast<uint64>(request.buffer.Size()),
+                                     MicrosecondsSince(request.readStartedAt));
+                    request.stored = request.buffer.View();
+                }
+
                 StartBody(request);
             }
 
@@ -533,6 +573,9 @@ void LevelLoader::StartRead(Request& request) noexcept {
         request.body = level.body;
         request.codec = level.bodyCodec;
         request.rawBytes = level.bodyRawBytes;
+        request.navigation = level.navigationData;
+        request.navigationCodec = level.navigationCodec;
+        request.navigationRawBytes = level.navigationRawBytes;
         if (!request.types.TryAppend(level.bodyTypes.View()) ||
             !request.subobjects.TryAppend(level.bodySubobjects.View())) {
             error = ErrorCode::OutOfMemory;
@@ -581,6 +624,8 @@ void LevelLoader::StartRead(Request& request) noexcept {
         Fail(request, error);
         return;
     }
+
+    StartNavigationRead(request, package);
 
     // sidecar 본문: 한 번 읽는다(worker callback은 표지만 세운다).
     auto streamed = manager_->OpenStreamedBulk(request.lease, request.body);
@@ -648,7 +693,82 @@ void LevelLoader::StartRead(Request& request) noexcept {
         return;
     }
 
+    if (request.navigationRead.IsValid()) {
+        request.state = Request::State::Reading;
+        return;
+    }
+
     StartBody(request);
+}
+
+void LevelLoader::StartNavigationRead(Request& request, ObjectHandle package) noexcept {
+    if (request.navigation.IsEmpty()) {
+        return;
+    }
+
+    // 실패는 Warning을 내고 데이터 없이 간다(navmesh 때문에 레벨 편입을 막지 않는다).
+    auto drop = [&](ErrorCode error) noexcept {
+        Log::Warning(LogLevelLoader,
+                     "Level {Level} navigation data could not be read ({Error}); the level is "
+                     "adopted without navigation data",
+                     request.asset.value, ErrorCodeName(error));
+        request.navigation = BulkDataRef{};
+        request.navigationBuffer.Clear();
+    };
+    auto streamed = manager_->OpenStreamedBulk(request.lease, request.navigation);
+    if (streamed) {
+        request.navigationStreamed = Move(streamed.Value());
+        if (auto sized = request.navigationBuffer.TryResize(
+                static_cast<usize>(request.navigationStreamed.Bytes()));
+            !sized) {
+            drop(sized.Error());
+            return;
+        }
+
+        auto read = request.navigationStreamed.Read(
+            0, Span<uint8>(request.navigationBuffer.Data(), request.navigationBuffer.Size()),
+            BulkReadPriority::Normal, &OnBodyRead, &request.navigationMark);
+        if (!read) {
+            drop(read.Error());
+            return;
+        }
+
+        request.navigationRead = Move(read.Value());
+        return;
+    }
+
+    if (streamed.Error() != ErrorCode::Unsupported) {
+        drop(streamed.Error());
+        return;
+    }
+
+    // 패키지 안 bulk(본문과 같다 — lease가 쥐는 동안 span이 바뀌지 않는다).
+    ErrorCode error = ErrorCode::None;
+    auto opened = manager_->With(request.lease, [&](ObjectHandle) noexcept {
+        ObjectRegistry& registry = manager_->Registry();
+        auto owner = registry.Resolve<Package>(registry.OwnerAccess(), package);
+        if (!owner) {
+            error = owner.Error();
+            return;
+        }
+
+        auto value = owner.Value().Get();
+        if (!value) {
+            error = value.Error();
+            return;
+        }
+
+        auto bytes = value.Value()->BulkBytes(request.navigation);
+        if (!bytes) {
+            error = bytes.Error();
+            return;
+        }
+
+        request.navigationStored = bytes.Value();
+    });
+    if (!opened || error != ErrorCode::None) {
+        drop(opened ? error : opened.Error());
+    }
 }
 
 void LevelLoader::StartBody(Request& request) noexcept {
@@ -660,6 +780,21 @@ void LevelLoader::StartBody(Request& request) noexcept {
                    request.asset.value, ErrorCodeName(bytes.Error()));
         Fail(request, bytes.Error());
         return;
+    }
+
+    // navigation 데이터를 푼다(본문과 같은 codec 규칙 — 실패는 Warning 뒤 데이터 없음).
+    if (!request.navigationStored.IsEmpty()) {
+        auto navigation = DecodeWorldBodyBytes(request.navigationCodec, request.navigationRawBytes,
+                                               MaxLevelBodyBytes, request.navigationStored,
+                                               request.navigationDecoded);
+        if (navigation) {
+            request.navigationBytes = navigation.Value();
+        } else {
+            Log::Warning(LogLevelLoader,
+                         "Level {Level} navigation data could not be decoded ({Error}); the level "
+                         "is adopted without navigation data",
+                         request.asset.value, ErrorCodeName(navigation.Error()));
+        }
     }
 
     WorldBodyLoadOptions options;
@@ -750,6 +885,7 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     adopt.levelInstanceGuid = request.options.levelInstanceGuid;
     adopt.levelAsset = request.asset;
     adopt.keepAlive = UniquePtr<LevelKeepAlive>(Move(keepAlive.Value()));
+    adopt.navigationData = request.navigationBytes;
     // 편입이 실패하면 keepAlive(lease)는 adopt에 남아 여기서 놓인다.
     LevelBodyAdoptChecks checks;
     checks.cookedLoad = true;
@@ -759,6 +895,10 @@ void LevelLoader::FinishAdopt(Request& request) noexcept {
     request.buffer.Clear();
     request.decoded.Clear();
     request.stored = {};
+    request.navigationBuffer.Clear();
+    request.navigationDecoded.Clear();
+    request.navigationStored = {};
+    request.navigationBytes = {};
     if (!adopted) {
         Fail(request, adopted.Error());
         return;

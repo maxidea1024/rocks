@@ -19,7 +19,7 @@ Compilation::Compilation(Allocator& allocator, const SourceSet& sources) noexcep
       signatureParameters_(allocator), symbolBases_(allocator), nodeSymbols_(allocator),
       nodeTypes_(allocator), exprTypes_(allocator), nodeBase_(allocator), sortedModules_(allocator),
       sortedFirst_(allocator), sortedCount_(allocator), irDumps_(allocator), bytecode_(allocator),
-      lowered_(allocator), pendingIds_(allocator), symbolIds_(allocator),
+      lowered_(allocator), pendingIds_(allocator), locTexts_(allocator), symbolIds_(allocator),
       subobjectSymbols_(allocator) {
 }
 

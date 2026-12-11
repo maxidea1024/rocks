@@ -183,9 +183,12 @@ public:
     // 프로젝트 manifest(게임 Editor 빌드가 쓴 게임 모듈 행 — Docs/Design/RocksStrata 30.4절 2)를
     // 이 로더 표 뒤에 붙인다. manifestPath(절대 경로, UTF-8)를 TryCreateFromManifest와 같은 규칙으로
     // 해석하되 프로젝트 manifest 규칙을 더한다: 최상위 키 targetPlugins를 더한 일곱, 머리
-    // 값(buildId·engineVersion·toolchainFingerprint)이 실행 파일 manifest와 같음, 빈 plugins, 호스트
-    // 행 없음, 모든 order가 기존 최대 order보다 큼, 이름이 기존 행과 겹치지 않음, 의존은 기존 행이나
-    // 앞선 붙인 행. 그다음 붙인 행만 Prepare(OS 적재·진입 기술)하고 표를 기존 행 + 붙인 행으로
+    // 값(buildId·engineVersion·toolchainFingerprint)이 실행 파일 manifest와 같음, plugins 항목은
+    // { name, manifest, root }(root "Engine"은 실행 파일 manifest가 같은 이름·경로로 이미 실은 엔진
+    // 플러그인 — 읽지 않음, "Project"는 프로젝트 manifest 폴더의 부모 + "Plugins/…"의 플러그인
+    // manifest — 그 행도 붙인다), 호스트 행 없음, 모든 order가 기존 최대 order보다 큼, 이름이 기존
+    // 행과 겹치지 않음, 의존은 기존 행이나 앞선 붙인 행. 그다음 붙인 행만 Prepare(OS 적재·진입
+    // 기술)하고 표를 기존 행 + 붙인 행으로
     // 바꾼다. 이후 StartPhase·Load·Table·EntryAt이 붙인 행을 포함한다.
     //
     // 전부 또는 아무것도: 실패하면 붙이며 연 라이브러리를 닫고 표는 붙이기 전 그대로다(호출자는

@@ -1,7 +1,8 @@
 // 레벨 navigation 데이터 붙이기 시험이다(Docs/Design/Navigation 5.4·5.5절 NV5a2): 편입한 레벨
 // 데이터가 형상 빌드를 대신함(BeginPlay에 짓지 않음, Rebuild 거부, 떼면 미상주 좌표), 형상·레벨
 // tile 쌓기와 되돌리기(맨 위·가운데 떼기), 자리 키우기, Static Game World만 붙임(Dynamic·Editor·
-// ModifiersOnly), 쓸 수 없는 데이터(손상·모르는 agent·다른 설정), 데이터 없는 레벨 Warning.
+// ModifiersOnly), 쓸 수 없는 데이터(손상·모르는 agent·다른 설정), 데이터 없는 레벨 Warning(빌드
+// 전·후), 원점이 다른 레벨 재배치, 저장 쪽 ExportLevelData 왕복과 걷는 영역 없음 표지.
 #include "NavTestGeometry.h"
 
 #include <Config/Tests/ConfigTestSupport.h>
@@ -183,15 +184,16 @@ struct AttachFixture {
         return placed && placed.Value();
     }
 
-    // 왼쪽·오른쪽 바닥, 반 폭 bridgeHalfY인 다리, 그것을 덮는 경계 volume이다.
-    bool AddFloors(double bridgeHalfY) noexcept {
+    // 왼쪽·오른쪽 바닥, 반 폭 bridgeHalfY인 다리, 그것을 덮는 경계 volume이다(offset만큼 옮김).
+    bool AddFloors(double bridgeHalfY, const Vec3d& offset = Vec3d::Zero()) noexcept {
         const Vec3d floorHalf(FloorHalfX, FloorHalfY, SlabHalfZ);
-        return AddBox(Vec3d(-FloorCenterX, 0.0, -SlabHalfZ), floorHalf) &&
-               AddBox(Vec3d(FloorCenterX, 0.0, -SlabHalfZ), floorHalf) &&
-               AddBox(Vec3d(0.0, 0.0, -SlabHalfZ), Vec3d(BridgeHalfX, bridgeHalfY, SlabHalfZ)) &&
+        return AddBox(offset + Vec3d(-FloorCenterX, 0.0, -SlabHalfZ), floorHalf) &&
+               AddBox(offset + Vec3d(FloorCenterX, 0.0, -SlabHalfZ), floorHalf) &&
+               AddBox(offset + Vec3d(0.0, 0.0, -SlabHalfZ),
+                      Vec3d(BridgeHalfX, bridgeHalfY, SlabHalfZ)) &&
                world
                    ->SpawnActor<NavMeshBoundsVolume>(
-                       SpawnParams::At(Transform(Quatd::Identity(), Vec3d::Zero(), VolumeScale)))
+                       SpawnParams::At(Transform(Quatd::Identity(), offset, VolumeScale)))
                    .IsOk();
     }
 
@@ -283,9 +285,9 @@ Array<uint8> BridgeData(double bridgeHalfY, StringView layer = {},
         agentName);
 }
 
-bool Crosses(NavigationSystem& navigation) noexcept {
-    const NavPathResult path =
-        navigation.FindPath(PathQuery({-PathEndX, 0.0, 0.0}, {PathEndX, 0.0, 0.0}));
+bool Crosses(NavigationSystem& navigation, const Vec3d& offset = Vec3d::Zero()) noexcept {
+    const NavPathResult path = navigation.FindPath(
+        PathQuery(offset + Vec3d(-PathEndX, 0.0, 0.0), offset + Vec3d(PathEndX, 0.0, 0.0)));
     return path.result == NavQueryResult::Success && !path.partial;
 }
 
@@ -308,6 +310,10 @@ NavTileCoord TileAt(const NavMesh& navMesh, const Vec3d& point, double tileWidth
 
 // 기본 tile 너비(cm — trunc(1000 / 19) × 19)다.
 constexpr double DefaultTileWidth = 988.0;
+// 둘째 레벨 장면의 위치다(cm — X·Y는 tile 격자, Z는 cell 높이 10의 배수라 원점 차이가 맞는다).
+const Vec3d ShiftedLevel(4.0 * DefaultTileWidth, -2.0 * DefaultTileWidth, 500.0);
+// 투영 높이 허용 오차다(cm — detail mesh 높이 오차보다 넉넉하다).
+constexpr double HeightTolerance = 20.0;
 
 } // namespace
 
@@ -553,6 +559,119 @@ TEST(NavLevelAttach_WarnsLevelsWithoutData) {
     REQUIRE(fixture.AddFloors(WideBridge));
     REQUIRE(!fixture.AdoptLevel(Span<const uint8>()).IsNull());
     REQUIRE(fixture.world->BeginPlay());
+    CHECK(warnings.Count() == 0u);
+}
+
+TEST(NavLevelAttach_WarnsPackageLevelsAfterBuild) {
+    // 형상 빌드 뒤 편입한 데이터 없는 패키지 레벨은 바로 알린다(Static은 다시 짓지 않는다). 코드로
+    // 만든 레벨은 알리지 않는다.
+    const AssetId package{Guid{LevelAssetHigh, 2}};
+    CapturedWarnings warnings("has no usable navigation data");
+    REQUIRE(warnings.ready);
+    LogInstallScope installed(warnings.logs);
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    REQUIRE(fixture.AddFloors(WideBridge));
+    REQUIRE(fixture.world->BeginPlay());
+    REQUIRE(fixture.Navigation().BuildCount() == 1u);
+    REQUIRE(!fixture.AdoptLevel(Span<const uint8>()).IsNull());
+    CHECK(warnings.Count() == 0u);
+    REQUIRE(!fixture.AdoptLevel(Span<const uint8>(), package).IsNull());
+    CHECK(warnings.Count() == 1u);
+    CHECK(fixture.Navigation().BuildCount() == 1u);
+}
+
+TEST(NavLevelAttach_RebasesLevelOrigins) {
+    // 원점이 X·Y·Z 모두 다른 두 레벨 데이터를 한 navmesh에 붙인다(둘째는 첫째 원점으로 옮긴다).
+    const Array<uint8> home = BridgeData(WideBridge);
+    const Box<double> shiftedBox(FloorsBox.min + ShiftedLevel, FloorsBox.max + ShiftedLevel);
+    const Array<uint8> shifted = LevelData(shiftedBox, [](AttachFixture& f) noexcept {
+        return f.AddFloors(WideBridge, ShiftedLevel);
+    });
+    REQUIRE(!home.IsEmpty());
+    REQUIRE(!shifted.IsEmpty());
+    Result<NavLevelData> homeData = NavLevelData::Open(home.View());
+    Result<NavLevelData> shiftedData = NavLevelData::Open(shifted.View());
+    REQUIRE(homeData);
+    REQUIRE(shiftedData);
+    const Vec3d delta =
+        shiftedData.Value().Agents()[0].origin - homeData.Value().Agents()[0].origin;
+    CHECK(delta.x != 0.0);
+    CHECK(delta.y != 0.0);
+    CHECK(delta.z != 0.0);
+
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    NavigationSystem& queries = *fixture.world->GetNavigationSystem();
+    const ObjectHandle first = fixture.AdoptLevel(home.View());
+    const ObjectHandle second = fixture.AdoptLevel(shifted.View());
+    REQUIRE(!first.IsNull());
+    REQUIRE(!second.IsNull());
+    CHECK(navigation.AttachedLevelCount() == 2u);
+    CHECK(Crosses(queries));
+    CHECK(Crosses(queries, ShiftedLevel));
+    Result<NavLocation> projected = navigation.ProjectPoint(ShiftedLevel);
+    REQUIRE(projected);
+    CHECK(math::Abs(projected.Value().location.z - ShiftedLevel.z) < HeightTolerance);
+
+    // 첫째를 떼도 옮겨 붙인 둘째는 그대로다.
+    REQUIRE(fixture.world->DestroyLevel(first));
+    CHECK(!Crosses(queries));
+    CHECK(Crosses(queries, ShiftedLevel));
+}
+
+TEST(NavLevelAttach_ExportRoundTrip) {
+    // 형상으로 지은 Static World가 레벨 데이터를 쓰고, 다른 World가 그것을 붙여 같은 tile을 얻는다.
+    AttachFixture source;
+    REQUIRE(source.ready);
+    NavigationWorldSubsystem& built = source.Navigation();
+    REQUIRE(source.AddFloors(WideBridge));
+    SystemAllocator allocator;
+    Array<uint8> bytes(allocator);
+    // 짓기 전에는 NotReady다.
+    Result<uint32> early = built.ExportLevelData(source.world->PersistentLevel(), bytes);
+    CHECK(!early);
+    if (!early) {
+        CHECK(early.Error() == ErrorCode::NotReady);
+    }
+
+    REQUIRE(source.world->BeginPlay());
+    Result<uint32> exported = built.ExportLevelData(source.world->PersistentLevel(), bytes);
+    REQUIRE(exported);
+    CHECK(exported.Value() == 0u);
+    REQUIRE(!bytes.IsEmpty());
+
+    // 경계 volume이 없는 레벨은 걷는 영역 없음 표지(agent마다 상자 0)를 쓴다.
+    auto empty = source.world->CreateLevel("NavNoAreaLevel");
+    REQUIRE(empty);
+    Array<uint8> noArea(allocator);
+    REQUIRE(built.ExportLevelData(empty.Value(), noArea));
+    Result<NavLevelData> marker = NavLevelData::Open(noArea.View());
+    REQUIRE(marker);
+    REQUIRE(marker.Value().Agents().Size() == 1u);
+    CHECK(marker.Value().Agents()[0].boxes.IsEmpty());
+    CHECK(marker.Value().Agents()[0].tiles.IsEmpty());
+
+    CapturedWarnings warnings("has no usable navigation data");
+    REQUIRE(warnings.ready);
+    LogInstallScope installed(warnings.logs);
+    AttachFixture fixture;
+    REQUIRE(fixture.ready);
+    NavigationWorldSubsystem& navigation = fixture.Navigation();
+    // 영역 없음 표지는 붙일 것이 없고 데이터 모드에도 들지 않는다(Warning 없음).
+    const AssetId package{Guid{LevelAssetHigh, 3}};
+    REQUIRE(!fixture.AdoptLevel(noArea.View(), package).IsNull());
+    CHECK(navigation.AttachedLevelCount() == 0u);
+    const ObjectHandle level = fixture.AdoptLevel(bytes.View());
+    REQUIRE(!level.IsNull());
+    CHECK(navigation.AttachedLevelCount() == 1u);
+    CHECK(SameBytes(TileBytes(navigation.AgentNavMesh(0)), TileBytes(built.AgentNavMesh(0))));
+    CHECK(Crosses(*fixture.world->GetNavigationSystem()));
+    // 같은 레벨에 다시 붙이라고 하면 Warning을 내고 무시한다.
+    navigation.OnLevelAdopting(level, bytes.View());
+    CHECK(navigation.AttachedLevelCount() == 1u);
+    REQUIRE(!fixture.AdoptLevel(noArea.View(), package).IsNull());
     CHECK(warnings.Count() == 0u);
 }
 

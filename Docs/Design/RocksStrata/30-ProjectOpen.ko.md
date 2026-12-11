@@ -1,6 +1,6 @@
 ## 30. 프로젝트 열기(ST7 상세 설계)
 
-ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 6(2026-12-11 — ST7a1·ST7a2·ST7b1 구현).
+ST7(09장)의 기준이다. 설치 SDK의 Rocks Strata가 게임 프로젝트를 열면 게임·프로젝트 플러그인 모듈을 적재한다. 그러면 게임 모듈의 리플렉션 타입이 Inspector·Asset Browser에 보인다. 빌드 목록이 다르면 `Incompatible`로 멈추고 "다시 빌드"를 안내한다. 상태: 개정 7(2026-12-11 — ST7a1·ST7a2·ST7b1·ST7a3 구현).
 
 ### 30.1 확인한 사실
 
@@ -92,6 +92,7 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - SDK manifest의 구성 항목에 `Editor`(없으면 null)를 더한다: 타깃 이름, 실행 파일·실행 파일 manifest 경로, `buildId`·엔진 버전·툴체인 지문·최대 `order`(실행 파일 manifest에서 읽음), 모듈 선언 목록(라이브러리는 Windows import 라이브러리·macOS 공유 라이브러리).
    - 실행 파일 manifest의 `plugins`는 Editor 타깃이 켠 엔진 플러그인이다(엔진 전용 시작에서 쓰는 목록).
    - 프로젝트 manifest는 그 플러그인 manifest를 `root: "Engine"`으로 가리킨다. SDK에 없는 엔진 플러그인을 켠 프로젝트는 게임 Editor 빌드 오류다(30.7절).
+   - Editor 변형 항목에 `Plugins`(`[{ name, manifest }]`, 실행 파일 manifest `plugins` 그대로 — 경로는 실행 파일 manifest 폴더 기준)를 더한다(ST7a3). 게임 Editor 빌드가 이 목록으로 엔진 항목을 쓴다. SDK `ManifestVersion` 17이다.
    - 검증(`InstalledSdk.Verify`)은 Editor 변형 파일 목록·크기·manifest 머리를 대조한다.
    - 나를 수 있는 모듈 규칙은 두 변형이 같다. 외부 prebuilt 라이브러리와 원시 link 인자를 선언한 모듈은 거부한다(ABI·배포 규칙이 없다). 원시 compile 인자는 받는다. 그 모듈 자기 번역 단위에만 쓰이고 소비 모듈에 전파되지 않으므로(저장소 빌드와 같다) 이미 컴파일한 라이브러리를 나르면 된다. Editor 타깃이 닿는 서드파티 Sodium(`compileArguments`)이 그 경우다.
 2. **로더 붙이기(ST7b1 — STD120).** 새 API는 `ModuleLoader::TryAttachManifest(StringView manifestPath, ModuleLoadReport&)`다.
@@ -99,7 +100,11 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
    - 해석은 3.15절과 같다(머리 → `plugins` → 플러그인 manifest). 붙이는 manifest의 `buildId`·엔진 버전·툴체인 지문이 실행 파일 manifest와 다르면 `Incompatible`이다(MD13).
    - 붙인 행은 기존 행 뒤에 자기 `order` 순서로 놓는다. 의존은 기존 행이나 앞선 붙인 행이어야 한다(아니면 `Incompatible`). 이름이 기존 행과 겹쳐도 `Incompatible`이다.
    - 붙인 행의 `order`는 모두 기존 행의 최대 `order`보다 커야 한다(빌드가 그 값 + 1부터 매긴다 — 아니면 `Incompatible`). 호스트 행이 있으면 `Incompatible`이다.
-   - 프로젝트 manifest의 최상위 키는 실행 파일 manifest의 여섯 키에 `targetPlugins`를 더한 일곱이다. `targetPlugins`는 `{ name, enabled }` 배열이다(이름은 C 식별자, 겹치지 않음). 대조(ST7b2)가 읽기 전에도 모양은 붙이기가 본다. `plugins`는 ST7b1에서 비어 있어야 한다(`root` 해석은 ST7a3 — 빌드도 그때까지 프로젝트 플러그인 모듈을 거부한다).
+   - 프로젝트 manifest의 최상위 키는 실행 파일 manifest의 여섯 키에 `targetPlugins`를 더한 일곱이다. `targetPlugins`는 `{ name, enabled }` 배열이다(이름은 C 식별자, 겹치지 않음). 대조(ST7b2)가 읽기 전에도 모양은 붙이기가 본다.
+   - `plugins` 항목은 키 셋 `{ name, manifest, root }`다(ST7a3). 경로 모양은 3.15절과 같다(`../Plugins/<폴더>/Binaries/<Platform>/<프로젝트 manifest 파일 이름>`).
+     - `root: "Engine"`: 실행 파일 manifest `plugins`에 같은 이름·같은 `manifest` 문자열의 항목이 있어야 한다(아니면 `Incompatible` — SDK Editor 변형이 싣지 않은 엔진 플러그인). 파일을 읽지 않고 행을 더하지 않는다. 그 행은 이미 기존 표에 있다.
+     - `root: "Project"`: 프로젝트 manifest 폴더의 부모에 `Plugins/…`를 붙여 플러그인 manifest를 읽는다. 플러그인 manifest 규칙은 3.15절과 같다(키 여섯, 빈 `plugins`, 호스트 행 없음, 머리 값이 프로젝트 manifest와 같음). 그 행도 붙인 행 규칙(order·이름·의존)을 따른다.
+     - 실행 파일 manifest의 `plugins` 항목에 `root`가 있으면 `Incompatible`이다(키 둘).
    - report 코드 둘을 더한다: `InvalidState`(이미 시작한 모듈이나 발급한 lease가 있다 — 표를 바꾸면 기록 주소가 바뀐다), `NotSupported`(manifest 로더가 아니다 — 정적 표 로더·Monolithic).
    - `Prepare`는 붙인 행만 연다. 실패하면 붙이며 연 라이브러리를 모두 닫고 표를 붙이기 전으로 되돌린다(전부 또는 아무것도). 그래서 STD124의 엔진 전용 계속이 깨끗하다.
    - 설정 등록(MD22)은 `HostSettings::Initialize`가 표 전체를 돌므로 붙인 행도 들어간다. 붙이기가 Launch에서 그보다 앞서기 때문이다.
@@ -125,7 +130,10 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
      - `NativeBuildRequest.ModularBase`: `{ BuildId, EngineVersion, ToolchainFingerprint, FirstOrder, TargetPlugins }`. `LinkType`이 Modular일 때만 받고, 대상(`Targets`)에서 닿는 실행 파일 모듈·플러그인 모듈이 있으면 입력 오류다(게임 Editor 요청에는 같은 프로젝트의 Game 타깃 실행 모듈도 들어 있지만 Editor 대상에서 닿지 않으므로 받는다). `PrebuiltShared` 모듈은 이 칸이 있을 때만 받는다(지금 거부를 이 경우만 푼다). 값 모양(32자 소문자 16진 `buildId`, `주.부.수` 엔진 버전, 64자 소문자 16진 지문, 1 이상 `FirstOrder`, 겹치지 않는 플러그인 이름)도 입력 검사가 본다.
      - 호스트 타깃 이름(SDK Editor 타깃, `RocksStrata`)은 `TargetName`에 둔다(필수 — 두 칸에 같은 값을 두지 않는다). 공유 라이브러리 이름과 manifest 파일 이름이 그것을 접두로 쓴다.
      - `PrebuiltShared` 모듈은 서드파티가 아니고, 소스(손으로 쓴·생성·리플렉션·ISPC)가 없으며, `PrebuiltLibraries`가 있어야 한다. 헤더만 있는 SDK 모듈(라이브러리 없음)은 `PrebuiltShared`가 아니다(API 매크로가 빈 값이다).
-     - 프로젝트 플러그인 모듈은 ST7a3까지 확장 빌드에서 입력 오류다(`plugins` 뿌리 구분이 그 단계다).
+     - 프로젝트 플러그인 모듈(ST7a3)은 보통 Modular와 같이 플러그인 binaries 폴더(`<출력>/Plugins/<폴더>/Binaries/<Platform>/`)에 링크하고, 행은 플러그인마다 그 폴더의 같은 이름 manifest에 싣는다. 번호는 실행 파일 쪽 행과 이어서 `FirstOrder`부터 모듈 표 순서다. 프로젝트 manifest `plugins`에 `root: "Project"` 항목으로 가리킨다. 플러그인 manifest는 머리가 바탕 값이고 `targetPlugins`가 없다.
+     - `ModularBase`에 `EnginePlugins`(`[{ Name, Manifest }]`)를 더한다. 프로젝트 manifest `plugins`에 `root: "Engine"` 항목으로 싣는다. 입력 검사: 이름이 겹치지 않고 빌드하는 플러그인 이름과도 겹치지 않으며, 경로는 3.15절 모양(`../Plugins/…/Binaries/<Platform>/<manifest 파일 이름>`)이다. 항목 순서는 이름 순서다(엔진·프로젝트를 합쳐).
+     - 엔진 플러그인 해석(`GamePlanning.Layout`, Editor 타깃만): SDK `Engine/Plugins`의 기술자를 프로젝트 플러그인과 함께 찾아 켤 플러그인을 푼다(입력 순서는 지금 규칙 — 타깃 참조, 프로젝트 기술자, `enabledByDefault`, 의존). 엔진 플러그인은 미리 빌드한 플러그인이다: 그 모듈은 규칙이 없어도 되고(SDK 모듈 선언이 대신한다) 빌드 대상에 더하지 않는다. 켠 엔진 플러그인 가운데 이번 문맥에 들어가는 모듈이 있는 것은 SDK Editor 변형 `Plugins`에 있어야 하고 그 모듈이 Editor 변형 모듈 선언에 있어야 한다(아니면 오류 — Editor 타깃에서 켜고 SDK를 다시 내보내라는 안내). 끈 엔진 플러그인의 모듈을 게임 모듈이 쓰면 지금처럼 "켜지지 않음" 오류다.
+     - Game 타깃 게임 빌드는 엔진 플러그인을 보지 않는다(지금과 같다 — SDK Game 변형은 엔진 플러그인을 싣지 않는다, 30.7절).
      - 빌드 정보 TU·모듈 표 TU는 만들지 않는다(실행 파일이 없다 — 빌드 정보는 SDK Core 공유 라이브러리의 것을 쓴다).
      - manifest는 확장 쓰기다. 경로는 `<출력>/bin/<TargetName 파일 이름>`, 머리는 `ModularBase` 값 그대로(재사용·새 GUID 없음)다. 행은 대상에서 닿는 진입점 모듈 중 `PrebuiltShared`가 아닌 것을 모듈 표 순서로 놓고 `FirstOrder`부터 번호를 매긴다. 의존에는 SDK 모듈 이름이 그대로 들어간다(로더가 합친 표에서 찾는다). 호스트 행은 없다. 최상위 `targetPlugins`를 싣는다.
      - macOS는 SDK 공유 라이브러리를 install name(`@rpath/<파일>`)으로 링크한다. 로더가 의존을 먼저 적재하므로 dyld가 이미 적재한 이미지로 맞춘다(3.15절과 같다). SDK 폴더 rpath는 넣지 않는다(프로젝트·SDK 위치가 서로 독립이어야 한다).
@@ -179,11 +187,14 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
   - Editor 변형 SDK 조립(파일 목록·manifest·`variants`, `--variants` 파싱·플랫폼 거부)
   - 게임 Editor 타깃 planning(Editor 변형 없음 오류, `LinkType` 고정, 공유 환경 위반 표, Editor 타깃 둘 오류)
   - 프로젝트 manifest(`root`·`targetPlugins`·`order` 시작값, 실행 파일 manifest에 새 키 거부)
+  - 확장 빌드의 플러그인 모듈(ST7a3): 플러그인 binaries 폴더 링크, 플러그인 manifest(바탕 머리·이어지는 order·`targetPlugins` 없음), 프로젝트 manifest `plugins`의 `Engine`·`Project` 항목 이름 순서, `EnginePlugins` 입력 검사(중복·빌드 플러그인과 겹침·경로 모양)
+  - 게임 Editor planning의 엔진 플러그인(ST7a3): 기본 활성 엔진 플러그인이 엔진 항목이 됨, SDK에 없는 엔진 플러그인을 켜면 오류, 끈 엔진 플러그인 모듈 사용 오류
   - 템플릿 복사(`new-project`가 모듈 둘·타깃 둘 이름을 바꿈)
   - 통합 시험 하나: Development SDK(Editor 변형) export → 템플릿 프로젝트 생성 → Editor 타깃 빌드 → SDK Strata `--self-test <프로젝트>` 통과. Windows 먼저, macOS는 CI 행렬에 같은 행.
 - 로더(`ModuleLoaderTests`, manifest 파일 fixture):
   - 붙이기 양성
   - 음성: 시작 뒤 붙이기, 다른 스레드, `buildId` 불일치, 이름 겹침, 앞 행이 아닌 의존, `root` 경로 모양
+  - `root`(ST7a3): `Engine` 항목이 실행 파일 manifest에 없거나 경로가 다름, `root` 값이 틀림·없음, 실행 파일 manifest 항목의 `root`, `Project` 플러그인 manifest의 머리 불일치·호스트 행·order 범위, 양성(엔진 항목은 행을 더하지 않고 프로젝트 플러그인 행은 그 폴더에서 연다)
   - 되돌리기: 붙이기 중 라이브러리 실패 뒤 표·열린 라이브러리가 붙이기 전과 같음
   - 설정 등록이 붙인 행까지 돈다
 - `Projects`(C++):
@@ -224,6 +235,8 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 - 엔진 저장소에서 빌드한 Strata(SDK 아님)는 프로젝트의 게임 모듈을 적재하지 못한다. 프로젝트 manifest의 `buildId`가 SDK 것이기 때문이다. 이 경우 실패 창은 다시 빌드 대신 "SDK의 Strata로 여세요"를 보인다.
 - `.rocksproject` 파일 연결(두 번 눌러 Strata로 열기 — `ShellRegistration.cs`)은 ST7c 뒤 후속이다.
 - SDK Editor 변형은 Editor 타깃이 켠 엔진 플러그인만 싣는다(UE 설치 엔진은 모두 싣는다). 다른 엔진 플러그인을 쓰려면 Editor 타깃에서 켜고 SDK를 다시 내보낸다. 엔진 플러그인 전부를 싣는 변형은 후속이다.
+- SDK Game 변형은 엔진 플러그인을 싣지 않고, Game 타깃 게임 빌드는 엔진 플러그인 기술자를 보지 않는다(ST7a3은 Editor 타깃만 푼다). 그래서 프로젝트 기술자가 엔진 플러그인을 참조하면 Game 타깃 빌드는 "unknown plugin" 오류다. Game 변형의 엔진 플러그인은 후속이다.
+- 실행 파일 manifest가 실은 엔진 플러그인 가운데 프로젝트가 켜지 않은 것도 적재된다(실행 파일 manifest가 먼저 정한다). 프로젝트가 끈 엔진 플러그인을 내리는 일은 후속이다(UE도 설치 에디터는 실행 파일 receipt 목록으로 켠다).
 - SDK Strata를 엔진 전용으로 실행하면 저장 폴더가 SDK 안 `Engine/Saved`다(ST7a1 실행에서 self-test 캡처·`AssetTrash`가 거기 생겼다). UE 설치 엔진은 사용자 폴더(`FPaths::EngineUserDir` — `%LOCALAPPDATA%/UnrealEngine/<버전>/Saved`)에 쓴다. 설치 SDK 판정과 사용자 저장 폴더는 후속이다(프로젝트를 연 실행은 프로젝트 `Saved`라 해당하지 않는다).
 - 셰이더 도구(DXC 등)는 지금처럼 사용자 third-party 저장소에서 찾는다. SDK를 다른 컴퓨터로 옮기는 배포 묶음은 SDK 배포 단계(ProjectFiles 10장)의 일이다.
 
@@ -252,3 +265,4 @@ RocksStrata.exe (SDK Configurations/<구성>/Editor/bin)
 | 4 | 2026-12-11 | ST7a2b 착수 확인을 반영했다. 게임 빌드·IDE 빌드·clean은 규칙을 읽기 전에 타깃 이름으로 출력 폴더를 정하므로, Editor 출력만 타깃 이름과 무관하게 두지 않는다. STD121을 고쳐 Editor 타깃 이름을 `<프로젝트>Editor`(UE 관례)로 정하고 출력은 보통 규칙을 따른다. 빌드 CLI `--editor`는 필요 없어 뺐다(다시 빌드는 `--target <프로젝트>Editor`). IDE 계획의 구성 거르기를 적었다. 템플릿 실행 파일 이름이 실행 모듈 이름(`…Launch`)으로 바뀌지 않게 `ExecutableName`을 더했다(STD127). 확장 빌드의 실행 모듈·플러그인 모듈 거부는 대상에서 닿는 모듈만 본다 |
 | 5 | 2026-12-11 | ST7a2 완료와 ST7b1 착수 확인을 반영했다. 템플릿 Editor 빌드는 에디터 표기 검사(RMC3401)를 받으므로 템플릿 필드에 `Edit`을 둔다. `Projects` 모듈을 ST7b1에서 만들고 `ResolveProjectArgument`·`FindProjectFrom`을 HostConfig에서 옮긴다(Launch 부트 폐포를 가볍게). 붙이기의 `order`·호스트 행·`targetPlugins`·빈 `plugins` 규칙과 report 코드 `InvalidState`·`NotSupported`, Launch 단계 `Launch.Project`·`projectOpenFailureExitCode`·manifest 경로·실패 처리(unattended 13), 인자 둘 이상의 코드 12 통합을 적었다 |
 | 6 | 2026-12-11 | ST7b1 구현 확인을 반영했다. 붙이기 해석은 `ParseModuleManifests`에 기존 표(base)를 주는 같은 경로다(머리 값·최대 `order`를 기존 표가 기억한다). 로더는 합친 표(기존 행 + 붙인 행)로 기록을 다시 만들고 `AttachedModuleCount()`로 붙인 행 수를 알린다. 붙이기는 한 번이고 단계를 돈 뒤·Load 중·엔진 묶음 사용 중도 `InvalidState`다. `ProjectDescriptor`는 모듈 기본 할당자를 쓰고(공개 인자 없음) 실패 이유를 `ErrorText()`로 준다(모양 위반은 `CorruptData`, 1 MiB 넘음은 `CapacityExceeded`, 이름 중복은 대소문자 무시 — C#과 같다). `ProjectInfo`에 `manifestPath`·`attachedModules`를 더했다. 종료 코드 13은 EditorShellApi `ShellProjectModulesIncompatibleExitCode`다. Strata는 `HostSettings`를 만들지 않으므로 "HostSettings 프로젝트 층"은 Strata가 설정 문맥을 가질 때 `Project()`로 잇는다(지금은 잇는 곳이 없다) |
+| 7 | 2026-12-11 | ST7a3 착수 확인을 반영했다. 게임 빌드는 SDK 엔진 플러그인 기술자를 보지 않았고 SDK manifest에 엔진 플러그인 목록이 없었다. Editor 변형 항목에 `Plugins`를 싣고(SDK `ManifestVersion` 17), Editor 타깃 planning이 SDK `Engine/Plugins` 기술자를 미리 빌드한 플러그인으로 함께 풀어 엔진 항목을 정한다. 확장 빌드는 프로젝트 플러그인 모듈을 받아 플러그인 binaries 폴더와 플러그인 manifest로 내고, `ModularBase.EnginePlugins`를 더한다. 프로젝트 manifest `plugins` 항목은 `{ name, manifest, root }`이고, 붙이기는 `Engine` 항목을 실행 파일 manifest 목록과 대조만 하고 `Project` 항목의 플러그인 manifest를 읽는다. Game 타깃은 엔진 플러그인을 보지 않는다(한계) |

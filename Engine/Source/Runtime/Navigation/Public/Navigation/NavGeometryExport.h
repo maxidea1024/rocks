@@ -120,4 +120,12 @@ ROCKS_NAVIGATION_API Result<void> CollectNavComponentHandles(World& world,
 // 스레드: World의 게임 스레드 전용이다.
 ROCKS_NAVIGATION_API Result<void> CollectNavBounds(World& world, Array<Box<double>>& out) noexcept;
 
+// level의 Level::actors(배치 펼침 포함 — 실행 중 생성은 뺀다)에 있는 NavMeshBoundsVolume마다 선언
+// 상자의 월드 AABB를 out 뒤에 더한다(Docs/Design/Navigation 5.2절 ND16 — 레벨 데이터의 tile
+// 고르기). 오류: 이 World의 Level이 아님 StaleHandle, 할당 실패 OutOfMemory.
+//
+// 스레드: World의 게임 스레드 전용이다.
+ROCKS_NAVIGATION_API Result<void> CollectLevelNavBounds(World& world, ObjectHandle level,
+                                                        Array<Box<double>>& out) noexcept;
+
 } // namespace rocks

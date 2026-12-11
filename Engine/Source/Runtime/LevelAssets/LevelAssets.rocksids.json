@@ -66,6 +66,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::LevelAsset::navigationCodec",
+      "id": "8f34cb2b95474012a432b1e7c60b8750",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::navigationData",
+      "id": "7e03854f6fa54ba79f86b697ff60c1ec",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::LevelAsset::navigationRawBytes",
+      "id": "22ce95b379004b2ab49f4f548d1b5dbf",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::LevelAsset::objectCount",
       "id": "44452225bf62438189f7742d2c8007cf",
       "aliases": [],

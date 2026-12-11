@@ -12,6 +12,7 @@
 #include <Core/Memory/SystemAllocator.h>
 #include <Navigation/NavAgentSettings.h>
 #include <Navigation/NavMeshGenerationSettings.h>
+#include <math.h>
 #include <string.h>
 
 namespace rocks::test::nav_level_data_tests_file {
@@ -35,7 +36,11 @@ constexpr usize HeaderDetailMeshCountField = 9;
 constexpr usize HeaderDetailVertCountField = 10;
 constexpr usize HeaderDetailTriCountField = 11;
 constexpr usize HeaderBvNodeCountField = 12;
+constexpr usize HeaderBoundsMinField = 18;
+constexpr usize HeaderBoundsMaxField = 21;
 constexpr usize HeaderBvQuantFactorField = 24;
+// BV 양자화 좌표 상한이다(질의가 상한 쪽에 1을 더해 unsigned short로 바꾼다).
+constexpr double BvQuantizedLimit = 65534.0;
 // Detour tile header 크기(byte)다(4 byte 칸 25개).
 constexpr usize DetourHeaderBytes = 100;
 // Detour 구조 크기(byte — DT_POLYREF64 배치)다.
@@ -436,6 +441,26 @@ TEST(NavLevelData_RejectsCorruption) {
     const float huge = HugeQuantFactor;
     CHECK(rejects(tile + HeaderBvQuantFactorField * 4, &zero, sizeof(zero)));
     CHECK(rejects(tile + HeaderBvQuantFactorField * 4, &huge, sizeof(huge)));
+    // 경계값: 가장 넓은 축의 범위 × qfac가 상한 이하면 받고, 넘으면(65535 이하라도) 거부한다.
+    double range = 0.0;
+    for (usize axis = 0; axis < 3; ++axis) {
+        float low = 0.0f;
+        float high = 0.0f;
+        memcpy(&low, good.Data() + tile + (HeaderBoundsMinField + axis) * 4, sizeof(low));
+        memcpy(&high, good.Data() + tile + (HeaderBoundsMaxField + axis) * 4, sizeof(high));
+        range = math::Max(range, static_cast<double>(high) - static_cast<double>(low));
+    }
+
+    REQUIRE(range > 0.0);
+    float atLimit = static_cast<float>(BvQuantizedLimit / range);
+    while (range * static_cast<double>(atLimit) > BvQuantizedLimit) {
+        atLimit = nextafterf(atLimit, 0.0f);
+    }
+
+    const float pastLimit = nextafterf(atLimit, HugeQuantFactor);
+    REQUIRE(range * static_cast<double>(pastLimit) <= BvQuantizedLimit + 1.0);
+    CHECK(!rejects(tile + HeaderBvQuantFactorField * 4, &atLimit, sizeof(atLimit)));
+    CHECK(rejects(tile + HeaderBvQuantFactorField * 4, &pastLimit, sizeof(pastLimit)));
     const uint16 badDirection = ExtLinkWithBadDirection;
     CHECK(rejects(at.polys + PolyNeisOffset, &badDirection, sizeof(badDirection)));
     const uint16 pastPolys = static_cast<uint16>(at.polyCount + 1u);

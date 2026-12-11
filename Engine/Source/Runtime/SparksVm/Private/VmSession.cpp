@@ -1462,7 +1462,8 @@ Result<void> VmSession::SetBudgets(const VmSessionBudgets& budgets) noexcept {
 namespace {
 
 // 버퍼의 논리 크기(원소 수 × 원소 크기 — SL 9.3절, LC6d4 리뷰 B1): 머리·여유 용량·해시 색인은 세지
-// 않는다. 문자열은 byte 수, 컨테이너는 원소마다 key·값 slot, struct·Result는 slot 수다.
+// 않는다. 문자열은 byte 수, 컨테이너는 원소마다 key·값 slot, struct·Result는 slot 수, Text는 slot
+// 하나다.
 uint64 VmLogicalBytes(const VmBuffer* buffer) noexcept {
     if (buffer == nullptr) {
         return 0;
@@ -1472,6 +1473,8 @@ uint64 VmLogicalBytes(const VmBuffer* buffer) noexcept {
     switch (buffer->kind) {
     case VmBufferKind::String:
         return buffer->count;
+    case VmBufferKind::Text:
+        return SlotBytes; // host 값 1 slot(host 메모리는 VM 예산 밖 — b-D5)
     case VmBufferKind::Struct:
     case VmBufferKind::Result:
         return uint64(buffer->count) * SlotBytes;
