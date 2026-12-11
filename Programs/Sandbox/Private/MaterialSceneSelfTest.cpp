@@ -3511,14 +3511,15 @@ constexpr uint64 ShadingModelShadowFrame = FirstFrame + 2;
 constexpr uint64 ShadingModelShadowedFrame = FirstFrame + 3;
 constexpr uint64 ShadingModelSkyFrame = FirstFrame + 4;
 constexpr uint64 ShadingModelIndirectFrame = FirstFrame + 5;
-// 장면 I만: height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b — 재합성 자리,
-// 픽셀은 대조하지 않는다).
+// 장면 I만: sky atmosphere·height fog를 켜고 graph pass 순서만 보는 프레임이다(32.6.13절 RS9b2b —
+// 재합성 자리, 픽셀은 대조하지 않는다).
 constexpr uint64 ShadingModelPassOrderFrame = FirstFrame + 6;
 // 장면 I는 view 자리 2를 산란 끔 Deferred view(같은 카메라, subsurfaceEnable 거짓)로 쓴다.
 constexpr uint32 SubsurfaceScatterOffView = ShadingModelLoneView;
 // pass 순서 대조의 렌더러 pass 이름이다(Renderer/Private의 TraceScopeName 값).
 constexpr const char* DeferredLightingPassLabel = "Renderer.DeferredLighting";
 constexpr const char* SubsurfaceRecombinePassLabel = "Renderer.SubsurfaceRecombine";
+constexpr const char* SkyAtmospherePassLabel = "Renderer.SkyAtmosphere";
 constexpr const char* HeightFogPassLabel = "Renderer.HeightFog";
 
 // 픽셀 중심 광선의 CPU 기하다(32.3절 — 큐브 × 8 + local 면 번호, world 위치·법선, 카메라 쪽,
@@ -3635,11 +3636,12 @@ constexpr uint32 ShadingModelExportScatterFinal = 7;
 constexpr uint32 ShadingModelExportCount = 8;
 
 // pass 순서 프레임 graph의 재합성 자리(32.6.13절 RS9b2b)를 읽는다: 재합성 pass 수, 바로 앞 pass가
-// Deferred 조명인가, 그 뒤에 height fog pass가 있는가다.
+// Deferred 조명인가, 그 뒤에 sky atmosphere pass가 있고 그 뒤에 height fog pass가 있는가다.
 void ReadRecombinePassOrder(const render::RenderGraph& graph,
                             ShadingModelSceneReadback& out) noexcept {
     const StringView lighting(DeferredLightingPassLabel);
     const StringView recombine(SubsurfaceRecombinePassLabel);
+    const StringView atmosphere(SkyAtmospherePassLabel);
     const StringView fog(HeightFogPassLabel);
     out.passOrderPresent = true;
     bool recombineSeen = false;
@@ -3650,8 +3652,10 @@ void ReadRecombinePassOrder(const render::RenderGraph& graph,
             recombineSeen = true;
             out.recombineAfterLighting =
                 index > 0 && graph.PassName(render::GraphPass{index - 1}) == lighting;
-        } else if (name == fog && recombineSeen) {
-            out.fogAfterRecombine = true;
+        } else if (name == atmosphere && recombineSeen) {
+            out.atmosphereAfterRecombine = true;
+        } else if (name == fog && out.atmosphereAfterRecombine) {
+            out.fogAfterAtmosphere = true;
         }
     }
 }
@@ -3809,6 +3813,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
         } else if (frame == ShadingModelPassOrderFrame) {
             packet.changes.fogChanged = true;
             packet.changes.fog = SceneEFog();
+            packet.changes.skyAtmosphereChanged = true;
+            packet.changes.skyAtmosphere = SceneEAtmosphere();
         }
 
         render::RenderGraphDesc graphDesc;

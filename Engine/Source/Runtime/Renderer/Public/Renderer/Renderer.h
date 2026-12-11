@@ -13,6 +13,7 @@
 #include <Renderer/RenderMaterialTable.h>
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/GpuScene.h>
+#include <Renderer/HeightFog.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightGrid.h>
 #include <Renderer/RenderScene.h>
@@ -60,7 +61,7 @@ struct SkyLightFrame {
     bool atmosphere = false;
     bool fog = false;
     SkyAtmosphereConstants atmosphereConstants{};
-    HeightFogConstants fogConstants{};
+    HeightFogConstants fogConstants = NoHeightFogConstants();
     // cube 크기(ResolveSkyLightCubemapResolution), capture 노출(real-time 2⁻⁴, 아니면 1)과 셰이딩
     // 색 보정(1 ÷ 노출)이다.
     uint32 resolution = 0;
@@ -200,9 +201,9 @@ struct RenderViewResult {
     // 같음)이다. GPU 쪽이 depth prepass·직전 HZB 있음을 더 본다.
     bool occlusionFromHistory = false;
     ViewConstants constants;
-    // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 0)다.
+    // 장면에 height fog가 있는가와 그 view 상수(28.2절 RS5a — 없으면 NoHeightFogConstants)다.
     bool fog = false;
-    HeightFogConstants fogConstants;
+    HeightFogConstants fogConstants = NoHeightFogConstants();
     // 장면에 sky atmosphere가 있는가와 그 view 값·상수(28.5절 RS5d2 — 없으면 0)다.
     bool skyAtmosphere = false;
     // 하늘 pass를 그리는가(대기 renderInMainPass — 거짓이면 LUT만 만든다)다.

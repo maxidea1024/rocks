@@ -18,9 +18,12 @@
 float HeightFogLineIntegralShared(float falloff, float rayDirectionZ, float rayOriginTerms) {
     const float scaled = max(HEIGHT_FOG_MIN_EXPONENT, falloff * rayDirectionZ);
     const float ln2 = log(2.0);
-    const float integral = (1.0 - exp2(-scaled)) / scaled;
+    // Taylor 갈래면 분모를 1로 둔다: 0으로 나눈 NaN을 select에 맡기지 않는다(select를 산술로 내리는
+    // 변환기 보호 — 안개 없는 view의 falloff 0이 늘 이 갈래다). 결과는 UE 식과 같다.
+    const bool taylorBranch = !(abs(scaled) > HEIGHT_FOG_LINE_INTEGRAL_EPSILON);
+    const float integral = (1.0 - exp2(-scaled)) / (taylorBranch ? 1.0 : scaled);
     const float taylor = ln2 - (0.5 * ln2 * ln2) * scaled;
-    return rayOriginTerms * (abs(scaled) > HEIGHT_FOG_LINE_INTEGRAL_EPSILON ? integral : taylor);
+    return rayOriginTerms * (taylorBranch ? taylor : integral);
 }
 
 // 카메라 → 수신점 벡터(cm, world 축)의 안개다.
