@@ -123,6 +123,7 @@ PF0(2026-11-28)에서 아래 행을 각 문서에 반영했다. 행 번호는 �
 - 개정 81(2026-12-11): PF6e3b 구현(15.29.21절 — 입력 `set`, S 잡기를 행 훑기보다 먼저, 행 훑기 `writeNodeTable`, weak 행 `PathRestoreWeakReference`, 오류 대응, 시험 장면 공유 헤더, 시험 11개).
 - 개정 82(2026-12-11): PF6e3b 리뷰 반영(15.29.22절 — 훑을 본문은 Level에서 모음, 진단은 끝에 한 번, 세션이 G 층에 더한 객체 진단, state 파괴 전 검사, 번호 없는 인스턴스 대상 Warning, 수집 `removed` 겹침 계약).
 - 개정 83(2026-12-11): PF7 상세(16장 — [15-Pf7Propagation](15-Pf7Propagation.ko.md): UE 5.8 Level Instance 커밋 = 모든 World 강제 다시 로드 대조, 재생성 기본·제자리 최적화, 고아 보존(`unapplied`·수집 옮기기·`RevertPrefabCarriedEntry`), `RebasePrefabInstance`·`RebasePrefabEditInstance`·`RebasePrefabWorldInstances`, Apply·Make variant·Unpack 방향, 클래스 migrate 칸 PF7g0, 복제 NodeGuid PF7f).
+- 개정 84(2026-12-11): PF7 상세 교차검증 반영(16.9절 — 필수 다섯: 옮긴 항목 번호 다시 매기기, 편집 범위 검사 뒤 합침, 버전 충돌 옮긴 항목 버림, spawn 실패 배치 보존 PF7a0, 층 키 비교 / 권장 일곱 / 사소 다섯).
 - 개정 59(2026-12-10): PF6d 상세 교차검증 반영(15.27절 — World 앵커 frame(행렬)로 추적 spawn shear 실패 없앰, `removedActors_`·수집 주소 경로·겹침 검사를 PF6d1로, 복제 걷기 집합 접두·한도, 명시 override 주소 열쇠·진단 경로를 PF6d3로, 시험 보강).
 - 개정 58(2026-12-10): PF6c3 리뷰 반영(15.26절 — 기억한 실패를 돌려줄 때 로그 없음·진단 asset = 뿌리, 게임 공급 펼치기 시험), PF6d 상세(15.27절 — PF6d1 주소·Entity 유도 자리, PF6d2 앵커·구움 World root frame, PF6d3 수집 경로).
 - 개정 57(2026-12-10): PF6c3 조회 길(15.26절 — `GetPrefabArchetypeById`·`HasPrefabComposition`, 편집기 배치 공급·게임 lease 조회 전환, 펼치기 실패 뿌리 키 기억, 안쪽 원형 캐시, 시험 다섯·시험 장면 헤더 분리), 15.25절 재확인 뒤 남긴 범위.

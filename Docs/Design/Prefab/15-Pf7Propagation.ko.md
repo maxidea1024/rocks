@@ -4,7 +4,7 @@
 
 ## 16. PF7 구현 명세
 
-기준일 2026-12-11(개정 1 — 상세 설계 초안). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
+기준일 2026-12-11(개정 2 — 교차검증 반영, 16.9절). 5.2절 PF7 행과 3.7절(전파·충돌·Apply)을 구현 단위로 나눈다. 3.7절과 달라진 점은 16.4절 결정에 적는다.
 
 ### 16.1 범위
 
@@ -33,13 +33,14 @@
 
 1. **고아가 사라진다**: 수집은 지금 원형 기준 차이라 적용하지 못한 항목을 다음 집합에 옮기지 않는다(`PrefabOverrideCollect.cpp` — 이전 집합을 읽지 않는다). prefab에서 노드를 지운 뒤 그 인스턴스를 둔 레벨을 한 번 저장하면 그 노드의 override가 진단 없이 없어진다 — 3.7절 "고아로 보존" 위반이다.
 2. **열린 World가 옛 원형이다**: `SavePrefab` 뒤 같은 편집기의 다른 World(레벨 편집·다른 prefab 세션)의 추적 인스턴스는 다시 열 때까지 옛 원형 그대로다.
-3. **클래스 migrate 자리가 없다**: 등록 마이그레이션은 struct만 있다(`RuntimeTypeOps` struct `migrate` — OR/RuntimeTypeOps.h, [레벨 패키지](../LevelPackage/03-SaveLoad.ko.md) 3장 "클래스 마이그레이션"). prefab 노드는 객체라 3.7절의 "타입 migrate를 부분 Record에 적용"을 지금은 할 수 없다.
+3. **클래스 migrate 등록 칸과 기본 조회가 없다**: 그래프 로드 옵션 수준의 객체 migrate 콜백은 있지만(`ObjectGraphLoadOptions::migrate` — ObjectGraph.h:466), 타입이 등록하는 마이그레이션은 struct만 있다(`RuntimeStructOps::migrate` — OR/RuntimeTypeOps.h:679-691, [레벨 패키지](../LevelPackage/03-SaveLoad.ko.md) 3장 "클래스 마이그레이션"). prefab 노드는 객체라 3.7절의 "타입 migrate를 부분 Record에 적용"을 지금은 할 수 없다.
+4. **spawn에 실패한 배치가 저장 때 사라진다**: 배치 spawn hook(`PrefabLevelPlacements.cpp` OnSpawn)은 실패(prefab 없음·해석 오류 등)를 Error 로그로만 남기고 추적하지 않는다. sync(`PrefabPlacementSync::Collect`)는 추적 인스턴스만 내고 World `SyncLevelPlacements`는 hook 출력으로 배치 표를 통째로 바꾼다 — 다음 레벨 저장에서 그 배치가 진단 없이 지워진다(UE는 에셋 참조가 깨진 Actor를 그대로 둔다).
 
 ### 16.3 UE 5.8 대조
 
 UE 5.8.4(`C:\github\UnrealEngine`, commit `f45729c0b6f097038e72b52d366a62baeca3275b`):
 
-- **Level Instance 커밋 뒤 갱신은 재생성이다**: `ULevelInstanceSubsystem::CommitLevelInstanceInternal`(ENG/Private/LevelInstance/LevelInstanceSubsystem.cpp:2627)이 저장 뒤 모든 `UWorld`(`TObjectIterator<UWorld>` :2733)에서 그 world asset의 Level Instance를 모으고(`GetLevelInstances(WorldAssetPackageStr)` :2741) 저마다 `UpdateLevelInstanceFromWorldAsset`(:2760)을 부른다. 그것은 `RequestLoadLevelInstance(this, bForceUpdate = true)`(LevelInstanceInterface.cpp:142-167) — 강제 다시 로드다. 바깥 Level Instance는 `OnCommitChild`(:2899)로 알린다.
+- **Level Instance 커밋 뒤 갱신은 재생성이다**: `ULevelInstanceSubsystem::CommitLevelInstanceInternal`(ENG/Private/LevelInstance/LevelInstanceSubsystem.cpp:2627)이 저장 뒤 모든 `UWorld`(`TObjectIterator<UWorld>` :2734)에서 그 world asset의 Level Instance를 모으고(`GetLevelInstances(WorldAssetPackageStr)` :2741) 저마다 `UpdateLevelInstanceFromWorldAsset`(:2760)을 부른다. 그것은 `RequestLoadLevelInstance(this, bForceUpdate = true)`(LevelInstanceInterface.cpp:142-167) — 강제 다시 로드다. 바깥 Level Instance는 `OnCommitChild`(:2899)로 알린다.
 - override가 있는 Level Instance의 커밋(`CommitLevelInstancePropertyOverridesInternal` :3133)도 `UpdateLevelInstanceFromWorldAsset`(:3155)로 다시 만든다.
 - 값 전파는 두 갈래다(2.8절): 편집기 `FPropertyNode::PropagatePropertyChange`는 값 비교식 제자리 갱신, BP 재컴파일은 차이 재적용식 재생성이다.
 
@@ -47,7 +48,7 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 ### 16.4 결정
 
-- **P7-D1 전파 판정은 해석 키다**: 추적 항목 `resolvedRevision`과 지금 다시 해석한 원형의 `ResolvedRevision()`이 다르면 전파한다. 해석은 배치 공급(`PrefabLevelPlacements::Archetypes()`)이다. 편집기 공급은 키 메모 의존의 contentRevision 대조로 바뀐 기준·중첩·층을 알아챈다(15.13절). 해석 키가 기준 사슬·중첩·타입 지문을 품으므로(12.3·15.3절) 의존 목록을 따로 두지 않는다. 키가 같으면 아무것도 하지 않는다.
+- **P7-D1 전파 판정은 해석 키다**: 추적 항목 `resolvedRevision`과 지금 다시 해석한 원형의 `ResolvedRevision()`이 다르면 전파한다. 해석은 배치 공급(`PrefabLevelPlacements::Archetypes()`)이다. 편집기 공급은 키 메모 의존의 contentRevision 대조로 바뀐 기준·중첩·층을 알아챈다(15.13절). 해석 키가 기준 사슬·중첩·타입 지문을 품으므로(12.3·15.3절) 의존 목록을 따로 두지 않는다. 키가 같으면 아무것도 하지 않는다. **층 원형**(추가 중첩이 있는 인스턴스)은 추적 항목 `resolvedRevision`이 기준 키라 G prefab만 바뀌면 놓친다 — 기준 키와 함께 층마다 `LayeredNested()[i].archetype->ResolvedRevision()`을 지금 해석한 그 층 prefab 키와 비교하고, 하나라도 다르면 전파한다.
 - **P7-D2 재생성은 PF6e3b 기계를 공용 부품으로 옮겨 쓴다**: `PrefabNestedEditAccess::Respawn`의 몸통(Capture 뒤 단계 — 본문 행 훑기, before, 파괴·Settle, spawn·되돌림, 행 다시 잇기)을 PrefabEditor Private 부품으로 옮기고, 세션 인스턴스와 레벨 배치 인스턴스가 같이 쓴다. 다른 점은 둘이다 — 세션은 id 바꾸기·`Forget`을, 레벨 인스턴스는 호출자에게 새 id만 돌려준다. 레벨 인스턴스의 본문은 그 Level의 Actor 가운데 추적 인스턴스 Actor가 아닌 것과 그 Inner다(15.29.22절 M1과 같은 규칙). 파생 Entity ID가 같으므로 `SoftEntityId`·세이브 참조는 그대로 맞고, 강한·weak 객체 참조는 행으로 다시 잇는다.
 - **P7-D3 제자리 갱신은 같은 구조일 때의 최적화다**(PF7b): 같은 구조 = 옛·새 원형의 노드 목록(경로, NodeGuid, 타입 TypeId·스키마 버전)이 같고 다음 집합 적용의 추가·삭제 노드가 지금 인스턴스와 같다. 쓰기는 다음 상태(새 원형 + 지금 집합)를 임시 Registry에 staged로 만들고, 노드마다 단위 인코딩이 다른 단위만 World 쓰기 길(`PathWrite` — setter·변경 통지 CU5)로 쓴다. 객체 정체성·handle·선택·hook 상태가 유지된다. 구조가 다르면 재생성이다(같은 함수 안의 결정적 선택 — 호출자가 고르지 않는다). 3.7절 "현재 값이 옛 원형 값과 같은 단위만" 비교는 지금 집합이 이미 차이를 담으므로 필요 없다 — 지금 집합을 Capture로 새로 뽑기 때문이다.
 - **P7-D4 적용하지 못한 항목은 수집이 옮긴다**(PF7a1): 추적 항목이 spawn 때 적용하지 못한 항목의 표(`unapplied`)를 쥐고, 수집이 그 항목과 거기에 매달린 항목을 옛 주소 그대로 다음 집합에 옮긴다. 상세는 16.6절.
@@ -63,12 +64,14 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 
 | 단계 | 내용 | 선행 |
 |---|---|---|
+| PF7a0 | spawn 실패 배치 보존(기록을 들고 sync가 그대로 냄, 다시 시도) | — |
 | PF7a1 | 고아·검토 항목 보존(추적 항목 `unapplied`, 수집 옮기기, 명시 열쇠) | — |
 | PF7a2 | 재생성 전파(공용 다시 spawn 부품, `RebasePrefabInstance`·`RebasePrefabWorldInstances`) | PF7a1 |
 | PF7b | 제자리 갱신(같은 구조 판정, staged 다음 상태, 단위 차이 쓰기) | PF7a2, CU5 |
 | PF7c | Apply to source | PF7a2 |
 | PF7d | Make variant | PF7a2 |
-| PF7e | Unpack | PF7a2 |
+| PF7e0 | ObjectRegistry 생성 출처 바꾸기 API(Core) | — |
+| PF7e | Unpack | PF7a2, PF7e0 |
 | PF7f | 복제 hook NodeGuid 다시 매기기, 복사·붙여넣기 frame 시험 | — |
 | PF7g0 | 클래스 migrate 등록 칸(ObjectRuntime·생성기·graph 로드) | — |
 | PF7g | override 마이그레이션, payload Soft 의존 수집 | PF7g0 |
@@ -86,21 +89,22 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 | `PrefabOverrideNeedsReview` | 값·key·추가 | 버전이 다르다(마이그레이션 전) |
 | `PrefabAddedNodeParentMissing` | 추가 | 부모 노드가 없다 |
 
-`PrefabReferenceToRemovedNode`(값은 적용하고 null로 씀)와 `PrefabNodeNameConflict`(번호 접미로 적용)는 넣지 않는다. 삭제 항목의 노드가 원형에 없으면 적용 진단이 없고(목적 달성 — 3.7절 표) 옮기지 않는다. 진단 칸이 없는 spawn(issues null)도 표는 채운다(적용 부품이 표지를 따로 낸다). Cooked 구성은 고아면 spawn이 실패하므로(P4-D12) 표가 빈다.
+`PrefabReferenceToRemovedNode`(값은 적용하고 null로 씀)와 `PrefabNodeNameConflict`(번호 접미로 적용)는 넣지 않는다. 삭제 항목의 노드가 원형에 없으면 적용 진단이 없고(목적 달성 — 3.7절 표) 옮기지 않는다 — 그 노드가 원형에 돌아오면 삭제도 사라진다(의도 — 지운 노드를 지우던 기록은 목적을 다했다, 시험으로 단언). 부모가 빠진 추가 노드의 자손은 저마다 `PrefabAddedNodeParentMissing`을 받고(적용 부품 — 부모 없음은 자손에 이어진다), 검토 노드의 자손도 같다 — 표는 집합(정렬·중복 없음)이라 같은 항목이 두 번 들어가지 않는다. Cooked 구성에서 spawn을 거부하는 코드 묶음(`PrefabOverrideApply.cpp`의 rejected 판정)과 이 표의 코드는 같다. 진단 칸이 없는 spawn(issues null)도 표는 채운다(적용 부품이 표지를 따로 낸다). Cooked 구성은 고아면 spawn이 실패하므로(P4-D12) 표가 빈다.
 
 **수집이 옮긴다**: `CapturePrefabPlacement`가 추적 항목의 `overrides`와 `unapplied`를 수집 입력(`PrefabCollectInput::carried` — `{set, entries}`)으로 넘긴다. 수집은 평소 결과를 만든 뒤:
 
-1. 옮길 항목 = `unapplied` 항목 + 그 추가 노드를 부모 사슬에 둔 추가 항목(자손 — 옛 집합 순서 그대로) + 옮길 추가 노드를 주소로 둔 값·key 항목.
-2. 주소: 옮긴 항목의 주소(`instancePath`, node)를 다음 집합 주소 표에서 찾고, 없으면 원형 노드 부분 끝에 더한다(추가 노드 주소는 추가 부분 끝에). 주소 표 앞부분은 "수집 때 원형 노드"이므로 원형에 없는 주소가 있어도 형식이 맞다 — 로드한 옛 집합과 같은 모양이다.
-3. 평소 결과에 같은 (주소, 경로)·(주소, 경로, key)·추가 NodeGuid가 이미 있으면 평소 결과가 이긴다(노드가 돌아와 다시 적용된 경우 — 사용자가 새로 쓴 값이 맞다). 옮긴 항목은 버린다.
-4. 정렬 규칙(13.4절)은 결과 전체에 다시 적용한다 — 같은 상태면 같은 byte다.
-5. `typeVersions`: 옮긴 값·key·추가가 쓰는 타입 행은 옛 집합 값 그대로 둔다(검토 판정이 그 버전으로 다시 난다). 지금 수집이 같은 타입을 다른 버전으로 쓰면 그 타입의 옮긴 항목은 계속 검토다(옛 버전 행이 이긴다 — 타입 행은 하나다). 이 충돌은 Warning(`... keeps carried entries for type {Type} at version {Old}`)을 남기고 평소 항목의 버전을 쓴다. 옮긴 항목은 다음 spawn에서 다시 검토 — 마이그레이션(PF7g)이 풀 때까지 남는다.
+1. 옮길 항목 = `unapplied` 항목(표가 자손을 이미 품는다) + 옮길 추가 노드를 주소로 둔 값·key 항목.
+2. **합치는 시점**: 옮긴 항목은 편집 범위 검사(`ReportEditScope` — 원형 노드 값만 보고 "주소 k = 원형 노드 k-1"을 가정한다)가 끝난 뒤에 합친다. 옮긴 항목의 편집 범위는 처음 수집 때 이미 판정했다. 옮긴 추가 노드의 값·key는 그 검사를 지나지 않는다(지나면 범위 밖 색인·Fatal).
+3. **주소와 번호 다시 매기기**: 옮긴 원형 주소(지금 원형에 없는 (`instancePath`, node))는 추가 노드에 번호를 매기기(`CollectAdded`) **전에** 원형 노드 부분 끝에 넣는다 — 뒤에 넣으면 추가 부분 번호가 밀려 평소 항목과 옮긴 항목의 payload 참조(주소 번호로 인코딩)가 다른 노드를 가리킨다. 옮긴 추가 노드는 추가 부분 끝에 둔다. 그 뒤 옛 번호 → 새 번호 표를 만들어 옮긴 항목의 주소 번호, 추가 노드 `parent`, `removed`, payload 안 노드 참조 번호를 모두 고친다(payload는 수집·펼치기가 쓰는 공용 wire 참조 다시 쓰기 부품으로). 주소 표 앞부분은 "수집 때 원형 노드"라 원형에 없는 주소가 있어도 검증(`PrefabOverride.cpp` — 정렬·유일·removed ≤ archetypeNodes)을 지난다.
+4. **평소 결과가 이기는 단위**: 값은 (주소, 단위 경로), key는 (주소, 단위 경로, keyKind, key), 추가는 NodeGuid다. 같은 단위가 평소 결과에 있으면 옮긴 그 항목만 버린다(노드가 돌아와 사용자가 새로 쓴 값). 같은 노드의 다른 단위 항목은 옮긴다.
+5. 정렬 규칙(13.4절)은 결과 전체에 다시 적용한다 — 같은 상태면 같은 byte다.
+6. **`typeVersions` 충돌은 옮긴 항목을 버리고 크게 알린다**: 타입 행은 타입마다 하나라 항목마다 버전을 둘 수 없다. 옮긴 항목이 쓰는 타입 행은 옛 집합 값으로 둔다. 지금 수집이 같은 타입을 다른 버전으로 쓰면(타입이 바뀐 뒤 사용자가 같은 타입 노드를 새로 고침) 그 타입의 옮긴 항목을 버린다 — 옛 버전을 쓰면 새 항목이 모두 검토가 되고, 새 버전을 쓰면 옛 payload를 새 버전으로 적용하는 조용한 오적용이다. 버릴 때 Error 로그(`Prefab {Prefab} instance {Instance} drops {Count} carried entries of type {Type} at version {Old}; current entries use version {New}`)와 항목마다 `PrefabOverrideNeedsReview` 진단(entry `PrefabOverrideBodyEntry`, path `PrefabIssueNoPath`, node = 대상)을 남긴다. 마이그레이션(PF7g)이 들어오면 검토 항목이 spawn 때 마이그레이션되어 이 충돌이 생기지 않는다.
 
 **명시 override 표**: 명시 열쇠(`PrefabNodeRef` — 주소 Entity)가 지금 원형에 없으면 지금처럼 묻지 않고, 표에서 지우지도 않는다(표 정리는 사용자 Revert — ST). 그러면 노드가 돌아왔을 때 명시 표지도 돌아온다.
 
 **variant·중첩 저장**: 세션 저장(`SavePrefab` variant·중첩 입력)도 `CapturePrefabPlacement`를 거치므로 같은 규칙이다 — 원형에 고아가 남는다. 쿠킹은 고아를 거부한다(PF8).
 
-**지우기**: 사용자가 고아를 지우는 길은 Revert(`PrefabOverrideRevert` — 그 항목 제거)다. Revert는 `unapplied` 항목도 찾을 수 있어야 한다: 대상 주소가 원형에 없을 때 항목 표지로 지우는 `RevertPrefabCarriedEntry(prefabs, instance, entryRef)`를 더한다(추적 항목 `overrides`·`unapplied`에서 그 항목과 매달린 항목을 빼고 — 다시 spawn 없이 — 다음 수집이 옮기지 않게 한다).
+**지우기**: 사용자가 고아를 지우는 길은 Revert다. 대상 주소가 원형에 없어 지금 Revert가 찾지 못하므로 `RevertPrefabCarriedEntry(prefabs, instance, entryRef)`를 더한다 — 추적 항목 `unapplied`에서만 그 항목(추가 항목이면 그 자손·그 노드 주소 값·key 표지까지)을 뺀다. `overrides`는 바꾸지 않는다(`record.added`와 `overrides.added`의 평행, "overrides = spawn한 집합" 불변, `FindAddedSubobject`가 그것에 기댄다). 다음 수집이 옮기지 않으므로 사라진다. `PrefabWorld`에 `unapplied`를 고치는 좁은 API(`ForgetUnappliedEntry`)를 둔다.
 
 **오류·진단**: 옮기기는 새 진단을 내지 않는다(spawn 때 이미 냈다 — 시험은 집합을 직접 본다). 한도: 옮긴 뒤 집합이 `PrefabLimits` 한도를 넘으면 `CapacityExceeded`(평소 수집과 같다).
 
@@ -112,34 +116,53 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 - `PrefabRebase_ReturnedNodeOverwritesCarried`: 노드가 돌아온 뒤 사용자가 새 값을 쓰고 저장하면 새 값 하나(옮긴 항목 버림).
 - `PrefabRebase_CarriedEntryRevert`: `RevertPrefabCarriedEntry` 뒤 저장하면 항목이 없다.
 - `PrefabRebase_CarriedDeterministic`: 같은 상태 두 번 저장 → 같은 byte.
+- `PrefabRebase_CarriedRenumbersPayload`: 옮긴 원형 주소를 넣은 뒤 평소 추가 노드를 가리키는 payload 참조·옮긴 추가 노드 `parent`·옮긴 값의 참조가 새 번호로 맞는 노드를 가리킴(다시 spawn해 대상 대조).
+- `PrefabRebase_CarriedAddedValuesNoFatal`: 옮긴 추가 노드에 값·key 항목이 있어도 수집이 편집 범위 검사 없이 지나감.
+- `PrefabRebase_CarriedVersionConflictDropped`: 같은 타입의 옛 버전 옮긴 항목과 새 버전 평소 항목 → 옮긴 항목 버림·Error 로그·검토 진단.
+- `PrefabRebase_RevertCarriedKeepsRecord`: `RevertPrefabCarriedEntry` 뒤 `record.added`·`overrides.added` 평행과 `FindAddedSubobject` 유지.
+- `PrefabRebase_RemovedEntryForgottenWhenNodeReturns`: 원형에서 사라진 노드의 삭제 항목은 옮기지 않아, 노드가 돌아오면 삭제도 없음.
+- `PrefabRebase_CarriedFieldUnitWins`: 같은 노드의 두 필드를 옮긴 뒤 노드가 돌아와 한 필드만 새로 쓰면 그 필드는 새 값, 다른 필드는 옮긴 값.
+
+### 16.6a PF7a0 상세 — spawn 실패 배치 보존
+
+- **보관**: `PrefabLevelPlacements`가 Level마다 spawn에 실패한 배치 원소의 사본(`PrefabPlacement` — 원소 순서 위치와 함께)을 쥔다(`failed_` — Level handle 열쇠, Level 파괴·편입 해제 때 지움). hook·`SpawnPrefabPlacement` 실패가 넣는다. 게임 World(sync 몫 없음)는 지금처럼 원소를 그대로 옮겨 적으므로 보관이 필요 없지만 같은 길을 쓴다(통계·다시 시도 공용).
+- **sync**: `PrefabPlacementSync::Collect`가 추적 인스턴스 기록과 함께 그 Level의 보관 사본을 그대로 낸다. 순서는 지역 instanceGuid 순(추적·보관 섞어서 — 같은 상태면 같은 byte). 보관 사본은 원래 원소 byte 그대로라 정보가 없어지지 않는다. Save 목적이어도 보관 사본의 NestedInstance 검사는 하지 않는다(레벨에서 읽은 원소라 이미 규칙을 지났다).
+- **다시 시도**: `RetryFailedPrefabPlacements(placements, level)` — 보관 사본마다 `SpawnPrefabPlacement`를 다시 부르고 성공한 것은 보관에서 뺀다. `RebasePrefabWorldInstances`가 처음에 부른다(prefab을 되살린 저장 뒤 자동으로 돌아옴).
+- **진단**: 보관할 때 지금 Error 로그(`PrefabPlacementSpawnFailed`) 그대로, `PrefabPlacementStats::failed`도 그대로다. 보관 수 `PrefabLevelPlacements::FailedCount(level)`.
+- **시험**: `PrefabPlacement_FailedSpawnKeptOnSave`(없는 prefab 배치 → 레벨 저장·다시 읽기 → 원소가 byte 그대로 남음), `PrefabPlacement_FailedSpawnRetried`(prefab을 만든 뒤 다시 시도 → 추적 인스턴스, 보관 빔), `PrefabPlacement_FailedSpawnOrderDeterministic`.
 
 ### 16.7 PF7a2 상세 — 재생성 전파
 
 **공용 부품**(PrefabEditor Private `PrefabInstanceRespawn.h/.cpp`): PF6e3b `Respawn`을 옮긴다. 입력은 {placements, id, 지금 상태 S(Capture 결과·numbers·Capture 진단), 다음 원형, 다음 기록, 다음 진단, 본문 Level, 제외 Actor(addedRoots), before, current, issues, 세션 갱신 콜백(id 바꾸기·옛 handle Forget — 레벨 인스턴스는 null)}이다. PF6e3b의 세 함수와 아래 두 함수가 부른다. 동작·오류·진단 규칙은 15.29.20–15.29.22절 그대로다.
 
-**`RebasePrefabInstance(PrefabPlacementSync& sync, PrefabInstanceId instance, const PrefabRebaseOptions&, PrefabRebaseResult& out, AssetDiagnostic* failure)`**(새 헤더 `PrefabEditor/PrefabRebase.h`) — 레벨 배치 인스턴스 하나:
+**`RebasePrefabInstance(PrefabPlacementSync& sync, Span<PrefabEditSession* const> sessions, PrefabInstanceId instance, const PrefabRebaseOptions&, PrefabRebaseResult& out, AssetDiagnostic* failure)`**(새 헤더 `PrefabEditor/PrefabRebase.h`) — 레벨 배치 인스턴스 하나:
 
-1. 검사: 편집 World·Editor 구성(아니면 `Unsupported`), `Settle`, 추적 항목(없으면 `StaleHandle`), 세션 인스턴스면 `InvalidArgument`(세션 인스턴스는 `RebasePrefabEditInstance` — 아래).
-2. 다음 원형: `sync.Placements().Archetypes().resolve(asset)` 뒤 집합에 NestedInstance가 있으면 `MakePlacementLayeredArchetype`(층 재료도 다시 해석 — 갈아타는 것이 전파다). `SpawnPrefabPlacement`가 쓰는 길과 같은 함수를 쓴다(Private로 나눠 둘이 공유).
-3. 키 비교: `next->ResolvedRevision() == record.resolvedRevision`이면 `out.rebased = false`, id 그대로 성공.
+1. 검사: 편집 World·Editor 구성(아니면 `Unsupported`), `Settle`, 추적 항목(없으면 `StaleHandle`), `sessions` 가운데 하나의 `Variant()`·`Nested()` 원소면 `InvalidArgument`(세션 인스턴스는 `RebasePrefabEditInstance` — 아래. 추적 항목에는 세션 표지가 없으므로 호출자가 세션 목록을 준다).
+2. 다음 원형: `SpawnPrefabPlacement`가 쓰는 해석 길(배치 공급 resolve + 집합에 NestedInstance가 있으면 층 재료 전부 다시 해석한 `MakePlacementLayeredArchetype`)을 Private 함수로 나눠 그대로 쓴다 — 갈아타는 것이 전파다.
+3. 키 비교(P7-D1): 기준 키와 층마다 키가 모두 같으면 `out.rebased = false`, id 그대로 성공.
 4. S Capture: `sync.FillCaptureInput` → `CapturePrefabPlacement`(PF7a1로 고아를 옮긴다).
 5. 공용 부품으로 다시 spawn(다음 기록 = S 그대로, `baseRevision`만 다음 키 — 배치 원소는 다음 저장 sync가 다시 쓴다).
 6. `out = {rebased, id(새·되돌린·무효), before}`.
 
-**`RebasePrefabEditInstance(PrefabEditSession&, const PrefabInstanceEditInput&, ...)`**(같은 헤더) — 세션 인스턴스 하나: 다음 원형은 세션 인스턴스 기록으로 다시 해석한다 — variant는 V의 기준 사슬(`PrefabVariantEditGuid` 열쇠 그대로), 중첩은 그 중첩 prefab, 추가 중첩이 있으면 층 재료 전부 다시 해석한 층 원형. 이것이 PF6e3b "층 재료를 갈아타지 않음"(15.29.20 R1)의 반대 — 명시적 전파다. 나머지는 `RespawnPrefabEditInstance`와 같은 길이다.
+**`RebasePrefabEditInstance(PrefabEditSession&, const PrefabInstanceEditInput&, ...)`**(같은 헤더) — 세션 인스턴스 하나: 다음 원형은 세션 인스턴스 기록으로 다시 해석한다 — variant는 V의 기준 사슬(`PrefabVariantEditGuid` 열쇠 그대로), 중첩은 그 중첩 prefab, 추가 중첩이 있으면 층 재료 전부 다시 해석한 층 원형. 해석은 레벨 인스턴스와 같은 Private 길이다. 이것이 PF6e3b "층 재료를 갈아타지 않음"(15.29.20 R1)의 반대 — 명시적 전파다. 나머지는 `RespawnPrefabEditInstance`와 같은 길이다.
 
-**`RebasePrefabWorldInstances(PrefabPlacementSync* sync, Span<PrefabEditSession* const> sessions, const PrefabRebaseOptions&, Array<PrefabRebaseResult>& out, AssetDiagnostic* failure)`** — World 하나:
+**세션 fill**: 세션은 자기가 더한 최상위 Actor(addedRoots)를 모른다(PF6e — 호출자 fill). 그래서 `PrefabPlacementInputs::fill`과 대칭인 세션 입력 콜백 `PrefabSessionInputs{fill(PrefabEditSession&, PrefabInstanceId, PrefabInstanceEditInput&, user), user}`를 받는다. fill이 없으면 addedRoots 없이(세션 guids만) Capture한다.
 
-- 대상: `sync`가 있으면 그 World 모든 Level의 추적 인스턴스(`CollectInstances(level)` — 세션 인스턴스 제외), `sessions` 원소마다 `Variant()`·`Nested()` 원소. 순서는 Level 순(Level handle 순)·지역 instanceGuid 순 → 세션 순이다(결정적).
-- 인스턴스마다 위 함수. 하나가 실패해도 나머지를 계속하고(전파는 멈추지 않는다 — 3.7절) 결과 원소에 그 오류를 담는다. 반환은 첫 실패 오류(모두 성공이면 성공), `failure`는 첫 실패 진단이다.
-- 같은 prefab을 여러 인스턴스가 쓰면 해석은 캐시가 한 번만 한다(키 메모).
+**`RebasePrefabWorldInstances(PrefabPlacementSync* sync, Span<PrefabEditSession* const> sessions, const PrefabSessionInputs& sessionInputs, const PrefabRebaseOptions&, Array<PrefabRebaseResult>& out, AssetDiagnostic* failure)`** — World 하나:
+
+- 먼저 `sync`가 있으면 Level마다 `RetryFailedPrefabPlacements`(PF7a0).
+- 대상: `sync`가 있으면 그 World 모든 Level의 추적 인스턴스(`CollectInstances(level)` — 세션 인스턴스 제외), `sessions` 원소마다 `Variant()`·`Nested()` 원소.
+- **순서**(결정적): Level은 Level 에셋 AssetId 순(handle 순은 실행마다 같다는 보장이 없다), 그 안은 지역 instanceGuid 순, 그다음 세션 순(인자 순)·세션 안 Variant → Nested 순.
+- **키 먼저**: 대상마다 다음 원형을 해석하고 키를 비교해 바뀐 것만 남긴다. 같은 prefab은 캐시가 한 번 해석한다(키 메모).
+- **본문 훑기는 Level마다 한 번**: 바뀐 인스턴스가 있는 Level마다 본문(그 Level Actor 가운데 추적 인스턴스 Actor도 바뀐 인스턴스들의 addedRoots도 아닌 것)을 한 번 훑고, 행을 대상 인스턴스별로 나눈다(대상 handle → (인스턴스, 주소 번호) 표). 인스턴스마다 다시 spawn하고 자기 행을 다시 잇는다. 같은 Level 밖 본문의 weak handle(다른 Level 객체가 쥔 weak)은 훑지 않는다 — 다른 Level은 Entity로 가리킨다(`SoftEntityId`)는 레벨 규칙이 전제다.
+- 인스턴스 하나가 실패해도 나머지를 계속하고(전파는 멈추지 않는다 — 3.7절) 결과 원소에 그 오류를 담는다. 반환은 첫 실패 오류(모두 성공이면 성공), `failure`는 첫 실패 진단이다.
 - `PrefabRebaseOptions`: `issues`(인스턴스마다 진단을 `PrefabRebaseResult::issues`에 담을지), `before`(undo 상태를 담을지).
 
 **`PrefabRebaseResult`**: `{PrefabInstanceId old, current; bool rebased; ErrorCode error; PrefabInstanceEditState before; Array<PrefabOverrideIssue> issues}`.
 
-**세션 인스턴스의 본문**: 레벨 인스턴스와 같은 Level 규칙(15.29.22절 M1). 세션 인스턴스의 addedRoots는 세션 fill(`PrefabEditSession`)에서 온다 — `RebasePrefabWorldInstances`는 세션마다 세션이 아는 fill(`session.Guids()`·세션이 더한 Actor 표)을 쓴다. 세션이 더한 Actor 표를 세션이 갖고 있지 않으면(지금 PF6e 세션은 호출자 fill) `sessions` 대신 `PrefabInstanceEditInput` 목록을 받는다 — 상세 교차검증에서 정한다.
+**세션 인스턴스의 본문**: 레벨 인스턴스와 같은 Level 규칙(15.29.22절 M1).
 
-**순서 문제**: 바깥·안쪽 인스턴스가 함께 바뀌는 경우는 없다 — 레벨 인스턴스의 중첩은 펼친 원형 안(추적 인스턴스 하나)이고, prefab 세션의 중첩·variant는 서로 다른 추적 인스턴스다. 그래서 인스턴스 사이 순서는 결과에 영향이 없다(행 다시 잇기는 인스턴스마다 본문을 다시 훑는다).
+**순서 문제**: 바깥·안쪽 인스턴스가 함께 바뀌는 경우는 없다 — 레벨 인스턴스의 중첩은 펼친 원형 안(추적 인스턴스 하나)이고, prefab 세션의 중첩·variant는 서로 다른 추적 인스턴스다. 한 Level 행을 미리 나눠 두므로 인스턴스 사이 다시 spawn 순서는 결과에 영향이 없다 — 행의 referrer는 본문 객체라 다른 인스턴스의 다시 spawn이 파괴하지 않는다.
 
 **로드 때**: 바꾸지 않는다 — 로드 spawn이 이미 전파다(16.2절). dirty 표시는 `revisionChanged`로 ST가 한다.
 
@@ -158,8 +181,25 @@ Rocks는 UE Level Instance처럼 **재생성을 기본**으로 하고(PF7a), 노
 - `PrefabRebase_FailureKeepsOthers`: 한 인스턴스 다음 spawn 실패(Entity 충돌) → 그것은 되돌림·오류, 다른 인스턴스는 전파됨.
 - `PrefabRebase_ResolveFailureLeavesInstance`: prefab 패키지를 지움 → 그 인스턴스 그대로·`NotFound`.
 - `PrefabRebase_OrphanAfterRebase`: 노드를 지운 prefab으로 전파 → 고아 진단·`unapplied`, 레벨 저장에 항목 남음(PF7a1과 이어짐).
+- `PrefabRebase_LayerOnlyChangeRebases`: 세션 중첩의 추가 중첩 G prefab만 다시 저장 → 층 키 비교로 전파.
+- `PrefabRebase_BodyWalkOncePerLevel`: 한 Level의 인스턴스 셋을 전파할 때 본문 훑기 한 번(시험 계수).
+- `PrefabRebase_SessionFillKeepsAddedRoots`: 세션 fill로 넘긴 세션 Actor가 전파 뒤 인스턴스 추가 노드로 남음.
+- `PrefabRebase_OrderIndependentOfLevelCreation`: Level을 만든 순서를 바꿔도 결과 순서가 같음.
+- `PrefabRebase_RejectsSessionInstance`: `RebasePrefabInstance`에 세션 인스턴스 → `InvalidArgument`.
 
 ### 16.8 뒤 단계 메모
 
-- PF7b: staged 다음 상태를 만드는 길은 PF6 펼치기의 임시 Registry 부품(15.16절 1단계)을 쓴다. 단위 비교는 `EncodeFieldUnit` byte 비교다. 추가·삭제 노드가 같아도 추가 노드의 타입이 바뀌면 다른 구조다.
-- PF7c–PF7e·PF7f·PF7g0·PF7g: 단계마다 상세를 이 장에 이어 쓴다(500줄 넘으면 나눈다).
+- PF7b: staged 다음 상태를 만드는 길은 PF6 펼치기의 임시 Registry 부품(15.16절 1단계)을 쓴다. 단위 비교는 `EncodeFieldUnit` byte 비교이고, 객체 참조 단위는 staged → live handle 표로 옮겨 비교한다. 추가·삭제 노드가 같아도 추가 노드의 타입이 바뀌면 다른 구조다. `attachParent`·`rootComponent`·선언 subobject 목록 차이도 구조 차이(재생성)다.
+- PF7d(Make variant): 세션에서 새로 더한 Actor는 지금 무작위 Entity라 다시 spawn 뒤 `Derive(I, X)`로 바뀐다(15.29.20 R4와 같은 문제) — P7-D8의 "파생 Entity 그대로"는 이미 추가 노드로 기록된 노드에만 맞다. 추가 노드에 걸린 인스턴스 값 항목은 V의 추가 노드 값 항목으로 옮긴다(추가 Record와 값 항목의 경계는 상세에서).
+- PF7e(Unpack): Core `ObjectRegistry`에 생성 출처를 바꾸는 API가 없다(출처는 생성 때 `ConstructionContext::SetCreationOrigin`으로만 정한다) — PF7e0으로 Core 보강을 둔다. 그 밖에 인스턴스 Actor를 Level의 Transient `spawnedActors`에서 영속 actors로 옮기고 장부 칸을 푼다(`ReleaseInstanceActor`). UE `ULevelInstanceSubsystem::BreakLevelInstance`(LevelInstanceSubsystem.cpp:1640, `_Impl` :1686, 하위 단계 재귀 :1857)도 Actor를 옮기는 방식이다.
+- PF7f(복제 NodeGuid): 다시 매길 범위에 중첩 배치 `instanceGuid`(= 중첩 NodeGuid), `crossReferences` 대상 경로, 자기 `overrides` 주소 `instancePath` 머리, `Derive(N, …)`로 만든 본문 `SoftEntityId` 값을 넣는다.
+- PF7c·PF7g0·PF7g: 단계마다 상세를 이 장에 이어 쓴다(500줄 넘으면 나눈다).
+
+### 16.9 상세 교차검증 반영(개정 2)
+
+교차검증(필수 5·권장 7·사소 5)을 본문에 반영했다:
+
+- 필수: M1 옮긴 원형 주소는 추가 번호 매기기 전에 넣고 옛 → 새 번호 표로 주소·parent·removed·payload 참조를 고침(16.6 규칙 3), M2 옮긴 항목은 편집 범위 검사 뒤에 합침(규칙 2), M3 `typeVersions` 충돌은 옮긴 항목을 버리고 Error 로그·검토 진단(규칙 6), M4 spawn 실패 배치가 저장 때 사라지는 빈틈(16.2 빈틈 4) → PF7a0(16.6a절), M5 층 원형은 층마다 키도 비교(P7-D1).
+- 권장: R1 `RevertPrefabCarriedEntry`는 `unapplied`만 고침, R2 사라진 노드의 삭제 항목은 옮기지 않음을 결정·시험으로, R3 `RebasePrefabInstance`에 세션 목록, R4 본문 훑기는 Level마다 한 번·행을 인스턴스별로 나눔, R5 세션 fill 콜백 `PrefabSessionInputs`·세션 다시 해석도 같은 Private 길, R6 순서는 Level 에셋 AssetId·instanceGuid·세션 인자 순, R7 뒤 단계 실현 메모(16.8절 — PF7e0 신설).
+- 사소: S1 빈틈 3 문장(옵션 수준 migrate 콜백은 있음), S2 UE 행(:2734), S3 빈틈 1·2 확인, S4 표 코드·자손 중복은 집합, S5 "평소 결과가 이김"의 단위(규칙 4).
+- 시험 보강 11건을 16.6·16.6a·16.7절 목록에 넣었다.
