@@ -103,6 +103,13 @@ constexpr uint32 SceneGBufferUnorm10Mask = 0x3FFu;
 // DecodeShadingModelId).
 constexpr double SceneGBufferShadingModelScale = 255.0;
 constexpr uint32 SceneGBufferShadingModelMask = 0xFu;
+// DBuffer 조회 색인(UE DBufferTextureIndex — 노드 DecalBufferTextureId A·B·C)과 B 법선 해독(UE
+// DecodeDBufferData — 128/255가 0)이다.
+constexpr uint32 SceneDBufferIndexColor = 0;
+constexpr uint32 SceneDBufferIndexNormal = 1;
+constexpr uint32 SceneDBufferIndexRoughness = 2;
+constexpr double SceneDBufferNormalScale = 2.0;
+constexpr double SceneDBufferNormalBias = 256.0 / 255.0;
 
 Vec4d SceneSupplySplat(double value) noexcept {
     return Vec4d(value, value, value, value);
@@ -320,6 +327,49 @@ Vec4d SceneTextureLookupValue(uint32 sceneTextureId,
     }
 
     return Vec4d(0.0, 0.0, 0.0, 0.0);
+}
+
+SceneDBufferSample SceneDBufferSampleOf(const SceneDBufferTexels& texels) noexcept {
+    const auto bytes = [](const uint8(&channels)[4]) noexcept {
+        return Vec4d(static_cast<double>(channels[0]) / SceneGBufferUnorm8Max,
+                     static_cast<double>(channels[1]) / SceneGBufferUnorm8Max,
+                     static_cast<double>(channels[2]) / SceneGBufferUnorm8Max,
+                     static_cast<double>(channels[3]) / SceneGBufferUnorm8Max);
+    };
+    SceneDBufferSample sample;
+    // A는 sRGB 형식이다: Load가 rgb를 선형으로 해독하고 alpha는 그대로다.
+    const LinearColor color =
+        LinearColor::FromSRGB(Color(texels.a[0], texels.a[1], texels.a[2], texels.a[3]));
+    sample.a = Vec4d(static_cast<double>(color.r), static_cast<double>(color.g),
+                     static_cast<double>(color.b),
+                     static_cast<double>(texels.a[3]) / SceneGBufferUnorm8Max);
+    sample.b = bytes(texels.b);
+    sample.c = bytes(texels.c);
+    return sample;
+}
+
+Vec4d SceneDBufferLookupValue(uint32 dbufferIndex, const SceneDBufferSample& sample,
+                              bool receivesDecals) noexcept {
+    const Vec4d none(0.0, 0.0, 0.0, 1.0);
+    if (!receivesDecals) {
+        return none;
+    }
+
+    if (dbufferIndex == SceneDBufferIndexColor) {
+        return sample.a;
+    }
+
+    if (dbufferIndex == SceneDBufferIndexNormal) {
+        return Vec4d(sample.b.x * SceneDBufferNormalScale - SceneDBufferNormalBias,
+                     sample.b.y * SceneDBufferNormalScale - SceneDBufferNormalBias,
+                     sample.b.z * SceneDBufferNormalScale - SceneDBufferNormalBias, sample.b.w);
+    }
+
+    if (dbufferIndex == SceneDBufferIndexRoughness) {
+        return Vec4d(sample.c.z, sample.c.x, sample.c.y, sample.c.w);
+    }
+
+    return none;
 }
 
 } // namespace rocks::render

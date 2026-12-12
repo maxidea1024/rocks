@@ -1,7 +1,8 @@
 // 머티리얼 pass의 scene 공급 함수다(Docs/Design/Renderer 28.7절 RS5f). 공급 기능 SCENE의 함수형 문맥
 // 값(MaterialPass<이름>) 13개를 정의한다(생성 표 MaterialContext.rsh — 머티리얼 계약은 MaterialSchema
 // MaterialContextValueTable). MATERIAL_SUPPLY_SCENE을 정의한 pass(투명 TranslucentPass.rsf, 굴절 누적
-// DistortionPass.rsf)만 MeshPassCommon.rsh가 MaterialPassSupply.rsh 뒤에 include한다.
+// DistortionPass.rsf, Forward+ 불투명 ForwardOpaquePass.rsf — DBuffer 조회만, 28.7.2절)만
+// MeshPassCommon.rsh가 MaterialPassSupply.rsh 뒤에 include한다.
 //
 // 자원은 메시 pass 파라미터(MeshPassParameters)다: sceneDepth(reversed-Z, 1표본 — MSAA view는 resolve된
 // 깊이, 정수 Load = UE point clamp 표본), sceneColorCopy(부호화 RGBA8 복사본 — bilinear clamp 짝
@@ -12,13 +13,24 @@
 //
 // UE 함수 경계를 그대로 둔다: ViewportUvToBufferUv(UE ViewportUVToBufferUV — clamp 없음)와
 // ClampToBufferBilinear(UE ClampSceneTextureUV 비-PP 갈래)는 helper이고 문맥 함수는 계약대로 조합한다.
-// DBuffer 조회는 RS5f2b다(그 전에는 0 — 공급 표의 미구현 범위).
+//
+// DBuffer 조회(28.7.2절 RS5f2b)는 pass 원문이 MATERIAL_SUPPLY_DBUFFER도 정의했을 때만이다(Forward+ 불투명
+// base pass — 메시 pass 파라미터 dbufferA·B·C, decal이 없는 view는 clear 값의 1×1). 그 밖의 scene 공급
+// pass는 생성 표 기본값 (0, 0, 0, 1)이다(번역기가 투명 머티리얼의 DBuffer 노드를 막는다).
 #pragma once
+
+#ifndef MATERIAL_SUPPLY_DBUFFER
+#define MATERIAL_SUPPLY_DBUFFER 0
+#endif
 
 #include "/Engine/Shared/ShadingModelDefinitions.h"
 #include "/Engine/Shared/SceneSupplyLayout.h"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"
 #include "/Engine/Private/Translucency/SceneColorEncoding.rsh"
+#if MATERIAL_SUPPLY_DBUFFER
+#include "/Engine/Shared/DecalDefinitions.h"
+#include "/Engine/Private/Decal/DBufferDecode.rsh"
+#endif
 
 // UE View.ScreenPositionScaleBias다: NDC → buffer UV = ndc × xy + wz.
 float4 MaterialPassScreenPositionScaleBias() {
@@ -236,6 +248,39 @@ float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bo
     return float4(0.0, 0.0, 0.0, 0.0);
 }
 
+// UE MaterialExpressionDBufferTextureLookup이 decal을 받지 않는 그리기·없는 색인에 내는 값이다.
+#define MaterialPassDBufferNone float4(0.0, 0.0, 0.0, 1.0)
+
+#if MATERIAL_SUPPLY_DBUFFER
+// UE MaterialExpressionDBufferTextureLookup이다(28.7.2절): decal을 받는 그리기만 DBuffer A·B·C를 point
+// clamp로 읽어(UE PixelPos = BufferUV × 크기 — 세 target을 늘 읽는 0x07 mask 갈래) 해독하고 색인의
+// 값을 낸다. 해독은 base pass 적용과 같은 DecodeDBufferData다.
+float4 MaterialPassDBufferTextureLookupAt(float2 bufferUv, uint dbufferIndex) {
+    if ((MeshDraw.drawFlags & MESH_DRAW_FLAG_RECEIVES_DECALS) == 0u) {
+        return MaterialPassDBufferNone;
+    }
+
+    uint width = 0u;
+    uint height = 0u;
+    dbufferA.GetDimensions(width, height);
+    const int3 texel = MaterialPassScenePointTexel(bufferUv, width, height);
+    const DBufferData data = DecodeDBufferData(dbufferA.Load(texel), dbufferB.Load(texel), dbufferC.Load(texel));
+    if (dbufferIndex == 0u) {
+        return float4(data.preMulColor, data.colorOpacity);
+    }
+
+    if (dbufferIndex == 1u) {
+        return float4(data.preMulWorldNormal, data.normalOpacity);
+    }
+
+    if (dbufferIndex == 2u) {
+        return float4(data.preMulRoughness, data.preMulMetallic, data.preMulSpecular, data.roughnessOpacity);
+    }
+
+    return MaterialPassDBufferNone;
+}
+#endif
+
 #define MaterialPassScreenAlignedUv(c) MaterialPassScreenAlignedUvOf((c).screenPosition)
 #define MaterialPassScreenUvFromOffsetFraction(c, a0) MaterialPassScreenUvFromOffsetFractionOf((c).screenPosition, (a0))
 #define MaterialPassBufferUvFromViewportUv(c, a0) MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
@@ -250,6 +295,10 @@ float4 MaterialPassSceneTextureLookupAt(float2 bufferUv, uint sceneTextureId, bo
 #define MaterialPassSceneTextureLookup(c, a0, a1, a2) MaterialPassSceneTextureLookupAt((a0), (uint)(a1), (a2))
 // UE GetSceneTextureViewSize(비-PP 갈래)다: (view 크기, 역수).
 #define MaterialPassSceneTextureViewSize(c, a0) float4(renderSize, invRenderSize)
-// DBuffer 조회는 RS5f2다(그 전에는 0).
-#define MaterialPassDBufferUvFromViewportUv(c, a0) float2(0.0, 0.0)
-#define MaterialPassDBufferTextureLookup(c, a0, a1) float4(0.0, 0.0, 0.0, 0.0)
+// UE ClampSceneTextureUV(ViewportUVToBufferUV(uv), 0)다(28.7.2절 — DBuffer 노드의 좌표 입력).
+#define MaterialPassDBufferUvFromViewportUv(c, a0) MaterialPassClampToBufferBilinear(MaterialPassViewportUvToBufferUv((a0)))
+#if MATERIAL_SUPPLY_DBUFFER
+#define MaterialPassDBufferTextureLookup(c, a0, a1) MaterialPassDBufferTextureLookupAt((a0), (uint)(a1))
+#else
+#define MaterialPassDBufferTextureLookup(c, a0, a1) MaterialPassDBufferNone
+#endif

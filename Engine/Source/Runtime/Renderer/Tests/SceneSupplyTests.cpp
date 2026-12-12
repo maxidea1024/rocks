@@ -1,3 +1,4 @@
+#include <Base/InitializerList.h>
 #include <Core/Math/MathUtility.h>
 #include <Renderer/SceneSupply.h>
 #include <TestSupport/Test.h>
@@ -243,6 +244,67 @@ TEST(SceneSupply_GBufferSampleOfTexels) {
     CHECK(math::Abs(sample.c.x - 1.0) <= 1.0e-4 && Near(sample.c.y, 0.0) &&
           Near(sample.c.w, 128.0 / 255.0));
     CHECK(Near(sample.d.z, 1.0) && Near(sample.d.x, 0.0));
+}
+
+// DBuffer clear 값(decal이 없는 texel·1×1 기본 셋)은 세 색인 모두 (0, 0, 0, 1)이다(28.7.2절 — B
+// 법선은 128/255 × 2 − 256/255 = 정확히 0).
+TEST(SceneSupply_DBufferLookupClearValue) {
+    render::SceneDBufferTexels texels;
+    const uint8 normalZero = 128;
+    const uint8 opaque = 255;
+    texels.a[3] = opaque;
+    texels.b[0] = normalZero;
+    texels.b[1] = normalZero;
+    texels.b[2] = normalZero;
+    texels.b[3] = opaque;
+    texels.c[3] = opaque;
+    const render::SceneDBufferSample fromTexels = render::SceneDBufferSampleOf(texels);
+    const render::SceneDBufferSample cleared;
+    for (uint32 index = 0; index < 3; ++index) {
+        for (const render::SceneDBufferSample* sample : {&fromTexels, &cleared}) {
+            const Vec4d value = render::SceneDBufferLookupValue(index, *sample, true);
+            CHECK(value.x == 0.0 && value.y == 0.0 && value.z == 0.0 && value.w == 1.0);
+        }
+    }
+}
+
+// 색인별 값(UE MaterialExpressionDBufferTextureLookup·DecodeDBufferData), 없는 색인과 수신 끔은
+// (0, 0, 0, 1), A는 sRGB 해독이다.
+TEST(SceneSupply_DBufferLookupValues) {
+    render::SceneDBufferTexels texels;
+    // A: sRGB 255·0·188, alpha 64.
+    texels.a[0] = 255;
+    texels.a[1] = 0;
+    texels.a[2] = 188;
+    texels.a[3] = 64;
+    // B: 법선 255 → 254/255, 128 → 0, 0 → −256/255, alpha 191.
+    texels.b[0] = 255;
+    texels.b[1] = 128;
+    texels.b[2] = 0;
+    texels.b[3] = 191;
+    // C: metallic 51, specular 102, roughness 230, alpha 13.
+    texels.c[0] = 51;
+    texels.c[1] = 102;
+    texels.c[2] = 230;
+    texels.c[3] = 13;
+    const render::SceneDBufferSample sample = render::SceneDBufferSampleOf(texels);
+    const Vec4d color = render::SceneDBufferLookupValue(0, sample, true);
+    // sRGB 188 → ((188/255 + 0.055) ÷ 1.055)^2.4 ≈ 0.50289.
+    CHECK(math::Abs(color.x - 1.0) <= 1.0e-4 && Near(color.y, 0.0) &&
+          math::Abs(color.z - 0.50289) <= 1.0e-4 && Near(color.w, 64.0 / 255.0));
+    const Vec4d normal = render::SceneDBufferLookupValue(1, sample, true);
+    CHECK(Near(normal.x, 254.0 / 255.0) && normal.y == 0.0 && Near(normal.z, -256.0 / 255.0) &&
+          Near(normal.w, 191.0 / 255.0));
+    // 색인 2는 (roughness, metallic, specular, opacity) 순이다.
+    const Vec4d surface = render::SceneDBufferLookupValue(2, sample, true);
+    CHECK(Near(surface.x, 230.0 / 255.0) && Near(surface.y, 0.2) && Near(surface.z, 0.4) &&
+          Near(surface.w, 13.0 / 255.0));
+    for (const Vec4d& none : {render::SceneDBufferLookupValue(3, sample, true),
+                              render::SceneDBufferLookupValue(0, sample, false),
+                              render::SceneDBufferLookupValue(1, sample, false),
+                              render::SceneDBufferLookupValue(2, sample, false)}) {
+        CHECK(none.x == 0.0 && none.y == 0.0 && none.z == 0.0 && none.w == 1.0);
+    }
 }
 
 } // namespace scene_supply_tests_file
