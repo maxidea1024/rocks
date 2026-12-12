@@ -69,7 +69,10 @@ Strata가 기대는 다른 영역의 작업이다. 각 항목은 소유 문서�
 | SP-AS4 | `/Engine` 마운트에서 `Editor` 하위를 게임 쿠킹에서 빼는 규칙 | [에셋 시스템](../AssetSystem/README.ko.md) 10.5절 EE1(에셋 세션 rocks-73) | 구현 있음(8e29b767c — `engine/editor/` 비교 키 패키지는 늘 쿠킹 제외, 게임 콘텐츠의 Hard·bundle 참조는 쿠킹 오류 NeverCookReferenced, Soft는 제외. 원시 파일의 Release 배포 제외는 패키징 후속) | — |
 | SP-WD1 | World 객체의 영속 안정 ID(편집 명령·Transaction·저장이 객체를 가리키는 수단) | 전체 계획 22.1절(`actorGuid`·`componentGuid`), 엔진 런타임 — **이 문서 세션 담당**(2026-12-02 사용자 결정), 설계 [World 편집 기반](../WorldEditing.ko.md) WE1·WE2 | 풀림(2026-12-08 확인): `Actor::GetEntityGuid`·`World::FindActorByEntityId`·`EntityRef`(WE1a·WE2). 명령 대상은 handle이고 영속 ID는 전달 계층이 바꾼다([18장](18-SelectionAndCommands/README.ko.md) STD25) | ST4c·ST4d, ST9 |
 | SP-WD2 | World 필드의 편집 경로. 예: `SceneComponent` 변환 필드가 `ReadOnly`이고 엔진 런타임 헤더에 `ROCKS_SETTER`가 없다 | [컴포넌트 도입](../ComponentCatalog/README.ko.md), 엔진 런타임 — **이 문서 세션 담당**, 설계 [World 편집 기반](../WorldEditing.ko.md) WE3 | 풀림(2026-12-09 확인): WE3a `relativeTransform` setter·WE3b 공통 필드 setter·`Apply`·통지([World 편집 기반](../WorldEditing.ko.md) 개정 8). 파생 컴포넌트 필드는 카탈로그 순서대로 | ST6(실제 컴포넌트), ST9 |
-| SP-WD3 | 편집 World 복제와 session 격리(입력 scope·clock) | 전체 계획 22.6절 | 복제 표지·접근 문맥 조각만 있다. World 복제 API는 미확인 | ST10 |
+| SP-WD3 | 편집 World 복제와 session 격리(입력 scope·clock) | 전체 계획 22.6절, [35장](35-Tryout.ko.md) 35.4절 — **이 문서 세션 담당**(레벨 패키지 6장 World 몫과 같이) | 설계(35장 STD175·STD176): 메모리 본문 왕복 → Strip → Tryout World `AdoptLevel`, 세션 = Engine 하나 | ST10b1·ST10b2 |
+| SP-GM1 | 게임 시작 설명: 프로젝트 설정의 Director·GameInstance 타입·기본 맵과 게임 모듈의 Subsystem 목록에서 `GameInstanceConfig`를 만드는 공용 함수(게임 실행 파일과 Tryout이 같이 씀 — UE `UGameMapsSettings`) | 엔진 런타임(런타임 세션), [35장](35-Tryout.ko.md) STD178 | 없음(지금은 Sandbox가 손으로 만든다) | ST10b2 |
+| SP-AS5 | `AssetManager`의 에디터 패키지 원천(프로젝트·`/Engine` 에디터 패키지를 읽어 EditorOnly를 빼고 에셋 객체 Registry에 둠) | [에셋 시스템](../AssetSystem/README.ko.md)(에셋 세션), [35장](35-Tryout.ko.md) STD177 | 없음(AssetManager는 쿠킹 매니페스트 전용) | ST10b2 에셋, ST9b 메시 표시 |
+| SP-IN1 | 세션별 입력 소비 scope(`InputConsumerScope` — 전체 계획 22.6절) | 입력(입력 세션) | 없음 | ST10 입력(ST9b 뒤) |
 | SP-NG1 | 노드 그래프의 Transaction 연결과 그래프 화면 | [노드 그래프](../NodeGraph/14-Stages.ko.md) NG4–NG7 | 미착수(NG0–NG3 완료) | ST12 |
 | SP-SK1 | 스크립트 재적재, 언어 서버 연결, 레벨 스크립트 명령 | [Sparks 재적재](../SparksReload.ko.md), [언어 서버](../SparksLanguage/13-LanguageServer.ko.md), [레벨 스크립트](../LevelScript.ko.md) | 미확인 | ST12 |
 

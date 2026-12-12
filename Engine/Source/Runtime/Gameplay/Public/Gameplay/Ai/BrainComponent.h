@@ -57,6 +57,11 @@ public:
     virtual bool IsPaused() const noexcept {
         return false;
     }
+
+    // 이 brain의 AI Controller다(UE GetAIOwner — Docs/Design/AiRuntime 2.6절): 주인 Actor가
+    // AiController면 그것, Pawn이면 그 Controller가 AiController일 때 그것, 아니면 null이다. UE는
+    // 등록 때 캐시하고 Rocks는 부를 때 계산한다(Possess 뒤에도 맞다). World 밖이면 null이다.
+    ObjectHandle AiOwner() const noexcept;
 };
 
 } // namespace rocks

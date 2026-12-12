@@ -58,3 +58,4 @@ Rocks Strata는 게임과 같은 UI 툴킷으로 지은 프로세스 안 네이�
 - [32. 자동 저장 셸 연결(ST5h 상세 설계)](32-AutosaveShell.ko.md)
 - [33. 에셋 종류 등록·선택기·참조 찾기(ST8d 상세 설계)](33-AssetKinds.ko.md)
 - [34. Sparks 리터럴 사전 내보내기(ST13a 상세 설계)](34-SparksDictionary.ko.md)
+- [35. Tryout(ST10 상세 설계)](35-Tryout.ko.md)

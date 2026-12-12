@@ -294,7 +294,7 @@ public:
                                               options_.migrationUser);
         }
 
-        const StructMigration own = frame->structure.StructOps().migrate;
+        const RecordMigration own = frame->structure.StructOps().migrate;
         if (!migrated && migrated.Error() == ErrorCode::Unsupported && own) {
             migrated = own(allocator_, type, fromVersion, toVersion, record);
         }

@@ -208,6 +208,14 @@ public:
     // filter의 사본을 둔다(null은 지운다). 오류: OutOfMemory(앞 값 그대로).
     Result<void> SetDefaultNavigationFilter(const NavQueryFilter* filter) noexcept;
 
+    // 이 AI의 blackboard가 otherBlackboard(다른 AI의 BlackboardComponent)와 동기 key를 나눌지다(UE
+    // ShouldSyncBlackboardWith — Docs/Design/AiRuntime 2.5·2.6절, AID10). 기본은 참이다. 팀이
+    // 다르면 나누지 않는 식으로 파생이 덮어쓴다.
+    virtual bool ShouldSyncBlackboardWith(const Component& otherBlackboard) const noexcept {
+        (void)otherBlackboard;
+        return true;
+    }
+
     // 이동 요청이 끝났다(UE ReceiveMoveCompleted — OnMoveCompleted hook 앞).
     ROCKS_PROPERTY(Category = "AI", Params = "requestId,result")
     Event<AiRequestId, PathFollowingResultCode> moveCompleted;
