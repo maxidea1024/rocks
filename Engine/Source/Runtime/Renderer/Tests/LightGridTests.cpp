@@ -185,6 +185,50 @@ TEST(LightGrid_OverlapsLight) {
     CHECK(!render::LightGridOverlapsLight(cell, light));
     light.tanConeAngle = 0.0;
     CHECK(render::LightGridOverlapsLight(cell, light));
+
+    // rect(32.14절 RS9e2b): 셀이 광원 면 앞(비추는 쪽)이면 남고, 셀 전체가 면 뒤면 빠진다. 셀이
+    // 면에 걸치면 남는다.
+    light.tanConeAngle = render::LightGridRectLightMarker;
+    light.viewAxis = Vec3d(0.0, 0.0, -1.0);
+    CHECK(render::LightGridOverlapsLight(cell, light));
+    light.viewAxis = Vec3d(0.0, 0.0, 1.0);
+    CHECK(!render::LightGridOverlapsLight(cell, light));
+    light.viewPosition = Vec3d(0.0, 0.0, 505.0);
+    CHECK(render::LightGridOverlapsLight(cell, light));
+}
+
+// rect 광원 데이터 칸 7(barn door, IES 없음 −1, 광원 함수 0)·8과 판정 표지(32.14절 RS9e2b)다.
+TEST(LightGrid_PackRectLightData) {
+    RenderLightDesc rect;
+    rect.kind = RenderLightKind::Rect;
+    rect.color = Vec3d(1.0, 1.0, 1.0);
+    rect.sourceRadius = 32.0f;
+    rect.sourceLength = 16.0f;
+    rect.rectBarnCosAngle = 0.5f;
+    rect.rectBarnLength = 12.0f;
+    shader::ShaderFloat4 data[render::ForwardLightFloat4Count];
+    render::PackForwardLightData(rect, Vec3d(), data);
+    CHECK(data[2].w == 3.0f + static_cast<float>(render::ForwardLightChannelScale));
+    CHECK(data[3].z == 32.0f && data[4].w == 16.0f);
+    CHECK(data[7].x == 0.5f && data[7].y == 12.0f && data[7].z == render::ForwardLightNoIesSlice &&
+          data[7].w == 0.0f);
+    CHECK(data[8].x == 0.0f && data[8].y == 0.0f && data[8].z == 0.0f && data[8].w == 0.0f);
+    CHECK(render::RenderLightTable::ValidateDesc(rect) == nullptr);
+    RenderLightDesc invalid = rect;
+    invalid.sourceLength = 0.25f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
+    invalid = rect;
+    invalid.rectBarnCosAngle = 0.01f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
+    invalid = rect;
+    invalid.rectBarnLength = 0.05f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
+    invalid = rect;
+    invalid.falloffExponent = 8.0f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
+    invalid = rect;
+    invalid.softSourceRadius = 1.0f;
+    CHECK(render::RenderLightTable::ValidateDesc(invalid) != nullptr);
 }
 
 // 시험 4: GPU 광원 데이터 묶기(24.4절 표) — 위치는 카메라 상대, 역반경, 종류·channel 비트.

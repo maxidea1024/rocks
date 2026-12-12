@@ -621,6 +621,9 @@ private:
         GraphTexture cube;
         GraphTexture irradiance;
         GraphTexture preintegratedGf;
+        // rect light LTC 표(32.14절 RS9e2b — 프레임마다 올리는 그래프 텍스처)다.
+        GraphTexture ltcMatrix;
+        GraphTexture ltcAmplitude;
         ConstantBlock* constants = nullptr;
         // 이번 프레임에 sky face view가 채우는 장면 capture cube다(30.3절 RS7b5c2 — 그동안 cube·
         // irradiance는 검은 자원이고, 마지막 face가 필터 결과로 바꾼 뒤 null로 둔다).
@@ -1038,6 +1041,9 @@ private:
     RenderTextureRef captureCubemapRejected_;
     Array<uint8> preintegratedGf_;
     graphics::PixelFormat preintegratedGfFormat_ = graphics::PixelFormat::Unknown;
+    // rect light GGX LTC 표 텍셀(32.14절 RS9e2b — 반정밀, 처음 준비할 때 만든다)이다.
+    Array<uint8> ltcMatrix_;
+    Array<uint8> ltcAmplitude_;
     // subsurface profile atlas(32.6.10절 RS9b1b2b): 렌더러 전역 CPU 값, 텍스처 형식(처음 준비할 때
     // 장치 능력으로 고른다), 값 반영 실패를 알렸는가(성공하면 지운다)다.
     SubsurfaceProfileAtlasCache subsurfaceAtlas_;

@@ -243,7 +243,19 @@ enum class ShadingModelSceneKind : rocks::uint8 {
     Water = 6,
     // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1).
     Capsule = 7,
+    // 장면 O(장면 G 큐브, point 자리에 rect light — 32.14절 RS9e2b)와 그 barn door 판이다.
+    Rect = 8,
+    RectBarnDoor = 9,
 };
+
+// 장면 O rect light다: 장면 G point 자리(카메라 쪽 위)에서 큐브 중심(400, 0, 0)을 비추는 120 × 80
+// cm 면, 색은 point 세기 ÷ (0.5 × 면적)(UE rect 단위 변환과 같은 꼴), barn door 판은 각 10°·길이 60
+// cm다(큐브가 면 축에서 15–30° 벗어나 있어 문이 면의 일부를 가린다 — 25°는 큐브 각보다 커 가림이 없다).
+inline constexpr double RectSceneTarget[3] = {400.0, 0.0, 0.0};
+inline constexpr float RectSceneHalfWidth = 60.0f;
+inline constexpr float RectSceneHalfHeight = 40.0f;
+inline constexpr double RectSceneBarnDoorDegrees = 10.0;
+inline constexpr float RectSceneBarnDoorLength = 60.0f;
 
 // 장면 N point 광원의 캡슐 길이(cm)와 축이다(장면 G point 광원 — 큐브까지 거리 260–320이라 선이
 // 큐브 두 열(y ±110)을 지나 이루는 각이 크다).
@@ -577,10 +589,13 @@ void CheckWaterGBuffer(const char* label, const ShadingModelSceneReadback& run,
 void CheckSubsurfaceProfileScene(const char* label, const ShadingModelSceneReadback& run,
                                  ShadingModelSceneCheck check) noexcept;
 
-// 장면 N(32.14절 RS9e1 — 장면 G 큐브, point 광원이 캡슐)의 직접광 프레임 두 경로를 CPU 캡슐 식과
-// 대조하고, sphereRun(장면 G — 같은 큐브의 구 광원)과 보이게 다른 픽셀 하한을 본다.
-void CheckCapsuleScene(const char* label, const ShadingModelSceneReadback& sphereRun,
-                       const ShadingModelSceneReadback& run, ShadingModelSceneCheck check) noexcept;
+// 면 광원 장면(32.14절 — N 캡슐 RS9e1, O rect·barn door RS9e2b: 장면 G 큐브에 point 자리만
+// 다르다)의 직접광 프레임 두 경로를 CPU 식과 대조하고, comparison(같은 큐브의 다른 광원 판 — 구
+// 광원 또는 barn door 없음)의 CPU 기대값과 대조 허용보다 다른 픽셀 하한(구현이 그 갈래를 쓰는가)을
+// 본다. 그림자 프레임이 있으면 두 경로가 같다.
+void CheckAreaLightScene(const char* label, const ShadingModelSceneReadback& comparison,
+                         const ShadingModelSceneReadback& run,
+                         ShadingModelSceneCheck check) noexcept;
 
 // 장면 G (f)를 대조한다.
 void CheckShadingModelOverlap(const char* label, const ShadingModelOverlapReadback& run,

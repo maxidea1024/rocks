@@ -26,6 +26,7 @@
 #include <Renderer/RenderMeshTable.h>
 #include <Renderer/Renderer.h>
 #include <Renderer/MsaaResolve.h>
+#include <Renderer/RectLightLtc.h>
 #include <Renderer/RendererLog.h>
 #include <Renderer/RendererSettings.h>
 #include <Renderer/SceneSupply.h>
@@ -370,8 +371,9 @@ uint32 HzbMipCountFor(IntVec2 hzbSize) noexcept {
 RendererGpu::RendererGpu(Allocator& allocator, Renderer& renderer,
                          const RendererGpuDesc& desc) noexcept
     : allocator_(&allocator), renderer_(&renderer), desc_(desc), decalSkipReports_(allocator),
-      aoRandom_(allocator), preintegratedGf_(allocator), subsurfaceAtlas_(allocator),
-      scenes_(allocator), pipelines_(allocator), meshStates_(allocator), materials_(allocator),
+      aoRandom_(allocator), preintegratedGf_(allocator), ltcMatrix_(allocator),
+      ltcAmplitude_(allocator), subsurfaceAtlas_(allocator), scenes_(allocator),
+      pipelines_(allocator), meshStates_(allocator), materials_(allocator),
       retiringMaterials_(allocator) {
 }
 
@@ -2361,6 +2363,48 @@ Result<void> RendererGpu::PrepareSkyLight(graphics::Device& device, RenderHandle
     }
 
     out.preintegratedGf = gf.Value();
+    // rect light GGX LTC 표(32.14절 RS9e2b — 48 KB, UE GGXLTCMat·GGXLTCAmp 형식)다.
+    if (ltcMatrix_.IsEmpty()) {
+        const usize cells = usize{LtcTableSize} * LtcTableSize;
+        const usize matrixBytes = cells * graphics::GetPixelFormatInfo(LtcMatrixFormat).blockBytes;
+        const usize amplitudeBytes =
+            cells * graphics::GetPixelFormatInfo(LtcAmplitudeFormat).blockBytes;
+        if (!ltcMatrix_.TryResize(matrixBytes) || !ltcAmplitude_.TryResize(amplitudeBytes) ||
+            !BuildLtcMatrixTexels(ltcMatrix_.View()) ||
+            !BuildLtcAmplitudeTexels(ltcAmplitude_.View())) {
+            ltcMatrix_.Clear();
+            ltcAmplitude_.Clear();
+            Log::Error(LogRenderer, "Renderer could not build the rect light LTC tables");
+            return Result<void>::Failure(ErrorCode::OutOfMemory);
+        }
+    }
+
+    graphics::TextureDesc ltcDesc;
+    ltcDesc.width = LtcTableSize;
+    ltcDesc.height = LtcTableSize;
+    ltcDesc.usage = graphics::TextureUsage::Sampled;
+    ltcDesc.format = LtcMatrixFormat;
+    auto ltcMatrix = graph.CreateTexture(ltcDesc, "RectLightLtcMatrix");
+    ltcDesc.format = LtcAmplitudeFormat;
+    auto ltcAmplitude = graph.CreateTexture(ltcDesc, "RectLightLtcAmplitude");
+    if (!ltcMatrix || !ltcAmplitude) {
+        return Result<void>::Failure(!ltcMatrix ? ltcMatrix.Error() : ltcAmplitude.Error());
+    }
+
+    if (auto uploaded = graph.UploadTexture(
+            ltcMatrix.Value(), 0, Span<const uint8>(ltcMatrix_.Data(), ltcMatrix_.Size()));
+        !uploaded) {
+        return uploaded;
+    }
+
+    if (auto uploaded = graph.UploadTexture(
+            ltcAmplitude.Value(), 0, Span<const uint8>(ltcAmplitude_.Data(), ltcAmplitude_.Size()));
+        !uploaded) {
+        return uploaded;
+    }
+
+    out.ltcMatrix = ltcMatrix.Value();
+    out.ltcAmplitude = ltcAmplitude.Value();
     out.constants = buffers.skyLightConstants.Get();
     const SkyLightFrame& frame = renderer_->SkyLight();
     SkyLightConstants constants;
@@ -4642,7 +4686,14 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 SamplerOverride::Of(SkyLightCubeSampler());
             baseParameters->forwardLight.indirectOcclusion.texture = forwardIndirectOcclusion;
             baseParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
-            baseAccesses.Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
+            baseParameters->forwardLight.ltcMatrix.texture = sky.ltcMatrix;
+            baseParameters->forwardLight.ltcMatrix.sampler = SamplerOverride::Of(LtcTableSampler());
+            baseParameters->forwardLight.ltcAmplitude.texture = sky.ltcAmplitude;
+            baseParameters->forwardLight.ltcAmplitude.sampler =
+                SamplerOverride::Of(LtcTableSampler());
+            baseAccesses.Texture(sky.ltcMatrix, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.ltcAmplitude, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)
                 .Texture(forwardIndirectOcclusion, graphics::ResourceAccess::SrvGraphics)
@@ -4929,6 +4980,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             lighting.skyLightCube = sky.cube;
             lighting.skyIrradiance = sky.irradiance;
             lighting.preintegratedGf = sky.preintegratedGf;
+            lighting.ltcMatrix = sky.ltcMatrix;
+            lighting.ltcAmplitude = sky.ltcAmplitude;
             lighting.reflectionCubeArray = reflectionArray;
             lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
             lighting.viewRectMin = view.view.viewRectMin;
@@ -5407,6 +5460,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 물은 화면 AO를 곱하지 않는다(흰 자리 — 반투명과 같다).
             waterParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             waterParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
+            waterParameters->forwardLight.ltcMatrix.texture = sky.ltcMatrix;
+            waterParameters->forwardLight.ltcMatrix.sampler =
+                SamplerOverride::Of(LtcTableSampler());
+            waterParameters->forwardLight.ltcAmplitude.texture = sky.ltcAmplitude;
+            waterParameters->forwardLight.ltcAmplitude.sampler =
+                SamplerOverride::Of(LtcTableSampler());
             // 물 EnvBRDF 표(UE BasePassPixelShader.usf:46)다.
             waterParameters->forwardLight.preintegratedGf.texture = sky.preintegratedGf;
             // 물 없는 장면(정수 Load — 색은 RGBA16Float 그대로, 부호화 복사본이 아니다)이다.
@@ -5444,6 +5503,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(aoWhite, graphics::ResourceAccess::SrvGraphics)
                 .Texture(subsurfaceAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.preintegratedGf, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.ltcMatrix, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.ltcAmplitude, graphics::ResourceAccess::SrvGraphics)
                 .Texture(colorTarget, graphics::ResourceAccess::SrvGraphics)
                 .Texture(depthTarget, graphics::ResourceAccess::SrvGraphics);
             MeshPassRecord waterRecord = record;
@@ -5485,6 +5546,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 lighting.skyLightCube = sky.cube;
                 lighting.skyIrradiance = sky.irradiance;
                 lighting.preintegratedGf = sky.preintegratedGf;
+                lighting.ltcMatrix = sky.ltcMatrix;
+                lighting.ltcAmplitude = sky.ltcAmplitude;
                 lighting.reflectionCubeArray = reflectionArray;
                 lighting.subsurfaceProfileAtlas = subsurfaceAtlas;
                 lighting.viewRectMin = view.view.viewRectMin;
@@ -5732,6 +5795,12 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
             // 투명은 화면 AO를 곱하지 않는다(30.4절 RS7c2 — 흰 자리).
             translucentParameters->forwardLight.indirectOcclusion.texture = aoWhite;
             translucentParameters->forwardLight.subsurfaceProfileAtlas.texture = subsurfaceAtlas;
+            translucentParameters->forwardLight.ltcMatrix.texture = sky.ltcMatrix;
+            translucentParameters->forwardLight.ltcMatrix.sampler =
+                SamplerOverride::Of(LtcTableSampler());
+            translucentParameters->forwardLight.ltcAmplitude.texture = sky.ltcAmplitude;
+            translucentParameters->forwardLight.ltcAmplitude.sampler =
+                SamplerOverride::Of(LtcTableSampler());
             translucentParameters->aerialPerspectiveVolume.texture = skyAerialPerspective;
             translucentParameters->skyDistantLightLut.texture = skyDistantLight;
             // AfterMotionBlur는 depth target을 묶지 않는다(28.4.2절 — 깊이 시험 없음).
@@ -5753,6 +5822,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 .Texture(sampledAtlas, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyAerialPerspective, graphics::ResourceAccess::SrvGraphics)
                 .Texture(skyDistantLight, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.ltcMatrix, graphics::ResourceAccess::SrvGraphics)
+                .Texture(sky.ltcAmplitude, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.cube, graphics::ResourceAccess::SrvGraphics)
                 .Texture(sky.irradiance, graphics::ResourceAccess::SrvGraphics)
                 .Texture(reflectionArray, graphics::ResourceAccess::SrvGraphics)

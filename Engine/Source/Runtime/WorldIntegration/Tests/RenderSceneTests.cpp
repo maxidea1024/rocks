@@ -455,9 +455,10 @@ TEST(WorldIntegration_RenderSceneSendsPointLight) {
     CHECK(rig.scene->LiveLights() == 0);
 }
 
-// spot 원뿔(UE ClampedConeAngles → cos·역차), directional(−X 방향, source 반각 sin, 우선순위), 숨은
-// 광원은 넣지 않고 보이게 하면 들어간다. rect는 보내지 않는다(장면에는 있다).
-TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndSkipsRect) {
+// spot 원뿔(UE ClampedConeAngles → cos·역차), directional(−X 방향, source 반각 sin, 우선순위),
+// rect(UE FRectLightSceneProxy — 색 ÷ (0.5 × 너비 × 높이), 반 크기, barn door cos·길이 —
+// Renderer 32.14절 RS9e2b), 숨은 광원은 넣지 않고 보이게 하면 들어간다.
+TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndRect) {
     SceneRig rig;
     REQUIRE(rig.Begin());
     const ObjectHandle spot = rig.AddLight<SpotLightComponent>();
@@ -474,19 +475,32 @@ TEST(WorldIntegration_RenderSceneSendsSpotDirectionalAndSkipsRect) {
     RenderSceneFrame frame;
     REQUIRE(rig.Frame(frame));
     const render::SceneChangeList& added = frame.packets[0].changes;
-    REQUIRE(added.lightAdds.Size() == 2);
+    REQUIRE(added.lightAdds.Size() == 3);
     CHECK(rig.scene->LiveLights() == 3);
     const render::RenderLightDesc* spotDesc = nullptr;
     const render::RenderLightDesc* sunDesc = nullptr;
+    const render::RenderLightDesc* rectDesc = nullptr;
     for (const render::RenderLightAdd& entry : added.lightAdds) {
         if (entry.desc.kind == render::RenderLightKind::Spot) {
             spotDesc = &entry.desc;
         } else if (entry.desc.kind == render::RenderLightKind::Directional) {
             sunDesc = &entry.desc;
+        } else if (entry.desc.kind == render::RenderLightKind::Rect) {
+            rectDesc = &entry.desc;
         }
     }
 
-    REQUIRE(spotDesc != nullptr && sunDesc != nullptr);
+    REQUIRE(spotDesc != nullptr && sunDesc != nullptr && rectDesc != nullptr);
+    const double rectSize = RectLightComponent::DefaultSourceSize;
+    CHECK(Near(rectDesc->sourceRadius, 0.5 * rectSize, 1e-6));
+    CHECK(Near(rectDesc->sourceLength, 0.5 * rectSize, 1e-6));
+    CHECK(rectDesc->falloffExponent == 0.0f);
+    CHECK(Near(rectDesc->rectBarnCosAngle,
+               math::Cos(math::DegreesToRadians(
+                   static_cast<double>(RectLightComponent::MaxBarnDoorAngle))),
+               1e-6));
+    CHECK(Near(rectDesc->rectBarnLength, RectLightComponent::DefaultBarnDoorLength, 1e-6));
+    CHECK(rectDesc->color.x > 0.0);
     const double cosOuter = math::Cos(
         math::DegreesToRadians(static_cast<double>(SpotLightComponent::DefaultOuterConeAngle)));
     CHECK(Near(spotDesc->cosOuterCone, cosOuter, 1e-5));

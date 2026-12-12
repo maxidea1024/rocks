@@ -257,8 +257,21 @@ RenderLightRead ReadRenderLight(World& world, ObjectHandle component) noexcept {
         return read;
     }
 
-    if (TryRead<RectLightComponent>(world, component, [&](RectLightComponent&) noexcept {
-            read.role = RenderLightRole::Unsupported;
+    // rect light(Renderer 32.14절 RS9e2b — UE FRectLightSceneProxy::GetLightShaderParameters): 색 ÷
+    // (0.5 × 너비 × 높이), 반 크기 = (너비, 높이) × 0.5, 역제곱, barn door는 cos(각)·길이다. 범위는
+    // setter가 지킨다(너비·높이 1 이상, 각 0–88, 길이 0.1 이상).
+    if (TryRead<RectLightComponent>(world, component, [&](RectLightComponent& rect) noexcept {
+            read.role = RenderLightRole::Light;
+            read.light.kind = render::RenderLightKind::Rect;
+            FillCommon(rect, read.light);
+            const double area = 0.5 * rect.SourceWidth() * rect.SourceHeight();
+            read.light.color = read.light.color * (1.0 / area);
+            read.light.attenuationRadius = rect.AttenuationRadius();
+            read.light.falloffExponent = 0.0f;
+            read.light.sourceRadius = 0.5f * rect.SourceWidth();
+            read.light.sourceLength = 0.5f * rect.SourceHeight();
+            read.light.rectBarnCosAngle = math::Cos(math::DegreesToRadians(rect.BarnDoorAngle()));
+            read.light.rectBarnLength = rect.BarnDoorLength();
         })) {
         return read;
     }

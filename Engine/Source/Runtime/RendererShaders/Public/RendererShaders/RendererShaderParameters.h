@@ -180,6 +180,10 @@ struct alignas(16) ForwardLightResources {
     // subsurface profile atlas(Renderer 32.6.10절 배치 — Load, 32.6.13절 RS9b2a)다. 장면 atlas가
     // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
+    // rect light GGX LTC 표(Renderer 32.14절 RS9e2b — 64×64 역행렬 RGBA16Float·진폭 RG16Float,
+    // bilinear clamp, UE GGXLTCMat·GGXLTCAmp)다.
+    GraphTextureParameter<shader::ShaderTexture2D<>> ltcMatrix;
+    GraphTextureParameter<shader::ShaderTexture2D<>> ltcAmplitude;
 };
 
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은

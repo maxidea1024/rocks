@@ -5116,8 +5116,9 @@ static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
 
 // 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
 // 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
-// capsule이면 point가 캡슐(장면 N — 32.14절 RS9e1)이다.
-render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows, bool capsule) noexcept {
+// kind가 캡슐(장면 N — 32.14절 RS9e1)·rect(장면 O — RS9e2b)면 point 자리가 그 광원이다.
+render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows,
+                                          ShadingModelSceneKind kind) noexcept {
     render::RenderLightDesc desc;
     desc.castShadows = shadows;
     if (index == ShadingModelLightDirectional) {
@@ -5133,10 +5134,29 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows, bool capsu
         desc.attenuationRadius = 2000.0;
         desc.sourceRadius = 3.0f;
         desc.color = Vec3d(180000.0, 170000.0, 160000.0);
-        if (capsule) {
+        if (kind == ShadingModelSceneKind::Capsule) {
             desc.sourceLength = CapsuleSceneSourceLength;
             desc.tangent =
                 Vec3d(CapsuleSceneTangent[0], CapsuleSceneTangent[1], CapsuleSceneTangent[2]);
+        } else if (kind == ShadingModelSceneKind::Rect ||
+                   kind == ShadingModelSceneKind::RectBarnDoor) {
+            // 면이 큐브 중심을 비춘다(direction은 비추는 방향의 반대).
+            const Vec3d target(RectSceneTarget[0], RectSceneTarget[1], RectSceneTarget[2]);
+            desc.kind = render::RenderLightKind::Rect;
+            desc.direction = (desc.position - target).TryNormalize().Value();
+            desc.tangent =
+                (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
+                    .TryNormalize()
+                    .Value();
+            desc.sourceRadius = RectSceneHalfWidth;
+            desc.sourceLength = RectSceneHalfHeight;
+            desc.color =
+                desc.color * (1.0 / (0.5 * 4.0 * RectSceneHalfWidth * RectSceneHalfHeight));
+            if (kind == ShadingModelSceneKind::RectBarnDoor) {
+                desc.rectBarnCosAngle =
+                    static_cast<float>(math::Cos(math::DegreesToRadians(RectSceneBarnDoorDegrees)));
+                desc.rectBarnLength = RectSceneBarnDoorLength;
+            }
         }
     }
 
@@ -5471,8 +5491,7 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     out.clearCoatBottomNormal = content.clearCoatBottomNormal;
     out.irisNormal = content.irisNormal;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
-        out.lights[index] =
-            ShadingModelLight(index, false, out.kind == ShadingModelSceneKind::Capsule);
+        out.lights[index] = ShadingModelLight(index, false, out.kind);
     }
 
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
@@ -5570,9 +5589,8 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         lightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
         lightAdds[index] = render::RenderLightAdd{lightIds[index], out.lights[index]};
-        lightUpdates[index] = render::RenderLightUpdate{
-            lightIds[index],
-            ShadingModelLight(index, true, out.kind == ShadingModelSceneKind::Capsule)};
+        lightUpdates[index] =
+            render::RenderLightUpdate{lightIds[index], ShadingModelLight(index, true, out.kind)};
     }
 
     // 장면 I 투과 프레임(32.6.19절 RS9b2c1·32.7절 RS9b2c2)의 판 instance(큐브 뒤 번호 — 경우마다
@@ -6501,8 +6519,9 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
 
     render::RenderLightAdd lightAdds[ShadingModelLightCount];
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
-        lightAdds[index] = render::RenderLightAdd{render::RenderLightId{SlotHandle{index, 1}},
-                                                  ShadingModelLight(index, false, false)};
+        lightAdds[index] = render::RenderLightAdd{
+            render::RenderLightId{SlotHandle{index, 1}},
+            ShadingModelLight(index, false, ShadingModelSceneKind::ShadingModels)};
     }
 
     render::ViewDesc view;
@@ -10591,7 +10610,25 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     cooked.Host().SharedConstantSlots(), content, cube,
                     Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
                     false, removals, capsuleRun);
-                CheckCapsuleScene(name, shadingRun, capsuleRun, &Check);
+                CheckAreaLightScene(name, shadingRun, capsuleRun, &Check);
+                // 장면 O(point 자리에 rect light — 32.14절 RS9e2b, 그림자 프레임 포함)와 barn door
+                // 판이다.
+                ShadingModelSceneReadback rectRun(allocator);
+                rectRun.kind = ShadingModelSceneKind::Rect;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    true, removals, rectRun);
+                CheckAreaLightScene(name, shadingRun, rectRun, &Check);
+                ShadingModelSceneReadback barnRun(allocator);
+                barnRun.kind = ShadingModelSceneKind::RectBarnDoor;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    false, removals, barnRun);
+                CheckAreaLightScene(name, rectRun, barnRun, &Check);
             }
 
             // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절

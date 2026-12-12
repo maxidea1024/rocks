@@ -4,6 +4,7 @@
 #include <Core/Containers/Span.h>
 #include <Core/Math/Vector3.h>
 #include <GraphicsTypes/PixelFormat.h>
+#include <GraphicsTypes/Sampler.h>
 
 // rect light 반사의 GGX LTC 표와 CPU 식이다(Docs/Design/Renderer 32.14절 RS9e2a — UE 5.8
 // RectLight.ush GetRectLTC_GGX·RectApproxLTC·PolygonIrradiance·IntegrateEdge, SystemTextures.cpp
@@ -30,6 +31,9 @@ inline constexpr double RectLightSafeThreshold = 1.0e-4;
 // 맞춘 표 원값(float — 칸 번호 = roughness 번호 + cos 번호 × 64)이다.
 ROCKS_RENDERER_API Span<const float> LtcGgxInverseMatrixTable() noexcept;
 ROCKS_RENDERER_API Span<const float> LtcGgxAmplitudeTable() noexcept;
+
+// LTC 표의 sampler다(UE View.SharedBilinearClampedSampler — bilinear, clamp).
+ROCKS_RENDERER_API graphics::SamplerDesc LtcTableSampler() noexcept;
 
 // GPU 텍스처 byte(반정밀, 행 = cos 번호)를 만든다. out 크기는 64 × 64 × 형식 텍셀 byte(8·4)여야
 // 하고, 다르면 false다.

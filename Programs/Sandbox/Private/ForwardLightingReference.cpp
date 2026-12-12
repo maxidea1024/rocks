@@ -3,6 +3,7 @@
 #include <Core/Math/MathUtility.h>
 #include <Platform/PlatformMath.h>
 #include <Renderer/GBufferEncoding.h>
+#include <Renderer/RectLightLtc.h>
 
 namespace sandbox {
 
@@ -192,7 +193,137 @@ struct AreaLight {
     double sinAlpha = 0.0;
     double sinAlphaSoft = 0.0;
     double lineCosSubtended = 1.0;
+    // rect light와 그 보이는 사각형이다(셰이더 ForwardAreaLight isRect·rect — 32.14절 RS9e2b).
+    bool isRect = false;
+    render::RectLtcPolygon rect;
 };
+
+// 셰이더 RectLight.rsh 상수와 같다(UE RectLight.ush·RectLightIntegrate.ush).
+constexpr double RectBarnCosThreshold = 0.035;
+constexpr double RectBarnMinLength = 0.0001;
+constexpr double RectBarnMinCosEta = 0.001;
+constexpr double RectMinDistance = 0.001;
+constexpr double RectMinRoughness = 0.02;
+constexpr double RectLambertEdgeHalfPi = 1.5708;
+constexpr double RectLambertEdgeSlope = 0.175;
+
+double SignOf(double value) noexcept {
+    return value > 0.0 ? 1.0 : (value < 0.0 ? -1.0 : 0.0);
+}
+
+// 셰이더 MakeRectLightRect(UE GetRect — barn door)의 CPU 짝이다.
+render::RectLtcPolygon MakeRect(const Vec3d& toLight,
+                                const render::RenderLightDesc& light) noexcept {
+    render::RectLtcPolygon rect;
+    rect.origin = toLight;
+    rect.axis[1] = light.tangent;
+    rect.axis[2] = light.direction;
+    rect.axis[0] = Cross(rect.axis[1], rect.axis[2]);
+    rect.extent[0] = light.sourceRadius;
+    rect.extent[1] = light.sourceLength;
+    if (light.rectBarnCosAngle > RectBarnCosThreshold) {
+        const double extent[2] = {light.sourceRadius, light.sourceLength};
+        double point[3] = {Dot(rect.axis[0], toLight), Dot(rect.axis[1], toLight),
+                           Dot(rect.axis[2], toLight)};
+        const double cosTheta = light.rectBarnCosAngle;
+        const double sinTheta = platform::PlatformMath::Sqrt(1.0 - cosTheta * cosTheta);
+        const double barnLength = light.rectBarnLength;
+        const double barnDepth = math::Min(point[2], cosTheta * barnLength);
+        const double ratio = barnDepth / math::Max(RectBarnMinLength, cosTheta * barnLength);
+        const double barnSide = sinTheta * barnLength * ratio;
+        double offset[2] = {};
+        for (uint32 axis = 0; axis < 2; ++axis) {
+            const double sign = SignOf(point[axis]);
+            point[axis] = sign * math::Max(math::Abs(point[axis]), extent[axis] + barnSide);
+            const double corner = sign * (extent[axis] + barnSide);
+            const double cosEta = math::Max(point[2] - barnDepth, RectBarnMinCosEta);
+            const double tanEta = math::Abs(point[axis] - corner) / cosEta;
+            const double shadowSide = barnDepth * tanEta;
+            const double low =
+                math::Clamp(-extent[axis] + (shadowSide - barnSide) * math::Max(0.0, -sign),
+                            -extent[axis], extent[axis]);
+            const double high =
+                math::Clamp(extent[axis] - (shadowSide - barnSide) * math::Max(0.0, sign),
+                            -extent[axis], extent[axis]);
+            offset[axis] = 0.5 * (low + high);
+            rect.extent[axis] = 0.5 * (high - low);
+        }
+
+        rect.origin = rect.origin - rect.axis[0] * offset[0] - rect.axis[1] * offset[1];
+    }
+
+    return rect;
+}
+
+bool RectVisible(const render::RectLtcPolygon& rect) noexcept {
+    return rect.extent[0] != 0.0 && rect.extent[1] != 0.0 &&
+           Dot(rect.axis[2], rect.origin) > RectMinDistance;
+}
+
+// 셰이더 RectIrradianceLambert의 CPU 짝이다.
+Vec3d RectIrradianceLambert(const Vec3d& N, const render::RectLtcPolygon& rect,
+                            double& baseIrradiance, double& NoL) noexcept {
+    const Vec3d local(Dot(rect.axis[0], rect.origin), Dot(rect.axis[1], rect.origin),
+                      Dot(rect.axis[2], rect.origin));
+    const double x0 = local.x - rect.extent[0];
+    const double x1 = local.x + rect.extent[0];
+    const double y0 = local.y - rect.extent[1];
+    const double y1 = local.y + rect.extent[1];
+    const double z0 = local.z;
+    const Vec3d corners[4] = {Vec3d(x0, y0, z0), Vec3d(x1, y0, z0), Vec3d(x1, y1, z0),
+                              Vec3d(x0, y1, z0)};
+    Vec3d L[4];
+    for (uint32 index = 0; index < 4; ++index) {
+        L[index] =
+            corners[index] / platform::PlatformMath::Sqrt(Dot(corners[index], corners[index]));
+    }
+
+    const auto weight = [](const Vec3d& a, const Vec3d& b) noexcept {
+        const double c = Dot(a, b);
+        return (RectLambertEdgeHalfPi - RectLambertEdgeSlope * c) /
+               platform::PlatformMath::Sqrt(math::Max(c + 1.0, render::RectLightSafeThreshold));
+    };
+    const double w01 = weight(L[0], L[1]);
+    const double w12 = weight(L[1], L[2]);
+    const double w23 = weight(L[2], L[3]);
+    const double w30 = weight(L[3], L[0]);
+    Vec3d vector = Cross(L[1], L[0] * -w01 + L[2] * w12) + Cross(L[3], L[0] * w30 + L[2] * -w23);
+    vector = rect.axis[0] * vector.x + rect.axis[1] * vector.y + rect.axis[2] * vector.z;
+    const double length = platform::PlatformMath::Sqrt(Dot(vector, vector));
+    vector = vector / length;
+    baseIrradiance = 0.5 * length;
+    NoL = SphereHorizonCosWrap(Dot(N, vector), baseIrradiance / Pi);
+    return vector;
+}
+
+// 셰이더 MakeForwardRectAreaLight의 CPU 짝이다.
+AreaLight MakeRectAreaLight(const Vec3d& toLight, const render::RenderLightDesc& light,
+                            const Vec3d& N) noexcept {
+    AreaLight area;
+    area.isRect = true;
+    area.rect = MakeRect(toLight, light);
+    area.falloff = 0.0;
+    area.NoL = 0.0;
+    area.diffuseL = toLight / platform::PlatformMath::Sqrt(Dot(toLight, toLight));
+    area.specularL = area.diffuseL;
+    if (RectVisible(area.rect)) {
+        double baseIrradiance = 0.0;
+        double NoL = 0.0;
+        area.diffuseL = RectIrradianceLambert(N, area.rect, baseIrradiance, NoL);
+        area.specularL = area.diffuseL;
+        area.falloff = baseIrradiance;
+        area.NoL = NoL;
+    }
+
+    return area;
+}
+
+// 셰이더 RectGgxApproxLtc의 CPU 짝이다(Renderer RectLightLtc — 같은 표·표본).
+Vec3d RectSpecular(double roughness, const Vec3d& f0, const Vec3d& N, const Vec3d& V,
+                   const render::RectLtcPolygon& rect) noexcept {
+    return render::EvaluateRectLtc(render::SampleLtcGgx(roughness, render::RectLtcNoV(N, V)), f0, N,
+                                   V, rect);
+}
 
 // UE ClosestPointLineToRay다.
 Vec3d CapsuleClosestPointLineToRay(const Vec3d& line0, const Vec3d& line1, double length,
@@ -364,7 +495,9 @@ Terms DefaultLitTerms(const Shading& shading, const Vec3d& N, const Vec3d& V,
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
     const double weight = area.falloff * area.NoL;
     terms.diffuse = shading.diffuseColor * (weight / Pi);
-    terms.specular = SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
+    terms.specular = area.isRect
+                         ? RectSpecular(shading.roughness, shading.f0, N, V, area.rect)
+                         : SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
     return terms;
 }
 
@@ -405,16 +538,23 @@ Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, co
     const double coatSinAlpha = Saturate(area.sinAlpha * compensation);
     SphereMaxNoH(context, coatSinAlpha, !bottomNormal);
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
+    context.VoH = area.isRect ? context.NoV : context.VoH;
     const double fc = Pow5(1.0 - context.VoH);
     const double coatFresnel = fc + (1.0 - fc) * ClearCoatF0;
-    double coatA2 = Pow2(coatAlpha);
-    const double coatEnergy = EnergyNormalization(coatA2, context.VoH, coatSinAlpha,
-                                                  area.sinAlphaSoft, area.lineCosSubtended);
-    const double coatVisibility = VisibilitySmithJointApprox(coatA2, context.NoV, area.NoL);
-    const double coatDistribution = DistributionGgx(coatA2, context.NoH) * coatEnergy;
-    const double coatSpecular =
-        clearCoat * (area.falloff * area.NoL * coatDistribution * coatVisibility * coatFresnel);
-    terms.specular = Vec3d(coatSpecular, coatSpecular, coatSpecular);
+    if (area.isRect) {
+        terms.specular = RectSpecular(coatRoughness, Vec3d(ClearCoatF0, ClearCoatF0, ClearCoatF0),
+                                      Nspec, V, area.rect) *
+                         clearCoat;
+    } else {
+        double coatA2 = Pow2(coatAlpha);
+        const double coatEnergy = EnergyNormalization(coatA2, context.VoH, coatSinAlpha,
+                                                      area.sinAlphaSoft, area.lineCosSubtended);
+        const double coatVisibility = VisibilitySmithJointApprox(coatA2, context.NoV, area.NoL);
+        const double coatDistribution = DistributionGgx(coatA2, context.NoH) * coatEnergy;
+        const double coatSpecular =
+            clearCoat * (area.falloff * area.NoL * coatDistribution * coatVisibility * coatFresnel);
+        terms.specular = Vec3d(coatSpecular, coatSpecular, coatSpecular);
+    }
 
     const double fresnelCoeff = Pow2(1.0 - coatFresnel);
     if (bottomNormal) {
@@ -436,13 +576,22 @@ Terms ClearCoatTerms(const ReferenceSurface& surface, const Shading& shading, co
                                          ClearCoatMinRefractedCosine, 1.0);
     const double bottomNoL = math::Clamp(ClearCoatEta * context.NoL - refractionProjection,
                                          ClearCoatMinRefractedCosine, 1.0);
-    const double bottomVoH = Saturate(ClearCoatEta * context.VoH - refractionBlend);
+    const double bottomVoH =
+        area.isRect ? bottomNoV : Saturate(ClearCoatEta * context.VoH - refractionBlend);
     const double bottomNoH = context.NoH;
     const Vec3d transmission =
         ClearCoatTransmittance(bottomNoL, bottomNoV, shading.metallic, surface.baseColor);
     const Vec3d defaultDiffuse = shading.diffuseColor * (area.falloff * area.NoL / Pi);
     terms.diffuse =
         Lerp(defaultDiffuse, Multiply(transmission, defaultDiffuse) * fresnelCoeff, clearCoat);
+
+    if (area.isRect) {
+        const Vec3d defaultSpecular = RectSpecular(shading.roughness, shading.f0, N, V, area.rect);
+        terms.specular = terms.specular +
+                         Lerp(defaultSpecular,
+                              Multiply(transmission, defaultSpecular) * fresnelCoeff, clearCoat);
+        return terms;
+    }
 
     double a2 = Pow2(Pow2(shading.roughness));
     const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft,
@@ -516,7 +665,9 @@ Terms ClothTerms(const ReferenceSurface& surface, const Shading& shading, const 
     SphereMaxNoH(context, area.sinAlpha, true);
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
     const double weight = area.falloff * area.NoL;
-    const Vec3d specular1 = SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
+    const Vec3d specular1 =
+        area.isRect ? RectSpecular(shading.roughness, shading.f0, N, V, area.rect)
+                    : SpecularGgx(shading.roughness, shading.f0, context, area) * weight;
     const double distribution2 = DistributionInverseGgx(Pow2(Pow2(shading.roughness)), context.NoH);
     const double visibility2 = 1.0 / (4.0 * (area.NoL + context.NoV - area.NoL * context.NoV));
     const Vec3d specular2 = FresnelSchlick(surface.subsurfaceColor, context.VoH) *
@@ -620,7 +771,10 @@ Terms SubsurfaceProfileTerms(const ReferenceSurface& surface, const Shading& sha
     terms.diffuse = DiffuseBurley2012(shading.diffuseColor, shading.roughness, context.NoV,
                                       area.NoL, context.VoH) *
                     weight;
-    terms.specular = FresnelSchlick(shading.f0, context.VoH) * (distribution * visibility * weight);
+    terms.specular = area.isRect ? Lerp(RectSpecular(roughness0, shading.f0, N, V, area.rect),
+                                        RectSpecular(roughness1, shading.f0, N, V, area.rect), mix)
+                                 : FresnelSchlick(shading.f0, context.VoH) *
+                                       (distribution * visibility * weight);
     return terms;
 }
 
@@ -685,16 +839,21 @@ Terms EyeTerms(const ReferenceSurface& surface, const Shading& shading, const Ve
     Context context = InitContext(N, V, area.specularL);
     SphereMaxNoH(context, area.sinAlpha, false);
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
+    context.VoH = area.isRect ? context.NoV : context.VoH;
     const double f0 = Saturate(surface.specular) * DielectricSpecularScale;
     const double fc = Pow5(1.0 - context.VoH);
     const double fresnel = fc + (1.0 - fc) * f0;
-    double a2 = Pow2(Pow2(shading.roughness));
-    const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft,
-                                              area.lineCosSubtended);
-    const double visibility = VisibilitySmithJointApprox(a2, context.NoV, area.NoL);
-    const double distribution = DistributionGgx(a2, context.NoH) * energy;
-    const double specular = area.falloff * area.NoL * distribution * visibility * fresnel;
-    terms.specular = Vec3d(specular, specular, specular);
+    if (area.isRect) {
+        terms.specular = RectSpecular(shading.roughness, Vec3d(f0, f0, f0), N, V, area.rect);
+    } else {
+        double a2 = Pow2(Pow2(shading.roughness));
+        const double energy = EnergyNormalization(a2, context.VoH, area.sinAlpha, area.sinAlphaSoft,
+                                                  area.lineCosSubtended);
+        const double visibility = VisibilitySmithJointApprox(a2, context.NoV, area.NoL);
+        const double distribution = DistributionGgx(a2, context.NoH) * energy;
+        const double specular = area.falloff * area.NoL * distribution * visibility * fresnel;
+        terms.specular = Vec3d(specular, specular, specular);
+    }
     const double irisNoL = Saturate(Dot(irisNormal, area.specularL));
     const double power = Lerp(EyeCausticMaxPower, 1.0, irisNoL);
     const double caustic =
@@ -749,7 +908,12 @@ ReferenceLightSplit ReferenceLightContributionSplit(
 
     const ReferenceSurface surface = ApplyReferenceSurfaceRules(source);
 
-    const Shading shading = MakeShading(surface);
+    const bool rect = light.kind == render::RenderLightKind::Rect;
+    Shading shading = MakeShading(surface);
+    // rect BxDF roughness 하한(UE RectLightIntegrate.ush IntegrateBxDF 0.02)이다. 면 광원은 원래
+    // roughness로 만든다(UE — rect 면 광원은 roughness를 쓰지 않는다).
+    const double areaRoughness = shading.roughness;
+    shading.roughness = rect ? math::Max(shading.roughness, RectMinRoughness) : shading.roughness;
     Vec3d toLight = light.direction;
     double mask = 1.0;
     bool inverseSquared = false;
@@ -770,6 +934,10 @@ ReferenceLightSplit ReferenceLightContributionSplit(
             mask *= Pow2(Saturate((Dot(L, light.direction) - light.cosOuterCone) *
                                   light.invCosConeDifference));
         }
+
+        if (light.kind == render::RenderLightKind::Rect && Dot(light.direction, L) < 0.0) {
+            mask = 0.0;
+        }
     }
 
     if (!(mask > 0.0)) {
@@ -782,7 +950,8 @@ ReferenceLightSplit ReferenceLightContributionSplit(
             ? surface.clearCoatBottomNormal
             : normal;
     const AreaLight area =
-        MakeAreaLight(toLight, light, bxdfNormal, toCamera, shading.roughness, inverseSquared);
+        rect ? MakeRectAreaLight(toLight, light, bxdfNormal)
+             : MakeAreaLight(toLight, light, bxdfNormal, toCamera, areaRoughness, inverseSquared);
     Terms terms;
     switch (surface.shadingModel) {
     case ShadingModel::ClearCoat:

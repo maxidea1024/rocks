@@ -17,6 +17,10 @@
 #define DIRECT_LIGHTING_SHADOW_ATLAS forwardLight_shadowAtlas
 #define DIRECT_LIGHTING_SHADOW_SAMPLER forwardLight_shadowAtlasSampler
 #define SUBSURFACE_PROFILE_ATLAS forwardLight_subsurfaceProfileAtlas
+#define DIRECT_LIGHTING_LTC_MATRIX forwardLight_ltcMatrix
+#define DIRECT_LIGHTING_LTC_AMPLITUDE forwardLight_ltcAmplitude
+#define DIRECT_LIGHTING_LTC_MATRIX_SAMPLER forwardLight_ltcMatrixSampler
+#define DIRECT_LIGHTING_LTC_AMPLITUDE_SAMPLER forwardLight_ltcAmplitudeSampler
 #include "/Engine/Private/Lighting/DirectLighting.rsh"
 #include "/Engine/Private/Lighting/SkyLighting.rsh"
 #include "/Engine/Private/Deferred/GBufferEncoding.rsh"

@@ -9,12 +9,20 @@
 namespace rocks::render {
 
 // 광원 종류다. 값은 UE light type 번호와 같다(Sh/Shared/LightDefinitions.h — 0 directional, 1
-// point, 2 spot, 3 rect). Rect는 RS9다(받지 않는다).
+// point, 2 spot, 3 rect).
 enum class RenderLightKind : uint8 {
     Directional = 0,
     Point = 1,
-    Spot = 2
+    Spot = 2,
+    // 사각 면 광원(Renderer 32.14절 RS9e2b — UE FRectLightSceneProxy)이다.
+    Rect = 3
 };
+
+// rect light 범위다(UE FRectLightSceneProxy — 반 크기 ≥ 0.5 cm(너비·높이 1 이상), barn door 각 cos
+// 하한 cos 88°(UE GetRectLightBarnDoorMaxAngle), 길이 0.1 cm 이상).
+inline constexpr float RenderRectLightMinHalfExtent = 0.5f;
+inline constexpr float RenderRectLightMinBarnCosAngle = 0.0348994967f;
+inline constexpr float RenderRectLightMinBarnLength = 0.1f;
 
 // 한 장면에 그리는 directional 광원 상한이다(24.4절 — 결정적 순서로 앞에서부터).
 inline constexpr uint32 RendererMaxDirectionalLights = 4;
@@ -56,11 +64,17 @@ struct RenderLightDesc {
     // spot 원뿔(UE CosOuterCone·1/(cosInner − cosOuter)) — point는 (−2, 1)이어야 한다.
     float cosOuterCone = RenderPointLightCosOuterCone;
     float invCosConeDifference = RenderPointLightInvCosConeDifference;
-    // 구 광원 크기다(local cm — directional은 sin(반각)이라 1 이하).
+    // 구 광원 크기다(local cm — directional은 sin(반각)이라 1 이하). rect는 너비의 반이다(UE
+    // SourceRadius = SourceWidth × 0.5).
     float sourceRadius = 0.0f;
     float softSourceRadius = 0.0f;
-    // 캡슐 길이(cm — RS1은 0만 정확, RS9)다.
+    // 캡슐 길이(cm — Renderer 32.14절 RS9e1)다. rect는 높이의 반이다(UE SourceLength = SourceHeight
+    // × 0.5). directional은 0이어야 한다.
     float sourceLength = 0.0f;
+    // rect barn door(UE RectLightBarnCosAngle = cos(각), RectLightBarnLength — cm)다. rect만
+    // 쓴다(기본은 UE 기본 88°·20 cm).
+    float rectBarnCosAngle = RenderRectLightMinBarnCosAngle;
+    float rectBarnLength = 20.0f;
     float specularScale = 1.0f;
     float diffuseScale = 1.0f;
     // lighting channel 비트(RenderLightChannelMask 안)다.
