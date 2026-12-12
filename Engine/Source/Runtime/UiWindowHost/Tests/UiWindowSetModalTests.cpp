@@ -916,8 +916,9 @@ TEST(UiWindowHost_ModalFramePumpsOnlyTheTopModal) {
     CHECK(!closed.Value());
 }
 
-// 모달 프레임은 맨 앞에서 프레임 갱신 hook을 부른다(33.17절): 주 창 단추 콜백(Step 안의 막는
-// 작업)에서 모달 프레임을 돌면 hook이 연 모달이 그 프레임에 갱신되고, 바깥 Step은 이어진다.
+// 모달 프레임은 맨 앞에서 모달 프레임 갱신 hook을 부른다(33.17절): 주 창 단추 콜백(Step 안의 막는
+// 작업)에서 모달 프레임을 돌면 hook이 연 모달이 그 프레임에 갱신되고, 바깥 Step은 이어진다. 프레임
+// 갱신 hook(Tick 같은 프레임 일)은 모달 프레임에서 부르지 않는다.
 TEST(UiWindowHost_ModalFrameOpensFromFrameUpdateInsideStep) {
     ModalBench bench;
     REQUIRE(bench.Build());
@@ -926,8 +927,10 @@ TEST(UiWindowHost_ModalFrameOpensFromFrameUpdateInsideStep) {
     bool wantOpen = false;
     ModalWindowId opened = 0;
     int frameCalls = 0;
-    bench.windows.SetFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept {
-        ++frameCalls;
+    int modalFrameCalls = 0;
+    bench.windows.SetFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept { ++frameCalls; }));
+    bench.windows.SetModalFrameUpdate(Delegate<void()>::CreateLambda([&]() noexcept {
+        ++modalFrameCalls;
         if (wantOpen && opened == 0) {
             auto added = bench.windows.AddModalWindow({.title = Invariant("Blocking")},
                                                       content.root, *bench.primary);
@@ -949,14 +952,49 @@ TEST(UiWindowHost_ModalFrameOpensFromFrameUpdateInsideStep) {
     CHECK(bench.primaryContent.clicks == 1);
     REQUIRE(opened != 0);
     CHECK(pumpsWithModal == 3);
-    // Step 한 번 + 모달 프레임 세 번이다.
-    CHECK(frameCalls == before + 4);
+    // 프레임 갱신은 Step 한 번뿐이고, 모달 프레임 갱신은 모달 프레임 세 번이다.
+    CHECK(frameCalls == before + 1);
+    CHECK(modalFrameCalls == 3);
     REQUIRE(bench.made.Size() == 1);
     CHECK(bench.made[0]->visible);
     CHECK(bench.windows.ActiveModalWindow() == bench.windows.FindModalWindow(opened));
     REQUIRE(bench.windows.CloseModalWindow(opened));
     REQUIRE(bench.Step());
     bench.windows.SetFrameUpdate({});
+    bench.windows.SetModalFrameUpdate({});
+}
+
+// 맨 위 모달의 입력 콜백(Step이 그 모달을 갱신하는 중)에서 모달 프레임을 돌면 그 모달은 다시
+// 갱신하지 않는다(33.17절 — 바깥 갱신의 큐·소비 표를 지우지 않는다). 누름은 한 번만 처리된다.
+TEST(UiWindowHost_ModalFrameSkipsTheModalBeingUpdated) {
+    ModalBench bench;
+    REQUIRE(bench.Build());
+    ModalContent modal;
+    REQUIRE(modal.Build(bench.allocator));
+    auto opened =
+        bench.windows.AddModalWindow({.title = Invariant("Saving")}, modal.root, *bench.primary);
+    REQUIRE(opened);
+    REQUIRE(bench.made.Size() == 1);
+    FakeModalWindow& modalFake = *bench.made[0];
+    REQUIRE(bench.Step());
+    REQUIRE(bench.Step());
+    REQUIRE(modalFake.visible);
+    Result<bool> nested = Result<bool>::Success(true);
+    int pumps = 0;
+    UiWindowSet* windows = &bench.windows;
+    modal.onClick = Delegate<void()>::CreateLambda([windows, &nested, &pumps]() noexcept {
+        // 모달 단추가 시작한 막는 작업이 진행 보고마다 모달 프레임을 돈다.
+        for (int pass = 0; pass < 2; ++pass) {
+            nested = windows->PumpModalFrame();
+            pumps += nested.IsOk() ? 1 : 0;
+        }
+    });
+    REQUIRE(modalFake.Click(10, 10));
+    REQUIRE(bench.Step());
+    CHECK(modal.clicks == 1);
+    CHECK(pumps == 2 && nested.IsOk() && !nested.Value());
+    REQUIRE(bench.windows.CloseModalWindow(opened.Value()));
+    REQUIRE(bench.Step());
 }
 
 } // namespace rocks::ui

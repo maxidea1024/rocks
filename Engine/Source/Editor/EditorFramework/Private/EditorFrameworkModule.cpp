@@ -625,6 +625,10 @@ int32 RunWindows(const EditorShellArgs& args, ui::UiRenderer& renderer, ui::Font
             frame->autosave->Tick(now, busy);
         }
     }));
+    // 막는 작업의 모달 프레임(진행 보고 UI 펌프)은 진행 창 여닫기만 한다 — 위 프레임 일(창 Tick·
+    // 원천 감시·자동 저장)이 막는 작업 안에서 재진입하지 않게(28장 28.5절 6).
+    windows.SetModalFrameUpdate(
+        Delegate<void()>::CreateLambda([frame]() noexcept { frame->progress->SyncWindow(); }));
     ROCKS_ON_SCOPE_EXIT {
         progress.DetachWindows();
     };
