@@ -250,4 +250,25 @@ ROCKS_PREFAB_API Result<void> CopyPrefabOverrideSet(const PrefabOverrideSet& sou
 //   if (!converted) { ClearPrefabOverrideSet(out); return converted; }
 ROCKS_PREFAB_API void ClearPrefabOverrideSet(PrefabOverrideSet& set) noexcept;
 
+// set의 payload byte 안 null이 아닌 Soft 값(SoftObjectReference — asset + 객체 경로)을 스키마 없이
+// 모아 out에 합친다(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N2). 걷는 곳은 값
+// 항목 payload, key 항목의 Map 값, Soft 종류 key(PathKey byte = wire payload), 추가 노드 record다.
+// 리플렉션 인코딩은 payload byte 안을 보지 못하므로 레벨·prefab 저장이 이 값을 의존 표에 더한다.
+// 검토·carry 항목(옛 버전 payload)도 걸으므로 EditorOnly·LazyLoad·Required는 모른다. out은 결과가
+// (asset Guid high·low, 경로 byte) 순 정렬·중복 없음이 되게 합친다(들어올 때 그 순서여야 한다 —
+// 이 함수의 출력이나 빈 배열). Bytes 블록·모르는 tag처럼 걷지 못한 자리가 있으면 Debug 로그를
+// 남긴다(그 안 Soft 값은 놓친다). 어느 스레드에서나 부른다(set만 읽는다).
+//
+// 사용 예(prefab 저장 — 자기 overrides와 중첩 배치 overrides):
+//   Array<SoftObjectRef<>> values(allocator);
+//   if (auto done = CollectPrefabOverrideSoftValues(allocator, asset.overrides, values); !done) {
+//       return done;
+//   }
+//
+// 오류: payload·key·record 손상 CorruptData, 중첩 깊이 한도 CapacityExceeded, 할당 실패
+// OutOfMemory. 실패하면 out은 들어올 때 그대로다.
+ROCKS_PREFAB_API Result<void> CollectPrefabOverrideSoftValues(Allocator& allocator,
+                                                              const PrefabOverrideSet& set,
+                                                              Array<SoftObjectRef<>>& out) noexcept;
+
 } // namespace rocks

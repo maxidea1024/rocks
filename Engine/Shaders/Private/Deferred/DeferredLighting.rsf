@@ -100,7 +100,7 @@ float4 DeferredLightingPixel(float4 svPosition : SV_Position) : SV_Target0 {
     lit.shading = MakeShadingParameters(surface);
     // 산란 켬 view의 profile 픽셀은 base color 1이다(UE DeferredShadingCommon.ush:1151–1156 — F0는 위에서 실제 base
     // color로 만들었다, sky 확산 색·AO multi-bounce도 이 값).
-    const bool scattering = gbuffer.shadingModel == ShadingModelSubsurfaceProfile &&
+    const bool scattering = ShadingModelUsesSubsurfaceProfile(gbuffer.shadingModel) &&
                             (subsurfaceViewFlags & SubsurfaceViewScattering) != 0u;
     if (scattering) {
         lit.shading.baseColor = float3(1.0, 1.0, 1.0);

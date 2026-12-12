@@ -63,13 +63,15 @@ ROCKS_RENDERER_API Vec4d SampleSubsurfaceImage(const SubsurfaceImage& image, Vec
                                                bool bilinear) noexcept;
 
 // 장면 해상도 texel 하나의 산란 입력이다: SubsurfaceProfile인가, 조명 pass 뒤 장면 색(a = 확산 몫
-// 휘도), 선형 깊이, GBuffer D r(profile 인코딩)·a(opacity)다.
+// 휘도), 선형 깊이, GBuffer D r(profile 인코딩)·a(opacity), GBuffer A의 정규화한 world 법선(Burley
+// bilateral 가중 — 32.9절 RS9b4)이다.
 struct SubsurfaceSceneTexel {
     bool profile = false;
     Vec4d color;
     double depth = 0.0;
     double profileEncoded = 0.0;
     double opacity = 0.0;
+    Vec3d normal;
 };
 
 struct SubsurfaceSceneView {

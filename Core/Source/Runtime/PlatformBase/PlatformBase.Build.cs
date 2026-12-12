@@ -38,8 +38,14 @@ public sealed class PlatformBase : CoreModuleRules
                 ? [context.PathInRoot($"{backend}/Apple")]
                 : [],
             PublicDependencies = PublicDependencies,
-            // macOS directory watching (FSEvents) uses the CoreServices framework.
-            Frameworks = context.Platform == NativePlatform.MacOS ? ["CoreServices"] : [],
+            // macOS directory watching (FSEvents) uses the CoreServices framework. Both Apple targets read the preferred UI
+            // languages (Platform/UiLanguages.h) with CoreFoundation (CFLocaleCopyPreferredLanguages).
+            Frameworks = context.Platform switch
+            {
+                NativePlatform.MacOS => ["CoreServices", "CoreFoundation"],
+                NativePlatform.IOS => ["CoreFoundation"],
+                _ => []
+            },
             // Android writes the system log (logcat) through liblog (Platform/SystemLog.h). Windows waits on addresses
             // (WaitOnAddress, WakeByAddressSingle) from Synchronization.lib for WaiterSignal (Docs/Design/Synchronization section 7.3).
             // Windows opens URLs (Platform/LaunchUrl.h) with shell32 (ShellExecuteExW) and shlwapi (AssocQueryStringW), and

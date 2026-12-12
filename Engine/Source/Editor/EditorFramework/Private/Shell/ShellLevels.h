@@ -156,14 +156,19 @@ public:
         return session_;
     }
 
+    const EditorLevelSession& Session() const noexcept {
+        return session_;
+    }
+
+    // 열린 레벨의 짧은 이름(경로 마지막 칸)이다. 없으면 빈 문자열이다(창 제목·Tryout 맵 이름).
+    Result<void> LevelName(String& out) const noexcept;
+
 private:
     void HandlePromptClosed(int32 result) noexcept;
     // 오류 대화상자를 띄운다(띄우지 못하면 Warning — 원인은 호출자가 이미 Error로 남겼다).
     void ShowError(const Text& message) noexcept;
     // 지금 창 제목이다.
     Result<void> BuildTitle(String& out) const noexcept;
-    // 열린 레벨의 짧은 이름(경로 마지막 칸)이다. 없으면 빈 문자열이다.
-    Result<void> LevelName(String& out) const noexcept;
     // Undo·Redo 공용 실행이다.
     void Step(bool undo) noexcept;
 

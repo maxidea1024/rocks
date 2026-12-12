@@ -1,5 +1,6 @@
 #include "../../../Runtime/AssetRuntime/Tests/GateStreamedIoTestSupport.h"
 #include "../../../Runtime/AssetRuntime/Tests/ManagerTestSupport.h"
+#include "PrefabLayeredTestScene.h"
 #include "PrefabPlacementTestScene.h"
 
 #include <Base/Compiler.h>
@@ -613,6 +614,45 @@ TEST(PrefabSubsystem_GameWorldOnly) {
 
         REQUIRE(made.Value()->Shutdown());
     }
+}
+
+// 레벨 쿠킹(Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N6): 배치 override
+// payload 안 Soft 값은 PF8 전까지 쿠킹 의존 표에 들지 않으므로 그 수를 Warning으로 남긴다. 배치
+// override에 Soft 값이 없는 레벨은 경고가 없다.
+TEST(PrefabSubsystem_LevelCookWarnsPlacementSoftValues) {
+    constexpr const char* needle = "soft references inside override payloads";
+    {
+        PlacementScene scene("prefab-subsystem-cook-plain");
+        REQUIRE(scene.ready);
+        Guid local;
+        REQUIRE(SaveEditorLevel(scene, local));
+        layered_test::LogCount warnings(needle);
+        REQUIRE(warnings.started);
+        Array<uint8> package(scene.env.allocator);
+        Array<uint8> sidecar(scene.env.allocator);
+        REQUIRE(CookLevelPackage(scene, package, sidecar));
+        CHECK(warnings.Count() == 0);
+    }
+
+    PlacementScene scene("prefab-subsystem-cook-soft");
+    REQUIRE(scene.ready);
+    {
+        EditorSide side(scene);
+        REQUIRE(side.Start(2));
+        REQUIRE(side.Open());
+        PrefabPlacement placement(scene.env.allocator);
+        REQUIRE(side.Placement(FirstInstance, PrefabId, At(FirstX, 0.0, 0.0), placement));
+        REQUIRE(MakeSoftOrphanSet(FixedId(BaseId), placement.overrides));
+        REQUIRE(SpawnPrefabPlacement(*side.placements, side.level, placement));
+        REQUIRE(side.Save());
+    }
+
+    layered_test::LogCount warnings(needle);
+    REQUIRE(warnings.started);
+    Array<uint8> package(scene.env.allocator);
+    Array<uint8> sidecar(scene.env.allocator);
+    REQUIRE(CookLevelPackage(scene, package, sidecar));
+    CHECK(warnings.Count() == 1);
 }
 
 } // namespace rocks::prefab_subsystem_tests_file

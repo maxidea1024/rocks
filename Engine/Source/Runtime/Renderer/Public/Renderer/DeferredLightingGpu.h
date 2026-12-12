@@ -65,14 +65,15 @@ struct DeferredLightingInputs {
     const SharedConstantBindings* bindings = nullptr;
 };
 
-// 엔진 집합에서 조명 pass 셰이더를 연다. clearCoatBottomNormal은 DeferredLightingPixel 퍼뮤테이션
-// CLEAR_COAT_BOTTOM_NORMAL 값이다(32.4절 RS9a2 — 렌더러 설정). 실패: 집합에 DeferredLightingPixel이
-// 없음(렌더 경로 집합에 Deferred가 없는 쿠킹) NotFound — 로그 없음(호출자가 Deferred view를 만날 때
-// 알린다), 타입은 있는데 그 퍼뮤테이션이 없음은 Log Error와 NotFound가 아닌 Unsupported(대체 없음),
-// FullscreenTriangleVertex가 없거나 공유 상수·자원 지도를 만들 수 없음은 Log Error와 그 오류다.
+// 엔진 집합에서 조명 pass 셰이더를 연다. clearCoatBottomNormal·irisNormal은 DeferredLightingPixel
+// 퍼뮤테이션 CLEAR_COAT_BOTTOM_NORMAL·IRIS_NORMAL 값이다(32.4절 RS9a2·32.10.4절 RS9b5b — 렌더러
+// 설정). 실패: 집합에 DeferredLightingPixel이 없음(렌더 경로 집합에 Deferred가 없는 쿠킹) NotFound
+// — 로그 없음(호출자가 Deferred view를 만날 때 알린다), 타입은 있는데 그 퍼뮤테이션이 없음은 Log
+// Error와 NotFound가 아닌 Unsupported(대체 없음), FullscreenTriangleVertex가 없거나 공유 상수·자원
+// 지도를 만들 수 없음은 Log Error와 그 오류다.
 ROCKS_RENDERER_API Result<void> OpenDeferredLighting(Allocator& allocator, ShaderSet& shaders,
                                                      const SharedConstantSlotTable& slots,
-                                                     bool clearCoatBottomNormal,
+                                                     bool clearCoatBottomNormal, bool irisNormal,
                                                      DeferredLightingShaders& out) noexcept;
 
 // view 하나의 조명 pass를 넣는다(SceneColor Load·가산, view 사각형 viewport·scissor). 실패: 그래프

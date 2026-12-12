@@ -239,6 +239,72 @@ Result<void> EncodeWorldBody(Allocator& allocator, ObjectRegistry& objects, Type
     return Result<void>::Success();
 }
 
+Result<void> AddWorldBodyPlainSoftUses(Span<const SoftObjectRef<>> values,
+                                       Array<WorldBodySoftUse>& uses) noexcept {
+    if (values.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    // 새 배열에 합친다 — 실패하면 uses는 그대로다.
+    Allocator& allocator = uses.GetAllocator();
+    Array<WorldBodySoftUse> added(allocator);
+    for (const SoftObjectRef<>& value : values) {
+        if (value.IsNull()) {
+            continue;
+        }
+
+        WorldBodySoftUse use(allocator);
+        if (auto assigned = use.value.TryAssign(value); !assigned) {
+            return assigned;
+        }
+
+        use.plain = true;
+        if (auto pushed = added.TryPushBack(Move(use)); !pushed) {
+            return pushed;
+        }
+    }
+
+    if (added.IsEmpty()) {
+        return Result<void>::Success();
+    }
+
+    algo::Sort(added.View(), &SoftUseLess);
+    Array<WorldBodySoftUse> merged(allocator);
+    if (auto reserved = merged.TryReserve(uses.Size() + added.Size()); !reserved) {
+        return reserved;
+    }
+
+    usize left = 0;
+    usize right = 0;
+    while (left < uses.Size() || right < added.Size()) {
+        const bool takeLeft =
+            right == added.Size() || (left < uses.Size() && !SoftUseLess(added[right], uses[left]));
+        const WorldBodySoftUse& next = takeLeft ? uses[left++] : added[right++];
+        if (!merged.IsEmpty() && merged[merged.Size() - 1].value == next.value) {
+            WorldBodySoftUse& last = merged[merged.Size() - 1];
+            last.plain = last.plain || next.plain;
+            last.lazy = last.lazy || next.lazy;
+            last.editorOnly = last.editorOnly || next.editorOnly;
+            last.required = last.required || next.required;
+            continue;
+        }
+
+        WorldBodySoftUse copy(allocator);
+        if (auto assigned = copy.value.TryAssign(next.value); !assigned) {
+            return assigned;
+        }
+
+        copy.plain = next.plain;
+        copy.lazy = next.lazy;
+        copy.editorOnly = next.editorOnly;
+        copy.required = next.required;
+        (void)merged.TryPushBack(Move(copy));
+    }
+
+    uses = Move(merged);
+    return Result<void>::Success();
+}
+
 Result<Span<const uint8>> DecodeWorldBodyBytes(WorldBodyCodec codec, uint64 rawBytes,
                                                usize maxRawBytes, Span<const uint8> stored,
                                                Array<uint8>& scratch) noexcept {

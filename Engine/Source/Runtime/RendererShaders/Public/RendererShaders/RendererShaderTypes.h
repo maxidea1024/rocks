@@ -38,9 +38,10 @@ ROCKS_SHADER_TYPE_NAME(GBufferPixelType, "GBufferPixel");
 // 타입, 렌더 경로 Deferred일 때만). VS는 엔진 FullscreenTriangleVertex, 파라미터는
 // View·DeferredLighting, 출력은 SceneColor 가산이다.
 ROCKS_SHADER_TYPE_NAME(DeferredLightingPixelType, "DeferredLightingPixel");
-// DeferredLightingPixel의 퍼뮤테이션 id다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL 하나 — 32.4절 RS9a2):
-// 0은 끔, 이 값은 켬이다.
+// DeferredLightingPixel의 퍼뮤테이션 id 비트다(Bool 차원 CLEAR_COAT_BOTTOM_NORMAL — 32.4절 RS9a2,
+// IRIS_NORMAL — 32.10.4절 RS9b5b, 선언 순 혼합 기수): 0은 둘 다 끔, 비트를 OR한다.
 inline constexpr uint32 DeferredLightingClearCoatBottomNormal = 1;
+inline constexpr uint32 DeferredLightingIrisNormal = 2;
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b, 원문
 // /Engine/Private/Deferred/SubsurfaceRecombine.rsf — 엔진 타입, 렌더 경로 Deferred일 때만,
 // 퍼뮤테이션 없음). VS는 엔진 FullscreenTriangleVertex, 파라미터는 SubsurfaceRecombine, 출력은 새
@@ -59,6 +60,18 @@ ROCKS_SHADER_TYPE_NAME(SubsurfaceTileListComputeType, "SubsurfaceTileListCompute
 // 다 타일당 한 그룹(64 — 1차원)이고 타일 목록의 간접 dispatch로 돈다(쓰기 subsurfaceTarget).
 ROCKS_SHADER_TYPE_NAME(SubsurfaceSetupComputeType, "SubsurfaceSetupCompute");
 ROCKS_SHADER_TYPE_NAME(SubsurfaceSeparableComputeType, "SubsurfaceSeparableCompute");
+// 화면 공간 산란 Burley AFIS 갈래 CS 여섯이다(32.9절 RS9b4 — 엔진 타입, 렌더 경로 Deferred일 때만,
+// 퍼뮤테이션 없음). 종류 목록(SubsurfaceTileList.rsf — 상수·자원은 타일 분류와 같다, 한 그룹 256),
+// Burley setup(SubsurfaceSeparable.rsf — 상수·자원은 setup·분리형과 같다, 타일당 64), cache
+// 지우기·mip· PassOne·PassTwo(SubsurfaceBurley.rsf — 상수 SubsurfaceBurleyConstants, 자원
+// SubsurfaceBurleyPassParameters, 64 스레드 1차원)다.
+ROCKS_SHADER_TYPE_NAME(SubsurfaceTileTypeListComputeType, "SubsurfaceTileTypeListCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleySetupComputeType, "SubsurfaceBurleySetupCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleyProfileIdClearComputeType,
+                       "SubsurfaceBurleyProfileIdClearCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleyMipComputeType, "SubsurfaceBurleyMipCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleySampleComputeType, "SubsurfaceBurleySampleCompute");
+ROCKS_SHADER_TYPE_NAME(SubsurfaceBurleyVarianceComputeType, "SubsurfaceBurleyVarianceCompute");
 // 화면 AO CS 둘이다(30.4절 RS7c1, 원문 /Engine/Private/AmbientOcclusion/ — 엔진 타입, 렌더 경로
 // Deferred일 때만, 퍼뮤테이션 없음). setup(AmbientOcclusionSetupConstants, 쓰기 slot 0
 // setupTarget RGBA16Float)과 step·final(AmbientOcclusionPassConstants, 쓰기 slot 0 aoTarget
@@ -333,10 +346,13 @@ constexpr uint32 ShadingModelBit(ShadingModel model) noexcept {
 inline constexpr uint32 GBufferCustomDataShadingModels =
     ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::ClearCoat) |
     ShadingModelBit(ShadingModel::SubsurfaceProfile) |
-    ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth);
-// SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다).
+    ShadingModelBit(ShadingModel::TwoSidedFoliage) | ShadingModelBit(ShadingModel::Cloth) |
+    ShadingModelBit(ShadingModel::Eye);
+// SSS 투과 그림자를 받는 shading model 집합이다(SHADINGMODEL_SUBSURFACE_SHADOW_MASK와 같다 — Eye는
+// density 1, 32.10절 RS9b5a).
 inline constexpr uint32 SubsurfaceShadowShadingModels =
-    ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::TwoSidedFoliage);
+    ShadingModelBit(ShadingModel::Subsurface) | ShadingModelBit(ShadingModel::TwoSidedFoliage) |
+    ShadingModelBit(ShadingModel::Eye);
 // GBuffer D를 쓰는 GBuffer base pass의 색 타깃 수(SceneColor·A·B·C·D — MRT 5)다.
 inline constexpr uint32 GBufferPassTargetsWithCustomData = 5;
 

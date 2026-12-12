@@ -806,6 +806,31 @@ Result<void> CollectUses(Span<const WorldBodySoftUse> body,
         (void)out.TryPushBack(Move(copy));
     }
 
+    // override payload byte 안 Soft 값(인코딩이 보지 못한다)을 plain 쓰임으로 합친다(Docs/Design/
+    // Prefab/28-Pf7gOverrideMigration.ko.md 16.36.3절 N5). out은 아직 본문 쓰임뿐이라 정렬이다.
+    {
+        Array<SoftObjectRef<>> values(out.GetAllocator());
+        if (composition.overrides != nullptr) {
+            if (auto collected = CollectPrefabOverrideSoftValues(out.GetAllocator(),
+                                                                 *composition.overrides, values);
+                !collected) {
+                return collected;
+            }
+        }
+
+        for (const PrefabPlacement& placement : composition.nested) {
+            if (auto collected = CollectPrefabOverrideSoftValues(out.GetAllocator(),
+                                                                 placement.overrides, values);
+                !collected) {
+                return collected;
+            }
+        }
+
+        if (auto merged = AddWorldBodyPlainSoftUses(values.View(), out); !merged) {
+            return merged;
+        }
+    }
+
     auto addSet = [&](const PrefabOverrideSet& set) noexcept -> Result<void> {
         for (const PrefabAddedNode& node : set.added) {
             if (node.kind != PrefabAddedNodeKind::NestedInstance) {

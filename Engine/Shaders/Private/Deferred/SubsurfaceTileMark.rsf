@@ -31,7 +31,7 @@ int2 SubsurfaceTileSceneTexel(float2 uv) {
 }
 
 bool SubsurfaceTileHasScatter(int2 texel) {
-    return DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w) == ShadingModelSubsurfaceProfile;
+    return ShadingModelUsesSubsurfaceProfile(DecodeGBufferShadingModel(gbufferB.Load(int3(texel, 0)).w));
 }
 
 // 산란 픽셀의 효과 있는 산란이다(UE IsEffectiveSSS — 선형 깊이·산란 텍스처 척도).

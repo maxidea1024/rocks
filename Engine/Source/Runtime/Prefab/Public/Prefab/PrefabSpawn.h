@@ -418,6 +418,13 @@ struct SpawnPrefabParams {
     // 쓴다(15.29.10절 PF6e2b). 거짓이면 그런 값은 그대로다(레벨 배치의 다른 Actor Entity).
     // overrides가 null이면 보지 않는다(원형 본문 값은 저장 검사가 원형 안 Entity로 묶었다).
     bool clearUnmatchedEntities = false;
+    // 올린 override 집합을 받는다(선택 —
+    // Docs/Design/Prefab/28-Pf7gOverrideMigration.ko.md 16.36.2절 M7). overrides의 옛 스키마 버전
+    // 항목을 spawn이 타입 migrate로 올렸으면 spawn이 성공한 뒤 그 집합을 여기에 쓰고
+    // PrefabSpawnResult::overridesMigrated가 참이다. 올린 것이 없거나 spawn이 실패하면 건드리지
+    // 않는다. 편집기가 저장 기록을 올린 집합으로 바꿀 때 쓴다(M8). overrides와 같은 객체면 안
+    // 된다(InvalidArgument).
+    PrefabOverrideSet* migratedOverrides = nullptr;
 };
 
 // 인스턴스 하나의 spawn 결과다.
@@ -433,6 +440,9 @@ struct PrefabSpawnResult {
     // 순으로 더한 것, lease를 쥐지 않는다). 일괄 spawn에서 그 인스턴스의 hook 구간이 실패했으면
     // 비어 있다.
     Array<ObjectHandle> actors;
+    // spawn이 overrides를 올린 집합으로 적용했다(16.36.2절 M7 — 추적 기록 overrides도 그
+    // 집합이다). migratedOverrides가 있으면 그 집합을 받았다.
+    bool overridesMigrated = false;
 };
 
 // lease(대표 PrefabAsset의 상주 lease — desc.assets의 것)의 원형을 params대로 spawn한다(12.5절).
@@ -479,6 +489,33 @@ ROCKS_PREFAB_API Result<PrefabSpawnResult> SpawnPrefab(PrefabWorld& prefabs,
 ROCKS_PREFAB_API Result<SharedPtr<const PrefabArchetype>>
 GetLeasedPrefabArchetype(PrefabWorld& prefabs, const AssetLease& lease,
                          AssetDiagnostic* failure = nullptr) noexcept;
+
+// set(override 집합)을 archetype에 맞춰 올린 사본을 만든다(Docs/Design/Prefab/
+// 28-Pf7gOverrideMigration.ko.md 16.36.2절 M1–M7 — spawn이 계획 앞에서 하는 변환과 같다).
+//
+// 옛 스키마 버전(typeVersions 행이 지금 타입 버전보다 낮음)의 값·key 항목을 노드 타입의 migrate
+// (RuntimeTypeOps::migrate)로 주소마다 올린다. 타입 단위로 전부 아니면 무다. 낮은 버전 추가 노드
+// Record도 노드마다 올린다. 올리지 못한 타입·노드는 로그를 남기고 그대로 둔다(spawn이 검토
+// 진단을 낸다). cooked면 EditorOnly 경로 항목은 빼고 그대로 둔다.
+//
+// 반환: 올린 것이 있으면 true이고 out(들어올 때 비운다 — out의 allocator로 채운다)이 올린
+// 집합이다. 없으면 false이고 out은 그대로다. allocator는 임시 메모리다. types를 쓰는 스레드면
+// 어디서나 부른다(set·archetype은 읽기만 한다).
+//
+// 사용 예(편집기 variant 저장 집합을 Merge 앞에서 올린다):
+//   PrefabOverrideSet migrated(allocator);
+//   auto done = MigratePrefabOverrideSet(allocator, archetype, types, stored, false, migrated);
+//   if (!done) { return Result<void>::Failure(done.Error()); }
+//   const PrefabOverrideSet& current = done.Value() ? migrated : stored;
+//
+// 오류: set과 out이 같은 객체 InvalidArgument, 집합 검증(ValidatePrefabOverrideSet Caller),
+// 계획(삭제·추가 노드 모양 위반 InvalidArgument — 로그를 남긴다, NestedInstance 추가 노드
+// Unsupported), 타입 조회의 NotFound 밖 오류, 할당 실패.
+ROCKS_PREFAB_API Result<bool> MigratePrefabOverrideSet(Allocator& allocator,
+                                                       const PrefabArchetype& archetype,
+                                                       TypeRegistry& types,
+                                                       const PrefabOverrideSet& set, bool cooked,
+                                                       PrefabOverrideSet& out) noexcept;
 
 // 같은 원형의 인스턴스 여럿을 spawn한다(12.5절). 노드 합이 MaxPrefabInstanceNodes를 넘지 않게
 // 묶음을 나눠 묶음마다 Commit 한 번이다. out은 비운 뒤 인스턴스 순서로 채운다. 인자 검사는 모든
