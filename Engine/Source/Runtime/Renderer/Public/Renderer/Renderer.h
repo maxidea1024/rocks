@@ -17,6 +17,7 @@
 #include <Renderer/HeightFog.h>
 #include <Renderer/InstanceBatches.h>
 #include <Renderer/LightGrid.h>
+#include <Renderer/RectLightAtlas.h>
 #include <Renderer/RenderScene.h>
 #include <Renderer/RenderView.h>
 #include <Renderer/ShadowSetup.h>
@@ -189,7 +190,8 @@ struct RenderViewResult {
     explicit RenderViewResult(Allocator& allocator) noexcept
         : visibleRows(allocator), batches(allocator), velocityBatches(allocator),
           materialDepthBatches(allocator), baseBatches(allocator), translucentBatches(allocator),
-          distortionBatches(allocator), lights(allocator), lightGrid(allocator) {
+          distortionBatches(allocator), waterBatches(allocator), lights(allocator),
+          lightGrid(allocator) {
     }
 
     RenderView view;
@@ -225,6 +227,8 @@ struct RenderViewResult {
     Array<InstanceBatch> translucentBatches;
     // 굴절 누적 묶음(28.4절 RS5c — 투명과 같은 규칙)이다.
     Array<InstanceBatch> distortionBatches;
+    // 물 batch(32.13절 RS9d3a — 안개 뒤·반투명 앞의 물 pass, 투명과 같은 거리 정렬)다.
+    Array<InstanceBatch> waterBatches;
     // 반사 capture face view인가와 그 job 번호·face다(30.3절 RS7b2 — packet view 뒤에 붙는다.
     // 후처리· 이력·출력이 없고 장면 색을 capture cube로 옮긴다).
     bool reflectionCapture = false;
@@ -390,6 +394,12 @@ public:
         return reflectionCaptures_;
     }
 
+    // 마지막 ApplyFrame 장면의 rect light source texture atlas 배치다(32.14.5절 RS9e2c — 다음
+    // ApplyFrame 전까지 유효, 한 변 0이면 texture 있는 rect가 없다).
+    const RectLightAtlasLayout& RectLightAtlas() const noexcept {
+        return rectLightAtlas_;
+    }
+
     // 마지막 ApplyFrame의 view 결과다(다음 ApplyFrame 전까지 유효). packet view 다음에 반사 capture
     // face view가 온다(RenderViewResult::reflectionCapture).
     Span<const RenderViewResult> Views() const noexcept {
@@ -464,6 +474,9 @@ private:
                                uint32& skipped) noexcept;
     // 반사 capture 계획과 프레임 값(30.3절 RS7b2)이다.
     Result<void> PlanReflectionCaptures(RenderScene& scene) noexcept;
+    // 장면 rect light의 source texture를 모아 atlas 배치와 광원 행 → 슬롯 표를 만든다(32.14.5절
+    // RS9e2c).
+    Result<void> BuildRectLightAtlas(const RenderScene& scene) noexcept;
     // 계획의 capture마다 face view 6개를 덧붙인다.
     Result<void> AddReflectionCaptureViews(const RenderScene& scene, const GpuScene& gpuScene,
                                            uint64 frame, uint32& skipped) noexcept;
@@ -521,6 +534,12 @@ private:
     SkyLightFrame skyLight_;
     ReflectionCapturePlan capturePlan_;
     ReflectionCaptureFrame reflectionCaptures_;
+    // rect light source texture atlas(32.14.5절 RS9e2c): 슬롯 원천, 배치, 광원 행 → 슬롯(없으면
+    // RectLightAtlasNoSlot), 배치 실패를 알렸는가다.
+    Array<RectLightAtlasSource> rectLightAtlasSources_;
+    RectLightAtlasLayout rectLightAtlas_;
+    Array<uint32> rectLightAtlasSlotOfRow_;
+    bool rectLightAtlasFailureLogged_ = false;
     uint32 maxReflectionCaptures_;
     uint32 reflectionCaptureResolution_;
     uint32 reflectionCapturesPerFrame_;

@@ -152,6 +152,12 @@ enum class TestMaterial : uint8 {
     // Hair 둘(RS9c 32.11절 — 장면 K만 쓴다).
     Hair,
     HairRough,
+    // ThinTranslucent 둘(RS9d2 32.12절 — 장면 L만 쓴다): BeforeDOF, AfterDOF.
+    ThinTranslucent,
+    ThinTranslucentAfterDof,
+    // SingleLayerWater 둘(RS9d3a·b 32.13절 — 장면 M만 쓴다): 굴절 없음, IndexOfRefraction 1.33.
+    Water,
+    WaterRefract,
     // ClearCoat 아래 법선 둘(RS9a2 32.4절 — Programs/Sandbox/TestContentClearCoatNormal 쿠킹에만
     // 있다, 장면 G 켬 갈래만 쓴다): ClearCoatNormalOutput 상수 tangent 법선, 출력 없음.
     ClearCoatBottomNormal,
@@ -242,6 +248,10 @@ constexpr const char* MaterialPaths[] = {"/Game/Materials/M_UnlitConstant",
                                          "/Game/Materials/M_EyeNoTangent",
                                          "/Game/Materials/M_Hair",
                                          "/Game/Materials/M_HairRough",
+                                         "/Game/Materials/M_ThinTranslucent",
+                                         "/Game/Materials/M_ThinTranslucentAfterDof",
+                                         "/Game/Materials/M_Water",
+                                         "/Game/Materials/M_WaterRefract",
                                          "/Game/Materials/M_ClearCoatBottomNormal",
                                          "/Game/Materials/M_ClearCoatNoBottomNormal",
                                          "/Game/Materials/M_EyeIrisNormal",
@@ -277,6 +287,7 @@ constexpr float ConstantEmissive[][3] = {
     {0.2f, 0.4f, 0.6f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.01f, 0.01f, 0.01f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {1.0f, 0.5f, 0.25f},   {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
+    {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
     {0.0f, 0.0f, 0.0f},    {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 0.0f},
@@ -1194,6 +1205,9 @@ struct UploadedTexture {
     ObjectHandle object;
     render::RenderHandle handle;
     material::MaterialTextureExtent extent;
+    // GPU mip 수와 쿠킹 swizzle(rect source texture — 32.14.5절 RS9e2c)이다.
+    uint32 mips = 0;
+    graphics::ChannelSwizzle swizzle;
 };
 
 Result<Span<const uint8>> ReadBulk(void* context, const BulkDataRef& ref) noexcept {
@@ -1202,8 +1216,9 @@ Result<Span<const uint8>> ReadBulk(void* context, const BulkDataRef& ref) noexce
 
 Result<render::RenderHandle> UploadTexture(graphics::Device& device,
                                            render::RenderHandleTable& handles, Allocator& allocator,
-                                           const Texture& texture,
-                                           const Package& package) noexcept {
+                                           const Texture& texture, const Package& package,
+                                           uint32& outMips,
+                                           graphics::ChannelSwizzle& outSwizzle) noexcept {
     PlatformTextureSource converted(allocator);
     auto made = MakePlatformTextureSource(texture.platformData, &ReadBulk,
                                           const_cast<Package*>(&package), converted);
@@ -1226,6 +1241,8 @@ Result<render::RenderHandle> UploadTexture(graphics::Device& device,
         return Result<render::RenderHandle>::Failure(upload.Error());
     }
 
+    outMips = upload.Value().desc.mipLevels;
+    outSwizzle = converted.swizzle;
     auto created = device.CreateTexture(upload.Value().desc, upload.Value().pixels.View());
     if (!created || !handles.BindTexture(handle.Value(), created.Value())) {
         if (created) {
@@ -1329,9 +1346,13 @@ struct LoadedContent {
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
+                                           Array<render::RenderTextureRef>(allocator),
                                            Array<render::RenderTextureRef>(allocator)},
           profiles(allocator), profileAdds(allocator) {
-        static_assert(TestMaterialCount == 59, "LoadedContent initializes one array per material");
+        static_assert(TestMaterialCount == 63, "LoadedContent initializes one array per material");
     }
 
     // 쿠킹 콘텐츠가 읽은 머티리얼이다(그 콘텐츠의 범위 밖은 null — FillMaterialAdds가 건너뛴다).
@@ -1342,6 +1363,8 @@ struct LoadedContent {
     Array<render::RenderTextureRef> textureRefs[TestMaterialCount];
     // 교체 텍스처(T_MaterialCheckerAlt)다 — 둘째 장면 packet이 M_UnlitTexture에 넣는다.
     render::RenderTextureRef swapTexture;
+    // 체커(T_MaterialChecker)다 — 장면 O 텍스처 판의 rect source texture(32.14.5절 RS9e2c)다.
+    UploadedTexture checkerTexture;
     // 머티리얼들이 쓰는 subsurface profile이다(Renderer 32.6.12절 — 에셋마다 하나, 머티리얼 순으로
     // 처음 나온 차례, 렌더러 id는 SlotHandle{위치, 1}). 월드 경로(MaterialRenderCache)와 같은
     // 규칙으로 푼다(ResolveMaterialReferenceTables·BuildMaterialProfileTable).
@@ -5026,6 +5049,30 @@ const SceneInstance HairCubes[HairCubeCount] = {
     {Shape::Cube, TestMaterial::Hair, ShadingModelCubes[ShadingModelCubeClearCoat].localToWorld},
     {Shape::Cube, TestMaterial::HairRough,
      ShadingModelCubes[ShadingModelCubeSubsurface].localToWorld}};
+// 장면 L 큐브다(32.12절 RS9d2 — 순서는 ThinCube*): 배경 LitConstant 둘은 ThinTranslucent 큐브와
+// 같은 카메라 광선 위 뒤쪽(거리 550 cm, 두 배 크기 — 앞 큐브를 덮는다)이다.
+const SceneInstance ThinCubes[ThinCubeCount] = {
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(2.0, 2.0, 2.0), Rotator<double>(20.0, 45.0, 0.0), Vec3d(650.0, -201.67, 0.0))},
+    {Shape::Cube, TestMaterial::LitConstant,
+     Place(Vec3d(2.0, 2.0, 2.0), Rotator<double>(20.0, 45.0, 0.0), Vec3d(650.0, 201.67, 0.0))},
+    {Shape::Cube, TestMaterial::ThinTranslucent,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(25.0, 35.0, 15.0), Vec3d(400.0, -110.0, 0.0))},
+    {Shape::Cube, TestMaterial::ThinTranslucentAfterDof,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(-20.0, -30.0, 10.0), Vec3d(400.0, 110.0, 0.0))}};
+// 장면 M 큐브다(32.13절 RS9d3a — 순서는 WaterCube*): 배경은 장면 L과 같고 물 큐브는 ThinTranslucent
+// 큐브 자리다.
+const SceneInstance WaterCubes[WaterCubeCount] = {
+    ThinCubes[0],
+    ThinCubes[1],
+    {Shape::Cube, TestMaterial::Water,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(25.0, 35.0, 15.0), Vec3d(400.0, -110.0, 0.0))},
+    {Shape::Cube, TestMaterial::WaterRefract,
+     Place(Vec3d(ShadingModelCubeScale, ShadingModelCubeScale, ShadingModelCubeScale),
+           Rotator<double>(-20.0, -30.0, 10.0), Vec3d(400.0, 110.0, 0.0))}};
 // 장면 J 켬 갈래 큐브다(32.10.4절 RS9b5b — 설정 켬 프로젝트, 순서는 EyeCube*).
 const SceneInstance EyeIrisNormalCubes[EyeCubeCount] = {
     {Shape::Cube, TestMaterial::EyeIrisNormal,
@@ -5077,7 +5124,9 @@ static_assert(SubsurfaceTransmissionInstanceCount <= ShadingModelInstanceCount,
 
 // 장면 G 광원이다: directional은 큐브 뒤 위에서 와(광원 쪽 (1, 0.35, 0.45)) 카메라가 보는 면이 뒷면
 // 투과를 받고, 역제곱 point는 카메라 쪽 위에서 정면을 비춘다. shadows면 둘 다 그림자를 만든다.
-render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows) noexcept {
+// kind가 캡슐(장면 N — 32.14절 RS9e1)·rect(장면 O — RS9e2b)면 point 자리가 그 광원이다.
+render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows,
+                                          ShadingModelSceneKind kind) noexcept {
     render::RenderLightDesc desc;
     desc.castShadows = shadows;
     if (index == ShadingModelLightDirectional) {
@@ -5093,9 +5142,96 @@ render::RenderLightDesc ShadingModelLight(uint32 index, bool shadows) noexcept {
         desc.attenuationRadius = 2000.0;
         desc.sourceRadius = 3.0f;
         desc.color = Vec3d(180000.0, 170000.0, 160000.0);
+        if (kind == ShadingModelSceneKind::Capsule) {
+            desc.sourceLength = CapsuleSceneSourceLength;
+            desc.tangent =
+                Vec3d(CapsuleSceneTangent[0], CapsuleSceneTangent[1], CapsuleSceneTangent[2]);
+        } else if (kind == ShadingModelSceneKind::Rect ||
+                   kind == ShadingModelSceneKind::RectBarnDoor ||
+                   kind == ShadingModelSceneKind::RectTexture ||
+                   kind == ShadingModelSceneKind::RectTextureScaled) {
+            // 면이 큐브 중심을 비춘다(direction은 비추는 방향의 반대).
+            const Vec3d target(RectSceneTarget[0], RectSceneTarget[1], RectSceneTarget[2]);
+            desc.kind = render::RenderLightKind::Rect;
+            desc.direction = (desc.position - target).TryNormalize().Value();
+            desc.tangent =
+                (Vec3d(0.0, 0.0, 1.0) - desc.direction * Dot(Vec3d(0.0, 0.0, 1.0), desc.direction))
+                    .TryNormalize()
+                    .Value();
+            desc.sourceRadius = RectSceneHalfWidth;
+            desc.sourceLength = RectSceneHalfHeight;
+            desc.color =
+                desc.color * (1.0 / (0.5 * 4.0 * RectSceneHalfWidth * RectSceneHalfHeight));
+            if (kind == ShadingModelSceneKind::RectBarnDoor) {
+                desc.rectBarnCosAngle =
+                    static_cast<float>(math::Cos(math::DegreesToRadians(RectSceneBarnDoorDegrees)));
+                desc.rectBarnLength = RectSceneBarnDoorLength;
+            }
+        }
     }
 
     return desc;
+}
+
+// 장면 O 텍스처 판(32.14.5절 RS9e2c)이면 rect 광원에 체커 source texture와 배율·offset을 싣는다.
+void ApplyRectSceneTexture(const LoadedContent& content, ShadingModelSceneKind kind,
+                           render::RenderLightDesc& desc) noexcept {
+    if ((kind != ShadingModelSceneKind::RectTexture &&
+         kind != ShadingModelSceneKind::RectTextureScaled) ||
+        desc.kind != render::RenderLightKind::Rect) {
+        return;
+    }
+
+    const UploadedTexture& texture = content.checkerTexture;
+    const float* scaleOffset = kind == ShadingModelSceneKind::RectTexture
+                                   ? RectSceneTextureScaleOffset
+                                   : RectSceneTextureScaledScaleOffset;
+    desc.rectSourceTexture = render::RenderTextureRef{texture.handle.slot};
+    desc.rectSourceTextureMips = texture.mips;
+    desc.rectSourceTextureSize[0] = texture.extent.x;
+    desc.rectSourceTextureSize[1] = texture.extent.y;
+    desc.rectSourceTextureSwizzle = texture.swizzle;
+    for (uint32 index = 0; index < 4; ++index) {
+        desc.rectSourceTextureScaleOffset[index] = scaleOffset[index];
+    }
+}
+
+// 장면 O 텍스처 판의 CPU atlas다: 체커(16 × 16 사분면, 선형 값 = sRGB 0·255)를 렌더러와 같은
+// 배치·채움·필터로 만든다. GLES 장치는 셰이더가 source texture를 읽지 않아 만들지 않는다.
+void BuildRectSceneAtlas(const graphics::Device& device, const LoadedContent& content,
+                         ShadingModelSceneReadback& out) noexcept {
+    out.rectAtlasPresent = false;
+    const bool textured = out.kind == ShadingModelSceneKind::RectTexture ||
+                          out.kind == ShadingModelSceneKind::RectTextureScaled;
+    if (!textured || device.Info().backend == graphics::Backend::OpenGL) {
+        return;
+    }
+
+    const UploadedTexture& texture = content.checkerTexture;
+    const graphics::ChannelSwizzle& swizzle = texture.swizzle;
+    const bool rgbIdentity = swizzle.red == graphics::SwizzleSource::Red &&
+                             swizzle.green == graphics::SwizzleSource::Green &&
+                             swizzle.blue == graphics::SwizzleSource::Blue;
+    Check(!texture.handle.IsNull() && texture.mips == 1 && rgbIdentity &&
+              texture.extent.x == static_cast<uint32>(TestTextureTexels) &&
+              texture.extent.y == static_cast<uint32>(TestTextureTexels),
+          "scene O checker source texture is the 16 x 16 quadrant texture without mips");
+    constexpr uint32 Side = static_cast<uint32>(TestTextureTexels);
+    Vec3d checker[Side * Side];
+    for (uint32 y = 0; y < Side; ++y) {
+        for (uint32 x = 0; x < Side; ++x) {
+            const float* color =
+                CheckerQuadrants[(x >= Side / 2 ? 1u : 0u) + (y >= Side / 2 ? 2u : 0u)];
+            checker[y * Side + x] = Vec3d(color[0], color[1], color[2]);
+        }
+    }
+
+    const float* scaleOffset = out.kind == ShadingModelSceneKind::RectTexture
+                                   ? RectSceneTextureScaleOffset
+                                   : RectSceneTextureScaledScaleOffset;
+    out.rectAtlasPresent = BuildReferenceRectAtlas(Span<const Vec3d>(checker, Side * Side), Side,
+                                                   Side, scaleOffset, out.rectAtlas);
+    Check(out.rectAtlasPresent, "scene O CPU source texture atlas builds");
 }
 
 // 장면 G view 순서다: Forward+, 같은 카메라 Deferred, DefaultLit만 보는 Deferred.
@@ -5426,8 +5562,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     out.clearCoatBottomNormal = content.clearCoatBottomNormal;
     out.irisNormal = content.irisNormal;
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
-        out.lights[index] = ShadingModelLight(index, false);
+        out.lights[index] = ShadingModelLight(index, false, out.kind);
+        ApplyRectSceneTexture(content, out.kind, out.lights[index]);
     }
+
+    BuildRectSceneAtlas(device, content, out);
 
     const usize pixels = static_cast<usize>(SceneSize) * SceneSize;
     if (!out.pixels.TryResize(pixels)) {
@@ -5524,8 +5663,10 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
         lightIds[index] = render::RenderLightId{SlotHandle{index, 1}};
         lightAdds[index] = render::RenderLightAdd{lightIds[index], out.lights[index]};
-        lightUpdates[index] =
-            render::RenderLightUpdate{lightIds[index], ShadingModelLight(index, true)};
+        // 그림자 프레임은 같은 광원(장면 O 텍스처 판의 source texture 포함)에 그림자만 켠다.
+        render::RenderLightDesc shadowed = out.lights[index];
+        shadowed.castShadows = true;
+        lightUpdates[index] = render::RenderLightUpdate{lightIds[index], shadowed};
     }
 
     // 장면 I 투과 프레임(32.6.19절 RS9b2c1·32.7절 RS9b2c2)의 판 instance(큐브 뒤 번호 — 경우마다
@@ -6454,8 +6595,9 @@ void RunShadingModelOverlap(graphics::Device& device, Allocator& allocator,
 
     render::RenderLightAdd lightAdds[ShadingModelLightCount];
     for (uint32 index = 0; index < ShadingModelLightCount; ++index) {
-        lightAdds[index] = render::RenderLightAdd{render::RenderLightId{SlotHandle{index, 1}},
-                                                  ShadingModelLight(index, false)};
+        lightAdds[index] = render::RenderLightAdd{
+            render::RenderLightId{SlotHandle{index, 1}},
+            ShadingModelLight(index, false, ShadingModelSceneKind::ShadingModels)};
     }
 
     render::ViewDesc view;
@@ -9083,6 +9225,10 @@ constexpr double IndirectClearCoatAbsorptionFalloff = 0.85;
 constexpr double IndirectClearCoatAbsorptionSquareBlend = -0.78;
 constexpr double IndirectClearCoatRefractionRoughnessScale = 1.25;
 constexpr uint32 IndirectMinimumCubePixels = 100;
+// 장면 M 굴절 큐브에서 굴절이 뒤 색을 옮긴 픽셀 하한이다(32.13.4절 RS9d3b).
+constexpr uint32 WaterRefractionMinimumPixels = 256;
+// 장면 M Deferred sky 프레임에서 합성 반사(32.13절 RS9d3c)가 허용 오차보다 큰 픽셀 하한이다.
+constexpr uint32 WaterCompositeMinimumPixels = 256;
 constexpr uint32 IndirectMinimumVisiblePixels = 20;
 
 // 간접광 CPU 항이다(셰이더 ForwardSkyLighting·DeferredSkyLighting과 같은 식 — 반사 capture 없음:
@@ -9248,6 +9394,394 @@ IndirectTerms ShadingModelIndirectTerm(const ShadingModelSceneReadback& run,
 // 항과 같다(모델별 확산 색, TwoSidedFoliage 뒷면 SH, ClearCoat 색 remap과 두 층). Forward+는
 // 머티리얼 표면, Deferred는 읽은 GBuffer A·B·C·D를 해독한 표면이다. 반사 capture는 두지 않는다 —
 // 합성은 모델과 무관한 같은 함수이고 30.3절 RS7b3 대조가 본다.
+// 장면 M(32.13절 RS9d3a)의 물 픽셀 대조다: 직접광 프레임(sky 없음)과 sky 프레임(광원 없음)의 두
+// view에서 물 pass 결과 = (확산 × coverage + 직접 반사 + 부피 조명) × preExposure(Forward+는 sky
+// 반사도 — Deferred 반사는 합성 pass 몫, RS9d3c)이다. 뒤 장면은 배경만 그린 실행의 같은 픽셀(내부
+// 픽셀이라 bilateral 무게 1)이다.
+void CheckWaterScene(const char* label, const ShadingModelSceneReadback& backdrop,
+                     const ShadingModelSceneReadback& run, Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const bool ready =
+        run.present && backdrop.present && run.pixels.Size() == pixelCount &&
+        backdrop.pixels.Size() == pixelCount && run.directForward.Size() == colorBytes &&
+        run.directDeferred.Size() == colorBytes && backdrop.directForward.Size() == colorBytes &&
+        backdrop.directDeferred.Size() == colorBytes && run.indirectForward.Size() == colorBytes &&
+        run.indirectDeferred.Size() == colorBytes &&
+        backdrop.indirectForward.Size() == colorBytes &&
+        backdrop.indirectDeferred.Size() == colorBytes &&
+        run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
+    Check(ready, "scene M frames read back");
+    if (!ready) {
+        return;
+    }
+
+    Vec4d packed[render::SkyIrradianceElementCount];
+    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+        float values[4];
+        platform::MemoryCopy(values, run.skyIrradiance.Data() + index * sizeof(values),
+                             sizeof(values));
+        packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(run.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(run.preintegratedGfFormat, gf.View())) {
+        Check(false, "the PreintegratedGF table builds");
+        return;
+    }
+
+    // 주 directional 광원(forward 목록 첫 directional)이다.
+    const render::RenderLightDesc* sun = nullptr;
+    for (uint32 light = 0; light < ShadingModelLightCount && sun == nullptr; ++light) {
+        if (run.lights[light].kind == render::RenderLightKind::Directional) {
+            sun = &run.lights[light];
+        }
+    }
+
+    const double preExposure = run.view.preExposure;
+    uint32 compared[2] = {};
+    uint32 mismatches[2][2] = {};
+    uint32 behindVisible = 0;
+    uint32 refractionVisible = 0;
+    uint32 compositeVisible = 0;
+    const int32 width = run.size.x;
+    const int32 height = run.size.y;
+    const auto viewDepthOf = [&](const Vec3d& position) noexcept {
+        return run.view.translatedWorldToView.TransformPoint(position - run.view.cameraLocation).z;
+    };
+    for (int32 y = 1; y + 1 < run.size.y; ++y) {
+        for (int32 x = 1; x + 1 < run.size.x; ++x) {
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            const ShadingModelPixel& behindPixel = backdrop.pixels[index];
+            bool interior =
+                pixel.id != ShadingModelSceneMiss && behindPixel.id != ShadingModelSceneMiss;
+            for (int32 dy = -1; dy <= 1 && interior; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    const usize neighbor = index + dy * run.size.x + dx;
+                    interior = interior && run.pixels[neighbor].id == pixel.id &&
+                               backdrop.pixels[neighbor].id == behindPixel.id;
+                }
+            }
+
+            const uint32 cube = pixel.id / 8;
+            if (!interior || cube < WaterCubeBackdropCount || cube >= WaterCubeCount) {
+                continue;
+            }
+
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            const Vec3d translated = pixel.position - run.view.cameraLocation;
+            WaterVolumeExpectedInputs water;
+            water.normal = pixel.normal;
+            water.toCamera = pixel.toCamera;
+            water.waterZ = translated.z;
+            water.waterDepth = viewDepthOf(pixel.position);
+            const double pixelBehindDepth = viewDepthOf(behindPixel.position);
+            // 뒤 표본(셰이더 WaterSampleBehind): 버퍼 UV의 bilinear 2×2, 굴절 큐브는 굴절 offset
+            // 자리 (UE ComputeBufferUVDistortion·PostProcessUVDistortion — 배경이 멀어 깊이
+            // 가중·두께 감쇠는 1, 2×2가 모두 배경이고 bilateral 무게도 1인 픽셀만 대조한다)다.
+            double sampleX = static_cast<double>(x) + 0.5;
+            double sampleY = static_cast<double>(y) + 0.5;
+            if (cube == WaterCubeRefract) {
+                const Vec3d viewNormal =
+                    run.view.translatedWorldToView.TransformVector(pixel.normal)
+                        .TryNormalize()
+                        .Value();
+                const double invTanHalfFov = run.view.viewToClip.At(0, 0);
+                const double ratio = static_cast<double>(width) / height;
+                const double fudge = 0.00023;
+                const double scaleBias = 4.0;
+                const double thickness =
+                    math::Clamp((pixelBehindDepth - water.waterDepth) / 30.0, 0.0, 1.0);
+                const double weight = math::Clamp(pixelBehindDepth - water.waterDepth, 0.0, 1.0) *
+                                      scaleBias * thickness;
+                const double offsetU = viewNormal.x * (WaterCubeRefractionIor - 1.0) * width *
+                                       fudge * invTanHalfFov * weight;
+                const double offsetV = viewNormal.y * (WaterCubeRefractionIor - 1.0) * height *
+                                       -fudge * ratio * invTanHalfFov * weight;
+                sampleX = math::Clamp(sampleX + offsetU * width, 0.55, width - 0.55);
+                sampleY = math::Clamp(sampleY + offsetV * height, 0.55, height - 0.55);
+            }
+
+            const double positionX = sampleX - 0.5;
+            const double positionY = sampleY - 0.5;
+            const int32 baseX = static_cast<int32>(math::Floor(positionX));
+            const int32 baseY = static_cast<int32>(math::Floor(positionY));
+            const double fx = positionX - baseX;
+            const double fy = positionY - baseY;
+            const double bilinear[4] = {(1.0 - fx) * (1.0 - fy), fx * (1.0 - fy), (1.0 - fx) * fy,
+                                        fx * fy};
+            usize texels[4] = {};
+            bool footprint = baseX >= 0 && baseY >= 0 && baseX + 1 < width && baseY + 1 < height;
+            for (uint32 corner = 0; corner < 4 && footprint; ++corner) {
+                texels[corner] =
+                    static_cast<usize>(baseY + static_cast<int32>(corner / 2)) * width +
+                    static_cast<usize>(baseX + static_cast<int32>(corner % 2));
+                const uint32 behindId = backdrop.pixels[texels[corner]].id;
+                footprint =
+                    behindId != ShadingModelSceneMiss && behindId / 8 < WaterCubeBackdropCount;
+            }
+
+            if (!footprint) {
+                continue;
+            }
+
+            water.behindDepth = 0.0;
+            for (uint32 corner = 0; corner < 4; ++corner) {
+                water.behindDepth +=
+                    viewDepthOf(backdrop.pixels[texels[corner]].position) * bilinear[corner];
+            }
+
+            const auto behindColorOf = [&](const Array<uint8>& colors) noexcept {
+                Vec3d color;
+                for (uint32 corner = 0; corner < 4; ++corner) {
+                    color = color + ShadingModelColorAt(colors, texels[corner]) * bilinear[corner];
+                }
+
+                return color;
+            };
+            water.preExposure = preExposure;
+            const double f0 = 0.08 * surface.specular;
+            const double noV = math::Max(0.0, Dot(pixel.normal, pixel.toCamera));
+            water.envBrdf = SkyEnvBrdf(gf.View(), run.preintegratedGfFormat, Vec3d(f0, f0, f0),
+                                       surface.roughness, noV);
+            ++compared[cube - WaterCubeBackdropCount];
+            for (uint32 frame = 0; frame < 2; ++frame) {
+                Vec3d diffuse;
+                Vec3d specular;
+                Vec3d skySpecular;
+                water.sunIlluminance = Vec3d();
+                water.ambientIlluminance = Vec3d();
+                if (frame == 0) {
+                    ReferenceLightingInputs inputs;
+                    for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
+                        const ReferenceLightSplit split = ReferenceLightContributionSplit(
+                            surface, pixel.position, pixel.normal, pixel.toCamera,
+                            run.lights[light], ReferenceLightShadow{}, inputs);
+                        diffuse = diffuse + split.diffuse;
+                        specular = specular + split.specular;
+                    }
+
+                    if (sun != nullptr) {
+                        water.sunIlluminance = sun->color;
+                        water.sunDirection = sun->direction;
+                    }
+                } else {
+                    const IndirectTerms terms = ShadingModelIndirectTerm(
+                        run, packed, gf.View(), surface, pixel.normal, pixel.toCamera, 1.0, false);
+                    diffuse = terms.diffuse;
+                    skySpecular = terms.total - terms.diffuse;
+                    water.ambientIlluminance =
+                        Multiply(render::SkyShDiffuse(packed, pixel.normal), run.skyColor) *
+                        math::Pi<double>;
+                }
+
+                const Array<uint8>& forwardColor =
+                    frame == 0 ? run.directForward : run.indirectForward;
+                const Array<uint8>& deferredColor =
+                    frame == 0 ? run.directDeferred : run.indirectDeferred;
+                const Array<uint8>& forwardBehind =
+                    frame == 0 ? backdrop.directForward : backdrop.indirectForward;
+                const Array<uint8>& deferredBehind =
+                    frame == 0 ? backdrop.directDeferred : backdrop.indirectDeferred;
+                for (uint32 path = 0; path < 2; ++path) {
+                    water.behindColor = behindColorOf(path == 0 ? forwardBehind : deferredBehind);
+                    if (frame == 0 && path == 0 && LargestChannel(water.behindColor) > 0.05) {
+                        ++behindVisible;
+                    }
+
+                    // 굴절이 뒤 색을 바꿨는가(픽셀 자리 색과 차이 — 굴절 큐브)다.
+                    if (frame == 0 && path == 0 && cube == WaterCubeRefract) {
+                        const Vec3d straight = ShadingModelColorAt(forwardBehind, index);
+                        refractionVisible +=
+                            LargestChannel(Vec3d(math::Abs(straight.x - water.behindColor.x),
+                                                 math::Abs(straight.y - water.behindColor.y),
+                                                 math::Abs(straight.z - water.behindColor.z))) >
+                                    0.01
+                                ? 1u
+                                : 0u;
+                    }
+
+                    // Deferred sky 프레임은 합성 pass(32.13절 RS9d3c)가 반사 × EnvBRDF × 물가
+                    // 페이드를 더한다: 해독 GBuffer 표면(있으면 — 양자화 값)의 Deferred 반사
+                    // 몫이다.
+                    Vec3d composite;
+                    if (path == 1 && frame == 1) {
+                        ReferenceSurface shaded = surface;
+                        Vec3d shadedNormal = pixel.normal;
+                        if (run.indirectGbufferA.Size() == pixelCount * 4) {
+                            render::GBufferTexels texels;
+                            platform::MemoryCopy(&texels.a, run.indirectGbufferA.Data() + index * 4,
+                                                 4);
+                            platform::MemoryCopy(texels.b, run.indirectGbufferB.Data() + index * 4,
+                                                 4);
+                            platform::MemoryCopy(texels.c, run.indirectGbufferC.Data() + index * 4,
+                                                 4);
+                            const render::GBufferSurface stored = render::DecodeGBuffer(texels, {});
+                            shadedNormal = Vec3d(stored.normal.x, stored.normal.y, stored.normal.z);
+                            shaded.baseColor =
+                                Vec3d(stored.baseColor.x, stored.baseColor.y, stored.baseColor.z);
+                            shaded.metallic = stored.metallic;
+                            shaded.specular = stored.specular;
+                            shaded.roughness = stored.roughness;
+                        }
+
+                        const IndirectTerms reflectionTerms =
+                            ShadingModelIndirectTerm(run, packed, gf.View(), shaded, shadedNormal,
+                                                     pixel.toCamera, 1.0, true);
+                        const double shore =
+                            math::Clamp((pixelBehindDepth - water.waterDepth) * 0.02, 0.0, 1.0);
+                        composite = (reflectionTerms.total - reflectionTerms.diffuse) * shore;
+                        compositeVisible +=
+                            LargestChannel(composite * preExposure) > SkyLightAbsoluteTolerance
+                                ? 1u
+                                : 0u;
+                    }
+
+                    const Vec3d lit = diffuse * WaterCubeCoverage + specular +
+                                      ExpectedWaterVolume(water) +
+                                      (path == 0 ? skySpecular : composite);
+                    const Vec3d want = lit * preExposure;
+                    const Vec3d actual =
+                        ShadingModelColorAt(path == 0 ? forwardColor : deferredColor, index);
+                    bool same = true;
+                    for (uint32 channel = 0; channel < 3; ++channel) {
+                        const double absolute =
+                            frame == 0 ? 2.0 / 255.0 : SkyLightAbsoluteTolerance;
+                        const double relative = frame == 0 ? 0.02 : SkyLightRelativeTolerance;
+                        same = same && math::Abs(actual[channel] - want[channel]) <=
+                                           absolute + relative * math::Abs(want[channel]);
+                    }
+
+                    if (!same && mismatches[frame][path]++ < 3) {
+                        printf("    %s scene M %s %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU "
+                               "(%.5f, %.5f, %.5f)\n",
+                               label, frame == 0 ? "direct" : "sky",
+                               path == 0 ? "Forward+" : "Deferred", x, y, cube, actual.x, actual.y,
+                               actual.z, want.x, want.y, want.z);
+                    }
+                }
+            }
+        }
+    }
+
+    printf("    %s scene M: compared %u %u, background %u, refraction moved %u, composite %u, "
+           "direct mismatches %u/%u, sky mismatches %u/%u\n",
+           label, compared[0], compared[1], behindVisible, refractionVisible, compositeVisible,
+           mismatches[0][0], mismatches[0][1], mismatches[1][0], mismatches[1][1]);
+    Check(refractionVisible >= WaterRefractionMinimumPixels,
+          "scene M refraction moves the background behind the refracting water cube");
+    Check(compositeVisible >= WaterCompositeMinimumPixels,
+          "scene M deferred water composite adds a visible reflection");
+    Check(compared[0] >= IndirectMinimumCubePixels && compared[1] >= IndirectMinimumCubePixels &&
+              behindVisible >= IndirectMinimumCubePixels,
+          "scene M compares both water cubes over a lit background");
+    Check(mismatches[0][0] == 0 && mismatches[0][1] == 0,
+          "scene M water direct lighting matches the CPU water volume reference");
+    Check(mismatches[1][0] == 0 && mismatches[1][1] == 0,
+          "scene M water sky lighting matches the CPU water volume reference");
+}
+
+// 장면 L(32.12절 RS9d2)의 sky 프레임 대조다: ThinTranslucent 픽셀이 CPU Add(sky 확산·반사 따로 —
+// forward 식) + Mul × 배경 sky 프레임 색과 같다(두 view 모두 투명은 forward 조명).
+void CheckThinTranslucentIndirect(const char* label, const ShadingModelSceneReadback& backdrop,
+                                  const ShadingModelSceneReadback& run,
+                                  Allocator& allocator) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const bool ready =
+        run.present && backdrop.present && run.pixels.Size() == pixelCount &&
+        run.indirectForward.Size() == pixelCount * 8 &&
+        run.indirectDeferred.Size() == pixelCount * 8 &&
+        backdrop.indirectForward.Size() == pixelCount * 8 &&
+        backdrop.indirectDeferred.Size() == pixelCount * 8 &&
+        run.skyIrradiance.Size() == render::SkyIrradianceElementCount * 4 * sizeof(float);
+    Check(ready, "scene L sky frames read back");
+    if (!ready) {
+        return;
+    }
+
+    Vec4d packed[render::SkyIrradianceElementCount];
+    for (uint32 index = 0; index < render::SkyIrradianceElementCount; ++index) {
+        float values[4];
+        platform::MemoryCopy(values, run.skyIrradiance.Data() + index * sizeof(values),
+                             sizeof(values));
+        packed[index] = Vec4d(values[0], values[1], values[2], values[3]);
+    }
+
+    Array<uint8> gf(allocator);
+    if (!gf.TryResize(usize{render::PreintegratedGfWidth} * render::PreintegratedGfHeight *
+                      graphics::GetPixelFormatInfo(run.preintegratedGfFormat).blockBytes) ||
+        !render::BuildPreintegratedGf(run.preintegratedGfFormat, gf.View())) {
+        Check(false, "the PreintegratedGF table builds");
+        return;
+    }
+
+    const double preExposure = run.view.preExposure;
+    uint32 compared = 0;
+    uint32 mismatches[2] = {};
+    for (int32 y = 1; y + 1 < run.size.y; ++y) {
+        for (int32 x = 1; x + 1 < run.size.x; ++x) {
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            bool interior = pixel.id != ShadingModelSceneMiss;
+            for (int32 dy = -1; dy <= 1 && interior; ++dy) {
+                for (int32 dx = -1; dx <= 1; ++dx) {
+                    interior = interior && run.pixels[index + dy * run.size.x + dx].id == pixel.id;
+                }
+            }
+
+            const uint32 cube = pixel.id / 8;
+            if (!interior || cube < ThinCubeBackdropCount || cube >= ThinCubeCount) {
+                continue;
+            }
+
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            const IndirectTerms terms = ShadingModelIndirectTerm(
+                run, packed, gf.View(), surface, pixel.normal, pixel.toCamera, 1.0, false);
+            if (!terms.valid) {
+                continue;
+            }
+
+            ++compared;
+            const ThinTranslucentExpected expected = ExpectedThinTranslucent(
+                surface, pixel.normal, pixel.toCamera, terms.diffuse * preExposure,
+                (terms.total - terms.diffuse) * preExposure);
+            const Array<uint8>* results[2] = {&run.indirectForward, &run.indirectDeferred};
+            const Array<uint8>* backgrounds[2] = {&backdrop.indirectForward,
+                                                  &backdrop.indirectDeferred};
+            for (uint32 path = 0; path < 2; ++path) {
+                const Vec3d background = ShadingModelColorAt(*backgrounds[path], index);
+                const Vec3d actual = ShadingModelColorAt(*results[path], index);
+                const Vec3d want = ThinTranslucentResult(expected, background);
+                bool same = true;
+                for (uint32 channel = 0; channel < 3; ++channel) {
+                    same = same && math::Abs(actual[channel] - want[channel]) <=
+                                       SkyLightAbsoluteTolerance +
+                                           SkyLightRelativeTolerance * math::Abs(want[channel]);
+                }
+
+                if (!same && mismatches[path]++ < 3) {
+                    printf(
+                        "    %s scene L sky %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                        "%.5f, %.5f)\n",
+                        label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual.x, actual.y,
+                        actual.z, want.x, want.y, want.z);
+                }
+            }
+        }
+    }
+
+    printf("    %s scene L sky: compared %u, mismatches %u/%u\n", label, compared, mismatches[0],
+           mismatches[1]);
+    Check(compared >= 2 * IndirectMinimumCubePixels,
+          "scene L sky frame compares the ThinTranslucent "
+          "cubes");
+    Check(mismatches[0] == 0 && mismatches[1] == 0,
+          "scene L ThinTranslucent sky lighting matches the CPU add and transmittance");
+}
+
 void CheckShadingModelIndirect(const char* label, const ShadingModelSceneReadback& run,
                                Allocator& allocator) noexcept {
     const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
@@ -9873,6 +10407,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0001").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0002").Value(),
                 AssetId::TryParse("0b3c5a01-2c41-4f6e-9a1d-7d2e5b8c0003").Value()};
+            constexpr usize CheckerTextureIndex = 0;
             constexpr usize SwapTextureIndex = 2;
             bool loaded = leases.TryEnsureCapacity(TestMaterialCount + 4).IsOk();
             const usize textureCount = testContent ? sizeof(textureIds) / sizeof(textureIds[0]) : 0;
@@ -9898,15 +10433,18 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                         return;
                     }
 
+                    uint32 mips = 0;
+                    graphics::ChannelSwizzle swizzle;
                     auto uploaded = UploadTexture(device, handles, allocator, *textureValue.Value(),
-                                                  *packageValue.Value());
+                                                  *packageValue.Value(), mips, swizzle);
                     loaded = loaded && uploaded.IsOk();
                     if (uploaded) {
                         const Texture& value = *textureValue.Value();
                         (void)content.textures.TryPushBack(UploadedTexture{
                             object, uploaded.Value(),
                             material::MaterialTextureExtent{value.platformData.sizeX,
-                                                            value.platformData.sizeY, 1}});
+                                                            value.platformData.sizeY, 1},
+                            mips, swizzle});
                     }
                 });
             }
@@ -9991,6 +10529,7 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
             if (loaded && testContent) {
                 content.swapTexture =
                     render::RenderTextureRef{content.textures[SwapTextureIndex].handle.slot};
+                content.checkerTexture = content.textures[CheckerTextureIndex];
             }
 
             // 엔진 기본 머티리얼(고정 id)을 읽는다.
@@ -10143,6 +10682,52 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                     device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
                     cooked.Host().SharedConstantSlots(), content, cube, removals, overlapRun);
                 CheckShadingModelOverlap(name, overlapRun, &Check);
+                // 장면 N(장면 G 큐브, point 광원이 캡슐 — 32.14절 RS9e1)이다. 그림자 프레임은
+                // 대조하지 않는다.
+                ShadingModelSceneReadback capsuleRun(allocator);
+                capsuleRun.kind = ShadingModelSceneKind::Capsule;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    false, removals, capsuleRun);
+                CheckAreaLightScene(name, shadingRun, capsuleRun, &Check);
+                // 장면 O(point 자리에 rect light — 32.14절 RS9e2b, 그림자 프레임 포함)와 barn door
+                // 판이다.
+                ShadingModelSceneReadback rectRun(allocator);
+                rectRun.kind = ShadingModelSceneKind::Rect;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    true, removals, rectRun);
+                CheckAreaLightScene(name, shadingRun, rectRun, &Check);
+                ShadingModelSceneReadback barnRun(allocator);
+                barnRun.kind = ShadingModelSceneKind::RectBarnDoor;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    false, removals, barnRun);
+                CheckAreaLightScene(name, rectRun, barnRun, &Check);
+                // 장면 O 텍스처 판(rect source texture 체커 — 32.14.5절 RS9e2c)과 그 배율·offset
+                // 판이다.
+                ShadingModelSceneReadback textureRun(allocator);
+                textureRun.kind = ShadingModelSceneKind::RectTexture;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    false, removals, textureRun);
+                CheckAreaLightScene(name, rectRun, textureRun, &Check);
+                ShadingModelSceneReadback scaledRun(allocator);
+                scaledRun.kind = ShadingModelSceneKind::RectTextureScaled;
+                RunShadingModelScene(
+                    device, allocator, handles, *resources.Shaders(), *resources.ProjectShaders(),
+                    cooked.Host().SharedConstantSlots(), content, cube,
+                    Span<const SceneInstance>(ShadingModelCubes, ShadingModelCubeCount), false,
+                    false, removals, scaledRun);
+                CheckAreaLightScene(name, textureRun, scaledRun, &Check);
             }
 
             // 장면 I(subsurface profile — GBuffer D 행·문턱·atlas)를 그려 대조한다(32.6.12절
@@ -10185,6 +10770,44 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                                      true, removals, hairRun);
                 CheckHairScene(name, hairRun, &Check);
                 CheckShadingModelIndirect(name, hairRun, allocator);
+                // 장면 L(ThinTranslucent — 배경만 한 번, 배경 + ThinTranslucent 큐브 한 번, 32.12절
+                // RS9d2)이다.
+                ShadingModelSceneReadback thinBackdrop(allocator);
+                thinBackdrop.kind = ShadingModelSceneKind::ThinTranslucent;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(ThinCubes, ThinCubeBackdropCount),
+                                     false, false, removals, thinBackdrop);
+                ShadingModelSceneReadback thinRun(allocator);
+                thinRun.kind = ShadingModelSceneKind::ThinTranslucent;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(ThinCubes, ThinCubeCount), false,
+                                     false, removals, thinRun);
+                CheckThinTranslucentScene(name, thinBackdrop, thinRun, &Check);
+                CheckThinTranslucentIndirect(name, thinBackdrop, thinRun, allocator);
+                // 장면 M(SingleLayerWater — 배경만 한 번, 배경 + 물 큐브 한 번, 32.13절
+                // RS9d3a)이다.
+                ShadingModelSceneReadback waterBackdrop(allocator);
+                waterBackdrop.kind = ShadingModelSceneKind::Water;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(WaterCubes, WaterCubeBackdropCount),
+                                     false, false, removals, waterBackdrop);
+                ShadingModelSceneReadback waterRun(allocator);
+                waterRun.kind = ShadingModelSceneKind::Water;
+                RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
+                                     *resources.ProjectShaders(),
+                                     cooked.Host().SharedConstantSlots(), content, cube,
+                                     Span<const SceneInstance>(WaterCubes, WaterCubeCount), false,
+                                     false, removals, waterRun);
+                CheckWaterScene(name, waterBackdrop, waterRun, allocator);
+                if (waterRun.deferredCustomData) {
+                    CheckWaterGBuffer(name, waterRun, &Check);
+                }
             }
 
             // 장면 H(ClearCoat 아래 법선 — 출력 큐브와 출력 없는 큐브)를 그려 대조한다(32.4절

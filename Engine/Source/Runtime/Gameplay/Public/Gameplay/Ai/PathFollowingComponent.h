@@ -8,6 +8,8 @@
 #include <Core/Optional.h>
 #include <Gameplay/Ai/AiMoveRequest.h>
 #include <Gameplay/Ai/AiRequestId.h>
+#include <Gameplay/Ai/AiRequestPriority.h>
+#include <Gameplay/Ai/AiResourceLock.h>
 #include <Gameplay/Ai/PathFollowingResult.h>
 #include <Gameplay/Ai/PathFollowingTypes.h>
 #include <Meta/Annotations.h>
@@ -147,6 +149,23 @@ public:
     // 반경 이상 또는 반 높이 × 0.5 이상 움직였거나 경로가 바뀌었으면 구간을 다시 고른다), 아니면
     // OffPath로 끝낸다.
     void ResumeMove(AiRequestId id = AiRequestId::Current()) noexcept;
+
+    // --- 자원 잠금(UE IAIResourceInterface — Docs/Design/AiRuntime 7.6절) ---
+
+    // priority로 이동을 잠근다(UE LockResource). 전에 잠기지 않았으면 Info "Locking Move by source
+    // {Names}" 뒤 지금 요청을 멈춘다(PauseMove(Current, Reset)). BrainComponent와 같은 이름이다.
+    //   pathFollowing.LockResource(AiRequestPriority::Logic);   // 판단 task 동안 이동을 멈춘다
+    void LockResource(AiRequestPriority priority) noexcept;
+    // priority 잠금을 푼다(UE ClearResourceLock). 잠겼다가 다 풀리면 Info "Unlocking Move" 뒤
+    // ResumeMove()다.
+    void ClearResourceLock(AiRequestPriority priority) noexcept;
+    // 모든 잠금을 푼다(UE ForceUnlockResource). 잠겼었으면 Info "Unlocking Move - forced" 뒤
+    // ResumeMove()다.
+    void ForceUnlockResource() noexcept;
+
+    bool IsResourceLocked() const noexcept {
+        return resourceLock_.IsLocked();
+    }
 
     // 지금 위치가 경로 위인지다(UE IsOnPath): 직선 경로(통로 빈)면 참, 아니면 CurrentNavLocation의
     // 다각형이 통로에 있는지. 경로가 없으면 거짓.
@@ -432,6 +451,10 @@ protected:
     // stopMovementOnFinish이고 연결·권한이 있고 가속 추종이 아니다(UE
     // ShouldStopMovementOnPathFinished).
     bool ShouldStopMovementOnPathFinished() const noexcept;
+    // 주인 Controller의 brain에 이동 끝 메시지를 보낸다(UE OnPathFinished의 FAIMessage::Send —
+    // Docs/Design/AiRuntime 4.10절).
+    void SendMoveFinishedMessage(World& world, AiRequestId finished,
+                                 const PathFollowingResult& result) noexcept;
     // 이동 권한이 있는지다(UE HasMovementAuthority — 네트워크 단계 전에는 늘 참, ERD86).
     bool HasMovementAuthority() const noexcept {
         return true;
@@ -549,6 +572,10 @@ private:
     ROCKS_NATIVE() bool lastMoveReachedGoal_ = false;
     // 요청마다 정하는 실행 상태다(UE bStopMovementOnFinish — 속성이 아니다).
     ROCKS_NATIVE() bool stopMovementOnFinish_ = true;
+    // 이동 자원 잠금이다(UE ResourceLock — 7.6절).
+    ROCKS_NATIVE() AiResourceLock resourceLock_;
+    // 잠금 로그 문자열이 쓰는 할당기다(생성자 인자).
+    ROCKS_NATIVE() Allocator* lockAllocator_ = nullptr;
 
     ROCKS_PROPERTY(ReadOnly, Name = "minAgentRadiusPct", Edit, Category = "AI",
                    Help = "Agent radius multiplier of the precise reach test.")

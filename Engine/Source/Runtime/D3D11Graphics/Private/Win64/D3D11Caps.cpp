@@ -85,6 +85,8 @@ DeviceCaps QueryDeviceCaps(ID3D11Device* device, IDXGIAdapter1* adapter) noexcep
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
     features.sampleRateShading = true;
+    // dual-source 블렌드는 FL 10.0 이상 core다.
+    features.dualSourceBlend = true;
     features.independentBlend = true;
     features.vertexViewportLayerOutput =
         options3Known && options3.VPAndRTArrayIndexFromAnyShaderFeedingRasterizer;

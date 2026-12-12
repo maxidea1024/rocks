@@ -76,7 +76,7 @@
 - 5.3절 V1: world bounds 상자를 view frustum과 최대 그리기 거리로 판정한다. **UE 기본처럼 상자만 본다**(구 판정 먼저 하지 않음 — `R/SceneVisibility.cpp:351, 3911`, 리뷰 M1). 평면: 원근은 옆 넷(무한 원평면이라 far 없음), 직교는 옆 넷 + far(UE 주 view처럼 near 평면은 넣지 않는다 — `SceneView.cpp:807` `GetViewFrustumBounds(…, false)`, 개정 24). 평면은 행 벡터 규약 `translatedWorldToView × viewToClip`에서 뽑고(UE `GetViewFrustumBounds`) Core `ConvexVolume`·상자 겹침(`Shapes.h`)을 쓴다(공용 기능 재사용).
 - 최대 그리기 거리: bounds 원점과 카메라의 거리 > `maxDrawDistance`면 버린다(UE `R/SceneVisibility.cpp:1011–1029` — fade는 없다).
 - 판정은 카메라 상대 double이다(큰 월드에서 경계 물체를 float 오차로 버리지 않게). 경계(거리 = 0)는 보인다로 친다("가시 물체 누락 0" — 계획 13.1절).
-- 행을 CP2 `ParallelFor`로 나누고 결과는 view마다 행 번호 순 목록이다. SpatialIndex 후보 축소는 측정 뒤(결정 RA5).
+- 행을 CP2 `ParallelFor`로 나누고 결과는 view마다 행 번호 순 목록이다. SpatialIndex 후보 축소는 측정 뒤(결정 RA5 — `FlatBoundsSet` 연결은 RS-T8, 26.5절).
 - 시험(b): 무작위 장면(크기·위치·회전·음수 scale·거리 상한)과 원근·직교 view에서 V1 = CPU 참조(같은 식 직렬).
 
 ### 22.7 `GpuScene`(RS0a2c)

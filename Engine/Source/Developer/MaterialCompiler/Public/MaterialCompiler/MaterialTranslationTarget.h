@@ -53,6 +53,9 @@ struct MaterialTranslationTarget {
     // 프로젝트 셰이더 설정 Eye 홍채 법선이다(Renderer 32.10.4절 RS9b5b — UE r.IrisNormal). Eye를
     // 내는 번역만 읽는다.
     bool irisNormal = false;
+    // 형식 사실 dual-source 블렌드다(Renderer 32.12절 RS9d2 — UE RHISupportsDualSourceBlending,
+    // 셰이더 형식 정의 dualSourceBlending). ThinTranslucent를 내는 번역만 읽는다.
+    bool dualSourceBlending = false;
 };
 
 } // namespace rocks::material

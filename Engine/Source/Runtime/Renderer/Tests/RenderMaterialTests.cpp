@@ -25,6 +25,10 @@ using namespace rocks;
 
 namespace render_material_tests_file {
 
+// 렌더러가 모르는 shading model 번호다(UE MSM_PreintegratedSkin 자리 — Renderer 14.2절, RS9d3a 뒤
+// 모든 정의 모델을 지원해 미지원 예로 비운 번호를 쓴다).
+constexpr rocks::uint32 UnsupportedShadingModelBit = 3;
+
 using render::DrawItemKey;
 using render::MeshPass;
 using render::RenderInstanceAdd;
@@ -203,7 +207,7 @@ TEST(RenderMaterial_VerdictsAndSectionStates) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    hair.shadingModels = 1u << UnsupportedShadingModelBit;
     renderer_test::TestMaterialOptions collection;
     collection.usesCollection = true;
     renderer_test::TestMaterialOptions corrupt;
@@ -303,7 +307,7 @@ TEST(RenderMaterial_SkipSectionLeavesEveryPass) {
     REQUIRE(bench.ready);
     renderer_test::TestMaterial unlit(bench.allocator, {});
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    hair.shadingModels = 1u << UnsupportedShadingModelBit;
     renderer_test::TestMaterial lit(bench.allocator, hair);
     REQUIRE(bench.AddMaterial(Material(0), unlit));
     REQUIRE(bench.AddMaterial(Material(1), lit));
@@ -742,7 +746,7 @@ TEST(RenderMaterial_EngineDefaultSubstitutes) {
     Bench bench;
     REQUIRE(bench.ready);
     renderer_test::TestMaterialOptions hair;
-    hair.shadingModels = 1u << static_cast<uint32>(ShadingModel::SingleLayerWater);
+    hair.shadingModels = 1u << UnsupportedShadingModelBit;
     renderer_test::TestMaterial unsupported(bench.allocator, hair);
     renderer_test::TestMaterial fallback(bench.allocator, {});
     renderer_test::TestMaterial other(bench.allocator, {});

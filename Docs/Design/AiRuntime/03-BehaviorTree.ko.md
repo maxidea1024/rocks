@@ -61,7 +61,7 @@ Rocks는 에셋 객체를 World 쪽에서 쥘 수 없다(1.3절 — 실행은 �
 - **가지 decorator**: UE는 decorator를 composite의 자식 연결(`FBTCompositeChild::Decorators`·`DecoratorOps`)에 둔다. 노드의 부모는 하나뿐이므로 Rocks는 자식 노드 쪽에 둔다: `BtNode`가 아닌 "가지 끝" 두 클래스(`BtCompositeNode`·`BtTaskNode`)에 `ObjectRefArray<BtDecorator> decorators`와 `Array<BtDecoratorLogic> decoratorOps`가 있다. 뜻은 "이 노드로 들어가는 가지의 decorator"로 UE와 같다. 뿌리 노드의 것은 root decorator다(3.3절).
 - `BtDecoratorLogic { BtDecoratorLogicOp operation; uint16 number; }`, `BtDecoratorLogicOp { Invalid, Test, And, Or, Not }`(UE `EBTDecoratorLogic`). 비어 있으면 모든 decorator의 And다(UE).
 - `BtFlowAbortMode { None, LowerPriority, Self, Both }`(UE `EBTFlowAbortMode`). 부모 composite가 못 하는 중단 모드는 실행 노드를 만들 때 고친다(UE 편집기 `UpdateFlowAbortMode`와 같은 결과 — 3.7절 4).
-- 동적 하위 트리 태그는 Rocks `Name`이다(UE `FGameplayTag` — 엔진 태그 체계 TG를 쓸지는 AI2d가 정한다).
+- 동적 하위 트리 태그는 AI2d에서 `tags::Tag`(안정 Guid — TagDictionary)로 바꾼다(6.3절, AID26). AI2a는 `Name`이었다.
 - 시험용 노드(조건·결과를 정할 수 있는 task·decorator·service)는 시험 fixture 모듈 쪽 클래스다(엔진 모듈에 넣지 않는다).
 
 ### 3.5 실행 노드

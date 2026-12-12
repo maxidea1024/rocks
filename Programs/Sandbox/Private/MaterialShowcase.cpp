@@ -45,7 +45,6 @@ constexpr float TunnelExposureMinEv100 = -2.0f;
 constexpr rocks::uint32 ShowcaseRows = showcase_layout::Rows;
 constexpr rocks::uint32 ShowcaseColumns = showcase_layout::Columns;
 constexpr double RowSpacing = showcase_layout::RowSpacing;
-constexpr double ColumnSpacing = showcase_layout::ColumnSpacing;
 constexpr double PedestalHeight = showcase_layout::PedestalHeight;
 constexpr double SphereRadius = showcase_layout::SphereRadius;
 // 구체 UV 이음매(u = 0, 메시 +Y)를 카메라 반대쪽(+X)으로 돌린다.
@@ -58,11 +57,11 @@ constexpr double PlaqueTiltDegrees = -35.0;
 // 단(SM_Cube, 한 변 100 cm, 중심 원점)의 Y 폭이다: 전시대 폭에 양옆 여유를 더한다.
 constexpr double CubeSize = 100.0;
 constexpr double PlatformSideMargin = 50.0;
-constexpr double PlatformWidth = ShowcaseColumns * ColumnSpacing + 2.0 * PlatformSideMargin;
+constexpr double PlatformWidth = showcase_layout::RowWidth + 2.0 * PlatformSideMargin;
 // 바닥(SM_Plane, 한 변 100 cm)의 배율이다(1 km 정사각형).
 constexpr double FloorScale = 1000.0;
-// 반사 capture는 줄마다 하나, 줄 앞 트인 공간(구체 줄에서 카메라 쪽으로 150 cm, 단 위 160 cm —
-// 구체 꼭대기보다 30 cm 위)에 둔다. 줄 가운데 구체 높이에 두면 가운데 두 구체가 capture 큐브를 크게
+// 반사 capture는 주제마다 하나(20.20절 — 한 줄에 둘), 줄 앞 트인 공간(구체 줄에서 카메라 쪽으로
+// 150 cm, 단 위 160 cm — 구체 꼭대기보다 30 cm 위, Y는 그 주제 가운데)에 둔다. 줄 가운데 구체 높이에 두면 가운데 두 구체가 capture 큐브를 크게
 // 덮어 금속 구가 옆 방향에 그 구(검은 Rubber)를 비춘다(20.3절).
 constexpr double ReflectionCaptureForward = 150.0;
 constexpr double ReflectionCaptureHeight = 160.0;
@@ -123,6 +122,55 @@ double RowBase(rocks::uint32 row) noexcept {
 
 double ColumnY(rocks::uint32 column) noexcept {
     return showcase_layout::ColumnY(column);
+}
+
+// 전시물 바로 보기(20.23절): 구체 중심에서 −X 거리·위 높이(cm)와 구체 중심을 보는 pitch(atan(30 ÷ 200))다.
+constexpr double FocusDistance = 200.0;
+constexpr double FocusHeight = 30.0;
+constexpr double FocusPitchDegrees = -8.5;
+
+// 경로의 마지막 마디(마지막 '/' 뒤)다.
+rocks::StringView LastPathSegment(const char* path) noexcept {
+    const char* segment = path;
+    for (const char* at = path; *at != '\0'; ++at) {
+        if (*at == '/') {
+            segment = at + 1;
+        }
+    }
+
+    return rocks::StringView(segment);
+}
+
+// 카메라 시작점이다: focus가 없으면 전경, 있으면 그 전시물 구체 앞(20.23절). 맵 표에 없는 이름은
+// Error 로그와 NotFound다.
+rocks::Result<rocks::Transform> CameraStart(const char* focus) noexcept {
+    if (focus == nullptr) {
+        return rocks::Result<rocks::Transform>::Success(
+            At(rocks::Vec3d(showcase_layout::CameraX, 0.0, showcase_layout::CameraZ),
+               rocks::Rotator<double>(showcase_layout::CameraPitchDegrees, 0.0, 0.0),
+               rocks::Vec3d::One()));
+    }
+
+    const rocks::StringView wanted(focus);
+    for (rocks::uint32 row = 0; row < ShowcaseRows; ++row) {
+        for (rocks::uint32 column = 0; column < ShowcaseColumns; ++column) {
+            if (LastPathSegment(MaterialShowcaseExhibits[row][column].material) != wanted) {
+                continue;
+            }
+
+            const double height =
+                RowBase(row) + showcase_layout::SphereCenterHeight + FocusHeight;
+            return rocks::Result<rocks::Transform>::Success(
+                At(rocks::Vec3d(RowX(row) - FocusDistance, ColumnY(column), height),
+                   rocks::Rotator<double>(FocusPitchDegrees, 0.0, 0.0), rocks::Vec3d::One()));
+        }
+    }
+
+    rocks::Log::Error(LogMaterialShowcase,
+                      "--showcase-focus {Name} is not a showcase exhibit; give a material name "
+                      "from the exhibit table such as MI_WaterClear",
+                      wanted);
+    return rocks::Result<rocks::Transform>::Failure(rocks::ErrorCode::NotFound);
 }
 
 // 자동 투어 카메라를 스폰한다(20.12절 — T 키로 켤 수 있게 늘 둔다). startActive면 시작부터 켠다.
@@ -285,14 +333,17 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
             }
         }
 
-        // 줄마다 반사 capture 하나(컴포넌트 기본 영향 반경)를 줄 앞 트인 공간에 둔다.
-        const rocks::Transform capture =
-            At(rocks::Vec3d(x - ReflectionCaptureForward, 0.0, base + ReflectionCaptureHeight),
-               rocks::Rotator<double>(), one);
-        if (auto spawned =
-                world.SpawnActor<rocks::SphereReflectionCapture>(rocks::SpawnParams::At(capture));
-            !spawned) {
-            return rocks::Result<void>::Failure(spawned.Error());
+        // 주제마다 반사 capture 하나(컴포넌트 기본 영향 반경)를 줄 앞 트인 공간에 둔다.
+        for (rocks::uint32 theme = 0; theme < showcase_layout::ThemesPerRow; ++theme) {
+            const rocks::Transform capture =
+                At(rocks::Vec3d(x - ReflectionCaptureForward, showcase_layout::ThemeCenterY(theme),
+                                base + ReflectionCaptureHeight),
+                   rocks::Rotator<double>(), one);
+            if (auto spawned = world.SpawnActor<rocks::SphereReflectionCapture>(
+                    rocks::SpawnParams::At(capture));
+                !spawned) {
+                return rocks::Result<void>::Failure(spawned.Error());
+            }
         }
     }
 
@@ -303,8 +354,8 @@ rocks::Result<void> SpawnExhibits(rocks::World& world, const rocks::AssetLoader&
 
 } // namespace
 
-rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
-                                             SandboxSky sky) noexcept {
+rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour, SandboxSky sky,
+                                             const char* focus) noexcept {
     const auto* assets = world.GetSubsystem<rocks::ComponentAssetLoader>();
     rocks::AssetManager* manager = assets ? assets->Manager() : nullptr;
     if (!manager) {
@@ -314,10 +365,13 @@ rocks::Result<void> PopulateMaterialShowcase(rocks::World& world, bool tour,
         return rocks::Result<void>::Failure(rocks::ErrorCode::NotFound);
     }
 
-    const rocks::Transform start = At(
-        rocks::Vec3d(showcase_layout::CameraX, 0.0, showcase_layout::CameraZ),
-        rocks::Rotator<double>(showcase_layout::CameraPitchDegrees, 0.0, 0.0), rocks::Vec3d::One());
-    if (auto spawned = world.SpawnActor<rocks::PlayerStart>(rocks::SpawnParams::At(start));
+    auto start = CameraStart(focus);
+    if (!start) {
+        return rocks::Result<void>::Failure(start.Error());
+    }
+
+    if (auto spawned =
+            world.SpawnActor<rocks::PlayerStart>(rocks::SpawnParams::At(start.Value()));
         !spawned) {
         return rocks::Result<void>::Failure(spawned.Error());
     }

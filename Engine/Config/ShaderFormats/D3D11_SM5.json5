@@ -31,5 +31,6 @@
   "deviceRequirements": ["D3D_FEATURE_LEVEL_11_0"],
   "platformClass": ["Pc"],
   "capabilityTier": "Sm5",
+  "dualSourceBlending": true,
   "producers": [{ "host": "windows-x64" }]
 }

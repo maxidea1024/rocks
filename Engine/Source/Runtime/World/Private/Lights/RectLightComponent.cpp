@@ -68,4 +68,51 @@ Result<void> RectLightComponent::SetBarnDoorLength(float length) noexcept {
     return ChangeLightData(barnDoorLength_, length, "barnDoorLength");
 }
 
+Result<void> RectLightComponent::SetSourceTexture(const SoftObjectRef<Object>& texture) noexcept {
+    if (auto valid = texture.Validate(); !valid) {
+        return valid;
+    }
+
+    if (auto allowed = CheckDynamicDataChange("sourceTexture", false); !allowed) {
+        return allowed;
+    }
+
+    if (sourceTexture_ == texture) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = sourceTexture_.TryAssign(texture); !assigned) {
+        return assigned;
+    }
+
+    MarkLightDataChanged();
+    return Result<void>::Success();
+}
+
+namespace {
+
+// UV 배율·offset의 범위다(UE SourceTextureScale·Offset clamp [0, 1]).
+bool RectTextureUvInRange(Vec2 value) noexcept {
+    return component_checks::InRange(value.x, 0.0f, 1.0f) &&
+           component_checks::InRange(value.y, 0.0f, 1.0f);
+}
+
+} // namespace
+
+Result<void> RectLightComponent::SetSourceTextureScale(Vec2 scale) noexcept {
+    if (!RectTextureUvInRange(scale)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(sourceTextureScale_, scale, "sourceTextureScale");
+}
+
+Result<void> RectLightComponent::SetSourceTextureOffset(Vec2 offset) noexcept {
+    if (!RectTextureUvInRange(offset)) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(sourceTextureOffset_, offset, "sourceTextureOffset");
+}
+
 } // namespace rocks

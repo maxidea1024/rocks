@@ -23,8 +23,9 @@ inline constexpr double RowPassInset = 85.0;
 // 전경과 줄 지나감의 수평 시야(도)다. 줄 앞은 좁혀 구체가 화면 가장자리에서 늘어나지 않게 한다.
 inline constexpr double OverviewFieldOfView = 90.0;
 inline constexpr double RowFieldOfView = 55.0;
-// 도입(20.14절): 시작점이 터널 출구에서 들어간 거리, 터널 안 카메라 높이, 터널 안 수평 시야다.
-inline constexpr double IntroStartDepth = 2200.0;
+// 도입(20.14·20.20절): 시작점이 터널 출구에서 들어간 거리, 터널 안 카메라 높이, 터널 안 수평
+// 시야다.
+inline constexpr double IntroStartDepth = 900.0;
 inline constexpr double IntroHeight = 200.0;
 inline constexpr double IntroFieldOfView = 70.0;
 // 터널 안에서 벽·천장·바닥과 떨어져야 할 거리(cm)다(경로 시험).
@@ -39,14 +40,14 @@ struct MaterialShowcaseTourPose {
     double fieldOfView = showcase_tour::OverviewFieldOfView;
 };
 
-// 투어 한 바퀴의 길이(초)다(20.12절 — 12줄이면 313초).
+// 투어 한 바퀴의 길이(초)다(20.12·20.20절 — 8줄 × 16칸이면 160초).
 double MaterialShowcaseTourSeconds() noexcept;
 
-// 터널 도입의 길이(초)다(20.14절 — 20초).
+// 터널 도입의 길이(초)다(20.14·20.20절 — 11초).
 double MaterialShowcaseTourIntroSeconds() noexcept;
 
-// 터널 도입 시작에서 seconds 뒤의 카메라 자세다(20.14절). 터널 안쪽에서 출구로 나아가고(12초),
-// 출구에서 전경 자세로 올라가며(5초) 전경에 머문다(3초). [0, 도입 길이] 밖은 양 끝 자세다(비유한
+// 터널 도입 시작에서 seconds 뒤의 카메라 자세다(20.14·20.20절). 터널 안에서 출구로 나아가고(5초),
+// 출구에서 전경 자세로 올라간다(6초 — 전경 머묾은 되풀이의 첫 구간이 맡는다). [0, 도입 길이] 밖은 양 끝 자세다(비유한
 // 값은 0초로 본다). 끝 자세는 MaterialShowcaseTourPoseAt(0)과 같아 되풀이가 이음매 없이 이어진다.
 //
 // 사용 예:

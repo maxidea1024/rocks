@@ -60,6 +60,14 @@ GLenum BlendOf(BlendFactor factor) noexcept {
         return GL_ONE_MINUS_DST_ALPHA;
     case BlendFactor::SourceAlphaSaturate:
         return GL_SRC_ALPHA_SATURATE;
+    case BlendFactor::Source1Color:
+        return GL_SRC1_COLOR;
+    case BlendFactor::InverseSource1Color:
+        return GL_ONE_MINUS_SRC1_COLOR;
+    case BlendFactor::Source1Alpha:
+        return GL_SRC1_ALPHA;
+    case BlendFactor::InverseSource1Alpha:
+        return GL_ONE_MINUS_SRC1_ALPHA;
     }
 
     return GL_ONE;
@@ -76,6 +84,10 @@ GLenum AlphaBlendOf(BlendFactor factor) noexcept {
         return GL_DST_ALPHA;
     case BlendFactor::InverseDestinationColor:
         return GL_ONE_MINUS_DST_ALPHA;
+    case BlendFactor::Source1Color:
+        return GL_SRC1_ALPHA;
+    case BlendFactor::InverseSource1Color:
+        return GL_ONE_MINUS_SRC1_ALPHA;
     default:
         return BlendOf(factor);
     }

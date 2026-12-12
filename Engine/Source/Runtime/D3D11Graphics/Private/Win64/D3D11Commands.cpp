@@ -59,6 +59,14 @@ D3D11_BLEND BlendOf(BlendFactor factor) noexcept {
         return D3D11_BLEND_INV_DEST_ALPHA;
     case BlendFactor::SourceAlphaSaturate:
         return D3D11_BLEND_SRC_ALPHA_SAT;
+    case BlendFactor::Source1Color:
+        return D3D11_BLEND_SRC1_COLOR;
+    case BlendFactor::InverseSource1Color:
+        return D3D11_BLEND_INV_SRC1_COLOR;
+    case BlendFactor::Source1Alpha:
+        return D3D11_BLEND_SRC1_ALPHA;
+    case BlendFactor::InverseSource1Alpha:
+        return D3D11_BLEND_INV_SRC1_ALPHA;
     }
 
     return D3D11_BLEND_ONE;
@@ -76,6 +84,10 @@ D3D11_BLEND AlphaBlendOf(BlendFactor factor) noexcept {
         return D3D11_BLEND_DEST_ALPHA;
     case BlendFactor::InverseDestinationColor:
         return D3D11_BLEND_INV_DEST_ALPHA;
+    case BlendFactor::Source1Color:
+        return D3D11_BLEND_SRC1_ALPHA;
+    case BlendFactor::InverseSource1Color:
+        return D3D11_BLEND_INV_SRC1_ALPHA;
     default:
         return BlendOf(factor);
     }

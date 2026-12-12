@@ -497,6 +497,13 @@ TEST(RenderLightTable_ValidateDescFrameAndRanges) {
     CHECK(RenderLightTable::ValidateDesc(sun) == nullptr);
     sun.sourceRadius = 1.5f;
     CHECK(RenderLightTable::ValidateDesc(sun) != nullptr);
+    // 캡슐 길이는 local 광원만이다(32.14절 RS9e1).
+    sun = DirectionalLight(0);
+    sun.sourceLength = 10.0f;
+    CHECK(RenderLightTable::ValidateDesc(sun) != nullptr);
+    desc = PointLight(Vec3d(), 10.0);
+    desc.sourceLength = 10.0f;
+    CHECK(RenderLightTable::ValidateDesc(desc) == nullptr);
 
     SystemAllocator allocator;
     RenderLightTable table(allocator);

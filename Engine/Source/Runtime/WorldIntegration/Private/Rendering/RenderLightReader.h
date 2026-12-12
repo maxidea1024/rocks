@@ -1,6 +1,7 @@
 #pragma once
 
 #include <Base/Types.h>
+#include <GraphicsTypes/TextureDimension.h>
 #include <Object/AssetId.h>
 #include <Object/ObjectHandle.h>
 #include <RenderData/RenderLightDesc.h>
@@ -40,10 +41,12 @@ struct RenderLightRead {
     render::RenderReflectionCaptureDesc capture;
     // Unsupported가 Plane 반사 capture인가다(거짓이면 rect — 알림 문구가 다르다).
     bool planeReflectionCapture = false;
-    // Sky·ReflectionCapture가 지정 cube를 쓰는가와 그 cubemap 에셋이다(Renderer 30.3절 RS7b5a —
-    // 없으면 null, desc의 cubemap handle은 장면 연결이 텍스처 캐시로 채운다).
-    bool specifiedCubemap = false;
-    AssetId cubemap{};
+    // 광원이 지정 texture를 쓰는가, 그 에셋과 요구 차원이다: Sky·ReflectionCapture의 지정 cube
+    // (Renderer 30.3절 RS7b5a — 없으면 null), rect light의 source texture(Texture2D — 32.14.5절
+    // RS9e2c, 에셋이 있을 때만 씀). desc의 handle은 장면 연결이 텍스처 캐시로 채운다.
+    bool specifiedTexture = false;
+    AssetId texture{};
+    graphics::TextureDimension textureDimension = graphics::TextureDimension::TextureCube;
 };
 
 // component를 읽어 역할과 셰이더 값을 채운다(24.3절 desc 계산 — 단위 변환·온도 색·원뿔·source

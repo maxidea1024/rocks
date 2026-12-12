@@ -22,7 +22,8 @@ Renderer::Renderer(Allocator& allocator, const RendererDesc& desc) noexcept
       lightGrid_(desc.lightGrid), maxLightGridEntries_(desc.maxLightGridEntries), views_(allocator),
       history_(allocator), shadowSettings_(desc.shadows), occlusion_(desc.occlusion),
       shadowAtlasMaxSize_(desc.shadows.atlasMaxSize), shadows_(allocator), capturePlan_(allocator),
-      reflectionCaptures_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
+      reflectionCaptures_(allocator), rectLightAtlasSources_(allocator), rectLightAtlas_(allocator),
+      rectLightAtlasSlotOfRow_(allocator), maxReflectionCaptures_(desc.maxReflectionCaptures),
       reflectionCaptureResolution_(0),
       reflectionCapturesPerFrame_(desc.reflectionCapturesPerFrame) {
     materials_.SetSubsurfaceProfiles(&subsurfaceProfiles_);
@@ -166,6 +167,12 @@ Result<void> Renderer::ApplyFrame(const RendererFramePacket& packet, uint64 fram
     if (auto planned = PlanReflectionCaptures(scene); !planned) {
         viewCount_ = 0;
         return planned;
+    }
+
+    // rect light source texture atlas 배치(32.14.5절 RS9e2c — 광원 데이터 칸 8·5.w가 쓴다)다.
+    if (auto atlas = BuildRectLightAtlas(scene); !atlas) {
+        viewCount_ = 0;
+        return atlas;
     }
 
     if (auto built = BuildViews(packet, scene, gpuScene, frame); !built) {
@@ -789,6 +796,24 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
         return grid;
     }
 
+    // rect source texture 슬롯(32.14.5절 RS9e2c — 칸 8 UV offset·scale, 칸 5.w 최대 mip)이다.
+    for (uint32 index = 0; index < result.lightGrid.localCount; ++index) {
+        const uint32 row = result.lights.local[index];
+        if (row >= rectLightAtlasSlotOfRow_.Size() ||
+            rectLightAtlasSlotOfRow_[row] == RectLightAtlasNoSlot) {
+            continue;
+        }
+
+        const RectLightAtlasSlotUv uv =
+            RectLightAtlasSlotUvOf(rectLightAtlas_, rectLightAtlasSlotOfRow_[row]);
+        shader::ShaderFloat4* data =
+            &result.lightGrid.forwardLightData[(result.lightGrid.directionalCount + index) *
+                                               ForwardLightFloat4Count];
+        data[5].w = uv.maxMip;
+        data[8] =
+            shader::ShaderFloat4{uv.uvOffset[0], uv.uvOffset[1], uv.uvScale[0], uv.uvScale[1]};
+    }
+
     // height fog view 상수(28.2절 RS5a·28.8절 RS5g — 방향성 광원은 HeightFogSunOf)다.
     const RenderHeightFogDesc& fog = scene.Lights().HeightFog();
     result.fog = fog.present;
@@ -869,6 +894,7 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     result.baseBatches.Clear();
     result.translucentBatches.Clear();
     result.distortionBatches.Clear();
+    result.waterBatches.Clear();
     // 위치 전용 depth·머티리얼 depth·base pass 묶음이다(23.5절 — prepass를 그릴지는 GPU 쪽이
     // 정한다).
     struct PassBatches {
@@ -928,6 +954,16 @@ Result<void> Renderer::AddViewResult(const RenderScene& scene, const GpuScene& g
     }
 
     skipped += distortion.Value();
+    // 물(32.13절 RS9d3a)도 같은 규칙이다(깊이를 쓰지만 겹침이 드물어 정렬은 결과를 바꾸지 않는다).
+    auto water = AppendTranslucentBatches(scene, gpuScene, result.visibleRows.View(),
+                                          MeshPass::SingleLayerWater, result.view.cameraLocation,
+                                          maxInstanceIndices_, *allocator_, instanceIndices_,
+                                          result.waterBatches, &instanceCandidates_);
+    if (!water) {
+        return Result<void>::Failure(water.Error());
+    }
+
+    skipped += water.Value();
     return Result<void>::Success();
 }
 
@@ -960,6 +996,62 @@ void Renderer::RetryReflectionCapture(RenderSceneId scene, uint32 row,
             return;
         }
     }
+}
+
+Result<void> Renderer::BuildRectLightAtlas(const RenderScene& scene) noexcept {
+    const RenderLightTable& lights = scene.Lights();
+    rectLightAtlasSources_.Clear();
+    rectLightAtlasSlotOfRow_.Clear();
+    if (auto sized = rectLightAtlasSlotOfRow_.TryResize(lights.RowCount()); !sized) {
+        return sized;
+    }
+
+    for (uint32 row = 0; row < lights.RowCount(); ++row) {
+        rectLightAtlasSlotOfRow_[row] = RectLightAtlasNoSlot;
+        if (!lights.IsRowAlive(row)) {
+            continue;
+        }
+
+        const RenderLightDesc& desc = lights.Desc(row);
+        if (desc.kind != RenderLightKind::Rect || desc.rectSourceTexture.IsNull()) {
+            continue;
+        }
+
+        RectLightAtlasSource source;
+        source.texture = desc.rectSourceTexture;
+        source.width = desc.rectSourceTextureSize[0];
+        source.height = desc.rectSourceTextureSize[1];
+        source.mips = desc.rectSourceTextureMips;
+        source.swizzle = desc.rectSourceTextureSwizzle;
+        for (uint32 channel = 0; channel < 4; ++channel) {
+            source.scaleOffset[channel] = desc.rectSourceTextureScaleOffset[channel];
+        }
+
+        auto slot = AddRectLightAtlasSource(rectLightAtlasSources_, source);
+        if (!slot) {
+            return Result<void>::Failure(slot.Error());
+        }
+
+        rectLightAtlasSlotOfRow_[row] = slot.Value();
+    }
+
+    if (!BuildRectLightAtlasLayout(rectLightAtlasSources_.View(), RectLightAtlasMaxResolution,
+                                   rectLightAtlas_)) {
+        // 배치하지 못하면 texture 없이 그린다(크게 알린다 — 메모리 또는 mip bias 상한).
+        if (!rectLightAtlasFailureLogged_) {
+            rectLightAtlasFailureLogged_ = true;
+            Log::Error(LogRenderer,
+                       "Renderer could not lay out {Count} rect light source textures in the "
+                       "atlas; those rect lights are drawn without their texture",
+                       static_cast<uint64>(rectLightAtlasSources_.Size()));
+        }
+
+        for (uint32& slot : rectLightAtlasSlotOfRow_) {
+            slot = RectLightAtlasNoSlot;
+        }
+    }
+
+    return Result<void>::Success();
 }
 
 Result<void> Renderer::PlanReflectionCaptures(RenderScene& scene) noexcept {

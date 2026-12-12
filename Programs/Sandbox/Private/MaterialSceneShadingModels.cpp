@@ -170,6 +170,24 @@ constexpr int32 CustomDataByteTolerance = 1;
 // ClearCoat·Cloth 큐브마다의 하한을 함께 본다(위층 Fresnel·sheen이 스치는 각에서 갈린다).
 constexpr uint32 MinimumCubePixels = 200;
 constexpr uint32 MinimumFrontPixels = 50;
+// 장면 N(32.14절 RS9e1)에서 CPU 캡슐 기대값이 구 광원 기대값과 대조 허용보다 다른 픽셀 하한이다.
+constexpr uint32 MinimumCapsuleChangedPixels = 256;
+// 장면 이름을 넣은 검사 메시지 버퍼 크기다.
+constexpr usize ShadingModelMessageCapacity = 192;
+// 장면 L(32.12절 RS9d2): UE ThinTranslucent NoV 하한·F0 배율(0.08 × specular)·F90 배율(50 F0.g),
+// 배경이 보인다고 볼 채널 합(× preExposure 장면 색)과 큐브마다 그 픽셀 하한이다.
+constexpr double ThinNoVFloor = 1.0e-5;
+constexpr double ThinDielectricF0Scale = 0.08;
+constexpr double ThinF90Scale = 50.0;
+constexpr double ThinBackdropVisible = 0.05;
+constexpr uint32 ThinBackdropMinimumPixels = 200;
+// 장면 M(32.13절 RS9d3a): UE 물 상수(셰이더 SingleLayerWater.rsh와 같다).
+constexpr double WaterDielectricF0Scale = 0.08;
+constexpr double WaterMaxF0 = 0.99;
+constexpr double WaterColorScaleFade = 0.02;
+constexpr double WaterExtinctionFloor = 1.0e-5;
+constexpr double WaterSchlickK1 = 1.55;
+constexpr double WaterSchlickK3 = 0.55;
 constexpr uint32 MinimumGrazingPixels = 10;
 constexpr uint32 MinimumCubeGrazingPixels = 3;
 constexpr uint32 MinimumBackPixels = 50;
@@ -382,6 +400,7 @@ Vec3d ExpectedTranslucentDirect(const ShadingModelSceneReadback& run,
     shaded.subsurfaceProfileDualLobe = dualLobe;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
     Vec3d total;
     for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
         total =
@@ -401,6 +420,7 @@ Vec3d ExpectedDirectOf(const ShadingModelSceneReadback& run, const ShadingModelP
     Vec3d normal = pixel.normal;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
     if (path == 1) {
         shaded = QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     }
@@ -438,6 +458,7 @@ ScatterDirectExpected ExpectedScatterDirect(const ShadingModelSceneReadback& run
     Vec3d normal = pixel.normal;
     ReferenceLightingInputs inputs;
     inputs.subsurfaceTransmittanceDistance = run.view.subsurfaceTransmittanceDistance;
+    inputs.rectAtlas = run.rectAtlasPresent ? &run.rectAtlas : nullptr;
     ReferenceSurface shaded =
         QuantizedSurface(surface, pixel.normal, normal, inputs.gbufferAmbientOcclusion);
     shaded.subsurfaceProfileDualLobe = true;
@@ -579,6 +600,10 @@ bool GrazingSensitive(uint32 cube) noexcept {
 // DefaultLit 픽셀은 CPU 참조와 같다.
 void CheckDirect(const char* label, const ShadingModelSceneReadback& run,
                  ShadingModelSceneCheck check) noexcept {
+    // 면 광원 장면(N·O — 32.14절)은 같은 큐브·대조에 point 자리 광원만 다르다. 메시지는 장면
+    // 이름이다.
+    const char* scene = ShadingModelSceneName(run);
+    char message[ShadingModelMessageCapacity];
     uint32 compared[ShadingModelCubeCount] = {};
     uint32 front[ShadingModelCubeCount] = {};
     uint32 back[ShadingModelCubeCount] = {};
@@ -623,11 +648,11 @@ void CheckDirect(const char* label, const ShadingModelSceneReadback& run,
                 if (!Within(actual[path], expected[path], ReferenceAbsoluteTolerance,
                             ReferenceRelativeTolerance) &&
                     mismatches[path]++ < PrintedMismatches) {
-                    printf("    %s scene G %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                    printf("    %s %s %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
                            "%.5f, %.5f)\n",
-                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual[path].x,
-                           actual[path].y, actual[path].z, expected[path].x, expected[path].y,
-                           expected[path].z);
+                           label, scene, path == 0 ? "Forward+" : "Deferred", x, y, cube,
+                           actual[path].x, actual[path].y, actual[path].z, expected[path].x,
+                           expected[path].y, expected[path].z);
                 }
             }
 
@@ -656,21 +681,29 @@ void CheckDirect(const char* label, const ShadingModelSceneReadback& run,
     }
 
     covered = covered && grazingTotal >= MinimumGrazingPixels;
-    printf("    %s scene G direct: compared %u %u %u %u %u, front %u %u %u %u %u, back %u %u, "
+    printf("    %s %s direct: compared %u %u %u %u %u, front %u %u %u %u %u, back %u %u, "
            "grazing %u %u %u %u %u, mismatches %u/%u, path %u\n",
-           label, compared[0], compared[1], compared[2], compared[3], compared[4], front[0],
+           label, scene, compared[0], compared[1], compared[2], compared[3], compared[4], front[0],
            front[1], front[2], front[3], front[4], back[ShadingModelCubeSubsurface],
            back[ShadingModelCubeTwoSidedFoliage], grazing[0], grazing[1], grazing[2], grazing[3],
            grazing[4], mismatches[0], mismatches[1], pathMismatches);
-    check(covered, "scene G compares front, grazing and back-lit pixels of every cube");
-    check(mismatches[0] == 0, "scene G Forward+ direct lighting matches the CPU BxDF reference");
-    check(mismatches[1] == 0, "scene G Deferred direct lighting matches the CPU BxDF reference "
-                              "(GBuffer quantized surface)");
-    check(pathMismatches == 0, "scene G Forward+ and Deferred direct lighting match");
+    snprintf(message, sizeof(message),
+             "%s compares front, grazing and back-lit pixels of every cube", scene);
+    check(covered, message);
+    snprintf(message, sizeof(message), "%s Forward+ direct lighting matches the CPU BxDF reference",
+             scene);
+    check(mismatches[0] == 0, message);
+    snprintf(message, sizeof(message),
+             "%s Deferred direct lighting matches the CPU BxDF reference (GBuffer quantized "
+             "surface)",
+             scene);
+    check(mismatches[1] == 0, message);
+    snprintf(message, sizeof(message), "%s Forward+ and Deferred direct lighting match", scene);
+    check(pathMismatches == 0, message);
     if (!run.deferredCustomData) {
         // 형식이 D를 받지 않으면(GLES — 결정 RN4) Deferred view는 D 모델을 그리지 않는다.
-        printf("    %s scene G Deferred skipped D model pixels %u of %u lit\n", label, skippedDraws,
-               drawnDModels);
+        printf("    %s %s Deferred skipped D model pixels %u of %u lit\n", label, scene,
+               skippedDraws, drawnDModels);
         check(drawnDModels >= MinimumCubePixels && skippedDraws == drawnDModels,
               "scene G Deferred view skips the GBuffer D model draws on a format without GBuffer "
               "D (other draws are drawn)");
@@ -1025,6 +1058,34 @@ ReferenceSurface ShadingModelPixelSurface(const ShadingModelSceneReadback& run,
         return surface;
     }
 
+    if (run.kind == ShadingModelSceneKind::Water) {
+        // 물 큐브(32.13절 RS9d3a)다. BxDF는 DefaultLit이라 CPU 조명은 DefaultLit 표면이고 opacity는
+        // 물 위 coverage다. 배경 큐브는 대조하지 않는다.
+        ReferenceSurface surface;
+        if (cube >= WaterCubeBackdropCount) {
+            surface.baseColor =
+                Vec3d(WaterCubeBaseColor[0], WaterCubeBaseColor[1], WaterCubeBaseColor[2]);
+            surface.roughness = WaterCubeRoughness;
+            surface.opacity = WaterCubeCoverage;
+        }
+
+        return surface;
+    }
+
+    if (run.kind == ShadingModelSceneKind::ThinTranslucent) {
+        // ThinTranslucent 큐브(32.12절 RS9d2)다. BxDF는 DefaultLit이라 CPU 조명은 DefaultLit
+        // 표면이다. 배경 큐브는 대조하지 않는다(배경 색은 GPU readback).
+        ReferenceSurface surface;
+        if (cube >= ThinCubeBackdropCount) {
+            surface.baseColor =
+                Vec3d(ThinCubeBaseColor[0], ThinCubeBaseColor[1], ThinCubeBaseColor[2]);
+            surface.roughness = ThinCubeRoughness;
+            surface.opacity = ThinCubeTopCoverage;
+        }
+
+        return surface;
+    }
+
     if (run.kind == ShadingModelSceneKind::Hair) {
         // Hair 큐브(32.11절 RS9c)다: metallic = Scatter, customData0 = Backlit, specular 기본 0.5.
         ReferenceSurface surface;
@@ -1106,6 +1167,10 @@ uint32 ShadingModelSceneCubeCount(const ShadingModelSceneReadback& run) noexcept
         return EyeCubeCount;
     case ShadingModelSceneKind::Hair:
         return HairCubeCount;
+    case ShadingModelSceneKind::ThinTranslucent:
+        return ThinCubeCount;
+    case ShadingModelSceneKind::Water:
+        return WaterCubeCount;
     default:
         return ShadingModelCubeCount;
     }
@@ -1116,12 +1181,19 @@ bool ShadingModelCubeUsesGBufferD(const ShadingModelSceneReadback& run, uint32 c
         return false;
     }
 
-    return run.kind != ShadingModelSceneKind::ShadingModels || cube < ShadingModelDModelCount;
+    const bool shadingModelCubes = run.kind == ShadingModelSceneKind::ShadingModels ||
+                                   run.kind == ShadingModelSceneKind::Capsule ||
+                                   run.kind == ShadingModelSceneKind::Rect ||
+                                   run.kind == ShadingModelSceneKind::RectBarnDoor ||
+                                   run.kind == ShadingModelSceneKind::RectTexture ||
+                                   run.kind == ShadingModelSceneKind::RectTextureScaled;
+    return !shadingModelCubes || cube < ShadingModelDModelCount;
 }
 
 bool ShadingModelCubeTranslucent(const ShadingModelSceneReadback& run, uint32 cube) noexcept {
-    return run.kind == ShadingModelSceneKind::SubsurfaceProfile &&
-           cube == SubsurfaceProfileCubeTranslucent;
+    return (run.kind == ShadingModelSceneKind::SubsurfaceProfile &&
+            cube == SubsurfaceProfileCubeTranslucent) ||
+           (run.kind == ShadingModelSceneKind::ThinTranslucent && cube >= ThinCubeBackdropCount);
 }
 
 const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept {
@@ -1134,6 +1206,20 @@ const char* ShadingModelSceneName(const ShadingModelSceneReadback& run) noexcept
         return "scene J";
     case ShadingModelSceneKind::Hair:
         return "scene K";
+    case ShadingModelSceneKind::ThinTranslucent:
+        return "scene L";
+    case ShadingModelSceneKind::Water:
+        return "scene M";
+    case ShadingModelSceneKind::Capsule:
+        return "scene N";
+    case ShadingModelSceneKind::Rect:
+        return "scene O";
+    case ShadingModelSceneKind::RectBarnDoor:
+        return "scene O barn door";
+    case ShadingModelSceneKind::RectTexture:
+        return "scene O texture";
+    case ShadingModelSceneKind::RectTextureScaled:
+        return "scene O scaled texture";
     default:
         return "scene G";
     }
@@ -1301,6 +1387,246 @@ void CheckClearCoatNormalScene(const char* label, const ShadingModelSceneReadbac
           "scene H bottom normal output visibly changes the direct lighting");
     check(offMismatches == 0, "scene H cube without a bottom normal output matches the CPU "
                               "reference without the setting within tolerance");
+}
+
+ThinTranslucentExpected ExpectedThinTranslucent(const ReferenceSurface& surface,
+                                                const Vec3d& normal, const Vec3d& toCamera,
+                                                const Vec3d& diffuse,
+                                                const Vec3d& specular) noexcept {
+    // UE ThinTranslucentCommon.ush:20–74, F_Schlick(F90 = saturate(50 F0.g)).
+    const double noV = math::Clamp(math::Abs(Dot(normal, toCamera)) + ThinNoVFloor, 0.0, 1.0);
+    const double pathLength = 1.0 / noV;
+    const double f0 = ThinDielectricF0Scale * surface.specular;
+    const double f90 = math::Clamp(ThinF90Scale * f0, 0.0, 1.0);
+    const double fresnelWeight = platform::PlatformMath::Pow(1.0 - noV, 5.0);
+    const double fresnel = f90 * fresnelWeight + (1.0 - fresnelWeight) * f0;
+    const double top = surface.opacity;
+    double mul[3] = {};
+    double add[3] = {};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double bottom =
+            platform::PlatformMath::Pow(ThinCubeTransmittance[channel], pathLength);
+        const double transmittance = (1.0 - fresnel) * bottom * (1.0 - fresnel) * (1.0 - top);
+        mul[channel] = 1.0 + (transmittance - 1.0) * ThinCubeSurfaceCoverage;
+        add[channel] = ((diffuse[channel] + surface.emissive[channel]) * top + specular[channel]) *
+                       ThinCubeSurfaceCoverage;
+    }
+
+    ThinTranslucentExpected expected;
+    expected.mul = Vec3d(mul[0], mul[1], mul[2]);
+    expected.add = Vec3d(add[0], add[1], add[2]);
+    return expected;
+}
+
+// 결과 = add + mul × 배경(채널마다)이다.
+Vec3d ThinTranslucentResult(const ThinTranslucentExpected& expected,
+                            const Vec3d& background) noexcept {
+    return Vec3d(expected.add.x + expected.mul.x * background.x,
+                 expected.add.y + expected.mul.y * background.y,
+                 expected.add.z + expected.mul.z * background.z);
+}
+
+void CheckThinTranslucentScene(const char* label, const ShadingModelSceneReadback& backdrop,
+                               const ShadingModelSceneReadback& run,
+                               ShadingModelSceneCheck check) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const bool ready =
+        run.present && backdrop.present && run.kind == ShadingModelSceneKind::ThinTranslucent &&
+        run.size.x == backdrop.size.x && run.size.y == backdrop.size.y &&
+        run.pixels.Size() == pixelCount && run.directForward.Size() == colorBytes &&
+        run.directDeferred.Size() == colorBytes && backdrop.directForward.Size() == colorBytes &&
+        backdrop.directDeferred.Size() == colorBytes;
+    check(ready, "scene L frames read back");
+    if (!ready) {
+        return;
+    }
+
+    uint32 compared[ThinCubeCount] = {};
+    uint32 backed[ThinCubeCount] = {};
+    uint32 mismatches[2] = {};
+    ReferenceLightingInputs inputs;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube < ThinCubeBackdropCount || cube >= ThinCubeCount) {
+                continue;
+            }
+
+            ++compared[cube];
+            const ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            Vec3d diffuse;
+            Vec3d specular;
+            for (uint32 light = 0; light < ShadingModelLightCount; ++light) {
+                const ReferenceLightSplit split = ReferenceLightContributionSplit(
+                    surface, pixel.position, pixel.normal, pixel.toCamera, run.lights[light],
+                    ReferenceLightShadow{}, inputs);
+                diffuse = diffuse + split.diffuse;
+                specular = specular + split.specular;
+            }
+
+            const ThinTranslucentExpected expected = ExpectedThinTranslucent(
+                surface, pixel.normal, pixel.toCamera, diffuse * run.view.preExposure,
+                specular * run.view.preExposure);
+            const Array<uint8>* results[2] = {&run.directForward, &run.directDeferred};
+            const Array<uint8>* backgrounds[2] = {&backdrop.directForward,
+                                                  &backdrop.directDeferred};
+            for (uint32 path = 0; path < 2; ++path) {
+                const Vec3d background = ColorAt(*backgrounds[path], index);
+                if (path == 0 && ChannelSum(background) > ThinBackdropVisible) {
+                    ++backed[cube];
+                }
+
+                const Vec3d want = ThinTranslucentResult(expected, background);
+
+                const Vec3d actual = ColorAt(*results[path], index);
+                if (!Within(actual, want, ReferenceAbsoluteTolerance, ReferenceRelativeTolerance) &&
+                    mismatches[path]++ < PrintedMismatches) {
+                    printf("    %s scene L %s (%d, %d) cube %u = (%.5f, %.5f, %.5f), CPU (%.5f, "
+                           "%.5f, %.5f), background (%.5f, %.5f, %.5f)\n",
+                           label, path == 0 ? "Forward+" : "Deferred", x, y, cube, actual.x,
+                           actual.y, actual.z, want.x, want.y, want.z, background.x, background.y,
+                           background.z);
+                }
+            }
+        }
+    }
+
+    printf("    %s scene L direct: compared %u %u, background %u %u, mismatches %u/%u\n", label,
+           compared[ThinCubeStandard], compared[ThinCubeAfterDof], backed[ThinCubeStandard],
+           backed[ThinCubeAfterDof], mismatches[0], mismatches[1]);
+    check(compared[ThinCubeStandard] >= MinimumCubePixels &&
+              compared[ThinCubeAfterDof] >= MinimumCubePixels,
+          "scene L compares both ThinTranslucent cubes");
+    check(backed[ThinCubeStandard] >= ThinBackdropMinimumPixels &&
+              backed[ThinCubeAfterDof] >= ThinBackdropMinimumPixels,
+          "scene L ThinTranslucent cubes cover a lit background");
+    check(mismatches[0] == 0,
+          "scene L Forward+ ThinTranslucent matches the CPU add and transmittance");
+    check(mismatches[1] == 0,
+          "scene L Deferred ThinTranslucent matches the CPU add and transmittance");
+}
+
+Vec3d ExpectedWaterVolume(const WaterVolumeExpectedInputs& inputs) noexcept {
+    // UE SingleLayerWaterShading.ush:96–239(FULL 품질, 물 위 카메라, WaterVisibility = 1 −
+    // coverage).
+    const double specular = 0.5;
+    const double f0 = WaterDielectricF0Scale * specular;
+    const double ior = 2.0 / (1.0 - platform::PlatformMath::Sqrt(math::Min(f0, WaterMaxF0))) - 1.0;
+    const double volumeDepth = math::Max(0.0, inputs.behindDepth - inputs.waterDepth);
+    const double colorFade = math::Clamp(volumeDepth * WaterColorScaleFade, 0.0, 1.0);
+    const double eta = 1.0 / ior;
+    const double cosI = Dot(inputs.toCamera, inputs.normal);
+    const double cosT2 = 1.0 - eta * eta * (1.0 - cosI * cosI);
+    double sunPhase = 0.0;
+    if (cosT2 >= 0.0) {
+        const double cosT = -(cosI >= 0.0 ? 1.0 : -1.0) * platform::PlatformMath::Sqrt(cosT2);
+        const Vec3d ray = inputs.normal * (eta * cosI + cosT) - inputs.toCamera * eta;
+        const double g = WaterCubePhaseG;
+        const double k = WaterSchlickK1 * g - WaterSchlickK3 * g * g * g;
+        const double factor = 1.0 + k * Dot(inputs.sunDirection * -1.0, ray);
+        sunPhase = (1.0 - k * k) / (4.0 * math::Pi<double> * factor * factor);
+    }
+
+    const double behindZ = inputs.waterZ * (inputs.behindDepth / inputs.waterDepth);
+    const double distanceToTop = math::Max(0.0, inputs.waterZ - behindZ);
+    const double isotropic = 1.0 / (4.0 * math::Pi<double>);
+    const double visibility = 1.0 - WaterCubeCoverage;
+    double result[3] = {};
+    for (uint32 channel = 0; channel < 3; ++channel) {
+        const double scattering = WaterCubeScattering[channel];
+        const double extinction = scattering + WaterCubeAbsorption[channel];
+        const double meanToLight = platform::PlatformMath::Exp(-distanceToTop * extinction);
+        const double behind = inputs.behindColor[channel] * meanToLight / inputs.preExposure;
+        const double transmittance = platform::PlatformMath::Exp(-extinction * volumeDepth);
+        const double incoming = isotropic * inputs.ambientIlluminance[channel] +
+                                sunPhase * inputs.sunIlluminance[channel];
+        const double amount = math::Clamp(scattering * (1.0 - transmittance) /
+                                              math::Max(extinction, WaterExtinctionFloor),
+                                          0.0, 1.0);
+        const double scattered = incoming * amount * (1.0 - inputs.envBrdf[channel]);
+        const double colorScale = 1.0 + (WaterCubeColorScale[channel] - 1.0) * colorFade;
+        result[channel] = visibility * (scattered + transmittance * behind * colorScale);
+    }
+
+    return Vec3d(result[0], result[1], result[2]);
+}
+
+void CheckWaterGBuffer(const char* label, const ShadingModelSceneReadback& run,
+                       ShadingModelSceneCheck check) noexcept {
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const bool ready = run.present && run.pixels.Size() == pixelCount &&
+                       run.indirectGbufferA.Size() == pixelCount * 4 &&
+                       run.indirectGbufferB.Size() == pixelCount * 4 &&
+                       run.indirectGbufferC.Size() == pixelCount * 4;
+    check(ready, "scene M Deferred GBuffer reads back");
+    if (!ready) {
+        return;
+    }
+
+    uint32 compared = 0;
+    uint32 mismatches = 0;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            const uint32 cube = pixel.id / 8;
+            if (cube < WaterCubeBackdropCount || cube >= WaterCubeCount) {
+                continue;
+            }
+
+            ReferenceSurface surface = ShadingModelPixelSurface(run, pixel);
+            surface.shadingModel = ShadingModel::SingleLayerWater;
+            const render::GBufferTexels texels =
+                render::EncodeGBuffer(EncodedSurface(surface, pixel.normal), {});
+            // A는 RGB10A2(10-bit 칸 ±1 — 법선 팔면체·per-object), B·C는 8-bit(±1)다.
+            uint32 storedA = 0;
+            platform::MemoryCopy(&storedA, run.indirectGbufferA.Data() + index * 4, 4);
+            const uint8* storedB = run.indirectGbufferB.Data() + index * 4;
+            const uint8* storedC = run.indirectGbufferC.Data() + index * 4;
+            bool same = true;
+            for (uint32 field = 0; field < 4; ++field) {
+                const uint32 shift = field * 10;
+                const uint32 mask = field == 3 ? 0x3u : 0x3FFu;
+                same = same && math::Abs(static_cast<int32>((storedA >> shift) & mask) -
+                                         static_cast<int32>((texels.a >> shift) & mask)) <=
+                                   CustomDataByteTolerance;
+            }
+
+            for (uint32 channel = 0; channel < 4; ++channel) {
+                same = same &&
+                       math::Abs(static_cast<int32>(storedB[channel]) - texels.b[channel]) <=
+                           CustomDataByteTolerance &&
+                       math::Abs(static_cast<int32>(storedC[channel]) - texels.c[channel]) <=
+                           CustomDataByteTolerance;
+            }
+
+            ++compared;
+            if (!same && mismatches++ < PrintedMismatches) {
+                printf("    %s scene M GBuffer (%d, %d) cube %u A 0x%08x B (%u, %u, %u, %u) C (%u, "
+                       "%u, "
+                       "%u, %u), expected A 0x%08x B (%u, %u, %u, %u) C (%u, %u, %u, %u)\n",
+                       label, x, y, cube, storedA, storedB[0], storedB[1], storedB[2], storedB[3],
+                       storedC[0], storedC[1], storedC[2], storedC[3], texels.a, texels.b[0],
+                       texels.b[1], texels.b[2], texels.b[3], texels.c[0], texels.c[1], texels.c[2],
+                       texels.c[3]);
+            }
+        }
+    }
+
+    printf("    %s scene M GBuffer: compared %u, mismatches %u\n", label, compared, mismatches);
+    check(compared >= MinimumCubePixels && mismatches == 0,
+          "scene M Deferred GBuffer A, B and C match the CPU SingleLayerWater encoding");
 }
 
 Vec3d ShadingModelPixelNormal(const ShadingModelSceneReadback& run,
@@ -2148,6 +2474,99 @@ void CheckShadingModelScene(const char* label, const ShadingModelSceneReadback& 
     check(alphaPixels == 0, "scene G Deferred SceneColor alpha stays 0 with emissive and lighting");
     CheckDirect(label, run, check);
     CheckTransmission(label, run, check);
+}
+
+void CheckAreaLightScene(const char* label, const ShadingModelSceneReadback& comparison,
+                         const ShadingModelSceneReadback& run,
+                         ShadingModelSceneCheck check) noexcept {
+    const char* scene = ShadingModelSceneName(run);
+    char message[ShadingModelMessageCapacity];
+    const usize pixelCount = static_cast<usize>(run.size.x) * run.size.y;
+    const usize colorBytes = pixelCount * 4 * sizeof(uint16);
+    const bool ready = run.present && run.pixels.Size() == pixelCount &&
+                       run.directForward.Size() == colorBytes &&
+                       run.directDeferred.Size() == colorBytes && comparison.present &&
+                       comparison.pixels.Size() == pixelCount;
+    snprintf(message, sizeof(message), "%s frames read back", scene);
+    check(ready, message);
+    if (!ready) {
+        return;
+    }
+
+    CheckDirect(label, run, check);
+    // 텍스처 판인데 CPU atlas가 없으면 GLES 장치다(32.14.5절 — 셰이더가 source texture를 읽지
+    // 않는다): 두 경로 화면이 텍스처 없는 비교 판과 byte까지 같다.
+    const bool textured = run.kind == ShadingModelSceneKind::RectTexture ||
+                          run.kind == ShadingModelSceneKind::RectTextureScaled;
+    if (textured && !run.rectAtlasPresent) {
+        const bool same =
+            comparison.directForward.Size() == colorBytes &&
+            comparison.directDeferred.Size() == colorBytes &&
+            memcmp(run.directForward.Data(), comparison.directForward.Data(), colorBytes) == 0 &&
+            memcmp(run.directDeferred.Data(), comparison.directDeferred.Data(), colorBytes) == 0;
+        printf("    %s %s without the source texture matches %s: %u\n", label, scene,
+               ShadingModelSceneName(comparison), same ? 1u : 0u);
+        snprintf(message, sizeof(message),
+                 "%s without the source texture (GLES) matches the untextured frame", scene);
+        check(same, message);
+        return;
+    }
+
+    // CPU 기대값이 comparison 판(같은 큐브·카메라·표면)의 CPU 기대값과 대조 허용보다 다른 픽셀
+    // 수다: 이 광원 갈래를 비교 판처럼 그리는 구현이면 위 대조에서 이 픽셀들이 어긋난다.
+    uint32 changed = 0;
+    const uint32 allLights = (1u << ShadingModelLightCount) - 1;
+    for (int32 y = 0; y < run.size.y; ++y) {
+        for (int32 x = 0; x < run.size.x; ++x) {
+            if (!Interior(run.pixels, run.size, x, y)) {
+                continue;
+            }
+
+            const usize index = static_cast<usize>(y) * run.size.x + x;
+            const ShadingModelPixel& pixel = run.pixels[index];
+            changed += Within(ExpectedDirect(run, pixel, 0, allLights),
+                              ExpectedDirect(comparison, pixel, 0, allLights),
+                              ReferenceAbsoluteTolerance, ReferenceRelativeTolerance)
+                           ? 0u
+                           : 1u;
+        }
+    }
+
+    printf("    %s %s changes %u pixels from %s\n", label, scene, changed,
+           ShadingModelSceneName(comparison));
+    snprintf(message, sizeof(message),
+             "%s light changes the CPU reference beyond the comparison tolerance", scene);
+    check(changed >= MinimumCapsuleChangedPixels, message);
+    // 그림자 프레임(rect는 point와 같은 cube 그림자 — 32.14절 RS9e2b)은 두 경로가 같다.
+    if (run.shadowedForward.Size() == colorBytes && run.shadowedDeferred.Size() == colorBytes) {
+        uint32 compared = 0;
+        uint32 differs = 0;
+        for (int32 y = 0; y < run.size.y; ++y) {
+            for (int32 x = 0; x < run.size.x; ++x) {
+                if (!Interior(run.pixels, run.size, x, y)) {
+                    continue;
+                }
+
+                const usize index = static_cast<usize>(y) * run.size.x + x;
+                const uint32 cube = run.pixels[index].id / 8;
+                if (!run.deferredCustomData && cube < ShadingModelDModelCount) {
+                    continue;
+                }
+
+                ++compared;
+                differs += Within(ColorAt(run.shadowedDeferred, index),
+                                  ColorAt(run.shadowedForward, index), PathAbsoluteTolerance,
+                                  PathRelativeTolerance)
+                               ? 0u
+                               : 1u;
+            }
+        }
+
+        printf("    %s %s shadowed paths: compared %u, differs %u\n", label, scene, compared,
+               differs);
+        snprintf(message, sizeof(message), "%s shadowed Forward+ and Deferred match", scene);
+        check(compared >= MinimumCubePixels && differs == 0, message);
+    }
 }
 
 void CheckShadingModelOverlap(const char* label, const ShadingModelOverlapReadback& run,

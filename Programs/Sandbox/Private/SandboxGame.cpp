@@ -417,7 +417,7 @@ constexpr AssetId SandboxLitMaterial{Guid{0x11402a51dd1d41ebull, 0x9a5307fe364c4
 Result<void> PopulateMain(World& world, void* context) noexcept {
     const auto& game = *static_cast<const SandboxGame*>(context);
     if (game.showcase == SandboxShowcase::Materials) {
-        return PopulateMaterialShowcase(world, game.showcaseTour, game.sky);
+        return PopulateMaterialShowcase(world, game.showcaseTour, game.sky, game.showcaseFocus);
     }
 
     auto start = world.SpawnActor<PlayerStart>(SpawnParams::At(Transform::Identity()));
@@ -490,9 +490,9 @@ Result<void> PopulateMain(World& world, void* context) noexcept {
 } // namespace
 
 SandboxGame::SandboxGame(AssetId mesh, const Transform& placement, SandboxShowcase selected,
-                         bool startTour, SandboxSky selectedSky) noexcept
+                         bool startTour, SandboxSky selectedSky, const char* focusExhibit) noexcept
     : previewMesh(mesh), previewPlacement(placement), showcase(selected), showcaseTour(startTour),
-      sky(selectedSky) {
+      sky(selectedSky), showcaseFocus(focusExhibit) {
     worldSubsystems[0] = rocks::PhysicsWorldSubsystem::Type();
     worldSubsystems[1] = rocks::AudioWorldSubsystem::Type();
     worldSubsystems[2] = rocks::ComponentAssetLoader::Type();

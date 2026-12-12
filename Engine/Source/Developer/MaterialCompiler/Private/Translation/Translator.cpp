@@ -122,9 +122,12 @@ bool IsOutputActive(StringView pin, const MaterialTraitsDesc& traits) noexcept {
     }
 
     if (pin == StringView("Refraction")) {
-        return surface && IsTranslucent(blend) && blend != BlendMode::AlphaHoldout &&
-               blend != BlendMode::Modulate && traits.usesDistortion &&
-               traits.refractionMethod != RefractionMethod::IndexOfRefractionFromF0;
+        // 물(SingleLayerWater)은 블렌드와 무관하게 활성이다(UE Material.cpp:7979 — Renderer 32.13절
+        // RS9d3b).
+        return (surface && IsTranslucent(blend) && blend != BlendMode::AlphaHoldout &&
+                blend != BlendMode::Modulate && traits.usesDistortion &&
+                traits.refractionMethod != RefractionMethod::IndexOfRefractionFromF0) ||
+               IsSingleLayerWaterMaterial(traits);
     }
 
     if (pin == StringView("SurfaceThickness")) {
@@ -2151,6 +2154,20 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    // dual-source 블렌드 형식 사실이다(Renderer 32.12절 RS9d2 — UE
+    // DUAL_SOURCE_COLOR_BLENDING_ENABLED = IsDualBlendingEnabled: ThinTranslucent ∧ 형식 지원).
+    // ThinTranslucent를 내는 번역만 읽는다.
+    const bool thinTranslucent =
+        (shadingModels_ & (1u << static_cast<uint32>(ShadingModel::ThinTranslucent))) != 0;
+    if (thinTranslucent) {
+        const bool dual = Target(MaterialTargetField::DualSourceBlending).dualSourceBlending;
+        if (auto added = defines_.TryPushBack(
+                IrDefine{"DUAL_SOURCE_COLOR_BLENDING_ENABLED", dual ? 1u : 0u});
+            !added) {
+            return added;
+        }
+    }
+
     if (auto defined = out_.module.AddDefines(defines_.View()); !defined) {
         return defined;
     }
@@ -2177,6 +2194,23 @@ Result<void> Translator::Run() noexcept {
         }
     }
 
+    // 규칙은 Surface 영역 고전 모델의 것이다(decal 등 다른 영역은 shading model과 무관하다 — UE도
+    // decal은 DefaultLit 고정). Substrate thin slab(traits thinSurface — UE SSM_ThinTranslucent)은
+    // 고전 ThinTranslucent 규칙 밖이다.
+    const bool surfaceDomain = input_.traits.domain == MaterialDomain::Surface;
+    if (surfaceDomain && thinTranslucent && !input_.traits.thinSurface) {
+        if (auto checked = CheckThinTranslucentRules(); !checked) {
+            return checked;
+        }
+    }
+
+    if (surfaceDomain &&
+        (shadingModels_ & (1u << static_cast<uint32>(ShadingModel::SingleLayerWater))) != 0) {
+        if (auto checked = CheckSingleLayerWaterRules(); !checked) {
+            return checked;
+        }
+    }
+
     if (auto budget = CheckInterpolantBudget(); !budget) {
         return budget;
     }
@@ -2186,6 +2220,76 @@ Result<void> Translator::Run() noexcept {
     }
 
     out_.succeeded = true;
+    return Result<void>::Success();
+}
+
+Result<void> Translator::CheckSingleLayerWaterRules() noexcept {
+    // UE MaterialShared.cpp:6433–6448의 오류 가운데 둘이다(Renderer 32.13절 RS9d3a). 출력 노드
+    // 규칙은 ThinTranslucent와 같은 이유로 두지 않는다(Rocks preset이 물 핀을 가진다).
+    const MaterialTraitsDesc& traits = input_.traits;
+    const auto fail = [this](const char* message) noexcept {
+        return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                      MaterialDiagnosticCode::ShadingModelRule, outputNode_->id, Name(), message);
+    };
+    if (traits.blendMode != BlendMode::Opaque && traits.blendMode != BlendMode::Masked) {
+        if (auto reported = fail("SingleLayerWater materials must be opaque or masked");
+            !reported) {
+            return reported;
+        }
+    }
+
+    if (shadingModels_ != (1u << static_cast<uint32>(ShadingModel::SingleLayerWater))) {
+        if (auto reported = fail("SingleLayerWater materials cannot be combined with other shading "
+                                 "models");
+            !reported) {
+            return reported;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+Result<void> Translator::CheckThinTranslucentRules() noexcept {
+    // UE MaterialShared.cpp:6451–6475의 오류 가운데 넷이다(Renderer 32.12절 RS9d2). 출력 노드
+    // 위치에 낸다.
+    const MaterialTraitsDesc& traits = input_.traits;
+    const auto fail = [this](const char* message) noexcept {
+        return Report(nodegraph::GraphDiagnosticSeverity::Error,
+                      MaterialDiagnosticCode::ShadingModelRule, outputNode_->id, Name(), message);
+    };
+    if (traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked) {
+        if (auto reported = fail("ThinTranslucent materials must be translucent"); !reported) {
+            return reported;
+        }
+    }
+
+    if (traits.translucency.lightingMode != TranslucencyLightingMode::SurfacePerPixelLighting) {
+        if (auto reported = fail("ThinTranslucent materials must use Surface ForwardShading "
+                                 "translucency lighting");
+            !reported) {
+            return reported;
+        }
+    }
+
+    if (shadingModels_ != (1u << static_cast<uint32>(ShadingModel::ThinTranslucent))) {
+        if (auto reported = fail("ThinTranslucent materials cannot be combined with other shading "
+                                 "models");
+            !reported) {
+            return reported;
+        }
+    }
+
+    // UE의 "ThinTranslucentMaterial 출력 노드 필요"는 두지 않는다: Rocks 고전 preset이
+    // 투과색·coverage 핀을 가지고(UE CompileCommon 기본 0.5·1) 출력 노드가 없으면 그 값으로 출력을
+    // 채운다 (SurfaceCustomOutputs).
+    if (traits.translucency.pass == TranslucencyPass::AfterMotionBlur) {
+        if (auto reported = fail("ThinTranslucent materials are not supported in the After Motion "
+                                 "Blur translucency pass");
+            !reported) {
+            return reported;
+        }
+    }
+
     return Result<void>::Success();
 }
 

@@ -3272,6 +3272,27 @@
     },
     {
       "kind": "field",
+      "name": "rocks::RectLightComponent::sourceTextureOffset_",
+      "id": "9233c323014645e9846a73b64f3945e5",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RectLightComponent::sourceTextureScale_",
+      "id": "0fe1375393d14b26938d1ffd3695cc9b",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
+      "name": "rocks::RectLightComponent::sourceTexture_",
+      "id": "b2a4fae8b0b04547a78964c08579a5ad",
+      "aliases": [],
+      "retired": false
+    },
+    {
+      "kind": "field",
       "name": "rocks::RectLightComponent::sourceWidth_",
       "id": "0d8f2aede46d4e7a987999e0c86ac217",
       "aliases": [],

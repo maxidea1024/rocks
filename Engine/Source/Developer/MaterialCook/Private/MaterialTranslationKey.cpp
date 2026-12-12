@@ -72,6 +72,8 @@ void WriteMaterialTranslationTarget(NuggetKeyWriter& writer,
     // 키 layout 7).
     writer.WriteBool(target.clearCoatBottomNormal);
     writer.WriteBool(target.irisNormal);
+    // 형식 dual-source 블렌드(Renderer 32.12절 RS9d2 — 키 layout 8).
+    writer.WriteBool(target.dualSourceBlending);
 }
 
 namespace {

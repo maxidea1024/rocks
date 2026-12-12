@@ -23,6 +23,9 @@ constexpr char DepthPassSource[] = "/Engine/Private/BasePass/DepthPasses.rsf";
 constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePass.rsf";
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
+constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
+constexpr char SingleLayerWaterCompositeSource[] =
+    "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
 constexpr char SubsurfaceTileMarkSource[] = "/Engine/Private/Deferred/SubsurfaceTileMark.rsf";
 constexpr char SubsurfaceTileListSource[] = "/Engine/Private/Deferred/SubsurfaceTileList.rsf";
@@ -38,6 +41,7 @@ constexpr char GroundTruthOcclusionTemporalSource[] =
 constexpr char HeightFogSource[] = "/Engine/Private/Fog/HeightFogPass.rsf";
 constexpr char TranslucentSource[] = "/Engine/Private/BasePass/TranslucentPass.rsf";
 constexpr char DistortionSource[] = "/Engine/Private/BasePass/DistortionPass.rsf";
+constexpr char SingleLayerWaterSource[] = "/Engine/Private/BasePass/SingleLayerWaterPass.rsf";
 constexpr char DistortionApplySource[] = "/Engine/Private/Distortion/DistortionApply.rsf";
 constexpr char DistortionApplyCompositeSource[] =
     "/Engine/Private/Distortion/DistortionApplyComposite.rsf";
@@ -130,7 +134,23 @@ bool MaterialPassShouldCompile(Span<const uint8> traitsBytes,
 
 // 불투명·마스크 머티리얼만이다(base pass 타입 — 투명은 투명 pass 타입이 그린다, 28.3절).
 bool OpaquePassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return !TranslucentPassNeeded(traits);
+    return !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits);
+}
+
+// 물 pass 타입의 거르기다(32.13절 RS9d3a): 엔진 기본 머티리얼도 물 머티리얼일 때만이다(대체
+// 머티리얼은 DefaultLit이라 물 pass를 그리지 않는다 — 다른 pass 타입의 "기본 머티리얼은 전부" 규칙
+// 밖).
+bool SingleLayerWaterPassShouldCompile(Span<const uint8> traitsBytes,
+                                       shader::VertexInputTypeId vertexInputType,
+                                       uint32 permutationId,
+                                       const shader::ShaderFormatFacts& format) noexcept {
+    if (!MaterialPassShouldCompile<&SingleLayerWaterPassNeeded>(traitsBytes, vertexInputType,
+                                                                permutationId, format)) {
+        return false;
+    }
+
+    material::MaterialShaderTraitsFixed traits;
+    return ReadTraits(traitsBytes, traits) && SingleLayerWaterPassNeeded(traits);
 }
 
 // GBuffer base pass 타입의 거르기다: 불투명 pass 조건에 더해 GBuffer D 모델 머티리얼은 MRT 5가 되는
@@ -359,6 +379,44 @@ constexpr shader::ShaderTypeDesc MakeDeferredLightingPixel() noexcept {
 
 constexpr shader::ShaderTypeDesc DeferredLightingPixelDesc = MakeDeferredLightingPixel();
 
+// 물 반사 합성 PS(32.13절 RS9d3c — Deferred 경로만)다.
+constexpr shader::ShaderParameterLayout SingleLayerWaterCompositeLayouts[] = {
+    shader::ShaderParameterLayoutOf<ViewConstants>(),
+    shader::ShaderParameterLayoutOf<SingleLayerWaterCompositeParameters>(),
+    shader::ShaderParameterLayoutOf<SkyLightConstants>()};
+
+constexpr shader::ShaderTypeDesc MakeSingleLayerWaterCompositePixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        SingleLayerWaterCompositePixelType, SingleLayerWaterCompositeSource,
+        "SingleLayerWaterCompositePixel", shader::ShaderStagePixel,
+        shader::ShaderTypeOwner::Engine);
+    desc.renderPaths = shader::ShaderRenderPathDeferred;
+    desc.parameterLayouts = SingleLayerWaterCompositeLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SingleLayerWaterCompositePixelDesc =
+    MakeSingleLayerWaterCompositePixel();
+
+// rect light atlas 채우기·필터 PS(32.14.5절 RS9e2c — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout RectLightAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<RectLightAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<RectLightAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeRectLightAtlasPixel(shader::ShaderTypeName name,
+                                                         const char* entry) noexcept {
+    shader::ShaderTypeDesc desc =
+        shader::MakeShaderTypeDesc(name, RectLightAtlasSource, entry, shader::ShaderStagePixel,
+                                   shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = RectLightAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc RectLightAtlasFillPixelDesc =
+    MakeRectLightAtlasPixel(RectLightAtlasFillPixelType, "RectLightAtlasFillPixel");
+constexpr shader::ShaderTypeDesc RectLightAtlasFilterPixelDesc =
+    MakeRectLightAtlasPixel(RectLightAtlasFilterPixelType, "RectLightAtlasFilterPixel");
+
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
 constexpr shader::ShaderParameterLayout SubsurfaceRecombineLayouts[] = {
@@ -547,6 +605,25 @@ constexpr shader::ShaderParameterLayout DistortionLayouts[] = {
     shader::ShaderParameterLayoutOf<SceneConstants>(),
     shader::ShaderParameterLayoutOf<MeshPassParameters>(),
     shader::ShaderParameterLayoutOf<MeshDrawConstants>()};
+
+// 물 pass(32.13절 RS9d3a — 머티리얼 pass, 메시 pass 넷 + SkyLight)다. shading model 전용 타입이라
+// 엔진 기본 머티리얼 완결 검사 밖이다(ShaderTypeDomainSpecific).
+constexpr shader::ShaderTypeDesc MakeWaterPass(shader::ShaderTypeName name, StringView entry,
+                                               uint32 stage, uint32 renderPaths) noexcept {
+    shader::ShaderTypeDesc desc = MakeMaterialPass(name, SingleLayerWaterSource, entry, stage,
+                                                   &SingleLayerWaterPassShouldCompile, renderPaths);
+    desc.flags |= shader::ShaderTypeDomainSpecific;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc SingleLayerWaterVertexDesc = MakeWaterPass(
+    SingleLayerWaterVertexType, "SingleLayerWaterVertex", shader::ShaderStageVertex, 0);
+constexpr shader::ShaderTypeDesc SingleLayerWaterForwardPixelDesc =
+    MakeWaterPass(SingleLayerWaterForwardPixelType, "SingleLayerWaterForwardPixel",
+                  shader::ShaderStagePixel, shader::ShaderRenderPathForwardPlus);
+constexpr shader::ShaderTypeDesc SingleLayerWaterGBufferPixelDesc =
+    MakeWaterPass(SingleLayerWaterGBufferPixelType, "SingleLayerWaterGBufferPixel",
+                  shader::ShaderStagePixel, shader::ShaderRenderPathDeferred);
 
 constexpr shader::ShaderTypeDesc MakeDistortionPass(shader::ShaderTypeName name, StringView entry,
                                                     uint32 stage) noexcept {
@@ -895,6 +972,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &LightGridScanAddComputeDesc,
                                                    &LightGridWriteComputeDesc,
                                                    &DeferredLightingPixelDesc,
+                                                   &SingleLayerWaterCompositePixelDesc,
+                                                   &RectLightAtlasFillPixelDesc,
+                                                   &RectLightAtlasFilterPixelDesc,
                                                    &SubsurfaceRecombinePixelDesc,
                                                    &SubsurfaceTileMarkComputeDesc,
                                                    &SubsurfaceTileListComputeDesc,
@@ -917,6 +997,9 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &TranslucentPixelDesc,
                                                    &DistortionVertexDesc,
                                                    &DistortionPixelDesc,
+                                                   &SingleLayerWaterVertexDesc,
+                                                   &SingleLayerWaterForwardPixelDesc,
+                                                   &SingleLayerWaterGBufferPixelDesc,
                                                    &DistortionApplyPixelDesc,
                                                    &DistortionApplyCompositePixelDesc,
                                                    &SceneColorCopyPixelDesc,
@@ -1037,6 +1120,12 @@ bool DistortionPassNeeded(const material::MaterialShaderTraitsFixed& traits) noe
     return TranslucentPassNeeded(traits) && traits.usesDistortion;
 }
 
+bool SingleLayerWaterPassNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
+    return traits.domain == MaterialDomain::Surface &&
+           (traits.blendMode == BlendMode::Opaque || traits.blendMode == BlendMode::Masked) &&
+           traits.shadingModels == ShadingModelBit(ShadingModel::SingleLayerWater);
+}
+
 bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
                            const shader::ShaderFormatFacts& format) noexcept {
     return (traits.shadingModels & GBufferCustomDataShadingModels) == 0 ||
@@ -1044,12 +1133,13 @@ bool GBufferPassFitsFormat(const material::MaterialShaderTraitsFixed& traits,
 }
 
 bool DepthPassVertexNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return !TranslucentPassNeeded(traits) &&
+    return !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits) &&
            (traits.usesWpo || traits.usesPdo || traits.usesOpacityMask);
 }
 
 bool DepthPassPixelNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
-    return !TranslucentPassNeeded(traits) && (traits.usesOpacityMask || traits.usesPdo);
+    return !TranslucentPassNeeded(traits) && !SingleLayerWaterPassNeeded(traits) &&
+           (traits.usesOpacityMask || traits.usesPdo);
 }
 
 bool ShadowDepthMaterialNeeded(const material::MaterialShaderTraitsFixed& traits) noexcept {
@@ -1090,12 +1180,16 @@ MaterialBundlePasses(const ShaderSet& set, uint64 bundleId,
 
     const bool all = traits.engineDefaultMaterial;
     const bool translucent = TranslucentPassNeeded(traits);
+    const bool water = SingleLayerWaterPassNeeded(traits);
     // GBuffer pass는 거르기와 같은 형식 조건이다(GBuffer D 모델 + MRT 4 형식은 GBuffer pass가 없다
     // — Deferred view가 그 그리기를 Error와 함께 뺀다, 32.3절 RS9a1 결정 RN4).
-    const bool gbuffer = !translucent && GBufferPassFitsFormat(traits, facts);
+    const bool gbuffer = !translucent && !water && GBufferPassFitsFormat(traits, facts);
     const bool complete =
-        present(ForwardOpaqueVertexDesc, !translucent) &&
-        present(ForwardOpaquePixelDesc, !translucent) && present(GBufferVertexDesc, gbuffer) &&
+        present(ForwardOpaqueVertexDesc, !translucent && !water) &&
+        present(ForwardOpaquePixelDesc, !translucent && !water) &&
+        present(SingleLayerWaterVertexDesc, water) &&
+        present(SingleLayerWaterForwardPixelDesc, water) &&
+        present(SingleLayerWaterGBufferPixelDesc, water) && present(GBufferVertexDesc, gbuffer) &&
         present(GBufferPixelDesc, gbuffer) && present(TranslucentVertexDesc, translucent) &&
         present(TranslucentPixelDesc, translucent) &&
         present(DistortionVertexDesc, DistortionPassNeeded(traits)) &&

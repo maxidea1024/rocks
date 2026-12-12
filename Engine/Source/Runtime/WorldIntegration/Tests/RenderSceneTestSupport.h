@@ -61,6 +61,10 @@ struct FakeResources final : public RenderSceneResources {
         // 쿠킹 mip 수와 건너뛴 선택 mip 수다(GPU mip 수 = 차).
         uint32 textureMips = 3;
         uint32 textureBaseMip = 1;
+        // 논리 크기와 쿠킹 swizzle이다(rect source texture가 광원 값으로 싣는다).
+        uint32 textureWidth = 0;
+        uint32 textureHeight = 0;
+        graphics::ChannelSwizzle textureSwizzle{};
         // Ready 머티리얼의 subsurface profile 칸·값과 override다(Renderer 32.6.12절 — 캐시처럼
         // Ready일 때만 정보에 싣는다).
         AssetId profiles[MaxProfileSlots] = {};
@@ -135,6 +139,9 @@ struct FakeResources final : public RenderSceneResources {
         out.dimension = entry->dimension;
         out.mips = entry->textureMips;
         out.baseMip = entry->textureBaseMip;
+        out.width = entry->textureWidth;
+        out.height = entry->textureHeight;
+        out.swizzle = entry->textureSwizzle;
         out.handle.slot = TextureSlot(texture);
         return true;
     }

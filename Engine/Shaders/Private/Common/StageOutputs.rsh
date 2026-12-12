@@ -36,3 +36,13 @@
 
 #define ROCKS_PIXEL_OUTPUT_8(Name, T0, T1, T2, T3, T4, T5, T6, T7) struct Name { T0 target0 : SV_Target0; T1 target1 : SV_Target1; T2 target2 : SV_Target2; T3 target3 : SV_Target3; T4 target4 : SV_Target4; T5 target5 : SV_Target5; T6 target6 : SV_Target6; T7 target7 : SV_Target7; };
 #define ROCKS_PIXEL_OUTPUT_8_DEPTH(Name, T0, T1, T2, T3, T4, T5, T6, T7) struct Name { T0 target0 : SV_Target0; T1 target1 : SV_Target1; T2 target2 : SV_Target2; T3 target3 : SV_Target3; T4 target4 : SV_Target4; T5 target5 : SV_Target5; T6 target6 : SV_Target6; T7 target7 : SV_Target7; float depth : SV_Depth; };
+
+// dual-source 블렌드 출력이다(Docs/Design/Renderer 32.12절 RS9d1 — UE MRT[0]·MRT[1] with
+// DUAL_SOURCE_COLOR_BLENDING_ENABLED). target0이 블렌드 원본 0, target1이 원본 1(BlendFactor::Source1*)
+// 이고 색 대상은 하나다. D3D는 SV_Target0·1이 곧 원본 0·1이다. SPIR-V(Vulkan·GL·Metal)는 같은
+// location 0의 index 0·1이다(GL은 ES 확장 GL_EXT_blend_func_extended — 형식 장치 요구가 보장한다).
+#if ROCKS_SPIRV
+#define ROCKS_PIXEL_OUTPUT_DUAL_SOURCE(Name, T0, T1) struct Name { [[vk::location(0), vk::index(0)]] T0 target0 : SV_Target0; [[vk::location(0), vk::index(1)]] T1 target1 : SV_Target1; };
+#else
+#define ROCKS_PIXEL_OUTPUT_DUAL_SOURCE(Name, T0, T1) struct Name { T0 target0 : SV_Target0; T1 target1 : SV_Target1; };
+#endif

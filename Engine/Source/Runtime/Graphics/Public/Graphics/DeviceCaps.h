@@ -148,6 +148,11 @@ struct DeviceFeatures {
     // RS8 — MSAA 하늘·안개·굴절의 표본별 PS). D3D12·D3D11(SM 4.1+)·OpenGL ES 3.2(core
     // gl_SampleID)·Metal은 늘 참, Vulkan은 sampleRateShading 기능을 지원해 켰을 때다.
     bool sampleRateShading = false;
+    // dual-source 블렌드(BlendFactor::Source1* — PS 둘째 출력이 계수가 된다, Renderer 32.12절
+    // RS9d1)를 쓸 수 있다. D3D12·D3D11(FL 11_0)·Metal은 늘 참, Vulkan은 dualSrcBlend 기능을 지원해
+    // 켰을 때, OpenGL은 데스크톱 core context(GL 3.3 core) 또는 ES context의
+    // GL_EXT_blend_func_extended다.
+    bool dualSourceBlend = false;
     // 색 타깃마다 다른 블렌드·쓰기 mask를 쓸 수 있다(D3D 늘 참, Vulkan independentBlend, OpenGL ES
     // 3.2 core). 거짓이면 모든 타깃의 ColorTargetBlend가 같아야 한다.
     bool independentBlend = false;

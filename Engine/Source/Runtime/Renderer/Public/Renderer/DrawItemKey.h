@@ -29,10 +29,13 @@ enum class MeshPass : uint8 {
     Translucent = 6,
     // 굴절 누적(28.4절 RS5c — 굴절 머티리얼 section만, Translucent 항목과 함께 있다,
     // DistortionVertex·DistortionPixel)이다. 투명과 같은 묶음 규칙으로 그린다.
-    Distortion = 7
+    Distortion = 7,
+    // 물(32.13절 RS9d3a — SingleLayerWater 머티리얼 section만, SingleLayerWater* 타입)이다. 안개
+    // 뒤·반투명 앞의 물 pass가 그린다(depth·velocity·base pass 항목은 없고 그림자 항목은 있다).
+    SingleLayerWater = 8
 };
 
-inline constexpr uint32 MeshPassCount = 8;
+inline constexpr uint32 MeshPassCount = 9;
 
 struct DrawItemKey {
     MeshPass pass = MeshPass::PositionDepth;
