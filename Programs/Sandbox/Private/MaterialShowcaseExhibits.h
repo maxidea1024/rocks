@@ -12,7 +12,7 @@ struct MaterialShowcaseExhibit {
     const char* label;
 };
 
-inline constexpr rocks::uint32 MaterialShowcaseRows = 12;
+inline constexpr rocks::uint32 MaterialShowcaseRows = 13;
 inline constexpr rocks::uint32 MaterialShowcaseColumns = 8;
 
 inline constexpr MaterialShowcaseExhibit
@@ -153,6 +153,17 @@ inline constexpr MaterialShowcaseExhibit
             {"/Game/Showcase/Materials/M_Terrazzo", "/Game/Showcase/Materials/MI_Label_Terrazzo"},
             {"/Game/Showcase/Materials/M_Scales", "/Game/Showcase/Materials/MI_Label_Scales"},
             {"/Game/Showcase/Materials/M_Circuit", "/Game/Showcase/Materials/MI_Label_Circuit"},
+        },
+        {
+            {"/Game/Showcase/Materials/MI_BrownEye", "/Game/Showcase/Materials/MI_Label_BrownEye"},
+            {"/Game/Showcase/Materials/MI_BlueEye", "/Game/Showcase/Materials/MI_Label_BlueEye"},
+            {"/Game/Showcase/Materials/MI_GreenEye", "/Game/Showcase/Materials/MI_Label_GreenEye"},
+            {"/Game/Showcase/Materials/MI_HazelEye", "/Game/Showcase/Materials/MI_Label_HazelEye"},
+            {"/Game/Showcase/Materials/MI_GrayEye", "/Game/Showcase/Materials/MI_Label_GrayEye"},
+            {"/Game/Showcase/Materials/MI_DilatedEye",
+             "/Game/Showcase/Materials/MI_Label_DilatedEye"},
+            {"/Game/Showcase/Materials/MI_CatEye", "/Game/Showcase/Materials/MI_Label_CatEye"},
+            {"/Game/Showcase/Materials/MI_GoatEye", "/Game/Showcase/Materials/MI_Label_GoatEye"},
         },
 };
 
