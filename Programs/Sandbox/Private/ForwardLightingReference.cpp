@@ -37,6 +37,8 @@ constexpr double InverseGgxAmplitude = 4.0;
 constexpr double EyeCausticMaxPower = 12.0;
 constexpr double EyeCausticBase = 0.8;
 constexpr double EyeCausticScale = 0.2;
+// 홍채 법선 설정의 차이 코드 중심(UE 128/255)이다.
+constexpr double IrisNormalCodeCenter = 128.0 / 255.0;
 constexpr double HsvBranchlessEpsilon = 1.0e-10;
 // 이중 반사 해독 상수다(Shared/SubsurfaceProfileLayout.h SubsurfaceDualSpecular*·
 // SubsurfaceMaxDualSpecularRoughness — UE GetSubsurfaceProfileDualSpecular).
@@ -596,9 +598,14 @@ Terms EyeTerms(const ReferenceSurface& surface, const Shading& shading, const Ve
     Terms terms;
     const double irisMask = surface.customData0;
     const double irisDistance = surface.customData1;
-    const Vec3d irisNormal = ReferenceOctahedralDecode(surface.irisPlaneNormalCode);
-    const Vec3d causticNormal =
-        Lerp(irisNormal, N * -1.0, irisMask * irisDistance).NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+    // 홍채 법선 설정이면 두 법선은 픽셀 법선 기준 차이 코드다(32.10.4절 RS9b5b).
+    const Vec3d irisNormal = surface.irisNormalEnabled
+                                 ? ReferenceIrisNormalDecode(surface.irisPlaneNormalCode, N)
+                                 : ReferenceOctahedralDecode(surface.irisPlaneNormalCode);
+    const Vec3d causticNormal = surface.irisNormalEnabled
+                                    ? ReferenceIrisNormalDecode(surface.irisCausticCode, N)
+                                    : Lerp(irisNormal, N * -1.0, irisMask * irisDistance)
+                                          .NormalizedOr(Vec3d(0.0, 0.0, 0.0));
     Context context = InitContext(N, V, area.specularL);
     SphereMaxNoH(context, area.sinAlpha, false);
     context.NoV = Saturate(math::Abs(context.NoV) + 1e-5);
@@ -773,6 +780,21 @@ Vec3d ReferenceOctahedralDecode(const Vec2d& code) noexcept {
     }
 
     return n.NormalizedOr(Vec3d(0.0, 0.0, 0.0));
+}
+
+Vec2d ReferenceIrisNormalCode(const Vec3d& normal, const Vec3d& pixelNormal) noexcept {
+    const Vec2d target = ReferenceOctahedralCode(normal);
+    const Vec2d base = ReferenceOctahedralCode(pixelNormal);
+    // 코드는 oct × 0.5 + 0.5라 oct 차이 × 0.5는 코드 차이와 같다.
+    return Vec2d(target.x - base.x + IrisNormalCodeCenter,
+                 target.y - base.y + IrisNormalCodeCenter);
+}
+
+Vec3d ReferenceIrisNormalDecode(const Vec2d& code, const Vec3d& pixelNormal) noexcept {
+    const Vec2d base = ReferenceOctahedralCode(pixelNormal);
+    // oct(N) + 코드 × 2 − 256/255를 [0, 1] 코드로 옮긴 값(× 0.5 + 0.5)이다.
+    return ReferenceOctahedralDecode(
+        Vec2d(base.x + code.x - IrisNormalCodeCenter, base.y + code.y - IrisNormalCodeCenter));
 }
 
 double ReferenceLuminance(const Vec3d& linearRgb) noexcept {

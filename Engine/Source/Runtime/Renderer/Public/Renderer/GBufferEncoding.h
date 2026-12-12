@@ -25,7 +25,7 @@
 //   surface.baseColor = baseColor;
 //   const bool bottomNormal = false; // 셰이더 설정 CLEAR_COAT_BOTTOM_NORMAL과 같은 값
 //   const render::GBufferSurface stored =
-//       render::DecodeGBuffer(render::EncodeGBuffer(surface, bottomNormal), bottomNormal);
+//       render::DecodeGBuffer(render::EncodeGBuffer(surface, {bottomNormal}), {bottomNormal});
 namespace rocks::render {
 
 // shading model 칸의 bit mask다(4 bit — UE SHADINGMODELID_MASK).
@@ -71,9 +71,28 @@ struct GBufferSurface {
     // 필드, 32.6.5절)다.
     float subsurfaceProfile = 0.0f;
     // Eye IrisPlaneNormal의 팔면체 코드(D yz 값 — SurfaceAttributes 같은 이름 필드, 32.10절
-    // RS9b5a)다. Eye는 customData0 = IrisMask, customData1 = IrisDistance(B r에 저장)를 쓴다.
+    // RS9b5a)다. Eye는 customData0 = IrisMask, customData1 = IrisDistance(B r에 저장)를 쓴다. 홍채
+    // 법선 설정이 켜지면 홍채 법선의 픽셀 법선 기준 차이 코드다(32.10.4절 RS9b5b).
     Vec2 irisPlaneNormalCode;
+    // 홍채 법선 설정의 caustic 법선 차이 코드(B r·g 값 — 32.10.4절 RS9b5b)다. 끄면 쓰지 않는다.
+    Vec2 irisCausticCode;
 };
+
+// GBuffer 인코딩·해독이 따르는 프로젝트 셰이더 설정이다(셰이더 정의 CLEAR_COAT_BOTTOM_NORMAL·
+// IRIS_NORMAL과 같은 값 — 32.4절 RS9a2·32.10.4절 RS9b5b). 예: EncodeGBuffer(surface, {}),
+// EncodeGBuffer(surface, {true, false}).
+struct GBufferShaderSettings {
+    bool clearCoatBottomNormal = false;
+    bool irisNormal = false;
+};
+
+// 홍채 법선 설정의 caustic 법선·홍채 법선 차이 코드 해독 배율·중심(셰이더 IrisNormal.rsh — UE
+// 2·256/255)과 조명 specular(UE 0.25)다.
+inline constexpr float IrisNormalDecodeScale = 2.0f;
+inline constexpr float IrisNormalDecodeBias = 256.0f / 255.0f;
+inline constexpr float IrisNormalEncodeScale = 0.5f;
+inline constexpr float IrisNormalEncodeBias = 128.0f / 255.0f;
+inline constexpr float IrisNormalSpecular = 0.25f;
 
 // ClearCoat 아래 법선의 GBuffer D 저장 값(UNORM으로 자르기 전 float)이다. a는 D.a, z는 D.z다.
 struct ClearCoatBottomNormalCode {
@@ -126,15 +145,17 @@ ROCKS_RENDERER_API Vec3 DecodeClearCoatBottomNormal(const ClearCoatBottomNormalC
 // 반올림한다(GPU float → UNORM 변환). shading model은 mask 0xF를 적용한다. clearCoatBottomNormal은
 // 셰이더 설정 CLEAR_COAT_BOTTOM_NORMAL(UE r.ClearCoatNormal, 기본 꺼짐)이다 — 켜지면 ClearCoat의
 // D.z·a에 아래 법선을 위 법선 surface.normal(양자화 전) 기준으로 쓴다. 기본값이 없다 — 호출자가
-// 셰이더와 같은 설정을 늘 넘긴다(빠뜨린 배선이 허용 오차 안에서 조용히 지나가지 않게).
+// 셰이더와 같은 설정을 늘 넘긴다(빠뜨린 배선이 허용 오차 안에서 조용히 지나가지 않게). irisNormal이
+// 켜지면 Eye의 B r·g에 irisCausticCode, D g·b에 irisPlaneNormalCode(차이 코드)를 쓴다(32.10.4절).
 ROCKS_RENDERER_API GBufferTexels EncodeGBuffer(const GBufferSurface& surface,
-                                               bool clearCoatBottomNormal) noexcept;
+                                               const GBufferShaderSettings& settings) noexcept;
 
 // 텍셀을 해독한다(UE DecodeGBufferData): 법선은 정규화, shading model은 round(B.a·255) & 0xF,
 // base color는 sRGB 해독(IEC 61966-2-1)이다. clearCoatBottomNormal이 켜지면 ClearCoat의 아래
 // 법선을 해독한 위 법선 기준으로 되돌린다. 꺼졌으면 아래 법선은 위 법선과 같다. 설정은
-// EncodeGBuffer처럼 늘 넘긴다.
+// EncodeGBuffer처럼 늘 넘긴다. irisNormal이 켜지면 Eye의 irisCausticCode = (B r, B g), specular =
+// 0.25, customData1 = 0이다(IrisDistance는 저장하지 않는다).
 ROCKS_RENDERER_API GBufferSurface DecodeGBuffer(const GBufferTexels& texels,
-                                                bool clearCoatBottomNormal) noexcept;
+                                                const GBufferShaderSettings& settings) noexcept;
 
 } // namespace rocks::render

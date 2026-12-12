@@ -75,6 +75,9 @@ inline constexpr double EyeCubeIrisMask = 0.7;
 inline constexpr double EyeCubeIrisDistance = 0.6;
 // M_Eye TangentOutput(world — 정규화 전)이다.
 inline constexpr double EyeCubeIrisPlaneNormal[3] = {0.2, 0.1, 0.97};
+// 설정 켬 프로젝트(32.10.4절 RS9b5b — TestContentClearCoatNormal, irisNormal 켬)의 M_EyeIrisNormal
+// ClearCoatNormalOutput(tangent 공간 — 정규화 전)이다. 큐브 순서는 EyeCube*(출력 둘 있음·없음)다.
+inline constexpr double EyeCubeIrisNormalTangent[3] = {0.3, -0.2, 0.93};
 
 // 장면 I(32.6.12절 RS9b1b4b — subsurface profile, TestContent) 큐브 순서다: profile A
 // (SP_SkinDefault — UE 기본값), profile B(SP_SkinCustom), profile 없음(기본 행 0), opacity 0.05인
@@ -296,6 +299,8 @@ struct ShadingModelSceneReadback {
     // 쿠킹의 셰이더 설정 ClearCoat 아래 법선(CookedManifest shaderSettings — 셰이더
     // CLEAR_COAT_BOTTOM_NORMAL)이다.
     bool clearCoatBottomNormal = false;
+    // 쿠킹의 셰이더 설정 Eye 홍채 법선(셰이더 IRIS_NORMAL — 32.10.4절 RS9b5b)이다.
+    bool irisNormal = false;
     rocks::IntVec2 size;
     // 렌더러 그림자 설정(spot 해상도 fade 기대값 — 32.7.8절)이다.
     rocks::render::ShadowSettings shadowSettings;

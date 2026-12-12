@@ -52,6 +52,7 @@ Result<void> WriteMaterialShaderTraits(const MaterialShaderTraits& traits,
     writer.WriteU8(traits.decalWrites);
     writer.WriteU8(static_cast<uint8>(traits.decalResponse));
     writer.WriteU8(traits.clearCoatBottomNormal ? 1 : 0);
+    writer.WriteU8(traits.irisNormal ? 1 : 0);
     writer.WriteLittleEndian<uint32>(traits.usedSceneTextures);
     writer.WriteU8(traits.usesDBufferLookup ? 1 : 0);
     if (traits.customOutputs.Size() > NumericLimits<uint32>::Max()) {
@@ -106,6 +107,7 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
     out.decalWrites = reader.ReadU8();
     const uint8 decalResponse = reader.ReadU8();
     const uint8 clearCoatBottomNormal = reader.ReadU8();
+    const uint8 irisNormal = reader.ReadU8();
     out.usedSceneTextures = reader.ReadLittleEndian<uint32>();
     const uint8 usesDBufferLookup = reader.ReadU8();
     out.customOutputCount = reader.ReadLittleEndian<uint32>();
@@ -114,13 +116,14 @@ bool ReadFixedHead(ByteReader& reader, MaterialShaderTraitsFixed& out) noexcept 
         tier > LastTier || surfaceType > LastSurfaceType || complexity > LastComplexity ||
         out.surface.closureCount == 0 || (out.surface.features & ~SurfaceFeatureMask) != 0 ||
         simplified > 1 || (out.decalWrites & ~MaterialDecalWriteMask) != 0 ||
-        decalResponse > LastDecalResponse || clearCoatBottomNormal > 1 || usesDBufferLookup > 1 ||
-        out.customOutputCount > reader.Remaining() / NameLengthBytes) {
+        decalResponse > LastDecalResponse || clearCoatBottomNormal > 1 || irisNormal > 1 ||
+        usesDBufferLookup > 1 || out.customOutputCount > reader.Remaining() / NameLengthBytes) {
         return false;
     }
 
     out.decalResponse = static_cast<DecalResponse>(decalResponse);
     out.clearCoatBottomNormal = clearCoatBottomNormal == 1;
+    out.irisNormal = irisNormal == 1;
     out.usesDBufferLookup = usesDBufferLookup == 1;
     out.surface.materialType = static_cast<SurfaceMaterialType>(surfaceType);
     out.surface.complexity = static_cast<SurfaceComplexity>(complexity);
@@ -185,6 +188,7 @@ Result<void> ReadMaterialShaderTraits(Span<const uint8> bytes, MaterialShaderTra
     out.decalWrites = fixed.decalWrites;
     out.decalResponse = fixed.decalResponse;
     out.clearCoatBottomNormal = fixed.clearCoatBottomNormal;
+    out.irisNormal = fixed.irisNormal;
     out.usedSceneTextures = fixed.usedSceneTextures;
     out.usesDBufferLookup = fixed.usesDBufferLookup;
     out.customOutputs.Clear();

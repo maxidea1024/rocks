@@ -1977,6 +1977,7 @@ Result<void> Translator::Run() noexcept {
     out_.virtualTextureOutputMask = 0;
     out_.decalWrites = 0;
     out_.clearCoatBottomNormal = false;
+    out_.irisNormal = false;
     out_.dependencies.Clear();
     out_.succeeded = false;
     out_.consultedTarget = NoMaterialTargetFields;
@@ -2135,6 +2136,16 @@ Result<void> Translator::Run() noexcept {
             Target(MaterialTargetField::ClearCoatBottomNormal).clearCoatBottomNormal;
         if (auto added = defines_.TryPushBack(
                 IrDefine{"CLEAR_COAT_BOTTOM_NORMAL", out_.clearCoatBottomNormal ? 1u : 0u});
+            !added) {
+            return added;
+        }
+    }
+
+    // Eye 홍채 법선 설정이다(Renderer 32.10.4절 RS9b5b — ClearCoat와 같은 규칙: Eye를 내는 번역만
+    // 읽는다). 엔진 셰이더 기본은 0이다(Shading/IrisNormal.rsh).
+    if ((shadingModels_ & (1u << static_cast<uint32>(ShadingModel::Eye))) != 0) {
+        out_.irisNormal = Target(MaterialTargetField::IrisNormal).irisNormal;
+        if (auto added = defines_.TryPushBack(IrDefine{"IRIS_NORMAL", out_.irisNormal ? 1u : 0u});
             !added) {
             return added;
         }

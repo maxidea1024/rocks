@@ -45,7 +45,7 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     // ClearCoat 아래 법선(32.4절 RS9a2 — CLEAR_COAT_BOTTOM_NORMAL이 켜진 ClearCoat만 D z·a에 쓴다)이다.
     surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
     // Eye IrisPlaneNormal 코드(32.10절 RS9b5a — Eye만 D yz에 쓴다)다.
-    surface.irisPlaneNormalCode = EvaluateMaterialEyeIrisPlaneNormalCode(inputs);
+    EvaluateMaterialEyeCodes(inputs, surface);
 #if MATERIAL_USES_PIXEL_DEPTH_OFFSET
     depth = MeshPassApplyPixelDepthOffset(inputs);
 #endif
@@ -57,7 +57,7 @@ void GBufferPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFac
     data.normal = inputs.pixelNormal;
     data.baseColor = surface.baseColor;
     data.metallic = GBufferStoredMetallic(surface);
-    data.specular = surface.specular;
+    data.specular = GBufferStoredSpecular(surface);
     data.roughness = surface.roughness;
     // UE GBufferAO(30.2절 RS7a2 — 반사색 휘도로 다중 반사를 넣은 AO, Deferred sky diffuse·specular가 읽는다)다.
     data.ambientOcclusion = GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
