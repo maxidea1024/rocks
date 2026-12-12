@@ -42,6 +42,8 @@ inline constexpr uint32 ScriptAssetMaxLoadsPerInstance = 32;
 //   성공하면 결과는 목록 순서의 `Array<T>`이고, 처음 실패한 원소에서 그 오류로 끝난다(Warning —
 //   남은 원소의 요청은 놓는다, a3a-D2). 빈 목록은 바로 끝난 빈 배열이다.
 // - 진행: `request.Progress`는 끝난 원소 수 / 원소 수다(끝났거나 빈 요청은 1.0 — a3a-D3).
+// - 경로 조회: `Assets.Find<T>(path)`는 매니페스트 경로 힌트로 찾은 에셋이 T 파생이면 그 `Soft<T>`,
+//   없거나 타입이 다르면 null이다(로드는 시작하지 않는다 — 29.14절 a3c1-D2).
 // - 같은 에셋의 값은 같은 bit다(에셋 표 칸 하나 — `==`가 맞다).
 // - 상주: 에셋 값을 session이 쥔 동안(필드·지역·정지 실행·대기) 에셋 표 칸이 lease를 쥔다. 표시
 //   회수(Collect — 프레임 끝 ScriptAssetCollectInterval번마다)가 더 쥐지 않은 칸의 lease를 놓는다.
@@ -175,7 +177,8 @@ private:
     static void ReleaseRequest(void* context, uint64 index) noexcept;
     static sparks::VmHost::LoadState WatchRequest(void* context, uint64 index, bool take,
                                                   sparks::VmLoadOutcome& out) noexcept;
-    // `Soft.Load`·`Assets.LoadAll`·`LoadRequest.Progress` 언어 함수(ScriptLanguageFunction)다.
+    // `Soft.Load`·`Assets.LoadAll`·`LoadRequest.Progress`·`Assets.Find` 언어
+    // 함수(ScriptLanguageFunction)다.
     static Result<uint64> BindLoad(void* context, StringView name, StringView descriptor,
                                    TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallLoad(void* context, uint64 value,
@@ -188,6 +191,10 @@ private:
                                        TypeId typeArgument, StringBuilderBase& reason) noexcept;
     static sparks::VmFaultKind CallProgress(void* context, uint64 value,
                                             sparks::VmHostCall& call) noexcept;
+    static Result<uint64> BindFind(void* context, StringView name, StringView descriptor,
+                                   TypeId typeArgument, StringBuilderBase& reason) noexcept;
+    static sparks::VmFaultKind CallFind(void* context, uint64 value,
+                                        sparks::VmHostCall& call) noexcept;
     // runtime 수명 통지(ScriptRuntimeListener)다.
     static void OnFrameEnd(void* context, ScriptRuntime& runtime) noexcept;
     static void OnClosed(void* context, ScriptRuntime& runtime) noexcept;
@@ -204,6 +211,8 @@ private:
     bool IsAssetType(TypeId type) const noexcept;
     // lease의 대표 에셋이 target의 파생인지다(빈 target은 참).
     bool IsAssetOf(const AssetLease& lease, TypeId target) const noexcept;
+    // 등록 타입 type이 target의 파생인지다(등록되지 않은 type은 거짓).
+    bool IsTypeOf(TypeId type, TypeId target) const noexcept;
     // 기대 타입 typeArgument의 bind 값(loadTypes_ 번호)이다(에셋 클래스가 아니면 거부 — 사유).
     Result<uint64> BindLoadType(TypeId typeArgument, StringBuilderBase& reason) noexcept;
     // 요청을 만들고 요청 표 칸 번호를 준다(ids는 원소 — all이면 결과가 배열, viewer는 admission

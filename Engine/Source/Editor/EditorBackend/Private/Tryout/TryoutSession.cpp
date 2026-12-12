@@ -1,0 +1,231 @@
+#include <Core/Diagnostics/Log.h>
+#include <EditorBackend/EditorBackendLog.h>
+#include <EditorBackend/Tryout/TryoutSession.h>
+#include <Gameplay/GameInstanceClient.h>
+
+// Tryout 세션이다(Docs/Design/RocksStrata/35-Tryout.ko.md 35.4·35.5절 — ST10b2).
+namespace rocks::editor {
+
+namespace {
+
+// Tryout Engine Registry 문맥의 표지다("TRYOUT" — 하위 값은 세션 번호).
+constexpr uint64 TryoutEngineContextTag = 0x5452594f55540000ull;
+
+} // namespace
+
+const char* TryoutStateName(TryoutState state) noexcept {
+    switch (state) {
+    case TryoutState::Idle:
+        return "Idle";
+    case TryoutState::Running:
+        return "Running";
+    case TryoutState::Stopping:
+        return "Stopping";
+    case TryoutState::Stopped:
+        return "Stopped";
+    case TryoutState::Failed:
+        return "Failed";
+    }
+
+    return "Unknown";
+}
+
+TryoutSession::TryoutSession(Allocator& allocator) noexcept
+    : allocator_(allocator), mapName_(allocator), body_(allocator) {
+}
+
+TryoutSession::~TryoutSession() {
+    if (engine_.Get() != nullptr) {
+        Log::Warning(LogEditorBackend,
+                     "Tryout session {Id} was destroyed while its engine was still alive; "
+                     "shutting it down now",
+                     sessionId_);
+        if (auto stopped = engine_->Shutdown(); !stopped) {
+            Log::Error(LogEditorBackend, "Tryout session {Id} engine shutdown failed: {Error}",
+                       sessionId_, ErrorCodeName(stopped.Error()));
+        }
+    }
+
+    ReleaseEngine();
+}
+
+Result<void> TryoutSession::Start(TryoutStartArgs&& args, TryoutLevelBody&& body) noexcept {
+    if (state_ != TryoutState::Idle) {
+        Log::Error(LogEditorBackend, "Tryout session {Id} cannot start again from state {State}",
+                   sessionId_, TryoutStateName(state_));
+        return Result<void>::Failure(ErrorCode::Busy);
+    }
+
+    sessionId_ = args.sessionId;
+    if (args.modules == nullptr) {
+        Log::Error(LogEditorBackend, "Tryout session {Id} needs a module loader to start",
+                   sessionId_);
+        state_ = TryoutState::Failed;
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto fail = [&](StringView stage, ErrorCode error) noexcept {
+        Log::Error(LogEditorBackend, "Tryout session {Id} could not start ({Stage}): {Error}",
+                   sessionId_, stage, ErrorCodeName(error));
+        ReleaseEngine();
+        state_ = TryoutState::Failed;
+        return Result<void>::Failure(error);
+    };
+
+    body_ = Move(body);
+    const StringView requested = !args.game.defaultMap.name.IsEmpty() ? args.game.defaultMap.name
+                                 : !args.mapName.IsEmpty()            ? args.mapName
+                                                                      : TryoutDefaultMapName;
+    if (auto named = mapName_.TryAssign(requested); !named) {
+        return fail("Map", named.Error());
+    }
+
+    game_ = args.game;
+    game_.defaultMap.name = mapName_.View();
+    game_.defaultMap.kind = WorldKind::Tryout;
+    game_.defaultMap.populate = &TryoutSession::PopulateTryoutWorld;
+    game_.defaultMap.populateContext = this;
+
+    auto client = UniquePtr<GameInstanceClient>::TryMake(allocator_, allocator_, game_);
+    if (!client) {
+        return fail("Client", client.Error());
+    }
+
+    client_ = Move(client.Value());
+    auto engine = UniquePtr<Engine>::TryMake(allocator_, allocator_);
+    if (!engine) {
+        return fail("Engine", engine.Error());
+    }
+
+    engine_ = Move(engine.Value());
+    EngineConfig config;
+    config.context = {TryoutEngineContextTag, sessionId_};
+    config.subsystems = args.subsystems;
+    config.client = client_.Get();
+    config.modules = args.modules;
+    config.registerModuleTypes = args.registerModuleTypes;
+    config.settings = args.settings;
+    config.fixedFrameDeltaSeconds = args.fixedFrameDeltaSeconds;
+    config.gcWorkers = args.gcWorkers;
+    diagnostic_ = AssetDiagnosticCode::None;
+    // 기본 맵 열기(편입 포함)는 Initialize 안 OnEngineReady에서 한다.
+    if (auto initialized = engine_->Initialize(config); !initialized) {
+        return fail("Initialize", initialized.Error());
+    }
+
+    state_ = TryoutState::Running;
+    Log::Info(LogEditorBackend,
+              "Tryout session {Id} started on map {Map}: {Actors} actors, {EditorOnly} "
+              "editor-only actors and {EditorOnlyComponents} editor-only components left out",
+              sessionId_, mapName_.View(), adoption_.adopted.actors, adoption_.removedActors,
+              adoption_.removedComponents);
+    // 에디터 패키지 원천(SP-AS5)이 생기기 전에는 Tryout Engine에 에셋 원천이 없다(35.5절 7).
+    Log::Warning(LogEditorBackend,
+                 "Tryout session {Id} has no editor asset source; asset references stay unloaded",
+                 sessionId_);
+    return Result<void>::Success();
+}
+
+Result<void> TryoutSession::PopulateTryoutWorld(World& world, void* context) noexcept {
+    auto* session = static_cast<TryoutSession*>(context);
+    auto adopted =
+        AdoptTryoutLevel(session->allocator_, world, session->body_, &session->diagnostic_);
+    if (!adopted) {
+        return Result<void>::Failure(adopted.Error());
+    }
+
+    session->adoption_ = adopted.Value();
+    return Result<void>::Success();
+}
+
+void TryoutSession::RequestStop() noexcept {
+    if (state_ == TryoutState::Running) {
+        stopRequested_ = true;
+    }
+}
+
+Result<void> TryoutSession::Step() noexcept {
+    switch (state_) {
+    case TryoutState::Idle:
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    case TryoutState::Stopped:
+    case TryoutState::Failed:
+        return Result<void>::Success();
+    case TryoutState::Stopping:
+        return FinishStop();
+    case TryoutState::Running:
+        break;
+    }
+
+    if (stopRequested_) {
+        return FinishStop();
+    }
+
+    ++frames_;
+    // RunFrame 오류는 Engine이 기록한다(World Tick 연속 실패는 첫 번째와 요약 — Engine.h 로그
+    // 규칙). 세션은 계속 돈다(UE PIE도 스스로 끝내지 않는다 — 35.5절 3).
+    return engine_->RunFrame();
+}
+
+Result<void> TryoutSession::FinishStop() noexcept {
+    state_ = TryoutState::Stopping;
+    auto stopped = engine_->Shutdown();
+    if (!stopped && engine_->State() == EngineState::Stopping) {
+        // 외부 Borrow 등으로 World가 끝나지 않았다 — 다음 Step에 다시 한다(Engine 계약).
+        if (!stopBusyNoted_) {
+            stopBusyNoted_ = true;
+            Log::Warning(LogEditorBackend,
+                         "Tryout session {Id} could not stop yet ({Error}); retrying next frame",
+                         sessionId_, ErrorCodeName(stopped.Error()));
+        }
+
+        return Result<void>::Success();
+    }
+
+    if (!stopped) {
+        Log::Error(LogEditorBackend, "Tryout session {Id} stopped with an error: {Error}",
+                   sessionId_, ErrorCodeName(stopped.Error()));
+    }
+
+    ReleaseEngine();
+    state_ = TryoutState::Stopped;
+    stopRequested_ = false;
+    paused_ = false;
+    Log::Info(LogEditorBackend, "Tryout session {Id} stopped after {Frames} frames", sessionId_,
+              frames_);
+    return stopped;
+}
+
+void TryoutSession::ReleaseEngine() noexcept {
+    engine_.Reset();
+    client_.Reset();
+}
+
+Result<void> TryoutSession::SetPaused(bool paused) noexcept {
+    if (state_ != TryoutState::Running || engine_->IsInFrame()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < engine_->WorldCount(); ++index) {
+        engine_->WorldAt(index)->SetPaused(paused);
+    }
+
+    paused_ = paused;
+    return Result<void>::Success();
+}
+
+Result<void> TryoutSession::RequestSingleStep() noexcept {
+    if (state_ != TryoutState::Running || !paused_ || engine_->IsInFrame()) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    for (usize index = 0; index < engine_->WorldCount(); ++index) {
+        if (auto requested = engine_->WorldAt(index)->Clock().RequestSingleStep(); !requested) {
+            return requested;
+        }
+    }
+
+    return Result<void>::Success();
+}
+
+} // namespace rocks::editor
