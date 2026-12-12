@@ -1,6 +1,6 @@
 # 계층 태그 사전(TagDictionary)
 
-기준일: 2026-12-11 · 개정 4 · 상태: TD1·TD2 구현(11절), TD3·TD4 설계
+기준일: 2026-12-12 · 개정 5 · 상태: TD1·TD2 구현(11절), TD3·TD4 설계
 
 게임 규칙용 계층 태그다(UE GameplayTags 대응). `Character.Enemy.Boss`가 `Character.Enemy`와 `Character`의 하위 태그인지 조회하고, 태그 집합으로 상태·분류를 판정한다. [엔진 구현 계획](EngineImplementationPlan.ko.md) 20.1절(`TagId`·`TagSet`·`TagQuery`, 표시 이름과 안정 TagGuid 분리)과 [엔진 런타임](EngineRuntime/31-Tags.ko.md) 31장("계층 사전은 따로")이 남긴 항목이고, Sparks `Tag`·`TagSet`([SparksLanguage](SparksLanguage/03-Grammar/03.05-ValidatedLiterals.ko.md) 3.5절 — ScriptRuntime 17장 EI5a)의 엔진 쪽이다.
 
@@ -73,7 +73,7 @@ EI5a(Sparks `Tag`·`TagSet`)는 TD1·TD2 뒤에 한다. 그래프 왕복 시험�
 
 ## 7. Engine 소유(TD2)
 
-- `Engine`이 사전 하나를 갖는다(`Engine::Tags()` — 이름 pool `Engine::Names()`와 같은 꼴). `Engine::Initialize`가 엔진 Registry 전에 설정 폴더(`EngineConfig::tagDirectories` — 엔진·프로젝트·플러그인 `Config/Tags`, 호스트가 채운다, 파일 시스템은 `EngineConfig::tagFiles` 또는 실제 파일 시스템)의 `*.json5`(이름 순, 하위 폴더 제외, 없는 폴더는 건너뜀 — `TagDictionaryBuilder::TryAddDirectory`)와 등록된 C++ 선언으로 빌드하고 C++ 선언 번호를 채운다. 빌드 오류는 초기화 실패다(오류 목록 로그, `InvalidArgument` — 깨진 사전으로 게임을 돌리지 않는다). Shutdown은 이름 pool 다음에 결합을 풀고 사전을 버린다(`UnbindNativeTags(dictionary)` — 그 사전에 결합된 때만 푼다, 엔진이 여럿이면 마지막 결합이 남는다).
+- `Engine`이 사전 하나를 갖는다(`Engine::Tags()` — 이름 pool `Engine::Names()`와 같은 꼴). `Engine::Initialize`가 엔진 Registry 전에 설정 폴더(`EngineConfig::tagDirectories` — 엔진·프로젝트·플러그인 `Config/Tags`, 호스트가 채운다, 파일 시스템은 `EngineConfig::tagFiles` 또는 실제 파일 시스템)의 `*.json5`(이름 순, 하위 폴더 제외, 없는 폴더는 건너뜀 — `TagDictionaryBuilder::TryAddDirectory`)와 등록된 C++ 선언으로 빌드하고 C++ 선언 번호를 채운다. 빌드 오류는 초기화 실패다(오류 목록 로그, `InvalidArgument` — 깨진 사전으로 게임을 돌리지 않는다). Shutdown은 이름 pool 다음에 결합을 풀고 사전을 버린다(`UnbindNativeTags(dictionary)`). C++ 선언 번호는 프로세스에 하나이므로 Engine이 여럿이면 결합한 사전을 모두 기억한다(최대 `MaxBoundTagDictionaries` = 8, 넘으면 Error 뒤 결합하지 않는다). 첫 사전이 번호를 주고, 둘째부터는 같은 이름이 같은 번호인지 확인해 하나라도 다르면 태그마다 Error 뒤 결합하지 않는다(`NativeTagBindReport::bound` 거짓 — `Engine::Initialize` 실패. 같은 원천 폴더면 같다 — 다른 번호를 Engine마다 갖게 하지 않고, 실행 중에 번호를 바꾸지 않는다). 결합한 사전은 모두 같은 번호이므로 처음 사전이 먼저 풀려도 번호를 두고, 마지막 사전이 풀리면 0으로 되돌린다([엔진 런타임](EngineRuntime/06-Engine.ko.md) 6장 끝).
 - World: `WorldCreateDesc::tags`(null이면 Engine 사전) → `WorldDesc::tags` → `World::Tags()`(없으면 nullptr — 태그 판정·스크립트 태그 리터럴을 쓸 수 없다)로 빌려준다. World는 Tags 모듈에 기대지 않는다(전방 선언·포인터만). 시험은 직접 만든 사전을 넘긴다(World보다 오래 살아야 한다).
 - 스크립트(EI5a)는 ScriptSession이 World의 사전을 runtime에 넘긴다.
 
@@ -97,6 +97,7 @@ UE `FGameplayTagQuery`와 같은 식 트리(`AnyTagsMatch`·`AllTagsMatch`·`NoT
 ## 10. 개정 기록
 
 - 개정 1(2026-12-11): 첫 설계(TD1–TD4, UE 5.8 GameplayTags 대조).
+- 개정 5(2026-12-12): 7절 여러 Engine의 사전 결합(결합 목록·번호 일치 확인·남은 사전으로 다시 결합).
 - 개정 4(2026-12-11): TD2b 구현(11.3절) — 폴더 읽기 `TryAddDirectory`, `UnbindNativeTags(dictionary)`, Engine·World 연결.
 - 개정 3(2026-12-11): TD2를 TD2a(저장 값·변환)·TD2b(Engine·World)로 나누고 TD2a 구현(11.2절).
 - 개정 2(2026-12-11): TD1 구현(11절). 같은 이름 선언의 id 합치기 규칙(적은 id 우선), redirect 옛 이름이 태그면 오류, API 이름(`Try*`·`BindNativeTags`·`ROCKS_DECLARE_TAG(api, variable)`)을 확정했다.

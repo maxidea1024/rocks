@@ -136,6 +136,7 @@ constexpr ExpectedKeyName ExpectedKeyNames[] = {
     {InputKey::FromKey(Key::NumpadDecimal), "Decimal"},
     {InputKey::FromKey(Key::NumpadEnter), "NumPadEnter"},
     {InputKey::FromKey(Key::Back), "Android_Back"},
+    {InputKey::FromKey(Key::Pause), "Pause"},
     {InputKey::FromMouseButton(MouseButton::Left), "LeftMouseButton"},
     {InputKey::FromMouseButton(MouseButton::Right), "RightMouseButton"},
     {InputKey::FromMouseButton(MouseButton::Middle), "MiddleMouseButton"},

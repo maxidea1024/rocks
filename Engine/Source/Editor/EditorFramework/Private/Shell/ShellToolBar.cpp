@@ -35,6 +35,9 @@ constexpr TextLiteral ToolBarSettingsToolTip =
 constexpr StringView ToolBarSaveEntry = "SaveCurrentLevel";
 constexpr StringView ToolBarBrowseEntry = "BrowseLevel";
 constexpr StringView ToolBarPlayEntry = "Play";
+constexpr StringView ToolBarResumeEntry = "Resume";
+constexpr StringView ToolBarPauseEntry = "Pause";
+constexpr StringView ToolBarSkipEntry = "Skip";
 constexpr StringView ToolBarStopEntry = "Stop";
 constexpr StringView ToolBarSettingsEntry = "LevelToolbarQuickSettings";
 
@@ -125,22 +128,28 @@ Result<void> ShellToolBar::RegisterEntries() noexcept {
                                                .toolTip = ToolBarBrowseLevelToolTip}});
     }
 
-    // Play: Tryout Play·Stop이다(35.13절 5 — 글·툴팁·켜짐·단축키는 Strata.PlayWorld 명령, UE
-    // FPlayWorldCommands PlayInViewport·StopPlaySession).
-    if (added) {
-        added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarPlaySection,
-                                   {.kind = MenuEntryKind::Command,
-                                    .name = ToolBarPlayEntry,
-                                    .action = {.icon = ui::icons::Play},
-                                    .command = PlayWorldPlayCommand});
-    }
+    // Play: Tryout Play·Resume·Pause·Skip·Stop이다(35.14절 4 — 글·툴팁·켜짐·보임·단축키는
+    // Strata.PlayWorld 명령, UE FPlayWorldCommands 툴바 순서). 보임은 명령이 정한다: 세션이
+    // 없으면 Play·Skip·Stop, 돌면 Pause·Skip·Stop, pause면 Resume·Skip·Stop이다.
+    struct PlayEntry {
+        StringView name;
+        ui::VectorImageKey icon;
+        Guid command;
+    };
 
-    if (added) {
-        added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarPlaySection,
-                                   {.kind = MenuEntryKind::Command,
-                                    .name = ToolBarStopEntry,
-                                    .action = {.icon = ui::icons::Stop},
-                                    .command = PlayWorldStopCommand});
+    for (const PlayEntry& entry :
+         {PlayEntry{ToolBarPlayEntry, ui::icons::Play, PlayWorldPlayCommand},
+          PlayEntry{ToolBarResumeEntry, ui::icons::Play, PlayWorldResumeCommand},
+          PlayEntry{ToolBarPauseEntry, ui::icons::Pause, PlayWorldPauseCommand},
+          PlayEntry{ToolBarSkipEntry, ui::icons::Skip, PlayWorldSkipCommand},
+          PlayEntry{ToolBarStopEntry, ui::icons::Stop, PlayWorldStopCommand}}) {
+        if (added) {
+            added = registry_.AddEntry(owner_, ShellMainToolBarName, ShellToolBarPlaySection,
+                                       {.kind = MenuEntryKind::Command,
+                                        .name = entry.name,
+                                        .action = {.icon = entry.icon},
+                                        .command = entry.command});
+        }
     }
 
     // 오른쪽 Settings 콤보다(UE LevelToolbarQuickSettings — 메뉴 항목은 설정 화면 모듈이 더한다).

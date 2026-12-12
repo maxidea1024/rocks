@@ -109,10 +109,12 @@ struct PrefabPathAlias {
     ROCKS_PROPERTY() Guid to;
 };
 
-// 프리팹 패키지의 대표 에셋이다. 사용 예(해석 — PF2d):
+// 프리팹 패키지의 대표 에셋이다. Sparks에 타입으로 보인다(필드는 노출하지 않는다 —
+// Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.21절 b3-D4: `World.Spawn(prefab: PrefabAsset,
+// at)`). 사용 예(해석 — PF2d):
 //   auto input = CopyPrefabArchetypeInput(package, asset, id, &diagnostic);
 //   // body byte와 nodeInfo·bodyTypes·bodySubobjects로 해석된 원형을 만든다
-ROCKS_CLASS()
+ROCKS_CLASS(ScriptType)
 class ROCKS_PREFAB_API PrefabAsset final : public Asset {
     ROCKS_GENERATED_BODY()
 

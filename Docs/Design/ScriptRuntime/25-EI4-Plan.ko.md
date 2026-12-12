@@ -1,6 +1,6 @@
 # ScriptRuntime 설계 — EI4 에셋·생성
 
-## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204)
+## 29. 계획(EI4 — 개정 191, EI4a 상세 192, EI4a1 구현 193 … EI4a3c2 구현 204, EI4b 상세 205 … EI4b2 구현 207, EI4b3 상세 208·구현 209, EI4b4 상세 210·구현 211)
 
 [연동 목록](../SparksEngineIntegration.ko.md) 3절의 EI4는 에셋 로드와 생성을 스크립트에 잇는 묶음이다: `Load`·`LoadAll`, 하드·소프트 참조, `World.Spawn(prefab, at)`, 데이터 에셋·테이블, 스트리밍(SE-A1·A2·A3·A5, SE-W7). 연동 단계는 순서가 아니라 묶음이므로 엔진 쪽 선행이 갖춰진 하위 단계부터 더한다. EI5가 EI4로 넘긴 것도 여기서 맡는다:
 
@@ -245,11 +245,11 @@
   |---|---|
   | EI4b1 | VM 중첩 진입(SparksVm): host 호출 안의 spawn 범위, 범위 안 instance 붙이기·`$init`·Awake·Enable·떼기, 같은 stack 위 경계 frame, 예산·호출 깊이 공유, 발행·로그·Changed 규칙. 시험은 SparksTestHost(conformance `World.Spawn()`을 FakeHost가 구현)와 Run golden |
   | EI4b2 | ScriptRuntime: host 정의 엔진 함수(`DefineHostFunction`), spawn 범위 안 수명 통로 중첩(Awake·Enable), 범위 안 instance 붙이기·떼기, Spawn 상한 계수(조각 1,024·단계 8,192) |
-  | EI4b3 | 새 모듈 `ScriptPrefab`: `World.Spawn(prefab: PrefabAsset, at: Transform): Result<Actor?>`, `PrefabAsset` 스크립트 노출 |
+  | EI4b3 | 새 모듈 `ScriptPrefab`: `World.Spawn(prefab: PrefabAsset, at: Transform): Result<Actor>`, `PrefabAsset` 스크립트 노출 |
   | EI4b4 | g4c2: 값으로 고른 클래스의 생성(`World::SpawnActorDeferred`) — 이름·시그니처는 b4 상세에서 |
   | EI4b5 | g4b: `Class<T>.Create()`의 소유·수명 — b4와 같은 규칙으로 b5 상세에서 |
 
-- **b-D2 `World.Spawn`은 host 정의 엔진 함수다:** schema의 `World`(문맥 타입) 함수로 선언하고(`effects: ["spawn"]`, `returns: "Result<Actor?>"`, 매개변수 `prefab: PrefabAsset`·`at: Transform`, 안정 ID), runtime은 (주인 TypeId, 함수 ID)가 같은 host 정의가 있으면 reflection 함수 대신 그 정의로 묶는다 — 15장 19.14절 f3e-D1의 host 정의 이벤트와 같은 모양이다.
+- **b-D2 `World.Spawn`은 host 정의 엔진 함수다:** schema의 `World`(문맥 타입) 함수로 선언하고(`effects: ["spawn"]`, `returns: "Result<Actor>"`(29.21절 b3-D3 — Sparks는 `Result<T?>`를 받지 않는다), 매개변수 `prefab: PrefabAsset`·`at: Transform`, 안정 ID), runtime은 (주인 TypeId, 함수 ID)가 같은 host 정의가 있으면 reflection 함수 대신 그 정의로 묶는다 — 15장 19.14절 f3e-D1의 host 정의 이벤트와 같은 모양이다.
   - 이유: SL은 생성 문맥을 schema `effects`로 정의하고(03.13) `World.Spawn`은 부록 B(언어 소유 API)에 없다. 그래서 언어 함수(prelude)로 두면 컴파일러가 이름으로 특례를 둬야 한다. `World` 문맥 객체(`ScriptWorldContext`, ScriptWorld)는 Prefab을 모르고, 다른 모듈 의존은 `Script<기능>` bridge에 둔다(EI4-D2). 그러니 reflection 함수로도 둘 수 없다. 컴파일러는 바꾸지 않는다.
   - 29.9절의 "host 언어 함수" 표현은 이 결정으로 고친다.
   - 엔진 schema 생성기가 생기면 host 정의 함수·이벤트도 schema에 실어야 한다(정의가 schema 조각을 낸다 — 그때 정한다).
@@ -310,7 +310,7 @@
   - `ScriptRuntime::BeginSpawnScope()`·`EndSpawnScope()`: host 정의 함수 구현이 생성 동안 연다(VM `BeginSpawn` 위). 범위 안에서는:
     - World 수명 통로(`RunLifecycle`)의 Awake·Enable이 중첩으로 돈다. 그 밖의 hook은 지금처럼 `WrongContext`다.
     - 스크립트 객체의 instance 붙이기·`$init`·떼기(생성 실패의 정리)가 된다.
-  - Spawn 상한: `ScriptMaxSpawnsPerFragment = 1024`, `ScriptMaxSpawnsPerStage = 8192`(SL 8.4절). `ScriptRuntime::CountSpawn()`이 셈하고 넘으면 `BudgetExceeded` fault다. 조각 수는 바깥 조각이 시작할 때, 단계 수는 스크립트 단계가 열릴 때 0이 된다.
+  - Spawn 상한: `ScriptMaxSpawnsPerFragment = 1024`, `ScriptMaxSpawnsPerStage = 8192`(SL 8.4절). `BeginSpawnScope`가 범위를 열 때 셈하고, 넘으면 `CapacityExceeded`(원인 Error 로그)를 돌려준다. host 정의 함수는 이를 `BudgetExceeded` fault로 돌려준다(29.20절). 조각 수는 바깥 조각이 시작할 때, 단계 수는 스크립트 단계가 열릴 때 0이 된다.
   - 시험은 b2 상세에서 정한다.
 - **b-D7 ScriptPrefab(EI4b3):**
   - 새 모듈 `ScriptPrefab`(ScriptRuntime·ScriptWorld·ScriptAssets·Prefab 의존)이 `World.Spawn`을 host 정의 함수로 등록한다.
@@ -322,7 +322,7 @@
     4. `SpawnPrefab(level = 지속 Level, transform = at)`.
     5. 범위를 닫는다.
   - 결과:
-    - 성공은 실효 루트 0번 Actor다. Awake에서 자기를 파괴 요청했으면 null이다(SL 05 — UE `SpawnActor`와 같다).
+    - 성공은 실효 루트 0번 Actor다. Awake에서 자기를 파괴 요청했으면 스크립트가 null로 읽는다(SL 05 — UE `SpawnActor`와 같다, 반환 타입은 29.21절 b3-D3에서 `Result<Actor>`로 정정).
     - 실패는 `Error.SpawnFailed` Result이고 원인 Warning 로그 한 줄을 남긴다. Awake·Enable fault도 hook 구간 실패라 같은 길이다.
   - 생성된 Actor가 prefab lease를 쥐는지(SL 07 — "p가 사라져도 prefab이 해제되지 않는다")는 b3 상세에서 PrefabWorld 장부로 확인한다.
 - **b-D8 g4c2·g4b:** 클래스 값 생성과 `Class.Create`는 소유자(World Actor 장부 대 부른 객체의 소유 칸)·반환 null 여부·허용 T를 한 규칙으로 정해야 한다(27.9절 g4b-D1). b3이 끝난 뒤 b4 상세에서 SL 3.8절부터 정한다.
@@ -360,3 +360,166 @@
     - Enable 연쇄 16 깊이와 상한
   - `SparksVmHost_SpawnScopeNeedsHostCall`.
 - **확인:** SparksVm 68, Sparks 411, Script 275 — 모두 통과.
+
+### 29.20 EI4b2 구현(개정 207)
+
+- **ScriptHost:**
+  - `ScriptHostFunctionDesc{owner, id, name, context, bind, call}`와 `DefineHostFunction(desc)`다(상한 `MaxHostFunctions = 64`). 오류는 다음과 같다(모두 원인 Error 로그):
+    - 0인 owner·id나 null bind·call은 `InvalidArgument`다.
+    - 같은 (owner, id)는 `AlreadyExists`다.
+    - 상한을 넘으면 `CapacityExceeded`다.
+  - 링크(엔진 함수 참조)는 (owner, id)가 같은 정의가 있으면 reflection 조회 전에 그 정의로 묶는다(`BindHostFunction`). 타입 인자는 거부하고, `bind(context, name, descriptor, TypeId{}, reason)`의 값 번호를 binding에 둔다.
+  - 호출은 host 언어 함수와 같은 통로다(`CallNative`가 `language`가 있는 binding을 그 call로 보낸다).
+- **ScriptRuntime:**
+  - `DefineHostFunction(desc)`: 모듈을 더한 뒤면 `WrongContext`(원인 Error 로그)다. 그 밖은 host로 넘긴다.
+  - `BeginSpawnScope()`·`EndSpawnScope(scope)`: VM `BeginSpawn`·`EndSpawn` 위다. 여는 것이 생성 하나를 센다.
+    - 실행 밖이면 `WrongContext`다.
+    - 조각 1,024·단계 8,192를 넘으면 `CapacityExceeded`이고 원인 Error 로그(`more than N spawns in one execution fragment|script stage`)를 남긴다.
+    - 깊이 16을 넘으면 `CapacityExceeded`이고 원인 Error 로그(`spawns nest deeper than 16`)를 남긴다.
+  - 조각 수는 바깥 조각이 끝날 때(`FragmentEnded`), 단계 수는 단계를 열 때(`BeginEventStage`) 0이 된다.
+  - `RunLifecycle`: 실행 중에는 spawn 범위가 열려 있고 hook이 Awake·Enable일 때만 들어간다. 그 밖은 지금처럼 `WrongContext`다.
+  - `ScriptLifecycleEntry`: 실행 중(중첩) 진입은 깊이만 올리고 내린다. host 경계 열기와 끝의 필드 통지·관찰자 비우기는 부른 조각을 연 바깥 진입이 한다.
+  - instance 붙이기(ObjectRegistry 생성의 attach hook)·`$init`·떼기는 VM이 열린 범위 안에서 허용한다(29.19절). ScriptRuntime 쪽 변경은 없다.
+- **시험(`ScriptWorldSpawnTests.cpp`):** 시험 bridge가 session 확장으로 `World.Spawn()`(schema 함수 ID `…0b01`, `Actor?`, effects spawn)을 정의한다. 부름마다 spawn 범위 안에서 `World::SpawnActor`를 부른다.
+  - `ScriptWorldSpawn_AwakeAndEnableRunNested`:
+    - 링크가 한 번 묶는다.
+    - Maker의 Start가 반환 즉시 Crate의 Awake·Enable 값(11)을 읽는다.
+    - 다음 프레임 Crate의 Start가 돈다(111).
+    - 실행 밖 `BeginSpawnScope`는 `WrongContext`, 모르는 범위 닫기는 `InvalidArgument`, 모듈 뒤 정의는 `WrongContext`다.
+  - `ScriptWorldSpawn_AwakeFaultReturnsNull`: Awake `Assert` fault → `SpawnActor` 실패 → null이고 부른 쪽은 계속한다(fault 하나, `AssertFailed`).
+  - `ScriptWorldSpawn_FragmentLimit`: 1,025번째 생성 → `BudgetExceeded`, 생성은 1,024번이다.
+  - `ScriptWorldSpawn_StageLimit`: Batch 9개 × 1,000 → 단계 8,192에서 `BudgetExceeded`다. 다음 프레임의 생성은 된다.
+  - `ScriptWorldSpawn_NestingLimit`: Enable이 다시 만드는 사슬 → 생성 16번 뒤 17번째 범위 거부이고, 가장 안쪽 생성만 실패한다.
+- **확인:** ScriptWorldSpawn 5, Script 280, Sparks 411 — 모두 통과.
+
+### 29.21 EI4b3 상세(개정 208)
+
+- **지금 상태(코드 확인):**
+  - `SpawnPrefab(PrefabWorld&, const AssetLease&, const SpawnPrefabParams&, AssetDiagnostic*)`는 hook 안에서도 된다. 결과 `PrefabSpawnResult::actors`는 실효 루트 순서다. hook 구간이 실패하면 `InvalidArgument`이고 원인은 hook 로그다. 실패하면 아무것도 남기지 않는다.
+  - 게임 World의 PrefabWorld는 `PrefabSubsystem::Prefabs()`(Cooked 구성, AssetManager에 붙기 전에는 null)다.
+  - 장부가 원형 lease를 쥐어 상주가 spawn한 Actor 수명을 따른다(Prefab 12.5절 — 시험 `SpawnPrefab_LeaseReleasedWhenLastActorDies`). 그래서 SL 07의 "p가 사라져도 prefab이 해제되지 않는다"는 이미 성립한다. b3은 시험으로만 확인한다.
+  - PF7g(aef683f19)가 `SpawnPrefabParams::migratedOverrides`를 더했다. b3은 overrides를 쓰지 않으므로(null) 영향이 없다.
+  - `ScriptAssetBridge`는 에셋 값(host 값 `Asset`)의 칸에 lease를 쥐지만 밖으로 내주는 접근이 없다(`AssetOf`는 id만 준다).
+  - VM `Result<T>`의 T가 Ref면 Buf Result 버퍼다(SparksVm LC5b3 — slot 0 코드, 그 뒤 값). host는 `VmExecution::NewResult(code, Ref bank, {값})`으로 만든다.
+  - `Transform`은 Sparks 내장 수학 값이다(Scalar 10 slot — Location 3·Rotation 4·Scale 3).
+- **b3-D1 모듈 `ScriptPrefab`(Engine/Source/Runtime):**
+  - 의존: Core·ObjectRuntime·SparksVm·ScriptRuntime·ScriptWorld·ScriptAssets·AssetRuntime·World·Prefab.
+  - `ScriptPrefabBridge`는 session 확장이다(ScriptAssetBridge와 같은 모양). 생성자는 `ScriptAssetBridge&`를 받는다.
+  - install은 `World.Spawn`을 host 정의 함수로 등록한다. 값은 다음과 같다:
+    - owner `ScriptWorldContext`
+    - id 공개 상수 `ScriptPrefabSpawnFunctionId`(schema가 이 ID로 선언한다)
+  - 에셋 bridge가 같은 session에 먼저 install되지 않았으면 `DependencyFailed`이고 사유를 남긴다. 그러면 BindWorld가 실패한다.
+  - 엔진 schema 생성기가 없으므로 시험 schema가 함수를 손으로 선언한다: `{ "name": "Spawn", "id": <상수>, "parameters": [prefab: PrefabAsset, at: Transform], "returns": "Result<Actor>", "effects": ["spawn"] }`.
+- **b3-D2 에셋 값 → lease:** `ScriptAssetBridge::LeaseOf(uint64 value) const`를 더한다. 에셋 값이 아니거나 놓인 칸이면 null이다. 스크립트가 쥔 값은 표시 회수가 놓지 않으므로, 부름 안에서 null이면 host 계약 위반이다. 그때는 `ContractViolation` fault이고 원인 Error 로그를 남긴다.
+- **b3-D3 `World.Spawn(prefab, at)` 순서:**
+  1. bind: 타입 인자를 거부한다. 서술자가 기대 모양(`x,x,t>R<x>` — 수신자·PrefabAsset·Transform → `Result<Actor>`)과 다르면 링크를 거부하고 사유를 남긴다.
+  2. 창에서 prefab 값과 `at`을 읽는다. 결과를 쓰기 전에 읽는다(창이 겹친다).
+  3. lease를 얻는다(b3-D2).
+  4. PrefabWorld를 얻는다. session이 묶인 World의 `PrefabSubsystem::Prefabs()`다. 없으면 `Error.SpawnFailed`이고 Warning `World.Spawn needs the Prefab subsystem bound to an AssetManager`를 남긴다.
+  5. `BeginSpawnScope`(29.20절)를 연다. `CapacityExceeded`는 `BudgetExceeded` fault, 그 밖의 실패는 `ContractViolation` fault다.
+  6. `SpawnPrefab(prefabs, lease, {level = PersistentLevel(), transform = at})`를 부른다.
+  7. 범위를 닫는다.
+  8. 결과를 쓴다:
+     - 실패는 `Error.SpawnFailed` Result다. Warning 한 줄에 에셋 id·오류·진단 코드를 남긴다. Awake·Enable fault도 hook 구간 실패라 같은 길이다.
+     - 성공은 실효 루트 0번 Actor다. 다른 루트는 돌려주지 않는다.
+     - 반환 타입은 `Result<Actor>`다. Sparks는 `Result<T?>`를 S0401로 거부하고(SL 08), schema 표기도 제네릭 안의 `?`를 받지 않는다. 그래서 성공 값 null은 표현하지 않는다.
+     - Awake에서 자기를 파괴 요청한 Actor도 그 handle을 돌려준다. 파괴 대기 객체는 스크립트가 null로 읽으므로(SL 4.3절) SL 05의 "`World.Spawn`은 null을 돌려준다"와 같게 보인다(`if (let a = result.Value)`가 거짓이다).
+- **b3-D4 `PrefabAsset` 노출:** `ROCKS_CLASS(ScriptType)`로 바꾼다. 필드는 노출하지 않는다(값 없음 — `asset_fixture::ScriptPack`과 같다). Prefab 세션에 알린다.
+- **b3-D5 시험(`ScriptPrefab/Tests`):**
+  - 장면: AssetRuntime `ManagerRig`(PrefabEditor `PrefabSpawnLeaseTests`의 LeaseScene처럼 PrefabAsset 쿠킹 패키지를 직접 쓴다)와, ScriptWorld·Prefab Subsystem을 둔 게임 World(`BindManager`)다. session에는 에셋 bridge와 prefab bridge를 차례로 붙인다.
+  - 스크립트는 `Soft<PrefabAsset>` 필드(C++이 에셋 id를 쓴다)를 `try await`로 로드하고 `try World.Spawn(p, at)`을 부른다.
+  - 확인:
+    1. 성공 — Actor가 생기고 위치가 `at`이다.
+    2. hook 실패 — `PrefabHookActor` Awake 실패 → `Error.SpawnFailed`이고 부른 쪽이 `catch`로 계속한다.
+    3. 상주 — 스크립트가 p를 놓고 Collect한 뒤에도 Actor가 살아 있는 동안 prefab이 상주한다.
+    4. bridge 순서 — 에셋 bridge 없이 install하면 실패하고 사유를 남긴다.
+    5. 서술자 — 다른 모양으로 선언한 schema는 링크가 거부한다.
+
+### 29.22 EI4b3 구현(개정 209)
+
+- **ScriptAssets:** `ScriptAssetBridge::LeaseOf(value)`를 더했다. 에셋 값 칸의 lease 포인터이고, 에셋 값이 아니거나 놓인 칸이면 null이다. 포인터는 다음 Collect·runtime 닫힘 전까지 유효하다.
+- **Prefab:** `PrefabAsset`은 `ROCKS_CLASS(ScriptType)`이다(필드는 노출하지 않는다).
+- **ScriptPrefab(새 모듈):**
+  - `ScriptPrefabBridge(ScriptAssetBridge&)`·`Extension()`·`Install`.
+  - `ScriptPrefabSpawnFunctionId{0x53505046, 0x5350415701}`.
+  - 진단 계수 `SpawnCalls()`·`SpawnFailures()`.
+  - install 거부:
+    - 다른 session이면 `InvalidArgument`다.
+    - 에셋 bridge가 같은 session에 먼저 붙지 않았으면 `DependencyFailed`다.
+    - 모두 영어 사유를 남긴다.
+  - bind:
+    - 타입 인자는 `InvalidArgument`다.
+    - 서술자가 `x,x,t>R<x>`가 아니면 `TypeMismatch`다. 사유는 선언 서술자와 구현 서술자다.
+  - call(29.21절 b3-D3 순서):
+    - 창은 Ref 0 수신자·1 prefab, Scalar 0–9 Transform이다. 결과는 Buf Result(Ref 값 1)다.
+    - 부르는 길:
+      1. lease가 없으면 `ContractViolation`이고 Error 로그를 남긴다.
+      2. PrefabWorld가 없으면 `Error.SpawnFailed`이고 Warning을 남긴다.
+      3. `BeginSpawnScope`가 실패하면 `BudgetExceeded` 또는 `ContractViolation` fault다.
+      4. `SpawnPrefab`(지속 Level, at)을 부르고 `EndSpawnScope`로 닫는다.
+    - 결과:
+      - spawn 실패는 Warning(에셋 id·오류·진단 이름)과 `Error.SpawnFailed`다.
+      - 성공은 실효 루트 0번 Actor다.
+  - 반환 타입 정정(b3-D3): `Result<Actor?>`는 Sparks가 S0401로 거부하고 schema 표기도 받지 않는다. 그래서 `Result<Actor>`로 했다. Awake 자기 파괴는 파괴 대기 Actor handle을 돌려주고, 스크립트는 그것을 null로 읽는다.
+- **빌드:** `FoundationTests.Build.cs` — 시험 모듈·의존 목록에 ScriptPrefab, 시험 의존(ScriptRuntime·ScriptWorld·ScriptAssets·SparksCompiler·SparksTestHost·ObjectSerialization·AssetTestFixtures·ContentHashing·WorldBody·WorldTestFixtures), 내부 접근 AssetRuntime.
+- **시험(`ScriptPrefabSpawnTests.cpp`):** 쿠킹 prefab은 둘이다(SubobjectActor, `failAwake` PrefabHookActor — 원형 World에서 인코딩, Cooked 구성 표). 게임 World는 ScriptWorld·Prefab Subsystem(`BindManager`)이다. Maker가 Start에서 `Soft<PrefabAsset>`을 await 로드하고 `World.Spawn(prefab, Transform(Location: vec3(100, 200, 0)))`을 부른다.
+  - `ScriptPrefab_SpawnPlacesActor`:
+    - Spawned 1이고 root 상대 위치가 (100, 200)이다. fault는 없다.
+    - Collect 뒤 에셋 표가 비어도 prefab 패키지는 상주한다(장부 lease).
+  - `ScriptPrefab_HookFailureIsSpawnFailed`: Failed 1, Made null, Warning이 남고 fault는 없다.
+  - `ScriptPrefab_NeedsAssetBridge`: 에셋 bridge 없이는 World 초기화가 실패하고 사유를 남긴다.
+  - `ScriptPrefab_DeclarationShapeChecked`: `Spawn(): Actor?` 선언은 링크가 거부하고 사유에 구현 서술자를 남긴다.
+- **확인:** ScriptPrefab 4, ScriptAssets 28, Prefab 674, SparksBinding 23 — 모두 통과.
+
+### 29.23 EI4b4 상세(개정 210)
+
+- **지금 상태(코드 확인):**
+  - SL은 `Class<T>`에 `Create(): T`만 정한다(03.08). Actor·component 등 참조 타입의 생성은 엔진 API다(03.10). 값으로 고른 클래스의 Actor 생성 API는 SL에 없다.
+  - 스크립트에는 클래스 값 리터럴이 없다. 클래스 값은 엔진 필드·인자·반환(g4c1 — `Class<Base>?`)이나 스크립트 필드(C++·에디터가 쓴다)에서 온다.
+  - World는 `SpawnActor(TypeId, SpawnParams)`(`SpawnParams::At(transform, level)`)를 가진다. 등록된 Actor 파생이 아니거나 abstract면 실패한다.
+  - host는 클래스 slot을 `ScriptHost::ClassOfSlots`로 TypeId로 바꾼다(g4a).
+- **b4-D1 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`:**
+  - UE `UWorld::SpawnActor(UClass*, const FTransform&)`와 Rocks `World::SpawnActor`의 이름을 따른다. `World.Spawn(prefab, at)`과 이름을 나눈 이유는 schema 함수 이름이 겹칠 수 없어서다(오버로드 없음).
+  - 반환은 `World.Spawn`과 같은 `Result<Actor>`다(29.21절 b3-D3). 부른 쪽은 `as?`로 좁힌다.
+  - `type`은 null 없는 `Class<Actor>`다. 스크립트 필드 `Class<Actor>?`는 `if (let k = Kind)`로 풀어 넘긴다.
+- **b4-D2 정의 자리:** ScriptWorld가 내장 지원으로 정의한다. ScriptSession이 runtime을 만들 때 시간 지원과 같은 자리에서 `DefineHostFunction`을 부른다. 새 모듈 의존은 없다.
+  - owner는 `ScriptWorldContext`이고, id는 공개 상수 `ScriptWorldSpawnActorFunctionId`(`ScriptWorld/ScriptSession.h`)다.
+  - 엔진 schema 생성기가 생기면 이 정의를 schema에 싣는다(b-D2와 같다).
+- **b4-D3 순서(b3-D3과 같은 모양):**
+  1. bind: 타입 인자를 거부한다. 서술자가 `x,zs1,t>R<x>`가 아니면 링크를 거부하고 사유를 남긴다.
+  2. 창에서 클래스 slot과 `at`을 먼저 읽는다. `ClassOfSlots`가 실패(번호 0·표 밖)하면 `ContractViolation` fault다.
+  3. session이 묶인 World가 없으면 `ContractViolation`이다. 스크립트 실행은 묶인 World 안에서만 일어난다.
+  4. spawn 범위를 연다(상한 → `BudgetExceeded`).
+  5. `World::SpawnActor(type, SpawnParams::At(at))`를 부른다(지속 Level).
+  6. 범위를 닫는다.
+  7. 결과를 쓴다:
+     - 실패는 `Error.SpawnFailed`다. Warning 한 줄에 클래스·오류를 남긴다. Awake·Enable fault, abstract·미등록 클래스도 같은 길이다.
+     - 성공은 그 Actor다. Awake 자기 파괴도 handle을 돌려주고 스크립트는 null로 읽는다.
+- **b4-D4 `Class<T>.Create()`(b5)와의 관계:** Actor 파생 T의 `Create`는 b5에서 거부하는 쪽으로 정한다. Actor는 World가 소유하므로 위치가 필요하고 `World.SpawnActor`로 만든다. `Create`의 소유·허용 T는 b5 상세에서 정한다.
+- **b4-D5 시험(ScriptWorld `ScriptWorldSpawnActorTests.cpp`):** 손 schema에 `World.SpawnActor`와 `Error`를 선언한다. Maker의 `Kind: Class<Actor>?` 필드는 C++이 쓴다. 확인할 것:
+  1. 스크립트 클래스 — Awake·Enable이 반환 전에 돈다(값 11).
+  2. 엔진 클래스(`SubobjectActor`) — root 상대 위치가 `at`이다.
+  3. Awake fault — `Error.SpawnFailed`이고 fault는 생성된 객체의 것 하나다.
+  4. 서술자가 다른 선언 — 링크가 거부한다.
+
+### 29.24 EI4b4 구현(개정 211)
+
+- **ScriptWorld:**
+  - 공개 상수 `ScriptWorldSpawnActorFunctionId{0x53575341, 0x5350415701}`(`ScriptSession.h`)를 더했다.
+  - 내장 지원 `detail::InstallSpawnSupport`(`ScriptSessionSpawn.h/.cpp`)를 더했다. `BindWorld`가 시간 지원 바로 뒤, 모듈 등록 전에 정의한다. 실패하면 Error 로그를 남기고 BindWorld가 실패한다.
+  - bind: 타입 인자는 `InvalidArgument`다. 서술자가 `x,zs1,t>R<x>`가 아니면 `TypeMismatch`이고, 사유에 선언 서술자와 구현 서술자를 남긴다.
+  - call(29.23절 b4-D3):
+    - 창은 Scalar 0 클래스 번호, 1–10 Transform이다. 결과는 Buf Result다.
+    - 계약 위반 fault(`ContractViolation`):
+      - `ClassOfSlots` 실패나 null 클래스
+      - 묶인 World·runtime이 없음
+      - 범위 닫기 실패
+    - spawn 범위 상한은 `BudgetExceeded` fault다.
+    - `World::SpawnActor(type, SpawnParams::At(at))`가 실패하거나 ToVm이 실패하면 Warning(클래스·오류)과 `Error.SpawnFailed`다.
+    - 성공은 그 Actor다.
+- **시험(`ScriptWorldSpawnActorTests.cpp` — Maker의 `Kind: Class<Actor>?`를 C++이 쓰고 Start가 `World.SpawnActor(chosen, Transform(Location: vec3(100, 200, 0)))`):**
+  - `ScriptWorldSpawnActor_ScriptClassRunsNested`: Crate의 Awake·Enable이 반환 전에 돈다(Seen 11).
+  - `ScriptWorldSpawnActor_EngineClassPlacedAt`: `SubobjectActor` root 상대 위치가 (100, 200)이다.
+  - `ScriptWorldSpawnActor_AwakeFaultIsSpawnFailed`: Failed 1, Made null, fault 1, Warning이 남는다.
+  - `ScriptWorldSpawnActor_DeclarationShapeChecked`: 다른 모양 선언은 World 초기화(링크)가 실패하고 사유를 남긴다.
+- **확인:** ScriptWorldSpawnActor 4, Script 288 — 모두 통과.

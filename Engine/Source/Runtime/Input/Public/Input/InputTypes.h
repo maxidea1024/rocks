@@ -130,6 +130,9 @@ enum class Key : uint8 {
     // 모바일 뒤로 가기(Android AKEYCODE_BACK, UE EKeys::Android_Back). 앱을 끝내지 않고 키
     // 이벤트로만 온다(Docs/Design/TouchInput.ko.md 4.2절).
     Back,
+    // Pause 키다(UE EKeys::Pause — Win64 VK_PAUSE, Android AKEYCODE_BREAK, iOS HID 0x48, Mac은
+    // 없다). 앞 값이 바뀌지 않게 끝에 둔다(Docs/Design/RocksStrata 35.14절 1).
+    Pause,
     Count
 };
 

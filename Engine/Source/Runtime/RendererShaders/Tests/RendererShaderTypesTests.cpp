@@ -487,9 +487,9 @@ TEST(RendererShaders_MaterialFilterTable) {
                                       MaterialDomain::DeferredDecal};
     const BlendMode blends[] = {BlendMode::Opaque, BlendMode::Masked, BlendMode::Translucent,
                                 BlendMode::Additive};
-    // RS1d(24.5절)부터 Unlit·DefaultLit, RS9a1(32.3절)부터 GBuffer D 모델 넷을 지원한다 — Hair가
-    // 섞이면 지원하지 않는다. GBuffer D 모델은 MRT 4 형식(GLES)에서 GBuffer 타입을 컴파일하지
-    // 않는다.
+    // RS1d(24.5절)부터 Unlit·DefaultLit, RS9a1(32.3절)부터 GBuffer D 모델(RS9b5a Eye·RS9c
+    // Hair까지)을 지원한다 — SingleLayerWater가 섞이면 지원하지 않는다. GBuffer D 모델은 MRT 4
+    // 형식(GLES)에서 GBuffer 타입을 컴파일하지 않는다.
     const uint32 shadingModels[] = {0u,
                                     Bit(ShadingModel::Unlit),
                                     Bit(ShadingModel::DefaultLit),
@@ -499,10 +499,13 @@ TEST(RendererShaders_MaterialFilterTable) {
                                     Bit(ShadingModel::ClearCoat) | Bit(ShadingModel::Cloth) |
                                         Bit(ShadingModel::TwoSidedFoliage),
                                     Bit(ShadingModel::Hair),
-                                    Bit(ShadingModel::DefaultLit) | Bit(ShadingModel::Hair)};
+                                    Bit(ShadingModel::SingleLayerWater),
+                                    Bit(ShadingModel::DefaultLit) |
+                                        Bit(ShadingModel::SingleLayerWater)};
     const uint32 supportedModels = Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit) |
                                    Bit(ShadingModel::Subsurface) | Bit(ShadingModel::ClearCoat) |
-                                   Bit(ShadingModel::TwoSidedFoliage) | Bit(ShadingModel::Cloth);
+                                   Bit(ShadingModel::TwoSidedFoliage) | Bit(ShadingModel::Cloth) |
+                                   Bit(ShadingModel::Hair);
     const uint32 customDataModels =
         supportedModels & ~(Bit(ShadingModel::Unlit) | Bit(ShadingModel::DefaultLit));
     const MaterialCapabilityTier tiers[] = {
@@ -615,7 +618,7 @@ TEST(RendererShaders_MaterialFilterTable) {
         }
     }
 
-    CHECK(checked == 5u * 3u * 4u * 9u * 3u * 32u);
+    CHECK(checked == 5u * 3u * 4u * 10u * 3u * 32u);
     // 형식 조건의 두 갈래가 모두 표에 있다: GLES는 MRT 4(D 모델 GBuffer 없음), 나머지는 MRT 8.
     CHECK(formats[4].limits.renderTargets < render::GBufferPassTargetsWithCustomData &&
           formats[0].limits.renderTargets >= render::GBufferPassTargetsWithCustomData);

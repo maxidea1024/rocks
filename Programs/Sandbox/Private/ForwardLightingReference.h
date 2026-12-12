@@ -137,6 +137,16 @@ double ReferenceLuminance(const rocks::Vec3d& linearRgb) noexcept;
 rocks::Vec2d ReferenceOctahedralCode(const rocks::Vec3d& unit) noexcept;
 rocks::Vec3d ReferenceOctahedralDecode(const rocks::Vec2d& code) noexcept;
 
+// Hair BSDF(32.11절 RS9c — 셰이더 Shading/HairShading.rsh HairShading)다. N은 hair tangent, shadow는 SSS
+// 그림자, backlit은 입력 Backlit, area는 lobe 폭 더함이다. 표면은 표면 규칙을 거친 값이다.
+rocks::Vec3d ReferenceHairShading(const ReferenceSurface& surface, const rocks::Vec3d& L,
+                                  const rocks::Vec3d& V, const rocks::Vec3d& N, double shadow,
+                                  double backlit, double area) noexcept;
+
+// Hair sky 확산 색(셰이더 HairEnvDiffuseColor — UE EvaluateEnvHair)과 SH 조회 방향이다.
+rocks::Vec3d ReferenceHairEnvDiffuseColor(const ReferenceSurface& surface, const rocks::Vec3d& V,
+                                          const rocks::Vec3d& N, rocks::Vec3d& lookup) noexcept;
+
 // 홍채 법선 설정의 차이 코드((oct(법선) − oct(픽셀 법선)) × 0.5 + 128/255)와 해독(셰이더
 // IrisNormal.rsh)이다.
 rocks::Vec2d ReferenceIrisNormalCode(const rocks::Vec3d& normal,

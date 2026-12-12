@@ -198,7 +198,8 @@ TEST(GBufferEncoding_CustomData) {
                               model == static_cast<uint32>(ShadingModel::SubsurfaceProfile) ||
                               model == static_cast<uint32>(ShadingModel::TwoSidedFoliage) ||
                               model == static_cast<uint32>(ShadingModel::Cloth) ||
-                              model == static_cast<uint32>(ShadingModel::Eye);
+                              model == static_cast<uint32>(ShadingModel::Eye) ||
+                              model == static_cast<uint32>(ShadingModel::Hair);
         CHECK(render::ShadingModelUsesGBufferD(model) == expected);
     }
 
@@ -318,6 +319,26 @@ TEST(GBufferEncoding_Eye) {
     CHECK(clamped.customData0 == 1.0f && clamped.customData1 == 0.0f);
     const GBufferTexels clampedTexels = EncodeGBuffer(clamped, {});
     CHECK(clampedTexels.d[3] == 0 && clampedTexels.b[0] == 0);
+}
+
+// Hair D(32.11절 RS9c — UE ShadingModelsMaterial.ush:132–137): xy = oct(법선) × 0.5 + 0.5, z =
+// Backlit, w = 0. 해독은 Backlit만 되돌린다. 표면 규칙은 Backlit을 [0, 1]로 자른다.
+TEST(GBufferEncoding_Hair) {
+    GBufferSurface hair = Lit(Vec3(0.0f, 0.0f, 1.0f));
+    hair.shadingModel = static_cast<uint32>(ShadingModel::Hair);
+    hair.customData0 = 0.5f;
+    GBufferTexels texels = EncodeGBuffer(render::ApplyShadingModelSurfaceRules(hair), {});
+    CHECK(texels.d[0] == 128 && texels.d[1] == 128 && texels.d[2] == 128 && texels.d[3] == 0);
+    CHECK(math::Abs(DecodeGBuffer(texels, {}).customData0 - 0.5f) <= ByteHalfStep);
+    // 법선 (1, 0, 0)은 oct (1, 0) → (255, 128), 아래 반구 (0, 0, −1)은 접혀 (1, 1) → (255, 255)다.
+    hair.normal = Vec3(1.0f, 0.0f, 0.0f);
+    texels = EncodeGBuffer(hair, {});
+    CHECK(texels.d[0] == 255 && texels.d[1] == 128);
+    hair.normal = Vec3(0.0f, 0.0f, -1.0f);
+    texels = EncodeGBuffer(hair, {});
+    CHECK(texels.d[0] == 255 && texels.d[1] == 255);
+    hair.customData0 = 2.0f;
+    CHECK(render::ApplyShadingModelSurfaceRules(hair).customData0 == 1.0f);
 }
 
 // Eye 홍채 법선 설정(32.10.4절 RS9b5b — UE IRIS_NORMAL): B r·g = caustic 코드, D g·b = 홍채

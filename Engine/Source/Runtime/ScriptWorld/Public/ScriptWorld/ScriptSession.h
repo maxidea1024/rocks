@@ -27,6 +27,13 @@ enum class ScriptWorldEnd : uint8 {
 
 class ScriptSession;
 
+// 내장 host 정의 엔진 함수 `World.SpawnActor(type: Class<Actor>, at: Transform): Result<Actor>`의
+// schema 함수 ID다(Docs/Design/ScriptRuntime/25-EI4-Plan.ko.md 29.23절 b4-D2 — schema의 World 문맥
+// 타입이 이 ID로 선언한다, effects spawn). 값으로 고른 Actor 클래스를 at에 만들고 새 Actor의
+// Awake·Enable은 부른 조각 안에서 중첩으로 돈다. 실패(abstract·미등록 클래스, Awake·Enable fault
+// 포함)는 `Error.SpawnFailed`와 원인 Warning이다.
+inline constexpr Guid ScriptWorldSpawnActorFunctionId{0x53575341ull, 0x5350415701ull};
+
 // ScriptSession이 runtime을 만들 때 공급자를 넣는 확장이다(Docs/Design/ScriptRuntime/
 // 20-EI5c.ko.md 24.5절 c2-D3 — 입력·CVar 등 시스템 bridge가 리터럴 공급자·host 언어 함수·host 값
 // 종류를 등록한다). install은 runtime 생성 직후·모듈 등록 전에 불리고, 실패하면 reason(영어 한

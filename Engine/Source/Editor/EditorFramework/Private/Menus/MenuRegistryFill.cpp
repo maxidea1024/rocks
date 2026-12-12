@@ -271,12 +271,16 @@ Result<void> MenuRegistry::FillToolBar(StringView menu, ui::ToolBarBuilder& buil
             }
 
             if (entry->kind == MenuEntryKind::Command) {
-                // 채우기 문맥의 목록(매핑된 것 먼저 — UE GetActionForCommand)에서 찾고, 없으면
-                // 툴바 빌더 자기 목록이다. 둘 다 없는 id는 툴바 전체를 실패시키므로 그 항목만
-                // 뺀다(25.5절 4).
+                // 매핑된 목록이 먼저다(UE GetActionForCommand): 채우기 문맥에서 매핑된 것 → 툴바
+                // 빌더 자기 목록에 매핑된 것 → 정의만 있는 것(문맥 먼저, 항목은 꺼진 채 보인다).
+                // 둘 다 없는 id는 툴바 전체를 실패시키므로 그 항목만 뺀다(25.5절 4).
                 const ui::CommandList* commands = context.FindCommands(entry->command);
-                if (commands == nullptr) {
-                    commands = builder.Commands();
+                const ui::CommandList* own = builder.Commands();
+                const bool contextMapped =
+                    commands != nullptr && commands->IsMapped(entry->command);
+                if (!contextMapped && own != nullptr &&
+                    (commands == nullptr || own->IsMapped(entry->command))) {
+                    commands = own;
                 }
 
                 if (commands == nullptr ||

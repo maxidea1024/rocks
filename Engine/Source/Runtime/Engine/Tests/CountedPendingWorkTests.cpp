@@ -171,34 +171,71 @@ TEST(PendingWork_CountedShutdownCancelsAndWaits) {
     REQUIRE(registry.Unregister(fixture.work));
 }
 
-// Engine은 엔진 묶음 동안 등록소를 호스트 서비스로 올린다. 같은 로더의 둘째 Engine은 올리지 않고,
-// 올린 Engine이 끝나면 서비스가 사라진다.
-TEST(PendingWork_EngineOffersRegistryAsHostService) {
+// 등록소는 엔진 묶음의 Engine 모듈이 호스트 서비스로 올린다(Docs/Design/ProgressReporting 8장).
+// 같은 로더의 Engine은 모두 같은 등록소를 보고, 먼저 끝난 Engine은 등록소를 닫지 않으며, 묶음의
+// 마지막 Engine이 끝나면 서비스가 사라진다.
+TEST(PendingWork_EngineGroupOffersOneRegistry) {
     SystemAllocator allocator;
     ModuleLoader& modules = test::ProcessModules();
     CHECK(modules.Services().Find<PendingWorkRegistry>() == nullptr);
     EngineConfig config;
     config.modules = &modules;
+    Fixture fixture(allocator);
+    REQUIRE(fixture.ready);
+    CountedPendingWork& work = fixture.work;
     {
         Engine first(allocator);
         Engine second(allocator);
+        CHECK(first.PendingWork() == nullptr);
         REQUIRE(first.Initialize(config));
-        CHECK(modules.Services().Find<PendingWorkRegistry>() == &first.PendingWork());
+        PendingWorkRegistry* registry = modules.Services().Find<PendingWorkRegistry>();
+        REQUIRE(registry != nullptr);
+        CHECK(first.PendingWork() == registry);
         REQUIRE(second.Initialize(config));
-        CHECK(modules.Services().Find<PendingWorkRegistry>() == &first.PendingWork());
+        CHECK(second.PendingWork() == registry);
+        REQUIRE(registry->Register(work));
         REQUIRE(first.Shutdown());
-        CHECK(modules.Services().Find<PendingWorkRegistry>() == nullptr);
+        CHECK(first.PendingWork() == nullptr);
+        // 먼저 끝난 Engine은 남은 Engine의 source를 닫지 않는다.
+        CHECK(modules.Services().Find<PendingWorkRegistry>() == registry);
+        CHECK(!work.Token().IsCancellationRequested());
+        REQUIRE(second.RunFrame());
+        REQUIRE(registry->Unregister(work));
         REQUIRE(second.Shutdown());
     }
 
     CHECK(modules.Services().Find<PendingWorkRegistry>() == nullptr);
+}
+
+// 호스트가 Engine보다 먼저 엔진 묶음을 쥐면(Rocks Strata 셸) 모듈 Startup 때 이미 등록소가 있고,
+// Engine 종료는 등록소를 닫지 않는다. 호스트가 묶음을 놓으면 서비스가 사라진다.
+TEST(PendingWork_HostHeldEngineGroupKeepsRegistry) {
+    SystemAllocator allocator;
+    ModuleLoader& modules = test::ProcessModules();
+    REQUIRE(modules.StartEngineGroup().IsOk());
+    PendingWorkRegistry* registry = modules.Services().Find<PendingWorkRegistry>();
+    REQUIRE(registry != nullptr);
+    Fixture fixture(allocator);
+    REQUIRE(fixture.ready);
+    CountedPendingWork& work = fixture.work;
+    REQUIRE(registry->Register(work));
     {
+        EngineConfig config;
+        config.modules = &modules;
         Engine engine(allocator);
         REQUIRE(engine.Initialize(config));
-        CHECK(modules.Services().Find<PendingWorkRegistry>() == &engine.PendingWork());
+        CHECK(engine.PendingWork() == registry);
         REQUIRE(engine.Shutdown());
     }
 
+    CHECK(modules.Services().Find<PendingWorkRegistry>() == registry);
+    CHECK(!work.Token().IsCancellationRequested());
+    CountedPendingWork later;
+    REQUIRE(later.Initialize(allocator, TexturesName, Text::FromValue("Textures")));
+    REQUIRE(registry->Register(later));
+    REQUIRE(registry->Unregister(later));
+    REQUIRE(registry->Unregister(work));
+    modules.ShutdownEngineGroup();
     CHECK(modules.Services().Find<PendingWorkRegistry>() == nullptr);
 }
 

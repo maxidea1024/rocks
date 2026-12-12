@@ -57,12 +57,37 @@ private:
     NativeTag* next_ = nullptr;
 };
 
-// 등록된 모든 NativeTag의 번호를 dictionary에서 찾아 채우고 결합 상태로 둔다. 사전에 없는 선언은
-// 0과 오류 로그이고 그 수를 돌려준다. dictionary는 UnbindNativeTags까지 살아야 한다.
-ROCKS_TAGS_API uint32 BindNativeTags(const TagDictionary& dictionary) noexcept;
+// 최대로 함께 결합할 수 있는 사전 수다(한 프로세스의 Engine 수 — Docs/Design/TagDictionary.ko.md
+// 7절).
+inline constexpr uint32 MaxBoundTagDictionaries = 8;
 
-// dictionary에 결합된 상태면 결합을 풀고 모든 번호를 0으로 되돌린다(사전 파괴 전). 다른 사전이
-// 결합되어 있으면 아무것도 하지 않는다(엔진이 여럿이면 마지막에 결합한 사전이 남는다).
+// BindNativeTags 결과다.
+struct NativeTagBindReport {
+    // 사전에 없는 선언 수다(번호 0과 Error 로그 — 결합은 된다).
+    uint32 missing = 0;
+    // 이미 결합한 사전과 번호가 다른 선언 수다(태그마다 Error 로그 — 0이 아니면 결합하지 않는다).
+    uint32 mismatched = 0;
+    // dictionary가 결합 목록에 있다(이미 있던 경우 포함).
+    bool bound = false;
+};
+
+// dictionary를 결합 목록에 더한다. 번호는 프로세스에 하나이므로 처음 결합한 사전이 모든 NativeTag의
+// 번호를 채우고(사전에 없는 선언은 0과 Error 로그 — missing), 둘째부터는 같은 이름이 같은 번호인지
+// 확인해 하나라도 다르면 태그마다 Error 로그 뒤 결합하지 않는다(mismatched, bound 거짓 — 번호를
+// 바꾸지 않는다). 이미 결합한 사전이면 아무 일도 하지 않고 bound만 참이다. 목록이 차면
+// (MaxBoundTagDictionaries) Error 로그 뒤 결합하지 않는다. 결합하지 못한 사전으로 Engine을 돌리면
+// C++ 태그 비교가 틀리므로 Engine::Initialize는 bound가 거짓이면 실패한다. dictionary는
+// UnbindNativeTags까지 살아야 한다.
+//
+// 사용 예(Engine::Initialize·Shutdown):
+//   if (!BindNativeTags(*tags_).bound) { ... 초기화 실패 ... }
+//   ...
+//   UnbindNativeTags(*tags_);
+ROCKS_TAGS_API NativeTagBindReport BindNativeTags(const TagDictionary& dictionary) noexcept;
+
+// dictionary를 결합 목록에서 뺀다(사전 파괴 전). 결합한 사전은 모두 같은 번호이므로 남은 사전이
+// 있으면 번호를 그대로 두고, 마지막 사전이 빠지면 모든 번호를 0으로 되돌린다. 결합하지 않은
+// 사전이면 아무것도 하지 않는다.
 ROCKS_TAGS_API void UnbindNativeTags(const TagDictionary& dictionary) noexcept;
 
 } // namespace rocks::tags
