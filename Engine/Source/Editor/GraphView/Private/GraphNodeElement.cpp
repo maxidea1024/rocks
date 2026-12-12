@@ -165,7 +165,9 @@ Result<void> GraphNodeElement::SetContent(GraphNodeContent&& content,
     }
 
     if (!issue.IsEmpty()) {
-        auto made = MakeLabel(issue, style_.pinFont, style_.issueTextColor);
+        // 경고 줄(노랑)은 어두운 글자다(GD-V34 — 줄 색 고르기와 같은 조건).
+        auto made = MakeLabel(issue, style_.pinFont,
+                              IssueIsWarning() ? style_.warningTextColor : style_.errorTextColor);
         if (!made) {
             return Result<void>::Failure(made.Error());
         }
@@ -312,6 +314,11 @@ bool GraphNodeElement::BubbleShown() const noexcept {
     return bubbleLabel_ && content_.bubbleVisible && detail_ >= GraphDetail::Medium;
 }
 
+bool GraphNodeElement::IssueIsWarning() const noexcept {
+    return content_.issue == GraphNodeIssue::None && content_.marked &&
+           content_.markSeverity != nodegraph::GraphDiagnosticSeverity::Error;
+}
+
 float GraphNodeElement::TopOverhang() const noexcept {
     if (!BubbleShown()) {
         return 0.0f;
@@ -438,10 +445,10 @@ Result<void> GraphNodeElement::Arrange(const ui::Geometry& geometry) noexcept {
     return Result<void>::Success();
 }
 
-Result<void> GraphNodeElement::PaintPin(ui::PaintList& list, int32 layer,
-                                        const ui::Geometry& geometry,
-                                        const GraphNodePinContent& pin,
-                                        const GraphPinRowLayout& row, bool dimmed) const noexcept {
+Result<void>
+GraphNodeElement::PaintPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
+                           const GraphNodePinContent& pin, const GraphPinRowLayout& row,
+                           nodegraph::PinDirection direction, bool dimmed) const noexcept {
     LinearColor color =
         content_.disabled ? WithAlpha(pin.color, style_.disabledPinIconAlpha) : pin.color;
     if (dimmed) {
@@ -480,11 +487,15 @@ Result<void> GraphNodeElement::PaintPin(ui::PaintList& list, int32 layer,
         return list.TryAddLines(geometry, Span<const Vec2>(points), line, layer);
     }
 
-    // 데이터 핀: 높이만 한 원과 오른쪽 작은 화살표(UE VariantA).
-    const float diameter = math::Min(icon.Size().x, icon.Size().y);
+    // 데이터 핀: 원 하나다(GD-V33). 원은 연결선 끝점 쪽 가장자리(입력 왼쪽·출력 오른쪽)에 붙어
+    // 선이 원에 닿는다.
+    const float diameter =
+        math::Min(style_.dataPinDiameter, math::Min(icon.Size().x, icon.Size().y));
     const float middle = icon.Center().y;
-    const Box2<float> circle({icon.min.x, middle - diameter * 0.5f},
-                             {icon.min.x + diameter, middle + diameter * 0.5f});
+    const float left =
+        direction == nodegraph::PinDirection::Output ? icon.max.x - diameter : icon.min.x;
+    const Box2<float> circle({left, middle - diameter * 0.5f},
+                             {left + diameter, middle + diameter * 0.5f});
     const ui::Brush brush = pin.connected ? ui::Brush::PillBox(color)
                                           : ui::Brush::PillBox(LinearColor{0, 0, 0, 0}, color,
                                                                style_.disconnectedRingThickness);
@@ -494,17 +505,7 @@ Result<void> GraphNodeElement::PaintPin(ui::PaintList& list, int32 layer,
         return painted;
     }
 
-    const Vec2 arrow = style_.dataPinArrowSize;
-    const float arrowRight = icon.max.x;
-    const float arrowLeft = math::Max(circle.max.x, arrowRight - arrow.x);
-    if (arrowRight <= arrowLeft) {
-        return Result<void>::Success();
-    }
-
-    const Vec2 triangle[] = {{arrowLeft, middle - arrow.y * 0.5f},
-                             {arrowRight, middle},
-                             {arrowLeft, middle + arrow.y * 0.5f}};
-    return list.TryAddTriangles(geometry, Span<const Vec2>(triangle), color, layer);
+    return Result<void>::Success();
 }
 
 Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
@@ -520,7 +521,7 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
 
     // 선택 노드는 노드 층의 공통 그림자 대신 자기 그림자와 선택 테두리를 그린다(NG5c — 선택 노드가
     // 위에 그려지므로 그림자도 함께 위로 온다). 그림자·테두리는 LowestDetail에서도 그린다(GD-V17).
-    if (selected_) {
+    if (selected_ && style_.shadowSize > 0.0f) {
         ui::PaintBoxShadow shadow;
         shadow.blur = style_.shadowSize;
         shadow.color = style_.shadowColor;
@@ -529,7 +530,9 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
             !painted) {
             return painted;
         }
+    }
 
+    if (selected_) {
         // 외곽선은 상자 안쪽으로 그려지므로 상자를 간격 + 두께만큼 넓힌다.
         const float spread = style_.selectionOutlineGap + style_.selectionOutlineWidth;
         const float corner = radius + spread;
@@ -552,9 +555,11 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
         const Box2<float> bubble({0.0f, -style_.bubbleGap - pad * 2.0f - text.y},
                                  {text.x + pad * 2.0f, -style_.bubbleGap});
         const float corner = style_.bubbleCornerRadius;
-        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, bubble),
-                                            FillBrush({corner, corner, corner, corner}),
-                                            style_.bubbleColor, layer);
+        const ui::Brush brush =
+            ui::Brush::RoundedBox(style_.bubbleColor, Vec4{corner, corner, corner, corner},
+                                  style_.bubbleBorderColor, style_.bubbleBorderWidth);
+        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, bubble), brush,
+                                            LinearColor{1, 1, 1, 1}, layer);
             !painted) {
             return painted;
         }
@@ -569,32 +574,25 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
         return painted;
     }
 
-    // 제목 색 칸: 왼쪽 제목색에서 오른쪽으로 옅어진다(Lowest는 단색 막대 — 글자 대신).
-    const LinearColor title =
-        disabled ? content_.titleColor * style_.disabledTitleColorScale : content_.titleColor;
+    // 제목 칸: 도메인 제목색을 어둡게 한 단색이다(GD-V31 — 그라데이션 없음, Lowest도 같은 칸이
+    // 글자 대신이다).
+    const float scale = style_.titleColorScale;
+    const LinearColor base = content_.titleColor;
+    const LinearColor flat{base.r * scale, base.g * scale, base.b * scale, base.a};
+    const LinearColor title = disabled ? flat * style_.disabledTitleColorScale : flat;
     const Vec4 topCorners{radius, radius, 0.0f, 0.0f};
-    const ui::Geometry titleGeometry = BoxGeometry(geometry, layout_.title);
-    if (detail_ == GraphDetail::Lowest) {
-        if (auto painted = list.TryAddBrush(titleGeometry, FillBrush(topCorners), title, layer);
-            !painted) {
-            return painted;
-        }
-    } else {
-        const ui::GradientStop stops[] = {{0.0f, title},
-                                          {1.0f, WithAlpha(title, style_.titleSpillEndAlpha)}};
-        if (auto painted = list.TryAddGradient(titleGeometry, Span<const ui::GradientStop>(stops),
-                                               ui::GradientAxis::Horizontal, topCorners, layer);
-            !painted) {
-            return painted;
-        }
+    if (auto painted = list.TryAddBrush(BoxGeometry(geometry, layout_.title), FillBrush(topCorners),
+                                        title, layer);
+        !painted) {
+        return painted;
     }
 
     // 핀 그림.
     for (usize index = 0; index < content_.inputs.Size() && index < layout_.inputs.Size();
          ++index) {
-        if (auto painted =
-                PaintPin(list, layer, geometry, content_.inputs[index], layout_.inputs[index],
-                         PinDimmed(nodegraph::PinDirection::Input, index));
+        if (auto painted = PaintPin(list, layer, geometry, content_.inputs[index],
+                                    layout_.inputs[index], nodegraph::PinDirection::Input,
+                                    PinDimmed(nodegraph::PinDirection::Input, index));
             !painted) {
             return painted;
         }
@@ -602,18 +600,24 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
 
     for (usize index = 0; index < content_.outputs.Size() && index < layout_.outputs.Size();
          ++index) {
-        if (auto painted =
-                PaintPin(list, layer, geometry, content_.outputs[index], layout_.outputs[index],
-                         PinDimmed(nodegraph::PinDirection::Output, index));
+        if (auto painted = PaintPin(list, layer, geometry, content_.outputs[index],
+                                    layout_.outputs[index], nodegraph::PinDirection::Output,
+                                    PinDimmed(nodegraph::PinDirection::Output, index));
             !painted) {
             return painted;
         }
     }
 
-    // 비활성 띠.
+    // 비활성 띠: 맨 아래 줄(오류 줄·고급 화살표 줄 없음)이면 본문 아래 모서리를 따라 둥글게 한다 —
+    // 띠는 좌우 여백만큼 안쪽이라 반경도 그만큼 줄인다(GD-V34).
     if (layout_.hasBanner) {
-        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, layout_.banner), FillBrush({}),
-                                            style_.disabledBannerColor, layer);
+        const float bannerRadius = math::Max(radius - style_.bannerHorizontalPadding, 0.0f);
+        const Vec4 bannerCorners = layout_.hasError || layout_.hasAdvancedArrow
+                                       ? Vec4{}
+                                       : Vec4{0.0f, 0.0f, bannerRadius, bannerRadius};
+        if (auto painted =
+                list.TryAddBrush(BoxGeometry(geometry, layout_.banner), FillBrush(bannerCorners),
+                                 style_.disabledBannerColor, layer);
             !painted) {
             return painted;
         }
@@ -621,11 +625,25 @@ Result<void> GraphNodeElement::OnPaint(ui::PaintList& list, int32 layer) const n
 
     // 오류 줄(핀 목록 문제·오류 표지는 빨강, 경고 표지는 노랑).
     if (layout_.hasError) {
-        const bool warning = content_.issue == GraphNodeIssue::None && content_.marked &&
-                             content_.markSeverity != nodegraph::GraphDiagnosticSeverity::Error;
-        const LinearColor row = warning ? style_.warningRowColor : style_.errorRowColor;
-        if (auto painted =
-                list.TryAddBrush(BoxGeometry(geometry, layout_.error), FillBrush({}), row, layer);
+        const LinearColor row = IssueIsWarning() ? style_.warningRowColor : style_.errorRowColor;
+        // 맨 아래 줄이면 본문처럼 아래 모서리를 둥글게 한다(GD-V34).
+        const Vec4 corners = layout_.hasAdvancedArrow ? Vec4{} : Vec4{0.0f, 0.0f, radius, radius};
+        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, layout_.error),
+                                            FillBrush(corners), row, layer);
+            !painted) {
+            return painted;
+        }
+    }
+
+    // 테두리는 제목 칸·아래 줄 위에 그린다(안쪽으로 그려지는 외곽선 — GD-V31).
+    if (style_.bodyBorderWidth > 0.0f) {
+        const LinearColor border = disabled
+                                       ? WithAlpha(style_.bodyBorderColor, style_.disabledBodyAlpha)
+                                       : style_.bodyBorderColor;
+        const ui::Brush outline = ui::Brush::RoundedBox(LinearColor{0, 0, 0, 0}, allCorners, border,
+                                                        style_.bodyBorderWidth);
+        if (auto painted = list.TryAddBrush(BoxGeometry(geometry, Box2<float>({0, 0}, size)),
+                                            outline, LinearColor{1, 1, 1, 1}, layer);
             !painted) {
             return painted;
         }

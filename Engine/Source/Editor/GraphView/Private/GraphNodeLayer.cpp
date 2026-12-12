@@ -182,7 +182,7 @@ Result<void> GraphNodeLayer::Arrange(const ui::Geometry& geometry) noexcept {
 Result<void> GraphNodeLayer::OnPaint(ui::PaintList& list, int32 layer) const noexcept {
     // 선택되지 않은 노드 그림자를 모든 노드 본문보다 먼저 그린다(GD-V17). LowestDetail은 그림자를
     // 끈다(GD-V7).
-    if (view_.Detail() == GraphDetail::Lowest) {
+    if (view_.Detail() == GraphDetail::Lowest || style_.shadowSize <= 0.0f) {
         return Result<void>::Success();
     }
 

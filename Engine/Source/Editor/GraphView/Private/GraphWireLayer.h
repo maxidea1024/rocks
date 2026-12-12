@@ -106,6 +106,14 @@ public:
         return previews_[index].wire;
     }
 
+    // 연결선 모양과 확대 배율이다(캔버스가 배치에서 준다 — GD-V36). 바뀌면 다시 그린다(선분은
+    // 그리기에서 모양을 비교해 다시 나눈다).
+    void SetWireForm(const GraphWireForm& form) noexcept;
+
+    const GraphWireForm& WireForm() const noexcept {
+        return form_;
+    }
+
     // 선분을 다시 나눈 횟수다(WirePainter::BuildCount).
     uint64 SegmentBuildCount() const noexcept {
         return painter_.BuildCount();
@@ -135,6 +143,7 @@ private:
     mutable WirePainter painter_;
     Allocator& allocator_;
     GraphWireEmphasis emphasis_;
+    GraphWireForm form_;
     float darkFraction_ = 0.0f;
     // 강조 대상이 바뀐 프레임 시각(초)이다.
     double hoverStart_ = 0.0;

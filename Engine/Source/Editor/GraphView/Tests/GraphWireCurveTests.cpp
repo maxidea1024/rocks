@@ -4,8 +4,9 @@
 #include <GraphView/GraphWireCurve.h>
 #include <TestSupport/Test.h>
 
-// 연결선 곡선 시험이다(Docs/Design/NodeGraph 11.4절 NG5b2 WirePainter): 접선 식(앞·뒤·자르기·방향
-// 인자), 분할 평탄도·끝점 일치, bbox, hover(위·가까움·먼 점·bbox 밖·가까운 끝).
+// 연결선 곡선 시험이다(Docs/Design/NodeGraph 11.4절 NG5b2 WirePainter·NG5b4 GD-V36): 접선 식(앞·
+// 뒤·자르기·방향 인자), 분할 평탄도·끝점 일치, bbox, hover(위·가까움·먼 점·bbox 밖·가까운 끝),
+// 꺾은선(네 점·방향·배율, 상자, 둥근 꺾임 점·반경 줄임, hover, 길이 비율 점).
 
 using namespace rocks;
 
@@ -13,11 +14,15 @@ namespace graph_wire_curve_tests_file {
 
 using editor::ComputeWireBounds;
 using editor::ComputeWireCurve;
+using editor::ComputeWireLine;
+using editor::ComputeWirePath;
 using editor::ComputeWireTangent;
 using editor::EvaluateWireCurve;
 using editor::FlattenWireCurve;
 using editor::GraphWireCurve;
+using editor::GraphWireForm;
 using editor::GraphWireHover;
+using editor::GraphWireShape;
 using editor::TestWireHover;
 using nodegraph::PinDirection;
 
@@ -142,6 +147,116 @@ TEST(GraphView_WireHover) {
     CHECK(start.hover && start.startDistanceSquared < start.endDistanceSquared);
     const GraphWireHover end = TestWireHover(curve, {199, 100}, DataThickness);
     CHECK(end.hover && end.endDistanceSquared < end.startDistanceSquared);
+}
+
+// 꺾은선 네 점: 출력 시작은 +x, 입력 끝은 −x로 꺾이고(뒤로 가는 선도 핀 바깥쪽), 입력에서 시작하는
+// 미리보기 선은 반대다. ComputeWirePath는 꺾임 길이·반경에 배율을 곱하고 Curve면 곡선 그대로다.
+TEST(GraphView_WireLinePoints) {
+    const GraphWireCurve line = ComputeWireLine({0, 0}, {200, 80}, 16, 6);
+    CHECK(line.shape == GraphWireShape::Line);
+    CHECK(Near(line.points[0], {0, 0}));
+    CHECK(Near(line.points[1], {16, 0}));
+    CHECK(Near(line.points[2], {184, 80}));
+    CHECK(Near(line.points[3], {200, 80}));
+    CHECK(math::Abs(line.cornerRadius - 6.0f) <= Tolerance);
+
+    const GraphWireCurve backward = ComputeWireLine({300, 0}, {0, 100}, 16, 6);
+    CHECK(Near(backward.points[1], {316, 0}));
+    CHECK(Near(backward.points[2], {-16, 100}));
+
+    const GraphWireCurve preview =
+        ComputeWireLine({0, 0}, {200, 80}, 16, 6, PinDirection::Input, PinDirection::Output);
+    CHECK(Near(preview.points[1], {-16, 0}));
+    CHECK(Near(preview.points[2], {216, 80}));
+
+    // 음수 길이·반경은 0이다.
+    const GraphWireCurve flat = ComputeWireLine({0, 0}, {50, 0}, -3, -1);
+    CHECK(Near(flat.points[1], {0, 0}));
+    CHECK(flat.cornerRadius == 0.0f);
+
+    const GraphWireCurve scaled =
+        ComputeWirePath({0, 0}, {200, 80}, GraphWireForm{GraphWireShape::Line, 2.0f});
+    CHECK(Near(scaled.points[1], {editor::GraphWireLineStub * 2.0f, 0}));
+    CHECK(math::Abs(scaled.cornerRadius - editor::GraphWireLineCornerRadius * 2.0f) <= Tolerance);
+    const GraphWireCurve curve = ComputeWirePath({0, 0}, {300, 50}, GraphWireForm{});
+    const GraphWireCurve expected = ComputeWireCurve({0, 0}, {300, 50});
+    CHECK(curve.shape == GraphWireShape::Curve);
+    for (usize index = 0; index < 4; ++index) {
+        CHECK(Near(curve.points[index], expected.points[index]));
+    }
+
+    // 길이 비율 점: 0은 시작, 1은 끝, 가운데는 꺾은선 길이의 절반 자리다.
+    CHECK(Near(EvaluateWireCurve(line, 0.0f), {0, 0}));
+    CHECK(Near(EvaluateWireCurve(line, 1.0f), {200, 80}));
+    const GraphWireCurve straight = ComputeWireLine({0, 0}, {100, 0}, 10, 0);
+    CHECK(Near(EvaluateWireCurve(straight, 0.5f), {50, 0}));
+}
+
+// 꺾은선 상자는 네 점 상자다(뒤로 가는 선은 꺾임이 끝점 밖으로 나간다). 나눈 점은 시작·끝이 같고
+// 꺾임마다 둥근 꺾임 점(선분 수 + 1)이며 모두 상자 안이다. 둥근 꺾임 가운데는 꺾임 점을 제어점으로
+// 둔 2차 Bezier 가운데다. 짧은 가운데 선분은 반경을 그 절반으로 줄인다. 비유한 반경은 거부한다.
+TEST(GraphView_WireLineFlatten) {
+    SystemAllocator allocator;
+    Array<Vec2> points(allocator);
+    const GraphWireCurve backward = ComputeWireLine({300, 0}, {0, 100}, 16, 6);
+    const Box2<float> bounds = ComputeWireBounds(backward);
+    CHECK(Near(bounds.min, {-16, 0}));
+    CHECK(Near(bounds.max, {316, 100}));
+    REQUIRE(FlattenWireCurve(backward, points));
+    CHECK(points.Size() == editor::GraphWireLineMaxPoints);
+    CHECK(Near(points[0], {300, 0}));
+    CHECK(Near(points.Last(), {0, 100}));
+    for (const Vec2& point : points) {
+        CHECK(point.x >= bounds.min.x - Tolerance && point.x <= bounds.max.x + Tolerance);
+        CHECK(point.y >= bounds.min.y - Tolerance && point.y <= bounds.max.y + Tolerance);
+    }
+
+    const GraphWireCurve line = ComputeWireLine({0, 0}, {200, 80}, 16, 6);
+    REQUIRE(FlattenWireCurve(line, points));
+    REQUIRE(points.Size() == editor::GraphWireLineMaxPoints);
+    // 첫 꺾임: (10, 0)에서 (16, 0)을 지나 가운데 선분 방향으로 6 나간 점까지다.
+    const Vec2 corner{16, 0};
+    const Vec2 along = Vec2{184, 80} - corner;
+    const float length = math::Sqrt(along.x * along.x + along.y * along.y);
+    const Vec2 from{10, 0};
+    const Vec2 to = corner + along * (6.0f / length);
+    const int32 half = editor::GraphWireLineCornerSegments / 2;
+    CHECK(Near(points[1], from));
+    CHECK(Near(points[1 + editor::GraphWireLineCornerSegments], to));
+    const float s = static_cast<float>(half) / editor::GraphWireLineCornerSegments;
+    const float u = 1.0f - s;
+    CHECK(Near(points[1 + half], from * (u * u) + corner * (2.0f * u * s) + to * (s * s)));
+
+    // 가운데 선분 8: 반경은 4로 준다.
+    REQUIRE(FlattenWireCurve(ComputeWireLine({0, 0}, {40, 0}, 16, 6), points));
+    CHECK(Near(points[1], {12, 0}));
+
+    // 반경 0이면 꺾임 점 자체다(네 점).
+    REQUIRE(FlattenWireCurve(ComputeWireLine({0, 0}, {200, 80}, 16, 0), points));
+    CHECK(points.Size() == 4);
+    CHECK(Near(points[1], {16, 0}));
+
+    GraphWireCurve broken = line;
+    broken.cornerRadius = math::Sqrt(-1.0f);
+    auto rejected = FlattenWireCurve(broken, points);
+    CHECK(!rejected && rejected.Error() == ErrorCode::InvalidArgument);
+}
+
+// 꺾은선 hover: 가운데 선분·꺾임 선 위는 hover, 꺾임 바깥 모서리(둥글게 깎인 자리)는 가까움만, 먼
+// 점은 아니다. 가까운 끝은 두 끝 거리 비교다.
+TEST(GraphView_WireLineHover) {
+    const GraphWireCurve line = ComputeWireLine({0, 0}, {200, 80}, 16, 6);
+    const GraphWireHover middle = TestWireHover(line, {100, 40}, DataThickness);
+    CHECK(middle.hover && middle.closeToSpline);
+    const GraphWireHover stub = TestWireHover(line, {5, 0}, DataThickness);
+    CHECK(stub.hover);
+    CHECK(stub.startDistanceSquared < stub.endDistanceSquared);
+    const GraphWireHover endStub = TestWireHover(line, {195, 80}, DataThickness);
+    CHECK(endStub.hover && endStub.endDistanceSquared < endStub.startDistanceSquared);
+    const GraphWireHover corner = TestWireHover(line, {16, -3}, DataThickness);
+    CHECK(!corner.hover && corner.closeToSpline);
+    const GraphWireHover away = TestWireHover(line, {100, 80}, DataThickness);
+    CHECK(!away.hover && !away.closeToSpline);
 }
 
 } // namespace graph_wire_curve_tests_file

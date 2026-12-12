@@ -3,16 +3,32 @@
 #include "GraphViewLog.h"
 
 #include <Core/Diagnostics/Log.h>
+#include <Core/Math/MathUtility.h>
 #include <EditorFramework/Shell/PanelSelfCheckContext.h>
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
+#include <Localization/Loc.h>
+#include <UiFramework/Controls/TextComboBox.h>
 
 namespace rocks::editor {
 
 namespace {
 
-// self-test 캡처 파일이다(Saved/RocksStrata).
+// self-test 캡처 파일이다(Saved/RocksStrata — 곡선·꺾은선).
 constexpr StringView GalleryCaptureFileName = "GalleryNodeGraph.ppm";
+constexpr StringView GalleryLineCaptureFileName = "GalleryNodeGraphLine.ppm";
+// 위 줄 여백(패널 px)이다.
+constexpr float GalleryToolbarPadding = 6.0f;
+// 연결선 모양 고르기 선택지다(GraphWireShape 순서 — 칸 번호가 enum 값이다).
+constexpr StringView GalleryWireShapeOptions[] = {"Curve", "Line"};
+static_assert(sizeof(GalleryWireShapeOptions) / sizeof(GalleryWireShapeOptions[0]) ==
+                  static_cast<usize>(GraphWireShape::Line) + 1,
+              "every GraphWireShape needs a gallery option");
+
+GraphWireShape GalleryWireShapeAt(int32 index) noexcept {
+    return index == static_cast<int32>(GraphWireShape::Line) ? GraphWireShape::Line
+                                                             : GraphWireShape::Curve;
+}
 
 } // namespace
 
@@ -69,6 +85,35 @@ Result<void> GraphGalleryPage::Initialize() noexcept {
         return added;
     }
 
+    // 연결선 모양 고르기(GD-V37 — 기본 Curve).
+    auto combo = SharedPtr<ui::TextComboBox>::TryMake(allocator_, allocator_, shaper_);
+    if (!combo) {
+        return Result<void>::Failure(combo.Error());
+    }
+
+    wireShape_ = combo.Value();
+    ui::TextComboBox::Args args;
+    args.options = Span<const StringView>(GalleryWireShapeOptions);
+    args.selected = static_cast<int32>(GraphWireShape::Curve);
+    args.onSelectionChanged = ui::TextComboBox::SelectionHandler::CreateLambda(
+        [this](int32 index, StringView, ui::SelectionCause) noexcept {
+            if (index >= 0 && canvas_.Get() != nullptr) {
+                canvas_->SetWireShape(GalleryWireShapeAt(index));
+            }
+        });
+    args.labelFor = ui::TextComboBox::LabelFactory::CreateLambda([](usize index) noexcept {
+        return index == static_cast<usize>(GraphWireShape::Line)
+                   ? Text(Loc("GraphView.Gallery.LineWires", "Line wires"))
+                   : Text(Loc("GraphView.Gallery.CurveWires", "Curve wires"));
+    });
+    if (auto initialized = wireShape_->Initialize(Move(args)); !initialized) {
+        return initialized;
+    }
+
+    if (auto added = TryAddChild(wireShape_); !added) {
+        return added;
+    }
+
     initialized_ = true;
     return Result<void>::Success();
 }
@@ -96,11 +141,27 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
     if (context.capture.IsBound()) {
         expect(context.capture.Execute(GalleryCaptureFileName),
                "the node graph gallery page is captured");
+        // 꺾은선도 고르기로 바꿔 남기고 되돌린다(GD-V36 — 두 모양 모두 눈으로 확인).
+        const bool switched =
+            wireShape_.Get() != nullptr &&
+            static_cast<bool>(wireShape_->Select(static_cast<int32>(GraphWireShape::Line)));
+        expect(switched && canvas_->WireShape() == GraphWireShape::Line,
+               "the node graph gallery switches to line wires");
+        expect(context.capture.Execute(GalleryLineCaptureFileName),
+               "the node graph gallery page is captured with line wires");
+        if (wireShape_.Get() != nullptr) {
+            (void)wireShape_->Select(static_cast<int32>(GraphWireShape::Curve));
+        }
+
+        expect(canvas_->WireShape() == GraphWireShape::Curve,
+               "the node graph gallery switches back to curve wires");
+    } else if (sized) {
+        expect(static_cast<bool>(Arrange(geometry)), "the node graph gallery page is arranged");
     } else {
-        const auto arranged =
-            sized ? Arrange(geometry)
-                  : Arrange(ui::Geometry::Root(canvas_->ComputeDesiredSize(1.0f), {}));
-        expect(static_cast<bool>(arranged), "the node graph gallery page is arranged");
+        // 위 줄·캔버스 원하는 크기를 먼저 재고 쪽 전체 크기로 놓는다.
+        const bool measured = static_cast<bool>(Prepass(1.0f));
+        expect(measured && static_cast<bool>(Arrange(ui::Geometry::Root(GetDesiredSize(), {}))),
+               "the node graph gallery page is arranged");
     }
 
     expect(canvas_->NodeElementCount() == sample_.NodeCount(),
@@ -114,16 +175,43 @@ bool GraphGalleryPage::SelfCheck(const PanelSelfCheckContext& context) noexcept 
 }
 
 Vec2 GraphGalleryPage::ComputeDesiredSize(float) const noexcept {
-    return canvas_.Get() != nullptr ? canvas_->GetDesiredSize() : Vec2{};
+    const Vec2 canvas = canvas_.Get() != nullptr ? canvas_->GetDesiredSize() : Vec2{};
+    const float toolbar = ToolbarHeight();
+    const float combo = wireShape_.Get() != nullptr
+                            ? wireShape_->GetDesiredSize().x + GalleryToolbarPadding * 2.0f
+                            : 0.0f;
+    return {math::Max(canvas.x, combo), canvas.y + toolbar};
+}
+
+float GraphGalleryPage::ToolbarHeight() const noexcept {
+    return wireShape_.Get() != nullptr
+               ? wireShape_->GetDesiredSize().y + GalleryToolbarPadding * 2.0f
+               : 0.0f;
 }
 
 Result<void> GraphGalleryPage::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
+    // 위 줄: 연결선 모양 고르기(왼쪽 위, 원하는 크기).
+    const float toolbar = math::Min(ToolbarHeight(), geometry.size.y);
+    if (wireShape_.Get() != nullptr) {
+        const Vec2 size = wireShape_->GetDesiredSize();
+        if (auto placed = wireShape_->Arrange(geometry.MakeChild(
+                size,
+                ui::AffineTransform2D{1, 0, 0, 1, GalleryToolbarPadding, GalleryToolbarPadding}, {},
+                {}));
+            !placed) {
+            return placed;
+        }
+    }
+
     if (canvas_.Get() == nullptr) {
         return Result<void>::Success();
     }
 
-    return canvas_->Arrange(geometry.MakeChild(geometry.size, {}, {}, {}));
+    // 나머지는 캔버스다.
+    const Vec2 canvasSize{geometry.size.x, math::Max(geometry.size.y - toolbar, 0.0f)};
+    return canvas_->Arrange(
+        geometry.MakeChild(canvasSize, ui::AffineTransform2D{1, 0, 0, 1, 0, toolbar}, {}, {}));
 }
 
 } // namespace rocks::editor

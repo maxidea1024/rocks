@@ -339,3 +339,14 @@ NG5b는 세 묶음으로 나눠 구현하고 묶음마다 리뷰어 하나를 �
 
 **시험.** 배치·모양 함수 시험(EditorTests `GraphView_*`): Line 네 점(앞으로·뒤로·입력 시작 미리보기), 상자, 선분 목록(원호 점·짧은 선분의 반경 줄임), hover 거리(꺾임 근처·가운데 선분), 확대 배율에 따른 꺾임 길이, 모양 바꾸기 뒤 선분 재구성 횟수, 아래 줄 모서리 선택, 그림자 0이면 그림자 그리기 없음, 데이터 핀 화살표 없음. 화면은 갤러리 캡처를 확대해 직접 확인한다(두 모양 모두).
 
+**NG5b4 구현에서 정한 것(개정 22).**
+- 꺾임 길이는 32 그래프 단위다(스펙 시작값 16은 끝점이 노드 가장자리에서 14 안쪽 — 핀 slot 여백 10 + 위젯 안쪽 4 — 이라 노드 밖으로 2만 보였다. 32면 18이 보인다). 꺾임 반경 6, 꺾임 하나는 6 선분이다.
+- 둥근 꺾임은 꺾임 점을 제어점으로 둔 2차 Bezier다(원호 대신 — 네 점 상자 안에 머물러 화면 밖 판정 상자가 그대로 맞다). hover는 둥근 꺾임까지 나눈 점(최대 16)의 선분 거리다.
+- 데이터 핀 원은 연결선 끝점 쪽 가장자리에 붙는다(입력 왼쪽·출력 오른쪽 — 화살표를 빼면서 선이 원에 닿게).
+- 비활성 노드 테두리는 본문처럼 테두리 알파 × `disabledBodyAlpha`(0.5)다. LowestDetail 제목 칸도 같은 단색 칸이다(글자만 숨긴다).
+- 비활성 띠가 맨 아래 줄이면(오류 줄·고급 화살표 줄 없음) 아래 모서리를 max(본문 반경 − 띠 좌우 여백, 0)으로 둥글게 한다(띠가 여백만큼 안쪽이라). 고급 화살표 줄은 바탕을 칠하지 않는다(본문 위 화살표만 — 모서리 처리 불필요).
+- `GraphNodeStyle`에서 `dataPinArrowSize`·`titleSpillEndAlpha`·`issueTextColor`를 지우고 `dataPinDiameter`(10)·`errorTextColor`·`warningTextColor`·`bodyBorderColor`·`bodyBorderWidth`·`titleColorScale`·`bubbleBorderColor`·`bubbleBorderWidth`를 더했다.
+- 꺾은선 미리보기(연결 drag)에서 두 끝의 가로 차가 꺾임 길이 둘보다 짧으면 가운데 선분이 뒤로 접힌다. Unity Graph View도 같으므로 그대로 둔다.
+- 갤러리 self-test는 곡선 캡처(`GalleryNodeGraph.ppm`) 뒤 고르기로 꺾은선으로 바꿔 `GalleryNodeGraphLine.ppm`을 남기고 곡선으로 되돌린다. 두 캡처를 확대해 직접 확인했다(평면 본문·테두리·제목 단색·원 핀·어두운 말풍선·경고 줄 어두운 글자·둥근 꺾임).
+- 시험(EditorTests): `GraphView_WireLinePoints`·`GraphView_WireLineFlatten`·`GraphView_WireLineHover`(꺾은선 계산), `GraphView_CanvasWireShape`(모양 바꾸기·재분할·적중·확대), `GraphView_NodePaintFlat`(그라데이션·그림자 없음, 테두리, 제목 단색, 삼각형 없음, 아래 줄 모서리), `GraphView_NodePaintDisabled`(테두리 알파 0.8 × 0.5, 띠 아래 모서리), `GraphView_NodePaintPinCircles`(원 자리), `GraphView_NodePaintIssueRowsAndBubble`(경고·오류 줄 색·글자색, 말풍선 테두리), `GraphView_NodePaintLayerShadow`(노드 층 그림자 끔·켬), `GraphView_GalleryPageShowsSample`(고르기가 캔버스 모양을 바꿈).
+

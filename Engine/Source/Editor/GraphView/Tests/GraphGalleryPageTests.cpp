@@ -7,6 +7,7 @@
 #include <GraphView/GraphCanvas.h>
 #include <GraphView/GraphNodeElement.h>
 #include <TestSupport/Test.h>
+#include <UiFramework/Controls/TextComboBox.h>
 
 // 갤러리 "Node Graph" 쪽 시험이다(Docs/Design/NodeGraph 11.4절 NG5b3 — 창 없이): 셰이퍼 없으면
 // NotReady와 Error 로그 하나, 쪽이 표본을 세워 캔버스에 붙이고 자가 검사(캡처 없이)가 노드·연결선
@@ -87,6 +88,18 @@ TEST(GraphView_GalleryPageShowsSample) {
     CHECK(canvas.IsSelected(page.Sample().SelectedNode()));
     CHECK(canvas.PaintedNodeAt(GalleryNodeCount - 1)->Content().node ==
           page.Sample().SelectedNode());
+
+    // 위 줄 연결선 모양 고르기가 캔버스 모양을 바꾼다(GD-V37 — 기본 Curve). 쪽 원하는 크기는 고르기
+    // 폭과 위 줄 높이를 담는다.
+    ui::TextComboBox* combo = page.WireShapeCombo();
+    REQUIRE(combo != nullptr);
+    CHECK(canvas.WireShape() == editor::GraphWireShape::Curve);
+    CHECK(page.GetDesiredSize().x >= combo->GetDesiredSize().x);
+    CHECK(page.GetDesiredSize().y > combo->GetDesiredSize().y);
+    REQUIRE(combo->Select(static_cast<int32>(editor::GraphWireShape::Line)));
+    CHECK(canvas.WireShape() == editor::GraphWireShape::Line);
+    REQUIRE(combo->Select(static_cast<int32>(editor::GraphWireShape::Curve)));
+    CHECK(canvas.WireShape() == editor::GraphWireShape::Curve);
 
     CHECK(FindContent(canvas, [](const GraphNodeContent& content) noexcept {
               return content.disabled;

@@ -107,10 +107,12 @@ private:
     void RemoveLabels() noexcept;
     void ApplyDetail() noexcept;
     bool BubbleShown() const noexcept;
+    // 오류 줄이 경고(노랑) 모양인지다 — 핀 목록 문제 없이 오류 아닌 진단 표지만 있을 때다(GD-V34).
+    bool IssueIsWarning() const noexcept;
     Vec2 LabelSize(const SharedPtr<ui::TextLabel>& label) const noexcept;
     Result<void> PaintPin(ui::PaintList& list, int32 layer, const ui::Geometry& geometry,
                           const GraphNodePinContent& pin, const GraphPinRowLayout& row,
-                          bool dimmed) const noexcept;
+                          nodegraph::PinDirection direction, bool dimmed) const noexcept;
     // 흐림 표의 칸 번호다(입력 다음 출력 — 범위 밖이면 비었다).
     Optional<usize> PinDimSlot(nodegraph::PinDirection direction, usize index) const noexcept;
 

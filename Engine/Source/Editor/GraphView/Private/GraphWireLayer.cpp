@@ -196,6 +196,15 @@ Vec2 GraphWireLayer::ComputeDesiredSize(float) const noexcept {
     return {};
 }
 
+void GraphWireLayer::SetWireForm(const GraphWireForm& form) noexcept {
+    if (form.shape == form_.shape && form.zoom == form_.zoom) {
+        return;
+    }
+
+    form_ = form;
+    InvalidatePaint();
+}
+
 Result<void> GraphWireLayer::Arrange(const ui::Geometry& geometry) noexcept {
     SetGeometry(geometry);
     return Result<void>::Success();
@@ -215,9 +224,10 @@ Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
         wire.painted = emphasis
                            ? ApplyWireEmphasis(wire.look, Emphasized(wire), darkFraction_, fraction)
                            : wire.look;
-        if (auto painted = painter_.Paint(list, geometry, wire.segments, wire.start, wire.end,
-                                          nodegraph::PinDirection::Output,
-                                          nodegraph::PinDirection::Input, wire.painted, layer);
+        if (auto painted =
+                painter_.Paint(list, geometry, wire.segments, wire.start, wire.end,
+                               nodegraph::PinDirection::Output, nodegraph::PinDirection::Input,
+                               form_, wire.painted, layer);
             !painted) {
             return painted;
         }
@@ -225,9 +235,10 @@ Result<void> GraphWireLayer::OnPaint(ui::PaintList& list, int32 layer) const noe
 
     // 미리보기 선은 표의 선 위다(같은 층, 나중 — UE DrawPreviewConnector).
     for (PreviewEntry& preview : previews_) {
-        if (auto painted = painter_.Paint(list, geometry, preview.segments, preview.wire.start,
-                                          preview.wire.end, nodegraph::PinDirection::Output,
-                                          nodegraph::PinDirection::Input, preview.wire.look, layer);
+        if (auto painted =
+                painter_.Paint(list, geometry, preview.segments, preview.wire.start,
+                               preview.wire.end, nodegraph::PinDirection::Output,
+                               nodegraph::PinDirection::Input, form_, preview.wire.look, layer);
             !painted) {
             return painted;
         }

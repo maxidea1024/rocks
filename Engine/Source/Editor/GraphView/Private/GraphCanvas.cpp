@@ -837,6 +837,16 @@ void GraphCanvas::SetPinVisibility(GraphPinVisibility visibility) noexcept {
     RequestNodeRebuild();
 }
 
+void GraphCanvas::SetWireShape(GraphWireShape shape) noexcept {
+    if (shape == wireShape_) {
+        return;
+    }
+
+    wireShape_ = shape;
+    InvalidateArrangement();
+    InvalidatePaint();
+}
+
 Result<void>
 GraphCanvas::SetDiagnostics(Span<const nodegraph::GraphDiagnostic> diagnostics) noexcept {
     diagnostics_.Clear();
@@ -939,7 +949,8 @@ GraphHit GraphCanvas::HitTestGraph(Vec2 panelPoint) const noexcept {
         }
 
         const GraphWireHover hover =
-            TestWireHover(ComputeWireCurve(wire.start, wire.end), panelPoint, wire.look.thickness);
+            TestWireHover(ComputeWirePath(wire.start, wire.end, wireLayer_->WireForm()), panelPoint,
+                          wire.look.thickness);
         if (hover.hover && (hit.kind != GraphHitKind::Wire || hover.distanceSquared < best)) {
             best = hover.distanceSquared;
             hit.kind = GraphHitKind::Wire;
@@ -1072,6 +1083,9 @@ void GraphCanvas::UpdateWireLooks() noexcept {
 }
 
 void GraphCanvas::PlaceWires(Vec2 size) noexcept {
+    // 모양과 배율은 층이 그리기에 쓰고 hover 적중도 같은 값을 읽는다(GD-V36).
+    const GraphWireForm form{wireShape_, view_.Zoom()};
+    wireLayer_->SetWireForm(form);
     for (usize index = 0; index < wireLayer_->WireCount(); ++index) {
         GraphWireEntry& wire = wireLayer_->WireAt(index);
         const Optional<Vec2> start = PinEndpoint(
@@ -1095,8 +1109,9 @@ void GraphCanvas::PlaceWires(Vec2 size) noexcept {
         wire.loggedMissing = false;
         wire.start = *start;
         wire.end = *end;
-        // 화면 밖 선은 곡선 상자(4/27 접선 기여)로 거른다. 강조 두께만큼 넓힌다.
-        const Box2<float> bounds = ComputeWireBounds(ComputeWireCurve(*start, *end));
+        // 화면 밖 선은 모양 상자(곡선은 4/27 접선 기여, 꺾은선은 네 점)로 거른다. 강조 두께만큼
+        // 넓힌다.
+        const Box2<float> bounds = ComputeWireBounds(ComputeWirePath(*start, *end, form));
         const float margin = wire.look.thickness * GraphWireEmphasisThinScale;
         wire.visible = bounds.max.x + margin >= 0.0f && bounds.min.x - margin <= size.x &&
                        bounds.max.y + margin >= 0.0f && bounds.min.y - margin <= size.y;

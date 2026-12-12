@@ -17,6 +17,7 @@
 #include <GraphView/GraphViewStates.h>
 #include <GraphView/GraphViewTransform.h>
 #include <GraphView/GraphVisualRegistry.h>
+#include <GraphView/GraphWireCurve.h>
 #include <GraphView/GraphWireLook.h>
 #include <Localization/Text.h>
 #include <NodeGraph/GraphConnectCheck.h>
@@ -152,6 +153,19 @@ public:
 
     // 핀 표시 방식이다(UE EPinVisibility). 노드를 전부 다시 만든다.
     void SetPinVisibility(GraphPinVisibility visibility) noexcept;
+
+    // 연결선 모양이다(Docs/Design/NodeGraph 11.4절 NG5b4 GD-V36 — 기본 Curve, Line은 핀에서 짧게
+    // 수평으로 나간 뒤 직선으로 잇는 둥근 꺾은선). 그리기·hover 적중·화면 밖 판정·연결 drag
+    // 미리보기 선이 같은 모양을 쓴다. 다음 배치·그리기에서 선분을 다시 만든다(hover 적중도 다음
+    // 배치부터 새 모양이다).
+    //
+    // 사용 예:
+    //   canvas->SetWireShape(GraphWireShape::Line);
+    void SetWireShape(GraphWireShape shape) noexcept;
+
+    GraphWireShape WireShape() const noexcept {
+        return wireShape_;
+    }
 
     // 도메인 진단 표지를 바꾼다(GD-V19 — 노드별 가장 높은 심각도와 그 첫 문구를 복사해 쥔다, 노드
     // 없는 진단은 버린다, Info는 표지가 없다). 노드를 전부 다시 만든다. 오류: 할당 실패(표지는 비운
@@ -483,6 +497,7 @@ private:
     GraphVisualRegistry defaultVisuals_;
     GraphNodeStyle nodeStyle_;
     GraphPinVisibility pinVisibility_ = GraphPinVisibility::All;
+    GraphWireShape wireShape_ = GraphWireShape::Curve;
     HashMap<Guid, DiagnosticMark> diagnostics_;
     HashMap<Guid, NodeEntry> nodes_;
     // 다음 배치에서 볼 노드와 dirty 표지다.

@@ -14,9 +14,10 @@ struct GraphMargin {
     float bottom = 0.0f;
 };
 
-// 그래프 노드 기본 시각의 모양 값이다(Docs/Design/NodeGraph 11.4절 NG5b·GD-V13). UE 값 그대로인
-// 것(글꼴·여백·핀 그림 크기·비활성 배율)과 UE 그림에서만 알 수 있어 근사로 둔 것(반경·본문 색·
-// 그림자 색·고리 두께·화살표 높이)이 있다. 단위는 그래프 좌표(1:1에서 패널 1단위)다.
+// 그래프 노드 기본 시각의 모양 값이다(Docs/Design/NodeGraph 11.4절 NG5b·GD-V13·NG5b4 GD-V31–35).
+// UE 값 그대로인 것(글꼴·여백·핀 그림 크기·비활성 배율)과 평면 모양으로 새로 정한 것(본문·테두리·
+// 제목 색 배율·아래 줄·말풍선 — 그라데이션·흐린 그림자 없음)이 있다. 단위는 그래프 좌표(1:1에서
+// 패널 1단위)다.
 //
 // 사용 예:
 //   GraphNodeStyle style;
@@ -54,8 +55,9 @@ struct GraphNodeStyle {
     // 핀 그림 크기다(UE 기본 DataPinStyle VariantA 15×11, 흐름 12×16).
     Vec2 dataPinIconSize{15.0f, 11.0f};
     Vec2 flowPinIconSize{12.0f, 16.0f};
-    // 그림자 크기다(UE Graph.Node.ShadowSize 12×12).
-    float shadowSize = 12.0f;
+    // 흐린 그림자 크기다(UE Graph.Node.ShadowSize 12 — 평면 모양 기본은 0, 0이면 그리지 않는다,
+    // GD-V32).
+    float shadowSize = 0.0f;
 
     // 비활성 배율(UE SGraphNode 644·658행): 제목색 ×(0.5, 0.5, 0.5, 0.4), 본문 알파 ×0.5.
     LinearColor disabledTitleColorScale{0.5f, 0.5f, 0.5f, 0.4f};
@@ -63,21 +65,29 @@ struct GraphNodeStyle {
     // 비활성 띠 색이다(UE 줄무늬 그림 색 — 줄무늬 대신 단색).
     LinearColor disabledBannerColor{0.5f, 0.5f, 0.5f, 0.3f};
 
-    // 근사(GD-V13 — UE 그림 값 미확인).
-    float bodyCornerRadius = 6.0f;
-    LinearColor bodyColor{0.08f, 0.08f, 0.08f, 0.92f};
+    // 평면 본문(GD-V31): 반경, 불투명 단색(sRGB #2B2B2B), 테두리 색(sRGB #111111)·두께.
+    float bodyCornerRadius = 4.0f;
+    LinearColor bodyColor{0.0242f, 0.0242f, 0.0242f, 1.0f};
+    LinearColor bodyBorderColor{0.0056f, 0.0056f, 0.0056f, 1.0f};
+    float bodyBorderWidth = 1.0f;
+    // 제목 칸은 도메인 제목색 RGB에 이 배율을 곱한 단색이다(흰 제목 글자와 대비 — GD-V31).
+    float titleColorScale = 0.35f;
+    // 근사(GD-V13 — UE 그림 값 미확인): 그림자 색, 빈 핀 고리 두께, 고급 화살표 줄 높이.
     LinearColor shadowColor{0.0f, 0.0f, 0.0f, 0.5f};
     float disconnectedRingThickness = 1.5f;
     float advancedArrowHeight = 16.0f;
-    // 제목 색 칸은 왼쪽 제목색에서 오른쪽 이 알파 배율로 옅어진다(UE color spill 그림 근사).
-    float titleSpillEndAlpha = 0.15f;
-    // 오류·경고 줄 바탕(UE ErrorReporting 빨강·노랑 근사)과 글자색이다.
-    LinearColor errorRowColor{0.6f, 0.05f, 0.05f, 1.0f};
-    LinearColor warningRowColor{0.75f, 0.55f, 0.0f, 1.0f};
-    LinearColor issueTextColor{1.0f, 1.0f, 1.0f, 1.0f};
-    // 말풍선(UE SCommentBubble 근사): 바탕·글자색, 안쪽 여백, 노드와의 간격, 반경.
-    LinearColor bubbleColor{0.9f, 0.9f, 0.9f, 0.9f};
-    LinearColor bubbleTextColor{0.05f, 0.05f, 0.05f, 1.0f};
+    // 오류 줄(sRGB #B83A2E·흰 글자)과 경고 줄(sRGB #D9A400·sRGB #1A1A1A 글자 — 노랑 위 흰 글자는
+    // 대비가 낮다)이다(GD-V34).
+    LinearColor errorRowColor{0.4793f, 0.0423f, 0.0273f, 1.0f};
+    LinearColor errorTextColor{1.0f, 1.0f, 1.0f, 1.0f};
+    LinearColor warningRowColor{0.6935f, 0.3712f, 0.0f, 1.0f};
+    LinearColor warningTextColor{0.0103f, 0.0103f, 0.0103f, 1.0f};
+    // 말풍선(GD-V35): 바탕(sRGB #3A3A3A)·테두리(sRGB #555555)·글자색(sRGB #E6E6E6), 테두리 두께,
+    // 안쪽 여백, 노드와의 간격, 반경.
+    LinearColor bubbleColor{0.0423f, 0.0423f, 0.0423f, 1.0f};
+    LinearColor bubbleBorderColor{0.0908f, 0.0908f, 0.0908f, 1.0f};
+    LinearColor bubbleTextColor{0.7913f, 0.7913f, 0.7913f, 1.0f};
+    float bubbleBorderWidth = 1.0f;
     float bubblePadding = 4.0f;
     float bubbleGap = 4.0f;
     float bubbleCornerRadius = 4.0f;
@@ -85,8 +95,9 @@ struct GraphNodeStyle {
     float advancedArrowGlyphSize = 8.0f;
     // 오류 줄 글자 둘레 여백이다(UE ErrorReporting 위젯 여백 근사).
     GraphMargin issuePadding{6.0f, 2.0f, 6.0f, 2.0f};
-    // 데이터 핀 그림의 화살표 폭·높이다(원 오른쪽 — UE VariantA 그림 근사).
-    Vec2 dataPinArrowSize{3.0f, 5.0f};
+    // 데이터 핀 원 지름이다(그림 상자 높이 11 − 1 — 원은 연결선 끝점 쪽 가장자리에 붙는다,
+    // GD-V33). UE VariantA 원 옆 작은 화살표는 그리지 않는다.
+    float dataPinDiameter = 10.0f;
     // 선택 테두리(NG5c): 본문 바깥 간격·두께(그래프 단위)와 색(UE 선택 그림의 주황 sRGB 238·170·0 —
     // BlackGlass_ExitNode_ShadowSelected.png, 선형 값).
     float selectionOutlineGap = 2.0f;

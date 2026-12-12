@@ -334,6 +334,67 @@ TEST(GraphView_CanvasWireSegments) {
     CHECK(canvas.WireSegmentBuildCount() >= first + 1 + 4);
 }
 
+// 연결선 모양(NG5b4 GD-V36): 기본 Curve, Line으로 바꾸면 화면 안 선을 다시 나누고 같은 모양을 다시
+// 주면 그대로다. 꺾은선 가운데·핀 쪽 꺾임 위가 적중하고 곡선 가운데는 꺾은선에서 떨어지면 적중하지
+// 않는다. 꺾은선은 확대 배율이 바뀌면 다시 나누고 pan은 그대로다.
+TEST(GraphView_CanvasWireShape) {
+    CanvasBench bench;
+    REQUIRE(MakeSpread(bench));
+    GraphCanvas& canvas = *bench.canvas;
+    TestEnv& env = bench.env;
+    CHECK(canvas.WireShape() == editor::GraphWireShape::Curve);
+    const uint64 curveBuilds = canvas.WireSegmentBuildCount();
+
+    canvas.SetWireShape(editor::GraphWireShape::Line);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.WireShape() == editor::GraphWireShape::Line);
+    const uint64 lineBuilds = canvas.WireSegmentBuildCount();
+    CHECK(lineBuilds >= curveBuilds + 4);
+    canvas.SetWireShape(editor::GraphWireShape::Line);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.WireSegmentBuildCount() == lineBuilds);
+
+    // 꺾은선 위 점이 적중한다(가운데·노드 밖 시작 쪽 수평 선분).
+    const GraphEdge toToggle = MakeEdge(SampleParamA, env.pinValue, SampleToggle, env.pinIn);
+    const Optional<Vec2> start =
+        canvas.PinEndpoint(GraphPinRef{toToggle.fromNode, toToggle.fromPin, PinDirection::Output});
+    const Optional<Vec2> end =
+        canvas.PinEndpoint(GraphPinRef{toToggle.toNode, toToggle.toPin, PinDirection::Input});
+    REQUIRE(start);
+    REQUIRE(end);
+    const editor::GraphWireForm form{editor::GraphWireShape::Line, canvas.View().Zoom()};
+    const editor::GraphWireCurve line = editor::ComputeWirePath(*start, *end, form);
+    CHECK(line.shape == editor::GraphWireShape::Line);
+    const Vec2 lineMiddle = editor::EvaluateWireCurve(line, 0.5f);
+    const editor::GraphHit hit = canvas.HitTestGraph(lineMiddle);
+    REQUIRE(hit.kind == GraphHitKind::Wire);
+    CHECK(editor::SameGraphEdgeEnds(hit.edge, toToggle));
+    const Vec2 stub = *start + Vec2{editor::GraphWireLineStub * form.zoom * 0.75f, 0.0f};
+    CHECK(canvas.HitTestGraph(stub).kind == GraphHitKind::Wire);
+
+    // pan은 다시 나누지 않고 확대는 꺾은선을 다시 나눈다.
+    GraphViewTransform view = canvas.View();
+    view.Pan(Vec2{20.0f, 10.0f});
+    canvas.SetView(view);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.WireSegmentBuildCount() == lineBuilds);
+    view = canvas.View();
+    REQUIRE(view.ZoomAbout(Vec2{400.0f, 300.0f}, -1, false));
+    canvas.SetView(view);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.WireSegmentBuildCount() >= lineBuilds + 4);
+
+    // 되돌리면 곡선이다.
+    canvas.SetWireShape(editor::GraphWireShape::Curve);
+    REQUIRE(bench.Paint());
+    CHECK(canvas.WireShape() == editor::GraphWireShape::Curve);
+    const Optional<Vec2> curveMiddle = WireMiddle(canvas, toToggle);
+    REQUIRE(curveMiddle);
+    const editor::GraphHit curveHit = canvas.HitTestGraph(*curveMiddle);
+    REQUIRE(curveHit.kind == GraphHitKind::Wire);
+    CHECK(editor::SameGraphEdgeEnds(curveHit.edge, toToggle));
+}
+
 // 적중과 hover 강조: 노드 밖 연결선 위면 그 선만 강조하고 같은 출력의 다른 선은 흐린다. 연결된 핀
 // hover는 닿은 선을 강조하고, 연결 없는 핀은 강조하지 않는다. 연결선 hover 비율은 바로, 핀 hover
 // 비율은 0.75초 뒤 0.6초 동안 오른다.
