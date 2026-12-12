@@ -127,15 +127,28 @@ bool OutlinerView::CheckLevelFlow() noexcept {
            "renaming in the Outliner changes the actor label");
 
     // 고르기: 트리 → 문서 선택, 문서 선택 → 트리.
-    tree_->ClearSelection();
-    WarnOutlinerFailure(tree_->SetItemSelection(keyOf(parent), true),
-                        "select the self-test parent");
+    const usize undoBeforeSelect = document->History().UndoCount();
+    SelectOnlyRow(keyOf(parent));
     expect(document->Selection().Count() == 1 && document->Selection().Contains(parent),
            "selecting a row selects the actor");
+    expect(document->History().UndoCount() == undoBeforeSelect + 1,
+           "selecting one row records one selection change");
     const ObjectHandle only[] = {child};
     WarnOutlinerCommand(OutlinerActions::Select(Target(), only), "select the self-test child");
     expect(tree_->SelectedKeys().Size() == 1 && tree_->IsSelected(keyOf(child)),
            "the tree follows the document selection");
+
+    // 접기: 다시 채움이 숨은 자식을 트리 선택에서 빼도 문서 선택은 그대로다(UE Direct 무시).
+    // 다시 펼치면 트리가 문서 선택을 다시 보인다.
+    const usize undoBeforeCollapse = document->History().UndoCount();
+    WarnOutlinerFailure(tree_->SetExpanded(keyOf(parent), false), "collapse the self-test parent");
+    WarnOutlinerFailure(tree_->Arrange(tree_->GetGeometry()), "arrange the collapsed tree");
+    expect(!tree_->IsSelected(keyOf(child)) && document->Selection().Count() == 1 &&
+               document->Selection().Contains(child) &&
+               document->History().UndoCount() == undoBeforeCollapse,
+           "collapsing a parent keeps the hidden child selected in the level");
+    WarnOutlinerFailure(tree_->SetExpanded(keyOf(parent), true), "expand the self-test parent");
+    expect(tree_->IsSelected(keyOf(child)), "expanding the parent shows the child selected again");
 
     // 하나 고름 → Rename 켜짐(재지정 가능한 바인딩 — 26장 STD88).
     expect(commands_ && commands_->IsEnabled(GenericRenameCommand),

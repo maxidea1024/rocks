@@ -380,6 +380,19 @@ TEST(EditorLevelSession_AttachChecksAndRoundTrip) {
     REQUIRE(!reopenedParent.IsNull() && !reopenedChild.IsNull());
     CHECK(AttachParentActor(*levels.GetWorld(), reopenedChild) == reopenedParent);
     CHECK(AttachParentActor(*levels.GetWorld(), reopenedParent).IsNull());
+
+    // Static 루트는 Static 부모에만 붙는다(UE CanParentActors). 거꾸로(움직이는 자식 → Static
+    // 부모)는 된다.
+    World& reopened = *levels.GetWorld();
+    const ObjectHandle fixed = scene.Spawn();
+    REQUIRE(!fixed.IsNull());
+    const ObjectHandle fixedRoot = scene.GiveRoot(fixed);
+    REQUIRE(!fixedRoot.IsNull());
+    REQUIRE(reopened.With<SceneComponent>(fixedRoot, [](SceneComponent& value) noexcept {
+        value.SetMobility(ComponentMobility::Static);
+    }));
+    CHECK(CheckAttachActor(reopened, fixed, reopenedParent) == ActorAttachCheck::MobilityMismatch);
+    CHECK(CheckAttachActor(reopened, reopenedChild, fixed) == ActorAttachCheck::Allowed);
 }
 
 // 자동 저장 연결이다(Docs/Design/RocksStrata 32장 개정 2): 연 레벨 문서의 참여자가 걸려 dirty
