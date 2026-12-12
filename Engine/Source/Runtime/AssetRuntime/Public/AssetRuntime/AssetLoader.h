@@ -103,8 +103,9 @@ protected:
 // PostLoad 단계 handler다(11.6절 16, UE UObject::PostLoad 호출 단계 대응). 공개한 단위의 패키지마다
 // Game 스레드에서 한 번 불린다(의존 단위의 PostLoad가 끝난 뒤, 단위 안은 AssetId 순). 실패하지
 // 않는다. 도는 동안 로더 상태를 바꾸는 함수(Request·SetPriority·Release·Pump·WaitForCompletions·
-// WaitFor·Shutdown)는 WrongContext이고 읽기(Status·Describe·FindByPath·FindPackage)는 된다(11.6절
-// 18). 클래스별 dispatch는 handler를 준 쪽(EngineAssets — A5에서 클래스 hook과 연결)이 정한다.
+// WaitFor·Shutdown)는 WrongContext이고 읽기(Status·Describe·FindByPath·AssetType·FindPackage)는
+// 된다(11.6절 18). 클래스별 dispatch는 handler를 준 쪽(EngineAssets — A5에서 클래스 hook과 연결)이
+// 정한다.
 class AssetPostLoadHandler {
 public:
     virtual void PostLoad(ObjectHandle package, AssetId asset) noexcept = 0;
@@ -377,6 +378,11 @@ public:
     // 경로 힌트로 에셋을 찾는다(caseless — AS 4.2절 키). 오류: 경로 규칙 위반 InvalidArgument,
     // 없으면 NotFound, 초기화 전 InvalidArgument, 다른 스레드 WrongThread, 할당 실패는 그 오류다.
     Result<AssetId> FindByPath(StringView path) const noexcept;
+
+    // 매니페스트 항목의 대표 에셋(export 1) 타입이다(상주와 무관한 조회 — 로드 없이 타입을 본다,
+    // 11.6절 FindByPath와 같은 읽기). 예: `auto type = loader.AssetType(id);`. 오류: 초기화 전
+    // InvalidArgument, 다른 스레드 WrongThread, 매니페스트에 없는 id NotFound다.
+    Result<TypeId> AssetType(AssetId asset) const noexcept;
 
     // 요청 결과다. 오류: 잘못된·돌려준 handle StaleHandle, 다른 스레드 WrongThread.
     Result<AssetLoadStatus> Status(AssetLoadHandle handle) const noexcept;

@@ -390,6 +390,32 @@ constexpr StringView FloodManifest = R"json({ "schema": 1, "entries": [
 { "kind": "field", "name": "Game/Main.Flooder.Done", "id": "00000000000000000000000000000d83", "aliases": [], "retired": false }
 ] })json";
 
+// Finder는 Start에서 Path로 `Assets.Find<ScriptPack>`을 부르고, 찾으면 Found를 켜고 그 값을 로드해
+// Loaded에 센다(25장 29.14절 a3c1). 장면 패키지의 경로 힌트는 `/Game/P<id>`다.
+constexpr StringView FindProgram = R"(class Finder : ScriptableComponent {
+    var Path: string = "";
+    var Found = false;
+    var Loaded: int = 0;
+
+    on Start() {
+        if (let soft = Assets.Find<ScriptPack>(Path)) {
+            Found = true;
+            let result = await soft.Load();
+            if (result.Value != null) {
+                Loaded = Loaded + 1;
+            }
+        }
+    }
+}
+)";
+
+constexpr StringView FindManifest = R"json({ "schema": 1, "entries": [
+{ "kind": "type", "name": "Game/Main.Finder", "id": "00000000000000000000000000000d09", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.Path", "id": "00000000000000000000000000000d91", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.Found", "id": "00000000000000000000000000000d92", "aliases": [], "retired": false },
+{ "kind": "field", "name": "Game/Main.Finder.Loaded", "id": "00000000000000000000000000000d93", "aliases": [], "retired": false }
+] })json";
+
 constexpr StringView PlainPackage = R"({ name: "Game", sparks: 1, profile: "full" })";
 
 constexpr TypeId LoaderType{0, 0xd01};
@@ -428,6 +454,10 @@ constexpr TypeId FlooderType{0, 0xd08};
 constexpr Guid FloodWantId{0, 0xd81};
 constexpr Guid FloodModeId{0, 0xd82};
 constexpr Guid FloodDoneId{0, 0xd83};
+constexpr TypeId FinderType{0, 0xd09};
+constexpr Guid FindPathId{0, 0xd91};
+constexpr Guid FoundId{0, 0xd92};
+constexpr Guid FindLoadedId{0, 0xd93};
 // Flooder Mode 값이다(FloodProgram 주석).
 constexpr int64 FloodAll = 0;
 constexpr int64 FloodSingle = 1;
@@ -855,6 +885,27 @@ struct Fixture {
                        WriteInt(batcher.Value(), BatchModeId, mode)
                    ? batcher.Value()
                    : ObjectHandle{};
+    }
+
+    // Finder component를 붙이고 Start 전에 Path를 쓴다. 실패하면 null이다.
+    ObjectHandle AddFinder(StringView path) noexcept {
+        auto actor = world->SpawnActor<Actor>();
+        if (!actor) {
+            return ObjectHandle{};
+        }
+
+        auto finder = world->AddComponent(actor.Value(), FinderType);
+        if (!finder) {
+            return ObjectHandle{};
+        }
+
+        FieldValue value(env.allocator);
+        value.kind = ValueKind::Utf8String;
+        if (!value.string.TryAssign(path)) {
+            return ObjectHandle{};
+        }
+
+        return Write(finder.Value(), FindPathId, value) ? finder.Value() : ObjectHandle{};
     }
 
     // Flooder component를 붙이고 Start 전에 Want·mode를 쓴다. 실패하면 null이다.
@@ -1696,6 +1747,59 @@ TEST(ScriptAssets_LoadAdmissionDropsReleasedQueuedLoads) {
     CHECK(fixture.scene.Leases(PackPackage) == 0);
     CHECK(fixture.IntIs(flooder, FloodDoneId, 0));
     CHECK(logs.Warnings() == 0);
+}
+
+// EI4a3c1 `Assets.Find<T>`: 매니페스트 경로 힌트(caseless)로 찾은 T 파생 에셋의 Soft 값이다(로드는
+// `.Load()`로). 없는 경로·타입이 다른 에셋은 null이다(조회의 정상 결과 — Warning 없음).
+TEST(ScriptAssets_FindLooksUpCookedPaths) {
+    Logs logs;
+    Fixture fixture(FindProgram, FindManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle exact = fixture.AddFinder("/Game/P1");
+    const ObjectHandle caseless = fixture.AddFinder("/game/p3");
+    const ObjectHandle mismatched = fixture.AddFinder("/Game/P2");
+    const ObjectHandle missing = fixture.AddFinder("/Game/Nowhere");
+    REQUIRE(!exact.IsNull());
+    REQUIRE(!caseless.IsNull());
+    REQUIRE(!mismatched.IsNull());
+    REQUIRE(!missing.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.BoolIs(exact, FoundId, true));
+    CHECK(fixture.BoolIs(caseless, FoundId, true));
+    CHECK(fixture.BoolIs(mismatched, FoundId, false));
+    CHECK(fixture.BoolIs(missing, FoundId, false));
+    REQUIRE(fixture.Settle(exact, FindLoadedId, 1));
+    REQUIRE(fixture.Settle(caseless, FindLoadedId, 1));
+    CHECK(fixture.bridge->AssetCount() == 2);
+    CHECK(logs.Warnings() == 0);
+}
+
+// 경로 규칙을 어긴 경로는 null과 Warning이다(조용한 대체 금지).
+TEST(ScriptAssets_FindWarnsOnBadPaths) {
+    Logs logs;
+    Fixture fixture(FindProgram, FindManifest);
+    REQUIRE(fixture.prepared);
+    REQUIRE(fixture.Start());
+    const ObjectHandle finder = fixture.AddFinder("Game/P1");
+    REQUIRE(!finder.IsNull());
+
+    REQUIRE(fixture.Tick());
+    CHECK(fixture.BoolIs(finder, FoundId, false));
+    CHECK(LogHas(logs, "which breaks the cooked path rules"));
+    CHECK(logs.Warnings() == 1);
+}
+
+// AssetManager가 없으면 `Assets.Find`를 쓰는 모듈의 링크가 실패한다.
+TEST(ScriptAssets_FindNeedsAssetManager) {
+    Logs logs;
+    Fixture fixture(FindProgram, FindManifest, false);
+    REQUIRE(fixture.prepared);
+    fixture.world = fixture.Make(1);
+    REQUIRE(fixture.world);
+    CHECK(!fixture.world->Initialize());
+    CHECK(LogHas(logs, "no asset manager is given to the script asset bridge"));
 }
 
 } // namespace script_asset_bridge_tests_file
