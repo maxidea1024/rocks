@@ -1,0 +1,146 @@
+// Renderer RS5f2b self-test material (Docs/Design/Renderer 28.7.2): Unlit, opaque, one-sided, emissive = DBufferTexture(B).rgb * 0.5 + 0.5 (default coordinates).
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-05f2-00b2-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-05f2-00b2-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-05f2-00b2-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f2-00b2-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "Unlit"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f2-00b2-000000000003",
+            "type": "Material.DecalBufferTexture",
+            "typeVersion": 1,
+            "properties": {
+              "type": "DecalBufferTextureProperties",
+              "value": {
+                "dBufferTextureId": "B"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f2-00b2-000000000004",
+            "type": "Material.Multiply",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f2-00b2-000000000005",
+            "type": "Material.Add",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-05f2-00b2-000000000006",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-05f2-00b2-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.5
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-05f2-00b2-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b2-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b2-000000000003",
+              "RGB"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b2-000000000004",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b2-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b2-000000000004",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b2-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b2-000000000005",
+              "A"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b2-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b2-000000000005",
+              "B"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-05f2-00b2-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-05f2-00b2-000000000002",
+              "EmissiveColor"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

@@ -146,6 +146,9 @@ private:
     WeakPtr<Element> focusBeforeModal_;
     // 직전 Step에 OS 창이 활성이었다(막힌 창이 활성이 되면 모달을 앞으로 가져온다).
     bool wasActive_ = false;
+    // UiWindowSet::Update가 이 창을 갱신하는 중이다(그 안의 입력 콜백이 PumpModalFrame을 부르면 이
+    // 창은 다시 갱신하지 않는다 — 바깥 갱신이 쓰는 큐·소비 표를 비우지 않게, 33.17절).
+    bool updating_ = false;
     // --frame-stats 단계별 시간이다(제출은 모든 창을 한 번에 하므로 UiWindowSet이 센다).
     FrameStats stats_;
     // 로그에서 창을 가르는 번호다(만든 순서 — 0은 주 창).

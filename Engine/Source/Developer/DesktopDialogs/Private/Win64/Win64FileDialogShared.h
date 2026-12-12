@@ -9,6 +9,10 @@
 #include <DesktopDialogs/FileDialogFilter.h>
 #include <Platform/Win64/WideString.h>
 
+#include "Win64ComApartment.h"
+#include "Win64ComRef.h"
+#include "Win64WideFileTypes.h"
+
 #include <Platform/Win64/WindowsHeadersBegin.h>
 
 #include <Windows.h>
@@ -24,65 +28,12 @@ namespace rocks::desktop_dialogs {
 // 사용자가 대화상자를 닫은 결과다.
 inline constexpr HRESULT FileDialogCancelled = HRESULT_FROM_WIN32(ERROR_CANCELLED);
 
-// COM 인터페이스 하나를 쥐고 끝에 Release한다.
-template <class T>
-class ComRef {
-public:
-    ComRef() noexcept = default;
-    ComRef(const ComRef&) = delete;
-    ComRef& operator=(const ComRef&) = delete;
-
-    ~ComRef() noexcept {
-        if (pointer_ != nullptr) {
-            pointer_->Release();
-        }
-    }
-
-    T** Out() noexcept {
-        return &pointer_;
-    }
-
-    T* Get() const noexcept {
-        return pointer_;
-    }
-
-    T* operator->() const noexcept {
-        return pointer_;
-    }
-
-private:
-    T* pointer_ = nullptr;
-};
-
-// 이 호출의 COM 초기화다(성공했으면 끝에 짝 맞춰 CoUninitialize — S_FALSE도 짝이다).
-class ComApartment {
-public:
-    ComApartment() noexcept;
-    ComApartment(const ComApartment&) = delete;
-    ComApartment& operator=(const ComApartment&) = delete;
-    ~ComApartment() noexcept;
-
-    // 대화상자를 열 수 있는지다. 이미 다중 스레드 COM이면 Warning과 Unsupported, 그 밖의 실패는
-    // Warning과 IoError·OutOfMemory다. dialog는 로그에 쓸 대화상자 이름("open file" 등)이다.
-    Result<void> Check(StringView dialog) const noexcept;
-
-private:
-    HRESULT result_;
-};
-
-// 형식 필터의 UTF-16 문자열과 COM 표다(specs가 labels·patterns 버퍼를 가리킨다 — 함께 산다).
-struct WideFileTypes {
-    explicit WideFileTypes(Allocator& allocator) noexcept
-        : labels(allocator), patterns(allocator), specs(allocator) {
-    }
-
-    Array<platform::windows::WideString> labels;
-    Array<platform::windows::WideString> patterns;
-    Array<COMDLG_FILTERSPEC> specs;
-};
-
 // UTF-8을 UTF-16으로 바꾼다(실패는 파일 오류 코드).
 Result<void> ToWide(StringView text, platform::windows::WideString& out) noexcept;
+
+// 경로의 / 를 \ 로 바꾸고 절대 경로로 만든다(GetFullPathNameW — 상대 경로는 현재 폴더 기준).
+// 실패: 경로를 풀 수 없으면 InvalidArgument·IoError, 할당 실패는 OutOfMemory(path는 그대로).
+Result<void> MakeAbsoluteWindowsPath(platform::windows::WideString& path) noexcept;
 
 // 필터를 UTF-16 표로 만든다(FileDialogFilter 규칙 — 잘못되면 InvalidArgument).
 Result<void> BuildWideFileTypes(Allocator& allocator, Span<const FileDialogFilter> filters,

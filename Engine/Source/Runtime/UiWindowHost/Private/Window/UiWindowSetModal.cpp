@@ -511,8 +511,8 @@ Result<bool> UiWindowSet::PumpModalFrame() noexcept {
     ROCKS_ON_SCOPE_EXIT {
         modalFramePumping_ = false;
     };
-    // 창을 여닫는 자리다(33.16절 — 진행 창이 여기서 열린다).
-    frameUpdate_.ExecuteIfBound();
+    // 창을 여닫는 자리다(33.17절 — 진행 창이 여기서 열린다, 프레임 갱신 hook은 부르지 않는다).
+    modalFrameUpdate_.ExecuteIfBound();
     const ModalEntry* top = TopModal();
     if (top == nullptr) {
         return Result<bool>::Success(false);
@@ -545,6 +545,12 @@ Result<bool> UiWindowSet::PumpModalFrame() noexcept {
 
         if (handle != topWindow) {
             HoldBlockedEvents(window);
+            continue;
+        }
+
+        // 맨 위 모달의 입력 콜백(그 창 Update 안)에서 불렸으면 그 창은 다시 갱신하지 않는다 — 바깥
+        // Update가 도는 큐·소비 표를 지우지 않게. OS 메시지는 그 창 큐에 남아 다음 Update가 받는다.
+        if (window.updating_) {
             continue;
         }
 

@@ -503,6 +503,10 @@ void UiWindowSet::NotifyFrame(UiWindow& window, bool visible) noexcept {
 }
 
 Result<bool> UiWindowSet::Update(UiWindow& host, UiDrawBuffer& buffer) noexcept {
+    host.updating_ = true;
+    ROCKS_ON_SCOPE_EXIT {
+        host.updating_ = false;
+    };
     // 모달 프레임 동안 쥐어 둔 창 상태 이벤트가 먼저다(33.17절 — 그 뒤에 온 입력보다 앞선다).
     for (const input::InputEvent& held : host.held_) {
         (void)host.queue_.Push(held);
@@ -830,6 +834,10 @@ void UiWindowSet::SetBackgroundUpdate(Delegate<bool()>&& update) noexcept {
 
 void UiWindowSet::SetFrameUpdate(Delegate<void()>&& update) noexcept {
     frameUpdate_ = Move(update);
+}
+
+void UiWindowSet::SetModalFrameUpdate(Delegate<void()>&& update) noexcept {
+    modalFrameUpdate_ = Move(update);
 }
 
 void UiWindowSet::SetOsFileDragEnabled(bool enabled) noexcept {

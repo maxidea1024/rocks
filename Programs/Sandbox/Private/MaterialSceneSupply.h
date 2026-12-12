@@ -34,7 +34,12 @@ inline constexpr rocks::uint32 SceneSupplyAwayView = 4;
 inline constexpr rocks::uint32 SceneSupplySideForwardView = 5;
 inline constexpr rocks::uint32 SceneSupplySideDeferredView = 6;
 inline constexpr rocks::uint32 SceneSupplySideOffsetDeferredView = 7;
-inline constexpr rocks::uint32 SceneSupplyViewCount = 8;
+// −Y를 보는 DBuffer view 셋(28.7.2절 RS5f2b — Forward+ 원점·Deferred 원점·Forward+ 원점이 아닌
+// 사각형)이다. 불투명 DBuffer 조회 probe 넷을 대조한다(MaterialSceneSupplyDBuffer.h).
+inline constexpr rocks::uint32 SceneSupplyDBufferForwardView = 8;
+inline constexpr rocks::uint32 SceneSupplyDBufferDeferredView = 9;
+inline constexpr rocks::uint32 SceneSupplyDBufferOffsetForwardView = 10;
+inline constexpr rocks::uint32 SceneSupplyViewCount = 11;
 // 앞의 다섯(+X·−X를 보는 view)이 반투명 공급 plane 넷을 대조하고 나머지 옆 view가 GBuffer probe를
 // 대조한다.
 inline constexpr rocks::uint32 SceneSupplyMainViewCount = 5;
@@ -89,7 +94,8 @@ struct SceneSupplyViewReadback {
     explicit SceneSupplyViewReadback(rocks::Allocator& allocator) noexcept
         : baseline(allocator), result(allocator), copy(allocator), depth(allocator),
           gbufferA(allocator), gbufferB(allocator), gbufferC(allocator), gbufferD(allocator),
-          ambientOcclusion(allocator), planes(allocator), pixelDepth(allocator),
+          ambientOcclusion(allocator), dbufferA(allocator), dbufferB(allocator),
+          dbufferC(allocator), dbufferProbes(allocator), planes(allocator), pixelDepth(allocator),
           vertexProbeWeights(allocator) {
     }
 
@@ -119,6 +125,14 @@ struct SceneSupplyViewReadback {
     // 화면 AO(RGBA8Unorm — AO를 켠 view만, 아니면 비어 있어 흰 1×1 값 1)다.
     bool ambientOcclusionOn = false;
     rocks::Array<rocks::uint8> ambientOcclusion;
+    // DBuffer view의 DBuffer A(RGBA8UnormSrgb)·B·C(RGBA8Unorm)다(28.7.2절 — Forward+ DBuffer
+    // view만, Deferred view는 비어 있다).
+    rocks::Array<rocks::uint8> dbufferA;
+    rocks::Array<rocks::uint8> dbufferB;
+    rocks::Array<rocks::uint8> dbufferC;
+    // DBuffer view 픽셀의 probe 표지(MaterialSceneSupplyDBuffer.h — 픽셀 중심 광선, 윤곽은
+    // SceneSupplySilhouette)다. DBuffer view만 채운다.
+    rocks::Array<rocks::uint8> dbufferProbes;
     // 픽셀의 plane 표지와 그 plane의 픽셀 view 깊이(cm — PixelDepth)다.
     rocks::Array<rocks::uint8> planes;
     rocks::Array<float> pixelDepth;
@@ -137,13 +151,20 @@ struct SceneSupplyReadback {
         : views{SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator),
                 SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator),
                 SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator),
-                SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator)} {
+                SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator),
+                SceneSupplyViewReadback(allocator), SceneSupplyViewReadback(allocator),
+                SceneSupplyViewReadback(allocator)} {
+        static_assert(SceneSupplyViewCount == 11,
+                      "the readback initializes one view per scene view");
     }
 
     rocks::uint32 requestedSamples = 1;
     // 실행 동안의 Forward+ GBuffer 읽기 Warning 수다(28.7.1절 — 옆 Forward+ view가 GBuffer probe를
     // 그리므로 정확히 1).
     rocks::uint32 forwardGBufferWarnings = 0;
+    // 실행 동안의 Deferred DBuffer 조회 Warning 수다(28.7.2절 — Deferred DBuffer view가 probe를
+    // 그리므로 정확히 1).
+    rocks::uint32 deferredDBufferWarnings = 0;
     // 로그를 모았는가다(LogSystem 시작 실패면 거짓).
     bool warningsCaptured = false;
     // 판을 처음 더하는 프레임(옆 Forward+ view가 probe 반대쪽을 본다 — Deferred view만 GBuffer

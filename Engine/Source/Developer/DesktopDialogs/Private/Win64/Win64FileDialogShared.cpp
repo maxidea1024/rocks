@@ -5,6 +5,7 @@
 #include <Core/Diagnostics/Log.h>
 #include <Core/FileError.h>
 #include <Core/Text/StringBuilder.h>
+#include <Platform/Memory.h>
 
 namespace rocks::desktop_dialogs {
 
@@ -19,38 +20,41 @@ constexpr UINT FirstFileTypeIndex = 1;
 
 } // namespace
 
-ComApartment::ComApartment() noexcept
-    : result_(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE)) {
-}
-
-ComApartment::~ComApartment() noexcept {
-    if (SUCCEEDED(result_)) {
-        CoUninitialize();
-    }
-}
-
-Result<void> ComApartment::Check(StringView dialog) const noexcept {
-    if (result_ == RPC_E_CHANGED_MODE) {
-        Log::Warning(LogDesktopDialogs,
-                     "The {Dialog} dialog needs a single-threaded COM apartment but this thread "
-                     "already joined the multithreaded one",
-                     dialog);
-        return Result<void>::Failure(ErrorCode::Unsupported);
-    }
-
-    if (FAILED(result_)) {
-        return Result<void>::Failure(FileDialogFailure(dialog, "CoInitializeEx", result_));
-    }
-
-    return Result<void>::Success();
-}
-
 Result<void> ToWide(StringView text, platform::windows::WideString& out) noexcept {
     if (const platform::FileStatus status = out.AssignUtf8(text.Data(), text.ByteCount());
         !status) {
         return Result<void>::Failure(FileErrorCode(status));
     }
 
+    return Result<void>::Success();
+}
+
+Result<void> MakeAbsoluteWindowsPath(platform::windows::WideString& path) noexcept {
+    for (usize index = 0; index < path.Units(); ++index) {
+        if (path.Value()[index] == L'/') {
+            path.Value()[index] = L'\\';
+        }
+    }
+
+    // 첫 호출은 NUL을 포함한 필요 크기를 준다.
+    const DWORD needed = GetFullPathNameW(path.Value(), 0, nullptr, nullptr);
+    if (needed == 0) {
+        return Result<void>::Failure(ErrorCode::InvalidArgument);
+    }
+
+    auto* full = static_cast<wchar_t*>(
+        platform::AlignedAllocate(needed * sizeof(wchar_t), alignof(wchar_t)));
+    if (full == nullptr) {
+        return Result<void>::Failure(ErrorCode::OutOfMemory);
+    }
+
+    const DWORD units = GetFullPathNameW(path.Value(), needed, full, nullptr);
+    if (units == 0 || units >= needed) {
+        platform::AlignedFree(full);
+        return Result<void>::Failure(ErrorCode::IoError);
+    }
+
+    path.Adopt(full, units);
     return Result<void>::Success();
 }
 
@@ -152,11 +156,25 @@ Result<void> PrepareFileDialog(IFileDialog& dialog, FILEOPENDIALOGOPTIONS extraO
         }
     }
 
-    // 시작 폴더를 쓸 수 없으면 OS 기본 폴더로 연다(알린다).
+    // 시작 폴더를 쓸 수 없으면(잘못된 UTF-8 포함) OS 기본 폴더로 연다(알린다).
     if (!initialDirectory.IsEmpty()) {
         platform::windows::WideString folder;
-        if (auto converted = ToWide(initialDirectory, folder); !converted) {
-            return converted;
+        if (!ToWide(initialDirectory, folder)) {
+            Log::Warning(LogDesktopDialogs,
+                         "The start folder of the {Dialog} dialog is not valid UTF-8; the dialog "
+                         "opens at its default folder",
+                         dialogName);
+            return Result<void>::Success();
+        }
+
+        // SHCreateItemFromParsingName은 \ 구분자의 절대 경로만 받는다(UE DesktopPlatformWindows
+        // 67–69행 — ConvertRelativePathToFull 뒤 / → \). Rocks 경로는 /를 쓰고 상대일 수 있다.
+        if (auto absolute = MakeAbsoluteWindowsPath(folder); !absolute) {
+            Log::Warning(LogDesktopDialogs,
+                         "The start folder '{Folder}' of the {Dialog} dialog could not be made "
+                         "absolute ({Error}); the dialog opens at its default folder",
+                         initialDirectory, dialogName, ErrorCodeName(absolute.Error()));
+            return Result<void>::Success();
         }
 
         ComRef<IShellItem> item;

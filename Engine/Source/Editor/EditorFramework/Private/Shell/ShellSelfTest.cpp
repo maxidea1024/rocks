@@ -62,6 +62,7 @@
 #include <UiFramework/Controls/ComboButton.h>
 #include <UiFramework/Layout/SizeBox.h>
 #include <UiFramework/Lists/TreeView.h>
+#include <UiFramework/Controls/Hyperlink.h>
 #include <UiFramework/Notifications/NotificationItem.h>
 #include <UiFramework/Notifications/NotificationList.h>
 #include <ToolElements/Logs/OutputLog.h>
@@ -858,11 +859,12 @@ void CheckElementTreePick(Allocator& allocator, ui::UiWindowSet& windows, ui::Ui
 }
 
 // 셸 알림 검사다(27장 27.6절 ST5e1). 주 창 Application에 셸 목록이 달렸고, 서비스 Add가 목록 수를
-// 하나 늘리며, Show Log 링크가 달리고 그 동작이 닫아 둔 Output Log 패널을 연다. 시험 알림은
-// ExpireAndFadeout만 부른다(사라짐 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
-void CheckNotifications(Allocator& allocator, const ShellContent& content, PanelRegistry& panels,
-                        ShellLayout& layout, EditorNotifications& notifications,
-                        const auto& expect) noexcept {
+// 하나 늘리며, Show Log 링크가 달려 보이고 그 링크를 눌러(실제 포인터 경로) 닫아 둔 Output Log
+// 패널을 연다. 서비스 ShowLog도 같은 일을 한다. 시험 알림은 ExpireAndFadeout만 부른다(사라짐
+// 시간을 기다리지 않는다). 끝에 기본 배치로 돌린다.
+void CheckNotifications(Allocator& allocator, ui::UiWindowSet& windows, ui::UiWindow& primary,
+                        const ShellContent& content, PanelRegistry& panels, ShellLayout& layout,
+                        EditorNotifications& notifications, const auto& expect) noexcept {
     expect(notifications.IsAttached() &&
                ui::NotificationList::Find(*content.root) == content.notifications.Get(),
            "the main window has the shell notification list");
@@ -876,7 +878,50 @@ void CheckNotifications(Allocator& allocator, const ShellContent& content, Panel
     expect(item.IsOk() && content.notifications->Count() == before + 1,
            "a shell notification is added to the main window list");
     const bool closed = !panels.IsOpen(ShellOutputLogPanelId);
-    expect(closed && notifications.ShowLog() && panels.IsOpen(ShellOutputLogPanelId),
+    ui::Hyperlink* link = item ? item.Value()->HyperlinkElement() : nullptr;
+    // 나타남(크기 0.5초)을 끝내야 링크가 제자리에 있다(시간을 기다리지 않는다).
+    if (item) {
+        item.Value()->FinishIntro();
+    }
+
+    const bool drawn = DrawShellFrames(windows);
+    auto bounds = link != nullptr ? link->GetGeometry().WindowBounds()
+                                  : Result<Box2<float>>::Failure(ErrorCode::NotFound);
+    expect(drawn && link != nullptr && link->GetVisibility() == ui::Visibility::Visible && bounds,
+           "the shell notification shows its Show Log link");
+    if (bounds) {
+        ui::Application& app = primary.App();
+        const Vec2 point = bounds.Value().Center();
+        const ui::Element* hit = app.HitTest(point);
+        bool onLink = false;
+        for (const ui::Element* walk = hit; walk != nullptr; walk = walk->Parent()) {
+            onLink = onLink || walk == link;
+        }
+
+        expect(onLink, "the Show Log link is hit at its center");
+        if (!onLink) {
+            auto root = content.root->GetGeometry().WindowBounds();
+            auto list = content.notifications->GetGeometry().WindowBounds();
+            auto note = item.Value()->GetGeometry().WindowBounds();
+            Log::Info(LogEditorFramework,
+                      "Show Log link hit test: hit {Hit}, x {X}, y {Y}, root max {RX} {RY}, list "
+                      "min {LX} {LY} max {LMX} {LMY}, item min {IX} {IY} max {IMX} {IMY}",
+                      hit != nullptr, point.x, point.y, root ? root.Value().max.x : -1.0f,
+                      root ? root.Value().max.y : -1.0f, list ? list.Value().min.x : -1.0f,
+                      list ? list.Value().min.y : -1.0f, list ? list.Value().max.x : -1.0f,
+                      list ? list.Value().max.y : -1.0f, note ? note.Value().min.x : -1.0f,
+                      note ? note.Value().min.y : -1.0f, note ? note.Value().max.x : -1.0f,
+                      note ? note.Value().max.y : -1.0f);
+        }
+
+        auto down = app.RoutePointer({.type = ui::PointerEventType::Down, .position = point});
+        auto up = app.RoutePointer({.type = ui::PointerEventType::Up, .position = point});
+        expect(closed && down && up && panels.IsOpen(ShellOutputLogPanelId),
+               "clicking the notification Show Log link opens the closed Output Log panel");
+    }
+
+    expect(layout.Reset().IsOk() && !panels.IsOpen(ShellOutputLogPanelId) &&
+               notifications.ShowLog() && panels.IsOpen(ShellOutputLogPanelId),
            "Show Log opens the closed Output Log panel");
     if (item) {
         item.Value()->ExpireAndFadeout();
@@ -1016,6 +1061,10 @@ void CheckFileNotices(const ShellContent& content, ShellFileNotices& fileNotices
     const ui::NotificationItem* last = list.Item(list.Count() - 1);
     expect(last != nullptr && last->GetCompletionState() == ui::NotificationCompletionState::Fail,
            "the user file failure notification is in the Fail state");
+    expect(last != nullptr && last->HyperlinkElement() != nullptr &&
+               last->HyperlinkElement()->GetVisibility() == ui::Visibility::Visible &&
+               last->ExpireDuration() == UserFileFailureExpire,
+           "the user file failure notification has Show Log and its expire time (STD95)");
     fileNotices.ReportKeyBindings(ErrorCode::None);
     fileNotices.ReportLayout(ErrorCode::None);
 }
@@ -2049,7 +2098,7 @@ int32 RunShellSelfTest(
                            expect);
     CheckElementTree(allocator, windows, primary, content, panels, elementTree, expect);
     CheckElementTreePick(allocator, windows, primary, content, panels, elementTree, expect);
-    CheckNotifications(allocator, content, panels, layout, notifications, expect);
+    CheckNotifications(allocator, windows, primary, content, panels, layout, notifications, expect);
     CheckFileNotices(content, fileNotices, expect);
     CheckProgress(allocator, windows, primary, content, progress, expect);
     CheckProgressList(allocator, windows, primary, content, progress, expect);
