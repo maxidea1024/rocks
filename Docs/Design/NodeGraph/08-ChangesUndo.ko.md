@@ -262,7 +262,7 @@ Strata ST4f와 같은 단계다([Rocks Strata](../RocksStrata/09-Milestones.ko.m
 - 재진입: 편집·갱신·확정 통지 콜백 안의 같은 세션 명령이 `Busy`이고 바깥 명령은 하나로 기록된다.
 - `Open` 거부: 없는 문서 `NotFound`, 열린 Transaction `Busy`, 유효하지 않은 결합·다른 결합·다른 Name pool `InvalidArgument`.
 - 기록부 `RequestReset`(EditorTests Transaction): 쉬면 바로, 열린 Transaction이면 Cancel·End 뒤, undo 통지 안이면 Undo가 끝난 뒤 비운다.
-- 무작위 명령열(seed 고정, 1천 단계): 명령·접기·펼치기(GraphFold)와 undo·redo를 섞고, 단계마다 불변식 검사와 끝에서 전부 undo한 바이트가 처음과 같은지 본다(NG3 리뷰가 NG4로 미룬 시험). 붙여넣기 조각 경계 시험(경계 노드 세 종류)은 조각 codec이 있는 NodeGraphTools 시험에 둔다 — EditorTests는 도구 모듈에 의존하지 않는다.
+- 무작위 명령열(seed 고정, 1천 단계): 명령·접기·펼치기(GraphFold)와 undo·redo를 섞고, 단계마다 불변식 검사와 끝에서 전부 undo한 바이트가 처음과 같은지 본다(NG3 리뷰가 NG4로 미룬 시험). 붙여넣기 조각 경계 시험(경계 노드 세 종류)은 조각 codec이 있는 NodeGraphTools 시험에 둔다(조각 codec 시험과 한자리).
 
 **설계 리뷰 반영(2026-12-12, 필수 6·권장 5·참고 5).** 세션 수명을 문서 창이 아니라 패키지에 묶었다(`CloseDocument`는 기록부를 비우지 않는다 — 단계가 부서진 세션을 가리키던 결함). bracket을 배타 표지로 막았다(열린 Transaction만으로는 다른 명령이 그 안에 중첩된다). `AppendChanged` 1(없으면 undo가 revision을 올리지 않는다). 등록표 구독·낡은 이력 비우기·`CheckUndo`·`CheckRedo`(낡은 단계가 공유 기록부의 undo를 영구히 막던 결함). Cancel은 `End`로 닫는다(`history.Cancel`은 바깥 묶음까지 취소). 검사는 `CheckDocument`(중첩 허용). 권장: `CancelDocumentInteractions`, Commit은 확보 먼저, migration은 dirty 없이 `CheckIdle` 뒤, override 기록, 쓰기 잡기를 범위 앞에. 참고: native 타입만, 예산 버리기는 LIFO에 무해, 통지 안 revision은 옛 값, bracket 동안 같은 기록부의 저장·닫기도 `Busy`.
 
