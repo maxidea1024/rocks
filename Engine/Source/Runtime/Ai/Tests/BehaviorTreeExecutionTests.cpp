@@ -8,8 +8,12 @@
 #include <Ai/BehaviorTree/Composites/BtSelector.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.generated.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.h>
+#include <Ai/BehaviorTree/Composites/BtSimpleParallel.generated.h>
+#include <Ai/BehaviorTree/Composites/BtSimpleParallel.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeAuxiliary.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeComposite.h>
+#include <Ai/BehaviorTree/Runtime/BtRuntimeDecorator.h>
+#include <Ai/BehaviorTree/Runtime/BtRuntimeTask.h>
 #include <Ai/Blackboard/BlackboardComponent.generated.h>
 #include <Ai/Blackboard/BlackboardComponent.h>
 #include <AiTestFixtures/TestComposite.generated.h>
@@ -63,6 +67,9 @@ constexpr const char* IncompatibleTemplate =
 constexpr const char* ReplacedTemplate = "Behavior tree ({Current}) is replaced by ({Next})";
 constexpr const char* ForcedStopTemplate =
     "Behavior tree ({Asset}) stop was forced while tasks were aborting";
+constexpr const char* LowerPriorityRestartTemplate =
+    "Behavior tree ({Asset}) decorator ({Node}) requesting restart has lower priority than "
+    "current task ({Task})";
 
 // --- 사건 mask ---
 
@@ -294,6 +301,44 @@ struct BtWorld {
                    value.IsAuxNodeActive(*static_cast<const BtRuntimeAuxiliary*>(node));
         });
         return active && active.Value();
+    }
+
+    // 실행 중인 트리 decorator name의 ConditionalFlowAbort를 부른다(찾았는가).
+    bool FlowAbort(ObjectHandle brain, StringView name,
+                   BtDecoratorAbortRequest request =
+                       BtDecoratorAbortRequest::ConditionResultChanged) noexcept {
+        auto called = On(brain, [&](BehaviorTreeComponent& value) noexcept {
+            const BehaviorTreeTemplate* tree = value.RootTemplate();
+            const BtRuntimeNode* node = tree != nullptr ? FindRuntimeNode(*tree, name) : nullptr;
+            if (node == nullptr || node->Kind() != BtRuntimeNodeKind::Decorator) {
+                return false;
+            }
+
+            static_cast<const BtRuntimeDecorator*>(node)->ConditionalFlowAbort(value, request);
+            return true;
+        });
+        return called && called.Value();
+    }
+
+    // 실행 중인 트리 task name의 상태다(없으면 Inactive).
+    BtTaskStatus Status(ObjectHandle brain, StringView name) noexcept {
+        auto status = On(brain, [&](BehaviorTreeComponent& value) noexcept {
+            const BehaviorTreeTemplate* tree = value.RootTemplate();
+            const BtRuntimeNode* node = tree != nullptr ? FindRuntimeNode(*tree, name) : nullptr;
+            return node != nullptr && node->Kind() == BtRuntimeNodeKind::Task
+                       ? value.TaskStatus(*static_cast<const BtRuntimeTask*>(node))
+                       : BtTaskStatus::Inactive;
+        });
+        return status ? status.Value() : BtTaskStatus::Inactive;
+    }
+
+    // DescribeActiveTasks가 expected와 같은가.
+    bool ActiveTasksAre(ObjectHandle brain, StringView expected) noexcept {
+        auto same = On(brain, [&](BehaviorTreeComponent& value) noexcept {
+            String text(allocator);
+            return value.DescribeActiveTasks(text).IsOk() && text.View() == expected;
+        });
+        return same && same.Value();
     }
 
     Name Intern(StringView text) noexcept {
@@ -1287,6 +1332,577 @@ TEST(AiMessage_ObserversAndBehaviorTree) {
     CHECK(scene.events.LastDetail("H", ai_fixture::TestEventKind::TaskFinished) ==
           ResultDetail(BtNodeResult::Aborted));
     CHECK(world.RunUntil([&]() noexcept { return !world.Started(brain); }, 2));
+}
+
+// 5.8절: 실행 중 가지의 Self decorator 조건이 거짓이 되면 그 가지 task를 중단하고 다음 가지로
+// 간다. 조건이 그대로 참이면(결과가 바뀌지 않았으면) 할 일이 없다.
+TEST(BehaviorTreeRun_ObserverAbortSelf) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Root(selector) [A(latent, D Self), B(latent)]
+    const ObjectHandle tree = scene.Tree(1);
+    const ObjectHandle root = scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle a = MakeTask(scene, tree, "A");
+    REQUIRE(scene.SetRoot(tree, root));
+    REQUIRE(scene.AddChild(root, a));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, tree, "B")));
+    REQUIRE(
+        scene.AddDecorator<BtTaskNode>(a, MakeDecorator(scene, tree, "D", BtFlowAbortMode::Self)));
+    scene.control.For("A").result = BtNodeResult::InProgress;
+    scene.control.For("B").result = BtNodeResult::InProgress;
+    auto built = scene.Build(tree);
+    REQUIRE(built);
+
+    BtWorld world;
+    REQUIRE(world.Start());
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, built.Value()));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A!", __LINE__);
+    CHECK(world.AuxActive(brain, "D"));
+
+    // 조건이 참 그대로면 실행 중인 가지를 건드리지 않는다.
+    CHECK(world.FlowAbort(brain, "D"));
+    world.Frames(2);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A!", __LINE__);
+
+    // 거짓이 되면 A를 중단하고 B로 간다.
+    scene.control.For("D").condition = false;
+    CHECK(world.FlowAbort(brain, "D"));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A! Ax B!", __LINE__);
+    CHECK(world.Status(brain, "B") == BtTaskStatus::Active);
+    CHECK(logs.Count(LogLevel::Error, LowerPriorityRestartTemplate) == 0);
+}
+
+// 5.8절: 낮은 우선순위 task가 도는 중 앞 가지의 LowerPriority decorator 조건이 참이 되면 그 task를
+// 중단하고 앞 가지를 실행한다. 실행 중이 아닌 가지의 decorator가 거짓이 되면 그 가지의 활성 보조
+// 노드를 뺀다. latent 중단을 기다리는 동안 다시 거짓이 되면 부모의 모든 자식을 다시 본다.
+TEST(BehaviorTreeRun_ObserverAbortLowerPriority) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Root(selector) [A(latent, D LowerPriority), B(latent)]
+    const ObjectHandle enterTree = scene.Tree(1);
+    const ObjectHandle enter = scene.Node<BtSelector>(enterTree, "Root");
+    const ObjectHandle a = MakeTask(scene, enterTree, "A");
+    REQUIRE(scene.SetRoot(enterTree, enter));
+    REQUIRE(scene.AddChild(enter, a));
+    REQUIRE(scene.AddChild(enter, MakeTask(scene, enterTree, "B")));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(
+        a, MakeDecorator(scene, enterTree, "D", BtFlowAbortMode::LowerPriority)));
+    scene.control.For("A").result = BtNodeResult::InProgress;
+    scene.control.For("B").result = BtNodeResult::InProgress;
+    scene.control.For("D").condition = false;
+    auto enterBuilt = scene.Build(enterTree);
+    REQUIRE(enterBuilt);
+
+    // Root(selector) [X(selector, D1 LowerPriority) [Y(D2 LowerPriority)], C(latent)]
+    const ObjectHandle scopeTree = scene.Tree(2);
+    const ObjectHandle scopeRoot = scene.Node<BtSelector>(scopeTree, "Root2");
+    const ObjectHandle x = scene.Node<BtSelector>(scopeTree, "X");
+    const ObjectHandle y = MakeTask(scene, scopeTree, "Y");
+    REQUIRE(scene.SetRoot(scopeTree, scopeRoot));
+    REQUIRE(scene.AddChild(scopeRoot, x));
+    REQUIRE(scene.AddChild(x, y));
+    REQUIRE(scene.AddChild(scopeRoot, MakeTask(scene, scopeTree, "C")));
+    REQUIRE(scene.AddDecorator<BtCompositeNode>(
+        x, MakeDecorator(scene, scopeTree, "D1", BtFlowAbortMode::LowerPriority)));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(
+        y, MakeDecorator(scene, scopeTree, "D2", BtFlowAbortMode::LowerPriority)));
+    scene.control.For("C").result = BtNodeResult::InProgress;
+    scene.control.For("D2").condition = false;
+    auto scopeBuilt = scene.Build(scopeTree);
+    REQUIRE(scopeBuilt);
+
+    // Root(selector) [P(latent, DP LowerPriority), Q(latent, latent 중단)]
+    const ObjectHandle pendingTree = scene.Tree(3);
+    const ObjectHandle pendingRoot = scene.Node<BtSelector>(pendingTree, "Root3");
+    const ObjectHandle p = MakeTask(scene, pendingTree, "P");
+    REQUIRE(scene.SetRoot(pendingTree, pendingRoot));
+    REQUIRE(scene.AddChild(pendingRoot, p));
+    REQUIRE(scene.AddChild(
+        pendingRoot, MakeTask(scene, pendingTree, "Q",
+                              ai_fixture::TestNotifyTick | ai_fixture::TestNotifyTaskFinished)));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(
+        p, MakeDecorator(scene, pendingTree, "DP", BtFlowAbortMode::LowerPriority)));
+    scene.control.For("P").result = BtNodeResult::InProgress;
+    scene.control.For("Q").result = BtNodeResult::InProgress;
+    scene.control.For("Q").abortResult = BtNodeResult::InProgress;
+    scene.control.For("DP").condition = false;
+    auto pendingBuilt = scene.Build(pendingTree);
+    REQUIRE(pendingBuilt);
+
+    BtWorld world;
+    REQUIRE(world.Start());
+
+    // 앞 가지로 들어간다.
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, enterBuilt.Value()));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "B!", __LINE__);
+    CHECK(world.AuxActive(brain, "D"));
+    scene.control.For("D").condition = true;
+    CHECK(world.FlowAbort(brain, "D"));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "B! Bx A!", __LINE__);
+    world.StopTree(brain, BtStopMode::Forced);
+
+    // 실행 중이 아닌 가지가 거짓이 되면 그 가지의 보조 노드를 뺀다.
+    scene.events.Clear();
+    const ObjectHandle scoped = world.SpawnBrain();
+    REQUIRE(world.StartTree(scoped, scopeBuilt.Value()));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "C!", __LINE__);
+    CHECK(world.AuxActive(scoped, "D1"));
+    CHECK(world.AuxActive(scoped, "D2"));
+    scene.control.For("D1").condition = false;
+    CHECK(world.FlowAbort(scoped, "D1"));
+    CHECK(world.AuxActive(scoped, "D1"));
+    CHECK(!world.AuxActive(scoped, "D2"));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "C!", __LINE__);
+    world.StopTree(scoped, BtStopMode::Forced);
+
+    // 중단 대기 중 다시 거짓이 되면 다시 탐색해 Q로 돌아간다(P를 실행하지 않는다).
+    scene.events.Clear();
+    const ObjectHandle pending = world.SpawnBrain();
+    REQUIRE(world.StartTree(pending, pendingBuilt.Value()));
+    world.Frames(1);
+    scene.control.For("DP").condition = true;
+    CHECK(world.FlowAbort(pending, "DP"));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "Q! Qx", __LINE__);
+    scene.control.For("DP").condition = false;
+    CHECK(world.FlowAbort(pending, "DP"));
+    scene.control.For("Q").finishAbortOnTick = true;
+    CHECK(world.RunUntil(
+        [&]() noexcept {
+            return scene.events.CountOf("Q", ai_fixture::TestEventKind::Execute) == 2;
+        },
+        4));
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "Q! Qx Qf Q!", __LINE__);
+    CHECK(scene.events.CountOf("P", ai_fixture::TestEventKind::Execute) == 0);
+}
+
+// 5.8절: Both는 실행 중인 가지면 Self(떠나기), 아니면 LowerPriority(들어가기)로 움직인다.
+// ConditionPassing은 조건이 통과하면 실행 중인 가지를 처음부터 다시 한다.
+TEST(BehaviorTreeRun_ObserverAbortBoth) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Root(selector) [A(latent, D Both), B(latent)]
+    const ObjectHandle tree = scene.Tree(1);
+    const ObjectHandle root = scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle a = MakeTask(scene, tree, "A");
+    REQUIRE(scene.SetRoot(tree, root));
+    REQUIRE(scene.AddChild(root, a));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, tree, "B")));
+    REQUIRE(
+        scene.AddDecorator<BtTaskNode>(a, MakeDecorator(scene, tree, "D", BtFlowAbortMode::Both)));
+    scene.control.For("A").result = BtNodeResult::InProgress;
+    scene.control.For("B").result = BtNodeResult::InProgress;
+    auto built = scene.Build(tree);
+    REQUIRE(built);
+
+    BtWorld world;
+    REQUIRE(world.Start());
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, built.Value()));
+    world.Frames(1);
+
+    // 실행 중: Self.
+    scene.control.For("D").condition = false;
+    CHECK(world.FlowAbort(brain, "D"));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A! Ax B!", __LINE__);
+
+    // 실행 중이 아님: LowerPriority.
+    scene.control.For("D").condition = true;
+    CHECK(world.FlowAbort(brain, "D"));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A! Ax B! Bx A!", __LINE__);
+
+    // ConditionResultChanged는 실행 중인 가지를 그대로 두고, ConditionPassing은 다시 한다.
+    CHECK(world.FlowAbort(brain, "D"));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A! Ax B! Bx A!", __LINE__);
+    CHECK(world.FlowAbort(brain, "D", BtDecoratorAbortRequest::ConditionPassing));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A! Ax B! Bx A! Ax A!", __LINE__);
+}
+
+// 5.8절: branch action을 미루는 동안(탐색 적용의 OnBecomeRelevant) 온 요청은 대기열에 들어가 task
+// 실행 뒤 처리된다 — 그때는 새 task가 실행 중인 가지다. Tick 중 요청은 바로 처리된다.
+TEST(BehaviorTreeRun_ObserverAbortDeferred) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Root(selector) [A(latent, D Self — 활성 때 ConditionPassing 요청), B(latent)]
+    const ObjectHandle deferTree = scene.Tree(1);
+    const ObjectHandle deferRoot = scene.Node<BtSelector>(deferTree, "Root");
+    const ObjectHandle a = MakeTask(scene, deferTree, "A");
+    REQUIRE(scene.SetRoot(deferTree, deferRoot));
+    REQUIRE(scene.AddChild(deferRoot, a));
+    REQUIRE(scene.AddChild(deferRoot, MakeTask(scene, deferTree, "B")));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(
+        a, MakeDecorator(scene, deferTree, "D", BtFlowAbortMode::Self, RelevantNotify)));
+    scene.control.For("A").result = BtNodeResult::InProgress;
+    scene.control.For("B").result = BtNodeResult::InProgress;
+    scene.control.For("D").flowAbortOnRelevant = true;
+    scene.control.For("D").flowAbortRequest = BtDecoratorAbortRequest::ConditionPassing;
+    auto deferBuilt = scene.Build(deferTree);
+    REQUIRE(deferBuilt);
+
+    // Root(selector) [H(latent, T LowerPriority — Tick마다 요청), L(latent)]
+    const ObjectHandle tickTree = scene.Tree(2);
+    const ObjectHandle tickRoot = scene.Node<BtSelector>(tickTree, "Root2");
+    const ObjectHandle h = MakeTask(scene, tickTree, "H");
+    REQUIRE(scene.SetRoot(tickTree, tickRoot));
+    REQUIRE(scene.AddChild(tickRoot, h));
+    REQUIRE(scene.AddChild(tickRoot, MakeTask(scene, tickTree, "L")));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(h, MakeDecorator(scene, tickTree, "T",
+                                                            BtFlowAbortMode::LowerPriority,
+                                                            ai_fixture::TestNotifyTick)));
+    scene.control.For("H").result = BtNodeResult::InProgress;
+    scene.control.For("L").result = BtNodeResult::InProgress;
+    scene.control.For("T").condition = false;
+    scene.control.For("T").flowAbortOnTick = true;
+    auto tickBuilt = scene.Build(tickTree);
+    REQUIRE(tickBuilt);
+
+    BtWorld world;
+    REQUIRE(world.Start());
+
+    // 미룬 요청은 A 실행 뒤 처리돼 A를 처음부터 다시 한다(미루지 않으면 A가 아직 실행 중이 아니라
+    // Self 평가가 A 가지를 떠난다).
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, deferBuilt.Value()));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A!", __LINE__);
+    scene.control.For("D").flowAbortOnRelevant = false;
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A! Ax A!", __LINE__);
+    world.Frames(2);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "A! Ax A!", __LINE__);
+    CHECK(scene.events.CountOf("B", ai_fixture::TestEventKind::Execute) == 0);
+    world.StopTree(brain, BtStopMode::Forced);
+
+    // Tick 중 요청은 그 Tick에 처리된다.
+    scene.events.Clear();
+    const ObjectHandle ticker = world.SpawnBrain();
+    REQUIRE(world.StartTree(ticker, tickBuilt.Value()));
+    world.Frames(2);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "L!", __LINE__);
+    scene.control.For("T").condition = true;
+    CHECK(world.RunUntil(
+        [&]() noexcept {
+            return scene.events.CountOf("H", ai_fixture::TestEventKind::Execute) == 1;
+        },
+        2));
+    ExpectTrace(scene.events, ExecuteBit | AbortBit, "L! Lx H!", __LINE__);
+}
+
+// 5.8절: 상대 우선순위(같은 노드·실행 순번·stack 밖)와, 지금 task보다 낮은 우선순위 decorator의
+// 평가 요청 Error 로그.
+TEST(BehaviorTreeRun_RelativePriority) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Root(selector) [A(latent), B(D LowerPriority)]
+    const ObjectHandle tree = scene.Tree(1);
+    const ObjectHandle root = scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle b = MakeTask(scene, tree, "B");
+    REQUIRE(scene.SetRoot(tree, root));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, tree, "A")));
+    REQUIRE(scene.AddChild(root, b));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(
+        b, MakeDecorator(scene, tree, "D", BtFlowAbortMode::LowerPriority)));
+    scene.control.For("A").result = BtNodeResult::InProgress;
+    auto built = scene.Build(tree);
+    REQUIRE(built);
+
+    // 돌지 않는 다른 트리: Other(selector) [O]
+    const ObjectHandle otherTree = scene.Tree(2);
+    const ObjectHandle other = scene.Node<BtSelector>(otherTree, "Other");
+    REQUIRE(scene.SetRoot(otherTree, other));
+    REQUIRE(scene.AddChild(other, MakeTask(scene, otherTree, "O")));
+    auto otherBuilt = scene.Build(otherTree);
+    REQUIRE(otherBuilt);
+    const BehaviorTreeTemplate& outside = *otherBuilt.Value()->Template(0);
+
+    BtWorld world;
+    REQUIRE(world.Start());
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, built.Value()));
+    world.Frames(1);
+
+    auto checked = world.On(brain, [&](BehaviorTreeComponent& value) noexcept {
+        const BehaviorTreeTemplate& running = *value.RootTemplate();
+        const BtRuntimeNode& taskA = *FindRuntimeNode(running, "A");
+        const BtRuntimeNode& taskB = *FindRuntimeNode(running, "B");
+        const BtRuntimeNode& outsideNode = *FindRuntimeNode(outside, "O");
+        CHECK(value.CalculateRelativePriority(taskA, taskA) == BtNodeRelativePriority::Same);
+        CHECK(value.CalculateRelativePriority(taskA, taskB) == BtNodeRelativePriority::Higher);
+        CHECK(value.CalculateRelativePriority(taskB, taskA) == BtNodeRelativePriority::Lower);
+        CHECK(value.CalculateRelativePriority(taskA, outsideNode) ==
+              BtNodeRelativePriority::Higher);
+        CHECK(value.CalculateRelativePriority(outsideNode, taskA) == BtNodeRelativePriority::Lower);
+
+        // A가 도는 중 뒤 가지 decorator가 평가를 요청하면 Error다(UE ensure).
+        const auto& decorator =
+            *static_cast<const BtRuntimeDecorator*>(FindRuntimeNode(running, "D"));
+        value.RequestBranchEvaluation(decorator);
+        return true;
+    });
+    CHECK(checked && checked.Value());
+    CHECK(logs.Count(LogLevel::Error, LowerPriorityRestartTemplate) == 1);
+}
+
+// 5.8절: main latent task와 배경 트리가 함께 돌고(Tick·상태·설명), main이 끝나면 배경 트리를
+// 중단하고 composite 결과는 main 결과다.
+TEST(BehaviorTreeRun_SimpleParallelAbortBackground) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Root(selector) [P(parallel) [M(latent), Back(sequence) [W(latent)]], C(latent)]
+    const ObjectHandle tree = scene.Tree(1);
+    const ObjectHandle root = scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle parallel = scene.Node<BtSimpleParallel>(tree, "P");
+    const ObjectHandle back = scene.Node<BtSequence>(tree, "Back");
+    REQUIRE(scene.SetRoot(tree, root));
+    REQUIRE(scene.AddChild(root, parallel));
+    REQUIRE(scene.AddChild(root, MakeTask(scene, tree, "C")));
+    REQUIRE(scene.AddChild(
+        parallel, MakeTask(scene, tree, "M",
+                           ai_fixture::TestNotifyTick | ai_fixture::TestNotifyTaskFinished)));
+    REQUIRE(scene.AddChild(parallel, back));
+    REQUIRE(scene.AddChild(back, MakeTask(scene, tree, "W", ai_fixture::TestNotifyTaskFinished)));
+    scene.control.For("M").result = BtNodeResult::InProgress;
+    scene.control.For("W").result = BtNodeResult::InProgress;
+    scene.control.For("C").result = BtNodeResult::InProgress;
+    auto built = scene.Build(tree);
+    REQUIRE(built);
+
+    BtWorld world;
+    REQUIRE(world.Start());
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, built.Value()));
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("W", ai_fixture::TestEventKind::Execute) == 1;
+    }));
+    ExpectTrace(scene.events, ExecuteBit, "M! W!", __LINE__);
+    CHECK(world.Status(brain, "M") == BtTaskStatus::Active);
+    CHECK(world.Status(brain, "W") == BtTaskStatus::Active);
+    CHECK(world.ActiveTasksAre(brain, "W (M)"));
+
+    // main task는 배경 트리가 도는 동안 Tick을 받는다.
+    const usize ticks = scene.events.CountOf("M", ai_fixture::TestEventKind::TickTask);
+    world.Frames(3);
+    CHECK(scene.events.CountOf("M", ai_fixture::TestEventKind::TickTask) == ticks + 3);
+
+    // main이 실패로 끝나면 배경 트리를 중단하고 P가 실패해 C로 간다.
+    scene.control.For("M").finishOnTick = true;
+    scene.control.For("M").tickResult = BtNodeResult::Failed;
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("C", ai_fixture::TestEventKind::Execute) == 1;
+    }));
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "M! W! Mf Wx Wf C!", __LINE__);
+    CHECK(scene.events.LastDetail("M", ai_fixture::TestEventKind::TaskFinished) ==
+          ResultDetail(BtNodeResult::Failed));
+    CHECK(world.Status(brain, "M") == BtTaskStatus::Inactive);
+    CHECK(world.ActiveTasksAre(brain, "C"));
+}
+
+// 5.8절: WaitForBackground는 main이 끝나도 배경 트리가 끝날 때까지 기다린다. main이 바로 성공하면
+// 배경 트리를 한 번 돌린다. 배경 트리에 실행할 task가 없으면 탐색을 미뤄 무한 반복하지 않는다.
+TEST(BehaviorTreeRun_SimpleParallelWaitForBackground) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // 트리마다 Root(selector) [P(parallel, Wait) [main, Back(sequence) [back task]]]
+    const char* const mains[] = {"M", "I", "N"};
+    const char* const backs[] = {"W", "V", "Z"};
+    SharedPtr<const BehaviorTreeTemplateSet> sets[3];
+    for (uint64 index = 0; index < 3; ++index) {
+        const ObjectHandle tree = scene.Tree(index + 1);
+        const ObjectHandle root = scene.Node<BtSelector>(tree, "Root");
+        const ObjectHandle parallel = scene.Node<BtSimpleParallel>(tree, "P");
+        const ObjectHandle back = scene.Node<BtSequence>(tree, "Back");
+        const ObjectHandle backTask =
+            MakeTask(scene, tree, backs[index],
+                     ai_fixture::TestNotifyTick | ai_fixture::TestNotifyTaskFinished);
+        scene.Get<BtSimpleParallel>(parallel)->finishMode = BtParallelMode::WaitForBackground;
+        REQUIRE(scene.SetRoot(tree, root));
+        REQUIRE(scene.AddChild(root, parallel));
+        REQUIRE(scene.AddChild(
+            parallel, MakeTask(scene, tree, mains[index],
+                               ai_fixture::TestNotifyTick | ai_fixture::TestNotifyTaskFinished)));
+        REQUIRE(scene.AddChild(parallel, back));
+        REQUIRE(scene.AddChild(back, backTask));
+        if (index == 2) {
+            // 배경 트리에 실행할 task가 없다(DZ가 늘 거짓).
+            REQUIRE(scene.AddDecorator<BtTaskNode>(backTask, MakeDecorator(scene, tree, "DZ")));
+        }
+        auto built = scene.Build(tree);
+        REQUIRE(built);
+        sets[index] = Move(built.Value());
+    }
+
+    scene.control.For("M").result = BtNodeResult::InProgress;
+    scene.control.For("W").result = BtNodeResult::InProgress;
+    scene.control.For("V").result = BtNodeResult::InProgress;
+    scene.control.For("N").result = BtNodeResult::InProgress;
+    scene.control.For("DZ").condition = false;
+
+    BtWorld world;
+    REQUIRE(world.Start());
+
+    // main이 끝나도 배경 트리가 끝날 때까지 기다린다.
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, sets[0]));
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("W", ai_fixture::TestEventKind::Execute) == 1;
+    }));
+    scene.control.For("M").finishOnTick = true;
+    world.Frames(3);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "M! W! Mf", __LINE__);
+    CHECK(world.Status(brain, "W") == BtTaskStatus::Active);
+    scene.control.For("M").finishOnTick = false;
+    scene.control.For("W").finishOnTick = true;
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("M", ai_fixture::TestEventKind::Execute) == 2;
+    }));
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "M! W! Mf Wf M!", __LINE__);
+    world.StopTree(brain, BtStopMode::Forced);
+
+    // main이 바로 성공하면 배경 트리를 한 번 돌린다.
+    scene.events.Clear();
+    const ObjectHandle instant = world.SpawnBrain();
+    REQUIRE(world.StartTree(instant, sets[1]));
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("V", ai_fixture::TestEventKind::Execute) == 1;
+    }));
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "I! If V!", __LINE__);
+    CHECK(world.Status(instant, "I") == BtTaskStatus::Inactive);
+    scene.control.For("V").finishOnTick = true;
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("I", ai_fixture::TestEventKind::Execute) == 2;
+    }));
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "I! If V! Vf I! If", __LINE__);
+    world.StopTree(instant, BtStopMode::Forced);
+
+    // 배경 트리에 실행할 task가 없으면 같은 탐색에서 배경을 다시 고를 때 탐색을 다음 Tick으로
+    // 미룬다(Tick마다 조건을 한 번 본다).
+    scene.events.Clear();
+    const ObjectHandle empty = world.SpawnBrain();
+    REQUIRE(world.StartTree(empty, sets[2]));
+    world.Frames(4);
+    CHECK(world.Started(empty));
+    CHECK(world.Status(empty, "N") == BtTaskStatus::Active);
+    CHECK(scene.events.CountOf("N", ai_fixture::TestEventKind::Execute) == 1);
+    CHECK(scene.events.CountOf("Z", ai_fixture::TestEventKind::Execute) == 0);
+    const usize tries = scene.events.CountOf("DZ", ai_fixture::TestEventKind::Condition);
+    CHECK(tries >= 3);
+    CHECK(tries <= 4);
+}
+
+// 5.8절: 높은 우선순위 중단은 배경 task를 중단하고 main task를 대기열 Remove로 중단한다. main의
+// latent 중단은 새 task가 도는 동안 배경에서 Tick을 받고 FinishLatentAbort로 끝난다. main 가지
+// decorator는 비활성 알림을 한 번 받는다. StopTree는 main과 배경 task를 모두 중단한다.
+TEST(BehaviorTreeRun_SimpleParallelAbort) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // Root(selector) [H(latent, DH LowerPriority), P(parallel) [M(latent, DM), Back(sequence) [W]]]
+    const ObjectHandle tree = scene.Tree(1);
+    const ObjectHandle root = scene.Node<BtSelector>(tree, "Root");
+    const ObjectHandle h = MakeTask(scene, tree, "H");
+    const ObjectHandle parallel = scene.Node<BtSimpleParallel>(tree, "P");
+    const ObjectHandle back = scene.Node<BtSequence>(tree, "Back");
+    const ObjectHandle m =
+        MakeTask(scene, tree, "M", ai_fixture::TestNotifyTick | ai_fixture::TestNotifyTaskFinished);
+    REQUIRE(scene.SetRoot(tree, root));
+    REQUIRE(scene.AddChild(root, h));
+    REQUIRE(scene.AddChild(root, parallel));
+    REQUIRE(scene.AddChild(parallel, m));
+    REQUIRE(scene.AddChild(parallel, back));
+    REQUIRE(scene.AddChild(back, MakeTask(scene, tree, "W", ai_fixture::TestNotifyTaskFinished)));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(
+        h, MakeDecorator(scene, tree, "DH", BtFlowAbortMode::LowerPriority)));
+    REQUIRE(
+        scene.AddDecorator<BtTaskNode>(m, MakeDecorator(scene, tree, "DM", BtFlowAbortMode::None,
+                                                        ai_fixture::TestNotifyDeactivation)));
+    scene.control.For("H").result = BtNodeResult::InProgress;
+    scene.control.For("M").result = BtNodeResult::InProgress;
+    scene.control.For("M").abortResult = BtNodeResult::InProgress;
+    scene.control.For("W").result = BtNodeResult::InProgress;
+    scene.control.For("DH").condition = false;
+    auto built = scene.Build(tree);
+    REQUIRE(built);
+
+    BtWorld world;
+    REQUIRE(world.Start());
+    const ObjectHandle brain = world.SpawnBrain();
+    REQUIRE(world.StartTree(brain, built.Value()));
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("W", ai_fixture::TestEventKind::Execute) == 1;
+    }));
+
+    // 앞 가지가 열리면 W를 중단하고 M은 배경에서 latent 중단에 들어간다. 대기열 적용 중 생긴 중단
+    // 대기는 이미 고른 H의 실행을 막지 않는다(UE ProcessPendingExecution은 시작 때만 본다).
+    scene.control.For("DH").condition = true;
+    CHECK(world.FlowAbort(brain, "DH"));
+    world.Frames(1);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "M! W! Wx Wf Mx H!", __LINE__);
+    CHECK(world.Status(brain, "M") == BtTaskStatus::Aborting);
+    CHECK(world.Status(brain, "H") == BtTaskStatus::Active);
+    CHECK(world.ActiveTasksAre(brain, "H"));
+    CHECK(scene.events.CountOf("DM", ai_fixture::TestEventKind::Deactivation) == 0);
+
+    // M의 중단은 병렬 Tick에서 끝난다.
+    scene.control.For("M").finishAbortOnTick = true;
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("M", ai_fixture::TestEventKind::TaskFinished) == 1;
+    }));
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "M! W! Wx Wf Mx H! Mf",
+                __LINE__);
+    CHECK(world.Status(brain, "H") == BtTaskStatus::Active);
+    CHECK(scene.events.LastDetail("M", ai_fixture::TestEventKind::TaskFinished) ==
+          ResultDetail(BtNodeResult::Aborted));
+    CHECK(scene.events.CountOf("DM", ai_fixture::TestEventKind::Deactivation) == 1);
+    CHECK(world.Status(brain, "M") == BtTaskStatus::Inactive);
+    world.StopTree(brain, BtStopMode::Forced);
+
+    // StopTree는 병렬 main과 배경 task를 모두 중단한다.
+    scene.events.Clear();
+    scene.control.For("DH").condition = false;
+    scene.control.For("M").abortResult = BtNodeResult::Aborted;
+    const ObjectHandle stopped = world.SpawnBrain();
+    REQUIRE(world.StartTree(stopped, built.Value()));
+    CHECK(world.RunUntil([&]() noexcept {
+        return scene.events.CountOf("W", ai_fixture::TestEventKind::Execute) == 1;
+    }));
+    world.StopTree(stopped);
+    ExpectTrace(scene.events, ExecuteBit | AbortBit | FinishedBit, "M! W! Mx Mf Wx Wf", __LINE__);
+    CHECK(!world.Started(stopped));
 }
 
 } // namespace ai_behavior_tree_execution_tests_file

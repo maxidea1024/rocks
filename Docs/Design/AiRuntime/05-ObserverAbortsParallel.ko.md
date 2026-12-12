@@ -68,7 +68,7 @@ composite가 자식 task를 "배경에서 계속 도는 task"로 등록한다. �
 - **정지**(UE `StopTree`): instance마다 보조 노드 정리 뒤, `Active` 병렬 task마다 메시지 관찰 해제 → `AbortTask` → `InProgress`면 항목이 아직 같은 자리일 때 `Aborting` 표시와 대기 켬(지워졌으면 Warning `Behavior tree ({Asset}) parallel task ({Node}) was unregistered before completing its abort`) → `OnTaskFinished(task, 결과)`. 순회는 `ForEachParallelTask`다(`OnTaskFinished`가 항목을 지운다).
 - **Tick**(UE `TickComponent`): 활성 task Tick 앞에 instance 순서대로 병렬 항목마다(상태와 상관없이 — UE) `WrappedTickTask`를 부른다. 다음 필요 시간을 함께 줄인다. 같은 suspend 범위(`ChangingTopologyActions`) 안이다.
 - **설명**(UE `DescribeActiveTasks`): 활성 task 이름 뒤에 `Active` 병렬 task 이름을 ` (A, B)` 꼴로 붙인다.
-- **용량**(4.11절): template은 `usesParallelTask_` composite 수(병렬 칸)를 센다. push 때 instance 병렬 목록은 칸마다 2(`Active` 하나와 끝나기를 기다리는 `Aborting` 하나), 탐색 대기열은 보조 노드 수 + 병렬 칸만큼 잡는다. latent 중단을 기다리는 동안은 대기가 처리되지 않으므로(4.6절) 같은 task가 둘을 넘지 않는다. 넘으면 계약 위반이다: Error 로그 `Behavior tree ({Asset}) parallel task list is full ({Node})` 뒤 등록을 버린다(`AddToParallelTasks`가 거짓 — `RegisterParallelTask`는 활성 노드 종류를 바꾸지 않는다).
+- **용량**(4.11절): 실행기는 push 때 template의 `usesParallelTask_` composite 수(병렬 칸)를 센다. push 때 instance 병렬 목록은 칸마다 2(`Active` 하나와 끝나기를 기다리는 `Aborting` 하나), 탐색 대기열은 보조 노드 수 + 병렬 칸만큼 잡는다. latent 중단을 기다리는 동안은 대기가 처리되지 않으므로(4.6절) 같은 task가 둘을 넘지 않는다. 넘으면 계약 위반이다: Error 로그 `Behavior tree ({Asset}) parallel task list is full ({Node})` 뒤 등록을 버린다(`AddToParallelTasks`가 거짓 — `RegisterParallelTask`는 활성 노드 종류를 바꾸지 않는다).
 
 ### 5.6 `BtSimpleParallel`
 
@@ -102,12 +102,24 @@ main task 하나(0번 자식, task)와 배경 트리(1번 자식, composite 또�
 
 | 시험 | 내용 |
 |---|---|
-| `BehaviorTreeRun_ObserverAbortSelf` | 실행 중 가지의 Self decorator 조건이 거짓이 되면 그 가지 task가 중단되고 다음 가지로, 같은 조건이 참이면 할 일 없음, latent 중단 대기 중 비활성 요청(부모 전체 재평가) |
-| `BehaviorTreeRun_ObserverAbortLowerPriority` | 낮은 우선순위 task가 도는 중 앞 가지의 LowerPriority decorator 조건이 참이 되면 중단·앞 가지 실행, 조건이 거짓이 되면 그 가지 보조 노드 해제(`DeactivateBranch` — 실행 중이 아닌 가지), Sequence 아래는 None으로 고쳐져 요청이 없다 |
+| `BehaviorTreeRun_ObserverAbortSelf` | 실행 중 가지의 Self decorator 조건이 거짓이 되면 그 가지 task가 중단되고 다음 가지로, 같은 조건이 참이면 할 일 없음 |
+| `BehaviorTreeRun_ObserverAbortLowerPriority` | 낮은 우선순위 task가 도는 중 앞 가지의 LowerPriority decorator 조건이 참이 되면 중단·앞 가지 실행, 조건이 거짓이 되면 그 가지 보조 노드 해제(`DeactivateBranch` — 실행 중이 아닌 가지), latent 중단 대기 중 다시 거짓이 되면 부모 전체 재평가(앞 가지를 실행하지 않는다) |
 | `BehaviorTreeRun_ObserverAbortBoth` | Both가 실행 중이면 Self, 아니면 LowerPriority로 움직인다, `ConditionPassing`이면 실행 중인 가지를 처음부터 다시 |
-| `BehaviorTreeRun_ObserverAbortDeferred` | suspend 중(`OnBecomeRelevant`) 요청이 resume 뒤 처리, 그 사이 비활성이 된 decorator의 요청은 건너뜀, Tick 중 요청은 바로 처리 |
+| `BehaviorTreeRun_ObserverAbortDeferred` | suspend 중(`OnBecomeRelevant`) 요청이 resume 뒤(새 task가 실행 중인 가지일 때) 처리, Tick 중 요청은 바로 처리 |
 | `BehaviorTreeRun_RelativePriority` | `CalculateRelativePriority`(같음·순번·stack 밖), 낮은 우선순위 decorator의 평가 요청 Error 로그 |
 | `BehaviorTreeRun_SimpleParallelAbortBackground` | main latent task와 배경 트리 동시 실행·Tick, `TaskStatus`(병렬 `Active`), 설명 ` (M)`, main 끝 → 배경 중단 → composite 결과는 main 결과 |
 | `BehaviorTreeRun_SimpleParallelWaitForBackground` | main이 끝나도 배경 트리가 끝날 때까지, main이 바로 성공하면 배경 트리 한 번, 배경에 실행할 task가 없으면 탐색 미룸(무한 반복 없음) |
-| `BehaviorTreeRun_SimpleParallelAbort` | 높은 우선순위 중단·`StopTree`가 main task를 중단(대기열 Remove), main latent 중단 대기와 `FinishLatentAbort` 뒤 이어짐, main 가지 decorator 비활성 알림 한 번 |
-| `BehaviorTreeTemplate_SimpleParallelChecks` | main이 task가 아님·자식 없음·자식 셋의 오류와 로그, 자식 decorator 중단 모드 고침 Warning, 병렬 칸 수 |
+| `BehaviorTreeRun_SimpleParallelAbort` | 높은 우선순위 중단·`StopTree`가 main task를 중단(대기열 Remove), main latent 중단은 새 task가 도는 동안 배경 Tick에서 `FinishLatentAbort`로 끝남, main 가지 decorator 비활성 알림 한 번 |
+| `BehaviorTreeTemplate_SimpleParallelChecks` | main이 task가 아님·자식 없음·자식 셋의 오류와 로그, 배경 트리 없음 허용, 자식 decorator 중단 모드 고침 Warning, 병렬 칸 표지·`applyDecoratorScope` 기본값 |
+
+### 5.9 구현 세부(개정 10)
+
+AI2c 구현에서 정한 세부다.
+
+- **파일**: 실행 노드 `BtRuntimeSimpleParallel`(상수 `BtParallelMainTask`·`BtParallelBackgroundTree`·`BtParallelMaxChildren`), memory `BtParallelMemory`, 항목 `BtParallelTask`, `ConditionalFlowAbort`는 `Private/BehaviorTree/BtRuntimeDecorator.cpp`, decorator 중단 요청과 병렬 대기열 갱신(`ApplyParallelTaskUpdate`)은 `BehaviorTreeComponentSearch.cpp`, 병렬 등록·해제·상태·정지·Tick·설명은 `BehaviorTreeComponent.cpp`다.
+- **병렬 칸 수**: template에 수를 두지 않고 실행기가 push 때 노드를 훑어 센다(보조 노드 수와 같은 방식 — `UsesParallelTask()`).
+- **자식 검사 순서**: `CheckChildren`은 template 만들기 끝(memory 배치·이름·view 연결 뒤)에 실행 순번 순으로 부른다. 첫 실패에서 멈춘다.
+- **탐색 밖 알림**: `NotifyDecoratorsOnDeactivationOutsideSearch`는 용량 0 search data를 앞뒤로 비운다. component의 `friend class BtRuntimeComposite`로 닿는다.
+- **SimpleParallel 설명**: `DescribeRuntimeValues`는 `main task: active`·`main task: not active`와 `, force background tree`다(UE Detailed 값).
+- **중단 대기와 새 task**: 대기열 적용 중 병렬 main task가 latent 중단에 들어가도 이미 고른 task는 그 자리에서 실행된다(UE `ProcessPendingExecution`은 시작 때만 중단 대기를 본다). 병렬 task의 중단은 Tick에서 이어 끝난다. 시험(`SimpleParallelAbort`)이 이 순서를 기록한다.
+- **시험 fixture**: `TestNodeControl`에 `flowAbortOnTick`·`flowAbortOnRelevant`·`flowAbortRequest`를 더했다. 실행 시험 World 도우미는 `FlowAbort`(decorator 이름으로 `ConditionalFlowAbort`)·`Status`(task 상태)·`ActiveTasksAre`(설명 비교)다.

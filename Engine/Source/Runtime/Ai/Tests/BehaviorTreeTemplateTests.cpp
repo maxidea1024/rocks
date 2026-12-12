@@ -15,6 +15,8 @@
 #include <Ai/BehaviorTree/Composites/BtSelector.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.generated.h>
 #include <Ai/BehaviorTree/Composites/BtSequence.h>
+#include <Ai/BehaviorTree/Composites/BtSimpleParallel.generated.h>
+#include <Ai/BehaviorTree/Composites/BtSimpleParallel.h>
 #include <Ai/BehaviorTree/Runtime/BtCompositeMemory.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeDecorator.h>
 #include <Ai/BehaviorTree/Runtime/BtRuntimeRunBehavior.h>
@@ -76,6 +78,10 @@ constexpr const char* CreateFailedTemplate =
     "Behavior tree ({Asset}) node ({Node}) can't be created: {Error}";
 constexpr const char* WrongKindTemplate =
     "Behavior tree ({Asset}) node ({Node}) created a runtime node of another kind";
+constexpr const char* ParallelMainTemplate =
+    "Behavior tree ({Asset}) simple parallel ({Node}) needs a task as its main child";
+constexpr const char* ParallelChildrenTemplate =
+    "Behavior tree ({Asset}) simple parallel ({Node}) has more than {Limit} children";
 constexpr const char* AbortModeTemplate =
     "Behavior tree ({Asset}) decorator ({Node}) can't use abort mode {Mode} under {Parent}";
 constexpr const char* SubtreeLimitTemplate =
@@ -1007,6 +1013,86 @@ TEST(BehaviorTreeAsset_PackageRoundTrip) {
     const auto* reloadedTask = static_cast<const ai_fixture::TestTaskRuntime*>(
         reloaded.Value()->Template(0)->Node(reloadedRoot.Children()[0].node));
     CHECK(reloadedTask->Key() == 0);
+}
+
+// 5.8절: SimpleParallel은 main이 task이고 자식이 둘 이하여야 한다(만들기가 Error와
+// InvalidArgument로 거절). 자식 decorator 중단 모드는 None으로 고친다(Warning). 병렬 칸 표지는
+// SimpleParallel만 켠다.
+TEST(BehaviorTreeTemplate_SimpleParallelChecks) {
+    ai_bt_test::TreeLogs logs;
+    LogInstallScope installed(logs.logs);
+    ai_bt_test::TreeEnv scene;
+    REQUIRE(scene.registered);
+
+    // 맞는 모양: Root(selector) [P(parallel) [M(Both decorator), Back(sequence) [W]]]
+    const ObjectHandle good = scene.Tree(60);
+    const ObjectHandle root = scene.Node<BtSelector>(good);
+    const ObjectHandle parallel = scene.Node<BtSimpleParallel>(good);
+    const ObjectHandle main = scene.Node<ai_fixture::TestTask>(good);
+    const ObjectHandle back = scene.Node<BtSequence>(good);
+    REQUIRE(scene.SetRoot(good, root));
+    REQUIRE(scene.AddChild(root, parallel));
+    REQUIRE(scene.AddChild(parallel, main));
+    REQUIRE(scene.AddChild(parallel, back));
+    REQUIRE(scene.AddChild(back, scene.Node<ai_fixture::TestTask>(good)));
+    REQUIRE(scene.AddDecorator<BtTaskNode>(main, scene.Decorator(good, BtFlowAbortMode::Both)));
+    CHECK(scene.Get<BtSimpleParallel>(parallel)->applyDecoratorScope);
+    CHECK(scene.Get<BtSimpleParallel>(parallel)->finishMode == BtParallelMode::AbortBackground);
+    auto built = scene.Build(good);
+    REQUIRE(built);
+    const BehaviorTreeTemplate& made = *built.Value()->Template(0);
+    CHECK(!made.Root()->UsesParallelTask());
+    const BtRuntimeComposite* parallelNode = Composite(made, made.Root()->Children()[0].node);
+    REQUIRE(parallelNode != nullptr);
+    CHECK(parallelNode->UsesParallelTask());
+    CHECK(parallelNode->ApplyDecoratorScope());
+    CHECK(!parallelNode->CanAbortLowerPriority());
+    CHECK(!parallelNode->CanAbortSelf());
+    REQUIRE(parallelNode->ChildDecorators(0).Size() == 1);
+    CHECK(Decorator(made, parallelNode->ChildDecorators(0)[0])->FlowAbortMode() ==
+          BtFlowAbortMode::None);
+    CHECK(logs.Count(LogLevel::Warning, AbortModeTemplate) == 1);
+    CHECK(logs.Count(LogLevel::Error, ParallelMainTemplate) == 0);
+
+    // main이 composite면 거절한다.
+    const ObjectHandle compositeMain = scene.Tree(61);
+    const ObjectHandle compositeParallel = scene.Node<BtSimpleParallel>(compositeMain);
+    const ObjectHandle inner = scene.Node<BtSequence>(compositeMain);
+    REQUIRE(scene.SetRoot(compositeMain, compositeParallel));
+    REQUIRE(scene.AddChild(compositeParallel, inner));
+    REQUIRE(scene.AddChild(inner, scene.Node<ai_fixture::TestTask>(compositeMain)));
+    auto compositeBuilt = scene.Build(compositeMain);
+    REQUIRE(!compositeBuilt);
+    CHECK(compositeBuilt.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error, ParallelMainTemplate) == 1);
+
+    // 자식이 없으면 main이 없다.
+    const ObjectHandle empty = scene.Tree(62);
+    REQUIRE(scene.SetRoot(empty, scene.Node<BtSimpleParallel>(empty)));
+    auto emptyBuilt = scene.Build(empty);
+    REQUIRE(!emptyBuilt);
+    CHECK(emptyBuilt.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error, ParallelMainTemplate) == 2);
+
+    // 배경 트리가 없는 것(자식 1)은 허용한다.
+    const ObjectHandle alone = scene.Tree(63);
+    const ObjectHandle aloneParallel = scene.Node<BtSimpleParallel>(alone);
+    REQUIRE(scene.SetRoot(alone, aloneParallel));
+    REQUIRE(scene.AddChild(aloneParallel, scene.Node<ai_fixture::TestTask>(alone)));
+    CHECK(scene.Build(alone));
+
+    // 자식 셋은 거절한다.
+    const ObjectHandle three = scene.Tree(64);
+    const ObjectHandle threeParallel = scene.Node<BtSimpleParallel>(three);
+    REQUIRE(scene.SetRoot(three, threeParallel));
+    for (int index = 0; index < 3; ++index) {
+        REQUIRE(scene.AddChild(threeParallel, scene.Node<ai_fixture::TestTask>(three)));
+    }
+
+    auto threeBuilt = scene.Build(three);
+    REQUIRE(!threeBuilt);
+    CHECK(threeBuilt.Error() == ErrorCode::InvalidArgument);
+    CHECK(logs.Count(LogLevel::Error, ParallelChildrenTemplate) == 1);
 }
 
 } // namespace ai_behavior_tree_template_tests_file

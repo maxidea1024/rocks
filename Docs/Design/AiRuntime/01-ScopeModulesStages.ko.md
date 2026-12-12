@@ -109,6 +109,7 @@ UE 5.8 `AIModule` 중 CR39(AI 컨트롤러 — [엔진 런타임 39장](../Engin
 
 ### 1.7 개정 이력
 
+- 개정 10(2026-12-12): AI2c 구현 — 구현에서 정한 세부를 5장에 반영(5.9절: 파일 배치, 병렬 칸 수를 실행기가 셈, 자식 검사 순서, 탐색 밖 알림, SimpleParallel 설명, 병렬 main 중단 중 새 task 실행 순서, 시험 fixture), 시험 내용 조정(5.8절).
 - 개정 9(2026-12-12): AI2c 설계 — decorator 관찰자 중단 요청(평가·활성·비활성, `ConditionalFlowAbort`, 상대 우선순위), 대기열의 decorator action, 병렬 task(목록·등록·대기열 갱신·상태·정지·Tick·용량), `BtSimpleParallel`과 자식 검사(5장), 결정 AID21–AID23.
 - 개정 8(2026-12-12): AI2b 구현 — 구현에서 정한 세부를 4장에 반영(4.14절: instance의 template 포인터, node memory 도우미, 메시지 이름 상수, 오류·로그, 앞당긴 `IsExecutingBranch`, 단일 실행 끝 비활성 알림, 시험 fixture), `StartTree`의 blackboard 검사를 멈추기 전으로(4.4절), UE와 다른 점 10·11(4.12절), 시험 조정(4.13절 — 실행할 수 없는 template은 AI2d, 경로 추종 `MoveFinished`는 Gameplay 시험).
 - 개정 7(2026-12-12): AI2b 설계 — 실행기 `BehaviorTreeComponent` 핵심(4장: 형식, 시작·정지, 실행 요청과 탐색, task 실행·중단, node memory, 보조 노드·Tick 일정, branch action 미루기, 실행 중 할당 실패), AI 메시지를 Gameplay에(4.10절), 가지 연산 수 상한(3.7절 3), 결정 AID16–AID20.

@@ -39,6 +39,23 @@ usize BehaviorTreeAuxiliaryCount(const BehaviorTreeTemplate& tree) noexcept {
     return count;
 }
 
+// template의 병렬 칸(자식 task를 병렬로 등록하는 composite) 수다(5.5절 용량 — AID22).
+usize BehaviorTreeParallelSlotCount(const BehaviorTreeTemplate& tree) noexcept {
+    usize count = 0;
+    for (usize index = 0; index < tree.NodeCount(); ++index) {
+        const BtRuntimeNode* node = tree.Node(index);
+        if (node->Kind() == BtRuntimeNodeKind::Composite &&
+            static_cast<const BtRuntimeComposite*>(node)->UsesParallelTask()) {
+            ++count;
+        }
+    }
+
+    return count;
+}
+
+// 병렬 칸마다 instance 목록에 잡는 항목 수다(Active 하나와 끝나기를 기다리는 Aborting 하나).
+constexpr usize BehaviorTreeParallelEntriesPerSlot = 2;
+
 const BtRuntimeService& BehaviorTreeServiceAt(const BehaviorTreeTemplate& tree,
                                               BtExecutionIndex index) noexcept {
     return *static_cast<const BtRuntimeService*>(tree.Node(index));
@@ -48,8 +65,8 @@ const BtRuntimeService& BehaviorTreeServiceAt(const BehaviorTreeTemplate& tree,
 
 BehaviorTreeComponent::BehaviorTreeComponent(Allocator& allocator) noexcept
     : BrainComponent(allocator), allocator_(&allocator), instanceStack_(allocator),
-      knownInstances_(allocator), searchData_(*this, allocator), spareUpdates_(allocator),
-      pendingBranchActions_(allocator), taskMessageObservers_(allocator),
+      knownInstances_(allocator), searchData_(*this, allocator), detachedSearch_(*this, allocator),
+      spareUpdates_(allocator), pendingBranchActions_(allocator), taskMessageObservers_(allocator),
       random_(DefaultBehaviorTreeRandomSeed) {
     // Tick은 ScheduleNextTick이 켜고 끈다(4.3절).
     PrimaryTick().tick = true;
@@ -170,6 +187,32 @@ void BehaviorTreeComponent::StopTree(BtStopMode mode) noexcept {
 
             instance.iteratingAuxNodes = false;
             instance.ResetActiveAuxNodes();
+
+            // 활성 병렬 task를 중단한다(OnTaskFinished가 항목을 지울 수 있다 — 5.5절).
+            instance.ForEachParallelTask([&](const BtParallelTask& item, usize itemIndex) noexcept {
+                if (item.status != BtTaskStatus::Active) {
+                    return;
+                }
+
+                const BtRuntimeTask& task = *item.taskNode;
+                UnregisterMessageObserversFrom(task);
+                const BtNodeResult result = task.AbortTask(*this, instance.NodeMemory(task));
+                if (result == BtNodeResult::InProgress) {
+                    const bool stillValid = itemIndex < instance.parallelTasks.Size() &&
+                                            instance.parallelTasks[itemIndex].taskNode == &task;
+                    if (stillValid) {
+                        instance.MarkParallelTaskAsAbortingAt(itemIndex);
+                        waitingForLatentAborts_ = true;
+                    } else {
+                        Log::Warning(LogBehaviorTree,
+                                     "Behavior tree ({Asset}) parallel task ({Node}) was "
+                                     "unregistered before completing its abort",
+                                     CurrentAssetName(), task.NodeName());
+                    }
+                }
+
+                OnTaskFinished(task, result);
+            });
 
             // 활성 task를 중단한다.
             if (instance.activeNodeType == BtActiveNode::ActiveTask) {
@@ -359,10 +402,12 @@ bool BehaviorTreeComponent::IsBlackboardCompatible(const BehaviorTreeTemplate& t
 
 Result<void>
 BehaviorTreeComponent::ReserveInstanceCapacity(const BehaviorTreeTemplate& tree) noexcept {
-    // 대기열은 노드마다 한 항목이다(AddUniqueUpdate) — stack 트리 보조 노드 수 합이 상한이다.
-    usize auxiliaries = BehaviorTreeAuxiliaryCount(tree);
+    // 대기열은 노드마다 한 항목이다(AddUniqueUpdate) — stack 트리 보조 노드 수와 병렬 칸 수의
+    // 합이 상한이다(5.5절).
+    usize auxiliaries = BehaviorTreeAuxiliaryCount(tree) + BehaviorTreeParallelSlotCount(tree);
     for (const BtInstance& instance : instanceStack_) {
-        auxiliaries += BehaviorTreeAuxiliaryCount(*instance.tree);
+        auxiliaries += BehaviorTreeAuxiliaryCount(*instance.tree) +
+                       BehaviorTreeParallelSlotCount(*instance.tree);
     }
 
     const usize instances = instanceStack_.Size() + 1;
@@ -482,6 +527,12 @@ Result<void> BehaviorTreeComponent::PushRootInstance(const BehaviorTreeTemplate&
     instance.rootNode = tree.Root();
     instance.instanceIdIndex = idIndex.Value();
     if (auto reserved = instance.activeAuxNodes.TryReserve(BehaviorTreeAuxiliaryCount(tree));
+        !reserved) {
+        return failed(reserved.Error());
+    }
+
+    if (auto reserved = instance.parallelTasks.TryReserve(BehaviorTreeParallelSlotCount(tree) *
+                                                          BehaviorTreeParallelEntriesPerSlot);
         !reserved) {
         return failed(reserved.Error());
     }
@@ -777,9 +828,56 @@ void BehaviorTreeComponent::TrackNewLatentAborts() noexcept {
 }
 
 bool BehaviorTreeComponent::HasActiveLatentAborts() const noexcept {
-    // 병렬 task 중단은 AI2c다.
-    return !instanceStack_.IsEmpty() &&
-           instanceStack_[instanceStack_.Size() - 1].activeNodeType == BtActiveNode::AbortingTask;
+    if (!instanceStack_.IsEmpty() &&
+        instanceStack_[instanceStack_.Size() - 1].activeNodeType == BtActiveNode::AbortingTask) {
+        return true;
+    }
+
+    // 중단 중인 병렬 task도 기다린다(5.5절).
+    for (const BtInstance& instance : instanceStack_) {
+        for (const BtParallelTask& item : instance.parallelTasks) {
+            if (item.status == BtTaskStatus::Aborting) {
+                return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+// --- 병렬 task(5.5절) ---
+
+void BehaviorTreeComponent::RegisterParallelTask(const BtRuntimeTask& task) noexcept {
+    if (activeInstanceIndex_ >= instanceStack_.Size()) {
+        return;
+    }
+
+    BtInstance& instance = instanceStack_[activeInstanceIndex_];
+    if (!instance.AddToParallelTasks(task, BtTaskStatus::Active)) {
+        Log::Error(LogBehaviorTree, "Behavior tree ({Asset}) parallel task list is full ({Node})",
+                   CurrentAssetName(), task.NodeName());
+        return;
+    }
+
+    // 배경 트리를 시작할 수 있게 비활성 task로 둔다.
+    if (instance.activeNode == &task) {
+        instance.activeNodeType = BtActiveNode::InactiveTask;
+    }
+}
+
+void BehaviorTreeComponent::UnregisterParallelTask(const BtRuntimeTask& task,
+                                                   uint16 instanceIndex) noexcept {
+    if (instanceIndex >= instanceStack_.Size()) {
+        return;
+    }
+
+    BtInstance& instance = instanceStack_[instanceIndex];
+    for (usize index = instance.parallelTasks.Size(); index > 0; --index) {
+        if (instance.parallelTasks[index - 1].taskNode == &task) {
+            instance.RemoveParallelTaskAt(index - 1);
+            return;
+        }
+    }
 }
 
 // --- 메시지(4.10절) ---
@@ -928,6 +1026,16 @@ void BehaviorTreeComponent::OnTick(const TickContext& context) noexcept {
     if (!instanceStack_.IsEmpty() && isRunning_ && !isPaused_) {
         SuspendScope suspend(*this, BtBranchAction::ChangingTopologyActions);
 
+        // 병렬 task를 instance 순서대로 Tick한다(활성 task 전, 상태와 상관없이 — UE, 5.5절).
+        for (usize index = 0; index < instanceStack_.Size(); ++index) {
+            BtInstance& instance = instanceStack_[index];
+            instance.ForEachParallelTask([&](const BtParallelTask& item, usize) noexcept {
+                const BtRuntimeTask& task = *item.taskNode;
+                (void)task.WrappedTickTask(*this, instance.NodeMemory(task), deltaSeconds,
+                                           nextNeeded);
+            });
+        }
+
         // 활성 task(실행·중단 중)를 Tick한다.
         if (activeInstanceIndex_ < instanceStack_.Size()) {
             BtInstance& active = instanceStack_[activeInstanceIndex_];
@@ -1025,7 +1133,27 @@ void BehaviorTreeComponent::ResumeBranchActions() noexcept {
         pendingBranchActions_ = Array<BranchActionInfo>(*allocator_);
         for (const BranchActionInfo& info : process) {
             const BtBranchAction action = info.action;
-            if (action == BtBranchAction::UnregisterAuxNodes) {
+            const bool decoratorAction =
+                action == BtBranchAction::DecoratorEvaluate ||
+                action == BtBranchAction::DecoratorActivateIfNotExecuting ||
+                action == BtBranchAction::DecoratorActivateEvenIfExecuting ||
+                action == BtBranchAction::DecoratorDeactivate;
+            if (decoratorAction) {
+                // 대기하는 사이 활성 보조 노드에서 빠졌으면 건너뛴다(UE).
+                const auto& decorator = *static_cast<const BtRuntimeDecorator*>(info.node);
+                if (!IsAuxNodeActive(decorator)) {
+                    continue;
+                }
+
+                if (action == BtBranchAction::DecoratorEvaluate) {
+                    EvaluateBranch(decorator);
+                } else if (action == BtBranchAction::DecoratorDeactivate) {
+                    DeactivateBranch(decorator);
+                } else {
+                    ActivateBranch(decorator,
+                                   action == BtBranchAction::DecoratorActivateEvenIfExecuting);
+                }
+            } else if (action == BtBranchAction::UnregisterAuxNodes) {
                 UnregisterAuxNodesInBranch(*static_cast<const BtRuntimeComposite*>(info.node),
                                            true);
             } else if (action == BtBranchAction::StopTreeSafe ||
@@ -1052,8 +1180,6 @@ void BehaviorTreeComponent::ResumeBranchActions() noexcept {
                 // 해제의 나머지는 이미 끝났다(UE).
                 RemoveAllInstances();
             }
-
-            // decorator action(평가·활성·비활성)은 AI2c가 넣는다.
         }
     }
 }
@@ -1113,6 +1239,14 @@ BtTaskStatus BehaviorTreeComponent::TaskStatus(const BtRuntimeTask& task) const 
     }
 
     const BtInstance& info = instanceStack_[static_cast<usize>(instance)];
+
+    // 병렬 목록이 활성 노드 종류보다 먼저다(UE).
+    for (const BtParallelTask& item : info.parallelTasks) {
+        if (item.taskNode == &task && item.status != BtTaskStatus::Inactive) {
+            return item.status;
+        }
+    }
+
     if (info.activeNode != &task) {
         return BtTaskStatus::Inactive;
     }
@@ -1177,14 +1311,40 @@ StringView BehaviorTreeComponent::CurrentAssetName() const noexcept {
 }
 
 Result<void> BehaviorTreeComponent::DescribeActiveTasks(String& out) const noexcept {
+    StringView activeTask = "None";
     if (!instanceStack_.IsEmpty()) {
         const BtInstance& last = instanceStack_[instanceStack_.Size() - 1];
         if (last.activeNodeType == BtActiveNode::ActiveTask) {
-            return out.TryAppend(last.activeNode->NodeName());
+            activeTask = last.activeNode->NodeName();
         }
     }
 
-    return out.TryAppend(StringView("None"));
+    if (auto appended = out.TryAppend(activeTask); !appended) {
+        return appended;
+    }
+
+    // Active 병렬 task를 " (A, B)"로 붙인다(UE).
+    bool first = true;
+    for (const BtInstance& instance : instanceStack_) {
+        for (const BtParallelTask& item : instance.parallelTasks) {
+            if (item.status != BtTaskStatus::Active) {
+                continue;
+            }
+
+            if (auto appended = out.TryAppend(first ? StringView(" (") : StringView(", "));
+                !appended) {
+                return appended;
+            }
+
+            if (auto appended = out.TryAppend(item.taskNode->NodeName()); !appended) {
+                return appended;
+            }
+
+            first = false;
+        }
+    }
+
+    return first ? Result<void>::Success() : out.TryAppend(StringView(")"));
 }
 
 Result<void> BehaviorTreeComponent::DescribeActiveTrees(String& out) const noexcept {

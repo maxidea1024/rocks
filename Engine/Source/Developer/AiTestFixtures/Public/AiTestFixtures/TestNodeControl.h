@@ -39,6 +39,11 @@ struct TestNodeControl {
     // 참이면 ExecuteTask가 RequestExecution(requestResult)를 부른다(branch action 미루기 시험).
     bool requestOnExecute = false;
     BtNodeResult requestResult = BtNodeResult::Failed;
+    // 참이면 decorator의 TickNode·OnBecomeRelevant가 ConditionalFlowAbort(flowAbortRequest)를
+    // 부른다(관찰자 중단 시험 — Docs/Design/AiRuntime 5.8절).
+    bool flowAbortOnTick = false;
+    bool flowAbortOnRelevant = false;
+    BtDecoratorAbortRequest flowAbortRequest = BtDecoratorAbortRequest::ConditionResultChanged;
 };
 
 } // namespace rocks::ai_fixture

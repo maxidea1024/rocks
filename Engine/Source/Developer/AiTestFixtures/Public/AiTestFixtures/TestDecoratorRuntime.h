@@ -88,9 +88,12 @@ public:
     }
 
     void OnBecomeRelevant(BehaviorTreeComponent& owner, uint8* memory) const noexcept override {
-        (void)owner;
         (void)memory;
         hooks_.Record(NodeName(), TestEventKind::BecomeRelevant);
+        const TestNodeControl* control = hooks_.Find(NodeName());
+        if (control != nullptr && control->flowAbortOnRelevant) {
+            ConditionalFlowAbort(owner, control->flowAbortRequest);
+        }
     }
 
     void OnCeaseRelevant(BehaviorTreeComponent& owner, uint8* memory) const noexcept override {
@@ -101,10 +104,13 @@ public:
 
     void TickNode(BehaviorTreeComponent& owner, uint8* memory,
                   float deltaSeconds) const noexcept override {
-        (void)owner;
         (void)memory;
         hooks_.Record(NodeName(), TestEventKind::TickNode,
                       TestNodeHooks::Milliseconds(deltaSeconds));
+        const TestNodeControl* control = hooks_.Find(NodeName());
+        if (control != nullptr && control->flowAbortOnTick) {
+            ConditionalFlowAbort(owner, control->flowAbortRequest);
+        }
     }
 
     BlackboardKey Key() const noexcept {

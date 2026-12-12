@@ -94,6 +94,12 @@ public:
         return useDecoratorsFailedActivationCheck_;
     }
 
+    // 자식 task를 병렬 task로 등록하는지다(병렬 칸 — 실행기가 instance 병렬 목록 용량을 센다,
+    // Docs/Design/AiRuntime 5.5절).
+    bool UsesParallelTask() const noexcept {
+        return usesParallelTask_;
+    }
+
     // composite 기반 memory(BtCompositeMemory — AID17)는 special memory다.
     usize SpecialMemorySize() const noexcept override {
         return sizeof(BtCompositeMemory);
@@ -129,7 +135,8 @@ public:
     int32 GetMatchingChildIndex(uint16 activeInstanceIndex, const BtNodeIndex& node) const noexcept;
 
     // 다음 고르기를 index로 정한다(UE SetChildOverride — 범위 안 또는 BtChildReturnToParent).
-    void SetChildOverride(BtSearchData& search, int32 index) const noexcept;
+    // 파생이 덮을 수 있다(BtSimpleParallel은 main task 반복 표지로 쓴다).
+    virtual void SetChildOverride(BtSearchData& search, int32 index) const noexcept;
 
     // 가지 활성·비활성, 노드 활성·비활성·다시 시작 알림이다(UE 같은 이름).
     void OnChildActivation(BtSearchData& search, int32 childIndex) const noexcept;
@@ -183,9 +190,25 @@ public:
         return true;
     }
 
+    // template 만들기가 자식을 이은 뒤 모양을 검사한다(Docs/Design/AiRuntime 5.6절, AID21).
+    // 맞지 않으면 원인을 Error 로그로 남기고 InvalidArgument를 돌려준다. 기본은 성공이다.
+    virtual Result<void> CheckChildren(StringView assetName) const noexcept {
+        (void)assetName;
+        return Result<void>::Success();
+    }
+
 protected:
     BtRuntimeComposite() noexcept : BtRuntimeNode(BtRuntimeNodeKind::Composite) {
     }
+
+    // 다음 Tick 탐색을 요청한다(UE RequestDelayedExecution = owner.RequestExecution(lastResult)).
+    void RequestDelayedExecution(BehaviorTreeComponent& owner,
+                                 BtNodeResult lastResult) const noexcept;
+
+    // 탐색 밖에서 childIndex번 가지 decorator에 비활성 알림을 한다(UE FakeSearchData — component의
+    // 용량 0 search data를 쓴다, 5.6절·AID23). 갱신을 넣을 수 있는 중단 모드면 계약 위반이다.
+    void NotifyDecoratorsOnDeactivationOutsideSearch(BehaviorTreeComponent& owner, int32 childIndex,
+                                                     BtNodeResult& result) const noexcept;
 
     // 표지 useChildExecutionNotify면 자식 task 결과를 받는다(UE NotifyChildExecution).
     virtual void NotifyChildExecution(BehaviorTreeComponent& owner, uint8* memory, int32 childIndex,
@@ -236,14 +259,18 @@ protected:
     bool useDecoratorsActivationCheck_ = false;
     bool useDecoratorsDeactivationCheck_ = false;
     bool useDecoratorsFailedActivationCheck_ = false;
+    bool usesParallelTask_ = false;
+
+    // childIndex번 가지 decorator에 비활성 알림을 하고 관찰 갱신을 넣는다(UE
+    // NotifyDecoratorsOnDeactivation).
+    void NotifyDecoratorsOnDeactivation(BtSearchData& search, int32 childIndex,
+                                        BtNodeResult& result,
+                                        bool requestedFromValidInstance) const noexcept;
 
 private:
     friend class BehaviorTreeTemplateBuilder;
 
     void NotifyDecoratorsOnActivation(BtSearchData& search, int32 childIndex) const noexcept;
-    void NotifyDecoratorsOnDeactivation(BtSearchData& search, int32 childIndex,
-                                        BtNodeResult& result,
-                                        bool requestedFromValidInstance) const noexcept;
     void NotifyDecoratorsOnFailedActivation(BtSearchData& search, int32 childIndex,
                                             BtNodeResult& result) const noexcept;
 
