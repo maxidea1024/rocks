@@ -19,10 +19,65 @@ bool LightComponent::ShouldAddToRenderScene() const noexcept {
            (intensity_ > 0.0f || IntensityUnits() == LightUnits::EV);
 }
 
+float LightComponent::ComputeLightBrightness(const LightProfileBrightness& profile) const noexcept {
+    float brightness = intensity_;
+    if (profile.present) {
+        // UE LightComponent.cpp:560–577: EV는 휘도로 바꿔 IES를 적용한 뒤 다시 EV로 둔다.
+        const bool ev = IntensityUnits() == LightUnits::EV;
+        if (ev) {
+            brightness = light_math::Ev100ToLuminance(brightness);
+        }
+
+        if (useIesBrightness_) {
+            brightness = profile.brightness * iesBrightnessScale_;
+        }
+
+        brightness *= profile.textureMultiplier;
+        if (ev) {
+            brightness = light_math::LuminanceToEv100(brightness);
+        }
+    }
+
+    return BrightnessFromIntensity(brightness);
+}
+
 Vec3d LightComponent::Direction() const noexcept {
     // UE GetComponentTransform().GetUnitAxis(X): 월드 행렬 0행(scale 포함)을 정규화한다.
     auto axis = WorldMatrix().GetScaledAxis(0).TryNormalize();
     return axis ? axis.Value() : Vec3d(1.0, 0.0, 0.0);
+}
+
+Result<void> LightComponent::SetIesTexture(const SoftObjectRef<Object>& texture) noexcept {
+    if (auto valid = texture.Validate(); !valid) {
+        return valid;
+    }
+
+    if (auto allowed = CheckDynamicDataChange("iesTexture", false); !allowed) {
+        return allowed;
+    }
+
+    if (iesTexture_ == texture) {
+        return Result<void>::Success();
+    }
+
+    if (auto assigned = iesTexture_.TryAssign(texture); !assigned) {
+        return assigned;
+    }
+
+    MarkLightDataChanged();
+    return Result<void>::Success();
+}
+
+Result<void> LightComponent::SetUseIesBrightness(bool use) noexcept {
+    return ChangeLightData(useIesBrightness_, use, "useIesBrightness");
+}
+
+Result<void> LightComponent::SetIesBrightnessScale(float scale) noexcept {
+    if (!math::IsFinite(scale) || scale < 0.0f) {
+        return component_checks::Invalid();
+    }
+
+    return ChangeLightData(iesBrightnessScale_, scale, "iesBrightnessScale");
 }
 
 Result<void> LightComponent::SetTemperature(float kelvin) noexcept {

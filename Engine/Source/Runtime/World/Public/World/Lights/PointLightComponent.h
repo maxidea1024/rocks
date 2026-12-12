@@ -29,7 +29,7 @@ public:
     }
 
     // 단위별 배율을 더한 밝기다(1/r²일 때만 — UE PointLightComponent.cpp:127, 24.2.4절).
-    float ComputeLightBrightness() const noexcept override;
+    float BrightnessFromIntensity(float intensity) const noexcept override;
 
     // 1/r²가 꺼져 있으면 저장 값과 무관하게 Unitless다(UE는 로드 때 되돌린다 — 저장 파일의 어긋난
     // 조합도 같은 뜻으로 읽힌다).
@@ -78,7 +78,7 @@ protected:
     }
 
     // 1/r² 단위 배율이다. lumensFactor는 Lumens의 입체각 계수다(Point 1/(4π), Spot 원뿔).
-    float BrightnessWithUnits(float lumensFactor) const noexcept;
+    float BrightnessWithUnits(float intensity, float lumensFactor) const noexcept;
 
     ROCKS_PROPERTY(
         ReadOnly, Name = "useInverseSquaredFalloff", Edit, Advanced, Category = "Light",

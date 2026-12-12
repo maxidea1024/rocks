@@ -1002,6 +1002,41 @@ ReferenceSurface ApplyReferenceSurfaceRules(const ReferenceSurface& source) noex
     return surface;
 }
 
+namespace {
+
+// IES profile 배율이다(셰이더 IesProfile.rsh ComputeLightProfileMultiplier — UE 식): 광원 틀(방향,
+// 방향 × 접선 정규화, 접선)로 ToLight를 옮겨 u = asin(ToLight · 방향) / π + 0.5, v = atan2(−z, −y)
+// / 2π + 0.5를 bilinear clamp로 표본한다. direction은 광원 데이터 direction의 반대다.
+double SampleReferenceLightProfile(const ReferenceLightProfile& profile, const Vec3d& position,
+                                   const Vec3d& lightPosition, const Vec3d& direction,
+                                   const Vec3d& tangent) noexcept {
+    const Vec3d bitangent = Cross(tangent, direction).TryNormalize().Value();
+    const Vec3d toLight = (lightPosition - position).TryNormalize().Value();
+    const double along = math::Clamp(Dot(toLight, direction), -1.0, 1.0);
+    const double u = platform::PlatformMath::Asin(along) / math::Pi<double> + 0.5;
+    const double v =
+        platform::PlatformMath::Atan2(-Dot(toLight, tangent), -Dot(toLight, bitangent)) /
+        (2.0 * math::Pi<double>)+0.5;
+    const auto texel = [&](int32 x, int32 y) noexcept {
+        const int32 cx = math::Clamp(x, 0, static_cast<int32>(profile.width) - 1);
+        const int32 cy = math::Clamp(y, 0, static_cast<int32>(profile.height) - 1);
+        return static_cast<double>(profile.values[static_cast<usize>(cy) * profile.width + cx]);
+    };
+    const double x = u * profile.width - 0.5;
+    const double y = v * profile.height - 0.5;
+    const double x0 = platform::PlatformMath::Floor(x);
+    const double y0 = platform::PlatformMath::Floor(y);
+    const double fx = x - x0;
+    const double fy = y - y0;
+    const int32 ix = static_cast<int32>(x0);
+    const int32 iy = static_cast<int32>(y0);
+    const double top = texel(ix, iy) + (texel(ix + 1, iy) - texel(ix, iy)) * fx;
+    const double bottom = texel(ix, iy + 1) + (texel(ix + 1, iy + 1) - texel(ix, iy + 1)) * fx;
+    return top + (bottom - top) * fy;
+}
+
+} // namespace
+
 ReferenceLightSplit ReferenceLightContributionSplit(
     const ReferenceSurface& source, const Vec3d& position, const Vec3d& normal,
     const Vec3d& toCamera, const render::RenderLightDesc& light, const ReferenceLightShadow& shadow,
@@ -1042,6 +1077,16 @@ ReferenceLightSplit ReferenceLightContributionSplit(
 
         if (light.kind == render::RenderLightKind::Rect && Dot(light.direction, L) < 0.0) {
             mask = 0.0;
+        }
+
+        // IES profile(32.14.6절 RS9e3 — 셰이더와 같은 자리)이다.
+        if (!light.iesTexture.IsNull()) {
+            for (const ReferenceLightProfile& profile : inputs.lightProfiles) {
+                if (profile.texture == light.iesTexture) {
+                    mask *= SampleReferenceLightProfile(profile, position, light.position,
+                                                        -light.direction, light.tangent);
+                }
+            }
         }
     }
 

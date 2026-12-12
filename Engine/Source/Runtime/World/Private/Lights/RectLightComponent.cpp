@@ -17,9 +17,9 @@
 // 단계다.
 namespace rocks {
 
-float RectLightComponent::ComputeLightBrightness() const noexcept {
+float RectLightComponent::BrightnessFromIntensity(float intensity) const noexcept {
     // UE RectLightComponent.cpp:181–219(옛 EV 오식 호환 bLightRequiresBrokenEVMath는 없다).
-    const float brightness = intensity_;
+    const float brightness = intensity;
     switch (intensityUnits_) {
     case LightUnits::Candelas:
         return brightness * light_math::SquareCentimetersPerSquareMeter;

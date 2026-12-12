@@ -17,9 +17,9 @@
 // 단계다.
 namespace rocks {
 
-float PointLightComponent::BrightnessWithUnits(float lumensFactor) const noexcept {
+float PointLightComponent::BrightnessWithUnits(float intensity, float lumensFactor) const noexcept {
     // UE PointLightComponent.cpp:127–157(Spot은 lumensFactor만 다르다).
-    float brightness = intensity_;
+    const float brightness = intensity;
     if (!useInverseSquaredFalloff_) {
         return brightness;
     }
@@ -42,8 +42,8 @@ float PointLightComponent::BrightnessWithUnits(float lumensFactor) const noexcep
     }
 }
 
-float PointLightComponent::ComputeLightBrightness() const noexcept {
-    return BrightnessWithUnits(1.0f / (4.0f * math::Pi<float>));
+float PointLightComponent::BrightnessFromIntensity(float intensity) const noexcept {
+    return BrightnessWithUnits(intensity, 1.0f / (4.0f * math::Pi<float>));
 }
 
 Result<void> PointLightComponent::SetUseInverseSquaredFalloff(bool use) noexcept {

@@ -146,6 +146,27 @@ private:
         bool waitReported = false;
     };
 
+    // 광원이 잡는 텍스처 자리다: Primary = 지정 cube(sky·반사 capture — 30.3절 RS7b5a)·rect source
+    // texture(32.14.5절 RS9e2c), Profile = IES profile(32.14.6절 RS9e3 — local 광원).
+    enum class LightTextureSlot : uint8 {
+        Primary,
+        Profile
+    };
+    static constexpr usize LightTextureSlotCount = 2;
+
+    // 광원 텍스처 자리 하나의 사용 상태다.
+    struct LightTextureUse {
+        // Prepare가 정한 에셋(used면 연결 사용자를 잡았다)과 문제를 알렸는지다.
+        AssetId texture{};
+        bool used = false;
+        bool reported = false;
+        // 렌더러에 보낸 것(사용자 하나를 따로 잡는다)과 이번 packet에 실은 것이다(sky는 장면 몫 —
+        // skyCubemapSent_).
+        AssetId sent{};
+        AssetId inFlight{};
+        bool hasInFlight = false;
+    };
+
     // 광원 하나다(역할은 송신 때 정한다).
     struct Light {
         bool live = false;
@@ -164,17 +185,9 @@ private:
         bool valuesInFlight = false;
         // 컴포넌트를 읽지 못함을 알렸다(한 번).
         bool readReported = false;
-        // 지정 cube(30.3절 RS7b5a): Prepare가 정한 에셋(cubemapUsed면 연결 사용자를 잡았다)과 그
-        // 에셋을 다시 읽었는지·문제를 알렸는지다.
-        AssetId texture{};
-        bool textureUsed = false;
+        // 텍스처 자리(LightTextureSlot 순)와 Prepare가 이번 값을 읽었는지다.
+        LightTextureUse textures[LightTextureSlotCount];
         bool texturePrepared = false;
-        bool textureReported = false;
-        // 반사 capture가 렌더러에 보낸 cubemap(사용자 하나를 따로 잡는다)과 이번 packet에 실은
-        // 것이다(sky는 장면 몫 — skyCubemapSent_).
-        AssetId sentTexture{};
-        AssetId inFlightTexture{};
-        bool textureInFlight = false;
     };
 
     // 지정 cube 해석 결과다(30.3절 RS7b5a).
@@ -197,9 +210,10 @@ private:
     Result<void> BuildCaptureChanges(FrameArena& arena, render::SceneChangeList& out) noexcept;
     void ReportUnsupported(const RenderLightRead& read) noexcept;
     void PrepareLightTextures() noexcept;
-    // 광원 texture를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처 정보를
-    // 채운다.
-    LightTextureState ResolveLightTexture(Light& light, const RenderLightRead& read,
+    // 광원 texture 자리 하나를 푼다. Ready면 out·outMips(GPU mip 수)와 (outInfo가 있으면) 텍스처
+    // 정보를 채운다.
+    LightTextureState ResolveLightTexture(Light& light, LightTextureSlot slot,
+                                          const RenderLightRead& read,
                                           render::RenderTextureRef& out, uint32& outMips,
                                           TextureRenderInfo* outInfo = nullptr) noexcept;
     void ReleaseLightTextures(Light& light) noexcept;

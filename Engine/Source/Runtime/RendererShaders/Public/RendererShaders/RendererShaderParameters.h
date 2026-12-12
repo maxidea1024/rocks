@@ -180,10 +180,11 @@ struct alignas(16) ForwardLightResources {
     // subsurface profile atlas(Renderer 32.6.10절 배치 — Load, 32.6.13절 RS9b2a)다. 장면 atlas가
     // 아직 없으면 기본 profile 한 행 atlas다(범위 밖 Load를 막는다).
     GraphTextureParameter<shader::ShaderTexture2D<>> subsurfaceProfileAtlas;
-    // rect light GGX LTC 표(Renderer 32.14절 RS9e2b — 64 × 128 RGBA16Float: 위 절반 역행렬(UE
-    // GGXLTCMat), 아래 절반 진폭(UE GGXLTCAmp), bilinear clamp — 한 장으로 합쳐 D3D11 텍스처 16개
-    // 한도 안이다)이다.
-    GraphTextureParameter<shader::ShaderTexture2D<>> ltcTable;
+    // 광원 profile atlas(Renderer 32.14.6절 RS9e3 — RGBA16Float 2D 배열, bilinear clamp): slice 0
+    // 왼쪽 위 64 × 128이 rect light GGX LTC 표(위 절반 역행렬 UE GGXLTCMat, 아래 절반 진폭 UE
+    // GGXLTCAmp — 32.14절 RS9e2b), slice 1부터 IES profile(.r — UE IESAtlas)이다. 한 배열이라
+    // D3D11· GLES 텍스처 16개 한도 안이다(7.4절).
+    GraphTextureParameter<shader::ShaderTexture2DArray<>> lightProfileAtlas;
     // rect light source texture atlas(Renderer 32.14.5절 RS9e2c — RG11B10Ufloat, mip 있음,
     // trilinear clamp, UE View.RectLightAtlasTexture)다. texture 있는 rect가 없으면 1×1 검은
     // 텍스처다. GLES 형식은 읽지 않는다(UE 모바일 USE_SOURCE_TEXTURE 0).
@@ -213,6 +214,23 @@ ROCKS_SHADER_PARAMETERS(Name = "RectLightAtlasResources")
 struct alignas(16) RectLightAtlasParameters {
     GraphTextureParameter<shader::ShaderTexture2D<>> sourceTexture;
     GraphTextureSrvParameter<shader::ShaderTexture2D<>> sourceAtlas;
+};
+
+// 광원 profile atlas 채우기 PS의 draw 상수다(16 byte, Renderer 32.14.6절 RS9e3 — 셰이더는
+// LightProfileAtlas.<멤버>). Renderer LightProfileAtlasGpu가 채운다.
+ROCKS_SHADER_PARAMETERS(Name = "LightProfileAtlas", RootConstants)
+struct alignas(16) LightProfileAtlasConstants {
+    // x = 모드(0 LTC 표 Load, 1 IES 표본), yz = LTC 표의 마지막 texel(x·y — LTC 모드), w = atlas 한
+    // 변(px)이다.
+    shader::ShaderFloat4 controls;
+};
+
+// 광원 profile atlas 채우기 PS의 자원이다(Renderer 32.14.6절 RS9e3 — 엔진 타입
+// LightProfileAtlasFillPixel). LTC 모드는 올린 LTC 표를 Load로, IES 모드는 원 profile을 bilinear
+// clamp로 읽는다.
+ROCKS_SHADER_PARAMETERS(Name = "LightProfileAtlasResources")
+struct alignas(16) LightProfileAtlasParameters {
+    GraphTextureParameter<shader::ShaderTexture2D<>> sourceTexture;
 };
 
 // sky light 셰이딩 상수 slot `SkyLight`다(Renderer 30.2절 RS7a2 — 장면마다 블록 하나, HLSL 이름은

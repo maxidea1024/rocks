@@ -36,7 +36,7 @@ public:
     }
 
     // 단위별 배율이다(UE RectLightComponent.cpp:181 — Nits는 면적 W·H, Lumens는 1e4/π).
-    float ComputeLightBrightness() const noexcept override;
+    float BrightnessFromIntensity(float intensity) const noexcept override;
 
     float SourceWidth() const noexcept {
         return sourceWidth_;

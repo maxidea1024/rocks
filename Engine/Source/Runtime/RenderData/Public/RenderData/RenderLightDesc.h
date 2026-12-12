@@ -85,6 +85,11 @@ struct RenderLightDesc {
     uint32 rectSourceTextureSize[2] = {};
     graphics::ChannelSwizzle rectSourceTextureSwizzle;
     float rectSourceTextureScaleOffset[4] = {1.0f, 1.0f, 0.0f, 0.0f};
+    // IES light profile(Renderer 32.14.6절 RS9e3 — local 광원만, 없으면 null): TextureLightProfile
+    // handle(장면 연결이 Ready만 싣는다)과 GPU mip 수다. 렌더러가 광원 profile atlas slice로
+    // 복사한다.
+    RenderTextureRef iesTexture;
+    uint32 iesTextureMips = 0;
     float specularScale = 1.0f;
     float diffuseScale = 1.0f;
     // lighting channel 비트(RenderLightChannelMask 안)다.

@@ -24,6 +24,7 @@ constexpr char ForwardOpaqueSource[] = "/Engine/Private/BasePass/ForwardOpaquePa
 constexpr char GBufferSource[] = "/Engine/Private/BasePass/GBufferPass.rsf";
 constexpr char DeferredLightingSource[] = "/Engine/Private/Deferred/DeferredLighting.rsf";
 constexpr char RectLightAtlasSource[] = "/Engine/Private/Lighting/RectLightAtlas.rsf";
+constexpr char LightProfileAtlasSource[] = "/Engine/Private/Lighting/LightProfileAtlas.rsf";
 constexpr char SingleLayerWaterCompositeSource[] =
     "/Engine/Private/Deferred/SingleLayerWaterComposite.rsf";
 constexpr char SubsurfaceRecombineSource[] = "/Engine/Private/Deferred/SubsurfaceRecombine.rsf";
@@ -416,6 +417,21 @@ constexpr shader::ShaderTypeDesc RectLightAtlasFillPixelDesc =
     MakeRectLightAtlasPixel(RectLightAtlasFillPixelType, "RectLightAtlasFillPixel");
 constexpr shader::ShaderTypeDesc RectLightAtlasFilterPixelDesc =
     MakeRectLightAtlasPixel(RectLightAtlasFilterPixelType, "RectLightAtlasFilterPixel");
+
+// 광원 profile atlas 채우기 PS(32.14.6절 RS9e3 — 두 경로, 퍼뮤테이션 없음)다.
+constexpr shader::ShaderParameterLayout LightProfileAtlasLayouts[] = {
+    shader::ShaderParameterLayoutOf<LightProfileAtlasConstants>(),
+    shader::ShaderParameterLayoutOf<LightProfileAtlasParameters>()};
+
+constexpr shader::ShaderTypeDesc MakeLightProfileAtlasPixel() noexcept {
+    shader::ShaderTypeDesc desc = shader::MakeShaderTypeDesc(
+        LightProfileAtlasFillPixelType, LightProfileAtlasSource, "LightProfileAtlasFillPixel",
+        shader::ShaderStagePixel, shader::ShaderTypeOwner::Engine);
+    desc.parameterLayouts = LightProfileAtlasLayouts;
+    return desc;
+}
+
+constexpr shader::ShaderTypeDesc LightProfileAtlasFillPixelDesc = MakeLightProfileAtlasPixel();
 
 // SubsurfaceProfile 재합성 PS다(32.6.13절 RS9b2b·32.8.5절 RS9b3c — 정점 입력 축·퍼뮤테이션 없음,
 // 모드는 draw 상수, 렌더 경로 Deferred일 때만).
@@ -975,6 +991,7 @@ constexpr const shader::ShaderTypeDesc* Types[] = {&DepthPassVertexDesc,
                                                    &SingleLayerWaterCompositePixelDesc,
                                                    &RectLightAtlasFillPixelDesc,
                                                    &RectLightAtlasFilterPixelDesc,
+                                                   &LightProfileAtlasFillPixelDesc,
                                                    &SubsurfaceRecombinePixelDesc,
                                                    &SubsurfaceTileMarkComputeDesc,
                                                    &SubsurfaceTileListComputeDesc,
