@@ -56,6 +56,7 @@ TraceScopeName BasePassName("Renderer.BasePass");
 TraceScopeName TranslucentPassName("Renderer.Translucent");
 TraceScopeName SingleLayerWaterPassName("Renderer.SingleLayerWater");
 TraceScopeName SingleLayerWaterCopyPassName("Renderer.SingleLayerWaterCopy");
+TraceScopeName ForwardSsrHistoryCopyPassName("Renderer.ForwardScreenSpaceReflectionHistory");
 TraceScopeName TranslucentModulatePassName("Renderer.TranslucentModulate");
 TraceScopeName TranslucentAfterDofPassName("Renderer.TranslucentAfterDOF");
 TraceScopeName TranslucentAfterDofModulatePassName("Renderer.TranslucentAfterDOFModulate");
@@ -1522,7 +1523,8 @@ RendererGpu::TemporalHistoryInfo RendererGpu::LatestTemporalHistory(RenderSceneI
     if (const SceneBuffers* buffers = FindScene(scene)) {
         for (const TemporalHistoryEntry& entry : buffers->latestTemporal) {
             if (entry.view == view) {
-                return TemporalHistoryInfo{entry.handle, entry.size, entry.preExposure};
+                return TemporalHistoryInfo{entry.handle,  entry.size,     entry.preExposure,
+                                           entry.rectMin, entry.rectSize, entry.temporalAA};
             }
         }
     }
@@ -2918,7 +2920,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
         auto state = handles.State(entry.handle);
         const bool ready = state && state.Value() == RenderResourceState::Ready;
         for (const RenderViewResult& view : frameViews) {
-            if (ready && view.view.id == entry.view && !view.historyReset && view.view.temporalAA) {
+            // 장면 색 추출(RS10d3)은 이번 프레임에도 시간 AA가 아닌 view만 이어 쓴다.
+            if (ready && view.view.id == entry.view && !view.historyReset &&
+                view.view.temporalAA == entry.temporalAA) {
                 if (auto pushed = buffers.previousTemporal.TryPushBack(entry); !pushed) {
                     Log::Error(LogRenderer,
                                "Temporal history of view {Index} dropped (the list could not "
@@ -4851,8 +4855,8 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                     forwardSsrColor = importedTemporalHistory;
                     setupInputs.historyExtent = entry.size;
-                    setupInputs.historyRectMin = IntVec2(0, 0);
-                    setupInputs.historyRectSize = entry.size;
+                    setupInputs.historyRectMin = entry.rectMin;
+                    setupInputs.historyRectSize = entry.rectSize;
                     setupInputs.historyPreExposure = entry.preExposure;
                 }
 
@@ -5396,7 +5400,9 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 GraphTexture traced = output.sceneColor;
                 if (!view.historyReset) {
                     for (const TemporalHistoryEntry& entry : buffers.previousTemporal) {
-                        if (!(entry.view == view.view.id)) {
+                        // 장면 색 추출(RS10d3 — Forward+ SSR 전용)은 읽지 않는다(UE 데스크톱 SSR은
+                        // TAA history만, 없으면 현재 장면 색).
+                        if (!(entry.view == view.view.id) || !entry.temporalAA) {
                             continue;
                         }
 
@@ -6881,6 +6887,15 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
                 return Result<void>::Failure(chain.Error());
             }
 
+            // 시간 AA가 아닌 Forward+ view에서 Forward+ SSR이 켜졌는가(34.2절 RS10d3 — UE
+            // IsMobileSSREnabled: 설정, SSR 품질, 런타임 세기 ≠ 0, 반사 capture view 아님)다.
+            const bool forwardSsrSceneColorHistory =
+                !deferred && desc_.forwardScreenSpaceReflections && !view.view.temporalAA &&
+                !view.reflectionCapture && desc_.forwardScreenSpaceReflectionIntensity != 0.0f &&
+                SelectScreenSpaceReflectionQuality(view.view.post,
+                                                   desc_.screenSpaceReflectionQuality) !=
+                    ScreenSpaceReflectionQuality::Off;
+
             auto exposureHandle = graph.ExportTexture(chain.Value().exposure);
             if (!exposureHandle) {
                 return Result<void>::Failure(exposureHandle.Error());
@@ -6901,7 +6916,60 @@ Result<void> RendererGpu::AddScenePasses(graphics::Device& device, RenderHandleT
 
                 if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
                         view.view.id, historyHandle.Value(), chain.Value().temporalHistorySize,
-                        view.view.preExposure});
+                        view.view.preExposure, IntVec2(0, 0), chain.Value().temporalHistorySize,
+                        true});
+                    !pushed) {
+                    (void)retired.TryPushBack(historyHandle.Value());
+                    return pushed;
+                }
+            } else if (forwardSsrSceneColorHistory) {
+                // 시간 AA가 아닌 Forward+ SSR view는 후처리 입력 장면 색(TAA 자리)을 history로
+                // 둔다(34.2절 RS10d3 — UE PostProcessing.cpp:3484–3499 추출). 시험·진단이 같은 장면
+                // 색을 export할 수 있어 복사본을 export한다.
+                graphics::TextureDesc historyDesc;
+                historyDesc.width = static_cast<uint32>(view.view.bufferSize.x);
+                historyDesc.height = static_cast<uint32>(view.view.bufferSize.y);
+                historyDesc.format = RendererSceneColorFormat;
+                historyDesc.usage = graphics::TextureUsage::RenderTarget;
+                auto history = graph.CreateTexture(historyDesc, "ForwardSsrSceneColorHistory");
+                if (!history) {
+                    return Result<void>::Failure(history.Error());
+                }
+
+                const GraphTexture source = post.sceneColor;
+                const GraphTexture target = history.Value();
+                GraphPassAccesses copyAccesses(graph);
+                copyAccesses.Texture(source, graphics::ResourceAccess::CopySource)
+                    .Texture(target, graphics::ResourceAccess::CopyDestination);
+                if (auto added = graph.AddPass(
+                        ForwardSsrHistoryCopyPassName, GraphPassKind::Copy, GraphPassFlags::None,
+                        copyAccesses,
+                        [source, target](GraphPassContext& pass) noexcept {
+                            auto copied = pass.Commands().CopyTexture(pass.Texture(target),
+                                                                      pass.Texture(source));
+                            if (!copied) {
+                                Log::Error(LogRenderer,
+                                           "Renderer could not copy the scene color history for "
+                                           "forward screen space reflections: {Error}",
+                                           ErrorCodeName(copied.Error()));
+                            }
+                        });
+                    !added) {
+                    return Result<void>::Failure(added.Error());
+                }
+
+                if (auto reserved = retired.TryReserve(retired.Size() + 1); !reserved) {
+                    return reserved;
+                }
+
+                auto historyHandle = graph.ExportTexture(target);
+                if (!historyHandle) {
+                    return Result<void>::Failure(historyHandle.Error());
+                }
+
+                if (auto pushed = buffers.latestTemporal.TryPushBack(TemporalHistoryEntry{
+                        view.view.id, historyHandle.Value(), view.view.bufferSize,
+                        view.view.preExposure, view.view.viewRectMin, view.view.renderSize, false});
                     !pushed) {
                     (void)retired.TryPushBack(historyHandle.Value());
                     return pushed;

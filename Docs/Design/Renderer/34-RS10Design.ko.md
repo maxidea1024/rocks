@@ -129,4 +129,10 @@
 - **CPU**: `ForwardScreenSpaceReflectionIntensityOf`·`ComputeForwardScreenSpaceReflectionSetup`·`ToShader`·`ComputeForwardScreenSpaceReflectionReference`(RS10b `RayCast` 그대로 — 표면은 호출자가 위치·법선·카메라 벡터·roughness로 준다).
 - **시험 프로젝트**: `Programs/Sandbox/TestContentForwardSsr`(Windows profile `shaderSettings.forwardScreenSpaceReflections`, TestContent의 M_SsrMirror·M_LitConstant·M_UnlitConstant 복사). self-test 셋째 콘텐츠(`SceneContent::ForwardSsr`)가 장면 R을 Forward+ view TAA로 그리고 Forward+ view 깊이·HZB·이전 TAA history·view 상수를 읽는다. TAA jitter가 있어 위치는 깊이와 view 행렬로 다시 만든다(법선은 CPU 기하, 내부 픽셀만).
 - **시험**: `ScreenSpaceReflections_ForwardIntensity`·`ForwardSetup`, `RendererShaders_CompilesMeshPassTypes`에 Forward SSR 켬 변형(`OpaqueForwardSsr` — 모든 형식 경고 없음), slot 수 7·mesh pass layout 6. self-test 장면 R Forward 판 — D3D12·D3D11·OpenGL ES·Vulkan에서 같은 값으로 7898픽셀 비교, 경계 71, 어긋남 0, SSR이 바꾼 픽셀 299. 기존 장면 A–R(TestContent·ClearCoatNormal — 설정 끔)은 그대로.
-- **쿠킹 확인**: 셰이더 라이브러리 쿠킹 키는 job 키(원문 내용)를 담아 엔진 셰이더를 고치면 라이브러리를 다시 쓴다(첫 실행 엔진 3.1 MB·TestContent 38.8 MB 기록). 패키지 "reused"는 머티리얼 artifact가 같다는 뜻이다.
+- **쿠킹 확인(RS10d2)**: 셰이더 라이브러리 쿠킹 키는 job 키(원문 내용)를 담아 엔진 셰이더를 고치면 라이브러리를 다시 쓴다(첫 실행 엔진 3.1 MB·TestContent 38.8 MB 기록). 패키지 "reused"는 머티리얼 artifact가 같다는 뜻이다.
+
+**RS10d3(2026-12-13, 개정 288).**
+
+- **추출**: 시간 AA가 아닌 Forward+ view에서 Forward+ SSR이 켜졌으면(설정·SSR 품질·런타임 세기 ≠ 0·반사 capture 아님 — UE IsMobileSSREnabled) 후처리 사슬 입력 장면 색(TAA 자리 — UE PostProcessing.cpp:3484–3499)을 history로 둔다. 시험·진단이 같은 장면 색을 export할 수 있어 복사 pass(`Renderer.ForwardScreenSpaceReflectionHistory`)로 만든 사본을 export한다(UE는 추출만).
+- **history 항목**: `TemporalHistoryEntry`(·`TemporalHistoryInfo`)에 extent 안 사각형과 출처(`temporalAA`)를 더했다 — TAA history는 원점·크기, 추출은 장면 extent·view 사각형. 이어 쓰기는 다음 프레임 view의 시간 AA 여부가 출처와 같을 때만이고, Deferred SSR(RS10b)·후처리 TAA는 TAA history만 읽는다(UE 데스크톱 SSR은 history가 없으면 현재 장면 색). Forward+ SSR은 둘 다 읽는다(사각형을 PrevScreenPositionScaleBias·bilinear min·max에 쓴다).
+- **시험**: 장면 R Forward 판에 AA 없는 변형 — 추출 history를 추적(출처 표지 확인), 세기 0.4(UE 시간 AA 아님 상한)·noise 0, D3D12에서 7928픽셀 비교, 경계 78, 어긋남 0, SSR이 바꾼 픽셀 142. 셰이더는 바뀌지 않았다(장치 하나).

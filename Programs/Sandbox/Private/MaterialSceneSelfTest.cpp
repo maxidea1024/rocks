@@ -5756,6 +5756,9 @@ void ReadScreenSpaceReflectionFrame(
             static_cast<usize>(history.size.x) * history.size.y * 4 * sizeof(uint16);
         out.ssrHistorySize = history.size;
         out.ssrHistoryPreExposure = history.preExposure;
+        out.ssrHistoryRectMin = history.rectMin;
+        out.ssrHistoryRectSize = history.rectSize;
+        out.ssrHistoryTemporalAA = history.temporalAA;
         out.ssrHistoryPresent =
             !history.handle.IsNull() && texture && out.ssrHistory.TryResize(bytes) &&
             device.ReadTexture(texture.Value(), 0, 0, out.ssrHistory.View()).IsOk();
@@ -6057,9 +6060,11 @@ void RunShadingModelScene(graphics::Device& device, Allocator& allocator,
                                 : render::AntiAliasingMethod::TemporalAA;
         views[ShadingModelDeferredView].post.screenSpaceReflectionQuality = out.ssrPostQuality;
         // Forward+ SSR 판(34.4절 RS10d2)은 Forward+ view도 TAA다(추적 색이 그 view의 TAA history).
+        // AA 없는 변형(RS10d3)은 장면 색 추출을 추적한다.
         if (out.ssrForwardView) {
             views[ShadingModelForwardView].post.antiAliasing =
-                render::AntiAliasingMethod::TemporalAA;
+                out.ssrForwardTemporalAA ? render::AntiAliasingMethod::TemporalAA
+                                         : render::AntiAliasingMethod::None;
         }
     }
     views[ShadingModelLoneView] = views[ShadingModelDeferredView];
@@ -10441,17 +10446,21 @@ void CheckForwardScreenSpaceReflectionScene(const char* label, const ShadingMode
     built = built && hzbMips > 0 && hzbMips <= 16 && hzbOffset == run.ssrHzb.Size();
     const render::ScreenSpaceReflectionQuality quality =
         render::SelectScreenSpaceReflectionQuality(run.ssrPost, run.ssrCvarQuality);
+    // 추적 색은 TAA view면 TAA history, 아니면 장면 색 추출(RS10d3 — extent 안 사각형)이다.
+    Check(run.ssrHistoryTemporalAA == run.ssrForwardTemporalAA,
+          "scene R forward traces the TAA history or, without TAA, the extracted scene color");
     render::ForwardScreenSpaceReflectionSetupInputs setupInputs;
-    setupInputs.intensity =
-        render::ForwardScreenSpaceReflectionIntensityOf(quality, run.ssrPost, -1.0f, true);
+    setupInputs.intensity = render::ForwardScreenSpaceReflectionIntensityOf(
+        quality, run.ssrPost, -1.0f, run.ssrForwardTemporalAA);
     setupInputs.post = &run.ssrPost;
-    setupInputs.temporalAA = true;
+    setupInputs.temporalAA = run.ssrForwardTemporalAA;
     setupInputs.frameIndex = run.ssrFrameIndex;
     setupInputs.clipToPrevClip = run.ssrClipToPrevClip;
     setupInputs.hzbViewSize = run.size;
     setupInputs.hzbSize = run.ssrHzbSize;
     setupInputs.historyExtent = run.ssrHistorySize;
-    setupInputs.historyRectSize = run.ssrHistorySize;
+    setupInputs.historyRectMin = run.ssrHistoryRectMin;
+    setupInputs.historyRectSize = run.ssrHistoryRectSize;
     setupInputs.historyPreExposure = run.ssrHistoryPreExposure;
     const render::ForwardScreenSpaceReflectionSetup setup =
         render::ComputeForwardScreenSpaceReflectionSetup(setupInputs);
@@ -10552,8 +10561,10 @@ void CheckForwardScreenSpaceReflectionScene(const char* label, const ShadingMode
         }
     }
 
-    printf("    %s scene R forward SSR: compared %u, boundary %u, mismatches %u, SSR visible %u\n",
-           label, compared, skipped, mismatches, visible);
+    printf("    %s scene R forward SSR (%s): compared %u, boundary %u, mismatches %u, SSR visible "
+           "%u, intensity %.2f\n",
+           label, run.ssrForwardTemporalAA ? "TAA history" : "scene color", compared, skipped,
+           mismatches, visible, static_cast<double>(setup.intensity));
     Check(compared >= 2 * IndirectMinimumCubePixels, "scene R forward compares the lit floors");
     Check(mismatches == 0, "scene R forward SSR and its IBL composite match the CPU reference");
     Check(visible >= ForwardSsrMinimumPixels, "scene R forward SSR visibly reflects the scene");
@@ -11847,13 +11858,19 @@ void RunContentChecks(const char* name, graphics::Device& device, Allocator& all
                 CheckShadingModelIndirect(name, irisRun, allocator);
             }
 
-            // 장면 R Forward+ SSR 판(34.4절 RS10d2 — Forward+ SSR 켬 콘텐츠, Forward+ view
-            // TAA)이다.
-            if (meshes && forwardSsrContent) {
+            // 장면 R Forward+ SSR 판(34.4절 RS10d2·RS10d3 — Forward+ SSR 켬 콘텐츠): Forward+
+            // view TAA(추적 색 TAA history)와 AA 없음(장면 색 추출 — 세기 ≤ 0.4, noise 0)이다.
+            const bool forwardTemporalModes[] = {true, false};
+            for (const bool forwardTemporal : forwardTemporalModes) {
+                if (!meshes || !forwardSsrContent) {
+                    break;
+                }
+
                 ShadingModelSceneReadback forwardRun(allocator);
                 forwardRun.kind = ShadingModelSceneKind::ScreenSpaceReflections;
                 forwardRun.ssrCvarQuality = render::DefaultScreenSpaceReflectionQuality;
                 forwardRun.ssrForwardView = true;
+                forwardRun.ssrForwardTemporalAA = forwardTemporal;
                 RunShadingModelScene(device, allocator, handles, *resources.Shaders(),
                                      *resources.ProjectShaders(),
                                      cooked.Host().SharedConstantSlots(), content, cube,

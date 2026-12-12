@@ -523,10 +523,15 @@ public:
     // 마지막 AddScenePasses가 export한 view의 TAA history(다음 프레임 SSR·TAA 입력 — 34.2절
     // RS10b)와 그 크기·preExposure다. TAA가 없던 view는 handle이 null이다. 시험·진단
     // readback용이다.
+    // temporalAA가 거짓이면 시간 AA가 아닌 Forward+ SSR view의 장면 색 추출(34.2절 RS10d3)이고
+    // rectMin·rectSize는 extent(size) 안 view 사각형이다.
     struct TemporalHistoryInfo {
         RenderHandle handle;
         IntVec2 size;
         float preExposure = 1.0f;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
+        bool temporalAA = true;
     };
     TemporalHistoryInfo LatestTemporalHistory(RenderSceneId scene, ViewId view) const noexcept;
 
@@ -580,11 +585,17 @@ private:
 
     // view 하나의 export한 TAA history다(29.9절 — 크기가 바뀌어도 이어 쓴다, render path 바뀜은
     // historyReset이 덮는다).
+    // temporalAA가 거짓이면 시간 AA가 아닌 Forward+ view의 장면 색 추출(34.2절 RS10d3 — UE
+    // PostProcessing.cpp:3484–3499, Forward+ SSR 추적 색만 읽는다)이고 size는 그 extent, rectMin·
+    // rectSize는 그 안 view 사각형이다(TAA history는 원점·size).
     struct TemporalHistoryEntry {
         ViewId view;
         RenderHandle handle;
         IntVec2 size;
         float preExposure = 1.0f;
+        IntVec2 rectMin;
+        IntVec2 rectSize;
+        bool temporalAA = true;
     };
 
     // view 하나의 export한 GTAO 시간 필터 출력이다(30.4절 RS7c3b — TAA history와 같은 수명, 크기가

@@ -583,6 +583,12 @@ struct ShadingModelSceneReadback {
     // SSR export는 읽지 않는다). ssrFrameIndex는 마지막 프레임 view 번호(noise 번호)다.
     bool ssrForwardView = false;
     rocks::uint64 ssrFrameIndex = 0;
+    // Forward+ SSR 판의 Forward+ view AA(거짓이면 AA 없음 — 추적 색은 장면 색 추출, 34.4절
+    // RS10d3)와 읽은 history의 extent 안 사각형·출처(TAA인가)다.
+    bool ssrForwardTemporalAA = true;
+    rocks::IntVec2 ssrHistoryRectMin;
+    rocks::IntVec2 ssrHistoryRectSize;
+    bool ssrHistoryTemporalAA = true;
     // 콘텐츠 쿠킹 매니페스트의 Forward+ screen-space 반사 설정이다(34.2절 RS10d).
     bool forwardScreenSpaceReflections = false;
 };
