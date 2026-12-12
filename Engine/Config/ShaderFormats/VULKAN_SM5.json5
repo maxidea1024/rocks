@@ -27,8 +27,9 @@
     "rootConstantBytes": 128
   },
   "features": ["compute", "vertexViewportLayerOutput", "debugPixelUav", "sampleRateShading"],
-  "deviceRequirements": ["VULKAN_1_1"],
+  "deviceRequirements": ["VULKAN_1_1", "VULKAN_DUAL_SRC_BLEND"],
   "platformClass": ["Pc"],
   "capabilityTier": "Sm5",
+  "dualSourceBlending": true,
   "producers": [{ "host": "windows-x64" }, { "host": "macos-arm64" }]
 }

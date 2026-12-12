@@ -20,3 +20,4 @@
 - [32.10 RS9b5 상세 — Eye](32.10-Rs9b5.ko.md)
 - [32.11 RS9c 상세 — Hair(메시·카드)](32.11-Rs9c.ko.md)
 - [32.12 RS9d 상세 — ThinTranslucent·SingleLayerWater](32.12-Rs9d.ko.md)
+- [32.13 RS9d3 상세 — SingleLayerWater](32.13-Rs9d3.ko.md)

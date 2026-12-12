@@ -6,6 +6,9 @@
 // GetAerialPerspectiveLuminanceTransmittanceWithFogOver, 공유 slot SkyAtmosphere와 MeshPass AP 볼륨). 출력·블렌드는
 // UE 식(BasePassPixelShader.usf:2319–2331, TranslucentRendering.cpp GetTranslucentBlendState)이다.
 // scene 공급(28.7절 RS5f — UE SceneColorCopy·SceneTextures)은 장면 깊이와 부호화 장면 색 복사본을 읽는다.
+// ThinTranslucent(32.12절 RS9d2 — 머티리얼 규칙이 단일 모델·투명 블렌드를 보장한다)는 확산·반사를 따로 모아
+// AccumulateThinTranslucent로 합성하고, 형식이 dual-source면 원본 둘(더하는 색, 곱하는 투과 — UE
+// BasePassPixelShader.usf:2259–2275), 아니면 회색 투과 α 하나를 낸다. 블렌드는 렌더러가 pass별로 고른다.
 
 #define RENDER_PATH_DEFERRED 0
 #define RENDER_PATH_FORWARD_PLUS 1
@@ -14,21 +17,29 @@
 #include "/Engine/Private/Lighting/ForwardLighting.rsh"
 #include "/Engine/Private/Fog/HeightFog.rsh"
 #include "/Engine/Private/Sky/SkyAtmosphereBase.rsh"
+#include "/Engine/Private/Shading/ThinTranslucent.rsh"
+#include "/Engine/Private/Common/StageOutputs.rsh"
+
+#if defined(MATERIAL_SINGLE_SHADING_MODEL)
+#if MATERIAL_SINGLE_SHADING_MODEL == SHADINGMODEL_THIN_TRANSLUCENT
+#define THIN_TRANSLUCENT_MATERIAL 1
+#endif
+#endif
+#ifndef THIN_TRANSLUCENT_MATERIAL
+#define THIN_TRANSLUCENT_MATERIAL 0
+#endif
+#if THIN_TRANSLUCENT_MATERIAL && DUAL_SOURCE_COLOR_BLENDING_ENABLED
+ROCKS_PIXEL_OUTPUT_DUAL_SOURCE(TranslucentPixelOutput, float4, float4)
+#else
+ROCKS_PIXEL_OUTPUT_1(TranslucentPixelOutput, float4)
+#endif
 
 VertexInputVaryings TranslucentVertex(VertexInputAttributes input, uint instanceId : SV_InstanceID) {
     return MeshPassMaterialVertex(input, instanceId);
 }
 
-float4 TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) : SV_Target0 {
-    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
-    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
-    // ClearCoat 아래 법선(32.4절 RS9a2)은 직접광·sky가 같이 쓰도록 한 번 평가한다.
-    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
-    EvaluateMaterialEyeCodes(inputs, surface);
-    const float opacity = saturate(EvaluateMaterialOpacity(inputs));
-    const float3 surfaceColor =
-        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface, 1.0);
-    const float3 color = surfaceColor * preExposure;
+// 안개와 대기 원근(rgb 노출 전 배율 곱, a 투과율)이다.
+float4 TranslucentFog(MaterialInputs inputs) {
     // translated world 원점이 카메라라 위치가 곧 카메라 → 수신점 벡터다.
     float4 fog = EvaluateHeightFog(inputs.translatedWorldPosition);
     if (SkyAtmospherePresent()) {
@@ -40,14 +51,50 @@ float4 TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFr
     }
 
     fog.rgb *= preExposure;
+    return fog;
+}
+
+TranslucentPixelOutput TranslucentPixel(VertexInputVaryings varyings, bool isFrontFace : SV_IsFrontFace) {
+    MaterialInputs inputs = MeshPassMaterialPixelInputs(varyings, isFrontFace);
+    SurfaceAttributes surface = ApplyShadingModelSurfaceRules(EvaluateMaterialSurface(inputs));
+    // ClearCoat 아래 법선(32.4절 RS9a2)은 직접광·sky가 같이 쓰도록 한 번 평가한다.
+    surface.clearCoatBottomNormal = EvaluateMaterialClearCoatBottomNormal(inputs);
+    EvaluateMaterialEyeCodes(inputs, surface);
+    const float opacity = saturate(EvaluateMaterialOpacity(inputs));
+    const float4 fog = TranslucentFog(inputs);
+    TranslucentPixelOutput output;
+#if THIN_TRANSLUCENT_MATERIAL
+    const LightingSplit direct = ForwardDirectLightingSplit(inputs, surface);
+    const LightingSplit sky = ForwardSkyLightSplit(inputs, surface, 1.0);
+    float3 transmittanceColor;
+    float surfaceCoverage;
+    EvaluateMaterialThinTranslucent(inputs, transmittanceColor, surfaceCoverage);
+    const ThinTranslucentSurface thin = AccumulateThinTranslucent(
+        inputs.pixelNormal, inputs.cameraVector, MakeShadingParameters(surface).f0, direct.diffuse + sky.diffuse,
+        direct.specular + sky.specular, surface.emissive, opacity, transmittanceColor, saturate(surfaceCoverage));
+    // 안개를 coverage만큼 더하고 표면 휘도를 안개 투과로 줄인다(UE :2262–2264).
+    const float3 add = thin.coverage * fog.rgb + fog.a * thin.luminance * preExposure;
+    const float3 mul = lerp(float3(1.0, 1.0, 1.0), fog.a * thin.transmittance, thin.coverage);
+#if DUAL_SOURCE_COLOR_BLENDING_ENABLED
+    output.target0 = float4(add, 0.0);
+    output.target1 = float4(mul, 1.0);
+#else
+    output.target0 = float4(add, saturate(1.0 - dot(mul, float3(1.0, 1.0, 1.0) / 3.0)));
+#endif
+#else
+    const float3 surfaceColor =
+        surface.emissive + ForwardDirectLighting(inputs, surface) + ForwardSkyLight(inputs, surface, 1.0);
+    const float3 color = surfaceColor * preExposure;
 #if MATERIAL_BLEND_ADDITIVE
-    return float4(color * fog.a * opacity, 0.0);
+    output.target0 = float4(color * fog.a * opacity, 0.0);
 #elif MATERIAL_BLEND_MODULATE
     // 곱하는 값이라 노출 전 배율을 곱하지 않는다.
-    return float4(lerp(float3(1.0, 1.0, 1.0), surfaceColor, fog.a * fog.a), opacity);
+    output.target0 = float4(lerp(float3(1.0, 1.0, 1.0), surfaceColor, fog.a * fog.a), opacity);
 #elif MATERIAL_BLEND_ALPHA_COMPOSITE
-    return float4(color * fog.a + fog.rgb * opacity, opacity);
+    output.target0 = float4(color * fog.a + fog.rgb * opacity, opacity);
 #else
-    return float4(color * fog.a + fog.rgb, opacity);
+    output.target0 = float4(color * fog.a + fog.rgb, opacity);
 #endif
+#endif
+    return output;
 }

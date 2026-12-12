@@ -28,7 +28,9 @@ enum class MaterialTargetField : uint8 {
     // ClearCoat 아래 법선이다(Renderer 32.4절 RS9a2 — ClearCoat를 내는 번역만 읽는다).
     ClearCoatBottomNormal = 16,
     // Eye 홍채 법선이다(Renderer 32.10.4절 RS9b5b — Eye를 내는 번역만 읽는다).
-    IrisNormal = 17
+    IrisNormal = 17,
+    // 형식의 dual-source 블렌드다(Renderer 32.12절 RS9d2 — ThinTranslucent를 내는 번역만 읽는다).
+    DualSourceBlending = 18
 };
 
 // 항목 비트 집합이다(비트 i = 항목 i).

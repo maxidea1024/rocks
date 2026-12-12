@@ -158,6 +158,8 @@ DeviceCaps QueryDeviceCaps(ID3D12Device* device, IDXGIAdapter1* adapter,
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
     features.sampleRateShading = true;
+    // dual-source 블렌드는 D3D12 core다.
+    features.dualSourceBlend = true;
     features.independentBlend = true;
     // D3D12는 VS의 layer·viewport 출력을 늘 받는다. OPTIONS의
     // VPAndRTArrayIndexFromAnyShaderFeedingRasterizerSupportedWithoutGSEmulation은 드라이버가 GS

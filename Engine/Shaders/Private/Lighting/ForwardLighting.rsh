@@ -53,9 +53,10 @@ ShadingParameters ForwardShadingParameters(MaterialInputs inputs, SurfaceAttribu
     return shading;
 }
 
-// 머티리얼 표면의 직접광이다. 법선은 양면 부호를 적용한 픽셀 노멀, 위치는 PDO를 옮긴 셰이딩 위치
-// (MeshPassApplyPixelDepthOffset 뒤에 부른다)다.
-float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
+// 머티리얼 표면의 직접광(확산·반사 따로 — ThinTranslucent가 둘을 나눠 쓴다, 32.12절 RS9d2)이다. 법선은
+// 양면 부호를 적용한 픽셀 노멀, 위치는 PDO를 옮긴 셰이딩 위치(MeshPassApplyPixelDepthOffset 뒤에
+// 부른다)다.
+LightingSplit ForwardDirectLightingSplit(MaterialInputs inputs, SurfaceAttributes surface) {
     DirectLightingSurface lit;
     lit.translatedWorldPosition = inputs.translatedWorldPosition;
     lit.normal = inputs.pixelNormal;
@@ -67,7 +68,12 @@ float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
     // GBuffer AO와 같은 식이다(Subsurface back scatter — 두 경로 같은 값, 32.3절).
     lit.gbufferAmbientOcclusion =
         GBufferAmbientOcclusion(MakeShadingParameters(surface).f0, saturate(surface.ambientOcclusion));
-    return LightingSplitSum(EvaluateDirectLighting(lit));
+    return EvaluateDirectLighting(lit);
+}
+
+// 머티리얼 표면의 직접광 합이다.
+float3 ForwardDirectLighting(MaterialInputs inputs, SurfaceAttributes surface) {
+    return LightingSplitSum(ForwardDirectLightingSplit(inputs, surface));
 }
 
 // Forward+ 화면 AO 값이다(UE GetIndirectOcclusion — ForwardLightingCommon.ush:121–134, 30.4절 RS7c2). texel은
@@ -86,16 +92,23 @@ float ForwardIndirectOcclusion(float4 svPosition) {
 // ForwardIndirectOcclusion, 투명은 1)이고 sky diffuse와 반사 결과에 곱한다(UE BasePassPixelShader.usf:1371–1374·1504
 // — 머티리얼 AO와 곱). 모델별 간접광은 32.3절 RS9a1이다(반사 capture face view는 specular를 지우므로 ClearCoat 두
 // 층을 쓰지 않는다).
-float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion) {
+// 확산(sky SH)·반사(IBL)를 따로 돌려준다(ThinTranslucent — 32.12절 RS9d2).
+LightingSplit ForwardSkyLightSplit(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion) {
+    LightingSplit result = MakeLightingSplit(float3(0.0, 0.0, 0.0), float3(0.0, 0.0, 0.0));
     const ShadingParameters shading = ForwardShadingParameters(inputs, surface);
-    if (shading.shadingModel == ShadingModelUnlit || !shading.supported) {
-        return float3(0.0, 0.0, 0.0);
+    if (shading.shadingModel != ShadingModelUnlit && shading.supported) {
+        const bool captureFace = reflectionCaptureParameters.x != 0u;
+        const float roughness = captureFace ? 1.0 : saturate(surface.roughness);
+        const float viewDepth = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToView).z;
+        result = ForwardSkyLighting(shading, inputs.pixelNormal, inputs.cameraVector, roughness,
+                                    saturate(surface.ambientOcclusion), indirectOcclusion,
+                                    inputs.translatedWorldPosition, inputs.svPosition, viewDepth,
+                                    !captureFace && SkyLightingUsesClearCoatLayers(shading));
     }
 
-    const bool captureFace = reflectionCaptureParameters.x != 0u;
-    const float roughness = captureFace ? 1.0 : saturate(surface.roughness);
-    const float viewDepth = mul(float4(inputs.translatedWorldPosition, 1.0), translatedWorldToView).z;
-    return LightingSplitSum(ForwardSkyLighting(shading, inputs.pixelNormal, inputs.cameraVector, roughness,
-                              saturate(surface.ambientOcclusion), indirectOcclusion, inputs.translatedWorldPosition,
-                              inputs.svPosition, viewDepth, !captureFace && SkyLightingUsesClearCoatLayers(shading)));
+    return result;
+}
+
+float3 ForwardSkyLight(MaterialInputs inputs, SurfaceAttributes surface, float indirectOcclusion) {
+    return LightingSplitSum(ForwardSkyLightSplit(inputs, surface, indirectOcclusion));
 }

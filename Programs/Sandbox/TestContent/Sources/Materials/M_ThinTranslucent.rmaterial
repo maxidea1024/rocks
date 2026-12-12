@@ -1,0 +1,171 @@
+// Renderer RS9d2 self-test material (Docs/Design/Renderer 32.12): ThinTranslucent, Translucent, one-sided, Surface ForwardShading, base color (0.2, 0.4, 0.8), roughness 0.3, opacity (top coverage) 0.25, transmittance color (0.9, 0.5, 0.2), surface coverage 0.8. Translucency pass Before DOF.
+{
+  "format": "rocks.material-source",
+  "formatVersion": 1,
+  "properties": {
+    "traits.translucency.pass": "BeforeDepthOfField",
+    "traits.translucency.lightingMode": "SurfacePerPixelLighting",
+    "traits.blendMode": "Translucent",
+    "usage.vertexInputs": "StaticMesh"
+  },
+  "graph": {
+    "format": "rocks.graph-document",
+    "formatVersion": 1,
+    "domain": "Material",
+    "documentFormatVersion": 1,
+    "mainGraph": "00000000-0000-09d0-0001-000000000000",
+    "graphs": [
+      {
+        "id": "00000000-0000-09d0-0001-000000000000",
+        "role": "Main",
+        "nodes": [
+          {
+            "id": "00000000-0000-09d0-0001-000000000001",
+            "type": "Material.Output",
+            "typeVersion": 1
+          },
+          {
+            "id": "00000000-0000-09d0-0001-000000000002",
+            "type": "Material.SurfaceFromShadingModel",
+            "typeVersion": 1,
+            "properties": {
+              "type": "SurfaceFromShadingModelProperties",
+              "value": {
+                "shadingModelOverride": "ThinTranslucent"
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0001-000000000003",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.2,
+                  "g": 0.4,
+                  "b": 0.8,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0001-000000000004",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.3
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0001-000000000005",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.25
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0001-000000000006",
+            "type": "Material.Constant3",
+            "typeVersion": 1,
+            "properties": {
+              "type": "Constant3Properties",
+              "value": {
+                "constant": {
+                  "r": 0.9,
+                  "g": 0.5,
+                  "b": 0.2,
+                  "a": 1.0
+                }
+              }
+            }
+          },
+          {
+            "id": "00000000-0000-09d0-0001-000000000007",
+            "type": "Material.Constant",
+            "typeVersion": 1,
+            "properties": {
+              "type": "ConstantProperties",
+              "value": {
+                "r": 0.8
+              }
+            }
+          }
+        ],
+        "edges": [
+          {
+            "from": [
+              "00000000-0000-09d0-0001-000000000002",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0001-000000000001",
+              "Surface"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0001-000000000003",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0001-000000000002",
+              "BaseColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0001-000000000004",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0001-000000000002",
+              "Roughness"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0001-000000000005",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0001-000000000002",
+              "Opacity"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0001-000000000006",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0001-000000000002",
+              "TransmittanceColor"
+            ]
+          },
+          {
+            "from": [
+              "00000000-0000-09d0-0001-000000000007",
+              "Result"
+            ],
+            "to": [
+              "00000000-0000-09d0-0001-000000000002",
+              "ThinTranslucentSurfaceCoverage"
+            ]
+          }
+        ],
+        "comments": [],
+        "bookmarks": []
+      }
+    ]
+  }
+}

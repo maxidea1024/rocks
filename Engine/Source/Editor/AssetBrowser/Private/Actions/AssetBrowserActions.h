@@ -188,6 +188,8 @@ private:
     void LogImportWarnings(StringView source) noexcept;
     void FinishImports() noexcept;
     void RunReimports() noexcept;
+    // 지금 경로 하나를 재임포트한다. 다음으로 가면 참, 물음 답을 기다리면 거짓이다.
+    bool ReimportCurrent() noexcept;
 
     Allocator& allocator_;
     EditorAssetSession& session_;
@@ -210,6 +212,15 @@ private:
     bool allOverwrite_ = false;
     // 이 동작에서 편집 버리기를 이미 물었는지다(답은 mode_ — 예면 DiscardChanges).
     bool discardAsked_ = false;
+    // 물음을 기다리기 직전 진행 창 Cancel이 눌렸는지다(답한 항목 뒤 남은 항목을 건너뛴다 —
+    // 23.9절 3).
+    bool importCancelRequested_ = false;
+    // 임포트·재임포트 바퀴가 도는 중인지와, 그동안 물음 콜백이 그 자리에서 답해 이어 돌 표시다
+    // (23.9절 1 — 다시 들어가지 않는다).
+    bool importRunning_ = false;
+    bool importResumePending_ = false;
+    // 이 동작에서 진행 작업 시작·계수 실패 Warning을 이미 냈는지다(23.9절 4 — 동작마다 한 번).
+    bool importProgressWarned_ = false;
     AssetBrowserActionKind action_ = AssetBrowserActionKind::Rename;
     AssetDeleteMode mode_ = AssetDeleteMode::Normal;
     // 지울 것에 /Engine 에셋이 있는지다(삭제는 Force만 — 22.5절 ST8a5b 4).

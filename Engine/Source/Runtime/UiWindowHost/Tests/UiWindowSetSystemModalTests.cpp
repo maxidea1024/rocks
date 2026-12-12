@@ -289,6 +289,47 @@ TEST(UiWindowHost_SystemModalRunsAfterFrame) {
     CHECK(seen.nestedRuns == 1);
 }
 
+// 이어짐 then은 task 뒤 범위를 닫고(끈 창을 켜고) 부른다 — 진행 창을 여는 일은 여기서 한다(STD59
+// (6)). 버린 task의 then은 부르지 않는다.
+TEST(UiWindowHost_SystemModalThenAfterScope) {
+    SystemAllocator allocator;
+    SystemModalScene scene(allocator);
+    REQUIRE(scene.ready);
+    SystemModalService* service = scene.ServiceOf(*scene.contentA);
+    REQUIRE(service != nullptr);
+
+    int order = 0;
+    int taskAt = 0;
+    int thenAt = 0;
+    bool thenModal = true;
+    bool thenOtherEnabled = false;
+    SystemModalScene* at = &scene;
+    int* counter = &order;
+    int* taskSlot = &taskAt;
+    int* thenSlot = &thenAt;
+    bool* modalFlag = &thenModal;
+    bool* enabledFlag = &thenOtherEnabled;
+    REQUIRE(service->Post(
+        SystemModalTask::CreateLambda(
+            [counter, taskSlot](const SystemModalOwner&) noexcept { *taskSlot = ++*counter; }),
+        SystemModalDone::CreateLambda([at, counter, thenSlot, modalFlag, enabledFlag]() noexcept {
+            *thenSlot = ++*counter;
+            *modalFlag = at->windows.IsSystemModal();
+            *enabledFlag = at->b->enabled;
+        })));
+    REQUIRE(scene.windows.Step());
+    CHECK(taskAt == 1 && thenAt == 2 && !thenModal && thenOtherEnabled);
+
+    // 주 창이 닫기 요청을 받은 Step이면 task와 then을 함께 버린다.
+    REQUIRE(scene.windows.PostSystemModal(
+        *scene.windowA,
+        SystemModalTask::CreateLambda([counter](const SystemModalOwner&) noexcept { ++*counter; }),
+        SystemModalDone::CreateLambda([counter]() noexcept { ++*counter; })));
+    scene.a->closeRequested = true;
+    REQUIRE(scene.windows.Step());
+    CHECK(order == 2);
+}
+
 TEST(UiWindowHost_SystemModalPostedDuringStep) {
     SystemAllocator allocator;
     SystemModalScene scene(allocator);

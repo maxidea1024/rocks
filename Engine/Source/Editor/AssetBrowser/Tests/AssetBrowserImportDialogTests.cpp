@@ -110,6 +110,15 @@ TEST(AssetBrowserImportDialog_Requests) {
     CHECK(!dialog.IsPending());
     REQUIRE(dialog.Prepare(AssetBrowserFileDialogPurpose::ReimportWithFile, "/Game/Rock"));
     CHECK(dialog.LastDirectory().IsEmpty());
+
+    // 이어짐(Deliver)은 Run이 둔 결과만 넘긴다 — Run 전에는 콜백을 부르지 않는다(STD59 (6)).
+    int picked = 0;
+    int* counter = &picked;
+    dialog.SetOnPicked(AssetBrowserImportDialog::PickedCallback::CreateLambda(
+        [counter](AssetBrowserFileDialogPurpose, StringView, const Result<bool>&,
+                  Span<const String>) noexcept { ++*counter; }));
+    dialog.Deliver();
+    CHECK(picked == 0 && dialog.IsPending());
 }
 
 } // namespace asset_browser_import_dialog_tests_file

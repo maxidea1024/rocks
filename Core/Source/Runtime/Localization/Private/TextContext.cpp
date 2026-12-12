@@ -94,7 +94,11 @@ TextContextSnapshot::~TextContextSnapshot() noexcept {
     detail::ReleaseContext(data_);
 }
 
-Result<TextContextSnapshot> TextContextSnapshot::Create(Span<const CatalogSnapshot> chain) noexcept {
+TextTranslationObserver::~TextTranslationObserver() noexcept = default;
+
+Result<TextContextSnapshot>
+TextContextSnapshot::Create(Span<const CatalogSnapshot> chain,
+                            SharedPtr<TextTranslationObserver> observer) noexcept {
     if (chain.Size() > MaxTextCultureChain) {
         return Result<TextContextSnapshot>::Failure(ErrorCode::InvalidArgument);
     }
@@ -117,8 +121,7 @@ Result<TextContextSnapshot> TextContextSnapshot::Create(Span<const CatalogSnapsh
     }
 
     detail::NoteTextObjectCreated(allocator);
-    TextContextSnapshot owned(
-        InitializeAt<detail::TextContextData>(memory.Value(), &allocator));
+    TextContextSnapshot owned(InitializeAt<detail::TextContextData>(memory.Value(), &allocator));
     for (usize index = 0; index < chain.Size(); ++index) {
         auto copy = chain[index].Clone();
         if (!copy) {
@@ -128,6 +131,8 @@ Result<TextContextSnapshot> TextContextSnapshot::Create(Span<const CatalogSnapsh
         owned.data_->chain[index] = Move(copy.Value());
         owned.data_->count = index + 1;
     }
+
+    owned.data_->observer = Move(observer);
 
     // 다 만든 뒤에 받는다(실패한 Create가 번호를 쓰지 않게 — 번호가 비어도 문제는 없다).
     owned.data_->revision = platform::AtomicFetchAdd<platform::MemoryOrder::Relaxed>(

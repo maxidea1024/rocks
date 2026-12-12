@@ -218,6 +218,21 @@ void EvaluateMaterialEyeCodes(in MaterialInputs c, inout SurfaceAttributes surfa
 #endif
 }
 
+// ThinTranslucent 출력(Renderer 32.12절 RS9d2 — UE GetThinTranslucentMaterialOutput0·1)이다. 투과색·표면
+// coverage다. 출력이 없으면 UE CompileCommon 기본값(0.5·1)이다.
+void EvaluateMaterialThinTranslucent(in MaterialInputs c, out float3 transmittanceColor, out float surfaceCoverage) {
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_THINTRANSLUCENTMATERIALOUTPUT0)
+    transmittanceColor = EvaluateMaterialCustomOutput_ThinTranslucentMaterialOutput0(c).xyz;
+#else
+    transmittanceColor = float3(0.5, 0.5, 0.5);
+#endif
+#if defined(MATERIAL_HAS_CUSTOM_OUTPUT_THINTRANSLUCENTMATERIALOUTPUT1)
+    surfaceCoverage = EvaluateMaterialCustomOutput_ThinTranslucentMaterialOutput1(c).x;
+#else
+    surfaceCoverage = 1.0;
+#endif
+}
+
 float3 EvaluateMaterialClearCoatBottomNormal(in MaterialInputs c) {
 #if defined(MATERIAL_HAS_CUSTOM_OUTPUT_CLEARCOATBOTTOMNORMAL0)
     const float3 normal = EvaluateMaterialCustomOutput_ClearCoatBottomNormal0(c).xyz;

@@ -455,6 +455,14 @@ private:
         }
 
         ++counter;
+        if (context_.observer) {
+            TextTranslationMiss miss;
+            miss.id = node.id;
+            miss.key = node.key.View();
+            miss.stale = stale;
+            context_.observer->OnTranslationMissing(miss);
+        }
+
         return Result<StringView>::Success(node.source.View());
     }
 

@@ -306,6 +306,8 @@ void MetalDevice::QueryCaps() noexcept {
     features.depthBiasClamp = true;
     features.alphaToCoverage = true;
     features.sampleRateShading = true;
+    // dual-source 블렌드(MTLBlendFactorSource1*, [[color(0), index(1)]])는 Metal core다.
+    features.dualSourceBlend = true;
     features.independentBlend = true;
     features.vertexViewportLayerOutput = true;
     features.atomic64 = false;

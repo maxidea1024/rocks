@@ -216,6 +216,7 @@ ShaderFormatFacts SampleFacts() noexcept {
     facts.deviceRequirements = DeviceRequiresVulkan1_1;
     facts.platformClasses = ShaderPlatformClassPc | ShaderPlatformClassMobile;
     facts.renderPaths = AllShaderRenderPaths;
+    facts.dualSourceBlending = true;
     return facts;
 }
 
@@ -836,7 +837,7 @@ TEST(ShaderCore_LibraryRoundTrip) {
     CHECK(view.Facts().features == facts.features &&
           view.Facts().deviceRequirements == facts.deviceRequirements &&
           view.Facts().platformClasses == facts.platformClasses &&
-          view.Facts().renderPaths == AllShaderRenderPaths);
+          view.Facts().renderPaths == AllShaderRenderPaths && view.Facts().dualSourceBlending);
     CHECK(memcmp(&view.Facts().limits, &facts.limits, sizeof(facts.limits)) == 0);
     CHECK(view.FormatDefinitionHash() == Digest(0x11) && view.TypeSetHash() == Digest(0x22));
     // 파일 SHA는 자기 칸을 0으로 둔 byte의 SHA다.
@@ -849,6 +850,8 @@ TEST(ShaderCore_LibraryRoundTrip) {
           LoadLittleEndian<uint32>(bytes.Data() + 4) == ShaderLibraryVersion);
     // v2(16.5절 SSD90): offset 115는 플랫폼 분류 비트다.
     CHECK(bytes[115] == (ShaderPlatformClassPc | ShaderPlatformClassMobile));
+    // v6(Renderer 32.12절 RS9d1): offset 11은 dual-source 블렌드(0·1)다.
+    CHECK(bytes[11] == 1);
     CHECK(bytes[8] == 1 &&
           LoadLittleEndian<uint64>(bytes.Data() + 192) == ShaderLibraryHeaderBytes);
     CHECK(bytes.Size() % ShaderLibraryAlignment == 0);
@@ -1057,13 +1060,14 @@ TEST(ShaderCore_LibraryOpenRejectsCorruption) {
         },
         "value framing"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[b.Size() - 1] = 1; }, "code"));
-    // 머리: 종류·기능 등급(v3 offset 9 — Sm6 다음 값)·렌더 경로(v5 offset 10 — 0·모르는 비트)·빈
-    // byte·backend·형식 id·개수·오프셋.
+    // 머리: 종류·기능 등급(v3 offset 9 — Sm6 다음 값)·렌더 경로(v5 offset 10 — 0·모르는 비트)·
+    // dual-source(v6 offset 11 — 0·1 밖)·빈 byte·backend·형식 id·개수·오프셋.
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[8] = 2; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[9] = 3; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 0; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[10] = 4; }, "header"));
-    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[11] = 1; }, "header"));
+    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[11] = 2; }, "header"));
+    CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[12] = 1; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[112] = 5; }, "header"));
     CHECK(CorruptAfter([&](Array<uint8>& b) noexcept { b[115] = 0x80; }, "platform classes"));
     // Engine 라이브러리의 머티리얼 묶음 항목(표본은 Project — 종류만 바꾼다).

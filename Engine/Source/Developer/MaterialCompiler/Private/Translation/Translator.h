@@ -324,6 +324,9 @@ private:
                                                            const nodegraph::Graph& main) noexcept;
     // 평탄화 문제를 접힌 노드 위치의 오류 진단으로 남긴다(조용히 넘기지 않는다).
     Result<void> ReportFlattenProblem(const nodegraph::FlattenProblem& problem) noexcept;
+    // ThinTranslucent 머티리얼 규칙(UE 오류 넷 — 블렌드·조명 방식·단일 모델·pass)을
+    // 진단한다(Renderer 32.12절 RS9d2).
+    Result<void> CheckThinTranslucentRules() noexcept;
     // index 노드(FunctionCall·MaterialSample) 하나를 펼친다(사본은 expanded_ 끝에 붙는다).
     Result<void> ExpandCall(usize index, bool sample) noexcept;
     // callId 호출(노드 또는 합성 호출)로 asset 그래프를 펼친다. inputIds·outputIds는 호출 사본의

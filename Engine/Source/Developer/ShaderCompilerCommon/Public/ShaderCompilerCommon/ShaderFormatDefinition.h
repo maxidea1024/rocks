@@ -165,6 +165,9 @@ struct ROCKS_SHADERCOMPILERCOMMON_API ShaderFormatDefinition {
     // 기능 등급("capabilityTier" — 12.1절 개정 73, 머티리얼 MSR9)이다. Mobile 분류 형식은
     // Mobile이고, Sm6은 셰이더 모델 6 이상이어야 한다.
     ShaderCapabilityTier capabilityTier = ShaderCapabilityTier::Mobile;
+    // dual-source 블렌드를 쓰는 형식이다("dualSourceBlending" — Renderer 32.12절 RS9d1). Vulkan은
+    // 장치 요구 VULKAN_DUAL_SRC_BLEND, OpenGL은 GL_blend_func_extended가 함께 있어야 한다.
+    bool dualSourceBlending = false;
     // 쿠킹할 렌더 경로(ShaderRenderPathBits — 12.2절 SSD25 개정 75)다. 형식 정의 파일이 아니라
     // 쿠커가 프로젝트 쿠킹 설정으로 넣는다(기본 Forward+).
     uint32 renderPaths = ShaderRenderPathForwardPlus;

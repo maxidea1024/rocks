@@ -28,7 +28,7 @@
 | 컨테이너 | `Array<T>`, `Map<K,V>`, `Set<T>` | 삽입 순서로 순회. 번호·키 읽기는 `T?`. 범위 밖 쓰기는 fault. Map의 `m[k] = v`는 삽입 또는 교체이고, 복합 대입과 경로 쓰기는 키가 없으면 fault. 무공변(`Array<Derived>`는 `Array<Base>`가 아니다). 타입 인자에는 `?`를 쓸 수 없다. C++ 쪽은 Core `OrderedMap`·`OrderedSet`(삽입 순서 보존)이고 키는 `==` 가능한 단일 값(정수·bool·enum·문자열·Name·Guid·Soft·클래스 참조 — 실수·객체 키는 저장할 수 없다)이다(RX 7절). 따라서 객체 키 Map·객체 원소 Set은 VM 전용(비영속·비복제)이며 `@edit`·`@save`·`@net` 필드에 두면 컴파일 오류다 |
 | native 값 struct | binding된 C++ 값 struct(커브 `TangentCurve`·`PlainCurve`·계단 커브, `HitResult` 등) | 값 의미(COW), `==` 불가, 저장 가능 여부는 구성 필드로 판정. 메서드는 binding이 노출한다(예: `Falloff.Eval(t): float` — CurveData 14절, float32 결과는 float64로 정확히 올라가고 인자는 위 변환 규칙) |
 | 합성 | `T?`, `Result<T>` | 조회 실패는 `T?`, 작업 실패는 `Result`. `r.Value: T?`, `r.Error: Error?`이며 `Result<void>`에는 `Value`가 없다. `?`는 중첩되지 않는다 |
-| 클래스 참조 (full) | `Class<T>` | TypeId와 기반 타입 제한. `Create(...)`. C++ 쪽은 `ClassRef<Base>`(리플렉션 B9 — ReflectionExtensions 5.2절) |
+| 클래스 참조 (full) | `Class<T>` | TypeId와 기반 타입 제한. 생성 멤버는 없고 소유자 API에 넘긴다(`World.SpawnActor`·`actor.AddComponent`). C++ 쪽은 `ClassRef<Base>`(리플렉션 B9 — ReflectionExtensions 5.2절) |
 
 ### 4.3 객체 참조와 "없음"
 

@@ -40,6 +40,7 @@ SANDBOX_COMPUTE(GraphSequenceCS, "GraphCompute.rsf", "SequenceCS")
 SANDBOX_COMPUTE(GraphArgumentsCS, "GraphCompute.rsf", "ArgumentsCS")
 SANDBOX_COMPUTE(GraphPatternCS, "GraphCompute.rsf", "PatternCS")
 SANDBOX_PIXEL_IF(CommandMrtPS, "Command.rsf", "MrtPS", EightRenderTargets)
+SANDBOX_PIXEL_IF(CommandDualSourcePS, "Command.rsf", "DualSourcePS", DualSourceBlending)
 
 SANDBOX_PIXEL(TintPS, "Tint.rsf", "TintPS")
 

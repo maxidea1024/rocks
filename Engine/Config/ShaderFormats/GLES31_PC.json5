@@ -32,8 +32,9 @@
     "uniformVectors": { "vertex": 256, "pixel": 224, "compute": 128 }
   },
   "features": ["compute", "sampleRateShading"],
-  "deviceRequirements": ["OPENGL_ES_3_2", "GL_clip_control"],
+  "deviceRequirements": ["OPENGL_ES_3_2", "GL_clip_control", "GL_blend_func_extended"],
   "platformClass": ["Pc", "Mobile"],
   "capabilityTier": "Mobile",
+  "dualSourceBlending": true,
   "producers": [{ "host": "windows-x64" }, { "host": "macos-arm64" }]
 }
